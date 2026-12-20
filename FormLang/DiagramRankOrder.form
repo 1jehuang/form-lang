@@ -1,0 +1,359 @@
+import DiagramRank
+
+# The graph properties in this file use propositional membership. First
+# relate the executable bit tables to membership, including missing slots.
+def drkSetEq (x : Nat) (bs : List Bit) (i : Nat) : Prop :=
+  Same (drkLookup (drkSet x bs) i) (orB (beq i x) (drkLookup bs i))
+
+theorem drkSet_ok : forall (x : Nat) (bs : List Bit) (i : Nat), drkSetEq x bs i :=
+  natInd (fun (x : Nat) => forall (bs : List Bit) (i : Nat), drkSetEq x bs i)
+    (lind Bit (fun (bs : List Bit) => forall (i : Nat), drkSetEq zero bs i)
+      (fun (i : Nat) => nat_cases i (drkSetEq zero (nilL Bit)) (eq_refl yes) (fun (j : Nat) => eq_refl no))
+      (fun (b : Bit) (bs : List Bit) (u : forall (i : Nat), drkSetEq zero bs i) (i : Nat) =>
+        nat_cases i (drkSetEq zero (consL Bit b bs)) (eq_refl yes) (fun (j : Nat) => eq_refl (drkLookup bs j))))
+    (fun (x : Nat) (ih : forall (bs : List Bit) (i : Nat), drkSetEq x bs i) =>
+      lind Bit (fun (bs : List Bit) => forall (i : Nat), drkSetEq (succ x) bs i)
+        (fun (i : Nat) => nat_cases i (drkSetEq (succ x) (nilL Bit)) (eq_refl no) (ih (nilL Bit)))
+        (fun (b : Bit) (bs : List Bit) (u : forall (i : Nat), drkSetEq (succ x) bs i) (i : Nat) =>
+          nat_cases i (drkSetEq (succ x) (consL Bit b bs)) (eq_refl b) (ih bs)))
+
+theorem drkMember_bit (i : Nat) : forall (xs : List Nat), Same (drkMember xs i) (elem Nat beq i xs) :=
+  lind Nat (fun (xs : List Nat) => Same (drkMember xs i) (elem Nat beq i xs)) (eq_refl no)
+    (fun (x : Nat) (xs : List Nat) (ih : Same (drkMember xs i) (elem Nat beq i xs)) =>
+      @eq_trans Bit (drkMember (dPut x xs) i) (orB (beq i x) (drkMember xs i)) (elem Nat beq i (dPut x xs))
+        (drkSet_ok x (drkMask xs) i) (@eq_congr Bit Bit (drkMember xs i) (elem Nat beq i xs) (orB (beq i x)) ih))
+
+theorem drkMember_ok (i : Nat) (xs : List Nat) : Iff (Holds (drkMember xs i)) (Mem Nat i xs) :=
+  have dec : DecEq Nat beq := fun (a b : Nat) =>
+    @and_intro (Holds (beq a b) -> Eq Nat a b) (Eq Nat a b -> Holds (beq a b)) (beq_sound a b) (beq_complete a b);
+  @eq_symm Bit (drkMember xs i) (elem Nat beq i xs) (drkMember_bit i xs)
+    (fun (b : Bit) => Iff (Holds b) (Mem Nat i xs)) (mem_elem Nat beq dec i xs)
+
+theorem drkNeg (b : Bit) (h : Not (Holds b)) : Holds (notB b) :=
+  bit_cases b (Holds (notB b)) (fun (u : Holds b) => h u (Holds (notB b)))
+    (fun (n : Same b no) => pick_f Bit b no yes n)
+
+# Edges here are those already admitted by drkEdges. A predecessor blocks
+# an index exactly when that predecessor is still in the pending list.
+def drkIncoming (es : List DEdge) (xs : List Nat) (i : Nat) : Prop :=
+  Ex DEdge (fun (e : DEdge) => And (Mem DEdge e es) (And (Mem Nat (dSource e) xs) (Eq Nat (dTarget e) i)))
+
+theorem drkTargets_ok (es : List DEdge) (xs : List Nat) (i : Nat) :
+    Iff (Holds (drkTargets es (drkMember xs) i)) (drkIncoming es xs i) :=
+  let p := fun (e : DEdge) => drkMember xs (dSource e);
+  let live := filter DEdge p es;
+  let ts := map DEdge Nat dTarget live;
+  let hit := Holds (drkTargets es (drkMember xs) i);
+  let mpred := MapP DEdge Nat dTarget live i;
+  let edge := fun (e : DEdge) => And (Mem DEdge e es) (And (Mem Nat (dSource e) xs) (Eq Nat (dTarget e) i));
+  iff_intro hit (drkIncoming es xs i)
+    (fun (h : hit) =>
+      have m : Mem Nat i ts := mp hit (Mem Nat i ts) (drkMember_ok i ts) h;
+      mp (Mem Nat i ts) mpred (mem_map DEdge Nat dTarget i live) m (drkIncoming es xs i)
+        (fun (e : DEdge) (a : And (Mem DEdge e live) (Eq Nat (dTarget e) i)) =>
+          a (drkIncoming es xs i) (fun (l : Mem DEdge e live) (v : Eq Nat (dTarget e) i) =>
+            mp (Mem DEdge e live) (FiltP DEdge p es e) (mem_filter DEdge p e es) l (drkIncoming es xs i)
+              (fun (r : Mem DEdge e es) (b : Holds (p e)) =>
+                let s := Mem Nat (dSource e) xs;
+                @ex_intro DEdge edge e (@and_intro (Mem DEdge e es) (And s (Eq Nat (dTarget e) i)) r
+                  (@and_intro s (Eq Nat (dTarget e) i) (mp (Holds (p e)) s (drkMember_ok (dSource e) xs) b) v))))))
+    (fun (h : drkIncoming es xs i) => h hit (fun (e : DEdge) (a : edge e) =>
+      let s := Mem Nat (dSource e) xs;
+      a hit (fun (r : Mem DEdge e es) (z : And s (Eq Nat (dTarget e) i)) =>
+        z hit (fun (u : s) (v : Eq Nat (dTarget e) i) =>
+          have l : Mem DEdge e live := mpr (Mem DEdge e live) (FiltP DEdge p es e) (mem_filter DEdge p e es)
+            (@and_intro (Mem DEdge e es) (Holds (p e)) r (mpr (Holds (p e)) s (drkMember_ok (dSource e) xs) u));
+          mpr hit (Mem Nat i ts) (drkMember_ok i ts)
+            (mpr (Mem Nat i ts) mpred (mem_map DEdge Nat dTarget i live)
+              (@ex_intro DEdge (fun (f : DEdge) => And (Mem DEdge f live) (Eq Nat (dTarget f) i)) e
+                (@and_intro (Mem DEdge e live) (Eq Nat (dTarget e) i) l v)))))))
+
+theorem drkReady_ok (es : List DEdge) (xs : List Nat) (i : Nat) :
+    Iff (Holds (drkReady es xs i)) (Not (drkIncoming es xs i)) :=
+  let b := drkTargets es (drkMember xs) i;
+  let pred := drkIncoming es xs i;
+  iff_intro (Holds (notB b)) (Not pred)
+    (fun (h : Holds (notB b)) (m : pred) => not_use b h (mpr (Holds b) pred (drkTargets_ok es xs i) m))
+    (fun (h : Not pred) => drkNeg b (fun (u : Holds b) => h (mp (Holds b) pred (drkTargets_ok es xs i) u)))
+
+# This frontier statement is local and also applies to graphs with cycles:
+# if any source exists, the whole row consists of exactly all the sources.
+def drkSource (es : List DEdge) (xs : List Nat) (i : Nat) : Prop :=
+  And (Mem Nat i xs) (Not (drkIncoming es xs i))
+def drkHasSource (es : List DEdge) (xs : List Nat) : Prop := Ex Nat (drkSource es xs)
+
+theorem drkReady_mem (es : List DEdge) (xs : List Nat) (i : Nat) :
+    Iff (Mem Nat i (filter Nat (drkReady es xs) xs)) (drkSource es xs i) :=
+  let p := drkReady es xs;
+  let mem := Mem Nat i (filter Nat p xs);
+  let m := Mem Nat i xs;
+  let b := Holds (p i);
+  let s := Not (drkIncoming es xs i);
+  iff_intro mem (drkSource es xs i)
+    (fun (h : mem) => mp mem (FiltP Nat p xs i) (mem_filter Nat p i xs) h (drkSource es xs i)
+      (fun (u : m) (v : b) => @and_intro m s u (mp b s (drkReady_ok es xs i) v)))
+    (fun (h : drkSource es xs i) => h mem (fun (u : m) (v : s) =>
+      mpr mem (FiltP Nat p xs i) (mem_filter Nat p i xs) (@and_intro m b u (mpr b s (drkReady_ok es xs i) v))))
+
+theorem drkReady_nonempty (es : List DEdge) (xs : List Nat) (h : drkHasSource es xs) :
+    Same (dNull Nat (filter Nat (drkReady es xs) xs)) no :=
+  let row := filter Nat (drkReady es xs) xs;
+  h (Same (dNull Nat row) no) (fun (i : Nat) (u : drkSource es xs i) =>
+    drkNonempty i row (mpr (Mem Nat i row) (drkSource es xs i) (drkReady_mem es xs i) u))
+
+theorem drkPeel (es : List DEdge) (x : Nat) (tail : List Nat) (h : drkHasSource es (dPut x tail)) :
+    Eq (Prod (List Nat) (List Nat)) (drkRound es x tail) (drkSplit (drkReady es (dPut x tail)) (dPut x tail)) :=
+  let xs := dPut x tail;
+  let p := drkReady es xs;
+  pick_f (Prod (List Nat) (List Nat)) (dNull Nat (filter Nat p xs))
+    (drkSplit (beq (drkBreak es x xs)) xs) (drkSplit p xs) (drkReady_nonempty es xs h)
+
+theorem drkFrontier (es : List DEdge) (x : Nat) (tail : List Nat) (h : drkHasSource es (dPut x tail)) (i : Nat) :
+    Iff (Mem Nat i (fst (List Nat) (List Nat) (drkRound es x tail))) (drkSource es (dPut x tail) i) :=
+  let xs := dPut x tail;
+  let step := Prod (List Nat) (List Nat);
+  @eq_symm step (drkRound es x tail) (drkSplit (drkReady es xs) xs) (drkPeel es x tail h)
+    (fun (s : step) => Iff (Mem Nat i (fst (List Nat) (List Nat) s)) (drkSource es xs i)) (drkReady_mem es xs i)
+
+# A witness for acyclicity is any assignment of natural heights strictly
+# increasing along eligible edges. It need not be the computed layering.
+def drkRising (es : List DEdge) (f : Nat -> Nat) : Prop :=
+  forall (e : DEdge), Mem DEdge e es -> Lt (f (dSource e)) (f (dTarget e))
+def drkLeast (f : Nat -> Nat) (xs : List Nat) (i : Nat) : Prop :=
+  forall (j : Nat), Mem Nat j xs -> Le (f i) (f j)
+def drkMinimum (f : Nat -> Nat) (xs : List Nat) : Prop :=
+  Ex Nat (fun (i : Nat) => And (Mem Nat i xs) (drkLeast f xs i))
+
+theorem drkLeast_cons (f : Nat -> Nat) (xs : List Nat) (x i : Nat) (a : Le (f i) (f x)) (b : drkLeast f xs i) :
+    drkLeast f (dPut x xs) i :=
+  fun (j : Nat) (m : Mem Nat j (dPut x xs)) => m (Le (f i) (f j))
+    (fun (e : Eq Nat j x) => @eq_symm Nat j x e (fun (k : Nat) => Le (f i) (f k)) a) (b j)
+
+theorem drkCandidate (f : Nat -> Nat) (xs : List Nat) (i : Nat) (m : Mem Nat i xs) (p : drkLeast f xs i) :
+    drkMinimum f xs :=
+  @ex_intro Nat (fun (j : Nat) => And (Mem Nat j xs) (drkLeast f xs j)) i
+    (@and_intro (Mem Nat i xs) (drkLeast f xs i) m p)
+
+theorem drkMin_exists (f : Nat -> Nat) : forall (tail : List Nat) (x : Nat), drkMinimum f (dPut x tail) :=
+  lind Nat (fun (tail : List Nat) => forall (x : Nat), drkMinimum f (dPut x tail))
+    (fun (x : Nat) => drkCandidate f (dPut x dEmpty) x (mem_head Nat x dEmpty)
+      (drkLeast_cons f dEmpty x x (le_refl (f x)) (fun (j : Nat) (m : Mem Nat j dEmpty) => m (Le (f x) (f j)))))
+    (fun (y : Nat) (ys : List Nat) (ih : forall (i : Nat), drkMinimum f (dPut i ys)) (x : Nat) =>
+      let xs := dPut y ys;
+      let l := dPut x xs;
+      let goal := drkMinimum f l;
+      ih y goal (fun (i : Nat) (m : And (Mem Nat i xs) (drkLeast f xs i)) =>
+        m goal (fun (mi : Mem Nat i xs) (small : drkLeast f xs i) =>
+          le_total (f x) (f i) goal
+            (fun (a : Le (f x) (f i)) => drkCandidate f l x (mem_head Nat x xs)
+              (drkLeast_cons f xs x x (le_refl (f x)) (fun (j : Nat) (u : Mem Nat j xs) =>
+                le_trans (f x) (f i) (f j) a (small j u))))
+            (fun (a : Le (f i) (f x)) => drkCandidate f l i (mem_tail Nat i x xs mi)
+              (drkLeast_cons f xs x i a small)))))
+
+theorem drkLeast_source (es : List DEdge) (f : Nat -> Nat) (inc : drkRising es f)
+    (xs : List Nat) (i : Nat) (small : drkLeast f xs i) : Not (drkIncoming es xs i) :=
+  fun (h : drkIncoming es xs i) => h Falsity
+    (fun (e : DEdge) (u : And (Mem DEdge e es) (And (Mem Nat (dSource e) xs) (Eq Nat (dTarget e) i))) =>
+      u Falsity (fun (edge : Mem DEdge e es) (pairing : And (Mem Nat (dSource e) xs) (Eq Nat (dTarget e) i)) =>
+        pairing Falsity (fun (m : Mem Nat (dSource e) xs) (t : Eq Nat (dTarget e) i) =>
+          not_lt_le (f (dSource e)) (f i) (t (fun (v : Nat) => Lt (f (dSource e)) (f v)) (inc e edge))
+            (small (dSource e) m) Falsity)))
+
+theorem drkSource_exists (es : List DEdge) (f : Nat -> Nat) (inc : drkRising es f) (x : Nat) (tail : List Nat) :
+    drkHasSource es (dPut x tail) :=
+  let xs := dPut x tail;
+  let goal := drkHasSource es xs;
+  drkMin_exists f tail x goal (fun (i : Nat) (u : And (Mem Nat i xs) (drkLeast f xs i)) =>
+    u goal (fun (m : Mem Nat i xs) (small : drkLeast f xs i) =>
+      @ex_intro Nat (drkSource es xs) i
+        (@and_intro (Mem Nat i xs) (Not (drkIncoming es xs i)) m (drkLeast_source es f inc xs i small))))
+
+# Use the partition invariant to obtain actual occurrences in later rows.
+# In particular the order property below cannot be true vacuously just
+# because an edge endpoint is absent from the output.
+def drkPositiveCount (i : Nat) (xs : List Nat) : Prop := Lt zero (drkSum (delta i) xs)
+theorem drkCount_mem (i : Nat) : forall (xs : List Nat), Iff (drkPositiveCount i xs) (Mem Nat i xs) :=
+  lind Nat (fun (xs : List Nat) => Iff (drkPositiveCount i xs) (Mem Nat i xs))
+    (iff_intro (Lt zero zero) Falsity holds_no (fun (h : Falsity) => h (Lt zero zero)))
+    (fun (x : Nat) (xs : List Nat) (ih : Iff (drkPositiveCount i xs) (Mem Nat i xs)) =>
+      let k := drkSum (delta i) xs;
+      let m := Mem Nat i (dPut x xs);
+      bitInd (fun (b : Bit) => Same (beq i x) b -> Iff (Lt zero (add k (pick Nat b one zero))) m)
+        (fun (h : Holds (beq i x)) => iff_intro (Lt zero (succ k)) m
+          (fun (u : Lt zero (succ k)) => @or_inl (Eq Nat i x) (Mem Nat i xs) (beq_sound i x h))
+          (fun (u : m) => le_zero k))
+        (fun (h : Same (beq i x) no) => iff_intro (Lt zero k) m
+          (fun (u : Lt zero k) => mem_tail Nat i x xs (mp (Lt zero k) (Mem Nat i xs) ih u))
+          (fun (u : m) => u (Lt zero k)
+            (fun (e : Eq Nat i x) => bit_contra (beq i x) (beq_complete i x e) h (Lt zero k))
+            (mpr (Lt zero k) (Mem Nat i xs) ih)))
+        (beq i x) (eq_refl (beq i x)))
+
+theorem drkRange_mem (n i : Nat) (h : Lt i n) : Mem Nat i (dRange n) :=
+  let xs := dRange n;
+  let k := drkSum (delta i) xs;
+  have hit : Eq Nat k one := @eq_trans Nat k (drkCell i n) one (drkRange i n) (pick_t Nat (leb (succ i) n) one zero h);
+  mp (Lt zero k) (Mem Nat i xs) (drkCount_mem i xs) (@eq_symm Nat k one hit (Lt zero) (le_refl one))
+
+theorem drkLater (es : List DEdge) (n : Nat) (xs : List Nat) (h : Le (length Nat xs) n)
+    (i : Nat) (m : Mem Nat i xs) : Mem Nat i (drkFlat (drkLoop es n xs)) :=
+  let rs := drkLoop es n xs;
+  let ys := drkFlat rs;
+  let k := drkSum (delta i);
+  have s : drkSameSum xs rs := @and_right (drkRows rs) (drkSameSum xs rs) (drkLoop_ok es n xs h);
+  mp (Lt zero (k ys)) (Mem Nat i ys) (drkCount_mem i ys)
+    (@eq_symm Nat (k ys) (k xs) (s (delta i)) (Lt zero) (mpr (Lt zero (k xs)) (Mem Nat i xs) (drkCount_mem i xs) m))
+
+# An earlier row contains u and a strictly later row contains v.
+def drkBefore (u v : Nat) : List (List Nat) -> Prop :=
+  lrec (List Nat) (fun (rs : List (List Nat)) => Prop) Falsity
+    (fun (row : List Nat) (rs : List (List Nat)) (r : Prop) =>
+      Or (And (Mem Nat u row) (Mem Nat v (drkFlat rs))) r)
+
+def drkOrdered (es : List DEdge) (xs : List Nat) (rs : List (List Nat)) : Prop :=
+  forall (e : DEdge), Mem DEdge e es -> Mem Nat (dSource e) xs -> Mem Nat (dTarget e) xs ->
+    drkBefore (dSource e) (dTarget e) rs
+
+theorem drkEither (p : Nat -> Bit) (xs : List Nat) (i : Nat) (m : Mem Nat i xs) :
+    Or (Mem Nat i (filter Nat p xs)) (Mem Nat i (filter Nat (drkOther p) xs)) :=
+  let q := drkOther p;
+  let a := Mem Nat i (filter Nat p xs);
+  let b := Mem Nat i (filter Nat q xs);
+  bit_cases (p i) (Or a b)
+    (fun (h : Holds (p i)) => @or_inl a b (mpr a (FiltP Nat p xs i) (mem_filter Nat p i xs)
+      (@and_intro (Mem Nat i xs) (Holds (p i)) m h)))
+    (fun (h : Same (p i) no) => @or_inr a b (mpr b (FiltP Nat q xs i) (mem_filter Nat q i xs)
+      (@and_intro (Mem Nat i xs) (Holds (q i)) m (pick_f Bit (p i) no yes h))))
+
+theorem drkBlocked (es : List DEdge) (xs : List Nat) (e : DEdge) (edge : Mem DEdge e es)
+    (src : Mem Nat (dSource e) xs) (dst : Mem Nat (dTarget e) xs) :
+    Mem Nat (dTarget e) (filter Nat (drkOther (drkReady es xs)) xs) :=
+  let u := dSource e;
+  let v := dTarget e;
+  let p := drkReady es xs;
+  let q := drkOther p;
+  have hit : drkIncoming es xs v :=
+    @ex_intro DEdge (fun (f : DEdge) => And (Mem DEdge f es) (And (Mem Nat (dSource f) xs) (Eq Nat (dTarget f) v))) e
+      (@and_intro (Mem DEdge e es) (And (Mem Nat u xs) (Eq Nat v v)) edge
+        (@and_intro (Mem Nat u xs) (Eq Nat v v) src (eq_refl v)));
+  have waits : Holds (q v) := drkNeg (p v) (fun (r : Holds (p v)) =>
+    mp (Holds (p v)) (Not (drkIncoming es xs v)) (drkReady_ok es xs v) r hit);
+  mpr (Mem Nat v (filter Nat q xs)) (FiltP Nat q xs v) (mem_filter Nat q v xs)
+    (@and_intro (Mem Nat v xs) (Holds (q v)) dst waits)
+
+# If the source is peeled now, the target is in a later row. Otherwise
+# both endpoints remain pending and the recursive order proof applies.
+def drkOrderInv (es : List DEdge) (n : Nat) (xs : List Nat) : Prop :=
+  Le (length Nat xs) n -> drkOrdered es xs (drkLoop es n xs)
+
+theorem drkOrderedPass (es : List DEdge) (n : Nat) (ih : forall (ys : List Nat), drkOrderInv es n ys)
+    (xs : List Nat) (h : Le (length Nat xs) (succ n)) (a : drkHasSource es xs) :
+    drkOrdered es xs (consL (List Nat) (filter Nat (drkReady es xs) xs)
+      (drkLoop es n (filter Nat (drkOther (drkReady es xs)) xs))) :=
+  let p := drkReady es xs;
+  let row := filter Nat p xs;
+  let rest := filter Nat (drkOther p) xs;
+  let rs := drkLoop es n rest;
+  have s : drkConserved xs row rest := fun (w : Nat -> Nat) => drkSum_split p w xs;
+  have bound : Le (length Nat rest) n := le_trans (succ (length Nat rest)) (length Nat xs) (succ n)
+    (drkProgress xs row rest (drkReady_nonempty es xs a) s) h;
+  fun (e : DEdge) (edge : Mem DEdge e es) (src : Mem Nat (dSource e) xs) (dst : Mem Nat (dTarget e) xs) =>
+    let u := dSource e;
+    let v := dTarget e;
+    let now := And (Mem Nat u row) (Mem Nat v (drkFlat rs));
+    let later := drkBefore u v rs;
+    have blocked : Mem Nat v rest := drkBlocked es xs e edge src dst;
+    drkEither p xs u src (Or now later)
+      (fun (m : Mem Nat u row) => @or_inl now later
+        (@and_intro (Mem Nat u row) (Mem Nat v (drkFlat rs)) m (drkLater es n rest bound v blocked)))
+      (fun (m : Mem Nat u rest) => @or_inr now later (ih rest bound e edge m blocked))
+
+theorem drkOrderedStep (es : List DEdge) (n : Nat) (ih : forall (ys : List Nat), drkOrderInv es n ys)
+    (x : Nat) (tail : List Nat) (a : drkHasSource es (dPut x tail)) : drkOrderInv es (succ n) (dPut x tail) :=
+  let xs := dPut x tail;
+  let step := Prod (List Nat) (List Nat);
+  fun (h : Le (length Nat xs) (succ n)) =>
+    @eq_symm step (drkRound es x tail) (drkSplit (drkReady es xs) xs) (drkPeel es x tail a)
+      (fun (s : step) => drkOrdered es xs (consL (List Nat) (fst (List Nat) (List Nat) s)
+        (drkLoop es n (snd (List Nat) (List Nat) s))))
+      (drkOrderedPass es n ih xs h a)
+
+theorem drkOrdered_nil (es : List DEdge) (rs : List (List Nat)) : drkOrdered es dEmpty rs :=
+  fun (e : DEdge) (edge : Mem DEdge e es) (src : Mem Nat (dSource e) dEmpty) (dst : Mem Nat (dTarget e) dEmpty) =>
+    src (drkBefore (dSource e) (dTarget e) rs)
+
+theorem drkLoop_order (es : List DEdge) (f : Nat -> Nat) (inc : drkRising es f) :
+    forall (n : Nat) (xs : List Nat), drkOrderInv es n xs :=
+  let inv := drkOrderInv es;
+  natInd (fun (n : Nat) => forall (xs : List Nat), inv n xs)
+    (lind Nat (inv zero) (fun (h : Le zero zero) => drkOrdered_nil es (nilL (List Nat)))
+      (fun (x : Nat) (tail : List Nat) (u : inv zero tail) (h : Le (succ (length Nat tail)) zero) =>
+        not_succ_le_zero (length Nat tail) (drkOrdered es (dPut x tail) (nilL (List Nat))) h))
+    (fun (n : Nat) (ih : forall (xs : List Nat), inv n xs) =>
+      lind Nat (inv (succ n)) (fun (h : Le zero (succ n)) => drkOrdered_nil es (nilL (List Nat)))
+        (fun (x : Nat) (tail : List Nat) (u : inv (succ n) tail) =>
+          drkOrderedStep es n ih x tail (drkSource_exists es f inc x tail)))
+
+# State the result over the input graph, not over the implementation's
+# filtered edges. Self-loops and dangling endpoints impose no order.
+def drkArcIn (g : DGraph) (e : DEdge) : Prop :=
+  let n := length DNode (dNodes g);
+  And (Mem DEdge e (dEdges g)) (And (Not (Eq Nat (dSource e) (dTarget e)))
+    (And (Lt (dSource e) n) (Lt (dTarget e) n)))
+
+def drkDAG (g : DGraph) : Prop :=
+  Ex (Nat -> Nat) (fun (f : Nat -> Nat) =>
+    forall (e : DEdge), drkArcIn g e -> Lt (f (dSource e)) (f (dTarget e)))
+
+def drkForward (g : DGraph) (rs : List (List Nat)) : Prop :=
+  forall (e : DEdge), drkArcIn g e -> drkBefore (dSource e) (dTarget e) rs
+
+theorem drkBoth (a b : Bit) (h : Holds a) (k : Holds b) : Holds (andB a b) :=
+  mpr (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b) (@and_intro (Holds a) (Holds b) h k)
+
+theorem drkEdges_ok (g : DGraph) (e : DEdge) : Iff (Mem DEdge e (drkEdges g)) (drkArcIn g e) :=
+  let n := length DNode (dNodes g);
+  let u := dSource e;
+  let v := dTarget e;
+  let p := drkEligible n;
+  let a := notB (beq u v);
+  let b := leb (succ u) n;
+  let c := leb (succ v) n;
+  let valid := And (Lt u n) (Lt v n);
+  let diff := Not (Eq Nat u v);
+  let edge := Mem DEdge e (dEdges g);
+  let admitted := Mem DEdge e (drkEdges g);
+  let spec := FiltP DEdge p (dEdges g) e;
+  iff_intro admitted (drkArcIn g e)
+    (fun (m : admitted) => mp admitted spec (mem_filter DEdge p e (dEdges g)) m (drkArcIn g e)
+      (fun (r : edge) (h : Holds (p e)) =>
+        @and_intro edge (And diff valid) r (@and_intro diff valid
+          (fun (q : Eq Nat u v) => not_use (beq u v) (land_l a (andB b c) h) (beq_complete u v q))
+          (and_split b c (land_r a (andB b c) h)))))
+    (fun (m : drkArcIn g e) => m admitted (fun (r : edge) (q : And diff valid) =>
+      q admitted (fun (neq : diff) (bounds : valid) =>
+        bounds admitted (fun (l : Lt u n) (t : Lt v n) =>
+          mpr admitted spec (mem_filter DEdge p e (dEdges g))
+            (@and_intro edge (Holds (p e)) r (drkBoth a (andB b c)
+              (drkNeg (beq u v) (fun (z : Holds (beq u v)) => neq (beq_sound u v z))) (drkBoth b c l t)))))))
+
+theorem drk_forward (g : DGraph) (dag : drkDAG g) : drkForward g (dLayers g) :=
+  let n := length DNode (dNodes g);
+  let xs := dIndices DNode (dNodes g);
+  let es := drkEdges g;
+  let rs := dLayers g;
+  dag (drkForward g rs) (fun (f : Nat -> Nat)
+      (inc : forall (e : DEdge), drkArcIn g e -> Lt (f (dSource e)) (f (dTarget e))) =>
+    have rises : drkRising es f := fun (e : DEdge) (m : Mem DEdge e es) =>
+      inc e (mp (Mem DEdge e es) (drkArcIn g e) (drkEdges_ok g e) m);
+    have safe : drkOrdered es xs rs := drkLoop_order es f rises (length Nat xs) xs (le_refl (length Nat xs));
+    fun (e : DEdge) (edge : drkArcIn g e) =>
+      let u := dSource e;
+      let v := dTarget e;
+      let valid := And (Lt u n) (Lt v n);
+      have bounds : valid := @and_right (Not (Eq Nat u v)) valid
+        (@and_right (Mem DEdge e (dEdges g)) (And (Not (Eq Nat u v)) valid) edge);
+      safe e (mpr (Mem DEdge e es) (drkArcIn g e) (drkEdges_ok g e) edge)
+        (drkRange_mem n u (@and_left (Lt u n) (Lt v n) bounds))
+        (drkRange_mem n v (@and_right (Lt u n) (Lt v n) bounds)))
