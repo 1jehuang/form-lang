@@ -7,8 +7,9 @@ scripts/kserial/build.sh "$d" tx
 scripts/kserial/build.sh "$d" rx
 python3 scripts/krx/test.py "$d"
 # test.py leaves the injected line-error image in the private directory.
-if lake env lean --run scripts/krx/Test.lean "$d/rx.bin" >"$d/refusal" 2>&1 ||
-    ! grep -Fq 'Form RX image differs from KSerialRx.Target.image' "$d/refusal"; then
+python3 -B scripts/krx/image.py --selftest
+if python3 -B scripts/krx/image.py "$d/rx.bin" >"$d/refusal" 2>&1 ||
+    ! grep -Fq 'Form RX image differs from KSerialRx kr_image' "$d/refusal"; then
     cat "$d/refusal" >&2
     echo 'expected RX image mismatch for the line-error mutant' >&2
     exit 1
