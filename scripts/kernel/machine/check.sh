@@ -390,6 +390,16 @@ if (( kernel )); then
   # Guarded consumes the very same RXBundle. Check its SALink provider,
   # its universal permission argument and its entry-service refinement at
   # their exact types in the four work queues below.
+  # Reuse the exact paid file. The other cut instantiates the pointwise
+  # proof at kgDecode, kmDecode, NAvailable and the original ODProfile.
+  printf '%s\n' \
+    'import Paid' \
+    'import HarborFile' \
+    'theorem harborImage : HBPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC := hbPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC paidImage' >"$work/Harbored.form"
+  printf '%s\n' \
+    'import HarborDirect' \
+    '' \
+    'theorem boundHarborDirect (exact : HBExact) (lift : HBLift) : HBChoice HBUse := exact HBUse (hbDirect lift)' >"$work/BindHarborDirect.form"
   # Expensive, independent static theorems share the same concurrency
   # ceiling as the row bundles. All jobs are joined before acceptance.
   # verifiedStart consumes the exact witness types produced by the six
@@ -400,6 +410,9 @@ if (( kernel )); then
   # The installed deck and closed traversal specialize the exact same
   # IXComplete script at byte RAM; all three proofs are mandatory.
   native_laws Paging Saves Router &&
+    bound_law HarborSigned 'HBSigned' hbSigned fpStatus hbStatus &&
+    bound_law HarborGrant 'HBDeck' hbDeck JVLayout NAvailable &&
+    bound_law HarborLocked '(JVBundle JVStart -> JVBundle HBReady)' hbLocked hbReady hbMemory hbWindow hbFinite &&
     bound_law VoyageLaw '(STAppend -> VOLaw PAExecute VOPersist)' voLaw voFull voFixed voBegin voJoin voProceed voExtend voAnswer voSecure &&
     bound_law PatrolUse PAApply paApply paDispatch paRelease bmWorld stInstall &&
     bound_law UprightBankRegisters URInitRegisters urInitRegisters \
@@ -447,6 +460,8 @@ if (( kernel )); then
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
     bound_law JointAssemble '(NRoll -> JVBoard)' jvBoard jvNormal jvReal urRoll &&
+    bound_law HarborExact 'HBExact' hbExact HBPanel ODProfile &&
+    bound_law HarborLift 'HBLift' hbLift HBPass HBProfile &&
     bound_law VoyagePromote 'VOPromote' voPromote VOPersist PAExecute voWith &&
     bound_law WardRelease WDLink wdLink wdRelease wdTurn paApply &&
     bound_law PatrolLinked PAProofs paAll paResolve paPick paClean paBoth paChoice urEquipment paMove paRun &&
@@ -461,6 +476,7 @@ if (( kernel )); then
     closure Metered smPlaced meteredImage &&
     closure Charged fpBook chargedEntry &&
     closure Paid fpPlaced paidImage &&
+    closure Harbored hbUpgrade hbPlaced paidImage harborImage &&
     bound_law TickKernel '(forall (subject : MRSubject), MRLift subject -> MRLift (ixSubject subject))' ixKernel ixLift ixImage ixReadBoth ixPure ixFull &&
     closure Mirrored mrPlaced observedImage &&
     bound_law OutletStart ODStart odStart &&
@@ -495,6 +511,8 @@ if (( kernel )); then
     native_laws Mode Strings Random Output &&
     joint_law Random UprightBankRandom URInitRandom urInitRandom 'JVInitRandom' \
         urFeature urWord urTry urBad urWall urHave urByte urOK &&
+    bound_law HarborUpgrade 'HBUpgrade' hbUpgrade HBChange HBRoute HBRun &&
+    bound_law HarborSail 'HBSail' hbSail HBFire hbStatus &&
     bound_law VoyageApply 'VOExact' voExact voSelect wdTurn paApply &&
     bound_law WardInstall WDInstall wdInstall wdAdapt paInstall urMount nBounds &&
     bound_law UprightBoard URDeploy urDeploy \
@@ -542,6 +560,9 @@ if (( kernel )); then
     bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
     bound_law FootLift 'FPLift' fpLift &&
     bound_law MeterLift SMLift smLift &&
+    bound_law HarborFeed 'HBFeed' hbFeed voServe FPKernel &&
+    bound_law HarborChart 'HBChart' hbChart hbSelect hbPass saLow rxConcat rxSeries hbExtent hbTapes &&
+    closure BindHarborDirect hbDirect boundHarborDirect &&
     bound_law VoyageLift '(forall (scope : MRScope), MRDerive scope -> forall (permit : VOPermit) (story : VOStory), VOLaw permit story -> MRLift (voWith permit (VOKernel scope story)))' voLift VOKernel FPThrough IFrom &&
     bound_law FootLink FPLink fpJoin fpStatus smStatus &&
     bound_law MeterLink '(SMLift -> SMJoin odStatus smStatus)' smJoin &&

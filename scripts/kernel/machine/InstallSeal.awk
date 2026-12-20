@@ -160,6 +160,28 @@ function wdBound(module,type,name,    f) {
     rxLine(f,"theorem bound" module " : " type " := " name)
     rxDone(f,"bound" module)
 }
+# These two files are created by the publisher, not trusted inputs.
+function verifyHarbor(    f) {
+    f=root "/Harbored.form"
+    rxLine(f,"import Paid")
+    rxLine(f,"import HarborFile")
+    rxLine(f,"theorem harborImage : HBPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC := hbPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC paidImage")
+    rxDone(f,"harborImage")
+    f=root "/BindHarborDirect.form"
+    rxLine(f,"import HarborDirect")
+    rxLine(f,"")
+    rxLine(f,"theorem boundHarborDirect (exact : HBExact) (lift : HBLift) : HBChoice HBUse := exact HBUse (hbDirect lift)")
+    rxDone(f,"boundHarborDirect")
+    wdBound("HarborUpgrade","HBUpgrade","hbUpgrade")
+    wdBound("HarborExact","HBExact","hbExact")
+    wdBound("HarborLift","HBLift","hbLift")
+    wdBound("HarborSigned","HBSigned","hbSigned")
+    wdBound("HarborSail","HBSail","hbSail")
+    wdBound("HarborFeed","HBFeed","hbFeed")
+    wdBound("HarborChart","HBChart","hbChart")
+    wdBound("HarborGrant","HBDeck","hbDeck")
+    wdBound("HarborLocked","(JVBundle JVStart -> JVBundle HBReady)","hbLocked")
+}
 function verifyOrigins(    f,line,args,n) {
     f=root "/Origins.form"
     rxLine(f,"import NativeManifest")
@@ -203,6 +225,7 @@ function verifyInstall(    f) {
     rxAssembly()
     rxSorting()
     verifyOrigins()
+    verifyHarbor()
     f=root "/Installed.form"
     rxLine(f,"import InstallRelease")
     rxLine(f,"import Positioned")

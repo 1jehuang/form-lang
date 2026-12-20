@@ -588,6 +588,23 @@ class LinkedBytes(unittest.TestCase):
             ('JointExtract', 'JointExtract', 'pin W M addr byte inc win', 'pin W M addr byte inc base', 'jvImage'),
         ])
 
+    def test_hardware_application_mutations(self):
+        self.check_mutations([
+            ('HarborFile', 'HarborFile', 'advance hdr data seed text sites batch fixed before after shelf hear bridge run', 'advance data hdr seed text sites batch fixed before after shelf hear bridge run', 'hbPlaced'),
+            ('HarborUpgrade', 'HarborUpgrade', 'route rows stock pin a b prefix eq', 'route rows stock pin b a prefix eq', 'hbUpgrade'),
+            ('HarborLift', 'HarborLift', 'test ord stored reg io image ip order', 'test ord stored reg io image (inc ip) order', 'hbLift'),
+            ('HarborTapes', 'HarborTapes', 'edge stop raw body calls rxNone paid plain prefix part', 'edge stop body raw calls rxNone paid plain prefix part', 'hbTapes'),
+            ('HarborChart', 'HarborChart', 'let text := xJoin raw body;', 'let text := xJoin body raw;', 'hbChart'),
+            ('HarborLock', 'HarborLock', 'mwWin W (roView W inc lit h hdr ro data text)', 'mwWin W (roView W inc lit h hdr ro text data)', 'hbWindow'),
+            ('HarborLoad', 'HarborLoad', 'report (MWLoaded W M (bmRam W)', 'report (MWLoaded W M (bmIO W)', 'hbMemory'),
+            ('HarborReady', 'HarborReady', 'lit byte inc image pc', 'lit byte inc image (inc pc)', 'hbReady'),
+            ('HarborCall', 'HarborCall', 'mwAtSetup a b', 'mwAtSetup b a', 'hbFinite'),
+            ('HarborReady', 'HarborReady', 'roAdd W window view', 'roAdd W window window', 'hbReady'),
+            ('HarborPair', 'HarborPair', 'stop stored reg io image event', 'stop io reg stored image event', 'hbPass'),
+            ('HarborFeed', 'HarborFeed', 'voServe base rows hardware', 'voServe base (fun (a b : XTape) => rows b a) hardware', 'hbFeed'),
+            ('HarborSail', 'HarborSail', 'file cost watch arg start s run', 'file cost watch arg (event image ip) s run', 'hbSail'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

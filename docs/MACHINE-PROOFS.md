@@ -65,6 +65,11 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/LoadLink.form
 ./form --check scripts/kernel/machine/LoadRelease.form
 ./form --check scripts/kernel/machine/MirrorFull.form
+./form --check scripts/kernel/machine/VoyageLaw.form
+./form --check scripts/kernel/machine/JointLink.form
+./form --check scripts/kernel/machine/HarborChart.form
+./form --check scripts/kernel/machine/HarborLift.form
+./form --check scripts/kernel/machine/HarborFile.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -417,6 +422,49 @@ one Form invocation. Independent replay checks both exact declarations
 and receipts as well as the board and image consumers. Mutations switch
 event pages, reuse reset memory or PC, change a bank argument, or
 substitute a different byte window or table.
+
+### Applying the physical run to the loaded ELF
+
+`Harbored.form` applies [hbPlaced](../scripts/kernel/machine/HarborFile.form)
+to this build's `paidImage`. Its type names the ELF load addresses, zero
+range, actual CALL and return, target and end of text. It strengthens the
+paid proof rather than postulating a physical run. The original and
+relocated programs keep their two-way row and path correspondence. The
+strengthening takes place **inside** the elimination of the original
+[run](../scripts/kernel/machine/HarborUpgrade.form), so the row stock,
+CALL displacement and setup byte witness cannot be chosen again.
+
+* [hbChart](../scripts/kernel/machine/HarborChart.form) uses the same
+  `LDData`, `HeadChain` and `Assembled` inputs as the loader. It derives
+  finiteness of the header, constants and **concatenated** RX tape from
+  the checked chains. [hbReady](../scripts/kernel/machine/HarborReady.form)
+  obtains the joint installation from the execution's own `RXReport`.
+  This supplies the physical site in the window that protects setup,
+  native and generated code, the file header and read-only data.
+* [hbLift](../scripts/kernel/machine/HarborLift.form) keeps the load and
+  RX reports, the executions on both windows and the read-only invariants.
+  Only the last (paid execution and output) result is strengthened.
+  [hbExact](../scripts/kernel/machine/HarborExact.form) and
+  [hbDirect](../scripts/kernel/machine/HarborDirect.form) check the input
+  at `ODProfile` itself, with `kgDecode`, `kmDecode` and `NAvailable`.
+  The strengthened result uses the same `rxInstall` RAM, register file,
+  I/O, instruction pointer and initial CPU state.
+* [hbFeed](../scripts/kernel/machine/HarborFeed.form) takes the physical
+  and append proofs for the stock picked above. [hbSail](../scripts/kernel/machine/HarborSail.form)
+  uses the corresponding register controller and preserves the output
+  report. Take the persistent execution law above as the promotion:
+  this relates the paid boot and each granted extension without assuming
+  a second byte image or an independent execution history.
+
+The build checks these applications in eleven cuts. The terms are split
+at explicit types so the checker need not repeatedly expand the entire
+loaded image and both decoder trees. Independent replay requires the
+exact applications and every fresh receipt. Negative tests swap the RX
+halves, use I/O in place of RAM, shift the PC, exchange setup bytes or
+change the protected region, row stock or entry point. These proofs use
+the existing machine, layout, device, price and output premises; they
+do not prove that every instruction is granted or that devices, firmware
+and page tables always satisfy those premises.
 
 ### From Multiboot to the first generated instruction
 
