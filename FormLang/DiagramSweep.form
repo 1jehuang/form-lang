@@ -1,0 +1,162 @@
+import DiagramSolve
+
+# Permuting a row preserves every weighted count, even with repeated IDs.
+# The insertion split contributes exactly the same weight as at the head.
+theorem dspPermSum (w : Nat -> Nat) : forall (xs ys : dorRow), dorPerm xs ys ->
+    Eq Nat (drkSum w xs) (drkSum w ys) :=
+  let s := drkSum w;
+  let goal := fun (xs : dorRow) => forall (ys : dorRow), dorPerm xs ys -> Eq Nat (s xs) (s ys);
+  lind Nat goal
+    (fun (ys : dorRow) (h : Eq dorRow dEmpty ys) => @eq_congr dorRow Nat dEmpty ys s h)
+    (fun (x : Nat) (xs : dorRow) (ih : goal xs) =>
+      dor_perm_cases x xs (fun (ys : dorRow) => Eq Nat (s (dPut x xs)) (s ys))
+        (fun (a b : dorRow) (h : dorPerm xs (dCat a b)) =>
+          let n := add (s b) (s a);
+          have e : Eq Nat (s xs) n := @eq_trans Nat (s xs) (s (dCat a b)) n (ih (dCat a b) h) (drkSum_append w b a);
+          @eq_trans Nat (s (dPut x xs)) (add n (w x)) (s (dCat a (dPut x b)))
+            (add_eq2 (s xs) n (w x) (w x) e (eq_refl (w x)))
+            (@eq_trans Nat (add n (w x)) (add (s (dPut x b)) (s a)) (s (dCat a (dPut x b)))
+              (add_swap4 (s b) (s a) (w x) zero)
+              (@eq_symm Nat (s (dCat a (dPut x b))) (add (s (dPut x b)) (s a)) (drkSum_append w (dPut x b) a)))))
+
+# Pull any chosen member out of the row. The continuation is stronger
+# than a split: it may arbitrarily permute the residual row before putting
+# the chosen ID at the front. This matches eraseDupsF's recursion order.
+def dspMove (x : Nat) (row rest : dorRow) : Prop :=
+  forall (ys : dorRow), dorPerm rest ys -> dorPerm row (dPut x ys)
+
+theorem dspMovePast (x y : Nat) (row rest : dorRow) (h : dspMove x row rest) :
+    dspMove x (dPut y row) (dPut y rest) :=
+  dor_perm_cases y rest (fun (ys : dorRow) => dorPerm (dPut y row) (dPut x ys))
+    (fun (a b : dorRow) (p : dorPerm rest (dCat a b)) =>
+      dor_perm_intro y row (dPut x a) b (h (dCat a b) p))
+
+theorem dspExtract (x : Nat) (P : Prop) : forall (row : dorRow), Mem Nat x row ->
+    (forall (rest : dorRow), dspMove x row rest -> P) -> P :=
+  let step := fun (row : dorRow) => forall (rest : dorRow), dspMove x row rest -> P;
+  lind Nat (fun (row : dorRow) => Mem Nat x row -> step row -> P)
+    (fun (m : Falsity) (k : step dEmpty) => m P)
+    (fun (y : Nat) (ys : dorRow) (ih : Mem Nat x ys -> step ys -> P)
+        (m : Mem Nat x (dPut y ys)) (k : step (dPut y ys)) =>
+      m P
+        (fun (e : Eq Nat x y) => k ys (e (fun (z : Nat) => dspMove x (dPut z ys) ys)
+          (fun (out : dorRow) => dor_perm_intro x ys dEmpty out)))
+        (fun (t : Mem Nat x ys) => ih t (fun (rest : dorRow) (h : dspMove x ys rest) =>
+          k (dPut y rest) (dspMovePast x y ys rest h))))
+
+# Each ID occurs at most once. This is inherited from d_ranked, and is
+# required only of the actual layer, not of the contact stream.
+def dspThin (row : dorRow) : Prop := forall (i : Nat), Le (drkSum (delta i) row) one
+
+theorem dspThinPerm (xs ys : dorRow) (p : dorPerm xs ys) (h : dspThin xs) : dspThin ys :=
+  fun (i : Nat) => dspPermSum (delta i) xs ys p (fun (n : Nat) => Le n one) (h i)
+
+theorem dspThinTail (x : Nat) (xs : dorRow) (h : dspThin (dPut x xs)) : dspThin xs :=
+  fun (i : Nat) =>
+    let n := drkSum (delta i) xs;
+    le_trans n (add n (delta i x)) one (le_add_r n (delta i x)) (h i)
+
+theorem dspThinFresh (x : Nat) (xs : dorRow) (h : dspThin (dPut x xs)) : Not (Mem Nat x xs) :=
+  fun (m : Mem Nat x xs) => dspExtract x Falsity xs m (fun (rest : dorRow) (k : dspMove x xs rest) =>
+    let s := drkSum (delta x);
+    let e := pick_t Nat (beq x x) one zero (beq_refl x);
+    have z : Le (s xs) zero := e (fun (d : Nat) => Le (add (s xs) d) one) (h x);
+    have t : Le (s (dPut x rest)) zero :=
+      dspPermSum (delta x) xs (dPut x rest) (k rest (dor_perm_refl rest)) (fun (n : Nat) => Le n zero) z;
+    not_succ_le_zero (s rest) Falsity (e (fun (d : Nat) => Le (add (s rest) d) zero) t))
+
+# A stream may revisit a node many times. Each step consumes the selected
+# ID on the row side and *all* copies on the stream side.
+def dspSame (row stream : dorRow) : Prop :=
+  forall (i : Nat), Iff (Mem Nat i row) (Mem Nat i stream)
+
+theorem dspSamePerm (xs ys stream : dorRow) (p : dorPerm xs ys) (h : dspSame xs stream) : dspSame ys stream :=
+  fun (i : Nat) =>
+    let m := Mem Nat i;
+    let e := dor_perm_mem i xs ys p;
+    iff_intro (m ys) (m stream)
+      (fun (u : m ys) => mp (m xs) (m stream) (h i) (mpr (m xs) (m ys) e u))
+      (fun (u : m stream) => mp (m xs) (m ys) e (mpr (m xs) (m stream) (h i) u))
+
+theorem dspSkip (x i : Nat) (xs : dorRow) (ne : Holds (notB (beq x i))) (m : Mem Nat i (dPut x xs)) :
+    Mem Nat i xs :=
+  m (Mem Nat i xs)
+    (fun (e : Eq Nat i x) => not_use (beq x i) ne (beq_complete x i (@eq_symm Nat i x e)) (Mem Nat i xs))
+    (fun (t : Mem Nat i xs) => t)
+
+theorem dspSameRest (x : Nat) (rest tail : dorRow) (fresh : Not (Mem Nat x rest))
+    (h : dspSame (dPut x rest) (dPut x tail)) : dspSame rest (filter Nat (drkOther (beq x)) tail) :=
+  let p := drkOther (beq x);
+  let row := dPut x rest;
+  let stream := dPut x tail;
+  let next := filter Nat p tail;
+  fun (i : Nat) =>
+    let m := Mem Nat i;
+    let e := mem_filter Nat p i tail;
+    iff_intro (m rest) (m next)
+      (fun (u : m rest) =>
+        have ne : Holds (p i) := bit_cases (beq x i) (Holds (p i))
+          (fun (q : Holds (beq x i)) => fresh (@eq_symm Nat x i (beq_sound x i q)
+            (fun (z : Nat) => Mem Nat z rest) u) (Holds (p i)))
+          (fun (q : Same (beq x i) no) => pick_f Bit (beq x i) no yes q);
+        have v : m stream := mp (m row) (m stream) (h i) (mem_tail Nat i x rest u);
+        mpr (m next) (FiltP Nat p tail i) e (@and_intro (m tail) (Holds (p i)) (dspSkip x i tail ne v) ne))
+      (fun (u : m next) => mp (m next) (FiltP Nat p tail i) e u (m rest)
+        (fun (v : m tail) (ne : Holds (p i)) => dspSkip x i rest ne
+          (mpr (m row) (m stream) (h i) (mem_tail Nat i x tail v))))
+
+theorem dspEmptyPerm : forall (row : dorRow), (forall (i : Nat), Not (Mem Nat i row)) -> dorPerm row dEmpty :=
+  let absent := fun (row : dorRow) => forall (i : Nat), Not (Mem Nat i row);
+  lind Nat (fun (row : dorRow) => absent row -> dorPerm row dEmpty)
+    (fun (h : absent dEmpty) => dor_perm_refl dEmpty)
+    (fun (x : Nat) (xs : dorRow) (ih : absent xs -> dorPerm xs dEmpty) (h : absent (dPut x xs)) =>
+      h x (mem_head Nat x xs) (dorPerm (dPut x xs) dEmpty))
+
+# The fuel is the row width, often much smaller than the stream length.
+# A successful extraction removes one row member, so even highly connected
+# rows cannot exhaust this budget while an unvisited member remains.
+def dspFuel (n : Nat) (stream : dorRow) : Prop := forall (row : dorRow),
+  Le (dLen row) n -> dspThin row -> dspSame row stream -> dorPerm row (eraseDupsF Nat beq n stream)
+
+theorem dspConsume (n : Nat) (ih : forall (stream : dorRow), dspFuel n stream)
+    (x : Nat) (tail : dorRow) : dspFuel (succ n) (dPut x tail) :=
+  let stream := dPut x tail;
+  let next := filter Nat (drkOther (beq x)) tail;
+  let out := eraseDupsF Nat beq n next;
+  fun (row : dorRow) (bound : Le (dLen row) (succ n)) (thin : dspThin row) (same : dspSame row stream) =>
+    have m : Mem Nat x row := mpr (Mem Nat x row) (Mem Nat x stream) (same x) (mem_head Nat x tail);
+    dspExtract x (dorPerm row (dPut x out)) row m (fun (rest : dorRow) (k : dspMove x row rest) =>
+      let front := dPut x rest;
+      have p : dorPerm row front := k rest (dor_perm_refl rest);
+      have t : dspThin front := dspThinPerm row front p thin;
+      have b : Le (dLen rest) n := dor_perm_length row front p (fun (l : Nat) => Le l (succ n)) bound;
+      k out (ih next rest b (dspThinTail x rest t)
+        (dspSameRest x rest tail (dspThinFresh x rest t) (dspSamePerm row front stream p same))))
+
+theorem dspErase : forall (n : Nat) (stream : dorRow), dspFuel n stream :=
+  natInd (fun (n : Nat) => forall (stream : dorRow), dspFuel n stream)
+    (fun (stream row : dorRow) (b : Le (dLen row) zero) (t : dspThin row) (s : dspSame row stream) =>
+      dspEmptyPerm row (fun (i : Nat) (m : Mem Nat i row) => not_succ_le_zero zero Falsity
+        (le_trans one (dLen row) zero (drkPositive row (drkNonempty i row m)) b)))
+    (fun (n : Nat) (ih : forall (stream : dorRow), dspFuel n stream) =>
+      lind Nat (dspFuel (succ n))
+        (fun (row : dorRow) (b : Le (dLen row) (succ n)) (t : dspThin row) (s : dspSame row dEmpty) =>
+          dspEmptyPerm row (fun (i : Nat) => mp (Mem Nat i row) Falsity (s i)))
+        (fun (x : Nat) (tail : dorRow) (u : dspFuel (succ n) tail) => dspConsume n ih x tail))
+
+theorem dspContact (g : DGraph) (back : Bit) (prev row : dorRow) (thin : dspThin row) :
+    dorPerm row (dContact g back prev row) :=
+  let touched := fun (x : Nat) => filter Nat (dTouch g back x) row;
+  let seen := flatMap Nat Nat touched prev;
+  let stream := dCat seen row;
+  dspErase (dLen row) stream row (le_refl (dLen row)) thin (fun (i : Nat) =>
+    let m := Mem Nat i;
+    let e := mem_append Nat i row seen;
+    iff_intro (m row) (m stream)
+      (fun (v : m row) => mpr (m stream) (Or (m seen) (m row)) e (@or_inr (m seen) (m row) v))
+      (fun (v : m stream) => mp (m stream) (Or (m seen) (m row)) e v (m row)
+        (dor_flat_cases Nat Nat touched prev i (m row)
+          (fun (x : Nat) (u : Mem Nat x prev) (w : m (touched x)) =>
+            let p := dTouch g back x;
+            @and_left (m row) (Holds (p i)) (mp (m (touched x)) (FiltP Nat p row i) (mem_filter Nat p i row) w)))
+        (fun (u : m row) => u)))
