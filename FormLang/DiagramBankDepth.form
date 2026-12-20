@@ -1,0 +1,95 @@
+import DiagramBankRail
+
+def dkdGap (a b : DRect) : Prop := Le (add (dBottom a) dn16) (dTop b)
+def dkdBranch (a r b : DRect) : Prop :=
+  And (dspSized b dn12 six) (And (draLink a b) (And (dkdGap a b) (dkdGap b r)))
+
+def dkdEast (b c : DRect) : Prop := Le (add (dRight b) three) (dLeft c)
+
+# Each straight link overlaps the root by at least three units. Keep the
+# inequalities on edges so no subtraction is needed near the origin.
+theorem dkd_overlap {a r b : DRect} (B : dkdBranch a r b) :
+    And (Le (add (dLeft a) three) (dRight b)) (Le (add (dLeft b) three) (dRight a)) :=
+  let link := and_left (@and_right (dspSized b dn12 six) (And (draLink a b) (And (dkdGap a b) (dkdGap b r))) B);
+  let near := fun (x y : DRect) (h : draWithin x y) =>
+    @and_left (Le (add (dLeft x) three) (dRight y)) (Le (dRight y) (add (dLeft x) dn45)) h;
+  and_intro (near a b (@and_left (draWithin a b) (draWithin b a) link))
+    (near b a (@and_right (draWithin a b) (draWithin b a) link))
+
+# Three in a row would force the middle panel, both clearances and both
+# overlaps into the root's span: 3 + 3 + 24 + 3 + 3 > 24.
+theorem dkd_no_row {a r b c d : DRect} (P : Prop) (sa : dspSized a dn12 six)
+    (B : dkdBranch a r b) (C : dkdBranch a r c) (D : dkdBranch a r d)
+    (bc : dkdEast b c) (cd : dkdEast c d) : P :=
+  have size : And (And (Eq Nat (dHW c) dn12) (Eq Nat (dHH c) six)) (And (Le dn12 (dCX c)) (Le six (dCY c))) :=
+    @and_left (dspSized c dn12 six) (And (draLink a c) (And (dkdGap a c) (dkdGap c r))) C;
+  let halves := dspe_half (dCX c) (dHW c) dn12 (and_left (and_left size)) (and_left (and_right size));
+  have wide : Le (add (dLeft c) dn24) (dRight c) := dsn_step (and_left halves) (and_right halves);
+  let lo := @dsn_step (dLeft a) three (dRight b) three (dLeft c) (and_left (dkd_overlap B)) bc;
+  let hi := @dsn_step (dRight c) three (dLeft d) three (dRight a) cd (and_right (dkd_overlap D));
+  have span : Le (add (dLeft a) dn36) (dRight a) := dsn_step (dsn_step lo wide) hi;
+  not_lt_le (add (dLeft a) dn35) (dRight a) span
+    (le_trans (dRight a) (add (dLeft a) dn24) (add (dLeft a) dn35)
+      (dra_width a sa) (le_add_r (add (dLeft a) dn24) dn11)) P
+
+theorem dkd_tall {b : DRect} {w h : Nat} (size : dspSized b w h) :
+    Le (add (dTop b) (add h h)) (dBottom b) :=
+  let halves := dspe_height b w h size;
+  dsn_step (and_left halves) (and_right halves)
+
+# Either end of a vertical pair contributes a full panel and a flow gap.
+theorem dkd_limits {a r b : DRect} (B : dkdBranch a r b) :
+    And (Le (add (dBottom a) dn28) (dBottom b)) (Le (add (dTop b) dn28) (dTop r)) :=
+  have data : And (dspSized b dn12 six) (And (draLink a b) (And (dkdGap a b) (dkdGap b r))) := B;
+  let gaps := and_right (and_right data);
+  let size := dkd_tall (and_left data);
+  and_intro (@dsn_step (dBottom a) dn16 (dTop b) dn12 (dBottom b) (and_left gaps) size)
+    (@dsn_step (dTop b) dn12 (dBottom b) dn16 (dTop r) size (and_right gaps))
+
+# Vertical separation already proves the bound, in either order. Only
+# the two horizontal cases need any information about the third feeder.
+theorem dkd_pair {a r b c : DRect} (B : dkdBranch a r b) (C : dkdBranch a r c) (sep : dpnSeparated b c)
+    (bc : dkdEast b c -> Le (add (dBottom a) dn59) (dTop r))
+    (cb : dkdEast c b -> Le (add (dBottom a) dn59) (dTop r)) : Le (add (dBottom a) dn59) (dTop r) :=
+  let P := Le (add (dBottom a) dn59) (dTop r);
+  let below := fun (x y : DRect) => Le (add (dBottom x) three) (dTop y);
+  let stack := fun (x y : DRect) (X : dkdBranch a r x) (Y : dkdBranch a r y) (gap : below x y) =>
+    let top := @dsn_step (dBottom a) dn28 (dBottom x) three (dTop y) (and_left (dkd_limits X)) gap;
+    dsn_step top (and_right (dkd_limits Y));
+  sep P (fun (row : dspGap b c three) => row P bc cb)
+    (fun (col : Or (below b c) (below c b)) => col P (stack b c B C) (stack c b C B))
+
+theorem dkd_depth (a r l m h : DRect) (sa : dspSized a dn12 six)
+    (L : dkdBranch a r l) (M : dkdBranch a r m) (H : dkdBranch a r h)
+    (lm : dpnSeparated l m) (lh : dpnSeparated l h) (mh : dpnSeparated m h) :
+    Le (add (dBottom a) dn59) (dTop r) :=
+  let P := Le (add (dBottom a) dn59) (dTop r);
+  let left := dkd_pair L H lh;
+  let right := dkd_pair M H mh;
+  dkd_pair L M lm
+    (fun (x : dkdEast l m) => left
+      (fun (y : dkdEast l h) => right (dkd_no_row P sa L M H x) (dkd_no_row P sa L H M y))
+      (fun (y : dkdEast h l) => dkd_no_row P sa H L M y x))
+    (fun (x : dkdEast m l) => right
+      (fun (y : dkdEast m h) => left (dkd_no_row P sa M L H x) (dkd_no_row P sa M H L y))
+      (fun (y : dkdEast h m) => dkd_no_row P sa H M L y x))
+
+theorem dkd_axis (p : DPlan) (b : DRect) (size : dspSized b dn12 six) (pad : Holds (dPadded p b)) :
+    dsnAxis (dHeight p) (dTop b) (dBottom b) dn12 :=
+  let l := leb dInset (dLeft b);
+  let t := leb dInset (dTop b);
+  let r := leb (add (dRight b) dInset) (dWidth p);
+  let u := leb (add (dBottom b) dInset) (dHeight p);
+  @dsn_axis (dTop b) (dBottom b) dn12 (dHeight p) (dkd_tall size)
+    (land_r l t (land_l (andB l t) (andB r u) pad)) (land_r r u (land_r (andB l t) (andB r u) pad))
+
+# The feedback panel and sink enclose 16 + 12 + 59 + 20 + 16 units.
+# Their own heights and the two outer insets bring the total to 163.
+theorem dkd_height (p : DPlan) (f a r s : DRect)
+    (F : dspSized f dn12 six) (A : dspSized a dn12 six) (R : dspSized r dn18 dn10) (S : dspSized s dn12 six)
+    (fa : dkdGap f a) (depth : Le (add (dBottom a) dn59) (dTop r)) (rs : dkdGap r s)
+    (pf : Holds (dPadded p f)) (ps : Holds (dPadded p s)) : Le (add dn120 dn43) (dHeight p) :=
+  let first := @dsn_step (dBottom f) dn16 (dTop a) dn12 (dBottom a) fa (dkd_tall A);
+  let last := @dsn_step (dTop r) dn20 (dBottom r) dn16 (dTop s) (dkd_tall R) rs;
+  @dsn_flow (dHeight p) (dTop f) (dBottom f) dn12 (dTop s) (dBottom s) dn12
+    (dkd_axis p f F pf) (dkd_axis p s S ps) dn123 (dsn_step (dsn_step first depth) last)

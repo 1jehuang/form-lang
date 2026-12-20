@@ -1,0 +1,85 @@
+import DiagramBankRail
+
+def dkdOffset (r : DRect) (t : Nat) : Prop := Or (Le (add (dCX r) dn24) t) (Le (add t dn24) (dCX r))
+def dkdExact (r : DRect) (t : Nat) : Prop := Or (Eq Nat (add (dCX r) dn24) t) (Eq Nat (add t dn24) (dCX r))
+
+# A cap on the absolute displacement supplies the reverse inequality on
+# whichever side of the decision the rail occupies.
+theorem dkx_exact (r : DRect) (t : Nat) (rail : dkdOffset r t) (cap : Le (dqsDelta (dCX r) t) dn24) :
+    dkdExact r t :=
+  let c := dCX r;
+  let east := Eq Nat (add c dn24) t;
+  let west := Eq Nat (add t dn24) c;
+  let sides := dd_sides c t dn24 cap;
+  rail (dkdExact r t)
+    (fun (h : Le (add c dn24) t) => @or_inl east west
+      (le_antisymm (add c dn24) t h (add_comm dn24 c (Le t) (and_left sides))))
+    (fun (h : Le (add t dn24) c) => @or_inr east west
+      (le_antisymm (add t dn24) c h (add_comm dn24 t (Le c) (and_right sides))))
+
+theorem dkx_pair {a x b y : Nat} (left : Le a x) (right : Le b y) (cap : Le (add x y) (add a b)) :
+    And (Le x a) (Le y b) :=
+  and_intro
+    (add_le_cancel_r x a b (le_trans (add x b) (add x y) (add a b) (add_le_add_l b y x right) cap))
+    (add_le_cancel_l y b a (le_trans (add a y) (add x y) (add a b) (add_le_add_r a x left y) cap))
+
+# From the feedback bottom to the decision top costs 16 + 12 + 59.
+# The remaining charge is 20 + 4 + displacement. A tie leaves no slack
+# in either part, so it fixes both the depth and the rail offset.
+theorem dkd_detour (a r f : DRect) (t n : Nat)
+    (A : dspSized a dn12 six) (R : dspSized r dn18 dn10)
+    (fa : Le (add (dBottom f) dn16) (dTop a)) (depth : Le (add (dBottom a) dn59) (dTop r))
+    (rail : dkdOffset r t)
+    (dist : Le (add (dBottom r) (add four (dqsDelta (dCX r) t))) (add (dBottom f) n)) :
+    And (Le (add dn120 dn15) n) (Le n (add dn120 dn15) -> And (Le (dTop r) (add (dBottom a) dn59)) (dkdExact r t)) :=
+  let x := dBottom f;
+  let y := dTop r;
+  let d := dqsDelta (dCX r) t;
+  let suffix := add dn20 (add four d);
+  let floor := add dn120 dn15;
+  let ha := dspe_height a dn12 six A;
+  let hr := dspe_height r dn18 dn10 R;
+  have first : Le (add x dn28) (dBottom a) := dsn_step fa (dsn_step (and_left ha) (and_right ha));
+  have stem : Le (add x dn87) y := dsn_step first depth;
+  have cost : Le (add y suffix) (add x n) := dsn_step (dsn_step (and_left hr) (and_right hr)) dist;
+  let axis := dspdg_axis (dCX r) t dn24;
+  have dx : Le dn24 d := rail (Le dn24 d) (and_left axis) (and_right axis);
+  have tail : Le dn48 suffix := add_le_add_l dn28 (add four d) dn20 (add_le_add_l dn24 d four dx);
+  have lower : Le floor n := add_le_cancel_l floor n x (le_trans (add x floor) (add y suffix) (add x n)
+    (add_le_add (add x dn87) y dn48 suffix stem tail) cost);
+  @and_intro (Le floor n) (Le n floor -> And (Le y (add (dBottom a) dn59)) (dkdExact r t)) lower
+    (fun (cap : Le n floor) =>
+      let sharp := dkx_pair stem tail (le_trans (add y suffix) (add x n) (add x floor) cost (add_le_add_l n floor x cap));
+      let short := add_le_cancel_l (add four d) dn28 dn20 (and_right sharp);
+      and_intro (le_trans y (add x dn87) (add (dBottom a) dn59) (and_left sharp)
+        (add_le_add_r (add x dn28) (dBottom a) first dn59))
+        (dkx_exact r t rail (add_le_cancel_l d dn24 four short)))
+
+theorem dkx_edges (p : DPlan) (b : DRect) (pad : Holds (dPadded p b)) :
+    And (Le dInset (dLeft b)) (Le (add (dRight b) dInset) (dWidth p)) :=
+  let l := leb dInset (dLeft b);
+  let t := leb dInset (dTop b);
+  let r := leb (add (dRight b) dInset) (dWidth p);
+  let u := leb (add (dBottom b) dInset) (dHeight p);
+  and_intro (land_l l t (land_l (andB l t) (andB r u) pad)) (land_l r u (land_r (andB l t) (andB r u) pad))
+
+# The opposite panel reaches 30 units from the centre. The rail reaches
+# 24 the other way and docks strictly inside the feedback panel. Pad the
+# resulting 55-unit interval at its two enclosing edges, not at the rail.
+theorem dkd_width (p : DPlan) (r f w e : DRect) (t : Nat)
+    (pf : Holds (dPadded p f)) (pw : Holds (dPadded p w)) (pe : Holds (dPadded p e))
+    (dock : dvrInset f t) (side : dkdExact r t)
+    (span : And (Eq Nat (add (dCX r) dn24) t -> Le (add (dLeft w) dn30) (dCX r))
+        (Eq Nat (add t dn24) (dCX r) -> Le (add (dCX r) dn30) (dRight e))) : Le dn71 (dWidth p) :=
+  let c := dCX r;
+  have inside : And (Le (add (dLeft f) one) t) (Le (add t one) (dRight f)) := dock;
+  let frame := fun (a b : DRect) (pa : Holds (dPadded p a)) (pb : Holds (dPadded p b))
+      (run : Le (add (dLeft a) dn55) (dRight b)) =>
+    dsn_single (dsn_axis (dWidth p) run (and_left (dkx_edges p a pa)) (and_right (dkx_edges p b pb)));
+  side (Le dn71 (dWidth p))
+    (fun (h : Eq Nat (add c dn24) t) =>
+      have reach : Le (add (dLeft w) dn30) c := and_left span h;
+      frame w f pw pf (dsn_step (dsn_step reach (le_of_eq (add c dn24) t h)) (and_right inside)))
+    (fun (h : Eq Nat (add t dn24) c) =>
+      have reach : Le (add c dn30) (dRight e) := and_right span h;
+      frame f e pf pe (dsn_step (dsn_step (and_left inside) (le_of_eq (add t dn24) c h)) reach))

@@ -1,0 +1,150 @@
+import DiagramBankRail
+
+def dkcWindow (a r v : DRect) : Prop := And (dspSized v dn12 six)
+  (And (Le (add (dBottom a) dn16) (dTop v)) (Le (add (dBottom v) dn16) (dTop r)))
+def dkcLane (r b v : DRect) (u : Nat) : Prop := And (dpnSeparated b v)
+  (And (dbaBefore v b -> draClear u v) (dbaBefore b v -> draClear (dCX r) v))
+
+theorem dkc_size {a r v : DRect} (V : dkcWindow a r v) : dspSized v dn12 six :=
+  @and_left (dspSized v dn12 six)
+    (And (Le (add (dBottom a) dn16) (dTop v)) (Le (add (dBottom v) dn16) (dTop r))) V
+
+theorem dkc_tall (v : DRect) (size : dspSized v dn12 six) : Le (add (dTop v) dn12) (dBottom v) :=
+  let parts := dspe_height v dn12 six size;
+  dsn_step (and_left parts) (and_right parts)
+
+# A horizontal gap clears any inset dock. Only a vertical gap needs the
+# clearance of an actual leg, or a proof that this ordering cannot occur.
+theorem dkc_guard (b v : DRect) (x : Nat) (dock : dvrInset b x) (sep : dpnSeparated b v)
+    (up : dbaBefore v b -> draClear x v) (down : dbaBefore b v -> draClear x v) : draClear x v :=
+  let lo := Le (add x two) (dLeft v);
+  let hi := Le (add (dRight v) two) x;
+  let drop := fun (s t : Nat) => le_trans s (add s two) t (le_add_r s two);
+  have inside : And (Lt (dLeft b) x) (Lt x (dRight b)) := dock;
+  sep (draClear x v)
+    (fun (h : dspGap b v three) => h (draClear x v)
+      (fun (g : Le (add (dRight b) three) (dLeft v)) => @or_inl lo hi
+        (drop (add x two) (dLeft v) (@dsn_step x one (dRight b) three (dLeft v) (and_right inside) g)))
+      (fun (g : Le (add (dRight v) three) (dLeft b)) => @or_inr lo hi
+        (drop (add (dRight v) two) x (@dsn_step (dRight v) three (dLeft b) one x g (and_left inside)))))
+    (fun (h : Or (Le (add (dBottom b) three) (dTop v)) (Le (add (dBottom v) three) (dTop b))) =>
+      h (draClear x v)
+        (fun (g : Le (add (dBottom b) three) (dTop v)) => down (drop (succ (dBottom b)) (dTop v) g))
+        (fun (g : Le (add (dBottom v) three) (dTop b)) => up (drop (succ (dBottom v)) (dTop b) g)))
+
+# Relative to the root's bottom every wing has bottom >= 28 and
+# top <= 31. An early center therefore has a clear exit,
+# a late one a clear entry. The same choice works for both wings.
+theorem dkc_tracks (a r b v : DRect) (u : Nat) (height : Le (dTop r) (add (dBottom a) dn59))
+    (V : dkcWindow a r v) (entry : dvrInset b u) (exit : dvrInset b (dCX r)) (lane : dkcLane r b v u) :
+    And (Le (dTop b) (add (dBottom a) dn28) -> draClear (dCX r) v)
+        (Le (add (dBottom a) dn31) (dBottom b) -> draClear u v) :=
+  let y := dBottom a;
+  let c := dCX r;
+  have gaps : And (Le (add y dn16) (dTop v)) (Le (add (dBottom v) dn16) (dTop r)) :=
+    @and_right (dspSized v dn12 six) (And (Le (add y dn16) (dTop v)) (Le (add (dBottom v) dn16) (dTop r))) V;
+  have route : And (dpnSeparated b v) (And (dbaBefore v b -> draClear u v) (dbaBefore b v -> draClear c v)) := lane;
+  let tall := dkc_tall v (dkc_size V);
+  have end : Le (add y dn28) (dBottom v) := dsn_step (and_left gaps) tall;
+  have start : Le (dTop v) (add y dn31) := add_le_cancel_r (dTop v) (add y dn31) dn28
+    (le_trans (add (dTop v) dn28) (dTop r) (add y dn59) (dsn_step tall (and_right gaps)) height);
+  @and_intro (Le (dTop b) (add y dn28) -> draClear c v) (Le (add y dn31) (dBottom b) -> draClear u v)
+    (fun (early : Le (dTop b) (add y dn28)) => dkc_guard b v c exit (and_left route)
+      (fun (h : dbaBefore v b) => not_lt_le (dBottom v) (dTop b) h
+        (le_trans (dTop b) (add y dn28) (dBottom v) early end) (draClear c v)) (and_right (and_right route)))
+    (fun (late : Le (add y dn31) (dBottom b)) => dkc_guard b v u entry (and_left route) (and_left (and_right route))
+      (fun (h : dbaBefore b v) => not_lt_le (dBottom b) (dTop v) h
+        (le_trans (dTop v) (add y dn31) (dBottom b) start late) (draClear u v)))
+
+# Two inset docks cannot be 24 units apart. The common clear column
+# must therefore lie to the right of the west wing and left of the east.
+theorem dkc_near (b : DRect) (width : Le (dRight b) (add (dLeft b) dn24)) (x y : Nat)
+    (X : dvrInset b x) (Y : dvrInset b y) : Le y (add x dn23) :=
+  have left : Lt (dLeft b) x := @and_left (Lt (dLeft b) x) (Lt x (dRight b)) X;
+  have right : Lt y (dRight b) := @and_right (Lt (dLeft b) y) (Lt y (dRight b)) Y;
+  le_trans y (dRight b) (add x dn23) (lt_le y (dRight b) right)
+    (le_trans (dRight b) (add (dLeft b) dn24) (add x dn23) width (add_le_add_r (succ (dLeft b)) x left dn23))
+
+theorem dkc_between (w b e : DRect) (c : Nat) (size : dspSized b dn12 six) (exit : dvrInset b c)
+    (west : Le (add (dLeft w) dn22) c) (east : Le (add c dn22) (dRight e))
+    (x : Nat) (dock : dvrInset b x) (L : draClear x w) (R : draClear x e) : Le (add (dRight w) four) (dLeft e) :=
+  let near := dkc_near b (dra_width b size);
+  let lo := Le (add (dRight w) two) x;
+  let hi := Le (add x two) (dLeft e);
+  @dsn_step (dRight w) two x two (dLeft e)
+    (L lo (fun (h : Le (add x two) (dLeft w)) => not_lt_le (add x dn23) c
+      (@dsn_step x two (dLeft w) dn22 c h west) (near x c dock exit) lo) (fun (h : lo) => h))
+    (R hi (fun (h : hi) => h) (fun (h : Le (add (dRight e) two) x) => not_lt_le (add c dn23) x
+      (@dsn_step c dn22 (dRight e) two x east h) (near c x exit dock) hi))
+
+theorem dkc_halves (v : DRect) (w h : Nat) (size : dspSized v w h) :
+    And (Eq Nat (add (dLeft v) w) (dCX v)) (Eq Nat (add (dCX v) w) (dRight v)) :=
+  let c := dCX v;
+  have dims : And (And (Eq Nat (dHW v) w) (Eq Nat (dHH v) h)) (And (Le w c) (Le h (dCY v))) := size;
+  @eq_symm Nat (dHW v) w (and_left (and_left dims))
+    (fun (k : Nat) => And (Eq Nat (add (natSub c k) w) c) (Eq Nat (add c w) (add c k)))
+    (and_intro (sub_add_le w c (and_left (and_right dims))) (eq_refl (add c w)))
+
+theorem dkc_wide (v : DRect) (size : dspSized v dn12 six) : Le (add (dLeft v) dn24) (dRight v) :=
+  let halves := dkc_halves v dn12 six size;
+  and_right halves (Le (add (dLeft v) dn24))
+    (and_left halves (fun (x : Nat) => Le (add (dLeft v) dn24) (add x dn12)) (le_refl (add (dLeft v) dn24)))
+
+# The common column forces 24 + 4 + 24 even without a return rail.
+theorem dkc_bank (a r w b e : DRect) (u : Nat) (height : Le (dTop r) (add (dBottom a) dn59))
+    (W : dkcWindow a r w) (B : dkcWindow a r b) (E : dkcWindow a r e)
+    (west : Le (add (dLeft w) dn22) (dCX r)) (east : Le (add (dCX r) dn22) (dRight e))
+    (entry : dvrInset b u) (exit : dvrInset b (dCX r)) (L : dkcLane r b w u) (R : dkcLane r b e u) :
+    Le (add (dLeft w) dn52) (dRight e) :=
+  let y := dBottom a;
+  let left := dkc_tracks a r b w u height W entry exit L;
+  let right := dkc_tracks a r b e u height E entry exit R;
+  let between := dkc_between w b e (dCX r) (dkc_size B) exit west east;
+  let gap := Le (add (dRight w) four) (dLeft e);
+  have room : Le (add (dRight w) four) (dLeft e) := le_total (dTop b) (add y dn28) gap
+    (fun (h : Le (dTop b) (add y dn28)) => between (dCX r) exit (and_left left h) (and_left right h))
+    (fun (h : Le (add y dn28) (dTop b)) =>
+      let late := le_trans (add y dn31) (add y dn40) (dBottom b) (le_add_r (add y dn31) dn9)
+        (dsn_step h (dkc_tall b (dkc_size B)));
+      between u entry (and_right left late) (and_right right late));
+  dsn_step (dsn_step (dkc_wide w (dkc_size W)) room) (dkc_wide e (dkc_size E))
+
+# A side approach bounds the near edge by 20, preventing that wing
+# from lying entirely beyond the rail at 24. Two more units are reserved
+# for rail clearance, leaving at least 52 - 22 on the opposite side.
+theorem dkc_span (a r w b e : DRect) (t u : Nat)
+    (hub : dspSized r dn18 dn10) (height : Le (dTop r) (add (dBottom a) dn59))
+    (W : dkcWindow a r w) (B : dkcWindow a r b) (E : dkcWindow a r e)
+    (west : Le (add (dLeft w) four) (dLeft r)) (east : Le (add (dRight r) four) (dRight e))
+    (ww : Le (dLeft r) (add (dRight w) two)) (ew : Le (dLeft e) (add (dRight r) two))
+    (entry : dvrInset b u) (exit : dvrInset b (dCX r)) (L : dkcLane r b w u) (R : dkcLane r b e u)
+    (cw : draClear t w) (cb : draClear t b) (ce : draClear t e) :
+    And (Eq Nat (add (dCX r) dn24) t -> Le (add (dLeft w) dn30) (dCX r))
+        (Eq Nat (add t dn24) (dCX r) -> Le (add (dCX r) dn30) (dRight e)) :=
+  let c := dCX r;
+  let wl := dLeft w;
+  let wr := dRight w;
+  let el := dLeft e;
+  let er := dRight e;
+  let halves := dkc_halves r dn18 dn10 hub;
+  let onRight := @eq_symm Nat (add c dn18) (dRight r) (and_right halves);
+  have left : Le (add wl dn22) c := and_left halves (Le (add wl dn22))
+    (add_le_add_r (add wl four) (dLeft r) west dn18);
+  have right : Le (add c dn22) er := onRight (fun (x : Nat) => Le (add x four) er) east;
+  let width := dkc_bank a r w b e u height W B E left right entry exit L R;
+  have nearW : Le c (add wr dn20) := and_left halves (fun (x : Nat) => Le x (add wr dn20))
+    (add_le_add_r (dLeft r) (add wr two) ww dn18);
+  have nearE : Le el (add c dn20) := onRight (fun (x : Nat) => Le el (add x two)) ew;
+  let outside := fun (x y : Nat) (near : Le y (add x dn20)) (far : Le (add x dn26) y) =>
+    not_lt_le (add x dn25) y far (le_trans y (add x dn20) (add x dn25) near (le_add_r (add x dn20) five));
+  let westSpan := Le (add wl dn30) c;
+  let eastSpan := Le (add c dn30) er;
+  @and_intro (Eq Nat (add c dn24) t -> westSpan) (Eq Nat (add t dn24) c -> eastSpan)
+    (fun (rail : Eq Nat (add c dn24) t) =>
+      @eq_symm Nat (add c dn24) t rail (fun (x : Nat) => draClear x e) ce westSpan
+        (fun (bad : Le (add c dn26) el) => outside c el nearE bad westSpan)
+        (fun (ok : Le (add er two) (add c dn24)) => add_le_cancel_r (add wl dn30) c dn24 (dsn_step width ok)))
+    (fun (rail : Eq Nat (add t dn24) c) => cw eastSpan
+      (fun (ok : Le (add t two) wl) => rail (fun (x : Nat) => Le (add x dn30) er) (dsn_step ok width))
+      (fun (bad : Le (add wr two) t) => outside wr c nearW
+        (rail (Le (add wr dn26)) (add_le_add_r (add wr two) t bad dn24)) eastSpan))

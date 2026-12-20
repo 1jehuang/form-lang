@@ -1,0 +1,88 @@
+import DiagramBankRail
+
+# Swapping the two outward endpoint readings preserves the room check,
+# including the special contact alternative for a two-point wire.
+theorem dkm_swap (v : DRect) (s t : dcvLeg) (n : Nat) (xs : List DPoint)
+    (box : dbcBoxOK n s t xs v) : dbcBoxOK n t s xs v :=
+  let A := dbcAvoids zero two v s;
+  let B := dbcAvoids zero two v t;
+  let C := dbcContactOK v s;
+  let D := dbcContactOK v t;
+  let pair := And B A;
+  let direct := And (Eq Nat n two) (Or D C);
+  let inside := dcvAligned DPoint DPoint (dbcAvoids two two v) xs (tailL DPoint xs);
+  have data : And (Or (And A B) (And (Eq Nat n two) (Or C D))) inside := box;
+  @and_intro (Or pair direct) inside (and_left data (Or pair direct)
+    (fun (h : And A B) => @or_inl pair direct (and_intro (and_right h) (and_left h)))
+    (fun (h : And (Eq Nat n two) (Or C D)) => @or_inr pair direct
+      (@and_intro (Eq Nat n two) (Or D C) (and_left h) (and_right h (Or D C) (@or_inr D C) (@or_inl D C))))) (and_right data)
+
+theorem dkm_corridor (p : DPlan) (a b : DRect) (w : DWire) (room : darRoom p w)
+    (walk : dpaWalk (dbpFirst w) (dbpLast w) zero (dqsDistance w))
+    (top : Eq Nat (dY (dcvA (dbpFirst w))) (dBottom a)) (bot : Eq Nat (dY (dcvA (dbpLast w))) (dTop b))
+    (same : Eq Nat (dX (dcvA (dbpFirst w))) (dX (dcvA (dbpLast w)))) :
+    dbaCorridor p a b (dX (dcvA (dbpLast w))) :=
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let n := length DPoint (dPath w);
+  let xs := dbcInner (dPath w);
+  fun (v : DRect) (mem : Mem DRect v (dBoxes p)) (av : dbaBefore a v) (vb : dbaBefore v b) =>
+    same (fun (x : Nat) => draClear x v)
+      (dvf_clear v t s (dqsDistance w) n xs (dkm_swap v s t n xs (room v mem)) walk
+        (@eq_symm Nat (dY (dcvA t)) (dTop b) bot (Lt (dBottom v)) vb)
+        (@eq_symm Nat (dY (dcvA s)) (dBottom a) top (fun (y : Nat) => Lt y (dTop v)) av) same)
+
+# The north ray is read backwards. Its origin is at the decision's
+# top center and is also the far end of the feeder's outward leg.
+theorem dkm_north (p : DPlan) (b r : DRect) (z : DWire) (br : dbaBefore b r)
+    (end : dbpIn r b z dBT) (room : darRoom p z) (hit : Eq Nat (dqsTurns z) zero) :
+    And (dvrInset b (dCX r)) (dbaCorridor p b r (dCX r)) :=
+  let s := dbpFirst z;
+  let t := dbpLast z;
+  let a := dcvA s;
+  let q := dcvA t;
+  let c := dqsDistance z;
+  have data : And (dbpRay r dBT three t) (And (dbcNormal dBox b one s) (dpaWalk t s (dqsTurns z) c)) := end;
+  have ray : And (And (Eq Nat (dX q) (dCX r)) (Eq Nat (dX (dcvB t)) (dX q)))
+      (And (Eq Nat (dY q) (dTop r)) (Le (add (dY (dcvB t)) three) (dY q))) := and_left data;
+  let walk := hit (fun (n : Nat) => dpaWalk t s n c) (and_right (and_right data));
+  let join := dvf_join t s c walk;
+  let top := and_left (and_right ray);
+  have same : Eq Nat (dX a) (dX q) :=
+    and_left join (fun (u : DPoint) => Eq Nat (dX u) (dX q)) (and_right (and_left ray));
+  have peer : dspPeer b no one a q := and_right join (dspPeer b no one a) (and_left (and_right data));
+  have dock : And (Eq Nat (dY a) (dBottom b)) (dvrInset b (dX q)) :=
+    and_right (dvr_peer b no a q peer) (@eq_symm Nat (dY q) (dTop r) top (Lt (dBottom b)) br);
+  and_left (and_left ray) (fun (x : Nat) => And (dvrInset b x) (dbaCorridor p b r x))
+    (and_intro (and_right dock) (dkm_corridor p b r z room (dpa_reverse t s zero c walk) (and_left dock) top same))
+
+def dkmThrough (p : DPlan) (a r b : DRect) (u : Nat) : Prop :=
+  And (dvrInset b u) (And (dvrInset b (dCX r))
+    (forall (v : DRect), Mem DRect v (dBoxes p) -> dbaBefore a v -> dbaBefore v r ->
+      And (dbaBefore v b -> draClear u v) (dbaBefore b v -> draClear (dCX r) v)))
+
+theorem dkm_through (p : DPlan) (a r b : DRect) (w z : DWire)
+    (ab : dbaBefore a b) (br : dbaBefore b r)
+    (start : darArrow a b dRound dBox w) (end : dbpIn r b z dBT)
+    (room : darRoom p w) (roomZ : darRoom p z)
+    (line : Eq Nat (dqsTurns w) zero) (hit : Eq Nat (dqsTurns z) zero) : Ex Nat (dkmThrough p a r b) :=
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let u := dX (dcvA t);
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  start (Ex Nat (dkmThrough p a r b)) (fun (k : Nat) (pos : Le one k) (extra : Le one n -> Le two k)
+      (walk : dpaWalk s t n c) (first : dprHas w s) (last : dprHas w t)
+      (src : dbcNormal dRound a k s) (dst : dbcNormal dBox b three t) =>
+    let path := line (fun (m : Nat) => dpaWalk s t m c) walk;
+    let aligned := dvf_line a b yes no s t c ab path (dsp_reduce dRound a k one s pos src)
+      (dsp_reduce dBox b three one t (le_zero two) dst);
+    let loc := and_right (and_right aligned);
+    let upper := dkm_corridor p a b w room path (and_left aligned) (and_left (and_right aligned)) (and_left loc);
+    let lower := dkm_north p b r z br end roomZ hit;
+    have clear : forall (v : DRect), Mem DRect v (dBoxes p) -> dbaBefore a v -> dbaBefore v r ->
+        And (dbaBefore v b -> draClear u v) (dbaBefore b v -> draClear (dCX r) v) :=
+      fun (v : DRect) (mem : Mem DRect v (dBoxes p)) (av : dbaBefore a v) (vr : dbaBefore v r) =>
+        @and_intro (dbaBefore v b -> draClear u v) (dbaBefore b v -> draClear (dCX r) v)
+          (upper v mem av) (fun (bv : dbaBefore b v) => and_right lower v mem bv vr);
+    @ex_intro Nat (dkmThrough p a r b) u (and_intro (and_right (and_right loc)) (and_intro (and_left lower) clear)))

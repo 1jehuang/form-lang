@@ -1,0 +1,146 @@
+import DiagramBankRail
+
+def dkgRail (p : DPlan) (r f : DRect) (w : DWire) (t : Nat) : Prop :=
+  And (dvrInset f t) (And (draClear t r)
+    (And (forall (b : DRect), Mem DRect b (dBoxes p) -> dbaBefore f b -> dbaBefore b r -> draClear t b)
+      (Le (add (dBottom r) (add four (dqsDelta (dCX r) t))) (add (dBottom f) (dqsDistance w)))))
+
+# The positive south ray rules out both a level and an upward normal.
+# Keep the two-unit outward margin that the arrow pays before a bend.
+theorem dkg_run (r : DRect) (a u : DPoint) (south : Lt (dY a) (dY u))
+    (start : dbcNormal dDiamond r two (dpaSeg a u)) : Le (add (dY a) two) (dY u) :=
+  let y := dY a;
+  let Y := dY u;
+  let T := dTop r;
+  let B := dBottom r;
+  let run := fun (t : Nat) => Le (add t two) Y;
+  start (run y)
+    (fun (h : And (dbcOutward two (dLeft r) (dRight r) (dX a) (dX u))
+        (And (Eq Nat y Y) (Eq Nat y (dCY r)))) =>
+      lt_irrefl Y (run y) (and_left (and_right h) (fun (t : Nat) => Lt t Y) south))
+    (fun (v : And (dbcOutward two T B y Y) (And (Eq Nat (dX a) (dX u)) (Eq Nat (dX a) (dCX r)))) =>
+      dspn_face two T B y Y (and_left v) (fun (t : Nat) => Lt t Y -> run t)
+        (fun (up : Le (add Y two) T) (down : Lt T Y) => not_lt_le T Y down
+          (le_trans Y (add Y two) T (le_add_r Y two) up) (run T))
+        (fun (step : run B) (down : Lt B Y) => step) south)
+
+# Charge two on the outbound leg and two more on the way back. Keep
+# the horizontal displacement separate in the tail-first path score.
+theorem dkg_price (r f d x y z : Nat) (start : Le two x) (across : Le d y)
+    (back : Le (add r two) (add f z)) : Le (add r (add four d)) (add f (add (add z y) x)) :=
+  let pack := fun (a b c e : Nat) => eq_trans (add_assoc a b (add c e))
+    (@eq_congr Nat Nat (add b (add c e)) (add (add b c) e) (add a) (eq_symm (add_assoc b c e)));
+  rw_le (add (add r two) (add two d)) (add (add f z) (add y x))
+    (add r (add four d)) (add f (add (add z y) x)) (pack r two two d) (pack f z y x)
+    (add_le_add (add r two) (add f z) (add two d) (add y x) back (dsn_vertical start across))
+
+# A southbound first leg forces the middle run to be level. Thus the
+# elbow of the reversed terminal leg is below the decision, and reaching
+# its column costs the displacement from the diamond's centre line.
+theorem dkg_path (r : DRect) (s t : dcvLeg) (c : Nat) (walk : dpaWalk s t two c)
+    (ray : dbpRay r dTB one s) (start : dbcNormal dDiamond r two s) :
+    And (Lt (dBottom r) (dY (dcvB t)))
+      (Le (add (dBottom r) (add four (dqsDelta (dCX r) (dX (dcvB t))))) (add (dY (dcvA t)) c)) :=
+  let R := dBottom r;
+  let C := dCX r;
+  let P := fun (i j : dcvLeg) (k : Nat) => dbpRay r dTB one i -> dbcNormal dDiamond r two i ->
+    And (Lt R (dY (dcvB j))) (Le (add R (add four (dqsDelta C (dX (dcvB j))))) (add (dY (dcvA j)) k));
+  walk (fun (i j : dcvLeg) (n k : Nat) => Eq Nat n two -> P i j k)
+    (fun (a z : DPoint) => zero_ne_succ one (P (dpaSeg a z) (dpaSeg z a) (dspLeg a z)))
+    (fun (a u z : DPoint) (turn : dspTurn a u z) (e : Eq Nat one two) =>
+      zero_ne_succ zero (P (dpaSeg a u) (dpaSeg z u) (add (dspLeg u z) (dspLeg a u))) (succ_inj zero one e))
+    (fun (a u v z : DPoint) (first : dspTurn a u v) (last : dspTurn u v z) (axis : dcvOrthogonal (dpaSeg u v))
+        (e : Eq Nat two two) (south : dspRay r dTB one a u) (normal : dbcNormal dDiamond r two (dpaSeg a u)) =>
+      let y := dY a;
+      let Y := dY u;
+      let V := dY v;
+      let F := dY z;
+      have data : And (And (Eq Nat (dX a) C) (Eq Nat (dX u) (dX a))) (And (Eq Nat y R) (Lt y Y)) := south;
+      let step := and_right (and_right data);
+      let run := dkg_run r a u step normal;
+      have level : Eq Nat Y V := first (Eq Nat Y V)
+        (fun (h : And (Eq Nat (dX a) (dX u)) (Eq Nat Y V)) => and_right h)
+        (fun (h : And (Eq Nat y Y) (Eq Nat (dX u) (dX v))) =>
+          lt_irrefl Y (Eq Nat Y V) (and_left h (fun (p : Nat) => Lt p Y) step));
+      have below : Le (add R two) V := level (Le (add R two))
+        (and_left (and_right data) (fun (p : Nat) => Le (add p two) Y) run);
+      have center : Eq Nat (dX u) C := eq_trans (and_right (and_left data)) (and_left (and_left data));
+      have reach : Le V (add F (dspLeg v z)) := add_comm (dspLeg v z) F (Le V)
+        (and_right (dd_sides V F (dspLeg v z) (dspe_dy v z)));
+      and_intro (dspn_strict two R V (le_zero one) below)
+        (dkg_price R F (dqsDelta C (dX v)) (dspLeg a u) (dspLeg u v) (dspLeg v z)
+          (le_trans two (dqsDelta y Y) (dspLeg a u) (dspe_forward y Y run) (dspe_dy a u))
+          (center (fun (x : Nat) => Le (dqsDelta x (dX v)) (dspLeg u v)) (dspe_dx u v))
+          (le_trans (add R two) V (add F (dspLeg v z)) below reach)))
+    (fun (i j : dcvLeg) (n k : Nat) (e : Eq Nat (succ (succ (succ n))) two) =>
+      succ_ne_zero n (P i j k) (succ_inj (succ n) zero (succ_inj (succ (succ n)) one e)))
+    (eq_refl two) ray start
+
+# A bent path cannot use the two-contact exception. If the terminal
+# leg straddles the panel vertically, its elbow must clear a side by two.
+theorem dkg_clear (b : DRect) (s t : dcvLeg) (n : Nat) (ts : List DPoint)
+    (bent : Not (Eq Nat n two)) (box : dbcBoxOK n s t ts b)
+    (above : Lt (dY (dcvA t)) (dTop b)) (below : Lt (dBottom b) (dY (dcvB t))) : draClear (dX (dcvB t)) b :=
+  let enter := dbcAvoids zero two b s;
+  let leave := dbcAvoids zero two b t;
+  let contact := Or (dbcContactOK b s) (dbcContactOK b t);
+  let direct := And (Eq Nat n two) contact;
+  let inside := dcvAligned DPoint DPoint (dbcAvoids two two b) ts (tailL DPoint ts);
+  have safe : leave := @and_left (Or (And enter leave) direct) inside box leave
+    (fun (h : And enter leave) => and_right h)
+    (fun (h : direct) => bent (@and_left (Eq Nat n two) contact h) leave);
+  let x := dX (dcvA t);
+  let X := dX (dcvB t);
+  let y := dY (dcvA t);
+  let Y := dY (dcvB t);
+  let T := dTop b;
+  let B := dBottom b;
+  let left := Le (add X two) (dLeft b);
+  let right := Le (add (dRight b) two) X;
+  let P := draClear X b;
+  safe P
+    (fun (h : dbcBeyond zero two x X (dLeft b) (dRight b)) => h P
+      (fun (p : And (Le x (dLeft b)) left) => @or_inl left right (and_right p))
+      (fun (p : And (Le (dRight b) x) right) => @or_inr left right (and_right p)))
+    (fun (h : dbcBeyond zero two y Y T B) => h P
+      (fun (p : And (Le y T) (Le (add Y two) T)) => not_lt_le B Y below
+        (le_trans Y T B (le_trans Y (add Y two) T (le_add_r Y two) (and_right p)) (dvf_span b)) P)
+      (fun (p : And (Le B y) (Le (add B two) Y)) => not_lt_le y T above
+        (le_trans T B y (dvf_span b) (and_left p)) P))
+
+theorem dkg_rail (p : DPlan) (r f : DRect) (w : DWire)
+    (mem : Mem DRect r (dBoxes p)) (before : dbaBefore f r) (turns : Eq Nat (dqsTurns w) two)
+    (len : Eq Nat (dqsTurns w) (pred (pred (length DPoint (dPath w)))))
+    (arrow : darArrow r f dDiamond dBox w) (out : dbpOut r f no w dTB) (room : darRoom p w) : Ex Nat (dkgRail p r f w) :=
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let x := dX (dcvB t);
+  let y := dY (dcvA t);
+  let Y := dY (dcvB t);
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  let m := length DPoint (dPath w);
+  let R := dBottom r;
+  let F := dBottom f;
+  have data : And (dbpRay r dTB one s) (And (dbcNormal dBox f three t) (dpaWalk s t n c)) := out;
+  have bend : Le one n := @eq_symm Nat n two turns (Le one) (le_zero one);
+  have bent : Not (Eq Nat m two) := fun (h : Eq Nat m two) =>
+    not_succ_le_zero zero Falsity (h (fun (i : Nat) => Le one (pred (pred i))) (len (Le one) bend));
+  arrow (Ex Nat (dkgRail p r f w)) (fun (k : Nat) (pos : Le one k) (extra : Le one n -> Le two k)
+      (walk : dpaWalk s t n c) (first : dprHas w s) (last : dprHas w t)
+      (start : dbcNormal dDiamond r k s) (end : dbcNormal dBox f three t) =>
+    let path := dkg_path r s t c (turns (fun (i : Nat) => dpaWalk s t i c) walk) (and_left data)
+      (dsp_reduce dDiamond r k two s (extra bend) start);
+    have low : Le (dTop r) Y := le_trans (dTop r) R Y (dvf_span r) (lt_le R Y (and_left path));
+    have dock : And (Eq Nat y F) (dvrInset f x) := and_right (dvr_peer f no (dcvA t) (dcvB t)
+      (dsp_reduce dBox f three one t (le_zero two) end)) (le_trans (succ F) (dTop r) Y before low);
+    let clear := fun (b : DRect) (at : Mem DRect b (dBoxes p)) (fb : dbaBefore f b) (below : Lt (dBottom b) Y) =>
+      dkg_clear b s t m (dbcInner (dPath w)) bent (room b at)
+        (@eq_symm Nat y F (and_left dock) (fun (j : Nat) => Lt j (dTop b)) fb) below;
+    have side : draClear x r := clear r mem before (and_left path);
+    have corridor : dbaCorridor p f r x := fun (b : DRect) (at : Mem DRect b (dBoxes p))
+        (fb : dbaBefore f b) (br : dbaBefore b r) => clear b at fb (le_trans (succ (dBottom b)) (dTop r) Y br low);
+    have price : Le (add R (add four (dqsDelta (dCX r) x))) (add F c) :=
+      and_left dock (fun (j : Nat) => Le (add R (add four (dqsDelta (dCX r) x))) (add j c)) (and_right path);
+    @ex_intro Nat (dkgRail p r f w) x
+      (and_intro (and_right dock) (and_intro side (and_intro corridor price))))
