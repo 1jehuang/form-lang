@@ -1,0 +1,130 @@
+"""Write DIR/kadmission_<t>_<b>_<op>.bin reference images evaluated in Form.
+
+Replaces the legacy Lean emit.lean. Each image is the normal form of
+`kaImgB t b op` from FormLang/KAdmissionEmit.form, which `kaEmit_sound`
+proves equal to `kaAsm (compile (transition t b op))`, the Form port of
+Encode.assemble applied to the KAdmission transition. Python only converts
+the evaluated little-endian binary numerals to bytes.
+"""
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TENANTS = 65536
+OPS = ('reserve', 'dispatch', 'finish')
+FORM_OPS = ('kreserve', 'kdispatch', 'kfinish')
+
+
+def fail(message: str) -> None:
+    sys.exit(message)
+
+
+def tenant_id(text: str) -> int:
+    if not text.isascii() or not text.isdecimal():
+        fail('invalid tenant')
+    if int(text) >= TENANTS:
+        fail('tenant out of range')
+    return int(text)
+
+
+def numeral_lsb(n: int) -> str:
+    if n == 0:
+        return 'nz'
+    return f'(n{n & 1} {numeral_lsb(n >> 1)})'
+
+
+TOKEN = re.compile(r'\(|\)|[A-Za-z0-9_]+')
+
+
+def parse(text: str):
+    toks = TOKEN.findall(text)
+    pos = 0
+
+    def term():
+        nonlocal pos
+        tok = toks[pos]
+        pos += 1
+        if tok != '(':
+            return tok
+        items = []
+        while toks[pos] != ')':
+            items.append(term())
+        pos += 1
+        return items
+
+    value = term()
+    if pos != len(toks):
+        fail('trailing output from form --eval')
+    return value
+
+
+def nat(term) -> int:
+    if term == 'nz':
+        return 0
+    head, rest = term
+    if head not in ('n0', 'n1'):
+        fail(f'unexpected numeral {head}')
+    return 2 * nat(rest) + (head == 'n1')
+
+
+def words(term) -> list[int]:
+    out = []
+    while term != 'blnil':
+        head, w, term = term
+        if head != 'blcons':
+            fail(f'unexpected list constructor {head}')
+        out.append(nat(w))
+    return out
+
+
+def lists(term) -> list[list[int]]:
+    out = []
+    while term != 'bllnil':
+        head, l, term = term
+        if head != 'bllcons':
+            fail(f'unexpected list constructor {head}')
+        out.append(words(l))
+    return out
+
+
+def main() -> None:
+    if len(sys.argv) < 3:
+        fail('expected output directory and tenant IDs')
+    out = Path(sys.argv[1])
+    tenants = list(dict.fromkeys(tenant_id(t) for t in sys.argv[2:]))
+    cases = [(t, b, i) for t in tenants for b in (0, 1) for i in range(3)]
+    body = 'bllnil'
+    for t, b, i in reversed(cases):
+        bit = 'yes' if b else 'no'
+        body = f'(bllcons (kaImgB {numeral_lsb(t)} {bit} {FORM_OPS[i]}) {body})'
+    with tempfile.TemporaryDirectory() as tmp:
+        for src in (ROOT / 'FormLang').glob('*.form'):
+            shutil.copy(src, tmp)
+        module = Path(tmp) / 'KAdmissionReference.form'
+        module.write_text('import KAdmissionEmit\n'
+                          'def BLL : Type := %type\n'
+                          'def bllnil : BLL := %ctor\n'
+                          'def bllcons : BL -> BLL -> BLL := %ctor\n'
+                          f'def kaReference : BLL := {body}\n', encoding='ascii')
+        res = subprocess.run([str(ROOT / 'form'), '--eval', str(module), 'kaReference'],
+                             capture_output=True, text=True)
+    if res.returncode != 0 or not res.stdout.startswith('('):
+        fail(res.stdout + res.stderr)
+    images = lists(parse(res.stdout))
+    if len(images) != len(cases):
+        fail('wrong number of images')
+    for (t, b, i), image in zip(cases, images):
+        data = bytearray()
+        for w in image:
+            if w >= 1 << 64:
+                fail('ISA word out of range')
+            data += w.to_bytes(8, 'little')
+        (out / f'kadmission_{t}_{b}_{OPS[i]}.bin').write_bytes(bytes(data))
+
+
+if __name__ == '__main__':
+    main()

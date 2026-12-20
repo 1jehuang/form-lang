@@ -2,6 +2,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [[ $(uname -m) == x86_64 ]]
+# Form: transition_spec and the reference image proof kaEmit_sound.
+./form --check FormLang/KAdmission.form >/dev/null
+./form --check FormLang/KAdmissionEmit.form >/dev/null
+# A wrong word in the reference table must break the image proof.
+mut=$(mktemp -d)
+cp FormLang/*.form "$mut/"
+from='^\(def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC\)60'
+grep -q "$from" "$mut/KAdmissionEmit.form"
+sed -i "s/$from/\117/" "$mut/KAdmissionEmit.form"
+if ./form --check "$mut/KAdmissionEmit.form" >"$mut/log" 2>&1; then exit 1; fi
+grep -Fq 'declaration kaimg_g failed type checking' "$mut/log"
+rm -rf -- "$mut"
+# Legacy Lean cross-check, OPEN in Form: machine_safe, reject (KAdmission.lean),
+# arena_bounds, transition_homed (KAdmissionX64.lean) and the interpreter run.
 lake build FormLang.Sys.KAdmissionX64
 lake env lean --run scripts/kadmission.lean
 out=$(mktemp -d scripts/kadmission/check.XXXXXXXX)
@@ -19,11 +33,20 @@ reject() {
 
 mkdir "$out/reference"
 tenants=(0 12345 65535)
-reference=(lake env lean --run scripts/kadmission/emit.lean "$out/reference")
+reference=(python3 -B scripts/kadmission/reference.py "$out/reference")
 producer=(python3 -B scripts/kadmission/objects.py "$out")
 reject 'invalid tenant' "${reference[@]}" 0x1
 reject 'tenant out of range' "${reference[@]}" 65536
 "${reference[@]}" "${tenants[@]}"
+# Legacy Lean cross-check (OPEN in Form: the x64 relocatable writer
+# admissionObject). Only its .o files are used, and its images must equal
+# the Form-evaluated ones byte for byte.
+mkdir "$out/legacy"
+lake env lean --run scripts/kadmission/emit.lean "$out/legacy" "${tenants[@]}"
+for bin in "$out"/reference/*.bin; do
+  cmp "$bin" "$out/legacy/${bin##*/}"
+done
+mv "$out"/legacy/*.o "$out/reference/"
 
 # Validate the entire request before writing any sources or objects.
 for bad in '' -1 +1 1_0 0x1; do

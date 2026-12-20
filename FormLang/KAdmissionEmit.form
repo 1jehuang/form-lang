@@ -1,0 +1,267 @@
+import KAdmission
+import X86Core
+
+# Form replacement for scripts/kadmission/emit.lean (legacy Lean, retired):
+# the reference ISA image of each admission transition, from KAdmission.form.
+# kaAsm ports FormLang/Sys/Encode.lean `encode`/`assemble` on SysIsa Instr.
+
+def kaApp : NList -> NList -> NList := fun (a b : NList) => listRec (fun (l : NList) => NList) b (fun (h : Nat) (t : NList) (r : NList) => cons h r) a
+def kaW4 : Nat -> Nat -> Nat -> Nat -> NList := fun (a b c d : Nat) => cons a (cons b (cons c (cons d nil)))
+def kaSW : SW -> Nat := swRec (fun (k : SW) => Nat) zero one two
+def kaSg : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => zero) (fun (n : Nat) => one)
+def kaMg : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => n) (fun (n : Nat) => succ n)
+def kaEncB : Basic -> NList := basicRec (fun (b : Basic) => NList)
+  (fun (rd n : Nat) => kaW4 zero rd n zero)
+  (fun (rd a b : Nat) => kaW4 one rd a b)
+  (fun (rd a b : Nat) => kaW4 two rd a b)
+  (fun (rd ra : Nat) => kaW4 three rd ra zero)
+  (fun (ra rs : Nat) => kaW4 four ra rs zero)
+  (kaW4 five zero zero zero)
+  (fun (k : SW) (rd ra : Nat) => kaW4 eight rd ra (kaSW k))
+  (fun (k : SW) (ra rs : Nat) => kaW4 (succ eight) ra rs (kaSW k))
+def kaEnc : Instr -> NList := instrRec (fun (i : Instr) => NList)
+  kaEncB
+  (fun (r : Nat) (d : Int) => kaW4 six r (kaSg d) (kaMg d))
+  (fun (d : Int) => kaW4 seven (kaSg d) (kaMg d) zero)
+def kaAsm : IList -> NList := ilistRec (fun (l : IList) => NList) nil (fun (x : Instr) (t : IList) (r : NList) => kaApp (kaEnc x) r)
+
+# Word expressions: a small literal, or parameter i plus a small offset.
+# Parameters: 1 rec t, 2 slot t b, 3 row t, 4 peer epoch word, 5 maxWord - 1,
+# 6 maxWord, 7 the written slot (again slot t b).
+def WE : Type := %type
+def wk : Nat -> WE := %ctor
+def wp1 : Nat -> WE := %ctor
+def wp2 : Nat -> WE := %ctor
+def wp3 : Nat -> WE := %ctor
+def wp4 : Nat -> WE := %ctor
+def wp5 : Nat -> WE := %ctor
+def wp6 : Nat -> WE := %ctor
+def wp7 : Nat -> WE := %ctor
+def weRec : forall (C : WE -> Type), (forall (k : Nat), C (wk k)) -> (forall (k : Nat), C (wp1 k)) -> (forall (k : Nat), C (wp2 k)) ->
+  (forall (k : Nat), C (wp3 k)) -> (forall (k : Nat), C (wp4 k)) -> (forall (k : Nat), C (wp5 k)) -> (forall (k : Nat), C (wp6 k)) ->
+  (forall (k : Nat), C (wp7 k)) -> forall (e : WE), C e := %rec
+def weInd : forall (C : WE -> Prop), (forall (k : Nat), C (wk k)) -> (forall (k : Nat), C (wp1 k)) -> (forall (k : Nat), C (wp2 k)) ->
+  (forall (k : Nat), C (wp3 k)) -> (forall (k : Nat), C (wp4 k)) -> (forall (k : Nat), C (wp5 k)) -> (forall (k : Nat), C (wp6 k)) ->
+  (forall (k : Nat), C (wp7 k)) -> forall (e : WE), C e := %rec
+def WEL : Type := %type
+def wnil : WEL := %ctor
+def wcons : WE -> WEL -> WEL := %ctor
+def welRec : forall (C : WEL -> Type), C wnil -> (forall (e : WE) (t : WEL), C t -> C (wcons e t)) -> forall (l : WEL), C l := %rec
+def welInd : forall (C : WEL -> Prop), C wnil -> (forall (e : WE) (t : WEL), C t -> C (wcons e t)) -> forall (l : WEL), C l := %rec
+
+def evU : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> WE -> Nat := fun (a1 a2 a3 a4 a5 a6 a7 : Nat) => weRec (fun (e : WE) => Nat)
+  (fun (k : Nat) => k) (fun (k : Nat) => add a1 k) (fun (k : Nat) => add a2 k) (fun (k : Nat) => add a3 k)
+  (fun (k : Nat) => add a4 k) (fun (k : Nat) => add a5 k) (fun (k : Nat) => add a6 k) (fun (k : Nat) => add a7 k)
+def mapU : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> WEL -> NList := fun (a1 a2 a3 a4 a5 a6 a7 : Nat) =>
+  welRec (fun (l : WEL) => NList) nil (fun (e : WE) (t : WEL) (r : NList) => cons (evU a1 a2 a3 a4 a5 a6 a7 e) r)
+
+# Binary side. kaInc keeps the width (no zero padding), so kaBin is linear.
+def kaInc : N -> N := nRec (fun (x : N) => N) (n1 nz) (fun (x : N) (r : N) => n1 x) (fun (x : N) (r : N) => n0 r)
+def kaBin : Nat -> N := natRec (fun (k : Nat) => N) nz (fun (k : Nat) (r : N) => kaInc r)
+def BL : Type := %type
+def blnil : BL := %ctor
+def blcons : N -> BL -> BL := %ctor
+def blRec : forall (C : BL -> Type), C blnil -> (forall (x : N) (t : BL), C t -> C (blcons x t)) -> forall (l : BL), C l := %rec
+def blVal : BL -> NList := blRec (fun (l : BL) => NList) nil (fun (x : N) (t : BL) (r : NList) => cons (val x) r)
+def evB : N -> N -> N -> N -> N -> N -> N -> WE -> N := fun (a1 a2 a3 a4 a5 a6 a7 : N) => weRec (fun (e : WE) => N)
+  (fun (k : Nat) => kaBin k) (fun (k : Nat) => nadd a1 (kaBin k)) (fun (k : Nat) => nadd a2 (kaBin k)) (fun (k : Nat) => nadd a3 (kaBin k))
+  (fun (k : Nat) => nadd a4 (kaBin k)) (fun (k : Nat) => nadd a5 (kaBin k)) (fun (k : Nat) => nadd a6 (kaBin k)) (fun (k : Nat) => nadd a7 (kaBin k))
+def mapB : N -> N -> N -> N -> N -> N -> N -> WEL -> BL := fun (a1 a2 a3 a4 a5 a6 a7 : N) =>
+  welRec (fun (l : WEL) => BL) blnil (fun (e : WE) (t : WEL) (r : BL) => blcons (evB a1 a2 a3 a4 a5 a6 a7 e) r)
+
+theorem val_inc : forall (x : N), Eq Nat (val (kaInc x)) (succ (val x)) :=
+  nInd (fun (x : N) => Eq Nat (val (kaInc x)) (succ (val x))) (eq_refl one)
+    (fun (x : N) (ih : Eq Nat (val (kaInc x)) (succ (val x))) => eq_refl (succ (twice (val x))))
+    (fun (x : N) (ih : Eq Nat (val (kaInc x)) (succ (val x))) =>
+      @eq_trans Nat (twice (val (kaInc x))) (twice (succ (val x))) (succ (succ (twice (val x))))
+        (@eq_congr Nat Nat (val (kaInc x)) (succ (val x)) twice ih)
+        (@eq_congr Nat Nat (add (succ (val x)) (val x)) (succ (add (val x) (val x))) succ (succ_add (val x) (val x))))
+theorem val_bin : forall (k : Nat), Eq Nat (val (kaBin k)) k :=
+  natInd (fun (k : Nat) => Eq Nat (val (kaBin k)) k) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (val (kaBin k)) k) =>
+      @eq_trans Nat (val (kaInc (kaBin k))) (succ (val (kaBin k))) (succ k) (val_inc (kaBin k)) (@eq_congr Nat Nat (val (kaBin k)) k succ ih))
+theorem val_pl (a : N) (k : Nat) : Eq Nat (val (nadd a (kaBin k))) (add (val a) k) :=
+  @eq_trans Nat (val (nadd a (kaBin k))) (add (val a) (val (kaBin k))) (add (val a) k) (nadd_sound a (kaBin k))
+    (@eq_congr Nat Nat (val (kaBin k)) k (add (val a)) (val_bin k))
+theorem ev_val (a1 a2 a3 a4 a5 a6 a7 : N) : forall (e : WE), Eq Nat (val (evB a1 a2 a3 a4 a5 a6 a7 e)) (evU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) e) :=
+  weInd (fun (e : WE) => Eq Nat (val (evB a1 a2 a3 a4 a5 a6 a7 e)) (evU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) e))
+    val_bin (val_pl a1) (val_pl a2) (val_pl a3) (val_pl a4) (val_pl a5) (val_pl a6) (val_pl a7)
+theorem map_val (a1 a2 a3 a4 a5 a6 a7 : N) : forall (l : WEL), Eq NList (blVal (mapB a1 a2 a3 a4 a5 a6 a7 l)) (mapU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) l) :=
+  welInd (fun (l : WEL) => Eq NList (blVal (mapB a1 a2 a3 a4 a5 a6 a7 l)) (mapU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) l)) (eq_refl nil)
+    (fun (e : WE) (t : WEL) (ih : Eq NList (blVal (mapB a1 a2 a3 a4 a5 a6 a7 t)) (mapU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) t)) =>
+      @eq_trans NList (cons (val (evB a1 a2 a3 a4 a5 a6 a7 e)) (blVal (mapB a1 a2 a3 a4 a5 a6 a7 t)))
+        (cons (evU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) e) (blVal (mapB a1 a2 a3 a4 a5 a6 a7 t)))
+        (cons (evU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) e) (mapU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) t))
+        (@eq_congr Nat NList (val (evB a1 a2 a3 a4 a5 a6 a7 e)) (evU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) e) (fun (z : Nat) => cons z (blVal (mapB a1 a2 a3 a4 a5 a6 a7 t))) (ev_val a1 a2 a3 a4 a5 a6 a7 e))
+        (@eq_congr NList NList (blVal (mapB a1 a2 a3 a4 a5 a6 a7 t)) (mapU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) t) (cons (evU (val a1) (val a2) (val a3) (val a4) (val a5) (val a6) (val a7) e)) ih))
+# Generated by scripts/kadmission/formgen/emitgen.py from an --eval of the
+# placeholder image; the kaimg_* theorems recheck every word by conversion.
+def kaC0 : Nat := zero
+def kaC1 : Nat := succ kaC0
+def kaC2 : Nat := succ kaC1
+def kaC3 : Nat := succ kaC2
+def kaC4 : Nat := succ kaC3
+def kaC5 : Nat := succ kaC4
+def kaC6 : Nat := succ kaC5
+def kaC7 : Nat := succ kaC6
+def kaC8 : Nat := succ kaC7
+def kaC9 : Nat := succ kaC8
+def kaC10 : Nat := succ kaC9
+def kaC11 : Nat := succ kaC10
+def kaC12 : Nat := succ kaC11
+def kaC13 : Nat := succ kaC12
+def kaC14 : Nat := succ kaC13
+def kaC15 : Nat := succ kaC14
+def kaC16 : Nat := succ kaC15
+def kaC17 : Nat := succ kaC16
+def kaC18 : Nat := succ kaC17
+def kaC19 : Nat := succ kaC18
+def kaC20 : Nat := succ kaC19
+def kaC21 : Nat := succ kaC20
+def kaC22 : Nat := succ kaC21
+def kaC23 : Nat := succ kaC22
+def kaC24 : Nat := succ kaC23
+def kaC25 : Nat := succ kaC24
+def kaC26 : Nat := succ kaC25
+def kaC27 : Nat := succ kaC26
+def kaC28 : Nat := succ kaC27
+def kaC29 : Nat := succ kaC28
+def kaC30 : Nat := succ kaC29
+def kaC31 : Nat := succ kaC30
+def kaC32 : Nat := succ kaC31
+def kaC33 : Nat := succ kaC32
+def kaC34 : Nat := succ kaC33
+def kaC35 : Nat := succ kaC34
+def kaC36 : Nat := succ kaC35
+def kaC37 : Nat := succ kaC36
+def kaC38 : Nat := succ kaC37
+def kaC39 : Nat := succ kaC38
+def kaC40 : Nat := succ kaC39
+def kaC41 : Nat := succ kaC40
+def kaC42 : Nat := succ kaC41
+def kaC43 : Nat := succ kaC42
+def kaC44 : Nat := succ kaC43
+def kaC45 : Nat := succ kaC44
+def kaC46 : Nat := succ kaC45
+def kaC47 : Nat := succ kaC46
+def kaC48 : Nat := succ kaC47
+def kaC49 : Nat := succ kaC48
+def kaC50 : Nat := succ kaC49
+def kaC51 : Nat := succ kaC50
+def kaC52 : Nat := succ kaC51
+def kaC53 : Nat := succ kaC52
+def kaC54 : Nat := succ kaC53
+def kaC55 : Nat := succ kaC54
+def kaC56 : Nat := succ kaC55
+def kaC57 : Nat := succ kaC56
+def kaC58 : Nat := succ kaC57
+def kaC59 : Nat := succ kaC58
+def kaC60 : Nat := succ kaC59
+def kaC61 : Nat := succ kaC60
+def kaC62 : Nat := succ kaC61
+def kaC63 : Nat := succ kaC62
+def kaC64 : Nat := succ kaC63
+def kaC65 : Nat := succ kaC64
+def kaC66 : Nat := succ kaC65
+def kaC67 : Nat := succ kaC66
+def kaC68 : Nat := succ kaC67
+def kaC69 : Nat := succ kaC68
+def kaC70 : Nat := succ kaC69
+def kaC71 : Nat := succ kaC70
+def kaC72 : Nat := succ kaC71
+def kaWes0_11 : WEL := (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC1) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 two) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC0) wnil))))))))))))))))))))))))))
+def kaWes0_10 : WEL := (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC12) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 zero) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 one) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) kaWes0_11))))))))))))))))))))))))))
+def kaWes0_9 : WEL := (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC19) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp4 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC18) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC19) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC19) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) kaWes0_10))))))))))))))))))))))))))
+def kaWes0_8 : WEL := (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC26) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp3 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp6 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) kaWes0_9))))))))))))))))))))))))))
+def kaWes0_7 : WEL := (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC30) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) kaWes0_8))))))))))))))))))))))))))
+def kaWes0_6 : WEL := (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC37) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 two) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) kaWes0_7))))))))))))))))))))))))))
+def kaWes0_5 : WEL := (wcons (wp5 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC42) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC1) kaWes0_6))))))))))))))))))))))))))
+def kaWes0_4 : WEL := (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC51) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC47) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) kaWes0_5))))))))))))))))))))))))))
+def kaWes0_3 : WEL := (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC57) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 one) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) kaWes0_4))))))))))))))))))))))))))
+def kaWes0_2 : WEL := (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC61) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) kaWes0_3))))))))))))))))))))))))))
+def kaWes0_1 : WEL := (wcons (wk kaC72) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC68) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) kaWes0_2))))))))))))))))))))))))))
+def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC60) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp1 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) kaWes0_1))))))))))))))))))))))))))
+def kaWes1_11 : WEL := (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC1) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 two) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC0) wnil))))))))))))))))))))))))))
+def kaWes1_10 : WEL := (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC12) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 zero) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC2) (wcons (wk kaC0) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 one) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) kaWes1_11))))))))))))))))))))))))))
+def kaWes1_9 : WEL := (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC19) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp4 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC18) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC19) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC19) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) kaWes1_10))))))))))))))))))))))))))
+def kaWes1_8 : WEL := (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC26) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp3 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp6 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) kaWes1_9))))))))))))))))))))))))))
+def kaWes1_7 : WEL := (wcons (wk kaC17) (wcons (wk kaC1) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC30) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) kaWes1_8))))))))))))))))))))))))))
+def kaWes1_6 : WEL := (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC37) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 two) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) kaWes1_7))))))))))))))))))))))))))
+def kaWes1_5 : WEL := (wcons (wp5 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC42) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC1) kaWes1_6))))))))))))))))))))))))))
+def kaWes1_4 : WEL := (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC51) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC47) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) kaWes1_5))))))))))))))))))))))))))
+def kaWes1_3 : WEL := (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC57) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 one) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) kaWes1_4))))))))))))))))))))))))))
+def kaWes1_2 : WEL := (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC61) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) kaWes1_3))))))))))))))))))))))))))
+def kaWes1_1 : WEL := (wcons (wk kaC72) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC68) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) kaWes1_2))))))))))))))))))))))))))
+def kaWes1_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC60) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp1 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) kaWes1_1))))))))))))))))))))))))))
+def kaWes2_11 : WEL := (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC1) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 two) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC0) wnil))))))))))))))))))))))))))
+def kaWes2_10 : WEL := (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC12) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 zero) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC4) (wcons (wk kaC17) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp7 one) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) kaWes2_11))))))))))))))))))))))))))
+def kaWes2_9 : WEL := (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC19) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp4 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC18) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC19) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC19) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) kaWes2_10))))))))))))))))))))))))))
+def kaWes2_8 : WEL := (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC26) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp3 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp6 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) kaWes2_9))))))))))))))))))))))))))
+def kaWes2_7 : WEL := (wcons (wk kaC17) (wcons (wk kaC1) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC30) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC1) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) kaWes2_8))))))))))))))))))))))))))
+def kaWes2_6 : WEL := (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC37) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 two) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) kaWes2_7))))))))))))))))))))))))))
+def kaWes2_5 : WEL := (wcons (wp5 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC42) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC1) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC1) kaWes2_6))))))))))))))))))))))))))
+def kaWes2_4 : WEL := (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC51) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC47) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) kaWes2_5))))))))))))))))))))))))))
+def kaWes2_3 : WEL := (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC57) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 one) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) kaWes2_4))))))))))))))))))))))))))
+def kaWes2_2 : WEL := (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wk kaC2) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC61) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) kaWes2_3))))))))))))))))))))))))))
+def kaWes2_1 : WEL := (wcons (wk kaC72) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC18) (wcons (wk kaC17) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) (wcons (wk kaC68) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wp2 zero) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) kaWes2_2))))))))))))))))))))))))))
+def kaWes2_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC60) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC17) (wcons (wk kaC17) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC18) (wcons (wp1 zero) (wcons (wk kaC0) (wcons (wk kaC2) (wcons (wk kaC16) (wcons (wk kaC17) (wcons (wk kaC18) (wcons (wk kaC6) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC3) (wcons (wk kaC0) (wcons (wk kaC16) (wcons (wk kaC0) (wcons (wk kaC0) (wcons (wk kaC7) (wcons (wk kaC0) kaWes2_1))))))))))))))))))))))))))
+
+def kaWes : KOp -> WEL := kopRec (fun (o : KOp) => WEL) kaWes0_0 kaWes1_0 kaWes2_0
+def kaGen : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> KOp -> NList := fun (rt p rw pe m1 mw q : Nat) (op : KOp) =>
+  kaAsm (compile (guards (checksA rt p rw pe (kBefore op) m1 mw (kIsRes op)) (writeSlot q op)))
+theorem kaimg_g (rt p rw pe m1 mw q : Nat) : forall (op : KOp), Eq NList (kaGen rt p rw pe m1 mw q op) (mapU rt p rw pe m1 mw q (kaWes op)) :=
+  kopInd (fun (op : KOp) => Eq NList (kaGen rt p rw pe m1 mw q op) (mapU rt p rw pe m1 mw q (kaWes op)))
+    (eq_refl (mapU rt p rw pe m1 mw q kaWes0_0)) (eq_refl (mapU rt p rw pe m1 mw q kaWes1_0)) (eq_refl (mapU rt p rw pe m1 mw q kaWes2_0))
+theorem kaimg_t (t : Nat) (b : Bit) (op : KOp) : Eq NList (kaAsm (compile (transition t b op))) (kaGen (rec t) (slot t b) (row t) (add (slot t (notB b)) two) (natSub maxWord one) maxWord (slot t b) op) :=
+  eq_refl (kaAsm (compile (transition t b op)))
+
+def kaOneN : N := n1 nz
+def kaTwoN : N := n0 (n1 nz)
+def kaFourN : N := n0 (n0 (n1 nz))
+def kaSevenN : N := n1 (n1 (n1 nz))
+def kaTTN : N := kaBin TT
+def kaRKN : N := nadd kaTTN (nmul (pow2N ka16) kaFourN)
+def kaM1N : N := (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def recN : N -> N := fun (t : N) => nadd kaTTN (nmul t kaFourN)
+def rowN : N -> N := fun (t : N) => nadd kaRKN (nmul kaSevenN t)
+def slotN : N -> Bit -> N := fun (t : N) (b : Bit) => nadd (rowN t) (pick N b kaFourN kaOneN)
+def peerN : N -> Bit -> N := fun (t : N) (b : Bit) => nadd (slotN t (notB b)) kaTwoN
+def kaImgB : N -> Bit -> KOp -> BL := fun (t : N) (b : Bit) (op : KOp) =>
+  mapB (recN t) (slotN t b) (rowN t) (peerN t b) kaM1N kaMaxN (slotN t b) (kaWes op)
+
+theorem v_tt : Eq Nat (val kaTTN) TT := val_bin TT
+theorem kval_pow2N : forall (k : Nat), Eq Nat (val (pow2N k)) (pow2 k) :=
+  natInd (fun (k : Nat) => Eq Nat (val (pow2N k)) (pow2 k)) (eq_refl one)
+    (fun (k : Nat) (ih : Eq Nat (val (pow2N k)) (pow2 k)) => @eq_congr Nat Nat (val (pow2N k)) (pow2 k) twice ih)
+theorem v_add (x y : N) (xa ya : Nat) (hx : Eq Nat (val x) xa) (hy : Eq Nat (val y) ya) : Eq Nat (val (nadd x y)) (add xa ya) :=
+  @eq_subst Nat (val y) ya (fun (z : Nat) => Eq Nat (val (nadd x y)) (add xa z)) hy
+    (@eq_subst Nat (val x) xa (fun (z : Nat) => Eq Nat (val (nadd x y)) (add z (val y))) hx (nadd_sound x y))
+theorem v_mul (x y : N) (xa ya : Nat) (hx : Eq Nat (val x) xa) (hy : Eq Nat (val y) ya) : Eq Nat (val (nmul x y)) (mul xa ya) :=
+  @eq_subst Nat (val y) ya (fun (z : Nat) => Eq Nat (val (nmul x y)) (mul xa z)) hy
+    (@eq_subst Nat (val x) xa (fun (z : Nat) => Eq Nat (val (nmul x y)) (mul z (val y))) hx (nmul_sound x y))
+theorem v_rk : Eq Nat (val kaRKN) (rec kaTenants) :=
+  v_add kaTTN (nmul (pow2N ka16) kaFourN) TT (mul kaTenants four) v_tt (v_mul (pow2N ka16) kaFourN kaTenants four (kval_pow2N ka16) (eq_refl four))
+theorem v_m1 : Eq Nat (val kaM1N) (natSub maxWord one) := eq_refl (val kaM1N)
+theorem v_rec (t : N) : Eq Nat (val (recN t)) (rec (val t)) :=
+  v_add kaTTN (nmul t kaFourN) TT (mul (val t) four) v_tt (v_mul t kaFourN (val t) four (eq_refl (val t)) (eq_refl four))
+theorem v_row (t : N) : Eq Nat (val (rowN t)) (row (val t)) :=
+  v_add kaRKN (nmul kaSevenN t) (rec kaTenants) (mul seven (val t)) v_rk (v_mul kaSevenN t seven (val t) (eq_refl seven) (eq_refl (val t)))
+theorem v_pick (t : N) : forall (b : Bit), Eq Nat (val (pick N b kaFourN kaOneN)) (pick Nat b four one) :=
+  bitInd (fun (b : Bit) => Eq Nat (val (pick N b kaFourN kaOneN)) (pick Nat b four one)) (eq_refl four) (eq_refl one)
+theorem v_slot (t : N) (b : Bit) : Eq Nat (val (slotN t b)) (slot (val t) b) :=
+  v_add (rowN t) (pick N b kaFourN kaOneN) (row (val t)) (pick Nat b four one) (v_row t) (v_pick t b)
+theorem v_peer (t : N) (b : Bit) : Eq Nat (val (peerN t b)) (add (slot (val t) (notB b)) two) :=
+  v_add (slotN t (notB b)) kaTwoN (slot (val t) (notB b)) two (v_slot t (notB b)) (eq_refl two)
+
+theorem mapU_cong (a1 a2 a3 a4 a5 a6 a7 c1 c2 c3 c4 c5 c6 c7 : Nat) (l : WEL) (h1 : Eq Nat a1 c1) (h2 : Eq Nat a2 c2) (h3 : Eq Nat a3 c3) (h4 : Eq Nat a4 c4) (h5 : Eq Nat a5 c5) (h6 : Eq Nat a6 c6) (h7 : Eq Nat a7 c7) : Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU c1 c2 c3 c4 c5 c6 c7 l) :=
+  (@eq_subst Nat a7 c7 (fun (z : Nat) => Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU c1 c2 c3 c4 c5 c6 z l)) h7 (@eq_subst Nat a6 c6 (fun (z : Nat) => Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU c1 c2 c3 c4 c5 z a7 l)) h6 (@eq_subst Nat a5 c5 (fun (z : Nat) => Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU c1 c2 c3 c4 z a6 a7 l)) h5 (@eq_subst Nat a4 c4 (fun (z : Nat) => Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU c1 c2 c3 z a5 a6 a7 l)) h4 (@eq_subst Nat a3 c3 (fun (z : Nat) => Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU c1 c2 z a4 a5 a6 a7 l)) h3 (@eq_subst Nat a2 c2 (fun (z : Nat) => Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU c1 z a3 a4 a5 a6 a7 l)) h2 (@eq_subst Nat a1 c1 (fun (z : Nat) => Eq NList (mapU a1 a2 a3 a4 a5 a6 a7 l) (mapU z a2 a3 a4 a5 a6 a7 l)) h1 (@eq_refl NList (mapU a1 a2 a3 a4 a5 a6 a7 l)))))))))
+
+# The emitted binary words are exactly Encode.assemble (compile (transition t b op)).
+theorem kaEmit_sound (t : N) (b : Bit) (op : KOp) : Eq NList (blVal (kaImgB t b op)) (kaAsm (compile (transition (val t) b op))) :=
+  @eq_trans NList (blVal (kaImgB t b op)) (mapU (val (recN t)) (val (slotN t b)) (val (rowN t)) (val (peerN t b)) (val kaM1N) (val kaMaxN) (val (slotN t b)) (kaWes op)) (kaAsm (compile (transition (val t) b op)))
+    (map_val (recN t) (slotN t b) (rowN t) (peerN t b) kaM1N kaMaxN (slotN t b) (kaWes op))
+    (@eq_trans NList (mapU (val (recN t)) (val (slotN t b)) (val (rowN t)) (val (peerN t b)) (val kaM1N) (val kaMaxN) (val (slotN t b)) (kaWes op)) (mapU (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) (kaWes op)) (kaAsm (compile (transition (val t) b op)))
+      (mapU_cong (val (recN t)) (val (slotN t b)) (val (rowN t)) (val (peerN t b)) (val kaM1N) (val kaMaxN) (val (slotN t b)) (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) (kaWes op) (v_rec t) (v_slot t b) (v_row t) (v_peer t b) v_m1 (eq_refl maxWord) (v_slot t b))
+      (@eq_trans NList (mapU (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) (kaWes op)) (kaGen (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) op) (kaAsm (compile (transition (val t) b op)))
+        (@eq_symm NList (kaGen (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) op) (mapU (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) (kaWes op)) (kaimg_g (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) op))
+        (@eq_symm NList (kaAsm (compile (transition (val t) b op))) (kaGen (rec (val t)) (slot (val t) b) (row (val t)) (add (slot (val t) (notB b)) two) (natSub maxWord one) maxWord (slot (val t) b) op) (kaimg_t (val t) b op))))
