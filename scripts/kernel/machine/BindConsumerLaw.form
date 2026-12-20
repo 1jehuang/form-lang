@@ -1,0 +1,154 @@
+import BindSpineLaw
+import BindHeadLaw
+import BindPairLaw
+import BindCall
+
+# The result talks only about the snapshot and its terms. The proof
+# head is under exactly the same binders and the call has the same
+# argument vector as the type traversal. Both use this root's commit.
+def BZWidth (V : Type1) (lit : W64 -> V) (n : V) : Prop :=
+  forall (Q : Prop), (BCIdent V n (lit 0x8) -> Q) -> (BCIdent V n (lit 0x16) -> Q) -> Q
+
+def BKLinkedCall (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (root fn bring result argv n : V) : Prop :=
+  forall (P : Prop), (forall (ty ft bd rd commit body inner tail ptr : V),
+    BZWidth V lit n -> BCDiff V argv (lit 0x0) ->
+    BCDiff V root (lit 0x0) -> get root (lit 0x0) (lit 0x2) ->
+    get root (lit 0x10) commit -> BCDiff V commit (lit 0x0) -> get commit (lit 0x0) (lit 0x8) ->
+    get commit (lit 0x8) ty -> BCDiff V ty (lit 0x0) -> get commit (lit 0x10) body ->
+    BZStamped V lit get fn (lit 0x8) (lit 0x8) ft -> BCDiff V ft (lit 0x0) ->
+    BZStamped V lit get bring (lit 0x7) (lit 0x10) bd -> BCDiff V bd (lit 0x0) ->
+    BZStamped V lit get result (lit 0x7) (lit 0x10) rd -> BCDiff V rd (lit 0x0) ->
+    BZPaired V lit plus sat get ty body argv n inner -> BCDiff V inner (lit 0x0) ->
+    BZPeeled V lit plus get inner fn n ->
+    BKChain V lit plus sat mul less get ty argv n tail n ptr -> BCDiff V tail (lit 0x0) ->
+    get tail (lit 0x0) (lit 0x6) -> get tail (lit 0x8) bring -> get tail (lit 0x10) result -> P) -> P
+
+# Call evidence is the finite run of the called plan. In particular a
+# nonzero status does not by itself supply any of the judgments above.
+def BZPairsRun (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : V -> V -> V -> Prop) (ty body argv n inner : V) : Prop :=
+  BCDiff V inner (lit 0x0) -> forall (P : Prop), BZPairCase V lit plus sat get ty body argv n inner P -> P
+
+def BZHeadRun (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get : V -> V -> V -> Prop) (body fn n answer : V) : Prop :=
+  BCDiff V answer (lit 0x0) -> forall (P : Prop), BZHeadCase V lit plus get body fn n P -> P
+
+def BKConsumer : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkThm : V -> (V -> R) -> R)
+    (use_bkDef : V -> (V -> R) -> R)
+    (use_bksBinders : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bkApply : V -> V -> V -> (V -> R) -> R)
+    (use_bksHead : V -> V -> V -> (V -> R) -> R)
+    (to_size : V -> V -> V -> V -> V -> V -> R)
+    (root fn bring result argv n : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (unique : forall (x a b : V), get x (lit 0x10) a -> get x (lit 0x10) b -> BCIdent V a b)
+    (onThm : forall (x : V), BCReply V R ok (use_bkThm x) (BZTheorem V lit get x))
+    (onDef : forall (x : V), BCReply V R ok (use_bkDef x) (BZDefinition V lit get x))
+    (onLoad : forall (a i : V), BCReply V R ok (read64 a i) (get a i))
+    (onBinders : forall (t b v m : V), BCReply V R ok (use_bksBinders t b v m)
+      (BZPairsRun V lit plus sat get t b v m))
+    (onApply : forall (t v m : V), BCReply V R ok (use_bkApply t v m)
+      (BZApplied V lit plus sat mul less get t v m))
+    (onHead : forall (b f m : V), BCReply V R ok (use_bksHead b f m)
+      (BZHeadRun V lit plus get b f m)),
+    ok (Plan_bkSpine V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bkThm use_bkDef use_bksBinders use_bkApply use_bksHead
+      (Plan_bkSpine_size V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bkThm use_bkDef use_bksBinders use_bkApply use_bksHead to_size) root fn bring result argv n) ->
+    BKLinkedCall V lit plus sat mul less get root fn bring result argv n
+
+theorem bkConsumerLaw : BKConsumer :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkThm : V -> (V -> R) -> R)
+    (use_bkDef : V -> (V -> R) -> R)
+    (use_bksBinders : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bkApply : V -> V -> V -> (V -> R) -> R)
+    (use_bksHead : V -> V -> V -> (V -> R) -> R)
+    (to_size : V -> V -> V -> V -> V -> V -> R)
+    (root fn bring result argv n : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (unique : forall (x a b : V), get x (lit 0x10) a -> get x (lit 0x10) b -> BCIdent V a b)
+    (onThm : forall (x : V), BCReply V R ok (use_bkThm x) (BZTheorem V lit get x))
+    (onDef : forall (x : V), BCReply V R ok (use_bkDef x) (BZDefinition V lit get x))
+    (onLoad : forall (a i : V), BCReply V R ok (read64 a i) (get a i))
+    (onBinders : forall (t b v m : V), BCReply V R ok (use_bksBinders t b v m)
+      (BZPairsRun V lit plus sat get t b v m))
+    (onApply : forall (t v m : V), BCReply V R ok (use_bkApply t v m)
+      (BZApplied V lit plus sat mul less get t v m))
+    (onHead : forall (b f m : V), BCReply V R ok (use_bksHead b f m)
+      (BZHeadRun V lit plus get b f m)) =>
+    let z := lit 0x0;
+    let target := BKLinkedCall V lit plus sat mul less get root fn bring result argv n;
+    let finish := fun (arity : BZWidth V lit n)
+        (ty ft bd rd commit body inner tail tag lhs rhs answer : V)
+        (present : BCDiff V argv z)
+        (rootCall : BZTheorem V lit get root ty) (validType : BCDiff V ty z)
+        (fnCall : BZTheorem V lit get fn ft) (validFn : BCDiff V ft z)
+        (bringCall : BZDefinition V lit get bring bd) (validBring : BCDiff V bd z)
+        (resultCall : BZDefinition V lit get result rd) (validResult : BCDiff V rd z)
+        (source : get root (lit 0x10) commit) (rootTerm : get commit (lit 0x10) body)
+        (binders : BZPairsRun V lit plus sat get ty body argv n inner) (openBody : BCDiff V inner z)
+        (applied : BZApplied V lit plus sat mul less get ty argv n tail) (openType : BCDiff V tail z)
+        (tailTag : get tail z tag) (app : BCIdent V tag (lit 0x6))
+        (left : get tail (lit 0x8) lhs) (sameLeft : BCIdent V lhs bring)
+        (right : get tail (lit 0x10) rhs) (sameRight : BCIdent V rhs result)
+        (head : BZHeadRun V lit plus get inner fn n answer) (returned : ok (ret answer)) =>
+      let nonzero := fun (Q : Prop) (bad : BCIdent V answer z) =>
+        closed Q (bad (fun (v : V) => ok (ret v)) returned);
+      let shape := binders openBody (BZPaired V lit plus sat get ty body argv n inner)
+        (bkPairsLaw V lit plus sat get ty body argv n inner);
+      let order := head nonzero (BZPeeled V lit plus get inner fn n) (bkHeadLaw V lit plus get inner fn n);
+      let original := bzStampTheorem V lit get root ty rootCall validType;
+      fun (P : Prop) (give : forall (ty ft bd rd commit body inner tail ptr : V),
+          BZWidth V lit n -> BCDiff V argv (lit 0x0) ->
+          BCDiff V root (lit 0x0) -> get root (lit 0x0) (lit 0x2) ->
+          get root (lit 0x10) commit -> BCDiff V commit (lit 0x0) -> get commit (lit 0x0) (lit 0x8) ->
+          get commit (lit 0x8) ty -> BCDiff V ty (lit 0x0) -> get commit (lit 0x10) body ->
+          BZStamped V lit get fn (lit 0x8) (lit 0x8) ft -> BCDiff V ft (lit 0x0) ->
+          BZStamped V lit get bring (lit 0x7) (lit 0x10) bd -> BCDiff V bd (lit 0x0) ->
+          BZStamped V lit get result (lit 0x7) (lit 0x10) rd -> BCDiff V rd (lit 0x0) ->
+          BZPaired V lit plus sat get ty body argv n inner -> BCDiff V inner (lit 0x0) ->
+          BZPeeled V lit plus get inner fn n ->
+          BKChain V lit plus sat mul less get ty argv n tail n ptr -> BCDiff V tail (lit 0x0) ->
+          get tail (lit 0x0) (lit 0x6) -> get tail (lit 0x8) bring -> get tail (lit 0x10) result -> P) =>
+        original P (fun (c : V) (live : BCDiff V root z) (global : get root z (lit 0x2))
+          (ref : get root (lit 0x10) c) (nz : BCDiff V c z) (kind : get c z (lit 0x8))
+          (rootType : get c (lit 0x8) ty) =>
+          let together := unique root commit c source ref (fun (v : V) => get v (lit 0x10) body) rootTerm;
+          bzConsume V lit plus sat mul less get ty argv n tail applied openType P
+            (fun (ptr : V) (chain : BKChain V lit plus sat mul less get ty argv n tail n ptr) =>
+              give ty ft bd rd c body inner tail ptr arity present live global ref nz kind rootType validType together
+                (bzStampTheorem V lit get fn ft fnCall validFn) validFn
+                (bzStampDefinition V lit get bring bd bringCall validBring) validBring
+                (bzStampDefinition V lit get result rd resultCall validResult) validResult
+                shape openBody order chain openType (app (get tail z) tailTag)
+                (sameLeft (get tail (lit 0x8)) left) (sameRight (get tail (lit 0x10)) right)));
+    let sized := fun (arity : BZWidth V lit n) =>
+      bkSpineLaw V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bkThm use_bkDef use_bksBinders use_bkApply use_bksHead to_size
+      root fn bring result argv n ok cases closed
+        (BZTheorem V lit get) onThm (BZDefinition V lit get) onDef get onLoad
+        (BZPairsRun V lit plus sat get) onBinders (BZApplied V lit plus sat mul less get) onApply
+        (BZHeadRun V lit plus get) onHead target (finish arity);
+    bkSpineEntryLaw V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bkThm use_bkDef use_bksBinders use_bkApply use_bksHead to_size
+      root fn bring result argv n ok cases closed target
+      (fun (h : BCIdent V n (lit 0x8)) =>
+        sized (fun (Q : Prop) (a : BCIdent V n (lit 0x8) -> Q) (b : BCIdent V n (lit 0x16) -> Q) => a h))
+      (fun (h : BCIdent V n (lit 0x16)) =>
+        sized (fun (Q : Prop) (a : BCIdent V n (lit 0x8) -> Q) (b : BCIdent V n (lit 0x16) -> Q) => b h))

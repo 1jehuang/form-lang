@@ -105,6 +105,12 @@ assembler input and reads the actual linked ELF. The publisher requires
 using the same statements, byte ranges, prices, entry point and service
 table. Form checks each typed proof input and their application, including
 the [boot budget, console and instruction history](../scripts/kernel/machine/LiveProof.form).
+The [proof-frame check](MACHINE-PROOFS.md#how-the-separately-checked-proofs-fit-together)
+links the actual declarations across checker invocations. A provider with
+the right name but a different definition of its claim is insufficient.
+[Form also checks](../scripts/kernel/machine/BindConsumerLaw.form) the
+binder's handling of dependent proof arguments under explicit execution
+and memory assumptions. This is not a proof of the entire checker.
 The gate checks the generated regions of Linux tools separately.
 It also builds and checks the four [scalar resident
 objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching

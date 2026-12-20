@@ -1,0 +1,116 @@
+import BindWalkLaw
+
+def BZSlot (V : Type1) (lit : W64 -> V) (k : V) : Prop :=
+  forall (F : V -> Prop), F (lit 0x0) -> F (lit 0x8) -> F (lit 0x10) -> F k
+
+def BZCell (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V) (s : S) (i a b h : V) : Prop :=
+  forall (P : Prop), (BCDiff V i base ->
+    (forall (u : V), load s (sat i (lit 0x18)) (lit 0x0) u -> BCIdent V u a) ->
+    (forall (v : V), load s (sat i (lit 0x18)) (lit 0x8) v -> BCIdent V v b) ->
+    (forall (d : V), load s (sat i (lit 0x18)) (lit 0x10) d -> BCIdent V d h) -> P) -> P
+
+# Single word memory laws: read back that word; preserve an earlier
+# field in the same cell; preserve each field of an older cell.
+def BZWritten (V S : Type1) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (t k : V) : Prop :=
+  forall (s : S) (x u : V), load (put s t k x) t k u -> BCIdent V u x
+
+def BZEarlier (V S : Type1) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (t k z : V) : Prop :=
+  forall (s : S) (x u : V), load (put s t k x) t z u -> load s t z u
+
+def BZOlder (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (put : S -> V -> V -> V -> S) (below : V -> V -> Prop) (t : V) : Prop :=
+  forall (s : S) (x i k z u : V), below i t -> BCDiff V i base -> BZSlot V lit k -> BZSlot V lit z ->
+    load (put s t k x) (sat i (lit 0x18)) z u -> load s (sat i (lit 0x18)) z u
+
+def BZWriteAt (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (put : S -> V -> V -> V -> S) (below : V -> V -> Prop) (t : V) : Prop :=
+  forall (P : Prop),
+    (BZWritten V S load put t (lit 0x0) -> BZWritten V S load put t (lit 0x8) ->
+     BZWritten V S load put t (lit 0x10) -> BZEarlier V S load put t (lit 0x8) (lit 0x0) ->
+     BZEarlier V S load put t (lit 0x10) (lit 0x0) -> BZEarlier V S load put t (lit 0x10) (lit 0x8) ->
+     BZOlder V S lit sat load base put below t -> P) -> P
+
+theorem bzPushed (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (put : S -> V -> V -> V -> S) (below : V -> V -> Prop) (s : S) (t after a b h : V) :
+    BZWriteAt V S lit sat load base put below t -> BCDiff V after base -> BCIdent V t (sat after (lit 0x18)) ->
+    BZCell V S lit sat load base (BKPending V S lit put s t a b h) after a b h :=
+  fun (law : BZWriteAt V S lit sat load base put below t) (away : BCDiff V after base) (same : BCIdent V t (sat after (lit 0x18)))
+    (P : Prop) (give : BCDiff V after base ->
+      (forall (y : V), load (BKPending V S lit put s t a b h) (sat after (lit 0x18)) (lit 0x0) y -> BCIdent V y a) ->
+      (forall (y : V), load (BKPending V S lit put s t a b h) (sat after (lit 0x18)) (lit 0x8) y -> BCIdent V y b) ->
+      (forall (y : V), load (BKPending V S lit put s t a b h) (sat after (lit 0x18)) (lit 0x10) y -> BCIdent V y h) -> P) =>
+    law P (fun (hit0 : BZWritten V S load put t (lit 0x0)) (hit8 : BZWritten V S load put t (lit 0x8))
+      (hit16 : BZWritten V S load put t (lit 0x10)) (pass8 : BZEarlier V S load put t (lit 0x8) (lit 0x0))
+      (pass16 : BZEarlier V S load put t (lit 0x10) (lit 0x0)) (passMid : BZEarlier V S load put t (lit 0x10) (lit 0x8))
+      (keep : BZOlder V S lit sat load base put below t) =>
+      let s1 := put s t (lit 0x0) a;
+      let s2 := put s1 t (lit 0x8) b;
+      let now := BKPending V S lit put s t a b h;
+      give away
+        (same (fun (m : V) => forall (y : V), load now m (lit 0x0) y -> BCIdent V y a)
+          (fun (y : V) (rd : load now t (lit 0x0) y) => hit0 s a y (pass8 s1 b y (pass16 s2 h y rd))))
+        (same (fun (m : V) => forall (y : V), load now m (lit 0x8) y -> BCIdent V y b)
+          (fun (y : V) (rd : load now t (lit 0x8) y) => hit8 s1 b y (passMid s2 h y rd)))
+        (same (fun (m : V) => forall (y : V), load now m (lit 0x10) y -> BCIdent V y h)
+          (hit16 s2 h)))
+
+theorem bzPreserved (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (put : S -> V -> V -> V -> S) (below : V -> V -> Prop) (s : S) (t a b h : V) :
+    BZWriteAt V S lit sat load base put below t ->
+    forall (i u v d : V), BZCell V S lit sat load base s i u v d -> below i t ->
+      BZCell V S lit sat load base (BKPending V S lit put s t a b h) i u v d :=
+  fun (law : BZWriteAt V S lit sat load base put below t) (i u v d : V) (old : BZCell V S lit sat load base s i u v d) (lt : below i t)
+    (P : Prop) (give : BCDiff V i base ->
+      (forall (y : V), load (BKPending V S lit put s t a b h) (sat i (lit 0x18)) (lit 0x0) y -> BCIdent V y u) ->
+      (forall (y : V), load (BKPending V S lit put s t a b h) (sat i (lit 0x18)) (lit 0x8) y -> BCIdent V y v) ->
+      (forall (y : V), load (BKPending V S lit put s t a b h) (sat i (lit 0x18)) (lit 0x10) y -> BCIdent V y d) -> P) =>
+    law P (fun (hit0 : BZWritten V S load put t (lit 0x0)) (hit8 : BZWritten V S load put t (lit 0x8))
+      (hit16 : BZWritten V S load put t (lit 0x10)) (pass8 : BZEarlier V S load put t (lit 0x8) (lit 0x0))
+      (pass16 : BZEarlier V S load put t (lit 0x10) (lit 0x0)) (passMid : BZEarlier V S load put t (lit 0x10) (lit 0x8))
+      (keep : BZOlder V S lit sat load base put below t) =>
+      let s1 := put s t (lit 0x0) a;
+      let s2 := put s1 t (lit 0x8) b;
+      let now := BKPending V S lit put s t a b h;
+      let first := fun (F : V -> Prop) (x : F (lit 0x0)) (y : F (lit 0x8)) (z : F (lit 0x10)) => x;
+      let second := fun (F : V -> Prop) (x : F (lit 0x0)) (y : F (lit 0x8)) (z : F (lit 0x10)) => y;
+      let third := fun (F : V -> Prop) (x : F (lit 0x0)) (y : F (lit 0x8)) (z : F (lit 0x10)) => z;
+      let prev := sat i (lit 0x18);
+      old P (fun (away : BCDiff V i base) (f0 : forall (y : V), load s prev (lit 0x0) y -> BCIdent V y u)
+        (f1 : forall (y : V), load s prev (lit 0x8) y -> BCIdent V y v)
+        (f2 : forall (y : V), load s prev (lit 0x10) y -> BCIdent V y d) =>
+        let undo := fun (k : V) (slot : BZSlot V lit k) (y : V) (rd : load now prev k y) =>
+          keep s a i (lit 0x0) k y lt away first slot
+            (keep s1 b i (lit 0x8) k y lt away second slot
+              (keep s2 h i (lit 0x10) k y lt away third slot rd));
+        give away
+          (fun (y : V) (rd : load now prev (lit 0x0) y) => f0 y (undo (lit 0x0) first y rd))
+          (fun (y : V) (rd : load now prev (lit 0x8) y) => f1 y (undo (lit 0x8) second y rd))
+          (fun (y : V) (rd : load now prev (lit 0x10) y) => f2 y (undo (lit 0x10) third y rd))))
+
+theorem bzRecover (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V) (s : S) (t u v saved : V) :
+    load s (sat t (lit 0x18)) (lit 0x0) u -> load s (sat t (lit 0x18)) (lit 0x8) v ->
+    load s (sat t (lit 0x18)) (lit 0x10) saved ->
+    forall (M : V -> V -> V -> Prop) (a b h : V), BZCell V S lit sat load base s t a b h -> M u v saved -> M a b h :=
+  fun (ru : load s (sat t (lit 0x18)) (lit 0x0) u) (rv : load s (sat t (lit 0x18)) (lit 0x8) v)
+    (rh : load s (sat t (lit 0x18)) (lit 0x10) saved) (M : V -> V -> V -> Prop) (a b h : V)
+    (cell : BZCell V S lit sat load base s t a b h) (m : M u v saved) =>
+    cell (M a b h) (fun (away : BCDiff V t base) (f0 : forall (y : V), load s (sat t (lit 0x18)) (lit 0x0) y -> BCIdent V y a)
+      (f1 : forall (y : V), load s (sat t (lit 0x18)) (lit 0x8) y -> BCIdent V y b)
+      (f2 : forall (y : V), load s (sat t (lit 0x18)) (lit 0x10) y -> BCIdent V y h) =>
+      f2 saved rh (M a b) (f1 v rv (fun (y : V) => M a y saved)
+        (f0 u ru (fun (y : V) => M y v saved) m)))
+
+theorem bzAway (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V) (s : S) (i a b h : V) : BZCell V S lit sat load base s i a b h -> BCDiff V i base :=
+  fun (cell : BZCell V S lit sat load base s i a b h) =>
+    cell (BCDiff V i base) (fun (away : BCDiff V i base) (f0 : forall (y : V), load s (sat i (lit 0x18)) (lit 0x0) y -> BCIdent V y a)
+      (f1 : forall (y : V), load s (sat i (lit 0x18)) (lit 0x8) y -> BCIdent V y b)
+      (f2 : forall (y : V), load s (sat i (lit 0x18)) (lit 0x10) y -> BCIdent V y h) => away)

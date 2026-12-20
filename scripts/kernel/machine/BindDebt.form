@@ -1,0 +1,85 @@
+import BindPass
+
+def BZTrail (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (top : V) (K : Prop) : Prop :=
+  forall (I : V -> Prop -> Prop), I base goal ->
+    (forall (t x y d : V) (q : Prop), F t x y d -> I (prev t) q -> I t (M x y d -> q)) -> I top K
+
+def BZWork (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (top x y d : V) : Prop :=
+  forall (P : Prop), (forall (K : Prop), (M x y d -> K) -> BZTrail V base prev F M goal top K -> P) -> P
+
+theorem bzNil (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) : BZTrail V base prev F M goal base goal :=
+  fun (I : V -> Prop -> Prop) (z : I base goal)
+    (s : forall (t x y d : V) (q : Prop), F t x y d -> I (prev t) q -> I t (M x y d -> q)) => z
+
+theorem bzGrow (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (t x y d : V) (q : Prop) :
+    F t x y d -> BZTrail V base prev F M goal (prev t) q -> BZTrail V base prev F M goal t (M x y d -> q) :=
+  fun (f : F t x y d) (r : BZTrail V base prev F M goal (prev t) q) (I : V -> Prop -> Prop) (z : I base goal)
+    (s : forall (i a b h : V) (k : Prop), F i a b h -> I (prev i) k -> I i (M a b h -> k)) =>
+    s t x y d q f (r I z s)
+
+theorem bzMove (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (G : V -> V -> V -> V -> Prop) (lower : V -> Prop) (t : V) (q : Prop) :
+    (forall (i x y d : V), F i x y d -> lower i -> lower (prev i)) ->
+    (forall (i x y d : V), F i x y d -> lower i -> G i x y d) ->
+    BZTrail V base prev F M goal t q -> lower t -> BZTrail V base prev G M goal t q :=
+  fun (down : forall (i x y d : V), F i x y d -> lower i -> lower (prev i))
+      (move : forall (i x y d : V), F i x y d -> lower i -> G i x y d) (r : BZTrail V base prev F M goal t q) =>
+    r (fun (i : V) (k : Prop) => lower i -> BZTrail V base prev G M goal i k)
+      (fun (l : lower base) => bzNil V base prev G M goal)
+      (fun (i x y d : V) (k : Prop) (f : F i x y d)
+        (tail : lower (prev i) -> BZTrail V base prev G M goal (prev i) k) (l : lower i) =>
+        bzGrow V base prev G M goal i x y d k (move i x y d f l) (tail (down i x y d f l)))
+
+# Expose one frame while retaining the entire fold below it.
+def BZView (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (top : V) (K : Prop) : Prop :=
+  forall (I : V -> Prop -> Prop), I base goal ->
+    (forall (t x y d : V) (q : Prop), F t x y d -> BZTrail V base prev F M goal (prev t) q -> I t (M x y d -> q)) -> I top K
+
+theorem bzView (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (top : V) (K : Prop) : BZTrail V base prev F M goal top K -> BZView V base prev F M goal top K :=
+  fun (r : BZTrail V base prev F M goal top K) =>
+    r (BZView V base prev F M goal)
+      (fun (I : V -> Prop -> Prop) (z : I base goal)
+        (s : forall (i a b h : V) (k : Prop), F i a b h -> BZTrail V base prev F M goal (prev i) k -> I i (M a b h -> k)) => z)
+      (fun (t x y d : V) (q : Prop) (f : F t x y d) (tail : BZView V base prev F M goal (prev t) q)
+        (I : V -> Prop -> Prop) (z : I base goal)
+        (s : forall (i a b h : V) (k : Prop), F i a b h -> BZTrail V base prev F M goal (prev i) k -> I i (M a b h -> k)) =>
+        s t x y d q f (tail (BZTrail V base prev F M goal) (bzNil V base prev F M goal) (bzGrow V base prev F M goal)))
+
+theorem bzFlush (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (t x y d : V) :
+    (forall (i a b h : V), F i a b h -> BCDiff V i base) ->
+    BZWork V base prev F M goal t x y d -> M x y d -> BCIdent V t base -> goal :=
+  fun (away : forall (i a b h : V), F i a b h -> BCDiff V i base)
+      (w : BZWork V base prev F M goal t x y d) (m : M x y d) (e : BCIdent V t base) =>
+    w goal (fun (K : Prop) (finish : M x y d -> K) (r : BZTrail V base prev F M goal t K) =>
+      bzView V base prev F M goal t K r (fun (i : V) (k : Prop) => BCIdent V i base -> k -> goal)
+        (fun (same : BCIdent V base base) (g : goal) => g)
+        (fun (i a b h : V) (k : Prop) (f : F i a b h) (tail : BZTrail V base prev F M goal (prev i) k)
+          (same : BCIdent V i base) (next : M a b h -> k) => away i a b h f goal same)
+        e (finish m))
+
+theorem bzPop (V : Type1) (base : V) (prev : V -> V) (F : V -> V -> V -> V -> Prop)
+    (M : V -> V -> V -> Prop) (goal : Prop) (t x y d u v saved : V) :
+    BZWork V base prev F M goal t x y d -> M x y d -> BCDiff V t base ->
+    (forall (a b h : V), F t a b h -> M u v saved -> M a b h) ->
+    BZWork V base prev F M goal (prev t) u v saved :=
+  fun (w : BZWork V base prev F M goal t x y d) (m : M x y d) (ne : BCDiff V t base)
+      (matchFrame : forall (a b h : V), F t a b h -> M u v saved -> M a b h) =>
+    w (BZWork V base prev F M goal (prev t) u v saved) (fun (K : Prop) (finish : M x y d -> K) (r : BZTrail V base prev F M goal t K) =>
+      bzView V base prev F M goal t K r (fun (i : V) (k : Prop) => BCDiff V i base ->
+        (forall (a b h : V), F i a b h -> M u v saved -> M a b h) -> k -> BZWork V base prev F M goal (prev i) u v saved)
+        (fun (bad : BCDiff V base base) => bad
+          ((forall (a b h : V), F base a b h -> M u v saved -> M a b h) -> goal -> BZWork V base prev F M goal (prev base) u v saved)
+          (fun (S : V -> Prop) (p : S base) => p))
+        (fun (i a b h : V) (k : Prop) (f : F i a b h) (tail : BZTrail V base prev F M goal (prev i) k)
+          (diff : BCDiff V i base) (recover : forall (j l n : V), F i j l n -> M u v saved -> M j l n)
+          (next : M a b h -> k) (P : Prop)
+          (use : forall (q : Prop), (M u v saved -> q) -> BZTrail V base prev F M goal (prev i) q -> P) =>
+          use k (fun (value : M u v saved) => next (recover a b h f value)) tail)
+        ne matchFrame (finish m))

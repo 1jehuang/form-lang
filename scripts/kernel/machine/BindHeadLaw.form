@@ -1,0 +1,98 @@
+import BindSpineFlow
+import BindApplyLaw
+
+# Outside in, the body must apply the named theorem to variables
+# 1 through n, with zero padding and no arguments left over.
+
+def BZHLayer (V : Type1) (lit : W64 -> V) (get : V -> V -> V -> Prop) (b i child : V) : Prop :=
+  forall (P : Prop), (forall (arg : V), BCDiff V b (lit 0x0) -> get b (lit 0x0) (lit 0x6) ->
+    get b (lit 0x10) arg -> BCDiff V arg (lit 0x0) -> get arg (lit 0x0) (lit 0x1) ->
+    get arg (lit 0x8) i -> get arg (lit 0x10) (lit 0x0) -> get b (lit 0x8) child -> P) -> P
+
+def BZPeeled (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : V -> V -> V -> Prop) (body fn n : V) : Prop :=
+  forall (I : V -> V -> Prop),
+    (forall (b i : V), BZHLayer V lit get b i fn -> BCIdent V i n -> I b i) ->
+    (forall (b i child : V), BZHLayer V lit get b i child -> BCDiff V i n ->
+      I child (plus i (lit 0x1)) -> I b i) -> I body (lit 0x1)
+
+def BZHeadCase (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : V -> V -> V -> Prop) (body fn n : V) (result : Prop) : Prop :=
+  forall (R : Type1) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (reads : forall (x y : V), BCReply V R ok (read64 x y) (get x y))
+    (zero : BCNever (ok (ret (lit 0x0))))
+    (blocked run : V -> V -> V -> V -> R)
+    (dead : forall (b h m i : V), BCNever (ok (blocked b h m i)))
+    (runs : BKUnroll (V -> V -> V -> V -> R) (Plan_bksHead_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64) blocked run),
+    ok (Plan_bksHead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 run body fn n) -> result
+
+def BKHead : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : V -> V -> V -> Prop) (body fn n : V),
+  BZHeadCase V lit plus get body fn n (BZPeeled V lit plus get body fn n)
+
+theorem bkHeadLaw : BKHead :=
+  fun (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : V -> V -> V -> Prop) (body fn n : V)
+    (R : Type1) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (reads : forall (x y : V), BCReply V R ok (read64 x y) (get x y))
+    (zero : BCNever (ok (ret (lit 0x0))))
+    (blocked run : V -> V -> V -> V -> R)
+    (dead : forall (b h m i : V), BCNever (ok (blocked b h m i)))
+    (runs : BKUnroll (V -> V -> V -> V -> R) (Plan_bksHead_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64) blocked run)
+    (accepted : ok (run body fn n (lit 0x1))) (I : V -> V -> Prop)
+    (last : forall (b i : V), BZHLayer V lit get b i fn -> BCIdent V i n -> I b i)
+    (more : forall (b i child : V), BZHLayer V lit get b i child -> BCDiff V i n ->
+      I child (plus i (lit 0x1)) -> I b i) =>
+  let inv := fun (f : V -> V -> V -> V -> R) => forall (b i : V), ok (f b fn n i) -> I b i;
+  runs inv (fun (b i : V) => dead b fn n i (I b i))
+  (fun (f : V -> V -> V -> V -> R) (ih : inv f) (b i : V) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let fail := ret z;
+    let P := I b i;
+    let childAt := fun (child : V) => eq i n (eq child fn (ret one) fail) (f child fn n (plus i one));
+    let padAt := fun (pad : V) => eq pad z (read64 b (lit 0x8) childAt) fail;
+    let idxAt := fun (arg idx : V) => eq idx i (read64 arg (lit 0x10) padAt) fail;
+    let kindAt := fun (arg kind : V) => eq kind one (read64 arg (lit 0x8) (idxAt arg)) fail;
+    let argAt := fun (arg : V) => eq arg z fail (read64 arg z (kindAt arg));
+    let tagAt := fun (tag : V) => eq tag (lit 0x6) (read64 b (lit 0x10) argAt) fail;
+    cases b z fail (read64 b z tagAt) P (fun (e : BCIdent V b z) => zero P)
+    (fun (live : BCDiff V b z) =>
+    reads b z tagAt P (fun (tag : V) (rtag : get b z tag) =>
+    cases tag (lit 0x6) (read64 b (lit 0x10) argAt) fail P
+    (fun (htag : BCIdent V tag (lit 0x6)) =>
+    reads b (lit 0x10) argAt P (fun (arg : V) (rarg : get b (lit 0x10) arg) =>
+    cases arg z fail (read64 arg z (kindAt arg)) P (fun (e : BCIdent V arg z) => zero P)
+    (fun (present : BCDiff V arg z) =>
+    reads arg z (kindAt arg) P (fun (kind : V) (rkind : get arg z kind) =>
+    cases kind one (read64 arg (lit 0x8) (idxAt arg)) fail P
+    (fun (hkind : BCIdent V kind one) =>
+    reads arg (lit 0x8) (idxAt arg) P (fun (idx : V) (ridx : get arg (lit 0x8) idx) =>
+    cases idx i (read64 arg (lit 0x10) padAt) fail P
+    (fun (hidx : BCIdent V idx i) =>
+    reads arg (lit 0x10) padAt P (fun (pad : V) (rpad : get arg (lit 0x10) pad) =>
+    cases pad z (read64 b (lit 0x8) childAt) fail P
+    (fun (hpad : BCIdent V pad z) =>
+    reads b (lit 0x8) childAt P (fun (child : V) (rc : get b (lit 0x8) child) =>
+      let layer := fun (Q : Prop) (k : forall (a : V), BCDiff V b z -> get b z (lit 0x6) ->
+        get b (lit 0x10) a -> BCDiff V a z -> get a z one -> get a (lit 0x8) i ->
+        get a (lit 0x10) z -> get b (lit 0x8) child -> Q) =>
+        k arg live (htag (get b z) rtag) rarg present (hkind (get arg z) rkind)
+          (hidx (get arg (lit 0x8)) ridx) (hpad (get arg (lit 0x10)) rpad) rc;
+      cases i n (eq child fn (ret one) fail) (f child fn n (plus i one)) P
+        (fun (done : BCIdent V i n) => cases child fn (ret one) fail P
+          (fun (head : BCIdent V child fn) (yes : ok (ret one)) =>
+            last b i (head (BZHLayer V lit get b i) layer) done)
+          (fun (e : BCDiff V child fn) => zero P))
+        (fun (next : BCDiff V i n) (yes : ok (f child fn n (plus i one))) =>
+          more b i child layer next (ih child (plus i one) yes))))
+    (fun (e : BCDiff V pad z) => zero P)))
+    (fun (e : BCDiff V idx i) => zero P)))
+    (fun (e : BCDiff V kind one) => zero P)))))
+    (fun (e : BCDiff V tag (lit 0x6)) => zero P)))) body (lit 0x1) accepted

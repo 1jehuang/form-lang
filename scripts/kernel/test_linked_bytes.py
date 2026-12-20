@@ -181,53 +181,114 @@ class LinkedBytes(unittest.TestCase):
         saved = out.read_bytes()
         self.assertTrue(saved)
 
-        def rejected(theorem):
-            run = compile_binder()
-            self.assertNotEqual(run.returncode, 0, run.stdout)
-            self.assertIn(f'declaration {theorem} failed type checking', run.stdout)
-            self.assertEqual(out.read_bytes(), saved)
+        def challenge(theorem, *changes):
+            # Re-pin every altered file, including any locally adjusted
+            # proof. The enclosing law must still reject this revision.
+            originals = {}
+            try:
+                for stem, old, new in changes:
+                    file = self.work / (stem + '.form')
+                    before = file.read_text()
+                    if stem.endswith('Law'):
+                        # Change the statement and its proof together.
+                        self.assertIn(old, before)
+                    else:
+                        self.assertEqual(before.count(old), 1)
+                    originals.setdefault(file, before)
+                    file.write_text(before.replace(old, new))
+                run = compile_binder()
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn(f'declaration {theorem} failed type checking', run.stdout)
+                self.assertEqual(out.read_bytes(), saved)
+            finally:
+                for file, original in originals.items():
+                    file.write_text(original)
 
-        return rejected
+        return challenge
 
     def test_domain_implementation(self):
-        # Read the proof body instead of its declared type. First change
-        # only the code. Next acknowledge the change in its plan as well.
         order = ('BindDomain', 'BindLeafLaw', 'BindApplyLaw', 'BindWalkLaw',
-                 'BindDomainFlow', 'BindPass', 'Words')
-        rejected = self.admitted_binder(order, ['ArchFlow_bkApply_loop', 'ArchLaw_bkLeafLaw',
-                                                'ArchLaw_bkApplyLaw', 'ArchLaw_bkWalkLaw'])
-        proc = self.work / 'BindDomain.form'
-        plan = self.work / 'BindDomainFlow.form'
-        source, ref = proc.read_text(), plan.read_text()
-        self.assertEqual(source.count('actual = load64 commit 8'), 1)
-        proc.write_text(source.replace('actual = load64 commit 8', 'actual = load64 commit 16'))
-        rejected('ArchFlow_bkApply_loop')
-        self.assertEqual(ref.count('read64 v_commit12 (lit 0x8)'), 1)
-        plan.write_text(ref.replace('read64 v_commit12 (lit 0x8)', 'read64 v_commit12 (lit 0x10)'))
-        rejected('bkApplyOne')
+                 'BindSubstLaw', 'BindTelescopeLaw', 'BindDomainFlow', 'BindPass',
+                 'BindPath', 'Words', 'BindDebt', 'BindCells')
+        challenge = self.admitted_binder(order, [
+            'ArchFlow_bkApply_loop', 'ArchLaw_bkLeafLaw', 'ArchLaw_bkApplyLaw',
+            'ArchLaw_bkWalkLaw', 'ArchLaw_bkSubstLaw', 'ArchLaw_bkTelescopeLaw'])
+
+        # Check against the proof's body instead of its declared type.
+        body = ('BindDomain', 'actual = load64 commit 8', 'actual = load64 commit 16')
+        read = ('BindDomainFlow', 'read64 v_commit12 (lit 0x8)', 'read64 v_commit12 (lit 0x10)')
+        challenge('ArchFlow_bkApply_loop', body)
+        challenge('bkApplyOne', body, read)
+        challenge('bkChainStep', body, read,
+                  ('BindApplyLaw', 'decl (lit 0x8)', 'decl (lit 0x10)'))
+
+        # Keep the local walk or leaf proof consistent with the bug.
+        # Neither a missing binder nor the wrong outer argument meets
+        # the structural substitution statement on the entry snapshot.
+        challenge('bkSubstLaw',
+                  ('BindDomain', 'other = depth + 1', 'other = depth + 0'),
+                  ('BindDomainFlow', 'plus in_depth (lit 0x1)', 'plus in_depth (lit 0x0)'),
+                  ('BindWalkLaw', 'plus d (lit 0x1)', 'plus d (lit 0x0)'),
+                  ('BindWalkLaw', 'let deeper := plus d one;', 'let deeper := plus d z;'))
+        challenge('bkSubstLaw',
+                  ('BindDomain', 'slot = count - i', 'slot = count - depth'),
+                  ('BindDomainFlow', 'sat in_count v_i5', 'sat in_count in_depth'),
+                  ('BindLeafLaw', 'sat count (sat i depth)', 'sat count depth'))
+
+    def test_export_implementation(self):
+        order = ('BindExports', 'BindExportLaw', 'BindStampLaw', 'BindExportsFlow', 'BindPass', 'Words')
+        challenge = self.admitted_binder(order, [
+            'ArchFlow_bkCommit', 'ArchFlow_bkThm', 'ArchFlow_bkDef',
+            'ArchLaw_bkTheoremLaw', 'ArchLaw_bkDefinitionLaw'])
+        challenge('bzStampCommit',
+                  ('BindExports', 'if tag != kind goto bad', 'if tag != tag goto bad'),
+                  ('BindExportsFlow', 'eq v_tag4 in_kind', 'eq v_tag4 v_tag4'))
+        challenge('bkTheoremLaw',
+                  ('BindExports', 'ty = load64 decl 8', 'ty = load64 decl 16'),
+                  ('BindExportsFlow', 'read64 v_decl0 (lit 0x8) (fun (v_ty2',
+                   'read64 v_decl0 (lit 0x10) (fun (v_ty2'))
+        challenge('bkDefinitionLaw',
+                  ('BindExports', 'body = load64 decl 16', 'body = load64 decl 8'),
+                  ('BindExportsFlow', 'read64 v_decl0 (lit 0x10) (fun (v_body2',
+                   'read64 v_decl0 (lit 0x8) (fun (v_body2'))
+
+    def test_consumer_implementation(self):
+        order = ('BindSpine', 'BindSpineLaw', 'BindPairLaw', 'BindHeadLaw', 'BindConsumerLaw',
+                 'BindSpineFlow', 'BindPass', 'BindApplyLaw', 'BindStampLaw', 'BindCall', 'Words',
+                 'BindDomainFlow', 'BindExportsFlow', 'BindTelescopeLaw', 'BindSubstLaw',
+                 'BindPath', 'BindDebt', 'BindCells', 'BindWalkLaw', 'BindLeafLaw')
+        challenge = self.admitted_binder(order, [
+            'ArchFlow_bksBinders_loop', 'ArchFlow_bksHead_loop', 'ArchFlow_bkSpine',
+            'ArchLaw_bkSpineLaw', 'ArchLaw_bkSpineEntryLaw', 'ArchLaw_bkPairsLaw',
+            'ArchLaw_bkHeadLaw', 'ArchLaw_bkConsumerLaw'])
+        challenge('bkPairsLaw',
+                  ('BindSpine', 'if domain != other goto bad', 'if domain != domain goto bad'),
+                  ('BindSpineFlow', 'eq v_domain11 v_other13', 'eq v_domain11 v_domain11'))
+        challenge('bkHeadLaw',
+                  ('BindSpine', 'if index != i goto bad', 'if index != n goto bad'),
+                  ('BindSpineFlow', 'eq v_index9 in_i', 'eq v_index9 in_n'))
+        # The entry guard and its local law can agree on a wrong arity.
+        # The outer statement still requires the actual 8 or 22 grants.
+        challenge('bkConsumerLaw',
+                  ('BindSpine', 'if n != 22 goto bad', 'if n != 21 goto bad'),
+                  ('BindSpineFlow', 'eq in_n (lit 0x16)', 'eq in_n (lit 0x15)'),
+                  ('BindSpineLaw', 'lit 0x16', 'lit 0x15'))
 
     def test_binder_implementation(self):
         order = ('BindMain', 'BindMainLaw', 'BindMainFlow', 'BindPass', 'Words')
-        rejected = self.admitted_binder(order, ['ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
-        proc = self.work / 'BindMain.form'
-        plan = self.work / 'BindMainFlow.form'
-        law = self.work / 'BindMainLaw.form'
-        source, ref = proc.read_text(), plan.read_text()
-        before = 'ok = call bstStable\nif ok == 0 goto fail'
-        self.assertEqual(source.count(before), 1)
-        proc.write_text(source.replace(before, 'ok = call bstStable\nif sectors == 0 goto fail'))
-        rejected('ArchFlow_bindMain_direct')
-        self.assertEqual(ref.count('eq v_ok42 (lit 0x0)'), 1)
-        plan.write_text(ref.replace('eq v_ok42 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
-        rejected('bcPublish')
+        challenge = self.admitted_binder(order, ['ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
+        guard = ('BindMain', 'ok = call bstStable\nif ok == 0 goto fail',
+                 'ok = call bstStable\nif sectors == 0 goto fail')
+        challenge('ArchFlow_bindMain_direct', guard)
+        challenge('bcPublish', guard, ('BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
 
         # Even a valid, unrelated theorem with the right name cannot
-        # discharge the mandatory law. Restore both pieces of real code.
-        proc.write_text(source)
-        plan.write_text(ref)
-        prefix, _ = law.read_text().split('theorem bcPublish : BCPublish :=')
-        law.write_text(prefix + 'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n')
-        rejected('ArchLaw_bcPublish')
+        # discharge the mandatory law.
+        law = (self.work / 'BindMainLaw.form').read_text()
+        _, old = law.split('theorem bcPublish : BCPublish :=')
+        challenge('ArchLaw_bcPublish',
+                  ('BindMainLaw', 'theorem bcPublish : BCPublish :=' + old,
+                   'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n'))
 
     def test_all_loads(self):
         self.check_mutations([

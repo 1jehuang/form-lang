@@ -1,0 +1,112 @@
+import BindDebt
+import BindCells
+
+# The current pair still has to match. For every outstanding right
+# child there is a live cell above base. The stack maps a proof for
+# the current pair to a proof for the original one, once its pending
+# right children match too. Room tracks bounds, not term equality.
+def BZPath (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (room : S -> V -> V -> Prop) (M : V -> V -> V -> Prop) (goal : Prop)
+    (s : S) (x y top depth fuel : V) : Prop :=
+  forall (P : Prop), (room s top fuel ->
+    BZWork V base (fun (t : V) => sat t (lit 0x18))
+      (BZCell V S lit sat load base s) M goal top x y depth -> P) -> P
+
+theorem bzFirst (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (room : S -> V -> V -> Prop) (M : V -> V -> V -> Prop)
+    (s : S) (x y : V) : room s base (lit 0x80000) ->
+    BZPath V S lit sat load base room M (M x y (lit 0x0)) s x y base (lit 0x0) (lit 0x80000) :=
+  let prev := fun (t : V) => sat t (lit 0x18);
+  let cell := BZCell V S lit sat load base s;
+  let goal := M x y (lit 0x0);
+  fun (start : room s base (lit 0x80000)) (P : Prop)
+    (use : room s base (lit 0x80000) -> BZWork V base prev cell M goal base x y (lit 0x0) -> P) =>
+      use start (fun (Q : Prop)
+        (atBase : forall (k : Prop), (goal -> k) -> BZTrail V base prev cell M goal base k -> Q) =>
+          atBase goal (fun (proof : goal) => proof) (bzNil V base prev cell M goal))
+
+# Push a pending match and transport the rest of the fold through all
+# three writes. The height and fuel restrictions apply only to pushes
+# that can actually be taken. No assumption that a child succeeds.
+theorem bzSplit (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (room : S -> V -> V -> Prop) (M : V -> V -> V -> Prop) (goal : Prop)
+    (put : S -> V -> V -> V -> S) (below : V -> V -> Prop)
+    (s : S) (x y t d f a b h u v next : V) :
+    BZPath V S lit sat load base room M goal s x y t d f ->
+    (room s t f -> BZWriteAt V S lit sat load base put below t) ->
+    (room s t f -> BCDiff V next base) ->
+    (room s t f -> BCIdent V t (sat next (lit 0x18))) ->
+    (room s t f -> below t t) ->
+    (forall (i : V), BCDiff V i base -> below i t -> below (sat i (lit 0x18)) t) ->
+    (room s t f -> room (BKPending V S lit put s t a b h) next (sat f (lit 0x1))) ->
+    (room s t f -> M u v d -> M a b h -> M x y d) ->
+    BZPath V S lit sat load base room M goal (BKPending V S lit put s t a b h) u v next d (sat f (lit 0x1)) :=
+  let prev := fun (i : V) => sat i (lit 0x18);
+  let cell := BZCell V S lit sat load base s;
+  let now := BKPending V S lit put s t a b h;
+  let after := BZCell V S lit sat load base now;
+  let budget := sat f (lit 0x1);
+  let result := BZPath V S lit sat load base room M goal now u v next d budget;
+  fun (path : BZPath V S lit sat load base room M goal s x y t d f)
+      (writes : room s t f -> BZWriteAt V S lit sat load base put below t)
+      (fresh : room s t f -> BCDiff V next base)
+      (back : room s t f -> BCIdent V t (prev next))
+      (here : room s t f -> below t t)
+      (down : forall (i : V), BCDiff V i base -> below i t -> below (prev i) t)
+      (step : room s t f -> room now next budget)
+      (join : room s t f -> M u v d -> M a b h -> M x y d) =>
+    path result (fun (fits : room s t f) (work : BZWork V base prev cell M goal t x y d) =>
+      let slots := writes fits;
+      let head := bzPushed V S lit sat load base put below s t next a b h slots (fresh fits) (back fits);
+      let keep := bzPreserved V S lit sat load base put below s t a b h slots;
+      work result (fun (K : Prop) (take : M x y d -> K) (old : BZTrail V base prev cell M goal t K) =>
+        let copy := bzMove V base prev cell M goal after (fun (i : V) => below i t) t K
+          (fun (i j k l : V) (owned : cell i j k l) =>
+            down i (bzAway V S lit sat load base s i j k l owned)) keep old (here fits);
+        let tail := back fits (fun (i : V) => BZTrail V base prev after M goal i K) copy;
+        let trail := bzGrow V base prev after M goal next a b h K head tail;
+        fun (P : Prop) (use : room now next budget -> BZWork V base prev after M goal next u v d -> P) =>
+          use (step fits) (fun (Q : Prop)
+            (bring : forall (k : Prop), (M u v d -> k) -> BZTrail V base prev after M goal next k -> Q) =>
+              bring (M a b h -> K) (fun (left : M u v d) (right : M a b h) =>
+                take (join fits left right)) trail)))
+
+# The three read values must be the deferred children and the depth
+# selected by the tag of their parent, not the current leaf's depth.
+theorem bzResume (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (room : S -> V -> V -> Prop) (M : V -> V -> V -> Prop) (goal : Prop)
+    (s : S) (x y t d f u v saved : V) :
+    BZPath V S lit sat load base room M goal s x y t d f ->
+    (room s t f -> M x y d) -> BCDiff V t base ->
+    (room s t f -> room s (sat t (lit 0x18)) (sat f (lit 0x1))) ->
+    load s (sat t (lit 0x18)) (lit 0x0) u -> load s (sat t (lit 0x18)) (lit 0x8) v ->
+    load s (sat t (lit 0x18)) (lit 0x10) saved ->
+    BZPath V S lit sat load base room M goal s u v (sat t (lit 0x18)) saved (sat f (lit 0x1)) :=
+  let prev := fun (i : V) => sat i (lit 0x18);
+  let cell := BZCell V S lit sat load base s;
+  let budget := sat f (lit 0x1);
+  fun (path : BZPath V S lit sat load base room M goal s x y t d f)
+      (leaf : room s t f -> M x y d) (nonempty : BCDiff V t base)
+      (step : room s t f -> room s (prev t) budget)
+      (left : load s (prev t) (lit 0x0) u) (right : load s (prev t) (lit 0x8) v)
+      (depth : load s (prev t) (lit 0x10) saved) (P : Prop)
+      (use : room s (prev t) budget -> BZWork V base prev cell M goal (prev t) u v saved -> P) =>
+    path P (fun (fits : room s t f) (work : BZWork V base prev cell M goal t x y d) =>
+      use (step fits) (bzPop V base prev cell M goal t x y d u v saved work (leaf fits) nonempty
+        (bzRecover V S lit sat load base s t u v saved left right depth M)))
+
+theorem bzDone (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (load : S -> V -> V -> V -> Prop) (base : V)
+    (room : S -> V -> V -> Prop) (M : V -> V -> V -> Prop) (goal : Prop)
+    (s : S) (x y t d f : V) : BZPath V S lit sat load base room M goal s x y t d f -> (room s t f -> M x y d) ->
+    BCIdent V t base -> goal :=
+  let prev := fun (i : V) => sat i (lit 0x18);
+  let cell := BZCell V S lit sat load base s;
+  fun (path : BZPath V S lit sat load base room M goal s x y t d f)
+      (leaf : room s t f -> M x y d) (empty : BCIdent V t base) =>
+    path goal (fun (fits : room s t f) (work : BZWork V base prev cell M goal t x y d) =>
+      bzFlush V base prev cell M goal t x y d (bzAway V S lit sat load base s) work (leaf fits) empty)

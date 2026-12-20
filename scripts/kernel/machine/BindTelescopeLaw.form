@@ -1,0 +1,132 @@
+import BindSubstLaw
+
+# Every nonzero domain answer must come from an accepting finite run
+# of bkDomain at these operands. This does not assume a type match:
+# the match is derived from the run by bkSubstLaw below.
+def BKCompared (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (domain ty argv used answer : V) : Prop :=
+  BCDiff V answer (lit 0x0) -> forall (Q : Prop),
+    BKDomainCase V lit plus sat mul less get domain ty argv used Q -> Q
+
+# Chain of Pi binders actually consumed. The residual pointer names
+# the original, unsubstituted tail; the prefix is part of its meaning.
+def BKChain (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (root argv count current used ptr : V) : Prop :=
+  forall (I : V -> V -> V -> Prop) (start : I root (lit 0x0) argv)
+    (step : forall (r i p arg decl ty domain tail : V), I r i p -> BCDiff V i count ->
+      BCDiff V r (lit 0x0) -> get r (lit 0x0) (lit 0x4) ->
+      get p (lit 0x0) arg -> BCDiff V arg (lit 0x0) -> get arg (lit 0x0) (lit 0x2) ->
+      get arg (lit 0x10) decl -> BCDiff V decl (lit 0x0) ->
+      get decl (lit 0x8) ty -> get r (lit 0x8) domain ->
+      BKMatch V lit plus sat mul less get argv i domain ty (lit 0x0) -> get r (lit 0x10) tail ->
+      I tail (plus i (lit 0x1)) (plus p (lit 0x8))),
+    I current used ptr
+
+def BKPrefix (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (root argv count r a n i p : V) : Prop :=
+  forall (P : Prop), (BCIdent V a argv -> BCIdent V n count ->
+    BKChain V lit plus sat mul less get root argv count r i p -> P) -> P
+
+theorem bkChainStep (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (root argv count : V) : BKAdvance V lit plus get (BKCompared V lit plus sat mul less get)
+      (BKPrefix V lit plus sat mul less get root argv count) :=
+  let z := lit 0x0;
+  let chain := BKChain V lit plus sat mul less get root argv count;
+  let path := BKPrefix V lit plus sat mul less get root argv count;
+  fun (r a n i p tag arg kind decl ty domain reply tail : V) (old : path r a n i p)
+      (more : BCDiff V i n) (live : BCDiff V r z)
+      (shape : get r z tag) (piTag : BCIdent V tag (lit 0x4))
+      (slot : get p z arg) (named : BCDiff V arg z)
+      (form : get arg z kind) (globalTag : BCIdent V kind (lit 0x2))
+      (commit : get arg (lit 0x10) decl) (found : BCDiff V decl z)
+      (typeOf : get decl (lit 0x8) ty) (head : get r (lit 0x8) domain)
+      (call : BKCompared V lit plus sat mul less get domain ty a i reply) (passed : BCDiff V reply z)
+      (body : get r (lit 0x10) tail) =>
+    let exact := fun (xs : V) => BKMatch V lit plus sat mul less get xs i domain ty z;
+    let matched := call passed (exact a) (bkSubstLaw V lit plus sat mul less get domain ty a i);
+    fun (P : Prop) (give : BCIdent V a argv -> BCIdent V n count ->
+        chain tail (plus i (lit 0x1)) (plus p (lit 0x8)) -> P) =>
+      old P (fun (args : BCIdent V a argv) (size : BCIdent V n count) (before : chain r i p) =>
+        give args size (fun (I : V -> V -> V -> Prop) (start : I root (lit 0x0) argv)
+          (step : forall (r i p arg decl ty domain tail : V), I r i p -> BCDiff V i count ->
+            BCDiff V r (lit 0x0) -> get r (lit 0x0) (lit 0x4) ->
+            get p (lit 0x0) arg -> BCDiff V arg (lit 0x0) -> get arg (lit 0x0) (lit 0x2) ->
+            get arg (lit 0x10) decl -> BCDiff V decl (lit 0x0) ->
+            get decl (lit 0x8) ty -> get r (lit 0x8) domain ->
+            BKMatch V lit plus sat mul less get argv i domain ty (lit 0x0) -> get r (lit 0x10) tail ->
+            I tail (plus i (lit 0x1)) (plus p (lit 0x8))) =>
+          step r i p arg decl ty domain tail (before I start step) (size (BCDiff V i) more)
+            live (piTag (get r z) shape) slot named (globalTag (get arg z) form)
+            commit found typeOf head (args exact matched) body))
+
+# On any finite accepting application, the raw result is nonzero and
+# there is a linked chain ending exactly at the requested count.
+def BKTelescope : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkDomain : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit 0x0))))
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (get a b))
+    (checks : forall (d t args used : V), BCReply V R ok (use_bkDomain d t args used)
+      (BKCompared V lit plus sat mul less get d t args used))
+    (empty run : BKCursor V R)
+    (no : forall (r a n i p : V), BCNever (ok (empty r a n i p)))
+    (finite : BKUnroll (BKCursor V R) (Plan_bkApply_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain) empty run)
+    (root argv count : V)
+    (bounds : forall (x y : V) (a b : R) (Q : Prop),
+      (ok a -> Q) -> (ok b -> Q) -> ok (lt x y a b) -> Q)
+    (P : Prop) (give : forall (tail ptr : V), BCDiff V tail (lit 0x0) ->
+      BKChain V lit plus sat mul less get root argv count tail count ptr -> ok (ret tail) -> P),
+    ok (Plan_bkApply V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain run root argv count) -> P
+
+theorem bkTelescopeLaw : BKTelescope :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkDomain : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit 0x0))))
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (get a b))
+    (checks : forall (d t args used : V), BCReply V R ok (use_bkDomain d t args used)
+      (BKCompared V lit plus sat mul less get d t args used))
+    (empty run : BKCursor V R)
+    (no : forall (r a n i p : V), BCNever (ok (empty r a n i p)))
+    (finite : BKUnroll (BKCursor V R) (Plan_bkApply_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain) empty run)
+    (root argv count : V)
+    (bounds : forall (x y : V) (a b : R) (Q : Prop),
+      (ok a -> Q) -> (ok b -> Q) -> ok (lt x y a b) -> Q)
+    (P : Prop) (give : forall (tail ptr : V), BCDiff V tail (lit 0x0) ->
+      BKChain V lit plus sat mul less get root argv count tail count ptr -> ok (ret tail) -> P) =>
+    let z := lit 0x0;
+    let valid := BKPrefix V lit plus sat mul less get root argv count;
+    let chain := BKChain V lit plus sat mul less get root argv count;
+    let stop := fun (r a n i p : V) (old : valid r a n i p) (endAt : BCIdent V i n)
+        (returned : ok (ret r)) =>
+      old P (fun (same : BCIdent V a argv) (endCount : BCIdent V n count) (before : chain r i p) =>
+        let atPtr := fun (k : V) => chain r k p;
+        let nonzero := fun (Q : Prop) (bad : BCIdent V r z) =>
+          zero Q (bad (fun (v : V) => ok (ret v)) returned);
+        give r p nonzero (endCount atPtr (endAt atPtr before)) returned);
+    let identity := fun (x : V) (q : V -> Prop) (h : q x) => h;
+    let init := fun (Q : Prop) (take : BCIdent V argv argv -> BCIdent V count count ->
+        chain root z argv -> Q) =>
+      take (identity argv) (identity count) (fun (I : V -> V -> V -> Prop) (start : I root (lit 0x0) argv)
+        (step : forall (r i p arg decl ty domain tail : V), I r i p -> BCDiff V i count ->
+          BCDiff V r (lit 0x0) -> get r (lit 0x0) (lit 0x4) ->
+          get p (lit 0x0) arg -> BCDiff V arg (lit 0x0) -> get arg (lit 0x0) (lit 0x2) ->
+          get arg (lit 0x10) decl -> BCDiff V decl (lit 0x0) ->
+          get decl (lit 0x8) ty -> get r (lit 0x8) domain ->
+          BKMatch V lit plus sat mul less get argv i domain ty (lit 0x0) -> get r (lit 0x10) tail ->
+          I tail (plus i (lit 0x1)) (plus p (lit 0x8))) => start);
+    bkApplyLaw V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain
+      ok cases zero get (BKCompared V lit plus sat mul less get) reads checks valid
+      (bkChainStep V lit plus sat mul less get root argv count) P stop empty run no finite root argv count init bounds
