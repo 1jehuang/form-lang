@@ -1,0 +1,84 @@
+# Lean X64ResetLow.source (legacy, frozen), ported against X64ScrubSafe.safe_run.
+# Part A (lemmas, PROVED through rs_fr). rs_source is in X64ResetSource.
+# PROVED: rs_source. Call j x -> Result j x y -> the guarded scrub source run
+#   from the word view of x (Lean DispatchLow.view: registers through homeO,
+#   word k at physical cell 8k) under the logical environment (gp = KBASE,
+#   F = not outside j) retires exactly scN 1024 = 11270 ISA instructions at
+#   cost scrubCost 1024, with Cleared and Preserved, and every word k whose
+#   cell 8k is outside the return frame reads in y as in the source result u.
+#   Lean's Env also carries sp and m0, which Form's SRun does not read.
+#   Lean's memory is keyed by Nat. Here word k is the N cell ofU (8k).
+import X64ResetJ
+import X64ScrubSafe
+
+def rsD : Nat -> N := fun (r : Nat) => ohRec (fun (o : OHN) => N) nz (fun (q : N) => q) (homeO r)
+def rsIS : XSt -> ISt := fun (x : XSt) => mkIS (fun (r : Nat) => xr x (rsD r)) (fun (k : Nat) => mmem (xm x) (ofU (aV k)))
+def rsM : XSt -> MSt := fun (x : XSt) => mst (fun (r : Nat) => val (iregs (rsIS x) r)) (fun (k : Nat) => val (ismem (rsIS x) k))
+def rsF : Tenant -> Nat -> Prop := fun (j : Tenant) (a : Nat) => Not (Out a (natSub (rstack j) d6) (rstack j))
+theorem rs_srel (x : XSt) : SRel (rsM x) (rsIS x) :=
+  @and_intro (forall (r : Nat), Eq Nat (val (iregs (rsIS x) r)) (sregs (rsM x) r)) (forall (a : Nat), Eq Nat (val (ismem (rsIS x) a)) (smem (rsM x) a))
+    (fun (r : Nat) => eq_refl (val (iregs (rsIS x) r))) (fun (a : Nat) => eq_refl (val (ismem (rsIS x) a)))
+
+# Word addresses: aV is strictly monotone, hence injective.
+theorem rs_av_lt (a b : Nat) (h : Lt a b) : Lt (aV a) (aV b) :=
+  le_trans (succ (aV a)) (aV (succ a)) (aV b) (lt_next a)
+    (@eq_subst Nat (add (succ a) (natSub b (succ a))) b (fun (z : Nat) => Le (aV (succ a)) (aV z))
+      (@eq_trans Nat (add (succ a) (natSub b (succ a))) (add (natSub b (succ a)) (succ a)) b (add_comm (succ a) (natSub b (succ a))) (sub_add_le (succ a) b h))
+      (mono8 (succ a) (natSub b (succ a))))
+theorem rs_av_inj (a b : Nat) (e : Eq Nat (aV a) (aV b)) : Eq Nat a b :=
+  lt_or_le a b (Eq Nat a b)
+    (fun (h : Lt a b) => lt_irrefl (aV b) (Eq Nat a b) (@eq_subst Nat (aV a) (aV b) (fun (z : Nat) => Lt z (aV b)) e (rs_av_lt a b h)))
+    (fun (h : Le b a) => lt_or_le b a (Eq Nat a b)
+      (fun (g : Lt b a) => lt_irrefl (aV b) (Eq Nat a b) (@eq_subst Nat (aV a) (aV b) (fun (z : Nat) => Lt (aV b) z) e (rs_av_lt b a g)))
+      (fun (g : Le a b) => le_antisymm a b g h))
+
+# inR p n k = yes gives p <= k < p + n.
+theorem rs_inr (p n k : Nat) (e : Eq Bit (inR p n k) yes) : And (Le p k) (Lt k (add p n)) :=
+  bn_bit_cases (leb p k) (And (Le p k) (Lt k (add p n)))
+    (fun (a : Eq Bit (leb p k) yes) => @and_intro (Le p k) (Lt k (add p n)) a
+      (@eq_subst Bit (leb p k) yes (fun (c : Bit) => Eq Bit (andB c (leb (succ k) (add p n))) yes) a e))
+    (fun (a : Eq Bit (leb p k) no) => yes_ne_no (@eq_trans Bit yes (andB (leb p k) (leb (succ k) (add p n))) no
+      (@eq_symm Bit (andB (leb p k) (leb (succ k) (add p n))) yes e) (andB_no_left (leb (succ k) (add p n)) a)) (And (Le p k) (Lt k (add p n))))
+theorem rs_off (p n k : Nat) (le : Le p k) (lt : Lt k (add p n)) : Lt (natSub k p) n :=
+  lt_or_le (natSub k p) n (Lt (natSub k p) n) (fun (h : Lt (natSub k p) n) => h)
+    (fun (h : Le n (natSub k p)) => not_lt_le k (add p n) lt
+      (@eq_subst Nat (add p (natSub k p)) k (fun (z : Nat) => Le (add p n) z)
+        (@eq_trans Nat (add p (natSub k p)) (add (natSub k p) p) k (add_comm p (natSub k p)) (sub_add_le p k le))
+        (add_le_add_l n (natSub k p) p h)) (Lt (natSub k p) n))
+
+# The arena of the logical environment.
+theorem rs_kfitb (j : Tenant) : Holds (xle (nadd KBASE (nadd (rwT j) N48)) (pow2N u64)) :=
+  tenantInd (fun (t : Tenant) => Holds (xle (nadd KBASE (nadd (rwT t) N48)) (pow2N u64))) decide decide j
+theorem rs_kfit (j : Tenant) : Le (add (val KBASE) (rstack j)) (pow2 u64) :=
+  @eq_subst Nat (val (pow2N u64)) (pow2 u64) (fun (z : Nat) => Le (add (val KBASE) (rstack j)) z) (rx_vp2 u64)
+    (@eq_subst Nat (val (nadd KBASE (nadd (rwT j) N48))) (add (val KBASE) (rstack j)) (fun (z : Nat) => Le z (val (pow2N u64)))
+      (nadd_sound KBASE (nadd (rwT j) N48)) (rw_ble (nadd KBASE (nadd (rwT j) N48)) (pow2N u64) (rs_kfitb j)))
+theorem rs_lo (j : Tenant) (i : Nat) (hi : Lt i n1024) : Lt (aV (add (rfirst j) i)) (natSub (rstack j) d6) :=
+  le_trans (succ (aV (add (rfirst j) i))) (aV (add (rfirst j) n1024)) (natSub (rstack j) d6) (lt_end (rfirst j) i n1024 hi) (t_away j)
+theorem rs_win (j : Tenant) (i : Nat) (hi : Lt i n1024) : Win u64 KBASE (val KBASE) (rsF j) (add (rfirst j) i) :=
+  @and_intro (Le (val KBASE) (add (val KBASE) (aV (add (rfirst j) i))))
+    (And (Lt (add (val KBASE) (aV (add (rfirst j) i))) (pow2 u64)) (Not (rsF j (natSub (add (val KBASE) (aV (add (rfirst j) i))) (val KBASE)))))
+    (le_add_r (val KBASE) (aV (add (rfirst j) i)))
+    (@and_intro (Lt (add (val KBASE) (aV (add (rfirst j) i))) (pow2 u64)) (Not (rsF j (natSub (add (val KBASE) (aV (add (rfirst j) i))) (val KBASE))))
+      (le_trans (succ (add (val KBASE) (aV (add (rfirst j) i)))) (add (val KBASE) (rstack j)) (pow2 u64)
+        (add_le_add_l (succ (aV (add (rfirst j) i))) (rstack j) (val KBASE)
+          (le_trans (succ (aV (add (rfirst j) i))) (natSub (rstack j) d6) (rstack j) (rs_lo j i hi) (sub_le d6 (rstack j))))
+        (rs_kfit j))
+      (fun (nn : rsF j (natSub (add (val KBASE) (aV (add (rfirst j) i))) (val KBASE))) =>
+        nn (@eq_subst Nat (aV (add (rfirst j) i)) (natSub (add (val KBASE) (aV (add (rfirst j) i))) (val KBASE))
+              (fun (z : Nat) => Out z (natSub (rstack j) d6) (rstack j))
+              (@eq_symm Nat (natSub (add (val KBASE) (aV (add (rfirst j) i))) (val KBASE)) (aV (add (rfirst j) i))
+                (@eq_trans Nat (natSub (add (val KBASE) (aV (add (rfirst j) i))) (val KBASE)) (natSub (add (aV (add (rfirst j) i)) (val KBASE)) (val KBASE)) (aV (add (rfirst j) i))
+                  (@eq_congr Nat Nat (add (val KBASE) (aV (add (rfirst j) i))) (add (aV (add (rfirst j) i)) (val KBASE)) (fun (z : Nat) => natSub z (val KBASE)) (add_comm (val KBASE) (aV (add (rfirst j) i))))
+                  (add_sub_cancel (aV (add (rfirst j) i)) (val KBASE))))
+              (@or_inl (Lt (aV (add (rfirst j) i)) (natSub (rstack j) d6)) (Le (rstack j) (aV (add (rfirst j) i))) (rs_lo j i hi)))))
+theorem rs_arena (j : Tenant) : Arena u64 KBASE (val KBASE) (rsF j) (rfirst j) n1024 :=
+  @and_intro (Lt (add (rfirst j) n1024) (pow2 u64)) (forall (i : Nat), Lt i n1024 -> Win u64 KBASE (val KBASE) (rsF j) (add (rfirst j) i)) (t_fit j) (rs_win j)
+
+# Result accessors.
+def rsFr : Nat -> Nat -> Nat -> XSt -> XSt -> Prop := fun (top p n : Nat) (x y : XSt) => forall (a : N), Out (val a) (natSub top d6) top -> NotData p n a -> Eq N (mmem (xm y) a) (mmem (xm x) a)
+theorem rs_tail (top p n : Nat) (x y : XSt) (r : RangeResult top p n x y) : And (ZeroR y p n) (rsFr top p n x y) :=
+  @and_right (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (rsFr top p n x y)) (@and_right (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (rsFr top p n x y))) (@and_right (Saved6 x y) (And (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (rsFr top p n x y)))) (@and_right (Stable x y) (And (Saved6 x y) (And (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (rsFr top p n x y))))) r)))
+theorem rs_zero (top p n : Nat) (x y : XSt) (r : RangeResult top p n x y) : ZeroR y p n := @and_left (ZeroR y p n) (rsFr top p n x y) (rs_tail top p n x y r)
+theorem rs_fr (top p n : Nat) (x y : XSt) (r : RangeResult top p n x y) : rsFr top p n x y := @and_right (ZeroR y p n) (rsFr top p n x y) (rs_tail top p n x y r)
+
