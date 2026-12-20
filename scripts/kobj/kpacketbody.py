@@ -220,3 +220,74 @@ theorem kp_run_bad {HYP} (bad : Not (kpOkG m s)) : GG {SG} {Q0} (kpTransferG m s
   gg_sseqs {SG} {Q0} (kpSetup m sb db) kpCheck s {SETOK}
   {K0}
 """)
+P("""# ---- Lean-level statement: grants, channels and Valid.
+# min via saturating subtraction (Lean Nat.sub_sub_eq_min).
+theorem kp_subsub (a b : Nat) : Eq Nat (natSub a (natSub a b)) (nmin a b) :=
+  bn_bit_cases (leb a b) (Eq Nat (natSub a (natSub a b)) (nmin a b))
+    (fun (e : Eq Bit (leb a b) yes) => @eq_trans Nat (natSub a (natSub a b)) a (nmin a b)
+       (@eq_subst Nat zero (natSub a b) (fun (z : Nat) => Eq Nat (natSub a z) a) (@eq_symm Nat (natSub a b) zero (sub_eq_zero b a e)) (eq_refl a))
+       (@eq_symm Nat (nmin a b) a (@bn_pick_yes Nat (leb a b) a b e)))
+    (fun (e : Eq Bit (leb a b) no) => @eq_trans Nat (natSub a (natSub a b)) b (nmin a b)
+       (le_sub_of_add b a (natSub a b) (@eq_trans Nat (add b (natSub a b)) (add (natSub a b) b) a (add_comm b (natSub a b)) (sub_add_le b a (lt_le b a (bn_leb_no a b e)))))
+       (@eq_symm Nat (nmin a b) b (@bn_pick_no Nat (leb a b) a b e)))
+theorem kp_le_min (x a b : Nat) (ha : Le x a) (hb : Le x b) : Le x (nmin a b) :=
+  bn_bit_cases (leb a b) (Le x (nmin a b))
+    (fun (e : Eq Bit (leb a b) yes) => @eq_subst Nat a (nmin a b) (fun (z : Nat) => Le x z) (@eq_symm Nat (nmin a b) a (@bn_pick_yes Nat (leb a b) a b e)) ha)
+    (fun (e : Eq Bit (leb a b) no) => @eq_subst Nat b (nmin a b) (fun (z : Nat) => Le x z) (@eq_symm Nat (nmin a b) b (@bn_pick_no Nat (leb a b) a b e)) hb)
+theorem kp_min_l (x a b : Nat) (h : Le x (nmin a b)) : Le x a := bn_leb_trans x (nmin a b) a h (nmin_le_l a b)
+theorem kp_min_r (x a b : Nat) (h : Le x (nmin a b)) : Le x b := bn_leb_trans x (nmin a b) b h (nmin_le_r a b)
+theorem kp_le_rw (x a b : Nat) (e : Eq Nat a b) (h : Le x a) : Le x b := @eq_subst Nat a b (fun (z : Nat) => Le x z) e h
+theorem kp_le_unrw (x a b : Nat) (e : Eq Nat a b) (h : Le x b) : Le x a := @eq_subst Nat b a (fun (z : Nat) => Le x z) (@eq_symm Nat a b e) h
+theorem kp_bm (m : Nat) (s : MSt) : Eq Nat (kpBm m s) (nmin (nmin m (sregs s two)) (sregs s three)) :=
+  @eq_trans Nat (kpBm m s) (nmin (kpA m s) (sregs s three)) (nmin (nmin m (sregs s two)) (sregs s three))
+    (kp_subsub (kpA m s) (sregs s three))
+    (@eq_congr Nat Nat (kpA m s) (nmin m (sregs s two)) (fun (z : Nat) => nmin z (sregs s three)) (kp_subsub m (sregs s two)))
+""")
+VT = ["(Lt zero (sregs s zero))","(Eq Nat (sregs s zero) (sregs s one))","(Le (sregs s zero) kp1500)","(Le (sregs s zero) ss)","(Le (sregs s zero) ds)","(Le (sregs s zero) (sregs s two))","(Le (sregs s zero) (sregs s three))"]
+VB = ["(leb one (sregs s zero))","(beq (sregs s zero) (sregs s one))","(leb (sregs s zero) kp1500)","(leb (sregs s zero) ss)","(leb (sregs s zero) ds)","(leb (sregs s zero) (sregs s two))","(leb (sregs s zero) (sregs s three))"]
+def ANDB(bs): return bs[0] if len(bs)==1 else f"(andB {bs[0]} {ANDB(bs[1:])})"
+v = lambda j: pr(VT, j, "h")
+s0 = "(sregs s zero)"; CL = "(kpClamp ss ds)"
+bmin = f"(nmin (nmin {CL} (sregs s two)) (sregs s three))"
+# Valid -> OkG
+OKC = [t.replace(' m s)', f' {CL} s)') for t in OKT]
+v2ok = mk(OKC, [
+  f"(fun (e : Eq Nat {s0} zero) => lt_irrefl zero Falsity (@eq_subst Nat {s0} zero (fun (z : Nat) => Lt zero z) e {v(0)}))",
+  f"(kp_le_unrw {s0} (kpBm {CL} s) {bmin} (kp_bm {CL} s) (kp_le_min {s0} (nmin {CL} (sregs s two)) (sregs s three) (kp_le_min {s0} {CL} (sregs s two) (kp_le_min {s0} kp1500 (nmin ss ds) {v(2)} (kp_le_min {s0} ss ds {v(3)} {v(4)})) {v(5)}) {v(6)}))",
+  f"(le_of_eq {s0} (sregs s one) {v(1)})",
+  f"(le_of_eq (sregs s one) {s0} (@eq_symm Nat {s0} (sregs s one) {v(1)}))"])
+o_ = lambda j: pr(OKC, j, "ok")
+hb = f"(kp_le_rw {s0} (kpBm {CL} s) {bmin} (kp_bm {CL} s) {o_(1)})"
+hcl = f"(kp_min_l {s0} {CL} (sregs s two) (kp_min_l {s0} (nmin {CL} (sregs s two)) (sregs s three) {hb}))"
+hmn = f"(kp_min_r {s0} kp1500 (nmin ss ds) {hcl})"
+ok2v = mk(VT, [
+  f"(nat_cases {s0} (fun (z : Nat) => Not (Eq Nat z zero) -> Lt zero z) (fun (a : Not (Eq Nat zero zero)) => a (eq_refl zero) (Lt zero zero)) (fun (k : Nat) (a : Not (Eq Nat (succ k) zero)) => le_zero k) {o_(0)})",
+  f"(le_antisymm {s0} (sregs s one) {o_(2)} {o_(3)})",
+  f"(kp_min_l {s0} kp1500 (nmin ss ds) {hcl})",
+  f"(kp_min_l {s0} ss ds {hmn})", f"(kp_min_r {s0} ss ds {hmn})",
+  f"(kp_min_r {s0} {CL} (sregs s two) (kp_min_l {s0} (nmin {CL} (sregs s two)) (sregs s three) {hb}))",
+  f"(kp_min_r {s0} (nmin {CL} (sregs s two)) (sregs s three) {hb})"])
+# bits
+def b2p(bs, ts, h):
+    out=[]; cur=h
+    for j in range(len(bs)):
+        if j==len(bs)-1: out.append(cur); break
+        out.append(f"(andB_left {bs[j]} {ANDB(bs[j+1:])} {cur})")
+        cur=f"(andB_right {bs[j]} {ANDB(bs[j+1:])} {cur})"
+    return out
+bp = b2p(VB, VT, "e")
+bp[1] = f"(gp_beq_eq {s0} (sregs s one) {bp[1]})"
+def p2b(bs, ps):
+    if len(bs)==1: return ps[0]
+    return f"(@andB_yes {bs[0]} {ANDB(bs[1:])} {ps[0]} {p2b(bs[1:],ps[1:])})"
+pb = [v(j) for j in range(7)]; pb[1] = f"(gp_beq_yes {s0} (sregs s one) {v(1)})"
+P(f"""# Lean `Valid p s` (Channel src size ss, dst size ds) and its decision.
+def kpValid : Nat -> Nat -> MSt -> Prop := fun (ss ds : Nat) (s : MSt) => {AND(VT)}
+def kpValidB : Nat -> Nat -> MSt -> Bit := fun (ss ds : Nat) (s : MSt) => {ANDB(VB)}
+theorem kp_valid_b (ss ds : Nat) (s : MSt) (e : Eq Bit (kpValidB ss ds s) yes) : kpValid ss ds s := {mk(VT, bp)}
+theorem kp_b_valid (ss ds : Nat) (s : MSt) (h : kpValid ss ds s) : Eq Bit (kpValidB ss ds s) yes := {p2b(VB, pb)}
+theorem kp_valid_ok (ss ds : Nat) (s : MSt) (h : kpValid ss ds s) : kpOkG {CL} s := {v2ok}
+theorem kp_ok_valid (ss ds : Nat) (s : MSt) (ok : kpOkG {CL} s) : kpValid ss ds s := {ok2v}
+# Lean `count`.
+def kpCount : Nat -> Nat -> MSt -> Nat := fun (ss ds : Nat) (s : MSt) => pick Nat (kpValidB ss ds s) (sregs s zero) zero
+""")
