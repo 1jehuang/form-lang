@@ -2,8 +2,8 @@ import sys
 sys.path.insert(0, sys.argv[1])
 from gen2 import nest, proj, intro
 def L(xs):
-    t='kbnil'
-    for x in reversed(xs): t=f'(kbcons {x} {t})'
+    t='kanil'
+    for x in reversed(xs): t=f'(kacons {x} {t})'
     return t
 def LL(xs):
     t='kllnil'
@@ -38,19 +38,19 @@ o.append(f'''
 def checksA : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Bit -> KBLL := fun (rt p rw pe bf m1 mw : Nat) (res : Bit) =>
   {LL([L(x) for x in blocks])}
 def checks : Nat -> Bit -> KOp -> KBLL := fun {T} =>
-  checksA (rec t) (slot t b) (row t) (add (slot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op)
+  checksA (rec t) (kaslot t b) (row t) (add (kaslot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op)
 def writeSlot : Nat -> KOp -> Stmt := fun (q : Nat) (op : KOp) => chain {W('q')}
 # Statement model for the specialized Form template. The result is in r16.
-def transition : Nat -> Bit -> KOp -> Stmt := fun {T} => guards (checks t b op) (writeSlot (slot t b) op)
+def transition : Nat -> Bit -> KOp -> Stmt := fun {T} => guards (checks t b op) (writeSlot (kaslot t b) op)
 ''')
 PAA='(PassAtG m1 mw (smem s CUR) rt (smem s p) bf (smem s (add p one)) (sregs s zero) (sregs s one) (smem s (add p two)) (pick Nat res zero (sregs s one)) (smem s rw) (smem s pe))'
 CA='(checksA rt p rw pe bf m1 mw res)'
 mot=f"(fun (res : Bit) => Iff (Pass {CA} s) {PAA})"
 def iffid(a,b): return f'(@and_intro ({a} -> {b}) ({b} -> {a}) (fun (h : {a}) => h) (fun (h : {b}) => h))'
 cs=[iffid(f"(Pass {CA.replace('res)',c+')')} s)", PAA.replace('res ',c+' ')) for c in ['yes','no']]
-PA=f'(PassAtG (natSub maxWord one) maxWord (smem s CUR) (rec t) (smem s (slot t b)) (kBefore op) (smem s (add (slot t b) one)) (sregs s zero) (sregs s one) (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one)) (smem s (row t)) (smem s (add (slot t (notB b)) two)))'
+PA=f'(PassAtG (natSub maxWord one) maxWord (smem s CUR) (rec t) (smem s (kaslot t b)) (kBefore op) (smem s (add (kaslot t b) one)) (sregs s zero) (sregs s one) (smem s (add (kaslot t b) two)) (pick Nat (kIsRes op) zero (sregs s one)) (smem s (row t)) (smem s (add (kaslot t (notB b)) two)))'
 PA0=PA
-p='(slot t b)'; p1=f'(add {p} one)'; p2=f'(add {p} two)'
+p='(kaslot t b)'; p1=f'(add {p} one)'; p2=f'(add {p} two)'
 o.append(f'''theorem pass_unfoldA (s : MSt) (rt p rw pe bf m1 mw : Nat) : forall (res : Bit), Iff (Pass {CA} s) {PAA} :=
   bitInd {mot}
     {cs[0]}
@@ -58,18 +58,18 @@ o.append(f'''theorem pass_unfoldA (s : MSt) (rt p rw pe bf m1 mw : Nat) : forall
 ''')
 o.append(f'''theorem check_spec {T} (s : MSt) : Iff (Pass (checks t b op) s) (Allowed t b op s) :=
   @and_intro (Pass (checks t b op) s -> Allowed t b op s) (Allowed t b op s -> Pass (checks t b op) s)
-    (fun (h : Pass (checks t b op) s) => @and_left ({PA0} -> Allowed t b op s) (Allowed t b op s -> {PA0}) (pass_allow (smem s CUR) (rec t) (smem s {p}) (kBefore op) (smem s {p1}) (sregs s zero) (sregs s one) (smem s {p2}) (pick Nat (kIsRes op) zero (sregs s one)) (smem s (row t)) (smem s (add (slot t (notB b)) two)))
-      (@and_left (Pass (checks t b op) s -> {PA0}) ({PA0} -> Pass (checks t b op) s) (pass_unfoldA s (rec t) (slot t b) (row t) (add (slot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op)) h))
-    (fun (h : Allowed t b op s) => @and_right (Pass (checks t b op) s -> {PA0}) ({PA0} -> Pass (checks t b op) s) (pass_unfoldA s (rec t) (slot t b) (row t) (add (slot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op))
-      (@and_right ({PA0} -> Allowed t b op s) (Allowed t b op s -> {PA0}) (pass_allow (smem s CUR) (rec t) (smem s {p}) (kBefore op) (smem s {p1}) (sregs s zero) (sregs s one) (smem s {p2}) (pick Nat (kIsRes op) zero (sregs s one)) (smem s (row t)) (smem s (add (slot t (notB b)) two))) h))
+    (fun (h : Pass (checks t b op) s) => @and_left ({PA0} -> Allowed t b op s) (Allowed t b op s -> {PA0}) (pass_allow (smem s CUR) (rec t) (smem s {p}) (kBefore op) (smem s {p1}) (sregs s zero) (sregs s one) (smem s {p2}) (pick Nat (kIsRes op) zero (sregs s one)) (smem s (row t)) (smem s (add (kaslot t (notB b)) two)))
+      (@and_left (Pass (checks t b op) s -> {PA0}) ({PA0} -> Pass (checks t b op) s) (pass_unfoldA s (rec t) (kaslot t b) (row t) (add (kaslot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op)) h))
+    (fun (h : Allowed t b op s) => @and_right (Pass (checks t b op) s -> {PA0}) ({PA0} -> Pass (checks t b op) s) (pass_unfoldA s (rec t) (kaslot t b) (row t) (add (kaslot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op))
+      (@and_right ({PA0} -> Allowed t b op s) (Allowed t b op s -> {PA0}) (pass_allow (smem s CUR) (rec t) (smem s {p}) (kBefore op) (smem s {p1}) (sregs s zero) (sregs s one) (smem s {p2}) (pick Nat (kIsRes op) zero (sregs s one)) (smem s (row t)) (smem s (add (kaslot t (notB b)) two))) h))
 ''')
 CL=[f'(forall (s : MSt), Eq Heap (smem (srun (chain {L(x)}) s)) (smem s))' for x in blocks]
 o.append(f'''theorem clean_checksA (rt p rw pe bf m1 mw : Nat) (res : Bit) : Clean {CA} :=
   {intro(CL,['(fun (s : MSt) => eq_refl (smem s))']*12,'Truth','truth')}
 theorem clean_checks {T} : Clean (checks t b op) :=
-  clean_checksA (rec t) (slot t b) (row t) (add (slot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op)
+  clean_checksA (rec t) (kaslot t b) (row t) (add (kaslot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op)
 ''')
-U='(srun (writeSlot (slot t b) op) (foldS (checks t b op) s))'
+U='(srun (writeSlot (kaslot t b) op) (foldS (checks t b op) s))'
 WS=lambda u: f'(And (Eq Nat (sregs {u} ka16) one) (Eq Heap (smem {u}) (commit t b op s)))'
 CQ=lambda c: f'(upd (upd (upd (smem s) q (kAfter {c})) (add q one) (add (sregs s zero) (pick Nat (kIsFin {c}) one zero))) (add q two) (pick Nat (kIsFin {c}) zero (sregs s one)))'
 UA=lambda c: f'(srun (writeSlot q {c}) (foldS {CA} s))'
@@ -82,21 +82,21 @@ o.append(f'''theorem write_specA (rt p rw pe bf m1 mw : Nat) (res : Bit) (q : Na
     {wcaseA('kdispatch')}
     {wcaseA('kfinish')}
 theorem write_spec (t : Nat) (b : Bit) (s : MSt) (op : KOp) : {WS(U)} :=
-  write_specA (rec t) (slot t b) (row t) (add (slot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op) (slot t b) s op
+  write_specA (rec t) (kaslot t b) (row t) (add (kaslot t (notB b)) two) (kBefore op) (natSub maxWord one) maxWord (kIsRes op) (kaslot t b) s op
 ''')
 AL='(Allowed t b op s)'
 R1=lambda u: f'(And {AL} (And (Eq Nat (sregs {u} ka16) one) (Eq Heap (smem {u}) (commit t b op s))))'
 R2=lambda u: f'(And (Not {AL}) (And (Eq Nat (sregs {u} ka16) zero) (Eq Heap (smem {u}) (smem s))))'
 o.append(f'''def Result : Nat -> Bit -> KOp -> MSt -> MSt -> Prop := fun {T} (s u : MSt) => Or {R1('u')} {R2('u')}
 ''')
-K='(writeSlot (slot t b) op)'; X='(checks t b op)'; F=f'(foldS {X} s)'
+K='(writeSlot (kaslot t b) op)'; X='(checks t b op)'; F=f'(foldS {X} s)'
 EXR=f'(Ex MSt (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (transition t b op) s u c) (Result t b op s u))))'
 Q1=f'(Pass {X} s) (Eq MSt u (srun {K} {F}))'
 Q2=f'(Not (Pass {X} s)) (And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem s)))'
 CS=f'(Pass {X} s -> {AL}) ({AL} -> Pass {X} s)'
 o.append(f'''# Total, including malformed inputs. No invariant needed for exact rejection.
 theorem transition_spec {T} (s : MSt) : {EXR} :=
-  guarded {K} (chain_straight {W('(slot t b)')}) {X} (clean_checks t b op) s {EXR}
+  guarded {K} (chain_straight {W('(kaslot t b)')}) {X} (clean_checks t b op) s {EXR}
     (fun (u : MSt) (hu : Ex Cost (fun (c : Cost) => And (Eval (transition t b op) s u c) (GRes {X} {K} s u))) =>
       hu {EXR} (fun (c : Cost) (p : And (Eval (transition t b op) s u c) (GRes {X} {K} s u)) =>
         ex_intro (fun (u : MSt) => Ex Cost (fun (c : Cost) => And (Eval (transition t b op) s u c) (Result t b op s u))) u
