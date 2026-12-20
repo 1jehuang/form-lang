@@ -1,0 +1,142 @@
+"""Generate FormLang/KBufferProof.form: KBuffer.lean refines/contract in Form.
+
+The proof of kb_refines is a weakest-precondition derivation over the actual
+kbSyscall j (FormLang/KBufferStmt.form). This script only writes the explicit
+term (Form does not infer implicit arguments). Every state, statement and
+hypothesis is checked by ./form --check, so a wrong generator yields a
+rejected file, never a false theorem.
+
+usage: python3 -B scripts/kbuffer/proofgen.py
+"""
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT / 'FormLang' / 'KBufferProof.form'
+
+R, B, F = '(kbRow j)', '(kbBase j)', '(add (kbRow j) one)'
+
+
+def b(x):
+    return ('b', x)
+
+
+def seq(*xs):
+    t = xs[-1]
+    for x in reversed(xs[:-1]):
+        t = ('seq', x, t)
+    return t
+
+
+def ifz(r, a, c, tag):
+    return ('ifz', r, a, c, tag)
+
+
+SKIP = ('skip',)
+attempt = seq(
+    b('(li kc19 kb256)'), b('(isub kc20 kc19 one)'),
+    ifz('kc20', SKIP, seq(
+        b(f'(li kc21 {B})'), b('(iadd kc21 kc21 one)'), b('(li kc20 one)'),
+        ifz('zero', seq(b('(ldw b1 kc16 kc21)'), b('(iadd kc16 kc16 kc20)')), seq(
+            b('(isub kc18 zero kc20)'),
+            ifz('kc18', seq(b('(isub kc19 kc19 two)'),
+                            ifz('kc19', SKIP, seq(b('(stw b1 kc21 two)'), b('(iadd kc16 two kc20)')), 'v')),
+                SKIP, 'op1')), 'op0')), 'i'))
+refund = seq(b(f'(li kc19 {F})'), b('(ld kc20 kc19)'), b('(ld kc18 kc17)'), b('(iadd kc20 kc20 kc18)'),
+             b('(st kc19 kc20)'), b('(st kc17 kc16)'))
+syscall = seq(b('(li kc16 zero)'), b(f'(li kc17 {R})'), b('(ld kc18 kc17)'),
+              ifz('kc18', SKIP, seq(attempt, ifz('kc16', refund, SKIP, 'r16')), 'm'))
+
+defs = []
+names = {}
+
+
+def stmt_name(n):
+    if id(n) in names:
+        return names[id(n)]
+    if n[0] == 'b':
+        body = f'sbasic {n[1]}'
+    elif n[0] == 'skip':
+        body = 'sasm inil'
+    elif n[0] == 'seq':
+        body = f'sseq ({stmt_name(n[1])} j) ({stmt_name(n[2])} j)'
+    else:
+        body = f'sifz {n[1]} ({stmt_name(n[2])} j) ({stmt_name(n[3])} j)'
+    name = f'kbN{len(names)}'
+    names[id(n)] = name
+    defs.append(f'def {name} : Nat -> Stmt := fun (j : Nat) => {body}')
+    return name
+
+
+root = stmt_name(syscall)
+
+states = []
+branches = []
+HYP = {}
+
+
+def new_state(expr):
+    name = f'kbU{len(states)}'
+    states.append(f'def {name} : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => {expr}')
+    return f'({name} j s)'
+
+
+def success(path):
+    return path.get('op0') == 'yes' or (path.get('op1') == 'yes' and path.get('v') == 'no')
+
+
+def leaf(path):
+    h = lambda k: f'h_{k}'  # noqa: E731
+    if path['m'] == 'yes':
+        return f'kb_leaf_off j s {h("m")}'
+    if path['i'] == 'yes':
+        return f'kb_leaf_big j s {h("m")} {h("i")}'
+    if path['op0'] == 'yes':
+        return f'kb_leaf_read j s {h("m")} {h("i")} {h("op0")}'
+    if path['op1'] == 'no':
+        return f'kb_leaf_bad j s {h("m")} {h("i")} {h("op0")} {h("op1")}'
+    if path['v'] == 'yes':
+        return f'kb_leaf_wbad j s {h("m")} {h("i")} {h("op0")} {h("op1")} {h("v")}'
+    return f'kb_leaf_write j s {h("m")} {h("i")} {h("op0")} {h("op1")} {h("v")}'
+
+
+def prove(n, P, u, path, k):
+    """Term of type WP (name j) P u."""
+    nm = f'({stmt_name(n)} j)'
+    if n[0] == 'b':
+        u2 = new_state(f'execB {n[1]} {u}')
+        return f'(wp_basic {n[1]} {P} {u} {k(u2, path)})'
+    if n[0] == 'skip':
+        return f'(wp_skip {P} {u} {k(u, path)})'
+    if n[0] == 'seq':
+        bn = f'({stmt_name(n[2])} j)'
+        P1 = f'(fun (t : MSt) => WP {bn} {P} t)'
+        inner = prove(n[1], P1, u, path, lambda u2, p2: prove(n[2], P, u2, p2, k))
+        return f'(wp_seq ({stmt_name(n[1])} j) {bn} {P} {u} {inner})'
+    r, a, c, tag = n[1], n[2], n[3], n[4]
+    an, cn = f'({stmt_name(a)} j)', f'({stmt_name(c)} j)'
+    if tag == 'r16':  # decided by the path: r16 is zero exactly on failure
+        if success(path):
+            return f'(wp_nz {r} {an} {cn} {P} {u} (eq_refl no) {prove(c, P, u, path, k)})'
+        return f'(wp_z {r} {an} {cn} {P} {u} (eq_refl yes) {prove(a, P, u, path, k)})'
+    HYP[tag] = f'Same (beq (sregs {u} {r}) zero) '
+    arms = []
+    for bit, arm, an_ in (('yes', a, an), ('no', c, cn)):
+        p2 = {**path, tag: bit}
+        body = prove(arm, P, u, p2, k)
+        nm = f'kbB{len(branches)}'
+        hs = ' '.join(f'(h_{t} : {HYP[t]}{v})' for t, v in p2.items())
+        branches.append(f'theorem {nm} (j : Nat) (s : MSt) {hs} : WP {an_} {P} {u} :=\n  {body}')
+        args = ' '.join(f'h_{t}' for t in p2)
+        arms.append(f'(fun (h_{tag} : {HYP[tag]}{bit}) => {nm} j s {args})')
+    return f'(wp_if {r} {an} {cn} {P} {u} {arms[0]} {arms[1]})'
+
+
+proof = prove(syscall, '(kbPost j s)', 's', {}, lambda u, p: f'({leaf(p)})')
+
+HEAD = (ROOT / 'scripts' / 'kbuffer' / 'KBufferProof.head.form').read_text()
+OUT.write_text(HEAD + '\n# --- generated by scripts/kbuffer/proofgen.py ---\n' + '\n'.join(defs) + '\n'
+               + f'theorem kb_stmt (j : Nat) : Eq Stmt ({root} j) (kbSyscall j) := eq_refl (kbSyscall j)\n'
+               + '\n'.join(states) + '\n'
+               + '\n'.join(branches) + '\n' + f'theorem kb_refines_wp (j : Nat) (s : MSt) : WP ({root} j) (kbPost j s) s :=\n  {proof}\n'
+               + (ROOT / 'scripts' / 'kbuffer' / 'KBufferProof.tail.form').read_text())
+print(f'{OUT.relative_to(ROOT)}: {len(defs)} statements, {len(states)} states, {len(proof)} chars')

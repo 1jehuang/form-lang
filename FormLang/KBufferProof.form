@@ -1,0 +1,276 @@
+import KBufferStmt
+import NatExec
+import NatLin
+
+# Theorems of FormLang/Sys/KBuffer.lean (legacy Lean) in Form, about the
+# actual program kbSyscall j of FormLang/KBufferStmt.form. The proof terms of
+# the generated section come from scripts/kbuffer/proofgen.py.
+# Job: Lean's Fin 65536 is any Nat j here (stronger for refines/contract).
+# PROVED: refines (kb_refines, which also gives termination with a cost).
+# OPEN in Form: contract, disabled, refund_disable, disjoint, bounded,
+#   separation, packed, read_byte, write_byte, prefix_safe.
+# Mutant: kbRelease clearing the row to one is rejected at kbB1.
+
+# ---------------------------------------------------------------------------
+# Weakest preconditions over Eval with explicit arguments.
+def WP : Stmt -> (MSt -> Prop) -> MSt -> Prop := fun (a : Stmt) (P : MSt -> Prop) (u : MSt) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval a u t c) (P t)))
+theorem wp_intro (a : Stmt) (P : MSt -> Prop) (u t : MSt) (c : Cost) (e : Eval a u t c) (p : P t) : WP a P u :=
+  @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval a u t2 c2) (P t2))) t
+    (@ex_intro Cost (fun (c2 : Cost) => And (Eval a u t c2) (P t)) c (@and_intro (Eval a u t c) (P t) e p))
+theorem wp_basic (b : Basic) (P : MSt -> Prop) (u : MSt) (h : P (execB b u)) : WP (sbasic b) P u :=
+  wp_intro (sbasic b) P u (execB b u) (bcost b) (eval_basic b u) h
+theorem wp_skip (P : MSt -> Prop) (u : MSt) (h : P u) : WP (sasm inil) P u :=
+  wp_intro (sasm inil) P u u c0 (eval_skip u) h
+theorem wp_seq (a b : Stmt) (P : MSt -> Prop) (u : MSt) (h : WP a (fun (t : MSt) => WP b P t) u) : WP (sseq a b) P u :=
+  h (WP (sseq a b) P u) (fun (t1 : MSt) (e1 : Ex Cost (fun (c1 : Cost) => And (Eval a u t1 c1) (WP b P t1))) =>
+    e1 (WP (sseq a b) P u) (fun (c1 : Cost) (p1 : And (Eval a u t1 c1) (WP b P t1)) =>
+      @and_right (Eval a u t1 c1) (WP b P t1) p1 (WP (sseq a b) P u)
+        (fun (t2 : MSt) (e2 : Ex Cost (fun (c2 : Cost) => And (Eval b t1 t2 c2) (P t2))) =>
+          e2 (WP (sseq a b) P u) (fun (c2 : Cost) (p2 : And (Eval b t1 t2 c2) (P t2)) =>
+            wp_intro (sseq a b) P u t2 (costAdd c1 c2)
+              (@eval_seq a b u t1 t2 c1 c2 (@and_left (Eval a u t1 c1) (WP b P t1) p1) (@and_left (Eval b t1 t2 c2) (P t2) p2))
+              (@and_right (Eval b t1 t2 c2) (P t2) p2)))))
+theorem wp_take (P : MSt -> Prop) (a : Stmt) (u : MSt) (R : Prop) (h : WP a P u) (k : forall (t : MSt) (c : Cost), Eval a u t c -> P t -> R) : R :=
+  h R (fun (t : MSt) (e : Ex Cost (fun (c : Cost) => And (Eval a u t c) (P t))) =>
+    e R (fun (c : Cost) (p : And (Eval a u t c) (P t)) => k t c (@and_left (Eval a u t c) (P t) p) (@and_right (Eval a u t c) (P t) p)))
+theorem kb_zero_of (x : Nat) (h : Same (beq x zero) yes) : Eq Nat x zero := beq_sound x zero h
+theorem kb_nz_of (x : Nat) (h : Same (beq x zero) no) : Not (Eq Nat x zero) := fun (e : Eq Nat x zero) =>
+  yes_ne_no (@eq_trans Bit yes (beq x zero) no (@eq_symm Bit (beq x zero) yes (@beq_zero_yes x e)) h)
+theorem wp_z (r : Nat) (a b : Stmt) (P : MSt -> Prop) (u : MSt) (hz : Same (beq (sregs u r) zero) yes) (h : WP a P u) : WP (sifz r a b) P u :=
+  wp_take P a u (WP (sifz r a b) P u) h (fun (t : MSt) (c : Cost) (e : Eval a u t c) (p : P t) =>
+    wp_intro (sifz r a b) P u t (costAdd brC c) (@eval_ifz_z r a b u t c (kb_zero_of (sregs u r) hz) e) p)
+theorem wp_nz (r : Nat) (a b : Stmt) (P : MSt -> Prop) (u : MSt) (hn : Same (beq (sregs u r) zero) no) (h : WP b P u) : WP (sifz r a b) P u :=
+  wp_take P b u (WP (sifz r a b) P u) h (fun (t : MSt) (c : Cost) (e : Eval b u t c) (p : P t) =>
+    wp_intro (sifz r a b) P u t (costAdd (costAdd brC c) brC) (@eval_ifz_nz r a b u t c (kb_nz_of (sregs u r) hn) e) p)
+theorem wp_if (r : Nat) (a b : Stmt) (P : MSt -> Prop) (u : MSt)
+    (hy : Same (beq (sregs u r) zero) yes -> WP a P u) (hn : Same (beq (sregs u r) zero) no -> WP b P u) : WP (sifz r a b) P u :=
+  bit_cases (beq (sregs u r) zero) (WP (sifz r a b) P u)
+    (fun (h : Same (beq (sregs u r) zero) yes) => wp_z r a b P u h (hy h))
+    (fun (h : Same (beq (sregs u r) zero) no) => wp_nz r a b P u h (hn h))
+
+# ---------------------------------------------------------------------------
+# Bit facts for the guards.
+theorem kb_sub_le (a b : Nat) (h : Eq Nat (natSub a b) zero) : Le a b :=
+  rw_le a (add (natSub a b) b) a b (eq_refl a)
+    (@eq_trans Nat (add (natSub a b) b) (add zero b) b (@eq_congr Nat Nat (natSub a b) zero (fun (z : Nat) => add z b) h) (zero_add b))
+    (le_sub_add a b)
+# natSub a b = 0 exactly when a <= b.
+theorem kb_sub_leb (a b : Nat) : Same (beq (natSub a b) zero) (leb a b) :=
+  bit_cases (leb a b) (Same (beq (natSub a b) zero) (leb a b))
+    (fun (hy : Same (leb a b) yes) => @eq_trans Bit (beq (natSub a b) zero) yes (leb a b)
+      (@beq_zero_yes (natSub a b) (sub_eq_zero b a hy)) (@eq_symm Bit (leb a b) yes hy))
+    (fun (hn : Same (leb a b) no) => bit_cases (beq (natSub a b) zero) (Same (beq (natSub a b) zero) (leb a b))
+      (fun (hz : Same (beq (natSub a b) zero) yes) => bit_no_not (leb a b) hn (kb_sub_le a b (kb_zero_of (natSub a b) hz)) (Same (beq (natSub a b) zero) (leb a b)))
+      (fun (hz : Same (beq (natSub a b) zero) no) => @eq_trans Bit (beq (natSub a b) zero) no (leb a b) hz (@eq_symm Bit (leb a b) no hn)))
+# Given op != 0, op - 1 = 0 exactly when op = 1.
+theorem kb_op1 (op : Nat) : Same (beq op zero) no -> Same (beq (natSub op one) zero) (beq op one) :=
+  nat_cases op (fun (x : Nat) => Same (beq x zero) no -> Same (beq (natSub x one) zero) (beq x one))
+    (fun (h : Same yes no) => yes_ne_no h (Same (beq (natSub zero one) zero) (beq zero one)))
+    (fun (k : Nat) (h : Same no no) => eq_refl (beq k zero))
+# v < n is not (n <= v).
+theorem kb_lt_not : forall (n v : Nat), Same (leb (succ v) n) (notB (leb n v)) :=
+  natInd (fun (n : Nat) => forall (v : Nat), Same (leb (succ v) n) (notB (leb n v)))
+    (fun (v : Nat) => eq_refl no)
+    (fun (m : Nat) (ih : forall (v : Nat), Same (leb (succ v) m) (notB (leb m v))) (v : Nat) =>
+      nat_cases v (fun (w : Nat) => Same (leb (succ w) (succ m)) (notB (leb (succ m) w)))
+        (eq_refl yes) (fun (w : Nat) => ih w))
+theorem kb_tr (a b c : Bit) (x : Same a b) (y : Same b c) : Same a c := @eq_trans Bit a b c x y
+theorem kb_sy (a b : Bit) (x : Same a b) : Same b a := @eq_symm Bit a b x
+theorem kb_le_bit (a b : Nat) (c : Bit) (h : Same (beq (natSub a b) zero) c) : Same (leb a b) c :=
+  kb_tr (leb a b) (beq (natSub a b) zero) c (kb_sy (beq (natSub a b) zero) (leb a b) (kb_sub_leb a b)) h
+theorem kb_op_bit (op : Nat) (c : Bit) (h0 : Same (beq op zero) no) (h : Same (beq (natSub op one) zero) c) : Same (beq op one) c :=
+  kb_tr (beq op one) (beq (natSub op one) zero) c (kb_sy (beq (natSub op one) zero) (beq op one) (kb_op1 op h0)) h
+# leb (succ v) n from the program's test of n - v.
+theorem kb_lt_bit (n v : Nat) (c : Bit) (h : Same (beq (natSub n v) zero) c) : Same (leb (succ v) n) (notB c) :=
+  kb_tr (leb (succ v) n) (notB (leb n v)) (notB c) (kb_lt_not n v)
+    (@eq_congr Bit Bit (leb n v) c notB (kb_le_bit n v c h))
+theorem kb_and_y (a b c : Bit) (ha : Same a yes) (hb : Same b c) : Same (andB a b) c :=
+  kb_tr (andB a b) (andB yes b) c (@eq_congr Bit Bit a yes (fun (z : Bit) => andB z b) ha) hb
+theorem kb_and_n (a b : Bit) (ha : Same a no) : Same (andB a b) no :=
+  @eq_congr Bit Bit a no (fun (z : Bit) => andB z b) ha
+
+# ---------------------------------------------------------------------------
+# Lean spec, word for word. A KBP is Lean's (Nat x Mem).
+def KBP : Type := %type
+def kbp : Nat -> (Nat -> Nat) -> KBP := %ctor
+def kbpRec : forall (C : KBP -> Type), (forall (r : Nat) (m : Nat -> Nat), C (kbp r m)) -> forall (p : KBP), C p := %rec
+def kbpR : KBP -> Nat := kbpRec (fun (p : KBP) => Nat) (fun (r : Nat) (m : Nat -> Nat) => r)
+def kbpM : KBP -> Nat -> Nat := kbpRec (fun (p : KBP) => Nat -> Nat) (fun (r : Nat) (m : Nat -> Nat) => m)
+
+def kbWrite : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat := fun (m : Nat -> Nat) (x v : Nat) =>
+  upd m (natDiv x eight) (putB (m (natDiv x eight)) (natMod x eight) one v)
+def kbRelease : Nat -> (Nat -> Nat) -> Nat -> Nat := fun (j : Nat) (m : Nat -> Nat) =>
+  upd (upd m (add (kbRow j) one) (add (m (add (kbRow j) one)) (m (kbRow j)))) (kbRow j) zero
+def kbX : Nat -> MSt -> Nat := fun (j : Nat) (s : MSt) => add (kbBase j) (sregs s one)
+# if op = 1 and v < 256 then write else release
+def kbS4 : Nat -> MSt -> KBP := fun (j : Nat) (s : MSt) =>
+  pick KBP (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256))
+    (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbp zero (kbRelease j (smem s)))
+# if op = 0 then read
+def kbS3 : Nat -> MSt -> KBP := fun (j : Nat) (s : MSt) =>
+  pick KBP (beq (sregs s zero) zero)
+    (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kbS4 j s)
+# if offset >= 256 then release
+def kbS2 : Nat -> MSt -> KBP := fun (j : Nat) (s : MSt) =>
+  pick KBP (leb kb256 (sregs s one)) (kbp zero (kbRelease j (smem s))) (kbS3 j s)
+# if reservation = 0 then nothing
+def kbSpec : Nat -> MSt -> KBP := fun (j : Nat) (s : MSt) =>
+  pick KBP (beq (smem s (kbRow j)) zero) (kbp zero (smem s)) (kbS2 j s)
+def kbPost : Nat -> MSt -> MSt -> Prop := fun (j : Nat) (s t : MSt) =>
+  Eq KBP (kbp (sregs t kc16) (smem t)) (kbSpec j s)
+
+# Leaves: each program path against its spec branch.
+def KBH : Nat -> MSt -> Bit -> Prop := fun (j : Nat) (s : MSt) (c : Bit) => Same (beq (smem s (kbRow j)) zero) c
+def KBI : MSt -> Bit -> Prop := fun (s : MSt) (c : Bit) => Same (beq (natSub kb256 (sregs s one)) zero) c
+def KBO : MSt -> Bit -> Prop := fun (s : MSt) (c : Bit) => Same (beq (sregs s zero) zero) c
+def KBO1 : MSt -> Bit -> Prop := fun (s : MSt) (c : Bit) => Same (beq (natSub (sregs s zero) one) zero) c
+def KBV : MSt -> Bit -> Prop := fun (s : MSt) (c : Bit) => Same (beq (natSub kb256 (sregs s two)) zero) c
+theorem kb_s1 (j : Nat) (s : MSt) (h : KBH j s no) : Eq KBP (kbSpec j s) (kbS2 j s) :=
+  pick_f KBP (beq (smem s (kbRow j)) zero) (kbp zero (smem s)) (kbS2 j s) h
+theorem kb_s2 (j : Nat) (s : MSt) (h : KBI s no) : Eq KBP (kbS2 j s) (kbS3 j s) :=
+  pick_f KBP (leb kb256 (sregs s one)) (kbp zero (kbRelease j (smem s))) (kbS3 j s) (kb_le_bit kb256 (sregs s one) no h)
+theorem kb_s3 (j : Nat) (s : MSt) (h : KBO s no) : Eq KBP (kbS3 j s) (kbS4 j s) :=
+  pick_f KBP (beq (sregs s zero) zero) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kbS4 j s) h
+theorem kb_s123 (j : Nat) (s : MSt) (h1 : KBH j s no) (h2 : KBI s no) (h3 : KBO s no) : Eq KBP (kbSpec j s) (kbS4 j s) :=
+  @eq_trans KBP (kbSpec j s) (kbS2 j s) (kbS4 j s) (kb_s1 j s h1) (@eq_trans KBP (kbS2 j s) (kbS3 j s) (kbS4 j s) (kb_s2 j s h2) (kb_s3 j s h3))
+
+theorem kb_leaf_off (j : Nat) (s : MSt) (h1 : KBH j s yes) : Eq KBP (kbp zero (smem s)) (kbSpec j s) :=
+  @eq_symm KBP (kbSpec j s) (kbp zero (smem s)) (pick_t KBP (beq (smem s (kbRow j)) zero) (kbp zero (smem s)) (kbS2 j s) h1)
+theorem kb_leaf_big (j : Nat) (s : MSt) (h1 : KBH j s no) (h2 : KBI s yes) : Eq KBP (kbp zero (kbRelease j (smem s))) (kbSpec j s) :=
+  @eq_symm KBP (kbSpec j s) (kbp zero (kbRelease j (smem s)))
+    (@eq_trans KBP (kbSpec j s) (kbS2 j s) (kbp zero (kbRelease j (smem s))) (kb_s1 j s h1)
+      (pick_t KBP (leb kb256 (sregs s one)) (kbp zero (kbRelease j (smem s))) (kbS3 j s) (kb_le_bit kb256 (sregs s one) yes h2)))
+theorem kb_leaf_read (j : Nat) (s : MSt) (h1 : KBH j s no) (h2 : KBI s no) (h3 : KBO s yes) :
+    Eq KBP (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kbSpec j s) :=
+  @eq_symm KBP (kbSpec j s) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s))
+    (@eq_trans KBP (kbSpec j s) (kbS2 j s) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kb_s1 j s h1)
+      (@eq_trans KBP (kbS2 j s) (kbS3 j s) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kb_s2 j s h2)
+        (pick_t KBP (beq (sregs s zero) zero) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kbS4 j s) h3)))
+theorem kb_rel4 (j : Nat) (s : MSt) (h1 : KBH j s no) (h2 : KBI s no) (h3 : KBO s no)
+    (h : Same (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256)) no) : Eq KBP (kbp zero (kbRelease j (smem s))) (kbSpec j s) :=
+  @eq_symm KBP (kbSpec j s) (kbp zero (kbRelease j (smem s)))
+    (@eq_trans KBP (kbSpec j s) (kbS4 j s) (kbp zero (kbRelease j (smem s))) (kb_s123 j s h1 h2 h3)
+      (pick_f KBP (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256))
+        (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbp zero (kbRelease j (smem s))) h))
+theorem kb_leaf_bad (j : Nat) (s : MSt) (h1 : KBH j s no) (h2 : KBI s no) (h3 : KBO s no) (h4 : KBO1 s no) :
+    Eq KBP (kbp zero (kbRelease j (smem s))) (kbSpec j s) :=
+  kb_rel4 j s h1 h2 h3 (kb_and_n (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256) (kb_op_bit (sregs s zero) no h3 h4))
+theorem kb_leaf_wbad (j : Nat) (s : MSt) (h1 : KBH j s no) (h2 : KBI s no) (h3 : KBO s no) (h4 : KBO1 s yes) (h5 : KBV s yes) :
+    Eq KBP (kbp zero (kbRelease j (smem s))) (kbSpec j s) :=
+  kb_rel4 j s h1 h2 h3 (kb_and_y (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256) no (kb_op_bit (sregs s zero) yes h3 h4)
+    (kb_lt_bit kb256 (sregs s two) yes h5))
+theorem kb_leaf_write (j : Nat) (s : MSt) (h1 : KBH j s no) (h2 : KBI s no) (h3 : KBO s no) (h4 : KBO1 s yes) (h5 : KBV s no) :
+    Eq KBP (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbSpec j s) :=
+  @eq_symm KBP (kbSpec j s) (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two)))
+    (@eq_trans KBP (kbSpec j s) (kbS4 j s) (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kb_s123 j s h1 h2 h3)
+      (pick_t KBP (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256))
+        (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbp zero (kbRelease j (smem s)))
+        (kb_and_y (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256) yes (kb_op_bit (sregs s zero) yes h3 h4)
+          (kb_lt_bit kb256 (sregs s two) no h5))))
+
+# --- generated by scripts/kbuffer/proofgen.py ---
+def kbN0 : Nat -> Stmt := fun (j : Nat) => sbasic (li kc16 zero)
+def kbN1 : Nat -> Stmt := fun (j : Nat) => sbasic (li kc17 (kbRow j))
+def kbN2 : Nat -> Stmt := fun (j : Nat) => sbasic (ld kc18 kc17)
+def kbN3 : Nat -> Stmt := fun (j : Nat) => sasm inil
+def kbN4 : Nat -> Stmt := fun (j : Nat) => sbasic (li kc19 kb256)
+def kbN5 : Nat -> Stmt := fun (j : Nat) => sbasic (isub kc20 kc19 one)
+def kbN6 : Nat -> Stmt := fun (j : Nat) => sbasic (li kc21 (kbBase j))
+def kbN7 : Nat -> Stmt := fun (j : Nat) => sbasic (iadd kc21 kc21 one)
+def kbN8 : Nat -> Stmt := fun (j : Nat) => sbasic (li kc20 one)
+def kbN9 : Nat -> Stmt := fun (j : Nat) => sbasic (ldw b1 kc16 kc21)
+def kbN10 : Nat -> Stmt := fun (j : Nat) => sbasic (iadd kc16 kc16 kc20)
+def kbN11 : Nat -> Stmt := fun (j : Nat) => sseq (kbN9 j) (kbN10 j)
+def kbN12 : Nat -> Stmt := fun (j : Nat) => sbasic (isub kc18 zero kc20)
+def kbN13 : Nat -> Stmt := fun (j : Nat) => sbasic (isub kc19 kc19 two)
+def kbN14 : Nat -> Stmt := fun (j : Nat) => sbasic (stw b1 kc21 two)
+def kbN15 : Nat -> Stmt := fun (j : Nat) => sbasic (iadd kc16 two kc20)
+def kbN16 : Nat -> Stmt := fun (j : Nat) => sseq (kbN14 j) (kbN15 j)
+def kbN17 : Nat -> Stmt := fun (j : Nat) => sifz kc19 (kbN3 j) (kbN16 j)
+def kbN18 : Nat -> Stmt := fun (j : Nat) => sseq (kbN13 j) (kbN17 j)
+def kbN19 : Nat -> Stmt := fun (j : Nat) => sifz kc18 (kbN18 j) (kbN3 j)
+def kbN20 : Nat -> Stmt := fun (j : Nat) => sseq (kbN12 j) (kbN19 j)
+def kbN21 : Nat -> Stmt := fun (j : Nat) => sifz zero (kbN11 j) (kbN20 j)
+def kbN22 : Nat -> Stmt := fun (j : Nat) => sseq (kbN8 j) (kbN21 j)
+def kbN23 : Nat -> Stmt := fun (j : Nat) => sseq (kbN7 j) (kbN22 j)
+def kbN24 : Nat -> Stmt := fun (j : Nat) => sseq (kbN6 j) (kbN23 j)
+def kbN25 : Nat -> Stmt := fun (j : Nat) => sifz kc20 (kbN3 j) (kbN24 j)
+def kbN26 : Nat -> Stmt := fun (j : Nat) => sseq (kbN5 j) (kbN25 j)
+def kbN27 : Nat -> Stmt := fun (j : Nat) => sseq (kbN4 j) (kbN26 j)
+def kbN28 : Nat -> Stmt := fun (j : Nat) => sbasic (li kc19 (add (kbRow j) one))
+def kbN29 : Nat -> Stmt := fun (j : Nat) => sbasic (ld kc20 kc19)
+def kbN30 : Nat -> Stmt := fun (j : Nat) => sbasic (ld kc18 kc17)
+def kbN31 : Nat -> Stmt := fun (j : Nat) => sbasic (iadd kc20 kc20 kc18)
+def kbN32 : Nat -> Stmt := fun (j : Nat) => sbasic (st kc19 kc20)
+def kbN33 : Nat -> Stmt := fun (j : Nat) => sbasic (st kc17 kc16)
+def kbN34 : Nat -> Stmt := fun (j : Nat) => sseq (kbN32 j) (kbN33 j)
+def kbN35 : Nat -> Stmt := fun (j : Nat) => sseq (kbN31 j) (kbN34 j)
+def kbN36 : Nat -> Stmt := fun (j : Nat) => sseq (kbN30 j) (kbN35 j)
+def kbN37 : Nat -> Stmt := fun (j : Nat) => sseq (kbN29 j) (kbN36 j)
+def kbN38 : Nat -> Stmt := fun (j : Nat) => sseq (kbN28 j) (kbN37 j)
+def kbN39 : Nat -> Stmt := fun (j : Nat) => sifz kc16 (kbN38 j) (kbN3 j)
+def kbN40 : Nat -> Stmt := fun (j : Nat) => sseq (kbN27 j) (kbN39 j)
+def kbN41 : Nat -> Stmt := fun (j : Nat) => sifz kc18 (kbN3 j) (kbN40 j)
+def kbN42 : Nat -> Stmt := fun (j : Nat) => sseq (kbN2 j) (kbN41 j)
+def kbN43 : Nat -> Stmt := fun (j : Nat) => sseq (kbN1 j) (kbN42 j)
+def kbN44 : Nat -> Stmt := fun (j : Nat) => sseq (kbN0 j) (kbN43 j)
+theorem kb_stmt (j : Nat) : Eq Stmt (kbN44 j) (kbSyscall j) := eq_refl (kbSyscall j)
+def kbU0 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc16 zero) s
+def kbU1 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc17 (kbRow j)) (kbU0 j s)
+def kbU2 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ld kc18 kc17) (kbU1 j s)
+def kbU3 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc19 kb256) (kbU2 j s)
+def kbU4 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (isub kc20 kc19 one) (kbU3 j s)
+def kbU5 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc19 (add (kbRow j) one)) (kbU4 j s)
+def kbU6 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ld kc20 kc19) (kbU5 j s)
+def kbU7 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ld kc18 kc17) (kbU6 j s)
+def kbU8 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (iadd kc20 kc20 kc18) (kbU7 j s)
+def kbU9 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (st kc19 kc20) (kbU8 j s)
+def kbU10 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (st kc17 kc16) (kbU9 j s)
+def kbU11 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc21 (kbBase j)) (kbU4 j s)
+def kbU12 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (iadd kc21 kc21 one) (kbU11 j s)
+def kbU13 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc20 one) (kbU12 j s)
+def kbU14 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ldw b1 kc16 kc21) (kbU13 j s)
+def kbU15 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (iadd kc16 kc16 kc20) (kbU14 j s)
+def kbU16 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (isub kc18 zero kc20) (kbU13 j s)
+def kbU17 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (isub kc19 kc19 two) (kbU16 j s)
+def kbU18 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc19 (add (kbRow j) one)) (kbU17 j s)
+def kbU19 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ld kc20 kc19) (kbU18 j s)
+def kbU20 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ld kc18 kc17) (kbU19 j s)
+def kbU21 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (iadd kc20 kc20 kc18) (kbU20 j s)
+def kbU22 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (st kc19 kc20) (kbU21 j s)
+def kbU23 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (st kc17 kc16) (kbU22 j s)
+def kbU24 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (stw b1 kc21 two) (kbU17 j s)
+def kbU25 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (iadd kc16 two kc20) (kbU24 j s)
+def kbU26 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (li kc19 (add (kbRow j) one)) (kbU16 j s)
+def kbU27 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ld kc20 kc19) (kbU26 j s)
+def kbU28 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (ld kc18 kc17) (kbU27 j s)
+def kbU29 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (iadd kc20 kc20 kc18) (kbU28 j s)
+def kbU30 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (st kc19 kc20) (kbU29 j s)
+def kbU31 : Nat -> MSt -> MSt := fun (j : Nat) (s : MSt) => execB (st kc17 kc16) (kbU30 j s)
+theorem kbB0 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) yes) : WP (kbN3 j) (kbPost j s) (kbU2 j s) :=
+  (wp_skip (kbPost j s) (kbU2 j s) (kb_leaf_off j s h_m))
+theorem kbB1 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) yes) : WP (kbN3 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU4 j s) :=
+  (wp_skip (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU4 j s) (wp_z kc16 (kbN38 j) (kbN3 j) (kbPost j s) (kbU4 j s) (eq_refl yes) (wp_seq (kbN28 j) (kbN37 j) (kbPost j s) (kbU4 j s) (wp_basic (li kc19 (add (kbRow j) one)) (fun (t : MSt) => WP (kbN37 j) (kbPost j s) t) (kbU4 j s) (wp_seq (kbN29 j) (kbN36 j) (kbPost j s) (kbU5 j s) (wp_basic (ld kc20 kc19) (fun (t : MSt) => WP (kbN36 j) (kbPost j s) t) (kbU5 j s) (wp_seq (kbN30 j) (kbN35 j) (kbPost j s) (kbU6 j s) (wp_basic (ld kc18 kc17) (fun (t : MSt) => WP (kbN35 j) (kbPost j s) t) (kbU6 j s) (wp_seq (kbN31 j) (kbN34 j) (kbPost j s) (kbU7 j s) (wp_basic (iadd kc20 kc20 kc18) (fun (t : MSt) => WP (kbN34 j) (kbPost j s) t) (kbU7 j s) (wp_seq (kbN32 j) (kbN33 j) (kbPost j s) (kbU8 j s) (wp_basic (st kc19 kc20) (fun (t : MSt) => WP (kbN33 j) (kbPost j s) t) (kbU8 j s) (wp_basic (st kc17 kc16) (kbPost j s) (kbU9 j s) (kb_leaf_big j s h_m h_i))))))))))))))
+theorem kbB2 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) yes) : WP (kbN11 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU13 j s) :=
+  (wp_seq (kbN9 j) (kbN10 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU13 j s) (wp_basic (ldw b1 kc16 kc21) (fun (t : MSt) => WP (kbN10 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU13 j s) (wp_basic (iadd kc16 kc16 kc20) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU14 j s) (wp_nz kc16 (kbN38 j) (kbN3 j) (kbPost j s) (kbU15 j s) (eq_refl no) (wp_skip (kbPost j s) (kbU15 j s) (kb_leaf_read j s h_m h_i h_op0))))))
+theorem kbB3 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) no) (h_op1 : Same (beq (sregs (kbU16 j s) kc18) zero) yes) (h_v : Same (beq (sregs (kbU17 j s) kc19) zero) yes) : WP (kbN3 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU17 j s) :=
+  (wp_skip (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU17 j s) (wp_z kc16 (kbN38 j) (kbN3 j) (kbPost j s) (kbU17 j s) (eq_refl yes) (wp_seq (kbN28 j) (kbN37 j) (kbPost j s) (kbU17 j s) (wp_basic (li kc19 (add (kbRow j) one)) (fun (t : MSt) => WP (kbN37 j) (kbPost j s) t) (kbU17 j s) (wp_seq (kbN29 j) (kbN36 j) (kbPost j s) (kbU18 j s) (wp_basic (ld kc20 kc19) (fun (t : MSt) => WP (kbN36 j) (kbPost j s) t) (kbU18 j s) (wp_seq (kbN30 j) (kbN35 j) (kbPost j s) (kbU19 j s) (wp_basic (ld kc18 kc17) (fun (t : MSt) => WP (kbN35 j) (kbPost j s) t) (kbU19 j s) (wp_seq (kbN31 j) (kbN34 j) (kbPost j s) (kbU20 j s) (wp_basic (iadd kc20 kc20 kc18) (fun (t : MSt) => WP (kbN34 j) (kbPost j s) t) (kbU20 j s) (wp_seq (kbN32 j) (kbN33 j) (kbPost j s) (kbU21 j s) (wp_basic (st kc19 kc20) (fun (t : MSt) => WP (kbN33 j) (kbPost j s) t) (kbU21 j s) (wp_basic (st kc17 kc16) (kbPost j s) (kbU22 j s) (kb_leaf_wbad j s h_m h_i h_op0 h_op1 h_v))))))))))))))
+theorem kbB4 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) no) (h_op1 : Same (beq (sregs (kbU16 j s) kc18) zero) yes) (h_v : Same (beq (sregs (kbU17 j s) kc19) zero) no) : WP (kbN16 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU17 j s) :=
+  (wp_seq (kbN14 j) (kbN15 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU17 j s) (wp_basic (stw b1 kc21 two) (fun (t : MSt) => WP (kbN15 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU17 j s) (wp_basic (iadd kc16 two kc20) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU24 j s) (wp_nz kc16 (kbN38 j) (kbN3 j) (kbPost j s) (kbU25 j s) (eq_refl no) (wp_skip (kbPost j s) (kbU25 j s) (kb_leaf_write j s h_m h_i h_op0 h_op1 h_v))))))
+theorem kbB5 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) no) (h_op1 : Same (beq (sregs (kbU16 j s) kc18) zero) yes) : WP (kbN18 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU16 j s) :=
+  (wp_seq (kbN13 j) (kbN17 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU16 j s) (wp_basic (isub kc19 kc19 two) (fun (t : MSt) => WP (kbN17 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU16 j s) (wp_if kc19 (kbN3 j) (kbN16 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU17 j s) (fun (h_v : Same (beq (sregs (kbU17 j s) kc19) zero) yes) => kbB3 j s h_m h_i h_op0 h_op1 h_v) (fun (h_v : Same (beq (sregs (kbU17 j s) kc19) zero) no) => kbB4 j s h_m h_i h_op0 h_op1 h_v))))
+theorem kbB6 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) no) (h_op1 : Same (beq (sregs (kbU16 j s) kc18) zero) no) : WP (kbN3 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU16 j s) :=
+  (wp_skip (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU16 j s) (wp_z kc16 (kbN38 j) (kbN3 j) (kbPost j s) (kbU16 j s) (eq_refl yes) (wp_seq (kbN28 j) (kbN37 j) (kbPost j s) (kbU16 j s) (wp_basic (li kc19 (add (kbRow j) one)) (fun (t : MSt) => WP (kbN37 j) (kbPost j s) t) (kbU16 j s) (wp_seq (kbN29 j) (kbN36 j) (kbPost j s) (kbU26 j s) (wp_basic (ld kc20 kc19) (fun (t : MSt) => WP (kbN36 j) (kbPost j s) t) (kbU26 j s) (wp_seq (kbN30 j) (kbN35 j) (kbPost j s) (kbU27 j s) (wp_basic (ld kc18 kc17) (fun (t : MSt) => WP (kbN35 j) (kbPost j s) t) (kbU27 j s) (wp_seq (kbN31 j) (kbN34 j) (kbPost j s) (kbU28 j s) (wp_basic (iadd kc20 kc20 kc18) (fun (t : MSt) => WP (kbN34 j) (kbPost j s) t) (kbU28 j s) (wp_seq (kbN32 j) (kbN33 j) (kbPost j s) (kbU29 j s) (wp_basic (st kc19 kc20) (fun (t : MSt) => WP (kbN33 j) (kbPost j s) t) (kbU29 j s) (wp_basic (st kc17 kc16) (kbPost j s) (kbU30 j s) (kb_leaf_bad j s h_m h_i h_op0 h_op1))))))))))))))
+theorem kbB7 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) no) : WP (kbN20 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU13 j s) :=
+  (wp_seq (kbN12 j) (kbN19 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU13 j s) (wp_basic (isub kc18 zero kc20) (fun (t : MSt) => WP (kbN19 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU13 j s) (wp_if kc18 (kbN18 j) (kbN3 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU16 j s) (fun (h_op1 : Same (beq (sregs (kbU16 j s) kc18) zero) yes) => kbB5 j s h_m h_i h_op0 h_op1) (fun (h_op1 : Same (beq (sregs (kbU16 j s) kc18) zero) no) => kbB6 j s h_m h_i h_op0 h_op1))))
+theorem kbB8 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) : WP (kbN24 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU4 j s) :=
+  (wp_seq (kbN6 j) (kbN23 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU4 j s) (wp_basic (li kc21 (kbBase j)) (fun (t : MSt) => WP (kbN23 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU4 j s) (wp_seq (kbN7 j) (kbN22 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU11 j s) (wp_basic (iadd kc21 kc21 one) (fun (t : MSt) => WP (kbN22 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU11 j s) (wp_seq (kbN8 j) (kbN21 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU12 j s) (wp_basic (li kc20 one) (fun (t : MSt) => WP (kbN21 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU12 j s) (wp_if zero (kbN11 j) (kbN20 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU13 j s) (fun (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) yes) => kbB2 j s h_m h_i h_op0) (fun (h_op0 : Same (beq (sregs (kbU13 j s) zero) zero) no) => kbB7 j s h_m h_i h_op0))))))))
+theorem kbB9 (j : Nat) (s : MSt) (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) : WP (kbN40 j) (kbPost j s) (kbU2 j s) :=
+  (wp_seq (kbN27 j) (kbN39 j) (kbPost j s) (kbU2 j s) (wp_seq (kbN4 j) (kbN26 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU2 j s) (wp_basic (li kc19 kb256) (fun (t : MSt) => WP (kbN26 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU2 j s) (wp_seq (kbN5 j) (kbN25 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU3 j s) (wp_basic (isub kc20 kc19 one) (fun (t : MSt) => WP (kbN25 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) t) (kbU3 j s) (wp_if kc20 (kbN3 j) (kbN24 j) (fun (t : MSt) => WP (kbN39 j) (kbPost j s) t) (kbU4 j s) (fun (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) yes) => kbB1 j s h_m h_i) (fun (h_i : Same (beq (sregs (kbU4 j s) kc20) zero) no) => kbB8 j s h_m h_i)))))))
+theorem kb_refines_wp (j : Nat) (s : MSt) : WP (kbN44 j) (kbPost j s) s :=
+  (wp_seq (kbN0 j) (kbN43 j) (kbPost j s) s (wp_basic (li kc16 zero) (fun (t : MSt) => WP (kbN43 j) (kbPost j s) t) s (wp_seq (kbN1 j) (kbN42 j) (kbPost j s) (kbU0 j s) (wp_basic (li kc17 (kbRow j)) (fun (t : MSt) => WP (kbN42 j) (kbPost j s) t) (kbU0 j s) (wp_seq (kbN2 j) (kbN41 j) (kbPost j s) (kbU1 j s) (wp_basic (ld kc18 kc17) (fun (t : MSt) => WP (kbN41 j) (kbPost j s) t) (kbU1 j s) (wp_if kc18 (kbN3 j) (kbN40 j) (kbPost j s) (kbU2 j s) (fun (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) yes) => kbB0 j s h_m) (fun (h_m : Same (beq (sregs (kbU2 j s) kc18) zero) no) => kbB9 j s h_m))))))))
+
+# Lean refines: (t.regs 16, t.mem) = spec j s for some source run.
+theorem kb_refines (j : Nat) (s : MSt) : Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) =>
+    And (Eval (kbSyscall j) s t c) (Eq KBP (kbp (sregs t kc16) (smem t)) (kbSpec j s)))) := kb_refines_wp j s
