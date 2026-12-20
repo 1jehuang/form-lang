@@ -51,16 +51,16 @@ def dbcInner (ts : List DPoint) : List DPoint :=
     (fun (x : DPoint) (xs ys : List DPoint) =>
       pick (List DPoint) (dNull DPoint xs) (nilL DPoint) (consL DPoint x ys)) (tailL DPoint ts)
 
-# Each elbow needs two units, even on a path with just one turn. A
-# single straight leg has no elbow: either orientation suffices for
-# each box, with the other end strictly outside. DValid separates the
-# boxes, so only the assigned box can contain the exempt point.
-def dbcTurnGap (n : Nat) : Nat := pick Nat (beq n two) one two
+# Elbows and unrelated wires need two units. A straight leg can have
+# two contacts, one at each end. Only relax a margin at an actual
+# boundary point, never on a straight track beside an unrelated box.
+def dbcContact (r : DRect) (u : dcvLeg) : Bit :=
+  andB (dcvPort dBox r (dcvA u)) (dbcClear zero one r u)
 
 def dbcBox (n : Nat) (a b : dcvLeg) (us : List dcvLeg) (r : DRect) : Bit :=
-  let start := dbcClear zero (dbcTurnGap n) r a;
-  let stop := dbcClear zero (dbcTurnGap n) r b;
-  andB (orB (andB start stop) (andB (beq n two) (orB start stop)))
+  let start := dbcClear zero two r a;
+  let stop := dbcClear zero two r b;
+  andB (orB (andB start stop) (andB (beq n two) (orB (dbcContact r a) (dbcContact r b))))
        (all dcvLeg (dbcClear two two r) us)
 
 def dbcWire (g : DGraph) (p : DPlan) (z : dcvRoute) : Bit :=
@@ -102,10 +102,13 @@ def dbcAvoids (ka kb : Nat) (r : DRect) (u : dcvLeg) : Prop :=
   Or (dbcBeyond ka kb (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
      (dbcBeyond ka kb (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
 
+def dbcContactOK (r : DRect) (u : dcvLeg) : Prop :=
+  And (dcvOnBoundary dBox r (dcvA u)) (dbcAvoids zero one r u)
+
 def dbcBoxOK (n : Nat) (a b : dcvLeg) (ts : List DPoint) (r : DRect) : Prop :=
-  let start := dbcAvoids zero (dbcTurnGap n) r a;
-  let stop := dbcAvoids zero (dbcTurnGap n) r b;
-  And (Or (And start stop) (And (Eq Nat n two) (Or start stop)))
+  let start := dbcAvoids zero two r a;
+  let stop := dbcAvoids zero two r b;
+  And (Or (And start stop) (And (Eq Nat n two) (Or (dbcContactOK r a) (dbcContactOK r b))))
       (dcvAligned DPoint DPoint (dbcAvoids two two r) ts (tailL DPoint ts))
 
 def dbcWireOK (g : DGraph) (p : DPlan) (z : dcvRoute) : Prop :=
@@ -151,9 +154,11 @@ theorem dbc_clear (ka kb : Nat) (r : DRect) (u : dcvLeg) : Iff (Holds (dbcClear 
 
 theorem dbc_box (n : Nat) (a b : dcvLeg) (ts : List DPoint) (r : DRect) :
     Iff (Holds (dbcBox n a b (dcvLegs ts) r)) (dbcBoxOK n a b ts r) :=
-  let start := dbc_clear zero (dbcTurnGap n) r a;
-  let stop := dbc_clear zero (dbcTurnGap n) r b;
-  dcv_and (dcv_or (dcv_and start stop) (dcv_and (dcv_eq n two) (dcv_or start stop)))
+  let start := dbc_clear zero two r a;
+  let stop := dbc_clear zero two r b;
+  have hit : forall (u : dcvLeg), Iff (Holds (dbcContact r u)) (dbcContactOK r u) :=
+    fun (u : dcvLeg) => dcv_and (dcv_port dBox r (dcvA u)) (dbc_clear zero one r u);
+  dcv_and (dcv_or (dcv_and start stop) (dcv_and (dcv_eq n two) (dcv_or (hit a) (hit b))))
     (dcv_aligned DPoint DPoint (dbcClear two two r) (dbcAvoids two two r) (dbc_clear two two r) ts (tailL DPoint ts))
 
 theorem dbc_wire (g : DGraph) (p : DPlan) (z : dcvRoute) : Iff (Holds (dbcWire g p z)) (dbcWireOK g p z) :=
