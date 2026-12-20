@@ -238,3 +238,48 @@ theorem kb_refund_disable (j : Nat) (s t : MSt) (c : Cost) (run : Steps (kbCode 
     (fun (on : Same (beq (smem s (kbRow j)) zero) no) =>
       kb_refund_on j s t (kb_inj (sregs t kc16) zero (smem t) (kbRelease j (smem s))
         (kb_run_spec j s t c run (kbp zero (kbRelease j (smem s))) (kb_spec_rel j s on bad))))
+
+# Lean bounded, all three conjuncts, for jobs j < 65536 (Lean's Fin 65536).
+def kb272 : Nat := mul eight kb34
+def kb65536 : Nat := mul kb256 kb256
+theorem kb_mul_add (n a : Nat) : forall (b : Nat), Eq Nat (mul n (add a b)) (add (mul n a) (mul n b)) :=
+  natInd (fun (b : Nat) => Eq Nat (mul n (add a b)) (add (mul n a) (mul n b))) (eq_refl (mul n a))
+    (fun (b : Nat) (ih : Eq Nat (mul n (add a b)) (add (mul n a) (mul n b))) =>
+      @eq_trans Nat (add (mul n (add a b)) n) (add (add (mul n a) (mul n b)) n) (add (mul n a) (add (mul n b) n))
+        (@eq_congr Nat Nat (mul n (add a b)) (add (mul n a) (mul n b)) (fun (z : Nat) => add z n) ih)
+        (add_assoc (mul n a) (mul n b) n))
+theorem kb_mul_assoc (a b : Nat) : forall (c : Nat), Eq Nat (mul (mul a b) c) (mul a (mul b c)) :=
+  natInd (fun (c : Nat) => Eq Nat (mul (mul a b) c) (mul a (mul b c))) (eq_refl zero)
+    (fun (c : Nat) (ih : Eq Nat (mul (mul a b) c) (mul a (mul b c))) =>
+      @eq_trans Nat (add (mul (mul a b) c) (mul a b)) (add (mul a (mul b c)) (mul a b)) (mul a (add (mul b c) b))
+        (@eq_congr Nat Nat (mul (mul a b) c) (mul a (mul b c)) (fun (z : Nat) => add z (mul a b)) ih)
+        (@eq_symm Nat (mul a (add (mul b c) b)) (add (mul a (mul b c)) (mul a b)) (kb_mul_add a (mul b c) b)))
+theorem kb_mul_mono_l (n a b : Nat) (h : Le a b) : Le (mul n a) (mul n b) :=
+  rw_le (mul a n) (mul b n) (mul n a) (mul n b) (kd_mul_comm n a) (kd_mul_comm n b) (mul_le_mul_r n a b h)
+theorem kb_top (j : Nat) : Eq Nat (add (kbBase j) kb256) (mul eight (mul kb34 (succ j))) :=
+  @eq_trans Nat (add (kbBase j) kb256) (mul eight (add (add (kbRow j) two) kb32)) (mul eight (mul kb34 (succ j)))
+    (@eq_symm Nat (mul eight (add (add (kbRow j) two) kb32)) (add (kbBase j) kb256) (kb_mul_add eight (add (kbRow j) two) kb32))
+    (@eq_congr Nat Nat (add (add (kbRow j) two) kb32) (mul kb34 (succ j)) (mul eight) (add_assoc (kbRow j) two kb32))
+# General in N so the checker never unfolds the closed 65536.
+theorem kb_addr_g (j i N : Nat) (hi : Lt i kb256) (hj : Lt j N) : Lt (add (kbBase j) i) (mul N kb272) :=
+  le_trans (succ (add (kbBase j) i)) (add (kbBase j) kb256) (mul N kb272)
+    (add_le_add_l (succ i) kb256 (kbBase j) hi)
+    (rw_le (mul eight (mul kb34 (succ j))) (mul eight (mul kb34 N)) (add (kbBase j) kb256) (mul N kb272)
+      (@eq_symm Nat (add (kbBase j) kb256) (mul eight (mul kb34 (succ j))) (kb_top j))
+      (@eq_trans Nat (mul eight (mul kb34 N)) (mul kb272 N) (mul N kb272)
+        (@eq_symm Nat (mul kb272 N) (mul eight (mul kb34 N)) (kb_mul_assoc eight kb34 N))
+        (kd_mul_comm N kb272))
+      (kb_mul_mono_l eight (mul kb34 (succ j)) (mul kb34 N) (kb_mul_mono_l kb34 (succ j) N hj)))
+theorem kb_addr (j i : Nat) (hi : Lt i kb256) (hj : Lt j kb65536) : Lt (add (kbBase j) i) (mul kb65536 kb272) :=
+  kb_addr_g j i kb65536 hi hj
+theorem kb_bounded_all (j i : Nat) (hi : Lt i kb256) (hj : Lt j kb65536) :
+    And (kbOwn j (natDiv (add (kbBase j) i) eight))
+      (And (Le (add (kbRow j) two) (natDiv (add (kbBase j) i) eight)) (Lt (add (kbBase j) i) (mul kb65536 kb272))) :=
+  @and_intro (kbOwn j (natDiv (add (kbBase j) i) eight))
+    (And (Le (add (kbRow j) two) (natDiv (add (kbBase j) i) eight)) (Lt (add (kbBase j) i) (mul kb65536 kb272)))
+    (kb_bounded j i hi)
+    (@and_intro (Le (add (kbRow j) two) (natDiv (add (kbBase j) i) eight)) (Lt (add (kbBase j) i) (mul kb65536 kb272))
+      (rw_le (add (kbRow j) two) (add (add (kbRow j) two) (natDiv i eight)) (add (kbRow j) two) (natDiv (add (kbBase j) i) eight)
+        (eq_refl (add (kbRow j) two)) (@eq_symm Nat (natDiv (add (kbBase j) i) eight) (add (add (kbRow j) two) (natDiv i eight)) (kb_word j i))
+        (le_add_r (add (kbRow j) two) (natDiv i eight)))
+      (kb_addr j i hi hj))
