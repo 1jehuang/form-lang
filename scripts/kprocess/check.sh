@@ -8,7 +8,26 @@ trap 'rm -rf -- "$d"' EXIT
 lake build FormLang.Sys.KOwnedMap FormLang.Sys.KPartition FormLang.Backend.X64ServiceWire FormLang.Sys.KSerial FormLang.Sys.KJournal FormLang.Sys.KProcess FormLang.Sys.KBootQuota FormLang.Sys.KClone FormLang.Sys.KPacket FormLang.Sys.KStore FormLang.Backend.X64Reference FormLang.Backend.X64DispatchPlans >/dev/null
 lake env lean scripts/kprocess/Audit.lean
 python3 -B scripts/kernel/objects.py "$d" Dispatch
+# Form: KProcess statements and their proved reference images (kpEmit_sound,
+# kpEmit_ready). A wrong template word must break the image proof.
+./form --check FormLang/KProcessEmit.form >/dev/null
+mut=$d/mutant
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+from='^\(def kpWes0_0 : WEL := (wcons (wk kpC0) (wcons (wk kpC16) (wcons (wk kpC\)85)'
+grep -q "$from" "$mut/KProcessEmit.form"
+sed -i "s/$from/\186)/" "$mut/KProcessEmit.form"
+if ./form --check "$mut/KProcessEmit.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration kpimg_g failed type checking' "$mut/log"
+rm -rf -- "$mut"
+# Legacy Lean cross-check, OPEN in Form: the KClone/KStore/KPacket/KOwnedMap
+# images and every relocatable (.o). The proc_*.bin images must equal the
+# Form-evaluated ones byte for byte and are then replaced by them.
 lake env lean --run scripts/kprocess/Emit.lean "$d/reference"
+mkdir "$d/form-ref"
+python3 -B scripts/kprocess/reference.py "$d/form-ref"
+for bin in "$d"/form-ref/*.bin; do cmp "$bin" "$d/reference/${bin##*/}"; done
+mv "$d"/form-ref/*.bin "$d/reference/"
 python3 -B scripts/kprocess/objects.py "$d"
 scripts/kserial/build.sh "$d" tx
 cp scripts/kprocess/fixture.inc "$d/"

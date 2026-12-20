@@ -1,0 +1,94 @@
+import KCloneStmt
+import TenantTable
+
+# Port of the program part of FormLang/Sys/KProcess.lean (legacy Lean):
+# Op, phase, the guard/gate/action statements, `process` and `eligible`.
+# Lean `Slot := Fin 4` is a Nat here. `scripts/kprocess` only instantiates
+# slot 1 and scripts/kproc slots 0..3, both below four.
+# Lean `limit = 2^64 - 1` is a binary literal value; to keep 2^64 out
+# of unary evaluation the statements take the guard bound `m` as a
+# parameter (`processM`) and `process` instantiates it with Lean's value.
+
+def KPOp : Type := %type
+def kpStage : KPOp := %ctor
+def kpFinish : KPOp := %ctor
+def kpExit : KPOp := %ctor
+def kpReap : KPOp := %ctor
+def kpopRec : forall (C : KPOp -> Type), C kpStage -> C kpFinish -> C kpExit -> C kpReap -> forall (o : KPOp), C o := %rec
+def kpopInd : forall (C : KPOp -> Prop), C kpStage -> C kpFinish -> C kpExit -> C kpReap -> forall (o : KPOp), C o := %rec
+
+def kpPhase : KPOp -> Nat := kpopRec (fun (o : KPOp) => Nat) zero one two three
+def kpIsStage : KPOp -> Bit := kpopRec (fun (o : KPOp) => Bit) yes no no no
+
+def kpBase : Nat -> Nat := fun (i : Nat) => add (rec i) (add ten six)
+def kpDst : Nat -> Nat := fun (i : Nat) => add (add (mul ten (add ten three)) six) (mul eight i)
+# Lean `limit = 2^64 - 1`: the value of the 64-bit all-ones BinNat literal
+# (as KAdmission's maxWord), so it is never built by unary arithmetic.
+def kpMaxN : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def kpLimit : Nat := val kpMaxN
+# Guard bound of operation o: limit - 1 for stage, limit otherwise.
+def kpBound : KPOp -> Nat := fun (o : KPOp) => pick Nat (kpIsStage o) (natSub kpLimit one) kpLimit
+
+def kpB : Basic -> Stmt := sbasic
+def kpSeq : Stmt -> Stmt -> Stmt := sseq
+
+def kpGuard : Nat -> KPOp -> Nat -> Stmt := fun (a : Nat) (o : KPOp) (m : Nat) =>
+  kpSeq (kpB (li (add ten six) (succ a))) (
+  kpSeq (kpB (ld (add ten seven) (add ten six))) (
+  kpSeq (kpB (li (add ten six) (kpPhase o))) (
+  kpSeq (kpB (isub (add ten eight) (add ten six) (add ten seven))) (
+  kpSeq (kpB (isub (succ (add ten eight)) (add ten seven) (add ten six))) (
+  kpSeq (kpB (li (add ten six) (add a two))) (
+  kpSeq (kpB (ld (add ten seven) (add ten six))) (
+  kpSeq (kpB (isub (mul ten two) (add ten seven) zero)) (
+  kpSeq (kpB (isub (add (mul ten two) one) zero (add ten seven))) (
+  kpSeq (kpB (li (add ten six) m))
+    (kpB (isub (add ten seven) zero (add ten six))))))))))))
+
+def kpReject : Stmt := kpB (li (add ten six) zero)
+# gate body [17,18,19,20,21].
+def kpGate : Stmt -> Stmt := fun (body : Stmt) =>
+  sifz (add ten seven) (sifz (add ten eight) (sifz (succ (add ten eight)) (sifz (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject) kpReject) kpReject) kpReject
+
+def kpPut : Nat -> Nat -> Stmt := fun (a v : Nat) =>
+  kpSeq (kpB (li (add ten seven) a)) (kpSeq (kpB (li (add ten eight) v)) (kpB (st (add ten seven) (add ten eight))))
+
+def kpReserve : Nat -> Stmt := fun (a : Nat) =>
+  kpSeq (kpB (li (add ten six) one)) (
+  kpSeq (kpB (iadd (add ten six) zero (add ten six))) (
+  kpSeq (kpB (li (add ten seven) (add a two))) (
+  kpSeq (kpB (st (add ten seven) (add ten six))) (kpPut (succ a) one))))
+
+def kpRetire : Nat -> Stmt := fun (a : Nat) =>
+  kpSeq (kpPut a zero) (kpSeq (kpB (li (add ten seven) (add a three))) (
+  kpSeq (kpB (st (add ten seven) one)) (kpSeq (kpPut (succ a) three) (kpB (li (add ten six) one)))))
+
+def kpCollect : Nat -> Stmt := fun (a : Nat) =>
+  kpSeq (kpB (li (add ten seven) (add a three))) (kpSeq (kpB (ld (add ten eight) (add ten seven))) (
+  kpSeq (kpB (li (add ten seven) (add (mul ten six) one))) (kpSeq (kpB (st (add ten seven) (add ten eight))) (
+  kpSeq (kpPut (add a three) zero) (kpSeq (kpPut (succ a) zero) (kpB (li (add ten six) one)))))))
+
+def kpSetup : Nat -> Stmt := fun (d : Nat) =>
+  kpSeq (kpB (li four zero)) (kpSeq (kpB (iadd four one four)) (
+  kpSeq (kpB (li zero d)) (kpSeq (kpB (li one (mul (mul eight eight) two))) (
+  kpSeq (kpB (li two eight)) (kpB (li three (add d eight)))))))
+
+def kpFinishS : Nat -> Stmt := fun (i : Nat) =>
+  kpSeq (kpSetup (kpDst i)) (kpSeq (clone (add (mul ten (add ten six)) eight))
+    (sifz (add ten six) (kpPut (succ (kpBase i)) zero) (kpSeq (kpPut (succ (kpBase i)) two) (kpPut (kpBase i) one))))
+
+def kpAction : Nat -> KPOp -> Stmt := fun (i : Nat) =>
+  kpopRec (fun (o : KPOp) => Stmt) (kpReserve (kpBase i)) (kpFinishS i) (kpRetire (kpBase i)) (kpCollect (kpBase i))
+
+def processM : Nat -> Nat -> KPOp -> Stmt := fun (m i : Nat) (o : KPOp) =>
+  kpSeq (kpGuard (kpBase i) o m) (kpGate (kpAction i o))
+# Lean `process i o`, statement witness for scripts/kproc/Guard.form.in.
+def process : Nat -> KPOp -> Stmt := fun (i : Nat) (o : KPOp) => processM (kpBound o) i o
+# Lean `eligible i`, statement witness for scripts/kproc/Ready.form.in.
+def eligible : Nat -> Stmt := fun (i : Nat) =>
+  kpSeq (kpB (li (add ten seven) (kpBase i))) (kpB (ld (add ten six) (add ten seven)))
+
+# Regressions: slot 1 record base is word 84 and its image starts at 144,
+# matching scripts/kproc/objects.py (record = 80 + 4 slot, dst = 136 + 8 slot).
+theorem kp_base1 : Holds (beq (kpBase one) (add (mul ten eight) four)) by decide
+theorem kp_dst1 : Holds (beq (kpDst one) (add (mul ten (add ten four)) four)) by decide
