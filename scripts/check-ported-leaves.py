@@ -1018,6 +1018,21 @@ GATES = [
      # Mutant at frc_frontend_cursors.
      '(le_add_r inn (fsLen (fsXOut x)))', '(le_refl inn)',
      'frc_frontend_cursors'),
+    ('SelfHostStage1',
+     ['sh1_spec', 'sh1_fixpoint', 'sh1_correct_self', 'sh1_optimal', 'sh1_pow', 'sh1_k', 'sh1_abi', 'sh1_ex_fixpoint'],
+     # Mutant at sh1_k.
+     'is_times w5 w4 sn5 sn4', 'is_times w5 w4 sn4 sn5',
+     'sh1_k'),
+    ('S1Data',
+     ['s1_enc_length', 's1_stk_cons', 's1_outW_cons', 's1_wtW_cons', 's1_stk_length', 's1_ex_stk', 's1_ex_wt'],
+     # Mutant at s1_enc_length.
+     '(fun (a b : Nat) => cons one (cons a (cons b nil)))', '(fun (a b : Nat) => cons one (cons a nil))',
+     's1_enc_length'),
+    ('S1Good',
+     ['s1_good_mk', 's1_at_range', 's1_at_split', 's1_mem_eq', 's1_at_eq', 's1_good_same', 's1_good_top', 's1_good_pop', 's1_good_read', 's1_push_core', 's1_good_push', 's1_out_core', 's1_good_out', 's1_ex_good', 's1_ex_pushed'],
+     # Mutant at s1_push_core.
+     '(le_trans (cBb c) (cSB c) (sregs st eight) gB sbL)))))', '(le_trans (cBb c) (cSB c) (sregs st eight) gB gB)))))',
+     's1_push_core'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
