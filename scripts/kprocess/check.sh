@@ -71,6 +71,17 @@ sed -i 's/=> pick Nat i tB tA/=> pick Nat i tA tA/' "$mut/KPartition.form"
 if ./form --check "$mut/KPartition.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kq_ingress failed type checking' "$mut/log"
 rm -rf -- "$mut"
+# Form: Lean X64ServiceWire wire/resumed (KServiceWireOracle.form). Receipt
+# facts and predict are OPEN parameters. An invalid instruction must map to
+# a terminal frame: dropping it breaks sw_replies.
+./form --check FormLang/KServiceWireOracle.form >/dev/null
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+grep -Fq 'swoNone swoNone (swoSome ONNone)' "$mut/KServiceWireOracle.form"
+sed -i 's/swoNone swoNone (swoSome ONNone)/swoNone swoNone swoNone/' "$mut/KServiceWireOracle.form"
+if ./form --check "$mut/KServiceWireOracle.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration sw_replies failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # Form: Lean KBootQuota (KBootQuota.form over KBootQuotaStep.form): stale,
 # retire, endService, paired, ingress. A 13-word table reset misses row B's
 # last word, so kbq_st_empty breaks.

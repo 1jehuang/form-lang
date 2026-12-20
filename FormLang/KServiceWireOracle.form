@@ -1,0 +1,83 @@
+import KService
+
+# Port of FormLang/Backend/X64ServiceWire.lean (wire, resumed) to Form.
+# Tenant .a is `no`, .b is `yes`. Option (Option UInt8) is SwOOB, Option
+# UInt8 is spON, Option Bytes is OBS, Response is Resp (ServicePump).
+#
+# OPEN (abstract parameters, to be instantiated by X64Receipt.form once it
+# lands): accept is any decidable predicate `acc : BS -> Bit`; linkedPair is
+# `lp`, transcript `tr`, readPair `rp` with result type `OP` and pair `mk`;
+# checked_pair is the hypothesis `cp`.
+# OPEN (no Form counterpart): PairedService.predict is the parameter `pr`.
+# X64GuestResume (Input, Low.Entry, Resume.Trace, every_return, Low.reply)
+# is replaced in `resumed` by its two consequences, stated as hypotheses:
+# predict returns the resumed reply (`left`, `right`), and every reply is
+# invalid or a result (`sy`, `sv`, Lean `replies`).
+# PROVED here: replies, wire, resumed.
+
+def SwOOB : Type := %type
+def swoNone : SwOOB := %ctor
+def swoSome : spON -> SwOOB := %ctor
+def swoRec : forall (C : SwOOB -> Type), C swoNone -> (forall (v : spON), C (swoSome v)) -> forall (x : SwOOB), C x := %rec
+# Lean value: only an invalid instruction or a result yields a wire frame.
+def swValue : Resp -> SwOOB := RespRec (fun (r : Resp) => SwOOB) swoNone swoNone (swoSome ONNone) (fun (v : N) => swoSome (ONSome v))
+def swBindV : OResp -> SwOOB := ORespRec (fun (r : OResp) => SwOOB) swoNone swValue
+def swBindO : forall (OP : Type), OP -> OBS -> (BS -> OP) -> OP := fun (OP : Type) (none : OP) (o : OBS) (k : BS -> OP) => OBSRec (fun (x : OBS) => OP) none k o
+def swK2 : (BS -> spON -> spON -> OBS) -> BS -> spON -> SwOOB -> OBS := fun (lp : BS -> spON -> spON -> OBS) (img : BS) (a : spON) (z : SwOOB) =>
+  swoRec (fun (x : SwOOB) => OBS) OBSNone (fun (b : spON) => lp img a b) z
+def swK1 : (BS -> Bit -> OResp) -> (BS -> spON -> spON -> OBS) -> BS -> SwOOB -> OBS := fun (pr : BS -> Bit -> OResp) (lp : BS -> spON -> spON -> OBS) (img : BS) (z : SwOOB) =>
+  swoRec (fun (x : SwOOB) => OBS) OBSNone (fun (a : spON) => swK2 lp img a (swBindV (pr img yes))) z
+# Lean oracle: guard accept, then both predicted values, then linkedPair.
+def swOracle : (BS -> Bit -> OResp) -> (BS -> Bit) -> (BS -> spON -> spON -> OBS) -> BS -> OBS :=
+  fun (pr : BS -> Bit -> OResp) (acc : BS -> Bit) (lp : BS -> spON -> spON -> OBS) (img : BS) =>
+    pick OBS (acc img) (swK1 pr lp img (swBindV (pr img no))) OBSNone
+
+def SwCP : (BS -> Bit) -> (BS -> spON -> spON -> OBS) -> (spON -> spON -> BS) -> forall (OP : Type), OP -> (BS -> OP) -> (spON -> spON -> OP) -> Prop :=
+  fun (acc : BS -> Bit) (lp : BS -> spON -> spON -> OBS) (tr : spON -> spON -> BS) (OP : Type) (none : OP) (rp : BS -> OP) (mk : spON -> spON -> OP) =>
+    forall (img : BS) (a b : spON), Holds (acc img) ->
+      And (Eq OBS (lp img a b) (OBSSome (tr a b))) (Eq OP (swBindO OP none (lp img a b) rp) (mk a b))
+
+theorem sw_wire (pr : BS -> Bit -> OResp) (acc : BS -> Bit) (lp : BS -> spON -> spON -> OBS) (tr : spON -> spON -> BS)
+    (OP : Type) (none : OP) (rp : BS -> OP) (mk : spON -> spON -> OP) (cp : SwCP acc lp tr OP none rp mk)
+    (img : BS) (a b : spON) (ok : Holds (acc img))
+    (ha : Eq SwOOB (swBindV (pr img no)) (swoSome a)) (hb : Eq SwOOB (swBindV (pr img yes)) (swoSome b)) :
+    And (Eq OBS (swOracle pr acc lp img) (OBSSome (tr a b))) (Eq OP (swBindO OP none (swOracle pr acc lp img) rp) (mk a b)) :=
+  @eq_symm OBS (swOracle pr acc lp img) (lp img a b)
+    (hb (fun (z : SwOOB) => Eq OBS (swOracle pr acc lp img) (swK2 lp img a z))
+      (ha (fun (z : SwOOB) => Eq OBS (swOracle pr acc lp img) (swK1 pr lp img z))
+        (ok (fun (z : Bit) => Eq OBS (swOracle pr acc lp img) (pick OBS z (swK1 pr lp img (swBindV (pr img no))) OBSNone))
+          (eq_refl (swOracle pr acc lp img)))))
+    (fun (z : OBS) => And (Eq OBS z (OBSSome (tr a b))) (Eq OP (swBindO OP none z rp) (mk a b)))
+    (cp img a b ok)
+
+# Lean Low.reply only returns invalid or a result.
+def SwRet : Resp -> Prop := fun (r : Resp) => Or (Eq Resp r invalid) (Ex N (fun (v : N) => Eq Resp r (result v)))
+theorem sw_replies (r : Resp) (h : SwRet r) : Ex spON (fun (a : spON) => Eq SwOOB (swValue r) (swoSome a)) :=
+  h (Ex spON (fun (a : spON) => Eq SwOOB (swValue r) (swoSome a)))
+    (fun (e : Eq Resp r invalid) => ex_intro (fun (a : spON) => Eq SwOOB (swValue r) (swoSome a)) ONNone
+      (@eq_symm Resp r invalid e (fun (z : Resp) => Eq SwOOB (swValue z) (swoSome ONNone)) (eq_refl (swoSome ONNone))))
+    (fun (x : Ex N (fun (v : N) => Eq Resp r (result v))) => x (Ex spON (fun (a : spON) => Eq SwOOB (swValue r) (swoSome a)))
+      (fun (v : N) (e : Eq Resp r (result v)) => ex_intro (fun (a : spON) => Eq SwOOB (swValue r) (swoSome a)) (ONSome v)
+        (@eq_symm Resp r (result v) e (fun (z : Resp) => Eq SwOOB (swValue z) (swoSome (ONSome v))) (eq_refl (swoSome (ONSome v))))))
+
+def SwWire : (BS -> Bit -> OResp) -> (BS -> Bit) -> (BS -> spON -> spON -> OBS) -> (spON -> spON -> BS) -> forall (OP : Type), OP -> (BS -> OP) -> (spON -> spON -> OP) -> BS -> spON -> spON -> Prop :=
+  fun (pr : BS -> Bit -> OResp) (acc : BS -> Bit) (lp : BS -> spON -> spON -> OBS) (tr : spON -> spON -> BS) (OP : Type) (none : OP) (rp : BS -> OP) (mk : spON -> spON -> OP) (img : BS) (a b : spON) =>
+    And (Eq OBS (swOracle pr acc lp img) (OBSSome (tr a b))) (Eq OP (swBindO OP none (swOracle pr acc lp img) rp) (mk a b))
+def SwRes : (BS -> Bit -> OResp) -> (BS -> Bit) -> (BS -> spON -> spON -> OBS) -> (spON -> spON -> BS) -> forall (OP : Type), OP -> (BS -> OP) -> (spON -> spON -> OP) -> BS -> Resp -> Resp -> Prop :=
+  fun (pr : BS -> Bit -> OResp) (acc : BS -> Bit) (lp : BS -> spON -> spON -> OBS) (tr : spON -> spON -> BS) (OP : Type) (none : OP) (rp : BS -> OP) (mk : spON -> spON -> OP) (img : BS) (y v : Resp) =>
+    Ex spON (fun (a : spON) => Ex spON (fun (b : spON) => And (Eq SwOOB (swValue y) (swoSome a)) (And (Eq SwOOB (swValue v) (swoSome b)) (SwWire pr acc lp tr OP none rp mk img a b))))
+
+# Lean resumed: the complete wire is fixed by the returned replies y, v.
+theorem sw_resumed (pr : BS -> Bit -> OResp) (acc : BS -> Bit) (lp : BS -> spON -> spON -> OBS) (tr : spON -> spON -> BS)
+    (OP : Type) (none : OP) (rp : BS -> OP) (mk : spON -> spON -> OP) (cp : SwCP acc lp tr OP none rp mk)
+    (img : BS) (y v : Resp) (ok : Holds (acc img))
+    (left : Eq OResp (pr img no) (ORespSome y)) (right : Eq OResp (pr img yes) (ORespSome v))
+    (sy : SwRet y) (sv : SwRet v) : SwRes pr acc lp tr OP none rp mk img y v :=
+  sw_replies y sy (SwRes pr acc lp tr OP none rp mk img y v) (fun (a : spON) (fa : Eq SwOOB (swValue y) (swoSome a)) =>
+    sw_replies v sv (SwRes pr acc lp tr OP none rp mk img y v) (fun (b : spON) (fb : Eq SwOOB (swValue v) (swoSome b)) =>
+      ex_intro (fun (a2 : spON) => Ex spON (fun (b2 : spON) => And (Eq SwOOB (swValue y) (swoSome a2)) (And (Eq SwOOB (swValue v) (swoSome b2)) (SwWire pr acc lp tr OP none rp mk img a2 b2)))) a
+        (ex_intro (fun (b2 : spON) => And (Eq SwOOB (swValue y) (swoSome a)) (And (Eq SwOOB (swValue v) (swoSome b2)) (SwWire pr acc lp tr OP none rp mk img a b2))) b
+          (and_intro fa (and_intro fb
+            (sw_wire pr acc lp tr OP none rp mk cp img a b ok
+              (@eq_symm OResp (pr img no) (ORespSome y) left (fun (z : OResp) => Eq SwOOB (swBindV z) (swoSome a)) fa)
+              (@eq_symm OResp (pr img yes) (ORespSome v) right (fun (z : OResp) => Eq SwOOB (swBindV z) (swoSome b)) fb)))))))
