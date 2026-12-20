@@ -65,6 +65,106 @@ class LinkedBytes(unittest.TestCase):
                 finally:
                     path.write_text(original)
 
+    def test_binder_controls(self):
+        # A type-correct plan is not necessarily safe. Even on its own it
+        # must support the published control-flow law for the same operands.
+        self.check_mutations([
+            ('BindMainLaw', 'BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_ok40 (lit 0x0)', 'bcPublish'),
+            ('BindMainLaw', 'BindMainFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
+            ('BindMainLaw', 'BindMainFlow', 'v_ok60 : V) =>\n    ret (lit 0x1)',
+             'v_ok60 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
+            ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
+             'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
+            ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
+            ('BindInputLaw', 'BindInputFlow', 'use_bindImage at_lvImage v_size4',
+             'use_bindImage at_lvRates v_size4', 'bcInput'),
+            ('BindReadLaw', 'BindInputFlow', 'use_bstSame v_path8 in_base v_n9',
+             'use_bstSame v_path8 in_base in_remain', 'bcRead'),
+            ('BindReadLaw', 'BindInputFlow', 'use_lvSource in_dir in_path in_base in_n',
+             'use_lvSource in_dir in_path in_base in_left', 'bcAdvance'),
+            ('BindUnitLaw', 'BindRetainFlow', 'eq v_m7 in_n', 'eq in_n in_n', 'bcUnit'),
+            ('BindStableLaw', 'BindRetainFlow', 'eq v_m10 v_size8', 'eq v_size8 v_size8', 'bcStable'),
+            ('BindStableLaw', 'BindRetainFlow', 'to_again at_bstItems v_n1',
+             'to_again at_bstCount v_n1', 'bcRecheck'),
+            ('BindProgramLaw', 'BindProgramFlow', 'eq v_ok17 (lit 0x0)', 'eq v_ok15 (lit 0x0)', 'bcProgram'),
+            ('BindPortalLaw', 'BindPortalFlow', 'at_bprRoot22 at_bprHead22 (fun',
+             'at_bprRoot21 at_bprHead22 (fun', 'bcProviders'),
+            ('BindPortalLaw', 'BindPortalFlow', 'use_bprClose (lit 0x16)',
+             'use_bprClose (lit 0x8)', 'bcProviders'),
+            ('BindGrantLaw', 'BindStaticFlow', 'use_bnsSubmit at_bnsPhysical',
+             'use_bnsSubmit at_bnsPay21', 'bcApplied'),
+            ('BindGrantLaw', 'BindStaticFlow', 'use_bnsSubmit at_bnsLiveEnd',
+             'use_bnsSubmit at_bnsLiveOffers', 'bcStatic'),
+            ('BindBundleLaw', 'BindGroupsFlow', 'eq in_group in_groups', 'eq in_group in_group', 'bcBundle'),
+            ('BindBundleLaw', 'BindGroupsFlow', 'eq v_result45 (lit 0x0)',
+             'eq v_result43 (lit 0x0)', 'bcBundle'),
+            ('BindReceiptLaw', 'BindJobsFlow', 'eq in_ok (lit 0x0)', 'eq v_size4 (lit 0x0)', 'bcReceipt'),
+            ('BindWaitLaw', 'BindJobsFlow', 'eq v_ok14 (lit 0x0)', 'eq v_ok14 v_ok14', 'bcWait'),
+        ])
+
+    def test_binder_implementation(self):
+        # Change just the implementation, then the implementation AND
+        # plan. Acknowledge each new hash in this disposable fixture only:
+        # rejection must come from the actual proof, not a stale hash.
+        order = ('BindMain', 'BindMainLaw', 'BindMainFlow', 'BindPass', 'Words')
+        for stem in (*order, 'LinkProfile'):
+            file = stem + '.form'
+            shutil.copyfile(CHECK.parent / file, self.work / file)
+        arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
+        profile = self.work / 'LinkProfile.form'
+        template = profile.read_text()
+        out = self.work / 'checked.s'
+
+        def compile_binder(*, baseline=False):
+            # The import order is deliberate. Check the positive control
+            # against the actual production pin before exercising changes.
+            h = hashlib.sha256()
+            for stem in order:
+                h.update(stem.encode() + b'\0' + (self.work / (stem + '.form')).read_bytes() + b'\0')
+            revised = re.sub(r'^module BindMain [0-9a-f]{64}$', 'module BindMain ' + h.hexdigest(),
+                             template, flags=re.M)
+            profile.write_text(revised)
+            key = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest()
+            if baseline:
+                self.assertEqual(template, revised)
+                self.assertEqual(arch.split()[0], key)
+            return subprocess.run([Path('form').resolve(), '--assembly', '--architecture',
+                                   key + ' ' + arch.split(' ', 1)[1], 'BindMain.form', out],
+                                  cwd=self.work, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+        good = compile_binder(baseline=True)
+        self.assertEqual(good.returncode, 0, good.stdout)
+        self.assertIn('checked ArchFlow_bindMain_direct by term', good.stdout)
+        self.assertIn('checked ArchLaw_bcPublish by term', good.stdout)
+        saved = out.read_bytes()
+        self.assertTrue(saved)
+
+        def rejected(theorem):
+            run = compile_binder()
+            self.assertNotEqual(run.returncode, 0, run.stdout)
+            self.assertIn(f'declaration {theorem} failed type checking', run.stdout)
+            self.assertEqual(out.read_bytes(), saved)
+
+        proc = self.work / 'BindMain.form'
+        plan = self.work / 'BindMainFlow.form'
+        law = self.work / 'BindMainLaw.form'
+        source, ref = proc.read_text(), plan.read_text()
+        before = 'ok = call bstStable\nif ok == 0 goto fail'
+        self.assertEqual(source.count(before), 1)
+        proc.write_text(source.replace(before, 'ok = call bstStable\nif sectors == 0 goto fail'))
+        rejected('ArchFlow_bindMain_direct')
+        self.assertEqual(ref.count('eq v_ok42 (lit 0x0)'), 1)
+        plan.write_text(ref.replace('eq v_ok42 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+        rejected('bcPublish')
+
+        # Even a valid, unrelated theorem with the right name cannot
+        # discharge the mandatory law. Restore both pieces of real code.
+        proc.write_text(source)
+        plan.write_text(ref)
+        prefix, _ = law.read_text().split('theorem bcPublish : BCPublish :=')
+        law.write_text(prefix + 'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n')
+        rejected('ArchLaw_bcPublish')
+
     def test_all_loads(self):
         self.check_mutations([
             ('LoadGap', 'LoadGap', '=> lt x c -> LFalse', '=> lt x b -> LFalse', 'ldSeparate'),

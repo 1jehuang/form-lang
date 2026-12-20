@@ -1,0 +1,492 @@
+import BindMainFlow
+import BindPass
+
+# Calls used only for printing diagnostics or draining workers. Whatever
+# the reply, they cannot turn a rejecting continuation into acceptance.
+def BCDiagnostic (V R : Type1) (ok : R -> Prop) (op : (V -> R) -> R) : Prop :=
+  forall (k : V -> R), (forall (v : V), BCNever (ok (k v))) -> BCNever (ok (op k))
+
+theorem bcIgnore (V R : Type1) (ok : R -> Prop) (op : (V -> R) -> R) (fact : V -> Prop)
+    (rule : BCReply V R ok op fact) : BCDiagnostic V R ok op :=
+  fun (k : V -> R) (blocked : forall (v : V), BCNever (ok (k v))) (P : Prop) =>
+    rule k P (fun (v : V) (h : fact v) => blocked v P)
+
+theorem bcStore (V R : Type1) (ok : R -> Prop) (write : V -> V -> V -> R -> R)
+    (stores : BCWrite V R ok write) (p i x : V) (r : R) (P : Prop) (use : ok r -> P)
+    (h : ok (write p i x r)) : P := use (stores p i x r h)
+
+# The direct invocation has no assembly directory. In the production
+# invocation this operand must instead be the fourth argument, not a
+# fresh choice of directory made by the consumer of the result.
+def BCSource (V : Type1) (lit : W64 -> V) (load : V -> V -> V -> Prop) (argc argv d : V) : Prop :=
+  forall (P : Prop), (BCIdent V argc (lit 0x4) -> BCIdent V d (lit 0x0) -> P) ->
+    (BCIdent V argc (lit 0x5) -> load argv (lit 0x20) d -> P) -> P
+
+theorem bcDirect (V : Type1) (lit : W64 -> V) (load : V -> V -> V -> Prop) (argc argv : V)
+    (h : BCIdent V argc (lit 0x4)) : BCSource V lit load argc argv (lit 0x0) :=
+  fun (P : Prop) (a : BCIdent V argc (lit 0x4) -> BCIdent V (lit 0x0) (lit 0x0) -> P)
+      (b : BCIdent V argc (lit 0x5) -> load argv (lit 0x20) (lit 0x0) -> P) =>
+    a h (fun (S : V -> Prop) (s : S (lit 0x0)) => s)
+
+theorem bcSame (V : Type1) (lit : W64 -> V) (load : V -> V -> V -> Prop) (argc argv d : V)
+    (h : BCIdent V argc (lit 0x5)) (got : load argv (lit 0x20) d) : BCSource V lit load argc argv d :=
+  fun (P : Prop) (a : BCIdent V argc (lit 0x4) -> BCIdent V d (lit 0x0) -> P)
+      (b : BCIdent V argc (lit 0x5) -> load argv (lit 0x20) d -> P) => b h got
+
+# Reconnect the cuts in the machine-checked bindMain plan, from fail to
+# entry. Each branch is applied with the same operators, handlers and
+# addresses. Unused continuation slots remain universally quantified.
+def BCEntry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bstInventory : V -> V -> (V -> R) -> R)
+    (use_bjOpen : V -> (V -> R) -> R)
+    (use_bindLower : V -> V -> V -> (V -> R) -> R)
+    (use_bindInput : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bindReceipts : V -> V -> V -> (V -> R) -> R)
+    (use_bmPass : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bindProgram : V -> V -> V -> (V -> R) -> R)
+    (use_bindGroups : V -> V -> (V -> R) -> R)
+    (use_bindSectorsChecked : V -> (V -> R) -> R)
+    (use_bstStable : (V -> R) -> R)
+    (use_bmResult : V -> V -> (V -> R) -> R)
+    (use_bindText : V -> V -> (V -> R) -> R)
+    (use_bindNumber : V -> V -> (V -> R) -> R)
+    (use_bgChar : V -> V -> (V -> R) -> R)
+    (use_bindWrite : V -> V -> V -> (V -> R) -> R)
+    (use_bindDrain : (V -> R) -> R)
+    (to_direct : V -> V -> V -> V -> V -> V -> R)
+    (to_invalid : V -> R)
+    (to_bad : V -> V -> R)
+    (to_report : V -> V -> R)
+    (to_fail : R)
+    (at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch : V)
+    (in_argc in_argv : V) : R :=
+  let failed := Plan_bindMain_fail V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid to_bad to_report to_fail
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let reported := Plan_bindMain_report V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid to_bad to_report failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let mismatch := Plan_bindMain_bad V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid to_bad reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let invalid := Plan_bindMain_invalid V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid mismatch reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let verify := Plan_bindMain_direct V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct invalid mismatch reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  Plan_bindMain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      verify invalid mismatch reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch
+      in_argc in_argv
+
+# Existential receipts, written in elimination form. All the rule premises
+# are local to individual operations: none states that the binder (or a
+# callee) returns success. Reusing count, sectors and priced here matters.
+def BCPublish : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bstInventory : V -> V -> (V -> R) -> R)
+    (use_bjOpen : V -> (V -> R) -> R)
+    (use_bindLower : V -> V -> V -> (V -> R) -> R)
+    (use_bindInput : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bindReceipts : V -> V -> V -> (V -> R) -> R)
+    (use_bmPass : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bindProgram : V -> V -> V -> (V -> R) -> R)
+    (use_bindGroups : V -> V -> (V -> R) -> R)
+    (use_bindSectorsChecked : V -> (V -> R) -> R)
+    (use_bstStable : (V -> R) -> R)
+    (use_bmResult : V -> V -> (V -> R) -> R)
+    (use_bindText : V -> V -> (V -> R) -> R)
+    (use_bindNumber : V -> V -> (V -> R) -> R)
+    (use_bgChar : V -> V -> (V -> R) -> R)
+    (use_bindWrite : V -> V -> V -> (V -> R) -> R)
+    (use_bindDrain : (V -> R) -> R)
+    (to_direct : V -> V -> V -> V -> V -> V -> R)
+    (to_invalid : V -> R)
+    (to_bad : V -> V -> R)
+    (to_report : V -> V -> R)
+    (to_fail : R)
+    (at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch : V)
+    (in_argc in_argv : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (stores : BCWrite V R ok write64)
+    (refuse : BCNever (ok (ret (lit 0x1))))
+    (drain : BCDiagnostic V R ok use_bindDrain)
+    (text : forall (p s : V), BCDiagnostic V R ok (use_bindText p s))
+    (number : forall (p n : V), BCDiagnostic V R ok (use_bindNumber p n))
+    (chr : forall (p c : V), BCDiagnostic V R ok (use_bgChar p c))
+    (emit : forall (d a n : V), BCDiagnostic V R ok (use_bindWrite d a n))
+    (load : V -> V -> V -> Prop)
+    (inventory : V -> V -> V -> Prop)
+    (opened : V -> V -> Prop)
+    (lower : V -> V -> V -> V -> Prop)
+    (parsed : V -> V -> V -> V -> V -> V -> Prop)
+    (numbers : V -> V -> V -> V -> Prop)
+    (proof : V -> V -> V -> V -> V -> Prop)
+    (program : V -> V -> V -> V -> Prop)
+    (groups : V -> V -> V -> Prop)
+    (ranges : V -> V -> Prop)
+    (stable : V -> Prop)
+    (rule_load : forall (a b : V), BCReply V R ok (read64 a b) (load a b))
+    (rule_inventory : forall (a b : V), BCReply V R ok (use_bstInventory a b) (inventory a b))
+    (rule_opened : forall (a : V), BCReply V R ok (use_bjOpen a) (opened a))
+    (rule_lower : forall (a b c : V), BCReply V R ok (use_bindLower a b c) (lower a b c))
+    (rule_parsed : forall (a b c d e : V), BCReply V R ok (use_bindInput a b c d e) (parsed a b c d e))
+    (rule_numbers : forall (a b c : V), BCReply V R ok (use_bindReceipts a b c) (numbers a b c))
+    (rule_proof : forall (a b c d : V), BCReply V R ok (use_bmPass a b c d) (proof a b c d))
+    (rule_program : forall (a b c : V), BCReply V R ok (use_bindProgram a b c) (program a b c))
+    (rule_groups : forall (a b : V), BCReply V R ok (use_bindGroups a b) (groups a b))
+    (rule_ranges : forall (a : V), BCReply V R ok (use_bindSectorsChecked a) (ranges a))
+    (rule_stable : BCReply V R ok use_bstStable stable)
+    (P : Prop) (accept : forall (directory tool source image inv openedOK argc count charges first
+      priced parts second next rows sectors joint checked unchanged : V),
+      BCSource V lit load in_argc in_argv directory ->
+      load in_argv (lit 0x8) tool ->
+      load in_argv (lit 0x10) source ->
+      load in_argv (lit 0x18) image ->
+      inventory source directory inv -> BCDiff V inv (lit 0x0) ->
+      opened tool openedOK -> BCDiff V openedOK (lit 0x0) ->
+      lower source image at_bmInputs argc -> BCDiff V argc (lit 0x0) ->
+      parsed at_bmContext at_bmRecords argc at_bmInputs source count -> BCDiff V count (lit 0x0) ->
+      numbers at_bmContext at_bmRecords count charges -> BCDiff V charges (lit 0x0) ->
+      proof at_bmState at_bmRecords count (lit 0x1) first -> BCDiff V first (lit 0x0) ->
+      load at_bmState (lit 0x28) priced ->
+      load at_bmState (lit 0x30) parts ->
+      proof at_bmState at_bmRecords count (lit 0x0) second -> BCDiff V second (lit 0x0) ->
+      load at_bmState (lit 0x48) next ->
+      load at_bmState (lit 0x28) rows ->
+      BCIdent V (sat next (lit 0x1)) rows ->
+      program at_bmState at_bmRecords count sectors -> BCDiff V sectors (lit 0x0) ->
+      groups at_bmContext at_bmState joint -> BCDiff V joint (lit 0x0) ->
+      ranges sectors checked -> BCDiff V checked (lit 0x0) ->
+      stable unchanged -> BCDiff V unchanged (lit 0x0) ->
+      ok (use_bmResult at_bmState priced (fun (v : V) => ret v)) -> P),
+    ok (BCEntry V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid to_bad to_report to_fail
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch
+      in_argc in_argv) -> P
+
+theorem bcPublish : BCPublish :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bstInventory : V -> V -> (V -> R) -> R)
+    (use_bjOpen : V -> (V -> R) -> R)
+    (use_bindLower : V -> V -> V -> (V -> R) -> R)
+    (use_bindInput : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bindReceipts : V -> V -> V -> (V -> R) -> R)
+    (use_bmPass : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bindProgram : V -> V -> V -> (V -> R) -> R)
+    (use_bindGroups : V -> V -> (V -> R) -> R)
+    (use_bindSectorsChecked : V -> (V -> R) -> R)
+    (use_bstStable : (V -> R) -> R)
+    (use_bmResult : V -> V -> (V -> R) -> R)
+    (use_bindText : V -> V -> (V -> R) -> R)
+    (use_bindNumber : V -> V -> (V -> R) -> R)
+    (use_bgChar : V -> V -> (V -> R) -> R)
+    (use_bindWrite : V -> V -> V -> (V -> R) -> R)
+    (use_bindDrain : (V -> R) -> R)
+    (to_direct : V -> V -> V -> V -> V -> V -> R)
+    (to_invalid : V -> R)
+    (to_bad : V -> V -> R)
+    (to_report : V -> V -> R)
+    (to_fail : R)
+    (at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch : V)
+    (in_argc in_argv : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (stores : BCWrite V R ok write64)
+    (refuse : BCNever (ok (ret (lit 0x1))))
+    (drain : BCDiagnostic V R ok use_bindDrain)
+    (text : forall (p s : V), BCDiagnostic V R ok (use_bindText p s))
+    (number : forall (p n : V), BCDiagnostic V R ok (use_bindNumber p n))
+    (chr : forall (p c : V), BCDiagnostic V R ok (use_bgChar p c))
+    (emit : forall (d a n : V), BCDiagnostic V R ok (use_bindWrite d a n))
+    (load : V -> V -> V -> Prop)
+    (inventory : V -> V -> V -> Prop)
+    (opened : V -> V -> Prop)
+    (lower : V -> V -> V -> V -> Prop)
+    (parsed : V -> V -> V -> V -> V -> V -> Prop)
+    (numbers : V -> V -> V -> V -> Prop)
+    (proof : V -> V -> V -> V -> V -> Prop)
+    (program : V -> V -> V -> V -> Prop)
+    (groups : V -> V -> V -> Prop)
+    (ranges : V -> V -> Prop)
+    (stable : V -> Prop)
+    (rule_load : forall (a b : V), BCReply V R ok (read64 a b) (load a b))
+    (rule_inventory : forall (a b : V), BCReply V R ok (use_bstInventory a b) (inventory a b))
+    (rule_opened : forall (a : V), BCReply V R ok (use_bjOpen a) (opened a))
+    (rule_lower : forall (a b c : V), BCReply V R ok (use_bindLower a b c) (lower a b c))
+    (rule_parsed : forall (a b c d e : V), BCReply V R ok (use_bindInput a b c d e) (parsed a b c d e))
+    (rule_numbers : forall (a b c : V), BCReply V R ok (use_bindReceipts a b c) (numbers a b c))
+    (rule_proof : forall (a b c d : V), BCReply V R ok (use_bmPass a b c d) (proof a b c d))
+    (rule_program : forall (a b c : V), BCReply V R ok (use_bindProgram a b c) (program a b c))
+    (rule_groups : forall (a b : V), BCReply V R ok (use_bindGroups a b) (groups a b))
+    (rule_ranges : forall (a : V), BCReply V R ok (use_bindSectorsChecked a) (ranges a))
+    (rule_stable : BCReply V R ok use_bstStable stable)
+    (P : Prop) (accept : forall (directory tool source image inv openedOK argc count charges first
+      priced parts second next rows sectors joint checked unchanged : V),
+      BCSource V lit load in_argc in_argv directory ->
+      load in_argv (lit 0x8) tool ->
+      load in_argv (lit 0x10) source ->
+      load in_argv (lit 0x18) image ->
+      inventory source directory inv -> BCDiff V inv (lit 0x0) ->
+      opened tool openedOK -> BCDiff V openedOK (lit 0x0) ->
+      lower source image at_bmInputs argc -> BCDiff V argc (lit 0x0) ->
+      parsed at_bmContext at_bmRecords argc at_bmInputs source count -> BCDiff V count (lit 0x0) ->
+      numbers at_bmContext at_bmRecords count charges -> BCDiff V charges (lit 0x0) ->
+      proof at_bmState at_bmRecords count (lit 0x1) first -> BCDiff V first (lit 0x0) ->
+      load at_bmState (lit 0x28) priced ->
+      load at_bmState (lit 0x30) parts ->
+      proof at_bmState at_bmRecords count (lit 0x0) second -> BCDiff V second (lit 0x0) ->
+      load at_bmState (lit 0x48) next ->
+      load at_bmState (lit 0x28) rows ->
+      BCIdent V (sat next (lit 0x1)) rows ->
+      program at_bmState at_bmRecords count sectors -> BCDiff V sectors (lit 0x0) ->
+      groups at_bmContext at_bmState joint -> BCDiff V joint (lit 0x0) ->
+      ranges sectors checked -> BCDiff V checked (lit 0x0) ->
+      stable unchanged -> BCDiff V unchanged (lit 0x0) ->
+      ok (use_bmResult at_bmState priced (fun (v : V) => ret v)) -> P) =>
+  # First eliminate the direct cut with abstract failure continuations.
+  have guarded : forall (invalid : V -> R) (mismatch : V -> V -> R) (reported : V -> V -> R) (failed : R)
+      (directory : V) (mode : BCSource V lit load in_argc in_argv directory),
+      BCNever (ok (invalid at_bmReport)) -> BCNever (ok (mismatch at_bmState at_bmReport)) ->
+      BCNever (ok failed) -> ok (Plan_bindMain_direct V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct invalid mismatch reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch
+      in_argv at_bmContext at_bmRecords at_bmState at_bmReport directory) -> P :=
+    fun (invalid : V -> R) (mismatch : V -> V -> R) (reported : V -> V -> R) (failed : R)
+      (directory : V) (mode : BCSource V lit load in_argc in_argv directory)
+      (stop_badInput : BCNever (ok (invalid at_bmReport)))
+      (stop_badRows : BCNever (ok (mismatch at_bmState at_bmReport))) (stop_failed : BCNever (ok failed)) =>
+    let badInput := invalid at_bmReport;
+    let badRows := mismatch at_bmState at_bmReport;
+    let check_result := fun (priced : V) =>
+      use_bmResult at_bmState priced (fun (v : V) => ret v);
+    let check_stable := fun (priced : V) =>
+      use_bstStable (fun (unchanged : V) =>
+        eq unchanged (lit 0x0) failed (check_result priced));
+    let check_sectors := fun (priced sectors : V) =>
+      use_bindSectorsChecked sectors (fun (checked : V) =>
+        eq checked (lit 0x0) failed (check_stable priced));
+    let check_groups := fun (priced sectors : V) =>
+      use_bindGroups at_bmContext at_bmState (fun (joint : V) =>
+        eq joint (lit 0x0) failed (check_sectors priced sectors));
+    let check_program := fun (count priced : V) =>
+      use_bindProgram at_bmState at_bmRecords count (fun (sectors : V) =>
+        eq sectors (lit 0x0) failed (check_groups priced sectors));
+    let check_match := fun (count priced next rows : V) =>
+      eq (sat next (lit 0x1)) rows (check_program count priced) badRows;
+    let check_rows := fun (count priced next : V) =>
+      read64 at_bmState (lit 0x28) (fun (rows : V) => (check_match count priced next rows));
+    let check_next := fun (count priced : V) =>
+      read64 at_bmState (lit 0x48) (fun (next : V) => (check_rows count priced next));
+    let check_all := fun (count priced : V) =>
+      use_bmPass at_bmState at_bmRecords count (lit 0x0) (fun (second : V) =>
+        eq second (lit 0x0) badRows (check_next count priced));
+    let check_savePrice := fun (count priced : V) =>
+      write64 at_bmState (lit 0x10) priced (check_all count priced);
+    let check_saveParts := fun (count priced parts : V) =>
+      write64 at_bmState (lit 0x8) parts (check_savePrice count priced);
+    let check_parts := fun (count priced : V) =>
+      read64 at_bmState (lit 0x30) (fun (parts : V) => (check_saveParts count priced parts));
+    let check_price := fun (count : V) =>
+      read64 at_bmState (lit 0x28) (fun (priced : V) => (check_parts count priced));
+    let check_paid := fun (count : V) =>
+      use_bmPass at_bmState at_bmRecords count (lit 0x1) (fun (first : V) =>
+        eq first (lit 0x0) badRows (check_price count));
+    let check_receipt := fun (count : V) =>
+      use_bindReceipts at_bmContext at_bmRecords count (fun (charges : V) =>
+        eq charges (lit 0x0) badInput (check_paid count));
+    let check_input := fun (source argc : V) =>
+      use_bindInput at_bmContext at_bmRecords argc at_bmInputs source (fun (count : V) =>
+        eq count (lit 0x0) badInput (check_receipt count));
+    let check_lower := fun (source image : V) =>
+      use_bindLower source image at_bmInputs (fun (argc : V) =>
+        eq argc (lit 0x0) failed (check_input source argc));
+    let check_open := fun (tool source image : V) =>
+      use_bjOpen tool (fun (openedOK : V) =>
+        eq openedOK (lit 0x0) badInput (check_lower source image));
+    let check_inventory := fun (directory tool source image : V) =>
+      use_bstInventory source directory (fun (inv : V) =>
+        eq inv (lit 0x0) badInput (check_open tool source image));
+    let check_image := fun (directory tool source : V) =>
+      read64 in_argv (lit 0x18) (fun (image : V) => (check_inventory directory tool source image));
+    let check_source := fun (directory tool : V) =>
+      read64 in_argv (lit 0x10) (fun (source : V) => (check_image directory tool source));
+    rule_load in_argv (lit 0x8) (fun (tool : V) => (check_source directory tool)) P
+      (fun (tool : V) (h_tool : load in_argv (lit 0x8) tool) =>
+    rule_load in_argv (lit 0x10) (fun (source : V) => (check_image directory tool source)) P
+      (fun (source : V) (h_source : load in_argv (lit 0x10) source) =>
+    rule_load in_argv (lit 0x18) (fun (image : V) => (check_inventory directory tool source image)) P
+      (fun (image : V) (h_image : load in_argv (lit 0x18) image) =>
+    bcGuard V R ok eq (lit 0x0) cases badInput stop_badInput
+      (use_bstInventory source directory) (inventory source directory) (rule_inventory source directory)
+      (fun (inv : V) => (check_open tool source image)) P
+      (fun (inv : V) (h_inv : inventory source directory inv) (n_inv : BCDiff V inv (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases badInput stop_badInput
+      (use_bjOpen tool) (opened tool) (rule_opened tool)
+      (fun (openedOK : V) => (check_lower source image)) P
+      (fun (openedOK : V) (h_openedOK : opened tool openedOK) (n_openedOK : BCDiff V openedOK (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases failed stop_failed
+      (use_bindLower source image at_bmInputs) (lower source image at_bmInputs) (rule_lower source image at_bmInputs)
+      (fun (argc : V) => (check_input source argc)) P
+      (fun (argc : V) (h_argc : lower source image at_bmInputs argc) (n_argc : BCDiff V argc (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases badInput stop_badInput
+      (use_bindInput at_bmContext at_bmRecords argc at_bmInputs source) (parsed at_bmContext at_bmRecords argc at_bmInputs source) (rule_parsed at_bmContext at_bmRecords argc at_bmInputs source)
+      (fun (count : V) => (check_receipt count)) P
+      (fun (count : V) (h_count : parsed at_bmContext at_bmRecords argc at_bmInputs source count) (n_count : BCDiff V count (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases badInput stop_badInput
+      (use_bindReceipts at_bmContext at_bmRecords count) (numbers at_bmContext at_bmRecords count) (rule_numbers at_bmContext at_bmRecords count)
+      (fun (charges : V) => (check_paid count)) P
+      (fun (charges : V) (h_charges : numbers at_bmContext at_bmRecords count charges) (n_charges : BCDiff V charges (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases badRows stop_badRows
+      (use_bmPass at_bmState at_bmRecords count (lit 0x1)) (proof at_bmState at_bmRecords count (lit 0x1)) (rule_proof at_bmState at_bmRecords count (lit 0x1))
+      (fun (first : V) => (check_price count)) P
+      (fun (first : V) (h_first : proof at_bmState at_bmRecords count (lit 0x1) first) (n_first : BCDiff V first (lit 0x0)) =>
+    rule_load at_bmState (lit 0x28) (fun (priced : V) => (check_parts count priced)) P
+      (fun (priced : V) (h_priced : load at_bmState (lit 0x28) priced) =>
+    rule_load at_bmState (lit 0x30) (fun (parts : V) => (check_saveParts count priced parts)) P
+      (fun (parts : V) (h_parts : load at_bmState (lit 0x30) parts) =>
+    bcStore V R ok write64 stores at_bmState (lit 0x8) parts (check_savePrice count priced) P (
+    bcStore V R ok write64 stores at_bmState (lit 0x10) priced (check_all count priced) P (
+    bcGuard V R ok eq (lit 0x0) cases badRows stop_badRows
+      (use_bmPass at_bmState at_bmRecords count (lit 0x0)) (proof at_bmState at_bmRecords count (lit 0x0)) (rule_proof at_bmState at_bmRecords count (lit 0x0))
+      (fun (second : V) => (check_next count priced)) P
+      (fun (second : V) (h_second : proof at_bmState at_bmRecords count (lit 0x0) second) (n_second : BCDiff V second (lit 0x0)) =>
+    rule_load at_bmState (lit 0x48) (fun (next : V) => (check_rows count priced next)) P
+      (fun (next : V) (h_next : load at_bmState (lit 0x48) next) =>
+    rule_load at_bmState (lit 0x28) (fun (rows : V) => (check_match count priced next rows)) P
+      (fun (rows : V) (h_rows : load at_bmState (lit 0x28) rows) =>
+    cases (sat next (lit 0x1)) rows (check_program count priced) badRows P
+      (fun (same : BCIdent V (sat next (lit 0x1)) rows) =>
+    bcGuard V R ok eq (lit 0x0) cases failed stop_failed
+      (use_bindProgram at_bmState at_bmRecords count) (program at_bmState at_bmRecords count) (rule_program at_bmState at_bmRecords count)
+      (fun (sectors : V) => (check_groups priced sectors)) P
+      (fun (sectors : V) (h_sectors : program at_bmState at_bmRecords count sectors) (n_sectors : BCDiff V sectors (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases failed stop_failed
+      (use_bindGroups at_bmContext at_bmState) (groups at_bmContext at_bmState) (rule_groups at_bmContext at_bmState)
+      (fun (joint : V) => (check_sectors priced sectors)) P
+      (fun (joint : V) (h_joint : groups at_bmContext at_bmState joint) (n_joint : BCDiff V joint (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases failed stop_failed
+      (use_bindSectorsChecked sectors) (ranges sectors) (rule_ranges sectors)
+      (fun (checked : V) => (check_stable priced)) P
+      (fun (checked : V) (h_checked : ranges sectors checked) (n_checked : BCDiff V checked (lit 0x0)) =>
+    bcGuard V R ok eq (lit 0x0) cases failed stop_failed
+      use_bstStable stable rule_stable
+      (fun (unchanged : V) => (check_result priced)) P
+      (fun (unchanged : V) (h_unchanged : stable unchanged) (n_unchanged : BCDiff V unchanged (lit 0x0)) =>
+    accept directory tool source image inv openedOK argc count charges first
+      priced parts second next rows sectors joint checked unchanged mode
+      h_tool h_source h_image h_inv n_inv h_openedOK n_openedOK h_argc n_argc h_count
+      n_count h_charges n_charges h_first n_first h_priced h_parts h_second n_second h_next h_rows
+      same h_sectors n_sectors h_joint n_joint h_checked n_checked h_unchanged n_unchanged)))))
+      (fun (miss : BCDiff V (sat next (lit 0x1)) rows) => stop_badRows P)))))))))))))))));
+  let failed := Plan_bindMain_fail V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid to_bad to_report to_fail
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let reported := Plan_bindMain_report V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid to_bad to_report failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let mismatch := Plan_bindMain_bad V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid to_bad reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let invalid := Plan_bindMain_invalid V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct to_invalid mismatch reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  let verify := Plan_bindMain_direct V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bstInventory use_bjOpen use_bindLower use_bindInput use_bindReceipts use_bmPass
+      use_bindProgram use_bindGroups use_bindSectorsChecked use_bstStable use_bmResult use_bindText
+      use_bindNumber use_bgChar use_bindWrite use_bindDrain
+      to_direct invalid mismatch reported failed
+      at_bmContext at_bmRecords at_bmState at_bmReport at_bmInputs at_bmInvalid at_bmMismatch;
+  # None of the rejection paths can witness success. Even if a diagnostic
+  # or a drain returns arbitrary data, the terminal value is one.
+  let stop_failed := drain (fun (v : V) => ret (lit 0x1)) (fun (v : V) => refuse);
+  let stop_report := fun (base p : V) =>
+    chr p (lit 0xa)
+      (fun (q : V) => use_bindWrite (lit 0x2) base (sat q base) (fun (v : V) => failed))
+      (fun (q : V) => emit (lit 0x2) base (sat q base) (fun (v : V) => failed)
+        (fun (v : V) => stop_failed));
+  let badInput := invalid at_bmReport;
+  let stop_badInput := text at_bmReport at_bmInvalid (reported at_bmReport) (stop_report at_bmReport);
+  let stop_badRows := text at_bmReport at_bmMismatch
+    (fun (p : V) => read64 at_bmState (lit 0x48)
+      (fun (n : V) => use_bindNumber p n (reported at_bmReport)))
+    (fun (p : V) => bcIgnore V R ok (read64 at_bmState (lit 0x48)) (load at_bmState (lit 0x48))
+      (rule_load at_bmState (lit 0x48))
+      (fun (n : V) => use_bindNumber p n (reported at_bmReport))
+      (fun (n : V) => number p n (reported at_bmReport) (stop_report at_bmReport)));
+  let onDirectory := fun (d : V) (mode : BCSource V lit load in_argc in_argv d) =>
+    guarded invalid mismatch reported failed d mode stop_badInput stop_badRows stop_failed;
+  let run := verify in_argv at_bmContext at_bmRecords at_bmState at_bmReport;
+  let production := read64 in_argv (lit 0x20) (fun (d : V) => run d);
+  let other := eq in_argc (lit 0x5) production badInput;
+  bcStore V R ok write64 stores at_bmState (lit 0x0) at_bmContext
+    (eq in_argc (lit 0x4) (run (lit 0x0)) other) P
+    (cases in_argc (lit 0x4) (run (lit 0x0)) other P
+      (fun (four : BCIdent V in_argc (lit 0x4)) =>
+        onDirectory (lit 0x0) (bcDirect V lit load in_argc in_argv four))
+      (fun (notFour : BCDiff V in_argc (lit 0x4)) =>
+        cases in_argc (lit 0x5) production badInput P
+          (fun (five : BCIdent V in_argc (lit 0x5)) =>
+            rule_load in_argv (lit 0x20) (fun (d : V) => run d) P
+              (fun (d : V) (input : load in_argv (lit 0x20) d) =>
+                onDirectory d (bcSame V lit load in_argc in_argv d five input)))
+          (fun (wrong : BCDiff V in_argc (lit 0x5)) => stop_badInput P)))

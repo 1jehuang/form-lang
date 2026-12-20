@@ -30,6 +30,8 @@ outputs. This includes checking a newly linked builder and segment checker
 ```sh
 scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/MachineRows.form
+./form --check scripts/kernel/machine/BindMainLaw.form
+./form --check scripts/kernel/machine/BindPortalLaw.form
 ./form --check scripts/kernel/machine/RawProofs.form
 ./form --check scripts/kernel/machine/GateLaws.form
 ./form --check scripts/kernel/machine/KernelRun.form
@@ -759,6 +761,54 @@ route. It does not prove a general syscall policy, scheduling, or that
 these preconditions always hold. The regression tests drop the linkage,
 change the target to the next genuine row, claim PC + 1, lose a register,
 change the returned identifier and substitute raw for sanitized flags.
+
+### What the binder has to prove before it can build
+
+The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
+For each procedure and label, Form checks that the continuation it derives
+from the implementation agrees with the named plan. Sixteen additional
+`law` entries require proofs about those **same definitions**. Just
+updating a plan to agree with a new procedure cannot bypass these laws.
+
+For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
+at `Plan_bindMain`, reconnecting its five labels, including the three
+error routes. On an accepting path the argument reads must identify the
+tool, source directory and ELF. The record count returned for that input
+is the one passed to both proof passes and program construction. The
+completed row count must match, the sector check must use the number
+returned by that construction and the last stability check must succeed.
+The proof factors the direct label once before supplying the actual failure
+continuations, to avoid repeatedly expanding the whole reporting path.
+
+The supporting laws check the following steps:
+
+* [Compiler arguments](../scripts/kernel/machine/BindLowerLaw.form),
+  [file and table arguments](../scripts/kernel/machine/BindInputLaw.form),
+  [each unit and source step](../scripts/kernel/machine/BindReadLaw.form)
+  and the [same-build comparison](../scripts/kernel/machine/BindUnitLaw.form)
+  when the assembly directory is enabled.
+* [Construction of the proof inputs](../scripts/kernel/machine/BindProgramLaw.form),
+  [all 22 provider calls and both applications](../scripts/kernel/machine/BindPortalLaw.form),
+  [grant submission](../scripts/kernel/machine/BindGrantLaw.form) and the
+  [first and last group conditions](../scripts/kernel/machine/BindBundleLaw.form).
+* [Waiting for a checker](../scripts/kernel/machine/BindWaitLaw.form),
+  [its result and required log entries](../scripts/kernel/machine/BindReceiptLaw.form)
+  and [re-reading each retained file](../scripts/kernel/machine/BindStableLaw.form).
+
+These are **necessary conditions for acceptance**, not termination or
+unconditional correctness of the binder. They quantify over local
+[handler contracts](../scripts/kernel/machine/BindPass.form): e.g. a
+successful call must have a possible reply for its actual arguments and
+continue with that reply. The contracts allow failed calls. Error returns
+must not be accepting, and comparisons, reads and stores must satisfy the
+stated laws. Loop-step results refer to their next continuation; they do
+not assert an iteration count or prove the filesystem model.
+
+The regression `test_binder_implementation` deliberately acknowledges
+new hashes in a private copy. Ignoring the last stability result fails the
+implementation-to-plan proof. Changing the plan as well fails `bcPublish`.
+Replacing that theorem with a true but irrelevant theorem of the same
+name fails the required law. Each failure preserves the previous assembly.
 
 ### Trust boundary and regression checks
 

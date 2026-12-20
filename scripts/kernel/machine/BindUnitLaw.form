@@ -1,0 +1,63 @@
+import BindRetainFlow
+import BindPass
+
+# Enabled mode only. A zero directory instead returns one without checking files.
+def BCUnit : Prop :=
+  forall (V R : Type1) (ok : R -> Prop) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (file : V -> V -> (V -> R) -> R)
+    (read bytes : V -> V -> V -> (V -> R) -> R)
+    (fail : V -> V -> (V -> R) -> R) (bad : V -> R)
+    (units buf wrong name data n : V)
+    (F : V -> V -> V -> Prop) (L B : V -> V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (bad name)))
+    (enabled : BCReply V R ok (read64 units (lit 0x0)) (fun (d : V) => BCDiff V d (lit 0x0)))
+    (files : forall (d : V), BCReply V R ok (file d name) (F d name))
+    (reads : forall (p : V), BCReply V R ok (read p buf (plus n (lit 0x1))) (L p buf (plus n (lit 0x1))))
+    (compare : BCReply V R ok (bytes data buf n) (B data buf n))
+    (P : Prop) (use : forall (d p m s : V), BCDiff V d (lit 0x0) -> F d name p -> BCDiff V p (lit 0x0) ->
+      L p buf (plus n (lit 0x1)) m -> BCIdent V m n -> B data buf n s -> BCDiff V s (lit 0x0) -> P),
+    ok (Plan_bstSame V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      file read bytes fail bad units buf wrong name data n) -> P
+
+theorem bcUnit : BCUnit :=
+  fun (V R : Type1) (ok : R -> Prop) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (file : V -> V -> (V -> R) -> R)
+    (read bytes : V -> V -> V -> (V -> R) -> R)
+    (fail : V -> V -> (V -> R) -> R) (bad : V -> R)
+    (units buf wrong name data n : V)
+    (F : V -> V -> V -> Prop) (L B : V -> V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (bad name)))
+    (enabled : BCReply V R ok (read64 units (lit 0x0)) (fun (d : V) => BCDiff V d (lit 0x0)))
+    (files : forall (d : V), BCReply V R ok (file d name) (F d name))
+    (reads : forall (p : V), BCReply V R ok (read p buf (plus n (lit 0x1))) (L p buf (plus n (lit 0x1))))
+    (compare : BCReply V R ok (bytes data buf n) (B data buf n))
+    (P : Prop) (use : forall (d p m s : V), BCDiff V d (lit 0x0) -> F d name p -> BCDiff V p (lit 0x0) ->
+      L p buf (plus n (lit 0x1)) m -> BCIdent V m n -> B data buf n s -> BCDiff V s (lit 0x0) -> P) =>
+  let z := lit 0x0;
+  let yes := ret (lit 0x1);
+  let no := bad name;
+  let cap := plus n (lit 0x1);
+  let check := bytes data buf n (fun (s : V) => eq s z no yes);
+  let length := fun (m : V) => eq m n check no;
+  let load := fun (p : V) => read p buf cap length;
+  let locate := fun (d : V) => file d name (fun (p : V) => eq p z no (load p));
+  enabled (fun (d : V) => eq d z yes (locate d)) P (fun (d : V) (nz : BCDiff V d z) =>
+    cases d z yes (locate d) P (fun (zero : BCIdent V d z) (h : ok yes) => nz P zero)
+      (fun (dn : BCDiff V d z) =>
+        bcGuard V R ok eq z cases no closed (file d name) (F d name) (files d) load P
+          (fun (p : V) (fp : F d name p) (pn : BCDiff V p z) =>
+            reads p length P (fun (m : V) (lm : L p buf cap m) =>
+              cases m n check no P (fun (same : BCIdent V m n) =>
+                bcGuard V R ok eq z cases no closed (bytes data buf n) (B data buf n) compare
+                  (fun (s : V) => yes) P (fun (s : V) (bs : B data buf n s) (sn : BCDiff V s z) (h : ok yes) =>
+                    use d p m s nz fp pn lm same bs sn))
+                (fun (diff : BCDiff V m n) => closed P)))))
