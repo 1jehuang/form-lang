@@ -1,0 +1,430 @@
+import Rv64Sx
+import Quot
+
+# Port of Rv64Proof.lean set_set, B, liS_exec and li_exec: the li expansion
+# loads exactly the requested 64-bit word.
+# * set_set uses r6funext (Quot.sound, as Ext.form funext), as the Lean proof does.
+# * Bn is Lean's B (B 0 = 2^31, B (f+1) = 4096 B f - 2048). Lean's bounds
+#   -B f <= v < B f are InB (Bn f) v. r6bn_lb gives Bn f >= 2^(31 + 11 f).
+# * li_case1/2/3 are the three liS shapes (fits 12, fits 32, shift).
+# Lean statements: liS_exec rd (rd != 0) f fuel v t (f < fuel) (bounds),
+# li_exec (rd != 0) (n < W) t : execL (liS rd 12 (toS64 n)) t = t.set rd n.
+
+# Copy of Ext.form funext (Ext imports TsoModel, whose names clash here).
+def r6FunRel : forall (A : Type) (B : A -> Type), (forall (x : A), B x) -> (forall (x : A), B x) -> Prop :=
+  fun (A : Type) (B : A -> Type) (u v : forall (x : A), B x) => forall (x : A), Eq (B x) (u x) (v x)
+def r6funApp : forall (A : Type) (B : A -> Type), Quot (forall (x : A), B x) (r6FunRel A B) -> forall (x : A), B x :=
+  fun (A : Type) (B : A -> Type) (q : Quot (forall (x : A), B x) (r6FunRel A B)) (x : A) =>
+    qlift (forall (x : A), B x) (r6FunRel A B) (B x) (fun (u : forall (x : A), B x) => u x)
+      (fun (u v : forall (x : A), B x) (h : r6FunRel A B u v) => h x) q
+theorem r6funext : forall (A : Type) (B : A -> Type) (f g : forall (x : A), B x),
+  (forall (x : A), Eq (B x) (f x) (g x)) -> Eq (forall (x : A), B x) f g by term
+  fun (A : Type) (B : A -> Type) (f g : forall (x : A), B x) (h : forall (x : A), Eq (B x) (f x) (g x))
+    (P : (forall (x : A), B x) -> Prop) (pf : P f) =>
+  qsound (forall (x : A), B x) (r6FunRel A B) f g h
+    (fun (q : Quot (forall (x : A), B x) (r6FunRel A B)) => P (r6funApp A B q)) pf
+
+theorem set_set (t : RSt) (r a b : Nat) (h : Same (isZero r) no) : Eq RSt (rsset (rsset t r a) r b) (rsset t r b) :=
+  @eq_subst Bit no (isZero r)
+    (fun (c : Bit) => Eq RSt (pick RSt c (pick RSt c t (rst (upd (rsx t) r a) (rsm t)))
+        (rst (upd (rsx (pick RSt c t (rst (upd (rsx t) r a) (rsm t)))) r b) (rsm (pick RSt c t (rst (upd (rsx t) r a) (rsm t))))))
+      (pick RSt c t (rst (upd (rsx t) r b) (rsm t))))
+    (@eq_symm Bit (isZero r) no h)
+    (@eq_congr (Nat -> Nat) RSt (upd (upd (rsx t) r a) r b) (upd (rsx t) r b) (fun (x : Nat -> Nat) => rst x (rsm t))
+      (r6funext Nat (fun (q : Nat) => Nat) (upd (upd (rsx t) r a) r b) (upd (rsx t) r b)
+        (fun (q : Nat) => bit_split (beq r q) (fun (c : Bit) => Eq Nat (pick Nat c b (pick Nat c a (rsx t q))) (pick Nat c b (rsx t q)))
+          (fun (y : Holds (beq r q)) => eq_refl b) (fun (n : Same (beq r q) no) => eq_refl (rsx t q)))))
+
+# ---------------------------------------------------------------------------
+# Constants and the bound sequence.
+def r6K : Nat := r6p r6n12
+def r6H : Nat := r6p r6n11
+theorem r6KH : Eq Nat r6K (add r6H r6H) := @eq_trans Nat r6K (mul r6H (r6p one)) (add r6H r6H) (r6pow_add r6n11 one) (r6_dbl r6H)
+theorem r6K_pos : Lt zero r6K := r6p_pos r6n12
+def Bn : Nat -> Nat := natRec (fun (f : Nat) => Nat) r6h31 (fun (f r : Nat) => natSub (mul r r6K) r6H)
+def Lb : Nat -> Nat := fun (f : Nat) => r6p (add (pred r6n32) (mul r6n11 f))
+theorem r6le_sub (a b c : Nat) (h : Le (add a c) b) : Le a (natSub b c) :=
+  add_le_cancel_r a (natSub b c) c
+    (rw_le (add a c) b (add a c) (add (natSub b c) c) (eq_refl (add a c))
+      (@eq_symm Nat (add (natSub b c) c) b (sub_add_le c b (le_trans c (add a c) b (le_add_l a c) h))) h)
+theorem r6bn_lb : forall (f : Nat), Le (Lb f) (Bn f) :=
+  natInd (fun (f : Nat) => Le (Lb f) (Bn f)) (le_refl r6h31)
+    (fun (f : Nat) (ih : Le (Lb f) (Bn f)) =>
+      have hX : Le r6H (mul (Bn f) r6H) :=
+        rw_le (mul one r6H) (mul (Bn f) r6H) r6H (mul (Bn f) r6H) (r6one_mul r6H) (eq_refl (mul (Bn f) r6H))
+          (mul_le_mul_r r6H one (Bn f) (le_trans one (Lb f) (Bn f) (r6p_pos (add (pred r6n32) (mul r6n11 f))) ih));
+      le_trans (Lb (succ f)) (mul (Bn f) r6H) (natSub (mul (Bn f) r6K) r6H)
+        (rw_le (mul (Lb f) r6H) (mul (Bn f) r6H) (Lb (succ f)) (mul (Bn f) r6H)
+          (@eq_symm Nat (Lb (succ f)) (mul (Lb f) r6H)
+            (@eq_trans Nat (r6p (add (pred r6n32) (add (mul r6n11 f) r6n11))) (r6p (add (add (pred r6n32) (mul r6n11 f)) r6n11)) (mul (Lb f) r6H)
+              (@eq_congr Nat Nat (add (pred r6n32) (add (mul r6n11 f) r6n11)) (add (add (pred r6n32) (mul r6n11 f)) r6n11) r6p
+                (@eq_symm Nat (add (add (pred r6n32) (mul r6n11 f)) r6n11) (add (pred r6n32) (add (mul r6n11 f) r6n11)) (add_assoc (pred r6n32) (mul r6n11 f) r6n11)))
+              (r6pow_add (add (pred r6n32) (mul r6n11 f)) r6n11)))
+          (eq_refl (mul (Bn f) r6H)) (mul_le_mul_r r6H (Lb f) (Bn f) ih))
+        (r6le_sub (mul (Bn f) r6H) (mul (Bn f) r6K) r6H
+          (rw_le (add (mul (Bn f) r6H) r6H) (add (mul (Bn f) r6H) (mul (Bn f) r6H)) (add (mul (Bn f) r6H) r6H) (mul (Bn f) r6K)
+            (eq_refl (add (mul (Bn f) r6H) r6H))
+            (@eq_symm Nat (mul (Bn f) r6K) (add (mul (Bn f) r6H) (mul (Bn f) r6H))
+              (@eq_trans Nat (mul (Bn f) r6K) (mul (Bn f) (add r6H r6H)) (add (mul (Bn f) r6H) (mul (Bn f) r6H))
+                (@eq_congr Nat Nat r6K (add r6H r6H) (mul (Bn f)) r6KH) (r6mal (Bn f) r6H r6H)))
+            (add_le_add_l r6H (mul (Bn f) r6H) (mul (Bn f) r6H) hX))))
+theorem r6bn_pos (f : Nat) : Lt zero (Bn f) := le_trans one (Lb f) (Bn f) (r6p_pos (add (pred r6n32) (mul r6n11 f))) (r6bn_lb f)
+theorem r6bn_succ_add (f : Nat) : Eq Nat (add (Bn (succ f)) r6H) (mul (Bn f) r6K) :=
+  sub_add_le r6H (mul (Bn f) r6K)
+    (le_trans r6H r6K (mul (Bn f) r6K)
+      (rw_le r6H (add r6H r6H) r6H r6K (eq_refl r6H) (@eq_symm Nat r6K (add r6H r6H) r6KH) (le_add_r r6H r6H))
+      (rw_le (mul one r6K) (mul (Bn f) r6K) r6K (mul (Bn f) r6K) (r6one_mul r6K) (eq_refl (mul (Bn f) r6K)) (mul_le_mul_r r6K one (Bn f) (r6bn_pos f))))
+
+# The recursive value hiS stays inside the smaller bound.
+theorem hi_bound_gen (B B1 K H H2 pv mv w : Nat) (eB : Eq Nat (add B1 H) (mul B K)) (eK : Eq Nat K (add H H)) (eH : Eq Nat H2 H)
+    (hB : Lt zero B) (hw : Lt w K) (hpv : Lt pv B1) (hmv : Le mv B1) :
+    forall (x : Int), Eq Nat (add (add (mul (ipp x) K) mv) w) (add (add (mul (imm x) K) pv) H2) -> InB B x :=
+  intInd (fun (x : Int) => Eq Nat (add (add (mul (ipp x) K) mv) w) (add (add (mul (imm x) K) pv) H2) -> InB B x)
+    (fun (n : Nat) (E : Eq Nat (add (add (mul n K) mv) w) (add (add (mul zero K) pv) H2)) =>
+      have R1 : Eq Nat (add (add (mul zero K) pv) H2) (add pv H) :=
+        @eq_trans Nat (add (add (mul zero K) pv) H2) (add (add zero pv) H2) (add pv H)
+          (@eq_congr Nat Nat (mul zero K) zero (fun (z : Nat) => add (add z pv) H2) (zero_mul K))
+          (@eq_trans Nat (add (add zero pv) H2) (add pv H2) (add pv H) (@eq_congr Nat Nat (add zero pv) pv (fun (z : Nat) => add z H2) (zero_add pv))
+            (@eq_congr Nat Nat H2 H (add pv) eH));
+      have le1 : Le (mul n K) (add pv H) :=
+        rw_le (mul n K) (add (add (mul n K) mv) w) (mul n K) (add pv H) (eq_refl (mul n K))
+          (@eq_trans Nat (add (add (mul n K) mv) w) (add (add (mul zero K) pv) H2) (add pv H) E R1)
+          (le_trans (mul n K) (add (mul n K) mv) (add (add (mul n K) mv) w) (le_add_r (mul n K) mv) (le_add_r (add (mul n K) mv) w));
+      @and_intro (Le zero B) (Lt n B) (le_zero B)
+        (r6lt_cancel K n B
+          (le_trans (succ (mul n K)) (succ (add pv H)) (mul B K) le1
+            (rw_le (add (succ pv) H) (add B1 H) (succ (add pv H)) (mul B K) (succ_add H pv) eB (add_le_add_r (succ pv) B1 hpv H)))))
+    (fun (m : Nat) (E : Eq Nat (add (add (mul zero K) mv) w) (add (add (mul (succ m) K) pv) H2)) =>
+      have el : Le (add (mul (succ m) K) H) (add mv w) :=
+        rw_le (add (mul (succ m) K) H) (add (add (mul (succ m) K) pv) H2) (add (mul (succ m) K) H) (add mv w) (eq_refl (add (mul (succ m) K) H))
+          (@eq_trans Nat (add (add (mul (succ m) K) pv) H2) (add (add (mul zero K) mv) w) (add mv w)
+            (@eq_symm Nat (add (add (mul zero K) mv) w) (add (add (mul (succ m) K) pv) H2) E)
+            (@eq_trans Nat (add (add (mul zero K) mv) w) (add (add zero mv) w) (add mv w)
+              (@eq_congr Nat Nat (mul zero K) zero (fun (z : Nat) => add (add z mv) w) (zero_mul K))
+              (@eq_congr Nat Nat (add zero mv) mv (fun (z : Nat) => add z w) (zero_add mv))))
+          (rw_le (add (mul (succ m) K) H) (add (add (mul (succ m) K) pv) H) (add (mul (succ m) K) H) (add (add (mul (succ m) K) pv) H2)
+            (eq_refl (add (mul (succ m) K) H)) (@eq_congr Nat Nat H H2 (add (add (mul (succ m) K) pv)) (@eq_symm Nat H2 H eH))
+            (add_le_add_r (mul (succ m) K) (add (mul (succ m) K) pv) (le_add_r (mul (succ m) K) pv) H));
+      have er : Eq Nat (add B1 K) (add (mul B K) H) :=
+        @eq_trans Nat (add B1 K) (add B1 (add H H)) (add (mul B K) H) (@eq_congr Nat Nat K (add H H) (add B1) eK)
+          (@eq_trans Nat (add B1 (add H H)) (add (add B1 H) H) (add (mul B K) H) (@eq_symm Nat (add (add B1 H) H) (add B1 (add H H)) (add_assoc B1 H H))
+            (@eq_congr Nat Nat (add B1 H) (mul B K) (fun (z : Nat) => add z H) eB));
+      have lt1 : Le (succ (add (mul (succ m) K) H)) (add (mul B K) H) :=
+        le_trans (succ (add (mul (succ m) K) H)) (succ (add mv w)) (add (mul B K) H) el
+          (rw_le (succ (add mv w)) (add B1 K) (succ (add mv w)) (add (mul B K) H) (eq_refl (succ (add mv w))) er
+          (le_trans (succ (add mv w)) (add mv K) (add B1 K) (add_le_add_l (succ w) K mv hw) (add_le_add_r mv B1 hmv K)));
+      @and_intro (Le (succ m) B) (Lt zero B)
+        (lt_le (succ m) B (r6lt_cancel K (succ m) B
+          (add_le_cancel_r (succ (mul (succ m) K)) (mul B K) H
+            (rw_le (succ (add (mul (succ m) K) H)) (add (mul B K) H) (add (succ (mul (succ m) K)) H) (add (mul B K) H)
+              (@eq_symm Nat (add (succ (mul (succ m) K)) H) (succ (add (mul (succ m) K) H)) (succ_add H (mul (succ m) K))) (eq_refl (add (mul B K) H)) lt1))))
+        hB)
+
+# ---------------------------------------------------------------------------
+# The low part of the shift case.
+def r6u : Int -> Nat := fun (v : Int) => riMod v r6K
+def r6z1 : Int -> Int := fun (v : Int) => zadd (ofNat (r6u v)) r6k11
+def r6w : Int -> Nat := fun (v : Int) => riMod (r6z1 v) r6K
+def r6H2 : Nat := add zero r6H
+theorem zcp_neg (d p1 m1 p2 m2 : Nat) (h : ZCP d p1 m1 p2 m2) : ZCP d m1 p1 m2 p2 :=
+  zcp_elim (ZCP d m1 p1 m2 p2) d p1 m1 p2 m2 h (fun (P M : Nat) (e : ZCPE d p1 m1 p2 m2 P M) =>
+    zcp_intro d m1 p1 m2 p2 M P (@eq_symm Nat (add (add p1 m2) (mul P d)) (add (add m1 p2) (mul M d)) e))
+theorem lo_zv0 (v : Int) : ZV (r6loS v) (add (riMod (zadd (ofNat (riMod v (r6p r6n12))) r6k11) (r6p r6n12)) zero) (add zero (r6p r6n11)) :=
+  zv_sub (add (riMod (zadd (ofNat (riMod v (r6p r6n12))) r6k11) (r6p r6n12)) zero) (add zero (r6p r6n11))
+theorem lo_zv1 (v : Int) : ZV (r6loS v) (add (r6w v) zero) (add zero r6H) := lo_zv0 v
+theorem lo_zv (v : Int) : ZV (r6loS v) (r6w v) r6H2 := lo_zv1 v
+theorem z1_zv0 (v : Int) : ZV (zadd (ofNat (riMod v (r6p r6n12))) r6k11) (add (riMod v (r6p r6n12)) (r6p r6n11)) (add zero zero) :=
+  zv_sub (add (riMod v (r6p r6n12)) (r6p r6n11)) (add zero zero)
+theorem z1_zv (v : Int) : ZV (r6z1 v) (add (r6u v) r6H) (add zero zero) := z1_zv0 v
+theorem lo_a5 (v : Int) : ZCP r6K (r6w v) zero (add (ipp v) r6H) (add (imm v) zero) :=
+    zcp_trans r6K (r6w v) zero (ipp (r6z1 v)) (imm (r6z1 v)) (add (ipp v) r6H) (add (imm v) zero)
+      (zcp_mod_of r6K r6K_pos (r6z1 v))
+      (zcp_trans r6K (ipp (r6z1 v)) (imm (r6z1 v)) (add (r6u v) r6H) (add zero zero) (add (ipp v) r6H) (add (imm v) zero)
+        (zv_zcp r6K (r6z1 v) (add (r6u v) r6H) (add zero zero) (z1_zv v))
+        (zcp_add r6K (r6u v) zero (ipp v) (imm v) r6H zero r6H zero (zcp_mod_of r6K r6K_pos v) (zcp_refl r6K r6H zero)))
+theorem lo_gen (K H w lp lm pv mv : Nat) (h0 : ZCP K lp lm w (add zero H)) (h5 : ZCP K w zero (add pv H) (add mv zero)) : ZCP K lp lm pv mv :=
+  zcp_trans K lp lm w (add zero H) pv mv h0
+    (zcp_trans K w (add zero H) (add w zero) (add zero (add zero H)) pv mv
+      (zcp_of_eq K w (add zero H) (add w zero) (add zero (add zero H))
+        (ac_eq (lcons w (lcons H lnil)) (apl (aat zero) (apl ae0 (apl ae0 (aat one)))) (apl (apl ae0 (aat one)) (apl (aat zero) ae0)) decide))
+      (zcp_trans K (add w zero) (add zero (add zero H)) (add (add pv H) zero) (add (add mv zero) (add zero H)) pv mv
+        (zcp_add K w zero (add pv H) (add mv zero) zero (add zero H) zero (add zero H) h5 (zcp_refl K zero (add zero H)))
+        (zcp_of_eq K (add (add pv H) zero) (add (add mv zero) (add zero H)) pv mv
+          (ac_eq (lcons pv (lcons H (lcons mv lnil)))
+            (apl (apl (apl (aat zero) (aat one)) ae0) (aat two)) (apl (apl (apl (aat two) ae0) (apl ae0 (aat one))) (aat zero)) decide))))
+theorem lo_cong (v : Int) : ZCP r6K (ipp (r6loS v)) (imm (r6loS v)) (ipp v) (imm v) :=
+  lo_gen r6K r6H (r6w v) (ipp (r6loS v)) (imm (r6loS v)) (ipp v) (imm v) (zv_zcp r6K (r6loS v) (r6w v) r6H2 (lo_zv v)) (lo_a5 v)
+def r6x0 : Int -> Int := fun (v : Int) => zsub v (r6loS v)
+theorem x0_mod (v : Int) : Eq Nat (riMod (r6x0 v) r6K) zero :=
+  @eq_trans Nat (riMod (r6x0 v) r6K) (riMod (ofNat zero) r6K) zero
+    (zcp_mod r6K r6K_pos (r6x0 v) (ofNat zero)
+      (zcp_trans r6K (ipp (r6x0 v)) (imm (r6x0 v)) (add (ipp v) (imm (r6loS v))) (add (imm v) (ipp (r6loS v))) zero zero
+        (zv_zcp r6K (r6x0 v) (add (ipp v) (imm (r6loS v))) (add (imm v) (ipp (r6loS v))) (zv_sub (add (ipp v) (imm (r6loS v))) (add (imm v) (ipp (r6loS v)))))
+        (zcp_trans r6K (add (ipp v) (imm (r6loS v))) (add (imm v) (ipp (r6loS v))) (add (ipp v) (imm v)) (add (imm v) (ipp v)) zero zero
+          (zcp_add r6K (ipp v) (imm v) (ipp v) (imm v) (imm (r6loS v)) (ipp (r6loS v)) (imm v) (ipp v) (zcp_refl r6K (ipp v) (imm v))
+            (zcp_neg r6K (ipp (r6loS v)) (imm (r6loS v)) (ipp v) (imm v) (lo_cong v)))
+          (zcp_of_eq r6K (add (ipp v) (imm v)) (add (imm v) (ipp v)) zero zero (add_comm (ipp v) (imm v))))))
+    (and_right (mod_small zero r6K r6K_pos))
+# v = hiS * 4096 + lo, as one Nat equation (generic, then instantiated).
+theorem hi_gen (aK bK px mx pv mv pl ml w H2 : Nat) (S1 : Eq Nat (add px bK) (add aK mx))
+    (X : Eq Nat (add px (add mv pl)) (add mx (add pv ml))) (L : Eq Nat (add pl H2) (add ml w)) :
+    Eq Nat (add (add aK mv) w) (add (add bK pv) H2) :=
+  @eq_symm Nat (add (add bK pv) H2) (add (add aK mv) w)
+  (r6canc (add (add bK pv) H2) (add (add aK mv) w) (add (add px mx) (add pl ml))
+    (add (add (add px bK) (add mx (add pv ml))) (add pl H2))
+    (add (add (add aK mx) (add px (add mv pl))) (add ml w))
+    (ac_eq (r6l10 aK bK px mx pv mv pl ml w H2)
+      (apl (apl (apl (aat one) (aat four)) (aat nine)) (apl (apl (aat two) (aat three)) (apl (aat six) (aat seven))))
+      (apl (apl (apl (aat two) (aat one)) (apl (aat three) (apl (aat four) (aat seven)))) (apl (aat six) (aat nine))) decide)
+    (add_eq2 (add (add px bK) (add mx (add pv ml))) (add (add aK mx) (add px (add mv pl))) (add pl H2) (add ml w)
+      (add_eq2 (add px bK) (add aK mx) (add mx (add pv ml)) (add px (add mv pl)) S1
+        (@eq_symm Nat (add px (add mv pl)) (add mx (add pv ml)) X)) L)
+    (ac_eq (r6l10 aK bK px mx pv mv pl ml w H2)
+      (apl (apl (apl (aat zero) (aat three)) (apl (aat two) (apl (aat five) (aat six)))) (apl (aat seven) (aat eight)))
+      (apl (apl (apl (aat zero) (aat five)) (aat eight)) (apl (apl (aat two) (aat three)) (apl (aat six) (aat seven)))) decide))
+theorem hi_s1 (v : Int) : Eq Nat (add (ipp (r6x0 v)) (mul (imm (r6hiS v)) r6K)) (add (mul (ipp (r6hiS v)) r6K) (imm (r6x0 v))) :=
+  @eq_subst Nat (riMod (r6x0 v) r6K) zero
+    (fun (q : Nat) => Eq Nat (add (ipp (r6x0 v)) (mul (imm (r6hiS v)) r6K)) (add (add (mul (ipp (r6hiS v)) r6K) q) (imm (r6x0 v))))
+    (x0_mod v) (ri_dm r6K r6K_pos (r6x0 v))
+theorem hi_eq (v : Int) :
+    Eq Nat (add (add (mul (ipp (r6hiS v)) r6K) (imm v)) (r6w v)) (add (add (mul (imm (r6hiS v)) r6K) (ipp v)) r6H2) :=
+  hi_gen (mul (ipp (r6hiS v)) r6K) (mul (imm (r6hiS v)) r6K) (ipp (r6x0 v)) (imm (r6x0 v)) (ipp v) (imm v) (ipp (r6loS v)) (imm (r6loS v)) (r6w v) r6H2
+    (hi_s1 v) (zv_sub (add (ipp v) (imm (r6loS v))) (add (imm v) (ipp (r6loS v)))) (lo_zv v)
+theorem hiS_bound (f : Nat) (v : Int) (H : InB (Bn (succ f)) v) : InB (Bn f) (r6hiS v) :=
+  hi_bound_gen (Bn f) (Bn (succ f)) r6K r6H r6H2 (ipp v) (imm v) (r6w v) (r6bn_succ_add f) r6KH (zero_add r6H) (r6bn_pos f)
+    (ri_mod_lt r6K r6K_pos (r6z1 v)) (@and_right (Le (imm v) (Bn (succ f))) (Lt (ipp v) (Bn (succ f))) H)
+    (@and_left (Le (imm v) (Bn (succ f))) (Lt (ipp v) (Bn (succ f))) H) (r6hiS v) (hi_eq v)
+
+# ---------------------------------------------------------------------------
+# Generic congruence steps (all numerals abstract, so nothing big unfolds).
+def r6l6 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> NL := fun (a0 a1 a2 a3 a4 a5 : Nat) =>
+  lcons a0 (lcons a1 (lcons a2 (lcons a3 (lcons a4 (lcons a5 lnil)))))
+def r6l8 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> NL := fun (a0 a1 a2 a3 a4 a5 a6 a7 : Nat) =>
+  lcons a0 (lcons a1 (lcons a2 (lcons a3 (lcons a4 (lcons a5 (lcons a6 (lcons a7 lnil)))))))
+# P + lo = v when lo = v - P.
+theorem g_sum (d pP mP plo mlo pv mv : Nat) (zv : Eq Nat (add plo (add mv pP)) (add mlo (add pv mP))) :
+    ZCP d (add pP plo) (add mP mlo) pv mv :=
+  zcp_of_eq d (add pP plo) (add mP mlo) pv mv
+    (@eq_trans Nat (add (add pP plo) mv) (add plo (add mv pP)) (add (add mP mlo) pv)
+      (ac_eq (r6l6 pP mP plo mlo pv mv) (apl (apl (aat zero) (aat two)) (aat five)) (apl (aat two) (apl (aat five) (aat zero))) decide)
+      (@eq_trans Nat (add plo (add mv pP)) (add mlo (add pv mP)) (add (add mP mlo) pv) zv
+        (ac_eq (r6l6 pP mP plo mlo pv mv) (apl (aat three) (apl (aat four) (aat one))) (apl (apl (aat one) (aat three)) (aat four)) decide)))
+# P = P + lo when lo is zero.
+theorem g_lo0 (d pP mP plo mlo : Nat) (e : Eq Nat plo mlo) : ZCP d pP mP (add pP plo) (add mP mlo) :=
+  zcp_add d pP mP pP mP zero zero plo mlo (zcp_refl d pP mP)
+    (zcp_of_eq d zero zero plo mlo (@eq_congr Nat Nat mlo plo (add zero) (@eq_symm Nat plo mlo e)))
+# (w, 0) ~ (p, m) scales by K.
+theorem g_scale (d K wh ph mh : Nat) (h : ZCP d wh zero ph mh) : ZCP d (mul wh K) zero (mul ph K) (mul mh K) :=
+  @eq_subst Nat (mul zero K) zero (fun (z : Nat) => ZCP d (mul wh K) z (mul ph K) (mul mh K)) (zero_mul K) (zcp_scale d K wh zero ph mh h)
+# hiS * 4096 + loS = v exactly (from hi_eq and lo_zv).
+theorem g_hilo (d aK bK plo mlo pv mv w H2 : Nat) (E : Eq Nat (add (add aK mv) w) (add (add bK pv) H2)) (L : Eq Nat (add plo H2) (add mlo w)) :
+    ZCP d (add aK plo) (add bK mlo) pv mv :=
+  zcp_of_eq d (add aK plo) (add bK mlo) pv mv
+    (r6canc (add (add aK plo) mv) (add (add bK mlo) pv) (add w H2)
+      (add (add (add aK mv) w) (add plo H2)) (add (add (add bK pv) H2) (add mlo w))
+      (ac_eq (r6l8 aK bK plo mlo pv mv w H2) (apl (apl (apl (aat zero) (aat two)) (aat five)) (apl (aat six) (aat seven)))
+        (apl (apl (apl (aat zero) (aat five)) (aat six)) (apl (aat two) (aat seven))) decide)
+      (add_eq2 (add (add aK mv) w) (add (add bK pv) H2) (add plo H2) (add mlo w) E L)
+      (ac_eq (r6l8 aK bK plo mlo pv mv w H2) (apl (apl (apl (aat one) (aat four)) (aat seven)) (apl (aat three) (aat six)))
+        (apl (apl (apl (aat one) (aat three)) (aat four)) (apl (aat six) (aat seven))) decide))
+
+theorem r6and_l (x y : Bit) : Holds (andB x y) -> Holds x :=
+  bit_split x (fun (c : Bit) => Holds (andB c y) -> Holds c) (fun (u : Holds x) (h : Holds y) => decide) (fun (n : Same x no) (h : Holds no) => h)
+theorem r6and_r (x y : Bit) : Holds (andB x y) -> Holds y :=
+  bit_split x (fun (c : Bit) => Holds (andB c y) -> Holds y) (fun (u : Holds x) (h : Holds y) => h)
+    (fun (n : Same x no) (h : Holds no) => no_not_holds no (fun (P : Bit -> Prop) (p : P no) => p) h (Holds y))
+theorem r6zeqb0 (lo : Int) (h : Holds (zeqb lo (ofNat zero))) : Eq Nat (ipp lo) (imm lo) :=
+  @eq_trans Nat (ipp lo) (add zero (imm lo)) (imm lo)
+    (le_antisymm (ipp lo) (add zero (imm lo)) (r6and_l (ileb lo (ofNat zero)) (ileb (ofNat zero) lo) h)
+      (r6and_r (ileb lo (ofNat zero)) (ileb (ofNat zero) lo) h))
+    (zero_add (imm lo))
+theorem wr_sx (a v : Int) (fv : InB r6h31 v) (h : ZCP r6D (ipp a) (imm a) (ipp v) (imm v)) : Eq Nat (wr (sext32 a)) (wr v) :=
+  @eq_congr Int Nat (sext32 a) v wr
+    (@eq_trans Int (sext32 a) (sext32 v) v (sext_dep a v (zcp_mod r6D (r6p_pos r6n32) a v h)) (sext_range v fv))
+theorem r6pick_split (A : Type) (b : Bit) (x y : A) (P : A -> Prop) (hy : Holds b -> P x) (hn : Same b no -> P y) : P (pick A b x y) :=
+  bit_split b (fun (c : Bit) => P (pick A c x y)) hy hn
+theorem r6_set2 (t : RSt) (rd X Z : Nat) (F : Nat -> Nat) (hrd : Same (isZero rd) no) (hv : Eq Nat (F X) Z) :
+    Eq RSt (rsset (rsset t rd X) rd (F (rsrd (rsset t rd X) rd))) (rsset t rd Z) :=
+  @eq_trans RSt (rsset (rsset t rd X) rd (F (rsrd (rsset t rd X) rd))) (rsset (rsset t rd X) rd Z) (rsset t rd Z)
+    (@eq_congr Nat RSt (F (rsrd (rsset t rd X) rd)) Z (rsset (rsset t rd X) rd)
+      (@eq_trans Nat (F (rsrd (rsset t rd X) rd)) (F X) Z (@eq_congr Nat Nat (rsrd (rsset t rd X) rd) X F (set_rd_self t rd X hrd)) hv))
+    (set_set t rd X Z hrd)
+
+# ---------------------------------------------------------------------------
+# The three liS shapes.
+theorem li_case1 (rd : Nat) (v : Int) (t : RSt) : Eq RSt (execL (r61 (raddi rd zero v)) t) (rsset t rd (wr v)) :=
+  @eq_congr Nat RSt (wr (zadd (ofNat zero) v)) (wr v) (rsset t rd)
+    (wr_cong (zadd (ofNat zero) v) v
+      (zcp_trans r6W (ipp (zadd (ofNat zero) v)) (imm (zadd (ofNat zero) v)) (add zero (ipp v)) (add zero (imm v)) (ipp v) (imm v)
+        (zv_zcp r6W (zadd (ofNat zero) v) (add zero (ipp v)) (add zero (imm v)) (zv_sub (add zero (ipp v)) (add zero (imm v))))
+        (zcp_of_eq r6W (add zero (ipp v)) (add zero (imm v)) (ipp v) (imm v)
+          (ac_eq (lcons (ipp v) (lcons (imm v) lnil)) (apl (apl ae0 (aat zero)) (aat one)) (apl (apl ae0 (aat one)) (aat zero)) decide))))
+
+def r6P : Int -> Int := fun (v : Int) => zmul (r6hi32 v) r6k12
+def r6X : Int -> Nat := fun (v : Int) => wr (sext32 (r6P v))
+theorem lo32_zv (v : Int) : ZV (r6lo32 v) (add (ipp v) (imm (r6P v))) (add (imm v) (ipp (r6P v))) :=
+  zv_sub (add (ipp v) (imm (r6P v))) (add (imm v) (ipp (r6P v)))
+theorem li_c2y (rd : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt) (fv : InB r6h31 v) (hz : Holds (zeqb (r6lo32 v) (ofNat zero))) : Eq RSt (rsset t rd (r6X v)) (rsset t rd (wr v)) :=
+  @eq_congr Nat RSt (r6X v) (wr v) (rsset t rd)
+        (wr_sx (r6P v) v fv
+          (zcp_trans r6D (ipp (r6P v)) (imm (r6P v)) (add (ipp (r6P v)) (ipp (r6lo32 v))) (add (imm (r6P v)) (imm (r6lo32 v))) (ipp v) (imm v)
+            (g_lo0 r6D (ipp (r6P v)) (imm (r6P v)) (ipp (r6lo32 v)) (imm (r6lo32 v)) (r6zeqb0 (r6lo32 v) hz))
+            (g_sum r6D (ipp (r6P v)) (imm (r6P v)) (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp v) (imm v) (lo32_zv v))))
+theorem li_c2n (rd : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt) (fv : InB r6h31 v) : Eq RSt (execL (r61 (raddiw rd rd (r6lo32 v))) (rsset t rd (r6X v))) (rsset t rd (wr v)) :=
+  r6_set2 t rd (r6X v) (wr v) (fun (n : Nat) => wr (sext32 (zadd (ofNat n) (r6lo32 v)))) hrd
+        (wr_sx (zadd (ofNat (r6X v)) (r6lo32 v)) v fv
+          (zcp_trans r6D (ipp (zadd (ofNat (r6X v)) (r6lo32 v))) (imm (zadd (ofNat (r6X v)) (r6lo32 v)))
+            (add (r6X v) (ipp (r6lo32 v))) (add zero (imm (r6lo32 v))) (ipp v) (imm v)
+            (zv_zcp r6D (zadd (ofNat (r6X v)) (r6lo32 v)) (add (r6X v) (ipp (r6lo32 v))) (add zero (imm (r6lo32 v)))
+              (zv_sub (add (r6X v) (ipp (r6lo32 v))) (add zero (imm (r6lo32 v)))))
+            (zcp_trans r6D (add (r6X v) (ipp (r6lo32 v))) (add zero (imm (r6lo32 v)))
+              (add (ipp (sext32 (r6P v))) (ipp (r6lo32 v))) (add (imm (sext32 (r6P v))) (imm (r6lo32 v))) (ipp v) (imm v)
+              (zcp_add r6D (r6X v) zero (ipp (sext32 (r6P v))) (imm (sext32 (r6P v))) (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp (r6lo32 v)) (imm (r6lo32 v))
+                (zcp_W_D (r6X v) zero (ipp (sext32 (r6P v))) (imm (sext32 (r6P v))) (wr_zcp (sext32 (r6P v))))
+                (zcp_refl r6D (ipp (r6lo32 v)) (imm (r6lo32 v))))
+              (zcp_trans r6D (add (ipp (sext32 (r6P v))) (ipp (r6lo32 v))) (add (imm (sext32 (r6P v))) (imm (r6lo32 v)))
+                (add (ipp (r6P v)) (ipp (r6lo32 v))) (add (imm (r6P v)) (imm (r6lo32 v))) (ipp v) (imm v)
+                (zcp_add r6D (ipp (sext32 (r6P v))) (imm (sext32 (r6P v))) (ipp (r6P v)) (imm (r6P v)) (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp (r6lo32 v)) (imm (r6lo32 v))
+                  (sext_cong (r6P v)) (zcp_refl r6D (ipp (r6lo32 v)) (imm (r6lo32 v))))
+                (g_sum r6D (ipp (r6P v)) (imm (r6P v)) (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp v) (imm v) (lo32_zv v))))))
+theorem li_case2p (rd : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt) (fv : InB r6h31 v) :
+    Eq RSt (execL (pick R6L (zeqb (r6lo32 v) (ofNat zero)) r6nil (r61 (raddiw rd rd (r6lo32 v)))) (rsset t rd (r6X v))) (rsset t rd (wr v)) :=
+  r6pick_split R6L (zeqb (r6lo32 v) (ofNat zero)) r6nil (r61 (raddiw rd rd (r6lo32 v)))
+    (fun (L : R6L) => Eq RSt (execL L (rsset t rd (r6X v))) (rsset t rd (wr v)))
+    (li_c2y rd hrd v t fv) (fun (hn : Same (zeqb (r6lo32 v) (ofNat zero)) no) => li_c2n rd hrd v t fv)
+theorem li_case2 (rd : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt) (fv : InB r6h31 v) :
+    Eq RSt (execL (r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v))) t) (rsset t rd (wr v)) := li_case2p rd hrd v t fv
+
+def r6Y : Int -> Nat := fun (v : Int) => wr (ofNat (mul (wr (r6hiS v)) r6K))
+theorem li_c3y (rd : Nat) (v : Int) (t : RSt) (hz : Holds (zeqb (r6loS v) (ofNat zero))) : Eq RSt (rsset t rd (r6Y v)) (rsset t rd (wr v)) :=
+  @eq_congr Nat RSt (r6Y v) (wr v) (rsset t rd)
+    (wr_cong (ofNat (mul (wr (r6hiS v)) r6K)) v
+      (zcp_trans r6W (mul (wr (r6hiS v)) r6K) zero (mul (ipp (r6hiS v)) r6K) (mul (imm (r6hiS v)) r6K) (ipp v) (imm v)
+        (g_scale r6W r6K (wr (r6hiS v)) (ipp (r6hiS v)) (imm (r6hiS v)) (wr_zcp (r6hiS v)))
+        (zcp_trans r6W (mul (ipp (r6hiS v)) r6K) (mul (imm (r6hiS v)) r6K)
+          (add (mul (ipp (r6hiS v)) r6K) (ipp (r6loS v))) (add (mul (imm (r6hiS v)) r6K) (imm (r6loS v))) (ipp v) (imm v)
+          (g_lo0 r6W (mul (ipp (r6hiS v)) r6K) (mul (imm (r6hiS v)) r6K) (ipp (r6loS v)) (imm (r6loS v)) (r6zeqb0 (r6loS v) hz))
+          (g_hilo r6W (mul (ipp (r6hiS v)) r6K) (mul (imm (r6hiS v)) r6K) (ipp (r6loS v)) (imm (r6loS v)) (ipp v) (imm v) (r6w v) r6H2 (hi_eq v) (lo_zv v)))))
+theorem li_c3n (rd : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt) :
+    Eq RSt (execL (r61 (raddi rd rd (r6loS v))) (rsset t rd (r6Y v))) (rsset t rd (wr v)) :=
+  r6_set2 t rd (r6Y v) (wr v) (fun (n : Nat) => wr (zadd (ofNat n) (r6loS v))) hrd
+    (wr_cong (zadd (ofNat (r6Y v)) (r6loS v)) v
+      (zcp_trans r6W (ipp (zadd (ofNat (r6Y v)) (r6loS v))) (imm (zadd (ofNat (r6Y v)) (r6loS v)))
+        (add (r6Y v) (ipp (r6loS v))) (add zero (imm (r6loS v))) (ipp v) (imm v)
+        (zv_zcp r6W (zadd (ofNat (r6Y v)) (r6loS v)) (add (r6Y v) (ipp (r6loS v))) (add zero (imm (r6loS v)))
+          (zv_sub (add (r6Y v) (ipp (r6loS v))) (add zero (imm (r6loS v)))))
+        (zcp_trans r6W (add (r6Y v) (ipp (r6loS v))) (add zero (imm (r6loS v)))
+          (add (mul (wr (r6hiS v)) r6K) (ipp (r6loS v))) (add zero (imm (r6loS v))) (ipp v) (imm v)
+          (zcp_add r6W (r6Y v) zero (mul (wr (r6hiS v)) r6K) zero (ipp (r6loS v)) (imm (r6loS v)) (ipp (r6loS v)) (imm (r6loS v))
+            (wr_zcp (ofNat (mul (wr (r6hiS v)) r6K))) (zcp_refl r6W (ipp (r6loS v)) (imm (r6loS v))))
+          (zcp_trans r6W (add (mul (wr (r6hiS v)) r6K) (ipp (r6loS v))) (add zero (imm (r6loS v)))
+            (add (mul (ipp (r6hiS v)) r6K) (ipp (r6loS v))) (add (mul (imm (r6hiS v)) r6K) (imm (r6loS v))) (ipp v) (imm v)
+            (zcp_add r6W (mul (wr (r6hiS v)) r6K) zero (mul (ipp (r6hiS v)) r6K) (mul (imm (r6hiS v)) r6K) (ipp (r6loS v)) (imm (r6loS v)) (ipp (r6loS v)) (imm (r6loS v))
+              (g_scale r6W r6K (wr (r6hiS v)) (ipp (r6hiS v)) (imm (r6hiS v)) (wr_zcp (r6hiS v))) (zcp_refl r6W (ipp (r6loS v)) (imm (r6loS v))))
+            (g_hilo r6W (mul (ipp (r6hiS v)) r6K) (mul (imm (r6hiS v)) r6K) (ipp (r6loS v)) (imm (r6loS v)) (ipp v) (imm v) (r6w v) r6H2 (hi_eq v) (lo_zv v))))))
+theorem li_c3opt (rd : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt) :
+    Eq RSt (execL (r6optA rd (r6loS v)) (rsset t rd (r6Y v))) (rsset t rd (wr v)) :=
+  r6pick_split R6L (zeqb (r6loS v) (ofNat zero)) r6nil (r61 (raddi rd rd (r6loS v)))
+    (fun (L : R6L) => Eq RSt (execL L (rsset t rd (r6Y v))) (rsset t rd (wr v)))
+    (li_c3y rd v t) (fun (hn : Same (zeqb (r6loS v) (ofNat zero)) no) => li_c3n rd hrd v t)
+def r6tail : Nat -> Int -> R6L := fun (rd : Nat) (v : Int) => r6cons (rslli rd rd r6n12) (r6optA rd (r6loS v))
+theorem li_c3tail (rd : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt) :
+    Eq RSt (execL (r6tail rd v) (rsset t rd (wr (r6hiS v)))) (rsset t rd (wr v)) :=
+  @eq_trans RSt (execL (r6optA rd (r6loS v)) (exec1 (rslli rd rd r6n12) (rsset t rd (wr (r6hiS v))))) (execL (r6optA rd (r6loS v)) (rsset t rd (r6Y v))) (rsset t rd (wr v))
+    (@eq_congr RSt RSt (exec1 (rslli rd rd r6n12) (rsset t rd (wr (r6hiS v)))) (rsset t rd (r6Y v)) (execL (r6optA rd (r6loS v)))
+      (r6_set2 t rd (wr (r6hiS v)) (r6Y v) (fun (n : Nat) => wr (ofNat (mul n r6K))) hrd (eq_refl (r6Y v))))
+    (li_c3opt rd hrd v t)
+theorem li_case3 (rd fuel : Nat) (hrd : Same (isZero rd) no) (v : Int) (t : RSt)
+    (ih : Eq RSt (execL (liS rd fuel (r6hiS v)) t) (rsset t rd (wr (r6hiS v)))) :
+    Eq RSt (execL (r6app (liS rd fuel (r6hiS v)) (r6tail rd v)) t) (rsset t rd (wr v)) :=
+  @eq_trans RSt (execL (r6app (liS rd fuel (r6hiS v)) (r6tail rd v)) t) (execL (r6tail rd v) (execL (liS rd fuel (r6hiS v)) t)) (rsset t rd (wr v))
+    (execL_append (liS rd fuel (r6hiS v)) (r6tail rd v) t)
+    (@eq_trans RSt (execL (r6tail rd v) (execL (liS rd fuel (r6hiS v)) t)) (execL (r6tail rd v) (rsset t rd (wr (r6hiS v)))) (rsset t rd (wr v))
+      (@eq_congr RSt RSt (execL (liS rd fuel (r6hiS v)) t) (rsset t rd (wr (r6hiS v))) (execL (r6tail rd v)) ih)
+      (li_c3tail rd hrd v t))
+
+# ---------------------------------------------------------------------------
+# Lean liS_exec: f < fuel, -B f <= v < B f gives execL (liS rd fuel v) t = t.set rd (wr v).
+def LiM : Nat -> Nat -> Prop := fun (rd fuel : Nat) => forall (f : Nat) (v : Int) (t : RSt),
+  Lt f fuel -> InB (Bn f) v -> Eq RSt (execL (liS rd fuel v) t) (rsset t rd (wr v))
+theorem liS_exec (rd : Nat) (hrd : Same (isZero rd) no) : forall (fuel : Nat), LiM rd fuel :=
+  natInd (LiM rd)
+    (fun (f : Nat) (v : Int) (t : RSt) (hf : Lt f zero) (hb : InB (Bn f) v) =>
+      no_not_holds (leb (succ f) zero) (fun (P : Bit -> Prop) (p : P (leb (succ f) zero)) => p) hf (Eq RSt (execL (liS rd zero v) t) (rsset t rd (wr v))))
+    (fun (fuel : Nat) (ih : LiM rd fuel) (f : Nat) (v : Int) (t : RSt) (hf : Lt f (succ fuel)) (hb : InB (Bn f) v) =>
+      r6pick_split (Bit -> R6L) (r6fits v r6n12) (fun (u : Bit) => r61 (raddi rd zero v))
+        (pick (Bit -> R6L) (r6fits v r6n32) (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
+          (fun (u : Bit) => r6app (liS rd fuel (r6hiS v)) (r6tail rd v)))
+        (fun (k : Bit -> R6L) => Eq RSt (execL (k yes) t) (rsset t rd (wr v)))
+        (fun (h12 : Holds (r6fits v r6n12)) => li_case1 rd v t)
+        (fun (n12 : Same (r6fits v r6n12) no) =>
+          r6pick_split (Bit -> R6L) (r6fits v r6n32) (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
+            (fun (u : Bit) => r6app (liS rd fuel (r6hiS v)) (r6tail rd v))
+            (fun (k : Bit -> R6L) => Eq RSt (execL (k yes) t) (rsset t rd (wr v)))
+            (fun (h32 : Holds (r6fits v r6n32)) => li_case2 rd hrd v t (fits32_inb v h32))
+            (fun (n32 : Same (r6fits v r6n32) no) =>
+              nat_cases f
+                (fun (g : Nat) => Lt g (succ fuel) -> InB (Bn g) v -> Eq RSt (execL (r6app (liS rd fuel (r6hiS v)) (r6tail rd v)) t) (rsset t rd (wr v)))
+                (fun (hf0 : Lt zero (succ fuel)) (hb0 : InB (Bn zero) v) =>
+                  no_not_holds (r6fits v r6n32) n32 (fits_of_inb r6h31 v hb0)
+                    (Eq RSt (execL (r6app (liS rd fuel (r6hiS v)) (r6tail rd v)) t) (rsset t rd (wr v))))
+                (fun (g : Nat) (hg : Lt (succ g) (succ fuel)) (hbg : InB (Bn (succ g)) v) =>
+                  li_case3 rd fuel hrd v t (ih g (r6hiS v) t hg (hiS_bound g v hbg)))
+                hf hb)))
+
+# ---------------------------------------------------------------------------
+# Lean li_exec: n < W gives execL (liS rd 12 (toS64 n)) t = t.set rd n.
+theorem neg_bound (H W B n : Nat) (eW : Eq Nat W (add H H)) (hHn : Le H n) (hn : Lt n W) (hHB : Le H B) :
+    forall (x : Int), ZV x n W -> InB B x :=
+  intInd (fun (x : Int) => ZV x n W -> InB B x)
+    (fun (k : Nat) (z : Eq Nat (add k W) (add zero n)) =>
+      lt_irrefl n (InB B (ofNat k))
+        (le_trans (succ n) W n hn
+          (rw_le W (add k W) W n (eq_refl W) (@eq_trans Nat (add k W) (add zero n) n z (zero_add n)) (le_add_l k W))))
+    (fun (j : Nat) (z : Eq Nat (add zero W) (add (succ j) n)) =>
+      have hj : Le (succ j) H :=
+        add_le_cancel_r (succ j) H H
+          (rw_le (add (succ j) H) (add (succ j) n) (add (succ j) H) (add H H) (eq_refl (add (succ j) H))
+            (@eq_trans Nat (add (succ j) n) (add zero W) (add H H) (@eq_symm Nat (add zero W) (add (succ j) n) z)
+              (@eq_trans Nat (add zero W) W (add H H) (zero_add W) eW))
+            (add_le_add_l H n (succ j) hHn));
+      @and_intro (Le (succ j) B) (Lt zero B) (le_trans (succ j) H B hj hHB) (le_trans one (succ j) B (le_add_l j one) (le_trans (succ j) H B hj hHB)))
+def TsP : Nat -> Nat -> Int -> Prop := fun (B n : Nat) (z : Int) => And (InB B z) (Eq Nat (wr z) n)
+theorem tos_gen (B n : Nat) (eW : Eq Nat r6W (add (r6p r6n63) (r6p r6n63))) (hHB : Le (r6p r6n63) B) (hn : Lt n r6W) :
+    TsP B n (pick Int (leb (succ n) (r6p r6n63)) (ofNat n) (subNN n r6W)) :=
+  r6pick_split Int (leb (succ n) (r6p r6n63)) (ofNat n) (subNN n r6W) (TsP B n)
+    (fun (h : Lt n (r6p r6n63)) =>
+      @and_intro (InB B (ofNat n)) (Eq Nat (wr (ofNat n)) n)
+        (@and_intro (Le zero B) (Lt n B) (le_zero B) (le_trans (succ n) (r6p r6n63) B h hHB)) (wr_nat n hn))
+    (fun (h : Same (leb (succ n) (r6p r6n63)) no) =>
+      lt_or_le n (r6p r6n63) (TsP B n (subNN n r6W))
+        (fun (l : Lt n (r6p r6n63)) => no_not_holds (leb (succ n) (r6p r6n63)) h l (TsP B n (subNN n r6W)))
+        (fun (l : Le (r6p r6n63) n) =>
+          @and_intro (InB B (subNN n r6W)) (Eq Nat (wr (subNN n r6W)) n)
+            (neg_bound (r6p r6n63) r6W B n eW l hn hHB (subNN n r6W) (zv_sub n r6W))
+            (@eq_trans Nat (wr (subNN n r6W)) (wr (ofNat n)) n
+              (wr_cong (subNN n r6W) (ofNat n)
+                (zcp_trans r6W (ipp (subNN n r6W)) (imm (subNN n r6W)) n r6W n zero
+                  (zv_zcp r6W (subNN n r6W) n r6W (zv_sub n r6W)) (zcp_selfm r6W n)))
+              (wr_nat n hn))))
+theorem r6W_dbl : Eq Nat r6W (add (r6p r6n63) (r6p r6n63)) :=
+  @eq_trans Nat r6W (mul (r6p r6n63) (r6p one)) (add (r6p r6n63) (r6p r6n63)) (r6pow_add r6n63 one) (r6_dbl (r6p r6n63))
+theorem bn3_ge : Le (r6p r6n63) (Bn three) :=
+  le_trans (r6p r6n63) (Lb three) (Bn three) (r6_pow_le r6n63 (add (pred r6n32) (mul r6n11 three)) decide) (r6bn_lb three)
+theorem li_exec (rd n : Nat) (hrd : Same (isZero rd) no) (hn : Lt n r6W) (t : RSt) :
+    Eq RSt (execL (liS rd r6n12 (r6toS64 n)) t) (rsset t rd n) :=
+  tos_gen (Bn three) n r6W_dbl bn3_ge hn (Eq RSt (execL (liS rd r6n12 (r6toS64 n)) t) (rsset t rd n))
+    (fun (hb : InB (Bn three) (r6toS64 n)) (hw : Eq Nat (wr (r6toS64 n)) n) =>
+      @eq_trans RSt (execL (liS rd r6n12 (r6toS64 n)) t) (rsset t rd (wr (r6toS64 n))) (rsset t rd n)
+        (liS_exec rd hrd r6n12 three (r6toS64 n) t decide hb)
+        (@eq_congr Nat RSt (wr (r6toS64 n)) n (rsset t rd) hw))
+
+# ---------------------------------------------------------------------------
+# Instances: li of small, 32-bit and 64-bit constants into x5.
+def r6t5 : RSt := rst (fun (q : Nat) => zero) (fun (q : Nat) => zero)
+theorem r6_ex_li_small : Eq RSt (execL (liS five r6n12 (r6toS64 seven)) r6t5) (rsset r6t5 five seven) :=
+  li_exec five seven (fun (P : Bit -> Prop) (p : P no) => p) (r6_lt_pow seven three r6n64 decide decide) r6t5
+theorem r6_ex_li_big (n : Nat) (hn : Lt n r6W) : Eq Nat (rsrd (execL (liS five r6n12 (r6toS64 n)) r6t5) five) n :=
+  @eq_subst RSt (rsset r6t5 five n) (execL (liS five r6n12 (r6toS64 n)) r6t5) (fun (s : RSt) => Eq Nat (rsrd s five) n)
+    (@eq_symm RSt (execL (liS five r6n12 (r6toS64 n)) r6t5) (rsset r6t5 five n) (li_exec five n (fun (P : Bit -> Prop) (p : P no) => p) hn r6t5))
+    (set_rd_self r6t5 five n (fun (P : Bit -> Prop) (p : P no) => p))
