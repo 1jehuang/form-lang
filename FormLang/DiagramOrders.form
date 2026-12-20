@@ -1,0 +1,66 @@
+import PList
+
+def dorRow : Type := List Nat
+def dorLayout : Type := List dorRow
+
+# A permutation of x :: xs has a split around one occurrence of x.
+# Removing just that occurrence must leave a permutation of xs. This
+# accounts for multiplicity even when a layer contains repeated IDs.
+def dorPerm : dorRow -> dorRow -> Prop :=
+  lrec Nat (fun (xs : dorRow) => dorRow -> Prop) (Eq dorRow (nilL Nat))
+    (fun (x : Nat) (xs : dorRow) (rec : dorRow -> Prop) (ys : dorRow) =>
+      Ex dorRow (fun (a : dorRow) => Ex dorRow (fun (b : dorRow) =>
+        And (rec (append Nat a b)) (Eq dorRow (append Nat a (consL Nat x b)) ys))))
+
+# Both lists must end together. Pair off rows in the same layer, never
+# allowing an ID to change layers or a layer (even an empty one) to vanish.
+def DReorder (layers perm : List (List Nat)) : Prop :=
+  lrec dorRow (fun (ls : dorLayout) => dorLayout -> Prop) (Eq dorLayout (nilL dorRow))
+    (fun (x : dorRow) (xs : dorLayout) (rec : dorLayout -> Prop) =>
+      lrec dorRow (fun (ps : dorLayout) => Prop) Falsity
+        (fun (y : dorRow) (ys : dorLayout) (unused : Prop) => And (dorPerm x y) (rec ys))) layers perm
+
+theorem dor_perm_intro (x : Nat) (xs a b : dorRow) (h : dorPerm xs (append Nat a b)) :
+    dorPerm (consL Nat x xs) (append Nat a (consL Nat x b)) :=
+  let ys := append Nat a (consL Nat x b);
+  let S := fun (l r : dorRow) => And (dorPerm xs (append Nat l r)) (Eq dorRow (append Nat l (consL Nat x r)) ys);
+  @ex_intro dorRow (fun (l : dorRow) => Ex dorRow (S l)) a
+    (@ex_intro dorRow (S a) b (and_intro h (eq_refl ys)))
+
+theorem dor_perm_cases (x : Nat) (xs : dorRow) (P : dorRow -> Prop)
+    (step : forall (a b : dorRow), dorPerm xs (append Nat a b) -> P (append Nat a (consL Nat x b)))
+    (ys : dorRow) (h : dorPerm (consL Nat x xs) ys) : P ys :=
+  let S := fun (a b : dorRow) => And (dorPerm xs (append Nat a b)) (Eq dorRow (append Nat a (consL Nat x b)) ys);
+  h (P ys) (fun (a : dorRow) (ha : Ex dorRow (S a)) =>
+    ha (P ys) (fun (b : dorRow) (hb : S a b) =>
+      hb (P ys) (fun (m : dorPerm xs (append Nat a b)) (e : Eq dorRow (append Nat a (consL Nat x b)) ys) =>
+        e P (step a b m))))
+
+theorem dor_layer_cases (x : dorRow) (xs : dorLayout) (P : dorLayout -> Prop)
+    (step : forall (y : dorRow) (ys : dorLayout), dorPerm x y -> DReorder xs ys -> P (consL dorRow y ys)) :
+    forall (ps : dorLayout), DReorder (consL dorRow x xs) ps -> P ps :=
+  lind dorRow (fun (ps : dorLayout) => DReorder (consL dorRow x xs) ps -> P ps)
+    (fun (h : Falsity) => h (P (nilL dorRow)))
+    (fun (y : dorRow) (ys : dorLayout) (ih : DReorder (consL dorRow x xs) ys -> P ys)
+        (h : And (dorPerm x y) (DReorder xs ys)) => h (P (consL dorRow y ys)) (step y ys))
+
+theorem dor_perm_length : forall (xs ys : dorRow), dorPerm xs ys -> Eq Nat (length Nat xs) (length Nat ys) :=
+  lind Nat (fun (xs : dorRow) => forall (ys : dorRow), dorPerm xs ys -> Eq Nat (length Nat xs) (length Nat ys))
+    (fun (ys : dorRow) (h : Eq dorRow (nilL Nat) ys) => eq_congr (length Nat) h)
+    (fun (x : Nat) (xs : dorRow) (ih : forall (ys : dorRow), dorPerm xs ys -> Eq Nat (length Nat xs) (length Nat ys)) =>
+      dor_perm_cases x xs (fun (ys : dorRow) => Eq Nat (succ (length Nat xs)) (length Nat ys))
+        (fun (a b : dorRow) (h : dorPerm xs (append Nat a b)) =>
+          have e : Eq Nat (length Nat xs) (add (length Nat a) (length Nat b)) :=
+            eq_trans (ih (append Nat a b) h) (length_append Nat b a);
+          eq_trans (eq_congr succ e) (eq_symm (length_append Nat (consL Nat x b) a))))
+
+def dorWidths : dorLayout -> List Nat := map dorRow Nat (length Nat)
+theorem d_reorder_widths : forall (layers perm : List (List Nat)), DReorder layers perm ->
+    Eq (List Nat) (dorWidths layers) (dorWidths perm) :=
+  lind dorRow (fun (ls : dorLayout) => forall (ps : dorLayout), DReorder ls ps -> Eq dorRow (dorWidths ls) (dorWidths ps))
+    (fun (ps : dorLayout) (h : Eq dorLayout (nilL dorRow) ps) => eq_congr dorWidths h)
+    (fun (x : dorRow) (xs : dorLayout) (ih : forall (ps : dorLayout), DReorder xs ps -> Eq dorRow (dorWidths xs) (dorWidths ps)) =>
+      dor_layer_cases x xs (fun (ps : dorLayout) => Eq dorRow (dorWidths (consL dorRow x xs)) (dorWidths ps))
+        (fun (y : dorRow) (ys : dorLayout) (hr : dorPerm x y) (ht : DReorder xs ys) =>
+          dor_perm_length x y hr (fun (n : Nat) => Eq dorRow (consL Nat (length Nat x) (dorWidths xs)) (consL Nat n (dorWidths ys)))
+            (eq_congr (consL Nat (length Nat x)) (ih ys ht))))
