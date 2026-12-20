@@ -1,0 +1,82 @@
+# Value congruence for the x86 immediate path, so that proofs about li never
+# evaluate ofU n (n nadd steps of growing width). low/shr/lowK/shrK/le depend
+# only on val; xle_v (X64EncJ) and ofUv give the W64 test. PROVED, no axioms.
+import X64EncJ
+theorem ls_eq (a b : N) (e : Eq Nat (val a) (val b)) : Eq PB (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b))) :=
+  bit_split_inj (low a) (low b) (val (shr a)) (val (shr b))
+    (@eq_trans Nat (add (bval (low a)) (twice (val (shr a)))) (val a) (add (bval (low b)) (twice (val (shr b))))
+      (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
+      (@eq_trans Nat (val a) (val b) (add (bval (low b)) (twice (val (shr b)))) e (val_split b)))
+theorem low_v (a b : N) (e : Eq Nat (val a) (val b)) : Eq Bit (low a) (low b) :=
+  @eq_congr PB Bit (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b))) pbB (ls_eq a b e)
+theorem shr_v (a b : N) (e : Eq Nat (val a) (val b)) : Eq Nat (val (shr a)) (val (shr b)) :=
+  @eq_congr PB Nat (mkPB (low a) (val (shr a))) (mkPB (low b) (val (shr b))) pbH (ls_eq a b e)
+def LkC : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Eq N (lowK k a) (lowK k b)
+theorem lowK_v : forall (k : Nat), LkC k :=
+  natInd LkC (fun (a b : N) (e : Eq Nat (val a) (val b)) => eq_refl nz)
+    (fun (k : Nat) (ih : LkC k) (a b : N) (e : Eq Nat (val a) (val b)) =>
+      @eq_subst Bit (low a) (low b) (fun (z : Bit) => Eq N (ncons (low a) (lowK k (shr a))) (ncons z (lowK k (shr b)))) (low_v a b e)
+        (@eq_congr N N (lowK k (shr a)) (lowK k (shr b)) (ncons (low a)) (ih (shr a) (shr b) (shr_v a b e))))
+def SkC : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Eq Nat (val (shrK k a)) (val (shrK k b))
+theorem shrK_v : forall (k : Nat), SkC k :=
+  natInd SkC (fun (a b : N) (e : Eq Nat (val a) (val b)) => e)
+    (fun (k : Nat) (ih : SkC k) (a b : N) (e : Eq Nat (val a) (val b)) => ih (shr a) (shr b) (shr_v a b e))
+def LeC : Nat -> Prop := fun (w : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Eq Bytes (le a w) (le b w)
+theorem le_v : forall (w : Nat), LeC w :=
+  natInd LeC (fun (a b : N) (e : Eq Nat (val a) (val b)) => eq_refl bsnil)
+    (fun (w : Nat) (ih : LeC w) (a b : N) (e : Eq Nat (val a) (val b)) =>
+      @eq_subst N (lowK u8 a) (lowK u8 b) (fun (z : N) => Eq Bytes (bscons (lowK u8 a) (le (shrK u8 a) w)) (bscons z (le (shrK u8 b) w))) (lowK_v u8 a b e)
+        (@eq_congr Bytes Bytes (le (shrK u8 a) w) (le (shrK u8 b) w) (bscons (lowK u8 a)) (ih (shrK u8 a) (shrK u8 b) (shrK_v u8 a b e))))
+
+# li lowering and encoding without evaluating ofU n.
+theorem li_low (rd n : Nat) (d : N) (hf : Eq Bit (xle W64 (ofU n)) no) (hh : Eq OHN (home rd) (hosome d)) :
+    Eq XLR (lowerB (li rd n)) (xlrok (x1 (xmovI d (ofU n)))) :=
+  @eq_subst Bit no (xle W64 (ofU n)) (fun (c : Bit) => Eq XLR (pick XLR c xlrerr (hbind (home rd) (fun (e : N) => xlrok (x1 (xmovI e (ofU n)))))) (xlrok (x1 (xmovI d (ofU n)))))
+    (@eq_symm Bit (xle W64 (ofU n)) no hf)
+    (@eq_subst OHN (hosome d) (home rd) (fun (o : OHN) => Eq XLR (hbind o (fun (e : N) => xlrok (x1 (xmovI e (ofU n))))) (xlrok (x1 (xmovI d (ofU n)))))
+      (@eq_symm OHN (home rd) (hosome d) hh) (eq_refl (xlrok (x1 (xmovI d (ofU n))))))
+theorem li_fit (n : Nat) (c : N) (e : Eq Nat n (val c)) (hc : Eq Bit (xle W64 c) no) : Eq Bit (xle W64 (ofU n)) no :=
+  @eq_trans Bit (xle W64 (ofU n)) (xle W64 c) no (xle_v W64 (ofU n) c (@eq_trans Nat (val (ofU n)) n (val c) (ofUv n) e)) hc
+theorem movI_enc (rel : Int) (d : N) (n : Nat) (c : N) (e : Eq Nat n (val c)) : Eq BR (xenc rel (xmovI d (ofU n))) (xenc rel (xmovI d c)) :=
+  @eq_congr Bytes BR (le (ofU n) u8) (le c u8)
+    (fun (z : Bytes) => brok (bscons (rex (n1 nz) nz nz d) (bscons (byte (nadd (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (lowK three d))) z)))
+    (le_v u8 (ofU n) c (@eq_trans Nat (val (ofU n)) n (val c) (ofUv n) e))
+
+# Branch lowering from a target fact, never unfolding xstart.
+theorem bz_low (C : IL) (pc r : Nat) (d : Int) (q : N) (v : Int) (hh : Eq OHN (home r) (hosome q)) (ht : Eq IR (tgt C pc d) (irok v)) :
+    Eq XLR (lowerI C pc (ibz r d)) (xlrok (x2 (xtest q) (xjz (intAdd v (negSucc zero))))) :=
+  @eq_subst OHN (hosome q) (home r) (fun (o : OHN) => Eq XLR (hbind o (fun (q2 : N) => ibind (tgt C pc d) (fun (o2 : Int) => xlrok (x2 (xtest q2) (xjz (intAdd o2 (negSucc zero))))))) (xlrok (x2 (xtest q) (xjz (intAdd v (negSucc zero))))))
+    (@eq_symm OHN (home r) (hosome q) hh)
+    (@eq_subst IR (irok v) (tgt C pc d) (fun (t : IR) => Eq XLR (ibind t (fun (o2 : Int) => xlrok (x2 (xtest q) (xjz (intAdd o2 (negSucc zero)))))) (xlrok (x2 (xtest q) (xjz (intAdd v (negSucc zero))))))
+      (@eq_symm IR (tgt C pc d) (irok v) ht) (eq_refl (xlrok (x2 (xtest q) (xjz (intAdd v (negSucc zero)))))))
+theorem jmp_low (C : IL) (pc : Nat) (d : Int) (v : Int) (ht : Eq IR (tgt C pc d) (irok v)) : Eq XLR (lowerI C pc (ijmp d)) (xlrok (x1 (xjmp v))) :=
+  @eq_subst IR (irok v) (tgt C pc d) (fun (t : IR) => Eq XLR (ibind t (fun (o2 : Int) => xlrok (x1 (xjmp o2)))) (xlrok (x1 (xjmp v))))
+    (@eq_symm IR (tgt C pc d) (irok v) ht) (eq_refl (xlrok (x1 (xjmp v))))
+# tgt with the two xstart values supplied.
+theorem tgt_v (C : IL) (pc : Nat) (d : Int) (t a b : Nat) (hin : Eq IR (tgt C pc d) (irok (subNatNat (xstart C t) (xstart C pc))))
+    (ha : Eq Nat (xstart C t) a) (hb : Eq Nat (xstart C pc) b) : Eq IR (tgt C pc d) (irok (subNatNat a b)) :=
+  @eq_subst Nat (xstart C t) a (fun (z : Nat) => Eq IR (tgt C pc d) (irok (subNatNat z b))) ha
+    (@eq_subst Nat (xstart C pc) b (fun (z : Nat) => Eq IR (tgt C pc d) (irok (subNatNat (xstart C t) z))) hb hin)
+theorem xs_step (i : IIns) (t : IL) (m a b : Nat) (h1 : Eq Nat (xLen i) a) (h2 : Eq Nat (xstart t m) b) : Eq Nat (xstart (ilcons i t) (succ m)) (add a b) :=
+  @eq_subst Nat (xLen i) a (fun (z : Nat) => Eq Nat (add (xLen i) (xstart t m)) (add z b)) h1
+    (@eq_congr Nat Nat (xstart t m) b (add (xLen i)) h2)
+theorem low_cons (C : IL) (tail : XL) (i : IIns) (rest : IL) (k : Nat) (b q : XL) (h1 : Eq XLR (lowerI C k i) (xlrok b)) (h2 : Eq XLR (lowerFromF C tail rest (succ k)) (xlrok q)) :
+    Eq XLR (lowerFromF C tail (ilcons i rest) k) (xlrok (xlapp b q)) :=
+  @eq_subst XLR (xlrok b) (lowerI C k i) (fun (r : XLR) => Eq XLR (xbind r (fun (b2 : XL) => xbind (lowerFromF C tail rest (succ k)) (fun (q2 : XL) => xlrok (xlapp b2 q2)))) (xlrok (xlapp b q)))
+    (@eq_symm XLR (lowerI C k i) (xlrok b) h1)
+    (@eq_subst XLR (xlrok q) (lowerFromF C tail rest (succ k)) (fun (r : XLR) => Eq XLR (xbind r (fun (q2 : XL) => xlrok (xlapp b q2))) (xlrok (xlapp b q)))
+      (@eq_symm XLR (lowerFromF C tail rest (succ k)) (xlrok q) h2) (eq_refl (xlrok (xlapp b q))))
+theorem enc_cons (P : XL) (i : XI) (rest : XL) (k : Nat) (b q : Bytes) (h0 : Eq Bit (brOk P k i) yes) (h1 : Eq BR (xenc (relAt P k i) i) (brok b))
+    (h2 : Eq BR (encFromF P rest (succ k)) (brok q)) : Eq BR (encFromF P (xlcons i rest) k) (brok (bsapp b q)) :=
+  @eq_subst Bit yes (brOk P k i) (fun (c : Bit) => Eq BR (pick BR c (bbind (xenc (relAt P k i) i) (fun (b2 : Bytes) => bbind (encFromF P rest (succ k)) (fun (q2 : Bytes) => brok (bsapp b2 q2)))) brerr) (brok (bsapp b q)))
+    (@eq_symm Bit (brOk P k i) yes h0)
+    (@eq_subst BR (brok b) (xenc (relAt P k i) i) (fun (r : BR) => Eq BR (bbind r (fun (b2 : Bytes) => bbind (encFromF P rest (succ k)) (fun (q2 : Bytes) => brok (bsapp b2 q2)))) (brok (bsapp b q)))
+      (@eq_symm BR (xenc (relAt P k i) i) (brok b) h1)
+      (@eq_subst BR (brok q) (encFromF P rest (succ k)) (fun (r : BR) => Eq BR (bbind r (fun (q2 : Bytes) => brok (bsapp b q2))) (brok (bsapp b q)))
+        (@eq_symm BR (encFromF P rest (succ k)) (brok q) h2) (eq_refl (brok (bsapp b q)))))
+
+# W64 as a binary literal, so xle W64 facts never re-unfold pow2N.
+def Wl : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+theorem wl : Eq N W64 Wl := eq_refl Wl
+theorem xleW (c : N) (h : Eq Bit (xle Wl c) no) : Eq Bit (xle W64 c) no :=
+  @eq_subst N Wl W64 (fun (z : N) => Eq Bit (xle z c) no) (@eq_symm N W64 Wl wl) h
