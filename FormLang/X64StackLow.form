@@ -1,0 +1,41 @@
+# Port of FormLang/Backend/X64StackLow.lean: stack slots on low,
+# identity-translated addresses. In progress: pushSlot, popSlot.
+# Lean `r ≠ RSP` is `Eq Bit (neq r RSP) no` (val-based, as Lean Nat).
+# Lean memory equations at address a hold at a physical p with NEq p a
+# (X86Core memory is keyed by N; see the OPEN (model) note in X64Scrub.form).
+import X64DispatchLow
+
+def PushOut : N -> XSt -> Prop := fun (r : N) (t : XSt) => Ex N (fun (p : N) => And (NEq p (nsub (xr t RSP) N8))
+  (And (Eq N (xr (xexec1 (xpush r) t) RSP) (nsub (xr t RSP) N8)) (And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr (xexec1 (xpush r) t) q) (xr t q))
+  (And (Eq Mem (mmem (xm (xexec1 (xpush r) t))) (xupd (mmem (xm t)) p (xr t r))) (Stable t (xexec1 (xpush r) t))))))
+theorem dl_st_stable (s : XSt) (a p v : N) : Stable s (DlSt s a p v) :=
+  @stable_i s (DlSt s a p v) (eq_refl (tlb (xm s))) (eq_refl (cr3 (xm s))) (eq_refl (cpl (xm s))) (eq_refl (smap (xm s))) (eq_refl (ac (xm s))) (eq_refl (pkru (xm s)))
+theorem dl_set_stable (t : XSt) (q v : N) : Stable t (xset t q v) :=
+  @stable_i t (xset t q v) (eq_refl (tlb (xm t))) (eq_refl (cr3 (xm t))) (eq_refl (cpl (xm t))) (eq_refl (smap (xm t))) (eq_refl (ac (xm t))) (eq_refl (pkru (xm t)))
+theorem sl_pick_no (A : Type) (b : Bit) (x y : A) (h : Eq Bit b no) : Eq A (pick A b x y) y :=
+  @eq_subst Bit no b (fun (c : Bit) => Eq A (pick A c x y) y) (@eq_symm Bit b no h) (eq_refl y)
+
+theorem pushSlot (r : N) (t : XSt) (hr : Eq Bit (neq r RSP) no) (h : Hit (xm t) (nsub (xr t RSP) N8) yes) : PushOut r t :=
+  store_g (xset t RSP (nsub (xr t RSP) N8)) RSP r (nsub (xr t RSP) N8) (eq_refl (nsub (xr t RSP) N8)) h (PushOut r t)
+  (fun (p : N) (hp : And (NEq p (nsub (xr t RSP) N8)) (Eq XSt (xexec1 (xst RSP r) (xset t RSP (nsub (xr t RSP) N8)))
+      (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r)))) =>
+  hp (PushOut r t) (fun (ne : NEq p (nsub (xr t RSP) N8)) (e : Eq XSt (xexec1 (xst RSP r) (xset t RSP (nsub (xr t RSP) N8)))
+      (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r))) =>
+  ex_intro (fun (p2 : N) => And (NEq p2 (nsub (xr t RSP) N8))
+    (And (Eq N (xr (xexec1 (xpush r) t) RSP) (nsub (xr t RSP) N8)) (And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr (xexec1 (xpush r) t) q) (xr t q))
+    (And (Eq Mem (mmem (xm (xexec1 (xpush r) t))) (xupd (mmem (xm t)) p2 (xr t r))) (Stable t (xexec1 (xpush r) t)))))) p
+  (@eq_subst XSt (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r)) (xexec1 (xpush r) t)
+    (fun (u : XSt) => And (NEq p (nsub (xr t RSP) N8))
+    (And (Eq N (xr u RSP) (nsub (xr t RSP) N8)) (And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr u q) (xr t q))
+    (And (Eq Mem (mmem (xm u)) (xupd (mmem (xm t)) p (xr t r))) (Stable t u)))))
+    (@eq_symm XSt (xexec1 (xpush r) t) (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r)) e)
+    (@and_intro (NEq p (nsub (xr t RSP) N8)) (And (Eq N (nsub (xr t RSP) N8) (nsub (xr t RSP) N8)) (And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (pick N (neq q RSP) (nsub (xr t RSP) N8) (xr t q)) (xr t q))
+      (And (Eq Mem (xupd (mmem (xm t)) p (pick N (neq r RSP) (nsub (xr t RSP) N8) (xr t r))) (xupd (mmem (xm t)) p (xr t r))) (Stable t (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r)))))) ne
+    (@and_intro (Eq N (nsub (xr t RSP) N8) (nsub (xr t RSP) N8)) (And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (pick N (neq q RSP) (nsub (xr t RSP) N8) (xr t q)) (xr t q))
+      (And (Eq Mem (xupd (mmem (xm t)) p (pick N (neq r RSP) (nsub (xr t RSP) N8) (xr t r))) (xupd (mmem (xm t)) p (xr t r))) (Stable t (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r))))) (eq_refl (nsub (xr t RSP) N8))
+    (@and_intro (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (pick N (neq q RSP) (nsub (xr t RSP) N8) (xr t q)) (xr t q))
+      (And (Eq Mem (xupd (mmem (xm t)) p (pick N (neq r RSP) (nsub (xr t RSP) N8) (xr t r))) (xupd (mmem (xm t)) p (xr t r))) (Stable t (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r))))
+      (fun (q : N) (hq : Eq Bit (neq q RSP) no) => sl_pick_no N (neq q RSP) (nsub (xr t RSP) N8) (xr t q) hq)
+    (@and_intro (Eq Mem (xupd (mmem (xm t)) p (pick N (neq r RSP) (nsub (xr t RSP) N8) (xr t r))) (xupd (mmem (xm t)) p (xr t r))) (Stable t (DlSt (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r)))
+      (@eq_congr N Mem (pick N (neq r RSP) (nsub (xr t RSP) N8) (xr t r)) (xr t r) (xupd (mmem (xm t)) p) (sl_pick_no N (neq r RSP) (nsub (xr t RSP) N8) (xr t r) hr))
+      (stable_trans (dl_set_stable t RSP (nsub (xr t RSP) N8)) (dl_st_stable (xset t RSP (nsub (xr t RSP) N8)) (nsub (xr t RSP) N8) p (xr (xset t RSP (nsub (xr t RSP) N8)) r))))))))))
