@@ -1,0 +1,137 @@
+import Rv64Sem
+
+# Port of Rv64Proof.lean "Shape of lowered instructions" and the state
+# relation: reg_ok, lowerB_li/add/sub/ld/st (inversion of a successful
+# lowerB), Rel, Safe, Rel.rd. (Rel.set/congr and sim_basic follow in Rv64Sim.)
+# Lean `bind_ok` is not needed: each inversion peels the binds with r6_nb_inv.
+
+# Discriminators and injectivity.
+def r6isOk : RLR -> Prop := rlrRec (fun (r : RLR) => Prop) (fun (l : R6L) => Truth) Falsity
+def r6okv : RLR -> R6L := rlrRec (fun (r : RLR) => R6L) (fun (l : R6L) => l) r6nil
+theorem r6_err_ok (L : R6L) (X : Prop) (e : Eq RLR rlerr (rlok L)) : X :=
+  @eq_subst RLR (rlok L) rlerr r6isOk (@eq_symm RLR rlerr (rlok L) e) truth X
+theorem r6_ok_inj (A B : R6L) (e : Eq RLR (rlok A) (rlok B)) : Eq R6L A B := @eq_congr RLR R6L (rlok A) (rlok B) r6okv e
+
+# One `reg` bind (Lean reg_ok + bind_ok).
+def NbG : Nat -> (Nat -> RLR) -> R6L -> Bit -> Prop := fun (r : Nat) (K : Nat -> RLR) (L : R6L) (b : Bit) =>
+  Eq RLR (r6nbind (pick RNR b (rnok (add five r)) rnerr) K) (rlok L) -> And (Holds b) (Eq RLR (K (add five r)) (rlok L))
+theorem r6_nb_inv (r : Nat) (K : Nat -> RLR) (L : R6L) (h : Eq RLR (r6nbind (r6reg r) K) (rlok L)) :
+    And (Le r r6n26) (Eq RLR (K (add five r)) (rlok L)) :=
+  bit_split (leb r r6n26) (NbG r K L)
+    (fun (hy : Holds (leb r r6n26)) (e : Eq RLR (K (add five r)) (rlok L)) => @and_intro (Holds yes) (Eq RLR (K (add five r)) (rlok L)) holds_yes e)
+    (fun (hn : Same (leb r r6n26) no) (e : Eq RLR rlerr (rlok L)) => r6_err_ok L (And (Holds no) (Eq RLR (K (add five r)) (rlok L))) e)
+    h
+theorem reg_ok (r q : Nat) (h : Eq RNR (r6reg r) (rnok q)) : And (Le r r6n26) (Eq Nat q (add five r)) :=
+  and_intro (and_left (r6_nb_inv r (fun (x : Nat) => rlok r6nil) r6nil
+      (@eq_subst RNR (rnok q) (r6reg r) (fun (o : RNR) => Eq RLR (r6nbind o (fun (x : Nat) => rlok r6nil)) (rlok r6nil))
+        (@eq_symm RNR (r6reg r) (rnok q) h) (eq_refl (rlok r6nil)))))
+    (bit_split (leb r r6n26) (fun (b : Bit) => Eq RNR (pick RNR b (rnok (add five r)) rnerr) (rnok q) -> Eq Nat q (add five r))
+      (fun (hy : Holds (leb r r6n26)) (e : Eq RNR (rnok (add five r)) (rnok q)) =>
+        @eq_symm Nat (add five r) q (@eq_congr RNR Nat (rnok (add five r)) (rnok q) (rnrRec (fun (o : RNR) => Nat) (fun (n : Nat) => n) zero) e))
+      (fun (hn : Same (leb r r6n26) no) (e : Eq RNR rnerr (rnok q)) =>
+        @eq_subst RNR (rnok q) rnerr (rnrRec (fun (o : RNR) => Prop) (fun (n : Nat) => Truth) Falsity) (@eq_symm RNR rnerr (rnok q) e) truth (Eq Nat q (add five r)))
+      h)
+
+# A `pick .. rlerr` guard.
+theorem r6_pk_inv (b : Bit) (X : RLR) (L : R6L) (h : Eq RLR (pick RLR b X rlerr) (rlok L)) : And (Holds b) (Eq RLR X (rlok L)) :=
+  bit_split b (fun (c : Bit) => Eq RLR (pick RLR c X rlerr) (rlok L) -> And (Holds c) (Eq RLR X (rlok L)))
+    (fun (hy : Holds b) (e : Eq RLR X (rlok L)) => @and_intro (Holds yes) (Eq RLR X (rlok L)) holds_yes e)
+    (fun (hn : Same b no) (e : Eq RLR rlerr (rlok L)) => r6_err_ok L (And (Holds no) (Eq RLR X (rlok L))) e)
+    h
+
+# ---------------------------------------------------------------------------
+# Inversions of a successful lowerB.
+theorem lowerB_li (rd n : Nat) (L : R6L) (h : Eq RLR (lowerB (li rd n)) (rlok L)) :
+    And (Le rd r6n26) (And (Lt n r6W) (Eq R6L L (liS (add five rd) r6n12 (r6toS64 n)))) :=
+  and_intro (and_left (r6_nb_inv rd (r6kLi n) L (and_right (r6_pk_inv (leb (succ n) r6W) (r6nbind (r6reg rd) (r6kLi n)) L h))))
+    (and_intro (and_left (r6_pk_inv (leb (succ n) r6W) (r6nbind (r6reg rd) (r6kLi n)) L h))
+      (r6_ok_inj L (liS (add five rd) r6n12 (r6toS64 n))
+        (@eq_symm RLR (rlok (liS (add five rd) r6n12 (r6toS64 n))) (rlok L)
+          (and_right (r6_nb_inv rd (r6kLi n) L (and_right (r6_pk_inv (leb (succ n) r6W) (r6nbind (r6reg rd) (r6kLi n)) L h)))))))
+
+# Three-register shape: lowerB b = bind rd (bind a (bind b (ok (F d x y)))).
+def R3K : (Nat -> Nat -> Nat -> R6L) -> Nat -> Nat -> Nat -> RLR := fun (F : Nat -> Nat -> Nat -> R6L) (d a b : Nat) =>
+  r6nbind (r6reg a) (fun (x : Nat) => r6nbind (r6reg b) (fun (y : Nat) => rlok (F d x y)))
+def R3Out : (Nat -> Nat -> Nat -> R6L) -> Nat -> Nat -> Nat -> R6L -> Prop := fun (F : Nat -> Nat -> Nat -> R6L) (rd a b : Nat) (L : R6L) =>
+  And (Le rd r6n26) (And (Le a r6n26) (And (Le b r6n26) (Eq R6L L (F (add five rd) (add five a) (add five b)))))
+theorem r6_inv3 (F : Nat -> Nat -> Nat -> R6L) (rd a b : Nat) (L : R6L)
+    (h : Eq RLR (r6nbind (r6reg rd) (fun (d : Nat) => R3K F d a b)) (rlok L)) : R3Out F rd a b L :=
+  and_intro (and_left (r6_nb_inv rd (fun (d : Nat) => R3K F d a b) L h))
+    (and_intro (and_left (r6_nb_inv a (fun (x : Nat) => r6nbind (r6reg b) (fun (y : Nat) => rlok (F (add five rd) x y))) L
+        (and_right (r6_nb_inv rd (fun (d : Nat) => R3K F d a b) L h))))
+      (and_intro (and_left (r6_nb_inv b (fun (y : Nat) => rlok (F (add five rd) (add five a) y)) L
+          (and_right (r6_nb_inv a (fun (x : Nat) => r6nbind (r6reg b) (fun (y : Nat) => rlok (F (add five rd) x y))) L
+            (and_right (r6_nb_inv rd (fun (d : Nat) => R3K F d a b) L h))))))
+        (r6_ok_inj L (F (add five rd) (add five a) (add five b))
+          (@eq_symm RLR (rlok (F (add five rd) (add five a) (add five b))) (rlok L)
+            (and_right (r6_nb_inv b (fun (y : Nat) => rlok (F (add five rd) (add five a) y)) L
+              (and_right (r6_nb_inv a (fun (x : Nat) => r6nbind (r6reg b) (fun (y : Nat) => rlok (F (add five rd) x y))) L
+                (and_right (r6_nb_inv rd (fun (d : Nat) => R3K F d a b) L h))))))))))
+
+def r6FAdd : Nat -> Nat -> Nat -> R6L := fun (d x y : Nat) => r61 (radd d x y)
+def r6FSub : Nat -> Nat -> Nat -> R6L := fun (d x y : Nat) =>
+  r6cons (rsltu r6TP x y) (r6cons (rsub d x y) (r6cons (raddi r6TP r6TP (negSucc zero)) (r61 (rand d d r6TP))))
+theorem lowerB_add (rd a b : Nat) (L : R6L) (h : Eq RLR (lowerB (iadd rd a b)) (rlok L)) : R3Out r6FAdd rd a b L := r6_inv3 r6FAdd rd a b L h
+theorem lowerB_sub (rd a b : Nat) (L : R6L) (h : Eq RLR (lowerB (isub rd a b)) (rlok L)) : R3Out r6FSub rd a b L := r6_inv3 r6FSub rd a b L h
+
+# Two-register shape (ld: ra then rd; st: ra then rs).
+def R2Out : (Nat -> Nat -> R6L) -> Nat -> Nat -> R6L -> Prop := fun (F : Nat -> Nat -> R6L) (p q : Nat) (L : R6L) =>
+  And (Le p r6n26) (And (Le q r6n26) (Eq R6L L (F (add five p) (add five q))))
+theorem r6_inv2 (F : Nat -> Nat -> R6L) (p q : Nat) (L : R6L)
+    (h : Eq RLR (r6nbind (r6reg p) (fun (x : Nat) => r6nbind (r6reg q) (fun (y : Nat) => rlok (F x y)))) (rlok L)) : R2Out F p q L :=
+  and_intro (and_left (r6_nb_inv p (fun (x : Nat) => r6nbind (r6reg q) (fun (y : Nat) => rlok (F x y))) L h))
+    (and_intro (and_left (r6_nb_inv q (fun (y : Nat) => rlok (F (add five p) y)) L
+        (and_right (r6_nb_inv p (fun (x : Nat) => r6nbind (r6reg q) (fun (y : Nat) => rlok (F x y))) L h))))
+      (r6_ok_inj L (F (add five p) (add five q))
+        (@eq_symm RLR (rlok (F (add five p) (add five q))) (rlok L)
+          (and_right (r6_nb_inv q (fun (y : Nat) => rlok (F (add five p) y)) L
+            (and_right (r6_nb_inv p (fun (x : Nat) => r6nbind (r6reg q) (fun (y : Nat) => rlok (F x y))) L h)))))))
+# F a d for ld (a = home of ra, d = home of rd); F a s for st.
+def r6FLd : Nat -> Nat -> R6L := fun (a d : Nat) => r6cons (rslli r6TP a three) (r6cons (radd r6TP r6TP r6GP) (r61 (rld d r6TP)))
+def r6FSt : Nat -> Nat -> R6L := fun (a s : Nat) => r6cons (rslli r6TP a three) (r6cons (radd r6TP r6TP r6GP) (r61 (rsd s r6TP)))
+theorem lowerB_ld (rd ra : Nat) (L : R6L) (h : Eq RLR (lowerB (ld rd ra)) (rlok L)) : R2Out r6FLd ra rd L := r6_inv2 r6FLd ra rd L h
+theorem lowerB_st (ra rs : Nat) (L : R6L) (h : Eq RLR (lowerB (st ra rs)) (rlok L)) : R2Out r6FSt ra rs L := r6_inv2 r6FSt ra rs L h
+theorem lowerB_fence (L : R6L) (h : Eq RLR (lowerB fence) (rlok L)) : Eq R6L L (r61 rsfence) :=
+  r6_ok_inj L (r61 rsfence) (@eq_symm RLR (rlok (r61 rsfence)) (rlok L) h)
+theorem lowerB_ldw (k : SW) (rd ra : Nat) (L : R6L) (X : Prop) (h : Eq RLR (lowerB (ldw k rd ra)) (rlok L)) : X := r6_err_ok L X h
+theorem lowerB_stw (k : SW) (ra rs : Nat) (L : R6L) (X : Prop) (h : Eq RLR (lowerB (stw k ra rs)) (rlok L)) : X := r6_err_ok L X h
+
+# ---------------------------------------------------------------------------
+# State relation and per-step side conditions.
+def Rel : Nat -> Nat -> MSt -> RSt -> Prop := fun (gp N : Nat) (s : MSt) (t : RSt) =>
+  And (Eq Nat (rsx t three) gp)
+  (And (forall (r : Nat), Le r r6n26 -> Eq Nat (rsx t (add five r)) (sregs s r))
+  (And (forall (r : Nat), Le r r6n26 -> Lt (sregs s r) r6W)
+  (And (forall (a : Nat), Lt a N -> Eq Nat (rsm t (add gp (mul eight a))) (smem s a))
+  (And (forall (a : Nat), Lt a N -> Lt (smem s a) r6W)
+       (Le (add gp (mul eight N)) r6W)))))
+def Safe : Nat -> Instr -> MSt -> Prop := fun (N : Nat) (i : Instr) (s : MSt) => instrRec (fun (x : Instr) => Prop)
+  (fun (b : Basic) => basicRec (fun (y : Basic) => Prop)
+    (fun (rd n : Nat) => Truth)
+    (fun (rd a b : Nat) => Lt (add (sregs s a) (sregs s b)) r6W)
+    (fun (rd a b : Nat) => Truth)
+    (fun (rd ra : Nat) => Lt (sregs s ra) N)
+    (fun (ra rs : Nat) => Lt (sregs s ra) N)
+    Truth (fun (k : SW) (rd ra : Nat) => Truth) (fun (k : SW) (ra rs : Nat) => Truth) b)
+  (fun (r : Nat) (d : Int) => Truth) (fun (d : Int) => Truth) i
+
+theorem r6_home_nz (r : Nat) : Same (isZero (add five r)) no :=
+  natInd (fun (k : Nat) => Same (isZero (add five k)) no) (fun (P : Bit -> Prop) (p : P no) => p)
+    (fun (k : Nat) (ih : Same (isZero (add five k)) no) (P : Bit -> Prop) (p : P no) => p) r
+def RelReg : Nat -> MSt -> RSt -> Prop := fun (N : Nat) (s : MSt) (t : RSt) => forall (r : Nat), Le r r6n26 -> Eq Nat (rsx t (add five r)) (sregs s r)
+def RelRest : Nat -> Nat -> MSt -> RSt -> Prop := fun (gp N : Nat) (s : MSt) (t : RSt) =>
+  And (forall (r : Nat), Le r r6n26 -> Lt (sregs s r) r6W)
+  (And (forall (a : Nat), Lt a N -> Eq Nat (rsm t (add gp (mul eight a))) (smem s a))
+  (And (forall (a : Nat), Lt a N -> Lt (smem s a) r6W)
+       (Le (add gp (mul eight N)) r6W)))
+theorem rel_reg (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : RelReg N s t :=
+  @and_left (RelReg N s t) (RelRest gp N s t) (@and_right (Eq Nat (rsx t three) gp) (And (RelReg N s t) (RelRest gp N s t)) h)
+theorem rel_rd (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) (r : Nat) (hr : Le r r6n26) :
+    Eq Nat (rsrd t (add five r)) (sregs s r) :=
+  @eq_trans Nat (rsrd t (add five r)) (rsx t (add five r)) (sregs s r) (rd_nz t (add five r) (r6_home_nz r))
+    (rel_reg gp N s t h r hr)
+
+# Instances.
+theorem r6_ex_inv_add : R3Out r6FAdd zero one two (r61 (radd five six seven)) :=
+  lowerB_add zero one two (r61 (radd five six seven)) (eq_refl (rlok (r61 (radd five six seven))))
+theorem r6_ex_inv_ld : R2Out r6FLd one zero (r6FLd six five) := lowerB_ld zero one (r6FLd six five) (eq_refl (rlok (r6FLd six five)))
