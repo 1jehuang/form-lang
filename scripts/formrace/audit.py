@@ -60,7 +60,7 @@ PORTED = {
     S + 'KTrace.total': ('NatKTraceTotal', 'kt_total_t', 'RBAll qs is Lean Request typing'),
     S + 'KTrace.noninterference': ('NatKTrace', 'kt_noninterference', 'Ext hypotheses'),
     S + 'KAccess.guest_prefix': ('NatKAccess', 'guest_prefix', ''),
-    S + 'KAccess.reset_prefix': ('NatKAccess', 'reset_prefix', 'both conjuncts as WrOK'),
+    S + 'KAccess.reset_prefix': ('NatKAccessReset', 'reset_prefix', 'both conjuncts as WrOK'),
     S + 'KAdmission.transition_spec': ('KAdmission', 'transition_spec', ''),
     S + 'KAdmission.Frame.other': ('KAdmissionSafe', 'ka_other', ''),
     'FormLang.Backend.X64.Dispatch.exactObject': ('X64DispatchObj', 'disp_exactObject', 'any symbol name'),
