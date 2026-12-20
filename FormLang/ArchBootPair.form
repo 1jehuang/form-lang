@@ -1,0 +1,324 @@
+import ArchConcurrent
+import ArchBootDispatch
+import BinNeq
+
+# Port of FormLang/Architecture/BootPair.lean: supervisor call boundary for the
+# fixed two-job ELF. Lean Bool is Bit (true = yes). Lean `slot i = token i / 8`
+# is the binary constant with token = 8 * slot (bp_token_slot, exact division),
+# result = 0x101130 / 8 likewise (bp_result_word). The Lean Component/Observer
+# structures are ArchConcurrent's unbundled families (bp_init .. bp_prog).
+# PROVED (Lean statements): distinct outside localSpec (initial, preserve) post
+#   system (impl = checked, stable) compatible linked lifecycle tenant
+#   (initial, simulate) no_resurrection decision. linked's composed preserve
+#   (bp_cpreserve) needs no Classical: equality on Bit is decided (bp_dec).
+# OPEN (moved to the PairedImage port, needs the KBootPages image reader in
+#   Form): initialWord check initialized.
+
+def bpS13 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def bpS09 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def bpR : N := (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def bp_slotN : Bit -> N := fun (i : Bit) => pick N i bpS13 bpS09
+def bp_tokenN : Bit -> N := fun (i : Bit) => n0 (n0 (n0 (bp_slotN i)))
+def bp_slot : Bit -> Nat := fun (i : Bit) => val (bp_slotN i)
+def bp_token : Bit -> Nat := fun (i : Bit) => val (bp_tokenN i)
+def bp_result : Nat := val bpR
+
+theorem bp_token_lit : And (Eq N (bp_tokenN yes) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) (Eq N (bp_tokenN no) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) :=
+  @and_intro (Eq N (bp_tokenN yes) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) (Eq N (bp_tokenN no) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) (eq_refl (bp_tokenN yes)) (eq_refl (bp_tokenN no))
+theorem bp_token_slot (i : Bit) : Eq Nat (bp_token i) (twice (twice (twice (bp_slot i)))) := eq_refl (bp_token i)
+theorem bp_result_word : Eq Nat (twice (twice (twice bp_result))) (val (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) := eq_refl (val (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))))))
+
+theorem bp_nne (a b : N) (h : Holds (notB (neq a b))) : Not (Eq Nat (val a) (val b)) :=
+  fun (e : Eq Nat (val a) (val b)) => tb_no_false (@eq_subst Bit (neq a b) yes (fun (z : Bit) => Holds (notB z)) (tb_neq_complete a b e) h) Falsity
+theorem bp_distinct : forall (i : Bit), Not (Eq Nat (bp_slot (notB i)) (bp_slot i)) :=
+  bitInd (fun (i : Bit) => Not (Eq Nat (bp_slot (notB i)) (bp_slot i))) (bp_nne bpS09 bpS13 decide) (bp_nne bpS13 bpS09 decide)
+theorem bp_outside : forall (i : Bit), Not (Eq Nat (bp_slot i) bp_result) :=
+  bitInd (fun (i : Bit) => Not (Eq Nat (bp_slot i) bp_result)) (bp_nne bpS13 bpR decide) (bp_nne bpS09 bpR decide)
+theorem bp_token_ne : forall (i : Bit), Not (Eq Nat (bp_token i) zero) :=
+  bitInd (fun (i : Bit) => Not (Eq Nat (bp_token i) zero)) (bp_nne (bp_tokenN yes) nz decide) (bp_nne (bp_tokenN no) nz decide)
+
+def bp_resume : Bit -> Bit -> Nat := fun (i keep : Bit) => pick Nat keep (bp_token i) zero
+def bp_abi : MSt -> Bit -> Bit -> Prop := fun (s : MSt) (i keep : Bit) =>
+  And (Eq Nat (sregs s zero) (bp_slot i)) (And (Eq Nat (sregs s one) (bp_slot (notB i))) (And (Eq Nat (sregs s two) (bp_resume i keep)) (Eq Nat (sregs s three) bp_result)))
+def bp_Live : MSt -> Bit -> Prop := fun (s : MSt) (i : Bit) => Eq Nat (smem s (bp_slot i)) (bp_token i)
+
+# localSpec i
+def bp_init : Bit -> MSt -> Prop := fun (i : Bit) (s : MSt) => bp_Live s i
+def bp_safe : Bit -> MSt -> Prop := fun (i : Bit) (s : MSt) => Or (bp_Live s i) (Eq Nat (smem s (bp_slot i)) zero)
+def bp_enabled : Bit -> MSt -> Bit -> Prop := fun (i : Bit) (s : MSt) (keep : Bit) => And (bp_Live s i) (bp_abi s i keep)
+def bp_price : MSt -> Bit -> Cost := fun (s : MSt) (i : Bit) => dprice bd_selected (beq (smem s (bp_slot (notB i))) zero)
+def bp_Frame : MSt -> MSt -> Bit -> Prop := fun (s t : MSt) (i : Bit) =>
+  forall (j : Nat), Not (Eq Nat j (bp_slot i)) -> Not (Eq Nat j bp_result) -> Eq Nat (smem t j) (smem s j)
+def bp_next : Bit -> MSt -> Bit -> MSt -> Cost -> Prop := fun (i : Bit) (s : MSt) (keep : Bit) (t : MSt) (c : Cost) =>
+  And (Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i))))
+    (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i)))))
+def bp_view : Bit -> MSt -> MSt := fun (i : Bit) (s : MSt) => s
+def bp_rely : Bit -> MSt -> MSt -> Prop := fun (i : Bit) (s t : MSt) => Eq Nat (smem t (bp_slot i)) (smem s (bp_slot i))
+def bp_prog : Bit -> Bit -> Stmt := fun (i keep : Bit) => bd_dispatch
+
+theorem bp_inl {P Q : Prop} (p : P) : Or P Q := fun (R : Prop) (f : P -> R) (g : Q -> R) => f p
+theorem bp_inr {P Q : Prop} (q : Q) : Or P Q := fun (R : Prop) (f : P -> R) (g : Q -> R) => g q
+
+theorem bp_initial (i : Bit) : SpecInitial MSt (bp_init i) (bp_safe i) :=
+  fun (s : MSt) (h : bp_Live s i) => @bp_inl (bp_Live s i) (Eq Nat (smem s (bp_slot i)) zero) h
+theorem bp_preserve (i : Bit) : SpecPreserve MSt Bit (bp_enabled i) (bp_next i) (bp_safe i) :=
+  fun (s : MSt) (keep : Bit) (t : MSt) (c : Cost) (hs : bp_safe i s) (he : bp_enabled i s keep) (hn : bp_next i s keep t c) =>
+    bitInd (fun (k : Bit) => Eq Nat (smem t (bp_slot i)) (bp_resume i k) -> bp_safe i t)
+      (fun (e : Eq Nat (smem t (bp_slot i)) (bp_token i)) => @bp_inl (bp_Live t i) (Eq Nat (smem t (bp_slot i)) zero) e)
+      (fun (e : Eq Nat (smem t (bp_slot i)) zero) => @bp_inr (bp_Live t i) (Eq Nat (smem t (bp_slot i)) zero) e)
+      keep (@and_left (Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i))))
+    (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))))) hn)
+
+theorem bp_upd_same (m : Heap) (a v : Nat) : Eq Nat (upd m a v a) v := pick_t Nat (beq a a) v (m a) (beq_refl a)
+theorem bp_upd_other (m : Heap) (a v k : Nat) (ne : Not (Eq Nat a k)) : Eq Nat (upd m a v k) (m k) := pick_f Nat (beq a k) v (m k) (bd_beq_no a k ne)
+theorem bp_ne_sym {a b : Nat} (ne : Not (Eq Nat a b)) : Not (Eq Nat b a) := fun (e : Eq Nat b a) => ne (@eq_symm Nat b a e)
+
+def BpFp : Heap -> Heap -> Nat -> Nat -> Nat -> Nat -> Prop := fun (m mt : Heap) (a b r v : Nat) =>
+  And (Eq Nat (mt a) v) (And (Eq Nat (mt b) (m b)) (And (Eq Nat (mt r) (dchoose v (m b)))
+    (forall (j : Nat), Not (Eq Nat j a) -> Not (Eq Nat j r) -> Eq Nat (mt j) (m j))))
+theorem bp_fp (m mt : Heap) (a b r v : Nat) (hab : Not (Eq Nat a b)) (har : Not (Eq Nat a r)) (hbr : Not (Eq Nat b r))
+    (h : Eq Heap mt (upd (upd m a v) r (dchoose v (m b)))) : BpFp m mt a b r v :=
+  @and_intro (Eq Nat (mt a) v) (And (Eq Nat (mt b) (m b)) (And (Eq Nat (mt r) (dchoose v (m b))) (forall (j : Nat), Not (Eq Nat j a) -> Not (Eq Nat j r) -> Eq Nat (mt j) (m j))))
+    (@eq_trans Nat (mt a) (upd (upd m a v) r (dchoose v (m b)) a) v (h (fun (H : Heap) => Eq Nat (mt a) (H a)) (eq_refl (mt a)))
+      (@eq_trans Nat (upd (upd m a v) r (dchoose v (m b)) a) (upd m a v a) v (bp_upd_other (upd m a v) r (dchoose v (m b)) a (bp_ne_sym har)) (bp_upd_same m a v)))
+    (@and_intro (Eq Nat (mt b) (m b)) (And (Eq Nat (mt r) (dchoose v (m b))) (forall (j : Nat), Not (Eq Nat j a) -> Not (Eq Nat j r) -> Eq Nat (mt j) (m j)))
+      (@eq_trans Nat (mt b) (upd (upd m a v) r (dchoose v (m b)) b) (m b) (h (fun (H : Heap) => Eq Nat (mt b) (H b)) (eq_refl (mt b)))
+        (@eq_trans Nat (upd (upd m a v) r (dchoose v (m b)) b) (upd m a v b) (m b) (bp_upd_other (upd m a v) r (dchoose v (m b)) b (bp_ne_sym hbr)) (bp_upd_other m a v b hab)))
+      (@and_intro (Eq Nat (mt r) (dchoose v (m b))) (forall (j : Nat), Not (Eq Nat j a) -> Not (Eq Nat j r) -> Eq Nat (mt j) (m j))
+        (@eq_trans Nat (mt r) (upd (upd m a v) r (dchoose v (m b)) r) (dchoose v (m b)) (h (fun (H : Heap) => Eq Nat (mt r) (H r)) (eq_refl (mt r))) (bp_upd_same (upd m a v) r (dchoose v (m b))))
+        (fun (j : Nat) (hja : Not (Eq Nat j a)) (hjr : Not (Eq Nat j r)) =>
+          @eq_trans Nat (mt j) (upd (upd m a v) r (dchoose v (m b)) j) (m j) (h (fun (H : Heap) => Eq Nat (mt j) (H j)) (eq_refl (mt j)))
+            (@eq_trans Nat (upd (upd m a v) r (dchoose v (m b)) j) (upd m a v j) (m j) (bp_upd_other (upd m a v) r (dchoose v (m b)) j (bp_ne_sym hjr)) (bp_upd_other m a v j (bp_ne_sym hja))))))
+
+theorem bp_fp_rw (m mt : Heap) (r0 r1 r2 r3 a b r v : Nat) (e0 : Eq Nat r0 a) (e1 : Eq Nat r1 b) (e2 : Eq Nat r2 v) (e3 : Eq Nat r3 r)
+    (h : Eq Heap mt (upd (upd m r0 r2) r3 (dchoose r2 (m r1)))) : Eq Heap mt (upd (upd m a v) r (dchoose v (m b))) :=
+  @eq_subst Nat r3 r (fun (z : Nat) => Eq Heap mt (upd (upd m a v) z (dchoose v (m b)))) e3
+    (@eq_subst Nat r2 v (fun (z : Nat) => Eq Heap mt (upd (upd m a z) r3 (dchoose z (m b)))) e2
+      (@eq_subst Nat r1 b (fun (z : Nat) => Eq Heap mt (upd (upd m a r2) r3 (dchoose r2 (m z)))) e1
+        (@eq_subst Nat r0 a (fun (z : Nat) => Eq Heap mt (upd (upd m z r2) r3 (dchoose r2 (m r1)))) e0 h)))
+
+theorem bp_post (s t : MSt) (i keep : Bit) (c : Cost) (args : bp_abi s i keep) (hc : Eq Cost c (bp_price s i)) (h : bd_footprint s t) : bp_next i s keep t c :=
+  args (bp_next i s keep t c) (fun (ea : Eq Nat (sregs s zero) (bp_slot i)) (r1 : And (Eq Nat (sregs s one) (bp_slot (notB i))) (And (Eq Nat (sregs s two) (bp_resume i keep)) (Eq Nat (sregs s three) bp_result))) =>
+  r1 (bp_next i s keep t c) (fun (eb : Eq Nat (sregs s one) (bp_slot (notB i))) (r2 : And (Eq Nat (sregs s two) (bp_resume i keep)) (Eq Nat (sregs s three) bp_result)) =>
+  r2 (bp_next i s keep t c) (fun (ec : Eq Nat (sregs s two) (bp_resume i keep)) (ed : Eq Nat (sregs s three) bp_result) =>
+    bp_fp (smem s) (smem t) (bp_slot i) (bp_slot (notB i)) bp_result (bp_resume i keep) (bp_ne_sym (bp_distinct i)) (bp_outside i) (bp_outside (notB i))
+        (bp_fp_rw (smem s) (smem t) (sregs s zero) (sregs s one) (sregs s two) (sregs s three) (bp_slot i) (bp_slot (notB i)) bp_result (bp_resume i keep) ea eb ec ed h)
+     (bp_next i s keep t c) (fun (f1 : Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (hg : And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (bp_Frame s t i))) =>
+    hg (bp_next i s keep t c) (fun (f2 : Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (hg2 : And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (bp_Frame s t i)) =>
+    hg2 (bp_next i s keep t c) (fun (f3 : Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (f4 : bp_Frame s t i) =>
+      @and_intro (Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))))) f1
+        (@and_intro (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i)))) f2
+          (@and_intro (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))) f3
+            (@and_intro (bp_Frame s t i) (Eq Cost c (bp_price s i)) f4 hc)))))))))
+
+# system i: impl (Lean `checked`) and stable.
+theorem bp_impl (i : Bit) : Certified MSt Bit (bp_enabled i) (bp_next i) (bp_safe i) (bp_view i) (bp_prog i) :=
+  fun (s : MSt) (keep : Bit) (hs : bp_safe i s) (he : bp_enabled i s keep) =>
+    have args : bp_abi s i keep := @and_right (bp_Live s i) (bp_abi s i keep) he;
+    have ea : Eq Nat (sregs s zero) (bp_slot i) := @and_left (Eq Nat (sregs s zero) (bp_slot i)) (And (Eq Nat (sregs s one) (bp_slot (notB i))) (And (Eq Nat (sregs s two) (bp_resume i keep)) (Eq Nat (sregs s three) bp_result))) args;
+    have eb : Eq Nat (sregs s one) (bp_slot (notB i)) := @and_left (Eq Nat (sregs s one) (bp_slot (notB i))) (And (Eq Nat (sregs s two) (bp_resume i keep)) (Eq Nat (sregs s three) bp_result)) (@and_right (Eq Nat (sregs s zero) (bp_slot i)) (And (Eq Nat (sregs s one) (bp_slot (notB i))) (And (Eq Nat (sregs s two) (bp_resume i keep)) (Eq Nat (sregs s three) bp_result))) args);
+    have sep : bd_separated s := fun (e : Eq Nat (sregs s one) (sregs s zero)) =>
+      bp_distinct i (@eq_trans Nat (bp_slot (notB i)) (sregs s one) (bp_slot i) (@eq_symm Nat (sregs s one) (bp_slot (notB i)) eb) (@eq_trans Nat (sregs s one) (sregs s zero) (bp_slot i) e ea));
+    have hc : Eq Cost (dprice bd_selected (emptyOf s)) (bp_price s i) :=
+      @eq_subst Nat (sregs s one) (bp_slot (notB i)) (fun (z : Nat) => Eq Cost (dprice bd_selected (emptyOf s)) (dprice bd_selected (beq (smem s z) zero))) eb (eq_refl (dprice bd_selected (emptyOf s)));
+    fun (Z : Prop) (k : forall (t : MSt), Ex Cost (fun (c : Cost) => And (Eval bd_dispatch s t c) (bp_next i s keep t c)) -> Z) =>
+      selected_eval s sep Z (fun (t : MSt) (w : And (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (SelR s t)) =>
+        k t (@ex_intro Cost (fun (c : Cost) => And (Eval bd_dispatch s t c) (bp_next i s keep t c)) (dprice bd_selected (emptyOf s))
+          (@and_intro (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (bp_next i s keep t (dprice bd_selected (emptyOf s)))
+            (@and_left (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (SelR s t) w)
+            (bp_post s t i keep (dprice bd_selected (emptyOf s)) args hc
+              (@and_left (bd_footprint s t) (And (bd_separated t) (Eq Heap (sregs t) (upd (sregs s) dn16 (smem s (sregs s one))))) (@and_right (Eval bd_dispatch s t (dprice bd_selected (emptyOf s))) (SelR s t) w))))))
+
+theorem bp_stable (i : Bit) (s t : MSt) (hs : bp_safe i s) (h : bp_rely i s t) : bp_safe i t :=
+  hs (bp_safe i t)
+    (fun (l : bp_Live s i) => @bp_inl (bp_Live t i) (Eq Nat (smem t (bp_slot i)) zero) (@eq_trans Nat (smem t (bp_slot i)) (smem s (bp_slot i)) (bp_token i) h l))
+    (fun (z : Eq Nat (smem s (bp_slot i)) zero) => @bp_inr (bp_Live t i) (Eq Nat (smem t (bp_slot i)) zero) (@eq_trans Nat (smem t (bp_slot i)) (smem s (bp_slot i)) zero h z))
+
+theorem bp_other : forall (j a : Bit), Not (Eq Bit j a) -> Eq Bit j (notB a) :=
+  bitInd (fun (j : Bit) => forall (a : Bit), Not (Eq Bit j a) -> Eq Bit j (notB a))
+    (bitInd (fun (a : Bit) => Not (Eq Bit yes a) -> Eq Bit yes (notB a)) (fun (ne : Not (Eq Bit yes yes)) => ne (eq_refl yes) (Eq Bit yes no)) (fun (ne : Not (Eq Bit yes no)) => eq_refl yes))
+    (bitInd (fun (a : Bit) => Not (Eq Bit no a) -> Eq Bit no (notB a)) (fun (ne : Not (Eq Bit no yes)) => eq_refl no) (fun (ne : Not (Eq Bit no no)) => ne (eq_refl no) (Eq Bit no yes)))
+theorem bp_dec : forall (i j : Bit), Or (Eq Bit i j) (Not (Eq Bit i j)) :=
+  bitInd (fun (i : Bit) => forall (j : Bit), Or (Eq Bit i j) (Not (Eq Bit i j)))
+    (bitInd (fun (j : Bit) => Or (Eq Bit yes j) (Not (Eq Bit yes j))) (@bp_inl (Eq Bit yes yes) (Not (Eq Bit yes yes)) (eq_refl yes)) (@bp_inr (Eq Bit yes no) (Not (Eq Bit yes no)) (fun (e : Eq Bit yes no) => yes_ne_no e)))
+    (bitInd (fun (j : Bit) => Or (Eq Bit no j) (Not (Eq Bit no j))) (@bp_inr (Eq Bit no yes) (Not (Eq Bit no yes)) (fun (e : Eq Bit no yes) => yes_ne_no (@eq_symm Bit no yes e))) (@bp_inl (Eq Bit no no) (Not (Eq Bit no no)) (eq_refl no)))
+
+def bpSafe : MSt -> Prop := cc_Safe Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog
+def bpInit : MSt -> Prop := cc_Init Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog
+def bpEnabled : MSt -> Prod Bit Bit -> Prop := cc_Enabled Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog
+def bpStep : MSt -> Prod Bit Bit -> MSt -> Cost -> Prop := cc_Step Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog
+def bpNext : MSt -> Prod Bit Bit -> MSt -> Cost -> Prop := cc_next Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog
+def bpProg : Prod Bit Bit -> Stmt := cc_prog Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog
+
+theorem bp_n2 (i : Bit) (s : MSt) (keep : Bit) (t : MSt) (c : Cost) (hn : bp_next i s keep t c) : Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i))) :=
+  hn (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (fun (a : Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (b : And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))))) =>
+    @and_left (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i)))) b)
+theorem bp_n3 (i : Bit) (s : MSt) (keep : Bit) (t : MSt) (c : Cost) (hn : bp_next i s keep t c) : Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i)))) :=
+  hn (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (fun (a : Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (b : And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))))) =>
+    b (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (fun (b1 : Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (b2 : And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i)))) =>
+      @and_left (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))) b2))
+theorem bp_n4 (i : Bit) (s : MSt) (keep : Bit) (t : MSt) (c : Cost) (hn : bp_next i s keep t c) : bp_Frame s t i :=
+  hn (bp_Frame s t i) (fun (a : Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (b : And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))))) =>
+    b (bp_Frame s t i) (fun (b1 : Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (b2 : And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i)))) =>
+      b2 (bp_Frame s t i) (fun (b3 : Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (b4 : And (bp_Frame s t i) (Eq Cost c (bp_price s i))) => @and_left (bp_Frame s t i) (Eq Cost c (bp_price s i)) b4)))
+theorem bp_n1 (i : Bit) (s : MSt) (keep : Bit) (t : MSt) (c : Cost) (hn : bp_next i s keep t c) : Eq Nat (smem t (bp_slot i)) (bp_resume i keep) :=
+  @and_left (Eq Nat (smem t (bp_slot i)) (bp_resume i keep)) (And (Eq Nat (smem t (bp_slot (notB i))) (smem s (bp_slot (notB i)))) (And (Eq Nat (smem t bp_result) (dchoose (bp_resume i keep) (smem s (bp_slot (notB i))))) (And (bp_Frame s t i) (Eq Cost c (bp_price s i))))) hn
+
+theorem bp_refine (s t : MSt) (e : Prod Bit Bit) (c : Cost) (hs : bp_safe (fst Bit Bit e) s) (he : bpEnabled s e) (hrun : bpStep s e t c) :
+    And (bp_next (fst Bit Bit e) s (snd Bit Bit e) t c) (bp_safe (fst Bit Bit e) t) :=
+  implements_refines MSt Bit (bp_enabled (fst Bit Bit e)) (bp_next (fst Bit Bit e)) (bp_safe (fst Bit Bit e)) (bp_preserve (fst Bit Bit e)) (bp_view (fst Bit Bit e)) (bp_prog (fst Bit Bit e)) (bp_impl (fst Bit Bit e)) s t (snd Bit Bit e) c hs he hrun
+
+theorem bp_compatible : cc_Compatible Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog :=
+  fun (s : MSt) (e : Prod Bit Bit) (t : MSt) (c : Cost) (hs : bpSafe s) (he : bpEnabled s e) (hrun : bpStep s e t c) (j : Bit) (ne : Not (Eq Bit j (fst Bit Bit e))) =>
+    @eq_subst Bit (notB (fst Bit Bit e)) j (fun (z : Bit) => bp_rely z s t) (@eq_symm Bit j (notB (fst Bit Bit e)) (bp_other j (fst Bit Bit e) ne))
+      (bp_n2 (fst Bit Bit e) s (snd Bit Bit e) t c (@and_left (bp_next (fst Bit Bit e) s (snd Bit Bit e) t c) (bp_safe (fst Bit Bit e) t) (bp_refine s t e c (hs (fst Bit Bit e)) he hrun)))
+
+theorem bp_linked : Certified MSt (Prod Bit Bit) bpEnabled bpNext bpSafe (fun (s : MSt) => s) bpProg :=
+  cc_link Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog bp_initial bp_preserve bp_impl bp_stable bp_compatible
+theorem bp_cpreserve : SpecPreserve MSt (Prod Bit Bit) bpEnabled bpNext bpSafe :=
+  cc_preserve Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog bp_initial bp_preserve bp_impl bp_stable bp_dec
+theorem bp_cinitial : SpecInitial MSt bpInit bpSafe := cc_initial Bit MSt Bit bp_init bp_enabled bp_next bp_safe bp_view bp_rely bp_prog bp_initial bp_preserve bp_impl bp_stable
+
+# lifecycle: a job may retire once.
+def lc_init : Nat -> Prop := fun (x : Nat) => Not (Eq Nat x zero)
+def lc_safe : Nat -> Prop := fun (x : Nat) => Truth
+def lc_enabled : Nat -> Bit -> Prop := fun (x : Nat) (keep : Bit) => Not (Eq Nat x zero)
+def lc_next : Nat -> Bit -> Nat -> Cost -> Prop := fun (x : Nat) (keep : Bit) (y : Nat) (c : Cost) => Eq Nat y (pick Nat keep x zero)
+theorem lc_initial : SpecInitial Nat lc_init lc_safe := fun (x : Nat) (h : lc_init x) => truth
+theorem lc_preserve : SpecPreserve Nat Bit lc_enabled lc_next lc_safe := fun (x : Nat) (k : Bit) (y : Nat) (c : Cost) (h : Truth) (e : lc_enabled x k) (n : lc_next x k y c) => truth
+
+# tenant i: view, label, initial, simulate.
+def bp_oview : Bit -> MSt -> Nat := fun (i : Bit) (s : MSt) => smem s (bp_slot i)
+def bp_label : Bit -> Prod Bit Bit -> Option Bit := fun (i : Bit) (e : Prod Bit Bit) => pick (Option Bit) (beqB i (fst Bit Bit e)) (some Bit (snd Bit Bit e)) (none Bit)
+theorem bp_tenant_initial (i : Bit) (s : MSt) (hs : bpInit s) : lc_init (bp_oview i s) :=
+  fun (z : Eq Nat (smem s (bp_slot i)) zero) => bp_token_ne i (@eq_trans Nat (bp_token i) (smem s (bp_slot i)) zero (@eq_symm Nat (smem s (bp_slot i)) (bp_token i) (hs i)) z)
+
+theorem bp_sim_same (a k : Bit) (s t : MSt) (c : Cost) (he : bp_enabled a s k) (hn : bp_next a s k t c) :
+    And (lc_enabled (bp_oview a s) k) (lc_next (bp_oview a s) k (bp_oview a t) c) :=
+  have live : bp_Live s a := @and_left (bp_Live s a) (bp_abi s a k) he;
+  @and_intro (lc_enabled (bp_oview a s) k) (lc_next (bp_oview a s) k (bp_oview a t) c)
+    (fun (z : Eq Nat (smem s (bp_slot a)) zero) => bp_token_ne a (@eq_trans Nat (bp_token a) (smem s (bp_slot a)) zero (@eq_symm Nat (smem s (bp_slot a)) (bp_token a) live) z))
+    (@eq_subst Nat (bp_token a) (smem s (bp_slot a)) (fun (z : Nat) => Eq Nat (smem t (bp_slot a)) (pick Nat k z zero)) (@eq_symm Nat (smem s (bp_slot a)) (bp_token a) live) (bp_n1 a s k t c hn))
+
+def BpSim : Bit -> Prod Bit Bit -> Prop := fun (i : Bit) (e : Prod Bit Bit) => forall (s t : MSt) (c : Cost), bpSafe s -> bpEnabled s e -> bpNext s e t c ->
+  cc_obs Nat Bit lc_enabled lc_next (bp_oview i) (bp_label i e) s t c
+theorem bp_sim_eq (a k : Bit) : BpSim a (pair Bit Bit a k) -> BpSim a (pair Bit Bit a k) := fun (h : BpSim a (pair Bit Bit a k)) => h
+theorem bp_sim_case_same (a k : Bit) (hb : Eq Bit (beqB a a) yes) (s t : MSt) (c : Cost) (hs : bpSafe s) (he : bp_enabled a s k) (hn : And (bp_next a s k t c) (forall (j : Bit), Not (Eq Bit j a) -> bp_rely j s t)) :
+    cc_obs Nat Bit lc_enabled lc_next (bp_oview a) (pick (Option Bit) (beqB a a) (some Bit k) (none Bit)) s t c :=
+  @eq_subst Bit yes (beqB a a) (fun (z : Bit) => cc_obs Nat Bit lc_enabled lc_next (bp_oview a) (pick (Option Bit) z (some Bit k) (none Bit)) s t c) (@eq_symm Bit (beqB a a) yes hb)
+    (bp_sim_same a k s t c he (@and_left (bp_next a s k t c) (forall (j : Bit), Not (Eq Bit j a) -> bp_rely j s t) hn))
+theorem bp_sim_case_diff (i a k : Bit) (hb : Eq Bit (beqB i a) no) (ne : Not (Eq Bit i a)) (s t : MSt) (c : Cost) (hn : And (bp_next a s k t c) (forall (j : Bit), Not (Eq Bit j a) -> bp_rely j s t)) :
+    cc_obs Nat Bit lc_enabled lc_next (bp_oview i) (pick (Option Bit) (beqB i a) (some Bit k) (none Bit)) s t c :=
+  @eq_subst Bit no (beqB i a) (fun (z : Bit) => cc_obs Nat Bit lc_enabled lc_next (bp_oview i) (pick (Option Bit) z (some Bit k) (none Bit)) s t c) (@eq_symm Bit (beqB i a) no hb)
+    (@and_right (bp_next a s k t c) (forall (j : Bit), Not (Eq Bit j a) -> bp_rely j s t) hn i ne)
+
+theorem bp_tenant_simulate (i : Bit) : forall (e : Prod Bit Bit), BpSim i e :=
+  prodInd Bit Bit (fun (e : Prod Bit Bit) => BpSim i e) (fun (a k : Bit) =>
+    bitInd (fun (i2 : Bit) => forall (a2 : Bit), BpSim i2 (pair Bit Bit a2 k))
+      (bitInd (fun (a2 : Bit) => BpSim yes (pair Bit Bit a2 k))
+        (fun (s t : MSt) (c : Cost) (hs : bpSafe s) (he : bp_enabled yes s k) (hn : And (bp_next yes s k t c) (forall (j : Bit), Not (Eq Bit j yes) -> bp_rely j s t)) => bp_sim_case_same yes k (eq_refl yes) s t c hs he hn)
+        (fun (s t : MSt) (c : Cost) (hs : bpSafe s) (he : bp_enabled no s k) (hn : And (bp_next no s k t c) (forall (j : Bit), Not (Eq Bit j no) -> bp_rely j s t)) => bp_sim_case_diff yes no k (eq_refl no) (fun (e : Eq Bit yes no) => yes_ne_no e) s t c hn))
+      (bitInd (fun (a2 : Bit) => BpSim no (pair Bit Bit a2 k))
+        (fun (s t : MSt) (c : Cost) (hs : bpSafe s) (he : bp_enabled yes s k) (hn : And (bp_next yes s k t c) (forall (j : Bit), Not (Eq Bit j yes) -> bp_rely j s t)) => bp_sim_case_diff no yes k (eq_refl no) (fun (e : Eq Bit no yes) => yes_ne_no (@eq_symm Bit no yes e)) s t c hn)
+        (fun (s t : MSt) (c : Cost) (hs : bpSafe s) (he : bp_enabled no s k) (hn : And (bp_next no s k t c) (forall (j : Bit), Not (Eq Bit j no) -> bp_rely j s t)) => bp_sim_case_same no k (eq_refl yes) s t c hs he hn))
+      i a)
+
+# no_resurrection
+def BpStepH : Bit -> (Nat -> MSt) -> (Nat -> Prod Bit Bit) -> Nat -> Prop := fun (i : Bit) (x : Nat -> MSt) (events : Nat -> Prod Bit Bit) (k : Nat) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (bpEnabled (x k) (events k)) (And (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i))))))
+
+theorem bp_nr_core (i : Bit) (s u t : MSt) (e : Prod Bit Bit) (c : Cost) (prev : Eq Nat (smem s (bp_slot i)) zero)
+    (he : bpEnabled s e) (hrun : bpStep s e t c) (eq : Eq Nat (smem u (bp_slot i)) (smem t (bp_slot i))) : Eq Nat (smem u (bp_slot i)) zero :=
+  have live : bp_Live s (fst Bit Bit e) := @and_left (bp_Live s (fst Bit Bit e)) (bp_abi s (fst Bit Bit e) (snd Bit Bit e)) he;
+  have hn : bp_next (fst Bit Bit e) s (snd Bit Bit e) t c :=
+    @and_left (bp_next (fst Bit Bit e) s (snd Bit Bit e) t c) (bp_safe (fst Bit Bit e) t) (bp_refine s t e c (@bp_inl (bp_Live s (fst Bit Bit e)) (Eq Nat (smem s (bp_slot (fst Bit Bit e))) zero) live) he hrun);
+  have foreign : Not (Eq Bit i (fst Bit Bit e)) := fun (a : Eq Bit i (fst Bit Bit e)) =>
+    bp_token_ne i (@eq_trans Nat (bp_token i) (smem s (bp_slot i)) zero
+      (@eq_symm Nat (smem s (bp_slot i)) (bp_token i) (@eq_subst Bit (fst Bit Bit e) i (fun (z : Bit) => Eq Nat (smem s (bp_slot z)) (bp_token z)) (@eq_symm Bit i (fst Bit Bit e) a) live)) prev);
+  have neq : Not (Eq Nat (bp_slot i) (bp_slot (fst Bit Bit e))) := fun (q : Eq Nat (bp_slot i) (bp_slot (fst Bit Bit e))) =>
+    bp_distinct (fst Bit Bit e) (@eq_trans Nat (bp_slot (notB (fst Bit Bit e))) (bp_slot i) (bp_slot (fst Bit Bit e))
+      (@eq_symm Nat (bp_slot i) (bp_slot (notB (fst Bit Bit e))) (@eq_congr Bit Nat i (notB (fst Bit Bit e)) bp_slot (bp_other i (fst Bit Bit e) foreign))) q);
+  @eq_trans Nat (smem u (bp_slot i)) (smem t (bp_slot i)) zero eq
+    (@eq_trans Nat (smem t (bp_slot i)) (smem s (bp_slot i)) zero (bp_n4 (fst Bit Bit e) s (snd Bit Bit e) t c hn (bp_slot i) neq (bp_outside i)) prev)
+
+theorem bp_nr_step (i : Bit) (x : Nat -> MSt) (events : Nat -> Prod Bit Bit) (k : Nat) (prev : Eq Nat (smem (x k) (bp_slot i)) zero) (h : BpStepH i x events k) :
+    Eq Nat (smem (x (succ k)) (bp_slot i)) zero :=
+  h (Eq Nat (smem (x (succ k)) (bp_slot i)) zero) (fun (t : MSt) (w : Ex Cost (fun (c : Cost) => And (bpEnabled (x k) (events k)) (And (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i)))))) =>
+    w (Eq Nat (smem (x (succ k)) (bp_slot i)) zero) (fun (c : Cost) (p : And (bpEnabled (x k) (events k)) (And (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i))))) =>
+      bp_nr_core i (x k) (x (succ k)) t (events k) c prev
+        (@and_left (bpEnabled (x k) (events k)) (And (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i)))) p)
+        (@and_left (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i))) (@and_right (bpEnabled (x k) (events k)) (And (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i)))) p))
+        (@and_right (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i))) (@and_right (bpEnabled (x k) (events k)) (And (bpStep (x k) (events k) t c) (Eq Nat (smem (x (succ k)) (bp_slot i)) (smem t (bp_slot i)))) p))))
+
+def BpNR : Bit -> (Nat -> MSt) -> (Nat -> Prod Bit Bit) -> Nat -> Nat -> Prop := fun (i : Bit) (x : Nat -> MSt) (events : Nat -> Prod Bit Bit) (n d : Nat) =>
+  (forall (k : Nat), Le n k -> Lt k (add n d) -> BpStepH i x events k) -> Eq Nat (smem (x (add n d)) (bp_slot i)) zero
+theorem bp_nr_ind (i : Bit) (x : Nat -> MSt) (events : Nat -> Prod Bit Bit) (n : Nat) (dead : Eq Nat (smem (x n) (bp_slot i)) zero) : forall (d : Nat), BpNR i x events n d :=
+  natInd (fun (d : Nat) => BpNR i x events n d)
+    (fun (st : forall (k : Nat), Le n k -> Lt k n -> BpStepH i x events k) => dead)
+    (fun (d : Nat) (ih : BpNR i x events n d) (st : forall (k : Nat), Le n k -> Lt k (succ (add n d)) -> BpStepH i x events k) =>
+      bp_nr_step i x events (add n d)
+        (ih (fun (k : Nat) (hk : Le n k) (hl : Lt k (add n d)) => st k hk (le_step (succ k) (add n d) hl)))
+        (st (add n d) (le_add_r n d) (le_refl (succ (add n d)))))
+
+theorem bp_no_resurrection (i : Bit) (x : Nat -> MSt) (events : Nat -> Prod Bit Bit) (n m : Nat) (hle : Le n m) (dead : Eq Nat (smem (x n) (bp_slot i)) zero)
+    (st : forall (k : Nat), Le n k -> Lt k m -> BpStepH i x events k) : Eq Nat (smem (x m) (bp_slot i)) zero :=
+  have e : Eq Nat (add n (natSub m n)) m := @eq_trans Nat (add n (natSub m n)) (add (natSub m n) n) m (add_comm n (natSub m n)) (sub_add_le n m hle);
+  @eq_subst Nat (add n (natSub m n)) m (fun (z : Nat) => Eq Nat (smem (x z) (bp_slot i)) zero) e
+    (bp_nr_ind i x events n dead (natSub m n)
+      (fun (k : Nat) (hk : Le n k) (hl : Lt k (add n (natSub m n))) => st k hk (@eq_subst Nat (add n (natSub m n)) m (fun (z : Nat) => Lt k z) e hl)))
+
+# decision
+def BpDec : (Bit -> Nat) -> (Bit -> Nat) -> Nat -> Prop := fun (f tok : Bit -> Nat) (R : Nat) =>
+  And (Iff (Eq Nat R zero) (forall (j : Bit), Eq Nat (f j) zero)) (Not (Eq Nat R zero) -> Ex Bit (fun (j : Bit) => And (Eq Nat (f j) (tok j)) (Eq Nat R (tok j))))
+theorem bp_allj (f : Bit -> Nat) (a : Bit) (ha : Eq Nat (f a) zero) (hb : Eq Nat (f (notB a)) zero) (j : Bit) : Eq Nat (f j) zero :=
+  bp_dec j a (Eq Nat (f j) zero)
+    (fun (q : Eq Bit j a) => @eq_subst Bit a j (fun (z : Bit) => Eq Nat (f z) zero) (@eq_symm Bit j a q) ha)
+    (fun (q : Not (Eq Bit j a)) => @eq_subst Bit (notB a) j (fun (z : Bit) => Eq Nat (f z) zero) (@eq_symm Bit j (notB a) (bp_other j a q)) hb)
+theorem bp_pick (f tok : Bit -> Nat) (R : Nat) (j : Bit) (live : Not (Eq Nat (f j) zero) -> Eq Nat (f j) (tok j)) (hr : Eq Nat R (f j)) (nz : Not (Eq Nat R zero)) :
+    Ex Bit (fun (j2 : Bit) => And (Eq Nat (f j2) (tok j2)) (Eq Nat R (tok j2))) :=
+  have fz : Not (Eq Nat (f j) zero) := fun (z : Eq Nat (f j) zero) => nz (@eq_trans Nat R (f j) zero hr z);
+  @ex_intro Bit (fun (j2 : Bit) => And (Eq Nat (f j2) (tok j2)) (Eq Nat R (tok j2))) j
+    (@and_intro (Eq Nat (f j) (tok j)) (Eq Nat R (tok j)) (live fz) (@eq_trans Nat R (f j) (tok j) hr (live fz)))
+theorem bp_decide (f tok : Bit -> Nat) (a : Bit) (R : Nat) (live : forall (j : Bit), Not (Eq Nat (f j) zero) -> Eq Nat (f j) (tok j))
+    (sel : Eq Nat R (dchoose (f a) (f (notB a)))) : BpDec f tok R :=
+  bit_cases (beq (f (notB a)) zero) (BpDec f tok R)
+    (fun (hy : Same (beq (f (notB a)) zero) yes) =>
+      have yz : Eq Nat (f (notB a)) zero := beq_sound (f (notB a)) zero hy;
+      have hr : Eq Nat R (f a) := @eq_trans Nat R (dchoose (f a) (f (notB a))) (f a) sel (pick_t Nat (beq (f (notB a)) zero) (f a) (f (notB a)) hy);
+      @and_intro (Iff (Eq Nat R zero) (forall (j : Bit), Eq Nat (f j) zero)) (Not (Eq Nat R zero) -> Ex Bit (fun (j : Bit) => And (Eq Nat (f j) (tok j)) (Eq Nat R (tok j))))
+        (@and_intro (Eq Nat R zero -> forall (j : Bit), Eq Nat (f j) zero) ((forall (j : Bit), Eq Nat (f j) zero) -> Eq Nat R zero)
+          (fun (z : Eq Nat R zero) => bp_allj f a (@eq_trans Nat (f a) R zero (@eq_symm Nat R (f a) hr) z) yz)
+          (fun (h : forall (j : Bit), Eq Nat (f j) zero) => @eq_trans Nat R (f a) zero hr (h a)))
+        (bp_pick f tok R a (live a) hr))
+    (fun (hn : Same (beq (f (notB a)) zero) no) =>
+      have ynz : Not (Eq Nat (f (notB a)) zero) := fun (z : Eq Nat (f (notB a)) zero) => bit_no_not (beq (f (notB a)) zero) hn (beq_complete (f (notB a)) zero z) Falsity;
+      have hr : Eq Nat R (f (notB a)) := @eq_trans Nat R (dchoose (f a) (f (notB a))) (f (notB a)) sel (pick_f Nat (beq (f (notB a)) zero) (f a) (f (notB a)) hn);
+      @and_intro (Iff (Eq Nat R zero) (forall (j : Bit), Eq Nat (f j) zero)) (Not (Eq Nat R zero) -> Ex Bit (fun (j : Bit) => And (Eq Nat (f j) (tok j)) (Eq Nat R (tok j))))
+        (@and_intro (Eq Nat R zero -> forall (j : Bit), Eq Nat (f j) zero) ((forall (j : Bit), Eq Nat (f j) zero) -> Eq Nat R zero)
+          (fun (z : Eq Nat R zero) => ynz (@eq_trans Nat (f (notB a)) R zero (@eq_symm Nat R (f (notB a)) hr) z) (forall (j : Bit), Eq Nat (f j) zero))
+          (fun (h : forall (j : Bit), Eq Nat (f j) zero) => @eq_trans Nat R (f (notB a)) zero hr (h (notB a))))
+        (bp_pick f tok R (notB a) (live (notB a)) hr))
+
+theorem bp_decision (s t : MSt) (e : Prod Bit Bit) (c : Cost) (hs : bpSafe s) (he : bpEnabled s e) (hrun : bpStep s e t c) :
+    BpDec (fun (j : Bit) => smem t (bp_slot j)) bp_token (smem t bp_result) :=
+  have hn : bp_next (fst Bit Bit e) s (snd Bit Bit e) t c := @and_left (bp_next (fst Bit Bit e) s (snd Bit Bit e) t c) (bp_safe (fst Bit Bit e) t) (bp_refine s t e c (hs (fst Bit Bit e)) he hrun);
+  have safeT : bpSafe t := @and_right (bpNext s e t c) (bpSafe t) (implements_refines MSt (Prod Bit Bit) bpEnabled bpNext bpSafe bp_cpreserve (fun (u : MSt) => u) bpProg bp_linked s t e c hs he hrun);
+  have sel : Eq Nat (smem t bp_result) (dchoose (smem t (bp_slot (fst Bit Bit e))) (smem t (bp_slot (notB (fst Bit Bit e))))) :=
+    @eq_subst Nat (bp_resume (fst Bit Bit e) (snd Bit Bit e)) (smem t (bp_slot (fst Bit Bit e))) (fun (z : Nat) => Eq Nat (smem t bp_result) (dchoose z (smem t (bp_slot (notB (fst Bit Bit e)))))) (@eq_symm Nat (smem t (bp_slot (fst Bit Bit e))) (bp_resume (fst Bit Bit e) (snd Bit Bit e)) (bp_n1 (fst Bit Bit e) s (snd Bit Bit e) t c hn))
+      (@eq_subst Nat (smem s (bp_slot (notB (fst Bit Bit e)))) (smem t (bp_slot (notB (fst Bit Bit e)))) (fun (z : Nat) => Eq Nat (smem t bp_result) (dchoose (bp_resume (fst Bit Bit e) (snd Bit Bit e)) z)) (@eq_symm Nat (smem t (bp_slot (notB (fst Bit Bit e)))) (smem s (bp_slot (notB (fst Bit Bit e)))) (bp_n2 (fst Bit Bit e) s (snd Bit Bit e) t c hn))
+        (bp_n3 (fst Bit Bit e) s (snd Bit Bit e) t c hn));
+  bp_decide (fun (j : Bit) => smem t (bp_slot j)) bp_token (fst Bit Bit e) (smem t bp_result)
+    (fun (j : Bit) (h : Not (Eq Nat (smem t (bp_slot j)) zero)) => safeT j (bp_Live t j) (fun (l : bp_Live t j) => l) (fun (z : Eq Nat (smem t (bp_slot j)) zero) => h z (bp_Live t j)))
+    sel
+
+# Concrete instance: both jobs live in the two-slot initial memory.
+def bp_mem0 : Heap := upd (upd (fun (k : Nat) => zero) (bp_slot yes) (bp_token yes)) (bp_slot no) (bp_token no)
+def bp_s0 : MSt := mst (fun (k : Nat) => zero) bp_mem0
+theorem bp_two (z : Heap) (a b ta tb : Nat) (ne : Not (Eq Nat b a)) : And (Eq Nat (upd (upd z a ta) b tb a) ta) (Eq Nat (upd (upd z a ta) b tb b) tb) :=
+  @and_intro (Eq Nat (upd (upd z a ta) b tb a) ta) (Eq Nat (upd (upd z a ta) b tb b) tb)
+    (@eq_trans Nat (upd (upd z a ta) b tb a) (upd z a ta a) ta (bp_upd_other (upd z a ta) b tb a ne) (bp_upd_same z a ta))
+    (bp_upd_same (upd z a ta) b tb)
+theorem bp_s0_yes : bp_Live bp_s0 yes := @and_left (Eq Nat (bp_mem0 (bp_slot yes)) (bp_token yes)) (Eq Nat (bp_mem0 (bp_slot no)) (bp_token no)) (bp_two (fun (k : Nat) => zero) (bp_slot yes) (bp_slot no) (bp_token yes) (bp_token no) (bp_distinct yes))
+theorem bp_s0_no : bp_Live bp_s0 no := @and_right (Eq Nat (bp_mem0 (bp_slot yes)) (bp_token yes)) (Eq Nat (bp_mem0 (bp_slot no)) (bp_token no)) (bp_two (fun (k : Nat) => zero) (bp_slot yes) (bp_slot no) (bp_token yes) (bp_token no) (bp_distinct yes))
+theorem bp_s0_init : bpInit bp_s0 := bitInd (fun (i : Bit) => bp_Live bp_s0 i) bp_s0_yes bp_s0_no
+theorem bp_s0_safe : bpSafe bp_s0 := bp_cinitial bp_s0 bp_s0_init
