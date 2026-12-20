@@ -63,12 +63,55 @@ theorem nle_eq (a b : N) : Eq Bit (nle a b) (nleB a b) :=
       (subF (add (nlen a) (nlen b)) a b no))
 
 # ---------------------------------------------------------------------------
+# Trie access with a structural zero test. rbZ is neq x nz, which costs
+# O(len) per level; isZ walks the suffix once. Proved equal to rbGet/rbSet.
+def isZ : N -> Bit := nRec (fun (x : N) => Bit) yes (fun (m : N) (r : Bit) => r) (fun (m : N) (r : Bit) => no)
+theorem twice_z : forall (x : Nat), Eq Bit (beq (twice x) zero) (beq x zero) :=
+  natInd (fun (x : Nat) => Eq Bit (beq (twice x) zero) (beq x zero)) (eq_refl yes) (fun (k : Nat) (ih : Eq Bit (beq (twice k) zero) (beq k zero)) => eq_refl no)
+theorem isz_val : forall (a : N), Eq Bit (isZ a) (beq (val a) zero) :=
+  nInd (fun (a : N) => Eq Bit (isZ a) (beq (val a) zero)) (eq_refl yes)
+    (fun (m : N) (ih : Eq Bit (isZ m) (beq (val m) zero)) =>
+      @eq_trans Bit (isZ m) (beq (val m) zero) (beq (twice (val m)) zero) ih (@eq_symm Bit (beq (twice (val m)) zero) (beq (val m) zero) (twice_z (val m))))
+    (fun (m : N) (ih : Eq Bit (isZ m) (beq (val m) zero)) => eq_refl no)
+theorem isz_ok (a : N) : Eq Bit (isZ a) (rbZ a) :=
+  @eq_trans Bit (isZ a) (beq (val a) zero) (neq a nz) (isz_val a) (@eq_symm Bit (neq a nz) (beq (val a) zero) (tb_neq_beq a nz))
+def rbGetF : N -> RbT -> N := nRec (fun (b : N) => RbT -> N) (fun (t : RbT) => rbHere t)
+  (fun (b : N) (r : RbT -> N) (t : RbT) => pick N (isZ b) (rbHere t) (r (rbLeft t)))
+  (fun (b : N) (r : RbT -> N) (t : RbT) => r (rbRight t))
+def rbSetF : N -> RbT -> N -> RbT := nRec (fun (a : N) => RbT -> N -> RbT)
+  (fun (t : RbT) (v : N) => rbNode v (rbLeft t) (rbRight t))
+  (fun (a : N) (r : RbT -> N -> RbT) (t : RbT) (v : N) =>
+    pick RbT (isZ a) (rbNode v (rbLeft t) (rbRight t)) (rbNode (rbHere t) (r (rbLeft t) v) (rbRight t)))
+  (fun (a : N) (r : RbT -> N -> RbT) (t : RbT) (v : N) => rbNode (rbHere t) (rbLeft t) (r (rbRight t) v))
+def GetFE (a : N) : Prop := forall (t : RbT), Eq N (rbGetF a t) (rbGet a t)
+theorem getf_eq : forall (a : N), GetFE a :=
+  nInd GetFE (fun (t : RbT) => eq_refl (rbHere t))
+    (fun (b : N) (ih : GetFE b) (t : RbT) =>
+      @eq_subst Bit (isZ b) (rbZ (n0 b)) (fun (z : Bit) => Eq N (rbGetF (n0 b) t) (pick N z (rbHere t) (rbGet b (rbLeft t))))
+        (@eq_trans Bit (isZ b) (isZ (n0 b)) (rbZ (n0 b)) (eq_refl (isZ b)) (isz_ok (n0 b)))
+        (@eq_subst N (rbGetF b (rbLeft t)) (rbGet b (rbLeft t)) (fun (z : N) => Eq N (rbGetF (n0 b) t) (pick N (isZ b) (rbHere t) z)) (ih (rbLeft t))
+          (eq_refl (rbGetF (n0 b) t))))
+    (fun (b : N) (ih : GetFE b) (t : RbT) => ih (rbRight t))
+def SetFE (a : N) : Prop := forall (t : RbT) (v : N), Eq RbT (rbSetF a t v) (rbSet a t v)
+theorem setf_eq : forall (a : N), SetFE a :=
+  nInd SetFE (fun (t : RbT) (v : N) => eq_refl (rbNode v (rbLeft t) (rbRight t)))
+    (fun (b : N) (ih : SetFE b) (t : RbT) (v : N) =>
+      @eq_subst Bit (isZ b) (rbZ (n0 b)) (fun (z : Bit) => Eq RbT (rbSetF (n0 b) t v) (pick RbT z (rbNode v (rbLeft t) (rbRight t)) (rbNode (rbHere t) (rbSet b (rbLeft t) v) (rbRight t))))
+        (isz_ok (n0 b))
+        (@eq_subst RbT (rbSetF b (rbLeft t) v) (rbSet b (rbLeft t) v) (fun (z : RbT) => Eq RbT (rbSetF (n0 b) t v) (pick RbT (isZ b) (rbNode v (rbLeft t) (rbRight t)) (rbNode (rbHere t) z (rbRight t)))) (ih (rbLeft t) v)
+          (eq_refl (rbSetF (n0 b) t v))))
+    (fun (b : N) (ih : SetFE b) (t : RbT) (v : N) =>
+      @eq_congr RbT RbT (rbSetF b (rbRight t) v) (rbSet b (rbRight t) v) (fun (z : RbT) => rbNode (rbHere t) (rbLeft t) z) (ih (rbRight t) v))
+theorem rb_storeF (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a v : N) : RbC (upd m (val a) (val v)) (rbSetF a t v) :=
+  @eq_subst RbT (rbSet a t v) (rbSetF a t v) (fun (z : RbT) => RbC (upd m (val a) (val v)) z) (@eq_symm RbT (rbSetF a t v) (rbSet a t v) (setf_eq a t v)) (rb_store m t h a v)
+
+# ---------------------------------------------------------------------------
 # Read and write helpers.
-theorem rb_get (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a : N) (x : Nat) (e : Eq Nat (val a) x) : Eq Nat (m x) (val (rbGet a t)) :=
-  @eq_subst Nat (val a) x (fun (z : Nat) => Eq Nat (m z) (val (rbGet a t))) e (h a)
-theorem rb_put2 (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a v : N) (x y : Nat) (ea : Eq Nat (val a) x) (ev : Eq Nat (val v) y) : RbC (upd m x y) (rbSet a t v) :=
-  @eq_subst Nat (val v) y (fun (z : Nat) => RbC (upd m x z) (rbSet a t v)) ev
-    (@eq_subst Nat (val a) x (fun (z : Nat) => RbC (upd m z (val v)) (rbSet a t v)) ea (rb_store m t h a v))
+theorem rb_get (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a : N) (x : Nat) (e : Eq Nat (val a) x) : Eq Nat (m x) (val (rbGetF a t)) :=
+  @eq_subst Nat (val a) x (fun (z : Nat) => Eq Nat (m z) (val (rbGetF a t))) e (@eq_subst N (rbGet a t) (rbGetF a t) (fun (z : N) => Eq Nat (m (val a)) (val z)) (@eq_symm N (rbGetF a t) (rbGet a t) (getf_eq a t)) (h a))
+theorem rb_put2 (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a v : N) (x y : Nat) (ea : Eq Nat (val a) x) (ev : Eq Nat (val v) y) : RbC (upd m x y) (rbSetF a t v) :=
+  @eq_subst Nat (val v) y (fun (z : Nat) => RbC (upd m x z) (rbSetF a t v)) ev
+    (@eq_subst Nat (val a) x (fun (z : Nat) => RbC (upd m z (val v)) (rbSetF a t v)) ea (rb_storeF m t h a v))
 theorem rb_addr (p : N) (P : Nat) (ep : Eq Nat (val p) P) (n : Nat) : Eq Nat (val (nad p (ofN n))) (add P n) :=
   @eq_trans Nat (val (nad p (ofN n))) (add (val p) (val (ofN n))) (add P n) (nad_sound p (ofN n)) (cong_add ep (ofN_val n))
 theorem rb_addv (p q : N) (P Q : Nat) (ep : Eq Nat (val p) P) (eq : Eq Nat (val q) Q) : Eq Nat (val (nad p q)) (add P Q) :=
@@ -87,23 +130,36 @@ theorem rb_pick_bit (A B : Type) (x y : Bit) (e : Eq Bit x y) (P : A -> B -> Pro
 
 # ---------------------------------------------------------------------------
 # Fill: rmFill writes f r n at p+n for n < count.
-def rbFill (t : RbT) (p : N) (F : RbT -> Nat -> N) : Nat -> RbT :=
-  natRec (fun (n : Nat) => RbT) t (fun (n : Nat) (r : RbT) => rbSet (nad p (ofN n)) r (F r n))
-def RbFC (f : (Nat -> Nat) -> Nat -> Nat) (F : RbT -> Nat -> N) : Prop :=
-  forall (r : Nat -> Nat) (rt : RbT) (n : Nat), RbC r rt -> Eq Nat (val (F rt n)) (f r n)
-theorem rb_fill (m : Nat -> Nat) (t : RbT) (h : RbC m t) (p : N) (P : Nat) (ep : Eq Nat (val p) P) (f : (Nat -> Nat) -> Nat -> Nat) (F : RbT -> Nat -> N) (hf : RbFC f F) :
+theorem rb_succv (v : N) (x : Nat) (e : Eq Nat (val v) x) : Eq Nat (val (nad v tbOne)) (succ x) :=
+  @eq_trans Nat (val (nad v tbOne)) (add x one) (succ x) (rb_addv v tbOne x one e (eq_refl one)) (eq_refl (succ x))
+# rbGo walks the address a and the offset o (val o = q) up once per word,
+# so no word recomputes ofN.
+def rbGo (F : RbT -> Nat -> N -> N) : Nat -> N -> N -> Nat -> RbT -> RbT :=
+  natRec (fun (k : Nat) => N -> N -> Nat -> RbT -> RbT) (fun (a o : N) (q : Nat) (r : RbT) => r)
+    (fun (k : Nat) (g : N -> N -> Nat -> RbT -> RbT) (a o : N) (q : Nat) (r : RbT) => g (nad a tbOne) (nad o tbOne) (succ q) (rbSetF a r (F r q o)))
+def rbFill (t : RbT) (p : N) (F : RbT -> Nat -> N -> N) (n : Nat) : RbT := rbGo F n p nz zero t
+def RbFC (f : (Nat -> Nat) -> Nat -> Nat) (F : RbT -> Nat -> N -> N) : Prop :=
+  forall (r : Nat -> Nat) (rt : RbT) (n : Nat) (o : N), RbC r rt -> Eq Nat (val o) n -> Eq Nat (val (F rt n o)) (f r n)
+def RbGoC (m : Nat -> Nat) (P : Nat) (f : (Nat -> Nat) -> Nat -> Nat) (F : RbT -> Nat -> N -> N) (k : Nat) : Prop :=
+  forall (a o : N) (q : Nat) (rt : RbT), Eq Nat (val a) (add P q) -> Eq Nat (val o) q -> RbC (rmFill m P f q) rt -> RbC (rmFill m P f (add q k)) (rbGo F k a o q rt)
+theorem rb_go (m : Nat -> Nat) (P : Nat) (f : (Nat -> Nat) -> Nat -> Nat) (F : RbT -> Nat -> N -> N) (hf : RbFC f F) : forall (k : Nat), RbGoC m P f F k :=
+  natInd (fun (k : Nat) => RbGoC m P f F k)
+    (fun (a o : N) (q : Nat) (rt : RbT) (ea : Eq Nat (val a) (add P q)) (eo : Eq Nat (val o) q) (h : RbC (rmFill m P f q) rt) => h)
+    (fun (k : Nat) (ih : RbGoC m P f F k) (a o : N) (q : Nat) (rt : RbT) (ea : Eq Nat (val a) (add P q)) (eo : Eq Nat (val o) q) (h : RbC (rmFill m P f q) rt) =>
+      @eq_subst Nat (add (succ q) k) (succ (add q k)) (fun (z : Nat) => RbC (rmFill m P f z) (rbGo F k (nad a tbOne) (nad o tbOne) (succ q) (rbSetF a rt (F rt q o)))) (nat_succ_add q k)
+        (ih (nad a tbOne) (nad o tbOne) (succ q) (rbSetF a rt (F rt q o)) (rb_succv a (add P q) ea) (rb_succv o q eo)
+          (rb_put2 (rmFill m P f q) rt h a (F rt q o) (add P q) (f (rmFill m P f q) q) ea (hf (rmFill m P f q) rt q o h eo))))
+theorem rb_fill (m : Nat -> Nat) (t : RbT) (h : RbC m t) (p : N) (P : Nat) (ep : Eq Nat (val p) P) (f : (Nat -> Nat) -> Nat -> Nat) (F : RbT -> Nat -> N -> N) (hf : RbFC f F) :
     forall (n : Nat), RbC (rmFill m P f n) (rbFill t p F n) :=
-  natInd (fun (n : Nat) => RbC (rmFill m P f n) (rbFill t p F n)) h
-    (fun (n : Nat) (ih : RbC (rmFill m P f n) (rbFill t p F n)) =>
-      rb_put2 (rmFill m P f n) (rbFill t p F n) ih (nad p (ofN n)) (F (rbFill t p F n) n) (add P n) (f (rmFill m P f n) n)
-        (rb_addr p P ep n) (hf (rmFill m P f n) (rbFill t p F n) n ih))
+  fun (n : Nat) => @eq_subst Nat (add zero n) n (fun (z : Nat) => RbC (rmFill m P f z) (rbFill t p F n)) (nat_zero_add n)
+    (rb_go m P f F hf n p nz zero t ep (eq_refl zero) h)
 
 # Append: copy the temporary T to p, then advance the cursor C to p+80.
-def rbCopy (T : N) : RbT -> Nat -> N := fun (r : RbT) (q : Nat) => rbGet (nad T (ofN q)) r
-def rbAppend (T C : N) (t : RbT) (p : N) : RbT := rbSet C (rbFill t p (rbCopy T) kl80) (nad p K80)
+def rbCopy (T : N) : RbT -> Nat -> N -> N := fun (r : RbT) (q : Nat) (o : N) => rbGetF (nad T o) r
+def rbAppend (T C : N) (t : RbT) (p : N) : RbT := rbSetF C (rbFill t p (rbCopy T) kl80) (nad p K80)
 theorem rb_copy (T : N) (Tv : Nat) (eT : Eq Nat (val T) Tv) : RbFC (rmCopy Tv) (rbCopy T) :=
-  fun (r : Nat -> Nat) (rt : RbT) (n : Nat) (h : RbC r rt) =>
-    @eq_symm Nat (r (add Tv n)) (val (rbGet (nad T (ofN n)) rt)) (rb_get r rt h (nad T (ofN n)) (add Tv n) (rb_addr T Tv eT n))
+  fun (r : Nat -> Nat) (rt : RbT) (n : Nat) (o : N) (h : RbC r rt) (eo : Eq Nat (val o) n) =>
+    @eq_symm Nat (r (add Tv n)) (val (rbGetF (nad T o) rt)) (rb_get r rt h (nad T o) (add Tv n) (rb_addv T o Tv n eT eo))
 theorem rb_append (m : Nat -> Nat) (t : RbT) (h : RbC m t) (T C p : N) (Tv Cv P : Nat) (eT : Eq Nat (val T) Tv) (eC : Eq Nat (val C) Cv) (ep : Eq Nat (val p) P) :
     RbC (rmAppend Tv Cv m P) (rbAppend T C t p) :=
   rb_put2 (rmFill m P (rmCopy Tv) kl80) (rbFill t p (rbCopy T) kl80)
@@ -111,20 +167,51 @@ theorem rb_append (m : Nat -> Nat) (t : RbT) (h : RbC m t) (T C p : N) (Tv Cv P 
     C (nad p K80) Cv (add P kl80) eC (rb_addv p K80 P kl80 ep kp_val_k80)
 
 # Prepare: write the 80 words of a table to the temporary.
-def rbPrep (T : N) (t : RbT) (u : Table) : RbT := rbFill t T (fun (r : RbT) (q : Nat) => ofN (klWord u q)) kl80
+# klWord u q recomputes q / 5 and q % 5 by unary counting (O(q^2)) and the
+# mask bits by more division. rbPW carries r = modR 5 q, d = divR 5 q and the
+# current row w = klRow u (klMaskOf d), stepping them as modR/divR unfold.
+def kwR (w : Row) (r : Nat) : Nat := pick Nat (isZero r) (klBase w) (klAt (klArm w) (klParamOf (natSub r one)))
+def rbPW (u : Table) : Nat -> N -> Nat -> Nat -> Row -> RbT -> RbT :=
+  natRec (fun (k : Nat) => N -> Nat -> Nat -> Row -> RbT -> RbT) (fun (a : N) (r d : Nat) (w : Row) (t : RbT) => t)
+    (fun (k : Nat) (g : N -> Nat -> Nat -> Row -> RbT -> RbT) (a : N) (r d : Nat) (w : Row) (t : RbT) =>
+      (fun (c : Bit) => g (nad a tbOne) (pick Nat c zero (succ r)) (pick Nat c (succ d) d) (pick Row c (klRow u (klMaskOf (succ d))) w) (rbSetF a t (ofN (kwR w r))))
+      (beq (succ r) klFive))
+theorem pw_r (q r : Nat) (er : Eq Nat r (modR klFive q)) : Eq Nat (pick Nat (beq (succ r) klFive) zero (succ r)) (modR klFive (succ q)) :=
+  @eq_subst Nat (modR klFive q) r (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) klFive) zero (succ z)) (modR klFive (succ q))) (@eq_symm Nat r (modR klFive q) er) (eq_refl (modR klFive (succ q)))
+theorem pw_d (q r d : Nat) (er : Eq Nat r (modR klFive q)) (ed : Eq Nat d (divR klFive q)) : Eq Nat (pick Nat (beq (succ r) klFive) (succ d) d) (divR klFive (succ q)) :=
+  @eq_subst Nat (modR klFive q) r (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) klFive) (succ d) d) (divR klFive (succ q))) (@eq_symm Nat r (modR klFive q) er)
+    (@eq_subst Nat (divR klFive q) d (fun (z : Nat) => Eq Nat (pick Nat (beq (succ (modR klFive q)) klFive) (succ z) z) (divR klFive (succ q))) (@eq_symm Nat d (divR klFive q) ed) (eq_refl (divR klFive (succ q))))
+theorem pw_w (u : Table) (d : Nat) (w : Row) (ew : Eq Row w (klRow u (klMaskOf d))) : forall (c : Bit), Eq Row (pick Row c (klRow u (klMaskOf (succ d))) w) (klRow u (klMaskOf (pick Nat c (succ d) d))) :=
+  bitInd (fun (c : Bit) => Eq Row (pick Row c (klRow u (klMaskOf (succ d))) w) (klRow u (klMaskOf (pick Nat c (succ d) d)))) (eq_refl (klRow u (klMaskOf (succ d)))) ew
+theorem pw_word (u : Table) (q r d : Nat) (w : Row) (er : Eq Nat r (modR klFive q)) (ed : Eq Nat d (divR klFive q)) (ew : Eq Row w (klRow u (klMaskOf d))) : Eq Nat (val (ofN (kwR w r))) (klWord u q) :=
+  @eq_trans Nat (val (ofN (kwR w r))) (kwR w r) (klWord u q) (ofN_val (kwR w r))
+    (@eq_subst Row (klRow u (klMaskOf d)) w (fun (z : Row) => Eq Nat (kwR z r) (klWord u q)) (@eq_symm Row w (klRow u (klMaskOf d)) ew)
+      (@eq_subst Nat (divR klFive q) d (fun (z : Nat) => Eq Nat (kwR (klRow u (klMaskOf z)) r) (klWord u q)) (@eq_symm Nat d (divR klFive q) ed)
+        (@eq_subst Nat (modR klFive q) r (fun (z : Nat) => Eq Nat (kwR (klRow u (klMaskOf (divR klFive q))) z) (klWord u q)) (@eq_symm Nat r (modR klFive q) er) (eq_refl (klWord u q)))))
+def PWC (m : Nat -> Nat) (P : Nat) (u : Table) (k : Nat) : Prop :=
+  forall (a : N) (q r d : Nat) (w : Row) (rt : RbT), Eq Nat (val a) (add P q) -> Eq Nat r (modR klFive q) -> Eq Nat d (divR klFive q) -> Eq Row w (klRow u (klMaskOf d)) ->
+    RbC (rmFill m P (fun (x : Nat -> Nat) (q : Nat) => klWord u q) q) rt -> RbC (rmFill m P (fun (x : Nat -> Nat) (q : Nat) => klWord u q) (add q k)) (rbPW u k a r d w rt)
+theorem rb_pw (m : Nat -> Nat) (P : Nat) (u : Table) : forall (k : Nat), PWC m P u k :=
+  natInd (fun (k : Nat) => PWC m P u k)
+    (fun (a : N) (q r d : Nat) (w : Row) (rt : RbT) (ea : Eq Nat (val a) (add P q)) (er : Eq Nat r (modR klFive q)) (ed : Eq Nat d (divR klFive q)) (ew : Eq Row w (klRow u (klMaskOf d))) (h : RbC (rmFill m P (fun (x : Nat -> Nat) (q : Nat) => klWord u q) q) rt) => h)
+    (fun (k : Nat) (ih : PWC m P u k) (a : N) (q r d : Nat) (w : Row) (rt : RbT) (ea : Eq Nat (val a) (add P q)) (er : Eq Nat r (modR klFive q)) (ed : Eq Nat d (divR klFive q)) (ew : Eq Row w (klRow u (klMaskOf d))) (h : RbC (rmFill m P (fun (x : Nat -> Nat) (q : Nat) => klWord u q) q) rt) =>
+      @eq_subst Nat (add (succ q) k) (succ (add q k)) (fun (z : Nat) => RbC (rmFill m P (fun (x : Nat -> Nat) (q : Nat) => klWord u q) z)
+          (rbPW u k (nad a tbOne) (pick Nat (beq (succ r) klFive) zero (succ r)) (pick Nat (beq (succ r) klFive) (succ d) d) (pick Row (beq (succ r) klFive) (klRow u (klMaskOf (succ d))) w) (rbSetF a rt (ofN (kwR w r))))) (nat_succ_add q k)
+        (ih (nad a tbOne) (succ q) (pick Nat (beq (succ r) klFive) zero (succ r)) (pick Nat (beq (succ r) klFive) (succ d) d) (pick Row (beq (succ r) klFive) (klRow u (klMaskOf (succ d))) w) (rbSetF a rt (ofN (kwR w r)))
+          (rb_succv a (add P q) ea) (pw_r q r er) (pw_d q r d er ed) (pw_w u d w ew (beq (succ r) klFive))
+          (rb_put2 (rmFill m P (fun (x : Nat -> Nat) (q : Nat) => klWord u q) q) rt h a (ofN (kwR w r)) (add P q) (klWord u q) ea (pw_word u q r d w er ed ew))))
+def rbPrep (T : N) (t : RbT) (u : Table) : RbT := rbPW u kl80 T zero zero (klRow u (klMaskOf zero)) t
 theorem rb_prep (m : Nat -> Nat) (t : RbT) (h : RbC m t) (T : N) (Tv : Nat) (eT : Eq Nat (val T) Tv) (u : Table) : RbC (rmPrep Tv m u) (rbPrep T t u) :=
-  rb_fill m t h T Tv eT (fun (r : Nat -> Nat) (q : Nat) => klWord u q) (fun (r : RbT) (q : Nat) => ofN (klWord u q))
-    (fun (r : Nat -> Nat) (rt : RbT) (n : Nat) (hr : RbC r rt) => ofN_val (klWord u n)) kl80
+  @eq_subst Nat (add zero kl80) kl80 (fun (z : Nat) => RbC (rmFill m Tv (fun (x : Nat -> Nat) (q : Nat) => klWord u q) z) (rbPrep T t u)) (nat_zero_add kl80)
+    (rb_pw m Tv u kl80 T zero zero zero (klRow u (klMaskOf zero)) t eT (eq_refl zero) (eq_refl zero) (eq_refl (klRow u (klMaskOf zero))) h)
 
 theorem rb_beq0 : forall (x : Nat), Eq Bit (beq x zero) (isZero x) :=
   natInd (fun (x : Nat) => Eq Bit (beq x zero) (isZero x)) (eq_refl yes) (fun (k : Nat) (ih : Eq Bit (beq k zero) (isZero k)) => eq_refl no)
 
 # Lift: copy p to the temporary, bumping base words and positive arms.
 def rbLiftW (c : Bit) (v : N) : N := pick N c (nad v tbOne) (pick N (rbZ v) nz (nad v tbOne))
-def rbLiftF (p : N) : RbT -> Nat -> N := fun (r : RbT) (q : Nat) => rbLiftW (isZero (natMod q klFive)) (rbGet (nad p (ofN q)) r)
+def rbLiftF (p : N) : RbT -> Nat -> N -> N := fun (r : RbT) (q : Nat) (o : N) => rbLiftW (isZero (natMod q klFive)) (rbGetF (nad p o) r)
 def rbLift (T : N) (t : RbT) (p : N) : RbT := rbFill t T (rbLiftF p) kl80
-theorem rb_succv (v : N) (x : Nat) (e : Eq Nat (val v) x) : Eq Nat (val (nad v tbOne)) (succ x) :=
-  @eq_trans Nat (val (nad v tbOne)) (add x one) (succ x) (rb_addv v tbOne x one e (eq_refl one)) (eq_refl (succ x))
 theorem rb_liftw (v : N) (x : Nat) (e : Eq Nat (val v) x) : forall (c : Bit), Eq Nat (val (rbLiftW c v)) (rmLiftW c x) :=
   bitInd (fun (c : Bit) => Eq Nat (val (rbLiftW c v)) (rmLiftW c x)) (rb_succv v x e)
     (@eq_trans Nat (val (pick N (rbZ v) nz (nad v tbOne))) (pick Nat (rbZ v) zero (succ x)) (klLiftArm x)
@@ -133,17 +220,17 @@ theorem rb_liftw (v : N) (x : Nat) (e : Eq Nat (val v) x) : forall (c : Bit), Eq
       (@eq_congr Bit Nat (rbZ v) (isZero x) (fun (z : Bit) => pick Nat z zero (succ x)) (@eq_trans Bit (rbZ v) (beq x zero) (isZero x) (rb_beq v nz x zero e (eq_refl zero)) (rb_beq0 x))))
 theorem rb_lift (m : Nat -> Nat) (t : RbT) (h : RbC m t) (T p : N) (Tv P : Nat) (eT : Eq Nat (val T) Tv) (ep : Eq Nat (val p) P) : RbC (rmLift Tv m P) (rbLift T t p) :=
   rb_fill m t h T Tv eT (rmLiftF P) (rbLiftF p)
-    (fun (r : Nat -> Nat) (rt : RbT) (n : Nat) (hr : RbC r rt) =>
-      rb_liftw (rbGet (nad p (ofN n)) rt) (r (add P n))
-        (@eq_symm Nat (r (add P n)) (val (rbGet (nad p (ofN n)) rt)) (rb_get r rt hr (nad p (ofN n)) (add P n) (rb_addr p P ep n)))
+    (fun (r : Nat -> Nat) (rt : RbT) (n : Nat) (o : N) (hr : RbC r rt) (eo : Eq Nat (val o) n) =>
+      rb_liftw (rbGetF (nad p o) rt) (r (add P n))
+        (@eq_symm Nat (r (add P n)) (val (rbGetF (nad p o) rt)) (rb_get r rt hr (nad p o) (add P n) (rb_addv p o P n ep eo)))
         (isZero (natMod n klFive))) kl80
 
 # Boot: zero the four cache cells at K, set the cursor C to the pool base B.
-def rbBoot (K C B : N) (t : RbT) : RbT := rbSet C (rbFill t K (fun (r : RbT) (q : Nat) => nz) four) B
+def rbBoot (K C B : N) (t : RbT) : RbT := rbSetF C (rbFill t K (fun (r : RbT) (q : Nat) (o : N) => nz) four) B
 theorem rb_boot (m : Nat -> Nat) (t : RbT) (h : RbC m t) (K C B : N) (Kv Cv Bv : Nat) (eK : Eq Nat (val K) Kv) (eC : Eq Nat (val C) Cv) (eB : Eq Nat (val B) Bv) :
     RbC (rmBoot Kv Cv Bv m) (rbBoot K C B t) :=
-  rb_put2 (rmFill m Kv rmZero four) (rbFill t K (fun (r : RbT) (q : Nat) => nz) four)
-    (rb_fill m t h K Kv eK rmZero (fun (r : RbT) (q : Nat) => nz) (fun (r : Nat -> Nat) (rt : RbT) (n : Nat) (hr : RbC r rt) => eq_refl zero) four)
+  rb_put2 (rmFill m Kv rmZero four) (rbFill t K (fun (r : RbT) (q : Nat) (o : N) => nz) four)
+    (rb_fill m t h K Kv eK rmZero (fun (r : RbT) (q : Nat) (o : N) => nz) (fun (r : Nat -> Nat) (rt : RbT) (n : Nat) (o : N) (hr : RbC r rt) (eo : Eq Nat (val o) n) => eq_refl zero) four)
     C B Cv Bv eC eB
 
 # ---------------------------------------------------------------------------
@@ -151,17 +238,17 @@ theorem rb_boot (m : Nat -> Nat) (t : RbT) (h : RbC m t) (K C B : N) (Kv Cv Bv :
 # both addresses up in step with the unary offset q.
 def rbMis (t : RbT) : Nat -> N -> N -> Nat -> NOpt :=
   natRec (fun (n : Nat) => N -> N -> Nat -> NOpt) (fun (a b : N) (q : Nat) => nnone)
-    (fun (n : Nat) (r : N -> N -> Nat -> NOpt) (a b : N) (q : Nat) => pick NOpt (neq (rbGet a t) (rbGet b t)) (r (nad a tbOne) (nad b tbOne) (succ q)) (nsome q))
+    (fun (n : Nat) (r : N -> N -> Nat -> NOpt) (a b : N) (q : Nat) => pick NOpt (neq (rbGetF a t) (rbGetF b t)) (r (nad a tbOne) (nad b tbOne) (succ q)) (nsome q))
 def RbMisC (m : Nat -> Nat) (t : RbT) (P Tv n : Nat) : Prop :=
   forall (q : Nat) (a b : N), Eq Nat (val a) (add P q) -> Eq Nat (val b) (add Tv q) -> Eq NOpt (rmMis m P Tv n q) (rbMis t n a b q)
 theorem rb_mis (m : Nat -> Nat) (t : RbT) (h : RbC m t) (P Tv : Nat) : forall (n : Nat), RbMisC m t P Tv n :=
   natInd (fun (n : Nat) => RbMisC m t P Tv n)
     (fun (q : Nat) (a b : N) (ea : Eq Nat (val a) (add P q)) (eb : Eq Nat (val b) (add Tv q)) => eq_refl nnone)
     (fun (n : Nat) (ih : RbMisC m t P Tv n) (q : Nat) (a b : N) (ea : Eq Nat (val a) (add P q)) (eb : Eq Nat (val b) (add Tv q)) =>
-      rb_pick_bit NOpt NOpt (neq (rbGet a t) (rbGet b t)) (beq (m (add P q)) (m (add Tv q)))
-        (rb_beq (rbGet a t) (rbGet b t) (m (add P q)) (m (add Tv q))
-          (@eq_symm Nat (m (add P q)) (val (rbGet a t)) (rb_get m t h a (add P q) ea))
-          (@eq_symm Nat (m (add Tv q)) (val (rbGet b t)) (rb_get m t h b (add Tv q) eb)))
+      rb_pick_bit NOpt NOpt (neq (rbGetF a t) (rbGetF b t)) (beq (m (add P q)) (m (add Tv q)))
+        (rb_beq (rbGetF a t) (rbGetF b t) (m (add P q)) (m (add Tv q))
+          (@eq_symm Nat (m (add P q)) (val (rbGetF a t)) (rb_get m t h a (add P q) ea))
+          (@eq_symm Nat (m (add Tv q)) (val (rbGetF b t)) (rb_get m t h b (add Tv q) eb)))
         (fun (u v : NOpt) => Eq NOpt u v) (rmMis m P Tv n (succ q)) (nsome q) (rbMis t n (nad a tbOne) (nad b tbOne) (succ q)) (nsome q)
         (ih (succ q) (nad a tbOne) (nad b tbOne) (rb_succv a (add P q) ea) (rb_succv b (add Tv q) eb)) (eq_refl (nsome q)))
 
@@ -180,14 +267,14 @@ def rbStep (r : N -> Nat -> BStop) (p : N) (f : Nat) : NOpt -> BStop :=
   noRec (fun (o : NOpt) => BStop) (pick BStop (leb kl80 f) (bhit p) bspent) (fun (q : Nat) => r (nad p K80) (natSub f (succ q)))
 def rbScan (t : RbT) (T C : N) : Nat -> N -> Nat -> BStop :=
   natRec (fun (s : Nat) => N -> Nat -> BStop)
-    (fun (p : N) (f : Nat) => pick BStop (neq p (rbGet C t)) (bfresh p) bbad)
-    (fun (s : Nat) (r : N -> Nat -> BStop) (p : N) (f : Nat) => pick BStop (neq p (rbGet C t)) (bfresh p) (rbStep r p f (rbMis t (nmin f kl80) p T zero)))
+    (fun (p : N) (f : Nat) => pick BStop (neq p (rbGetF C t)) (bfresh p) bbad)
+    (fun (s : Nat) (r : N -> Nat -> BStop) (p : N) (f : Nat) => pick BStop (neq p (rbGetF C t)) (bfresh p) (rbStep r p f (rbMis t (nmin f kl80) p T zero)))
 def RbScanC (m : Nat -> Nat) (t : RbT) (T C : N) (Tv Cv s : Nat) : Prop :=
   forall (p : N) (P f : Nat), Eq Nat (val p) P -> SC (rmScan m Tv Cv s P f) (rbScan t T C s p f)
 theorem rb_fresh_sc (p : N) (P : Nat) (ep : Eq Nat (val p) P) : SC (sfresh P) (bfresh p) :=
   @eq_congr Nat Stop P (val p) sfresh (@eq_symm Nat (val p) P ep)
-theorem rb_cur (m : Nat -> Nat) (t : RbT) (h : RbC m t) (C p : N) (Cv P : Nat) (eC : Eq Nat (val C) Cv) (ep : Eq Nat (val p) P) : Eq Bit (neq p (rbGet C t)) (beq P (m Cv)) :=
-  rb_beq p (rbGet C t) P (m Cv) ep (@eq_symm Nat (m Cv) (val (rbGet C t)) (rb_get m t h C Cv eC))
+theorem rb_cur (m : Nat -> Nat) (t : RbT) (h : RbC m t) (C p : N) (Cv P : Nat) (eC : Eq Nat (val C) Cv) (ep : Eq Nat (val p) P) : Eq Bit (neq p (rbGetF C t)) (beq P (m Cv)) :=
+  rb_beq p (rbGetF C t) P (m Cv) ep (@eq_symm Nat (m Cv) (val (rbGetF C t)) (rb_get m t h C Cv eC))
 theorem rb_step (m : Nat -> Nat) (Tv : Nat) (ru : Nat -> Nat -> Stop) (rb : N -> Nat -> BStop) (hr : forall (p : N) (P f : Nat), Eq Nat (val p) P -> SC (ru P f) (rb p f))
     (p : N) (P f : Nat) (ep : Eq Nat (val p) P) : forall (o : NOpt), SC (rmStep m Tv ru P f o) (rbStep rb p f o) :=
   noInd (fun (o : NOpt) => SC (rmStep m Tv ru P f o) (rbStep rb p f o))
@@ -198,9 +285,9 @@ theorem rb_scan (m : Nat -> Nat) (t : RbT) (h : RbC m t) (T C : N) (Tv Cv : Nat)
     forall (s : Nat), RbScanC m t T C Tv Cv s :=
   natInd (fun (s : Nat) => RbScanC m t T C Tv Cv s)
     (fun (p : N) (P f : Nat) (ep : Eq Nat (val p) P) =>
-      rb_pick_bit Stop BStop (neq p (rbGet C t)) (beq P (m Cv)) (rb_cur m t h C p Cv P eC ep) SC (sfresh P) sbad (bfresh p) bbad (rb_fresh_sc p P ep) (eq_refl sbad))
+      rb_pick_bit Stop BStop (neq p (rbGetF C t)) (beq P (m Cv)) (rb_cur m t h C p Cv P eC ep) SC (sfresh P) sbad (bfresh p) bbad (rb_fresh_sc p P ep) (eq_refl sbad))
     (fun (s : Nat) (ih : RbScanC m t T C Tv Cv s) (p : N) (P f : Nat) (ep : Eq Nat (val p) P) =>
-      rb_pick_bit Stop BStop (neq p (rbGet C t)) (beq P (m Cv)) (rb_cur m t h C p Cv P eC ep) SC
+      rb_pick_bit Stop BStop (neq p (rbGetF C t)) (beq P (m Cv)) (rb_cur m t h C p Cv P eC ep) SC
         (sfresh P) (rmStep m Tv (rmScan m Tv Cv s) P f (rmMis m P Tv (nmin f kl80) zero))
         (bfresh p) (rbStep (rbScan t T C s) p f (rbMis t (nmin f kl80) p T zero))
         (rb_fresh_sc p P ep)
@@ -263,7 +350,7 @@ theorem rb_successor (m : Nat -> Nat) (t : RbT) (h : RbC m t) (T C B L p : N) (T
     (rb_execute (rmLift Tv m P) (rbLift T t p) (rb_lift m t h T p Tv P eT ep) T C B L Tv Cv Bv Lv Cap f eT eC eB eL)
 
 def rbRemember (a : N) (x : RbOut) : RbOut :=
-  rboRec (fun (y : RbOut) => RbOut) (fun (r : RbT) (v : BOpt) => boRec (fun (z : BOpt) => RbOut) (rbout r bnone) (fun (p : N) => rbout (rbSet a r p) (bsome p)) v) x
+  rboRec (fun (y : RbOut) => RbOut) (fun (r : RbT) (v : BOpt) => boRec (fun (z : BOpt) => RbOut) (rbout r bnone) (fun (p : N) => rbout (rbSetF a r p) (bsome p)) v) x
 def RbRemC (a : N) (A : Nat) (mo : Nat -> Nat) (tb : RbT) (vb : BOpt) : Prop :=
   forall (vo : NOpt), RbC mo tb -> Eq NOpt vo (bov vb) -> OC (rmRemember A (rmout mo vo)) (rbRemember a (rbout tb vb))
 theorem rb_remember (a : N) (A : Nat) (ea : Eq Nat (val a) A) : forall (o : RmOut) (b : RbOut), OC o b -> OC (rmRemember A o) (rbRemember a b) :=
@@ -277,19 +364,19 @@ theorem rb_remember (a : N) (A : Nat) (ea : Eq Nat (val a) A) : forall (o : RmOu
                 (rb_oc mo tb hm nnone bnone (eq_refl nnone)))
             (fun (n : N) (v : NOpt) (hm : RbC mo tb) (e : Eq NOpt v (nsome (val n))) =>
               @eq_subst NOpt (nsome (val n)) v (fun (z : NOpt) => OC (rmRemember A (rmout mo z)) (rbRemember a (rbout tb (bsome n)))) (@eq_symm NOpt v (nsome (val n)) e)
-                (rb_oc (upd mo A (val n)) (rbSet a tb n) (rb_put2 mo tb hm a n A (val n) ea (eq_refl (val n))) (nsome (val n)) (bsome n) (eq_refl (nsome (val n)))))
+                (rb_oc (upd mo A (val n)) (rbSetF a tb n) (rb_put2 mo tb hm a n A (val n) ea (eq_refl (val n))) (nsome (val n)) (bsome n) (eq_refl (nsome (val n)))))
             vb vo (@and_left (RbC mo tb) (Eq NOpt vo (bov vb)) oc) (@and_right (RbC mo tb) (Eq NOpt vo (bov vb)) oc)))
 
 def rbPIdx (K : N) (i : Param) : N := nad K (ofN (rmPIdx i))
 def rbParameter (T C B L K : N) (Cap : Nat) (t : RbT) (i : Param) (f : Nat) : RbOut :=
-  pick RbOut (neq (rbGet (rbPIdx K i) t) nz) (rbRemember (rbPIdx K i) (rbExecute T C B L Cap (rbPrep T t (klTParam i)) f)) (rbout t (bsome (rbGet (rbPIdx K i) t)))
+  pick RbOut (neq (rbGetF (rbPIdx K i) t) nz) (rbRemember (rbPIdx K i) (rbExecute T C B L Cap (rbPrep T t (klTParam i)) f)) (rbout t (bsome (rbGetF (rbPIdx K i) t)))
 theorem rb_parameter (m : Nat -> Nat) (t : RbT) (h : RbC m t) (T C B L K : N) (Tv Cv Bv Lv Kv Cap : Nat) (eT : Eq Nat (val T) Tv) (eC : Eq Nat (val C) Cv) (eB : Eq Nat (val B) Bv) (eL : Eq Nat (val L) Lv) (eK : Eq Nat (val K) Kv) (i : Param) (f : Nat) :
     OC (rmParameter Tv Cv Bv Cap Lv Kv m i f) (rbParameter T C B L K Cap t i f) :=
-  rb_pick_bit RmOut RbOut (neq (rbGet (rbPIdx K i) t) nz) (beq (m (add Kv (rmPIdx i))) zero)
-    (rb_beq (rbGet (rbPIdx K i) t) nz (m (add Kv (rmPIdx i))) zero (@eq_symm Nat (m (add Kv (rmPIdx i))) (val (rbGet (rbPIdx K i) t)) (rb_get m t h (rbPIdx K i) (add Kv (rmPIdx i)) (rb_addr K Kv eK (rmPIdx i)))) (eq_refl zero)) OC
+  rb_pick_bit RmOut RbOut (neq (rbGetF (rbPIdx K i) t) nz) (beq (m (add Kv (rmPIdx i))) zero)
+    (rb_beq (rbGetF (rbPIdx K i) t) nz (m (add Kv (rmPIdx i))) zero (@eq_symm Nat (m (add Kv (rmPIdx i))) (val (rbGetF (rbPIdx K i) t)) (rb_get m t h (rbPIdx K i) (add Kv (rmPIdx i)) (rb_addr K Kv eK (rmPIdx i)))) (eq_refl zero)) OC
     (rmRemember (add Kv (rmPIdx i)) (rmExecute Tv Cv Bv Cap Lv (rmPrep Tv m (klTParam i)) f)) (rmout m (nsome (m (add Kv (rmPIdx i)))))
-    (rbRemember (rbPIdx K i) (rbExecute T C B L Cap (rbPrep T t (klTParam i)) f)) (rbout t (bsome (rbGet (rbPIdx K i) t)))
+    (rbRemember (rbPIdx K i) (rbExecute T C B L Cap (rbPrep T t (klTParam i)) f)) (rbout t (bsome (rbGetF (rbPIdx K i) t)))
     (rb_remember (rbPIdx K i) (add Kv (rmPIdx i)) (rb_addr K Kv eK (rmPIdx i)) (rmExecute Tv Cv Bv Cap Lv (rmPrep Tv m (klTParam i)) f) (rbExecute T C B L Cap (rbPrep T t (klTParam i)) f)
       (rb_execute (rmPrep Tv m (klTParam i)) (rbPrep T t (klTParam i)) (rb_prep m t h T Tv eT (klTParam i)) T C B L Tv Cv Bv Lv Cap f eT eC eB eL))
-    (rb_oc m t h (nsome (m (add Kv (rmPIdx i)))) (bsome (rbGet (rbPIdx K i) t))
-      (@eq_congr Nat NOpt (m (add Kv (rmPIdx i))) (val (rbGet (rbPIdx K i) t)) nsome (rb_get m t h (rbPIdx K i) (add Kv (rmPIdx i)) (rb_addr K Kv eK (rmPIdx i)))))
+    (rb_oc m t h (nsome (m (add Kv (rmPIdx i)))) (bsome (rbGetF (rbPIdx K i) t))
+      (@eq_congr Nat NOpt (m (add Kv (rmPIdx i))) (val (rbGetF (rbPIdx K i) t)) nsome (rb_get m t h (rbPIdx K i) (add Kv (rmPIdx i)) (rb_addr K Kv eK (rmPIdx i)))))
