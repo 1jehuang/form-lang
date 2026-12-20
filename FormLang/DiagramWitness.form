@@ -1,0 +1,708 @@
+import DiagramCheck
+import DiagramReadSafe
+import DiagramGrid
+
+# A rank-independent feasibility witness. The left block of cells belongs
+# to nodes, the right block to edge occurrences (even when unlabelled).
+# Each wire turns around its own caption cell, with the two horizontal
+# runs strictly outside the whole band. This also works for a self-loop.
+# This is a fallback, not a claim about flow direction or crossing count.
+def dwvN (g : DGraph) : Nat := length DNode (dNodes g)
+def dwvM (g : DGraph) : Nat := length DEdge (dEdges g)
+def dwvW (g : DGraph) : Nat :=
+  natMax (dgrMax DNode dNodeHW (dNodes g)) (dgrMax DEdge dTagHW (dEdges g))
+def dwvH (g : DGraph) : Nat :=
+  natMax (dgrMax DNode dNodeHH (dNodes g)) (dgrMax DEdge dTagHH (dEdges g))
+
+# With n nodes, m edges and maximum half-extents w and h, the canvas
+# measures 6 + (n + m)(2w + 6) by 18 + 6m + 2h in grid units.
+def dwvStart (w i : Nat) : Nat := add six (mul i (add (add w w) six))
+def dwvOffset (i : Nat) : Nat := add (mul i three) six
+def dwvRoof (g : DGraph) : Nat := add (dwvOffset (dwvM g)) six
+def dwvMid (g : DGraph) : Nat := add (dwvRoof g) (dwvH g)
+def dwvFloor (g : DGraph) : Nat := add (dwvMid g) (dwvH g)
+
+# Nest longer turns outside the shorter ones. Increasing i moves the
+# upper rail up, the return rail down, and the caption stem right.
+def dwvUpper (m i : Nat) : Nat := dwvOffset (natSub m i)
+def dwvLower (base i : Nat) : Nat := add base (dwvOffset i)
+def dwvPlace (w y k hw hh : Nat) : DRect :=
+  dRect (dPoint (add (dwvStart w k) w) y) hw hh
+
+def dwvBox (g : DGraph) : Nat -> DNode -> DRect :=
+  let place := dwvPlace (dwvW g) (dwvMid g);
+  fun (i : Nat) (v : DNode) => place i (dNodeHW v) (dNodeHH v)
+def dwvBoxes (g : DGraph) : List DRect := dEnumerate DNode DRect (dwvBox g) (dNodes g)
+def dwvLabel (g : DGraph) : Nat -> DEdge -> DRect :=
+  let place := dwvPlace (dwvW g) (dwvMid g);
+  let n := dwvN g;
+  fun (i : Nat) (e : DEdge) => place (add n i) (dTagHW e) (dTagHH e)
+
+def dwvSix (a b c d e f : DPoint) : List DPoint :=
+  consL DPoint a (consL DPoint b (consL DPoint c
+    (consL DPoint d (consL DPoint e (consL DPoint f (nilL DPoint))))))
+def dwvAtY (r : DRect) (y : Nat) : DPoint := dPoint (dCX r) y
+def dwvPath (a b t : DRect) (u v : Nat) : List DPoint :=
+  dwvSix (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
+         (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+def dwvWire (g : DGraph) (bs : List DRect) : Nat -> DEdge -> DWire :=
+  let node := dGet DRect dBlank bs;
+  let label := dwvLabel g;
+  let up := dwvUpper (dwvM g);
+  let down := dwvLower (dwvFloor g);
+  fun (i : Nat) (e : DEdge) =>
+    let t := label i e;
+    dWire (dwvPath (node (dSource e)) (node (dTarget e)) t (up i) (down i)) t
+
+def dWitness (g : DGraph) : DPlan :=
+  let bs := dwvBoxes g;
+  dPlan (dwvStart (dwvW g) (add (dwvN g) (dwvM g))) (dwvLower (dwvFloor g) (dwvM g)) bs
+    (dEnumerate DEdge DWire (dwvWire g bs) (dEdges g))
+
+# Positional facts about dEnumerate. Generalize the initial counter in
+# its defining fold so the induction hypothesis applies to the tail.
+def dwvFrom (A B : Type) (f : Nat -> A -> B) : List A -> Nat -> List B :=
+  lrec A (fun (xs : List A) => Nat -> List B) (fun (k : Nat) => nilL B)
+    (fun (x : A) (xs : List A) (r : Nat -> List B) (k : Nat) => consL B (f k x) (r (succ k)))
+
+theorem dwv_length (A B : Type) (f : Nat -> A -> B) (xs : List A) :
+    Eq Nat (length B (dEnumerate A B f xs)) (length A xs) :=
+  let L := fun (ys : List A) (k : Nat) => Eq Nat (length B (dwvFrom A B f ys k)) (length A ys);
+  lind A (fun (ys : List A) => forall (k : Nat), L ys k)
+    (fun (k : Nat) => eq_refl zero)
+    (fun (x : A) (ys : List A) (ih : forall (k : Nat), L ys k) (k : Nat) =>
+      @eq_congr Nat Nat (length B (dwvFrom A B f ys (succ k))) (length A ys) succ (ih (succ k))) xs zero
+
+theorem dwv_get_lt (A : Type) (x : A) : forall (xs : List A) (i : Nat),
+    dcvGet A xs i x -> Lt i (length A xs) :=
+  let H := fun (xs : List A) (i : Nat) => dcvGet A xs i x -> Lt i (length A xs);
+  lind A (fun (xs : List A) => forall (i : Nat), H xs i)
+    (fun (i : Nat) (h : dcvGet A (nilL A) i x) => dcv_get_nil A i x h (Lt i zero))
+    (fun (a : A) (xs : List A) (ih : forall (i : Nat), H xs i) (i : Nat) =>
+      nat_cases i (H (consL A a xs))
+        (fun (h : dcvGet A (consL A a xs) zero x) => le_zero (length A xs))
+        (fun (j : Nat) (h : dcvGet A (consL A a xs) (succ j) x) =>
+          ih j (dcv_forward (dcv_get_cons A a xs j x) h)))
+
+theorem dwv_get_mem (A : Type) (xs : List A) (i : Nat) (x : A) (h : dcvGet A xs i x) : Mem A x xs :=
+  dcv_backward (mem_iff_nth A x xs) (@ex_intro Nat (fun (j : Nat) => dcvGet A xs j x) i h)
+
+theorem dwv_get_exists (A : Type) : forall (xs : List A) (i : Nat),
+    Lt i (length A xs) -> Ex A (dcvGet A xs i) :=
+  let H := fun (xs : List A) (i : Nat) => Lt i (length A xs) -> Ex A (dcvGet A xs i);
+  lind A (fun (xs : List A) => forall (i : Nat), H xs i)
+    (fun (i : Nat) (h : Lt i zero) => not_succ_le_zero i (Ex A (dcvGet A (nilL A) i)) h)
+    (fun (a : A) (xs : List A) (ih : forall (i : Nat), H xs i) (i : Nat) =>
+      let ys := consL A a xs;
+      nat_cases i (H ys)
+        (fun (h : Lt zero (length A ys)) => @ex_intro A (dcvGet A ys zero) a (eq_refl (some A a)))
+        (fun (j : Nat) (h : Lt j (length A xs)) => ih j h (Ex A (dcvGet A ys (succ j)))
+          (fun (x : A) (k : dcvGet A xs j x) => @ex_intro A (dcvGet A ys (succ j)) x
+            (dcv_backward (dcv_get_cons A a xs j x) k))))
+
+theorem dwv_from_get (A B : Type) (f : Nat -> A -> B) (x : A) : forall (xs : List A) (k i : Nat),
+    dcvGet A xs i x -> dcvGet B (dwvFrom A B f xs k) i (f (add k i) x) :=
+  let H := fun (xs : List A) (k i : Nat) => dcvGet A xs i x -> dcvGet B (dwvFrom A B f xs k) i (f (add k i) x);
+  lind A (fun (xs : List A) => forall (k i : Nat), H xs k i)
+    (fun (k i : Nat) (h : dcvGet A (nilL A) i x) => dcv_get_nil A i x h (dcvGet B (nilL B) i (f (add k i) x)))
+    (fun (a : A) (xs : List A) (ih : forall (k i : Nat), H xs k i) (k i : Nat) =>
+      nat_cases i (H (consL A a xs) k)
+        (fun (h : Eq (Option A) (some A a) (some A x)) =>
+          @eq_congr A (Option B) a x (fun (v : A) => some B (f k v)) (opt_some_inj A a x h))
+        (fun (j : Nat) (h : dcvGet A (consL A a xs) (succ j) x) =>
+          let ys := dwvFrom A B f xs (succ k);
+          dcv_backward (dcv_get_cons B (f k a) ys j (f (add k (succ j)) x))
+            (succ_add j k (fun (u : Nat) => dcvGet B ys j (f u x))
+              (ih (succ k) j (dcv_forward (dcv_get_cons A a xs j x) h)))))
+
+theorem dwv_enum_get (A B : Type) (f : Nat -> A -> B) (xs : List A) (i : Nat) (x : A)
+    (h : dcvGet A xs i x) : dcvGet B (dEnumerate A B f xs) i (f i x) :=
+  zero_add i (fun (j : Nat) => dcvGet B (dEnumerate A B f xs) i (f j x))
+    (dwv_from_get A B f x xs zero i h)
+
+theorem dwv_at (A B : Type) (f : Nat -> A -> B) (xs : List A) (i : Nat) (z : Prod A B)
+    (h : dcvAt A B xs (dEnumerate A B f xs) i z) (P : Prod A B -> Prop)
+    (k : forall (x : A), dcvGet A xs i x -> P (pair A B x (f i x))) : P z :=
+  let x := fst A B z;
+  let y := snd A B z;
+  h (P z) (fun (hx : dcvGet A xs i x) (hy : dcvGet B (dEnumerate A B f xs) i y) =>
+    have e : Eq B (f i x) y := opt_some_inj B (f i x) y
+      (dwv_enum_get A B f xs i x hx (fun (o : Option B) => Eq (Option B) o (some B y)) hy);
+    opt_some_inj (Prod A B) (pair A B x (f i x)) z (dcv_pair_intro A B x (f i x) z (eq_refl x) e) P (k x hx))
+
+theorem dwv_aligned (A B : Type) (f : Nat -> A -> B) (xs : List A) (P : Prod A B -> Prop)
+    (k : forall (i : Nat) (x : A), dcvGet A xs i x -> P (pair A B x (f i x))) :
+    dcvAligned A B P xs (dEnumerate A B f xs) :=
+  fun (z : Prod A B) (m : dcvMatch A B xs (dEnumerate A B f xs) z) =>
+    m (P z) (fun (i : Nat) (h : dcvAt A B xs (dEnumerate A B f xs) i z) =>
+      dwv_at A B f xs i z h P (k i))
+
+# Bounds for the common pitch and the two horizontal margins. In
+# particular the lower-side inequalities are established before using
+# truncated subtraction. No point or closed envelope gets clipped.
+theorem dwv_max (A : Type) (f : A -> Nat) (x : A) : forall (xs : List A),
+    Mem A x xs -> Le (f x) (dgrMax A f xs) :=
+  lind A (fun (xs : List A) => Mem A x xs -> Le (f x) (dgrMax A f xs))
+    (fun (m : Mem A x (nilL A)) => m (Le (f x) zero))
+    (fun (y : A) (xs : List A) (ih : Mem A x xs -> Le (f x) (dgrMax A f xs)) (m : Mem A x (consL A y xs)) =>
+      let t := dgrMax A f xs;
+      m (Le (f x) (natMax (f y) t))
+        (fun (e : Eq A x y) => @eq_symm A x y e (fun (z : A) => Le (f z) (natMax (f y) t)) (le_max_l (f y) t))
+        (fun (u : Mem A x xs) => le_trans (f x) t (natMax (f y) t) (ih u) (le_max_r (f y) t)))
+
+theorem dwv_before {a b c : Nat} (h : Lt a b) (k : Le b c) : Lt a c := le_trans (succ a) b c h k
+theorem dwv_after {a b c : Nat} (h : Le a b) (k : Lt b c) : Lt a c := le_trans (succ a) (succ b) c h k
+
+theorem dwv_start_mono (w i j : Nat) (h : Le i j) : Le (dwvStart w i) (dwvStart w j) :=
+  let p := add (add w w) six;
+  add_le_add_l (mul i p) (mul j p) six (mul_le_mul_r p i j h)
+
+theorem dwv_next (w i : Nat) : Lt (add (add (dwvStart w i) w) w) (dwvStart w (succ i)) :=
+  let x := dwvStart w i;
+  let p := add (add w w) six;
+  have step : Lt (add (add x w) w) (add x p) :=
+    @eq_symm Nat (add (add x w) w) (add x (add w w)) (add_assoc x w w)
+      (fun (z : Nat) => Lt z (add x p)) (add_le_add_l one six (add x (add w w)) holds_yes);
+  @eq_symm Nat (mul (succ i) p) (add (mul i p) p) (succ_mul i p)
+    (fun (z : Nat) => Lt (add (add x w) w) (add six z))
+    (add_assoc six (mul i p) p (fun (z : Nat) => Lt (add (add x w) w) z) step)
+
+theorem dwv_low (x w a : Nat) (h : Le a w) : Le x (natSub (add x w) a) :=
+  add_le_cancel_r x (natSub (add x w) a) a
+    (le_trans (add x a) (add x w) (add (natSub (add x w) a) a)
+      (add_le_add_l a w x h) (le_sub_add (add x w) a))
+
+theorem dwv_offset_mono (i j : Nat) (h : Le i j) : Le (dwvOffset i) (dwvOffset j) :=
+  add_le_add_r (mul i three) (mul j three) (mul_le_mul_r three i j h) six
+
+theorem dwv_upper_lt (g : DGraph) (i : Nat) : Lt (dwvUpper (dwvM g) i) (dwvRoof g) :=
+  let m := dwvM g;
+  dwv_after (dwv_offset_mono (natSub m i) m (sub_le i m))
+    (add_le_add_l one six (dwvOffset m) holds_yes)
+
+theorem dwv_lower_lt (base i : Nat) : Lt base (dwvLower base i) :=
+  add_le_add_l one (dwvOffset i) base holds_yes
+
+theorem dwv_lower_bound (g : DGraph) (i : Nat) (h : Lt i (dwvM g)) :
+    Le (dwvLower (dwvFloor g) i) (dHeight (dWitness g)) :=
+  add_le_add_l (dwvOffset i) (dwvOffset (dwvM g)) (dwvFloor g)
+    (dwv_offset_mono i (dwvM g) (lt_le i (dwvM g) h))
+
+def dwvCell (g : DGraph) (k : Nat) (r : DRect) : Prop :=
+  And (Le (dwvStart (dwvW g) k) (dLeft r)) (Lt (dRight r) (dwvStart (dwvW g) (succ k)))
+def dwvBand (g : DGraph) (r : DRect) : Prop :=
+  And (Le (dwvRoof g) (dTop r)) (Le (dBottom r) (dwvFloor g))
+def dwvSlot (g : DGraph) (k : Nat) (r : DRect) : Prop :=
+  And (dcvEnvelope (dWitness g) r (dHW r) (dHH r)) (And (dwvCell g k r) (dwvBand g r))
+
+theorem dwv_place (g : DGraph) (k a b : Nat) (hk : Lt k (add (dwvN g) (dwvM g)))
+    (ha : Le a (dwvW g)) (hb : Le b (dwvH g)) :
+    dwvSlot g k (dwvPlace (dwvW g) (dwvMid g) k a b) :=
+  let w := dwvW g;
+  let h := dwvH g;
+  let s := dwvStart w k;
+  let x := add s w;
+  let y := dwvMid g;
+  let n := add (dwvN g) (dwvM g);
+  have right : Lt (add x a) (dwvStart w (succ k)) := dwv_after (add_le_add_l a w x ha) (dwv_next w k);
+  have bottom : Le (add y b) (dwvFloor g) := add_le_add_l b h y hb;
+  and_intro
+    (and_intro (and_intro (eq_refl a) (eq_refl b))
+      (and_intro (and_intro (le_trans a w x ha (le_add_l s w)) (le_trans b h y hb (le_add_l (dwvRoof g) h)))
+        (and_intro (lt_le (add x a) (dwvStart w n) (dwv_before right (dwv_start_mono w (succ k) n hk)))
+          (le_trans (add y b) (dwvFloor g) (dHeight (dWitness g)) bottom (le_add_r (dwvFloor g) (dwvOffset (dwvM g)))))))
+    (and_intro (and_intro (dwv_low s w a ha) right) (and_intro (dwv_low (dwvRoof g) h b hb) bottom))
+
+theorem dwv_fit (g : DGraph) (k : Nat) (r : DRect) (s : dwvSlot g k r) :
+    dcvEnvelope (dWitness g) r (dHW r) (dHH r) :=
+  @and_left (dcvEnvelope (dWitness g) r (dHW r) (dHH r)) (And (dwvCell g k r) (dwvBand g r)) s
+
+theorem dwv_cell (g : DGraph) (k : Nat) (r : DRect) (s : dwvSlot g k r) : dwvCell g k r :=
+  @and_left (dwvCell g k r) (dwvBand g r)
+    (@and_right (dcvEnvelope (dWitness g) r (dHW r) (dHH r)) (And (dwvCell g k r) (dwvBand g r)) s)
+
+theorem dwv_band (g : DGraph) (k : Nat) (r : DRect) (s : dwvSlot g k r) : dwvBand g r :=
+  @and_right (dwvCell g k r) (dwvBand g r)
+    (@and_right (dcvEnvelope (dWitness g) r (dHW r) (dHH r)) (And (dwvCell g k r) (dwvBand g r)) s)
+
+# Recover the cell of each actual lookup. No default node or rectangle
+# is used in a well-formed edge, including at either end of the list.
+theorem dwv_box (g : DGraph) (i : Nat) (x : DNode) (h : dcvGet DNode (dNodes g) i x) :
+    dwvSlot g i (dwvBox g i x) :=
+  let ns := dNodes g;
+  let es := dEdges g;
+  have m : Mem DNode x ns := dwv_get_mem DNode ns i x h;
+  dwv_place g i (dNodeHW x) (dNodeHH x)
+    (dwv_before (dwv_get_lt DNode x ns i h) (le_add_r (dwvN g) (dwvM g)))
+    (le_trans (dNodeHW x) (dgrMax DNode dNodeHW ns) (dwvW g) (dwv_max DNode dNodeHW x ns m)
+      (le_max_l (dgrMax DNode dNodeHW ns) (dgrMax DEdge dTagHW es)))
+    (le_trans (dNodeHH x) (dgrMax DNode dNodeHH ns) (dwvH g) (dwv_max DNode dNodeHH x ns m)
+      (le_max_l (dgrMax DNode dNodeHH ns) (dgrMax DEdge dTagHH es)))
+
+theorem dwv_label (g : DGraph) (i : Nat) (e : DEdge) (h : dcvGet DEdge (dEdges g) i e) :
+    dwvSlot g (add (dwvN g) i) (dwvLabel g i e) :=
+  let ns := dNodes g;
+  let es := dEdges g;
+  have m : Mem DEdge e es := dwv_get_mem DEdge es i e h;
+  dwv_place g (add (dwvN g) i) (dTagHW e) (dTagHH e)
+    (add_le_add_l (succ i) (dwvM g) (dwvN g) (dwv_get_lt DEdge e es i h))
+    (le_trans (dTagHW e) (dgrMax DEdge dTagHW es) (dwvW g) (dwv_max DEdge dTagHW e es m)
+      (le_max_r (dgrMax DNode dNodeHW ns) (dgrMax DEdge dTagHW es)))
+    (le_trans (dTagHH e) (dgrMax DEdge dTagHH es) (dwvH g) (dwv_max DEdge dTagHH e es m)
+      (le_max_r (dgrMax DNode dNodeHH ns) (dgrMax DEdge dTagHH es)))
+
+def dwvNode (g : DGraph) : Nat -> DRect := dBoxAt (dWitness g)
+
+theorem dwv_node_at (g : DGraph) (i : Nat) (h : Lt i (dwvN g)) (P : DRect -> Prop)
+    (k : forall (x : DNode), dcvGet DNode (dNodes g) i x -> P (dwvBox g i x)) : P (dwvNode g i) :=
+  dwv_get_exists DNode (dNodes g) i h (P (dwvNode g i))
+    (fun (x : DNode) (m : dcvGet DNode (dNodes g) i x) =>
+      @eq_symm (Option DRect) (getO DRect (dwvBoxes g) i) (some DRect (dwvBox g i x))
+        (dwv_enum_get DNode DRect (dwvBox g) (dNodes g) i x m)
+        (fun (o : Option DRect) => P (optGet DRect dBlank o)) (k x m))
+
+theorem dwv_node (g : DGraph) (i : Nat) (h : Lt i (dwvN g)) : dwvSlot g i (dwvNode g i) :=
+  dwv_node_at g i h (dwvSlot g i) (dwv_box g i)
+
+theorem dwv_index (g : DGraph) (i : Nat) (r : DRect) (h : dcvGet DRect (dwvBoxes g) i r)
+    (P : DRect -> Prop) (k : Lt i (dwvN g) -> P (dwvNode g i)) : P r :=
+  have hi : Lt i (dwvN g) := dwv_length DNode DRect (dwvBox g) (dNodes g) (Lt i)
+    (dwv_get_lt DRect r (dwvBoxes g) i h);
+  h (fun (o : Option DRect) => P (optGet DRect dBlank o)) (k hi)
+
+theorem dwv_each_box (g : DGraph) (P : DRect -> Prop) (k : forall (i : Nat), Lt i (dwvN g) -> P (dwvNode g i)) :
+    dcvEach DRect P (dwvBoxes g) :=
+  fun (r : DRect) (m : Mem DRect r (dwvBoxes g)) =>
+    dcv_forward (mem_iff_nth DRect r (dwvBoxes g)) m (P r)
+      (fun (i : Nat) (h : dcvGet DRect (dwvBoxes g) i r) => dwv_index g i r h P (k i))
+
+# Cell order proves all three kinds of separation: node/node, node/tag,
+# and tag/tag. Keep the horizontal part for use on vertical stems.
+def dwvGap (a b : DRect) : Prop := Or (Lt (dRight a) (dLeft b)) (Lt (dRight b) (dLeft a))
+def dwvSameOrGap (a b : DRect) : Prop := Or (Eq DRect a b) (dwvGap a b)
+
+theorem dwv_gap_left (a b : DRect) (h : Lt (dRight a) (dLeft b)) : dwvGap a b :=
+  @or_inl (Lt (dRight a) (dLeft b)) (Lt (dRight b) (dLeft a)) h
+theorem dwv_gap_right (a b : DRect) (h : Lt (dRight a) (dLeft b)) : dwvGap b a :=
+  @or_inr (Lt (dRight b) (dLeft a)) (Lt (dRight a) (dLeft b)) h
+theorem dwv_far (a b : DRect) (h : Lt (dRight a) (dLeft b)) : dwvSameOrGap a b :=
+  @or_inr (Eq DRect a b) (dwvGap a b) (dwv_gap_left a b h)
+theorem dwv_separated (a b : DRect) (h : dwvGap a b) : dcvSeparated a b :=
+  @or_inl (dwvGap a b) (Or (Lt (dBottom a) (dTop b)) (Lt (dBottom b) (dTop a))) h
+
+theorem dwv_gap (g : DGraph) (i j : Nat) (a b : DRect) (h : Lt i j)
+    (ha : dwvSlot g i a) (hb : dwvSlot g j b) : Lt (dRight a) (dLeft b) :=
+  let s := dwvStart (dwvW g);
+  have u : Lt (dRight a) (s (succ i)) :=
+    @and_right (Le (s i) (dLeft a)) (Lt (dRight a) (s (succ i))) (dwv_cell g i a ha);
+  have v : Le (s j) (dLeft b) :=
+    @and_left (Le (s j) (dLeft b)) (Lt (dRight b) (s (succ j))) (dwv_cell g j b hb);
+  dwv_before (dwv_before u (dwv_start_mono (dwvW g) (succ i) j h)) v
+
+theorem dwv_node_gap (g : DGraph) (i j : Nat) (hi : Lt i (dwvN g)) (hj : Lt j (dwvN g)) (h : Lt i j) :
+    Lt (dRight (dwvNode g i)) (dLeft (dwvNode g j)) :=
+  dwv_gap g i j (dwvNode g i) (dwvNode g j) h (dwv_node g i hi) (dwv_node g j hj)
+
+theorem dwv_right (g : DGraph) (k i : Nat) (e : DEdge) (hk : Lt k (dwvN g)) (h : dcvGet DEdge (dEdges g) i e) :
+    Lt (dRight (dwvNode g k)) (dLeft (dwvLabel g i e)) :=
+  dwv_gap g k (add (dwvN g) i) (dwvNode g k) (dwvLabel g i e)
+    (dwv_before hk (le_add_r (dwvN g) i)) (dwv_node g k hk) (dwv_label g i e h)
+
+theorem dwv_ordered (g : DGraph) : dcvOrdered DRect dcvSeparated (dwvBoxes g) :=
+  fun (i j : Nat) (a b : DRect) (h : Lt i j) (ha : dcvGet DRect (dwvBoxes g) i a) (hb : dcvGet DRect (dwvBoxes g) j b) =>
+    dwv_index g i a ha (fun (x : DRect) => dcvSeparated x b) (fun (hi : Lt i (dwvN g)) =>
+      let x := dwvNode g i;
+      let y := dwvNode g j;
+      dwv_index g j b hb (dcvSeparated x) (fun (hj : Lt j (dwvN g)) => dwv_separated x y
+        (dwv_gap_left x y (dwv_node_gap g i j hi hj h))))
+
+theorem dwv_node_cases (g : DGraph) (i j : Nat) (hi : Lt i (dwvN g)) (hj : Lt j (dwvN g)) :
+    dwvSameOrGap (dwvNode g i) (dwvNode g j) :=
+  let a := dwvNode g i;
+  let b := dwvNode g j;
+  let R := dwvSameOrGap a b;
+  lt_or_le i j R
+    (fun (ij : Lt i j) => dwv_far a b (dwv_node_gap g i j hi hj ij))
+    (fun (ji : Le j i) => lt_or_le j i R
+      (fun (lt : Lt j i) => @or_inr (Eq DRect a b) (dwvGap a b) (dwv_gap_right b a (dwv_node_gap g j i hj hi lt)))
+      (fun (ij : Le i j) => @or_inl (Eq DRect a b) (dwvGap a b)
+        (@eq_congr Nat DRect i j (dwvNode g) (le_antisymm i j ij ji))))
+
+# The x midpoint is strictly inside every node's horizontal span. Thus
+# top and bottom are legal attachment sites even on diamonds and circles.
+theorem dwv_hw_pos (x : DNode) : Lt zero (dNodeHW x) :=
+  let n := dLen (dLabel x);
+  let usual := natMax dn12 (add n four);
+  let longer := add (add n (natDiv n three)) six;
+  let wide := natMax dn14 longer;
+  let circle := natMax eight (add n three);
+  have pos : Lt zero usual := le_trans one dn12 usual holds_yes (le_max_l dn12 (add n four));
+  dShapeInd (fun (s : DShape) => Lt zero
+    (dShapeRec (fun (k : DShape) => Nat) usual usual wide (succ usual) circle s))
+    pos pos (le_trans one dn14 wide holds_yes (le_max_l dn14 longer)) (le_zero usual)
+    (le_trans one eight circle holds_yes (le_max_l eight (add n three))) (dShapeOf x)
+
+theorem dwv_port (g : DGraph) (i : Nat) (hi : Lt i (dwvN g)) (y : Nat)
+    (side : Or (Eq Nat y (dTop (dwvNode g i))) (Eq Nat y (dBottom (dwvNode g i)))) :
+    dcvAttached g (dWitness g) i (dwvAtY (dwvNode g i) y) :=
+  let r := dwvNode g i;
+  let s := dShapeOf (dNodeAt g i);
+  let x := dCX r;
+  let w := dHW r;
+  have pos : Lt zero w := dwv_node_at g i hi (fun (b : DRect) => Lt zero (dHW b))
+    (fun (v : DNode) (h : dcvGet DNode (dNodes g) i v) => dwv_hw_pos v);
+  have bound : Le w x := dwv_fit g i r (dwv_node g i hi) (Le w x)
+    (fun (sizes : And (Eq Nat w w) (Eq Nat (dHH r) (dHH r)))
+         (fit : And (And (Le w x) (Le (dHH r) (dCY r)))
+             (And (Le (dRight r) (dWidth (dWitness g))) (Le (dBottom r) (dHeight (dWitness g))))) =>
+       and_left (and_left fit));
+  have left : Lt (dLeft r) x := sub_add_le w x bound (fun (u : Nat) => Lt (dLeft r) u)
+    (add_le_add_l one w (dLeft r) pos);
+  have right : Lt x (dRight r) := add_le_add_l one w x pos;
+  let vertical := And (Or (Eq Nat x (dLeft r)) (Eq Nat x (dRight r))) (dcvOnSide s (dTop r) (dCY r) (dBottom r) y);
+  let horizontal := And (Or (Eq Nat y (dTop r)) (Eq Nat y (dBottom r))) (dcvOnSide s (dLeft r) x (dRight r) x);
+  and_intro hi (@or_inr vertical horizontal
+    (and_intro side (and_intro (and_intro left right) (@or_inr (dcvFlat s) (Eq Nat x x) (eq_refl x)))))
+
+# Bounds used by the polyline lemmas. A rail can touch neither the node
+# band nor a label on any other route.
+def dwvOuter (u v : Nat) (r : DRect) : Prop := And (Lt u (dTop r)) (Lt (dBottom r) v)
+def dwvIn (p : DPlan) (r : DRect) : Prop := And (Le (dRight r) (dWidth p)) (Le (dBottom r) (dHeight p))
+
+theorem dwv_outer (g : DGraph) (i k : Nat) (r : DRect) (s : dwvSlot g k r) :
+    dwvOuter (dwvUpper (dwvM g) i) (dwvLower (dwvFloor g) i) r :=
+  let u := dwvUpper (dwvM g) i;
+  let v := dwvLower (dwvFloor g) i;
+  dwv_band g k r s (dwvOuter u v r)
+    (fun (a : Le (dwvRoof g) (dTop r)) (b : Le (dBottom r) (dwvFloor g)) =>
+      and_intro (dwv_before (dwv_upper_lt g i) a) (dwv_after b (dwv_lower_lt (dwvFloor g) i)))
+
+theorem dwv_in (g : DGraph) (k : Nat) (r : DRect) (s : dwvSlot g k r) : dwvIn (dWitness g) r :=
+  let p := dWitness g;
+  dwv_fit g k r s (dwvIn p r)
+    (fun (sizes : And (Eq Nat (dHW r) (dHW r)) (Eq Nat (dHH r) (dHH r)))
+         (fit : And (And (Le (dHW r) (dCX r)) (Le (dHH r) (dCY r))) (dwvIn p r)) => and_right fit)
+
+theorem dwv_top_le (r : DRect) : Le (dTop r) (dBottom r) :=
+  le_trans (dTop r) (dCY r) (dBottom r) (sub_le (dHH r) (dCY r)) (le_add_r (dCY r) (dHH r))
+
+theorem dwv_rail_order (u v : Nat) (r : DRect) (h : dwvOuter u v r) : Lt u v :=
+  h (Lt u v) (fun (a : Lt u (dTop r)) (b : Lt (dBottom r) v) =>
+    dwv_before (dwv_before a (dwv_top_le r)) (lt_le (dBottom r) v b))
+
+theorem dwv_cx_le (a : DRect) : Le (dCX a) (dRight a) := le_add_r (dCX a) (dHW a)
+theorem dwv_left_le (a : DRect) : Le (dLeft a) (dCX a) := sub_le (dHW a) (dCX a)
+theorem dwv_cx_lt (a b : DRect) (h : Lt (dRight a) (dLeft b)) : Lt (dCX a) (dCX b) :=
+  dwv_after (dwv_cx_le a) (dwv_before h (dwv_left_le b))
+
+# Instead of replaying dValid, give evidence for each vertex and each
+# corresponding adjacent pair in the fixed six-point construction.
+theorem dwv_each_nil (A : Type) (P : A -> Prop) : dcvEach A P (nilL A) :=
+  fun (x : A) (m : Mem A x (nilL A)) => m (P x)
+theorem dwv_each_cons (A : Type) (P : A -> Prop) (x : A) (xs : List A)
+    (h : P x) (t : dcvEach A P xs) : dcvEach A P (consL A x xs) :=
+  fun (y : A) (m : Mem A y (consL A x xs)) => m (P y)
+    (fun (e : Eq A y x) => @eq_symm A y x e P h) (t y)
+
+theorem dwv_each_six (P : DPoint -> Prop) (a b c d e f : DPoint)
+    (ha : P a) (hb : P b) (hc : P c) (hd : P d) (he : P e) (hf : P f) :
+    dcvEach DPoint P (dwvSix a b c d e f) :=
+  let z := nilL DPoint;
+  let t1 := consL DPoint f z;
+  let t2 := consL DPoint e t1;
+  let t3 := consL DPoint d t2;
+  let t4 := consL DPoint c t3;
+  let t5 := consL DPoint b t4;
+  dwv_each_cons DPoint P a t5 ha (dwv_each_cons DPoint P b t4 hb
+    (dwv_each_cons DPoint P c t3 hc (dwv_each_cons DPoint P d t2 hd
+      (dwv_each_cons DPoint P e t1 he (dwv_each_cons DPoint P f z hf (dwv_each_nil DPoint P))))))
+
+def dwvLeg : DPoint -> DPoint -> dcvLeg := pair DPoint DPoint
+def dwvLegs (P : dcvLeg -> Prop) (ts : List DPoint) : Prop :=
+  dcvAligned DPoint DPoint P ts (tailL DPoint ts)
+
+theorem dwv_five (P : dcvLeg -> Prop) (a b c d e f : DPoint)
+    (ab : P (dwvLeg a b)) (bc : P (dwvLeg b c)) (cd : P (dwvLeg c d)) (de : P (dwvLeg d e)) (ef : P (dwvLeg e f)) :
+    dwvLegs P (dwvSix a b c d e f) :=
+  let z := nilL dcvLeg;
+  let t1 := consL dcvLeg (dwvLeg e f) z;
+  let t2 := consL dcvLeg (dwvLeg d e) t1;
+  let t3 := consL dcvLeg (dwvLeg c d) t2;
+  let t4 := consL dcvLeg (dwvLeg b c) t3;
+  let ts := dwvSix a b c d e f;
+  have allFive : dcvEach dcvLeg P (dcvLegs ts) :=
+    dwv_each_cons dcvLeg P (dwvLeg a b) t4 ab (dwv_each_cons dcvLeg P (dwvLeg b c) t3 bc
+      (dwv_each_cons dcvLeg P (dwvLeg c d) t2 cd (dwv_each_cons dcvLeg P (dwvLeg d e) t1 de
+        (dwv_each_cons dcvLeg P (dwvLeg e f) z ef (dwv_each_nil dcvLeg P)))));
+  fun (l : dcvLeg) (m : dcvMatch DPoint DPoint ts (tailL DPoint ts) l) =>
+    allFive l (dcv_backward (dcv_zip_mem DPoint DPoint ts (tailL DPoint ts) l) m)
+
+theorem dwv_point (p : DPlan) (r : DRect) (y : Nat) (h : dwvIn p r) (hy : Le y (dHeight p)) :
+    dcvInCanvas p (dwvAtY r y) :=
+  h (dcvInCanvas p (dwvAtY r y)) (fun (w : Le (dRight r) (dWidth p)) (b : Le (dBottom r) (dHeight p)) =>
+    and_intro (le_trans (dCX r) (dRight r) (dWidth p) (dwv_cx_le r) w) hy)
+
+theorem dwv_inside (p : DPlan) (a b t : DRect) (u v : Nat)
+    (ha : dwvIn p a) (hb : dwvIn p b) (ht : dwvIn p t) (out : dwvOuter u v t) (hv : Le v (dHeight p)) :
+    dcvEach DPoint (dcvInCanvas p) (dwvPath a b t u v) :=
+  let H := dHeight p;
+  have hu : Le u H := lt_le u H (dwv_before (dwv_rail_order u v t out) hv);
+  have first : Le (dTop a) H := le_trans (dTop a) (dBottom a) H (dwv_top_le a)
+    (@and_right (Le (dRight a) (dWidth p)) (Le (dBottom a) H) ha);
+  have last : Le (dBottom b) H := @and_right (Le (dRight b) (dWidth p)) (Le (dBottom b) H) hb;
+  dwv_each_six (dcvInCanvas p) (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
+      (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+    (dwv_point p a (dTop a) ha first) (dwv_point p a u ha hu) (dwv_point p t u ht hu)
+    (dwv_point p t v ht hv) (dwv_point p b v hb hv) (dwv_point p b (dBottom b) hb last)
+
+theorem dwv_ne (x y : Nat) (h : Lt x y) : Not (Eq Nat x y) :=
+  fun (e : Eq Nat x y) => lt_irrefl y Falsity (e (fun (z : Nat) => Lt z y) h)
+theorem dwv_ne_rev (x y : Nat) (h : Lt x y) : Not (Eq Nat y x) :=
+  fun (e : Eq Nat y x) => dwv_ne x y h (@eq_symm Nat y x e)
+
+theorem dwv_vertical (a : DRect) (y z : Nat) (h : Not (Eq Nat y z)) :
+    dcvOrthogonal (dwvLeg (dwvAtY a y) (dwvAtY a z)) :=
+  let X := Eq Nat (dCX a) (dCX a);
+  let Y := Eq Nat y z;
+  @or_inl (And X (Not Y)) (And Y (Not X)) (and_intro (eq_refl (dCX a)) h)
+
+theorem dwv_horizontal (a b : DRect) (y : Nat) (h : Not (Eq Nat (dCX a) (dCX b))) :
+    dcvOrthogonal (dwvLeg (dwvAtY a y) (dwvAtY b y)) :=
+  let X := Eq Nat (dCX a) (dCX b);
+  let Y := Eq Nat y y;
+  @or_inr (And X (Not Y)) (And Y (Not X)) (and_intro (eq_refl y) h)
+
+theorem dwv_orthogonal (a b t : DRect) (u v : Nat)
+    (oa : dwvOuter u v a) (ob : dwvOuter u v b) (ot : dwvOuter u v t)
+    (ha : Lt (dRight a) (dLeft t)) (hb : Lt (dRight b) (dLeft t)) :
+    dwvLegs dcvOrthogonal (dwvPath a b t u v) :=
+  have first : Lt u (dTop a) := @and_left (Lt u (dTop a)) (Lt (dBottom a) v) oa;
+  have last : Lt (dBottom b) v := @and_right (Lt u (dTop b)) (Lt (dBottom b) v) ob;
+  dwv_five dcvOrthogonal (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
+      (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+    (dwv_vertical a (dTop a) u (dwv_ne_rev u (dTop a) first))
+    (dwv_horizontal a t u (dwv_ne (dCX a) (dCX t) (dwv_cx_lt a t ha)))
+    (dwv_vertical t u v (dwv_ne u v (dwv_rail_order u v t ot)))
+    (dwv_horizontal t b v (dwv_ne_rev (dCX b) (dCX t) (dwv_cx_lt b t hb)))
+    (dwv_vertical b v (dBottom b) (dwv_ne_rev (dBottom b) v last))
+
+# Every segment lies in one of the rectangle's four closed exterior
+# half-planes. A stem at its own endpoint uses a vertical inequality,
+# while at any other cell it uses a horizontal inequality.
+theorem dwv_lo (x y lo hi : Nat) (a : Le x lo) (b : Le y lo) : dcvOneSide x y lo hi :=
+  @or_inl (And (Le x lo) (Le y lo)) (And (Le hi x) (Le hi y)) (and_intro a b)
+theorem dwv_hi (x y lo hi : Nat) (a : Le hi x) (b : Le hi y) : dcvOneSide x y lo hi :=
+  @or_inr (And (Le x lo) (Le y lo)) (And (Le hi x) (Le hi y)) (and_intro a b)
+
+theorem dwv_clear_y (a b r : DRect) (y z : Nat) (h : dcvOneSide y z (dTop r) (dBottom r)) :
+    dcvAvoids (dwvLeg (dwvAtY a y) (dwvAtY b z)) r :=
+  @or_inr (dcvOneSide (dCX a) (dCX b) (dLeft r) (dRight r)) (dcvOneSide y z (dTop r) (dBottom r)) h
+
+theorem dwv_clear_gap (a r : DRect) (y z : Nat) (h : dwvGap a r) :
+    dcvAvoids (dwvLeg (dwvAtY a y) (dwvAtY a z)) r :=
+  let x := dCX a;
+  let l := dLeft r;
+  let d := dRight r;
+  @or_inl (dcvOneSide x x l d) (dcvOneSide y z (dTop r) (dBottom r))
+    (h (dcvOneSide x x l d)
+      (fun (lt : Lt (dRight a) l) =>
+        have k : Le x l := lt_le x l (dwv_after (dwv_cx_le a) lt);
+        dwv_lo x x l d k k)
+      (fun (gt : Lt d (dLeft a)) =>
+        have k : Le d x := lt_le d x (dwv_before gt (dwv_left_le a));
+        dwv_hi x x l d k k))
+
+theorem dwv_stem (a r : DRect) (y z : Nat) (h : dwvSameOrGap a r)
+    (own : Eq DRect a r -> dcvOneSide y z (dTop r) (dBottom r)) :
+    dcvAvoids (dwvLeg (dwvAtY a y) (dwvAtY a z)) r :=
+  h (dcvAvoids (dwvLeg (dwvAtY a y) (dwvAtY a z)) r)
+    (fun (e : Eq DRect a r) => dwv_clear_y a a r y z (own e)) (dwv_clear_gap a r y z)
+
+theorem dwv_clear (a b t r : DRect) (u v : Nat) (out : dwvOuter u v r)
+    (ha : dwvSameOrGap a r) (hb : dwvSameOrGap b r) (ht : dwvGap t r) :
+    dwvLegs (fun (l : dcvLeg) => dcvAvoids l r) (dwvPath a b t u v) :=
+  let lo := dTop r;
+  let hi := dBottom r;
+  have top : Le u lo := lt_le u lo (@and_left (Lt u lo) (Lt hi v) out);
+  have bot : Le hi v := lt_le hi v (@and_right (Lt u lo) (Lt hi v) out);
+  dwv_five (fun (l : dcvLeg) => dcvAvoids l r) (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
+      (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+    (dwv_stem a r (dTop a) u ha (fun (e : Eq DRect a r) => dwv_lo (dTop a) u lo hi
+      (le_of_eq (dTop a) lo (@eq_congr DRect Nat a r dTop e)) top))
+    (dwv_clear_y a t r u u (dwv_lo u u lo hi top top))
+    (dwv_clear_gap t r u v ht)
+    (dwv_clear_y t b r v v (dwv_hi v v lo hi bot bot))
+    (dwv_stem b r v (dBottom b) hb (fun (e : Eq DRect b r) => dwv_hi v (dBottom b) lo hi bot
+      (le_of_eq hi (dBottom b) (@eq_congr DRect Nat r b dBottom (@eq_symm DRect b r e)))))
+
+# Leg number two (zero based) is the vertical turn through the caption.
+# Its actual two indices in path and tail witness the incidence claim.
+theorem dwv_interval (a t b : Nat) (h : Le a t) (k : Le t b) : dcvInterval a t b :=
+  @or_inl (And (Le a t) (Le t b)) (And (Le b t) (Le t a)) (and_intro h k)
+
+theorem dwv_incident (a b t : DRect) (u v : Nat) (out : dwvOuter u v t) :
+    Ex dcvLeg (fun (l : dcvLeg) => And
+      (dcvMatch DPoint DPoint (dwvPath a b t u v) (tailL DPoint (dwvPath a b t u v)) l)
+      (dcvOnLeg (dCenter t) l)) :=
+  let ts := dwvPath a b t u v;
+  let rest := tailL DPoint ts;
+  let leg := dwvLeg (dwvAtY t u) (dwvAtY t v);
+  let x := dCX t;
+  let y := dCY t;
+  have m : dcvMatch DPoint DPoint ts rest leg := @ex_intro Nat
+    (fun (k : Nat) => dcvAt DPoint DPoint ts rest k leg) two
+    (and_intro (eq_refl (some DPoint (dwvAtY t u))) (eq_refl (some DPoint (dwvAtY t v))));
+  have top : Lt u (dTop t) := @and_left (Lt u (dTop t)) (Lt (dBottom t) v) out;
+  have bottom : Lt (dBottom t) v := @and_right (Lt u (dTop t)) (Lt (dBottom t) v) out;
+  have hy : Le u y := lt_le u y (dwv_before top (sub_le (dHH t) y));
+  have ky : Le y v := lt_le y v (dwv_after (le_add_r y (dHH t)) bottom);
+  @ex_intro dcvLeg (fun (l : dcvLeg) => And (dcvMatch DPoint DPoint ts rest l) (dcvOnLeg (dCenter t) l)) leg
+    (and_intro m (and_intro (dwv_interval x x x (le_refl x) (le_refl x)) (dwv_interval u y v hy ky)))
+
+def dwvRoute (g : DGraph) (i : Nat) (e : DEdge) : dcvRoute :=
+  pair DEdge DWire e (dwvWire g (dwvBoxes g) i e)
+def dwvTrace (g : DGraph) (i : Nat) (e : DEdge) : List DPoint := dPath (dcvW (dwvRoute g i e))
+
+theorem dwv_caption (g : DGraph) (i : Nat) (e : DEdge) (h : dcvGet DEdge (dEdges g) i e) :
+    dcvLabelOK (dWitness g) e (dwvLabel g i e) (dwvTrace g i e) :=
+  let p := dWitness g;
+  let t := dwvLabel g i e;
+  let j := add (dwvN g) i;
+  let ts := dwvTrace g i e;
+  let M := Ex dcvLeg (fun (l : dcvLeg) => And (dcvMatch DPoint DPoint ts (tailL DPoint ts) l) (dcvOnLeg (dCenter t) l));
+  have apart : dcvEach DRect (dcvSeparated t) (dBoxes p) := dwv_each_box g (dcvSeparated t)
+    (fun (k : Nat) (hk : Lt k (dwvN g)) => dwv_separated t (dwvNode g k)
+      (dwv_gap_right (dwvNode g k) t (dwv_right g k i e hk h)));
+  have s : dwvSlot g j t := dwv_label g i e h;
+  have on : M := dwv_incident (dwvNode g (dSource e)) (dwvNode g (dTarget e)) t
+    (dwvUpper (dwvM g) i) (dwvLower (dwvFloor g) i) (dwv_outer g i j t s);
+  @or_inr (Eq DText (dCaption e) dEmpty)
+    (And (dcvEnvelope p t (dTagHW e) (dTagHH e)) (And (dcvEach DRect (dcvSeparated t) (dBoxes p)) M))
+    (and_intro (dwv_fit g j t s) (and_intro apart on))
+
+# Only the endpoint bounds of the input safety contract are needed.
+theorem dwv_endpoints (g : DGraph) (safe : DReadSafe g) (i : Nat) (e : DEdge)
+    (h : dcvGet DEdge (dEdges g) i e) : And (Lt (dSource e) (dwvN g)) (Lt (dTarget e) (dwvN g)) :=
+  let n := dwvN g;
+  let V := forall (x : DNode), Mem DNode x (dNodes g) -> DReadNode x;
+  let E := forall (a : DEdge), Mem DEdge a (dEdges g) -> DReadEdge n a;
+  have valid : E := @and_right V E (@and_right (Le one n) (And V E) safe);
+  let S := Lt (dSource e) n;
+  let T := Lt (dTarget e) n;
+  valid e (dwv_get_mem DEdge (dEdges g) i e h) (And S T)
+    (fun (s : S) (t : And T (DReadText (dCaption e))) => and_intro s (and_left t))
+
+theorem dwv_legs_ok (g : DGraph) (i : Nat) (e : DEdge) (h : dcvGet DEdge (dEdges g) i e)
+    (hs : Lt (dSource e) (dwvN g)) (hd : Lt (dTarget e) (dwvN g)) :
+    dwvLegs (dcvLegOK (dWitness g)) (dwvTrace g i e) :=
+  let s := dSource e;
+  let d := dTarget e;
+  let a := dwvNode g s;
+  let b := dwvNode g d;
+  let t := dwvLabel g i e;
+  let u := dwvUpper (dwvM g) i;
+  let v := dwvLower (dwvFloor g) i;
+  let ts := dwvTrace g i e;
+  have orth : dwvLegs dcvOrthogonal ts := dwv_orthogonal a b t u v
+    (dwv_outer g i s a (dwv_node g s hs)) (dwv_outer g i d b (dwv_node g d hd))
+    (dwv_outer g i (add (dwvN g) i) t (dwv_label g i e h)) (dwv_right g s i e hs h) (dwv_right g d i e hd h);
+  fun (l : dcvLeg) (m : dcvMatch DPoint DPoint ts (tailL DPoint ts) l) =>
+    @and_intro (dcvOrthogonal l) (dcvEach DRect (dcvAvoids l) (dwvBoxes g))
+      (orth l m) (dwv_each_box g (dcvAvoids l) (fun (k : Nat) (hk : Lt k (dwvN g)) =>
+        let r := dwvNode g k;
+        dwv_clear a b t r u v (dwv_outer g i k r (dwv_node g k hk))
+          (dwv_node_cases g s k hs hk) (dwv_node_cases g d k hd hk)
+          (dwv_gap_right r t (dwv_right g k i e hk h)) l m))
+
+theorem dwv_wire (g : DGraph) (safe : DReadSafe g) (i : Nat) (e : DEdge) (h : dcvGet DEdge (dEdges g) i e) :
+    dcvWireOK g (dWitness g) (dwvRoute g i e) :=
+  let p := dWitness g;
+  let s := dSource e;
+  let d := dTarget e;
+  let a := dwvNode g s;
+  let b := dwvNode g d;
+  let t := dwvLabel g i e;
+  let j := add (dwvN g) i;
+  let ts := dwvTrace g i e;
+  dwv_endpoints g safe i e h (dcvWireOK g p (dwvRoute g i e))
+    (fun (hs : Lt s (dwvN g)) (hd : Lt d (dwvN g)) =>
+      have first : dcvAttached g p s (dwvAtY a (dTop a)) := dwv_port g s hs (dTop a)
+        (@or_inl (Eq Nat (dTop a) (dTop a)) (Eq Nat (dTop a) (dBottom a)) (eq_refl (dTop a)));
+      have last : dcvAttached g p d (dwvAtY b (dBottom b)) := dwv_port g d hd (dBottom b)
+        (@or_inr (Eq Nat (dBottom b) (dTop b)) (Eq Nat (dBottom b) (dBottom b)) (eq_refl (dBottom b)));
+      have tag : dwvSlot g j t := dwv_label g i e h;
+      have inside : dcvEach DPoint (dcvInCanvas p) ts :=
+        dwv_inside p a b t (dwvUpper (dwvM g) i) (dwvLower (dwvFloor g) i)
+          (dwv_in g s a (dwv_node g s hs)) (dwv_in g d b (dwv_node g d hd)) (dwv_in g j t tag)
+          (dwv_outer g i j t tag) (dwv_lower_bound g i (dwv_get_lt DEdge e (dEdges g) i h));
+      and_intro holds_yes (and_intro (and_intro first last)
+        (and_intro (and_intro inside (dwv_legs_ok g i e h hs hd)) (dwv_caption g i e h))))
+
+# For each other caption, the turning stem stays in its own disjoint
+# cell. The two attachment stems are left of every caption. This proof
+# does not rely on the empty-caption exemptions in dcvProtected.
+theorem dwv_protect (g : DGraph) (safe : DReadSafe g) (i j : Nat) (e f : DEdge)
+    (he : dcvGet DEdge (dEdges g) i e) (hf : dcvGet DEdge (dEdges g) j f)
+    (gap : dwvGap (dwvLabel g j f) (dwvLabel g i e)) :
+    dcvProtected (dwvRoute g i e) (dwvRoute g j f) :=
+  let s := dSource f;
+  let d := dTarget f;
+  let a := dwvNode g s;
+  let b := dwvNode g d;
+  let t := dwvLabel g j f;
+  let r := dwvLabel g i e;
+  let P := dwvLegs (fun (l : dcvLeg) => dcvAvoids l r) (dwvTrace g j f);
+  @or_inr (Eq DText (dCaption e) dEmpty) P
+    (dwv_endpoints g safe j f hf P (fun (hs : Lt s (dwvN g)) (hd : Lt d (dwvN g)) =>
+      dwv_clear a b t r (dwvUpper (dwvM g) j) (dwvLower (dwvFloor g) j)
+        (dwv_outer g j (add (dwvN g) i) r (dwv_label g i e he))
+        (dwv_far a r (dwv_right g s i e hs he)) (dwv_far b r (dwv_right g d i e hd he)) gap))
+
+theorem dwv_compatible (g : DGraph) (safe : DReadSafe g) (i j : Nat) (e f : DEdge) (ij : Lt i j)
+    (he : dcvGet DEdge (dEdges g) i e) (hf : dcvGet DEdge (dEdges g) j f) :
+    dcvCompatibleOK (dwvRoute g i e) (dwvRoute g j f) :=
+  let a := dwvLabel g i e;
+  let b := dwvLabel g j f;
+  let n := dwvN g;
+  have lt : Lt (dRight a) (dLeft b) := dwv_gap g (add n i) (add n j) a b
+    (add_le_add_l (succ i) j n ij) (dwv_label g i e he) (dwv_label g j f hf);
+  let blank := Or (Eq DText (dCaption e) dEmpty) (Eq DText (dCaption f) dEmpty);
+  and_intro (@or_inr blank (dcvSeparated a b) (dwv_separated a b (dwv_gap_left a b lt)))
+    (and_intro (dwv_protect g safe i j e f he hf (dwv_gap_right a b lt))
+               (dwv_protect g safe j i f e hf he (dwv_gap_left a b lt)))
+
+theorem dwv_pairs (g : DGraph) (safe : DReadSafe g) :
+    dcvOrderedAligned DEdge DWire dcvCompatibleOK (dEdges g) (dWires (dWitness g)) :=
+  let es := dEdges g;
+  let ws := dWires (dWitness g);
+  let wire := dwvWire g (dwvBoxes g);
+  fun (i j : Nat) (a b : dcvRoute) (ij : Lt i j)
+      (ha : dcvAt DEdge DWire es ws i a) (hb : dcvAt DEdge DWire es ws j b) =>
+    dwv_at DEdge DWire wire es i a ha (fun (z : dcvRoute) => dcvCompatibleOK z b)
+      (fun (e : DEdge) (he : dcvGet DEdge es i e) =>
+        dwv_at DEdge DWire wire es j b hb (dcvCompatibleOK (dwvRoute g i e))
+          (fun (f : DEdge) (hf : dcvGet DEdge es j f) => dwv_compatible g safe i j e f ij he hf))
+
+theorem dwv_canvas (g : DGraph) : dcvCanvasOK g (dWitness g) :=
+  let w := dwvW g;
+  let m := dwvM g;
+  let p := dWitness g;
+  have width : Lt zero (dWidth p) := le_trans one six (dWidth p) holds_yes
+    (le_add_r six (mul (add (dwvN g) m) (add (add w w) six)));
+  have height : Lt zero (dHeight p) := le_trans one (dwvOffset m) (dHeight p) holds_yes
+    (le_add_l (dwvFloor g) (dwvOffset m));
+  and_intro (and_intro width height)
+    (and_intro (dwv_length DNode DRect (dwvBox g) (dNodes g))
+               (dwv_length DEdge DWire (dwvWire g (dwvBoxes g)) (dEdges g)))
+
+# The result is the mathematical contract of the real executable plan.
+# In particular, no success bit, routing hypothesis or search result is
+# assumed. All ordered-pair arguments are by occurrence, not edge value.
+theorem d_witness_valid (g : DGraph) (safe : DReadSafe g) : DValid g (dWitness g) :=
+  let p := dWitness g;
+  have nodes : dcvAligned DNode DRect (dcvNodeOK p) (dNodes g) (dBoxes p) :=
+    dwv_aligned DNode DRect (dwvBox g) (dNodes g) (dcvNodeOK p)
+      (fun (i : Nat) (v : DNode) (h : dcvGet DNode (dNodes g) i v) => dwv_fit g i (dwvBox g i v) (dwv_box g i v h));
+  have wires : dcvAligned DEdge DWire (dcvWireOK g p) (dEdges g) (dWires p) :=
+    dwv_aligned DEdge DWire (dwvWire g (dwvBoxes g)) (dEdges g) (dcvWireOK g p) (dwv_wire g safe);
+  and_intro (dwv_canvas g) (and_intro (and_intro nodes (dwv_ordered g)) (and_intro wires (dwv_pairs g safe)))
