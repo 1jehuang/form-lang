@@ -469,6 +469,11 @@ GATES = [
      # The param-0 table is in the pool, so the scan must hit.
      'def rqU : Table := klTParam kp3', 'def rqU : Table := klTParam kp0',
      'rq_chk'),
+    ('KAdmissionEmit',
+     ['kaApp', 'kaW4', 'kaSW', 'kaSg', 'kaMg', 'kaEncB', 'kaEnc', 'kaAsm', 'WE', 'wk', 'wp1', 'wp2', 'wp3', 'wp4', 'wp5', 'wp6', 'wp7', 'weRec', 'weInd', 'WEL', 'wnil', 'wcons', 'welRec', 'welInd', 'evU', 'mapU', 'kaInc', 'kaBin', 'BL', 'blnil', 'blcons', 'blRec', 'blVal', 'evB', 'mapB', 'val_inc', 'val_bin', 'val_pl', 'ev_val', 'map_val', 'kaC0', 'kaC1', 'kaC2', 'kaC3', 'kaC4', 'kaC5', 'kaC6', 'kaC7', 'kaC8', 'kaC9', 'kaC10', 'kaC11', 'kaC12', 'kaC13', 'kaC14', 'kaC15', 'kaC16', 'kaC17', 'kaC18', 'kaC19', 'kaC20', 'kaC21', 'kaC22', 'kaC23', 'kaC24', 'kaC25', 'kaC26', 'kaC27', 'kaC28', 'kaC29', 'kaC30', 'kaC31', 'kaC32', 'kaC33', 'kaC34', 'kaC35', 'kaC36', 'kaC37', 'kaC38', 'kaC39', 'kaC40', 'kaC41', 'kaC42', 'kaC43', 'kaC44', 'kaC45', 'kaC46', 'kaC47', 'kaC48', 'kaC49', 'kaC50', 'kaC51', 'kaC52', 'kaC53', 'kaC54', 'kaC55', 'kaC56', 'kaC57', 'kaC58', 'kaC59', 'kaC60', 'kaC61', 'kaC62', 'kaC63', 'kaC64', 'kaC65', 'kaC66', 'kaC67', 'kaC68', 'kaC69', 'kaC70', 'kaC71', 'kaC72', 'kaWes0_11', 'kaWes0_10', 'kaWes0_9', 'kaWes0_8', 'kaWes0_7', 'kaWes0_6', 'kaWes0_5', 'kaWes0_4', 'kaWes0_3', 'kaWes0_2', 'kaWes0_1', 'kaWes0_0', 'kaWes1_11', 'kaWes1_10', 'kaWes1_9', 'kaWes1_8', 'kaWes1_7', 'kaWes1_6', 'kaWes1_5', 'kaWes1_4', 'kaWes1_3', 'kaWes1_2', 'kaWes1_1', 'kaWes1_0', 'kaWes2_11', 'kaWes2_10', 'kaWes2_9', 'kaWes2_8', 'kaWes2_7', 'kaWes2_6', 'kaWes2_5', 'kaWes2_4', 'kaWes2_3', 'kaWes2_2', 'kaWes2_1', 'kaWes2_0', 'kaWes', 'kaGen', 'kaimg_g', 'kaimg_t', 'kaOneN', 'kaTwoN', 'kaFourN', 'kaSevenN', 'kaTTN', 'kaRKN', 'kaM1N', 'recN', 'rowN', 'slotN', 'peerN', 'kaImgB', 'v_tt', 'kval_pow2N', 'v_add', 'v_mul', 'v_rk', 'v_m1', 'v_rec', 'v_row', 'v_pick', 'v_slot', 'v_peer', 'mapU_cong', 'kaEmit_sound'],
+     # One emitted word is changed.
+     'def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC60)', 'def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC17)',
+     'kaimg_g'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
