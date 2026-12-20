@@ -6,7 +6,6 @@ import sys
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from form_objects import checked_object, specialize, with_image_claim
-from kernel_artifacts import check_artifacts
 
 TENANTS = 65536
 
@@ -57,7 +56,11 @@ def main() -> None:
     for tenant in dict.fromkeys(args.tenants):
         for slot in (0, 1):
             sources.update(build_slot(args.directory, template, tenant, slot))
-    check_artifacts(args.directory, sources)
+    # The legacy Lean leaf contract (kernel_artifacts, `account.Checked`) is
+    # covered in Form: each fixture_image binds the emitted image to
+    # reference/*.bin = kaImgB, kaEmit_sound equates kaImgB with
+    # kaAsm (compile (transition t b op)), and KAdmissionSafe proves
+    # machine_safe and transition_spec's companions for that transition.
 
 
 if __name__ == '__main__':

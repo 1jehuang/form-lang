@@ -6,6 +6,7 @@ cd "$(dirname "$0")/../.."
 ./form --check FormLang/KAdmission.form >/dev/null
 ./form --check FormLang/KAdmissionEmit.form >/dev/null
 ./form --check FormLang/KAdmissionSafe.form >/dev/null
+./form --check FormLang/KAdmissionObj.form >/dev/null
 # A wrong word in the reference table must break the image proof.
 mut=$(mktemp -d)
 cp FormLang/*.form "$mut/"
@@ -15,10 +16,16 @@ sed -i "s/$from/\117/" "$mut/KAdmissionEmit.form"
 if ./form --check "$mut/KAdmissionEmit.form" >"$mut/log" 2>&1; then exit 1; fi
 grep -Fq 'declaration kaimg_g failed type checking' "$mut/log"
 rm -rf -- "$mut"
-# Legacy Lean cross-check, OPEN in Form: machine_safe, reject (KAdmission.lean),
-# arena_bounds, transition_homed (KAdmissionX64.lean) and the interpreter run.
-lake build FormLang.Sys.KAdmissionX64
-lake env lean --run scripts/kadmission.lean
+# machine_safe, reject, arena_bounds and transition_homed are proved in
+# KAdmissionSafe.form. A wrong arena size must break kaArena_bounds.
+mut=$(mktemp -d)
+cp FormLang/*.form "$mut/"
+from='^def kaArenaN : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1'
+grep -q "$from" "$mut/KAdmissionSafe.form"
+sed -i "s/$from/def kaArenaN : N := (n1 (n0 (n0 (n0 (n0 (n0 (n1/" "$mut/KAdmissionSafe.form"
+if ./form --check "$mut/KAdmissionSafe.form" >"$mut/log" 2>&1; then exit 1; fi
+grep -Fq 'declaration kaArena_bounds failed type checking' "$mut/log"
+rm -rf -- "$mut"
 out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 
@@ -38,16 +45,10 @@ reference=(python3 -B scripts/kadmission/reference.py "$out/reference")
 producer=(python3 -B scripts/kadmission/objects.py "$out")
 reject 'invalid tenant' "${reference[@]}" 0x1
 reject 'tenant out of range' "${reference[@]}" 65536
+# Images (kaImgB, proved by kaEmit_sound) and relocatable objects (kaObjB,
+# KAdmissionObj.form, OPEN: writer not yet proved equal to X64 lowerA) are
+# both evaluated in Form.
 "${reference[@]}" "${tenants[@]}"
-# Legacy Lean cross-check (OPEN in Form: the x64 relocatable writer
-# admissionObject). Only its .o files are used, and its images must equal
-# the Form-evaluated ones byte for byte.
-mkdir "$out/legacy"
-lake env lean --run scripts/kadmission/emit.lean "$out/legacy" "${tenants[@]}"
-for bin in "$out"/reference/*.bin; do
-  cmp "$bin" "$out/legacy/${bin##*/}"
-done
-mv "$out"/legacy/*.o "$out/reference/"
 
 # Validate the entire request before writing any sources or objects.
 for bad in '' -1 +1 1_0 0x1; do
