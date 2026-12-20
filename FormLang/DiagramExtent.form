@@ -1,0 +1,99 @@
+import DiagramIntent
+
+# For two nonempty runs, a hit places the greatest low endpoint strictly
+# below the least high endpoint. Cancel lo in 1 + lo <= hi <= (hi - lo) + lo.
+theorem de_common_floor (k a b l c d : Nat) (ab : Same (beq a b) no) (cd : Same (beq c d) no) :
+    Le (dqsIndicator (dqsCommon k a b l c d)) (pick Nat (dqsCommon k a b l c d) (dCommonUnits a b c d) zero) :=
+  let lo := natMax (nmin a b) (nmin c d);
+  let hi := nmin (natMax a b) (natMax c d);
+  let hit := dqsCommon k a b l c d;
+  bitInd (fun (z : Bit) => Same hit z -> Le (dqsIndicator z) (pick Nat z (dCommonUnits a b c d) zero))
+    (fun (h : Holds hit) =>
+      have strict : Lt lo hi := and_right (mp (Holds hit) (And (Eq Nat k l) (Lt lo hi))
+        (dqs_common_exact k a b l c d ab cd) h);
+      add_le_cancel_r one (natSub hi lo) lo
+        (add_comm lo one (fun (n : Nat) => Le n (add (natSub hi lo) lo))
+          (le_trans (succ lo) hi (add (natSub hi lo) lo) strict (le_sub_add hi lo))))
+    (fun (h : Same hit no) => le_refl zero) hit (eq_refl hit)
+
+# Split as in dqsOverlapAt, retaining distinctness of the moving
+# coordinates precisely in the two cases with a heading.
+theorem de_axes (s : dqsSegment) (P : Bit -> Bit -> Prop) (point : P yes yes)
+    (vertical : Same (dqsSameY s) no -> P yes no) (horizontal : Same (dqsSameX s) no -> P no yes)
+    (diagonal : P no no) : P (dqsSameX s) (dqsSameY s) :=
+  dqs_split (fun (x y : Bit) => Same (dqsSameX s) x -> Same (dqsSameY s) y -> P x y)
+    (fun (hx : Holds (dqsSameX s)) (hy : Holds (dqsSameY s)) => point)
+    (fun (hx : Holds (dqsSameX s)) => vertical)
+    (fun (hx : Same (dqsSameX s) no) (hy : Holds (dqsSameY s)) => horizontal hx)
+    (fun (hx : Same (dqsSameX s) no) (hy : Same (dqsSameY s) no) => diagonal)
+    (dqsSameX s) (dqsSameY s) (eq_refl (dqsSameX s)) (eq_refl (dqsSameY s))
+
+theorem d_segment_extent_floor (s t : dqsSegment) :
+    Le (dqsIndicator (dqsOverlap s t)) (dSharedExtent s t) :=
+  let dx := dCommonUnits (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t);
+  let dy := dCommonUnits (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t);
+  let P := fun (x y u v : Bit) =>
+    let hit := dqsOverlapAt s t x y u v;
+    Le (dqsIndicator hit) (pick Nat hit (pick Nat x dy dx) zero);
+  let skip := le_refl zero;
+  de_axes s (fun (x y : Bit) => P x y (dqsSameX t) (dqsSameY t)) skip
+    (fun (sy : Same (dqsSameY s) no) => de_axes t (P yes no) skip
+      (fun (ty : Same (dqsSameY t) no) =>
+        de_common_floor (dqsX0 s) (dqsY0 s) (dqsY1 s) (dqsX0 t) (dqsY0 t) (dqsY1 t) sy ty)
+      (fun (tx : Same (dqsSameX t) no) => skip) skip)
+    (fun (sx : Same (dqsSameX s) no) => de_axes t (P no yes) skip
+      (fun (ty : Same (dqsSameY t) no) => skip)
+      (fun (tx : Same (dqsSameX t) no) =>
+        de_common_floor (dqsY0 s) (dqsX0 s) (dqsX1 s) (dqsY0 t) (dqsX0 t) (dqsX1 t) sx tx) skip)
+    skip
+
+theorem dqs_sum_mono (A : Type) (f g : A -> Nat) (h : forall (x : A), Le (f x) (g x)) :
+    forall (xs : List A), Le (dqsSum A f xs) (dqsSum A g xs) :=
+  lind A (fun (xs : List A) => Le (dqsSum A f xs) (dqsSum A g xs)) (le_refl zero)
+    (fun (x : A) (xs : List A) (ih : Le (dqsSum A f xs) (dqsSum A g xs)) =>
+      add_le_add (dqsSum A f xs) (dqsSum A g xs) (f x) (g x) ih (h x))
+
+# Both prices enumerate the same triangle of wire occurrences and the
+# same product of raw segments within each pair. No validity assumption.
+theorem d_extent_floor (p : DPlan) : Le (dqsWireCount dqsOverlap (dWires p)) (dSharedUnits p) :=
+  let units := fun (b : DWire) (s : dqsSegment) => dqsSum dqsSegment (dSharedExtent s) (dqsRaw b);
+  have product : forall (a b : DWire),
+      Le (dqsProductCount dqsOverlap a b) (dqsSum dqsSegment (units b) (dqsRaw a)) :=
+    fun (a b : DWire) => dqs_sum_mono dqsSegment
+      (fun (s : dqsSegment) => dqsCount dqsSegment (dqsOverlap s) (dqsRaw b)) (units b)
+      (fun (s : dqsSegment) => dqs_sum_mono dqsSegment
+        (fun (t : dqsSegment) => dqsIndicator (dqsOverlap s t)) (dSharedExtent s)
+        (d_segment_extent_floor s) (dqsRaw b)) (dqsRaw a);
+  dqs_sum_mono (Prod DWire DWire)
+    (fun (ab : Prod DWire DWire) => dqsProductCount dqsOverlap (fst DWire DWire ab) (snd DWire DWire ab))
+    (fun (ab : Prod DWire DWire) => dqsSum dqsSegment (units (snd DWire DWire ab)) (dqsRaw (fst DWire DWire ab)))
+    (fun (ab : Prod DWire DWire) => product (fst DWire DWire ab) (snd DWire DWire ab))
+    (dqsTriangle (dWires p))
+
+# Full price controls, not eligibility claims. The first two plans agree
+# in every coordinate except shared length. One attains the bound and the
+# other shows why counting events cannot replace measuring their extent.
+def deProbe (ws : List DWire) : DText :=
+  dPrice (dGraph dTB (nilL DNode) (nilL DEdge)) (dPlan six five (nilL DRect) ws)
+def deExpect (events units distance : Nat) : DText :=
+  dPut zero (dPut events (dPut units (dPut zero (dPut zero (dPut zero
+    (dPut distance (dPut zero (dPut dn11 dEmpty))))))))
+
+theorem de_unit_cost : Eq DText
+    (deProbe (dqsTwo dqsAcross (dqsLine (dPoint six two) (dPoint three two)))) (deExpect one one seven) := by rfl
+theorem de_long_cost : Eq DText
+    (deProbe (dqsTwo dqsUp (dqsLine (dPoint two one) (dPoint two four)))) (deExpect one three seven) := by rfl
+theorem de_touch_cost : Eq DText
+    (deProbe (dqsTwo dqsAcross (dqsLine (dPoint four two) (dPoint six two)))) (deExpect zero zero six) := by rfl
+
+# A point inside a run passes both strict cross-interval tests in
+# dqsCommon, but has no heading and must not count as an overlap.
+theorem de_point_cost : Eq DText
+    (deProbe (dqsTwo dqsAcross (dqsLine (dPoint two two) (dPoint two two)))) (deExpect zero zero four) := by rfl
+
+# Split the middle of three identical traces. It contributes two events
+# against each other occurrence, but all three pairs still share four units.
+theorem de_split_cost : Eq DText
+    (deProbe (consL DWire dqsAcross (dqsTwo
+      (dqsVia (dPoint zero two) (dqsLine (dPoint two two) (dPoint four two))) dqsAcross)))
+    (deExpect five dn12 dn12) := by rfl
