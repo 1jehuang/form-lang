@@ -144,11 +144,16 @@ def drIdleAt (g : DGraph) (c : Nat) (xs : DText) : DRNext :=
 
 # A dash within an ID must be between two word characters. Otherwise this
 # is the start of an operator. Fixed tails disambiguate -->, --- and -.->.
+# Adjacent ---o and ---x mean unsupported circle/cross connectors. An ID
+# starting with either lowercase letter needs a space after the line.
+def drLineAt (g : DGraph) (i c : Nat) : DRNext :=
+  drIf (orB (beq c dn111) (beq c dn120)) drFail (drNeed g (drEdge i dLine) (drTwo dn45 dn45))
+
 def drDashAt (g : DGraph) (i : Nat) (xs : DText) : DRNext :=
   drIf (beq (drFirst xs) dn45)
     (let c := drFirst (tailL Nat xs);
      drIf (beq c dn62) (drNeed g (drEdge i dArrow) (drTwo dn45 dn62))
-     (drIf (beq c dn45) (drNeed g (drEdge i dLine) (drTwo dn45 dn45))
+     (drIf (beq c dn45) (drLineAt g i (drFirst (tailL Nat (tailL Nat xs))))
        (drNeed g (drPlain (drInfixTitle i) dEmpty) (drOne dn45))))
     (drNeed g (drEdge i dDash) (drThree dn46 dn45 dn62))
 
@@ -192,8 +197,10 @@ def drEnds (title : DRTitle) (c : Nat) (xs : DText) : Bit :=
     (fun (i : Nat) (s : DStyle) => beq c dn124)
     (fun (i : Nat) => andB (beq c dn45) (beq (drFirst xs) dn45)) title
 
+# Tabs are permitted as padding around an infix or quoted title, not in
+# the resulting text. Reject at commit even if a later node redefines it.
 def drEmit (g : DGraph) (title : DRTitle) (text : DText) : DRNext :=
-  drIf (all Nat drSpace text) drFail
+  drIf (orB (all Nat drSpace text) (any Nat (beq dn9) text)) drFail
     (drTitleRec (fun (t : DRTitle) => DRNext)
       (fun (p : DRPending) (id : DText) (s : DShape) =>
         drCommit g p (dNode id text s) yes
@@ -220,7 +227,8 @@ def drEmitPlain (g : DGraph) (title : DRTitle) (rev : DText) : DRNext :=
   drTitleRec (fun (t : DRTitle) => DRNext)
     (fun (p : DRPending) (id : DText) (s : DShape) =>
       let box := dShapeRec (fun (z : DShape) => Bit) yes no no no no s;
-      drIf (andB box (andB (drSlash (drFirst text)) (drSlash (drFirst rev))))
+      let skew := andB (drSlash (drFirst text)) (drSlash (drFirst rev));
+      drIf (andB box (andB skew (notB (dNull Nat (tailL Nat rev)))))
         drFail (drEmit g title text))
     (fun (i : Nat) (s : DStyle) => drEmit g title text)
     (fun (i : Nat) => drEmit g title (drLTrim (reverse Nat (drLTrim rev)))) title
@@ -228,7 +236,7 @@ def drEmitPlain (g : DGraph) (title : DRTitle) (rev : DText) : DRNext :=
 def drPlainAt (g : DGraph) (title : DRTitle) (rev : DText) (c : Nat) (xs : DText) : DRNext :=
   drIf (beq c dn34) (drIf (all Nat drSpace rev) (drMore g (drQuoted title dEmpty)) drFail)
   (drIf (drEnds title c xs) (drEmitPlain g title rev)
-  (drIf (andB (drPrintable c) (drPlainChar title c xs))
+  (drIf (andB (orB (drPrintable c) (beq c dn9)) (drPlainChar title c xs))
     (drMore g (drPlain title (dPut c rev))) drFail))
 
 def drQuotedAt (g : DGraph) (title : DRTitle) (rev : DText) (c : Nat) : DRNext :=
