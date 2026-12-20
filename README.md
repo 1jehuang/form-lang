@@ -188,10 +188,12 @@ From the full checkout on Linux x86-64:
 
 ![Form rendering of the retry loop](examples/mermaid/retry.svg)
 
-[Form](FormLang/DiagramRender.form) parses the flowchart, compares valid layouts
-and writes SVG. The host rechecks the exact proposed bytes before printing.
-No browser, Python or external layout engine is needed. See the
-[supported subset and proof boundary](docs/MERMAID.md), the
+[Form](FormLang/DiagramRender.form) parses the flowchart, selects the first
+minimum among legible ranked proposals and writes SVG. If none qualifies,
+it uses a fallback proved to meet the same legibility rules. The host rechecks
+the exact bytes before printing. For Retry and Build, separate proofs rule out
+a better score even outside the ranked search. No browser, Python or external
+layout engine is needed. See the [supported subset and proof boundary](docs/MERMAID.md), the
 [layout objective and search limits](docs/DIAGRAM-LAYOUT.md) and the separate
 [JSON-to-Mermaid generator](docs/MERMAID.md#generate-mermaid-text-from-json).
 

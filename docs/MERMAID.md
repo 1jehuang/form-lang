@@ -15,6 +15,11 @@ JavaScript, Python, MMDR or external layout service runs in this path.
 The [Retry](../examples/mermaid/retry.svg) and [Build](../examples/mermaid/build.svg)
 figures are the actual output bytes. For a minimal input try `graph TD; A-->B`.
 
+| Example | SVG bytes | Grid | Ranked proposals | Bends | Wire length |
+| --- | ---: | --- | ---: | ---: | ---: |
+| [Retry](../examples/mermaid/retry.mmd) | 2,586 | 124 × 44 | 3 | 3 | 99 |
+| [Build](../examples/mermaid/build.mmd) | 4,012 | 71 × 163 | 13 | 4 | 334 |
+
 ![Build with three parallel checks, a fix loop and a ship branch](../examples/mermaid/build.svg)
 
 Use a new output name: shell redirection can truncate a file **before** the
@@ -62,47 +67,96 @@ filterMain src = some bs  iff  DCheckedOutput src bs
    byte, a complete final state and a [safe graph](../FormLang/DiagramReadSafe.form)
    with printable text and in-range endpoints. The trace and parser share the
    single-byte rules. This is not a proof against another parser.
-2. [`DPicture`](../FormLang/DiagramRender.form) requires the selected plan,
-   its geometric validity and its comparison with every admissible ranked
-   alternative. The [layout contract](DIAGRAM-LAYOUT.md) defines the search,
-   score, tie break and constructive reserve. A valid reading always has a
-   result in the model (`d_read_success`). Returning `none` is equivalent to
-   there being no such reading (`d_reject_iff`).
+2. [`DPicture`](../FormLang/DiagramPicture.form) requires the selected plan,
+   geometric validity, eight additional readability guards and comparison
+   with every legible ranked alternative. The [layout contract](DIAGRAM-LAYOUT.md)
+   defines the nine costs, tie break and constructive reserve. A valid reading
+   always has a result in the model (`d_read_success`). Returning `none` is
+   equivalent to there being no such reading (`d_reject_iff`).
 3. [`DSvg`](../FormLang/DiagramSvg.form) specifies the ordered edge, caption
    and node layers, decimal coordinates and escaped character data. The
    exact document spelling is fixed. [Label and byte proofs](../FormLang/DiagramBytes.form)
    relate escaped text to the original graph labels. Every emitted byte is
    at most 126. The grammar uses static SVG, not scripts or HTML.
 
-The command checks `filter_sound` from `DiagramRender.form`. It then checks
-literal equality **and** the specification for the proposed buffer in a fresh
-kernel invocation before writing it. `DiagramVerified.form` strengthens the
-same contract without being rechecked on each render. The proofs concern the
-Form functions and byte lists. They do not verify the host, compiler, kernel
-implementation, OS I/O, font metrics, pixel appearance or a viewer. Mermaid
-has no approved Form release specification.
+The command checks [`filter_sound`](../FormLang/DiagramRender.form) for
+all inputs, including the case where no ranked plan is legible. It then
+checks literal equality **and** the specification for the proposed buffer
+in a fresh kernel invocation before writing it. The [stronger byte and label
+contract](../FormLang/DiagramChecked.form) and the sample proofs are separate
+clients, not additional work on every render.
+
+For the exact Tiny, Retry and Build inputs and the three-box chain in four
+orientations, Form proves that **no legible drawing has a better objective**.
+The proofs link the input, selected plan and output, not just a hand-drawn
+example with a good score. This is not a universal guarantee. Even trying
+every within-rank order can [miss a better plan](DIAGRAM-LAYOUT.md#when-ranked-is-not-global).
+The [selector's minimax theorem](../FormLang/DiagramMinimax.form) prices
+eligibility probes and price comparisons, not native execution time.
+
+The proofs concern Form functions and byte lists. They do not verify the
+host, compiler, kernel implementation, OS I/O, font metrics, pixel appearance
+or a viewer. **Mermaid has no approved Form release specification.**
 
 ### Reproduce the renderer checks
 
+Run the [diagram gate](../scripts/check-diagram.py) from a full checkout:
+
 ```sh
-./form --check FormLang/DiagramVerified.form
-./form --check FormLang/DiagramSamples.form
-./form --check FormLang/DiagramPorts.form
-./form --check FormLang/DiagramCheckTests.form
-./form --check FormLang/DiagramRankTest.form
-python3 -B scripts/test-diagram-svg.py
-python3 -B scripts/test-form-filter.py
+python3 -B scripts/check-diagram.py
 ```
 
-The [sample proofs](../FormLang/DiagramSamples.form) compute the full ranked
-search for the two illustrated files. They also prove the exact proposal
-counts and minimum number of shared runs in each search. They are clients,
-not renderer imports. The external regression compares the input constants
-and fresh SVGs byte for byte with the corresponding files. It independently
-reads XML, labels, endpoints, geometry and scores. It also tries damaged
-results and rejected programs.
-The generic filter tests include a deliberately changed proposed byte. These
-tests complement the proofs and are not part of the renderer.
+It checks the pinned host digest, requires named Form verdicts with no
+reported axiom dependencies and runs both regression suites. The Form
+commands use an empty `PATH`. To inspect individual results instead:
+
+```sh
+./form --check FormLang/DiagramVerified.form
+./form --check FormLang/DiagramGlobalSamples.form
+./form --check FormLang/DiagramRetrySample.form
+./form --check FormLang/DiagramBuildSample.form
+./form --check FormLang/DiagramBuildCompare.form
+./form --check FormLang/DiagramShortcutTests.form
+./form --check FormLang/DiagramMinimax.form
+python3 -B scripts/test-diagram-svg.py
+python3 -B scripts/test-diagram-mutations.py
+```
+
+The [SVG regression](../scripts/test-diagram-svg.py) checks input literals,
+renders fresh files and compares Retry and Build byte for byte with the
+illustrations. It independently reads the XML and measures endpoints,
+clearances, labels and all nine costs. It tests damaged drawings, rejected
+programs, parallel lanes, ambiguous junctions and banks in different
+orientations. The **4,096-byte ceiling on each illustration** is a regression
+test only, not a filter limit, size optimum or release policy.
+
+The [mutation suite](../scripts/test-diagram-mutations.py) stages isolated
+copies of the real imports. Raising the Build wire floor to 335 or the
+extent floor to 235 must fail at `dkq_measure`. Delaying the actual split
+must fail at `d_build_score`. Broken SVG, pricing and eligibility code must
+also fail under `--filter` with no output. A timeout, resource error or
+unrelated type error does not count as a successful rejection.
+
+For host and repository checks, use the matching committed bootstrap sources:
+
+```sh
+python3 -B scripts/test-form-filter.py
+python3 -B scripts/test-form-budget.py
+python3 -B scripts/check-lean-frozen.py
+```
+
+These tests exercise the host byte limits, a corrupted proposed buffer,
+budget exhaustion versus type rejection, closed sample scores and the freeze
+on legacy proofs. On checkout `61707ca5` with checker SHA-256 prefix
+`ef9e0490`, the [exported frames](FORM-LANGUAGE.md#exporting-a-term-frame)
+contained 250,468 term actions for `DiagramRender`,
+327,315 for `DiagramRetrySample` and 457,208 for `DiagramBuildSample`, within
+the [ordinary 524,288-action cap](FORM-HOST.md#limits-and-trust). These are
+source proof frames, not the additional per-input work of `--filter`.
+
+`bash scripts/check-release.sh` passed separately on that checkout. It checks
+the [approved registry](RUNTIME-RELEASE.md), not the SVG filter. Passing it
+does not admit a new artifact or certify this renderer.
 
 ## Generate Mermaid text from JSON
 
