@@ -1,0 +1,88 @@
+# Port of FormLang/Stage1/Scan.lean (programs scanBody, scan, copyBody, copy)
+# and Stage1/Main.lean (emitW, push, pop, cBasic..cComp, cJmp, mainBody,
+# stage1) as native NatCompiler statements, instruction for instruction.
+# stage1 is parametric in IN and OUT (Lean fixes 0x100000 and 0x200000).
+# Instance: s1_ex_sizes pins the per-block instruction counts.
+import S1Good
+
+def s1R11 : Nat := succ s1R10
+def s1R12 : Nat := succ s1R11
+def s1R13 : Nat := succ s1R12
+def s1R14 : Nat := succ s1R13
+def s1R15 : Nat := succ s1R14
+def s1R16 : Nat := succ s1R15
+def s1R17 : Nat := succ s1R16
+def s1R19 : Nat := succ (succ s1R17)
+def s1R20 : Nat := succ s1R19
+
+def s1sq : Stmt -> Stmt -> Stmt := sseq
+def s1li : Nat -> Nat -> Stmt := fun (r n : Nat) => sbasic (li r n)
+def s1add : Nat -> Nat -> Nat -> Stmt := fun (d a b : Nat) => sbasic (iadd d a b)
+def s1sub : Nat -> Nat -> Nat -> Stmt := fun (d a b : Nat) => sbasic (isub d a b)
+def s1ld : Nat -> Nat -> Stmt := fun (d a : Nat) => sbasic (ld d a)
+def s1st : Nat -> Nat -> Stmt := fun (a v : Nat) => sbasic (st a v)
+
+# ---- Scan.lean
+def s1ScanBody : Stmt :=
+  s1sq (s1ld four one)
+  (sifz four (s1sq (s1li five five) (s1sq (s1add one one five) (s1sq (s1li five one) (s1sq (s1add two two five) (s1sub three three five)))))
+   (s1sq (s1li five one) (s1sq (s1sub four four five)
+    (sifz four (s1sq (s1add one one five) (s1add three three five))
+    (s1sq (s1sub four four five)
+     (sifz four (s1sq (s1li five two) (s1sq (s1add one one five) (s1sq (s1add two two five) (s1sq (s1li five one) (s1add three three five)))))
+     (s1sq (s1sub four four five)
+      (sifz four (s1sq (s1li five two) (s1sq (s1add one one five) (s1add two two five)))
+      (s1sq (s1add four one five) (s1sq (s1ld four four) (s1sq (s1add two two four) (s1sq (s1add six four four) (s1sq (s1add six six six)
+       (s1sq (s1add one one six) (s1sq (s1li five two) (s1sq (s1add one one five) (s1sq (s1li five one) (s1sub three three five))))))))))))))))))
+def s1Scan : Stmt := s1sq (s1li three one) (s1sq (s1li two zero) (swhile three s1ScanBody))
+def s1CopyBody : Stmt := s1sq (s1ld four one) (s1sq (s1st fmNine four) (s1sq (s1li five one) (s1sq (s1add one one five) (s1sq (s1add fmNine fmNine five) (s1sub three three five)))))
+def s1Copy : Stmt := swhile three s1CopyBody
+
+# ---- Main.lean
+def s1EmitW : Nat -> Stmt := fun (r : Nat) => s1sq (s1st fmNine r) (s1sq (s1li five one) (s1add fmNine fmNine five))
+def s1Push : Nat -> Nat -> Nat -> Stmt := fun (k ra rb : Nat) =>
+  s1sq (s1li six k) (s1sq (s1st eight six) (s1sq (s1li five one) (s1sq (s1add eight eight five) (s1sq (s1st eight ra)
+    (s1sq (s1add eight eight five) (s1sq (s1st eight rb) (s1add eight eight five)))))))
+def s1Pop : Stmt :=
+  s1sq (s1li five three) (s1sq (s1sub eight eight five) (s1sq (s1ld s1R12 eight) (s1sq (s1li five one) (s1sq (s1add s1R17 eight five)
+    (s1sq (s1ld s1R11 s1R17) (s1sq (s1add s1R17 s1R17 five) (s1ld s1R13 s1R17)))))))
+def s1CBasic : Stmt := s1sq (s1sq (s1li five one) (s1sq (s1add one s1R11 five) (s1li three four))) s1Copy
+def s1CSeq : Stmt :=
+  s1sq (s1sq (s1li five one) (s1add one s1R11 five)) (s1sq s1Scan
+    (s1sq (s1Push zero one one) (s1sq (s1li five one) (s1sq (s1add s1R14 s1R11 five) (s1Push zero s1R14 s1R14)))))
+def s1Hdr : Stmt := s1sq (s1li five one) (s1sq (s1add s1R17 s1R11 five) (s1sq (s1ld s1R13 s1R17) (s1sq (s1li five two)
+  (s1sq (s1add s1R14 s1R11 five) (s1sq (s1li four zero) (s1add one s1R14 four))))))
+def s1Br : Stmt := s1sq (s1li four six) (s1sq (s1EmitW four) (s1sq (s1EmitW s1R13) (s1sq (s1li four zero) (s1sq (s1EmitW four)
+  (s1sq (s1li five two) (s1sq (s1add four two five) (s1EmitW four)))))))
+def s1CIfz : Stmt :=
+  s1sq s1Hdr (s1sq s1Scan (s1sq (s1sq (s1li four zero) (s1sq (s1add s1R15 two four) (s1add s1R16 one four))) (s1sq s1Scan
+    (s1sq s1Br (s1sq (s1Push zero s1R14 s1R14) (s1sq (s1li five one) (s1sq (s1add s1R15 s1R15 five) (s1sq (s1li four zero)
+      (s1sq (s1Push one four s1R15) (s1Push zero s1R16 s1R16))))))))))
+def s1CWhile : Stmt :=
+  s1sq s1Hdr (s1sq s1Scan (s1sq s1Br (s1sq (s1li five one) (s1sq (s1add s1R15 two five) (s1sq (s1li four one)
+    (s1sq (s1Push one four s1R15) (s1Push zero s1R14 s1R14)))))))
+def s1CAsm : Stmt :=
+  s1sq (s1sq (s1li five one) (s1sq (s1add s1R17 s1R11 five) (s1sq (s1ld three s1R17) (s1sq (s1add three three three)
+    (s1sq (s1add three three three) (s1sq (s1li five two) (s1add one s1R11 five))))))) s1Copy
+def s1CComp : Stmt :=
+  s1sq (s1ld four s1R11)
+  (sifz four s1CBasic (s1sq (s1li five one) (s1sq (s1sub four four five)
+   (sifz four s1CSeq (s1sq (s1sub four four five)
+    (sifz four s1CIfz (s1sq (s1sub four four five)
+     (sifz four s1CWhile s1CAsm))))))))
+def s1CJmp : Stmt := s1sq (s1li four seven) (s1sq (s1EmitW four) (s1sq (s1EmitW s1R11) (s1sq (s1EmitW s1R13) (s1sq (s1li four zero) (s1EmitW four)))))
+def s1MainBody : Stmt := s1sq s1Pop (s1sq (sifz s1R12 s1CComp s1CJmp) (s1sub s1R19 eight s1R10))
+def s1Stage1 : Nat -> Nat -> Stmt := fun (IN OUT : Nat) =>
+  s1sq (s1li one IN) (s1sq s1Scan
+  (s1sq (s1sq (s1li five OUT) (s1sq (s1add s1R20 one five) (s1sq (s1add six two two) (s1sq (s1add six six six) (s1sq (s1add s1R20 s1R20 six)
+     (s1sq (s1li five IN) (s1sq (s1sub three one five) (s1sq (s1li one IN) (s1sq (s1li four zero) (s1add fmNine s1R20 four)))))))))) (s1sq s1Copy
+  (s1sq (s1sq (s1li four zero) (s1sq (s1add s1R10 fmNine four) (s1sq (s1add eight fmNine four) (s1sq (s1Push zero s1R20 s1R20)
+     (s1sq (s1li fmNine OUT) (s1sub s1R19 eight s1R10)))))) (swhile s1R19 s1MainBody)))))
+
+# Instance s1_ex_sizes: executing the emit and push blocks with the sound
+# interpreter moves the out cursor (r9) by one and the stack pointer (r8) by three.
+def s1St0 : MSt := mst (upd (upd (fun (r : Nat) => zero) fmNine s1R10) eight two) (fun (a : Nat) => zero)
+def s1RegAfter : Stmt -> Nat -> Nat := fun (s : Stmt) (r : Nat) => oresRec (fun (o : ORes) => Nat) zero
+  (fun (t : MSt) (c : Cost) => sregs t r) (exec s1R10 s s1St0)
+theorem s1_ex_sizes : And (Eq Nat (s1RegAfter (s1EmitW one) fmNine) s1R11) (Eq Nat (s1RegAfter (s1Push one one one) eight) five) :=
+  fun (R : Prop) (k : Eq Nat s1R11 s1R11 -> Eq Nat five five -> R) => k (eq_refl s1R11) (eq_refl five)
