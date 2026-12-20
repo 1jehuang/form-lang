@@ -1,0 +1,220 @@
+import Rv64Low
+
+# Port of the semantics half of FormLang/Backend/Rv64Proof.lean: wr, sext32,
+# RSt (rd/set), exec1, next, fetchR, RSteps (+trans, one), isSeq, execL,
+# next_seq, fetchR_mid, run_seq, and the register access lemmas
+# (set_mem, rd_nz, set_x, set_rd_self, execL_append). Lean set_set needs
+# funext on upd and is stated pointwise where used (not ported here).
+#
+# Representation (same values as Lean):
+# * `W = 2^64` is r6W. `wr z = (z % W).toNat` is riMod z r6W (RvInt's emod).
+# * Lean `x &&& y` on Nat is landF (succ x) x y (enough binary digits for x).
+# * `Option Int` is ROI, `Option RInstr` is ORI.
+# * RSteps is the impredicative least relation (like SysIsa's Steps).
+
+def r6W : Nat := r6p r6n64
+def wr : Int -> Nat := fun (z : Int) => riMod z r6W
+def sext32 : Int -> Int := fun (z : Int) =>
+  pick Int (leb (succ (riMod z (r6p r6n32))) (r6p (pred r6n32))) (ofNat (riMod z (r6p r6n32))) (subNN (riMod z (r6p r6n32)) (r6p r6n32))
+
+def RSt : Type := %type
+def rst : (Nat -> Nat) -> (Nat -> Nat) -> RSt := %ctor
+def rstRec : forall (C : RSt -> Type), (forall (x m : Nat -> Nat), C (rst x m)) -> forall (t : RSt), C t := %rec
+def rstInd : forall (C : RSt -> Prop), (forall (x m : Nat -> Nat), C (rst x m)) -> forall (t : RSt), C t := %rec
+def rsx : RSt -> Nat -> Nat := rstRec (fun (t : RSt) => Nat -> Nat) (fun (x m : Nat -> Nat) => x)
+def rsm : RSt -> Nat -> Nat := rstRec (fun (t : RSt) => Nat -> Nat) (fun (x m : Nat -> Nat) => m)
+def rsrd : RSt -> Nat -> Nat := fun (t : RSt) (r : Nat) => pick Nat (isZero r) zero (rsx t r)
+def rsset : RSt -> Nat -> Nat -> RSt := fun (t : RSt) (r v : Nat) => pick RSt (isZero r) t (rst (upd (rsx t) r v) (rsm t))
+
+def exec1 : RI -> RSt -> RSt := fun (i : RI) (t : RSt) => riRec (fun (z : RI) => RSt)
+  (fun (rd rs : Nat) (k : Int) => rsset t rd (wr (zadd (ofNat (rsrd t rs)) k)))
+  (fun (rd rs : Nat) (k : Int) => rsset t rd (wr (sext32 (zadd (ofNat (rsrd t rs)) k))))
+  (fun (rd : Nat) (k : Int) => rsset t rd (wr (sext32 (zmul k r6k12))))
+  (fun (rd rs sh : Nat) => rsset t rd (wr (ofNat (mul (rsrd t rs) (r6p sh)))))
+  (fun (rd a b : Nat) => rsset t rd (wr (ofNat (add (rsrd t a) (rsrd t b)))))
+  (fun (rd a b : Nat) => rsset t rd (wr (subNN (rsrd t a) (rsrd t b))))
+  (fun (rd a b : Nat) => rsset t rd (pick Nat (leb (succ (rsrd t a)) (rsrd t b)) one zero))
+  (fun (rd a b : Nat) => rsset t rd (landF (succ (rsrd t a)) (rsrd t a) (rsrd t b)))
+  (fun (rd rs : Nat) => rsset t rd (rsm t (rsrd t rs)))
+  (fun (rs2 rs1 : Nat) => rst (rsx t) (upd (rsm t) (rsrd t rs1) (rsrd t rs2)))
+  t
+  (fun (a b : Nat) (o : Int) => t) (fun (o : Int) => t) t i
+
+def ROI : Type := %type
+def roNone : ROI := %ctor
+def roSome : Int -> ROI := %ctor
+def roiRec : forall (C : ROI -> Type), C roNone -> (forall (v : Int), C (roSome v)) -> forall (o : ROI), C o := %rec
+def r6next : RI -> Int -> RSt -> ROI := fun (i : RI) (pc : Int) (t : RSt) => riRec (fun (z : RI) => ROI)
+  (fun (rd rs : Nat) (k : Int) => roSome (intAdd pc ione)) (fun (rd rs : Nat) (k : Int) => roSome (intAdd pc ione))
+  (fun (rd : Nat) (k : Int) => roSome (intAdd pc ione)) (fun (rd rs sh : Nat) => roSome (intAdd pc ione))
+  (fun (rd a b : Nat) => roSome (intAdd pc ione)) (fun (rd a b : Nat) => roSome (intAdd pc ione))
+  (fun (rd a b : Nat) => roSome (intAdd pc ione)) (fun (rd a b : Nat) => roSome (intAdd pc ione))
+  (fun (rd rs : Nat) => roSome (intAdd pc ione)) (fun (rs2 rs1 : Nat) => roSome (intAdd pc ione)) (roSome (intAdd pc ione))
+  (fun (a b : Nat) (o : Int) => roSome (pick Int (beq (rsrd t a) (rsrd t b)) (intAdd pc o) (intAdd pc ione)))
+  (fun (o : Int) => roSome (intAdd pc o)) roNone i
+
+def ORI : Type := %type
+def orNone : ORI := %ctor
+def orSome : RI -> ORI := %ctor
+def oriRec : forall (C : ORI -> Type), C orNone -> (forall (i : RI), C (orSome i)) -> forall (o : ORI), C o := %rec
+def r6get : R6L -> Nat -> ORI := r6lRec (fun (l : R6L) => Nat -> ORI) (fun (n : Nat) => orNone)
+  (fun (x : RI) (t : R6L) (r : Nat -> ORI) (n : Nat) => natRec (fun (m : Nat) => ORI) (orSome x) (fun (m : Nat) (u : ORI) => r m) n)
+def fetchR : R6L -> Int -> ORI := fun (P : R6L) (pc : Int) => pick ORI (nonneg pc) (r6get P (toNat pc)) orNone
+
+def RStepR : Type := Int -> RSt -> Int -> RSt -> Nat -> Prop
+def RStepsBase : R6L -> RStepR -> Prop := fun (P : R6L) (R : RStepR) => forall (pc : Int) (t : RSt), R pc t pc t zero
+def RStepsStep : R6L -> RStepR -> Prop := fun (P : R6L) (R : RStepR) =>
+  forall (pc : Int) (t : RSt) (i : RI) (pc1 pc2 : Int) (t2 : RSt) (n : Nat),
+    Eq ORI (fetchR P pc) (orSome i) -> Eq ROI (r6next i pc t) (roSome pc1) -> R pc1 (exec1 i t) pc2 t2 n -> R pc t pc2 t2 (succ n)
+def RSteps : R6L -> Int -> RSt -> Int -> RSt -> Nat -> Prop := fun (P : R6L) (a : Int) (t : RSt) (b : Int) (t2 : RSt) (n : Nat) =>
+  forall (R : RStepR), RStepsBase P R -> RStepsStep P R -> R a t b t2 n
+
+theorem rsteps_refl (P : R6L) (pc : Int) (t : RSt) : RSteps P pc t pc t zero :=
+  fun (R : RStepR) (hb : RStepsBase P R) (hs : RStepsStep P R) => hb pc t
+theorem rsteps_step (P : R6L) (pc : Int) (t : RSt) (i : RI) (pc1 pc2 : Int) (t2 : RSt) (n : Nat)
+    (hf : Eq ORI (fetchR P pc) (orSome i)) (hn : Eq ROI (r6next i pc t) (roSome pc1)) (h : RSteps P pc1 (exec1 i t) pc2 t2 n) :
+    RSteps P pc t pc2 t2 (succ n) :=
+  fun (R : RStepR) (hb : RStepsBase P R) (hs : RStepsStep P R) => hs pc t i pc1 pc2 t2 n hf hn (h R hb hs)
+
+# Lean succ n + m = succ (n + m) is add (succ n) m against succ (add n m): we state
+# trans with the count m + n (add recurses on its second argument), equal to Lean's n + m by add_comm.
+def RTransR : R6L -> Int -> RSt -> Nat -> RStepR := fun (P : R6L) (c : Int) (t3 : RSt) (m : Nat) =>
+  fun (a : Int) (t1 : RSt) (b : Int) (t2 : RSt) (n : Nat) => RSteps P b t2 c t3 m -> RSteps P a t1 c t3 (add m n)
+theorem rsteps_trans_r (P : R6L) (a b c : Int) (t1 t2 t3 : RSt) (n m : Nat) (h1 : RSteps P a t1 b t2 n) (h2 : RSteps P b t2 c t3 m) :
+    RSteps P a t1 c t3 (add m n) :=
+  h1 (RTransR P c t3 m)
+    (fun (pc : Int) (t : RSt) (h : RSteps P pc t c t3 m) => h)
+    (fun (pc : Int) (t : RSt) (i : RI) (pc1 pc2 : Int) (u : RSt) (k : Nat)
+        (hf : Eq ORI (fetchR P pc) (orSome i)) (hn : Eq ROI (r6next i pc t) (roSome pc1))
+        (ih : RTransR P c t3 m pc1 (exec1 i t) pc2 u k) (h : RSteps P pc2 u c t3 m) =>
+      rsteps_step P pc t i pc1 c t3 (add m k) hf hn (ih h))
+    h2
+theorem rsteps_trans (P : R6L) (a b c : Int) (t1 t2 t3 : RSt) (n m : Nat) (h1 : RSteps P a t1 b t2 n) (h2 : RSteps P b t2 c t3 m) :
+    RSteps P a t1 c t3 (add n m) :=
+  @eq_subst Nat (add m n) (add n m) (fun (z : Nat) => RSteps P a t1 c t3 z) (add_comm m n) (rsteps_trans_r P a b c t1 t2 t3 n m h1 h2)
+theorem rsteps_cast (P : R6L) (a b : Int) (t1 t2 : RSt) (n m : Nat) (e : Eq Nat n m) (h : RSteps P a t1 b t2 n) : RSteps P a t1 b t2 m :=
+  @eq_subst Nat n m (fun (z : Nat) => RSteps P a t1 b t2 z) e h
+theorem rsteps_one (P : R6L) (pc pc1 : Int) (t : RSt) (i : RI)
+    (hf : Eq ORI (fetchR P pc) (orSome i)) (hn : Eq ROI (r6next i pc t) (roSome pc1)) : RSteps P pc t pc1 (exec1 i t) one :=
+  rsteps_step P pc t i pc1 pc1 (exec1 i t) zero hf hn (rsteps_refl P pc1 (exec1 i t))
+
+# ---------------------------------------------------------------------------
+# Straight-line code.
+def isSeq : RI -> Bit := riRec (fun (z : RI) => Bit)
+  (fun (rd rs : Nat) (k : Int) => yes) (fun (rd rs : Nat) (k : Int) => yes) (fun (rd : Nat) (k : Int) => yes)
+  (fun (rd rs sh : Nat) => yes) (fun (rd a b : Nat) => yes) (fun (rd a b : Nat) => yes) (fun (rd a b : Nat) => yes)
+  (fun (rd a b : Nat) => yes) (fun (rd rs : Nat) => yes) (fun (rs2 rs1 : Nat) => yes) yes
+  (fun (a b : Nat) (o : Int) => no) (fun (o : Int) => no) no
+def execLF : (RI -> RSt -> RSt) -> R6L -> RSt -> RSt := fun (f : RI -> RSt -> RSt) => r6lRec (fun (l : R6L) => RSt -> RSt) (fun (t : RSt) => t)
+  (fun (i : RI) (l : R6L) (r : RSt -> RSt) (t : RSt) => r (f i t))
+def execL : R6L -> RSt -> RSt := execLF exec1
+def AllSeq : R6L -> Prop := r6lRec (fun (l : R6L) => Prop) Truth (fun (i : RI) (l : R6L) (r : Prop) => And (Holds (isSeq i)) r)
+
+theorem next_seq_m (i : RI) (pc : Int) (t : RSt) : forall (h : Holds (isSeq i)), Eq ROI (r6next i pc t) (roSome (intAdd pc ione)) :=
+  riInd (fun (z : RI) => Holds (isSeq z) -> Eq ROI (r6next z pc t) (roSome (intAdd pc ione)))
+    (fun (rd rs : Nat) (k : Int) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd rs : Nat) (k : Int) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd : Nat) (k : Int) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd rs sh : Nat) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd a b : Nat) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd a b : Nat) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd a b : Nat) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd a b : Nat) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rd rs : Nat) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (rs2 rs1 : Nat) (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (h : Holds yes) => eq_refl (roSome (intAdd pc ione)))
+    (fun (a b : Nat) (o : Int) (h : Holds no) => no_not_holds no (fun (P : Bit -> Prop) (p : P no) => p) h (Eq ROI (r6next (rbeq a b o) pc t) (roSome (intAdd pc ione))))
+    (fun (o : Int) (h : Holds no) => no_not_holds no (fun (P : Bit -> Prop) (p : P no) => p) h (Eq ROI (r6next (rj o) pc t) (roSome (intAdd pc ione))))
+    (fun (h : Holds no) => no_not_holds no (fun (P : Bit -> Prop) (p : P no) => p) h (Eq ROI (r6next recall pc t) (roSome (intAdd pc ione))))
+    i
+theorem next_seq {i : RI} (h : Holds (isSeq i)) (pc : Int) (t : RSt) : Eq ROI (r6next i pc t) (roSome (intAdd pc ione)) := next_seq_m i pc t h
+
+theorem r6get_mid (i : RI) (post : R6L) : forall (pre : R6L), Eq ORI (r6get (r6app pre (r6cons i post)) (r6len pre)) (orSome i) :=
+  r6lInd (fun (pre : R6L) => Eq ORI (r6get (r6app pre (r6cons i post)) (r6len pre)) (orSome i)) (eq_refl (orSome i))
+    (fun (x : RI) (t : R6L) (ih : Eq ORI (r6get (r6app t (r6cons i post)) (r6len t)) (orSome i)) => ih)
+theorem fetchR_mid (pre post : R6L) (i : RI) : Eq ORI (fetchR (r6app pre (r6cons i post)) (ofNat (r6len pre))) (orSome i) :=
+  r6get_mid i post pre
+
+theorem r6app_assoc (b c : R6L) : forall (a : R6L), Eq R6L (r6app (r6app a b) c) (r6app a (r6app b c)) :=
+  r6lInd (fun (a : R6L) => Eq R6L (r6app (r6app a b) c) (r6app a (r6app b c))) (eq_refl (r6app b c))
+    (fun (x : RI) (t : R6L) (ih : Eq R6L (r6app (r6app t b) c) (r6app t (r6app b c))) =>
+      @eq_congr R6L R6L (r6app (r6app t b) c) (r6app t (r6app b c)) (r6cons x) ih)
+theorem r6len_app (b : R6L) : forall (a : R6L), Eq Nat (r6len (r6app a b)) (add (r6len b) (r6len a)) :=
+  r6lInd (fun (a : R6L) => Eq Nat (r6len (r6app a b)) (add (r6len b) (r6len a))) (eq_refl (r6len b))
+    (fun (x : RI) (t : R6L) (ih : Eq Nat (r6len (r6app t b)) (add (r6len b) (r6len t))) =>
+      @eq_congr Nat Nat (r6len (r6app t b)) (add (r6len b) (r6len t)) succ ih)
+
+# run_seq with P = pre ++ L ++ post written as pre ++ (L ++ post).
+def RunSeqC : R6L -> R6L -> Prop := fun (post L : R6L) =>
+  forall (pre : R6L) (t : RSt), AllSeq L ->
+    RSteps (r6app pre (r6app L post)) (ofNat (r6len pre)) t (ofNat (add (r6len pre) (r6len L))) (execL L t) (r6len L)
+theorem run_seq_g (post : R6L) : forall (L : R6L), RunSeqC post L :=
+  r6lInd (RunSeqC post)
+    (fun (pre : R6L) (t : RSt) (h : Truth) => rsteps_refl (r6app pre post) (ofNat (r6len pre)) t)
+    (fun (i : RI) (L : R6L) (ih : RunSeqC post L) (pre : R6L) (t : RSt) (hs : And (Holds (isSeq i)) (AllSeq L)) =>
+      rsteps_step (r6app pre (r6cons i (r6app L post))) (ofNat (r6len pre)) t i (ofNat (succ (r6len pre)))
+        (ofNat (add (r6len pre) (succ (r6len L)))) (execL L (exec1 i t)) (r6len L)
+        (fetchR_mid pre (r6app L post) i)
+        (next_seq (and_left hs) (ofNat (r6len pre)) t)
+        (@eq_subst Nat (add (succ (r6len pre)) (r6len L)) (succ (add (r6len pre) (r6len L)))
+          (fun (z : Nat) => RSteps (r6app pre (r6cons i (r6app L post))) (ofNat (succ (r6len pre))) (exec1 i t) (ofNat z) (execL L (exec1 i t)) (r6len L))
+          (succ_add (r6len L) (r6len pre))
+        (@eq_subst R6L (r6app (r6app pre (r61 i)) (r6app L post)) (r6app pre (r6cons i (r6app L post)))
+          (fun (P : R6L) => RSteps P (ofNat (succ (r6len pre))) (exec1 i t) (ofNat (add (succ (r6len pre)) (r6len L))) (execL L (exec1 i t)) (r6len L))
+          (r6app_assoc (r61 i) (r6app L post) pre)
+          (@eq_subst Nat (r6len (r6app pre (r61 i))) (succ (r6len pre))
+            (fun (z : Nat) => RSteps (r6app (r6app pre (r61 i)) (r6app L post)) (ofNat z) (exec1 i t) (ofNat (add z (r6len L))) (execL L (exec1 i t)) (r6len L))
+            (@eq_trans Nat (r6len (r6app pre (r61 i))) (add one (r6len pre)) (succ (r6len pre)) (r6len_app (r61 i) pre) (add_comm one (r6len pre)))
+            (ih (r6app pre (r61 i)) (exec1 i t) (and_right hs))))))
+theorem run_seq (post L pre : R6L) (t : RSt) (hs : AllSeq L) :
+    RSteps (r6app pre (r6app L post)) (ofNat (r6len pre)) t (ofNat (add (r6len pre) (r6len L))) (execL L t) (r6len L) :=
+  run_seq_g post L pre t hs
+
+# ---------------------------------------------------------------------------
+# Register / memory access lemmas (r /= 0 as Same (isZero r) no).
+theorem set_mem (t : RSt) (r v : Nat) : Eq (Nat -> Nat) (rsm (rsset t r v)) (rsm t) :=
+  bit_split (isZero r) (fun (b : Bit) => Eq (Nat -> Nat) (rsm (pick RSt b t (rst (upd (rsx t) r v) (rsm t)))) (rsm t))
+    (fun (h : Holds (isZero r)) => eq_refl (rsm t)) (fun (h : Same (isZero r) no) => eq_refl (rsm t))
+theorem set_nz (t : RSt) (r v : Nat) (h : Same (isZero r) no) : Eq RSt (rsset t r v) (rst (upd (rsx t) r v) (rsm t)) :=
+  pick_f RSt (isZero r) t (rst (upd (rsx t) r v) (rsm t)) h
+theorem rd_nz (t : RSt) (r : Nat) (h : Same (isZero r) no) : Eq Nat (rsrd t r) (rsx t r) := pick_f Nat (isZero r) zero (rsx t r) h
+theorem set_x (t : RSt) (r v q : Nat) (h : Same (isZero r) no) : Eq Nat (rsx (rsset t r v) q) (upd (rsx t) r v q) :=
+  @eq_congr RSt Nat (rsset t r v) (rst (upd (rsx t) r v) (rsm t)) (fun (u : RSt) => rsx u q) (set_nz t r v h)
+theorem set_rd_self (t : RSt) (r v : Nat) (h : Same (isZero r) no) : Eq Nat (rsrd (rsset t r v) r) v :=
+  @eq_trans Nat (rsrd (rsset t r v) r) (rsx (rsset t r v) r) v (rd_nz (rsset t r v) r h)
+    (@eq_trans Nat (rsx (rsset t r v) r) (upd (rsx t) r v r) v (set_x t r v r h)
+      (pick_t Nat (beq r r) v (rsx t r) (beq_refl r)))
+theorem execLF_append (f : RI -> RSt -> RSt) (B : R6L) : forall (A : R6L) (t : RSt), Eq RSt (execLF f (r6app A B) t) (execLF f B (execLF f A t)) :=
+  r6lInd (fun (A : R6L) => forall (t : RSt), Eq RSt (execLF f (r6app A B) t) (execLF f B (execLF f A t)))
+    (fun (t : RSt) => eq_refl (execLF f B t))
+    (fun (i : RI) (A : R6L) (ih : forall (t : RSt), Eq RSt (execLF f (r6app A B) t) (execLF f B (execLF f A t))) (t : RSt) => ih (f i t))
+theorem execL_append (A B : R6L) (t : RSt) : Eq RSt (execL (r6app A B) t) (execL B (execL A t)) := execLF_append exec1 B A t
+
+# Instances.
+def r6t0 : RSt := rst (fun (q : Nat) => q) (fun (q : Nat) => zero)
+# Powers of two, generic in the exponent (unary 2^64 is never normalized).
+theorem r6_dbl (y : Nat) : Eq Nat (mul y two) (add y y) :=
+  @eq_congr Nat Nat (add zero y) y (fun (z : Nat) => add z y) (zero_add y)
+theorem r6_pow_step (e : Nat) : Le (r6p e) (r6p (succ e)) :=
+  @eq_subst Nat (add (r6p e) (r6p e)) (mul (r6p e) two) (fun (z : Nat) => Le (r6p e) z)
+    (@eq_symm Nat (mul (r6p e) two) (add (r6p e) (r6p e)) (r6_dbl (r6p e))) (le_add_r (r6p e) (r6p e))
+theorem r6_pow_mono (e : Nat) : forall (k : Nat), Le (r6p e) (r6p (add e k)) :=
+  natInd (fun (k : Nat) => Le (r6p e) (r6p (add e k))) (le_refl (r6p e))
+    (fun (k : Nat) (ih : Le (r6p e) (r6p (add e k))) => le_trans (r6p e) (r6p (add e k)) (r6p (succ (add e k))) ih (r6_pow_step (add e k)))
+theorem r6_pow_le (e f : Nat) (h : Le e f) : Le (r6p e) (r6p f) :=
+  @eq_subst Nat (add e (natSub f e)) f (fun (z : Nat) => Le (r6p e) (r6p z))
+    (@eq_trans Nat (add e (natSub f e)) (add (natSub f e) e) f (add_comm e (natSub f e)) (sub_add_le e f h))
+    (r6_pow_mono e (natSub f e))
+theorem r6_lt_pow (n e f : Nat) (h : Lt n (r6p e)) (hef : Le e f) : Lt n (r6p f) := le_trans (succ n) (r6p e) (r6p f) h (r6_pow_le e f hef)
+theorem wr_nat (n : Nat) (h : Lt n r6W) : Eq Nat (wr (ofNat n)) n := and_right (mod_small n r6W h)
+theorem exec_add_rd (t : RSt) (rd a b : Nat) (h : Same (isZero rd) no) :
+    Eq Nat (rsrd (exec1 (radd rd a b) t) rd) (wr (ofNat (add (rsrd t a) (rsrd t b)))) :=
+  set_rd_self t rd (wr (ofNat (add (rsrd t a) (rsrd t b)))) h
+theorem r6_ex_exec_add : Eq Nat (rsrd (exec1 (radd five six seven) r6t0) five) (add six seven) :=
+  @eq_trans Nat (rsrd (exec1 (radd five six seven) r6t0) five) (wr (ofNat (add six seven))) (add six seven)
+    (exec_add_rd r6t0 five six seven (fun (P : Bit -> Prop) (p : P no) => p)) (wr_nat (add six seven) (r6_lt_pow (add six seven) four r6n64 decide decide))
+theorem r6_ex_x0 : Eq Nat (rsrd (exec1 (raddi zero six (ofNat one)) r6t0) zero) zero := eq_refl zero
+theorem r6_ex_sltu : Eq Nat (rsrd (exec1 (rsltu five six seven) r6t0) five) one := eq_refl one
+theorem r6_ex_and : Eq Nat (rsrd (exec1 (rand five six seven) r6t0) five) six := eq_refl six
+theorem r6_ex_run : RSteps (r6cons (radd five six seven) (r61 recall)) (ofNat zero) r6t0 (ofNat one) (exec1 (radd five six seven) r6t0) one :=
+  run_seq (r61 recall) (r61 (radd five six seven)) r6nil r6t0 (@and_intro (Holds yes) Truth (fun (P : Bit -> Prop) (p : P yes) => p) truth)
