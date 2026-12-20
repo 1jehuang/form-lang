@@ -20,6 +20,14 @@ CASES = (
      b'dPut dn99 (dPut zero', b'dPut dn100 (dPut zero'),
     ('DiagramBuildRivals', 'DiagramBuildRivals', 'dbrBoundary',
      b'dbrLine dn34 dn48 dn79', b'dbrLine dn35 dn48 dn79'),
+    ('DiagramBankMeasure', 'DiagramBankMeasure', 'dkq_measure',
+     b'add dn120 (add dn120 dn94)', b'add dn120 (add dn120 dn95)'),
+    ('DiagramBankMeasure', 'DiagramBankMeasure', 'dkq_measure',
+     b'add dn120 dn114', b'add dn120 dn115'),
+    # Keep a normal, type-correct router but delay its split. The score
+    # certificate must reject the new production result, not the rival.
+    ('DiagramBuildSample', 'DiagramPleat', 'd_build_score',
+     b'let bend := add (dBottom s) two', b'let bend := add (dBottom s) three'),
     ('DiagramMinimax', 'DiagramOracle', 'dqa_ask_node',
      b'dqMeter A ok score (fun (n : Nat) => n) succ',
      b'dqMeter A ok score (fun (n : Nat) => n) (fun (n : Nat) => n)'),
@@ -41,7 +49,7 @@ def stage(directory, module):
 def reject(directory, root, proof, *inputs):
     mode = '--filter' if inputs else '--check'
     result = subprocess.run([ROOT/'form', mode, f'{root}.form', *inputs],
-                            cwd=directory, env={'PATH': ''}, capture_output=True)
+                            cwd=directory, env={'PATH': ''}, capture_output=True, timeout=300)
     expected = f'declaration {proof} failed type checking\n'.encode()
     if result.returncode != 1 or result.stderr != expected or (inputs and result.stdout):
         raise SystemExit(f'{root} {mode}: expected rejection at {proof}, got exit {result.returncode}, '
@@ -59,6 +67,7 @@ def main():
             if data.count(before) != 1:
                 raise SystemExit(f'{module}: expected exactly one occurrence of {before!r}')
             path.write_bytes(data.replace(before, after))
+            print(f'{module}: {before!r} -> {after!r}')
             reject(directory, root, proof)
             if module == 'DiagramSvg':
                 reject(directory, root, proof, ROOT/'examples/mermaid/tiny.mmd')
