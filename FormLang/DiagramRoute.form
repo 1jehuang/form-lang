@@ -52,11 +52,13 @@ def dgrUp (box : DRect) : DPoint := dPoint (dCX box) (dTop box)
 def dgrFlank (low : Bit) (box : DRect) : DPoint := dPoint (dgrSide low box) (dCY box)
 def dgrEnd (p : DPoint) : List DPoint := consL DPoint p (nilL DPoint)
 def dgrVia : DPoint -> List DPoint -> List DPoint := consL DPoint
+def dgrRectangle (g : DGraph) (id : Nat) : Bit :=
+  dShapeRec (fun (s : DShape) => Bit) yes yes no no no (dShapeOf (dNodeAt g id))
 
 # Six possible vertices. Enter the gutter straight out from the source,
 # traverse its clear band, use the dedicated track, then reverse the
 # process at the target. At an exposed flank two vertices are unnecessary.
-def dgrReturn (grid : DGrid) (a b : DSeat) (l : DLane) : DWire :=
+def dgrReturn (g : DGraph) (e : DEdge) (grid : DGrid) (a b : DSeat) (l : DLane) : DWire :=
   let low := dLow l;
   let c := pick Nat low (natSub (dMinC grid) (dOffset l)) (add (dMaxC grid) (dOffset l));
   let s := dHull a;
@@ -66,14 +68,18 @@ def dgrReturn (grid : DGrid) (a b : DSeat) (l : DLane) : DWire :=
   let startSide := andB compact (andB (notB self) (dgrOuter low a));
   let endSide := andB compact (dgrOuter low b);
   let f := pick Nat startSide (dCY s) (add (dEnd a) four);
-  let h := pick Nat endSide (dCY t) (natSub (dStart b) four);
-  let arrival := pick (List DPoint) endSide (dgrEnd (dgrFlank low t))
+  # A loop comes back from beyond the row. Leave the middle of the
+  # flank for a return edge and stay on the straight part of the side.
+  let shift := andB self (dgrRectangle g (dTarget e));
+  let port := pick Nat shift (add (dCY t) three) (dCY t);
+  let h := pick Nat endSide port (natSub (dStart b) four);
+  let arrival := pick (List DPoint) endSide (dgrEnd (dPoint (dgrSide low t) h))
     (dgrVia (dPoint (dCX t) h) (dgrEnd (dgrUp t)));
   let trunk := dgrVia (dPoint c f) (dgrVia (dPoint c h) arrival);
   let path := pick (List DPoint) startSide (dgrVia (dgrFlank low s) trunk)
     (dgrVia (dgrDown s) (dgrVia (dPoint (dCX s) f) trunk));
   let next := leb (succ (dLevel a)) (dLevel b);
-  let label := pick Nat self (pick Nat endSide (add (dCY s) four) (dCY s))
+  let label := pick Nat self (pick Nat endSide (add h five) (dCY s))
     (pick Nat next (add (dEnd a) (dGapHalf grid)) (natSub (dStart a) (dGapHalf grid)));
   dWire path (dRect (dPoint c label) zero zero)
 
@@ -96,9 +102,8 @@ def dgrCount (g : DGraph) (f : DEdge -> Nat) (i : Nat) : Nat :=
 # Offset ports only on a flat part of a straight side. Ellipses, pills
 # and diamonds keep their cardinal points regardless of flow direction.
 def dgrPort (g : DGraph) (id count c other : Nat) : Nat :=
-  let rect := dShapeRec (fun (s : DShape) => Bit) yes yes no no no (dShapeOf (dNodeAt g id));
   let shift := pick Nat (leb c other) (add c three) (natSub c three);
-  pick Nat (andB rect (leb two count)) shift c
+  pick Nat (andB (dgrRectangle g id) (leb two count)) shift c
 
 def dgrElbow (g : DGraph) (e : DEdge) (a b : DSeat) (mid : Nat) : DWire :=
   let s := dHull a;
@@ -108,7 +113,11 @@ def dgrElbow (g : DGraph) (e : DEdge) (a b : DSeat) (mid : Nat) : DWire :=
   let u := dgrPort g (dSource e) outgoing (dCX s) (dCX t);
   let v := dgrPort g (dTarget e) incoming (dCX t) (dCX s);
   let near := leb two incoming;
-  let lane := pick Nat near (natSub (dStart b) four) (add (dEnd a) four);
+  # At a cardinal-only fork the elbows can start at the same port.
+  # Split early unless a start marker needs the full straight run.
+  let arrow := dStyleRec (fun (k : DStyle) => Bit) no no no no yes (dStyleOf e);
+  let split := andB (leb two outgoing) (notB (orB arrow (dgrRectangle g (dSource e))));
+  let lane := pick Nat near (natSub (dStart b) four) (add (dEnd a) (pick Nat split two four));
   let bend := pick Nat (dHasTag e) lane mid;
   let dest := dgrEnd (dPoint v (dTop t));
   let via := dgrVia (dPoint u bend) (dgrVia (dPoint v bend) dest);
@@ -135,7 +144,7 @@ def dgrConnect (g : DGraph) (grid : DGrid) (i : Nat) (e : DEdge) : DWire :=
   let a := dgrSeatAt (dSeats grid) (dSource e);
   let b := dgrSeatAt (dSeats grid) (dTarget e);
   let lane := dGet DLane dgrZeroLane (dChannels grid) i;
-  let route := pick DWire (dOutside lane) (dgrReturn grid a b lane) (dgrNext g grid e a b);
+  let route := pick DWire (dOutside lane) (dgrReturn g e grid a b lane) (dgrNext g grid e a b);
   let label := dgrOrient g (dDepth grid) (dCenter (dTag route));
   let path := map DPoint DPoint (dgrOrient g (dDepth grid)) (dPath route);
   dWire path (dRect label (dTagHW e) (dTagHH e))
