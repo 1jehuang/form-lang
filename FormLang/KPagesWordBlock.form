@@ -1,0 +1,81 @@
+import ArchPairedImage
+import X64Placement
+# Word blocks: an 8-byte little-endian entry check `kle b off 8 = v` as a byte
+# block (off, kwBytes 8 x) with val x = v, so check.py can compare it like
+# KPagesReceiptSpans. Used by KPagesEnvSpans for Placement.layout, ticks and
+# BootPair.check.
+# PROVED: ke_kle (reads agree when bytes agree), ke_bytes (kle of the encoding
+# of a LenOk (8n) value is its value), ke_block (a matched word block fixes the
+# entry). Instance: ke_ex.
+# Private copies of Bytes.form lemmas (Bytes clashes with this import set).
+theorem ke_low_ncons : forall (b : Bit) (r : N), Eq Bit (low (ncons b r)) b :=
+  bitInd (fun (b : Bit) => forall (r : N), Eq Bit (low (ncons b r)) b) (fun (r : N) => eq_refl yes) (fun (r : N) => eq_refl no)
+theorem ke_shr_ncons : forall (b : Bit) (r : N), Eq N (shr (ncons b r)) r :=
+  bitInd (fun (b : Bit) => forall (r : N), Eq N (shr (ncons b r)) r) (fun (r : N) => eq_refl r) (fun (r : N) => eq_refl r)
+theorem ke_lowK_idem : forall (k : Nat) (a : N), Eq N (lowK k (lowK k a)) (lowK k a) :=
+  natInd (fun (k : Nat) => forall (a : N), Eq N (lowK k (lowK k a)) (lowK k a)) (fun (a : N) => eq_refl nz)
+    (fun (k : Nat) (ih : forall (a : N), Eq N (lowK k (lowK k a)) (lowK k a)) (a : N) =>
+      @eq_subst N (lowK k (shr a)) (shr (ncons (low a) (lowK k (shr a))))
+        (fun (s : N) => Eq N (ncons (low (ncons (low a) (lowK k (shr a)))) (lowK k s)) (ncons (low a) (lowK k (shr a))))
+        (@eq_symm N (shr (ncons (low a) (lowK k (shr a)))) (lowK k (shr a)) (ke_shr_ncons (low a) (lowK k (shr a))))
+        (@eq_subst Bit (low a) (low (ncons (low a) (lowK k (shr a))))
+          (fun (c : Bit) => Eq N (ncons c (lowK k (lowK k (shr a)))) (ncons (low a) (lowK k (shr a))))
+          (@eq_symm Bit (low (ncons (low a) (lowK k (shr a)))) (low a) (ke_low_ncons (low a) (lowK k (shr a))))
+          (@eq_congr N N (lowK k (lowK k (shr a))) (lowK k (shr a)) (ncons (low a)) (ih (shr a)))))
+theorem ke_shrK_short : forall (k : Nat) (x : N), LenOk k x -> Eq Nat (val (shrK k x)) zero :=
+  natInd (fun (k : Nat) => forall (x : N), LenOk k x -> Eq Nat (val (shrK k x)) zero)
+    (fun (x : N) (h : LenOk zero x) => len0 x h)
+    (fun (k : Nat) (ih : forall (x : N), LenOk k x -> Eq Nat (val (shrK k x)) zero) (x : N) (h : LenOk (succ k) x) =>
+      ih (shr x) (len_shr x k h))
+theorem ke_len_shrK : forall (k m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x) :=
+  natInd (fun (k : Nat) => forall (m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x))
+    (fun (m : Nat) (x : N) (h : LenOk m x) => h)
+    (fun (k : Nat) (ih : forall (m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x)) (m : Nat) (x : N) (h : LenOk (succ (add m k)) x) =>
+      ih m (shr x) (len_shr x (add m k) h))
+def KLE : KB -> KB -> Nat -> Prop := fun (b c : KB) (n : Nat) => forall (o1 o2 : Nat),
+  (forall (k : Nat), Lt k n -> Eq Nat (kbget b (add o1 k)) (kbget c (add o2 k))) -> Eq Nat (kle b o1 n) (kle c o2 n)
+# Little-endian reads agree when the bytes they read agree.
+theorem ke_kle (b c : KB) : forall (n : Nat), KLE b c n :=
+  natInd (fun (n : Nat) => KLE b c n)
+    (fun (o1 o2 : Nat) (h : forall (k : Nat), Lt k zero -> Eq Nat (kbget b (add o1 k)) (kbget c (add o2 k))) => eq_refl zero)
+    (fun (n : Nat) (ih : KLE b c n) (o1 o2 : Nat) (h : forall (k : Nat), Lt k (succ n) -> Eq Nat (kbget b (add o1 k)) (kbget c (add o2 k))) =>
+      have h0 : Eq Nat (kbget b o1) (kbget c o2) := h zero (fun (P : Bit -> Prop) (p : P yes) => p);
+      have hr : Eq Nat (kle b (succ o1) n) (kle c (succ o2) n) := ih (succ o1) (succ o2) (fun (k : Nat) (l : Lt k n) =>
+        @eq_subst Nat (succ (add o2 k)) (add (succ o2) k) (fun (z : Nat) => Eq Nat (kbget b (add (succ o1) k)) (kbget c z)) (@eq_symm Nat (add (succ o2) k) (succ (add o2 k)) (succ_add k o2))
+          (@eq_subst Nat (succ (add o1 k)) (add (succ o1) k) (fun (z : Nat) => Eq Nat (kbget b z) (kbget c (succ (add o2 k)))) (@eq_symm Nat (add (succ o1) k) (succ (add o1 k)) (succ_add k o1))
+            (h (succ k) l)));
+      @eq_subst Nat (kle b (succ o1) n) (kle c (succ o2) n) (fun (z : Nat) => Eq Nat (kle b o1 (succ n)) (add (kbget c o2) (mul (pow2 eight) z))) hr
+        (@eq_subst Nat (kbget b o1) (kbget c o2) (fun (z : Nat) => Eq Nat (kle b o1 (succ n)) (add z (mul (pow2 eight) (kle b (succ o1) n)))) h0 (eq_refl (kle b o1 (succ n)))))
+def kwBytes : Nat -> N -> KB := natRec (fun (n : Nat) => N -> KB) (fun (v : N) => kbnil)
+  (fun (n : Nat) (r : N -> KB) (v : N) => kbcons (lowK eight v) (r (shrK eight v)))
+# kle of the tail at offset o equals kle of the cons at offset o+1.
+theorem ke_tail (x : N) (t : KB) (n o : Nat) : Eq Nat (kle (kbcons x t) (succ o) n) (kle t o n) :=
+  ke_kle (kbcons x t) t n (succ o) o (fun (k : Nat) (l : Lt k n) =>
+    @eq_subst Nat (succ (add o k)) (add (succ o) k) (fun (z : Nat) => Eq Nat (kbget (kbcons x t) z) (kbget t (add o k))) (@eq_symm Nat (add (succ o) k) (succ (add o k)) (succ_add k o))
+      (eq_refl (kbget t (add o k))))
+def KB8 : Nat -> Prop := fun (n : Nat) => forall (v : N), LenOk (mul eight n) v -> Eq Nat (kle (kwBytes n v) zero n) (val v)
+theorem ke_bytes : forall (n : Nat), KB8 n :=
+  natInd KB8
+    (fun (v : N) (h : LenOk zero v) => @eq_symm Nat (val v) zero (ke_shrK_short zero v h))
+    (fun (n : Nat) (ih : KB8 n) (v : N) (h : LenOk (mul eight (succ n)) v) =>
+      have hs : Eq Nat (kle (kwBytes n (shrK eight v)) zero n) (val (shrK eight v)) := ih (shrK eight v) (ke_len_shrK eight (mul eight n) v h);
+      have ht : Eq Nat (kle (kwBytes (succ n) v) one n) (val (shrK eight v)) :=
+        @eq_trans Nat (kle (kwBytes (succ n) v) one n) (kle (kwBytes n (shrK eight v)) zero n) (val (shrK eight v)) (ke_tail (lowK eight v) (kwBytes n (shrK eight v)) n zero) hs;
+      have hl : Eq Nat (val (lowK eight (lowK eight v))) (val (lowK eight v)) := @eq_congr N Nat (lowK eight (lowK eight v)) (lowK eight v) val (ke_lowK_idem eight v);
+      @eq_trans Nat (kle (kwBytes (succ n) v) zero (succ n)) (add (val (lowK eight v)) (mul (pow2 eight) (val (shrK eight v)))) (val v)
+        (@eq_subst Nat (kle (kwBytes (succ n) v) one n) (val (shrK eight v)) (fun (z : Nat) => Eq Nat (kle (kwBytes (succ n) v) zero (succ n)) (add (val (lowK eight v)) (mul (pow2 eight) z))) ht
+          (@eq_subst Nat (val (lowK eight (lowK eight v))) (val (lowK eight v)) (fun (z : Nat) => Eq Nat (kle (kwBytes (succ n) v) zero (succ n)) (add z (mul (pow2 eight) (kle (kwBytes (succ n) v) one n)))) hl
+            (eq_refl (kle (kwBytes (succ n) v) zero (succ n)))))
+        (@eq_symm Nat (val v) (add (val (lowK eight v)) (mul (pow2 eight) (val (shrK eight v)))) (split_sound eight v)))
+def kwLen : Nat := mul eight eight
+# A matched word block fixes the 8-byte little-endian read at its offset.
+theorem ke_block (b : KB) (off : Nat) (x : N) (len : LenOk kwLen x) (h : Holds (pi_matchB b off (kwBytes eight x))) :
+    Eq Nat (kle b off eight) (val x) :=
+  @eq_trans Nat (kle b off eight) (kle (kwBytes eight x) zero eight) (val x)
+    (ke_kle b (kwBytes eight x) eight off zero (fun (k : Nat) (l : Lt k eight) =>
+      @eq_subst Nat k (add zero k) (fun (z : Nat) => Eq Nat (kbget b (add off k)) (kbget (kwBytes eight x) z)) (@eq_symm Nat (add zero k) k (zero_add k))
+        (@and_right (Le (add off (kbsize (kwBytes eight x))) (kbsize b)) (forall (k : Nat), Lt k (kbsize (kwBytes eight x)) -> Eq Nat (kbget b (add off k)) (kbget (kwBytes eight x) k))
+          (@and_right (Not (Eq Nat (kbsize (kwBytes eight x)) zero)) (pi_Extract b off (kwBytes eight x)) (pi_match_sound b off (kwBytes eight x) h)) k l)))
+    (ke_bytes eight x len)
+def ke_v : N := n1 (n0 (n1 nz))
+theorem ke_ex : Eq Nat (kle (kwBytes eight ke_v) zero eight) (val ke_v) := ke_bytes eight ke_v (fun (P : Bit -> Prop) (p : P yes) => p)
