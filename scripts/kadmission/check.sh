@@ -19,7 +19,7 @@ rm -rf -- "$mut"
 # arena_bounds, transition_homed (KAdmissionX64.lean) and the interpreter run.
 lake build FormLang.Sys.KAdmissionX64
 lake env lean --run scripts/kadmission.lean
-out=$(mktemp -d scripts/kadmission/check.XXXXXXXX)
+out=$(mktemp -d)
 trap 'rm -rf -- "$out"' EXIT
 
 reject() {
