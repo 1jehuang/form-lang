@@ -41,8 +41,8 @@ boot busy 35
 [[ -f busy.serial && ! -s busy.serial ]]
 # The deliberately corrupted TCG control must not pass normal admission.
 cd "$root"
-if lake env lean --run scripts/kserial/Test.lean "$d/tx.bin" >"$d/refusal" 2>&1 ||
-    ! grep -Fq 'Form TX image differs from KSerial.Target.image' "$d/refusal"; then
+if python3 -B scripts/kserial/image.py "$d/tx.bin" >"$d/refusal" 2>&1 ||
+    ! grep -Fq 'Form TX image differs from KSerial ks_image' "$d/refusal"; then
     cat "$d/refusal" >&2
     echo 'expected TX image mismatch for the stuck-busy mutant' >&2
     exit 1
