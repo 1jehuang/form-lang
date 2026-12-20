@@ -1,0 +1,46 @@
+# Lean X64RetirePair.quota_handoff. job i = kqJob i, data i = kbqData i = rfirst (kqJob i)
+# (kq_data), same = RqSame, 11283 = 11n1024+19, 1024 = kbqW (kq_w). PROVED: quota_handoff.
+import X64ResetWrap
+import X64RetireQuota
+import KBootQuotaRetire
+
+def kqJob : Bit -> Tenant := fun (i : Bit) => pick Tenant i tb ta
+theorem kq_le (a b : N) (h : Holds (xle a b)) : Le (val a) (val b) := @eq_subst Bit (xle a b) (leb (val a) (val b)) (fun (z : Bit) => Holds z) (xle_val a b) h
+theorem kq_eqN (a b : N) (h1 : Holds (xle a b)) (h2 : Holds (xle b a)) : Eq Nat (val a) (val b) := le_antisymm (val a) (val b) (kq_le a b h1) (kq_le b a h2)
+theorem kq_data : forall (i : Bit), Eq Nat (kbqData i) (rfirst (kqJob i)) :=
+ bitInd (fun (i : Bit) => Eq Nat (kbqData i) (rfirst (kqJob i))) (kq_eqN krD1 (rwF (kqJob yes)) holds_yes holds_yes) (kq_eqN krD0 (rwF (kqJob no)) holds_yes holds_yes)
+theorem kq_w : Eq Nat kbqW n1024 := eq_refl kbqW
+def QhTail : Heap -> Bit -> Heap -> Nat -> Heap -> Heap -> Prop := fun (scratch : Heap) (i : Bit) (m : Heap) (fuel : Nat) (w n : Heap) =>
+ And (KbqCall kbqBase kbqSaved scratch i kfinish (kbqSelect kbqBase w i) n one) (And (KbqHeld kbqBase kbqSaved n i fuel yes)
+ (And (KbqSame kbqBase kbqSaved (notB i) m n) (KbqCall kbqBase kbqSaved scratch i kreserve n n zero)))
+def QhOut : Heap -> Bit -> XSt -> Heap -> Nat -> XSt -> Heap -> Heap -> Prop := fun (scratch : Heap) (i : Bit) (x : XSt) (m : Heap) (fuel : Nat) (y : XSt) (w n : Heap) =>
+ And (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (KbqReset scratch m (kbqData i) kbqW w)
+ (And (RqSame (rstack (kqJob i)) y w) (QhTail scratch i m fuel w n)))
+def QhEx : Heap -> Bit -> XSt -> Heap -> Nat -> Prop := fun (scratch : Heap) (i : Bit) (x : XSt) (m : Heap) (fuel : Nat) =>
+ Ex XSt (fun (y : XSt) => Ex Heap (fun (w : Heap) => Ex Heap (fun (n : Heap) => QhOut scratch i x m fuel y w n)))
+theorem kq_reset (scratch m w : Heap) (i : Bit) (z : KbqReset scratch m (kbqData i) kbqW w) : KbqReset scratch m (rfirst (kqJob i)) n1024 w :=
+ @eq_subst Nat kbqW n1024 (fun (c : Nat) => KbqReset scratch m (rfirst (kqJob i)) c w) kq_w
+  (@eq_subst Nat (kbqData i) (rfirst (kqJob i)) (fun (c : Nat) => KbqReset scratch m c kbqW w) (kq_data i) z)
+theorem quota_handoff (i : Bit) (x : XSt) (m : Heap) (fuel : Nat) (scratch : Heap)
+ (active : KbqHeld kbqBase kbqSaved m i fuel no) (call : RCallJ (kqJob i) x) (same : RqSame (rstack (kqJob i)) x m) : QhEx scratch i x m fuel :=
+ reset_wrapped (kqJob i) x call (QhEx scratch i x m fuel)
+ (fun (y : XSt) (wa : WrapAt (rstack (kqJob i)) (kqJob i) x y) =>
+ kbq_retire_real scratch m i fuel active (QhEx scratch i x m fuel)
+ (fun (n : Heap) (ret : KbqRetire kbqBase kbqSaved kbqData scratch m i n) (held : KbqHeld kbqBase kbqSaved n i fuel yes) (peer : KbqSame kbqBase kbqSaved (notB i) m n)
+ (zs : forall (j : Nat), Le (kbqData i) j -> Lt j (add (kbqData i) kbqW) -> Eq Nat (n j) zero) =>
+ ret (QhEx scratch i x m fuel)
+ (fun (w : Heap) (z : KbqReset scratch m (kbqData i) kbqW w) (fin : KbqCall kbqBase kbqSaved scratch i kfinish (kbqSelect kbqBase w i) n one)
+ (row : KbqRow kbqBase n i kbqCap zero one zero) (rej : KbqCall kbqBase kbqSaved scratch i kreserve n n zero) =>
+ let path := @and_left (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (StackResult (rstack (kqJob i)) (kqJob i) x y)) wa;
+ let res := @and_right (Eq OXI (fetchX scReset i28) (oxsome xret)) (StackResult (rstack (kqJob i)) (kqJob i) x y)
+ (@and_right (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (StackResult (rstack (kqJob i)) (kqJob i) x y)) wa);
+ @ex_intro XSt (fun (y2 : XSt) => Ex Heap (fun (w2 : Heap) => Ex Heap (fun (n2 : Heap) => QhOut scratch i x m fuel y2 w2 n2))) y
+ (@ex_intro Heap (fun (w2 : Heap) => Ex Heap (fun (n2 : Heap) => QhOut scratch i x m fuel y w2 n2)) w
+ (@ex_intro Heap (fun (n2 : Heap) => QhOut scratch i x m fuel y w n2) n
+ (@and_intro (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (KbqReset scratch m (kbqData i) kbqW w) (And (RqSame (rstack (kqJob i)) y w) (QhTail scratch i m fuel w n))) path
+ (@and_intro (KbqReset scratch m (kbqData i) kbqW w) (And (RqSame (rstack (kqJob i)) y w) (QhTail scratch i m fuel w n)) z
+ (@and_intro (RqSame (rstack (kqJob i)) y w) (QhTail scratch i m fuel w n)
+ (quota_reset (rstack (kqJob i)) (rfirst (kqJob i)) n1024 x y scratch m w res same (kq_reset scratch m w i z))
+ (@and_intro (KbqCall kbqBase kbqSaved scratch i kfinish (kbqSelect kbqBase w i) n one) (And (KbqHeld kbqBase kbqSaved n i fuel yes) (And (KbqSame kbqBase kbqSaved (notB i) m n) (KbqCall kbqBase kbqSaved scratch i kreserve n n zero))) fin
+ (@and_intro (KbqHeld kbqBase kbqSaved n i fuel yes) (And (KbqSame kbqBase kbqSaved (notB i) m n) (KbqCall kbqBase kbqSaved scratch i kreserve n n zero)) held
+ (@and_intro (KbqSame kbqBase kbqSaved (notB i) m n) (KbqCall kbqBase kbqSaved scratch i kreserve n n zero) peer rej)))))))))))

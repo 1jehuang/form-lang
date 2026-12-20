@@ -8,7 +8,7 @@ trap 'rm -f -- "$mut"' EXIT
 # Lean name -> Form declaration (file):
 #   native_lowers          native_lowers (X64Scrub)
 #   reset_encoded          resetBytes literal = encoder image (X64ResetBytes)
-#   wrapped / survivor     reset_wrapped, survivor (X64ResetWrap)
+#   wrapped / survivor     reset_wrapped (X64ResetWrap), survivor (X64ResetSurv)
 #   walk                   rl_walk (X64ResetWalk)
 #   tables_preserved       tables_preserved (X64ResetActive)
 #   Active.after/.call     active_after, active_call (X64ResetAfter)
@@ -16,10 +16,11 @@ trap 'rm -f -- "$mut"' EXIT
 #   completed/both_cleared rp_completed, rp_both_cleared (X64RetireDone;
 #                          Prepared read as RActive + regs)
 #   quota_reset            quota_reset (X64RetireQuota, any top/start/count)
+#   quota_handoff          quota_handoff (X64RetireHandoff)
 # OPEN (see file headers): paired/linked (PairedImage.accept + loaded give
-#   Tables), reset_decoded/reset_branches/linked_decode, quota_handoff (import closure cap), and the check.lean dirty-state
+#   Tables), reset_decoded/reset_branches/linked_decode, and the check.lean dirty-state
 #   simulation over .lake/serverless/paired.elf.
-for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64ResetExecSrc X64RetireDone X64RetireQuota; do
+for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetSurv X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64ResetExecSrc X64RetireDone X64RetireQuota X64RetireHandoff; do
   ./form --check "FormLang/$f.form" >/dev/null
 done
 # DATA mutant: the second call must clear every tenant's bytes to 0, not 1.
