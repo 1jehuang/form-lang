@@ -1,0 +1,81 @@
+# Port of FormLang/Backend/X64ResetLow.lean `Ready`, `tick` and `loop`.
+# Translation: Lean register equalities `x.r k = n` are value equalities
+# `val (xr x k) = n`. Lean Nat memory addresses are quantified over every N
+# representative of the value (Form Tlb is an arbitrary function of N, so a
+# Hit at one representative says nothing about another; Lean has exactly one).
+# Memory conclusions are stated per value. Lean `q ∉ [3,11,13,14]` is four NB
+# hypotheses. Lean `n < W` is `Lt n (pow2 wb)` with `wb = u64` abstract.
+import X64ResetLow
+
+def RReady : XSt -> Nat -> Nat -> Prop := fun (s : XSt) (p n : Nat) =>
+  And (Eq Nat (val (xr s rR15)) zero) (And (Eq Nat (val (xr s rR0)) one) (And (Eq Nat (val (xr s rR10)) zero)
+    (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n))))
+def aV : Nat -> Nat := fun (p : Nat) => mul u8 p
+def Keep4 : XSt -> XSt -> Prop := fun (y s : XSt) => forall (q : N), NB q rR3 -> NB q rR11 -> NB q rR13 -> NB q rR14 -> Eq N (xr y q) (xr s q)
+def MemHit : XSt -> Nat -> XSt -> Prop := fun (y : XSt) (v : Nat) (s : XSt) =>
+  And (forall (x : N), Eq Nat (val x) v -> Eq Nat (val (mmem (xm y) x)) zero)
+    (forall (x : N), Not (Eq Nat (val x) v) -> Eq N (mmem (xm y) x) (mmem (xm s) x))
+def TickR : XSt -> Nat -> Nat -> XSt -> Prop := fun (s : XSt) (p n : Nat) (y : XSt) =>
+  And (RReady y (succ p) n) (And (Stable s y) (And (Eq N (xr y RSP) (xr s RSP)) (And (MemHit y (aV p) s) (Keep4 y s))))
+
+def rD : XSt -> N -> XSt := fun (s : XSt) (q : N) => DlSt (rT1 s) (xr (rT1 s) rR14) q (xr s rR10)
+def rY : XSt -> N -> XSt := fun (s : XSt) (q : N) => rFin no (rD s q)
+
+theorem rr_15 {s : XSt} {p n : Nat} (r : RReady s p n) : Eq Nat (val (xr s rR15)) zero :=
+  r (Eq Nat (val (xr s rR15)) zero) (fun (a : Eq Nat (val (xr s rR15)) zero) (b : And (Eq Nat (val (xr s rR0)) one) (And (Eq Nat (val (xr s rR10)) zero) (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n)))) => a)
+def RR2 : XSt -> Nat -> Nat -> Prop := fun (s : XSt) (p n : Nat) => And (Eq Nat (val (xr s rR0)) one) (And (Eq Nat (val (xr s rR10)) zero) (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n)))
+theorem rr_t {s : XSt} {p n : Nat} (r : RReady s p n) : RR2 s p n :=
+  r (RR2 s p n) (fun (a : Eq Nat (val (xr s rR15)) zero) (b : RR2 s p n) => b)
+theorem rr_0 {s : XSt} {p n : Nat} (r : RReady s p n) : Eq Nat (val (xr s rR0)) one := @and_left (Eq Nat (val (xr s rR0)) one) (And (Eq Nat (val (xr s rR10)) zero) (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n))) (rr_t r)
+theorem rr_10 {s : XSt} {p n : Nat} (r : RReady s p n) : Eq Nat (val (xr s rR10)) zero :=
+  @and_left (Eq Nat (val (xr s rR10)) zero) (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n)) (@and_right (Eq Nat (val (xr s rR0)) one) (And (Eq Nat (val (xr s rR10)) zero) (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n))) (rr_t r))
+theorem rr_34 {s : XSt} {p n : Nat} (r : RReady s p n) : And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n) :=
+  @and_right (Eq Nat (val (xr s rR10)) zero) (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n)) (@and_right (Eq Nat (val (xr s rR0)) one) (And (Eq Nat (val (xr s rR10)) zero) (And (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n))) (rr_t r))
+theorem rr_3 {s : XSt} {p n : Nat} (r : RReady s p n) : Eq Nat (val (xr s rR3)) p := @and_left (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n) (rr_34 r)
+theorem rr_11 {s : XSt} {p n : Nat} (r : RReady s p n) : Eq Nat (val (xr s rR11)) n := @and_right (Eq Nat (val (xr s rR3)) p) (Eq Nat (val (xr s rR11)) n) (rr_34 r)
+theorem rr_mk {s : XSt} {p n : Nat} (a : Eq Nat (val (xr s rR15)) zero) (b : Eq Nat (val (xr s rR0)) one) (c : Eq Nat (val (xr s rR10)) zero) (d : Eq Nat (val (xr s rR3)) p) (e : Eq Nat (val (xr s rR11)) n) : RReady s p n :=
+  and_intro a (and_intro b (and_intro c (and_intro d e)))
+
+# Store address value: r15 + 8 * r3 = 8p.
+theorem addr_val {s : XSt} {p n : Nat} (r : RReady s p n) : Eq Nat (val (xr (rT1 s) rR14)) (aV p) :=
+  @eq_trans Nat (val (nadd (xr s rR15) (nmul N8 (xr s rR3)))) (add (val (xr s rR15)) (val (nmul N8 (xr s rR3)))) (aV p)
+    (nadd_sound (xr s rR15) (nmul N8 (xr s rR3)))
+    (@eq_subst Nat zero (val (xr s rR15)) (fun (z : Nat) => Eq Nat (add z (val (nmul N8 (xr s rR3)))) (aV p)) (@eq_symm Nat (val (xr s rR15)) zero (rr_15 r))
+      (@eq_trans Nat (add zero (val (nmul N8 (xr s rR3)))) (val (nmul N8 (xr s rR3))) (aV p) (nat_zero_add (val (nmul N8 (xr s rR3))))
+        (@eq_trans Nat (val (nmul N8 (xr s rR3))) (mul u8 (val (xr s rR3))) (aV p) (nmul_sound N8 (xr s rR3))
+          (@eq_congr Nat Nat (val (xr s rR3)) p (mul u8) (rr_3 r)))))
+
+# Facts about rY s q (the loop body after a store at physical q, NEq q a).
+theorem ty_r3 {s : XSt} {p n : Nat} (r : RReady s p n) (q : N) : Eq Nat (val (xr (rY s q) rR3)) (succ p) :=
+  @eq_trans Nat (val (nadd (xr s rR3) (xr s rR0))) (add (val (xr s rR3)) (val (xr s rR0))) (succ p)
+    (nadd_sound (xr s rR3) (xr s rR0))
+    (@eq_subst Nat p (val (xr s rR3)) (fun (z : Nat) => Eq Nat (add z (val (xr s rR0))) (succ p)) (@eq_symm Nat (val (xr s rR3)) p (rr_3 r))
+      (@eq_subst Nat one (val (xr s rR0)) (fun (z : Nat) => Eq Nat (add p z) (succ p)) (@eq_symm Nat (val (xr s rR0)) one (rr_0 r)) (eq_refl (succ p))))
+theorem ty_r11 {wb : Nat} {wn : N} {s : XSt} {p n : Nat} (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (r : RReady s p (succ n)) (hn : Lt (succ n) (pow2 wb)) (q : N) : Eq Nat (val (xr (rY s q) rR11)) n :=
+  @eq_trans Nat (val (wsub (xr s rR11) (xr s rR0))) (natSub (val (xr s rR11)) (val (xr s rR0))) n
+    (@wsub_val wb wn (xr s rR11) (xr s rR0) hwb hN hW
+      (@eq_subst Nat one (val (xr s rR0)) (fun (z : Nat) => Le z (val (xr s rR11))) (@eq_symm Nat (val (xr s rR0)) one (rr_0 r))
+        (@eq_subst Nat (succ n) (val (xr s rR11)) (fun (z : Nat) => Le one z) (@eq_symm Nat (val (xr s rR11)) (succ n) (rr_11 r)) decide))
+      (@eq_subst Nat (succ n) (val (xr s rR11)) (fun (z : Nat) => Lt z (pow2 wb)) (@eq_symm Nat (val (xr s rR11)) (succ n) (rr_11 r)) hn))
+    (@eq_subst Nat one (val (xr s rR0)) (fun (z : Nat) => Eq Nat (natSub (val (xr s rR11)) z) n) (@eq_symm Nat (val (xr s rR0)) one (rr_0 r))
+      (@eq_subst Nat (succ n) (val (xr s rR11)) (fun (z : Nat) => Eq Nat (natSub z one) n) (@eq_symm Nat (val (xr s rR11)) (succ n) (rr_11 r)) (eq_refl n)))
+theorem ty_ready {wb : Nat} {wn : N} {s : XSt} {p n : Nat} (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (r : RReady s p (succ n)) (hn : Lt (succ n) (pow2 wb)) (q : N) : RReady (rY s q) (succ p) n :=
+  @rr_mk (rY s q) (succ p) n (rr_15 r) (rr_0 r) (rr_10 r) (@ty_r3 s p (succ n) r q) (@ty_r11 wb wn s p n hwb hN hW r hn q)
+theorem t1_stable (s : XSt) : Stable s (rT1 s) :=
+  @stable_i s (rT1 s) (eq_refl (tlb (xm s))) (eq_refl (cr3 (xm s))) (eq_refl (cpl (xm s))) (eq_refl (smap (xm s))) (eq_refl (ac (xm s))) (eq_refl (pkru (xm s)))
+theorem ty_stable (s : XSt) (q : N) : Stable s (rY s q) :=
+  @stable_trans s (rD s q) (rY s q) (@stable_trans s (rT1 s) (rD s q) (t1_stable s) (dl_st_stable (rT1 s) (xr (rT1 s) rR14) q (xr s rR10))) (fin_stable (rD s q))
+theorem ty_rsp (s : XSt) (q : N) : Eq N (xr (rY s q) RSP) (xr s RSP) := eq_refl (xr s RSP)
+theorem ty_keep (s : XSt) (q : N) : Keep4 (rY s q) s :=
+  fun (x : N) (h3 : NB x rR3) (h11 : NB x rR11) (h13 : NB x rR13) (h14 : NB x rR14) =>
+  @eq_trans N (xr (rY s q) x) (xr (rS4 (rD s q)) x) (xr s x) (set_other (rS4 (rD s q)) rR11 (xr (rS4 (rD s q)) rR14) x h11)
+  (@eq_trans N (xr (rS4 (rD s q)) x) (xr (rS3 (rD s q)) x) (xr s x) (set_other (rS3 (rD s q)) rR14 (wsub (xr (rS3 (rD s q)) rR14) (xr (rS3 (rD s q)) rR0)) x h14)
+  (@eq_trans N (xr (rS3 (rD s q)) x) (xr (xexec1 (xmovR rR14 rR11) (xexec1 (xlea rR3 rR3 rR0) (rD s q))) x) (xr s x)
+     (set_other (xexec1 (xmovR rR14 rR11) (xexec1 (xlea rR3 rR3 rR0) (rD s q))) rR13 nz x h13)
+  (@eq_trans N (xr (xexec1 (xmovR rR14 rR11) (xexec1 (xlea rR3 rR3 rR0) (rD s q))) x) (xr (xexec1 (xlea rR3 rR3 rR0) (rD s q)) x) (xr s x)
+     (set_other (xexec1 (xlea rR3 rR3 rR0) (rD s q)) rR14 (xr (xexec1 (xlea rR3 rR3 rR0) (rD s q)) rR11) x h14)
+  (@eq_trans N (xr (xexec1 (xlea rR3 rR3 rR0) (rD s q)) x) (xr (rD s q) x) (xr s x)
+     (set_other (rD s q) rR3 (nadd (xr (rD s q) rR3) (xr (rD s q) rR0)) x h3)
+     (set_other s rR14 (nadd (xr s rR15) (nmul N8 (xr s rR3))) x h14)))))
