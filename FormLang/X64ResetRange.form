@@ -1,5 +1,10 @@
 # Port of FormLang/Backend/X64ResetLow.lean range_words / range_at / survivor /
-# wrapped_at / wrapped (in progress). Prefix segment: six pushes then initRegs.
+# wrapped_at / wrapped on the production scReset. Addresses are values of N keys
+# (Hit identity-translates, see X64StackLow). Lean `top - 48` is natSub top d6,
+# `8*(p+i)` is aV (add p i), `W` is pow2 u64.
+# PROVED: range_at (RangeCall -> run of 11n+19 instructions ending at ret with
+#   RangeResult: Stable, six saved registers, rsp, df, clear, frame).
+# OPEN: range_words `words` conjunct, survivor, wrapped_at, wrapped.
 import X64ResetCode
 import X64Pops
 import X64AbiA
@@ -216,3 +221,44 @@ theorem rng (x : XSt) (p n : Nat) (h7 : Eq Nat (val (xr x rR7)) p) (h6 : Eq Nat 
     (le_trans (succ n) (succ (add p n)) (pow2 u64) (le_add_l p (succ n)) fit) (f_hits x p n big (win_slots W) D)
     (Ex XSt (RangeOut (val (xr x RSP)) p n x))
     (fun (v : XSt) (B : LoopB scReset (tI x) p n v) => ex_intro (RangeOut (val (xr x RSP)) p n x) (yE v) (@y_out x v p n big W B aw))
+
+# Count: 11 + lc n + 6 = 11 n + 19 (Lean `11*n+19`).
+theorem lc_eq : forall (n : Nat), Eq Nat (lc n) (add (mul c11 n) two) :=
+  natInd (fun (n : Nat) => Eq Nat (lc n) (add (mul c11 n) two)) (eq_refl two)
+    (fun (k : Nat) (ih : Eq Nat (lc k) (add (mul c11 k) two)) =>
+      @eq_trans Nat (add c11 (lc k)) (add c11 (add (mul c11 k) two)) (add (add (mul c11 k) c11) two) (@eq_congr Nat Nat (lc k) (add (mul c11 k) two) (add c11) ih)
+        (@eq_trans Nat (add c11 (add (mul c11 k) two)) (add (mul c11 k) (add c11 two)) (add (add (mul c11 k) c11) two) (add_swap c11 (mul c11 k) two)
+          (@eq_symm Nat (add (add (mul c11 k) c11) two) (add (mul c11 k) (add c11 two)) (add_assoc (mul c11 k) c11 two))))
+def c19 : Nat := add (add six five) (add two six)
+theorem cnt_eq (n : Nat) : Eq Nat (add (add (add six five) (lc n)) six) (add (mul c11 n) c19) :=
+  @eq_trans Nat (add (add (add six five) (lc n)) six) (add (add (add six five) (add (mul c11 n) two)) six) (add (mul c11 n) c19)
+    (@eq_congr Nat Nat (lc n) (add (mul c11 n) two) (fun (z : Nat) => add (add (add six five) z) six) (lc_eq n))
+    (@eq_trans Nat (add (add (add six five) (add (mul c11 n) two)) six) (add (add six five) (add (add (mul c11 n) two) six)) (add (mul c11 n) c19)
+      (add_assoc (add six five) (add (mul c11 n) two) six)
+      (@eq_trans Nat (add (add six five) (add (add (mul c11 n) two) six)) (add (add six five) (add (mul c11 n) (add two six))) (add (mul c11 n) c19)
+        (@eq_congr Nat Nat (add (add (mul c11 n) two) six) (add (mul c11 n) (add two six)) (add (add six five)) (add_assoc (mul c11 n) two six))
+        (add_swap (add six five) (mul c11 n) (add two six))))
+
+# Lean RangeCall / range_at.
+def RSlots : Nat -> XSt -> Prop := fun (top : Nat) (x : XSt) => forall (a : N), Le (natSub top d6) (val a) -> Lt (val a) top -> forall (w : Bit), Hit (xm x) a w
+def RangeCall : Nat -> Nat -> Nat -> XSt -> Prop := fun (top p n : Nat) (x : XSt) =>
+  And (Eq Nat (val (xr x rR7)) p) (And (Eq Nat (val (xr x rR6)) n) (And (Eq Nat (val (xr x RSP)) top) (And (RHits x p n) (RSlots top x))))
+theorem rc_unf {top p n : Nat} {x : XSt} (h : RangeCall top p n x) : And (Eq Nat (val (xr x rR7)) p) (And (Eq Nat (val (xr x rR6)) n) (And (Eq Nat (val (xr x RSP)) top) (And (RHits x p n) (RSlots top x)))) := h
+theorem rc_7 {top p n : Nat} {x : XSt} (h : RangeCall top p n x) : Eq Nat (val (xr x rR7)) p := and_left (rc_unf h)
+theorem rc_6 {top p n : Nat} {x : XSt} (h : RangeCall top p n x) : Eq Nat (val (xr x rR6)) n := and_left (and_right (rc_unf h))
+theorem rc_sp {top p n : Nat} {x : XSt} (h : RangeCall top p n x) : Eq Nat (val (xr x RSP)) top := and_left (and_right (and_right (rc_unf h)))
+theorem rc_d {top p n : Nat} {x : XSt} (h : RangeCall top p n x) : RHits x p n := and_left (and_right (and_right (and_right (rc_unf h))))
+theorem rc_s {top p n : Nat} {x : XSt} (h : RangeCall top p n x) : RSlots top x := and_right (and_right (and_right (and_right (rc_unf h))))
+def RangeAt : Nat -> Nat -> Nat -> XSt -> XSt -> Prop := fun (top p n : Nat) (x y : XSt) =>
+  And (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (RangeResult top p n x y))
+theorem ro_at {top p n : Nat} {x y : XSt} (h : RangeOut top p n x y) : RangeAt top p n x y :=
+  h (RangeAt top p n x y) (fun (a : XSteps scReset (ofNat zero) x i28 y (add (add (add six five) (lc n)) six)) (b : And (Eq OXI (fetchX scReset i28) (oxsome xret)) (RangeResult top p n x y)) =>
+    @and_intro (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (RangeResult top p n x y))
+      (@eq_subst Nat (add (add (add six five) (lc n)) six) (add (mul c11 n) c19) (fun (k : Nat) => XSteps scReset (ofNat zero) x i28 y k) (cnt_eq n) a) b)
+theorem range_at (top p n : Nat) (x : XSt) (h : RangeCall top p n x) (big : Le d6 top) (fit : Lt (add p n) (pow2 u64)) (aw : Away top p n) :
+    Ex XSt (RangeAt top p n x) :=
+  @eq_subst Nat (val (xr x RSP)) top (fun (T : Nat) => Le d6 T -> Away T p n -> RSlots T x -> Ex XSt (RangeAt T p n x)) (rc_sp h)
+    (fun (big2 : Le d6 (val (xr x RSP))) (aw2 : Away (val (xr x RSP)) p n) (S2 : RSlots (val (xr x RSP)) x) =>
+      rng x p n (rc_7 h) (rc_6 h) (rc_d h) S2 big2 fit aw2 (Ex XSt (RangeAt (val (xr x RSP)) p n x))
+        (fun (y : XSt) (o : RangeOut (val (xr x RSP)) p n x y) => ex_intro (RangeAt (val (xr x RSP)) p n x) y (ro_at o)))
+    big aw (rc_s h)
