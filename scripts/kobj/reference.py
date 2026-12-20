@@ -56,7 +56,10 @@ def main() -> None:
     out = Path(sys.argv[1])
     with tempfile.TemporaryDirectory() as tmp:
         for src in (ROOT / 'FormLang').glob('*.form'):
-            shutil.copy(src, tmp)
+            try:
+                shutil.copy(src, tmp)
+            except FileNotFoundError:  # other agents' scratch files may vanish
+                pass
         for sym, mod, decl in IMAGES:
             r = subprocess.run([str(ROOT / 'form'), '--eval', str(Path(tmp) / f'{mod}.form'), decl],
                                capture_output=True, text=True)

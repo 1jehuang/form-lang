@@ -7,14 +7,13 @@ to `kaAsm (compile (process 1 o))` / `kaAsm (compile (eligible 1))`, the
 Form ports of Encode.assemble (KProcess.code 1 o). Python only converts the
 evaluated binary numerals to little-endian bytes.
 """
-import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kadmission'))
-from reference import lists, parse  # noqa: E402
+from reference import copy_sources, lists, parse  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 IMAGES = (('proc_stage', 'kpImgB kpStage'), ('proc_finish', 'kpImgB kpFinish'),
@@ -29,8 +28,7 @@ def main() -> None:
     for _, term in reversed(IMAGES):
         body = f'(bllcons ({term}) {body})'
     with tempfile.TemporaryDirectory() as tmp:
-        for src in (ROOT / 'FormLang').glob('*.form'):
-            shutil.copy(src, tmp)
+        copy_sources(tmp)
         module = Path(tmp) / 'KProcessReference.form'
         module.write_text('import KProcessEmit\n'
                           'def BLL : Type := %type\n'
