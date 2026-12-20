@@ -31,11 +31,31 @@ LEAVES = {
 }
 
 
+def literal_vals(stem, name, prefix):
+    """Byte values of an NList literal of zero/one numerals built with PREFIXB0/B1."""
+    text = (ROOT / 'FormLang' / f'X64{stem}Expected.form').read_text(encoding='ascii')
+    m = re.search(rf'^def {name} : NList := (.*)$', text, re.M)
+    if not m or not m.group(1).rstrip(')').endswith('nil'):
+        raise ValueError(f'missing def {name}')
+    out = []
+    for item in m.group(1).split('(cons ')[1:]:
+        toks = re.findall(rf'{prefix}B[01]|one|zero', item)
+        if toks and toks[0] == 'zero':
+            out.append(0)
+            continue
+        n = 1
+        for t in reversed(toks[:-1]):
+            n = 2 * n + (t[-1] == '1')
+        out.append(n)
+    if any(v > 255 for v in out):
+        raise ValueError(f'{name}: not byte values')
+    return bytes(out)
+
+
 def references(directory, leaves):
     """Keep every Lean-produced object out of the link directory."""
     ref = directory / 'reference'
     ref.mkdir()
-    lean = ['lake', 'env', 'lean', '--run']
     if 'Reset' in leaves:
         # Form-proved resetBytes (X64ResetBytes.form: reset_encodeAll) in an elfObj wrapper.
         (ref / 'reset.o').write_bytes(reset_object())
@@ -46,11 +66,18 @@ def references(directory, leaves):
         # Ported pin dispatchBytes (X64DispatchExpected.form). OPEN: its encodeAll
         # link (Lean `encoded`) is not yet proved in Form.
         (ref / 'dispatch.o').write_bytes(elf_obj('form_dispatch', literal_bytes(DISPATCH, 'dispatchBytes')))
-    # OPEN: no Form x86 byte proof for carve and ready yet; legacy Lean references.
+    # Form-proved byte values (X64CarveBytes carve_encodeAll, X64ReadyBytes
+    # ready_encodeAll: encoder image of the lowered program).
+    for stem, theorem in (('Carve', 'carve_encodeAll'), ('Ready', 'ready_encodeAll')):
+        if stem in leaves:
+            log = subprocess.run(['./form', '--check', f'FormLang/X64{stem}Bytes.form'], cwd=ROOT,
+                                 text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+            if f'checked {theorem} by term' not in log.splitlines():
+                raise ValueError(f'{stem}: byte proof {theorem} failed\n{log[-1000:]}')
     if 'Carve' in leaves:
-        subprocess.run([*lean, 'scripts/formrace/emit.lean', ref / 'carve.o'], cwd=ROOT, check=True)
+        (ref / 'carve.o').write_bytes(elf_obj('form_carve', literal_vals('Carve', 'carveVals', 'kcx')))
     if 'Ready' in leaves:
-        subprocess.run([*lean, 'scripts/kernel/Ready.lean', ref / 'ready.o'], cwd=ROOT, check=True)
+        (ref / 'ready.o').write_bytes(elf_obj('form_ready', literal_vals('Ready', 'readyVals', 'krx')))
 
 
 def build_leaf(directory, stem, source):
