@@ -1,0 +1,92 @@
+# Concrete instance for the reset preconditions. This ports the dirty-state
+# setup of scripts/kresetlow/check.lean (legacy), so rp_both_cleared is not
+# vacuous. rdx j g d builds a loaded state for job j. CR3 is page 0 of
+# j's tables, and the three A/A/D path entries are at the walker's addresses.
+# r7/r6/RSP hold first j / 1024 / stack j. Every other register comes from an
+# arbitrary g and every other memory word from an arbitrary d (the dirty
+# parts). The TLB caches hvf for every page under every PCID, and cpl = 0.
+# PROVED: rd_prep (RPrep j (rdx j g d cf zf df) for all j g d flags).
+# PROVED: rd_dirty (the check.lean-style instance, other regs 123+q, other
+# memory 0xabcdef1234567890+a).
+import X64RetireDone
+import X64ResetWalk
+
+def rdLeaf : Tenant -> N -> N := fun (j : Tenant) (v : N) => enc (mkLeaf (mulP u12 v) yes no no (raPg j (n0 (n1 nz))) no nz) yes
+def rdA0 : Tenant -> N := fun (j : Tenant) => nadd (raPg j nz) raI
+def rdG3 : Tenant -> X86Mem -> X86Mem := fun (j : Tenant) (g : X86Mem) (q : N) => pick N (neq q RSP) (nadd (rwT j) N48) (g q)
+def rdG2 : Tenant -> X86Mem -> X86Mem := fun (j : Tenant) (g : X86Mem) (q : N) => pick N (neq q rR6) N1024 (rdG3 j g q)
+def rdReg : Tenant -> X86Mem -> X86Mem := fun (j : Tenant) (g : X86Mem) (q : N) => pick N (neq q rR7) (rwF j) (rdG2 j g q)
+def rdM3 : Tenant -> X86Mem -> X86Mem := fun (j : Tenant) (d : X86Mem) (a : N) => pick N (neq a (raA j (n0 (n1 nz)))) raN227 (d a)
+def rdM2 : Tenant -> X86Mem -> X86Mem := fun (j : Tenant) (d : X86Mem) (a : N) => pick N (neq a (raA j (n1 nz))) (raW j (n0 (n1 nz))) (rdM3 j d a)
+def rdMem : Tenant -> X86Mem -> X86Mem := fun (j : Tenant) (d : X86Mem) (a : N) => pick N (neq a (rdA0 j)) (raW j (n1 nz)) (rdM2 j d a)
+def rdx : Tenant -> X86Mem -> X86Mem -> Bit -> Bit -> Bit -> XSt := fun (j : Tenant) (g d : X86Mem) (cf zf df : Bit) =>
+  mkXS (mkM (rdReg j g) (rdMem j d) (raPg j nz) (fun (q v : N) => osn (rdLeaf j v)) emptyBtb nz nz yes yes yes no nz emptyPsc (fun (a : N) => onn)) cf zf df
+
+# Closed per-tenant bit facts (small N words, by computation).
+theorem rd_y0 : forall (j : Tenant), Eq Bit (neq (rdA0 j) (rdA0 j)) yes := tenantInd (fun (j : Tenant) => Eq Bit (neq (rdA0 j) (rdA0 j)) yes) decide decide
+theorem rd_y1 : forall (j : Tenant), Eq Bit (neq (raA j (n1 nz)) (raA j (n1 nz))) yes := tenantInd (fun (j : Tenant) => Eq Bit (neq (raA j (n1 nz)) (raA j (n1 nz))) yes) decide decide
+theorem rd_y2 : forall (j : Tenant), Eq Bit (neq (raA j (n0 (n1 nz))) (raA j (n0 (n1 nz)))) yes := tenantInd (fun (j : Tenant) => Eq Bit (neq (raA j (n0 (n1 nz))) (raA j (n0 (n1 nz)))) yes) decide decide
+theorem rd_n10 : forall (j : Tenant), Holds (notB (neq (raA j (n1 nz)) (rdA0 j))) := tenantInd (fun (j : Tenant) => Holds (notB (neq (raA j (n1 nz)) (rdA0 j)))) decide decide
+theorem rd_n20 : forall (j : Tenant), Holds (notB (neq (raA j (n0 (n1 nz))) (rdA0 j))) := tenantInd (fun (j : Tenant) => Holds (notB (neq (raA j (n0 (n1 nz))) (rdA0 j)))) decide decide
+theorem rd_n21 : forall (j : Tenant), Holds (notB (neq (raA j (n0 (n1 nz))) (raA j (n1 nz)))) := tenantInd (fun (j : Tenant) => Holds (notB (neq (raA j (n0 (n1 nz))) (raA j (n1 nz))))) decide decide
+theorem rd_r77 : Eq Bit (neq rR7 rR7) yes := decide
+theorem rd_r66 : Eq Bit (neq rR6 rR6) yes := decide
+theorem rd_rss : Eq Bit (neq RSP RSP) yes := decide
+theorem rd_r67 : Eq Bit (neq rR6 rR7) no := wk_nb (neq rR6 rR7) decide
+theorem rd_rs7 : Eq Bit (neq RSP rR7) no := wk_nb (neq RSP rR7) decide
+theorem rd_rs6 : Eq Bit (neq RSP rR6) no := wk_nb (neq RSP rR6) decide
+theorem rd_pk (c : Bit) (e : Eq Bit c yes) (u v : N) (T : Nat) (h : Eq Nat (val u) T) : Eq Nat (val (pick N c u v)) T :=
+  @eq_subst Bit yes c (fun (z : Bit) => Eq Nat (val (pick N z u v)) T) (eq_symm e) h
+theorem rd_pn (c : Bit) (e : Eq Bit c no) (u v : N) (T : Nat) (h : Eq Nat (val v) T) : Eq Nat (val (pick N c u v)) T :=
+  @eq_subst Bit no c (fun (z : Bit) => Eq Nat (val (pick N z u v)) T) (eq_symm e) h
+theorem rd_w (j : Tenant) (k : N) : Eq Nat (val (raW j k)) (add (mul (add (kroot j) (val k)) kP) (val raN39)) :=
+  @eq_trans Nat (val (raW j k)) (add (val (raPg j k)) (val raN39)) (add (mul (add (kroot j) (val k)) kP) (val raN39))
+    (nadd_sound (raPg j k) raN39) (@eq_congr Nat Nat (val (raPg j k)) (mul (add (kroot j) (val k)) kP) (fun (z : Nat) => add z (val raN39)) (wk_pg_val j k))
+theorem rd_t1 (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Eq Nat (val (cr3 (xm (rdx j g d cf zf df)))) (mul (kroot j) kP) := wk_pg_val j nz
+theorem rd_t2 (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA0 (rdx j g d cf zf df)))) (add (mul (add (kroot j) one) kP) (val raN39)) :=
+  rd_pk (neq (rdA0 j) (rdA0 j)) (rd_y0 j) (raW j (n1 nz)) (rdM2 j d (rdA0 j)) (add (mul (add (kroot j) one) kP) (val raN39)) (rd_w j (n1 nz))
+theorem rd_t3 (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n1 nz)))) (add (mul (add (kroot j) two) kP) (val raN39)) :=
+  rd_pn (neq (raA j (n1 nz)) (rdA0 j)) (wk_nb (neq (raA j (n1 nz)) (rdA0 j)) (rd_n10 j)) (raW j (n1 nz)) (rdM2 j d (raA j (n1 nz))) (add (mul (add (kroot j) two) kP) (val raN39))
+    (rd_pk (neq (raA j (n1 nz)) (raA j (n1 nz))) (rd_y1 j) (raW j (n0 (n1 nz))) (rdM3 j d (raA j (n1 nz))) (add (mul (add (kroot j) two) kP) (val raN39)) (rd_w j (n0 (n1 nz))))
+theorem rd_t4 (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n0 (n1 nz))))) (val raN227) :=
+  rd_pn (neq (raA j (n0 (n1 nz))) (rdA0 j)) (wk_nb (neq (raA j (n0 (n1 nz))) (rdA0 j)) (rd_n20 j)) (raW j (n1 nz)) (rdM2 j d (raA j (n0 (n1 nz)))) (val raN227)
+    (rd_pn (neq (raA j (n0 (n1 nz))) (raA j (n1 nz))) (wk_nb (neq (raA j (n0 (n1 nz))) (raA j (n1 nz))) (rd_n21 j)) (raW j (n0 (n1 nz))) (rdM3 j d (raA j (n0 (n1 nz)))) (val raN227)
+      (rd_pk (neq (raA j (n0 (n1 nz))) (raA j (n0 (n1 nz)))) (rd_y2 j) raN227 (d (raA j (n0 (n1 nz)))) (val raN227) (eq_refl (val raN227))))
+theorem rd_g7 (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Eq Nat (val (xr (rdx j g d cf zf df) rR7)) (rfirst j) :=
+  rd_pk (neq rR7 rR7) rd_r77 (rwF j) (rdG2 j g rR7) (rfirst j) (eq_refl (rfirst j))
+theorem rd_g6 (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Eq Nat (val (xr (rdx j g d cf zf df) rR6)) n1024 :=
+  rd_pn (neq rR6 rR7) rd_r67 (rwF j) (rdG2 j g rR6) n1024 (rd_pk (neq rR6 rR6) rd_r66 N1024 (rdG3 j g rR6) n1024 (eq_refl n1024))
+theorem rd_gs (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Eq Nat (val (xr (rdx j g d cf zf df) RSP)) (rstack j) :=
+  rd_pn (neq RSP rR7) rd_rs7 (rwF j) (rdG2 j g RSP) (rstack j) (rd_pn (neq RSP rR6) rd_rs6 N1024 (rdG3 j g RSP) (rstack j)
+    (rd_pk (neq RSP RSP) rd_rss (nadd (rwT j) N48) (g RSP) (rstack j) (eq_refl (rstack j))))
+theorem rd_tables (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : Tables j (rdx j g d cf zf df) :=
+  @and_intro (Eq Nat (val (cr3 (xm (rdx j g d cf zf df)))) (mul (kroot j) kP))
+    (And (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA0 (rdx j g d cf zf df)))) (add (mul (add (kroot j) one) kP) (val raN39)))
+      (And (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n1 nz)))) (add (mul (add (kroot j) two) kP) (val raN39)))
+        (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n0 (n1 nz))))) (val raN227))))
+    (rd_t1 j g d cf zf df)
+    (@and_intro (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA0 (rdx j g d cf zf df)))) (add (mul (add (kroot j) one) kP) (val raN39)))
+      (And (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n1 nz)))) (add (mul (add (kroot j) two) kP) (val raN39)))
+        (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n0 (n1 nz))))) (val raN227)))
+      (rd_t2 j g d cf zf df)
+      (@and_intro (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n1 nz)))) (add (mul (add (kroot j) two) kP) (val raN39)))
+        (Eq Nat (val (mmem (xm (rdx j g d cf zf df)) (raA j (n0 (n1 nz))))) (val raN227))
+        (rd_t3 j g d cf zf df) (rd_t4 j g d cf zf df)))
+theorem rd_active (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : RActive j (rdx j g d cf zf df) :=
+  @and_intro (Tables j (rdx j g d cf zf df)) (And (Eq N (cpl (xm (rdx j g d cf zf df))) nz)
+    (forall (b : N), raUsed j (val b) -> Eq ON (look (tlb (xm (rdx j g d cf zf df))) (pcid (xm (rdx j g d cf zf df))) (vpn b)) (osn (hvf j b))))
+    (rd_tables j g d cf zf df)
+    (@and_intro (Eq N (cpl (xm (rdx j g d cf zf df))) nz)
+      (forall (b : N), raUsed j (val b) -> Eq ON (look (tlb (xm (rdx j g d cf zf df))) (pcid (xm (rdx j g d cf zf df))) (vpn b)) (osn (hvf j b)))
+      (eq_refl nz) (fun (b : N) (h : raUsed j (val b)) => eq_refl (osn (hvf j b))))
+theorem rd_prep (j : Tenant) (g d : X86Mem) (cf zf df : Bit) : RPrep j (rdx j g d cf zf df) :=
+  @and_intro (RActive j (rdx j g d cf zf df)) (And (Eq Nat (val (xr (rdx j g d cf zf df) rR7)) (rfirst j)) (And (Eq Nat (val (xr (rdx j g d cf zf df) rR6)) n1024) (Eq Nat (val (xr (rdx j g d cf zf df) RSP)) (rstack j))))
+    (rd_active j g d cf zf df)
+    (@and_intro (Eq Nat (val (xr (rdx j g d cf zf df) rR7)) (rfirst j)) (And (Eq Nat (val (xr (rdx j g d cf zf df) rR6)) n1024) (Eq Nat (val (xr (rdx j g d cf zf df) RSP)) (rstack j)))
+      (rd_g7 j g d cf zf df)
+      (@and_intro (Eq Nat (val (xr (rdx j g d cf zf df) rR6)) n1024) (Eq Nat (val (xr (rdx j g d cf zf df) RSP)) (rstack j)) (rd_g6 j g d cf zf df) (rd_gs j g d cf zf df)))
+# check.lean-style dirty values: other registers 123+q, other memory K+a.
+def rdN123 : N := (n1 (n1 (n0 (n1 (n1 (n1 (n1 nz)))))))
+def rdK : N := (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+def rdirty : Tenant -> XSt := fun (j : Tenant) => rdx j (fun (q : N) => nadd rdN123 q) (fun (a : N) => nadd rdK a) no no no
+theorem rd_dirty (j : Tenant) : RPrep j (rdirty j) := rd_prep j (fun (q : N) => nadd rdN123 q) (fun (a : N) => nadd rdK a) no no no
