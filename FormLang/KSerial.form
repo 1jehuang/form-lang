@@ -1,0 +1,240 @@
+import X64Enc
+import NatCompiler
+import BulkCopyNat
+import Ext
+
+# Port of FormLang/Sys/KSerial.lean (legacy Lean, read only) to Form.
+# COM1 TX reference for scripts/kserial/tx.form. Prefix ks avoids clashes.
+# Stmt memory is pure: successive LSR inputs are fresh slots indexed by the
+# remaining budget, slot zero is THR. The target substitutes IN+mask and OUT
+# for these accesses. Assumes exclusive initialized 16550, DLAB clear.
+# PROVED: generated (ks_generated), Target.emitted (ks_emitted, 88 bytes),
+#   Target.decoded (ks_decoded), ports (ks_ports), putc_spec (ks_putc_spec),
+#   transmit (ks_transmit), checked (ks_checked).
+# OPEN: replay_exists, Target.mask, Target.cpu_decodes (generic enc_dec), and
+#   the generic DeviceSpec/admitted/read_fits layer (only the 16550 relation
+#   is transcribed, as the Run inductive ksRun).
+
+# ---------------------------------------------------------------------------
+# Numerals.
+def ks16 : Nat := mul four four
+def ks17 : Nat := succ ks16
+def ks18 : Nat := succ ks17
+def ks32 : Nat := mul ks16 two
+
+# ---------------------------------------------------------------------------
+# The Stmt witness: byte r0, budget r1, sent r16, one r17, THRE r18.
+def ksLoop : Stmt := swhile one (sseq (sbasic (ld ks18 one))
+  (sifz ks18 (sbasic (isub one one ks17)) (sseq (sseq (sbasic (st ks16 zero))
+    (sbasic (li ks16 one))) (sbasic (li one zero)))))
+def ksTx : Stmt := sseq (sseq (sbasic (li ks16 zero)) (sbasic (li ks17 one))) ksLoop
+def ksCode : IList := compile ksTx
+
+# Lean `generated`.
+theorem ks_generated : Eq IList ksCode
+  (icons (ib (li ks16 zero)) (icons (ib (li ks17 one)) (icons (bz one (ofNat (succ eight))) (icons (ib (ld ks18 one))
+  (icons (bz ks18 (ofNat five)) (icons (ib (st ks16 zero)) (icons (ib (li ks16 one)) (icons (ib (li one zero))
+  (icons (jmp (ofNat two)) (icons (ib (isub one one ks17)) (icons (jmp (negSucc seven)) inil))))))))))) :=
+  eq_refl ksCode
+
+# ---------------------------------------------------------------------------
+# Target: Form ISA -> x86-64 bytes with two port extensions.
+def ksNB : N := (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))
+def ksNL : N := (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))
+# COM1 base 0x3F8 (THR) and LSR = base + 5, shared by the Nat port model.
+def ksBase : Nat := val ksNB
+def ksLsr : Nat := val ksNL
+theorem ks_lsr : Eq Nat ksLsr (add ksBase five) := eq_refl ksLsr
+def kx0 : N := nz
+def kx1 : N := (n1 nz)
+def kx2 : N := (n0 (n1 nz))
+def kx6 : N := (n0 (n1 (n1 nz)))
+def kx7 : N := (n1 (n1 (n1 nz)))
+def kx8 : N := (n0 (n0 (n0 (n1 nz))))
+def kxEC : N := (n0 (n0 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kxEE : N := (n0 (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kx83 : N := (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kxE0 : N := (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))
+def kx20 : N := (n0 (n0 (n0 (n0 (n0 (n1 nz))))))
+
+# Lean Target.Op. IN AL,DX then AND EAX,32 is `sample`, OUT DX,AL is `send`.
+def KOp : Type := %type
+def kcpu : XI -> KOp := %ctor
+def ksample : KOp := %ctor
+def ksend : KOp := %ctor
+def kopRec : forall (C : KOp -> Type), (forall (i : XI), C (kcpu i)) -> C ksample -> C ksend -> forall (o : KOp), C o := %rec
+def KOps : Type := %type
+def konil : KOps := %ctor
+def kocons : KOp -> KOps -> KOps := %ctor
+def kopsRec : forall (C : KOps -> Type), C konil -> (forall (o : KOp) (t : KOps), C t -> C (kocons o t)) -> forall (l : KOps), C l := %rec
+def KOR : Type := %type
+def korok : KOps -> KOR := %ctor
+def korerr : KOR := %ctor
+def korRec : forall (C : KOR -> Type), (forall (l : KOps), C (korok l)) -> C korerr -> forall (r : KOR), C r := %rec
+def ko1 : KOp -> KOR := fun (a : KOp) => korok (kocons a konil)
+def ko2 : KOp -> KOp -> KOR := fun (a b : KOp) => korok (kocons a (kocons b konil))
+
+def ksOpBytes : Int -> KOp -> BR := fun (rel : Int) => kopRec (fun (o : KOp) => BR)
+  (fun (i : XI) => xenc rel i)
+  (brok (bscons kxEC (bscons kx83 (bscons kxE0 (bsone kx20)))))
+  (brok (bsone kxEE))
+def ksChunk : Int -> KOps -> BR := fun (rel : Int) => kopsRec (fun (l : KOps) => BR) (brok bsnil)
+  (fun (o : KOp) (t : KOps) (r : BR) => bbind (ksOpBytes rel o) (fun (b : Bytes) => bbind r (fun (q : Bytes) => brok (bsapp b q))))
+
+def b3 : Bit -> Bit -> Bit -> Bit := fun (a b c : Bit) => andB a (andB b c)
+# Lean Target.select: byte RDI, remaining RSI, flag R8, one RCX, sample RAX, scratch RDX.
+def ksSelect : Instr -> KOR := instrRec (fun (i : Instr) => KOR)
+  (fun (b : Basic) => basicRec (fun (x : Basic) => KOR)
+    (fun (rd n : Nat) =>
+      pick KOR (andB (beq rd ks16) (beq n zero)) (ko1 (kcpu (xzero kx8)))
+      (pick KOR (andB (beq rd ks17) (beq n one)) (ko1 (kcpu (xmovI kx1 kx1)))
+      (pick KOR (andB (beq rd ks16) (beq n one)) (ko1 (kcpu (xmovI kx8 kx1)))
+      (pick KOR (andB (beq rd one) (beq n zero)) (ko1 (kcpu (xzero kx6))) korerr))))
+    (fun (rd a c : Nat) => korerr)
+    (fun (rd a c : Nat) => pick KOR (b3 (beq rd one) (beq a one) (beq c ks17)) (ko1 (kcpu (xsubR kx6 kx1))) korerr)
+    (fun (rd ra : Nat) => pick KOR (andB (beq rd ks18) (beq ra one)) (ko2 (kcpu (xmovI kx2 ksNL)) ksample) korerr)
+    (fun (ra rs : Nat) => pick KOR (andB (beq ra ks16) (beq rs zero))
+      (korok (kocons (kcpu (xmovI kx2 ksNB)) (kocons (kcpu (xmovR kx0 kx7)) (kocons ksend konil)))) korerr)
+    korerr
+    (fun (k : SW) (rd ra : Nat) => korerr)
+    (fun (k : SW) (ra rs : Nat) => korerr) b)
+  (fun (r : Nat) (d : Int) =>
+    pick KOR (beq r one) (ko2 (kcpu (xtest kx6)) (kcpu (xjz d)))
+    (pick KOR (beq r ks18) (ko2 (kcpu (xtest kx0)) (kcpu (xjz d))) korerr))
+  (fun (d : Int) => ko1 (kcpu (xjmp d)))
+
+def ksBlock : Int -> Instr -> BR := fun (rel : Int) (i : Instr) =>
+  korRec (fun (r : KOR) => BR) (fun (l : KOps) => ksChunk rel l) brerr (ksSelect i)
+def ksSize : Instr -> Nat := fun (i : Instr) => brRec (fun (r : BR) => Nat) bslen zero (ksBlock (ofNat zero) i)
+# Byte offset of block k: (sizes.take k).sum.
+def ksPos : IList -> Nat -> Nat := ilistRec (fun (l : IList) => Nat -> Nat) (fun (k : Nat) => zero)
+  (fun (i : Instr) (t : IList) (r : Nat -> Nat) (k : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j u : Nat) => add (ksSize i) (r j)) k)
+def ksOff : Instr -> Int := instrRec (fun (i : Instr) => Int) (fun (b : Basic) => ione) (fun (r : Nat) (d : Int) => d) (fun (d : Int) => d)
+def ksImgF : IList -> IList -> Nat -> BR := fun (C : IList) => ilistRec (fun (l : IList) => Nat -> BR)
+  (fun (k : Nat) => brok bsnil)
+  (fun (i : Instr) (t : IList) (r : Nat -> BR) (k : Nat) =>
+    pick BR (andB (nonneg (intAdd (ofNat k) (ksOff i))) (isZero (natSub (toNat (intAdd (ofNat k) (ksOff i))) (ilen C))))
+      (bbind (ksBlock (subNatNat (ksPos C (toNat (intAdd (ofNat k) (ksOff i)))) (ksPos C (succ k))) i) (fun (bs : Bytes) =>
+        pick BR (beq (bslen bs) (ksSize i)) (bbind (r (succ k)) (fun (q : Bytes) => brok (bsapp bs q))) brerr))
+      brerr)
+def ksExit : BR := ksChunk (ofNat zero) (kocons (kcpu (xmovR kx0 kx8)) (kocons (kcpu xret) konil))
+def ksImage : BR := bbind (ksImgF ksCode ksCode zero) (fun (p : Bytes) => bbind ksExit (fun (e : Bytes) => brok (bsapp p e)))
+
+# The 88 bytes, identical to `as` on scripts/kserial/tx.form.
+def kb00 : N := nz
+def kb01 : N := (n1 nz)
+def kb03 : N := (n1 (n1 nz))
+def kb0f : N := (n1 (n1 (n1 (n1 nz))))
+def kb1f : N := (n1 (n1 (n1 (n1 (n1 nz)))))
+def kb20 : N := (n0 (n0 (n0 (n0 (n0 (n1 nz))))))
+def kb29 : N := (n1 (n0 (n0 (n1 (n0 (n1 nz))))))
+def kb31 : N := (n1 (n0 (n0 (n0 (n1 (n1 nz))))))
+def kb3e : N := (n0 (n1 (n1 (n1 (n1 (n1 nz))))))
+def kb45 : N := (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))
+def kb48 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))
+def kb49 : N := (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))
+def kb4c : N := (n0 (n0 (n1 (n1 (n0 (n0 (n1 nz)))))))
+def kb83 : N := (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kb84 : N := (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kb85 : N := (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kb89 : N := (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))
+def kbb8 : N := (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
+def kbb9 : N := (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
+def kbba : N := (n0 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))
+def kbc0 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))
+def kbc3 : N := (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))
+def kbce : N := (n0 (n1 (n1 (n1 (n0 (n0 (n1 (n1 nz))))))))
+def kbe0 : N := (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))
+def kbe9 : N := (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kbec : N := (n0 (n0 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kbee : N := (n0 (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz))))))))
+def kbf6 : N := (n0 (n1 (n1 (n0 (n1 (n1 (n1 (n1 nz))))))))
+def kbf8 : N := (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def kbfd : N := (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def kbff : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def ksTxBytes : Bytes :=
+  (bscons kb45 (bscons kb31 (bscons kbc0 (bscons kb48 (bscons kbb9 (bscons kb01 (bscons kb00 (bscons kb00
+  (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kb85 (bscons kbf6
+  (bscons kb0f (bscons kb84 (bscons kb3e (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kbba
+  (bscons kbfd (bscons kb03 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00
+  (bscons kbec (bscons kb83 (bscons kbe0 (bscons kb20 (bscons kb48 (bscons kb85 (bscons kbc0 (bscons kb0f
+  (bscons kb84 (bscons kb1f (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kbba (bscons kbf8
+  (bscons kb03 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48
+  (bscons kb89 (bscons kbf8 (bscons kbee (bscons kb49 (bscons kbb8 (bscons kb01 (bscons kb00 (bscons kb00
+  (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb31 (bscons kbf6 (bscons kbe9
+  (bscons kb03 (bscons kb00 (bscons kb00 (bscons kb00 (bscons kb48 (bscons kb29 (bscons kbce (bscons kbe9
+  (bscons kbb9 (bscons kbff (bscons kbff (bscons kbff (bscons kb4c (bscons kb89 (bscons kbc0 (bscons kbc3 bsnil))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+# Byte values agree (N fields compared by value, as X64Enc does).
+theorem ks_image : Holds (brIs ksImage ksTxBytes) := decide
+def ks88 : Nat := mul eight (add five six)
+# Lean Target.emitted.
+theorem ks_emitted : Ex Bytes (fun (bs : Bytes) => And (Holds (brIs ksImage bs)) (Eq Nat (bslen bs) ks88)) :=
+  @ex_intro Bytes (fun (bs : Bytes) => And (Holds (brIs ksImage bs)) (Eq Nat (bslen bs) ks88)) ksTxBytes
+    (@and_intro (Holds (brIs ksImage ksTxBytes)) (Eq Nat (bslen ksTxBytes) ks88) ks_image (eq_refl ks88))
+
+# Lean Target.Decoded and walk: delegate ordinary bytes to X64Enc.dec.
+def KDec : Type := %type
+def kdcpu : XI -> KDec := %ctor
+def kdinput : KDec := %ctor
+def kdand32 : KDec := %ctor
+def kdoutput : KDec := %ctor
+def kdecRec : forall (C : KDec -> Type), (forall (i : XI), C (kdcpu i)) -> C kdinput -> C kdand32 -> C kdoutput -> forall (d : KDec), C d := %rec
+def KW : Type := %type
+def kwnil : KW := %ctor
+def kwcons : Nat -> KDec -> KW -> KW := %ctor
+def kwRec : forall (C : KW -> Type), C kwnil -> (forall (p : Nat) (d : KDec) (t : KW), C t -> C (kwcons p d t)) -> forall (l : KW), C l := %rec
+def OKW : Type := %type
+def okwnone : OKW := %ctor
+def okwsome : KW -> OKW := %ctor
+def okwRec : forall (C : OKW -> Type), C okwnone -> (forall (l : KW), C (okwsome l)) -> forall (o : OKW), C o := %rec
+def KHd : Type := %type
+def khnone : KHd := %ctor
+def khsome : KDec -> Nat -> KHd := %ctor
+def khRec : forall (C : KHd -> Type), C khnone -> (forall (d : KDec) (n : Nat), C (khsome d n)) -> forall (h : KHd), C h := %rec
+
+def ksDrop : Nat -> Bytes -> Bytes := natRec (fun (k : Nat) => Bytes -> Bytes) (fun (l : Bytes) => l)
+  (fun (k : Nat) (r : Bytes -> Bytes) (l : Bytes) => r (bmatch Bytes l bsnil (fun (b : N) (t : Bytes) => t)))
+def ksDecHd : Bytes -> KHd := fun (l : Bytes) =>
+  drRec (fun (d : DR) => KHd) khnone (fun (i : XI) (n : Nat) => khsome (kdcpu i) n) (dec l)
+def ksHead : Bytes -> KHd := fun (l : Bytes) => bmatch KHd l khnone (fun (b : N) (t : Bytes) =>
+  pick KHd (neq b kxEC) (khsome kdinput one)
+  (pick KHd (neq b kxEE) (khsome kdoutput one)
+  (pick KHd (andB (neq b kx83) (andB (headIs t kxE0) (headIs (ksDrop one t) kx20))) (khsome kdand32 three)
+    (ksDecHd l))))
+def ksWalk : Nat -> Nat -> Bytes -> OKW := natRec (fun (f : Nat) => Nat -> Bytes -> OKW)
+  (fun (pc : Nat) (l : Bytes) => bmatch OKW l (okwsome kwnil) (fun (b : N) (t : Bytes) => okwnone))
+  (fun (f : Nat) (r : Nat -> Bytes -> OKW) (pc : Nat) (l : Bytes) => bmatch OKW l (okwsome kwnil) (fun (b : N) (t : Bytes) =>
+    khRec (fun (h : KHd) => OKW) okwnone (fun (d : KDec) (n : Nat) =>
+      okwRec (fun (o : OKW) => OKW) okwnone (fun (w : KW) => okwsome (kwcons pc d w)) (r (add pc n) (ksDrop n l))) (ksHead l)))
+
+def kdEq : KDec -> KDec -> Bit := fun (a : KDec) => kdecRec (fun (x : KDec) => KDec -> Bit)
+  (fun (i : XI) (b : KDec) => kdecRec (fun (y : KDec) => Bit) (fun (j : XI) => xeqB i j) no no no b)
+  (fun (b : KDec) => kdecRec (fun (y : KDec) => Bit) (fun (j : XI) => no) yes no no b)
+  (fun (b : KDec) => kdecRec (fun (y : KDec) => Bit) (fun (j : XI) => no) no yes no b)
+  (fun (b : KDec) => kdecRec (fun (y : KDec) => Bit) (fun (j : XI) => no) no no yes b) a
+def kwEq : KW -> KW -> Bit := kwRec (fun (l : KW) => KW -> Bit)
+  (fun (m : KW) => kwRec (fun (x : KW) => Bit) yes (fun (p : Nat) (d : KDec) (t : KW) (u : Bit) => no) m)
+  (fun (p : Nat) (d : KDec) (t : KW) (r : KW -> Bit) (m : KW) =>
+    kwRec (fun (x : KW) => Bit) no (fun (q : Nat) (e : KDec) (t2 : KW) (u : Bit) => andB (beq p q) (andB (kdEq d e) (r t2))) m)
+def okwIs : OKW -> KW -> Bit := fun (o : OKW) (w : KW) => okwRec (fun (x : OKW) => Bit) no (fun (v : KW) => kwEq v w) o
+
+def kc : Nat -> XI -> KW -> KW := fun (p : Nat) (i : XI) => kwcons p (kdcpu i)
+def ksN : Nat -> Nat -> Nat := fun (a b : Nat) => add (mul ks16 a) b
+# Lean's expected walk, offsets from the first byte (hex rows ksN hi lo).
+# Destinations: 84 (return), 76 (decrement), 79 (back edge), 13 (loop head).
+def ksExpected : KW :=
+  kc zero (xzero kx8) (kc three (xmovI kx1 kx1) (kc (ksN zero (add six seven)) (xtest kx6)
+  (kc (ksN one zero) (xjz (ofNat (add (mul eight seven) six))) (kc (ksN one six) (xmovI kx2 ksNL)
+  (kwcons (ksN two zero) kdinput (kwcons (ksN two one) kdand32 (kc (ksN two four) (xtest kx0)
+  (kc (ksN two seven) (xjz (ofNat (add (mul eight three) seven))) (kc (ksN two (add six seven)) (xmovI kx2 ksNB)
+  (kc (ksN three seven) (xmovR kx0 kx7) (kwcons (ksN three (add five five)) kdoutput
+  (kc (ksN three (add five six)) (xmovI kx8 kx1) (kc (ksN four five) (xzero kx6) (kc (ksN four seven) (xjmp (ofNat three))
+  (kc (ksN four (add six six)) (xsubR kx6 kx1) (kc (ksN four (add seven eight)) (xjmp (negSucc (add (mul eight eight) six)))
+  (kc (ksN five four) (xmovR kx0 kx8) (kc (ksN five seven) xret kwnil))))))))))))))))))
+
+def ks19 : Nat := add ks16 three
+# Lean Target.decoded.
+theorem ks_decoded_b : Holds (okwIs (ksWalk ks19 zero ksTxBytes) ksExpected) := decide
+theorem ks_decoded : Ex Bytes (fun (bs : Bytes) => And (Holds (brIs ksImage bs)) (Holds (okwIs (ksWalk ks19 zero bs) ksExpected))) :=
+  @ex_intro Bytes (fun (bs : Bytes) => And (Holds (brIs ksImage bs)) (Holds (okwIs (ksWalk ks19 zero bs) ksExpected))) ksTxBytes
+    (@and_intro (Holds (brIs ksImage ksTxBytes)) (Holds (okwIs (ksWalk ks19 zero ksTxBytes) ksExpected)) ks_image ks_decoded_b)
