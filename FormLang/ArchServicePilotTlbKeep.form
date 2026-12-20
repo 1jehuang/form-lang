@@ -23,16 +23,16 @@ theorem tk_pick_xr (b : Bit) (x y : XR) (P : XR -> Prop) (hx : P x) (hy : P y) :
     (fun (e : Same b no) => @eq_symm Bit b no e (fun (z : Bit) => P (pick XR z x y)) hy)
 
 # The allowed branch of xmissL.
-def tk_X : XMSt -> N -> Bit -> Nat -> Mem -> Leaf -> XR := fun (s : XMSt) (va : N) (wr : Bit) (c : Nat) (m : Mem) (L : Leaf) =>
+def tk_X : XMSt -> N -> Bit -> Nat -> X86Mem -> Leaf -> XR := fun (s : XMSt) (va : N) (wr : Bit) (c : Nat) (m : X86Mem) (L : Leaf) =>
   mkXR (osn (nadd (lframe L) (modP u12 va)))
     (fun (q v : N) => pick ON (andB (neq q (pick N (lg L) nGTAG (pcid s))) (neq v (vpn va))) (osn (enc L (orB wr (dBit (m (laddr L)))))) (tlb s q v))
-    c (pick Mem wr (xupd m (laddr L) (setD (m (laddr L)))) m)
+    c (pick X86Mem wr (xupd m (laddr L) (setD (m (laddr L)))) m)
 
 theorem xmiss_other (s : XMSt) (va : N) (wr : Bit) (q v : N) (ne : Not (NEq v (vpn va))) :
     Eq ON (xtlb (xmiss s va wr) q v) (tlb s q v) :=
-  wrInd (fun (r : WR) => Eq ON (xtlb (wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : Mem) =>
+  wrInd (fun (r : WR) => Eq ON (xtlb (wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : X86Mem) =>
       olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) r) q v) (tlb s q v))
-    (fun (o : OL) (c : Nat) (m : Mem) =>
+    (fun (o : OL) (c : Nat) (m : X86Mem) =>
       olInd (fun (o : OL) => Eq ON (xtlb (olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) q v) (tlb s q v))
         (eq_refl (tlb s q v))
         (fun (L : Leaf) =>
@@ -84,24 +84,24 @@ theorem tk_data_of : forall (i : XInsn), Holds (tk_dataB i) -> Data i :=
     (fun (ty rq ra : N) (h : Holds no) => holds_no h) (fun (h : Holds no) => holds_no h) (fun (h : Holds no) => holds_no h)
 
 # Load / store continuations of xstepLd / xstepSt after translation.
-def tk_ldK : XMSt -> N -> N -> ON -> Tlb -> Nat -> Mem -> SC := fun (s : XMSt) (rd va : N) (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+def tk_ldK : XMSt -> N -> N -> ON -> Tlb -> Nat -> X86Mem -> SC := fun (s : XMSt) (rd va : N) (o : ON) (t : Tlb) (w : Nat) (m : X86Mem) =>
     onRec (fun (o : ON) => SC)
       (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
       (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg s (xupd (mreg s) rd (m pa))) t) m) (fillPsc s va)) (dcAcc s va pa))
         (cadd (cv one one one zero zero w zero zero) (cd (dcMiss s va pa)))) o
-def tk_stK : XMSt -> N -> N -> ON -> Tlb -> Nat -> Mem -> SC := fun (s : XMSt) (rs va : N) (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+def tk_stK : XMSt -> N -> N -> ON -> Tlb -> Nat -> X86Mem -> SC := fun (s : XMSt) (rs va : N) (o : ON) (t : Tlb) (w : Nat) (m : X86Mem) =>
     onRec (fun (o : ON) => SC)
       (mkSC (wPsc (wMmem (wTlb s t) m) (fillPsc s va)) (cv one zero zero zero zero w zero zero))
       (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem s (xupd m pa (mreg s rs))) t) (fillPsc s va)) (dcAcc s va pa))
         (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss s va pa)))) o
 
-def tk_KP : (ON -> Tlb -> Nat -> Mem -> SC) -> XMSt -> Prop := fun (K : ON -> Tlb -> Nat -> Mem -> SC) (s : XMSt) =>
+def tk_KP : (ON -> Tlb -> Nat -> X86Mem -> SC) -> XMSt -> Prop := fun (K : ON -> Tlb -> Nat -> X86Mem -> SC) (s : XMSt) =>
   forall (r : XR), And (Eq N (cr3 (scS (xrRec (fun (r : XR) => SC) K r))) (cr3 s))
     (forall (q v : N), Eq ON (tlb (scS (xrRec (fun (r : XR) => SC) K r)) q v) (xtlb r q v))
 theorem tk_ld_k (s : XMSt) (rd va : N) : tk_KP (tk_ldK s rd va) s :=
   xrInd (fun (r : XR) => And (Eq N (cr3 (scS (xrRec (fun (r : XR) => SC) (tk_ldK s rd va) r))) (cr3 s))
       (forall (q v : N), Eq ON (tlb (scS (xrRec (fun (r : XR) => SC) (tk_ldK s rd va) r)) q v) (xtlb r q v)))
-    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : X86Mem) =>
       onInd (fun (o : ON) => And (Eq N (cr3 (scS (tk_ldK s rd va o t w m))) (cr3 s)) (forall (q v : N), Eq ON (tlb (scS (tk_ldK s rd va o t w m)) q v) (t q v)))
         (@and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
         (fun (pa : N) => @and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
@@ -109,7 +109,7 @@ theorem tk_ld_k (s : XMSt) (rd va : N) : tk_KP (tk_ldK s rd va) s :=
 theorem tk_st_k (s : XMSt) (rs va : N) : tk_KP (tk_stK s rs va) s :=
   xrInd (fun (r : XR) => And (Eq N (cr3 (scS (xrRec (fun (r : XR) => SC) (tk_stK s rs va) r))) (cr3 s))
       (forall (q v : N), Eq ON (tlb (scS (xrRec (fun (r : XR) => SC) (tk_stK s rs va) r)) q v) (xtlb r q v)))
-    (fun (o : ON) (t : Tlb) (w : Nat) (m : Mem) =>
+    (fun (o : ON) (t : Tlb) (w : Nat) (m : X86Mem) =>
       onInd (fun (o : ON) => And (Eq N (cr3 (scS (tk_stK s rs va o t w m))) (cr3 s)) (forall (q v : N), Eq ON (tlb (scS (tk_stK s rs va o t w m)) q v) (t q v)))
         (@and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
         (fun (pa : N) => @and_intro (Eq N (cr3 s) (cr3 s)) (forall (q v : N), Eq ON (t q v) (t q v)) (eq_refl (cr3 s)) (fun (q v : N) => eq_refl (t q v)))
@@ -253,16 +253,16 @@ theorem tk_allowed_u (s : XMSt) (iu : Holds (isUser s)) (wr w u : Bit) (pk : N) 
   @eq_symm Bit u no hu (fun (z : Bit) => Same (allowed s wr w z pk) no) (tk_allowed_no s iu wr w pk)
 
 def WalkU : XMSt -> N -> Prop := fun (s : XMSt) (va : N) =>
-  forall (L : Leaf) (c : Nat) (m : Mem), Eq WR (walkFrom s va) (mkWR (lsome L) c m) -> Eq Bit (lu L) no
+  forall (L : Leaf) (c : Nat) (m : X86Mem), Eq WR (walkFrom s va) (mkWR (lsome L) c m) -> Eq Bit (lu L) no
 def CacheU : XMSt -> N -> Prop := fun (s : XMSt) (va : N) =>
   forall (f : N), Eq ON (look (tlb s) (pcid s) (vpn va)) (osn f) -> Eq Bit (uBit f) no
 def MissF : XMSt -> N -> Bit -> WR -> Prop := fun (s : XMSt) (va : N) (wr : Bit) (r : WR) =>
-  Eq WR (walkFrom s va) r -> Eq ON (xpa (wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : Mem) =>
+  Eq WR (walkFrom s va) r -> Eq ON (xpa (wrRec (fun (r : WR) => XR) (fun (o : OL) (c : Nat) (m : X86Mem) =>
     olRec (fun (o : OL) => XR) (mkXR onn (tlb s) c m) (xmissL s va wr c m) o) r)) onn
 
 theorem tk_miss_fault (s : XMSt) (va : N) (wr : Bit) (iu : Holds (isUser s)) (hw : WalkU s va) : Eq ON (xpa (xmiss s va wr)) onn :=
   wrInd (MissF s va wr)
-    (fun (o : OL) (c : Nat) (m : Mem) =>
+    (fun (o : OL) (c : Nat) (m : X86Mem) =>
       olInd (fun (o : OL) => MissF s va wr (mkWR o c m))
         (fun (e : Eq WR (walkFrom s va) (mkWR lnone c m)) => eq_refl onn)
         (fun (L : Leaf) (e : Eq WR (walkFrom s va) (mkWR (lsome L) c m)) =>
