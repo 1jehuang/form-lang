@@ -1,0 +1,53 @@
+# Port of FormLang/Stage1/Proof.lean, data layer (lines 17-57) on the native
+# world (NatCompiler Stmt, the same Stmt the front end parses to).
+# PROVED: Item, Item.enc/out/wt, sz, stk, outW, wtW, enc_length,
+# stk_nil/stk_cons/outW_nil/outW_cons/wtW_nil/wtW_cons (definitional),
+# stk_length. Instance: s1_ex_stk. No axioms.
+import FrontMachine
+import PList
+
+def S1Item : Type := %type
+def s1comp : Nat -> Stmt -> S1Item := %ctor
+def s1jmp : Nat -> Nat -> S1Item := %ctor
+def s1ItemRec : forall (C : S1Item -> Type), (forall (a : Nat) (s : Stmt), C (s1comp a s)) -> (forall (a b : Nat), C (s1jmp a b)) ->
+  forall (i : S1Item), C i := %rec
+def s1ItemInd : forall (C : S1Item -> Prop), (forall (a : Nat) (s : Stmt), C (s1comp a s)) -> (forall (a b : Nat), C (s1jmp a b)) ->
+  forall (i : S1Item), C i := %rec
+def S1W : Type := List S1Item
+
+def s1Enc : S1Item -> NList := s1ItemRec (fun (i : S1Item) => NList)
+  (fun (a : Nat) (s : Stmt) => cons zero (cons a (cons a nil))) (fun (a b : Nat) => cons one (cons a (cons b nil)))
+def s1Out : S1Item -> NList := s1ItemRec (fun (i : S1Item) => NList)
+  (fun (a : Nat) (s : Stmt) => kaAsm (compile s)) (fun (a b : Nat) => cons seven (cons a (cons b (cons zero nil))))
+def s1Sz : Stmt -> Nat := stmtRec (fun (s : Stmt) => Nat)
+  (fun (b : Basic) => one) (fun (s t : Stmt) (x y : Nat) => add (add one x) y)
+  (fun (r : Nat) (s t : Stmt) (x y : Nat) => add (add two x) y) (fun (r : Nat) (s : Stmt) (x : Nat) => add two x)
+  (fun (D : IList) => one)
+def s1Wt : S1Item -> Nat := s1ItemRec (fun (i : S1Item) => Nat) (fun (a : Nat) (s : Stmt) => s1Sz s) (fun (a b : Nat) => one)
+
+# stk W = (reverse W).flatMap enc, stated by its cons equation (stk_cons).
+def s1Stk : S1W -> NList := lrec S1Item (fun (l : S1W) => NList) nil (fun (it : S1Item) (W : S1W) (r : NList) => kaApp r (s1Enc it))
+def s1OutW : S1W -> NList := lrec S1Item (fun (l : S1W) => NList) nil (fun (it : S1Item) (W : S1W) (r : NList) => kaApp (s1Out it) r)
+def s1WtW : S1W -> Nat := lrec S1Item (fun (l : S1W) => Nat) zero (fun (it : S1Item) (W : S1W) (r : Nat) => add (s1Wt it) r)
+
+theorem s1_enc_length : forall (it : S1Item), Eq Nat (fsLen (s1Enc it)) three :=
+  s1ItemInd (fun (it : S1Item) => Eq Nat (fsLen (s1Enc it)) three)
+    (fun (a : Nat) (s : Stmt) => eq_refl three) (fun (a b : Nat) => eq_refl three)
+theorem s1_stk_cons (it : S1Item) (W : S1W) : Eq NList (s1Stk (consL S1Item it W)) (kaApp (s1Stk W) (s1Enc it)) := eq_refl (s1Stk (consL S1Item it W))
+theorem s1_outW_cons (it : S1Item) (W : S1W) : Eq NList (s1OutW (consL S1Item it W)) (kaApp (s1Out it) (s1OutW W)) := eq_refl (s1OutW (consL S1Item it W))
+theorem s1_wtW_cons (it : S1Item) (W : S1W) : Eq Nat (s1WtW (consL S1Item it W)) (add (s1Wt it) (s1WtW W)) := eq_refl (s1WtW (consL S1Item it W))
+
+def S1SL : S1W -> Prop := fun (W : S1W) => Eq Nat (fsLen (s1Stk W)) (mul three (length S1Item W))
+theorem s1_stk_length : forall (W : S1W), S1SL W :=
+  lind S1Item S1SL (eq_refl zero) (fun (it : S1Item) (W : S1W) (ih : S1SL W) =>
+    @eq_trans Nat (fsLen (kaApp (s1Stk W) (s1Enc it))) (add (fsLen (s1Stk W)) (fsLen (s1Enc it))) (mul three (length S1Item (consL S1Item it W)))
+      (fm_len_app (s1Stk W) (s1Enc it))
+      (@eq_subst Nat three (fsLen (s1Enc it)) (fun (z : Nat) => Eq Nat (add (fsLen (s1Stk W)) z) (add (mul three (length S1Item W)) three))
+        (@eq_symm Nat (fsLen (s1Enc it)) three (s1_enc_length it))
+        (@eq_congr Nat Nat (fsLen (s1Stk W)) (mul three (length S1Item W)) (fun (z : Nat) => add z three) ih)))
+
+# Instance: two pending items occupy six stack words, encoded bottom first.
+def s1ExW : S1W := consL S1Item (s1jmp two five) (consL S1Item (s1comp four (sbasic (li one five))) (nilL S1Item))
+theorem s1_ex_stk : Eq NList (s1Stk s1ExW) (cons zero (cons four (cons four (cons one (cons two (cons five nil)))))) :=
+  eq_refl (s1Stk s1ExW)
+theorem s1_ex_wt : Eq Nat (s1WtW s1ExW) two := eq_refl two
