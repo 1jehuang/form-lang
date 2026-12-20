@@ -1,0 +1,59 @@
+# Port of FormLang/Backend/X64ResetLow.lean `loop`: the zeroing loop at
+# pc 11..21 runs n iterations in 11n+2 steps to pc 22. Stated for any code P
+# whose pcs 11, 12, 13..20, 21 hold test r11, jz, the loop body iterF and the
+# back jump (Lean fixes P = reset; LCode is discharged for scReset by the
+# caller). Conventions as in X64ResetLoop.
+import X64ResetLoop
+import X64Proof
+
+def i11 : Int := ofNat (add u8 three)
+def i12 : Int := ofNat (add u8 four)
+def i13 : Int := ofNat (add u8 (succ four))
+def i21 : Int := ofNat (add u8 (add u8 (succ four)))
+def i22 : Int := ofNat (add u8 (add u8 six))
+def n13 : Nat := add u8 (succ four)
+def c11 : Nat := add (add two u8) one
+def lc : Nat -> Nat := natRec (fun (k : Nat) => Nat) two (fun (k r : Nat) => add c11 r)
+
+def ZeroR : XSt -> Nat -> Nat -> Prop := fun (y : XSt) (p n : Nat) =>
+  forall (i : Nat), Lt i n -> forall (x : N), Eq Nat (val x) (aV (add p i)) -> Eq Nat (val (mmem (xm y) x)) zero
+def UnchR : XSt -> XSt -> Nat -> Nat -> Prop := fun (y s : XSt) (p n : Nat) =>
+  forall (x : N), (forall (i : Nat), Lt i n -> Not (Eq Nat (val x) (aV (add p i)))) -> Eq N (mmem (xm y) x) (mmem (xm s) x)
+def RHits : XSt -> Nat -> Nat -> Prop := fun (s : XSt) (p n : Nat) =>
+  forall (i : Nat), Lt i n -> forall (a : N), Eq Nat (val a) (aV (add p i)) -> Hit (xm s) a yes
+def LoopB : XL -> XSt -> Nat -> Nat -> XSt -> Prop := fun (P : XL) (s : XSt) (p n : Nat) (y : XSt) =>
+  And (XSteps P i11 s i22 y (lc n)) (And (Stable s y) (And (Eq N (xr y RSP) (xr s RSP)) (And (ZeroR y p n)
+    (And (UnchR y s p n) (And (RReady y (add p n) zero) (Keep4 y s))))))
+def LoopR : XL -> XSt -> Nat -> Nat -> Prop := fun (P : XL) (s : XSt) (p n : Nat) => Ex XSt (LoopB P s p n)
+
+theorem mono8 (p : Nat) : forall (j : Nat), Le (aV p) (aV (add p j)) :=
+  natInd (fun (j : Nat) => Le (aV p) (aV (add p j))) (le_refl (aV p))
+    (fun (j : Nat) (ih : Le (aV p) (aV (add p j))) => le_trans (aV p) (aV (add p j)) (add (aV (add p j)) u8) ih (le_add_r (aV (add p j)) u8))
+theorem ne8 (p j v : Nat) (h1 : Eq Nat v (aV p)) (h2 : Eq Nat v (aV (add (succ p) j))) : Falsity :=
+  lt_irrefl v Falsity
+    (@eq_subst Nat (aV p) v (fun (z : Nat) => Lt z v) (@eq_symm Nat v (aV p) h1)
+      (@eq_subst Nat (aV (add (succ p) j)) v (fun (z : Nat) => Lt (aV p) z) (@eq_symm Nat v (aV (add (succ p) j)) h2)
+        (@eq_subst Nat (succ (add p j)) (add (succ p) j) (fun (z : Nat) => Lt (aV p) (aV z)) (@eq_symm Nat (add (succ p) j) (succ (add p j)) (nat_succ_add p j))
+          (le_trans (succ (aV p)) (succ (aV (add p j))) (add (aV (add p j)) u8) (mono8 p j) (le_add_r (aV (add p j)) u7)))))
+theorem t1_stab (s : XSt) : Stable s (xexec1 (xtest rR11) s) :=
+  @stable_i s (xexec1 (xtest rR11) s) (eq_refl (tlb (xm s))) (eq_refl (cr3 (xm s))) (eq_refl (cpl (xm s))) (eq_refl (smap (xm s))) (eq_refl (ac (xm s))) (eq_refl (pkru (xm s)))
+theorem lt_zero_e (i : Nat) (X : Prop) (h : Lt i zero) : X := not_succ_le_zero i X h
+
+theorem lb_mk {P : XL} {s : XSt} {p n : Nat} {y : XSt} (a : XSteps P i11 s i22 y (lc n)) (b : Stable s y) (c : Eq N (xr y RSP) (xr s RSP)) (d : ZeroR y p n)
+    (e : UnchR y s p n) (f : RReady y (add p n) zero) (g : Keep4 y s) : LoopB P s p n y :=
+  and_intro a (and_intro b (and_intro c (and_intro d (and_intro e (and_intro f g)))))
+
+theorem loop_zero (P : XL) (oF : Int) (f11 : Eq OXI (fetchX P i11) (oxsome (xtest rR11))) (f12 : Eq OXI (fetchX P i12) (oxsome (xjz oF)))
+    (hF : Eq Int (intAdd i12 oF) i22) (s : XSt) (p : Nat) (r : RReady s p zero) : LoopR P s p zero :=
+  ex_intro (LoopB P s p zero) (xexec1 (xtest rR11) s)
+    (@lb_mk P s p zero (xexec1 (xtest rR11) s)
+      (@xs_step P i11 s (xtest rR11) i12 i22 (xexec1 (xtest rR11) s) one f11 (eq_refl (oisome i12))
+        (@xs_one P i12 i22 (xexec1 (xtest rR11) s) (xjz oF) f12
+          (@eq_subst Bit yes (neq (xr s rR11) nz) (fun (b : Bit) => Eq OI (oisome (intAdd i12 (pick Int b oF ione))) (oisome i22))
+            (@eq_symm Bit (neq (xr s rR11) nz) yes (neq_complete (xr s rR11) nz (rr_11 r)))
+            (@eq_congr Int OI (intAdd i12 oF) i22 oisome hF))))
+    (t1_stab s) (eq_refl (xr s RSP))
+    (fun (i : Nat) (hi : Lt i zero) => lt_zero_e i (forall (x : N), Eq Nat (val x) (aV (add p i)) -> Eq Nat (val (mmem (xm (xexec1 (xtest rR11) s)) x)) zero) hi)
+    (fun (x : N) (h : forall (i : Nat), Lt i zero -> Not (Eq Nat (val x) (aV (add p i)))) => eq_refl (mmem (xm s) x))
+    r
+      (fun (q : N) (h3 : NB q rR3) (h11 : NB q rR11) (h13 : NB q rR13) (h14 : NB q rR14) => eq_refl (xr s q)))
