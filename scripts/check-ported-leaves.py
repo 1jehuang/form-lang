@@ -479,6 +479,16 @@ GATES = [
      # The arena size is changed from 720960 to 720961.
      'def kaArenaN : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1', 'def kaArenaN : N := (n1 (n0 (n0 (n0 (n0 (n0 (n1',
      'kaArena_bounds'),
+    ('X64Guest',
+     ['guest_safe','guest_srun','guest_safe64','guest_srun64','xg_cov','xg_lift'],
+     # One access-table site is changed.
+     'kaP (beq m ka4) (Eq Nat (sregs s five) zero)', 'kaP (beq m ka5) (Eq Nat (sregs s five) zero)',
+     'xg_3'),
+    ('X64Placement',
+     ['patch_offsets','stack'],
+     # The 0x8000 constant becomes 0x8001.
+     'def kb8000 : N := (n0 (n0', 'def kb8000 : N := (n1 (n0',
+     'patch_offsets'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
