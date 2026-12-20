@@ -1,0 +1,50 @@
+import GatherRow
+import GatherEight
+import GatherForward
+import GatherBackward
+import GatherComplete
+import DriveImage
+
+# A load obligation ranges over the bytes of this *same* script. No
+# decoder, stack proof or oracle can nominate a different set of PCs.
+def BLoad (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M) : FSheet :=
+  fun (a b : XTape) (i o p : XStep) (g : FMask) =>
+    XPairP (KMSpan W win inc (addr a) b) (XLoaded W M byte inc image (addr a) b)
+
+def BInstall (s : GScript) (u : FSheet) : Prop :=
+  forall (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte)
+    (inc : W -> W) (win : W -> Prop) (image : M),
+    s (BLoad W M addr byte inc win image) -> DImage W M addr u byte inc win image
+
+# The witness for every emitted part is simultaneously an ordered proof
+# of the printed rows, the two directions of correspondence with their
+# searchable table, and the exact table and access evidence for execution.
+# No table, lookup-completeness assumption or proof of DReady is an input.
+def BWhole (s : GScript) : Prop :=
+  forall (P : Prop), (forall (u : FSheet), GStock s u -> GForward s u -> GBackward s u ->
+    DTable u -> DChecked u -> LCertified u -> BInstall s u -> P) -> P
+
+theorem bClose (s : GScript) (h : GValid s) : BWhole s :=
+  fun (P : Prop) (use : forall (u : FSheet), GStock s u -> GForward s u -> GBackward s u ->
+      DTable u -> DChecked u -> LCertified u -> BInstall s u -> P) =>
+    h P (fun (u : FSheet) (stock : GStock s u) =>
+      let table := gComplete s u stock;
+      let ready := dChecked u table;
+      let forward := gForward s u stock;
+      use u stock forward (gBackward s u stock) table ready (dLimit u ready)
+        (fun (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte)
+            (inc : W -> W) (win : W -> Prop) (image : M) =>
+          forward (BLoad W M addr byte inc win image)))
+
+theorem bOpen (s : GScript) (h : BWhole s) : GValid s :=
+  fun (P : Prop) (use : forall (u : FSheet), GStock s u -> P) =>
+    h P (fun (u : FSheet) (stock : GStock s u) (f : GForward s u) (r : GBackward s u)
+        (t : DTable u) (d : DChecked u) (l : LCertified u) (a : BInstall s u) => use u stock)
+
+# Source-size limits split the submission, not the contract. The join
+# takes both sealed parts, not a count or a new assertion about their rows.
+def BAppend : Prop := forall (s t : GScript), BWhole s -> BWhole t -> BWhole (gTree s t)
+theorem bAppend : BAppend :=
+  fun (s t : GScript) (hs : BWhole s) (ht : BWhole t) =>
+    bClose (gTree s t) (gJoin s t (bOpen s hs) (bOpen t ht))
