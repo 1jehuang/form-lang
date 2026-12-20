@@ -1,0 +1,46 @@
+import MermaidGraph
+import MermaidId
+
+# Writers prepend to a supplied tail. Emit straight into the final byte list:
+# no intermediate per-line strings or repeated append to a growing prefix.
+def MDWriter : Type := MDText -> MDText
+def mdIndent (t : MDText) : MDText := mdPut c32 (mdPut c32 t)
+def mdPair (a b : MDLetter) (t : MDText) : MDText := mdPut (mdLit a) (mdPut (mdLit b) t)
+
+# flowchart LR / RL / TB / BT, followed by LF.
+def mdHeader (d : MDDir) (t : MDText) : MDText :=
+  let dir := mdDirRec (fun (x : MDDir) => MDWriter)
+    (mdPair c76 c82) (mdPair c82 c76) (mdPair c84 c66) (mdPair c66 c84) d;
+  mdPair c102 c108 (mdPair c111 c119 (mdPair c99 c104 (mdPair c97 c114
+    (mdPut (mdLit c116) (mdPut c32 (dir (mdPut c10 t)))))))
+
+# Rectangles, rounded rectangles and decision diamonds: [ ], ( ), { }.
+def mdOpen : MDShape -> MDByte :=
+  mdShapeRec (fun (s : MDShape) => MDByte) c91 (mdLit c40) c123
+def mdClose : MDShape -> MDByte :=
+  mdShapeRec (fun (s : MDShape) => MDByte) c93 (mdLit c41) c125
+def mdWriteNode (i : Nat) (v : MDNode) (t : MDText) : MDText :=
+  mdIndent (mdWriteId i (mdPut (mdOpen (mdShape v))
+    (mdWriteLabel (mdTitle v) (mdPut (mdClose (mdShape v)) (mdPut c10 t)))))
+
+# An unlabelled arrow or an arrow followed immediately by |"caption"|.
+def mdArrow (t : MDText) : MDText := mdPut c32 (mdPair c45 c45 (mdPut c62 t))
+def mdWriteCaption (caption : Option MDLabel) (t : MDText) : MDText :=
+  optionRec MDLabel (fun (a : Option MDLabel) => MDText) t
+    (fun (l : MDLabel) => mdPut c124 (mdWriteLabel l (mdPut c124 t))) caption
+def mdWriteEdge (e : MDEdge) (t : MDText) : MDText :=
+  mdIndent (mdWriteId (mdFrom e) (mdArrow (mdWriteCaption (mdCaption e)
+    (mdPut c32 (mdWriteId (mdTo e) (mdPut c10 t))))))
+
+def mdWriteNodes (ns : MDNodes) : Nat -> MDWriter :=
+  lrec MDNode (fun (vs : MDNodes) => Nat -> MDWriter) (fun (i : Nat) (t : MDText) => t)
+    (fun (v : MDNode) (vs : MDNodes) (r : Nat -> MDWriter) (i : Nat) (t : MDText) =>
+      mdWriteNode i v (r (succ i) t)) ns
+def mdWriteEdges : MDEdges -> MDText :=
+  lrec MDEdge (fun (es : MDEdges) => MDText) mdEnd
+    (fun (e : MDEdge) (es : MDEdges) (t : MDText) => mdWriteEdge e t)
+
+# Public entry point. Never hand the reader a partial chart on bad input.
+def mdGenerate (d : MDDir) (ns : MDNodes) (es : MDEdges) : Option MDText :=
+  pick (Option MDText) (mdCheck ns es)
+    (some MDText (mdHeader d (mdWriteNodes ns zero (mdWriteEdges es)))) (none MDText)

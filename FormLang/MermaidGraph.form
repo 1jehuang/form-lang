@@ -1,0 +1,105 @@
+import MermaidText
+
+# A finite ordered directed multigraph. Node names are positions, starting
+# at zero. Edges keep their order and multiplicity, including loops.
+def MDDir : Type := %type
+def mdLR : MDDir := %ctor
+def mdRL : MDDir := %ctor
+def mdTB : MDDir := %ctor
+def mdBT : MDDir := %ctor
+def mdDirRec : forall (C : MDDir -> Type), C mdLR -> C mdRL -> C mdTB -> C mdBT ->
+  forall (d : MDDir), C d := %rec
+def mdDirInd : forall (C : MDDir -> Prop), C mdLR -> C mdRL -> C mdTB -> C mdBT ->
+  forall (d : MDDir), C d := %rec
+
+def MDShape : Type := %type
+def mdBox : MDShape := %ctor
+def mdRound : MDShape := %ctor
+def mdDiamond : MDShape := %ctor
+def mdShapeRec : forall (C : MDShape -> Type), C mdBox -> C mdRound -> C mdDiamond ->
+  forall (s : MDShape), C s := %rec
+def mdShapeInd : forall (C : MDShape -> Prop), C mdBox -> C mdRound -> C mdDiamond ->
+  forall (s : MDShape), C s := %rec
+
+def MDNode : Type := Prod MDShape MDLabel
+def mdNode : MDShape -> MDLabel -> MDNode := pair MDShape MDLabel
+def mdShape : MDNode -> MDShape := fst MDShape MDLabel
+def mdTitle : MDNode -> MDLabel := snd MDShape MDLabel
+def MDNodes : Type := List MDNode
+def MDEdge : Type := Prod Nat (Prod Nat (Option MDLabel))
+def mdEdge (src dst : Nat) (caption : Option MDLabel) : MDEdge :=
+  pair Nat (Prod Nat (Option MDLabel)) src (pair Nat (Option MDLabel) dst caption)
+def mdFrom : MDEdge -> Nat := fst Nat (Prod Nat (Option MDLabel))
+def mdTo (e : MDEdge) : Nat := fst Nat (Option MDLabel) (snd Nat (Prod Nat (Option MDLabel)) e)
+def mdCaption (e : MDEdge) : Option MDLabel :=
+  snd Nat (Option MDLabel) (snd Nat (Prod Nat (Option MDLabel)) e)
+def MDEdges : Type := List MDEdge
+
+# Independent semantic requirement: there is a first node, and both ends
+# of every edge resolve to actual nodes. No implicit nodes from the reader.
+def MDDeclared (ns : MDNodes) (i : Nat) : Prop := isSome MDNode (getO MDNode ns i)
+def MDValid (ns : MDNodes) (es : MDEdges) : Prop :=
+  And (MDDeclared ns zero) (forall (e : MDEdge), Mem MDEdge e es ->
+    And (MDDeclared ns (mdFrom e)) (MDDeclared ns (mdTo e)))
+
+# Check by computing the number of nodes once, not by searching for a
+# vertex with the right title for each occurrence of an endpoint.
+def mdInRange (size : Nat) (e : MDEdge) : Bit :=
+  andB (leb (succ (mdFrom e)) size) (leb (succ (mdTo e)) size)
+def mdCheck (ns : MDNodes) (es : MDEdges) : Bit :=
+  let size := length MDNode ns;
+  andB (leb one size) (all MDEdge (mdInRange size) es)
+
+# Relate the efficient bound check to lookup, not to a second copy of it.
+def MDIndex (A : Type) (xs : List A) (i : Nat) : Prop :=
+  Iff (Le (succ i) (length A xs)) (isSome A (getO A xs i))
+theorem md_index_iff (A : Type) (xs : List A) : forall (i : Nat), MDIndex A xs i :=
+  lind A (fun (ys : List A) => forall (i : Nat), MDIndex A ys i)
+    (fun (i : Nat) =>
+      have empty : Eq (Option A) (getO A (nilL A) i) (none A) :=
+        @eq_congr (List A) (Option A) (drop A i (nilL A)) (nilL A) (headO A) (drop_nil A i);
+      @eq_symm (Option A) (getO A (nilL A) i) (none A) empty
+        (fun (o : Option A) => Iff (Le (succ i) zero) (isSome A o))
+        (iff_intro (Le (succ i) zero) Falsity (holds_no) (fun (f : Falsity) => f (Le (succ i) zero))))
+    (fun (x : A) (ys : List A) (ih : forall (i : Nat), MDIndex A ys i) (i : Nat) =>
+      nat_cases i (MDIndex A (consL A x ys))
+        (iff_intro (Le zero (length A ys)) Truth
+          (fun (h : Le zero (length A ys)) => truth) (fun (h : Truth) => le_zero (length A ys)))
+        (fun (j : Nat) =>
+          @eq_symm (Option A) (getO A (consL A x ys) (succ j)) (getO A ys j)
+            (nth_succ_cons A x ys j)
+            (fun (o : Option A) => Iff (Le (succ j) (length A ys)) (isSome A o)) (ih j))) xs
+
+theorem md_declared (ns : MDNodes) (i : Nat) :
+    Le (succ i) (length MDNode ns) -> MDDeclared ns i :=
+  mp (Le (succ i) (length MDNode ns)) (MDDeclared ns i) (md_index_iff MDNode ns i)
+theorem md_bound (ns : MDNodes) (i : Nat) :
+    MDDeclared ns i -> Le (succ i) (length MDNode ns) :=
+  mpr (Le (succ i) (length MDNode ns)) (MDDeclared ns i) (md_index_iff MDNode ns i)
+
+theorem md_check_iff (ns : MDNodes) (es : MDEdges) : Iff (Holds (mdCheck ns es)) (MDValid ns es) :=
+  let size := length MDNode ns;
+  let ok := mdInRange size;
+  let edges := all MDEdge ok es;
+  let endpoints := fun (e : MDEdge) => And (MDDeclared ns (mdFrom e)) (MDDeclared ns (mdTo e));
+  iff_intro (Holds (mdCheck ns es)) (MDValid ns es)
+    (fun (h : Holds (mdCheck ns es)) => and_split (leb one size) edges h (MDValid ns es)
+      (fun (first : Le one size) (rest : Holds edges) =>
+        @and_intro (MDDeclared ns zero) (forall (e : MDEdge), Mem MDEdge e es -> endpoints e)
+          (md_declared ns zero first) (fun (e : MDEdge) (m : Mem MDEdge e es) =>
+            have valid : Holds (ok e) := mp (Holds edges) (AllP MDEdge ok es) (all_true MDEdge ok es) rest e m;
+            and_split (leb (succ (mdFrom e)) size) (leb (succ (mdTo e)) size) valid (endpoints e)
+              (fun (src : Le (succ (mdFrom e)) size) (dst : Le (succ (mdTo e)) size) =>
+                @and_intro (MDDeclared ns (mdFrom e)) (MDDeclared ns (mdTo e))
+                  (md_declared ns (mdFrom e) src) (md_declared ns (mdTo e) dst)))))
+    (fun (h : MDValid ns es) => h (Holds (mdCheck ns es))
+      (fun (first : MDDeclared ns zero) (rest : forall (e : MDEdge), Mem MDEdge e es -> endpoints e) =>
+        mpr (Holds (mdCheck ns es)) (And (Le one size) (Holds edges)) (holds_andB (leb one size) edges)
+          (@and_intro (Le one size) (Holds edges) (md_bound ns zero first)
+            (mpr (Holds edges) (AllP MDEdge ok es) (all_true MDEdge ok es)
+              (fun (e : MDEdge) (m : Mem MDEdge e es) => rest e m (Holds (ok e))
+                (fun (src : MDDeclared ns (mdFrom e)) (dst : MDDeclared ns (mdTo e)) =>
+                  mpr (Holds (ok e)) (And (Le (succ (mdFrom e)) size) (Le (succ (mdTo e)) size))
+                    (holds_andB (leb (succ (mdFrom e)) size) (leb (succ (mdTo e)) size))
+                    (@and_intro (Le (succ (mdFrom e)) size) (Le (succ (mdTo e)) size)
+                      (md_bound ns (mdFrom e) src) (md_bound ns (mdTo e) dst))))))))

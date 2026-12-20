@@ -1,0 +1,199 @@
+import Mermaid
+
+# A denotational grammar for the supported fragment. Specify the output
+# by concatenation, independently of how the writers thread their tails.
+def mdCat : MDText -> MDText -> MDText := append MDByte
+def mdWordText (w : MDWord) : MDText :=
+  mdPut (mdPrint (fst MDInk (List MDInk) w))
+    (map MDInk MDByte mdPrint (snd MDInk (List MDInk) w))
+def mdMoreWord (w : MDWord) : MDText := mdPut c32 (mdWordText w)
+def mdWords (l : MDLabel) : MDText :=
+  mdCat (mdWordText (fst MDWord (List MDWord) l))
+    (flatMap MDWord MDByte mdMoreWord (snd MDWord (List MDWord) l))
+def mdQuote (l : MDLabel) (t : MDText) : MDText := mdPut c34 (mdCat (mdWords l) (mdPut c34 t))
+
+# Fix the syntax independently of the writer's choice of token pairs.
+def mdBanner (d : MDDir) (t : MDText) : MDText :=
+  let nl := mdPut c10 t;
+  let direction := mdDirRec (fun (x : MDDir) => MDText)
+    (mdPut (mdLit c76) (mdPut (mdLit c82) nl)) (mdPut (mdLit c82) (mdPut (mdLit c76) nl))
+    (mdPut (mdLit c84) (mdPut (mdLit c66) nl)) (mdPut (mdLit c66) (mdPut (mdLit c84) nl)) d;
+  let flow := fun (x : MDText) => mdPut (mdLit c102) (mdPut (mdLit c108) (mdPut (mdLit c111) (mdPut (mdLit c119) x)));
+  flow (mdPut (mdLit c99) (mdPut (mdLit c104) (mdPut (mdLit c97)
+    (mdPut (mdLit c114) (mdPut (mdLit c116) (mdPut c32 direction))))))
+def mdFramed (s : MDShape) (l : MDLabel) (t : MDText) : MDText :=
+  mdShapeRec (fun (x : MDShape) => MDText)
+    (mdPut c91 (mdQuote l (mdPut c93 t)))
+    (mdPut (mdLit c40) (mdQuote l (mdPut (mdLit c41) t)))
+    (mdPut c123 (mdQuote l (mdPut c125 t))) s
+def mdNodeLine (i : Nat) (v : MDNode) (t : MDText) : MDText :=
+  mdPut c32 (mdPut c32 (mdCat (mdId i) (mdFramed (mdShape v) (mdTitle v) (mdPut c10 t))))
+def mdEdgeLabel (a : Option MDLabel) (t : MDText) : MDText :=
+  optionRec MDLabel (fun (x : Option MDLabel) => MDText) t
+    (fun (l : MDLabel) => mdPut c124 (mdQuote l (mdPut c124 t))) a
+def mdEdgeLine (e : MDEdge) (t : MDText) : MDText :=
+  let dest := mdPut c32 (mdCat (mdId (mdTo e)) (mdPut c10 t));
+  let arrow := mdPut c32 (mdPut (mdLit c45) (mdPut (mdLit c45) (mdPut c62 (mdEdgeLabel (mdCaption e) dest))));
+  mdPut c32 (mdPut c32 (mdCat (mdId (mdFrom e)) arrow))
+
+# One declaration per position (even isolated nodes), then exactly one
+# edge production per input edge, in order. The empty suffix is mandatory.
+def mdDeclarations (ns : MDNodes) (t : MDText) : Nat -> MDText :=
+  lrec MDNode (fun (xs : MDNodes) => Nat -> MDText) (fun (i : Nat) => t)
+    (fun (v : MDNode) (xs : MDNodes) (r : Nat -> MDText) (i : Nat) => mdNodeLine i v (r (succ i))) ns
+def mdLinks : MDEdges -> MDText := lrec MDEdge (fun (xs : MDEdges) => MDText) mdEnd
+  (fun (e : MDEdge) (xs : MDEdges) (r : MDText) => mdEdgeLine e r)
+def mdDocument (d : MDDir) (ns : MDNodes) (es : MDEdges) : MDText :=
+  mdBanner d (mdDeclarations ns (mdLinks es) zero)
+def MDFlowchart (d : MDDir) (ns : MDNodes) (es : MDEdges) (bs : MDText) : Prop :=
+  And (MDValid ns es) (Eq MDText (mdDocument d ns es) bs)
+
+# Auxiliary writers commute with an arbitrary additional suffix.
+theorem md_digits_cat : forall (ds : MDDigits) (t u : MDText),
+    Eq MDText (mdWriteDigits ds (mdCat t u)) (mdCat (mdWriteDigits ds t) u) :=
+  lind MDDigit (fun (ds : MDDigits) => forall (t u : MDText),
+    Eq MDText (mdWriteDigits ds (mdCat t u)) (mdCat (mdWriteDigits ds t) u))
+    (fun (t u : MDText) => eq_refl (mdCat t u))
+    (fun (d : MDDigit) (xs : MDDigits) (ih : forall (t u : MDText),
+      Eq MDText (mdWriteDigits xs (mdCat t u)) (mdCat (mdWriteDigits xs t) u))
+      (t u : MDText) => ih (mdPut (mdDec d) t) u)
+theorem md_id_cat (i : Nat) (t : MDText) : Eq MDText (mdWriteId i t) (mdCat (mdId i) t) :=
+  @eq_congr MDText MDText (mdWriteDigits (mdDigits i) t) (mdCat (mdWriteDigits (mdDigits i) mdEnd) t)
+    (mdPut (mdLit c110)) (md_digits_cat (mdDigits i) mdEnd t)
+
+theorem md_ink_cat (t : MDText) : forall (xs : List MDInk),
+    Eq MDText (mdWriteInk xs t) (mdCat (map MDInk MDByte mdPrint xs) t) :=
+  lind MDInk (fun (xs : List MDInk) => Eq MDText (mdWriteInk xs t) (mdCat (map MDInk MDByte mdPrint xs) t))
+    (eq_refl t)
+    (fun (a : MDInk) (ys : List MDInk) (ih : Eq MDText (mdWriteInk ys t) (mdCat (map MDInk MDByte mdPrint ys) t)) =>
+      @eq_congr MDText MDText (mdWriteInk ys t) (mdCat (map MDInk MDByte mdPrint ys) t) (mdPut (mdPrint a)) ih)
+
+theorem md_word_cat (w : MDWord) (t : MDText) : Eq MDText (mdWriteWord w t) (mdCat (mdWordText w) t) :=
+  let tail := snd MDInk (List MDInk) w;
+  @eq_congr MDText MDText (mdWriteInk tail t) (mdCat (map MDInk MDByte mdPrint tail) t)
+    (mdPut (mdPrint (fst MDInk (List MDInk) w))) (md_ink_cat t tail)
+
+theorem md_word_span (w : MDWord) (t mid u : MDText) (h : Eq MDText t (mdCat mid u)) :
+    Eq MDText (mdWriteWord w t) (mdCat (mdCat (mdWordText w) mid) u) :=
+  let piece := mdWordText w;
+  @eq_symm MDText (mdCat (mdCat piece mid) u) (mdCat piece (mdCat mid u))
+    (append_assoc MDByte mid u piece) (Eq MDText (mdWriteWord w t))
+    (h (fun (a : MDText) => Eq MDText (mdWriteWord w t) (mdCat piece a)) (md_word_cat w t))
+
+theorem md_more_cat (t : MDText) : forall (ws : List MDWord),
+    Eq MDText (mdWriteMore ws t) (mdCat (flatMap MDWord MDByte mdMoreWord ws) t) :=
+  lind MDWord (fun (ws : List MDWord) =>
+    Eq MDText (mdWriteMore ws t) (mdCat (flatMap MDWord MDByte mdMoreWord ws) t))
+    (eq_refl t)
+    (fun (w : MDWord) (xs : List MDWord) (ih : Eq MDText (mdWriteMore xs t)
+      (mdCat (flatMap MDWord MDByte mdMoreWord xs) t)) =>
+      let mid := flatMap MDWord MDByte mdMoreWord xs;
+      @eq_congr MDText MDText (mdWriteWord w (mdWriteMore xs t)) (mdCat (mdCat (mdWordText w) mid) t)
+        (mdPut c32) (md_word_span w (mdWriteMore xs t) mid t ih))
+
+theorem md_quote (l : MDLabel) (t : MDText) : Eq MDText (mdWriteLabel l t) (mdQuote l t) :=
+  let w := fst MDWord (List MDWord) l;
+  let ws := snd MDWord (List MDWord) l;
+  let u := mdPut c34 t;
+  @eq_congr MDText MDText (mdWriteWord w (mdWriteMore ws u)) (mdCat (mdWords l) u) (mdPut c34)
+    (md_word_span w (mdWriteMore ws u) (flatMap MDWord MDByte mdMoreWord ws) u (md_more_cat u ws))
+
+theorem md_caption (t : MDText) : forall (a : Option MDLabel),
+    Eq MDText (mdWriteCaption a t) (mdEdgeLabel a t) :=
+  optionInd MDLabel (fun (a : Option MDLabel) => Eq MDText (mdWriteCaption a t) (mdEdgeLabel a t))
+    (eq_refl t) (fun (l : MDLabel) =>
+      @eq_congr MDText MDText (mdWriteLabel l (mdPut c124 t)) (mdQuote l (mdPut c124 t))
+        (mdPut c124) (md_quote l (mdPut c124 t)))
+
+# Preserve each row including both endpoint positions, not just its length.
+theorem md_frame (l : MDLabel) (t : MDText) : forall (s : MDShape),
+    Eq MDText (mdPut (mdOpen s) (mdQuote l (mdPut (mdClose s) t))) (mdFramed s l t) :=
+  mdShapeInd (fun (s : MDShape) => Eq MDText
+    (mdPut (mdOpen s) (mdQuote l (mdPut (mdClose s) t))) (mdFramed s l t))
+    (eq_refl (mdFramed mdBox l t)) (eq_refl (mdFramed mdRound l t)) (eq_refl (mdFramed mdDiamond l t))
+theorem md_banner (t : MDText) : forall (d : MDDir), Eq MDText (mdHeader d t) (mdBanner d t) :=
+  mdDirInd (fun (d : MDDir) => Eq MDText (mdHeader d t) (mdBanner d t))
+    (eq_refl (mdBanner mdLR t)) (eq_refl (mdBanner mdRL t))
+    (eq_refl (mdBanner mdTB t)) (eq_refl (mdBanner mdBT t))
+
+theorem md_node_line (i : Nat) (v : MDNode) (t : MDText) :
+    Eq MDText (mdWriteNode i v t) (mdNodeLine i v t) :=
+  let tail := mdPut (mdClose (mdShape v)) (mdPut c10 t);
+  let open := mdPut (mdOpen (mdShape v));
+  let body := open (mdWriteLabel (mdTitle v) tail);
+  md_frame (mdTitle v) (mdPut c10 t) (mdShape v)
+    (fun (s : MDText) => Eq MDText (mdWriteNode i v t) (mdIndent (mdCat (mdId i) s)))
+    (md_quote (mdTitle v) tail
+      (fun (s : MDText) => Eq MDText (mdWriteNode i v t) (mdIndent (mdCat (mdId i) (open s))))
+      (@eq_congr MDText MDText (mdWriteId i body) (mdCat (mdId i) body) mdIndent (md_id_cat i body)))
+
+theorem md_edge_line (e : MDEdge) (t : MDText) : Eq MDText (mdWriteEdge e t) (mdEdgeLine e t) :=
+  let i := mdFrom e;
+  let j := mdTo e;
+  let a := mdCaption e;
+  let rest := mdPut c10 t;
+  let dest := mdPut c32 (mdWriteId j rest);
+  let body := mdArrow (mdWriteCaption a dest);
+  let row := fun (s : MDText) => mdIndent (mdCat (mdId i) (mdArrow s));
+  md_id_cat j rest
+    (fun (z : MDText) => Eq MDText (mdWriteEdge e t) (row (mdEdgeLabel a (mdPut c32 z))))
+    (md_caption dest a (fun (z : MDText) => Eq MDText (mdWriteEdge e t) (row z))
+      (@eq_congr MDText MDText (mdWriteId i body) (mdCat (mdId i) body) mdIndent (md_id_cat i body)))
+
+theorem md_all_nodes (t : MDText) : forall (ns : MDNodes) (i : Nat),
+    Eq MDText (mdWriteNodes ns i t) (mdDeclarations ns t i) :=
+  lind MDNode (fun (ns : MDNodes) => forall (i : Nat),
+    Eq MDText (mdWriteNodes ns i t) (mdDeclarations ns t i))
+    (fun (i : Nat) => eq_refl t)
+    (fun (v : MDNode) (xs : MDNodes) (ih : forall (j : Nat),
+      Eq MDText (mdWriteNodes xs j t) (mdDeclarations xs t j)) (i : Nat) =>
+      let tail := mdWriteNodes xs (succ i) t;
+      ih (succ i) (fun (u : MDText) => Eq MDText (mdWriteNode i v tail) (mdNodeLine i v u))
+        (md_node_line i v tail))
+theorem md_all_edges : forall (es : MDEdges), Eq MDText (mdWriteEdges es) (mdLinks es) :=
+  lind MDEdge (fun (es : MDEdges) => Eq MDText (mdWriteEdges es) (mdLinks es)) (eq_refl mdEnd)
+    (fun (e : MDEdge) (xs : MDEdges) (ih : Eq MDText (mdWriteEdges xs) (mdLinks xs)) =>
+      ih (fun (u : MDText) => Eq MDText (mdWriteEdge e (mdWriteEdges xs)) (mdEdgeLine e u))
+        (md_edge_line e (mdWriteEdges xs)))
+
+theorem md_bytes (d : MDDir) (ns : MDNodes) (es : MDEdges) :
+    Eq MDText (mdHeader d (mdWriteNodes ns zero (mdWriteEdges es))) (mdDocument d ns es) :=
+  let body := mdWriteNodes ns zero (mdWriteEdges es);
+  md_banner (mdDeclarations ns (mdLinks es) zero) d (Eq MDText (mdHeader d body))
+    (@eq_congr MDText MDText body (mdDeclarations ns (mdLinks es) zero) (mdHeader d)
+      (md_all_edges es (fun (t : MDText) => Eq MDText body (mdDeclarations ns t zero))
+        (md_all_nodes (mdWriteEdges es) ns zero)))
+
+# The entry point is both sound and complete. The forward direction rules
+# out partial documents on failure. The reverse rules out rejecting a good
+# graph. This is a theorem about the same mdGenerate that --eval executes.
+theorem md_success (d : MDDir) (ns : MDNodes) (es : MDEdges) (h : Holds (mdCheck ns es)) :
+    Eq (Option MDText) (mdGenerate d ns es) (some MDText (mdDocument d ns es)) :=
+  let emitted := mdHeader d (mdWriteNodes ns zero (mdWriteEdges es));
+  md_bytes d ns es (fun (t : MDText) => Eq (Option MDText) (mdGenerate d ns es) (some MDText t))
+    (pick_t (Option MDText) (mdCheck ns es) (some MDText emitted) (none MDText) h)
+
+theorem md_generate_iff (d : MDDir) (ns : MDNodes) (es : MDEdges) (bs : MDText) :
+    Iff (Eq (Option MDText) (mdGenerate d ns es) (some MDText bs)) (MDFlowchart d ns es bs) :=
+  let out := mdGenerate d ns es;
+  let good := mdDocument d ns es;
+  let result := Eq (Option MDText) out (some MDText bs);
+  let ok := mdCheck ns es;
+  let valid := md_check_iff ns es;
+  iff_intro result (MDFlowchart d ns es bs)
+    (fun (haveResult : result) => bit_cases ok (MDFlowchart d ns es bs)
+      (fun (h : Holds ok) =>
+        @and_intro (MDValid ns es) (Eq MDText good bs)
+          (mp (Holds ok) (MDValid ns es) valid h)
+          (opt_some_inj MDText good bs
+            (md_success d ns es h (fun (o : Option MDText) => Eq (Option MDText) o (some MDText bs)) haveResult)))
+      (fun (h : Same ok no) =>
+        let emitted := mdHeader d (mdWriteNodes ns zero (mdWriteEdges es));
+        opt_none_ne_some MDText bs
+          (pick_f (Option MDText) ok (some MDText emitted) (none MDText) h
+            (fun (o : Option MDText) => Eq (Option MDText) o (some MDText bs)) haveResult)
+          (MDFlowchart d ns es bs)))
+    (fun (spec : MDFlowchart d ns es bs) => spec result
+      (fun (h : MDValid ns es) (exact : Eq MDText good bs) =>
+        exact (fun (t : MDText) => Eq (Option MDText) out (some MDText t))
+          (md_success d ns es (mpr (Holds ok) (MDValid ns es) valid h))))
