@@ -1,0 +1,34 @@
+# Port of Lean reload_run (FormLang/Backend/X64DispatchPlans.lean): the reload
+# competitor body runs from a dlE entry to its end in xticks+2 steps, writes
+# dlW, keeps paging state, r15 and RSP.
+import X64DispatchLowRun
+import X64DispatchPlans
+
+theorem rl_or (nu p1 : Bit) : forall (p2 : Bit), Holds (orB nu (andB p1 p2)) -> Holds (orB nu (andB p1 yes)) :=
+  bitInd (fun (p2 : Bit) => Holds (orB nu (andB p1 p2)) -> Holds (orB nu (andB p1 yes))) (fun (h : Holds (orB nu (andB p1 yes))) => h)
+    (fun (h : Holds (orB nu (andB p1 no))) => bitInd (fun (z : Bit) => Holds (orB z (andB p1 no)) -> Holds (orB z (andB p1 yes)))
+      (fun (k : Holds (orB yes (andB p1 no))) => eq_refl yes)
+      (fun (k : Holds (orB no (andB p1 no))) => bitInd (fun (y : Bit) => Holds (orB no (andB y no)) -> Holds (orB no (andB y yes)))
+        (fun (j : Holds (orB no (andB yes no))) => holds_no j (Holds (orB no (andB yes yes))))
+        (fun (j : Holds (orB no (andB no no))) => holds_no j (Holds (orB no (andB no yes)))) p1 k) nu h)
+theorem rl_andl : forall (a b : Bit), Holds (andB a b) -> Holds a :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (andB a b) -> Holds a) (fun (b : Bit) (h : Holds (andB yes b)) => eq_refl yes) (fun (b : Bit) (h : Holds (andB no b)) => h)
+theorem rl_andr : forall (a b : Bit), Holds (andB a b) -> Holds b :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (andB a b) -> Holds b) (fun (b : Bit) (h : Holds (andB yes b)) => h) (fun (b : Bit) (h : Holds (andB no b)) => holds_no h (Holds b))
+theorem rl_andi (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) :=
+  @eq_subst Bit yes a (fun (z : Bit) => Holds (andB z b)) (@eq_symm Bit a yes ha) hb
+theorem rl_al (w A B nu p1 p2 : Bit) (h : Holds (andB w (andB A (andB B (orB nu (andB p1 p2)))))) : Holds (andB A (andB B (orB nu (andB p1 yes)))) :=
+  rl_andi A (andB B (orB nu (andB p1 yes))) (rl_andl A (andB B (orB nu (andB p1 p2))) (rl_andr w (andB A (andB B (orB nu (andB p1 p2)))) h))
+    (rl_andi B (orB nu (andB p1 yes)) (rl_andl B (orB nu (andB p1 p2)) (rl_andr A (andB B (orB nu (andB p1 p2))) (rl_andr w (andB A (andB B (orB nu (andB p1 p2)))) h)))
+      (rl_or nu p1 p2 (rl_andr B (orB nu (andB p1 p2)) (rl_andr A (andB B (orB nu (andB p1 p2))) (rl_andr w (andB A (andB B (orB nu (andB p1 p2)))) h)))))
+theorem rl_hitf (m : XMSt) (a f : N) (h : HitF m a yes f) : HitF m a no f :=
+  h (HitF m a no f) (fun (e1 : (Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f))) (r1 : And (Eq Bit (orB (notB yes) (dBit f)) yes) (And (Eq Bit (allowed m yes (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a))) =>
+  r1 (HitF m a no f) (fun (e2 : Eq Bit (orB (notB yes) (dBit f)) yes) (r2 : And (Eq Bit (allowed m yes (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a)) =>
+  r2 (HitF m a no f) (fun (e3 : Eq Bit (allowed m yes (wBit f) (uBit f) (pkOf f)) yes) (e4 : (NEq (nadd (fr f) (modP u12 a)) a)) =>
+    @and_intro (Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f)) (And (Eq Bit (orB (notB no) (dBit f)) yes) (And (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a))) e1
+      (@and_intro (Eq Bit (orB (notB no) (dBit f)) yes) (And (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a)) (eq_refl yes)
+        (@and_intro (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a) (rl_al (wBit f) (orB (notB (isUser m)) (uBit f)) (notB (andB (smap m) (andB (notB (isUser m)) (andB (uBit f) (notB (ac m)))))) (notB (uBit f)) (notB (bitAt (twice (val (pkOf f))) (pkru m))) (notB (bitAt (succ (twice (val (pkOf f)))) (pkru m))) e3) e4)))))
+theorem rl_read (m : XMSt) (a : N) (h : Hit m a yes) : Hit m a no :=
+  h (Hit m a no) (fun (lo : Eq Bit (xle KBASE a) no) (ex : Ex N (HitF m a yes)) =>
+    @and_intro (Eq Bit (xle KBASE a) no) (Ex N (HitF m a no)) lo
+      (ex (Ex N (HitF m a no)) (fun (f : N) (hf : HitF m a yes f) => ex_intro (HitF m a no) f (rl_hitf m a f hf))))
