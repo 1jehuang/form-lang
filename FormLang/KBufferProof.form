@@ -9,9 +9,9 @@ import KBootArith
 # Job: Lean's Fin 65536 is any Nat j here (stronger for refines/contract).
 # PROVED: refines (kb_refines, also termination), contract (kb_contract),
 #   disjoint (kb_disjoint), bounded ownership half (kb_bounded),
-#   separation (kb_separation).
-# OPEN in Form: bounded's 65536*272 address bound, disabled, refund_disable,
-#   packed, read_byte, write_byte, prefix_safe.
+#   separation (kb_separation), disabled (kb_disabled), refund_disable
+#   (kb_refund_disable).
+# OPEN in Form: bounded's 65536*272 address bound, packed, read_byte, write_byte, prefix_safe.
 # Mutants: kbRelease clearing the row to one is rejected at kbB1. kbOwn
 #   widened from kb34 to kb256 words is rejected at kb_disjoint.
 
@@ -409,3 +409,108 @@ theorem kb_separation (j k : Nat) (s t : MSt) (c : Cost)
   @eq_trans Nat (smem t w) (kbpM (kbSpec j s) w) (smem s w)
     (@eq_congr KBP Nat (kbp (sregs t kc16) (smem t)) (kbSpec j s) (fun (p : KBP) => kbpM p w) (kb_contract j s t c run))
     (kb_frame j w s (kb_disjoint j k w ne peer))
+
+# ---------------------------------------------------------------------------
+# Lean disabled and refund_disable.
+theorem kb_inj (r r2 : Nat) (m m2 : Nat -> Nat) (e : Eq KBP (kbp r m) (kbp r2 m2)) : And (Eq Nat r r2) (Eq (Nat -> Nat) m m2) :=
+  @and_intro (Eq Nat r r2) (Eq (Nat -> Nat) m m2) (@eq_congr KBP Nat (kbp r m) (kbp r2 m2) kbpR e) (@eq_congr KBP (Nat -> Nat) (kbp r m) (kbp r2 m2) kbpM e)
+theorem kb_run_spec (j : Nat) (s t : MSt) (c : Cost) (run : Steps (kbCode j) (ofNat zero) s (ofNat (ilen (kbCode j))) t c) (X : KBP)
+    (e : Eq KBP (kbSpec j s) X) : Eq KBP (kbp (sregs t kc16) (smem t)) X :=
+  @eq_trans KBP (kbp (sregs t kc16) (smem t)) (kbSpec j s) X (kb_contract j s t c run) e
+theorem kb_disabled (j : Nat) (s t : MSt) (c : Cost) (run : Steps (kbCode j) (ofNat zero) s (ofNat (ilen (kbCode j))) t c)
+    (off : Eq Nat (smem s (kbRow j)) zero) : And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s)) :=
+  kb_inj (sregs t kc16) zero (smem t) (smem s) (kb_run_spec j s t c run (kbp zero (smem s))
+    (pick_t KBP (beq (smem s (kbRow j)) zero) (kbp zero (smem s)) (kbS2 j s) (@beq_zero_yes (smem s (kbRow j)) off)))
+def KBBad : MSt -> Prop := fun (s : MSt) => Or (Le kb256 (sregs s one))
+  (Or (Lt one (sregs s zero)) (And (Eq Nat (sregs s zero) one) (Le kb256 (sregs s two))))
+def KBRefund : Nat -> MSt -> MSt -> Prop := fun (j : Nat) (s t : MSt) =>
+  And (Eq Nat (sregs t kc16) zero) (And (Eq Nat (smem t (kbRow j)) zero)
+  (And (Eq Nat (smem t (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))))
+  (forall (w : Nat), Not (Eq Nat w (kbRow j)) -> Not (Eq Nat w (add (kbRow j) one)) -> Eq Nat (smem t w) (smem s w))))
+theorem kb_beq_lt (a b : Nat) (h : Lt a b) : Same (beq b a) no :=
+  bit_cases (beq b a) (Same (beq b a) no)
+    (fun (y : Same (beq b a) yes) => lt_irrefl a (Same (beq b a) no) (@eq_subst Nat b a (fun (z : Nat) => Lt a z) (beq_sound b a y) h))
+    (fun (n : Same (beq b a) no) => n)
+theorem kb_beq_gt (a b : Nat) (h : Lt a b) : Same (beq a b) no :=
+  bit_cases (beq a b) (Same (beq a b) no)
+    (fun (y : Same (beq a b) yes) => lt_irrefl a (Same (beq a b) no) (@eq_subst Nat b a (fun (z : Nat) => Lt a z) (@eq_symm Nat a b (beq_sound a b y)) h))
+    (fun (n : Same (beq a b) no) => n)
+theorem kb_spec_rel (j : Nat) (s : MSt) (on : Same (beq (smem s (kbRow j)) zero) no) (bad : KBBad s) :
+    Eq KBP (kbSpec j s) (kbp zero (kbRelease j (smem s))) :=
+  @eq_trans KBP (kbSpec j s) (kbS2 j s) (kbp zero (kbRelease j (smem s))) (kb_s1 j s on)
+    (bit_cases (leb kb256 (sregs s one)) (Eq KBP (kbS2 j s) (kbp zero (kbRelease j (smem s))))
+      (fun (h2 : Same (leb kb256 (sregs s one)) yes) => pick_t KBP (leb kb256 (sregs s one)) (kbp zero (kbRelease j (smem s))) (kbS3 j s) h2)
+      (fun (h2 : Same (leb kb256 (sregs s one)) no) =>
+        @eq_trans KBP (kbS2 j s) (kbS3 j s) (kbp zero (kbRelease j (smem s)))
+          (pick_f KBP (leb kb256 (sregs s one)) (kbp zero (kbRelease j (smem s))) (kbS3 j s) h2)
+          (bad (Eq KBP (kbS3 j s) (kbp zero (kbRelease j (smem s))))
+            (fun (b1 : Le kb256 (sregs s one)) => bit_no_not (leb kb256 (sregs s one)) h2 b1 (Eq KBP (kbS3 j s) (kbp zero (kbRelease j (smem s)))))
+            (fun (b23 : Or (Lt one (sregs s zero)) (And (Eq Nat (sregs s zero) one) (Le kb256 (sregs s two)))) =>
+              b23 (Eq KBP (kbS3 j s) (kbp zero (kbRelease j (smem s))))
+                (fun (b2 : Lt one (sregs s zero)) =>
+                  @eq_trans KBP (kbS3 j s) (kbS4 j s) (kbp zero (kbRelease j (smem s)))
+                    (kb_s3 j s (kb_beq_lt zero (sregs s zero) (le_trans one two (sregs s zero) (le_succ one) b2)))
+                    (pick_f KBP (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256))
+                      (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbp zero (kbRelease j (smem s)))
+                      (kb_and_n (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256) (kb_beq_lt one (sregs s zero) b2))))
+                (fun (b3 : And (Eq Nat (sregs s zero) one) (Le kb256 (sregs s two))) =>
+                  @eq_trans KBP (kbS3 j s) (kbS4 j s) (kbp zero (kbRelease j (smem s)))
+                    (kb_s3 j s (@eq_subst Nat one (sregs s zero) (fun (z : Nat) => Same (beq z zero) no)
+                      (@eq_symm Nat (sregs s zero) one (@and_left (Eq Nat (sregs s zero) one) (Le kb256 (sregs s two)) b3)) (eq_refl no)))
+                    (pick_f KBP (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256))
+                      (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbp zero (kbRelease j (smem s)))
+                      (kb_and_y (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256) no
+                        (beq_complete (sregs s zero) one (@and_left (Eq Nat (sregs s zero) one) (Le kb256 (sregs s two)) b3))
+                        (kb_tr (leb (succ (sregs s two)) kb256) (notB (leb kb256 (sregs s two))) no (kb_lt_not kb256 (sregs s two))
+                          (@eq_congr Bit Bit (leb kb256 (sregs s two)) yes notB (@and_right (Eq Nat (sregs s zero) one) (Le kb256 (sregs s two)) b3))))))))))
+theorem kb_mem_eq (f g : Nat -> Nat) (e : Eq (Nat -> Nat) f g) (w : Nat) : Eq Nat (f w) (g w) := @eq_congr (Nat -> Nat) Nat f g (fun (h : Nat -> Nat) => h w) e
+theorem kb_refund_off (j : Nat) (s t : MSt) (d : And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s)))
+    (off : Eq Nat (smem s (kbRow j)) zero) : KBRefund j s t :=
+  @and_intro (Eq Nat (sregs t kc16) zero) (And (Eq Nat (smem t (kbRow j)) zero)
+  (And (Eq Nat (smem t (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))))
+  (forall (w : Nat), Not (Eq Nat w (kbRow j)) -> Not (Eq Nat w (add (kbRow j) one)) -> Eq Nat (smem t w) (smem s w))))
+  (@and_left (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s)) d)
+  (@and_intro (Eq Nat (smem t (kbRow j)) zero)
+  (And (Eq Nat (smem t (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))))
+  (forall (w : Nat), Not (Eq Nat w (kbRow j)) -> Not (Eq Nat w (add (kbRow j) one)) -> Eq Nat (smem t w) (smem s w)))
+    (@eq_trans Nat (smem t (kbRow j)) (smem s (kbRow j)) zero (kb_mem_eq (smem t) (smem s) (@and_right (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s)) d) (kbRow j)) off)
+  (@and_intro (Eq Nat (smem t (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))))
+  (forall (w : Nat), Not (Eq Nat w (kbRow j)) -> Not (Eq Nat w (add (kbRow j) one)) -> Eq Nat (smem t w) (smem s w))
+    (@eq_trans Nat (smem t (add (kbRow j) one)) (smem s (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j)))
+      (kb_mem_eq (smem t) (smem s) (@and_right (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s)) d) (add (kbRow j) one))
+      (@eq_congr Nat Nat zero (smem s (kbRow j)) (fun (z : Nat) => add (smem s (add (kbRow j) one)) z) (@eq_symm Nat (smem s (kbRow j)) zero off)))
+    (fun (w : Nat) (a : Not (Eq Nat w (kbRow j))) (b : Not (Eq Nat w (add (kbRow j) one))) =>
+      kb_mem_eq (smem t) (smem s) (@and_right (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s)) d) w)))
+theorem kb_refund_on (j : Nat) (s t : MSt) (d : And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (kbRelease j (smem s)))) : KBRefund j s t :=
+  @and_intro (Eq Nat (sregs t kc16) zero) (And (Eq Nat (smem t (kbRow j)) zero)
+  (And (Eq Nat (smem t (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))))
+  (forall (w : Nat), Not (Eq Nat w (kbRow j)) -> Not (Eq Nat w (add (kbRow j) one)) -> Eq Nat (smem t w) (smem s w))))
+  (@and_left (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (kbRelease j (smem s))) d)
+  (@and_intro (Eq Nat (smem t (kbRow j)) zero)
+  (And (Eq Nat (smem t (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))))
+  (forall (w : Nat), Not (Eq Nat w (kbRow j)) -> Not (Eq Nat w (add (kbRow j) one)) -> Eq Nat (smem t w) (smem s w)))
+    (@eq_trans Nat (smem t (kbRow j)) (kbRelease j (smem s) (kbRow j)) zero
+      (kb_mem_eq (smem t) (kbRelease j (smem s)) (@and_right (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (kbRelease j (smem s))) d) (kbRow j))
+      (pick_t Nat (beq (kbRow j) (kbRow j)) zero (upd (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) (kbRow j)) (beq_refl (kbRow j))))
+  (@and_intro (Eq Nat (smem t (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))))
+  (forall (w : Nat), Not (Eq Nat w (kbRow j)) -> Not (Eq Nat w (add (kbRow j) one)) -> Eq Nat (smem t w) (smem s w))
+    (@eq_trans Nat (smem t (add (kbRow j) one)) (kbRelease j (smem s) (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j)))
+      (kb_mem_eq (smem t) (kbRelease j (smem s)) (@and_right (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (kbRelease j (smem s))) d) (add (kbRow j) one))
+      (@eq_trans Nat (kbRelease j (smem s) (add (kbRow j) one)) (upd (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j)))
+        (pick_f Nat (beq (kbRow j) (add (kbRow j) one)) zero (upd (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) (add (kbRow j) one))
+          (kb_beq_gt (kbRow j) (add (kbRow j) one) (le_refl (succ (kbRow j)))))
+        (pick_t Nat (beq (add (kbRow j) one) (add (kbRow j) one)) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) (smem s (add (kbRow j) one)) (beq_refl (add (kbRow j) one)))))
+    (fun (w : Nat) (a : Not (Eq Nat w (kbRow j))) (b : Not (Eq Nat w (add (kbRow j) one))) =>
+      @eq_trans Nat (smem t w) (kbRelease j (smem s) w) (smem s w)
+        (kb_mem_eq (smem t) (kbRelease j (smem s)) (@and_right (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (kbRelease j (smem s))) d) w)
+        (@eq_trans Nat (kbRelease j (smem s) w) (upd (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) w) (smem s w)
+          (kb_upd_miss (upd (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j)))) (kbRow j) zero w a)
+          (kb_upd_miss (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) w b)))))
+theorem kb_refund_disable (j : Nat) (s t : MSt) (c : Cost) (run : Steps (kbCode j) (ofNat zero) s (ofNat (ilen (kbCode j))) t c)
+    (bad : KBBad s) : KBRefund j s t :=
+  bit_cases (beq (smem s (kbRow j)) zero) (KBRefund j s t)
+    (fun (off : Same (beq (smem s (kbRow j)) zero) yes) =>
+      kb_refund_off j s t (kb_disabled j s t c run (beq_sound (smem s (kbRow j)) zero off)) (beq_sound (smem s (kbRow j)) zero off))
+    (fun (on : Same (beq (smem s (kbRow j)) zero) no) =>
+      kb_refund_on j s t (kb_inj (sregs t kc16) zero (smem t) (kbRelease j (smem s))
+        (kb_run_spec j s t c run (kbp zero (kbRelease j (smem s))) (kb_spec_rel j s on bad))))
