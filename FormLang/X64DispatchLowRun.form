@@ -1,0 +1,58 @@
+# Port of FormLang/Backend/X64DispatchLow.lean `run`/`execute`/`paired` (in progress).
+# Encoding: Lean byte address 8*r with r15 = 0 is here the lea address
+# r15 + 8*r (no base hypothesis: the claim holds for every base). Lean's Nat
+# memory respects value equality; X86Mem is N -> N, so Entry carries MR.
+import X64DispatchLow
+import X64DispatchRun
+
+def MR : X86Mem -> Prop := fun (f : X86Mem) => forall (x y : N), NEq x y -> Eq N (f x) (f y)
+def dlA : XSt -> N -> N := fun (t : XSt) (r : N) => nadd (xr t dq15) (nmul N8 (xr t r))
+def dlE : XSt -> Prop := fun (t : XSt) => And (Not (Eq Nat (val (xr t dq6)) (val (xr t dq7))))
+  (And (Hit (xm t) (dlA t dq7) yes) (And (Hit (xm t) (dlA t dq6) no) (And (Hit (xm t) (dlA t dq1) yes) (MR (mmem (xm t))))))
+def ds1 : XSt -> XSt := fun (t : XSt) => xset t dq14 (dlA t dq7)
+def ds2 : XSt -> XSt := fun (t : XSt) => DlSt (ds1 t) (dlA t dq7) (phys (xm (ds1 t)) (dlA t dq7)) (xr t dq2)
+def ds3 : XSt -> XSt := fun (t : XSt) => xset (ds2 t) dq14 (dlA t dq6)
+def ds4 : XSt -> XSt := fun (t : XSt) => DlLd (ds3 t) (dlA t dq6) (phys (xm (ds3 t)) (dlA t dq6)) nz
+def ds5 : XSt -> XSt := fun (t : XSt) => xexec1 (xtest nz) (ds4 t)
+def ds6 : XSt -> XSt := fun (t : XSt) => xset (ds5 t) dq14 (dlA t dq1)
+def ds7 : N -> XSt -> XSt := fun (r : N) (t : XSt) => DlSt (ds6 t) (dlA t dq1) (phys (xm (ds6 t)) (dlA t dq1)) (xr (ds6 t) r)
+
+theorem xs_stepE {P : XL} {pc : Int} {t t1 : XSt} {i : XI} {pc1 pc2 : Int} {t2 : XSt} {n : Nat}
+    (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (he : Eq XSt (xexec1 i t) t1) (h : XSteps P pc1 t1 pc2 t2 n) :
+    XSteps P pc t pc2 t2 (succ n) :=
+  @xs_step P pc t i pc1 pc2 t2 n hf hn (@eq_subst XSt t1 (xexec1 i t) (fun (z : XSt) => XSteps P pc1 z pc2 t2 n) (@eq_symm XSt (xexec1 i t) t1 he) h)
+theorem st_s1 (t : XSt) : Stable t (ds1 t) :=
+  @stable_i t (ds1 t) (eq_refl (tlb (xm t))) (eq_refl (cr3 (xm t))) (eq_refl (cpl (xm t))) (eq_refl (smap (xm t))) (eq_refl (ac (xm t))) (eq_refl (pkru (xm t)))
+theorem st_s3 (t : XSt) : Stable t (ds3 t) :=
+  @stable_i t (ds3 t) (eq_refl (tlb (xm t))) (eq_refl (cr3 (xm t))) (eq_refl (cpl (xm t))) (eq_refl (smap (xm t))) (eq_refl (ac (xm t))) (eq_refl (pkru (xm t)))
+theorem st_s6 (t : XSt) : Stable t (ds6 t) :=
+  @stable_i t (ds6 t) (eq_refl (tlb (xm t))) (eq_refl (cr3 (xm t))) (eq_refl (cpl (xm t))) (eq_refl (smap (xm t))) (eq_refl (ac (xm t))) (eq_refl (pkru (xm t)))
+theorem st_s7 (r : N) (t : XSt) : Stable t (ds7 r t) :=
+  @stable_i t (ds7 r t) (eq_refl (tlb (xm t))) (eq_refl (cr3 (xm t))) (eq_refl (cpl (xm t))) (eq_refl (smap (xm t))) (eq_refl (ac (xm t))) (eq_refl (pkru (xm t)))
+theorem e_s2 (t : XSt) (h : Hit (xm t) (dlA t dq7) yes) : Eq XSt (xexec1 (xst dq14 dq2) (ds1 t)) (ds2 t) :=
+  store_p (ds1 t) dq14 dq2 (dlA t dq7) (eq_refl (dlA t dq7)) (@stable_hit t (ds1 t) (dlA t dq7) yes (st_s1 t) h)
+theorem e_s4 (t : XSt) (h : Hit (xm t) (dlA t dq6) no) : Eq XSt (xexec1 (xld nz dq14) (ds3 t)) (ds4 t) :=
+  load_p (ds3 t) dq14 nz (dlA t dq6) (eq_refl (dlA t dq6)) (@stable_hit t (ds3 t) (dlA t dq6) no (st_s3 t) h)
+theorem e_s7 (r : N) (t : XSt) (h : Hit (xm t) (dlA t dq1) yes) : Eq XSt (xexec1 (xst dq14 r) (ds6 t)) (ds7 r t) :=
+  store_p (ds6 t) dq14 r (dlA t dq1) (eq_refl (dlA t dq1)) (@stable_hit t (ds6 t) (dlA t dq1) yes (st_s6 t) h)
+theorem run5 (t : XSt) (hc : Hit (xm t) (dlA t dq7) yes) (hp : Hit (xm t) (dlA t dq6) no) (pc2 : Int) (t2 : XSt) (n : Nat) (h : XSteps dImage (ofNat five) (ds5 t) pc2 t2 n) :
+    XSteps dImage (ofNat zero) t pc2 t2 (succ (succ (succ (succ (succ n))))) :=
+  @xs_stepE dImage (ofNat zero) t (ds1 t) (xleaS dq14 dq15 dq7) (ofNat one) pc2 t2 (succ (succ (succ (succ n)))) (eq_refl (oxsome (xleaS dq14 dq15 dq7))) (eq_refl (oisome (ofNat one))) (eq_refl (ds1 t))
+  (@xs_stepE dImage (ofNat one) (ds1 t) (ds2 t) (xst dq14 dq2) (ofNat two) pc2 t2 (succ (succ (succ n))) (eq_refl (oxsome (xst dq14 dq2))) (eq_refl (oisome (ofNat two))) (e_s2 t hc)
+  (@xs_stepE dImage (ofNat two) (ds2 t) (ds3 t) (xleaS dq14 dq15 dq6) (ofNat three) pc2 t2 (succ (succ n)) (eq_refl (oxsome (xleaS dq14 dq15 dq6))) (eq_refl (oisome (ofNat three))) (eq_refl (ds3 t))
+  (@xs_stepE dImage (ofNat three) (ds3 t) (ds4 t) (xld nz dq14) (ofNat four) pc2 t2 (succ n) (eq_refl (oxsome (xld nz dq14))) (eq_refl (oisome (ofNat four))) (e_s4 t hp)
+  (@xs_stepE dImage (ofNat four) (ds4 t) (ds5 t) (xtest nz) (ofNat five) pc2 t2 n (eq_refl (oxsome (xtest nz))) (eq_refl (oisome (ofNat five))) (eq_refl (ds5 t)) h))))
+theorem jz_next (s : XSt) (b : Bit) (hz : Eq Bit (xzf s) b) : Eq OI (next (xjz (ofNat four)) (ofNat five) s) (oisome (intAdd (ofNat five) (pick Int b (ofNat four) ione))) :=
+  @eq_subst Bit b (xzf s) (fun (z : Bit) => Eq OI (omap (intAdd (ofNat five)) (oisome (pick Int z (ofNat four) ione))) (oisome (intAdd (ofNat five) (pick Int b (ofNat four) ione))))
+    (@eq_symm Bit (xzf s) b hz) (eq_refl (oisome (intAdd (ofNat five) (pick Int b (ofNat four) ione))))
+theorem tail_z (t : XSt) (hd : Hit (xm t) (dlA t dq1) yes) (hz : Eq Bit (xzf (ds5 t)) yes) : XSteps dImage (ofNat five) (ds5 t) (ofNat d11) (ds7 dq2 t) three :=
+  @xs_stepE dImage (ofNat five) (ds5 t) (ds5 t) (xjz (ofNat four)) (ofNat (add eight one)) (ofNat d11) (ds7 dq2 t) two (eq_refl (oxsome (xjz (ofNat four)))) (jz_next (ds5 t) yes hz) (eq_refl (ds5 t))
+  (@xs_stepE dImage (ofNat (add eight one)) (ds5 t) (ds6 t) (xleaS dq14 dq15 dq1) (ofNat (add eight two)) (ofNat d11) (ds7 dq2 t) one (eq_refl (oxsome (xleaS dq14 dq15 dq1))) (eq_refl (oisome (ofNat (add eight two)))) (eq_refl (ds6 t))
+  (@xs_stepE dImage (ofNat (add eight two)) (ds6 t) (ds7 dq2 t) (xst dq14 dq2) (ofNat d11) (ofNat d11) (ds7 dq2 t) zero (eq_refl (oxsome (xst dq14 dq2))) (eq_refl (oisome (ofNat d11))) (e_s7 dq2 t hd)
+    (xs_refl dImage (ofNat d11) (ds7 dq2 t))))
+theorem tail_n (t : XSt) (hd : Hit (xm t) (dlA t dq1) yes) (hz : Eq Bit (xzf (ds5 t)) no) : XSteps dImage (ofNat five) (ds5 t) (ofNat d11) (ds7 nz t) four :=
+  @xs_stepE dImage (ofNat five) (ds5 t) (ds5 t) (xjz (ofNat four)) (ofNat six) (ofNat d11) (ds7 nz t) three (eq_refl (oxsome (xjz (ofNat four)))) (jz_next (ds5 t) no hz) (eq_refl (ds5 t))
+  (@xs_stepE dImage (ofNat six) (ds5 t) (ds6 t) (xleaS dq14 dq15 dq1) (ofNat seven) (ofNat d11) (ds7 nz t) two (eq_refl (oxsome (xleaS dq14 dq15 dq1))) (eq_refl (oisome (ofNat seven))) (eq_refl (ds6 t))
+  (@xs_stepE dImage (ofNat seven) (ds6 t) (ds7 nz t) (xst dq14 nz) (ofNat eight) (ofNat d11) (ds7 nz t) one (eq_refl (oxsome (xst dq14 nz))) (eq_refl (oisome (ofNat eight))) (e_s7 nz t hd)
+  (@xs_stepE dImage (ofNat eight) (ds7 nz t) (ds7 nz t) (xjmp (ofNat three)) (ofNat d11) (ofNat d11) (ds7 nz t) zero (eq_refl (oxsome (xjmp (ofNat three)))) (eq_refl (oisome (ofNat d11))) (eq_refl (ds7 nz t))
+    (xs_refl dImage (ofNat d11) (ds7 nz t)))))
