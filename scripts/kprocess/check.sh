@@ -20,12 +20,14 @@ sed -i "s/$from/\186)/" "$mut/KProcessEmit.form"
 if ./form --check "$mut/KProcessEmit.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kpimg_g failed type checking' "$mut/log"
 rm -rf -- "$mut"
-# Legacy Lean cross-check, OPEN in Form: the KClone/KStore/KPacket/KOwnedMap
-# images and every relocatable (.o). The proc_*.bin images must equal the
+# Legacy Lean cross-check, OPEN in Form: every relocatable (.o). All twelve
+# .bin images (proc_* here, the rest from scripts/kobj) must equal the
 # Form-evaluated ones byte for byte and are then replaced by them.
 lake env lean --run scripts/kprocess/Emit.lean "$d/reference"
 mkdir "$d/form-ref"
 python3 -B scripts/kprocess/reference.py "$d/form-ref"
+bash scripts/kobj/check.sh >/dev/null
+python3 -B scripts/kobj/reference.py "$d/form-ref"
 for bin in "$d"/form-ref/*.bin; do cmp "$bin" "$d/reference/${bin##*/}"; done
 mv "$d"/form-ref/*.bin "$d/reference/"
 python3 -B scripts/kprocess/objects.py "$d"
