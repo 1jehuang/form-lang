@@ -474,6 +474,11 @@ GATES = [
      # One emitted word is changed.
      'def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC60)', 'def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC17)',
      'kaimg_g'),
+    ('KAdmissionSafe',
+     ['kaReject','kaTransition_homed','kaArena_bounds','ka_committed','kaMachine_safe'],
+     # The arena size is changed from 720960 to 720961.
+     'def kaArenaN : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1', 'def kaArenaN : N := (n1 (n0 (n0 (n0 (n0 (n0 (n1',
+     'kaArena_bounds'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
