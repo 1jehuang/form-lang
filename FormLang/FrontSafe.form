@@ -1,0 +1,312 @@
+# Port of FormLang/Stage2/FrontSafe.lean: streaming serialization after source
+# admission, as a safe structural run (FrontSafeLink `FslRun`). Also ports the
+# lexer facts of Stage2/Resource.lean it uses (lex_acc_bound, the streamed
+# length bound) and Validated.WordsFit.
+import FrontArith
+import FrontMachineCorrect
+
+# ---------------------------------------------------------------------------
+# Validated.WordsFit: every numeral token is below W.
+def fsfTokOK : Nat -> fsTok -> Prop := fun (W : Nat) => fsTokRec (fun (t : fsTok) => Prop) (fun (k : fsKw) => Truth) (fun (n : Nat) => Lt n W)
+def fsfWF : Nat -> fsTL -> Prop := fun (W : Nat) => lrec fsTok (fun (l : fsTL) => Prop) Truth (fun (t : fsTok) (ts : fsTL) (r : Prop) => And (fsfTokOK W t) r)
+def fsfWordsFit : NList -> Prop := fun (cs : NList) => fsfWF fslW (fsLex cs)
+theorem fsf_wf_r (W : Nat) (b : fsTL) : forall (a : fsTL), fsfWF W (fsTapp a b) -> fsfWF W b :=
+  lind fsTok (fun (a : fsTL) => fsfWF W (fsTapp a b) -> fsfWF W b) (fun (h : fsfWF W b) => h)
+    (fun (t : fsTok) (a : fsTL) (ih : fsfWF W (fsTapp a b) -> fsfWF W b) (h : And (fsfTokOK W t) (fsfWF W (fsTapp a b))) =>
+      ih (@and_right (fsfTokOK W t) (fsfWF W (fsTapp a b)) h))
+
+theorem fsf_le_d10 (a : Nat) : Le a (fmD10 a) :=
+  le_trans a (add a a) (fmD10 a) (le_add_r a a)
+    (le_trans (add a a) (add (add a a) (add a a)) (fmD10 a) (le_add_r (add a a) (add a a))
+      (le_trans (add (add a a) (add a a)) (add (add (add a a) (add a a)) (add (add a a) (add a a))) (fmD10 a)
+        (le_add_r (add (add a a) (add a a)) (add (add a a) (add a a)))
+        (le_add_r (add (add (add a a) (add a a)) (add (add a a) (add a a))) (add a a))))
+
+# Resource.lex_acc_bound: a pending accumulator is at most the next numeral.
+def FsfAB : Nat -> NList -> Prop := fun (W : Nat) (cs : NList) => forall (a : Nat), fsfWF W (fsLexGo cs (some Nat a)) -> Lt a W
+def FsfABb : Nat -> Nat -> NList -> Nat -> Bit -> Prop := fun (W c : Nat) (t : NList) (a : Nat) (b : Bit) =>
+  fsfWF W (fsLexStep b c (fsLexGo t) (some Nat a)) -> Lt a W
+theorem fsf_acc_bound (W : Nat) : forall (cs : NList), FsfAB W cs :=
+  fsNInd (FsfAB W)
+    (fun (a : Nat) (h : And (Lt a W) Truth) => @and_left (Lt a W) Truth h)
+    (fun (c : Nat) (t : NList) (ih : FsfAB W t) (a : Nat) =>
+      bitInd (FsfABb W c t a)
+        (fun (h : fsfWF W (fsLexGo t (fsDigAcc (some Nat a) c))) =>
+          le_trans (succ a) (succ (add (mul a ten) (natSub c fsN48))) W
+            (@eq_subst Nat (fmD10 a) (mul a ten) (fun (z : Nat) => Le a (add z (natSub c fsN48)))
+              (@eq_symm Nat (mul a ten) (fmD10 a) (fm_ten a))
+              (le_trans a (fmD10 a) (add (fmD10 a) (natSub c fsN48)) (fsf_le_d10 a) (le_add_r (fmD10 a) (natSub c fsN48))))
+            (ih (add (mul a ten) (natSub c fsN48)) h))
+        (fun (h : And (Lt a W) (fsfWF W (fsTapp (fsKwL c) (fsLexGo t (none Nat))))) =>
+          @and_left (Lt a W) (fsfWF W (fsTapp (fsKwL c) (fsLexGo t (none Nat)))) h)
+        (fsIsDigit c))
+
+# FrontSafe.next_words.
+def FsfNW : Nat -> Nat -> NList -> fsON -> fsX -> Bit -> Prop := fun (W c : Nat) (t : NList) (acc : fsON) (x : fsX) (b : Bit) =>
+  fsfWF W (fsLexStep b c (fsLexGo t) acc) -> fsfWF W (fsLexGo t (fst fsON fsX (fsCharAct b c (pair fsON fsX acc x))))
+theorem fsf_next (W c : Nat) (t : NList) (acc : fsON) (x : fsX) (h : fsfWF W (fsLexGo (cons c t) acc)) :
+    fsfWF W (fsLexGo t (fst fsON fsX (fsCharStep c (pair fsON fsX acc x)))) :=
+  bitInd (FsfNW W c t acc x)
+    (fun (h2 : fsfWF W (fsLexGo t (fsDigAcc acc c))) => h2)
+    (fun (h2 : fsfWF W (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (fsLexGo t (none Nat))))) =>
+      fsf_wf_r W (fsLexGo t (none Nat)) (fsKwL c) (fsf_wf_r W (fsTapp (fsKwL c) (fsLexGo t (none Nat))) (fsFlushL acc) h2))
+    (fsIsDigit c) h
+
+# The digit accumulation fits (FrontSafe `digit`, via lex_acc_bound).
+def FsfDG : Nat -> Nat -> NList -> fsON -> Bit -> Prop := fun (W c : Nat) (t : NList) (acc : fsON) (b : Bit) =>
+  Holds b -> fsfWF W (fsLexStep b c (fsLexGo t) acc) -> Lt (add (mul (fsGetD0 acc) ten) (natSub c fsN48)) W
+theorem fsf_digit (W c : Nat) (t : NList) (acc : fsON) (hd : Holds (fsIsDigit c)) (h : fsfWF W (fsLexGo (cons c t) acc)) :
+    Lt (add (mul (fsGetD0 acc) ten) (natSub c fsN48)) W :=
+  bitInd (FsfDG W c t acc)
+    (fun (y : Holds yes) (h2 : fsfWF W (fsLexGo t (fsDigAcc acc c))) => fsf_acc_bound W t (add (mul (fsGetD0 acc) ten) (natSub c fsN48)) h2)
+    (fun (y : Holds no) (h2 : fsfWF W (fsLexStep no c (fsLexGo t) acc)) => holds_no y (Lt (add (mul (fsGetD0 acc) ten) (natSub c fsN48)) W))
+    (fsIsDigit c) hd h
+
+# Resource.streamed_length: the token transducer only appends.
+theorem fsf_len_app (o v : NList) : Le (fsLen o) (fsLen (kaApp o v)) :=
+  @eq_subst Nat (add (fsLen o) (fsLen v)) (fsLen (kaApp o v)) (fun (z : Nat) => Le (fsLen o) z)
+    (@eq_symm Nat (fsLen (kaApp o v)) (add (fsLen o) (fsLen v)) (fm_len_app o v)) (le_add_r (fsLen o) (fsLen v))
+def FsfPk : NList -> fsX -> fsX -> Bit -> Prop := fun (o : NList) (A B : fsX) (b : Bit) =>
+  Le (fsLen o) (fsLen (fsXOut A)) -> Le (fsLen o) (fsLen (fsXOut B)) -> Le (fsLen o) (fsLen (fsXOut (pick fsX b A B)))
+theorem fsf_step_len (x : fsX) (t : fsTok) : Le (fsLen (fsXOut x)) (fsLen (fsXOut (fsTokStep x t))) :=
+  fmXInd (fun (y : fsX) => Le (fsLen (fsXOut y)) (fsLen (fsXOut (fsTokStep y t))))
+    (fun (K Z : Nat) (o : NList) =>
+      fsTokInd (fun (u : fsTok) => Le (fsLen o) (fsLen (fsXOut (fsTokStep (fsMkX K Z o) u))))
+        (fun (k : fsKw) => fsf_len_app o (fsKwTmpl k))
+        (fun (v : Nat) =>
+          bitInd (FsfPk o (fsMkX zero zero (kaApp o (cons v (fsZeros Z)))) (fsMkX (pred K) Z (kaApp o (cons v nil))))
+            (fun (a : Le (fsLen o) (fsLen (kaApp o (cons v (fsZeros Z))))) (b : Le (fsLen o) (fsLen (kaApp o (cons v nil)))) => a)
+            (fun (a : Le (fsLen o) (fsLen (kaApp o (cons v (fsZeros Z))))) (b : Le (fsLen o) (fsLen (kaApp o (cons v nil)))) => b)
+            (isZero (pred K)) (fsf_len_app o (cons v (fsZeros Z))) (fsf_len_app o (cons v nil)))
+        t)
+    x
+theorem fsf_stream : forall (ts : fsTL) (x : fsX), Le (fsLen (fsXOut x)) (fsLen (fsXOut (fsTokRun ts x))) :=
+  lind fsTok (fun (ts : fsTL) => forall (x : fsX), Le (fsLen (fsXOut x)) (fsLen (fsXOut (fsTokRun ts x))))
+    (fun (x : fsX) => le_refl (fsLen (fsXOut x)))
+    (fun (t : fsTok) (ts : fsTL) (ih : forall (x : fsX), Le (fsLen (fsXOut x)) (fsLen (fsXOut (fsTokRun ts x)))) (x : fsX) =>
+      le_trans (fsLen (fsXOut x)) (fsLen (fsXOut (fsTokStep x t))) (fsLen (fsXOut (fsTokRun ts (fsTokStep x t)))) (fsf_step_len x t) (ih (fsTokStep x t)))
+
+# ---------------------------------------------------------------------------
+# The scan (FrontSafe.scan): from any loop state satisfying the front-end
+# invariant, the loop and the final body run safely and leave `fsSer p` at inn.
+def fsfSmall : NList -> Prop := listRec (fun (l : NList) => Prop) Truth (fun (c : Nat) (t : NList) (r : Prop) => And (Lt c fa32) r)
+def FsfOutX : Nat -> MSt -> fsX -> Prop := fun (inn : Nat) (t : MSt) (y : fsX) =>
+  And (fmAt (smem t) inn (fsXOut y)) (Eq Nat (sregs t two) (add inn (fsLen (fsXOut y))))
+def FsfOut : Nat -> Stmt -> MSt -> Prop := fun (inn : Nat) (p : Stmt) (t : MSt) => FsfOutX inn t (fsX0 (fsSer p))
+def FsfRes : Nat -> Stmt -> MSt -> Prop := fun (inn : Nat) (p : Stmt) (s : MSt) =>
+  Ex MSt (fun (m : MSt) => Ex MSt (fun (t : MSt) => And (FslRun (swhile three fmLoopB) s m) (And (FslRun fmBody m t) (FsfOut inn p t))))
+def FsfSc : Nat -> NList -> Stmt -> NList -> Prop := fun (inn : Nat) (cs0 : NList) (p : Stmt) (rest : NList) =>
+  forall (n : Nat) (s : MSt) (acc : fsON) (x : fsX), FmInvW inn cs0 n s rest acc x -> Le fslLo (sregs s one) ->
+    fsfWF fslW (fsLexGo rest acc) -> fsfSmall rest -> FsfRes inn p s
+
+theorem fsf_res_mk {inn : Nat} {p : Stmt} {s m t : MSt} (a : FslRun (swhile three fmLoopB) s m) (b : FslRun fmBody m t) (o : FsfOut inn p t) : FsfRes inn p s :=
+  @ex_intro MSt (fun (m2 : MSt) => Ex MSt (fun (t2 : MSt) => And (FslRun (swhile three fmLoopB) s m2) (And (FslRun fmBody m2 t2) (FsfOut inn p t2)))) m
+    (@ex_intro MSt (fun (t2 : MSt) => And (FslRun (swhile three fmLoopB) s m) (And (FslRun fmBody m t2) (FsfOut inn p t2))) t
+      (@and_intro (FslRun (swhile three fmLoopB) s m) (And (FslRun fmBody m t) (FsfOut inn p t)) a
+        (@and_intro (FslRun fmBody m t) (FsfOut inn p t) b o)))
+
+# The output cursor never passes inn + |ser p| (Resource.frontend_cursors, last conjunct).
+theorem fsf_cap (inn : Nat) (cs0 : NList) (p : Stmt) (hfin : Eq fsX (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer p)))
+    (room : Lt (add (add inn (fsLen (fsSer p))) eight) fslEnd) (rest : NList) (acc : fsON) (x : fsX) (s : MSt) (hr : FmRep inn acc x s)
+    (hf : Eq fsX (fsFin rest (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil)))) : Lt (add (sregs s two) eight) fslEnd :=
+  hr (Lt (add (sregs s two) eight) fslEnd)
+    (fun (hv : Eq Nat (sregs s four) (fsGetD0 acc)) (hh : Eq Nat (sregs s five) (fmHas acc)) (hk : Eq Nat (sregs s six) (fmXK x))
+        (hz : Eq Nat (sregs s seven) (fmXZ x)) (zle : Le (fmXZ x) one) (h1 : Eq Nat (sregs s eight) one)
+        (hq : Eq Nat (sregs s two) (add inn (fsLen (fsXOut x)))) (ho : fmAt (smem s) inn (fsXOut x)) =>
+      @eq_subst Nat (add inn (fsLen (fsXOut x))) (sregs s two) (fun (z : Nat) => Lt (add z eight) fslEnd) (@eq_symm Nat (sregs s two) (add inn (fsLen (fsXOut x))) hq)
+        (fa_lt_le (add (add inn (fsLen (fsXOut x))) eight) (add (add inn (fsLen (fsSer p))) eight) fslEnd
+          (add_le_add_r (add inn (fsLen (fsXOut x))) (add inn (fsLen (fsSer p)))
+            (add_le_add_l (fsLen (fsXOut x)) (fsLen (fsSer p)) inn
+              (@eq_subst fsX (fsTokRun (fsLexGo rest acc) x) (fsX0 (fsSer p)) (fun (y : fsX) => Le (fsLen (fsXOut x)) (fsLen (fsXOut y)))
+                (@eq_trans fsX (fsTokRun (fsLexGo rest acc) x) (fsFin rest (pair fsON fsX acc x)) (fsX0 (fsSer p))
+                  (@eq_symm fsX (fsFin rest (pair fsON fsX acc x)) (fsTokRun (fsLexGo rest acc) x) (fs_fin_lex rest acc x))
+                  (@eq_trans fsX (fsFin rest (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer p)) hf hfin))
+                (fsf_stream (fsLexGo rest acc) x)))
+            eight)
+          room))
+
+theorem fsf_lt0_32 : Lt zero fa32 := fa_pow_le zero (mul fsN16 two) decide
+
+# The final body: flushing the last numeral at the terminator.
+theorem fsf_last (inn : Nat) (cs0 : NList) (p : Stmt) (hfin : Eq fsX (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer p)))
+    (loinn : Le fslLo inn) (room : Lt (add (add inn (fsLen (fsSer p))) eight) fslEnd) (rest : NList) (acc : fsON) (x : fsX) (s : MSt)
+    (hr : FmRep inn acc x s) (h0 : Eq Nat (sregs s three) zero)
+    (hf : Eq fsX (fsFin nil (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil)))) :
+    And (FslRun fmBody s (fmRun fmBody s)) (FsfOut inn p (fmRun fmBody s)) :=
+  @and_intro (FslRun fmBody s (fmRun fmBody s)) (FsfOut inn p (fmRun fmBody s))
+    (fsl_run_lf fmBody fmYes s
+      (fa_body_std inn acc x s hr loinn
+        (@eq_subst Nat zero (sregs s three) (fun (z : Nat) => Lt z fa32) (@eq_symm Nat (sregs s three) zero h0) fsf_lt0_32)
+        (fsf_cap inn cs0 p hfin room nil acc x s hr hf)
+        (fun (hd : Holds (fsIsDigit (sregs s three))) =>
+          holds_no (@eq_subst Nat (sregs s three) zero (fun (z : Nat) => Holds (fsIsDigit z)) h0 hd)
+            (Lt (add (mul (fsGetD0 acc) ten) (natSub (sregs s three) fsN48)) fslW))))
+    (@eq_subst fsX (fsFin nil (pair fsON fsX acc x)) (fsX0 (fsSer p)) (FsfOutX inn (fmRun fmBody s))
+      (@eq_trans fsX (fsFin nil (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer p)) hf hfin)
+      ((@and_left (FmRep inn (fst fsON fsX (fsCharStep zero (pair fsON fsX acc x))) (snd fsON fsX (fsCharStep zero (pair fsON fsX acc x))) (fmRun fmBody s))
+          (FmFr inn s (fmRun fmBody s)) (fm_body inn zero acc x s hr h0))
+        (FsfOutX inn (fmRun fmBody s) (fsFin nil (pair fsON fsX acc x)))
+        (fun (hv : Eq Nat (sregs (fmRun fmBody s) four) (fsGetD0 (fst fsON fsX (fsCharStep zero (pair fsON fsX acc x)))))
+            (hh : Eq Nat (sregs (fmRun fmBody s) five) (fmHas (fst fsON fsX (fsCharStep zero (pair fsON fsX acc x)))))
+            (hk : Eq Nat (sregs (fmRun fmBody s) six) (fmXK (fsFin nil (pair fsON fsX acc x))))
+            (hz : Eq Nat (sregs (fmRun fmBody s) seven) (fmXZ (fsFin nil (pair fsON fsX acc x)))) (zle : Le (fmXZ (fsFin nil (pair fsON fsX acc x))) one)
+            (h1 : Eq Nat (sregs (fmRun fmBody s) eight) one)
+            (hq : Eq Nat (sregs (fmRun fmBody s) two) (add inn (fsLen (fsXOut (fsFin nil (pair fsON fsX acc x))))))
+            (ho : fmAt (smem (fmRun fmBody s)) inn (fsXOut (fsFin nil (pair fsON fsX acc x)))) =>
+          @and_intro (fmAt (smem (fmRun fmBody s)) inn (fsXOut (fsFin nil (pair fsON fsX acc x))))
+            (Eq Nat (sregs (fmRun fmBody s) two) (add inn (fsLen (fsXOut (fsFin nil (pair fsON fsX acc x)))))) ho hq)))
+
+# ---------------------------------------------------------------------------
+# One loop iteration, keeping the invariant witnesses (fm_step_w with FmInvW).
+theorem fsf_invw_mk {inn : Nat} {cs0 : NList} {n : Nat} {st : MSt} (rest : NList) (acc : fsON) (x : fsX)
+    (a1 : Eq Nat (fsLen rest) n) (a2 : fmNZ rest) (a3 : fmAt (smem st) (sregs st one) (fmTxt rest)) (a4 : Lt (add (sregs st one) (fsLen rest)) inn)
+    (a5 : Eq Nat (sregs st three) (fmHd0 rest)) (a6 : FmRep inn acc x st)
+    (a7 : Eq fsX (fsFin rest (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil)))) : FmInvW inn cs0 n st rest acc x :=
+  fun (R : Prop) (k : Eq Nat (fsLen rest) n -> fmNZ rest -> fmAt (smem st) (sregs st one) (fmTxt rest) -> Lt (add (sregs st one) (fsLen rest)) inn ->
+      Eq Nat (sregs st three) (fmHd0 rest) -> FmRep inn acc x st -> Eq fsX (fsFin rest (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil))) -> R) =>
+    k a1 a2 a3 a4 a5 a6 a7
+theorem fsf_step_w (inn : Nat) (cs : NList) (c : Nat) (t : NList) (acc : fsON) (x : fsX) (st : MSt)
+    (a2 : And (Not (Eq Nat c zero)) (fmNZ t)) (a3 : fmAt (smem st) (sregs st one) (fmTxt (cons c t)))
+    (a4 : Lt (add (sregs st one) (succ (fsLen t))) inn) (hr : FmRep inn acc x st) (a5 : Eq Nat (sregs st three) c)
+    (hf : Eq fsX (fsFin (cons c t) (pair fsON fsX acc x)) (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))))
+    (rB : FmRep inn (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) (fmBd st))
+    (fb1 : Eq Nat (sregs (fmBd st) one) (sregs st one)) (fbm : forall (k : Nat), Lt k inn -> Eq Nat (smem (fmBd st) k) (smem st k)) :
+    FmInvW inn cs (fsLen t) (fmW st) t (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) :=
+  @fsf_invw_mk inn cs (fsLen t) (fmW st) t (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x))
+    (eq_refl (fsLen t)) (@and_right (Not (Eq Nat c zero)) (fmNZ t) a2)
+    (fm_at_shift (smem (fmBd st)) (succ (sregs st one)) (sregs (fmW st) one) (fmTxt t)
+      (@eq_symm Nat (sregs (fmW st) one) (succ (sregs st one)) (fm_w_one inn acc x st (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) rB fb1))
+      (fm_at_frame (fmTxt t) (smem st) (smem (fmBd st)) (succ (sregs st one))
+        (@and_right (Eq Nat (smem st (sregs st one)) c) (fmAt (smem st) (succ (sregs st one)) (fmTxt t)) a3)
+        (fun (k : Nat) (hk : Lt k (add (succ (sregs st one)) (fsLen (fmTxt t)))) =>
+          fbm k (le_trans (succ k) (add (succ (sregs st one)) (fsLen (fmTxt t))) inn hk (fm_bound (sregs st one) inn t a4)))))
+    (@eq_subst Nat (succ (sregs st one)) (sregs (fmW st) one) (fun (z : Nat) => Lt (add z (fsLen t)) inn)
+      (@eq_symm Nat (sregs (fmW st) one) (succ (sregs st one)) (fm_w_one inn acc x st (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) rB fb1))
+      (@eq_subst Nat (add (sregs st one) (succ (fsLen t))) (add (succ (sregs st one)) (fsLen t)) (fun (z : Nat) => Lt z inn)
+        (@eq_symm Nat (add (succ (sregs st one)) (fsLen t)) (add (sregs st one) (succ (fsLen t))) (fm_succ_add (sregs st one) (fsLen t))) a4))
+    (fm_hd_at (smem (fmW st)) (sregs (fmW st) one) t
+      (fm_at_shift (smem (fmBd st)) (succ (sregs st one)) (sregs (fmW st) one) (fmTxt t)
+        (@eq_symm Nat (sregs (fmW st) one) (succ (sregs st one)) (fm_w_one inn acc x st (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) rB fb1))
+        (fm_at_frame (fmTxt t) (smem st) (smem (fmBd st)) (succ (sregs st one))
+          (@and_right (Eq Nat (smem st (sregs st one)) c) (fmAt (smem st) (succ (sregs st one)) (fmTxt t)) a3)
+          (fun (k : Nat) (hk : Lt k (add (succ (sregs st one)) (fsLen (fmTxt t)))) =>
+            fbm k (le_trans (succ k) (add (succ (sregs st one)) (fsLen (fmTxt t))) inn hk (fm_bound (sregs st one) inn t a4))))))
+    rB
+    (@eq_trans fsX (fsFin t (pair fsON fsX (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)))) (fsFin t (fmCS c acc x)) (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil)))
+      (@eq_congr fsSX fsX (pair fsON fsX (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x))) (fmCS c acc x) (fsFin t) (fm_pair_eta (fmCS c acc x)))
+      hf)
+
+
+theorem fsf_e1 (inn : Nat) (acc : fsON) (x : fsX) (st : MSt) (a2 : fsON) (x2 : fsX) (rB : FmRep inn a2 x2 (fmBd st))
+    (fb1 : Eq Nat (sregs (fmBd st) one) (sregs st one)) : Eq Nat (add (sregs (fmBd st) one) (sregs (fmBd st) eight)) (succ (sregs st one)) :=
+  fm_w_one inn acc x st a2 x2 rB fb1
+# Generic in W, E so the checker never unfolds 2^64 (instantiate with fa_b_std).
+theorem fsf_tail_ok (W E : Nat) (u : MSt) (a : Lt (add (sregs u one) (sregs u eight)) W)
+    (b : And (Le fslLo (add (sregs u one) (sregs u eight))) (Lt (add (sregs u one) (sregs u eight)) E)) :
+    fslOKg W E (sseq (fmAdd one one eight) (fmLd three one)) u :=
+  @and_intro (Lt (add (sregs u one) (sregs u eight)) W) (And (Le fslLo (add (sregs u one) (sregs u eight))) (Lt (add (sregs u one) (sregs u eight)) E)) a b
+def FsfTl : Nat -> Nat -> Nat -> Prop := fun (W E z : Nat) => And (Lt z W) (And (Le fslLo z) (Lt z E))
+# The loop body is safe: the body, the pointer increment and the next load.
+theorem fsf_loop_ok {W E B : Nat} (hB : FaB W E B) (inn : Nat) (p : Stmt) (room : Lt (add (add inn (fsLen (fsSer p))) eight) E) (s : MSt) (t : NList)
+    (lo : Le fslLo (sregs s one)) (a4 : Lt (add (sregs s one) (succ (fsLen t))) inn)
+    (e1 : Eq Nat (add (sregs (fmBd s) one) (sregs (fmBd s) eight)) (succ (sregs s one))) (bok : fslOKg W E fmBody s) : fslOKg W E fmLoopB s :=
+  (@eq_subst Nat (succ (sregs s one)) (add (sregs (fmBd s) one) (sregs (fmBd s) eight)) (FsfTl W E)
+      (@eq_symm Nat (add (sregs (fmBd s) one) (sregs (fmBd s) eight)) (succ (sregs s one)) e1)
+      (@and_intro (Lt (succ (sregs s one)) W) (And (Le fslLo (succ (sregs s one))) (Lt (succ (sregs s one)) E))
+        (fa_lt_end_w hB (succ (sregs s one))
+          (le_trans (succ (succ (sregs s one))) inn E (le_trans (succ (succ (sregs s one))) (succ (add (sregs s one) (succ (fsLen t)))) inn (le_add_r (sregs s one) (fsLen t)) a4)
+            (lt_le inn E (fa_lt_le inn (add (add inn (fsLen (fsSer p))) eight) E
+              (le_trans inn (add inn (fsLen (fsSer p))) (add (add inn (fsLen (fsSer p))) eight) (le_add_r inn (fsLen (fsSer p))) (le_add_r (add inn (fsLen (fsSer p))) eight)) room))))
+        (@and_intro (Le fslLo (succ (sregs s one))) (Lt (succ (sregs s one)) E)
+          (le_trans fslLo (sregs s one) (succ (sregs s one)) lo (le_succ (sregs s one)))
+          (le_trans (succ (succ (sregs s one))) inn E (le_trans (succ (succ (sregs s one))) (succ (add (sregs s one) (succ (fsLen t)))) inn (le_add_r (sregs s one) (fsLen t)) a4)
+            (lt_le inn E (fa_lt_le inn (add (add inn (fsLen (fsSer p))) eight) E
+              (le_trans inn (add inn (fsLen (fsSer p))) (add (add inn (fsLen (fsSer p))) eight) (le_add_r inn (fsLen (fsSer p))) (le_add_r (add inn (fsLen (fsSer p))) eight)) room))))))
+    (fslOKg W E fmLoopB s)
+    (fun (sa : Lt (add (sregs (fmBd s) one) (sregs (fmBd s) eight)) W) (sl : And (Le fslLo (add (sregs (fmBd s) one) (sregs (fmBd s) eight))) (Lt (add (sregs (fmBd s) one) (sregs (fmBd s) eight)) E)) =>
+      @and_intro (fslOKg W E fmBody s) (fslOKg W E (sseq (fmAdd one one eight) (fmLd three one)) (fmBd s)) bok (fsf_tail_ok W E (fmBd s) sa sl))
+
+# **FrontSafe.scan**, for every output placement inn >= 0x1200.
+theorem fsf_scan (inn : Nat) (cs0 : NList) (p : Stmt) (hfin : Eq fsX (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer p)))
+    (loinn : Le fslLo inn) (room : Lt (add (add inn (fsLen (fsSer p))) eight) fslEnd) : forall (rest : NList), FsfSc inn cs0 p rest :=
+  fsNInd (FsfSc inn cs0 p)
+    (fun (n : Nat) (s : MSt) (acc : fsON) (x : fsX) (w : FmInvW inn cs0 n s nil acc x) (lo : Le fslLo (sregs s one))
+        (fit : fsfWF fslW (fsLexGo nil acc)) (sm : Truth) =>
+      w (FsfRes inn p s) (fun (a1 : Eq Nat zero n) (a2 : Truth) (a3 : fmAt (smem s) (sregs s one) (fmTxt nil)) (a4 : Lt (add (sregs s one) zero) inn)
+          (a5 : Eq Nat (sregs s three) zero) (hr : FmRep inn acc x s) (hf : Eq fsX (fsFin nil (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil)))) =>
+        (fsf_last inn cs0 p hfin loinn room nil acc x s hr a5 hf) (FsfRes inn p s)
+          (fun (b : FslRun fmBody s (fmRun fmBody s)) (o : FsfOut inn p (fmRun fmBody s)) =>
+            @fsf_res_mk inn p s s (fmRun fmBody s) (@fsl_w_z three fmLoopB s a5) b o)))
+    (fun (c : Nat) (t : NList) (ih : FsfSc inn cs0 p t) (n : Nat) (s : MSt) (acc : fsON) (x : fsX) (w : FmInvW inn cs0 n s (cons c t) acc x)
+        (lo : Le fslLo (sregs s one)) (fit : fsfWF fslW (fsLexGo (cons c t) acc)) (sm : And (Lt c fa32) (fsfSmall t)) =>
+      w (FsfRes inn p s) (fun (a1 : Eq Nat (succ (fsLen t)) n) (a2 : And (Not (Eq Nat c zero)) (fmNZ t)) (a3 : fmAt (smem s) (sregs s one) (fmTxt (cons c t)))
+          (a4 : Lt (add (sregs s one) (succ (fsLen t))) inn) (a5 : Eq Nat (sregs s three) c) (hr : FmRep inn acc x s)
+          (hf : Eq fsX (fsFin (cons c t) (pair fsON fsX acc x)) (fsFin cs0 (pair fsON fsX (none Nat) (fsX0 nil)))) =>
+        (fm_body inn c acc x s hr a5) (FsfRes inn p s)
+          (fun (rB : FmRep inn (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) (fmBd s)) (fB : FmFr inn s (fmBd s)) =>
+            fB (FsfRes inn p s)
+              (fun (fb1 : Eq Nat (sregs (fmBd s) one) (sregs s one))
+                  (fr : And (Eq Nat (sregs (fmBd s) three) (sregs s three)) (forall (k : Nat), Lt k inn -> Eq Nat (smem (fmBd s) k) (smem s k))) =>
+                (ih (fsLen t) (fmW s) (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x))
+                    (fsf_step_w inn cs0 c t acc x s a2 a3 a4 hr a5 hf rB fb1
+                      (@and_right (Eq Nat (sregs (fmBd s) three) (sregs s three)) (forall (k : Nat), Lt k inn -> Eq Nat (smem (fmBd s) k) (smem s k)) fr))
+                    (@eq_subst Nat (succ (sregs s one)) (sregs (fmW s) one) (fun (z : Nat) => Le fslLo z)
+                      (@eq_symm Nat (sregs (fmW s) one) (succ (sregs s one)) (fm_w_one inn acc x s (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) rB fb1))
+                      (le_trans fslLo (sregs s one) (succ (sregs s one)) lo (le_succ (sregs s one))))
+                    (fsf_next fslW c t acc x fit)
+                    (@and_right (Lt c fa32) (fsfSmall t) sm))
+                  (FsfRes inn p s)
+                  (fun (m : MSt) (e : Ex MSt (fun (t0 : MSt) => And (FslRun (swhile three fmLoopB) (fmW s) m) (And (FslRun fmBody m t0) (FsfOut inn p t0)))) =>
+                    e (FsfRes inn p s) (fun (t0 : MSt) (q : And (FslRun (swhile three fmLoopB) (fmW s) m) (And (FslRun fmBody m t0) (FsfOut inn p t0))) =>
+                      q (FsfRes inn p s) (fun (lr : FslRun (swhile three fmLoopB) (fmW s) m) (q2 : And (FslRun fmBody m t0) (FsfOut inn p t0)) =>
+                        q2 (FsfRes inn p s) (fun (b : FslRun fmBody m t0) (o : FsfOut inn p t0) =>
+                          @fsf_res_mk inn p s m t0
+                            (@fsl_w_nz three fmLoopB s (fmW s) m
+                              (fun (h : Eq Nat (sregs s three) zero) => @and_left (Not (Eq Nat c zero)) (fmNZ t) a2 (@eq_trans Nat c (sregs s three) zero (@eq_symm Nat (sregs s three) c a5) h))
+                              (fsl_run_lf fmLoopB fmYes s
+                                (fsf_loop_ok fa_b_std inn p room s t lo a4 (fsf_e1 inn acc x s (fst fsON fsX (fmCS c acc x)) (snd fsON fsX (fmCS c acc x)) rB fb1)
+                                  (fa_body_std inn acc x s hr loinn
+                                    (@eq_subst Nat c (sregs s three) (fun (z : Nat) => Lt z fa32) (@eq_symm Nat (sregs s three) c a5) (@and_left (Lt c fa32) (fsfSmall t) sm))
+                                    (fsf_cap inn cs0 p hfin room (cons c t) acc x s hr hf)
+                                    (fun (hd : Holds (fsIsDigit (sregs s three))) =>
+                                      @eq_subst Nat c (sregs s three) (fun (z : Nat) => Lt (add (mul (fsGetD0 acc) ten) (natSub z fsN48)) fslW) (@eq_symm Nat (sregs s three) c a5)
+                                        (fsf_digit fslW c t acc (@eq_subst Nat (sregs s three) c (fun (z : Nat) => Holds (fsIsDigit z)) a5 hd) fit)))))
+                              lr)
+                            b o))))))))
+
+# ---------------------------------------------------------------------------
+# Initialization and **front_safe**.
+theorem fsf_init_ok (W E txt inn : Nat) (st : MSt) (lo : Le fslLo txt) (hE : Lt txt E) : fslOKg W E (fmInit txt inn) st :=
+  and_intro fslTrue (and_intro fslTrue (and_intro fslTrue (and_intro fslTrue (and_intro fslTrue (and_intro fslTrue (and_intro fslTrue
+    (@and_intro (Le fslLo txt) (Lt txt E) lo hE)))))))
+theorem fsf_init_inv (txt inn : Nat) (cs : NList) (hz : fmNZ cs) (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    FmInvW inn cs (fsLen cs) (fmS0 txt inn st) cs (none Nat) (fsX0 nil) :=
+  @fsf_invw_mk inn cs (fsLen cs) (fmS0 txt inn st) cs (none Nat) (fsX0 nil) (eq_refl (fsLen cs)) hz hin hlen (fm_hd_at (smem st) txt cs hin)
+    (@fm_rep_mk inn (none Nat) (fsX0 nil) (fmS0 txt inn st) (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero) fmLe01 (eq_refl one) (eq_refl inn) truth)
+    (eq_refl (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))))
+def FsfFront : Nat -> Nat -> Stmt -> MSt -> Prop := fun (txt inn : Nat) (p : Stmt) (st : MSt) =>
+  Ex MSt (fun (t : MSt) => And (FslRun (fmFront txt inn) st t) (FsfOut inn p t))
+# **front_safe** for every placement: the admitted source is serialized safely
+# for arbitrary initial RAM and registers, ending with exactly `fsSer p` at inn
+# and the output cursor at inn + |fsSer p|.
+theorem fsf_front_safe_at (txt inn : Nat) (cs : NList) (p : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt p))
+    (fit : fsfWordsFit cs) (hz : fmNZ cs) (small : fsfSmall cs) (lo : Le fslLo txt) (hlen : Lt (add txt (fsLen cs)) inn)
+    (room : Lt (add (add inn (fsLen (fsSer p))) eight) fslEnd) (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) : FsfFront txt inn p st :=
+  (fsf_scan inn cs p (fs_fin_lex_parse cs p hp)
+      (le_trans fslLo txt inn lo (le_trans txt (add txt (fsLen cs)) inn (le_add_r txt (fsLen cs)) (lt_le (add txt (fsLen cs)) inn hlen)))
+      room cs (fsLen cs) (fmS0 txt inn st) (none Nat) (fsX0 nil) (fsf_init_inv txt inn cs hz st hin hlen) lo fit small)
+    (FsfFront txt inn p st)
+    (fun (m : MSt) (e : Ex MSt (fun (t0 : MSt) => And (FslRun (swhile three fmLoopB) (fmS0 txt inn st) m) (And (FslRun fmBody m t0) (FsfOut inn p t0)))) =>
+      e (FsfFront txt inn p st) (fun (t0 : MSt) (q : And (FslRun (swhile three fmLoopB) (fmS0 txt inn st) m) (And (FslRun fmBody m t0) (FsfOut inn p t0))) =>
+        q (FsfFront txt inn p st) (fun (lr : FslRun (swhile three fmLoopB) (fmS0 txt inn st) m) (q2 : And (FslRun fmBody m t0) (FsfOut inn p t0)) =>
+          q2 (FsfFront txt inn p st) (fun (b : FslRun fmBody m t0) (o : FsfOut inn p t0) =>
+            @ex_intro MSt (fun (t : MSt) => And (FslRun (fmFront txt inn) st t) (FsfOut inn p t)) t0
+              (@and_intro (FslRun (fmFront txt inn) st t0) (FsfOut inn p t0)
+                (@fsl_seq (fmInit txt inn) (sseq (swhile three fmLoopB) fmBody) st (fmS0 txt inn st) t0
+                  (fsl_run_lf (fmInit txt inn) fmYes st
+                    (fsf_init_ok fslW fslEnd txt inn st lo
+                      (le_trans (succ txt) inn fslEnd (le_trans (succ txt) (succ (add txt (fsLen cs))) inn (le_add_r txt (fsLen cs)) hlen)
+                        (lt_le inn fslEnd (fa_lt_le inn (add (add inn (fsLen (fsSer p))) eight) fslEnd
+                          (le_trans inn (add inn (fsLen (fsSer p))) (add (add inn (fsLen (fsSer p))) eight) (le_add_r inn (fsLen (fsSer p))) (le_add_r (add inn (fsLen (fsSer p))) eight)) room)))))
+                  (@fsl_seq (swhile three fmLoopB) fmBody (fmS0 txt inn st) m t0 lr b))
+                o)))))
