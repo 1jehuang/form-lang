@@ -53,3 +53,43 @@ theorem f_hits (x : XSt) (p n : Nat) (big : Le d6 (val (xr x RSP))) (S : Slots x
   fun (i : Nat) (hi : Lt i n) (a : N) (e : Eq Nat (val a) (aV (add p i))) => @stable_hit x (tI x) a yes (f_stable x big S) (D i hi a e)
 theorem f_rsp (x : XSt) (big : Le d6 (val (xr x RSP))) (S : Slots x) : Eq Nat (val (xr (tI x) RSP)) (natSub (val (xr x RSP)) d6) :=
   @eq_trans Nat (val (xr (tI x) RSP)) (val (xr (uP x) RSP)) (natSub (val (xr x RSP)) d6) (@eq_congr N Nat (xr (tI x) RSP) (xr (uP x) RSP) val (in_rsp (uP x))) (pi_rsp (f_inv x big S))
+
+# Back: epilogue pops then ret.
+def preE : XL := xlTake scReset (add u8 (add u8 six))
+def postE : XL := xlDrop scReset (add u8 (add u8 (add six six)))
+theorem code_epi : Eq XL scReset (xlapp preE (xlapp epi postE)) := eq_refl scReset
+def i28 : Int := ofNat (add u8 (add u8 (add six six)))
+theorem ret28 : Eq OXI (fetchX scReset i28) (oxsome xret) := eq_refl (oxsome xret)
+theorem epi_seq : AllSeq epi := ac1 (xpop rR15) (xlDrop epi one) decide (ac1 (xpop rR14) (xlDrop epi two) decide (ac1 (xpop rR13) (xlDrop epi three) decide
+  (ac1 (xpop rR12) (xlDrop epi four) decide (ac1 (xpop rR5) (x1 (xpop rR3)) decide (ac1 (xpop rR3) xlnil decide truth)))))
+theorem seg3a (v : XSt) : XSteps scReset (ofNat (xllen preE)) v (ofNat (add (xllen preE) (xllen epi))) (execL epi v) (xllen epi) :=
+  run_seq scReset postE preE epi v code_epi epi_seq
+theorem lpre : Eq Int (ofNat (xllen preE)) i22 := eq_refl i22
+theorem lpost : Eq Int (ofNat (add (xllen preE) (xllen epi))) i28 := eq_refl i28
+theorem lepi : Eq Nat (xllen epi) six := eq_refl six
+theorem seg3 (v : XSt) : XSteps scReset i22 v i28 (execL epi v) six :=
+  @eq_subst Nat (xllen epi) six (fun (k : Nat) => XSteps scReset i22 v i28 (execL epi v) k) lepi
+  (@eq_subst Int (ofNat (add (xllen preE) (xllen epi))) i28 (fun (b : Int) => XSteps scReset i22 v b (execL epi v) (xllen epi)) lpost
+  (@eq_subst Int (ofNat (xllen preE)) i22 (fun (a : Int) => XSteps scReset a v (ofNat (add (xllen preE) (xllen epi))) (execL epi v) (xllen epi)) lpre (seg3a v)))
+def yE : XSt -> XSt := fun (v : XSt) => po6 rR15 rR14 rR13 rR12 rR5 rR3 v
+theorem epi_po (v : XSt) : Eq XSt (execL epi v) (yE v) := eq_refl (execL epi v)
+
+theorem s_d (d : Nat) (h : Le (add d u8) d6) : Le (succ d) d6 := le_trans (succ d) (add d u8) d6 (add_le_add_l one u8 d decide) h
+theorem blw (A d : Nat) (hd : Le (add d u8) d6) (big : Le d6 A) : Lt (add (natSub A d6) d) A :=
+  rw_le (add (natSub A d6) (succ d)) (add (natSub A d6) d6) (succ (add (natSub A d6) d)) A (eq_refl (succ (add (natSub A d6) d))) (sub_add_le d6 A big)
+    (add_le_add_l (succ d) d6 (natSub A d6) (s_d d hd))
+def RWin : XSt -> Prop := fun (x : XSt) => forall (a : N), Le (natSub (val (xr x RSP)) d6) (val a) -> Lt (val a) (val (xr x RSP)) -> forall (w : Bit), Hit (xm x) a w
+theorem win_slots {x : XSt} (W : RWin x) : Slots x := fun (a : N) (l : Le (natSub (val (xr x RSP)) d6) (val a)) (u : Lt (val a) (val (xr x RSP))) => W a l u yes
+theorem v_rsp {x v : XSt} {p n : Nat} (big : Le d6 (val (xr x RSP))) (W : RWin x) (B : LoopB scReset (tI x) p n v) : Eq Nat (val (xr v RSP)) (natSub (val (xr x RSP)) d6) :=
+  @eq_trans Nat (val (xr v RSP)) (val (xr (tI x) RSP)) (natSub (val (xr x RSP)) d6) (@eq_congr N Nat (xr v RSP) (xr (tI x) RSP) val (lb_c B)) (f_rsp x big (win_slots W))
+theorem v_st {x v : XSt} {p n : Nat} (big : Le d6 (val (xr x RSP))) (W : RWin x) (B : LoopB scReset (tI x) p n v) : Stable x v :=
+  @stable_trans x (tI x) v (f_stable x big (win_slots W)) (lb_b B)
+theorem v_hit {x v : XSt} {p n : Nat} (big : Le d6 (val (xr x RSP))) (W : RWin x) (B : LoopB scReset (tI x) p n v) (d : Nat) (hd : Le (add d u8) d6) : QHit v d :=
+  fun (a : N) (e : Eq Nat (val a) (add (val (xr v RSP)) d)) =>
+    @stable_hit x v a no (v_st big W B)
+      (W a (@eq_subst Nat (add (natSub (val (xr x RSP)) d6) d) (val a) (fun (z : Nat) => Le (natSub (val (xr x RSP)) d6) z)
+              (@eq_symm Nat (val a) (add (natSub (val (xr x RSP)) d6) d) (@eq_trans Nat (val a) (add (val (xr v RSP)) d) (add (natSub (val (xr x RSP)) d6) d) e (@eq_congr Nat Nat (val (xr v RSP)) (natSub (val (xr x RSP)) d6) (fun (z : Nat) => add z d) (v_rsp big W B))))
+              (le_add_r (natSub (val (xr x RSP)) d6) d))
+        (@eq_subst Nat (add (natSub (val (xr x RSP)) d6) d) (val a) (fun (z : Nat) => Lt z (val (xr x RSP)))
+              (@eq_symm Nat (val a) (add (natSub (val (xr x RSP)) d6) d) (@eq_trans Nat (val a) (add (val (xr v RSP)) d) (add (natSub (val (xr x RSP)) d6) d) e (@eq_congr Nat Nat (val (xr v RSP)) (natSub (val (xr x RSP)) d6) (fun (z : Nat) => add z d) (v_rsp big W B))))
+              (blw (val (xr x RSP)) d hd big)) no)
