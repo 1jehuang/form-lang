@@ -555,6 +555,13 @@ def main(tmp):
           'theorem beta : forall (P : Prop), P -> P by term fun (P : Prop) => identity (Id Prop P)')
     check('def U : Type30 := Type29')
     check('def bad : Type := bad', 'unknown term name')
+    # Syntax errors name their declaration (a beta-redex head is fine; the
+    # unbound name inside it is what is reported).
+    check('def ok : Type := Prop\ndef here : Type := (fun (x : Type) => nosuch) Prop',
+          'declaration here unknown term name')
+    check('def ok : Type := Prop\ndef there : Type := (fun x => x) Prop',
+          'declaration there invalid term syntax')
+    check('def ok : Type := Prop\ndef redex : Type := ((fun (x : Type) (y : Type) => x) Prop) Prop')
     check('def bad : Type := later\ndef later : Type := Prop', 'unknown term name')
     check('def x : Type := Prop\ntheorem x : P -> P by logic intro; exact 1', 'duplicate theorem')
     for bad in (
