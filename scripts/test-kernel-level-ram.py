@@ -1,6 +1,7 @@
 """Run adversarial symbolic-level frames in the unchanged RV64 term checker."""
 import importlib
 import os
+import re
 import shutil
 from pathlib import Path
 import struct
@@ -14,6 +15,21 @@ native = importlib.import_module('native-build')
 address = importlib.import_module('test-kernel-level').address
 POISON = 2**64 - 1
 STACK, POOL, END = 16760000, 16760144, 16777216
+
+
+def buckets():
+    """Native-inductive constant buckets right after the 5-word level cache.
+
+    Read from bootstrap/term.form (comment range and its boot zeroing), so a
+    layout change fails here instead of silently widening the exemption."""
+    text = (native.ROOT / 'bootstrap/term.form').read_text()
+    m = re.search(r'Constant\s*#?\s*buckets (\d+)\.\.(\d+)', text)
+    if not m:
+        raise AssertionError('term.form: constant bucket range not found')
+    lo, hi = int(m[1]), int(m[2])
+    if lo != 9916 or not all(re.search(rf'^\[{a}\] = 0$', text, re.M) for a in range(lo, hi + 1)):
+        raise AssertionError(f'term.form: buckets {lo}..{hi} no longer follow the level cache or are not boot-zeroed')
+    return hi - lo + 1
 
 # Name -> (committed rows, acceptance bit, interned tables). Require the
 # actual boundaries, not merely agreement between two shortened fixtures.
@@ -95,7 +111,7 @@ def replay(guest, tmp, name, status, wire, fields, cache, tail):
     tmp.mkdir()
     frame = struct.pack(f'<5Q{len(wire)}Q', native.MAX_TEXT, 0, POISON, POISON,
                         len(wire)//2, *wire)
-    spans = [(address(native.TXT-4), frame), (address(9911), b'\xff' * (8 * 8)),
+    spans = [(address(native.TXT-4), frame), (address(9911), b'\xff' * (8 * (5 + buckets() + 1))),
              (address(10000), b'\xff' * (8 * (len(fields) + 2))),
              (address(STACK), b'\xff' * (8 * (END - STACK)))]
     loaders = []
@@ -115,9 +131,9 @@ def replay(guest, tmp, name, status, wire, fields, cache, tail):
                     raise AssertionError(f'{name}: word {start+offset}: {got} != {want}')
 
         check(native.TXT-2, status)
-        # 9916..9918 are the native-inductive constant buckets (bootstrap/term.form,
-        # since 4b2d4ac4), zeroed at boot; a level frame defines no inductive.
-        check(9911, cache + (0, 0, 0))
+        # Only the native-inductive constant buckets (term.form, since 4b2d4ac4)
+        # are exempt: zeroed at boot. The word after them must stay poison.
+        check(9911, cache + (0,) * buckets() + (POISON,))
         # Stack, temporary, entire pool and *all* untouched tail words,
         # including the final 32 words that never constitute another slot.
         check(STACK, tail + (POISON,) * (END - STACK - len(tail)))
