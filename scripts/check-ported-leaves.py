@@ -894,7 +894,7 @@ GATES = [
      'roleRec (fun (r : Role) => N) ppx1640 ppx19050', 'roleRec (fun (r : Role) => N) ppx1640 rinvoke',
      'pp_offN'),
     ('X64DispatchLowRun',
-     ['xs_stepE', 'st_s1', 'st_s3', 'st_s6', 'st_s7', 'e_s2', 'e_s4', 'e_s7', 'run5', 'jz_next', 'tail_z', 'tail_n', 'dl_lcancel', 'dl_8pos', 'dl_mcancel', 'dl_n8', 'dl_neq_no', 'n_pc', 'n_pp', 'n_pd', 'ld_val', 'mem7', 'run_c', 'run', 'dl_beq', 'dl_vpick', 'dl_pc', 'dl_m8', 'dl_a8', 'dl_at_val', 'dl_bitL', 'dl_bitZ', 'dl_rhs_eq', 'dl_w_eq', 'dl_hk', 'dl_vP', 'dl_vQ', 'dl_vw', 'dl_fp', 'dl_frame', 'execute'],
+     ['dl_stepE', 'st_s1', 'st_s3', 'st_s6', 'st_s7', 'e_s2', 'e_s4', 'e_s7', 'run5', 'jz_next', 'tail_z', 'tail_n', 'dl_lcancel', 'dl_8pos', 'dl_mcancel', 'dl_n8', 'dl_neq_no', 'n_pc', 'n_pp', 'n_pd', 'ld_val', 'mem7', 'run_c', 'run', 'dl_beq', 'dl_vpick', 'dl_pc', 'dl_m8', 'dl_a8', 'dl_at_val', 'dl_bitL', 'dl_bitZ', 'dl_rhs_eq', 'dl_w_eq', 'dl_hk', 'dl_vP', 'dl_vQ', 'dl_vw', 'dl_fp', 'dl_frame', 'execute'],
      # Data mutant at dl_rhs_eq.
      '(sregs (dlView t) zero) (sregs (dlView t) two))', '(sregs (dlView t) zero) (sregs (dlView t) one))',
      'dl_rhs_eq'),
@@ -908,6 +908,66 @@ GATES = [
      # Mutant at fsf_g_add.
      '(add_assoc (fsfG a) (fsfG b) eight)', '(add_assoc (fsfG b) (fsfG a) eight)',
      'fsf_g_add'),
+    ('X64ResetPaired',
+     ['rp_le', 'rp_eqN', 'rp_hiN', 'rp_div', 'rp_arg', 'rp_post', 'rp_walk', 'rp_active', 'rp_paired'],
+     # Mutant at rp_arg.
+     '(l : RpLay b j) : Eq Nat (natDiv (entry b (add (kroot j) six) three) u8)', '(l : RpLay b j) : Eq Nat (natDiv (entry b (add (kroot j) six) four) u8)',
+     'rp_arg'),
+    ('X64PairedPredict',
+     ['interp_span', 'kgi_cong', 'prediction'],
+     # Mutant at kgi_cong.
+     '(kgInterpret M z zero n2 g2)) ea', '(kgInterpret M z zero n2 g2)) en',
+     'kgi_cong'),
+    ('X64PairedService',
+     ['sp_val', 'ps_at', 'ps_rspN', 'ps_rsp', 'ps_lt', 'ps_le_lt', 'ps_ofu', 'ps_small', 'ps_base', 'ps_fit', 'ps_hget', 'ps_g0', 'ps_g1', 'ps_g2', 'ps_g3', 'ps_reg', 'ps_loaded', 'ps_len', 'ps_hsp', 'g_srel', 'g_wreg', 'g_fword', 'g_wmem', 'g_fmw', 'ps_srel', 'ps_wreg', 'ps_fword', 'ps_memory', 'ps_wmem', 'ps_fmword', 'ps_low4', 'ps_on', 'pss_sup', 'start_ok', 'execute', 'ps_reply', 'same_receipt', 'predicted_return'],
+     # Mutant at g_srel.
+     '(fun (r : Nat) => ofU_val (R r))', '(fun (r : Nat) => ofU_val (M r))',
+     'g_srel'),
+    ('X64PlacementSpan',
+     ['pl_le', 'pl_cmul', 'pl_csub', 'stack', 'pl_iff2', 'pl_flo', 'pl_fhi', 'frame_bytes', 'pl_b8', 'scaled', 'pl_cancel', 'pl_shift', 'pl_j8', 'pl_yb', 'pl_c1', 'pl_c2', 'pl_c3', 'pl_sa', 'pl_ltrw', 'span_a', 'span_b0', 'span_b', 'span_c', 'span', 'payload_word', 'pl_mono_r', 'pl_lin', 'pl_get', 'read_bound', 'pl_vbound', 'memory'],
+     # Mutant at pl_cmul.
+     'Eq Nat (mul a b) (mul c d) :=', 'Eq Nat (mul a b) (mul d c) :=',
+     'pl_cmul'),
+    ('RvInt',
+     ['ri_lt_zero', 'ri_one', 'ri_char_pos', 'ri_t_mod', 'ri_char_neg', 'ri_mod_char', 'ri_mod_lt', 'ri_dm_neg', 'ri_dm', 'ri_ex_mod', 'ri_ex_div', 'ri_ex_pos', 'ri_ex_char'],
+     # Mutant at ri_mod_char.
+     '(fun (m : Nat) => natSub (pred d) (natMod m d)) x', '(fun (m : Nat) => natSub d (natMod m d)) x',
+     'ri_mod_char'),
+    ('Rv64Low',
+     ['r6_liS_small', 'r6_lowerB_li', 'r6_lf_cons', 'r6_ex_fits5', 'r6_ex_liS', 'r6_ex_lowerB_li', 'r6_ex_li', 'r6_ex_sub', 'r6_ex_bz', 'r6_ex_reg'],
+     # Mutant at r6_ex_sub.
+     '(r6cons (raddi r6TP r6TP (negSucc zero)) (r61 (rand d d r6TP)))', '(r6cons (raddi r6TP r6TP (ofNat one)) (r61 (rand d d r6TP)))',
+     'r6_ex_sub'),
+    ('Rv64Sem',
+     ['rsteps_refl', 'rsteps_step', 'rsteps_trans_r', 'rsteps_trans', 'rsteps_cast', 'rsteps_one', 'next_seq_m', 'next_seq', 'r6get_mid', 'fetchR_mid', 'r6app_assoc', 'r6len_app', 'run_seq_g', 'run_seq', 'set_mem', 'set_nz', 'rd_nz', 'set_x', 'set_rd_self', 'execLF_append', 'execL_append', 'r6_dbl', 'r6_pow_step', 'r6_pow_mono', 'r6_pow_le', 'r6_lt_pow', 'wr_nat', 'exec_add_rd', 'r6_ex_exec_add', 'r6_ex_x0', 'r6_ex_sltu', 'r6_ex_and', 'r6_ex_run'],
+     # Mutant at r6_ex_sltu.
+     '(rsrd t b)) one zero))', '(rsrd t b)) zero one))',
+     'r6_ex_sltu'),
+    ('Rv64Shape',
+     ['r6_err_ok', 'r6_ok_inj', 'r6_nb_inv', 'reg_ok', 'r6_pk_inv', 'lowerB_li', 'r6_inv3', 'lowerB_add', 'lowerB_sub', 'r6_inv2', 'lowerB_ld', 'lowerB_st', 'lowerB_fence', 'lowerB_ldw', 'lowerB_stw', 'r6_home_nz', 'rel_reg', 'rel_rd', 'r6_ex_inv_add', 'r6_ex_inv_ld'],
+     # Mutant at r6_inv2.
+     'And (Le q r6n26) (Eq R6L L (F (add five p) (add five q))))', 'And (Le q r6n26) (Eq R6L L (F (add five q) (add five p))))',
+     'r6_inv2'),
+    ('Rv64Rel',
+     ['upd_miss_b', 'upd_hit_b', 'home_comm', 'home_beq', 'home_ne3', 'home_ne4', 'home_ne4r', 'eqb_same', 'rel_mk', 'rel_gpx', 'rel_rest', 'rel_word', 'rel_r3', 'rel_mem', 'rel_mword', 'rel_room', 'rel_set', 'rel_congr', 'rd_set', 'rel_room_le', 'r6_ex_home', 'r6_ex_rdset', 'r6_ex_rel0', 'r6_ex_relset'],
+     # Mutant at rel_set.
+     '(fun (c : Bit) => Eq Nat (pick Nat c v (rsx t (add five r))) (pick Nat c v (sregs s r)))', '(fun (c : Bit) => Eq Nat (pick Nat c v (rsx t (add five r))) (pick Nat c (sregs s r) v))',
+     'rel_set'),
+    ('X64DispatchReload',
+     ['rl_or', 'rl_andl', 'rl_andr', 'rl_andi', 'rl_al', 'rl_hitf', 'rl_read', 'st_z1', 'st_z3', 'st_z4', 'st_n1', 'st_n3', 'st_n4', 'e_z2', 'e_z4', 'e_n2', 'e_n4', 'rl_run5', 'rl_jz', 'rtail_z', 'rtail_n', 'rz_val', 'rn_val', 'rl_mem', 'mem_z', 'mem_n', 'rsp_z', 'rsp_n', 'reload_c', 'reload_run'],
+     # Mutant at rz_val.
+     'Eq N (xr (rz3 t) dq10) (xr t dq2)', 'Eq N (xr (rz3 t) dq10) (xr t dq1)',
+     'rz_val'),
+    ('TsoRetry',
+     ['rt_c2', 'rt_and', 'rt_len', 'rt_get', 'rt_take', 'rt_drop', 'rt_eqL', 'rt_pow', 'rt_all', 'rt_mul_one', 'rt_tw', 'rt_sh', 'rt_addsh', 'rt_d', 'rt_dok', 'rt_blocks', 'rt_twin', 'rt_accept_lift', 'rt_andL', 'rt_andR', 'rt_eqL_sound', 'rt_layout', 'rt_pickE', 'rt_flow_const', 'rt_edges', 'rt_edges_bin', 'rt_reg_accept', 'rt_reg_unary', 'rt_reg_hook_off', 'rt_reg_mut11', 'rt_reg_mut14', 'rt_reg_mut20', 'rt_reg_mut59', 'rt_reg_mut64', 'rt_reg_mut66', 'rt_reg_mut71', 'rt_reg_mut72', 'rt_reg_mut73', 'rt_reg_mut74', 'rt_reg_mut77', 'rt_reg_mut82', 'rt_reg_mut84', 'rt_reg_mut89', 'rt_reg_mut22', 'rt_reg_short'],
+     # Mutant at rt_flow_const.
+     '(rtMkE rtK64 (rtInc first count)', '(rtMkE rtK74 (rtInc first count)',
+     'rt_flow_const'),
+    ('X64ResetDirty',
+     ['rd_y0', 'rd_y1', 'rd_y2', 'rd_n10', 'rd_n20', 'rd_n21', 'rd_r77', 'rd_r66', 'rd_rss', 'rd_r67', 'rd_rs7', 'rd_rs6', 'rd_pk', 'rd_pn', 'rd_w', 'rd_t1', 'rd_t2', 'rd_t3', 'rd_t4', 'rd_g7', 'rd_g6', 'rd_gs', 'rd_tables', 'rd_active', 'rd_prep', 'rd_dirty'],
+     # Mutant at rd_t4.
+     'pick N (neq a (raA j (n0 (n1 nz)))) raN227 (d a)', 'pick N (neq a (raA j (n0 (n1 nz)))) raN39 (d a)',
+     'rd_t4'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
