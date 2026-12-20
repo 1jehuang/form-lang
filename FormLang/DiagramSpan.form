@@ -1,0 +1,148 @@
+import DiagramIntent
+
+# The score charges width plus height. On the flow axis the two full
+# extents and gap must fit in series. On the other axis they may overlap
+# completely. Both axes have an inset at each end.
+def dsnWidth (u : DNode) : Nat := twice (dNodeHW u)
+def dsnHeight (u : DNode) : Nat := twice (dNodeHH u)
+def dSpanExtent (dir : DDir) (u : DNode) : Nat := pick Nat (dHorizontal dir) (dsnWidth u) (dsnHeight u)
+def dsnCross (dir : DDir) (u : DNode) : Nat := pick Nat (dHorizontal dir) (dsnHeight u) (dsnWidth u)
+def dsnPad (x : Nat) : Nat := add (add dInset x) dInset
+def dSpanFloor (dir : DDir) (gap : Nat) (u v : DNode) : Nat :=
+  add (dsnPad (add (add (dSpanExtent dir u) gap) (dSpanExtent dir v)))
+      (dsnPad (natMax (dsnCross dir u) (dsnCross dir v)))
+
+# The lower-edge test in dcvNodeOK rules out clipping by natSub. Use the
+# declared shape's dimensions, not estimates from the box's position.
+theorem dsn_size (c r w : Nat) (size : Eq Nat r w) (fits : Le r c) :
+    Le (add (natSub c r) (add w w)) (add c r) :=
+  let lo := natSub c r;
+  size (fun (x : Nat) => Le (add lo (add x x)) (add c r))
+    (add_assoc lo r r (fun (x : Nat) => Le x (add c r))
+      (add_le_add_r (add lo r) c (le_of_eq (add lo r) c (sub_add_le r c fits)) r))
+
+theorem dsn_sizes (p : DPlan) (u : DNode) (a : DRect) (h : dcvNodeOK p (pair DNode DRect u a)) :
+    And (Le (add (dLeft a) (dsnWidth u)) (dRight a)) (Le (add (dTop a) (dsnHeight u)) (dBottom a)) :=
+  have env : And (And (Eq Nat (dHW a) (dNodeHW u)) (Eq Nat (dHH a) (dNodeHH u)))
+    (And (And (Le (dHW a) (dCX a)) (Le (dHH a) (dCY a)))
+         (And (Le (dRight a) (dWidth p)) (Le (dBottom a) (dHeight p)))) := h;
+  let sizes := and_left env;
+  let fits := and_left (and_right env);
+  and_intro (dsn_size (dCX a) (dHW a) (dNodeHW u) (and_left sizes) (and_left fits))
+            (dsn_size (dCY a) (dHH a) (dNodeHH u) (and_right sizes) (and_right fits))
+
+# Compose adjacent lower bounds on differences without subtracting.
+theorem dsn_step {x g y k z : Nat} (a : Le (add x g) y) (b : Le (add y k) z) :
+    Le (add x (add g k)) z :=
+  add_assoc x g k (fun (w : Nat) => Le w z)
+    (le_trans (add (add x g) k) (add y k) z (add_le_add_r (add x g) y a k) b)
+
+theorem dsn_reverse (x y z : Nat) : Eq Nat (add (add x y) z) (add (add z y) x) :=
+  eq_trans (add_assoc x y z) (eq_trans (add_comm x (add y z))
+    (add_eq2 (add y z) (add z y) x x (add_comm y z) (eq_refl x)))
+
+# Along a single axis, the far edge is at least one full extent from
+# both the inset and the near edge, and leaves room for the final inset.
+def dsnAxis (n lo hi w : Nat) : Prop :=
+  And (Le (add dInset w) hi) (And (Le (add lo w) hi) (Le (add hi dInset) n))
+
+theorem dsn_axis {lo hi w : Nat} (n : Nat) (size : Le (add lo w) hi)
+    (near : Le dInset lo) (far : Le (add hi dInset) n) : dsnAxis n lo hi w :=
+  and_intro (le_trans (add dInset w) (add lo w) hi (add_le_add_r dInset lo near w) size)
+    (and_intro size far)
+
+theorem dsn_box (p : DPlan) (u : DNode) (a : DRect) (h : dcvNodeOK p (pair DNode DRect u a))
+    (pad : Holds (dPadded p a)) :
+    And (dsnAxis (dWidth p) (dLeft a) (dRight a) (dsnWidth u))
+        (dsnAxis (dHeight p) (dTop a) (dBottom a) (dsnHeight u)) :=
+  let l := leb dInset (dLeft a);
+  let t := leb dInset (dTop a);
+  let r := leb (add (dRight a) dInset) (dWidth p);
+  let b := leb (add (dBottom a) dInset) (dHeight p);
+  let near := land_l (andB l t) (andB r b) pad;
+  let far := land_r (andB l t) (andB r b) pad;
+  let sizes := dsn_sizes p u a h;
+  and_intro (dsn_axis (dWidth p) (and_left sizes) (land_l l t near) (land_l r b far))
+            (dsn_axis (dHeight p) (and_right sizes) (land_r l t near) (land_r r b far))
+
+theorem dsn_end {w hi n : Nat} (a : Le (add dInset w) hi) (b : Le (add hi dInset) n) : Le (dsnPad w) n :=
+  le_trans (dsnPad w) (add hi dInset) n (add_le_add_r (add dInset w) hi a dInset) b
+
+theorem dsn_single {n lo hi w : Nat} (a : dsnAxis n lo hi w) : Le (dsnPad w) n :=
+  a (Le (dsnPad w) n)
+    (fun (x : Le (add dInset w) hi) (y : And (Le (add lo w) hi) (Le (add hi dInset) n)) =>
+      dsn_end x (and_right y))
+
+theorem dsn_cross {n l r w s t v : Nat} (a : dsnAxis n l r w) (b : dsnAxis n s t v) :
+    Le (dsnPad (natMax w v)) n :=
+  let P := fun (x : Nat) => Le (dsnPad x) n;
+  le_total w v (P (natMax w v))
+    (fun (h : Le w v) => eq_symm (max_eq_r w v h) P (dsn_single b))
+    (fun (h : Le v w) => eq_symm (max_eq_l w v h) P (dsn_single a))
+
+theorem dsn_flow {n l r w s t v : Nat} (a : dsnAxis n l r w) (b : dsnAxis n s t v)
+    (gap : Nat) (h : Le (add r gap) s) : Le (dsnPad (add (add w gap) v)) n :=
+  have first : Le (add dInset w) r :=
+    @and_left (Le (add dInset w) r) (And (Le (add l w) r) (Le (add r dInset) n)) a;
+  have last : And (Le (add s v) t) (Le (add t dInset) n) :=
+    @and_right (Le (add dInset v) t) (And (Le (add s v) t) (Le (add t dInset) n)) b;
+  dsn_end (dsn_step (dsn_step first h) (and_left last)) (and_right last)
+
+theorem dsn_back {n l r w s t v : Nat} (a : dsnAxis n l r w) (b : dsnAxis n s t v)
+    (gap : Nat) (h : Le (add t gap) l) : Le (dsnPad (add (add w gap) v)) n :=
+  dsn_reverse v gap w (fun (x : Nat) => Le (dsnPad x) n) (dsn_flow b a gap h)
+
+theorem dsn_horizontal {x w y h : Nat} (a : Le x w) (b : Le y h) : Le (add x y) (add w h) :=
+  add_le_add x w y h a b
+theorem dsn_vertical {x w y h : Nat} (a : Le y h) (b : Le x w) : Le (add y x) (add w h) :=
+  add_comm h w (Le (add y x)) (add_le_add y h x w a b)
+
+theorem d_span_floor (p : DPlan) (dir : DDir) (gap : Nat) (u v : DNode) (a b : DRect)
+    (ha : dcvNodeOK p (pair DNode DRect u a)) (hb : dcvNodeOK p (pair DNode DRect v b))
+    (pa : Holds (dPadded p a)) (pb : Holds (dPadded p b)) (h : Holds (dProgress dir gap a b)) :
+    Le (dSpanFloor dir gap u v) (add (dWidth p) (dHeight p)) :=
+  let A := dsn_box p u a ha pa;
+  let B := dsn_box p v b hb pb;
+  let xu := and_left A;
+  let yu := and_right A;
+  let xv := and_left B;
+  let yv := and_right B;
+  dDirInd (fun (d : DDir) => Holds (dProgress d gap a b) ->
+      Le (dSpanFloor d gap u v) (add (dWidth p) (dHeight p)))
+    (fun (g : Le (add (dBottom a) gap) (dTop b)) => dsn_vertical (dsn_flow yu yv gap g) (dsn_cross xu xv))
+    (fun (g : Le (add (dBottom b) gap) (dTop a)) => dsn_vertical (dsn_back yu yv gap g) (dsn_cross xu xv))
+    (fun (g : Le (add (dRight a) gap) (dLeft b)) => dsn_horizontal (dsn_flow xu xv gap g) (dsn_cross yu yv))
+    (fun (g : Le (add (dRight b) gap) (dLeft a)) => dsn_horizontal (dsn_back xu xv gap g) (dsn_cross yu yv))
+    dir h
+
+# A path through a middle node pays its full extent once, even when
+# traversed backwards. Neither arc has to be realized by a particular wire.
+theorem dsn_through {lo hi w : Nat} (size : Le (add lo w) hi) (x y g k : Nat)
+    (a : Le (add x g) lo) (b : Le (add hi k) y) : Le (add x (add (add g w) k)) y :=
+  dsn_step (dsn_step a size) b
+
+theorem dsn_through_back {lo hi w : Nat} (size : Le (add lo w) hi) (x y g k : Nat)
+    (a : Le (add hi g) y) (b : Le (add x k) lo) : Le (add x (add (add g w) k)) y :=
+  dsn_reverse k w g (fun (n : Nat) => Le (add x n) y) (dsn_through size x y k g b a)
+
+theorem d_progress_chain (p : DPlan) (dir : DDir) (gap1 gap2 : Nat) (v : DNode) (a b c : DRect)
+    (hb : dcvNodeOK p (pair DNode DRect v b))
+    (ab : Holds (dProgress dir gap1 a b)) (bc : Holds (dProgress dir gap2 b c)) :
+    Holds (dProgress dir (add (add gap1 (dSpanExtent dir v)) gap2) a c) :=
+  let sizes := dsn_sizes p v b hb;
+  let width := and_left sizes;
+  let height := and_right sizes;
+  dDirInd (fun (d : DDir) => Holds (dProgress d gap1 a b) -> Holds (dProgress d gap2 b c) ->
+      Holds (dProgress d (add (add gap1 (dSpanExtent d v)) gap2) a c))
+    (dsn_through height (dBottom a) (dTop c) gap1 gap2)
+    (dsn_through_back height (dBottom c) (dTop a) gap1 gap2)
+    (dsn_through width (dRight a) (dLeft c) gap1 gap2)
+    (dsn_through_back width (dRight c) (dLeft a) gap1 gap2)
+    dir ab bc
+
+# Two 24 by 12 boxes. With a 16 by 16 circle instead of the second
+# box, the larger transverse extent comes from a different node on each axis.
+theorem dsn_boxes_tb : Eq Nat (dSpanFloor dTB dFlowGap dFallbackNode dFallbackNode) dn96 := eq_refl dn96
+theorem dsn_boxes_lr : Eq Nat (dSpanFloor dLR dFlowGap dFallbackNode dFallbackNode) dn108 := eq_refl dn108
+theorem dsn_circle_bt : Eq Nat (dSpanFloor dBT dFlowGap dFallbackNode (dNode dEmpty dEmpty dCircle)) dn100 := eq_refl dn100
+theorem dsn_circle_rl : Eq Nat (dSpanFloor dRL dFlowGap dFallbackNode (dNode dEmpty dEmpty dCircle)) dn104 := eq_refl dn104

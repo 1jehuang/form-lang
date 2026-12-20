@@ -1,0 +1,229 @@
+import DiagramProblem
+import DiagramDistance
+import DiagramSpan
+import DiagramWitness
+
+# General lower bounds, with no assumptions on placement, port choice,
+# number of bends, ranks, proposals or the number of nodes in a chain.
+# DiagramWitness is used for its positional list lemmas only.
+
+theorem dfl_zero_step (n : Nat) (pass : Bit) (ih : Iff (Eq Nat n zero) (Holds pass)) :
+    forall (b : Bit), Iff (Eq Nat (add n (dqsIndicator (notB b))) zero) (Holds (andB b pass)) :=
+  bitInd (fun (b : Bit) => Iff (Eq Nat (add n (dqsIndicator (notB b))) zero) (Holds (andB b pass))) ih
+    (iff_intro (Eq Nat (succ n) zero) (Holds no)
+      (fun (e : Eq Nat (succ n) zero) => not_succ_le_zero n (Holds no) (le_of_eq (succ n) zero e))
+      (fun (h : Holds no) => holds_no h (Eq Nat (succ n) zero)))
+
+theorem dfl_zero (A : Type) (test : A -> Bit) : forall (xs : List A),
+    Iff (Eq Nat (dFaults A test xs) zero) (Holds (all A test xs)) :=
+  let H := fun (xs : List A) => Iff (Eq Nat (dFaults A test xs) zero) (Holds (all A test xs));
+  lind A H (iff_intro (Eq Nat zero zero) (Holds yes)
+      (fun (e : Eq Nat zero zero) => holds_yes) (fun (h : Holds yes) => eq_refl zero))
+    (fun (x : A) (xs : List A) (ih : H xs) => dfl_zero_step (dFaults A test xs) (all A test xs) ih (test x))
+
+theorem d_no_faults (A : Type) (test : A -> Bit) (xs : List A) :
+    Iff (Eq Nat (dFaults A test xs) zero) (AllP A test xs) :=
+  dcv_trans (dfl_zero A test xs) (all_true A test xs)
+
+theorem dfl_data (g : DGraph) (p : DPlan) (ok : DValid g p) :
+    And (And (Eq Nat (length DRect (dBoxes p)) (length DNode (dNodes g)))
+             (Eq Nat (length DWire (dWires p)) (length DEdge (dEdges g))))
+        (And (dcvAligned DNode DRect (dcvNodeOK p) (dNodes g) (dBoxes p))
+             (dcvAligned DEdge DWire (dcvWireOK g p) (dEdges g) (dWires p))) :=
+  let N := dcvAligned DNode DRect (dcvNodeOK p) (dNodes g) (dBoxes p);
+  let E := dcvAligned DEdge DWire (dcvWireOK g p) (dEdges g) (dWires p);
+  let S := dcvOrdered DRect dcvSeparated (dBoxes p);
+  let T := dcvOrderedAligned DEdge DWire dcvCompatibleOK (dEdges g) (dWires p);
+  let L := And (Eq Nat (length DRect (dBoxes p)) (length DNode (dNodes g)))
+               (Eq Nat (length DWire (dWires p)) (length DEdge (dEdges g)));
+  ok (And L (And N E)) (fun (c : dcvCanvasOK g p) (k : And (And N S) (And E T)) =>
+    and_intro (@and_right (And (Lt zero (dWidth p)) (Lt zero (dHeight p))) L c)
+      (and_intro (and_left (and_left k)) (and_left (and_right k))))
+
+# Access the actual node occurrence at index i, without relying on the
+# default returned by dBoxAt out of bounds.
+def dflNode (p : DPlan) (i : Nat) (u : DNode) : Prop :=
+  And (dcvNodeOK p (pair DNode DRect u (dBoxAt p i))) (Mem DRect (dBoxAt p i) (dBoxes p))
+theorem dfl_node (g : DGraph) (p : DPlan) (ok : DValid g p)
+    (i : Nat) (u : DNode) (get : dcvGet DNode (dNodes g) i u) : dflNode p i u :=
+  let ns := dNodes g;
+  let bs := dBoxes p;
+  have len : Eq Nat (length DRect bs) (length DNode ns) := and_left (and_left (dfl_data g p ok));
+  have fit : dcvAligned DNode DRect (dcvNodeOK p) ns bs := and_left (and_right (dfl_data g p ok));
+  have hi : Lt i (length DRect bs) := @eq_symm Nat (length DRect bs) (length DNode ns) len
+    (Lt i) (dwv_get_lt DNode u ns i get);
+  dwv_get_exists DRect bs i hi (dflNode p i u) (fun (r : DRect) (h : dcvGet DRect bs i r) =>
+    let z := pair DNode DRect u r;
+    have match : dcvMatch DNode DRect ns bs z := @ex_intro Nat (fun (k : Nat) => dcvAt DNode DRect ns bs k z)
+      i (and_intro get h);
+    have at : Eq DRect (dBoxAt p i) r := @eq_congr (Option DRect) DRect (getO DRect bs i) (some DRect r)
+      (optGet DRect dBlank) h;
+    @eq_symm DRect (dBoxAt p i) r at (fun (b : DRect) =>
+      And (dcvNodeOK p (pair DNode DRect u b)) (Mem DRect b bs))
+      (@and_intro (dcvNodeOK p z) (Mem DRect r bs) (fit z match) (dwv_get_mem DRect bs i r h)))
+
+# A path of directed edges forces a span whenever all the graph's
+# one-headed non-loop arcs advance by at least 'step'. The same relation
+# is useful with step=1 for cycle obstructions and step=16 for spacing.
+def DGapRule (g : DGraph) (step i j gap : Nat) : Prop :=
+  forall (p : DPlan), DValid g p -> AllP DEdge (dAdvance g p step) (dEdges g) ->
+    Holds (dProgress (dDirection g) gap (dBoxAt p i) (dBoxAt p j))
+
+theorem dfl_progress (g : DGraph) (p : DPlan) (step : Nat) (e : DEdge) (direct : Holds (dDirected e))
+    (h : Holds (dAdvance g p step e)) :
+    Holds (dProgress (dDirection g) step (dBoxAt p (dSource e)) (dBoxAt p (dTarget e))) :=
+  let k := dProgress (dDirection g) step (dBoxAt p (dSource e)) (dBoxAt p (dTarget e));
+  direct (fun (b : Bit) => Holds (orB (notB b) k)) h
+
+theorem d_edge_gap (g : DGraph) (step index : Nat) (e : DEdge)
+    (at : dcvGet DEdge (dEdges g) index e) (direct : Holds (dDirected e)) :
+    DGapRule g step (dSource e) (dTarget e) step :=
+  fun (p : DPlan) (ok : DValid g p) (h : AllP DEdge (dAdvance g p step) (dEdges g)) =>
+    dfl_progress g p step e direct (h e (dwv_get_mem DEdge (dEdges g) index e at))
+
+theorem d_chain_gap (g : DGraph) (step i j k a b : Nat) (v : DNode) (get : dcvGet DNode (dNodes g) j v)
+    (left : DGapRule g step i j a) (right : DGapRule g step j k b) :
+    DGapRule g step i k (add (add a (dSpanExtent (dDirection g) v)) b) :=
+  fun (p : DPlan) (ok : DValid g p) (h : AllP DEdge (dAdvance g p step) (dEdges g)) =>
+    let box := dBoxAt p j;
+    have node : dcvNodeOK p (pair DNode DRect v box) :=
+      @and_left (dcvNodeOK p (pair DNode DRect v box)) (Mem DRect box (dBoxes p)) (dfl_node g p ok j v get);
+    d_progress_chain p (dDirection g) a b v (dBoxAt p i) box (dBoxAt p k) node
+      (left p ok h) (right p ok h)
+
+# A positive gap from a node to itself is impossible in any orientation.
+theorem dfl_no_gap (a : DRect) (gap : Nat) (pos : Lt zero gap) : forall (d : DDir),
+    Holds (dProgress d gap a a) -> Falsity :=
+  let impossible := fun (x y : Nat) (le : Le x y) (h : Le (add y gap) x) =>
+    not_lt_le y x (@dwv_before y (add y gap) x (add_le_add_l one gap y pos) h) le;
+  have horiz : Le (dLeft a) (dRight a) := le_trans (dLeft a) (dCX a) (dRight a) (dwv_left_le a) (dwv_cx_le a);
+  let vertical := impossible (dTop a) (dBottom a) (dwv_top_le a);
+  let horizontal := impossible (dLeft a) (dRight a) horiz;
+  dDirInd (fun (d : DDir) => Holds (dProgress d gap a a) -> Falsity) vertical vertical horizontal horizontal
+
+theorem d_cycle_against (g : DGraph) (i gap : Nat) (back : DGapRule g one i i gap) (pos : Lt zero gap)
+    (p : DPlan) (ok : DValid g p) : Le one (dAgainst g p) :=
+  let n := dAgainst g p;
+  lt_or_le zero n (Le one n) (fun (k : Lt zero n) => k) (fun (low : Le n zero) =>
+    have all : AllP DEdge (dAdvance g p one) (dEdges g) :=
+      dcv_forward (d_no_faults DEdge (dAdvance g p one) (dEdges g)) (le_antisymm n zero low (le_zero n));
+    dfl_no_gap (dBoxAt p i) gap pos (dDirection g) (back p ok all) (Le one n))
+
+def DBoardBound (g : DGraph) (span : Nat) : Prop := forall (p : DPlan), DValid g p ->
+  AllP DEdge (dAdvance g p dFlowGap) (dEdges g) -> AllP DRect (dPadded p) (dBoxes p) ->
+  Le span (add (dWidth p) (dHeight p))
+
+theorem d_board_bound (g : DGraph) (i j gap : Nat) (u v : DNode)
+    (a : dcvGet DNode (dNodes g) i u) (b : dcvGet DNode (dNodes g) j v)
+    (rise : DGapRule g dFlowGap i j gap) : DBoardBound g (dSpanFloor (dDirection g) gap u v) :=
+  fun (p : DPlan) (ok : DValid g p) (h : AllP DEdge (dAdvance g p dFlowGap) (dEdges g))
+      (pad : AllP DRect (dPadded p) (dBoxes p)) =>
+    let x := dBoxAt p i;
+    let y := dBoxAt p j;
+    let R := Le (dSpanFloor (dDirection g) gap u v) (add (dWidth p) (dHeight p));
+    dfl_node g p ok i u a R (fun (hx : dcvNodeOK p (pair DNode DRect u x)) (mx : Mem DRect x (dBoxes p)) =>
+      dfl_node g p ok j v b R (fun (hy : dcvNodeOK p (pair DNode DRect v y)) (my : Mem DRect y (dBoxes p)) =>
+        d_span_floor p (dDirection g) gap u v x y hx hy (pad x mx) (pad y my) (rise p ok h)))
+
+# The number of expected wires is forced by the source. Establish an
+# independent bound occurrence by occurrence, without assuming the
+# router uses a straight line (or even that a route is monotonic).
+def dflMinWire (e : DEdge) : Nat := pick Nat (dDirected e) dFlowGap zero
+def dWireFloor (g : DGraph) : Nat := dqsSum DEdge dflMinWire (dEdges g)
+def dflCharge (z : dcvRoute) : Prop := Le (dflMinWire (dcvE z)) (dqsDistance (dcvW z))
+
+theorem dfl_charge (g : DGraph) (p : DPlan) (ok : DValid g p)
+    (pace : AllP DEdge (dAdvance g p dFlowGap) (dEdges g)) :
+    dcvAligned DEdge DWire dflCharge (dEdges g) (dWires p) :=
+  let es := dEdges g;
+  let ws := dWires p;
+  have wires : dcvAligned DEdge DWire (dcvWireOK g p) es ws := and_right (and_right (dfl_data g p ok));
+  fun (z : dcvRoute) (m : dcvMatch DEdge DWire es ws z) =>
+    let e := dcvE z;
+    let w := dcvW z;
+    have mem : Mem DEdge e es := m (Mem DEdge e es) (fun (i : Nat) (h : dcvAt DEdge DWire es ws i z) =>
+      dwv_get_mem DEdge es i e (@and_left (dcvGet DEdge es i e) (dcvGet DWire ws i w) h));
+    dlx_pick Nat (dDirected e) dFlowGap zero (fun (k : Nat) => Le k (dqsDistance w))
+      (fun (h : Holds (dDirected e)) => d_wire_gap g p e w dFlowGap (wires z m)
+        (dfl_progress g p dFlowGap e h (pace e mem)))
+      (fun (h : Same (dDirected e) no) => le_zero (dqsDistance w))
+
+theorem dfl_sum : forall (es : List DEdge) (ws : List DWire),
+    Le (length DEdge es) (length DWire ws) -> dcvAligned DEdge DWire dflCharge es ws ->
+    Le (dqsSum DEdge dflMinWire es) (dqsSum DWire dqsDistance ws) :=
+  let H := fun (es : List DEdge) (ws : List DWire) =>
+    Le (length DEdge es) (length DWire ws) -> dcvAligned DEdge DWire dflCharge es ws ->
+    Le (dqsSum DEdge dflMinWire es) (dqsSum DWire dqsDistance ws);
+  lind DEdge (fun (es : List DEdge) => forall (ws : List DWire), H es ws)
+    (fun (ws : List DWire) (n : Le zero (length DWire ws))
+        (m : dcvAligned DEdge DWire dflCharge (nilL DEdge) ws) => le_zero (dqsSum DWire dqsDistance ws))
+    (fun (e : DEdge) (es : List DEdge) (ih : forall (ws : List DWire), H es ws) =>
+      let a := consL DEdge e es;
+      lind DWire (H a)
+        (fun (h : Le (succ (length DEdge es)) zero) => not_succ_le_zero (length DEdge es)
+          (dcvAligned DEdge DWire dflCharge a (nilL DWire) -> Le (dqsSum DEdge dflMinWire a) zero) h)
+        (fun (w : DWire) (ws : List DWire) (unused : H a ws)
+            (n : Le (length DEdge es) (length DWire ws))
+            (m : dcvAligned DEdge DWire dflCharge a (consL DWire w ws)) =>
+          let b := consL DWire w ws;
+          let z := pair DEdge DWire e w;
+          have head : dflCharge z := m z (@ex_intro Nat (fun (i : Nat) => dcvAt DEdge DWire a b i z) zero
+            (and_intro (eq_refl (some DEdge e)) (eq_refl (some DWire w))));
+          have tail : dcvAligned DEdge DWire dflCharge es ws :=
+            fun (t : dcvRoute) (h : dcvMatch DEdge DWire es ws t) => h (dflCharge t)
+              (fun (i : Nat) (k : dcvAt DEdge DWire es ws i t) => m t
+                (@ex_intro Nat (fun (j : Nat) => dcvAt DEdge DWire a b j t) (succ i)
+                  (dcv_forward (dcv_shift_at DEdge DWire e es w ws i t) k)));
+          add_le_add (dqsSum DEdge dflMinWire es) (dqsSum DWire dqsDistance ws)
+            (dflMinWire e) (dqsDistance w) (ih ws n tail) head))
+
+theorem d_wire_floor (g : DGraph) (p : DPlan) (ok : DValid g p)
+    (pace : AllP DEdge (dAdvance g p dFlowGap) (dEdges g)) :
+    Le (dWireFloor g) (dqsSum DWire dqsDistance (dWires p)) :=
+  let n := length DEdge (dEdges g);
+  let m := length DWire (dWires p);
+  have e : Eq Nat m n := and_right (and_left (dfl_data g p ok));
+  dfl_sum (dEdges g) (dWires p) (le_of_eq n m (@eq_symm Nat m n e)) (dfl_charge g p ok pace)
+
+# A lexicographic bound is conditional. A competitor with a shorter
+# wire and a spacing defect does not disprove it. A competitor with a
+# smaller canvas only matters after meeting the earlier objectives.
+def dIdeal (g : DGraph) (span : Nat) : DText :=
+  dPut zero (dPut zero (dPut zero (dPut zero (dPut zero (dPut zero
+    (dPut (dWireFloor g) (dPut zero (dPut span dEmpty))))))))
+
+theorem dfl_free {P : Prop} (n : Nat) (h : P) : dlxHead zero n P :=
+  @and_intro (Le zero n) (Eq Nat zero n -> P) (le_zero n) (fun (e : Eq Nat zero n) => h)
+
+theorem dfl_after_spacing (g : DGraph) (span : Nat) (bound : DBoardBound g span)
+    (p : DPlan) (ok : DValid g p) :
+    dlxHead zero (dShort g p) (dlxHead (dWireFloor g) (dqsSum DWire dqsDistance (dWires p))
+      (dlxHead zero (dUnpadded p) (dlxHead span (add (dWidth p) (dHeight p)) Truth))) :=
+  let cost := dqsSum DWire dqsDistance (dWires p);
+  let total := add (dWidth p) (dHeight p);
+  let S := dlxHead span total Truth;
+  let F := dlxHead zero (dUnpadded p) S;
+  let L := dlxHead (dWireFloor g) cost F;
+  @and_intro (Le zero (dShort g p)) (Eq Nat zero (dShort g p) -> L) (le_zero (dShort g p))
+    (fun (tie : Eq Nat zero (dShort g p)) =>
+      have pace : AllP DEdge (dAdvance g p dFlowGap) (dEdges g) :=
+        dcv_forward (d_no_faults DEdge (dAdvance g p dFlowGap) (dEdges g)) (@eq_symm Nat zero (dShort g p) tie);
+      @and_intro (Le (dWireFloor g) cost) (Eq Nat (dWireFloor g) cost -> F) (d_wire_floor g p ok pace)
+        (fun (t : Eq Nat (dWireFloor g) cost) =>
+          @and_intro (Le zero (dUnpadded p)) (Eq Nat zero (dUnpadded p) -> S) (le_zero (dUnpadded p))
+            (fun (e : Eq Nat zero (dUnpadded p)) =>
+              have pad : AllP DRect (dPadded p) (dBoxes p) := dcv_forward (d_no_faults DRect (dPadded p) (dBoxes p))
+                (@eq_symm Nat zero (dUnpadded p) e);
+              @and_intro (Le span total) (Eq Nat span total -> Truth) (bound p ok pace pad)
+                (fun (z : Eq Nat span total) => truth))))
+
+theorem d_ideal_floor (g : DGraph) (span : Nat) (bound : DBoardBound g span) : DLowerBound g (dIdeal g span) :=
+  fun (p : DPlan) (ok : DLegible g p) =>
+    dfl_free (dAgainst g p) (dfl_free (dqsWireCount dqsOverlap (dWires p)) (dfl_free (dSharedUnits p)
+      (dfl_free (dqsWireCount dqsCross (dWires p)) (dfl_free (dqsSum DWire dqsTurns (dWires p))
+        (dfl_after_spacing g span bound p (@and_left (DValid g p) (DReadable g p) ok))))))
+
+theorem d_ideal_global (g : DGraph) (p : DPlan) (span : Nat) (bound : DBoardBound g span)
+    (ok : DLegible g p) (hits : Eq DText (dObjective g p) (dIdeal g span)) : DGlobalOptimal g p :=
+  d_attained_bound g p (dIdeal g span) ok (d_ideal_floor g span bound)
+    (hits (DNoWorse (dObjective g p)) (dlx_refl (dObjective g p)))

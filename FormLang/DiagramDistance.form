@@ -1,0 +1,148 @@
+import DiagramIntent
+
+# A bound on max - min bounds travel in both directions. Conversely the
+# two directed bounds imply the bound on max - min, by the same choice
+# bit that dqsDelta uses to order the coordinates.
+theorem dd_sides (a b n : Nat) (h : Le (dqsDelta a b) n) :
+    And (Le b (add n a)) (Le a (add n b)) :=
+  let lo := nmin a b;
+  let hi := natMax a b;
+  have span : Le hi (add n lo) := le_trans hi (add (dqsDelta a b) lo) (add n lo)
+    (le_sub_add hi lo) (add_le_add_r (dqsDelta a b) n h lo);
+  and_intro
+    (le_trans b hi (add n a) (le_max_r a b)
+      (le_trans hi (add n lo) (add n a) span (add_le_add_l lo a n (nmin_le_l a b))))
+    (le_trans a hi (add n b) (le_max_l a b)
+      (le_trans hi (add n lo) (add n b) span (add_le_add_l lo b n (nmin_le_r a b))))
+
+theorem dd_chain (a b c m n : Nat) (ab : Le b (add m a)) (bc : Le c (add n b)) :
+    Le c (add (add n m) a) :=
+  @eq_symm Nat (add (add n m) a) (add n (add m a)) (add_assoc n m a) (Le c)
+    (le_trans c (add n b) (add n (add m a)) bc (add_le_add_l b (add m a) n ab))
+
+# Put the tail cost n first, just as dqsSum does when adding a leg.
+theorem dd_triangle (a b c m n : Nat) (ab : Le (dqsDelta a b) m) (bc : Le (dqsDelta b c) n) :
+    Le (dqsDelta a c) (add n m) :=
+  let u := dd_sides a b m ab;
+  let v := dd_sides b c n bc;
+  sub_le_iff (natMax a c) (nmin a c) (add n m)
+    (bitInd (fun (t : Bit) => Le (pick Nat t c a) (add (add n m) (pick Nat t a c)))
+      (dd_chain a b c m n (and_left u) (and_left v))
+      (add_comm m n (fun (d : Nat) => Le a (add d c)) (dd_chain c b a n m (and_right v) (and_right u)))
+      (leb a c))
+
+# These are exactly the two lookups made by dcvWireOK, including the
+# default origin on the empty path. No axis, bend or simplicity assumption
+# is needed for the Manhattan score to dominate either displacement.
+def ddFirst (xs : List DPoint) : DPoint := dGet DPoint dOrigin xs zero
+def ddLast (xs : List DPoint) : DPoint := dGet DPoint dOrigin xs (pred (length DPoint xs))
+def ddLength (xs : List DPoint) : Nat := dqsSum dqsSegment dqsManhattan (dqsAdjacent DPoint xs)
+
+theorem dd_still (a : Nat) : Le (dqsDelta a a) zero :=
+  le_of_eq (dqsDelta a a) zero (dqs_delta_zero a a (beq_refl a))
+
+# Keep the initial point arbitrary while inducting on the tail. Prepending
+# x to y :: ys adds exactly the leg (x,y) and leaves the last point fixed.
+theorem dd_path_axis (f : DPoint -> Nat)
+    (leg : forall (x y : DPoint), Le (dqsDelta (f x) (f y)) (dqsManhattan (pair DPoint DPoint x y))) :
+    forall (xs : List DPoint), Le (dqsDelta (f (ddFirst xs)) (f (ddLast xs))) (ddLength xs) :=
+  let P := fun (xs : List DPoint) => Le (dqsDelta (f (ddFirst xs)) (f (ddLast xs))) (ddLength xs);
+  let Q := fun (xs : List DPoint) => forall (x : DPoint), P (consL DPoint x xs);
+  have nonempty : forall (xs : List DPoint), Q xs :=
+    lind DPoint Q (fun (x : DPoint) => dd_still (f x))
+      (fun (y : DPoint) (ys : List DPoint) (ih : Q ys) (x : DPoint) =>
+        let tail := consL DPoint y ys;
+        let n := length DPoint ys;
+        let cost := dqsManhattan (pair DPoint DPoint x y);
+        @eq_symm (Option DPoint) (getO DPoint (consL DPoint x tail) (succ n)) (getO DPoint tail n)
+          (nth_succ_cons DPoint x tail n)
+          (fun (o : Option DPoint) => Le (dqsDelta (f x) (f (optGet DPoint dOrigin o))) (add (ddLength tail) cost))
+          (dd_triangle (f x) (f y) (f (ddLast tail)) cost (ddLength tail) (leg x y) (ih y)));
+  lind DPoint P (dd_still (f dOrigin)) (fun (x : DPoint) (xs : List DPoint) (ih : P xs) => nonempty xs x)
+
+theorem d_wire_dx (w : DWire) :
+    Le (dqsDelta (dX (ddFirst (dPath w))) (dX (ddLast (dPath w)))) (dqsDistance w) :=
+  dd_path_axis dX (fun (x y : DPoint) => le_add_r (dqsDelta (dX x) (dX y)) (dqsDelta (dY x) (dY y))) (dPath w)
+
+theorem d_wire_dy (w : DWire) :
+    Le (dqsDelta (dY (ddFirst (dPath w))) (dY (ddLast (dPath w)))) (dqsDistance w) :=
+  dd_path_axis dY (fun (x y : DPoint) => le_add_l (dqsDelta (dX x) (dX y)) (dqsDelta (dY x) (dY y))) (dPath w)
+
+# On the fixed axis a port equals one of the extremes. Truncated
+# subtraction still leaves them ordered, even without a canvas premise.
+theorem dd_extreme (mid half t : Nat)
+    (h : Or (Eq Nat t (natSub mid half)) (Eq Nat t (add mid half))) :
+    And (Le (natSub mid half) t) (Le t (add mid half)) :=
+  let lo := natSub mid half;
+  let hi := add mid half;
+  let P := fun (z : Nat) => And (Le lo z) (Le z hi);
+  have ordered : Le lo hi := le_trans lo mid hi (sub_le half mid) (le_add_r mid half);
+  h (P t)
+    (fun (e : Eq Nat t lo) => @eq_symm Nat t lo e P (and_intro (le_refl lo) ordered))
+    (fun (e : Eq Nat t hi) => @eq_symm Nat t hi e P (and_intro ordered (le_refl hi)))
+
+theorem dd_side (s : DShape) (lo mid hi t : Nat) (h : dcvOnSide s lo mid hi t) :
+    And (Le lo t) (Le t hi) :=
+  let bounds := @and_left (And (Lt lo t) (Lt t hi)) (Or (dcvFlat s) (Eq Nat t mid)) h;
+  and_intro (lt_le lo t (and_left bounds)) (lt_le t hi (and_right bounds))
+
+theorem dd_port (s : DShape) (r : DRect) (t : DPoint) (h : dcvOnBoundary s r t) :
+    And (And (Le (dLeft r) (dX t)) (Le (dX t) (dRight r)))
+        (And (Le (dTop r) (dY t)) (Le (dY t) (dBottom r))) :=
+  let X := And (Le (dLeft r) (dX t)) (Le (dX t) (dRight r));
+  let Y := And (Le (dTop r) (dY t)) (Le (dY t) (dBottom r));
+  h (And X Y)
+    (fun (v : And (Or (Eq Nat (dX t) (dLeft r)) (Eq Nat (dX t) (dRight r)))
+                  (dcvOnSide s (dTop r) (dCY r) (dBottom r) (dY t))) =>
+      and_intro (dd_extreme (dCX r) (dHW r) (dX t) (and_left v))
+                (dd_side s (dTop r) (dCY r) (dBottom r) (dY t) (and_right v)))
+    (fun (u : And (Or (Eq Nat (dY t) (dTop r)) (Eq Nat (dY t) (dBottom r)))
+                  (dcvOnSide s (dLeft r) (dCX r) (dRight r) (dX t))) =>
+      and_intro (dd_side s (dLeft r) (dCX r) (dRight r) (dX t) (and_right u))
+                (dd_extreme (dCY r) (dHH r) (dY t) (and_left u)))
+
+# In increasing coordinate order: a + gap <= trailing + gap <= leading
+# <= b <= a + distance. The source and target swap for BT and RL.
+theorem dd_gap (a b trailing leading distance gap : Nat)
+    (ha : Le a trailing) (hb : Le leading b) (route : Le b (add distance a))
+    (progress : Le (add trailing gap) leading) : Le gap distance :=
+  add_le_cancel_l gap distance a
+    (le_trans (add a gap) (add trailing gap) (add a distance) (add_le_add_r a trailing ha gap)
+      (le_trans (add trailing gap) leading (add a distance) progress
+        (le_trans leading b (add a distance) hb (add_comm distance a (Le b) route))))
+
+theorem d_wire_gap (g : DGraph) (p : DPlan) (e : DEdge) (w : DWire) (gap : Nat)
+    (ok : dcvWireOK g p (pair DEdge DWire e w))
+    (h : Holds (dProgress (dDirection g) gap (dBoxAt p (dSource e)) (dBoxAt p (dTarget e)))) :
+    Le gap (dqsDistance w) :=
+  let i := dSource e;
+  let j := dTarget e;
+  let a := dBoxAt p i;
+  let b := dBoxAt p j;
+  let xs := dPath w;
+  let x := ddFirst xs;
+  let y := ddLast xs;
+  let n := dqsDistance w;
+  let A := dcvAttached g p i x;
+  let B := dcvAttached g p j y;
+  let rest := And (And (dcvEach DPoint (dcvInCanvas p) xs)
+                       (dcvAligned DPoint DPoint (dcvLegOK p) xs (tailL DPoint xs)))
+                  (dcvLabelOK p e (dTag w) xs);
+  let ports := @and_left (And A B) rest (@and_right (Le two (length DPoint xs)) (And (And A B) rest) ok);
+  let shape := fun (k : Nat) => dShapeOf (dNodeAt g k);
+  let boundary := fun (k : Nat) (t : DPoint) =>
+    @and_right (Lt k (length DNode (dNodes g))) (dcvOnBoundary (shape k) (dBoxAt p k) t);
+  let u := dd_port (shape i) a x (boundary i x (and_left ports));
+  let v := dd_port (shape j) b y (boundary j y (and_right ports));
+  let dx := dd_sides (dX x) (dX y) n (d_wire_dx w);
+  let dy := dd_sides (dY x) (dY y) n (d_wire_dy w);
+  dDirInd (fun (dir : DDir) => Holds (dProgress dir gap a b) -> Le gap n)
+    (dd_gap (dY x) (dY y) (dBottom a) (dTop b) n gap
+      (and_right (and_right u)) (and_left (and_right v)) (and_left dy))
+    (dd_gap (dY y) (dY x) (dBottom b) (dTop a) n gap
+      (and_right (and_right v)) (and_left (and_right u)) (and_right dy))
+    (dd_gap (dX x) (dX y) (dRight a) (dLeft b) n gap
+      (and_right (and_left u)) (and_left (and_left v)) (and_left dx))
+    (dd_gap (dX y) (dX x) (dRight b) (dLeft a) n gap
+      (and_right (and_left v)) (and_left (and_left u)) (and_right dx))
+    (dDirection g) h
