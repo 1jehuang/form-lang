@@ -1,0 +1,132 @@
+import NatArith
+
+# Lean `Int.emod` / `Int.ediv` by a positive natural divisor, and Int times a
+# natural, for the RV64 lowering port (Backend/Rv64.lean, Rv64Proof.lean).
+# Lean: emod (ofNat n) d = n % d, emod (-[m+1]) d = d - 1 - m % d (as a Nat,
+# the value is always nonnegative); ediv (ofNat n) d = n / d,
+# ediv (-[m+1]) d = -[m / d + 1]. riMod returns the Nat `(x % d).toNat`.
+# Main: ri_mod_char (x + K d = q d + r, r < d gives x % d = r).
+
+def riMod : Int -> Nat -> Nat := fun (x : Int) (d : Nat) =>
+  intRec (fun (z : Int) => Nat) (fun (n : Nat) => natMod n d) (fun (m : Nat) => natSub (pred d) (natMod m d)) x
+def riDiv : Int -> Nat -> Int := fun (x : Int) (d : Nat) =>
+  intRec (fun (z : Int) => Int) (fun (n : Nat) => ofNat (natDiv n d)) (fun (m : Nat) => negSucc (natDiv m d)) x
+def zmulN : Int -> Nat -> Int := fun (x : Int) (k : Nat) => subNN (mul (ipp x) k) (mul (imm x) k)
+
+theorem ri_lt_zero (X : Prop) (h : Lt zero zero) : X := lt_irrefl zero X h
+
+# 0 < x < 2d and d | x give x = d.
+theorem ri_one (d x : Nat) (pos : Lt zero d) (hx0 : Lt zero x) (hx : Lt x (add d d)) (hm : Eq Nat (natMod x d) zero) : Eq Nat x d :=
+  lt_or_le x d (Eq Nat x d)
+    (fun (lt : Lt x d) =>
+      ri_lt_zero (Eq Nat x d)
+        (@eq_subst Nat x zero (fun (z : Nat) => Lt zero z)
+          (@eq_trans Nat x (natMod x d) zero (@eq_symm Nat (natMod x d) x (and_right (mod_small x d lt))) hm) hx0))
+    (fun (le : Le d x) =>
+      have e1 : Eq Nat (add (natSub x d) d) x := sub_add_le d x le;
+      have ylt : Lt (natSub x d) d :=
+        add_le_cancel_r (succ (natSub x d)) d d
+          (@eq_subst Nat (succ (add (natSub x d) d)) (add (succ (natSub x d)) d) (fun (z : Nat) => Le z (add d d))
+            (@eq_symm Nat (add (succ (natSub x d)) d) (succ (add (natSub x d) d)) (succ_add d (natSub x d)))
+            (@eq_subst Nat x (add (natSub x d) d) (fun (z : Nat) => Le (succ z) (add d d)) (@eq_symm Nat (add (natSub x d) d) x e1) hx));
+      have y0 : Eq Nat (natSub x d) zero :=
+        @eq_trans Nat (natSub x d) (natMod (natSub x d) d) zero
+          (@eq_symm Nat (natMod (natSub x d) d) (natSub x d) (and_right (mod_small (natSub x d) d ylt)))
+          (@eq_trans Nat (natMod (natSub x d) d) (natMod (add (natSub x d) d) d) zero
+            (@eq_symm Nat (natMod (add (natSub x d) d) d) (natMod (natSub x d) d) (add_self_mod d (natSub x d) pos))
+            (@eq_subst Nat x (add (natSub x d) d) (fun (z : Nat) => Eq Nat (natMod z d) zero) (@eq_symm Nat (add (natSub x d) d) x e1) hm));
+      @eq_trans Nat x (add (natSub x d) d) d (@eq_symm Nat (add (natSub x d) d) x e1)
+        (@eq_trans Nat (add (natSub x d) d) (add zero d) d (@eq_congr Nat Nat (natSub x d) zero (fun (z : Nat) => add z d) y0) (zero_add d)))
+
+# Characterization of Lean's `x % d`: x + K d = q d + r with r < d.
+def RiChar : Nat -> Int -> Prop := fun (d : Nat) (x : Int) => forall (K q r : Nat), Lt r d ->
+  Eq Nat (add (ipp x) (mul K d)) (add (add (mul q d) r) (imm x)) -> Eq Nat (riMod x d) r
+theorem ri_char_pos (d : Nat) (pos : Lt zero d) (n K q r : Nat) (hr : Lt r d) (e : Eq Nat (add n (mul K d)) (add (mul q d) r)) : Eq Nat (natMod n d) r :=
+  @eq_trans Nat (natMod n d) (natMod (add n (mul K d)) d) r
+    (@eq_symm Nat (natMod (add n (mul K d)) d) (natMod n d) (add_mul_mod d K n pos))
+    (and_right (dm_unique d q r (add n (mul K d)) hr e))
+theorem ri_t_mod (d : Nat) (pos : Lt zero d) (m K q r : Nat) (e : Eq Nat (mul K d) (add (add (mul q d) r) (succ m)))
+    : Eq Nat (natMod (succ (add (natMod m d) r)) d) zero :=
+  have E : Eq Nat (mul K d) (add (mul (add q (natDiv m d)) d) (succ (add (natMod m d) r))) :=
+    @eq_trans Nat (mul K d) (add (add (mul q d) r) (succ m)) (add (mul (add q (natDiv m d)) d) (succ (add (natMod m d) r))) e
+      (@eq_trans Nat (add (add (mul q d) r) (succ m)) (add (add (mul q d) r) (succ (add (mul (natDiv m d) d) (natMod m d))))
+        (add (mul (add q (natDiv m d)) d) (succ (add (natMod m d) r)))
+        (@eq_congr Nat Nat m (add (mul (natDiv m d) d) (natMod m d)) (fun (z : Nat) => add (add (mul q d) r) (succ z)) (@eq_symm Nat (add (mul (natDiv m d) d) (natMod m d)) m (div_mod d m)))
+        (@eq_trans Nat (add (add (mul q d) r) (succ (add (mul (natDiv m d) d) (natMod m d))))
+          (add (add (mul q d) (mul (natDiv m d) d)) (succ (add (natMod m d) r)))
+          (add (mul (add q (natDiv m d)) d) (succ (add (natMod m d) r)))
+          (ac_eq (lcons (mul q d) (lcons r (lcons (mul (natDiv m d) d) (lcons (natMod m d) (lcons one lnil)))))
+            (apl (apl (aat zero) (aat one)) (apl (apl (aat two) (aat three)) (aat four)))
+            (apl (apl (aat zero) (aat two)) (apl (apl (aat three) (aat one)) (aat four))) decide)
+          (@eq_congr Nat Nat (add (mul q d) (mul (natDiv m d) d)) (mul (add q (natDiv m d)) d) (fun (z : Nat) => add z (succ (add (natMod m d) r)))
+            (@eq_symm Nat (mul (add q (natDiv m d)) d) (add (mul q d) (mul (natDiv m d) d)) (add_mul_r d (natDiv m d) q)))));
+  @eq_trans Nat (natMod (succ (add (natMod m d) r)) d) (natMod (add (mul (add q (natDiv m d)) d) (succ (add (natMod m d) r))) d) zero
+    (@eq_symm Nat (natMod (add (mul (add q (natDiv m d)) d) (succ (add (natMod m d) r))) d) (natMod (succ (add (natMod m d) r)) d)
+      (mul_add_mod d (add q (natDiv m d)) (succ (add (natMod m d) r)) pos))
+    (@eq_subst Nat (mul K d) (add (mul (add q (natDiv m d)) d) (succ (add (natMod m d) r))) (fun (z : Nat) => Eq Nat (natMod z d) zero) E (mul_mod_self d K pos))
+theorem ri_char_neg (d : Nat) (pos : Lt zero d) (m K q r : Nat) (hr : Lt r d) (e : Eq Nat (mul K d) (add (add (mul q d) r) (succ m)))
+    : Eq Nat (natSub (pred d) (natMod m d)) r :=
+  have sl : Lt (natMod m d) d := mod_lt d pos m;
+  have big : Lt (succ (add (natMod m d) r)) (add d d) :=
+    @eq_subst Nat (add (succ (natMod m d)) (succ r)) (succ (succ (add (natMod m d) r))) (fun (z : Nat) => Le z (add d d))
+      (@eq_congr Nat Nat (add (succ (natMod m d)) r) (succ (add (natMod m d) r)) succ (succ_add r (natMod m d)))
+      (add_le_add (succ (natMod m d)) d (succ r) d sl hr);
+  have td : Eq Nat (succ (add (natMod m d) r)) d := ri_one d (succ (add (natMod m d) r)) pos (le_zero (add (natMod m d) r)) big (ri_t_mod d pos m K q r e);
+  @eq_subst Nat (succ (add (natMod m d) r)) d (fun (z : Nat) => Eq Nat (natSub (pred z) (natMod m d)) r) td
+    (@eq_subst Nat (add r (natMod m d)) (add (natMod m d) r) (fun (z : Nat) => Eq Nat (natSub z (natMod m d)) r) (add_comm r (natMod m d))
+      (add_sub_cancel r (natMod m d)))
+theorem ri_mod_char (d : Nat) (pos : Lt zero d) : forall (x : Int), RiChar d x :=
+  intInd (RiChar d)
+    (fun (n K q r : Nat) (hr : Lt r d) (e : Eq Nat (add n (mul K d)) (add (mul q d) r)) => ri_char_pos d pos n K q r hr e)
+    (fun (m K q r : Nat) (hr : Lt r d) (e : Eq Nat (add zero (mul K d)) (add (add (mul q d) r) (succ m))) =>
+      ri_char_neg d pos m K q r hr (@eq_trans Nat (mul K d) (add zero (mul K d)) (add (add (mul q d) r) (succ m)) (@eq_symm Nat (add zero (mul K d)) (mul K d) (zero_add (mul K d))) e))
+
+# x = (x / d) d + x % d, in pair form.
+def RiDM : Nat -> Int -> Prop := fun (d : Nat) (x : Int) =>
+  Eq Nat (add (ipp x) (mul (imm (riDiv x d)) d)) (add (add (mul (ipp (riDiv x d)) d) (riMod x d)) (imm x))
+theorem ri_mod_lt (d : Nat) (pos : Lt zero d) : forall (x : Int), Lt (riMod x d) d :=
+  intInd (fun (x : Int) => Lt (riMod x d) d) (fun (n : Nat) => mod_lt d pos n)
+    (fun (m : Nat) => le_trans (succ (natSub (pred d) (natMod m d))) (succ (pred d)) d
+      (sub_le (natMod m d) (pred d))
+      (@eq_subst Nat (succ (pred d)) d (fun (z : Nat) => Le (succ (pred d)) z)
+        (nat_cases d (fun (z : Nat) => Lt zero z -> Eq Nat (succ (pred z)) z) (fun (h : Lt zero zero) => ri_lt_zero (Eq Nat (succ (pred zero)) zero) h)
+          (fun (k : Nat) (h : Lt zero (succ k)) => eq_refl (succ k)) pos)
+        (le_refl (succ (pred d)))))
+theorem ri_dm_neg (d : Nat) (pos : Lt zero d) (m : Nat) :
+    Eq Nat (add zero (mul (succ (natDiv m d)) d)) (add (add (mul zero d) (natSub (pred d) (natMod m d))) (succ m)) :=
+  have dp : Eq Nat (succ (pred d)) d :=
+    nat_cases d (fun (z : Nat) => Lt zero z -> Eq Nat (succ (pred z)) z) (fun (h : Lt zero zero) => ri_lt_zero (Eq Nat (succ (pred zero)) zero) h)
+      (fun (k : Nat) (h : Lt zero (succ k)) => eq_refl (succ k)) pos;
+  have sle : Le (natMod m d) (pred d) :=
+    add_le_cancel_r (natMod m d) (pred d) one (@eq_subst Nat d (succ (pred d)) (fun (z : Nat) => Le (succ (natMod m d)) z) (@eq_symm Nat (succ (pred d)) d dp) (mod_lt d pos m));
+  have es : Eq Nat (add (natSub (pred d) (natMod m d)) (natMod m d)) (pred d) := sub_add_le (natMod m d) (pred d) sle;
+  @eq_trans Nat (add zero (mul (succ (natDiv m d)) d)) (add (mul (natDiv m d) d) d) (add (add (mul zero d) (natSub (pred d) (natMod m d))) (succ m))
+    (@eq_trans Nat (add zero (mul (succ (natDiv m d)) d)) (mul (succ (natDiv m d)) d) (add (mul (natDiv m d) d) d) (zero_add (mul (succ (natDiv m d)) d)) (succ_mul (natDiv m d) d))
+    (@eq_symm Nat (add (add (mul zero d) (natSub (pred d) (natMod m d))) (succ m)) (add (mul (natDiv m d) d) d)
+      (@eq_trans Nat (add (add (mul zero d) (natSub (pred d) (natMod m d))) (succ m))
+        (add (add zero (natSub (pred d) (natMod m d))) (succ (add (mul (natDiv m d) d) (natMod m d))))
+        (add (mul (natDiv m d) d) d)
+        (add_eq2 (add (mul zero d) (natSub (pred d) (natMod m d))) (add zero (natSub (pred d) (natMod m d))) (succ m) (succ (add (mul (natDiv m d) d) (natMod m d)))
+          (@eq_congr Nat Nat (mul zero d) zero (fun (z : Nat) => add z (natSub (pred d) (natMod m d))) (zero_mul d))
+          (@eq_congr Nat Nat m (add (mul (natDiv m d) d) (natMod m d)) succ (@eq_symm Nat (add (mul (natDiv m d) d) (natMod m d)) m (div_mod d m))))
+        (@eq_trans Nat (add (add zero (natSub (pred d) (natMod m d))) (succ (add (mul (natDiv m d) d) (natMod m d))))
+          (add (mul (natDiv m d) d) (succ (add (natSub (pred d) (natMod m d)) (natMod m d))))
+          (add (mul (natDiv m d) d) d)
+          (ac_eq (lcons (natSub (pred d) (natMod m d)) (lcons (mul (natDiv m d) d) (lcons (natMod m d) (lcons one lnil))))
+            (apl (apl ae0 (aat zero)) (apl (apl (aat one) (aat two)) (aat three)))
+            (apl (aat one) (apl (apl (aat zero) (aat two)) (aat three))) decide)
+          (@eq_congr Nat Nat (succ (add (natSub (pred d) (natMod m d)) (natMod m d))) d (add (mul (natDiv m d) d))
+            (@eq_trans Nat (succ (add (natSub (pred d) (natMod m d)) (natMod m d))) (succ (pred d)) d (@eq_congr Nat Nat (add (natSub (pred d) (natMod m d)) (natMod m d)) (pred d) succ es) dp)))))
+theorem ri_dm (d : Nat) (pos : Lt zero d) : forall (x : Int), RiDM d x :=
+  intInd (RiDM d)
+    (fun (n : Nat) => @eq_trans Nat (add n (mul zero d)) n (add (mul (natDiv n d) d) (natMod n d))
+      (@eq_congr Nat Nat (mul zero d) zero (add n) (zero_mul d))
+      (@eq_symm Nat (add (mul (natDiv n d) d) (natMod n d)) n (div_mod d n)))
+    (ri_dm_neg d pos)
+
+# Instances (Lean: -5 % 3 = 1, -5 / 3 = -2, 7 % 3 = 1).
+theorem ri_ex_mod : Holds (beq (riMod (negSucc four) three) one) := decide
+theorem ri_ex_div : Holds (beq (imm (riDiv (negSucc four) three)) two) := decide
+theorem ri_ex_pos : Holds (beq (riMod (ofNat seven) three) one) := decide
+theorem ri_ex_char : Eq Nat (riMod (negSucc four) three) one :=
+  ri_mod_char three decide (negSucc four) two zero one decide (eq_refl six)
