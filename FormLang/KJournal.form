@@ -1,0 +1,419 @@
+import KStore
+
+# Port of FormLang/Sys/KJournal.lean (legacy Lean) to Form.
+# Single-writer redo journal for one authorized KStore update. Words below
+# jA = 16384 are home, followed by address jA, payload jP and the
+# failure-atomic valid word jV. Lean's inductive `Calls` and `Cut` are the
+# list recursions JCalls and JCut (same constructors, one per list cell).
+# Lean `home m = home n` (funext over Fin addr) is the pointwise JHome.
+
+def j256 : Nat := mul (mul four four) (mul four four)
+def jA : Nat := mul ks64 j256
+def jP : Nat := succ jA
+def jV : Nat := succ jP
+def kj21 : Nat := succ kc20
+
+def Phase : Type := %type
+def phAddr : Phase := %ctor
+def phData : Phase := %ctor
+def phPub : Phase := %ctor
+def phReplay : Phase := %ctor
+def phClear : Phase := %ctor
+def phRec : forall (C : Phase -> Type), C phAddr -> C phData -> C phPub -> C phReplay -> C phClear -> forall (p : Phase), C p := %rec
+def phInd : forall (C : Phase -> Prop), C phAddr -> C phData -> C phPub -> C phReplay -> C phClear -> forall (p : Phase), C p := %rec
+
+def JL : Type := %type
+def jnil : JL := %ctor
+def jcons : Phase -> JL -> JL := %ctor
+def jlRec : forall (C : JL -> Type), C jnil -> (forall (p : Phase) (ps : JL), C ps -> C (jcons p ps)) -> forall (l : JL), C l := %rec
+def jlInd : forall (C : JL -> Prop), C jnil -> (forall (p : Phase) (ps : JL), C ps -> C (jcons p ps)) -> forall (l : JL), C l := %rec
+
+def jRecovery : JL := jcons phReplay (jcons phClear jnil)
+def jTx : JL := jcons phAddr (jcons phData (jcons phPub jRecovery))
+
+# Statement witnesses for scripts/kjournal phases. r0 = authorized absolute
+# word, r1 = replacement. Recovery uses neither.
+def jReplayHit : Stmt :=
+  sseq (sbasic (li kc18 jA)) (sseq (sbasic (ld kc19 kc18)) (sseq (sbasic (li kc20 jP)) (sseq (sbasic (ld kj21 kc20)) (sbasic (st kc19 kj21)))))
+def jProg : Phase -> Stmt := phRec (fun (p : Phase) => Stmt)
+  (sseq (sbasic (li kc16 jA)) (sbasic (st kc16 zero)))
+  (sseq (sbasic (li kc16 jP)) (sbasic (st kc16 one)))
+  (sseq (sbasic (li kc16 jV)) (sseq (sbasic (li kc17 one)) (sbasic (st kc16 kc17))))
+  (sseq (sbasic (li kc16 jV)) (sseq (sbasic (ld kc17 kc16)) (sifz kc17 (sasm inil) jReplayHit)))
+  (sseq (sbasic (li kc16 jV)) (sseq (sbasic (li kc17 zero)) (sbasic (st kc16 kc17))))
+
+def jRedo : Heap -> Heap := fun (m : Heap) => pick Heap (beq (m jV) zero) m (upd m (m jA) (m jP))
+def jEff : Nat -> Nat -> Heap -> Phase -> Heap := fun (w v : Nat) (m : Heap) =>
+  phRec (fun (p : Phase) => Heap) (upd m jA w) (upd m jP v) (upd m jV one) (jRedo m) (upd m jV zero)
+
+def JRun : Phase -> MSt -> MSt -> Cost -> Prop := fun (p : Phase) (s t : MSt) (c : Cost) =>
+  Steps (compile (jProg p)) (ofNat zero) s (ofNat (ilen (compile (jProg p)))) t c
+def JSpec : Phase -> MSt -> MSt -> Prop := fun (p : Phase) (s t : MSt) => Eq Heap (smem t) (jEff (sregs s zero) (sregs s one) (smem s) p)
+
+# Small facts about upd and the three log words.
+theorem kj_upd_o (f : Heap) (a x k : Nat) (ne : Not (Eq Nat k a)) : Eq Nat (upd f a x k) (f k) :=
+  bit_cases (beq a k) (Eq Nat (upd f a x k) (f k))
+    (fun (y : Same (beq a k) yes) => ne (@eq_symm Nat a k (beq_sound a k y)) (Eq Nat (upd f a x k) (f k)))
+    (fun (n0 : Same (beq a k) no) => pick_f Nat (beq a k) x (f k) n0)
+theorem kj_upd_s (f : Heap) (a x : Nat) : Eq Nat (upd f a x a) x := pick_t Nat (beq a a) x (f a) (beq_complete a a (eq_refl a))
+theorem kj_upd_id (f : Heap) (a x : Nat) (h : Eq Nat (f a) x) (i : Nat) : Eq Nat (upd f a x i) (f i) :=
+  bit_cases (beq a i) (Eq Nat (upd f a x i) (f i))
+    (fun (y : Same (beq a i) yes) => @eq_trans Nat (upd f a x i) x (f i) (pick_t Nat (beq a i) x (f i) y)
+      (beq_sound a i y (fun (z : Nat) => Eq Nat x (f z)) (@eq_symm Nat (f a) x h)))
+    (fun (n0 : Same (beq a i) no) => pick_f Nat (beq a i) x (f i) n0)
+theorem kj_upd_cong (f g : Heap) (a x i : Nat) (h : Eq Nat (f i) (g i)) : Eq Nat (upd f a x i) (upd g a x i) :=
+  bit_cases (beq a i) (Eq Nat (upd f a x i) (upd g a x i))
+    (fun (y : Same (beq a i) yes) => @eq_trans Nat (upd f a x i) x (upd g a x i) (pick_t Nat (beq a i) x (f i) y) (@eq_symm Nat (upd g a x i) x (pick_t Nat (beq a i) x (g i) y)))
+    (fun (n0 : Same (beq a i) no) => @eq_trans Nat (upd f a x i) (f i) (upd g a x i) (pick_f Nat (beq a i) x (f i) n0) (@eq_trans Nat (f i) (g i) (upd g a x i) h (@eq_symm Nat (upd g a x i) (g i) (pick_f Nat (beq a i) x (g i) n0))))
+theorem kj_upd_upd (f : Heap) (a x y i : Nat) : Eq Nat (upd (upd f a x) a y i) (upd f a y i) :=
+  bit_cases (beq a i) (Eq Nat (upd (upd f a x) a y i) (upd f a y i))
+    (fun (h : Same (beq a i) yes) => @eq_trans Nat (upd (upd f a x) a y i) y (upd f a y i) (pick_t Nat (beq a i) y (upd f a x i) h) (@eq_symm Nat (upd f a y i) y (pick_t Nat (beq a i) y (f i) h)))
+    (fun (n0 : Same (beq a i) no) => @eq_trans Nat (upd (upd f a x) a y i) (upd f a x i) (upd f a y i) (pick_f Nat (beq a i) y (upd f a x i) n0)
+      (@eq_trans Nat (upd f a x i) (f i) (upd f a y i) (pick_f Nat (beq a i) x (f i) n0) (@eq_symm Nat (upd f a y i) (f i) (pick_f Nat (beq a i) y (f i) n0))))
+theorem kj_lt_ne (a b : Nat) (h : Lt a b) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => lt_irrefl a Falsity (@eq_subst Nat b a (fun (z : Nat) => Lt a z) (@eq_symm Nat a b e) h)
+theorem kj_gt_ne (a b : Nat) (h : Lt a b) : Not (Eq Nat b a) :=
+  fun (e : Eq Nat b a) => kj_lt_ne a b h (@eq_symm Nat b a e)
+theorem kj_ap : Lt jA jP := le_refl jP
+theorem kj_pv : Lt jP jV := le_refl jV
+theorem kj_av : Lt jA jV := le_succ jP
+theorem kj_lt_p (i : Nat) (h : Lt i jA) : Lt i jP := le_trans (succ i) jA jP h (le_succ jA)
+theorem kj_lt_v (i : Nat) (h : Lt i jA) : Lt i jV := le_trans (succ i) jP jV (kj_lt_p i h) (le_succ jP)
+theorem kj_nz_ne (x : Nat) (h : Not (Eq Nat x zero)) : Same (beq x zero) no :=
+  bit_cases (beq x zero) (Same (beq x zero) no) (fun (y : Same (beq x zero) yes) => h (beq_sound x zero y) (Same (beq x zero) no)) (fun (n0 : Same (beq x zero) no) => n0)
+theorem kj_redo_z (m : Heap) (h : Eq Nat (m jV) zero) : Eq Heap (jRedo m) m :=
+  pick_t Heap (beq (m jV) zero) m (upd m (m jA) (m jP)) (beq_complete (m jV) zero h)
+theorem kj_redo_nz (m : Heap) (h : Not (Eq Nat (m jV) zero)) : Eq Heap (jRedo m) (upd m (m jA) (m jP)) :=
+  pick_f Heap (beq (m jV) zero) m (upd m (m jA) (m jP)) (kj_nz_ne (m jV) h)
+theorem kj_at (f g : Heap) (e : Eq Heap f g) (i : Nat) : Eq Nat (f i) (g i) := e (fun (z : Heap) => Eq Nat (f i) (z i)) (eq_refl (f i))
+
+# Lean `executes` and `contract`.
+theorem kj_spec_replay (s : MSt) : GP (JSpec phReplay s) (jProg phReplay) s :=
+  gp_seq_basic (JSpec phReplay s) (li kc16 jV) (sseq (sbasic (ld kc17 kc16)) (sifz kc17 (sasm inil) jReplayHit)) s
+  (gp_seq_basic (JSpec phReplay s) (ld kc17 kc16) (sifz kc17 (sasm inil) jReplayHit) (execB (li kc16 jV) s)
+  (zero_or_nz (smem s jV) (GP (JSpec phReplay s) (sifz kc17 (sasm inil) jReplayHit) (execB (ld kc17 kc16) (execB (li kc16 jV) s)))
+    (fun (hz : Eq Nat (smem s jV) zero) =>
+      gp_ifz_z (JSpec phReplay s) kc17 (sasm inil) jReplayHit (execB (ld kc17 kc16) (execB (li kc16 jV) s)) hz
+        (gp_asm_nil (JSpec phReplay s) (execB (ld kc17 kc16) (execB (li kc16 jV) s)) (@eq_symm Heap (jRedo (smem s)) (smem s) (kj_redo_z (smem s) hz))))
+    (fun (hn : Not (Eq Nat (smem s jV) zero)) =>
+      gp_ifz_nz (JSpec phReplay s) kc17 (sasm inil) jReplayHit (execB (ld kc17 kc16) (execB (li kc16 jV) s)) hn
+        (gp_seq_basic (JSpec phReplay s) (li kc18 jA) (sseq (sbasic (ld kc19 kc18)) (sseq (sbasic (li kc20 jP)) (sseq (sbasic (ld kj21 kc20)) (sbasic (st kc19 kj21))))) (execB (ld kc17 kc16) (execB (li kc16 jV) s))
+        (gp_seq_basic (JSpec phReplay s) (ld kc19 kc18) (sseq (sbasic (li kc20 jP)) (sseq (sbasic (ld kj21 kc20)) (sbasic (st kc19 kj21)))) (execB (li kc18 jA) (execB (ld kc17 kc16) (execB (li kc16 jV) s)))
+        (gp_seq_basic (JSpec phReplay s) (li kc20 jP) (sseq (sbasic (ld kj21 kc20)) (sbasic (st kc19 kj21))) (execB (ld kc19 kc18) (execB (li kc18 jA) (execB (ld kc17 kc16) (execB (li kc16 jV) s))))
+        (gp_seq_basic (JSpec phReplay s) (ld kj21 kc20) (sbasic (st kc19 kj21)) (execB (li kc20 jP) (execB (ld kc19 kc18) (execB (li kc18 jA) (execB (ld kc17 kc16) (execB (li kc16 jV) s)))))
+        (gp_basic (JSpec phReplay s) (st kc19 kj21) (execB (ld kj21 kc20) (execB (li kc20 jP) (execB (ld kc19 kc18) (execB (li kc18 jA) (execB (ld kc17 kc16) (execB (li kc16 jV) s))))))
+          (@eq_symm Heap (jRedo (smem s)) (upd (smem s) (smem s jA) (smem s jP)) (kj_redo_nz (smem s) hn))))))))))
+theorem kj_spec : forall (p : Phase) (s : MSt), GP (JSpec p s) (jProg p) s :=
+  phInd (fun (p : Phase) => forall (s : MSt), GP (JSpec p s) (jProg p) s)
+    (fun (s : MSt) => gp_seq_basic (JSpec phAddr s) (li kc16 jA) (sbasic (st kc16 zero)) s
+      (gp_basic (JSpec phAddr s) (st kc16 zero) (execB (li kc16 jA) s) (eq_refl (upd (smem s) jA (sregs s zero)))))
+    (fun (s : MSt) => gp_seq_basic (JSpec phData s) (li kc16 jP) (sbasic (st kc16 one)) s
+      (gp_basic (JSpec phData s) (st kc16 one) (execB (li kc16 jP) s) (eq_refl (upd (smem s) jP (sregs s one)))))
+    (fun (s : MSt) => gp_seq_basic (JSpec phPub s) (li kc16 jV) (sseq (sbasic (li kc17 one)) (sbasic (st kc16 kc17))) s
+      (gp_seq_basic (JSpec phPub s) (li kc17 one) (sbasic (st kc16 kc17)) (execB (li kc16 jV) s)
+      (gp_basic (JSpec phPub s) (st kc16 kc17) (execB (li kc17 one) (execB (li kc16 jV) s)) (eq_refl (upd (smem s) jV one)))))
+    kj_spec_replay
+    (fun (s : MSt) => gp_seq_basic (JSpec phClear s) (li kc16 jV) (sseq (sbasic (li kc17 zero)) (sbasic (st kc16 kc17))) s
+      (gp_seq_basic (JSpec phClear s) (li kc17 zero) (sbasic (st kc16 kc17)) (execB (li kc16 jV) s)
+      (gp_basic (JSpec phClear s) (st kc16 kc17) (execB (li kc17 zero) (execB (li kc16 jV) s)) (eq_refl (upd (smem s) jV zero)))))
+theorem kj_executes (p : Phase) (s : MSt) : Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (JRun p s t c) (JSpec p s t))) :=
+  gp_steps (JSpec p s) (jProg p) s (kj_spec p s)
+theorem kj_contract (p : Phase) (s t : MSt) (c : Cost) (run : JRun p s t c) : JSpec p s t :=
+  gp_contract (JSpec p s) (jProg p) s t c (kj_spec p s) run
+
+# Lean `finish`, `Calls` and `calls_iff`. A call cell reloads both arguments
+# and runs the compiled phase on the current memory.
+def jFin : Nat -> Nat -> Heap -> JL -> Heap := fun (w v : Nat) (m : Heap) (ps : JL) =>
+  jlRec (fun (l : JL) => Heap -> Heap) (fun (x : Heap) => x) (fun (p : Phase) (qs : JL) (ih : Heap -> Heap) (x : Heap) => ih (jEff w v x p)) ps m
+def JStep : Nat -> Nat -> Phase -> (Heap -> Prop) -> Heap -> Prop := fun (w v : Nat) (p : Phase) (Q : Heap -> Prop) (m : Heap) =>
+  Ex MSt (fun (s : MSt) => Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) =>
+    And (Eq Nat (sregs s zero) w) (And (Eq Nat (sregs s one) v) (And (Eq Heap (smem s) m) (And (JRun p s t c) (Q (smem t))))))))
+def JCalls : Nat -> Nat -> JL -> Heap -> Heap -> Prop := fun (w v : Nat) (ps : JL) =>
+  jlRec (fun (l : JL) => Heap -> Heap -> Prop) (fun (m d : Heap) => Eq Heap d m)
+    (fun (p : Phase) (qs : JL) (ih : Heap -> Heap -> Prop) (m d : Heap) => JStep w v p (fun (z : Heap) => ih z d) m) ps
+theorem kj_step_eff (w v : Nat) (p : Phase) (Q : Heap -> Prop) (m : Heap) (h : JStep w v p Q m) : Q (jEff w v m p) :=
+  h (Q (jEff w v m p)) (fun (s : MSt) (h1 : Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) =>
+    And (Eq Nat (sregs s zero) w) (And (Eq Nat (sregs s one) v) (And (Eq Heap (smem s) m) (And (JRun p s t c) (Q (smem t)))))))) =>
+  h1 (Q (jEff w v m p)) (fun (t : MSt) (h2 : Ex Cost (fun (c : Cost) =>
+    And (Eq Nat (sregs s zero) w) (And (Eq Nat (sregs s one) v) (And (Eq Heap (smem s) m) (And (JRun p s t c) (Q (smem t))))))) =>
+  h2 (Q (jEff w v m p)) (fun (c : Cost) (h3 : And (Eq Nat (sregs s zero) w) (And (Eq Nat (sregs s one) v) (And (Eq Heap (smem s) m) (And (JRun p s t c) (Q (smem t)))))) =>
+  h3 (Q (jEff w v m p)) (fun (a : Eq Nat (sregs s zero) w) (h4 : And (Eq Nat (sregs s one) v) (And (Eq Heap (smem s) m) (And (JRun p s t c) (Q (smem t))))) =>
+  h4 (Q (jEff w v m p)) (fun (b : Eq Nat (sregs s one) v) (h5 : And (Eq Heap (smem s) m) (And (JRun p s t c) (Q (smem t)))) =>
+  h5 (Q (jEff w v m p)) (fun (e : Eq Heap (smem s) m) (h6 : And (JRun p s t c) (Q (smem t))) =>
+  h6 (Q (jEff w v m p)) (fun (r : JRun p s t c) (q : Q (smem t)) =>
+    e (fun (z : Heap) => Q (jEff w v z p))
+      (b (fun (z : Nat) => Q (jEff w z (smem s) p))
+        (a (fun (z : Nat) => Q (jEff z (sregs s one) (smem s) p))
+          (kj_contract p s t c r (fun (z : Heap) => Q z) q))))))))))
+theorem kj_step_mk (w v : Nat) (p : Phase) (Q : Heap -> Prop) (m : Heap) (q : Q (jEff w v m p)) : JStep w v p Q m :=
+  kj_executes p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) (JStep w v p Q m)
+    (fun (t : MSt) (h1 : Ex Cost (fun (c : Cost) => And (JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c) (JSpec p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t))) =>
+    h1 (JStep w v p Q m) (fun (c : Cost) (h2 : And (JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c) (JSpec p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t)) =>
+    h2 (JStep w v p Q m) (fun (r : JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c) (e : Eq Heap (smem t) (jEff w v m p)) =>
+      fun (R : Prop) (k : forall (s : MSt), Ex MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) =>
+          And (Eq Nat (sregs s zero) w) (And (Eq Nat (sregs s one) v) (And (Eq Heap (smem s) m) (And (JRun p s t2 c2) (Q (smem t2))))))) -> R) =>
+        k (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m)
+          (fun (R2 : Prop) (k2 : forall (t2 : MSt), Ex Cost (fun (c2 : Cost) =>
+              And (Eq Nat w w) (And (Eq Nat v v) (And (Eq Heap m m) (And (JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t2 c2) (Q (smem t2)))))) -> R2) =>
+            k2 t (fun (R3 : Prop) (k3 : forall (c2 : Cost), And (Eq Nat w w) (And (Eq Nat v v) (And (Eq Heap m m) (And (JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c2) (Q (smem t))))) -> R3) =>
+              k3 c (fun (R4 : Prop) (k4 : Eq Nat w w -> And (Eq Nat v v) (And (Eq Heap m m) (And (JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c) (Q (smem t)))) -> R4) =>
+                k4 (eq_refl w) (fun (R5 : Prop) (k5 : Eq Nat v v -> And (Eq Heap m m) (And (JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c) (Q (smem t))) -> R5) =>
+                  k5 (eq_refl v) (fun (R6 : Prop) (k6 : Eq Heap m m -> And (JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c) (Q (smem t)) -> R6) =>
+                    k6 (eq_refl m) (fun (R7 : Prop) (k7 : JRun p (mst (fun (i : Nat) => pick Nat (beq i zero) w v) m) t c -> Q (smem t) -> R7) =>
+                      k7 r (@eq_symm Heap (smem t) (jEff w v m p) e Q q))))))))))
+def JCallsP : Nat -> Nat -> JL -> Prop := fun (w v : Nat) (ps : JL) => forall (m d : Heap), Iff (JCalls w v ps m d) (Eq Heap d (jFin w v m ps))
+theorem kj_calls_iff (w v : Nat) : forall (ps : JL), JCallsP w v ps :=
+  jlInd (JCallsP w v)
+    (fun (m d : Heap) => @and_intro (Eq Heap d m -> Eq Heap d m) (Eq Heap d m -> Eq Heap d m) (fun (e : Eq Heap d m) => e) (fun (e : Eq Heap d m) => e))
+    (fun (p : Phase) (ps : JL) (ih : JCallsP w v ps) (m d : Heap) =>
+      @and_intro (JCalls w v (jcons p ps) m d -> Eq Heap d (jFin w v m (jcons p ps))) (Eq Heap d (jFin w v m (jcons p ps)) -> JCalls w v (jcons p ps) m d)
+        (fun (h : JCalls w v (jcons p ps) m d) =>
+          @and_left (JCalls w v ps (jEff w v m p) d -> Eq Heap d (jFin w v (jEff w v m p) ps)) (Eq Heap d (jFin w v (jEff w v m p) ps) -> JCalls w v ps (jEff w v m p) d)
+            (ih (jEff w v m p) d) (kj_step_eff w v p (fun (z : Heap) => JCalls w v ps z d) m h))
+        (fun (e : Eq Heap d (jFin w v m (jcons p ps))) =>
+          kj_step_mk w v p (fun (z : Heap) => JCalls w v ps z d) m
+            (@and_right (JCalls w v ps (jEff w v m p) d -> Eq Heap d (jFin w v (jEff w v m p) ps)) (Eq Heap d (jFin w v (jEff w v m p) ps) -> JCalls w v ps (jEff w v m p) d)
+              (ih (jEff w v m p) d) e)))
+
+# Lean `Cut` (persistence contract): stop before any phase, advance past a
+# durable phase, or tear the current non-marker write to an arbitrary word.
+def JTorn : Phase -> Heap -> Heap -> Prop := phRec (fun (p : Phase) => Heap -> Heap -> Prop)
+  (fun (m d : Heap) => Ex Nat (fun (x : Nat) => Eq Heap d (upd m jA x)))
+  (fun (m d : Heap) => Ex Nat (fun (x : Nat) => Eq Heap d (upd m jP x)))
+  (fun (m d : Heap) => Falsity)
+  (fun (m d : Heap) => And (Not (Eq Nat (m jV) zero)) (Ex Nat (fun (x : Nat) => Eq Heap d (upd m (m jA) x))))
+  (fun (m d : Heap) => Falsity)
+def JCut : Nat -> Nat -> JL -> Heap -> Heap -> Prop := fun (w v : Nat) (ps : JL) =>
+  jlRec (fun (l : JL) => Heap -> Heap -> Prop) (fun (m d : Heap) => Eq Heap d m)
+    (fun (p : Phase) (qs : JL) (ih : Heap -> Heap -> Prop) (m d : Heap) => Or (Eq Heap d m) (Or (ih (jEff w v m p) d) (JTorn p m d))) ps
+def jTake : JL -> Nat -> JL := fun (ps : JL) =>
+  jlRec (fun (l : JL) => Nat -> JL) (fun (n : Nat) => jnil)
+    (fun (p : Phase) (qs : JL) (ih : Nat -> JL) (n : Nat) => natRec (fun (k : Nat) => JL) jnil (fun (k : Nat) (r : JL) => jcons p (ih k)) n) ps
+
+# Lean `any_prefix`.
+def JAP : Nat -> Nat -> JL -> Prop := fun (w v : Nat) (ps : JL) => forall (m : Heap) (n : Nat), JCut w v ps m (jFin w v m (jTake ps n))
+theorem kj_any_prefix (w v : Nat) : forall (ps : JL), JAP w v ps :=
+  jlInd (JAP w v) (fun (m : Heap) (n : Nat) => eq_refl m)
+    (fun (p : Phase) (ps : JL) (ih : JAP w v ps) (m : Heap) (n : Nat) =>
+      natInd (fun (k : Nat) => JCut w v (jcons p ps) m (jFin w v m (jTake (jcons p ps) k)))
+        (@or_inl (Eq Heap m m) (Or (JCut w v ps (jEff w v m p) m) (JTorn p m m)) (eq_refl m))
+        (fun (k : Nat) (u : JCut w v (jcons p ps) m (jFin w v m (jTake (jcons p ps) k))) =>
+          @or_inr (Eq Heap (jFin w v (jEff w v m p) (jTake ps k)) m) (Or (JCut w v ps (jEff w v m p) (jFin w v (jEff w v m p) (jTake ps k))) (JTorn p m (jFin w v (jEff w v m p) (jTake ps k))))
+            (@or_inl (JCut w v ps (jEff w v m p) (jFin w v (jEff w v m p) (jTake ps k))) (JTorn p m (jFin w v (jEff w v m p) (jTake ps k))) (ih (jEff w v m p) k)))
+        n)
+
+def JHome : Heap -> Heap -> Prop := fun (m n : Heap) => forall (i : Nat), Lt i jA -> Eq Nat (m i) (n i)
+def jRestart : Heap -> Heap := fun (m : Heap) => jFin zero zero m jRecovery
+def JReady : Heap -> Prop := fun (m : Heap) => Or (Eq Nat (m jV) zero) (Lt (m jA) jA)
+
+theorem kj_restart_clean (m : Heap) : Eq Nat (jRestart m jV) zero := kj_upd_s (jRedo m) jV zero
+theorem kj_ne_v (i : Nat) (hi : Lt i jA) : Not (Eq Nat i jV) := kj_lt_ne i jV (kj_lt_v i hi)
+theorem kj_recovered (m : Heap) : JHome (jRestart m) (jRedo m) := fun (i : Nat) (hi : Lt i jA) => kj_upd_o (jRedo m) jV zero i (kj_ne_v i hi)
+theorem kj_home_trans (a b c : Heap) (x : JHome a b) (y : JHome b c) : JHome a c :=
+  fun (i : Nat) (hi : Lt i jA) => @eq_trans Nat (a i) (b i) (c i) (x i hi) (y i hi)
+theorem kj_ready_hit (m : Heap) (ok : JReady m) (hn : Not (Eq Nat (m jV) zero)) : Lt (m jA) jA :=
+  ok (Lt (m jA) jA) (fun (z : Eq Nat (m jV) zero) => hn z (Lt (m jA) jA)) (fun (l : Lt (m jA) jA) => l)
+theorem kj_redo_at (n : Heap) (h : Not (Eq Nat (n jV) zero)) (i : Nat) : Eq Nat (jRedo n i) (upd n (n jA) (n jP) i) := kj_at (jRedo n) (upd n (n jA) (n jP)) (kj_redo_nz n h) i
+theorem kj_redo_z_at (n : Heap) (h : Eq Nat (n jV) zero) (i : Nat) : Eq Nat (jRedo n i) (n i) := kj_at (jRedo n) n (kj_redo_z n h) i
+
+def JRT : Heap -> Heap -> Prop := fun (m d : Heap) => And (JReady d) (JHome (jRedo d) (jRedo m))
+def JFix : Heap -> Prop := fun (z : Heap) => And (JReady z) (JHome (jRedo z) z)
+
+# A live log entry with an in-range address survives an update at that address.
+theorem kj_hit_facts (m : Heap) (a x : Nat) (hb : Lt a jA) (hn : Not (Eq Nat (m jV) zero)) :
+    And (Eq Nat (upd m a x jA) (m jA)) (And (Eq Nat (upd m a x jP) (m jP)) (Not (Eq Nat (upd m a x jV) zero))) :=
+  @and_intro (Eq Nat (upd m a x jA) (m jA)) (And (Eq Nat (upd m a x jP) (m jP)) (Not (Eq Nat (upd m a x jV) zero)))
+    (kj_upd_o m a x jA (kj_gt_ne a jA hb))
+    (@and_intro (Eq Nat (upd m a x jP) (m jP)) (Not (Eq Nat (upd m a x jV) zero))
+      (kj_upd_o m a x jP (kj_gt_ne a jP (kj_lt_p a hb)))
+      (fun (z : Eq Nat (upd m a x jV) zero) => hn (@eq_trans Nat (m jV) (upd m a x jV) zero (@eq_symm Nat (upd m a x jV) (m jV) (kj_upd_o m a x jV (kj_gt_ne a jV (kj_lt_v a hb)))) z)))
+theorem kj_ready_upd (m : Heap) (a x : Nat) (hb : Lt a jA) (eA : Eq Nat (upd m a x jA) (m jA)) (ea : Eq Nat (m jA) a) : JReady (upd m a x) :=
+  @or_inr (Eq Nat (upd m a x jV) zero) (Lt (upd m a x jA) jA)
+    (@eq_subst Nat a (upd m a x jA) (fun (z : Nat) => Lt z jA) (@eq_symm Nat (upd m a x jA) a (@eq_trans Nat (upd m a x jA) (m jA) a eA ea)) hb)
+
+theorem kj_fix_redo (m : Heap) (ok : JReady m) : JFix (jRedo m) :=
+  zero_or_nz (m jV) (JFix (jRedo m))
+    (fun (hz : Eq Nat (m jV) zero) =>
+      @eq_symm Heap (jRedo m) m (kj_redo_z m hz) JFix
+        (@and_intro (JReady m) (JHome (jRedo m) m) ok (fun (i : Nat) (hi : Lt i jA) => kj_redo_z_at m hz i)))
+    (fun (hn : Not (Eq Nat (m jV) zero)) =>
+      kj_hit_facts m (m jA) (m jP) (kj_ready_hit m ok hn) hn (JFix (jRedo m))
+        (fun (eA : Eq Nat (upd m (m jA) (m jP) jA) (m jA)) (r : And (Eq Nat (upd m (m jA) (m jP) jP) (m jP)) (Not (Eq Nat (upd m (m jA) (m jP) jV) zero))) =>
+          r (JFix (jRedo m)) (fun (eP : Eq Nat (upd m (m jA) (m jP) jP) (m jP)) (nV : Not (Eq Nat (upd m (m jA) (m jP) jV) zero)) =>
+            @eq_symm Heap (jRedo m) (upd m (m jA) (m jP)) (kj_redo_nz m hn) JFix
+              (@and_intro (JReady (upd m (m jA) (m jP))) (JHome (jRedo (upd m (m jA) (m jP))) (upd m (m jA) (m jP)))
+                (kj_ready_upd m (m jA) (m jP) (kj_ready_hit m ok hn) eA (eq_refl (m jA)))
+                (fun (i : Nat) (hi : Lt i jA) =>
+                  @eq_trans Nat (jRedo (upd m (m jA) (m jP)) i) (upd (upd m (m jA) (m jP)) (upd m (m jA) (m jP) jA) (upd m (m jA) (m jP) jP) i) (upd m (m jA) (m jP) i)
+                    (kj_redo_at (upd m (m jA) (m jP)) nV i)
+                    (kj_upd_id (upd m (m jA) (m jP)) (upd m (m jA) (m jP) jA) (upd m (m jA) (m jP) jP)
+                      (@eq_trans Nat (upd m (m jA) (m jP) (upd m (m jA) (m jP) jA)) (m jP) (upd m (m jA) (m jP) jP)
+                        (@eq_symm Nat (upd m (m jA) (m jP) jA) (m jA) eA (fun (z : Nat) => Eq Nat (upd m (m jA) (m jP) z) (m jP)) (kj_upd_s m (m jA) (m jP)))
+                        (@eq_symm Nat (upd m (m jA) (m jP) jP) (m jP) eP))
+                      i))))))
+theorem kj_fix_rt (m : Heap) (ok : JReady m) : JRT m (jRedo m) := kj_fix_redo m ok
+theorem kj_clear_rt (m : Heap) : JRT m (upd (jRedo m) jV zero) :=
+  @and_intro (JReady (upd (jRedo m) jV zero)) (JHome (jRedo (upd (jRedo m) jV zero)) (jRedo m))
+    (@or_inl (Eq Nat (upd (jRedo m) jV zero jV) zero) (Lt (upd (jRedo m) jV zero jA) jA) (kj_upd_s (jRedo m) jV zero))
+    (fun (i : Nat) (hi : Lt i jA) => @eq_trans Nat (jRedo (upd (jRedo m) jV zero) i) (upd (jRedo m) jV zero i) (jRedo m i)
+      (kj_redo_z_at (upd (jRedo m) jV zero) (kj_upd_s (jRedo m) jV zero) i) (kj_upd_o (jRedo m) jV zero i (kj_ne_v i hi)))
+theorem kj_torn_a (m : Heap) (x i : Nat) (hn : Not (Eq Nat (m jV) zero)) : Eq Nat (upd (upd m (m jA) x) (m jA) (m jP) i) (jRedo m i) :=
+  @eq_trans Nat (upd (upd m (m jA) x) (m jA) (m jP) i) (upd m (m jA) (m jP) i) (jRedo m i) (kj_upd_upd m (m jA) x (m jP) i) (@eq_symm Nat (jRedo m i) (upd m (m jA) (m jP) i) (kj_redo_at m hn i))
+theorem kj_torn_b (m : Heap) (x i : Nat) (hn : Not (Eq Nat (m jV) zero)) (eP : Eq Nat (upd m (m jA) x jP) (m jP)) : Eq Nat (upd (upd m (m jA) x) (m jA) (upd m (m jA) x jP) i) (jRedo m i) :=
+  @eq_symm Nat (upd m (m jA) x jP) (m jP) eP (fun (z : Nat) => Eq Nat (upd (upd m (m jA) x) (m jA) z i) (jRedo m i)) (kj_torn_a m x i hn)
+theorem kj_torn_rt (m : Heap) (ok : JReady m) (hn : Not (Eq Nat (m jV) zero)) (x : Nat) : JRT m (upd m (m jA) x) :=
+  kj_hit_facts m (m jA) x (kj_ready_hit m ok hn) hn (JRT m (upd m (m jA) x))
+    (fun (eA : Eq Nat (upd m (m jA) x jA) (m jA)) (r : And (Eq Nat (upd m (m jA) x jP) (m jP)) (Not (Eq Nat (upd m (m jA) x jV) zero))) =>
+      r (JRT m (upd m (m jA) x)) (fun (eP : Eq Nat (upd m (m jA) x jP) (m jP)) (nV : Not (Eq Nat (upd m (m jA) x jV) zero)) =>
+        @and_intro (JReady (upd m (m jA) x)) (JHome (jRedo (upd m (m jA) x)) (jRedo m))
+          (kj_ready_upd m (m jA) x (kj_ready_hit m ok hn) eA (eq_refl (m jA)))
+          (fun (i : Nat) (hi : Lt i jA) =>
+            @eq_trans Nat (jRedo (upd m (m jA) x) i) (upd (upd m (m jA) x) (upd m (m jA) x jA) (upd m (m jA) x jP) i) (jRedo m i)
+              (kj_redo_at (upd m (m jA) x) nV i)
+              (@eq_symm Nat (upd m (m jA) x jA) (m jA) eA
+                (fun (z : Nat) => Eq Nat (upd (upd m (m jA) x) z (upd m (m jA) x jP) i) (jRedo m i))
+                (kj_torn_b m x i hn eP)))))
+# Lean `retry`: recovery may itself be interrupted and retried.
+theorem kj_cut_cons (w v : Nat) (p : Phase) (ps : JL) (m d : Heap) (h : JCut w v (jcons p ps) m d) : Or (Eq Heap d m) (Or (JCut w v ps (jEff w v m p) d) (JTorn p m d)) := h
+theorem kj_retry_clear (w v : Nat) (m d : Heap) (ok : JReady m) (c2 : JCut w v (jcons phClear jnil) (jRedo m) d) : JRT m d :=
+  kj_cut_cons w v phClear jnil (jRedo m) d c2 (JRT m d)
+    (fun (e : Eq Heap d (jRedo m)) => @eq_symm Heap d (jRedo m) e (fun (z : Heap) => JRT m z) (kj_fix_rt m ok))
+    (fun (o3 : Or (Eq Heap d (upd (jRedo m) jV zero)) Falsity) =>
+      o3 (JRT m d) (fun (e : Eq Heap d (upd (jRedo m) jV zero)) => @eq_symm Heap d (upd (jRedo m) jV zero) e (fun (z : Heap) => JRT m z) (kj_clear_rt m))
+        (fun (f : Falsity) => f (JRT m d)))
+theorem kj_retry_torn (m d : Heap) (ok : JReady m) (tn : And (Not (Eq Nat (m jV) zero)) (Ex Nat (fun (x : Nat) => Eq Heap d (upd m (m jA) x)))) : JRT m d :=
+  tn (JRT m d) (fun (hn : Not (Eq Nat (m jV) zero)) (ex : Ex Nat (fun (x : Nat) => Eq Heap d (upd m (m jA) x))) =>
+    ex (JRT m d) (fun (x : Nat) (e : Eq Heap d (upd m (m jA) x)) => @eq_symm Heap d (upd m (m jA) x) e (fun (z : Heap) => JRT m z) (kj_torn_rt m ok hn x)))
+theorem kj_retry (w v : Nat) (m d : Heap) (ok : JReady m) (cut : JCut w v jRecovery m d) : JRT m d :=
+  kj_cut_cons w v phReplay (jcons phClear jnil) m d cut (JRT m d)
+    (fun (e : Eq Heap d m) => @eq_symm Heap d m e (fun (z : Heap) => JRT m z) (@and_intro (JReady m) (JHome (jRedo m) (jRedo m)) ok (fun (i : Nat) (hi : Lt i jA) => eq_refl (jRedo m i))))
+    (fun (o2 : Or (JCut w v (jcons phClear jnil) (jRedo m) d) (JTorn phReplay m d)) =>
+      o2 (JRT m d) (kj_retry_clear w v m d ok) (kj_retry_torn m d ok))
+
+# Lean `staged`: after address, data and publish the log is ready and redo
+# yields the intended home write.
+def jLog : Nat -> Nat -> Heap -> Heap := fun (w v : Nat) (m : Heap) => upd (upd (upd m jA w) jP v) jV one
+theorem kj_log_a (w v : Nat) (m : Heap) : Eq Nat (jLog w v m jA) w :=
+  @eq_trans Nat (jLog w v m jA) (upd (upd m jA w) jP v jA) w (kj_upd_o (upd (upd m jA w) jP v) jV one jA (kj_lt_ne jA jV kj_av))
+    (@eq_trans Nat (upd (upd m jA w) jP v jA) (upd m jA w jA) w (kj_upd_o (upd m jA w) jP v jA (kj_lt_ne jA jP kj_ap)) (kj_upd_s m jA w))
+theorem kj_log_p (w v : Nat) (m : Heap) : Eq Nat (jLog w v m jP) v :=
+  @eq_trans Nat (jLog w v m jP) (upd (upd m jA w) jP v jP) v (kj_upd_o (upd (upd m jA w) jP v) jV one jP (kj_lt_ne jP jV kj_pv)) (kj_upd_s (upd m jA w) jP v)
+theorem kj_log_nv (w v : Nat) (m : Heap) : Not (Eq Nat (jLog w v m jV) zero) :=
+  fun (z : Eq Nat (jLog w v m jV) zero) => succ_ne_zero zero Falsity (@eq_trans Nat one (jLog w v m jV) zero (@eq_symm Nat (jLog w v m jV) one (kj_upd_s (upd (upd m jA w) jP v) jV one)) z)
+theorem kj_log_i (w v : Nat) (m : Heap) (i : Nat) (hi : Lt i jA) : Eq Nat (jLog w v m i) (m i) :=
+  @eq_trans Nat (jLog w v m i) (upd (upd m jA w) jP v i) (m i) (kj_upd_o (upd (upd m jA w) jP v) jV one i (kj_ne_v i hi))
+    (@eq_trans Nat (upd (upd m jA w) jP v i) (upd m jA w i) (m i) (kj_upd_o (upd m jA w) jP v i (kj_lt_ne i jP (kj_lt_p i hi))) (kj_upd_o m jA w i (kj_lt_ne i jA hi)))
+theorem kj_staged (w v : Nat) (m : Heap) (bound : Lt w jA) : And (JReady (jLog w v m)) (JHome (jRedo (jLog w v m)) (upd m w v)) :=
+  @and_intro (JReady (jLog w v m)) (JHome (jRedo (jLog w v m)) (upd m w v))
+    (@or_inr (Eq Nat (jLog w v m jV) zero) (Lt (jLog w v m jA) jA) (@eq_symm Nat (jLog w v m jA) w (kj_log_a w v m) (fun (z : Nat) => Lt z jA) bound))
+    (fun (i : Nat) (hi : Lt i jA) =>
+      @eq_trans Nat (jRedo (jLog w v m) i) (upd (jLog w v m) (jLog w v m jA) (jLog w v m jP) i) (upd m w v i)
+        (kj_redo_at (jLog w v m) (kj_log_nv w v m) i)
+        (@eq_symm Nat (jLog w v m jA) w (kj_log_a w v m) (fun (z : Nat) => Eq Nat (upd (jLog w v m) z (jLog w v m jP) i) (upd m w v i))
+          (@eq_symm Nat (jLog w v m jP) v (kj_log_p w v m) (fun (z : Nat) => Eq Nat (upd (jLog w v m) w z i) (upd m w v i))
+            (kj_upd_cong (jLog w v m) m w v i (kj_log_i w v m i hi)))))
+
+# Lean `committed`.
+theorem kj_committed (w v : Nat) (m d : Heap) (bound : Lt w jA) (cut : JCut w v jRecovery (jLog w v m) d) :
+    And (JReady d) (JHome (jRestart d) (upd m w v)) :=
+  kj_retry w v (jLog w v m) d (@and_left (JReady (jLog w v m)) (JHome (jRedo (jLog w v m)) (upd m w v)) (kj_staged w v m bound)) cut
+    (And (JReady d) (JHome (jRestart d) (upd m w v)))
+    (fun (r : JReady d) (f : JHome (jRedo d) (jRedo (jLog w v m))) =>
+      @and_intro (JReady d) (JHome (jRestart d) (upd m w v)) r
+        (kj_home_trans (jRestart d) (jRedo d) (upd m w v) (kj_recovered d)
+          (kj_home_trans (jRedo d) (jRedo (jLog w v m)) (upd m w v) f (@and_right (JReady (jLog w v m)) (JHome (jRedo (jLog w v m)) (upd m w v)) (kj_staged w v m bound)))))
+
+# Interrupted before publish: the log stays inactive and home is untouched.
+def JOON : Nat -> Nat -> Heap -> Heap -> Prop := fun (w v : Nat) (m d : Heap) => And (JReady d) (Or (JHome (jRestart d) m) (JHome (jRestart d) (upd m w v)))
+theorem kj_early (w v : Nat) (m d : Heap) (clean : Eq Nat (m jV) zero) (hV : Eq Nat (d jV) (m jV)) (hh : JHome d m) : JOON w v m d :=
+  @and_intro (JReady d) (Or (JHome (jRestart d) m) (JHome (jRestart d) (upd m w v)))
+    (@or_inl (Eq Nat (d jV) zero) (Lt (d jA) jA) (@eq_trans Nat (d jV) (m jV) zero hV clean))
+    (@or_inl (JHome (jRestart d) m) (JHome (jRestart d) (upd m w v))
+      (kj_home_trans (jRestart d) (jRedo d) m (kj_recovered d)
+        (fun (i : Nat) (hi : Lt i jA) => @eq_trans Nat (jRedo d i) (d i) (m i) (kj_redo_z_at d (@eq_trans Nat (d jV) (m jV) zero hV clean) i) (hh i hi))))
+def jM1 : Nat -> Heap -> Heap := fun (w : Nat) (m : Heap) => upd m jA w
+def jM2 : Nat -> Nat -> Heap -> Heap := fun (w v : Nat) (m : Heap) => upd (upd m jA w) jP v
+theorem kj_m1_v (w x : Nat) (m : Heap) : Eq Nat (upd m jA x jV) (m jV) := kj_upd_o m jA x jV (kj_gt_ne jA jV kj_av)
+theorem kj_m1_h (x : Nat) (m : Heap) : JHome (upd m jA x) m := fun (i : Nat) (hi : Lt i jA) => kj_upd_o m jA x i (kj_lt_ne i jA hi)
+theorem kj_m2_v (x : Nat) (m : Heap) : Eq Nat (upd m jP x jV) (m jV) := kj_upd_o m jP x jV (kj_gt_ne jP jV kj_pv)
+theorem kj_m2_h (x : Nat) (m : Heap) : JHome (upd m jP x) m := fun (i : Nat) (hi : Lt i jA) => kj_upd_o m jP x i (kj_lt_ne i jP (kj_lt_p i hi))
+theorem kj_early1 (w v x : Nat) (m d : Heap) (clean : Eq Nat (m jV) zero) (e : Eq Heap d (upd m jA x)) : JOON w v m d :=
+  @eq_symm Heap d (upd m jA x) e (JOON w v m) (kj_early w v m (upd m jA x) clean (kj_m1_v w x m) (kj_m1_h x m))
+theorem kj_early2 (w v x : Nat) (m d : Heap) (clean : Eq Nat (m jV) zero) (e : Eq Heap d (upd (upd m jA w) jP x)) : JOON w v m d :=
+  @eq_symm Heap d (upd (upd m jA w) jP x) e (JOON w v m)
+    (kj_early w v m (upd (upd m jA w) jP x) clean (@eq_trans Nat (upd (upd m jA w) jP x jV) (upd m jA w jV) (m jV) (kj_m2_v x (upd m jA w)) (kj_m1_v w w m))
+      (kj_home_trans (upd (upd m jA w) jP x) (upd m jA w) m (kj_m2_h x (upd m jA w)) (kj_m1_h w m)))
+
+# Lean `old_or_new`: all home words together, not a pointwise choice.
+theorem kj_old_or_new (w v : Nat) (m d : Heap) (clean : Eq Nat (m jV) zero) (bound : Lt w jA) (cut : JCut w v jTx m d) : JOON w v m d :=
+  kj_cut_cons w v phAddr (jcons phData (jcons phPub jRecovery)) m d cut (JOON w v m d)
+    (fun (e : Eq Heap d m) => @eq_symm Heap d m e (JOON w v m) (kj_early w v m m clean (eq_refl (m jV)) (fun (i : Nat) (hi : Lt i jA) => eq_refl (m i))))
+    (fun (o1 : Or (JCut w v (jcons phData (jcons phPub jRecovery)) (upd m jA w) d) (JTorn phAddr m d)) =>
+      o1 (JOON w v m d)
+        (fun (c1 : JCut w v (jcons phData (jcons phPub jRecovery)) (upd m jA w) d) =>
+          kj_cut_cons w v phData (jcons phPub jRecovery) (upd m jA w) d c1 (JOON w v m d)
+            (fun (e : Eq Heap d (upd m jA w)) => kj_early1 w v w m d clean e)
+            (fun (o2 : Or (JCut w v (jcons phPub jRecovery) (jM2 w v m) d) (JTorn phData (upd m jA w) d)) =>
+              o2 (JOON w v m d)
+                (fun (c2 : JCut w v (jcons phPub jRecovery) (jM2 w v m) d) =>
+                  kj_cut_cons w v phPub jRecovery (jM2 w v m) d c2 (JOON w v m d)
+                    (fun (e : Eq Heap d (jM2 w v m)) => kj_early2 w v v m d clean e)
+                    (fun (o3 : Or (JCut w v jRecovery (jLog w v m) d) Falsity) =>
+                      o3 (JOON w v m d)
+                        (fun (c3 : JCut w v jRecovery (jLog w v m) d) =>
+                          kj_committed w v m d bound c3 (JOON w v m d)
+                            (fun (r : JReady d) (h : JHome (jRestart d) (upd m w v)) =>
+                              @and_intro (JReady d) (Or (JHome (jRestart d) m) (JHome (jRestart d) (upd m w v))) r
+                                (@or_inr (JHome (jRestart d) m) (JHome (jRestart d) (upd m w v)) h)))
+                        (fun (f : Falsity) => f (JOON w v m d))))
+                (fun (t2 : Ex Nat (fun (x : Nat) => Eq Heap d (upd (upd m jA w) jP x))) =>
+                  t2 (JOON w v m d) (fun (x : Nat) (e : Eq Heap d (upd (upd m jA w) jP x)) => kj_early2 w v x m d clean e))))
+        (fun (t1 : Ex Nat (fun (x : Nat) => Eq Heap d (upd m jA x))) =>
+          t1 (JOON w v m d) (fun (x : Nat) (e : Eq Heap d (upd m jA x)) => kj_early1 w v x m d clean e)))
+
+# Lean `compiled_prefix`: any compiled prefix of the transaction followed by
+# compiled recovery leaves a clean log and the old or the new home.
+theorem kj_compiled_prefix (w v : Nat) (m d out : Heap) (n : Nat) (clean : Eq Nat (m jV) zero) (bound : Lt w jA)
+    (before : JCalls w v (jTake jTx n) m d) (after : JCalls zero zero jRecovery d out) :
+    And (Eq Nat (out jV) zero) (Or (JHome out m) (JHome out (upd m w v))) :=
+  @eq_symm Heap d (jFin w v m (jTake jTx n))
+    (@and_left (JCalls w v (jTake jTx n) m d -> Eq Heap d (jFin w v m (jTake jTx n))) (Eq Heap d (jFin w v m (jTake jTx n)) -> JCalls w v (jTake jTx n) m d) (kj_calls_iff w v (jTake jTx n) m d) before)
+    (fun (z : Heap) => JCalls zero zero jRecovery z out -> And (Eq Nat (out jV) zero) (Or (JHome out m) (JHome out (upd m w v))))
+    (fun (aft : JCalls zero zero jRecovery (jFin w v m (jTake jTx n)) out) =>
+      @eq_symm Heap out (jRestart (jFin w v m (jTake jTx n)))
+        (@and_left (JCalls zero zero jRecovery (jFin w v m (jTake jTx n)) out -> Eq Heap out (jRestart (jFin w v m (jTake jTx n)))) (Eq Heap out (jRestart (jFin w v m (jTake jTx n))) -> JCalls zero zero jRecovery (jFin w v m (jTake jTx n)) out) (kj_calls_iff zero zero jRecovery (jFin w v m (jTake jTx n)) out) aft)
+        (fun (z : Heap) => And (Eq Nat (z jV) zero) (Or (JHome z m) (JHome z (upd m w v))))
+        (@and_intro (Eq Nat (jRestart (jFin w v m (jTake jTx n)) jV) zero) (Or (JHome (jRestart (jFin w v m (jTake jTx n))) m) (JHome (jRestart (jFin w v m (jTake jTx n))) (upd m w v)))
+          (kj_restart_clean (jFin w v m (jTake jTx n)))
+          (@and_right (JReady (jFin w v m (jTake jTx n))) (Or (JHome (jRestart (jFin w v m (jTake jTx n))) m) (JHome (jRestart (jFin w v m (jTake jTx n))) (upd m w v)))
+            (kj_old_or_new w v m (jFin w v m (jTake jTx n)) clean bound (kj_any_prefix w v jTx m n)))))
+    after
+
+# Lean `completed`.
+theorem kj_completed (w v : Nat) (m d : Heap) (bound : Lt w jA) (calls : JCalls w v jTx m d) :
+    And (Eq Nat (d jV) zero) (JHome d (upd m w v)) :=
+  @eq_symm Heap d (jRestart (jLog w v m))
+    (@and_left (JCalls w v jTx m d -> Eq Heap d (jFin w v m jTx)) (Eq Heap d (jFin w v m jTx) -> JCalls w v jTx m d) (kj_calls_iff w v jTx m d) calls)
+    (fun (z : Heap) => And (Eq Nat (z jV) zero) (JHome z (upd m w v)))
+    (@and_intro (Eq Nat (jRestart (jLog w v m) jV) zero) (JHome (jRestart (jLog w v m)) (upd m w v))
+      (kj_restart_clean (jLog w v m))
+      (kj_home_trans (jRestart (jLog w v m)) (jRedo (jLog w v m)) (upd m w v) (kj_recovered (jLog w v m))
+        (@and_right (JReady (jLog w v m)) (JHome (jRedo (jLog w v m)) (upd m w v)) (kj_staged w v m bound))))
+
+# Lean `kstore_recovery`: a journaled KStore write is crash-atomic. The owner
+# and limit bounds are the grant-table preconditions of Lean `KStore.bounded`.
+theorem kj_kstore_recovery {o l : Nat} {w : Bit} {s t : MSt} {c : Cost} (d : Heap)
+    (run : Steps (ksCode o l w) (ofNat zero) s (ofNat (ilen (ksCode o l w))) t c)
+    (ok : ksValid o l s) (op : Eq Nat (sregs s two) one) (rw : Eq Bit w yes) (hl : Le l ks64) (ho : Lt o j256)
+    (clean : Eq Nat (smem s jV) zero)
+    (cut : JCut (add (ksBase o) (sregs s one)) (sregs s three) jTx (smem s) d) :
+    Or (JHome (jRestart d) (smem s)) (JHome (jRestart d) (smem t)) :=
+  @eq_symm Heap (smem t) (upd (smem s) (add (ksBase o) (sregs s one)) (sregs s three))
+    (@and_right (Eq Nat (sregs t two) zero) (Eq Heap (smem t) (upd (smem s) (add (ksBase o) (sregs s one)) (sregs s three)))
+      (@and_right (Eq Nat (sregs t kc16) one) (And (Eq Nat (sregs t two) zero) (Eq Heap (smem t) (upd (smem s) (add (ksBase o) (sregs s one)) (sregs s three)))) (ks_write_word run ok op rw)))
+    (fun (z : Heap) => Or (JHome (jRestart d) (smem s)) (JHome (jRestart d) z))
+    (@and_right (JReady d) (Or (JHome (jRestart d) (smem s)) (JHome (jRestart d) (upd (smem s) (add (ksBase o) (sregs s one)) (sregs s three))))
+      (kj_old_or_new (add (ksBase o) (sregs s one)) (sregs s three) (smem s) d clean
+        (@and_right (ksOwn o (add (ksBase o) (sregs s one))) (Lt (add (ksBase o) (sregs s one)) (mul ks64 j256))
+          (ks_bounded o l (add (ksBase o) (sregs s one)) j256 hl ho (ks_inside (ksBase o) l (sregs s one) (@and_right (Eq Nat (sregs s zero) o) (Lt (sregs s one) l) ok))))
+        cut))

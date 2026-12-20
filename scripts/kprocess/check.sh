@@ -51,6 +51,16 @@ sed -i 's/def CUR : Nat := add (mul ten six) zero/def CUR : Nat := add (mul ten 
 if ./form --check "$mut/KProcessDispatch.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kp_links failed type checking' "$mut/log"
 rm -rf -- "$mut"
+# Form: Lean KJournal (KJournal.form), crash-atomic journaled KStore write.
+./form --check FormLang/KJournal.form >/dev/null
+# Swapping the replay store operands (mem[payload] := addr) breaks kj_spec_replay.
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+grep -Fq '(sbasic (st kc19 kj21))' "$mut/KJournal.form"
+sed -i 's/(sbasic (st kc19 kj21))/(sbasic (st kj21 kc19))/g' "$mut/KJournal.form"
+if ./form --check "$mut/KJournal.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration kj_spec_replay failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # Legacy Lean cross-check, OPEN in Form: every relocatable (.o). All twelve
 # .bin images (proc_* here, the rest from scripts/kobj) must equal the
 # Form-evaluated ones byte for byte and are then replaced by them.
