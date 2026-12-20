@@ -21,7 +21,7 @@ lake env lean --run scripts/Synthesis.lean
 scripts/formboot/test.sh
 scripts/check-boot-refinement.sh
 scripts/check-service-proofs.sh .lake/serverless/paired.elf
-lake env lean --run scripts/PairedInventory.lean
+./form --check FormLang/KPagesInventory.form
 nm -g --defined-only .lake/serverless/{paired.elf,form.so}
 nm -n .lake/serverless/paired.elf
 ```
@@ -71,7 +71,9 @@ requires all 519 emitted rows to implement the nine statement witnesses.
 Neither test alone verifies the linker or the x86 calling context.
 
 `scripts/kpages/inventory.py` checks global and weak symbols, sizes, file
-offsets and RX mappings against Lean plus fixed
+offsets and RX mappings against the Form registry
+`FormLang/KPagesInventory.form` (offsets and three sizes proved by
+`--check`, the six kadmission sizes observed by `--eval`) plus fixed
 `_start`, `stackA/B` and `dataA/B`. It rejects added, removed and renamed
 exports using GNU tools. Inspect local assembly too: boot, long-mode entry,
 trap stubs, interrupt/resume, `start_service`, `end_service`, `user_entry`,
