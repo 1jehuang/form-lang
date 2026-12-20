@@ -2,6 +2,16 @@
 # Form shape: CPS conclusions. Result registers are stated for every home q
 # of r4/r5 (HQ four q), and the window memory clause is stated on val, matching
 # FMem. Machine-memory preservation: val (mmem (xm y) p) = val (mmem (xm x) p).
+# Registers: gl_r8/gl_r9 prove HQ four gR8 / HQ five gR9 (val 8, 9), and
+# guest_refines_r89 gives Lean's y.r 8 = t.regs 4 and y.r 9 = t.regs 5.
+# State: Lean uses one s : MSt for both the kernel spec and the IR run. Form
+# separates the Nat-valued MSt s from the word-valued ISt s0, linked by the
+# hypothesis SRel s s0 (val (iregs s0 r) = sregs s r, val (ismem s0 a) = smem s a).
+# The statements hold for every s0 with SRel s s0. Such an s0 exists exactly
+# when every register and memory value of s fits in a 64-bit word, so this is
+# Lean's single-state claim under that precondition. OPEN: the precondition is
+# discharged at the loader boundary, not here.
+# Results come back the same way: t : MSt with SRel t s2 for the IR final state.
 import X64GuestLower
 import NatKInvoke
 
@@ -122,3 +132,33 @@ theorem guest_refines {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} (q : Req) (p
           (@eq_subst XSt z y (fun (w : XSt) => forall (h : N), HQ five h -> Eq Nat (val (xr w h)) (sregs t five)) ez o5)
           ans
           (@eq_subst Nat m n (fun (v : Nat) => Le v (add (mul gn95 (kiLen q)) gn60)) em bd)))
+
+# Register correspondence with Lean's `y.r 8 = t.regs 4 ∧ y.r 9 = t.regs 5`.
+# gR8/gR9 are the X64 register numbers 8 and 9 (LSB-first binary N), and
+# homeO four/five evaluate to exactly these, so the every-home form is
+# at least as strong as Lean's fixed-register form.
+def gR8 : N := (n0 (n0 (n0 (n1 nz))))
+def gR9 : N := (n1 (n0 (n0 (n1 nz))))
+theorem gR8_val : Eq Nat (val gR8) (add four four) := eq_refl (val gR8)
+theorem gR9_val : Eq Nat (val gR9) (succ (add four four)) := eq_refl (val gR9)
+theorem gl_r8 : HQ four gR8 := eq_refl (homeO four)
+theorem gl_r9 : HQ five gR9 := eq_refl (homeO five)
+
+def GROut8 : MSt -> XSt -> Prop := fun (t : MSt) (y : XSt) =>
+  And (Eq Nat (val (xr y gR8)) (sregs t four)) (Eq Nat (val (xr y gR9)) (sregs t five))
+
+theorem gr_r89 {t : MSt} {y : XSt} (o4 : forall (h : N), HQ four h -> Eq Nat (val (xr y h)) (sregs t four))
+    (o5 : forall (h : N), HQ five h -> Eq Nat (val (xr y h)) (sregs t five)) : GROut8 t y :=
+  and_intro (o4 gR8 gl_r8) (o5 gR9 gl_r9)
+
+# guest_refines specialised to Lean's registers: y.r 8 = t.regs 4, y.r 9 = t.regs 5.
+theorem guest_refines_r89 {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} (q : Req) (p : Nat) (s : MSt) (s0 : ISt) (y : XSt) (n : Nat)
+    (G : GROut q gp sp F m0 s s0 y n) (R : Prop)
+    (k : forall (t : MSt) (c : Cost) (s2 : ISt), SRel t s2 -> KgContract s t c -> GROut8 t y ->
+      Eq ONat (kiRcpt t) (onv (engine (Req_input q) (Req_code q))) -> R) : R :=
+  G R (fun (t : MSt) (c : Cost) (s2 : ISt) (sr : SRun (trL kiG) u64 KBASE gp F (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c n)
+      (hr : SRel t s2) (kc : KgContract s t c) (rl : Rel u64 KBASE gp sp F m0 s2 y)
+      (o4 : forall (h : N), HQ four h -> Eq Nat (val (xr y h)) (sregs t four))
+      (o5 : forall (h : N), HQ five h -> Eq Nat (val (xr y h)) (sregs t five))
+      (rc : Eq ONat (kiRcpt t) (onv (engine (Req_input q) (Req_code q))))
+      (bd : Le n (add (mul gn95 (kiLen q)) gn60)) => k t c s2 hr kc (gr_r89 o4 o5) rc)
