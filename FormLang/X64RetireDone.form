@@ -1,0 +1,72 @@
+# Port of FormLang/Backend/X64RetirePair.lean `completed` and `both_cleared`.
+# Lean's Prepared b j x is (accept b, layout, loaded b j x, cpl, warm, ptr, len,
+# sp). Lean `paired` turns accept/layout/loaded into the Tables path (via
+# `linked`, the ELF bytes); here that hypothesis is Tables directly, i.e. RActive
+# j x (Tables, cpl = 0, warm) plus ptr/len/sp. So:
+# PROVED: rp_completed (Lean completed, with Prepared read as RActive + regs),
+#   rp_both_cleared (Lean both_cleared, same reading for both calls).
+# OPEN: the Prepared -> RActive step (Lean paired/linked: PairedImage.accept and
+#   loaded give Tables), not ported here.
+# Lean byte y a is rbyte y a, 11283 is add (mul c11 n1024) c19, 22566 is
+# add of two such counts. Tables equality is at every N address in a page
+# region (Lean: Nat address).
+import X64ResetExec
+def RPrep : Tenant -> XSt -> Prop := fun (j : Tenant) (x : XSt) =>
+  And (RActive j x) (And (Eq Nat (val (xr x rR7)) (rfirst j)) (And (Eq Nat (val (xr x rR6)) n1024) (Eq Nat (val (xr x RSP)) (rstack j))))
+def RTabKeep : XSt -> XSt -> Prop := fun (x y : XSt) =>
+  forall (k : Tenant) (a : N), Le (mul (kroot k) kP) (val a) -> Lt (val a) (mul (add (kroot k) four) kP) -> Eq N (mmem (xm y) a) (mmem (xm x) a)
+def RDone : Tenant -> XSt -> XSt -> Nat -> Prop := fun (j : Tenant) (x y : XSt) (n : Nat) =>
+  And (Eq Nat n (add (mul c11 n1024) c19)) (And (RBytes j x y) (RTabKeep x y))
+theorem rp_done (j : Tenant) (x y : XSt) (r : RExec j x y) : RDone j x y (add (mul c11 n1024) c19) :=
+  let r2 := @and_right (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))))) r;
+  let r3 := @and_right (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y)))) r2;
+  let res := @and_left (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))) r3;
+  let r4 := @and_right (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))) r3;
+  let r5 := @and_right (RActive j y) (And (RStackKeep j x y) (RBytes j x y)) r4;
+  let bs := @and_right (RStackKeep j x y) (RBytes j x y) r5;
+  @and_intro (Eq Nat (add (mul c11 n1024) c19) (add (mul c11 n1024) c19)) (And (RBytes j x y) (RTabKeep x y)) (eq_refl (add (mul c11 n1024) c19))
+    (@and_intro (RBytes j x y) (RTabKeep x y) bs (fun (k : Tenant) (a : N) (lo : Le (mul (kroot k) kP) (val a)) (hi : Lt (val a) (mul (add (kroot k) four) kP)) => tables_preserved j x y res k a lo hi))
+theorem rp_completed (j : Tenant) (x y : XSt) (n : Nat) (p : RPrep j x) (run : XSteps scReset (ofNat zero) x i28 y n) : RDone j x y n :=
+  let pr := @and_right (RActive j x) (And (Eq Nat (val (xr x rR7)) (rfirst j)) (And (Eq Nat (val (xr x rR6)) n1024) (Eq Nat (val (xr x RSP)) (rstack j)))) p;
+  let pr2 := @and_right (Eq Nat (val (xr x rR7)) (rfirst j)) (And (Eq Nat (val (xr x rR6)) n1024) (Eq Nat (val (xr x RSP)) (rstack j))) pr;
+  reset_execute j x (@and_left (RActive j x) (And (Eq Nat (val (xr x rR7)) (rfirst j)) (And (Eq Nat (val (xr x rR6)) n1024) (Eq Nat (val (xr x RSP)) (rstack j)))) p)
+    (@and_left (Eq Nat (val (xr x rR7)) (rfirst j)) (And (Eq Nat (val (xr x rR6)) n1024) (Eq Nat (val (xr x RSP)) (rstack j))) pr)
+    (@and_left (Eq Nat (val (xr x rR6)) n1024) (Eq Nat (val (xr x RSP)) (rstack j)) pr2)
+    (@and_right (Eq Nat (val (xr x rR6)) n1024) (Eq Nat (val (xr x RSP)) (rstack j)) pr2) (RDone j x y n)
+    (fun (z : XSt) (e : RExec j x z) =>
+      let zr := @and_left (XSteps scReset (ofNat zero) x i28 z (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x z) (And (RActive j z) (And (RStackKeep j x z) (RBytes j x z))))) e;
+      let zt := @and_left (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x z) (And (RActive j z) (And (RStackKeep j x z) (RBytes j x z))))
+        (@and_right (XSteps scReset (ofNat zero) x i28 z (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x z) (And (RActive j z) (And (RStackKeep j x z) (RBytes j x z))))) e);
+      let d := @rd_ret_det scReset (ofNat zero) i28 x z y (add (mul c11 n1024) c19) n zt zr run;
+      @eq_subst Nat (add (mul c11 n1024) c19) n (fun (c : Nat) => RDone j x y c) (@and_right (Eq XSt z y) (Eq Nat (add (mul c11 n1024) c19) n) d)
+        (@eq_subst XSt z y (fun (w : XSt) => RDone j x w (add (mul c11 n1024) c19)) (@and_left (Eq XSt z y) (Eq Nat (add (mul c11 n1024) c19) n) d) (rp_done j x z e)))
+theorem rp_peer2 (j : Tenant) : Eq Tenant (peer (peer j)) j := tenantInd (fun (t : Tenant) => Eq Tenant (peer (peer t)) t) (eq_refl ta) (eq_refl tb) j
+theorem rp_or (t j : Tenant) : Or (Eq Tenant t j) (Eq Tenant t (peer j)) :=
+  tenantInd (fun (j : Tenant) => Or (Eq Tenant t j) (Eq Tenant t (peer j)))
+    (tenantInd (fun (t : Tenant) => Or (Eq Tenant t ta) (Eq Tenant t (peer ta))) (@or_inl (Eq Tenant ta ta) (Eq Tenant ta tb) (eq_refl ta)) (@or_inr (Eq Tenant tb ta) (Eq Tenant tb tb) (eq_refl tb)) t)
+    (tenantInd (fun (t : Tenant) => Or (Eq Tenant t tb) (Eq Tenant t (peer tb))) (@or_inr (Eq Tenant ta tb) (Eq Tenant ta ta) (eq_refl ta)) (@or_inl (Eq Tenant tb tb) (Eq Tenant tb ta) (eq_refl tb)) t) j
+def RBoth : Tenant -> XSt -> XSt -> XSt -> Nat -> Nat -> Prop := fun (j : Tenant) (x y w : XSt) (n m : Nat) =>
+  And (Eq Nat (add n m) (add (add (mul c11 n1024) c19) (add (mul c11 n1024) c19)))
+    (And (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) (forall (t : Tenant) (i : Nat), privateByte t i -> Eq Nat (rbyte w i) zero))
+theorem rp_both_cleared (j : Tenant) (x y v w : XSt) (n m : Nat) (a : RPrep j x) (firstRun : XSteps scReset (ofNat zero) x i28 y n)
+    (keep : forall (i : Nat), privateByte j i -> Eq Nat (rbyte v i) (rbyte y i))
+    (d : RPrep (peer j) v) (lastRun : XSteps scReset (ofNat zero) v i28 w m) : RBoth j x y w n m :=
+  let qA := rp_completed j x y n a firstRun;
+  let qD := rp_completed (peer j) v w m d lastRun;
+  let qAB := @and_left (RBytes j x y) (RTabKeep x y) (@and_right (Eq Nat n (add (mul c11 n1024) c19)) (And (RBytes j x y) (RTabKeep x y)) qA);
+  let qDB := @and_left (RBytes (peer j) v w) (RTabKeep v w) (@and_right (Eq Nat m (add (mul c11 n1024) c19)) (And (RBytes (peer j) v w) (RTabKeep v w)) qD);
+  let zero1 := @and_left (forall (i : Nat), privateByte j i -> Eq Nat (rbyte y i) zero) (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) qAB;
+  let other1 := @and_right (forall (i : Nat), privateByte j i -> Eq Nat (rbyte y i) zero) (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) qAB;
+  let zero2 := @and_left (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte w i) zero) (forall (i : Nat), privateByte (peer (peer j)) i -> Eq Nat (rbyte w i) (rbyte v i)) qDB;
+  let other2 := @and_right (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte w i) zero) (forall (i : Nat), privateByte (peer (peer j)) i -> Eq Nat (rbyte w i) (rbyte v i)) qDB;
+  @and_intro (Eq Nat (add n m) (add (add (mul c11 n1024) c19) (add (mul c11 n1024) c19))) (And (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) (forall (t : Tenant) (i : Nat), privateByte t i -> Eq Nat (rbyte w i) zero))
+    (@eq_subst Nat (add (mul c11 n1024) c19) m (fun (c : Nat) => Eq Nat (add n c) (add (add (mul c11 n1024) c19) (add (mul c11 n1024) c19))) (eq_symm (@and_left (Eq Nat m (add (mul c11 n1024) c19)) (And (RBytes (peer j) v w) (RTabKeep v w)) qD))
+      (@eq_subst Nat (add (mul c11 n1024) c19) n (fun (c : Nat) => Eq Nat (add c (add (mul c11 n1024) c19)) (add (add (mul c11 n1024) c19) (add (mul c11 n1024) c19))) (eq_symm (@and_left (Eq Nat n (add (mul c11 n1024) c19)) (And (RBytes j x y) (RTabKeep x y)) qA)) (eq_refl (add (add (mul c11 n1024) c19) (add (mul c11 n1024) c19)))))
+    (@and_intro (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) (forall (t : Tenant) (i : Nat), privateByte t i -> Eq Nat (rbyte w i) zero) other1
+      (fun (t : Tenant) (i : Nat) (h : privateByte t i) =>
+        rp_or t j (Eq Nat (rbyte w i) zero)
+          (fun (e : Eq Tenant t j) =>
+            @eq_trans Nat (rbyte w i) (rbyte v i) zero
+              (other2 i (@eq_subst Tenant j (peer (peer j)) (fun (s : Tenant) => privateByte s i) (eq_symm (rp_peer2 j)) (@eq_subst Tenant t j (fun (s : Tenant) => privateByte s i) e h)))
+              (@eq_trans Nat (rbyte v i) (rbyte y i) zero (keep i (@eq_subst Tenant t j (fun (s : Tenant) => privateByte s i) e h)) (zero1 i (@eq_subst Tenant t j (fun (s : Tenant) => privateByte s i) e h))))
+          (fun (e : Eq Tenant t (peer j)) => zero2 i (@eq_subst Tenant t (peer j) (fun (s : Tenant) => privateByte s i) e h))))
