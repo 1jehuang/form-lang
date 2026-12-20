@@ -5,8 +5,10 @@
 #   composition of Form's SRel (source MSt to ISA ISt) and Rel (ISt to XSt);
 #   the conclusion keeps both links, Cleared and Preserved (KsOut), the exact
 #   count scN n = 11n+6 and the RET at PC xstart = 15.
-# simulate_prefix: OPEN. Form has no take_run (an ISA prefix of the unique
-#   complete run is an SRun prefix). execute and native_1024 cover complete runs.
+# simulate_prefix: PROVED (kr_simulate_prefix, via kr_take_run: an ISA prefix
+#   of the complete safe run is an SRun prefix with r <= scN n = 11n+6 steps,
+#   and sim). Same statement; Lean's pc.toNat is k2 with pc = ofNat k2, the
+#   existential is CPS (KrPre). No axioms. OPEN: none.
 import X64Scrub
 import X64Proof
 
@@ -26,3 +28,68 @@ theorem kr_execute {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} (st : MSt) (a :
       (fun (is : ISteps scCode (ofNat zero) s0 (ofNat (illen scCode)) s2 (scrubCost (sregs st one))) (v : XSt)
           (x : XSteps scImage (ofNat zero) t (ofNat (xstart scCode (illen scCode))) v (scN (sregs st one))) (rv : Rel u64 KBASE gp sp F m0 s2 v)
           (f : Eq OXI (fetchX scImage (ofNat (xstart scCode (illen scCode)))) (oxsome xret)) => k u s2 v x hs rv ko f))
+
+# Lean kr_take_run, generic: an ISA prefix of a complete SRun (ending where fetch
+# fails) is an SRun prefix with at most as many x86 instructions.
+def KrInv : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRelC := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
+  (a : Int) (x : ISt) (b : Int) (y : ISt) (cc : Cost) (nn : Nat) => forall (i : IIns), Eq OII (ifetch C a) (oiisome i) -> forall (X : Prop),
+    (forall (c2 : Cost) (n2 : Nat), SafeI wb kb gp F i x -> Eq Nat nn (add (xLen i) n2) -> SRun C wb kb gp F (ipcN i a x) (isN i x) b y c2 n2 -> X) -> X
+def KrInvM : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRelC := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
+  (a : Int) (x : ISt) (b : Int) (y : ISt) (cc : Cost) (nn : Nat) => Eq OII (ifetch C b) oiinone -> And (SRun C wb kb gp F a x b y cc nn) (KrInv C wb kb gp F a x b y cc nn)
+theorem kr_srun_inv (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (a : Int) (x : ISt) (b : Int) (y : ISt) (cc : Cost) (nn : Nat)
+    (h : SRun C wb kb gp F a x b y cc nn) : KrInvM C wb kb gp F a x b y cc nn :=
+  h (KrInvM C wb kb gp F)
+    (fun (pc : Int) (s0 : ISt) (hn : Eq OII (ifetch C pc) oiinone) =>
+      @and_intro (SRun C wb kb gp F pc s0 pc s0 c0 zero) (KrInv C wb kb gp F pc s0 pc s0 c0 zero) (srun_refl C wb kb gp F pc s0)
+        (fun (i : IIns) (hf : Eq OII (ifetch C pc) (oiisome i)) (X : Prop)
+             (k : forall (c2 : Cost) (n2 : Nat), SafeI wb kb gp F i s0 -> Eq Nat zero (add (xLen i) n2) -> SRun C wb kb gp F (ipcN i pc s0) (isN i s0) pc s0 c2 n2 -> X) =>
+          @eq_subst OII oiinone (oiisome i) (fun (o : OII) => oiiRec (fun (q : OII) => Prop) Truth (fun (j : IIns) => X) o)
+            (@eq_trans OII oiinone (ifetch C pc) (oiisome i) (@eq_symm OII (ifetch C pc) oiinone hn) hf) truth))
+    (fun (pc : Int) (s0 : ISt) (i0 : IIns) (pc2 : Int) (s3 : ISt) (c : Cost) (n : Nat) (hf : Eq OII (ifetch C pc) (oiisome i0)) (hs : SafeI wb kb gp F i0 s0)
+         (ih : KrInvM C wb kb gp F (ipcN i0 pc s0) (isN i0 s0) pc2 s3 c n) (hn : Eq OII (ifetch C pc2) oiinone) =>
+      @and_intro (SRun C wb kb gp F pc s0 pc2 s3 (costAdd (icostN i0) c) (add (xLen i0) n)) (KrInv C wb kb gp F pc s0 pc2 s3 (costAdd (icostN i0) c) (add (xLen i0) n))
+        (@srun_step C wb kb gp F pc s0 i0 pc2 s3 c n hf hs (@and_left (SRun C wb kb gp F (ipcN i0 pc s0) (isN i0 s0) pc2 s3 c n) (KrInv C wb kb gp F (ipcN i0 pc s0) (isN i0 s0) pc2 s3 c n) (ih hn)))
+        (fun (i : IIns) (hf2 : Eq OII (ifetch C pc) (oiisome i)) (X : Prop) =>
+          @eq_subst IIns i0 i (fun (z : IIns) => (forall (c2 : Cost) (n2 : Nat), SafeI wb kb gp F z s0 -> Eq Nat (add (xLen i0) n) (add (xLen z) n2) -> SRun C wb kb gp F (ipcN z pc s0) (isN z s0) pc2 s3 c2 n2 -> X) -> X)
+            (@eq_congr OII IIns (oiisome i0) (oiisome i) (fun (o : OII) => oiiRec (fun (q : OII) => IIns) i0 (fun (j : IIns) => j) o)
+              (@eq_trans OII (oiisome i0) (ifetch C pc) (oiisome i) (@eq_symm OII (ifetch C pc) (oiisome i0) hf) hf2))
+            (fun (k : forall (c2 : Cost) (n2 : Nat), SafeI wb kb gp F i0 s0 -> Eq Nat (add (xLen i0) n) (add (xLen i0) n2) -> SRun C wb kb gp F (ipcN i0 pc s0) (isN i0 s0) pc2 s3 c2 n2 -> X) =>
+              k c n hs (eq_refl (add (xLen i0) n)) (@and_left (SRun C wb kb gp F (ipcN i0 pc s0) (isN i0 s0) pc2 s3 c n) (KrInv C wb kb gp F (ipcN i0 pc s0) (isN i0 s0) pc2 s3 c n) (ih hn)))))
+def KrT : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> IRelC := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
+  (a : Int) (x : ISt) (d : Int) (u : ISt) (c : Cost) (n : Nat) => forall (X : Prop), (forall (r : Nat), Le r n -> SRun C wb kb gp F a x d u c r -> X) -> X
+def KrTM : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> Int -> IRelS := fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (e : Int)
+  (a : Int) (x : ISt) (d : Int) (u : ISt) (c : Cost) => forall (v : ISt) (cost : Cost) (n : Nat), SRun C wb kb gp F a x e v cost n -> KrT C wb kb gp F a x d u c n
+theorem kr_take_run (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (e : Int) (stop : Eq OII (ifetch C e) oiinone)
+    (a : Int) (x : ISt) (d : Int) (u : ISt) (c : Cost) (path : ISteps C a x d u c) : KrTM C wb kb gp F e a x d u c :=
+  path (KrTM C wb kb gp F e)
+    (fun (pc : Int) (s0 : ISt) (v : ISt) (cost : Cost) (n : Nat) (full : SRun C wb kb gp F pc s0 e v cost n) (X : Prop)
+         (k : forall (r : Nat), Le r n -> SRun C wb kb gp F pc s0 pc s0 c0 r -> X) => k zero (le_zero n) (srun_refl C wb kb gp F pc s0))
+    (fun (pc : Int) (s0 : ISt) (i : IIns) (pc2 : Int) (s3 : ISt) (c1 : Cost) (hf : Eq OII (ifetch C pc) (oiisome i))
+         (ih : KrTM C wb kb gp F e (ipcN i pc s0) (isN i s0) pc2 s3 c1) (v : ISt) (cost : Cost) (n : Nat) (full : SRun C wb kb gp F pc s0 e v cost n) (X : Prop)
+         (k : forall (r : Nat), Le r n -> SRun C wb kb gp F pc s0 pc2 s3 (costAdd (icostN i) c1) r -> X) =>
+      @and_right (SRun C wb kb gp F pc s0 e v cost n) (KrInv C wb kb gp F pc s0 e v cost n) (kr_srun_inv C wb kb gp F pc s0 e v cost n full stop) i hf X
+        (fun (c2 : Cost) (n2 : Nat) (hs : SafeI wb kb gp F i s0) (en : Eq Nat n (add (xLen i) n2)) (rest : SRun C wb kb gp F (ipcN i pc s0) (isN i s0) e v c2 n2) =>
+          ih v c2 n2 rest X (fun (r : Nat) (hr : Le r n2) (part : SRun C wb kb gp F (ipcN i pc s0) (isN i s0) pc2 s3 c1 r) =>
+            k (add (xLen i) r)
+              (@eq_subst Nat (add (xLen i) n2) n (fun (z : Nat) => Le (add (xLen i) r) z) (@eq_symm Nat n (add (xLen i) n2) en) (add_le_add_l r n2 (xLen i) hr))
+              (@srun_step C wb kb gp F pc s0 i pc2 s3 c1 r hf hs part))))
+
+# **simulate_prefix (Lean simulate_prefix).** Lean's ∃ r v is CPS (KrPre);
+# Lean's `start code pc.toNat` is xstart scCode k2 with pc = ofNat k2.
+def KrPre : Nat -> Nat -> (Nat -> Prop) -> (N -> N) -> MSt -> ISt -> XSt -> Int -> ISt -> Cost -> Prop :=
+  fun (gp sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (st : MSt) (s0 : ISt) (t : XSt) (pc : Int) (u : ISt) (c : Cost) => forall (X : Prop),
+    (forall (r : Nat) (v : XSt) (k2 : Nat), Le r (scN (sregs st one)) -> SRun scCode u64 KBASE gp F (ofNat zero) s0 pc u c r -> Eq Int pc (ofNat k2) ->
+      XSteps scImage (ofNat zero) t (ofNat (xstart scCode k2)) v r -> Rel u64 KBASE gp sp F m0 u v -> X) -> X
+theorem kr_simulate_prefix {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} (st : MSt) (a : Arena u64 KBASE gp F (sregs st zero) (sregs st one))
+    (s0 : ISt) (h0 : SRel st s0) (t : XSt) (hR : Rel u64 KBASE gp sp F m0 s0 t) (pc : Int) (u : ISt) (c : Cost) (path : ISteps scCode (ofNat zero) s0 pc u c) :
+    KrPre gp sp F m0 st s0 t pc u c :=
+  fun (X : Prop) (k : forall (r : Nat) (v : XSt) (k2 : Nat), Le r (scN (sregs st one)) -> SRun scCode u64 KBASE gp F (ofNat zero) s0 pc u c r -> Eq Int pc (ofNat k2) ->
+      XSteps scImage (ofNat zero) t (ofNat (xstart scCode k2)) v r -> Rel u64 KBASE gp sp F m0 u v -> X) =>
+  @safe_run u64 KBASE gp F st a s0 h0 X (fun (u2 : MSt) (s2 : ISt) (hs : SRel u2 s2)
+      (run : SRun scCode u64 KBASE gp F (ofNat zero) s0 (ofNat (illen scCode)) s2 (scrubCost (sregs st one)) (scN (sregs st one))) (ko : KsOut st u2) =>
+    kr_take_run scCode u64 KBASE gp F (ofNat (illen scCode)) (eq_refl oiinone) (ofNat zero) s0 pc u c path s2 (scrubCost (sregs st one)) (scN (sregs st one)) run X
+      (fun (r : Nat) (hr : Le r (scN (sregs st one))) (part : SRun scCode u64 KBASE gp F (ofNat zero) s0 pc u c r) =>
+        @sim u64 KBASE gp sp F m0 W64 c44 (eq_refl KBASE) k_hc (eq_refl u64) (eq_refl W64) k_hW scCode (x1 xret) scImage kr_lowers (ofNat zero) pc s0 u c r part
+          t zero (eq_refl (ofNat zero)) (le_zero (illen scCode)) hR X
+          (fun (t2 : XSt) (k2 : Nat) (e : Eq Int pc (ofNat k2)) (hl : Le k2 (illen scCode)) (x : XSteps scImage (ofNat (xstart scCode zero)) t (ofNat (xstart scCode k2)) t2 r)
+               (rv : Rel u64 KBASE gp sp F m0 u t2) => k r t2 k2 hr part e x rv)))
