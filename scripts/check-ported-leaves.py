@@ -968,6 +968,21 @@ GATES = [
      # Mutant at rd_t4.
      'pick N (neq a (raA j (n0 (n1 nz)))) raN227 (d a)', 'pick N (neq a (raA j (n0 (n1 nz)))) raN39 (d a)',
      'rd_t4'),
+    ('X64DispatchRSafe',
+     ['rc_f0', 'rc_f1', 'rc_f2', 'rc_f3', 'rc_f4', 'rc_f5', 'rc_f6', 'rc_f7', 'rsr3Z', 'rsrZ', 'rsr3N', 'rsrN', 'rrun_z', 'rrun_n', 'rtr', 'rsafe_run', 'native_dominates'],
+     # Mutant at rrun_z.
+     'RRun wb kb gp F s (rIZ s) yes (add eight two) :=', 'RRun wb kb gp F s (rIZ s) yes (add eight one) :=',
+     'rrun_z'),
+    ('Rv64Sx',
+     ['r6and_intro', 'inb_of_fits', 'fits_of_inb', 'sx_range_neg', 'sx_range', 'zcp_selfm', 'sx_cong', 'r6pow_add', 'r6p_pos', 'r6W_split', 'r6hD', 'zcp_W_D', 'sext_range', 'sext_cong', 'sext_dep', 'fits32_inb', 'wr_cong', 'wr_zcp', 'r6_ex_sx', 'r6_ex_sxr', 'r6_ex_inb'],
+     # Mutant at r6and_intro.
+     '(fun (u : Holds x) (v : Holds yes) => hy)', '(fun (u : Holds yes) (v : Holds yes) => hy)',
+     'r6and_intro'),
+    ('Rv64Li',
+     ['r6funext', 'set_set', 'r6KH', 'r6K_pos', 'r6le_sub', 'r6bn_lb', 'r6bn_pos', 'r6bn_succ_add', 'hi_bound_gen', 'zcp_neg', 'lo_zv0', 'lo_zv1', 'lo_zv', 'z1_zv0', 'z1_zv', 'lo_a5', 'lo_gen', 'lo_cong', 'x0_mod', 'hi_gen', 'hi_s1', 'hi_eq', 'hiS_bound', 'g_sum', 'g_lo0', 'g_scale', 'g_hilo', 'r6and_l', 'r6and_r', 'r6zeqb0', 'wr_sx', 'r6pick_split', 'r6_set2', 'li_case1', 'lo32_zv', 'li_c2y', 'li_c2n', 'li_case2p', 'li_case2', 'li_c3y', 'li_c3n', 'li_c3opt', 'li_c3tail', 'li_case3', 'liS_exec', 'neg_bound', 'tos_gen', 'r6W_dbl', 'bn3_ge', 'li_exec', 'r6_ex_li_small', 'r6_ex_li_big'],
+     # Mutant at g_lo0.
+     '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP plo) (add mP mlo) :=', '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP mlo) (add mP plo) :=',
+     'g_lo0'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
