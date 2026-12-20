@@ -221,7 +221,18 @@ FORM
     done
     join
     ld --fatal-warnings -z noexecstack -o Binder "${objects[@]}"
-    ./Binder "$form" "$src" "$candidate" "${units[@]}"
+    # Binder retains and rechecks the generated modules. Also compare
+    # the library *actually imported* with the reviewed source tree,
+    # not just its copy before the proof jobs started.
+    ./Binder "$form" "$src" "$candidate" "${units[@]}" > report || {
+      cat report >&2; exit 1;
+    }
+    for source in "$q"/*.form; do
+      cmp -s -- "$source" "${source##*/}" || {
+        echo "machine library changed while checking: ${source##*/}" >&2; exit 1;
+      }
+    done
+    cat report
     exit 0
     ;;
   port) [[ $# == 1 ]]; src=$src/..; set -- "$1" PortCode ;;

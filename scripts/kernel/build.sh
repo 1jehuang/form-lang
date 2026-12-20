@@ -19,18 +19,23 @@ esac
 # Authenticate the executable we actually invoke. A checksum list can
 # otherwise succeed by checking a different file. Accept one canonical
 # SHA-256 pin, with or without the literal two-space "form" suffix.
-host=$(sha256sum -- form)
-if ! cmp -s bootstrap/form.sha256 <(printf '%s\n' "$host") &&
-   ! cmp -s bootstrap/form.sha256 <(printf '%s\n' "${host%% *}"); then
-  echo 'Form Kernel: missing or mismatched form digest' >&2; exit 1
-fi
+builder=$(sha256sum -- form)
+check_inputs() (
+  cd "$root"
+  host=$(sha256sum -- form)
+  if [[ $host != "$builder" ]] ||
+     { ! cmp -s bootstrap/form.sha256 <(printf '%s\n' "$host") &&
+       ! cmp -s bootstrap/form.sha256 <(printf '%s\n' "${host%% *}"); }; then
+    echo 'Form Kernel: missing or mismatched form digest' >&2; exit 1
+  fi
+  # This pin reviews the adapters and proof sources, not an output ELF.
+  evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
+  [[ ${evidence%% *} == 4726f6ee8ac914e6daef1f1cba5258c1e793849c0db72602d2ce88600f9034c8 ]] || {
+    echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
+  }
+)
+check_inputs
 echo 'form: OK'
-# Bind the trusted input adapters and every required proof source. This
-# pin is for review of the proof chain, NOT a digest of an output ELF.
-evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == 700192de88915bc0374d1e8a07b4967a51549e466f97e20b5e7f81cd6a5ac6e8 ]] || {
-  echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
-}
 check_bytes() {
   bash "$src/machine/check.sh" "$root/form" "$@"
 }
@@ -122,7 +127,6 @@ build_abi() (
   bash "$src/check-link.sh" form-kernel.elf || {
     echo 'Form Kernel: supervisor differs from checked source-to-x86 link' >&2; exit 1;
   }
-  check_bytes kernel "$d/abi/form-kernel.elf" "$d/abi"
   assemble_unlinked Pack
   assemble_unlinked Run
   assemble_unlinked Bind
@@ -154,6 +158,11 @@ build_abi() (
   if $reference; then
     (cd "$root" && lake env lean --run scripts/MachineCode.lean kernel scripts/kernel "$d/abi/form-kernel.elf")
   fi
+  # Do this last. No guest bytes are run above. Form compares the .s
+  # files given to as, the guest sources, the linked file and every
+  # generated proof again after all its checker processes have exited.
+  check_bytes kernel "$d/abi/form-kernel.elf" "$d/abi"
+  check_inputs
   # Publish only complete, linked files; use the launcher from this build.
   for name in seal pack Build "${probes[@]}" form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
