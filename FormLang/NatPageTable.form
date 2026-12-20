@@ -1,0 +1,419 @@
+import NatTlb
+import BulkCopyNat
+
+# Port of FormLang/Sys/PageTable.lean (legacy Lean, frozen) to Form: two-level
+# page tables with the root in register 15 (rootReg, fan-out 16) and
+# switchRoot under the Sys ISA. The TLB machine reuses NatTlb's state, option
+# helpers and fenceFree; translation, execution and coherence are rebuilt over
+# the two-level walk. A TLB miss costs two loads.
+# Lean FencedOK is a two-instruction lookahead; pgFOK is the equivalent
+# one-step recursion, pinned to the Lean equations by pg_fok_one/pg_fok_cons.
+
+def rootReg : Nat := add (add eight four) three
+def pgF : Nat := mm16
+# Lean walk.
+def ptWalk : MSt -> Nat -> Nat := fun (m : MSt) (v : Nat) => smem m (add (smem m (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF))
+# Lean xl, split into its three components.
+def pgXlPa : TSt -> Nat -> Nat := fun (t : TSt) (v : Nat) => xlPaO (ttl t v) (ptWalk (tm t) v)
+def pgXlTl : TSt -> Nat -> TL := fun (t : TSt) (v : Nat) => xlTlO (ttl t v) (ptWalk (tm t) v) (ttl t) v
+def pgXlCO : OptN -> Cost := fun (o : OptN) => optionRec Nat (fun (x : OptN) => Cost) (mk zero two zero zero zero) (fun (pa : Nat) => c0) o
+def pgXlC : TSt -> Nat -> Cost := fun (t : TSt) (v : Nat) => pgXlCO (ttl t v)
+# Lean execT, state and cost.
+def pgExec : Basic -> TSt -> TSt := fun (b : Basic) (t : TSt) =>
+  basicRec (fun (x : Basic) => TSt)
+    (fun (rd n : Nat) => mkT (execB (li rd n) (tm t)) (ttl t))
+    (fun (rd a c : Nat) => mkT (execB (iadd rd a c) (tm t)) (ttl t))
+    (fun (rd a c : Nat) => mkT (execB (isub rd a c) (tm t)) (ttl t))
+    (fun (rd ra : Nat) => mkT (mst (upd (sregs (tm t)) rd (smem (tm t) (pgXlPa t (sregs (tm t) ra)))) (smem (tm t))) (pgXlTl t (sregs (tm t) ra)))
+    (fun (ra rs : Nat) => mkT (mst (sregs (tm t)) (upd (smem (tm t)) (pgXlPa t (sregs (tm t) ra)) (sregs (tm t) rs))) (pgXlTl t (sregs (tm t) ra)))
+    (mkT (tm t) (fun (u : Nat) => none Nat))
+    (fun (k : SW) (rd ra : Nat) => mkT (mst (upd (sregs (tm t)) rd (getB (smem (tm t) (pgXlPa t (tlX t ra))) (natMod (sregs (tm t) ra) eight) (swBytes k))) (smem (tm t))) (pgXlTl t (tlX t ra)))
+    (fun (k : SW) (ra rs : Nat) => mkT (mst (sregs (tm t)) (upd (smem (tm t)) (pgXlPa t (tlX t ra))
+        (putB (smem (tm t) (pgXlPa t (tlX t ra))) (natMod (sregs (tm t) ra) eight) (swBytes k) (sregs (tm t) rs)))) (pgXlTl t (tlX t ra)))
+    b
+def pgExecC : Basic -> TSt -> Cost := fun (b : Basic) (t : TSt) =>
+  basicRec (fun (x : Basic) => Cost)
+    (fun (rd n : Nat) => bcost (li rd n)) (fun (rd a c : Nat) => bcost (iadd rd a c)) (fun (rd a c : Nat) => bcost (isub rd a c))
+    (fun (rd ra : Nat) => costAdd (bcost (ld rd ra)) (pgXlC t (sregs (tm t) ra)))
+    (fun (ra rs : Nat) => costAdd (bcost (st ra rs)) (pgXlC t (sregs (tm t) ra)))
+    (bcost fence)
+    (fun (k : SW) (rd ra : Nat) => costAdd (bcost (ldw k rd ra)) (pgXlC t (tlX t ra)))
+    (fun (k : SW) (ra rs : Nat) => costAdd (bcost (stw k ra rs)) (pgXlC t (tlX t ra)))
+    b
+
+# Lean execR: the architectural reference, every access walks.
+def pgExecR : Basic -> MSt -> MSt := fun (b : Basic) (m : MSt) =>
+  basicRec (fun (x : Basic) => MSt)
+    (fun (rd n : Nat) => execB (li rd n) m) (fun (rd a c : Nat) => execB (iadd rd a c) m) (fun (rd a c : Nat) => execB (isub rd a c) m)
+    (fun (rd ra : Nat) => mst (upd (sregs m) rd (smem m (ptWalk m (sregs m ra)))) (smem m))
+    (fun (ra rs : Nat) => mst (sregs m) (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs)))
+    (execB fence m)
+    (fun (k : SW) (rd ra : Nat) => mst (upd (sregs m) rd (getB (smem m (ptWalk m (tlRX m ra))) (natMod (sregs m ra) eight) (swBytes k))) (smem m))
+    (fun (k : SW) (ra rs : Nat) => mst (sregs m) (upd (smem m) (ptWalk m (tlRX m ra))
+        (putB (smem m (ptWalk m (tlRX m ra))) (natMod (sregs m ra) eight) (swBytes k) (sregs m rs))))
+    b
+
+def pgRun : List Basic -> TSt -> TSt := 
+  lrec Basic (fun (l : List Basic) => TSt -> TSt) (fun (t : TSt) => t) (fun (b : Basic) (l : List Basic) (r : TSt -> TSt) (t : TSt) => r (pgExec b t))
+def pgRunC : List Basic -> TSt -> Cost := 
+  lrec Basic (fun (l : List Basic) => TSt -> Cost) (fun (t : TSt) => c0)
+    (fun (b : Basic) (l : List Basic) (r : TSt -> Cost) (t : TSt) => costAdd (pgExecC b t) (r (pgExec b t)))
+def pgRunR : List Basic -> MSt -> MSt := 
+  lrec Basic (fun (l : List Basic) => MSt -> MSt) (fun (m : MSt) => m) (fun (b : Basic) (l : List Basic) (r : MSt -> MSt) (m : MSt) => r (pgExecR b m))
+
+# Lean Coh.
+def PgCohT : MSt -> TL -> Prop := fun (m : MSt) (tl : TL) =>
+  forall (v pa : Nat), Eq OptN (tl v) (some Nat pa) -> Eq Nat (ptWalk m v) pa
+def PgCoh : TSt -> Prop := fun (t : TSt) => PgCohT (tm t) (ttl t)
+# Lean xl_coh.
+theorem pg_xl_coh (t : TSt) (h : PgCoh t) (v : Nat) : Eq Nat (pgXlPa t v) (ptWalk (tm t) v) :=
+  tl_xlo_coh (ptWalk (tm t) v) (ttl t v) (h v)
+
+# Lean agree_step.
+def PgAgree : TSt -> Basic -> Prop := fun (t : TSt) (b : Basic) => Eq MSt (tm (pgExec b t)) (pgExecR b (tm t))
+theorem pg_agree_step (t : TSt) (h : PgCoh t) (b : Basic) : PgAgree t b :=
+  basicInd (PgAgree t)
+    (fun (rd n : Nat) => eq_refl (execB (li rd n) (tm t)))
+    (fun (rd a c : Nat) => eq_refl (execB (iadd rd a c) (tm t)))
+    (fun (rd a c : Nat) => eq_refl (execB (isub rd a c) (tm t)))
+    (fun (rd ra : Nat) => @eq_congr Nat MSt (pgXlPa t (sregs (tm t) ra)) (ptWalk (tm t) (sregs (tm t) ra))
+      (fun (p : Nat) => mst (upd (sregs (tm t)) rd (smem (tm t) p)) (smem (tm t))) (pg_xl_coh t h (sregs (tm t) ra)))
+    (fun (ra rs : Nat) => @eq_congr Nat MSt (pgXlPa t (sregs (tm t) ra)) (ptWalk (tm t) (sregs (tm t) ra))
+      (fun (p : Nat) => mst (sregs (tm t)) (upd (smem (tm t)) p (sregs (tm t) rs))) (pg_xl_coh t h (sregs (tm t) ra)))
+    (eq_refl (tm t))
+    (fun (k : SW) (rd ra : Nat) => @eq_congr Nat MSt (pgXlPa t (tlX t ra)) (ptWalk (tm t) (tlX t ra))
+      (fun (p : Nat) => mst (upd (sregs (tm t)) rd (getB (smem (tm t) p) (natMod (sregs (tm t) ra) eight) (swBytes k))) (smem (tm t))) (pg_xl_coh t h (tlX t ra)))
+    (fun (k : SW) (ra rs : Nat) => @eq_congr Nat MSt (pgXlPa t (tlX t ra)) (ptWalk (tm t) (tlX t ra))
+      (fun (p : Nat) => mst (sregs (tm t)) (upd (smem (tm t)) p (putB (smem (tm t) p) (natMod (sregs (tm t) ra) eight) (swBytes k) (sregs (tm t) rs)))) (pg_xl_coh t h (tlX t ra)))
+    b
+
+# Lean coh_fill.
+theorem pg_coh_fillo (m : MSt) (tl : TL) (h : PgCohT m tl) (v : Nat) : forall (o : OptN), PgCohT m (xlTlO o (ptWalk m v) tl v) :=
+  optionInd Nat (fun (o : OptN) => PgCohT m (xlTlO o (ptWalk m v) tl v))
+    (fun (u pa : Nat) (hu : Eq OptN (pick OptN (beq u v) (some Nat (ptWalk m v)) (tl u)) (some Nat pa)) =>
+      tl_bcases (beq u v) (Eq Nat (ptWalk m u) pa)
+        (fun (e : Eq Bit (beq u v) yes) =>
+          @eq_subst Nat v u (fun (z : Nat) => Eq Nat (ptWalk m z) pa) (@eq_symm Nat u v (beq_sound u v e))
+            (tl_some_inj (ptWalk m v) pa (@eq_trans OptN (some Nat (ptWalk m v)) (pick OptN (beq u v) (some Nat (ptWalk m v)) (tl u)) (some Nat pa)
+              (@eq_symm OptN (pick OptN (beq u v) (some Nat (ptWalk m v)) (tl u)) (some Nat (ptWalk m v)) (tl_pick_y OptN (beq u v) (some Nat (ptWalk m v)) (tl u) e)) hu)))
+        (fun (e : Eq Bit (beq u v) no) =>
+          h u pa (@eq_trans OptN (tl u) (pick OptN (beq u v) (some Nat (ptWalk m v)) (tl u)) (some Nat pa)
+            (@eq_symm OptN (pick OptN (beq u v) (some Nat (ptWalk m v)) (tl u)) (tl u) (tl_pick_n OptN (beq u v) (some Nat (ptWalk m v)) (tl u) e)) hu)))
+    (fun (x : Nat) => h)
+theorem pg_coh_fill (t : TSt) (h : PgCoh t) (v : Nat) : PgCohT (tm t) (pgXlTl t v) :=
+  pg_coh_fillo (tm t) (ttl t) h v (ttl t v)
+
+# A store outside the page table keeps every walk.
+
+# Lean tlb_step: entries of the stepped TLB are correct for the old memory.
+def PgTS : TSt -> Basic -> Prop := fun (t : TSt) (b : Basic) => PgCohT (tm t) (ttl (pgExec b t))
+theorem pg_tlb_step (t : TSt) (h : PgCoh t) (b : Basic) : PgCohT (tm t) (ttl (pgExec b t)) :=
+  basicInd (PgTS t)
+    (fun (rd n : Nat) => h) (fun (rd a c : Nat) => h) (fun (rd a c : Nat) => h)
+    (fun (rd ra : Nat) => pg_coh_fill t h (sregs (tm t) ra))
+    (fun (ra rs : Nat) => pg_coh_fill t h (sregs (tm t) ra))
+    (fun (v pa : Nat) (hu : Eq OptN (none Nat) (some Nat pa)) => tl_none_some pa hu (Eq Nat (ptWalk (tm t) v) pa))
+    (fun (k : SW) (rd ra : Nat) => pg_coh_fill t h (tlX t ra))
+    (fun (k : SW) (ra rs : Nat) => pg_coh_fill t h (tlX t ra))
+    b
+
+# Lean Safe: b changes no translation.
+def PgSafe : Basic -> MSt -> Prop := fun (b : Basic) (m : MSt) => forall (v : Nat), Eq Nat (ptWalk (pgExecR b m) v) (ptWalk m v)
+
+# Lean coh_step: coherence survives every safe step.
+theorem pg_coh_step (t : TSt) (h : PgCoh t) (b : Basic) (hb : PgSafe b (tm t)) : PgCoh (pgExec b t) :=
+  fun (u pa : Nat) (hu : Eq OptN (ttl (pgExec b t) u) (some Nat pa)) =>
+    @eq_subst MSt (pgExecR b (tm t)) (tm (pgExec b t)) (fun (z : MSt) => Eq Nat (ptWalk z u) pa)
+      (@eq_symm MSt (tm (pgExec b t)) (pgExecR b (tm t)) (pg_agree_step t h b))
+      (@eq_trans Nat (ptWalk (pgExecR b (tm t)) u) (ptWalk (tm t) u) pa (hb u) (pg_tlb_step t h b u pa hu))
+# Lean coh_fence.
+theorem pg_coh_fence (t : TSt) : PgCoh (pgExec fence t) :=
+  fun (v pa : Nat) (hu : Eq OptN (none Nat) (some Nat pa)) => tl_none_some pa hu (Eq Nat (ptWalk (tm t) v) pa)
+
+# Syntactic safety.
+theorem pg_safe_fence (m : MSt) : PgSafe fence m := fun (v : Nat) => eq_refl (ptWalk m v)
+# Lean walk_regs: same memory and same root give the same walk.
+theorem pg_walk_regs (r : Nat -> Nat) (m : MSt) (hr : Eq Nat (r rootReg) (sregs m rootReg)) (v : Nat) : Eq Nat (ptWalk (mst r (smem m)) v) (ptWalk m v) :=
+  @eq_congr Nat Nat (r rootReg) (sregs m rootReg) (fun (z : Nat) => smem m (add (smem m (add z (natDiv v pgF))) (natMod v pgF))) hr
+theorem pg_upd_root (r : Nat -> Nat) (rd x : Nat) (h : Eq Nat rd rootReg -> Falsity) : Eq Nat (upd r rd x rootReg) (r rootReg) :=
+  @bn_pick_no Nat (beq rd rootReg) x (r rootReg) (bn_beq_ne h)
+theorem pg_safe_li {rd n : Nat} (h : Eq Nat rd rootReg -> Falsity) (m : MSt) : PgSafe (li rd n) m :=
+  pg_walk_regs (upd (sregs m) rd n) m (pg_upd_root (sregs m) rd n h)
+theorem pg_safe_add {rd a c : Nat} (h : Eq Nat rd rootReg -> Falsity) (m : MSt) : PgSafe (iadd rd a c) m :=
+  pg_walk_regs (upd (sregs m) rd (add (sregs m a) (sregs m c))) m (pg_upd_root (sregs m) rd (add (sregs m a) (sregs m c)) h)
+theorem pg_safe_sub {rd a c : Nat} (h : Eq Nat rd rootReg -> Falsity) (m : MSt) : PgSafe (isub rd a c) m :=
+  pg_walk_regs (upd (sregs m) rd (natSub (sregs m a) (sregs m c))) m (pg_upd_root (sregs m) rd (natSub (sregs m a) (sregs m c)) h)
+theorem pg_safe_ld {rd ra : Nat} (h : Eq Nat rd rootReg -> Falsity) (m : MSt) : PgSafe (ld rd ra) m :=
+  pg_walk_regs (upd (sregs m) rd (smem m (ptWalk m (sregs m ra)))) m (pg_upd_root (sregs m) rd (smem m (ptWalk m (sregs m ra))) h)
+
+# Lean InPT: physical words the walk may read.
+def PgInPT : MSt -> Nat -> Prop := fun (m : MSt) (a : Nat) =>
+  Ex Nat (fun (v : Nat) => Or (Eq Nat a (add (sregs m rootReg) (natDiv v pgF))) (Eq Nat a (add (smem m (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF))))
+# The level-1 entry survives a store outside the footprint.
+theorem pg_st_l1 (m : MSt) (ra rs v : Nat) (h : PgInPT m (ptWalk m (sregs m ra)) -> Falsity) :
+    Eq Nat (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (smem m (add (sregs m rootReg) (natDiv v pgF))) :=
+  @bn_pick_no Nat (beq (ptWalk m (sregs m ra)) (add (sregs m rootReg) (natDiv v pgF))) (sregs m rs) (smem m (add (sregs m rootReg) (natDiv v pgF)))
+    (@bn_beq_ne (ptWalk m (sregs m ra)) (add (sregs m rootReg) (natDiv v pgF))
+      (fun (e : Eq Nat (ptWalk m (sregs m ra)) (add (sregs m rootReg) (natDiv v pgF))) =>
+        h (@ex_intro Nat (fun (w : Nat) => Or (Eq Nat (ptWalk m (sregs m ra)) (add (sregs m rootReg) (natDiv w pgF))) (Eq Nat (ptWalk m (sregs m ra)) (add (smem m (add (sregs m rootReg) (natDiv w pgF))) (natMod w pgF)))) v
+          (@or_inl (Eq Nat (ptWalk m (sregs m ra)) (add (sregs m rootReg) (natDiv v pgF))) (Eq Nat (ptWalk m (sregs m ra)) (add (smem m (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF))) e))))
+# Lean safe_st: a store outside the table footprint is safe.
+theorem pg_safe_st {ra rs : Nat} (m : MSt) (h : PgInPT m (ptWalk m (sregs m ra)) -> Falsity) : PgSafe (st ra rs) m :=
+  fun (v : Nat) =>
+    @eq_trans Nat (ptWalk (mst (sregs m) (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs))) v)
+      (smem m (add (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF)))
+      (ptWalk m v)
+      (@bn_pick_no Nat (beq (ptWalk m (sregs m ra)) (add (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF))) (sregs m rs)
+        (smem m (add (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF)))
+        (@bn_beq_ne (ptWalk m (sregs m ra)) (add (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF))
+          (fun (e : Eq Nat (ptWalk m (sregs m ra)) (add (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF))) =>
+            h (@ex_intro Nat (fun (w : Nat) => Or (Eq Nat (ptWalk m (sregs m ra)) (add (sregs m rootReg) (natDiv w pgF))) (Eq Nat (ptWalk m (sregs m ra)) (add (smem m (add (sregs m rootReg) (natDiv w pgF))) (natMod w pgF)))) v
+              (@or_inr (Eq Nat (ptWalk m (sregs m ra)) (add (sregs m rootReg) (natDiv v pgF))) (Eq Nat (ptWalk m (sregs m ra)) (add (smem m (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF)))
+                (@eq_trans Nat (ptWalk m (sregs m ra)) (add (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF)) (add (smem m (add (sregs m rootReg) (natDiv v pgF))) (natMod v pgF)) e
+                  (@eq_congr Nat Nat (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (smem m (add (sregs m rootReg) (natDiv v pgF))) (fun (z : Nat) => add z (natMod v pgF))
+                    (pg_st_l1 m ra rs v h))))))))
+      (@eq_congr Nat Nat (upd (smem m) (ptWalk m (sregs m ra)) (sregs m rs) (add (sregs m rootReg) (natDiv v pgF))) (smem m (add (sregs m rootReg) (natDiv v pgF)))
+        (fun (z : Nat) => smem m (add z (natMod v pgF))) (pg_st_l1 m ra rs v h))
+
+# Lean FencedOK: every unsafe instruction is immediately followed by a fence.
+def pgFOK : List Basic -> MSt -> Prop :=
+  lrec Basic (fun (l : List Basic) => MSt -> Prop) (fun (m : MSt) => Truth)
+    (fun (b : Basic) (l : List Basic) (r : MSt -> Prop) (m : MSt) => Or (And (PgSafe b m) (r (pgExecR b m))) (And (tlHeadF l) (r (pgExecR b m))))
+theorem pg_fok_nil (m : MSt) : Eq Prop (pgFOK tlNil m) Truth := eq_refl Truth
+theorem pg_fok_one (b : Basic) (m : MSt) : Iff (pgFOK (tlCons b tlNil) m) (PgSafe b m) :=
+  @and_intro (pgFOK (tlCons b tlNil) m -> PgSafe b m) (PgSafe b m -> pgFOK (tlCons b tlNil) m)
+    (fun (h : pgFOK (tlCons b tlNil) m) => h (PgSafe b m) (fun (a : And (PgSafe b m) Truth) => a (PgSafe b m) (fun (s : PgSafe b m) (x : Truth) => s))
+      (fun (a : And Falsity Truth) => a (PgSafe b m) (fun (f : Falsity) (x : Truth) => f (PgSafe b m))))
+    (fun (s : PgSafe b m) => @or_inl (And (PgSafe b m) Truth) (And Falsity Truth) (@and_intro (PgSafe b m) Truth s truth))
+# A leading fence is transparent.
+theorem pg_fence_tail (bs : List Basic) (m : MSt) : Iff (pgFOK (tlCons fence bs) m) (pgFOK bs m) :=
+  @and_intro (pgFOK (tlCons fence bs) m -> pgFOK bs m) (pgFOK bs m -> pgFOK (tlCons fence bs) m)
+    (fun (h : pgFOK (tlCons fence bs) m) => h (pgFOK bs m)
+      (fun (a : And (PgSafe fence m) (pgFOK bs m)) => a (pgFOK bs m) (fun (s : PgSafe fence m) (x : pgFOK bs m) => x))
+      (fun (a : And (tlHeadF bs) (pgFOK bs m)) => a (pgFOK bs m) (fun (s : tlHeadF bs) (x : pgFOK bs m) => x)))
+    (fun (x : pgFOK bs m) => @or_inl (And (PgSafe fence m) (pgFOK bs m)) (And (tlHeadF bs) (pgFOK bs m)) (@and_intro (PgSafe fence m) (pgFOK bs m) (pg_safe_fence m) x))
+def PgFT : Basic -> List Basic -> MSt -> Prop := fun (c : Basic) (bs : List Basic) (m : MSt) =>
+  Eq Basic c fence -> Iff (pgFOK (tlCons c bs) m) (pgFOK bs m)
+theorem pg_fence_tail2 (c : Basic) (bs : List Basic) (m : MSt) : PgFT c bs m :=
+  fun (hc : Eq Basic c fence) => @eq_subst Basic fence c (fun (x : Basic) => Iff (pgFOK (tlCons x bs) m) (pgFOK bs m)) (@eq_symm Basic c fence hc) (pg_fence_tail bs m)
+# The Lean cons-cons equation.
+def PgConsR : Basic -> Basic -> List Basic -> MSt -> Prop := fun (b c : Basic) (bs : List Basic) (m : MSt) =>
+  Or (And (PgSafe b m) (pgFOK (tlCons c bs) (pgExecR b m))) (And (Eq Basic c fence) (pgFOK bs (pgExecR b m)))
+theorem pg_fok_cons (b c : Basic) (bs : List Basic) (m : MSt) : Iff (pgFOK (tlCons b (tlCons c bs)) m) (PgConsR b c bs m) :=
+  @and_intro (pgFOK (tlCons b (tlCons c bs)) m -> PgConsR b c bs m) (PgConsR b c bs m -> pgFOK (tlCons b (tlCons c bs)) m)
+    (fun (h : pgFOK (tlCons b (tlCons c bs)) m) => h (PgConsR b c bs m)
+      (fun (a : And (PgSafe b m) (pgFOK (tlCons c bs) (pgExecR b m))) => @or_inl (And (PgSafe b m) (pgFOK (tlCons c bs) (pgExecR b m))) (And (Eq Basic c fence) (pgFOK bs (pgExecR b m))) a)
+      (fun (a : And (Eq Basic c fence) (pgFOK (tlCons c bs) (pgExecR b m))) => a (PgConsR b c bs m)
+        (fun (hc : Eq Basic c fence) (x : pgFOK (tlCons c bs) (pgExecR b m)) =>
+          @or_inr (And (PgSafe b m) (pgFOK (tlCons c bs) (pgExecR b m))) (And (Eq Basic c fence) (pgFOK bs (pgExecR b m)))
+            (@and_intro (Eq Basic c fence) (pgFOK bs (pgExecR b m)) hc
+              (@and_left (pgFOK (tlCons c bs) (pgExecR b m) -> pgFOK bs (pgExecR b m)) (pgFOK bs (pgExecR b m) -> pgFOK (tlCons c bs) (pgExecR b m)) (pg_fence_tail2 c bs (pgExecR b m) hc) x)))))
+    (fun (h : PgConsR b c bs m) => h (pgFOK (tlCons b (tlCons c bs)) m)
+      (fun (a : And (PgSafe b m) (pgFOK (tlCons c bs) (pgExecR b m))) => @or_inl (And (PgSafe b m) (pgFOK (tlCons c bs) (pgExecR b m))) (And (Eq Basic c fence) (pgFOK (tlCons c bs) (pgExecR b m))) a)
+      (fun (a : And (Eq Basic c fence) (pgFOK bs (pgExecR b m))) => a (pgFOK (tlCons b (tlCons c bs)) m)
+        (fun (hc : Eq Basic c fence) (x : pgFOK bs (pgExecR b m)) =>
+          @or_inr (And (PgSafe b m) (pgFOK (tlCons c bs) (pgExecR b m))) (And (Eq Basic c fence) (pgFOK (tlCons c bs) (pgExecR b m)))
+            (@and_intro (Eq Basic c fence) (pgFOK (tlCons c bs) (pgExecR b m)) hc
+              (@and_right (pgFOK (tlCons c bs) (pgExecR b m) -> pgFOK bs (pgExecR b m)) (pgFOK bs (pgExecR b m) -> pgFOK (tlCons c bs) (pgExecR b m)) (pg_fence_tail2 c bs (pgExecR b m) hc) x)))))
+
+# Lean fenced_sound, via the invariant: coherent, or the next instruction is a fence.
+def PgRes : List Basic -> TSt -> MSt -> Prop := fun (bs : List Basic) (t : TSt) (m : MSt) =>
+  And (Eq MSt (tm (pgRun bs t)) (pgRunR bs m)) (PgCoh (pgRun bs t))
+def PgFS : List Basic -> Prop := fun (bs : List Basic) =>
+  forall (t : TSt), Or (PgCoh t) (tlHeadF bs) -> pgFOK bs (tm t) -> PgRes bs t (tm t)
+theorem pg_fs_move (rest : List Basic) (t1 : TSt) (m1 : MSt) (ag : Eq MSt (tm t1) m1) (r : PgRes rest t1 (tm t1)) : PgRes rest t1 m1 :=
+  @eq_subst MSt (tm t1) m1 (fun (z : MSt) => PgRes rest t1 z) ag r
+theorem pg_fs_back (rest : List Basic) (t1 : TSt) (m1 : MSt) (ag : Eq MSt (tm t1) m1) (f : pgFOK rest m1) : pgFOK rest (tm t1) :=
+  @eq_subst MSt m1 (tm t1) (fun (z : MSt) => pgFOK rest z) (@eq_symm MSt (tm t1) m1 ag) f
+theorem pg_fs_coh (b : Basic) (rest : List Basic) (ih : PgFS rest) (t : TSt) (hc : PgCoh t) (hf : pgFOK (tlCons b rest) (tm t)) :
+    PgRes (tlCons b rest) t (tm t) :=
+  hf (PgRes (tlCons b rest) t (tm t))
+    (fun (a : And (PgSafe b (tm t)) (pgFOK rest (pgExecR b (tm t)))) => a (PgRes (tlCons b rest) t (tm t))
+      (fun (s : PgSafe b (tm t)) (f2 : pgFOK rest (pgExecR b (tm t))) =>
+        pg_fs_move rest (pgExec b t) (pgExecR b (tm t)) (pg_agree_step t hc b)
+          (ih (pgExec b t) (@or_inl (PgCoh (pgExec b t)) (tlHeadF rest) (pg_coh_step t hc b s))
+            (pg_fs_back rest (pgExec b t) (pgExecR b (tm t)) (pg_agree_step t hc b) f2))))
+    (fun (a : And (tlHeadF rest) (pgFOK rest (pgExecR b (tm t)))) => a (PgRes (tlCons b rest) t (tm t))
+      (fun (hh : tlHeadF rest) (f2 : pgFOK rest (pgExecR b (tm t))) =>
+        pg_fs_move rest (pgExec b t) (pgExecR b (tm t)) (pg_agree_step t hc b)
+          (ih (pgExec b t) (@or_inr (PgCoh (pgExec b t)) (tlHeadF rest) hh)
+            (pg_fs_back rest (pgExec b t) (pgExecR b (tm t)) (pg_agree_step t hc b) f2))))
+theorem pg_fs_fence (rest : List Basic) (ih : PgFS rest) (t : TSt) (hf : pgFOK (tlCons fence rest) (tm t)) :
+    PgRes (tlCons fence rest) t (tm t) :=
+  ih (pgExec fence t) (@or_inl (PgCoh (pgExec fence t)) (tlHeadF rest) (pg_coh_fence t))
+    (@and_left (pgFOK (tlCons fence rest) (tm t) -> pgFOK rest (tm t)) (pgFOK rest (tm t) -> pgFOK (tlCons fence rest) (tm t)) (pg_fence_tail rest (tm t)) hf)
+theorem pg_fs_all : forall (bs : List Basic), PgFS bs :=
+  lind Basic PgFS
+    (fun (t : TSt) (ho : Or (PgCoh t) Falsity) (hf : Truth) =>
+      @and_intro (Eq MSt (tm t) (tm t)) (PgCoh t) (eq_refl (tm t)) (ho (PgCoh t) (fun (c : PgCoh t) => c) (fun (x : Falsity) => x (PgCoh t))))
+    (fun (b : Basic) (rest : List Basic) (ih : PgFS rest) (t : TSt) (ho : Or (PgCoh t) (Eq Basic b fence)) (hf : pgFOK (tlCons b rest) (tm t)) =>
+      ho (PgRes (tlCons b rest) t (tm t))
+        (fun (hc : PgCoh t) => pg_fs_coh b rest ih t hc hf)
+        (fun (hb : Eq Basic b fence) =>
+          @eq_subst Basic fence b (fun (x : Basic) => pgFOK (tlCons x rest) (tm t) -> PgRes (tlCons x rest) t (tm t)) (@eq_symm Basic b fence hb)
+            (pg_fs_fence rest ih t) hf))
+theorem pg_fenced_sound (bs : List Basic) (t : TSt) (h : PgCoh t) (hf : pgFOK bs (tm t)) :
+    And (Eq MSt (tm (pgRun bs t)) (pgRunR bs (tm t))) (PgCoh (pgRun bs t)) :=
+  pg_fs_all bs t (@or_inl (PgCoh t) (tlHeadF bs) h) hf
+
+# Lean runT_append, runT_cost_append, runR_append.
+def PgApp : List Basic -> List Basic -> Prop := fun (bs as : List Basic) =>
+  forall (t : TSt), Eq TSt (pgRun (append Basic as bs) t) (pgRun bs (pgRun as t))
+theorem pg_run_append (bs : List Basic) : forall (as : List Basic), PgApp bs as :=
+  lind Basic (PgApp bs) (fun (t : TSt) => eq_refl (pgRun bs t))
+    (fun (a : Basic) (l : List Basic) (ih : PgApp bs l) (t : TSt) => ih (pgExec a t))
+def PgAppC : List Basic -> List Basic -> Prop := fun (bs as : List Basic) =>
+  forall (t : TSt), Eq Cost (pgRunC (append Basic as bs) t) (costAdd (pgRunC as t) (pgRunC bs (pgRun as t)))
+theorem pg_run_cost_append (bs : List Basic) : forall (as : List Basic), PgAppC bs as :=
+  lind Basic (PgAppC bs) (fun (t : TSt) => @eq_symm Cost (costAdd c0 (pgRunC bs t)) (pgRunC bs t) (cost_zero_add (pgRunC bs t)))
+    (fun (a : Basic) (l : List Basic) (ih : PgAppC bs l) (t : TSt) =>
+      @eq_trans Cost (costAdd (pgExecC a t) (pgRunC (append Basic l bs) (pgExec a t)))
+        (costAdd (pgExecC a t) (costAdd (pgRunC l (pgExec a t)) (pgRunC bs (pgRun l (pgExec a t)))))
+        (costAdd (costAdd (pgExecC a t) (pgRunC l (pgExec a t))) (pgRunC bs (pgRun l (pgExec a t))))
+        (@eq_congr Cost Cost (pgRunC (append Basic l bs) (pgExec a t)) (costAdd (pgRunC l (pgExec a t)) (pgRunC bs (pgRun l (pgExec a t)))) (costAdd (pgExecC a t)) (ih (pgExec a t)))
+        (@eq_symm Cost (costAdd (costAdd (pgExecC a t) (pgRunC l (pgExec a t))) (pgRunC bs (pgRun l (pgExec a t)))) (costAdd (pgExecC a t) (costAdd (pgRunC l (pgExec a t)) (pgRunC bs (pgRun l (pgExec a t)))))
+          (cost_add_assoc (pgExecC a t) (pgRunC l (pgExec a t)) (pgRunC bs (pgRun l (pgExec a t))))))
+def PgAppR : List Basic -> List Basic -> Prop := fun (bs as : List Basic) =>
+  forall (m : MSt), Eq MSt (pgRunR (append Basic as bs) m) (pgRunR bs (pgRunR as m))
+theorem pg_runR_append (bs : List Basic) : forall (as : List Basic), PgAppR bs as :=
+  lind Basic (PgAppR bs) (fun (m : MSt) => eq_refl (pgRunR bs m))
+    (fun (a : Basic) (l : List Basic) (ih : PgAppR bs l) (m : MSt) => ih (pgExecR a m))
+
+# Switching address spaces. Copy register k to rootReg using r16 as scratch, then flush.
+def pgR16 : Nat := mm16
+def switchRoot : Nat -> Stmt := fun (k : Nat) => sseq (sseq (sbasic (li pgR16 zero)) (sbasic (iadd rootReg k pgR16))) (sbasic fence)
+def switchRootImm : Nat -> Stmt := fun (n : Nat) => sseq (sbasic (li rootReg n)) (sbasic fence)
+def pgSwCode : Nat -> List Basic := fun (k : Nat) => tlCons (li pgR16 zero) (tlCons (iadd rootReg k pgR16) (tlCons fence tlNil))
+theorem switchRoot_code (k : Nat) : Eq (List Basic) (mmBasics (switchRoot k)) (pgSwCode k) := eq_refl (pgSwCode k)
+theorem pg_16_15 (e : Eq Nat pgR16 rootReg) : Falsity := tl_yn (@eq_symm Bit no yes (@eq_trans Bit no (beq pgR16 rootReg) yes (eq_refl no) (@eq_subst Nat pgR16 rootReg (fun (z : Nat) => Eq Bit (beq pgR16 z) yes) e (beq_refl pgR16)))) Falsity
+theorem pg_15_16 (e : Eq Nat rootReg pgR16) : Falsity := pg_16_15 (@eq_symm Nat rootReg pgR16 e)
+theorem pg_sw_fok (k : Nat) (m : MSt) : pgFOK (pgSwCode k) m :=
+  @or_inl (And (PgSafe (li pgR16 zero) m) (pgFOK (tlCons (iadd rootReg k pgR16) (tlCons fence tlNil)) (pgExecR (li pgR16 zero) m)))
+    (And (tlHeadF (tlCons (iadd rootReg k pgR16) (tlCons fence tlNil))) (pgFOK (tlCons (iadd rootReg k pgR16) (tlCons fence tlNil)) (pgExecR (li pgR16 zero) m)))
+    (@and_intro (PgSafe (li pgR16 zero) m) (pgFOK (tlCons (iadd rootReg k pgR16) (tlCons fence tlNil)) (pgExecR (li pgR16 zero) m))
+      (@pg_safe_li pgR16 zero pg_16_15 m)
+      (@or_inr (And (PgSafe (iadd rootReg k pgR16) (pgExecR (li pgR16 zero) m)) (pgFOK (tlCons fence tlNil) (pgExecR (iadd rootReg k pgR16) (pgExecR (li pgR16 zero) m))))
+        (And (Eq Basic fence fence) (pgFOK (tlCons fence tlNil) (pgExecR (iadd rootReg k pgR16) (pgExecR (li pgR16 zero) m))))
+        (@and_intro (Eq Basic fence fence) (pgFOK (tlCons fence tlNil) (pgExecR (iadd rootReg k pgR16) (pgExecR (li pgR16 zero) m))) (eq_refl fence)
+          (@and_right (pgFOK (tlCons fence tlNil) (pgExecR (iadd rootReg k pgR16) (pgExecR (li pgR16 zero) m)) -> Truth) (Truth -> pgFOK (tlCons fence tlNil) (pgExecR (iadd rootReg k pgR16) (pgExecR (li pgR16 zero) m)))
+            (pg_fence_tail tlNil (pgExecR (iadd rootReg k pgR16) (pgExecR (li pgR16 zero) m))) truth))))
+# The new root is register k.
+theorem pg_sw_root (k : Nat) (hk : Eq Nat k pgR16 -> Falsity) (t : TSt) : Eq Nat (sregs (tm (pgRun (pgSwCode k) t)) rootReg) (sregs (tm t) k) :=
+  @bn_pick_no Nat (beq pgR16 k) zero (sregs (tm t) k) (@bn_beq_ne pgR16 k (fun (e : Eq Nat pgR16 k) => hk (@eq_symm Nat pgR16 k e)))
+def PgSw : Nat -> TSt -> Prop := fun (k : Nat) (t : TSt) =>
+  And (PgCoh (pgRun (mmBasics (switchRoot k)) t))
+    (And (Eq MSt (tm (pgRun (mmBasics (switchRoot k)) t)) (pgRunR (mmBasics (switchRoot k)) (tm t)))
+      (And (Eq Nat (sregs (tm (pgRun (mmBasics (switchRoot k)) t)) rootReg) (sregs (tm t) k))
+        (Eq Cost (pgRunC (mmBasics (switchRoot k)) t) (mk three zero zero zero one))))
+# Lean switch_sound: coherent, agrees with the reference, new root, exact cost.
+theorem switch_sound (k : Nat) (hk : Eq Nat k pgR16 -> Falsity) (t : TSt) (h : PgCoh t) : PgSw k t :=
+  pg_fenced_sound (pgSwCode k) t h (pg_sw_fok k (tm t)) (PgSw k t)
+    (fun (e : Eq MSt (tm (pgRun (pgSwCode k) t)) (pgRunR (pgSwCode k) (tm t))) (hc : PgCoh (pgRun (pgSwCode k) t)) =>
+      @and_intro (PgCoh (pgRun (pgSwCode k) t))
+        (And (Eq MSt (tm (pgRun (pgSwCode k) t)) (pgRunR (pgSwCode k) (tm t)))
+          (And (Eq Nat (sregs (tm (pgRun (pgSwCode k) t)) rootReg) (sregs (tm t) k)) (Eq Cost (pgRunC (pgSwCode k) t) (mk three zero zero zero one)))) hc
+        (@and_intro (Eq MSt (tm (pgRun (pgSwCode k) t)) (pgRunR (pgSwCode k) (tm t)))
+          (And (Eq Nat (sregs (tm (pgRun (pgSwCode k) t)) rootReg) (sregs (tm t) k)) (Eq Cost (pgRunC (pgSwCode k) t) (mk three zero zero zero one))) e
+          (@and_intro (Eq Nat (sregs (tm (pgRun (pgSwCode k) t)) rootReg) (sregs (tm t) k)) (Eq Cost (pgRunC (pgSwCode k) t) (mk three zero zero zero one))
+            (pg_sw_root k hk t) (eq_refl (mk three zero zero zero one)))))
+
+# Necessity. Lean xl_keep.
+theorem pg_xl_keep (t : TSt) (v pa : Nat) (h : Eq OptN (ttl t v) (some Nat pa)) (w : Nat) : Eq OptN (pgXlTl t w v) (some Nat pa) :=
+  tl_xlo_keep (ttl t) w (ptWalk (tm t) w) v pa h (ttl t w) (eq_refl (ttl t w))
+def PgKeep : TSt -> Nat -> Nat -> Basic -> Prop := fun (t : TSt) (v pa : Nat) (b : Basic) =>
+  Eq Bit (tlNotFence b) yes -> Eq OptN (ttl (pgExec b t) v) (some Nat pa)
+theorem pg_keep_step (t : TSt) (v pa : Nat) (h : Eq OptN (ttl t v) (some Nat pa)) (b : Basic) : PgKeep t v pa b :=
+  basicInd (PgKeep t v pa)
+    (fun (rd n : Nat) (e : Eq Bit yes yes) => h) (fun (rd a c : Nat) (e : Eq Bit yes yes) => h) (fun (rd a c : Nat) (e : Eq Bit yes yes) => h)
+    (fun (rd ra : Nat) (e : Eq Bit yes yes) => pg_xl_keep t v pa h (sregs (tm t) ra))
+    (fun (ra rs : Nat) (e : Eq Bit yes yes) => pg_xl_keep t v pa h (sregs (tm t) ra))
+    (fun (e : Eq Bit no yes) => tl_yn (@eq_symm Bit no yes e) (Eq OptN (none Nat) (some Nat pa)))
+    (fun (k : SW) (rd ra : Nat) (e : Eq Bit yes yes) => pg_xl_keep t v pa h (tlX t ra))
+    (fun (k : SW) (ra rs : Nat) (e : Eq Bit yes yes) => pg_xl_keep t v pa h (tlX t ra))
+    b
+# Lean tlb_persists: a cached translation survives every fence-free program, including writes to rootReg.
+def PgPer : Nat -> Nat -> List Basic -> Prop := fun (v pa : Nat) (bs : List Basic) =>
+  forall (t : TSt), Eq Bit (tlFenceFree bs) yes -> Eq OptN (ttl t v) (some Nat pa) -> Eq OptN (ttl (pgRun bs t) v) (some Nat pa)
+theorem tlb_persists (v pa : Nat) : forall (bs : List Basic), PgPer v pa bs :=
+  lind Basic (PgPer v pa)
+    (fun (t : TSt) (hf : Eq Bit yes yes) (h : Eq OptN (ttl t v) (some Nat pa)) => h)
+    (fun (b : Basic) (l : List Basic) (ih : PgPer v pa l) (t : TSt) (hf : Eq Bit (andB (tlNotFence b) (tlFenceFree l)) yes) (h : Eq OptN (ttl t v) (some Nat pa)) =>
+      ih (pgExec b t) (mm_and_r (tlNotFence b) (tlFenceFree l) hf) (pg_keep_step t v pa h b (mm_and_l (tlNotFence b) (tlFenceFree l) hf)))
+
+# A load through a cached translation reads the cached physical word.
+theorem pg_stale_load (bs : List Basic) (t : TSt) (v pa rd ra : Nat)
+    (hf : Eq Bit (tlFenceFree bs) yes) (hv : Eq OptN (ttl t v) (some Nat pa)) (hr : Eq Nat (sregs (tm (pgRun bs t)) ra) v) :
+    Eq Nat (sregs (tm (pgRun (append Basic bs (tlCons (ld rd ra) tlNil)) t)) rd) (smem (tm (pgRun bs t)) pa) :=
+  @eq_subst TSt (pgRun (tlCons (ld rd ra) tlNil) (pgRun bs t)) (pgRun (append Basic bs (tlCons (ld rd ra) tlNil)) t)
+    (fun (z : TSt) => Eq Nat (sregs (tm z) rd) (smem (tm (pgRun bs t)) pa))
+    (@eq_symm TSt (pgRun (append Basic bs (tlCons (ld rd ra) tlNil)) t) (pgRun (tlCons (ld rd ra) tlNil) (pgRun bs t)) (pg_run_append (tlCons (ld rd ra) tlNil) bs t))
+    (@eq_trans Nat (upd (sregs (tm (pgRun bs t))) rd (smem (tm (pgRun bs t)) (pgXlPa (pgRun bs t) (sregs (tm (pgRun bs t)) ra))) rd)
+      (smem (tm (pgRun bs t)) (pgXlPa (pgRun bs t) (sregs (tm (pgRun bs t)) ra))) (smem (tm (pgRun bs t)) pa)
+      (tl_pick_y Nat (beq rd rd) (smem (tm (pgRun bs t)) (pgXlPa (pgRun bs t) (sregs (tm (pgRun bs t)) ra))) (sregs (tm (pgRun bs t)) rd) (beq_refl rd))
+      (@eq_congr Nat Nat (pgXlPa (pgRun bs t) (sregs (tm (pgRun bs t)) ra)) pa (smem (tm (pgRun bs t)))
+        (@eq_subst Nat v (sregs (tm (pgRun bs t)) ra) (fun (z : Nat) => Eq Nat (pgXlPa (pgRun bs t) z) pa) (@eq_symm Nat (sregs (tm (pgRun bs t)) ra) v hr)
+          (@eq_subst OptN (some Nat pa) (ttl (pgRun bs t) v) (fun (o : OptN) => Eq Nat (xlPaO o (ptWalk (tm (pgRun bs t)) v)) pa)
+            (@eq_symm OptN (ttl (pgRun bs t) v) (some Nat pa) (tlb_persists v pa bs t hf hv)) (eq_refl pa)))))
+# Lean switch_stale: after setting rootReg with no fence, a load through v reads pa of the old address space.
+theorem switch_stale {v pa rd ra : Nat} (n : Nat) (bs : List Basic) (t : TSt)
+    (hf : Eq Bit (tlFenceFree bs) yes) (hv : Eq OptN (ttl t v) (some Nat pa))
+    (hr : Eq Nat (sregs (tm (pgRun (tlCons (li rootReg n) bs) t)) ra) v) :
+    Eq Nat (sregs (tm (pgRun (tlCons (li rootReg n) (append Basic bs (tlCons (ld rd ra) tlNil))) t)) rd) (smem (tm (pgRun (tlCons (li rootReg n) bs) t)) pa) :=
+  pg_stale_load (tlCons (li rootReg n) bs) t v pa rd ra hf hv hr
+
+# Two processes. A: root 1000, l1[0] = 1100, leaf[0] = 500 holding 42.
+# B: root 2000, l1[0] = 2100, leaf[0] = 600 holding 7. A runs and has cached 0 -> 500.
+def pg1100 : Nat := add tl1000 tl100
+def pg500 : Nat := add tl200 (add tl200 tl100)
+def pg42 : Nat := mul six seven
+def pg2100 : Nat := add tl2000 tl100
+def pg600 : Nat := add tl200 (add tl200 tl200)
+def pgMem2 : Nat -> Nat := fun (a : Nat) =>
+  pick Nat (beq a tl1000) pg1100 (pick Nat (beq a pg1100) pg500 (pick Nat (beq a pg500) pg42
+    (pick Nat (beq a tl2000) pg2100 (pick Nat (beq a pg2100) pg600 (pick Nat (beq a pg600) seven zero)))))
+def st2 : TSt := mkT (mst (fun (r : Nat) => pick Nat (beq r rootReg) tl1000 zero) pgMem2) (fun (u : Nat) => pick OptN (beq u zero) (some Nat pg500) (none Nat))
+theorem st2_coh : PgCoh st2 :=
+  fun (u pa : Nat) (h : Eq OptN (pick OptN (beq u zero) (some Nat pg500) (none Nat)) (some Nat pa)) =>
+    tl_bcases (beq u zero) (Eq Nat (ptWalk (tm st2) u) pa)
+      (fun (e : Eq Bit (beq u zero) yes) =>
+        @eq_subst Nat zero u (fun (z : Nat) => Eq Nat (ptWalk (tm st2) z) pa) (@eq_symm Nat u zero (beq_sound u zero e))
+          (tl_some_inj pg500 pa (@eq_trans OptN (some Nat pg500) (pick OptN (beq u zero) (some Nat pg500) (none Nat)) (some Nat pa)
+            (@eq_symm OptN (pick OptN (beq u zero) (some Nat pg500) (none Nat)) (some Nat pg500) (tl_pick_y OptN (beq u zero) (some Nat pg500) (none Nat) e)) h)))
+      (fun (e : Eq Bit (beq u zero) no) => tl_none_some pa
+        (@eq_trans OptN (none Nat) (pick OptN (beq u zero) (some Nat pg500) (none Nat)) (some Nat pa)
+          (@eq_symm OptN (pick OptN (beq u zero) (some Nat pg500) (none Nat)) (none Nat) (tl_pick_n OptN (beq u zero) (some Nat pg500) (none Nat) e)) h)
+        (Eq Nat (ptWalk (tm st2) u) pa))
+# B's code: switch to root 2000, then load virtual word 0 into r17.
+def pgR17 : Nat := succ pgR16
+def procB : Bit -> Stmt := fun (fenced : Bit) =>
+  sseq (sseq (pick Stmt fenced (switchRootImm tl2000) (sbasic (li rootReg tl2000))) (sbasic (li pgR16 zero))) (sbasic (ld pgR17 pgR16))
+theorem pg_leak_t : Eq Nat (sregs (tm (pgRun (mmBasics (procB no)) st2)) pgR17) pg42 := eq_refl pg42
+theorem pg_leak_r : Eq Nat (sregs (pgRunR (mmBasics (procB no)) (tm st2)) pgR17) seven := eq_refl seven
+theorem pg_iso_t : Eq Nat (sregs (tm (pgRun (mmBasics (procB yes)) st2)) pgR17) seven := eq_refl seven
+theorem pg_iso_r : Eq Nat (sregs (pgRunR (mmBasics (procB yes)) (tm st2)) pgR17) seven := eq_refl seven
+# Lean leak_witness: without the fence, B reads A's secret 42; the architecture says 7.
+theorem leak_witness :
+    And (Eq Nat (sregs (tm (pgRun (mmBasics (procB no)) st2)) pgR17) pg42) (Eq Nat (sregs (pgRunR (mmBasics (procB no)) (tm st2)) pgR17) seven) :=
+  @and_intro (Eq Nat (sregs (tm (pgRun (mmBasics (procB no)) st2)) pgR17) pg42) (Eq Nat (sregs (pgRunR (mmBasics (procB no)) (tm st2)) pgR17) seven) pg_leak_t pg_leak_r
+# Lean isolated_witness: with switchRoot, B reads its own word 7.
+theorem isolated_witness :
+    And (Eq Nat (sregs (tm (pgRun (mmBasics (procB yes)) st2)) pgR17) seven) (Eq Nat (sregs (pgRunR (mmBasics (procB yes)) (tm st2)) pgR17) seven) :=
+  @and_intro (Eq Nat (sregs (tm (pgRun (mmBasics (procB yes)) st2)) pgR17) seven) (Eq Nat (sregs (pgRunR (mmBasics (procB yes)) (tm st2)) pgR17) seven) pg_iso_t pg_iso_r
+# Lean isolated_general: by fenced_sound, not just evaluation.
+def pgBL : List Basic := tlCons (li pgR16 zero) (tlCons (ld pgR17 pgR16) tlNil)
+theorem pg_17_15 (e : Eq Nat pgR17 rootReg) : Falsity := tl_yn (@eq_symm Bit no yes (@eq_trans Bit no (beq pgR17 rootReg) yes (eq_refl no) (@eq_subst Nat pgR17 rootReg (fun (z : Nat) => Eq Bit (beq pgR17 z) yes) e (beq_refl pgR17)))) Falsity
+theorem pg_bl_fok (m : MSt) : pgFOK pgBL m :=
+  @or_inl (And (PgSafe (li pgR16 zero) m) (pgFOK (tlCons (ld pgR17 pgR16) tlNil) (pgExecR (li pgR16 zero) m)))
+    (And (tlHeadF (tlCons (ld pgR17 pgR16) tlNil)) (pgFOK (tlCons (ld pgR17 pgR16) tlNil) (pgExecR (li pgR16 zero) m)))
+    (@and_intro (PgSafe (li pgR16 zero) m) (pgFOK (tlCons (ld pgR17 pgR16) tlNil) (pgExecR (li pgR16 zero) m)) (@pg_safe_li pgR16 zero pg_16_15 m)
+      (@and_right (pgFOK (tlCons (ld pgR17 pgR16) tlNil) (pgExecR (li pgR16 zero) m) -> PgSafe (ld pgR17 pgR16) (pgExecR (li pgR16 zero) m))
+        (PgSafe (ld pgR17 pgR16) (pgExecR (li pgR16 zero) m) -> pgFOK (tlCons (ld pgR17 pgR16) tlNil) (pgExecR (li pgR16 zero) m))
+        (pg_fok_one (ld pgR17 pgR16) (pgExecR (li pgR16 zero) m)) (@pg_safe_ld pgR17 pgR16 pg_17_15 (pgExecR (li pgR16 zero) m))))
+theorem isolated_general : Eq MSt (tm (pgRun (mmBasics (procB yes)) st2)) (pgRunR (mmBasics (procB yes)) (tm st2)) :=
+  @and_left (Eq MSt (tm (pgRun (mmBasics (procB yes)) st2)) (pgRunR (mmBasics (procB yes)) (tm st2))) (PgCoh (pgRun (mmBasics (procB yes)) st2))
+    (pg_fenced_sound (mmBasics (procB yes)) st2 st2_coh
+      (@or_inr (And (PgSafe (li rootReg tl2000) (tm st2)) (pgFOK (tlCons fence pgBL) (pgExecR (li rootReg tl2000) (tm st2)))) (And (Eq Basic fence fence) (pgFOK (tlCons fence pgBL) (pgExecR (li rootReg tl2000) (tm st2))))
+        (@and_intro (Eq Basic fence fence) (pgFOK (tlCons fence pgBL) (pgExecR (li rootReg tl2000) (tm st2))) (eq_refl fence)
+          (@and_right (pgFOK (tlCons fence pgBL) (pgExecR (li rootReg tl2000) (tm st2)) -> pgFOK pgBL (pgExecR (li rootReg tl2000) (tm st2))) (pgFOK pgBL (pgExecR (li rootReg tl2000) (tm st2)) -> pgFOK (tlCons fence pgBL) (pgExecR (li rootReg tl2000) (tm st2))) (pg_fence_tail pgBL (pgExecR (li rootReg tl2000) (tm st2))) (pg_bl_fok (pgExecR (li rootReg tl2000) (tm st2)))))))
+# Lean isolated_cost: four instructions, one data load plus a two-load walk, one flush.
+theorem isolated_cost : Eq Cost (pgRunC (mmBasics (procB yes)) st2) (mk four three zero zero one) := eq_refl (mk four three zero zero one)
