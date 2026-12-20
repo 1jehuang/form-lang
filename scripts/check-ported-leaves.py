@@ -355,8 +355,7 @@ GATES = [
      '(fun (s t : RState) => And (Eq Account (old t) (old s)) Truth) Truth',
      'sr_offline'),
     ('NatKAccess',
-     ['ka_checked', 'ka_propagate', 'ka_gcov', 'guest_prefix', 'ka_rcov', 'reset_prefix',
-      'ka_ex_fetch', 'ka_ex_guest', 'ka_ex_reset', 'ka_guest_prefix_min'],
+     ['ka_checked', 'ka_propagate', 'ka_gcov', 'guest_prefix', 'ka_ex_fetch', 'ka_ex_guest', 'ka_guest_prefix_min'],
      # The post-load pointer slack moves off the pc after the load.
      '(add (sregs s one) (kaSl (beq m ka8)))',
      '(add (sregs s one) (kaSl (beq m ka9)))',
@@ -540,7 +539,7 @@ GATES = [
      'bp_nne bpS13 bpR decide', 'bp_nne bpS13 bpS13 decide',
      'bp_outside'),
     ('ArchPairedImage',
-     ['pi_callBytes', 'pi_interruptBytes', 'pi_idtSetup', 'pi_gateWriter', 'pi_idtr', 'pi_zeroHigh', 'pi_lgdt', 'pi_taskSetup', 'pi_taskDesc', 'pi_firstJob', 'pi_resumeSetup', 'pi_restoreBytes', 'Block', 'pi_fixed', 'pi_blocks', 'pi_Extract', 'pi_matchB', 'pi_matchesBlock', 'pi_initialWord', 'pi_bpOne', 'pi_bpCheck', 'pi_one', 'pi_ones', 'pi_init_of', 'pi_initialized', 'pi_accept', 'pi_all_mem', 'pi_match_sound', 'pi_linked', 'pi_accept_pages', 'pi_accept_pair', 'pi_m0', 'pi_ms', 'pi_dispatch_site', 'pi_interrupt_site', 'pi_site_ends', 'pi_match_inst'],
+     ['pi_callBytes', 'pi_interruptBytes', 'pi_idtSetup', 'pi_gateWriter', 'pi_idtr', 'pi_zeroHigh', 'pi_lgdt', 'pi_taskSetup', 'pi_taskDesc', 'pi_firstJob', 'pi_resumeSetup', 'pi_restoreBytes', 'Block', 'pi_fixed', 'pi_blocks', 'pi_Extract', 'pi_matchB', 'pi_matchesBlock', 'pi_initialWord', 'pi_bpOne', 'pi_bpCheck', 'pi_one', 'pi_ones', 'pi_init_of', 'pi_initialized', 'pi_accept', 'pi_all_mem', 'pi_match_sound', 'pi_linked', 'pi_accept_pages', 'pi_accept_pair', 'pi_m0', 'pi_ms', 'pi_dispatch_site', 'pi_interrupt_site', 'pi_site_ends', 'pi_match_inst', 'pi_initialization', 'pi_confinement', 'pi_pin_token_yes', 'pi_pin_token_no', 'pi_pin_jobcr3', 'pi_pin_roots', 'pi_pin_page'],
      # An extra byte is prepended to the call bytes.
      'def pi_callBytes : KB := ', 'def pi_callBytes : KB := kbcons nz ',
      'pi_site_ends'),
@@ -715,7 +714,7 @@ GATES = [
      '(leb (succ a) (mul three kH))) one two)', '(leb (succ a) (mul three kH))) one one)',
      'kc_lay2'),
     ('X64InvokeWrap',
-     ['iv_tail', 'iv_rseq', 'iv_eseq', 'iv_rsp', 'iv_r0', 'iv_r2', 'iv_r2nm', 'iv_r2G', 'iv_frS', 'iv_mS', 'iv_fr', 'iv_mm', 'iv_hrsp', 'iv_pf', 'iv_o0', 'iv_o2', 'iv_factsG', 'iv_facts', 'iv_mk', 'iv_ex', 'iv_run', 'iv_T2', 'iv_K1', 'iv_K', 'iv_B', 'iv_wrapper'],
+     ['iv_tail', 'iv_rseq', 'iv_eseq', 'iv_rsp', 'iv_r0', 'iv_r2', 'iv_r2nm', 'iv_r2G', 'iv_frS', 'iv_mS', 'iv_fr', 'iv_mm', 'iv_o0', 'iv_o2', 'iv_wta', 'iv_conv', 'iv_wrapper'],
      # The wrapper result register changes.
      'Eq N (xr (execL ivResults tB) ivX2) (xr tB ivX9) :=', 'Eq N (xr (execL ivResults tB) ivX2) (xr tB ivX8) :=',
      'iv_r2'),
@@ -744,6 +743,66 @@ GATES = [
      # The source register reads one, not zero.
      'theorem rs_e7 (j : Tenant) (x : XSt) (h : RCallJ j x) : Eq Nat (rsR x zero)', 'theorem rs_e7 (j : Tenant) (x : XSt) (h : RCallJ j x) : Eq Nat (rsR x one)',
      'rs_e7'),
+    ('NatKImage',
+     ['ki_w4', 'ki_de_sw', 'ki_de_int', 'ki_de', 'ki_cong4', 'ki_w4at', 'ki_addr', 'ki_fw_load', 'fetchW_load', 'stepsF_ext', 'execution', 'ki_lt_irr', 'ki_beq_self', 'ki_ne', 'ki_low', 'ki_ovr_at', 'ki_valid', 'history_iff', 'capstone'],
+     # Record stride 4 becomes 3.
+     '(kiDec m (add b (mul four k)))', '(kiDec m (add b (mul three k)))',
+     'ki_fw_load'),
+    ('X64DispatchDecoded',
+     ['disp_decoded'],
+     # The decoded bytes are empty.
+     'XDecodes dispProg dispatchBytes :=', 'XDecodes dispProg bsnil :=',
+     'disp_decoded'),
+    ('X64DispatchPlans',
+     ['competitor', 'reload_size', 'dispatch_size', 'text_size'],
+     # The competitor jump target moves.
+     '(xjmp (ofNat five))', '(xjmp (ofNat four))',
+     'competitor'),
+    ('X64CarveRun',
+     ['xc_alloc', 'xc_post', 'gok_seq', 'xc_yes', 'xc_okC', 'xc_okN', 'xc_okY', 'xc_gs', 'xc_hc0', 'xc_hI', 'xc_hit', 'xc_nz', 'xc_miss', 'xc_gen', 'carve_srun_w', 'carve_srun'],
+     # Fit count 26 becomes 25.
+     'pick Nat b (add (add kcN16 seven) three) (add seven six)', 'pick Nat b (add (add kcN16 seven) two) (add seven six)',
+     'xc_hit'),
+    ('FrontSyntax',
+     ['fs_ex1', 'fs_ex2', 'fs_none_some', 'fs_app_assoc', 'fs_app_nil', 'fs_a3', 'fs_a4', 'fs_tok_app', 'fs_fin_lex', 'fs_rd1_inv', 'fs_ob_inv', 'fs_pick_inv', 'fs_cons_step', 'fs_nums', 'fs_enc4', 'fs_len_asm', 'fs_zs', 'fs_inj4', 'fs_rep4_inj', 'fs_nleq_sound', 'fs_tok_nums', 'fs_tp_some', 'fs_case_li', 'fs_case_ld', 'fs_case_st', 'fs_case_iadd', 'fs_case_isub', 'fs_case_fence', 'fs_case_seq', 'fs_case_ifz', 'fs_case_while', 'fs_asm_k', 'fs_asm_out', 'fs_case_asm', 'fs_tok_parse', 'fs_parse_inv', 'fs_fin_lex_parse', 'fs_ex1_fin'],
+     # The li keyword template changes.
+     '  (cons zero (cons zero nil)) (cons zero (cons one nil)) (cons zero (cons two nil))', '  (cons zero (cons one nil)) (cons zero (cons one nil)) (cons zero (cons two nil))',
+     'fs_case_li'),
+    ('X64InvokeWrapT',
+     ['wt_facts', 'wt_mk', 'wt_run', 'wt_K1', 'wt_B', 'wt_wrapper'],
+     # Swap the conjunct witnesses.
+     '(@and_intro D E d e)', '(@and_intro D E e d)',
+     'wt_mk'),
+    ('X64Service',
+     ['sv_lk', 'sv_rdx', 'sv_rax', 'sv_resp', 'sv_bound', 'sv_frame', 'sv_post', 'sv_ltle', 'sv_pack', 'sv_run', 'sv_execute', 'sv_every_return'],
+     # Frame memory fact from the wrong state.
+     '(sr_mem hr a)', '(sr_mem h0 a)',
+     'sv_frame'),
+    ('NatKAccessReset',
+     ['kar_lit', 'ri_mk', 'ri_1', 'ri_2', 'ri_3', 'ri_4', 'ri_5', 'ri_6', 'ri_7', 'ri_8', 'ri_9', 'ka_ro', 'ka_rpick', 'ka_r0', 'ka_r1', 'ka_r2', 'ka_r3', 'ka_r4', 'ka_r5', 'ka_r6', 'ka_r7', 'ka_r8', 'ka_rcov0', 'ka_rcov', 'ka_rstart', 'ro_inv', 'ro_wr', 'reset_prefix', 'ka_ex_reset'],
+     # Reset literal register changes.
+     'def kaR1 : IList := icons (ib (li gr17 zero)) kaR2', 'def kaR1 : IList := icons (ib (li gr17 one)) kaR2',
+     'kar_lit'),
+    ('X64DispatchSysv',
+     ['disp_sysv'],
+     # Footprint arguments are swapped.
+     '(fpr : bd_footprint ms u)', '(fpr : bd_footprint u ms)',
+     'disp_sysv'),
+    ('X64CarveSysv',
+     ['carve_sysv'],
+     # Word width u64 becomes u32.
+     '(eq_refl u64) s sr', '(eq_refl u32) s sr',
+     'carve_sysv'),
+    ('KBootPagesBase',
+     ['kno', 'kand_l', 'kand_r', 'kp2_val'],
+     # Permission bit changes.
+     '(fun (k : Nat) (r : N) => n0 r)', '(fun (k : Nat) (r : N) => n1 r)',
+     'kp2_val'),
+    ('FrontMachine',
+     ['fm_ev_mk', 'fm_ifz_ev', 'fm_lf', 'runs_lf', 'runs_seq', 'runs_loop', 'fm_beq_refl', 'fm_upd_hit', 'fm_lt_ne', 'fm_upd_miss', 'fm_lt_succ', 'fm_lt_self', 'fm_lt_add_succ', 'fm_succ_add', 'fm_at_frame', 'fm_at_shift', 'fm_at_app', 'fm_emit_step', 'fm_emit', 'fm_rep_mk', 'fm_fr_mk', 'fm_fr_trans', 'fm_lt_add', 'fm_len_app', 'fm_q_app', 'fm_out_app', 'fm_kwz_le', 'fm_kwcode_mk', 'fm_kwcode', 'fm_same_sym', 'fm_isz_add', 'fm_isz_nz', 'fm_sub0_le', 'fm_isz_sub', 'fm_isz_rng', 'fm_and_leb', 'fm_eqt', 'fm_fr_eq', 'fm_chp_trans', 'fm_chain_step', 'fm_chain', 'fm_find_try', 'fm_find_all', 'fm_out_mq', 'fm_mq_sa', 'fm_zm', 'fm_nopad_mq', 'fm_pad_mq', 'fm_isz_yes', 'fm_app_nil', 'fm_fr_below', 'fm_chp_mk', 'fm_flush_pad', 'fm_flush_nopad', 'fm_flush_core', 'fm_flush_none', 'fm_flush_some', 'fm_flush', 'fm_mul_add', 'fm_ten', 'fm_digit', 'fm_fr_refl', 'fm_body_no', 'fm_body_yes', 'fm_body'],
+     # Number emit loads the wrong literal.
+     '(sseq (fmLi fmNine zero) (sseq (fmSt two fmNine)', '(sseq (fmLi fmNine one) (sseq (fmSt two fmNine)',
+     'fm_flush_core'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
