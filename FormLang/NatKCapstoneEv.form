@@ -1,0 +1,142 @@
+import NatKCapstone
+
+# Port of FormLang/Sys/KCapstone.lean (legacy Lean, frozen), part 2: kernel
+# events. switch_mem, tick (Lean SCR is kcSCR), tick_kev, alloc_kev (Lean tAlloc
+# is skAlloc, r18 is skN18), freeze_kev (Lean KSnapshot.freeze is the runtime
+# bulkCopy loop, see KSnapshot.form). Statements as in Lean. OPEN: none.
+
+# Lean switch_mem: the fenced context switch writes exactly the save frame.
+theorem kc_switch_mem (a b S k : Nat) (hk : Le k S) (x : MSt) (m : Nat) :
+    Eq Nat (smem (srun (trSwitch a b S k) x) m) (pick Nat (trInFr a k m) (sregs x (natSub m a)) (smem x m)) :=
+  @eq_trans Nat (smem (srun (trSwitch a b S k) x) m) (smem (srun (trSave a S k) x) m) (pick Nat (trInFr a k m) (sregs x (natSub m a)) (smem x m))
+    (@eq_congr (Nat -> Nat) Nat (smem (srun (trRestore b S k) (srun (trSave a S k) x))) (smem (srun (trSave a S k) x)) (fun (q : Nat -> Nat) => q m)
+      (@and_right (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (srun (trRestore b S k) (srun (trSave a S k) x)) j) (pick Nat (leb (succ j) k) (smem (srun (trSave a S k) x) (add b j)) (sregs (srun (trSave a S k) x) j)))
+        (Eq (Nat -> Nat) (smem (srun (trRestore b S k) (srun (trSave a S k) x))) (smem (srun (trSave a S k) x)))
+        (tr_restore_spec b S (srun (trSave a S k) x) k hk)))
+    (@and_right (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (srun (trSave a S k) x) j) (sregs x j))
+      (forall (a2 : Nat), Eq Nat (smem (srun (trSave a S k) x) a2) (pick Nat (trInFr a k a2) (sregs x (natSub a2 a)) (smem x a2)))
+      (tr_save_spec a S x k hk) m)
+
+# Lean tick: round-robin yield, then the fenced switch from frame a to frame b.
+def tick : Nat -> Nat -> Nat -> Stmt := fun (a b k : Nat) => sseq skYield (trSwitch a b kcSCR k)
+def tickCost : Nat -> Cost := fun (k : Nat) => costAdd (mk six two one zero zero) (mk (add (mul four k) one) k k zero one)
+theorem tick_straight (a b k : Nat) : Eq Bit (Straight (tick a b k)) yes := tr_switch_straight a b kcSCR k
+theorem tick_cost (a b k : Nat) : Eq Cost (scost (tick a b k)) (tickCost k) :=
+  @eq_congr Cost Cost (scost (trSwitch a b kcSCR k)) (mk (add (mul four k) one) k k zero one) (costAdd (mk six two one zero zero)) (tr_switch_cost a b kcSCR k)
+
+# Below the frame: table words and CUR sit under rec N <= a.
+theorem kc_below (a k x : Nat) (h : Lt x a) : Eq Bit (trInFr a k x) no :=
+  @andB_no_left (leb a x) (leb (succ x) (add a k)) (@bn_leb_false a x h)
+theorem kc_rec_lt (N i f a : Nat) (hi : Lt i N) (hf : Lt f two) (hab : Le (rec N) a) : Lt (add (rec i) f) a :=
+  le_trans (succ (add (rec i) f)) (rec N) a (sk_rec_sep i N f zero hi (le_trans (succ f) two four hf decide)) hab
+theorem kc_cur_lt (N a : Nat) (hab : Le (rec N) a) : Lt CUR a := le_trans (succ CUR) (rec N) a (sk_cur_lt N zero) hab
+theorem kc_ne_sym (x y : Nat) (h : Lt x y) : Not (Eq Nat y x) := fun (e : Eq Nat y x) => sk_lt_ne x y h (@eq_symm Nat y x e)
+
+# Lean tick_kev: the tick is a kernel event with exact ISA cost, advancing CUR.
+def TickG : Nat -> (Nat -> Nat) -> Nat -> Nat -> Nat -> MSt -> Prop := fun (N : Nat) (own : Nat -> Nat) (a b k : Nat) (st : MSt) =>
+  And (KSteps (tick a b k) st (srun (tick a b k) st) (tickCost k))
+    (And (KOnly N own st (srun (tick a b k) st)) (Eq Nat (smem (srun (tick a b k) st) CUR) (smem st (add (smem st CUR) three))))
+theorem kc_tick_keep (a b k : Nat) (hk : Le k kcSCR) (st : MSt) (m : Nat) (hc : Not (Eq Nat m CUR)) (hf : Eq Bit (trInFr a k m) no) :
+    Eq Nat (smem (srun (tick a b k) st) m) (smem st m) :=
+  @eq_trans Nat (smem (srun (tick a b k) st) m) (smem (srun skYield st) m) (smem st m)
+    (@eq_trans Nat (smem (srun (tick a b k) st) m) (pick Nat (trInFr a k m) (sregs (srun skYield st) (natSub m a)) (smem (srun skYield st) m)) (smem (srun skYield st) m)
+      (kc_switch_mem a b kcSCR k hk (srun skYield st) m)
+      (@bn_pick_no Nat (trInFr a k m) (sregs (srun skYield st) (natSub m a)) (smem (srun skYield st) m) hf))
+    (sk_yield_frame st m hc)
+theorem tick_kev (N : Nat) (own : Nat -> Nat) (a b k : Nat) (hk : Le k kcSCR) (hcur : Eq Nat (own CUR) N)
+    (ha : forall (j : Nat), Lt j k -> Eq Nat (own (add a j)) N) (hab : Le (rec N) a) (st : MSt) : TickG N own a b k st :=
+  @and_intro (KSteps (tick a b k) st (srun (tick a b k) st) (tickCost k))
+    (And (KOnly N own st (srun (tick a b k) st)) (Eq Nat (smem (srun (tick a b k) st) CUR) (smem st (add (smem st CUR) three))))
+    (@eq_subst Cost (scost (tick a b k)) (tickCost k) (fun (c : Cost) => KSteps (tick a b k) st (srun (tick a b k) st) c) (tick_cost a b k)
+      (compile_run (straight_eval (tick a b k) (tick_straight a b k) st)))
+    (@and_intro (KOnly N own st (srun (tick a b k) st)) (Eq Nat (smem (srun (tick a b k) st) CUR) (smem st (add (smem st CUR) three)))
+      (@and_intro (forall (m : Nat), Not (Eq Nat (own m) N) -> Eq Nat (smem (srun (tick a b k) st) m) (smem st m))
+        (forall (i : Nat), Lt i N -> And (Eq Nat (smem (srun (tick a b k) st) (rec i)) (smem st (rec i))) (Eq Nat (smem (srun (tick a b k) st) (add (rec i) one)) (smem st (add (rec i) one))))
+        (fun (m : Nat) (hm : Not (Eq Nat (own m) N)) =>
+          kc_tick_keep a b k hk st m
+            (fun (e : Eq Nat m CUR) => hm (@eq_subst Nat CUR m (fun (z : Nat) => Eq Nat (own z) N) (@eq_symm Nat m CUR e) hcur))
+            (ts_cases (trInFr a k m) (Eq Bit (trInFr a k m) no)
+              (fun (e : Eq Bit (trInFr a k m) yes) => ks_in a k m e (Eq Bit (trInFr a k m) no)
+                (fun (e2 : Eq Nat (add a (natSub m a)) m) (l : Lt (natSub m a) k) =>
+                  hm (@eq_subst Nat (add a (natSub m a)) m (fun (z : Nat) => Eq Nat (own z) N) e2 (ha (natSub m a) l)) (Eq Bit (trInFr a k m) no)))
+              (fun (e : Eq Bit (trInFr a k m) no) => e)))
+        (fun (i : Nat) (hi : Lt i N) =>
+          @and_intro (Eq Nat (smem (srun (tick a b k) st) (rec i)) (smem st (rec i))) (Eq Nat (smem (srun (tick a b k) st) (add (rec i) one)) (smem st (add (rec i) one)))
+            (kc_tick_keep a b k hk st (rec i) (kc_ne_sym CUR (rec i) (sk_cur_lt i zero)) (kc_below a k (rec i) (kc_rec_lt N i zero a hi decide hab)))
+            (kc_tick_keep a b k hk st (add (rec i) one) (kc_ne_sym CUR (add (rec i) one) (sk_cur_lt i one)) (kc_below a k (add (rec i) one) (kc_rec_lt N i one a hi decide hab)))))
+      (@eq_trans Nat (smem (srun (tick a b k) st) CUR) (pick Nat (trInFr a k CUR) (sregs (srun skYield st) (natSub CUR a)) (smem (srun skYield st) CUR)) (smem st (add (smem st CUR) three))
+        (kc_switch_mem a b kcSCR k hk (srun skYield st) CUR)
+        (@bn_pick_no Nat (trInFr a k CUR) (sregs (srun skYield st) (natSub CUR a)) (smem (srun skYield st) CUR) (kc_below a k CUR (kc_cur_lt N a hab)))))
+
+# Lean alloc_kev: tAlloc for tenant i bumps only its kernel-owned heap pointer.
+theorem kc_ne_off (x f : Nat) (hf : Lt f two) : Not (Eq Nat (add x f) (add x two)) :=
+  fun (e : Eq Nat (add x f) (add x two)) =>
+    @eq_subst Nat f two (fun (z : Nat) => Lt z two)
+      (add_cancel_r f two x (@eq_trans Nat (add f x) (add x f) (add two x) (add_comm f x) (@eq_trans Nat (add x f) (add x two) (add two x) e (add_comm x two))))
+      hf (fun (b : Bit) => pick Prop b Falsity Truth) truth
+theorem kc_alloc_rec (i j f : Nat) (hf : Lt f two) : Not (Eq Nat (add (rec j) f) (add (rec i) two)) :=
+  ts_cases (beq j i) (Not (Eq Nat (add (rec j) f) (add (rec i) two)))
+    (fun (e : Eq Bit (beq j i) yes) => @eq_subst Nat i j (fun (z : Nat) => Not (Eq Nat (add (rec z) f) (add (rec i) two)))
+      (@eq_symm Nat j i (beq_sound j i e)) (kc_ne_off (rec i) f hf))
+    (fun (e : Eq Bit (beq j i) no) => sk_rec_ne j i f
+      (fun (q : Eq Nat j i) => ts_yn (@eq_trans Bit yes (beq j i) no (@eq_symm Bit (beq j i) yes (@eq_subst Nat j i (fun (z : Nat) => Eq Bit (beq j z) yes) q (beq_refl j))) e))
+      (le_trans (succ f) two four hf decide))
+def AllocG : Nat -> (Nat -> Nat) -> Nat -> Nat -> MSt -> Prop := fun (N : Nat) (own : Nat -> Nat) (n i : Nat) (st : MSt) =>
+  And (KSteps (skAlloc n) st (skAfter n st) (mk six one one zero zero))
+    (And (KOnly N own st (skAfter n st)) (Eq Nat (sregs (skAfter n st) skN18) (smem st (add (rec i) two))))
+theorem alloc_kev (N : Nat) (own : Nat -> Nat) (n i : Nat) (hhp : Eq Nat (own (add (rec i) two)) N) (st : MSt) (hr : Eq Nat (sregs st zero) (rec i)) : AllocG N own n i st :=
+  @eq_subst Nat (sregs st zero) (rec i) (fun (z : Nat) => Eq Nat (own (add z two)) N -> (forall (j f : Nat), Lt f two -> Not (Eq Nat (add (rec j) f) (add z two))) ->
+      Eq Nat (smem st (add z two)) (smem st (add (rec i) two)) -> AllocG N own n i st)
+    hr
+    (fun (hhp2 : Eq Nat (own (skHpA st)) N) (hne : forall (j f : Nat), Lt f two -> Not (Eq Nat (add (rec j) f) (skHpA st))) (eh : Eq Nat (smem st (skHpA st)) (smem st (add (rec i) two))) =>
+      @and_intro (KSteps (skAlloc n) st (skAfter n st) (mk six one one zero zero))
+        (And (KOnly N own st (skAfter n st)) (Eq Nat (sregs (skAfter n st) skN18) (smem st (add (rec i) two))))
+        (compile_run (straight_eval (skAlloc n) (eq_refl yes) st))
+        (@and_intro (KOnly N own st (skAfter n st)) (Eq Nat (sregs (skAfter n st) skN18) (smem st (add (rec i) two)))
+          (@and_intro (forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (smem (skAfter n st) a) (smem st a))
+            (forall (j : Nat), Lt j N -> And (Eq Nat (smem (skAfter n st) (rec j)) (smem st (rec j))) (Eq Nat (smem (skAfter n st) (add (rec j) one)) (smem st (add (rec j) one))))
+            (fun (a : Nat) (ha : Not (Eq Nat (own a) N)) => sk_alloc_frame n st a
+              (fun (e : Eq Nat a (skHpA st)) => ha (@eq_subst Nat (skHpA st) a (fun (z : Nat) => Eq Nat (own z) N) (@eq_symm Nat a (skHpA st) e) hhp2)))
+            (fun (j : Nat) (hj : Lt j N) =>
+              @and_intro (Eq Nat (smem (skAfter n st) (rec j)) (smem st (rec j))) (Eq Nat (smem (skAfter n st) (add (rec j) one)) (smem st (add (rec j) one)))
+                (sk_alloc_frame n st (add (rec j) zero) (hne j zero decide))
+                (sk_alloc_frame n st (add (rec j) one) (hne j one decide))))
+          eh))
+    hhp (fun (j f : Nat) (hf : Lt f two) => kc_alloc_rec i j f hf) (eq_refl (smem st (add (rec i) two)))
+
+# Lean freeze_kev: the snapshot writes only its kernel-owned area above the table.
+def FrzP : Nat -> (Nat -> Nat) -> MSt -> Nat -> Nat -> Nat -> MSt -> Prop := fun (N : Nat) (own : Nat -> Nat) (st : MSt) (s b n : Nat) (t : MSt) =>
+  And (KSteps bulkCopy st t (bulkCost n)) (And (KOnly N own st t) (forall (k : Nat), Lt k n -> Eq Nat (smem t (add s k)) (smem st (add b k))))
+theorem kc_not_in (x s n : Nat) (h : Lt x s) : Not (And (Le s x) (Lt x (add s n))) :=
+  fun (q : And (Le s x) (Lt x (add s n))) => lt_irrefl x Falsity (le_trans (succ x) s x h (@and_left (Le s x) (Lt x (add s n)) q))
+theorem freeze_kev (N : Nat) (own : Nat -> Nat) (st : MSt) (s b n : Nat) (h0 : Eq Nat (sregs st zero) s) (h1 : Eq Nat (sregs st one) b)
+    (h2 : Eq Nat (sregs st two) n) (hd : ksDisj b s n) (hs : forall (j : Nat), Le s j -> Lt j (add s n) -> Eq Nat (own j) N) (hsN : Le (rec N) s) :
+    Ex MSt (FrzP N own st s b n) :=
+  freeze_spec st s b n h0 h1 h2 hd (Ex MSt (FrzP N own st s b n))
+    (fun (t : MSt) (q : And (Eval bulkCopy st t (bulkCost n)) (ksFacts st t s b n)) =>
+      q (Ex MSt (FrzP N own st s b n))
+        (fun (ev : Eval bulkCopy st t (bulkCost n)) (fa : ksFacts st t s b n) =>
+          fa (Ex MSt (FrzP N own st s b n))
+            (fun (hc : forall (k : Nat), Lt k n -> Eq Nat (smem t (add s k)) (smem st (add b k)))
+                 (ho : forall (j : Nat), Not (And (Le s j) (Lt j (add s n))) -> Eq Nat (smem t j) (smem st j)) =>
+              @ex_intro MSt (FrzP N own st s b n) t
+                (@and_intro (KSteps bulkCopy st t (bulkCost n)) (And (KOnly N own st t) (forall (k : Nat), Lt k n -> Eq Nat (smem t (add s k)) (smem st (add b k))))
+                  (compile_run ev)
+                  (@and_intro (KOnly N own st t) (forall (k : Nat), Lt k n -> Eq Nat (smem t (add s k)) (smem st (add b k)))
+                    (@and_intro (forall (a : Nat), Not (Eq Nat (own a) N) -> Eq Nat (smem t a) (smem st a))
+                      (forall (i : Nat), Lt i N -> And (Eq Nat (smem t (rec i)) (smem st (rec i))) (Eq Nat (smem t (add (rec i) one)) (smem st (add (rec i) one))))
+                      (fun (a : Nat) (ha : Not (Eq Nat (own a) N)) => ho a
+                        (fun (r : And (Le s a) (Lt a (add s n))) => ha (hs a (@and_left (Le s a) (Lt a (add s n)) r) (@and_right (Le s a) (Lt a (add s n)) r))))
+                      (fun (i : Nat) (hi : Lt i N) =>
+                        @and_intro (Eq Nat (smem t (rec i)) (smem st (rec i))) (Eq Nat (smem t (add (rec i) one)) (smem st (add (rec i) one)))
+                          (ho (rec i) (kc_not_in (rec i) s n (kc_rec_lt N i zero s hi decide hsN)))
+                          (ho (add (rec i) one) (kc_not_in (add (rec i) one) s n (kc_rec_lt N i one s hi decide hsN)))))
+                    hc)))))
+
+# Instance: the kernel events on the two-tenant layout of NatKCapstone.
+theorem kc_alloc2 (st : MSt) (hr : Eq Nat (sregs st zero) (rec zero)) : AllocG two own2 kd10 zero st :=
+  alloc_kev two own2 kd10 zero (eq_refl two) st hr
+def kcA2 : Nat := mul ten (add four four)
+theorem kc_tick2 (st : MSt) : TickG two own2 kcA2 kcA2 three st :=
+  tick_kev two own2 kcA2 kcA2 three decide (eq_refl two)
+    (kc_lt3 (fun (j : Nat) => Eq Nat (own2 (add kcA2 j)) two) (eq_refl two) (eq_refl two) (eq_refl two)) decide st
