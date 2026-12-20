@@ -1,0 +1,74 @@
+# Port of FormLang/Backend/X64Receipt.lean (legacy Lean, read only):
+# poll, putc, transmit, sent, wire_length and checked_wire.
+# PROVED: rw_putc (putc), rw_sent (sent), wire_length. checked_wire composes
+# these with checked_pair in X64ReceiptWireImage.form.
+# Statements match Lean: (lsr j).any (fun b => b &&& 32 != 0) is
+# Holds (any RcByte thre (lsr j)), with thre the 0x20 bit of a byte.
+import X64Receipt
+import NatLin
+
+# 0x3f8 = 8 * 127.
+def rp3f8 : Nat := mul (succ seven) (natSub (mul sixteen (succ seven)) one)
+# b &&& 0x20 != 0: bit 1 of the high nibble.
+def thre : RcByte -> Bit := prodRec RcNib RcNib (fun (q : RcByte) => Bit) (fun (h l : RcNib) => low (shr (nibN h)))
+def PO : Type := Prod Nat RcByte
+def poll : RcByte -> RcBytes -> Option PO := fun (ah : RcByte) =>
+  lrec RcByte (fun (z : RcBytes) => Option PO) (none PO)
+    (fun (al : RcByte) (rest : RcBytes) (r : Option PO) => pick (Option PO) (thre al) (some PO (pair Nat RcByte rp3f8 ah)) r)
+def transmit : (Nat -> RcBytes) -> Nat -> RcBytes -> Option (List PO) := fun (lsr : Nat -> RcBytes) (i : Nat) (bs : RcBytes) =>
+  lrec RcByte (fun (z : RcBytes) => Nat -> Option (List PO)) (fun (k : Nat) => some (List PO) (nilL PO))
+    (fun (c : RcByte) (cs : RcBytes) (r : Nat -> Option (List PO)) (k : Nat) =>
+      bindO PO (List PO) (poll c (lsr k)) (fun (o : PO) => bindO (List PO) (List PO) (r (succ k)) (fun (t : List PO) => some (List PO) (consL PO o t)))) bs i
+def tag : RcByte -> PO := fun (c : RcByte) => pair Nat RcByte rp3f8 c
+
+# putc: poll ah samples = if samples.any thre then some (0x3f8, ah) else none.
+def PutC : RcByte -> RcBytes -> Prop := fun (ah : RcByte) (s : RcBytes) =>
+  Eq (Option PO) (poll ah s) (pick (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO))
+theorem rw_putc (ah : RcByte) : forall (s : RcBytes), PutC ah s :=
+  lind RcByte (PutC ah) (eq_refl (none PO))
+    (fun (al : RcByte) (rest : RcBytes) (ih : PutC ah rest) =>
+      bitInd (fun (b : Bit) => Eq (Option PO) (pick (Option PO) b (some PO (tag ah)) (poll ah rest)) (pick (Option PO) (orB b (any RcByte thre rest)) (some PO (tag ah)) (none PO)))
+        (eq_refl (some PO (tag ah))) ih (thre al))
+
+theorem poll_ok (ah : RcByte) (s : RcBytes) (h : Holds (any RcByte thre s)) : Eq (Option PO) (poll ah s) (some PO (tag ah)) :=
+  @eq_trans (Option PO) (poll ah s) (pick (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO)) (some PO (tag ah))
+    (rw_putc ah s) (pick_t (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO) h)
+
+# sent: every LSR window i .. i+|bs| has THRE set, so all bytes go to 0x3f8.
+def Ready : (Nat -> RcBytes) -> Nat -> Nat -> Prop := fun (lsr : Nat -> RcBytes) (i n : Nat) =>
+  forall (j : Nat), Le i j -> Lt j (add i n) -> Holds (any RcByte thre (lsr j))
+def Sent : (Nat -> RcBytes) -> RcBytes -> Prop := fun (lsr : Nat -> RcBytes) (bs : RcBytes) =>
+  forall (i : Nat), Ready lsr i (length RcByte bs) -> Eq (Option (List PO)) (transmit lsr i bs) (some (List PO) (map RcByte PO tag bs))
+theorem rw_sent (lsr : Nat -> RcBytes) : forall (bs : RcBytes), Sent lsr bs :=
+  lind RcByte (Sent lsr) (fun (i : Nat) (r : Ready lsr i zero) => eq_refl (some (List PO) (nilL PO)))
+    (fun (c : RcByte) (cs : RcBytes) (ih : Sent lsr cs) (i : Nat) (r : Ready lsr i (succ (length RcByte cs))) =>
+      @eq_subst (Option PO) (some PO (tag c)) (poll c (lsr i))
+        (fun (z : Option PO) => Eq (Option (List PO)) (bindO PO (List PO) z (fun (o : PO) => bindO (List PO) (List PO) (transmit lsr (succ i) cs) (fun (t : List PO) => some (List PO) (consL PO o t)))) (some (List PO) (map RcByte PO tag (consL RcByte c cs))))
+        (@eq_symm (Option PO) (poll c (lsr i)) (some PO (tag c)) (poll_ok c (lsr i) (r i (le_refl i) (le_add_r i (length RcByte cs)))))
+        (@eq_subst (Option (List PO)) (some (List PO) (map RcByte PO tag cs)) (transmit lsr (succ i) cs)
+          (fun (z : Option (List PO)) => Eq (Option (List PO)) (bindO (List PO) (List PO) z (fun (t : List PO) => some (List PO) (consL PO (tag c) t))) (some (List PO) (map RcByte PO tag (consL RcByte c cs))))
+          (@eq_symm (Option (List PO)) (transmit lsr (succ i) cs) (some (List PO) (map RcByte PO tag cs))
+            (ih (succ i) (fun (j : Nat) (lo : Le (succ i) j) (hi : Lt j (add (succ i) (length RcByte cs))) =>
+              r j (le_trans i (succ i) j (le_succ i) lo)
+                (@eq_subst Nat (add (succ i) (length RcByte cs)) (succ (add i (length RcByte cs))) (fun (z : Nat) => Le (succ j) z) (succ_add (length RcByte cs) i) hi))))
+          (eq_refl (some (List PO) (map RcByte PO tag (consL RcByte c cs))))))
+
+# wire_length: (transcript a b).length = 119.
+def n119 : Nat := add (add n52 n52) (natSub sixteen one)
+def RowL : RcWord -> Option RcByte -> Prop := fun (s : RcWord) (v : Option RcByte) => Eq Nat (length RcByte (outB (interrupt (exitFrame s v)))) n52
+theorem row (s : RcWord) : forall (v : Option RcByte), RowL s v :=
+  rwInd (fun (s : RcWord) => forall (v : Option RcByte), RowL s v) (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) =>
+    optionInd RcByte (RowL (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16)) (eq_refl n52)
+      (prodInd RcNib RcNib (fun (v : RcByte) => RowL (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (some RcByte v)) (fun (h l : RcNib) => eq_refl n52))) s
+theorem wire_length (a b : Option RcByte) : Eq Nat (length RcByte (transcript a b)) n119 :=
+  @eq_trans Nat (length RcByte (transcript a b)) (add (length RcByte (outB (interrupt (exitFrame slotA a)))) (add (length RcByte (outB (interrupt (exitFrame slotB b)))) (length RcByte (outB (finish yes))))) n119
+    (@eq_trans Nat (length RcByte (transcript a b)) (add (length RcByte (outB (interrupt (exitFrame slotA a)))) (length RcByte (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes))))) (add (length RcByte (outB (interrupt (exitFrame slotA a)))) (add (length RcByte (outB (interrupt (exitFrame slotB b)))) (length RcByte (outB (finish yes)))))
+      (length_append RcByte (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes))) (outB (interrupt (exitFrame slotA a))))
+      (@eq_congr Nat Nat (length RcByte (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes)))) (add (length RcByte (outB (interrupt (exitFrame slotB b)))) (length RcByte (outB (finish yes)))) (add (length RcByte (outB (interrupt (exitFrame slotA a)))))
+        (length_append RcByte (outB (finish yes)) (outB (interrupt (exitFrame slotB b))))))
+    (@eq_subst Nat n52 (length RcByte (outB (interrupt (exitFrame slotA a)))) (fun (z : Nat) => Eq Nat (add z (add (length RcByte (outB (interrupt (exitFrame slotB b)))) (length RcByte (outB (finish yes))))) n119)
+      (@eq_symm Nat (length RcByte (outB (interrupt (exitFrame slotA a)))) n52 (row slotA a))
+      (@eq_subst Nat n52 (length RcByte (outB (interrupt (exitFrame slotB b)))) (fun (z : Nat) => Eq Nat (add n52 (add z (length RcByte (outB (finish yes))))) n119)
+        (@eq_symm Nat (length RcByte (outB (interrupt (exitFrame slotB b)))) n52 (row slotB b))
+        (eq_refl n119)))
+
