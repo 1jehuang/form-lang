@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""External regression checks on emitted SVGs, not a renderer or a proof."""
+"""Run the real byte filter, or inspect four existing SVGs in a directory."""
 from itertools import combinations
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
 from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
 
+ROOT = Path(__file__).resolve().parents[1]
 # Transcribed from the four .mmd inputs, in source order. All edges are solid -->.
 CASES = {
     'tiny': ('TB', [('rect', 'A'), ('rect', 'B')], [(0, 1, '')]),
@@ -22,6 +26,12 @@ CASES = {
     'labels': ('LR', [('circle', 'Input'), ('rect', 'Select')],
                [(0, 1, 'Go'), (0, 1, 'Again'), (1, 1, 'Retry'), (1, 0, 'Back')]),
 }
+
+# (overlaps, proper crossings, changes of heading, length, width + height)
+# Measured fixture regressions, not a claim about arbitrary drawings. A
+# shorter shared run does not alter the count in the objective.
+BASELINES = {'tiny': (0, 0, 0, 16, 96), 'retry': (0, 0, 5, 188, 208),
+             'build': (1, 0, 11, 524, 262), 'labels': (0, 0, 7, 255, 160)}
 
 NS = '{http://www.w3.org/2000/svg}'
 PAINT = ' fill stroke stroke-linejoin stroke-width'
@@ -121,13 +131,13 @@ def panel(root, g, key, index, kind, caption):
     return box
 
 
-def inspect(name, root):
+def inspect(name, root, regression=False):
     direction, vertices, edges = CASES[name]
     captions = {i: c for i, (_, _, c) in enumerate(edges) if c}
     check(root.tag == 'svg' and root.get('role') == 'img', 'expected SVG image')
     x, y, w, h = map(int, root.attrib['viewBox'].split())
     width, height = int(root.attrib['width']), int(root.attrib['height'])
-    check(x == y == 0 and min(w, h, width, height) > 0 and width*h == height*w, 'bad dimensions')
+    check(x == y == 0 and min(w, h) > 0 and (width, height) == (4*w, 4*h), 'bad dimensions')
     canvas = Box(0, 0, w, h)
     n = len(edges) + len(captions) + len(vertices)
     defs, bg, *groups = children(root, 'defs', 'rect', *(['g'] * n))
@@ -157,17 +167,24 @@ def inspect(name, root):
     boxes = nodes + list(labels.values())
     for b in boxes:
         check(canvas.contains(b.left, b.top) and canvas.contains(b.right, b.bottom), 'clipped box')
-    check(not any(a.overlaps(b) for a, b in combinations(boxes, 2)), 'overlapping boxes')
+    check(all(a.right < b.left or b.right < a.left or a.bottom < b.top or b.bottom < a.top
+              for a, b in combinations(boxes, 2)), 'overlapping or touching boxes')
 
     segments = []
+    turns = distance = 0
     for i, route in enumerate(routes):
         src, dst, _ = edges[i]
         check(nodes[src].port(route[0], route[1]) and nodes[dst].port(route[-1], route[-2]),
               f'edge {i} ports')
         check(all(canvas.contains(*p) for p in route), f'edge {i} out of bounds')
         obstacles = nodes + [b for j, b in labels.items() if j != i]
+        last = None
         for (x, y), (u, v) in zip(route, route[1:]):
             check((x == u) != (y == v), f'edge {i} diagonal or empty segment')
+            heading = ((u > x) - (u < x), (v > y) - (v < y))
+            turns += last is not None and last != heading
+            last = heading
+            distance += abs(x - u) + abs(y - v)
             s = Box(min(x, u), min(y, v), max(x, u), max(y, v))
             check(not any(s.overlaps(b) for b in obstacles), f'edge {i} through box')
             segments.append((i, s))
@@ -179,9 +196,14 @@ def inspect(name, root):
     pairs = [(a, b) for (i, a), (j, b) in combinations(segments, 2) if i != j]
     crossings = sum(a.overlaps(b) for a, b in pairs)
     shared = [a.shared(b) for a, b in pairs]
+    score = (sum(n > 0 for n in shared), crossings, turns, distance, w + h)
+    if regression:
+        check(score <= BASELINES[name], f'{name} layout regression: {score} vs {BASELINES[name]}')
+        if score[:2] == BASELINES[name][:2]:
+            check(sum(shared) <= (2 if name == 'build' else 0), f'{name} shared stem grew')
     return (f'viewBox={w}x{h} nodes={len(nodes)} arrows={len(edges)} labels={len(labels)} '
-            f'proper_crossings={crossings} shared_runs={sum(n > 0 for n in shared)} '
-            f'shared_units={sum(shared)}')
+            f'proper_crossings={crossings} shared_runs={score[0]} shared_units={sum(shared)} '
+            f'score={score}')
 
 
 def load(file):
@@ -200,14 +222,12 @@ def load(file):
     return root
 
 
-if __name__ == '__main__':
-    if len(sys.argv) != 2:
-        sys.exit(f'usage: {sys.argv[0]} DIRECTORY')
+def inspect_directory(directory, regression=False):
     for name in CASES:
-        file = Path(sys.argv[1]) / (name + '.svg')
+        file = directory / (name + '.svg')
         try:
             root = load(file)
-            print(f'{name}: {inspect(name, root)}')
+            print(f'{name}: {inspect(name, root, regression)}')
             # Rejection controls on the actual XML, without touching the files.
             if name == 'tiny':
                 del root[-1]
@@ -223,3 +243,61 @@ if __name__ == '__main__':
             sys.exit(f'{file}: accepted damaged SVG')
         except (ValueError, KeyError, OSError, ET.ParseError) as exc:
             sys.exit(f'{file}: {exc}')
+
+
+def run_filter(directory):
+    def render(path, reject=False):
+        result = subprocess.run([ROOT/'form', '--filter', ROOT/'FormLang/DiagramRender.form', path],
+                                env={'PATH': ''}, cwd=directory, capture_output=True, timeout=300)
+        if reject:
+            check(result.returncode == 1 and result.stderr == b'filter rejected input\n' and
+                  not result.stdout, f'not a clean parse rejection: {path.read_bytes()!r} {result.stderr!r}')
+        else:
+            check(result.returncode == 0 and not result.stderr and result.stdout.isascii(),
+                  f'{path}: {result.stderr!r}')
+        return result.stdout
+
+    for name in CASES:
+        src = ROOT/'examples/mermaid'/(name + '.mmd')
+        (directory/(name + '.svg')).write_bytes(render(src))
+    inspect_directory(directory, regression=True)
+
+    src = directory/'input.mmd'
+    src.write_bytes(b'graph TD; A --> B')
+    check(render(src) == (directory/'tiny.svg').read_bytes(), 'TD or implicit final line break')
+    src.write_bytes(b'%% graph\r\ngraph RL;A([Start])---B-.->|go|C==>D<-->E["<&>\'s"]\r\nB[New]')
+    data = render(src)
+    check(b'&lt;&amp;&gt;&apos;s' in data, 'XML escaping')
+    root = ET.fromstring(data)
+    check([t.text for t in root.iter(NS+'text')] == ['go', 'Start', 'New', 'C', 'D', "<&>'s"],
+          'escaped labels, comments or node redefinition')
+    a, b, c, d = root.iter(NS+'polyline')
+    check('marker-end' not in a.attrib and 'stroke-dasharray' in b.attrib and
+          float(c.get('stroke-width')) > float(a.get('stroke-width')) and
+          d.get('marker-start') == d.get('marker-end') == 'url(#form-grid-head)', 'edge styles')
+    check(points(a)[0][0] > points(a)[-1][0], 'RL direction')
+    # The five simultaneous sinks force the non-exhaustive branch (5! > 24).
+    src.write_bytes(b'graph BT;A-->B;A-->C;A-->D;A-->E;A-->F')
+    root = ET.fromstring(render(src))
+    wires = list(root.iter(NS+'polyline'))
+    check(len(wires) == 5 and all(points(w)[0][1] > points(w)[-1][1] for w in wires), 'BT fanout')
+    src.write_bytes(b'graph TD;X[First];X[Same];Y[Same];Z;X--same-->Y')
+    root = ET.fromstring(render(src))
+    check([t.text for t in root.iter(NS+'text')] == ['same', 'Same', 'Same', 'Z'],
+          'distinct IDs, isolated vertex or infix title')
+    for bad in (b'', b'graph TB', b'sequenceDiagram\nA-->B', b'graph LR;A-->B-->',
+                b'graph TB;A-->B;C[unfinished', b'graph LR;A-->||B', b'graph RL;A[\xff]',
+                b'graph TB;A\0B', b'graph LR;A\n%%{bad}', b'graph LR;A-->B\nclick A "x"'):
+        src.write_bytes(bad)
+        render(src, reject=True)
+    print('PASS: raw diagrams, edge styles, directions, escaped labels and complete rejections')
+
+
+if __name__ == '__main__':
+    if len(sys.argv) == 2:
+        inspect_directory(Path(sys.argv[1]))
+    elif len(sys.argv) == 1:
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+            run_filter(Path(tmp).resolve())
+    else:
+        sys.exit(f'usage: {sys.argv[0]} [DIRECTORY]')
