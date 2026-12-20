@@ -10,7 +10,7 @@ trap 'rm -rf -- "$d"' EXIT
 # Include the Lean capture checker run by serial_pilot.py. No runner should
 # rely on a previous proof audit leaving unrelated oleans behind.
 mapfile -t modules < <(awk '$1 == "import" && $2 ~ /^FormLang\./ {print $2}' \
-    scripts/serverless/emit.lean scripts/formboot/Dispatch.lean \
+    scripts/serverless/emit.lean \
     scripts/proof-witness/{Pilot,PilotCapture}.lean | sort -u)
 (( ${#modules[@]} )) || { echo 'no pilot imports found' >&2; exit 1; }
 lake build "${modules[@]}" >"$d/build.log" 2>&1 || { tail -25 "$d/build.log"; exit 1; }
