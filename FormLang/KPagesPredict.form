@@ -1,0 +1,51 @@
+import ServicePump
+import PList
+# Port of FormLang/Backend/X64PairedService.lean `predict` as a --filter over the two
+# tenants' input pages (check.py sends image[0x8000:0x8818] ++ image[0x12000:0x12818],
+# that is kpOff t 4 0 for ta and tb, 259 little-endian words each).
+#   predict b t = let word := entry b (root t + 4)
+#     if word 0 < 256 && word 1 <= 256 && word 2 <= 256 then
+#       some ((interpret (fun j => word (3+j)) (word 0) 0 (word 1) (word 2)).map UInt8.ofNat).elim invalid result)
+#     else none
+# The --filter wrapper is KPagesPredictFilter.form.
+# STATUS: full-size (2x2072 B) runs exhaust the checker budget; 128 B inputs pass.
+# Output is Check.lean's --predict text: per tenant "<byte>\n" or "invalid\n"; none fails.
+def kpIncC : N -> N := nRec (fun (x : N) => N) (n1 nz) (fun (x r : N) => n1 x) (fun (x r : N) => n0 r)
+def kpNat8 : Nat -> N := natRec (fun (k : Nat) => N) nz (fun (k : Nat) (r : N) => kpIncC r)
+def kpNIsZ : N -> Bit := nRec (fun (x : N) => Bit) yes (fun (x : N) (r : Bit) => r) (fun (x : N) (r : Bit) => no)
+def kpTrim : N -> N := nRec (fun (x : N) => N) nz (fun (x r : N) => pick N (kpNIsZ r) nz (n0 r)) (fun (x r : N) => n1 r)
+def kpRevBS : BS -> BS -> BS := bsRec (fun (l : BS) => BS -> BS) (fun (a : BS) => a) (fun (h : N) (t : BS) (r : BS -> BS) (a : BS) => r (bsCons h a))
+# Left fold: acc is the partial word, c the byte index inside it, ws the finished words (reversed).
+def kpWordsF : List Nat -> N -> Nat -> BS -> BS := fun (l : List Nat) =>
+  lrec Nat (fun (z : List Nat) => N -> Nat -> BS -> BS) (fun (acc : N) (c : Nat) (ws : BS) => kpRevBS ws bsNil)
+    (fun (x : Nat) (xs : List Nat) (r : N -> Nat -> BS -> BS) (acc : N) (c : Nat) (ws : BS) =>
+      fN BS (kpTrim (nadd acc (shlK (mul eight c) (kpNat8 x)))) (fun (a2 : N) => fBit BS (beq c seven) (fun (e : Bit) =>
+        r (pick N e nz a2) (pick Nat e zero (succ c)) (pick BS e (bsCons a2 ws) ws)))) l
+def kpWords : List Nat -> BS := fun (l : List Nat) => kpWordsF l nz zero bsNil
+def kn256 : N := n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))
+def kpPredictW : BS -> Option Resp := fun (w0s : BS) => fBS (Option Resp) w0s (fun (w : BS) =>
+  fN (Option Resp) (bsAt w zero) (fun (w0 : N) => fN (Option Resp) (bsAt w one) (fun (w1 : N) => fN (Option Resp) (bsAt w two) (fun (w2 : N) =>
+    pick (Option Resp) (andB (nlt w0 kn256) (andB (nle w1 kn256) (nle w2 kn256)))
+      (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v))
+        (interpret (fun (j : Nat) => bsAt w (add three j)) w0 zero (val w1) (val w2))))
+      (none Resp)))))
+def kpTen : Nat := add eight two
+def kpHund : Nat := mul kpTen kpTen
+def kpAsc : Nat -> Nat := fun (d : Nat) => add (mul (add kpTen two) four) d
+def kpNL : Nat := kpTen
+# Decimal digits of d < 1000 without leading zeros, then a newline.
+def kpDec : Nat -> List Nat := fun (d : Nat) =>
+  pick (List Nat) (leb kpHund d) (consL Nat (kpAsc (natDiv d kpHund)) (consL Nat (kpAsc (natMod (natDiv d kpTen) kpTen)) (consL Nat (kpAsc (natMod d kpTen)) (consL Nat kpNL (nilL Nat)))))
+    (pick (List Nat) (leb kpTen d) (consL Nat (kpAsc (natDiv d kpTen)) (consL Nat (kpAsc (natMod d kpTen)) (consL Nat kpNL (nilL Nat))))
+      (consL Nat (kpAsc d) (consL Nat kpNL (nilL Nat))))
+# "invalid\n"
+def kpInvalid : List Nat := consL Nat (add kpHund five) (consL Nat (add kpHund kpTen) (consL Nat (add (add kpHund kpTen) eight) (consL Nat (add (mul kpTen (add eight one)) seven) (consL Nat (add kpHund eight) (consL Nat (add kpHund five) (consL Nat kpHund (consL Nat kpNL (nilL Nat))))))))
+def kpRender : Resp -> List Nat := RespRec (fun (r : Resp) => List Nat) kpInvalid kpInvalid kpInvalid (fun (v : N) => kpDec (val v))
+def kpWordsPer : Nat := add (mul (mul kpTen kpTen) two) (add (mul kpTen five) (add eight one))
+def kpBsDrop : Nat -> BS -> BS := fun (n : Nat) (l : BS) => natRec (fun (k : Nat) => BS) l (fun (k : Nat) (r : BS) => bsTail r) n
+def kpOpt : Option Resp -> (Resp -> Option (List Nat)) -> Option (List Nat) := fun (o : Option Resp) (k : Resp -> Option (List Nat)) =>
+  optionRec Resp (fun (z : Option Resp) => Option (List Nat)) (none (List Nat)) k o
+# The tenant-a words are the first 259; kpPredictW reads only words 0..258 of its argument.
+def kpPredOut : List Nat -> Option (List Nat) := fun (xs : List Nat) => fBS (Option (List Nat)) (kpWords xs) (fun (w : BS) =>
+  kpOpt (kpPredictW w) (fun (ra : Resp) => kpOpt (kpPredictW (kpBsDrop kpWordsPer w)) (fun (rb : Resp) =>
+    some (List Nat) (append Nat (kpRender ra) (kpRender rb)))))
