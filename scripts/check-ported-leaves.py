@@ -649,6 +649,36 @@ GATES = [
      # The result register is off by one.
      'def scRES : Nat := sc16', 'def scRES : Nat := sc17',
      'sc_ld'),
+    ('NatMmio',
+     ['mm_il_app', 'mm_ny', 'mm_and_l', 'mm_and_r', 'mm_compile_straight', 'mm_putc_cost', 'mm_putc_code', 'mm_putc_trace', 'mm_putc_claim', 'mm_inst'],
+     # The putc trace reads the wrong register.
+     '(sregs s rs)', '(sregs s ra)',
+     'mm_putc_trace'),
+    ('NatTlb',
+     ['tl_none_some', 'tl_some_inj', 'tl_bcases', 'tl_pick_y', 'tl_pick_n', 'tl_yn', 'tl_xlo_coh', 'tl_xl_coh', 'tl_agree_step', 'tl_coh_fillo', 'tl_coh_fill', 'tl_coh_store', 'tl_coh_step', 'tl_coh_fence', 'tl_pp_y', 'tl_pp_n', 'tl_pp_iy', 'tl_pp_in', 'tl_fok_nil', 'tl_fok_one', 'tl_fok_npt', 'tl_fence_tail', 'tl_fok_pt', 'tl_fs_move', 'tl_fs_back', 'tl_fs_coh', 'tl_fs_fence', 'tl_fs_all', 'tl_fenced_sound', 'tl_xlo_keep', 'tl_xl_keep', 'tl_keep_step', 'tl_persists', 'tl_run_append', 'tl_fence_necessary', 'tl_st0_coh', 'tl_stale_witness', 'tl_fenced_witness', 'tl_fenced_cost'],
+     # The stale witness memory value changes.
+     '(beq a tl100) seven', '(beq a tl100) six',
+     'tl_stale_witness'),
+    ('NatTrap',
+     ['tr_ay', 'tr_save_straight', 'tr_restore_straight', 'tr_save_cost', 'tr_restore_cost', 'tr_and_yy', 'tr_and_xn', 'tr_and_nx', 'tr_lt_ne', 'tr_lt_le_ne', 'tr_inframe', 'tr_upd_cong', 'tr_pick_cong', 'tr_ss_mem_hit', 'tr_ss_mem_miss', 'tr_save_spec', 'tr_rs_hit', 'tr_rs_miss', 'tr_restore_spec', 'tr_save_frame', 'tr_restore_reg', 'tr_trap_roundtrip', 'tr_dbl4', 'tr_switch_cost', 'tr_switch_straight', 'tr_out_frame', 'tr_switch_spec', 'tr_switch_tlb_flushed', 'tr_trapEntry_cost', 'tr_trapExit_cost', 'tr_ctxSwitch_cost', 'tr_sys_switch', 'tr_example'],
+     # Trap save stores every register to slot zero.
+     '(st S i)', '(st S zero)',
+     'tr_ss_mem_hit'),
+    ('KBufferBytes',
+     ['kb_hB', 'kb_packed', 'kb_not_yes', 'kb_spec3', 'kb_byte', 'kb_read_byte', 'kb_write_byte'],
+     # The packed write stores v plus one.
+     '    Eq Nat (kbWrite (wordView m) x v a) (wordView (upd m x v) a) :=', '    Eq Nat (kbWrite (wordView m) x v a) (wordView (upd m x (succ v)) a) :=',
+     'kb_packed'),
+    ('KBufferSafe',
+     ['kbs_lit', 'ki_mk', 'ki_1', 'ki_2', 'ki_3', 'ki_4', 'ki_5', 'ki_6', 'ki_7', 'ki_8', 'kbs_sub', 'kbs_add', 'kbs_nz', 'kbs_lt', 'kbs_pick', 'kbs_nil', 'kbs_cons', 'kbs_checked', 'kbs_g0', 'kbs_g1', 'kbs_g2', 'kbs_g3', 'kbs_g4', 'kbs_g5', 'kbs_g6', 'kbs_g7', 'kbs_g8', 'kbs_g9', 'kbs_g10', 'kbs_g11', 'kbs_g12', 'kbs_g13', 'kbs_g14', 'kbs_g15', 'kbs_g16', 'kbs_g17', 'kbs_g18', 'kbs_g19', 'kbs_g20', 'kbs_g21', 'kbs_g22', 'kbs_g23', 'kbs_g24', 'kbs_g25', 'kbs_g26', 'kbs_g27', 'kbs_g28', 'kbs_g29', 'kbs_g30', 'kbs_g31', 'kbs_cov0', 'kbs_cov', 'kbs_prop', 'kbs_start', 'kbs_prefix_safe'],
+     # The safe range is shifted by one.
+     '(And (Lt i kb256) (Eq Nat a (add (kbBase j) i)))', '(And (Lt i kb256) (Eq Nat a (add (kbBase j) (succ i))))',
+     'kbs_g16'),
+    ('X64ReceiptWireImage',
+     ['cw_ready', 'checked_wire'],
+     # checked_wire readiness becomes vacuous.
+     'Lt j n119 -> Holds (any RcByte thre (lsr j))) :\n', 'Lt j zero -> Holds (any RcByte thre (lsr j))) :\n',
+     'checked_wire'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
