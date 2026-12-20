@@ -1,0 +1,132 @@
+# Closes the OPEN part of rf_end_9914 (RamReplayLoopEnd) for
+# scripts/KernelLevelRamReplay.lean (legacy Lean, M5.2):
+#   let (varMiss, noCache) := parameter committed 3 17120
+#   ensure (noCache.isNone && load varMiss 9914 == 0)
+# at the exact fixture capacity Cap = 213 (KGuard L 213 B).
+# Per-slot scan lemma: every pool slot j < 213 misses the param-3 table
+# klTParam kp3 at its own first differing offset rqD j < 80 (computed and
+# checked once for all 213 slots by rq_chk). Hence klTParam kp3 is not in
+# the pool, the scan ends fresh at the cursor (or spent), and the pool has
+# no room for slot 213, so the call fails. Stronger than Lean: the failure
+# and the empty slot K+3 hold for every fuel f, not just 17120, so no fuel
+# accounting assumption remains (execute_eq covers both the paid and the
+# unpaid branch).
+import RamReplayLoopEnd
+
+def rqU : Table := klTParam kp3
+# First offset q' >= q (within n more words) where u and v differ, else q + n.
+def rqFd (u v : Table) : Nat -> Nat -> Nat :=
+  natRec (fun (n : Nat) => Nat -> Nat) (fun (q : Nat) => q)
+    (fun (n : Nat) (r : Nat -> Nat) (q : Nat) => pick Nat (beq (klWord u q) (klWord v q)) (r (succ q)) q)
+def rqD (j : Nat) : Nat := rqFd (rfrAt j) rqU kl80 zero
+def rqOk (j : Nat) : Bit := andB (leb (succ (rqD j)) kl80) (notB (beq (klWord (rfrAt j) (rqD j)) (klWord rqU (rqD j))))
+def rqChk (n : Nat) : Bit := natRec (fun (x : Nat) => Bit) yes (fun (q : Nat) (r : Bit) => andB (rqOk q) r) n
+def RqChkS (n : Nat) : Prop := Holds (rqChk n) -> forall (q : Nat), Lt q n -> Holds (rqOk q)
+theorem rq_chk_sound : forall (n : Nat), RqChkS n :=
+  natInd RqChkS (fun (h : Holds yes) (q : Nat) (l : Lt q zero) => holds_no l (Holds (rqOk q)))
+    (fun (n : Nat) (ih : RqChkS n) (h : Holds (andB (rqOk n) (rqChk n))) (q : Nat) (l : Lt q (succ n)) =>
+      kl_lt_succ_cases q n l (Holds (rqOk q))
+        (fun (lq : Lt q n) => ih (land_r (rqOk n) (rqChk n) h) q lq)
+        (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Holds (rqOk z)) (@eq_symm Nat q n e) (land_l (rqOk n) (rqChk n) h)))
+theorem rq_chk : Holds (rqChk rfr213) by decide
+
+# Slot j differs from the param-3 table at offset rqD j < 80.
+theorem rq_not_beq (a b : Nat) (h : Holds (notB (beq a b))) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => holds_no (rm_same_yes a b e (fun (c : Bit) => Holds (notB c)) h)
+theorem rq_slot_lt (j : Nat) (hj : Lt j rfr213) : Lt (rqD j) kl80 :=
+  land_l (leb (succ (rqD j)) kl80) (notB (beq (klWord (rfrAt j) (rqD j)) (klWord rqU (rqD j)))) (rq_chk_sound rfr213 rq_chk j hj)
+theorem rq_slot_diff (j : Nat) (hj : Lt j rfr213) : Not (Eq Nat (klWord (rfrAt j) (rqD j)) (klWord rqU (rqD j))) :=
+  rq_not_beq (klWord (rfrAt j) (rqD j)) (klWord rqU (rqD j))
+    (land_r (leb (succ (rqD j)) kl80) (notB (beq (klWord (rfrAt j) (rqD j)) (klWord rqU (rqD j)))) (rq_chk_sound rfr213 rq_chk j hj))
+theorem rq_slot_ne (j : Nat) (hj : Lt j rfr213) : Not (Eq Table rqU (rfrAt j)) :=
+  fun (e : Eq Table rqU (rfrAt j)) => rq_slot_diff j hj (@eq_congr Table Nat (rfrAt j) rqU (fun (z : Table) => klWord z (rqD j)) (@eq_symm Table rqU (rfrAt j) e))
+theorem rq_fresh : Not (TMem rqU (rfpList rfr213)) :=
+  fun (mem : TMem rqU (rfpList rfr213)) => rf_list_mem rfr213 rqU mem Falsity
+    (fun (j : Nat) (a : And (Lt j rfr213) (Eq Table rqU (rfrAt j))) =>
+      rq_slot_ne j (@and_left (Lt j rfr213) (Eq Table rqU (rfrAt j)) a) (@and_right (Lt j rfr213) (Eq Table rqU (rfrAt j)) a))
+
+# The param-3 words are 0 or 1, below any W that holds slot 0 (word 5 of
+# klTParam kp0 is 1).
+def rqSmall (n : Nat) : Bit := natRec (fun (x : Nat) => Bit) yes (fun (q : Nat) (r : Bit) => andB (leb (klWord rqU q) one) r) n
+def RqSmallS (n : Nat) : Prop := Holds (rqSmall n) -> forall (q : Nat), Lt q n -> Le (klWord rqU q) one
+theorem rq_small_sound : forall (n : Nat), RqSmallS n :=
+  natInd RqSmallS (fun (h : Holds yes) (q : Nat) (l : Lt q zero) => holds_no l (Le (klWord rqU q) one))
+    (fun (n : Nat) (ih : RqSmallS n) (h : Holds (andB (leb (klWord rqU n) one) (rqSmall n))) (q : Nat) (l : Lt q (succ n)) =>
+      kl_lt_succ_cases q n l (Le (klWord rqU q) one)
+        (fun (lq : Lt q n) => ih (land_r (leb (klWord rqU n) one) (rqSmall n) h) q lq)
+        (fun (e : Eq Nat q n) => @eq_subst Nat n q (fun (z : Nat) => Le (klWord rqU z) one) (@eq_symm Nat q n e) (land_l (leb (klWord rqU n) one) (rqSmall n) h)))
+theorem rq_small : Holds (rqSmall kl80) by decide
+theorem rq_w1 (W : Nat) (wb : RfWB W) : Lt one W := wb zero decide klFive decide
+theorem rq_wu (W : Nat) (wb : RfWB W) : forall (q : Nat), Lt q kl80 -> Lt (klWord rqU q) W :=
+  fun (q : Nat) (hq : Lt q kl80) => le_trans (succ (klWord rqU q)) (succ one) W (rq_small_sound kl80 rq_small q hq) (rq_w1 W wb)
+
+# The prepared memory still represents the 213-table pool.
+def rqM (T : Nat) (N : Nat -> Nat) : Nat -> Nat := rmPrep T N rqU
+theorem rq_rep (B C W T : Nat) (N : Nat -> Nat) (rep : RfRP B C W rfr213 N) (wb : RfWB W) (lay : Le (add T kl80) B) (hc : Lt C T) : RfRP B C W rfr213 (rqM T N) :=
+  rep_filled B C W rfr213 T N (rfpList rfr213) (fun (r : Nat -> Nat) (q : Nat) => klWord rqU q) rep lay hc
+    (rf_fill_fits W T N (fun (r : Nat -> Nat) (q : Nat) => klWord rqU q) rqU (prepared T N rqU) (rq_wu W wb))
+
+# No room for slot 213 at capacity 213.
+theorem rq_noroom (L B : Nat) (gd : KGuard L rfr213 B) : Same (leb (kAddrG B (tlen (rfpList rfr213))) L) no :=
+  rm_bit_no (leb (kAddrG B (tlen (rfpList rfr213))) L)
+    (fun (h : Le (kAddrG B (tlen (rfpList rfr213))) L) =>
+      lt_irrefl rfr213 Falsity
+        (@eq_subst Nat (tlen (rfpList rfr213)) rfr213 (fun (z : Nat) => Lt z rfr213) (rf_list_len rfr213)
+          (@and_left (Le (kAddrG B (tlen (rfpList rfr213))) L -> Lt (tlen (rfpList rfr213)) rfr213) (Lt (tlen (rfpList rfr213)) rfr213 -> Le (kAddrG B (tlen (rfpList rfr213))) L) (gd (tlen (rfpList rfr213))) h)))
+theorem rq_intern (L B : Nat) (gd : KGuard L rfr213 B) : Eq POpt (intern L B (rfpList rfr213) rqU) pnone :=
+  @eq_trans POpt (intern L B (rfpList rfr213) rqU) (pick POpt (leb (kAddrG B (tlen (rfpList rfr213))) L) (psome (tsnoc (rfpList rfr213) rqU) (kAddrG B (tlen (rfpList rfr213)))) pnone) pnone
+    (pick_f POpt (leb (succ (tidx (rfpList rfr213) rqU)) (tlen (rfpList rfr213))) (psome (rfpList rfr213) (kAddrG B (tidx (rfpList rfr213) rqU)))
+      (pick POpt (leb (kAddrG B (tlen (rfpList rfr213))) L) (psome (tsnoc (rfpList rfr213) rqU) (kAddrG B (tlen (rfpList rfr213)))) pnone)
+      (rf_fresh_bit (rfpList rfr213) rqU rq_fresh))
+    (pick_f POpt (leb (kAddrG B (tlen (rfpList rfr213))) L) (psome (tsnoc (rfpList rfr213) rqU) (kAddrG B (tlen (rfpList rfr213)))) pnone (rq_noroom L B gd))
+
+# The execute of the prepared param-3 table is refused at every fuel.
+theorem rq_execute (B C W T L : Nat) (gd : KGuard L rfr213 B) (N : Nat -> Nat) (rep : RfRP B C W rfr213 N) (wb : RfWB W) (lay : Le (add T kl80) B) (hc : Lt C T) (f : Nat) :
+    Eq RmOut (rmExecute T C B rfr213 L (rqM T N) f) (rmout (rqM T N) nnone) :=
+  @eq_trans RmOut (rmExecute T C B rfr213 L (rqM T N) f)
+    (pick RmOut (leb (rmRequired (rqM T N) T C B rfr213) f) (rmExpand T C B (rqM T N) (rfpList rfr213) (intern L B (rfpList rfr213) rqU)) (rmout (rqM T N) nnone)) (rmout (rqM T N) nnone)
+    (execute_eq B T C W rfr213 L (rqM T N) (rfpList rfr213) rqU (rq_rep B C W T N rep wb lay hc) (prepared T N rqU) f)
+    (@eq_symm POpt (intern L B (rfpList rfr213) rqU) pnone (rq_intern L B gd)
+      (fun (o : POpt) => Eq RmOut (pick RmOut (leb (rmRequired (rqM T N) T C B rfr213) f) (rmExpand T C B (rqM T N) (rfpList rfr213) o) (rmout (rqM T N) nnone)) (rmout (rqM T N) nnone))
+      (bit_cases (leb (rmRequired (rqM T N) T C B rfr213) f) (Eq RmOut (pick RmOut (leb (rmRequired (rqM T N) T C B rfr213) f) (rmout (rqM T N) nnone) (rmout (rqM T N) nnone)) (rmout (rqM T N) nnone))
+        (fun (y : Same (leb (rmRequired (rqM T N) T C B rfr213) f) yes) => pick_t RmOut (leb (rmRequired (rqM T N) T C B rfr213) f) (rmout (rqM T N) nnone) (rmout (rqM T N) nnone) y)
+        (fun (n : Same (leb (rmRequired (rqM T N) T C B rfr213) f) no) => pick_f RmOut (leb (rmRequired (rqM T N) T C B rfr213) f) (rmout (rqM T N) nnone) (rmout (rqM T N) nnone) n)))
+
+# Lean: (parameter committed 3 17120) = (varMiss, none) and load varMiss
+# 9914 = 0, here for every fuel f, with varMiss the prepared memory.
+def RqEnd9914 (T C B L K : Nat) (N : Nat -> Nat) : Prop :=
+  forall (f : Nat), And (Eq RmOut (rmParameter T C B rfr213 L K N kp3 f) (rmout (rqM T N) nnone)) (Eq Nat (rqM T N (add K (rmPIdx kp3))) zero)
+theorem rq_end_9914 (B C W T L K : Nat) (gd : KGuard L rfr213 B) (N : Nat -> Nat) (rep : RfRP B C W rfr213 N) (wb : RfWB W)
+    (s3 : Eq Nat (N (add K (rmPIdx kp3))) zero) (lay : Le (add T kl80) B) (hc : Lt C T) (kc : Le (add K four) C) : RqEnd9914 T C B L K N :=
+  fun (f : Nat) =>
+    (fun (e : Eq RmOut (rmParameter T C B rfr213 L K N kp3 f) (rmout (rqM T N) nnone)) =>
+      @and_intro (Eq RmOut (rmParameter T C B rfr213 L K N kp3 f) (rmout (rqM T N) nnone)) (Eq Nat (rqM T N (add K (rmPIdx kp3))) zero) e
+        (param_fail_zero T C B rfr213 L K N (rqM T N) kp3 f kc hc e))
+    (@eq_trans RmOut (rmParameter T C B rfr213 L K N kp3 f) (rmRemember (add K (rmPIdx kp3)) (rmExecute T C B rfr213 L (rqM T N) f)) (rmout (rqM T N) nnone)
+      (pick_t RmOut (beq (N (add K (rmPIdx kp3))) zero) (rmRemember (add K (rmPIdx kp3)) (rmExecute T C B rfr213 L (rqM T N) f)) (rmout N (nsome (N (add K (rmPIdx kp3)))))
+        (rm_same_yes (N (add K (rmPIdx kp3))) zero s3))
+      (@eq_congr RmOut RmOut (rmExecute T C B rfr213 L (rqM T N) f) (rmout (rqM T N) nnone) (rmRemember (add K (rmPIdx kp3))) (rq_execute B C W T L gd N rep wb lay hc f)))
+
+# Main theorem at the fixture capacity: the faithful Lean groups loop
+# succeeds, its final memory has every RfEFacts fact, and the 9914 call
+# fails leaving slot K+3 empty (closes the OPEN of rf_end_9914).
+def RqEndM (B C W K T L F : Nat) (m0 : Nat -> Nat) (N : Nat -> Nat) : Prop := And (RfEndM B C W rfr213 K T L F m0 N) (RqEnd9914 T C B L K N)
+theorem rq_end (B C W K T L : Nat) (gd : KGuard L rfr213 B) (hB : Lt zero B) (m0 : Nat -> Nat) (F : Nat)
+    (h0 : RmReady B C W rfr213 K m0 tlnil) (z0 : forall (j : Param), Eq Nat (m0 (add K (rmPIdx j))) zero)
+    (wb : RfWB W) (wl : RfWL W) (fu : Le (add kl80 (mul rfr213 kl80)) F)
+    (lay : Le (add T kl80) B) (hc : Lt C T) (kc : Le (add K four) C) (wlL : Lt (add L kl80) W) : Ex (Nat -> Nat) (RqEndM B C W K T L F m0) :=
+  rf_run B C W rfr213 K T L gd hB m0 F h0 z0 (le_refl rfr213) wb fu lay hc kc wlL rf71 (le_refl rf71) (Ex (Nat -> Nat) (RqEndM B C W K T L F m0))
+    (fun (N : Nat -> Nat) (r : RfRunM B C W rfr213 K T L F m0 rf71 N) =>
+      r (Ex (Nat -> Nat) (RqEndM B C W K T L F m0))
+        (fun (x : Nat) (a : And (Eq RmOut (rfRun T C B rfr213 L K F m0 rf71) (rmout N (nsome x))) (RfLInv B C W rfr213 K rf71 N)) =>
+          (fun (v : RfLInv B C W rfr213 K rf71 N) =>
+            ex_intro (RqEndM B C W K T L F m0) N
+              (@and_intro (RfEndM B C W rfr213 K T L F m0 N) (RqEnd9914 T C B L K N)
+                (@and_intro (Ex Nat (fun (y : Nat) => Eq RmOut (rfRun T C B rfr213 L K F m0 rf71) (rmout N (nsome y)))) (RfEFacts B C rfr213 L K T N)
+                  (ex_intro (fun (y : Nat) => Eq RmOut (rfRun T C B rfr213 L K F m0 rf71) (rmout N (nsome y))) x
+                    (@and_left (Eq RmOut (rfRun T C B rfr213 L K F m0 rf71) (rmout N (nsome x))) (RfLInv B C W rfr213 K rf71 N) a))
+                  (rf_end_facts B C W rfr213 K T L hB N v (le_refl rfr213) wb wl lay hc kc))
+                (rq_end_9914 B C W T L K gd N
+                  (@and_left (RmRep B C W rfr213 N (rfpList (mul three rf71))) (And (KValid rfr213 (rfpList (mul three rf71))) (RmCache B K N (rfpList (mul three rf71)))) (rf_inv_rd B C W rfr213 K rf71 N v))
+                  wb (rf_sl_z B K rf71 N kp3 (rf_inv_sl B C W rfr213 K rf71 N v kp3) rf_le71) lay hc kc)))
+          (@and_right (Eq RmOut (rfRun T C B rfr213 L K F m0 rf71) (rmout N (nsome x))) (RfLInv B C W rfr213 K rf71 N) a)))
