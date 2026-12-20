@@ -3,7 +3,7 @@
 # No lake: statements, image proofs and the reference .bin files are Form.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for m in KObjGP KCloneStmt KClone KStore KPacket KOwnedMap KOwnedMapSafe KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
+for m in KObjGP KCloneStmt KClone KStore KPacket KOwnedMap KOwnedMapSafe KFork KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
   ./form --check "FormLang/$m.form" >/dev/null
 done
 # A DATA mutant (one wrong word in each reference table) must break the

@@ -37,7 +37,7 @@ import NatLin
 #   clone_spec -> kc_clone_spec, total -> kc_total, contract -> kc_contract,
 #   parent -> kc_parent, no_access -> kc_no_access,
 #   addresses -> kc_addresses (any window W) and kc_addresses64 (W = 2^64).
-# OPEN: fork_agreement (needs KFork.forkProg in Form). NON-PORT: the private lemmas
+# fork_agreement is in KFork.form (imports this). NON-PORT: the private lemmas
 # checked/pass/reject are replaced by kc_gate.
 
 def kq : Nat -> Nat -> Prop := fun (a b : Nat) => Eq Nat (natSub a b) zero

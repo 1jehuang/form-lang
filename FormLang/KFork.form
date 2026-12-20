@@ -1,0 +1,206 @@
+import KClone
+
+# Form port of FormLang/Sys/KFork.lean (tAllocChk, setup, forkProg,
+# forkProg_ok) and of KClone.fork_agreement (fork_agreement, statement
+# kfAgreeEx = the Lean existential). Bulk copy is NatBulkCopy's port of
+# KSnapshot.fork_spec (bulkCopy_spec). Instance: kf_ex.
+# OPEN: tAllocChk_fail/forkProg_fail/tAllocChk_in_bounds (not needed by
+# fork_agreement). NON-PORT: KSnapshot freeze/thaw.
+
+def kf22 : Nat := succ g21
+def kf23 : Nat := succ kf22
+def kf24 : Nat := succ kf23
+def kf25 : Nat := succ kf24
+
+def kfPre : Nat -> Stmt := fun (n : Nat) =>
+  sseq (sseq (sseq (sseq (sseq (sseq (sseq (sseq (sbasic (li g16 two)) (sbasic (iadd g17 zero g16)))
+    (sbasic (ld g18 g17))) (sbasic (li g19 n))) (sbasic (iadd g20 g18 g19))) (sbasic (li g21 one)))
+    (sbasic (iadd kf22 zero g21))) (sbasic (ld kf23 kf22))) (sbasic (isub kf24 g20 kf23))
+def tAllocChk : Nat -> Stmt := fun (n : Nat) => sseq (kfPre n) (sifz kf24 (sbasic (st g17 g20)) sskip)
+def kfSetup : Nat -> Stmt := fun (n : Nat) =>
+  sseq (sseq (sseq (sbasic (ld one zero)) (sbasic (li two n))) (sbasic (li kf25 zero))) (sbasic (iadd zero g18 kf25))
+def forkProg : Nat -> Stmt := fun (n : Nat) => sseq (tAllocChk n) (sifz kf24 (sseq (kfSetup n) bulkCopy) sskip)
+
+def kfS1 : Nat -> MSt -> MSt := fun (n : Nat) (f : MSt) => srun (kfPre n) f
+def kfU1 : Nat -> MSt -> MSt := fun (n : Nat) (f : MSt) => execB (st g17 g20) (kfS1 n f)
+def kfS2 : Nat -> MSt -> MSt := fun (n : Nat) (f : MSt) => srun (kfSetup n) (kfU1 n f)
+
+theorem kf_t1 (n : Nat) (f : MSt) : Eq Nat (sregs (kfU1 n f) kf24) (natSub (add (smem f (add (sregs f zero) two)) n) (smem f (add (sregs f zero) one))) := eq_refl (sregs (kfU1 n f) kf24)
+theorem kf_t2 (n : Nat) (f : MSt) : Eq Heap (smem (kfS2 n f)) (upd (smem f) (add (sregs f zero) two) (add (smem f (add (sregs f zero) two)) n)) := eq_refl (smem (kfS2 n f))
+theorem kf_t3 (n : Nat) (f : MSt) : Eq Nat (sregs (kfS2 n f) zero) (smem f (add (sregs f zero) two)) := eq_refl (sregs (kfS2 n f) zero)
+theorem kf_t4 (n : Nat) (f : MSt) : Eq Nat (sregs (kfS2 n f) one) (upd (smem f) (add (sregs f zero) two) (add (smem f (add (sregs f zero) two)) n) (sregs f zero)) := eq_refl (sregs (kfS2 n f) one)
+theorem kf_t5 (n : Nat) (f : MSt) : Eq Nat (sregs (kfS2 n f) two) n := eq_refl n
+theorem kf_t6 (n : Nat) : Eq Bit (Straight (kfPre n)) yes := eq_refl yes
+theorem kf_t7 (n : Nat) : Eq Bit (Straight (kfSetup n)) yes := eq_refl yes
+
+def kfHit : MSt -> MSt -> Prop := fun (s t : MSt) => forall (k : Nat), Lt k (sregs s two) -> Eq Nat (smem t (add (sregs s zero) k)) (smem s (add (sregs s one) k))
+def kfMiss : MSt -> MSt -> Prop := fun (s t : MSt) => forall (j : Nat), Not (And (Le (sregs s zero) j) (Lt j (add (sregs s zero) (sregs s two)))) -> Eq Nat (smem t j) (smem s j)
+theorem kf_res_acc (cap : Nat) (s t : MSt) (acc : kcAccepts cap s) (res : kcResult cap s t) : And (Eq Nat (sregs t kc16) one) (And (kfHit s t) (kfMiss s t)) :=
+  res (And (Eq Nat (sregs t kc16) one) (And (kfHit s t) (kfMiss s t)))
+    (fun (h : And (kcAccepts cap s) (And (Eq Nat (sregs t kc16) one) (And (kfHit s t) (kfMiss s t)))) => @and_right (kcAccepts cap s) (And (Eq Nat (sregs t kc16) one) (And (kfHit s t) (kfMiss s t))) h)
+    (fun (h : And (Not (kcAccepts cap s)) (And (Eq Nat (sregs t kc16) zero) (Eq Heap (smem t) (smem s)))) => @and_left (Not (kcAccepts cap s)) (And (Eq Nat (sregs t kc16) zero) (Eq Heap (smem t) (smem s))) h acc (And (Eq Nat (sregs t kc16) one) (And (kfHit s t) (kfMiss s t))))
+
+theorem kf_ne (a b : Nat) (h : Lt a b) (e : Eq Nat a b) : Falsity := lt_irrefl b Falsity (@eq_subst Nat a b (fun (q : Nat) => Lt q b) e h)
+theorem kf_pick2 (x : Bit) (a a2 b b2 : Nat) (ha : Eq Nat a a2) (hb : Eq Nat b b2) : Eq Nat (pick Nat x a b) (pick Nat x a2 b2) :=
+  @eq_subst Nat a a2 (fun (q : Nat) => Eq Nat (pick Nat x a b) (pick Nat x q b2)) ha (@eq_subst Nat b b2 (fun (q : Nat) => Eq Nat (pick Nat x a b) (pick Nat x a q)) hb (eq_refl (pick Nat x a b)))
+theorem kf_pick_no (x : Bit) (a b : Nat) (e : Eq Bit x no) : Eq Nat (pick Nat x a b) b :=
+  @eq_subst Bit no x (fun (q : Bit) => Eq Nat (pick Nat q a b) b) (@eq_symm Bit x no e) (eq_refl b)
+
+def kfP : MSt -> Nat := fun (f : MSt) => smem f (add (sregs f zero) two)
+def kfB : MSt -> Nat := fun (f : MSt) => smem f (sregs f zero)
+def kfQ : MSt -> Nat := fun (f : MSt) => smem f (add (sregs f zero) one)
+def kfBump : Nat -> MSt -> MSt -> Prop := fun (n : Nat) (f u : MSt) => Eq Nat (smem u (add (sregs f zero) two)) (add (kfP f) n)
+def kfFrame : Nat -> MSt -> MSt -> Prop := fun (n : Nat) (f u : MSt) =>
+  forall (j : Nat), Not (Eq Nat j (add (sregs f zero) two)) -> Eq Nat (smem u j) (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j))
+def kfCost : Nat -> Cost := fun (n : Nat) => costAdd (costAdd (scost (kfPre n)) (costAdd brC (bcost (st g17 g20)))) (costAdd brC (costAdd (scost (kfSetup n)) (bulkCost n)))
+
+theorem kf_r1eq (n : Nat) (f : MSt) : Eq Nat (sregs (kfS2 n f) one) (kfB f) :=
+  bn_upd_miss (smem f) (add (sregs f zero) two) (add (kfP f) n) (sregs f zero)
+    (fun (e : Eq Nat (add (sregs f zero) two) (sregs f zero)) => kf_ne (sregs f zero) (add (sregs f zero) two) (le_succ (succ (sregs f zero))) (@eq_symm Nat (add (sregs f zero) two) (sregs f zero) e))
+theorem kf_ltP (n : Nat) (f : MSt) (hpar : Le (add (kfB f) n) (kfP f)) (hlay : Lt (add (sregs f zero) two) (kfB f)) : Lt (add (sregs f zero) two) (kfP f) :=
+  le_trans (succ (add (sregs f zero) two)) (kfB f) (kfP f) hlay (le_trans (kfB f) (add (kfB f) n) (kfP f) (le_add_r (kfB f) n) hpar)
+theorem kf_bump (n : Nat) (f u : MSt) (post : BcPost (kfS2 n f) u) (ltP : Lt (add (sregs f zero) two) (kfP f)) : kfBump n f u :=
+  @eq_trans Nat (smem u (add (sregs f zero) two)) (pick Nat (inR (kfP f) n (add (sregs f zero) two)) (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub (add (sregs f zero) two) (kfP f)))) (smem (kfS2 n f) (add (sregs f zero) two))) (add (kfP f) n)
+    (post (add (sregs f zero) two))
+    (@eq_trans Nat (pick Nat (inR (kfP f) n (add (sregs f zero) two)) (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub (add (sregs f zero) two) (kfP f)))) (smem (kfS2 n f) (add (sregs f zero) two))) (smem (kfS2 n f) (add (sregs f zero) two)) (add (kfP f) n)
+      (kf_pick_no (inR (kfP f) n (add (sregs f zero) two)) (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub (add (sregs f zero) two) (kfP f)))) (smem (kfS2 n f) (add (sregs f zero) two))
+        (kc_inR_no (kfP f) n (add (sregs f zero) two) (fun (hh : And (Le (kfP f) (add (sregs f zero) two)) (Lt (add (sregs f zero) two) (add (kfP f) n))) =>
+          lt_irrefl (add (sregs f zero) two) Falsity (le_trans (succ (add (sregs f zero) two)) (kfP f) (add (sregs f zero) two) ltP (@and_left (Le (kfP f) (add (sregs f zero) two)) (Lt (add (sregs f zero) two) (add (kfP f) n)) hh)))))
+      (bn_upd_hit (smem f) (add (sregs f zero) two) (add (kfP f) n)))
+theorem kf_frame (n : Nat) (f u : MSt) (post : BcPost (kfS2 n f) u) (hlay : Lt (add (sregs f zero) two) (kfB f)) : kfFrame n f u :=
+  fun (j : Nat) (hj : Not (Eq Nat j (add (sregs f zero) two))) =>
+    @eq_trans Nat (smem u j) (pick Nat (inR (kfP f) n j) (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub j (kfP f)))) (smem (kfS2 n f) j)) (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j))
+      (post j)
+      (kf_pick2 (inR (kfP f) n j) (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub j (kfP f)))) (smem f (add (kfB f) (natSub j (kfP f)))) (smem (kfS2 n f) j) (smem f j)
+        (@eq_trans Nat (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub j (kfP f)))) (smem (kfS2 n f) (add (kfB f) (natSub j (kfP f)))) (smem f (add (kfB f) (natSub j (kfP f))))
+          (@eq_subst Nat (sregs (kfS2 n f) one) (kfB f) (fun (q : Nat) => Eq Nat (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub j (kfP f)))) (smem (kfS2 n f) (add q (natSub j (kfP f))))) (kf_r1eq n f) (eq_refl (smem (kfS2 n f) (add (sregs (kfS2 n f) one) (natSub j (kfP f))))))
+          (bn_upd_miss (smem f) (add (sregs f zero) two) (add (kfP f) n) (add (kfB f) (natSub j (kfP f)))
+            (kf_ne (add (sregs f zero) two) (add (kfB f) (natSub j (kfP f))) (le_trans (succ (add (sregs f zero) two)) (kfB f) (add (kfB f) (natSub j (kfP f))) hlay (le_add_r (kfB f) (natSub j (kfP f)))))))
+        (bn_upd_miss (smem f) (add (sregs f zero) two) (add (kfP f) n) j (fun (e : Eq Nat (add (sregs f zero) two) j) => hj (@eq_symm Nat (add (sregs f zero) two) j e))))
+
+# Lean KFork.forkProg_ok: checked alloc, setup and bulk copy. The child block
+# [p, p+n) receives the parent words, hp is bumped, nothing else changes.
+theorem forkProg_ok (n : Nat) (f : MSt) (hfit : Le (add (kfP f) n) (kfQ f)) (hpar : Le (add (kfB f) n) (kfP f)) (hlay : Lt (add (sregs f zero) two) (kfB f)) :
+    Ex MSt (fun (u : MSt) => And (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u))) :=
+  bulkCopy_spec (kfS2 n f)
+    (@eq_subst Nat (kfB f) (sregs (kfS2 n f) one) (fun (q : Nat) => Disjoint (kfP f) q n) (@eq_symm Nat (sregs (kfS2 n f) one) (kfB f) (kf_r1eq n f)) (@or_inl (Holds (leb (add (kfB f) n) (kfP f))) (Holds (leb (add (kfP f) n) (kfB f))) hpar))
+    (Ex MSt (fun (u : MSt) => And (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u))))
+    (fun (u : MSt) (h : And (Eval bulkCopy (kfS2 n f) u (bulkCost (sregs (kfS2 n f) two))) (BcPost (kfS2 n f) u)) =>
+      @ex_intro MSt (fun (u2 : MSt) => And (Eval (forkProg n) f u2 (kfCost n)) (And (kfBump n f u2) (kfFrame n f u2))) u
+        (@and_intro (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u))
+          (@eval_seq (tAllocChk n) (sifz kf24 (sseq (kfSetup n) bulkCopy) sskip) f (kfU1 n f) u (costAdd (scost (kfPre n)) (costAdd brC (bcost (st g17 g20)))) (costAdd brC (costAdd (scost (kfSetup n)) (bulkCost n)))
+            (@eval_seq (kfPre n) (sifz kf24 (sbasic (st g17 g20)) sskip) f (kfS1 n f) (kfU1 n f) (scost (kfPre n)) (costAdd brC (bcost (st g17 g20)))
+              (straight_eval (kfPre n) (kf_t6 n) f)
+              (@eval_ifz_z kf24 (sbasic (st g17 g20)) sskip (kfS1 n f) (kfU1 n f) (bcost (st g17 g20)) (sub_eq_zero (kfQ f) (add (kfP f) n) hfit) (eval_basic (st g17 g20) (kfS1 n f))))
+            (@eval_ifz_z kf24 (sseq (kfSetup n) bulkCopy) sskip (kfU1 n f) u (costAdd (scost (kfSetup n)) (bulkCost n)) (sub_eq_zero (kfQ f) (add (kfP f) n) hfit)
+              (@eval_seq (kfSetup n) bulkCopy (kfU1 n f) (kfS2 n f) u (scost (kfSetup n)) (bulkCost n)
+                (straight_eval (kfSetup n) (kf_t7 n) (kfU1 n f))
+                (@and_left (Eval bulkCopy (kfS2 n f) u (bulkCost (sregs (kfS2 n f) two))) (BcPost (kfS2 n f) u) h))))
+          (@and_intro (kfBump n f u) (kfFrame n f u)
+            (kf_bump n f u (@and_right (Eval bulkCopy (kfS2 n f) u (bulkCost (sregs (kfS2 n f) two))) (BcPost (kfS2 n f) u) h) (kf_ltP n f hpar hlay))
+            (kf_frame n f u (@and_right (Eval bulkCopy (kfS2 n f) u (bulkCost (sregs (kfS2 n f) two))) (BcPost (kfS2 n f) u) h) hlay))))
+
+# Lean KClone.fork_agreement.
+def kfAgree : MSt -> MSt -> Nat -> Nat -> MSt -> MSt -> Prop := fun (f s : MSt) (cap n : Nat) (u t : MSt) =>
+  And (Eq Nat (sregs t kc16) one) (And (Eq Nat (smem u (add (sregs f zero) two)) (add (sregs s zero) n))
+    (And (Eq Nat (smem t (add (sregs f zero) two)) (sregs s zero)) (forall (j : Nat), Not (Eq Nat j (add (sregs f zero) two)) -> Eq Nat (smem t j) (smem u j))))
+def kfAgreeEx : MSt -> MSt -> Nat -> Nat -> Prop := fun (f s : MSt) (cap n : Nat) =>
+  Ex MSt (fun (u : MSt) => Ex MSt (fun (t : MSt) => Ex Cost (fun (a : Cost) => Ex Cost (fun (b : Cost) =>
+    And (Eval (forkProg n) f u a) (And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b) (kfAgree f s cap n u t))))))
+theorem kf_rw_le (x x2 y y2 n : Nat) (ex : Eq Nat x x2) (ey : Eq Nat y y2) (h : Le (add x n) y) : Le (add x2 n) y2 :=
+  @eq_subst Nat y y2 (fun (q : Nat) => Le (add x2 n) q) ey (@eq_subst Nat x x2 (fun (q : Nat) => Le (add q n) y) ex h)
+theorem kf_heap (m m2 : Heap) (e : Eq Heap m m2) (j : Nat) : Eq Nat (m j) (m2 j) := @eq_congr Heap Nat m m2 (fun (h : Heap) => h j) e
+theorem kf_acc (s : MSt) (cap n : Nat) (len : Eq Nat (sregs s two) n) (se : Eq Nat (sregs s four) (sregs s zero))
+    (used : Le (add (sregs s one) n) (sregs s zero)) (fit : Le (add (sregs s zero) n) (sregs s three)) (bound : Le (sregs s three) cap) : kcAccepts cap s :=
+  @and_intro (Le (sregs s three) cap) (And (Le (sregs s four) cap) (And (Le (add (sregs s zero) (sregs s two)) (sregs s three)) (And (Le (add (sregs s one) (sregs s two)) (sregs s four)) (Or (Le (sregs s three) (sregs s one)) (Le (sregs s four) (sregs s zero)))))) bound
+  (@and_intro (Le (sregs s four) cap) (And (Le (add (sregs s zero) (sregs s two)) (sregs s three)) (And (Le (add (sregs s one) (sregs s two)) (sregs s four)) (Or (Le (sregs s three) (sregs s one)) (Le (sregs s four) (sregs s zero)))))
+    (@eq_subst Nat (sregs s zero) (sregs s four) (fun (q : Nat) => Le q cap) (@eq_symm Nat (sregs s four) (sregs s zero) se)
+      (le_trans (sregs s zero) (sregs s three) cap (le_trans (sregs s zero) (add (sregs s zero) n) (sregs s three) (le_add_r (sregs s zero) n) fit) bound))
+  (@and_intro (Le (add (sregs s zero) (sregs s two)) (sregs s three)) (And (Le (add (sregs s one) (sregs s two)) (sregs s four)) (Or (Le (sregs s three) (sregs s one)) (Le (sregs s four) (sregs s zero))))
+    (@eq_subst Nat n (sregs s two) (fun (q : Nat) => Le (add (sregs s zero) q) (sregs s three)) (@eq_symm Nat (sregs s two) n len) fit)
+  (@and_intro (Le (add (sregs s one) (sregs s two)) (sregs s four)) (Or (Le (sregs s three) (sregs s one)) (Le (sregs s four) (sregs s zero)))
+    (@eq_subst Nat n (sregs s two) (fun (q : Nat) => Le (add (sregs s one) q) (sregs s four)) (@eq_symm Nat (sregs s two) n len)
+      (@eq_subst Nat (sregs s zero) (sregs s four) (fun (q : Nat) => Le (add (sregs s one) n) q) (@eq_symm Nat (sregs s four) (sregs s zero) se) used))
+    (@or_inr (Le (sregs s three) (sregs s one)) (Le (sregs s four) (sregs s zero))
+      (@eq_subst Nat (sregs s zero) (sregs s four) (fun (q : Nat) => Le q (sregs s zero)) (@eq_symm Nat (sregs s four) (sregs s zero) se) (le_refl (sregs s zero)))))))
+theorem kf_pick_yes (x : Bit) (a b : Nat) (e : Eq Bit x yes) : Eq Nat (pick Nat x a b) a :=
+  @eq_subst Bit yes x (fun (q : Bit) => Eq Nat (pick Nat q a b) a) (@eq_symm Bit x yes e) (eq_refl a)
+theorem kf_in (f s t : MSt) (n j : Nat) (mem : Eq Heap (smem s) (smem f)) (len : Eq Nat (sregs s two) n) (src : Eq Nat (sregs s one) (kfB f)) (dst : Eq Nat (sregs s zero) (kfP f))
+    (hit : kfHit s t) (hy : Eq Bit (inR (kfP f) n j) yes) : Eq Nat (smem t j) (smem f (add (kfB f) (natSub j (kfP f)))) :=
+  @eq_subst Nat (add (kfP f) (natSub j (kfP f))) j (fun (q : Nat) => Eq Nat (smem t q) (smem f (add (kfB f) (natSub j (kfP f)))))
+    (@eq_trans Nat (add (kfP f) (natSub j (kfP f))) (add (natSub j (kfP f)) (kfP f)) j (add_comm (kfP f) (natSub j (kfP f))) (sub_add_le (kfP f) j (land_l (leb (kfP f) j) (leb (succ j) (add (kfP f) n)) hy)))
+    (@eq_trans Nat (smem t (add (kfP f) (natSub j (kfP f)))) (smem s (add (kfB f) (natSub j (kfP f)))) (smem f (add (kfB f) (natSub j (kfP f))))
+      (@eq_subst Nat (sregs s one) (kfB f) (fun (q : Nat) => Eq Nat (smem t (add (kfP f) (natSub j (kfP f)))) (smem s (add q (natSub j (kfP f))))) src
+        (@eq_subst Nat (sregs s zero) (kfP f) (fun (q : Nat) => Eq Nat (smem t (add q (natSub j (kfP f)))) (smem s (add (sregs s one) (natSub j (kfP f))))) dst
+          (hit (natSub j (kfP f)) (@eq_subst Nat n (sregs s two) (fun (q : Nat) => Lt (natSub j (kfP f)) q) (@eq_symm Nat (sregs s two) n len)
+            (add_le_cancel_l (succ (natSub j (kfP f))) n (kfP f)
+              (@eq_subst Nat j (add (kfP f) (natSub j (kfP f))) (fun (q : Nat) => Lt q (add (kfP f) n))
+                (@eq_symm Nat (add (kfP f) (natSub j (kfP f))) j (@eq_trans Nat (add (kfP f) (natSub j (kfP f))) (add (natSub j (kfP f)) (kfP f)) j (add_comm (kfP f) (natSub j (kfP f))) (sub_add_le (kfP f) j (land_l (leb (kfP f) j) (leb (succ j) (add (kfP f) n)) hy))))
+                (land_r (leb (kfP f) j) (leb (succ j) (add (kfP f) n)) hy)))))))
+      (kf_heap (smem s) (smem f) mem (add (kfB f) (natSub j (kfP f)))))
+theorem kf_out (f s t : MSt) (n j : Nat) (mem : Eq Heap (smem s) (smem f)) (len : Eq Nat (sregs s two) n) (dst : Eq Nat (sregs s zero) (kfP f))
+    (miss : kfMiss s t) (hn : Eq Bit (inR (kfP f) n j) no) : Eq Nat (smem t j) (smem f j) :=
+  @eq_trans Nat (smem t j) (smem s j) (smem f j)
+    (miss j (fun (hh : And (Le (sregs s zero) j) (Lt j (add (sregs s zero) (sregs s two)))) =>
+      yes_ne_no (@eq_trans Bit yes (inR (kfP f) n j) no
+        (@eq_symm Bit (inR (kfP f) n j) yes
+          (@eq_subst Nat (sregs s two) n (fun (q : Nat) => Eq Bit (inR (kfP f) q j) yes) len
+            (@eq_subst Nat (sregs s zero) (kfP f) (fun (q : Nat) => Eq Bit (inR q (sregs s two) j) yes) dst
+              (@andB_yes (leb (sregs s zero) j) (leb (succ j) (add (sregs s zero) (sregs s two))) (@and_left (Le (sregs s zero) j) (Lt j (add (sregs s zero) (sregs s two))) hh) (@and_right (Le (sregs s zero) j) (Lt j (add (sregs s zero) (sregs s two))) hh)))))
+        hn) Falsity))
+    (kf_heap (smem s) (smem f) mem j)
+theorem kf_point (f s t u : MSt) (n j : Nat) (mem : Eq Heap (smem s) (smem f)) (len : Eq Nat (sregs s two) n) (src : Eq Nat (sregs s one) (kfB f)) (dst : Eq Nat (sregs s zero) (kfP f))
+    (hit : kfHit s t) (miss : kfMiss s t) (fr : kfFrame n f u) (hj : Not (Eq Nat j (add (sregs f zero) two))) : Eq Nat (smem t j) (smem u j) :=
+  @eq_trans Nat (smem t j) (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j)) (smem u j)
+    (bn_bit_cases (inR (kfP f) n j) (Eq Nat (smem t j) (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j)))
+      (fun (hy : Eq Bit (inR (kfP f) n j) yes) => @eq_trans Nat (smem t j) (smem f (add (kfB f) (natSub j (kfP f)))) (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j))
+        (kf_in f s t n j mem len src dst hit hy) (@eq_symm Nat (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j)) (smem f (add (kfB f) (natSub j (kfP f)))) (kf_pick_yes (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j) hy)))
+      (fun (hn : Eq Bit (inR (kfP f) n j) no) => @eq_trans Nat (smem t j) (smem f j) (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j))
+        (kf_out f s t n j mem len dst miss hn) (@eq_symm Nat (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j)) (smem f j) (kf_pick_no (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j) hn))))
+    (@eq_symm Nat (smem u j) (pick Nat (inR (kfP f) n j) (smem f (add (kfB f) (natSub j (kfP f)))) (smem f j)) (fr j hj))
+theorem kf_r2 (f s t : MSt) (n : Nat) (mem : Eq Heap (smem s) (smem f)) (dst : Eq Nat (sregs s zero) (kfP f)) (ltP : Lt (add (sregs f zero) two) (kfP f))
+    (miss : kfMiss s t) : Eq Nat (smem t (add (sregs f zero) two)) (sregs s zero) :=
+  @eq_trans Nat (smem t (add (sregs f zero) two)) (smem s (add (sregs f zero) two)) (sregs s zero)
+    (miss (add (sregs f zero) two) (fun (hh : And (Le (sregs s zero) (add (sregs f zero) two)) (Lt (add (sregs f zero) two) (add (sregs s zero) (sregs s two)))) =>
+      lt_irrefl (add (sregs f zero) two) Falsity (le_trans (succ (add (sregs f zero) two)) (kfP f) (add (sregs f zero) two) ltP
+        (@eq_subst Nat (sregs s zero) (kfP f) (fun (q : Nat) => Le q (add (sregs f zero) two)) dst (@and_left (Le (sregs s zero) (add (sregs f zero) two)) (Lt (add (sregs f zero) two) (add (sregs s zero) (sregs s two))) hh)))))
+    (@eq_trans Nat (smem s (add (sregs f zero) two)) (kfP f) (sregs s zero) (kf_heap (smem s) (smem f) mem (add (sregs f zero) two)) (@eq_symm Nat (sregs s zero) (kfP f) dst))
+theorem fork_agreement (f s : MSt) (cap n : Nat)
+    (mem : Eq Heap (smem s) (smem f)) (len : Eq Nat (sregs s two) n)
+    (src : Eq Nat (sregs s one) (kfB f)) (dst : Eq Nat (sregs s zero) (kfP f))
+    (se : Eq Nat (sregs s four) (sregs s zero)) (de : Eq Nat (sregs s three) (kfQ f))
+    (layout : Lt (add (sregs f zero) two) (sregs s one)) (used : Le (add (sregs s one) n) (sregs s zero))
+    (fit : Le (add (sregs s zero) n) (sregs s three)) (bound : Le (sregs s three) cap) : kfAgreeEx f s cap n :=
+  forkProg_ok n f (kf_rw_le (sregs s zero) (kfP f) (sregs s three) (kfQ f) n dst de fit) (kf_rw_le (sregs s one) (kfB f) (sregs s zero) (kfP f) n src dst used)
+    (@eq_subst Nat (sregs s one) (kfB f) (fun (q : Nat) => Lt (add (sregs f zero) two) q) src layout) (kfAgreeEx f s cap n)
+    (fun (u : MSt) (hu : And (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u))) =>
+      kc_total cap s (kfAgreeEx f s cap n) (fun (t : MSt) (ht : Ex Cost (fun (c : Cost) => And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t c) (kcResult cap s t))) =>
+        ht (kfAgreeEx f s cap n) (fun (b : Cost) (hb : And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b) (kcResult cap s t)) =>
+          kf_res_acc cap s t (kf_acc s cap n len se used fit bound) (@and_right (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b) (kcResult cap s t) hb) (kfAgreeEx f s cap n)
+            (fun (ok : Eq Nat (sregs t kc16) one) (hm : And (kfHit s t) (kfMiss s t)) =>
+              @ex_intro MSt (fun (u2 : MSt) => Ex MSt (fun (t2 : MSt) => Ex Cost (fun (a : Cost) => Ex Cost (fun (b2 : Cost) =>
+                And (Eval (forkProg n) f u2 a) (And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t2 b2) (kfAgree f s cap n u2 t2)))))) u
+              (@ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (a : Cost) => Ex Cost (fun (b2 : Cost) =>
+                And (Eval (forkProg n) f u a) (And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t2 b2) (kfAgree f s cap n u t2))))) t
+              (@ex_intro Cost (fun (a : Cost) => Ex Cost (fun (b2 : Cost) =>
+                And (Eval (forkProg n) f u a) (And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b2) (kfAgree f s cap n u t)))) (kfCost n)
+              (@ex_intro Cost (fun (b2 : Cost) =>
+                And (Eval (forkProg n) f u (kfCost n)) (And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b2) (kfAgree f s cap n u t))) b
+                (@and_intro (Eval (forkProg n) f u (kfCost n)) (And (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b) (kfAgree f s cap n u t))
+                  (@and_left (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u)) hu)
+                  (@and_intro (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b) (kfAgree f s cap n u t)
+                    (@and_left (Steps (kcCode cap) (ofNat zero) s (ofNat (ilen (kcCode cap))) t b) (kcResult cap s t) hb)
+                    (@and_intro (Eq Nat (sregs t kc16) one) (And (Eq Nat (smem u (add (sregs f zero) two)) (add (sregs s zero) n))
+                        (And (Eq Nat (smem t (add (sregs f zero) two)) (sregs s zero)) (forall (j : Nat), Not (Eq Nat j (add (sregs f zero) two)) -> Eq Nat (smem t j) (smem u j)))) ok
+                      (@and_intro (Eq Nat (smem u (add (sregs f zero) two)) (add (sregs s zero) n))
+                          (And (Eq Nat (smem t (add (sregs f zero) two)) (sregs s zero)) (forall (j : Nat), Not (Eq Nat j (add (sregs f zero) two)) -> Eq Nat (smem t j) (smem u j)))
+                        (@eq_subst Nat (kfP f) (sregs s zero) (fun (q : Nat) => Eq Nat (smem u (add (sregs f zero) two)) (add q n)) (@eq_symm Nat (sregs s zero) (kfP f) dst)
+                          (@and_left (kfBump n f u) (kfFrame n f u) (@and_right (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u)) hu)))
+                        (@and_intro (Eq Nat (smem t (add (sregs f zero) two)) (sregs s zero)) (forall (j : Nat), Not (Eq Nat j (add (sregs f zero) two)) -> Eq Nat (smem t j) (smem u j))
+                          (kf_r2 f s t n mem dst (kf_ltP n f (kf_rw_le (sregs s one) (kfB f) (sregs s zero) (kfP f) n src dst used) (@eq_subst Nat (sregs s one) (kfB f) (fun (q : Nat) => Lt (add (sregs f zero) two) q) src layout))
+                            (@and_right (kfHit s t) (kfMiss s t) hm))
+                          (fun (j : Nat) (hj : Not (Eq Nat j (add (sregs f zero) two))) =>
+                            kf_point f s t u n j mem len src dst (@and_left (kfHit s t) (kfMiss s t) hm) (@and_right (kfHit s t) (kfMiss s t) hm)
+                              (@and_right (kfBump n f u) (kfFrame n f u) (@and_right (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u)) hu)) hj)))))))))))))
+
+theorem kf_ex : Eq Nat (sregs (kfS2 four (mst (fun (r : Nat) => zero) (fun (a : Nat) => five))) two) four := eq_refl four
