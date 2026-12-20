@@ -1003,6 +1003,16 @@ GATES = [
      # Mutant at r6hp_sub.
      ': Eq R6L P (r6app pre (r6app b2 post)) :=', ': Eq R6L P (r6app pre (r6app post b2)) :=',
      'r6hp_sub'),
+    ('FrontLink',
+     ['fl_n64', 'fl_w', 'fl_safe_b', 'fl_safe', 'fl_widen', 'fl_srun_cast', 'fl_append', 'fl_run_intro', 'fl_run_elim', 'path_intro', 'path_run', 'path_prot', 'fl_closed_prot', 'path_closed', 'path_trans', 'path_cast', 'fl_path_refl', 'fl_fetch_eq', 'fl_single_prot', 'single', 'fl_bz_t', 'fl_bz_f', 'fl_jmp', 'fl_pm_basic', 'fl_pm_skip', 'fl_pm_seq', 'fl_pm_ifz', 'fl_pm_ifnz', 'fl_pm_wz', 'fl_pm_wnz', 'run_path_of_le', 'run_link_of_le', 'run_link', 'run_whole', 'fl_ex_run', 'fl_ex_whole', 'fl_ex_closed'],
+     # Mutant at fl_bz_f.
+     '@eq_subst Bit (beq (sregs s r) zero) no (fun (bb : Bit) => FlPath', '@eq_subst Bit (beq (sregs s r) zero) yes (fun (bb : Bit) => FlPath',
+     'fl_bz_f'),
+    ('FrontResource',
+     ['frs_kw_le', 'frs_lex_step', 'frs_lex_aux', 'frs_lex_length', 'frs_ex_lex'],
+     # Mutant at frs_kw_le.
+     'fsTcons (fsTkw k) fsTnil) o)) one', 'fsTcons (fsTkw k) fsTnil) o)) zero',
+     'frs_kw_le'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
