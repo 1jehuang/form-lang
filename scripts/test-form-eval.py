@@ -38,6 +38,17 @@ ILL = '''import Native
 def ev_two : Nat := succ (succ zero)
 def ev_wrong : Nat := fun (x : Nat) => x
 '''
+# Unwinding a deep nest of strict constructor fields (2^16 succ levels per
+# repetition) allocates without passing cv_eval or cv_force. Before cv_ret
+# became a collection safe point this overran the half and corrupted
+# records (X64InvokeCode ivLowered: 'invalid proof job or count').
+DEEP = '''import Native
+def ev_dbl : Nat -> Nat := fun (n : Nat) => add n n
+def ev_pow : Nat -> Nat := natRec (fun (k : Nat) => Nat) (succ zero) (fun (k : Nat) (r : Nat) => ev_dbl r)
+def ev_big : Nat := ev_pow (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))))
+def ev_rep : Nat -> Bit := natRec (fun (k : Nat) => Bit) yes (fun (k : Nat) (r : Bit) => pick Bit (isZero (add k ev_big)) r r)
+def ev_deep : Bit := ev_rep (ev_pow (succ (succ (succ (succ zero)))))
+'''
 NESTED = '''import PList
 def ev_names : Type := List Nat
 def ev_empty : List (List Nat) := nilL (List Nat)
@@ -101,6 +112,7 @@ def main(binary=ROOT / 'form'):
             (fill(4), 'zev', reference_fill(4)),
             (fill(10), 'zev', reference_fill(10)),
             (fill(14), 'zev', reference_fill(14)),
+            (DEEP, 'ev_deep', 'yes'),
         ]
         for src, name, want in ok:
             r = run(binary, tmp, src, name)
