@@ -1,0 +1,152 @@
+import LinuxFlow
+
+# A set bit in the expanded XOR selects the unequal continuation.
+def refusalEq (X : Type) (a b : W64) (yes no : (W64 -> X)) (state : W64) : X :=
+  let B := X -> X -> X;
+  let join := fun (l h : B) (t f : X) => l t (h t f);
+  wPack (wXor a b) B join join join join join join
+    (fun (t f : X) => t) (fun (t f : X) => f) (no state) (yes state)
+
+# The lookup is a pure observation: for any context it acts exactly
+# as passing the resulting tag to its continuation. This one interface
+# connects both branches of Plan_Gate to Plan_linuxCall.
+def ReadTag (X : Type) : Type1 := (W64 -> (W64 -> X)) -> (W64 -> X)
+def GateReturns (X : Type) (gate : W64 -> ReadTag X) (key tag : W64) : Prop :=
+  forall (P : ReadTag X -> Prop), P (fun (next : W64 -> (W64 -> X)) => next tag) -> P (gate key)
+
+def lookupGate (X : Type)
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (table key : W64) (next : W64 -> (W64 -> X)) : W64 -> X :=
+  Plan_Gate W64 (W64 -> X) (fun (w : W64) => w) next (refusalEq X) lt
+    plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+    write8 write16 write32 write64 table key
+
+# An unsigned comparison outside the 512 entries suffices. No table
+# address, load, subtraction, or handler correctness assumption is needed.
+def SyscallRangeLaw : Prop := forall (X : Type)
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (table key : W64)
+    (outside : forall (Q : ((W64 -> X) -> (W64 -> X) -> (W64 -> X)) -> Prop),
+      Q (fun (y n : W64 -> X) => n) -> Q (lt key 0x200)),
+  GateReturns X (lookupGate X lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 table) key 0x0
+
+theorem syscallRange : SyscallRangeLaw := fun (X : Type)
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (table key : W64)
+    (outside : forall (Q : ((W64 -> X) -> (W64 -> X) -> (W64 -> X)) -> Prop),
+      Q (fun (y n : W64 -> X) => n) -> Q (lt key 0x200))
+    (P : ReadTag X -> Prop) (h : P (fun (next : W64 -> (W64 -> X)) => next 0x0)) =>
+  outside (fun (select : (W64 -> X) -> (W64 -> X) -> (W64 -> X)) =>
+    P (lookupGate X (fun (a b : W64) => select) plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 table key)) h
+
+# Inside the range, one byte at table + key determines the result.
+# In particular a hole is byte 0x30, decoded to tag zero by saturating
+# subtraction. The read and arithmetic premises expose both constants.
+def SyscallTableLaw : Prop := forall (X : Type)
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (table key byte tag : W64)
+    (inside : forall (Q : ((W64 -> X) -> (W64 -> X) -> (W64 -> X)) -> Prop),
+      Q (fun (y n : W64 -> X) => y) -> Q (lt key 0x200))
+    (entry : forall (Q : ReadTag X -> Prop),
+      Q (fun (k : W64 -> (W64 -> X)) => k byte) -> Q (read8 (plus table key) 0x0))
+    (decoded : forall (Q : W64 -> Prop), Q tag -> Q (sat byte 0x30)),
+  GateReturns X (lookupGate X lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 table) key tag
+
+theorem syscallTable : SyscallTableLaw := fun (X : Type)
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 write64 : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (table key byte tag : W64)
+    (inside : forall (Q : ((W64 -> X) -> (W64 -> X) -> (W64 -> X)) -> Prop),
+      Q (fun (y n : W64 -> X) => y) -> Q (lt key 0x200))
+    (entry : forall (Q : ReadTag X -> Prop),
+      Q (fun (k : W64 -> (W64 -> X)) => k byte) -> Q (read8 (plus table key) 0x0))
+    (decoded : forall (Q : W64 -> Prop), Q tag -> Q (sat byte 0x30))
+    (P : ReadTag X -> Prop) (h : P (fun (next : W64 -> (W64 -> X)) => next tag)) =>
+  inside (fun (select : (W64 -> X) -> (W64 -> X) -> (W64 -> X)) =>
+    P (fun (next : W64 -> (W64 -> X)) => select
+      (read8 (plus table key) 0x0 (fun (b : W64) => next (sat b 0x30))) (next 0x0)))
+    (entry (fun (read : ReadTag X) => P (fun (next : W64 -> (W64 -> X)) =>
+      read (fun (b : W64) => next (sat b 0x30))))
+      (decoded (fun (v : W64) => P (fun (next : W64 -> (W64 -> X)) => next v)) h))
+
+# Interpret a saved-slot read as yielding x and gate as yielding tag zero.
+# Arbitrary saved and miss observers expose the base, full number and
+# sequencing to P, rather than silently erasing those two actions.
+# This includes in-range holes. No handler or store premise is needed.
+# wrap interprets word subtraction, so the result is -ENOSYS.
+def SyscallRefusalLaw : Prop := forall (X : Type) (ret : W64 -> (W64 -> X))
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 store : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (alarm clone event fd flock meta futex identity : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (getFS getGS : (W64 -> (W64 -> X)) -> (W64 -> X))
+    (setFS setGS links localSocket loopSocket memory options pipe platform poll
+      replace robustGet signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (pid : (W64 -> (W64 -> X)) -> (W64 -> X)) (retire : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (self tid : (W64 -> (W64 -> X)) -> (W64 -> X)) (timer : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (userOk : W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (waitChild : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (tls frame : W64) (x : W64) (P : (W64 -> X) -> Prop)
+    (saved miss : W64 -> (W64 -> X) -> (W64 -> X))
+    (gate : W64 -> ReadTag X) (zero : GateReturns X gate x 0x0)
+    (denied : P (saved frame (miss x (ret (wrap 0x0 0x26))))),
+  P (Plan_linuxCall W64 (W64 -> X) (fun (w : W64) => w) ret (refusalEq X) lt
+    plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+    (fun (base off : W64) (k : W64 -> (W64 -> X)) =>
+      refusalEq X off 0x70 (saved base (k x)) (read64 base off k))
+    write8 write16 write32 store
+    (fun (number : W64) (k : W64 -> (W64 -> X)) => miss number (gate number k))
+    alarm clone event fd flock meta futex identity getFS getGS
+    setFS setGS links localSocket loopSocket memory options pipe platform poll
+    replace robustGet signal request stat storage pid retire self tid timer userOk waitChild tls frame)
+
+theorem syscallRefusal : SyscallRefusalLaw := fun (X : Type) (ret : W64 -> (W64 -> X))
+    (lt : W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X))
+    (plus sat wrap mul band bor bxor shl shr : W64 -> W64 -> W64)
+    (quot rem read8 read16 read32 read64 : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (write8 write16 write32 store : W64 -> W64 -> W64 -> (W64 -> X) -> (W64 -> X))
+    (alarm clone event fd flock meta futex identity : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (getFS getGS : (W64 -> (W64 -> X)) -> (W64 -> X))
+    (setFS setGS links localSocket loopSocket memory options pipe platform poll
+      replace robustGet signal request stat storage : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (pid : (W64 -> (W64 -> X)) -> (W64 -> X)) (retire : W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (self tid : (W64 -> (W64 -> X)) -> (W64 -> X)) (timer : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (userOk : W64 -> W64 -> W64 -> (W64 -> (W64 -> X)) -> (W64 -> X)) (waitChild : W64 -> (W64 -> (W64 -> X)) -> (W64 -> X))
+    (tls frame : W64) (x : W64) (P : (W64 -> X) -> Prop)
+    (saved miss : W64 -> (W64 -> X) -> (W64 -> X))
+    (gate : W64 -> ReadTag X) (zero : GateReturns X gate x 0x0)
+    (denied : P (saved frame (miss x (ret (wrap 0x0 0x26))))) =>
+  # First transport the lookup, keeping tag comparisons abstract.
+  # Resolve all 34 comparisons only once, at the concrete miss tag.
+  let Equal := W64 -> W64 -> (W64 -> X) -> (W64 -> X) -> (W64 -> X);
+  let run := fun (eq : Equal) (g : W64 -> ReadTag X) =>
+    P (Plan_linuxCall W64 (W64 -> X) (fun (w : W64) => w) ret eq lt
+      plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      (fun (base off : W64) (k : W64 -> (W64 -> X)) =>
+        refusalEq X off 0x70 (saved base (k x)) (read64 base off k))
+      write8 write16 write32 store
+      (fun (number : W64) (k : W64 -> (W64 -> X)) => miss number (g number k))
+      alarm clone event fd flock meta futex identity getFS getGS
+      setFS setGS links localSocket loopSocket memory options pipe platform poll
+      replace robustGet signal request stat storage pid retire self tid timer userOk waitChild tls frame);
+  let finish := fun (eq : Equal) (h : run eq gate) => h;
+  let dispatch := fun (eq : Equal) (h : run eq (fun (n : W64) (k : W64 -> (W64 -> X)) => k 0x0)) =>
+    finish eq (zero (fun (lookup : ReadTag X) => run eq (fun (n : W64) => lookup)) h);
+  dispatch (refusalEq X) denied

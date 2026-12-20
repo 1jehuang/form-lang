@@ -479,16 +479,23 @@ class FormKernel(unittest.TestCase):
                 self.assertEqual(native.returncode, 0, native.stderr)
                 self.assertEqual(native.stdout, f'FORM {label} PASS\n'.encode())
                 args = ('legacy',) if name == 'ReturnProbe' else ()
-                self.guest('--file', '/probe', path, '--', '/probe', *args, output=native.stdout)
+                expected = native.stdout
+                if name == 'RouteProbe':
+                    # Do not issue unsupported or tagged syscall numbers on the host.
+                    args, expected = ('guest',), b'FORM CALLS PASS\n'
+                self.guest('--file', '/probe', path, '--', '/probe', *args, output=expected)
 
     def test_page_proof(self):
         """Neither stale ownership nor a wrong merge may replace the checked Pages frame."""
         compiler = machine.ROOT / 'form'
         kernel = machine.ROOT / 'scripts/kernel'
+        # A single host replay took 16 CPU seconds and can exceed 30 wall
+        # seconds during concurrent kernel builds.
+        host_timeout = 60
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             frame = Path(tmp) / 'frame'
             subprocess.run([compiler, '--proof-frame', kernel / 'Pages.form', frame],
-                           cwd=tmp, capture_output=True, check=True, timeout=30)
+                           cwd=tmp, capture_output=True, check=True, timeout=host_timeout)
             expected = frame.read_bytes()
             self.assertTrue(expected)
 
@@ -510,19 +517,20 @@ class FormKernel(unittest.TestCase):
                 bad = src / f'{name}.form'
                 bad.write_bytes(source.replace(old, new))
                 result = subprocess.run([compiler, '--proof-frame', bad, frame], cwd=tmp,
-                                        capture_output=True, timeout=30)
+                                        capture_output=True, timeout=host_timeout)
                 self.assertEqual(result.returncode, 1)
                 self.assertEqual(result.stderr, f'declaration {name} failed type checking\n'.encode())
                 self.assertTrue(frame.read_bytes() == expected, 'host Pages frame clobbered')
                 script += f'if /form --proof-frame /src/{bad.name} frame >&2; then exit 1; fi\n'
             script += '/usr/bin/cat frame\n'
-            # Four checks and a 6 MB v2 frame can exceed the nominal 30 s
-            # guest allowance on TCG. Keep the launcher's 60 s wall limit.
+            # Four checks and a 6 MB frame took 277 s on TCG. Bound this
+            # correctness test separately from test_rejections' limit tests.
+            seconds = 600 if self.backend == '--tcg' else 60
             result = self.execute(self.artifacts / 'form-kernel', self.backend, '--memory', '1024',
-                                  '--ticks', '6000',
+                                  '--ticks', str(100 * seconds), '--wall-ms', str(1000 * seconds),
                                   '--file', '/form', compiler, '--tree', '/src', src,
                                   '--elf', '/usr/bin/cat', '/usr/bin/cat', '--elf', '/bin/sh', '/bin/sh',
-                                  '--', '/bin/sh', '-ec', script, timeout=70)
+                                  '--', '/bin/sh', '-ec', script, timeout=seconds + 10)
             self.assertEqual(result.returncode, 0, result.stderr[-500:])
             for _, name, _, _ in mutations:
                 self.assertIn(f'declaration {name} failed type checking'.encode(), result.stderr)
@@ -914,6 +922,86 @@ class FormApplications(unittest.TestCase):
                 path.write_bytes(raw.replace(old, new))
                 self._assert_repinned_rejected(baseline, declaration)
 
+    def test_syscall_catalog(self):
+        # Form checks the keys and tags. Also catch a renamed binder or a
+        # stale published name, tier, implementation link or handler group.
+        policy = Path(__file__).with_name('SyscallPolicy.form').read_text()
+        rows = re.findall(r'let sys_(\w+) := (core|compat) Gate_K(\d+) Gate_(\w+) ', policy)
+        self.assertEqual(len(rows), 151)
+        self.assertEqual(len({name for name, *_ in rows}), len(rows))
+        self.assertEqual(len({int(key) for _, _, key, _ in rows}), len(rows))
+        self.assertEqual(len({group for _, _, _, group in rows}), 34)
+        self.assertEqual(sum(tier == 'compat' for _, tier, _, _ in rows), 38)
+        dispatcher = Path(__file__).with_name('Linux.form').read_text()
+        forwarded = dict(re.findall(r'(?m)^(\w+):\nresult = call (\w+) frame$', dispatcher))
+        document = machine.ROOT / 'docs/LINUX-SYSCALLS.md'
+        published = []
+        for line in document.read_text().splitlines():
+            if not line.startswith('| ['):
+                continue
+            _, group, core, compat, _, _ = (cell.strip() for cell in line.split('|'))
+            match = re.fullmatch(r'\[(\w+)\]\((\.\./scripts/kernel/\w+\.form)\)', group)
+            self.assertIsNotNone(match, line)
+            tag, source = match[1], document.parent / match[2]
+            self.assertIn(f'if op == Gate_{tag} goto {tag}\n', dispatcher)
+            if tag in forwarded:
+                self.assertIn(f'proc {forwarded[tag]} frame\n', source.read_text(), group)
+            else:
+                self.assertEqual(source.name, 'Linux.form', group)
+            for tier, calls in [('core', core), ('compat', compat)]:
+                if calls == '—':
+                    continue
+                for call in calls.split(', '):
+                    entry = re.fullmatch(r'`(\d+) (\w+)`', call)
+                    self.assertIsNotNone(entry, call)
+                    published.append((entry[2], tier, entry[1], tag))
+        self.assertCountEqual(published, rows)
+
+    def test_syscall_boundary(self):
+        # Give getdents(78) a route, changing even the independent decision
+        # tree to agree. Then try admitting it as a compatibility exception.
+        alias = (
+            ('Routes', '6 21 89 217', '6 21 78 89 217'),
+            ('DispatchLaw', '(b0 fsMeta miss) (b0 fdCall miss)',
+             '(b0 fsMeta statCall) (b0 fdCall miss)'),
+        )
+        add = ('SyscallPolicy', 'let sys_getcwd := core Gate_K79 Gate_fsMeta sys_ftruncate;',
+               'let sys_getdents := compat Gate_K78 Gate_statCall sys_ftruncate;\n'
+               '  let sys_getcwd := core Gate_K79 Gate_fsMeta sys_getdents;')
+        cases = (
+            (b'syscallExact', alias),
+            (b'syscallCompat', (*alias, add)),
+            # Same numbers, counts and tags, different exception set.
+            (b'syscallCompat', (('SyscallPolicy', 'compat Gate_K2 ', 'core Gate_K2 '),
+                                ('SyscallPolicy', 'core Gate_K257 ', 'compat Gate_K257 '))),
+            (b'syscallCompat', (('SyscallPolicy', 'compat Gate_K270 ', 'core Gate_K270 '),
+                                ('SyscallPolicy', 'core Gate_K271 ', 'compat Gate_K271 '))),
+            (b'syscallExact', (('SyscallPolicy', 'Gate_K2 Gate_fdCall', 'Gate_K2 Gate_statCall'),)),
+            (b'syscallExact', (('SyscallPolicy', 'Gate_K1 Gate_fdCall', 'Gate_K0 Gate_fdCall'),)),
+            (b'syscallRange', (('LinuxFlow', 'lt key (lit 0x200)', 'lt key (lit 0x201)'),)),
+            (b'syscallTable', (('LinuxFlow', 'sat b (lit 0x30)', 'sat b (lit 0x31)'),)),
+            (b'syscallTable', (('LinuxFlow', 'read8 (plus table key)', 'read8 table'),)),
+            # Change the implementation and its source-matched plan together.
+            (b'syscallRefusal', (('Linux', 'op = call Gate n', 'op = call Gate 39'),
+                                 ('LinuxFlow', 'gate number (fun (tag : V)', 'gate (lit 0x27) (fun (tag : V)'))),
+            (b'syscallRefusal', (('Linux', '0 -% 38', '0 -% 22'),
+                                 ('LinuxFlow', 'fail (lit 0x26)', 'fail (lit 0x16)'))),
+            (b'syscallRefusal', (('Linux', 'n = load64 frame Frame_rax', 'n = load64 frame Frame_rdi'),
+                                 ('LinuxFlow', 'read64 frame (lit 0x70)', 'read64 frame (lit 0x48)'))),
+        )
+        baseline = self._valid_frame('Linux')
+        for law, changes in cases:
+            with self.subTest(law=law, changes=changes):
+                for module, old, new in changes:
+                    path = self.cwd / (module + '.form')
+                    text = path.read_text()
+                    self.assertEqual(text.count(old), 1)
+                    path.write_text(text.replace(old, new))
+                self._assert_repinned_rejected(baseline, law)
+            for module in {'Architecture', *(name for name, _, _ in changes)}:
+                path = self.cwd / (module + '.form')
+                shutil.copyfile(Path(__file__).with_name(path.name), path)
+
     def test_task_and_signal_frames_require_flow(self):
         self._check_flows('Task', [
             (b'taskFrame', b'0x202 Frame_flags', b'0x2 Frame_flags'),
@@ -940,6 +1028,8 @@ class FormApplications(unittest.TestCase):
         cases = [
             ('Entry', lambda raw: raw.replace(marker, b'system\n', 1), b'required system architecture'),
             ('Frame', lambda raw: raw + b'# stale import\n', b'architecture source closure differs'),
+            ('SyscallPolicy', lambda raw: None, b'expected a regular sibling module'),
+            ('SyscallRefusal', lambda raw: raw + b'# stale law\n', b'architecture source closure differs'),
             ('Architecture', lambda raw: raw + b'law Extra : True\n', b'architecture profile or pin'),
         ]
         for stem, mutate, diagnostic in cases:
@@ -953,7 +1043,10 @@ class FormApplications(unittest.TestCase):
                 original = target.read_bytes()
                 changed = mutate(original)
                 self.assertNotEqual(changed, original)
-                target.write_bytes(changed)
+                if changed is None:
+                    target.unlink()
+                else:
+                    target.write_bytes(changed)
                 image = work / 'form-kernel.elf'
                 if stem != 'Entry':
                     image.write_bytes(b'prior image')

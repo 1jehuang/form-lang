@@ -1,14 +1,19 @@
 import Routes
 
 system
-# Static x86-64 guest. Only the fixed success write and exit enter Linux.
+# Static x86-64 guest. Default host run uses only write and exit.
 space expected 512
 space msg 16
+space pollfd 8
+space zeroTimeout 16
 string passed "FORM ROUTE PASS"
+string live "FORM CALLS PASS"
+string guest "guest"
 
 machine .text
 machine .globl _start
 machine _start:
+machine mov %rsp, %rdi
 machine call probe
 machine mov %eax, %edi
 machine mov $60, %eax
@@ -23,7 +28,29 @@ machine mov $16, %edx
 machine syscall
 machine ret
 
-proc probe
+# Invalid fd/device, null pointers and zero lengths.
+machine fk_1_query:
+machine mov %rdi, %rax
+machine mov $-1, %rdi
+machine xor %esi, %esi
+machine xor %edx, %edx
+machine xor %r10d, %r10d
+machine xor %r8d, %r8d
+machine xor %r9d, %r9d
+machine syscall
+machine ret
+
+# ppoll(pollfd, 1, zeroTimeout, NULL, 8) in the guest only.
+machine fk_2_ready:
+machine mov %rsi, %rdx
+machine mov $1, %esi
+machine xor %r10d, %r10d
+machine mov $8, %r8d
+machine mov $271, %eax
+machine syscall
+machine ret
+
+proc probe stack
 local p n want r key src word
 # Frozen linuxCall ABI (de2e14ac). BSS leaves every unlisted key at Miss.
 p = addr expected
@@ -246,7 +273,58 @@ if r != 0 goto fail
 r = call Gate 0xffffffffffffffff
 if r != 0 goto fail
 
+# Only /probe guest exercises the actual kernel dispatch boundary.
 src = addr passed
+n = load64 stack
+if n == 1 goto report
+if n != 2 goto fail
+p = load64 stack 16
+src = addr guest
+compare:
+word = load8 src
+r = load8 p
+if r != word goto fail
+p = p + 1
+src = src + 1
+if word != 0 goto compare
+r = call query 39
+if r == 0 goto fail
+if r > 0x7fffffff goto fail
+# fd 1 is writable. Check the requested POLLOUT and the returned revents.
+p = addr pollfd
+store64 p 0x400000001
+src = addr zeroTimeout
+r = call ready p src
+if r != 1 goto fail
+word = load64 p
+if word != 0x4000400000001 goto fail
+want = 0 -% 38
+# Unlisted legacy getdents and ustat, and unselected splice, clone3 and openat2.
+r = call query 78
+if r != want goto fail
+r = call query 136
+if r != want goto fail
+r = call query 275
+if r != want goto fail
+r = call query 435
+if r != want goto fail
+r = call query 437
+if r != want goto fail
+# Table edges, tagged aliases of getpid, and the largest possible number.
+r = call query 511
+if r != want goto fail
+r = call query 512
+if r != want goto fail
+r = call query 0x40000027
+if r != want goto fail
+r = call query 0x100000027
+if r != want goto fail
+r = call query 0x8000000000000027
+if r != want goto fail
+r = call query 0xffffffffffffffff
+if r != want goto fail
+src = addr live
+report:
 p = addr msg
 word = load64 src
 store64 p word

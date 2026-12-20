@@ -1,0 +1,242 @@
+import DispatchLaw
+
+# Enumerate both choices of an unsplit bit, or just the selected branch.
+def BitChoices (X : Type1) : Type2 := (Gate_Bit -> X -> X) -> X -> X
+def allBits (X : Type1) (next : Gate_Bit -> X -> X) (acc : X) : X := next Gate_Hi (next Gate_Lo acc)
+def fixBit (X : Type1) (b : Gate_Bit) (next : Gate_Bit -> X -> X) : X -> X := next b
+
+def SyscallStep (X : Type1) : Type3 := Gate_Key -> Gate_Tag -> X -> X
+def Visit (X : Type1) : Type2 :=
+  BitChoices X -> BitChoices X -> BitChoices X -> BitChoices X -> BitChoices X ->
+  BitChoices X -> BitChoices X -> BitChoices X -> BitChoices X -> X -> X
+
+# A leaf can cover a range: enumerate every low bit the tree did not split.
+def visitHit (X : Type1) (step : SyscallStep X) (g : Gate_Tag)
+    (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (acc : X) : X :=
+  c8 (fun (b8 : Gate_Bit) => c7 (fun (b7 : Gate_Bit) => c6 (fun (b6 : Gate_Bit) =>
+  c5 (fun (b5 : Gate_Bit) => c4 (fun (b4 : Gate_Bit) => c3 (fun (b3 : Gate_Bit) =>
+  c2 (fun (b2 : Gate_Bit) => c1 (fun (b1 : Gate_Bit) => c0 (fun (b0 : Gate_Bit) =>
+    step (Gate_Pack b0 b1 b2 b3 b4 b5 b6 b7 b8) g))))))))) acc
+
+# Visit the same tree that DispatchLaw equates to Gate at every input.
+# Each split fixes just its own bit, low child first. A miss contributes
+# nothing; each other leaf contributes its generated handler tag.
+def syscallRoutes (X : Type1) (step : SyscallStep X) (z : X) : X :=
+  let h := fixBit X Gate_Hi;
+  let l := fixBit X Gate_Lo;
+  let all := allBits X;
+  let hit := visitHit X step;
+  DispatchMap.{2} (Visit X)
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi h c1 c2 c3 c4 c5 c6 c7 c8 (lo l c1 c2 c3 c4 c5 c6 c7 c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 h c2 c3 c4 c5 c6 c7 c8 (lo c0 l c2 c3 c4 c5 c6 c7 c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 c1 h c3 c4 c5 c6 c7 c8 (lo c0 c1 l c3 c4 c5 c6 c7 c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 c1 c2 h c4 c5 c6 c7 c8 (lo c0 c1 c2 l c4 c5 c6 c7 c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 c1 c2 c3 h c5 c6 c7 c8 (lo c0 c1 c2 c3 l c5 c6 c7 c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 c1 c2 c3 c4 h c6 c7 c8 (lo c0 c1 c2 c3 c4 l c6 c7 c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 c1 c2 c3 c4 c5 h c7 c8 (lo c0 c1 c2 c3 c4 c5 l c7 c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 c1 c2 c3 c4 c5 c6 h c8 (lo c0 c1 c2 c3 c4 c5 c6 l c8 v))
+    (fun (hi lo : Visit X) (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) =>
+      hi c0 c1 c2 c3 c4 c5 c6 c7 h (lo c0 c1 c2 c3 c4 c5 c6 c7 l v))
+    (fun (c0 c1 c2 c3 c4 c5 c6 c7 c8 : BitChoices X) (v : X) => v)
+    (hit Gate_pid) (hit Gate_tid) (hit Gate_fdCall) (hit Gate_exit)
+    (hit Gate_localCall) (hit Gate_signalRequest) (hit Gate_robustGet) (hit Gate_flockCall)
+    (hit Gate_signalCall) (hit Gate_pollCall) (hit Gate_pipeCall) (hit Gate_eventCall)
+    (hit Gate_pause) (hit Gate_alarmCall) (hit Gate_futexCall) (hit Gate_cloneCall)
+    (hit Gate_replaceCall) (hit Gate_waitCall) (hit Gate_memCall) (hit Gate_statCall)
+    (hit Gate_links) (hit Gate_fsMeta) (hit Gate_platformCall) (hit Gate_arch)
+    (hit Gate_tidAddress) (hit Gate_robustList) (hit Gate_yield) (hit Gate_parent)
+    (hit Gate_caller) (hit Gate_storageCall) (hit Gate_identityCall) (hit Gate_timerCall)
+    (hit Gate_loopCall) (hit Gate_optionCall)
+    all all all all all all all all all z
+
+# Positive list. core: selected interface for new clients. compat: frozen
+# exceptions for existing binaries. These are routes, not flag contracts.
+def syscallPolicy (X : Type1) (core compat : SyscallStep X) (start : X) : X :=
+  let sys_read := core Gate_K0 Gate_fdCall start;
+  let sys_write := core Gate_K1 Gate_fdCall sys_read;
+  let sys_open := compat Gate_K2 Gate_fdCall sys_write;
+  let sys_close := core Gate_K3 Gate_fdCall sys_open;
+  let sys_stat := compat Gate_K4 Gate_statCall sys_close;
+  let sys_fstat := core Gate_K5 Gate_statCall sys_stat;
+  let sys_lstat := compat Gate_K6 Gate_statCall sys_fstat;
+  let sys_poll := compat Gate_K7 Gate_pollCall sys_lstat;
+  let sys_lseek := core Gate_K8 Gate_fdCall sys_poll;
+  let sys_mmap := core Gate_K9 Gate_memCall sys_lseek;
+  let sys_mprotect := core Gate_K10 Gate_memCall sys_mmap;
+  let sys_munmap := core Gate_K11 Gate_memCall sys_mprotect;
+  let sys_brk := compat Gate_K12 Gate_memCall sys_munmap;
+  let sys_rt_sigaction := core Gate_K13 Gate_signalCall sys_brk;
+  let sys_rt_sigprocmask := core Gate_K14 Gate_signalCall sys_rt_sigaction;
+  let sys_rt_sigreturn := core Gate_K15 Gate_signalRequest sys_rt_sigprocmask;
+  let sys_ioctl := core Gate_K16 Gate_fdCall sys_rt_sigreturn;
+  let sys_pread64 := core Gate_K17 Gate_fdCall sys_ioctl;
+  let sys_pwrite64 := core Gate_K18 Gate_fdCall sys_pread64;
+  let sys_readv := core Gate_K19 Gate_fdCall sys_pwrite64;
+  let sys_writev := core Gate_K20 Gate_fdCall sys_readv;
+  let sys_access := compat Gate_K21 Gate_statCall sys_writev;
+  let sys_pipe := compat Gate_K22 Gate_pipeCall sys_access;
+  let sys_select := compat Gate_K23 Gate_pollCall sys_pipe;
+  let sys_sched_yield := core Gate_K24 Gate_yield sys_select;
+  let sys_mremap := core Gate_K25 Gate_memCall sys_sched_yield;
+  let sys_madvise := core Gate_K28 Gate_memCall sys_mremap;
+  let sys_dup := core Gate_K32 Gate_fdCall sys_madvise;
+  let sys_dup2 := compat Gate_K33 Gate_fdCall sys_dup;
+  let sys_pause := compat Gate_K34 Gate_pause sys_dup2;
+  let sys_nanosleep := compat Gate_K35 Gate_futexCall sys_pause;
+  let sys_getitimer := compat Gate_K36 Gate_alarmCall sys_nanosleep;
+  let sys_alarm := compat Gate_K37 Gate_alarmCall sys_getitimer;
+  let sys_setitimer := compat Gate_K38 Gate_alarmCall sys_alarm;
+  let sys_getpid := core Gate_K39 Gate_pid sys_setitimer;
+  let sys_socket := core Gate_K41 Gate_loopCall sys_getpid;
+  let sys_connect := core Gate_K42 Gate_loopCall sys_socket;
+  let sys_accept := compat Gate_K43 Gate_loopCall sys_connect;
+  let sys_sendto := core Gate_K44 Gate_localCall sys_accept;
+  let sys_recvfrom := core Gate_K45 Gate_localCall sys_sendto;
+  let sys_shutdown := core Gate_K48 Gate_localCall sys_recvfrom;
+  let sys_bind := core Gate_K49 Gate_loopCall sys_shutdown;
+  let sys_listen := core Gate_K50 Gate_loopCall sys_bind;
+  let sys_getsockname := core Gate_K51 Gate_loopCall sys_listen;
+  let sys_getpeername := core Gate_K52 Gate_loopCall sys_getsockname;
+  let sys_socketpair := core Gate_K53 Gate_localCall sys_getpeername;
+  let sys_setsockopt := core Gate_K54 Gate_optionCall sys_socketpair;
+  let sys_getsockopt := core Gate_K55 Gate_optionCall sys_setsockopt;
+  let sys_clone := core Gate_K56 Gate_cloneCall sys_getsockopt;
+  let sys_fork := compat Gate_K57 Gate_cloneCall sys_clone;
+  let sys_vfork := compat Gate_K58 Gate_cloneCall sys_fork;
+  let sys_execve := core Gate_K59 Gate_replaceCall sys_vfork;
+  let sys_exit := core Gate_K60 Gate_exit sys_execve;
+  let sys_wait4 := compat Gate_K61 Gate_waitCall sys_exit;
+  let sys_kill := core Gate_K62 Gate_signalRequest sys_wait4;
+  let sys_uname := core Gate_K63 Gate_platformCall sys_kill;
+  let sys_fcntl := core Gate_K72 Gate_fdCall sys_uname;
+  let sys_flock := core Gate_K73 Gate_flockCall sys_fcntl;
+  let sys_fsync := core Gate_K74 Gate_fdCall sys_flock;
+  let sys_fdatasync := core Gate_K75 Gate_fdCall sys_fsync;
+  let sys_ftruncate := core Gate_K77 Gate_fdCall sys_fdatasync;
+  let sys_getcwd := core Gate_K79 Gate_fsMeta sys_ftruncate;
+  let sys_chdir := core Gate_K80 Gate_fsMeta sys_getcwd;
+  let sys_fchdir := core Gate_K81 Gate_fsMeta sys_chdir;
+  let sys_rename := compat Gate_K82 Gate_fsMeta sys_fchdir;
+  let sys_mkdir := compat Gate_K83 Gate_fsMeta sys_rename;
+  let sys_rmdir := compat Gate_K84 Gate_fsMeta sys_mkdir;
+  let sys_creat := compat Gate_K85 Gate_fdCall sys_rmdir;
+  let sys_unlink := compat Gate_K87 Gate_fsMeta sys_creat;
+  let sys_symlink := compat Gate_K88 Gate_links sys_unlink;
+  let sys_readlink := compat Gate_K89 Gate_statCall sys_symlink;
+  let sys_chmod := compat Gate_K90 Gate_fdCall sys_readlink;
+  let sys_fchmod := core Gate_K91 Gate_fdCall sys_chmod;
+  let sys_umask := core Gate_K95 Gate_fsMeta sys_fchmod;
+  let sys_gettimeofday := compat Gate_K96 Gate_platformCall sys_umask;
+  let sys_getrlimit := compat Gate_K97 Gate_platformCall sys_gettimeofday;
+  let sys_getrusage := core Gate_K98 Gate_platformCall sys_getrlimit;
+  let sys_sysinfo := core Gate_K99 Gate_platformCall sys_getrusage;
+  let sys_times := compat Gate_K100 Gate_platformCall sys_sysinfo;
+  let sys_getuid := core Gate_K102 Gate_caller sys_times;
+  let sys_getgid := core Gate_K104 Gate_caller sys_getuid;
+  let sys_geteuid := core Gate_K107 Gate_caller sys_getgid;
+  let sys_getegid := core Gate_K108 Gate_caller sys_geteuid;
+  let sys_setpgid := core Gate_K109 Gate_identityCall sys_getegid;
+  let sys_getppid := core Gate_K110 Gate_parent sys_setpgid;
+  let sys_getpgrp := compat Gate_K111 Gate_identityCall sys_getppid;
+  let sys_setsid := core Gate_K112 Gate_identityCall sys_getpgrp;
+  let sys_getgroups := core Gate_K115 Gate_identityCall sys_setsid;
+  let sys_getresuid := core Gate_K118 Gate_identityCall sys_getgroups;
+  let sys_getresgid := core Gate_K120 Gate_identityCall sys_getresuid;
+  let sys_getpgid := core Gate_K121 Gate_identityCall sys_getresgid;
+  let sys_getsid := core Gate_K124 Gate_identityCall sys_getpgid;
+  let sys_rt_sigpending := core Gate_K127 Gate_signalCall sys_getsid;
+  let sys_sigaltstack := core Gate_K131 Gate_signalCall sys_rt_sigpending;
+  let sys_statfs := core Gate_K137 Gate_storageCall sys_sigaltstack;
+  let sys_fstatfs := core Gate_K138 Gate_storageCall sys_statfs;
+  let sys_getpriority := core Gate_K140 Gate_identityCall sys_fstatfs;
+  let sys_sched_getparam := core Gate_K143 Gate_identityCall sys_getpriority;
+  let sys_sched_getscheduler := core Gate_K145 Gate_identityCall sys_sched_getparam;
+  let sys_sched_get_priority_max := core Gate_K146 Gate_identityCall sys_sched_getscheduler;
+  let sys_sched_get_priority_min := core Gate_K147 Gate_identityCall sys_sched_get_priority_max;
+  let sys_sched_rr_get_interval := core Gate_K148 Gate_identityCall sys_sched_get_priority_min;
+  let sys_prctl := core Gate_K157 Gate_identityCall sys_sched_rr_get_interval;
+  let sys_arch_prctl := core Gate_K158 Gate_arch sys_prctl;
+  let sys_gettid := core Gate_K186 Gate_tid sys_arch_prctl;
+  let sys_tkill := compat Gate_K200 Gate_signalRequest sys_gettid;
+  let sys_time := compat Gate_K201 Gate_platformCall sys_tkill;
+  let sys_futex := core Gate_K202 Gate_futexCall sys_time;
+  let sys_sched_getaffinity := core Gate_K204 Gate_platformCall sys_futex;
+  let sys_epoll_create := compat Gate_K213 Gate_eventCall sys_sched_getaffinity;
+  let sys_getdents64 := core Gate_K217 Gate_statCall sys_epoll_create;
+  let sys_set_tid_address := core Gate_K218 Gate_tidAddress sys_getdents64;
+  let sys_clock_gettime := core Gate_K228 Gate_platformCall sys_set_tid_address;
+  let sys_clock_getres := core Gate_K229 Gate_platformCall sys_clock_gettime;
+  let sys_clock_nanosleep := core Gate_K230 Gate_futexCall sys_clock_getres;
+  let sys_exit_group := core Gate_K231 Gate_exit sys_clock_nanosleep;
+  let sys_epoll_wait := compat Gate_K232 Gate_eventCall sys_exit_group;
+  let sys_epoll_ctl := core Gate_K233 Gate_eventCall sys_epoll_wait;
+  let sys_tgkill := core Gate_K234 Gate_signalRequest sys_epoll_ctl;
+  let sys_waitid := core Gate_K247 Gate_waitCall sys_tgkill;
+  let sys_openat := core Gate_K257 Gate_fdCall sys_waitid;
+  let sys_mkdirat := core Gate_K258 Gate_fsMeta sys_openat;
+  let sys_newfstatat := core Gate_K262 Gate_statCall sys_mkdirat;
+  let sys_unlinkat := core Gate_K263 Gate_fsMeta sys_newfstatat;
+  let sys_renameat := compat Gate_K264 Gate_fsMeta sys_unlinkat;
+  let sys_symlinkat := core Gate_K266 Gate_links sys_renameat;
+  let sys_readlinkat := core Gate_K267 Gate_statCall sys_symlinkat;
+  let sys_fchmodat := core Gate_K268 Gate_fdCall sys_readlinkat;
+  let sys_faccessat := compat Gate_K269 Gate_statCall sys_fchmodat;
+  # Both select variants use the old fd-set path. Prefer ppoll for new code.
+  let sys_pselect6 := compat Gate_K270 Gate_pollCall sys_faccessat;
+  let sys_ppoll := core Gate_K271 Gate_pollCall sys_pselect6;
+  let sys_set_robust_list := core Gate_K273 Gate_robustList sys_ppoll;
+  let sys_get_robust_list := core Gate_K274 Gate_robustGet sys_set_robust_list;
+  let sys_epoll_pwait := core Gate_K281 Gate_eventCall sys_get_robust_list;
+  let sys_timerfd_create := core Gate_K283 Gate_timerCall sys_epoll_pwait;
+  let sys_eventfd := compat Gate_K284 Gate_eventCall sys_timerfd_create;
+  let sys_timerfd_settime := core Gate_K286 Gate_timerCall sys_eventfd;
+  let sys_timerfd_gettime := core Gate_K287 Gate_timerCall sys_timerfd_settime;
+  let sys_accept4 := core Gate_K288 Gate_loopCall sys_timerfd_gettime;
+  let sys_eventfd2 := core Gate_K290 Gate_eventCall sys_accept4;
+  let sys_epoll_create1 := core Gate_K291 Gate_eventCall sys_eventfd2;
+  let sys_dup3 := core Gate_K292 Gate_fdCall sys_epoll_create1;
+  let sys_pipe2 := core Gate_K293 Gate_pipeCall sys_dup3;
+  let sys_prlimit64 := core Gate_K302 Gate_platformCall sys_pipe2;
+  let sys_getcpu := core Gate_K309 Gate_platformCall sys_prlimit64;
+  let sys_renameat2 := core Gate_K316 Gate_fsMeta sys_getcpu;
+  let sys_getrandom := core Gate_K318 Gate_platformCall sys_renameat2;
+  let sys_copy_file_range := core Gate_K326 Gate_storageCall sys_getrandom;
+  let sys_statx := core Gate_K332 Gate_statCall sys_copy_file_range;
+  let sys_close_range := core Gate_K436 Gate_fdCall sys_statx;
+  let sys_faccessat2 := core Gate_K439 Gate_statCall sys_close_range;
+  sys_faccessat2
+
+# An arbitrary observer sees the very same keys, tags, order and multiplicity.
+def SyscallExact : Prop := forall (X : Type1) (step : SyscallStep X) (z : X) (P : X -> Prop),
+  P (syscallRoutes X step z) -> P (syscallPolicy X step step z)
+
+theorem syscallExact : SyscallExact :=
+  fun (X : Type1) (step : SyscallStep X) (z : X) (P : X -> Prop) (h : P (syscallRoutes X step z)) => h
+
+# Independently frozen exception keys. Adding an alias or silently
+# promoting a compatibility route requires changing this contract too.
+def compatKeys (X : Type1) (step : Gate_Key -> X -> X) (z : X) : X :=
+  let to12 := step Gate_K12 (step Gate_K7 (step Gate_K6 (step Gate_K4 (step Gate_K2 z))));
+  let to34 := step Gate_K34 (step Gate_K33 (step Gate_K23 (step Gate_K22 (step Gate_K21 to12))));
+  let to43 := step Gate_K43 (step Gate_K38 (step Gate_K37 (step Gate_K36 (step Gate_K35 to34))));
+  let to83 := step Gate_K83 (step Gate_K82 (step Gate_K61 (step Gate_K58 (step Gate_K57 to43))));
+  let to89 := step Gate_K89 (step Gate_K88 (step Gate_K87 (step Gate_K85 (step Gate_K84 to83))));
+  let to111 := step Gate_K111 (step Gate_K100 (step Gate_K97 (step Gate_K96 (step Gate_K90 to89))));
+  let to264 := step Gate_K264 (step Gate_K232 (step Gate_K213 (step Gate_K201 (step Gate_K200 to111))));
+  step Gate_K284 (step Gate_K270 (step Gate_K269 to264))
+
+def SyscallCompat : Prop := forall (X : Type1) (step : Gate_Key -> X -> X) (z : X) (P : X -> Prop),
+  P (compatKeys X step z) ->
+  P (syscallPolicy X (fun (k : Gate_Key) (t : Gate_Tag) (a : X) => a)
+                     (fun (k : Gate_Key) (t : Gate_Tag) => step k) z)
+
+theorem syscallCompat : SyscallCompat :=
+  fun (X : Type1) (step : Gate_Key -> X -> X) (z : X) (P : X -> Prop) (h : P (compatKeys X step z)) => h

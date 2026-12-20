@@ -202,7 +202,7 @@ FORM
     cd "$work"
     # Frozen v2 closure, not inferred from the candidate or refreshed by
     # the publisher. No source or byte quotation is performed in shell.
-    architecture='2:4f48112feddee2ec0748e32dfe978f6b2f977b8c35078e437083a2b84f2fb727 BindAssembly BindBudget BindCharge BindClaim BindConstants BindEntry BindFiles BindFixed BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindInput BindJobs BindJoin BindLayout BindLedger BindLog BindLower BindMain BindMatch BindPage BindPieces BindPositions BindPublish BindRates BindReceipts BindRetain BindRules BindSheet BindSource BindSpan BindStatement BindStatic BindSurface BindText BindTid BindWitness BindHost'
+    architecture='2:433c4b1bf4dcee5828db3ca5d55ac94890d952b5f1e6a185cae340acde962e4b BindAssembly BindBudget BindCharge BindClaim BindConstants BindEntry BindFiles BindFixed BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindInput BindJobs BindJoin BindLayout BindLedger BindLog BindLower BindMain BindMatch BindPage BindPieces BindPositions BindPublish BindRates BindReceipts BindRetain BindRules BindSheet BindSource BindSpan BindStatement BindStatic BindSurface BindText BindTid BindWitness BindHost'
     compile_binder() {
       local mod=$1
       if ! "$form" --assembly --architecture "$architecture" "$mod.form" "$mod.s" >"$mod.log" 2>&1; then

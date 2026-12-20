@@ -77,9 +77,11 @@ frequency or arguments. The strict v2 profile also requires:
   [loop plan](../scripts/kernel/AdapterFlow.form) for `kPuts` at `again`
   passes a nonzero byte to `putByte` and resumes at `p + 1`, not `p + 2`.
   This checks one step, not handler behavior, pointer safety or termination.
-* 94 named laws with required types. Six of these constrain branches in
-  the actual procedure plans: ELF loader recursion, page-table descent,
-  write denial, nested event probes, the scheduler sweep and timer expiry.
+* 99 named laws with required types. These include the exact syscall
+  catalog and compatibility subset. Laws about branches in the actual
+  procedure plans cover syscall lookup and refusal, ELF loader recursion,
+  page-table descent, write denial, nested event probes, the scheduler
+  sweep and timer expiry.
   They quantify over handlers satisfying explicit branch, read or effect
   contracts. These local laws do not imply a global recursion bound,
   fairness or process isolation. An unrelated true theorem does not suffice.
@@ -341,9 +343,10 @@ is permission to read its bytes.
 [Entry](../scripts/kernel/Entry.form) sets up paging, interrupts and the
 privilege transition. [Linux](../scripts/kernel/Linux.form) uses one
 [dispatch declaration](../scripts/kernel/Routes.form) to route 151 x86-64
-syscall numbers to 34 handler groups. This counts **routes**, not complete
-semantics for every flag.
-Unknown numbers return `ENOSYS`. The guest implements processes, threads,
+syscall numbers to 34 handler groups. The [syscall policy](LINUX-SYSCALLS.md)
+lists 113 core and 38 compatibility-only **routes**, not complete semantics
+for every flag. Unknown numbers return raw `-ENOSYS` (`-38`).
+The guest implements processes, threads,
 pipes, signals, poll/epoll, futexes, private mappings, a temporary filesystem,
 local sockets and IPv4 loopback. It has 64 task slots, 256 descriptors per
 table and a 64 MiB writable-file limit. CPU timers sample user execution,
@@ -398,12 +401,16 @@ just this case with KVM and an installed `~/.local/bin/jcode`:
 The [dispatch compiler](FORM-LANGUAGE.md#dispatch-by-numeric-key) produces a
 bounded 512-entry lookup and a logical classifier from the same declaration.
 [RouteLaw](../scripts/kernel/RouteLaw.form) proves uniqueness of the number
-and tag for each key. [The replay test](../scripts/test-term-replay.py)
-checks all 512 number/tag pairs against the frozen
-[RouteProbe](../scripts/kernel/RouteProbe.form) table in Form and Lean,
-including unmapped numbers. The guest runs that probe against the executable
-classifier and also tests out-of-range words. These checks can catch drift;
-they are not a proof that the emitted table or handler code refines the model.
+and tag for each key. [SyscallPolicy](../scripts/kernel/SyscallPolicy.form)
+checks the ordered key/tag inventory of the same tree that `DispatchLaw`
+equates with the classifier, then independently fixes the compatibility keys.
+[SyscallRefusal](../scripts/kernel/SyscallRefusal.form) connects the zero
+lookup result to the caller's error path under explicit read, comparison
+and arithmetic assumptions. [RouteProbe](../scripts/kernel/RouteProbe.form)
+checks all 512 slots against an independent table and tries out-of-range
+words. In guest mode it also issues real syscalls, checking `getpid`,
+`ppoll` and exact refusal of unlisted, x32 and high-bit numbers. These runs are
+regressions, not a proof of the semantics of every handler.
 
 For page tables, the [bit ranges](../scripts/kernel/Pte.form) determine the
 [masks](../scripts/kernel/PageMasks.form). The [page walker](../scripts/kernel/Pages.form)
