@@ -1,0 +1,40 @@
+import DiagramData
+
+# Keep original node indices throughout. Only a non-self edge whose source
+# is still pending can block its target. Collect targets once per pass.
+def drkReady (es : List DEdge) (xs : List Nat) : Nat -> Bit :=
+  let live := fun (e : DEdge) => andB (notB (beq (dSource e) (dTarget e))) (elem Nat beq (dSource e) xs);
+  let blocked := map DEdge Nat dTarget (filter DEdge live es);
+  fun (i : Nat) => notB (elem Nat beq i blocked)
+
+# With no source, prefer a cycle entry reached from a placed node. A
+# dangling source is not a placed node. Break ties by declaration order.
+def drkBreak (g : DGraph) (first : Nat) (xs : List Nat) : Nat :=
+  let placed := fun (e : DEdge) => andB (leb (succ (dSource e)) (length DNode (dNodes g)))
+    (notB (elem Nat beq (dSource e) xs));
+  let reached := map DEdge Nat dTarget (filter DEdge placed (dEdges g));
+  dGet Nat first (filter Nat (fun (i : Nat) => elem Nat beq i reached) xs) zero
+
+def drkOther (p : Nat -> Bit) (x : Nat) : Bit := notB (p x)
+def drkSplit (p : Nat -> Bit) (xs : List Nat) : Prod (List Nat) (List Nat) :=
+  pair (List Nat) (List Nat) (filter Nat p xs) (filter Nat (drkOther p) xs)
+
+def drkRound (g : DGraph) (x : Nat) (tail : List Nat) : Prod (List Nat) (List Nat) :=
+  let xs := consL Nat x tail;
+  let step := drkSplit (drkReady (dEdges g) xs) xs;
+  pick (Prod (List Nat) (List Nat)) (dNull Nat (fst (List Nat) (List Nat) step))
+    (drkSplit (beq (drkBreak g x xs)) xs) step
+
+# One call per rank, including after a breaker. The residual graph is
+# reconsidered from scratch, so a breaker can release several successors.
+def drkLoop (g : DGraph) : Nat -> List Nat -> List (List Nat) :=
+  natRec (fun (n : Nat) => List Nat -> List (List Nat)) (fun (xs : List Nat) => nilL (List Nat))
+    (fun (n : Nat) (r : List Nat -> List (List Nat)) =>
+      lrec Nat (fun (xs : List Nat) => List (List Nat)) (nilL (List Nat))
+        (fun (x : Nat) (tail : List Nat) (u : List (List Nat)) =>
+          let step := drkRound g x tail;
+          consL (List Nat) (fst (List Nat) (List Nat) step) (r (snd (List Nat) (List Nat) step))))
+
+def dLayers (g : DGraph) : List (List Nat) :=
+  let xs := dIndices DNode (dNodes g);
+  drkLoop g (length Nat xs) xs
