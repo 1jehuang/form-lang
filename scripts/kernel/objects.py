@@ -63,8 +63,7 @@ def references(directory, leaves):
         # Form-proved invokeBytes (X64InvokeBytes.form: invoke_bytes = encodeAll ivProg).
         (ref / 'invoke.o').write_bytes(elf_obj('form_invoke', invoke_ref.read()[0]))
     if 'Dispatch' in leaves:
-        # Ported pin dispatchBytes (X64DispatchExpected.form). OPEN: its encodeAll
-        # link (Lean `encoded`) is not yet proved in Form.
+        # Form-proved dispatchBytes (X64DispatchBytes.form: disp_bytes = encodeAll dispProg).
         (ref / 'dispatch.o').write_bytes(elf_obj('form_dispatch', literal_bytes(DISPATCH, 'dispatchBytes')))
     # Form-proved byte values (X64CarveBytes carve_encodeAll, X64ReadyBytes
     # ready_encodeAll: encoder image of the lowered program).
