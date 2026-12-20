@@ -8,9 +8,12 @@ import KServiceSession
 # Deviations:
 # - Stronger: stated for any call relation C refining `dispatch vm` (CRef),
 #   not only the KTrace engine instance.
-# - NON-PORT (OPEN, funext): Lean's `u = t` / `v = u` bank equalities are
-#   pointwise (forall j, ...) here, and the replay theorems take `Ext s`
-#   (banks respect value equality on N), as in KServiceLedger.
+# - Lean's `u = t` / `v = u` bank equalities are exact `Eq (N -> Acc)`,
+#   proved with the kernel funext axiom (Ext.form) in kq_denied, so
+#   run_stale_after and run_no_replay are allowlisted in
+#   scripts/form-axiom-allow.tsv. Lean uses the same axiom. The replay
+#   theorems take `Ext s` (banks respect value equality on N), a
+#   representation precondition as in KServiceLedger.
 
 # ---------------------------------------------------------------------------
 # Append, length, take and drop.
@@ -93,17 +96,17 @@ theorem run_split_append (C : Acc -> Req -> RA -> Prop) (ys : SFL) : forall (xs 
 
 # ---------------------------------------------------------------------------
 # Denied transports along equal banks and yields the Lean conclusion.
-def RejU : Resp -> (N -> Acc) -> (N -> Acc) -> Prop := fun (r : Resp) (u t : N -> Acc) => And (Eq Resp r rejected) (forall (j : N), Eq Acc (u j) (t j))
+def RejU : Resp -> (N -> Acc) -> (N -> Acc) -> Prop := fun (r : Resp) (u t : N -> Acc) => And (Eq Resp r rejected) (Eq (N -> Acc) u t)
 theorem kq_denied (vm : N -> BS -> ON) (b t : N -> Acc) (q : Req) (r : Resp) (u : N -> Acc) (eb : Eq (N -> Acc) t b) (d : Denied vm b q)
     (e : Eq RBk (rbk r u) (applyOne vm t q)) : RejU r u t :=
   @eq_subst (N -> Acc) b t (fun (z : N -> Acc) => Eq RBk (rbk r u) (applyOne vm z q) -> RejU r u z) (@eq_symm (N -> Acc) t b eb)
     (fun (e2 : Eq RBk (rbk r u) (applyOne vm b q)) =>
-      @and_intro (Eq Resp r rejected) (forall (j : N), Eq Acc (u j) (b j))
+      @and_intro (Eq Resp r rejected) (Eq (N -> Acc) u b)
         (@eq_trans Resp r (RBk_r (applyOne vm b q)) rejected (@eq_congr RBk Resp (rbk r u) (applyOne vm b q) RBk_r e2)
           (@and_left (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j : N), Eq Acc (RBk_s (applyOne vm b q) j) (b j)) d))
-        (fun (j : N) => @eq_trans Acc (u j) (RBk_s (applyOne vm b q) j) (b j)
+        (funext N (fun (j0 : N) => Acc) u b (fun (j : N) => @eq_trans Acc (u j) (RBk_s (applyOne vm b q) j) (b j)
           (@eq_congr RBk Acc (rbk r u) (applyOne vm b q) (fun (z : RBk) => RBk_s z j) e2)
-          (@and_right (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j1 : N), Eq Acc (RBk_s (applyOne vm b q) j1) (b j1)) d j)))
+          (@and_right (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j1 : N), Eq Acc (RBk_s (applyOne vm b q) j1) (b j1)) d j))))
     e
 
 # Run.stale_after: a stale ticket is rejected after any wire history.
@@ -111,7 +114,7 @@ theorem run_stale_after (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr 
     (fs : SFL) (rs : RTL) (t : N -> Acc) (f : FR) (q : Req) (r : Resp) (u : N -> Acc)
     (h : SRun C s fs rs t) (next : SStep C t f r u) (ok : Eq OReq (fdec f) (OReqSome q))
     (old : Holds (leb (succ (val (Req_epoch q))) (val (Acc_epoch (s (Req_owner q)))))) : RejU r u t :=
-  kq_denied vm (lbank vm s (fdecs fs)) t q r u (final_bank vm C cr s fs rs t h) (stale_after vm s (fdecs fs) q ext old)
+  kq_denied vm (lbank vm s (fdecs fs)) t q r u (final_bank vm C cr s fs rs t h) (stale_after_d vm s (fdecs fs) q ext old)
     (step_valid vm C cr t f r u q next ok)
 
 # Run.no_replay: an accepted frame cannot be spent twice.
@@ -125,7 +128,7 @@ theorem run_no_replay (vm : N -> BS -> ON) (C : Acc -> Req -> RA -> Prop) (cr : 
       kq_denied vm (lbank vm s (qcons q (fdecs fs))) u q r2 v
         (@eq_subst OReq (fdec f) (OReqSome q) (fun (z : OReq) => Eq (N -> Acc) u (lbank vm s (OReqRec (fun (x : OReq) => QL) (fdecs fs) (fun (p : Req) => qcons p (fdecs fs)) z)))
           ok (final_bank vm C cr s (fcons f fs) (rtcons (tg (FR_o f) r) rs) u (run_cons C s f r t fs rs u first h)))
-        (ledger_no_replay vm s q (fdecs fs) ext
+        (ledger_no_replay_d vm s q (fdecs fs) ext
           (fun (z : Eq Resp (RBk_r (applyOne vm s q)) rejected) =>
             accepted (@eq_trans Resp r (RBk_r (applyOne vm s q)) rejected (@eq_congr RBk Resp (rbk r t) (applyOne vm s q) RBk_r (step_valid vm C cr s f r t q first ok)) z)))
         (step_valid vm C cr u f r2 v q again ok))

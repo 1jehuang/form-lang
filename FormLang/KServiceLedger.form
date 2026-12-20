@@ -1,4 +1,5 @@
 import KService
+import Ext
 
 # Port of FormLang/Sys/KServiceLedger.lean, the per-tenant ledger across
 # completed invocations, over the ServicePump model.
@@ -8,8 +9,11 @@ import KService
 #   `vm` (Lean's statement is the instance vm := engine).
 # - Lean's `∀ q ∈ qs, i ≠ q.owner` is `Holds (noneOwned i qs)`.
 # - Lean concludes `applyOne .. = (.rejected, bank ..)` and `.. .2 = s` with
-#   funext. Form has no funext, so those bank equalities are stated pointwise
-#   (`forall j, .. j = .. j`), as with NatKScrub `reuse`.
+#   funext. Form proves those exact equalities with the kernel funext axiom
+#   (Ext.form): rejected_unchanged, stale_after and ledger_no_replay use it
+#   and are listed in scripts/form-axiom-allow.tsv. Lean uses the same axiom.
+#   Their pointwise cores are rejected_unchanged_at, stale_after_d and
+#   ledger_no_replay_d (Denied), and denied_pair lifts Denied to the pair.
 # - Theorems that read banks through `eqN` take `Ext s`; `bank_ext` shows
 #   every bank built by `bank` preserves Ext.
 #
@@ -119,7 +123,7 @@ theorem rej_acc (vm : N -> BS -> ON) (a : Acc) (q : Req) : RU a (dispatch vm a q
         (Req_cancel q))
       (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a))))
 
-theorem rejected_unchanged (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (ext : Ext s)
+theorem rejected_unchanged_at (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (ext : Ext s)
     (h : Eq Resp (RBk_r (applyOne vm s q)) rejected) : forall (j : N), Eq Acc (RBk_s (applyOne vm s q) j) (s j) :=
   fun (j : N) =>
     @eq_trans Acc (RBk_s (applyOne vm s q) j) (bupd s q (RA_a (dOwn vm s q)) j) (s j)
@@ -132,6 +136,9 @@ theorem rejected_unchanged (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (ext : 
                 (@eq_symm Resp (RBk_r (applyOne vm s q)) (RA_r (dOwn vm s q)) (ap_r vm s q)) h))
             (ext (Req_owner q) j (veq_symm j (Req_owner q) (eqN_sound j (Req_owner q) hj))))
         (fun (hj : Same (eqN j (Req_owner q)) no) => eq_refl (s j)))
+theorem rejected_unchanged (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (ext : Ext s)
+    (h : Eq Resp (RBk_r (applyOne vm s q)) rejected) : Eq (N -> Acc) (RBk_s (applyOne vm s q)) s :=
+  funext N (fun (j : N) => Acc) (RBk_s (applyOne vm s q)) s (rejected_unchanged_at vm s q ext h)
 
 # Every bank built by `bank` respects value equality.
 theorem apply_ext (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (ext : Ext s) : Ext (RBk_s (applyOne vm s q)) :=
@@ -155,9 +162,23 @@ theorem denied_of (vm : N -> BS -> ON) (b : N -> Acc) (q : Req) (ext : Ext b)
   @and_intro (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j : N), Eq Acc (RBk_s (applyOne vm b q) j) (b j))
     (@eq_trans Resp (RBk_r (applyOne vm b q)) (RA_r (dOwn vm b q)) rejected (ap_r vm b q)
       (@eq_congr RA Resp (dispatch vm (b (Req_owner q)) q) (ra rejected (b (Req_owner q))) RA_r d))
-    (rejected_unchanged vm b q ext
+    (rejected_unchanged_at vm b q ext
       (@eq_trans Resp (RBk_r (applyOne vm b q)) (RA_r (dOwn vm b q)) rejected (ap_r vm b q)
         (@eq_congr RA Resp (dispatch vm (b (Req_owner q)) q) (ra rejected (b (Req_owner q))) RA_r d)))
+
+# Lean's pair form `applyOne .. = (.rejected, b)` of Denied (funext).
+theorem denied_pair (vm : N -> BS -> ON) (b : N -> Acc) (q : Req) (d : Denied vm b q) :
+    Eq RBk (applyOne vm b q) (rbk rejected b) :=
+  @eq_subst Resp (RA_r (dOwn vm b q)) rejected (fun (z : Resp) => Eq RBk (applyOne vm b q) (rbk z b))
+    (@eq_trans Resp (RA_r (dOwn vm b q)) (RBk_r (applyOne vm b q)) rejected
+      (@eq_symm Resp (RBk_r (applyOne vm b q)) (RA_r (dOwn vm b q)) (ap_r vm b q))
+      (@and_left (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j : N), Eq Acc (RBk_s (applyOne vm b q) j) (b j)) d))
+    (@eq_subst (N -> Acc) (bupd b q (RA_a (dOwn vm b q))) b (fun (u : N -> Acc) => Eq RBk (applyOne vm b q) (rbk (RA_r (dOwn vm b q)) u))
+      (funext N (fun (j : N) => Acc) (bupd b q (RA_a (dOwn vm b q))) b (fun (j : N) =>
+        @eq_trans Acc (bupd b q (RA_a (dOwn vm b q)) j) (RBk_s (applyOne vm b q) j) (b j)
+          (@eq_symm Acc (RBk_s (applyOne vm b q) j) (bupd b q (RA_a (dOwn vm b q)) j) (ap_at vm b q j))
+          (@and_right (Eq Resp (RBk_r (applyOne vm b q)) rejected) (forall (j : N), Eq Acc (RBk_s (applyOne vm b q) j) (b j)) d j)))
+      (apply_eq vm b q))
 
 # The owner's epoch never decreases along a history.
 theorem epoch_mono (vm : N -> BS -> ON) (s : N -> Acc) (qs : QL) (o : N) (ext : Ext s) :
@@ -173,18 +194,22 @@ theorem epoch_mono (vm : N -> BS -> ON) (s : N -> Acc) (qs : QL) (o : N) (ext : 
       (trace_budget vm (s o) (qfilter o qs)))
 
 # Even a different payload cannot redeem a stale ticket later.
-theorem stale_after (vm : N -> BS -> ON) (s : N -> Acc) (qs : QL) (q : Req) (ext : Ext s)
+theorem stale_after_d (vm : N -> BS -> ON) (s : N -> Acc) (qs : QL) (q : Req) (ext : Ext s)
     (old : Holds (leb (succ (val (Req_epoch q))) (val (Acc_epoch (s (Req_owner q)))))) :
     Denied vm (lbank vm s qs) q :=
   denied_of vm (lbank vm s qs) q (bank_ext vm s qs ext)
     (stale vm (lbank vm s qs (Req_owner q)) q
       (leb_trans (succ (val (Req_epoch q))) (val (Acc_epoch (s (Req_owner q)))) (val (Acc_epoch (lbank vm s qs (Req_owner q))))
         old (epoch_mono vm s qs (Req_owner q) ext)))
+theorem stale_after (vm : N -> BS -> ON) (s : N -> Acc) (qs : QL) (q : Req) (ext : Ext s)
+    (old : Holds (leb (succ (val (Req_epoch q))) (val (Acc_epoch (s (Req_owner q)))))) :
+    Eq RBk (applyOne vm (lbank vm s qs) q) (rbk rejected (lbank vm s qs)) :=
+  denied_pair vm (lbank vm s qs) q (stale_after_d vm s qs q ext old)
 
 def ReplayAt : (N -> BS -> ON) -> Req -> Acc -> Prop := fun (vm : N -> BS -> ON) (q : Req) (z : Acc) =>
   Eq RA (dispatch vm z q) (ra rejected z)
 
-theorem ledger_no_replay (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (qs : QL) (ext : Ext s)
+theorem ledger_no_replay_d (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (qs : QL) (ext : Ext s)
     (ok : Not (Eq Resp (RBk_r (applyOne vm s q)) rejected)) :
     Denied vm (lbank vm s (qcons q qs)) q :=
   denied_of vm (lbank vm s (qcons q qs)) q (bank_ext vm s (qcons q qs) ext)
@@ -239,3 +264,7 @@ theorem ef_byte (x : N) (b : Byte x) : VEq (byteOf x) x :=
     (@eq_symm Nat (val x) (val (lowK eight x))
       (@eq_subst Nat (val (shrK eight x)) zero (fun (z : Nat) => Eq Nat (val x) (add (val (lowK eight x)) (mul (pow2 eight) z)))
         (iff_mpr (Fits eight x) (Below (val x) (pow2 eight)) (fits_iff eight x) b) (split_sound eight x)))
+theorem ledger_no_replay (vm : N -> BS -> ON) (s : N -> Acc) (q : Req) (qs : QL) (ext : Ext s)
+    (ok : Not (Eq Resp (RBk_r (applyOne vm s q)) rejected)) :
+    Eq RBk (applyOne vm (lbank vm s (qcons q qs)) q) (rbk rejected (lbank vm s (qcons q qs))) :=
+  denied_pair vm (lbank vm s (qcons q qs)) q (ledger_no_replay_d vm s q qs ext ok)
