@@ -1,0 +1,673 @@
+import Tso
+
+# TsoSpin: Form port of FormLang/Sys/TsoSpin.lean (M4.5 framekernel spinlock
+# with buffered publication over x86-TSO). Same projection assumptions as the
+# Lean header: finite CPU list, initially empty buffers, lock X and one
+# protected cell Y, straight-line paths chosen by CAS results.
+# Representation: Lean `Pc` is `Pc` with pidle/pheld/pwindow, `q ≠ .held`
+# is `NotHeld q`, `State` is `St` (mkSt hw pc value), Lean `buf c i` is
+# `cbuf c i`, `if m X = 0` is `pick _ (beq (m X) zero)`, `l ++ [x]` is
+# `bsnoc`, `∀ x ∈ b, x.1 = Y` is the structural `Data b`, Lean `start`
+# takes `PRs` (a list of program/register pairs).
+
+# ---------------------------------------------------------------------------
+# Small logic helpers.
+def Pc : Type := %type
+def pidle : Pc := %ctor
+def pheld : Pc := %ctor
+def pwindow : Pc := %ctor
+def pcRec : forall (C : Pc -> Type), C pidle -> C pheld -> C pwindow -> forall (q : Pc), C q := %rec
+def pcInd : forall (C : Pc -> Prop), C pidle -> C pheld -> C pwindow -> forall (q : Pc), C q := %rec
+def isHeldP : Pc -> Prop := pcRec (fun (q : Pc) => Prop) Falsity Truth Falsity
+def NotHeld : Pc -> Prop := fun (q : Pc) => Not (Eq Pc q pheld)
+theorem idle_nh : NotHeld pidle := fun (e : Eq Pc pidle pheld) => e (fun (q : Pc) => isHeldP q -> Falsity) (fun (f : Falsity) => f) truth
+theorem window_nh : NotHeld pwindow := fun (e : Eq Pc pwindow pheld) => e (fun (q : Pc) => isHeldP q -> Falsity) (fun (f : Falsity) => f) truth
+
+theorem sp_bit_dec : forall (c : Bit), Or (Holds c) (Holds c -> Falsity) :=
+  bitInd (fun (c : Bit) => Or (Holds c) (Holds c -> Falsity)) (@or_inl (Holds yes) (Holds yes -> Falsity) decide)
+    (@or_inr (Holds no) (Holds no -> Falsity) holds_no)
+theorem sp_nat_dec (a b : Nat) : Or (EqNat a b) (Not (EqNat a b)) :=
+  sp_bit_dec (beq a b) (Or (EqNat a b) (Not (EqNat a b)))
+    (fun (h : Holds (beq a b)) => @or_inl (EqNat a b) (Not (EqNat a b)) (beq_sound a b h))
+    (fun (h : Holds (beq a b) -> Falsity) => @or_inr (EqNat a b) (Not (EqNat a b)) (fun (e : EqNat a b) => h (beq_complete a b e)))
+theorem sp_pick_yes (A : Type) (x y : A) : forall (c : Bit), Holds c -> Eq A (pick A c x y) x :=
+  bitInd (fun (c : Bit) => Holds c -> Eq A (pick A c x y) x) (fun (h : Holds yes) => eq_refl x)
+    (fun (h : Holds no) => holds_no h (Eq A (pick A no x y) x))
+theorem sp_pick_no (A : Type) (x y : A) : forall (c : Bit), (Holds c -> Falsity) -> Eq A (pick A c x y) y :=
+  bitInd (fun (c : Bit) => (Holds c -> Falsity) -> Eq A (pick A c x y) y) (fun (h : Holds yes -> Falsity) => h decide (Eq A (pick A yes x y) y))
+    (fun (h : Holds no -> Falsity) => eq_refl y)
+theorem sp_pick_eq (A : Type) (x y : A) (i j : Nat) (e : EqNat i j) : Eq A (pick A (beq i j) x y) x :=
+  sp_pick_yes A x y (beq i j) (beq_complete i j e)
+theorem sp_pick_ne (A : Type) (x y : A) (i j : Nat) (e : Not (EqNat i j)) : Eq A (pick A (beq i j) x y) y :=
+  sp_pick_no A x y (beq i j) (fun (h : Holds (beq i j)) => e (beq_sound i j h))
+theorem sp_nsym (i j : Nat) (e : Not (EqNat i j)) : Not (EqNat j i) := fun (f : EqNat j i) => e (@eq_symm Nat j i f)
+def isZeroP : Nat -> Prop := natRec (fun (x : Nat) => Prop) Truth (fun (x : Nat) (r : Prop) => Falsity)
+theorem sp_one_nz : Not (EqNat one zero) := fun (e : EqNat one zero) => e (fun (x : Nat) => isZeroP x -> Falsity) (fun (f : Falsity) => f) truth
+
+# ---------------------------------------------------------------------------
+# Buffers.
+def Data : Buf -> Prop := bufRec (fun (b : Buf) => Prop) Truth (fun (a v : Nat) (t : Buf) (r : Prop) => And (EqNat a Y) r)
+def bhdA : Buf -> Nat := bufRec (fun (b : Buf) => Nat) zero (fun (a v : Nat) (t : Buf) (r : Nat) => a)
+def bhdV : Buf -> Nat := bufRec (fun (b : Buf) => Nat) zero (fun (a v : Nat) (t : Buf) (r : Nat) => v)
+def btl : Buf -> Buf := bufRec (fun (b : Buf) => Buf) bnil (fun (a v : Nat) (t : Buf) (r : Buf) => t)
+def isNilP : Buf -> Prop := bufRec (fun (b : Buf) => Prop) Truth (fun (a v : Nat) (t : Buf) (r : Prop) => Falsity)
+theorem sp_cons_nil (a v : Nat) (t : Buf) : Not (Eq Buf bnil (bcons a v t)) :=
+  fun (e : Eq Buf bnil (bcons a v t)) => e isNilP truth
+theorem sp_snoc_cons (a v : Nat) : forall (l : Buf), Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc l a v) (bcons x y k)))) :=
+  bufInd (fun (l : Buf) => Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc l a v) (bcons x y k)))))
+    (ex_intro (fun (x : Nat) => Ex Nat (fun (y : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc bnil a v) (bcons x y k)))) a
+      (ex_intro (fun (y : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc bnil a v) (bcons a y k))) v
+        (ex_intro (fun (k : Buf) => Eq Buf (bsnoc bnil a v) (bcons a v k)) bnil (eq_refl (bcons a v bnil)))))
+    (fun (x y : Nat) (t : Buf) (u : Ex Nat (fun (x : Nat) => Ex Nat (fun (y : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc t a v) (bcons x y k))))) =>
+      ex_intro (fun (x2 : Nat) => Ex Nat (fun (y2 : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc (bcons x y t) a v) (bcons x2 y2 k)))) x
+        (ex_intro (fun (y2 : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc (bcons x y t) a v) (bcons x y2 k))) y
+          (ex_intro (fun (k : Buf) => Eq Buf (bsnoc (bcons x y t) a v) (bcons x y k)) (bsnoc t a v) (eq_refl (bcons x y (bsnoc t a v))))))
+theorem sp_snoc_nil (l : Buf) (a v : Nat) : Not (Eq Buf bnil (bsnoc l a v)) :=
+  fun (e : Eq Buf bnil (bsnoc l a v)) =>
+    sp_snoc_cons a v l Falsity (fun (x : Nat) (h1 : Ex Nat (fun (y : Nat) => Ex Buf (fun (k : Buf) => Eq Buf (bsnoc l a v) (bcons x y k)))) =>
+      h1 Falsity (fun (y : Nat) (h2 : Ex Buf (fun (k : Buf) => Eq Buf (bsnoc l a v) (bcons x y k))) =>
+        h2 Falsity (fun (k : Buf) (h3 : Eq Buf (bsnoc l a v) (bcons x y k)) => sp_cons_nil x y k (@eq_trans Buf bnil (bsnoc l a v) (bcons x y k) e h3))))
+theorem sp_data_snoc (w : Nat) : forall (b : Buf), Data b -> Data (bsnoc b Y w) :=
+  bufInd (fun (b : Buf) => Data b -> Data (bsnoc b Y w)) (fun (u : Truth) => @and_intro (EqNat Y Y) Truth (eqNat_refl Y) truth)
+    (fun (a v : Nat) (t : Buf) (ih : Data t -> Data (bsnoc t Y w)) (d : And (EqNat a Y) (Data t)) =>
+      @and_intro (EqNat a Y) (Data (bsnoc t Y w)) (and_left d) (ih (and_right d)))
+
+# readB as a fold with an accumulator.
+def rbF : Buf -> Nat -> ONat -> ONat := fun (b : Buf) (a : Nat) =>
+  bufRec (fun (x : Buf) => ONat -> ONat) (fun (acc : ONat) => acc)
+    (fun (x v : Nat) (t : Buf) (r : ONat -> ONat) (acc : ONat) => r (pick ONat (beq x a) (osome v) acc)) b
+def RbAux : Buf -> Prop := fun (b : Buf) => forall (acc acc2 : ONat) (d d2 : Nat),
+  EqNat (getD acc d) (getD acc2 d2) -> EqNat (getD (rbF b Y acc) d) (getD (rbF b Y acc2) d2)
+theorem sp_rb_pick (v : Nat) (acc acc2 : ONat) (d d2 : Nat) (h : EqNat (getD acc d) (getD acc2 d2)) :
+    forall (c : Bit), EqNat (getD (pick ONat c (osome v) acc) d) (getD (pick ONat c (osome v) acc2) d2) :=
+  bitInd (fun (c : Bit) => EqNat (getD (pick ONat c (osome v) acc) d) (getD (pick ONat c (osome v) acc2) d2)) (eqNat_refl v) h
+theorem sp_rb_aux : forall (b : Buf), RbAux b :=
+  bufInd RbAux (fun (acc acc2 : ONat) (d d2 : Nat) (h : EqNat (getD acc d) (getD acc2 d2)) => h)
+    (fun (x v : Nat) (t : Buf) (ih : RbAux t) (acc acc2 : ONat) (d d2 : Nat) (h : EqNat (getD acc d) (getD acc2 d2)) =>
+      ih (pick ONat (beq x Y) (osome v) acc) (pick ONat (beq x Y) (osome v) acc2) d d2 (sp_rb_pick v acc acc2 d d2 h (beq x Y)))
+# Lean `forward`, for every flushed address (not only Y).
+theorem sp_forward (b : Buf) (m : Heap) (a w : Nat) : EqNat (readB (bcons a w b) m Y) (readB b (upd m a w) Y) :=
+  sp_rb_aux b (pick ONat (beq a Y) (osome w) onone) onone (m Y) (upd m a w Y)
+    (bitInd (fun (c : Bit) => EqNat (getD (pick ONat c (osome w) onone) (m Y)) (pick Nat c w (m Y))) (eqNat_refl w) (eqNat_refl (m Y)) (beq a Y))
+# Appending to the tail only matters for the last write to Y.
+def RbSnoc : Buf -> Prop := fun (b : Buf) => forall (a w : Nat) (acc : ONat) (d : Nat),
+  EqNat (getD (rbF (bsnoc b a w) Y acc) d) (getD (pick ONat (beq a Y) (osome w) (rbF b Y acc)) d)
+theorem sp_rb_snoc : forall (b : Buf), RbSnoc b :=
+  bufInd RbSnoc (fun (a w : Nat) (acc : ONat) (d : Nat) => eqNat_refl (getD (pick ONat (beq a Y) (osome w) acc) d))
+    (fun (x v : Nat) (t : Buf) (ih : RbSnoc t) (a w : Nat) (acc : ONat) (d : Nat) => ih a w (pick ONat (beq x Y) (osome v) acc) d)
+theorem sp_read_snocX (b : Buf) (m : Heap) : EqNat (readB (bsnoc b X zero) m Y) (readB b m Y) := sp_rb_snoc b X zero onone (m Y)
+theorem sp_read_snocY (b : Buf) (m : Heap) (w : Nat) : EqNat (readB (bsnoc b Y w) m Y) w := sp_rb_snoc b Y w onone (m Y)
+
+# ---------------------------------------------------------------------------
+# One projected instruction or flush (Lean `Act`). Registers need only satisfy
+# the operand constraints at issue. CAS writes the old word to its result.
+inductive Act : Th -> Heap -> Pc -> Nat -> Th -> Heap -> Pc -> Nat -> Prop where
+  | cas (p : Ops) (r : Heap) (m : Heap) (q : Pc) (v : Nat) (d : Nat) (a : Nat) (e : Nat) (n : Nat)
+      (hq : NotHeld q) (ha : EqNat (r a) X) (he : EqNat (r e) zero) (hn : EqNat (r n) one) :
+      Act (mkTh (ocons (cmpxchg d a e n) p) r bnil) m q v (mkTh p (upd r d (m X)) bnil) (pick Heap (beq (m X) zero) (upd m X one) m) (pick Pc (beq (m X) zero) pheld q) v
+  | release (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (s : Nat)
+      (hq : NotHeld q) (ha : EqNat (r a) X) (hs : EqNat (r s) zero) :
+      Act (mkTh (ocons (basic (st a s)) p) r b) m pheld v (mkTh p r (bsnoc b X zero)) m q v
+  | write (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (s : Nat) (ha : EqNat (r a) Y) :
+      Act (mkTh (ocons (basic (st a s)) p) r b) m pheld v (mkTh p r (bsnoc b Y (r s))) m pheld (r s)
+  | read (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (d : Nat) (ha : EqNat (r a) Y) :
+      Act (mkTh (ocons (basic (ld d a)) p) r b) m pheld v (mkTh p (upd r d (readB b m Y)) b) m pheld v
+  | flush (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (w : Nat) :
+      Act (mkTh p r (bcons a w b)) m q v (mkTh p r b) (upd m a w) q v
+
+def ActT : Th -> Heap -> Pc -> Nat -> Th -> Heap -> Pc -> Nat -> Prop :=
+  fun (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) => TStep t m u n
+theorem act_tstep (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat)
+    (h : Act t m q v u n z w) : TStep t m u n :=
+  h ActT
+    (fun (p : Ops) (r : Heap) (m : Heap) (q : Pc) (v : Nat) (d : Nat) (a : Nat) (e : Nat) (n : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (he : EqNat (r e) zero) (hn : EqNat (r n) one) =>
+      tstep_exec (cmpxchg d a e n) p r bnil m (upd r d (m X)) bnil (pick Heap (beq (m X) zero) (upd m X one) m)
+        (@eq_symm Nat (r a) X ha (fun (x : Nat) => Eq Res (rsome (upd r d (m x)) bnil (pick Heap (beq (m x) (r e)) (upd m x (r n)) m)) (rsome (upd r d (m X)) bnil (pick Heap (beq (m X) zero) (upd m X one) m)))
+          (@eq_symm Nat (r e) zero he (fun (x : Nat) => Eq Res (rsome (upd r d (m X)) bnil (pick Heap (beq (m X) x) (upd m X (r n)) m)) (rsome (upd r d (m X)) bnil (pick Heap (beq (m X) zero) (upd m X one) m)))
+            (@eq_symm Nat (r n) one hn (fun (x : Nat) => Eq Res (rsome (upd r d (m X)) bnil (pick Heap (beq (m X) zero) (upd m X x) m)) (rsome (upd r d (m X)) bnil (pick Heap (beq (m X) zero) (upd m X one) m)))
+              (eq_refl (rsome (upd r d (m X)) bnil (pick Heap (beq (m X) zero) (upd m X one) m)))))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (s : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (hs : EqNat (r s) zero) =>
+      tstep_exec (basic (st a s)) p r b m r (bsnoc b X zero) m
+        (@eq_symm Nat (r a) X ha (fun (x : Nat) => Eq Res (rsome r (bsnoc b x (r s)) m) (rsome r (bsnoc b X zero) m))
+          (@eq_symm Nat (r s) zero hs (fun (x : Nat) => Eq Res (rsome r (bsnoc b X x) m) (rsome r (bsnoc b X zero) m)) (eq_refl (rsome r (bsnoc b X zero) m)))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (s : Nat) (ha : EqNat (r a) Y) =>
+      tstep_exec (basic (st a s)) p r b m r (bsnoc b Y (r s)) m
+        (@eq_symm Nat (r a) Y ha (fun (x : Nat) => Eq Res (rsome r (bsnoc b x (r s)) m) (rsome r (bsnoc b Y (r s)) m)) (eq_refl (rsome r (bsnoc b Y (r s)) m))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (d : Nat) (ha : EqNat (r a) Y) =>
+      tstep_exec (basic (ld d a)) p r b m (upd r d (readB b m Y)) b m
+        (@eq_symm Nat (r a) Y ha (fun (x : Nat) => Eq Res (rsome (upd r d (readB b m x)) b m) (rsome (upd r d (readB b m Y)) b m)) (eq_refl (rsome (upd r d (readB b m Y)) b m))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (w : Nat) => tstep_flush p r a w b m)
+
+# ---------------------------------------------------------------------------
+# Projected state (Lean `State`): hardware, per-CPU protocol pc, and the last
+# issued protected value.
+def St : Type := %type
+def mkSt : Cfg -> (Nat -> Pc) -> Nat -> St := %ctor
+def stRec : forall (C : St -> Type), (forall (c : Cfg) (p : Nat -> Pc) (v : Nat), C (mkSt c p v)) -> forall (s : St), C s := %rec
+def hw : St -> Cfg := stRec (fun (s : St) => Cfg) (fun (c : Cfg) (p : Nat -> Pc) (v : Nat) => c)
+def spc : St -> Nat -> Pc := stRec (fun (s : St) => Nat -> Pc) (fun (c : Cfg) (p : Nat -> Pc) (v : Nat) => p)
+def sval : St -> Nat := stRec (fun (s : St) => Nat) (fun (c : Cfg) (p : Nat -> Pc) (v : Nat) => v)
+def cbuf : Cfg -> Nat -> Buf := fun (c : Cfg) (i : Nat) => buf (nth (ths c) i)
+def advance : St -> Nat -> Th -> Heap -> Pc -> Nat -> St := fun (s : St) (i : Nat) (t : Th) (m : Heap) (q : Pc) (v : Nat) =>
+  mkSt (mkCfg (tset (ths (hw s)) i t) m) (fun (j : Nat) => pick Pc (beq i j) q (spc s j)) v
+
+inductive Move : St -> St -> Prop where
+  | cpu (s : St) (i : Nat) (t : Th) (m : Heap) (q : Pc) (v : Nat) (hi : Lt i (tlength (ths (hw s))))
+      (h : Act (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v) : Move s (advance s i t m q v)
+inductive Run : St -> St -> Prop where
+  | refl (s : St) : Run s s
+  | step (s : St) (t : St) (u : St) (a : Move s t) (r : Run t u) : Run s u
+
+def Quiet : Pc -> Buf -> Prop := fun (q : Pc) (b : Buf) => And (NotHeld q) (Eq Buf b bnil)
+# The unique token is either usable or in flight at the FIFO tail.
+def Busy : Pc -> Buf -> Heap -> Nat -> Prop := fun (q : Pc) (b : Buf) (m : Heap) (v : Nat) =>
+  And (EqNat (readB b m Y) v)
+    (Or (And (Eq Pc q pheld) (Data b)) (And (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero))))))
+def Inv : St -> Prop := fun (s : St) =>
+  Or (And (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))))
+     (And (EqNat (mem (hw s) X) one) (Ex Nat (fun (i : Nat) => And (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s))
+        (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j)))))
+
+def BusyOr : Pc -> Buf -> Prop := fun (q : Pc) (b : Buf) =>
+  Or (And (Eq Pc q pheld) (Data b)) (And (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero)))))
+theorem quiet_nh (q : Pc) (b : Buf) (h : Quiet q b) : NotHeld q := @and_left (NotHeld q) (Eq Buf b bnil) h
+theorem quiet_nil (q : Pc) (b : Buf) (h : Quiet q b) : Eq Buf b bnil := @and_right (NotHeld q) (Eq Buf b bnil) h
+theorem quiet_mk (q : Pc) (b : Buf) (h : NotHeld q) (e : Eq Buf b bnil) : Quiet q b := @and_intro (NotHeld q) (Eq Buf b bnil) h e
+theorem busy_rd (q : Pc) (b : Buf) (m : Heap) (v : Nat) (h : Busy q b m v) : EqNat (readB b m Y) v := @and_left (EqNat (readB b m Y) v) (BusyOr q b) h
+theorem busy_or (q : Pc) (b : Buf) (m : Heap) (v : Nat) (h : Busy q b m v) : BusyOr q b := @and_right (EqNat (readB b m Y) v) (BusyOr q b) h
+theorem busy_mk (q : Pc) (b : Buf) (m : Heap) (v : Nat) (e : EqNat (readB b m Y) v) (o : BusyOr q b) : Busy q b m v := @and_intro (EqNat (readB b m Y) v) (BusyOr q b) e o
+theorem bor_held (b : Buf) (d : Data b) : BusyOr pheld b :=
+  @or_inl (And (Eq Pc pheld pheld) (Data b)) (And (NotHeld pheld) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero))))) (@and_intro (Eq Pc pheld pheld) (Data b) (eq_refl pheld) d)
+theorem bor_pend (q : Pc) (b : Buf) (l : Buf) (hq : NotHeld q) (d : Data l) (e : Eq Buf b (bsnoc l X zero)) : BusyOr q b :=
+  @or_inr (And (Eq Pc q pheld) (Data b)) (And (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero)))))
+    (@and_intro (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero)))) hq
+      (ex_intro (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero))) l (@and_intro (Data l) (Eq Buf b (bsnoc l X zero)) d e)))
+theorem sp_bor_data (b : Buf) (h : BusyOr pheld b) : Data b :=
+  h (Data b) (fun (l : And (Eq Pc pheld pheld) (Data b)) => @and_right (Eq Pc pheld pheld) (Data b) l)
+    (fun (r : And (NotHeld pheld) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero))))) =>
+      @and_left (NotHeld pheld) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf b (bsnoc l X zero)))) r (eq_refl pheld) (Data b))
+theorem sp_bor_nil (q : Pc) (hq : NotHeld q) (h : BusyOr q bnil) : Falsity :=
+  h Falsity (fun (l : And (Eq Pc q pheld) (Data bnil)) => hq (@and_left (Eq Pc q pheld) (Data bnil) l))
+    (fun (r : And (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf bnil (bsnoc l X zero))))) =>
+      @and_right (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf bnil (bsnoc l X zero)))) r Falsity
+        (fun (l : Buf) (k : And (Data l) (Eq Buf bnil (bsnoc l X zero))) => sp_snoc_nil l X zero (@and_right (Data l) (Eq Buf bnil (bsnoc l X zero)) k)))
+
+# Lean `free_acquire`.
+def FreeAcq : Th -> Heap -> Pc -> Nat -> Th -> Heap -> Pc -> Nat -> Prop :=
+  fun (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) =>
+    Quiet q (buf t) -> EqNat (m X) zero -> EqNat (m Y) v -> And (EqNat (n X) one) (And (Eq Pc z pheld) (Busy z (buf u) n w))
+def FreeK : Heap -> Pc -> Nat -> Nat -> Prop := fun (m : Heap) (q : Pc) (v x : Nat) =>
+  And (EqNat (pick Heap (beq x zero) (upd m X one) m X) one) (And (Eq Pc (pick Pc (beq x zero) pheld q) pheld)
+    (Busy (pick Pc (beq x zero) pheld q) bnil (pick Heap (beq x zero) (upd m X one) m) v))
+theorem free_acquire (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat)
+    (h : Act t m q v u n z w) (hq : Quiet q (buf t)) (lock : EqNat (m X) zero) (pub : EqNat (m Y) v) :
+    And (EqNat (n X) one) (And (Eq Pc z pheld) (Busy z (buf u) n w)) :=
+  h FreeAcq
+    (fun (p : Ops) (r : Heap) (m : Heap) (q : Pc) (v : Nat) (d : Nat) (a : Nat) (e : Nat) (n : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (he : EqNat (r e) zero) (hn : EqNat (r n) one)
+        (qq : Quiet q bnil) (lock : EqNat (m X) zero) (pub : EqNat (m Y) v) =>
+      @eq_symm Nat (m X) zero lock (FreeK m q v)
+        (@and_intro (EqNat one one) (And (Eq Pc pheld pheld) (Busy pheld bnil (upd m X one) v)) (eqNat_refl one)
+          (@and_intro (Eq Pc pheld pheld) (Busy pheld bnil (upd m X one) v) (eq_refl pheld)
+            (@and_intro (EqNat (m Y) v) (Or (And (Eq Pc pheld pheld) (Data bnil)) (And (NotHeld pheld) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf bnil (bsnoc l X zero)))))) pub
+              (@or_inl (And (Eq Pc pheld pheld) (Data bnil)) (And (NotHeld pheld) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf bnil (bsnoc l X zero)))))
+                (@and_intro (Eq Pc pheld pheld) Truth (eq_refl pheld) truth))))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (s : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (hs : EqNat (r s) zero) (qq : Quiet pheld b) (lock : EqNat (m X) zero) (pub : EqNat (m Y) v) =>
+      quiet_nh pheld b qq (eq_refl pheld) (And (EqNat (m X) one) (And (Eq Pc q pheld) (Busy q (bsnoc b X zero) m v))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (s : Nat) (ha : EqNat (r a) Y) (qq : Quiet pheld b) (lock : EqNat (m X) zero) (pub : EqNat (m Y) v) =>
+      quiet_nh pheld b qq (eq_refl pheld) (And (EqNat (m X) one) (And (Eq Pc pheld pheld) (Busy pheld (bsnoc b Y (r s)) m (r s)))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (d : Nat) (ha : EqNat (r a) Y) (qq : Quiet pheld b) (lock : EqNat (m X) zero) (pub : EqNat (m Y) v) =>
+      quiet_nh pheld b qq (eq_refl pheld) (And (EqNat (m X) one) (And (Eq Pc pheld pheld) (Busy pheld b m v))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (w : Nat) (qq : Quiet q (bcons a w b)) (lock : EqNat (m X) zero) (pub : EqNat (m Y) v) =>
+      sp_cons_nil a w b (@eq_symm Buf (bcons a w b) bnil (quiet_nil q (bcons a w b) qq)) (And (EqNat (upd m a w X) one) (And (Eq Pc q pheld) (Busy q b (upd m a w) v))))
+    hq lock pub
+
+# Lean `failed_cas_noop`.
+def NoopR : Th -> Heap -> Pc -> Nat -> Th -> Heap -> Pc -> Nat -> Prop :=
+  fun (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) =>
+    And (Eq Heap n m) (And (Eq Pc z q) (And (EqNat w v) (Eq Buf (buf u) bnil)))
+def FailCas : Th -> Heap -> Pc -> Nat -> Th -> Heap -> Pc -> Nat -> Prop :=
+  fun (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) =>
+    Quiet q (buf t) -> Not (EqNat (m X) zero) -> NoopR t m q v u n z w
+theorem failed_cas_noop (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat)
+    (h : Act t m q v u n z w) (hq : Quiet q (buf t)) (lock : Not (EqNat (m X) zero)) : NoopR t m q v u n z w :=
+  h FailCas
+    (fun (p : Ops) (r : Heap) (m : Heap) (q : Pc) (v : Nat) (d : Nat) (a : Nat) (e : Nat) (n : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (he : EqNat (r e) zero) (hn : EqNat (r n) one)
+        (qq : Quiet q bnil) (lock : Not (EqNat (m X) zero)) =>
+      @and_intro (Eq Heap (pick Heap (beq (m X) zero) (upd m X one) m) m) (And (Eq Pc (pick Pc (beq (m X) zero) pheld q) q) (And (EqNat v v) (Eq Buf bnil bnil)))
+        (sp_pick_ne Heap (upd m X one) m (m X) zero lock)
+        (@and_intro (Eq Pc (pick Pc (beq (m X) zero) pheld q) q) (And (EqNat v v) (Eq Buf bnil bnil)) (sp_pick_ne Pc pheld q (m X) zero lock)
+          (@and_intro (EqNat v v) (Eq Buf bnil bnil) (eqNat_refl v) (eq_refl bnil))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (s : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (hs : EqNat (r s) zero) (qq : Quiet pheld b) (lock : Not (EqNat (m X) zero)) =>
+      quiet_nh pheld b qq (eq_refl pheld) (NoopR (mkTh (ocons (basic (st a s)) p) r b) m pheld v (mkTh p r (bsnoc b X zero)) m q v))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (s : Nat) (ha : EqNat (r a) Y) (qq : Quiet pheld b) (lock : Not (EqNat (m X) zero)) =>
+      quiet_nh pheld b qq (eq_refl pheld) (NoopR (mkTh (ocons (basic (st a s)) p) r b) m pheld v (mkTh p r (bsnoc b Y (r s))) m pheld (r s)))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (d : Nat) (ha : EqNat (r a) Y) (qq : Quiet pheld b) (lock : Not (EqNat (m X) zero)) =>
+      quiet_nh pheld b qq (eq_refl pheld) (NoopR (mkTh (ocons (basic (ld d a)) p) r b) m pheld v (mkTh p (upd r d (readB b m Y)) b) m pheld v))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (w : Nat) (qq : Quiet q (bcons a w b)) (lock : Not (EqNat (m X) zero)) =>
+      sp_cons_nil a w b (@eq_symm Buf (bcons a w b) bnil (quiet_nil q (bcons a w b) qq)) (NoopR (mkTh p r (bcons a w b)) m q v (mkTh p r b) (upd m a w) q v))
+    hq lock
+
+# Lean `busy_step`: the owner's step keeps the token or frees the word.
+def BsR : Heap -> Pc -> Buf -> Nat -> Prop := fun (n : Heap) (z : Pc) (b : Buf) (w : Nat) =>
+  Or (And (EqNat (n X) one) (Busy z b n w)) (And (EqNat (n X) zero) (And (EqNat (n Y) w) (Quiet z b)))
+theorem bs_left (n : Heap) (z : Pc) (b : Buf) (w : Nat) (e : EqNat (n X) one) (h : Busy z b n w) : BsR n z b w :=
+  @or_inl (And (EqNat (n X) one) (Busy z b n w)) (And (EqNat (n X) zero) (And (EqNat (n Y) w) (Quiet z b))) (@and_intro (EqNat (n X) one) (Busy z b n w) e h)
+theorem bs_right (n : Heap) (z : Pc) (b : Buf) (w : Nat) (e : EqNat (n X) zero) (f : EqNat (n Y) w) (h : Quiet z b) : BsR n z b w :=
+  @or_inr (And (EqNat (n X) one) (Busy z b n w)) (And (EqNat (n X) zero) (And (EqNat (n Y) w) (Quiet z b)))
+    (@and_intro (EqNat (n X) zero) (And (EqNat (n Y) w) (Quiet z b)) e (@and_intro (EqNat (n Y) w) (Quiet z b) f h))
+def BusyStep : Th -> Heap -> Pc -> Nat -> Th -> Heap -> Pc -> Nat -> Prop :=
+  fun (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) =>
+    EqNat (m X) one -> Busy q (buf t) m v -> BsR n z (buf u) w
+def FlM : Heap -> Pc -> Nat -> Nat -> Nat -> Buf -> Buf -> Prop := fun (m : Heap) (q : Pc) (v a w : Nat) (b l : Buf) =>
+  Data l -> Eq Buf (bcons a w b) (bsnoc l X zero) -> BsR (upd m a w) q b v
+theorem sp_flush_busy (m : Heap) (q : Pc) (v : Nat) (a w : Nat) (b : Buf) (lock : EqNat (m X) one) (hb : Busy q (bcons a w b) m v) :
+    BsR (upd m a w) q b v :=
+  have hv : EqNat (readB b (upd m a w) Y) v :=
+    @eq_trans Nat (readB b (upd m a w) Y) (readB (bcons a w b) m Y) v (@eq_symm Nat (readB (bcons a w b) m Y) (readB b (upd m a w) Y) (sp_forward b m a w)) (busy_rd q (bcons a w b) m v hb);
+  have fy : EqNat a Y -> EqNat (upd m a w X) one := fun (ea : EqNat a Y) => @eq_symm Nat a Y ea (fun (x : Nat) => EqNat (upd m x w X) one) lock;
+  busy_or q (bcons a w b) m v hb (BsR (upd m a w) q b v)
+    (fun (k : And (Eq Pc q pheld) (Data (bcons a w b))) =>
+      have d : And (EqNat a Y) (Data b) := @and_right (Eq Pc q pheld) (Data (bcons a w b)) k;
+      bs_left (upd m a w) q b v (fy (@and_left (EqNat a Y) (Data b) d))
+        (busy_mk q b (upd m a w) v hv (@eq_symm Pc q pheld (@and_left (Eq Pc q pheld) (Data (bcons a w b)) k) (fun (z : Pc) => BusyOr z b) (bor_held b (@and_right (EqNat a Y) (Data b) d)))))
+    (fun (k : And (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero))))) =>
+      have hq : NotHeld q := @and_left (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)))) k;
+      @and_right (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)))) k (BsR (upd m a w) q b v)
+        (fun (l : Buf) (kk : And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero))) =>
+          bufInd (FlM m q v a w b)
+            (fun (dl : Truth) (e : Eq Buf (bcons a w b) (bcons X zero bnil)) =>
+              have ea : EqNat a X := @eq_congr Buf Nat (bcons a w b) (bcons X zero bnil) bhdA e;
+              have ew : EqNat w zero := @eq_congr Buf Nat (bcons a w b) (bcons X zero bnil) bhdV e;
+              have eb : Eq Buf b bnil := @eq_congr Buf Buf (bcons a w b) (bcons X zero bnil) btl e;
+              bs_right (upd m a w) q b v
+                (@eq_symm Nat a X ea (fun (x : Nat) => EqNat (upd m x w X) zero) (@eq_symm Nat w zero ew (fun (y : Nat) => EqNat (upd m X y X) zero) (eqNat_refl zero)))
+                (eb (fun (x : Buf) => EqNat (readB x (upd m a w) Y) v) hv)
+                (quiet_mk q b hq eb))
+            (fun (x y : Nat) (l2 : Buf) (ih : FlM m q v a w b l2) (dl : And (EqNat x Y) (Data l2)) (e : Eq Buf (bcons a w b) (bcons x y (bsnoc l2 X zero))) =>
+              have ea : EqNat a Y := @eq_trans Nat a x Y (@eq_congr Buf Nat (bcons a w b) (bcons x y (bsnoc l2 X zero)) bhdA e) (@and_left (EqNat x Y) (Data l2) dl);
+              have eb : Eq Buf b (bsnoc l2 X zero) := @eq_congr Buf Buf (bcons a w b) (bcons x y (bsnoc l2 X zero)) btl e;
+              bs_left (upd m a w) q b v (fy ea) (busy_mk q b (upd m a w) v hv (bor_pend q b l2 hq (@and_right (EqNat x Y) (Data l2) dl) eb)))
+            l (@and_left (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)) kk) (@and_right (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)) kk)))
+theorem busy_step (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat)
+    (h : Act t m q v u n z w) (lock : EqNat (m X) one) (hb : Busy q (buf t) m v) : BsR n z (buf u) w :=
+  h BusyStep
+    (fun (p : Ops) (r : Heap) (m : Heap) (q : Pc) (v : Nat) (d : Nat) (a : Nat) (e : Nat) (n : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (he : EqNat (r e) zero) (hn : EqNat (r n) one) (lock : EqNat (m X) one) (hb : Busy q bnil m v) =>
+      sp_bor_nil q hq (busy_or q bnil m v hb) (BsR (pick Heap (beq (m X) zero) (upd m X one) m) (pick Pc (beq (m X) zero) pheld q) bnil v))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (s : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (hs : EqNat (r s) zero) (lock : EqNat (m X) one) (hb : Busy pheld b m v) =>
+      bs_left m q (bsnoc b X zero) v lock
+        (busy_mk q (bsnoc b X zero) m v (@eq_trans Nat (readB (bsnoc b X zero) m Y) (readB b m Y) v (sp_read_snocX b m) (busy_rd pheld b m v hb))
+          (bor_pend q (bsnoc b X zero) b hq (sp_bor_data b (busy_or pheld b m v hb)) (eq_refl (bsnoc b X zero)))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (s : Nat) (ha : EqNat (r a) Y) (lock : EqNat (m X) one) (hb : Busy pheld b m v) =>
+      bs_left m pheld (bsnoc b Y (r s)) (r s) lock
+        (busy_mk pheld (bsnoc b Y (r s)) m (r s) (sp_read_snocY b m (r s)) (bor_held (bsnoc b Y (r s)) (sp_data_snoc (r s) b (sp_bor_data b (busy_or pheld b m v hb))))))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (d : Nat) (ha : EqNat (r a) Y) (lock : EqNat (m X) one) (hb : Busy pheld b m v) =>
+      bs_left m pheld b v lock hb)
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (w : Nat) (lock : EqNat (m X) one) (hb : Busy q (bcons a w b) m v) =>
+      sp_flush_busy m q v a w b lock hb)
+    lock hb
+
+# ---------------------------------------------------------------------------
+# Thread list updates.
+def NthSetEq : Ths -> Prop := fun (l : Ths) => forall (i : Nat) (t : Th), Lt i (tlength l) -> Eq Th (nth (tset l i t) i) t
+theorem sp_nth_set_eq : forall (l : Ths), NthSetEq l :=
+  thsInd NthSetEq (fun (i : Nat) (t : Th) (h : Lt i zero) => holds_no h (Eq Th (nth (tset tnil i t) i) t))
+    (fun (h : Th) (l : Ths) (ih : NthSetEq l) =>
+      natInd (fun (i : Nat) => forall (t : Th), Lt i (tlength (tcons h l)) -> Eq Th (nth (tset (tcons h l) i t) i) t)
+        (fun (t : Th) (u : Lt zero (tlength (tcons h l))) => eq_refl t)
+        (fun (j : Nat) (u : forall (t : Th), Lt j (tlength (tcons h l)) -> Eq Th (nth (tset (tcons h l) j t) j) t) (t : Th) (lt : Lt j (tlength l)) => ih j t lt))
+def NthSetNe : Ths -> Prop := fun (l : Ths) => forall (i j : Nat) (t : Th), Not (EqNat i j) -> Eq Th (nth (tset l i t) j) (nth l j)
+theorem sp_nth_set_ne : forall (l : Ths), NthSetNe l :=
+  thsInd NthSetNe (fun (i j : Nat) (t : Th) (ne : Not (EqNat i j)) => eq_refl (nth tnil j))
+    (fun (h : Th) (l : Ths) (ih : NthSetNe l) =>
+      natInd (fun (i : Nat) => forall (j : Nat) (t : Th), Not (EqNat i j) -> Eq Th (nth (tset (tcons h l) i t) j) (nth (tcons h l) j))
+        (natInd (fun (j : Nat) => forall (t : Th), Not (EqNat zero j) -> Eq Th (nth (tset (tcons h l) zero t) j) (nth (tcons h l) j))
+          (fun (t : Th) (ne : Not (EqNat zero zero)) => ne (eqNat_refl zero) (Eq Th (nth (tset (tcons h l) zero t) zero) (nth (tcons h l) zero)))
+          (fun (j : Nat) (u : forall (t : Th), Not (EqNat zero j) -> Eq Th (nth (tset (tcons h l) zero t) j) (nth (tcons h l) j)) (t : Th) (ne : Not (EqNat zero (succ j))) =>
+            eq_refl (nth l j)))
+        (fun (i : Nat) (u : forall (j : Nat) (t : Th), Not (EqNat i j) -> Eq Th (nth (tset (tcons h l) i t) j) (nth (tcons h l) j)) =>
+          natInd (fun (j : Nat) => forall (t : Th), Not (EqNat (succ i) j) -> Eq Th (nth (tset (tcons h l) (succ i) t) j) (nth (tcons h l) j))
+            (fun (t : Th) (ne : Not (EqNat (succ i) zero)) => eq_refl h)
+            (fun (j : Nat) (w : forall (t : Th), Not (EqNat (succ i) j) -> Eq Th (nth (tset (tcons h l) (succ i) t) j) (nth (tcons h l) j)) (t : Th) (ne : Not (EqNat (succ i) (succ j))) =>
+              ih i j t (fun (e : EqNat i j) => ne (congSucc i j e)))))
+
+# ---------------------------------------------------------------------------
+# Lean `maintain`.
+theorem maintain (s : St) (i : Nat) (t : Th) (m : Heap) (q : Pc) (v : Nat) (hi : Lt i (tlength (ths (hw s))))
+    (h : Act (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v) (hs : Inv s) : Inv (advance s i t m q v) :=
+  let d := advance s i t m q v;
+  have bI : Eq Buf (cbuf (hw d) i) (buf t) := @eq_congr Th Buf (nth (tset (ths (hw s)) i t) i) t buf (sp_nth_set_eq (ths (hw s)) i t hi);
+  have pI : Eq Pc (spc d i) q := sp_pick_eq Pc q (spc s i) i i (eqNat_refl i);
+  have atI : forall (P : Pc -> Buf -> Prop), P q (buf t) -> P (spc d i) (cbuf (hw d) i) :=
+    fun (P : Pc -> Buf -> Prop) (a : P q (buf t)) =>
+      @eq_symm Pc (spc d i) q pI (fun (z : Pc) => P z (cbuf (hw d) i)) (@eq_symm Buf (cbuf (hw d) i) (buf t) bI (fun (b : Buf) => P q b) a);
+  have atJ : forall (j : Nat), Not (EqNat i j) -> forall (P : Pc -> Buf -> Prop), P (spc s j) (cbuf (hw s) j) -> P (spc d j) (cbuf (hw d) j) :=
+    fun (j : Nat) (ne : Not (EqNat i j)) (P : Pc -> Buf -> Prop) (a : P (spc s j) (cbuf (hw s) j)) =>
+      @eq_symm Pc (spc d j) (spc s j) (sp_pick_ne Pc q (spc s j) i j ne) (fun (z : Pc) => P z (cbuf (hw d) j))
+        (@eq_symm Buf (cbuf (hw d) j) (cbuf (hw s) j) (@eq_congr Th Buf (nth (tset (ths (hw s)) i t) j) (nth (ths (hw s)) j) buf (sp_nth_set_ne (ths (hw s)) i j t ne))
+          (fun (b : Buf) => P (spc s j) b) a);
+  have locked : forall (k : Nat), EqNat (m X) one -> Busy (spc d k) (cbuf (hw d) k) m v -> (forall (j : Nat), Not (EqNat k j) -> Quiet (spc d j) (cbuf (hw d) j)) -> Inv d :=
+    fun (k : Nat) (e : EqNat (m X) one) (b : Busy (spc d k) (cbuf (hw d) k) m v) (r : forall (j : Nat), Not (EqNat k j) -> Quiet (spc d j) (cbuf (hw d) j)) =>
+      @or_inr (And (EqNat (m X) zero) (And (EqNat (m Y) v) (forall (i : Nat), Quiet (spc d i) (cbuf (hw d) i))))
+        (And (EqNat (m X) one) (Ex Nat (fun (i : Nat) => And (Busy (spc d i) (cbuf (hw d) i) m v) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc d j) (cbuf (hw d) j)))))
+        (@and_intro (EqNat (m X) one) (Ex Nat (fun (i : Nat) => And (Busy (spc d i) (cbuf (hw d) i) m v) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc d j) (cbuf (hw d) j)))) e
+          (ex_intro (fun (i : Nat) => And (Busy (spc d i) (cbuf (hw d) i) m v) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc d j) (cbuf (hw d) j))) k
+            (@and_intro (Busy (spc d k) (cbuf (hw d) k) m v) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc d j) (cbuf (hw d) j)) b r)));
+  have freeI : EqNat (m X) zero -> EqNat (m Y) v -> (forall (j : Nat), Quiet (spc d j) (cbuf (hw d) j)) -> Inv d :=
+    fun (e : EqNat (m X) zero) (f : EqNat (m Y) v) (r : forall (j : Nat), Quiet (spc d j) (cbuf (hw d) j)) =>
+      @or_inl (And (EqNat (m X) zero) (And (EqNat (m Y) v) (forall (i : Nat), Quiet (spc d i) (cbuf (hw d) i))))
+        (And (EqNat (m X) one) (Ex Nat (fun (i : Nat) => And (Busy (spc d i) (cbuf (hw d) i) m v) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc d j) (cbuf (hw d) j)))))
+        (@and_intro (EqNat (m X) zero) (And (EqNat (m Y) v) (forall (i : Nat), Quiet (spc d i) (cbuf (hw d) i))) e
+          (@and_intro (EqNat (m Y) v) (forall (i : Nat), Quiet (spc d i) (cbuf (hw d) i)) f r));
+  hs (Inv d)
+    (fun (fr : And (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i)))) =>
+      have lock : EqNat (mem (hw s) X) zero := @and_left (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))) fr;
+      have pr : And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i)) :=
+        @and_right (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))) fr;
+      have all : forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i) := @and_right (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i)) pr;
+      have fa : And (EqNat (m X) one) (And (Eq Pc q pheld) (Busy q (buf t) m v)) :=
+        free_acquire (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v h (all i) lock
+          (@and_left (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i)) pr);
+      have fb : And (Eq Pc q pheld) (Busy q (buf t) m v) := @and_right (EqNat (m X) one) (And (Eq Pc q pheld) (Busy q (buf t) m v)) fa;
+      locked i (@and_left (EqNat (m X) one) (And (Eq Pc q pheld) (Busy q (buf t) m v)) fa)
+        (atI (fun (z : Pc) (b : Buf) => Busy z b m v) (@and_right (Eq Pc q pheld) (Busy q (buf t) m v) fb))
+        (fun (j : Nat) (ne : Not (EqNat i j)) => atJ j ne Quiet (all j)))
+    (fun (lk : And (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))))) =>
+      have lock : EqNat (mem (hw s) X) one :=
+        @and_left (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)))) lk;
+      @and_right (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)))) lk (Inv d)
+        (fun (k : Nat) (kb : And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))) =>
+          have bk : Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s) := @and_left (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)) kb;
+          have rk : forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j) := @and_right (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)) kb;
+          sp_nat_dec k i (Inv d)
+            (fun (ek : EqNat k i) =>
+              have bi : Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s) := ek (fun (x : Nat) => Busy (spc s x) (cbuf (hw s) x) (mem (hw s)) (sval s)) bk;
+              have ri : forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j) := ek (fun (x : Nat) => forall (j : Nat), Not (EqNat x j) -> Quiet (spc s j) (cbuf (hw s) j)) rk;
+              busy_step (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v h lock bi (Inv d)
+                (fun (l : And (EqNat (m X) one) (Busy q (buf t) m v)) =>
+                  locked i (@and_left (EqNat (m X) one) (Busy q (buf t) m v) l) (atI (fun (z : Pc) (b : Buf) => Busy z b m v) (@and_right (EqNat (m X) one) (Busy q (buf t) m v) l))
+                    (fun (j : Nat) (ne : Not (EqNat i j)) => atJ j ne Quiet (ri j ne)))
+                (fun (r : And (EqNat (m X) zero) (And (EqNat (m Y) v) (Quiet q (buf t)))) =>
+                  have r2 : And (EqNat (m Y) v) (Quiet q (buf t)) := @and_right (EqNat (m X) zero) (And (EqNat (m Y) v) (Quiet q (buf t))) r;
+                  freeI (@and_left (EqNat (m X) zero) (And (EqNat (m Y) v) (Quiet q (buf t))) r) (@and_left (EqNat (m Y) v) (Quiet q (buf t)) r2)
+                    (fun (j : Nat) => sp_nat_dec i j (Quiet (spc d j) (cbuf (hw d) j))
+                      (fun (e : EqNat i j) => e (fun (x : Nat) => Quiet (spc d x) (cbuf (hw d) x)) (atI Quiet (@and_right (EqNat (m Y) v) (Quiet q (buf t)) r2)))
+                      (fun (ne : Not (EqNat i j)) => atJ j ne Quiet (ri j ne)))))
+            (fun (nki : Not (EqNat k i)) =>
+              have qi : Quiet (spc s i) (cbuf (hw s) i) := rk i nki;
+              have nz : Not (EqNat (mem (hw s) X) zero) := fun (e : EqNat (mem (hw s) X) zero) => sp_one_nz (@eq_trans Nat one (mem (hw s) X) zero (@eq_symm Nat (mem (hw s) X) one lock) e);
+              have no : NoopR (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v := failed_cas_noop (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v h qi nz;
+              have en : Eq Heap m (mem (hw s)) := @and_left (Eq Heap m (mem (hw s))) (And (Eq Pc q (spc s i)) (And (EqNat v (sval s)) (Eq Buf (buf t) bnil))) no;
+              have n2 : And (Eq Pc q (spc s i)) (And (EqNat v (sval s)) (Eq Buf (buf t) bnil)) := @and_right (Eq Heap m (mem (hw s))) (And (Eq Pc q (spc s i)) (And (EqNat v (sval s)) (Eq Buf (buf t) bnil))) no;
+              have ez : Eq Pc q (spc s i) := @and_left (Eq Pc q (spc s i)) (And (EqNat v (sval s)) (Eq Buf (buf t) bnil)) n2;
+              have n3 : And (EqNat v (sval s)) (Eq Buf (buf t) bnil) := @and_right (Eq Pc q (spc s i)) (And (EqNat v (sval s)) (Eq Buf (buf t) bnil)) n2;
+              have ew : EqNat v (sval s) := @and_left (EqNat v (sval s)) (Eq Buf (buf t) bnil) n3;
+              have eb : Eq Buf (buf t) bnil := @and_right (EqNat v (sval s)) (Eq Buf (buf t) bnil) n3;
+              have qd : Quiet (spc d i) (cbuf (hw d) i) :=
+                atI Quiet (quiet_mk q (buf t) (@eq_symm Pc q (spc s i) ez (fun (z : Pc) => NotHeld z) (quiet_nh (spc s i) (cbuf (hw s) i) qi)) eb);
+              have bk2 : Busy (spc s k) (cbuf (hw s) k) m v :=
+                @eq_symm Heap m (mem (hw s)) en (fun (x : Heap) => Busy (spc s k) (cbuf (hw s) k) x v)
+                  (@eq_symm Nat v (sval s) ew (fun (x : Nat) => Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) x) bk);
+              locked k (@eq_symm Heap m (mem (hw s)) en (fun (x : Heap) => EqNat (x X) one) lock)
+                (atJ k (sp_nsym k i nki) (fun (z : Pc) (b : Buf) => Busy z b m v) bk2)
+                (fun (j : Nat) (nkj : Not (EqNat k j)) => sp_nat_dec i j (Quiet (spc d j) (cbuf (hw d) j))
+                  (fun (e : EqNat i j) => e (fun (x : Nat) => Quiet (spc d x) (cbuf (hw d) x)) qd)
+                  (fun (ne : Not (EqNat i j)) => atJ j ne Quiet (rk j nkj))))))
+
+theorem step_inv (s t : St) (hs : Inv s) (h : Move s t) : Inv t :=
+  h (fun (s t : St) => Inv s -> Inv t)
+    (fun (s : St) (i : Nat) (t : Th) (m : Heap) (q : Pc) (v : Nat) (hi : Lt i (tlength (ths (hw s))))
+        (a : Act (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v) (k : Inv s) => maintain s i t m q v hi a k) hs
+theorem trace_inv (s t : St) (hs : Inv s) (h : Run s t) : Inv t :=
+  h (fun (s t : St) => Inv s -> Inv t) (fun (s : St) (k : Inv s) => k)
+    (fun (s t u : St) (a : Move s t) (ih : Inv t -> Inv u) (k : Inv s) => ih (step_inv s t k a)) hs
+
+theorem move_step (s t : St) (h : Move s t) : Step (hw s) (hw t) :=
+  h (fun (s t : St) => Step (hw s) (hw t))
+    (fun (s : St) (i : Nat) (t : Th) (m : Heap) (q : Pc) (v : Nat) (hi : Lt i (tlength (ths (hw s))))
+        (a : Act (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v) =>
+      ex_intro (fun (i2 : Nat) => And (Lt i2 (tlength (ths (hw s)))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) =>
+          And (TStep (nth (ths (hw s)) i2) (mem (hw s)) t2 m2) (Eq Cfg (mkCfg (tset (ths (hw s)) i t) m) (mkCfg (tset (ths (hw s)) i2 t2) m2)))))) i
+        (@and_intro (Lt i (tlength (ths (hw s)))) (Ex Th (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) =>
+            And (TStep (nth (ths (hw s)) i) (mem (hw s)) t2 m2) (Eq Cfg (mkCfg (tset (ths (hw s)) i t) m) (mkCfg (tset (ths (hw s)) i t2) m2))))) hi
+          (ex_intro (fun (t2 : Th) => Ex Heap (fun (m2 : Heap) =>
+              And (TStep (nth (ths (hw s)) i) (mem (hw s)) t2 m2) (Eq Cfg (mkCfg (tset (ths (hw s)) i t) m) (mkCfg (tset (ths (hw s)) i t2) m2)))) t
+            (ex_intro (fun (m2 : Heap) => And (TStep (nth (ths (hw s)) i) (mem (hw s)) t m2) (Eq Cfg (mkCfg (tset (ths (hw s)) i t) m) (mkCfg (tset (ths (hw s)) i t) m2))) m
+              (@and_intro (TStep (nth (ths (hw s)) i) (mem (hw s)) t m) (Eq Cfg (mkCfg (tset (ths (hw s)) i t) m) (mkCfg (tset (ths (hw s)) i t) m))
+                (act_tstep (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) t m q v a) (eq_refl (mkCfg (tset (ths (hw s)) i t) m)))))))
+# Lean `Run.reach`.
+theorem run_reach (s t : St) (h : Run s t) : Reach (hw s) (hw t) :=
+  h (fun (s t : St) => Reach (hw s) (hw t)) (fun (s : St) => reach_refl (hw s))
+    (fun (s t u : St) (a : Move s t) (ih : Reach (hw t) (hw u)) => reach_step (hw s) (hw t) (hw u) (move_step s t a) ih)
+theorem run_join (s t u : St) (a : Run s t) (b : Run t u) : Run s u :=
+  a (fun (s t : St) => Run t u -> Run s u) (fun (s : St) (k : Run s u) => k)
+    (fun (s t w : St) (m : Move s t) (ih : Run w u -> Run t u) (k : Run w u) => Run_step s t u m (ih k)) b
+
+# Lean `start`: programs with registers, empty buffers, a free lock.
+def PRs : Type := %type
+def prnil : PRs := %ctor
+def prcons : Ops -> Heap -> PRs -> PRs := %ctor
+def prsRec : forall (C : PRs -> Type), C prnil -> (forall (p : Ops) (r : Heap) (t : PRs), C t -> C (prcons p r t)) -> forall (l : PRs), C l := %rec
+def prsInd : forall (C : PRs -> Prop), C prnil -> (forall (p : Ops) (r : Heap) (t : PRs), C t -> C (prcons p r t)) -> forall (l : PRs), C l := %rec
+def prThs : PRs -> Ths := prsRec (fun (l : PRs) => Ths) tnil (fun (p : Ops) (r : Heap) (t : PRs) (k : Ths) => tcons (mkTh p r bnil) k)
+def start : PRs -> Heap -> St := fun (ps : PRs) (m : Heap) => mkSt (mkCfg (prThs ps) (upd m X zero)) (fun (j : Nat) => pidle) (m Y)
+def StartNil : PRs -> Prop := fun (ps : PRs) => forall (i : Nat), Eq Buf (buf (nth (prThs ps) i)) bnil
+theorem sp_start_nil : forall (ps : PRs), StartNil ps :=
+  prsInd StartNil (fun (i : Nat) => eq_refl bnil)
+    (fun (p : Ops) (r : Heap) (t : PRs) (ih : StartNil t) =>
+      natInd (fun (i : Nat) => Eq Buf (buf (nth (prThs (prcons p r t)) i)) bnil) (eq_refl bnil)
+        (fun (j : Nat) (u : Eq Buf (buf (nth (prThs (prcons p r t)) j)) bnil) => ih j))
+theorem init_inv (ps : PRs) (m : Heap) : Inv (start ps m) :=
+  @or_inl (And (EqNat zero zero) (And (EqNat (m Y) (m Y)) (forall (i : Nat), Quiet pidle (buf (nth (prThs ps) i)))))
+    (And (EqNat zero one) (Ex Nat (fun (i : Nat) => And (Busy pidle (buf (nth (prThs ps) i)) (upd m X zero) (m Y)) (forall (j : Nat), Not (EqNat i j) -> Quiet pidle (buf (nth (prThs ps) j))))))
+    (@and_intro (EqNat zero zero) (And (EqNat (m Y) (m Y)) (forall (i : Nat), Quiet pidle (buf (nth (prThs ps) i)))) (eqNat_refl zero)
+      (@and_intro (EqNat (m Y) (m Y)) (forall (i : Nat), Quiet pidle (buf (nth (prThs ps) i))) (eqNat_refl (m Y))
+        (fun (i : Nat) => quiet_mk pidle (buf (nth (prThs ps) i)) idle_nh (sp_start_nil ps i))))
+
+def Owner : St -> Nat -> Prop := fun (s : St) (i : Nat) =>
+  And (EqNat (mem (hw s) X) one) (And (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j)))
+theorem owner (s : St) (hs : Inv s) (i : Nat) (hi : Not (Quiet (spc s i) (cbuf (hw s) i))) : Owner s i :=
+  hs (Owner s i)
+    (fun (fr : And (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i)))) =>
+      hi (@and_right (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))
+        (@and_right (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))) fr) i) (Owner s i))
+    (fun (lk : And (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))))) =>
+      @and_right (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)))) lk (Owner s i)
+        (fun (k : Nat) (kb : And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))) =>
+          sp_nat_dec k i (Owner s i)
+            (fun (e : EqNat k i) => e (fun (x : Nat) => Owner s x)
+              (@and_intro (EqNat (mem (hw s) X) one) (And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)))
+                (@and_left (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)))) lk) kb))
+            (fun (ne : Not (EqNat k i)) => hi (@and_right (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)) kb i ne) (Owner s i))))
+theorem owner_held (s : St) (hs : Inv s) (i : Nat) (a : Eq Pc (spc s i) pheld) : Owner s i :=
+  owner s hs i (fun (qq : Quiet (spc s i) (cbuf (hw s) i)) => quiet_nh (spc s i) (cbuf (hw s) i) qq a)
+theorem mutual_exclusion (s : St) (hs : Inv s) (i j : Nat) (a : Eq Pc (spc s i) pheld) (b : Eq Pc (spc s j) pheld) : EqNat i j :=
+  sp_nat_dec i j (EqNat i j) (fun (e : EqNat i j) => e)
+    (fun (ne : Not (EqNat i j)) => quiet_nh (spc s j) (cbuf (hw s) j)
+      (@and_right (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j))
+        (@and_right (EqNat (mem (hw s) X) one) (And (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j))) (owner_held s hs i a)) j ne) b (EqNat i j))
+# Every guarded load (including after Window reacquisition) observes the
+# latest issued protected write, or the initial value if there was none.
+theorem publication (s : St) (hs : Inv s) (i : Nat) (a : Eq Pc (spc s i) pheld) : EqNat (readB (cbuf (hw s) i) (mem (hw s)) Y) (sval s) :=
+  busy_rd (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)
+    (@and_left (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j))
+      (@and_right (EqNat (mem (hw s) X) one) (And (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j))) (owner_held s hs i a)))
+
+def Mutex : St -> Prop := fun (s : St) => forall (i j : Nat), Eq Pc (spc s i) pheld -> Eq Pc (spc s j) pheld -> EqNat i j
+def Pub : St -> Prop := fun (s : St) => forall (i : Nat), Eq Pc (spc s i) pheld -> EqNat (readB (cbuf (hw s) i) (mem (hw s)) Y) (sval s)
+theorem spinlock_plan (ps : PRs) (m : Heap) (s : St) (h : Run (start ps m) s) :
+    And (Reach (hw (start ps m)) (hw s)) (And (Inv s) (And (Mutex s) (Pub s))) :=
+  have hs : Inv s := trace_inv (start ps m) s (init_inv ps m) h;
+  @and_intro (Reach (hw (start ps m)) (hw s)) (And (Inv s) (And (Mutex s) (Pub s))) (run_reach (start ps m) s h)
+    (@and_intro (Inv s) (And (Mutex s) (Pub s)) hs (@and_intro (Mutex s) (Pub s) (mutual_exclusion s hs) (publication s hs)))
+
+# ---------------------------------------------------------------------------
+def Pending : St -> Nat -> Prop := fun (s : St) (i : Nat) =>
+  And (NotHeld (spc s i)) (Ex Buf (fun (l : Buf) => Eq Buf (cbuf (hw s) i) (bsnoc l X zero)))
+def HeldOrPending : St -> Nat -> Prop := fun (s : St) (i : Nat) => Or (Eq Pc (spc s i) pheld) (Pending s i)
+theorem sp_one_owner (s : St) (i : Nat) (o : Owner s i) : EqNat (mem (hw s) X) one :=
+  @and_left (EqNat (mem (hw s) X) one) (And (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j))) o
+theorem sp_rest_owner (s : St) (i : Nat) (o : Owner s i) : forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j) :=
+  @and_right (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j))
+    (@and_right (EqNat (mem (hw s) X) one) (And (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat i j) -> Quiet (spc s j) (cbuf (hw s) j))) o)
+theorem sp_pending_nq (s : St) (i : Nat) (hp : Pending s i) : Not (Quiet (spc s i) (cbuf (hw s) i)) :=
+  fun (qq : Quiet (spc s i) (cbuf (hw s) i)) =>
+    @and_right (NotHeld (spc s i)) (Ex Buf (fun (l : Buf) => Eq Buf (cbuf (hw s) i) (bsnoc l X zero))) hp Falsity
+      (fun (l : Buf) (e : Eq Buf (cbuf (hw s) i) (bsnoc l X zero)) =>
+        sp_snoc_nil l X zero (@eq_trans Buf bnil (cbuf (hw s) i) (bsnoc l X zero) (@eq_symm Buf (cbuf (hw s) i) bnil (quiet_nil (spc s i) (cbuf (hw s) i) qq)) e))
+theorem word_iff (s : St) (hs : Inv s) : Iff (EqNat (mem (hw s) X) one) (Ex Nat (HeldOrPending s)) :=
+  @and_intro (EqNat (mem (hw s) X) one -> Ex Nat (HeldOrPending s)) (Ex Nat (HeldOrPending s) -> EqNat (mem (hw s) X) one)
+    (fun (hl : EqNat (mem (hw s) X) one) => hs (Ex Nat (HeldOrPending s))
+      (fun (fr : And (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i)))) =>
+        sp_one_nz (@eq_trans Nat one (mem (hw s) X) zero (@eq_symm Nat (mem (hw s) X) one hl)
+          (@and_left (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))) fr)) (Ex Nat (HeldOrPending s)))
+      (fun (lk : And (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))))) =>
+        @and_right (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)))) lk (Ex Nat (HeldOrPending s))
+          (fun (k : Nat) (kb : And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))) =>
+            busy_or (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s) (@and_left (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)) kb) (Ex Nat (HeldOrPending s))
+              (fun (h : And (Eq Pc (spc s k) pheld) (Data (cbuf (hw s) k))) =>
+                ex_intro (HeldOrPending s) k (@or_inl (Eq Pc (spc s k) pheld) (Pending s k) (@and_left (Eq Pc (spc s k) pheld) (Data (cbuf (hw s) k)) h)))
+              (fun (h : And (NotHeld (spc s k)) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (cbuf (hw s) k) (bsnoc l X zero))))) =>
+                @and_right (NotHeld (spc s k)) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (cbuf (hw s) k) (bsnoc l X zero)))) h (Ex Nat (HeldOrPending s))
+                  (fun (l : Buf) (kk : And (Data l) (Eq Buf (cbuf (hw s) k) (bsnoc l X zero))) =>
+                    ex_intro (HeldOrPending s) k (@or_inr (Eq Pc (spc s k) pheld) (Pending s k)
+                      (@and_intro (NotHeld (spc s k)) (Ex Buf (fun (l : Buf) => Eq Buf (cbuf (hw s) k) (bsnoc l X zero)))
+                        (@and_left (NotHeld (spc s k)) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (cbuf (hw s) k) (bsnoc l X zero)))) h)
+                        (ex_intro (fun (l : Buf) => Eq Buf (cbuf (hw s) k) (bsnoc l X zero)) l (@and_right (Data l) (Eq Buf (cbuf (hw s) k) (bsnoc l X zero)) kk)))))))))
+    (fun (ex : Ex Nat (HeldOrPending s)) => ex (EqNat (mem (hw s) X) one)
+      (fun (i : Nat) (h : HeldOrPending s i) => sp_one_owner s i (owner s hs i
+        (h (Not (Quiet (spc s i) (cbuf (hw s) i)))
+          (fun (a : Eq Pc (spc s i) pheld) (qq : Quiet (spc s i) (cbuf (hw s) i)) => quiet_nh (spc s i) (cbuf (hw s) i) qq a)
+          (sp_pending_nq s i)))))
+theorem pending_excludes (s : St) (hs : Inv s) (i : Nat) (hp : Pending s i) : forall (j : Nat), NotHeld (spc s j) :=
+  fun (j : Nat) => sp_nat_dec i j (NotHeld (spc s j))
+    (fun (e : EqNat i j) => e (fun (x : Nat) => NotHeld (spc s x)) (@and_left (NotHeld (spc s i)) (Ex Buf (fun (l : Buf) => Eq Buf (cbuf (hw s) i) (bsnoc l X zero))) hp))
+    (fun (ne : Not (EqNat i j)) => quiet_nh (spc s j) (cbuf (hw s) j) (sp_rest_owner s i (owner s hs i (sp_pending_nq s i hp)) j ne))
+
+# Mutants (bounded exhaustive checks).
+def splitCas : Cfg := init (progs2 (ops2 (ldX four) stX) (ops2 (ldX four) stX))
+theorem chkSplit : Holds (chkEx bothZeroB (measure splitCas) splitCas) by decide
+# Mutant: splitting CAS into load and store permits two winners.
+theorem split_cas_two_winners : Ex Cfg (fun (d : Cfg) => And (Reach splitCas d) (And (Final d) (bothZero d))) :=
+  exists_final_of_check bothZero bothZeroB sound_bothZero (measure splitCas) splitCas chkSplit
+def takeLock : TOp := cmpxchg four one seven three
+def dropLock : TOp := basic (st one seven)
+def ops3 : TOp -> TOp -> TOp -> Ops := fun (a b c : TOp) => ocons a (ocons b (ocons c onil))
+def earlyUnlock : Cfg := init (progs2 (ops3 takeLock dropLock stY) (ops2 takeLock (ldY five)))
+def Stale : Cfg -> Prop := fun (d : Cfg) => And (bothZero d) (And (EqNat (reg d one five) zero) (EqNat (mem d Y) one))
+def staleB : Cfg -> Bit := fun (d : Cfg) => andB (bothZeroB d) (andB (regIsB one five zero d) (beq (mem d Y) one))
+theorem sound_stale : Sound Stale staleB :=
+  sound_and bothZero (fun (d : Cfg) => And (EqNat (reg d one five) zero) (EqNat (mem d Y) one)) bothZeroB (fun (d : Cfg) => andB (regIsB one five zero d) (beq (mem d Y) one)) sound_bothZero
+    (sound_and (RegIs one five zero) (fun (d : Cfg) => EqNat (mem d Y) one) (regIsB one five zero) (fun (d : Cfg) => beq (mem d Y) one) (sound_reg one five zero)
+      (sound_eq (fun (d : Cfg) => mem d Y) (fun (d : Cfg) => one)))
+theorem chkEarly : Holds (chkEx staleB (measure earlyUnlock) earlyUnlock) by decide
+# Mutant: move the protected write past unlock. Both CASs succeed but CPU 1 reads stale data.
+theorem early_unlock_stale : Ex Cfg (fun (d : Cfg) => And (Reach earlyUnlock d) (And (Final d) (Stale d))) :=
+  exists_final_of_check Stale staleB sound_stale (measure earlyUnlock) earlyUnlock chkEarly
+
+# ---------------------------------------------------------------------------
+def RelA : Ops -> Nat -> Nat -> Heap -> Nat -> Pc -> Th -> Prop := fun (p : Ops) (a r : Nat) (m : Heap) (v : Nat) (q : Pc) (t : Th) =>
+  Eq Ops (prog t) (ocons (basic (st a r)) p) -> EqNat (regs t a) X -> EqNat (regs t r) zero -> Act t m pheld v (mkTh p (regs t) (bsnoc (buf t) X zero)) m q v
+theorem sp_rel_act (p : Ops) (a r : Nat) (m : Heap) (v : Nat) (q : Pc) (hq : NotHeld q) : forall (t : Th), RelA p a r m v q t :=
+  thInd (RelA p a r m v q) (fun (p0 : Ops) (r0 : Heap) (b0 : Buf) (code : Eq Ops p0 (ocons (basic (st a r)) p)) (ha : EqNat (r0 a) X) (hs : EqNat (r0 r) zero) =>
+    @eq_symm Ops p0 (ocons (basic (st a r)) p) code (fun (x : Ops) => Act (mkTh x r0 b0) m pheld v (mkTh p r0 (bsnoc b0 X zero)) m q v)
+      (Act_release p r0 m b0 q v a r hq ha hs))
+def FlA : Nat -> Nat -> Buf -> Heap -> Pc -> Nat -> Th -> Prop := fun (a w : Nat) (b : Buf) (m : Heap) (q : Pc) (v : Nat) (t : Th) =>
+  Eq Buf (buf t) (bcons a w b) -> Act t m q v (mkTh (prog t) (regs t) b) (upd m a w) q v
+theorem sp_flush_act (a w : Nat) (b : Buf) (m : Heap) (q : Pc) (v : Nat) : forall (t : Th), FlA a w b m q v t :=
+  thInd (FlA a w b m q v) (fun (p0 : Ops) (r0 : Heap) (b0 : Buf) (e : Eq Buf b0 (bcons a w b)) =>
+    @eq_symm Buf b0 (bcons a w b) e (fun (x : Buf) => Act (mkTh p0 r0 x) m q v (mkTh p0 r0 b) (upd m a w) q v) (Act_flush p0 r0 m b q v a w))
+
+def RelPost : St -> Nat -> Prop := fun (s : St) (i : Nat) =>
+  Ex St (fun (d : St) => And (Move s d) (And (Pending d i) (forall (j : Nat), NotHeld (spc d j))))
+# Lean `release_pending`: dropping or opening a window relinquishes permission at issue.
+theorem release_pending (s : St) (hs : Inv s) (i : Nat) (hi : Lt i (tlength (ths (hw s)))) (q : Pc) (hq : NotHeld q)
+    (held : Eq Pc (spc s i) pheld) (a r : Nat) (p : Ops)
+    (code : Eq Ops (prog (nth (ths (hw s)) i)) (ocons (basic (st a r)) p))
+    (addr : EqNat (regs (nth (ths (hw s)) i) a) X) (val : EqNat (regs (nth (ths (hw s)) i) r) zero) : RelPost s i :=
+  let t0 := nth (ths (hw s)) i;
+  let t := mkTh p (regs t0) (bsnoc (buf t0) X zero);
+  let d := advance s i t (mem (hw s)) q (sval s);
+  have act : Act t0 (mem (hw s)) (spc s i) (sval s) t (mem (hw s)) q (sval s) :=
+    @eq_symm Pc (spc s i) pheld held (fun (z : Pc) => Act t0 (mem (hw s)) z (sval s) t (mem (hw s)) q (sval s))
+      (sp_rel_act p a r (mem (hw s)) (sval s) q hq t0 code addr val);
+  have mv : Move s d := Move_cpu s i t (mem (hw s)) q (sval s) hi act;
+  have pd : Pending d i :=
+    @and_intro (NotHeld (spc d i)) (Ex Buf (fun (l : Buf) => Eq Buf (cbuf (hw d) i) (bsnoc l X zero)))
+      (@eq_symm Pc (spc d i) q (sp_pick_eq Pc q (spc s i) i i (eqNat_refl i)) NotHeld hq)
+      (ex_intro (fun (l : Buf) => Eq Buf (cbuf (hw d) i) (bsnoc l X zero)) (buf t0)
+        (@eq_congr Th Buf (nth (tset (ths (hw s)) i t) i) t buf (sp_nth_set_eq (ths (hw s)) i t hi)));
+  ex_intro (fun (d : St) => And (Move s d) (And (Pending d i) (forall (j : Nat), NotHeld (spc d j)))) d
+    (@and_intro (Move s d) (And (Pending d i) (forall (j : Nat), NotHeld (spc d j))) mv
+      (@and_intro (Pending d i) (forall (j : Nat), NotHeld (spc d j)) pd (pending_excludes d (step_inv s d hs mv) i pd)))
+
+def FreePost : St -> Prop := fun (s : St) =>
+  Ex St (fun (d : St) => And (Move s d) (And (EqNat (mem (hw d) X) zero) (And (EqNat (mem (hw d) Y) (sval s)) (forall (j : Nat), Quiet (spc d j) (cbuf (hw d) j)))))
+# Lean `release_frees`: the release reaches the FIFO head only after all data are published.
+theorem release_frees (s : St) (hs : Inv s) (i : Nat) (hi : Lt i (tlength (ths (hw s))))
+    (head : Ex Buf (fun (b : Buf) => Eq Buf (cbuf (hw s) i) (bcons X zero b))) : FreePost s :=
+  head (FreePost s) (fun (b : Buf) (hb : Eq Buf (cbuf (hw s) i) (bcons X zero b)) =>
+    let t0 := nth (ths (hw s)) i;
+    let t := mkTh (prog t0) (regs t0) b;
+    let d := advance s i t (upd (mem (hw s)) X zero) (spc s i) (sval s);
+    have mv : Move s d := Move_cpu s i t (upd (mem (hw s)) X zero) (spc s i) (sval s) hi (sp_flush_act X zero b (mem (hw s)) (spc s i) (sval s) t0 hb);
+    step_inv s d hs mv (FreePost s)
+      (fun (good : And (EqNat (mem (hw d) X) zero) (And (EqNat (mem (hw d) Y) (sval d)) (forall (j : Nat), Quiet (spc d j) (cbuf (hw d) j)))) =>
+        ex_intro (fun (d : St) => And (Move s d) (And (EqNat (mem (hw d) X) zero) (And (EqNat (mem (hw d) Y) (sval s)) (forall (j : Nat), Quiet (spc d j) (cbuf (hw d) j))))) d
+          (@and_intro (Move s d) (And (EqNat (mem (hw d) X) zero) (And (EqNat (mem (hw d) Y) (sval s)) (forall (j : Nat), Quiet (spc d j) (cbuf (hw d) j)))) mv good))
+      (fun (bad : And (EqNat (mem (hw d) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc d k) (cbuf (hw d) k) (mem (hw d)) (sval d)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc d j) (cbuf (hw d) j))))) =>
+        sp_one_nz (@eq_symm Nat zero one (@and_left (EqNat (mem (hw d) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc d k) (cbuf (hw d) k) (mem (hw d)) (sval d)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc d j) (cbuf (hw d) j)))) bad)) (FreePost s)))
+
+# ---------------------------------------------------------------------------
+# Concrete control. CPU 0 opens a window. CPU 1 fails before the release
+# drains, retries, writes one, and drops. CPU 0 reacquires and observes it.
+def PRs2 : PRs := prcons (ocons takeLock (ocons dropLock (ocons takeLock (ocons (ldY five) onil)))) r0
+  (prcons (ocons takeLock (ocons takeLock (ocons stY (ocons dropLock onil)))) r0 prnil)
+def windowCase : St := start PRs2 (fun (k : Nat) => zero)
+
+def wc1 : St := advance windowCase zero (mkTh (ocons dropLock (ocons takeLock (ocons (ldY five) onil))) (upd (regs (nth (ths (hw windowCase)) zero)) four ((mem (hw windowCase)) X)) bnil) (pick Heap (beq ((mem (hw windowCase)) X) zero) (upd (mem (hw windowCase)) X one) (mem (hw windowCase))) (pick Pc (beq ((mem (hw windowCase)) X) zero) pheld (spc windowCase zero)) (sval windowCase)
+theorem wl1 : Lt zero (tlength (ths (hw windowCase))) by decide
+theorem wm1 : Move windowCase wc1 := Move_cpu windowCase zero (mkTh (ocons dropLock (ocons takeLock (ocons (ldY five) onil))) (upd (regs (nth (ths (hw windowCase)) zero)) four ((mem (hw windowCase)) X)) bnil) (pick Heap (beq ((mem (hw windowCase)) X) zero) (upd (mem (hw windowCase)) X one) (mem (hw windowCase))) (pick Pc (beq ((mem (hw windowCase)) X) zero) pheld (spc windowCase zero)) (sval windowCase) wl1 (Act_cas (ocons dropLock (ocons takeLock (ocons (ldY five) onil))) (regs (nth (ths (hw windowCase)) zero)) (mem (hw windowCase)) (spc windowCase zero) (sval windowCase) four one seven three (fun (e : Eq Pc (spc windowCase zero) pheld) => idle_nh e) (eqNat_refl X) (eqNat_refl zero) (eqNat_refl one))
+def wc2 : St := advance wc1 zero (mkTh (ocons takeLock (ocons (ldY five) onil)) (regs (nth (ths (hw wc1)) zero)) (bsnoc (cbuf (hw wc1) zero) X zero)) (mem (hw wc1)) pwindow (sval wc1)
+theorem wl2 : Lt zero (tlength (ths (hw wc1))) by decide
+theorem wm2 : Move wc1 wc2 := Move_cpu wc1 zero (mkTh (ocons takeLock (ocons (ldY five) onil)) (regs (nth (ths (hw wc1)) zero)) (bsnoc (cbuf (hw wc1) zero) X zero)) (mem (hw wc1)) pwindow (sval wc1) wl2 (Act_release (ocons takeLock (ocons (ldY five) onil)) (regs (nth (ths (hw wc1)) zero)) (mem (hw wc1)) (cbuf (hw wc1) zero) pwindow (sval wc1) one seven window_nh (eqNat_refl X) (eqNat_refl zero))
+def wc3 : St := advance wc2 one (mkTh (ocons takeLock (ocons stY (ocons dropLock onil))) (upd (regs (nth (ths (hw wc2)) one)) four ((mem (hw wc2)) X)) bnil) (pick Heap (beq ((mem (hw wc2)) X) zero) (upd (mem (hw wc2)) X one) (mem (hw wc2))) (pick Pc (beq ((mem (hw wc2)) X) zero) pheld (spc wc2 one)) (sval wc2)
+theorem wl3 : Lt one (tlength (ths (hw wc2))) by decide
+theorem wm3 : Move wc2 wc3 := Move_cpu wc2 one (mkTh (ocons takeLock (ocons stY (ocons dropLock onil))) (upd (regs (nth (ths (hw wc2)) one)) four ((mem (hw wc2)) X)) bnil) (pick Heap (beq ((mem (hw wc2)) X) zero) (upd (mem (hw wc2)) X one) (mem (hw wc2))) (pick Pc (beq ((mem (hw wc2)) X) zero) pheld (spc wc2 one)) (sval wc2) wl3 (Act_cas (ocons takeLock (ocons stY (ocons dropLock onil))) (regs (nth (ths (hw wc2)) one)) (mem (hw wc2)) (spc wc2 one) (sval wc2) four one seven three (fun (e : Eq Pc (spc wc2 one) pheld) => idle_nh e) (eqNat_refl X) (eqNat_refl zero) (eqNat_refl one))
+def wc4 : St := advance wc3 zero (mkTh (ocons takeLock (ocons (ldY five) onil)) (regs (nth (ths (hw wc3)) zero)) bnil) (upd (mem (hw wc3)) X zero) (spc wc3 zero) (sval wc3)
+theorem wl4 : Lt zero (tlength (ths (hw wc3))) by decide
+theorem wm4 : Move wc3 wc4 := Move_cpu wc3 zero (mkTh (ocons takeLock (ocons (ldY five) onil)) (regs (nth (ths (hw wc3)) zero)) bnil) (upd (mem (hw wc3)) X zero) (spc wc3 zero) (sval wc3) wl4 (Act_flush (ocons takeLock (ocons (ldY five) onil)) (regs (nth (ths (hw wc3)) zero)) (mem (hw wc3)) bnil (spc wc3 zero) (sval wc3) X zero)
+def wc5 : St := advance wc4 one (mkTh (ocons stY (ocons dropLock onil)) (upd (regs (nth (ths (hw wc4)) one)) four ((mem (hw wc4)) X)) bnil) (pick Heap (beq ((mem (hw wc4)) X) zero) (upd (mem (hw wc4)) X one) (mem (hw wc4))) (pick Pc (beq ((mem (hw wc4)) X) zero) pheld (spc wc4 one)) (sval wc4)
+theorem wl5 : Lt one (tlength (ths (hw wc4))) by decide
+theorem wm5 : Move wc4 wc5 := Move_cpu wc4 one (mkTh (ocons stY (ocons dropLock onil)) (upd (regs (nth (ths (hw wc4)) one)) four ((mem (hw wc4)) X)) bnil) (pick Heap (beq ((mem (hw wc4)) X) zero) (upd (mem (hw wc4)) X one) (mem (hw wc4))) (pick Pc (beq ((mem (hw wc4)) X) zero) pheld (spc wc4 one)) (sval wc4) wl5 (Act_cas (ocons stY (ocons dropLock onil)) (regs (nth (ths (hw wc4)) one)) (mem (hw wc4)) (spc wc4 one) (sval wc4) four one seven three (fun (e : Eq Pc (spc wc4 one) pheld) => idle_nh e) (eqNat_refl X) (eqNat_refl zero) (eqNat_refl one))
+def wc6 : St := advance wc5 one (mkTh (ocons dropLock onil) (regs (nth (ths (hw wc5)) one)) (bsnoc (cbuf (hw wc5) one) Y ((regs (nth (ths (hw wc5)) one)) three))) (mem (hw wc5)) pheld ((regs (nth (ths (hw wc5)) one)) three)
+theorem wl6 : Lt one (tlength (ths (hw wc5))) by decide
+theorem wm6 : Move wc5 wc6 := Move_cpu wc5 one (mkTh (ocons dropLock onil) (regs (nth (ths (hw wc5)) one)) (bsnoc (cbuf (hw wc5) one) Y ((regs (nth (ths (hw wc5)) one)) three))) (mem (hw wc5)) pheld ((regs (nth (ths (hw wc5)) one)) three) wl6 (Act_write (ocons dropLock onil) (regs (nth (ths (hw wc5)) one)) (mem (hw wc5)) (cbuf (hw wc5) one) (sval wc5) two three (eqNat_refl Y))
+def wc7 : St := advance wc6 one (mkTh onil (regs (nth (ths (hw wc6)) one)) (bsnoc (cbuf (hw wc6) one) X zero)) (mem (hw wc6)) pidle (sval wc6)
+theorem wl7 : Lt one (tlength (ths (hw wc6))) by decide
+theorem wm7 : Move wc6 wc7 := Move_cpu wc6 one (mkTh onil (regs (nth (ths (hw wc6)) one)) (bsnoc (cbuf (hw wc6) one) X zero)) (mem (hw wc6)) pidle (sval wc6) wl7 (Act_release onil (regs (nth (ths (hw wc6)) one)) (mem (hw wc6)) (cbuf (hw wc6) one) pidle (sval wc6) one seven idle_nh (eqNat_refl X) (eqNat_refl zero))
+def wc8 : St := advance wc7 one (mkTh onil (regs (nth (ths (hw wc7)) one)) (bcons X zero bnil)) (upd (mem (hw wc7)) Y one) (spc wc7 one) (sval wc7)
+theorem wl8 : Lt one (tlength (ths (hw wc7))) by decide
+theorem wm8 : Move wc7 wc8 := Move_cpu wc7 one (mkTh onil (regs (nth (ths (hw wc7)) one)) (bcons X zero bnil)) (upd (mem (hw wc7)) Y one) (spc wc7 one) (sval wc7) wl8 (Act_flush onil (regs (nth (ths (hw wc7)) one)) (mem (hw wc7)) (bcons X zero bnil) (spc wc7 one) (sval wc7) Y one)
+def wc9 : St := advance wc8 one (mkTh onil (regs (nth (ths (hw wc8)) one)) bnil) (upd (mem (hw wc8)) X zero) (spc wc8 one) (sval wc8)
+theorem wl9 : Lt one (tlength (ths (hw wc8))) by decide
+theorem wm9 : Move wc8 wc9 := Move_cpu wc8 one (mkTh onil (regs (nth (ths (hw wc8)) one)) bnil) (upd (mem (hw wc8)) X zero) (spc wc8 one) (sval wc8) wl9 (Act_flush onil (regs (nth (ths (hw wc8)) one)) (mem (hw wc8)) bnil (spc wc8 one) (sval wc8) X zero)
+def wc10 : St := advance wc9 zero (mkTh (ocons (ldY five) onil) (upd (regs (nth (ths (hw wc9)) zero)) four ((mem (hw wc9)) X)) bnil) (pick Heap (beq ((mem (hw wc9)) X) zero) (upd (mem (hw wc9)) X one) (mem (hw wc9))) (pick Pc (beq ((mem (hw wc9)) X) zero) pheld (spc wc9 zero)) (sval wc9)
+theorem wl10 : Lt zero (tlength (ths (hw wc9))) by decide
+theorem wm10 : Move wc9 wc10 := Move_cpu wc9 zero (mkTh (ocons (ldY five) onil) (upd (regs (nth (ths (hw wc9)) zero)) four ((mem (hw wc9)) X)) bnil) (pick Heap (beq ((mem (hw wc9)) X) zero) (upd (mem (hw wc9)) X one) (mem (hw wc9))) (pick Pc (beq ((mem (hw wc9)) X) zero) pheld (spc wc9 zero)) (sval wc9) wl10 (Act_cas (ocons (ldY five) onil) (regs (nth (ths (hw wc9)) zero)) (mem (hw wc9)) (spc wc9 zero) (sval wc9) four one seven three (fun (e : Eq Pc (spc wc9 zero) pheld) => window_nh e) (eqNat_refl X) (eqNat_refl zero) (eqNat_refl one))
+def wc11 : St := advance wc10 zero (mkTh onil (upd (regs (nth (ths (hw wc10)) zero)) five (readB (cbuf (hw wc10) zero) (mem (hw wc10)) Y)) (cbuf (hw wc10) zero)) (mem (hw wc10)) pheld (sval wc10)
+theorem wl11 : Lt zero (tlength (ths (hw wc10))) by decide
+theorem wm11 : Move wc10 wc11 := Move_cpu wc10 zero (mkTh onil (upd (regs (nth (ths (hw wc10)) zero)) five (readB (cbuf (hw wc10) zero) (mem (hw wc10)) Y)) (cbuf (hw wc10) zero)) (mem (hw wc10)) pheld (sval wc10) wl11 (Act_read onil (regs (nth (ths (hw wc10)) zero)) (mem (hw wc10)) (cbuf (hw wc10) zero) (sval wc10) two five (eqNat_refl Y))
+def WinP : St -> Prop := fun (s : St) => And (Eq Pc (spc s zero) pheld) (And (EqNat (reg (hw s) zero five) one) (EqNat (mem (hw s) Y) one))
+theorem window_observed : Ex St (fun (s : St) => And (Run windowCase s) (WinP s)) :=
+  ex_intro (fun (s : St) => And (Run windowCase s) (WinP s)) wc11
+    (@and_intro (Run windowCase wc11) (WinP wc11) (Run_step windowCase wc1 wc11 wm1 (Run_step wc1 wc2 wc11 wm2 (Run_step wc2 wc3 wc11 wm3 (Run_step wc3 wc4 wc11 wm4 (Run_step wc4 wc5 wc11 wm5 (Run_step wc5 wc6 wc11 wm6 (Run_step wc6 wc7 wc11 wm7 (Run_step wc7 wc8 wc11 wm8 (Run_step wc8 wc9 wc11 wm9 (Run_step wc9 wc10 wc11 wm10 (Run_step wc10 wc11 wc11 wm11 (Run_refl wc11))))))))))))
+      (@and_intro (Eq Pc pheld pheld) (And (EqNat one one) (EqNat one one)) (eq_refl pheld) (@and_intro (EqNat one one) (EqNat one one) (eqNat_refl one) (eqNat_refl one))))
+
