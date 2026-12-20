@@ -1,0 +1,51 @@
+import DiagramChecked
+
+# Literal bytes of graph TB; A-->B-->C; A-->C (no final LF).
+def dShortcutInput : DText :=
+  dsOct dn103 dn114 dn97 dn112 dn104 dn32 dn84 dn66
+    (dsOct dn59 dn32 dn65 dn45 dn45 dn62 dn66 dn45
+    (dsOct dn45 dn62 dn67 dn59 dn32 dn65 dn45 dn45 (dPut dn62 (dPut dn67 dEmpty))))
+def dShortcutGraph : DGraph :=
+  let node := fun (c : Nat) => dNode (dPut c dEmpty) (dPut c dEmpty) dBox;
+  let edge := fun (i j : Nat) => dEdge i j dEmpty dArrow;
+  dGraph dTB
+    (consL DNode (node dn65) (consL DNode (node dn66) (consL DNode (node dn67) (nilL DNode))))
+    (consL DEdge (edge zero one) (consL DEdge (edge one two) (consL DEdge (edge zero two) (nilL DEdge))))
+
+theorem d_shortcut_reads : DReads dShortcutInput dShortcutGraph :=
+  dcv_forward (d_parse_iff dShortcutInput dShortcutGraph) (eq_refl (some DGraph dShortcutGraph))
+theorem d_shortcut_exhaustive : Holds (dExhaustive (dLayers dShortcutGraph)) := holds_yes
+theorem d_shortcut_winner : DWinner dShortcutGraph (dPlanFor dShortcutGraph) :=
+  let g := dShortcutGraph;
+  dcv_forward (d_solve_iff g (dPlanFor g)) (eq_refl (some DPlan (dPlanFor g)))
+
+theorem d_shortcut_output :
+    And (Eq (Option DText) (filterMain dShortcutInput) (some DText (dPaint dShortcutGraph)))
+        (DCheckedOutput dShortcutInput (dPaint dShortcutGraph)) :=
+  let g := dShortcutGraph;
+  and_intro (d_read_success dShortcutInput g d_shortcut_reads)
+    (d_checked_plan dShortcutInput g d_shortcut_reads (d_winner_legible g (dPlanFor g) d_shortcut_winner))
+
+# Each rank has one node. Moving B three units right is not a permutation:
+# it opens a straight A->C lane at x=9, two units left of B's edge at 11.
+def dShortcutStraight : DPlan :=
+  let box := fun (x y : Nat) => dRect (dPoint x y) dn12 six;
+  let wire := fun (x y z : Nat) => dWire (dgrVia (dPoint x y) (dgrEnd (dPoint x z))) dBlank;
+  dPlan dn43 dn84
+    (consL DRect (box dn20 dn14) (consL DRect (box dn23 dn42) (consL DRect (box dn20 dn70) (nilL DRect))))
+    (consL DWire (wire dn20 dn20 dn36) (consL DWire (wire dn20 dn48 dn64)
+      (consL DWire (wire dn9 dn20 dn64) (nilL DWire))))
+
+theorem d_shortcut_legible : DLegible dShortcutGraph dShortcutStraight :=
+  dcv_forward (d_legible_iff dShortcutGraph dShortcutStraight) holds_yes
+
+# A limit of the current routing family, not a requirement to stay worse.
+# A router that matches or beats this witness should replace the negative
+# result with the corresponding positive comparison, keeping the witness.
+theorem d_shortcut_not_global : Not (DGlobalOptimal dShortcutGraph (dPlanFor dShortcutGraph)) :=
+  let g := dShortcutGraph;
+  let p := dPlanFor g;
+  fun (opt : DGlobalOptimal g p) =>
+    have bound : DLowerBound g (dObjective g p) := @and_right (DLegible g p) (DLowerBound g (dObjective g p)) opt;
+    holds_no (dcv_backward (dlx_compare (dObjective g p) (dObjective g dShortcutStraight))
+      (bound dShortcutStraight d_shortcut_legible))
