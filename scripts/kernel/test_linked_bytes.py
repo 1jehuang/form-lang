@@ -564,6 +564,18 @@ class LinkedBytes(unittest.TestCase):
             ('WardExclude', 'WardExclude', 'eq : DEq W (addr a) q', 'eq : DEq W (addr b) q', 'wdTable'),
         ])
 
+    def test_physical_launch(self):
+        self.check_mutations([
+            ('VoyageInitial', 'VoyageInitial', 'xHolds after', 'xHolds before', 'voFixed'),
+            ('VoyageBegin', 'VoyageBegin', 'path mid xVisibleId', 'path t xVisibleId', 'voBegin'),
+            ('VoyageCommon', 'VoyageCommon', 'fetch s mid out first h', 'fetch s mid out first ticks', 'voJoin'),
+            ('VoyageContinue', 'VoyageContinue', 'history more final tail walk', 'history more final more walk', 'voExtend'),
+            ('VoyageAnswer', 'VoyageAnswer', 'ahead w end u extra path', 'ahead w end u h path', 'voAnswer'),
+            ('VoyageAhead', 'VoyageAhead', 'next out vis live', 'next t vis live', 'voProceed'),
+            ('VoyageRoute', 'VoyageRoute', 'setup go path out ticks here', 'setup go path mid ticks here', 'voCreate'),
+            ('VoyageInventory', 'VoyageInventory', '=> ready', '=> pass', 'voSelect'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

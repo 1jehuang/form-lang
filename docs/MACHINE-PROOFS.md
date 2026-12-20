@@ -351,6 +351,42 @@ Independent replay compares the three addresses with the executable's
 physical row order and requires all four receipts. Tests duplicate a CALL,
 move the start of the body and change the order and exclusion proofs.
 
+### One hardware prefix and its continuations
+
+[VoyageKernel](../scripts/kernel/machine/VoyageKernel.form) refines the
+paid entry result. The machine starting at Multiboot, the physical state
+after the CALL, the saved RAM and the four generated visits to the first
+boot test come from **one** startup proof. The conclusion retains its
+source history, stack charge, continuation and observation scope.
+
+* The [launch](../scripts/kernel/machine/VoyageInitial.form) reads the
+  saved memory from the post-CALL state. A [record](../scripts/kernel/machine/VoyageLog.form)
+  gives the actual physical endpoint and both a packet history and a
+  finer instruction history from that state. With a fetch relation that
+  includes both setup and running fetches, the physical history starts
+  at the original entry. The setup itself uses the earlier setup semantics.
+* [Persistence](../scripts/kernel/machine/VoyageFixed.form) chooses the
+  hardware endpoint and instruction history **before** quantifying over
+  continuations. [Every granted suffix](../scripts/kernel/machine/VoyageAhead.form)
+  starts there, not at a reconstruction from the visible registers. For
+  each finite further budget the [same prefix](../scripts/kernel/machine/VoyageBudget.form)
+  is extended under the existing question interface, with the source
+  result and original stop condition. This allows refusal; it proves
+  neither perpetual progress nor unique future device responses.
+* [Selection](../scripts/kernel/machine/VoyageApply.form) applies the
+  instruction certificate to the very stock chosen by the boot proof.
+  [Promotion](../scripts/kernel/machine/VoyagePromote.form) fixes the
+  relation to the granted controller and persistent history. The
+  [byte-level consumer](../scripts/kernel/machine/VoyageServe.form)
+  discharges that controller using the installed board and address proof
+  on the same decoder, RAM, port and protected window as the paid kernel.
+
+The publisher checks these implications in five cuts, not by unfolding
+all of the startup and instruction proofs again at every use. Replay
+checks the exact types and requires each fresh receipt. Negative controls
+substitute the old memory, a projected state, the wrong table or the
+wrong history even when its type is the same as the intended argument.
+
 ### From Multiboot to the first generated instruction
 
 [`cFromMultiboot`](../scripts/kernel/machine/ColdBoot.form) constructs a

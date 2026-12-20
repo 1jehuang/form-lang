@@ -170,6 +170,11 @@ function verifyOrigins(    f,line,args,n) {
     rxChecked(f,"originMap")
     wdBound("WardInstall","WDInstall","wdInstall")
     wdBound("WardRelease","WDLink","wdLink")
+    wdBound("VoyageServe","VOServe","voServe")
+    wdBound("VoyagePromote","VOPromote","voPromote")
+    wdBound("VoyageLift","(forall (scope : MRScope), MRDerive scope -> forall (permit : VOPermit) (story : VOStory), VOLaw permit story -> MRLift (voWith permit (VOKernel scope story)))","voLift")
+    wdBound("VoyageLaw","(STAppend -> VOLaw PAExecute VOPersist)","voLaw")
+    wdBound("VoyageApply","VOExact","voExact")
 }
 function verifyInstall(    f) {
     image(root "/bytes",root "/symbols",1)

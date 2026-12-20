@@ -391,6 +391,7 @@ if (( kernel )); then
   # The installed deck and closed traversal specialize the exact same
   # IXComplete script at byte RAM; all three proofs are mandatory.
   native_laws Paging Saves Router &&
+    bound_law VoyageLaw '(STAppend -> VOLaw PAExecute VOPersist)' voLaw voFull voFixed voBegin voJoin voProceed voExtend voAnswer voSecure &&
     bound_law PatrolUse PAApply paApply paDispatch paRelease bmWorld stInstall &&
     bound_law UprightBankRegisters URInitRegisters urInitRegisters \
         urSetGS urSetFS urGetGS urGetFS urInvalidate urSaveFP urLoadFP urFlush urClock urFault urRoot urSwitch &&
@@ -436,6 +437,7 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    bound_law VoyagePromote 'VOPromote' voPromote VOPersist PAExecute voWith &&
     bound_law WardRelease WDLink wdLink wdRelease wdTurn paApply &&
     bound_law PatrolLinked PAProofs paAll paResolve paPick paClean paBoth paChoice urEquipment paMove paRun &&
     bound_law UprightBankMode URInitMode urInitMode \
@@ -483,6 +485,7 @@ if (( kernel )); then
     native_laws Mode Strings Random Output &&
     bound_law UprightBankRandom URInitRandom urInitRandom \
         urFeature urWord urTry urBad urWall urHave urByte urOK &&
+    bound_law VoyageApply 'VOExact' voExact voSelect wdTurn paApply &&
     bound_law WardInstall WDInstall wdInstall wdAdapt paInstall urMount nBounds &&
     bound_law UprightBoard URDeploy urDeploy \
         urRoll urMount urFree urCombine &&
@@ -490,6 +493,7 @@ if (( kernel )); then
     bound_law OutletPrepare ODPlan odPlan nOffer nInitOutput odRoots &&
     closure Spoken lbFrames lbFrameIO lbSystem lbMessage lbVoice lbSpoken atBoot &&
     bound_law MirrorLink 'MRLink' mrJoin fpStatus mrStatus &&
+    bound_law VoyageServe 'VOServe' voServe WDPhysical PAExecute voWith &&
     bound_law FootCheck '(FPRates -> FPAdmit -> FPFlight -> FPFollow -> forall (site code ret start : XTape), FPBook site code ret start -> FPRepeat fpCost start)' fpRepeat fpCost smMotion smCaller &&
     bound_law LitInitialize '(LBTools -> BMFact -> LBStart)' lbInitialize lbStart &&
     bound_law SpanLink '(SAGuards -> SALink)' saLink saWalk saAdjacent saFit saUpper saClear \
@@ -526,6 +530,7 @@ if (( kernel )); then
     bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
     bound_law FootLift 'FPLift' fpLift &&
     bound_law MeterLift SMLift smLift &&
+    bound_law VoyageLift '(forall (scope : MRScope), MRDerive scope -> forall (permit : VOPermit) (story : VOStory), VOLaw permit story -> MRLift (voWith permit (VOKernel scope story)))' voLift VOKernel FPThrough IFrom &&
     bound_law FootLink FPLink fpJoin fpStatus smStatus &&
     bound_law MeterLink '(SMLift -> SMJoin odStatus smStatus)' smJoin &&
     bound_law OutletEngine '(ODEngine lbExecute odStatus)' odEngine &&
