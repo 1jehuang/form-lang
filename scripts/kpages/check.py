@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 ENVELOPES = {
@@ -76,6 +77,29 @@ def check_pinned(image):
         sys.exit('FAIL: page tables differ from KpPinned')
 
 
+def check_receipt(image):
+    """X64ReceiptImage.accept holds of IMAGE (kx_accept_def): length and spans from Form.
+
+    FormLang/KPagesReceiptSpans.form emits kxOut, computed from the same `spans`
+    declaration accept uses. Slicing and comparing here is trusted glue.
+    """
+    with tempfile.NamedTemporaryFile() as empty:
+        out = subprocess.run(['./form', '--filter', 'FormLang/KPagesReceiptSpans.form', empty.name],
+                             cwd=ROOT, capture_output=True)
+    d = out.stdout
+    if out.returncode or len(d) < 4:
+        sys.exit('FAIL: receipt span filter')
+    ok, p = len(image) >= int.from_bytes(d[:4], 'little'), 4
+    while p < len(d):
+        off, n = int.from_bytes(d[p:p + 4], 'little'), int.from_bytes(d[p + 4:p + 8], 'little')
+        if p + 8 + n > len(d):
+            sys.exit('FAIL: receipt span filter')
+        ok &= image[off:off + n] == d[p + 8:p + 8 + n]
+        p += 8 + n
+    if not ok:
+        sys.exit('FAIL: invalid paired reporting slice')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
@@ -89,6 +113,7 @@ def main():
     if len(image) not in ENVELOPES:
         sys.exit('FAIL: wrong paired ELF size')
     check_pinned(image)
+    check_receipt(image)
     pinned = bytearray(image)
     for root in (0x4000, 0xe000):
         # 259 input words after the four (KpPinned) table pages.
