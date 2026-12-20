@@ -71,16 +71,38 @@ sed -i 's/=> pick Nat i tB tA/=> pick Nat i tA tA/' "$mut/KPartition.form"
 if ./form --check "$mut/KPartition.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kq_ingress failed type checking' "$mut/log"
 rm -rf -- "$mut"
-# Legacy Lean cross-check, OPEN in Form: every relocatable (.o). All twelve
-# .bin images (proc_* here, the rest from scripts/kobj) must equal the
-# Form-evaluated ones byte for byte and are then replaced by them.
-lake env lean --run scripts/kprocess/Emit.lean "$d/reference"
-mkdir "$d/form-ref"
-python3 -B scripts/kprocess/reference.py "$d/form-ref"
+# Form: Lean KBootQuota (KBootQuota.form over KBootQuotaStep.form): stale,
+# retire, endService, paired, ingress. A 13-word table reset misses row B's
+# last word, so kbq_st_empty breaks.
+./form --check FormLang/KBootQuota.form >/dev/null
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+from='^def kbq14 : Nat := add seven seven$'
+grep -q "$from" "$mut/KBootQuota.form"
+sed -i "s/$from/def kbq14 : Nat := add seven six/" "$mut/KBootQuota.form"
+if ./form --check "$mut/KBootQuota.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration kbq_st_empty failed type checking' "$mut/log"
+rm -rf -- "$mut"
+# Form: Lean X64ServiceWire wire/resumed (KServiceWireOracle.form). Receipt
+# facts and predict are OPEN parameters. An invalid instruction must map to
+# a terminal frame: dropping it breaks sw_replies.
+./form --check FormLang/KServiceWireOracle.form >/dev/null
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+grep -Fq 'swoNone swoNone (swoSome ONNone)' "$mut/KServiceWireOracle.form"
+sed -i 's/swoNone swoNone (swoSome ONNone)/swoNone swoNone swoNone/' "$mut/KServiceWireOracle.form"
+if ./form --check "$mut/KServiceWireOracle.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration sw_replies failed type checking' "$mut/log"
+rm -rf -- "$mut"
+# Reference images and relocatables, all evaluated in Form (no Lean Emit):
+# the twelve .bin (proc_* here, the rest from scripts/kobj) and the twelve
+# .o (KProcessObj.kpoObj = ImgObject.objOfImg on those images, prologue pro gp).
+mkdir -p "$d/reference"
+python3 -B scripts/kprocess/reference.py "$d/reference"
 bash scripts/kobj/check.sh >/dev/null
-python3 -B scripts/kobj/reference.py "$d/form-ref"
-for bin in "$d"/form-ref/*.bin; do cmp "$bin" "$d/reference/${bin##*/}"; done
-mv "$d"/form-ref/*.bin "$d/reference/"
+python3 -B scripts/kobj/reference.py "$d/reference"
+./form --check FormLang/KProcessObj.form >/dev/null
+python3 -B scripts/kprocess/objects_form.py "$d/reference"
 python3 -B scripts/kprocess/objects.py "$d"
 scripts/kserial/build.sh "$d" tx
 cp scripts/kprocess/fixture.inc "$d/"

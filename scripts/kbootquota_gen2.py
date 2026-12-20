@@ -193,3 +193,242 @@ w(f"""theorem kbq_retire {LAY} (r m : Heap) (i : Bit) (fuel : Nat) (live : {held
               (fun (j : Nat) => {symm('(smem u j)', f'(kbqArena B {NP} j)', f'(kbq_congr Heap (smem u) (kbqArena B {NP}) (fun (hh : Heap) => hh j) mem)')})
               (fun (j : Nat) (lt : Lt j B) => eq_refl ({NP} j))))
           {DONE} (kbq_ret_same {RPA}) (kbq_ret_data {RPA})))""")
+
+# ---------------------------------------------------------------- launch
+w("\n# Lean `Launch` / `launch`: reserve then dispatch on the freshly set up row.")
+w("""theorem kbq_ss (S : Bit -> Nat) (ss : Not (Eq Nat (S yes) (S no))) : forall (i : Bit), Not (Eq Nat (S i) (S (notB i))) :=
+  bitInd (fun (i : Bit) => Not (Eq Nat (S i) (S (notB i)))) ss (fun (e : Eq Nat (S no) (S yes)) => ss (@eq_symm Nat (S no) (S yes) e))
+theorem kbq_peer_ne (B a b : Nat) (h : Not (Eq Nat (add seven a) b)) (h2 : Not (Eq Nat (add seven b) a)) : forall (i : Bit), Not (Eq Nat (kbqAt B i a) (kbqAt B (notB i) b)) :=
+  bitInd (fun (i : Bit) => Not (Eq Nat (kbqAt B i a) (kbqAt B (notB i) b))) (kbq_pne B a b h)
+    (fun (e : Eq Nat (kbqAt B no a) (kbqAt B yes b)) => kbq_pne B b a h2 (@eq_symm Nat (kbqAt B no a) (kbqAt B yes b) e))
+def kbqL1 : Nat -> (Bit -> Nat) -> (Bit -> Nat) -> Heap -> Bit -> Heap := fun (B : Nat) (S D : Bit -> Nat) (m : Heap) (i : Bit) =>
+  kbqPost B i kreserve (kbqSetup B S D m i (S i)) (kbqSetup B S D m i)
+def kbqL2 : Nat -> (Bit -> Nat) -> (Bit -> Nat) -> Heap -> Bit -> Heap := fun (B : Nat) (S D : Bit -> Nat) (m : Heap) (i : Bit) =>
+  kbqPost B i kdispatch (kbqL1 B S D m i (S i)) (kbqL1 B S D m i)""")
+LAF = ["Le (m (add (D i) two)) n256", "KbqCall B S r i kreserve (kbqSetup B S D m i) u one",
+       "KbqRow B u i kbqCap one zero (succ (m (add (D i) two)))", "KbqCall B S r i kdispatch u n one"]
+exrec("KbqLaunch", [("B", "Nat"), ("S", "Bit -> Nat"), ("D", "Bit -> Nat"), ("r", "Heap"), ("m", "Heap"), ("i", "Bit"), ("n", "Heap")], [("u", "Heap")], LAF)
+LOF = ["KbqLaunch B S D r m i n", heldT("n", "i", "(m (add (D i) two))", "no"), "KbqSame B S (notB i) m n",
+       "Eq Nat (n (add (D (notB i)) two)) (m (add (D (notB i)) two))"]
+exrec("KbqLaOut", [("B", "Nat"), ("S", "Bit -> Nat"), ("D", "Bit -> Nat"), ("r", "Heap"), ("m", "Heap"), ("i", "Bit")], [("n", "Heap")], LOF)
+
+
+def setup_terms(m, i):
+    SU = f"(kbqSetup B S D {m} {i})"
+    SELm = f"(kbqSelect B {m} {i})"
+    U0 = f"(upd {SELm} {At(i, 'zero')} kbqCap)"
+    V = f"(succ ({m} (add (D {i}) two)))"
+    return SU, SELm, U0, V
+
+
+def outside(x, nS, nA, nC, m="m", i="i"):
+    SU, SELm, U0, V = setup_terms(m, i)
+    return trans(f"({SU} {x})", f"({U0} {x})", f"({m} {x})", f"(bn_upd_miss {U0} (S {i}) {V} {x} {nS})",
+                 trans(f"({U0} {x})", f"({SELm} {x})", f"({m} {x})", f"(bn_upd_miss {SELm} {At(i, 'zero')} kbqCap {x} {nA})",
+                       f"(bn_upd_miss {m} (kbqCur B) (rec (kbqId {i})) {x} {nC})"))
+
+
+SU, SELm, U0, V = setup_terms("m", "i")
+g = "(m (add (D i) two))"
+LP = f"{LAY} (r m : Heap) (i : Bit) (empty : KbqRow B m i zero zero zero zero) (valid : Le {g} n256)"
+LPA = "B S D sd db ss r m i empty valid"
+CUR = "(kbqCur B)"
+w(f"theorem kbq_la_cur {LP} : Eq Nat ({SU} {CUR}) (rec {t}) :=\n  " +
+  trans(f"({SU} {CUR})", f"({U0} {CUR})", f"(rec {t})", f"(bn_upd_miss {U0} (S i) {V} {CUR} (kbq_below B (S i) CUR {SBI}))",
+        trans(f"({U0} {CUR})", f"({SELm} {CUR})", f"(rec {t})", f"(bn_upd_miss {SELm} {At('i', 'zero')} kbqCap {CUR} {symm_ne('(kbq_cur_ne B i zero)', CUR, At('i', 'zero'))})",
+              f"(bn_upd_hit m {CUR} (rec {t}))")))
+w(f"theorem kbq_la_save {LP} : Eq Nat ({SU} (S i)) {V} := bn_upd_hit {U0} (S i) {V}")
+init = [trans(f"({SU} {At('i', 'zero')})", f"({U0} {At('i', 'zero')})", "kbqCap", f"(bn_upd_miss {U0} (S i) {V} {At('i', 'zero')} (kbq_below B (S i) (add (row {t}) zero) {SBI}))",
+              f"(bn_upd_hit {SELm} {At('i', 'zero')} kbqCap)")]
+for k in range(1, 7):
+    x = At("i", NUM[k])
+    init.append(trans(f"({SU} {x})", f"(m {x})", "zero", outside(x, f"(kbq_below B (S i) (add (row {t}) {NUM[k]}) {SBI})", ne_at("i", 0, k), f"(kbq_cur_ne B i {NUM[k]})"),
+                      f"(KbqRow_{k} B m i zero zero zero zero empty)"))
+w(f"theorem kbq_la_init {LP} : KbqRow B {SU} i kbqCap zero zero zero :=\n  KbqRow_mk B {SU} i kbqCap zero zero zero {' '.join(init)}")
+L1 = "(kbqL1 B S D m i)"
+L2 = "(kbqL2 B S D m i)"
+FR1 = f"(kbq_post_frame B i kreserve ({SU} (S i)) {SU})"
+FR2 = f"(kbq_post_frame B i kdispatch ({L1} (S i)) {L1})"
+ST1 = f"B S r {SU} i kreserve {V} (kbq_la_cur {LPA}) (kbq_la_save {LPA}) decide valid (kbq_la_init {LPA})"
+w(f"theorem kbq_la_call1 {LP} : KbqCall B S r i kreserve {SU} {L1} one := kbq_step_call {ST1} {SBI}")
+w(f"theorem kbq_la_row1 {LP} : KbqRow B {L1} i kbqCap one zero {V} := kbq_step_row {ST1}")
+
+
+def fr_cur(frm):
+    return f"({frm} {CUR} (kbq_cur_ne B i one) (kbq_cur_ne B i two) (kbq_cur_ne B i three))"
+
+
+w(f"theorem kbq_la_cur1 {LP} : Eq Nat ({L1} {CUR}) (rec {t}) :=\n  " + trans(f"({L1} {CUR})", f"({SU} {CUR})", f"(rec {t})", fr_cur(FR1), f"(kbq_la_cur {LPA})"))
+w(f"theorem kbq_la_save1 {LP} : Eq Nat ({L1} (S i)) {V} :=\n  " + trans(f"({L1} (S i))", f"({SU} (S i))", V, fr_below(FR1, "(S i)", SBI), f"(kbq_la_save {LPA})"))
+ST2 = f"B S r {L1} i kdispatch {V} (kbq_la_cur1 {LPA}) (kbq_la_save1 {LPA}) decide valid (kbq_la_row1 {LPA})"
+w(f"theorem kbq_la_call2 {LP} : KbqCall B S r i kdispatch {L1} {L2} one := kbq_step_call {ST2} {SBI}")
+w(f"theorem kbq_la_row2 {LP} : KbqRow B {L2} i kbqCap two zero {V} := kbq_step_row {ST2}")
+w(f"theorem kbq_la_held {LP} : {heldT(L2, 'i', g, 'no')} :=\n  KbqHeld_mk B S {L2} i {g} no " +
+  trans(f"({L2} (S i))", f"({L1} (S i))", V, fr_below(FR2, "(S i)", SBI), f"(kbq_la_save1 {LPA})") + f" valid (kbq_la_row2 {LPA})")
+x0 = "(S (notB i))"
+pe = [trans(f"({SU} {x0})", f"(m {x0})", f"(m {x0})",
+            outside(x0, "(kbq_ss S ss i)", symm_ne(f"(kbq_below B {x0} (add (row {t}) zero) {SBN})", x0, At("i", "zero")),
+                    symm_ne(f"(kbq_below B {x0} CUR {SBN})", x0, CUR)), f"(eq_refl (m {x0}))")]
+for k in range(7):
+    x = At("(notB i)", NUM[k])
+    pe.append(outside(x, f"(kbq_below B (S i) (add (row (kbqId (notB i))) {NUM[k]}) {SBI})",
+                      f"(kbq_peer_ne B zero {NUM[k]} {nn('(add seven zero)', NUM[k])} {nn(f'(add seven {NUM[k]})', 'zero')} i)",
+                      f"(kbq_cur_ne B (notB i) {NUM[k]})"))
+w(f"theorem kbq_la_peer0 {LP} : KbqSame B S (notB i) m {SU} :=\n  KbqSame_mk B S (notB i) m {SU} {' '.join(pe)}")
+w(f"theorem kbq_la_same {LP} : KbqSame B S (notB i) m {L2} :=\n  kbq_same_trans B S (notB i) m {SU} {L2} (kbq_la_peer0 {LPA})\n    (kbq_same_trans B S (notB i) {SU} {L1} {L2} (kbq_frame_peer B S i {SU} {L1} {FR1} {SBN}) (kbq_frame_peer B S i {L1} {L2} {FR2} {SBN}))")
+xd = "(add (D (notB i)) two)"
+D2 = "(kbq_d2B B D db (notB i))"
+w(f"theorem kbq_la_data {LP} : Eq Nat ({L2} {xd}) (m {xd}) :=\n  " +
+  trans(f"({L2} {xd})", f"({L1} {xd})", f"(m {xd})", fr_below(FR2, xd, D2),
+        trans(f"({L1} {xd})", f"({SU} {xd})", f"(m {xd})", fr_below(FR1, xd, D2),
+              outside(xd, "(kbq_sd2 S D sd i (notB i))", symm_ne(f"(kbq_below B {xd} (add (row {t}) zero) {D2})", xd, At("i", "zero")),
+                      symm_ne(f"(kbq_below B {xd} CUR {D2})", xd, CUR)))))
+w(f"""theorem kbq_launch {LP} : KbqLaOut B S D r m i :=
+  KbqLaOut_mk B S D r m i {L2} (KbqLaunch_mk B S D r m i {L2} {L1} valid (kbq_la_call1 {LPA}) (kbq_la_row1 {LPA}) (kbq_la_call2 {LPA}))
+    (kbq_la_held {LPA}) (kbq_la_same {LPA}) (kbq_la_data {LPA})""")
+
+# ---------------------------------------------------------------- start
+w("\n# Lean `Start` / `start` / `start_iff`. The table reset covers addr false .. addr false + 13.")
+w("""def kbq14 : Nat := add seven seven
+theorem kbq_inr14 (B R a : Nat) (h : Lt a kbq14) : Eq Bit (inR (add (add R zero) B) kbq14 (add (add R a) B)) yes :=
+  kbq_inr_in (add (add R zero) B) kbq14 (add (add R a) B) (bn_leb_add_mono (add R zero) (add R a) B (add_le_add_l zero a R decide))
+    (@eq_subst Nat (add (add R B) a) (add (add R a) B) (fun (z : Nat) => Lt z (add (add R B) kbq14)) (@eq_symm Nat (add (add R a) B) (add (add R B) a) (bn_add_right_comm R a B))
+      (add_le_add_l (succ a) kbq14 (add R B) h))
+theorem kbq_inr14y (B k : Nat) (h : Lt (add seven k) kbq14) : Eq Bit (inR (kbqAt B no zero) kbq14 (kbqAt B yes k)) yes :=
+  @eq_subst Nat (add (add (row (kbqId no)) (add seven k)) B) (kbqAt B yes k) (fun (z : Nat) => Eq Bit (inR (kbqAt B no zero) kbq14 z) yes)
+    (@eq_trans Nat (add (add (row (kbqId no)) (add seven k)) B) (add (add (add (row (kbqId no)) seven) k) B) (kbqAt B yes k)
+      (@eq_symm Nat (add (add (add (row (kbqId no)) seven) k) B) (add (add (row (kbqId no)) (add seven k)) B) (kbq_congr Nat (add (add (row (kbqId no)) seven) k) (add (row (kbqId no)) (add seven k)) (fun (z : Nat) => add z B) (add_assoc (row (kbqId no)) seven k)))
+      (@eq_symm Nat (kbqAt B yes k) (add (add (add (row (kbqId no)) seven) k) B) (kbq_atY B k)))
+    (kbq_inr14 B (row (kbqId no)) (add seven k) h)""")
+ST = At("no", "zero")
+STF = [f"KbqReset r m {ST} kbq14 w", "KbqLaunch B S D r w no u", heldT("u", "no", "(m (add (D no) two))", "no"), "KbqLaunch B S D r u yes n"]
+exrec("KbqStart", [("B", "Nat"), ("S", "Bit -> Nat"), ("D", "Bit -> Nat"), ("r", "Heap"), ("m", "Heap"), ("n", "Heap")], [("w", "Heap"), ("u", "Heap")], STF)
+HALL = "forall (i : Bit), KbqHeld B S n i (m (add (D i) two)) no"
+exrec("KbqStOut", [("B", "Nat"), ("S", "Bit -> Nat"), ("D", "Bit -> Nat"), ("r", "Heap"), ("m", "Heap")], [("n", "Heap")], ["KbqStart B S D r m n", HALL])
+ZP = f"{LAY} (r m w : Heap) (z : KbqReset r m {ST} kbq14 w)"
+ZPA = "B S D sd db ss r m w z"
+CLZ = f"(kbq_reset_clear r m {ST} kbq14 w z)"
+
+
+def empty_case(i):
+    fs = []
+    for k in range(7):
+        x = At(i, NUM[k])
+        inr = f"(kbq_inr14 B (row (kbqId no)) {NUM[k]} decide)" if i == "no" else f"(kbq_inr14y B {NUM[k]} decide)"
+        fs.append(trans(f"(w {x})", f"(pick Nat (inR {ST} kbq14 {x}) zero (m {x}))", "zero", f"({CLZ} {x})", f"(kbq_pick0 (inR {ST} kbq14 {x}) (m {x}) {inr})"))
+    return f"(KbqRow_mk B w {i} zero zero zero zero {' '.join(fs)})"
+
+
+w(f"theorem kbq_st_empty {ZP} : forall (i : Bit), KbqRow B w i zero zero zero zero :=\n  bitInd (fun (i : Bit) => KbqRow B w i zero zero zero zero) {empty_case('yes')} {empty_case('no')}")
+xi = "(add (D i) two)"
+w(f"theorem kbq_st_fuel {ZP} (i : Bit) : Eq Nat (w {xi}) (m {xi}) :=\n  " +
+  trans(f"(w {xi})", f"(pick Nat (inR {ST} kbq14 {xi}) zero (m {xi}))", f"(m {xi})", f"({CLZ} {xi})",
+        f"(kbq_pickm (inR {ST} kbq14 {xi}) (m {xi}) (kbq_inr_lo {ST} kbq14 {xi} (le_trans (succ {xi}) B {ST} (kbq_d2B B D db i) (le_add_l (add (row (kbqId no)) zero) B))))"))
+X0d, X1d = "(add (D no) two)", "(add (D yes) two)"
+GS = "KbqStOut B S D r m"
+FU = lambda i: f"(kbq_st_fuel {ZPA} {i})"
+valid0 = subst(f"(m {X0d})", f"(w {X0d})", "fun (z : Nat) => Le z n256", symm(f"(w {X0d})", f"(m {X0d})", FU("no")), "(valid no)")
+uw = trans(f"(u {X1d})", f"(w {X1d})", f"(m {X1d})", "du", FU("yes"))
+valid1 = subst(f"(m {X1d})", f"(u {X1d})", "fun (z : Nat) => Le z n256", symm(f"(u {X1d})", f"(m {X1d})", uw), "(valid yes)")
+hu2 = subst(f"(w {X0d})", f"(m {X0d})", "fun (z : Nat) => KbqHeld B S u no z no", FU("no"), "hu")
+hn2 = subst(f"(u {X1d})", f"(m {X1d})", "fun (z : Nat) => KbqHeld B S n yes z no", uw, "hn")
+w(f"""theorem kbq_start {LAY} (r m : Heap) (valid : forall (i : Bit), Le (m (add (D i) two)) n256) : {GS} :=
+  kbq_reset r m {ST} kbq14 ({GS}) (fun (w : Heap) (z : KbqReset r m {ST} kbq14 w) =>
+    kbq_launch {LAYA} r w no (kbq_st_empty {ZPA} no) {valid0} ({GS})
+      (fun (u : Heap) (lw : KbqLaunch B S D r w no u) (hu : {heldT('u', 'no', f'(w {X0d})', 'no')}) (fu : KbqSame B S (notB no) w u) (du : Eq Nat (u (add (D (notB no)) two)) (w (add (D (notB no)) two))) =>
+        kbq_launch {LAYA} r u yes (kbq_row_move B S yes w u zero zero zero zero fu (kbq_st_empty {ZPA} yes)) {valid1} ({GS})
+          (fun (n : Heap) (ln : KbqLaunch B S D r u yes n) (hn : {heldT('n', 'yes', f'(u {X1d})', 'no')}) (fn : KbqSame B S (notB yes) u n) (dn : Eq Nat (n (add (D (notB yes)) two)) (u (add (D (notB yes)) two))) =>
+            KbqStOut_mk B S D r m n (KbqStart_mk B S D r m n w u z lw {hu2} ln)
+              (bitInd (fun (i : Bit) => KbqHeld B S n i (m (add (D i) two)) no) {hn2} (kbq_held_move B S u n no (m {X0d}) no {hu2} fn)))))""")
+
+# start_valid: the forward half of start_iff
+SUw = "(kbqSetup B S D w no)"
+D2Y = "(kbq_d2B B D db yes)"
+out_w = outside(X1d, "(kbq_sd2 S D sd no yes)", symm_ne(f"(kbq_below B {X1d} (add (row (kbqId no)) zero) {D2Y})", X1d, At("no", "zero")),
+                symm_ne(f"(kbq_below B {X1d} CUR {D2Y})", X1d, CUR), m="w", i="no")
+um = trans(f"(u {X1d})", f"(u1 {X1d})", f"(m {X1d})", f"(kbq_call_low B S r no kdispatch u1 u one c2 {X1d} {D2Y})",
+           trans(f"(u1 {X1d})", f"({SUw} {X1d})", f"(m {X1d})", f"(kbq_call_low B S r no kreserve {SUw} u1 one c1 {X1d} {D2Y})",
+                 trans(f"({SUw} {X1d})", f"(w {X1d})", f"(m {X1d})", out_w, FU("yes"))))
+LAFw = [x.replace("(m ", "(w ").replace(" m ", " w ").replace(" i ", " no ").replace("(D i)", "(D no)").replace("kbqSetup B S D w i", "kbqSetup B S D w no") for x in LAF]
+LAFw = ["Le (w (add (D no) two)) n256", f"KbqCall B S r no kreserve {SUw} u1 one", "KbqRow B u1 no kbqCap one zero (succ (w (add (D no) two)))", "KbqCall B S r no kdispatch u1 u one"]
+LAFu = ["Le (u (add (D yes) two)) n256", "KbqCall B S r yes kreserve (kbqSetup B S D u yes) u2 one", "KbqRow B u2 yes kbqCap one zero (succ (u (add (D yes) two)))", "KbqCall B S r yes kdispatch u2 n one"]
+LEM = lambda i: f"Le (m (add (D {i}) two)) n256"
+w(f"""theorem kbq_start_valid {LAY} (r m n : Heap) (st : KbqStart B S D r m n) : forall (i : Bit), {LEM('i')} :=
+  st (forall (i : Bit), {LEM('i')}) (fun (w u : Heap) (z : KbqReset r m {ST} kbq14 w) (lw : KbqLaunch B S D r w no u) (hu : {heldT('u', 'no', f'(m {X0d})', 'no')}) (ln : KbqLaunch B S D r u yes n) =>
+    lw (forall (i : Bit), {LEM('i')}) (fun (u1 : Heap) (v : {LAFw[0]}) (c1 : {LAFw[1]}) (r1 : {LAFw[2]}) (c2 : {LAFw[3]}) =>
+      ln (forall (i : Bit), {LEM('i')}) (fun (u2 : Heap) (v2 : {LAFu[0]}) (c3 : {LAFu[1]}) (r3 : {LAFu[2]}) (c4 : {LAFu[3]}) =>
+        bitInd (fun (i : Bit) => {LEM('i')})
+          {subst(f"(u {X1d})", f"(m {X1d})", "fun (y : Nat) => Le y n256", um, "v2")}
+          {subst(f"(w {X0d})", f"(m {X0d})", "fun (y : Nat) => Le y n256", FU("no"), "v")})))""")
+EXS = "Ex Heap (fun (n : Heap) => KbqStart B S D r m n)"
+VAL = f"forall (i : Bit), {LEM('i')}"
+w(f"""theorem kbq_start_iff {LAY} (r m : Heap) : Iff ({EXS}) ({VAL}) :=
+  @and_intro (({EXS}) -> {VAL}) (({VAL}) -> {EXS})
+    (fun (ex : {EXS}) => ex ({VAL}) (fun (n : Heap) (st : KbqStart B S D r m n) => kbq_start_valid {LAYA} r m n st))
+    (fun (valid : {VAL}) => kbq_start {LAYA} r m valid ({EXS}) (fun (n : Heap) (st : KbqStart B S D r m n) (hs : forall (i : Bit), KbqHeld B S n i (m (add (D i) two)) no) =>
+      @ex_intro Heap (fun (n : Heap) => KbqStart B S D r m n) n st))""")
+
+# ---------------------------------------------------------------- endService
+w("\n# Lean `EndService` / `endService` over a schedule relation Sch (OPEN: BootDispatch run).")
+exrec("KbqEnd", [("B", "Nat"), ("S", "Bit -> Nat"), ("D", "Bit -> Nat"), ("Sch", "Heap -> Bit -> Bit -> Heap -> Prop"), ("r", "Heap"), ("m", "Heap"), ("i", "Bit"), ("n", "Heap")],
+      [("w", "Heap")], ["KbqRetire B S D r m i w", "Sch w i no n"])
+exrec("KbqEndOut", [("B", "Nat"), ("S", "Bit -> Nat"), ("D", "Bit -> Nat"), ("Sch", "Heap -> Bit -> Bit -> Heap -> Prop"), ("r", "Heap"), ("m", "Heap"), ("i", "Bit"), ("fuel", "Nat")],
+      [("n", "Heap")], ["KbqEnd B S D Sch r m i n", heldT("n", "i", "fuel", "yes"), "KbqSame B S (notB i) m n"])
+GE = "KbqEndOut B S D Sch r m i fuel"
+SA = "And (Sch w i no n) (forall (j : Bit), KbqSame B S j w n)"
+w(f"""theorem kbq_endService {LAY} {SCH} (r m : Heap) (i : Bit) (fuel : Nat) (live : {heldT('m', 'i', 'fuel', 'no')}) : {GE} :=
+  kbq_retire {LAYA} r m i fuel live ({GE}) (fun (w : Heap) (rt : KbqRetire B S D r m i w) (hw : {heldT('w', 'i', 'fuel', 'yes')}) (fw : KbqSame B S (notB i) m w) ({DATA.replace('(n j)', '(w j)').join(['dw : ', ''])}) =>
+    sch w i no ({GE}) (fun (n : Heap) (p : {SA}) =>
+      p ({GE}) (fun (sc : Sch w i no n) (same : forall (j : Bit), KbqSame B S j w n) =>
+        KbqEndOut_mk B S D Sch r m i fuel n (KbqEnd_mk B S D Sch r m i n w rt sc) (kbq_held_move B S w n i fuel yes hw (same i))
+          (kbq_same_trans B S (notB i) m w n fw (same (notB i))))))""")
+
+# ---------------------------------------------------------------- lifecycle / paired / ingress
+w("\n# Lean `Lifecycle` / `paired` (second conjunct; `linked` is OPEN) / `ingress`.")
+LIF = ["KbqStart B S D r m n", "forall (i : Bit), KbqHeld B S n i (fuel i) no", "KbqEnd B S D Sch r n first u",
+       heldT("u", "first", "(fuel first)", "yes"), heldT("u", "(notB first)", "(fuel (notB first))", "no"),
+       "KbqEnd B S D Sch r u (notB first) v", "forall (i : Bit), KbqHeld B S v i (fuel i) yes"]
+exrec("KbqLife", [("B", "Nat"), ("S", "Bit -> Nat"), ("D", "Bit -> Nat"), ("Sch", "Heap -> Bit -> Bit -> Heap -> Prop"), ("r", "Heap"), ("m", "Heap"), ("fuel", "Bit -> Nat"), ("first", "Bit")],
+      [("n", "Heap"), ("u", "Heap"), ("v", "Heap")], LIF)
+GP = "(g : Bit -> Nat) (load : forall (i : Bit), Eq Nat (m (add (D i) two)) (g i))"
+
+
+def life_case(c):
+    nc = "no" if c == "yes" else "yes"
+    GL = f"KbqLife B S D Sch r m g {c}"
+    hs2 = f"(fun (i : Bit) => {subst('(m (add (D i) two))', '(g i)', 'fun (y : Nat) => KbqHeld B S n i y no', '(load i)', '(hs i)')})"
+    yv = f"(kbq_held_move B S u v yes (g yes) yes h1 f2)" if c == "yes" else "h2"
+    nv = "h2" if c == "yes" else f"(kbq_held_move B S u v no (g no) yes h1 f2)"
+    peer = f"(kbq_held_move B S n u {nc} (g {nc}) no (hs2 {nc}) f1)"
+    return f"""(fun (valid : forall (i : Bit), Le (g i) n256) =>
+      kbq_start {LAYA} r m (fun (i : Bit) => {subst('(g i)', '(m (add (D i) two))', 'fun (y : Nat) => Le y n256', symm('(m (add (D i) two))', '(g i)', '(load i)'), '(valid i)')}) ({GL})
+        (fun (n : Heap) (st : KbqStart B S D r m n) (hs : forall (i : Bit), KbqHeld B S n i (m (add (D i) two)) no) =>
+          (fun (hs2 : forall (i : Bit), KbqHeld B S n i (g i) no) =>
+          kbq_endService {LAYA} {SCHA} r n {c} (g {c}) (hs2 {c}) ({GL})
+            (fun (u : Heap) (e1 : KbqEnd B S D Sch r n {c} u) (h1 : {heldT('u', c, f'(g {c})', 'yes')}) (f1 : KbqSame B S (notB {c}) n u) =>
+              kbq_endService {LAYA} {SCHA} r u {nc} (g {nc}) {peer} ({GL})
+                (fun (v : Heap) (e2 : KbqEnd B S D Sch r u {nc} v) (h2 : {heldT('v', nc, f'(g {nc})', 'yes')}) (f2 : KbqSame B S (notB {nc}) u v) =>
+                  KbqLife_mk B S D Sch r m g {c} n u v st hs2 e1 h1 {peer} e2 (bitInd (fun (i : Bit) => KbqHeld B S v i (g i) yes) {yv} {nv}))))
+          {hs2}))"""
+
+
+w(f"""theorem kbq_life_build {LAY} {SCH} (r m : Heap) {GP} : forall (first : Bit), (forall (i : Bit), Le (g i) n256) -> KbqLife B S D Sch r m g first :=
+  bitInd (fun (first : Bit) => (forall (i : Bit), Le (g i) n256) -> KbqLife B S D Sch r m g first)
+    {life_case('yes')}
+    {life_case('no')}""")
+LT = "KbqLife B S D Sch r m g first"
+VG = "forall (i : Bit), Le (g i) n256"
+w(f"""# Lean `paired` (second conjunct): the two-job lifecycle exists iff both gas words fit.
+theorem kbq_paired {LAY} {SCH} (r m : Heap) {GP} (first : Bit) : Iff ({LT}) ({VG}) :=
+  @and_intro (({LT}) -> {VG}) (({VG}) -> {LT})
+    (fun (life : {LT}) (i : Bit) => life (Le (g i) n256)
+      (fun (n u v : Heap) {' '.join(f'(x{j} : {f})' for j, f in enumerate(LIF)).replace('(fuel ', '(g ')} =>
+        {subst('(m (add (D i) two))', '(g i)', 'fun (y : Nat) => Le y n256', '(load i)', '(kbq_start_valid B S D sd db ss r m n x0 i)')}))
+    (kbq_life_build {LAYA} {SCHA} r m g load first)""")
+LL = "KbqLife B S D Sch r m len first"
+w(f"""# Lean `ingress`: with the service ingress profile (gas word = code length, length <= 256; OPEN
+# PairedService.Input facts hg hl), the lifecycle runs with the code lengths as fuel.
+theorem kbq_ingress {LAY} {SCH} (r m : Heap) (g len : Bit -> Nat) (hg : forall (i : Bit), Eq Nat (g i) (len i)) (hl : forall (i : Bit), Le (len i) n256)
+    (load : forall (i : Bit), Eq Nat (m (add (D i) two)) (g i)) (first : Bit) : {LL} :=
+  @and_right (({LL}) -> forall (i : Bit), Le (len i) n256) ((forall (i : Bit), Le (len i) n256) -> {LL})
+    (kbq_paired {LAYA} {SCHA} r m len (fun (i : Bit) => {trans('(m (add (D i) two))', '(g i)', '(len i)', '(load i)', '(hg i)')}) first) hl""")
