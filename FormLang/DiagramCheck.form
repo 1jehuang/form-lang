@@ -123,3 +123,122 @@ def dValid (g : DGraph) (p : DPlan) : Bit :=
     (andB (andB (all (Prod DNode DRect) (dcvNode p) (dcvZip DNode DRect (dNodes g) (dBoxes p)))
                 (dcvPairs DRect dcvApart (dBoxes p)))
           (andB (all dcvRoute (dcvWire g p) zs) (dcvPairs dcvRoute dcvCompatible zs)))
+
+# Mathematical contract. The only shape data needed here are the declared
+# envelopes. The lists below are the input graph and proposed scene, not
+# the results of any checker traversal. A pair is aligned iff both entries
+# exist at one common index. A leg aligns the path with its one-point tail.
+def dcvAt (A B : Type) (xs : List A) (ys : List B) (i : Nat) (z : Prod A B) : Prop :=
+  And (Eq (Option A) (getO A xs i) (some A (fst A B z)))
+      (Eq (Option B) (getO B ys i) (some B (snd A B z)))
+
+def dcvMatch (A B : Type) (xs : List A) (ys : List B) (z : Prod A B) : Prop :=
+  Ex Nat (fun (i : Nat) => dcvAt A B xs ys i z)
+
+def dcvAligned (A B : Type) (P : Prod A B -> Prop) (xs : List A) (ys : List B) : Prop :=
+  forall (z : Prod A B), dcvMatch A B xs ys z -> P z
+
+def dcvEach (A : Type) (P : A -> Prop) (xs : List A) : Prop :=
+  forall (x : A), Mem A x xs -> P x
+
+# Quantify over distinct occurrences, not distinct structural values.
+def dcvOrdered (A : Type) (P : A -> A -> Prop) (xs : List A) : Prop :=
+  forall (i j : Nat) (x y : A), Lt i j ->
+    Eq (Option A) (getO A xs i) (some A x) -> Eq (Option A) (getO A xs j) (some A y) -> P x y
+
+def dcvOrderedAligned (A B : Type) (P : Prod A B -> Prod A B -> Prop) (xs : List A) (ys : List B) : Prop :=
+  forall (i j : Nat) (x y : Prod A B), Lt i j ->
+    dcvAt A B xs ys i x -> dcvAt A B xs ys j y -> P x y
+
+def dcvCanvasOK (g : DGraph) (p : DPlan) : Prop :=
+  And (And (Lt zero (dWidth p)) (Lt zero (dHeight p)))
+      (And (Eq Nat (length DRect (dBoxes p)) (length DNode (dNodes g)))
+           (Eq Nat (length DWire (dWires p)) (length DEdge (dEdges g))))
+
+def dcvEnvelope (p : DPlan) (r : DRect) (hw hh : Nat) : Prop :=
+  And (And (Eq Nat (dHW r) hw) (Eq Nat (dHH r) hh))
+    (And (And (Le (dHW r) (dCX r)) (Le (dHH r) (dCY r)))
+         (And (Le (dRight r) (dWidth p)) (Le (dBottom r) (dHeight p))))
+
+def dcvNodeOK (p : DPlan) (z : Prod DNode DRect) : Prop :=
+  let v := fst DNode DRect z;
+  dcvEnvelope p (snd DNode DRect z) (dNodeHW v) (dNodeHH v)
+
+def dcvSeparated (a b : DRect) : Prop :=
+  Or (Or (Lt (dRight a) (dLeft b)) (Lt (dRight b) (dLeft a)))
+     (Or (Lt (dBottom a) (dTop b)) (Lt (dBottom b) (dTop a)))
+
+def dcvInCanvas (p : DPlan) (t : DPoint) : Prop :=
+  And (Le (dX t) (dWidth p)) (Le (dY t) (dHeight p))
+
+def dcvFlat (s : DShape) : Prop :=
+  dShapeRec (fun (k : DShape) => Prop) Truth Truth Falsity Truth Falsity s
+
+def dcvOnSide (s : DShape) (lo mid hi t : Nat) : Prop :=
+  And (And (Lt lo t) (Lt t hi)) (Or (dcvFlat s) (Eq Nat t mid))
+
+def dcvOnBoundary (s : DShape) (r : DRect) (t : DPoint) : Prop :=
+  Or (And (Or (Eq Nat (dX t) (dLeft r)) (Eq Nat (dX t) (dRight r)))
+          (dcvOnSide s (dTop r) (dCY r) (dBottom r) (dY t)))
+     (And (Or (Eq Nat (dY t) (dTop r)) (Eq Nat (dY t) (dBottom r)))
+          (dcvOnSide s (dLeft r) (dCX r) (dRight r) (dX t)))
+
+def dcvAttached (g : DGraph) (p : DPlan) (i : Nat) (t : DPoint) : Prop :=
+  And (Lt i (length DNode (dNodes g)))
+      (dcvOnBoundary (dShapeOf (dNodeAt g i)) (dBoxAt p i) t)
+
+def dcvOrthogonal (u : dcvLeg) : Prop :=
+  let x := Eq Nat (dX (fst DPoint DPoint u)) (dX (snd DPoint DPoint u));
+  let y := Eq Nat (dY (fst DPoint DPoint u)) (dY (snd DPoint DPoint u));
+  Or (And x (Not y)) (And y (Not x))
+
+def dcvOneSide (a b lo hi : Nat) : Prop :=
+  Or (And (Le a lo) (Le b lo)) (And (Le hi a) (Le hi b))
+
+def dcvAvoids (u : dcvLeg) (r : DRect) : Prop :=
+  Or (dcvOneSide (dX (fst DPoint DPoint u)) (dX (snd DPoint DPoint u)) (dLeft r) (dRight r))
+     (dcvOneSide (dY (fst DPoint DPoint u)) (dY (snd DPoint DPoint u)) (dTop r) (dBottom r))
+
+def dcvLegOK (p : DPlan) (u : dcvLeg) : Prop :=
+  And (dcvOrthogonal u) (dcvEach DRect (dcvAvoids u) (dBoxes p))
+
+def dcvInterval (a t b : Nat) : Prop := Or (And (Le a t) (Le t b)) (And (Le b t) (Le t a))
+
+def dcvOnLeg (t : DPoint) (u : dcvLeg) : Prop :=
+  And (dcvInterval (dX (fst DPoint DPoint u)) (dX t) (dX (snd DPoint DPoint u)))
+      (dcvInterval (dY (fst DPoint DPoint u)) (dY t) (dY (snd DPoint DPoint u)))
+
+def dcvLabelOK (p : DPlan) (e : DEdge) (r : DRect) (ts : List DPoint) : Prop :=
+  Or (Eq DText (dCaption e) dEmpty)
+    (And (dcvEnvelope p r (dTagHW e) (dTagHH e))
+      (And (dcvEach DRect (dcvSeparated r) (dBoxes p))
+        (Ex dcvLeg (fun (u : dcvLeg) =>
+          And (dcvMatch DPoint DPoint ts (tailL DPoint ts) u) (dcvOnLeg (dCenter r) u)))))
+
+def dcvWireOK (g : DGraph) (p : DPlan) (z : dcvRoute) : Prop :=
+  let e := fst DEdge DWire z;
+  let ts := dPath (snd DEdge DWire z);
+  let n := length DPoint ts;
+  And (Le two n)
+    (And (And (dcvAttached g p (dSource e) (dGet DPoint dOrigin ts zero))
+              (dcvAttached g p (dTarget e) (dGet DPoint dOrigin ts (pred n))))
+      (And (And (dcvEach DPoint (dcvInCanvas p) ts)
+                (dcvAligned DPoint DPoint (dcvLegOK p) ts (tailL DPoint ts)))
+           (dcvLabelOK p e (dTag (snd DEdge DWire z)) ts)))
+
+def dcvProtected (a b : dcvRoute) : Prop :=
+  let ts := dPath (snd DEdge DWire b);
+  Or (Eq DText (dCaption (fst DEdge DWire a)) dEmpty)
+    (dcvAligned DPoint DPoint (fun (u : dcvLeg) => dcvAvoids u (dTag (snd DEdge DWire a))) ts (tailL DPoint ts))
+
+def dcvCompatibleOK (a b : dcvRoute) : Prop :=
+  And (Or (Or (Eq DText (dCaption (fst DEdge DWire a)) dEmpty) (Eq DText (dCaption (fst DEdge DWire b)) dEmpty))
+          (dcvSeparated (dTag (snd DEdge DWire a)) (dTag (snd DEdge DWire b))))
+      (And (dcvProtected a b) (dcvProtected b a))
+
+def DValid (g : DGraph) (p : DPlan) : Prop :=
+  And (dcvCanvasOK g p)
+    (And (And (dcvAligned DNode DRect (dcvNodeOK p) (dNodes g) (dBoxes p))
+              (dcvOrdered DRect dcvSeparated (dBoxes p)))
+         (And (dcvAligned DEdge DWire (dcvWireOK g p) (dEdges g) (dWires p))
+              (dcvOrderedAligned DEdge DWire dcvCompatibleOK (dEdges g) (dWires p))))
