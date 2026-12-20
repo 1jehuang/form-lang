@@ -1,0 +1,529 @@
+# Port of FormLang/Front/Syntax.lean (with SelfHost.lean `ser` as fsSer) on the native
+# Nat world: prefix text syntax for Stmt, the reference lexer/parser, and the
+# streaming token transducer the machine front end runs.
+# PROVED: fs_fin_lex (fin_lex), fs_nums (nums_spec), fs_tok_nums (tokRun_nums),
+# fs_tok_parse (tokRun_parse), fs_fin_lex_parse (fin_lex_parse), examples.
+# OPEN: none. No axioms.
+# Representation notes (extensionally identical to Lean): fsKwOf is a decision
+# chain rather than List.find?, `nums (4*k)` reads k records of four words,
+# the transducer appends `v :: replicate Z 0` in one step, and fsCharStep's
+# flush/keyword actions are fsTokRun over the token lists fsLexGo emits.
+# fs_nums states nums_spec in continuation form: ts = map num ws ++ r and
+# length ws = 4k (fsRep4 k). Instances: fs_ex1, fs_ex2, fs_ex1_fin.
+import SysEncode
+
+# ---------------------------------------------------------------------------
+# Numerals and keywords.
+def fsN16 : Nat := mul four four
+def fsN48 : Nat := mul fsN16 three
+def fsN57 : Nat := add fsN48 (succ eight)
+def fsN64 : Nat := mul fsN16 four
+def fsKw : Type := %type
+def fsKS : fsKw := %ctor
+def fsKI : fsKw := %ctor
+def fsKW : fsKw := %ctor
+def fsKA : fsKw := %ctor
+def fsKL : fsKw := %ctor
+def fsKP : fsKw := %ctor
+def fsKM : fsKw := %ctor
+def fsKR : fsKw := %ctor
+def fsKT : fsKw := %ctor
+def fsKF : fsKw := %ctor
+def fsKwRec : forall (C : fsKw -> Type), C fsKS -> C fsKI -> C fsKW -> C fsKA -> C fsKL -> C fsKP -> C fsKM -> C fsKR -> C fsKT -> C fsKF -> forall (k : fsKw), C k := %rec
+def fsKwInd : forall (C : fsKw -> Prop), C fsKS -> C fsKI -> C fsKW -> C fsKA -> C fsKL -> C fsKP -> C fsKM -> C fsKR -> C fsKT -> C fsKF -> forall (k : fsKw), C k := %rec
+# fsKw.code: S 83 I 73 W 87 A 65 L 76 P 80 M 77 R 82 T 84 F 70.
+def fsKwCode : fsKw -> Nat := fsKwRec (fun (k : fsKw) => Nat)
+  (add fsN64 (add ten (succ eight))) (add fsN64 (succ eight)) (add fsN64 (add ten (add ten three))) (succ fsN64)
+  (add fsN64 (add ten two)) (add fsN64 fsN16) (add fsN64 (add ten three)) (add fsN64 (add fsN16 two))
+  (add fsN64 (add fsN16 four)) (add fsN64 six)
+def fsOKw : Type := Option fsKw
+def fsKwTry : fsKw -> Nat -> fsOKw -> fsOKw := fun (k : fsKw) (c : Nat) (o : fsOKw) => pick fsOKw (beq c (fsKwCode k)) (some fsKw k) o
+def fsKwOf : Nat -> fsOKw := fun (c : Nat) =>
+  fsKwTry fsKS c (fsKwTry fsKI c (fsKwTry fsKW c (fsKwTry fsKA c (fsKwTry fsKL c (fsKwTry fsKP c (fsKwTry fsKM c (fsKwTry fsKR c (fsKwTry fsKT c (fsKwTry fsKF c (none fsKw))))))))))
+
+def fsTok : Type := %type
+def fsTkw : fsKw -> fsTok := %ctor
+def fsTnum : Nat -> fsTok := %ctor
+def fsTokRec : forall (C : fsTok -> Type), (forall (k : fsKw), C (fsTkw k)) -> (forall (n : Nat), C (fsTnum n)) -> forall (t : fsTok), C t := %rec
+def fsTokInd : forall (C : fsTok -> Prop), (forall (k : fsKw), C (fsTkw k)) -> (forall (n : Nat), C (fsTnum n)) -> forall (t : fsTok), C t := %rec
+def fsTL : Type := List fsTok
+def fsTnil : fsTL := nilL fsTok
+def fsTcons : fsTok -> fsTL -> fsTL := consL fsTok
+def fsTapp : fsTL -> fsTL -> fsTL := append fsTok
+def fsIsDigit : Nat -> Bit := fun (c : Nat) => andB (leb fsN48 c) (leb c fsN57)
+def fsON : Type := Option Nat
+def fsGetD0 : fsON -> Nat := optionRec Nat (fun (o : fsON) => Nat) zero (fun (v : Nat) => v)
+
+# ---------------------------------------------------------------------------
+# Reference lexer.
+def fsFlushL : fsON -> fsTL := optionRec Nat (fun (o : fsON) => fsTL) fsTnil (fun (v : Nat) => fsTcons (fsTnum v) fsTnil)
+def fsKwL : Nat -> fsTL := fun (c : Nat) => optionRec fsKw (fun (o : fsOKw) => fsTL) fsTnil (fun (k : fsKw) => fsTcons (fsTkw k) fsTnil) (fsKwOf c)
+def fsDigAcc : fsON -> Nat -> fsON := fun (acc : fsON) (c : Nat) => some Nat (add (mul (fsGetD0 acc) ten) (natSub c fsN48))
+def fsLexStep : Bit -> Nat -> (fsON -> fsTL) -> fsON -> fsTL := fun (d : Bit) (c : Nat) (r : fsON -> fsTL) (acc : fsON) =>
+  pick fsTL d (r (fsDigAcc acc c)) (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (r (none Nat))))
+def fsLexGo : NList -> fsON -> fsTL := listRec (fun (l : NList) => fsON -> fsTL) fsFlushL
+  (fun (c : Nat) (cs : NList) (r : fsON -> fsTL) (acc : fsON) => fsLexStep (fsIsDigit c) c r acc)
+def fsLex : NList -> fsTL := fun (cs : NList) => fsLexGo cs (none Nat)
+
+# ---------------------------------------------------------------------------
+# Reference parser.
+def fsPR : Type := Prod Stmt fsTL
+def fsOPR : Type := Option fsPR
+def fsObind : forall (A : Type), Option A -> (A -> fsOPR) -> fsOPR := fun (A : Type) (o : Option A) (f : A -> fsOPR) =>
+  optionRec A (fun (x : Option A) => fsOPR) (none fsPR) f o
+def fsRd1 : fsTL -> (Nat -> fsTL -> fsOPR) -> fsOPR := fun (ts : fsTL) (f : Nat -> fsTL -> fsOPR) =>
+  lrec fsTok (fun (l : fsTL) => fsOPR) (none fsPR) (fun (t : fsTok) (r : fsTL) (u : fsOPR) =>
+    fsTokRec (fun (x : fsTok) => fsOPR) (fun (k : fsKw) => none fsPR) (fun (v : Nat) => f v r) t) ts
+def fsW4K : Type := fsTL -> (NList -> fsTL -> fsOPR) -> fsOPR
+# Lean `nums (4 * k)`: read k four-word records.
+def fsQ5 : (NList -> fsTL -> fsOPR) -> Nat -> Nat -> Nat -> Nat -> NList -> fsTL -> fsOPR := fun (f : NList -> fsTL -> fsOPR) (a b c d : Nat) (ws : NList) (t5 : fsTL) => f (cons a (cons b (cons c (cons d ws)))) t5
+def fsQ4 : fsW4K -> (NList -> fsTL -> fsOPR) -> Nat -> Nat -> Nat -> Nat -> fsTL -> fsOPR := fun (r : fsW4K) (f : NList -> fsTL -> fsOPR) (a b c d : Nat) (t4 : fsTL) => r t4 (fsQ5 f a b c d)
+def fsQ3 : fsW4K -> (NList -> fsTL -> fsOPR) -> Nat -> Nat -> Nat -> fsTL -> fsOPR := fun (r : fsW4K) (f : NList -> fsTL -> fsOPR) (a b c : Nat) (t3 : fsTL) => fsRd1 t3 (fsQ4 r f a b c)
+def fsQ2 : fsW4K -> (NList -> fsTL -> fsOPR) -> Nat -> Nat -> fsTL -> fsOPR := fun (r : fsW4K) (f : NList -> fsTL -> fsOPR) (a b : Nat) (t2 : fsTL) => fsRd1 t2 (fsQ3 r f a b)
+def fsQ1 : fsW4K -> (NList -> fsTL -> fsOPR) -> Nat -> fsTL -> fsOPR := fun (r : fsW4K) (f : NList -> fsTL -> fsOPR) (a : Nat) (t1 : fsTL) => fsRd1 t1 (fsQ2 r f a)
+def fsNums4 : Nat -> fsW4K := natRec (fun (k : Nat) => fsW4K) (fun (ts : fsTL) (f : NList -> fsTL -> fsOPR) => f nil ts)
+  (fun (k : Nat) (r : fsW4K) (ts : fsTL) (f : NList -> fsTL -> fsOPR) => fsRd1 ts (fsQ1 r f))
+def fsIsNil : NList -> Bit := listRec (fun (l : NList) => Bit) yes (fun (h : Nat) (t : NList) (r : Bit) => no)
+def fsNlEq : NList -> NList -> Bit := listRec (fun (l : NList) => NList -> Bit) fsIsNil
+  (fun (h : Nat) (t : NList) (r : NList -> Bit) (m : NList) =>
+    listRec (fun (l : NList) => Bit) no (fun (h2 : Nat) (t2 : NList) (u : Bit) => andB (beq h h2) (r t2)) m)
+def fsPF : Type := fsTL -> fsOPR
+def fsRet : Stmt -> fsTL -> fsOPR := fun (s : Stmt) (r : fsTL) => some fsPR (pair Stmt fsTL s r)
+def fsBA3 : NList -> fsTL -> IList -> fsOPR := fun (ws : NList) (r2 : fsTL) (D : IList) => pick fsOPR (fsNlEq (kaAsm D) ws) (fsRet (sasm D) r2) (none fsPR)
+def fsBA2 : NList -> fsTL -> fsOPR := fun (ws : NList) (r2 : fsTL) => fsObind IList (akDecodeAll ws) (fsBA3 ws r2)
+def fsBA1 : Nat -> fsTL -> fsOPR := fun (k : Nat) (r1 : fsTL) => fsNums4 k r1 fsBA2
+def fsParseAsm : fsPF := fun (ts : fsTL) => fsRd1 ts fsBA1
+def fsBS2 : fsPR -> fsPR -> fsOPR := fun (x y : fsPR) => fsRet (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y)
+def fsBS1 : fsPF -> fsPR -> fsOPR := fun (p : fsPF) (x : fsPR) => fsObind fsPR (p (snd Stmt fsTL x)) (fsBS2 x)
+def fsBI2 : Nat -> fsPR -> fsPR -> fsOPR := fun (rr : Nat) (x y : fsPR) => fsRet (sifz rr (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y)
+def fsBI1 : fsPF -> Nat -> fsPR -> fsOPR := fun (p : fsPF) (rr : Nat) (x : fsPR) => fsObind fsPR (p (snd Stmt fsTL x)) (fsBI2 rr x)
+def fsBI0 : fsPF -> Nat -> fsTL -> fsOPR := fun (p : fsPF) (rr : Nat) (t1 : fsTL) => fsObind fsPR (p t1) (fsBI1 p rr)
+def fsBW1 : Nat -> fsPR -> fsOPR := fun (rr : Nat) (x : fsPR) => fsRet (swhile rr (fst Stmt fsTL x)) (snd Stmt fsTL x)
+def fsBW0 : fsPF -> Nat -> fsTL -> fsOPR := fun (p : fsPF) (rr : Nat) (t1 : fsTL) => fsObind fsPR (p t1) (fsBW1 rr)
+def fsB2 : (Nat -> Nat -> Basic) -> Nat -> fsTL -> fsOPR := fun (g : Nat -> Nat -> Basic) (d : Nat) (t1 : fsTL) => fsRd1 t1 (fun (v : Nat) (t2 : fsTL) => fsRet (sbasic (g d v)) t2)
+def fsB3c : (Nat -> Nat -> Nat -> Basic) -> Nat -> Nat -> fsTL -> fsOPR := fun (g : Nat -> Nat -> Nat -> Basic) (d a : Nat) (t2 : fsTL) => fsRd1 t2 (fun (b : Nat) (t3 : fsTL) => fsRet (sbasic (g d a b)) t3)
+def fsB3 : (Nat -> Nat -> Nat -> Basic) -> Nat -> fsTL -> fsOPR := fun (g : Nat -> Nat -> Nat -> Basic) (d : Nat) (t1 : fsTL) => fsRd1 t1 (fsB3c g d)
+def fsKwBranch : fsPF -> fsKw -> fsPF := fun (p : fsPF) => fsKwRec (fun (k : fsKw) => fsPF)
+  (fun (ts : fsTL) => fsObind fsPR (p ts) (fsBS1 p))
+  (fun (ts : fsTL) => fsRd1 ts (fsBI0 p))
+  (fun (ts : fsTL) => fsRd1 ts (fsBW0 p))
+  fsParseAsm
+  (fun (ts : fsTL) => fsRd1 ts (fsB2 li))
+  (fun (ts : fsTL) => fsRd1 ts (fsB3 iadd))
+  (fun (ts : fsTL) => fsRd1 ts (fsB3 isub))
+  (fun (ts : fsTL) => fsRd1 ts (fsB2 ld))
+  (fun (ts : fsTL) => fsRd1 ts (fsB2 st))
+  (fun (ts : fsTL) => fsRet (sbasic fence) ts)
+def fsDispatch : fsPF -> fsPF := fun (p : fsPF) (ts : fsTL) =>
+  lrec fsTok (fun (l : fsTL) => fsOPR) (none fsPR) (fun (t : fsTok) (r : fsTL) (u : fsOPR) =>
+    fsTokRec (fun (x : fsTok) => fsOPR) (fun (k : fsKw) => fsKwBranch p k r) (fun (v : Nat) => none fsPR) t) ts
+def fsParseN : Nat -> fsPF := natRec (fun (n : Nat) => fsPF) (fun (ts : fsTL) => none fsPR) (fun (n : Nat) (p : fsPF) => fsDispatch p)
+# All tokens must be consumed.
+def fsIsTNil : fsTL -> Bit := lrec fsTok (fun (l : fsTL) => Bit) yes (fun (t : fsTok) (r : fsTL) (u : Bit) => no)
+def fsOS : Type := Option Stmt
+def fsParseK : fsOPR -> fsOS := optionRec fsPR (fun (o : fsOPR) => fsOS) (none Stmt)
+  (fun (x : fsPR) => pick fsOS (fsIsTNil (snd Stmt fsTL x)) (some Stmt (fst Stmt fsTL x)) (none Stmt))
+def fsParse : NList -> fsOS := fun (cs : NList) => fsParseK (fsParseN (length fsTok (fsLex cs)) (fsLex cs))
+
+# SelfHost.ser on the native world: prefix code, tag first.
+def fsSer : Stmt -> NList := stmtRec (fun (s : Stmt) => NList)
+  (fun (b : Basic) => cons zero (kaEnc (ib b)))
+  (fun (s t : Stmt) (a b : NList) => cons one (kaApp a b))
+  (fun (r : Nat) (s t : Stmt) (a b : NList) => cons two (cons r (kaApp a b)))
+  (fun (r : Nat) (s : Stmt) (a : NList) => cons three (cons r a))
+  (fun (D : IList) => cons four (cons (ilen D) (kaAsm D)))
+
+# ---------------------------------------------------------------------------
+# The token transducer.
+def fsX : Type := %type
+def fsMkX : Nat -> Nat -> NList -> fsX := %ctor
+def fsXRec : forall (C : fsX -> Type), (forall (k z : Nat) (o : NList), C (fsMkX k z o)) -> forall (x : fsX), C x := %rec
+def fsXOut : fsX -> NList := fsXRec (fun (x : fsX) => NList) (fun (k z : Nat) (o : NList) => o)
+def fsKwTmpl : fsKw -> NList := fsKwRec (fun (k : fsKw) => NList)
+  (cons one nil) (cons two nil) (cons three nil) (cons four nil)
+  (cons zero (cons zero nil)) (cons zero (cons one nil)) (cons zero (cons two nil)) (cons zero (cons three nil)) (cons zero (cons four nil))
+  (cons zero (cons five (cons zero (cons zero (cons zero nil)))))
+def fsKwK : fsKw -> Nat := fsKwRec (fun (k : fsKw) => Nat) zero zero zero zero two three three two two zero
+def fsKwZ : fsKw -> Nat := fsKwRec (fun (k : fsKw) => Nat) zero zero zero zero one zero zero one one zero
+def fsZeros : Nat -> NList := natRec (fun (n : Nat) => NList) nil (fun (n : Nat) (r : NList) => cons zero r)
+def fsTokStep : fsX -> fsTok -> fsX := fun (x : fsX) (t : fsTok) => fsXRec (fun (y : fsX) => fsX) (fun (K Z : Nat) (o : NList) =>
+  fsTokRec (fun (u : fsTok) => fsX) (fun (k : fsKw) => fsMkX (fsKwK k) (fsKwZ k) (kaApp o (fsKwTmpl k)))
+    (fun (v : Nat) => pick fsX (isZero (pred K)) (fsMkX zero zero (kaApp o (cons v (fsZeros Z)))) (fsMkX (pred K) Z (kaApp o (cons v nil)))) t) x
+def fsTokRun : fsTL -> fsX -> fsX := lrec fsTok (fun (l : fsTL) => fsX -> fsX) (fun (x : fsX) => x)
+  (fun (t : fsTok) (ts : fsTL) (r : fsX -> fsX) (x : fsX) => r (fsTokStep x t))
+def fsSX : Type := Prod fsON fsX
+def fsCharAct : Bit -> Nat -> fsSX -> fsSX := fun (d : Bit) (c : Nat) (s : fsSX) =>
+  pick fsSX d (pair fsON fsX (fsDigAcc (fst fsON fsX s) c) (snd fsON fsX s))
+    (pair fsON fsX (none Nat) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL (fst fsON fsX s)) (snd fsON fsX s))))
+def fsCharStep : Nat -> fsSX -> fsSX := fun (c : Nat) (s : fsSX) => fsCharAct (fsIsDigit c) c s
+def fsFoldC : NList -> fsSX -> fsSX := listRec (fun (l : NList) => fsSX -> fsSX) (fun (s : fsSX) => s)
+  (fun (c : Nat) (cs : NList) (r : fsSX -> fsSX) (s : fsSX) => r (fsCharStep c s))
+# Run over the text, then flush with the terminator (character 0).
+def fsFin : NList -> fsSX -> fsX := fun (cs : NList) (s : fsSX) => snd fsON fsX (fsCharStep zero (fsFoldC cs s))
+def fsX0 : NList -> fsX := fsMkX zero zero
+
+# ---------------------------------------------------------------------------
+# Examples (Lean `example`s, by evaluation).
+def fsEx1 : NList := (cons (fsKwCode fsKS) (cons fsN16 (cons (fsKwCode fsKL) (cons fsN16 (cons (add fsN48 one) (cons fsN16 (cons (add fsN48 five) (cons fsN16 (cons (fsKwCode fsKW) (cons fsN16 (cons (add fsN48 one) (cons fsN16 (cons (fsKwCode fsKM) (cons fsN16 (cons (add fsN48 one) (cons fsN16 (cons (add fsN48 one) (cons fsN16 (cons (add fsN48 two) nil)))))))))))))))))))
+theorem fs_ex1 : Eq fsOS (fsParse fsEx1) (some Stmt (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two))))) :=
+  eq_refl (fsParse fsEx1)
+def fsEx2 : NList := (cons (fsKwCode fsKI) (cons fsN16 (cons (add fsN48 three) (cons fsN16 (cons (fsKwCode fsKF) (cons fsN16 (cons (fsKwCode fsKA) (cons fsN16 (cons (add fsN48 one) (cons fsN16 (cons (add fsN48 zero) (cons fsN16 (cons (add fsN48 seven) (cons fsN16 (cons (add fsN48 four) (cons (add fsN48 two) (cons fsN16 (cons (add fsN48 zero) nil))))))))))))))))))
+theorem fs_ex2 : Eq fsOS (fsParse fsEx2) (some Stmt (sifz three (sbasic fence) (sasm (icons (ib (li seven (add (mul ten four) two))) inil)))) :=
+  eq_refl (fsParse fsEx2)
+
+# ---------------------------------------------------------------------------
+# Generic inversion and list lemmas.
+def fsNInd : forall (C : NList -> Prop), C nil -> (forall (h : Nat) (t : NList), C t -> C (cons h t)) -> forall (l : NList), C l := %rec
+theorem fs_none_some (A : Type) (y : A) (h : Eq (Option A) (none A) (some A y)) (Z : Prop) : Z :=
+  h (optionRec A (fun (o : Option A) => Prop) Truth (fun (x : A) => Falsity)) truth Z
+theorem fs_app_assoc (b c : NList) : forall (a : NList), Eq NList (kaApp (kaApp a b) c) (kaApp a (kaApp b c)) :=
+  fsNInd (fun (a : NList) => Eq NList (kaApp (kaApp a b) c) (kaApp a (kaApp b c))) (eq_refl (kaApp b c))
+    (fun (h : Nat) (t : NList) (ih : Eq NList (kaApp (kaApp t b) c) (kaApp t (kaApp b c))) => eq_congr (cons h) ih)
+theorem fs_app_nil : forall (a : NList), Eq NList (kaApp a nil) a :=
+  fsNInd (fun (a : NList) => Eq NList (kaApp a nil) a) (eq_refl nil)
+    (fun (h : Nat) (t : NList) (ih : Eq NList (kaApp t nil) t) => eq_congr (cons h) ih)
+theorem fs_a3 (o a b c : NList) : Eq NList (kaApp (kaApp (kaApp o a) b) c) (kaApp o (kaApp a (kaApp b c))) :=
+  eq_trans (fs_app_assoc b c (kaApp o a)) (fs_app_assoc a (kaApp b c) o)
+theorem fs_a4 (o a b c d : NList) : Eq NList (kaApp (kaApp (kaApp (kaApp o a) b) c) d) (kaApp o (kaApp a (kaApp b (kaApp c d)))) :=
+  eq_trans (fs_app_assoc c d (kaApp (kaApp o a) b)) (fs_a3 o a b (kaApp c d))
+theorem fs_tok_app (b : fsTL) : forall (a : fsTL) (x : fsX), Eq fsX (fsTokRun (fsTapp a b) x) (fsTokRun b (fsTokRun a x)) :=
+  lind fsTok (fun (a : fsTL) => forall (x : fsX), Eq fsX (fsTokRun (fsTapp a b) x) (fsTokRun b (fsTokRun a x)))
+    (fun (x : fsX) => eq_refl (fsTokRun b x))
+    (fun (t : fsTok) (a : fsTL) (ih : forall (x : fsX), Eq fsX (fsTokRun (fsTapp a b) x) (fsTokRun b (fsTokRun a x))) (x : fsX) => ih (fsTokStep x t))
+
+# ---------------------------------------------------------------------------
+# fin_lex: the character transducer runs the token transducer over lexGo.
+def FsFL : NList -> Prop := fun (cs : NList) => forall (acc : fsON) (x : fsX),
+  Eq fsX (fsFin cs (pair fsON fsX acc x)) (fsTokRun (fsLexGo cs acc) x)
+theorem fs_fin_lex : forall (cs : NList), FsFL cs :=
+  fsNInd FsFL (fun (acc : fsON) (x : fsX) => eq_refl (fsTokRun (fsFlushL acc) x))
+    (fun (c : Nat) (cs : NList) (ih : FsFL cs) (acc : fsON) (x : fsX) =>
+      bitInd (fun (b : Bit) => Eq fsX (fsFin cs (fsCharAct b c (pair fsON fsX acc x))) (fsTokRun (fsLexStep b c (fsLexGo cs) acc) x))
+        (ih (fsDigAcc acc c) x)
+        (@eq_trans fsX (fsFin cs (pair fsON fsX (none Nat) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x))))
+          (fsTokRun (fsLexGo cs (none Nat)) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)))
+          (fsTokRun (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (fsLexGo cs (none Nat)))) x)
+          (ih (none Nat) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)))
+          (@eq_symm fsX (fsTokRun (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (fsLexGo cs (none Nat)))) x)
+            (fsTokRun (fsLexGo cs (none Nat)) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)))
+            (@eq_trans fsX (fsTokRun (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (fsLexGo cs (none Nat)))) x)
+              (fsTokRun (fsTapp (fsKwL c) (fsLexGo cs (none Nat))) (fsTokRun (fsFlushL acc) x))
+              (fsTokRun (fsLexGo cs (none Nat)) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)))
+              (fs_tok_app (fsTapp (fsKwL c) (fsLexGo cs (none Nat))) (fsFlushL acc) x)
+              (fs_tok_app (fsLexGo cs (none Nat)) (fsKwL c) (fsTokRun (fsFlushL acc) x)))))
+        (fsIsDigit c))
+
+# ---------------------------------------------------------------------------
+# Inversion of the parser combinators.
+def FsRdK : fsTL -> (Nat -> fsTL -> fsOPR) -> fsPR -> Prop -> Prop := fun (ts : fsTL) (f : Nat -> fsTL -> fsOPR) (y : fsPR) (Z : Prop) =>
+  forall (d : Nat) (r1 : fsTL), Eq fsTL (fsTcons (fsTnum d) r1) ts -> Eq fsOPR (f d r1) (some fsPR y) -> Z
+theorem fs_rd1_inv (f : Nat -> fsTL -> fsOPR) (y : fsPR) (Z : Prop) : forall (ts : fsTL),
+    Eq fsOPR (fsRd1 ts f) (some fsPR y) -> FsRdK ts f y Z -> Z :=
+  lind fsTok (fun (ts : fsTL) => Eq fsOPR (fsRd1 ts f) (some fsPR y) -> FsRdK ts f y Z -> Z)
+    (fun (h : Eq fsOPR (none fsPR) (some fsPR y)) (k : FsRdK fsTnil f y Z) => fs_none_some fsPR y h Z)
+    (fun (t : fsTok) (r : fsTL) (u : Eq fsOPR (fsRd1 r f) (some fsPR y) -> FsRdK r f y Z -> Z) =>
+      fsTokInd (fun (t : fsTok) => Eq fsOPR (fsRd1 (fsTcons t r) f) (some fsPR y) -> FsRdK (fsTcons t r) f y Z -> Z)
+        (fun (kw : fsKw) (h : Eq fsOPR (none fsPR) (some fsPR y)) (k : FsRdK (fsTcons (fsTkw kw) r) f y Z) => fs_none_some fsPR y h Z)
+        (fun (d : Nat) (h : Eq fsOPR (f d r) (some fsPR y)) (k : FsRdK (fsTcons (fsTnum d) r) f y Z) => k d r (eq_refl (fsTcons (fsTnum d) r)) h) t)
+def FsObK : forall (A : Type), Option A -> (A -> fsOPR) -> fsPR -> Prop -> Prop := fun (A : Type) (o : Option A) (f : A -> fsOPR) (y : fsPR) (Z : Prop) =>
+  forall (x : A), Eq (Option A) (some A x) o -> Eq fsOPR (f x) (some fsPR y) -> Z
+theorem fs_ob_inv (A : Type) (f : A -> fsOPR) (y : fsPR) (Z : Prop) : forall (o : Option A),
+    Eq fsOPR (fsObind A o f) (some fsPR y) -> FsObK A o f y Z -> Z :=
+  optionInd A (fun (o : Option A) => Eq fsOPR (fsObind A o f) (some fsPR y) -> FsObK A o f y Z -> Z)
+    (fun (h : Eq fsOPR (none fsPR) (some fsPR y)) (k : FsObK A (none A) f y Z) => fs_none_some fsPR y h Z)
+    (fun (x : A) (h : Eq fsOPR (f x) (some fsPR y)) (k : FsObK A (some A x) f y Z) => k x (eq_refl (some A x)) h)
+theorem fs_pick_inv (u : fsOPR) (y : fsPR) (Z : Prop) : forall (b : Bit),
+    Eq fsOPR (pick fsOPR b u (none fsPR)) (some fsPR y) -> (Holds b -> Eq fsOPR u (some fsPR y) -> Z) -> Z :=
+  bitInd (fun (b : Bit) => Eq fsOPR (pick fsOPR b u (none fsPR)) (some fsPR y) -> (Holds b -> Eq fsOPR u (some fsPR y) -> Z) -> Z)
+    (fun (h : Eq fsOPR u (some fsPR y)) (k : Holds yes -> Eq fsOPR u (some fsPR y) -> Z) => k decide h)
+    (fun (h : Eq fsOPR (none fsPR) (some fsPR y)) (k : Holds no -> Eq fsOPR u (some fsPR y) -> Z) => fs_none_some fsPR y h Z)
+
+# ---------------------------------------------------------------------------
+# nums_spec: the record reader consumes exactly 4k numerals.
+def fsLen : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => succ r)
+def fsS4 : Nat -> Nat := fun (n : Nat) => succ (succ (succ (succ n)))
+def fsRep4 : Nat -> Nat := natRec (fun (n : Nat) => Nat) zero (fun (n r : Nat) => fsS4 r)
+def fsNumsT : NList -> fsTL := listRec (fun (l : NList) => fsTL) fsTnil (fun (h : Nat) (t : NList) (r : fsTL) => fsTcons (fsTnum h) r)
+theorem fs_cons_step (x : Nat) (u v w : fsTL) (e : Eq fsTL u v) (e2 : Eq fsTL (fsTcons (fsTnum x) v) w) : Eq fsTL (fsTcons (fsTnum x) u) w :=
+  @eq_trans fsTL (fsTcons (fsTnum x) u) (fsTcons (fsTnum x) v) w (@eq_congr fsTL fsTL u v (fsTcons (fsTnum x)) e) e2
+def FsN4K : Nat -> fsTL -> (NList -> fsTL -> fsOPR) -> fsPR -> Prop -> Prop :=
+  fun (k : Nat) (ts : fsTL) (f : NList -> fsTL -> fsOPR) (y : fsPR) (Z : Prop) =>
+  forall (ws : NList) (r2 : fsTL), Eq fsTL (fsTapp (fsNumsT ws) r2) ts -> Eq Nat (fsLen ws) (fsRep4 k) -> Eq fsOPR (f ws r2) (some fsPR y) -> Z
+def FsN4 : Nat -> Prop := fun (k : Nat) => forall (ts : fsTL) (f : NList -> fsTL -> fsOPR) (y : fsPR) (Z : Prop),
+  Eq fsOPR (fsNums4 k ts f) (some fsPR y) -> FsN4K k ts f y Z -> Z
+theorem fs_nums : forall (k : Nat), FsN4 k :=
+  natInd FsN4
+    (fun (ts : fsTL) (f : NList -> fsTL -> fsOPR) (y : fsPR) (Z : Prop) (h : Eq fsOPR (f nil ts) (some fsPR y)) (K : FsN4K zero ts f y Z) =>
+      K nil ts (eq_refl ts) (eq_refl zero) h)
+    (fun (k : Nat) (ih : FsN4 k) (ts : fsTL) (f : NList -> fsTL -> fsOPR) (y : fsPR) (Z : Prop)
+        (h : Eq fsOPR (fsRd1 ts (fsQ1 (fsNums4 k) f)) (some fsPR y)) (K : FsN4K (succ k) ts f y Z) =>
+      fs_rd1_inv (fsQ1 (fsNums4 k) f) y Z ts h (fun (a : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum a) t1) ts) (h1 : Eq fsOPR (fsQ1 (fsNums4 k) f a t1) (some fsPR y)) =>
+      fs_rd1_inv (fsQ2 (fsNums4 k) f a) y Z t1 h1 (fun (b : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum b) t2) t1) (h2 : Eq fsOPR (fsQ2 (fsNums4 k) f a b t2) (some fsPR y)) =>
+      fs_rd1_inv (fsQ3 (fsNums4 k) f a b) y Z t2 h2 (fun (c : Nat) (t3 : fsTL) (e3 : Eq fsTL (fsTcons (fsTnum c) t3) t2) (h3 : Eq fsOPR (fsQ3 (fsNums4 k) f a b c t3) (some fsPR y)) =>
+      fs_rd1_inv (fsQ4 (fsNums4 k) f a b c) y Z t3 h3 (fun (d : Nat) (t4 : fsTL) (e4 : Eq fsTL (fsTcons (fsTnum d) t4) t3) (h4 : Eq fsOPR (fsQ4 (fsNums4 k) f a b c d t4) (some fsPR y)) =>
+      ih t4 (fsQ5 f a b c d) y Z h4 (fun (ws : NList) (r2 : fsTL) (e5 : Eq fsTL (fsTapp (fsNumsT ws) r2) t4) (el : Eq Nat (fsLen ws) (fsRep4 k)) (h5 : Eq fsOPR (fsQ5 f a b c d ws r2) (some fsPR y)) =>
+        K (cons a (cons b (cons c (cons d ws)))) r2
+          (fs_cons_step a (fsTcons (fsTnum b) (fsTcons (fsTnum c) (fsTcons (fsTnum d) (fsTapp (fsNumsT ws) r2)))) t1 ts
+            (fs_cons_step b (fsTcons (fsTnum c) (fsTcons (fsTnum d) (fsTapp (fsNumsT ws) r2))) t2 t1
+              (fs_cons_step c (fsTcons (fsTnum d) (fsTapp (fsNumsT ws) r2)) t3 t2
+                (fs_cons_step d (fsTapp (fsNumsT ws) r2) t4 t3 e5 e4) e3) e2) e1)
+          (@eq_congr Nat Nat (fsLen ws) (fsRep4 k) fsS4 el) h5))))))
+
+# Assembled code is four words per instruction, and 4k determines k.
+def FsE4 : Instr -> Prop := fun (x : Instr) => forall (r : NList), Eq Nat (fsLen (kaApp (kaEnc x) r)) (fsS4 (fsLen r))
+theorem fs_enc4 : forall (x : Instr), FsE4 x :=
+  instrInd FsE4
+    (basicInd (fun (b : Basic) => FsE4 (ib b))
+      (fun (rd n : Nat) (r : NList) => eq_refl (fsS4 (fsLen r)))
+      (fun (rd a b : Nat) (r : NList) => eq_refl (fsS4 (fsLen r)))
+      (fun (rd a b : Nat) (r : NList) => eq_refl (fsS4 (fsLen r)))
+      (fun (rd ra : Nat) (r : NList) => eq_refl (fsS4 (fsLen r)))
+      (fun (ra rs : Nat) (r : NList) => eq_refl (fsS4 (fsLen r)))
+      (fun (r : NList) => eq_refl (fsS4 (fsLen r)))
+      (fun (k : SW) (rd ra : Nat) (r : NList) => eq_refl (fsS4 (fsLen r)))
+      (fun (k : SW) (ra rs : Nat) (r : NList) => eq_refl (fsS4 (fsLen r))))
+    (fun (rr : Nat) (d : Int) (r : NList) => eq_refl (fsS4 (fsLen r)))
+    (fun (d : Int) (r : NList) => eq_refl (fsS4 (fsLen r)))
+theorem fs_len_asm : forall (D : IList), Eq Nat (fsLen (kaAsm D)) (fsRep4 (ilen D)) :=
+  ilistInd (fun (D : IList) => Eq Nat (fsLen (kaAsm D)) (fsRep4 (ilen D))) (eq_refl zero)
+    (fun (x : Instr) (t : IList) (ih : Eq Nat (fsLen (kaAsm t)) (fsRep4 (ilen t))) =>
+      @eq_trans Nat (fsLen (kaApp (kaEnc x) (kaAsm t))) (fsS4 (fsLen (kaAsm t))) (fsS4 (fsRep4 (ilen t)))
+        (fs_enc4 x (kaAsm t)) (@eq_congr Nat Nat (fsLen (kaAsm t)) (fsRep4 (ilen t)) fsS4 ih))
+theorem fs_zs (m : Nat) (h : Eq Nat zero (succ m)) (Z : Prop) : Z :=
+  h (natRec (fun (n : Nat) => Prop) Truth (fun (n : Nat) (p : Prop) => Falsity)) truth Z
+theorem fs_inj4 (a b : Nat) (h : Eq Nat (fsS4 a) (fsS4 b)) : Eq Nat a b :=
+  nat_succ_inj a b (nat_succ_inj (succ a) (succ b) (nat_succ_inj (succ (succ a)) (succ (succ b)) (nat_succ_inj (succ (succ (succ a))) (succ (succ (succ b))) h)))
+def FsRI : Nat -> Prop := fun (a : Nat) => forall (b : Nat), Eq Nat (fsRep4 a) (fsRep4 b) -> Eq Nat a b
+theorem fs_rep4_inj : forall (a : Nat), FsRI a :=
+  natInd FsRI
+    (natInd (fun (b : Nat) => Eq Nat zero (fsRep4 b) -> Eq Nat zero b) (fun (h : Eq Nat zero zero) => eq_refl zero)
+      (fun (b : Nat) (u : Eq Nat zero (fsRep4 b) -> Eq Nat zero b) (h : Eq Nat zero (fsS4 (fsRep4 b))) =>
+        fs_zs (succ (succ (succ (fsRep4 b)))) h (Eq Nat zero (succ b))))
+    (fun (a : Nat) (ih : FsRI a) => natInd (fun (b : Nat) => Eq Nat (fsS4 (fsRep4 a)) (fsRep4 b) -> Eq Nat (succ a) b)
+      (fun (h : Eq Nat (fsS4 (fsRep4 a)) zero) => fs_zs (succ (succ (succ (fsRep4 a)))) (@eq_symm Nat (fsS4 (fsRep4 a)) zero h) (Eq Nat (succ a) zero))
+      (fun (b : Nat) (u : Eq Nat (fsS4 (fsRep4 a)) (fsRep4 b) -> Eq Nat (succ a) b) (h : Eq Nat (fsS4 (fsRep4 a)) (fsS4 (fsRep4 b))) =>
+        @eq_congr Nat Nat a b succ (ih b (fs_inj4 (fsRep4 a) (fsRep4 b) h))))
+
+# The decidable list equality used by the asm check is sound.
+def FsNE : NList -> Prop := fun (a : NList) => forall (b : NList), Holds (fsNlEq a b) -> Eq NList a b
+theorem fs_nleq_sound : forall (a : NList), FsNE a :=
+  fsNInd FsNE
+    (fsNInd (fun (b : NList) => Holds (fsNlEq nil b) -> Eq NList nil b) (fun (h : Holds yes) => eq_refl nil)
+      (fun (h2 : Nat) (t2 : NList) (u : Holds (fsNlEq nil t2) -> Eq NList nil t2) (hh : Holds no) => holds_no hh (Eq NList nil (cons h2 t2))))
+    (fun (h : Nat) (t : NList) (ih : FsNE t) =>
+      fsNInd (fun (b : NList) => Holds (fsNlEq (cons h t) b) -> Eq NList (cons h t) b)
+        (fun (hh : Holds no) => holds_no hh (Eq NList (cons h t) nil))
+        (fun (h2 : Nat) (t2 : NList) (u : Holds (fsNlEq (cons h t) t2) -> Eq NList (cons h t) t2) (hh : Holds (andB (beq h h2) (fsNlEq t t2))) =>
+          @eq_trans NList (cons h t) (cons h2 t) (cons h2 t2)
+            (@eq_congr Nat NList h h2 (fun (z : Nat) => cons z t)
+              (beq_sound h h2 (@and_left (Holds (beq h h2)) (Holds (fsNlEq t t2)) (mp (Holds (andB (beq h h2) (fsNlEq t t2))) (And (Holds (beq h h2)) (Holds (fsNlEq t t2))) (holds_andB (beq h h2) (fsNlEq t t2)) hh))))
+            (@eq_congr NList NList t t2 (cons h2)
+              (ih t2 (@and_right (Holds (beq h h2)) (Holds (fsNlEq t t2)) (mp (Holds (andB (beq h h2) (fsNlEq t t2))) (And (Holds (beq h h2)) (Holds (fsNlEq t t2))) (holds_andB (beq h h2) (fsNlEq t t2)) hh))))))
+
+# tokRun_nums: buffered numerals with no pending operands are copied.
+def FsTN : NList -> Prop := fun (ws : NList) => forall (out : NList) (r : fsTL),
+  Eq fsX (fsTokRun (fsTapp (fsNumsT ws) r) (fsX0 out)) (fsTokRun r (fsX0 (kaApp out ws)))
+theorem fs_tok_nums : forall (ws : NList), FsTN ws :=
+  fsNInd FsTN
+    (fun (out : NList) (r : fsTL) => @eq_congr NList fsX out (kaApp out nil) (fun (o : NList) => fsTokRun r (fsX0 o)) (@eq_symm NList (kaApp out nil) out (fs_app_nil out)))
+    (fun (h : Nat) (t : NList) (ih : FsTN t) (out : NList) (r : fsTL) =>
+      @eq_trans fsX (fsTokRun (fsTapp (fsNumsT t) r) (fsX0 (kaApp out (cons h nil)))) (fsTokRun r (fsX0 (kaApp (kaApp out (cons h nil)) t))) (fsTokRun r (fsX0 (kaApp out (cons h t))))
+        (ih (kaApp out (cons h nil)) r)
+        (@eq_congr NList fsX (kaApp (kaApp out (cons h nil)) t) (kaApp out (cons h t)) (fun (o : NList) => fsTokRun r (fsX0 o)) (fs_app_assoc (cons h nil) t out)))
+
+# ---------------------------------------------------------------------------
+# tokRun_parse: whenever parseN accepts, the transducer emits the serialization.
+def FsTG : fsTL -> fsPR -> Prop := fun (ts : fsTL) (p : fsPR) => forall (out : NList),
+  Eq fsX (fsTokRun ts (fsX0 out)) (fsTokRun (snd Stmt fsTL p) (fsX0 (kaApp out (fsSer (fst Stmt fsTL p)))))
+theorem fs_tp_some (ts : fsTL) (q p : fsPR) (h : Eq fsOPR (some fsPR q) (some fsPR p)) (H : FsTG ts q) : FsTG ts p :=
+  h (optionRec fsPR (fun (o : fsOPR) => Prop) Truth (fun (z : fsPR) => FsTG ts z)) H
+def FsIHT : Nat -> Prop := fun (n : Nat) => forall (ts : fsTL) (p : fsPR), Eq fsOPR (fsParseN n ts) (some fsPR p) -> FsTG ts p
+def fsOut : fsTL -> NList -> fsX := fun (r : fsTL) (o : NList) => fsTokRun r (fsX0 o)
+theorem fs_case_li (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsB2 li)) (some fsPR p)) : FsTG ((fsTcons (fsTkw fsKL)) rest) p :=
+  fs_rd1_inv (fsB2 li) p (FsTG ((fsTcons (fsTkw fsKL)) rest) p) rest h (fun (d : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum d) t1) rest) (h1 : Eq fsOPR (fsB2 li d t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKL)) u) p)
+    (fs_rd1_inv (fun (v : Nat) (t2 : fsTL) => fsRet (sbasic (li d v)) t2) p (FsTG ((fsTcons (fsTkw fsKL)) (fsTcons (fsTnum d) t1)) p) t1 h1
+      (fun (v : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum v) t2) t1) (h2 : Eq fsOPR (fsRet (sbasic (li d v)) t2) (some fsPR p)) =>
+        e2 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKL)) (fsTcons (fsTnum d) u)) p)
+        (fs_tp_some ((fsTcons (fsTkw fsKL)) (fsTcons (fsTnum d) (fsTcons (fsTnum v) t2))) (pair Stmt fsTL (sbasic (li d v)) t2) p h2
+          (fun (out : NList) => @eq_congr NList fsX (kaApp (kaApp (kaApp out (cons zero (cons zero nil))) (cons d nil)) (cons v (cons zero nil))) (kaApp out (fsSer (sbasic (li d v)))) (fsOut t2)
+            (fs_a3 out (cons zero (cons zero nil)) (cons d nil) (cons v (cons zero nil))))))))
+theorem fs_case_ld (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsB2 ld)) (some fsPR p)) : FsTG ((fsTcons (fsTkw fsKR)) rest) p :=
+  fs_rd1_inv (fsB2 ld) p (FsTG ((fsTcons (fsTkw fsKR)) rest) p) rest h (fun (d : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum d) t1) rest) (h1 : Eq fsOPR (fsB2 ld d t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKR)) u) p)
+    (fs_rd1_inv (fun (v : Nat) (t2 : fsTL) => fsRet (sbasic (ld d v)) t2) p (FsTG ((fsTcons (fsTkw fsKR)) (fsTcons (fsTnum d) t1)) p) t1 h1
+      (fun (v : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum v) t2) t1) (h2 : Eq fsOPR (fsRet (sbasic (ld d v)) t2) (some fsPR p)) =>
+        e2 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKR)) (fsTcons (fsTnum d) u)) p)
+        (fs_tp_some ((fsTcons (fsTkw fsKR)) (fsTcons (fsTnum d) (fsTcons (fsTnum v) t2))) (pair Stmt fsTL (sbasic (ld d v)) t2) p h2
+          (fun (out : NList) => @eq_congr NList fsX (kaApp (kaApp (kaApp out (cons zero (cons three nil))) (cons d nil)) (cons v (cons zero nil))) (kaApp out (fsSer (sbasic (ld d v)))) (fsOut t2)
+            (fs_a3 out (cons zero (cons three nil)) (cons d nil) (cons v (cons zero nil))))))))
+theorem fs_case_st (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsB2 st)) (some fsPR p)) : FsTG ((fsTcons (fsTkw fsKT)) rest) p :=
+  fs_rd1_inv (fsB2 st) p (FsTG ((fsTcons (fsTkw fsKT)) rest) p) rest h (fun (d : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum d) t1) rest) (h1 : Eq fsOPR (fsB2 st d t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKT)) u) p)
+    (fs_rd1_inv (fun (v : Nat) (t2 : fsTL) => fsRet (sbasic (st d v)) t2) p (FsTG ((fsTcons (fsTkw fsKT)) (fsTcons (fsTnum d) t1)) p) t1 h1
+      (fun (v : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum v) t2) t1) (h2 : Eq fsOPR (fsRet (sbasic (st d v)) t2) (some fsPR p)) =>
+        e2 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKT)) (fsTcons (fsTnum d) u)) p)
+        (fs_tp_some ((fsTcons (fsTkw fsKT)) (fsTcons (fsTnum d) (fsTcons (fsTnum v) t2))) (pair Stmt fsTL (sbasic (st d v)) t2) p h2
+          (fun (out : NList) => @eq_congr NList fsX (kaApp (kaApp (kaApp out (cons zero (cons four nil))) (cons d nil)) (cons v (cons zero nil))) (kaApp out (fsSer (sbasic (st d v)))) (fsOut t2)
+            (fs_a3 out (cons zero (cons four nil)) (cons d nil) (cons v (cons zero nil))))))))
+theorem fs_case_iadd (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsB3 iadd)) (some fsPR p)) : FsTG ((fsTcons (fsTkw fsKP)) rest) p :=
+  fs_rd1_inv (fsB3 iadd) p (FsTG ((fsTcons (fsTkw fsKP)) rest) p) rest h (fun (d : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum d) t1) rest) (h1 : Eq fsOPR (fsB3 iadd d t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKP)) u) p)
+    (fs_rd1_inv (fsB3c iadd d) p (FsTG ((fsTcons (fsTkw fsKP)) (fsTcons (fsTnum d) t1)) p) t1 h1
+      (fun (a : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum a) t2) t1) (h2 : Eq fsOPR (fsB3c iadd d a t2) (some fsPR p)) =>
+        e2 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKP)) (fsTcons (fsTnum d) u)) p)
+        (fs_rd1_inv (fun (b : Nat) (t3 : fsTL) => fsRet (sbasic (iadd d a b)) t3) p (FsTG ((fsTcons (fsTkw fsKP)) (fsTcons (fsTnum d) (fsTcons (fsTnum a) t2))) p) t2 h2
+          (fun (b : Nat) (t3 : fsTL) (e3 : Eq fsTL (fsTcons (fsTnum b) t3) t2) (h3 : Eq fsOPR (fsRet (sbasic (iadd d a b)) t3) (some fsPR p)) =>
+            e3 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKP)) (fsTcons (fsTnum d) (fsTcons (fsTnum a) u))) p)
+            (fs_tp_some ((fsTcons (fsTkw fsKP)) (fsTcons (fsTnum d) (fsTcons (fsTnum a) (fsTcons (fsTnum b) t3)))) (pair Stmt fsTL (sbasic (iadd d a b)) t3) p h3
+              (fun (out : NList) => @eq_congr NList fsX (kaApp (kaApp (kaApp (kaApp out (cons zero (cons one nil))) (cons d nil)) (cons a nil)) (cons b nil)) (kaApp out (fsSer (sbasic (iadd d a b)))) (fsOut t3)
+                (fs_a4 out (cons zero (cons one nil)) (cons d nil) (cons a nil) (cons b nil)))))))))
+theorem fs_case_isub (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsB3 isub)) (some fsPR p)) : FsTG ((fsTcons (fsTkw fsKM)) rest) p :=
+  fs_rd1_inv (fsB3 isub) p (FsTG ((fsTcons (fsTkw fsKM)) rest) p) rest h (fun (d : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum d) t1) rest) (h1 : Eq fsOPR (fsB3 isub d t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKM)) u) p)
+    (fs_rd1_inv (fsB3c isub d) p (FsTG ((fsTcons (fsTkw fsKM)) (fsTcons (fsTnum d) t1)) p) t1 h1
+      (fun (a : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum a) t2) t1) (h2 : Eq fsOPR (fsB3c isub d a t2) (some fsPR p)) =>
+        e2 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKM)) (fsTcons (fsTnum d) u)) p)
+        (fs_rd1_inv (fun (b : Nat) (t3 : fsTL) => fsRet (sbasic (isub d a b)) t3) p (FsTG ((fsTcons (fsTkw fsKM)) (fsTcons (fsTnum d) (fsTcons (fsTnum a) t2))) p) t2 h2
+          (fun (b : Nat) (t3 : fsTL) (e3 : Eq fsTL (fsTcons (fsTnum b) t3) t2) (h3 : Eq fsOPR (fsRet (sbasic (isub d a b)) t3) (some fsPR p)) =>
+            e3 (fun (u : fsTL) => FsTG ((fsTcons (fsTkw fsKM)) (fsTcons (fsTnum d) (fsTcons (fsTnum a) u))) p)
+            (fs_tp_some ((fsTcons (fsTkw fsKM)) (fsTcons (fsTnum d) (fsTcons (fsTnum a) (fsTcons (fsTnum b) t3)))) (pair Stmt fsTL (sbasic (isub d a b)) t3) p h3
+              (fun (out : NList) => @eq_congr NList fsX (kaApp (kaApp (kaApp (kaApp out (cons zero (cons two nil))) (cons d nil)) (cons a nil)) (cons b nil)) (kaApp out (fsSer (sbasic (isub d a b)))) (fsOut t3)
+                (fs_a4 out (cons zero (cons two nil)) (cons d nil) (cons a nil) (cons b nil)))))))))
+theorem fs_case_fence (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRet (sbasic fence) rest) (some fsPR p)) : FsTG (fsTcons (fsTkw fsKF) rest) p :=
+  fs_tp_some (fsTcons (fsTkw fsKF) rest) (pair Stmt fsTL (sbasic fence) rest) p h (fun (out : NList) => eq_refl (fsOut rest (kaApp out (fsSer (sbasic fence)))))
+theorem fs_case_seq (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsObind fsPR (fsParseN n rest) (fsBS1 (fsParseN n))) (some fsPR p)) :
+    FsTG (fsTcons (fsTkw fsKS) rest) p :=
+  fs_ob_inv fsPR (fsBS1 (fsParseN n)) p (FsTG (fsTcons (fsTkw fsKS) rest) p) (fsParseN n rest) h
+    (fun (x : fsPR) (ex : Eq fsOPR (some fsPR x) (fsParseN n rest)) (hx : Eq fsOPR (fsBS1 (fsParseN n) x) (some fsPR p)) =>
+    fs_ob_inv fsPR (fsBS2 x) p (FsTG (fsTcons (fsTkw fsKS) rest) p) (fsParseN n (snd Stmt fsTL x)) hx
+    (fun (y : fsPR) (ey : Eq fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x))) (hy : Eq fsOPR (fsBS2 x y) (some fsPR p)) =>
+      fs_tp_some (fsTcons (fsTkw fsKS) rest) (pair Stmt fsTL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y)) p hy
+        (fun (out : NList) =>
+          @eq_trans fsX (fsOut rest (kaApp out (cons one nil)))
+            (fsOut (snd Stmt fsTL x) (kaApp (kaApp out (cons one nil)) (fsSer (fst Stmt fsTL x))))
+            (fsOut (snd Stmt fsTL y) (kaApp out (cons one (kaApp (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y))))))
+            (ih rest x (@eq_symm fsOPR (some fsPR x) (fsParseN n rest) ex) (kaApp out (cons one nil)))
+            (@eq_trans fsX (fsOut (snd Stmt fsTL x) (kaApp (kaApp out (cons one nil)) (fsSer (fst Stmt fsTL x))))
+              (fsOut (snd Stmt fsTL y) (kaApp (kaApp (kaApp out (cons one nil)) (fsSer (fst Stmt fsTL x))) (fsSer (fst Stmt fsTL y))))
+              (fsOut (snd Stmt fsTL y) (kaApp out (cons one (kaApp (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y))))))
+              (ih (snd Stmt fsTL x) y (@eq_symm fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x)) ey) (kaApp (kaApp out (cons one nil)) (fsSer (fst Stmt fsTL x))))
+              (@eq_congr NList fsX (kaApp (kaApp (kaApp out (cons one nil)) (fsSer (fst Stmt fsTL x))) (fsSer (fst Stmt fsTL y)))
+                (kaApp out (cons one (kaApp (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y))))) (fsOut (snd Stmt fsTL y))
+                (fs_a3 out (cons one nil) (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y))))))))
+theorem fs_case_ifz (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsBI0 (fsParseN n))) (some fsPR p)) :
+    FsTG (fsTcons (fsTkw fsKI) rest) p :=
+  fs_rd1_inv (fsBI0 (fsParseN n)) p (FsTG (fsTcons (fsTkw fsKI) rest) p) rest h
+    (fun (rr : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum rr) t1) rest) (h1 : Eq fsOPR (fsBI0 (fsParseN n) rr t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG (fsTcons (fsTkw fsKI) u) p)
+    (fs_ob_inv fsPR (fsBI1 (fsParseN n) rr) p (FsTG (fsTcons (fsTkw fsKI) (fsTcons (fsTnum rr) t1)) p) (fsParseN n t1) h1
+    (fun (x : fsPR) (ex : Eq fsOPR (some fsPR x) (fsParseN n t1)) (hx : Eq fsOPR (fsBI1 (fsParseN n) rr x) (some fsPR p)) =>
+    fs_ob_inv fsPR (fsBI2 rr x) p (FsTG (fsTcons (fsTkw fsKI) (fsTcons (fsTnum rr) t1)) p) (fsParseN n (snd Stmt fsTL x)) hx
+    (fun (y : fsPR) (ey : Eq fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x))) (hy : Eq fsOPR (fsBI2 rr x y) (some fsPR p)) =>
+      fs_tp_some (fsTcons (fsTkw fsKI) (fsTcons (fsTnum rr) t1)) (pair Stmt fsTL (sifz rr (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y)) p hy
+        (fun (out : NList) =>
+          @eq_trans fsX (fsOut t1 (kaApp (kaApp out (cons two nil)) (cons rr nil)))
+            (fsOut (snd Stmt fsTL x) (kaApp (kaApp (kaApp out (cons two nil)) (cons rr nil)) (fsSer (fst Stmt fsTL x))))
+            (fsOut (snd Stmt fsTL y) (kaApp out (cons two (cons rr (kaApp (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y)))))))
+            (ih t1 x (@eq_symm fsOPR (some fsPR x) (fsParseN n t1) ex) (kaApp (kaApp out (cons two nil)) (cons rr nil)))
+            (@eq_trans fsX (fsOut (snd Stmt fsTL x) (kaApp (kaApp (kaApp out (cons two nil)) (cons rr nil)) (fsSer (fst Stmt fsTL x))))
+              (fsOut (snd Stmt fsTL y) (kaApp (kaApp (kaApp (kaApp out (cons two nil)) (cons rr nil)) (fsSer (fst Stmt fsTL x))) (fsSer (fst Stmt fsTL y))))
+              (fsOut (snd Stmt fsTL y) (kaApp out (cons two (cons rr (kaApp (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y)))))))
+              (ih (snd Stmt fsTL x) y (@eq_symm fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x)) ey) (kaApp (kaApp (kaApp out (cons two nil)) (cons rr nil)) (fsSer (fst Stmt fsTL x))))
+              (@eq_congr NList fsX (kaApp (kaApp (kaApp (kaApp out (cons two nil)) (cons rr nil)) (fsSer (fst Stmt fsTL x))) (fsSer (fst Stmt fsTL y)))
+                (kaApp out (cons two (cons rr (kaApp (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y)))))) (fsOut (snd Stmt fsTL y))
+                (fs_a4 out (cons two nil) (cons rr nil) (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y))))))))))
+theorem fs_case_while (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsBW0 (fsParseN n))) (some fsPR p)) :
+    FsTG (fsTcons (fsTkw fsKW) rest) p :=
+  fs_rd1_inv (fsBW0 (fsParseN n)) p (FsTG (fsTcons (fsTkw fsKW) rest) p) rest h
+    (fun (rr : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum rr) t1) rest) (h1 : Eq fsOPR (fsBW0 (fsParseN n) rr t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG (fsTcons (fsTkw fsKW) u) p)
+    (fs_ob_inv fsPR (fsBW1 rr) p (FsTG (fsTcons (fsTkw fsKW) (fsTcons (fsTnum rr) t1)) p) (fsParseN n t1) h1
+    (fun (x : fsPR) (ex : Eq fsOPR (some fsPR x) (fsParseN n t1)) (hx : Eq fsOPR (fsBW1 rr x) (some fsPR p)) =>
+      fs_tp_some (fsTcons (fsTkw fsKW) (fsTcons (fsTnum rr) t1)) (pair Stmt fsTL (swhile rr (fst Stmt fsTL x)) (snd Stmt fsTL x)) p hx
+        (fun (out : NList) =>
+          @eq_trans fsX (fsOut t1 (kaApp (kaApp out (cons three nil)) (cons rr nil)))
+            (fsOut (snd Stmt fsTL x) (kaApp (kaApp (kaApp out (cons three nil)) (cons rr nil)) (fsSer (fst Stmt fsTL x))))
+            (fsOut (snd Stmt fsTL x) (kaApp out (cons three (cons rr (fsSer (fst Stmt fsTL x))))))
+            (ih t1 x (@eq_symm fsOPR (some fsPR x) (fsParseN n t1) ex) (kaApp (kaApp out (cons three nil)) (cons rr nil)))
+            (@eq_congr NList fsX (kaApp (kaApp (kaApp out (cons three nil)) (cons rr nil)) (fsSer (fst Stmt fsTL x)))
+              (kaApp out (cons three (cons rr (fsSer (fst Stmt fsTL x))))) (fsOut (snd Stmt fsTL x))
+              (fs_a3 out (cons three nil) (cons rr nil) (fsSer (fst Stmt fsTL x))))))))
+theorem fs_asm_k (k : Nat) (ws : NList) (D : IList) (el : Eq Nat (fsLen ws) (fsRep4 k)) (eW : Eq NList ws (kaAsm D)) : Eq Nat k (ilen D) :=
+  @eq_symm Nat (ilen D) k (fs_rep4_inj (ilen D) k
+    (@eq_trans Nat (fsRep4 (ilen D)) (fsLen ws) (fsRep4 k)
+      (@eq_trans Nat (fsRep4 (ilen D)) (fsLen (kaAsm D)) (fsLen ws) (@eq_symm Nat (fsLen (kaAsm D)) (fsRep4 (ilen D)) (fs_len_asm D))
+        (@eq_congr NList Nat (kaAsm D) ws fsLen (@eq_symm NList ws (kaAsm D) eW))) el))
+theorem fs_asm_out (out : NList) (k : Nat) (ws : NList) (D : IList) (r2 : fsTL) (ek : Eq Nat k (ilen D)) (eW : Eq NList ws (kaAsm D)) :
+    Eq fsX (fsTokRun (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r2))) (fsX0 out))
+      (fsOut r2 (kaApp out (cons four (cons (ilen D) (kaAsm D))))) :=
+  @eq_trans fsX (fsTokRun (fsTapp (fsNumsT ws) r2) (fsX0 (kaApp (kaApp out (cons four nil)) (cons k nil))))
+    (fsOut r2 (kaApp (kaApp (kaApp out (cons four nil)) (cons k nil)) ws))
+    (fsOut r2 (kaApp out (cons four (cons (ilen D) (kaAsm D)))))
+    (fs_tok_nums ws (kaApp (kaApp out (cons four nil)) (cons k nil)) r2)
+    (@eq_congr NList fsX (kaApp (kaApp (kaApp out (cons four nil)) (cons k nil)) ws) (kaApp out (cons four (cons (ilen D) (kaAsm D)))) (fsOut r2)
+      (@eq_trans NList (kaApp (kaApp (kaApp out (cons four nil)) (cons k nil)) ws) (kaApp out (cons four (cons k ws))) (kaApp out (cons four (cons (ilen D) (kaAsm D))))
+        (fs_a3 out (cons four nil) (cons k nil) ws)
+        (@eq_congr NList NList (cons four (cons k ws)) (cons four (cons (ilen D) (kaAsm D))) (kaApp out)
+          (@eq_trans NList (cons four (cons k ws)) (cons four (cons (ilen D) ws)) (cons four (cons (ilen D) (kaAsm D)))
+            (@eq_congr Nat NList k (ilen D) (fun (z : Nat) => cons four (cons z ws)) ek)
+            (@eq_congr NList NList ws (kaAsm D) (fun (w : NList) => cons four (cons (ilen D) w)) eW)))))
+theorem fs_case_asm (n : Nat) (ih : FsIHT n) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsParseAsm rest) (some fsPR p)) :
+    FsTG (fsTcons (fsTkw fsKA) rest) p :=
+  fs_rd1_inv fsBA1 p (FsTG (fsTcons (fsTkw fsKA) rest) p) rest h
+    (fun (k : Nat) (r1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum k) r1) rest) (h1 : Eq fsOPR (fsBA1 k r1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => FsTG (fsTcons (fsTkw fsKA) u) p)
+    (fs_nums k r1 fsBA2 p (FsTG (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) r1)) p) h1
+    (fun (ws : NList) (r2 : fsTL) (e2 : Eq fsTL (fsTapp (fsNumsT ws) r2) r1) (el : Eq Nat (fsLen ws) (fsRep4 k)) (h2 : Eq fsOPR (fsBA2 ws r2) (some fsPR p)) =>
+    e2 (fun (u : fsTL) => FsTG (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) u)) p)
+    (fs_ob_inv IList (fsBA3 ws r2) p (FsTG (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r2))) p) (akDecodeAll ws) h2
+    (fun (D : IList) (eD : Eq (Option IList) (some IList D) (akDecodeAll ws)) (hD : Eq fsOPR (fsBA3 ws r2 D) (some fsPR p)) =>
+    fs_pick_inv (fsRet (sasm D) r2) p (FsTG (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r2))) p) (fsNlEq (kaAsm D) ws) hD
+    (fun (hb : Holds (fsNlEq (kaAsm D) ws)) (hs : Eq fsOPR (fsRet (sasm D) r2) (some fsPR p)) =>
+      fs_tp_some (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r2))) (pair Stmt fsTL (sasm D) r2) p hs
+        (fun (out : NList) => fs_asm_out out k ws D r2
+          (fs_asm_k k ws D el (@eq_symm NList (kaAsm D) ws (fs_nleq_sound (kaAsm D) ws hb)))
+          (@eq_symm NList (kaAsm D) ws (fs_nleq_sound (kaAsm D) ws hb)))))))))
+
+def FsKC : Nat -> fsTL -> fsKw -> Prop := fun (n : Nat) (r : fsTL) (k : fsKw) =>
+  forall (p : fsPR), Eq fsOPR (fsKwBranch (fsParseN n) k r) (some fsPR p) -> FsTG (fsTcons (fsTkw k) r) p
+# **tokRun_parse.**
+theorem fs_tok_parse : forall (n : Nat), FsIHT n :=
+  natInd FsIHT
+    (fun (ts : fsTL) (p : fsPR) (h : Eq fsOPR (none fsPR) (some fsPR p)) => fs_none_some fsPR p h (FsTG ts p))
+    (fun (n : Nat) (ih : FsIHT n) (ts : fsTL) =>
+      lind fsTok (fun (ts : fsTL) => forall (p : fsPR), Eq fsOPR (fsParseN (succ n) ts) (some fsPR p) -> FsTG ts p)
+        (fun (p : fsPR) (h : Eq fsOPR (none fsPR) (some fsPR p)) => fs_none_some fsPR p h (FsTG fsTnil p))
+        (fun (t : fsTok) (r : fsTL) (u : forall (p : fsPR), Eq fsOPR (fsParseN (succ n) r) (some fsPR p) -> FsTG r p) =>
+          fsTokInd (fun (t : fsTok) => forall (p : fsPR), Eq fsOPR (fsParseN (succ n) (fsTcons t r)) (some fsPR p) -> FsTG (fsTcons t r) p)
+            (fsKwInd (FsKC n r) (fs_case_seq n ih r) (fs_case_ifz n ih r) (fs_case_while n ih r) (fs_case_asm n ih r)
+              (fs_case_li n ih r) (fs_case_iadd n ih r) (fs_case_isub n ih r) (fs_case_ld n ih r) (fs_case_st n ih r) (fs_case_fence n ih r))
+            (fun (v : Nat) (p : fsPR) (h : Eq fsOPR (none fsPR) (some fsPR p)) => fs_none_some fsPR p h (FsTG (fsTcons (fsTnum v) r) p)) t) ts)
+
+# parse accepts only when every token is consumed.
+def FsPI : Stmt -> fsOPR -> Prop := fun (s : Stmt) (o : fsOPR) =>
+  Eq fsOS (fsParseK o) (some Stmt s) -> Eq fsOPR o (some fsPR (pair Stmt fsTL s fsTnil))
+theorem fs_parse_inv (s : Stmt) : forall (o : fsOPR), FsPI s o :=
+  optionInd fsPR (FsPI s)
+    (fun (h : Eq fsOS (none Stmt) (some Stmt s)) => fs_none_some Stmt s h (Eq fsOPR (none fsPR) (some fsPR (pair Stmt fsTL s fsTnil))))
+    (prodInd Stmt fsTL (fun (x : fsPR) => FsPI s (some fsPR x))
+      (fun (a : Stmt) (r : fsTL) => lind fsTok (fun (r : fsTL) => FsPI s (some fsPR (pair Stmt fsTL a r)))
+        (fun (h : Eq fsOS (some Stmt a) (some Stmt s)) =>
+          @eq_congr Stmt fsOPR a s (fun (z : Stmt) => some fsPR (pair Stmt fsTL z fsTnil))
+            (@eq_congr fsOS Stmt (some Stmt a) (some Stmt s) (optionRec Stmt (fun (o : fsOS) => Stmt) a (fun (z : Stmt) => z)) h))
+        (fun (t : fsTok) (r2 : fsTL) (u : FsPI s (some fsPR (pair Stmt fsTL a r2))) (h : Eq fsOS (none Stmt) (some Stmt s)) =>
+          fs_none_some Stmt s h (Eq fsOPR (some fsPR (pair Stmt fsTL a (fsTcons t r2))) (some fsPR (pair Stmt fsTL s fsTnil)))) r))
+
+# **fin_lex_parse.** If the reference parser accepts cs as s, the streaming
+# character transducer, flushed by the terminator, emits exactly ser s with
+# no pending operands.
+theorem fs_fin_lex_parse (cs : NList) (s : Stmt) (h : Eq fsOS (fsParse cs) (some Stmt s)) :
+    Eq fsX (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer s)) :=
+  @eq_trans fsX (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))) (fsTokRun (fsLex cs) (fsX0 nil)) (fsX0 (fsSer s))
+    (fs_fin_lex cs (none Nat) (fsX0 nil))
+    (fs_tok_parse (length fsTok (fsLex cs)) (fsLex cs) (pair Stmt fsTL s fsTnil)
+      (fs_parse_inv s (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) h) nil)
+
+# Concrete instance: the example text drives the transducer to its serialization.
+theorem fs_ex1_fin : Eq fsX (fsFin fsEx1 (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))))) :=
+  fs_fin_lex_parse fsEx1 (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) fs_ex1
