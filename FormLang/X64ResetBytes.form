@@ -1,118 +1,124 @@
-# Port of FormLang/Backend/X64ResetLow.lean `byte` and `bytes` (legacy Lean, frozen).
-# rbyte x a reads the little-endian byte a%8 of the canonical cell key ofU (8*(a/8)).
-# PROVED: reset_bytes (Lean Low.bytes): rb_cleared (own buffer bytes are 0), rb_peer (peer buffer bytes unchanged).
-# Mutant: rb_pa rb_st_up -> rb_st_dn is rejected at rb_pa.
-import X64ResetActive
+# Port of FormLang/Backend/X64ResetBytes.lean: the exact long-mode text of
+# form_reset (100 bytes) in the paired ELF32 boot container. The literal is
+# the encoder image of scReset (the lowered scrub, X64ScrubCode), so
+# scripts/kreset/linked.py can compare extracted bytes against it.
+# Byte representations follow the encoder: bytes built by byte/rex/modrm/le
+# are 8-bit N terms, literal opcode constants are minimal N terms. Each has
+# the same val as the Lean UInt8.
+import X64ScrubCode
+import X64ResetBytesData
+import X64EncG
 
-def rcell : Nat -> N := fun (a : Nat) => ofU (aV (natDiv a u8))
-def rbyte : XSt -> Nat -> Nat := fun (x : XSt) (a : Nat) => getB (val (mmem (xm x) (rcell a))) (natMod a u8) one
-theorem rb_zero (o : Nat) : Eq Nat (getB zero o one) zero := eq_refl zero
-theorem rb_pos8 : Lt zero u8 := decide
-# a = 8*(a/8) + a%8
-theorem rb_dm (a : Nat) : Eq Nat (add (aV (natDiv a u8)) (natMod a u8)) a :=
-  @eq_subst Nat (mul (natDiv a u8) u8) (aV (natDiv a u8)) (fun (c : Nat) => Eq Nat (add c (natMod a u8)) a) (kd_mul_comm u8 (natDiv a u8)) (kd_div_mod u8 a)
-theorem rb_ge (F a : Nat) (h : Le (aV F) a) : Le F (natDiv a u8) :=
-  lt_or_le (natDiv a u8) F (Le F (natDiv a u8))
-    (fun (l : Lt (natDiv a u8) F) => not_lt_le a (aV F)
-      (@eq_subst Nat (add (aV (natDiv a u8)) (natMod a u8)) a (fun (c : Nat) => Lt c (aV F)) (rb_dm a)
-        (le_trans (succ (add (aV (natDiv a u8)) (natMod a u8))) (aV (succ (natDiv a u8))) (aV F)
-          (add_le_add_l (succ (natMod a u8)) u8 (aV (natDiv a u8)) (kd_mod_lt u8 rb_pos8 a))
-          (mul_mono_l u8 (succ (natDiv a u8)) F l)))
-      h (Le F (natDiv a u8)))
-    (fun (g : Le F (natDiv a u8)) => g)
-theorem rb_lt (M a : Nat) (h : Lt a (aV M)) : Lt (natDiv a u8) M :=
-  lt_or_le (natDiv a u8) M (Lt (natDiv a u8) M)
-    (fun (l : Lt (natDiv a u8) M) => l)
-    (fun (g : Le M (natDiv a u8)) => not_lt_le a (aV M) h
-      (le_trans (aV M) (aV (natDiv a u8)) a (mul_mono_l u8 M (natDiv a u8) g)
-        (@eq_subst Nat (add (aV (natDiv a u8)) (natMod a u8)) a (fun (c : Nat) => Le (aV (natDiv a u8)) c) (rb_dm a) (le_add_r (aV (natDiv a u8)) (natMod a u8))))
-      (Lt (natDiv a u8) M))
-theorem rb_cell_le (a : Nat) : Le (aV (natDiv a u8)) a :=
-  @eq_subst Nat (add (aV (natDiv a u8)) (natMod a u8)) a (fun (c : Nat) => Le (aV (natDiv a u8)) c) (rb_dm a) (le_add_r (aV (natDiv a u8)) (natMod a u8))
-theorem rb_cell_val (a : Nat) : Eq Nat (val (rcell a)) (aV (natDiv a u8)) := ofU_val (aV (natDiv a u8))
 
-# privateByte t a puts the cell index a/8 inside t's reset buffer.
-def RbB3 : Tenant -> Prop := fun (j : Tenant) => Holds (xle (rwE8 (rwF j)) (raHi j))
-def RbB4 : Tenant -> Prop := fun (j : Tenant) => Holds (xle (raP6 j) (rwE8 (nadd (rwF j) N1024)))
-theorem rb_b3 : forall (j : Tenant), RbB3 j := tenantInd RbB3 decide decide
-theorem rb_b4 : forall (j : Tenant), RbB4 j := tenantInd RbB4 decide decide
-theorem rb_lo (t : Tenant) (a : Nat) (p : privateByte t a) : Le (rfirst t) (natDiv a u8) :=
-  rb_ge (rfirst t) a (le_trans (aV (rfirst t)) (mul (add (kroot t) four) kP) a
-    (@eq_subst Nat (val (raHi t)) (mul (add (kroot t) four) kP) (fun (c : Nat) => Le (aV (rfirst t)) c) (ra_hi_eq t)
-      (@eq_subst Nat (val (rwE8 (rwF t))) (aV (rfirst t)) (fun (c : Nat) => Le c (val (raHi t))) (rw_e8 (rfirst t)) (rw_ble (rwE8 (rwF t)) (raHi t) (rb_b3 t))))
-    (@and_left (Le (mul (add (kroot t) four) kP) a) (Lt a (mul (add (kroot t) six) kP)) p))
-theorem rb_hi (t : Tenant) (a : Nat) (p : privateByte t a) : Lt (natDiv a u8) (add (rfirst t) n1024) :=
-  rb_lt (add (rfirst t) n1024) a (le_trans (succ a) (mul (add (kroot t) six) kP) (aV (add (rfirst t) n1024))
-    (@and_right (Le (mul (add (kroot t) four) kP) a) (Lt a (mul (add (kroot t) six) kP)) p)
-    (@eq_subst Nat (val (raP6 t)) (mul (add (kroot t) six) kP) (fun (c : Nat) => Le c (aV (add (rfirst t) n1024))) (ra_p6_eq t)
-      (@eq_subst Nat (val (rwE8 (nadd (rwF t) N1024))) (aV (add (rfirst t) n1024)) (fun (c : Nat) => Le (val (raP6 t)) c)
-        (@eq_trans Nat (val (rwE8 (nadd (rwF t) N1024))) (aV (val (nadd (rwF t) N1024))) (aV (add (rfirst t) n1024)) (rw_e8 (val (nadd (rwF t) N1024)))
-          (@eq_congr Nat Nat (val (nadd (rwF t) N1024)) (add (rfirst t) n1024) aV (nadd_sound (rwF t) N1024)))
-        (rw_ble (raP6 t) (rwE8 (nadd (rwF t) N1024)) (rb_b4 t)))))
-# the buffer index i = a/8 - first
-theorem rb_idx (F q : Nat) (l : Le F q) : Eq Nat (add F (natSub q F)) q :=
-  @eq_trans Nat (add F (natSub q F)) (add (natSub q F) F) q (add_comm F (natSub q F)) (sub_add_le F q l)
-theorem rb_ilt (F q : Nat) (l : Le F q) (h : Lt q (add F n1024)) : Lt (natSub q F) n1024 :=
-  lt_or_le (natSub q F) n1024 (Lt (natSub q F) n1024) (fun (x : Lt (natSub q F) n1024) => x)
-    (fun (g : Le n1024 (natSub q F)) => not_lt_le q (add F n1024) h
-      (@eq_subst Nat (add F (natSub q F)) q (fun (c : Nat) => Le (add F n1024) c) (rb_idx F q l) (add_le_add_l n1024 (natSub q F) F g)) (Lt (natSub q F) n1024))
-theorem rr_zero (j : Tenant) (x y : XSt) (r : RResultJ j x y) : ZeroR y (rfirst j) n1024 :=
-  let top := rstack j; let p := rfirst j; let n := n1024;
-  @and_left (ZeroR y p n) (raFr top p n x y) (@and_right (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (raFr top p n x y))
-    (@and_right (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (raFr top p n x y)))
-      (@and_right (Saved6 x y) (And (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (raFr top p n x y))))
-        (@and_right (Stable x y) (And (Saved6 x y) (And (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y p n) (raFr top p n x y))))) r))))
-theorem rb_cleared (j : Tenant) (x y : XSt) (r : RResultJ j x y) (a : Nat) (p : privateByte j a) : Eq Nat (rbyte y a) zero :=
-  @eq_subst Nat zero (val (mmem (xm y) (rcell a))) (fun (c : Nat) => Eq Nat (getB c (natMod a u8) one) zero)
-    (@eq_symm Nat (val (mmem (xm y) (rcell a))) zero
-      (rr_zero j x y r (natSub (natDiv a u8) (rfirst j)) (rb_ilt (rfirst j) (natDiv a u8) (rb_lo j a p) (rb_hi j a p)) (rcell a)
-        (@eq_trans Nat (val (rcell a)) (aV (natDiv a u8)) (aV (add (rfirst j) (natSub (natDiv a u8) (rfirst j)))) (rb_cell_val a)
-          (@eq_congr Nat Nat (natDiv a u8) (add (rfirst j) (natSub (natDiv a u8) (rfirst j))) aV
-            (@eq_symm Nat (add (rfirst j) (natSub (natDiv a u8) (rfirst j))) (natDiv a u8) (rb_idx (rfirst j) (natDiv a u8) (rb_lo j a p)))))))
-    (rb_zero (natMod a u8))
+theorem reset_encoded : Eq BR (encFrom scReset zero scReset) (brok resetBytes) := eq_refl (brok resetBytes)
+theorem reset_encodeAll : Eq BR (encodeAll scReset) (brok resetBytes) := reset_encoded
 
-# ---- the peer's buffer lies outside this job's data and stack ----
-theorem rb_e8F (t : Tenant) : Eq Nat (val (rwE8 (nadd (rwF t) N1024))) (aV (add (rfirst t) n1024)) :=
-  @eq_trans Nat (val (rwE8 (nadd (rwF t) N1024))) (aV (val (nadd (rwF t) N1024))) (aV (add (rfirst t) n1024)) (rw_e8 (val (nadd (rwF t) N1024)))
-    (@eq_congr Nat Nat (val (nadd (rwF t) N1024)) (add (rfirst t) n1024) aV (nadd_sound (rwF t) N1024))
-theorem rb_up (t : Tenant) (q : Nat) (lo : Le (rfirst t) q) : Le (val (rwE8 (rwF t))) (aV q) :=
-  @eq_subst Nat (aV (rfirst t)) (val (rwE8 (rwF t))) (fun (c : Nat) => Le c (aV q)) (@eq_symm Nat (val (rwE8 (rwF t))) (aV (rfirst t)) (rw_e8 (rfirst t))) (mul_mono_l u8 (rfirst t) q lo)
-theorem rb_dn (t : Tenant) (q : Nat) (hi : Lt q (add (rfirst t) n1024)) : Lt (aV q) (val (rwE8 (nadd (rwF t) N1024))) :=
-  @eq_subst Nat (aV (add (rfirst t) n1024)) (val (rwE8 (nadd (rwF t) N1024))) (fun (c : Nat) => Lt (aV q) c) (@eq_symm Nat (val (rwE8 (nadd (rwF t) N1024))) (aV (add (rfirst t) n1024)) (rb_e8F t))
-    (le_trans (succ (aV q)) (aV (succ q)) (aV (add (rfirst t) n1024)) (ra_av_s q) (mul_mono_l u8 (succ q) (add (rfirst t) n1024) hi))
-def RbIn : Tenant -> Nat -> Prop := fun (t : Tenant) (q : Nat) => And (Le (rfirst t) q) (Lt q (add (rfirst t) n1024))
-theorem rb_nd_up (j t : Tenant) (q : Nat) (c : N) (hc : Eq Nat (val c) (aV q)) (b : RbIn t q) (h : Holds (xle (rwE8 (nadd (rwF j) N1024)) (rwE8 (rwF t)))) : NotData (rfirst j) n1024 c :=
-  ra_nd_above (rfirst j) n1024 c (@eq_subst Nat (aV q) (val c) (fun (z : Nat) => Le (aV (add (rfirst j) n1024)) z) (@eq_symm Nat (val c) (aV q) hc)
-    (le_trans (aV (add (rfirst j) n1024)) (val (rwE8 (rwF t))) (aV q)
-      (@eq_subst Nat (val (rwE8 (nadd (rwF j) N1024))) (aV (add (rfirst j) n1024)) (fun (z : Nat) => Le z (val (rwE8 (rwF t)))) (rb_e8F j) (rw_ble (rwE8 (nadd (rwF j) N1024)) (rwE8 (rwF t)) h))
-      (rb_up t q (@and_left (Le (rfirst t) q) (Lt q (add (rfirst t) n1024)) b))))
-theorem rb_nd_dn (j t : Tenant) (q : Nat) (c : N) (hc : Eq Nat (val c) (aV q)) (b : RbIn t q) (h : Holds (xle (rwE8 (nadd (rwF t) N1024)) (rwE8 (rwF j)))) : NotData (rfirst j) n1024 c :=
-  ra_nd_below (rfirst j) n1024 c (@eq_subst Nat (aV q) (val c) (fun (z : Nat) => Lt z (aV (rfirst j))) (@eq_symm Nat (val c) (aV q) hc)
-    (le_trans (succ (aV q)) (val (rwE8 (nadd (rwF t) N1024))) (aV (rfirst j)) (rb_dn t q (@and_right (Le (rfirst t) q) (Lt q (add (rfirst t) n1024)) b))
-      (@eq_subst Nat (val (rwE8 (rwF j))) (aV (rfirst j)) (fun (z : Nat) => Le (val (rwE8 (nadd (rwF t) N1024))) z) (rw_e8 (rfirst j)) (rw_ble (rwE8 (nadd (rwF t) N1024)) (rwE8 (rwF j)) h))))
-theorem rb_st_up (j t : Tenant) (q : Nat) (c : N) (hc : Eq Nat (val c) (aV q)) (b : RbIn t q) (h : Holds (xle (nadd (rwT j) N48) (rwE8 (rwF t)))) : raOut j c :=
-  @or_inr (Lt (val c) (natSub (rstack j) d6)) (Le (rstack j) (val c))
-    (@eq_subst Nat (aV q) (val c) (fun (z : Nat) => Le (rstack j) z) (@eq_symm Nat (val c) (aV q) hc)
-      (le_trans (rstack j) (val (rwE8 (rwF t))) (aV q) (rw_ble (nadd (rwT j) N48) (rwE8 (rwF t)) h) (rb_up t q (@and_left (Le (rfirst t) q) (Lt q (add (rfirst t) n1024)) b))))
-theorem rb_st_dn (j t : Tenant) (q : Nat) (c : N) (hc : Eq Nat (val c) (aV q)) (b : RbIn t q) (h : Holds (xle (rwE8 (nadd (rwF t) N1024)) (rwT j))) : raOut j c :=
-  @or_inl (Lt (val c) (natSub (rstack j) d6)) (Le (rstack j) (val c))
-    (@eq_subst Nat (aV q) (val c) (fun (z : Nat) => Lt z (natSub (rstack j) d6)) (@eq_symm Nat (val c) (aV q) hc)
-      (le_trans (succ (aV q)) (val (rwE8 (nadd (rwF t) N1024))) (natSub (rstack j) d6) (rb_dn t q (@and_right (Le (rfirst t) q) (Lt q (add (rfirst t) n1024)) b))
-        (@eq_subst Nat (val (rwT j)) (natSub (rstack j) d6) (fun (z : Nat) => Le (val (rwE8 (nadd (rwF t) N1024))) z) (@eq_symm Nat (natSub (rstack j) d6) (val (rwT j)) (ra_top (rwT j))) (rw_ble (rwE8 (nadd (rwF t) N1024)) (rwT j) h))))
-def RbPre : Tenant -> Prop := fun (j : Tenant) => forall (q : Nat) (c : N), Eq Nat (val c) (aV q) -> RbIn (peer j) q -> And (raOut j c) (NotData (rfirst j) n1024 c)
-theorem rb_pa : RbPre ta := fun (q : Nat) (c : N) (hc : Eq Nat (val c) (aV q)) (b : RbIn tb q) =>
-  @and_intro (raOut ta c) (NotData (rfirst ta) n1024 c) (rb_st_up ta tb q c hc b decide) (rb_nd_up ta tb q c hc b decide)
-theorem rb_pb : RbPre tb := fun (q : Nat) (c : N) (hc : Eq Nat (val c) (aV q)) (b : RbIn ta q) =>
-  @and_intro (raOut tb c) (NotData (rfirst tb) n1024 c) (rb_st_dn tb ta q c hc b decide) (rb_nd_dn tb ta q c hc b decide)
-theorem rb_pre (j : Tenant) : RbPre j := tenantInd RbPre rb_pa rb_pb j
-theorem rb_peer (j : Tenant) (x y : XSt) (r : RResultJ j x y) (a : Nat) (p : privateByte (peer j) a) : Eq Nat (rbyte y a) (rbyte x a) :=
-  let q := natDiv a u8;
-  let P := rb_pre j q (rcell a) (rb_cell_val a) (@and_intro (Le (rfirst (peer j)) q) (Lt q (add (rfirst (peer j)) n1024)) (rb_lo (peer j) a p) (rb_hi (peer j) a p));
-  @eq_congr N Nat (mmem (xm y) (rcell a)) (mmem (xm x) (rcell a)) (fun (v : N) => getB (val v) (natMod a u8) one)
-    (ra_fr (rstack j) (rfirst j) n1024 x y r (rcell a) (@and_left (raOut j (rcell a)) (NotData (rfirst j) n1024 (rcell a)) P) (@and_right (raOut j (rcell a)) (NotData (rfirst j) n1024 (rcell a)) P))
-# Lean Low.bytes.
-def RBytes : Tenant -> XSt -> XSt -> Prop := fun (j : Tenant) (x y : XSt) =>
-  And (forall (a : Nat), privateByte j a -> Eq Nat (rbyte y a) zero) (forall (a : Nat), privateByte (peer j) a -> Eq Nat (rbyte y a) (rbyte x a))
-theorem reset_bytes (j : Tenant) (x y : XSt) (r : RResultJ j x y) : RBytes j x y :=
-  @and_intro (forall (a : Nat), privateByte j a -> Eq Nat (rbyte y a) zero) (forall (a : Nat), privateByte (peer j) a -> Eq Nat (rbyte y a) (rbyte x a))
-    (rb_cleared j x y r) (rb_peer j x y r)
+# Every instruction start, including the six pops and terminal RET.
+theorem reset_decoded : And (Eq Nat (bslen resetBytes) rbN100) (And (Eq Nat (xllen scReset) rbN29)
+    (And (Eq Nat (bpos scReset (xllen scReset)) rbN100) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k))) :=
+  @and_intro (Eq Nat (bslen resetBytes) rbN100) (And (Eq Nat (xllen scReset) rbN29)
+    (And (Eq Nat (bpos scReset (xllen scReset)) rbN100) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k)))
+    (eq_refl rbN100)
+    (@and_intro (Eq Nat (xllen scReset) rbN29) (And (Eq Nat (bpos scReset (xllen scReset)) rbN100) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k))
+      (eq_refl rbN29)
+      (@and_intro (Eq Nat (bpos scReset (xllen scReset)) rbN100) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k)
+        (eq_refl rbN100)
+        (@and_right (Eq Nat (bslen resetBytes) (bpos scReset (xllen scReset))) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k)
+          (object_decodes scCode nz scReset resetBytes (eq_refl (xlrok scReset)) reset_encoded))))
+
+theorem rb_at (k : Nat) (h : Lt k (xllen scReset)) : AtJ scReset scReset k resetBytes k :=
+  @and_right (Eq Nat (bpos scReset (xllen scReset)) rbN100) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k)
+    (@and_right (Eq Nat (xllen scReset) rbN29) (And (Eq Nat (bpos scReset (xllen scReset)) rbN100) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k))
+      (@and_right (Eq Nat (bslen resetBytes) rbN100) (And (Eq Nat (xllen scReset) rbN29) (And (Eq Nat (bpos scReset (xllen scReset)) rbN100) (forall (k : Nat), Lt k (xllen scReset) -> AtJ scReset scReset k resetBytes k))) reset_decoded)) k h
+# The two signed displacements land at the first pop and the loop test.
+theorem rbe1 : Eq Nat (bpos scReset rbN12) rbN51 := eq_refl rbN51
+theorem rbe3 : Eq Nat (xblen (xlnth scReset rbN12)) rbN6 := eq_refl rbN6
+theorem rbe2 : Eq XI (withRel (relAt scReset rbN12 (xlnth scReset rbN12)) (xlnth scReset rbN12)) (xjz (ofNat rbN32)) := eq_refl (xjz (ofNat rbN32))
+theorem rb_dec (k p n : Nat) (x : XI) (h : Lt k (xllen scReset)) (ep : Eq Nat (bpos scReset k) p)
+    (ex : Eq XI (withRel (relAt scReset k (xlnth scReset k)) (xlnth scReset k)) x) (en : Eq Nat (xblen (xlnth scReset k)) n) :
+    DecIs (dec (bsdrop p resetBytes)) x n :=
+  @eq_subst Nat (bpos scReset k) p (fun (z : Nat) => DecIs (dec (bsdrop z resetBytes)) x n) ep
+  (@eq_subst XI (withRel (relAt scReset k (xlnth scReset k)) (xlnth scReset k)) x (fun (y : XI) => DecIs (dec (bsdrop (bpos scReset k) resetBytes)) y n) ex
+  (@eq_subst Nat (xblen (xlnth scReset k)) n (fun (m : Nat) => DecIs (dec (bsdrop (bpos scReset k) resetBytes)) (withRel (relAt scReset k (xlnth scReset k)) (xlnth scReset k)) m) en
+  (@and_left (DecIs (dec (bsdrop (bpos scReset k) resetBytes)) (withRel (relAt scReset k (xlnth scReset k)) (xlnth scReset k)) (xblen (xlnth scReset k)))
+     (Eq Bit (brOk scReset k (xlnth scReset k)) yes) (rb_at k h))))
+theorem rbr1 : DecIs (dec (bsdrop rbN51 resetBytes)) (xjz (ofNat rbN32)) rbN6 :=
+  rb_dec rbN12 rbN51 rbN6 (xjz (ofNat rbN32)) (eq_refl yes) rbe1 rbe2 rbe3
+theorem rbr3 : DecIs (dec (bsdrop rbN84 resetBytes)) (xjmp (negSucc rbN40)) rbN5 :=
+  rb_dec rbN21 rbN84 rbN5 (xjmp (negSucc rbN40)) (eq_refl yes) (eq_refl rbN84) (eq_refl (xjmp (negSucc rbN40))) (eq_refl rbN5)
+theorem rbr2 : Eq Int (intAdd (intAdd (ofNat rbN51) (ofNat rbN6)) (ofNat rbN32)) (ofNat (bpos scReset rbN22)) := eq_refl (ofNat (bpos scReset rbN22))
+theorem rbr4 : Eq Int (intAdd (intAdd (ofNat rbN84) (ofNat rbN5)) (negSucc rbN40)) (ofNat (bpos scReset rbN11)) := eq_refl (ofNat (bpos scReset rbN11))
+theorem rbr5 : Eq Nat (bpos scReset rbN28) rbN99 := eq_refl rbN99
+
+# Decode in place, not just in an isolated buffer ending at RET: encFrom_spec
+# with an arbitrary suffix after the image (enc_dec already allows any rest).
+theorem rb_assoc (b c : Bytes) : forall (a : Bytes), Eq Bytes (bsapp (bsapp a b) c) (bsapp a (bsapp b c)) :=
+  bytesInd (fun (a : Bytes) => Eq Bytes (bsapp (bsapp a b) c) (bsapp a (bsapp b c)))
+    (eq_refl (bsapp b c))
+    (fun (x : N) (t : Bytes) (ih : Eq Bytes (bsapp (bsapp t b) c) (bsapp t (bsapp b c))) =>
+      @eq_congr Bytes Bytes (bsapp (bsapp t b) c) (bsapp t (bsapp b c)) (bscons x) ih)
+def RDJ : XL -> XL -> Nat -> Bytes -> Nat -> Prop := fun (P L : XL) (m : Nat) (D : Bytes) (j : Nat) =>
+  DecIs (dec (bsdrop (bpos L j) D)) (withRel (relAt P m (xlnth L j)) (xlnth L j)) (xblen (xlnth L j))
+def RGJ : XL -> XI -> Nat -> Bytes -> Prop := fun (P : XL) (x : XI) (m : Nat) (d : Bytes) =>
+  DecIs (dec d) (withRel (relAt P m x) x) (xblen x)
+def SpecP : XL -> XL -> Prop := fun (P L : XL) => forall (k : Nat) (B : Bytes), Eq BR (encFromF P L k) (brok B) -> OkL L ->
+  forall (post : Bytes) (j : Nat), Lt j (xllen L) -> RDJ P L (add k j) (bsapp B post) j
+theorem rsp_nil (P : XL) : SpecP P xlnil := fun (k : Nat) (B : Bytes) (h : Eq BR (brok bsnil) (brok B)) (ok : OkL xlnil) (post : Bytes) (j : Nat) (l : Lt j zero) =>
+  holds_no l (RDJ P xlnil (add k j) (bsapp B post) j)
+theorem rsp_tl (P : XL) (i : XI) (L : XL) (k : Nat) (b R : Bytes) (hl : Eq Nat (xblen i) (bslen b)) (j : Nat) (a : RDJ P L (add (succ k) j) R j) :
+    RDJ P (xlcons i L) (add k (succ j)) (bsapp b R) (succ j) :=
+  @eq_subst Bytes (bsdrop (bpos L j) R) (bsdrop (add (xblen i) (bpos L j)) (bsapp b R)) (RGJ P (xlnth L j) (succ (add k j)))
+    (@eq_subst Nat (bslen b) (xblen i) (fun (z : Nat) => Eq Bytes (bsdrop (bpos L j) R) (bsdrop (add z (bpos L j)) (bsapp b R)))
+      (@eq_symm Nat (xblen i) (bslen b) hl)
+      (@eq_symm Bytes (bsdrop (add (bslen b) (bpos L j)) (bsapp b R)) (bsdrop (bpos L j) R) (drop_app (bpos L j) R b)))
+    (@eq_subst Nat (add (succ k) j) (succ (add k j)) (fun (m : Nat) => RGJ P (xlnth L j) m (bsdrop (bpos L j) R)) (succ_add j k) a)
+theorem rsp_body (P : XL) (i : XI) (L : XL) (k : Nat) (b R : Bytes) (he : Eq BR (xenc (relAt P k i) i) (brok b)) (hx : XOk i)
+    (ih : forall (j : Nat), Lt j (xllen L) -> RDJ P L (add (succ k) j) R j) :
+    forall (j : Nat), Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp b R) j :=
+  natInd (fun (j : Nat) => Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp b R) j)
+    (fun (l : Lt zero (succ (xllen L))) =>
+      @eq_subst Nat (bslen b) (xblen i) (DecIs (dec (bsapp b R)) (withRel (relAt P k i) i))
+        (@eq_symm Nat (xblen i) (bslen b) (enc_len i (relAt P k i) b he)) (enc_dec i (relAt P k i) b R hx he))
+    (fun (j : Nat) (u : Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp b R) j) (l : Lt (succ j) (succ (xllen L))) =>
+      rsp_tl P i L k b R (enc_len i (relAt P k i) b he) j (ih j l))
+theorem rsp_fin (P : XL) (i : XI) (L : XL) (k : Nat) (B b q : Bytes) (he : Eq BR (xenc (relAt P k i) i) (brok b))
+    (hB : Eq Bytes (bsapp b q) B) (ihr : forall (post : Bytes) (j : Nat), Lt j (xllen L) -> RDJ P L (add (succ k) j) (bsapp q post) j) (hx : XOk i)
+    (post : Bytes) : forall (j : Nat), Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp B post) j :=
+  @eq_subst Bytes (bsapp b q) B (fun (Z : Bytes) => forall (j : Nat), Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp Z post) j) hB
+  (@eq_subst Bytes (bsapp b (bsapp q post)) (bsapp (bsapp b q) post) (fun (Z : Bytes) => forall (j : Nat), Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) Z j)
+    (@eq_symm Bytes (bsapp (bsapp b q) post) (bsapp b (bsapp q post)) (rb_assoc q post b))
+    (rsp_body P i L k b (bsapp q post) he hx (ihr post)))
+theorem rsp_cons (P : XL) (i : XI) (L : XL) (ih : SpecP P L) : SpecP P (xlcons i L) :=
+  fun (k : Nat) (B : Bytes) (h : Eq BR (encFromF P (xlcons i L) k) (brok B)) (ok : OkL (xlcons i L)) =>
+  pick_inv (bbind (xenc (relAt P k i) i) (fun (b : Bytes) => bbind (encFromF P L (succ k)) (fun (q : Bytes) => brok (bsapp b q)))) B (brOk P k i) h
+  (forall (post : Bytes) (j : Nat), Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp B post) j)
+  (fun (hb : Eq Bit (brOk P k i) yes) (h1 : Eq BR (bbind (xenc (relAt P k i) i) (fun (b : Bytes) => bbind (encFromF P L (succ k)) (fun (q : Bytes) => brok (bsapp b q)))) (brok B)) =>
+   bind_inv (fun (b : Bytes) => bbind (encFromF P L (succ k)) (fun (q : Bytes) => brok (bsapp b q))) B (xenc (relAt P k i) i) h1
+   (forall (post : Bytes) (j : Nat), Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp B post) j)
+   (fun (he : Eq BR (xenc (relAt P k i) i) (brok (brget (xenc (relAt P k i) i)))) (h2 : Eq BR (bbind (encFromF P L (succ k)) (fun (q : Bytes) => brok (bsapp (brget (xenc (relAt P k i) i)) q))) (brok B)) =>
+    bind_inv (fun (q : Bytes) => brok (bsapp (brget (xenc (relAt P k i) i)) q)) B (encFromF P L (succ k)) h2
+    (forall (post : Bytes) (j : Nat), Lt j (succ (xllen L)) -> RDJ P (xlcons i L) (add k j) (bsapp B post) j)
+    (fun (hr : Eq BR (encFromF P L (succ k)) (brok (brget (encFromF P L (succ k))))) (h3 : Eq BR (brok (bsapp (brget (xenc (relAt P k i) i)) (brget (encFromF P L (succ k))))) (brok B)) =>
+     rsp_fin P i L k B (brget (xenc (relAt P k i) i)) (brget (encFromF P L (succ k))) he
+       (okB (brok (bsapp (brget (xenc (relAt P k i) i)) (brget (encFromF P L (succ k))))) B h3)
+       (ih (succ k) (brget (encFromF P L (succ k))) hr (fun (j : Nat) (l : Lt j (xllen L)) => ok (succ j) l)) (ok zero (eq_refl yes)))))
+theorem rsp_all (P : XL) : forall (L : XL), SpecP P L := xlInd (SpecP P) (rsp_nil P) (rsp_cons P)
+
+theorem linked_decode (pre post : Bytes) (k : Nat) (hk : Lt k (xllen scReset)) :
+    DecIs (dec (bsdrop (add (bslen pre) (bpos scReset k)) (bsapp (bsapp pre resetBytes) post)))
+      (withRel (relAt scReset k (xlnth scReset k)) (xlnth scReset k)) (xblen (xlnth scReset k)) :=
+  @eq_subst Bytes (bsapp pre (bsapp resetBytes post)) (bsapp (bsapp pre resetBytes) post)
+    (fun (Z : Bytes) => RGJ scReset (xlnth scReset k) k (bsdrop (add (bslen pre) (bpos scReset k)) Z))
+    (@eq_symm Bytes (bsapp (bsapp pre resetBytes) post) (bsapp pre (bsapp resetBytes post)) (rb_assoc resetBytes post pre))
+  (@eq_subst Bytes (bsdrop (bpos scReset k) (bsapp resetBytes post)) (bsdrop (add (bslen pre) (bpos scReset k)) (bsapp pre (bsapp resetBytes post)))
+    (RGJ scReset (xlnth scReset k) k)
+    (@eq_symm Bytes (bsdrop (add (bslen pre) (bpos scReset k)) (bsapp pre (bsapp resetBytes post))) (bsdrop (bpos scReset k) (bsapp resetBytes post)) (drop_app (bpos scReset k) (bsapp resetBytes post) pre))
+    (@eq_subst Nat (add zero k) k (fun (m : Nat) => RGJ scReset (xlnth scReset k) m (bsdrop (bpos scReset k) (bsapp resetBytes post))) (zero_add k)
+      (rsp_all scReset scReset zero resetBytes reset_encoded (fnCode_xok scCode nz scReset (eq_refl (xlrok scReset))) post k hk)))
+
+theorem reset_branches : And (DecIs (dec (bsdrop rbN51 resetBytes)) (xjz (ofNat rbN32)) rbN6)
+    (And (Eq Int (intAdd (intAdd (ofNat rbN51) (ofNat rbN6)) (ofNat rbN32)) (ofNat (bpos scReset rbN22)))
+    (And (DecIs (dec (bsdrop rbN84 resetBytes)) (xjmp (negSucc rbN40)) rbN5)
+    (And (Eq Int (intAdd (intAdd (ofNat rbN84) (ofNat rbN5)) (negSucc rbN40)) (ofNat (bpos scReset rbN11)))
+         (Eq Nat (bpos scReset rbN28) rbN99)))) :=
+  and_intro rbr1 (and_intro rbr2 (and_intro rbr3 (and_intro rbr4 rbr5)))
