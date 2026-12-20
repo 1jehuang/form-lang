@@ -1,0 +1,68 @@
+import DiagramCheck
+
+# DValid already requires nonzero orthogonal legs and at least two points.
+# Here a joint must switch the fixed coordinate, ruling out both redundant
+# splits and immediate reversals. Different wires may still meet or cross.
+def dsmJoint : Type := Prod dcvLeg dcvLeg
+def dsmIn : dsmJoint -> dcvLeg := fst dcvLeg dcvLeg
+def dsmOut : dsmJoint -> dcvLeg := snd dcvLeg dcvLeg
+
+def dsmTurn (j : dsmJoint) : Bit :=
+  let u := dsmIn j;
+  let v := dsmOut j;
+  orB (andB (beq (dX (dcvA u)) (dX (dcvB u))) (beq (dY (dcvA v)) (dY (dcvB v))))
+      (andB (beq (dY (dcvA u)) (dY (dcvB u))) (beq (dX (dcvA v)) (dX (dcvB v))))
+
+# A closed axis-aligned segment is its own tight bounding box. A strict
+# gap in either projection excludes endpoint contacts as well as overlaps.
+def dsmLo (q : DPoint -> Nat) (u : dcvLeg) : Nat := nmin (q (dcvA u)) (q (dcvB u))
+def dsmHi (q : DPoint -> Nat) (u : dcvLeg) : Nat := natMax (q (dcvA u)) (q (dcvB u))
+def dsmGap (q : DPoint -> Nat) (u v : dcvLeg) : Bit :=
+  orB (leb (succ (dsmHi q u)) (dsmLo q v)) (leb (succ (dsmHi q v)) (dsmLo q u))
+def dsmApart (j k : dsmJoint) : Bit :=
+  orB (dsmGap dX (dsmIn j) (dsmOut k)) (dsmGap dY (dsmIn j) (dsmOut k))
+
+# Joint i has legs i and i+1. The two outside legs of joints i < j are
+# i and j+1, so the triangular scan covers exactly the nonadjacent pairs.
+def dsmWire (w : DWire) : Bit :=
+  let us := dcvLegs (dPath w);
+  let js := dcvZip dcvLeg dcvLeg us (tailL dcvLeg us);
+  andB (all dsmJoint dsmTurn js) (dcvPairs dsmJoint dsmApart js)
+def dSimple (p : DPlan) : Bit := all DWire dsmWire (dWires p)
+
+# Quantify over matching leg positions, not distinct segment values.
+def dsmTurns (j : dsmJoint) : Prop :=
+  let u := dsmIn j;
+  let v := dsmOut j;
+  Or (And (Eq Nat (dX (dcvA u)) (dX (dcvB u))) (Eq Nat (dY (dcvA v)) (dY (dcvB v))))
+     (And (Eq Nat (dY (dcvA u)) (dY (dcvB u))) (Eq Nat (dX (dcvA v)) (dX (dcvB v))))
+def dsmSeparated (q : DPoint -> Nat) (u v : dcvLeg) : Prop :=
+  Or (Lt (dsmHi q u) (dsmLo q v)) (Lt (dsmHi q v) (dsmLo q u))
+def dsmDisjoint (u v : dcvLeg) : Prop :=
+  Or (dsmSeparated dX u v) (dsmSeparated dY u v)
+def dsmOuter (j k : dsmJoint) : Prop := dsmDisjoint (dsmIn j) (dsmOut k)
+def dsmTrace (us : List dcvLeg) : Prop :=
+  And (dcvAligned dcvLeg dcvLeg dsmTurns us (tailL dcvLeg us))
+      (dcvOrderedAligned dcvLeg dcvLeg dsmOuter us (tailL dcvLeg us))
+def dsmWireOK (w : DWire) : Prop := dsmTrace (dcvLegs (dPath w))
+def DSimple (p : DPlan) : Prop := dcvEach DWire dsmWireOK (dWires p)
+
+theorem dsm_turn (j : dsmJoint) : Iff (Holds (dsmTurn j)) (dsmTurns j) :=
+  let u := dsmIn j;
+  let v := dsmOut j;
+  dcv_or (dcv_and (dcv_eq (dX (dcvA u)) (dX (dcvB u))) (dcv_eq (dY (dcvA v)) (dY (dcvB v))))
+         (dcv_and (dcv_eq (dY (dcvA u)) (dY (dcvB u))) (dcv_eq (dX (dcvA v)) (dX (dcvB v))))
+
+theorem dsm_gap (q : DPoint -> Nat) (u v : dcvLeg) : Iff (Holds (dsmGap q u v)) (dsmSeparated q u v) :=
+  dcv_or (dcv_lt (dsmHi q u) (dsmLo q v)) (dcv_lt (dsmHi q v) (dsmLo q u))
+
+theorem dsm_apart (j k : dsmJoint) : Iff (Holds (dsmApart j k)) (dsmOuter j k) :=
+  dcv_or (dsm_gap dX (dsmIn j) (dsmOut k)) (dsm_gap dY (dsmIn j) (dsmOut k))
+
+theorem dsm_wire (w : DWire) : Iff (Holds (dsmWire w)) (dsmWireOK w) :=
+  let us := dcvLegs (dPath w);
+  dcv_and (dcv_aligned dcvLeg dcvLeg dsmTurn dsmTurns dsm_turn us (tailL dcvLeg us))
+          (dcv_pairs_aligned dcvLeg dcvLeg dsmApart dsmOuter dsm_apart us (tailL dcvLeg us))
+
+theorem d_simple_iff (p : DPlan) : Iff (Holds (dSimple p)) (DSimple p) :=
+  dcv_each DWire dsmWire dsmWireOK dsm_wire (dWires p)

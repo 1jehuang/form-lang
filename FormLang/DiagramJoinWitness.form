@@ -1,0 +1,115 @@
+import DiagramJoin
+import DiagramWitness
+
+# Distinct occurrences move the two rails strictly outward. For the upper
+# rail, j < m is essential: m - j has not saturated at zero.
+theorem djw_offset_lt (i j : Nat) (ij : Lt i j) : Lt (dwvOffset i) (dwvOffset j) :=
+  have step : Lt (dwvOffset i) (dwvOffset (succ i)) :=
+    @eq_symm Nat (mul (succ i) three) (add (mul i three) three) (succ_mul i three)
+      (fun (x : Nat) => Lt (dwvOffset i) (add x six))
+      (add_le_add_l one three (dwvOffset i) holds_yes);
+  dwv_before step (dwv_offset_mono (succ i) j ij)
+
+theorem djw_upper_lt (m i j : Nat) (ij : Lt i j) (jm : Lt j m) :
+    Lt (dwvUpper m j) (dwvUpper m i) :=
+  let a := natSub m j;
+  let b := natSub m i;
+  have step : Le (succ (add a i)) m :=
+    sub_add_le j m (lt_le j m jm) (fun (x : Nat) => Le (succ (add a i)) x)
+      (add_le_add_l (succ i) j a ij);
+  djw_offset_lt a b (add_le_cancel_r (succ a) b i
+    (le_trans (add (succ a) i) m (add b i)
+      (@eq_symm Nat (add (succ a) i) (succ (add a i)) (succ_add i a) (fun (x : Nat) => Le x m) step)
+      (le_sub_add m i)))
+
+theorem djw_lower_lt (base i j : Nat) (ij : Lt i j) : Lt (dwvLower base i) (dwvLower base j) :=
+  add_le_add_l (succ (dwvOffset i)) (dwvOffset j) base (djw_offset_lt i j ij)
+
+# Any invariant of the two rail heights holds of every internal vertex.
+# Only the four consecutive triples of dwvPath need to be decomposed.
+def djwTurn (a b c : DPoint) : djvTurn := pair DPoint dcvLeg a (dwvLeg b c)
+
+theorem djw_rails (a b t : DRect) (u v : Nat) (P : Nat -> Prop) (hu : P u) (hv : P v) :
+    djvEvery (dwvPath a b t u v) (fun (x : djvTurn) => P (dY (djvMid x))) :=
+  let ts := dwvPath a b t u v;
+  let Q := fun (x : djvTurn) => P (dY (djvMid x));
+  let p := dwvAtY a (dTop a);
+  let q := dwvAtY a u;
+  let r := dwvAtY t u;
+  let s := dwvAtY t v;
+  let w := dwvAtY b v;
+  let z := dwvAtY b (dBottom b);
+  let t0 := nilL djvTurn;
+  let t1 := consL djvTurn (djwTurn s w z) t0;
+  let t2 := consL djvTurn (djwTurn r s w) t1;
+  let t3 := consL djvTurn (djwTurn q r s) t2;
+  have allFour : dcvEach djvTurn Q (djvTurns ts) :=
+    dwv_each_cons djvTurn Q (djwTurn p q r) t3 hu
+      (dwv_each_cons djvTurn Q (djwTurn q r s) t2 hu
+        (dwv_each_cons djvTurn Q (djwTurn r s w) t1 hv
+          (dwv_each_cons djvTurn Q (djwTurn s w z) t0 hv (dwv_each_nil djvTurn Q))));
+  let legs := dcvLegs (tailL DPoint ts);
+  dcv_forward (djv_aligned ts Q)
+    (fun (x : djvTurn) (m : dcvMatch DPoint dcvLeg ts legs x) =>
+      allFour x (dcv_backward (dcv_zip_mem DPoint dcvLeg ts legs x) m))
+
+# For w < u <= v < z, all turns of the first path lie in [u,v] and all
+# turns of the second lie outside it. Their first turns alone also rule
+# out equality of the entire lists, even for parallel edges or self-loops.
+theorem djw_nested (a b t c d s : DRect) (u v w z : Nat)
+    (top : Lt w u) (order : Le u v) (bottom : Lt v z) :
+    djvPairOK (dWire (dwvPath a b t u v) t) (dWire (dwvPath c d s w z) s) :=
+  let xs := dwvPath a b t u v;
+  let ys := dwvPath c d s w z;
+  let inside := fun (y : Nat) => And (Le u y) (Le y v);
+  have inner : djvEvery xs (fun (x : djvTurn) => inside (dY (djvMid x))) :=
+    djw_rails a b t u v inside (and_intro (le_refl u) order) (and_intro order (le_refl v));
+  have outer : djvEvery ys (fun (x : djvTurn) => Not (inside (dY (djvMid x)))) :=
+    djw_rails c d s w z (fun (y : Nat) => Not (inside y))
+      (fun (h : inside w) => not_lt_le w u top (@and_left (Le u w) (Le w v) h) Falsity)
+      (fun (h : inside z) => not_lt_le v z bottom (@and_right (Le u z) (Le z v) h) Falsity);
+  have distinct : Not (Eq (List DPoint) xs ys) := fun (e : Eq (List DPoint) xs ys) =>
+    dwv_ne_rev w u top (@eq_congr (List DPoint) Nat xs ys (fun (ps : List DPoint) => dY (dGet DPoint dOrigin ps one)) e);
+  @and_intro (Not (Eq (List DPoint) xs ys)) (djvEvery xs (fun (x : djvTurn) => djvEvery ys (djvJoinOK x))) distinct
+    (fun (i : Nat) (x : djvTurn) (hx : djvAt xs i x) (j : Nat) (y : djvTurn) (hy : djvAt ys j y)
+        (e : Eq DPoint (djvMid x) (djvMid y)) =>
+      outer j y hy (e (fun (p : DPoint) => inside (dY p)) (inner i x hx))
+        (Or (Eq DPoint (djvPrev x) (djvPrev y)) (Eq DPoint (djvNext x) (djvNext y))))
+
+theorem djw_pair (g : DGraph) (i j : Nat) (e f : DEdge) (ij : Lt i j)
+    (he : dcvGet DEdge (dEdges g) i e) (hf : dcvGet DEdge (dEdges g) j f) :
+    djvPairOK (dwvWire g (dwvBoxes g) i e) (dwvWire g (dwvBoxes g) j f) :=
+  let m := dwvM g;
+  let base := dwvFloor g;
+  let u := dwvUpper m i;
+  let v := dwvLower base i;
+  let t := dwvLabel g i e;
+  have order : Lt u v := dwv_rail_order u v t
+    (dwv_outer g i (add (dwvN g) i) t (dwv_label g i e he));
+  djw_nested (dwvNode g (dSource e)) (dwvNode g (dTarget e)) t
+    (dwvNode g (dSource f)) (dwvNode g (dTarget f)) (dwvLabel g j f)
+    u v (dwvUpper m j) (dwvLower base j)
+    (djw_upper_lt m i j ij (dwv_get_lt DEdge f (dEdges g) j hf)) (lt_le u v order) (djw_lower_lt base i j ij)
+
+# Recover a wire's generating edge occurrence from its plan lookup. No
+# equality or uniqueness assumption on the graph's edge values is needed.
+theorem djw_at (g : DGraph) (i : Nat) (a : DWire) (h : dcvGet DWire (dWires (dWitness g)) i a)
+    (P : DWire -> Prop) (k : forall (e : DEdge), dcvGet DEdge (dEdges g) i e -> P (dwvWire g (dwvBoxes g) i e)) : P a :=
+  let es := dEdges g;
+  let wire := dwvWire g (dwvBoxes g);
+  have hi : Lt i (dwvM g) := dwv_length DEdge DWire wire es (Lt i)
+    (dwv_get_lt DWire a (dWires (dWitness g)) i h);
+  dwv_get_exists DEdge es i hi (P a) (fun (e : DEdge) (he : dcvGet DEdge es i e) =>
+    opt_some_inj DWire (wire i e) a
+      (dwv_enum_get DEdge DWire wire es i e he (fun (o : Option DWire) => Eq (Option DWire) o (some DWire a)) h)
+      P (k e he))
+
+# Rail separation depends only on the enumeration, not on the safety of
+# the endpoints. Keep the same contract as the other reserve guarantees.
+theorem d_witness_joins_clear (g : DGraph) (safe : DReadSafe g) : DJoinsClear (dWitness g) :=
+  let ws := dWires (dWitness g);
+  fun (i j : Nat) (a b : DWire) (ij : Lt i j) (ha : dcvGet DWire ws i a) (hb : dcvGet DWire ws j b) =>
+    djw_at g i a ha (fun (x : DWire) => djvPairOK x b)
+      (fun (e : DEdge) (he : dcvGet DEdge (dEdges g) i e) =>
+        djw_at g j b hb (djvPairOK (dwvWire g (dwvBoxes g) i e))
+          (fun (f : DEdge) (hf : dcvGet DEdge (dEdges g) j f) => djw_pair g i j e f ij he hf))

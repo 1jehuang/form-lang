@@ -1,0 +1,170 @@
+import DiagramCheck
+
+# This is an additional condition on a DValid plan, not another layout
+# algorithm. DValid supplies the complete alignment, nonzero orthogonal
+# legs, disjoint node envelopes and at least two points per wire.
+# Both terminal legs are read outwards, starting at the contact point.
+def dbcLeg (ts : List DPoint) (i j : Nat) : dcvLeg :=
+  pair DPoint DPoint (dGet DPoint dOrigin ts i) (dGet DPoint dOrigin ts j)
+
+# A marker needs three grid units before a bend. On one shared straight
+# leg the two heads of dBoth must fit simultaneously, not just separately.
+def dbcStart (s : DStyle) : Nat :=
+  dStyleRec (fun (k : DStyle) => Nat) one one one one three s
+def dbcEnd (s : DStyle) (n : Nat) : Nat :=
+  dStyleRec (fun (k : DStyle) => Nat) three three three one (pick Nat (beq n two) six three) s
+
+# The varying coordinate must point outwards. The fixed coordinate must
+# be on the actual silhouette: no corners on boxes, rx=2 on rounded boxes,
+# and only cardinal contacts on diamonds, pills and circles.
+def dbcExit (k lo hi a b : Nat) : Bit :=
+  orB (andB (beq a lo) (leb (add b k) lo)) (andB (beq a hi) (leb (add hi k) b))
+
+def dbcSide (s : DShape) (lo mid hi t : Nat) : Bit :=
+  let center := beq t mid;
+  dShapeRec (fun (k : DShape) => Bit)
+    (andB (leb (succ lo) t) (leb (succ t) hi))
+    (andB (leb (add lo two) t) (leb (add t two) hi)) center center center s
+
+def dbcPort (s : DShape) (r : DRect) (k : Nat) (u : dcvLeg) : Bit :=
+  let a := dcvA u;
+  let b := dcvB u;
+  orB (andB (dbcExit k (dLeft r) (dRight r) (dX a) (dX b))
+            (andB (beq (dY a) (dY b)) (dbcSide s (dTop r) (dCY r) (dBottom r) (dY a))))
+      (andB (dbcExit k (dTop r) (dBottom r) (dY a) (dY b))
+            (andB (beq (dX a) (dX b)) (dbcSide s (dLeft r) (dCX r) (dRight r) (dX a))))
+
+# A common exterior half-plane, strict at b. With k=0 the whole leg
+# except a misses the closed rectangle. With k=1 even a must miss it.
+# This also rejects riding a side between two distant points, without
+# sampling the segment or enumerating grid cells.
+def dbcOutside (k a b lo hi : Nat) : Bit :=
+  orB (andB (leb (add a k) lo) (leb (succ b) lo))
+      (andB (leb (add hi k) a) (leb (succ hi) b))
+
+def dbcClear (k : Nat) (r : DRect) (u : dcvLeg) : Bit :=
+  orB (dbcOutside k (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+      (dbcOutside k (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+# Drop the two terminal occurrences, not all points equal to a terminal.
+def dbcInner (ts : List DPoint) : List DPoint :=
+  lrec DPoint (fun (xs : List DPoint) => List DPoint) (nilL DPoint)
+    (fun (x : DPoint) (xs ys : List DPoint) =>
+      pick (List DPoint) (dNull DPoint xs) (nilL DPoint) (consL DPoint x ys)) (tailL DPoint ts)
+
+# Against each box check the first and last half-open legs, and all
+# intervening closed legs. With just one leg, either orientation suffices
+# for this box. DValid separates the endpoint boxes from every other box,
+# so only the assigned box can contain the exempt point.
+def dbcBox (n : Nat) (a b : dcvLeg) (us : List dcvLeg) (r : DRect) : Bit :=
+  let start := dbcClear zero r a;
+  let stop := dbcClear zero r b;
+  andB (orB (andB start stop) (andB (beq n two) (orB start stop)))
+       (all dcvLeg (dbcClear one r) us)
+
+def dbcWire (g : DGraph) (p : DPlan) (z : dcvRoute) : Bit :=
+  let e := dcvE z;
+  let ts := dPath (dcvW z);
+  let n := length DPoint ts;
+  let a := dbcLeg ts zero one;
+  let b := dbcLeg ts (pred n) (pred (pred n));
+  let port := fun (i : Nat) => dbcPort (dShapeOf (dNodeAt g i)) (dBoxAt p i);
+  andB (andB (port (dSource e) (dbcStart (dStyleOf e)) a)
+             (port (dTarget e) (dbcEnd (dStyleOf e) n) b))
+       (all DRect (dbcBox n a b (dcvLegs (dbcInner ts))) (dBoxes p))
+
+def dBoundaryClear (g : DGraph) (p : DPlan) : Bit :=
+  all dcvRoute (dbcWire g p) (dcvZip DEdge DWire (dEdges g) (dWires p))
+
+# Mathematical contract on actual path occurrences and node envelopes.
+def dbcOutward (k lo hi a b : Nat) : Prop :=
+  Or (And (Eq Nat a lo) (Le (add b k) lo)) (And (Eq Nat a hi) (Le (add hi k) b))
+
+def dbcOnSide (s : DShape) (lo mid hi t : Nat) : Prop :=
+  let center := Eq Nat t mid;
+  dShapeRec (fun (k : DShape) => Prop)
+    (And (Lt lo t) (Lt t hi))
+    (And (Le (add lo two) t) (Le (add t two) hi)) center center center s
+
+def dbcNormal (s : DShape) (r : DRect) (k : Nat) (u : dcvLeg) : Prop :=
+  let a := dcvA u;
+  let b := dcvB u;
+  Or (And (dbcOutward k (dLeft r) (dRight r) (dX a) (dX b))
+          (And (Eq Nat (dY a) (dY b)) (dbcOnSide s (dTop r) (dCY r) (dBottom r) (dY a))))
+     (And (dbcOutward k (dTop r) (dBottom r) (dY a) (dY b))
+          (And (Eq Nat (dX a) (dX b)) (dbcOnSide s (dLeft r) (dCX r) (dRight r) (dX a))))
+
+def dbcBeyond (k a b lo hi : Nat) : Prop :=
+  Or (And (Le (add a k) lo) (Lt b lo)) (And (Le (add hi k) a) (Lt hi b))
+
+def dbcAvoids (k : Nat) (r : DRect) (u : dcvLeg) : Prop :=
+  Or (dbcBeyond k (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+     (dbcBeyond k (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+def dbcBoxOK (n : Nat) (a b : dcvLeg) (ts : List DPoint) (r : DRect) : Prop :=
+  let start := dbcAvoids zero r a;
+  let stop := dbcAvoids zero r b;
+  And (Or (And start stop) (And (Eq Nat n two) (Or start stop)))
+      (dcvAligned DPoint DPoint (dbcAvoids one r) ts (tailL DPoint ts))
+
+def dbcWireOK (g : DGraph) (p : DPlan) (z : dcvRoute) : Prop :=
+  let e := dcvE z;
+  let ts := dPath (dcvW z);
+  let n := length DPoint ts;
+  let a := dbcLeg ts zero one;
+  let b := dbcLeg ts (pred n) (pred (pred n));
+  let port := fun (i : Nat) => dbcNormal (dShapeOf (dNodeAt g i)) (dBoxAt p i);
+  And (And (port (dSource e) (dbcStart (dStyleOf e)) a)
+           (port (dTarget e) (dbcEnd (dStyleOf e) n) b))
+      (dcvEach DRect (dbcBoxOK n a b (dbcInner ts)) (dBoxes p))
+
+def DBoundaryClear (g : DGraph) (p : DPlan) : Prop :=
+  dcvAligned DEdge DWire (dbcWireOK g p) (dEdges g) (dWires p)
+
+# Constructive reflection, including both directions of the shape split.
+theorem dbc_exit (k lo hi a b : Nat) : Iff (Holds (dbcExit k lo hi a b)) (dbcOutward k lo hi a b) :=
+  dcv_or (dcv_and (dcv_eq a lo) (dcv_le (add b k) lo)) (dcv_and (dcv_eq a hi) (dcv_le (add hi k) b))
+
+theorem dbc_side (lo mid hi t : Nat) : forall (s : DShape),
+    Iff (Holds (dbcSide s lo mid hi t)) (dbcOnSide s lo mid hi t) :=
+  dShapeInd (fun (s : DShape) => Iff (Holds (dbcSide s lo mid hi t)) (dbcOnSide s lo mid hi t))
+    (dcv_and (dcv_lt lo t) (dcv_lt t hi)) (dcv_and (dcv_le (add lo two) t) (dcv_le (add t two) hi))
+    (dcv_eq t mid) (dcv_eq t mid) (dcv_eq t mid)
+
+theorem dbc_port (s : DShape) (r : DRect) (k : Nat) (u : dcvLeg) :
+    Iff (Holds (dbcPort s r k u)) (dbcNormal s r k u) :=
+  let a := dcvA u;
+  let b := dcvB u;
+  dcv_or (dcv_and (dbc_exit k (dLeft r) (dRight r) (dX a) (dX b))
+           (dcv_and (dcv_eq (dY a) (dY b)) (dbc_side (dTop r) (dCY r) (dBottom r) (dY a) s)))
+         (dcv_and (dbc_exit k (dTop r) (dBottom r) (dY a) (dY b))
+           (dcv_and (dcv_eq (dX a) (dX b)) (dbc_side (dLeft r) (dCX r) (dRight r) (dX a) s)))
+
+theorem dbc_outside (k a b lo hi : Nat) : Iff (Holds (dbcOutside k a b lo hi)) (dbcBeyond k a b lo hi) :=
+  dcv_or (dcv_and (dcv_le (add a k) lo) (dcv_lt b lo)) (dcv_and (dcv_le (add hi k) a) (dcv_lt hi b))
+
+theorem dbc_clear (k : Nat) (r : DRect) (u : dcvLeg) : Iff (Holds (dbcClear k r u)) (dbcAvoids k r u) :=
+  dcv_or (dbc_outside k (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+         (dbc_outside k (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+theorem dbc_box (n : Nat) (a b : dcvLeg) (ts : List DPoint) (r : DRect) :
+    Iff (Holds (dbcBox n a b (dcvLegs ts) r)) (dbcBoxOK n a b ts r) :=
+  dcv_and (dcv_or (dcv_and (dbc_clear zero r a) (dbc_clear zero r b))
+                  (dcv_and (dcv_eq n two) (dcv_or (dbc_clear zero r a) (dbc_clear zero r b))))
+    (dcv_aligned DPoint DPoint (dbcClear one r) (dbcAvoids one r) (dbc_clear one r) ts (tailL DPoint ts))
+
+theorem dbc_wire (g : DGraph) (p : DPlan) (z : dcvRoute) : Iff (Holds (dbcWire g p z)) (dbcWireOK g p z) :=
+  let e := dcvE z;
+  let ts := dPath (dcvW z);
+  let n := length DPoint ts;
+  let a := dbcLeg ts zero one;
+  let b := dbcLeg ts (pred n) (pred (pred n));
+  let inner := dbcInner ts;
+  let s := dSource e;
+  let t := dTarget e;
+  dcv_and (dcv_and (dbc_port (dShapeOf (dNodeAt g s)) (dBoxAt p s) (dbcStart (dStyleOf e)) a)
+                   (dbc_port (dShapeOf (dNodeAt g t)) (dBoxAt p t) (dbcEnd (dStyleOf e) n) b))
+    (dcv_each DRect (dbcBox n a b (dcvLegs inner)) (dbcBoxOK n a b inner) (dbc_box n a b inner) (dBoxes p))
+
+theorem d_boundary_clear_iff (g : DGraph) (p : DPlan) : Iff (Holds (dBoundaryClear g p)) (DBoundaryClear g p) :=
+  dcv_aligned DEdge DWire (dbcWire g p) (dbcWireOK g p) (dbc_wire g p) (dEdges g) (dWires p)

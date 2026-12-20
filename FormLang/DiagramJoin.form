@@ -1,0 +1,146 @@
+import DiagramCheck
+
+# A join is determined by three consecutive vertices, not by an edge's
+# identity. Align the path with the legs of its tail, so neither port is
+# treated as a turn and a short path has no turns at all.
+def djvTurn : Type := Prod DPoint dcvLeg
+def djvPrev : djvTurn -> DPoint := fst DPoint dcvLeg
+def djvOut : djvTurn -> dcvLeg := snd DPoint dcvLeg
+def djvMid (t : djvTurn) : DPoint := dcvA (djvOut t)
+def djvNext (t : djvTurn) : DPoint := dcvB (djvOut t)
+def djvTurns (ts : List DPoint) : List djvTurn :=
+  dcvZip DPoint dcvLeg ts (dcvLegs (tailL DPoint ts))
+
+def djvPointEq (a b : DPoint) : Bit := andB (beq (dX a) (dX b)) (beq (dY a) (dY b))
+
+# Compare the whole list, including the end marker. This also catches two
+# identical one-leg paths, for which the turn test alone would be vacuous.
+def djvPathEq : List DPoint -> List DPoint -> Bit :=
+  lrec DPoint (fun (xs : List DPoint) => List DPoint -> Bit) (dNull DPoint)
+    (fun (x : DPoint) (xs : List DPoint) (r : List DPoint -> Bit) (ys : List DPoint) =>
+      optionRec DPoint (fun (o : Option DPoint) => Bit) no
+        (fun (y : DPoint) => andB (djvPointEq x y) (r (tailL DPoint ys))) (headO DPoint ys))
+
+def djvJoin (a b : djvTurn) : Bit :=
+  implB (djvPointEq (djvMid a) (djvMid b))
+    (orB (djvPointEq (djvPrev a) (djvPrev b)) (djvPointEq (djvNext a) (djvNext b)))
+
+def djvPair (a b : DWire) : Bit :=
+  let xs := dPath a;
+  let ys := dPath b;
+  let turns := djvTurns ys;
+  andB (notB (djvPathEq xs ys))
+    (all djvTurn (fun (t : djvTurn) => all djvTurn (djvJoin t) turns) (djvTurns xs))
+
+def dJoinsClear (p : DPlan) : Bit := dcvPairs DWire djvPair (dWires p)
+
+# Contract on the input lists. At position i the three lookups are on the
+# path, its tail, and its two-point tail. There is no length precondition.
+def djvAt (ts : List DPoint) (i : Nat) (t : djvTurn) : Prop :=
+  And (dcvGet DPoint ts i (djvPrev t))
+      (dcvAt DPoint DPoint (tailL DPoint ts) (drop DPoint two ts) i (djvOut t))
+
+def djvEvery (ts : List DPoint) (P : djvTurn -> Prop) : Prop :=
+  forall (i : Nat) (t : djvTurn), djvAt ts i t -> P t
+
+def djvJoinOK (a b : djvTurn) : Prop :=
+  Eq DPoint (djvMid a) (djvMid b) ->
+    Or (Eq DPoint (djvPrev a) (djvPrev b)) (Eq DPoint (djvNext a) (djvNext b))
+
+def djvPairOK (a b : DWire) : Prop :=
+  And (Not (Eq (List DPoint) (dPath a) (dPath b)))
+      (djvEvery (dPath a) (fun (t : djvTurn) => djvEvery (dPath b) (djvJoinOK t)))
+
+def DJoinsClear (p : DPlan) : Prop := dcvOrdered DWire djvPairOK (dWires p)
+
+# Reflect point and path equality into actual structural equality, not a
+# comparison of coordinates at a fixed number of sample positions.
+theorem djv_eta : forall (a : DPoint), Eq DPoint (dPoint (dX a) (dY a)) a :=
+  dPointInd (fun (a : DPoint) => Eq DPoint (dPoint (dX a) (dY a)) a)
+    (fun (x y : Nat) => eq_refl (dPoint x y))
+
+theorem djv_point (a b : DPoint) : Iff (Holds (djvPointEq a b)) (Eq DPoint a b) :=
+  let C := And (Eq Nat (dX a) (dX b)) (Eq Nat (dY a) (dY b));
+  dcv_trans (dcv_and (dcv_eq (dX a) (dX b)) (dcv_eq (dY a) (dY b)))
+    (iff_intro C (Eq DPoint a b)
+      (fun (h : C) => h (Eq DPoint a b) (fun (x : Eq Nat (dX a) (dX b)) (y : Eq Nat (dY a) (dY b)) =>
+        djv_eta b (Eq DPoint a)
+          (y (fun (v : Nat) => Eq DPoint a (dPoint (dX b) v))
+            (x (fun (u : Nat) => Eq DPoint a (dPoint u (dY a)))
+              (@eq_symm DPoint (dPoint (dX a) (dY a)) a (djv_eta a))))))
+      (fun (e : Eq DPoint a b) => and_intro (@eq_congr DPoint Nat a b dX e) (@eq_congr DPoint Nat a b dY e)))
+
+theorem djv_path_refl : forall (xs : List DPoint), Holds (djvPathEq xs xs) :=
+  lind DPoint (fun (xs : List DPoint) => Holds (djvPathEq xs xs)) holds_yes
+    (fun (x : DPoint) (xs : List DPoint) (ih : Holds (djvPathEq xs xs)) =>
+      dcv_backward (holds_andB (djvPointEq x x) (djvPathEq xs xs))
+        (and_intro (dcv_backward (djv_point x x) (eq_refl x)) ih))
+
+theorem djv_path_sound : forall (xs ys : List DPoint), Holds (djvPathEq xs ys) -> Eq (List DPoint) xs ys :=
+  let L := List DPoint;
+  let F := fun (xs ys : L) => Holds (djvPathEq xs ys) -> Eq L xs ys;
+  lind DPoint (fun (xs : L) => forall (ys : L), F xs ys)
+    (lind DPoint (F (nilL DPoint))
+      (fun (h : Holds yes) => eq_refl (nilL DPoint))
+      (fun (y : DPoint) (ys : L) (ih : F (nilL DPoint) ys) (h : Holds no) =>
+        holds_no h (Eq L (nilL DPoint) (consL DPoint y ys))))
+    (fun (x : DPoint) (xs : L) (ih : forall (ys : L), F xs ys) =>
+      let X := consL DPoint x xs;
+      lind DPoint (F X)
+        (fun (h : Holds no) => holds_no h (Eq L X (nilL DPoint)))
+        (fun (y : DPoint) (ys : L) (unused : F X ys) (h : Holds (andB (djvPointEq x y) (djvPathEq xs ys))) =>
+          and_split (djvPointEq x y) (djvPathEq xs ys) h (Eq L X (consL DPoint y ys))
+            (fun (a : Holds (djvPointEq x y)) (b : Holds (djvPathEq xs ys)) =>
+              dcv_forward (djv_point x y) a (fun (z : DPoint) => Eq L X (consL DPoint z ys))
+                (@eq_congr L L xs ys (consL DPoint x) (ih ys b)))))
+
+theorem djv_path (xs ys : List DPoint) : Iff (Holds (djvPathEq xs ys)) (Eq (List DPoint) xs ys) :=
+  iff_intro (Holds (djvPathEq xs ys)) (Eq (List DPoint) xs ys) (djv_path_sound xs ys)
+    (fun (e : Eq (List DPoint) xs ys) => e (fun (zs : List DPoint) => Holds (djvPathEq xs zs)) (djv_path_refl xs))
+
+# The conditional is constructive because the premise has a deciding bit.
+theorem djv_imp {a b : Bit} {P Q : Prop} (ha : Iff (Holds a) P) (hb : Iff (Holds b) Q) :
+    Iff (Holds (implB a b)) (P -> Q) :=
+  let v := implB a b;
+  iff_intro (Holds v) (P -> Q)
+    (fun (h : Holds v) (p : P) => dcv_forward hb (impl_use a b h (dcv_backward ha p)))
+    (fun (h : P -> Q) => bit_cases a (Holds v)
+      (fun (u : Holds a) => @eq_trans Bit v b yes (pick_t Bit a b yes u) (dcv_backward hb (h (dcv_forward ha u))))
+      (pick_f Bit a b yes))
+
+theorem djv_join (a b : djvTurn) : Iff (Holds (djvJoin a b)) (djvJoinOK a b) :=
+  djv_imp (djv_point (djvMid a) (djvMid b))
+    (dcv_or (djv_point (djvPrev a) (djvPrev b)) (djv_point (djvNext a) (djvNext b)))
+
+# Unzip the outgoing leg at the same index as the preceding point.
+theorem djv_aligned (ts : List DPoint) (P : djvTurn -> Prop) :
+    Iff (dcvAligned DPoint dcvLeg P ts (dcvLegs (tailL DPoint ts))) (djvEvery ts P) :=
+  let rest := tailL DPoint ts;
+  let legs := dcvLegs rest;
+  let H := dcvAligned DPoint dcvLeg P ts legs;
+  let T := fun (t : djvTurn) (i : Nat) => dcvAt DPoint dcvLeg ts legs i t;
+  iff_intro H (djvEvery ts P)
+    (fun (h : H) (i : Nat) (t : djvTurn) (m : djvAt ts i t) =>
+      h t (@ex_intro Nat (T t) i (m (T t i)
+        (fun (x : dcvGet DPoint ts i (djvPrev t)) (y : dcvAt DPoint DPoint rest (drop DPoint two ts) i (djvOut t)) =>
+          and_intro x (dcv_backward (dcv_zip_get DPoint DPoint (djvOut t) rest (drop DPoint two ts) i) y)))))
+    (fun (h : djvEvery ts P) (t : djvTurn) (m : dcvMatch DPoint dcvLeg ts legs t) =>
+      m (P t) (fun (i : Nat) (k : T t i) => h i t (k (djvAt ts i t)
+        (fun (x : dcvGet DPoint ts i (djvPrev t)) (y : dcvGet dcvLeg legs i (djvOut t)) =>
+          and_intro x (dcv_forward (dcv_zip_get DPoint DPoint (djvOut t) rest (drop DPoint two ts) i) y)))))
+
+theorem djv_every (ts : List DPoint) (f : djvTurn -> Bit) (P : djvTurn -> Prop)
+    (h : forall (t : djvTurn), Iff (Holds (f t)) (P t)) :
+    Iff (Holds (all djvTurn f (djvTurns ts))) (djvEvery ts P) :=
+  dcv_trans (dcv_aligned DPoint dcvLeg f P h ts (dcvLegs (tailL DPoint ts))) (djv_aligned ts P)
+
+theorem djv_pair (a b : DWire) : Iff (Holds (djvPair a b)) (djvPairOK a b) :=
+  let xs := dPath a;
+  let ys := dPath b;
+  dcv_and (dcv_not (djv_path xs ys))
+    (djv_every xs (fun (t : djvTurn) => all djvTurn (djvJoin t) (djvTurns ys))
+      (fun (t : djvTurn) => djvEvery ys (djvJoinOK t))
+      (fun (t : djvTurn) => djv_every ys (djvJoin t) (djvJoinOK t) (djv_join t)))
+
+theorem d_joins_clear_iff (p : DPlan) : Iff (Holds (dJoinsClear p)) (DJoinsClear p) :=
+  dcv_pairs DWire djvPair djvPairOK djv_pair (dWires p)

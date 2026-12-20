@@ -1,0 +1,247 @@
+import DiagramStem
+import DiagramWitness
+
+# A common positive extent gives all four strict inequalities. The two
+# diagonal ones certify that each leg varies on the axis being studied.
+def dstwSpan (f : DPoint -> Nat) (s t : dcvLeg) : Prop := Lt (dstLow f s) (dstHigh f t)
+
+theorem dstw_along (k f : DPoint -> Nat) (s t : dcvLeg) (h : dstAlong k f s t) (P : Prop)
+    (use : Eq Nat (k (dcvA s)) (k (dcvA t)) -> dstwSpan f s s -> dstwSpan f t t ->
+           dstwSpan f s t -> dstwSpan f t s -> P) : P :=
+  let a := dstLow f s;
+  let b := dstLow f t;
+  let c := dstHigh f s;
+  let d := dstHigh f t;
+  h P (fun (e : Eq Nat (k (dcvA s)) (k (dcvA t))) (v : And (dstParallel k s t) (dstExtent f s t)) =>
+    have ext : Lt (natMax a b) (nmin c d) := and_right v;
+    have left : Lt a (nmin c d) := dwv_after (le_max_l a b) ext;
+    have right : Lt b (nmin c d) := dwv_after (le_max_r a b) ext;
+    use e (dwv_before left (nmin_le_l c d)) (dwv_before right (nmin_le_r c d))
+          (dwv_before left (nmin_le_r c d)) (dwv_before right (nmin_le_l c d)))
+
+theorem dstw_flat (a : Nat) (P : Prop) (h : Lt (nmin a a) (natMax a a)) : P :=
+  not_lt_le (nmin a a) (natMax a a) h
+    (le_trans (natMax a a) a (nmin a a) (max_le a a a (le_refl a) (le_refl a))
+      (le_min a a a (le_refl a) (le_refl a))) P
+
+# The upper and lower rails of i are strictly between those of j when
+# i < j. On the upper rail j is in range, so subtraction did not clip.
+theorem dstw_offset (i j : Nat) (ij : Lt i j) : Lt (dwvOffset i) (dwvOffset j) :=
+  have step : Lt (dwvOffset i) (dwvOffset (succ i)) :=
+    @eq_symm Nat (mul (succ i) three) (add (mul i three) three) (succ_mul i three)
+      (fun (z : Nat) => Lt (dwvOffset i) (add z six)) (add_le_add_l one three (dwvOffset i) holds_yes);
+  dwv_before step (dwv_offset_mono (succ i) j ij)
+
+theorem dstw_upper (m i j : Nat) (ij : Lt i j) (hj : Lt j m) : Lt (dwvUpper m j) (dwvUpper m i) :=
+  let a := natSub m j;
+  let b := natSub m i;
+  have h : Le (add a (succ i)) (add b i) :=
+    le_trans (add a (succ i)) (add a j) (add b i) (add_le_add_l (succ i) j a ij)
+      (@eq_symm Nat (add a j) m (sub_add_le j m (lt_le j m hj)) (fun (z : Nat) => Le z (add b i)) (le_sub_add m i));
+  dstw_offset a b (add_le_cancel_r (succ a) b i
+    (@eq_symm Nat (add (succ a) i) (succ (add a i)) (succ_add i a) (fun (z : Nat) => Le z (add b i)) h))
+
+def dstwRail (u v y : Nat) : Prop := Or (Eq Nat y u) (Eq Nat y v)
+
+theorem dstw_rails_apart (u v a b x y : Nat) (au : Lt a u) (uv : Lt u v) (vb : Lt v b)
+    (eq : Eq Nat x y) (hx : dstwRail u v x) (hy : dstwRail a b y) : Falsity :=
+  have lo : Le u y := eq (Le u) (hx (Le u x)
+    (fun (h : Eq Nat x u) => @eq_symm Nat x u h (Le u) (le_refl u))
+    (fun (h : Eq Nat x v) => @eq_symm Nat x v h (Le u) (lt_le u v uv)));
+  have hi : Le y v := eq (fun (z : Nat) => Le z v) (hx (Le x v)
+    (fun (h : Eq Nat x u) => @eq_symm Nat x u h (fun (z : Nat) => Le z v) (lt_le u v uv))
+    (fun (h : Eq Nat x v) => @eq_symm Nat x v h (fun (z : Nat) => Le z v) (le_refl v)));
+  hy Falsity (fun (e : Eq Nat y a) => not_lt_le a u au (e (Le u) lo) Falsity)
+    (fun (e : Eq Nat y b) => not_lt_le v b vb (e (fun (z : Nat) => Le z v) hi) Falsity)
+
+# Classify legs once per axis, rather than expanding 25 leg pairs.
+theorem dstw_rails (a b t : DRect) (u v : Nat) :
+    dwvLegs (fun (s : dcvLeg) => dstwSpan dX s s -> dstwRail u v (dY (dcvA s))) (dwvPath a b t u v) :=
+  dwv_five (fun (s : dcvLeg) => dstwSpan dX s s -> dstwRail u v (dY (dcvA s)))
+    (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u) (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+    (dstw_flat (dCX a) (dstwRail u v (dTop a)))
+    (fun (h : Lt (nmin (dCX a) (dCX t)) (natMax (dCX a) (dCX t))) =>
+      @or_inl (Eq Nat u u) (Eq Nat u v) (eq_refl u))
+    (dstw_flat (dCX t) (dstwRail u v u))
+    (fun (h : Lt (nmin (dCX t) (dCX b)) (natMax (dCX t) (dCX b))) =>
+      @or_inr (Eq Nat v u) (Eq Nat v v) (eq_refl v))
+    (dstw_flat (dCX b) (dstwRail u v v))
+
+# A vertical leg is either in its own turn column or over a node. In
+# the latter case keep both its exact port and the occupied half-line.
+def dstwAtPort (p x port : DPoint) : Prop := And (Eq DPoint p x) (Eq DPoint p port)
+def dstwStart (r : DRect) (xs : List DPoint) (s : dcvLeg) : Prop :=
+  And (dstwAtPort (dcvA s) (dstFirst xs) (dwvAtY r (dTop r))) (Le (dstHigh dY s) (dTop r))
+def dstwFinish (r : DRect) (xs : List DPoint) (s : dcvLeg) : Prop :=
+  And (dstwAtPort (dcvB s) (dstLast xs) (dwvAtY r (dBottom r))) (Le (dBottom r) (dstLow dY s))
+def dstwStem (r : DRect) (xs : List DPoint) (s : dcvLeg) : Prop := Or (dstwStart r xs s) (dstwFinish r xs s)
+def dstwX (s : dcvLeg) : Nat := dX (dcvA s)
+def dstwNodes (g : DGraph) (xs : List DPoint) (s : dcvLeg) (P : Prop) : Prop :=
+  forall (k : Nat), Lt k (dwvN g) -> Eq Nat (dstwX s) (dCX (dwvNode g k)) -> dstwStem (dwvNode g k) xs s -> P
+def dstwColumn (g : DGraph) (tag : DRect) (xs : List DPoint) (s : dcvLeg) : Prop :=
+  forall (P : Prop), (Eq Nat (dstwX s) (dCX tag) -> P) -> dstwNodes g xs s P -> P
+
+theorem dstw_columns (g : DGraph) (i : Nat) (e : DEdge) (hs : Lt (dSource e) (dwvN g)) (hd : Lt (dTarget e) (dwvN g)) :
+    dwvLegs (fun (s : dcvLeg) => dstwSpan dY s s -> dstwColumn g (dwvLabel g i e) (dwvTrace g i e) s)
+      (dwvTrace g i e) :=
+  let a := dwvNode g (dSource e);
+  let b := dwvNode g (dTarget e);
+  let t := dwvLabel g i e;
+  let u := dwvUpper (dwvM g) i;
+  let v := dwvLower (dwvFloor g) i;
+  let xs := dwvPath a b t u v;
+  let A := dwvAtY a (dTop a);
+  let B := dwvAtY a u;
+  let C := dwvAtY t u;
+  let D := dwvAtY t v;
+  let E := dwvAtY b v;
+  let F := dwvAtY b (dBottom b);
+  let first := dwvLeg A B;
+  let last := dwvLeg E F;
+  have up : Lt u (dTop a) := @and_left (Lt u (dTop a)) (Lt (dBottom a) v)
+    (dwv_outer g i (dSource e) a (dwv_node g (dSource e) hs));
+  have down : Lt (dBottom b) v := @and_right (Lt u (dTop b)) (Lt (dBottom b) v)
+    (dwv_outer g i (dTarget e) b (dwv_node g (dTarget e) hd));
+  have start : dstwStem a xs first := @or_inl (dstwStart a xs first) (dstwFinish a xs first)
+    (and_intro (and_intro (eq_refl A) (eq_refl A))
+      (max_le (dTop a) u (dTop a) (le_refl (dTop a)) (lt_le u (dTop a) up)));
+  have finish : dstwStem b xs last := @or_inr (dstwStart b xs last) (dstwFinish b xs last)
+    (and_intro (and_intro (eq_refl F) (eq_refl F))
+      (le_min (dBottom b) v (dBottom b) (lt_le (dBottom b) v down) (le_refl (dBottom b))));
+  dwv_five (fun (s : dcvLeg) => dstwSpan dY s s -> dstwColumn g t xs s) A B C D E F
+    (fun (h : dstwSpan dY first first) (P : Prop) (tag : Eq Nat (dCX a) (dCX t) -> P) (node : dstwNodes g xs first P) =>
+      node (dSource e) hs (eq_refl (dCX a)) start)
+    (dstw_flat u (dstwColumn g t xs (dwvLeg B C)))
+    (fun (h : Lt (nmin u v) (natMax u v)) (P : Prop) (tag : Eq Nat (dCX t) (dCX t) -> P)
+        (node : dstwNodes g xs (dwvLeg C D) P) => tag (eq_refl (dCX t)))
+    (dstw_flat v (dstwColumn g t xs (dwvLeg D E)))
+    (fun (h : dstwSpan dY last last) (P : Prop) (tag : Eq Nat (dCX b) (dCX t) -> P) (node : dstwNodes g xs last P) =>
+      node (dTarget e) hd (eq_refl (dCX b)) finish)
+
+# At one node the two top stems have the same start and the two bottom
+# stems have the same end. A top stem and a bottom stem cannot overlap.
+theorem dstw_same_port (p q x y port : DPoint) (h : dstwAtPort p x port) (k : dstwAtPort q y port) :
+    dstSameEnd p q x y :=
+  h (dstSameEnd p q x y) (fun (px : Eq DPoint p x) (pp : Eq DPoint p port) =>
+    k (dstSameEnd p q x y) (fun (qy : Eq DPoint q y) (qp : Eq DPoint q port) =>
+      and_intro (@eq_trans DPoint p port q pp (@eq_symm DPoint q port qp)) (and_intro px qy)))
+
+theorem dstw_mixed (r : DRect) (xs ys : List DPoint) (s t : dcvLeg)
+    (h : dstwStart r xs s) (k : dstwFinish r ys t) (lt : dstwSpan dY t s) : Falsity :=
+  have up : Le (dstHigh dY s) (dTop r) :=
+    @and_right (dstwAtPort (dcvA s) (dstFirst xs) (dwvAtY r (dTop r))) (Le (dstHigh dY s) (dTop r)) h;
+  have down : Le (dBottom r) (dstLow dY t) :=
+    @and_right (dstwAtPort (dcvB t) (dstLast ys) (dwvAtY r (dBottom r))) (Le (dBottom r) (dstLow dY t)) k;
+  not_lt_le (dstLow dY t) (dstHigh dY s) lt
+    (le_trans (dstHigh dY s) (dTop r) (dstLow dY t) up
+      (le_trans (dTop r) (dBottom r) (dstLow dY t) (dwv_top_le r) down)) Falsity
+
+theorem dstw_stems (r : DRect) (xs ys : List DPoint) (s t : dcvLeg)
+    (st : dstwSpan dY s t) (ts : dstwSpan dY t s) (h : dstwStem r xs s) (k : dstwStem r ys t) :
+    dstIncident xs ys s t :=
+  let R := dstIncident xs ys s t;
+  let A := dstSameEnd (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys);
+  let B := dstSameEnd (dcvB s) (dcvB t) (dstLast xs) (dstLast ys);
+  let top := dwvAtY r (dTop r);
+  let bot := dwvAtY r (dBottom r);
+  h R (fun (a : dstwStart r xs s) => k R
+      (fun (b : dstwStart r ys t) => @or_inl A B (dstw_same_port (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys) top
+        (@and_left (dstwAtPort (dcvA s) (dstFirst xs) top) (Le (dstHigh dY s) (dTop r)) a)
+        (@and_left (dstwAtPort (dcvA t) (dstFirst ys) top) (Le (dstHigh dY t) (dTop r)) b)))
+      (fun (b : dstwFinish r ys t) => dstw_mixed r xs ys s t a b ts R))
+    (fun (a : dstwFinish r xs s) => k R
+      (fun (b : dstwStart r ys t) => dstw_mixed r ys xs t s b a st R)
+      (fun (b : dstwFinish r ys t) => @or_inr A B (dstw_same_port (dcvB s) (dcvB t) (dstLast xs) (dstLast ys) bot
+        (@and_left (dstwAtPort (dcvB s) (dstLast xs) bot) (Le (dBottom r) (dstLow dY s)) a)
+        (@and_left (dstwAtPort (dcvB t) (dstLast ys) bot) (Le (dBottom r) (dstLow dY t)) b))))
+
+# A node cannot use a caption column. Two different edge occurrences
+# also cannot use the same caption column, even if both have empty text.
+theorem dstw_gap (a b : DRect) (gap : dwvGap a b) (eq : Eq Nat (dCX a) (dCX b)) : Falsity :=
+  gap Falsity
+    (fun (lt : Lt (dRight a) (dLeft b)) => dwv_ne (dCX a) (dCX b) (dwv_cx_lt a b lt) eq)
+    (fun (lt : Lt (dRight b) (dLeft a)) => dwv_ne_rev (dCX b) (dCX a) (dwv_cx_lt b a lt) eq)
+
+theorem dstw_vertical (g : DGraph) (i j : Nat) (e f : DEdge) (ij : Lt i j)
+    (he : dcvGet DEdge (dEdges g) i e) (hf : dcvGet DEdge (dEdges g) j f)
+    (xs ys : List DPoint) (s t : dcvLeg) (eq : Eq Nat (dstwX s) (dstwX t))
+    (st : dstwSpan dY s t) (ts : dstwSpan dY t s)
+    (h : dstwColumn g (dwvLabel g i e) xs s) (k : dstwColumn g (dwvLabel g j f) ys t) :
+    dstIncident xs ys s t :=
+  let R := dstIncident xs ys s t;
+  let n := dwvN g;
+  let a := dwvLabel g i e;
+  let b := dwvLabel g j f;
+  let node := dwvNode g;
+  have apart : Lt (dRight a) (dLeft b) := dwv_gap g (add n i) (add n j) a b
+    (add_le_add_l (succ i) j n ij) (dwv_label g i e he) (dwv_label g j f hf);
+  have same : forall (x y : DRect), Eq Nat (dstwX s) (dCX x) -> Eq Nat (dstwX t) (dCX y) -> Eq Nat (dCX x) (dCX y) :=
+    fun (x y : DRect) (u : Eq Nat (dstwX s) (dCX x)) (v : Eq Nat (dstwX t) (dCX y)) =>
+      u (fun (z : Nat) => Eq Nat z (dCX y)) (v (Eq Nat (dstwX s)) eq);
+  h R (fun (u : Eq Nat (dstwX s) (dCX a)) => k R
+      (fun (v : Eq Nat (dstwX t) (dCX b)) => dstw_gap a b (dwv_gap_left a b apart) (same a b u v) R)
+      (fun (l : Nat) (hl : Lt l n) (v : Eq Nat (dstwX t) (dCX (node l))) (q : dstwStem (node l) ys t) =>
+        dstw_gap a (node l) (dwv_gap_right (node l) a (dwv_right g l i e hl he)) (same a (node l) u v) R))
+    (fun (m : Nat) (hm : Lt m n) (u : Eq Nat (dstwX s) (dCX (node m))) (p : dstwStem (node m) xs s) => k R
+      (fun (v : Eq Nat (dstwX t) (dCX b)) =>
+        dstw_gap (node m) b (dwv_gap_left (node m) b (dwv_right g m j f hm hf)) (same (node m) b u v) R)
+      (fun (l : Nat) (hl : Lt l n) (v : Eq Nat (dstwX t) (dCX (node l))) (q : dstwStem (node l) ys t) =>
+        dwv_node_cases g m l hm hl R
+          (fun (id : Eq DRect (node m) (node l)) => dstw_stems (node l) xs ys s t st ts
+            (id (fun (r : DRect) => dstwStem r xs s) p) q)
+          (fun (gap : dwvGap (node m) (node l)) => dstw_gap (node m) (node l) gap (same (node m) (node l) u v) R)))
+
+# A shared run can therefore only be vertical and at a common port.
+theorem dstw_pair (g : DGraph) (safe : DReadSafe g) (i j : Nat) (e f : DEdge) (ij : Lt i j)
+    (he : dcvGet DEdge (dEdges g) i e) (hf : dcvGet DEdge (dEdges g) j f) :
+    dstPaths (dwvTrace g i e) (dwvTrace g j f) :=
+  let xs := dwvTrace g i e;
+  let ys := dwvTrace g j f;
+  let P := dstPaths xs ys;
+  let node := dwvNode g;
+  let m := dwvM g;
+  let u := dwvUpper m i;
+  let v := dwvLower (dwvFloor g) i;
+  let a := dwvUpper m j;
+  let b := dwvLower (dwvFloor g) j;
+  let r := dwvLabel g i e;
+  let q := dwvLabel g j f;
+  have au : Lt a u := dstw_upper m i j ij (dwv_get_lt DEdge f (dEdges g) j hf);
+  have uv : Lt u v := dwv_rail_order u v r (dwv_outer g i (add (dwvN g) i) r (dwv_label g i e he));
+  have vb : Lt v b := add_le_add_l (succ (dwvOffset i)) (dwvOffset j) (dwvFloor g) (dstw_offset i j ij);
+  dwv_endpoints g safe i e he P (fun (es : Lt (dSource e) (dwvN g)) (ed : Lt (dTarget e) (dwvN g)) =>
+    dwv_endpoints g safe j f hf P (fun (fs : Lt (dSource f) (dwvN g)) (fd : Lt (dTarget f) (dwvN g)) =>
+      fun (s : dcvLeg) (hs : dcvMatch DPoint DPoint xs (tailL DPoint xs) s)
+          (t : dcvLeg) (ht : dcvMatch DPoint DPoint ys (tailL DPoint ys) t) (shared : dstShared s t) =>
+        let R := dstIncident xs ys s t;
+        shared R
+          (fun (h : dstAlong dY dX s t) => dstw_along dY dX s t h R
+            (fun (eq : Eq Nat (dY (dcvA s)) (dY (dcvA t))) (ss : dstwSpan dX s s) (tt : dstwSpan dX t t)
+                 (st : dstwSpan dX s t) (ts : dstwSpan dX t s) =>
+              dstw_rails_apart u v a b (dY (dcvA s)) (dY (dcvA t)) au uv vb eq
+                (dstw_rails (node (dSource e)) (node (dTarget e)) r u v s hs ss)
+                (dstw_rails (node (dSource f)) (node (dTarget f)) q a b t ht tt) R))
+          (fun (h : dstAlong dX dY s t) => dstw_along dX dY s t h R
+            (fun (eq : Eq Nat (dstwX s) (dstwX t)) (ss : dstwSpan dY s s) (tt : dstwSpan dY t t)
+                 (st : dstwSpan dY s t) (ts : dstwSpan dY t s) =>
+              dstw_vertical g i j e f ij he hf xs ys s t eq st ts
+                (dstw_columns g i e es ed s hs ss) (dstw_columns g j f fs fd t ht tt)))))
+
+# Invert enumeration at the actual occurrence, not by wire value.
+theorem dstw_get (g : DGraph) (i : Nat) (w : DWire) (hw : dcvGet DWire (dWires (dWitness g)) i w)
+    (P : DWire -> Prop) (k : forall (e : DEdge), dcvGet DEdge (dEdges g) i e -> P (dwvWire g (dwvBoxes g) i e)) : P w :=
+  let es := dEdges g;
+  let wire := dwvWire g (dwvBoxes g);
+  have hi : Lt i (dwvM g) := dwv_length DEdge DWire wire es (Lt i) (dwv_get_lt DWire w (dWires (dWitness g)) i hw);
+  dwv_get_exists DEdge es i hi (P w) (fun (e : DEdge) (he : dcvGet DEdge es i e) =>
+    opt_some_inj DWire (wire i e) w
+      (dwv_enum_get DEdge DWire wire es i e he (fun (o : Option DWire) => Eq (Option DWire) o (some DWire w)) hw)
+      P (k e he))
+
+theorem d_witness_stems_clear (g : DGraph) (safe : DReadSafe g) : DStemsClear (dWitness g) :=
+  let ws := dWires (dWitness g);
+  let es := dEdges g;
+  fun (i j : Nat) (x y : DWire) (ij : Lt i j) (hx : dcvGet DWire ws i x) (hy : dcvGet DWire ws j y) =>
+    dstw_get g i x hx (fun (w : DWire) => dstWires w y) (fun (e : DEdge) (he : dcvGet DEdge es i e) =>
+      dstw_get g j y hy (dstWires (dwvWire g (dwvBoxes g) i e)) (fun (f : DEdge) (hf : dcvGet DEdge es j f) =>
+        dstw_pair g safe i j e f ij he hf))

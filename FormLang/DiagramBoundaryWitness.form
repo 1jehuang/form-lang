@@ -1,0 +1,164 @@
+import DiagramBoundary
+import DiagramWitness
+
+# Width and clipping bounds for the actual node at a safe lookup. Even
+# the rounded rectangle has two units of flat-side clearance at center.
+theorem dbw_width (v : DNode) : Le two (dNodeHW v) :=
+  let n := dLen (dLabel v);
+  let w := natMax dn12 (add n four);
+  let longer := add (add n (natDiv n three)) six;
+  let wide := natMax dn14 longer;
+  let circle := natMax eight (add n three);
+  have hw : Le two w := le_trans two dn12 w holds_yes (le_max_l dn12 (add n four));
+  dShapeInd (fun (s : DShape) => Le two (dShapeRec (fun (k : DShape) => Nat) w w wide (succ w) circle s))
+    hw hw (le_trans two dn14 wide holds_yes (le_max_l dn14 longer)) (le_step two w hw)
+    (le_trans two eight circle holds_yes (le_max_l eight (add n three))) (dShapeOf v)
+
+theorem dbw_mid (g : DGraph) (j : Nat) (hj : Lt j (dwvN g)) (s : DShape) :
+    dbcOnSide s (dLeft (dwvNode g j)) (dCX (dwvNode g j)) (dRight (dwvNode g j)) (dCX (dwvNode g j)) :=
+  let r := dwvNode g j;
+  let w := dHW r;
+  let x := dCX r;
+  let l := dLeft r;
+  let h := dRight r;
+  have hw : Le two w := dwv_node_at g j hj (fun (q : DRect) => Le two (dHW q))
+    (fun (v : DNode) (m : dcvGet DNode (dNodes g) j v) => dbw_width v);
+  have bound : Le w x := dwv_fit g j r (dwv_node g j hj) (Le w x)
+    (fun (sizes : And (Eq Nat w w) (Eq Nat (dHH r) (dHH r)))
+         (fit : And (And (Le w x) (Le (dHH r) (dCY r))) (dwvIn (dWitness g) r)) => and_left (and_left fit));
+  have left : Le (add l two) x := sub_add_le w x bound (Le (add l two)) (add_le_add_l two w l hw);
+  have right : Le (add x two) h := add_le_add_l two w x hw;
+  dShapeInd (fun (k : DShape) => dbcOnSide k l x h x)
+    (and_intro (lt_le (succ l) x left) (lt_le (succ x) h right)) (and_intro left right)
+    (eq_refl x) (eq_refl x) (eq_refl x) s
+
+theorem dbw_normal (g : DGraph) (j : Nat) (hj : Lt j (dwvN g)) (k y z : Nat)
+    (out : dbcOutward k (dTop (dwvNode g j)) (dBottom (dwvNode g j)) y z) :
+    dbcNormal (dShapeOf (dNodeAt g j)) (dwvNode g j) k
+      (dwvLeg (dwvAtY (dwvNode g j) y) (dwvAtY (dwvNode g j) z)) :=
+  let s := dShapeOf (dNodeAt g j);
+  let r := dwvNode g j;
+  let x := dCX r;
+  let horizontal := And (dbcOutward k (dLeft r) (dRight r) x x)
+    (And (Eq Nat y z) (dbcOnSide s (dTop r) (dCY r) (dBottom r) y));
+  let vertical := And (dbcOutward k (dTop r) (dBottom r) y z)
+    (And (Eq Nat x x) (dbcOnSide s (dLeft r) x (dRight r) x));
+  @or_inr horizontal vertical (and_intro out (and_intro (eq_refl x) (dbw_mid g j hj s)))
+
+# The two rail offsets each include a six-unit margin independently of
+# the edge number. This proves marker room for every actual edge style.
+theorem dbw_up (g : DGraph) (i : Nat) (r : DRect) (band : dwvBand g r) (s : DStyle) :
+    dbcOutward (dbcStart s) (dTop r) (dBottom r) (dTop r) (dwvUpper (dwvM g) i) :=
+  let k := dbcStart s;
+  let m := dwvM g;
+  let u := dwvUpper m i;
+  let y := dTop r;
+  have room : Le k six := dStyleInd (fun (a : DStyle) => Le (dbcStart a) six)
+    holds_yes holds_yes holds_yes holds_yes holds_yes s;
+  have roof : Le (dwvRoof g) y := @and_left (Le (dwvRoof g) y) (Le (dBottom r) (dwvFloor g)) band;
+  @or_inl (And (Eq Nat y y) (Le (add u k) y)) (And (Eq Nat y (dBottom r)) (Le (add (dBottom r) k) u))
+    (and_intro (eq_refl y) (le_trans (add u k) (dwvRoof g) y
+      (add_le_add u (dwvOffset m) k six (dwv_offset_mono (natSub m i) m (sub_le i m)) room) roof))
+
+theorem dbw_down (g : DGraph) (i : Nat) (r : DRect) (band : dwvBand g r) (s : DStyle) :
+    dbcOutward (dbcEnd s six) (dTop r) (dBottom r) (dBottom r) (dwvLower (dwvFloor g) i) :=
+  let k := dbcEnd s six;
+  let v := dwvLower (dwvFloor g) i;
+  let y := dBottom r;
+  have room : Le k six := dStyleInd (fun (a : DStyle) => Le (dbcEnd a six) six)
+    holds_yes holds_yes holds_yes holds_yes holds_yes s;
+  have floor : Le y (dwvFloor g) := @and_right (Le (dwvRoof g) (dTop r)) (Le y (dwvFloor g)) band;
+  @or_inr (And (Eq Nat y (dTop r)) (Le (add v k) (dTop r))) (And (Eq Nat y y) (Le (add y k) v))
+    (and_intro (eq_refl y) (add_le_add y (dwvFloor g) k (dwvOffset i) floor
+      (le_trans k six (dwvOffset i) room holds_yes)))
+
+# A vertical stem in a different cell lies strictly beyond the box in x,
+# including both endpoints. At its own box only the contact is exempt.
+theorem dbw_lo (k a b lo hi : Nat) (x : Le (add a k) lo) (y : Lt b lo) : dbcBeyond k a b lo hi :=
+  @or_inl (And (Le (add a k) lo) (Lt b lo)) (And (Le (add hi k) a) (Lt hi b)) (and_intro x y)
+theorem dbw_hi (k a b lo hi : Nat) (x : Le (add hi k) a) (y : Lt hi b) : dbcBeyond k a b lo hi :=
+  @or_inr (And (Le (add a k) lo) (Lt b lo)) (And (Le (add hi k) a) (Lt hi b)) (and_intro x y)
+
+theorem dbw_y (k : Nat) (a b r : DRect) (y z : Nat) (h : dbcBeyond k y z (dTop r) (dBottom r)) :
+    dbcAvoids k r (dwvLeg (dwvAtY a y) (dwvAtY b z)) :=
+  @or_inr (dbcBeyond k (dCX a) (dCX b) (dLeft r) (dRight r)) (dbcBeyond k y z (dTop r) (dBottom r)) h
+
+theorem dbw_gap (k : Nat) (hk : Le k one) (a r : DRect) (y z : Nat) (h : dwvGap a r) :
+    dbcAvoids k r (dwvLeg (dwvAtY a y) (dwvAtY a z)) :=
+  let x := dCX a;
+  let l := dLeft r;
+  let d := dRight r;
+  @or_inl (dbcBeyond k x x l d) (dbcBeyond k y z (dTop r) (dBottom r))
+    (h (dbcBeyond k x x l d)
+      (fun (before : Lt (dRight a) l) =>
+        have lt : Lt x l := dwv_after (dwv_cx_le a) before;
+        dbw_lo k x x l d (le_trans (add x k) (succ x) l (add_le_add_l k one x hk) lt) lt)
+      (fun (after : Lt d (dLeft a)) =>
+        have lt : Lt d x := dwv_before after (dwv_left_le a);
+        dbw_hi k x x l d (le_trans (add d k) (succ d) x (add_le_add_l k one d hk) lt) lt))
+
+theorem dbw_stem (a r : DRect) (y z : Nat) (h : dwvSameOrGap a r)
+    (own : Eq DRect a r -> dbcBeyond zero y z (dTop r) (dBottom r)) :
+    dbcAvoids zero r (dwvLeg (dwvAtY a y) (dwvAtY a z)) :=
+  h (dbcAvoids zero r (dwvLeg (dwvAtY a y) (dwvAtY a z)))
+    (fun (e : Eq DRect a r) => dbw_y zero a a r y z (own e)) (dbw_gap zero holds_yes a r y z)
+
+# Only the three legs joining internal vertices need strict separation
+# at both ends. Use positional zip membership, not equality of vertices.
+theorem dbw_three (P : dcvLeg -> Prop) (a b c d e f : DPoint)
+    (bc : P (dwvLeg b c)) (cd : P (dwvLeg c d)) (de : P (dwvLeg d e)) :
+    dwvLegs P (dbcInner (dwvSix a b c d e f)) :=
+  let ts := dbcInner (dwvSix a b c d e f);
+  let z := nilL dcvLeg;
+  let t1 := consL dcvLeg (dwvLeg d e) z;
+  let t2 := consL dcvLeg (dwvLeg c d) t1;
+  have threeLegs : dcvEach dcvLeg P (dcvLegs ts) :=
+    dwv_each_cons dcvLeg P (dwvLeg b c) t2 bc (dwv_each_cons dcvLeg P (dwvLeg c d) t1 cd
+      (dwv_each_cons dcvLeg P (dwvLeg d e) z de (dwv_each_nil dcvLeg P)));
+  fun (u : dcvLeg) (m : dcvMatch DPoint DPoint ts (tailL DPoint ts) u) =>
+    threeLegs u (dcv_backward (dcv_zip_mem DPoint DPoint ts (tailL DPoint ts) u) m)
+
+theorem dbw_box (a b t r : DRect) (u v : Nat) (out : dwvOuter u v r)
+    (ha : dwvSameOrGap a r) (hb : dwvSameOrGap b r) (ht : dwvGap t r) :
+    dbcBoxOK six (dwvLeg (dwvAtY a (dTop a)) (dwvAtY a u)) (dwvLeg (dwvAtY b (dBottom b)) (dwvAtY b v))
+      (dbcInner (dwvPath a b t u v)) r :=
+  let lo := dTop r;
+  let hi := dBottom r;
+  have top : Lt u lo := @and_left (Lt u lo) (Lt hi v) out;
+  have bot : Lt hi v := @and_right (Lt u lo) (Lt hi v) out;
+  let start := dbcAvoids zero r (dwvLeg (dwvAtY a (dTop a)) (dwvAtY a u));
+  let stop := dbcAvoids zero r (dwvLeg (dwvAtY b (dBottom b)) (dwvAtY b v));
+  have first : start := dbw_stem a r (dTop a) u ha (fun (e : Eq DRect a r) => dbw_lo zero (dTop a) u lo hi
+    (le_of_eq (dTop a) lo (@eq_congr DRect Nat a r dTop e)) top);
+  have last : stop := dbw_stem b r (dBottom b) v hb (fun (e : Eq DRect b r) => dbw_hi zero (dBottom b) v lo hi
+    (le_of_eq hi (dBottom b) (@eq_congr DRect Nat r b dBottom (@eq_symm DRect b r e))) bot);
+  and_intro (@or_inl (And start stop) (And (Eq Nat six two) (Or start stop)) (and_intro first last))
+    (dbw_three (dbcAvoids one r) (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
+        (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+      (dbw_y one a t r u u (dbw_lo one u u lo hi top top)) (dbw_gap one holds_yes t r u v ht)
+      (dbw_y one t b r v v (dbw_hi one v v lo hi bot bot)))
+
+theorem dbw_wire (g : DGraph) (safe : DReadSafe g) (i : Nat) (e : DEdge) (h : dcvGet DEdge (dEdges g) i e) :
+    dbcWireOK g (dWitness g) (dwvRoute g i e) :=
+  let s := dSource e;
+  let d := dTarget e;
+  let a := dwvNode g s;
+  let b := dwvNode g d;
+  let t := dwvLabel g i e;
+  let u := dwvUpper (dwvM g) i;
+  let v := dwvLower (dwvFloor g) i;
+  let style := dStyleOf e;
+  let boxes := dbcBoxOK six (dwvLeg (dwvAtY a (dTop a)) (dwvAtY a u))
+    (dwvLeg (dwvAtY b (dBottom b)) (dwvAtY b v)) (dbcInner (dwvPath a b t u v));
+  dwv_endpoints g safe i e h (dbcWireOK g (dWitness g) (dwvRoute g i e))
+    (fun (hs : Lt s (dwvN g)) (hd : Lt d (dwvN g)) =>
+      and_intro (and_intro
+        (dbw_normal g s hs (dbcStart style) (dTop a) u (dbw_up g i a (dwv_band g s a (dwv_node g s hs)) style))
+        (dbw_normal g d hd (dbcEnd style six) (dBottom b) v (dbw_down g i b (dwv_band g d b (dwv_node g d hd)) style)))
+        (dwv_each_box g boxes (fun (j : Nat) (hj : Lt j (dwvN g)) =>
+          let r := dwvNode g j;
+          dbw_box a b t r u v (dwv_outer g i j r (dwv_node g j hj))
+            (dwv_node_cases g s j hs hj) (dwv_node_cases g d j hd hj) (dwv_gap_right r t (dwv_right g j i e hj h)))))
+
+theorem d_witness_boundary_clear (g : DGraph) (safe : DReadSafe g) : DBoundaryClear g (dWitness g) :=
+  dwv_aligned DEdge DWire (dwvWire g (dwvBoxes g)) (dEdges g) (dbcWireOK g (dWitness g)) (dbw_wire g safe)

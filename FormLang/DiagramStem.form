@@ -1,0 +1,120 @@
+import DiagramCheck
+
+# Compare the intervals on one axis only when all four endpoints lie on
+# one line. A strict common extent rules out a mere touch (and a zero
+# length leg) without any sampling. This is max(lows) < min(highs).
+def dstLow (f : DPoint -> Nat) (s : dcvLeg) : Nat := nmin (f (dcvA s)) (f (dcvB s))
+def dstHigh (f : DPoint -> Nat) (s : dcvLeg) : Nat := natMax (f (dcvA s)) (f (dcvB s))
+def dstExtent (f : DPoint -> Nat) (s t : dcvLeg) : Prop :=
+  Lt (natMax (dstLow f s) (dstLow f t)) (nmin (dstHigh f s) (dstHigh f t))
+def dstParallel (k : DPoint -> Nat) (s t : dcvLeg) : Prop :=
+  And (Eq Nat (k (dcvA s)) (k (dcvB s))) (Eq Nat (k (dcvA t)) (k (dcvB t)))
+def dstAlong (k f : DPoint -> Nat) (s t : dcvLeg) : Prop :=
+  And (Eq Nat (k (dcvA s)) (k (dcvA t))) (And (dstParallel k s t) (dstExtent f s t))
+def dstShared (s t : dcvLeg) : Prop := Or (dstAlong dY dX s t) (dstAlong dX dY s t)
+
+# Use the same endpoints as dcvWireOK. DValid supplies incidence and
+# DSimple rules out later returns to an endpoint. Here an overlap must
+# come from both starts at the same initial point, or both ends at the
+# same final point. Nobody can borrow another wire's stem in reverse.
+def dstFirst (xs : List DPoint) : DPoint := dGet DPoint dOrigin xs zero
+def dstLast (xs : List DPoint) : DPoint := dGet DPoint dOrigin xs (pred (length DPoint xs))
+def dstSameEnd (p q x y : DPoint) : Prop :=
+  And (Eq DPoint p q) (And (Eq DPoint p x) (Eq DPoint q y))
+def dstIncident (xs ys : List DPoint) (s t : dcvLeg) : Prop :=
+  Or (dstSameEnd (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys))
+     (dstSameEnd (dcvB s) (dcvB t) (dstLast xs) (dstLast ys))
+def dstRule (xs ys : List DPoint) (s t : dcvLeg) : Prop := dstShared s t -> dstIncident xs ys s t
+def dstPaths (xs ys : List DPoint) : Prop :=
+  dcvAligned DPoint DPoint (fun (s : dcvLeg) =>
+    dcvAligned DPoint DPoint (dstRule xs ys s) ys (tailL DPoint ys)) xs (tailL DPoint xs)
+def dstWires (a b : DWire) : Prop := dstPaths (dPath a) (dPath b)
+def DStemsClear (p : DPlan) : Prop := dcvOrdered DWire dstWires (dWires p)
+
+# Delay the interval arithmetic until the lines agree. Even on a strict
+# evaluator the endpoint lookups run only on a positive overlap.
+def dstAnd (b : Bit) (k : Unit -> Bit) : Bit := pick (Unit -> Bit) b k (fun (z : Unit) => no) unit
+def dstWhen (b : Bit) (k : Unit -> Bit) : Bit := pick (Unit -> Bit) b k (fun (z : Unit) => yes) unit
+def dstAlongB (k f : DPoint -> Nat) (s t : dcvLeg) : Bit :=
+  let a := k (dcvA s);
+  let b := k (dcvA t);
+  dstAnd (beq a b) (fun (z : Unit) =>
+    dstAnd (andB (beq a (k (dcvB s))) (beq b (k (dcvB t)))) (fun (w : Unit) =>
+      leb (succ (natMax (dstLow f s) (dstLow f t))) (nmin (dstHigh f s) (dstHigh f t))))
+def dstPointB (a b : DPoint) : Bit := andB (beq (dX a) (dX b)) (beq (dY a) (dY b))
+def dstSameEndB (p q x y : DPoint) : Bit :=
+  andB (dstPointB p q) (andB (dstPointB p x) (dstPointB q y))
+def dstRuleB (xs ys : List DPoint) (s t : dcvLeg) : Bit :=
+  dstWhen (orB (dstAlongB dY dX s t) (dstAlongB dX dY s t)) (fun (z : Unit) =>
+    orB (dstSameEndB (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys))
+        (dstSameEndB (dcvB s) (dcvB t) (dstLast xs) (dstLast ys)))
+def dstWiresB (a b : DWire) : Bit :=
+  let xs := dPath a;
+  let ys := dPath b;
+  let ts := dcvLegs ys;
+  all dcvLeg (fun (s : dcvLeg) => all dcvLeg (dstRuleB xs ys s) ts) (dcvLegs xs)
+def dStemsClear (p : DPlan) : Bit := dcvPairs DWire dstWiresB (dWires p)
+
+theorem dst_and {P Q : Prop} (b : Bit) (k : Unit -> Bit)
+    (h : Iff (Holds b) P) (j : Iff (Holds (k unit)) Q) : Iff (Holds (dstAnd b k)) (And P Q) :=
+  have e : Eq Bit (andB b (k unit)) (dstAnd b k) :=
+    bitInd (fun (a : Bit) => Eq Bit (andB a (k unit)) (dstAnd a k)) (eq_refl (k unit)) (eq_refl no) b;
+  e (fun (a : Bit) => Iff (Holds a) (And P Q)) (dcv_and h j)
+
+theorem dst_when {P Q : Prop} (b : Bit) (k : Unit -> Bit)
+    (h : Iff (Holds b) P) (j : Iff (Holds (k unit)) Q) : Iff (Holds (dstWhen b k)) (P -> Q) :=
+  let R := Holds (dstWhen b k);
+  let Y := Unit -> Bit;
+  let skip := fun (z : Unit) => yes;
+  iff_intro R (P -> Q)
+    (fun (r : R) (p : P) => dcv_forward j
+      (pick_t Y b k skip (dcv_backward h p) (fun (f : Y) => Holds (f unit)) r))
+    (fun (f : P -> Q) => bit_cases b R
+      (fun (v : Holds b) => @eq_symm Y (pick Y b k skip) k (pick_t Y b k skip v)
+        (fun (u : Y) => Holds (u unit)) (dcv_backward j (f (dcv_forward h v))))
+      (fun (v : Same b no) => @eq_symm Y (pick Y b k skip) skip (pick_f Y b k skip v)
+        (fun (u : Y) => Holds (u unit)) holds_yes))
+
+theorem dst_along (k f : DPoint -> Nat) (s t : dcvLeg) : Iff (Holds (dstAlongB k f s t)) (dstAlong k f s t) :=
+  let a := k (dcvA s);
+  let b := k (dcvA t);
+  let lines := andB (beq a (k (dcvB s))) (beq b (k (dcvB t)));
+  let lo := natMax (dstLow f s) (dstLow f t);
+  let hi := nmin (dstHigh f s) (dstHigh f t);
+  let test := fun (w : Unit) => leb (succ lo) hi;
+  dst_and (beq a b) (fun (z : Unit) => dstAnd lines test) (dcv_eq a b)
+    (dst_and lines test (dcv_and (dcv_eq a (k (dcvB s))) (dcv_eq b (k (dcvB t)))) (dcv_lt lo hi))
+
+theorem dst_point : forall (a b : DPoint), Iff (Holds (dstPointB a b)) (Eq DPoint a b) :=
+  let P := fun (a b : DPoint) => Iff (Holds (dstPointB a b)) (Eq DPoint a b);
+  dPointInd (fun (a : DPoint) => forall (b : DPoint), P a b)
+    (fun (x y : Nat) => dPointInd (P (dPoint x y)) (fun (u v : Nat) =>
+      let E := Eq DPoint (dPoint x y) (dPoint u v);
+      let F := And (Eq Nat x u) (Eq Nat y v);
+      dcv_trans (dcv_and (dcv_eq x u) (dcv_eq y v)) (iff_intro F E
+        (fun (h : F) => h E (fun (hx : Eq Nat x u) (hy : Eq Nat y v) =>
+          hx (fun (a : Nat) => Eq DPoint (dPoint x y) (dPoint a v))
+            (hy (fun (b : Nat) => Eq DPoint (dPoint x y) (dPoint x b)) (eq_refl (dPoint x y)))))
+        (fun (h : E) => and_intro (eq_congr dX h) (eq_congr dY h)))))
+
+theorem dst_same_end (p q x y : DPoint) : Iff (Holds (dstSameEndB p q x y)) (dstSameEnd p q x y) :=
+  dcv_and (dst_point p q) (dcv_and (dst_point p x) (dst_point q y))
+
+theorem dst_rule (xs ys : List DPoint) (s t : dcvLeg) : Iff (Holds (dstRuleB xs ys s t)) (dstRule xs ys s t) :=
+  let start := dstSameEndB (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys);
+  let end := dstSameEndB (dcvB s) (dcvB t) (dstLast xs) (dstLast ys);
+  dst_when (orB (dstAlongB dY dX s t) (dstAlongB dX dY s t)) (fun (z : Unit) => orB start end)
+    (dcv_or (dst_along dY dX s t) (dst_along dX dY s t))
+    (dcv_or (dst_same_end (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys))
+            (dst_same_end (dcvB s) (dcvB t) (dstLast xs) (dstLast ys)))
+
+theorem dst_wires (a b : DWire) : Iff (Holds (dstWiresB a b)) (dstWires a b) :=
+  let xs := dPath a;
+  let ys := dPath b;
+  dcv_aligned DPoint DPoint (fun (s : dcvLeg) => all dcvLeg (dstRuleB xs ys s) (dcvLegs ys))
+    (fun (s : dcvLeg) => dcvAligned DPoint DPoint (dstRule xs ys s) ys (tailL DPoint ys))
+    (fun (s : dcvLeg) => dcv_aligned DPoint DPoint (dstRuleB xs ys s) (dstRule xs ys s)
+      (dst_rule xs ys s) ys (tailL DPoint ys)) xs (tailL DPoint xs)
+
+theorem d_stems_clear_iff (p : DPlan) : Iff (Holds (dStemsClear p)) (DStemsClear p) :=
+  dcv_pairs DWire dstWiresB dstWires dst_wires (dWires p)

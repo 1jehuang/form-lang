@@ -1,0 +1,117 @@
+import DiagramCheck
+
+# Extra visibility constraints on the final centerlines. DValid supplies
+# axis alignment, exact envelopes and incidence of every nonempty caption.
+# Unlike dcvOutside, both endpoints must be STRICTLY on the same side:
+# the whole leg then misses the closed rectangle by at least one grid unit.
+def dccOutside (a b lo hi : Nat) : Bit :=
+  orB (andB (leb (succ a) lo) (leb (succ b) lo))
+      (andB (leb (succ hi) a) (leb (succ hi) b))
+
+def dccMiss (r : DRect) (u : dcvLeg) : Bit :=
+  orB (dccOutside (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+      (dccOutside (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+# A host leg must be centered and extend three units (enough for the
+# 2.8-unit marker) past BOTH ends. Test addition, not truncated subtraction.
+def dccThrough (a b mid x y lo hi : Nat) : Bit :=
+  andB (andB (beq a mid) (beq b mid))
+    (orB (andB (leb (add x three) lo) (leb (add hi three) y))
+         (andB (leb (add y three) lo) (leb (add hi three) x)))
+
+def dccOwnLeg (r : DRect) (u : dcvLeg) : Bit :=
+  let x := dX (dcvA u);
+  let y := dY (dcvA u);
+  let s := dX (dcvB u);
+  let t := dY (dcvB u);
+  orB (dccMiss r u)
+    (orB (dccThrough x s (dCX r) y t (dTop r) (dBottom r))
+         (dccThrough y t (dCY r) x s (dLeft r) (dRight r)))
+
+# Protect a's tag against b's entire polyline. Only a's caption controls
+# the exemption: an unlabelled b must still avoid every other caption.
+def dccGuard (f : DRect -> dcvLeg -> Bit) (a b : dcvRoute) : Bit :=
+  orB (dNull Nat (dCaption (dcvE a)))
+      (all dcvLeg (f (dTag (dcvW a))) (dcvLegs (dPath (dcvW b))))
+
+def dccOwn (a : dcvRoute) : Bit := dccGuard dccOwnLeg a a
+def dccPair (a b : dcvRoute) : Bit := andB (dccGuard dccMiss a b) (dccGuard dccMiss b a)
+
+def dCaptionClear (g : DGraph) (p : DPlan) : Bit :=
+  let zs := dcvZip DEdge DWire (dEdges g) (dWires p);
+  andB (all dcvRoute dccOwn zs) (dcvPairs dcvRoute dccPair zs)
+
+# Quantify over actual consecutive vertices and over distinct edge
+# positions, including repeated values. Neither relation uses scan output.
+def dccOutsideOK (a b lo hi : Nat) : Prop :=
+  Or (And (Lt a lo) (Lt b lo)) (And (Lt hi a) (Lt hi b))
+
+def dccMissOK (r : DRect) (u : dcvLeg) : Prop :=
+  Or (dccOutsideOK (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+     (dccOutsideOK (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+def dccThroughOK (a b mid x y lo hi : Nat) : Prop :=
+  And (And (Eq Nat a mid) (Eq Nat b mid))
+    (Or (And (Le (add x three) lo) (Le (add hi three) y))
+        (And (Le (add y three) lo) (Le (add hi three) x)))
+
+def dccCentered (r : DRect) (u : dcvLeg) : Prop :=
+  let x := dX (dcvA u);
+  let y := dY (dcvA u);
+  let s := dX (dcvB u);
+  let t := dY (dcvB u);
+  Or (dccThroughOK x s (dCX r) y t (dTop r) (dBottom r))
+     (dccThroughOK y t (dCY r) x s (dLeft r) (dRight r))
+
+def dccOwnLegOK (r : DRect) (u : dcvLeg) : Prop := Or (dccMissOK r u) (dccCentered r u)
+
+def dccGuardOK (P : DRect -> dcvLeg -> Prop) (a b : dcvRoute) : Prop :=
+  let ts := dPath (dcvW b);
+  Or (Eq DText (dCaption (dcvE a)) dEmpty)
+     (dcvAligned DPoint DPoint (P (dTag (dcvW a))) ts (tailL DPoint ts))
+
+def dccOwnOK (a : dcvRoute) : Prop := dccGuardOK dccOwnLegOK a a
+def dccPairOK (a b : dcvRoute) : Prop := And (dccGuardOK dccMissOK a b) (dccGuardOK dccMissOK b a)
+
+def DCaptionClear (g : DGraph) (p : DPlan) : Prop :=
+  And (dcvAligned DEdge DWire dccOwnOK (dEdges g) (dWires p))
+      (dcvOrderedAligned DEdge DWire dccPairOK (dEdges g) (dWires p))
+
+theorem dcc_outside (a b lo hi : Nat) : Iff (Holds (dccOutside a b lo hi)) (dccOutsideOK a b lo hi) :=
+  dcv_or (dcv_and (dcv_lt a lo) (dcv_lt b lo)) (dcv_and (dcv_lt hi a) (dcv_lt hi b))
+
+theorem dcc_miss (r : DRect) (u : dcvLeg) : Iff (Holds (dccMiss r u)) (dccMissOK r u) :=
+  dcv_or (dcc_outside (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+         (dcc_outside (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+theorem dcc_through (a b mid x y lo hi : Nat) :
+    Iff (Holds (dccThrough a b mid x y lo hi)) (dccThroughOK a b mid x y lo hi) :=
+  dcv_and (dcv_and (dcv_eq a mid) (dcv_eq b mid))
+    (dcv_or (dcv_and (dcv_le (add x three) lo) (dcv_le (add hi three) y))
+            (dcv_and (dcv_le (add y three) lo) (dcv_le (add hi three) x)))
+
+theorem dcc_own_leg (r : DRect) (u : dcvLeg) : Iff (Holds (dccOwnLeg r u)) (dccOwnLegOK r u) :=
+  let x := dX (dcvA u);
+  let y := dY (dcvA u);
+  let s := dX (dcvB u);
+  let t := dY (dcvB u);
+  dcv_or (dcc_miss r u)
+    (dcv_or (dcc_through x s (dCX r) y t (dTop r) (dBottom r))
+            (dcc_through y t (dCY r) x s (dLeft r) (dRight r)))
+
+theorem dcc_guard (f : DRect -> dcvLeg -> Bit) (P : DRect -> dcvLeg -> Prop)
+    (h : forall (r : DRect) (u : dcvLeg), Iff (Holds (f r u)) (P r u)) (a b : dcvRoute) :
+    Iff (Holds (dccGuard f a b)) (dccGuardOK P a b) :=
+  let r := dTag (dcvW a);
+  let ts := dPath (dcvW b);
+  dcv_or (dcv_empty (dCaption (dcvE a))) (dcv_aligned DPoint DPoint (f r) (P r) (h r) ts (tailL DPoint ts))
+
+theorem dcc_own (a : dcvRoute) : Iff (Holds (dccOwn a)) (dccOwnOK a) :=
+  dcc_guard dccOwnLeg dccOwnLegOK dcc_own_leg a a
+
+theorem dcc_pair (a b : dcvRoute) : Iff (Holds (dccPair a b)) (dccPairOK a b) :=
+  dcv_and (dcc_guard dccMiss dccMissOK dcc_miss a b) (dcc_guard dccMiss dccMissOK dcc_miss b a)
+
+theorem d_caption_clear_iff (g : DGraph) (p : DPlan) : Iff (Holds (dCaptionClear g p)) (DCaptionClear g p) :=
+  dcv_and (dcv_aligned DEdge DWire dccOwn dccOwnOK dcc_own (dEdges g) (dWires p))
+          (dcv_pairs_aligned DEdge DWire dccPair dccPairOK dcc_pair (dEdges g) (dWires p))
