@@ -1,0 +1,309 @@
+# Port of FormLang/Stage1/Scan.lean ScanInv / scan_step / scan_spec: the
+# stackless decoder s1Scan, run on fsSer s at P (r1), ends with r1 past the
+# encoding and r2 = ilen (compile s), memory untouched, registers above 6
+# untouched. Measure: words of the pending forest (runs_loop needs a unit
+# decrease, so the loop invariant carries Le words n).
+# Instance: s1_ex_scan runs the decoder on a concrete program.
+import S1Prog
+
+def s1Yes : Holds yes := fun (P : Bit -> Prop) (p : P yes) => p
+def s1SerL : List Stmt -> NList := lrec Stmt (fun (l : List Stmt) => NList) nil (fun (s : Stmt) (ts : List Stmt) (r : NList) => kaApp (fsSer s) r)
+def s1OutL : List Stmt -> Nat := lrec Stmt (fun (l : List Stmt) => Nat) zero (fun (s : Stmt) (ts : List Stmt) (r : Nat) => add (ilen (compile s)) r)
+
+theorem s1_runs_mono {s : Stmt} {st : MSt} {Q Q2 : MSt -> Prop} (h : Runs s st Q) (f : forall (m : MSt), Q m -> Q2 m) : Runs s st Q2 :=
+  h (Runs s st Q2) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval s st m c) (Q m))) =>
+    x (Runs s st Q2) (fun (c : Cost) (y : And (Eval s st m c) (Q m)) =>
+      y (Runs s st Q2) (fun (e : Eval s st m c) (q : Q m) =>
+        @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval s st st2 c2) (Q2 st2))) m
+          (@ex_intro Cost (fun (c2 : Cost) => And (Eval s st m c2) (Q2 m)) c (@and_intro (Eval s st m c) (Q2 m) e (f m q))))))
+
+# Registers above 6: r = succ^7 j, so upd at 1..6 reduces away.
+theorem s1_lvl (Q : Nat -> Prop) (n : Nat) (h : forall (r : Nat), Holds (leb n r) -> Q (succ r)) : forall (r : Nat), Holds (leb (succ n) r) -> Q r :=
+  natInd (fun (r : Nat) => Holds (leb (succ n) r) -> Q r) (fun (l : Holds no) => holds_no l (Q zero))
+    (fun (r : Nat) (u : Holds (leb (succ n) r) -> Q r) (l : Holds (leb n r)) => h r l)
+theorem s1_gt6 (P : Nat -> Prop) (h : forall (j : Nat), P (add j seven)) : forall (r : Nat), Lt six r -> P r :=
+  s1_lvl (fun (r : Nat) => P r) six (s1_lvl (fun (r : Nat) => P (add r one)) five (s1_lvl (fun (r : Nat) => P (add r two)) four
+    (s1_lvl (fun (r : Nat) => P (add r three)) three (s1_lvl (fun (r : Nat) => P (add r four)) two (s1_lvl (fun (r : Nat) => P (add r five)) one
+      (s1_lvl (fun (r : Nat) => P (add r six)) zero (fun (r : Nat) (l : Holds (leb zero r)) => h r)))))))
+
+# Arithmetic.
+theorem s1_ar2 (p o : Nat) : Eq Nat (add (add p two) o) (add two (add p o)) :=
+  @eq_trans Nat (add (add p two) o) (add p (add two o)) (add two (add p o)) (add_assoc p two o)
+    (@eq_trans Nat (add p (add two o)) (add p (add o two)) (add two (add p o)) (@eq_congr Nat Nat (add two o) (add o two) (add p) (add_comm two o)) (add_comm (add p o) two))
+theorem s1_ar2b (p x : Nat) : Eq Nat (add p (add two x)) (add two (add p x)) :=
+  @eq_trans Nat (add p (add two x)) (add p (add x two)) (add two (add p x)) (@eq_congr Nat Nat (add two x) (add x two) (add p) (add_comm two x)) (add_comm (add p x) two)
+theorem s1_ar3 (p q o : Nat) : Eq Nat (add (add (add q two) p) o) (add two (add p (add q o))) :=
+  @eq_trans Nat (add (add (add q two) p) o) (add (add p (add q two)) o) (add two (add p (add q o)))
+    (@eq_congr Nat Nat (add (add q two) p) (add p (add q two)) (fun (z : Nat) => add z o) (add_comm (add q two) p))
+    (@eq_trans Nat (add (add p (add q two)) o) (add p (add (add q two) o)) (add two (add p (add q o))) (add_assoc p (add q two) o)
+      (@eq_trans Nat (add p (add (add q two) o)) (add p (add two (add q o))) (add two (add p (add q o)))
+        (@eq_congr Nat Nat (add (add q two) o) (add two (add q o)) (add p) (s1_ar2 q o)) (s1_ar2b p (add q o))))
+theorem s1_dbl (k : Nat) : Eq Nat (add (succ k) (succ k)) (succ (succ (add k k))) := @eq_congr Nat Nat (add (succ k) k) (succ (add k k)) succ (succ_add k k)
+def s1Q4 : Nat -> Nat := fun (n : Nat) => add (add n n) (add n n)
+theorem s1_rep4 : forall (n : Nat), Eq Nat (fsRep4 n) (s1Q4 n) :=
+  natInd (fun (n : Nat) => Eq Nat (fsRep4 n) (s1Q4 n)) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (fsRep4 n) (s1Q4 n)) =>
+      @eq_trans Nat (fsS4 (fsRep4 n)) (fsS4 (s1Q4 n)) (s1Q4 (succ n)) (@eq_congr Nat Nat (fsRep4 n) (s1Q4 n) fsS4 ih)
+        (@eq_symm Nat (s1Q4 (succ n)) (fsS4 (s1Q4 n))
+          (@eq_trans Nat (s1Q4 (succ n)) (add (succ (succ (add n n))) (succ (succ (add n n)))) (fsS4 (s1Q4 n))
+            (@eq_congr Nat Nat (add (succ n) (succ n)) (succ (succ (add n n))) (fun (z : Nat) => add z z) (s1_dbl n))
+            (@eq_trans Nat (add (succ (succ (add n n))) (succ (succ (add n n)))) (succ (succ (add (succ (add n n)) (succ (add n n))))) (fsS4 (s1Q4 n))
+              (s1_dbl (succ (add n n))) (@eq_congr Nat Nat (add (succ (add n n)) (succ (add n n))) (succ (succ (s1Q4 n))) (fun (z : Nat) => succ (succ z)) (s1_dbl (add n n)))))))
+theorem s1_le_pred (a : Nat) : forall (n : Nat), Le (succ a) n -> Le a (pred n) :=
+  natInd (fun (n : Nat) => Le (succ a) n -> Le a (pred n)) (fun (l : Holds no) => holds_no l (Le a (pred zero)))
+    (fun (n : Nat) (u : Le (succ a) n -> Le a (pred n)) (l : Le a n) => l)
+theorem s1_ser_pos : forall (s : Stmt) (y : NList), Lt zero (fsLen (kaApp (fsSer s) y)) :=
+  stmtInd (fun (s : Stmt) => forall (y : NList), Lt zero (fsLen (kaApp (fsSer s) y)))
+    (fun (b : Basic) (y : NList) => s1Yes) (fun (a c : Stmt) (ha : forall (y : NList), Lt zero (fsLen (kaApp (fsSer a) y))) (hc : forall (y : NList), Lt zero (fsLen (kaApp (fsSer c) y))) (y : NList) => s1Yes)
+    (fun (r : Nat) (a c : Stmt) (ha : forall (y : NList), Lt zero (fsLen (kaApp (fsSer a) y))) (hc : forall (y : NList), Lt zero (fsLen (kaApp (fsSer c) y))) (y : NList) => s1Yes)
+    (fun (r : Nat) (a : Stmt) (ha : forall (y : NList), Lt zero (fsLen (kaApp (fsSer a) y))) (y : NList) => s1Yes)
+    (fun (D : IList) (y : NList) => s1Yes)
+
+# ScanInv (Lean): a forest ts remains; pe / ne are the final P / N.
+def S1SIK : Nat -> Nat -> Heap -> Heap -> MSt -> List Stmt -> Prop -> Prop := fun (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (ts : List Stmt) (R : Prop) =>
+  fmAt (smem st) (sregs st one) (s1SerL ts) -> Eq Nat (sregs st three) (length Stmt ts) -> Eq Nat (add (sregs st one) (fsLen (s1SerL ts))) pe ->
+  Eq Nat (add (sregs st two) (s1OutL ts)) ne -> Eq Heap (smem st) m0 -> (forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) -> R
+def S1SIT : Nat -> Nat -> Heap -> Heap -> MSt -> List Stmt -> Prop := fun (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (ts : List Stmt) =>
+  forall (R : Prop), S1SIK pe ne m0 R0 st ts R -> R
+theorem s1_si_mk {pe ne : Nat} {m0 R0 : Heap} {st : MSt} {ts : List Stmt} (ha : fmAt (smem st) (sregs st one) (s1SerL ts)) (hC : Eq Nat (sregs st three) (length Stmt ts))
+    (hp : Eq Nat (add (sregs st one) (fsLen (s1SerL ts))) pe) (hn : Eq Nat (add (sregs st two) (s1OutL ts)) ne) (hm : Eq Heap (smem st) m0)
+    (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) : S1SIT pe ne m0 R0 st ts :=
+  fun (R : Prop) (k : S1SIK pe ne m0 R0 st ts R) => k ha hC hp hn hm hR
+theorem s1_si_at {pe ne : Nat} {m0 R0 : Heap} {st : MSt} {ts : List Stmt} (hi : S1SIT pe ne m0 R0 st ts) : fmAt (smem st) (sregs st one) (s1SerL ts) :=
+  hi (fmAt (smem st) (sregs st one) (s1SerL ts)) (fun (ha : fmAt (smem st) (sregs st one) (s1SerL ts)) (hC : Eq Nat (sregs st three) (length Stmt ts))
+    (hp : Eq Nat (add (sregs st one) (fsLen (s1SerL ts))) pe) (hn : Eq Nat (add (sregs st two) (s1OutL ts)) ne) (hm : Eq Heap (smem st) m0)
+    (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) => ha)
+def S1Q : Nat -> Nat -> Heap -> Heap -> Nat -> MSt -> Prop := fun (pe ne : Nat) (m0 R0 : Heap) (L : Nat) (st : MSt) =>
+  Ex (List Stmt) (fun (ts : List Stmt) => And (Lt (fsLen (s1SerL ts)) L) (S1SIT pe ne m0 R0 st ts))
+
+# One generic step: the head s is replaced by HEAD (consumed, succ d words)
+# and the subtrees ts2; N grows by dN.
+theorem s1_scan_gen {pe ne : Nat} {m0 R0 : Heap} {st st2 : MSt} {s : Stmt} {rest ts2 : List Stmt} (HEAD : NList) (d dN : Nat)
+    (hi : S1SIT pe ne m0 R0 st (consL Stmt s rest))
+    (e1 : Eq Nat (sregs st2 one) (add (sregs st one) (succ d))) (e2 : Eq Nat (sregs st2 two) (add (sregs st two) dN))
+    (e3 : Eq Nat (sregs st three) (length Stmt (consL Stmt s rest)) -> Eq Nat (sregs st2 three) (length Stmt ts2))
+    (em : Eq Heap (smem st2) (smem st)) (ef : forall (r : Nat), Lt six r -> Eq Nat (sregs st2 r) (sregs st r))
+    (eH : Eq Nat (fsLen HEAD) (succ d)) (eS : Eq NList (kaApp (fsSer s) (s1SerL rest)) (kaApp HEAD (s1SerL ts2)))
+    (eO : Eq Nat (s1OutL (consL Stmt s rest)) (add dN (s1OutL ts2))) : S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt s rest))) st2 :=
+  hi (S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt s rest))) st2)
+    (fun (ha : fmAt (smem st) (sregs st one) (s1SerL (consL Stmt s rest))) (hC : Eq Nat (sregs st three) (length Stmt (consL Stmt s rest)))
+      (hp : Eq Nat (add (sregs st one) (fsLen (s1SerL (consL Stmt s rest)))) pe) (hn : Eq Nat (add (sregs st two) (s1OutL (consL Stmt s rest))) ne)
+      (hm : Eq Heap (smem st) m0) (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) =>
+      @ex_intro (List Stmt) (fun (ts : List Stmt) => And (Lt (fsLen (s1SerL ts)) (fsLen (s1SerL (consL Stmt s rest)))) (S1SIT pe ne m0 R0 st2 ts)) ts2
+        (@and_intro (Lt (fsLen (s1SerL ts2)) (fsLen (s1SerL (consL Stmt s rest)))) (S1SIT pe ne m0 R0 st2 ts2)
+          (@eq_subst Nat (add (succ d) (fsLen (s1SerL ts2))) (fsLen (s1SerL (consL Stmt s rest))) (fun (z : Nat) => Lt (fsLen (s1SerL ts2)) z)
+            (@eq_symm Nat (fsLen (s1SerL (consL Stmt s rest))) (add (succ d) (fsLen (s1SerL ts2)))
+              (@eq_trans Nat (fsLen (kaApp (fsSer s) (s1SerL rest))) (fsLen (kaApp HEAD (s1SerL ts2))) (add (succ d) (fsLen (s1SerL ts2)))
+                (@eq_congr NList Nat (kaApp (fsSer s) (s1SerL rest)) (kaApp HEAD (s1SerL ts2)) fsLen eS)
+                (@eq_trans Nat (fsLen (kaApp HEAD (s1SerL ts2))) (add (fsLen HEAD) (fsLen (s1SerL ts2))) (add (succ d) (fsLen (s1SerL ts2)))
+                  (fm_len_app HEAD (s1SerL ts2)) (@eq_congr Nat Nat (fsLen HEAD) (succ d) (fun (z : Nat) => add z (fsLen (s1SerL ts2))) eH))))
+            (@eq_subst Nat (add (fsLen (s1SerL ts2)) (succ d)) (add (succ d) (fsLen (s1SerL ts2))) (fun (z : Nat) => Lt (fsLen (s1SerL ts2)) z)
+              (add_comm (fsLen (s1SerL ts2)) (succ d)) (fm_lt_add_succ (fsLen (s1SerL ts2)) d)))
+          (@s1_si_mk pe ne m0 R0 st2 ts2
+            (s1_at_eq em (sregs st2 one) (s1SerL ts2)
+              (fm_at_shift (smem st) (add (sregs st one) (fsLen HEAD)) (sregs st2 one) (s1SerL ts2)
+                (@eq_trans Nat (add (sregs st one) (fsLen HEAD)) (add (sregs st one) (succ d)) (sregs st2 one)
+                  (@eq_congr Nat Nat (fsLen HEAD) (succ d) (add (sregs st one)) eH) (@eq_symm Nat (sregs st2 one) (add (sregs st one) (succ d)) e1))
+                (s1_at_split HEAD (smem st) (sregs st one) (s1SerL ts2)
+                  (@eq_subst NList (kaApp (fsSer s) (s1SerL rest)) (kaApp HEAD (s1SerL ts2)) (fun (z : NList) => fmAt (smem st) (sregs st one) z) eS ha)
+                  (fmAt (smem st) (add (sregs st one) (fsLen HEAD)) (s1SerL ts2))
+                  (fun (u : fmAt (smem st) (sregs st one) HEAD) (v : fmAt (smem st) (add (sregs st one) (fsLen HEAD)) (s1SerL ts2)) => v))))
+            (e3 hC)
+            (@eq_trans Nat (add (sregs st2 one) (fsLen (s1SerL ts2))) (add (add (sregs st one) (succ d)) (fsLen (s1SerL ts2))) pe
+              (@eq_congr Nat Nat (sregs st2 one) (add (sregs st one) (succ d)) (fun (z : Nat) => add z (fsLen (s1SerL ts2))) e1)
+              (@eq_trans Nat (add (add (sregs st one) (succ d)) (fsLen (s1SerL ts2))) (add (sregs st one) (add (succ d) (fsLen (s1SerL ts2)))) pe
+                (add_assoc (sregs st one) (succ d) (fsLen (s1SerL ts2)))
+                (@eq_trans Nat (add (sregs st one) (add (succ d) (fsLen (s1SerL ts2)))) (add (sregs st one) (fsLen (s1SerL (consL Stmt s rest)))) pe
+                  (@eq_congr Nat Nat (add (succ d) (fsLen (s1SerL ts2))) (fsLen (s1SerL (consL Stmt s rest))) (add (sregs st one))
+                    (@eq_symm Nat (fsLen (kaApp (fsSer s) (s1SerL rest))) (add (succ d) (fsLen (s1SerL ts2)))
+                      (@eq_trans Nat (fsLen (kaApp (fsSer s) (s1SerL rest))) (fsLen (kaApp HEAD (s1SerL ts2))) (add (succ d) (fsLen (s1SerL ts2)))
+                        (@eq_congr NList Nat (kaApp (fsSer s) (s1SerL rest)) (kaApp HEAD (s1SerL ts2)) fsLen eS)
+                        (@eq_trans Nat (fsLen (kaApp HEAD (s1SerL ts2))) (add (fsLen HEAD) (fsLen (s1SerL ts2))) (add (succ d) (fsLen (s1SerL ts2)))
+                          (fm_len_app HEAD (s1SerL ts2)) (@eq_congr Nat Nat (fsLen HEAD) (succ d) (fun (z : Nat) => add z (fsLen (s1SerL ts2))) eH)))))
+                  hp)))
+            (@eq_trans Nat (add (sregs st2 two) (s1OutL ts2)) (add (add (sregs st two) dN) (s1OutL ts2)) ne
+              (@eq_congr Nat Nat (sregs st2 two) (add (sregs st two) dN) (fun (z : Nat) => add z (s1OutL ts2)) e2)
+              (@eq_trans Nat (add (add (sregs st two) dN) (s1OutL ts2)) (add (sregs st two) (add dN (s1OutL ts2))) ne
+                (add_assoc (sregs st two) dN (s1OutL ts2))
+                (@eq_trans Nat (add (sregs st two) (add dN (s1OutL ts2))) (add (sregs st two) (s1OutL (consL Stmt s rest))) ne
+                  (@eq_congr Nat Nat (add dN (s1OutL ts2)) (s1OutL (consL Stmt s rest)) (add (sregs st two)) (@eq_symm Nat (s1OutL (consL Stmt s rest)) (add dN (s1OutL ts2)) eO))
+                  hn)))
+            (@eq_trans Heap (smem st2) (smem st) m0 em hm)
+            (fun (r : Nat) (h : Lt six r) => @eq_trans Nat (sregs st2 r) (sregs st r) (R0 r) (ef r h) (hR r h)))))
+
+# The body after its first load, as a function of the loaded tag.
+def s1Snd : Stmt -> Stmt := stmtRec (fun (s : Stmt) => Stmt) (fun (b : Basic) => sbasic b) (fun (s t : Stmt) (a b : Stmt) => t)
+  (fun (r : Nat) (s t : Stmt) (a b : Stmt) => s) (fun (r : Nat) (s : Stmt) (a : Stmt) => s) (fun (D : IList) => sasm D)
+def s1G : MSt -> Nat -> MSt := fun (st : MSt) (t : Nat) => fmRun (s1Snd s1ScanBody) (mst (upd (sregs st) four t) (smem st))
+def S1StepC : Nat -> Nat -> Heap -> Heap -> MSt -> List Stmt -> Stmt -> Prop := fun (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (rest : List Stmt) (s : Stmt) =>
+  S1SIT pe ne m0 R0 st (consL Stmt s rest) -> Runs s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt s rest))))
+theorem s1_step_tag {pe ne : Nat} {m0 R0 : Heap} {st : MSt} {s : Stmt} {rest : List Stmt} (t : Nat) (h0 : Eq Nat (smem st (sregs st one)) t)
+    (q : S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt s rest))) (s1G st t)) : Runs s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt s rest)))) :=
+  @runs_lf s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt s rest)))) s1Yes
+    (@eq_subst Nat t (smem st (sregs st one)) (fun (z : Nat) => S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt s rest))) (s1G st z))
+      (@eq_symm Nat (smem st (sregs st one)) t h0) q)
+
+theorem s1_scan_cases (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (rest : List Stmt) : forall (s : Stmt), S1StepC pe ne m0 R0 st rest s :=
+  stmtInd (S1StepC pe ne m0 R0 st rest)
+    (fun (b : Basic) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sbasic b) rest)) =>
+      @s1_step_tag pe ne m0 R0 st (sbasic b) rest zero
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) zero) (fun (a : Eq Nat (smem st (sregs st one)) zero) (u : fmAt (smem st) (succ (sregs st one)) (kaApp (kaEnc (ib b)) (s1SerL rest))) => a))
+        (@s1_scan_gen pe ne m0 R0 st (s1G st zero) (sbasic b) rest rest (cons zero (kaApp (kaEnc (ib b)) nil)) four one hi
+          (eq_refl (add (sregs st one) five)) (eq_refl (add (sregs st two) one))
+          (fun (hC : Eq Nat (sregs st three) (length Stmt (consL Stmt (sbasic b) rest))) => @eq_congr Nat Nat (sregs st three) (length Stmt (consL Stmt (sbasic b) rest)) (fun (z : Nat) => natSub z one) hC)
+          (eq_refl (smem st)) (s1_gt6 (fun (r : Nat) => Eq Nat (sregs (s1G st zero) r) (sregs st r)) (fun (j : Nat) => eq_refl (sregs st (add j seven))))
+          (@eq_congr Nat Nat (fsLen (kaApp (kaEnc (ib b)) nil)) four succ (fs_enc4 (ib b) nil))
+          (@eq_symm NList (kaApp (cons zero (kaApp (kaEnc (ib b)) nil)) (s1SerL rest)) (kaApp (fsSer (sbasic b)) (s1SerL rest))
+            (@eq_congr NList NList (kaApp (kaApp (kaEnc (ib b)) nil) (s1SerL rest)) (kaApp (kaEnc (ib b)) (s1SerL rest)) (cons zero) (fs_app_assoc nil (s1SerL rest) (kaEnc (ib b)))))
+          (eq_refl (add one (s1OutL rest)))))
+    (fun (a c : Stmt) (ha : S1StepC pe ne m0 R0 st rest a) (hc : S1StepC pe ne m0 R0 st rest c) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sseq a c) rest)) =>
+      @s1_step_tag pe ne m0 R0 st (sseq a c) rest one
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) one) (fun (x : Eq Nat (smem st (sregs st one)) one) (u : fmAt (smem st) (succ (sregs st one)) (kaApp (kaApp (fsSer a) (fsSer c)) (s1SerL rest))) => x))
+        (@s1_scan_gen pe ne m0 R0 st (s1G st one) (sseq a c) rest (consL Stmt a (consL Stmt c rest)) (cons one nil) zero zero hi
+          (eq_refl (add (sregs st one) one)) (eq_refl (sregs st two))
+          (fun (hC : Eq Nat (sregs st three) (length Stmt (consL Stmt (sseq a c) rest))) => @eq_congr Nat Nat (sregs st three) (length Stmt (consL Stmt (sseq a c) rest)) (fun (z : Nat) => add z one) hC)
+          (eq_refl (smem st)) (s1_gt6 (fun (r : Nat) => Eq Nat (sregs (s1G st one) r) (sregs st r)) (fun (j : Nat) => eq_refl (sregs st (add j seven))))
+          (eq_refl one)
+          (@eq_congr NList NList (kaApp (kaApp (fsSer a) (fsSer c)) (s1SerL rest)) (kaApp (fsSer a) (kaApp (fsSer c) (s1SerL rest))) (cons one) (fs_app_assoc (fsSer c) (s1SerL rest) (fsSer a)))
+          (@eq_trans Nat (add (ilen (iapp (compile a) (compile c))) (s1OutL rest)) (add (add (ilen (compile a)) (ilen (compile c))) (s1OutL rest)) (add zero (add (ilen (compile a)) (add (ilen (compile c)) (s1OutL rest))))
+            (@eq_congr Nat Nat (ilen (iapp (compile a) (compile c))) (add (ilen (compile a)) (ilen (compile c))) (fun (z : Nat) => add z (s1OutL rest)) (ilen_app (compile c) (compile a)))
+            (@eq_trans Nat (add (add (ilen (compile a)) (ilen (compile c))) (s1OutL rest)) (add (ilen (compile a)) (add (ilen (compile c)) (s1OutL rest))) (add zero (add (ilen (compile a)) (add (ilen (compile c)) (s1OutL rest))))
+              (add_assoc (ilen (compile a)) (ilen (compile c)) (s1OutL rest))
+              (@eq_symm Nat (add zero (add (ilen (compile a)) (add (ilen (compile c)) (s1OutL rest)))) (add (ilen (compile a)) (add (ilen (compile c)) (s1OutL rest))) (zero_add (add (ilen (compile a)) (add (ilen (compile c)) (s1OutL rest)))))))))
+    (fun (r : Nat) (a c : Stmt) (ha : S1StepC pe ne m0 R0 st rest a) (hc : S1StepC pe ne m0 R0 st rest c) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sifz r a c) rest)) =>
+      @s1_step_tag pe ne m0 R0 st (sifz r a c) rest two
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) two) (fun (x : Eq Nat (smem st (sregs st one)) two) (u : fmAt (smem st) (succ (sregs st one)) (cons r (kaApp (kaApp (fsSer a) (fsSer c)) (s1SerL rest)))) => x))
+        (@s1_scan_gen pe ne m0 R0 st (s1G st two) (sifz r a c) rest (consL Stmt a (consL Stmt c rest)) (cons two (cons r nil)) one two hi
+          (eq_refl (add (sregs st one) two)) (eq_refl (add (sregs st two) two))
+          (fun (hC : Eq Nat (sregs st three) (length Stmt (consL Stmt (sifz r a c) rest))) => @eq_congr Nat Nat (sregs st three) (length Stmt (consL Stmt (sifz r a c) rest)) (fun (z : Nat) => add z one) hC)
+          (eq_refl (smem st)) (s1_gt6 (fun (j : Nat) => Eq Nat (sregs (s1G st two) j) (sregs st j)) (fun (j : Nat) => eq_refl (sregs st (add j seven))))
+          (eq_refl two)
+          (@eq_congr NList NList (kaApp (kaApp (fsSer a) (fsSer c)) (s1SerL rest)) (kaApp (fsSer a) (kaApp (fsSer c) (s1SerL rest))) (fun (z : NList) => cons two (cons r z)) (fs_app_assoc (fsSer c) (s1SerL rest) (fsSer a)))
+          (@eq_trans Nat (s1OutL (consL Stmt (sifz r a c) rest)) (add (add (add (ilen (compile c)) two) (ilen (compile a))) (s1OutL rest)) (add two (add (ilen (compile a)) (add (ilen (compile c)) (s1OutL rest))))
+            (@eq_congr Nat Nat (ilen (compile (sifz r a c))) (add (add (ilen (compile c)) two) (ilen (compile a))) (fun (z : Nat) => add z (s1OutL rest))
+              (@eq_trans Nat (ilen (compile (sifz r a c))) (add (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile c)) two)))) (compile c)) (one1 (jmp (ofNat (add (ilen (compile a)) one)))))) (ilen (compile a))) (add (add (ilen (compile c)) two) (ilen (compile a)))
+                (ilen_app (compile a) (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile c)) two)))) (compile c)) (one1 (jmp (ofNat (add (ilen (compile a)) one))))))
+                (@eq_congr Nat Nat (ilen (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile c)) two)))) (compile c)) (one1 (jmp (ofNat (add (ilen (compile a)) one)))))) (add (ilen (compile c)) two) (fun (z : Nat) => add z (ilen (compile a)))
+                  (len3 (bz r (ofNat (add (ilen (compile c)) two))) (jmp (ofNat (add (ilen (compile a)) one))) (compile c)))))
+            (s1_ar3 (ilen (compile a)) (ilen (compile c)) (s1OutL rest)))))
+    (fun (r : Nat) (a : Stmt) (ha : S1StepC pe ne m0 R0 st rest a) (hi : S1SIT pe ne m0 R0 st (consL Stmt (swhile r a) rest)) =>
+      @s1_step_tag pe ne m0 R0 st (swhile r a) rest three
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) three) (fun (x : Eq Nat (smem st (sregs st one)) three) (u : fmAt (smem st) (succ (sregs st one)) (cons r (kaApp (fsSer a) (s1SerL rest)))) => x))
+        (@s1_scan_gen pe ne m0 R0 st (s1G st three) (swhile r a) rest (consL Stmt a rest) (cons three (cons r nil)) one two hi
+          (eq_refl (add (sregs st one) two)) (eq_refl (add (sregs st two) two))
+          (fun (hC : Eq Nat (sregs st three) (length Stmt (consL Stmt (swhile r a) rest))) => hC)
+          (eq_refl (smem st)) (s1_gt6 (fun (j : Nat) => Eq Nat (sregs (s1G st three) j) (sregs st j)) (fun (j : Nat) => eq_refl (sregs st (add j seven))))
+          (eq_refl two) (eq_refl (cons three (cons r (kaApp (fsSer a) (s1SerL rest)))))
+          (@eq_trans Nat (s1OutL (consL Stmt (swhile r a) rest)) (add (add (ilen (compile a)) two) (s1OutL rest)) (add two (add (ilen (compile a)) (s1OutL rest)))
+            (@eq_congr Nat Nat (ilen (compile (swhile r a))) (add (ilen (compile a)) two) (fun (z : Nat) => add z (s1OutL rest))
+              (len3 (bz r (ofNat (add (ilen (compile a)) two))) (jmp (negSucc (ilen (compile a)))) (compile a)))
+            (s1_ar2 (ilen (compile a)) (s1OutL rest)))))
+    (fun (D : IList) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sasm D) rest)) =>
+      s1_si_at hi (Runs s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt (sasm D) rest)))))
+        (fun (x : Eq Nat (smem st (sregs st one)) four) (u : fmAt (smem st) (succ (sregs st one)) (cons (ilen D) (kaApp (kaAsm D) (s1SerL rest)))) =>
+          u (Runs s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL (consL Stmt (sasm D) rest)))))
+            (fun (hL : Eq Nat (smem st (succ (sregs st one))) (ilen D)) (w : fmAt (smem st) (succ (succ (sregs st one))) (kaApp (kaAsm D) (s1SerL rest))) =>
+              @s1_step_tag pe ne m0 R0 st (sasm D) rest four x
+                (@s1_scan_gen pe ne m0 R0 st (s1G st four) (sasm D) rest rest (fsSer (sasm D)) (succ (s1Q4 (smem st (succ (sregs st one))))) (smem st (succ (sregs st one))) hi
+                  (eq_refl (add (sregs st one) (succ (succ (s1Q4 (smem st (succ (sregs st one))))))))
+                  (eq_refl (add (sregs st two) (smem st (succ (sregs st one)))))
+                  (fun (hC : Eq Nat (sregs st three) (length Stmt (consL Stmt (sasm D) rest))) => @eq_congr Nat Nat (sregs st three) (length Stmt (consL Stmt (sasm D) rest)) (fun (z : Nat) => natSub z one) hC)
+                  (eq_refl (smem st)) (s1_gt6 (fun (j : Nat) => Eq Nat (sregs (s1G st four) j) (sregs st j)) (fun (j : Nat) => eq_refl (sregs st (add j seven))))
+                  (@eq_congr Nat Nat (fsLen (kaAsm D)) (s1Q4 (smem st (succ (sregs st one)))) (fun (z : Nat) => succ (succ z))
+                    (@eq_trans Nat (fsLen (kaAsm D)) (fsRep4 (ilen D)) (s1Q4 (smem st (succ (sregs st one)))) (fs_len_asm D)
+                      (@eq_trans Nat (fsRep4 (ilen D)) (s1Q4 (ilen D)) (s1Q4 (smem st (succ (sregs st one)))) (s1_rep4 (ilen D))
+                        (@eq_congr Nat Nat (ilen D) (smem st (succ (sregs st one))) s1Q4 (@eq_symm Nat (smem st (succ (sregs st one))) (ilen D) hL)))))
+                  (eq_refl (kaApp (fsSer (sasm D)) (s1SerL rest)))
+                  (@eq_congr Nat Nat (ilen D) (smem st (succ (sregs st one))) (fun (z : Nat) => add z (s1OutL rest)) (@eq_symm Nat (smem st (succ (sregs st one))) (ilen D) hL))))))
+
+# scan_step (Lean): a nonempty forest strictly shrinks.
+theorem s1_scan_step (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (hc : Not (Eq Nat (sregs st three) zero)) :
+    forall (ts : List Stmt), S1SIT pe ne m0 R0 st ts -> Runs s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL ts))) :=
+  lind Stmt (fun (ts : List Stmt) => S1SIT pe ne m0 R0 st ts -> Runs s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL ts))))
+    (fun (hi : S1SIT pe ne m0 R0 st (nilL Stmt)) => hi (Runs s1ScanBody st (S1Q pe ne m0 R0 zero))
+      (fun (ha : Truth) (hC : Eq Nat (sregs st three) zero) (hp : Eq Nat (sregs st one) pe) (hn : Eq Nat (sregs st two) ne) (hm : Eq Heap (smem st) m0)
+        (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) => hc hC (Runs s1ScanBody st (S1Q pe ne m0 R0 zero))))
+    (fun (s : Stmt) (rest : List Stmt) (ih : S1SIT pe ne m0 R0 st rest -> Runs s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL rest)))) =>
+      s1_scan_cases pe ne m0 R0 st rest s)
+
+# Loop invariant with a unit-step measure.
+def S1LI : Nat -> Nat -> Heap -> Heap -> Nat -> MSt -> Prop := fun (pe ne : Nat) (m0 R0 : Heap) (n : Nat) (st : MSt) =>
+  Ex (List Stmt) (fun (ts : List Stmt) => And (Le (fsLen (s1SerL ts)) n) (S1SIT pe ne m0 R0 st ts))
+def S1Post : MSt -> Stmt -> (MSt -> Prop) -> Prop := fun (st : MSt) (s : Stmt) (Q : MSt -> Prop) =>
+  forall (st2 : MSt), Eq Nat (sregs st2 one) (add (sregs st one) (fsLen (fsSer s))) -> Eq Nat (sregs st2 two) (ilen (compile s)) ->
+    Eq Heap (smem st2) (smem st) -> (forall (r : Nat), Lt six r -> Eq Nat (sregs st2 r) (sregs st r)) -> Q st2
+theorem s1_loop_exit (s : Stmt) (st0 : MSt) (Q : MSt -> Prop) (hQ : S1Post st0 s Q) (n : Nat) (st : MSt)
+    (hi : S1LI (add (sregs st0 one) (fsLen (fsSer s))) (ilen (compile s)) (smem st0) (sregs st0) n st) (z : Eq Nat (sregs st three) zero) : Q st :=
+  hi (Q st) (fun (ts : List Stmt) (p : And (Le (fsLen (s1SerL ts)) n) (S1SIT (add (sregs st0 one) (fsLen (fsSer s))) (ilen (compile s)) (smem st0) (sregs st0) st ts)) =>
+    p (Q st) (fun (hle : Le (fsLen (s1SerL ts)) n) (hsi : S1SIT (add (sregs st0 one) (fsLen (fsSer s))) (ilen (compile s)) (smem st0) (sregs st0) st ts) =>
+      lind Stmt (fun (l : List Stmt) => S1SIT (add (sregs st0 one) (fsLen (fsSer s))) (ilen (compile s)) (smem st0) (sregs st0) st l -> Q st)
+        (fun (h : S1SIT (add (sregs st0 one) (fsLen (fsSer s))) (ilen (compile s)) (smem st0) (sregs st0) st (nilL Stmt)) => h (Q st)
+          (fun (ha : Truth) (hC : Eq Nat (sregs st three) zero) (hp : Eq Nat (sregs st one) (add (sregs st0 one) (fsLen (fsSer s)))) (hn : Eq Nat (sregs st two) (ilen (compile s)))
+            (hm : Eq Heap (smem st) (smem st0)) (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (sregs st0 r)) => hQ st hp hn hm hR))
+        (fun (x : Stmt) (xs : List Stmt) (u : S1SIT (add (sregs st0 one) (fsLen (fsSer s))) (ilen (compile s)) (smem st0) (sregs st0) st xs -> Q st)
+          (h : S1SIT (add (sregs st0 one) (fsLen (fsSer s))) (ilen (compile s)) (smem st0) (sregs st0) st (consL Stmt x xs)) => h (Q st)
+          (fun (ha : fmAt (smem st) (sregs st one) (s1SerL (consL Stmt x xs))) (hC : Eq Nat (sregs st three) (succ (length Stmt xs)))
+            (hp : Eq Nat (add (sregs st one) (fsLen (s1SerL (consL Stmt x xs)))) (add (sregs st0 one) (fsLen (fsSer s)))) (hn : Eq Nat (add (sregs st two) (s1OutL (consL Stmt x xs))) (ilen (compile s)))
+            (hm : Eq Heap (smem st) (smem st0)) (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (sregs st0 r)) =>
+            nat_succ_ne_zero (length Stmt xs) (@eq_trans Nat (succ (length Stmt xs)) (sregs st three) zero (@eq_symm Nat (sregs st three) (succ (length Stmt xs)) hC) z) (Q st)))
+        ts hsi))
+theorem s1_loop_pos (pe ne : Nat) (m0 R0 : Heap) (n : Nat) (st : MSt) (hi : S1LI pe ne m0 R0 n st) (nz : Not (Eq Nat (sregs st three) zero)) : Not (Eq Nat n zero) :=
+  fun (e : Eq Nat n zero) => hi Falsity (fun (ts : List Stmt) (p : And (Le (fsLen (s1SerL ts)) n) (S1SIT pe ne m0 R0 st ts)) =>
+    p Falsity (fun (hle : Le (fsLen (s1SerL ts)) n) (hsi : S1SIT pe ne m0 R0 st ts) =>
+      lind Stmt (fun (l : List Stmt) => Le (fsLen (s1SerL l)) n -> S1SIT pe ne m0 R0 st l -> Falsity)
+        (fun (l : Le zero n) (h : S1SIT pe ne m0 R0 st (nilL Stmt)) => h Falsity
+          (fun (ha : Truth) (hC : Eq Nat (sregs st three) zero) (hp : Eq Nat (sregs st one) pe) (hn : Eq Nat (sregs st two) ne) (hm : Eq Heap (smem st) m0)
+            (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) => nz hC))
+        (fun (x : Stmt) (xs : List Stmt) (u : Le (fsLen (s1SerL xs)) n -> S1SIT pe ne m0 R0 st xs -> Falsity) (l : Le (fsLen (s1SerL (consL Stmt x xs))) n) (h : S1SIT pe ne m0 R0 st (consL Stmt x xs)) =>
+          holds_no (le_trans one (fsLen (s1SerL (consL Stmt x xs))) zero (s1_ser_pos x (s1SerL xs))
+            (@eq_subst Nat n zero (fun (z : Nat) => Le (fsLen (s1SerL (consL Stmt x xs))) z) e l)))
+        ts hle hsi))
+theorem s1_loop_step (pe ne : Nat) (m0 R0 : Heap) (n : Nat) (st : MSt) (hi : S1LI pe ne m0 R0 n st) (nz : Not (Eq Nat (sregs st three) zero)) :
+    Runs s1ScanBody st (S1LI pe ne m0 R0 (pred n)) :=
+  hi (Runs s1ScanBody st (S1LI pe ne m0 R0 (pred n))) (fun (ts : List Stmt) (p : And (Le (fsLen (s1SerL ts)) n) (S1SIT pe ne m0 R0 st ts)) =>
+    p (Runs s1ScanBody st (S1LI pe ne m0 R0 (pred n))) (fun (hle : Le (fsLen (s1SerL ts)) n) (hsi : S1SIT pe ne m0 R0 st ts) =>
+      @s1_runs_mono s1ScanBody st (S1Q pe ne m0 R0 (fsLen (s1SerL ts))) (S1LI pe ne m0 R0 (pred n)) (s1_scan_step pe ne m0 R0 st nz ts hsi)
+        (fun (m : MSt) (q : S1Q pe ne m0 R0 (fsLen (s1SerL ts)) m) => q (S1LI pe ne m0 R0 (pred n) m)
+          (fun (ts2 : List Stmt) (p2 : And (Lt (fsLen (s1SerL ts2)) (fsLen (s1SerL ts))) (S1SIT pe ne m0 R0 m ts2)) =>
+            p2 (S1LI pe ne m0 R0 (pred n) m) (fun (lt : Lt (fsLen (s1SerL ts2)) (fsLen (s1SerL ts))) (h2 : S1SIT pe ne m0 R0 m ts2) =>
+              @ex_intro (List Stmt) (fun (l : List Stmt) => And (Le (fsLen (s1SerL l)) (pred n)) (S1SIT pe ne m0 R0 m l)) ts2
+                (@and_intro (Le (fsLen (s1SerL ts2)) (pred n)) (S1SIT pe ne m0 R0 m ts2)
+                  (s1_le_pred (fsLen (s1SerL ts2)) n (le_trans (succ (fsLen (s1SerL ts2))) (fsLen (s1SerL ts)) n lt hle)) h2))))))
+
+# scan_spec (Lean, same statement).
+def s1St1 : MSt -> MSt := fun (st : MSt) => fmRun (s1li three one) st
+def s1St2 : MSt -> MSt := fun (st : MSt) => fmRun (s1li two zero) (s1St1 st)
+theorem s1_scan_spec (s : Stmt) (st : MSt) (h : fmAt (smem st) (sregs st one) (fsSer s)) (Q : MSt -> Prop) (hQ : S1Post st s Q) : Runs s1Scan st Q :=
+  @runs_seq (s1li three one) (sseq (s1li two zero) (swhile three s1ScanBody)) st Q (fun (m : MSt) => Eq MSt m (s1St1 st))
+    (@runs_lf (s1li three one) st (fun (m : MSt) => Eq MSt m (s1St1 st)) s1Yes (eq_refl (s1St1 st)))
+    (fun (m : MSt) (e : Eq MSt m (s1St1 st)) => @eq_subst MSt (s1St1 st) m (fun (z : MSt) => Runs (sseq (s1li two zero) (swhile three s1ScanBody)) z Q) (@eq_symm MSt m (s1St1 st) e)
+      (@runs_seq (s1li two zero) (swhile three s1ScanBody) (s1St1 st) Q (fun (m2 : MSt) => Eq MSt m2 (s1St2 st))
+        (@runs_lf (s1li two zero) (s1St1 st) (fun (m2 : MSt) => Eq MSt m2 (s1St2 st)) s1Yes (eq_refl (s1St2 st)))
+        (fun (m2 : MSt) (e2 : Eq MSt m2 (s1St2 st)) => @eq_subst MSt (s1St2 st) m2 (fun (z : MSt) => Runs (swhile three s1ScanBody) z Q) (@eq_symm MSt m2 (s1St2 st) e2)
+          (@runs_loop three s1ScanBody (S1LI (add (sregs st one) (fsLen (fsSer s))) (ilen (compile s)) (smem st) (sregs st)) Q
+            (s1_loop_exit s st Q hQ)
+            (s1_loop_step (add (sregs st one) (fsLen (fsSer s))) (ilen (compile s)) (smem st) (sregs st))
+            (s1_loop_pos (add (sregs st one) (fsLen (fsSer s))) (ilen (compile s)) (smem st) (sregs st))
+            (fsLen (s1SerL (consL Stmt s (nilL Stmt)))) (s1St2 st)
+            (@ex_intro (List Stmt) (fun (l : List Stmt) => And (Le (fsLen (s1SerL l)) (fsLen (s1SerL (consL Stmt s (nilL Stmt))))) (S1SIT (add (sregs st one) (fsLen (fsSer s))) (ilen (compile s)) (smem st) (sregs st) (s1St2 st) l))
+              (consL Stmt s (nilL Stmt))
+              (@and_intro (Le (fsLen (s1SerL (consL Stmt s (nilL Stmt)))) (fsLen (s1SerL (consL Stmt s (nilL Stmt))))) (S1SIT (add (sregs st one) (fsLen (fsSer s))) (ilen (compile s)) (smem st) (sregs st) (s1St2 st) (consL Stmt s (nilL Stmt)))
+                (le_refl (fsLen (s1SerL (consL Stmt s (nilL Stmt)))))
+                (@s1_si_mk (add (sregs st one) (fsLen (fsSer s))) (ilen (compile s)) (smem st) (sregs st) (s1St2 st) (consL Stmt s (nilL Stmt))
+                  (fm_at_app (fsSer s) (smem st) (sregs st one) nil h truth)
+                  (eq_refl one)
+                  (@eq_congr Nat Nat (fsLen (kaApp (fsSer s) nil)) (fsLen (fsSer s)) (add (sregs st one)) (fm_len_app (fsSer s) nil))
+                  (zero_add (ilen (compile s)))
+                  (eq_refl (smem st))
+                  (s1_gt6 (fun (r : Nat) => Eq Nat (sregs (s1St2 st) r) (sregs st r)) (fun (j : Nat) => eq_refl (sregs st (add j seven)))))))))))
+
+# Instance s1_ex_scan: the sound interpreter runs s1Scan on a loaded seq/while/asm
+# program; r1 and r2 land exactly where s1_scan_spec says.
+def s1ExS : Stmt := sseq (sbasic (li one two)) (swhile three (sasm (icons (ib (iadd one one one)) inil)))
+def s1ExLoad : NList -> Heap := fun (l : NList) (x : Nat) => listRec (fun (q : NList) => Nat -> Nat) (fun (i : Nat) => zero)
+  (fun (h : Nat) (t : NList) (r : Nat -> Nat) (i : Nat) => natRec (fun (j : Nat) => Nat) h (fun (j : Nat) (z : Nat) => r j) i) l x
+def s1ExSt0 : MSt := mst (fun (r : Nat) => zero) (s1ExLoad (fsSer s1ExS))
+def s1ExReg : Nat -> Nat := fun (r : Nat) => oresRec (fun (o : ORes) => Nat) s1R20 (fun (t : MSt) (c : Cost) => sregs t r) (exec (add s1R20 s1R20) s1Scan s1ExSt0)
+theorem s1_ex_scan : And (Eq Nat (s1ExReg one) (fsLen (fsSer s1ExS))) (Eq Nat (s1ExReg two) (ilen (compile s1ExS))) :=
+  fun (R : Prop) (k : Eq Nat (fsLen (fsSer s1ExS)) (fsLen (fsSer s1ExS)) -> Eq Nat (ilen (compile s1ExS)) (ilen (compile s1ExS)) -> R) =>
+    k (eq_refl (fsLen (fsSer s1ExS))) (eq_refl (ilen (compile s1ExS)))
