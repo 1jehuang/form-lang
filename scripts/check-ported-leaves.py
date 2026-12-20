@@ -993,6 +993,16 @@ GATES = [
      # Mutant at r6cong2.
      '(eb : Eq Nat b b2) : Eq Nat (f a b) (f a2 b2) :=', '(eb : Eq Nat b b2) : Eq Nat (f a b) (f a2 b) :=',
      'r6cong2'),
+    ('Rv64Lay',
+     ['rir_err_ok', 'riok_inj', 'rir_pick_ok', 'orB_no', 'notB_no', 'iz_sub_le', 'r6tgt_ok', 'tgt_bind_inv', 'r6_pkn_inv', 'tgt_is', 'r6lowerI_bz', 'r6lowerI_jmp', 'r6lowerI_len', 'r6start_len', 'r6start_zero', 'r6start_succ', 'lbind_inv', 'lay_len', 'lay_app', 'lay_succ', 'lay_tail', 'lay_cons', 'r6lowerFrom_layout', 'r6_ex_layout', 'r6_ex_start_succ'],
+     # Mutant at lay_len.
+     '(hp : Eq Nat (r6len pre) a) : Eq Nat (r6len (r6app b0 pre)) (add n a) :=', '(hp : Eq Nat (r6len pre) a) : Eq Nat (r6len (r6app b0 pre)) (add a n) :=',
+     'lay_len'),
+    ('Rv64Run',
+     ['r6srun_refl', 'r6srun_step', 'r6srun_toSteps', 'r6ofnat_sn', 'r6jmp_arith', 'r6nn_eq', 'r6iget_lt', 'r6ofnat_inj', 'r6tg', 'r6sout_pre', 'r6rs_cast', 'r6fetch_P', 'r6hp_sub', 'r6cb_steps', 'r6sim_cb', 'r6sim_cj', 'r6next_bz', 'r6sim_bzc', 'r6sim_cz', 'r6sim_k', 'r6slot', 'r6sim', 'r6sim_halt', 'r6lowerA_correct', 'r6nb_ok', 'r6nb3', 'r6nb2', 'r6rvLen_add', 'r6rvLen_sub', 'r6rvLen_ld', 'r6rvLen_st', 'r6rvLen_fence', 'r6rvLen_bz', 'r6rvLen_jmp', 'r6pos_app', 'r6liS_len_pos', 'r6rvLen_ib', 'r6li_posv', 'r6li_pos', 'r6rvLen_li', 'r6_ex_srun', 'r6_ex_halt', 'r6_ex_rvLen_add'],
+     # Mutant at r6hp_sub.
+     ': Eq R6L P (r6app pre (r6app b2 post)) :=', ': Eq R6L P (r6app pre (r6app post b2)) :=',
+     'r6hp_sub'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
