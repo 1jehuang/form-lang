@@ -12,15 +12,14 @@ trap 'rm -f -- "$mut"' EXIT
 #   walk                   rl_walk (X64ResetWalk)
 #   tables_preserved       tables_preserved (X64ResetActive)
 #   Active.after/.call     active_after, active_call (X64ResetAfter)
-#   execute                reset_execute (X64ResetExec; source conjunct OPEN)
+#   execute                reset_execute_src (X64ResetExecSrc, incl. source)
 #   completed/both_cleared rp_completed, rp_both_cleared (X64RetireDone;
 #                          Prepared read as RActive + regs)
 #   quota_reset            quota_reset (X64RetireQuota, any top/start/count)
 # OPEN (see file headers): paired/linked (PairedImage.accept + loaded give
-#   Tables), reset_decoded/reset_branches/linked_decode, execute.source and
-#   quota_handoff (import closure cap), and the check.lean dirty-state
+#   Tables), reset_decoded/reset_branches/linked_decode, quota_handoff (import closure cap), and the check.lean dirty-state
 #   simulation over .lake/serverless/paired.elf.
-for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64RetireDone X64RetireQuota; do
+for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64ResetExecSrc X64RetireDone X64RetireQuota; do
   ./form --check "FormLang/$f.form" >/dev/null
 done
 # DATA mutant: the second call must clear every tenant's bytes to 0, not 1.
