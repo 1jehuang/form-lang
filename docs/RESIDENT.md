@@ -92,15 +92,21 @@ frequency or arguments. The strict v2 profile also requires:
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
 
-[Entry](../scripts/kernel/Entry.form) alone contains all 23 trusted raw
-interfaces and no regular procedures. Its layout laws do not verify the raw
+[Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
+no regular procedures. Architecture layout laws alone do not verify their
 code. Raw calls carry all five effects. Of the 546 bounds above, 149 total
 bounds allow all five, but direct bounds still apply.
 
 Both builds run the [native machine gate](../scripts/kernel/machine/check.sh).
-It checks generated instructions in the supervisor and each Linux tool
-against the same build's source, and checks the entry, service and descriptor
-bytes separately. It also builds and checks the four [scalar resident
+For the supervisor a [Form binder](../scripts/kernel/machine/BindMain.form)
+reads the original sources, repeats the pinned lowering, compares every
+assembler input and reads the actual linked ELF. The publisher requires
+[one loaded execution](MACHINE-PROOFS.md#from-checked-declarations-to-one-loaded-execution)
+using the same statements, byte ranges, prices, entry point and service
+table. Form checks each typed proof input and their application, including
+the [boot budget, console and instruction history](../scripts/kernel/machine/LiveProof.form).
+The gate checks the generated regions of Linux tools separately.
+It also builds and checks the four [scalar resident
 objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
 [scalar RV64 images](MACHINE-PROOFS.md#native-scalar-rv64). A separate
 [mixed RV64 lowering](MACHINE-PROOFS.md#native-mixed-rv64-payloads) is checked
@@ -113,9 +119,11 @@ the UART bytes. This is conditional on the machine and device laws.
 For each resident object, Form checks
 the original virtual registers through register allocation, entry pushes,
 spills and the return to the caller under the documented ABI, memory and
-source-path conditions. [The Form boot theorem](../scripts/kernel/machine/KernelRun.form)
-joins these code paths from the loaded entry under explicit fetch, ABI,
-memory and hardware conditions. [Startup](MACHINE-PROOFS.md#from-multiboot-to-the-first-generated-instruction)
+source-path conditions.
+
+[The Form boot theorem](../scripts/kernel/machine/KernelRun.form) joins
+raw and generated supervisor code from the loaded entry under explicit
+fetch, ABI, memory and hardware conditions. [Startup](MACHINE-PROOFS.md#from-multiboot-to-the-first-generated-instruction)
 constructs a run through the three initialization loops to the linked
 `kernelStart` without assuming a boot trace. Form then [follows the banner
 loop](MACHINE-PROOFS.md#from-kernelstart-through-the-first-boot-test)
@@ -129,12 +137,16 @@ prove there is none in the table. This leaves assembly and device selection
 external. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
 derives live code preservation from per-visit write permissions and the
 primitive hardware laws. It does not prove those conditions hold
-for every device, request or reachable state. A source pin protects the
-proof files and the quotation scripts, not the candidate ELF. A correct pin cannot substitute for a
-successful Form check. See [native byte proofs](MACHINE-PROOFS.md#native-linked-x86-64).
-This gate is in the host publisher, not in an invocation of the standalone
-guest builder. It does not verify arbitrary handwritten Linux code, system
-call semantics, the input adapters, the checker or real hardware.
+for every device, request or reachable state.
+
+The host refuses changed or incomplete evidence before installing outputs.
+It rechecks both the proof library and the actual inputs used by the kernel
+binder. The source pin does not certify a candidate ELF. Neither the
+standalone guest builder nor a manual linker invocation runs this gate.
+Source and ELF interpretation, the Form checker and platform laws remain
+[trusted](MACHINE-PROOFS.md#trust-boundary-and-regression-checks). This
+is not verification of arbitrary handwritten Linux code, all system call
+semantics, scheduling, isolation or physical hardware.
 
 [Supervisor](../scripts/kernel/Supervisor.form) implements three former raw
 entries as ordinary checked procedures. `kZero` fills the specified byte span
@@ -145,7 +157,7 @@ are empty. The plans constrain calls and arguments, not the semantics of
 have a runtime cost. As before, use serialized entry, valid spans and stack,
 DF clear and PCID disabled.
 
-The no-argument build also checks the linked translation of those 41 modules
+The no-argument build also runs a frozen legacy cross-check of those 41 modules
 in `form-kernel.elf` with [MachineCode](../scripts/MachineCode.lean) in
 `kernel` mode. `build.sh form-kernel` skips that reference check. The
 [resident gate](../scripts/check-resident.sh) uses the full build and runs
