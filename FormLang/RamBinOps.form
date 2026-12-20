@@ -52,15 +52,93 @@ theorem sub_s : forall (k : Nat) (a b : N) (c : Bit), Eq SR (subS k a b c) (subF
         (@eq_symm SR (subS k (shr a) (shr b) (bor (low a) (low b) c)) (subF k (shr a) (shr b) (bor (low a) (low b) c)) (ih (shr a) (shr b) (bor (low a) (low b) c)))
         (srIndR (fun (q : SR) => Eq SR (srRec (fun (s : SR) => SR) (fun (n : N) (o : Bit) => mkSR (ncons (xor3 (low a) (low b) c) n) o) q) (mkSR (ncons (xor3 (low a) (low b) c) (sres q)) (sbor q)))
           (fun (n : N) (o : Bit) => eq_refl (mkSR (ncons (xor3 (low a) (low b) c) n) o)) (subF k (shr a) (shr b) (bor (low a) (low b) c))))
-def nle (a b : N) : Bit := srRec (fun (s : SR) => Bit) (fun (n : N) (o : Bit) => pick Bit o yes (neq n nz)) (subS (add (nlen a) (nlen b)) a b no)
+# Structural comparison: one LSB-first pass, no unary fuel and no
+# subtraction (the old subS form cost ~1 ms per call in --eval).
+# lc a b s decides val a < val b, or val a = val b and s.
+def lcz : N -> Bit -> Bit := nRec (fun (x : N) => Bit -> Bit) (fun (s : Bit) => s) (fun (b : N) (r : Bit -> Bit) (s : Bit) => r s) (fun (b : N) (r : Bit -> Bit) (s : Bit) => yes)
+def lc : N -> N -> Bit -> Bit := nRec (fun (x : N) => N -> Bit -> Bit) lcz
+  (fun (a : N) (r : N -> Bit -> Bit) (b : N) (s : Bit) => r (shr b) (pick Bit (low b) yes s))
+  (fun (a : N) (r : N -> Bit -> Bit) (b : N) (s : Bit) => r (shr b) (pick Bit (low b) s no))
+def nle (a b : N) : Bit := lc a b yes
+theorem rc_pp (s : Bit) : Eq Bit (pick Bit s yes no) s := bitInd (fun (z : Bit) => Eq Bit (pick Bit z yes no) z) (eq_refl yes) (eq_refl no) s
+theorem rc_px (s x : Bit) : Eq Bit (pick Bit s x x) x := bitInd (fun (z : Bit) => Eq Bit (pick Bit z x x) x) (eq_refl x) (eq_refl x) s
+theorem rc_pc (s x y u v : Bit) (e1 : Eq Bit x u) (e2 : Eq Bit y v) : Eq Bit (pick Bit s x y) (pick Bit s u v) :=
+  @eq_subst Bit x u (fun (z : Bit) => Eq Bit (pick Bit s x y) (pick Bit s z v)) e1 (@eq_subst Bit y v (fun (z : Bit) => Eq Bit (pick Bit s x y) (pick Bit s x z)) e2 (eq_refl (pick Bit s x y)))
+def RcSA : Nat -> Nat := fun (x : Nat) => add (succ x) x
+theorem rc_sa (x : Nat) : Eq Nat (succ (twice x)) (RcSA x) := @eq_symm Nat (RcSA x) (succ (twice x)) (nat_succ_add x x)
+theorem rc_tt : forall (x y : Nat), Eq Bit (leb (twice x) (twice y)) (leb x y) :=
+  natInd (fun (x : Nat) => forall (y : Nat), Eq Bit (leb (twice x) (twice y)) (leb x y)) (fun (y : Nat) => eq_refl yes)
+    (fun (x : Nat) (ih : forall (y : Nat), Eq Bit (leb (twice x) (twice y)) (leb x y)) =>
+      natInd (fun (y : Nat) => Eq Bit (leb (twice (succ x)) (twice y)) (leb (succ x) y)) (eq_refl no)
+        (fun (y : Nat) (iy : Eq Bit (leb (twice (succ x)) (twice y)) (leb (succ x) y)) =>
+          @eq_subst Nat (succ (twice x)) (RcSA x) (fun (z : Nat) => Eq Bit (leb z (RcSA y)) (leb x y)) (rc_sa x)
+            (@eq_subst Nat (succ (twice y)) (RcSA y) (fun (z : Nat) => Eq Bit (leb (succ (twice x)) z) (leb x y)) (rc_sa y) (ih y))))
+def RcT23 : Nat -> Prop := fun (x : Nat) => forall (y : Nat),
+  And (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y))
+theorem rc_t2s (x : Nat) (t3 : forall (y : Nat), Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) :
+    forall (y : Nat), Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y) :=
+  natInd (fun (y : Nat) => Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (eq_refl no)
+    (fun (y : Nat) (iy : Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) =>
+      @eq_subst Nat (succ (twice y)) (RcSA y) (fun (z : Nat) => Eq Bit (leb (twice x) z) (leb x y)) (rc_sa y) (t3 y))
+theorem rc_t23 : forall (x : Nat), RcT23 x :=
+  natInd RcT23
+    (fun (y : Nat) => @and_intro (Eq Bit (leb one (twice y)) (leb one y)) (Eq Bit yes yes)
+      (rc_t2s zero (fun (y : Nat) => eq_refl yes) y) (eq_refl yes))
+    (fun (x : Nat) (ih : RcT23 x) =>
+      (fun (t3 : forall (y : Nat), Eq Bit (leb (twice (succ x)) (succ (twice y))) (leb (succ x) y)) =>
+        fun (y : Nat) => @and_intro (Eq Bit (leb (succ (twice (succ x))) (twice y)) (leb (succ (succ x)) y)) (Eq Bit (leb (twice (succ x)) (succ (twice y))) (leb (succ x) y))
+          (rc_t2s (succ x) t3 y) (t3 y))
+      (fun (y : Nat) => @eq_subst Nat (succ (twice x)) (RcSA x) (fun (z : Nat) => Eq Bit (leb z (twice y)) (leb (succ x) y)) (rc_sa x)
+        (@and_left (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) (ih y))))
+theorem rc_t2 (x y : Nat) : Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y) :=
+  @and_left (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) (rc_t23 x y)
+theorem rc_t3 (x y : Nat) : Eq Bit (leb (twice x) (succ (twice y))) (leb x y) :=
+  @and_right (Eq Bit (leb (succ (twice x)) (twice y)) (leb (succ x) y)) (Eq Bit (leb (twice x) (succ (twice y))) (leb x y)) (rc_t23 x y)
+theorem rc_ts (u : Nat) : Eq Nat (twice (succ u)) (succ (succ (twice u))) :=
+  @eq_congr Nat Nat (add (succ u) u) (succ (add u u)) succ (nat_succ_add u u)
+theorem rc_t5 (x y : Nat) : Eq Bit (leb (succ (succ (twice x))) (twice y)) (leb (succ x) y) :=
+  @eq_subst Nat (twice (succ x)) (succ (succ (twice x))) (fun (z : Nat) => Eq Bit (leb z (twice y)) (leb (succ x) y)) (rc_ts x) (rc_tt (succ x) y)
+theorem rc_z : forall (b : N) (s : Bit), Eq Bit (lcz b s) (pick Bit s yes (leb one (val b))) :=
+  nInd (fun (b : N) => forall (s : Bit), Eq Bit (lcz b s) (pick Bit s yes (leb one (val b))))
+    (fun (s : Bit) => @eq_symm Bit (pick Bit s yes no) s (rc_pp s))
+    (fun (b : N) (ih : forall (s : Bit), Eq Bit (lcz b s) (pick Bit s yes (leb one (val b)))) (s : Bit) =>
+      @eq_trans Bit (lcz b s) (pick Bit s yes (leb one (val b))) (pick Bit s yes (leb one (twice (val b)))) (ih s)
+        (rc_pc s yes (leb one (val b)) yes (leb one (twice (val b))) (eq_refl yes) (@eq_symm Bit (leb one (twice (val b))) (leb one (val b)) (rc_t2 zero (val b)))))
+    (fun (b : N) (ih : forall (s : Bit), Eq Bit (lcz b s) (pick Bit s yes (leb one (val b)))) (s : Bit) => @eq_symm Bit (pick Bit s yes yes) yes (rc_px s yes))
+def RcLC (a : N) : Prop := forall (b : N) (s : Bit), Eq Bit (lc a b s) (pick Bit s (leb (val a) (val b)) (leb (succ (val a)) (val b)))
+# Even a against even b (low b = no, val b = twice C).
+theorem rc_ee (a c : N) (ih : RcLC a) (s : Bit) : Eq Bit (lc a c s) (pick Bit s (leb (twice (val a)) (twice (val c))) (leb (succ (twice (val a))) (twice (val c)))) :=
+  @eq_trans Bit (lc a c s) (pick Bit s (leb (val a) (val c)) (leb (succ (val a)) (val c))) (pick Bit s (leb (twice (val a)) (twice (val c))) (leb (succ (twice (val a))) (twice (val c)))) (ih c s)
+    (rc_pc s (leb (val a) (val c)) (leb (succ (val a)) (val c)) (leb (twice (val a)) (twice (val c))) (leb (succ (twice (val a))) (twice (val c)))
+      (@eq_symm Bit (leb (twice (val a)) (twice (val c))) (leb (val a) (val c)) (rc_tt (val a) (val c)))
+      (@eq_symm Bit (leb (succ (twice (val a))) (twice (val c))) (leb (succ (val a)) (val c)) (rc_t2 (val a) (val c))))
+# Even a against odd b.
+theorem rc_eo (a c : N) (ih : RcLC a) (s : Bit) : Eq Bit (lc a c yes) (pick Bit s (leb (twice (val a)) (succ (twice (val c)))) (leb (twice (val a)) (twice (val c)))) :=
+  @eq_trans Bit (lc a c yes) (leb (val a) (val c)) (pick Bit s (leb (twice (val a)) (succ (twice (val c)))) (leb (twice (val a)) (twice (val c)))) (ih c yes)
+    (@eq_symm Bit (pick Bit s (leb (twice (val a)) (succ (twice (val c)))) (leb (twice (val a)) (twice (val c)))) (leb (val a) (val c))
+      (@eq_trans Bit (pick Bit s (leb (twice (val a)) (succ (twice (val c)))) (leb (twice (val a)) (twice (val c)))) (pick Bit s (leb (val a) (val c)) (leb (val a) (val c))) (leb (val a) (val c))
+        (rc_pc s (leb (twice (val a)) (succ (twice (val c)))) (leb (twice (val a)) (twice (val c))) (leb (val a) (val c)) (leb (val a) (val c)) (rc_t3 (val a) (val c)) (rc_tt (val a) (val c)))
+        (rc_px s (leb (val a) (val c)))))
+# Odd a against even b.
+theorem rc_oe (a c : N) (ih : RcLC a) (s : Bit) : Eq Bit (lc a c no) (pick Bit s (leb (succ (twice (val a))) (twice (val c))) (leb (succ (succ (twice (val a)))) (twice (val c)))) :=
+  @eq_trans Bit (lc a c no) (leb (succ (val a)) (val c)) (pick Bit s (leb (succ (twice (val a))) (twice (val c))) (leb (succ (succ (twice (val a)))) (twice (val c)))) (ih c no)
+    (@eq_symm Bit (pick Bit s (leb (succ (twice (val a))) (twice (val c))) (leb (succ (succ (twice (val a)))) (twice (val c)))) (leb (succ (val a)) (val c))
+      (@eq_trans Bit (pick Bit s (leb (succ (twice (val a))) (twice (val c))) (leb (succ (succ (twice (val a)))) (twice (val c)))) (pick Bit s (leb (succ (val a)) (val c)) (leb (succ (val a)) (val c))) (leb (succ (val a)) (val c))
+        (rc_pc s (leb (succ (twice (val a))) (twice (val c))) (leb (succ (succ (twice (val a)))) (twice (val c))) (leb (succ (val a)) (val c)) (leb (succ (val a)) (val c)) (rc_t2 (val a) (val c)) (rc_t5 (val a) (val c)))
+        (rc_px s (leb (succ (val a)) (val c)))))
+theorem rc_lc : forall (a : N), RcLC a :=
+  nInd RcLC rc_z
+    (fun (a : N) (ih : RcLC a) => nInd (fun (b : N) => forall (s : Bit), Eq Bit (lc (n0 a) b s) (pick Bit s (leb (val (n0 a)) (val b)) (leb (succ (val (n0 a))) (val b))))
+      (rc_ee a nz ih)
+      (fun (c : N) (h : forall (s : Bit), Eq Bit (lc (n0 a) c s) (pick Bit s (leb (val (n0 a)) (val c)) (leb (succ (val (n0 a))) (val c)))) => rc_ee a c ih)
+      (fun (c : N) (h : forall (s : Bit), Eq Bit (lc (n0 a) c s) (pick Bit s (leb (val (n0 a)) (val c)) (leb (succ (val (n0 a))) (val c)))) => rc_eo a c ih))
+    (fun (a : N) (ih : RcLC a) => nInd (fun (b : N) => forall (s : Bit), Eq Bit (lc (n1 a) b s) (pick Bit s (leb (val (n1 a)) (val b)) (leb (succ (val (n1 a))) (val b))))
+      (rc_oe a nz ih)
+      (fun (c : N) (h : forall (s : Bit), Eq Bit (lc (n1 a) c s) (pick Bit s (leb (val (n1 a)) (val c)) (leb (succ (val (n1 a))) (val c)))) => rc_oe a c ih)
+      (fun (c : N) (h : forall (s : Bit), Eq Bit (lc (n1 a) c s) (pick Bit s (leb (val (n1 a)) (val c)) (leb (succ (val (n1 a))) (val c)))) => rc_ee a c ih))
 def nsb (a b : N) : N := srRec (fun (s : SR) => N) (fun (n : N) (o : Bit) => pick N o nz n) (subS (add (nlen a) (nlen b)) a b no)
 theorem nle_eq (a b : N) : Eq Bit (nle a b) (nleB a b) :=
-  @eq_subst SR (subF (add (nlen a) (nlen b)) a b no) (subS (add (nlen a) (nlen b)) a b no)
-    (fun (z : SR) => Eq Bit (srRec (fun (s : SR) => Bit) (fun (n : N) (o : Bit) => pick Bit o yes (neq n nz)) z) (nleB a b))
-    (@eq_symm SR (subS (add (nlen a) (nlen b)) a b no) (subF (add (nlen a) (nlen b)) a b no) (sub_s (add (nlen a) (nlen b)) a b no))
-    (srIndR (fun (q : SR) => Eq Bit (srRec (fun (s : SR) => Bit) (fun (n : N) (o : Bit) => pick Bit o yes (neq n nz)) q) (neq (pick N (sbor q) nz (sres q)) nz))
-      (fun (n : N) (o : Bit) => bitInd (fun (x : Bit) => Eq Bit (pick Bit x yes (neq n nz)) (neq (pick N x nz n) nz)) (eq_refl yes) (eq_refl (neq n nz)) o)
-      (subF (add (nlen a) (nlen b)) a b no))
+  @eq_trans Bit (nle a b) (leb (val a) (val b)) (nleB a b) (rc_lc a b yes) (@eq_symm Bit (nleB a b) (leb (val a) (val b)) (tb_nleB a b))
 
 # ---------------------------------------------------------------------------
 # Trie access with a structural zero test. rbZ is neq x nz, which costs
