@@ -93,11 +93,11 @@ def dqsTurns (w : DWire) : Nat := dqsChanges (dqsRaw w)
 def dqsDistance (w : DWire) : Nat := dqsSum dqsSegment dqsManhattan (dqsRaw w)
 
 def dMeasurements (p : DPlan) : List Nat :=
-    (dPut (dqsWireCount dqsOverlap (dWires p))
+  dPut (dqsWireCount dqsOverlap (dWires p))
     (dPut (dqsWireCount dqsCross (dWires p))
     (dPut (dqsSum DWire dqsTurns (dWires p))
     (dPut (dqsSum DWire dqsDistance (dWires p))
-    (dPut (add (dWidth p) (dHeight p)) dEmpty)))))
+    (dPut (add (dWidth p) (dHeight p)) dEmpty))))
 def DQuality (p : DPlan) (cost : List Nat) : Prop :=
   Eq (List Nat) cost (dMeasurements p)
 
@@ -185,13 +185,24 @@ def dqsWalk (xs : dqsTrack) (start : dqsCounter) : dqsCounter :=
     (fun (s : dqsLeg) (l : dqsTrack) (r : dqsCounter) =>
       dqsInc (dqsIndicator (dqsHead dqsLeg Bit no (dqsTurn s) l)) (dqsLength s) r) xs
 
+# Fuse the two outer scans. Eliminate each pair once instead of projecting
+# it twice: the checker can otherwise reduce the same traversal repeatedly.
+def dqsTotals : Type := Prod dqsCounter dqsCounter
+def dqsAccStep (w : dqsTrack) (later : List dqsTrack) : dqsTotals -> dqsTotals :=
+  prodRec dqsCounter dqsCounter (fun (r : dqsTotals) => dqsTotals)
+    (fun (events walks : dqsCounter) => pair dqsCounter dqsCounter
+      (dqsFold dqsTrack (dqsCompare w) later events) (dqsWalk w walks))
+def dqsAccumulate : List dqsTrack -> dqsTotals :=
+  lrec dqsTrack (fun (l : List dqsTrack) => dqsTotals)
+    (pair dqsCounter dqsCounter (dqsBoth zero zero) (dqsBoth zero zero)) dqsAccStep
 def dqsVector (span : Nat) (events walks : dqsCounter) : List Nat :=
-  dPut (fst Nat Nat events) (dPut (snd Nat Nat events)
-    (dPut (fst Nat Nat walks) (dPut (snd Nat Nat walks) (dPut span dEmpty))))
+  prodRec Nat Nat (fun (v : dqsCounter) => List Nat)
+    (fun (o c : Nat) => prodRec Nat Nat (fun (v : dqsCounter) => List Nat)
+      (fun (t l : Nat) => dPut o (dPut c (dPut t (dPut l (dPut span dEmpty))))) walks) events
+def dqsPack (span : Nat) : dqsTotals -> List Nat :=
+  prodRec dqsCounter dqsCounter (fun (r : dqsTotals) => List Nat) (dqsVector span)
 def dScore (p : DPlan) : List Nat :=
-  let tracks : List dqsTrack := map DWire dqsTrack dqsCache (dWires p);
-  dqsVector (add (dWidth p) (dHeight p)) (dqsInteractions tracks (dqsBoth zero zero))
-    (dqsFold dqsTrack dqsWalk tracks (dqsBoth zero zero))
+  dqsPack (add (dWidth p) (dHeight p)) (dqsAccumulate (map DWire dqsTrack dqsCache (dWires p)))
 
 # Counting a predicate adds exactly the length of its matching sublist,
 # including occurrences whose values happen to agree.
@@ -449,6 +460,15 @@ theorem dqs_walks_exact (ws : List DWire) :
     dqsExact (dqsFold dqsTrack dqsWalk (dqsTracks ws)) (dqsSum DWire dqsTurns ws) (dqsSum DWire dqsDistance ws) :=
   dqs_fold_exact DWire dqsTrack dqsCache dqsWalk dqsTurns dqsDistance dqs_walk_exact ws
 
+def dqsSeparate (ws : List dqsTrack) : dqsTotals :=
+  pair dqsCounter dqsCounter (dqsInteractions ws (dqsBoth zero zero))
+    (dqsFold dqsTrack dqsWalk ws (dqsBoth zero zero))
+theorem dqs_fusion : forall (ws : List dqsTrack), Eq dqsTotals (dqsAccumulate ws) (dqsSeparate ws) :=
+  lind dqsTrack (fun (ws : List dqsTrack) => Eq dqsTotals (dqsAccumulate ws) (dqsSeparate ws))
+    (eq_refl (dqsSeparate (nilL dqsTrack)))
+    (fun (w : dqsTrack) (ws : List dqsTrack) (ih : Eq dqsTotals (dqsAccumulate ws) (dqsSeparate ws)) =>
+      @eq_congr dqsTotals dqsTotals (dqsAccumulate ws) (dqsSeparate ws) (dqsAccStep w ws) ih)
+
 theorem dqs_start {f : dqsAction} {i j : Nat} (h : dqsExact f i j) :
     Eq dqsCounter (f (dqsBoth zero zero)) (dqsBoth i j) :=
   @eq_trans dqsCounter (f (dqsBoth zero zero)) (dqsBoth (add zero i) (add zero j)) (dqsBoth i j)
@@ -461,9 +481,12 @@ theorem dqs_vector_eq {a b c d : dqsCounter} (span : Nat) (ac : Eq dqsCounter a 
 # No validity, distinctness, length, direction or search assumptions.
 theorem d_score_exact (p : DPlan) : DQuality p (dScore p) :=
   let ws := dWires p;
+  let span := add (dWidth p) (dHeight p);
   have ev : dqsExact (dqsInteractions (dqsTracks ws)) (dqsWireCount dqsOverlap ws) (dqsWireCount dqsCross ws) :=
     dqs_interactions_exact ws;
-  dqs_vector_eq (add (dWidth p) (dHeight p)) (dqs_start ev) (dqs_start (dqs_walks_exact ws))
+  @eq_symm dqsTotals (dqsAccumulate (dqsTracks ws)) (dqsSeparate (dqsTracks ws)) (dqs_fusion (dqsTracks ws))
+    (fun (r : dqsTotals) => DQuality p (dqsPack span r))
+    (dqs_vector_eq span (dqs_start ev) (dqs_start (dqs_walks_exact ws)))
 
 # Whole-vector controls. These are geometry probes, not eligibility claims.
 # Keep the expected vectors independent of the implementation's packing.
