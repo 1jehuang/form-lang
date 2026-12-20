@@ -1,7 +1,14 @@
 # Port of FormLang/Stage2/Resource.lean (part 1) on the native Nat world.
-# PROVED: lex_length (frs_lex_length, via frs_lex_aux).
-# OPEN (pending): parseN_bounds, parse_bounds, fits, Layout/layout, cursors,
-# digit_arithmetic, lex_acc_bound, digit_safe and the rest of Resource.lean.
+# PROVED: lex_length (frs_lex_length, via frs_lex_aux); parseN_bounds
+# (frs_parseN_bounds: sz, |compile| and |ser| + 5|rest| bounds, Lean's exact
+# shape, sz = frsSz); parse_bounds (frs_parse_bounds). Both rest on
+# frs_parse_ind, a reusable induction principle for fsParseN.
+# Instances: frs_ex_lex, frs_ex_bounds. No axioms.
+# Ported elsewhere: lex_acc_bound and digit_safe's digit step (FrontSafe
+# fsf_acc_bound, fsf_digit).
+# OPEN (pending): fits, Layout/layout, cursors, digit_arithmetic,
+# serialized_words, fits_of_parse, image_words, frontend/scan/copy cursors,
+# asm_arithmetic.
 import FrontSyntax
 
 def FrsKwB : fsOKw -> Prop := fun (o : fsOKw) =>
@@ -46,3 +53,327 @@ theorem frs_lex_length (cs : NList) : Le (length fsTok (fsLex cs)) (fsLen cs) :=
 
 # Instance.
 theorem frs_ex_lex : Le (length fsTok (fsLex (cons fsN48 (cons one nil)))) two := frs_lex_length (cons fsN48 (cons one nil))
+
+# ---------------------------------------------------------------------------
+# A reusable induction principle for the reference parser: any relation
+# closed under the ten productions holds of every successful parseN result.
+def FrsP : Type := fsTL -> fsPR -> Prop
+def FrsIH : FrsP -> Nat -> Prop := fun (P : FrsP) (n : Nat) => forall (ts : fsTL) (p : fsPR), Eq fsOPR (fsParseN n ts) (some fsPR p) -> P ts p
+theorem frs_some (P : FrsP) (ts : fsTL) (q p : fsPR) (h : Eq fsOPR (some fsPR q) (some fsPR p)) (H : P ts q) : P ts p :=
+  h (optionRec fsPR (fun (o : fsOPR) => Prop) Truth (fun (z : fsPR) => P ts z)) H
+def FrsH2 : FrsP -> fsKw -> (Nat -> Nat -> Basic) -> Prop := fun (P : FrsP) (k : fsKw) (g : Nat -> Nat -> Basic) =>
+  forall (d v : Nat) (t : fsTL), P (fsTcons (fsTkw k) (fsTcons (fsTnum d) (fsTcons (fsTnum v) t))) (pair Stmt fsTL (sbasic (g d v)) t)
+def FrsH3 : FrsP -> fsKw -> (Nat -> Nat -> Nat -> Basic) -> Prop := fun (P : FrsP) (k : fsKw) (g : Nat -> Nat -> Nat -> Basic) =>
+  forall (d a b : Nat) (t : fsTL), P (fsTcons (fsTkw k) (fsTcons (fsTnum d) (fsTcons (fsTnum a) (fsTcons (fsTnum b) t)))) (pair Stmt fsTL (sbasic (g d a b)) t)
+def FrsHF : FrsP -> Prop := fun (P : FrsP) => forall (r : fsTL), P (fsTcons (fsTkw fsKF) r) (pair Stmt fsTL (sbasic fence) r)
+def FrsHS : FrsP -> Prop := fun (P : FrsP) => forall (r : fsTL) (x y : fsPR), P r x -> P (snd Stmt fsTL x) y ->
+  P (fsTcons (fsTkw fsKS) r) (pair Stmt fsTL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y))
+def FrsHI : FrsP -> Prop := fun (P : FrsP) => forall (rr : Nat) (t : fsTL) (x y : fsPR), P t x -> P (snd Stmt fsTL x) y ->
+  P (fsTcons (fsTkw fsKI) (fsTcons (fsTnum rr) t)) (pair Stmt fsTL (sifz rr (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y))
+def FrsHW : FrsP -> Prop := fun (P : FrsP) => forall (rr : Nat) (t : fsTL) (x : fsPR), P t x ->
+  P (fsTcons (fsTkw fsKW) (fsTcons (fsTnum rr) t)) (pair Stmt fsTL (swhile rr (fst Stmt fsTL x)) (snd Stmt fsTL x))
+def FrsHA : FrsP -> Prop := fun (P : FrsP) => forall (k : Nat) (ws : NList) (r : fsTL) (D : IList), Eq Nat k (ilen D) -> Eq NList ws (kaAsm D) ->
+  P (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r))) (pair Stmt fsTL (sasm D) r)
+
+theorem frs_c2 (P : FrsP) (k : fsKw) (g : Nat -> Nat -> Basic) (H : FrsH2 P k g) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsB2 g)) (some fsPR p)) : P (fsTcons (fsTkw k) rest) p :=
+  fs_rd1_inv (fsB2 g) p (P (fsTcons (fsTkw k) rest) p) rest h (fun (d : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum d) t1) rest) (h1 : Eq fsOPR (fsB2 g d t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => P (fsTcons (fsTkw k) u) p)
+    (fs_rd1_inv (fun (v : Nat) (t2 : fsTL) => fsRet (sbasic (g d v)) t2) p (P (fsTcons (fsTkw k) (fsTcons (fsTnum d) t1)) p) t1 h1
+      (fun (v : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum v) t2) t1) (h2 : Eq fsOPR (fsRet (sbasic (g d v)) t2) (some fsPR p)) =>
+        e2 (fun (u : fsTL) => P (fsTcons (fsTkw k) (fsTcons (fsTnum d) u)) p)
+        (frs_some P (fsTcons (fsTkw k) (fsTcons (fsTnum d) (fsTcons (fsTnum v) t2))) (pair Stmt fsTL (sbasic (g d v)) t2) p h2 (H d v t2)))))
+theorem frs_c3 (P : FrsP) (k : fsKw) (g : Nat -> Nat -> Nat -> Basic) (H : FrsH3 P k g) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsB3 g)) (some fsPR p)) : P (fsTcons (fsTkw k) rest) p :=
+  fs_rd1_inv (fsB3 g) p (P (fsTcons (fsTkw k) rest) p) rest h (fun (d : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum d) t1) rest) (h1 : Eq fsOPR (fsB3 g d t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => P (fsTcons (fsTkw k) u) p)
+    (fs_rd1_inv (fsB3c g d) p (P (fsTcons (fsTkw k) (fsTcons (fsTnum d) t1)) p) t1 h1
+      (fun (a : Nat) (t2 : fsTL) (e2 : Eq fsTL (fsTcons (fsTnum a) t2) t1) (h2 : Eq fsOPR (fsB3c g d a t2) (some fsPR p)) =>
+        e2 (fun (u : fsTL) => P (fsTcons (fsTkw k) (fsTcons (fsTnum d) u)) p)
+        (fs_rd1_inv (fun (b : Nat) (t3 : fsTL) => fsRet (sbasic (g d a b)) t3) p (P (fsTcons (fsTkw k) (fsTcons (fsTnum d) (fsTcons (fsTnum a) t2))) p) t2 h2
+          (fun (b : Nat) (t3 : fsTL) (e3 : Eq fsTL (fsTcons (fsTnum b) t3) t2) (h3 : Eq fsOPR (fsRet (sbasic (g d a b)) t3) (some fsPR p)) =>
+            e3 (fun (u : fsTL) => P (fsTcons (fsTkw k) (fsTcons (fsTnum d) (fsTcons (fsTnum a) u))) p)
+            (frs_some P (fsTcons (fsTkw k) (fsTcons (fsTnum d) (fsTcons (fsTnum a) (fsTcons (fsTnum b) t3)))) (pair Stmt fsTL (sbasic (g d a b)) t3) p h3 (H d a b t3)))))))
+theorem frs_cf (P : FrsP) (H : FrsHF P) (r : fsTL) (p : fsPR) (h : Eq fsOPR (fsRet (sbasic fence) r) (some fsPR p)) : P (fsTcons (fsTkw fsKF) r) p :=
+  frs_some P (fsTcons (fsTkw fsKF) r) (pair Stmt fsTL (sbasic fence) r) p h (H r)
+theorem frs_cs (P : FrsP) (n : Nat) (ih : FrsIH P n) (H : FrsHS P) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsObind fsPR (fsParseN n rest) (fsBS1 (fsParseN n))) (some fsPR p)) :
+    P (fsTcons (fsTkw fsKS) rest) p :=
+  fs_ob_inv fsPR (fsBS1 (fsParseN n)) p (P (fsTcons (fsTkw fsKS) rest) p) (fsParseN n rest) h
+    (fun (x : fsPR) (ex : Eq fsOPR (some fsPR x) (fsParseN n rest)) (hx : Eq fsOPR (fsBS1 (fsParseN n) x) (some fsPR p)) =>
+    fs_ob_inv fsPR (fsBS2 x) p (P (fsTcons (fsTkw fsKS) rest) p) (fsParseN n (snd Stmt fsTL x)) hx
+    (fun (y : fsPR) (ey : Eq fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x))) (hy : Eq fsOPR (fsBS2 x y) (some fsPR p)) =>
+      frs_some P (fsTcons (fsTkw fsKS) rest) (pair Stmt fsTL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y)) p hy
+        (H rest x y (ih rest x (@eq_symm fsOPR (some fsPR x) (fsParseN n rest) ex))
+          (ih (snd Stmt fsTL x) y (@eq_symm fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x)) ey)))))
+theorem frs_ci (P : FrsP) (n : Nat) (ih : FrsIH P n) (H : FrsHI P) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsBI0 (fsParseN n))) (some fsPR p)) :
+    P (fsTcons (fsTkw fsKI) rest) p :=
+  fs_rd1_inv (fsBI0 (fsParseN n)) p (P (fsTcons (fsTkw fsKI) rest) p) rest h
+    (fun (rr : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum rr) t1) rest) (h1 : Eq fsOPR (fsBI0 (fsParseN n) rr t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => P (fsTcons (fsTkw fsKI) u) p)
+    (fs_ob_inv fsPR (fsBI1 (fsParseN n) rr) p (P (fsTcons (fsTkw fsKI) (fsTcons (fsTnum rr) t1)) p) (fsParseN n t1) h1
+    (fun (x : fsPR) (ex : Eq fsOPR (some fsPR x) (fsParseN n t1)) (hx : Eq fsOPR (fsBI1 (fsParseN n) rr x) (some fsPR p)) =>
+    fs_ob_inv fsPR (fsBI2 rr x) p (P (fsTcons (fsTkw fsKI) (fsTcons (fsTnum rr) t1)) p) (fsParseN n (snd Stmt fsTL x)) hx
+    (fun (y : fsPR) (ey : Eq fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x))) (hy : Eq fsOPR (fsBI2 rr x y) (some fsPR p)) =>
+      frs_some P (fsTcons (fsTkw fsKI) (fsTcons (fsTnum rr) t1)) (pair Stmt fsTL (sifz rr (fst Stmt fsTL x) (fst Stmt fsTL y)) (snd Stmt fsTL y)) p hy
+        (H rr t1 x y (ih t1 x (@eq_symm fsOPR (some fsPR x) (fsParseN n t1) ex))
+          (ih (snd Stmt fsTL x) y (@eq_symm fsOPR (some fsPR y) (fsParseN n (snd Stmt fsTL x)) ey)))))))
+theorem frs_cw (P : FrsP) (n : Nat) (ih : FrsIH P n) (H : FrsHW P) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsRd1 rest (fsBW0 (fsParseN n))) (some fsPR p)) :
+    P (fsTcons (fsTkw fsKW) rest) p :=
+  fs_rd1_inv (fsBW0 (fsParseN n)) p (P (fsTcons (fsTkw fsKW) rest) p) rest h
+    (fun (rr : Nat) (t1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum rr) t1) rest) (h1 : Eq fsOPR (fsBW0 (fsParseN n) rr t1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => P (fsTcons (fsTkw fsKW) u) p)
+    (fs_ob_inv fsPR (fsBW1 rr) p (P (fsTcons (fsTkw fsKW) (fsTcons (fsTnum rr) t1)) p) (fsParseN n t1) h1
+    (fun (x : fsPR) (ex : Eq fsOPR (some fsPR x) (fsParseN n t1)) (hx : Eq fsOPR (fsBW1 rr x) (some fsPR p)) =>
+      frs_some P (fsTcons (fsTkw fsKW) (fsTcons (fsTnum rr) t1)) (pair Stmt fsTL (swhile rr (fst Stmt fsTL x)) (snd Stmt fsTL x)) p hx
+        (H rr t1 x (ih t1 x (@eq_symm fsOPR (some fsPR x) (fsParseN n t1) ex))))))
+theorem frs_ca (P : FrsP) (H : FrsHA P) (rest : fsTL) (p : fsPR) (h : Eq fsOPR (fsParseAsm rest) (some fsPR p)) :
+    P (fsTcons (fsTkw fsKA) rest) p :=
+  fs_rd1_inv fsBA1 p (P (fsTcons (fsTkw fsKA) rest) p) rest h
+    (fun (k : Nat) (r1 : fsTL) (e1 : Eq fsTL (fsTcons (fsTnum k) r1) rest) (h1 : Eq fsOPR (fsBA1 k r1) (some fsPR p)) =>
+    e1 (fun (u : fsTL) => P (fsTcons (fsTkw fsKA) u) p)
+    (fs_nums k r1 fsBA2 p (P (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) r1)) p) h1
+    (fun (ws : NList) (r2 : fsTL) (e2 : Eq fsTL (fsTapp (fsNumsT ws) r2) r1) (el : Eq Nat (fsLen ws) (fsRep4 k)) (h2 : Eq fsOPR (fsBA2 ws r2) (some fsPR p)) =>
+    e2 (fun (u : fsTL) => P (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) u)) p)
+    (fs_ob_inv IList (fsBA3 ws r2) p (P (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r2))) p) (akDecodeAll ws) h2
+    (fun (D : IList) (eD : Eq (Option IList) (some IList D) (akDecodeAll ws)) (hD : Eq fsOPR (fsBA3 ws r2 D) (some fsPR p)) =>
+    fs_pick_inv (fsRet (sasm D) r2) p (P (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r2))) p) (fsNlEq (kaAsm D) ws) hD
+    (fun (hb : Holds (fsNlEq (kaAsm D) ws)) (hs : Eq fsOPR (fsRet (sasm D) r2) (some fsPR p)) =>
+      frs_some P (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) (fsTapp (fsNumsT ws) r2))) (pair Stmt fsTL (sasm D) r2) p hs
+        (H k ws r2 D (fs_asm_k k ws D el (@eq_symm NList (kaAsm D) ws (fs_nleq_sound (kaAsm D) ws hb)))
+          (@eq_symm NList (kaAsm D) ws (fs_nleq_sound (kaAsm D) ws hb)))))))))
+def FrsKC : FrsP -> Nat -> fsTL -> fsKw -> Prop := fun (P : FrsP) (n : Nat) (r : fsTL) (k : fsKw) =>
+  forall (p : fsPR), Eq fsOPR (fsKwBranch (fsParseN n) k r) (some fsPR p) -> P (fsTcons (fsTkw k) r) p
+theorem frs_parse_ind (P : FrsP) (hs : FrsHS P) (hi : FrsHI P) (hw : FrsHW P) (ha : FrsHA P)
+    (hli : FrsH2 P fsKL li) (hadd : FrsH3 P fsKP iadd) (hsub : FrsH3 P fsKM isub) (hld : FrsH2 P fsKR ld) (hst : FrsH2 P fsKT st) (hf : FrsHF P) :
+    forall (n : Nat), FrsIH P n :=
+  natInd (FrsIH P)
+    (fun (ts : fsTL) (p : fsPR) (h : Eq fsOPR (none fsPR) (some fsPR p)) => fs_none_some fsPR p h (P ts p))
+    (fun (n : Nat) (ih : FrsIH P n) (ts : fsTL) =>
+      lind fsTok (fun (ts : fsTL) => forall (p : fsPR), Eq fsOPR (fsParseN (succ n) ts) (some fsPR p) -> P ts p)
+        (fun (p : fsPR) (h : Eq fsOPR (none fsPR) (some fsPR p)) => fs_none_some fsPR p h (P fsTnil p))
+        (fun (t : fsTok) (r : fsTL) (u : forall (p : fsPR), Eq fsOPR (fsParseN (succ n) r) (some fsPR p) -> P r p) =>
+          fsTokInd (fun (t : fsTok) => forall (p : fsPR), Eq fsOPR (fsParseN (succ n) (fsTcons t r)) (some fsPR p) -> P (fsTcons t r) p)
+            (fsKwInd (FrsKC P n r) (frs_cs P n ih hs r) (frs_ci P n ih hi r) (frs_cw P n ih hw r) (frs_ca P ha r)
+              (frs_c2 P fsKL li hli r) (frs_c3 P fsKP iadd hadd r) (frs_c3 P fsKM isub hsub r) (frs_c2 P fsKR ld hld r) (frs_c2 P fsKT st hst r) (frs_cf P hf r))
+            (fun (v : Nat) (p : fsPR) (h : Eq fsOPR (none fsPR) (some fsPR p)) => fs_none_some fsPR p h (P (fsTcons (fsTnum v) r) p)) t) ts)
+
+# ---------------------------------------------------------------------------
+# Resource.parseN_bounds. Arithmetic glue: the two-child combination step.
+def frsSz : Stmt -> Nat := stmtRec (fun (s : Stmt) => Nat) (fun (b : Basic) => one)
+  (fun (s t : Stmt) (a b : Nat) => add (add one a) b) (fun (r : Nat) (s t : Stmt) (a b : Nat) => add (add two a) b)
+  (fun (r : Nat) (s : Stmt) (a : Nat) => add two a) (fun (D : IList) => one)
+theorem frs_comb (c x y z A B Q : Nat) (e : Eq Nat (add (add c A) B) Q) (h1 : Le (add y A) x) (h2 : Le (add z B) y) : Le (add z Q) (add x c) :=
+  @eq_subst Nat (add (add c A) B) Q (fun (q : Nat) => Le (add z q) (add x c)) e
+    (rw_le (add (add (add z B) A) c) (add x c) (add z (add (add c A) B)) (add x c)
+      (ac_eq (lcons z (lcons B (lcons A (lcons c lnil)))) (apl (apl (apl (aat zero) (aat one)) (aat two)) (aat three)) (apl (aat zero) (apl (apl (aat three) (aat two)) (aat one))) decide)
+      (eq_refl (add x c))
+      (le_trans (add (add (add z B) A) c) (add (add y A) c) (add x c) (add_le_add_r (add (add z B) A) (add y A) (add_le_add_r (add z B) y h2 A) c) (add_le_add_r (add y A) x h1 c)))
+theorem frs_comb1 (c x z A Q : Nat) (e : Eq Nat (add c A) Q) (h1 : Le (add z A) x) : Le (add z Q) (add x c) :=
+  @eq_subst Nat (add c A) Q (fun (q : Nat) => Le (add z q) (add x c)) e
+    (rw_le (add (add z A) c) (add x c) (add z (add c A)) (add x c)
+      (ac_eq (lcons z (lcons A (lcons c lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat zero) (apl (aat two) (aat one))) decide)
+      (eq_refl (add x c)) (add_le_add_r (add z A) x h1 c))
+theorem frs_app_ge (N r : fsTL) : Le (length fsTok r) (length fsTok (fsTapp N r)) :=
+  rw_le (length fsTok r) (add (length fsTok N) (length fsTok r)) (length fsTok r) (length fsTok (fsTapp N r))
+    (eq_refl (length fsTok r)) (@eq_symm Nat (length fsTok (fsTapp N r)) (add (length fsTok N) (length fsTok r)) (length_append fsTok r N))
+    (le_add_l (length fsTok N) (length fsTok r))
+
+# Work potential: sz s + |rest| <= |ts|.
+def FrsPZ : FrsP := fun (ts : fsTL) (p : fsPR) => Le (add (length fsTok (snd Stmt fsTL p)) (frsSz (fst Stmt fsTL p))) (length fsTok ts)
+theorem frs_pz (n : Nat) : FrsIH FrsPZ n :=
+  frs_parse_ind FrsPZ
+    (fun (r : fsTL) (x y : fsPR) (h1 : FrsPZ r x) (h2 : FrsPZ (snd Stmt fsTL x) y) =>
+      frs_comb one (length fsTok r) (length fsTok (snd Stmt fsTL x)) (length fsTok (snd Stmt fsTL y)) (frsSz (fst Stmt fsTL x)) (frsSz (fst Stmt fsTL y))
+        (add (add one (frsSz (fst Stmt fsTL x))) (frsSz (fst Stmt fsTL y))) (eq_refl (add (add one (frsSz (fst Stmt fsTL x))) (frsSz (fst Stmt fsTL y)))) h1 h2)
+    (fun (rr : Nat) (t : fsTL) (x y : fsPR) (h1 : FrsPZ t x) (h2 : FrsPZ (snd Stmt fsTL x) y) =>
+      frs_comb two (length fsTok t) (length fsTok (snd Stmt fsTL x)) (length fsTok (snd Stmt fsTL y)) (frsSz (fst Stmt fsTL x)) (frsSz (fst Stmt fsTL y))
+        (add (add two (frsSz (fst Stmt fsTL x))) (frsSz (fst Stmt fsTL y))) (eq_refl (add (add two (frsSz (fst Stmt fsTL x))) (frsSz (fst Stmt fsTL y)))) h1 h2)
+    (fun (rr : Nat) (t : fsTL) (x : fsPR) (h1 : FrsPZ t x) =>
+      frs_comb1 two (length fsTok t) (length fsTok (snd Stmt fsTL x)) (frsSz (fst Stmt fsTL x)) (add two (frsSz (fst Stmt fsTL x))) (eq_refl (add two (frsSz (fst Stmt fsTL x)))) h1)
+    (fun (k : Nat) (ws : NList) (r : fsTL) (D : IList) (ek : Eq Nat k (ilen D)) (eW : Eq NList ws (kaAsm D)) =>
+      le_trans (length fsTok r) (length fsTok (fsTapp (fsNumsT ws) r)) (succ (length fsTok (fsTapp (fsNumsT ws) r)))
+        (frs_app_ge (fsNumsT ws) r) (le_succ (length fsTok (fsTapp (fsNumsT ws) r))))
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l one three (length fsTok t) decide)
+    (fun (d a b : Nat) (t : fsTL) => add_le_add_l one four (length fsTok t) decide)
+    (fun (d a b : Nat) (t : fsTL) => add_le_add_l one four (length fsTok t) decide)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l one three (length fsTok t) decide)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l one three (length fsTok t) decide)
+    (fun (r : fsTL) => le_refl (succ (length fsTok r)))
+    n
+
+# Emitted code: |compile s| + |rest| <= |ts|.
+theorem frs_rep4_ge : forall (k : Nat), Le k (fsRep4 k) :=
+  natInd (fun (k : Nat) => Le k (fsRep4 k)) (le_zero zero)
+    (fun (k : Nat) (ih : Le k (fsRep4 k)) => le_trans k (fsRep4 k) (add (fsRep4 k) three) ih (le_add_r (fsRep4 k) three))
+theorem frs_len_nums : forall (ws : NList), Eq Nat (length fsTok (fsNumsT ws)) (fsLen ws) :=
+  fsNInd (fun (ws : NList) => Eq Nat (length fsTok (fsNumsT ws)) (fsLen ws)) (eq_refl zero)
+    (fun (h : Nat) (t : NList) (ih : Eq Nat (length fsTok (fsNumsT t)) (fsLen t)) => @eq_congr Nat Nat (length fsTok (fsNumsT t)) (fsLen t) succ ih)
+def frsCL : Stmt -> Nat := fun (s : Stmt) => ilen (compile s)
+def FrsPC : FrsP := fun (ts : fsTL) (p : fsPR) => Le (add (length fsTok (snd Stmt fsTL p)) (frsCL (fst Stmt fsTL p))) (length fsTok ts)
+theorem frs_ifz_cl (rr : Nat) (a b : Stmt) : Eq Nat (add (add two (frsCL a)) (frsCL b)) (frsCL (sifz rr a b)) :=
+  @eq_trans Nat (add (add two (frsCL a)) (frsCL b)) (add (add (add one (frsCL b)) one) (frsCL a)) (frsCL (sifz rr a b))
+    (ac_eq (lcons (frsCL a) (lcons (frsCL b) (lcons one lnil))) (apl (apl (apl (aat two) (aat two)) (aat zero)) (aat one)) (apl (apl (apl (aat two) (aat one)) (aat two)) (aat zero)) decide)
+    (@eq_symm Nat (frsCL (sifz rr a b)) (add (add (add one (frsCL b)) one) (frsCL a))
+      (@eq_trans Nat (frsCL (sifz rr a b)) (add (ilen (iapp (iapp (one1 (bz rr (ofNat (add (frsCL b) two)))) (compile b)) (one1 (jmp (ofNat (add (frsCL a) one)))))) (frsCL a))
+         (add (add (add one (frsCL b)) one) (frsCL a))
+        (ilen_app (compile a) (iapp (iapp (one1 (bz rr (ofNat (add (frsCL b) two)))) (compile b)) (one1 (jmp (ofNat (add (frsCL a) one))))))
+        (@eq_congr Nat Nat (ilen (iapp (iapp (one1 (bz rr (ofNat (add (frsCL b) two)))) (compile b)) (one1 (jmp (ofNat (add (frsCL a) one)))))) (add (add one (frsCL b)) one)
+          (fun (q : Nat) => add q (frsCL a))
+          (@eq_trans Nat (ilen (iapp (iapp (one1 (bz rr (ofNat (add (frsCL b) two)))) (compile b)) (one1 (jmp (ofNat (add (frsCL a) one))))))
+             (add (ilen (iapp (one1 (bz rr (ofNat (add (frsCL b) two)))) (compile b))) one) (add (add one (frsCL b)) one)
+            (ilen_app (one1 (jmp (ofNat (add (frsCL a) one)))) (iapp (one1 (bz rr (ofNat (add (frsCL b) two)))) (compile b)))
+            (@eq_congr Nat Nat (ilen (iapp (one1 (bz rr (ofNat (add (frsCL b) two)))) (compile b))) (add one (frsCL b)) (fun (q : Nat) => add q one)
+              (ilen_app (compile b) (one1 (bz rr (ofNat (add (frsCL b) two))))))))))
+theorem frs_while_cl (rr : Nat) (a : Stmt) : Eq Nat (add two (frsCL a)) (frsCL (swhile rr a)) :=
+  @eq_trans Nat (add two (frsCL a)) (add (add one (frsCL a)) one) (frsCL (swhile rr a))
+    (ac_eq (lcons (frsCL a) (lcons one lnil)) (apl (apl (aat one) (aat one)) (aat zero)) (apl (apl (aat one) (aat zero)) (aat one)) decide)
+    (@eq_symm Nat (frsCL (swhile rr a)) (add (add one (frsCL a)) one)
+      (@eq_trans Nat (frsCL (swhile rr a)) (add (ilen (iapp (one1 (bz rr (ofNat (add (frsCL a) two)))) (compile a))) one) (add (add one (frsCL a)) one)
+        (ilen_app (one1 (jmp (negSucc (frsCL a)))) (iapp (one1 (bz rr (ofNat (add (frsCL a) two)))) (compile a)))
+        (@eq_congr Nat Nat (ilen (iapp (one1 (bz rr (ofNat (add (frsCL a) two)))) (compile a))) (add one (frsCL a)) (fun (q : Nat) => add q one)
+          (ilen_app (compile a) (one1 (bz rr (ofNat (add (frsCL a) two))))))))
+theorem frs_asm_cl (ws : NList) (r : fsTL) (D : IList) (eW : Eq NList ws (kaAsm D)) :
+    Le (add (length fsTok r) (ilen D)) (succ (succ (length fsTok (fsTapp (fsNumsT ws) r)))) :=
+  le_trans (add (length fsTok r) (ilen D)) (length fsTok (fsTapp (fsNumsT ws) r)) (succ (succ (length fsTok (fsTapp (fsNumsT ws) r))))
+    (rw_le (add (length fsTok r) (ilen D)) (add (length fsTok r) (length fsTok (fsNumsT ws))) (add (length fsTok r) (ilen D)) (length fsTok (fsTapp (fsNumsT ws) r))
+      (eq_refl (add (length fsTok r) (ilen D)))
+      (@eq_trans Nat (add (length fsTok r) (length fsTok (fsNumsT ws))) (add (length fsTok (fsNumsT ws)) (length fsTok r)) (length fsTok (fsTapp (fsNumsT ws) r))
+        (add_comm (length fsTok r) (length fsTok (fsNumsT ws)))
+        (@eq_symm Nat (length fsTok (fsTapp (fsNumsT ws) r)) (add (length fsTok (fsNumsT ws)) (length fsTok r)) (length_append fsTok r (fsNumsT ws))))
+      (add_le_add_l (ilen D) (length fsTok (fsNumsT ws)) (length fsTok r)
+        (@eq_subst Nat (fsLen ws) (length fsTok (fsNumsT ws)) (fun (z : Nat) => Le (ilen D) z) (@eq_symm Nat (length fsTok (fsNumsT ws)) (fsLen ws) (frs_len_nums ws))
+          (@eq_subst NList (kaAsm D) ws (fun (w : NList) => Le (ilen D) (fsLen w)) (@eq_symm NList ws (kaAsm D) eW)
+            (@eq_subst Nat (fsRep4 (ilen D)) (fsLen (kaAsm D)) (fun (z : Nat) => Le (ilen D) z) (@eq_symm Nat (fsLen (kaAsm D)) (fsRep4 (ilen D)) (fs_len_asm D))
+              (frs_rep4_ge (ilen D)))))))
+    (le_step (length fsTok (fsTapp (fsNumsT ws) r)) (succ (length fsTok (fsTapp (fsNumsT ws) r))) (le_succ (length fsTok (fsTapp (fsNumsT ws) r))))
+theorem frs_pc (n : Nat) : FrsIH FrsPC n :=
+  frs_parse_ind FrsPC
+    (fun (r : fsTL) (x y : fsPR) (h1 : FrsPC r x) (h2 : FrsPC (snd Stmt fsTL x) y) =>
+      le_trans (add (length fsTok (snd Stmt fsTL y)) (frsCL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)))) (length fsTok r) (succ (length fsTok r))
+        (frs_comb zero (length fsTok r) (length fsTok (snd Stmt fsTL x)) (length fsTok (snd Stmt fsTL y)) (frsCL (fst Stmt fsTL x)) (frsCL (fst Stmt fsTL y))
+          (frsCL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)))
+          (@eq_trans Nat (add (add zero (frsCL (fst Stmt fsTL x))) (frsCL (fst Stmt fsTL y))) (add (frsCL (fst Stmt fsTL x)) (frsCL (fst Stmt fsTL y))) (frsCL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)))
+            (@eq_congr Nat Nat (add zero (frsCL (fst Stmt fsTL x))) (frsCL (fst Stmt fsTL x)) (fun (q : Nat) => add q (frsCL (fst Stmt fsTL y))) (zero_add (frsCL (fst Stmt fsTL x))))
+            (@eq_symm Nat (frsCL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y))) (add (frsCL (fst Stmt fsTL x)) (frsCL (fst Stmt fsTL y))) (ilen_app (compile (fst Stmt fsTL y)) (compile (fst Stmt fsTL x)))))
+          h1 h2)
+        (le_succ (length fsTok r)))
+    (fun (rr : Nat) (t : fsTL) (x y : fsPR) (h1 : FrsPC t x) (h2 : FrsPC (snd Stmt fsTL x) y) =>
+      frs_comb two (length fsTok t) (length fsTok (snd Stmt fsTL x)) (length fsTok (snd Stmt fsTL y)) (frsCL (fst Stmt fsTL x)) (frsCL (fst Stmt fsTL y))
+        (frsCL (sifz rr (fst Stmt fsTL x) (fst Stmt fsTL y))) (frs_ifz_cl rr (fst Stmt fsTL x) (fst Stmt fsTL y)) h1 h2)
+    (fun (rr : Nat) (t : fsTL) (x : fsPR) (h1 : FrsPC t x) =>
+      frs_comb1 two (length fsTok t) (length fsTok (snd Stmt fsTL x)) (frsCL (fst Stmt fsTL x)) (frsCL (swhile rr (fst Stmt fsTL x))) (frs_while_cl rr (fst Stmt fsTL x)) h1)
+    (fun (k : Nat) (ws : NList) (r : fsTL) (D : IList) (ek : Eq Nat k (ilen D)) (eW : Eq NList ws (kaAsm D)) => frs_asm_cl ws r D eW)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l one three (length fsTok t) decide)
+    (fun (d a b : Nat) (t : fsTL) => add_le_add_l one four (length fsTok t) decide)
+    (fun (d a b : Nat) (t : fsTL) => add_le_add_l one four (length fsTok t) decide)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l one three (length fsTok t) decide)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l one three (length fsTok t) decide)
+    (fun (r : fsTL) => le_refl (succ (length fsTok r)))
+    n
+
+# Serialization: |ser s| + 5|rest| <= 5|ts|.
+theorem frs_flen_app (b : NList) : forall (a : NList), Eq Nat (fsLen (kaApp a b)) (add (fsLen a) (fsLen b)) :=
+  fsNInd (fun (a : NList) => Eq Nat (fsLen (kaApp a b)) (add (fsLen a) (fsLen b)))
+    (@eq_symm Nat (add zero (fsLen b)) (fsLen b) (zero_add (fsLen b)))
+    (fun (x : Nat) (xs : NList) (ih : Eq Nat (fsLen (kaApp xs b)) (add (fsLen xs) (fsLen b))) =>
+      @eq_trans Nat (succ (fsLen (kaApp xs b))) (succ (add (fsLen xs) (fsLen b))) (add (succ (fsLen xs)) (fsLen b))
+        (@eq_congr Nat Nat (fsLen (kaApp xs b)) (add (fsLen xs) (fsLen b)) succ ih)
+        (@eq_symm Nat (add (succ (fsLen xs)) (fsLen b)) (succ (add (fsLen xs) (fsLen b))) (succ_add (fsLen b) (fsLen xs))))
+def frsSL : Stmt -> Nat := fun (s : Stmt) => fsLen (fsSer s)
+def frsT5 : fsTL -> Nat := fun (ts : fsTL) => mul five (length fsTok ts)
+def FrsPS : FrsP := fun (ts : fsTL) (p : fsPR) => Le (add (frsT5 (snd Stmt fsTL p)) (frsSL (fst Stmt fsTL p))) (frsT5 ts)
+theorem frs_l5 : forall (ws : NList), Le (fsLen ws) (frsT5 (fsNumsT ws)) :=
+  fsNInd (fun (ws : NList) => Le (fsLen ws) (frsT5 (fsNumsT ws))) (le_zero zero)
+    (fun (h : Nat) (t : NList) (ih : Le (fsLen t) (frsT5 (fsNumsT t))) =>
+      le_trans (fsLen t) (frsT5 (fsNumsT t)) (add (frsT5 (fsNumsT t)) four) ih (le_add_r (frsT5 (fsNumsT t)) four))
+theorem frs_ss10 (W V : Nat) (h : Le W V) : Le (succ (succ W)) (add (add V five) five) :=
+  le_trans (succ (succ W)) (succ (succ V)) (add (add V five) five) h (le_add_r (succ (succ V)) (add five three))
+theorem frs_two_sl (A B : Nat) (c : Nat) : Eq Nat (add (add c A) B) (add (add A B) c) :=
+  ac_eq (lcons A (lcons B (lcons c lnil))) (apl (apl (aat two) (aat zero)) (aat one)) (apl (apl (aat zero) (aat one)) (aat two)) decide
+theorem frs_pair_sl (A B c : Nat) (a b : NList) (ea : Eq Nat (fsLen a) A) (eb : Eq Nat (fsLen b) B) : Eq Nat (add (add c A) B) (add (fsLen (kaApp a b)) c) :=
+  @eq_trans Nat (add (add c A) B) (add (add A B) c) (add (fsLen (kaApp a b)) c) (frs_two_sl A B c)
+    (@eq_congr Nat Nat (add A B) (fsLen (kaApp a b)) (fun (q : Nat) => add q c)
+      (@eq_symm Nat (fsLen (kaApp a b)) (add A B)
+        (@eq_trans Nat (fsLen (kaApp a b)) (add (fsLen a) (fsLen b)) (add A B) (frs_flen_app b a) (add_eq2 (fsLen a) A (fsLen b) B ea eb))))
+theorem frs_asm_sl (ws : NList) (r : fsTL) (D : IList) (eW : Eq NList ws (kaAsm D)) :
+    Le (succ (succ (add (frsT5 r) (fsLen (kaAsm D))))) (add (add (frsT5 (fsTapp (fsNumsT ws) r)) five) five) :=
+  frs_ss10 (add (frsT5 r) (fsLen (kaAsm D))) (frsT5 (fsTapp (fsNumsT ws) r))
+    (rw_le (add (frsT5 r) (fsLen (kaAsm D))) (add (frsT5 r) (frsT5 (fsNumsT ws))) (add (frsT5 r) (fsLen (kaAsm D))) (frsT5 (fsTapp (fsNumsT ws) r))
+      (eq_refl (add (frsT5 r) (fsLen (kaAsm D))))
+      (@eq_trans Nat (add (frsT5 r) (frsT5 (fsNumsT ws))) (add (frsT5 (fsNumsT ws)) (frsT5 r)) (frsT5 (fsTapp (fsNumsT ws) r))
+        (add_comm (frsT5 r) (frsT5 (fsNumsT ws)))
+        (@eq_symm Nat (frsT5 (fsTapp (fsNumsT ws) r)) (add (frsT5 (fsNumsT ws)) (frsT5 r))
+          (@eq_trans Nat (frsT5 (fsTapp (fsNumsT ws) r)) (mul five (add (length fsTok (fsNumsT ws)) (length fsTok r))) (add (frsT5 (fsNumsT ws)) (frsT5 r))
+            (@eq_congr Nat Nat (length fsTok (fsTapp (fsNumsT ws) r)) (add (length fsTok (fsNumsT ws)) (length fsTok r)) (mul five) (length_append fsTok r (fsNumsT ws)))
+            (mul_add_r five (length fsTok (fsNumsT ws)) (length fsTok r)))))
+      (add_le_add_l (fsLen (kaAsm D)) (frsT5 (fsNumsT ws)) (frsT5 r)
+        (@eq_subst NList ws (kaAsm D) (fun (w : NList) => Le (fsLen w) (frsT5 (fsNumsT ws))) eW (frs_l5 ws))))
+theorem frs_ps (n : Nat) : FrsIH FrsPS n :=
+  frs_parse_ind FrsPS
+    (fun (r : fsTL) (x y : fsPR) (h1 : FrsPS r x) (h2 : FrsPS (snd Stmt fsTL x) y) =>
+      le_trans (add (frsT5 (snd Stmt fsTL y)) (frsSL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)))) (add (frsT5 r) one) (add (frsT5 r) five)
+        (frs_comb one (frsT5 r) (frsT5 (snd Stmt fsTL x)) (frsT5 (snd Stmt fsTL y)) (frsSL (fst Stmt fsTL x)) (frsSL (fst Stmt fsTL y))
+          (frsSL (sseq (fst Stmt fsTL x) (fst Stmt fsTL y)))
+          (frs_pair_sl (frsSL (fst Stmt fsTL x)) (frsSL (fst Stmt fsTL y)) one (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y)) (eq_refl (frsSL (fst Stmt fsTL x))) (eq_refl (frsSL (fst Stmt fsTL y))))
+          h1 h2)
+        (add_le_add_l one five (frsT5 r) decide))
+    (fun (rr : Nat) (t : fsTL) (x y : fsPR) (h1 : FrsPS t x) (h2 : FrsPS (snd Stmt fsTL x) y) =>
+      le_trans (add (frsT5 (snd Stmt fsTL y)) (frsSL (sifz rr (fst Stmt fsTL x) (fst Stmt fsTL y)))) (add (frsT5 t) two) (add (frsT5 t) (add five five))
+        (frs_comb two (frsT5 t) (frsT5 (snd Stmt fsTL x)) (frsT5 (snd Stmt fsTL y)) (frsSL (fst Stmt fsTL x)) (frsSL (fst Stmt fsTL y))
+          (frsSL (sifz rr (fst Stmt fsTL x) (fst Stmt fsTL y)))
+          (frs_pair_sl (frsSL (fst Stmt fsTL x)) (frsSL (fst Stmt fsTL y)) two (fsSer (fst Stmt fsTL x)) (fsSer (fst Stmt fsTL y)) (eq_refl (frsSL (fst Stmt fsTL x))) (eq_refl (frsSL (fst Stmt fsTL y))))
+          h1 h2)
+        (add_le_add_l two (add five five) (frsT5 t) decide))
+    (fun (rr : Nat) (t : fsTL) (x : fsPR) (h1 : FrsPS t x) =>
+      le_trans (add (frsT5 (snd Stmt fsTL x)) (frsSL (swhile rr (fst Stmt fsTL x)))) (add (frsT5 t) two) (add (frsT5 t) (add five five))
+        (frs_comb1 two (frsT5 t) (frsT5 (snd Stmt fsTL x)) (frsSL (fst Stmt fsTL x)) (frsSL (swhile rr (fst Stmt fsTL x)))
+          (add_comm two (frsSL (fst Stmt fsTL x))) h1)
+        (add_le_add_l two (add five five) (frsT5 t) decide))
+    (fun (k : Nat) (ws : NList) (r : fsTL) (D : IList) (ek : Eq Nat k (ilen D)) (eW : Eq NList ws (kaAsm D)) => frs_asm_sl ws r D eW)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l five (add (add five five) five) (frsT5 t) decide)
+    (fun (d a b : Nat) (t : fsTL) => add_le_add_l five (add (add five five) (add five five)) (frsT5 t) decide)
+    (fun (d a b : Nat) (t : fsTL) => add_le_add_l five (add (add five five) (add five five)) (frsT5 t) decide)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l five (add (add five five) five) (frsT5 t) decide)
+    (fun (d v : Nat) (t : fsTL) => add_le_add_l five (add (add five five) five) (frsT5 t) decide)
+    (fun (r : fsTL) => le_refl (add (frsT5 r) five))
+    n
+
+# **parseN_bounds** in Lean's form.
+def FrsBounds : Stmt -> fsTL -> fsTL -> Prop := fun (s : Stmt) (rest ts : fsTL) =>
+  And (Le (add (frsSz s) (length fsTok rest)) (length fsTok ts))
+    (And (Le (add (ilen (compile s)) (length fsTok rest)) (length fsTok ts))
+      (Le (add (fsLen (fsSer s)) (mul five (length fsTok rest))) (mul five (length fsTok ts))))
+theorem frs_parseN_bounds (n : Nat) (ts : fsTL) (s : Stmt) (rest : fsTL) (h : Eq fsOPR (fsParseN n ts) (some fsPR (pair Stmt fsTL s rest))) : FrsBounds s rest ts :=
+  @and_intro (Le (add (frsSz s) (length fsTok rest)) (length fsTok ts))
+    (And (Le (add (ilen (compile s)) (length fsTok rest)) (length fsTok ts)) (Le (add (fsLen (fsSer s)) (mul five (length fsTok rest))) (mul five (length fsTok ts))))
+    (rw_le (add (length fsTok rest) (frsSz s)) (length fsTok ts) (add (frsSz s) (length fsTok rest)) (length fsTok ts)
+      (add_comm (length fsTok rest) (frsSz s)) (eq_refl (length fsTok ts)) (frs_pz n ts (pair Stmt fsTL s rest) h))
+    (@and_intro (Le (add (ilen (compile s)) (length fsTok rest)) (length fsTok ts)) (Le (add (fsLen (fsSer s)) (mul five (length fsTok rest))) (mul five (length fsTok ts)))
+      (rw_le (add (length fsTok rest) (ilen (compile s))) (length fsTok ts) (add (ilen (compile s)) (length fsTok rest)) (length fsTok ts)
+        (add_comm (length fsTok rest) (ilen (compile s))) (eq_refl (length fsTok ts)) (frs_pc n ts (pair Stmt fsTL s rest) h))
+      (rw_le (add (mul five (length fsTok rest)) (fsLen (fsSer s))) (mul five (length fsTok ts)) (add (fsLen (fsSer s)) (mul five (length fsTok rest))) (mul five (length fsTok ts))
+        (add_comm (mul five (length fsTok rest)) (fsLen (fsSer s))) (eq_refl (mul five (length fsTok ts))) (frs_ps n ts (pair Stmt fsTL s rest) h)))
+
+theorem frs_mul5_mono (a b : Nat) (h : Le a b) : Le (mul five a) (mul five b) :=
+  rw_le (mul five a) (add (mul five (natSub b a)) (mul five a)) (mul five a) (mul five b) (eq_refl (mul five a))
+    (@eq_trans Nat (add (mul five (natSub b a)) (mul five a)) (mul five (add (natSub b a) a)) (mul five b)
+      (@eq_symm Nat (mul five (add (natSub b a) a)) (add (mul five (natSub b a)) (mul five a)) (mul_add_r five (natSub b a) a))
+      (@eq_congr Nat Nat (add (natSub b a) a) b (mul five) (sub_add_le a b h)))
+    (le_add_l (mul five (natSub b a)) (mul five a))
+
+# **parse_bounds.** Every accepted source bounds work, code and serialization by its length.
+def FrsPB : Stmt -> NList -> Prop := fun (s : Stmt) (cs : NList) =>
+  And (Le (frsSz s) (fsLen cs)) (And (Le (ilen (compile s)) (fsLen cs)) (Le (fsLen (fsSer s)) (mul five (fsLen cs))))
+theorem frs_parse_bounds (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) : FrsPB s cs :=
+  frs_parseN_bounds (length fsTok (fsLex cs)) (fsLex cs) s fsTnil (fs_parse_inv s (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) hp) (FrsPB s cs)
+    (fun (a : Le (frsSz s) (length fsTok (fsLex cs)))
+         (bc : And (Le (ilen (compile s)) (length fsTok (fsLex cs))) (Le (fsLen (fsSer s)) (mul five (length fsTok (fsLex cs))))) =>
+      bc (FrsPB s cs) (fun (b : Le (ilen (compile s)) (length fsTok (fsLex cs))) (c : Le (fsLen (fsSer s)) (mul five (length fsTok (fsLex cs)))) =>
+        @and_intro (Le (frsSz s) (fsLen cs)) (And (Le (ilen (compile s)) (fsLen cs)) (Le (fsLen (fsSer s)) (mul five (fsLen cs))))
+          (le_trans (frsSz s) (length fsTok (fsLex cs)) (fsLen cs) a (frs_lex_length cs))
+          (@and_intro (Le (ilen (compile s)) (fsLen cs)) (Le (fsLen (fsSer s)) (mul five (fsLen cs)))
+            (le_trans (ilen (compile s)) (length fsTok (fsLex cs)) (fsLen cs) b (frs_lex_length cs))
+            (le_trans (fsLen (fsSer s)) (mul five (length fsTok (fsLex cs))) (mul five (fsLen cs)) c
+              (frs_mul5_mono (length fsTok (fsLex cs)) (fsLen cs) (frs_lex_length cs))))))
+
+# Instance: the bounds for the FrontSyntax example program.
+theorem frs_ex_bounds : FrsPB (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) fsEx1 :=
+  frs_parse_bounds fsEx1 (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) fs_ex1
