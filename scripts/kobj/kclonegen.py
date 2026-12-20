@@ -35,9 +35,9 @@ import NatLin
 # scripts/kobj/kclonegen.py). Statements are the Lean ones verbatim:
 #   Valid/accepts -> kcValid/kcAccepts, Result -> kcResult,
 #   clone_spec -> kc_clone_spec, total -> kc_total, contract -> kc_contract,
-#   parent -> kc_parent.
-# OPEN: no_access (needs cost bookkeeping on the reject path), addresses,
-# fork_agreement (needs KFork in Form). NON-PORT: the private lemmas
+#   parent -> kc_parent, no_access -> kc_no_access,
+#   addresses -> kc_addresses (any window W) and kc_addresses64 (W = 2^64).
+# OPEN: fork_agreement (needs KFork.forkProg in Form). NON-PORT: the private lemmas
 # checked/pass/reject are replaced by kc_gate.
 
 def kq : Nat -> Nat -> Prop := fun (a b : Nat) => Eq Nat (natSub a b) zero
@@ -242,3 +242,77 @@ open(sys.argv[1],"a").write(f"""
 theorem kc_valid_ex : kcValid (add five five) zero five three five (add five five) :=
   kc_clr_valid (add five five) zero five three five (add five five) {mk(CI, inst)}
 """)
+# addresses
+def slot(b, nb):  # b = base reg expr, proof that Lt (add (add gp (mul (add b i) eight)) seven) W given hle : Le (succ (add b i)) cap
+    m = f"(mul (add {b} i) eight)"
+    return (f"(rw_le (add gp (mul (succ (add {b} i)) eight)) W (add (add gp {m}) eight) W "
+            f"(@eq_trans Nat (add gp (mul (succ (add {b} i)) eight)) (add gp (add {m} eight)) (add (add gp {m}) eight) "
+            f"(@eq_congr Nat Nat (mul (succ (add {b} i)) eight) (add {m} eight) (fun (z : Nat) => add gp z) (succ_mul (add {b} i) eight)) "
+            f"(@eq_symm Nat (add (add gp {m}) eight) (add gp (add {m} eight)) (add_assoc gp {m} eight))) (eq_refl W) "
+            f"(le_trans (add gp (mul (succ (add {b} i)) eight)) (add gp (mul cap eight)) W "
+            f"(add_le_add_l (mul (succ (add {b} i)) eight) (mul cap eight) gp (mul_le_mul_r eight (succ (add {b} i)) cap {nb})) window))")
+AT = ["(Le (add (add dst i) one) de)", "(Le (add (add src i) one) se)",
+      "(Lt (add (add gp (mul (add dst i) eight)) seven) W)", "(Lt (add (add gp (mul (add src i) eight)) seven) W)"]
+x1 = "(le_trans (add dst (succ i)) (add dst n) de (add_le_add_l (succ i) n dst hi) a3)"
+x2 = "(le_trans (add src (succ i)) (add src n) se (add_le_add_l (succ i) n src hi) a4)"
+body = mk(AT, [x1, x2, slot("dst", f"(le_trans (succ (add dst i)) de cap {x1} a1)"), slot("src", f"(le_trans (succ (add src i)) se cap {x2} a2)")])
+r = []
+r.append(f"""
+# Lean `addresses`, for any window bound W (2^64 in Lean; kc_addresses64).
+# Offsets are written (x * 8) rather than Lean's 8 * x.
+theorem kc_addr ({V} gp W i : Nat) (h : kcValid {V}) (window : Le (add gp (mul cap eight)) W) (hi : Lt i n) : {AND(AT)} :=
+  {elim("h", VT, AND(AT), ["a1","a2","a3","a4","a5"], body)}""")
+ATs = sub(AT, SM)
+GA = AND(ATs)
+r.append(f"""theorem kc_addresses {{cap : Nat}} {{s t : MSt}} {{c : Cost}} (run : {ST}) (success : Eq Nat (sregs t kc16) one) (gp W : Nat) (window : Le (add gp (mul cap eight)) W) (i : Nat) (hi : Lt i (sregs s two)) : {GA} :=
+  kc_contract run {GA}
+    (fun (ok : {AND(okS)}) => kc_addr {VS} gp W i {proj('ok', okS, 0)} window hi)
+    (fun (bad : {AND(badS)}) => succ_ne_zero zero {GA} (@eq_trans Nat one (sregs t kc16) zero (@eq_symm Nat (sregs t kc16) one success) {proj('bad', badS, 1)}))
+theorem kc_addresses64 {{cap : Nat}} {{s t : MSt}} {{c : Cost}} (run : {ST}) (success : Eq Nat (sregs t kc16) one) (gp : Nat) (window : Le (add gp (mul cap eight)) (pow2 (mul eight eight))) (i : Nat) (hi : Lt i (sregs s two)) : {GA.replace(' W)', ' (pow2 (mul eight eight)))')} :=
+  kc_addresses run success gp (pow2 (mul eight eight)) window i hi
+""")
+open(sys.argv[1],"a").write("\n".join(r))
+QC = lambda c: f"(And (Eq Nat (cLoad {c}) zero) (Eq Nat (cStore {c}) zero))"
+w = []
+w.append(f"""
+# Lean `no_access`: rejection never reads or writes the arena.
+def kcQ : Cost -> Prop := fun (c : Cost) => {QC('c')}
+def kcGC : Stmt -> MSt -> Prop := fun (g : Stmt) (u : MSt) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval g u t c) (kcQ c)))
+theorem kc_q_br (c : Cost) (h : kcQ c) : kcQ (costAdd brC c) :=
+  @and_intro (Eq Nat (cLoad (costAdd brC c)) zero) (Eq Nat (cStore (costAdd brC c)) zero)
+    (@eq_trans Nat (add zero (cLoad c)) (cLoad c) zero (zero_add (cLoad c)) (@and_left (Eq Nat (cLoad c) zero) (Eq Nat (cStore c) zero) h))
+    (@eq_trans Nat (add zero (cStore c)) (cStore c) zero (zero_add (cStore c)) (@and_right (Eq Nat (cLoad c) zero) (Eq Nat (cStore c) zero) h))
+theorem kc_gc_z (r : Nat) (g : Stmt) (u : MSt) (hz : Eq Nat (sregs u r) zero) (k : kcGC g u) : kcGC (sifz r g kcRej) u :=
+  k (kcGC (sifz r g kcRej) u) (fun (t : MSt) (ht : Ex Cost (fun (c : Cost) => And (Eval g u t c) (kcQ c))) =>
+    ht (kcGC (sifz r g kcRej) u) (fun (c : Cost) (p : And (Eval g u t c) (kcQ c)) =>
+      @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (sifz r g kcRej) u t2 c2) (kcQ c2))) t
+        (@ex_intro Cost (fun (c2 : Cost) => And (Eval (sifz r g kcRej) u t c2) (kcQ c2)) (costAdd brC c)
+          (@and_intro (Eval (sifz r g kcRej) u t (costAdd brC c)) (kcQ (costAdd brC c))
+            (@eval_ifz_z r g kcRej u t c hz (@and_left (Eval g u t c) (kcQ c) p)) (kc_q_br c (@and_right (Eval g u t c) (kcQ c) p))))))
+theorem kc_gc_nz (r : Nat) (g : Stmt) (u : MSt) (hn : Not (Eq Nat (sregs u r) zero)) : kcGC (sifz r g kcRej) u :=
+  @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (sifz r g kcRej) u t2 c2) (kcQ c2))) (execB (li kc16 zero) u)
+    (@ex_intro Cost (fun (c2 : Cost) => And (Eval (sifz r g kcRej) u (execB (li kc16 zero) u) c2) (kcQ c2)) (costAdd (costAdd brC (bcost (li kc16 zero))) brC)
+      (@and_intro (Eval (sifz r g kcRej) u (execB (li kc16 zero) u) (costAdd (costAdd brC (bcost (li kc16 zero))) brC)) (kcQ (costAdd (costAdd brC (bcost (li kc16 zero))) brC))
+        (@eval_ifz_nz r g kcRej u (execB (li kc16 zero) u) (bcost (li kc16 zero)) hn (eval_basic (li kc16 zero) u))
+        (@and_intro (Eq Nat zero zero) (Eq Nat zero zero) (eq_refl zero) (eq_refl zero))))
+""")
+def LR(i):
+    if i==7:
+        return f"(na (kc_clr_valid {VS} {mk(CS, ['hz%d'%k for k in range(7)])}) (kcGC kcCopy {u}))"
+    hzT = f"(Eq Nat (sregs {u} {regs[i]}) zero)"
+    return (f"(zero_or_nz (sregs {u} {regs[i]}) (kcGC {G(i)} {u})\n   (fun (hz{i} : {hzT}) => kc_gc_z {regs[i]} {G(i+1)} {u} hz{i} {LR(i+1)})\n"
+            f"   (fun (hn : Not {hzT}) => kc_gc_nz {regs[i]} {G(i+1)} {u} hn))")
+w.append(f"theorem kc_gate_rej (cap : Nat) (s : MSt) (na : Not (kcAccepts cap s)) : kcGC (kcGate kcFlags) {u} :=\n  {LR(0)}")
+CK = "(scost (kcChecks cap))"
+w.append(f"""theorem kc_no_access {{cap : Nat}} {{s t : MSt}} {{c : Cost}} (run : {ST}) (bad : Not (kcAccepts cap s)) : kcQ c :=
+  kc_gate_rej cap s bad (kcQ c)
+    (fun (u : MSt) (hu : Ex Cost (fun (d : Cost) => And (Eval (kcGate kcFlags) {u.replace('(kcU cap s)','(kcU cap s)')} u d) (kcQ d))) =>
+      hu (kcQ c) (fun (d : Cost) (p : And (Eval (kcGate kcFlags) (kcU cap s) u d) (kcQ d)) =>
+        @eq_subst Cost (costAdd {CK} d) c kcQ
+          (@eq_symm Cost c (costAdd {CK} d) (@and_right (Eq MSt t u) (Eq Cost c (costAdd {CK} d))
+            (@machine_eq_source (clone cap) s u t (costAdd {CK} d) c
+              (@eval_seq (kcChecks cap) (kcGate kcFlags) s (kcU cap s) u {CK} d (straight_eval (kcChecks cap) (eq_refl yes) s) (@and_left (Eval (kcGate kcFlags) (kcU cap s) u d) (kcQ d) p)) run)))
+          (kc_q_br d (@and_right (Eval (kcGate kcFlags) (kcU cap s) u d) (kcQ d) p))))
+""")
+open(sys.argv[1],"a").write("\n".join(w))
