@@ -1,0 +1,35 @@
+# Port of Lean FormLang/Sys/KCarveX64.lean `carve_sysv`: the emitted
+# form_carve program (kcProg = fnCode kcCode 0, kc_native) run from a SysV
+# entry state t0 returns to its caller per the SysV leaf contract in
+# 7 + bodyCount s + 6 instructions, keeps the return slot, leaves x86 memory
+# equal to the ISA memory on every window word, and the source run ends in a
+# state t satisfying Post. Encoding as X64DispatchSysv: Lean's MSt s with
+# regs/words/mem/mw becomes a source state s, ISA state s0 with SRel s s0 and
+# the wrapper hypotheses on s0. Separate is the six distinctness hypotheses,
+# Accessible (wEnv 0 x) the four Win hypotheses at base 0. The existential over
+# t, y is CPS (KcSv). SvOut carries the XSteps, the fetch of ret at 43, the
+# return slot (SlotKeep), returned, and WM. Steps is ISteps over s0, t is
+# linked to its ISA state by SRel. PROVED: carve_sysv. No axioms. OPEN: none.
+import X64AbiProj
+import X64CarveObj
+import X64CarveRun
+
+def KcSv : XSt -> MSt -> ISt -> N -> Prop := fun (t0 : XSt) (s : MSt) (s0 : ISt) (rip0 : N) => forall (X : Prop),
+  (forall (t : MSt) (s2 : ISt) (t1 : XSt), SRel t s2 -> ISteps kcCode (ofNat zero) s0 (ofNat (illen kcCode)) s2 (pathCost s) -> XcPost s t ->
+    SvOut kcCode nz kcProg t0 s2 (bodyCount s) rip0 t1 -> X) -> X
+theorem carve_sysv (t0 : XSt) (s : MSt) (s0 : ISt) (h0 : SRel s s0)
+    (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four))) (bd : Fits64 s)
+    (wc : Win u64 KBASE (val nz) (wframe (val (xr t0 RSP))) (sregs s zero)) (wl : Win u64 KBASE (val nz) (wframe (val (xr t0 RSP))) (sregs s one))
+    (wo : Win u64 KBASE (val nz) (wframe (val (xr t0 RSP))) (sregs s three)) (wf : Win u64 KBASE (val nz) (wframe (val (xr t0 RSP))) (sregs s four))
+    (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hc : Sup t0)
+    (hreg : WReg t0 s0) (hword : FWord u64 s0) (hmem : WMem nz t0 s0) (hmword : FMword u64 KBASE (val nz) (wframe (val (xr t0 RSP))) s0)
+    (rip0 : N) (he : onEntry (proj t0 rip0)) : KcSv t0 s s0 rip0 :=
+  fun (X : Prop) (k : forall (t : MSt) (s2 : ISt) (t1 : XSt), SRel t s2 -> ISteps kcCode (ofNat zero) s0 (ofNat (illen kcCode)) s2 (pathCost s) -> XcPost s t ->
+      SvOut kcCode nz kcProg t0 s2 (bodyCount s) rip0 t1 -> X) =>
+  carve_srun u64 KBASE (val nz) (wframe (val (xr t0 RSP))) (eq_refl u64) s sr so sf ro rf oflag wc wl wo wf bd s0 h0 X
+    (fun (t : MSt) (s2 : ISt) (hs : SRel t s2) (r : SRun kcCode u64 KBASE (val nz) (wframe (val (xr t0 RSP))) (ofNat zero) s0 (ofNat (illen kcCode)) s2 (pathCost s) (bodyCount s)) (po : XcPost s t) =>
+      wrapper_sysv kcCode nz kcProg kc_native t0 hsp hc s0 s2 (pathCost s) (bodyCount s) r hreg hword hmem hmword rip0 he X
+        (fun (t1 : XSt) (w : SvOut kcCode nz kcProg t0 s2 (bodyCount s) rip0 t1) =>
+          k t s2 t1 hs (@srun_toSteps kcCode u64 KBASE (val nz) (wframe (val (xr t0 RSP))) (ofNat zero) (ofNat (illen kcCode)) s0 s2 (pathCost s) (bodyCount s) r) po w))
