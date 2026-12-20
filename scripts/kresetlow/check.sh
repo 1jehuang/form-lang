@@ -22,7 +22,10 @@ trap 'rm -f -- "$mut"' EXIT
 #                          rl_loaded in ArchResetLoaded)
 #   paired                 rl_linked (text) + rp_paired (X64ResetPaired, from
 #                          KBootPages accept, implied by pg_accept via rl_acc)
-# OPEN: the check.lean dirty-state simulation over .lake/serverless/paired.elf.
+# NON-PORT: the check.lean dirty-state simulation (one concrete dirty state per
+# tenant) is subsumed by rp_both_cleared, which is proved for every state
+# satisfying RPrep. A Form --eval replay of 2x2x11283 steps was tried and
+# took over 15 min, far beyond the timing budget, so it is not kept.
 for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetSurv X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64ResetExecSrc X64RetireDone X64RetireQuota X64RetireHandoff ArchResetLoaded ArchResetLinked X64ResetPaired; do
   ./form --check "FormLang/$f.form" >/dev/null
 done
