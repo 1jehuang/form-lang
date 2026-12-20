@@ -1,0 +1,115 @@
+import X64AbiS
+import SysVLeaf
+# Port of FormLang/Backend/X64Abi.lean: gnum, proj, wrapper_sysv (projection of
+# the wrapper's x86 state onto the SysV leaf boundary of SysVLeaf.form).
+# UInt64.ofNat is bsOfNat w64; the return slot `t.m.mem (t.r RSP - KBASE)` is
+# addressed, as in WRa, by every p with val p = rsp - KBASE (X86Mem is indexed
+# by N). Equalities are on values, matching Lean's UInt64 equality.
+# PROVED: wrapper_sysv (same hypotheses as wrapper_correct plus SysV onEntry).
+
+# SDM register numbers.
+def gnum : Gpr -> N := gprRec (fun (g : Gpr) => N)
+  nz (n1 nz) (n0 (n1 nz)) (n1 (n1 nz)) (n0 (n0 (n1 nz))) (n1 (n0 (n1 nz))) (n0 (n1 (n1 nz))) (n1 (n1 (n1 nz)))
+  (n0 (n0 (n0 (n1 nz)))) (n1 (n0 (n0 (n1 nz)))) (n0 (n1 (n0 (n1 nz)))) (n1 (n1 (n0 (n1 nz))))
+  (n0 (n0 (n1 (n1 nz)))) (n1 (n0 (n1 (n1 nz)))) (n0 (n1 (n1 (n1 nz)))) (n1 (n1 (n1 (n1 nz))))
+def proj : XSt -> N -> St := fun (t : XSt) (ip : N) => mkSt (fun (g : Gpr) => bsOfNat w64 (xr t (gnum g))) ip (xdf t)
+def raOf : XSt -> N := fun (t : XSt) => bsOfNat w64 (mmem (xm t) (nsub (xr t RSP) KBASE))
+def SlotKeep : XSt -> XSt -> Prop := fun (t0 t1 : XSt) => forall (p : N),
+  Eq Nat (val p) (natSub (val (xr t0 RSP)) (val KBASE)) -> Eq Nat (val (bsOfNat w64 (mmem (xm t1) p))) (val (bsOfNat w64 (mmem (xm t0) p)))
+def SvOut : IL -> N -> XL -> XSt -> ISt -> Nat -> N -> XSt -> Prop := fun (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s2 : ISt) (n : Nat) (rip0 : N) (t1 : XSt) =>
+  And (XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six))
+  (And (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret))
+  (And (SlotKeep t0 t1)
+  (And (returned (proj t0 rip0) (proj (xexec1 xret t1) (raOf t0)) (raOf t0))
+    (WM base t0 s2 (xexec1 xret t1)))))
+
+theorem pj_cong (A B : Type) (f : A -> B) (x y : A) (h : Eq A x y) : Eq B (f x) (f y) :=
+  h (fun (z : A) => Eq B (f x) (f z)) (eq_refl (f x))
+# (L + M H) + e = R + M (Q + H) whenever L + e = R + M Q.
+theorem pj_mod (A L H R Q M e : Nat) (hA : Eq Nat A (add L (mul M H))) (hR : Eq Nat (add L e) (add R (mul M Q))) :
+    Eq Nat (add A e) (add R (mul M (add Q H))) :=
+  @eq_trans Nat (add A e) (add (add L (mul M H)) e) (add R (mul M (add Q H)))
+    (pj_cong Nat Nat (fun (z : Nat) => add z e) A (add L (mul M H)) hA)
+  (@eq_trans Nat (add (add L (mul M H)) e) (add L (add (mul M H) e)) (add R (mul M (add Q H)))
+    (add_assoc L (mul M H) e)
+  (@eq_trans Nat (add L (add (mul M H) e)) (add L (add e (mul M H))) (add R (mul M (add Q H)))
+    (pj_cong Nat Nat (add L) (add (mul M H) e) (add e (mul M H)) (add_comm (mul M H) e))
+  (@eq_trans Nat (add L (add e (mul M H))) (add (add L e) (mul M H)) (add R (mul M (add Q H)))
+    (@eq_symm Nat (add (add L e) (mul M H)) (add L (add e (mul M H))) (add_assoc L e (mul M H)))
+  (@eq_trans Nat (add (add L e) (mul M H)) (add (add R (mul M Q)) (mul M H)) (add R (mul M (add Q H)))
+    (pj_cong Nat Nat (fun (z : Nat) => add z (mul M H)) (add L e) (add R (mul M Q)) hR)
+  (@eq_trans Nat (add (add R (mul M Q)) (mul M H)) (add R (add (mul M Q) (mul M H))) (add R (mul M (add Q H)))
+    (add_assoc R (mul M Q) (mul M H))
+    (pj_cong Nat Nat (add R) (add (mul M Q) (mul M H)) (mul M (add Q H))
+      (@eq_trans Nat (add (mul M Q) (mul M H)) (add (mul Q M) (mul H M)) (mul M (add Q H))
+        (@eq_trans Nat (add (mul M Q) (mul M H)) (add (mul Q M) (mul M H)) (add (mul Q M) (mul H M))
+          (pj_cong Nat Nat (fun (z : Nat) => add z (mul M H)) (mul M Q) (mul Q M) (mul_comm M Q))
+          (pj_cong Nat Nat (add (mul Q M)) (mul M H) (mul H M) (mul_comm M H)))
+        (@eq_trans Nat (add (mul Q M) (mul H M)) (mul (add Q H) M) (mul M (add Q H))
+          (@eq_symm Nat (mul (add Q H) M) (add (mul Q M) (mul H M)) (add_mul_r M H Q))
+          (mul_comm (add Q H) M)))))))))
+# Wrapped +8 does not depend on the representative: Lean's ofNat (a + 8) = ofNat a + 8.
+theorem pj_add8 (A B : N) (e : Eq Nat (val A) (val B)) :
+    Eq Nat (val (bsOfNat w64 (nadd A N8))) (val (uadd w64 (bsOfNat w64 B) h8)) :=
+  lowK_eq w64 (nadd A N8) (val (lowK w64 (nadd (lowK w64 B) h8))) (add (val (shrK w64 (nadd (lowK w64 B) h8))) (val (shrK w64 B)))
+    (below_lt (val (lowK w64 (nadd (lowK w64 B) h8))) (pow2 w64) (lowK_below w64 (nadd (lowK w64 B) h8)))
+    (@eq_trans Nat (val (nadd A N8)) (add (val A) (val N8)) (add (val (lowK w64 (nadd (lowK w64 B) h8))) (mul (pow2 w64) (add (val (shrK w64 (nadd (lowK w64 B) h8))) (val (shrK w64 B)))))
+      (nadd_sound A N8)
+      (pj_mod (val A) (val (lowK w64 B)) (val (shrK w64 B)) (val (lowK w64 (nadd (lowK w64 B) h8))) (val (shrK w64 (nadd (lowK w64 B) h8))) (pow2 w64) (val N8)
+        (@eq_trans Nat (val A) (val B) (add (val (lowK w64 B)) (mul (pow2 w64) (val (shrK w64 B)))) e (split_sound w64 B))
+        (@eq_trans Nat (add (val (lowK w64 B)) (val N8)) (val (nadd (lowK w64 B) h8)) (add (val (lowK w64 (nadd (lowK w64 B) h8))) (mul (pow2 w64) (val (shrK w64 (nadd (lowK w64 B) h8)))))
+          (@eq_symm Nat (val (nadd (lowK w64 B) h8)) (add (val (lowK w64 B)) (val N8)) (nadd_sound (lowK w64 B) h8))
+          (split_sound w64 (nadd (lowK w64 B) h8)))))
+
+def RetSt : XSt -> XSt := fun (t1 : XSt) => xexec1 xret t1
+def SavedP : XSt -> XSt -> Gpr -> Prop := fun (t0 t1 : XSt) (r : Gpr) =>
+  MemG r saved -> Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum r)))) (val (bsOfNat w64 (xr t0 (gnum r))))
+theorem pj_saved (t0 t1 : XSt) (e1 : EpiS t0 t1) : forall (r : Gpr), SavedP t0 t1 r :=
+  gprInd (SavedP t0 t1)
+    (fun (m : MemG rax saved) => holds_no (mem_flag rax m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum rax)))) (val (bsOfNat w64 (xr t0 (gnum rax))))))
+    (fun (m : MemG rcx saved) => holds_no (mem_flag rcx m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum rcx)))) (val (bsOfNat w64 (xr t0 (gnum rcx))))))
+    (fun (m : MemG rdx saved) => holds_no (mem_flag rdx m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum rdx)))) (val (bsOfNat w64 (xr t0 (gnum rdx))))))
+    (fun (m : MemG rbx saved) => lowK_resp w64 (xr (RetSt t1) (gnum rbx)) (xr t0 (gnum rbx)) (e1 zero decide))
+    (fun (m : MemG rsp saved) => holds_no (mem_flag rsp m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum rsp)))) (val (bsOfNat w64 (xr t0 (gnum rsp))))))
+    (fun (m : MemG rbp saved) => lowK_resp w64 (xr (RetSt t1) (gnum rbp)) (xr t0 (gnum rbp)) (e1 one decide))
+    (fun (m : MemG rsi saved) => holds_no (mem_flag rsi m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum rsi)))) (val (bsOfNat w64 (xr t0 (gnum rsi))))))
+    (fun (m : MemG rdi saved) => holds_no (mem_flag rdi m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum rdi)))) (val (bsOfNat w64 (xr t0 (gnum rdi))))))
+    (fun (m : MemG r8 saved) => holds_no (mem_flag r8 m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum r8)))) (val (bsOfNat w64 (xr t0 (gnum r8))))))
+    (fun (m : MemG r9 saved) => holds_no (mem_flag r9 m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum r9)))) (val (bsOfNat w64 (xr t0 (gnum r9))))))
+    (fun (m : MemG r10 saved) => holds_no (mem_flag r10 m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum r10)))) (val (bsOfNat w64 (xr t0 (gnum r10))))))
+    (fun (m : MemG r11 saved) => holds_no (mem_flag r11 m) (Eq Nat (val (bsOfNat w64 (xr (RetSt t1) (gnum r11)))) (val (bsOfNat w64 (xr t0 (gnum r11))))))
+    (fun (m : MemG r12 saved) => lowK_resp w64 (xr (RetSt t1) (gnum r12)) (xr t0 (gnum r12)) (e1 two decide))
+    (fun (m : MemG r13 saved) => lowK_resp w64 (xr (RetSt t1) (gnum r13)) (xr t0 (gnum r13)) (e1 three decide))
+    (fun (m : MemG r14 saved) => lowK_resp w64 (xr (RetSt t1) (gnum r14)) (xr t0 (gnum r14)) (e1 four decide))
+    (fun (m : MemG r15 saved) => lowK_resp w64 (xr (RetSt t1) (gnum r15)) (xr t0 (gnum r15)) (e1 five decide))
+
+theorem pj_wm (base : N) (t0 t1 : XSt) (s2 : ISt) (e5 : WM base t0 s2 t1) : WM base t0 s2 (xexec1 xret t1) := e5
+theorem pj_rsp (t0 t1 : XSt) (rip0 : N) (e2 : Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) : Eq Nat (val (sreg (proj (xexec1 xret t1) (raOf t0)) rsp)) (val (uadd w64 (sreg (proj t0 rip0) rsp) h8)) := pj_add8 (xr t1 RSP) (xr t0 RSP) e2
+theorem pj_sv (t0 t1 : XSt) (rip0 : N) (e1 : EpiS t0 t1) : forall (r : Gpr), MemG r saved -> Eq Nat (val (sreg (proj (xexec1 xret t1) (raOf t0)) r)) (val (sreg (proj t0 rip0) r)) := pj_saved t0 t1 e1
+theorem pj_slot (t0 t1 : XSt) (e3 : WRa t0 t1) : SlotKeep t0 t1 := fun (p : N) (hp : Eq Nat (val p) (natSub (val (xr t0 RSP)) (val KBASE))) => lowK_resp w64 (mmem (xm t1) p) (mmem (xm t0) p) (e3 p hp)
+
+theorem pj_df (t0 t1 : XSt) (rip0 : N) (he : onEntry (proj t0 rip0)) (d : Eq Bit (xdf t1) (xdf t0)) : Eq Bit (df (proj (xexec1 xret t1) (raOf t0))) no :=
+  @eq_trans Bit (xdf t1) (xdf t0) no d (@and_right (Eq Nat (bsToNat four (sreg (proj t0 rip0) rsp)) w8) (Eq Bit (xdf t0) no) he)
+theorem pj_ret (t0 t1 : XSt) (rip0 : N) (he : onEntry (proj t0 rip0)) (e1 : EpiS t0 t1) (e2 : Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (d : Eq Bit (xdf t1) (xdf t0)) :
+    returned (proj t0 rip0) (proj (xexec1 xret t1) (raOf t0)) (raOf t0) :=
+  and_intro (pj_sv t0 t1 rip0 e1) (and_intro (pj_rsp t0 t1 rip0 e2) (and_intro (eq_refl (val (raOf t0))) (pj_df t0 t1 rip0 he d)))
+theorem pj_out (C : IL) (base : N) (Fc : XL) (t0 : XSt) (s2 : ISt) (n : Nat) (rip0 : N) (he : onEntry (proj t0 rip0)) (t1 : XSt)
+    (w : WrTc C base Fc t0 s2 n t1) : SvOut C base Fc t0 s2 n rip0 t1 :=
+  w (SvOut C base Fc t0 s2 n rip0 t1) (fun (a : XSteps Fc (ofNat zero) t0 (ofNat (add (add u7 (xstart C (illen C))) six)) t1 (add (add u7 n) six))
+      (r1 : And (Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret)) (And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1)))))) =>
+  r1 (SvOut C base Fc t0 s2 n rip0 t1) (fun (b : Eq OXI (fetchX Fc (ofNat (add (add u7 (xstart C (illen C))) six))) (oxsome xret))
+      (r2 : And (EpiS t0 t1) (And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1))))) =>
+  r2 (SvOut C base Fc t0 s2 n rip0 t1) (fun (e1 : EpiS t0 t1) (r3 : And (Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1)))) =>
+  r3 (SvOut C base Fc t0 s2 n rip0 t1) (fun (e2 : Eq Nat (val (xr t1 RSP)) (val (xr t0 RSP))) (r4 : And (WRa t0 t1) (And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1))) =>
+  r4 (SvOut C base Fc t0 s2 n rip0 t1) (fun (e3 : WRa t0 t1) (r5 : And (Eq Bit (xdf t1) (xdf t0)) (WM base t0 s2 t1)) =>
+  r5 (SvOut C base Fc t0 s2 n rip0 t1) (fun (d : Eq Bit (xdf t1) (xdf t0)) (e5 : WM base t0 s2 t1) =>
+    and_intro a (and_intro b (and_intro (pj_slot t0 t1 e3) (and_intro (pj_ret t0 t1 rip0 he e1 e2 d) (pj_wm base t0 t1 s2 e5))))))))))
+
+theorem wrapper_sysv (C : IL) (base : N) (Fc : XL) (hF : Eq XLR (fnCode C base) (xlrok Fc)) (t0 : XSt) (hsp : Le (add (val KBASE) n48) (val (xr t0 RSP))) (hcpl : Sup t0) (s s2 : ISt) (c : Cost) (n : Nat)
+    (h : SRun C u64 KBASE (val base) (wframe (val (xr t0 RSP))) (ofNat zero) s (ofNat (illen C)) s2 c n)
+    (hreg : WReg t0 s) (hword : FWord u64 s) (hmem : WMem base t0 s) (hmword : FMword u64 KBASE (val base) (wframe (val (xr t0 RSP))) s)
+    (rip0 : N) (he : onEntry (proj t0 rip0)) : Ex XSt (SvOut C base Fc t0 s2 n rip0) :=
+  @and_right (ISteps C (ofNat zero) s (ofNat (illen C)) s2 c) (Ex XSt (WrTc C base Fc t0 s2 n))
+    (wrapper_correct C base Fc hF t0 hsp hcpl s s2 c n h hreg hword hmem hmword)
+    (Ex XSt (SvOut C base Fc t0 s2 n rip0))
+    (fun (t1 : XSt) (w : WrTc C base Fc t0 s2 n t1) => ex_intro (SvOut C base Fc t0 s2 n rip0) t1 (pj_out C base Fc t0 s2 n rip0 he t1 w))
