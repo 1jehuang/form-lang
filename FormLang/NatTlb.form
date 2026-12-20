@@ -1,0 +1,391 @@
+import NatMmio
+import NatLin
+
+# Port of FormLang/Sys/Tlb.lean (legacy Lean, frozen) to Form: a TLB under the
+# Sys ISA, and why the fence is necessary. Virtual word v maps to physical word
+# mem (ptb + v); the TLB caches translations; fence empties it.
+# Lean `(execT ptb b t).1` / `.2` are tlExec / tlExecC, `(runT ..).1` / `.2` are
+# tlRun / tlRunC. Lean FencedOK (with its [b] and b :: c :: bs equations) is
+# tlFOK, a one-step recursion whose Lean equations are PROVED as tl_fok_nil,
+# tl_fok_one, tl_fok_pt, tl_fok_npt.
+# PROVED: tl_xl_coh, tl_agree_step, tl_coh_fill, tl_coh_step, tl_coh_fence,
+# tl_fenced_sound, tl_xl_keep, tl_persists, tl_run_append, tl_fence_necessary,
+# tl_st0_coh, tl_stale_witness, tl_fenced_witness, tl_fenced_cost.
+# No OPEN items.
+
+def TL : Type := Nat -> Option Nat
+def TSt : Type := Prod MSt TL
+def mkT : MSt -> TL -> TSt := fun (m : MSt) (tl : TL) => pair MSt TL m tl
+def tm : TSt -> MSt := fun (t : TSt) => fst MSt TL t
+def ttl : TSt -> TL := fun (t : TSt) => snd MSt TL t
+def OptN : Type := Option Nat
+
+# Lean walk.
+def tlWalk : Nat -> MSt -> Nat -> Nat := fun (ptb : Nat) (m : MSt) (v : Nat) => smem m (add ptb v)
+
+# Lean xl, split into its three components.
+def xlPaO : OptN -> Nat -> Nat := fun (o : OptN) (w : Nat) => optionRec Nat (fun (x : OptN) => Nat) w (fun (pa : Nat) => pa) o
+def xlTlO : OptN -> Nat -> TL -> Nat -> TL := fun (o : OptN) (w : Nat) (tl : TL) (v : Nat) =>
+  optionRec Nat (fun (x : OptN) => TL) (fun (u : Nat) => pick OptN (beq u v) (some Nat w) (tl u)) (fun (pa : Nat) => tl) o
+def xlCO : OptN -> Cost := fun (o : OptN) => optionRec Nat (fun (x : OptN) => Cost) (mk zero one zero zero zero) (fun (pa : Nat) => c0) o
+def xlPa : Nat -> TSt -> Nat -> Nat := fun (ptb : Nat) (t : TSt) (v : Nat) => xlPaO (ttl t v) (tlWalk ptb (tm t) v)
+def xlTl : Nat -> TSt -> Nat -> TL := fun (ptb : Nat) (t : TSt) (v : Nat) => xlTlO (ttl t v) (tlWalk ptb (tm t) v) (ttl t) v
+def xlC : Nat -> TSt -> Nat -> Cost := fun (ptb : Nat) (t : TSt) (v : Nat) => xlCO (ttl t v)
+
+def tlX : TSt -> Nat -> Nat := fun (t : TSt) (ra : Nat) => natDiv (sregs (tm t) ra) eight
+
+# Lean execT, state and cost.
+def tlExec : Nat -> Basic -> TSt -> TSt := fun (ptb : Nat) (b : Basic) (t : TSt) =>
+  basicRec (fun (x : Basic) => TSt)
+    (fun (rd n : Nat) => mkT (execB (li rd n) (tm t)) (ttl t))
+    (fun (rd a c : Nat) => mkT (execB (iadd rd a c) (tm t)) (ttl t))
+    (fun (rd a c : Nat) => mkT (execB (isub rd a c) (tm t)) (ttl t))
+    (fun (rd ra : Nat) => mkT (mst (upd (sregs (tm t)) rd (smem (tm t) (xlPa ptb t (sregs (tm t) ra)))) (smem (tm t))) (xlTl ptb t (sregs (tm t) ra)))
+    (fun (ra rs : Nat) => mkT (mst (sregs (tm t)) (upd (smem (tm t)) (xlPa ptb t (sregs (tm t) ra)) (sregs (tm t) rs))) (xlTl ptb t (sregs (tm t) ra)))
+    (mkT (tm t) (fun (u : Nat) => none Nat))
+    (fun (k : SW) (rd ra : Nat) => mkT (mst (upd (sregs (tm t)) rd (getB (smem (tm t) (xlPa ptb t (tlX t ra))) (natMod (sregs (tm t) ra) eight) (swBytes k))) (smem (tm t))) (xlTl ptb t (tlX t ra)))
+    (fun (k : SW) (ra rs : Nat) => mkT (mst (sregs (tm t)) (upd (smem (tm t)) (xlPa ptb t (tlX t ra))
+        (putB (smem (tm t) (xlPa ptb t (tlX t ra))) (natMod (sregs (tm t) ra) eight) (swBytes k) (sregs (tm t) rs)))) (xlTl ptb t (tlX t ra)))
+    b
+def tlExecC : Nat -> Basic -> TSt -> Cost := fun (ptb : Nat) (b : Basic) (t : TSt) =>
+  basicRec (fun (x : Basic) => Cost)
+    (fun (rd n : Nat) => bcost (li rd n)) (fun (rd a c : Nat) => bcost (iadd rd a c)) (fun (rd a c : Nat) => bcost (isub rd a c))
+    (fun (rd ra : Nat) => costAdd (bcost (ld rd ra)) (xlC ptb t (sregs (tm t) ra)))
+    (fun (ra rs : Nat) => costAdd (bcost (st ra rs)) (xlC ptb t (sregs (tm t) ra)))
+    (bcost fence)
+    (fun (k : SW) (rd ra : Nat) => costAdd (bcost (ldw k rd ra)) (xlC ptb t (tlX t ra)))
+    (fun (k : SW) (ra rs : Nat) => costAdd (bcost (stw k ra rs)) (xlC ptb t (tlX t ra)))
+    b
+
+# Lean execR: the architectural reference, every access walks.
+def tlRX : MSt -> Nat -> Nat := fun (m : MSt) (ra : Nat) => natDiv (sregs m ra) eight
+def tlExecR : Nat -> Basic -> MSt -> MSt := fun (ptb : Nat) (b : Basic) (m : MSt) =>
+  basicRec (fun (x : Basic) => MSt)
+    (fun (rd n : Nat) => execB (li rd n) m) (fun (rd a c : Nat) => execB (iadd rd a c) m) (fun (rd a c : Nat) => execB (isub rd a c) m)
+    (fun (rd ra : Nat) => mst (upd (sregs m) rd (smem m (tlWalk ptb m (sregs m ra)))) (smem m))
+    (fun (ra rs : Nat) => mst (sregs m) (upd (smem m) (tlWalk ptb m (sregs m ra)) (sregs m rs)))
+    (execB fence m)
+    (fun (k : SW) (rd ra : Nat) => mst (upd (sregs m) rd (getB (smem m (tlWalk ptb m (tlRX m ra))) (natMod (sregs m ra) eight) (swBytes k))) (smem m))
+    (fun (k : SW) (ra rs : Nat) => mst (sregs m) (upd (smem m) (tlWalk ptb m (tlRX m ra))
+        (putB (smem m (tlWalk ptb m (tlRX m ra))) (natMod (sregs m ra) eight) (swBytes k) (sregs m rs))))
+    b
+
+def tlRun : Nat -> List Basic -> TSt -> TSt := fun (ptb : Nat) =>
+  lrec Basic (fun (l : List Basic) => TSt -> TSt) (fun (t : TSt) => t) (fun (b : Basic) (l : List Basic) (r : TSt -> TSt) (t : TSt) => r (tlExec ptb b t))
+def tlRunC : Nat -> List Basic -> TSt -> Cost := fun (ptb : Nat) =>
+  lrec Basic (fun (l : List Basic) => TSt -> Cost) (fun (t : TSt) => c0)
+    (fun (b : Basic) (l : List Basic) (r : TSt -> Cost) (t : TSt) => costAdd (tlExecC ptb b t) (r (tlExec ptb b t)))
+def tlRunR : Nat -> List Basic -> MSt -> MSt := fun (ptb : Nat) =>
+  lrec Basic (fun (l : List Basic) => MSt -> MSt) (fun (m : MSt) => m) (fun (b : Basic) (l : List Basic) (r : MSt -> MSt) (m : MSt) => r (tlExecR ptb b m))
+
+# Lean Coh.
+def TlCohT : Nat -> MSt -> TL -> Prop := fun (ptb : Nat) (m : MSt) (tl : TL) =>
+  forall (v pa : Nat), Eq OptN (tl v) (some Nat pa) -> Eq Nat (tlWalk ptb m v) pa
+def TlCoh : Nat -> TSt -> Prop := fun (ptb : Nat) (t : TSt) => TlCohT ptb (tm t) (ttl t)
+
+# Lean ptStore.
+def tlPtStore : Nat -> Basic -> MSt -> Bit := fun (ptb : Nat) (b : Basic) (m : MSt) =>
+  basicRec (fun (x : Basic) => Bit)
+    (fun (rd n : Nat) => no) (fun (rd a c : Nat) => no) (fun (rd a c : Nat) => no) (fun (rd ra : Nat) => no)
+    (fun (ra rs : Nat) => leb ptb (tlWalk ptb m (sregs m ra)))
+    no (fun (k : SW) (rd ra : Nat) => no)
+    (fun (k : SW) (ra rs : Nat) => leb ptb (tlWalk ptb m (tlRX m ra)))
+    b
+
+# Option facts.
+theorem tl_none_some (pa : Nat) (e : Eq OptN (none Nat) (some Nat pa)) (X : Prop) : X :=
+  e (fun (o : OptN) => optionRec Nat (fun (x : OptN) => Prop) Truth (fun (y : Nat) => Falsity) o) truth X
+theorem tl_some_inj (a b : Nat) (e : Eq OptN (some Nat a) (some Nat b)) : Eq Nat a b :=
+  e (fun (o : OptN) => Eq Nat a (optionRec Nat (fun (x : OptN) => Nat) a (fun (y : Nat) => y) o)) (eq_refl a)
+theorem tl_bcases (c : Bit) (X : Prop) (y : Eq Bit c yes -> X) (n : Eq Bit c no -> X) : X :=
+  bitInd (fun (b : Bit) => (Eq Bit b yes -> X) -> (Eq Bit b no -> X) -> X)
+    (fun (y2 : Eq Bit yes yes -> X) (n2 : Eq Bit yes no -> X) => y2 (eq_refl yes))
+    (fun (y2 : Eq Bit no yes -> X) (n2 : Eq Bit no no -> X) => n2 (eq_refl no)) c y n
+theorem tl_pick_y (A : Type) (c : Bit) (x y : A) (e : Eq Bit c yes) : Eq A (pick A c x y) x :=
+  @eq_subst Bit yes c (fun (b : Bit) => Eq A (pick A b x y) x) (@eq_symm Bit c yes e) (eq_refl x)
+theorem tl_pick_n (A : Type) (c : Bit) (x y : A) (e : Eq Bit c no) : Eq A (pick A c x y) y :=
+  @eq_subst Bit no c (fun (b : Bit) => Eq A (pick A b x y) y) (@eq_symm Bit c no e) (eq_refl y)
+theorem tl_yn (e : Eq Bit yes no) (X : Prop) : X := e (fun (b : Bit) => pick Prop b Truth Falsity) truth X
+
+# Lean xl_coh.
+theorem tl_xlo_coh (w : Nat) : forall (o : OptN), (forall (pa : Nat), Eq OptN o (some Nat pa) -> Eq Nat w pa) -> Eq Nat (xlPaO o w) w :=
+  optionInd Nat (fun (o : OptN) => (forall (pa : Nat), Eq OptN o (some Nat pa) -> Eq Nat w pa) -> Eq Nat (xlPaO o w) w)
+    (fun (h : forall (pa : Nat), Eq OptN (none Nat) (some Nat pa) -> Eq Nat w pa) => eq_refl w)
+    (fun (x : Nat) (h : forall (pa : Nat), Eq OptN (some Nat x) (some Nat pa) -> Eq Nat w pa) => @eq_symm Nat w x (h x (eq_refl (some Nat x))))
+theorem tl_xl_coh (ptb : Nat) (t : TSt) (h : TlCoh ptb t) (v : Nat) : Eq Nat (xlPa ptb t v) (tlWalk ptb (tm t) v) :=
+  tl_xlo_coh (tlWalk ptb (tm t) v) (ttl t v) (h v)
+
+# Lean agree_step.
+def TlAgree : Nat -> TSt -> Basic -> Prop := fun (ptb : Nat) (t : TSt) (b : Basic) => Eq MSt (tm (tlExec ptb b t)) (tlExecR ptb b (tm t))
+theorem tl_agree_step (ptb : Nat) (t : TSt) (h : TlCoh ptb t) (b : Basic) : TlAgree ptb t b :=
+  basicInd (TlAgree ptb t)
+    (fun (rd n : Nat) => eq_refl (execB (li rd n) (tm t)))
+    (fun (rd a c : Nat) => eq_refl (execB (iadd rd a c) (tm t)))
+    (fun (rd a c : Nat) => eq_refl (execB (isub rd a c) (tm t)))
+    (fun (rd ra : Nat) => @eq_congr Nat MSt (xlPa ptb t (sregs (tm t) ra)) (tlWalk ptb (tm t) (sregs (tm t) ra))
+      (fun (p : Nat) => mst (upd (sregs (tm t)) rd (smem (tm t) p)) (smem (tm t))) (tl_xl_coh ptb t h (sregs (tm t) ra)))
+    (fun (ra rs : Nat) => @eq_congr Nat MSt (xlPa ptb t (sregs (tm t) ra)) (tlWalk ptb (tm t) (sregs (tm t) ra))
+      (fun (p : Nat) => mst (sregs (tm t)) (upd (smem (tm t)) p (sregs (tm t) rs))) (tl_xl_coh ptb t h (sregs (tm t) ra)))
+    (eq_refl (tm t))
+    (fun (k : SW) (rd ra : Nat) => @eq_congr Nat MSt (xlPa ptb t (tlX t ra)) (tlWalk ptb (tm t) (tlX t ra))
+      (fun (p : Nat) => mst (upd (sregs (tm t)) rd (getB (smem (tm t) p) (natMod (sregs (tm t) ra) eight) (swBytes k))) (smem (tm t))) (tl_xl_coh ptb t h (tlX t ra)))
+    (fun (k : SW) (ra rs : Nat) => @eq_congr Nat MSt (xlPa ptb t (tlX t ra)) (tlWalk ptb (tm t) (tlX t ra))
+      (fun (p : Nat) => mst (sregs (tm t)) (upd (smem (tm t)) p (putB (smem (tm t) p) (natMod (sregs (tm t) ra) eight) (swBytes k) (sregs (tm t) rs)))) (tl_xl_coh ptb t h (tlX t ra)))
+    b
+
+# Lean coh_fill.
+theorem tl_coh_fillo (ptb : Nat) (m : MSt) (tl : TL) (h : TlCohT ptb m tl) (v : Nat) : forall (o : OptN), TlCohT ptb m (xlTlO o (tlWalk ptb m v) tl v) :=
+  optionInd Nat (fun (o : OptN) => TlCohT ptb m (xlTlO o (tlWalk ptb m v) tl v))
+    (fun (u pa : Nat) (hu : Eq OptN (pick OptN (beq u v) (some Nat (tlWalk ptb m v)) (tl u)) (some Nat pa)) =>
+      tl_bcases (beq u v) (Eq Nat (tlWalk ptb m u) pa)
+        (fun (e : Eq Bit (beq u v) yes) =>
+          @eq_subst Nat v u (fun (z : Nat) => Eq Nat (tlWalk ptb m z) pa) (@eq_symm Nat u v (beq_sound u v e))
+            (tl_some_inj (tlWalk ptb m v) pa (@eq_trans OptN (some Nat (tlWalk ptb m v)) (pick OptN (beq u v) (some Nat (tlWalk ptb m v)) (tl u)) (some Nat pa)
+              (@eq_symm OptN (pick OptN (beq u v) (some Nat (tlWalk ptb m v)) (tl u)) (some Nat (tlWalk ptb m v)) (tl_pick_y OptN (beq u v) (some Nat (tlWalk ptb m v)) (tl u) e)) hu)))
+        (fun (e : Eq Bit (beq u v) no) =>
+          h u pa (@eq_trans OptN (tl u) (pick OptN (beq u v) (some Nat (tlWalk ptb m v)) (tl u)) (some Nat pa)
+            (@eq_symm OptN (pick OptN (beq u v) (some Nat (tlWalk ptb m v)) (tl u)) (tl u) (tl_pick_n OptN (beq u v) (some Nat (tlWalk ptb m v)) (tl u) e)) hu)))
+    (fun (x : Nat) => h)
+theorem tl_coh_fill (ptb : Nat) (t : TSt) (h : TlCoh ptb t) (v : Nat) : TlCohT ptb (tm t) (xlTl ptb t v) :=
+  tl_coh_fillo ptb (tm t) (ttl t) h v (ttl t v)
+
+# A store outside the page table keeps every walk.
+theorem tl_coh_store (ptb : Nat) (m : MSt) (r : Nat -> Nat) (tl : TL) (p val : Nat) (h : TlCohT ptb m tl) (hp : Eq Bit (leb ptb p) no) :
+    TlCohT ptb (mst r (upd (smem m) p val)) tl :=
+  fun (u pa : Nat) (hu : Eq OptN (tl u) (some Nat pa)) =>
+    tl_bcases (beq p (add ptb u)) (Eq Nat (upd (smem m) p val (add ptb u)) pa)
+      (fun (e : Eq Bit (beq p (add ptb u)) yes) => tl_yn
+        (@eq_trans Bit yes (leb ptb p) no
+          (@eq_subst Nat (add ptb u) p (fun (z : Nat) => Eq Bit yes (leb ptb z)) (@eq_symm Nat p (add ptb u) (beq_sound p (add ptb u) e))
+            (@eq_symm Bit (leb ptb (add ptb u)) yes (le_add_r ptb u))) hp)
+        (Eq Nat (upd (smem m) p val (add ptb u)) pa))
+      (fun (e : Eq Bit (beq p (add ptb u)) no) =>
+        @eq_trans Nat (upd (smem m) p val (add ptb u)) (smem m (add ptb u)) pa (tl_pick_n Nat (beq p (add ptb u)) val (smem m (add ptb u)) e) (h u pa hu))
+
+# Lean coh_step.
+def TlCS : Nat -> TSt -> Basic -> Prop := fun (ptb : Nat) (t : TSt) (b : Basic) => Eq Bit (tlPtStore ptb b (tm t)) no -> TlCoh ptb (tlExec ptb b t)
+theorem tl_coh_step (ptb : Nat) (t : TSt) (h : TlCoh ptb t) (b : Basic) (hb : Eq Bit (tlPtStore ptb b (tm t)) no) : TlCoh ptb (tlExec ptb b t) :=
+  basicInd (TlCS ptb t)
+    (fun (rd n : Nat) (e : Eq Bit no no) => h)
+    (fun (rd a c : Nat) (e : Eq Bit no no) => h)
+    (fun (rd a c : Nat) (e : Eq Bit no no) => h)
+    (fun (rd ra : Nat) (e : Eq Bit no no) => tl_coh_fill ptb t h (sregs (tm t) ra))
+    (fun (ra rs : Nat) (e : Eq Bit (leb ptb (tlWalk ptb (tm t) (sregs (tm t) ra))) no) =>
+      tl_coh_store ptb (tm t) (sregs (tm t)) (xlTl ptb t (sregs (tm t) ra)) (xlPa ptb t (sregs (tm t) ra)) (sregs (tm t) rs)
+        (tl_coh_fill ptb t h (sregs (tm t) ra))
+        (@eq_subst Nat (tlWalk ptb (tm t) (sregs (tm t) ra)) (xlPa ptb t (sregs (tm t) ra)) (fun (z : Nat) => Eq Bit (leb ptb z) no)
+          (@eq_symm Nat (xlPa ptb t (sregs (tm t) ra)) (tlWalk ptb (tm t) (sregs (tm t) ra)) (tl_xl_coh ptb t h (sregs (tm t) ra))) e))
+    (fun (e : Eq Bit no no) (v pa : Nat) (hu : Eq OptN (none Nat) (some Nat pa)) => tl_none_some pa hu (Eq Nat (tlWalk ptb (tm t) v) pa))
+    (fun (k : SW) (rd ra : Nat) (e : Eq Bit no no) => tl_coh_fill ptb t h (tlX t ra))
+    (fun (k : SW) (ra rs : Nat) (e : Eq Bit (leb ptb (tlWalk ptb (tm t) (tlRX (tm t) ra))) no) =>
+      tl_coh_store ptb (tm t) (sregs (tm t)) (xlTl ptb t (tlX t ra)) (xlPa ptb t (tlX t ra))
+        (putB (smem (tm t) (xlPa ptb t (tlX t ra))) (natMod (sregs (tm t) ra) eight) (swBytes k) (sregs (tm t) rs))
+        (tl_coh_fill ptb t h (tlX t ra))
+        (@eq_subst Nat (tlWalk ptb (tm t) (tlX t ra)) (xlPa ptb t (tlX t ra)) (fun (z : Nat) => Eq Bit (leb ptb z) no)
+          (@eq_symm Nat (xlPa ptb t (tlX t ra)) (tlWalk ptb (tm t) (tlX t ra)) (tl_xl_coh ptb t h (tlX t ra))) e))
+    b hb
+
+# Lean coh_fence.
+theorem tl_coh_fence (ptb : Nat) (t : TSt) : TlCoh ptb (tlExec ptb fence t) :=
+  fun (v pa : Nat) (hu : Eq OptN (none Nat) (some Nat pa)) => tl_none_some pa hu (Eq Nat (tlWalk ptb (tm t) v) pa)
+
+# Lean FencedOK: every page-table store is immediately followed by a fence.
+def tlHeadF : List Basic -> Prop := lrec Basic (fun (l : List Basic) => Prop) Falsity (fun (b : Basic) (l : List Basic) (r : Prop) => Eq Basic b fence)
+def tlFOK : Nat -> List Basic -> MSt -> Prop := fun (ptb : Nat) =>
+  lrec Basic (fun (l : List Basic) => MSt -> Prop) (fun (m : MSt) => Truth)
+    (fun (b : Basic) (l : List Basic) (r : MSt -> Prop) (m : MSt) => pick Prop (tlPtStore ptb b m) (And (tlHeadF l) (r (tlExecR ptb b m))) (r (tlExecR ptb b m)))
+theorem tl_pp_y (c : Bit) (P Q : Prop) (e : Eq Bit c yes) (h : pick Prop c P Q) : P :=
+  @eq_subst Bit yes c (fun (b : Bit) => pick Prop b P Q -> P) (@eq_symm Bit c yes e) (fun (x : P) => x) h
+theorem tl_pp_n (c : Bit) (P Q : Prop) (e : Eq Bit c no) (h : pick Prop c P Q) : Q :=
+  @eq_subst Bit no c (fun (b : Bit) => pick Prop b P Q -> Q) (@eq_symm Bit c no e) (fun (x : Q) => x) h
+theorem tl_pp_iy (c : Bit) (P Q : Prop) (e : Eq Bit c yes) (h : P) : pick Prop c P Q :=
+  @eq_subst Bit yes c (fun (b : Bit) => pick Prop b P Q) (@eq_symm Bit c yes e) h
+theorem tl_pp_in (c : Bit) (P Q : Prop) (e : Eq Bit c no) (h : Q) : pick Prop c P Q :=
+  @eq_subst Bit no c (fun (b : Bit) => pick Prop b P Q) (@eq_symm Bit c no e) h
+def tlNil : List Basic := nilL Basic
+def tlCons : Basic -> List Basic -> List Basic := fun (b : Basic) (l : List Basic) => consL Basic b l
+
+# The Lean equations of FencedOK.
+theorem tl_fok_nil (ptb : Nat) (m : MSt) : Eq Prop (tlFOK ptb tlNil m) Truth := eq_refl Truth
+theorem tl_fok_one (ptb : Nat) (b : Basic) (m : MSt) : Iff (tlFOK ptb (tlCons b tlNil) m) (Eq Bit (tlPtStore ptb b m) no) :=
+  tl_bcases (tlPtStore ptb b m) (Iff (tlFOK ptb (tlCons b tlNil) m) (Eq Bit (tlPtStore ptb b m) no))
+    (fun (e : Eq Bit (tlPtStore ptb b m) yes) => @and_intro (tlFOK ptb (tlCons b tlNil) m -> Eq Bit (tlPtStore ptb b m) no) (Eq Bit (tlPtStore ptb b m) no -> tlFOK ptb (tlCons b tlNil) m)
+      (fun (h : tlFOK ptb (tlCons b tlNil) m) => tl_pp_y (tlPtStore ptb b m) (And Falsity Truth) Truth e h (Eq Bit (tlPtStore ptb b m) no) (fun (f : Falsity) (x : Truth) => f (Eq Bit (tlPtStore ptb b m) no)))
+      (fun (n : Eq Bit (tlPtStore ptb b m) no) => tl_yn (@eq_trans Bit yes (tlPtStore ptb b m) no (@eq_symm Bit (tlPtStore ptb b m) yes e) n) (tlFOK ptb (tlCons b tlNil) m)))
+    (fun (e : Eq Bit (tlPtStore ptb b m) no) => @and_intro (tlFOK ptb (tlCons b tlNil) m -> Eq Bit (tlPtStore ptb b m) no) (Eq Bit (tlPtStore ptb b m) no -> tlFOK ptb (tlCons b tlNil) m)
+      (fun (h : tlFOK ptb (tlCons b tlNil) m) => e)
+      (fun (n : Eq Bit (tlPtStore ptb b m) no) => tl_pp_in (tlPtStore ptb b m) (And Falsity Truth) Truth e truth))
+theorem tl_fok_npt (ptb : Nat) (b c : Basic) (bs : List Basic) (m : MSt) (e : Eq Bit (tlPtStore ptb b m) no) :
+    Iff (tlFOK ptb (tlCons b (tlCons c bs)) m) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) :=
+  @and_intro (tlFOK ptb (tlCons b (tlCons c bs)) m -> tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m) -> tlFOK ptb (tlCons b (tlCons c bs)) m)
+    (tl_pp_n (tlPtStore ptb b m) (And (Eq Basic c fence) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m))) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) e)
+    (tl_pp_in (tlPtStore ptb b m) (And (Eq Basic c fence) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m))) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) e)
+def TlFenceTail : Nat -> Basic -> List Basic -> MSt -> Prop := fun (ptb : Nat) (c : Basic) (bs : List Basic) (m : MSt) =>
+  Eq Basic c fence -> Iff (tlFOK ptb (tlCons c bs) m) (tlFOK ptb bs m)
+theorem tl_fence_tail (ptb : Nat) (c : Basic) (bs : List Basic) (m : MSt) : TlFenceTail ptb c bs m :=
+  fun (hc : Eq Basic c fence) => @eq_subst Basic fence c (fun (x : Basic) => Iff (tlFOK ptb (tlCons x bs) m) (tlFOK ptb bs m)) (@eq_symm Basic c fence hc)
+    (@and_intro (tlFOK ptb bs m -> tlFOK ptb bs m) (tlFOK ptb bs m -> tlFOK ptb bs m) (fun (x : tlFOK ptb bs m) => x) (fun (x : tlFOK ptb bs m) => x))
+theorem tl_fok_pt (ptb : Nat) (b c : Basic) (bs : List Basic) (m : MSt) (e : Eq Bit (tlPtStore ptb b m) yes) :
+    Iff (tlFOK ptb (tlCons b (tlCons c bs)) m) (And (Eq Basic c fence) (tlFOK ptb bs (tlExecR ptb b m))) :=
+  @and_intro (tlFOK ptb (tlCons b (tlCons c bs)) m -> And (Eq Basic c fence) (tlFOK ptb bs (tlExecR ptb b m))) (And (Eq Basic c fence) (tlFOK ptb bs (tlExecR ptb b m)) -> tlFOK ptb (tlCons b (tlCons c bs)) m)
+    (fun (h : tlFOK ptb (tlCons b (tlCons c bs)) m) =>
+      tl_pp_y (tlPtStore ptb b m) (And (Eq Basic c fence) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m))) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) e h
+        (And (Eq Basic c fence) (tlFOK ptb bs (tlExecR ptb b m)))
+        (fun (hc : Eq Basic c fence) (r : tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) =>
+          @and_intro (Eq Basic c fence) (tlFOK ptb bs (tlExecR ptb b m)) hc
+            (@and_left (tlFOK ptb (tlCons c bs) (tlExecR ptb b m) -> tlFOK ptb bs (tlExecR ptb b m)) (tlFOK ptb bs (tlExecR ptb b m) -> tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) (tl_fence_tail ptb c bs (tlExecR ptb b m) hc) r)))
+    (fun (h : And (Eq Basic c fence) (tlFOK ptb bs (tlExecR ptb b m))) =>
+      h (tlFOK ptb (tlCons b (tlCons c bs)) m) (fun (hc : Eq Basic c fence) (r : tlFOK ptb bs (tlExecR ptb b m)) =>
+        tl_pp_iy (tlPtStore ptb b m) (And (Eq Basic c fence) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m))) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) e
+          (@and_intro (Eq Basic c fence) (tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) hc
+            (@and_right (tlFOK ptb (tlCons c bs) (tlExecR ptb b m) -> tlFOK ptb bs (tlExecR ptb b m)) (tlFOK ptb bs (tlExecR ptb b m) -> tlFOK ptb (tlCons c bs) (tlExecR ptb b m)) (tl_fence_tail ptb c bs (tlExecR ptb b m) hc) r))))
+
+# Lean fenced_sound, via the invariant: coherent, or the next instruction is a fence.
+def TlRes : Nat -> List Basic -> TSt -> MSt -> Prop := fun (ptb : Nat) (bs : List Basic) (t : TSt) (m : MSt) =>
+  And (Eq MSt (tm (tlRun ptb bs t)) (tlRunR ptb bs m)) (TlCoh ptb (tlRun ptb bs t))
+def TlFS : Nat -> List Basic -> Prop := fun (ptb : Nat) (bs : List Basic) =>
+  forall (t : TSt), Or (TlCoh ptb t) (tlHeadF bs) -> tlFOK ptb bs (tm t) -> TlRes ptb bs t (tm t)
+theorem tl_fs_move (ptb : Nat) (rest : List Basic) (t1 : TSt) (m1 : MSt) (ag : Eq MSt (tm t1) m1) (r : TlRes ptb rest t1 (tm t1)) : TlRes ptb rest t1 m1 :=
+  @eq_subst MSt (tm t1) m1 (fun (z : MSt) => TlRes ptb rest t1 z) ag r
+theorem tl_fs_back (ptb : Nat) (rest : List Basic) (t1 : TSt) (m1 : MSt) (ag : Eq MSt (tm t1) m1) (f : tlFOK ptb rest m1) : tlFOK ptb rest (tm t1) :=
+  @eq_subst MSt m1 (tm t1) (fun (z : MSt) => tlFOK ptb rest z) (@eq_symm MSt (tm t1) m1 ag) f
+theorem tl_fs_coh (ptb : Nat) (b : Basic) (rest : List Basic) (ih : TlFS ptb rest) (t : TSt) (hc : TlCoh ptb t) (hf : tlFOK ptb (tlCons b rest) (tm t)) :
+    TlRes ptb (tlCons b rest) t (tm t) :=
+  tl_bcases (tlPtStore ptb b (tm t)) (TlRes ptb (tlCons b rest) t (tm t))
+    (fun (e : Eq Bit (tlPtStore ptb b (tm t)) yes) =>
+      tl_pp_y (tlPtStore ptb b (tm t)) (And (tlHeadF rest) (tlFOK ptb rest (tlExecR ptb b (tm t)))) (tlFOK ptb rest (tlExecR ptb b (tm t))) e hf (TlRes ptb (tlCons b rest) t (tm t))
+        (fun (hh : tlHeadF rest) (f2 : tlFOK ptb rest (tlExecR ptb b (tm t))) =>
+          tl_fs_move ptb rest (tlExec ptb b t) (tlExecR ptb b (tm t)) (tl_agree_step ptb t hc b)
+            (ih (tlExec ptb b t) (@or_inr (TlCoh ptb (tlExec ptb b t)) (tlHeadF rest) hh)
+              (tl_fs_back ptb rest (tlExec ptb b t) (tlExecR ptb b (tm t)) (tl_agree_step ptb t hc b) f2))))
+    (fun (e : Eq Bit (tlPtStore ptb b (tm t)) no) =>
+      tl_fs_move ptb rest (tlExec ptb b t) (tlExecR ptb b (tm t)) (tl_agree_step ptb t hc b)
+        (ih (tlExec ptb b t) (@or_inl (TlCoh ptb (tlExec ptb b t)) (tlHeadF rest) (tl_coh_step ptb t hc b e))
+          (tl_fs_back ptb rest (tlExec ptb b t) (tlExecR ptb b (tm t)) (tl_agree_step ptb t hc b)
+            (tl_pp_n (tlPtStore ptb b (tm t)) (And (tlHeadF rest) (tlFOK ptb rest (tlExecR ptb b (tm t)))) (tlFOK ptb rest (tlExecR ptb b (tm t))) e hf))))
+theorem tl_fs_fence (ptb : Nat) (rest : List Basic) (ih : TlFS ptb rest) (t : TSt) (hf : tlFOK ptb (tlCons fence rest) (tm t)) :
+    TlRes ptb (tlCons fence rest) t (tm t) :=
+  ih (tlExec ptb fence t) (@or_inl (TlCoh ptb (tlExec ptb fence t)) (tlHeadF rest) (tl_coh_fence ptb t)) hf
+theorem tl_fs_all (ptb : Nat) : forall (bs : List Basic), TlFS ptb bs :=
+  lind Basic (TlFS ptb)
+    (fun (t : TSt) (ho : Or (TlCoh ptb t) Falsity) (hf : Truth) =>
+      @and_intro (Eq MSt (tm t) (tm t)) (TlCoh ptb t) (eq_refl (tm t)) (ho (TlCoh ptb t) (fun (c : TlCoh ptb t) => c) (fun (f : Falsity) => f (TlCoh ptb t))))
+    (fun (b : Basic) (rest : List Basic) (ih : TlFS ptb rest) (t : TSt) (ho : Or (TlCoh ptb t) (Eq Basic b fence)) (hf : tlFOK ptb (tlCons b rest) (tm t)) =>
+      ho (TlRes ptb (tlCons b rest) t (tm t))
+        (fun (hc : TlCoh ptb t) => tl_fs_coh ptb b rest ih t hc hf)
+        (fun (hb : Eq Basic b fence) =>
+          @eq_subst Basic fence b (fun (x : Basic) => tlFOK ptb (tlCons x rest) (tm t) -> TlRes ptb (tlCons x rest) t (tm t)) (@eq_symm Basic b fence hb)
+            (tl_fs_fence ptb rest ih t) hf))
+theorem tl_fenced_sound (ptb : Nat) (bs : List Basic) (t : TSt) (h : TlCoh ptb t) (hf : tlFOK ptb bs (tm t)) :
+    And (Eq MSt (tm (tlRun ptb bs t)) (tlRunR ptb bs (tm t))) (TlCoh ptb (tlRun ptb bs t)) :=
+  tl_fs_all ptb bs t (@or_inl (TlCoh ptb t) (tlHeadF bs) h) hf
+
+# Necessity. Lean fenceFree.
+def tlNotFence : Basic -> Bit := basicRec (fun (x : Basic) => Bit)
+  (fun (rd n : Nat) => yes) (fun (rd a c : Nat) => yes) (fun (rd a c : Nat) => yes) (fun (rd ra : Nat) => yes)
+  (fun (ra rs : Nat) => yes) no (fun (k : SW) (rd ra : Nat) => yes) (fun (k : SW) (ra rs : Nat) => yes)
+def tlFenceFree : List Basic -> Bit := lrec Basic (fun (l : List Basic) => Bit) yes (fun (b : Basic) (l : List Basic) (r : Bit) => andB (tlNotFence b) r)
+
+# Lean xl_keep.
+theorem tl_xlo_keep (tl : TL) (w W v pa : Nat) (hv : Eq OptN (tl v) (some Nat pa)) :
+    forall (o : OptN), Eq OptN (tl w) o -> Eq OptN (xlTlO o W tl w v) (some Nat pa) :=
+  optionInd Nat (fun (o : OptN) => Eq OptN (tl w) o -> Eq OptN (xlTlO o W tl w v) (some Nat pa))
+    (fun (hw : Eq OptN (tl w) (none Nat)) =>
+      tl_bcases (beq v w) (Eq OptN (pick OptN (beq v w) (some Nat W) (tl v)) (some Nat pa))
+        (fun (e : Eq Bit (beq v w) yes) => tl_none_some pa
+          (@eq_trans OptN (none Nat) (tl v) (some Nat pa)
+            (@eq_symm OptN (tl v) (none Nat) (@eq_subst Nat w v (fun (z : Nat) => Eq OptN (tl z) (none Nat)) (@eq_symm Nat v w (beq_sound v w e)) hw))
+            hv)
+          (Eq OptN (pick OptN (beq v w) (some Nat W) (tl v)) (some Nat pa)))
+        (fun (e : Eq Bit (beq v w) no) => @eq_trans OptN (pick OptN (beq v w) (some Nat W) (tl v)) (tl v) (some Nat pa) (tl_pick_n OptN (beq v w) (some Nat W) (tl v) e) hv))
+    (fun (x : Nat) (hw : Eq OptN (tl w) (some Nat x)) => hv)
+theorem tl_xl_keep (ptb : Nat) (t : TSt) (v pa : Nat) (h : Eq OptN (ttl t v) (some Nat pa)) (w : Nat) : Eq OptN (xlTl ptb t w v) (some Nat pa) :=
+  tl_xlo_keep (ttl t) w (tlWalk ptb (tm t) w) v pa h (ttl t w) (eq_refl (ttl t w))
+
+# One fence-free step keeps a cached translation.
+def TlKeep : Nat -> TSt -> Nat -> Nat -> Basic -> Prop := fun (ptb : Nat) (t : TSt) (v pa : Nat) (b : Basic) =>
+  Eq Bit (tlNotFence b) yes -> Eq OptN (ttl (tlExec ptb b t) v) (some Nat pa)
+theorem tl_keep_step (ptb : Nat) (t : TSt) (v pa : Nat) (h : Eq OptN (ttl t v) (some Nat pa)) (b : Basic) : TlKeep ptb t v pa b :=
+  basicInd (TlKeep ptb t v pa)
+    (fun (rd n : Nat) (e : Eq Bit yes yes) => h) (fun (rd a c : Nat) (e : Eq Bit yes yes) => h) (fun (rd a c : Nat) (e : Eq Bit yes yes) => h)
+    (fun (rd ra : Nat) (e : Eq Bit yes yes) => tl_xl_keep ptb t v pa h (sregs (tm t) ra))
+    (fun (ra rs : Nat) (e : Eq Bit yes yes) => tl_xl_keep ptb t v pa h (sregs (tm t) ra))
+    (fun (e : Eq Bit no yes) => tl_yn (@eq_symm Bit no yes e) (Eq OptN (none Nat) (some Nat pa)))
+    (fun (k : SW) (rd ra : Nat) (e : Eq Bit yes yes) => tl_xl_keep ptb t v pa h (tlX t ra))
+    (fun (k : SW) (ra rs : Nat) (e : Eq Bit yes yes) => tl_xl_keep ptb t v pa h (tlX t ra))
+    b
+
+# Lean tlb_persists.
+def TlPer : Nat -> Nat -> Nat -> List Basic -> Prop := fun (ptb v pa : Nat) (bs : List Basic) =>
+  forall (t : TSt), Eq Bit (tlFenceFree bs) yes -> Eq OptN (ttl t v) (some Nat pa) -> Eq OptN (ttl (tlRun ptb bs t) v) (some Nat pa)
+theorem tl_persists (ptb v pa : Nat) : forall (bs : List Basic), TlPer ptb v pa bs :=
+  lind Basic (TlPer ptb v pa)
+    (fun (t : TSt) (hf : Eq Bit yes yes) (h : Eq OptN (ttl t v) (some Nat pa)) => h)
+    (fun (b : Basic) (l : List Basic) (ih : TlPer ptb v pa l) (t : TSt) (hf : Eq Bit (andB (tlNotFence b) (tlFenceFree l)) yes) (h : Eq OptN (ttl t v) (some Nat pa)) =>
+      ih (tlExec ptb b t) (mm_and_r (tlNotFence b) (tlFenceFree l) hf) (tl_keep_step ptb t v pa h b (mm_and_l (tlNotFence b) (tlFenceFree l) hf)))
+
+# Lean runT_append.
+def TlApp : Nat -> List Basic -> List Basic -> Prop := fun (ptb : Nat) (bs as : List Basic) =>
+  forall (t : TSt), Eq TSt (tlRun ptb (append Basic as bs) t) (tlRun ptb bs (tlRun ptb as t))
+theorem tl_run_append (ptb : Nat) (bs : List Basic) : forall (as : List Basic), TlApp ptb bs as :=
+  lind Basic (TlApp ptb bs)
+    (fun (t : TSt) => eq_refl (tlRun ptb bs t))
+    (fun (a : Basic) (l : List Basic) (ih : TlApp ptb bs l) (t : TSt) => ih (tlExec ptb a t))
+
+# Lean fence_necessary.
+theorem tl_fence_necessary (ptb : Nat) (bs : List Basic) (t : TSt) (v pa rd ra : Nat)
+    (hf : Eq Bit (tlFenceFree bs) yes) (hv : Eq OptN (ttl t v) (some Nat pa)) (hr : Eq Nat (sregs (tm (tlRun ptb bs t)) ra) v) :
+    Eq Nat (sregs (tm (tlRun ptb (append Basic bs (tlCons (ld rd ra) tlNil)) t)) rd) (smem (tm (tlRun ptb bs t)) pa) :=
+  @eq_subst TSt (tlRun ptb (tlCons (ld rd ra) tlNil) (tlRun ptb bs t)) (tlRun ptb (append Basic bs (tlCons (ld rd ra) tlNil)) t)
+    (fun (z : TSt) => Eq Nat (sregs (tm z) rd) (smem (tm (tlRun ptb bs t)) pa))
+    (@eq_symm TSt (tlRun ptb (append Basic bs (tlCons (ld rd ra) tlNil)) t) (tlRun ptb (tlCons (ld rd ra) tlNil) (tlRun ptb bs t)) (tl_run_append ptb (tlCons (ld rd ra) tlNil) bs t))
+    (@eq_trans Nat (upd (sregs (tm (tlRun ptb bs t))) rd (smem (tm (tlRun ptb bs t)) (xlPa ptb (tlRun ptb bs t) (sregs (tm (tlRun ptb bs t)) ra))) rd)
+      (smem (tm (tlRun ptb bs t)) (xlPa ptb (tlRun ptb bs t) (sregs (tm (tlRun ptb bs t)) ra))) (smem (tm (tlRun ptb bs t)) pa)
+      (tl_pick_y Nat (beq rd rd) (smem (tm (tlRun ptb bs t)) (xlPa ptb (tlRun ptb bs t) (sregs (tm (tlRun ptb bs t)) ra))) (sregs (tm (tlRun ptb bs t)) rd) (beq_refl rd))
+      (@eq_congr Nat Nat (xlPa ptb (tlRun ptb bs t) (sregs (tm (tlRun ptb bs t)) ra)) pa (smem (tm (tlRun ptb bs t)))
+        (@eq_subst Nat v (sregs (tm (tlRun ptb bs t)) ra) (fun (z : Nat) => Eq Nat (xlPa ptb (tlRun ptb bs t) z) pa) (@eq_symm Nat (sregs (tm (tlRun ptb bs t)) ra) v hr)
+          (@eq_subst OptN (some Nat pa) (ttl (tlRun ptb bs t) v) (fun (o : OptN) => Eq Nat (xlPaO o (tlWalk ptb (tm (tlRun ptb bs t)) v)) pa)
+            (@eq_symm OptN (ttl (tlRun ptb bs t) v) (some Nat pa) (tl_persists ptb v pa bs t hf hv)) (eq_refl pa)))))
+
+# Remapping a page: the concrete start.
+def tl10 : Nat := add eight two
+def tl100 : Nat := mul tl10 tl10
+def tl200 : Nat := add tl100 tl100
+def tl1000 : Nat := mul tl10 tl100
+def tl2000 : Nat := add tl1000 tl1000
+def tlMem0 : Nat -> Nat := fun (a : Nat) => pick Nat (beq a tl1000) tl100 (pick Nat (beq a tl2000) tl1000 (pick Nat (beq a tl100) seven (pick Nat (beq a tl200) (add seven two) zero)))
+def tlSt0 : TSt := mkT (mst (fun (r : Nat) => zero) tlMem0) (fun (u : Nat) => pick OptN (beq u zero) (some Nat tl100) (none Nat))
+
+# Remap page 0 to word 200 via its PTE at virtual 1000, then read it into r19.
+def tlR16 : Nat := mm16
+def tlWrite : Stmt := sseq (sseq (sbasic (li tlR16 tl1000)) (sbasic (li (succ tlR16) tl200))) (sbasic (st tlR16 (succ tlR16)))
+def tlRemap : Bit -> Stmt := fun (fenced : Bit) =>
+  sseq (sseq (pick Stmt fenced (sseq tlWrite (sbasic fence)) tlWrite) (sbasic (li (succ (succ tlR16)) zero))) (sbasic (ld (succ (succ (succ tlR16))) (succ (succ tlR16))))
+def tlR19 : Nat := succ (succ (succ tlR16))
+
+theorem tl_st0_coh : TlCoh tl1000 tlSt0 :=
+  fun (u pa : Nat) (h : Eq OptN (pick OptN (beq u zero) (some Nat tl100) (none Nat)) (some Nat pa)) =>
+    tl_bcases (beq u zero) (Eq Nat (tlWalk tl1000 (tm tlSt0) u) pa)
+      (fun (e : Eq Bit (beq u zero) yes) =>
+        @eq_subst Nat zero u (fun (z : Nat) => Eq Nat (tlWalk tl1000 (tm tlSt0) z) pa) (@eq_symm Nat u zero (beq_sound u zero e))
+          (tl_some_inj tl100 pa (@eq_trans OptN (some Nat tl100) (pick OptN (beq u zero) (some Nat tl100) (none Nat)) (some Nat pa)
+            (@eq_symm OptN (pick OptN (beq u zero) (some Nat tl100) (none Nat)) (some Nat tl100) (tl_pick_y OptN (beq u zero) (some Nat tl100) (none Nat) e)) h)))
+      (fun (e : Eq Bit (beq u zero) no) => tl_none_some pa
+        (@eq_trans OptN (none Nat) (pick OptN (beq u zero) (some Nat tl100) (none Nat)) (some Nat pa)
+          (@eq_symm OptN (pick OptN (beq u zero) (some Nat tl100) (none Nat)) (none Nat) (tl_pick_n OptN (beq u zero) (some Nat tl100) (none Nat) e)) h)
+        (Eq Nat (tlWalk tl1000 (tm tlSt0) u) pa))
+
+# Lean stale_witness: without the fence the TLB machine reads 7, the architecture says 9.
+theorem tl_stale_witness :
+    And (Eq Nat (sregs (tm (tlRun tl1000 (mmBasics (tlRemap no)) tlSt0)) tlR19) seven)
+        (Eq Nat (sregs (tlRunR tl1000 (mmBasics (tlRemap no)) (tm tlSt0)) tlR19) (add seven two)) :=
+  @and_intro (Eq Nat (sregs (tm (tlRun tl1000 (mmBasics (tlRemap no)) tlSt0)) tlR19) seven)
+    (Eq Nat (sregs (tlRunR tl1000 (mmBasics (tlRemap no)) (tm tlSt0)) tlR19) (add seven two)) (eq_refl seven) (eq_refl (add seven two))
+# Lean fenced_witness: with the fence both give 9.
+theorem tl_fenced_witness :
+    And (Eq Nat (sregs (tm (tlRun tl1000 (mmBasics (tlRemap yes)) tlSt0)) tlR19) (add seven two))
+        (Eq Nat (sregs (tlRunR tl1000 (mmBasics (tlRemap yes)) (tm tlSt0)) tlR19) (add seven two)) :=
+  @and_intro (Eq Nat (sregs (tm (tlRun tl1000 (mmBasics (tlRemap yes)) tlSt0)) tlR19) (add seven two))
+    (Eq Nat (sregs (tlRunR tl1000 (mmBasics (tlRemap yes)) (tm tlSt0)) tlR19) (add seven two)) (eq_refl (add seven two)) (eq_refl (add seven two))
+# Lean fenced_cost: 6 instructions, 1 data load + 2 walks, 1 store, 1 flush.
+theorem tl_fenced_cost : Eq Cost (tlRunC tl1000 (mmBasics (tlRemap yes)) tlSt0) (mk six three one zero one) := eq_refl (mk six three one zero one)
