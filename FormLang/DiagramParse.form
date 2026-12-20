@@ -99,3 +99,38 @@ theorem d_parse_safe (src : DText) (g : DGraph)
     (h : Eq (Option DGraph) (dParse src) (some DGraph g)) : DReadSafe g :=
   @and_right (DRTrace g src drBegin) (DReadSafe g)
     (mp (Eq (Option DGraph) (dParse src) (some DGraph g)) (DReads src g) (d_parse_iff src g) h)
+
+# Turn the numerical bounds into actual successful lookups. In particular,
+# dNodeAt on either endpoint cannot have obtained a missing-node fallback.
+theorem dr_get_in_range (A : Type) (fallback : A) : forall (xs : List A) (i : Nat),
+    Le (succ i) (length A xs) ->
+    Eq (Option A) (getO A xs i) (some A (dGet A fallback xs i)) :=
+  let R := fun (o : Option A) => Eq (Option A) o (some A (optGet A fallback o));
+  let P := fun (xs : List A) (i : Nat) => Le (succ i) (length A xs) -> R (getO A xs i);
+  lind A (fun (xs : List A) => forall (i : Nat), P xs i)
+    (fun (i : Nat) (h : Le (succ i) zero) => not_succ_le_zero i (R (getO A (nilL A) i)) h)
+    (fun (x : A) (xs : List A) (ih : forall (j : Nat), P xs j) (i : Nat) =>
+      nat_cases i (P (consL A x xs))
+        (fun (h : Le one (succ (length A xs))) => eq_refl (some A x))
+        (fun (j : Nat) (h : Le (succ j) (length A xs)) =>
+          @eq_symm (Option A) (getO A (consL A x xs) (succ j)) (getO A xs j)
+            (nth_succ_cons A x xs j) R (ih j h)))
+
+def DReadResolved (g : DGraph) (i : Nat) : Prop :=
+  Eq (Option DNode) (getO DNode (dNodes g) i) (some DNode (dNodeAt g i))
+
+theorem d_parse_endpoints (src : DText) (g : DGraph)
+    (h : Eq (Option DGraph) (dParse src) (some DGraph g)) (e : DEdge) (m : Mem DEdge e (dEdges g)) :
+    And (DReadResolved g (dSource e)) (DReadResolved g (dTarget e)) :=
+  let count := length DNode (dNodes g);
+  let P := forall (n : DNode), Mem DNode n (dNodes g) -> DReadNode n;
+  let Q := forall (edge : DEdge), Mem DEdge edge (dEdges g) -> DReadEdge count edge;
+  let S := Le (succ (dSource e)) count;
+  let T := Le (succ (dTarget e)) count;
+  let C := DReadText (dCaption e);
+  have k : And S (And T C) := @and_right P Q
+    (@and_right (Le one count) (And P Q) (d_parse_safe src g h)) e m;
+  let get := dr_get_in_range DNode dFallbackNode (dNodes g);
+  @and_intro (DReadResolved g (dSource e)) (DReadResolved g (dTarget e))
+    (get (dSource e) (@and_left S (And T C) k))
+    (get (dTarget e) (@and_left T C (@and_right S (And T C) k)))
