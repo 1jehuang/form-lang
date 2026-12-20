@@ -334,36 +334,35 @@ smallness, shifted recursor synthesis, arity-shifted iota. No new axioms.
 
 ### Axioms
 
-**Trusted-base change.** The kernel now has two axioms, `propext` and
-`funext`. Both hold in Lean. Form has no classical axioms: there is no
-excluded middle, no choice and no `Classical`. CIC with impredicative
-`Prop`, propext and funext is consistent, and excluded middle is
-independent of it.
+**Trusted-base change.** The kernel has two axioms, `propext` and
+`Quot.sound`, plus the four opaque quotient constants (see
+[Quotients](#quotients)). All of them hold in Lean. `funext` is a
+theorem derived from `Quot.sound`, as in Lean. Form has no classical
+axioms: there is no excluded middle, no choice and no `Classical`. CIC
+with impredicative `Prop`, propext and quotients is consistent, and
+excluded middle is independent of it.
 
 ```
 def propext : forall (a b : Prop), (a -> b) -> (b -> a) ->
   forall (P : Prop -> Prop), P a -> P b := %propext
-def funext : forall (A : Type) (B : A -> Type) (f g : forall (x : A), B x),
-  (forall (x : A), Eq (B x) (f x) (g x)) -> Eq (forall (x : A), B x) f g := %funext
 ```
 
 The user supplies the declared type `T` and nothing else. The kernel
-(`new_propext` and `new_funext` in `bootstrap/term.form`, wire actions 15
-and 16) writes the fixed statement `S` as ordinary actions and runs them.
-This is the same path as recursor synthesis. The commit then converts `T`
-to `S`, so `T` can only be an alias of `S`. In `S`, equality is Leibniz
-(`forall P, P x -> P y`), which is how every Form library defines `Eq`.
-`propext` is curried, and Lean's `Iff` form is a one-line corollary
-(`propext_iff` in `scripts/test-form-axioms.py`). `funext` is Lean's
-dependent version at the literal sorts `Sort s1` of `A` and `Sort s2` of
-`B x` that `T` names, with `s1, s2 < 32`. Every such instance is an
-instance of Lean's universe-polymorphic axiom. Symbolic levels are
-rejected. An axiom has no value (it is opaque like a theorem), must be
-at top level and is committed immediately.
+(`new_propext` and `new_quot` in `bootstrap/term.form`, wire actions 15
+and 16 to 20) writes the fixed statement `S` as ordinary actions and
+runs them. This is the same path as recursor synthesis. The commit then
+converts `T` to `S`, so `T` can only be an alias of `S`. In `S`,
+equality is Leibniz (`forall P, P x -> P y`), which is how every Form
+library defines `Eq`. `propext` is curried, and Lean's `Iff` form is a
+one-line corollary (`propext_iff` in `scripts/test-form-axioms.py`). An
+axiom has no value (it is opaque like a theorem), must be at top level
+and is committed immediately. `%funext` (formerly action 16) is retired
+and is now a syntax error.
 
 **Tracking.** Each global `g` has an axiom mask at kernel word
-`1580000+g`: 1 for propext and 4 for funext. 2 is reserved for a future
-`Quot.sound`. Each global read (`2,i`) adds the read global's mask to the
+`1580000+g`: 1 for propext and 2 for Quot.sound (4 was funext and is
+unused). Words of 8 and above are quotient kind words (below) and read
+as mask 0. Each global read (`2,i`) adds the read global's mask to the
 current declaration, and the commit stores it. The axiom's own bit is
 included. Masks are therefore transitive through definitions, theorems
 and tactic output, like Lean `#print axioms`. `form --check` prints them
@@ -371,32 +370,86 @@ after the verdict:
 
 ```
 checked pe by term axioms: propext
-checked two by term axioms: funext propext
+checked two by term axioms: Quot.sound propext
 ```
 
-A declaration that uses neither axiom prints exactly the old line. No file
-can depend on an axiom without declaring or importing a `%propext` or
-`%funext` global, and no existing file did. `scripts/check-form-audit.py`
-fails if a mapped audit theorem reports an axiom not listed in
-`scripts/form-axiom-allow.tsv`. That list is empty. Its self-test adds a
-propext-using `drive_fits` and must see the refusal.
+A declaration that uses neither axiom prints exactly the old line.
+`scripts/check-form-audit.py` fails if a mapped audit theorem reports an
+axiom not listed in `scripts/form-axiom-allow.tsv`. Rows there name
+`Quot.sound` for theorems that use `funext` through `Ext.form`. Its
+self-test adds a propext-using and a Quot.sound-using `drive_fits` and
+must see both refusals, and it accepts a file that only declares the
+quotient constants.
+
+### Quotients
+
+```
+def Quot : forall (A : Type), (A -> A -> Prop) -> Type := %quot
+def qmk : forall (A : Type) (r : A -> A -> Prop), A -> Quot A r := %qmk
+def qlift : forall (A : Type) (r : A -> A -> Prop) (B : Type) (f : A -> B),
+  (forall (a b : A), r a b -> forall (P : B -> Prop), P (f a) -> P (f b)) ->
+  Quot A r -> B := %qlift
+def qind : forall (A : Type) (r : A -> A -> Prop) (B : Quot A r -> Prop),
+  (forall (a : A), B (qmk A r a)) -> forall (q : Quot A r), B q := %qind
+def qsound : forall (A : Type) (r : A -> A -> Prop) (a b : A), r a b ->
+  forall (P : Quot A r -> Prop), P (qmk A r a) -> P (qmk A r b) := %qsound
+```
+
+These are Lean's `Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind` and
+`Quot.sound` at the literal sort `Sort s` of `A` (s < 32) and, for lift,
+`Sort v` of `B`, read from `T`. Symbolic levels are rejected. Each
+instance is an instance of Lean's universe-polymorphic constant.
+`FormLang/Quot.form` declares the `Type` instance.
+
+- **Opacity.** All five have no value. Only `qsound` is an axiom (mask
+  bit 2, reported `Quot.sound`). The others store a kind word: 8 Quot,
+  16 mk, 24 ind, `8 * (mk + 8)` lift, which names lift's paired mk.
+- **Order.** Per sort `s`, `Quot` and then `mk` are declared once each
+  (registry at kernel words `1596400+s` and `1596432+s`). `lift`, `ind`
+  and `sound` need that sort's `mk` and refer to it in `S`. A second
+  Quot or mk of the same sort, mk before Quot, and lift before mk are
+  rejected.
+- **No dropped axioms.** A quotient declaration whose `T` reads an axiom
+  is rejected, because its kind word would otherwise hide the mask.
+- **Iota.** In intern's iota path, `qlift A r B f h (qmk A' r' a)`
+  reduces to `f a` when the major's head is exactly lift's paired mk.
+  It is a tail call, so the memo and continuation see the result. A
+  variable major, another constant of mk's type, or the mk of another
+  sort does not reduce.
+
+`funext` (`FormLang/Ext.form`): with `FunRel A B u v := forall x,
+Eq (B x) (u x) (v x)` and `funApp q x := qlift F (FunRel A B) (B x)
+(fun u => u x) (fun u v h => h x) q`, the proof is `qsound F (FunRel A
+B) f g h (fun q => P (funApp A B q)) pf`. It checks by quotient iota and
+eta and reports only `Quot.sound`.
+
+Known limitations: the lazy converter does not unfold a folded (delta)
+major under `qlift` itself, so such goals are decided by the normal-form
+fallback. `form --eval` does not reduce `qlift`.
 
 Regression: `scripts/test-form-axioms.py` checks exact report lines for
-propext, its Iff form, `funext` closing `add zero = id` (not convertible,
-needs induction), Prop/Type/Type1 instances and a theorem using both
+propext, its Iff form, derived `funext` closing `add zero = id` (not
+convertible, needs induction), funext at Prop/Type/Type1 domains and a
+Prop codomain from Prop- and Type1-sort quotients, quotient iota through
+a delta-folded mk, an axiom-free `qind` use, and a theorem using both
 axioms. It rejects one-directional, swapped and Type-level propext,
-funext without a hypothesis, with a symbolic level, a non-telescope or
-a Type motive, nested or applied or proof-position axioms, misspellings,
-`%em`, `%choice`, excluded middle declared as either axiom, and an
-excluded-middle proof attempt that uses both. Mutants: removing the
-statement conversion accepts excluded middle as `%propext`, and removing
-propagation on a global read drops the `via` report.
+`%funext`, quotients at a symbolic level, as a non-telescope or with a
+wrong statement, iota on a variable major, on another mk-typed constant
+and on another sort's mk, a second Quot or mk, mk before Quot, lift
+before mk, lift without, with a reversed, weakened or trivial respect
+hypothesis, a swapped sound, sound with a Type motive, a quotient type
+that reads propext, nested or applied or proof-position axioms,
+misspellings, `%em`, `%choice`, excluded middle declared as propext or
+qsound, an excluded-middle attempt using both, and a `False` derivation
+that collapses a two-point type through a total relation. Mutants:
+removing the statement conversion accepts excluded middle as
+`%propext`, removing propagation drops the `via` report, removing
+quotient iota breaks `funext`, and removing sound's own bit drops its
+report.
 
-Open (Lean parity): `Quot` with `Quot.lift`/`Quot.ind` iota and
-`Quot.sound` is not implemented, so `funext` is an axiom here rather than
-derived from `Quot.sound` as in Lean. Mutual, nested and indexed native
-inductives and structure eta are also not implemented (see the v1 limits
-above).
+Open (Lean parity): mutual, nested and indexed native inductives and
+structure eta are not implemented (see the v1 limits above).
+
 
 ## Baseline rewriting
 

@@ -7,7 +7,7 @@ maps roots to Form theorems. For every mapped root this gate requires that
   - the Form file declares `theorem NAME` and `./form --check` reports
     `checked NAME`,
   - the file and its import closure contain no `%axiom` and no `sorry`,
-  - no mapped theorem depends on a kernel axiom (`%propext`, `%funext`;
+  - no mapped theorem depends on a kernel axiom (`%propext`, `%qsound`;
     the checker appends `axioms: ...` to its line) unless
     scripts/form-axiom-allow.tsv lists that file, theorem and axiom.
 It then prints coverage. Lake stays in check-service-proofs.sh until coverage
@@ -135,7 +135,26 @@ def main():
         msg = mutant(use_axiom)
         if msg != f'axiom not allowed in {F}: drive_fits uses propext':
             raise SystemExit(f'axiom mutant not rejected: {msg}')
-        print('Form audit self-test: delete mutant missing, statement mutant rejected at drive_fits, propext mutant refused')
+        # Declaring the quotient constants alone is clean, but a mapped
+        # theorem that uses Quot.sound must fail.
+        Q = ('\ndef kpQ : forall (A : Type3), (A -> A -> Prop) -> Type3 := %quot\n'
+             'def kpMk : forall (A : Type3) (r : A -> A -> Prop), A -> kpQ A r := %qmk\n'
+             'def kpSound : forall (A : Type3) (r : A -> A -> Prop) (a b : A), r a b -> forall (P : kpQ A r -> Prop), P (kpMk A r a) -> P (kpMk A r b) := %qsound\n')
+        def quot_clean(w):
+            p = w / F
+            p.write_text(p.read_text() + Q)
+        msg = mutant(quot_clean)
+        if msg:
+            raise SystemExit(f'clean quotient declarations refused: {msg}')
+        def use_sound(w):
+            p = w / F
+            t = p.read_text().replace('theorem drive_fits ', 'theorem kp_was_drive_fits ', 1)
+            p.write_text(t + Q + 'theorem drive_fits : forall (a : Prop), a -> a by term fun (a : Prop) (h : a) => '
+                         'kpSound Type2 (fun (x y : Type2) => a) Type1 Type1 h (fun (q : kpQ Type2 (fun (x y : Type2) => a)) => a) h\n')
+        msg = mutant(use_sound)
+        if msg != f'axiom not allowed in {F}: drive_fits uses Quot.sound':
+            raise SystemExit(f'Quot.sound mutant not rejected: {msg}')
+        print('Form audit self-test: delete mutant missing, statement mutant rejected at drive_fits, propext and Quot.sound mutants refused, clean quotient accepted')
 
 if __name__ == '__main__':
     main()

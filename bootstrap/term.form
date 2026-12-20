@@ -96,13 +96,22 @@ if p < 46866 goto constant_clear
 [9929] = 0
 # Axiom tracking (docs/FORM-KERNEL.md#axioms): the set of kernel axioms a
 # declaration reads, directly or through a global, accumulates in 9974
-# (propext), 9975 (reserved), 9976 (funext). 9977 is the axiom kind being
+# (propext), 9975 (Quot.sound), 9976 (unused, was funext). 9977 is the kind being
 # declared. Commit stores 9974 + 2*9975 + 4*9976 at 1580000 + g, in the
 # words between the largest action frame (1573377) and the continuations.
 [9974] = 0
 [9975] = 0
 [9976] = 0
 [9977] = 0
+[9978] = 0
+[9986] = 0
+# Quotient constants per literal sort s < 32: Quot at 1596400 + s, mk at
+# 1596432 + s, above the masks (1596384) and below the continuations.
+p = 1596400
+quot_clear:
+[p] = 0
+p = p + 1
+if p < 1596464 goto quot_clear
 
 # Direct-mapped rewrite results, local to this frame. Empty the key in
 # every slot even when running on dirty RAM. No canonical node is zero.
@@ -158,6 +167,12 @@ node = [sp - 4]
 [9928] = 0
 goto convert
 checked:
+# Refuse a quotient whose declared type reads an axiom (see below).
+if [9977] < 8 goto checked_store
+if [9974] != 0 goto reject
+if [9975] != 0 goto reject
+if [9976] != 0 goto reject
+checked_store:
 p = 10000 + globals + globals
 [p] = [sp - 2]
 # A theorem is opaque: its value is never unfolded, so store none. Its
@@ -172,7 +187,34 @@ stored:
 globals = globals + 1
 if [9977] == 0 goto axiom_mask
 if [9977] == 1 goto axiom_own_one
-[9976] = 1
+if [9977] == 2 goto axiom_own_two
+# Quotient constants of sort s = [9978] (docs/FORM-KERNEL.md#quotients).
+# Their statements read only quotient constants, so they carry no axiom.
+# A declared type that read an axiom was refused at checked. The
+# mask word holds a kind: 8 Quot, 16 mk, 24 ind, 8 * (mk + 8) lift.
+p = [9978]
+q = 8
+if [9977] != 8 goto quot_not_type
+[1596400 + p] = globals
+goto quot_kind
+quot_not_type:
+q = 16
+if [9977] != 16 goto quot_not_mk
+[1596432 + p] = globals
+goto quot_kind
+quot_not_mk:
+q = 24
+if [9977] == 64 goto quot_kind
+[9986] = 1
+q = [1596432 + p] + 8
+q = q + q
+q = q + q
+q = q + q
+quot_kind:
+[1580000 + globals] = q
+goto axiom_cleared
+axiom_own_two:
+[9975] = 1
 goto axiom_mask
 axiom_own_one:
 [9974] = 1
@@ -184,6 +226,7 @@ q = q + [9976]
 q = q + [9976]
 q = q + [9976]
 [1580000 + globals] = q
+axiom_cleared:
 [9974] = 0
 [9975] = 0
 [9976] = 0
@@ -595,6 +638,8 @@ global:
 if arg == 0 goto reject
 if arg > globals goto reject
 q = [1580000 + arg]
+# Quotient constants carry a kind word and no axiom.
+if q >= 8 goto global_axioms_done
 if q < 4 goto global_axiom_two
 [9976] = 1
 q = q - 4
@@ -2665,7 +2710,7 @@ if op == 13 goto push_domain
 if op == 14 goto push_domain
 if [9924] != 0 goto reject
 if arg != 0 goto reject
-if op > 16 goto reject
+if op > 20 goto reject
 if ctx != 50000 goto reject
 if sp != 100002 goto reject
 # Positivity and recursor synthesis read the declared type structurally,
@@ -2681,7 +2726,7 @@ native_ready:
 if op == 11 goto new_constructor
 if op == 12 goto new_recursor
 if op == 15 goto new_propext
-if op == 16 goto new_funext
+if op >= 16 goto new_quot
 
 # def I : (A1 : Type) -> ... -> (An : Type) -> Type := (10,0), n <= 8
 # uniform parameters. A fresh constant, sealing the active family. Row
@@ -2963,30 +3008,56 @@ new_propext:
 [47465] = 0
 q = 47466
 goto axiom_synthesize
-# funext at the literal sorts of T, read structurally: T starts with
-# (A : Sort s1) (B : A -> Sort s2), s1 and s2 below 32. Every instance is
-# Lean's funext at those universes with Leibniz equality:
-# forall (A : Sort s1) (B : A -> Sort s2) (f g : forall (x : A), B x),
-#   (forall (x : A) (P : B x -> Prop), P (f x) -> P (g x)) ->
-#   forall (P : (forall (x : A), B x) -> Prop), P f -> P g
-new_funext:
+# Quotients (docs/FORM-KERNEL.md#quotients), Lean's Quot at the literal
+# sort Sort s of A (s below 32) that T names. %quot, %qmk, %qlift and %qind
+# are opaque constants with fixed statements. Per sort, Quot and mk are
+# declared once, in that order, before lift, ind and sound (any number,
+# lift once per codomain sort is enough). %qsound is the axiom
+# (mask bit 2). Iota: lift A r B f h (mk A' r' a) => f a (quot_iota).
+#   Quot : forall (A : Sort s), (A -> A -> Prop) -> Sort s
+#   mk : forall (A : Sort s) (r : A -> A -> Prop), A -> Quot A r
+#   lift : forall (A : Sort s) (r : A -> A -> Prop) (B : Sort v) (f : A -> B),
+#     (forall (a b : A), r a b -> forall (P : B -> Prop), P (f a) -> P (f b)) ->
+#     Quot A r -> B
+#   ind : forall (A : Sort s) (r : A -> A -> Prop) (B : Quot A r -> Prop),
+#     (forall (a : A), B (mk A r a)) -> forall (q : Quot A r), B q
+#   sound : forall (A : Sort s) (r : A -> A -> Prop) (a b : A), r a b ->
+#     forall (P : Quot A r -> Prop), P (mk A r a) -> P (mk A r b)
+new_quot:
 q = [sp - 2]
 if [q] != 2 goto reject
 p = [q + 1]
 if [p] != 0 goto reject
 cut = [p + 1]
 if cut > 31 goto reject
+[9978] = cut
+if op != 16 goto quot_declared
+if [1596400 + cut] != 0 goto reject
+[9977] = 8
+goto quot_type
+quot_declared:
+if [1596400 + cut] == 0 goto reject
+if op != 17 goto quot_made
+if [1596432 + cut] != 0 goto reject
+[9977] = 16
+goto quot_mk
+quot_made:
+if [1596432 + cut] == 0 goto reject
+[9977] = 64
+if op == 19 goto quot_ind
+[9977] = 2
+if op == 20 goto quot_sound
+q = [q + 2]
+if [q] != 2 goto reject
 q = [q + 2]
 if [q] != 2 goto reject
 p = [q + 1]
-if [p] == 2 goto funext_codomain
-if [p] != 6 goto reject
-funext_codomain:
-p = [p + 2]
 if [p] != 0 goto reject
 lift = [p + 1]
 if lift > 31 goto reject
-[9977] = 4
+[9977] = 32
+goto quot_lift
+quot_type:
 [47402] = 0
 [47403] = cut
 [47404] = 3
@@ -2995,78 +3066,277 @@ if lift > 31 goto reject
 [47407] = 1
 [47408] = 3
 [47409] = 0
-[47410] = 0
-[47411] = lift
-[47412] = 4
+[47410] = 1
+[47411] = 2
+[47412] = 3
 [47413] = 0
-[47414] = 3
+[47414] = 0
 [47415] = 0
-[47416] = 1
-[47417] = 2
-[47418] = 3
+[47416] = 4
+[47417] = 0
+[47418] = 4
 [47419] = 0
-[47420] = 1
-[47421] = 2
-[47422] = 1
-[47423] = 1
-[47424] = 6
+[47420] = 3
+[47421] = 0
+[47422] = 0
+[47423] = cut
+[47424] = 4
 [47425] = 0
 [47426] = 4
 [47427] = 0
-[47428] = 3
-[47429] = 0
-[47430] = 1
-[47431] = 3
-[47432] = 3
-[47433] = 0
-[47434] = 1
-[47435] = 3
-[47436] = 1
-[47437] = 1
-[47438] = 6
+q = 47428
+goto axiom_synthesize
+quot_mk:
+[47402] = 0
+[47403] = cut
+[47404] = 3
+[47405] = 0
+[47406] = 1
+[47407] = 1
+[47408] = 3
+[47409] = 0
+[47410] = 1
+[47411] = 2
+[47412] = 3
+[47413] = 0
+[47414] = 0
+[47415] = 0
+[47416] = 4
+[47417] = 0
+[47418] = 4
+[47419] = 0
+[47420] = 3
+[47421] = 0
+[47422] = 1
+[47423] = 2
+[47424] = 3
+[47425] = 0
+[47426] = 2
+[47427] = [1596400 + cut]
+[47428] = 1
+[47429] = 3
+[47430] = 6
+[47431] = 0
+[47432] = 1
+[47433] = 2
+[47434] = 6
+[47435] = 0
+[47436] = 4
+[47437] = 0
+[47438] = 4
 [47439] = 0
 [47440] = 4
 [47441] = 0
+q = 47442
+goto axiom_synthesize
+quot_lift:
+[47402] = 0
+[47403] = cut
+[47404] = 3
+[47405] = 0
+[47406] = 1
+[47407] = 1
+[47408] = 3
+[47409] = 0
+[47410] = 1
+[47411] = 2
+[47412] = 3
+[47413] = 0
+[47414] = 0
+[47415] = 0
+[47416] = 4
+[47417] = 0
+[47418] = 4
+[47419] = 0
+[47420] = 3
+[47421] = 0
+[47422] = 0
+[47423] = lift
+[47424] = 3
+[47425] = 0
+[47426] = 1
+[47427] = 3
+[47428] = 3
+[47429] = 0
+[47430] = 1
+[47431] = 2
+[47432] = 4
+[47433] = 0
+[47434] = 3
+[47435] = 0
+[47436] = 1
+[47437] = 4
+[47438] = 3
+[47439] = 0
+[47440] = 1
+[47441] = 5
 [47442] = 3
 [47443] = 0
 [47444] = 1
-[47445] = 4
-[47446] = 3
-[47447] = 0
-[47448] = 1
-[47449] = 4
+[47445] = 5
+[47446] = 1
+[47447] = 2
+[47448] = 6
+[47449] = 0
 [47450] = 1
 [47451] = 1
 [47452] = 6
 [47453] = 0
 [47454] = 3
 [47455] = 0
-[47456] = 0
-[47457] = 0
-[47458] = 4
+[47456] = 1
+[47457] = 5
+[47458] = 3
 [47459] = 0
-[47460] = 3
+[47460] = 0
 [47461] = 0
-[47462] = 1
-[47463] = 1
-[47464] = 1
-[47465] = 4
+[47462] = 4
+[47463] = 0
+[47464] = 3
+[47465] = 0
 [47466] = 1
-[47467] = 2
-[47468] = 6
-[47469] = 0
+[47467] = 1
+[47468] = 1
+[47469] = 5
+[47470] = 1
+[47471] = 4
+[47472] = 6
+[47473] = 0
+[47474] = 6
+[47475] = 0
+[47476] = 3
+[47477] = 0
+[47478] = 1
+[47479] = 2
+[47480] = 1
+[47481] = 6
+[47482] = 1
+[47483] = 4
+[47484] = 6
+[47485] = 0
+[47486] = 6
+[47487] = 0
+[47488] = 4
+[47489] = 0
+[47490] = 4
+[47491] = 0
+[47492] = 4
+[47493] = 0
+[47494] = 4
+[47495] = 0
+[47496] = 4
+[47497] = 0
+[47498] = 3
+[47499] = 0
+[47500] = 2
+[47501] = [1596400 + cut]
+[47502] = 1
+[47503] = 5
+[47504] = 6
+[47505] = 0
+[47506] = 1
+[47507] = 4
+[47508] = 6
+[47509] = 0
+[47510] = 3
+[47511] = 0
+[47512] = 1
+[47513] = 4
+[47514] = 4
+[47515] = 0
+[47516] = 4
+[47517] = 0
+[47518] = 4
+[47519] = 0
+[47520] = 4
+[47521] = 0
+[47522] = 4
+[47523] = 0
+[47524] = 4
+[47525] = 0
+q = 47526
+goto axiom_synthesize
+quot_ind:
+[47402] = 0
+[47403] = cut
+[47404] = 3
+[47405] = 0
+[47406] = 1
+[47407] = 1
+[47408] = 3
+[47409] = 0
+[47410] = 1
+[47411] = 2
+[47412] = 3
+[47413] = 0
+[47414] = 0
+[47415] = 0
+[47416] = 4
+[47417] = 0
+[47418] = 4
+[47419] = 0
+[47420] = 3
+[47421] = 0
+[47422] = 2
+[47423] = [1596400 + cut]
+[47424] = 1
+[47425] = 2
+[47426] = 6
+[47427] = 0
+[47428] = 1
+[47429] = 1
+[47430] = 6
+[47431] = 0
+[47432] = 3
+[47433] = 0
+[47434] = 0
+[47435] = 0
+[47436] = 4
+[47437] = 0
+[47438] = 3
+[47439] = 0
+[47440] = 1
+[47441] = 3
+[47442] = 3
+[47443] = 0
+[47444] = 1
+[47445] = 2
+[47446] = 2
+[47447] = [1596432 + cut]
+[47448] = 1
+[47449] = 4
+[47450] = 6
+[47451] = 0
+[47452] = 1
+[47453] = 3
+[47454] = 6
+[47455] = 0
+[47456] = 1
+[47457] = 1
+[47458] = 6
+[47459] = 0
+[47460] = 6
+[47461] = 0
+[47462] = 4
+[47463] = 0
+[47464] = 3
+[47465] = 0
+[47466] = 2
+[47467] = [1596400 + cut]
+[47468] = 1
+[47469] = 4
 [47470] = 6
 [47471] = 0
-[47472] = 3
-[47473] = 0
-[47474] = 1
-[47475] = 2
-[47476] = 1
-[47477] = 4
+[47472] = 1
+[47473] = 3
+[47474] = 6
+[47475] = 0
+[47476] = 3
+[47477] = 0
 [47478] = 1
 [47479] = 3
-[47480] = 6
-[47481] = 0
+[47480] = 1
+[47481] = 1
 [47482] = 6
 [47483] = 0
 [47484] = 4
@@ -3075,57 +3345,125 @@ if lift > 31 goto reject
 [47487] = 0
 [47488] = 4
 [47489] = 0
-[47490] = 3
+[47490] = 4
+[47491] = 0
+[47492] = 4
+[47493] = 0
+q = 47494
+goto axiom_synthesize
+quot_sound:
+[47402] = 0
+[47403] = cut
+[47404] = 3
+[47405] = 0
+[47406] = 1
+[47407] = 1
+[47408] = 3
+[47409] = 0
+[47410] = 1
+[47411] = 2
+[47412] = 3
+[47413] = 0
+[47414] = 0
+[47415] = 0
+[47416] = 4
+[47417] = 0
+[47418] = 4
+[47419] = 0
+[47420] = 3
+[47421] = 0
+[47422] = 1
+[47423] = 2
+[47424] = 3
+[47425] = 0
+[47426] = 1
+[47427] = 3
+[47428] = 3
+[47429] = 0
+[47430] = 1
+[47431] = 3
+[47432] = 1
+[47433] = 2
+[47434] = 6
+[47435] = 0
+[47436] = 1
+[47437] = 1
+[47438] = 6
+[47439] = 0
+[47440] = 3
+[47441] = 0
+[47442] = 2
+[47443] = [1596400 + cut]
+[47444] = 1
+[47445] = 5
+[47446] = 6
+[47447] = 0
+[47448] = 1
+[47449] = 4
+[47450] = 6
+[47451] = 0
+[47452] = 3
+[47453] = 0
+[47454] = 0
+[47455] = 0
+[47456] = 4
+[47457] = 0
+[47458] = 3
+[47459] = 0
+[47460] = 1
+[47461] = 1
+[47462] = 2
+[47463] = [1596432 + cut]
+[47464] = 1
+[47465] = 6
+[47466] = 6
+[47467] = 0
+[47468] = 1
+[47469] = 5
+[47470] = 6
+[47471] = 0
+[47472] = 1
+[47473] = 4
+[47474] = 6
+[47475] = 0
+[47476] = 6
+[47477] = 0
+[47478] = 3
+[47479] = 0
+[47480] = 1
+[47481] = 2
+[47482] = 2
+[47483] = [1596432 + cut]
+[47484] = 1
+[47485] = 7
+[47486] = 6
+[47487] = 0
+[47488] = 1
+[47489] = 6
+[47490] = 6
 [47491] = 0
 [47492] = 1
-[47493] = 5
-[47494] = 3
+[47493] = 4
+[47494] = 6
 [47495] = 0
-[47496] = 1
-[47497] = 5
-[47498] = 1
-[47499] = 1
-[47500] = 6
+[47496] = 6
+[47497] = 0
+[47498] = 4
+[47499] = 0
+[47500] = 4
 [47501] = 0
 [47502] = 4
 [47503] = 0
-[47504] = 3
+[47504] = 4
 [47505] = 0
-[47506] = 0
+[47506] = 4
 [47507] = 0
 [47508] = 4
 [47509] = 0
-[47510] = 3
+[47510] = 4
 [47511] = 0
-[47512] = 1
-[47513] = 1
-[47514] = 1
-[47515] = 4
-[47516] = 6
-[47517] = 0
-[47518] = 3
-[47519] = 0
-[47520] = 1
-[47521] = 2
-[47522] = 1
-[47523] = 4
-[47524] = 6
-[47525] = 0
-[47526] = 4
-[47527] = 0
-[47528] = 4
-[47529] = 0
-[47530] = 4
-[47531] = 0
-[47532] = 4
-[47533] = 0
-[47534] = 4
-[47535] = 0
-[47536] = 4
-[47537] = 0
-[47538] = 4
-[47539] = 0
-q = 47540
+q = 47512
+goto axiom_synthesize
 axiom_synthesize:
 [9922] = pc
 [9923] = end
@@ -3493,6 +3831,8 @@ if k >= 2499994 goto exhausted
 [k + 5] = 7
 k = k + 6
 iota_plain:
+if [9986] != 0 goto quot_iota
+iota_body:
 node = b
 lift = 0
 iota_major:
@@ -3648,6 +3988,41 @@ iota_done:
 node = [k - 6]
 k = k - 6
 goto result
+
+# Quotient iota: lift A r B f h (mk A' r' a) => f a, a tail call to
+# intern, so the pending continuation (and iota memo) gets the result. The
+# major's tag (5 when a is a proof) carries over to f a.
+quot_iota:
+if [b] < 4 goto iota_body
+if [b] > 5 goto iota_body
+q = [b + 1]
+if [q] != 4 goto iota_body
+q = [q + 1]
+if [q] != 4 goto iota_body
+q = [q + 1]
+if [q] != 10 goto iota_body
+sub = [q + 1]
+p = a
+cut = 5
+quot_spine:
+if [p] < 4 goto iota_body
+if [p] > 5 goto iota_body
+p = [p + 1]
+cut = cut - 1
+if cut != 0 goto quot_spine
+if [p] != 10 goto iota_body
+# The head is the lift paired with this mk: kind word 8 * (mk + 8).
+sub = sub + 8
+sub = sub + sub
+sub = sub + sub
+sub = sub + sub
+p = [p + 1]
+if [1580000 + p] != sub goto iota_body
+tag = [b]
+q = [a + 1]
+a = [q + 2]
+b = [b + 2]
+goto intern
 
 pool_full:
 [524285] = 1
