@@ -1,0 +1,100 @@
+import DiagramSpoke
+import DiagramSpan
+
+# A short proof of the straight-return obstruction. It does not have to
+# count crossings. A return clearing the wide decision on its left or
+# right would have to go through one of the two feeder panels.
+def draClear (x : Nat) (b : DRect) : Prop :=
+  Or (Le (add x two) (dLeft b)) (Le (add (dRight b) two) x)
+def draWithin (a b : DRect) : Prop :=
+  And (Le (add (dLeft a) three) (dRight b)) (Le (dRight b) (add (dLeft a) dn45))
+def draLink (a b : DRect) : Prop := And (draWithin a b) (draWithin b a)
+
+theorem dra_width (a : DRect) (size : dspSized a dn12 six) : Le (dRight a) (add (dLeft a) dn24) :=
+  have dims : And (And (Eq Nat (dHW a) dn12) (Eq Nat (dHH a) six)) (And (Le dn12 (dCX a)) (Le six (dCY a))) := size;
+  @eq_symm Nat (dHW a) dn12 (and_left (and_left dims))
+    (fun (w : Nat) => Le (add (dCX a) w) (add (natSub (dCX a) w) dn24))
+    (add_le_add_r (dCX a) (add (natSub (dCX a) dn12) dn12) (le_sub_add (dCX a) dn12) dn12)
+
+theorem dra_range (a b : DRect) (sa : dspSized a dn12 six) (sb : dspSized b dn12 six)
+    (lo : Le (add (dLeft a) three) (dRight b)) (hi : Le (add (dLeft b) three) (dRight a)) : draWithin a b :=
+  let x := dLeft a;
+  let y := dLeft b;
+  let step := add_le_cancel_r y (add x dn21) three
+    (le_trans (add y three) (dRight a) (add x dn24) hi (dra_width a sa));
+  and_intro lo (le_trans (dRight b) (add y dn24) (add x dn45) (dra_width b sb)
+    (add_le_add_r y (add x dn21) step dn24))
+
+theorem dra_link (a b : DRect) (sa : dspSized a dn12 six) (sb : dspSized b dn12 six) (x : Nat)
+    (start : dbcOnSide dRound (dLeft a) (dCX a) (dRight a) x)
+    (end : dbcOnSide dBox (dLeft b) (dCX b) (dRight b) x) : draLink a b :=
+  have s : And (Le (add (dLeft a) two) x) (Le (add x two) (dRight a)) := start;
+  have t : And (Lt (dLeft b) x) (Lt x (dRight b)) := end;
+  let u := @dsn_step (dLeft a) two x one (dRight b) (and_left s) (and_right t);
+  let v := @dsn_step (dLeft b) one x two (dRight a) (and_left t) (and_right s);
+  and_intro (dra_range a b sa sb u v) (dra_range b a sb sa v u)
+
+# Each side arrival ends at least three units out from the diamond,
+# with at least one more unit of panel beyond its bottom dock.
+def draRight (a r : DRect) (x : Nat) : Prop :=
+  And (Le (dRight r) (add (dLeft a) dn41))
+    (Le (add (dRight r) two) x -> Le (add (dRight r) six) (dRight a))
+def draLeft (a r : DRect) (x : Nat) : Prop :=
+  And (Le (dRight a) (add (dLeft r) dn41))
+    (Le (add x two) (dLeft r) -> Le (add (dLeft a) six) (dLeft r))
+def draBank (a r : DRect) (x : Nat) : DDir -> Prop :=
+  dDirRec (fun (d : DDir) => Prop) Truth Truth (draRight a r x) (draLeft a r x)
+
+theorem dra_right (a b r : DRect) (x : Nat) (inset : Le x (dRight a))
+    (linked : draLink a b) (clear : draClear x b) (wing : Le (add (dRight r) four) (dRight b)) : draRight a r x :=
+  let u := dRight r;
+  let v := dRight a;
+  let left := dLeft b;
+  let right := dRight b;
+  have ab : And (Le (add (dLeft a) three) right) (Le right (add (dLeft a) dn45)) :=
+    @and_left (draWithin a b) (draWithin b a) linked;
+  have ba : And (Le (add left three) v) (Le v (add left dn45)) := @and_right (draWithin a b) (draWithin b a) linked;
+  have cap : Le u (add (dLeft a) dn41) := add_le_cancel_r u (add (dLeft a) dn41) four
+    (le_trans (add u four) right (add (dLeft a) dn45) wing (and_right ab));
+  have side : Le (add u two) x -> Le (add u six) v := fun (h : Le (add u two) x) =>
+    clear (Le (add u six) v)
+      (fun (l : Le (add x two) left) =>
+        let near := @dsn_step u two x two left h l;
+        le_trans (add u six) (add u seven) v (le_succ (add u six))
+          (@dsn_step u four left three v near (and_left ba)))
+      (fun (q : Le (add right two) x) => le_trans (add u six) x v (@dsn_step u four right two x wing q) inset);
+  and_intro cap side
+
+theorem dra_left (a b r : DRect) (x : Nat) (inset : Le (dLeft a) x)
+    (linked : draLink a b) (clear : draClear x b) (wing : Le (add (dLeft b) four) (dLeft r)) : draLeft a r x :=
+  let u := dLeft a;
+  let v := dLeft r;
+  let left := dLeft b;
+  let right := dRight b;
+  have ab : And (Le (add u three) right) (Le right (add u dn45)) := @and_left (draWithin a b) (draWithin b a) linked;
+  have ba : And (Le (add left three) (dRight a)) (Le (dRight a) (add left dn45)) :=
+    @and_right (draWithin a b) (draWithin b a) linked;
+  have cap : Le (dRight a) (add v dn41) := le_trans (dRight a) (add left dn45) (add v dn41)
+    (and_right ba) (add_le_add_r (add left four) v wing dn41);
+  have side : Le (add x two) v -> Le (add u six) v := fun (h : Le (add x two) v) =>
+    clear (Le (add u six) v)
+      (fun (l : Le (add x two) left) => le_trans (add u six) (add x six) v
+        (add_le_add_r u x inset six) (@dsn_step x two left four v l wing))
+      (fun (q : Le (add right two) x) =>
+        let near := @dsn_step u three right two x (and_left ab) q;
+        le_trans (add u six) (add u seven) v (le_succ (add u six)) (@dsn_step u five x two v near h));
+  and_intro cap side
+
+theorem dra_blocked (a r : DRect) (x : Nat) (wide : Le (add (dLeft r) dn36) (dRight r))
+    (west : draLeft a r x) (east : draRight a r x) (clear : draClear x r) : Falsity :=
+  let u := dLeft a;
+  let v := dRight a;
+  let l := dLeft r;
+  let h := dRight r;
+  have W : And (Le v (add l dn41)) (Le (add x two) l -> Le (add u six) l) := west;
+  have E : And (Le h (add u dn41)) (Le (add h two) x -> Le (add h six) v) := east;
+  clear Falsity
+    (fun (p : Le (add x two) l) => not_lt_le (add u dn41) h
+      (@dsn_step u six l dn36 h (and_right W p) wide) (and_left E))
+    (fun (p : Le (add h two) x) => not_lt_le (add l dn41) v
+      (@dsn_step l dn36 h six v wide (and_right E p)) (and_left W))

@@ -1,0 +1,184 @@
+import DiagramSpokeRoute
+
+# The scorer can see either order of the outward ray. In both cases the
+# moving interval contains [z,z+n] and the other coordinate stays fixed.
+def dlpOrder (o : Bit) (s : dcvLeg) : dcvLeg := pick dcvLeg o s (dprFlip s)
+def dlpCover (h : Bit) (c z n : Nat) (s : dcvLeg) : Prop :=
+  forall (P : dcvLeg -> Prop), (forall (x y : Nat), Same (beq x y) no ->
+    Le (nmin x y) z -> Le (add z n) (natMax x y) -> P (dptLeg h c x y)) ->
+    forall (o : Bit), P (dlpOrder o s)
+
+theorem dlp_both (h f : Bit) (c z n a b : Nat) (out : dptBeyond f a b)
+    (lo : Le (nmin a b) z) (hi : Le (add z n) (natMax a b)) : dlpCover h c z n (dptLeg h c a b) :=
+  let s := dptLeg h c a b;
+  have flip : Eq dcvLeg (dprFlip s) (dptLeg h c b a) :=
+    bitInd (fun (u : Bit) => Eq dcvLeg (dprFlip (dptLeg u c a b)) (dptLeg u c b a))
+      (eq_refl (dptLeg yes c b a)) (eq_refl (dptLeg no c b a)) h;
+  have rev : And (Same (beq b a) no) (And (Le (nmin b a) (nmin a b)) (Le (natMax a b) (natMax b a))) :=
+    dpr_reverse a b f out;
+  fun (P : dcvLeg -> Prop) (give : forall (x y : Nat), Same (beq x y) no ->
+      Le (nmin x y) z -> Le (add z n) (natMax x y) -> P (dptLeg h c x y)) =>
+    bitInd (fun (o : Bit) => P (dlpOrder o s)) (give a b (dpt_strict a b f out) lo hi)
+      (@eq_symm dcvLeg (dprFlip s) (dptLeg h c b a) flip P (give b a (and_left rev)
+        (le_trans (nmin b a) (nmin a b) z (and_left (and_right rev)) lo)
+        (le_trans (add z n) (natMax a b) (natMax b a) hi (and_right (and_right rev)))))
+
+# A decreasing ray itself witnesses that subtracting n from its contact
+# does not clip. The start of the common interval depends only on r,d,n.
+def dlpLow (r : DRect) (d : DDir) (n : Nat) : Nat :=
+  let a := dptStart r d;
+  pick Nat (dBackward d) (natSub a n) a
+
+theorem dlp_ray (r : DRect) (d : DDir) (a b : DPoint) (n k : Nat)
+    (pos : Le one n) (small : Le n k) (ray : dspRay r d k a b) :
+    dlpCover (dHorizontal d) (dptFixed r d) (dlpLow r d n) n (dpaSeg a b) :=
+  let P := fun (e : DDir) => dlpCover (dHorizontal e) (dptFixed r e) (dlpLow r e n) n;
+  let shrink := fun (x y : Nat) => le_trans (add x n) (add x k) y (add_le_add_l n k x small);
+  let forward := fun (h : Bit) (c x y : Nat) (gap : Le (add x k) y) =>
+    let run := shrink x y gap;
+    dlp_both h yes c x n x y (dspn_strict n x y pos run) (nmin_le_l x y)
+      (le_trans (add x n) y (natMax x y) run (le_max_r x y));
+  let back := fun (h : Bit) (c x y : Nat) (gap : Le (add y k) x) =>
+    let run := shrink y x gap;
+    let z := natSub x n;
+    have low : Le y z := add_le_cancel_r y z n (le_trans (add y n) x (add z n) run (le_sub_add x n));
+    have high : Eq Nat (add z n) x := sub_add_le n x (le_trans n (add y n) x (le_add_l y n) run);
+    dlp_both h no c z n x y (dspn_strict n y x pos run)
+      (le_trans (nmin x y) y z (nmin_le_r x y) low)
+      (@eq_symm Nat (add z n) x high (fun (w : Nat) => Le w (natMax x y)) (le_max_l x y));
+  let align := fun (p q t c w : Nat) (G : Nat -> Prop) (Q : Nat -> Nat -> Nat -> Prop)
+      (give : G w -> Q c c w) (s : And (And (Eq Nat p c) (Eq Nat q p)) (And (Eq Nat t w) (G t))) =>
+    let e := and_left (and_right s);
+    @eq_symm Nat q p (and_right (and_left s)) (fun (u : Nat) => Q p u t)
+      (@eq_symm Nat p c (and_left (and_left s)) (fun (u : Nat) => Q u u t)
+        (@eq_symm Nat t w e (Q c c) (give (e G (and_right (and_right s))))));
+  let x := dX a;
+  let y := dY a;
+  let u := dX b;
+  let v := dY b;
+  let V := fun (e : DDir) (p q t : Nat) => P e (dpaSeg (dPoint p t) (dPoint q v));
+  let H := fun (e : DDir) (p q t : Nat) => P e (dpaSeg (dPoint t p) (dPoint u q));
+  djv_eta a (fun (s : DPoint) => P d (dpaSeg s b))
+    (djv_eta b (fun (s : DPoint) => P d (dpaSeg (dPoint x y) s))
+      (dDirInd (fun (e : DDir) => dspRay r e k a b -> V e x u y)
+        (align x u y (dCX r) (dBottom r) (fun (t : Nat) => Le (add t k) v) (V dTB)
+          (forward no (dCX r) (dBottom r) v))
+        (align x u y (dCX r) (dTop r) (Le (add v k)) (V dBT) (back no (dCX r) (dTop r) v))
+        (align y v x (dCY r) (dRight r) (fun (t : Nat) => Le (add t k) u) (H dLR)
+          (forward yes (dCY r) (dRight r) u))
+        (align y v x (dCY r) (dLeft r) (Le (add u k)) (H dRL) (back yes (dCY r) (dLeft r) u)) d ray))
+
+# The common interval both passes dqsOverlap's strict tests and supplies
+# a lower bound on the subtraction selected by dSharedExtent.
+theorem dlp_common (h : Bit) (c z n x y : Nat) (pos : Le one n)
+    (sx : Same (beq x y) no) (sl : Le (nmin x y) z) (sh : Le (add z n) (natMax x y))
+    (u v : Nat) (tx : Same (beq u v) no) (tl : Le (nmin u v) z) (th : Le (add z n) (natMax u v)) :
+    Le n (dSharedExtent (dptLeg h c x y) (dptLeg h c u v)) :=
+  let s := fun (b : Bit) => dptLeg b c x y;
+  let t := fun (b : Bit) => dptLeg b c u v;
+  let lo := natMax (nmin x y) (nmin u v);
+  let hi := nmin (natMax x y) (natMax u v);
+  let span := fun (a b : Nat) (l : Le a z) (r : Le (add z n) b) =>
+    le_trans (add a n) (add z n) b (add_le_add_r a z l n) r;
+  have hit : Holds (dqsOverlap (s h) (t h)) := dpr_overlap c x y u v sx tx
+    (dspn_strict n (nmin x y) (natMax u v) pos (span (nmin x y) (natMax u v) sl th))
+    (dspn_strict n (nmin u v) (natMax x y) pos (span (nmin u v) (natMax x y) tl sh)) h;
+  have wide : Le (add lo n) hi := span lo hi (max_le (nmin x y) (nmin u v) z sl tl)
+    (le_min (add z n) (natMax x y) (natMax u v) sh th);
+  have run : Le n (dCommonUnits x y u v) := add_le_cancel_r n (natSub hi lo) lo
+    (add_comm lo n (fun (w : Nat) => Le w (add (natSub hi lo) lo))
+      (le_trans (add lo n) hi (add (natSub hi lo) lo) wide (le_sub_add hi lo)));
+  let axis := fun (b a : Bit) => pick Nat a
+    (dCommonUnits (dqsY0 (s b)) (dqsY1 (s b)) (dqsY0 (t b)) (dqsY1 (t b)))
+    (dCommonUnits (dqsX0 (s b)) (dqsX1 (s b)) (dqsX0 (t b)) (dqsX1 (t b)));
+  @eq_symm Bit (dqsOverlap (s h) (t h)) yes hit
+    (fun (b : Bit) => Le n (pick Nat b (axis h (dqsSameX (s h))) zero))
+    (bitInd (fun (b : Bit) => Le n (axis b (dqsSameX (s b))))
+      (@eq_symm Bit (beq x y) no sx (fun (a : Bit) => Le n (axis yes a)) run)
+      (@eq_symm Bit (beq c c) yes (beq_refl c) (fun (a : Bit) => Le n (axis no a)) run) h)
+
+theorem dlp_extent (r : DRect) (d : DDir) (s t : dcvLeg) (n k m : Nat) (o q : Bit)
+    (pos : Le one n) (sk : Le n k) (tm : Le n m)
+    (hs : dspRay r d k (dcvA s) (dcvB s)) (ht : dspRay r d m (dcvA t) (dcvB t)) :
+    Le n (dSharedExtent (dlpOrder o (dpaSeg (dcvA s) (dcvB s))) (dlpOrder q (dpaSeg (dcvA t) (dcvB t)))) :=
+  let h := dHorizontal d;
+  let c := dptFixed r d;
+  let z := dlpLow r d n;
+  let P := fun (a b : dcvLeg) => Le n (dSharedExtent a b);
+  dlp_ray r d (dcvA s) (dcvB s) n k pos sk hs
+    (fun (a : dcvLeg) => P a (dlpOrder q (dpaSeg (dcvA t) (dcvB t))))
+    (fun (x y : Nat) (sx : Same (beq x y) no) (sl : Le (nmin x y) z) (sh : Le (add z n) (natMax x y)) =>
+      dlp_ray r d (dcvA t) (dcvB t) n m pos tm ht (P (dptLeg h c x y))
+        (dlp_common h c z n x y pos sx sl sh) q) o
+
+theorem dlp_sum (A : Type) (f : A -> Nat) (x : A) : forall (xs : List A),
+    Mem A x xs -> Le (f x) (dqsSum A f xs) :=
+  let P := fun (xs : List A) => Mem A x xs -> Le (f x) (dqsSum A f xs);
+  lind A P (fun (m : Mem A x (nilL A)) => m (Le (f x) zero))
+    (fun (y : A) (ys : List A) (ih : P ys) (m : Mem A x (consL A y ys)) =>
+      let n := dqsSum A f ys;
+      m (Le (f x) (add n (f y)))
+        (fun (e : Eq A x y) => @eq_symm A x y e (fun (z : A) => Le (f z) (add n (f y))) (le_add_l n (f y)))
+        (fun (u : Mem A x ys) => le_trans (f x) n (add n (f y)) (ih u) (le_add_r n (f y))))
+
+theorem dlp_raw (w : DWire) (s : dcvLeg) (f : dcvLeg -> Nat) (n : Nat) (has : dprHas w s)
+    (bound : forall (o : Bit), Le n (f (dlpOrder o s))) : Le n (dqsSum dcvLeg f (dqsRaw w)) :=
+  let total := dqsSum dcvLeg f (dqsRaw w);
+  let charge := fun (o : Bit) (m : Mem dcvLeg (dlpOrder o s) (dqsRaw w)) =>
+    le_trans n (f (dlpOrder o s)) total (bound o) (dlp_sum dcvLeg f (dlpOrder o s) (dqsRaw w) m);
+  has (Le n total) (charge yes) (charge no)
+
+# Split the score triangle and the ordered indices at the same head.
+# Equal-valued wires at different positions still contribute a full pair.
+theorem dlp_pairs : forall (ws : List DWire),
+    dcvOrdered DWire (fun (a b : DWire) => Le (dcsProduct a b) (dcsSpec ws)) ws :=
+  let P := fun (n : Nat) (a b : DWire) => Le (dcsProduct a b) n;
+  let Q := fun (ws : List DWire) => dcvOrdered DWire (P (dcsSpec ws)) ws;
+  lind DWire Q
+    (fun (i j : Nat) (a b : DWire) (lt : Lt i j) (m : dcvGet DWire (nilL DWire) i a) =>
+      dcv_get_nil DWire i a m (dcvGet DWire (nilL DWire) j b -> P zero a b))
+    (fun (w : DWire) (ws : List DWire) (ih : Q ws) =>
+      let tail := dcsSpec ws;
+      let row := dqsSum DWire (dcsProduct w) ws;
+      let total := add tail row;
+      let score := fun (ab : Prod DWire DWire) => dcsProduct (fst DWire DWire ab) (snd DWire DWire ab);
+      @eq_symm Nat (dcsSpec (consL DWire w ws)) total
+        (dqs_prefix_sum DWire (Prod DWire DWire) (pair DWire DWire w) score (dqsTriangle ws) ws)
+        (fun (n : Nat) => dcvOrdered DWire (P n) (consL DWire w ws))
+        (dcv_ordered_intro DWire (P total) w ws
+          (fun (x : DWire) (m : Mem DWire x ws) => le_trans (dcsProduct w x) row total
+            (dlp_sum DWire (dcsProduct w) x ws m) (le_add_l tail row))
+          (fun (i j : Nat) (a b : DWire) (lt : Lt i j) (u : dcvGet DWire ws i a) (v : dcvGet DWire ws j b) =>
+            le_trans (dcsProduct a b) tail total (ih i j a b lt u v) (le_add_r tail row))))
+
+theorem dlp_units (p : DPlan) (i j : Nat) (w x : DWire) (r : DRect) (d : DDir) (s t : dcvLeg) (n k m : Nat)
+    (lt : Lt i j) (a : dcvGet DWire (dWires p) i w) (b : dcvGet DWire (dWires p) j x)
+    (u : dprHas w (dpaSeg (dcvA s) (dcvB s))) (v : dprHas x (dpaSeg (dcvA t) (dcvB t)))
+    (pos : Le one n) (sk : Le n k) (tm : Le n m)
+    (hs : dspRay r d k (dcvA s) (dcvB s)) (ht : dspRay r d m (dcvA t) (dcvB t)) : Le n (dSharedUnits p) :=
+  let first := dpaSeg (dcvA s) (dcvB s);
+  let last := dpaSeg (dcvA t) (dcvB t);
+  let row := fun (z : dcvLeg) => dqsSum dcvLeg (dSharedExtent z) (dqsRaw x);
+  le_trans n (dcsProduct w x) (dSharedUnits p)
+    (dlp_raw w first row n u (fun (o : Bit) =>
+      dlp_raw x last (dSharedExtent (dlpOrder o first)) n v (fun (q : Bit) =>
+        dlp_extent r d s t n k m o q pos sk tm hs ht)))
+    (dlp_pairs (dWires p) i j w x lt a b)
+
+theorem dlp_distinct (p : DPlan) (i j : Nat) (w x : DWire) (r : DRect) (d e : DDir) (s t : dcvLeg) (k m : Nat)
+    (limit : Le (dSharedUnits p) two) (lt : Lt i j) (a : dcvGet DWire (dWires p) i w) (b : dcvGet DWire (dWires p) j x)
+    (u : dprHas w (dpaSeg (dcvA s) (dcvB s))) (v : dprHas x (dpaSeg (dcvA t) (dcvB t)))
+    (sk : Le three k) (tm : Le three m) (hs : dspRay r d k (dcvA s) (dcvB s)) (ht : dspRay r e m (dcvA t) (dcvB t)) : Not (Eq DDir d e) :=
+  fun (same : Eq DDir d e) => not_lt_le two (dSharedUnits p)
+    (dlp_units p i j w x r e s t three k m lt a b u v (le_zero two) sk tm
+      (same (fun (f : DDir) => dspRay r f k (dcvA s) (dcvB s)) hs) ht) limit Falsity
+
+# At the left contact (3,2), a two-unit exit and a three-unit arrival
+# can use the same port without exceeding the limit.
+theorem dlp_tight :
+    And (dspRay (dRect (dPoint four two) one one) dRL two (dPoint three two) (dPoint one two))
+      (And (dspRay (dRect (dPoint four two) one one) dRL three (dPoint three two) (dPoint zero two))
+        (Eq Nat (dSharedUnits (dPlan six four (consL DRect (dRect (dPoint four two) one one) (nilL DRect))
+          (dqsTwo (dqsLine (dPoint three two) (dPoint one two)) (dqsLine (dPoint zero two) (dPoint three two))))) two)) :=
+  let ray := and_intro (and_intro (eq_refl two) (eq_refl two)) (and_intro (eq_refl three) (le_refl three));
+  and_intro ray (and_intro ray (eq_refl two))

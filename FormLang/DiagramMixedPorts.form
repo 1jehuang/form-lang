@@ -1,0 +1,106 @@
+import DiagramSpokeRoute
+import DiagramOccurrences
+
+# Both rays point out of the port a, but in wire order the first leg
+# runs b -> a and the second a -> c. No ordering of b and c is needed.
+theorem dmp_interval (a b c : Nat) : forall (u : Bit), dptBeyond u a b -> dptBeyond u a c ->
+    Lt (natMax (nmin b a) (nmin a c)) (nmin (natMax b a) (natMax a c)) :=
+  let l := nmin b a;
+  let m := nmin a c;
+  let h := natMax b a;
+  let n := natMax a c;
+  let lo := natMax l m;
+  let hi := nmin h n;
+  bitInd (fun (u : Bit) => dptBeyond u a b -> dptBeyond u a c -> Lt lo hi)
+    (fun (ab : Lt a b) (ac : Lt a c) => le_trans (succ lo) (succ a) hi
+      (max_le l m a (nmin_le_r b a) (nmin_le_l a c))
+      (le_min (succ a) h n (le_trans (succ a) b h ab (le_max_l b a))
+        (le_trans (succ a) c n ac (le_max_r a c))))
+    (fun (ba : Lt b a) (ca : Lt c a) => le_trans (succ lo) a hi
+      (max_succ l m (fun (z : Nat) => Le z a) (max_le (succ l) (succ m) a
+        (le_trans (succ l) (succ b) a (nmin_le_l b a) ba)
+        (le_trans (succ m) (succ c) a (nmin_le_r a c) ca)))
+      (le_min a h n (le_max_r b a) (le_max_l a c)))
+
+# The shared contact is the end of s and the start of t. Equal starts
+# would collapse s, and equal ends would collapse t.
+theorem dmp_moving (f : DPoint -> Nat) (s t : dcvLeg) (u : Bit)
+    (contact : Eq Nat (f (dcvB s)) (f (dcvA t)))
+    (p : dptBeyond u (f (dcvB s)) (f (dcvA s))) (q : dptBeyond u (f (dcvA t)) (f (dcvB t))) :
+    And (dstExtent f s t) (forall (xs ys : List DPoint), Not (dstIncident xs ys s t)) :=
+  let a := f (dcvB s);
+  let b := f (dcvA s);
+  let z := f (dcvA t);
+  let c := f (dcvB t);
+  have extent : dstExtent f s t := contact (fun (x : Nat) =>
+      Lt (natMax (nmin b a) (nmin x c)) (nmin (natMax b a) (natMax x c)))
+    (dmp_interval a b c u p (@eq_symm Nat a z contact (fun (x : Nat) => dptBeyond u x c) q));
+  let same := fun (x y v w : DPoint) (e : dstSameEnd x y v w) =>
+    eq_congr f (@and_left (Eq DPoint x y) (And (Eq DPoint x v) (Eq DPoint y w)) e);
+  let apart := fun (x y : Nat) (h : dptBeyond u x y) (e : Eq Nat x y) =>
+    bit_contra (beq x y) (beq_complete x y e) (dpt_strict x y u h) Falsity;
+  have separate : forall (xs ys : List DPoint), Not (dstIncident xs ys s t) :=
+    fun (xs ys : List DPoint) (inc : dstIncident xs ys s t) => inc Falsity
+      (fun (e : dstSameEnd (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys)) =>
+        have start : Eq Nat b z := same (dcvA s) (dcvA t) (dstFirst xs) (dstFirst ys) e;
+        apart a b p (eq_trans contact (eq_symm start)))
+      (fun (e : dstSameEnd (dcvB s) (dcvB t) (dstLast xs) (dstLast ys)) =>
+        have end : Eq Nat a c := same (dcvB s) (dcvB t) (dstLast xs) (dstLast ys) e;
+        apart z c q (eq_trans (eq_symm contact) end));
+  and_intro extent separate
+
+# The moving-coordinate inequality in dspRay, indexed by its sign.
+def dmpStep (u : Bit) (m a b : Nat) : Prop := pick Prop u (Le (add a m) b) (Le (add b m) a)
+theorem dmp_strict (m a b : Nat) (pos : Le one m) : forall (u : Bit),
+    dmpStep u m a b -> dptBeyond u a b :=
+  bitInd (fun (u : Bit) => dmpStep u m a b -> dptBeyond u a b)
+    (dspn_strict m a b pos) (dspn_strict m b a pos)
+
+theorem dmp_axis (s t : dcvLeg) (m k : Nat) (pm : Le one m) (pk : Le one k)
+    (g f : DPoint -> Nat) (share : dstAlong g f s t -> dstShared s t) (mid rim : Nat) (u : Bit)
+    (hs : And (And (Eq Nat (g (dcvB s)) mid) (Eq Nat (g (dcvA s)) (g (dcvB s))))
+              (And (Eq Nat (f (dcvB s)) rim) (dmpStep u m (f (dcvB s)) (f (dcvA s)))))
+    (ht : And (And (Eq Nat (g (dcvA t)) mid) (Eq Nat (g (dcvB t)) (g (dcvA t))))
+              (And (Eq Nat (f (dcvA t)) rim) (dmpStep u k (f (dcvA t)) (f (dcvB t))))) :
+    And (dstShared s t) (forall (xs ys : List DPoint), Not (dstIncident xs ys s t)) :=
+  let gs := and_left hs;
+  let gt := and_left ht;
+  let fs := and_right hs;
+  let ft := and_right ht;
+  have line : Eq Nat (g (dcvA s)) (g (dcvA t)) :=
+    eq_trans (and_right gs) (eq_trans (and_left gs) (eq_symm (and_left gt)));
+  have parallel : dstParallel g s t := and_intro (and_right gs) (eq_symm (and_right gt));
+  have contact : Eq Nat (f (dcvB s)) (f (dcvA t)) := eq_trans (and_left fs) (eq_symm (and_left ft));
+  let moving := dmp_moving f s t u contact
+    (dmp_strict m (f (dcvB s)) (f (dcvA s)) pm u (and_right fs))
+    (dmp_strict k (f (dcvA t)) (f (dcvB t)) pk u (and_right ft));
+  have shared : dstShared s t := share (and_intro line (and_intro parallel (and_left moving)));
+  and_intro shared (and_right moving)
+
+# s and t are in path order. Orient only the arrival ray backwards.
+theorem dmp_collision (r : DRect) (s t : dcvLeg) (m k : Nat) (pm : Le one m) (pk : Le one k) :
+    forall (d : DDir), dspRay r d m (dcvB s) (dcvA s) -> dspRay r d k (dcvA t) (dcvB t) ->
+    And (dstShared s t) (forall (xs ys : List DPoint), Not (dstIncident xs ys s t)) :=
+  let horiz := dmp_axis s t m k pm pk dY dX (@or_inl (dstAlong dY dX s t) (dstAlong dX dY s t)) (dCY r);
+  let vert := dmp_axis s t m k pm pk dX dY (@or_inr (dstAlong dY dX s t) (dstAlong dX dY s t)) (dCX r);
+  dDirInd (fun (d : DDir) => dspRay r d m (dcvB s) (dcvA s) -> dspRay r d k (dcvA t) (dcvB t) ->
+      And (dstShared s t) (forall (xs ys : List DPoint), Not (dstIncident xs ys s t)))
+    (vert (dBottom r) yes) (vert (dTop r) no) (horiz (dRight r) yes) (horiz (dLeft r) no)
+
+# Restore the last leg's path order before querying the actual stem rule.
+# Its incidence requirement suffices even when the shared run is long.
+theorem dmp_distinct (p : DPlan) (i j : Nat) (w x : DWire) (r : DRect) (d e : DDir) (k : Nat)
+    (clear : DStemsClear p) (lt : Lt i j) (a : dcvGet DWire (dWires p) i w) (b : dcvGet DWire (dWires p) j x)
+    (lw : Le two (length DPoint (dPath w))) (lx : Le two (length DPoint (dPath x))) (pos : Le one k)
+    (hs : dspRay r d three (dcvA (dpaLast (dPath w))) (dcvB (dpaLast (dPath w))))
+    (ht : dspRay r e k (dcvA (dpaFirst (dPath x))) (dcvB (dpaFirst (dPath x)))) : Not (Eq DDir d e) :=
+  let xs := dPath w;
+  let ys := dPath x;
+  let s := dprFlip (dpaLast xs);
+  let t := dpaFirst ys;
+  have rule : dstRule xs ys s t := clear i j w x lt a b
+    s (dff_raw w s (dpr_last xs lw)) t (dff_raw x t (dpr_window ys zero lx));
+  fun (same : Eq DDir d e) =>
+    let clash := dmp_collision r s t three k (le_zero two) pos e
+      (same (fun (v : DDir) => dspRay r v three (dcvB s) (dcvA s)) hs) ht;
+    and_right clash xs ys (@and_left (dstIncident xs ys s t) (dstRoom s t) (rule (and_left clash)))
