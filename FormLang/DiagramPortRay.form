@@ -1,0 +1,66 @@
+import DiagramScore
+
+# Orient each incident leg from its attachment to its neighbour (reverse
+# an arrival first). Normal departure is an explicit assumption: dValid
+# also permits tangential travel along the boundary. The four extrema are
+# the cardinal ports of a diamond or circle, in final canvas coordinates.
+def dptLeg (horizontal : Bit) (k a b : Nat) : dqsSegment :=
+  pick dqsSegment horizontal
+    (pair DPoint DPoint (dPoint a k) (dPoint b k))
+    (pair DPoint DPoint (dPoint k a) (dPoint k b))
+def dptBeyond (forward : Bit) (a b : Nat) : Prop := pick Prop forward (Lt a b) (Lt b a)
+def dptRay (h f : Bit) (k a : Nat) (s : dqsSegment) : Prop :=
+  Ex Nat (fun (b : Nat) => And (dptBeyond f a b) (Eq dqsSegment (dptLeg h k a b) s))
+def dptFixed (r : DRect) (d : DDir) : Nat := pick Nat (dHorizontal d) (dCY r) (dCX r)
+def dptStart (r : DRect) : DDir -> Nat :=
+  dDirRec (fun (d : DDir) => Nat) (dBottom r) (dTop r) (dRight r) (dLeft r)
+def dptNormal (r : DRect) (d : DDir) : dqsSegment -> Prop :=
+  dptRay (dHorizontal d) (notB (dBackward d)) (dptFixed r d) (dptStart r d)
+def dptOutward (r : DRect) (s : dqsSegment) : Prop :=
+  Ex DDir (fun (d : DDir) => dptNormal r d s)
+
+# The low endpoint of either interval is strictly below the high endpoint
+# of the other. Only the common start and direction matter, not which
+# leg is longer. These are DiagramScore's strict positive-extent tests.
+theorem dpt_strict (a b : Nat) (f : Bit) (h : dptBeyond f a b) : Same (beq a b) no :=
+  bit_cases (beq a b) (Same (beq a b) no)
+    (fun (e : Holds (beq a b)) =>
+      let bad := @eq_symm Nat a b (beq_sound a b e) (dptBeyond f a) h;
+      lt_irrefl a (Same (beq a b) no)
+        (bitInd (fun (g : Bit) => dptBeyond g a a -> Lt a a)
+          (fun (l : Lt a a) => l) (fun (l : Lt a a) => l) f bad))
+    (fun (e : Same (beq a b) no) => e)
+theorem dpt_extent (a b c : Nat) : forall (f : Bit),
+    dptBeyond f a b -> dptBeyond f a c -> Lt (nmin a b) (natMax a c) :=
+  let lo := nmin a b;
+  let hi := natMax a c;
+  bitInd (fun (f : Bit) => dptBeyond f a b -> dptBeyond f a c -> Lt lo hi)
+    (fun (p : Lt a b) (q : Lt a c) => le_trans (succ lo) (succ a) hi (nmin_le_l a b)
+      (le_trans (succ a) c hi q (le_max_r a c)))
+    (fun (p : Lt b a) (q : Lt c a) => le_trans (succ lo) (succ b) hi (nmin_le_r a b)
+      (le_trans (succ b) a hi p (le_max_l a c)))
+theorem dpt_and (x y : Bit) (p : Holds x) (q : Holds y) : Holds (andB x y) :=
+  mpr (Holds (andB x y)) (And (Holds x) (Holds y)) (holds_andB x y) (and_intro p q)
+
+# A positive summand is enough, even for a longer polyline. The row for
+# the head wire in DiagramScore counts each later wire occurrence once.
+theorem dpt_sum (A : Type) (f : A -> Nat) (x : A) (h : Le one (f x)) : forall (xs : List A),
+    Mem A x xs -> Le one (dqsSum A f xs) :=
+  lind A (fun (xs : List A) => Mem A x xs -> Le one (dqsSum A f xs))
+    (fun (m : Mem A x (nilL A)) => m (Le one zero))
+    (fun (y : A) (ys : List A) (ih : Mem A x ys -> Le one (dqsSum A f ys)) (m : Mem A x (consL A y ys)) =>
+      let n := dqsSum A f ys;
+      m (Le one (add n (f y)))
+        (fun (e : Eq A x y) => le_trans one (f y) (add n (f y)) (e (fun (z : A) => Le one (f z)) h) (le_add_l n (f y)))
+        (fun (u : Mem A x ys) => le_trans one n (add n (f y)) (ih u) (le_add_r n (f y))))
+
+def dptFace : Nat -> DDir := dGet DDir dTB
+  (consL DDir dTB (consL DDir dBT (consL DDir dLR (consL DDir dRL (nilL DDir)))))
+
+theorem dpt_out (r : DRect) (d : DDir) (b : Nat) (p : dptBeyond (notB (dBackward d)) (dptStart r d) b) :
+    dptOutward r (dptLeg (dHorizontal d) (dptFixed r d) (dptStart r d) b) :=
+  let leg := dptLeg (dHorizontal d) (dptFixed r d) (dptStart r d);
+  let beyond := dptBeyond (notB (dBackward d)) (dptStart r d);
+  @ex_intro DDir (fun (e : DDir) => dptNormal r e (leg b)) d
+    (@ex_intro Nat (fun (c : Nat) => And (beyond c) (Eq dqsSegment (leg c) (leg b))) b
+      (and_intro p (eq_refl (leg b))))

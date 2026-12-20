@@ -1,101 +1,11 @@
-import DiagramPressureLeg
-
-# a -> b is the outward coordinate order and x -> y the scored order.
-# Only interval containment is needed to transfer the strict extent tests.
-def dprInterval (a b x y : Nat) : Prop :=
-  And (Same (beq x y) no) (And (Le (nmin x y) (nmin a b)) (Le (natMax a b) (natMax x y)))
-
-theorem dpr_reverse (a b : Nat) (f : Bit) (h : dptBeyond f a b) : dprInterval a b b a :=
-  have back : dptBeyond (notB f) b a := bitInd (fun (g : Bit) => dptBeyond g a b -> dptBeyond (notB g) b a)
-    (fun (p : Lt a b) => p) (fun (p : Lt b a) => p) f h;
-  and_intro (dpt_strict b a (notB f) back)
-    (and_intro (le_min (nmin b a) a b (nmin_le_r b a) (nmin_le_l b a))
-      (max_le a b (natMax b a) (le_max_r b a) (le_max_l b a)))
-
-theorem dpr_read (r : DRect) (d : DDir) (w : DWire) (p : dprUses r d w) (R : Prop)
-    (use : forall (b x y : Nat), dptBeyond (notB (dBackward d)) (dptStart r d) b ->
-      dprInterval (dptStart r d) b x y ->
-      Mem dqsSegment (dptLeg (dHorizontal d) (dptFixed r d) x y) (dqsRaw w) -> R) : R :=
-  let h := dHorizontal d;
-  let f := notB (dBackward d);
-  let k := dptFixed r d;
-  let a := dptStart r d;
-  let leg := dptLeg h k;
-  let inWire := fun (s : dqsSegment) => Mem dqsSegment s (dqsRaw w);
-  p R (fun (s : dqsSegment) (z : And (dprHas w s) (dptNormal r d s)) =>
-    and_right z R (fun (b : Nat) (u : And (dptBeyond f a b) (Eq dqsSegment (leg a b) s)) =>
-      let out := and_left u;
-      have has : dprHas w (leg a b) := @eq_symm dqsSegment (leg a b) s (and_right u) (dprHas w) (and_left z);
-      has R
-        (use b a b out (and_intro (dpt_strict a b f out) (and_intro (le_refl (nmin a b)) (le_refl (natMax a b)))))
-        (fun (m : inWire (dprFlip (leg a b))) =>
-          have flip : Eq dqsSegment (dprFlip (leg a b)) (leg b a) :=
-            bitInd (fun (v : Bit) => Eq dqsSegment (dprFlip (dptLeg v k a b)) (dptLeg v k b a))
-              (eq_refl (dptLeg yes k b a)) (eq_refl (dptLeg no k b a)) h;
-          use b b a out (dpr_reverse a b f out) (flip inWire m))))
-
-theorem dpr_extent (f : Bit) (a b c x y u v : Nat) (p : dptBeyond f a b) (q : dptBeyond f a c)
-    (s : dprInterval a b x y) (t : dprInterval a c u v) : Lt (nmin x y) (natMax u v) :=
-  let span := fun (b x y : Nat) => @and_right (Same (beq x y) no)
-    (And (Le (nmin x y) (nmin a b)) (Le (natMax a b) (natMax x y)));
-  have low : And (Le (nmin x y) (nmin a b)) (Le (natMax a b) (natMax x y)) := span b x y s;
-  have high : And (Le (nmin u v) (nmin a c)) (Le (natMax a c) (natMax u v)) := span c u v t;
-  le_trans (succ (nmin x y)) (succ (nmin a b)) (natMax u v) (and_left low)
-    (le_trans (succ (nmin a b)) (natMax a c) (natMax u v) (dpt_extent a b c f p q) (and_right high))
-
-# The fixed axis agrees and the varying axis is nondegenerate in either
-# order. The two inequalities are exactly dqsOverlap's strict tests.
-theorem dpr_overlap (k x y u v : Nat) (p : Same (beq x y) no) (q : Same (beq u v) no)
-    (st : Lt (nmin x y) (natMax u v)) (ts : Lt (nmin u v) (natMax x y)) :
-    forall (h : Bit), Holds (dqsOverlap (dptLeg h k x y) (dptLeg h k u v)) :=
-  let s := fun (h : Bit) => dptLeg h k x y;
-  let t := fun (h : Bit) => dptLeg h k u v;
-  let axis := fun (P : Bit -> Bit -> Bit -> Prop) (z : P no yes no) =>
-    @eq_symm Bit (beq x y) no p (fun (i : Bit) => P i (beq k k) (beq u v))
-      (@eq_symm Bit (beq k k) yes (beq_refl k) (fun (j : Bit) => P no j (beq u v))
-        (@eq_symm Bit (beq u v) no q (P no yes) z));
-  let l := dqsLt (nmin x y) (natMax u v);
-  let m := dqsLt (nmin u v) (natMax x y);
-  let common := dpt_and (beq k k) (andB l m) (beq_refl k) (dpt_and l m st ts);
-  bitInd (fun (h : Bit) => Holds (dqsOverlap (s h) (t h)))
-    (axis (fun (i j z : Bit) => Holds (dqsOverlapAt (s yes) (t yes) i j z j)) common)
-    (axis (fun (i j z : Bit) => Holds (dqsOverlapAt (s no) (t no) j i j z)) common)
-
-theorem dpr_pair (r : DRect) (d : DDir) (w z : DWire) (p : dprUses r d w) (q : dprUses r d z) :
-    Le one (dqsProductCount dqsOverlap w z) :=
-  let R := Le one (dqsProductCount dqsOverlap w z);
-  let h := dHorizontal d;
-  let f := notB (dBackward d);
-  let k := dptFixed r d;
-  let a := dptStart r d;
-  let leg := dptLeg h k;
-  let strict := fun (b x y : Nat) => @and_left (Same (beq x y) no)
-    (And (Le (nmin x y) (nmin a b)) (Le (natMax a b) (natMax x y)));
-  dpr_read r d w p R (fun (b x y : Nat) (ab : dptBeyond f a b) (s : dprInterval a b x y)
-      (ws : Mem dqsSegment (leg x y) (dqsRaw w)) =>
-    dpr_read r d z q R (fun (c u v : Nat) (ac : dptBeyond f a c) (t : dprInterval a c u v)
-        (zt : Mem dqsSegment (leg u v) (dqsRaw z)) =>
-      let overlap := dpr_overlap k x y u v (strict b x y s) (strict c u v t)
-        (dpr_extent f a b c x y u v ab ac s t) (dpr_extent f a c b u v x y ac ab t s) h;
-      let row := fun (m : dqsSegment) => dqsCount dqsSegment (dqsOverlap m) (dqsRaw z);
-      let score := fun (n : dqsSegment) => dqsIndicator (dqsOverlap (leg x y) n);
-      have hit : Le one (score (leg u v)) := @eq_symm Bit (dqsOverlap (leg x y) (leg u v)) yes overlap
-        (fun (e : Bit) => Le one (dqsIndicator e)) (le_refl one);
-      dpt_sum dqsSegment row (leg x y) (dpt_sum dqsSegment score (leg u v) hit (dqsRaw z) zt) (dqsRaw w) ws))
+import DiagramSharedPort
+import DiagramRank
 
 # The cover constrains just the incident subsequence. Keep the complete
 # aligned lists so the row and triangle always refer to the real score.
 def dprCover (r : DRect) (node : Nat) (ps : List Nat) (es : List DEdge) (ws : List DWire) : Prop :=
   forall (z : dcvRoute), Mem dcvRoute z (dcvZip DEdge DWire es ws) ->
     Holds (dprIncident node (dcvE z)) -> Ex Nat (dprSeat r ps (dcvW z))
-
-theorem dpr_member (es : List DEdge) (ws : List DWire) (z : dcvRoute)
-    (m : Mem dcvRoute z (dcvZip DEdge DWire es ws)) : Mem DWire (dcvW z) ws :=
-  let v := dcvW z;
-  dcv_backward (mem_iff_nth DWire v ws)
-    (dcv_forward (dcv_zip_mem DEdge DWire es ws z) m (NthP DWire v ws)
-      (fun (i : Nat) (h : And (dcvGet DEdge es i (dcvE z)) (dcvGet DWire ws i v)) =>
-        @ex_intro Nat (fun (j : Nat) => dcvGet DWire ws j v) i (and_right h)))
 
 theorem dpr_remove (r : DRect) (node : Nat) (ps : List Nat) (es : List DEdge) (ws : List DWire)
     (tail : dprCover r node ps es ws) (w : DWire) (i : Nat) (u : dprUses r (dptFace i) w)
