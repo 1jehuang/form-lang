@@ -1947,7 +1947,8 @@ if node == 0 goto halt
 # (head node, reversed args, count, readback), 13 recursor (rec node,
 # reversed args, count), 14 inert closed term, 15 cell (value, next),
 # 16 forwarded (copy), 17 thunk (term, env), 18 deferred application
-# (function, argument), 19 indirection (value), 20 thunk under forcing.
+# (function, argument), 19 indirection (value), 20 thunk under forcing,
+# 21 shared-thunk entry (node, thunk, next) listed at [cell + 3].
 # Readback builds plain tag 4 application nodes (4, head, argument) that
 # reference kernel constructor and type nodes. Records live in two halves
 # of [heap,16600000) with copying collection. Globals cache their WHNF at
@@ -1993,7 +1994,14 @@ k = 1600000
 [k + 2] = 0
 [k + 3] = 8
 k = k + 4
-a = 0
+a = heap
+heap = heap + 6
+[a] = 15
+[a + 1] = 0
+[a + 2] = 0
+[a + 3] = 0
+[a + 4] = 0
+[a + 5] = 0
 b = 0
 goto cv_eval
 
@@ -2070,7 +2078,29 @@ goto cv_app_walk
 cv_app_found:
 p = [p + 1]
 goto cv_app_push
+# The kernel hands over normal forms: a let-style redex (fun x => b) v
+# arrives with v substituted, as one shared DAG node at every occurrence
+# of x. Share the thunk for a node within one environment, so each
+# occurrence reuses the first one's value (nsub reads subF's result
+# twice per bit and cost 2^bits). Each environment cell lists its
+# thunks at [cell + 3] in 21 records (node, thunk, next), newest first;
+# a lookup inspects at most 256 entries. Evaluation is pure, so a
+# repeated node in one environment has one value.
 cv_app_thunk:
+if a == 0 goto cv_app_new
+lift = [a + 3]
+sub = 256
+cv_share_walk:
+if lift == 0 goto cv_app_new
+if [lift + 1] == q goto cv_share_hit
+sub = sub - 1
+if sub == 0 goto cv_app_new
+lift = [lift + 3]
+goto cv_share_walk
+cv_share_hit:
+p = [lift + 2]
+goto cv_app_push
+cv_app_new:
 p = heap
 heap = heap + 6
 [p] = 17
@@ -2079,6 +2109,16 @@ heap = heap + 6
 [p + 3] = 0
 [p + 4] = 0
 [p + 5] = 0
+if a == 0 goto cv_app_push
+lift = heap
+heap = heap + 6
+[lift] = 21
+[lift + 1] = q
+[lift + 2] = p
+[lift + 3] = [a + 3]
+[lift + 4] = 0
+[lift + 5] = 0
+[a + 3] = lift
 cv_app_push:
 [k] = p
 [k + 1] = 1
@@ -2095,7 +2135,15 @@ if p == 0 goto cv_opaque
 [k + 1] = 3
 k = k + 2
 node = p
-a = 0
+# A closed body gets an empty environment cell to anchor its shared thunks.
+a = heap
+heap = heap + 6
+[a] = 15
+[a + 1] = 0
+[a + 2] = 0
+[a + 3] = 0
+[a + 4] = 0
+[a + 5] = 0
 goto cv_eval
 cv_opaque:
 p = heap

@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[1]
 KERNEL_DIGESTS = {
@@ -48,6 +49,29 @@ def ev_pow : Nat -> Nat := natRec (fun (k : Nat) => Nat) (succ zero) (fun (k : N
 def ev_big : Nat := ev_pow (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))))))
 def ev_rep : Nat -> Bit := natRec (fun (k : Nat) => Bit) yes (fun (k : Nat) (r : Bit) => pick Bit (isZero (add k ev_big)) r r)
 def ev_deep : Bit := ev_rep (ev_pow (succ (succ (succ (succ zero)))))
+'''
+# The kernel stores normal forms, so nsub's let (fun q => ...) (subF ...)
+# arrives with subF's result substituted at both of its uses, and subF
+# itself reads each step's result twice. Without per-environment thunk
+# sharing evaluation cost 2^bits (24 bits: hours); with it, well under
+# SHARE_BUDGET seconds.
+SHARE_A, SHARE_B, SHARE_BUDGET = 0xABCDEF, 0x123457, 20.0
+
+
+def bin_lit(n):
+    out = 'nz'
+    for bit in bin(n)[2:]:
+        out = f'(n{bit} {out})'
+    return out
+
+
+def bin_val(text):
+    bits = [t[1] for t in text.replace('(', ' ').replace(')', ' ').split() if t in ('n0', 'n1')]
+    return int(''.join(reversed(bits)) or '0', 2)
+
+
+SHARE = f'''import BinNat
+def ev_sub : N := nsub {bin_lit(SHARE_A)} {bin_lit(SHARE_B)}
 '''
 NESTED = '''import PList
 def ev_names : Type := List Nat
@@ -90,10 +114,13 @@ def reference_fill(k):
     return show(go(k, [1], ('leaf', [])))
 
 
-def run(binary, cwd, src, name):
+def run(binary, cwd, src, name, budget=600):
     (Path(cwd) / 'ZzEvalCase.form').write_text(src)
-    return subprocess.run([str(binary), '--eval', 'ZzEvalCase.form', name], cwd=cwd,
-                          capture_output=True, text=True, timeout=600)
+    try:
+        return subprocess.run([str(binary), '--eval', 'ZzEvalCase.form', name], cwd=cwd,
+                              capture_output=True, text=True, timeout=budget)
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def main(binary=ROOT / 'form'):
@@ -116,8 +143,8 @@ def main(binary=ROOT / 'form'):
         ]
         for src, name, want in ok:
             r = run(binary, tmp, src, name)
-            got = r.stdout.strip()
-            if r.returncode != 0 or got != want:
+            got = r.stdout.strip() if r else 'timeout'
+            if r is None or r.returncode != 0 or got != want:
                 print(f'FAIL {name}: rc={r.returncode} got {got[:120]!r} want {want[:120]!r} {r.stderr[:200]}')
                 return 1
         for k, digest in KERNEL_DIGESTS.items():
@@ -126,6 +153,12 @@ def main(binary=ROOT / 'form'):
             if r.returncode != 0 or got != digest:
                 print(f'FAIL fill {k}: rc={r.returncode} disagrees with the kernel rewriter')
                 return 1
+        t = time.monotonic()
+        r = run(binary, tmp, SHARE, 'ev_sub', SHARE_BUDGET)
+        took = time.monotonic() - t
+        if r is None or r.returncode != 0 or bin_val(r.stdout) != SHARE_A - SHARE_B:
+            print(f'FAIL ev_sub: shared let value recomputed or wrong (over {SHARE_BUDGET} s or bad value)')
+            return 1
         # A wrong expectation must be caught by this harness (mutant).
         if reference_fill(4) == reference_fill(3) or '(succ (succ zero))' == '(succ zero)':
             print('FAIL harness mutant not distinguished')
@@ -137,7 +170,7 @@ def main(binary=ROOT / 'form'):
             if r.returncode == 0 or '(' in r.stdout:
                 print(f'FAIL {name}: expected failure, rc={r.returncode} out {r.stdout[:120]!r}')
                 return 1
-    print(f'form --eval: {len(ok)} values, {len(KERNEL_DIGESTS)} kernel agreements and {len(bad)} failures ok')
+    print(f'form --eval: {len(ok)} values, nsub 24 bits in {took:.1f} s, {len(KERNEL_DIGESTS)} kernel agreements and {len(bad)} failures ok')
     return 0
 
 
