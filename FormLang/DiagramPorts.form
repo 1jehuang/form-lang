@@ -1,0 +1,227 @@
+import DiagramScore
+import DiagramRank
+
+# Orient each incident leg from its attachment to its neighbour (reverse
+# an arrival first). Normal departure is an explicit assumption: dValid
+# also permits tangential travel along the boundary. The four extrema are
+# the cardinal ports of a diamond or circle, in final canvas coordinates.
+def dptLeg (horizontal : Bit) (k a b : Nat) : dqsSegment :=
+  pick dqsSegment horizontal
+    (pair DPoint DPoint (dPoint a k) (dPoint b k))
+    (pair DPoint DPoint (dPoint k a) (dPoint k b))
+def dptBeyond (forward : Bit) (a b : Nat) : Prop := pick Prop forward (Lt a b) (Lt b a)
+def dptRay (h f : Bit) (k a : Nat) (s : dqsSegment) : Prop :=
+  Ex Nat (fun (b : Nat) => And (dptBeyond f a b) (Eq dqsSegment (dptLeg h k a b) s))
+def dptFixed (r : DRect) (d : DDir) : Nat := pick Nat (dHorizontal d) (dCY r) (dCX r)
+def dptStart (r : DRect) : DDir -> Nat :=
+  dDirRec (fun (d : DDir) => Nat) (dBottom r) (dTop r) (dRight r) (dLeft r)
+def dptNormal (r : DRect) (d : DDir) : dqsSegment -> Prop :=
+  dptRay (dHorizontal d) (notB (dBackward d)) (dptFixed r d) (dptStart r d)
+def dptOutward (r : DRect) (s : dqsSegment) : Prop :=
+  Ex DDir (fun (d : DDir) => dptNormal r d s)
+
+# The low endpoint of either interval is strictly below the high endpoint
+# of the other. Only the common start and direction matter, not which
+# leg is longer. These are DiagramScore's strict positive-extent tests.
+theorem dpt_strict (a b : Nat) (f : Bit) (h : dptBeyond f a b) : Same (beq a b) no :=
+  bit_cases (beq a b) (Same (beq a b) no)
+    (fun (e : Holds (beq a b)) =>
+      let bad := @eq_symm Nat a b (beq_sound a b e) (dptBeyond f a) h;
+      lt_irrefl a (Same (beq a b) no)
+        (bitInd (fun (g : Bit) => dptBeyond g a a -> Lt a a)
+          (fun (l : Lt a a) => l) (fun (l : Lt a a) => l) f bad))
+    (fun (e : Same (beq a b) no) => e)
+theorem dpt_extent (a b c : Nat) : forall (f : Bit),
+    dptBeyond f a b -> dptBeyond f a c -> Lt (nmin a b) (natMax a c) :=
+  let lo := nmin a b;
+  let hi := natMax a c;
+  bitInd (fun (f : Bit) => dptBeyond f a b -> dptBeyond f a c -> Lt lo hi)
+    (fun (p : Lt a b) (q : Lt a c) => le_trans (succ lo) (succ a) hi (nmin_le_l a b)
+      (le_trans (succ a) c hi q (le_max_r a c)))
+    (fun (p : Lt b a) (q : Lt c a) => le_trans (succ lo) (succ b) hi (nmin_le_r a b)
+      (le_trans (succ b) a hi p (le_max_l a c)))
+theorem dpt_and (x y : Bit) (p : Holds x) (q : Holds y) : Holds (andB x y) :=
+  mpr (Holds (andB x y)) (And (Holds x) (Holds y)) (holds_andB x y) (and_intro p q)
+theorem dpt_common (k a b c : Nat) (f : Bit) (p : dptBeyond f a b) (q : dptBeyond f a c) :
+    Holds (dqsCommon k a b k a c) :=
+  let x := dqsLt (nmin a b) (natMax a c);
+  let y := dqsLt (nmin a c) (natMax a b);
+  dpt_and (beq k k) (andB x y) (beq_refl k)
+    (dpt_and x y (dpt_extent a b c f p q) (dpt_extent a c b f q p))
+theorem dpt_overlap (k a b c : Nat) (f : Bit) (p : dptBeyond f a b) (q : dptBeyond f a c) :
+    forall (h : Bit), Holds (dqsOverlap (dptLeg h k a b) (dptLeg h k a c)) :=
+  let s := fun (h : Bit) => dptLeg h k a b;
+  let t := fun (h : Bit) => dptLeg h k a c;
+  let axis := fun (P : Bit -> Bit -> Bit -> Prop) (u : P no yes no) =>
+    @eq_symm Bit (beq a b) no (dpt_strict a b f p) (fun (x : Bit) => P x (beq k k) (beq a c))
+      (@eq_symm Bit (beq k k) yes (beq_refl k) (fun (y : Bit) => P no y (beq a c))
+        (@eq_symm Bit (beq a c) no (dpt_strict a c f q) (P no yes) u));
+  let common := dpt_common k a b c f p q;
+  bitInd (fun (h : Bit) => Holds (dqsOverlap (s h) (t h)))
+    (axis (fun (x y z : Bit) => Holds (dqsOverlapAt (s yes) (t yes) x y z y)) common)
+    (axis (fun (x y z : Bit) => Holds (dqsOverlapAt (s no) (t no) y x y z)) common)
+theorem dpt_ray (s t : dqsSegment) (h f : Bit) (k a : Nat) (p : dptRay h f k a s) (q : dptRay h f k a t) :
+    Holds (dqsOverlap s t) :=
+  let R := Holds (dqsOverlap s t);
+  let leg := dptLeg h k a;
+  p R (fun (b : Nat) (u : And (dptBeyond f a b) (Eq dqsSegment (leg b) s)) =>
+    q R (fun (c : Nat) (v : And (dptBeyond f a c) (Eq dqsSegment (leg c) t)) =>
+      and_right u (fun (x : dqsSegment) => Holds (dqsOverlap x t))
+        (and_right v (fun (y : dqsSegment) => Holds (dqsOverlap (leg b) y))
+          (dpt_overlap k a b c f (and_left u) (and_left v) h))))
+theorem dpt_same_port (r : DRect) (s t : dqsSegment) (d : DDir) :
+    dptNormal r d s -> dptNormal r d t -> Holds (dqsOverlap s t) :=
+  dpt_ray s t (dHorizontal d) (notB (dBackward d)) (dptFixed r d) (dptStart r d)
+
+# A positive summand is enough, even for a longer polyline. The row for
+# the head wire in DiagramScore counts each later wire occurrence once.
+theorem dpt_sum (A : Type) (f : A -> Nat) (x : A) (h : Le one (f x)) : forall (xs : List A),
+    Mem A x xs -> Le one (dqsSum A f xs) :=
+  lind A (fun (xs : List A) => Mem A x xs -> Le one (dqsSum A f xs))
+    (fun (m : Mem A x (nilL A)) => m (Le one zero))
+    (fun (y : A) (ys : List A) (ih : Mem A x ys -> Le one (dqsSum A f ys)) (m : Mem A x (consL A y ys)) =>
+      let n := dqsSum A f ys;
+      m (Le one (add n (f y)))
+        (fun (e : Eq A x y) => le_trans one (f y) (add n (f y)) (e (fun (z : A) => Le one (f z)) h) (le_add_l n (f y)))
+        (fun (u : Mem A x ys) => le_trans one n (add n (f y)) (ih u) (le_add_r n (f y))))
+def dptUses (r : DRect) (d : DDir) (w : DWire) : Prop :=
+  Ex dqsSegment (fun (s : dqsSegment) => And (Mem dqsSegment s (dqsRaw w)) (dptNormal r d s))
+theorem dpt_pair (r : DRect) (d : DDir) (w v : DWire) (p : dptUses r d w) (q : dptUses r d v) :
+    Le one (dqsProductCount dqsOverlap w v) :=
+  let R := Le one (dqsProductCount dqsOverlap w v);
+  p R (fun (s : dqsSegment) (u : And (Mem dqsSegment s (dqsRaw w)) (dptNormal r d s)) =>
+    q R (fun (t : dqsSegment) (z : And (Mem dqsSegment t (dqsRaw v)) (dptNormal r d t)) =>
+      let g := fun (x : dqsSegment) => dqsCount dqsSegment (dqsOverlap x) (dqsRaw v);
+      let f := fun (y : dqsSegment) => dqsIndicator (dqsOverlap s y);
+      have hit : Le one (f t) := @eq_symm Bit (dqsOverlap s t) yes (dpt_same_port r s t d (and_right u) (and_right z))
+        (fun (b : Bit) => Le one (dqsIndicator b)) (le_refl one);
+      dpt_sum dqsSegment g s (dpt_sum dqsSegment f t hit (dqsRaw v) (and_left z)) (dqsRaw w) (and_left u)))
+
+# Pigeonhole invariant: each occurrence either contributes a positive
+# row of the real overlap triangle or consumes a port no later wire uses.
+# Keep a list of available indices so a zero row can delete its index by
+# the same strictly decreasing filter already used in DiagramRank.
+def dptFace : Nat -> DDir := dGet DDir dTB
+  (consL DDir dTB (consL DDir dBT (consL DDir dLR (consL DDir dRL (nilL DDir)))))
+def dptSeat (r : DRect) (ps : List Nat) (w : DWire) (i : Nat) : Prop :=
+  And (Mem Nat i ps) (dptUses r (dptFace i) w)
+def dptCover (r : DRect) (ps : List Nat) (ws : List DWire) : Prop :=
+  forall (w : DWire), Mem DWire w ws -> Ex Nat (dptSeat r ps w)
+theorem dpt_remove (r : DRect) (ps : List Nat) (ws : List DWire) (tail : dptCover r ps ws)
+    (w : DWire) (i : Nat) (u : dptUses r (dptFace i) w) (clear : Le (dqsRow dqsOverlap w ws) zero) :
+    dptCover r (filter Nat (drkOther (beq i)) ps) ws :=
+  fun (v : DWire) (m : Mem DWire v ws) =>
+    let keep := drkOther (beq i);
+    let rest := filter Nat keep ps;
+    let R := Ex Nat (dptSeat r rest v);
+    tail v m R (fun (j : Nat) (z : And (Mem Nat j ps) (dptUses r (dptFace j) v)) =>
+      bit_cases (beq i j) R
+        (fun (e : Holds (beq i j)) =>
+          let same := beq_sound i j e (fun (k : Nat) => dptUses r (dptFace k) w) u;
+          let hit := dpt_pair r (dptFace j) w v same (and_right z);
+          not_lt_le zero (dqsRow dqsOverlap w ws)
+            (dpt_sum DWire (dqsProductCount dqsOverlap w) v hit ws m) clear R)
+        (fun (e : Same (beq i j) no) =>
+          have kept : Mem Nat j rest := mpr (Mem Nat j rest) (FiltP Nat keep ps j) (mem_filter Nat keep j ps)
+            (and_intro (and_left z) (pick_f Bit (beq i j) no yes e));
+          @ex_intro Nat (dptSeat r rest v) j (and_intro kept (and_right z))))
+
+def dptBound (r : DRect) (ws : List DWire) : Prop := forall (ps : List Nat), dptCover r ps ws ->
+  Le (length DWire ws) (add (dqsWireCount dqsOverlap ws) (length Nat ps))
+theorem dpt_bound (r : DRect) : forall (ws : List DWire), dptBound r ws :=
+  lind DWire (dptBound r)
+    (fun (ps : List Nat) (h : dptCover r ps (nilL DWire)) => le_zero (add zero (length Nat ps)))
+    (fun (w : DWire) (ws : List DWire) (ih : dptBound r ws) (ps : List Nat) (h : dptCover r ps (consL DWire w ws)) =>
+      let n := length DWire ws;
+      let k := length Nat ps;
+      let t := dqsWireCount dqsOverlap ws;
+      let m := dqsRow dqsOverlap w ws;
+      let R := Lt n (add (add t m) k);
+      have tail : dptCover r ps ws := fun (v : DWire) (p : Mem DWire v ws) => h v (mem_tail DWire v w ws p);
+      @eq_symm Nat (dqsWireCount dqsOverlap (consL DWire w ws)) (add t m) (dqs_triangle_step dqsOverlap w ws)
+        (fun (x : Nat) => Lt n (add x k))
+        (lt_or_le zero m R
+          (fun (hit : Le one m) => le_trans (succ n) (succ (add t k)) (add (add t m) k) (ih ps tail)
+            (succ_add k t (fun (x : Nat) => Le x (add (add t m) k))
+              (add_le_add_r (succ t) (add t m) (add_le_add_l one m t hit) k)))
+          (fun (clear : Le m zero) => h w (mem_head DWire w ws) R
+            (fun (i : Nat) (z : And (Mem Nat i ps) (dptUses r (dptFace i) w)) =>
+              let rest := filter Nat (drkOther (beq i)) ps;
+              let j := length Nat rest;
+              have less : Lt j k := drkProgress ps (filter Nat (beq i) ps) rest
+                (drkFiltered (beq i) i ps (and_left z) (beq_refl i)) (fun (f : Nat -> Nat) => drkSum_split (beq i) f ps);
+              le_trans (succ n) (succ (add t j)) (add (add t m) k)
+                (ih rest (dpt_remove r ps ws tail w i (and_right z) clear))
+                (add_le_add t (add t m) (succ j) k (le_add_r t m) less)))))
+
+# Each wire has one qualifying segment. The proof only needs membership,
+# so it covers a normal first leg with any remaining path and label.
+def dptIncident (r : DRect) (w : DWire) : Prop :=
+  Ex dqsSegment (fun (s : dqsSegment) => And (Mem dqsSegment s (dqsRaw w)) (dptOutward r s))
+def dptAll (r : DRect) (ws : List DWire) : Prop :=
+  forall (w : DWire), Mem DWire w ws -> dptIncident r w
+theorem dpt_admit (r : DRect) (w : DWire) (p : dptIncident r w) : Ex Nat (dptSeat r (dRange four) w) :=
+  let ps := dRange four;
+  let R := Ex Nat (dptSeat r ps w);
+  p R (fun (s : dqsSegment) (u : And (Mem dqsSegment s (dqsRaw w)) (dptOutward r s)) =>
+    have de : DecEq Nat beq := fun (a b : Nat) => and_intro (beq_sound a b) (beq_complete a b);
+    let put := fun (i : Nat) (h : Holds (elem Nat beq i ps)) (q : dptNormal r (dptFace i) s) =>
+      let m := mp (Holds (elem Nat beq i ps)) (Mem Nat i ps) (mem_elem Nat beq de i ps) h;
+      have use : dptUses r (dptFace i) w := @ex_intro dqsSegment
+        (fun (t : dqsSegment) => And (Mem dqsSegment t (dqsRaw w)) (dptNormal r (dptFace i) t)) s (and_intro (and_left u) q);
+      @ex_intro Nat (dptSeat r ps w) i (and_intro m use);
+    and_right u R (dDirInd (fun (d : DDir) => dptNormal r d s -> R)
+      (put zero decide) (put one decide) (put two decide) (put three decide)))
+theorem dpt_four_ports (r : DRect) (ws : List DWire) (out : dptAll r ws) :
+    Le (natSub (length DWire ws) four) (dqsWireCount dqsOverlap ws) :=
+  sub_le_iff (length DWire ws) four (dqsWireCount dqsOverlap ws)
+    (dpt_bound r ws (dRange four) (fun (w : DWire) (m : Mem DWire w ws) => dpt_admit r w (out w m)))
+
+# Five arbitrary leg occurrences, one per incident edge. Each becomes a
+# one-leg wire so the score counts only the ten distinct-occurrence pairs.
+# Equal lengths or even equal point pairs are allowed; no self-pair counts.
+def dptLine (s : dqsSegment) : DWire := dqsLine (dqsFrom s) (dqsTo s)
+def dptFive (a b c d e : dqsSegment) : List DWire :=
+  consL DWire (dptLine a) (consL DWire (dptLine b) (consL DWire (dptLine c) (dqsTwo (dptLine d) (dptLine e))))
+theorem dpt_cons {r : DRect} {s : dqsSegment} {ws : List DWire} (p : dptOutward r s) (q : dptAll r ws) :
+    dptAll r (consL DWire (dptLine s) ws) :=
+  have start : Mem dqsSegment s (dqsRaw (dptLine s)) :=
+    prodInd DPoint DPoint (fun (z : dqsSegment) => Mem dqsSegment z (dqsRaw (dptLine z)))
+      (fun (a b : DPoint) => mem_head dqsSegment (pair DPoint DPoint a b) (nilL dqsSegment)) s;
+  have hit : dptIncident r (dptLine s) := @ex_intro dqsSegment
+    (fun (z : dqsSegment) => And (Mem dqsSegment z (dqsRaw (dptLine s))) (dptOutward r z)) s (and_intro start p);
+  fun (w : DWire) (m : Mem DWire w (consL DWire (dptLine s) ws)) => m (dptIncident r w)
+    (fun (e : Eq DWire w (dptLine s)) => @eq_symm DWire w (dptLine s) e (dptIncident r) hit) (q w)
+theorem dpt_five_inputs {r : DRect} {a b c d e : dqsSegment}
+    (pa : dptOutward r a) (pb : dptOutward r b) (pc : dptOutward r c) (pd : dptOutward r d) (pe : dptOutward r e) :
+    dptAll r (dptFive a b c d e) :=
+  have empty : dptAll r (nilL DWire) := fun (w : DWire) (m : Mem DWire w (nilL DWire)) => m (dptIncident r w);
+  dpt_cons pa (dpt_cons pb (dpt_cons pc (dpt_cons pd (dpt_cons pe empty))))
+theorem dpt_five (r : DRect) (a b c d e : dqsSegment)
+    (pa : dptOutward r a) (pb : dptOutward r b) (pc : dptOutward r c) (pd : dptOutward r d) (pe : dptOutward r e) :
+    Le one (dqsWireCount dqsOverlap (dptFive a b c d e)) :=
+  dpt_four_ports r (dptFive a b c d e) (dpt_five_inputs pa pb pc pd pe)
+
+# Sharp local witness, not a complete route or a dValid claim. Use the
+# n4 "All pass?" diamond of examples/mermaid/build.mmd, centred at (20,12).
+# Reverse the three arrivals. The only repeat is south, for one grid unit.
+def dptBuildDiamond : DRect :=
+  let label := dPut dn65 (dPut dn108 (dPut dn108 (dPut dn32 (dPut dn112
+    (dPut dn97 (dPut dn115 (dPut dn115 (dPut dn63 dEmpty))))))));
+  let v := dNode (dPut dn110 (dPut dn52 dEmpty)) label dDiamond;
+  dRect (dPoint dn20 dn12) (dNodeHW v) (dNodeHH v)
+def dptBuildFive : List DWire :=
+  dptFive (dptLeg yes dn12 two one) (dptLeg no dn20 two one) (dptLeg yes dn12 dn38 dn39)
+    (dptLeg no dn20 dn22 dn23) (dptLeg no dn20 dn22 dn24)
+theorem dpt_out (r : DRect) (d : DDir) (b : Nat) (p : dptBeyond (notB (dBackward d)) (dptStart r d) b) :
+    dptOutward r (dptLeg (dHorizontal d) (dptFixed r d) (dptStart r d) b) :=
+  let leg := dptLeg (dHorizontal d) (dptFixed r d) (dptStart r d);
+  let beyond := dptBeyond (notB (dBackward d)) (dptStart r d);
+  @ex_intro DDir (fun (e : DDir) => dptNormal r e (leg b)) d
+    (@ex_intro Nat (fun (c : Nat) => And (beyond c) (Eq dqsSegment (leg c) (leg b))) b
+      (and_intro p (eq_refl (leg b))))
+theorem dpt_build_normal : dptAll dptBuildDiamond dptBuildFive :=
+  let at := dpt_out dptBuildDiamond;
+  dpt_five_inputs (at dRL one decide) (at dBT one decide) (at dLR dn39 decide)
+    (at dTB dn23 decide) (at dTB dn24 decide)
+theorem dpt_build_tight : Eq Nat (dqsWireCount dqsOverlap dptBuildFive) one := by rfl
