@@ -459,7 +459,7 @@ GATES = [
      'def krc1023 : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))', 'def krc1023 : N := (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))',
      'krc_a1'),
     ('KResetMap',
-     ['kr_lowers', 'KrExec', 'kr_execute'],
+     ['kr_lowers', 'KrExec', 'kr_execute', 'kr_srun_inv', 'kr_take_run', 'kr_simulate_prefix'],
      # Dropping the RET must break the lowering.
      'theorem kr_lowers : Eq XLR (lowerA scCode (x1 xret))', 'theorem kr_lowers : Eq XLR (lowerA scCode xlnil)',
      'kr_lowers'),
@@ -803,6 +803,86 @@ GATES = [
      # Number emit loads the wrong literal.
      '(sseq (fmLi fmNine zero) (sseq (fmSt two fmNine)', '(sseq (fmLi fmNine one) (sseq (fmSt two fmNine)',
      'fm_flush_core'),
+    ('FrontMachineCorrect',
+     ['fm_hd_at', 'fm_rep_out', 'fm_rep_one', 'fm_len_txt', 'fm_inv_mk', 'fm_inv_elim', 'fm_exit_nil', 'fm_exit', 'fm_pos', 'fm_pair_eta', 'fm_bound', 'fm_w_one', 'fm_step_w', 'fm_step', 'fm_init', 'fm_front_correct', 'fm_nz_ne', 'fm_nzb', 'fm_atb', 'fm_front_ex1', 'fm_front_then_compile'],
+     # Input bound 64 becomes 16.
+     'fm_front_correct zero fsN64 fsEx1', 'fm_front_correct zero fsN16 fsEx1',
+     'fm_front_ex1'),
+    ('X64RetireHandoff',
+     ['kq_le', 'kq_eqN', 'kq_data', 'kq_w', 'kq_reset', 'quota_handoff'],
+     # Tenants are swapped.
+     'def kqJob : Bit -> Tenant := fun (i : Bit) => pick Tenant i tb ta', 'def kqJob : Bit -> Tenant := fun (i : Bit) => pick Tenant i ta tb',
+     'kq_data'),
+    ('TsoBase',
+     ['and_intro', 'and_left', 'and_right', 'or_inl', 'or_inr', 'ex_intro', 'eq_refl', 'eq_symm', 'eq_trans', 'eq_congr', 'eq_subst', 'holds_yes', 'and_split', 'beq_refl', 'beq_complete'],
+     # Conjunct witnesses are swapped.
+     '(fun (b : Bit) (h : Holds b) => and_intro holds_yes h)', '(fun (b : Bit) (h : Holds b) => and_intro h holds_yes)',
+     'and_split'),
+    ('X64DispatchObj',
+     ['obj_of', 'disp_native_p', 'disp_exactObject'],
+     # Data mutant at obj_of.
+     'def dobK : Bytes -> Bytes -> BR := fun (sym B : Bytes) => brok (elfObj sym B etnil)', 'def dobK : Bytes -> Bytes -> BR := fun (sym B : Bytes) => brerr',
+     'obj_of'),
+    ('X64CarveObj',
+     ['kc_native', 'kc_bytes', 'kc_text_vals', 'carve_exactObject', 'carve_exact'],
+     # Data mutant at carve_exactObject.
+     'def kcobK : Bytes -> Bytes -> BR := fun (sym B : Bytes) => brok (elfObj sym B etnil)', 'def kcobK : Bytes -> Bytes -> BR := fun (sym B : Bytes) => brerr',
+     'carve_exactObject'),
+    ('X64CarveDecoded',
+     ['carve_decoded'],
+     # Data mutant at carve_decoded.
+     'kc_bytes) kc_text_vals', 'kc_bytes) kc_bytes',
+     'carve_decoded'),
+    ('KPagesWire',
+     ['kw_wire', 'kw_ex'],
+     # Data mutant at kw_wire.
+     '(wire pr img a b ok ha hb)', '(wire pr img a b ok hb ha)',
+     'kw_wire'),
+    ('NatKTraceTotal',
+     ['kt_call_total_t', 'kt_allin', 'kt_total_t', 'kt_reg_total'],
+     # Data mutant at kt_reg_total.
+     'k (natSub n256 one) (eq_refl n256)', 'k (natSub n256 two) (eq_refl n256)',
+     'kt_reg_total'),
+    ('KPagesPredictSpec',
+     ['kp_elim_bind', 'kp_force', 'kp_cong', 'kp_engine', 'kp_prediction'],
+     # Data mutant at kp_force.
+     '(fun (k : Nat) (r : BS) => bsTail r) three', '(fun (k : Nat) (r : BS) => bsTail r) two',
+     'kp_force'),
+    ('KPagesPinned',
+     ['kp_kle', 'kp_le_val', 'kp_le_pick', 'kp_pick_cong', 'kp_pk', 'kp_pte_val', 'kp_nx_val', 'kp_cr3_val', 'kp_holds_symm', 'kp_and_i', 'kp_allR_i', 'kp_allT_i', 'kp_beq_i', 'kp_leaf', 'kp_z', 'kp_pte_e', 'kp_pte_e_val', 'kp_nx_e', 'kp_level', 'kp_v0', 'kp_v1', 'kp_v2', 'kp_v3', 'kp_cr3', 'kp_tenant', 'kp_accept'],
+     # Data mutant at kp_v0.
+     'def kpC1 : N := n1 nz', 'def kpC1 : N := n0 (n1 nz)',
+     'kp_v0'),
+    ('ImgDecode',
+     ['id_rowv', 'id_row4', 'id_hrow', 'id_inv', 'id_step', 'id_int', 'id_dec_b', 'id_dec', 'id_rr_ok', 'id_rr_refl', 'id_bind', 'id_hb', 'id_pick', 'id_rr_len', 'id_ofU', 'id_xle', 'id_li', 'id_ins', 'id_xlen', 'id_klen', 'id_start', 'id_tgt', 'id_from', 'id_low', 'id_low_ka'],
+     # Data mutant at id_rowv.
+     '(pick KI (beq O one) (kbas (iadd A B C))', '(pick KI (beq O one) (kbas (isub A B C))',
+     'id_rowv'),
+    ('X64SysBase',
+     ['gsk_intro', 'gs_refl', 'gs_trans', 'gs_one'],
+     # Data mutant at gs_refl.
+     'gp F pc pc s s ms c0 zero h', 'gp F pc pc s s ms c0 one h',
+     'gs_refl'),
+    ('BytesBase',
+     ['bs_low_ncons', 'bs_shr_ncons'],
+     # Data mutant at bs_low_ncons.
+     '(fun (r : N) => eq_refl yes) (fun (r : N) => eq_refl no)', '(fun (r : N) => eq_refl no) (fun (r : N) => eq_refl yes)',
+     'bs_low_ncons'),
+    ('NatExecBase',
+     ['eval_skip', 'no_yes_false', 'andB_left', 'andB_right', 'straight_eval', 'costBeq_sound'],
+     # Data mutant at eval_skip.
+     '(steps_refl inil (ofNat zero) st)', '(steps_refl inil (ofNat one) st)',
+     'eval_skip'),
+    ('FrontArith',
+     ['fa_dbl', 'fa_pow_step', 'fa_pow_mono', 'fa_pow_le', 'fa_end_w', 'fa_128_32', 'fa_33_w', 'fa_b_std', 'fa_ew', 'fa_128', 'fa_bbw', 'fa_w32', 'fa_lt_le', 'fa_lt_end_w', 'fa_add1', 'fa_emit_ok', 'fa_pickP', 'fa_code_le', 'fa_tmpl_le', 'fa_eqtest_ok', 'fa_kwcode_ok', 'fa_chain_ok', 'fa_room_k', 'fa_g_mk', 'fa_ne_g', 'fa_fl_g', 'fa_numemit_ok', 'fa_flush_ok', 'fa_dig', 'fa_digtest_ok', 'fa_body_ok', 'fa_emit_std', 'fa_chain_std', 'fa_flush_std', 'fa_body_std', 'fa_lo_13', 'fa_ex1', 'fa_ex1_run', 'fa_ex1_eval'],
+     # Data mutant at fa_flush_ok.
+     '(room : Lt (add (sregs s two) eight) E) : fslOKg W E (sseq fmFlush', '(room : Lt (add (sregs s two) six) E) : fslOKg W E (sseq fmFlush',
+     'fa_flush_ok'),
+    ('FrontSafeLink',
+     ['fsl_basic', 'fsl_skip', 'fsl_seq', 'fsl_ifz_z', 'fsl_ifz_nz', 'fsl_w_z', 'fsl_w_nz', 'fsl_ifz_lf', 'fsl_run_lf', 'fsl_run_loop', 'fsl_run_eval'],
+     # Data mutant at fsl_run_loop.
+     '    (succ n) n (le_refl n)', '    n n (le_refl n)',
+     'fsl_run_loop'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
