@@ -1,0 +1,55 @@
+import FreshNext
+import FreshPresent
+
+# The right side is a checking continuation even when its input memory
+# is not yet known to be safe. This is essential: the left side will
+# use its acceptance to prove permission for each *earlier* store.
+theorem frJoin (divide : FRDivideLoad) (fuse : FRFuse) (trim : FRTrim) : FRJoin :=
+  fun (edge : FREnd) (mode : IXKind) (b c : XTape) (p q : XStep)
+      (finite : XFiniteTape b) (shift : IXShift p) (back : FRBack q)
+      (left : FRSim frFall IXOp b p) (right : FRSim edge mode c q)
+    (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W) (base : XEnv W M XTest) (ok : FPermit W) (inc : W -> W) (keep : M -> Prop)
+    (m : M) (g : Prop) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit) (k : XOut W (FRTag M) XTest) =>
+    let e := frLive W M byte read base;
+    let f := frLift W M byte read base ok;
+    let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+    let ghost := xState W (FRTag M) (frTag M m g) bp sp pc ax di si dx cx r8 r9 cf zf;
+    let line := FRLine W M byte inc e ok keep;
+    let mid := xEnd W inc pc b;
+    let n := xEnd W inc mid c;
+    let code := xJoin b c;
+    let body := xThen p q;
+    let total := xRun W M n e body s;
+    let prefix := xRun W M mid e p s;
+    let remainder := q W (FRTag M) XTest f k;
+    let tail := xFall W (FRTag M) n remainder;
+    let task := fun (v : W) => xHolds (xRun W (FRTag M) v f body ghost k) ->
+      FRResult W M e keep line edge mode pc code v s (xRun W M v e body s) k;
+    let result := task (xEnd W inc pc code);
+    fun (bits : FRBits W M base) (store : FStores W M e ok keep) (live : keep m)
+        (here : FRPresent W M byte inc keep pc code) (close : FRClose W M k) =>
+      xEndJoin W inc b c finite (fun (v : W) => task v -> result) pc (fun (h : result) => h)
+        (divide W M byte inc keep pc b c finite here (task n)
+          (fun (fst : FRPresent W M byte inc keep pc b) (snd : FRPresent W M byte inc keep mid c)
+              (paid : xHolds (xRun W (FRTag M) n f body ghost k)) =>
+            left W M byte read base ok inc keep m g bp sp pc ax di si dx cx r8 r9 cf zf tail bits store live fst
+              (frMovePC W M n remainder (back W M byte read base ok bits k close))
+              (frEarlier W (FRTag M) f p q mid n ghost k shift paid)
+              (FRResult W M e keep line edge mode pc code n s total k)
+              (fun (a : M) (next : Prop) (i j l u v w x y z r : W) (cf2 zf2 : XBit) (h : XVisits W) =>
+                let post := xState W M a i j mid u v w x y z r cf2 zf2;
+                fun (held : keep a) (audit : xHolds (tail (frTag M a next) i j mid u v w x y z r cf2 zf2))
+                    (same : IXSame W M prefix post) (history : line xTrue IXOp pc b mid s post h) =>
+                  fuse W M byte inc e ok keep edge mode pc mid n b c p q s post h k shift same history
+                    (right W M byte read base ok inc keep a next i j mid u v w x y z r cf2 zf2 k
+                      bits store held snd close audit))
+              (fun (a : M) (i j : W) (h : XVisits W) =>
+                let stopped := fFault W M e a i j;
+                fun (held : keep a) (same : IXSame W M prefix stopped)
+                    (history : line xFalse IXOp pc b mid s stopped h)
+                    (Z : Prop) (done : FRFinish W M e keep line edge mode pc code n s total k Z)
+                    (fail : FRFail W M e keep line edge mode pc code n s total k Z) =>
+                  fail a i j h held
+                    (frTogether W M e p q mid n s stopped stopped shift same
+                      (fun (j1 : XOut W M XTest) (P : XTest -> Prop) (x1 : P (stopped j1)) => x1))
+                    (trim W M byte inc e ok keep mode pc mid b c s stopped h history))))

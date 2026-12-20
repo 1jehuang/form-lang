@@ -171,6 +171,7 @@ END {
         !leaves || named!=leaves || leaves!=used || inputs!=parts || linked!=parts || done!=files || delivery!=files)
         bad("totals")
     if (ixOpen || ixParts!=parts || ixFiles!=files || ixDone!=files) bad("step totals")
+    rxChecked(root "/BindFreshFile.form","boundFreshFile")
     verifyTargets()
     if (kernel) verifyInstall()
     print "Form: checked " leaves " instruction leaves in " parts " fragments of " files " image(s)"

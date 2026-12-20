@@ -1,0 +1,55 @@
+import FreshResult
+import FreshLedger
+import FreshBlock
+import DriveCore
+import TraceRun
+
+# Public conclusion: neither the RAM nor the witness need mention a
+# shadow. The endpoint is canonical, or the actual fault continuation.
+def FROutcome (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (line : FRTrack W M) (mode : IXKind) (pc : W) (b : XTape) (n : W) (s t : XState W M) : Prop :=
+  forall (Z : Prop),
+    (forall (a : M) (i j l u v w x y z r : W) (c d : XBit) (h : XVisits W),
+      let out := xState W M a i j l u v w x y z r c d;
+      keep a -> IXSame W M t out -> line xTrue mode pc b n s out h -> Z) ->
+    (forall (a : M) (i j : W) (h : XVisits W),
+      let out := fFault W M e a i j;
+      keep a -> IXSame W M t out -> line xFalse mode pc b n s out h -> Z) -> Z
+
+def FRRun (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (line : FRTrack W M) (pc : W) (b : XTape) (n : W) (s t : XState W M) : Prop :=
+  forall (Z : Prop),
+    (FROutcome W M e keep line IXOp pc b n s t -> Z) ->
+    (FROutcome W M e keep line XExit pc b n s t -> Z) -> Z
+
+def FRReveal : Prop := forall (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (line : FRTrack W M) (edge : FREnd) (mode : IXKind) (pc : W) (b : XTape) (n : W)
+    (s t : XState W M) (k : XOut W (FRTag M) XTest),
+  FRResult W M e keep line edge mode pc b n s t k -> FROutcome W M e keep line mode pc b n s t
+
+def FRWalk : Prop := forall (b : XTape) (u o : XStep) (g : FMask),
+  FRPacket b u -> FPlan (xThen u o) g -> XVisible o -> LTransfer g ->
+  forall (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W) (base : XEnv W M XTest) (ok : FPermit W) (inc : W -> W) (keep : M -> Prop)
+      (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let e := frLive W M byte read base;
+    let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+    let n := xEnd W inc pc b;
+    FRBits W M base -> FStores W M e ok keep -> keep m -> FRPresent W M byte inc keep pc b ->
+    g W M e ok m bp sp -> FRRun W M e keep (FRLine W M byte inc e ok keep) pc b n s (xRun W M n e u s)
+
+def FRRow (a b : XTape) (i o p : XStep) (g : FMask) : Prop :=
+  forall (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W) (base : XEnv W M XTest) (ok : FPermit W)
+    (inc : W -> W) (keep : M -> Prop) (addr : XTape -> W) (v : XEnv W M XTest)
+    (prev : XStep) (s : XState W M) (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+  let e := frLive W M byte read base;
+  let pc := addr a;
+  let t := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+  let n := xEnd W inc pc b;
+  FRBits W M base -> FStores W M e ok keep -> keep m -> FRPresent W M byte inc keep pc b ->
+  g W M e ok m bp sp -> XLive W M v prev s t -> XFeeds prev i ->
+  forall (Z : Prop), (forall (u : XStep), XBlock b u -> XVisible o ->
+    XLive W M e o (xRun W M n e p s) (xRun W M n e u t) ->
+    FRRun W M e keep (FRLine W M byte inc e ok keep) pc b n t (xRun W M n e u t) -> Z) -> Z
+
+def FRLink : Prop := forall (a b : XTape) (i o p : XStep) (g : FMask),
+  DReady a b i o p g -> XBound b i o p -> FRRow a b i o p g

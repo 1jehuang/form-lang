@@ -458,6 +458,45 @@ class LinkedBytes(unittest.TestCase):
         self.assertNotIn(COUNT, bad.stdout)
         self.assertIn('incomplete machine evidence: step parameters', bad.stdout)
 
+    def test_live_origin(self):
+        # Keep the actual store, bytes and guard. Change just the witness
+        # for the address operand, without assuming a fixed row number.
+        script = self.staged_checker()
+        quote, boundary, _ = script.read_text().partition('\nprove() {')
+        self.assertTrue(boundary)
+        script.write_text(quote + 'cp "$work"/Proof*.form "$src/"\n')
+        subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
+        for part in sorted(self.work.glob('Proof*.form')):
+            for line in part.read_text().splitlines():
+                if line.startswith('theorem Bound') and '(lCell ' in line:
+                    self.check_mutations([(part.stem, part.stem, '(lCell ', '(lImm ', line.split()[1])],
+                                         unique=False)
+                    return
+        self.fail('no store with a stack address witness')
+
+    def test_live_consumer(self):
+        # A valid Stepped file alone still has a typed FRLink premise.
+        script = self.staged_checker()
+        text = script.read_text()
+        done = '# Replay the original row subjects'
+        self.assertEqual(text.count(done), 1)
+        script.write_text(text.replace(done, ': >"$work/BindFreshFile.form.log"\n' + done))
+        self.check(LINUX, script=script, error='incomplete machine evidence: segment unchecked boundFreshFile')
+
+    def test_live_fetch(self):
+        self.check_mutations([
+            ('FreshMemory', 'FreshMemory', 'h bp sp w a cx', 'h bp sp w cx a', 'frMemStore'),
+            ('FreshWrite', 'FreshWrite', 'XPairP h (ok w a)', 'XPairP h (ok w v)', 'frStores'),
+            ('FreshDivide', 'FreshDivide', 'bits dx cx', 'bits ax cx', 'frDivide'),
+            ('FreshMemory', 'FreshMemory', 'read base) w m a', 'read base) b08 m a', 'frMemLoad'),
+            ('FreshMemory', 'FreshMemory', 'frMemLoad b08 xZero', 'frMemLoad b04 xZero', 'frMemory'),
+            ('FreshFirst', 'FreshFirst', 'die mode b p m bp sp pc', 'die mode b p m bp sp ax', 'frFirst'),
+            ('FreshCombine', 'FreshCombine', 's t h (fault r',
+             's t (kAppend W h (xVisit W mid c mid (xDone W))) (fault r', 'frTrim'),
+            ('FreshJoin', 'FreshJoin', 'trim W M byte inc e ok keep mode pc mid b c',
+             'trim W M byte inc e ok keep mode pc mid b b', 'frJoin'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

@@ -1,0 +1,37 @@
+import FreshRAM
+import TickLine
+
+# No write or exactly one write at an allowed address. The actual value
+# and size are taken from the instruction, not guessed by a trace reader.
+def FRChange (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m n : M) : Prop :=
+  forall (P : M -> Prop), P m ->
+    (forall (w : XByte) (a v : W), ok w a -> P (xWr W M XTest e w m a v)) -> P n
+
+def FRDelta (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (m n : M) (h g : Prop) : Prop :=
+  g -> XPairP h (FRChange W M e ok m n)
+
+def FRBits (W M : Type1) (e : XEnv W M XTest) : Prop :=
+  forall (u v : W) (P : XBit -> Prop), P xTrue -> P xFalse -> P (xLt W M XTest e u v)
+
+def FREnd : Type2 := forall (W : Type1), W -> W -> W
+def frFall : FREnd := fun (W : Type1) (n pc : W) => n
+def frGo : FREnd := fun (W : Type1) (n pc : W) => pc
+
+# Evaluate both versions of a single operation. Its regular arm is
+# canonical even for a store. A fault observes the entire prior ledger.
+def FRDual (W M : Type1) (e : XEnv W M XTest) (ok : FPermit W) (next : W -> W)
+    (m : M) (h : Prop) (bp sp : W) (s : XState W M) (t : XState W (FRTag M)) : Prop :=
+  forall (Z : Prop),
+    (forall (a : M) (g : Prop) (b c d u v w x y i j : W) (l r : XBit),
+      FRDelta W M e ok m a h g ->
+      IXSame W M s (xState W M a b c (next d) u v w x y i j l r) ->
+      IXSame W (FRTag M) t (xState W (FRTag M) (frTag M a g) b c (next d) u v w x y i j l r) -> Z) ->
+    (IXSame W M s (fFault W M e m bp sp) ->
+      IXSame W (FRTag M) t (fun (k : XOut W (FRTag M) XTest) => xTest h) -> Z) -> Z
+
+def FRAtom (endPC : FREnd) (p : XStep) : Prop := forall (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W) (base : XEnv W M XTest) (ok : FPermit W)
+    (bits : FRBits W M base) (m : M) (h : Prop) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+  FRDual W M base ok (endPC W pc) m h bp sp
+    (fun (k : XOut W M XTest) => p W M XTest (frLive W M byte read base) k m bp sp pc ax di si dx cx r8 r9 cf zf)
+    (fun (k : XOut W (FRTag M) XTest) => p W (FRTag M) XTest (frLift W M byte read base ok) k
+      (frTag M m h) bp sp pc ax di si dx cx r8 r9 cf zf)

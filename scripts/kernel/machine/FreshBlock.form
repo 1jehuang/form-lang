@@ -1,0 +1,62 @@
+import FreshFamily
+import FreshResult
+import TickBlock
+
+# Keep the reverse ledger implication in the motive, not just the
+# forward execution statement. Only a body may fall into another piece.
+def FRBody (b : XTape) (p : XStep) : Prop := forall (Z : Prop),
+  (XFiniteTape b -> IXShift p -> FRBack p -> FRSim frFall IXOp b p -> Z) -> Z
+
+def FRPacket (b : XTape) (p : XStep) : Prop := forall (Z : Prop),
+  (FRSim frFall IXOp b p -> Z) -> (FRSim frGo XExit b p -> Z) -> Z
+
+def FRBlock : Prop := forall (b : XTape) (p : XStep), XBlock b p -> FRPacket b p
+
+theorem frOne (first : FRFirst) (check : FRCheck) (b : XTape) (p : XStep)
+    (ins : IXOp b p) (info : IXNormal b p) (atom : FRAtom frFall p) : FRBody b p :=
+  info (FRBody b p) (fun (w : IXWidth b) (shift : IXShift p) (Z : Prop)
+      (k : XFiniteTape b -> IXShift p -> FRBack p -> FRSim frFall IXOp b p -> Z) =>
+    k (ixFinite b w) shift (check frFall p atom) (first frFall IXOp b p ins w atom))
+
+theorem frNext (join : FRJoin) (move : IXMove) (b c : XTape) (p q : XStep)
+    (left : FRBody b p) (right : FRBody c q) : FRBody (xJoin b c) (xThen p q) :=
+  let target := FRBody (xJoin b c) (xThen p q);
+  left target (fun (fb : XFiniteTape b) (sb : IXShift p) (pb : FRBack p) (x : FRSim frFall IXOp b p) =>
+    right target (fun (fc : XFiniteTape c) (sc : IXShift q) (qb : FRBack q) (y : FRSim frFall IXOp c q)
+        (Z : Prop) (k : XFiniteTape (xJoin b c) -> IXShift (xThen p q) -> FRBack (xThen p q) ->
+          FRSim frFall IXOp (xJoin b c) (xThen p q) -> Z) =>
+      k (ixLonger b c fb fc) (move p q sb sc) (frBack p q pb qb) (join frFall IXOp b c p q fb sb qb x y)))
+
+theorem frBody (first : FRFirst) (join : FRJoin) (move : IXMove) (check : FRCheck)
+    (read : IXRead) (mov : IXMov) (save : IXSave) (memory : IXMemory) (ins : IXIns)
+    (readS : FRRead) (movS : FRMov) (saveS : FRSave) (memoryS : FRMemory) (insS : FRIns)
+    (t : XTape) (u : XStep) (h : XBody t u) : FRBody t u :=
+  h FRBody
+    (fun (b : XTape) (p : XStep) (i : XRead b p) =>
+      frOne first check b p (IXOp_read b p i) (read b p i) (readS b p i))
+    (fun (b : XTape) (p : XStep) (i : XMov b p) =>
+      frOne first check b p (IXOp_mov b p i) (mov b p i) (movS b p i))
+    (fun (b : XTape) (p : XStep) (i : XSave b p) =>
+      frOne first check b p (IXOp_save b p i) (save b p i) (saveS b p i))
+    (fun (b : XTape) (p : XStep) (i : XMemory b p) =>
+      frOne first check b p (IXOp_memory b p i) (memory b p i) (memoryS b p i))
+    (fun (b : XTape) (p : XStep) (i : XIns b p) =>
+      frOne first check b p (IXOp_ins b p i) (ins b p i) (insS b p i))
+    (frNext join move)
+
+theorem frBlock (body : forall (b : XTape) (p : XStep), XBody b p -> FRBody b p)
+    (exit : IXExit) (run : FRExit) (first : FRFirst) (join : FRJoin) (check : FRCheck) : FRBlock :=
+  fun (t : XTape) (u : XStep) (h : XBlock t u) => h FRPacket
+    (fun (b : XTape) (p : XStep) (l : XBody b p) (Z : Prop)
+        (plain : FRSim frFall IXOp b p -> Z) (end : FRSim frGo XExit b p -> Z) =>
+      body b p l Z (fun (fb : XFiniteTape b) (s : IXShift p) (back : FRBack p) => plain))
+    (fun (b : XTape) (p : XStep) (i : XExit b p) (Z : Prop)
+        (plain : FRSim frFall IXOp b p -> Z) (end : FRSim frGo XExit b p -> Z) =>
+      end (first frGo XExit b p i (exit b p i) (run b p i)))
+    (fun (b c : XTape) (p q : XStep) (l : XBody b p) (i : XExit c q) (Z : Prop)
+        (plain : FRSim frFall IXOp (xJoin b c) (xThen p q) -> Z)
+        (end : FRSim frGo XExit (xJoin b c) (xThen p q) -> Z) =>
+      let atom := run c q i;
+      body b p l Z (fun (fb : XFiniteTape b) (shift : IXShift p) (back : FRBack p) (x : FRSim frFall IXOp b p) =>
+        end (join frGo XExit b c p q fb shift (check frGo q atom) x
+          (first frGo XExit c q i (exit c q i) atom))))

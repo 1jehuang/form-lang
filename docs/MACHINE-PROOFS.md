@@ -185,7 +185,7 @@ hardware rule. This applies to the setup, continuation and their union,
 including observations shorter than startup and the residual histories
 of a disagreement.
 
-The semantics buffers a packet from its entry RAM and uses its decoded
+The unrestricted result buffers a packet from entry RAM and uses the decoded
 environment, including the specified RIP source for LEA. It does **not**
 model refetch from changed memory inside a packet, asynchronous delivery
 between its instructions, or assert that instructions after a fault retire.
@@ -194,6 +194,43 @@ The checker processes the finite encoding families once per file batch,
 not once per execution. The [independent replay](../scripts/kernel/machine/GatherSeal.awk)
 checks all fragment parameters, proof inputs, result trees and accepted
 terms against the original file boundaries.
+
+### Refetch after every write in a guarded statement
+
+The stronger [row judgment](../scripts/kernel/machine/FreshOutput.form)
+is about **current** RAM, not just the bytes available at the start of a
+statement. Start with a register tuple at its actual PC, a source state
+with the required live inputs, the row's permission and a protected image.
+For the [byte RAM machine](../scripts/kernel/machine/FreshBoard.form),
+Form derives a history in which **each instruction** has its bytes in the
+RAM at that instruction. The instruction's full state agrees at the next
+boundary. Each memory change is a permitted write. A synchronous fault
+includes the faulting fetch but has no later fetch in this history. The
+final result still agrees with the source under the row's output view.
+
+* [Instrument the memory](../scripts/kernel/machine/FreshRAM.form) in the
+  proof, not in the binary. Carry the required width and address with each
+  write. A [transport proof](../scripts/kernel/machine/LimitMasks.form)
+  for the actual mask, including the store address operand, lets the
+  **ordinary** grant discharge the instrumented frame judgment. There is
+  no second permission oracle. The final permission is also observable on
+  the exceptional exit.
+* [Compose](../scripts/kernel/machine/FreshJoin.form) by recovering the
+  permission for the prefix before using the resulting preserved code
+  window for the suffix. The fault branch never needs that suffix. The
+  [link](../scripts/kernel/machine/FreshLink.form) uses the very same
+  decoded block for the live-input theorem and the fetched history.
+* Each checked script carries both results for the same rows. The checker
+  processes the finite instruction cases separately from the large script
+  join. [The closed consumer](../scripts/kernel/machine/FreshFile.form)
+  supplies the exact missing argument for any such script. Publication
+  requires both typed terms, including on a one-fragment host file.
+
+This is a generated-row result, not a proof that all requests succeed or
+that a hardware front end implements any particular buffering policy. It
+uses the row's RIP environment, machine arithmetic and bit tests; it does
+not inject asynchronous interrupts or DMA between instructions. Raw port
+contracts are not converted into ordinary generated instructions.
 
 ### From Multiboot to the first generated instruction
 

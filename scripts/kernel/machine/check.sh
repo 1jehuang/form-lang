@@ -339,7 +339,11 @@ closure Delivered gForward gBackward gComplete gJoin gPin gReadTape gReadScript 
 # Require instruction-state and tape refinement for all files, not just
 # the kernel: each Stepped theorem consumes the very same ordered cuts.
 closure Stepped ixDecode ixBurst ixFirst ixPair ixMove ixPass ixJoin ixNext ixBody ixBlock \
-    ixPush ixDevice ixRun ixFull ixPure ixMachine ixReady ixSource ixProgram
+    ixPush ixDevice ixRun ixFull ixPure ixMachine ixReady ixSource ixProgram frBoard
+# Specialize the exact IXProgram result without unfolding every opcode
+# and the 144-way kernel script in the same 0.4.0 conversion budget.
+bound_law FreshFile '(forall (batch : GScript), IXProgram batch -> IXComplete batch)' \
+    frProgram frFull frBoard frLink frLinked frDecode frJoin frFirst frWalk frTrim frCharge frExpose frStores
 # The 0.4 checker has a bounded expansion budget. Require the actual
 # RARelease proof at the type consumed by every paired file application.
 bound_law RelFile RARelease raRelease raCertified raResolve raPath raExecute raFetch raVisit raChange raTransfer fExecute

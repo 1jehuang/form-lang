@@ -1,0 +1,46 @@
+import FreshBack
+import FreshSplice
+
+# Success carries the same canonical post-state to the real machine and
+# the audit continuation. Failure is constant at every continuation.
+def FRFinish (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (line : FRTrack W M) (edge : FREnd) (mode : IXKind) (pc : W) (b : XTape) (n : W)
+    (s t : XState W M) (k : XOut W (FRTag M) XTest) (Z : Prop) : Prop :=
+  forall (a : M) (g : Prop) (i j l u v w x y z r : W) (c d : XBit) (h : XVisits W),
+  let out := xState W M a i j (edge W n l) u v w x y z r c d;
+  keep a -> xHolds (k (frTag M a g) i j (edge W n l) u v w x y z r c d) ->
+  IXSame W M t out -> line xTrue mode pc b n s out h -> Z
+
+def FRFail (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (line : FRTrack W M) (edge : FREnd) (mode : IXKind) (pc : W) (b : XTape) (n : W)
+    (s t : XState W M) (k : XOut W (FRTag M) XTest) (Z : Prop) : Prop :=
+  forall (a : M) (i j : W) (h : XVisits W),
+  let out := fFault W M e a i j;
+  keep a -> IXSame W M t out -> line xFalse mode pc b n s out h -> Z
+
+def FRResult (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop)
+    (line : FRTrack W M) (edge : FREnd) (mode : IXKind) (pc : W) (b : XTape) (n : W)
+    (s t : XState W M) (k : XOut W (FRTag M) XTest) : Prop := forall (Z : Prop),
+  FRFinish W M e keep line edge mode pc b n s t k Z -> FRFail W M e keep line edge mode pc b n s t k Z -> Z
+
+def FRPresent (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (keep : M -> Prop)
+    (pc : W) (b : XTape) : Prop := forall (m : M), keep m -> XLoaded W M byte inc m pc b
+
+def FRSim (edge : FREnd) (mode : IXKind) (b : XTape) (p : XStep) : Prop := forall (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W) (base : XEnv W M XTest) (ok : FPermit W)
+    (inc : W -> W) (keep : M -> Prop) (m : M) (g : Prop) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+    (k : XOut W (FRTag M) XTest),
+  let e := frLive W M byte read base;
+  let f := frLift W M byte read base ok;
+  let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+  let u := xState W (FRTag M) (frTag M m g) bp sp pc ax di si dx cx r8 r9 cf zf;
+  let n := xEnd W inc pc b;
+  FRBits W M base -> FStores W M e ok keep -> keep m ->
+  FRPresent W M byte inc keep pc b -> FRClose W M k -> xHolds (xRun W (FRTag M) n f p u k) ->
+  FRResult W M e keep (FRLine W M byte inc e ok keep) edge mode pc b n s (xRun W M n e p s) k
+
+def FRFirst : Prop := forall (edge : FREnd) (mode : IXKind) (b : XTape) (p : XStep),
+  mode b p -> IXWidth b -> FRAtom edge p -> FRSim edge mode b p
+
+def FRJoin : Prop := forall (edge : FREnd) (mode : IXKind) (b c : XTape) (p q : XStep),
+  XFiniteTape b -> IXShift p -> FRBack q -> FRSim frFall IXOp b p -> FRSim edge mode c q ->
+  FRSim edge mode (xJoin b c) (xThen p q)
