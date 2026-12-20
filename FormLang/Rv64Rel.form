@@ -1,0 +1,120 @@
+import Rv64Shape
+
+# Port of Rv64Proof.lean Rel.set, Rel.congr, rd_set and the upd facts they
+# use. Register homes `5 + r` are compared through home_beq
+# (beq (5 + a) (5 + b) = beq a b), so no Nat case analysis on r is needed.
+
+theorem upd_miss_b (m : Nat -> Nat) (a v q : Nat) (h : Same (beq a q) no) : Eq Nat (upd m a v q) (m q) := pick_f Nat (beq a q) v (m q) h
+theorem upd_hit_b (m : Nat -> Nat) (a v q : Nat) (h : Holds (beq a q)) : Eq Nat (upd m a v q) v := pick_t Nat (beq a q) v (m q) h
+theorem home_comm (a : Nat) : Eq Nat (add five a) (add a five) := add_comm five a
+theorem home_beq (a b : Nat) : Eq Bit (beq (add five a) (add five b)) (beq a b) :=
+  @eq_subst Nat (add a five) (add five a) (fun (z : Nat) => Eq Bit (beq z (add five b)) (beq a b))
+    (@eq_symm Nat (add five a) (add a five) (home_comm a))
+    (@eq_subst Nat (add b five) (add five b) (fun (z : Nat) => Eq Bit (beq (add a five) z) (beq a b))
+      (@eq_symm Nat (add five b) (add b five) (home_comm b)) (eq_refl (beq a b)))
+# A home is neither x3 (gp) nor x4 (tp), in both argument orders.
+theorem home_ne3 (a : Nat) : Eq Bit (beq (add five a) three) no :=
+  @eq_subst Nat (add a five) (add five a) (fun (z : Nat) => Eq Bit (beq z three) no) (@eq_symm Nat (add five a) (add a five) (home_comm a)) (eq_refl no)
+theorem home_ne4 (a : Nat) : Eq Bit (beq (add five a) four) no :=
+  @eq_subst Nat (add a five) (add five a) (fun (z : Nat) => Eq Bit (beq z four) no) (@eq_symm Nat (add five a) (add a five) (home_comm a)) (eq_refl no)
+theorem home_ne4r (a : Nat) : Eq Bit (beq four (add five a)) no :=
+  @eq_subst Nat (add a five) (add five a) (fun (z : Nat) => Eq Bit (beq four z) no) (@eq_symm Nat (add five a) (add a five) (home_comm a)) (eq_refl no)
+theorem eqb_same (a b : Bit) (e : Eq Bit a b) : Same a b := e
+
+# ---------------------------------------------------------------------------
+# Rel fields and constructor.
+def RelGp : Nat -> RSt -> Prop := fun (gp : Nat) (t : RSt) => Eq Nat (rsx t three) gp
+def RelWord : MSt -> Prop := fun (s : MSt) => forall (r : Nat), Le r r6n26 -> Lt (sregs s r) r6W
+def RelMem : Nat -> Nat -> MSt -> RSt -> Prop := fun (gp N : Nat) (s : MSt) (t : RSt) => forall (a : Nat), Lt a N -> Eq Nat (rsm t (add gp (mul eight a))) (smem s a)
+def RelMW : Nat -> MSt -> Prop := fun (N : Nat) (s : MSt) => forall (a : Nat), Lt a N -> Lt (smem s a) r6W
+def RelRoom : Nat -> Nat -> Prop := fun (gp N : Nat) => Le (add gp (mul eight N)) r6W
+theorem rel_mk (gp N : Nat) (s : MSt) (t : RSt) (a : RelGp gp t) (b : RelReg N s t) (c : RelWord s) (d : RelMem gp N s t) (e : RelMW N s) (f : RelRoom gp N) :
+    Rel gp N s t :=
+  @and_intro (RelGp gp t) (And (RelReg N s t) (RelRest gp N s t)) a
+    (@and_intro (RelReg N s t) (RelRest gp N s t) b
+      (@and_intro (RelWord s) (And (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N))) c
+        (@and_intro (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N)) d (@and_intro (RelMW N s) (RelRoom gp N) e f))))
+theorem rel_gpx (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : RelGp gp t := @and_left (RelGp gp t) (And (RelReg N s t) (RelRest gp N s t)) h
+theorem rel_rest (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : RelRest gp N s t :=
+  @and_right (RelReg N s t) (RelRest gp N s t) (@and_right (RelGp gp t) (And (RelReg N s t) (RelRest gp N s t)) h)
+theorem rel_word (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : RelWord s :=
+  @and_left (RelWord s) (And (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N))) (rel_rest gp N s t h)
+theorem rel_r3 (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : And (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N)) :=
+  @and_right (RelWord s) (And (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N))) (rel_rest gp N s t h)
+theorem rel_mem (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : RelMem gp N s t :=
+  @and_left (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N)) (rel_r3 gp N s t h)
+theorem rel_mword (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : RelMW N s :=
+  @and_left (RelMW N s) (RelRoom gp N) (@and_right (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N)) (rel_r3 gp N s t h))
+theorem rel_room (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) : RelRoom gp N :=
+  @and_right (RelMW N s) (RelRoom gp N) (@and_right (RelMem gp N s t) (And (RelMW N s) (RelRoom gp N)) (rel_r3 gp N s t h))
+
+# ---------------------------------------------------------------------------
+# Rel.set: writing Isa register rd (and its home x(5+rd)) preserves Rel.
+def msetR : MSt -> Nat -> Nat -> MSt := fun (s : MSt) (rd v : Nat) => mst (upd (sregs s) rd v) (smem s)
+theorem rel_set (gp N : Nat) (s : MSt) (t : RSt) (h : Rel gp N s t) (rd v : Nat) (hrd : Le rd r6n26) (hv : Lt v r6W) :
+    Rel gp N (msetR s rd v) (rsset t (add five rd) v) :=
+  rel_mk gp N (msetR s rd v) (rsset t (add five rd) v)
+    (@eq_trans Nat (rsx (rsset t (add five rd) v) three) (upd (rsx t) (add five rd) v three) gp
+      (set_x t (add five rd) v three (r6_home_nz rd))
+      (@eq_trans Nat (upd (rsx t) (add five rd) v three) (rsx t three) gp
+        (upd_miss_b (rsx t) (add five rd) v three (eqb_same (beq (add five rd) three) no (home_ne3 rd))) (rel_gpx gp N s t h)))
+    (fun (r : Nat) (hr : Le r r6n26) =>
+      @eq_trans Nat (rsx (rsset t (add five rd) v) (add five r)) (upd (rsx t) (add five rd) v (add five r)) (upd (sregs s) rd v r)
+        (set_x t (add five rd) v (add five r) (r6_home_nz rd))
+        (@eq_subst Bit (beq rd r) (beq (add five rd) (add five r))
+          (fun (c : Bit) => Eq Nat (pick Nat c v (rsx t (add five r))) (pick Nat (beq rd r) v (sregs s r)))
+          (@eq_symm Bit (beq (add five rd) (add five r)) (beq rd r) (home_beq rd r))
+          (bit_split (beq rd r) (fun (c : Bit) => Eq Nat (pick Nat c v (rsx t (add five r))) (pick Nat c v (sregs s r)))
+            (fun (hy : Holds (beq rd r)) => eq_refl v)
+            (fun (hn : Same (beq rd r) no) => rel_reg gp N s t h r hr))))
+    (fun (r : Nat) (hr : Le r r6n26) =>
+      bit_split (beq rd r) (fun (c : Bit) => Lt (pick Nat c v (sregs s r)) r6W)
+        (fun (hy : Holds (beq rd r)) => hv) (fun (hn : Same (beq rd r) no) => rel_word gp N s t h r hr))
+    (fun (a : Nat) (ha : Lt a N) =>
+      @eq_subst (Nat -> Nat) (rsm t) (rsm (rsset t (add five rd) v)) (fun (m : Nat -> Nat) => Eq Nat (m (add gp (mul eight a))) (smem s a))
+        (@eq_symm (Nat -> Nat) (rsm (rsset t (add five rd) v)) (rsm t) (set_mem t (add five rd) v)) (rel_mem gp N s t h a ha))
+    (rel_mword gp N s t h) (rel_room gp N s t h)
+
+# Rel.congr: a state that differs from t only in x4 and agrees on memory.
+def AgreeX : RSt -> RSt -> Prop := fun (t2 t : RSt) => forall (q : Nat), Same (beq q four) no -> Eq Nat (rsx t2 q) (rsx t q)
+theorem rel_congr (gp N : Nat) (s : MSt) (t t2 : RSt) (h : Rel gp N s t) (hx : AgreeX t2 t) (hm : Eq (Nat -> Nat) (rsm t2) (rsm t)) :
+    Rel gp N s t2 :=
+  rel_mk gp N s t2
+    (@eq_trans Nat (rsx t2 three) (rsx t three) gp (hx three (fun (P : Bit -> Prop) (p : P no) => p)) (rel_gpx gp N s t h))
+    (fun (r : Nat) (hr : Le r r6n26) =>
+      @eq_trans Nat (rsx t2 (add five r)) (rsx t (add five r)) (sregs s r)
+        (hx (add five r) (eqb_same (beq (add five r) four) no (home_ne4 r))) (rel_reg gp N s t h r hr))
+    (rel_word gp N s t h)
+    (fun (a : Nat) (ha : Lt a N) =>
+      @eq_subst (Nat -> Nat) (rsm t) (rsm t2) (fun (m : Nat -> Nat) => Eq Nat (m (add gp (mul eight a))) (smem s a))
+        (@eq_symm (Nat -> Nat) (rsm t2) (rsm t) hm) (rel_mem gp N s t h a ha))
+    (rel_mword gp N s t h) (rel_room gp N s t h)
+
+# rd_set: reading q /= 0 after a write to r.
+theorem rd_set (t : RSt) (r v q : Nat) (hq : Same (isZero q) no) :
+    Eq Nat (rsrd (rsset t r v) q) (pick Nat (andB (notB (isZero r)) (beq r q)) v (rsrd t q)) :=
+  @eq_trans Nat (rsrd (rsset t r v) q) (rsx (rsset t r v) q) (pick Nat (andB (notB (isZero r)) (beq r q)) v (rsrd t q))
+    (rd_nz (rsset t r v) q hq)
+    (bit_split (isZero r)
+      (fun (c : Bit) => Eq Nat (rsx (pick RSt c t (rst (upd (rsx t) r v) (rsm t))) q) (pick Nat (andB (notB c) (beq r q)) v (rsrd t q)))
+      (fun (hy : Holds (isZero r)) => @eq_symm Nat (rsrd t q) (rsx t q) (rd_nz t q hq))
+      (fun (hn : Same (isZero r) no) =>
+        bit_split (beq r q) (fun (c : Bit) => Eq Nat (pick Nat c v (rsx t q)) (pick Nat c v (rsrd t q)))
+          (fun (hy : Holds (beq r q)) => eq_refl v)
+          (fun (hn2 : Same (beq r q) no) => @eq_symm Nat (rsrd t q) (rsx t q) (rd_nz t q hq))))
+
+# Instances.
+theorem rel_room_le (gp N e : Nat) (h : Le (add gp (mul eight N)) (r6p e)) (he : Le e r6n64) : RelRoom gp N :=
+  le_trans (add gp (mul eight N)) (r6p e) r6W h (r6_pow_le e r6n64 he)
+def r6s0 : MSt := mst (fun (q : Nat) => zero) (fun (q : Nat) => zero)
+def r6tz : RSt := rst (fun (q : Nat) => zero) (fun (q : Nat) => zero)
+theorem r6_ex_home : Eq Bit (beq (add five two) (add five three)) no := eq_refl no
+theorem r6_ex_rdset : Eq Nat (rsrd (rsset r6tz six one) six) one := eq_refl one
+theorem r6_ex_rel0 : Rel zero zero r6s0 r6tz :=
+  rel_mk zero zero r6s0 r6tz (eq_refl zero) (fun (r : Nat) (hr : Le r r6n26) => eq_refl zero)
+    (fun (r : Nat) (hr : Le r r6n26) => r6_lt_pow zero zero r6n64 holds_yes holds_yes)
+    (fun (a : Nat) (ha : Lt a zero) => eq_refl zero)
+    (fun (a : Nat) (ha : Lt a zero) => r6_lt_pow zero zero r6n64 holds_yes holds_yes)
+    (rel_room_le zero zero zero holds_yes holds_yes)
+theorem r6_ex_relset : Rel zero zero (msetR r6s0 one one) (rsset r6tz six one) :=
+  rel_set zero zero r6s0 r6tz r6_ex_rel0 one one holds_yes (r6_lt_pow one one r6n64 holds_yes holds_yes)
