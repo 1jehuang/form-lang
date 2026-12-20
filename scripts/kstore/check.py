@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts'))
 from form_objects import checked_mutants
 from kstore.objects import checked_store
+from kstore.reference import emit as store_reference
 
 SIZE = 256 * 64 * 8
 MAX = (1 << 64) - 1
@@ -27,23 +28,13 @@ class Reply(C.Structure):
 
 
 def build(d, gp):
-    lib = ROOT / '.lake/build/lib/lean'
-    for dep in ['Sys/Exec', 'Backend/X64Reference']:
-        if not (lib / 'FormLang' / (dep + '.olean')).is_file():
-            raise SystemExit(f'Need local compiled FormLang/{dep}')
-    # Overlay only our new module, without touching shared Lake outputs.
-    out = d / 'FormLang/Sys/KStore.olean'
-    out.parent.mkdir(parents=True)
-    for folder in ('FormLang', 'FormLang/Sys'):
-        for entry in (lib / folder).iterdir():
-            if entry.name != 'Sys' and not entry.name.startswith('KStore.'):
-                (d / folder / entry.name).symlink_to(entry)
-    env = dict(os.environ, LEAN_PATH=f'{d}:{lib}', TMPDIR=str(d))
+    # Form-only: references are Form-evaluated over KStoreEmit (kse_img_{w,r}).
+    env = dict(os.environ, TMPDIR=str(d))
+    subprocess.run([str(ROOT / 'form'), '--check', 'FormLang/KStoreEmit.form'],
+                   cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     reference = d / 'reference'
     reference.mkdir()
-    for args in (['-DwarningAsError=true', '-o', out, 'FormLang/Sys/KStore.lean'],
-                 ['--run', 'scripts/kstore/emit.lean', reference, str(gp)]):
-        subprocess.run(['lean', *args], cwd=ROOT, env=env, check=True)
+    store_reference(reference, gp)
     objects = []
     for name, grant in CAPS.items():
         checked_store(d, 'ks_' + name, *grant, base=gp)

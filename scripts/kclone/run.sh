@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
+# Form-only KClone gate: references are Form-evaluated (scripts/kclone/reference.py
+# over KCloneEmit, proved by kce_img_clone), no Lean or lake.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-lib=$PWD/.lake/build/lib/lean
-work=$(mktemp -d "$PWD/scripts/kclone/.build.XXXXXXXX")
+work=$(mktemp -d "${JCODE_SCRATCH_DIR:-$PWD/scripts/kclone}/kclone.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-export TMPDIR=$work LEAN_PATH=$work:$lib
-# Overlay imports without writing to the shared Lake tree.
-mkdir -p "$work/FormLang/Sys" "$work/reference"
-for f in "$lib"/FormLang/* "$lib"/FormLang/Sys/*; do
-  case ${f##*/} in Sys|KClone.*) continue;; esac
-  ln -s "$f" "$work/${f#"$lib/"}"
-done
-lean -o "$work/FormLang/Sys/KClone.olean" FormLang/Sys/KClone.lean
-emit=(lean --run scripts/kclone/emit.lean "$work/reference")
+./form --check FormLang/KCloneEmit.form >/dev/null
+mkdir "$work/reference"
+emit=(python3 -B scripts/kclone/reference.py "$work/reference")
 if [[ $# == 0 ]]; then
   args=(268439552 16384 test)
 else
