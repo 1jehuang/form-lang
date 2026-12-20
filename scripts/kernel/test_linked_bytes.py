@@ -523,6 +523,20 @@ class LinkedBytes(unittest.TestCase):
             ('StreamErase', 'StreamErase', 'device d enabled decoded', 'plain decoded', 'stRead'),
         ])
 
+    def test_native_bindings(self):
+        # A valid service body cannot be reused at another entry or in
+        # another slot. Keep the rest of the native bank unchanged.
+        self.check_mutations([
+            ('UprightPanic', 'UprightPanic', 'b05 b10 b00))) bp sp',
+             'b06 b10 b00))) bp sp', 'urFatal'),
+            ('UprightCpu', 'UprightCpu', 'xState W M (pack (ram m) (bx m) (dev m)) bp sp (addr b06',
+             'xState W M (pack (ram m) (bx m) (dev m)) bp sp (addr b07', 'urFeature'),
+            ('UprightBankStrings', 'UprightBankStrings', 'urMake W M pckCopy entrykCopy',
+             'urMake W M pckFill entrykCopy', 'urInitStrings'),
+            ('UprightBankRegisters', 'UprightBankRegisters', 'urMake W M pckRoot entrykRoot',
+             'urMake W M pckSwitch entrykRoot', 'urInitRegisters'),
+        ])
+
     def test_native_registers(self):
         self.check_mutations([
             ('UprightAllow', 'UprightAllow', 'action ok keep m bp sp pc', 'action ok keep m bp pc sp', 'urGranted'),
