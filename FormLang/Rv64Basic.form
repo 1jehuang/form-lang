@@ -1,0 +1,450 @@
+import Rv64Li
+
+# Port of Rv64Proof.lean liS_seq and sim_basic: one lowered basic Isa
+# instruction keeps Rel and is straight-line code.
+# Lean: lowerB b = ok L, Rel gp N s t, Safe N (basic b) s
+#   -> Rel gp N (execB b s) (execL L t) /\ forall i in L, isSeq i.
+# Here `forall i in L, isSeq i` is AllSeq L (Rv64Sem).
+
+# ---------------------------------------------------------------------------
+# liS_seq.
+theorem allseq_app (B : R6L) (hB : AllSeq B) : forall (A : R6L), AllSeq A -> AllSeq (r6app A B) :=
+  r6lInd (fun (A : R6L) => AllSeq A -> AllSeq (r6app A B)) (fun (h : AllSeq r6nil) => hB)
+    (fun (i : RI) (A : R6L) (ih : AllSeq A -> AllSeq (r6app A B)) (h : And (Holds (isSeq i)) (AllSeq A)) =>
+      @and_intro (Holds (isSeq i)) (AllSeq (r6app A B)) (@and_left (Holds (isSeq i)) (AllSeq A) h) (ih (@and_right (Holds (isSeq i)) (AllSeq A) h)))
+def r6tt : Truth := fun (X : Prop) (x : X) => x
+theorem allseq_one (i : RI) (h : Holds (isSeq i)) : AllSeq (r61 i) := @and_intro (Holds (isSeq i)) Truth h r6tt
+theorem allseq_opt (rd : Nat) (lo : Int) : AllSeq (r6opt rd lo) :=
+  r6pick_split R6L (zeqb lo (ofNat zero)) r6nil (r61 (raddiw rd rd lo)) AllSeq (fun (h : Holds (zeqb lo (ofNat zero))) => r6tt)
+    (fun (h : Same (zeqb lo (ofNat zero)) no) => allseq_one (raddiw rd rd lo) decide)
+theorem allseq_optA (rd : Nat) (lo : Int) : AllSeq (r6optA rd lo) :=
+  r6pick_split R6L (zeqb lo (ofNat zero)) r6nil (r61 (raddi rd rd lo)) AllSeq (fun (h : Holds (zeqb lo (ofNat zero))) => r6tt)
+    (fun (h : Same (zeqb lo (ofNat zero)) no) => allseq_one (raddi rd rd lo) decide)
+def LiSeqM : Nat -> Nat -> Prop := fun (rd f : Nat) => forall (v : Int), AllSeq (liS rd f v)
+theorem liS_seq (rd : Nat) : forall (f : Nat), LiSeqM rd f :=
+  natInd (LiSeqM rd) (fun (v : Int) => r6tt)
+    (fun (f : Nat) (ih : LiSeqM rd f) (v : Int) =>
+      r6pick_split (Bit -> R6L) (r6fits v r6n12) (fun (u : Bit) => r61 (raddi rd zero v))
+        (pick (Bit -> R6L) (r6fits v r6n32) (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
+          (fun (u : Bit) => r6app (liS rd f (r6hiS v)) (r6tail rd v)))
+        (fun (k : Bit -> R6L) => AllSeq (k yes))
+        (fun (h : Holds (r6fits v r6n12)) => allseq_one (raddi rd zero v) decide)
+        (fun (h : Same (r6fits v r6n12) no) =>
+          r6pick_split (Bit -> R6L) (r6fits v r6n32) (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
+            (fun (u : Bit) => r6app (liS rd f (r6hiS v)) (r6tail rd v))
+            (fun (k : Bit -> R6L) => AllSeq (k yes))
+            (fun (h2 : Holds (r6fits v r6n32)) => @and_intro (Holds yes) (AllSeq (r6opt rd (r6lo32 v))) decide (allseq_opt rd (r6lo32 v)))
+            (fun (h2 : Same (r6fits v r6n32) no) =>
+              allseq_app (r6tail rd v) (@and_intro (Holds yes) (AllSeq (r6optA rd (r6loS v))) decide (allseq_optA rd (r6loS v)))
+                (liS rd f (r6hiS v)) (ih (r6hiS v)))))
+
+# ---------------------------------------------------------------------------
+# Result shape.
+def SimB : Nat -> Nat -> Basic -> R6L -> MSt -> RSt -> Prop := fun (gp N : Nat) (b : Basic) (L : R6L) (s : MSt) (t : RSt) =>
+  And (Rel gp N (execB b s) (execL L t)) (AllSeq L)
+theorem rel_eqT (gp N : Nat) (s : MSt) (t t2 : RSt) (e : Eq RSt t t2) (h : Rel gp N s t) : Rel gp N s t2 :=
+  @eq_subst RSt t t2 (Rel gp N s) e h
+theorem simb_L (gp N : Nat) (b : Basic) (L L2 : R6L) (s : MSt) (t : RSt) (e : Eq R6L L2 L) (h : SimB gp N b L2 s t) : SimB gp N b L s t :=
+  @eq_subst R6L L2 L (fun (M : R6L) => SimB gp N b M s t) e h
+
+theorem sim_li (gp N rd n : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (li rd n)) (rlok L)) (hR : Rel gp N s t) :
+    SimB gp N (li rd n) L s t :=
+  lowerB_li rd n L hL (SimB gp N (li rd n) L s t)
+    (fun (hr : Le rd r6n26) (hh : And (Lt n r6W) (Eq R6L L (liS (add five rd) r6n12 (r6toS64 n)))) =>
+      hh (SimB gp N (li rd n) L s t) (fun (hn : Lt n r6W) (eL : Eq R6L L (liS (add five rd) r6n12 (r6toS64 n))) =>
+        simb_L gp N (li rd n) L (liS (add five rd) r6n12 (r6toS64 n)) s t (@eq_symm R6L L (liS (add five rd) r6n12 (r6toS64 n)) eL)
+          (@and_intro (Rel gp N (execB (li rd n) s) (execL (liS (add five rd) r6n12 (r6toS64 n)) t)) (AllSeq (liS (add five rd) r6n12 (r6toS64 n)))
+            (rel_eqT gp N (msetR s rd n) (rsset t (add five rd) n) (execL (liS (add five rd) r6n12 (r6toS64 n)) t)
+              (@eq_symm RSt (execL (liS (add five rd) r6n12 (r6toS64 n)) t) (rsset t (add five rd) n) (li_exec (add five rd) n (r6_home_nz rd) hn t))
+              (rel_set gp N s t hR rd n hr hn))
+            (liS_seq (add five rd) r6n12 (r6toS64 n)))))
+
+# ---------------------------------------------------------------------------
+# Arithmetic for the sub lowering (sltu; sub; addi -1; and).
+theorem r6beq_symm : forall (a b : Nat), Eq Bit (beq a b) (beq b a) :=
+  natInd (fun (a : Nat) => forall (b : Nat), Eq Bit (beq a b) (beq b a))
+    (natInd (fun (b : Nat) => Eq Bit (beq zero b) (beq b zero)) (eq_refl yes) (fun (k : Nat) (u : Eq Bit (beq zero k) (beq k zero)) => eq_refl no))
+    (fun (a : Nat) (ih : forall (b : Nat), Eq Bit (beq a b) (beq b a)) =>
+      natInd (fun (b : Nat) => Eq Bit (beq (succ a) b) (beq b (succ a))) (eq_refl no) (fun (k : Nat) (u : Eq Bit (beq (succ a) k) (beq k (succ a))) => ih k))
+theorem r6cong2 (f : Nat -> Nat -> Nat) (a a2 b b2 : Nat) (ea : Eq Nat a a2) (eb : Eq Nat b b2) : Eq Nat (f a b) (f a2 b2) :=
+  @eq_subst Nat a a2 (fun (z : Nat) => Eq Nat (f a b) (f z b2)) ea (@eq_congr Nat Nat b b2 (f a) eb)
+theorem r6p_pow2 : forall (e : Nat), Eq Nat (r6p e) (pow2 e) :=
+  natInd (fun (e : Nat) => Eq Nat (r6p e) (pow2 e)) (eq_refl one)
+    (fun (e : Nat) (ih : Eq Nat (r6p e) (pow2 e)) =>
+      @eq_trans Nat (mul (r6p e) two) (add (r6p e) (r6p e)) (twice (pow2 e)) (r6_dbl (r6p e))
+        (@eq_congr Nat Nat (r6p e) (pow2 e) twice ih))
+theorem r6lt_pow2 : forall (n : Nat), Lt n (pow2 n) :=
+  natInd (fun (n : Nat) => Lt n (pow2 n)) (pow2_pos zero)
+    (fun (n : Nat) (ih : Lt n (pow2 n)) => le_trans (succ (succ n)) (succ (pow2 n)) (twice (pow2 n)) ih (lt_add_pos (pow2 n) (pow2 n) (pow2_pos n)))
+theorem r6lt1 (x : Nat) : Lt x one -> Eq Nat zero x :=
+  nat_cases x (fun (z : Nat) => Lt z one -> Eq Nat zero z) (fun (h : Lt zero one) => eq_refl zero)
+    (fun (y : Nat) (h : Lt (succ y) one) => not_succ_le_zero y (Eq Nat zero (succ y)) h)
+def LandFull : Nat -> Prop := fun (f : Nat) => forall (x k : Nat), Lt x (pow2 f) -> Lt x (pow2 k) -> Eq Nat (landF f x (mask k)) x
+theorem land_k0 (f x : Nat) (h : Lt x one) : Eq Nat (landF f x (mask zero)) x :=
+  @eq_trans Nat (landF f x zero) zero x (land_zero f x) (r6lt1 x h)
+theorem land_full : forall (f : Nat), LandFull f :=
+  natInd LandFull (fun (x k : Nat) (h1 : Lt x one) (h2 : Lt x (pow2 k)) => r6lt1 x h1)
+    (fun (f : Nat) (ih : LandFull f) (x k : Nat) =>
+      nat_cases k (fun (j : Nat) => Lt x (pow2 (succ f)) -> Lt x (pow2 j) -> Eq Nat (landF (succ f) x (mask j)) x)
+        (fun (h1 : Lt x (pow2 (succ f))) (h2 : Lt x one) => land_k0 (succ f) x h2)
+        (fun (j : Nat) (h1 : Lt x (pow2 (succ f))) (h2 : Lt x (pow2 (succ j))) =>
+          mask_split j (Eq Nat (landF (succ f) x (mask (succ j))) x)
+            (fun (eh : Eq Nat (half (mask (succ j))) (mask j)) (eb : Eq Nat (bit0 (mask (succ j))) one) =>
+              @eq_trans Nat (landF (succ f) x (mask (succ j))) (add (mul (bit0 x) one) (twice (landF f (half x) (mask j)))) x
+                (r6cong2 (fun (u w : Nat) => add (mul (bit0 x) u) (twice (landF f (half x) w))) (bit0 (mask (succ j))) one (half (mask (succ j))) (mask j) eb eh)
+                (@eq_trans Nat (add (mul (bit0 x) one) (twice (landF f (half x) (mask j)))) (add (bit0 x) (twice (half x))) x
+                  (r6cong2 (fun (u w : Nat) => add u (twice w)) (mul (bit0 x) one) (bit0 x) (landF f (half x) (mask j)) (half x)
+                    (mul_one (bit0 x)) (ih (half x) j (half_lt x (pow2 f) (pow2_pos f) h1) (half_lt x (pow2 j) (pow2_pos j) h2)))
+                  (@eq_trans Nat (add (bit0 x) (twice (half x))) (add (twice (half x)) (bit0 x)) x (add_comm (bit0 x) (twice (half x)))
+                    (@eq_symm Nat x (add (twice (half x)) (bit0 x)) (two_split x)))))))
+theorem r6predW_lt : Lt (pred r6W) r6W :=
+  @eq_subst Nat r6W (succ (pred r6W)) (fun (z : Nat) => Le z r6W) (@eq_symm Nat (succ (pred r6W)) r6W (r6succ_pred r6W (r6p_pos r6n64))) (le_refl r6W)
+theorem zcp_m1 (d : Nat) (pos : Lt zero d) : ZCP d zero one (pred d) zero :=
+  zcp_intro d zero one (pred d) zero one zero
+    (@eq_trans Nat (add (add zero zero) (mul one d)) d (add (add one (pred d)) (mul zero d))
+      (@eq_trans Nat (add zero (mul one d)) (mul one d) d (zero_add (mul one d)) (one_mul d))
+      (@eq_symm Nat (add (add one (pred d)) (mul zero d)) d
+        (@eq_trans Nat (add (add one (pred d)) (mul zero d)) (add one (pred d)) d
+          (@eq_congr Nat Nat (mul zero d) zero (add (add one (pred d))) (zero_mul d))
+          (@eq_trans Nat (add one (pred d)) (succ (pred d)) d (add_comm one (pred d)) (r6succ_pred d pos)))))
+theorem wr_m1 : Eq Nat (wr (negSucc zero)) (mask r6n64) :=
+  @eq_trans Nat (wr (negSucc zero)) (wr (ofNat (pred r6W))) (mask r6n64)
+    (wr_cong (negSucc zero) (ofNat (pred r6W)) (zcp_m1 r6W (r6p_pos r6n64)))
+    (@eq_trans Nat (wr (ofNat (pred r6W))) (pred r6W) (mask r6n64) (wr_nat (pred r6W) r6predW_lt)
+      (@eq_congr Nat Nat r6W (pow2 r6n64) pred (r6p_pow2 r6n64)))
+def r6sF : Nat -> Nat -> Nat := fun (A B : Nat) => pick Nat (leb (succ A) B) one zero
+def r6sU : Nat -> Nat -> Nat := fun (A B : Nat) => wr (subNN A B)
+def r6sM : Nat -> Nat := fun (f : Nat) => wr (zadd (ofNat f) (negSucc zero))
+def r6sAnd : Nat -> Nat -> Nat := fun (u m : Nat) => landF (succ u) u m
+theorem r6sM_eq (f : Nat) (z : Int) (e : Eq Int (zadd (ofNat f) (negSucc zero)) z) : Eq Nat (r6sM f) (wr z) :=
+  @eq_congr Int Nat (zadd (ofNat f) (negSucc zero)) z wr e
+theorem r6sM1 : Eq Nat zero (r6sM one) :=
+  @eq_symm Nat (r6sM one) zero (@eq_trans Nat (r6sM one) (wr (ofNat zero)) zero (r6sM_eq one (ofNat zero) (eq_refl (ofNat zero))) (wr_nat zero (r6p_pos r6n64)))
+theorem r6sM0 : Eq Nat (r6sM zero) (mask r6n64) :=
+  @eq_trans Nat (r6sM zero) (wr (negSucc zero)) (mask r6n64) (r6sM_eq zero (negSucc zero) (eq_refl (negSucc zero))) wr_m1
+theorem r6sub_le (A B : Nat) (hA : Lt A r6W) : Lt (natSub A B) r6W := le_trans (succ (natSub A B)) (succ A) r6W (sub_le B A) hA
+theorem sub_val (A B : Nat) (hA : Lt A r6W) : Eq Nat (r6sAnd (r6sU A B) (r6sM (r6sF A B))) (natSub A B) :=
+  lt_or_le A B (Eq Nat (r6sAnd (r6sU A B) (r6sM (r6sF A B))) (natSub A B))
+    (fun (hl : Lt A B) =>
+      @eq_subst Nat one (r6sF A B) (fun (z : Nat) => Eq Nat (r6sAnd (r6sU A B) (r6sM z)) (natSub A B))
+        (@eq_symm Nat (r6sF A B) one (pick_t Nat (leb (succ A) B) one zero hl))
+        (@eq_subst Nat zero (r6sM one) (fun (m : Nat) => Eq Nat (r6sAnd (r6sU A B) m) (natSub A B))
+          r6sM1
+          (@eq_trans Nat (landF (succ (r6sU A B)) (r6sU A B) zero) zero (natSub A B) (land_zero (succ (r6sU A B)) (r6sU A B))
+            (@eq_symm Nat (natSub A B) zero (sub_eq_zero B A (lt_le A B hl))))))
+    (fun (hl : Le B A) =>
+      @eq_subst Nat zero (r6sF A B) (fun (z : Nat) => Eq Nat (r6sAnd (r6sU A B) (r6sM z)) (natSub A B))
+        (@eq_symm Nat (r6sF A B) zero (pick_f Nat (leb (succ A) B) one zero (r6leb_no A B hl)))
+        (@eq_trans Nat (r6sAnd (r6sU A B) (r6sM zero)) (r6sAnd (natSub A B) (mask r6n64)) (natSub A B)
+          (r6cong2 r6sAnd (r6sU A B) (natSub A B) (r6sM zero) (mask r6n64)
+            (@eq_trans Nat (r6sU A B) (wr (ofNat (natSub A B))) (natSub A B)
+              (@eq_congr Int Nat (subNN A B) (ofNat (natSub A B)) wr (pick_t Int (leb B A) (ofNat (natSub A B)) (negSucc (pred (natSub B A))) hl))
+              (wr_nat (natSub A B) (r6sub_le A B hA)))
+            r6sM0)
+          (land_full (succ (natSub A B)) (natSub A B) r6n64
+            (le_trans (succ (natSub A B)) (pow2 (natSub A B)) (pow2 (succ (natSub A B))) (r6lt_pow2 (natSub A B)) (lt_le (pow2 (natSub A B)) (pow2 (succ (natSub A B))) (pow2_lt_succ (natSub A B))))
+            (@eq_subst Nat r6W (pow2 r6n64) (fun (z : Nat) => Lt (natSub A B) z) (r6p_pow2 r6n64) (r6sub_le A B hA)))))
+
+# Register reads/writes that miss.
+def r6nz4 : Same (isZero four) no := fun (P : Bit -> Prop) (p : P no) => p
+theorem rd_miss (t : RSt) (r v q : Nat) (hq : Same (isZero q) no) (hne : Same (beq r q) no) : Eq Nat (rsrd (rsset t r v) q) (rsrd t q) :=
+  bit_split (isZero r) (fun (c : Bit) => Eq Nat (rsrd (pick RSt c t (rst (upd (rsx t) r v) (rsm t))) q) (rsrd t q))
+    (fun (h : Holds (isZero r)) => eq_refl (rsrd t q))
+    (fun (h : Same (isZero r) no) =>
+      @eq_trans Nat (rsrd (rst (upd (rsx t) r v) (rsm t)) q) (upd (rsx t) r v q) (rsrd t q)
+        (rd_nz (rst (upd (rsx t) r v) (rsm t)) q hq)
+        (@eq_trans Nat (upd (rsx t) r v q) (rsx t q) (rsrd t q) (upd_miss_b (rsx t) r v q hne) (@eq_symm Nat (rsrd t q) (rsx t q) (rd_nz t q hq))))
+theorem x_miss (t : RSt) (r v q : Nat) (hr : Same (isZero r) no) (hne : Same (beq r q) no) : Eq Nat (rsx (rsset t r v) q) (rsx t q) :=
+  @eq_trans Nat (rsx (rsset t r v) q) (upd (rsx t) r v q) (rsx t q) (set_x t r v q hr) (upd_miss_b (rsx t) r v q hne)
+theorem r6ne4 (q : Nat) (h : Same (beq q four) no) : Same (beq four q) no :=
+  @eq_subst Bit (beq q four) (beq four q) (fun (c : Bit) => Same c no) (r6beq_symm q four) h
+
+# ---------------------------------------------------------------------------
+# add.
+theorem r6exL1 (i : RI) (t : RSt) : Eq RSt (execL (r61 i) t) (exec1 i t) := eq_refl (exec1 i t)
+theorem r6ex_add (d x y : Nat) (t : RSt) : Eq RSt (exec1 (radd d x y) t) (rsset t d (wr (ofNat (add (rsrd t x) (rsrd t y))))) :=
+  eq_refl (rsset t d (wr (ofNat (add (rsrd t x) (rsrd t y)))))
+theorem sim_add (gp N rd a b : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (iadd rd a b)) (rlok L)) (hR : Rel gp N s t)
+    (hs : Lt (add (sregs s a) (sregs s b)) r6W) : SimB gp N (iadd rd a b) L s t :=
+  lowerB_add rd a b L hL (SimB gp N (iadd rd a b) L s t)
+    (fun (hr : Le rd r6n26) (h2 : And (Le a r6n26) (And (Le b r6n26) (Eq R6L L (r6FAdd (add five rd) (add five a) (add five b))))) =>
+      h2 (SimB gp N (iadd rd a b) L s t) (fun (ha : Le a r6n26) (h3 : And (Le b r6n26) (Eq R6L L (r6FAdd (add five rd) (add five a) (add five b)))) =>
+        h3 (SimB gp N (iadd rd a b) L s t) (fun (hb : Le b r6n26) (eL : Eq R6L L (r6FAdd (add five rd) (add five a) (add five b))) =>
+          simb_L gp N (iadd rd a b) L (r6FAdd (add five rd) (add five a) (add five b)) s t
+            (@eq_symm R6L L (r6FAdd (add five rd) (add five a) (add five b)) eL)
+            (@and_intro (Rel gp N (execB (iadd rd a b) s) (execL (r6FAdd (add five rd) (add five a) (add five b)) t)) (AllSeq (r6FAdd (add five rd) (add five a) (add five b)))
+              (rel_eqT gp N (msetR s rd (add (sregs s a) (sregs s b))) (rsset t (add five rd) (add (sregs s a) (sregs s b)))
+                (execL (r61 (radd (add five rd) (add five a) (add five b))) t)
+                (@eq_trans RSt (rsset t (add five rd) (add (sregs s a) (sregs s b))) (exec1 (radd (add five rd) (add five a) (add five b)) t)
+                  (execL (r61 (radd (add five rd) (add five a) (add five b))) t)
+                (@eq_trans RSt (rsset t (add five rd) (add (sregs s a) (sregs s b))) (rsset t (add five rd) (wr (ofNat (add (rsrd t (add five a)) (rsrd t (add five b))))))
+                  (exec1 (radd (add five rd) (add five a) (add five b)) t)
+                (@eq_congr Nat RSt (add (sregs s a) (sregs s b)) (wr (ofNat (add (rsrd t (add five a)) (rsrd t (add five b))))) (rsset t (add five rd))
+                  (@eq_symm Nat (wr (ofNat (add (rsrd t (add five a)) (rsrd t (add five b))))) (add (sregs s a) (sregs s b))
+                    (@eq_trans Nat (wr (ofNat (add (rsrd t (add five a)) (rsrd t (add five b))))) (wr (ofNat (add (sregs s a) (sregs s b)))) (add (sregs s a) (sregs s b))
+                      (r6cong2 (fun (x y : Nat) => wr (ofNat (add x y))) (rsrd t (add five a)) (sregs s a) (rsrd t (add five b)) (sregs s b)
+                        (rel_rd gp N s t hR a ha) (rel_rd gp N s t hR b hb))
+                      (wr_nat (add (sregs s a) (sregs s b)) hs))))
+                  (@eq_symm RSt (exec1 (radd (add five rd) (add five a) (add five b)) t) (rsset t (add five rd) (wr (ofNat (add (rsrd t (add five a)) (rsrd t (add five b))))))
+                    (r6ex_add (add five rd) (add five a) (add five b) t)))
+                  (@eq_symm RSt (execL (r61 (radd (add five rd) (add five a) (add five b))) t) (exec1 (radd (add five rd) (add five a) (add five b)) t)
+                    (r6exL1 (radd (add five rd) (add five a) (add five b)) t)))
+                (rel_set gp N s t hR rd (add (sregs s a) (sregs s b)) hr hs))
+              (allseq_one (radd (add five rd) (add five a) (add five b)) decide)))))
+
+# sub.
+def r6t1 : RSt -> Nat -> Nat -> RSt := fun (t : RSt) (X Y : Nat) => rsset t four (pick Nat (leb (succ (rsrd t X)) (rsrd t Y)) one zero)
+def r6t2 : RSt -> Nat -> Nat -> Nat -> RSt := fun (t : RSt) (D X Y : Nat) => rsset (r6t1 t X Y) D (wr (subNN (rsrd (r6t1 t X Y) X) (rsrd (r6t1 t X Y) Y)))
+def r6t3 : RSt -> Nat -> Nat -> Nat -> RSt := fun (t : RSt) (D X Y : Nat) => rsset (r6t2 t D X Y) four (wr (zadd (ofNat (rsrd (r6t2 t D X Y) four)) (negSucc zero)))
+def r6t4 : RSt -> Nat -> Nat -> Nat -> RSt := fun (t : RSt) (D X Y : Nat) => rsset (r6t3 t D X Y) D (landF (succ (rsrd (r6t3 t D X Y) D)) (rsrd (r6t3 t D X Y) D) (rsrd (r6t3 t D X Y) four))
+theorem r6ex_sub (t : RSt) (D X Y : Nat) : Eq RSt (execL (r6FSub D X Y) t) (r6t4 t D X Y) := eq_refl (r6t4 t D X Y)
+theorem sub_core (gp N rd a b : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (hr : Le rd r6n26) (ha : Le a r6n26) (hb : Le b r6n26) :
+    Rel gp N (msetR s rd (natSub (sregs s a) (sregs s b))) (r6t4 t (add five rd) (add five a) (add five b)) :=
+  let A := sregs s a;
+  let B := sregs s b;
+  let D := add five rd;
+  let X := add five a;
+  let Y := add five b;
+  let V := natSub A B;
+  let F1 := pick Nat (leb (succ (rsrd t X)) (rsrd t Y)) one zero;
+  let t1 := r6t1 t X Y;
+  let t2 := r6t2 t D X Y;
+  let t3 := r6t3 t D X Y;
+  let t4 := r6t4 t D X Y;
+  let u := wr (subNN (rsrd t1 X) (rsrd t1 Y));
+  let m := r6sM (rsrd t2 four);
+  let VAL := r6sAnd (rsrd t3 D) (rsrd t3 four);
+  have hA : Lt A r6W := rel_word gp N s t hR a ha;
+  have eX : Eq Nat (rsrd t1 X) A := @eq_trans Nat (rsrd t1 X) (rsrd t X) A (rd_miss t four F1 X (r6_home_nz a) (eqb_same (beq four X) no (home_ne4r a))) (rel_rd gp N s t hR a ha);
+  have eY : Eq Nat (rsrd t1 Y) B := @eq_trans Nat (rsrd t1 Y) (rsrd t Y) B (rd_miss t four F1 Y (r6_home_nz b) (eqb_same (beq four Y) no (home_ne4r b))) (rel_rd gp N s t hR b hb);
+  have eu : Eq Nat u (r6sU A B) := r6cong2 (fun (x y : Nat) => wr (subNN x y)) (rsrd t1 X) A (rsrd t1 Y) B eX eY;
+  have eF : Eq Nat F1 (r6sF A B) := r6cong2 (fun (x y : Nat) => pick Nat (leb (succ x) y) one zero) (rsrd t X) A (rsrd t Y) B (rel_rd gp N s t hR a ha) (rel_rd gp N s t hR b hb);
+  have e2T : Eq Nat (rsrd t2 four) (r6sF A B) :=
+    @eq_trans Nat (rsrd t2 four) (rsrd t1 four) (r6sF A B) (rd_miss t1 D u four r6nz4 (eqb_same (beq D four) no (home_ne4 rd)))
+      (@eq_trans Nat (rsrd t1 four) F1 (r6sF A B) (set_rd_self t four F1 r6nz4) eF);
+  have e3D : Eq Nat (rsrd t3 D) u :=
+    @eq_trans Nat (rsrd t3 D) (rsrd t2 D) u (rd_miss t2 four m D (r6_home_nz rd) (eqb_same (beq four D) no (home_ne4r rd))) (set_rd_self t1 D u (r6_home_nz rd));
+  have e3T : Eq Nat (rsrd t3 four) m := set_rd_self t2 four m r6nz4;
+  have eVAL : Eq Nat VAL V :=
+    @eq_trans Nat VAL (r6sAnd (r6sU A B) (r6sM (r6sF A B))) V
+      (r6cong2 r6sAnd (rsrd t3 D) (r6sU A B) (rsrd t3 four) (r6sM (r6sF A B)) (@eq_trans Nat (rsrd t3 D) u (r6sU A B) e3D eu)
+        (@eq_trans Nat (rsrd t3 four) m (r6sM (r6sF A B)) e3T (@eq_congr Nat Nat (rsrd t2 four) (r6sF A B) r6sM e2T)))
+      (sub_val A B hA);
+  have hm : Eq (Nat -> Nat) (rsm t4) (rsm (rsset t D V)) :=
+    @eq_trans (Nat -> Nat) (rsm t4) (rsm t3) (rsm (rsset t D V)) (set_mem t3 D VAL)
+    (@eq_trans (Nat -> Nat) (rsm t3) (rsm t2) (rsm (rsset t D V)) (set_mem t2 four m)
+    (@eq_trans (Nat -> Nat) (rsm t2) (rsm t1) (rsm (rsset t D V)) (set_mem t1 D u)
+    (@eq_trans (Nat -> Nat) (rsm t1) (rsm t) (rsm (rsset t D V)) (set_mem t four F1)
+      (@eq_symm (Nat -> Nat) (rsm (rsset t D V)) (rsm t) (set_mem t D V)))));
+  have hx : AgreeX t4 (rsset t D V) := fun (q : Nat) (hq : Same (beq q four) no) =>
+    @eq_trans Nat (rsx t4 q) (pick Nat (beq D q) VAL (rsx t3 q)) (rsx (rsset t D V) q) (set_x t3 D VAL q (r6_home_nz rd))
+    (@eq_trans Nat (pick Nat (beq D q) VAL (rsx t3 q)) (pick Nat (beq D q) VAL (pick Nat (beq D q) u (rsx t q))) (rsx (rsset t D V) q)
+      (@eq_congr Nat Nat (rsx t3 q) (pick Nat (beq D q) u (rsx t q)) (fun (z : Nat) => pick Nat (beq D q) VAL z)
+        (@eq_trans Nat (rsx t3 q) (rsx t2 q) (pick Nat (beq D q) u (rsx t q)) (x_miss t2 four m q r6nz4 (r6ne4 q hq))
+          (@eq_trans Nat (rsx t2 q) (pick Nat (beq D q) u (rsx t1 q)) (pick Nat (beq D q) u (rsx t q)) (set_x t1 D u q (r6_home_nz rd))
+            (@eq_congr Nat Nat (rsx t1 q) (rsx t q) (fun (z : Nat) => pick Nat (beq D q) u z) (x_miss t four F1 q r6nz4 (r6ne4 q hq))))))
+      (@eq_trans Nat (pick Nat (beq D q) VAL (pick Nat (beq D q) u (rsx t q))) (pick Nat (beq D q) V (rsx t q)) (rsx (rsset t D V) q)
+        (bit_split (beq D q) (fun (c : Bit) => Eq Nat (pick Nat c VAL (pick Nat c u (rsx t q))) (pick Nat c V (rsx t q)))
+          (fun (h : Holds (beq D q)) => eVAL) (fun (h : Same (beq D q) no) => eq_refl (rsx t q)))
+        (@eq_symm Nat (rsx (rsset t D V) q) (pick Nat (beq D q) V (rsx t q)) (set_x t D V q (r6_home_nz rd)))));
+  rel_congr gp N (msetR s rd V) (rsset t D V) t4 (rel_set gp N s t hR rd V hr (r6sub_le A B hA)) hx hm
+theorem sim_sub (gp N rd a b : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (isub rd a b)) (rlok L)) (hR : Rel gp N s t) :
+    SimB gp N (isub rd a b) L s t :=
+  lowerB_sub rd a b L hL (SimB gp N (isub rd a b) L s t)
+    (fun (hr : Le rd r6n26) (h2 : And (Le a r6n26) (And (Le b r6n26) (Eq R6L L (r6FSub (add five rd) (add five a) (add five b))))) =>
+      h2 (SimB gp N (isub rd a b) L s t) (fun (ha : Le a r6n26) (h3 : And (Le b r6n26) (Eq R6L L (r6FSub (add five rd) (add five a) (add five b)))) =>
+        h3 (SimB gp N (isub rd a b) L s t) (fun (hb : Le b r6n26) (eL : Eq R6L L (r6FSub (add five rd) (add five a) (add five b))) =>
+          simb_L gp N (isub rd a b) L (r6FSub (add five rd) (add five a) (add five b)) s t
+            (@eq_symm R6L L (r6FSub (add five rd) (add five a) (add five b)) eL)
+            (@and_intro (Rel gp N (execB (isub rd a b) s) (execL (r6FSub (add five rd) (add five a) (add five b)) t)) (AllSeq (r6FSub (add five rd) (add five a) (add five b)))
+              (rel_eqT gp N (msetR s rd (natSub (sregs s a) (sregs s b))) (r6t4 t (add five rd) (add five a) (add five b)) (execL (r6FSub (add five rd) (add five a) (add five b)) t)
+                (@eq_symm RSt (execL (r6FSub (add five rd) (add five a) (add five b)) t) (r6t4 t (add five rd) (add five a) (add five b)) (r6ex_sub t (add five rd) (add five a) (add five b)))
+                (sub_core gp N rd a b s t hR hr ha hb))
+              (@and_intro (Holds yes) (AllSeq (r6cons (rsub (add five rd) (add five a) (add five b)) (r6cons (raddi r6TP r6TP (negSucc zero)) (r61 (rand (add five rd) (add five rd) r6TP))))) decide
+                (@and_intro (Holds yes) (AllSeq (r6cons (raddi r6TP r6TP (negSucc zero)) (r61 (rand (add five rd) (add five rd) r6TP)))) decide
+                  (@and_intro (Holds yes) (AllSeq (r61 (rand (add five rd) (add five rd) r6TP))) decide (allseq_one (rand (add five rd) (add five rd) r6TP) decide))))))))
+
+# ---------------------------------------------------------------------------
+# ld / st address computation: slli tp, x, 3; add tp, tp, gp.
+def r6a1 : RSt -> Nat -> RSt := fun (t : RSt) (X : Nat) => rsset t four (wr (ofNat (mul (rsrd t X) (r6p three))))
+def r6a2 : RSt -> Nat -> RSt := fun (t : RSt) (X : Nat) => rsset (r6a1 t X) four (wr (ofNat (add (rsrd (r6a1 t X) four) (rsrd (r6a1 t X) three))))
+theorem addr_lt (gp N R : Nat) (room : Le (add gp (mul eight N)) r6W) (h : Lt R N) : Lt (add gp (mul eight R)) r6W :=
+  le_trans (succ (add gp (mul eight R))) (add gp (mul eight N)) r6W
+    (add_le_add_l (succ (mul eight R)) (mul eight N) gp
+      (le_trans (succ (mul eight R)) (mul eight (succ R)) (mul eight N) (le_add_r (mul eight R) seven)
+        (rw_le (mul (succ R) eight) (mul N eight) (mul eight (succ R)) (mul eight N) (mul_comm eight (succ R)) (mul_comm eight N) (mul_le_mul_r eight (succ R) N h))))
+    room
+theorem r6nz3 : Same (isZero three) no := fun (P : Bit -> Prop) (p : P no) => p
+theorem addr_eq (gp N ra : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (ha : Le ra r6n26) (hs : Lt (sregs s ra) N) :
+    Eq Nat (rsrd (r6a2 t (add five ra)) four) (add gp (mul eight (sregs s ra))) :=
+  let R := sregs s ra;
+  let X := add five ra;
+  let t1 := r6a1 t X;
+  have hl : Lt (add gp (mul eight R)) r6W := addr_lt gp N R (rel_room gp N s t hR) hs;
+  have h8 : Lt (mul eight R) r6W := le_trans (succ (mul eight R)) (succ (add gp (mul eight R))) r6W (le_add_l gp (mul eight R)) hl;
+  have e8 : Eq Nat (rsrd t1 four) (mul eight R) :=
+    @eq_trans Nat (rsrd t1 four) (wr (ofNat (mul (rsrd t X) (r6p three)))) (mul eight R) (set_rd_self t four (wr (ofNat (mul (rsrd t X) (r6p three)))) r6nz4)
+      (@eq_trans Nat (wr (ofNat (mul (rsrd t X) (r6p three)))) (wr (ofNat (mul eight R))) (mul eight R)
+        (@eq_congr Nat Nat (mul (rsrd t X) eight) (mul eight R) (fun (z : Nat) => wr (ofNat z))
+          (@eq_trans Nat (mul (rsrd t X) eight) (mul R eight) (mul eight R) (@eq_congr Nat Nat (rsrd t X) R (fun (z : Nat) => mul z eight) (rel_rd gp N s t hR ra ha))
+            (mul_comm eight R)))
+        (wr_nat (mul eight R) h8));
+  have eg : Eq Nat (rsrd t1 three) gp :=
+    @eq_trans Nat (rsrd t1 three) (rsrd t three) gp (rd_miss t four (wr (ofNat (mul (rsrd t X) (r6p three)))) three r6nz3 (fun (P : Bit -> Prop) (p : P no) => p))
+      (@eq_trans Nat (rsrd t three) (rsx t three) gp (rd_nz t three r6nz3) (rel_gpx gp N s t hR));
+  @eq_trans Nat (rsrd (r6a2 t X) four) (wr (ofNat (add (rsrd t1 four) (rsrd t1 three)))) (add gp (mul eight R))
+    (set_rd_self t1 four (wr (ofNat (add (rsrd t1 four) (rsrd t1 three)))) r6nz4)
+    (@eq_trans Nat (wr (ofNat (add (rsrd t1 four) (rsrd t1 three)))) (wr (ofNat (add gp (mul eight R)))) (add gp (mul eight R))
+      (@eq_congr Nat Nat (add (rsrd t1 four) (rsrd t1 three)) (add gp (mul eight R)) (fun (z : Nat) => wr (ofNat z))
+        (@eq_trans Nat (add (rsrd t1 four) (rsrd t1 three)) (add (mul eight R) gp) (add gp (mul eight R))
+          (r6cong2 add (rsrd t1 four) (mul eight R) (rsrd t1 three) gp e8 eg) (add_comm (mul eight R) gp)))
+      (wr_nat (add gp (mul eight R)) hl))
+theorem a2_x (t : RSt) (X q : Nat) (hq : Same (beq four q) no) : Eq Nat (rsx (r6a2 t X) q) (rsx t q) :=
+  @eq_trans Nat (rsx (r6a2 t X) q) (rsx (r6a1 t X) q) (rsx t q) (x_miss (r6a1 t X) four (wr (ofNat (add (rsrd (r6a1 t X) four) (rsrd (r6a1 t X) three)))) q r6nz4 hq)
+    (x_miss t four (wr (ofNat (mul (rsrd t X) (r6p three)))) q r6nz4 hq)
+theorem a2_m (t : RSt) (X : Nat) : Eq (Nat -> Nat) (rsm (r6a2 t X)) (rsm t) :=
+  @eq_trans (Nat -> Nat) (rsm (r6a2 t X)) (rsm (r6a1 t X)) (rsm t) (set_mem (r6a1 t X) four (wr (ofNat (add (rsrd (r6a1 t X) four) (rsrd (r6a1 t X) three)))))
+    (set_mem t four (wr (ofNat (mul (rsrd t X) (r6p three)))))
+theorem a2_rd (t : RSt) (X r : Nat) : Eq Nat (rsrd (r6a2 t X) (add five r)) (rsrd t (add five r)) :=
+  @eq_trans Nat (rsrd (r6a2 t X) (add five r)) (rsrd (r6a1 t X) (add five r)) (rsrd t (add five r))
+    (rd_miss (r6a1 t X) four (wr (ofNat (add (rsrd (r6a1 t X) four) (rsrd (r6a1 t X) three)))) (add five r) (r6_home_nz r) (eqb_same (beq four (add five r)) no (home_ne4r r)))
+    (rd_miss t four (wr (ofNat (mul (rsrd t X) (r6p three)))) (add five r) (r6_home_nz r) (eqb_same (beq four (add five r)) no (home_ne4r r)))
+
+# ---------------------------------------------------------------------------
+# ld.
+theorem r6ex_ld (t : RSt) (X D : Nat) : Eq RSt (execL (r6FLd X D) t) (rsset (r6a2 t X) D (rsm (r6a2 t X) (rsrd (r6a2 t X) four))) :=
+  eq_refl (rsset (r6a2 t X) D (rsm (r6a2 t X) (rsrd (r6a2 t X) four)))
+theorem ld_core (gp N rd ra : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (hr : Le rd r6n26) (ha : Le ra r6n26) (hs : Lt (sregs s ra) N) :
+    Rel gp N (msetR s rd (smem s (sregs s ra))) (rsset (r6a2 t (add five ra)) (add five rd) (rsm (r6a2 t (add five ra)) (rsrd (r6a2 t (add five ra)) four))) :=
+  let R := sregs s ra;
+  let V := smem s R;
+  let D := add five rd;
+  let a2 := r6a2 t (add five ra);
+  let VAL := rsm a2 (rsrd a2 four);
+  have eVAL : Eq Nat VAL V :=
+    @eq_trans Nat VAL (rsm t (rsrd a2 four)) V (@eq_congr (Nat -> Nat) Nat (rsm a2) (rsm t) (fun (f : Nat -> Nat) => f (rsrd a2 four)) (a2_m t (add five ra)))
+      (@eq_trans Nat (rsm t (rsrd a2 four)) (rsm t (add gp (mul eight R))) V
+        (@eq_congr Nat Nat (rsrd a2 four) (add gp (mul eight R)) (rsm t) (addr_eq gp N ra s t hR ha hs)) (rel_mem gp N s t hR R hs));
+  have hm : Eq (Nat -> Nat) (rsm (rsset a2 D VAL)) (rsm (rsset t D V)) :=
+    @eq_trans (Nat -> Nat) (rsm (rsset a2 D VAL)) (rsm a2) (rsm (rsset t D V)) (set_mem a2 D VAL)
+      (@eq_trans (Nat -> Nat) (rsm a2) (rsm t) (rsm (rsset t D V)) (a2_m t (add five ra)) (@eq_symm (Nat -> Nat) (rsm (rsset t D V)) (rsm t) (set_mem t D V)));
+  have hx : AgreeX (rsset a2 D VAL) (rsset t D V) := fun (q : Nat) (hq : Same (beq q four) no) =>
+    @eq_trans Nat (rsx (rsset a2 D VAL) q) (pick Nat (beq D q) VAL (rsx a2 q)) (rsx (rsset t D V) q) (set_x a2 D VAL q (r6_home_nz rd))
+    (@eq_trans Nat (pick Nat (beq D q) VAL (rsx a2 q)) (pick Nat (beq D q) VAL (rsx t q)) (rsx (rsset t D V) q)
+      (@eq_congr Nat Nat (rsx a2 q) (rsx t q) (fun (z : Nat) => pick Nat (beq D q) VAL z) (a2_x t (add five ra) q (r6ne4 q hq)))
+      (@eq_trans Nat (pick Nat (beq D q) VAL (rsx t q)) (pick Nat (beq D q) V (rsx t q)) (rsx (rsset t D V) q)
+        (bit_split (beq D q) (fun (c : Bit) => Eq Nat (pick Nat c VAL (rsx t q)) (pick Nat c V (rsx t q)))
+          (fun (h : Holds (beq D q)) => eVAL) (fun (h : Same (beq D q) no) => eq_refl (rsx t q)))
+        (@eq_symm Nat (rsx (rsset t D V) q) (pick Nat (beq D q) V (rsx t q)) (set_x t D V q (r6_home_nz rd)))));
+  rel_congr gp N (msetR s rd V) (rsset t D V) (rsset a2 D VAL) (rel_set gp N s t hR rd V hr (rel_mword gp N s t hR R hs)) hx hm
+theorem allseq3 (i j k : RI) (hi : Holds (isSeq i)) (hj : Holds (isSeq j)) (hk : Holds (isSeq k)) : AllSeq (r6cons i (r6cons j (r61 k))) :=
+  @and_intro (Holds (isSeq i)) (AllSeq (r6cons j (r61 k))) hi (@and_intro (Holds (isSeq j)) (AllSeq (r61 k)) hj (allseq_one k hk))
+theorem sim_ld (gp N rd ra : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (ld rd ra)) (rlok L)) (hR : Rel gp N s t)
+    (hs : Lt (sregs s ra) N) : SimB gp N (ld rd ra) L s t :=
+  lowerB_ld rd ra L hL (SimB gp N (ld rd ra) L s t)
+    (fun (ha : Le ra r6n26) (h2 : And (Le rd r6n26) (Eq R6L L (r6FLd (add five ra) (add five rd)))) =>
+      h2 (SimB gp N (ld rd ra) L s t) (fun (hr : Le rd r6n26) (eL : Eq R6L L (r6FLd (add five ra) (add five rd))) =>
+        simb_L gp N (ld rd ra) L (r6FLd (add five ra) (add five rd)) s t (@eq_symm R6L L (r6FLd (add five ra) (add five rd)) eL)
+          (@and_intro (Rel gp N (execB (ld rd ra) s) (execL (r6FLd (add five ra) (add five rd)) t)) (AllSeq (r6FLd (add five ra) (add five rd)))
+            (rel_eqT gp N (msetR s rd (smem s (sregs s ra)))
+              (rsset (r6a2 t (add five ra)) (add five rd) (rsm (r6a2 t (add five ra)) (rsrd (r6a2 t (add five ra)) four))) (execL (r6FLd (add five ra) (add five rd)) t)
+              (@eq_symm RSt (execL (r6FLd (add five ra) (add five rd)) t) (rsset (r6a2 t (add five ra)) (add five rd) (rsm (r6a2 t (add five ra)) (rsrd (r6a2 t (add five ra)) four)))
+                (r6ex_ld t (add five ra) (add five rd)))
+              (ld_core gp N rd ra s t hR hr ha hs))
+            (allseq3 (rslli r6TP (add five ra) three) (radd r6TP r6TP r6GP) (rld (add five rd) r6TP) decide decide decide))))
+
+# ---------------------------------------------------------------------------
+# st.
+theorem beq_addr (g : Nat) : forall (x y : Nat), Eq Bit (beq (add x g) (add y g)) (beq x y) :=
+  natInd (fun (k : Nat) => forall (x y : Nat), Eq Bit (beq (add x k) (add y k)) (beq x y)) (fun (x y : Nat) => eq_refl (beq x y))
+    (fun (k : Nat) (ih : forall (x y : Nat), Eq Bit (beq (add x k) (add y k)) (beq x y)) (x y : Nat) => ih x y) g
+theorem beq_mul8 : forall (x y : Nat), Eq Bit (beq (mul eight x) (mul eight y)) (beq x y) :=
+  natInd (fun (x : Nat) => forall (y : Nat), Eq Bit (beq (mul eight x) (mul eight y)) (beq x y))
+    (fun (y : Nat) => nat_cases y (fun (z : Nat) => Eq Bit (beq (mul eight zero) (mul eight z)) (beq zero z)) (eq_refl yes) (fun (z : Nat) => eq_refl no))
+    (fun (x : Nat) (ih : forall (y : Nat), Eq Bit (beq (mul eight x) (mul eight y)) (beq x y)) (y : Nat) =>
+      nat_cases y (fun (z : Nat) => Eq Bit (beq (mul eight (succ x)) (mul eight z)) (beq (succ x) z)) (eq_refl no) (fun (z : Nat) => ih z))
+theorem beq_off (gp x y : Nat) : Eq Bit (beq (add gp (mul eight x)) (add gp (mul eight y))) (beq x y) :=
+  @eq_trans Bit (beq (add gp (mul eight x)) (add gp (mul eight y))) (beq (mul eight x) (mul eight y)) (beq x y)
+    (@eq_subst Nat (add (mul eight x) gp) (add gp (mul eight x)) (fun (z : Nat) => Eq Bit (beq z (add gp (mul eight y))) (beq (mul eight x) (mul eight y)))
+      (add_comm (mul eight x) gp)
+      (@eq_subst Nat (add (mul eight y) gp) (add gp (mul eight y)) (fun (z : Nat) => Eq Bit (beq (add (mul eight x) gp) z) (beq (mul eight x) (mul eight y)))
+        (add_comm (mul eight y) gp) (beq_addr gp (mul eight x) (mul eight y))))
+    (beq_mul8 x y)
+theorem upd_cong (m m2 : Nat -> Nat) (a a2 v v2 q : Nat) (em : Eq (Nat -> Nat) m m2) (ea : Eq Nat a a2) (ev : Eq Nat v v2) : Eq Nat (upd m a v q) (upd m2 a2 v2 q) :=
+  @eq_subst (Nat -> Nat) m m2 (fun (f : Nat -> Nat) => Eq Nat (upd m a v q) (upd f a2 v2 q)) em (r6cong2 (fun (x y : Nat) => upd m x y q) a a2 v v2 ea ev)
+theorem r6ex_st (t : RSt) (X S : Nat) : Eq RSt (execL (r6FSt X S) t) (rst (rsx (r6a2 t X)) (upd (rsm (r6a2 t X)) (rsrd (r6a2 t X) four) (rsrd (r6a2 t X) S))) :=
+  eq_refl (rst (rsx (r6a2 t X)) (upd (rsm (r6a2 t X)) (rsrd (r6a2 t X) four) (rsrd (r6a2 t X) S)))
+theorem st_core (gp N ra rs : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (ha : Le ra r6n26) (hb : Le rs r6n26) (hs : Lt (sregs s ra) N) :
+    Rel gp N (mst (sregs s) (upd (smem s) (sregs s ra) (sregs s rs)))
+      (rst (rsx (r6a2 t (add five ra))) (upd (rsm (r6a2 t (add five ra))) (rsrd (r6a2 t (add five ra)) four) (rsrd (r6a2 t (add five ra)) (add five rs)))) :=
+  let R := sregs s ra;
+  let V := sregs s rs;
+  let a2 := r6a2 t (add five ra);
+  let s2 := mst (sregs s) (upd (smem s) R V);
+  let t2 := rst (rsx a2) (upd (rsm a2) (rsrd a2 four) (rsrd a2 (add five rs)));
+  have eV : Eq Nat (rsrd a2 (add five rs)) V :=
+    @eq_trans Nat (rsrd a2 (add five rs)) (rsrd t (add five rs)) V (a2_rd t (add five ra) rs) (rel_rd gp N s t hR rs hb);
+  rel_mk gp N s2 t2
+    (@eq_trans Nat (rsx a2 three) (rsx t three) gp (a2_x t (add five ra) three (fun (P : Bit -> Prop) (p : P no) => p)) (rel_gpx gp N s t hR))
+    (fun (r : Nat) (hr : Le r r6n26) =>
+      @eq_trans Nat (rsx a2 (add five r)) (rsx t (add five r)) (sregs s r) (a2_x t (add five ra) (add five r) (eqb_same (beq four (add five r)) no (home_ne4r r)))
+        (rel_reg gp N s t hR r hr))
+    (rel_word gp N s t hR)
+    (fun (a0 : Nat) (h0 : Lt a0 N) =>
+      @eq_trans Nat (upd (rsm a2) (rsrd a2 four) (rsrd a2 (add five rs)) (add gp (mul eight a0))) (upd (rsm t) (add gp (mul eight R)) V (add gp (mul eight a0)))
+        (upd (smem s) R V a0)
+        (upd_cong (rsm a2) (rsm t) (rsrd a2 four) (add gp (mul eight R)) (rsrd a2 (add five rs)) V (add gp (mul eight a0))
+          (a2_m t (add five ra)) (addr_eq gp N ra s t hR ha hs) eV)
+        (@eq_subst Bit (beq R a0) (beq (add gp (mul eight R)) (add gp (mul eight a0)))
+          (fun (c : Bit) => Eq Nat (pick Nat c V (rsm t (add gp (mul eight a0)))) (pick Nat (beq R a0) V (smem s a0)))
+          (@eq_symm Bit (beq (add gp (mul eight R)) (add gp (mul eight a0))) (beq R a0) (beq_off gp R a0))
+          (bit_split (beq R a0) (fun (c : Bit) => Eq Nat (pick Nat c V (rsm t (add gp (mul eight a0)))) (pick Nat c V (smem s a0)))
+            (fun (h : Holds (beq R a0)) => eq_refl V) (fun (h : Same (beq R a0) no) => rel_mem gp N s t hR a0 h0))))
+    (fun (a0 : Nat) (h0 : Lt a0 N) =>
+      bit_split (beq R a0) (fun (c : Bit) => Lt (pick Nat c V (smem s a0)) r6W)
+        (fun (h : Holds (beq R a0)) => rel_word gp N s t hR rs hb) (fun (h : Same (beq R a0) no) => rel_mword gp N s t hR a0 h0))
+    (rel_room gp N s t hR)
+theorem sim_st (gp N ra rs : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (st ra rs)) (rlok L)) (hR : Rel gp N s t)
+    (hs : Lt (sregs s ra) N) : SimB gp N (st ra rs) L s t :=
+  lowerB_st ra rs L hL (SimB gp N (st ra rs) L s t)
+    (fun (ha : Le ra r6n26) (h2 : And (Le rs r6n26) (Eq R6L L (r6FSt (add five ra) (add five rs)))) =>
+      h2 (SimB gp N (st ra rs) L s t) (fun (hb : Le rs r6n26) (eL : Eq R6L L (r6FSt (add five ra) (add five rs))) =>
+        simb_L gp N (st ra rs) L (r6FSt (add five ra) (add five rs)) s t (@eq_symm R6L L (r6FSt (add five ra) (add five rs)) eL)
+          (@and_intro (Rel gp N (execB (st ra rs) s) (execL (r6FSt (add five ra) (add five rs)) t)) (AllSeq (r6FSt (add five ra) (add five rs)))
+            (rel_eqT gp N (mst (sregs s) (upd (smem s) (sregs s ra) (sregs s rs)))
+              (rst (rsx (r6a2 t (add five ra))) (upd (rsm (r6a2 t (add five ra))) (rsrd (r6a2 t (add five ra)) four) (rsrd (r6a2 t (add five ra)) (add five rs))))
+              (execL (r6FSt (add five ra) (add five rs)) t)
+              (@eq_symm RSt (execL (r6FSt (add five ra) (add five rs)) t)
+                (rst (rsx (r6a2 t (add five ra))) (upd (rsm (r6a2 t (add five ra))) (rsrd (r6a2 t (add five ra)) four) (rsrd (r6a2 t (add five ra)) (add five rs))))
+                (r6ex_st t (add five ra) (add five rs)))
+              (st_core gp N ra rs s t hR ha hb hs))
+            (allseq3 (rslli r6TP (add five ra) three) (radd r6TP r6TP r6GP) (rsd (add five rs) r6TP) decide decide decide))))
+
+# ---------------------------------------------------------------------------
+# sim_basic.
+def SimBM : Nat -> Nat -> Basic -> Prop := fun (gp N : Nat) (b : Basic) =>
+  forall (L : R6L) (s : MSt) (t : RSt), Eq RLR (lowerB b) (rlok L) -> Rel gp N s t -> Safe N (ib b) s -> SimB gp N b L s t
+theorem sim_basic (gp N : Nat) : forall (b : Basic), SimBM gp N b :=
+  basicInd (SimBM gp N)
+    (fun (rd n : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (li rd n)) (rlok L)) (hR : Rel gp N s t) (hs : Truth) => sim_li gp N rd n L s t hL hR)
+    (fun (rd a b : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (iadd rd a b)) (rlok L)) (hR : Rel gp N s t) (hs : Lt (add (sregs s a) (sregs s b)) r6W) =>
+      sim_add gp N rd a b L s t hL hR hs)
+    (fun (rd a b : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (isub rd a b)) (rlok L)) (hR : Rel gp N s t) (hs : Truth) => sim_sub gp N rd a b L s t hL hR)
+    (fun (rd ra : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (ld rd ra)) (rlok L)) (hR : Rel gp N s t) (hs : Lt (sregs s ra) N) => sim_ld gp N rd ra L s t hL hR hs)
+    (fun (ra rs : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (st ra rs)) (rlok L)) (hR : Rel gp N s t) (hs : Lt (sregs s ra) N) => sim_st gp N ra rs L s t hL hR hs)
+    (fun (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB fence) (rlok L)) (hR : Rel gp N s t) (hs : Truth) =>
+      simb_L gp N fence L (r61 rsfence) s t (@eq_symm R6L L (r61 rsfence) (lowerB_fence L hL))
+        (@and_intro (Rel gp N (execB fence s) (execL (r61 rsfence) t)) (AllSeq (r61 rsfence)) hR (allseq_one rsfence decide)))
+    (fun (k : SW) (rd ra : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (ldw k rd ra)) (rlok L)) (hR : Rel gp N s t) (hs : Truth) =>
+      lowerB_ldw k rd ra L (SimB gp N (ldw k rd ra) L s t) hL)
+    (fun (k : SW) (ra rs : Nat) (L : R6L) (s : MSt) (t : RSt) (hL : Eq RLR (lowerB (stw k ra rs)) (rlok L)) (hR : Rel gp N s t) (hs : Truth) =>
+      lowerB_stw k ra rs L (SimB gp N (stw k ra rs) L s t) hL)
+
+# Instances.
+theorem r6_ex_sim_add : SimB zero zero (iadd zero one two) (r61 (radd five six seven)) r6s0 r6tz :=
+  sim_basic zero zero (iadd zero one two) (r61 (radd five six seven)) r6s0 r6tz (eq_refl (rlok (r61 (radd five six seven)))) r6_ex_rel0 (r6p_pos r6n64)
+theorem r6_ex_sim_sub : SimB zero zero (isub one two three) (r6FSub six seven eight) r6s0 r6tz :=
+  sim_basic zero zero (isub one two three) (r6FSub six seven eight) r6s0 r6tz (eq_refl (rlok (r6FSub six seven eight))) r6_ex_rel0 r6tt
+theorem r6_ex_sim_fence : SimB zero zero fence (r61 rsfence) r6s0 r6tz :=
+  sim_basic zero zero fence (r61 rsfence) r6s0 r6tz (eq_refl (rlok (r61 rsfence))) r6_ex_rel0 r6tt
+theorem r6_ex_landfull : Eq Nat (landF four five (mask three)) five := land_full four five three decide decide
