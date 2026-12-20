@@ -1,0 +1,505 @@
+import KPipeFifo
+import NatKReady
+
+# Port of FormLang/Sys/KWake.lean (legacy Lean): serialized IPC for one
+# designated reader. Lean's Channel structure is unpacked into parameters
+# n (tasks), rd (reader), b (pipe base), cp (capacity) plus the two
+# structure fields as hypotheses hv : rd < n and hs : TT + 8*n <= b.
+# Lean 4*n is Form mul n four (kw4 n). KPipe.Ring is KRing, Kernel.Ring is
+# TenantTable's Ring, KReady.* is NatKReady's kr*/Kr* names.
+# Lean Trace (inductive) is KwTrace, the least predicate closed under the
+# three complete calls. Lean's #guard sample is kw_sample (by decide).
+# Nothing OPEN: every Lean theorem is ported with the same statement.
+
+def kw4 : Nat -> Nat := fun (n : Nat) => mul n four
+def kwAddr : Nat -> Nat -> Nat := fun (n rd : Nat) => add (rec rd) (kw4 n)
+def kwMark : Nat -> Nat -> Nat -> Stmt := fun (n rd v : Nat) =>
+  sseq (sseq (sbasic (li kp16 (kwAddr n rd))) (sbasic (li kp17 v))) (sbasic (st kp16 kp17))
+def kwSend : Nat -> Nat -> Stmt := fun (n rd : Nat) => sseq kpSend (sifz three sskip (kwMark n rd one))
+def kwReceive : Nat -> Nat -> Stmt := fun (n rd : Nat) => sseq kpReceive (sifz three (kwMark n rd zero) sskip)
+
+def KwRan : Stmt -> MSt -> MSt -> Prop := fun (p : Stmt) (s t : MSt) =>
+  Ex Cost (fun (c : Cost) => And (Eval p s t c) (Steps (compile p) (ofNat zero) s (ofNat (ilen (compile p))) t c))
+theorem kw_ran (p : Stmt) (s t : MSt) (c : Cost) (e : Eval p s t c) : KwRan p s t :=
+  ex_intro (fun (c : Cost) => And (Eval p s t c) (Steps (compile p) (ofNat zero) s (ofNat (ilen (compile p))) t c)) c
+    (@and_intro (Eval p s t c) (Steps (compile p) (ofNat zero) s (ofNat (ilen (compile p))) t c) e (compile_run e))
+
+def KwArgs : Nat -> Nat -> MSt -> Prop := fun (b cp : Nat) (s : MSt) => And (Eq Nat (sregs s zero) b) (Eq Nat (sregs s one) cp)
+
+# Lean Safe (Church-encoded four-field structure).
+def KwCur : Nat -> (Nat -> Nat) -> Prop := fun (n : Nat) (m : Nat -> Nat) => Ex Nat (fun (i : Nat) => And (Lt i n) (Eq Nat (m CUR) (rec i)))
+def KwSafe : Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> NL -> Prop := fun (n rd b cp : Nat) (m : Nat -> Nat) (xs : NL) =>
+  forall (R : Prop), (Ex Nat (fun (h : Nat) => KRing m b cp h xs) -> Ring n m -> KwCur n m ->
+    (Not (Eq NL xs lnil) -> Not (Eq Nat (m (kwAddr n rd)) zero)) -> R) -> R
+theorem kw_safe_intro (n rd b cp : Nat) (m : Nat -> Nat) (xs : NL) (f : Ex Nat (fun (h : Nat) => KRing m b cp h xs)) (l : Ring n m) (c : KwCur n m)
+    (w : Not (Eq NL xs lnil) -> Not (Eq Nat (m (kwAddr n rd)) zero)) : KwSafe n rd b cp m xs :=
+  fun (R : Prop) (k : Ex Nat (fun (h : Nat) => KRing m b cp h xs) -> Ring n m -> KwCur n m ->
+    (Not (Eq NL xs lnil) -> Not (Eq Nat (m (kwAddr n rd)) zero)) -> R) => k f l c w
+
+# Lean Frame: below the pipe only the designated flag can change.
+def KwFrame : Nat -> Nat -> Nat -> Nat -> MSt -> MSt -> Prop := fun (n rd b cp : Nat) (s t : MSt) =>
+  forall (j : Nat), Or (Lt j b) (Le (add (add b three) cp) j) -> Not (Eq Nat j (kwAddr n rd)) -> Eq Nat (smem t j) (smem s j)
+
+# ---------------------------------------------------------------------------
+# Lean layout.
+theorem kw_mul_add (m p : Nat) : forall (q : Nat), Eq Nat (mul m (add p q)) (add (mul m p) (mul m q)) :=
+  natInd (fun (q : Nat) => Eq Nat (mul m (add p q)) (add (mul m p) (mul m q))) (eq_refl (mul m p))
+    (fun (q : Nat) (ih : Eq Nat (mul m (add p q)) (add (mul m p) (mul m q))) =>
+      @eq_trans Nat (add (mul m (add p q)) m) (add (add (mul m p) (mul m q)) m) (add (mul m p) (add (mul m q) m))
+        (@eq_congr Nat Nat (mul m (add p q)) (add (mul m p) (mul m q)) (fun (z : Nat) => add z m) ih) (add_assoc (mul m p) (mul m q) m))
+# 4 (i+1) <= 4 n when i < n, in the shape 4 i + 4.
+theorem kw_m4 (i n : Nat) (h : Lt i n) : Le (add (mul i four) four) (mul n four) :=
+  rw_le (mul (succ i) four) (mul n four) (add (mul i four) four) (mul n four)
+    (@eq_trans Nat (mul (succ i) four) (mul four (succ i)) (add (mul i four) four) (mul_comm four (succ i))
+      (@eq_congr Nat Nat (mul four i) (mul i four) (fun (z : Nat) => add z four) (@eq_symm Nat (mul i four) (mul four i) (mul_comm four i))))
+    (eq_refl (mul n four)) (mul_le_mul_r four (succ i) n h)
+theorem kw_cur_addr (n rd : Nat) : Lt CUR (kwAddr n rd) :=
+  le_trans (succ CUR) TT (kwAddr n rd) kr_cur_tt (le_trans TT (rec rd) (kwAddr n rd) (le_add_r TT (mul rd four)) (le_add_r (rec rd) (kw4 n)))
+theorem kw_addr_b (n rd b : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) : Lt (kwAddr n rd) b :=
+  le_trans (succ (kwAddr n rd)) (add TT (mul n eight)) b
+    (rw_le (add (succ (rec rd)) (kw4 n)) (add TT (mul n eight)) (succ (kwAddr n rd)) (add TT (mul n eight)) (succ_add (kw4 n) (rec rd)) (eq_refl (add TT (mul n eight)))
+      (le_trans (add (succ (rec rd)) (kw4 n)) (add (add TT (add (mul rd four) four)) (mul n four)) (add TT (mul n eight))
+        (add_le_add_r (succ (rec rd)) (add TT (add (mul rd four) four))
+          (rw_le (succ (rec rd)) (add (rec rd) four) (succ (rec rd)) (add TT (add (mul rd four) four)) (eq_refl (succ (rec rd))) (add_assoc TT (mul rd four) four) (le_add_r (rec rd) three))
+          (mul n four))
+        (rw_le (add (add TT (add (mul rd four) four)) (mul n four)) (add (add TT (mul n four)) (mul n four)) (add (add TT (add (mul rd four) four)) (mul n four)) (add TT (mul n eight))
+          (eq_refl (add (add TT (add (mul rd four) four)) (mul n four)))
+          (@eq_trans Nat (add (add TT (mul n four)) (mul n four)) (add TT (add (mul n four) (mul n four))) (add TT (mul n eight)) (add_assoc TT (mul n four) (mul n four))
+            (@eq_congr Nat Nat (add (mul n four) (mul n four)) (mul n eight) (add TT) (@eq_symm Nat (mul n eight) (add (mul n four) (mul n four)) (kw_mul_add n four four))))
+          (add_le_add_r (add TT (add (mul rd four) four)) (add TT (mul n four)) (add_le_add_l (add (mul rd four) four) (mul n four) TT (kw_m4 rd n hv)) (mul n four)))))
+    hs
+theorem kw_rec3 (n rd i : Nat) (hi : Lt i n) : Lt (add (rec i) three) (kwAddr n rd) :=
+  rw_le (add (rec i) four) (add TT (add (mul rd four) (mul n four))) (add (rec i) four) (kwAddr n rd) (eq_refl (add (rec i) four))
+    (@eq_symm Nat (kwAddr n rd) (add TT (add (mul rd four) (mul n four))) (add_assoc TT (mul rd four) (mul n four)))
+    (rw_le (add TT (add (mul i four) four)) (add TT (add (mul rd four) (mul n four))) (add (rec i) four) (add TT (add (mul rd four) (mul n four)))
+      (@eq_symm Nat (add (rec i) four) (add TT (add (mul i four) four)) (add_assoc TT (mul i four) four)) (eq_refl (add TT (add (mul rd four) (mul n four))))
+      (add_le_add_l (add (mul i four) four) (add (mul rd four) (mul n four)) TT
+        (le_trans (add (mul i four) four) (mul n four) (add (mul rd four) (mul n four)) (kw_m4 i n hi) (le_add_l (mul rd four) (mul n four)))))
+
+# KRing depends only on words at or above the base.
+def KwAbove : (Nat -> Nat) -> (Nat -> Nat) -> Nat -> Prop := fun (m2 m : Nat -> Nat) (b : Nat) => forall (j : Nat), Le b j -> Eq Nat (m2 j) (m j)
+theorem kw_kring_frame (m m2 : Nat -> Nat) (b cp h : Nat) (xs : NL) (fr : KwAbove m2 m b) (r : KRing m b cp h xs) : KRing m2 b cp h xs :=
+  r (KRing m2 b cp h xs)
+   (fun (f1 : Lt h cp) (f2 : Le (kpLen xs) cp) (f3 : Eq Nat (m b) (kpLen xs)) (f4 : Eq Nat (m (add b one)) h)
+        (f5 : Eq Nat (m (add b two)) (kpPos cp h (kpLen xs))) (f6 : forall (k : Nat), Lt k (kpLen xs) -> Eq Nat (m (add (add b three) (kpPos cp h k))) (lget xs k)) =>
+    kp_ring_intro m2 b cp h xs f1 f2
+      (@eq_trans Nat (m2 b) (m b) (kpLen xs) (fr b (le_refl b)) f3)
+      (@eq_trans Nat (m2 (add b one)) (m (add b one)) h (fr (add b one) (le_add_r b one)) f4)
+      (@eq_trans Nat (m2 (add b two)) (m (add b two)) (kpPos cp h (kpLen xs)) (fr (add b two) (le_add_r b two)) f5)
+      (fun (k : Nat) (hk : Lt k (kpLen xs)) =>
+        @eq_trans Nat (m2 (add (add b three) (kpPos cp h k))) (m (add (add b three) (kpPos cp h k))) (lget xs k)
+          (fr (add (add b three) (kpPos cp h k)) (le_trans b (add b three) (add (add b three) (kpPos cp h k)) (le_add_r b three) (le_add_r (add b three) (kpPos cp h k))))
+          (f6 k hk)))
+
+# Lean preserve.
+def KwSame : Nat -> Nat -> MSt -> MSt -> Prop := fun (n rd : Nat) (t u : MSt) => forall (j : Nat), Not (Eq Nat j (kwAddr n rd)) -> Eq Nat (smem t j) (smem u j)
+theorem kw_preserve (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s t u : MSt) (xs ys : NL) (h : Nat)
+    (inv : KwSafe n rd b cp (smem s) xs) (fifo : KRing (smem u) b cp h ys) (iso : Isolated s u b cp) (same : KwSame n rd t u)
+    (awake : Not (Eq NL ys lnil) -> Not (Eq Nat (smem t (kwAddr n rd)) zero)) : And (KwSafe n rd b cp (smem t) ys) (KwFrame n rd b cp s t) :=
+  inv (And (KwSafe n rd b cp (smem t) ys) (KwFrame n rd b cp s t))
+   (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing (smem s) b cp h0 xs)) (links : Ring n (smem s)) (cur : KwCur n (smem s))
+        (w0 : Not (Eq NL xs lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero)) =>
+    have fr : KwFrame n rd b cp s t := fun (j : Nat) (hj : Or (Lt j b) (Le (add (add b three) cp) j)) (ne : Not (Eq Nat j (kwAddr n rd))) =>
+      @eq_trans Nat (smem t j) (smem u j) (smem s j) (same j ne) (iso j hj);
+    @and_intro (KwSafe n rd b cp (smem t) ys) (KwFrame n rd b cp s t)
+      (kw_safe_intro n rd b cp (smem t) ys
+        (ex_intro (fun (h0 : Nat) => KRing (smem t) b cp h0 ys) h
+          (kw_kring_frame (smem u) (smem t) b cp h ys
+            (fun (j : Nat) (hj : Le b j) => same j (kp_ngt j (kwAddr n rd) (le_trans (succ (kwAddr n rd)) b j (kw_addr_b n rd b hv hs) hj))) fifo))
+        (fun (i : Nat) (hi : Lt i n) =>
+          @eq_trans Nat (smem t (add (rec i) three)) (smem s (add (rec i) three)) (rec (natMod (succ i) n))
+            (fr (add (rec i) three) (@or_inl (Lt (add (rec i) three) b) (Le (add (add b three) cp) (add (rec i) three))
+                (le_trans (succ (add (rec i) three)) (kwAddr n rd) b (kw_rec3 n rd i hi) (lt_le (kwAddr n rd) b (kw_addr_b n rd b hv hs))))
+              (kp_nlt (add (rec i) three) (kwAddr n rd) (kw_rec3 n rd i hi)))
+            (links i hi))
+        (cur (KwCur n (smem t)) (fun (i : Nat) (c : And (Lt i n) (Eq Nat (smem s CUR) (rec i))) =>
+          ex_intro (fun (i2 : Nat) => And (Lt i2 n) (Eq Nat (smem t CUR) (rec i2))) i
+            (@and_intro (Lt i n) (Eq Nat (smem t CUR) (rec i)) (@and_left (Lt i n) (Eq Nat (smem s CUR) (rec i)) c)
+              (@eq_trans Nat (smem t CUR) (smem s CUR) (rec i)
+                (fr CUR (@or_inl (Lt CUR b) (Le (add (add b three) cp) CUR) (le_trans (succ CUR) (kwAddr n rd) b (kw_cur_addr n rd) (lt_le (kwAddr n rd) b (kw_addr_b n rd b hv hs))))
+                  (kp_nlt CUR (kwAddr n rd) (kw_cur_addr n rd)))
+                (@and_right (Lt i n) (Eq Nat (smem s CUR) (rec i)) c)))))
+        awake)
+      fr)
+
+# ---------------------------------------------------------------------------
+# Small helpers.
+theorem kw_rr (P : Nat -> Nat -> Prop) (s : MSt) (b cp : Nat) (a : KwArgs b cp s) (h : P b cp) : P (sregs s zero) (sregs s one) :=
+  @eq_subst Nat b (sregs s zero) (fun (z : Nat) => P z (sregs s one)) (@eq_symm Nat (sregs s zero) b (@and_left (Eq Nat (sregs s zero) b) (Eq Nat (sregs s one) cp) a))
+    (@eq_subst Nat cp (sregs s one) (fun (z : Nat) => P b z) (@eq_symm Nat (sregs s one) cp (@and_right (Eq Nat (sregs s zero) b) (Eq Nat (sregs s one) cp) a)) h)
+theorem kw_rb (P : Nat -> Nat -> Prop) (s : MSt) (b cp : Nat) (a : KwArgs b cp s) (h : P (sregs s zero) (sregs s one)) : P b cp :=
+  @eq_subst Nat (sregs s zero) b (fun (z : Nat) => P z cp) (@and_left (Eq Nat (sregs s zero) b) (Eq Nat (sregs s one) cp) a)
+    (@eq_subst Nat (sregs s one) cp (fun (z : Nat) => P (sregs s zero) z) (@and_right (Eq Nat (sregs s zero) b) (Eq Nat (sregs s one) cp) a) h)
+theorem kw_one_nz (e : Eq Nat one zero) : Falsity := not_succ_le_zero zero Falsity (@eq_subst Nat one zero (fun (z : Nat) => Le one z) e (le_refl one))
+def kwIsNil : NL -> Bit := nlRec (fun (l : NL) => Bit) yes (fun (h : Nat) (t : NL) (r : Bit) => no)
+theorem kw_cons_ne (x : Nat) (xs : NL) (e : Eq NL (lcons x xs) lnil) : Falsity :=
+  bit_no_not no (fun (P : Bit -> Prop) (p : P no) => p)
+    (@eq_subst NL lnil (lcons x xs) (fun (l : NL) => Holds (kwIsNil l)) (@eq_symm NL (lcons x xs) lnil e) (fun (P : Bit -> Prop) (p : P yes) => p)) Falsity
+def kwMarked : Nat -> Nat -> Nat -> MSt -> MSt := fun (n rd v : Nat) (u : MSt) => srun (kwMark n rd v) u
+theorem kw_marked_same (n rd v : Nat) (u : MSt) : KwSame n rd (kwMarked n rd v u) u :=
+  fun (j : Nat) (ne : Not (Eq Nat j (kwAddr n rd))) => kp_upd_ne (smem u) (kwAddr n rd) v j (fun (e : Eq Nat (kwAddr n rd) j) => ne (@eq_symm Nat (kwAddr n rd) j e))
+
+# Lean enqueue: a successful send publishes readiness.
+def KwEnq : Nat -> Nat -> Nat -> Nat -> MSt -> NL -> MSt -> Prop := fun (n rd b cp : Nat) (s : MSt) (xs : NL) (t : MSt) =>
+  And (KwRan (kwSend n rd) s t) (And (Eq Nat (sregs t three) one) (And (Eq Nat (smem t (kwAddr n rd)) one)
+    (And (KwSafe n rd b cp (smem t) (kpSnoc xs (sregs s two))) (KwFrame n rd b cp s t))))
+theorem kw_enqueue (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s : MSt) (xs : NL)
+    (a : KwArgs b cp s) (inv : KwSafe n rd b cp (smem s) xs) (space : Lt (kpLen xs) cp) : Ex MSt (KwEnq n rd b cp s xs) :=
+  inv (Ex MSt (KwEnq n rd b cp s xs))
+   (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing (smem s) b cp h0 xs)) (links : Ring n (smem s)) (cur : KwCur n (smem s))
+        (w0 : Not (Eq NL xs lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero)) =>
+    f0 (Ex MSt (KwEnq n rd b cp s xs)) (fun (h : Nat) (r : KRing (smem s) b cp h xs) =>
+     kp_send_fifo s h xs (kw_rr (fun (x y : Nat) => KRing (smem s) x y h xs) s b cp a r) (kw_rr (fun (x y : Nat) => Lt (kpLen xs) y) s b cp a space)
+      (Ex MSt (KwEnq n rd b cp s xs))
+      (fun (u : MSt) (ok : KSendFifo s h xs u) =>
+       ok (Ex MSt (KwEnq n rd b cp s xs)) (fun (ev : Eval kpSend s u (kpOkCost yes (kC s) (kTi s))) (o2 : And (Eq Nat (sregs u three) one) (And (Eq Nat (sregs u zero) (kA s)) (And (Eq Nat (sregs u one) (kC s))
+                    (And (KRing (smem u) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s u (kA s) (kC s)))))) =>
+        o2 (Ex MSt (KwEnq n rd b cp s xs)) (fun (h3 : Eq Nat (sregs u three) one) (o3 : And (Eq Nat (sregs u zero) (kA s)) (And (Eq Nat (sregs u one) (kC s))
+                    (And (KRing (smem u) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s u (kA s) (kC s))))) =>
+         o3 (Ex MSt (KwEnq n rd b cp s xs)) (fun (h0 : Eq Nat (sregs u zero) (kA s)) (o4 : And (Eq Nat (sregs u one) (kC s))
+                    (And (KRing (smem u) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s u (kA s) (kC s)))) =>
+          o4 (Ex MSt (KwEnq n rd b cp s xs)) (fun (h1 : Eq Nat (sregs u one) (kC s)) (o5 : And (KRing (smem u) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (Isolated s u (kA s) (kC s))) =>
+           o5 (Ex MSt (KwEnq n rd b cp s xs)) (fun (fifo : KRing (smem u) (kA s) (kC s) h (kpSnoc xs (sregs s two))) (iso : Isolated s u (kA s) (kC s)) =>
+            have set : Eq Nat (smem (kwMarked n rd one u) (kwAddr n rd)) one := kp_upd_eq (smem u) (kwAddr n rd) one;
+            have pr : And (KwSafe n rd b cp (smem (kwMarked n rd one u)) (kpSnoc xs (sregs s two))) (KwFrame n rd b cp s (kwMarked n rd one u)) :=
+              kw_preserve n rd b cp hv hs s (kwMarked n rd one u) u xs (kpSnoc xs (sregs s two)) h inv
+                (kw_rb (fun (x y : Nat) => KRing (smem u) x y h (kpSnoc xs (sregs s two))) s b cp a fifo)
+                (kw_rb (fun (x y : Nat) => Isolated s u x y) s b cp a iso)
+                (kw_marked_same n rd one u)
+                (fun (ne : Not (Eq NL (kpSnoc xs (sregs s two)) lnil)) (e : Eq Nat (smem (kwMarked n rd one u) (kwAddr n rd)) zero) =>
+                  kw_one_nz (@eq_trans Nat one (smem (kwMarked n rd one u) (kwAddr n rd)) zero (@eq_symm Nat (smem (kwMarked n rd one u) (kwAddr n rd)) one set) e));
+            ex_intro (KwEnq n rd b cp s xs) (kwMarked n rd one u)
+              (@and_intro (KwRan (kwSend n rd) s (kwMarked n rd one u)) (And (Eq Nat (sregs (kwMarked n rd one u) three) one) (And (Eq Nat (smem (kwMarked n rd one u) (kwAddr n rd)) one)
+                    (And (KwSafe n rd b cp (smem (kwMarked n rd one u)) (kpSnoc xs (sregs s two))) (KwFrame n rd b cp s (kwMarked n rd one u)))))
+                (kw_ran (kwSend n rd) s (kwMarked n rd one u) (costAdd (kpOkCost yes (kC s) (kTi s)) (costAdd (costAdd brC (scost (kwMark n rd one))) brC))
+                  (@eval_seq kpSend (sifz three sskip (kwMark n rd one)) s u (kwMarked n rd one u) (kpOkCost yes (kC s) (kTi s)) (costAdd (costAdd brC (scost (kwMark n rd one))) brC) ev
+                    (@eval_ifz_nz three sskip (kwMark n rd one) u (kwMarked n rd one u) (scost (kwMark n rd one))
+                      (fun (e : Eq Nat (sregs u three) zero) => kw_one_nz (@eq_trans Nat one (sregs u three) zero (@eq_symm Nat (sregs u three) one h3) e))
+                      (straight_eval (kwMark n rd one) (eq_refl yes) u))))
+                (@and_intro (Eq Nat (sregs (kwMarked n rd one u) three) one) (And (Eq Nat (smem (kwMarked n rd one u) (kwAddr n rd)) one)
+                    (And (KwSafe n rd b cp (smem (kwMarked n rd one u)) (kpSnoc xs (sregs s two))) (KwFrame n rd b cp s (kwMarked n rd one u)))) h3
+                  (@and_intro (Eq Nat (smem (kwMarked n rd one u) (kwAddr n rd)) one) (And (KwSafe n rd b cp (smem (kwMarked n rd one u)) (kpSnoc xs (sregs s two))) (KwFrame n rd b cp s (kwMarked n rd one u))) set pr)))))))))))
+
+# Lean full: full sends cannot spuriously change any flag.
+def KwFull : Nat -> Nat -> MSt -> MSt -> Prop := fun (n rd : Nat) (s t : MSt) =>
+  And (KwRan (kwSend n rd) s t) (And (Eq Nat (sregs t three) zero) (Eq (Nat -> Nat) (smem t) (smem s)))
+theorem kw_full (n rd b cp : Nat) (s : MSt) (xs : NL) (a : KwArgs b cp s) (inv : KwSafe n rd b cp (smem s) xs) (no : Le cp (kpLen xs)) : Ex MSt (KwFull n rd s) :=
+  inv (Ex MSt (KwFull n rd s))
+   (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing (smem s) b cp h0 xs)) (links : Ring n (smem s)) (cur : KwCur n (smem s))
+        (w0 : Not (Eq NL xs lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero)) =>
+    f0 (Ex MSt (KwFull n rd s)) (fun (h : Nat) (r : KRing (smem s) b cp h xs) =>
+     r (Ex MSt (KwFull n rd s))
+      (fun (f1 : Lt h cp) (f2 : Le (kpLen xs) cp) (f3 : Eq Nat (smem s b) (kpLen xs)) (f4 : Eq Nat (smem s (add b one)) h)
+           (f5 : Eq Nat (smem s (add b two)) (kpPos cp h (kpLen xs))) (f6 : forall (k : Nat), Lt k (kpLen xs) -> Eq Nat (smem s (add (add b three) (kpPos cp h k))) (lget xs k)) =>
+       kp_send_full s (kw_rr (fun (x y : Nat) => Le y (smem s x)) s b cp a (@eq_subst Nat (kpLen xs) (smem s b) (fun (z : Nat) => Le cp z) (@eq_symm Nat (smem s b) (kpLen xs) f3) no))
+        (Ex MSt (KwFull n rd s))
+        (fun (u : MSt) (ok : KFull s u) =>
+          ok (Ex MSt (KwFull n rd s)) (fun (ev : Eval kpSend s u (mk four one zero one zero)) (o2 : And (Eq Nat (sregs u three) zero) (And (Eq (Nat -> Nat) (smem u) (smem s))
+                (And (Eq Nat (sregs u zero) (sregs s zero)) (Eq Nat (sregs u one) (sregs s one))))) =>
+            ex_intro (KwFull n rd s) u
+              (@and_intro (KwRan (kwSend n rd) s u) (And (Eq Nat (sregs u three) zero) (Eq (Nat -> Nat) (smem u) (smem s)))
+                (kw_ran (kwSend n rd) s u (costAdd (mk four one zero one zero) (costAdd brC c0))
+                  (@eval_seq kpSend (sifz three sskip (kwMark n rd one)) s u u (mk four one zero one zero) (costAdd brC c0) ev
+                    (@eval_ifz_z three sskip (kwMark n rd one) u u c0 (@and_left (Eq Nat (sregs u three) zero) (And (Eq (Nat -> Nat) (smem u) (smem s))
+                (And (Eq Nat (sregs u zero) (sregs s zero)) (Eq Nat (sregs u one) (sregs s one)))) o2) (eval_skip u))))
+                (@and_intro (Eq Nat (sregs u three) zero) (Eq (Nat -> Nat) (smem u) (smem s)) (@and_left (Eq Nat (sregs u three) zero) (And (Eq (Nat -> Nat) (smem u) (smem s))
+                (And (Eq Nat (sregs u zero) (sregs s zero)) (Eq Nat (sregs u one) (sregs s one)))) o2)
+                  (@and_left (Eq (Nat -> Nat) (smem u) (smem s)) (And (Eq Nat (sregs u zero) (sregs s zero)) (Eq Nat (sregs u one) (sregs s one)))
+                    (@and_right (Eq Nat (sregs u three) zero) (And (Eq (Nat -> Nat) (smem u) (smem s)) (And (Eq Nat (sregs u zero) (sregs s zero)) (Eq Nat (sregs u one) (sregs s one)))) o2)))))))))
+
+# Lean block: empty check and sleep belong to one syscall.
+def KwBlock : Nat -> Nat -> Nat -> Nat -> MSt -> MSt -> Prop := fun (n rd b cp : Nat) (s t : MSt) =>
+  And (KwRan (kwReceive n rd) s t) (And (Eq Nat (sregs t three) zero) (And (Eq Nat (sregs t four) (sregs s four))
+    (And (Eq (Nat -> Nat) (smem t) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem t) lnil))))
+def KEmpty2 : MSt -> MSt -> Prop := fun (s u : MSt) => And (Eq (Nat -> Nat) (smem u) (smem s))
+    (And (Eq Nat (sregs u zero) (sregs s zero)) (And (Eq Nat (sregs u one) (sregs s one)) (Eq Nat (sregs u four) (sregs s four))))
+theorem kw_block (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s : MSt) (a : KwArgs b cp s) (inv : KwSafe n rd b cp (smem s) lnil) : Ex MSt (KwBlock n rd b cp s) :=
+  inv (Ex MSt (KwBlock n rd b cp s))
+   (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing (smem s) b cp h0 lnil)) (links : Ring n (smem s)) (cur : KwCur n (smem s))
+        (w0 : Not (Eq NL lnil lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero)) =>
+    f0 (Ex MSt (KwBlock n rd b cp s)) (fun (h : Nat) (r : KRing (smem s) b cp h lnil) =>
+     r (Ex MSt (KwBlock n rd b cp s))
+      (fun (f1 : Lt h cp) (f2 : Le zero cp) (f3 : Eq Nat (smem s b) zero) (f4 : Eq Nat (smem s (add b one)) h)
+           (f5 : Eq Nat (smem s (add b two)) (kpPos cp h zero)) (f6 : forall (k : Nat), Lt k zero -> Eq Nat (smem s (add (add b three) (kpPos cp h k))) (lget lnil k)) =>
+       kp_receive_empty s (kw_rr (fun (x y : Nat) => Eq Nat (smem s x) zero) s b cp a f3) (Ex MSt (KwBlock n rd b cp s))
+        (fun (u : MSt) (ok : KEmpty s u) =>
+          ok (Ex MSt (KwBlock n rd b cp s)) (fun (ev : Eval kpReceive s u (mk three one zero one zero)) (o2 : And (Eq Nat (sregs u three) zero) (KEmpty2 s u)) =>
+           o2 (Ex MSt (KwBlock n rd b cp s)) (fun (z : Eq Nat (sregs u three) zero) (o3 : KEmpty2 s u) =>
+            o3 (Ex MSt (KwBlock n rd b cp s)) (fun (hm : Eq (Nat -> Nat) (smem u) (smem s)) (o4 : And (Eq Nat (sregs u zero) (sregs s zero)) (And (Eq Nat (sregs u one) (sregs s one)) (Eq Nat (sregs u four) (sregs s four)))) =>
+             have old : Eq Nat (sregs u four) (sregs s four) := @and_right (Eq Nat (sregs u one) (sregs s one)) (Eq Nat (sregs u four) (sregs s four))
+               (@and_right (Eq Nat (sregs u zero) (sregs s zero)) (And (Eq Nat (sregs u one) (sregs s one)) (Eq Nat (sregs u four) (sregs s four))) o4);
+             have pr : And (KwSafe n rd b cp (smem (kwMarked n rd zero u)) lnil) (KwFrame n rd b cp s (kwMarked n rd zero u)) :=
+               kw_preserve n rd b cp hv hs s (kwMarked n rd zero u) u lnil lnil h inv
+                 (@eq_subst (Nat -> Nat) (smem s) (smem u) (fun (F : Nat -> Nat) => KRing F b cp h lnil) (@eq_symm (Nat -> Nat) (smem u) (smem s) hm) r)
+                 (fun (j : Nat) (hj : Or (Lt j b) (Le (add (add b three) cp) j)) => @eq_congr (Nat -> Nat) Nat (smem u) (smem s) (fun (F : Nat -> Nat) => F j) hm)
+                 (kw_marked_same n rd zero u)
+                 (fun (nn : Not (Eq NL lnil lnil)) => nn (eq_refl lnil) (Not (Eq Nat (smem (kwMarked n rd zero u) (kwAddr n rd)) zero)));
+             ex_intro (KwBlock n rd b cp s) (kwMarked n rd zero u)
+              (@and_intro (KwRan (kwReceive n rd) s (kwMarked n rd zero u)) (And (Eq Nat (sregs (kwMarked n rd zero u) three) zero) (And (Eq Nat (sregs (kwMarked n rd zero u) four) (sregs s four))
+                    (And (Eq (Nat -> Nat) (smem (kwMarked n rd zero u)) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem (kwMarked n rd zero u)) lnil))))
+                (kw_ran (kwReceive n rd) s (kwMarked n rd zero u) (costAdd (mk three one zero one zero) (costAdd brC (scost (kwMark n rd zero))))
+                  (@eval_seq kpReceive (sifz three (kwMark n rd zero) sskip) s u (kwMarked n rd zero u) (mk three one zero one zero) (costAdd brC (scost (kwMark n rd zero))) ev
+                    (@eval_ifz_z three (kwMark n rd zero) sskip u (kwMarked n rd zero u) (scost (kwMark n rd zero)) z (straight_eval (kwMark n rd zero) (eq_refl yes) u))))
+                (@and_intro (Eq Nat (sregs (kwMarked n rd zero u) three) zero) (And (Eq Nat (sregs (kwMarked n rd zero u) four) (sregs s four))
+                    (And (Eq (Nat -> Nat) (smem (kwMarked n rd zero u)) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem (kwMarked n rd zero u)) lnil))) z
+                  (@and_intro (Eq Nat (sregs (kwMarked n rd zero u) four) (sregs s four))
+                    (And (Eq (Nat -> Nat) (smem (kwMarked n rd zero u)) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem (kwMarked n rd zero u)) lnil)) old
+                    (@and_intro (Eq (Nat -> Nat) (smem (kwMarked n rd zero u)) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem (kwMarked n rd zero u)) lnil)
+                      (@eq_congr (Nat -> Nat) (Nat -> Nat) (smem u) (smem s) (fun (F : Nat -> Nat) => upd F (kwAddr n rd) zero) hm)
+                      (@and_left (KwSafe n rd b cp (smem (kwMarked n rd zero u)) lnil) (KwFrame n rd b cp s (kwMarked n rd zero u)) pr))))))))))))
+
+# Lean dequeue.
+def KwDeq : Nat -> Nat -> Nat -> Nat -> MSt -> Nat -> NL -> MSt -> Prop := fun (n rd b cp : Nat) (s : MSt) (x : Nat) (xs : NL) (t : MSt) =>
+  And (KwRan (kwReceive n rd) s t) (And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t four) x)
+    (And (Eq Nat (smem t (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem t) xs) (KwFrame n rd b cp s t)))))
+theorem kw_dequeue (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s : MSt) (x : Nat) (xs : NL)
+    (a : KwArgs b cp s) (inv : KwSafe n rd b cp (smem s) (lcons x xs)) : Ex MSt (KwDeq n rd b cp s x xs) :=
+  inv (Ex MSt (KwDeq n rd b cp s x xs))
+   (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing (smem s) b cp h0 (lcons x xs))) (links : Ring n (smem s)) (cur : KwCur n (smem s))
+        (w0 : Not (Eq NL (lcons x xs) lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero)) =>
+    f0 (Ex MSt (KwDeq n rd b cp s x xs)) (fun (h : Nat) (r : KRing (smem s) b cp h (lcons x xs)) =>
+     kp_receive_fifo s h x xs (kw_rr (fun (y z : Nat) => KRing (smem s) y z h (lcons x xs)) s b cp a r) (Ex MSt (KwDeq n rd b cp s x xs))
+      (fun (u : MSt) (ok : KRecvFifo s h x xs u) =>
+       ok (Ex MSt (KwDeq n rd b cp s x xs)) (fun (ev : Eval kpReceive s u (kpOkCost no (kC s) h)) (o2 : KRF2 s h x xs u) =>
+        o2 (Ex MSt (KwDeq n rd b cp s x xs)) (fun (h3 : Eq Nat (sregs u three) one) (o3 : And (Eq Nat (sregs u four) x) (KRF4 s h xs u)) =>
+         o3 (Ex MSt (KwDeq n rd b cp s x xs)) (fun (h4 : Eq Nat (sregs u four) x) (o4 : KRF4 s h xs u) =>
+          o4 (Ex MSt (KwDeq n rd b cp s x xs)) (fun (h0 : Eq Nat (sregs u zero) (kA s)) (o5 : And (Eq Nat (sregs u one) (kC s)) (And (KRing (smem u) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s u (kA s) (kC s)))) =>
+           o5 (Ex MSt (KwDeq n rd b cp s x xs)) (fun (h1 : Eq Nat (sregs u one) (kC s)) (o6 : And (KRing (smem u) (kA s) (kC s) (kpPos (kC s) h one) xs) (Isolated s u (kA s) (kC s))) =>
+            o6 (Ex MSt (KwDeq n rd b cp s x xs)) (fun (fifo : KRing (smem u) (kA s) (kC s) (kpPos (kC s) h one) xs) (iso0 : Isolated s u (kA s) (kC s)) =>
+             have iso : Isolated s u b cp := kw_rb (fun (y z : Nat) => Isolated s u y z) s b cp a iso0;
+             have same : Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd)) :=
+               iso (kwAddr n rd) (@or_inl (Lt (kwAddr n rd) b) (Le (add (add b three) cp) (kwAddr n rd)) (kw_addr_b n rd b hv hs));
+             have pr : And (KwSafe n rd b cp (smem u) xs) (KwFrame n rd b cp s u) :=
+               kw_preserve n rd b cp hv hs s u u (lcons x xs) xs (kpPos (kC s) h one) inv
+                 (kw_rb (fun (y z : Nat) => KRing (smem u) y z (kpPos (kC s) h one) xs) s b cp a fifo) iso
+                 (fun (j : Nat) (ne : Not (Eq Nat j (kwAddr n rd))) => eq_refl (smem u j))
+                 (fun (ne : Not (Eq NL xs lnil)) (e : Eq Nat (smem u (kwAddr n rd)) zero) =>
+                   w0 (kw_cons_ne x xs) (@eq_trans Nat (smem s (kwAddr n rd)) (smem u (kwAddr n rd)) zero (@eq_symm Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd)) same) e));
+             ex_intro (KwDeq n rd b cp s x xs) u
+              (@and_intro (KwRan (kwReceive n rd) s u) (And (Eq Nat (sregs u three) one) (And (Eq Nat (sregs u four) x)
+                    (And (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) xs) (KwFrame n rd b cp s u)))))
+                (kw_ran (kwReceive n rd) s u (costAdd (kpOkCost no (kC s) h) (costAdd (costAdd brC c0) brC))
+                  (@eval_seq kpReceive (sifz three (kwMark n rd zero) sskip) s u u (kpOkCost no (kC s) h) (costAdd (costAdd brC c0) brC) ev
+                    (@eval_ifz_nz three (kwMark n rd zero) sskip u u c0
+                      (fun (e : Eq Nat (sregs u three) zero) => kw_one_nz (@eq_trans Nat one (sregs u three) zero (@eq_symm Nat (sregs u three) one h3) e))
+                      (eval_skip u))))
+                (@and_intro (Eq Nat (sregs u three) one) (And (Eq Nat (sregs u four) x)
+                    (And (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) xs) (KwFrame n rd b cp s u)))) h3
+                  (@and_intro (Eq Nat (sregs u four) x) (And (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) xs) (KwFrame n rd b cp s u))) h4
+                    (@and_intro (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) xs) (KwFrame n rd b cp s u)) same pr)))))))))))))
+
+# Lean dispatch.
+def KwSched : Nat -> MSt -> Prop := fun (n : Nat) (s : MSt) => And (Eq Nat (sregs s zero) n) (Eq Nat (sregs s one) (kw4 n))
+def KwOut : Nat -> NL -> MSt -> MSt -> Prop := fun (n : Nat) (xs : NL) (s t : MSt) =>
+  Or (Ex Nat (fun (j : Nat) => And (Lt j n) (And (Not (Eq Nat (krFlag (smem s) (kw4 n) j) zero)) (KrSelected s t j)))) (And (Eq NL xs lnil) (KrIdle s t))
+def KwDisp : Nat -> Nat -> Nat -> Nat -> NL -> MSt -> MSt -> Prop := fun (n rd b cp : Nat) (xs : NL) (s t : MSt) =>
+  Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KwSafe n rd b cp (smem t) xs) (KwOut n xs s t)))
+
+# Safe survives any write confined to CUR that installs a valid record.
+theorem kw_safe_cur (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (m m2 : Nat -> Nat) (xs : NL) (j : Nat) (hj : Lt j n)
+    (fr : forall (q : Nat), Not (Eq Nat q CUR) -> Eq Nat (m2 q) (m q)) (hc : Eq Nat (m2 CUR) (rec j)) (inv : KwSafe n rd b cp m xs) : KwSafe n rd b cp m2 xs :=
+  inv (KwSafe n rd b cp m2 xs)
+   (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing m b cp h0 xs)) (links : Ring n m) (cur : KwCur n m) (w0 : Not (Eq NL xs lnil) -> Not (Eq Nat (m (kwAddr n rd)) zero)) =>
+    kw_safe_intro n rd b cp m2 xs
+      (f0 (Ex Nat (fun (h0 : Nat) => KRing m2 b cp h0 xs)) (fun (h : Nat) (r : KRing m b cp h xs) =>
+        ex_intro (fun (h0 : Nat) => KRing m2 b cp h0 xs) h
+          (kw_kring_frame m m2 b cp h xs (fun (q : Nat) (hq : Le b q) => fr q (kp_ngt q CUR
+              (le_trans (succ CUR) b q (le_trans (succ CUR) (kwAddr n rd) b (kw_cur_addr n rd) (lt_le (kwAddr n rd) b (kw_addr_b n rd b hv hs))) hq))) r)))
+      (fun (i : Nat) (hi : Lt i n) => @eq_trans Nat (m2 (add (rec i) three)) (m (add (rec i) three)) (rec (natMod (succ i) n)) (fr (add (rec i) three) (kr_addr i three)) (links i hi))
+      (ex_intro (fun (i : Nat) => And (Lt i n) (Eq Nat (m2 CUR) (rec i))) j (@and_intro (Lt j n) (Eq Nat (m2 CUR) (rec j)) hj hc))
+      (fun (ne : Not (Eq NL xs lnil)) (e : Eq Nat (m2 (kwAddr n rd)) zero) =>
+        w0 ne (@eq_trans Nat (m (kwAddr n rd)) (m2 (kwAddr n rd)) zero (@eq_symm Nat (m2 (kwAddr n rd)) (m (kwAddr n rd)) (fr (kwAddr n rd) (kr_addr rd (kw4 n)))) e)))
+
+# A sleeping reader means an empty pipe (constructive case split on xs).
+theorem kw_asleep (n rd b cp : Nat) (m : Nat -> Nat) : forall (xs : NL), KwSafe n rd b cp m xs -> Eq Nat (m (kwAddr n rd)) zero -> Eq NL xs lnil :=
+  nlInd (fun (xs : NL) => KwSafe n rd b cp m xs -> Eq Nat (m (kwAddr n rd)) zero -> Eq NL xs lnil)
+    (fun (i : KwSafe n rd b cp m lnil) (z : Eq Nat (m (kwAddr n rd)) zero) => eq_refl lnil)
+    (fun (x : Nat) (t : NL) (ih : KwSafe n rd b cp m t -> Eq Nat (m (kwAddr n rd)) zero -> Eq NL t lnil) (i : KwSafe n rd b cp m (lcons x t)) (z : Eq Nat (m (kwAddr n rd)) zero) =>
+      i (Eq NL (lcons x t) lnil) (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing m b cp h0 (lcons x t))) (links : Ring n m) (cur : KwCur n m)
+          (w0 : Not (Eq NL (lcons x t) lnil) -> Not (Eq Nat (m (kwAddr n rd)) zero)) => w0 (kw_cons_ne x t) z (Eq NL (lcons x t) lnil)))
+
+theorem kw_disp_hit (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s : MSt) (xs : NL) (i : Nat) (inv : KwSafe n rd b cp (smem s) xs) (links : Ring n (smem s)) (d1 : Eq Nat (sregs s one) (kw4 n)) (w0 : Not (Eq NL xs lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero))
+  (hit : Ex Nat (fun (k : Nat) => (Ex MSt (fun (u : MSt) => And (Lt k n) (And (KrFirst (smem s) (sregs s one) n i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate n i k)))))))) : Ex MSt (KwDisp n rd b cp xs s) :=
+        hit (Ex MSt (KwDisp n rd b cp xs s)) (fun (k : Nat) (hk : Ex MSt (fun (u : MSt) => And (Lt k n) (And (KrFirst (smem s) (sregs s one) n i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate n i k)))))) =>
+         hk (Ex MSt (KwDisp n rd b cp xs s)) (fun (u : MSt) (hu : And (Lt k n) (And (KrFirst (smem s) (sregs s one) n i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate n i k))))) =>
+          hu (Ex MSt (KwDisp n rd b cp xs s)) (fun (lk : Lt k n) (h2 : And (KrFirst (smem s) (sregs s one) n i k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate n i k)))) =>
+           h2 (Ex MSt (KwDisp n rd b cp xs s)) (fun (first : KrFirst (smem s) (sregs s one) n i k) (h3 : And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate n i k))) =>
+            h3 (Ex MSt (KwDisp n rd b cp xs s)) (fun (run : KrRan s u (krHitCost k)) (sel : KrSelected s u (krCandidate n i k)) =>
+             have hj : Lt (krCandidate n i k) n := nmod_lt n (le_trans one (succ rd) n (le_zero rd) hv) (add (add i k) one);
+             have ready : Not (Eq Nat (krFlag (smem s) (kw4 n) (krCandidate n i k)) zero) :=
+               @eq_subst Nat (sregs s one) (kw4 n) (fun (z : Nat) => Not (Eq Nat (krFlag (smem s) z (krCandidate n i k)) zero)) d1
+                 (@and_left (Not (Eq Nat (krFlag (smem s) (sregs s one) (krCandidate n i k)) zero)) (KrPast (smem s) (sregs s one) n i k) first);
+             have mu : Eq (Nat -> Nat) (smem u) (upd (smem s) CUR (rec (krCandidate n i k))) :=
+               @and_right (Eq Nat (sregs u krR17) (rec (krCandidate n i k))) (Eq (Nat -> Nat) (smem u) (upd (smem s) CUR (rec (krCandidate n i k))))
+                 (@and_right (Eq Nat (sregs u krR20) one) (And (Eq Nat (sregs u krR17) (rec (krCandidate n i k))) (Eq (Nat -> Nat) (smem u) (upd (smem s) CUR (rec (krCandidate n i k))))) sel);
+             have iso : And (forall (q : Nat), Not (Eq Nat q CUR) -> Eq Nat (smem u q) (smem s q))
+                 (And (Ring n (smem u)) (forall (D j : Nat), Eq Nat (krFlag (smem u) D j) (krFlag (smem s) D j))) :=
+               kr_isolated s u n links (@or_inl (Ex Nat (fun (j : Nat) => KrSelected s u j)) (KrIdle s u) (ex_intro (fun (j : Nat) => KrSelected s u j) (krCandidate n i k) sel));
+             ex_intro (KwDisp n rd b cp xs s) u (ex_intro (fun (c : Cost) => And (KrRan s u c) (And (KwSafe n rd b cp (smem u) xs) (KwOut n xs s u))) (krHitCost k)
+               (@and_intro (KrRan s u (krHitCost k)) (And (KwSafe n rd b cp (smem u) xs) (KwOut n xs s u)) run
+                 (@and_intro (KwSafe n rd b cp (smem u) xs) (KwOut n xs s u)
+                   (kw_safe_cur n rd b cp hv hs (smem s) (smem u) xs (krCandidate n i k) hj
+                     (@and_left (forall (q : Nat), Not (Eq Nat q CUR) -> Eq Nat (smem u q) (smem s q)) (And (Ring n (smem u)) (forall (D j : Nat), Eq Nat (krFlag (smem u) D j) (krFlag (smem s) D j))) iso)
+                     (@eq_subst (Nat -> Nat) (upd (smem s) CUR (rec (krCandidate n i k))) (smem u) (fun (F : Nat -> Nat) => Eq Nat (F CUR) (rec (krCandidate n i k)))
+                       (@eq_symm (Nat -> Nat) (smem u) (upd (smem s) CUR (rec (krCandidate n i k))) mu) (kp_upd_eq (smem s) CUR (rec (krCandidate n i k))))
+                     inv)
+                   (@or_inl (Ex Nat (fun (j : Nat) => And (Lt j n) (And (Not (Eq Nat (krFlag (smem s) (kw4 n) j) zero)) (KrSelected s u j)))) (And (Eq NL xs lnil) (KrIdle s u))
+                     (ex_intro (fun (j : Nat) => And (Lt j n) (And (Not (Eq Nat (krFlag (smem s) (kw4 n) j) zero)) (KrSelected s u j))) (krCandidate n i k)
+                       (@and_intro (Lt (krCandidate n i k) n) (And (Not (Eq Nat (krFlag (smem s) (kw4 n) (krCandidate n i k)) zero)) (KrSelected s u (krCandidate n i k))) hj
+                         (@and_intro (Not (Eq Nat (krFlag (smem s) (kw4 n) (krCandidate n i k)) zero)) (KrSelected s u (krCandidate n i k)) ready sel))))))))))))
+
+theorem kw_disp_miss (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s : MSt) (xs : NL) (i : Nat) (inv : KwSafe n rd b cp (smem s) xs) (links : Ring n (smem s)) (d1 : Eq Nat (sregs s one) (kw4 n)) (w0 : Not (Eq NL xs lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero))
+  (miss : And (forall (j : Nat), Lt j n -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost n)) (KrIdle s u)))) : Ex MSt (KwDisp n rd b cp xs s) :=
+        miss (Ex MSt (KwDisp n rd b cp xs s)) (fun (all : forall (j : Nat), Lt j n -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (exu : Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost n)) (KrIdle s u))) =>
+         exu (Ex MSt (KwDisp n rd b cp xs s)) (fun (u : MSt) (hu : And (KrRan s u (krMissCost n)) (KrIdle s u)) =>
+          hu (Ex MSt (KwDisp n rd b cp xs s)) (fun (run : KrRan s u (krMissCost n)) (idle : KrIdle s u) =>
+           have mu : Eq (Nat -> Nat) (smem u) (smem s) := @and_right (Eq Nat (sregs u krR17) (smem s CUR)) (Eq (Nat -> Nat) (smem u) (smem s))
+             (@and_right (Eq Nat (sregs u krR20) zero) (And (Eq Nat (sregs u krR17) (smem s CUR)) (Eq (Nat -> Nat) (smem u) (smem s))) idle);
+           have z : Eq Nat (smem s (kwAddr n rd)) zero := @eq_subst Nat (sregs s one) (kw4 n) (fun (y : Nat) => Eq Nat (krFlag (smem s) y rd) zero) d1 (all rd hv);
+           ex_intro (KwDisp n rd b cp xs s) u (ex_intro (fun (c : Cost) => And (KrRan s u c) (And (KwSafe n rd b cp (smem u) xs) (KwOut n xs s u))) (krMissCost n)
+             (@and_intro (KrRan s u (krMissCost n)) (And (KwSafe n rd b cp (smem u) xs) (KwOut n xs s u)) run
+               (@and_intro (KwSafe n rd b cp (smem u) xs) (KwOut n xs s u)
+                 (@eq_subst (Nat -> Nat) (smem s) (smem u) (fun (F : Nat -> Nat) => KwSafe n rd b cp F xs) (@eq_symm (Nat -> Nat) (smem u) (smem s) mu) inv)
+                 (@or_inr (Ex Nat (fun (j : Nat) => And (Lt j n) (And (Not (Eq Nat (krFlag (smem s) (kw4 n) j) zero)) (KrSelected s u j)))) (And (Eq NL xs lnil) (KrIdle s u))
+                   (@and_intro (Eq NL xs lnil) (KrIdle s u) (kw_asleep n rd b cp (smem s) xs inv z) idle))))))))
+
+theorem kw_dispatch (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s : MSt) (xs : NL)
+    (a : KwSched n s) (inv : KwSafe n rd b cp (smem s) xs) : Ex MSt (KwDisp n rd b cp xs s) :=
+  inv (Ex MSt (KwDisp n rd b cp xs s))
+   (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing (smem s) b cp h0 xs)) (links : Ring n (smem s)) (cur : KwCur n (smem s))
+        (w0 : Not (Eq NL xs lnil) -> Not (Eq Nat (smem s (kwAddr n rd)) zero)) =>
+    cur (Ex MSt (KwDisp n rd b cp xs s)) (fun (i : Nat) (ci : And (Lt i n) (Eq Nat (smem s CUR) (rec i))) =>
+     have d1 : Eq Nat (sregs s one) (kw4 n) := @and_right (Eq Nat (sregs s zero) n) (Eq Nat (sregs s one) (kw4 n)) a;
+     kr_schedule_spec n i s (@and_left (Eq Nat (sregs s zero) n) (Eq Nat (sregs s one) (kw4 n)) a) links (@and_left (Lt i n) (Eq Nat (smem s CUR) (rec i)) ci)
+       (@and_right (Lt i n) (Eq Nat (smem s CUR) (rec i)) ci) (Ex MSt (KwDisp n rd b cp xs s))
+      (kw_disp_hit n rd b cp hv hs s xs i inv links d1 w0)
+      (kw_disp_miss n rd b cp hv hs s xs i inv links d1 w0)))
+
+# ---------------------------------------------------------------------------
+# Lean Trace (inductive, Church-encoded as the least closed predicate).
+def KwClosed : Nat -> Nat -> Nat -> Nat -> ((Nat -> Nat) -> Prop) -> Prop := fun (n rd b cp : Nat) (P : (Nat -> Nat) -> Prop) =>
+  And (forall (s t : MSt) (c : Cost), P (smem s) -> KwArgs b cp s -> Eval (kwSend n rd) s t c -> P (smem t))
+   (And (forall (s t : MSt) (c : Cost), P (smem s) -> KwArgs b cp s -> Eval (kwReceive n rd) s t c -> P (smem t))
+        (forall (s t : MSt) (c : Cost), P (smem s) -> KwSched n s -> Eval krScheduleStmt s t c -> P (smem t)))
+def KwTrace : Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> (Nat -> Nat) -> Prop := fun (n rd b cp : Nat) (m0 m1 : Nat -> Nat) =>
+  forall (P : (Nat -> Nat) -> Prop), P m0 -> KwClosed n rd b cp P -> P m1
+
+theorem kw_agrees (p : Stmt) (s t u : MSt) (c : Cost) (e : Eval p s t c) (r : KwRan p s u) : Eq (Nat -> Nat) (smem u) (smem t) :=
+  r (Eq (Nat -> Nat) (smem u) (smem t)) (fun (c2 : Cost) (h : And (Eval p s u c2) (Steps (compile p) (ofNat zero) s (ofNat (ilen (compile p))) u c2)) =>
+    @eq_congr MSt (Nat -> Nat) u t smem (@and_left (Eq MSt u t) (Eq Cost c2 c) (eval_det (@and_left (Eval p s u c2) (Steps (compile p) (ofNat zero) s (ofNat (ilen (compile p))) u c2) h) e)))
+
+def KwSome : Nat -> Nat -> Nat -> Nat -> (Nat -> Nat) -> Prop := fun (n rd b cp : Nat) (m : Nat -> Nat) => Ex NL (fun (ys : NL) => KwSafe n rd b cp m ys)
+theorem kw_some_eq (n rd b cp : Nat) (m m2 : Nat -> Nat) (ys : NL) (e : Eq (Nat -> Nat) m2 m) (h : KwSafe n rd b cp m ys) : KwSome n rd b cp m2 :=
+  ex_intro (fun (zs : NL) => KwSafe n rd b cp m2 zs) ys (@eq_subst (Nat -> Nat) m m2 (fun (F : Nat -> Nat) => KwSafe n rd b cp F ys) (@eq_symm (Nat -> Nat) m2 m e) h)
+
+theorem kw_step_put (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s t : MSt) (c : Cost)
+    (ih : KwSome n rd b cp (smem s)) (a : KwArgs b cp s) (e : Eval (kwSend n rd) s t c) : KwSome n rd b cp (smem t) :=
+  ih (KwSome n rd b cp (smem t)) (fun (ys : NL) (inv : KwSafe n rd b cp (smem s) ys) =>
+    lt_or_le (kpLen ys) cp (KwSome n rd b cp (smem t))
+      (fun (space : Lt (kpLen ys) cp) => kw_enqueue n rd b cp hv hs s ys a inv space (KwSome n rd b cp (smem t))
+        (fun (u : MSt) (q : KwEnq n rd b cp s ys u) =>
+          q (KwSome n rd b cp (smem t)) (fun (run : KwRan (kwSend n rd) s u) (q2 : And (Eq Nat (sregs u three) one) (And (Eq Nat (smem u (kwAddr n rd)) one)
+              (And (KwSafe n rd b cp (smem u) (kpSnoc ys (sregs s two))) (KwFrame n rd b cp s u)))) =>
+            kw_some_eq n rd b cp (smem u) (smem t) (kpSnoc ys (sregs s two)) (@eq_symm (Nat -> Nat) (smem u) (smem t) (kw_agrees (kwSend n rd) s t u c e run))
+              (@and_left (KwSafe n rd b cp (smem u) (kpSnoc ys (sregs s two))) (KwFrame n rd b cp s u)
+                (@and_right (Eq Nat (smem u (kwAddr n rd)) one) (And (KwSafe n rd b cp (smem u) (kpSnoc ys (sregs s two))) (KwFrame n rd b cp s u))
+                  (@and_right (Eq Nat (sregs u three) one) (And (Eq Nat (smem u (kwAddr n rd)) one) (And (KwSafe n rd b cp (smem u) (kpSnoc ys (sregs s two))) (KwFrame n rd b cp s u))) q2))))))
+      (fun (nosp : Le cp (kpLen ys)) => kw_full n rd b cp s ys a inv nosp (KwSome n rd b cp (smem t))
+        (fun (u : MSt) (q : KwFull n rd s u) =>
+          q (KwSome n rd b cp (smem t)) (fun (run : KwRan (kwSend n rd) s u) (q2 : And (Eq Nat (sregs u three) zero) (Eq (Nat -> Nat) (smem u) (smem s))) =>
+            kw_some_eq n rd b cp (smem s) (smem t) ys
+              (@eq_trans (Nat -> Nat) (smem t) (smem u) (smem s) (@eq_symm (Nat -> Nat) (smem u) (smem t) (kw_agrees (kwSend n rd) s t u c e run))
+                (@and_right (Eq Nat (sregs u three) zero) (Eq (Nat -> Nat) (smem u) (smem s)) q2)) inv))))
+
+def KwGetP : Nat -> Nat -> Nat -> Nat -> MSt -> MSt -> Cost -> NL -> Prop := fun (n rd b cp : Nat) (s t : MSt) (c : Cost) (ys : NL) =>
+  KwSafe n rd b cp (smem s) ys -> KwSome n rd b cp (smem t)
+theorem kw_step_get (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s t : MSt) (c : Cost)
+    (ih : KwSome n rd b cp (smem s)) (a : KwArgs b cp s) (e : Eval (kwReceive n rd) s t c) : KwSome n rd b cp (smem t) :=
+  ih (KwSome n rd b cp (smem t)) (fun (ys : NL) (inv : KwSafe n rd b cp (smem s) ys) =>
+    nlInd (KwGetP n rd b cp s t c)
+      (fun (i0 : KwSafe n rd b cp (smem s) lnil) => kw_block n rd b cp hv hs s a i0 (KwSome n rd b cp (smem t))
+        (fun (u : MSt) (q : KwBlock n rd b cp s u) =>
+          q (KwSome n rd b cp (smem t)) (fun (run : KwRan (kwReceive n rd) s u) (q2 : And (Eq Nat (sregs u three) zero) (And (Eq Nat (sregs u four) (sregs s four))
+              (And (Eq (Nat -> Nat) (smem u) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem u) lnil)))) =>
+            kw_some_eq n rd b cp (smem u) (smem t) lnil (@eq_symm (Nat -> Nat) (smem u) (smem t) (kw_agrees (kwReceive n rd) s t u c e run))
+              (@and_right (Eq (Nat -> Nat) (smem u) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem u) lnil)
+                (@and_right (Eq Nat (sregs u four) (sregs s four)) (And (Eq (Nat -> Nat) (smem u) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem u) lnil))
+                  (@and_right (Eq Nat (sregs u three) zero) (And (Eq Nat (sregs u four) (sregs s four)) (And (Eq (Nat -> Nat) (smem u) (upd (smem s) (kwAddr n rd) zero)) (KwSafe n rd b cp (smem u) lnil))) q2))))))
+      (fun (x : Nat) (zs : NL) (ih2 : KwGetP n rd b cp s t c zs) (i1 : KwSafe n rd b cp (smem s) (lcons x zs)) =>
+        kw_dequeue n rd b cp hv hs s x zs a i1 (KwSome n rd b cp (smem t))
+        (fun (u : MSt) (q : KwDeq n rd b cp s x zs u) =>
+          q (KwSome n rd b cp (smem t)) (fun (run : KwRan (kwReceive n rd) s u) (q2 : And (Eq Nat (sregs u three) one) (And (Eq Nat (sregs u four) x)
+              (And (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) zs) (KwFrame n rd b cp s u))))) =>
+            kw_some_eq n rd b cp (smem u) (smem t) zs (@eq_symm (Nat -> Nat) (smem u) (smem t) (kw_agrees (kwReceive n rd) s t u c e run))
+              (@and_left (KwSafe n rd b cp (smem u) zs) (KwFrame n rd b cp s u)
+                (@and_right (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) zs) (KwFrame n rd b cp s u))
+                  (@and_right (Eq Nat (sregs u four) x) (And (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) zs) (KwFrame n rd b cp s u)))
+                    (@and_right (Eq Nat (sregs u three) one) (And (Eq Nat (sregs u four) x) (And (Eq Nat (smem u (kwAddr n rd)) (smem s (kwAddr n rd))) (And (KwSafe n rd b cp (smem u) zs) (KwFrame n rd b cp s u)))) q2)))))))
+      ys inv)
+
+theorem kw_step_pick (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (s t : MSt) (c : Cost)
+    (ih : KwSome n rd b cp (smem s)) (a : KwSched n s) (e : Eval krScheduleStmt s t c) : KwSome n rd b cp (smem t) :=
+  ih (KwSome n rd b cp (smem t)) (fun (ys : NL) (inv : KwSafe n rd b cp (smem s) ys) =>
+    kw_dispatch n rd b cp hv hs s ys a inv (KwSome n rd b cp (smem t)) (fun (u : MSt) (q : KwDisp n rd b cp ys s u) =>
+      q (KwSome n rd b cp (smem t)) (fun (c2 : Cost) (q2 : And (KrRan s u c2) (And (KwSafe n rd b cp (smem u) ys) (KwOut n ys s u))) =>
+        kw_some_eq n rd b cp (smem u) (smem t) ys
+          (@eq_congr MSt (Nat -> Nat) t u smem (@and_left (Eq MSt t u) (Eq Cost c c2) (eval_det e
+            (@and_left (Eval krScheduleStmt s u c2) (Steps (compile krScheduleStmt) (ofNat zero) s (ofNat (ilen (compile krScheduleStmt))) u c2)
+              (@and_left (KrRan s u c2) (And (KwSafe n rd b cp (smem u) ys) (KwOut n ys s u)) q2)))))
+          (@and_left (KwSafe n rd b cp (smem u) ys) (KwOut n ys s u) (@and_right (KrRan s u c2) (And (KwSafe n rd b cp (smem u) ys) (KwOut n ys s u)) q2)))))
+
+# Lean invariant.
+theorem kw_invariant (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (m m1 : Nat -> Nat) (xs : NL)
+    (init : KwSafe n rd b cp m xs) (tr : KwTrace n rd b cp m m1) : KwSome n rd b cp m1 :=
+  tr (KwSome n rd b cp) (ex_intro (fun (ys : NL) => KwSafe n rd b cp m ys) xs init)
+    (@and_intro (forall (s t : MSt) (c : Cost), KwSome n rd b cp (smem s) -> KwArgs b cp s -> Eval (kwSend n rd) s t c -> KwSome n rd b cp (smem t))
+      (And (forall (s t : MSt) (c : Cost), KwSome n rd b cp (smem s) -> KwArgs b cp s -> Eval (kwReceive n rd) s t c -> KwSome n rd b cp (smem t))
+           (forall (s t : MSt) (c : Cost), KwSome n rd b cp (smem s) -> KwSched n s -> Eval krScheduleStmt s t c -> KwSome n rd b cp (smem t)))
+      (kw_step_put n rd b cp hv hs)
+      (@and_intro (forall (s t : MSt) (c : Cost), KwSome n rd b cp (smem s) -> KwArgs b cp s -> Eval (kwReceive n rd) s t c -> KwSome n rd b cp (smem t))
+           (forall (s t : MSt) (c : Cost), KwSome n rd b cp (smem s) -> KwSched n s -> Eval krScheduleStmt s t c -> KwSome n rd b cp (smem t))
+        (kw_step_get n rd b cp hv hs) (kw_step_pick n rd b cp hv hs)))
+
+# Lean no_lost_wakeup.
+theorem kw_no_lost_wakeup (n rd b cp : Nat) (hv : Lt rd n) (hs : Le (add TT (mul n eight)) b) (m m1 : Nat -> Nat) (xs : NL)
+    (init : KwSafe n rd b cp m xs) (tr : KwTrace n rd b cp m m1) (pending : Not (Eq Nat (m1 b) zero)) : Not (Eq Nat (krFlag m1 (kw4 n) rd) zero) :=
+  kw_invariant n rd b cp hv hs m m1 xs init tr (Not (Eq Nat (krFlag m1 (kw4 n) rd) zero)) (fun (ys : NL) (inv : KwSafe n rd b cp m1 ys) =>
+    inv (Not (Eq Nat (krFlag m1 (kw4 n) rd) zero))
+     (fun (f0 : Ex Nat (fun (h0 : Nat) => KRing m1 b cp h0 ys)) (links : Ring n m1) (cur : KwCur n m1) (w0 : Not (Eq NL ys lnil) -> Not (Eq Nat (m1 (kwAddr n rd)) zero)) =>
+      w0 (fun (empty : Eq NL ys lnil) => f0 Falsity (fun (h : Nat) (r : KRing m1 b cp h ys) =>
+        r Falsity (fun (f1 : Lt h cp) (f2 : Le (kpLen ys) cp) (f3 : Eq Nat (m1 b) (kpLen ys)) (f4 : Eq Nat (m1 (add b one)) h)
+             (f5 : Eq Nat (m1 (add b two)) (kpPos cp h (kpLen ys))) (f6 : forall (k : Nat), Lt k (kpLen ys) -> Eq Nat (m1 (add (add b three) (kpPos cp h k))) (lget ys k)) =>
+          pending (@eq_trans Nat (m1 b) (kpLen ys) zero f3 (@eq_congr NL Nat ys lnil kpLen empty)))))))
+
+# ---------------------------------------------------------------------------
+# Lean Sample: 1 blocks, 2 is also asleep, 0 sends, 1 consumes.
+def kwSN : Nat := three
+def kwSR : Nat := one
+def kwSB : Nat := mul ten ten
+def kwSC : Nat := two
+def kwInitial : MSt := krSample one one zero
+theorem kw_sample_valid : Lt kwSR kwSN := decide
+theorem kw_sample_separate : Le (add TT (mul kwSN eight)) kwSB := decide
+theorem kw_initial_safe : KwSafe kwSN kwSR kwSB kwSC (smem kwInitial) lnil :=
+  kw_safe_intro kwSN kwSR kwSB kwSC (smem kwInitial) lnil
+    (ex_intro (fun (h : Nat) => KRing (smem kwInitial) kwSB kwSC h lnil) zero
+      (kp_init (smem kwInitial) kwSB kwSC decide (eq_refl zero) (eq_refl zero) (eq_refl zero)))
+    kr_sample_ring
+    (ex_intro (fun (i : Nat) => And (Lt i kwSN) (Eq Nat (smem kwInitial CUR) (rec i))) one
+      (@and_intro (Lt one kwSN) (Eq Nat (smem kwInitial CUR) (rec one)) decide (eq_refl (rec one))))
+    (fun (ne : Not (Eq NL lnil lnil)) => ne (eq_refl lnil) (Not (Eq Nat (smem kwInitial (kwAddr kwSN kwSR)) zero)))
+
+def kwPipeArgs : Stmt := sseq (sbasic (li zero kwSB)) (sbasic (li one kwSC))
+def kwPick : Stmt := sseq (sseq (sbasic (li zero kwSN)) (sbasic (li one (kw4 kwSN)))) krScheduleStmt
+def kwProgram : Stmt :=
+  sseq kwPipeArgs (sseq (kwReceive kwSN kwSR) (sseq kwPick
+   (sseq (sbasic (li six CUR)) (sseq (sbasic (ld six six))
+   (sseq kwPipeArgs (sseq (sbasic (li two (add (mul ten four) two))) (sseq (kwSend kwSN kwSR) (sseq kwPick
+   (sseq kwPipeArgs (sseq (kwReceive kwSN kwSR) sskip))))))))))
+def kwFuel : Nat := add (mul ten (add ten two)) eight
+def kwSampleCheck : Bit :=
+  oresRec (fun (o : ORes) => Bit) no
+    (fun (u : MSt) (k : Cost) => andB (beq (sregs u six) TT) (andB (beq (smem u CUR) (rec one)) (andB (beq (sregs u three) one)
+      (andB (beq (sregs u four) (add (mul ten four) two)) (andB (beq (smem u kwSB) zero) (beq (smem u (kwAddr kwSN kwSR)) one))))))
+    (exec kwFuel kwProgram kwInitial)
+theorem kw_sample : Holds kwSampleCheck by decide
