@@ -1,0 +1,200 @@
+# FrontSafe at the production placement (Lean `front_safe`): TXT = 0x80000,
+# IN = 0x100000, source length at most Resource.maxText = 131072, and memory end
+# 2^24. The cursor room comes from a length bound on the serialization: each
+# token adds at most five words and the lexer makes at most one token per
+# character (Form replacement for Resource.parse_bounds' serialization bound,
+# derived from the streaming transducer rather than the parser).
+# Main: fsf_ser_len (|ser p| <= 5|cs|), fsf_room, fsf_text, fsf_front_safe.
+# OPEN vs Lean: fsf_front_safe additionally assumes fsfSmall cs (chars < 2^32)
+# and the Lean Protected/Path half stays OPEN (see FrontSafeLink).
+# Instances: fsf_ex1_ser, fsf_ex1_small, fsf_ex1_wf, fsf_ex1_safe (fsEx1).
+import FrontSafe
+
+def fsfF5 : Nat -> Nat := natRec (fun (n : Nat) => Nat) zero (fun (n r : Nat) => add r five)
+def fsfT5 : fsTL -> Nat := lrec fsTok (fun (l : fsTL) => Nat) zero (fun (t : fsTok) (ts : fsTL) (r : Nat) => add r five)
+def fsfH5 : fsON -> Nat := optionRec Nat (fun (o : fsON) => Nat) zero (fun (v : Nat) => five)
+
+theorem fsf_tmpl5 : forall (k : fsKw), Le (fsLen (fsKwTmpl k)) five :=
+  fsKwInd (fun (k : fsKw) => Le (fsLen (fsKwTmpl k)) five) decide decide decide decide decide decide decide decide decide decide
+theorem fsf_kwz1 : forall (k : fsKw), Le (fsKwZ k) one :=
+  fsKwInd (fun (k : fsKw) => Le (fsKwZ k) one) decide decide decide decide decide decide decide decide decide decide
+theorem fsf_zeros_len : forall (z : Nat), Eq Nat (fsLen (fsZeros z)) z :=
+  natInd (fun (z : Nat) => Eq Nat (fsLen (fsZeros z)) z) (eq_refl zero)
+    (fun (z : Nat) (ih : Eq Nat (fsLen (fsZeros z)) z) => @eq_congr Nat Nat (fsLen (fsZeros z)) z succ ih)
+
+# One token adds at most five words and keeps the padding flag at most one.
+def FsfQ : NList -> fsX -> Prop := fun (o : NList) (y : fsX) => And (Le (fsLen (fsXOut y)) (add (fsLen o) five)) (Le (fmXZ y) one)
+def FsfQb : NList -> fsX -> fsX -> Bit -> Prop := fun (o : NList) (A B : fsX) (b : Bit) => FsfQ o A -> FsfQ o B -> FsfQ o (pick fsX b A B)
+theorem fsf_le_app (o v : NList) (k : Nat) (h : Le (fsLen v) k) : Le (fsLen (kaApp o v)) (add (fsLen o) k) :=
+  @eq_subst Nat (add (fsLen o) (fsLen v)) (fsLen (kaApp o v)) (fun (z : Nat) => Le z (add (fsLen o) k))
+    (@eq_symm Nat (fsLen (kaApp o v)) (add (fsLen o) (fsLen v)) (fm_len_app o v)) (add_le_add_l (fsLen v) k (fsLen o) h)
+theorem fsf_step5 (t : fsTok) : forall (x : fsX), Le (fmXZ x) one -> FsfQ (fsXOut x) (fsTokStep x t) :=
+  fmXInd (fun (x : fsX) => Le (fmXZ x) one -> FsfQ (fsXOut x) (fsTokStep x t))
+    (fun (K Z : Nat) (o : NList) (hz : Le Z one) =>
+      fsTokInd (fun (u : fsTok) => FsfQ o (fsTokStep (fsMkX K Z o) u))
+        (fun (k : fsKw) => @and_intro (Le (fsLen (kaApp o (fsKwTmpl k))) (add (fsLen o) five)) (Le (fsKwZ k) one)
+          (fsf_le_app o (fsKwTmpl k) five (fsf_tmpl5 k)) (fsf_kwz1 k))
+        (fun (v : Nat) =>
+          bitInd (FsfQb o (fsMkX zero zero (kaApp o (cons v (fsZeros Z)))) (fsMkX (pred K) Z (kaApp o (cons v nil))))
+            (fun (a : FsfQ o (fsMkX zero zero (kaApp o (cons v (fsZeros Z))))) (b : FsfQ o (fsMkX (pred K) Z (kaApp o (cons v nil)))) => a)
+            (fun (a : FsfQ o (fsMkX zero zero (kaApp o (cons v (fsZeros Z))))) (b : FsfQ o (fsMkX (pred K) Z (kaApp o (cons v nil)))) => b)
+            (isZero (pred K))
+            (@and_intro (Le (fsLen (kaApp o (cons v (fsZeros Z)))) (add (fsLen o) five)) (Le zero one)
+              (fsf_le_app o (cons v (fsZeros Z)) five
+                (le_trans (succ (fsLen (fsZeros Z))) two five
+                  (@eq_subst Nat Z (fsLen (fsZeros Z)) (fun (w : Nat) => Le w one) (@eq_symm Nat (fsLen (fsZeros Z)) Z (fsf_zeros_len Z)) hz) decide))
+              decide)
+            (@and_intro (Le (fsLen (kaApp o (cons v nil))) (add (fsLen o) five)) (Le Z one) (fsf_le_app o (cons v nil) five decide) hz))
+        t)
+
+theorem fsf_ac (a b c : Nat) : Eq Nat (add (add a b) c) (add a (add c b)) :=
+  @eq_trans Nat (add (add a b) c) (add a (add b c)) (add a (add c b)) (add_assoc a b c) (@eq_congr Nat Nat (add b c) (add c b) (add a) (add_comm b c))
+theorem fsf_run5 : forall (ts : fsTL) (x : fsX), Le (fmXZ x) one -> Le (fsLen (fsXOut (fsTokRun ts x))) (add (fsLen (fsXOut x)) (fsfT5 ts)) :=
+  lind fsTok (fun (ts : fsTL) => forall (x : fsX), Le (fmXZ x) one -> Le (fsLen (fsXOut (fsTokRun ts x))) (add (fsLen (fsXOut x)) (fsfT5 ts)))
+    (fun (x : fsX) (hz : Le (fmXZ x) one) => le_refl (fsLen (fsXOut x)))
+    (fun (t : fsTok) (ts : fsTL) (ih : forall (x : fsX), Le (fmXZ x) one -> Le (fsLen (fsXOut (fsTokRun ts x))) (add (fsLen (fsXOut x)) (fsfT5 ts)))
+        (x : fsX) (hz : Le (fmXZ x) one) =>
+      le_trans (fsLen (fsXOut (fsTokRun ts (fsTokStep x t)))) (add (fsLen (fsXOut (fsTokStep x t))) (fsfT5 ts)) (add (fsLen (fsXOut x)) (add (fsfT5 ts) five))
+        (ih (fsTokStep x t) (@and_right (Le (fsLen (fsXOut (fsTokStep x t))) (add (fsLen (fsXOut x)) five)) (Le (fmXZ (fsTokStep x t)) one) (fsf_step5 t x hz)))
+        (@eq_subst Nat (add (add (fsLen (fsXOut x)) five) (fsfT5 ts)) (add (fsLen (fsXOut x)) (add (fsfT5 ts) five))
+          (fun (w : Nat) => Le (add (fsLen (fsXOut (fsTokStep x t))) (fsfT5 ts)) w) (fsf_ac (fsLen (fsXOut x)) five (fsfT5 ts))
+          (add_le_add_r (fsLen (fsXOut (fsTokStep x t))) (add (fsLen (fsXOut x)) five)
+            (@and_left (Le (fsLen (fsXOut (fsTokStep x t))) (add (fsLen (fsXOut x)) five)) (Le (fmXZ (fsTokStep x t)) one) (fsf_step5 t x hz)) (fsfT5 ts))))
+
+# The lexer makes at most one token per character, plus the pending numeral.
+theorem fsf_t5_app (b : fsTL) : forall (a : fsTL), Eq Nat (fsfT5 (fsTapp a b)) (add (fsfT5 b) (fsfT5 a)) :=
+  lind fsTok (fun (a : fsTL) => Eq Nat (fsfT5 (fsTapp a b)) (add (fsfT5 b) (fsfT5 a))) (eq_refl (fsfT5 b))
+    (fun (t : fsTok) (a : fsTL) (ih : Eq Nat (fsfT5 (fsTapp a b)) (add (fsfT5 b) (fsfT5 a))) =>
+      @eq_trans Nat (add (fsfT5 (fsTapp a b)) five) (add (add (fsfT5 b) (fsfT5 a)) five) (add (fsfT5 b) (add (fsfT5 a) five))
+        (@eq_congr Nat Nat (fsfT5 (fsTapp a b)) (add (fsfT5 b) (fsfT5 a)) (fun (z : Nat) => add z five) ih) (add_assoc (fsfT5 b) (fsfT5 a) five))
+theorem fsf_t5_flush : forall (acc : fsON), Eq Nat (fsfT5 (fsFlushL acc)) (fsfH5 acc) :=
+  optionInd Nat (fun (acc : fsON) => Eq Nat (fsfT5 (fsFlushL acc)) (fsfH5 acc)) (eq_refl zero) (fun (v : Nat) => eq_refl five)
+theorem fsf_t5_kw (c : Nat) : Le (fsfT5 (fsKwL c)) five :=
+  optionInd fsKw (fun (o : fsOKw) => Le (fsfT5 (optionRec fsKw (fun (o2 : fsOKw) => fsTL) fsTnil (fun (k : fsKw) => fsTcons (fsTkw k) fsTnil) o)) five)
+    decide (fun (k : fsKw) => decide) (fsKwOf c)
+def FsfLx : NList -> Prop := fun (cs : NList) => forall (acc : fsON), Le (fsfT5 (fsLexGo cs acc)) (add (fsfF5 (fsLen cs)) (fsfH5 acc))
+def FsfLxb : Nat -> NList -> fsON -> Bit -> Prop := fun (c : Nat) (t : NList) (acc : fsON) (b : Bit) =>
+  Le (fsfT5 (fsLexStep b c (fsLexGo t) acc)) (add (add (fsfF5 (fsLen t)) five) (fsfH5 acc))
+theorem fsf_lex5 : forall (cs : NList), FsfLx cs :=
+  fsNInd FsfLx
+    (optionInd Nat (fun (acc : fsON) => Le (fsfT5 (fsFlushL acc)) (add zero (fsfH5 acc))) decide (fun (v : Nat) => decide))
+    (fun (c : Nat) (t : NList) (ih : FsfLx t) (acc : fsON) =>
+      bitInd (FsfLxb c t acc)
+        (le_trans (fsfT5 (fsLexGo t (fsDigAcc acc c))) (add (fsfF5 (fsLen t)) five) (add (add (fsfF5 (fsLen t)) five) (fsfH5 acc))
+          (ih (fsDigAcc acc c)) (le_add_r (add (fsfF5 (fsLen t)) five) (fsfH5 acc)))
+        (@eq_subst Nat (add (add (fsfT5 (fsLexGo t (none Nat))) (fsfT5 (fsKwL c))) (fsfT5 (fsFlushL acc)))
+          (fsfT5 (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (fsLexGo t (none Nat)))))
+          (fun (z : Nat) => Le z (add (add (fsfF5 (fsLen t)) five) (fsfH5 acc)))
+          (@eq_symm Nat (fsfT5 (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (fsLexGo t (none Nat))))) (add (add (fsfT5 (fsLexGo t (none Nat))) (fsfT5 (fsKwL c))) (fsfT5 (fsFlushL acc)))
+            (@eq_trans Nat (fsfT5 (fsTapp (fsFlushL acc) (fsTapp (fsKwL c) (fsLexGo t (none Nat))))) (add (fsfT5 (fsTapp (fsKwL c) (fsLexGo t (none Nat)))) (fsfT5 (fsFlushL acc)))
+              (add (add (fsfT5 (fsLexGo t (none Nat))) (fsfT5 (fsKwL c))) (fsfT5 (fsFlushL acc)))
+              (fsf_t5_app (fsTapp (fsKwL c) (fsLexGo t (none Nat))) (fsFlushL acc))
+              (@eq_congr Nat Nat (fsfT5 (fsTapp (fsKwL c) (fsLexGo t (none Nat)))) (add (fsfT5 (fsLexGo t (none Nat))) (fsfT5 (fsKwL c)))
+                (fun (z : Nat) => add z (fsfT5 (fsFlushL acc))) (fsf_t5_app (fsLexGo t (none Nat)) (fsKwL c)))))
+          (add_le_add (add (fsfT5 (fsLexGo t (none Nat))) (fsfT5 (fsKwL c))) (add (fsfF5 (fsLen t)) five) (fsfT5 (fsFlushL acc)) (fsfH5 acc)
+            (add_le_add (fsfT5 (fsLexGo t (none Nat))) (fsfF5 (fsLen t)) (fsfT5 (fsKwL c)) five (ih (none Nat)) (fsf_t5_kw c))
+            (@eq_subst Nat (fsfT5 (fsFlushL acc)) (fsfH5 acc) (fun (z : Nat) => Le (fsfT5 (fsFlushL acc)) z) (fsf_t5_flush acc) (le_refl (fsfT5 (fsFlushL acc))))))
+        (fsIsDigit c))
+
+# |fsSer p| <= 5 |cs| for every parsed source (the serialization half of Resource.parse_bounds).
+theorem fsf_ser_len (cs : NList) (p : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt p)) : Le (fsLen (fsSer p)) (fsfF5 (fsLen cs)) :=
+  @eq_subst fsX (fsTokRun (fsLex cs) (fsX0 nil)) (fsX0 (fsSer p)) (fun (y : fsX) => Le (fsLen (fsXOut y)) (fsfF5 (fsLen cs)))
+    (@eq_trans fsX (fsTokRun (fsLex cs) (fsX0 nil)) (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer p))
+      (@eq_symm fsX (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))) (fsTokRun (fsLex cs) (fsX0 nil)) (fs_fin_lex cs (none Nat) (fsX0 nil)))
+      (fs_fin_lex_parse cs p hp))
+    (le_trans (fsLen (fsXOut (fsTokRun (fsLex cs) (fsX0 nil)))) (add zero (fsfT5 (fsLex cs))) (fsfF5 (fsLen cs))
+      (fsf_run5 (fsLex cs) (fsX0 nil) decide)
+      (@eq_subst Nat (fsfT5 (fsLex cs)) (add zero (fsfT5 (fsLex cs))) (fun (z : Nat) => Le z (fsfF5 (fsLen cs)))
+        (@eq_symm Nat (add zero (fsfT5 (fsLex cs))) (fsfT5 (fsLex cs)) (zero_add (fsfT5 (fsLex cs)))) (fsf_lex5 cs (none Nat))))
+
+# ---------------------------------------------------------------------------
+# Production constants (Lean TXT, IN, Resource.maxText), as powers of two.
+def fsfE : Nat := add fsN16 one
+def fsfTXT : Nat := natPow two (succ (succ fsfE))
+def fsfIN : Nat := natPow two (succ (succ (succ fsfE)))
+def fsfMax : Nat := natPow two fsfE
+theorem fsf_p_pos (e : Nat) : Le one (natPow two e) := fa_pow_le zero e decide
+theorem fsf_lt_dbl (e : Nat) : Lt (natPow two e) (natPow two (succ e)) :=
+  @eq_subst Nat (add (natPow two e) (natPow two e)) (natPow two (succ e)) (fun (z : Nat) => Le (succ (natPow two e)) z)
+    (@eq_symm Nat (natPow two (succ e)) (add (natPow two e) (natPow two e)) (fa_dbl (natPow two e)))
+    (add_le_add_l one (natPow two e) (natPow two e) (fsf_p_pos e))
+# Generic in the exponent so no power is evaluated.
+theorem fsf_text_g (k n : Nat) (h : Le n (natPow two k)) : Lt (add (natPow two (succ (succ k))) n) (natPow two (succ (succ (succ k)))) :=
+  @eq_subst Nat (add (natPow two (succ (succ k))) (natPow two (succ (succ k)))) (natPow two (succ (succ (succ k)))) (fun (z : Nat) => Le (add (natPow two (succ (succ k))) (succ n)) z)
+    (@eq_symm Nat (natPow two (succ (succ (succ k)))) (add (natPow two (succ (succ k))) (natPow two (succ (succ k)))) (fa_dbl (natPow two (succ (succ k)))))
+    (add_le_add_l (succ n) (natPow two (succ (succ k))) (natPow two (succ (succ k)))
+      (le_trans (succ n) (succ (natPow two k)) (natPow two (succ (succ k))) h
+        (le_trans (succ (natPow two k)) (natPow two (succ k)) (natPow two (succ (succ k))) (fsf_lt_dbl k) (fa_pow_step (succ k)))))
+theorem fsf_text (n : Nat) (h : Le n fsfMax) : Lt (add fsfTXT n) fsfIN := fsf_text_g fsfE n h
+
+def fsfG : Nat -> Nat := natRec (fun (n : Nat) => Nat) zero (fun (n r : Nat) => add r eight)
+theorem fsf_f5g : forall (n : Nat), Le (fsfF5 n) (fsfG n) :=
+  natInd (fun (n : Nat) => Le (fsfF5 n) (fsfG n)) (le_refl zero)
+    (fun (n : Nat) (ih : Le (fsfF5 n) (fsfG n)) => add_le_add (fsfF5 n) (fsfG n) five eight ih decide)
+theorem fsf_g_add (a : Nat) : forall (b : Nat), Eq Nat (fsfG (add a b)) (add (fsfG a) (fsfG b)) :=
+  natInd (fun (b : Nat) => Eq Nat (fsfG (add a b)) (add (fsfG a) (fsfG b))) (eq_refl (fsfG a))
+    (fun (b : Nat) (ih : Eq Nat (fsfG (add a b)) (add (fsfG a) (fsfG b))) =>
+      @eq_trans Nat (add (fsfG (add a b)) eight) (add (add (fsfG a) (fsfG b)) eight) (add (fsfG a) (add (fsfG b) eight))
+        (@eq_congr Nat Nat (fsfG (add a b)) (add (fsfG a) (fsfG b)) (fun (z : Nat) => add z eight) ih) (add_assoc (fsfG a) (fsfG b) eight))
+theorem fsf_g_mono (a b : Nat) (h : Le a b) : Le (fsfG a) (fsfG b) :=
+  @eq_subst Nat (fsfG (add a (natSub b a))) (fsfG b) (fun (z : Nat) => Le (fsfG a) z)
+    (@eq_congr Nat Nat (add a (natSub b a)) b fsfG (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b h)))
+    (@eq_subst Nat (add (fsfG a) (fsfG (natSub b a))) (fsfG (add a (natSub b a))) (fun (z : Nat) => Le (fsfG a) z)
+      (@eq_symm Nat (fsfG (add a (natSub b a))) (add (fsfG a) (fsfG (natSub b a))) (fsf_g_add a (natSub b a)))
+      (le_add_r (fsfG a) (fsfG (natSub b a))))
+theorem fsf_g_pow : forall (k : Nat), Eq Nat (fsfG (natPow two k)) (natPow two (add k three)) :=
+  natInd (fun (k : Nat) => Eq Nat (fsfG (natPow two k)) (natPow two (add k three))) (eq_refl eight)
+    (fun (k : Nat) (ih : Eq Nat (fsfG (natPow two k)) (natPow two (add k three))) =>
+      @eq_trans Nat (fsfG (natPow two (succ k))) (add (fsfG (natPow two k)) (fsfG (natPow two k))) (natPow two (succ (add k three)))
+        (@eq_trans Nat (fsfG (natPow two (succ k))) (fsfG (add (natPow two k) (natPow two k))) (add (fsfG (natPow two k)) (fsfG (natPow two k)))
+          (@eq_congr Nat Nat (mul (natPow two k) two) (add (natPow two k) (natPow two k)) fsfG (fa_dbl (natPow two k)))
+          (fsf_g_add (natPow two k) (natPow two k)))
+        (@eq_trans Nat (add (fsfG (natPow two k)) (fsfG (natPow two k))) (add (natPow two (add k three)) (natPow two (add k three))) (natPow two (succ (add k three)))
+          (@eq_trans Nat (add (fsfG (natPow two k)) (fsfG (natPow two k))) (add (natPow two (add k three)) (fsfG (natPow two k))) (add (natPow two (add k three)) (natPow two (add k three)))
+            (@eq_congr Nat Nat (fsfG (natPow two k)) (natPow two (add k three)) (fun (z : Nat) => add z (fsfG (natPow two k))) ih)
+            (@eq_congr Nat Nat (fsfG (natPow two k)) (natPow two (add k three)) (add (natPow two (add k three))) ih))
+          (@eq_symm Nat (natPow two (succ (add k three))) (add (natPow two (add k three)) (natPow two (add k three))) (fa_dbl (natPow two (add k three))))))
+
+# Room: IN + |ser p| + 8 < 2^24 whenever |cs| <= 2^17.
+theorem fsf_room_g (k n : Nat) (h : Le n (natPow two (succ (succ (succ k))))) (h9 : Le (succ eight) (natPow two (succ (succ (succ (succ k))))))
+    : Lt (add (add (natPow two (succ (succ (succ k)))) n) eight) (natPow two (succ (succ (succ (succ (succ k)))))) :=
+  @eq_subst Nat (add (natPow two (succ (succ (succ (succ k))))) (natPow two (succ (succ (succ (succ k))))))
+    (natPow two (succ (succ (succ (succ (succ k)))))) (fun (z : Nat) => Le (add (add (natPow two (succ (succ (succ k)))) n) (succ eight)) z)
+    (@eq_symm Nat (natPow two (succ (succ (succ (succ (succ k)))))) (add (natPow two (succ (succ (succ (succ k))))) (natPow two (succ (succ (succ (succ k)))))) (fa_dbl (natPow two (succ (succ (succ (succ k)))))))
+    (add_le_add (add (natPow two (succ (succ (succ k)))) n) (natPow two (succ (succ (succ (succ k))))) (succ eight) (natPow two (succ (succ (succ (succ k)))))
+      (@eq_subst Nat (add (natPow two (succ (succ (succ k)))) (natPow two (succ (succ (succ k))))) (natPow two (succ (succ (succ (succ k)))))
+        (fun (z : Nat) => Le (add (natPow two (succ (succ (succ k)))) n) z)
+        (@eq_symm Nat (natPow two (succ (succ (succ (succ k))))) (add (natPow two (succ (succ (succ k)))) (natPow two (succ (succ (succ k))))) (fa_dbl (natPow two (succ (succ (succ k))))))
+        (add_le_add_l n (natPow two (succ (succ (succ k)))) (natPow two (succ (succ (succ k)))) h))
+      h9)
+theorem fsf_ser_in (cs : NList) (p : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt p)) (hm : Le (fsLen cs) fsfMax) : Le (fsLen (fsSer p)) fsfIN :=
+  le_trans (fsLen (fsSer p)) (fsfF5 (fsLen cs)) fsfIN (fsf_ser_len cs p hp)
+    (le_trans (fsfF5 (fsLen cs)) (fsfG (fsLen cs)) fsfIN (fsf_f5g (fsLen cs))
+      (@eq_subst Nat (fsfG fsfMax) fsfIN (fun (z : Nat) => Le (fsfG (fsLen cs)) z) (fsf_g_pow fsfE) (fsf_g_mono (fsLen cs) fsfMax hm)))
+theorem fsf_room (cs : NList) (p : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt p)) (hm : Le (fsLen cs) fsfMax)
+    : Lt (add (add fsfIN (fsLen (fsSer p))) eight) fslEnd :=
+  le_trans (succ (add (add fsfIN (fsLen (fsSer p))) eight)) (natPow two (succ (succ (succ (succ (succ fsfE)))))) fslEnd
+    (fsf_room_g fsfE (fsLen (fsSer p)) (fsf_ser_in cs p hp hm) (le_trans (succ eight) (natPow two four) (natPow two (succ (succ (succ (succ fsfE))))) decide (fa_pow_le four (succ (succ (succ (succ fsfE)))) decide)))
+    (fa_pow_le (succ (succ (succ (succ (succ fsfE))))) (add fsN16 eight) decide)
+theorem fsf_lo : Le fslLo fsfTXT := le_trans fslLo (natPow two (add ten three)) fsfTXT decide (fa_pow_le (add ten three) (succ (succ fsfE)) decide)
+
+# Production front safety (Lean Stage2.front_safe at TXT=0x80000, IN=0x100000,
+# |cs| <= Resource.maxText = 2^17). The room hypothesis of the Lean statement
+# is discharged here from the parse bound, but fsfSmall (every char < 2^32) is
+# an extra hypothesis: OPEN relative to Lean, which reads chars mod 2^64.
+theorem fsf_front_safe (cs : NList) (p : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt p))
+    (fit : fsfWordsFit cs) (hz : fmNZ cs) (small : fsfSmall cs) (hm : Le (fsLen cs) fsfMax)
+    (st : MSt) (hin : fmAt (smem st) fsfTXT (fmTxt cs)) : FsfFront fsfTXT fsfIN p st :=
+  fsf_front_safe_at fsfTXT fsfIN cs p hp fit hz small fsf_lo (fsf_text (fsLen cs) hm) (fsf_room cs p hp hm) st hin
+
+# Concrete instances on the FrontSyntax example text.
+theorem fsf_ex1_ser : Le (fsLen (fsSer (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))))) (fsfF5 (fsLen fsEx1)) :=
+  fsf_ser_len fsEx1 (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) fs_ex1
+theorem fsf_tt : Truth := fun (X : Prop) (x : X) => x
+theorem fsf_ex1_small : fsfSmall fsEx1 := (and_intro (le_trans (succ (fsKwCode fsKS)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (fsKwCode fsKL)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (add fsN48 one)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (add fsN48 five)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (fsKwCode fsKW)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (add fsN48 one)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (fsKwCode fsKM)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (add fsN48 one)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (add fsN48 one)) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ fsN16) fa128 fa32 decide fa_128_32) (and_intro (le_trans (succ (add fsN48 two)) fa128 fa32 decide fa_128_32) fsf_tt)))))))))))))))))))
+theorem fsf_ex1_wf (W : Nat) (h5 : Lt five W) : fsfWF W (fsLex fsEx1) := (and_intro fsf_tt (and_intro fsf_tt (and_intro (le_trans (succ one) (succ five) W decide h5) (and_intro (le_trans (succ five) (succ five) W decide h5) (and_intro fsf_tt (and_intro (le_trans (succ one) (succ five) W decide h5) (and_intro fsf_tt (and_intro (le_trans (succ one) (succ five) W decide h5) (and_intro (le_trans (succ one) (succ five) W decide h5) (and_intro (le_trans (succ two) (succ five) W decide h5) fsf_tt))))))))))
+theorem fsf_5_w : Lt five fslW := le_trans (succ five) (natPow two three) fslW decide (fa_pow_le three fsN64 decide)
+theorem fsf_ex1_safe (st : MSt) (hin : fmAt (smem st) fsfTXT (fmTxt fsEx1))
+    : FsfFront fsfTXT fsfIN (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) st :=
+  fsf_front_safe fsEx1 (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) fs_ex1
+    (fsf_ex1_wf fslW fsf_5_w) (fm_nzb fsEx1 fmYes) fsf_ex1_small (le_trans (fsLen fsEx1) (natPow two five) fsfMax decide (fa_pow_le five fsfE decide)) st hin
