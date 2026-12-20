@@ -1,0 +1,324 @@
+import PList
+import Bytes
+
+# Port of FormLang/Backend/X64Receipt.lean (paired SERVICE reporting slice),
+# part 1: radix, wire format, reporting interrupt semantics and the strict
+# wire reader. Part 2 (X64ReceiptImage.form) holds the linked-image encoder,
+# decoder, accept and checked_pair.
+#
+# Representation (no Lean Nat/BitVec in Form):
+#   UInt8      = RcByte, a pair of nibbles (hi, lo). Value 16*hi+lo.
+#   Word       = RcWord, 16 nibbles most significant first (BitVec 64).
+#   Lean Nat field arguments (field/line/readDigits results) are the toNat
+#   of a Word, so they are carried as the Word itself. toNat is a bijection
+#   onto [0, 2^64), every Lean use has its argument below 2^64, so the
+#   statements below are the Lean statements read through that bijection.
+#   digits n x  = map ascii (nibble list), readDigits returns the nibble list.
+# Byte arithmetic (ascii, alDigit, readDigits' digit guard) is done on the
+# binary naturals N exactly as in Lean (48+d, 87+d, al+39+48, b-48, b-87).
+# NON-PORT: Lean `roundtrip` carries x < 16^n; here digit lists have no
+# out-of-range values, so the hypothesis disappears (stronger).
+
+def RcNib : Type := %type
+def rx0 : RcNib := %ctor
+def rx1 : RcNib := %ctor
+def rx2 : RcNib := %ctor
+def rx3 : RcNib := %ctor
+def rx4 : RcNib := %ctor
+def rx5 : RcNib := %ctor
+def rx6 : RcNib := %ctor
+def rx7 : RcNib := %ctor
+def rx8 : RcNib := %ctor
+def rx9 : RcNib := %ctor
+def rxa : RcNib := %ctor
+def rxb : RcNib := %ctor
+def rxc : RcNib := %ctor
+def rxd : RcNib := %ctor
+def rxe : RcNib := %ctor
+def rxf : RcNib := %ctor
+def rnibRec : forall (C : RcNib -> Type), C rx0 -> C rx1 -> C rx2 -> C rx3 -> C rx4 -> C rx5 -> C rx6 -> C rx7 -> C rx8 -> C rx9 -> C rxa -> C rxb -> C rxc -> C rxd -> C rxe -> C rxf -> forall (n : RcNib), C n := %rec
+def rnibInd : forall (C : RcNib -> Prop), C rx0 -> C rx1 -> C rx2 -> C rx3 -> C rx4 -> C rx5 -> C rx6 -> C rx7 -> C rx8 -> C rx9 -> C rxa -> C rxb -> C rxc -> C rxd -> C rxe -> C rxf -> forall (n : RcNib), C n := %rec
+def nibN : RcNib -> N := rnibRec (fun (n : RcNib) => N) nz (n1 nz) (n0 (n1 nz)) (n1 (n1 nz)) (n0 (n0 (n1 nz))) (n1 (n0 (n1 nz))) (n0 (n1 (n1 nz))) (n1 (n1 (n1 nz))) (n0 (n0 (n0 (n1 nz)))) (n1 (n0 (n0 (n1 nz)))) (n0 (n1 (n0 (n1 nz)))) (n1 (n1 (n0 (n1 nz)))) (n0 (n0 (n1 (n1 nz)))) (n1 (n0 (n1 (n1 nz)))) (n0 (n1 (n1 (n1 nz)))) (n1 (n1 (n1 (n1 nz))))
+def nibEq : RcNib -> RcNib -> Bit := rnibRec (fun (n : RcNib) => RcNib -> Bit) (rnibRec (fun (m : RcNib) => Bit) yes no no no no no no no no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no yes no no no no no no no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no yes no no no no no no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no yes no no no no no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no yes no no no no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no yes no no no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no yes no no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no yes no no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no yes no no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no no yes no no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no no no yes no no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no no no no yes no no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no no no no no yes no no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no no no no no no yes no no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no no no no no no no yes no) (rnibRec (fun (m : RcNib) => Bit) no no no no no no no no no no no no no no no yes)
+def nibGt1 : RcNib -> Bit := rnibRec (fun (n : RcNib) => Bit) no no yes yes yes yes yes yes yes yes yes yes yes yes yes yes
+def nib4 : Bit -> Bit -> Bit -> Bit -> RcNib := fun (b0 b1 b2 b3 : Bit) => (pick RcNib b0 (pick RcNib b1 (pick RcNib b2 (pick RcNib b3 rxf rx7) (pick RcNib b3 rxb rx3)) (pick RcNib b2 (pick RcNib b3 rxd rx5) (pick RcNib b3 rx9 rx1))) (pick RcNib b1 (pick RcNib b2 (pick RcNib b3 rxe rx6) (pick RcNib b3 rxa rx2)) (pick RcNib b2 (pick RcNib b3 rxc rx4) (pick RcNib b3 rx8 rx0))))
+def nibOfN : N -> RcNib := fun (x : N) => nib4 (low x) (low (shr x)) (low (shr (shr x))) (low (shr (shr (shr x))))
+def RcByte : Type := Prod RcNib RcNib
+def rb : RcNib -> RcNib -> RcByte := fun (h l : RcNib) => pair RcNib RcNib h l
+def RcBytes : Type := List RcByte
+def bc : RcByte -> RcBytes -> RcBytes := fun (b : RcByte) (t : RcBytes) => consL RcByte b t
+def bn : RcBytes := nilL RcByte
+def byteN : RcByte -> N := prodRec RcNib RcNib (fun (p : RcByte) => N) (fun (h l : RcNib) => nadd (shlK four (nibN h)) (nibN l))
+# UInt8.ofNat: value mod 256.
+def nToByte : N -> RcByte := fun (x : N) => rb (nibOfN (shrK four x)) (nibOfN x)
+def byteEq : RcByte -> RcByte -> Bit := prodRec RcNib RcNib (fun (p : RcByte) => RcByte -> Bit)
+  (fun (h l : RcNib) => prodRec RcNib RcNib (fun (q : RcByte) => Bit) (fun (h2 l2 : RcNib) => andB (nibEq h h2) (nibEq l l2)))
+def bytesEq : RcBytes -> RcBytes -> Bit := lrec RcByte (fun (x : RcBytes) => RcBytes -> Bit)
+  (lrec RcByte (fun (y : RcBytes) => Bit) yes (fun (c : RcByte) (u : RcBytes) (s : Bit) => no))
+  (fun (b : RcByte) (t : RcBytes) (r : RcBytes -> Bit) => lrec RcByte (fun (y : RcBytes) => Bit) no (fun (c : RcByte) (u : RcBytes) (s : Bit) => andB (byteEq b c) (r u)))
+def isZN : N -> Bit := nRec (fun (x : N) => Bit) yes (fun (x : N) (r : Bit) => r) (fun (x : N) (r : Bit) => no)
+def ltN : N -> N -> Bit := fun (a b : N) => notB (isZN (nsub b a))
+def rn10 : N := (n0 (n1 (n0 (n1 nz))))
+def rn16 : N := (n0 (n0 (n0 (n0 (n1 nz)))))
+def rn39 : N := (n1 (n1 (n1 (n0 (n0 (n1 nz))))))
+def rn48 : N := (n0 (n0 (n0 (n0 (n1 (n1 nz))))))
+def rn58 : N := (n0 (n1 (n0 (n1 (n1 (n1 nz))))))
+def rn87 : N := (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))
+def sixteen : Nat := add (succ seven) (succ seven)
+# Lean ascii d = UInt8.ofNat (if d < 10 then 48 + d else 87 + d).
+def ascii : RcNib -> RcByte := fun (d : RcNib) => nToByte (pick N (ltN (nibN d) rn10) (nadd rn48 (nibN d)) (nadd rn87 (nibN d)))
+# AND AL,15 / CMP AL,10 / JB / ADD AL,39 / ADD AL,48 on the low nibble al.
+def alAdj : RcNib -> RcByte := fun (al : RcNib) => nToByte (nadd (pick N (ltN (nibN al) rn10) (nibN al) (nadd (nibN al) rn39)) rn48)
+def RcWord : Type := %type
+def rmkW : RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcWord := %ctor
+def rwRec : forall (C : RcWord -> Type), (forall (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib), C (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16)) -> forall (w : RcWord), C w := %rec
+def rwInd : forall (C : RcWord -> Prop), (forall (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib), C (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16)) -> forall (w : RcWord), C w := %rec
+def wcase : forall (X : Type), (RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> X) -> RcWord -> X := fun (X : Type) (k : RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> RcNib -> X) (w : RcWord) => rwRec (fun (v : RcWord) => X) k w
+def rlow : RcWord -> RcNib := wcase RcNib (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => a16)
+def rot : RcWord -> RcWord := wcase RcWord (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => rmkW a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a1)
+def nibs : RcWord -> List RcNib := wcase (List RcNib) (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => consL RcNib a1 (consL RcNib a2 (consL RcNib a3 (consL RcNib a4 (consL RcNib a5 (consL RcNib a6 (consL RcNib a7 (consL RcNib a8 (consL RcNib a9 (consL RcNib a10 (consL RcNib a11 (consL RcNib a12 (consL RcNib a13 (consL RcNib a14 (consL RcNib a15 (consL RcNib a16 (nilL RcNib)))))))))))))))))
+def weq : RcWord -> RcWord -> Bit := fun (w v : RcWord) => wcase Bit (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => wcase Bit (fun (b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 : RcNib) => andB (andB (andB (nibEq a1 b1) (andB (nibEq a2 b2) (andB (nibEq a3 b3) (andB (nibEq a4 b4) (andB (nibEq a5 b5) (andB (nibEq a6 b6) (andB (nibEq a7 b7) (andB (nibEq a8 b8) (andB (nibEq a9 b9) (andB (nibEq a10 b10) (andB (nibEq a11 b11) (andB (nibEq a12 b12) (andB (nibEq a13 b13) (nibEq a14 b14)))))))))))))) (nibEq a15 b15)) (nibEq a16 b16)) v) w
+def rcT14 : RcWord -> Bit := wcase Bit (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => (andB (nibEq a1 rx0) (andB (nibEq a2 rx0) (andB (nibEq a3 rx0) (andB (nibEq a4 rx0) (andB (nibEq a5 rx0) (andB (nibEq a6 rx0) (andB (nibEq a7 rx0) (andB (nibEq a8 rx0) (andB (nibEq a9 rx0) (andB (nibEq a10 rx0) (andB (nibEq a11 rx0) (andB (nibEq a12 rx0) (andB (nibEq a13 rx0) (nibEq a14 rx0)))))))))))))))
+def rcT15 : RcWord -> Bit := wcase Bit (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => andB (andB (nibEq a1 rx0) (andB (nibEq a2 rx0) (andB (nibEq a3 rx0) (andB (nibEq a4 rx0) (andB (nibEq a5 rx0) (andB (nibEq a6 rx0) (andB (nibEq a7 rx0) (andB (nibEq a8 rx0) (andB (nibEq a9 rx0) (andB (nibEq a10 rx0) (andB (nibEq a11 rx0) (andB (nibEq a12 rx0) (andB (nibEq a13 rx0) (nibEq a14 rx0)))))))))))))) (nibEq a15 rx0))
+# ok > 1 and value > 255 on the 64-bit value.
+def gt1 : RcWord -> Bit := wcase Bit (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => orB (notB (andB (andB (nibEq a1 rx0) (andB (nibEq a2 rx0) (andB (nibEq a3 rx0) (andB (nibEq a4 rx0) (andB (nibEq a5 rx0) (andB (nibEq a6 rx0) (andB (nibEq a7 rx0) (andB (nibEq a8 rx0) (andB (nibEq a9 rx0) (andB (nibEq a10 rx0) (andB (nibEq a11 rx0) (andB (nibEq a12 rx0) (andB (nibEq a13 rx0) (nibEq a14 rx0)))))))))))))) (nibEq a15 rx0))) (nibGt1 a16))
+def gt255 : RcWord -> Bit := fun (w : RcWord) => notB (rcT14 w)
+# UInt8.ofNat w.toNat.
+def toByte : RcWord -> RcByte := wcase RcByte (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => rb a15 a16)
+def ofByte : RcByte -> RcWord := prodRec RcNib RcNib (fun (p : RcByte) => RcWord) (fun (h l : RcNib) => rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 h l)
+def zeroW : RcWord := (rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0)
+def oneW : RcWord := (rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx1)
+def wv32 : RcWord := (rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx2 rx0)
+def wv128 : RcWord := (rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx8 rx0)
+def wv129 : RcWord := (rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx8 rx1)
+def slotA : RcWord := (rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx2 rx0 rx1 rx0 rx0 rx0)
+def slotB : RcWord := (rmkW rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx0 rx2 rx0 rx2 rx0 rx0 rx0)
+def sp : RcByte := rb rx2 rx0
+def nl : RcByte := rb rx0 rxa
+def zb : RcByte := rb rx0 rx0
+
+theorem digit_eq_n : forall (n : RcNib), Eq RcByte (alAdj n) (ascii n) :=
+  rnibInd (fun (n : RcNib) => Eq RcByte (alAdj n) (ascii n)) (eq_refl (ascii rx0)) (eq_refl (ascii rx1)) (eq_refl (ascii rx2)) (eq_refl (ascii rx3)) (eq_refl (ascii rx4)) (eq_refl (ascii rx5)) (eq_refl (ascii rx6)) (eq_refl (ascii rx7)) (eq_refl (ascii rx8)) (eq_refl (ascii rx9)) (eq_refl (ascii rxa)) (eq_refl (ascii rxb)) (eq_refl (ascii rxc)) (eq_refl (ascii rxd)) (eq_refl (ascii rxe)) (eq_refl (ascii rxf))
+def alDigit : RcWord -> RcByte := fun (x : RcWord) => alAdj (rlow x)
+theorem digit_eq (x : RcWord) : Eq RcByte (alDigit x) (ascii (rlow x)) := digit_eq_n (rlow x)
+
+# Lean hexLoop: RCX iterations of ROL 4 / digit / putc, then MOV AL,32.
+def hexLoop : Nat -> RcWord -> RcBytes := natRec (fun (n : Nat) => RcWord -> RcBytes) (fun (w : RcWord) => bc sp bn)
+  (fun (n : Nat) (r : RcWord -> RcBytes) (w : RcWord) => bc (alDigit (rot w)) (r (rot w)))
+def fieldG : (RcNib -> RcByte) -> RcWord -> RcBytes := fun (g : RcNib -> RcByte) (w : RcWord) => append RcByte (map RcNib RcByte g (nibs w)) (bc sp bn)
+def digits : List RcNib -> RcBytes := map RcNib RcByte ascii
+def field : RcWord -> RcBytes := fun (w : RcWord) => append RcByte (digits (nibs w)) (bc sp bn)
+def lineG : (RcNib -> RcByte) -> RcWord -> RcWord -> RcWord -> RcBytes := fun (g : RcNib -> RcByte) (s o v : RcWord) =>
+  append RcByte (append RcByte (append RcByte (fieldG g s) (fieldG g o)) (fieldG g v)) (bc nl bn)
+def line : RcWord -> RcWord -> RcWord -> RcBytes := fun (s o v : RcWord) =>
+  append RcByte (append RcByte (append RcByte (field s) (field o)) (field v)) (bc nl bn)
+def n52 : Nat := add (add sixteen sixteen) (add sixteen (succ (succ (succ (succ zero)))))
+
+theorem width : forall (s o v : RcWord), Eq Nat (length RcByte (line s o v)) n52 :=
+  rwInd (fun (s : RcWord) => forall (o v : RcWord), Eq Nat (length RcByte (line s o v)) n52) (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => rwInd (fun (o : RcWord) => forall (v : RcWord), Eq Nat (length RcByte (line (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) o v)) n52) (fun (b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 : RcNib) => rwInd (fun (v : RcWord) => Eq Nat (length RcByte (line (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) v)) n52) (fun (c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16 : RcNib) => eq_refl n52)))
+
+theorem map_ext (X Y : Type) (f g : X -> Y) (e : forall (x : X), Eq Y (f x) (g x)) : forall (l : List X), Eq (List Y) (map X Y f l) (map X Y g l) :=
+  lind X (fun (l : List X) => Eq (List Y) (map X Y f l) (map X Y g l)) (eq_refl (nilL Y))
+    (fun (x : X) (xs : List X) (ih : Eq (List Y) (map X Y f xs) (map X Y g xs)) =>
+      @eq_subst Y (f x) (g x) (fun (z : Y) => Eq (List Y) (consL Y (f x) (map X Y f xs)) (consL Y z (map X Y g xs))) (e x)
+        (@eq_congr (List Y) (List Y) (map X Y f xs) (map X Y g xs) (consL Y (f x)) ih))
+theorem field_ext (w : RcWord) : Eq RcBytes (fieldG alAdj w) (field w) :=
+  @eq_congr (List RcByte) RcBytes (map RcNib RcByte alAdj (nibs w)) (digits (nibs w)) (fun (l : List RcByte) => append RcByte l (bc sp bn))
+    (map_ext RcNib RcByte alAdj ascii digit_eq_n (nibs w))
+theorem cong_app (x y u v : RcBytes) (e : Eq RcBytes x y) (k : Eq RcBytes u v) : Eq RcBytes (append RcByte x u) (append RcByte y v) :=
+  @eq_subst RcBytes u v (fun (z : RcBytes) => Eq RcBytes (append RcByte x u) (append RcByte y z)) k
+    (@eq_congr RcBytes RcBytes x y (fun (z : RcBytes) => append RcByte z u) e)
+theorem line_ext (s o v : RcWord) : Eq RcBytes (lineG alAdj s o v) (line s o v) :=
+  cong_app (append RcByte (append RcByte (fieldG alAdj s) (fieldG alAdj o)) (fieldG alAdj v)) (append RcByte (append RcByte (field s) (field o)) (field v)) (bc nl bn) (bc nl bn)
+    (cong_app (append RcByte (fieldG alAdj s) (fieldG alAdj o)) (append RcByte (field s) (field o)) (fieldG alAdj v) (field v)
+      (cong_app (fieldG alAdj s) (field s) (fieldG alAdj o) (field o) (field_ext s) (field_ext o)) (field_ext v))
+    (eq_refl (bc nl bn))
+
+theorem hex_eq : forall (r : RcWord), Eq RcBytes (hexLoop sixteen r) (field r) :=
+  rwInd (fun (r : RcWord) => Eq RcBytes (hexLoop sixteen r) (field r)) (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => field_ext (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16))
+
+# ---- Option bind and the strict reader.
+def bindO : forall (X Y : Type), Option X -> (X -> Option Y) -> Option Y := fun (X Y : Type) (o : Option X) (k : X -> Option Y) =>
+  optionRec X (fun (z : Option X) => Option Y) (none Y) k o
+theorem bind_some (X Y : Type) (o : Option X) (a : X) (k : X -> Option Y) (h : Eq (Option X) o (some X a)) : Eq (Option Y) (bindO X Y o k) (k a) :=
+  @eq_subst (Option X) (some X a) o (fun (z : Option X) => Eq (Option Y) (bindO X Y z k) (k a)) (@eq_symm (Option X) o (some X a) h) (eq_refl (k a))
+# Lean: d := if b < 58 then b - 48 else b - 87; guard (d < 16 && ascii d == b).
+def rdNibD : RcByte -> N -> Option RcNib := fun (b : RcByte) (d : N) =>
+  pick (Option RcNib) (andB (ltN d rn16) (byteEq (ascii (nibOfN d)) b)) (some RcNib (nibOfN d)) (none RcNib)
+def readNib : RcByte -> Option RcNib := fun (b : RcByte) => rdNibD b (pick N (ltN (byteN b) rn58) (nsub (byteN b) rn48) (nsub (byteN b) rn87))
+theorem read_nib : forall (d : RcNib), Eq (Option RcNib) (readNib (ascii d)) (some RcNib d) :=
+  rnibInd (fun (d : RcNib) => Eq (Option RcNib) (readNib (ascii d)) (some RcNib d)) (eq_refl (some RcNib rx0)) (eq_refl (some RcNib rx1)) (eq_refl (some RcNib rx2)) (eq_refl (some RcNib rx3)) (eq_refl (some RcNib rx4)) (eq_refl (some RcNib rx5)) (eq_refl (some RcNib rx6)) (eq_refl (some RcNib rx7)) (eq_refl (some RcNib rx8)) (eq_refl (some RcNib rx9)) (eq_refl (some RcNib rxa)) (eq_refl (some RcNib rxb)) (eq_refl (some RcNib rxc)) (eq_refl (some RcNib rxd)) (eq_refl (some RcNib rxe)) (eq_refl (some RcNib rxf))
+def rd2 : RcNib -> Prod (List RcNib) RcBytes -> Option (Prod (List RcNib) RcBytes) := fun (d : RcNib) (q : Prod (List RcNib) RcBytes) =>
+  prodRec (List RcNib) RcBytes (fun (z : Prod (List RcNib) RcBytes) => Option (Prod (List RcNib) RcBytes)) (fun (l : List RcNib) (t : RcBytes) => some (Prod (List RcNib) RcBytes) (pair (List RcNib) RcBytes (consL RcNib d l) t)) q
+def rd1 : (RcBytes -> Option (Prod (List RcNib) RcBytes)) -> RcBytes -> RcNib -> Option (Prod (List RcNib) RcBytes) := fun (r : RcBytes -> Option (Prod (List RcNib) RcBytes)) (t : RcBytes) (d : RcNib) =>
+  bindO (Prod (List RcNib) RcBytes) (Prod (List RcNib) RcBytes) (r t) (rd2 d)
+# Read exactly n lower-case digits (most significant first), preserving the rest.
+def readDigits : Nat -> RcBytes -> Option (Prod (List RcNib) RcBytes) := natRec (fun (n : Nat) => RcBytes -> Option (Prod (List RcNib) RcBytes))
+  (fun (bs : RcBytes) => some (Prod (List RcNib) RcBytes) (pair (List RcNib) RcBytes (nilL RcNib) bs))
+  (fun (n : Nat) (r : RcBytes -> Option (Prod (List RcNib) RcBytes)) (bs : RcBytes) => lrec RcByte (fun (z : RcBytes) => Option (Prod (List RcNib) RcBytes)) (none (Prod (List RcNib) RcBytes))
+    (fun (b : RcByte) (t : RcBytes) (u : Option (Prod (List RcNib) RcBytes)) => bindO RcNib (Prod (List RcNib) RcBytes) (readNib b) (rd1 r t)) bs)
+def RtP : List RcNib -> Prop := fun (l : List RcNib) => forall (t : RcBytes),
+  Eq (Option (Prod (List RcNib) RcBytes)) (readDigits (length RcNib l) (append RcByte (digits l) t)) (some (Prod (List RcNib) RcBytes) (pair (List RcNib) RcBytes l t))
+theorem roundtrip : forall (l : List RcNib), RtP l :=
+  lind RcNib RtP (fun (t : RcBytes) => eq_refl (some (Prod (List RcNib) RcBytes) (pair (List RcNib) RcBytes (nilL RcNib) t)))
+    (fun (x : RcNib) (xs : List RcNib) (ih : RtP xs) (t : RcBytes) =>
+      @eq_trans (Option (Prod (List RcNib) RcBytes)) (bindO RcNib (Prod (List RcNib) RcBytes) (readNib (ascii x)) (rd1 (readDigits (length RcNib xs)) (append RcByte (digits xs) t)))
+        (bindO (Prod (List RcNib) RcBytes) (Prod (List RcNib) RcBytes) (readDigits (length RcNib xs) (append RcByte (digits xs) t)) (rd2 x))
+        (some (Prod (List RcNib) RcBytes) (pair (List RcNib) RcBytes (consL RcNib x xs) t))
+        (bind_some RcNib (Prod (List RcNib) RcBytes) (readNib (ascii x)) x (rd1 (readDigits (length RcNib xs)) (append RcByte (digits xs) t)) (read_nib x))
+        (bind_some (Prod (List RcNib) RcBytes) (Prod (List RcNib) RcBytes) (readDigits (length RcNib xs) (append RcByte (digits xs) t)) (pair (List RcNib) RcBytes xs t) (rd2 x) (ih t)))
+def m1 : List RcNib -> (RcNib -> List RcNib -> Option RcWord) -> Option RcWord := fun (l : List RcNib) (k : RcNib -> List RcNib -> Option RcWord) =>
+  lrec RcNib (fun (z : List RcNib) => Option RcWord) (none RcWord) (fun (x : RcNib) (xs : List RcNib) (u : Option RcWord) => k x xs) l
+def pack16 : List RcNib -> Option RcWord := fun (l : List RcNib) => m1 l (fun (a1 : RcNib) (t1 : List RcNib) => m1 t1 (fun (a2 : RcNib) (t2 : List RcNib) => m1 t2 (fun (a3 : RcNib) (t3 : List RcNib) => m1 t3 (fun (a4 : RcNib) (t4 : List RcNib) => m1 t4 (fun (a5 : RcNib) (t5 : List RcNib) => m1 t5 (fun (a6 : RcNib) (t6 : List RcNib) => m1 t6 (fun (a7 : RcNib) (t7 : List RcNib) => m1 t7 (fun (a8 : RcNib) (t8 : List RcNib) => m1 t8 (fun (a9 : RcNib) (t9 : List RcNib) => m1 t9 (fun (a10 : RcNib) (t10 : List RcNib) => m1 t10 (fun (a11 : RcNib) (t11 : List RcNib) => m1 t11 (fun (a12 : RcNib) (t12 : List RcNib) => m1 t12 (fun (a13 : RcNib) (t13 : List RcNib) => m1 t13 (fun (a14 : RcNib) (t14 : List RcNib) => m1 t14 (fun (a15 : RcNib) (t15 : List RcNib) => m1 t15 (fun (a16 : RcNib) (t16 : List RcNib) => some RcWord (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16)))))))))))))))))
+def rf2 : RcBytes -> RcWord -> Option (Prod RcWord RcBytes) := fun (rest : RcBytes) (w : RcWord) =>
+  lrec RcByte (fun (z : RcBytes) => Option (Prod RcWord RcBytes)) (none (Prod RcWord RcBytes))
+    (fun (b : RcByte) (r : RcBytes) (u : Option (Prod RcWord RcBytes)) => pick (Option (Prod RcWord RcBytes)) (byteEq b sp) (some (Prod RcWord RcBytes) (pair RcWord RcBytes w r)) (none (Prod RcWord RcBytes))) rest
+def rf1 : Prod (List RcNib) RcBytes -> Option (Prod RcWord RcBytes) := prodRec (List RcNib) RcBytes (fun (z : Prod (List RcNib) RcBytes) => Option (Prod RcWord RcBytes))
+  (fun (l : List RcNib) (rest : RcBytes) => bindO RcWord (Prod RcWord RcBytes) (pack16 l) (rf2 rest))
+# Strict field reader: 16 digits then a mandatory space.
+def readField : RcBytes -> Option (Prod RcWord RcBytes) := fun (bs : RcBytes) => bindO (Prod (List RcNib) RcBytes) (Prod RcWord RcBytes) (readDigits sixteen bs) rf1
+def RfP : RcWord -> Prop := fun (w : RcWord) => forall (t : RcBytes), Eq (Option (Prod RcWord RcBytes)) (readField (append RcByte (field w) t)) (some (Prod RcWord RcBytes) (pair RcWord RcBytes w t))
+theorem read_field : forall (w : RcWord), RfP w :=
+  rwInd RfP (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) (t : RcBytes) => bind_some (Prod (List RcNib) RcBytes) (Prod RcWord RcBytes) (readDigits sixteen (append RcByte (digits (nibs (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16))) (bc sp t))) (pair (List RcNib) RcBytes (nibs (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16)) (bc sp t)) rf1 (roundtrip (nibs (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16)) (bc sp t)))
+def RcFrame : Type := %type
+def rmkF : RcWord -> RcWord -> RcWord -> RcWord -> RcFrame := %ctor
+def rfRec : forall (C : RcFrame -> Type), (forall (v s o x : RcWord), C (rmkF v s o x)) -> forall (f : RcFrame), C f := %rec
+def rfInd : forall (C : RcFrame -> Prop), (forall (v s o x : RcWord), C (rmkF v s o x)) -> forall (f : RcFrame), C f := %rec
+def fvec : RcFrame -> RcWord := rfRec (fun (f : RcFrame) => RcWord) (fun (v s o x : RcWord) => v)
+def fslot : RcFrame -> RcWord := rfRec (fun (f : RcFrame) => RcWord) (fun (v s o x : RcWord) => s)
+def fok : RcFrame -> RcWord := rfRec (fun (f : RcFrame) => RcWord) (fun (v s o x : RcWord) => o)
+def fval : RcFrame -> RcWord := rfRec (fun (f : RcFrame) => RcWord) (fun (v s o x : RcWord) => x)
+def RcDest : Type := %type
+def ryielded : RcDest := %ctor
+def raborted : RcDest := %ctor
+def rvalid : RcDest := %ctor
+def rfailed : RcDest := %ctor
+def rdRec : forall (C : RcDest -> Type), C ryielded -> C raborted -> C rvalid -> C rfailed -> forall (x : RcDest), C x := %rec
+def rdInd : forall (C : RcDest -> Prop), C ryielded -> C raborted -> C rvalid -> C rfailed -> forall (x : RcDest), C x := %rec
+def RcTest : Type := %type
+def tYieldEq : RcTest := %ctor
+def tExitNe : RcTest := %ctor
+def tOkAbove : RcTest := %ctor
+def tValueAbove : RcTest := %ctor
+def tOkNe : RcTest := %ctor
+def tValueNe : RcTest := %ctor
+def rtRec : forall (C : RcTest -> Type), C tYieldEq -> C tExitNe -> C tOkAbove -> C tValueAbove -> C tOkNe -> C tValueNe -> forall (x : RcTest), C x := %rec
+def rtInd : forall (C : RcTest -> Prop), C tYieldEq -> C tExitNe -> C tOkAbove -> C tValueAbove -> C tOkNe -> C tValueNe -> forall (x : RcTest), C x := %rec
+def RcSrc : Type := %type
+def sSlot : RcSrc := %ctor
+def sOk : RcSrc := %ctor
+def sValue : RcSrc := %ctor
+def sZero : RcSrc := %ctor
+def rsRec : forall (C : RcSrc -> Type), C sSlot -> C sOk -> C sValue -> C sZero -> forall (x : RcSrc), C x := %rec
+def rsInd : forall (C : RcSrc -> Prop), C sSlot -> C sOk -> C sValue -> C sZero -> forall (x : RcSrc), C x := %rec
+def RcStop : Type := %type
+def rret : RcStop := %ctor
+def rhalt : Nat -> RcStop := %ctor
+def rstRec : forall (C : RcStop -> Type), C rret -> (forall (n : Nat), C (rhalt n)) -> forall (s : RcStop), C s := %rec
+def RcOut : Type := Prod RcBytes RcStop
+def out : RcBytes -> RcStop -> RcOut := fun (b : RcBytes) (s : RcStop) => pair RcBytes RcStop b s
+def outB : RcOut -> RcBytes := fst RcBytes RcStop
+# "FORM BOOT DONE\n" / "FORM BOOT FAIL\n".
+def bannerDone : RcBytes := (bc (rb rx4 rx6) (bc (rb rx4 rxf) (bc (rb rx5 rx2) (bc (rb rx4 rxd) (bc (rb rx2 rx0) (bc (rb rx4 rx2) (bc (rb rx4 rxf) (bc (rb rx4 rxf) (bc (rb rx5 rx4) (bc (rb rx2 rx0) (bc (rb rx4 rx4) (bc (rb rx4 rxf) (bc (rb rx4 rxe) (bc (rb rx4 rx5) (bc (rb rx0 rxa) bn)))))))))))))))
+def bannerFail : RcBytes := (bc (rb rx4 rx6) (bc (rb rx4 rxf) (bc (rb rx5 rx2) (bc (rb rx4 rxd) (bc (rb rx2 rx0) (bc (rb rx4 rx2) (bc (rb rx4 rxf) (bc (rb rx4 rxf) (bc (rb rx5 rx4) (bc (rb rx2 rx0) (bc (rb rx4 rx6) (bc (rb rx4 rx1) (bc (rb rx4 rx9) (bc (rb rx4 rxc) (bc (rb rx0 rxa) bn)))))))))))))))
+def banner : Bit -> RcBytes := fun (s : Bit) => pick RcBytes s bannerDone bannerFail
+# LODSB, TEST/JZ, CALL putc. No implicit newline.
+def puts : RcBytes -> RcBytes := lrec RcByte (fun (z : RcBytes) => RcBytes) bn (fun (b : RcByte) (t r : RcBytes) => pick RcBytes (byteEq b zb) bn (bc b r))
+def n17 : Nat := succ sixteen
+def finish : Bit -> RcOut := fun (s : Bit) => out (puts (append RcByte (banner s) (bc zb bn))) (rhalt (pick Nat s sixteen n17))
+theorem terminal (s : Bit) : Eq RcOut (finish s) (out (banner s) (rhalt (pick Nat s sixteen n17))) :=
+  bitInd (fun (s : Bit) => Eq RcOut (finish s) (out (banner s) (rhalt (pick Nat s sixteen n17)))) (eq_refl (out bannerDone (rhalt sixteen))) (eq_refl (out bannerFail (rhalt n17))) s
+def taken : RcFrame -> RcTest -> Bit := fun (f : RcFrame) => rtRec (fun (t : RcTest) => Bit) (weq (fvec f) wv128) (notB (weq (fvec f) wv129))
+  (gt1 (fok f)) (gt255 (fval f)) (notB (weq (fok f) zeroW)) (notB (weq (fval f) zeroW))
+def load : RcFrame -> RcSrc -> RcWord := fun (f : RcFrame) => rsRec (fun (s : RcSrc) => RcWord) (fslot f) (fok f) (fval f) zeroW
+def TD : Type := Prod RcTest RcDest
+def td : RcTest -> RcDest -> TD := pair RcTest RcDest
+def branches : List TD := consL TD (td tYieldEq ryielded) (consL TD (td tExitNe raborted) (consL TD (td tOkAbove rfailed)
+  (consL TD (td tValueAbove rfailed) (consL TD (td tOkNe rvalid) (consL TD (td tValueNe rfailed) (nilL TD))))))
+def srcs3 : RcSrc -> RcSrc -> RcSrc -> List RcSrc := fun (a b c : RcSrc) => consL RcSrc a (consL RcSrc b (consL RcSrc c (nilL RcSrc)))
+def fields : Bit -> List RcSrc := fun (abort : Bit) => pick (List RcSrc) abort (srcs3 sSlot sZero sZero) (srcs3 sSlot sOk sValue)
+def route : RcFrame -> List TD -> RcDest := fun (f : RcFrame) => lrec TD (fun (l : List TD) => RcDest) rvalid
+  (fun (x : TD) (xs : List TD) (r : RcDest) => prodRec RcTest RcDest (fun (z : TD) => RcDest) (fun (t : RcTest) (d : RcDest) => pick RcDest (taken f t) d r) x)
+def emitG : Nat -> RcFrame -> List RcSrc -> RcOut := fun (n : Nat) (f : RcFrame) (ss : List RcSrc) =>
+  out (append RcByte (flatMap RcSrc RcByte (fun (s : RcSrc) => hexLoop n (load f s)) ss) (bc nl bn)) rret
+def emit : RcFrame -> Bit -> RcOut := fun (f : RcFrame) (abort : Bit) => emitG sixteen f (fields abort)
+def trace : RcFrame -> RcOut := fun (f : RcFrame) =>
+  rdRec (fun (d : RcDest) => RcOut) (out bn rret) (emit f yes) (emit f no) (finish no) (route f branches)
+# Timer IRQs are acknowledged outside trace, without serial output.
+def interrupt : RcFrame -> RcOut := fun (f : RcFrame) => pick RcOut (weq (fvec f) wv32) (out bn rret) (trace f)
+def canonW : RcWord -> RcWord -> Bit := fun (o v : RcWord) => orB (andB (weq o zeroW) (weq v zeroW)) (andB (weq o oneW) (notB (gt255 v)))
+def spec : RcFrame -> RcOut := fun (f : RcFrame) =>
+  pick RcOut (orB (weq (fvec f) wv32) (weq (fvec f) wv128)) (out bn rret)
+    (pick RcOut (notB (weq (fvec f) wv129)) (out (line (fslot f) zeroW zeroW) rret)
+      (pick RcOut (canonW (fok f) (fval f)) (out (line (fslot f) (fok f) (fval f)) rret) (out (banner no) (rhalt n17))))
+
+theorem emit_eq : forall (f : RcFrame) (b : Bit), Eq RcOut (emit f b) (out (line (fslot f) (pick RcWord b zeroW (fok f)) (pick RcWord b zeroW (fval f))) rret) :=
+  rfInd (fun (f : RcFrame) => forall (b : Bit), Eq RcOut (emit f b) (out (line (fslot f) (pick RcWord b zeroW (fok f)) (pick RcWord b zeroW (fval f))) rret)) (fun (v s o x : RcWord) (b : Bit) =>
+    bitInd (fun (b : Bit) => Eq RcOut (emit (rmkF v s o x) b) (out (line (fslot (rmkF v s o x)) (pick RcWord b zeroW (fok (rmkF v s o x))) (pick RcWord b zeroW (fval (rmkF v s o x)))) rret)) (rwInd (fun (s : RcWord) => Eq RcOut (emit (rmkF v s o x) yes) (out (line (fslot (rmkF v s o x)) (pick RcWord yes zeroW (fok (rmkF v s o x))) (pick RcWord yes zeroW (fval (rmkF v s o x)))) rret)) (fun (s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 : RcNib) => @eq_congr RcBytes RcOut (lineG alAdj (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) zeroW zeroW) (line (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) zeroW zeroW) (fun (l : RcBytes) => out l rret) (line_ext (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) zeroW zeroW)) s) (rwInd (fun (s : RcWord) => Eq RcOut (emit (rmkF v s o x) no) (out (line (fslot (rmkF v s o x)) (pick RcWord no zeroW (fok (rmkF v s o x))) (pick RcWord no zeroW (fval (rmkF v s o x)))) rret)) (fun (s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 : RcNib) => rwInd (fun (o : RcWord) => Eq RcOut (emit (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) o x) no) (out (line (fslot (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) o x)) (pick RcWord no zeroW (fok (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) o x))) (pick RcWord no zeroW (fval (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) o x)))) rret)) (fun (b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 : RcNib) => rwInd (fun (x : RcWord) => Eq RcOut (emit (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) x) no) (out (line (fslot (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) x)) (pick RcWord no zeroW (fok (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) x))) (pick RcWord no zeroW (fval (rmkF v (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) x)))) rret)) (fun (c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16 : RcNib) => @eq_congr RcBytes RcOut (lineG alAdj (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (line (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (fun (l : RcBytes) => out l rret) (line_ext (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16))) x) o) s) b)
+def rcIG : Bit -> Bit -> Bit -> Bit -> RcNib -> Bit -> Bit -> Bit -> RcOut -> RcOut -> RcOut :=
+  fun (t32 t128 t129 A : Bit) (o : RcNib) (B Z15 Z16 : Bit) (Ev Ea : RcOut) =>
+  pick RcOut t32 (out bn rret) (rdRec (fun (d : RcDest) => RcOut) (out bn rret) Ea Ev (finish no)
+    (pick RcDest t128 ryielded (pick RcDest (notB t129) raborted (pick RcDest (orB (notB A) (nibGt1 o)) rfailed
+      (pick RcDest (notB B) rfailed (pick RcDest (notB (andB A (nibEq o rx0))) rvalid (pick RcDest (notB (andB (andB B Z15) Z16)) rfailed rvalid)))))))
+def rcSG : Bit -> Bit -> Bit -> Bit -> RcNib -> Bit -> Bit -> Bit -> RcBytes -> RcBytes -> RcOut :=
+  fun (t32 t128 t129 A : Bit) (o : RcNib) (B Z15 Z16 : Bit) (Lv La : RcBytes) =>
+  pick RcOut (orB t32 t128) (out bn rret) (pick RcOut (notB t129) (out La rret)
+    (pick RcOut (orB (andB (andB A (nibEq o rx0)) (andB (andB B Z15) Z16)) (andB (andB A (nibEq o rx1)) (notB (notB B))))
+      (out Lv rret) (out (banner no) (rhalt n17))))
+theorem rc_gen (Ev Ea : RcOut) (Lv La : RcBytes) (hv : Eq RcOut Ev (out Lv rret)) (ha : Eq RcOut Ea (out La rret)) : forall (t32 : Bit) (t128 : Bit) (t129 : Bit) (A : Bit) (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG t32 t128 t129 A o B Z15 Z16 Ev Ea) (rcSG t32 t128 t129 A o B Z15 Z16 Lv La) :=
+  bitInd (fun (t32 : Bit) => forall (t128 : Bit) (t129 : Bit) (A : Bit) (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG t32 t128 t129 A o B Z15 Z16 Ev Ea) (rcSG t32 t128 t129 A o B Z15 Z16 Lv La)) (fun (t128 : Bit) (t129 : Bit) (A : Bit) (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out bn rret)) (bitInd (fun (t128 : Bit) => forall (t129 : Bit) (A : Bit) (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG no t128 t129 A o B Z15 Z16 Ev Ea) (rcSG no t128 t129 A o B Z15 Z16 Lv La)) (fun (t129 : Bit) (A : Bit) (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out bn rret)) (bitInd (fun (t129 : Bit) => forall (A : Bit) (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG no no t129 A o B Z15 Z16 Ev Ea) (rcSG no no t129 A o B Z15 Z16 Lv La)) (bitInd (fun (A : Bit) => forall (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG no no yes A o B Z15 Z16 Ev Ea) (rcSG no no yes A o B Z15 Z16 Lv La)) (rnibInd (fun (o : RcNib) => forall (B : Bit) (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG no no yes yes o B Z15 Z16 Ev Ea) (rcSG no no yes yes o B Z15 Z16 Lv La)) (bitInd (fun (B : Bit) => forall (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG no no yes yes rx0 B Z15 Z16 Ev Ea) (rcSG no no yes yes rx0 B Z15 Z16 Lv La)) (bitInd (fun (Z15 : Bit) => forall (Z16 : Bit), Eq RcOut (rcIG no no yes yes rx0 yes Z15 Z16 Ev Ea) (rcSG no no yes yes rx0 yes Z15 Z16 Lv La)) (bitInd (fun (Z16 : Bit) => Eq RcOut (rcIG no no yes yes rx0 yes yes Z16 Ev Ea) (rcSG no no yes yes rx0 yes yes Z16 Lv La)) (hv) (eq_refl (out (banner no) (rhalt n17)))) (fun (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17)))) (fun (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17)))) (bitInd (fun (B : Bit) => forall (Z15 : Bit) (Z16 : Bit), Eq RcOut (rcIG no no yes yes rx1 B Z15 Z16 Ev Ea) (rcSG no no yes yes rx1 B Z15 Z16 Lv La)) (fun (Z15 : Bit) (Z16 : Bit) => hv) (fun (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17)))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17))) (fun (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17)))) (fun (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit) => eq_refl (out (banner no) (rhalt n17)))) (fun (A : Bit) (o : RcNib) (B : Bit) (Z15 : Bit) (Z16 : Bit) => ha)))
+theorem interrupt_eq : forall (f : RcFrame), Eq RcOut (interrupt f) (spec f) :=
+  rfInd (fun (f : RcFrame) => Eq RcOut (interrupt f) (spec f)) (fun (v s o x : RcWord) =>
+    rwInd (fun (o : RcWord) => Eq RcOut (interrupt (rmkF v s o x)) (spec (rmkF v s o x))) (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) =>
+      rwInd (fun (x : RcWord) => Eq RcOut (interrupt (rmkF v s (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) x)) (spec (rmkF v s (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) x))) (fun (b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 : RcNib) =>
+        rc_gen (emit (rmkF v s (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) no) (emit (rmkF v s (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) yes) (line s (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (line s zeroW zeroW) (emit_eq (rmkF v s (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) no) (emit_eq (rmkF v s (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) yes)
+          (weq v wv32) (weq v wv128) (weq v wv129) (rcT15 (rmkW a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16)) a16 (rcT14 (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (nibEq b15 rx0) (nibEq b16 rx0)) x) o)
+theorem nib_refl : forall (n : RcNib), Holds (nibEq n n) :=
+  rnibInd (fun (n : RcNib) => Holds (nibEq n n)) holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes holds_yes
+theorem weq_refl : forall (w : RcWord), Holds (weq w w) :=
+  rwInd (fun (w : RcWord) => Holds (weq w w)) (fun (a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 : RcNib) => andB_intro (andB (andB (nibEq a1 a1) (andB (nibEq a2 a2) (andB (nibEq a3 a3) (andB (nibEq a4 a4) (andB (nibEq a5 a5) (andB (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)))))))))))))) (nibEq a15 a15)) (nibEq a16 a16) (andB_intro (andB (nibEq a1 a1) (andB (nibEq a2 a2) (andB (nibEq a3 a3) (andB (nibEq a4 a4) (andB (nibEq a5 a5) (andB (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)))))))))))))) (nibEq a15 a15) (andB_intro (nibEq a1 a1) (andB (nibEq a2 a2) (andB (nibEq a3 a3) (andB (nibEq a4 a4) (andB (nibEq a5 a5) (andB (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14))))))))))))) (nib_refl a1) (andB_intro (nibEq a2 a2) (andB (nibEq a3 a3) (andB (nibEq a4 a4) (andB (nibEq a5 a5) (andB (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)))))))))))) (nib_refl a2) (andB_intro (nibEq a3 a3) (andB (nibEq a4 a4) (andB (nibEq a5 a5) (andB (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14))))))))))) (nib_refl a3) (andB_intro (nibEq a4 a4) (andB (nibEq a5 a5) (andB (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)))))))))) (nib_refl a4) (andB_intro (nibEq a5 a5) (andB (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14))))))))) (nib_refl a5) (andB_intro (nibEq a6 a6) (andB (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)))))))) (nib_refl a6) (andB_intro (nibEq a7 a7) (andB (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14))))))) (nib_refl a7) (andB_intro (nibEq a8 a8) (andB (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)))))) (nib_refl a8) (andB_intro (nibEq a9 a9) (andB (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14))))) (nib_refl a9) (andB_intro (nibEq a10 a10) (andB (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)))) (nib_refl a10) (andB_intro (nibEq a11 a11) (andB (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14))) (nib_refl a11) (andB_intro (nibEq a12 a12) (andB (nibEq a13 a13) (nibEq a14 a14)) (nib_refl a12) (andB_intro (nibEq a13 a13) (nibEq a14 a14) (nib_refl a13) ((nib_refl a14))))))))))))))) (nib_refl a15)) (nib_refl a16))
+def rl3 : RcWord -> Prod RcWord RcBytes -> Option (Prod (Option RcByte) RcBytes) := fun (ok : RcWord) (q : Prod RcWord RcBytes) =>
+  prodRec RcWord RcBytes (fun (z : Prod RcWord RcBytes) => Option (Prod (Option RcByte) RcBytes)) (fun (v : RcWord) (rest : RcBytes) =>
+    lrec RcByte (fun (z : RcBytes) => Option (Prod (Option RcByte) RcBytes)) (none (Prod (Option RcByte) RcBytes)) (fun (b : RcByte) (r : RcBytes) (u : Option (Prod (Option RcByte) RcBytes)) =>
+      pick (Option (Prod (Option RcByte) RcBytes)) (andB (byteEq b nl) (canonW ok v))
+        (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq ok oneW) (some RcByte (toByte v)) (none RcByte)) r)) (none (Prod (Option RcByte) RcBytes))) rest) q
+def rl2 : Prod RcWord RcBytes -> Option (Prod (Option RcByte) RcBytes) := prodRec RcWord RcBytes (fun (z : Prod RcWord RcBytes) => Option (Prod (Option RcByte) RcBytes))
+  (fun (ok : RcWord) (rest : RcBytes) => bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField rest) (rl3 ok))
+def rl1 : RcWord -> Prod RcWord RcBytes -> Option (Prod (Option RcByte) RcBytes) := fun (slot : RcWord) (q : Prod RcWord RcBytes) => prodRec RcWord RcBytes (fun (z : Prod RcWord RcBytes) => Option (Prod (Option RcByte) RcBytes))
+  (fun (s : RcWord) (rest : RcBytes) => pick (Option (Prod (Option RcByte) RcBytes)) (weq s slot) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField rest) rl2) (none (Prod (Option RcByte) RcBytes))) q
+# Strict wire reader: slot must match, LF mandatory, (ok,value) canonical.
+def readLine : RcWord -> RcBytes -> Option (Prod (Option RcByte) RcBytes) := fun (slot : RcWord) (bs : RcBytes) => bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField bs) (rl1 slot)
+def rp2 : Option RcByte -> Prod (Option RcByte) RcBytes -> Option (Prod (Option RcByte) (Option RcByte)) := fun (a : Option RcByte) (q : Prod (Option RcByte) RcBytes) => prodRec (Option RcByte) RcBytes (fun (z : Prod (Option RcByte) RcBytes) => Option (Prod (Option RcByte) (Option RcByte)))
+  (fun (b : Option RcByte) (last : RcBytes) => pick (Option (Prod (Option RcByte) (Option RcByte))) (bytesEq last (banner yes)) (some (Prod (Option RcByte) (Option RcByte)) (pair (Option RcByte) (Option RcByte) a b)) (none (Prod (Option RcByte) (Option RcByte)))) q
+def rp1 : Prod (Option RcByte) RcBytes -> Option (Prod (Option RcByte) (Option RcByte)) := prodRec (Option RcByte) RcBytes (fun (z : Prod (Option RcByte) RcBytes) => Option (Prod (Option RcByte) (Option RcByte)))
+  (fun (a : Option RcByte) (rest : RcBytes) => bindO (Prod (Option RcByte) RcBytes) (Prod (Option RcByte) (Option RcByte)) (readLine slotB rest) (rp2 a))
+def readPair : RcBytes -> Option (Prod (Option RcByte) (Option RcByte)) := fun (bs : RcBytes) => bindO (Prod (Option RcByte) RcBytes) (Prod (Option RcByte) (Option RcByte)) (readLine slotA bs) rp1
+theorem read_line : forall (s a v : RcWord), forall (tail : RcBytes), Holds (canonW a v) -> Eq (Option (Prod (Option RcByte) RcBytes)) (readLine s (append RcByte (line s a v) tail)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq a oneW) (some RcByte (toByte v)) (none RcByte)) tail)) :=
+  rwInd (fun (s : RcWord) => forall (a v : RcWord), forall (tail : RcBytes), Holds (canonW a v) -> Eq (Option (Prod (Option RcByte) RcBytes)) (readLine s (append RcByte (line s a v) tail)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq a oneW) (some RcByte (toByte v)) (none RcByte)) tail))) (fun (s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16 : RcNib) => rwInd (fun (a : RcWord) => forall (v : RcWord), forall (tail : RcBytes), Holds (canonW a v) -> Eq (Option (Prod (Option RcByte) RcBytes)) (readLine (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (append RcByte (line (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) a v) tail)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq a oneW) (some RcByte (toByte v)) (none RcByte)) tail))) (fun (b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16 : RcNib) => rwInd (fun (v : RcWord) => forall (tail : RcBytes), Holds (canonW (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) v) -> Eq (Option (Prod (Option RcByte) RcBytes)) (readLine (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (append RcByte (line (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) v) tail)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) oneW) (some RcByte (toByte v)) (none RcByte)) tail))) (fun (c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16 : RcNib) => fun (tail : RcBytes) (h : Holds (canonW (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16))) => @eq_trans (Option (Prod (Option RcByte) RcBytes)) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)) (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))))) (rl1 (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16))) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))) (rl3 (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16))) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) oneW) (some RcByte (toByte (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16))) (none RcByte)) tail)) (@eq_trans (Option (Prod (Option RcByte) RcBytes)) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)) (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))))) (rl1 (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16))) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail)))) rl2) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))) (rl3 (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16))) (@eq_trans (Option (Prod (Option RcByte) RcBytes)) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)) (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))))) (rl1 (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16))) (pick (Option (Prod (Option RcByte) RcBytes)) (weq (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail)))) rl2) (none (Prod (Option RcByte) RcBytes))) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail)))) rl2) (bind_some (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)) (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))))) (pair RcWord RcBytes (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail)))) (rl1 (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)) (read_field (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))))) (pick_t (Option (Prod (Option RcByte) RcBytes)) (weq (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16) (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail)))) rl2) (none (Prod (Option RcByte) RcBytes)) (weq_refl (rmkW s1 s2 s3 s4 s5 s6 s7 s8 s9 s10 s11 s12 s13 s14 s15 s16)))) (bind_some (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail)))) (pair RcWord RcBytes (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))) rl2 (read_field (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))))) (@eq_trans (Option (Prod (Option RcByte) RcBytes)) (bindO (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))) (rl3 (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16))) (pick (Option (Prod (Option RcByte) RcBytes)) (canonW (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) oneW) (some RcByte (toByte (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16))) (none RcByte)) tail)) (none (Prod (Option RcByte) RcBytes))) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) oneW) (some RcByte (toByte (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16))) (none RcByte)) tail)) (bind_some (Prod RcWord RcBytes) (Prod (Option RcByte) RcBytes) (readField (append RcByte (field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (bc nl tail))) (pair RcWord RcBytes (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16) (bc nl tail)) (rl3 (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16)) (read_field (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16) (bc nl tail))) (pick_t (Option (Prod (Option RcByte) RcBytes)) (canonW (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes (pick (Option RcByte) (weq (rmkW b1 b2 b3 b4 b5 b6 b7 b8 b9 b10 b11 b12 b13 b14 b15 b16) oneW) (some RcByte (toByte (rmkW c1 c2 c3 c4 c5 c6 c7 c8 c9 c10 c11 c12 c13 c14 c15 c16))) (none RcByte)) tail)) (none (Prod (Option RcByte) RcBytes)) h)))))
+# The ordered success case is conditional on two completed exits and entry
+# into done. Fault lines cannot be distinguished from invalid exits on wire.
+def exitFrame : RcWord -> Option RcByte -> RcFrame := fun (s : RcWord) (x : Option RcByte) =>
+  optionRec RcByte (fun (z : Option RcByte) => RcFrame) (rmkF wv129 s zeroW zeroW) (fun (v : RcByte) => rmkF wv129 s oneW (ofByte v)) x
+def ElP : RcWord -> Option RcByte -> Prop := fun (s : RcWord) (x : Option RcByte) => forall (tail : RcBytes),
+  Eq (Option (Prod (Option RcByte) RcBytes)) (readLine s (append RcByte (outB (interrupt (exitFrame s x))) tail)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes x tail))
+def ElMot : RcWord -> Option RcByte -> RcBytes -> RcOut -> Prop := fun (s : RcWord) (x : Option RcByte) (tail : RcBytes) (z : RcOut) =>
+  Eq (Option (Prod (Option RcByte) RcBytes)) (readLine s (append RcByte (outB z) tail)) (some (Prod (Option RcByte) RcBytes) (pair (Option RcByte) RcBytes x tail))
+theorem exit_line (s : RcWord) : forall (x : Option RcByte), ElP s x :=
+  optionInd RcByte (ElP s)
+    (fun (tail : RcBytes) => @eq_subst RcOut (spec (exitFrame s (none RcByte))) (interrupt (exitFrame s (none RcByte))) (ElMot s (none RcByte) tail)
+      (@eq_symm RcOut (interrupt (exitFrame s (none RcByte))) (spec (exitFrame s (none RcByte))) (interrupt_eq (exitFrame s (none RcByte))))
+      (read_line s zeroW zeroW tail holds_yes))
+    (fun (v : RcByte) => prodInd RcNib RcNib (fun (v : RcByte) => ElP s (some RcByte v)) (fun (h l : RcNib) (tail : RcBytes) =>
+      @eq_subst RcOut (spec (exitFrame s (some RcByte (rb h l)))) (interrupt (exitFrame s (some RcByte (rb h l)))) (ElMot s (some RcByte (rb h l)) tail)
+        (@eq_symm RcOut (interrupt (exitFrame s (some RcByte (rb h l)))) (spec (exitFrame s (some RcByte (rb h l)))) (interrupt_eq (exitFrame s (some RcByte (rb h l)))))
+        (read_line s oneW (ofByte (rb h l)) tail holds_yes)) v)
+def transcript : Option RcByte -> Option RcByte -> RcBytes := fun (a b : Option RcByte) =>
+  append RcByte (outB (interrupt (exitFrame slotA a))) (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes)))
+theorem paired (a b : Option RcByte) : Eq (Option (Prod (Option RcByte) (Option RcByte))) (readPair (transcript a b)) (some (Prod (Option RcByte) (Option RcByte)) (pair (Option RcByte) (Option RcByte) a b)) :=
+  @eq_trans (Option (Prod (Option RcByte) (Option RcByte))) (readPair (transcript a b))
+    (rp1 (pair (Option RcByte) RcBytes a (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes)))))
+    (some (Prod (Option RcByte) (Option RcByte)) (pair (Option RcByte) (Option RcByte) a b))
+    (bind_some (Prod (Option RcByte) RcBytes) (Prod (Option RcByte) (Option RcByte)) (readLine slotA (transcript a b)) (pair (Option RcByte) RcBytes a (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes)))) rp1
+      (exit_line slotA a (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes)))))
+    (bind_some (Prod (Option RcByte) RcBytes) (Prod (Option RcByte) (Option RcByte)) (readLine slotB (append RcByte (outB (interrupt (exitFrame slotB b))) (outB (finish yes)))) (pair (Option RcByte) RcBytes b (outB (finish yes))) (rp2 a)
+      (exit_line slotB b (outB (finish yes))))
