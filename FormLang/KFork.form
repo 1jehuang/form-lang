@@ -2,10 +2,11 @@ import KClone
 
 # Form port of FormLang/Sys/KFork.lean (tAllocChk, setup, forkProg,
 # forkProg_ok) and of KClone.fork_agreement (fork_agreement, statement
-# kfAgreeEx = the Lean existential). Bulk copy is NatBulkCopy's port of
-# KSnapshot.fork_spec (bulkCopy_spec). Instance: kf_ex.
-# OPEN: tAllocChk_fail/forkProg_fail/tAllocChk_in_bounds (not needed by
-# fork_agreement). NON-PORT: KSnapshot freeze/thaw.
+# kfAgreeEx = the Lean existential), tAllocChk_fail, forkProg_fail and
+# tAllocChk_in_bounds (kfInB). failCost is kfFailCost = scost kfPre + (brC + c0 + brC)
+# (Lean pre_cost is this scost by delta). Bulk copy is NatBulkCopy's port of
+# KSnapshot.fork_spec (bulkCopy_spec). Instances: kf_ex, kf_fail_ex.
+# OPEN: none. NON-PORT: KSnapshot freeze/thaw.
 
 def kf22 : Nat := succ g21
 def kf23 : Nat := succ kf22
@@ -204,3 +205,56 @@ theorem fork_agreement (f s : MSt) (cap n : Nat)
                               (@and_right (kfBump n f u) (kfFrame n f u) (@and_right (Eval (forkProg n) f u (kfCost n)) (And (kfBump n f u) (kfFrame n f u)) hu)) hj)))))))))))))
 
 theorem kf_ex : Eq Nat (sregs (kfS2 four (mst (fun (r : Nat) => zero) (fun (a : Nat) => five))) two) four := eq_refl four
+
+# Lean KFork failure path and bounds.
+def kfFailCost : Nat -> Cost := fun (n : Nat) => costAdd (scost (kfPre n)) (costAdd (costAdd brC c0) brC)
+theorem kf_sub_pos (q p : Nat) (h : Lt q p) : Le one (natSub p q) :=
+  add_le_cancel_r one (natSub p q) q
+    (@eq_symm Nat (add (natSub p q) q) p (sub_add_le q p (lt_le q p h))
+      (fun (z : Nat) => Le (add one q) z)
+      (@eq_trans Nat (succ q) (add q one) (add one q) (eq_refl (succ q)) (add_comm q one) (fun (z : Nat) => Le z p) h))
+theorem kf_nz (n : Nat) (f : MSt) (hov : Lt (kfQ f) (add (kfP f) n)) : Not (Eq Nat (sregs (kfS1 n f) kf24) zero) :=
+  fun (e : Eq Nat (sregs (kfS1 n f) kf24) zero) => lt_irrefl zero Falsity
+    (@eq_subst Nat (natSub (add (kfP f) n) (kfQ f)) zero (fun (q : Nat) => Le one q) e (kf_sub_pos (kfQ f) (add (kfP f) n) hov))
+theorem kf_alloc_fail_ev (n : Nat) (f : MSt) (hov : Lt (kfQ f) (add (kfP f) n)) : Eval (tAllocChk n) f (kfS1 n f) (kfFailCost n) :=
+  @eval_seq (kfPre n) (sifz kf24 (sbasic (st g17 g20)) sskip) f (kfS1 n f) (kfS1 n f) (scost (kfPre n)) (costAdd (costAdd brC c0) brC)
+    (straight_eval (kfPre n) (kf_t6 n) f)
+    (@eval_ifz_nz kf24 (sbasic (st g17 g20)) sskip (kfS1 n f) (kfS1 n f) c0 (kf_nz n f hov) (eval_skip (kfS1 n f)))
+# Lean KFork.tAllocChk_fail (failCost = scost pre + (brC + 0 + brC), pre_cost by delta).
+theorem tAllocChk_fail (n : Nat) (f : MSt) (hov : Lt (kfQ f) (add (kfP f) n)) :
+    Ex MSt (fun (t : MSt) => And (Eval (tAllocChk n) f t (kfFailCost n)) (And (Not (Eq Nat (sregs t kf24) zero)) (And (Eq Nat (sregs t zero) (sregs f zero)) (Eq Heap (smem t) (smem f))))) :=
+  @ex_intro MSt (fun (t : MSt) => And (Eval (tAllocChk n) f t (kfFailCost n)) (And (Not (Eq Nat (sregs t kf24) zero)) (And (Eq Nat (sregs t zero) (sregs f zero)) (Eq Heap (smem t) (smem f))))) (kfS1 n f)
+    (and_intro (kf_alloc_fail_ev n f hov) (and_intro (kf_nz n f hov) (@and_intro (Eq Nat (sregs (kfS1 n f) zero) (sregs f zero)) (Eq Heap (smem (kfS1 n f)) (smem f)) (eq_refl (sregs f zero)) (eq_refl (smem f)))))
+# Lean KFork.forkProg_fail.
+theorem forkProg_fail (n : Nat) (f : MSt) (hov : Lt (kfQ f) (add (kfP f) n)) :
+    Ex MSt (fun (t : MSt) => And (Eval (forkProg n) f t (costAdd (kfFailCost n) (costAdd (costAdd brC c0) brC))) (Eq Heap (smem t) (smem f))) :=
+  @ex_intro MSt (fun (t : MSt) => And (Eval (forkProg n) f t (costAdd (kfFailCost n) (costAdd (costAdd brC c0) brC))) (Eq Heap (smem t) (smem f))) (kfS1 n f)
+    (@and_intro (Eval (forkProg n) f (kfS1 n f) (costAdd (kfFailCost n) (costAdd (costAdd brC c0) brC))) (Eq Heap (smem (kfS1 n f)) (smem f))
+      (@eval_seq (tAllocChk n) (sifz kf24 (sseq (kfSetup n) bulkCopy) sskip) f (kfS1 n f) (kfS1 n f) (kfFailCost n) (costAdd (costAdd brC c0) brC)
+        (kf_alloc_fail_ev n f hov)
+        (@eval_ifz_nz kf24 (sseq (kfSetup n) bulkCopy) sskip (kfS1 n f) (kfS1 n f) c0 (kf_nz n f hov) (eval_skip (kfS1 n f))))
+      (eq_refl (smem f)))
+def kfInB : Nat -> MSt -> MSt -> Prop := fun (n : Nat) (f t : MSt) =>
+  And (Le (kfB f) (sregs t g18)) (And (Le (add (sregs t g18) n) (kfQ f)) (And (Eq Nat (smem t (sregs f zero)) (kfB f)) (Eq Nat (smem t (add (sregs f zero) one)) (kfQ f))))
+# Lean KFork.tAllocChk_in_bounds: success implies the block is inside [base, limit).
+theorem tAllocChk_in_bounds (n : Nat) (f t : MSt) (c : Cost) (hb : Le (kfB f) (kfP f)) (he : Eval (tAllocChk n) f t c) (hok : Eq Nat (sregs t kf24) zero) : kfInB n f t :=
+  lt_or_le (kfQ f) (add (kfP f) n) (kfInB n f t)
+    (fun (hov : Lt (kfQ f) (add (kfP f) n)) =>
+      kf_nz n f hov (@eq_subst MSt t (kfS1 n f) (fun (z : MSt) => Eq Nat (sregs z kf24) zero)
+        (@and_left (Eq MSt t (kfS1 n f)) (Eq Cost c (kfFailCost n)) (@eval_det (tAllocChk n) f t (kfS1 n f) c (kfFailCost n) he (kf_alloc_fail_ev n f hov))) hok) (kfInB n f t))
+    (fun (hfit : Le (add (kfP f) n) (kfQ f)) =>
+      @eq_subst MSt (kfU1 n f) t (kfInB n f)
+        (@eq_symm MSt t (kfU1 n f) (@and_left (Eq MSt t (kfU1 n f)) (Eq Cost c (costAdd (scost (kfPre n)) (costAdd brC (bcost (st g17 g20)))))
+          (@eval_det (tAllocChk n) f t (kfU1 n f) c (costAdd (scost (kfPre n)) (costAdd brC (bcost (st g17 g20)))) he
+            (@eval_seq (kfPre n) (sifz kf24 (sbasic (st g17 g20)) sskip) f (kfS1 n f) (kfU1 n f) (scost (kfPre n)) (costAdd brC (bcost (st g17 g20)))
+              (straight_eval (kfPre n) (kf_t6 n) f)
+              (@eval_ifz_z kf24 (sbasic (st g17 g20)) sskip (kfS1 n f) (kfU1 n f) (bcost (st g17 g20)) (sub_eq_zero (kfQ f) (add (kfP f) n) hfit) (eval_basic (st g17 g20) (kfS1 n f)))))))
+        (@and_intro (Le (kfB f) (kfP f)) (And (Le (add (kfP f) n) (kfQ f)) (And (Eq Nat (smem (kfU1 n f) (sregs f zero)) (kfB f)) (Eq Nat (smem (kfU1 n f) (add (sregs f zero) one)) (kfQ f)))) hb
+          (@and_intro (Le (add (kfP f) n) (kfQ f)) (And (Eq Nat (smem (kfU1 n f) (sregs f zero)) (kfB f)) (Eq Nat (smem (kfU1 n f) (add (sregs f zero) one)) (kfQ f))) hfit
+            (@and_intro (Eq Nat (smem (kfU1 n f) (sregs f zero)) (kfB f)) (Eq Nat (smem (kfU1 n f) (add (sregs f zero) one)) (kfQ f))
+              (bn_upd_miss (smem f) (add (sregs f zero) two) (add (kfP f) n) (sregs f zero)
+                (fun (e : Eq Nat (add (sregs f zero) two) (sregs f zero)) => kf_ne (sregs f zero) (add (sregs f zero) two) (le_succ (succ (sregs f zero))) (@eq_symm Nat (add (sregs f zero) two) (sregs f zero) e)))
+              (bn_upd_miss (smem f) (add (sregs f zero) two) (add (kfP f) n) (add (sregs f zero) one)
+                (fun (e : Eq Nat (add (sregs f zero) two) (add (sregs f zero) one)) => kf_ne (add (sregs f zero) one) (add (sregs f zero) two) (le_refl (add (sregs f zero) two)) (@eq_symm Nat (add (sregs f zero) two) (add (sregs f zero) one) e)))))))
+theorem kf_fail_ex : Not (Eq Nat (sregs (kfS1 one (mst (fun (r : Nat) => zero) (fun (a : Nat) => zero))) kf24) zero) :=
+  kf_nz one (mst (fun (r : Nat) => zero) (fun (a : Nat) => zero)) (le_refl one)
