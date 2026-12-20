@@ -1,0 +1,24 @@
+import X64Scrub
+
+# Loader-boundary discharge of X64Scrub.Coh (the mapping precondition that
+# replaces Lean's identity addressing). X86Core memory is keyed by N, and Coh
+# asks that all N representatives of a window address read equal values. A
+# loader that builds memory from a Nat-addressed image (ld_mem) is val-keyed,
+# so Coh holds for every stack pointer. PROVED: ld_coh (general, any val-keyed
+# memory), ld_mem_coh (any memory equal to a loaded image, e.g.
+# KBootPagesExact kle words; that module clashes on import so it is not
+# named here), concrete instance. OPEN: proving the production boot loader
+# installs exactly ld_image memory (needs the Form loader model).
+
+def ValKeyed : X86Mem -> Prop := fun (m : X86Mem) => forall (q q2 : N), Eq Nat (val q) (val q2) -> Eq Nat (val (m q)) (val (m q2))
+def ld_mem : (Nat -> N) -> X86Mem := fun (img : Nat -> N) (q : N) => img (val q)
+theorem ld_keyed (img : Nat -> N) : ValKeyed (ld_mem img) := fun (q q2 : N) (e : Eq Nat (val q) (val q2)) =>
+  @eq_subst Nat (val q) (val q2) (fun (z : Nat) => Eq Nat (val (img (val q))) (val (img z))) e (eq_refl (val (img (val q))))
+theorem ld_coh (t : XSt) (k : ValKeyed (mmem (xm t))) (sp : Nat) : Coh sp t :=
+  fun (j : Nat) (w : Win u64 KBASE zero (wframe sp) j) (q q2 : N) (a1 : AdrT j q) (a2 : AdrT j q2) =>
+    k q q2 (@eq_trans Nat (val q) (natSub (gaddr zero j) (val KBASE)) (val q2) a1 (@eq_symm Nat (val q2) (natSub (gaddr zero j) (val KBASE)) a2))
+theorem ld_mem_coh (img : Nat -> N) (t : XSt) (h : Eq X86Mem (mmem (xm t)) (ld_mem img)) (sp : Nat) : Coh sp t :=
+  ld_coh t (@eq_subst X86Mem (ld_mem img) (mmem (xm t)) ValKeyed (@eq_symm X86Mem (mmem (xm t)) (ld_mem img) h) (ld_keyed img)) sp
+# Concrete instance: identity image (word at address a is a).
+theorem ld_inst (t : XSt) (h : Eq X86Mem (mmem (xm t)) (ld_mem ofU)) : Coh (val (xr t RSP)) t := ld_mem_coh ofU t h (val (xr t RSP))
+theorem ld_inst_keyed : ValKeyed (ld_mem ofU) := ld_keyed ofU
