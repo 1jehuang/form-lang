@@ -1,0 +1,185 @@
+import KProcessStmt
+import NatCompiler
+import NatLin
+
+# Port of the specification half of FormLang/Sys/KProcess.lean (legacy Lean):
+# Allowed, Copied, Effect, Result and process_spec. The guard bound `m` is a
+# parameter (see KProcessStmt); `kpAllowed`/`kpResult` fix it to Lean's
+# `if o = .stage then limit - 1 else limit`.
+# The finish action's specification depends on KClone.clone_spec; it enters
+# `kp_process_specM` as the hypothesis `KpActOk`, discharged for stage, exit
+# and reap below.
+
+def kpAllowedM : Nat -> Nat -> KPOp -> MSt -> Prop := fun (m i : Nat) (o : KPOp) (s : MSt) =>
+  And (Eq Nat (smem s (succ (kpBase i))) (kpPhase o))
+    (And (Eq Nat (smem s (add (kpBase i) two)) (sregs s zero)) (Le (sregs s zero) m))
+def kpAllowed : Nat -> KPOp -> MSt -> Prop := fun (i : Nat) (o : KPOp) => kpAllowedM (kpBound o) i o
+
+def kp128 : Nat := mul (mul eight eight) two
+def kp136 : Nat := add kp128 eight
+def kpCopied : Nat -> Heap -> Heap -> Prop := fun (i : Nat) (m n : Heap) =>
+  And (forall (k : Nat), Lt k eight -> Eq Nat (n (add (kpDst i) k)) (m (add kp128 k)))
+    (forall (j : Nat), Not (And (Le (kpDst i) j) (Lt j (add (kpDst i) eight))) -> Eq Nat (n j) (m j))
+
+def kpEffect : Nat -> KPOp -> Heap -> Nat -> Nat -> Nat -> Heap -> Prop :=
+  fun (i : Nat) (o : KPOp) (m : Heap) (g x ret : Nat) (n : Heap) =>
+  kpopRec (fun (o : KPOp) => Prop)
+    (And (Eq Nat ret (add g one)) (Eq Heap n (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one)))
+    (Or (And (Le kp136 x) (And (Le x (kpDst i)) (And (Eq Nat ret one)
+          (Ex Heap (fun (v : Heap) => And (kpCopied i m v) (Eq Heap n (upd (upd v (succ (kpBase i)) two) (kpBase i) one)))))))
+        (And (Not (And (Le kp136 x) (Le x (kpDst i)))) (And (Eq Nat ret zero) (Eq Heap n (upd m (succ (kpBase i)) zero)))))
+    (And (Eq Nat ret one) (Eq Heap n (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three)))
+    (And (Eq Nat ret one) (Eq Heap n (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero)))
+    o
+
+def kpResultM : Nat -> Nat -> KPOp -> MSt -> MSt -> Prop := fun (mb i : Nat) (o : KPOp) (s t : MSt) =>
+  Or (And (kpAllowedM mb i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)))
+     (And (Not (kpAllowedM mb i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))))
+def kpResult : Nat -> KPOp -> MSt -> MSt -> Prop := fun (i : Nat) (o : KPOp) => kpResultM (kpBound o) i o
+
+def KpRuns : Stmt -> MSt -> (MSt -> Prop) -> Prop := fun (a : Stmt) (s : MSt) (P : MSt -> Prop) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval a s t c) (P t)))
+theorem kp_runs (a : Stmt) (s t : MSt) (c : Cost) (P : MSt -> Prop) (e : Eval a s t c) (p : P t) : KpRuns a s P :=
+  ex_intro (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Eval a s t c) (P t))) t
+    (ex_intro (fun (c : Cost) => And (Eval a s t c) (P t)) c (and_intro e p))
+
+def KpActOk : Nat -> KPOp -> Prop := fun (i : Nat) (o : KPOp) => forall (u : MSt),
+  KpRuns (kpAction i o) u (fun (t : MSt) => kpEffect i o (smem u) (sregs u zero) (sregs u one) (sregs t (add ten six)) (smem t))
+
+theorem kp_act_stage (i : Nat) : KpActOk i kpStage := fun (u : MSt) =>
+  kp_runs (kpAction i kpStage) u (srun (kpAction i kpStage) u) (scost (kpAction i kpStage)) (fun (t : MSt) => kpEffect i kpStage (smem u) (sregs u zero) (sregs u one) (sregs t (add ten six)) (smem t))
+    (straight_eval (kpAction i kpStage) (eq_refl yes) u)
+    (and_intro (eq_refl (add (sregs u zero) one)) (eq_refl (smem (srun (kpAction i kpStage) u))))
+theorem kp_act_exit (i : Nat) : KpActOk i kpExit := fun (u : MSt) =>
+  kp_runs (kpAction i kpExit) u (srun (kpAction i kpExit) u) (scost (kpAction i kpExit)) (fun (t : MSt) => kpEffect i kpExit (smem u) (sregs u zero) (sregs u one) (sregs t (add ten six)) (smem t))
+    (straight_eval (kpAction i kpExit) (eq_refl yes) u)
+    (and_intro (eq_refl one) (eq_refl (smem (srun (kpAction i kpExit) u))))
+theorem kp_act_reap (i : Nat) : KpActOk i kpReap := fun (u : MSt) =>
+  kp_runs (kpAction i kpReap) u (srun (kpAction i kpReap) u) (scost (kpAction i kpReap)) (fun (t : MSt) => kpEffect i kpReap (smem u) (sregs u zero) (sregs u one) (sregs t (add ten six)) (smem t))
+    (straight_eval (kpAction i kpReap) (eq_refl yes) u)
+    (and_intro (eq_refl one) (eq_refl (smem (srun (kpAction i kpReap) u))))
+
+# The gate [17,18,19,20,21].
+def kpZ : MSt -> Nat -> Prop := fun (s : MSt) (r : Nat) => Eq Nat (sregs s r) zero
+def kpZ5 : MSt -> Prop := fun (s : MSt) =>
+  And (kpZ s (add ten seven)) (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))))
+theorem kpz17 (s : MSt) (z : kpZ5 s) : kpZ s (add ten seven) := @and_left (kpZ s (add ten seven)) (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))) z
+theorem kpz18 (s : MSt) (z : kpZ5 s) : kpZ s (add ten eight) := @and_left (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))) (@and_right (kpZ s (add ten seven)) (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))) z)
+theorem kpz19 (s : MSt) (z : kpZ5 s) : kpZ s (succ (add ten eight)) := @and_left (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))) (@and_right (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))) (@and_right (kpZ s (add ten seven)) (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))) z))
+theorem kpz20 (s : MSt) (z : kpZ5 s) : kpZ s (mul ten two) := @and_left (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)) (@and_right (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))) (@and_right (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))) (@and_right (kpZ s (add ten seven)) (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))) z)))
+theorem kpz21 (s : MSt) (z : kpZ5 s) : kpZ s (add (mul ten two) one) := @and_right (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)) (@and_right (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))) (@and_right (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))) (@and_right (kpZ s (add ten seven)) (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))) z)))
+def KpRej : Stmt -> MSt -> Prop := fun (a : Stmt) (s : MSt) => Ex Cost (fun (c : Cost) => Eval a s (execB (li (add ten six) zero) s) c)
+
+theorem kp_gate_pass (body : Stmt) (s t : MSt) (c : Cost) (z : kpZ5 s) (e : Eval body s t c) :
+    Eval (kpGate body) s t (costAdd brC (costAdd brC (costAdd brC (costAdd brC (costAdd brC c))))) :=
+  @eval_ifz_z (add ten seven) (sifz (add ten eight) (sifz (succ (add ten eight)) (sifz (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject) kpReject) kpReject) kpReject s t (costAdd brC (costAdd brC (costAdd brC (costAdd brC c))))
+    (kpz17 s z)
+  (@eval_ifz_z (add ten eight) (sifz (succ (add ten eight)) (sifz (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject) kpReject) kpReject s t (costAdd brC (costAdd brC (costAdd brC c)))
+    (kpz18 s z)
+  (@eval_ifz_z (succ (add ten eight)) (sifz (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject) kpReject s t (costAdd brC (costAdd brC c))
+    (kpz19 s z)
+  (@eval_ifz_z (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject s t (costAdd brC c)
+    (kpz20 s z)
+  (@eval_ifz_z (add (mul ten two) one) body kpReject s t c
+    (kpz21 s z) e))))
+
+theorem kp_rej_nz (r : Nat) (a : Stmt) (s : MSt) (nz : Not (kpZ s r)) : KpRej (sifz r a kpReject) s :=
+  ex_intro (fun (c : Cost) => Eval (sifz r a kpReject) s (execB (li (add ten six) zero) s) c)
+    (costAdd (costAdd brC (bcost (li (add ten six) zero))) brC)
+    (@eval_ifz_nz r a kpReject s (execB (li (add ten six) zero) s) (bcost (li (add ten six) zero)) nz (eval_basic (li (add ten six) zero) s))
+theorem kp_rej_z (r : Nat) (a : Stmt) (s : MSt) (z : kpZ s r) (h : KpRej a s) : KpRej (sifz r a kpReject) s :=
+  h (KpRej (sifz r a kpReject) s) (fun (c : Cost) (e : Eval a s (execB (li (add ten six) zero) s) c) =>
+    ex_intro (fun (c : Cost) => Eval (sifz r a kpReject) s (execB (li (add ten six) zero) s) c) (costAdd brC c)
+      (@eval_ifz_z r a kpReject s (execB (li (add ten six) zero) s) c z e))
+theorem kp_rej_step (r : Nat) (a : Stmt) (s : MSt) (P : Prop) (k : kpZ s r -> Not P -> KpRej a s) (nh : Not (And (kpZ s r) P)) : KpRej (sifz r a kpReject) s :=
+  zero_or_nz (sregs s r) (KpRej (sifz r a kpReject) s)
+    (fun (z : kpZ s r) => kp_rej_z r a s z (k z (fun (p : P) => nh (and_intro z p))))
+    (fun (nz : Not (kpZ s r)) => kp_rej_nz r a s nz)
+
+theorem kp_gate_fail (body : Stmt) (s : MSt) (nz : Not (kpZ5 s)) : KpRej (kpGate body) s :=
+  kp_rej_step (add ten seven) (sifz (add ten eight) (sifz (succ (add ten eight)) (sifz (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject) kpReject) kpReject) s
+    (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))))
+    (fun (z17 : kpZ s (add ten seven)) (n18 : Not (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))))) =>
+      kp_rej_step (add ten eight) (sifz (succ (add ten eight)) (sifz (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject) kpReject) s
+        (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))
+        (fun (z18 : kpZ s (add ten eight)) (n19 : Not (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))) =>
+          kp_rej_step (succ (add ten eight)) (sifz (mul ten two) (sifz (add (mul ten two) one) body kpReject) kpReject) s
+            (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))
+            (fun (z19 : kpZ s (succ (add ten eight))) (n20 : Not (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))) =>
+              kp_rej_step (mul ten two) (sifz (add (mul ten two) one) body kpReject) s (kpZ s (add (mul ten two) one))
+                (fun (z20 : kpZ s (mul ten two)) (n21 : Not (kpZ s (add (mul ten two) one))) => kp_rej_nz (add (mul ten two) one) body s n21)
+                n20)
+            n19)
+        n18)
+    nz
+
+# Decidability of the five zero tests.
+theorem kp_dec_and (P Q : Prop) (dp : Or P (Not P)) (dq : Or Q (Not Q)) : Or (And P Q) (Not (And P Q)) :=
+  dp (Or (And P Q) (Not (And P Q)))
+    (fun (p : P) => dq (Or (And P Q) (Not (And P Q)))
+      (fun (q : Q) => @or_inl (And P Q) (Not (And P Q)) (and_intro p q))
+      (fun (nq : Not Q) => @or_inr (And P Q) (Not (And P Q)) (fun (h : And P Q) => nq (and_right h))))
+    (fun (np : Not P) => @or_inr (And P Q) (Not (And P Q)) (fun (h : And P Q) => np (and_left h)))
+theorem kp_dec_z (s : MSt) (r : Nat) : Or (kpZ s r) (Not (kpZ s r)) :=
+  zero_or_nz (sregs s r) (Or (kpZ s r) (Not (kpZ s r)))
+    (fun (z : kpZ s r) => @or_inl (kpZ s r) (Not (kpZ s r)) z) (fun (n : Not (kpZ s r)) => @or_inr (kpZ s r) (Not (kpZ s r)) n)
+theorem kp_dec5 (s : MSt) : Or (kpZ5 s) (Not (kpZ5 s)) :=
+  kp_dec_and (kpZ s (add ten seven)) (And (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))))) (kp_dec_z s (add ten seven))
+  (kp_dec_and (kpZ s (add ten eight)) (And (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)))) (kp_dec_z s (add ten eight))
+  (kp_dec_and (kpZ s (succ (add ten eight))) (And (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one))) (kp_dec_z s (succ (add ten eight)))
+  (kp_dec_and (kpZ s (mul ten two)) (kpZ s (add (mul ten two) one)) (kp_dec_z s (mul ten two)) (kp_dec_z s (add (mul ten two) one)))))
+
+# Saturating-difference tests (as KAdmission).
+theorem kp_sz_le (a b : Nat) (h : Eq Nat (natSub a b) zero) : Le a b :=
+  rw_le a (add (natSub a b) b) a b (eq_refl a)
+    (@eq_trans Nat (add (natSub a b) b) (add zero b) b (@eq_congr Nat Nat (natSub a b) zero (fun (z : Nat) => add z b) h) (zero_add b))
+    (le_sub_add a b)
+theorem kp_both_eq (a b : Nat) (x : Eq Nat (natSub a b) zero) (y : Eq Nat (natSub b a) zero) : Eq Nat a b :=
+  le_antisymm a b (kp_sz_le a b x) (kp_sz_le b a y)
+theorem kp_eq_sz (a b : Nat) (e : Eq Nat a b) : Eq Nat (natSub a b) zero :=
+  @eq_subst Nat a b (fun (z : Nat) => Eq Nat (natSub a z) zero) e (sub_self a)
+theorem kp_eq_sz2 (a b : Nat) (e : Eq Nat a b) : Eq Nat (natSub b a) zero :=
+  @eq_subst Nat a b (fun (z : Nat) => Eq Nat (natSub z a) zero) e (sub_self a)
+
+# After the guard: r17 = r0 - m, r18/r19 = phase differences, r20/r21 = generation differences.
+def kpU : Nat -> Nat -> KPOp -> MSt -> MSt := fun (m i : Nat) (o : KPOp) (s : MSt) => srun (kpGuard (kpBase i) o m) s
+
+theorem kp_guard_fwd (m i : Nat) (o : KPOp) (s : MSt) (h : kpZ5 (kpU m i o s)) : kpAllowedM m i o s :=
+  and_intro (@eq_symm Nat (kpPhase o) (smem s (succ (kpBase i))) (kp_both_eq (kpPhase o) (smem s (succ (kpBase i))) (kpz18 (kpU m i o s) h) (kpz19 (kpU m i o s) h)))
+    (and_intro (kp_both_eq (smem s (add (kpBase i) two)) (sregs s zero) (kpz20 (kpU m i o s) h) (kpz21 (kpU m i o s) h))
+      (kp_sz_le (sregs s zero) m (kpz17 (kpU m i o s) h)))
+
+theorem kpa_ph (m i : Nat) (o : KPOp) (s : MSt) (h : kpAllowedM m i o s) : Eq Nat (smem s (succ (kpBase i))) (kpPhase o) := @and_left (Eq Nat (smem s (succ (kpBase i))) (kpPhase o)) (And (Eq Nat (smem s (add (kpBase i) two)) (sregs s zero)) (Le (sregs s zero) m)) h
+theorem kpa_gen (m i : Nat) (o : KPOp) (s : MSt) (h : kpAllowedM m i o s) : Eq Nat (smem s (add (kpBase i) two)) (sregs s zero) := @and_left (Eq Nat (smem s (add (kpBase i) two)) (sregs s zero)) (Le (sregs s zero) m) (@and_right (Eq Nat (smem s (succ (kpBase i))) (kpPhase o)) (And (Eq Nat (smem s (add (kpBase i) two)) (sregs s zero)) (Le (sregs s zero) m)) h)
+theorem kpa_le (m i : Nat) (o : KPOp) (s : MSt) (h : kpAllowedM m i o s) : Le (sregs s zero) m := @and_right (Eq Nat (smem s (add (kpBase i) two)) (sregs s zero)) (Le (sregs s zero) m) (@and_right (Eq Nat (smem s (succ (kpBase i))) (kpPhase o)) (And (Eq Nat (smem s (add (kpBase i) two)) (sregs s zero)) (Le (sregs s zero) m)) h)
+theorem kp_guard_bwd (m i : Nat) (o : KPOp) (s : MSt) (h : kpAllowedM m i o s) : kpZ5 (kpU m i o s) :=
+  and_intro (sub_eq_zero m (sregs s zero) (kpa_le m i o s h))
+    (and_intro (kp_eq_sz2 (smem s (succ (kpBase i))) (kpPhase o) (kpa_ph m i o s h))
+      (and_intro (kp_eq_sz (smem s (succ (kpBase i))) (kpPhase o) (kpa_ph m i o s h))
+        (and_intro (kp_eq_sz (smem s (add (kpBase i) two)) (sregs s zero) (kpa_gen m i o s h))
+          (kp_eq_sz2 (smem s (add (kpBase i) two)) (sregs s zero) (kpa_gen m i o s h)))))
+
+theorem kp_process_specM (m i : Nat) (o : KPOp) (act : KpActOk i o) (s : MSt) : KpRuns (processM m i o) s (kpResultM m i o s) :=
+  kp_dec5 (kpU m i o s) (KpRuns (processM m i o) s (kpResultM m i o s))
+    (fun (z : kpZ5 (kpU m i o s)) =>
+      act (kpU m i o s) (KpRuns (processM m i o) s (kpResultM m i o s))
+        (fun (t : MSt) (h : Ex Cost (fun (c : Cost) => And (Eval (kpAction i o) (kpU m i o s) t c) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)))) =>
+          h (KpRuns (processM m i o) s (kpResultM m i o s))
+            (fun (c : Cost) (p : And (Eval (kpAction i o) (kpU m i o s) t c) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) =>
+              kp_runs (processM m i o) s t (costAdd (scost (kpGuard (kpBase i) o m)) (costAdd brC (costAdd brC (costAdd brC (costAdd brC (costAdd brC c)))))) (kpResultM m i o s)
+                (eval_seq (straight_eval (kpGuard (kpBase i) o m) (eq_refl yes) s) (kp_gate_pass (kpAction i o) (kpU m i o s) t c z (and_left p)))
+                (@or_inl (And (kpAllowedM m i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) (And (Not (kpAllowedM m i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)))) (and_intro (kp_guard_fwd m i o s z) (and_right p))))))
+    (fun (nz : Not (kpZ5 (kpU m i o s))) =>
+      kp_gate_fail (kpAction i o) (kpU m i o s) nz (KpRuns (processM m i o) s (kpResultM m i o s))
+        (fun (c : Cost) (e : Eval (kpGate (kpAction i o)) (kpU m i o s) (execB (li (add ten six) zero) (kpU m i o s)) c) =>
+          kp_runs (processM m i o) s (execB (li (add ten six) zero) (kpU m i o s)) (costAdd (scost (kpGuard (kpBase i) o m)) c) (kpResultM m i o s)
+            (eval_seq (straight_eval (kpGuard (kpBase i) o m) (eq_refl yes) s) e)
+            (@or_inr (And (kpAllowedM m i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs (execB (li (add ten six) zero) (kpU m i o s)) (add ten six)) (smem (execB (li (add ten six) zero) (kpU m i o s))))) (And (Not (kpAllowedM m i o s)) (And (Eq Nat (sregs (execB (li (add ten six) zero) (kpU m i o s)) (add ten six)) zero) (Eq Heap (smem (execB (li (add ten six) zero) (kpU m i o s))) (smem s)))) (@and_intro (Not (kpAllowedM m i o s)) (And (Eq Nat (sregs (execB (li (add ten six) zero) (kpU m i o s)) (add ten six)) zero) (Eq Heap (smem (execB (li (add ten six) zero) (kpU m i o s))) (smem s))) (fun (a : kpAllowedM m i o s) => nz (kp_guard_bwd m i o s a))
+              (@and_intro (Eq Nat (sregs (execB (li (add ten six) zero) (kpU m i o s)) (add ten six)) zero) (Eq Heap (smem (execB (li (add ten six) zero) (kpU m i o s))) (smem s)) (eq_refl zero) (eq_refl (smem s)))))))
+
+# Lean process_spec, for every operation whose action meets its specification.
+theorem kp_process_spec (i : Nat) (o : KPOp) (act : KpActOk i o) (s : MSt) : KpRuns (process i o) s (kpResult i o s) :=
+  kp_process_specM (kpBound o) i o act s
+theorem kp_process_stage (i : Nat) (s : MSt) : KpRuns (process i kpStage) s (kpResult i kpStage s) := kp_process_spec i kpStage (kp_act_stage i) s
+theorem kp_process_exit (i : Nat) (s : MSt) : KpRuns (process i kpExit) s (kpResult i kpExit s) := kp_process_spec i kpExit (kp_act_exit i) s
+theorem kp_process_reap (i : Nat) (s : MSt) : KpRuns (process i kpReap) s (kpResult i kpReap s) := kp_process_spec i kpReap (kp_act_reap i) s

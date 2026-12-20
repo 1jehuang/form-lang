@@ -20,6 +20,17 @@ sed -i "s/$from/\186)/" "$mut/KProcessEmit.form"
 if ./form --check "$mut/KProcessEmit.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kpimg_g failed type checking' "$mut/log"
 rm -rf -- "$mut"
+# Form: Lean process_spec for stage/exit/reap (KProcess.form). Reap must
+# deliver the status at word 61: retargeting it to 62 breaks kp_act_reap.
+./form --check FormLang/KProcess.form >/dev/null
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+from='(li (add ten seven) (add (mul ten six) one))'
+grep -Fq "$from" "$mut/KProcessStmt.form"
+sed -i 's/(li (add ten seven) (add (mul ten six) one))/(li (add ten seven) (add (mul ten six) two))/' "$mut/KProcessStmt.form"
+if ./form --check "$mut/KProcess.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration kp_act_reap failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # Legacy Lean cross-check, OPEN in Form: every relocatable (.o). All twelve
 # .bin images (proc_* here, the rest from scripts/kobj) must equal the
 # Form-evaluated ones byte for byte and are then replaced by them.
