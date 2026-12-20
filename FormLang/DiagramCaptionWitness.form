@@ -1,36 +1,45 @@
 import DiagramCaption
 import DiagramWitness
 
-# The reserve has more room than dValid asks for. Even at the extremes
-# of the common band there are six grid units between band and rail.
+# Use the reserve's full six-unit gutters for both the three-unit host
+# overhang and the two-unit clearance of every other leg.
+theorem dcw_margin (x y n : Nat) (h : Le (add x six) y) (k : Le n six) : Le (add x n) y :=
+  le_trans (add x n) (add x six) y (add_le_add_l n six x k) h
+
 theorem dcw_room (g : DGraph) (i k : Nat) (r : DRect) (s : dwvSlot g k r) :
     And (Le (add (dwvUpper (dwvM g) i) three) (dTop r))
         (Le (add (dBottom r) three) (dwvLower (dwvFloor g) i)) :=
-  let m := dwvM g;
-  let u := dwvUpper m i;
+  let u := dwvUpper (dwvM g) i;
   let v := dwvLower (dwvFloor g) i;
-  have rail : Le u (dwvOffset m) := dwv_offset_mono (natSub m i) m (sub_le i m);
-  have top : Le (add u three) (dwvRoof g) := add_le_add u (dwvOffset m) three six rail holds_yes;
-  dwv_band g k r s (And (Le (add u three) (dTop r)) (Le (add (dBottom r) three) v))
-    (fun (a : Le (dwvRoof g) (dTop r)) (b : Le (dBottom r) (dwvFloor g)) =>
-      and_intro (le_trans (add u three) (dwvRoof g) (dTop r) top a)
-        (add_le_add (dBottom r) (dwvFloor g) three (dwvOffset i) b holds_yes))
+  dwv_room g i k r s (And (Le (add u three) (dTop r)) (Le (add (dBottom r) three) v))
+    (fun (a : Le (add u six) (dTop r)) (b : Le (add (dBottom r) six) v) =>
+      and_intro (dcw_margin u (dTop r) three a holds_yes) (dcw_margin (dBottom r) v three b holds_yes))
 
-theorem dcw_low (x lo hi : Nat) (h : Lt x lo) : dccOutsideOK x x lo hi :=
-  @or_inl (And (Lt x lo) (Lt x lo)) (And (Lt hi x) (Lt hi x)) (and_intro h h)
-theorem dcw_high (x lo hi : Nat) (h : Lt hi x) : dccOutsideOK x x lo hi :=
-  @or_inr (And (Lt x lo) (Lt x lo)) (And (Lt hi x) (Lt hi x)) (and_intro h h)
+theorem dcw_low (x lo hi : Nat) (h : Le (add x six) lo) : dccOutsideOK x x lo hi :=
+  let a := Le (add x two) lo;
+  let b := Le (add hi two) x;
+  have gap : a := dcw_margin x lo two h holds_yes;
+  @or_inl (And a a) (And b b) (and_intro gap gap)
+theorem dcw_high (x lo hi : Nat) (h : Le (add hi six) x) : dccOutsideOK x x lo hi :=
+  let a := Le (add x two) lo;
+  let b := Le (add hi two) x;
+  have gap : b := dcw_margin hi x two h holds_yes;
+  @or_inr (And a a) (And b b) (and_intro gap gap)
 
-# A vertical stem in another cell is strictly left or strictly right.
-theorem dcw_gap (a r : DRect) (u v : Nat) (gap : dwvGap a r) :
+# A vertical stem in another cell stays at least a gutter away, even
+# for a zero-width tag with the stem exactly on its boundary.
+def dcwLeft (a b : DRect) : Prop := Le (add (dRight a) six) (dLeft b)
+
+theorem dcw_gap (a r : DRect) (u v : Nat) (gap : Or (dcwLeft a r) (dcwLeft r a)) :
     dccMissOK r (dwvLeg (dwvAtY a u) (dwvAtY a v)) :=
   let x := dCX a;
   let lo := dLeft r;
   let hi := dRight r;
   @or_inl (dccOutsideOK x x lo hi) (dccOutsideOK u v (dTop r) (dBottom r))
     (gap (dccOutsideOK x x lo hi)
-      (fun (h : Lt (dRight a) lo) => dcw_low x lo hi (dwv_after (dwv_cx_le a) h))
-      (fun (h : Lt hi (dLeft a)) => dcw_high x lo hi (dwv_before h (dwv_left_le a))))
+      (fun (h : dcwLeft a r) => dcw_low x lo hi
+        (le_trans (add x six) (add (dRight a) six) lo (add_le_add_r x (dRight a) (dwv_cx_le a) six) h))
+      (fun (h : dcwLeft r a) => dcw_high x lo hi (le_trans (add hi six) (dLeft a) x h (dwv_left_le a))))
 
 # In its own cell the middle stem takes the centered, forward vertical case.
 theorem dcw_host (r : DRect) (u v : Nat)
@@ -48,8 +57,9 @@ theorem dcw_host (r : DRect) (u v : Nat)
 
 # Four legs are always clear. Only the middle stem needs a different
 # argument for an own caption versus another route's caption.
-theorem dcw_path (a b t r : DRect) (u v : Nat) (out : dwvOuter u v r)
-    (ha : Lt (dRight a) (dLeft r)) (hb : Lt (dRight b) (dLeft r))
+theorem dcw_path (a b t r : DRect) (u v : Nat)
+    (out : And (Le (add u six) (dTop r)) (Le (add (dBottom r) six) v))
+    (ha : dcwLeft a r) (hb : dcwLeft b r)
     (P : dcvLeg -> Prop) (miss : forall (l : dcvLeg), dccMissOK r l -> P l)
     (stem : P (dwvLeg (dwvAtY t u) (dwvAtY t v))) : dwvLegs P (dwvPath a b t u v) :=
   let lo := dTop r;
@@ -60,14 +70,14 @@ theorem dcw_path (a b t r : DRect) (u v : Nat) (out : dwvOuter u v r)
   let y := dwvAtY t v;
   let z := dwvAtY b v;
   let w := dwvAtY b (dBottom b);
-  have top : dccOutsideOK u u lo hi := dcw_low u lo hi (@and_left (Lt u lo) (Lt hi v) out);
-  have bot : dccOutsideOK v v lo hi := dcw_high v lo hi (@and_right (Lt u lo) (Lt hi v) out);
+  have top : dccOutsideOK u u lo hi := dcw_low u lo hi (@and_left (Le (add u six) lo) (Le (add hi six) v) out);
+  have bot : dccOutsideOK v v lo hi := dcw_high v lo hi (@and_right (Le (add u six) lo) (Le (add hi six) v) out);
   dwv_five P p q x y z w
-    (miss (dwvLeg p q) (dcw_gap a r (dTop a) u (dwv_gap_left a r ha)))
+    (miss (dwvLeg p q) (dcw_gap a r (dTop a) u (@or_inl (dcwLeft a r) (dcwLeft r a) ha)))
     (miss (dwvLeg q x) (@or_inr (dccOutsideOK (dCX a) (dCX t) (dLeft r) (dRight r)) (dccOutsideOK u u lo hi) top))
     stem
     (miss (dwvLeg y z) (@or_inr (dccOutsideOK (dCX t) (dCX b) (dLeft r) (dRight r)) (dccOutsideOK v v lo hi) bot))
-    (miss (dwvLeg z w) (dcw_gap b r v (dBottom b) (dwv_gap_left b r hb)))
+    (miss (dwvLeg z w) (dcw_gap b r v (dBottom b) (@or_inl (dcwLeft b r) (dcwLeft r b) hb)))
 
 # Instantiate the five-leg argument at the actual endpoint lookups and
 # rail positions. This does not need the empty-caption exemption.
@@ -78,14 +88,17 @@ theorem dcw_guard (g : DGraph) (safe : DReadSafe g) (i j : Nat) (e f : DEdge)
                                       (dwvAtY (dwvLabel g j f) (dwvLower (dwvFloor g) j)))) :
     dccGuardOK P (dwvRoute g i e) (dwvRoute g j f) :=
   let r := dwvLabel g i e;
+  let k := add (dwvN g) i;
+  have slot : dwvSlot g k r := dwv_label g i e he;
+  let before := fun (m : Nat) (h : Lt m (dwvN g)) =>
+    dwv_air g m k (dwvNode g m) r (dwv_before h (le_add_r (dwvN g) i)) (dwv_node g m h) slot;
   let s := dSource f;
   let d := dTarget f;
   let L := dwvLegs (P r) (dwvTrace g j f);
   @or_inr (Eq DText (dCaption e) dEmpty) L
     (dwv_endpoints g safe j f hf L (fun (hs : Lt s (dwvN g)) (hd : Lt d (dwvN g)) =>
       dcw_path (dwvNode g s) (dwvNode g d) (dwvLabel g j f) r (dwvUpper (dwvM g) j) (dwvLower (dwvFloor g) j)
-        (dwv_outer g j (add (dwvN g) i) r (dwv_label g i e he))
-        (dwv_right g s i e hs he) (dwv_right g d i e hd he) (P r) (miss r) stem))
+        (dwv_room g j k r slot) (before s hs) (before d hd) (P r) (miss r) stem))
 
 theorem dcw_own (g : DGraph) (safe : DReadSafe g) (i : Nat) (e : DEdge) (he : dcvGet DEdge (dEdges g) i e) :
     dccOwnOK (dwvRoute g i e) :=
@@ -97,7 +110,7 @@ theorem dcw_own (g : DGraph) (safe : DReadSafe g) (i : Nat) (e : DEdge) (he : dc
 
 theorem dcw_other (g : DGraph) (safe : DReadSafe g) (i j : Nat) (e f : DEdge)
     (he : dcvGet DEdge (dEdges g) i e) (hf : dcvGet DEdge (dEdges g) j f)
-    (gap : dwvGap (dwvLabel g j f) (dwvLabel g i e)) :
+    (gap : Or (dcwLeft (dwvLabel g j f) (dwvLabel g i e)) (dcwLeft (dwvLabel g i e) (dwvLabel g j f))) :
     dccGuardOK dccMissOK (dwvRoute g i e) (dwvRoute g j f) :=
   dcw_guard g safe i j e f he hf dccMissOK (fun (r : DRect) (l : dcvLeg) (h : dccMissOK r l) => h)
     (dcw_gap (dwvLabel g j f) (dwvLabel g i e) (dwvUpper (dwvM g) j) (dwvLower (dwvFloor g) j) gap)
@@ -108,10 +121,10 @@ theorem dcw_pair (g : DGraph) (safe : DReadSafe g) (i j : Nat) (e f : DEdge) (ij
   let a := dwvLabel g i e;
   let b := dwvLabel g j f;
   let n := dwvN g;
-  have lt : Lt (dRight a) (dLeft b) := dwv_gap g (add n i) (add n j) a b
+  have gap : dcwLeft a b := dwv_air g (add n i) (add n j) a b
     (add_le_add_l (succ i) j n ij) (dwv_label g i e he) (dwv_label g j f hf);
-  and_intro (dcw_other g safe i j e f he hf (dwv_gap_right a b lt))
-            (dcw_other g safe j i f e hf he (dwv_gap_left a b lt))
+  and_intro (dcw_other g safe i j e f he hf (@or_inr (dcwLeft b a) (dcwLeft a b) gap))
+            (dcw_other g safe j i f e hf he (@or_inl (dcwLeft a b) (dcwLeft b a) gap))
 
 theorem d_witness_caption_clear (g : DGraph) (safe : DReadSafe g) : DCaptionClear g (dWitness g) :=
   let es := dEdges g;

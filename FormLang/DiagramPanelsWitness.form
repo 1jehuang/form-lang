@@ -1,0 +1,86 @@
+import DiagramPanels
+import DiagramWitness
+
+# All boxes precede all tags. The same six-unit gutter between ordered
+# slots supplies the three-unit clearance in each of the three cases.
+theorem dpn_slots (g : DGraph) (i j : Nat) (a b : DRect) (ij : Lt i j)
+    (ha : dwvSlot g i a) (hb : dwvSlot g j b) : dpnSeparated a b :=
+  let x := dRight a;
+  let y := dLeft b;
+  let ab := Le (add x three) y;
+  let ba := Le (add (dRight b) three) (dLeft a);
+  have gap : ab := le_trans (add x three) (add x six) y
+    (add_le_add_l three six x holds_yes) (dwv_air g i j a b ij ha hb);
+  @or_inl (Or ab ba) (Or (Le (add (dBottom a) three) (dTop b)) (Le (add (dBottom b) three) (dTop a)))
+    (@or_inl ab ba gap)
+
+theorem dpn_boxes (g : DGraph) : dcvOrdered DRect dpnSeparated (dwvBoxes g) :=
+  fun (i j : Nat) (a b : DRect) (ij : Lt i j)
+      (ha : dcvGet DRect (dwvBoxes g) i a) (hb : dcvGet DRect (dwvBoxes g) j b) =>
+    dpn_slots g i j a b ij (dwv_index g i a ha (dwvSlot g i) (dwv_node g i))
+                           (dwv_index g j b hb (dwvSlot g j) (dwv_node g j))
+
+theorem dpn_tags (g : DGraph) :
+    dcvAligned DEdge DWire (dpnTagOK (dWitness g)) (dEdges g) (dWires (dWitness g)) :=
+  dwv_aligned DEdge DWire (dwvWire g (dwvBoxes g)) (dEdges g) (dpnTagOK (dWitness g))
+    (fun (i : Nat) (e : DEdge) (h : dcvGet DEdge (dEdges g) i e) =>
+      let t := dwvLabel g i e;
+      let P := fun (r : DRect) => dpnSeparated r t;
+      @or_inr (Eq DText (dCaption e) dEmpty) (dcvEach DRect P (dwvBoxes g))
+        (dwv_each_box g P (fun (k : Nat) (hk : Lt k (dwvN g)) =>
+          dpn_slots g k (add (dwvN g) i) (dwvNode g k) t (dwv_before hk (le_add_r (dwvN g) i))
+            (dwv_node g k hk) (dwv_label g i e h))))
+
+theorem dpn_pairs (g : DGraph) :
+    dcvOrderedAligned DEdge DWire dpnPairOK (dEdges g) (dWires (dWitness g)) :=
+  let es := dEdges g;
+  let ws := dWires (dWitness g);
+  let wire := dwvWire g (dwvBoxes g);
+  let n := dwvN g;
+  let slot := fun (i : Nat) (z : dcvRoute) => dwvSlot g (add n i) (dTag (dcvW z));
+  fun (i j : Nat) (a b : dcvRoute) (ij : Lt i j)
+      (ha : dcvAt DEdge DWire es ws i a) (hb : dcvAt DEdge DWire es ws j b) =>
+    let x := dTag (dcvW a);
+    let y := dTag (dcvW b);
+    let blank := Or (Eq DText (dCaption (dcvE a)) dEmpty) (Eq DText (dCaption (dcvE b)) dEmpty);
+    @or_inr blank (dpnSeparated x y)
+      (dpn_slots g (add n i) (add n j) x y (add_le_add_l (succ i) j n ij)
+        (dwv_at DEdge DWire wire es i a ha (slot i) (dwv_label g i))
+        (dwv_at DEdge DWire wire es j b hb (slot j) (dwv_label g j)))
+
+# Even unused tag slots are far apart in this construction. No properties
+# of endpoint indices, label text or paths are needed for the reserve.
+theorem d_witness_panels_clear (g : DGraph) : DPanelsClear g (dWitness g) :=
+  and_intro (dpn_boxes g) (and_intro (dpn_tags g) (dpn_pairs g))
+
+# Two parallel wires run from x=25 to x=25+gap. With gap=12,
+# a six-unit tag centered at x=31 has exactly three units on either side.
+# Tags centered at y=4 and y=13 have that much space vertically too.
+def dpnTestText : DText := dPut dn88 dEmpty
+def dpnTestGraph (a b : DText) : DGraph :=
+  let node := fun (n : Nat) => dNode (dPut n dEmpty) (dPut n dEmpty) dBox;
+  dGraph dLR (consL DNode (node dn65) (consL DNode (node dn66) (nilL DNode)))
+    (consL DEdge (dEdge zero one a dLine) (consL DEdge (dEdge zero one b dLine) (nilL DEdge)))
+def dpnTestPlan (gap x y : Nat) : DPlan :=
+  let right := add dn25 gap;
+  let box := fun (u : Nat) => dRect (dPoint u dn9) dn12 six;
+  let wire := fun (u v : Nat) => dWire
+    (consL DPoint (dPoint dn25 v) (consL DPoint (dPoint right v) (nilL DPoint))) (dRect (dPoint u v) three three);
+  dPlan dn62 dn17 (consL DRect (box dn13) (consL DRect (box (add right dn12)) (nilL DRect)))
+    (consL DWire (wire x four) (consL DWire (wire dn31 y) (nilL DWire)))
+def dpnTest (a b : DText) (gap x y : Nat) : Bit := dPanelsClear (dpnTestGraph a b) (dpnTestPlan gap x y)
+
+theorem dpn_test_old_boxes : Holds (dValid (dpnTestGraph dEmpty dEmpty) (dpnTestPlan one dn31 dn13)) := holds_yes
+theorem dpn_test_tight_boxes : Same (dpnTest dEmpty dEmpty one dn31 dn13) no := eq_refl no
+theorem dpn_test_short_boxes : Same (dpnTest dEmpty dEmpty two dn31 dn13) no := eq_refl no
+theorem dpn_test_exact_boxes : Holds (dpnTest dEmpty dEmpty three dn31 dn13) := holds_yes
+theorem dpn_test_old_tag : Holds (dValid (dpnTestGraph dpnTestText dEmpty) (dpnTestPlan dn12 dn30 dn13)) := holds_yes
+theorem dpn_test_tight_tag : Same (dpnTest dpnTestText dEmpty dn12 dn30 dn13) no := eq_refl no
+theorem dpn_test_old_pair : Holds (dValid (dpnTestGraph dpnTestText dpnTestText) (dpnTestPlan dn12 dn31 dn12)) := holds_yes
+theorem dpn_test_tight_pair : Same (dpnTest dpnTestText dpnTestText dn12 dn31 dn12) no := eq_refl no
+theorem dpn_test_exact_pair : Holds (dpnTest dpnTestText dpnTestText dn12 dn31 dn13) := holds_yes
+
+# Coincident wires and overlapping slots: only the painted tag matters.
+theorem dpn_test_unused_first : Holds (dpnTest dEmpty dpnTestText dn12 dn30 four) := holds_yes
+theorem dpn_test_unused_last : Holds (dpnTest dpnTestText dEmpty dn12 dn31 four) := holds_yes
+theorem dpn_test_repeated : Same (dpnTest dpnTestText dpnTestText dn12 dn31 four) no := eq_refl no

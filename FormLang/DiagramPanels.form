@@ -1,0 +1,59 @@
+import DiagramCheck
+
+# A marker spans 2.8 grid units. Require three clear units on at least
+# one axis between the closed envelopes, not just DValid's strict gap.
+# Add to the high edge to avoid truncating a subtraction near the origin.
+def dpnApart (a b : DRect) : Bit :=
+  orB (orB (leb (add (dRight a) three) (dLeft b)) (leb (add (dRight b) three) (dLeft a)))
+      (orB (leb (add (dBottom a) three) (dTop b)) (leb (add (dBottom b) three) (dTop a)))
+
+def dpnSeparated (a b : DRect) : Prop :=
+  Or (Or (Le (add (dRight a) three) (dLeft b)) (Le (add (dRight b) three) (dLeft a)))
+     (Or (Le (add (dBottom a) three) (dTop b)) (Le (add (dBottom b) three) (dTop a)))
+
+# Only a nonempty caption paints its tag. Compare it with every box and
+# with every other painted tag, including repeated edge occurrences.
+def dpnTag (p : DPlan) (z : dcvRoute) : Bit :=
+  let t := dTag (dcvW z);
+  orB (dNull Nat (dCaption (dcvE z))) (all DRect (fun (r : DRect) => dpnApart r t) (dBoxes p))
+
+def dpnTagOK (p : DPlan) (z : dcvRoute) : Prop :=
+  let t := dTag (dcvW z);
+  Or (Eq DText (dCaption (dcvE z)) dEmpty) (dcvEach DRect (fun (r : DRect) => dpnSeparated r t) (dBoxes p))
+
+def dpnPair (a b : dcvRoute) : Bit :=
+  orB (orB (dNull Nat (dCaption (dcvE a))) (dNull Nat (dCaption (dcvE b))))
+      (dpnApart (dTag (dcvW a)) (dTag (dcvW b)))
+
+def dpnPairOK (a b : dcvRoute) : Prop :=
+  Or (Or (Eq DText (dCaption (dcvE a)) dEmpty) (Eq DText (dCaption (dcvE b)) dEmpty))
+     (dpnSeparated (dTag (dcvW a)) (dTag (dcvW b)))
+
+def dPanelsClear (g : DGraph) (p : DPlan) : Bit :=
+  let zs := dcvZip DEdge DWire (dEdges g) (dWires p);
+  andB (dcvPairs DRect dpnApart (dBoxes p))
+    (andB (all dcvRoute (dpnTag p) zs) (dcvPairs dcvRoute dpnPair zs))
+
+def DPanelsClear (g : DGraph) (p : DPlan) : Prop :=
+  And (dcvOrdered DRect dpnSeparated (dBoxes p))
+    (And (dcvAligned DEdge DWire (dpnTagOK p) (dEdges g) (dWires p))
+         (dcvOrderedAligned DEdge DWire dpnPairOK (dEdges g) (dWires p)))
+
+theorem dpn_apart (a b : DRect) : Iff (Holds (dpnApart a b)) (dpnSeparated a b) :=
+  dcv_or (dcv_or (dcv_le (add (dRight a) three) (dLeft b)) (dcv_le (add (dRight b) three) (dLeft a)))
+         (dcv_or (dcv_le (add (dBottom a) three) (dTop b)) (dcv_le (add (dBottom b) three) (dTop a)))
+
+theorem dpn_tag (p : DPlan) (z : dcvRoute) : Iff (Holds (dpnTag p z)) (dpnTagOK p z) :=
+  let t := dTag (dcvW z);
+  dcv_or (dcv_empty (dCaption (dcvE z)))
+    (dcv_each DRect (fun (r : DRect) => dpnApart r t) (fun (r : DRect) => dpnSeparated r t)
+      (fun (r : DRect) => dpn_apart r t) (dBoxes p))
+
+theorem dpn_pair (a b : dcvRoute) : Iff (Holds (dpnPair a b)) (dpnPairOK a b) :=
+  dcv_or (dcv_or (dcv_empty (dCaption (dcvE a))) (dcv_empty (dCaption (dcvE b))))
+         (dpn_apart (dTag (dcvW a)) (dTag (dcvW b)))
+
+theorem d_panels_clear_iff (g : DGraph) (p : DPlan) : Iff (Holds (dPanelsClear g p)) (DPanelsClear g p) :=
+  dcv_and (dcv_pairs DRect dpnApart dpnSeparated dpn_apart (dBoxes p))
+    (dcv_and (dcv_aligned DEdge DWire (dpnTag p) (dpnTagOK p) (dpn_tag p) (dEdges g) (dWires p))
+             (dcv_pairs_aligned DEdge DWire dpnPair dpnPairOK dpn_pair (dEdges g) (dWires p)))
