@@ -185,9 +185,282 @@ def dqsWalk (xs : dqsTrack) (start : dqsCounter) : dqsCounter :=
     (fun (s : dqsLeg) (l : dqsTrack) (r : dqsCounter) =>
       dqsInc (dqsIndicator (dqsHead dqsLeg Bit no (dqsTurn s) l)) (dqsLength s) r) xs
 
+def dqsVector (span : Nat) (events walks : dqsCounter) : List Nat :=
+  dPut (fst Nat Nat events) (dPut (snd Nat Nat events)
+    (dPut (fst Nat Nat walks) (dPut (snd Nat Nat walks) (dPut span dEmpty))))
 def dScore (p : DPlan) : List Nat :=
   let tracks : List dqsTrack := map DWire dqsTrack dqsCache (dWires p);
-  let events : dqsCounter := dqsInteractions tracks (dqsBoth zero zero);
-  let walks : dqsCounter := dqsFold dqsTrack dqsWalk tracks (dqsBoth zero zero);
-  dPut (fst Nat Nat events) (dPut (snd Nat Nat events)
-    (dPut (fst Nat Nat walks) (dPut (snd Nat Nat walks) (dPut (add (dWidth p) (dHeight p)) dEmpty))))
+  dqsVector (add (dWidth p) (dHeight p)) (dqsInteractions tracks (dqsBoth zero zero))
+    (dqsFold dqsTrack dqsWalk tracks (dqsBoth zero zero))
+
+# Counting a predicate adds exactly the length of its matching sublist,
+# including occurrences whose values happen to agree.
+theorem dqs_count_step (A : Type) (x : A) (xs : List A) (n : Nat) (e : Eq Nat n (length A xs)) :
+    forall (b : Bit), Eq Nat (add n (dqsIndicator b)) (length A (pick (List A) b (consL A x xs) xs)) :=
+  bitInd (fun (b : Bit) => Eq Nat (add n (dqsIndicator b)) (length A (pick (List A) b (consL A x xs) xs)))
+    (eq_congr succ e) e
+theorem dqs_count_filter (A : Type) (p : A -> Bit) : forall (xs : List A),
+    Eq Nat (dqsCount A p xs) (length A (filter A p xs)) :=
+  lind A (fun (xs : List A) => Eq Nat (dqsCount A p xs) (length A (filter A p xs))) (eq_refl zero)
+    (fun (x : A) (xs : List A) (ih : Eq Nat (dqsCount A p xs) (length A (filter A p xs))) =>
+      dqs_count_step A x (filter A p xs) (dqsCount A p xs) ih (p x))
+
+# For nonempty intervals the two strict tests are equivalent to strictly
+# positive common extent: max of the lows < min of the highs.
+theorem dqs_positive_extent (a b c d : Nat) (ab : Lt a b) (cd : Lt c d) :
+    Iff (Holds (andB (dqsLt a d) (dqsLt c b))) (Lt (natMax a c) (nmin b d)) :=
+  iff_intro (Holds (andB (dqsLt a d) (dqsLt c b))) (Lt (natMax a c) (nmin b d))
+    (fun (h : Holds (andB (dqsLt a d) (dqsLt c b))) =>
+      max_succ a c (fun (z : Nat) => Le z (nmin b d))
+        (max_le (succ a) (succ c) (nmin b d)
+          (le_min (succ a) b d ab (land_l (dqsLt a d) (dqsLt c b) h))
+          (le_min (succ c) b d (land_r (dqsLt a d) (dqsLt c b) h) cd)))
+    (fun (h : Lt (natMax a c) (nmin b d)) =>
+      mpr (Holds (andB (dqsLt a d) (dqsLt c b))) (And (Lt a d) (Lt c b)) (holds_andB (dqsLt a d) (dqsLt c b))
+        (@and_intro (Lt a d) (Lt c b)
+          (le_trans (succ a) (succ (natMax a c)) d (le_max_l a c)
+            (le_trans (succ (natMax a c)) (nmin b d) d h (nmin_le_r b d)))
+          (le_trans (succ c) (succ (natMax a c)) b (le_max_r a c)
+            (le_trans (succ (natMax a c)) (nmin b d) b h (nmin_le_l b d)))))
+
+theorem dqs_distinct (a b : Nat) (h : Same (beq a b) no) : Lt (nmin a b) (natMax a b) :=
+  lt_or_le (nmin a b) (natMax a b) (Lt (nmin a b) (natMax a b))
+    (fun (lt : Lt (nmin a b) (natMax a b)) => lt)
+    (fun (le : Le (natMax a b) (nmin a b)) =>
+      bit_contra (beq a b) (beq_complete a b (le_antisymm a b
+        (le_trans a (natMax a b) b (le_max_l a b) (le_trans (natMax a b) (nmin a b) b le (nmin_le_r a b)))
+        (le_trans b (natMax a b) a (le_max_r a b) (le_trans (natMax a b) (nmin a b) a le (nmin_le_l a b)))))
+        h (Lt (nmin a b) (natMax a b)))
+
+theorem dqs_common_exact (k a b l c d : Nat) (ab : Same (beq a b) no) (cd : Same (beq c d) no) :
+    Iff (Holds (dqsCommon k a b l c d))
+      (And (Eq Nat k l) (Lt (natMax (nmin a b) (nmin c d)) (nmin (natMax a b) (natMax c d)))) :=
+  let p := andB (dqsLt (nmin a b) (natMax c d)) (dqsLt (nmin c d) (natMax a b));
+  let q := Lt (natMax (nmin a b) (nmin c d)) (nmin (natMax a b) (natMax c d));
+  have e : Iff (Holds p) q := dqs_positive_extent (nmin a b) (natMax a b) (nmin c d) (natMax c d)
+    (dqs_distinct a b ab) (dqs_distinct c d cd);
+  iff_intro (Holds (dqsCommon k a b l c d)) (And (Eq Nat k l) q)
+    (fun (h : Holds (dqsCommon k a b l c d)) => @and_intro (Eq Nat k l) q
+      (beq_sound k l (land_l (beq k l) p h)) (mp (Holds p) q e (land_r (beq k l) p h)))
+    (fun (h : And (Eq Nat k l) q) =>
+      mpr (Holds (andB (beq k l) p)) (And (Holds (beq k l)) (Holds p)) (holds_andB (beq k l) p)
+        (and_intro (beq_complete k l (and_left h)) (mpr (Holds p) q e (and_right h))))
+
+# Invariant for every streaming loop, with arbitrary initial totals. The
+# loop adds the two specified quantities without disturbing either counter.
+def dqsExact (f : dqsAction) (i j : Nat) : Prop :=
+  forall (x y : Nat), Eq dqsCounter (f (dqsBoth x y)) (dqsBoth (add x i) (add y j))
+theorem dqs_inc (i j : Nat) : dqsExact (dqsInc i j) i j :=
+  fun (x y : Nat) => eq_refl (dqsBoth (add x i) (add y j))
+theorem dqs_zero : dqsExact (fun (z : dqsCounter) => z) zero zero :=
+  fun (x y : Nat) => eq_refl (dqsBoth x y)
+
+def dqsChecks (f : dqsAction) (turn overlap cross change : Bit) : Prop :=
+  And (dqsExact f (dqsIndicator overlap) (dqsIndicator cross)) (Eq Bit turn change)
+theorem dqs_checks (i j k : Bit) :
+    dqsChecks (dqsInc (dqsIndicator i) (dqsIndicator j)) k i j k :=
+  and_intro (dqs_inc (dqsIndicator i) (dqsIndicator j)) (eq_refl k)
+def dqsAxes (s t : dqsSegment) (x y u v : Bit) : Prop :=
+  dqsChecks (dqsEvent (dqsClass s x y) (dqsClass t u v)) (dqsTurn (dqsClass s x y) (dqsClass t u v))
+    (dqsOverlapAt s t x y u v) (dqsCrossAt s t x y u v) (dqsTurnAt s t x y u v)
+theorem dqs_split (P : Bit -> Bit -> Prop) (yy : P yes yes) (yn : P yes no) (ny : P no yes) (nn : P no no) :
+    forall (x y : Bit), P x y :=
+  bitInd (fun (x : Bit) => forall (y : Bit), P x y) (bitInd (P yes) yy yn) (bitInd (P no) ny nn)
+
+# On the diagonal of the axis table test only overlap and signed reversal.
+# Off the diagonal test only strict crossing, with horizontal first. The
+# four endpoint coordinates on each segment remain arbitrary throughout.
+theorem dqs_axes (s t : dqsSegment) : forall (x y u v : Bit), dqsAxes s t x y u v :=
+  let skip := dqs_checks no no no;
+  dqs_split (fun (x y : Bit) => forall (u v : Bit), dqsAxes s t x y u v)
+    (dqs_split (dqsAxes s t yes yes) skip skip skip skip)
+    (dqs_split (dqsAxes s t yes no) skip
+      (dqs_checks (dqsShared (dqsVR s) (dqsVR t)) no (dqsReversed (dqsVR s) (dqsVR t)))
+      (dqs_checks no (dqsProper (dqsHR t) (dqsVR s)) yes) skip)
+    (dqs_split (dqsAxes s t no yes) skip
+      (dqs_checks no (dqsProper (dqsHR s) (dqsVR t)) yes)
+      (dqs_checks (dqsShared (dqsHR s) (dqsHR t)) no (dqsReversed (dqsHR s) (dqsHR t))) skip)
+    (dqs_split (dqsAxes s t no no) skip skip skip skip)
+
+theorem dqs_event_exact (s t : dqsSegment) :
+    dqsExact (dqsEvent (dqsPrepare s) (dqsPrepare t)) (dqsIndicator (dqsOverlap s t)) (dqsIndicator (dqsCross s t)) :=
+  @and_left (dqsExact (dqsEvent (dqsPrepare s) (dqsPrepare t)) (dqsIndicator (dqsOverlap s t)) (dqsIndicator (dqsCross s t)))
+    (Eq Bit (dqsTurn (dqsPrepare s) (dqsPrepare t)) (dqsChange s t))
+    (dqs_axes s t (dqsSameX s) (dqsSameY s) (dqsSameX t) (dqsSameY t))
+theorem dqs_turn_exact (s t : dqsSegment) :
+    Eq Bit (dqsTurn (dqsPrepare s) (dqsPrepare t)) (dqsChange s t) :=
+  @and_right (dqsExact (dqsEvent (dqsPrepare s) (dqsPrepare t)) (dqsIndicator (dqsOverlap s t)) (dqsIndicator (dqsCross s t)))
+    (Eq Bit (dqsTurn (dqsPrepare s) (dqsPrepare t)) (dqsChange s t))
+    (dqs_axes s t (dqsSameX s) (dqsSameY s) (dqsSameX t) (dqsSameY t))
+
+# The omitted contribution on a horizontal or vertical leg is exactly zero.
+theorem dqs_delta_zero (a b : Nat) (h : Holds (beq a b)) : Eq Nat (dqsDelta a b) zero :=
+  beq_sound a b h (fun (z : Nat) => Eq Nat (dqsDelta a z) zero)
+    (sub_eq_zero (nmin a a) (natMax a a) (max_le a a (nmin a a)
+      (le_min a a a (le_refl a) (le_refl a)) (le_min a a a (le_refl a) (le_refl a))))
+theorem dqs_length_exact (s : dqsSegment) : Eq Nat (dqsLength (dqsPrepare s)) (dqsManhattan s) :=
+  let dx := dqsDelta (dqsX0 s) (dqsX1 s);
+  let dy := dqsDelta (dqsY0 s) (dqsY1 s);
+  dqs_split (fun (x y : Bit) => Same (dqsSameX s) x -> Same (dqsSameY s) y ->
+      Eq Nat (dqsLength (dqsClass s x y)) (dqsManhattan s))
+    (fun (hx : Holds (dqsSameX s)) (hy : Holds (dqsSameY s)) => eq_refl (dqsManhattan s))
+    (fun (hx : Holds (dqsSameX s)) (hy : Same (dqsSameY s) no) =>
+      @eq_symm Nat dx zero (dqs_delta_zero (dqsX0 s) (dqsX1 s) hx)
+        (fun (z : Nat) => Eq Nat dy (add z dy)) (@eq_symm Nat (add zero dy) dy (zero_add dy)))
+    (fun (hx : Same (dqsSameX s) no) (hy : Holds (dqsSameY s)) =>
+      @eq_symm Nat dy zero (dqs_delta_zero (dqsY0 s) (dqsY1 s) hy)
+        (fun (z : Nat) => Eq Nat dx (add dx z)) (eq_refl dx))
+    (fun (hx : Same (dqsSameX s) no) (hy : Same (dqsSameY s) no) => eq_refl (dqsManhattan s))
+    (dqsSameX s) (dqsSameY s) (eq_refl (dqsSameX s)) (eq_refl (dqsSameY s))
+
+# Fusing adjacent-point enumeration with preparation neither inserts nor
+# drops a leg, even on paths with fewer than two points.
+def dqsPrepared : List dqsSegment -> dqsTrack := map dqsSegment dqsLeg dqsPrepare
+def dqsFused (xs : List DPoint) : Prop :=
+  Eq dqsTrack (dqsCache (dWire xs dBlank)) (dqsPrepared (dqsAdjacent DPoint xs))
+theorem dqs_fused_cons (x : DPoint) : forall (xs : List DPoint), dqsFused xs -> dqsFused (consL DPoint x xs) :=
+  lind DPoint (fun (xs : List DPoint) => dqsFused xs -> dqsFused (consL DPoint x xs))
+    (fun (h : dqsFused (nilL DPoint)) => h)
+    (fun (y : DPoint) (ys : List DPoint) (ih : dqsFused ys -> dqsFused (consL DPoint x ys))
+        (h : dqsFused (consL DPoint y ys)) =>
+      @eq_congr dqsTrack dqsTrack (dqsCache (dWire (consL DPoint y ys) dBlank))
+        (dqsPrepared (dqsAdjacent DPoint (consL DPoint y ys)))
+        (consL dqsLeg (dqsPrepare (pair DPoint DPoint x y))) h)
+theorem dqs_cache_exact (w : DWire) : Eq dqsTrack (dqsCache w) (dqsPrepared (dqsRaw w)) :=
+  lind DPoint dqsFused (eq_refl (nilL dqsLeg)) dqs_fused_cons (dPath w)
+
+# Composition adds the increments. This gives a generic correspondence
+# between one scan over prepared items and two sums over the raw items.
+theorem dqs_both_eq {a b c d : Nat} (ac : Eq Nat a c) (bd : Eq Nat b d) :
+    Eq dqsCounter (dqsBoth a b) (dqsBoth c d) :=
+  bd (fun (z : Nat) => Eq dqsCounter (dqsBoth a b) (dqsBoth c z))
+    (@eq_congr Nat dqsCounter a c (fun (z : Nat) => dqsBoth z b) ac)
+theorem dqs_after {f g : dqsAction} {i j k l : Nat} (hf : dqsExact f i j) (hg : dqsExact g k l) :
+    dqsExact (fun (z : dqsCounter) => f (g z)) (add k i) (add l j) :=
+  fun (x y : Nat) =>
+    let a := dqsBoth x y;
+    let b := dqsBoth (add x k) (add y l);
+    let c := dqsBoth (add (add x k) i) (add (add y l) j);
+    let d := dqsBoth (add x (add k i)) (add y (add l j));
+    @eq_trans dqsCounter (f (g a)) (f b) d (@eq_congr dqsCounter dqsCounter (g a) b f (hg x y))
+      (@eq_trans dqsCounter (f b) c d (hf (add x k) (add y l))
+        (dqs_both_eq (add_assoc x k i) (add_assoc y l j)))
+theorem dqs_fold_exact (A B : Type) (pack : A -> B) (step : B -> dqsAction) (i j : A -> Nat)
+    (ok : forall (x : A), dqsExact (step (pack x)) (i x) (j x)) : forall (xs : List A),
+    dqsExact (dqsFold B step (map A B pack xs)) (dqsSum A i xs) (dqsSum A j xs) :=
+  lind A (fun (xs : List A) => dqsExact (dqsFold B step (map A B pack xs)) (dqsSum A i xs) (dqsSum A j xs))
+    dqs_zero (fun (x : A) (xs : List A)
+      (ih : dqsExact (dqsFold B step (map A B pack xs)) (dqsSum A i xs) (dqsSum A j xs)) =>
+        @dqs_after (step (pack x)) (dqsFold B step (map A B pack xs))
+          (i x) (j x) (dqsSum A i xs) (dqsSum A j xs) (ok x) ih)
+
+# A whole wire pair. The two nested folds account for every combination
+# of segment occurrences, including multiple crossings of the same wires.
+theorem dqs_product_exact (a b : DWire) :
+    dqsExact (dqsCompare (dqsPrepared (dqsRaw a)) (dqsPrepared (dqsRaw b)))
+      (dqsProductCount dqsOverlap a b) (dqsProductCount dqsCross a b) :=
+  dqs_fold_exact dqsSegment dqsLeg dqsPrepare
+    (fun (s : dqsLeg) => dqsFold dqsLeg (dqsEvent s) (dqsPrepared (dqsRaw b)))
+    (fun (s : dqsSegment) => dqsCount dqsSegment (dqsOverlap s) (dqsRaw b))
+    (fun (s : dqsSegment) => dqsCount dqsSegment (dqsCross s) (dqsRaw b))
+    (fun (s : dqsSegment) => dqs_fold_exact dqsSegment dqsLeg dqsPrepare (dqsEvent (dqsPrepare s))
+      (fun (t : dqsSegment) => dqsIndicator (dqsOverlap s t))
+      (fun (t : dqsSegment) => dqsIndicator (dqsCross s t)) (dqs_event_exact s) (dqsRaw b)) (dqsRaw a)
+theorem dqs_compare_exact (a b : DWire) :
+    dqsExact (dqsCompare (dqsCache a) (dqsCache b)) (dqsProductCount dqsOverlap a b) (dqsProductCount dqsCross a b) :=
+  let P := fun (x y : dqsTrack) => dqsExact (dqsCompare x y)
+    (dqsProductCount dqsOverlap a b) (dqsProductCount dqsCross a b);
+  @eq_symm dqsTrack (dqsCache a) (dqsPrepared (dqsRaw a)) (dqs_cache_exact a)
+    (fun (x : dqsTrack) => P x (dqsCache b))
+    (@eq_symm dqsTrack (dqsCache b) (dqsPrepared (dqsRaw b)) (dqs_cache_exact b)
+      (P (dqsPrepared (dqsRaw a))) (dqs_product_exact a b))
+
+# Summing over an explicit triangle decomposes into the tail triangle
+# plus one row, namely exactly the wires still to the right of the head.
+theorem dqs_prefix_sum (A B : Type) (f : A -> B) (p : B -> Nat) (ys : List B) : forall (xs : List A),
+    Eq Nat (dqsSum B p (append B (map A B f xs) ys))
+      (add (dqsSum B p ys) (dqsSum A (fun (x : A) => p (f x)) xs)) :=
+  let total := dqsSum B p ys;
+  let val := fun (x : A) => p (f x);
+  let prefix := fun (xs : List A) => dqsSum B p (append B (map A B f xs) ys);
+  lind A (fun (xs : List A) => Eq Nat (prefix xs) (add total (dqsSum A val xs))) (eq_refl total)
+    (fun (x : A) (xs : List A) (ih : Eq Nat (prefix xs) (add total (dqsSum A val xs))) =>
+      @eq_trans Nat (add (prefix xs) (val x)) (add (add total (dqsSum A val xs)) (val x))
+        (add total (add (dqsSum A val xs) (val x)))
+        (@eq_congr Nat Nat (prefix xs) (add total (dqsSum A val xs)) (fun (n : Nat) => add n (val x)) ih)
+        (add_assoc total (dqsSum A val xs) (val x)))
+def dqsRow (p : dqsPredicate) (w : DWire) : List DWire -> Nat := dqsSum DWire (dqsProductCount p w)
+theorem dqs_triangle_step (p : dqsPredicate) (w : DWire) (ws : List DWire) :
+    Eq Nat (dqsWireCount p (consL DWire w ws)) (add (dqsWireCount p ws) (dqsRow p w ws)) :=
+  dqs_prefix_sum DWire (Prod DWire DWire) (pair DWire DWire w)
+    (fun (ab : Prod DWire DWire) => dqsProductCount p (fst DWire DWire ab) (snd DWire DWire ab))
+    (dqsTriangle ws) ws
+
+def dqsTracks : List DWire -> List dqsTrack := map DWire dqsTrack dqsCache
+theorem dqs_row_exact (w : DWire) (ws : List DWire) :
+    dqsExact (dqsFold dqsTrack (dqsCompare (dqsCache w)) (dqsTracks ws)) (dqsRow dqsOverlap w ws) (dqsRow dqsCross w ws) :=
+  dqs_fold_exact DWire dqsTrack dqsCache (dqsCompare (dqsCache w))
+    (dqsProductCount dqsOverlap w) (dqsProductCount dqsCross w) (dqs_compare_exact w) ws
+
+theorem dqs_reindex {f : dqsAction} {a b c d : Nat} (ac : Eq Nat a c) (bd : Eq Nat b d) (q : dqsExact f c d) :
+    dqsExact f a b :=
+  @eq_symm Nat a c ac (fun (z : Nat) => dqsExact f z b) (@eq_symm Nat b d bd (dqsExact f c) q)
+def dqsInteractionLaw (ws : List DWire) : Prop :=
+  dqsExact (dqsInteractions (dqsTracks ws)) (dqsWireCount dqsOverlap ws) (dqsWireCount dqsCross ws)
+theorem dqs_interactions_exact : forall (ws : List DWire), dqsInteractionLaw ws :=
+  lind DWire dqsInteractionLaw dqs_zero
+    (fun (w : DWire) (ws : List DWire) (ih : dqsInteractionLaw ws) =>
+      let row := dqsFold dqsTrack (dqsCompare (dqsCache w)) (dqsTracks ws);
+      let tail := dqsInteractions (dqsTracks ws);
+      have step : dqsExact (fun (z : dqsCounter) => row (tail z))
+          (add (dqsWireCount dqsOverlap ws) (dqsRow dqsOverlap w ws))
+          (add (dqsWireCount dqsCross ws) (dqsRow dqsCross w ws)) :=
+        @dqs_after row tail (dqsRow dqsOverlap w ws) (dqsRow dqsCross w ws)
+          (dqsWireCount dqsOverlap ws) (dqsWireCount dqsCross ws) (dqs_row_exact w ws) ih;
+      dqs_reindex (dqs_triangle_step dqsOverlap w ws) (dqs_triangle_step dqsCross w ws) step)
+
+# Walking one path: a last leg contributes length only. Every earlier leg
+# also tests exactly its immediate successor, not the total vertex count.
+def dqsWalkLaw (xs : List dqsSegment) : Prop :=
+  dqsExact (dqsWalk (dqsPrepared xs)) (dqsChanges xs) (dqsSum dqsSegment dqsManhattan xs)
+theorem dqs_walk_add (s : dqsSegment) (xs : List dqsSegment) (turn change : Bit)
+    (ht : Eq Bit turn change) (ih : dqsWalkLaw xs) :
+    dqsExact (fun (z : dqsCounter) =>
+      dqsInc (dqsIndicator turn) (dqsLength (dqsPrepare s)) (dqsWalk (dqsPrepared xs) z))
+      (add (dqsChanges xs) (dqsIndicator change)) (add (dqsSum dqsSegment dqsManhattan xs) (dqsManhattan s)) :=
+  let step := dqsInc (dqsIndicator turn) (dqsLength (dqsPrepare s));
+  have e : dqsExact step (dqsIndicator change) (dqsManhattan s) :=
+    ht (fun (b : Bit) => dqsExact step (dqsIndicator b) (dqsManhattan s))
+      (dqs_length_exact s (dqsExact step (dqsIndicator turn)) (dqs_inc (dqsIndicator turn) (dqsLength (dqsPrepare s))));
+  @dqs_after step (dqsWalk (dqsPrepared xs)) (dqsIndicator change) (dqsManhattan s)
+    (dqsChanges xs) (dqsSum dqsSegment dqsManhattan xs) e ih
+theorem dqs_walk_step (s : dqsSegment) : forall (xs : List dqsSegment),
+    dqsWalkLaw xs -> dqsWalkLaw (consL dqsSegment s xs) :=
+  lind dqsSegment (fun (xs : List dqsSegment) => dqsWalkLaw xs -> dqsWalkLaw (consL dqsSegment s xs))
+    (dqs_walk_add s (nilL dqsSegment) no no (eq_refl no))
+    (fun (t : dqsSegment) (ts : List dqsSegment) (ih : dqsWalkLaw ts -> dqsWalkLaw (consL dqsSegment s ts)) =>
+      dqs_walk_add s (consL dqsSegment t ts) (dqsTurn (dqsPrepare s) (dqsPrepare t))
+        (dqsChange s t) (dqs_turn_exact s t))
+theorem dqs_walk_exact (w : DWire) : dqsExact (dqsWalk (dqsCache w)) (dqsTurns w) (dqsDistance w) :=
+  @eq_symm dqsTrack (dqsCache w) (dqsPrepared (dqsRaw w)) (dqs_cache_exact w)
+    (fun (xs : dqsTrack) => dqsExact (dqsWalk xs) (dqsTurns w) (dqsDistance w))
+    (lind dqsSegment dqsWalkLaw dqs_zero dqs_walk_step (dqsRaw w))
+theorem dqs_walks_exact (ws : List DWire) :
+    dqsExact (dqsFold dqsTrack dqsWalk (dqsTracks ws)) (dqsSum DWire dqsTurns ws) (dqsSum DWire dqsDistance ws) :=
+  dqs_fold_exact DWire dqsTrack dqsCache dqsWalk dqsTurns dqsDistance dqs_walk_exact ws
+
+theorem dqs_start {f : dqsAction} {i j : Nat} (h : dqsExact f i j) :
+    Eq dqsCounter (f (dqsBoth zero zero)) (dqsBoth i j) :=
+  @eq_trans dqsCounter (f (dqsBoth zero zero)) (dqsBoth (add zero i) (add zero j)) (dqsBoth i j)
+    (h zero zero) (dqs_both_eq (zero_add i) (zero_add j))
+theorem dqs_vector_eq {a b c d : dqsCounter} (span : Nat) (ac : Eq dqsCounter a c) (bd : Eq dqsCounter b d) :
+    Eq (List Nat) (dqsVector span a b) (dqsVector span c d) :=
+  bd (fun (z : dqsCounter) => Eq (List Nat) (dqsVector span a b) (dqsVector span c z))
+    (@eq_congr dqsCounter (List Nat) a c (fun (z : dqsCounter) => dqsVector span z b) ac)
+
+# No validity, distinctness, length, direction or search assumptions.
+theorem d_score_exact (p : DPlan) : DQuality p (dScore p) :=
+  let ws := dWires p;
+  have ev : dqsExact (dqsInteractions (dqsTracks ws)) (dqsWireCount dqsOverlap ws) (dqsWireCount dqsCross ws) :=
+    dqs_interactions_exact ws;
+  dqs_vector_eq (add (dWidth p) (dHeight p)) (dqs_start ev) (dqs_start (dqs_walks_exact ws))
