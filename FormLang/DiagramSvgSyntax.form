@@ -1,0 +1,62 @@
+import DiagramSvgText
+
+# A static SVG phrase is a grammar tree, not a writer. Coordinates and
+# character data occupy separate kinds of holes. Only closed template
+# literals use dsFixed. No node ID or other source byte is a literal.
+def DSvgDoc : Type := %type
+def dsFixed : DText -> DSvgDoc := %ctor
+def dsNumber : Nat -> DSvgDoc := %ctor
+def dsChars : DText -> DSvgDoc := %ctor
+def dsPoints : (List DPoint) -> DSvgDoc := %ctor
+def dsJoin : DSvgDoc -> DSvgDoc -> DSvgDoc := %ctor
+def dsDocRec : forall (C : DSvgDoc -> Type),
+  (forall (s : DText), C (dsFixed s)) -> (forall (n : Nat), C (dsNumber n)) ->
+  (forall (s : DText), C (dsChars s)) -> (forall (ps : List DPoint), C (dsPoints ps)) ->
+  (forall (u v : DSvgDoc), C u -> C v -> C (dsJoin u v)) -> forall (d : DSvgDoc), C d := %rec
+def dsDocInd : forall (C : DSvgDoc -> Prop),
+  (forall (s : DText), C (dsFixed s)) -> (forall (n : Nat), C (dsNumber n)) ->
+  (forall (s : DText), C (dsChars s)) -> (forall (ps : List DPoint), C (dsPoints ps)) ->
+  (forall (u v : DSvgDoc), C u -> C v -> C (dsJoin u v)) -> forall (d : DSvgDoc), C d := %rec
+
+# Declarative interpretation. In a points attribute, commas separate x
+# and y, spaces separate successive vertices, and there is no closing point.
+def dsVertex (num : Nat -> DText) (p : DPoint) : DText :=
+  dCat (num (dX p)) (dPut dn44 (num (dY p)))
+def dsMore (num : Nat -> DText) : List DPoint -> DText :=
+  flatMap DPoint Nat (fun (p : DPoint) => dPut dn32 (dsVertex num p))
+def dsPolyline (num : Nat -> DText) : List DPoint -> DText :=
+  lrec DPoint (fun (ps : List DPoint) => DText) dEmpty
+    (fun (p : DPoint) (ps : List DPoint) (u : DText) => dCat (dsVertex num p) (dsMore num ps))
+def dsPhrase (num : Nat -> DText) (esc : DText -> DText) : DSvgDoc -> DText :=
+  dsDocRec (fun (d : DSvgDoc) => DText) (fun (s : DText) => s) num esc (dsPolyline num)
+    (fun (u v : DSvgDoc) (x y : DText) => dCat x y)
+
+# In contrast to the grammar, a writer never constructs a coordinate
+# string, flattened list of vertices, or concatenated subtree.
+def dsWriteVertex (p : DPoint) : DSvgWriter :=
+  dsSeq (dsWriteNumber (dX p)) (dsSeq (dPut dn44) (dsWriteNumber (dY p)))
+def dsWriteMore : List DPoint -> DSvgWriter :=
+  lrec DPoint (fun (ps : List DPoint) => DSvgWriter) (dCat dEmpty)
+    (fun (p : DPoint) (ps : List DPoint) (r : DSvgWriter) => dsSeq (dsSeq (dPut dn32) (dsWriteVertex p)) r)
+def dsWritePoints : List DPoint -> DSvgWriter :=
+  lrec DPoint (fun (ps : List DPoint) => DSvgWriter) (dCat dEmpty)
+    (fun (p : DPoint) (ps : List DPoint) (u : DSvgWriter) => dsSeq (dsWriteVertex p) (dsWriteMore ps))
+def dsWrite : DSvgDoc -> DSvgWriter :=
+  dsDocRec (fun (d : DSvgDoc) => DSvgWriter) dCat dsWriteNumber dsWriteText dsWritePoints
+    (fun (u v : DSvgDoc) (a b : DSvgWriter) => dsSeq a b)
+
+theorem ds_vertex (p : DPoint) : DSvgWrites (dsWriteVertex p) (dsVertex dsNumeral p) :=
+  ds_seq (ds_number (dX p)) (ds_seq (ds_byte dn44) (ds_number (dY p)))
+theorem ds_more : forall (ps : List DPoint), DSvgWrites (dsWriteMore ps) (dsMore dsNumeral ps) :=
+  lind DPoint (fun (ps : List DPoint) => DSvgWrites (dsWriteMore ps) (dsMore dsNumeral ps)) (ds_bytes dEmpty)
+    (fun (p : DPoint) (ps : List DPoint) (ih : DSvgWrites (dsWriteMore ps) (dsMore dsNumeral ps)) =>
+      ds_seq (ds_seq (ds_byte dn32) (ds_vertex p)) ih)
+theorem d_svg_points : forall (ps : List DPoint), DSvgWrites (dsWritePoints ps) (dsPolyline dsNumeral ps) :=
+  lind DPoint (fun (ps : List DPoint) => DSvgWrites (dsWritePoints ps) (dsPolyline dsNumeral ps)) (ds_bytes dEmpty)
+    (fun (p : DPoint) (ps : List DPoint) (ih : DSvgWrites (dsWritePoints ps) (dsPolyline dsNumeral ps)) =>
+      ds_seq (ds_vertex p) (ds_more ps))
+theorem ds_write : forall (d : DSvgDoc), DSvgWrites (dsWrite d) (dsPhrase dsNumeral dsEscape d) :=
+  dsDocInd (fun (d : DSvgDoc) => DSvgWrites (dsWrite d) (dsPhrase dsNumeral dsEscape d))
+    ds_bytes ds_number ds_text d_svg_points
+    (fun (u v : DSvgDoc) (a : DSvgWrites (dsWrite u) (dsPhrase dsNumeral dsEscape u))
+        (b : DSvgWrites (dsWrite v) (dsPhrase dsNumeral dsEscape v)) => ds_seq a b)
