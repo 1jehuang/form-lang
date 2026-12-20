@@ -1,5 +1,6 @@
 import NatExec
 import BulkCopyMem
+import Ext
 
 # Port of FormLang/Sys/KScrub.lean on native Nat: invocation reset. r0 is a
 # word index, r1 a word count. The loop stores zero at r0, r0+1, ..., and leaves
@@ -194,10 +195,8 @@ theorem ks_step_core (s t : MSt) (k j : Nat) (hex : Ex MSt (fun (u : MSt) => And
 # PROVED below (after lazy delta): scrub_spec, scrub_isa, result (scrub_result),
 # full_clear, isolation, reuse. Listed restatements, all equivalent:
 # - Lean's `Cleared ∧ Preserved` is `KsOut`; `j < r0 ∨ r0 + r1 ≤ j` is `OutR`.
-# - reuse (`reuse_mem`): Lean's `x.mem = y.mem` is pointwise (no funext). OPEN:
-#   Lean's third conjunct (every `next` statement evaluates alike from
-#   ⟨regs, x.mem⟩ and ⟨regs, y.mem⟩), which follows from x.mem = y.mem by
-#   rewriting and needs funext or an Eval memory-extensionality lemma.
+# - reuse: Lean's exact statement, proved from the pointwise `reuse_mem` with
+#   the kernel funext axiom (Ext.form, allowlisted). Lean uses the same axiom.
 
 # One iteration, now that instantiating with ks_eval_ex fits the budget.
 theorem ks_step_ex (s t : MSt) (k j : Nat) (h : ksInvN s (add (succ k) j) (succ k) t) :
@@ -310,7 +309,7 @@ theorem isolation {s t : MSt} {c : Cost} (he : Eval scrub s t c) (j : Nat) (hj :
   @eq_trans Nat (smem t j) (pick Nat (inR (sregs s zero) (sregs s one) j) zero (smem s j)) (smem s j)
     (scrub_cleared he j) (@bn_pick_no Nat (inR (sregs s zero) (sregs s one) j) zero (smem s j) (ks_in_miss (sregs s zero) (sregs s one) j hj))
 
-# Lean `reuse`, with `x.mem = y.mem` stated pointwise (Form has no funext).
+# Pointwise core of Lean `reuse`.
 theorem reuse_mem {a b x y : MSt} {c d : Cost} (ha : Eval scrub a x c) (hb : Eval scrub b y d)
     (base : Eq Nat (sregs a zero) (sregs b zero)) (len : Eq Nat (sregs a one) (sregs b one))
     (outside : forall (j : Nat), OutR (sregs a zero) (sregs a one) j -> Eq Nat (smem a j) (smem b j)) :
@@ -334,3 +333,24 @@ theorem reuse_mem {a b x y : MSt} {c d : Cost} (ha : Eval scrub a x c) (hb : Eva
                     @eq_subst Bit no (inR (sregs a zero) (sregs a one) j) (fun (q : Bit) => Eq Nat (pick Nat q zero (smem b j)) (pick Nat q zero (smem a j)))
                       (@eq_symm Bit (inR (sregs a zero) (sregs a one) j) no n1)
                       (@eq_symm Nat (smem a j) (smem b j) (outside j (ks_out_of_miss (sregs a zero) (sregs a one) j n1))))))))))
+
+
+theorem reuse {a b x y : MSt} {c d : Cost} (ha : Eval scrub a x c) (hb : Eval scrub b y d)
+    (base : Eq Nat (sregs a zero) (sregs b zero)) (len : Eq Nat (sregs a one) (sregs b one))
+    (outside : forall (j : Nat), OutR (sregs a zero) (sregs a one) j -> Eq Nat (smem a j) (smem b j)) :
+    And (Eq Cost c d) (And (Eq Heap (smem x) (smem y))
+      (forall (nx : Stmt) (rg : Heap) (w9 : MSt) (co : Cost), Iff (Eval nx (mst rg (smem x)) w9 co) (Eval nx (mst rg (smem y)) w9 co))) :=
+  reuse_mem ha hb base len outside (And (Eq Cost c d) (And (Eq Heap (smem x) (smem y))
+      (forall (nx : Stmt) (rg : Heap) (w9 : MSt) (co : Cost), Iff (Eval nx (mst rg (smem x)) w9 co) (Eval nx (mst rg (smem y)) w9 co))))
+    (fun (hc : Eq Cost c d) (hp : forall (j : Nat), Eq Nat (smem x j) (smem y j)) =>
+      @and_intro (Eq Cost c d) (And (Eq Heap (smem x) (smem y))
+          (forall (nx : Stmt) (rg : Heap) (w9 : MSt) (co : Cost), Iff (Eval nx (mst rg (smem x)) w9 co) (Eval nx (mst rg (smem y)) w9 co))) hc
+        (funext Nat (fun (j : Nat) => Nat) (smem x) (smem y) hp
+          (fun (m : Heap) => And (Eq Heap (smem x) m)
+            (forall (nx : Stmt) (rg : Heap) (w9 : MSt) (co : Cost), Iff (Eval nx (mst rg (smem x)) w9 co) (Eval nx (mst rg m) w9 co)))
+          (@and_intro (Eq Heap (smem x) (smem x))
+            (forall (nx : Stmt) (rg : Heap) (w9 : MSt) (co : Cost), Iff (Eval nx (mst rg (smem x)) w9 co) (Eval nx (mst rg (smem x)) w9 co))
+            (eq_refl (smem x))
+            (fun (nx : Stmt) (rg : Heap) (w9 : MSt) (co : Cost) =>
+              @and_intro (Eval nx (mst rg (smem x)) w9 co -> Eval nx (mst rg (smem x)) w9 co) (Eval nx (mst rg (smem x)) w9 co -> Eval nx (mst rg (smem x)) w9 co)
+                (fun (e : Eval nx (mst rg (smem x)) w9 co) => e) (fun (e : Eval nx (mst rg (smem x)) w9 co) => e)))))
