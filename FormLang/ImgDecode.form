@@ -1,0 +1,258 @@
+# ImgDecode: the ISA image decoder and lowering of ImgObject agree with
+# X64.form's lowerA on the program the image encodes.
+#   id_dec:  blVal img = kaAsm C  ->  ioRows (kaIW img) is pointwise C (KRel).
+#   id_from: ioLowF on a KRel-related row list is lowerFromF up to XLRel
+#            (li constants kept binary, compared by val; ioStart/ioTgt equal
+#            xstart/tgt).
+#   id_low:  the composed contract for ImgObjectSpec.
+#   id_low_ka: instance on the KAdmission images (kaEmit_sound).
+# PROVED, no axioms. Helpers: id_ / Id prefix.
+import KAdmissionObj
+import X64Tr
+import ImgEncVal
+
+def idBlInd : forall (C : BL -> Prop), C blnil -> (forall (x : N) (t : BL), C t -> C (blcons x t)) -> forall (l : BL), C l := %rec
+def idKiInd : forall (C : KI -> Prop), (forall (r : Nat) (n : N), C (kli r n)) -> (forall (b : Basic), C (kbas b)) -> (forall (r : Nat) (d : Int), C (kbz r d)) ->
+  (forall (d : Int), C (kjmp d)) -> C kbad -> forall (i : KI), C i := %rec
+def idKlInd : forall (C : KL -> Prop), C klnil -> (forall (i : KI) (t : KL), C t -> C (klcons i t)) -> forall (l : KL), C l := %rec
+def idSwInd : forall (C : SW -> Prop), C b1 -> C b2 -> C b4 -> forall (k : SW), C k := %rec
+def idOhInd : forall (C : OHN -> Prop), C honone -> (forall (n : N), C (hosome n)) -> forall (o : OHN), C o := %rec
+def idXlrInd : forall (C : XLR -> Prop), (forall (l : XL), C (xlrok l)) -> C xlrerr -> forall (r : XLR), C r := %rec
+
+# ---- relations
+def KIR : KI -> IIns -> Prop := fun (i : KI) (j : IIns) => kiRec (fun (x : KI) => Prop)
+  (fun (r : Nat) (m : N) => Eq IIns j (ibas (li r (val m))))
+  (fun (b : Basic) => Eq IIns j (ibas b))
+  (fun (r : Nat) (d : Int) => Eq IIns j (ibz r d))
+  (fun (d : Int) => Eq IIns j (ijmp d))
+  Falsity i
+def KRel : KL -> IL -> Prop := klRec (fun (l : KL) => IL -> Prop) (fun (L : IL) => Eq IL L ilnil)
+  (fun (i : KI) (t : KL) (r : IL -> Prop) (L : IL) => ilRec (fun (l : IL) => Prop) Falsity (fun (j : IIns) (u : IL) (s : Prop) => And (KIR i j) (r u)) L)
+
+# ---- decoding
+def idInt : Nat -> Nat -> Int := fun (s m : Nat) => pick Int (beq s zero) (ofNat m) (negSucc (pred m))
+def idRowV : Nat -> Nat -> Nat -> Nat -> N -> KI := fun (O A B C : Nat) (bb : N) =>
+  pick KI (beq O zero) (kli A bb)
+  (pick KI (beq O one) (kbas (iadd A B C))
+  (pick KI (beq O two) (kbas (isub A B C))
+  (pick KI (beq O three) (kbas (ld A B))
+  (pick KI (beq O four) (kbas (st A B))
+  (pick KI (beq O six) (kbz A (idInt B C))
+  (pick KI (beq O (succ four)) (kbas fence)
+  (pick KI (beq O seven) (kjmp (idInt A B))
+  (pick KI (beq O (succ seven)) (ioSW C (fun (k : SW) => kbas (ldw k A B)))
+  (pick KI (beq O (succ (succ seven))) (ioSW C (fun (k : SW) => kbas (stw k A B))) kbad)))))))))
+theorem id_rowv (o a b c : N) : Eq KI (ioRow o a b c) (idRowV (val o) (val a) (val b) (val c) b) := eq_refl (ioRow o a b c)
+theorem id_row4 (o a b c : N) (O A B C : Nat) (eo : Eq Nat (val o) O) (ea : Eq Nat (val a) A) (eb : Eq Nat (val b) B) (ec : Eq Nat (val c) C) :
+  Eq KI (ioRow o a b c) (idRowV O A B C b) :=
+  @eq_subst Nat (val c) C (fun (v : Nat) => Eq KI (ioRow o a b c) (idRowV O A B v b)) ec
+  (@eq_subst Nat (val b) B (fun (v : Nat) => Eq KI (ioRow o a b c) (idRowV O A v (val c) b)) eb
+  (@eq_subst Nat (val a) A (fun (v : Nat) => Eq KI (ioRow o a b c) (idRowV O v (val b) (val c) b)) ea
+  (@eq_subst Nat (val o) O (fun (v : Nat) => Eq KI (ioRow o a b c) (idRowV v (val a) (val b) (val c) b)) eo (id_rowv o a b c))))
+def IdHRow : Nat -> Nat -> Nat -> Nat -> IIns -> Prop := fun (A B C D : Nat) (X : IIns) =>
+  forall (o a b c : N), Eq Nat (val o) A -> Eq Nat (val a) B -> Eq Nat (val b) C -> Eq Nat (val c) D -> KIR (ioRow o a b c) X
+theorem id_hrow (A B C D : Nat) (X : IIns) (p : forall (b : N), Eq Nat (val b) C -> KIR (idRowV A B C D b) X) : IdHRow A B C D X :=
+  fun (o a b c : N) (eo : Eq Nat (val o) A) (ea : Eq Nat (val a) B) (eb : Eq Nat (val b) C) (ec : Eq Nat (val c) D) =>
+    @eq_subst KI (idRowV A B C D b) (ioRow o a b c) (fun (z : KI) => KIR z X) (@eq_symm KI (ioRow o a b c) (idRowV A B C D b) (id_row4 o a b c A B C D eo ea eb ec)) (p b eb)
+
+def idHd : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => h)
+def idTl : NList -> NList := listRec (fun (l : NList) => NList) nil (fun (h : Nat) (t : NList) (r : NList) => t)
+def idIsNil : NList -> Bit := listRec (fun (l : NList) => Bit) yes (fun (h : Nat) (t : NList) (r : Bit) => no)
+theorem id_inv (P : BL -> Prop) (h : Nat) (R : NList) (k : forall (x : N) (t : BL), Eq Nat (val x) h -> Eq NList (blVal t) R -> P (blcons x t)) :
+  forall (img : BL), Eq NList (blVal img) (cons h R) -> P img :=
+  idBlInd (fun (img : BL) => Eq NList (blVal img) (cons h R) -> P img)
+    (fun (e : Eq NList nil (cons h R)) => eqYN (@eq_congr NList Bit nil (cons h R) idIsNil e) (P blnil))
+    (fun (x : N) (t : BL) (ign : Eq NList (blVal t) (cons h R) -> P t) (e : Eq NList (cons (val x) (blVal t)) (cons h R)) =>
+      k x t (@eq_congr NList Nat (cons (val x) (blVal t)) (cons h R) idHd e) (@eq_congr NList NList (cons (val x) (blVal t)) (cons h R) idTl e))
+
+def IdDec : IList -> Prop := fun (C : IList) => forall (img : BL), Eq NList (blVal img) (kaAsm C) -> KRel (ioRowsF (kaIW img) w3e) (trL C)
+def IdP0 : IL -> IIns -> BL -> Prop := fun (L : IL) (X : IIns) (img : BL) => KRel (ioRowsF (kaIW img) w3e) (ilcons X L)
+theorem id_step (A B C D : Nat) (t : IList) (ih : IdDec t) (X : IIns) (hrow : IdHRow A B C D X) :
+  forall (img : BL), Eq NList (blVal img) (cons A (cons B (cons C (cons D (kaAsm t))))) -> IdP0 (trL t) X img :=
+  id_inv (IdP0 (trL t) X) A (cons B (cons C (cons D (kaAsm t)))) (fun (o : N) (t1 : BL) (eo : Eq Nat (val o) A) (r1 : Eq NList (blVal t1) (cons B (cons C (cons D (kaAsm t))))) =>
+    id_inv (fun (z : BL) => IdP0 (trL t) X (blcons o z)) B (cons C (cons D (kaAsm t))) (fun (a : N) (t2 : BL) (ea : Eq Nat (val a) B) (r2 : Eq NList (blVal t2) (cons C (cons D (kaAsm t)))) =>
+      id_inv (fun (z : BL) => IdP0 (trL t) X (blcons o (blcons a z))) C (cons D (kaAsm t)) (fun (b : N) (t3 : BL) (eb : Eq Nat (val b) C) (r3 : Eq NList (blVal t3) (cons D (kaAsm t))) =>
+        id_inv (fun (z : BL) => IdP0 (trL t) X (blcons o (blcons a (blcons b z)))) D (kaAsm t) (fun (c : N) (t4 : BL) (ec : Eq Nat (val c) D) (r4 : Eq NList (blVal t4) (kaAsm t)) =>
+          @and_intro (KIR (ioRow o a b c) X) (KRel (ioRowsF (kaIW t4) w3e) (trL t)) (hrow o a b c eo ea eb ec) (ih t4 r4)) t3 r3) t2 r2) t1 r1)
+
+theorem id_int : forall (d : Int), Eq Int (idInt (kaSg d) (kaMg d)) d :=
+  intInd (fun (d : Int) => Eq Int (idInt (kaSg d) (kaMg d)) d) (fun (n : Nat) => eq_refl (ofNat n)) (fun (n : Nat) => eq_refl (negSucc n))
+
+def IdB : IList -> Basic -> Prop := fun (t : IList) (b : Basic) => IdDec (icons (ib b) t)
+theorem id_dec_b (t : IList) (ih : IdDec t) : forall (b : Basic), IdB t b :=
+  basicInd (IdB t)
+    (fun (rd n : Nat) => id_step zero rd n zero t ih (ibas (li rd n))
+      (id_hrow zero rd n zero (ibas (li rd n)) (fun (bb : N) (eb : Eq Nat (val bb) n) =>
+        @eq_congr Nat IIns n (val bb) (fun (v : Nat) => ibas (li rd v)) (@eq_symm Nat (val bb) n eb))))
+    (fun (rd a b : Nat) => id_step one rd a b t ih (ibas (iadd rd a b)) (id_hrow one rd a b (ibas (iadd rd a b)) (fun (bb : N) (eb : Eq Nat (val bb) a) => eq_refl (ibas (iadd rd a b)))))
+    (fun (rd a b : Nat) => id_step two rd a b t ih (ibas (isub rd a b)) (id_hrow two rd a b (ibas (isub rd a b)) (fun (bb : N) (eb : Eq Nat (val bb) a) => eq_refl (ibas (isub rd a b)))))
+    (fun (rd ra : Nat) => id_step three rd ra zero t ih (ibas (ld rd ra)) (id_hrow three rd ra zero (ibas (ld rd ra)) (fun (bb : N) (eb : Eq Nat (val bb) ra) => eq_refl (ibas (ld rd ra)))))
+    (fun (ra rs : Nat) => id_step four ra rs zero t ih (ibas (st ra rs)) (id_hrow four ra rs zero (ibas (st ra rs)) (fun (bb : N) (eb : Eq Nat (val bb) rs) => eq_refl (ibas (st ra rs)))))
+    (id_step five zero zero zero t ih (ibas fence) (id_hrow five zero zero zero (ibas fence) (fun (bb : N) (eb : Eq Nat (val bb) zero) => eq_refl (ibas fence))))
+    (fun (k : SW) (rd ra : Nat) => id_step eight rd ra (kaSW k) t ih (ibas (ldw k rd ra)) (id_hrow eight rd ra (kaSW k) (ibas (ldw k rd ra)) (fun (bb : N) (eb : Eq Nat (val bb) ra) =>
+      idSwInd (fun (q : SW) => KIR (idRowV eight rd ra (kaSW q) bb) (ibas (ldw q rd ra))) (eq_refl (ibas (ldw b1 rd ra))) (eq_refl (ibas (ldw b2 rd ra))) (eq_refl (ibas (ldw b4 rd ra))) k)))
+    (fun (k : SW) (ra rs : Nat) => id_step (succ eight) ra rs (kaSW k) t ih (ibas (stw k ra rs)) (id_hrow (succ eight) ra rs (kaSW k) (ibas (stw k ra rs)) (fun (bb : N) (eb : Eq Nat (val bb) rs) =>
+      idSwInd (fun (q : SW) => KIR (idRowV (succ eight) ra rs (kaSW q) bb) (ibas (stw q ra rs))) (eq_refl (ibas (stw b1 ra rs))) (eq_refl (ibas (stw b2 ra rs))) (eq_refl (ibas (stw b4 ra rs))) k)))
+theorem id_dec : forall (C : IList), IdDec C :=
+  ilistInd IdDec
+    (idBlInd (fun (img : BL) => Eq NList (blVal img) nil -> KRel (ioRowsF (kaIW img) w3e) ilnil)
+      (fun (e : Eq NList nil nil) => eq_refl ilnil)
+      (fun (x : N) (t : BL) (ign : Eq NList (blVal t) nil -> KRel (ioRowsF (kaIW t) w3e) ilnil) (e : Eq NList (cons (val x) (blVal t)) nil) =>
+        eqYN (@eq_symm Bit no yes (@eq_congr NList Bit (cons (val x) (blVal t)) nil idIsNil e)) (KRel (ioRowsF (kaIW (blcons x t)) w3e) ilnil)))
+    (fun (x : Instr) (t : IList) (ih : IdDec t) =>
+      instrInd (fun (y : Instr) => IdDec (icons y t))
+        (id_dec_b t ih)
+        (fun (r : Nat) (d : Int) => id_step six r (kaSg d) (kaMg d) t ih (ibz r d) (id_hrow six r (kaSg d) (kaMg d) (ibz r d) (fun (bb : N) (eb : Eq Nat (val bb) (kaSg d)) =>
+          @eq_congr Int IIns d (idInt (kaSg d) (kaMg d)) (fun (v : Int) => ibz r v) (@eq_symm Int (idInt (kaSg d) (kaMg d)) d (id_int d)))))
+        (fun (d : Int) => id_step seven (kaSg d) (kaMg d) zero t ih (ijmp d) (id_hrow seven (kaSg d) (kaMg d) zero (ijmp d) (fun (bb : N) (eb : Eq Nat (val bb) (kaMg d)) =>
+          @eq_congr Int IIns d (idInt (kaSg d) (kaMg d)) (fun (v : Int) => ijmp v) (@eq_symm Int (idInt (kaSg d) (kaMg d)) d (id_int d)))))
+        x)
+
+# ---- lowering up to XLRel
+def XRR : XLR -> XLR -> Prop := fun (x y : XLR) => xlrRec (fun (r : XLR) => Prop)
+  (fun (a : XL) => Ex XL (fun (b : XL) => And (Eq XLR y (xlrok b)) (XLRel a b))) (Eq XLR y xlrerr) x
+theorem id_rr_ok (a b : XL) (h : XLRel a b) : XRR (xlrok a) (xlrok b) :=
+  @ex_intro XL (fun (c : XL) => And (Eq XLR (xlrok b) (xlrok c)) (XLRel a c)) b (@and_intro (Eq XLR (xlrok b) (xlrok b)) (XLRel a b) (eq_refl (xlrok b)) h)
+theorem id_rr_refl : forall (x : XLR), XRR x x :=
+  idXlrInd (fun (x : XLR) => XRR x x) (fun (a : XL) => id_rr_ok a a (xr_refl a)) (eq_refl xlrerr)
+def IdBind : (XL -> XLR) -> (XL -> XLR) -> XLR -> Prop := fun (f g : XL -> XLR) (x : XLR) => forall (y : XLR), XRR x y -> XRR (xbind x f) (xbind y g)
+theorem id_bind (f g : XL -> XLR) (hf : forall (a b : XL), XLRel a b -> XRR (f a) (g b)) : forall (x : XLR), IdBind f g x :=
+  idXlrInd (IdBind f g)
+    (fun (a : XL) (y : XLR) (h : Ex XL (fun (b : XL) => And (Eq XLR y (xlrok b)) (XLRel a b))) =>
+      h (XRR (f a) (xbind y g)) (fun (b : XL) (p : And (Eq XLR y (xlrok b)) (XLRel a b)) =>
+        @eq_subst XLR (xlrok b) y (fun (z : XLR) => XRR (f a) (xbind z g)) (@eq_symm XLR y (xlrok b) (@and_left (Eq XLR y (xlrok b)) (XLRel a b) p))
+          (hf a b (@and_right (Eq XLR y (xlrok b)) (XLRel a b) p))))
+    (fun (y : XLR) (h : Eq XLR y xlrerr) =>
+      @eq_subst XLR xlrerr y (fun (z : XLR) => XRR xlrerr (xbind z g)) (@eq_symm XLR y xlrerr h) (eq_refl xlrerr))
+theorem id_hb (F G : N -> XLR) (hf : forall (d : N), XRR (F d) (G d)) : forall (o : OHN), XRR (hbind o F) (hbind o G) :=
+  idOhInd (fun (o : OHN) => XRR (hbind o F) (hbind o G)) (eq_refl xlrerr) hf
+theorem id_pick (x y : XLR) (h : XRR x y) : forall (p : Bit), XRR (pick XLR p xlrerr x) (pick XLR p xlrerr y) :=
+  bitInd (fun (p : Bit) => XRR (pick XLR p xlrerr x) (pick XLR p xlrerr y)) (eq_refl xlrerr) h
+def IdLen : XLR -> Nat := xlrRec (fun (r : XLR) => Nat) xllen zero
+theorem id_rr_len : forall (x y : XLR), XRR x y -> Eq Nat (IdLen x) (IdLen y) :=
+  idXlrInd (fun (x : XLR) => forall (y : XLR), XRR x y -> Eq Nat (IdLen x) (IdLen y))
+    (fun (a : XL) (y : XLR) (h : Ex XL (fun (b : XL) => And (Eq XLR y (xlrok b)) (XLRel a b))) =>
+      h (Eq Nat (xllen a) (IdLen y)) (fun (b : XL) (p : And (Eq XLR y (xlrok b)) (XLRel a b)) =>
+        @eq_subst XLR (xlrok b) y (fun (z : XLR) => Eq Nat (xllen a) (IdLen z)) (@eq_symm XLR y (xlrok b) (@and_left (Eq XLR y (xlrok b)) (XLRel a b) p))
+          (iev_len a b (@and_right (Eq XLR y (xlrok b)) (XLRel a b) p))))
+    (fun (y : XLR) (h : Eq XLR y xlrerr) => @eq_subst XLR xlrerr y (fun (z : XLR) => Eq Nat zero (IdLen z)) (@eq_symm XLR y xlrerr h) (eq_refl zero))
+
+theorem id_ofU : forall (n : Nat), Eq Nat (val (ofU n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (val (ofU n)) n) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (val (ofU n)) n) =>
+      @eq_trans Nat (val (nadd (ofU n) (n1 nz))) (add (val (ofU n)) one) (succ n) (nadd_sound (ofU n) (n1 nz))
+        (@eq_congr Nat Nat (val (ofU n)) n succ ih))
+theorem id_xle (K a b : N) (e : Eq Nat (val a) (val b)) : Eq Bit (xle K a) (xle K b) :=
+  @eq_trans Bit (xle K a) (leb (val K) (val a)) (xle K b) (xle_val K a)
+    (@eq_trans Bit (leb (val K) (val a)) (leb (val K) (val b)) (xle K b) (@eq_congr Nat Bit (val a) (val b) (leb (val K)) e)
+      (@eq_symm Bit (xle K b) (leb (val K) (val b)) (xle_val K b)))
+theorem id_li (r : Nat) (m : N) : XRR (ioLowB (kli r m)) (lowerB (li r (val m))) :=
+  @eq_subst Bit (xle W64 m) (xle W64 (ofU (val m)))
+    (fun (z : Bit) => XRR (pick XLR (xle W64 m) xlrerr (hbind (home r) (fun (d : N) => xlrok (x1 (xmovI d m))))) (pick XLR z xlrerr (hbind (home r) (fun (d : N) => xlrok (x1 (xmovI d (ofU (val m))))))))
+    (id_xle W64 m (ofU (val m)) (@eq_symm Nat (val (ofU (val m))) (val m) (id_ofU (val m))))
+    (id_pick (hbind (home r) (fun (d : N) => xlrok (x1 (xmovI d m)))) (hbind (home r) (fun (d : N) => xlrok (x1 (xmovI d (ofU (val m))))))
+      (id_hb (fun (d : N) => xlrok (x1 (xmovI d m))) (fun (d : N) => xlrok (x1 (xmovI d (ofU (val m)))))
+        (fun (d : N) => id_rr_ok (x1 (xmovI d m)) (x1 (xmovI d (ofU (val m))))
+          (xr_cons (xmovI d m) (xmovI d (ofU (val m))) xlnil xlnil (xr_movI d m (ofU (val m)) (@eq_symm Nat (val (ofU (val m))) (val m) (id_ofU (val m)))) (eq_refl xlnil))) (home r))
+      (xle W64 m))
+
+def IdIns : KL -> IL -> Nat -> KI -> Prop := fun (K : KL) (L : IL) (k : Nat) (i : KI) => forall (j : IIns), KIR i j -> XRR (ioLowI K k i) (lowerI L k j)
+def IdTgt : KL -> IL -> Prop := fun (K : KL) (L : IL) => forall (pc : Nat) (d : Int), Eq IR (ioTgt K pc d) (tgt L pc d)
+theorem id_ins (K : KL) (L : IL) (k : Nat) (hT : IdTgt K L) : forall (i : KI), IdIns K L k i :=
+  idKiInd (IdIns K L k)
+    (fun (r : Nat) (m : N) (j : IIns) (e : Eq IIns j (ibas (li r (val m)))) =>
+      @eq_subst IIns (ibas (li r (val m))) j (fun (z : IIns) => XRR (ioLowI K k (kli r m)) (lowerI L k z)) (@eq_symm IIns j (ibas (li r (val m))) e) (id_li r m))
+    (fun (b : Basic) (j : IIns) (e : Eq IIns j (ibas b)) =>
+      @eq_subst IIns (ibas b) j (fun (z : IIns) => XRR (lowerB b) (lowerI L k z)) (@eq_symm IIns j (ibas b) e) (id_rr_refl (lowerB b)))
+    (fun (r : Nat) (d : Int) (j : IIns) (e : Eq IIns j (ibz r d)) =>
+      @eq_subst IIns (ibz r d) j (fun (z : IIns) => XRR (ioLowI K k (kbz r d)) (lowerI L k z)) (@eq_symm IIns j (ibz r d) e)
+        (@eq_subst IR (ioTgt K k d) (tgt L k d) (fun (T : IR) => XRR (ioLowI K k (kbz r d)) (hbind (home r) (fun (q : N) => ibind T (fun (o : Int) => xlrok (x2 (xtest q) (xjz (intAdd o (negSucc zero))))))))
+          (hT k d) (id_rr_refl (ioLowI K k (kbz r d)))))
+    (fun (d : Int) (j : IIns) (e : Eq IIns j (ijmp d)) =>
+      @eq_subst IIns (ijmp d) j (fun (z : IIns) => XRR (ioLowI K k (kjmp d)) (lowerI L k z)) (@eq_symm IIns j (ijmp d) e)
+        (@eq_subst IR (ioTgt K k d) (tgt L k d) (fun (T : IR) => XRR (ioLowI K k (kjmp d)) (ibind T (fun (o : Int) => xlrok (x1 (xjmp o)))))
+          (hT k d) (id_rr_refl (ioLowI K k (kjmp d)))))
+    (fun (j : IIns) (e : Falsity) => e (XRR xlrerr (lowerI L k j)))
+
+def IdXLen : KI -> Prop := fun (i : KI) => forall (j : IIns), KIR i j -> Eq Nat (ioXLen i) (xLen j)
+theorem id_xlen : forall (i : KI), IdXLen i :=
+  idKiInd IdXLen
+    (fun (r : Nat) (m : N) (j : IIns) (e : Eq IIns j (ibas (li r (val m)))) =>
+      @eq_subst IIns (ibas (li r (val m))) j (fun (z : IIns) => Eq Nat (ioXLen (kli r m)) (xLen z)) (@eq_symm IIns j (ibas (li r (val m))) e)
+        (id_rr_len (ioLowB (kli r m)) (lowerB (li r (val m))) (id_li r m)))
+    (fun (b : Basic) (j : IIns) (e : Eq IIns j (ibas b)) =>
+      @eq_subst IIns (ibas b) j (fun (z : IIns) => Eq Nat (ioXLen (kbas b)) (xLen z)) (@eq_symm IIns j (ibas b) e) (eq_refl (xLen (ibas b))))
+    (fun (r : Nat) (d : Int) (j : IIns) (e : Eq IIns j (ibz r d)) =>
+      @eq_subst IIns (ibz r d) j (fun (z : IIns) => Eq Nat two (xLen z)) (@eq_symm IIns j (ibz r d) e) (eq_refl two))
+    (fun (d : Int) (j : IIns) (e : Eq IIns j (ijmp d)) =>
+      @eq_subst IIns (ijmp d) j (fun (z : IIns) => Eq Nat one (xLen z)) (@eq_symm IIns j (ijmp d) e) (eq_refl one))
+    (fun (j : IIns) (e : Falsity) => e (Eq Nat zero (xLen j)))
+
+# ---- KRel preserves length and start offsets
+theorem id_klen : forall (K : KL) (L : IL), KRel K L -> Eq Nat (kllen K) (illen L) :=
+  idKlInd (fun (K : KL) => forall (L : IL), KRel K L -> Eq Nat (kllen K) (illen L))
+    (fun (L : IL) (h : Eq IL L ilnil) => @eq_congr IL Nat ilnil L illen (@eq_symm IL L ilnil h))
+    (fun (i : KI) (t : KL) (ih : forall (L : IL), KRel t L -> Eq Nat (kllen t) (illen L)) =>
+      ilInd (fun (L : IL) => KRel (klcons i t) L -> Eq Nat (kllen (klcons i t)) (illen L))
+        (fun (h : Falsity) => h (Eq Nat (kllen (klcons i t)) zero))
+        (fun (j : IIns) (u : IL) (ign : KRel (klcons i t) u -> Eq Nat (kllen (klcons i t)) (illen u)) (h : And (KIR i j) (KRel t u)) =>
+          @eq_congr Nat Nat (kllen t) (illen u) succ (ih u (@and_right (KIR i j) (KRel t u) h))))
+def IdSt : KL -> IL -> Prop := fun (K : KL) (L : IL) => forall (n : Nat), Eq Nat (ioStart K n) (xstart L n)
+theorem id_start : forall (K : KL) (L : IL), KRel K L -> IdSt K L :=
+  idKlInd (fun (K : KL) => forall (L : IL), KRel K L -> IdSt K L)
+    (fun (L : IL) (h : Eq IL L ilnil) => @eq_subst IL ilnil L (fun (z : IL) => IdSt klnil z) (@eq_symm IL L ilnil h) (fun (n : Nat) => eq_refl zero))
+    (fun (i : KI) (t : KL) (ih : forall (L : IL), KRel t L -> IdSt t L) =>
+      ilInd (fun (L : IL) => KRel (klcons i t) L -> IdSt (klcons i t) L)
+        (fun (h : Falsity) => h (IdSt (klcons i t) ilnil))
+        (fun (j : IIns) (u : IL) (ign : KRel (klcons i t) u -> IdSt (klcons i t) u) (h : And (KIR i j) (KRel t u)) =>
+          natInd (fun (n : Nat) => Eq Nat (ioStart (klcons i t) n) (xstart (ilcons j u) n)) (eq_refl zero)
+            (fun (n : Nat) (ign2 : Eq Nat (ioStart (klcons i t) n) (xstart (ilcons j u) n)) =>
+              @eq_trans Nat (add (ioXLen i) (ioStart t n)) (add (xLen j) (ioStart t n)) (add (xLen j) (xstart u n))
+                (@eq_congr Nat Nat (ioXLen i) (xLen j) (fun (x : Nat) => add x (ioStart t n)) (id_xlen i j (@and_left (KIR i j) (KRel t u) h)))
+                (@eq_congr Nat Nat (ioStart t n) (xstart u n) (fun (x : Nat) => add (xLen j) x) (ih u (@and_right (KIR i j) (KRel t u) h) n)))))
+def IdTg : Nat -> Int -> Nat -> Nat -> Nat -> IR := fun (pc : Nat) (d : Int) (n s1 s2 : Nat) =>
+  pick IR (orB (notB (nonneg (intAdd (ofNat pc) d))) (notB (isZero (natSub (toNat (intAdd (ofNat pc) d)) n)))) irerr (irok (subNatNat s1 s2))
+theorem id_tgt (K : KL) (L : IL) (h : KRel K L) : IdTgt K L :=
+  fun (pc : Nat) (d : Int) =>
+    @eq_trans IR (IdTg pc d (kllen K) (ioStart K (toNat (intAdd (ofNat pc) d))) (ioStart K pc)) (IdTg pc d (illen L) (ioStart K (toNat (intAdd (ofNat pc) d))) (ioStart K pc))
+      (IdTg pc d (illen L) (xstart L (toNat (intAdd (ofNat pc) d))) (xstart L pc))
+      (@eq_congr Nat IR (kllen K) (illen L) (fun (n : Nat) => IdTg pc d n (ioStart K (toNat (intAdd (ofNat pc) d))) (ioStart K pc)) (id_klen K L h))
+      (@eq_trans IR (IdTg pc d (illen L) (ioStart K (toNat (intAdd (ofNat pc) d))) (ioStart K pc)) (IdTg pc d (illen L) (xstart L (toNat (intAdd (ofNat pc) d))) (ioStart K pc))
+        (IdTg pc d (illen L) (xstart L (toNat (intAdd (ofNat pc) d))) (xstart L pc))
+        (@eq_congr Nat IR (ioStart K (toNat (intAdd (ofNat pc) d))) (xstart L (toNat (intAdd (ofNat pc) d))) (fun (s : Nat) => IdTg pc d (illen L) s (ioStart K pc)) (id_start K L h (toNat (intAdd (ofNat pc) d))))
+        (@eq_congr Nat IR (ioStart K pc) (xstart L pc) (fun (s : Nat) => IdTg pc d (illen L) (xstart L (toNat (intAdd (ofNat pc) d))) s) (id_start K L h pc)))
+
+# ---- the lowering walk
+def IdFrom : KL -> IL -> XL -> KL -> Prop := fun (K : KL) (L : IL) (tail : XL) (K2 : KL) =>
+  forall (L2 : IL), KRel K2 L2 -> forall (k : Nat), XRR (ioLowF K tail K2 k) (lowerFromF L tail L2 k)
+theorem id_from (K : KL) (L : IL) (tail : XL) (hT : IdTgt K L) : forall (K2 : KL), IdFrom K L tail K2 :=
+  idKlInd (IdFrom K L tail)
+    (fun (L2 : IL) (h : Eq IL L2 ilnil) (k : Nat) =>
+      @eq_subst IL ilnil L2 (fun (z : IL) => XRR (xlrok tail) (lowerFromF L tail z k)) (@eq_symm IL L2 ilnil h) (id_rr_refl (xlrok tail)))
+    (fun (i : KI) (t : KL) (ih : IdFrom K L tail t) =>
+      ilInd (fun (L2 : IL) => KRel (klcons i t) L2 -> forall (k : Nat), XRR (ioLowF K tail (klcons i t) k) (lowerFromF L tail L2 k))
+        (fun (h : Falsity) => h (forall (k : Nat), XRR (ioLowF K tail (klcons i t) k) (lowerFromF L tail ilnil k)))
+        (fun (j : IIns) (u : IL) (ign : KRel (klcons i t) u -> forall (k : Nat), XRR (ioLowF K tail (klcons i t) k) (lowerFromF L tail u k)) (h : And (KIR i j) (KRel t u)) (k : Nat) =>
+          id_bind (fun (b : XL) => xbind (ioLowF K tail t (succ k)) (fun (q : XL) => xlrok (xlapp b q)))
+            (fun (b : XL) => xbind (lowerFromF L tail u (succ k)) (fun (q : XL) => xlrok (xlapp b q)))
+            (fun (a b : XL) (hab : XLRel a b) =>
+              id_bind (fun (q : XL) => xlrok (xlapp a q)) (fun (q : XL) => xlrok (xlapp b q))
+                (fun (q q2 : XL) (hq : XLRel q q2) => id_rr_ok (xlapp a q) (xlapp b q2) (xr_app a b q q2 hab hq))
+                (ioLowF K tail t (succ k)) (lowerFromF L tail u (succ k)) (ih u (@and_right (KIR i j) (KRel t u) h) (succ k)))
+            (ioLowI K k i) (lowerI L k j) (id_ins K L k hT i j (@and_left (KIR i j) (KRel t u) h))))
+
+# ---- the contract
+def IdOut : XLR -> XL -> Prop := fun (y : XLR) (B : XL) => Ex XL (fun (B2 : XL) => And (Eq XLR y (xlrok B2)) (XLRel B B2))
+theorem id_low (C : IList) (img : BL) (h : Eq NList (blVal img) (kaAsm C)) (B : XL)
+  (e : Eq XLR (ioLowF (ioRows (kaIW img)) (xlapp epi (x1 xret)) (ioRows (kaIW img)) zero) (xlrok B)) :
+  Ex XL (fun (B2 : XL) => And (Eq XLR (lowerA (trL C) (xlapp epi (x1 xret))) (xlrok B2)) (XLRel B B2)) :=
+  @eq_subst XLR (ioLowF (ioRows (kaIW img)) (xlapp epi (x1 xret)) (ioRows (kaIW img)) zero) (xlrok B)
+    (fun (z : XLR) => XRR z (lowerA (trL C) (xlapp epi (x1 xret)))) e
+    (id_from (ioRows (kaIW img)) (trL C) (xlapp epi (x1 xret)) (id_tgt (ioRows (kaIW img)) (trL C) (id_dec C img h))
+      (ioRows (kaIW img)) (trL C) (id_dec C img h) zero)
+
+# Instance: every KAdmission image (kaEmit_sound).
+theorem id_low_ka (t : N) (b : Bit) (op : KOp) (B : XL)
+  (e : Eq XLR (ioLowF (ioRows (kaIW (kaImgB t b op))) (xlapp epi (x1 xret)) (ioRows (kaIW (kaImgB t b op))) zero) (xlrok B)) :
+  Ex XL (fun (B2 : XL) => And (Eq XLR (lowerA (trL (compile (transition (val t) b op))) (xlapp epi (x1 xret))) (xlrok B2)) (XLRel B B2)) :=
+  id_low (compile (transition (val t) b op)) (kaImgB t b op) (kaEmit_sound t b op) B e
