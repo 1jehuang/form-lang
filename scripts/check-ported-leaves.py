@@ -574,6 +574,81 @@ GATES = [
      # One invoke chunk's first byte is changed.
      'def ivB83 : Bytes := (bscons (n1 (n1 (n0', 'def ivB83 : Bytes := (bscons (n0 (n1 (n0',
      'en83'),
+    ('X64ReceiptImage',
+     ['decoded', 'checked_interrupt', 'jobs', 'returns', 'linked_eq', 'checked_pair'],
+     # One fixed-slot byte of the smov encoding is changed.
+     '(bc (rb rx4 rx8) (bc (rb rx8 rxb) (bc (rb rx4 rx3) (bc (rb rx2 rx0) bn))))', '(bc (rb rx4 rx8) (bc (rb rx8 rxb) (bc (rb rx4 rx4) (bc (rb rx2 rx0) bn))))',
+     'fixed_decode'),
+    ('ArchResetLinked',
+     ['rl_setA', 'rl_pick_no', 'rl_lvl', 'rl_lvl2', 'rl_l1', 'rl_l2', 'rl_ck', 'rl_iff4', 'rl_acc', 'rl_chk', 'rl_inst', 'rl_linked'],
+     # The reset size premise is replaced by the reset offset.
+     '      pg_reset_size (@and_intro', '      pg_reset_off (@and_intro',
+     'rl_linked'),
+    ('KBootQuotaLinked',
+     ['kq_brInd', 'kq_of', 'kq_acc1', 'kq_linked_acc', 'kq_linked_reset', 'kq_inst'],
+     # The zero offset witness is changed to one.
+     'h (eq_refl zero) (KqLinked b off brerr)', 'h (eq_refl one) (KqLinked b off brerr)',
+     'kq_of'),
+    ('KBootQuotaRetire',
+     ['kr_lt', 'kr_w', 'kr_ltw', 'kr_sd', 'kr_db', 'kr_ss', 'kbq_retire_real'],
+     # The saved slot word loses its low bit.
+     'def krS1 : N := (n1 ', 'def krS1 : N := (n0 ',
+     'kr_ss'),
+    ('X64ServiceWire',
+     ['rt_byte', 'rt_bytes', 'sw_cp', 'wire', 'resumed'],
+     # The byte bridge writes each byte doubled plus one.
+     'bsCons (byteN b) r)', 'bsCons (n1 (byteN b)) r)',
+     'rt_bytes'),
+    ('KPacketEmit',
+     ['kpe_vb', 'kpe_vsb', 'kpe_vdb', 'kpe_img_t', 'kpe_sound_sendchild'],
+     # One emitted word takes the wrong constant.
+     'def kpeW_t_4 : WEL := (wcons (wk kpeC7) ', 'def kpeW_t_4 : WEL := (wcons (wk kpeC8) ',
+     'kpe_img_t'),
+    ('KPartitionCases',
+     ['kt_ne', 'kt_mk', 'kt_receipt', 'kt_wf_a', 'kt_len_a', 'kt_recv_a', 'kt_wf_b', 'kt_len_b', 'kt_recv_b', 'kt_wf_bad1', 'kt_len_bad1', 'kt_recv_bad1', 'kt_wf_bad2', 'kt_len_bad2', 'kt_recv_bad2', 'kt_wf_bad3', 'kt_len_bad3', 'kt_recv_bad3', 'kt_wf_bad4', 'kt_len_bad4', 'kt_recv_bad4', 'kt_wf_bad5', 'kt_len_bad5', 'kt_recv_bad5', 'kt_wf_bad6', 'kt_len_bad6', 'kt_recv_bad6', 'kt_wf_bad7', 'kt_len_bad7', 'kt_recv_bad7', 'kt_wf_bad8', 'kt_len_bad8', 'kt_recv_bad8', 'kt_wf_bad9', 'kt_len_bad9', 'kt_recv_bad9', 'kt_a_0', 'kt_a_1', 'kt_a_2', 'kt_a_lo', 'kt_a_hi'],
+     # Tenant a call takes a changed argument.
+     'def ktA : KCall := mkCall no yes zero six four two zero eight zero seven eight', 'def ktA : KCall := mkCall no yes zero six four two zero eight zero six eight',
+     'kt_a_0'),
+    ('TenancyOps',
+     ['ts_cases', 'ts_yn', 'ts_pair', 'ts_cons', 'ts_pk', 'ag_mk', 'ag_m', 'ag_c', 'ts_ag_refl', 'ts_ag_trans', 'ownb_mk', 'ts_own', 'ts_own_v', 'ts_off', 'ts_obs_yes', 'ts_obs_no', 'ts_purge_yes', 'ts_purge_no', 'ts_key_yes', 'ts_key_no', 'ts_key', 'ts_fence_ni', 'ts_fence_price', 'ts_spec_leaks'],
+     # The fence trace reads tenant memory instead of zero.
+     'two)) (tsTr Tn s zero one))', 'two)) (tsTr Tn s (tsMem Tn s a) one))',
+     'ts_own'),
+    ('KSerialImage',
+     ['ks_image', 'ks_emitted', 'ks_decoded_b', 'ks_decoded'],
+     # One TX image byte 0xfd becomes 0xf8.
+     '(bscons kybfd (bscons kyb03', '(bscons kybf8 (bscons kyb03',
+     'ks_image'),
+    ('KSerialRx',
+     ['kr_generated', 'kr_image', 'kr_emitted', 'kr_decoded_b', 'kr_decoded'],
+     # One RX mask byte is zeroed.
+     'def krMaskB : Bytes := bscons krb25 (bscons krb9f ', 'def krMaskB : Bytes := bscons krb25 (bscons krb00 ',
+     'kr_image'),
+    ('KBufferProof',
+     ['wp_intro', 'wp_basic', 'wp_skip', 'wp_seq', 'wp_take', 'kb_zero_of', 'kb_nz_of', 'wp_z', 'wp_nz', 'wp_if', 'kb_sub_le', 'kb_sub_leb', 'kb_op1', 'kb_lt_not', 'kb_tr', 'kb_sy', 'kb_le_bit', 'kb_op_bit', 'kb_lt_bit', 'kb_and_y', 'kb_and_n', 'kb_s1', 'kb_s2', 'kb_s3', 'kb_s123', 'kb_leaf_off', 'kb_leaf_big', 'kb_leaf_read', 'kb_rel4', 'kb_leaf_bad', 'kb_leaf_wbad', 'kb_leaf_write', 'kb_stmt', 'kbB0', 'kbB1', 'kbB2', 'kbB3', 'kbB4', 'kbB5', 'kbB6', 'kbB7', 'kbB8', 'kbB9', 'kb_refines_wp', 'kb_refines'],
+     # The released row value becomes one.
+     '(m (kbRow j)))) (kbRow j) zero', '(m (kbRow j)))) (kbRow j) one',
+     'kbB1'),
+    ('X64ResetLowBytes',
+     ['rb_zero', 'rb_pos8', 'rb_dm', 'rb_ge', 'rb_lt', 'rb_cell_le', 'rb_cell_val', 'rb_b3', 'rb_b4', 'rb_lo', 'rb_hi', 'rb_idx', 'rb_ilt', 'rr_zero', 'rb_cleared', 'rb_e8F', 'rb_up', 'rb_dn', 'rb_nd_up', 'rb_nd_dn', 'rb_st_up', 'rb_st_dn', 'rb_pa', 'rb_pb', 'rb_pre', 'rb_peer', 'reset_bytes'],
+     # The cell step goes down instead of up.
+     '(rb_st_up ta tb q c hc b decide)', '(rb_st_dn ta tb q c hc b decide)',
+     'rb_pa'),
+    ('X64ResetExec',
+     ['re_keep', 'reset_execute'],
+     # The kept stack word is keyed by the first word.
+     'Eq Nat (val c) (rstack j) -> Eq N (mmem (xm y) c) (mmem (xm x) c)', 'Eq Nat (val c) (rfirst j) -> Eq N (mmem (xm y) c) (mmem (xm x) c)',
+     're_keep'),
+    ('X64ResetAfter',
+     ['af_a0_val', 'atb1', 'atb2', 'atb3', 'atb4', 'af_stable', 'af_t', 'af_c', 'af_p', 'af_in0', 'af_in1', 'af_in2', 'af_keep', 'af_mem', 'af_tc1', 'af_tc2', 'af_tc3', 'af_tc4', 'af_tables', 'af_look', 'active_after', 'ac_b1', 'ac_b2', 'ac_lo', 'ac_top', 'ac_hi', 'ac_priv', 'ac_hits', 'ac_slots', 'active_call'],
+     # The private bound uses the wrong page.
+     'Holds (xle (raHi j) (rwE8 (rwF j)))', 'Holds (xle (raP6 j) (rwE8 (rwF j)))',
+     'ac_b1'),
+    ('NatSyscall',
+     ['sc_dispatch_code', 'sc_dispatch_split', 'sc_add_eq_zero', 'sc_sz_le', 'sc_chk_zero', 'sc_chk_bounds', 'sc_chk_iff', 'sc_pack', 'sc_post', 'sc_sl', 'sc_tz', 'sc_tnz', 'sc_rd', 'sc_upd', 'sc_te_yes', 'sc_te_no', 'sc_own_of', 'sc_not_own', 'sc_un', 'sc_case', 'sc_evA', 'sc_evB', 'sc_evS', 'sc_evC', 'sc_ld', 'sc_st', 'sc_call', 'sc_refines', 'sc_isa', 'sc_inst_own', 'sc_inst_hyp', 'sc_bb_refl', 'sc_bb_sound', 'sc_inst', 'sc_inst_val'],
+     # The result register is off by one.
+     'def scRES : Nat := sc16', 'def scRES : Nat := sc17',
+     'sc_ld'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
