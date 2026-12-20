@@ -160,3 +160,46 @@ theorem dspContact (g : DGraph) (back : Bit) (prev row : dorRow) (thin : dspThin
             let p := dTouch g back x;
             @and_left (m row) (Holds (p i)) (mp (m (touched x)) (FiltP Nat p row i) (mem_filter Nat p i row) w)))
         (fun (u : m row) => u)))
+
+# Transfer the ranker's two guarantees to every legal schedule. The
+# converse would fail: exchanging two IDs across ranks would also preserve
+# global occurrence counts and nonempty rows, but is not a DReorder.
+theorem dspPositive : forall (xs : dorRow), Le one (dLen xs) -> Same (dNull Nat xs) no :=
+  let goal := fun (xs : dorRow) => Le one (dLen xs) -> Same (dNull Nat xs) no;
+  lind Nat goal (not_succ_le_zero zero (Same yes no))
+    (fun (x : Nat) (xs : dorRow) (ih : goal xs) (b : Le one (succ (dLen xs))) => eq_refl no)
+
+theorem dspConserved (row out rest : dorRow) (p : dorPerm row out) :
+    drkConserved (dCat row rest) out rest :=
+  fun (w : Nat -> Nat) =>
+    let s := drkSum w;
+    let n := s (dCat row rest);
+    dspPermSum w row out p (fun (a : Nat) => Eq Nat (add a (s rest)) n)
+      (@eq_trans Nat (add (s row) (s rest)) (add (s rest) (s row)) n (add_comm (s row) (s rest))
+        (@eq_symm Nat n (add (s rest) (s row)) (drkSum_append w rest row)))
+
+theorem dspPartition : forall (rs ps : DRows), DReorder rs ps -> drkRows rs -> drkPartition (drkFlat rs) ps :=
+  let goal := fun (rs : DRows) => forall (ps : DRows), DReorder rs ps -> drkRows rs -> drkPartition (drkFlat rs) ps;
+  lind dorRow goal
+    (fun (ps : DRows) (e : Eq DRows (nilL dorRow) ps) (r : drkRows (nilL dorRow)) =>
+      e (drkPartition dEmpty) drkPartition_nil)
+    (fun (x : dorRow) (xs : DRows) (ih : goal xs) =>
+      let rs := consL dorRow x xs;
+      dor_layer_cases x xs (fun (ps : DRows) => drkRows rs -> drkPartition (drkFlat rs) ps)
+        (fun (y : dorRow) (ys : DRows) (p : dorPerm x y) (q : DReorder xs ys) (r : drkRows rs) =>
+          let ps := consL dorRow y ys;
+          have b : Le one (dLen x) := drkPositive x (r x (mem_head dorRow x xs));
+          have h : Same (dNull Nat y) no := dspPositive y (dor_perm_length x y p (Le one) b);
+          ih ys q (fun (z : dorRow) (m : Mem dorRow z xs) => r z (mem_tail dorRow z x xs m))
+            (drkPartition (drkFlat rs) ps)
+            (fun (t : drkRows ys) (s : drkSameSum (drkFlat xs) ys) =>
+              @and_intro (drkRows ps) (drkSameSum (drkFlat rs) ps) (drkRows_cons y ys h t)
+                (drkSum_rows (drkFlat rs) y (drkFlat xs) ys (dspConserved x y (drkFlat xs) p) s))))
+
+theorem d_reorder_ranked (g : DGraph) (rs ps : DRows) (hr : DRanked g rs) (ho : DReorder rs ps) : DRanked g ps :=
+  let n := length DNode (dNodes g);
+  let counts := fun (ls : DRows) => forall (i : Nat), Eq Nat (drkCount i ls) (drkCell i n);
+  hr (DRanked g ps) (fun (r : drkRows rs) (c : counts rs) =>
+    dspPartition rs ps ho r (DRanked g ps) (fun (t : drkRows ps) (s : drkSameSum (drkFlat rs) ps) =>
+      @and_intro (drkRows ps) (counts ps) t (fun (i : Nat) =>
+        @eq_trans Nat (drkCount i ps) (drkCount i rs) (drkCell i n) (s (delta i)) (c i))))
