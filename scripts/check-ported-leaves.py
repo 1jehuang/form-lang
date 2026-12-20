@@ -559,8 +559,8 @@ GATES = [
      # A receipt digit constant is off by one.
      'def rn87 : N := (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))', 'def rn87 : N := (n0 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))',
      'digit_eq_n'),
-    ('X64ResetWrap',
-     ['t_awb', 't_away', 'reset_wrapped'],
+    ('X64ResetJ',
+     ['t_awb', 't_away'],
      # A tenant stack literal loses its top bit.
      '(n1 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))', '(n1 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 nz))))))))))))',
      't_awb'),
@@ -679,6 +679,71 @@ GATES = [
      # checked_wire readiness becomes vacuous.
      'Lt j n119 -> Holds (any RcByte thre (lsr j))) :\n', 'Lt j zero -> Holds (any RcByte thre (lsr j))) :\n',
      'checked_wire'),
+    ('X64GuestMeter',
+     ['meter_srun'],
+     # The metered step count loses one.
+     '(add seven (meter (kiIn q) (Req_code q))) :=', '(add six (meter (kiIn q) (Req_code q))) :=',
+     'meter_srun'),
+    ('KAdmissionLayout',
+     ['ka_arena_le_max', 'ka_cur_lt', 'ka_rec_row', 'ka_row_slot', 'kaLayout', 'kaAllowed_bounds', 'ka_vs_zero', 'ka_vslot_empty', 'ka_sum_empty', 'kaValid_empty'],
+     # The empty-slot proof uses the wrong side.
+     '(@eq_symm Nat (m (add p one)) zero b)', '(@eq_symm Nat (m (add p one)) zero a)',
+     'ka_vslot_empty'),
+    ('KPagesService',
+     ['ks_reject', 'ks_ex', 'ks_accept', 'filter_sound'],
+     # Admission branches are swapped.
+     'pick (Option (List Nat)) (ksAdmit xs) (kwOut xs) (none (List Nat))', 'pick (Option (List Nat)) (ksAdmit xs) (none (List Nat)) (kwOut xs)',
+     'ks_reject'),
+    ('NatPageTable',
+     ['pg_xl_coh', 'pg_agree_step', 'pg_coh_fillo', 'pg_coh_fill', 'pg_tlb_step', 'pg_coh_step', 'pg_coh_fence', 'pg_safe_fence', 'pg_walk_regs', 'pg_upd_root', 'pg_safe_li', 'pg_safe_add', 'pg_safe_sub', 'pg_safe_ld', 'pg_st_l1', 'pg_safe_st', 'pg_fok_nil', 'pg_fok_one', 'pg_fence_tail', 'pg_fence_tail2', 'pg_fok_cons', 'pg_fs_move', 'pg_fs_back', 'pg_fs_coh', 'pg_fs_fence', 'pg_fs_all', 'pg_fenced_sound', 'pg_run_append', 'pg_run_cost_append', 'pg_runR_append', 'switchRoot_code', 'pg_16_15', 'pg_15_16', 'pg_sw_fok', 'pg_sw_root', 'switch_sound', 'pg_xl_keep', 'pg_keep_step', 'tlb_persists', 'pg_stale_load', 'switch_stale', 'st2_coh', 'pg_leak_t', 'pg_leak_r', 'pg_iso_t', 'pg_iso_r', 'leak_witness', 'isolated_witness', 'pg_17_15', 'pg_bl_fok', 'isolated_general', 'isolated_cost'],
+     # A TLB miss costs one load.
+     '(mk zero two zero zero zero) (fun (pa : Nat) => c0)', '(mk zero one zero zero zero) (fun (pa : Nat) => c0)',
+     'isolated_cost'),
+    ('KPipe',
+     ['kp_send_code', 'kp_receive_code', 'kp_send_full', 'kp_se', 'kp_es', 'kp_beq_no', 'kp_upd_ne', 'kp_ne', 'kp_xy1', 'kp_le_of_no', 'kp_xy2', 'kp_cases', 'kp_advance', 'kp_wrap_z', 'kp_wrap_nz', 'kp_wrap', 'kp_lt_nz', 'kp_lt_z', 'kp_adv_z', 'kp_adv_nz', 'kp_nz_of_lt', 'kp_send_eval', 'kp_send_rest', 'kp_send_ok', 'kp_recv_eval', 'kp_recv_rest', 'kp_receive_ok', 'kp_receive_empty', 'kp_lt_ne', 'kp_lt2', 'kp_pos_spec', 'kp_bound', 'kp_cancel_r', 'kp_lap_abs', 'kp_uniq', 'kp_swap', 'kp_compose', 'kp_push', 'kp_shift', 'kp_hcancel', 'kp_distinct'],
+     # Send adds the wrong register.
+     '(pick Basic b (iadd kp16 kp16 kp23) (isub kp16 kp16 kp23))', '(pick Basic b (iadd kp16 kp16 kp16) (isub kp16 kp16 kp23))',
+     'kp_send_ok'),
+    ('KWake',
+     ['kw_ran', 'kw_safe_intro', 'kw_mul_add', 'kw_m4', 'kw_cur_addr', 'kw_addr_b', 'kw_rec3', 'kw_kring_frame', 'kw_preserve', 'kw_rr', 'kw_rb', 'kw_one_nz', 'kw_cons_ne', 'kw_marked_same', 'kw_enqueue', 'kw_full', 'kw_block', 'kw_dequeue', 'kw_safe_cur', 'kw_asleep', 'kw_disp_hit', 'kw_disp_miss', 'kw_dispatch', 'kw_agrees', 'kw_some_eq', 'kw_step_put', 'kw_step_get', 'kw_step_pick', 'kw_invariant', 'kw_no_lost_wakeup', 'kw_sample_valid', 'kw_sample_separate', 'kw_initial_safe', 'kw_sample'],
+     # Send stops marking the reader awake.
+     'sseq kpSend (sifz three sskip (kwMark n rd one))', 'sseq kpSend (sifz three sskip (kwMark n rd zero))',
+     'kw_enqueue'),
+    ('NatKCapstone',
+     ['kc_upd_lo', 'kc_lob', 'kc_lo', 'kc_keepA0', 'kc_keepA1', 'kc_keepS0', 'kc_keepS1', 'kc_keepC0', 'kc_keepC1', 'kd_pack', 'kd_ld', 'kd_st', 'kd_call', 'kd_exact', 'kcost_ld_ok', 'kcost_call_ok', 'kcost_call_bad', 'kc_bounds_cost', 'kl_le', 'kl_i', 'kl_r0', 'kl_r1', 'kl_fr', 'kc_fr', 'kc_tab_lt', 'kc_tab_out', 'kc_sc3', 'kc_s1m', 'kc_s1r', 'kc_s1', 'kc_s1t', 'kc_b_lo', 'kc_b3', 'kc_b4', 'kc_off', 'kcong_mk', 'kcb_mk', 'kc_congr', 'kc_pack', 'kc_hyp', 'kc_iff_tr', 'kc_rlo', 'kc_m4', 'kc_r4', 'kc_kw', 'kc_fin', 'kc_step', 'kr_nil', 'kr_sys', 'kr_kev', 'kc_app', 'kc_kev_inv', 'kc_kev_rel', 'kc_run_sys', 'run_obs', 'kernel_total', 'kobs_yes', 'kobs_no', 'kkey_cons', 'kkey', 'obsK_ni', 'kusers_pg', 'kernel_ni', 'ksnd_cons', 'obsK_snd', 'kernel_obs', 'kc_lt2', 'kc_lt3', 'kc_lay2', 'kc_own2_t', 'kernel_ni2'],
+     # Ownership puts both tenants in one domain.
+     '(leb (succ a) (mul three kH))) one two)', '(leb (succ a) (mul three kH))) one one)',
+     'kc_lay2'),
+    ('X64InvokeWrap',
+     ['iv_tail', 'iv_rseq', 'iv_eseq', 'iv_rsp', 'iv_r0', 'iv_r2', 'iv_r2nm', 'iv_r2G', 'iv_frS', 'iv_mS', 'iv_fr', 'iv_mm', 'iv_hrsp', 'iv_pf', 'iv_o0', 'iv_o2', 'iv_factsG', 'iv_facts', 'iv_mk', 'iv_ex', 'iv_run', 'iv_T2', 'iv_K1', 'iv_K', 'iv_B', 'iv_wrapper'],
+     # The wrapper result register changes.
+     'Eq N (xr (execL ivResults tB) ivX2) (xr tB ivX9) :=', 'Eq N (xr (execL ivResults tB) ivX2) (xr tB ivX8) :=',
+     'iv_r2'),
+    ('X64AbiProj',
+     ['pj_cong', 'pj_mod', 'pj_add8', 'pj_saved', 'pj_wm', 'pj_rsp', 'pj_sv', 'pj_slot', 'pj_df', 'pj_ret', 'pj_out', 'wrapper_sysv'],
+     # rbx gets register number 2.
+     'nz (n1 nz) (n0 (n1 nz)) (n1 (n1 nz))', 'nz (n1 nz) (n0 (n1 nz)) (n0 (n1 nz))',
+     'pj_saved'),
+    ('NatKCapstoneEv',
+     ['kc_switch_mem', 'tick_straight', 'tick_cost', 'kc_below', 'kc_rec_lt', 'kc_cur_lt', 'kc_ne_sym', 'kc_tick_keep', 'tick_kev', 'kc_ne_off', 'kc_alloc_rec', 'alloc_kev', 'kc_not_in', 'freeze_kev', 'kc_alloc2', 'kc_tick2'],
+     # The tick frame address moves.
+     'def kcA2 : Nat := mul ten (add four four)', 'def kcA2 : Nat := mul ten (add four two)',
+     'kc_tick2'),
+    ('X64InvokeSysvLeaf',
+     ['iv_slot', 'iv_rdx', 'iv_sysv'],
+     # rdx reads the wrong register.
+     '(val (bsOfNat w64 (iregs s2 u5))) := lowK_resp', '(val (bsOfNat w64 (iregs s2 u4))) := lowK_resp',
+     'iv_rdx'),
+    ('KMap',
+     ['km_upd_other', 'km_upd_eq', 'km_ne', 'km_keep_b', 'km_keep_l', 'km_check_pres', 'km_z', 'km_zl', 'km_lt_of', 'km_one_of', 'km_le_of', 'km_and', 'km_dec', 'km_yn', 'km_acc_yes', 'km_spec_yes', 'km_spec_no', 'km_mem_b', 'km_mem_l', 'km_check_mem', 'km_low', 'km_x0', 'km_x1', 'km_x2', 'km_neb', 'km_src_ne', 'km_src', 'km_t_regs', 'km_t_pres', 'km_t_slot', 'km_t_mem', 'km_r16', 'km_st_check', 'km_st_write', 'km_cost_no', 'km_cost_yes', 'km_run_yes', 'km_run_no', 'km_run', 'km_run_isa', 'km_res_pres', 'km_res_ok', 'km_reject', 'km_success', 'km_frame', 'km_other', 'km_outside', 'km_entry_good', 'km_good_t', 'km_safe', 'km_after_fence'],
+     # The accepted-map cost changes.
+     '(mk (add ten six) zero one two one)', '(mk (add ten five) zero one two one)',
+     'km_cost_yes'),
+    ('X64ResetSource',
+     ['rs_e7', 'rs_source'],
+     # The source register reads one, not zero.
+     'theorem rs_e7 (j : Tenant) (x : XSt) (h : RCallJ j x) : Eq Nat (rsR x zero)', 'theorem rs_e7 (j : Tenant) (x : XSt) (h : RCallJ j x) : Eq Nat (rsR x one)',
+     'rs_e7'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
