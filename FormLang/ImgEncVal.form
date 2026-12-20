@@ -1,0 +1,165 @@
+import ImgObject
+import X64EncL
+
+# encodeAll respects XLRel: pointwise either the same instruction, or two
+# non-jump instructions whose encodings agree for every rel. Helpers: iev_.
+
+def XIRel : XI -> XI -> Prop := fun (i j : XI) => Or (Eq XI i j) (And (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j))))
+
+def XLRel : XL -> XL -> Prop := xlRec (fun (l : XL) => XL -> Prop) (fun (m : XL) => Eq XL m xlnil)
+  (fun (i : XI) (t : XL) (r : XL -> Prop) (m : XL) => xlRec (fun (l : XL) => Prop) Falsity (fun (j : XI) (u : XL) (s : Prop) => And (XIRel i j) (r u)) m)
+
+theorem xr_refl : forall (l : XL), XLRel l l :=
+  xlInd (fun (l : XL) => XLRel l l) (eq_refl xlnil)
+    (fun (i : XI) (t : XL) (ih : XLRel t t) => @and_intro (XIRel i i) (XLRel t t) (@or_inl (Eq XI i i) (And (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ i) no) (forall (r : Int), Eq BR (xenc r i) (xenc r i)))) (eq_refl i)) ih)
+
+theorem xr_cons (i j : XI) (a c : XL) (h1 : XIRel i j) (h2 : XLRel a c) : XLRel (xlcons i a) (xlcons j c) := @and_intro (XIRel i j) (XLRel a c) h1 h2
+
+def IevApp : XL -> XL -> XL -> Prop := fun (c d a : XL) => forall (b : XL), XLRel a b -> XLRel (xlapp a c) (xlapp b d)
+theorem iev_app_nil (c d : XL) (h2 : XLRel c d) : IevApp c d xlnil :=
+  fun (b : XL) (h : Eq XL b xlnil) => @eq_subst XL xlnil b (fun (z : XL) => XLRel c (xlapp z d)) (@eq_symm XL b xlnil h) h2
+theorem iev_app_cc (c d : XL) (i : XI) (t : XL) (ih : IevApp c d t) (j : XI) (u : XL) (h : And (XIRel i j) (XLRel t u)) : XLRel (xlapp (xlcons i t) c) (xlapp (xlcons j u) d) :=
+  @and_intro (XIRel i j) (XLRel (xlapp t c) (xlapp u d)) (@and_left (XIRel i j) (XLRel t u) h) (ih u (@and_right (XIRel i j) (XLRel t u) h))
+theorem iev_app_cons (c d : XL) (i : XI) (t : XL) (ih : IevApp c d t) : IevApp c d (xlcons i t) :=
+  xlInd (fun (b : XL) => XLRel (xlcons i t) b -> XLRel (xlapp (xlcons i t) c) (xlapp b d))
+    (fun (h : Falsity) => h (XLRel (xlapp (xlcons i t) c) (xlapp xlnil d)))
+    (fun (j : XI) (u : XL) (ign : XLRel (xlcons i t) u -> XLRel (xlapp (xlcons i t) c) (xlapp u d)) => iev_app_cc c d i t ih j u)
+theorem xr_app (a b c d : XL) (h1 : XLRel a b) (h2 : XLRel c d) : XLRel (xlapp a c) (xlapp b d) :=
+  xlInd (IevApp c d) (iev_app_nil c d h2) (fun (i : XI) (t : XL) (ih : IevApp c d t) => iev_app_cons c d i t ih) a b h1
+
+theorem le_veq : forall (w : Nat) (a b : N), Eq Nat (val a) (val b) -> Eq Bytes (le a w) (le b w) :=
+  natInd (fun (w : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Eq Bytes (le a w) (le b w))
+    (fun (a b : N) (h : Eq Nat (val a) (val b)) => eq_refl bsnil)
+    (fun (w : Nat) (ih : forall (a b : N), Eq Nat (val a) (val b) -> Eq Bytes (le a w) (le b w)) (a b : N) (h : Eq Nat (val a) (val b)) =>
+      @eq_trans Bytes (bscons (byte a) (le (shrK u8 a) w)) (bscons (byte b) (le (shrK u8 a) w)) (bscons (byte b) (le (shrK u8 b) w))
+        (@eq_congr N Bytes (byte a) (byte b) (fun (x : N) => bscons x (le (shrK u8 a) w)) (lowK_inj u8 a b (lowK_neq u8 a b h)))
+        (@eq_congr Bytes Bytes (le (shrK u8 a) w) (le (shrK u8 b) w) (fun (x : Bytes) => bscons (byte b) x) (ih (shrK u8 a) (shrK u8 b) (shrK_neq u8 a b h))))
+
+theorem xr_movI (d n m : N) (h : Eq Nat (val n) (val m)) : XIRel (xmovI d n) (xmovI d m) :=
+  @or_inr (Eq XI (xmovI d n) (xmovI d m)) (And (Eq Bit (ioIsJ (xmovI d n)) no) (And (Eq Bit (ioIsJ (xmovI d m)) no) (forall (r : Int), Eq BR (xenc r (xmovI d n)) (xenc r (xmovI d m)))))
+    (@and_intro (Eq Bit no no) (And (Eq Bit no no) (forall (r : Int), Eq BR (xenc r (xmovI d n)) (xenc r (xmovI d m)))) (eq_refl no)
+      (@and_intro (Eq Bit no no) (forall (r : Int), Eq BR (xenc r (xmovI d n)) (xenc r (xmovI d m))) (eq_refl no)
+        (fun (r : Int) => @eq_congr Bytes BR (le n u8) (le m u8)
+          (fun (x : Bytes) => brok (bscons (rex (n1 nz) nz nz d) (bscons (byte (nadd (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (lowK three d))) x))) (le_veq u8 n m h))))
+
+# Non-jumps: brOk is yes and relAt is 0.
+def IevNjOk : XI -> Prop := fun (i : XI) => Eq Bit (ioIsJ i) no -> forall (P : XL) (k : Nat), Eq Bit (brOk P k i) yes
+theorem iev_nj_ok : forall (i : XI), IevNjOk i :=
+  xiInd IevNjOk
+    (fun (rd n : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (rd a b : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+    (fun (rd b i : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (rd ra : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+    (fun (ra rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (rd rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+    (fun (rd : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (rd rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+    (fun (rd rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (r : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+    (fun (o : Int) (e : Eq Bit yes no) (P : XL) (k : Nat) => eqYN e (Eq Bit (brOk P k (xjz o)) yes))
+    (fun (o : Int) (e : Eq Bit yes no) (P : XL) (k : Nat) => eqYN e (Eq Bit (brOk P k (xjmp o)) yes))
+    (fun (r : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (r : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+    (fun (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+    (fun (q rd ra : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes) (fun (q ra rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl yes)
+def IevNjRel : XI -> Prop := fun (i : XI) => Eq Bit (ioIsJ i) no -> forall (P : XL) (k : Nat), Eq Int (relAt P k i) (ofNat zero)
+theorem iev_nj_rel : forall (i : XI), IevNjRel i :=
+  xiInd IevNjRel
+    (fun (rd n : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (rd a b : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+    (fun (rd b i : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (rd ra : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+    (fun (ra rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (rd rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+    (fun (rd : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (rd rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+    (fun (rd rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (r : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+    (fun (o : Int) (e : Eq Bit yes no) (P : XL) (k : Nat) => eqYN e (Eq Int (relAt P k (xjz o)) (ofNat zero)))
+    (fun (o : Int) (e : Eq Bit yes no) (P : XL) (k : Nat) => eqYN e (Eq Int (relAt P k (xjmp o)) (ofNat zero)))
+    (fun (r : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (r : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+    (fun (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+    (fun (q rd ra : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero)) (fun (q ra rs : N) (e : Eq Bit no no) (P : XL) (k : Nat) => eq_refl (ofNat zero))
+
+# brOk and relAt depend on P only through xllen and bpos.
+def IevOk : XL -> XL -> Nat -> XI -> Prop := fun (P Q : XL) (k : Nat) (i : XI) => Eq Bit (brOk P k i) (brOk Q k i)
+theorem iev_ok (P Q : XL) (k : Nat) (hl : Eq Nat (xllen P) (xllen Q)) : forall (i : XI), IevOk P Q k i :=
+  xiInd (IevOk P Q k)
+    (fun (rd n : N) => eq_refl yes) (fun (rd a b : N) => eq_refl yes) (fun (rd b i : N) => eq_refl yes)
+    (fun (rd ra : N) => eq_refl yes) (fun (ra rs : N) => eq_refl yes) (fun (rd rs : N) => eq_refl yes)
+    (fun (rd : N) => eq_refl yes) (fun (rd rs : N) => eq_refl yes) (fun (rd rs : N) => eq_refl yes) (fun (r : N) => eq_refl yes)
+    (fun (o : Int) => @eq_congr Nat Bit (xllen P) (xllen Q) (fun (L : Nat) => andB (nonneg (intAdd (ofNat k) o)) (isZero (natSub (toNat (intAdd (ofNat k) o)) L))) hl)
+    (fun (o : Int) => @eq_congr Nat Bit (xllen P) (xllen Q) (fun (L : Nat) => andB (nonneg (intAdd (ofNat k) o)) (isZero (natSub (toNat (intAdd (ofNat k) o)) L))) hl)
+    (fun (r : N) => eq_refl yes) (fun (r : N) => eq_refl yes) (eq_refl yes) (eq_refl yes)
+    (fun (q rd ra : N) => eq_refl yes) (fun (q ra rs : N) => eq_refl yes)
+
+def IevBp : XL -> XL -> Prop := fun (P Q : XL) => forall (n : Nat), Eq Nat (bpos P n) (bpos Q n)
+theorem iev_sub (P Q : XL) (hb : IevBp P Q) (a b : Nat) : Eq Int (subNatNat (bpos P a) (bpos P b)) (subNatNat (bpos Q a) (bpos Q b)) :=
+  @eq_trans Int (subNatNat (bpos P a) (bpos P b)) (subNatNat (bpos Q a) (bpos P b)) (subNatNat (bpos Q a) (bpos Q b))
+    (@eq_congr Nat Int (bpos P a) (bpos Q a) (fun (x : Nat) => subNatNat x (bpos P b)) (hb a))
+    (@eq_congr Nat Int (bpos P b) (bpos Q b) (fun (x : Nat) => subNatNat (bpos Q a) x) (hb b))
+def IevRel : XL -> XL -> Nat -> XI -> Prop := fun (P Q : XL) (k : Nat) (i : XI) => Eq Int (relAt P k i) (relAt Q k i)
+theorem iev_rel (P Q : XL) (k : Nat) (hb : IevBp P Q) : forall (i : XI), IevRel P Q k i :=
+  xiInd (IevRel P Q k)
+    (fun (rd n : N) => eq_refl (ofNat zero)) (fun (rd a b : N) => eq_refl (ofNat zero)) (fun (rd b i : N) => eq_refl (ofNat zero))
+    (fun (rd ra : N) => eq_refl (ofNat zero)) (fun (ra rs : N) => eq_refl (ofNat zero)) (fun (rd rs : N) => eq_refl (ofNat zero))
+    (fun (rd : N) => eq_refl (ofNat zero)) (fun (rd rs : N) => eq_refl (ofNat zero)) (fun (rd rs : N) => eq_refl (ofNat zero)) (fun (r : N) => eq_refl (ofNat zero))
+    (fun (o : Int) => iev_sub P Q hb (toNat (intAdd (ofNat k) o)) (succ k))
+    (fun (o : Int) => iev_sub P Q hb (toNat (intAdd (ofNat k) o)) (succ k))
+    (fun (r : N) => eq_refl (ofNat zero)) (fun (r : N) => eq_refl (ofNat zero)) (eq_refl (ofNat zero)) (eq_refl (ofNat zero))
+    (fun (q rd ra : N) => eq_refl (ofNat zero)) (fun (q ra rs : N) => eq_refl (ofNat zero))
+
+# Instruction-level facts from XIRel.
+def IevNj : XI -> XI -> Prop := fun (i j : XI) => And (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j)))
+theorem iev_blen (i j : XI) (h : XIRel i j) : Eq Nat (xblen i) (xblen j) :=
+  h (Eq Nat (xblen i) (xblen j)) (fun (e : Eq XI i j) => @eq_congr XI Nat i j xblen e)
+    (fun (a : IevNj i j) => @eq_congr BR Nat (xenc (ofNat zero) i) (xenc (ofNat zero) j) (fun (r : BR) => brRec (fun (x : BR) => Nat) bslen zero r)
+      (@and_right (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j)) (@and_right (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j))) a) (ofNat zero)))
+theorem iev_okij (P Q : XL) (k : Nat) (hl : Eq Nat (xllen P) (xllen Q)) (i j : XI) (h : XIRel i j) : Eq Bit (brOk P k i) (brOk Q k j) :=
+  h (Eq Bit (brOk P k i) (brOk Q k j))
+    (fun (e : Eq XI i j) => @eq_subst XI i j (fun (z : XI) => Eq Bit (brOk P k i) (brOk Q k z)) e (iev_ok P Q k hl i))
+    (fun (a : IevNj i j) => @eq_trans Bit (brOk P k i) yes (brOk Q k j)
+      (iev_nj_ok i (@and_left (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j))) a) P k)
+      (@eq_symm Bit (brOk Q k j) yes (iev_nj_ok j (@and_left (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j)) (@and_right (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j))) a)) Q k)))
+theorem iev_encij (P Q : XL) (k : Nat) (hb : IevBp P Q) (i j : XI) (h : XIRel i j) : Eq BR (xenc (relAt P k i) i) (xenc (relAt Q k j) j) :=
+  h (Eq BR (xenc (relAt P k i) i) (xenc (relAt Q k j) j))
+    (fun (e : Eq XI i j) => @eq_subst XI i j (fun (z : XI) => Eq BR (xenc (relAt P k i) i) (xenc (relAt Q k z) z)) e
+      (@eq_congr Int BR (relAt P k i) (relAt Q k i) (fun (r : Int) => xenc r i) (iev_rel P Q k hb i)))
+    (fun (a : IevNj i j) => @eq_trans BR (xenc (relAt P k i) i) (xenc (ofNat zero) i) (xenc (relAt Q k j) j)
+      (@eq_congr Int BR (relAt P k i) (ofNat zero) (fun (r : Int) => xenc r i) (iev_nj_rel i (@and_left (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j))) a) P k))
+      (@eq_trans BR (xenc (ofNat zero) i) (xenc (ofNat zero) j) (xenc (relAt Q k j) j)
+        (@and_right (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j)) (@and_right (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j))) a) (ofNat zero))
+        (@eq_congr Int BR (ofNat zero) (relAt Q k j) (fun (r : Int) => xenc r j) (@eq_symm Int (relAt Q k j) (ofNat zero) (iev_nj_rel j (@and_left (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j)) (@and_right (Eq Bit (ioIsJ i) no) (And (Eq Bit (ioIsJ j) no) (forall (r : Int), Eq BR (xenc r i) (xenc r j))) a)) Q k)))))
+
+# List-level: XLRel preserves xllen and bpos.
+theorem iev_len : forall (l m : XL), XLRel l m -> Eq Nat (xllen l) (xllen m) :=
+  xlInd (fun (l : XL) => forall (m : XL), XLRel l m -> Eq Nat (xllen l) (xllen m))
+    (fun (m : XL) (h : Eq XL m xlnil) => @eq_congr XL Nat xlnil m xllen (@eq_symm XL m xlnil h))
+    (fun (i : XI) (t : XL) (ih : forall (m : XL), XLRel t m -> Eq Nat (xllen t) (xllen m)) =>
+      xlInd (fun (m : XL) => XLRel (xlcons i t) m -> Eq Nat (xllen (xlcons i t)) (xllen m))
+        (fun (h : Falsity) => h (Eq Nat (xllen (xlcons i t)) zero))
+        (fun (j : XI) (u : XL) (ign : XLRel (xlcons i t) u -> Eq Nat (xllen (xlcons i t)) (xllen u)) (h : And (XIRel i j) (XLRel t u)) =>
+          @eq_congr Nat Nat (xllen t) (xllen u) succ (ih u (@and_right (XIRel i j) (XLRel t u) h))))
+theorem iev_bpos : forall (l m : XL), XLRel l m -> IevBp l m :=
+  xlInd (fun (l : XL) => forall (m : XL), XLRel l m -> IevBp l m)
+    (fun (m : XL) (h : Eq XL m xlnil) => @eq_subst XL xlnil m (fun (z : XL) => IevBp xlnil z) (@eq_symm XL m xlnil h) (fun (n : Nat) => eq_refl (bpos xlnil n)))
+    (fun (i : XI) (t : XL) (ih : forall (m : XL), XLRel t m -> IevBp t m) =>
+      xlInd (fun (m : XL) => XLRel (xlcons i t) m -> IevBp (xlcons i t) m)
+        (fun (h : Falsity) => h (IevBp (xlcons i t) xlnil))
+        (fun (j : XI) (u : XL) (ign : XLRel (xlcons i t) u -> IevBp (xlcons i t) u) (h : And (XIRel i j) (XLRel t u)) =>
+          natInd (fun (n : Nat) => Eq Nat (bpos (xlcons i t) n) (bpos (xlcons j u) n)) (eq_refl zero)
+            (fun (n : Nat) (ign2 : Eq Nat (bpos (xlcons i t) n) (bpos (xlcons j u) n)) =>
+              @eq_trans Nat (add (xblen i) (bpos t n)) (add (xblen j) (bpos t n)) (add (xblen j) (bpos u n))
+                (@eq_congr Nat Nat (xblen i) (xblen j) (fun (x : Nat) => add x (bpos t n)) (iev_blen i j (@and_left (XIRel i j) (XLRel t u) h)))
+                (@eq_congr Nat Nat (bpos t n) (bpos u n) (fun (x : Nat) => add (xblen j) x) (ih u (@and_right (XIRel i j) (XLRel t u) h) n)))))
+
+def IevStep : Bit -> BR -> BR -> BR := fun (o : Bit) (x y : BR) => pick BR o (bbind x (fun (b : Bytes) => bbind y (fun (q : Bytes) => brok (bsapp b q)))) brerr
+theorem iev_step (o p : Bit) (x y z w : BR) (e1 : Eq Bit o p) (e2 : Eq BR x y) (e3 : Eq BR z w) : Eq BR (IevStep o x z) (IevStep p y w) :=
+  @eq_trans BR (IevStep o x z) (IevStep p x z) (IevStep p y w) (@eq_congr Bit BR o p (fun (b : Bit) => IevStep b x z) e1)
+    (@eq_trans BR (IevStep p x z) (IevStep p y z) (IevStep p y w) (@eq_congr BR BR x y (fun (b : BR) => IevStep p b z) e2)
+      (@eq_congr BR BR z w (fun (b : BR) => IevStep p y b) e3))
+
+def IevF : XL -> XL -> XL -> Prop := fun (P Q l : XL) => forall (m : XL), XLRel l m -> forall (k : Nat), Eq BR (encFromF P l k) (encFromF Q m k)
+theorem iev_from (P Q : XL) (hl : Eq Nat (xllen P) (xllen Q)) (hb : IevBp P Q) : forall (l : XL), IevF P Q l :=
+  xlInd (IevF P Q)
+    (fun (m : XL) (h : Eq XL m xlnil) (k : Nat) => @eq_subst XL xlnil m (fun (z : XL) => Eq BR (encFromF P xlnil k) (encFromF Q z k)) (@eq_symm XL m xlnil h) (eq_refl (brok bsnil)))
+    (fun (i : XI) (t : XL) (ih : IevF P Q t) =>
+      xlInd (fun (m : XL) => XLRel (xlcons i t) m -> forall (k : Nat), Eq BR (encFromF P (xlcons i t) k) (encFromF Q m k))
+        (fun (h : Falsity) => h (forall (k : Nat), Eq BR (encFromF P (xlcons i t) k) (encFromF Q xlnil k)))
+        (fun (j : XI) (u : XL) (ign : XLRel (xlcons i t) u -> forall (k : Nat), Eq BR (encFromF P (xlcons i t) k) (encFromF Q u k)) (h : And (XIRel i j) (XLRel t u)) (k : Nat) =>
+          iev_step (brOk P k i) (brOk Q k j) (xenc (relAt P k i) i) (xenc (relAt Q k j) j) (encFromF P t (succ k)) (encFromF Q u (succ k))
+            (iev_okij P Q k hl i j (@and_left (XIRel i j) (XLRel t u) h))
+            (iev_encij P Q k hb i j (@and_left (XIRel i j) (XLRel t u) h))
+            (ih u (@and_right (XIRel i j) (XLRel t u) h) (succ k))))
+
+theorem enc_xr (P Q : XL) (h : XLRel P Q) : Eq BR (encodeAll P) (encodeAll Q) :=
+  iev_from P Q (iev_len P Q h) (iev_bpos P Q h) P Q h zero
