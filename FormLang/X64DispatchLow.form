@@ -1,0 +1,47 @@
+# Port of FormLang/Backend/X64DispatchLow.lean (paging hits for low-address
+# stores and loads). In progress: Hit and translate.
+# Lean Nat addresses are BinNat N. Lean `a < KBASE` is `xle KBASE a = no`;
+# Lean Bool `= true` is `Eq Bit _ yes`; Lean `fr f + a % 4096 = a` is NEq.
+# Lean `xlate m a w = (some a, ...)` returns `osn` of an N that is NEq a.
+import X64ProofA
+
+def HitF : XMSt -> N -> Bit -> N -> Prop := fun (m : XMSt) (a : N) (w : Bit) (f : N) =>
+  And (Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f)) (And (Eq Bit (orB (notB w) (dBit f)) yes)
+    (And (Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a)))
+def Hit : XMSt -> N -> Bit -> Prop := fun (m : XMSt) (a : N) (w : Bit) =>
+  And (Eq Bit (xle KBASE a) no) (Ex N (HitF m a w))
+
+def TrOut : XMSt -> N -> Bit -> Prop := fun (m : XMSt) (a : N) (w : Bit) =>
+  Ex N (fun (p : N) => And (Eq XR (xlate m a w) (mkXR (osn p) (tlb m) zero (mmem m))) (NEq p a))
+
+theorem dl_hit_xlate (m : XMSt) (a : N) (w : Bit) (f : N) (lk : Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f))
+    (d : Eq Bit (orB (notB w) (dBit f)) yes) (al : Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) :
+    Eq XR (pick XR (hitOk m a w) (xlateHit m a w (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (xmiss m a w))
+      (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)) :=
+  @eq_subst ON (osn f) (look (tlb m) (pcid m) (vpn a))
+    (fun (o : ON) => Eq XR (pick XR (onRec (fun (o2 : ON) => Bit) no (fun (v : N) => orB (notB w) (dBit v)) o) (xlateHit m a w (ogetD o nz)) (xmiss m a w))
+      (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)))
+    (@eq_symm ON (look (tlb m) (pcid m) (vpn a)) (osn f) lk)
+    (@eq_subst Bit yes (orB (notB w) (dBit f))
+      (fun (b : Bit) => Eq XR (pick XR b (xlateHit m a w f) (xmiss m a w)) (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)))
+      (@eq_symm Bit (orB (notB w) (dBit f)) yes d)
+      (@eq_subst Bit yes (allowed m w (wBit f) (uBit f) (pkOf f))
+        (fun (b : Bit) => Eq XR (mkXR (pick ON b (osn (nadd (fr f) (modP u12 a))) onn) (tlb m) zero (mmem m)) (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)))
+        (@eq_symm Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes al)
+        (eq_refl (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)))))
+
+theorem translate {m : XMSt} {a : N} {w : Bit} (h : Hit m a w) : TrOut m a w :=
+  h (TrOut m a w) (fun (lo : Eq Bit (xle KBASE a) no) (ex : Ex N (HitF m a w)) =>
+  ex (TrOut m a w) (fun (f : N) (hf : HitF m a w f) =>
+  hf (TrOut m a w) (fun (lk : Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f)) (r1 : And (Eq Bit (orB (notB w) (dBit f)) yes)
+      (And (Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a))) =>
+  r1 (TrOut m a w) (fun (d : Eq Bit (orB (notB w) (dBit f)) yes) (r2 : And (Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) (NEq (nadd (fr f) (modP u12 a)) a)) =>
+  r2 (TrOut m a w) (fun (al : Eq Bit (allowed m w (wBit f) (uBit f) (pkOf f)) yes) (ad : NEq (nadd (fr f) (modP u12 a)) a) =>
+  ex_intro (fun (p : N) => And (Eq XR (xlate m a w) (mkXR (osn p) (tlb m) zero (mmem m))) (NEq p a)) (nadd (fr f) (modP u12 a))
+    (@and_intro (Eq XR (xlate m a w) (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m))) (NEq (nadd (fr f) (modP u12 a)) a)
+      (@eq_subst Bit no (xle KBASE a)
+        (fun (b : Bit) => Eq XR (pick XR b (mkXR (pick ON (isUser m) onn (osn (xsub a KBASE))) (tlb m) zero (mmem m))
+          (pick XR (hitOk m a w) (xlateHit m a w (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (xmiss m a w)))
+          (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)))
+        (@eq_symm Bit (xle KBASE a) no lo) (dl_hit_xlate m a w f lk d al))
+      ad))))))
