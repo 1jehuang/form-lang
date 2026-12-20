@@ -1,0 +1,113 @@
+# Port of FormLang/Backend/X64StackLow.lean `pushes`, specialised to the six
+# callee-saved pushes of every prologue (Lean: L = saved, length 6), generic
+# in the six register numbers. Statements are value-level: a slot or a frame
+# byte is any N whose val is the Lean address (memory is keyed by physical
+# N, identity-translated by Hit, see X64StackLow header). PROVED.
+import X64StackLow
+
+def Out : Nat -> Nat -> Nat -> Prop := fun (v lo hi : Nat) => Or (Lt v lo) (Le hi v)
+def PInv : XSt -> XSt -> Nat -> Prop := fun (t u : XSt) (d : Nat) =>
+  And (Eq Nat (val (xr u RSP)) (natSub (val (xr t RSP)) d))
+  (And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr u q) (xr t q))
+  (And (forall (x : N), Out (val x) (natSub (val (xr t RSP)) d) (val (xr t RSP)) -> Eq N (mmem (xm u) x) (mmem (xm t) x))
+  (Stable t u)))
+theorem pi_rsp {t u : XSt} {d : Nat} (I : PInv t u d) : Eq Nat (val (xr u RSP)) (natSub (val (xr t RSP)) d) :=
+  I (Eq Nat (val (xr u RSP)) (natSub (val (xr t RSP)) d)) (fun (a : Eq Nat (val (xr u RSP)) (natSub (val (xr t RSP)) d)) (b : And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr u q) (xr t q)) (And (forall (x : N), Out (val x) (natSub (val (xr t RSP)) d) (val (xr t RSP)) -> Eq N (mmem (xm u) x) (mmem (xm t) x)) (Stable t u))) => a)
+theorem pi_reg {t u : XSt} {d : Nat} (I : PInv t u d) : forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr u q) (xr t q) :=
+  I (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr u q) (xr t q)) (fun (a : Eq Nat (val (xr u RSP)) (natSub (val (xr t RSP)) d)) (b : And (forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr u q) (xr t q)) (And (forall (x : N), Out (val x) (natSub (val (xr t RSP)) d) (val (xr t RSP)) -> Eq N (mmem (xm u) x) (mmem (xm t) x)) (Stable t u))) => and_left b)
+theorem pi_mem {t u : XSt} {d : Nat} (I : PInv t u d) : forall (x : N), Out (val x) (natSub (val (xr t RSP)) d) (val (xr t RSP)) -> Eq N (mmem (xm u) x) (mmem (xm t) x) :=
+  and_left (and_right (and_right I))
+theorem pi_st {t u : XSt} {d : Nat} (I : PInv t u d) : Stable t u := and_right (and_right (and_right I))
+theorem pi_zero (t : XSt) : PInv t t zero :=
+  and_intro (eq_refl (val (xr t RSP))) (and_intro (fun (q : N) (h : Eq Bit (neq q RSP) no) => eq_refl (xr t q))
+    (and_intro (fun (x : N) (h : Out (val x) (val (xr t RSP)) (val (xr t RSP))) => eq_refl (mmem (xm t) x))
+      (@stable_i t t (eq_refl (tlb (xm t))) (eq_refl (cr3 (xm t))) (eq_refl (cpl (xm t))) (eq_refl (smap (xm t))) (eq_refl (ac (xm t))) (eq_refl (pkru (xm t))))))
+
+# Nat arithmetic.
+theorem sub_sub (a b : Nat) : forall (c : Nat), Eq Nat (natSub (natSub a b) c) (natSub a (add b c)) :=
+  natInd (fun (c : Nat) => Eq Nat (natSub (natSub a b) c) (natSub a (add b c))) (eq_refl (natSub a b))
+    (fun (c : Nat) (ih : Eq Nat (natSub (natSub a b) c) (natSub a (add b c))) => @eq_congr Nat Nat (natSub (natSub a b) c) (natSub a (add b c)) pred ih)
+theorem lt_sub8 (B : Nat) (h : Le u8 B) : Lt (natSub B u8) B :=
+  rw_le (succ (natSub B u8)) (add (natSub B u8) u8) (succ (natSub B u8)) B (eq_refl (succ (natSub B u8))) (sub_add_le u8 B h) (le_add_r (natSub B u8) u7)
+theorem le_d (A d : Nat) (h : Le (add d u8) A) : Le d A := le_trans d (add d u8) A (le_add_r d u8) h
+theorem le8 (A d : Nat) (h : Le (add d u8) A) : Le u8 (natSub A d) :=
+  add_le_cancel_r u8 (natSub A d) d
+    (rw_le (add d u8) A (add u8 d) (add (natSub A d) d) (add_comm d u8) (@eq_symm Nat (add (natSub A d) d) A (sub_add_le d A (le_d A d h))) h)
+theorem sub_anti (a b c : Nat) (h : Le b c) : Le (natSub a c) (natSub a b) :=
+  rw_le (natSub (natSub a b) (natSub c b)) (natSub a b) (natSub a c) (natSub a b)
+    (@eq_trans Nat (natSub (natSub a b) (natSub c b)) (natSub a (add b (natSub c b))) (natSub a c) (sub_sub a b (natSub c b))
+      (@eq_congr Nat Nat (add b (natSub c b)) c (natSub a) (@eq_trans Nat (add b (natSub c b)) (add (natSub c b) b) c (add_comm b (natSub c b)) (sub_add_le b c h))))
+    (eq_refl (natSub a b)) (sub_le (natSub c b) (natSub a b))
+# L = A - (d+8) lies strictly below A - d, hence below A.
+theorem lo_lt (A d : Nat) (h : Le (add d u8) A) : Lt (natSub A (add d u8)) (natSub A d) :=
+  rw_le (succ (natSub (natSub A d) u8)) (natSub A d) (succ (natSub A (add d u8))) (natSub A d)
+    (@eq_congr Nat Nat (natSub (natSub A d) u8) (natSub A (add d u8)) succ (sub_sub A d u8)) (eq_refl (natSub A d)) (lt_sub8 (natSub A d) (le8 A d h))
+theorem lo_ltA (A d : Nat) (h : Le (add d u8) A) : Lt (natSub A (add d u8)) A :=
+  le_trans (succ (natSub A (add d u8))) (natSub A d) A (lo_lt A d h) (sub_le d A)
+theorem ne_of_lt (a b : Nat) (h : Lt a b) (e : Eq Nat a b) : Falsity :=
+  lt_irrefl b Falsity (@eq_subst Nat a b (fun (z : Nat) => Lt z b) e h)
+
+# xupd by value.
+theorem xupd_hit (f : Mem) (p v x : N) (e : Eq Nat (val x) (val p)) : Eq N (xupd f p v x) v := pick_t N (neq x p) v (f x) (neq_complete x p e)
+theorem xupd_miss (f : Mem) (p v x : N) (e : Not (Eq Nat (val x) (val p))) : Eq N (xupd f p v x) (f x) :=
+  bit_case (neq x p) (Eq N (pick N (neq x p) v (f x)) (f x))
+    (fun (hy : Holds (neq x p)) => e (neq_sound x p hy) (Eq N (pick N (neq x p) v (f x)) (f x)))
+    (fun (hn : Same (neq x p) no) => pick_f N (neq x p) v (f x) hn)
+
+# PushF accessors.
+theorem pf_ne {r : N} {t : XSt} {p : N} {u : XSt} (h : PushF r t p u) : NEq p (nsub (xr t RSP) N8) := and_left h
+theorem pf_rsp {r : N} {t : XSt} {p : N} {u : XSt} (h : PushF r t p u) : Eq N (xr u RSP) (nsub (xr t RSP) N8) := and_left (and_right h)
+theorem pf_reg {r : N} {t : XSt} {p : N} {u : XSt} (h : PushF r t p u) : forall (q : N), Eq Bit (neq q RSP) no -> Eq N (xr u q) (xr t q) := and_left (and_right (and_right h))
+theorem pf_mem {r : N} {t : XSt} {p : N} {u : XSt} (h : PushF r t p u) : Eq Mem (mmem (xm u)) (xupd (mmem (xm t)) p (xr t r)) := and_left (and_right (and_right (and_right h)))
+theorem pf_st {r : N} {t : XSt} {p : N} {u : XSt} (h : PushF r t p u) : Stable t u := and_right (and_right (and_right (and_right h)))
+
+def PHit : XSt -> XSt -> Nat -> Prop := fun (t u : XSt) (d : Nat) => forall (a : N), Eq Nat (val a) (natSub (val (xr t RSP)) (add d u8)) -> Hit (xm u) a yes
+def pP : N -> XSt -> N := fun (r : N) (u : XSt) => phys (xm u) (nsub (xr u RSP) N8)
+# val of the new slot and of its physical key.
+theorem slot_v {t u : XSt} {d : Nat} (I : PInv t u d) : Eq Nat (val (nsub (xr u RSP) N8)) (natSub (val (xr t RSP)) (add d u8)) :=
+  @eq_trans Nat (val (nsub (xr u RSP) N8)) (natSub (val (xr u RSP)) u8) (natSub (val (xr t RSP)) (add d u8)) (nsub_sound (xr u RSP) N8)
+    (@eq_trans Nat (natSub (val (xr u RSP)) u8) (natSub (natSub (val (xr t RSP)) d) u8) (natSub (val (xr t RSP)) (add d u8))
+      (@eq_congr Nat Nat (val (xr u RSP)) (natSub (val (xr t RSP)) d) (fun (z : Nat) => natSub z u8) (pi_rsp I)) (sub_sub (val (xr t RSP)) d u8))
+theorem push_f (r : N) {t u : XSt} {d : Nat} (hr : Eq Bit (neq r RSP) no) (I : PInv t u d) (H : PHit t u d) : PushF r u (pP r u) (xexec1 (xpush r) u) :=
+  push_p r u hr (H (nsub (xr u RSP) N8) (slot_v I))
+theorem pp_v (r : N) {t u : XSt} {d : Nat} (hr : Eq Bit (neq r RSP) no) (I : PInv t u d) (H : PHit t u d) : Eq Nat (val (pP r u)) (natSub (val (xr t RSP)) (add d u8)) :=
+  @eq_trans Nat (val (pP r u)) (val (nsub (xr u RSP) N8)) (natSub (val (xr t RSP)) (add d u8)) (pf_ne (push_f r hr I H)) (slot_v I)
+theorem pu_mem (r : N) {t u : XSt} {d : Nat} (hr : Eq Bit (neq r RSP) no) (I : PInv t u d) (H : PHit t u d) (x : N) :
+    Eq N (mmem (xm (xexec1 (xpush r) u)) x) (xupd (mmem (xm u)) (pP r u) (xr u r) x) :=
+  @eq_congr Mem N (mmem (xm (xexec1 (xpush r) u))) (xupd (mmem (xm u)) (pP r u) (xr u r)) (fun (f : Mem) => f x) (pf_mem (push_f r hr I H))
+theorem miss_of {t : XSt} {d : Nat} {x p : N} (hp : Eq Nat (val p) (natSub (val (xr t RSP)) (add d u8))) (n : Not (Eq Nat (val x) (natSub (val (xr t RSP)) (add d u8)))) :
+    Not (Eq Nat (val x) (val p)) :=
+  fun (e : Eq Nat (val x) (val p)) => n (@eq_trans Nat (val x) (val p) (natSub (val (xr t RSP)) (add d u8)) e hp)
+
+# One push: new slot, earlier bytes at or above A - d kept, invariant advanced.
+theorem push_new (r : N) {t u : XSt} {d : Nat} (hr : Eq Bit (neq r RSP) no) (I : PInv t u d) (H : PHit t u d) (x : N)
+    (e : Eq Nat (val x) (natSub (val (xr t RSP)) (add d u8))) : Eq N (mmem (xm (xexec1 (xpush r) u)) x) (xr t r) :=
+  @eq_trans N (mmem (xm (xexec1 (xpush r) u)) x) (xupd (mmem (xm u)) (pP r u) (xr u r) x) (xr t r) (pu_mem r hr I H x)
+    (@eq_trans N (xupd (mmem (xm u)) (pP r u) (xr u r) x) (xr u r) (xr t r)
+      (xupd_hit (mmem (xm u)) (pP r u) (xr u r) x (@eq_trans Nat (val x) (natSub (val (xr t RSP)) (add d u8)) (val (pP r u)) e (@eq_symm Nat (val (pP r u)) (natSub (val (xr t RSP)) (add d u8)) (pp_v r hr I H))))
+      (pi_reg I r hr))
+theorem push_miss (r : N) {t u : XSt} {d : Nat} (hr : Eq Bit (neq r RSP) no) (I : PInv t u d) (H : PHit t u d) (x : N)
+    (n : Not (Eq Nat (val x) (natSub (val (xr t RSP)) (add d u8)))) : Eq N (mmem (xm (xexec1 (xpush r) u)) x) (mmem (xm u) x) :=
+  @eq_trans N (mmem (xm (xexec1 (xpush r) u)) x) (xupd (mmem (xm u)) (pP r u) (xr u r) x) (mmem (xm u) x) (pu_mem r hr I H x)
+    (xupd_miss (mmem (xm u)) (pP r u) (xr u r) x (@miss_of t d x (pP r u) (pp_v r hr I H) n))
+theorem push_keep (r : N) {t u : XSt} {d : Nat} (hr : Eq Bit (neq r RSP) no) (I : PInv t u d) (H : PHit t u d) (hd : Le (add d u8) (val (xr t RSP))) (x : N)
+    (hx : Le (natSub (val (xr t RSP)) d) (val x)) : Eq N (mmem (xm (xexec1 (xpush r) u)) x) (mmem (xm u) x) :=
+  push_miss r hr I H x (fun (e : Eq Nat (val x) (natSub (val (xr t RSP)) (add d u8))) =>
+    not_lt_le (natSub (val (xr t RSP)) (add d u8)) (natSub (val (xr t RSP)) d) (lo_lt (val (xr t RSP)) d hd)
+      (@eq_subst Nat (val x) (natSub (val (xr t RSP)) (add d u8)) (fun (z : Nat) => Le (natSub (val (xr t RSP)) d) z) e hx) Falsity)
+theorem push_inv (r : N) {t u : XSt} {d : Nat} (hr : Eq Bit (neq r RSP) no) (I : PInv t u d) (H : PHit t u d) (hd : Le (add d u8) (val (xr t RSP))) :
+    PInv t (xexec1 (xpush r) u) (add d u8) :=
+  and_intro (@eq_trans Nat (val (xr (xexec1 (xpush r) u) RSP)) (val (nsub (xr u RSP) N8)) (natSub (val (xr t RSP)) (add d u8))
+      (@eq_congr N Nat (xr (xexec1 (xpush r) u) RSP) (nsub (xr u RSP) N8) val (pf_rsp (push_f r hr I H))) (slot_v I))
+  (and_intro (fun (q : N) (hq : Eq Bit (neq q RSP) no) => @eq_trans N (xr (xexec1 (xpush r) u) q) (xr u q) (xr t q) (pf_reg (push_f r hr I H) q hq) (pi_reg I q hq))
+  (and_intro (fun (x : N) (o : Out (val x) (natSub (val (xr t RSP)) (add d u8)) (val (xr t RSP))) =>
+      @eq_trans N (mmem (xm (xexec1 (xpush r) u)) x) (mmem (xm u) x) (mmem (xm t) x)
+        (push_miss r hr I H x (fun (e : Eq Nat (val x) (natSub (val (xr t RSP)) (add d u8))) =>
+          o Falsity (fun (l : Lt (val x) (natSub (val (xr t RSP)) (add d u8))) => ne_of_lt (val x) (natSub (val (xr t RSP)) (add d u8)) l e)
+            (fun (g : Le (val (xr t RSP)) (val x)) => not_lt_le (natSub (val (xr t RSP)) (add d u8)) (val (xr t RSP)) (lo_ltA (val (xr t RSP)) d hd)
+              (@eq_subst Nat (val x) (natSub (val (xr t RSP)) (add d u8)) (fun (z : Nat) => Le (val (xr t RSP)) z) e g) Falsity)))
+        (pi_mem I x (o (Out (val x) (natSub (val (xr t RSP)) d) (val (xr t RSP)))
+          (fun (l : Lt (val x) (natSub (val (xr t RSP)) (add d u8))) => @or_inl (Lt (val x) (natSub (val (xr t RSP)) d)) (Le (val (xr t RSP)) (val x))
+            (le_trans (succ (val x)) (natSub (val (xr t RSP)) (add d u8)) (natSub (val (xr t RSP)) d) l (lt_le (natSub (val (xr t RSP)) (add d u8)) (natSub (val (xr t RSP)) d) (lo_lt (val (xr t RSP)) d hd))))
+          (fun (g : Le (val (xr t RSP)) (val x)) => @or_inr (Lt (val x) (natSub (val (xr t RSP)) d)) (Le (val (xr t RSP)) (val x)) g))))
+    (@stable_trans t u (xexec1 (xpush r) u) (pi_st I) (pf_st (push_f r hr I H)))))
