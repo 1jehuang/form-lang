@@ -1,0 +1,93 @@
+import DiagramParse
+import DiagramChoice
+import DiagramSvg
+
+# Rejection means the whole document was not read. In particular an
+# exhausted ranked search is not a parse error.
+def dPaint (g : DGraph) : DText := dSvg g (dPlanFor g)
+def dEmit : Option DGraph -> Option DText :=
+  optionRec DGraph (fun (o : Option DGraph) => Option DText) (none DText)
+    (fun (g : DGraph) => some DText (dPaint g))
+def filterMain (src : DText) : Option DText := dEmit (dParse src)
+
+# The relation does not run the parser, selection fold, feasibility test,
+# score implementation or streaming SVG writer. DSvg gives the grammar
+# and ordered coverage. Also pin the byte spelling for the converse.
+def DPicture (g : DGraph) (bs : DText) (p : DPlan) : Prop :=
+  And (DChosen g p) (And (DValid g p) (And (DBest g p)
+    (And (DSvg g p bs) (Eq DText bs (dsDocument g p dsNumeral dsEscape)))))
+def DRendered (src bs : DText) : Prop :=
+  Ex DGraph (fun (g : DGraph) => And (DReads src g) (Ex DPlan (DPicture g bs)))
+def DUnreadable (src : DText) : Prop := forall (g : DGraph), DReads src g -> Falsity
+def FilterSpec (src : DText) : Option DText -> Prop :=
+  optionRec DText (fun (o : Option DText) => Prop) (DUnreadable src) (DRendered src)
+
+theorem d_picture (g : DGraph) (safe : DReadSafe g) : DPicture g (dPaint g) (dPlanFor g) :=
+  let p := dPlanFor g;
+  have a : DChosen g p := mp (Eq DPlan p p) (DChosen g p) (d_chosen_iff g p) (eq_refl p);
+  and_intro a (and_intro (d_chosen_valid g p safe a) (and_intro (d_chosen_best g p a)
+    (and_intro (d_svg_exact g p) (d_svg_bytes g p))))
+
+theorem d_picture_unique (g : DGraph) (bs : DText) (p : DPlan) (h : DPicture g bs p) : Eq DText (dPaint g) bs :=
+  let doc := dsDocument g p dsNumeral dsEscape;
+  let B := Eq DText bs doc;
+  let S := And (DSvg g p bs) B;
+  let Q := And (DBest g p) S;
+  let V := And (DValid g p) Q;
+  have plan : Eq DPlan (dPlanFor g) p := mpr (Eq DPlan (dPlanFor g) p) (DChosen g p)
+    (d_chosen_iff g p) (@and_left (DChosen g p) V h);
+  have exact : B := @and_right (DSvg g p bs) B (@and_right (DBest g p) S
+    (@and_right (DValid g p) Q (@and_right (DChosen g p) V h)));
+  @eq_trans DText (dPaint g) (dSvg g p) bs
+    (@eq_congr DPlan DText (dPlanFor g) p (dSvg g) plan)
+    (@eq_trans DText (dSvg g p) doc bs (d_svg_bytes g p) (@eq_symm DText bs doc exact))
+
+# Eliminate a computed option without losing its equation.
+theorem d_option_cases (A : Type) (o : Option A) (P : Prop)
+    (missing : Eq (Option A) o (none A) -> P)
+    (found : forall (x : A), Eq (Option A) o (some A x) -> P) : P :=
+  optionInd A (fun (u : Option A) => Eq (Option A) o u -> P) missing found o (eq_refl o)
+
+theorem d_read_success (src : DText) (g : DGraph) (h : DReads src g) :
+    Eq (Option DText) (filterMain src) (some DText (dPaint g)) :=
+  @eq_congr (Option DGraph) (Option DText) (dParse src) (some DGraph g) dEmit
+    (mpr (Eq (Option DGraph) (dParse src) (some DGraph g)) (DReads src g) (d_parse_iff src g) h)
+
+theorem filter_sound (src : DText) : FilterSpec src (filterMain src) :=
+  let o := dParse src;
+  let P := fun (u : Option DGraph) => FilterSpec src (dEmit u);
+  d_option_cases DGraph o (P o)
+    (fun (e : Eq (Option DGraph) o (none DGraph)) => @eq_symm (Option DGraph) o (none DGraph) e P
+      (fun (g : DGraph) (h : DReads src g) => opt_none_ne_some DGraph g
+        (e (fun (u : Option DGraph) => Eq (Option DGraph) u (some DGraph g))
+          (mpr (Eq (Option DGraph) o (some DGraph g)) (DReads src g) (d_parse_iff src g) h))))
+    (fun (g : DGraph) (e : Eq (Option DGraph) o (some DGraph g)) =>
+      let bs := dPaint g;
+      have parsed : DReads src g := mp (Eq (Option DGraph) o (some DGraph g)) (DReads src g) (d_parse_iff src g) e;
+      @eq_symm (Option DGraph) o (some DGraph g) e P
+        (@ex_intro DGraph (fun (v : DGraph) => And (DReads src v) (Ex DPlan (DPicture v bs))) g
+          (and_intro parsed (@ex_intro DPlan (DPicture g bs) (dPlanFor g)
+            (d_picture g (d_parse_safe src g e))))))
+
+theorem d_render_complete (src bs : DText) (h : DRendered src bs) :
+    Eq (Option DText) (filterMain src) (some DText bs) :=
+  let E := Eq (Option DText) (filterMain src) (some DText bs);
+  h E (fun (g : DGraph) (k : And (DReads src g) (Ex DPlan (DPicture g bs))) =>
+    k E (fun (r : DReads src g) (x : Ex DPlan (DPicture g bs)) =>
+      x E (fun (p : DPlan) (z : DPicture g bs p) => d_picture_unique g bs p z
+        (fun (t : DText) => Eq (Option DText) (filterMain src) (some DText t)) (d_read_success src g r))))
+
+theorem d_render_iff (src bs : DText) :
+    Iff (Eq (Option DText) (filterMain src) (some DText bs)) (DRendered src bs) :=
+  let E := Eq (Option DText) (filterMain src) (some DText bs);
+  iff_intro E (DRendered src bs) (fun (e : E) => e (FilterSpec src) (filter_sound src)) (d_render_complete src bs)
+
+theorem d_reject_iff (src : DText) :
+    Iff (Eq (Option DText) (filterMain src) (none DText)) (DUnreadable src) :=
+  let o := dParse src;
+  let E := Eq (Option DText) (filterMain src) (none DText);
+  iff_intro E (DUnreadable src) (fun (e : E) => e (FilterSpec src) (filter_sound src))
+    (fun (h : DUnreadable src) => d_option_cases DGraph o E
+      (@eq_congr (Option DGraph) (Option DText) o (none DGraph) dEmit)
+      (fun (g : DGraph) (e : Eq (Option DGraph) o (some DGraph g)) =>
+        h g (mp (Eq (Option DGraph) o (some DGraph g)) (DReads src g) (d_parse_iff src g) e) E))
