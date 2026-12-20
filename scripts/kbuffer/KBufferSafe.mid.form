@@ -1,0 +1,41 @@
+theorem kbs_sub (a b c d : Nat) (ea : Eq Nat a c) (eb : Eq Nat b d) : Eq Nat (natSub a b) (natSub c d) :=
+  @eq_subst Nat b d (fun (z : Nat) => Eq Nat (natSub a b) (natSub c z)) eb (@eq_congr Nat Nat a c (fun (z : Nat) => natSub z b) ea)
+theorem kbs_add (a b c d : Nat) (ea : Eq Nat a c) (eb : Eq Nat b d) : Eq Nat (add a b) (add c d) :=
+  @eq_subst Nat b d (fun (z : Nat) => Eq Nat (add a b) (add c z)) eb (@eq_congr Nat Nat a c (fun (z : Nat) => add z b) ea)
+theorem kbs_nz (x : Nat) (h : Same (beq x zero) no) : Not (Eq Nat x zero) :=
+  fun (e : Eq Nat x zero) => yes_ne_no (@eq_subst Nat x zero (fun (z : Nat) => Same (beq z zero) no) e h) Falsity
+theorem kbs_lt (i x : Nat) (e : Eq Nat x (natSub kb256 i)) (nz : Not (Eq Nat x zero)) : Lt i kb256 :=
+  kb_lt_or_ge i kb256 (Lt i kb256) (fun (l : Lt i kb256) => l)
+    (fun (g : Le kb256 i) => nz (@eq_trans Nat x (natSub kb256 i) zero e (sub_eq_zero i kb256 g)) (Lt i kb256))
+theorem kbs_pick (j i : Nat) (b : Bit) (x y : Int) (t : MSt) (hx : Same b yes -> KInv j i x t) (hy : Same b no -> KInv j i y t) : KInv j i (pick Int b x y) t :=
+  bit_cases b (KInv j i (pick Int b x y) t)
+    (fun (e : Same b yes) => @eq_subst Bit yes b (fun (z : Bit) => KInv j i (pick Int z x y) t) (kb_sy b yes e) (hx e))
+    (fun (e : Same b no) => @eq_subst Bit no b (fun (z : Bit) => KInv j i (pick Int z x y) t) (kb_sy b no e) (hy e))
+
+# Lean Check: safety now and the invariant at the successor.
+def KOut : Nat -> Nat -> Int -> MSt -> Instr -> Prop := fun (j i : Nat) (pc : Int) (s : MSt) (op : Instr) =>
+  And (KSafe j i s op) (KInv j i (stepPc op pc s) (stepSt op s))
+def KStep : Nat -> Nat -> Int -> Instr -> Prop := fun (j i : Nat) (pc : Int) (op : Instr) => forall (s : MSt), KInv j i pc s -> KOut j i pc s op
+def KStepN : Nat -> Nat -> Nat -> Instr -> Prop := fun (j i m : Nat) (op : Instr) => KStep j i (ofNat m) op
+
+# Lean All/lookup: an obligation at every instruction of a literal image.
+def CovK : (Nat -> Instr -> Prop) -> Nat -> IList -> Prop := fun (P : Nat -> Instr -> Prop) (k : Nat) (C : IList) =>
+  forall (m : Nat) (i : Instr), Eq OInstr (iget C m) (isome i) -> P (add k m) i
+theorem kbs_nil (P : Nat -> Instr -> Prop) (k : Nat) : CovK P k inil :=
+  fun (m : Nat) (i : Instr) (e : Eq OInstr inone (isome i)) => none_ne_some e (P (add k m) i)
+def CovKC : (Nat -> Instr -> Prop) -> Nat -> Instr -> IList -> Nat -> Prop := fun (P : Nat -> Instr -> Prop) (k : Nat) (x : Instr) (t : IList) (m : Nat) =>
+  forall (i : Instr), Eq OInstr (iget (icons x t) m) (isome i) -> P (add k m) i
+theorem kbs_cons (P : Nat -> Instr -> Prop) (k : Nat) (x : Instr) (t : IList) (h : P k x) (ht : CovK P (succ k) t) : CovK P k (icons x t) :=
+  fun (m : Nat) => nat_cases m (CovKC P k x t)
+    (fun (i : Instr) (e : Eq OInstr (isome x) (isome i)) => @eq_subst Instr x i (fun (z : Instr) => P k z) (@some_inj x i e) h)
+    (fun (m2 : Nat) (i : Instr) (e : Eq OInstr (iget t m2) (isome i)) =>
+      @eq_subst Nat (add (succ k) m2) (succ (add k m2)) (fun (z : Nat) => P z i) (succ_add m2 k) (ht m2 i e))
+def FetchedK : IList -> (Int -> Instr -> Prop) -> Instr -> Int -> Prop := fun (C : IList) (Q : Int -> Instr -> Prop) (i : Instr) (pc : Int) =>
+  Eq OInstr (fetch C pc) (isome i) -> Q pc i
+theorem kbs_checked (C : IList) (Q : Int -> Instr -> Prop) (cov : CovK (fun (m : Nat) (i : Instr) => Q (ofNat m) i) zero C) (pc : Int) (i : Instr)
+    (hf : Eq OInstr (fetch C pc) (isome i)) : Q pc i :=
+  intInd (FetchedK C Q i)
+    (fun (m : Nat) (e : Eq OInstr (iget C m) (isome i)) => @eq_subst Nat (add zero m) m (fun (z : Nat) => Q (ofNat z) i) (zero_add m) (cov m i e))
+    (fun (m : Nat) (e : Eq OInstr inone (isome i)) => none_ne_some e (Q (negSucc m) i))
+    pc hf
+
