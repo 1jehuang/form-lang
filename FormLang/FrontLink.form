@@ -1,0 +1,261 @@
+# Port of FormLang/Stage2/SafeLink.lean (backend half), closing the OPENs of
+# FrontSafeLink: SafeAt.safe, append, Protected, FlPath, FlPath.closed/trans/cast,
+# single, widen, Run.path_of_le, Run.link_of_le, Run.link, Run.whole.
+# SRun is Rv64Run's R6SRun (Lean Backend.Rv64.SRun). `FlPath.run` (an
+# existential) is `Ex Cost (fun c => Ex Nat (fun n => SRun ..))`.
+import FrontSafeLink
+import Rv64Run
+
+# SafeAt.safe. The RV64 word bound r6W and FrontSafeLink's fslW are both 2^64.
+theorem fl_n64 : Eq Nat fsN64 r6n64 := eq_refl fsN64
+theorem fl_w : Eq Nat fslW r6W := @eq_congr Nat Nat fsN64 r6n64 (natPow two) fl_n64
+def FlSB : Nat -> MSt -> Basic -> Prop := fun (N : Nat) (s : MSt) (b : Basic) => fslSafeB N b s -> Safe N (ib b) s
+theorem fl_safe_b (N : Nat) (s : MSt) : forall (b : Basic), FlSB N s b :=
+  basicInd (FlSB N s)
+    (fun (rd n : Nat) (h : Truth) => h)
+    (fun (rd a b : Nat) (h : Lt (add (sregs s a) (sregs s b)) fslW) =>
+      @eq_subst Nat fslW r6W (fun (w : Nat) => Lt (add (sregs s a) (sregs s b)) w) fl_w h)
+    (fun (rd a b : Nat) (h : Truth) => h)
+    (fun (rd ra : Nat) (h : And (Le fslLo (sregs s ra)) (Lt (sregs s ra) N)) => @and_right (Le fslLo (sregs s ra)) (Lt (sregs s ra) N) h)
+    (fun (ra rs : Nat) (h : And (Le fslLo (sregs s ra)) (Lt (sregs s ra) N)) => @and_right (Le fslLo (sregs s ra)) (Lt (sregs s ra) N) h)
+    (fun (h : Truth) => h)
+    (fun (k : SW) (rd ra : Nat) (h : Falsity) => h Truth)
+    (fun (k : SW) (ra rs : Nat) (h : Falsity) => h Truth)
+def FlSI : Nat -> MSt -> Instr -> Prop := fun (N : Nat) (s : MSt) (i : Instr) => fslSafeAt N i s -> Safe N i s
+theorem fl_safe (N : Nat) (s : MSt) : forall (i : Instr), FlSI N s i :=
+  instrInd (FlSI N s) (fun (b : Basic) => fl_safe_b N s b) (fun (r : Nat) (d : Int) (h : Truth) => h) (fun (d : Int) (h : Truth) => h)
+
+# widen.
+def FlW : Nat -> MSt -> Basic -> Prop := fun (N : Nat) (s : MSt) (b : Basic) => fslSafeB fslEnd b s -> fslSafeB N b s
+theorem fl_widen (N : Nat) (room : Le fslEnd N) (s : MSt) : forall (b : Basic), FlW N s b :=
+  basicInd (FlW N s)
+    (fun (rd n : Nat) (h : Truth) => h)
+    (fun (rd a b : Nat) (h : Lt (add (sregs s a) (sregs s b)) fslW) => h)
+    (fun (rd a b : Nat) (h : Truth) => h)
+    (fun (rd ra : Nat) (h : And (Le fslLo (sregs s ra)) (Lt (sregs s ra) fslEnd)) =>
+      h (And (Le fslLo (sregs s ra)) (Lt (sregs s ra) N)) (fun (h1 : Le fslLo (sregs s ra)) (h2 : Lt (sregs s ra) fslEnd) =>
+        @and_intro (Le fslLo (sregs s ra)) (Lt (sregs s ra) N) h1 (le_trans (succ (sregs s ra)) fslEnd N h2 room)))
+    (fun (ra rs : Nat) (h : And (Le fslLo (sregs s ra)) (Lt (sregs s ra) fslEnd)) =>
+      h (And (Le fslLo (sregs s ra)) (Lt (sregs s ra) N)) (fun (h1 : Le fslLo (sregs s ra)) (h2 : Lt (sregs s ra) fslEnd) =>
+        @and_intro (Le fslLo (sregs s ra)) (Lt (sregs s ra) N) h1 (le_trans (succ (sregs s ra)) fslEnd N h2 room)))
+    (fun (h : Truth) => h)
+    (fun (k : SW) (rd ra : Nat) (h : Falsity) => h)
+    (fun (k : SW) (ra rs : Nat) (h : Falsity) => h)
+
+# append (exact cost and length).
+theorem fl_srun_cast (C : IList) (N : Nat) (a b : Int) (s t : MSt) (c c2 : Cost) (n n2 : Nat) (ec : Eq Cost c c2) (en : Eq Nat n n2)
+    (h : R6SRun C N a s b t c n) : R6SRun C N a s b t c2 n2 :=
+  @eq_subst Nat n n2 (fun (z : Nat) => R6SRun C N a s b t c2 z) en (@eq_subst Cost c c2 (fun (z : Cost) => R6SRun C N a s b t z n) ec h)
+def FlApp : IList -> Nat -> Int -> MSt -> R6RelC := fun (C : IList) (N : Nat) (d : Int) (u : MSt) (a : Int) (s : MSt) (b : Int) (t : MSt) (c1 : Cost) (n1 : Nat) =>
+  forall (c2 : Cost) (n2 : Nat), R6SRun C N b t d u c2 n2 -> R6SRun C N a s d u (costAdd c1 c2) (add n1 n2)
+theorem fl_append (C : IList) (N : Nat) (a b d : Int) (s t u : MSt) (c1 c2 : Cost) (n1 n2 : Nat)
+    (h : R6SRun C N a s b t c1 n1) (k : R6SRun C N b t d u c2 n2) : R6SRun C N a s d u (costAdd c1 c2) (add n1 n2) :=
+  h (FlApp C N d u)
+    (fun (pc : Int) (x : MSt) (c3 : Cost) (n3 : Nat) (k3 : R6SRun C N pc x d u c3 n3) =>
+      fl_srun_cast C N pc d x u c3 (costAdd c0 c3) n3 (add zero n3) (@eq_symm Cost (costAdd c0 c3) c3 (cost_zero_add c3)) (@eq_symm Nat (add zero n3) n3 (zero_add n3)) k3)
+    (fun (pc : Int) (x : MSt) (i : Instr) (pc2 : Int) (x2 : MSt) (c : Cost) (n : Nat) (hf : Eq OInstr (fetch C pc) (isome i)) (hs : Safe N i x)
+         (ih : FlApp C N d u (stepPc i pc x) (stepSt i x) pc2 x2 c n) (c3 : Cost) (n3 : Nat) (k3 : R6SRun C N pc2 x2 d u c3 n3) =>
+      fl_srun_cast C N pc d x u (costAdd (stepC i) (costAdd c c3)) (costAdd (costAdd (stepC i) c) c3) (add (rvLen i) (add n n3)) (add (add (rvLen i) n) n3)
+        (@eq_symm Cost (costAdd (costAdd (stepC i) c) c3) (costAdd (stepC i) (costAdd c c3)) (cost_add_assoc (stepC i) c c3))
+        (@eq_symm Nat (add (add (rvLen i) n) n3) (add (rvLen i) (add n n3)) (add_assoc (rvLen i) n n3))
+        (r6srun_step C N pc x i d u (costAdd c c3) (add n n3) hf hs (ih c3 n3 k3)))
+    c2 n2 k
+
+# Protected and FlPath.
+def Protected : IList -> Nat -> Int -> MSt -> Prop := fun (C : IList) (N : Nat) (p : Int) (s : MSt) =>
+  forall (q : Int) (u : MSt) (cost : Cost) (i : Instr), Steps C p s q u cost -> Eq OInstr (fetch C q) (isome i) -> fslSafeAt N i u
+def FlRun : IList -> Nat -> Int -> MSt -> Int -> MSt -> Prop := fun (C : IList) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) =>
+  Ex Cost (fun (c : Cost) => Ex Nat (fun (n : Nat) => R6SRun C N p s q t c n))
+def FlPath : IList -> Nat -> Int -> MSt -> Int -> MSt -> Prop := fun (C : IList) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) =>
+  And (FlRun C N p s q t) (Protected C N q t -> Protected C N p s)
+theorem fl_run_intro (C : IList) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) (c : Cost) (n : Nat) (h : R6SRun C N p s q t c n) : FlRun C N p s q t :=
+  fun (R : Prop) (k : forall (c1 : Cost), Ex Nat (fun (n1 : Nat) => R6SRun C N p s q t c1 n1) -> R) =>
+    k c (fun (R2 : Prop) (k2 : forall (n1 : Nat), R6SRun C N p s q t c n1 -> R2) => k2 n h)
+theorem fl_run_elim (C : IList) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) (h : FlRun C N p s q t) (X : Prop)
+    (k : forall (c : Cost) (n : Nat), R6SRun C N p s q t c n -> X) : X :=
+  h X (fun (c : Cost) (e : Ex Nat (fun (n : Nat) => R6SRun C N p s q t c n)) => e X (fun (n : Nat) (r : R6SRun C N p s q t c n) => k c n r))
+theorem path_intro (C : IList) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) (r : FlRun C N p s q t)
+    (pr : Protected C N q t -> Protected C N p s) : FlPath C N p s q t :=
+  @and_intro (FlRun C N p s q t) (Protected C N q t -> Protected C N p s) r pr
+theorem path_run (C : IList) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) (h : FlPath C N p s q t) : FlRun C N p s q t :=
+  @and_left (FlRun C N p s q t) (Protected C N q t -> Protected C N p s) h
+theorem path_prot (C : IList) (N : Nat) (p : Int) (s : MSt) (q : Int) (t : MSt) (h : FlPath C N p s q t) : Protected C N q t -> Protected C N p s :=
+  @and_right (FlRun C N p s q t) (Protected C N q t -> Protected C N p s) h
+
+# FlPath.closed.
+def FlCl : IList -> Nat -> Int -> Instr -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (C : IList) (N : Nat) (b : Int) (i : Instr) (a : Int) (x : MSt) (q : Int) (y : MSt) (c : Cost) =>
+  Eq Int a b -> Eq OInstr (fetch C q) (isome i) -> fslSafeAt N i y
+theorem fl_closed_prot (C : IList) (N : Nat) (b : Int) (t : MSt) (stop : Eq OInstr (fetch C b) inone) : Protected C N b t :=
+  fun (q : Int) (u : MSt) (cost : Cost) (i : Instr) (path : Steps C b t q u cost) (read : Eq OInstr (fetch C q) (isome i)) =>
+    path (FlCl C N b i)
+      (fun (pc : Int) (x : MSt) (e : Eq Int pc b) (rd : Eq OInstr (fetch C pc) (isome i)) =>
+        none_ne_some (@eq_trans OInstr inone (fetch C pc) (isome i)
+          (@eq_symm OInstr (fetch C pc) inone (@eq_subst Int b pc (fun (z : Int) => Eq OInstr (fetch C z) inone) (@eq_symm Int pc b e) stop)) rd) (fslSafeAt N i x))
+      (fun (pc : Int) (x : MSt) (j : Instr) (pc2 : Int) (x2 : MSt) (c : Cost) (hf : Eq OInstr (fetch C pc) (isome j))
+           (ih : FlCl C N b i (stepPc j pc x) (stepSt j x) pc2 x2 c) (e : Eq Int pc b) (rd : Eq OInstr (fetch C pc2) (isome i)) =>
+        none_ne_some (@eq_trans OInstr inone (fetch C pc) (isome j)
+          (@eq_symm OInstr (fetch C pc) inone (@eq_subst Int b pc (fun (z : Int) => Eq OInstr (fetch C z) inone) (@eq_symm Int pc b e) stop)) hf) (fslSafeAt N i x2))
+      (eq_refl b) read
+theorem path_closed (C : IList) (N : Nat) (a : Int) (s : MSt) (b : Int) (t : MSt) (h : FlPath C N a s b t) (stop : Eq OInstr (fetch C b) inone) : Protected C N a s :=
+  path_prot C N a s b t h (fl_closed_prot C N b t stop)
+
+# FlPath.trans and FlPath.cast.
+theorem path_trans (C : IList) (N : Nat) (a : Int) (s : MSt) (b : Int) (t : MSt) (d : Int) (u : MSt)
+    (h : FlPath C N a s b t) (k : FlPath C N b t d u) : FlPath C N a s d u :=
+  path_intro C N a s d u
+    (fl_run_elim C N a s b t (path_run C N a s b t h) (FlRun C N a s d u) (fun (c1 : Cost) (n1 : Nat) (x : R6SRun C N a s b t c1 n1) =>
+      fl_run_elim C N b t d u (path_run C N b t d u k) (FlRun C N a s d u) (fun (c2 : Cost) (n2 : Nat) (y : R6SRun C N b t d u c2 n2) =>
+        fl_run_intro C N a s d u (costAdd c1 c2) (add n1 n2) (fl_append C N a b d s t u c1 c2 n1 n2 x y))))
+    (fun (after : Protected C N d u) => path_prot C N a s b t h (path_prot C N b t d u k after))
+theorem path_cast (C : IList) (N : Nat) (a : Int) (s : MSt) (b : Int) (t : MSt) (a2 b2 : Int) (h : FlPath C N a s b t)
+    (ha : Eq Int a a2) (hb : Eq Int b b2) : FlPath C N a2 s b2 t :=
+  @eq_subst Int b b2 (fun (z : Int) => FlPath C N a2 s z t) hb (@eq_subst Int a a2 (fun (z : Int) => FlPath C N z s b t) ha h)
+theorem fl_path_refl (C : IList) (N : Nat) (p : Int) (s : MSt) : FlPath C N p s p s :=
+  path_intro C N p s p s (fl_run_intro C N p s p s c0 zero (r6srun_refl C N p s)) (fun (x : Protected C N p s) => x)
+
+# single. The motive keeps the raw run so the tail can be handed on.
+def FlSg : IList -> Nat -> Int -> MSt -> Instr -> Instr -> Int -> MSt -> Int -> MSt -> Cost -> Prop :=
+  fun (C : IList) (N : Nat) (p : Int) (s : MSt) (i j : Instr) (a : Int) (x : MSt) (q : Int) (y : MSt) (c : Cost) =>
+    And (Steps C a x q y c) (Eq Int a p -> Eq MSt x s -> Eq OInstr (fetch C q) (isome j) -> Protected C N (stepPc i p s) (stepSt i s) -> fslSafeAt N j y)
+theorem fl_fetch_eq (C : IList) (a p : Int) (i j : Instr) (e : Eq Int a p) (hp : Eq OInstr (fetch C p) (isome i)) (ha : Eq OInstr (fetch C a) (isome j)) : Eq Instr i j :=
+  some_inj (@eq_trans OInstr (isome i) (fetch C a) (isome j)
+    (@eq_symm OInstr (fetch C a) (isome i) (@eq_subst Int p a (fun (z : Int) => Eq OInstr (fetch C z) (isome i)) (@eq_symm Int a p e) hp)) ha)
+theorem fl_single_prot (C : IList) (N : Nat) (p : Int) (i : Instr) (s : MSt) (hp : Eq OInstr (fetch C p) (isome i)) (safe : fslSafeAt N i s)
+    (tail : Protected C N (stepPc i p s) (stepSt i s)) : Protected C N p s :=
+  fun (q : Int) (u : MSt) (cost : Cost) (j : Instr) (path : Steps C p s q u cost) (read : Eq OInstr (fetch C q) (isome j)) =>
+    @and_right (Steps C p s q u cost) (Eq Int p p -> Eq MSt s s -> Eq OInstr (fetch C q) (isome j) -> Protected C N (stepPc i p s) (stepSt i s) -> fslSafeAt N j u)
+      (path (FlSg C N p s i j)
+        (fun (pc : Int) (x : MSt) =>
+          @and_intro (Steps C pc x pc x c0) (Eq Int pc p -> Eq MSt x s -> Eq OInstr (fetch C pc) (isome j) -> Protected C N (stepPc i p s) (stepSt i s) -> fslSafeAt N j x)
+            (steps_refl C pc x)
+            (fun (e : Eq Int pc p) (ex : Eq MSt x s) (rd : Eq OInstr (fetch C pc) (isome j)) (tl : Protected C N (stepPc i p s) (stepSt i s)) =>
+              @eq_subst Instr i j (fun (z : Instr) => fslSafeAt N z x) (fl_fetch_eq C pc p i j e hp rd)
+                (@eq_subst MSt s x (fun (z : MSt) => fslSafeAt N i z) (@eq_symm MSt x s ex) safe)))
+        (fun (pc : Int) (x : MSt) (k : Instr) (pc2 : Int) (x2 : MSt) (c : Cost) (hf : Eq OInstr (fetch C pc) (isome k))
+             (ih : FlSg C N p s i j (stepPc k pc x) (stepSt k x) pc2 x2 c) =>
+          @and_intro (Steps C pc x pc2 x2 (costAdd (stepC k) c))
+            (Eq Int pc p -> Eq MSt x s -> Eq OInstr (fetch C pc2) (isome j) -> Protected C N (stepPc i p s) (stepSt i s) -> fslSafeAt N j x2)
+            (steps_step C pc x k pc2 x2 c hf (@and_left (Steps C (stepPc k pc x) (stepSt k x) pc2 x2 c)
+              (Eq Int (stepPc k pc x) p -> Eq MSt (stepSt k x) s -> Eq OInstr (fetch C pc2) (isome j) -> Protected C N (stepPc i p s) (stepSt i s) -> fslSafeAt N j x2) ih))
+            (fun (e : Eq Int pc p) (ex : Eq MSt x s) (rd : Eq OInstr (fetch C pc2) (isome j)) (tl : Protected C N (stepPc i p s) (stepSt i s)) =>
+              tl pc2 x2 c j
+                (@eq_subst Instr k i (fun (z : Instr) => Steps C (stepPc z p s) (stepSt z s) pc2 x2 c)
+                  (@eq_symm Instr i k (fl_fetch_eq C pc p i k e hp hf))
+                  (@eq_subst MSt x s (fun (z : MSt) => Steps C (stepPc k p z) (stepSt k z) pc2 x2 c) ex
+                    (@eq_subst Int pc p (fun (z : Int) => Steps C (stepPc k z x) (stepSt k x) pc2 x2 c) e
+                      (@and_left (Steps C (stepPc k pc x) (stepSt k x) pc2 x2 c)
+                        (Eq Int (stepPc k pc x) p -> Eq MSt (stepSt k x) s -> Eq OInstr (fetch C pc2) (isome j) -> Protected C N (stepPc i p s) (stepSt i s) -> fslSafeAt N j x2) ih))))
+                rd)))
+      (eq_refl p) (eq_refl s) read tail
+theorem single (C : IList) (N : Nat) (p : Int) (i : Instr) (s : MSt) (hc : CodeAt C p (one1 i)) (safe : fslSafeAt N i s) :
+    FlPath C N p s (stepPc i p s) (stepSt i s) :=
+  path_intro C N p s (stepPc i p s) (stepSt i s)
+    (fl_run_intro C N p s (stepPc i p s) (stepSt i s) (costAdd (stepC i) c0) (add (rvLen i) zero)
+      (r6srun_step C N p s i (stepPc i p s) (stepSt i s) c0 zero (codeAt_one hc) (fl_safe N s i safe) (r6srun_refl C N (stepPc i p s) (stepSt i s))))
+    (fl_single_prot C N p i s (codeAt_one hc) safe)
+
+# Branch singles.
+theorem fl_bz_t (C : IList) (N : Nat) (p : Int) (r : Nat) (d : Int) (s : MSt) (hc : CodeAt C p (one1 (bz r d))) (hz : Eq Nat (sregs s r) zero) :
+    FlPath C N p s (intAdd p d) s :=
+  @eq_subst Bit (beq (sregs s r) zero) yes (fun (bb : Bit) => FlPath C N p s (pick Int bb (intAdd p d) (intAdd p ione)) s) (beq_zero_yes hz)
+    (single C N p (bz r d) s hc truth)
+theorem fl_bz_f (C : IList) (N : Nat) (p : Int) (r : Nat) (d : Int) (s : MSt) (hc : CodeAt C p (one1 (bz r d))) (hz : Not (Eq Nat (sregs s r) zero)) :
+    FlPath C N p s (intAdd p ione) s :=
+  @eq_subst Bit (beq (sregs s r) zero) no (fun (bb : Bit) => FlPath C N p s (pick Int bb (intAdd p d) (intAdd p ione)) s) (beq_nz (sregs s r) hz)
+    (single C N p (bz r d) s hc truth)
+theorem fl_jmp (C : IList) (N : Nat) (p : Int) (d : Int) (s : MSt) (hc : CodeAt C p (one1 (jmp d))) : FlPath C N p s (intAdd p d) s :=
+  single C N p (jmp d) s hc truth
+
+# Run.path_of_le.
+def FlPM : Nat -> FslR := fun (N : Nat) (a : Stmt) (s t : MSt) =>
+  forall (C : IList) (p : Int), CodeAt C p (compile a) -> FlPath C N p s (intAdd p (ofNat (ilen (compile a)))) t
+def FlB3 : Nat -> Stmt -> Stmt -> IList := fun (r : Nat) (a b : Stmt) =>
+  iapp (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b)) (one1 (jmp (ofNat (add (ilen (compile a)) one))))
+theorem fl_pm_basic (N : Nat) (room : Le fslEnd N) : FrB (FlPM N) :=
+  fun (b : Basic) (s : MSt) (h : fslSafeB fslEnd b s) (C : IList) (p : Int) (hc : CodeAt C p (one1 (ib b))) =>
+    single C N p (ib b) s hc (fl_widen N room s b h)
+theorem fl_pm_skip (N : Nat) : FrK (FlPM N) :=
+  fun (s : MSt) (C : IList) (p : Int) (hc : CodeAt C p inil) =>
+    path_cast C N p s p s p (intAdd p (ofNat zero)) (fl_path_refl C N p s) (eq_refl p) (@eq_symm Int (intAdd p (ofNat zero)) p (int_add_zero p))
+theorem fl_pm_seq (N : Nat) : FrS (FlPM N) :=
+  fun (a b : Stmt) (s t u : MSt) (ia : FlPM N a s t) (ib2 : FlPM N b t u) (C : IList) (p : Int) (hc : CodeAt C p (iapp (compile a) (compile b))) =>
+    path_cast C N p s (intAdd (intAdd p (ofNat (ilen (compile a)))) (ofNat (ilen (compile b)))) u p (intAdd p (ofNat (ilen (iapp (compile a) (compile b)))))
+      (path_trans C N p s (intAdd p (ofNat (ilen (compile a)))) t (intAdd (intAdd p (ofNat (ilen (compile a)))) (ofNat (ilen (compile b)))) u
+        (ia C p (codeAt_left hc)) (ib2 C (intAdd p (ofNat (ilen (compile a)))) (codeAt_right hc)))
+      (eq_refl p) (end_app p (compile a) (compile b))
+theorem fl_pm_ifz (N : Nat) : FrZ (FlPM N) :=
+  fun (r : Nat) (a b : Stmt) (s t : MSt) (hz : Eq Nat (sregs s r) zero) (ih : FlPM N a s t) (C : IList) (p : Int) (hc : CodeAt C p (iapp (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b)) (one1 (jmp (ofNat (add (ilen (compile a)) one))))) (compile a))) =>
+    path_cast C N p s (intAdd (intAdd p (ofNat (ilen (FlB3 r a b)))) (ofNat (ilen (compile a)))) t p (intAdd p (ofNat (ilen (iapp (FlB3 r a b) (compile a)))))
+      (path_trans C N p s (intAdd p (ofNat (ilen (FlB3 r a b)))) s (intAdd (intAdd p (ofNat (ilen (FlB3 r a b)))) (ofNat (ilen (compile a)))) t
+        (path_cast C N p s (intAdd p (ofNat (add (ilen (compile b)) two))) s p (intAdd p (ofNat (ilen (FlB3 r a b))))
+          (fl_bz_t C N p r (ofNat (add (ilen (compile b)) two)) s (codeAt_left (codeAt_left (codeAt_left hc))) hz)
+          (eq_refl p)
+          (@eq_congr Nat Int (add (ilen (compile b)) two) (ilen (FlB3 r a b)) (fun (z : Nat) => intAdd p (ofNat z))
+            (@eq_symm Nat (ilen (FlB3 r a b)) (add (ilen (compile b)) two) (len3 (bz r (ofNat (add (ilen (compile b)) two))) (jmp (ofNat (add (ilen (compile a)) one))) (compile b)))))
+        (ih C (intAdd p (ofNat (ilen (FlB3 r a b)))) (codeAt_right hc)))
+      (eq_refl p) (end_app p (FlB3 r a b) (compile a))
+theorem fl_pm_ifnz (N : Nat) : FrN (FlPM N) :=
+  fun (r : Nat) (a b : Stmt) (s t : MSt) (hz : Not (Eq Nat (sregs s r) zero)) (ih : FlPM N b s t) (C : IList) (p : Int) (hc : CodeAt C p (iapp (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b)) (one1 (jmp (ofNat (add (ilen (compile a)) one))))) (compile a))) =>
+    path_cast C N p s (intAdd (intAdd p (ofNat (ilen (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b))))) (ofNat (add (ilen (compile a)) one))) t
+      p (intAdd p (ofNat (ilen (iapp (FlB3 r a b) (compile a)))))
+      (path_trans C N p s (intAdd p (ofNat (ilen (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b))))) t
+        (intAdd (intAdd p (ofNat (ilen (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b))))) (ofNat (add (ilen (compile a)) one))) t
+        (path_trans C N p s (intAdd p ione) s (intAdd p (ofNat (ilen (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b))))) t
+          (fl_bz_f C N p r (ofNat (add (ilen (compile b)) two)) s (codeAt_left (codeAt_left (codeAt_left hc))) hz)
+          (path_cast C N (intAdd p ione) s (intAdd (intAdd p ione) (ofNat (ilen (compile b)))) t (intAdd p ione)
+            (intAdd p (ofNat (ilen (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b)))))
+            (ih C (intAdd p ione) (codeAt_right (codeAt_left (codeAt_left hc))))
+            (eq_refl (intAdd p ione)) (end_app p (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b))))
+        (fl_jmp C N (intAdd p (ofNat (ilen (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b))))) (ofNat (add (ilen (compile a)) one)) t
+          (codeAt_right (codeAt_left hc))))
+      (eq_refl p)
+      (jmp_end p (iapp (one1 (bz r (ofNat (add (ilen (compile b)) two)))) (compile b)) (jmp (ofNat (add (ilen (compile a)) one))) (compile a))
+def FlW3 : Nat -> Stmt -> IList := fun (r : Nat) (a : Stmt) =>
+  iapp (iapp (one1 (bz r (ofNat (add (ilen (compile a)) two)))) (compile a)) (one1 (jmp (negSucc (ilen (compile a)))))
+theorem fl_pm_wz (N : Nat) : FrWZ (FlPM N) :=
+  fun (r : Nat) (a : Stmt) (s : MSt) (hz : Eq Nat (sregs s r) zero) (C : IList) (p : Int) (hc : CodeAt C p (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile a)) two)))) (compile a)) (one1 (jmp (negSucc (ilen (compile a))))))) =>
+    path_cast C N p s (intAdd p (ofNat (add (ilen (compile a)) two))) s p (intAdd p (ofNat (ilen (FlW3 r a))))
+      (fl_bz_t C N p r (ofNat (add (ilen (compile a)) two)) s (codeAt_left (codeAt_left hc)) hz)
+      (eq_refl p)
+      (@eq_congr Nat Int (add (ilen (compile a)) two) (ilen (FlW3 r a)) (fun (z : Nat) => intAdd p (ofNat z))
+        (@eq_symm Nat (ilen (FlW3 r a)) (add (ilen (compile a)) two) (len3 (bz r (ofNat (add (ilen (compile a)) two))) (jmp (negSucc (ilen (compile a)))) (compile a))))
+theorem fl_pm_wnz (N : Nat) : FrWN (FlPM N) :=
+  fun (r : Nat) (a : Stmt) (s t u : MSt) (hz : Not (Eq Nat (sregs s r) zero)) (ia : FlPM N a s t) (il : FlPM N (swhile r a) t u) (C : IList) (p : Int) (hc : CodeAt C p (iapp (iapp (one1 (bz r (ofNat (add (ilen (compile a)) two)))) (compile a)) (one1 (jmp (negSucc (ilen (compile a))))))) =>
+    path_trans C N p s p t (intAdd p (ofNat (ilen (FlW3 r a)))) u
+      (path_trans C N p s (intAdd p (ofNat (succ (ilen (compile a))))) t p t
+        (path_trans C N p s (intAdd p ione) s (intAdd p (ofNat (succ (ilen (compile a))))) t
+          (fl_bz_f C N p r (ofNat (add (ilen (compile a)) two)) s (codeAt_left (codeAt_left hc)) hz)
+          (path_cast C N (intAdd p ione) s (intAdd (intAdd p ione) (ofNat (ilen (compile a)))) t (intAdd p ione) (intAdd p (ofNat (succ (ilen (compile a)))))
+            (ia C (intAdd p ione) (codeAt_right (codeAt_left hc)))
+            (eq_refl (intAdd p ione)) (end_app p (one1 (bz r (ofNat (add (ilen (compile a)) two)))) (compile a))))
+        (path_cast C N (intAdd p (ofNat (succ (ilen (compile a))))) t (intAdd (intAdd p (ofNat (succ (ilen (compile a))))) (negSucc (ilen (compile a)))) t
+          (intAdd p (ofNat (succ (ilen (compile a))))) p
+          (fl_jmp C N (intAdd p (ofNat (succ (ilen (compile a))))) (negSucc (ilen (compile a))) t (codeAt_right hc))
+          (eq_refl (intAdd p (ofNat (succ (ilen (compile a)))))) (back_end p (ilen (compile a)))))
+      (il C p hc)
+
+theorem run_path_of_le (a : Stmt) (s t : MSt) (N : Nat) (C : IList) (p : Int) (h : FslRun a s t) (room : Le fslEnd N)
+    (hc : CodeAt C p (compile a)) : FlPath C N p s (intAdd p (ofNat (ilen (compile a)))) t :=
+  h (FlPM N) (fl_pm_basic N room) (fl_pm_skip N) (fl_pm_seq N) (fl_pm_ifz N) (fl_pm_ifnz N) (fl_pm_wz N) (fl_pm_wnz N) C p hc
+theorem run_link_of_le (a : Stmt) (s t : MSt) (N : Nat) (C : IList) (p : Int) (h : FslRun a s t) (room : Le fslEnd N)
+    (hc : CodeAt C p (compile a)) : FlRun C N p s (intAdd p (ofNat (ilen (compile a)))) t :=
+  path_run C N p s (intAdd p (ofNat (ilen (compile a)))) t (run_path_of_le a s t N C p h room hc)
+theorem run_link (a : Stmt) (s t : MSt) (C : IList) (p : Int) (h : FslRun a s t) (hc : CodeAt C p (compile a)) :
+    FlRun C fslEnd p s (intAdd p (ofNat (ilen (compile a)))) t :=
+  run_link_of_le a s t fslEnd C p h (le_refl fslEnd) hc
+theorem run_whole (a : Stmt) (s t : MSt) (N : Nat) (h : FslRun a s t) (room : Le fslEnd N) :
+    FlRun (compile a) N (ofNat zero) s (ofNat (ilen (compile a))) t :=
+  @eq_subst Nat (add zero (ilen (compile a))) (ilen (compile a)) (fun (z : Nat) => FlRun (compile a) N (ofNat zero) s (ofNat z) t) (zero_add (ilen (compile a)))
+    (run_link_of_le a s t N (compile a) (ofNat zero) h room (codeAt_self (compile a)))
+
+# ---------------------------------------------------------------------------
+# Instances.
+def flS0 : MSt := mst (fun (a : Nat) => zero) (fun (a : Nat) => zero)
+def flProg : Stmt := sifz zero (sbasic (li one five)) (swhile one (sasm inil))
+theorem fl_ex_run : FslRun flProg flS0 (execB (li one five) flS0) := @fsl_ifz_z zero (sbasic (li one five)) (swhile one (sasm inil)) flS0 (execB (li one five) flS0) (eq_refl zero) (fsl_basic (li one five) flS0 truth)
+theorem fl_ex_whole : FlRun (compile flProg) fslEnd (ofNat zero) flS0 (ofNat (ilen (compile flProg))) (execB (li one five) flS0) :=
+  run_whole flProg flS0 (execB (li one five) flS0) fslEnd fl_ex_run (le_refl fslEnd)
+theorem fl_ex_closed : Protected (compile flProg) fslEnd (ofNat zero) flS0 :=
+  path_closed (compile flProg) fslEnd (ofNat zero) flS0 (intAdd (ofNat zero) (ofNat (ilen (compile flProg)))) (execB (li one five) flS0)
+    (run_path_of_le flProg flS0 (execB (li one five) flS0) fslEnd (compile flProg) (ofNat zero) fl_ex_run (le_refl fslEnd) (codeAt_self (compile flProg)))
+    (eq_refl inone)
