@@ -12,17 +12,17 @@ def w32 : Nat := add w16 w16
 def w64 : Nat := add w32 w32
 
 # ---- toNat / ofNat and the mod characterization.
-def ofNat : Nat -> N -> N := fun (w : Nat) (a : N) => lowK w a
-def toNat : Nat -> N -> Nat := fun (w : Nat) (a : N) => val (lowK w a)
+def bsOfNat : Nat -> N -> N := fun (w : Nat) (a : N) => lowK w a
+def bsToNat : Nat -> N -> Nat := fun (w : Nat) (a : N) => val (lowK w a)
 
 theorem toNat_mod (w : Nat) (a : N) :
-    And (Below (toNat w a) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat (val a) (add (toNat w a) (mul (pow2 w) q)))) :=
+    And (Below (bsToNat w a) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat (val a) (add (bsToNat w a) (mul (pow2 w) q)))) :=
   and_intro (lowK_below w a)
-    (ex_intro (fun (q : Nat) => Eq Nat (val a) (add (toNat w a) (mul (pow2 w) q))) (val (shrK w a)) (split_sound w a))
+    (ex_intro (fun (q : Nat) => Eq Nat (val a) (add (bsToNat w a) (mul (pow2 w) q))) (val (shrK w a)) (split_sound w a))
 
-theorem low_ncons : forall (b : Bit) (r : N), Eq Bit (low (ncons b r)) b :=
+theorem bs_low_ncons : forall (b : Bit) (r : N), Eq Bit (low (ncons b r)) b :=
   bitInd (fun (b : Bit) => forall (r : N), Eq Bit (low (ncons b r)) b) (fun (r : N) => eq_refl yes) (fun (r : N) => eq_refl no)
-theorem shr_ncons : forall (b : Bit) (r : N), Eq N (shr (ncons b r)) r :=
+theorem bs_shr_ncons : forall (b : Bit) (r : N), Eq N (shr (ncons b r)) r :=
   bitInd (fun (b : Bit) => forall (r : N), Eq N (shr (ncons b r)) r) (fun (r : N) => eq_refl r) (fun (r : N) => eq_refl r)
 
 # ofNat is idempotent as an N, so normal forms are exact representatives.
@@ -31,13 +31,13 @@ theorem lowK_idem : forall (k : Nat) (a : N), Eq N (lowK k (lowK k a)) (lowK k a
     (fun (k : Nat) (ih : forall (a : N), Eq N (lowK k (lowK k a)) (lowK k a)) (a : N) =>
       @eq_subst N (lowK k (shr a)) (shr (ncons (low a) (lowK k (shr a))))
         (fun (s : N) => Eq N (ncons (low (ncons (low a) (lowK k (shr a)))) (lowK k s)) (ncons (low a) (lowK k (shr a))))
-        (@eq_symm N (shr (ncons (low a) (lowK k (shr a)))) (lowK k (shr a)) (shr_ncons (low a) (lowK k (shr a))))
+        (@eq_symm N (shr (ncons (low a) (lowK k (shr a)))) (lowK k (shr a)) (bs_shr_ncons (low a) (lowK k (shr a))))
         (@eq_subst Bit (low a) (low (ncons (low a) (lowK k (shr a))))
           (fun (c : Bit) => Eq N (ncons c (lowK k (lowK k (shr a)))) (ncons (low a) (lowK k (shr a))))
-          (@eq_symm Bit (low (ncons (low a) (lowK k (shr a)))) (low a) (low_ncons (low a) (lowK k (shr a))))
+          (@eq_symm Bit (low (ncons (low a) (lowK k (shr a)))) (low a) (bs_low_ncons (low a) (lowK k (shr a))))
           (@eq_congr N N (lowK k (lowK k (shr a))) (lowK k (shr a)) (ncons (low a)) (ih (shr a)))))
 
-theorem toNat_ofNat (w : Nat) (a : N) : Eq Nat (toNat w (ofNat w a)) (toNat w a) :=
+theorem toNat_ofNat (w : Nat) (a : N) : Eq Nat (bsToNat w (bsOfNat w a)) (bsToNat w a) :=
   @eq_congr N Nat (lowK w (lowK w a)) (lowK w a) val (lowK_idem w a)
 
 # A short value is its own word: Lean's `(UInt.ofNat n).toNat = n` for n < 2^w.
@@ -46,24 +46,24 @@ theorem shrK_short : forall (k : Nat) (x : N), LenOk k x -> Eq Nat (val (shrK k 
     (fun (x : N) (h : LenOk zero x) => len0 x h)
     (fun (k : Nat) (ih : forall (x : N), LenOk k x -> Eq Nat (val (shrK k x)) zero) (x : N) (h : LenOk (succ k) x) =>
       ih (shr x) (len_shr x k h))
-theorem toNat_short (w : Nat) (x : N) (h : LenOk w x) : Eq Nat (toNat w x) (val x) :=
+theorem toNat_short (w : Nat) (x : N) (h : LenOk w x) : Eq Nat (bsToNat w x) (val x) :=
   @eq_symm Nat (val x) (val (lowK w x))
     (@eq_subst Nat (val (shrK w x)) zero (fun (z : Nat) => Eq Nat (val x) (add (val (lowK w x)) (mul (pow2 w) z)))
       (shrK_short w x h) (split_sound w x))
 
 # ---- Wraparound arithmetic: the result is the true value mod 2^w.
 def ModSpec : Nat -> N -> Nat -> Prop := fun (w : Nat) (r : N) (v : Nat) =>
-  And (Below (toNat w r) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat v (add (toNat w r) (mul (pow2 w) q))))
-theorem wrap_spec (w : Nat) (a : N) (v : Nat) (e : Eq Nat (val a) v) : ModSpec w (ofNat w a) v :=
-  @eq_subst Nat (val a) v (fun (u : Nat) => And (Below (toNat w (ofNat w a)) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat u (add (toNat w (ofNat w a)) (mul (pow2 w) q))))) e
-    (@eq_subst Nat (toNat w a) (toNat w (ofNat w a))
+  And (Below (bsToNat w r) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat v (add (bsToNat w r) (mul (pow2 w) q))))
+theorem wrap_spec (w : Nat) (a : N) (v : Nat) (e : Eq Nat (val a) v) : ModSpec w (bsOfNat w a) v :=
+  @eq_subst Nat (val a) v (fun (u : Nat) => And (Below (bsToNat w (bsOfNat w a)) (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat u (add (bsToNat w (bsOfNat w a)) (mul (pow2 w) q))))) e
+    (@eq_subst Nat (bsToNat w a) (bsToNat w (bsOfNat w a))
       (fun (z : Nat) => And (Below z (pow2 w)) (Ex Nat (fun (q : Nat) => Eq Nat (val a) (add z (mul (pow2 w) q)))))
-      (@eq_symm Nat (toNat w (ofNat w a)) (toNat w a) (toNat_ofNat w a)) (toNat_mod w a))
+      (@eq_symm Nat (bsToNat w (bsOfNat w a)) (bsToNat w a) (toNat_ofNat w a)) (toNat_mod w a))
 
-def uadd : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => ofNat w (nadd x y)
-def umul : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => ofNat w (nmul x y)
+def uadd : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => bsOfNat w (nadd x y)
+def umul : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => bsOfNat w (nmul x y)
 # Lean: a - b = (a + (2^w - b)) mod 2^w; for words b <= 2^w, so this is exact.
-def usub : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => ofNat w (nadd x (nsub (shlK w (n1 nz)) y))
+def usub : Nat -> N -> N -> N := fun (w : Nat) (x y : N) => bsOfNat w (nadd x (nsub (shlK w (n1 nz)) y))
 theorem uadd_spec (w : Nat) (x y : N) : ModSpec w (uadd w x y) (add (val x) (val y)) := wrap_spec w (nadd x y) (add (val x) (val y)) (nadd_sound x y)
 theorem umul_spec (w : Nat) (x y : N) : ModSpec w (umul w x y) (mul (val x) (val y)) := wrap_spec w (nmul x y) (mul (val x) (val y)) (nmul_sound x y)
 theorem usub_spec (w : Nat) (x y : N) : ModSpec w (usub w x y) (add (val x) (natSub (mul (pow2 w) one) (val y))) :=
@@ -134,11 +134,11 @@ theorem decK_encK (k8 : Nat) : forall (n : Nat) (x : N), Eq Nat (add (val (decK 
                 (@eq_congr Nat Nat (add (val (decK k8 (encK k8 n (shrK k8 x)))) (HighResK k8 n (shrK k8 x))) (val (shrK k8 x)) (mul (pow2 k8)) (ih (shrK k8 x)))))
             (@eq_symm Nat (val x) (add (val (lowK k8 x)) (mul (pow2 k8) (val (shrK k8 x)))) (split_sound k8 x)))))
 
-def enc : Nat -> N -> BL := encK w8
+def bsEnc : Nat -> N -> BL := encK w8
 def dec : BL -> N := decK w8
 def HighRes : Nat -> N -> Nat := HighResK w8
 def bytesW : Nat -> Nat := natRec (fun (k : Nat) => Nat) zero (fun (k r : Nat) => add r w8)
-theorem dec_enc (n : Nat) (x : N) : Eq Nat (add (val (dec (enc n x))) (HighRes n x)) (val x) := decK_encK w8 n x
+theorem dec_enc (n : Nat) (x : N) : Eq Nat (add (val (dec (bsEnc n x))) (HighRes n x)) (val x) := decK_encK w8 n x
 
 theorem len_shrK : forall (k m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x) :=
   natInd (fun (k : Nat) => forall (m : Nat) (x : N), LenOk (add m k) x -> LenOk m (shrK k x))
@@ -151,14 +151,14 @@ theorem res_short : forall (n : Nat) (x : N), LenOk (bytesW n) x -> Eq Nat (High
     (fun (n : Nat) (ih : forall (x : N), LenOk (bytesW n) x -> Eq Nat (HighRes n x) zero) (x : N) (h : LenOk (add (bytesW n) w8) x) =>
       @eq_congr Nat Nat (HighRes n (shrK w8 x)) zero (mul (pow2 w8)) (ih (shrK w8 x) (len_shrK w8 (bytesW n) x h)))
 # Little-endian round trip for an n-byte word.
-theorem dec_enc_exact (n : Nat) (x : N) (h : LenOk (bytesW n) x) : Eq Nat (val (dec (enc n x))) (val x) :=
-  @eq_subst Nat (HighRes n x) zero (fun (z : Nat) => Eq Nat (add (val (dec (enc n x))) z) (val x)) (res_short n x h) (dec_enc n x)
-theorem enc_bytes : forall (n : Nat) (x : N), AllBytes (enc n x) :=
-  natInd (fun (n : Nat) => forall (x : N), AllBytes (enc n x)) (fun (x : N) => truth)
-    (fun (n : Nat) (ih : forall (x : N), AllBytes (enc n x)) (x : N) => and_intro (lowK_len w8 x) (ih (shrK w8 x)))
-theorem enc_size : forall (n : Nat) (x : N), Eq Nat (blsize (enc n x)) n :=
-  natInd (fun (n : Nat) => forall (x : N), Eq Nat (blsize (enc n x)) n) (fun (x : N) => eq_refl zero)
-    (fun (n : Nat) (ih : forall (x : N), Eq Nat (blsize (enc n x)) n) (x : N) => @eq_congr Nat Nat (blsize (enc n (shrK w8 x))) n succ (ih (shrK w8 x)))
+theorem dec_enc_exact (n : Nat) (x : N) (h : LenOk (bytesW n) x) : Eq Nat (val (dec (bsEnc n x))) (val x) :=
+  @eq_subst Nat (HighRes n x) zero (fun (z : Nat) => Eq Nat (add (val (dec (bsEnc n x))) z) (val x)) (res_short n x h) (dec_enc n x)
+theorem enc_bytes : forall (n : Nat) (x : N), AllBytes (bsEnc n x) :=
+  natInd (fun (n : Nat) => forall (x : N), AllBytes (bsEnc n x)) (fun (x : N) => truth)
+    (fun (n : Nat) (ih : forall (x : N), AllBytes (bsEnc n x)) (x : N) => and_intro (lowK_len w8 x) (ih (shrK w8 x)))
+theorem enc_size : forall (n : Nat) (x : N), Eq Nat (blsize (bsEnc n x)) n :=
+  natInd (fun (n : Nat) => forall (x : N), Eq Nat (blsize (bsEnc n x)) n) (fun (x : N) => eq_refl zero)
+    (fun (n : Nat) (ih : forall (x : N), Eq Nat (blsize (bsEnc n x)) n) (x : N) => @eq_congr Nat Nat (blsize (bsEnc n (shrK w8 x))) n succ (ih (shrK w8 x)))
 
 # ---- Hex literals: hx d1 d0 = 16*d1 + d0 for 4-bit digits.
 def h0 : N := nz
@@ -183,8 +183,8 @@ def hx2 : N -> N -> N := fun (hi lo : N) => nadd (shlK w8 hi) lo
 # Regressions, decided in binary.
 theorem reg_wrap8 : Holds (neq (uadd w8 (hx hf hf) h1) nz) by decide
 theorem reg_sub8 : Holds (neq (usub w8 h1 h2) (hx hf hf)) by decide
-theorem reg_le16 : Holds (bleq (enc two (hx2 (hx h0 h3) (hx hf hb))) (blcons (hx hf hb) (blcons (hx h0 h3) blnil))) by decide
-theorem reg_dec16 : Holds (neq (dec (enc two (hx2 (hx h0 h3) (hx hf hb)))) (hx2 (hx h0 h3) (hx hf hb))) by decide
+theorem reg_le16 : Holds (bleq (bsEnc two (hx2 (hx h0 h3) (hx hf hb))) (blcons (hx hf hb) (blcons (hx h0 h3) blnil))) by decide
+theorem reg_dec16 : Holds (neq (dec (bsEnc two (hx2 (hx h0 h3) (hx hf hb)))) (hx2 (hx h0 h3) (hx hf hb))) by decide
 
 # ---- Structural equality (exact on normal-form words) and binary offsets.
 def nbeqS : N -> N -> Bit := nRec (fun (x : N) => N -> Bit)

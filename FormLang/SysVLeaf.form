@@ -44,17 +44,18 @@ theorem mem_flag (r : Gpr) : MemG r saved -> Flag r :=
 
 def St : Type := %type
 def mkSt : (Gpr -> N) -> N -> Bit -> St := %ctor
-def stRec : forall (C : St -> Type), (forall (g : Gpr -> N) (p : N) (d : Bit), C (mkSt g p d)) -> forall (s : St), C s := %rec
-def sreg : St -> Gpr -> N := stRec (fun (s : St) => Gpr -> N) (fun (g : Gpr -> N) (p : N) (d : Bit) => g)
-def rip : St -> N := stRec (fun (s : St) => N) (fun (g : Gpr -> N) (p : N) (d : Bit) => p)
-def df : St -> Bit := stRec (fun (s : St) => Bit) (fun (g : Gpr -> N) (p : N) (d : Bit) => d)
+def svRec : forall (C : St -> Type), (forall (g : Gpr -> N) (p : N) (d : Bit), C (mkSt g p d)) -> forall (s : St), C s := %rec
+def sreg : St -> Gpr -> N := svRec (fun (s : St) => Gpr -> N) (fun (g : Gpr -> N) (p : N) (d : Bit) => g)
+def rip : St -> N := svRec (fun (s : St) => N) (fun (g : Gpr -> N) (p : N) (d : Bit) => p)
+def df : St -> Bit := svRec (fun (s : St) => Bit) (fun (g : Gpr -> N) (p : N) (d : Bit) => d)
 
 # RSP points at the return address at onEntry. The caller supplies readable
 # stack and a valid return target; this predicate does not establish either.
-def onEntry : St -> Prop := fun (s : St) => And (Eq Nat (toNat four (sreg s rsp)) w8) (Eq Bit (df s) no)
+def onEntry : St -> Prop := fun (s : St) => And (Eq Nat (bsToNat four (sreg s rsp)) w8) (Eq Bit (df s) no)
 def returned : St -> St -> N -> Prop := fun (before after : St) (address : N) =>
-  And (forall (r : Gpr), MemG r saved -> Eq N (sreg after r) (sreg before r))
-    (And (Eq N (sreg after rsp) (uadd w64 (sreg before rsp) h8)) (And (Eq N (rip after) address) (Eq Bit (df after) no)))
+  And (forall (r : Gpr), MemG r saved -> Eq Nat (val (sreg after r)) (val (sreg before r)))
+    (And (Eq Nat (val (sreg after rsp)) (val (uadd w64 (sreg before rsp) h8))) (And (Eq Nat (val (rip after)) (val address)) (Eq Bit (df after) no)))
+# Equalities are on values (val), matching Lean's UInt64 equality.
 # Integer return and near RET effects projected onto the exposed state.
 def finish : St -> N -> N -> St := fun (s : St) (value address : N) =>
   mkSt (fun (r : Gpr) => pick N (isRsp r) (uadd w64 (sreg s rsp) h8) (pick N (isRax r) value (sreg s r))) address (df s)
@@ -77,9 +78,11 @@ theorem finish_saved (s : St) (v addr : N) : forall (r : Gpr), MemG r saved -> E
     (fun (m : MemG r13 saved) => eq_refl (sreg s r13))
     (fun (m : MemG r14 saved) => eq_refl (sreg s r14))
     (fun (m : MemG r15 saved) => eq_refl (sreg s r15))
+theorem finish_savedV (s : St) (v addr : N) : forall (r : Gpr), MemG r saved -> Eq Nat (val (sreg (finish s v addr) r)) (val (sreg s r)) :=
+  fun (r : Gpr) (m : MemG r saved) => finish_saved s v addr r m (fun (z : N) => Eq Nat (val (sreg (finish s v addr) r)) (val z)) (eq_refl (val (sreg (finish s v addr) r)))
 theorem finish_ok (s : St) (v addr : N) (h : onEntry s) :
-    And (returned s (finish s v addr) addr) (Eq N (sreg (finish s v addr) rax) v) :=
+    And (returned s (finish s v addr) addr) (Eq Nat (val (sreg (finish s v addr) rax)) (val v)) :=
   and_intro
-    (and_intro (finish_saved s v addr)
-      (and_intro (eq_refl (uadd w64 (sreg s rsp) h8)) (and_intro (eq_refl addr) (@and_right (Eq Nat (toNat four (sreg s rsp)) w8) (Eq Bit (df s) no) h))))
-    (eq_refl v)
+    (and_intro (finish_savedV s v addr)
+      (and_intro (eq_refl (val (uadd w64 (sreg s rsp) h8))) (and_intro (eq_refl (val addr)) (@and_right (Eq Nat (bsToNat four (sreg s rsp)) w8) (Eq Bit (df s) no) h))))
+    (eq_refl (val v))
