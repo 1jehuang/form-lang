@@ -303,3 +303,108 @@ theorem kp_receive_empty (s : MSt) (hn : Eq Nat (smem s (sregs s zero)) zero) : 
           (eq_refl (smem s))
           (@and_intro (Eq Nat (sregs s zero) (sregs s zero)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s four) (sregs s four))) (eq_refl (sregs s zero))
             (@and_intro (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s four) (sregs s four)) (eq_refl (sregs s one)) (eq_refl (sregs s four)))))))
+
+# ---------------------------------------------------------------------------
+# Ring cursor arithmetic (Lean bound / push / shift / distinct). PosOf c N p:
+# p is the in-range representative of N after at most one lap.
+def PosOf : Nat -> Nat -> Nat -> Prop := fun (c n p : Nat) => And (Lt p c) (Or (Eq Nat p n) (Eq Nat (add p c) n))
+theorem kp_lt_ne (x y : Nat) (h : Lt x y) (e : Eq Nat x y) : Falsity := lt_irrefl x Falsity (@eq_subst Nat y x (fun (z : Nat) => Lt x z) (@eq_symm Nat x y e) h)
+theorem kp_lt2 (h k c : Nat) (hh : Lt h c) (hk : Le k c) : Lt (add h k) (add c c) :=
+  @eq_subst Nat (add (succ h) k) (succ (add h k)) (fun (z : Nat) => Le z (add c c)) (succ_add k h) (add_le_add (succ h) c k c hh hk)
+theorem kp_pos_spec (c h k : Nat) (hh : Lt h c) (hk : Le k c) : PosOf c (add h k) (kpPos c h k) :=
+  bit_cases (leb (succ (add h k)) c) (PosOf c (add h k) (kpPos c h k))
+    (fun (x : Same (leb (succ (add h k)) c) yes) =>
+      @eq_subst Nat (add h k) (kpPos c h k) (fun (z : Nat) => PosOf c (add h k) z)
+        (@eq_symm Nat (kpPos c h k) (add h k) (pick_t Nat (leb (succ (add h k)) c) (add h k) (natSub (add h k) c) x))
+        (@and_intro (Lt (add h k) c) (Or (Eq Nat (add h k) (add h k)) (Eq Nat (add (add h k) c) (add h k))) x
+          (@or_inl (Eq Nat (add h k) (add h k)) (Eq Nat (add (add h k) c) (add h k)) (eq_refl (add h k)))))
+    (fun (x : Same (leb (succ (add h k)) c) no) =>
+      @eq_subst Nat (natSub (add h k) c) (kpPos c h k) (fun (z : Nat) => PosOf c (add h k) z)
+        (@eq_symm Nat (kpPos c h k) (natSub (add h k) c) (pick_f Nat (leb (succ (add h k)) c) (add h k) (natSub (add h k) c) x))
+        (@and_intro (Lt (natSub (add h k) c) c) (Or (Eq Nat (natSub (add h k) c) (add h k)) (Eq Nat (add (natSub (add h k) c) c) (add h k)))
+          (add_le_cancel_r (succ (natSub (add h k) c)) c c
+            (@eq_subst Nat (succ (add h k)) (add (succ (natSub (add h k) c)) c) (fun (z : Nat) => Le z (add c c))
+              (@eq_symm Nat (add (succ (natSub (add h k) c)) c) (succ (add h k))
+                (@eq_trans Nat (add (succ (natSub (add h k) c)) c) (succ (add (natSub (add h k) c) c)) (succ (add h k)) (succ_add c (natSub (add h k) c))
+                  (@eq_congr Nat Nat (add (natSub (add h k) c) c) (add h k) succ (sub_add_le c (add h k) (kp_le_of_no (add h k) c x)))))
+              (kp_lt2 h k c hh hk)))
+          (@or_inr (Eq Nat (natSub (add h k) c) (add h k)) (Eq Nat (add (natSub (add h k) c) c) (add h k)) (sub_add_le c (add h k) (kp_le_of_no (add h k) c x)))))
+theorem kp_bound (c h k : Nat) (hh : Lt h c) (hk : Le k c) : Lt (kpPos c h k) c := @and_left (Lt (kpPos c h k) c) (Or (Eq Nat (kpPos c h k) (add h k)) (Eq Nat (add (kpPos c h k) c) (add h k))) (kp_pos_spec c h k hh hk)
+theorem kp_cancel_r (a b c : Nat) (h : Eq Nat (add a c) (add b c)) : Eq Nat a b :=
+  add_cancel_l a b c (@eq_trans Nat (add c a) (add a c) (add c b) (add_comm c a) (@eq_trans Nat (add a c) (add b c) (add c b) h (add_comm b c)))
+# q + c = n, p = n, p < c is absurd.
+theorem kp_lap_abs (c n p q : Nat) (hp : Lt p c) (e1 : Eq Nat p n) (e2 : Eq Nat (add q c) n) : Falsity :=
+  not_lt_le p c hp (@eq_subst Nat (add q c) p (fun (z : Nat) => Le c z) (@eq_trans Nat (add q c) n p e2 (@eq_symm Nat p n e1)) (le_add_l q c)) Falsity
+theorem kp_uniq (c n p q : Nat) (hp : PosOf c n p) (hq : PosOf c n q) : Eq Nat p q :=
+  hp (Eq Nat p q) (fun (lp : Lt p c) (op : Or (Eq Nat p n) (Eq Nat (add p c) n)) =>
+    hq (Eq Nat p q) (fun (lq : Lt q c) (oq : Or (Eq Nat q n) (Eq Nat (add q c) n)) =>
+      op (Eq Nat p q)
+        (fun (a : Eq Nat p n) => oq (Eq Nat p q)
+          (fun (b : Eq Nat q n) => @eq_trans Nat p n q a (@eq_symm Nat q n b))
+          (fun (b : Eq Nat (add q c) n) => kp_lap_abs c n p q lp a b (Eq Nat p q)))
+        (fun (a : Eq Nat (add p c) n) => oq (Eq Nat p q)
+          (fun (b : Eq Nat q n) => kp_lap_abs c n q p lq b a (Eq Nat p q))
+          (fun (b : Eq Nat (add q c) n) => kp_cancel_r p q c (@eq_trans Nat (add p c) n (add q c) a (@eq_symm Nat (add q c) n b))))))
+theorem kp_swap (p k c : Nat) : Eq Nat (add (add p k) c) (add (add p c) k) :=
+  @eq_trans Nat (add (add p k) c) (add p (add k c)) (add (add p c) k) (add_assoc p k c)
+    (@eq_trans Nat (add p (add k c)) (add p (add c k)) (add (add p c) k) (@eq_congr Nat Nat (add k c) (add c k) (add p) (add_comm k c))
+      (@eq_symm Nat (add (add p c) k) (add p (add c k)) (add_assoc p c k)))
+theorem kp_compose (c m k p q : Nat) (hp : PosOf c m p) (hq : PosOf c (add p k) q) (hb : Lt (add m k) (add c c)) : PosOf c (add m k) q :=
+  hp (PosOf c (add m k) q) (fun (lp : Lt p c) (op : Or (Eq Nat p m) (Eq Nat (add p c) m)) =>
+    hq (PosOf c (add m k) q) (fun (lq : Lt q c) (oq : Or (Eq Nat q (add p k)) (Eq Nat (add q c) (add p k))) =>
+      op (PosOf c (add m k) q)
+        (fun (a : Eq Nat p m) => @and_intro (Lt q c) (Or (Eq Nat q (add m k)) (Eq Nat (add q c) (add m k))) lq
+          (@eq_subst Nat p m (fun (z : Nat) => Or (Eq Nat q (add z k)) (Eq Nat (add q c) (add z k))) a oq))
+        (fun (a : Eq Nat (add p c) m) => oq (PosOf c (add m k) q)
+          (fun (b : Eq Nat q (add p k)) => @and_intro (Lt q c) (Or (Eq Nat q (add m k)) (Eq Nat (add q c) (add m k))) lq
+            (@or_inr (Eq Nat q (add m k)) (Eq Nat (add q c) (add m k))
+              (@eq_trans Nat (add q c) (add (add p k) c) (add m k) (@eq_congr Nat Nat q (add p k) (fun (z : Nat) => add z c) b)
+                (@eq_trans Nat (add (add p k) c) (add (add p c) k) (add m k) (kp_swap p k c) (@eq_congr Nat Nat (add p c) m (fun (z : Nat) => add z k) a)))))
+          (fun (b : Eq Nat (add q c) (add p k)) =>
+            not_lt_le (add m k) (add c c) hb
+              (@eq_subst Nat (add (add q c) c) (add m k) (fun (z : Nat) => Le (add c c) z)
+                (@eq_trans Nat (add (add q c) c) (add (add p k) c) (add m k) (@eq_congr Nat Nat (add q c) (add p k) (fun (z : Nat) => add z c) b)
+                  (@eq_trans Nat (add (add p k) c) (add (add p c) k) (add m k) (kp_swap p k c) (@eq_congr Nat Nat (add p c) m (fun (z : Nat) => add z k) a)))
+                (add_le_add_r c (add q c) (le_add_l q c) c))
+              (PosOf c (add m k) q)))))
+# Lean push.
+theorem kp_push (c h k : Nat) (hh : Lt h c) (hk : Lt k c) : Eq Nat (kpPos c (kpPos c h k) one) (kpPos c h (add k one)) :=
+  kp_uniq c (add (add h k) one) (kpPos c (kpPos c h k) one) (kpPos c h (add k one))
+    (kp_compose c (add h k) one (kpPos c h k) (kpPos c (kpPos c h k) one) (kp_pos_spec c h k hh (lt_le k c hk))
+      (kp_pos_spec c (kpPos c h k) one (kp_bound c h k hh (lt_le k c hk)) (le_trans one (succ h) c (le_zero h) hh))
+      (kp_lt2 h (succ k) c hh hk))
+    (kp_pos_spec c h (add k one) hh hk)
+# Lean shift.
+theorem kp_shift (c h k : Nat) (hh : Lt h c) (hk : Lt k c) : Eq Nat (kpPos c (kpPos c h one) k) (kpPos c h (add k one)) :=
+  kp_uniq c (add (succ h) k) (kpPos c (kpPos c h one) k) (kpPos c h (add k one))
+    (kp_compose c (succ h) k (kpPos c h one) (kpPos c (kpPos c h one) k) (kp_pos_spec c h one hh (le_trans one (succ h) c (le_zero h) hh))
+      (kp_pos_spec c (kpPos c h one) k (kp_bound c h one hh (le_trans one (succ h) c (le_zero h) hh)) (lt_le k c hk))
+      (@eq_subst Nat (succ (add h k)) (add (succ h) k) (fun (z : Nat) => Lt z (add c c)) (@eq_symm Nat (add (succ h) k) (succ (add h k)) (succ_add k h)) (kp_lt2 h (succ k) c hh hk)))
+    (@eq_subst Nat (succ (add h k)) (add (succ h) k) (fun (z : Nat) => PosOf c z (kpPos c h (add k one))) (@eq_symm Nat (add (succ h) k) (succ (add h k)) (succ_add k h))
+      (kp_pos_spec c h (add k one) hh hk))
+theorem kp_hcancel (h a b c : Nat) (e : Eq Nat (add (add h a) c) (add h b)) : Eq Nat (add a c) b :=
+  add_cancel_l (add a c) b h (@eq_trans Nat (add h (add a c)) (add (add h a) c) (add h b) (@eq_symm Nat (add (add h a) c) (add h (add a c)) (add_assoc h a c)) e)
+# Lean distinct.
+theorem kp_distinct (c h j k : Nat) (hh : Lt h c) (hj : Lt j k) (hk : Lt k c) (e : Eq Nat (kpPos c h j) (kpPos c h k)) : Falsity :=
+  kp_pos_spec c h j hh (lt_le j c (le_trans (succ j) k c hj (lt_le k c hk))) Falsity
+   (fun (lp : Lt (kpPos c h j) c) (op : Or (Eq Nat (kpPos c h j) (add h j)) (Eq Nat (add (kpPos c h j) c) (add h j))) =>
+    kp_pos_spec c h k hh (lt_le k c hk) Falsity
+     (fun (lq : Lt (kpPos c h k) c) (oq : Or (Eq Nat (kpPos c h k) (add h k)) (Eq Nat (add (kpPos c h k) c) (add h k))) =>
+      op Falsity
+        (fun (a : Eq Nat (kpPos c h j) (add h j)) => oq Falsity
+          (fun (b : Eq Nat (kpPos c h k) (add h k)) =>
+            kp_lt_ne j k hj (add_cancel_l j k h (@eq_trans Nat (add h j) (kpPos c h j) (add h k) (@eq_symm Nat (kpPos c h j) (add h j) a) (@eq_trans Nat (kpPos c h j) (kpPos c h k) (add h k) e b))))
+          (fun (b : Eq Nat (add (kpPos c h k) c) (add h k)) =>
+            not_lt_le k c hk (@eq_subst Nat (add j c) k (fun (z : Nat) => Le c z)
+              (kp_hcancel h j k c (@eq_trans Nat (add (add h j) c) (add (kpPos c h k) c) (add h k)
+                (@eq_congr Nat Nat (add h j) (kpPos c h k) (fun (z : Nat) => add z c) (@eq_trans Nat (add h j) (kpPos c h j) (kpPos c h k) (@eq_symm Nat (kpPos c h j) (add h j) a) e)) b))
+              (le_add_l j c)) Falsity))
+        (fun (a : Eq Nat (add (kpPos c h j) c) (add h j)) => oq Falsity
+          (fun (b : Eq Nat (kpPos c h k) (add h k)) =>
+            not_lt_le j k hj (@eq_subst Nat (add k c) j (fun (z : Nat) => Le k z)
+              (kp_hcancel h k j c (@eq_trans Nat (add (add h k) c) (add (kpPos c h j) c) (add h j)
+                (@eq_congr Nat Nat (add h k) (kpPos c h j) (fun (z : Nat) => add z c) (@eq_trans Nat (add h k) (kpPos c h k) (kpPos c h j) (@eq_symm Nat (kpPos c h k) (add h k) b) (@eq_symm Nat (kpPos c h j) (kpPos c h k) e))) a))
+              (le_add_r k c)) Falsity)
+          (fun (b : Eq Nat (add (kpPos c h k) c) (add h k)) =>
+            kp_lt_ne j k hj (add_cancel_l j k h (@eq_trans Nat (add h j) (add (kpPos c h j) c) (add h k) (@eq_symm Nat (add (kpPos c h j) c) (add h j) a)
+              (@eq_trans Nat (add (kpPos c h j) c) (add (kpPos c h k) c) (add h k) (@eq_congr Nat Nat (kpPos c h j) (kpPos c h k) (fun (z : Nat) => add z c) e) b)))))))
