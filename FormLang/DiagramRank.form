@@ -58,3 +58,205 @@ def drkLoop (es : List DEdge) : Nat -> List Nat -> List (List Nat) :=
 def dLayers (g : DGraph) : List (List Nat) :=
   let xs := dIndices DNode (dNodes g);
   drkLoop (drkEdges g) (length Nat xs) xs
+
+# A single conserved sum handles both length (weight one) and multiplicity
+# of any index (Kronecker delta). Flattening counts _all_ occurrences, even
+# duplicates within a row, rather than just the number of rows containing i.
+def drkFlat : List (List Nat) -> List Nat := flatMap (List Nat) Nat (fun (xs : List Nat) => xs)
+def drkSum (w : Nat -> Nat) : List Nat -> Nat :=
+  lrec Nat (fun (xs : List Nat) => Nat) zero (fun (x : Nat) (xs : List Nat) (r : Nat) => add r (w x))
+def drkCount (i : Nat) (rs : List (List Nat)) : Nat := drkSum (delta i) (drkFlat rs)
+def drkRows (rs : List (List Nat)) : Prop :=
+  forall (xs : List Nat), Mem (List Nat) xs rs -> Same (dNull Nat xs) no
+
+def DRanked (g : DGraph) (rs : List (List Nat)) : Prop :=
+  And (drkRows rs) (forall (i : Nat), Eq Nat (drkCount i rs)
+    (pick Nat (leb (succ i) (length DNode (dNodes g))) one zero))
+
+theorem drkSum_append (w : Nat -> Nat) (ys : List Nat) : forall (xs : List Nat),
+    Eq Nat (drkSum w (append Nat xs ys)) (add (drkSum w ys) (drkSum w xs)) :=
+  lind Nat (fun (xs : List Nat) => Eq Nat (drkSum w (append Nat xs ys)) (add (drkSum w ys) (drkSum w xs)))
+    (eq_refl (drkSum w ys))
+    (fun (x : Nat) (xs : List Nat) (ih : Eq Nat (drkSum w (append Nat xs ys)) (add (drkSum w ys) (drkSum w xs))) =>
+      let l := drkSum w (append Nat xs ys);
+      let a := drkSum w ys;
+      let b := drkSum w xs;
+      @eq_trans Nat (add l (w x)) (add (add a b) (w x)) (add a (add b (w x)))
+        (add_eq2 l (add a b) (w x) (w x) ih (eq_refl (w x))) (add_assoc a b (w x)))
+
+theorem drkSum_cons (w : Nat -> Nat) (x : Nat) (ys zs : List Nat) : forall (b : Bit),
+    Eq Nat (add (drkSum w (pick (List Nat) b (dPut x ys) ys))
+                (drkSum w (pick (List Nat) (notB b) (dPut x zs) zs)))
+      (add (add (drkSum w ys) (drkSum w zs)) (w x)) :=
+  let y := drkSum w ys;
+  let z := drkSum w zs;
+  bitInd (fun (b : Bit) => Eq Nat (add (drkSum w (pick (List Nat) b (dPut x ys) ys))
+                                      (drkSum w (pick (List Nat) (notB b) (dPut x zs) zs)))
+                           (add (add y z) (w x)))
+    (add_swap4 y (w x) z zero)
+    (@eq_symm Nat (add (add y z) (w x)) (add y (add z (w x))) (add_assoc y z (w x)))
+
+theorem drkSum_split (p : Nat -> Bit) (w : Nat -> Nat) : forall (xs : List Nat),
+    Eq Nat (add (drkSum w (filter Nat p xs)) (drkSum w (filter Nat (drkOther p) xs))) (drkSum w xs) :=
+  let a := fun (xs : List Nat) => filter Nat p xs;
+  let b := fun (xs : List Nat) => filter Nat (drkOther p) xs;
+  let s := fun (xs : List Nat) => add (drkSum w (a xs)) (drkSum w (b xs));
+  lind Nat (fun (xs : List Nat) => Eq Nat (s xs) (drkSum w xs)) (eq_refl zero)
+    (fun (x : Nat) (xs : List Nat) (ih : Eq Nat (s xs) (drkSum w xs)) =>
+      @eq_trans Nat (s (dPut x xs)) (add (s xs) (w x)) (add (drkSum w xs) (w x))
+        (drkSum_cons w x (a xs) (b xs) (p x)) (add_eq2 (s xs) (drkSum w xs) (w x) (w x) ih (eq_refl (w x))))
+
+# Both branches must make progress. In particular the default in drkBreak
+# must be a pending node, not a constant index or an arbitrary edge endpoint.
+theorem drkNonempty (x : Nat) : forall (xs : List Nat), Mem Nat x xs -> Same (dNull Nat xs) no :=
+  lind Nat (fun (xs : List Nat) => Mem Nat x xs -> Same (dNull Nat xs) no)
+    (fun (m : Mem Nat x dEmpty) => m (Same yes no))
+    (fun (y : Nat) (ys : List Nat) (ih : Mem Nat x ys -> Same (dNull Nat ys) no)
+        (m : Mem Nat x (dPut y ys)) => eq_refl no)
+
+theorem drkFiltered (p : Nat -> Bit) (x : Nat) (xs : List Nat) (m : Mem Nat x xs) (h : Holds (p x)) :
+    Same (dNull Nat (filter Nat p xs)) no :=
+  drkNonempty x (filter Nat p xs)
+    (mpr (Mem Nat x (filter Nat p xs)) (FiltP Nat p xs x) (mem_filter Nat p x xs)
+      (@and_intro (Mem Nat x xs) (Holds (p x)) m h))
+
+theorem drkFirst (first : Nat) (xs : List Nat) (m : Mem Nat first xs) : forall (ys : List Nat),
+    (forall (i : Nat), Mem Nat i ys -> Mem Nat i xs) -> Mem Nat (dGet Nat first ys zero) xs :=
+  let goal := fun (ys : List Nat) => (forall (i : Nat), Mem Nat i ys -> Mem Nat i xs) -> Mem Nat (dGet Nat first ys zero) xs;
+  lind Nat goal (fun (sub : forall (i : Nat), Mem Nat i dEmpty -> Mem Nat i xs) => m)
+    (fun (y : Nat) (ys : List Nat) (ih : goal ys) (sub : forall (i : Nat), Mem Nat i (dPut y ys) -> Mem Nat i xs) =>
+      sub y (mem_head Nat y ys))
+
+theorem drkBreak_mem (es : List DEdge) (x : Nat) (tail : List Nat) :
+    Mem Nat (drkBreak es x (dPut x tail)) (dPut x tail) :=
+  let xs := dPut x tail;
+  let p := drkTargets es (drkOther (drkMember xs));
+  let ys := filter Nat p xs;
+  drkFirst x xs (mem_head Nat x tail) ys (fun (i : Nat) (m : Mem Nat i ys) =>
+    @and_left (Mem Nat i xs) (Holds (p i)) (mp (Mem Nat i ys) (FiltP Nat p xs i) (mem_filter Nat p i xs) m))
+
+def drkConserved (xs row rest : List Nat) : Prop :=
+  forall (w : Nat -> Nat), Eq Nat (add (drkSum w row) (drkSum w rest)) (drkSum w xs)
+def drkStepOK (xs : List Nat) (s : Prod (List Nat) (List Nat)) : Prop :=
+  let row := fst (List Nat) (List Nat) s;
+  And (Same (dNull Nat row) no) (drkConserved xs row (snd (List Nat) (List Nat) s))
+
+theorem drkSplit_ok (p : Nat -> Bit) (xs : List Nat) (h : Same (dNull Nat (filter Nat p xs)) no) :
+    drkStepOK xs (drkSplit p xs) :=
+  @and_intro (Same (dNull Nat (filter Nat p xs)) no)
+    (drkConserved xs (filter Nat p xs) (filter Nat (drkOther p) xs)) h
+    (fun (w : Nat -> Nat) => drkSum_split p w xs)
+
+theorem drkRound_ok (es : List DEdge) (x : Nat) (tail : List Nat) :
+    drkStepOK (dPut x tail) (drkRound es x tail) :=
+  let xs := dPut x tail;
+  let p := drkReady es xs;
+  let i := drkBreak es x xs;
+  let q := beq i;
+  let empty := dNull Nat (filter Nat p xs);
+  bitInd (fun (b : Bit) => Same empty b ->
+      drkStepOK xs (pick (Prod (List Nat) (List Nat)) b (drkSplit q xs) (drkSplit p xs)))
+    (fun (h : Holds empty) => drkSplit_ok q xs (drkFiltered q i xs (drkBreak_mem es x tail) (beq_refl i)))
+    (fun (h : Same empty no) => drkSplit_ok p xs h) empty (eq_refl empty)
+
+theorem drkPositive : forall (xs : List Nat), Same (dNull Nat xs) no -> Le one (length Nat xs) :=
+  lind Nat (fun (xs : List Nat) => Same (dNull Nat xs) no -> Le one (length Nat xs))
+    (fun (h : Same yes no) => yes_ne_no h (Le one zero))
+    (fun (x : Nat) (xs : List Nat) (ih : Same (dNull Nat xs) no -> Le one (length Nat xs)) (h : Same no no) =>
+      le_zero (length Nat xs))
+
+theorem drkProgress (xs row rest : List Nat) (h : Same (dNull Nat row) no) (s : drkConserved xs row rest) :
+    Lt (length Nat rest) (length Nat xs) :=
+  let a := length Nat row;
+  let b := length Nat rest;
+  let n := length Nat xs;
+  le_trans (succ b) (add b a) n (add_le_add_l one a b (drkPositive row h))
+    (le_of_eq (add b a) n (@eq_trans Nat (add b a) (add a b) n (add_comm b a) (s (fun (i : Nat) => one))))
+
+# The recursive invariant is over arbitrary pending lists, not merely the
+# original range. Exhaustion of the fuel cannot truncate a nonempty list.
+def drkSameSum (xs : List Nat) (rs : List (List Nat)) : Prop :=
+  forall (w : Nat -> Nat), Eq Nat (drkSum w (drkFlat rs)) (drkSum w xs)
+def drkPartition (xs : List Nat) (rs : List (List Nat)) : Prop := And (drkRows rs) (drkSameSum xs rs)
+
+theorem drkPartition_nil : drkPartition dEmpty (nilL (List Nat)) :=
+  @and_intro (drkRows (nilL (List Nat))) (drkSameSum dEmpty (nilL (List Nat)))
+    (fun (row : List Nat) (m : Mem (List Nat) row (nilL (List Nat))) => m (Same (dNull Nat row) no))
+    (fun (w : Nat -> Nat) => eq_refl zero)
+
+theorem drkRows_cons (row : List Nat) (rs : List (List Nat)) (h : Same (dNull Nat row) no) (t : drkRows rs) :
+    drkRows (consL (List Nat) row rs) :=
+  fun (xs : List Nat) (m : Mem (List Nat) xs (consL (List Nat) row rs)) =>
+    m (Same (dNull Nat xs) no)
+      (fun (e : Eq (List Nat) xs row) => @eq_symm (List Nat) xs row e (fun (ys : List Nat) => Same (dNull Nat ys) no) h)
+      (t xs)
+
+theorem drkSum_rows (xs row rest : List Nat) (rs : List (List Nat)) (s : drkConserved xs row rest)
+    (t : drkSameSum rest rs) : drkSameSum xs (consL (List Nat) row rs) :=
+  fun (w : Nat -> Nat) =>
+    let a := drkSum w row;
+    let b := drkSum w rest;
+    let c := drkSum w (drkFlat rs);
+    let d := drkSum w xs;
+    @eq_trans Nat (drkSum w (append Nat row (drkFlat rs))) (add c a) d (drkSum_append w (drkFlat rs) row)
+      (@eq_trans Nat (add c a) (add a c) d (add_comm c a)
+        (@eq_trans Nat (add a c) (add a b) d (@eq_congr Nat Nat c b (add a) (t w)) (s w)))
+
+def drkFuel (n : Nat) (f : List Nat -> List (List Nat)) (xs : List Nat) : Prop :=
+  Le (length Nat xs) n -> drkPartition xs (f xs)
+
+theorem drkPass (n : Nat) (f : List Nat -> List (List Nat)) (ih : forall (ys : List Nat), drkFuel n f ys)
+    (xs : List Nat) (h : Le (length Nat xs) (succ n)) (s : Prod (List Nat) (List Nat)) (ok : drkStepOK xs s) :
+    drkPartition xs (consL (List Nat) (fst (List Nat) (List Nat) s) (f (snd (List Nat) (List Nat) s))) :=
+  let row := fst (List Nat) (List Nat) s;
+  let rest := snd (List Nat) (List Nat) s;
+  let rs := f rest;
+  let rows := consL (List Nat) row rs;
+  ok (drkPartition xs rows) (fun (p : Same (dNull Nat row) no) (q : drkConserved xs row rest) =>
+    have bound : Le (length Nat rest) n :=
+      le_trans (succ (length Nat rest)) (length Nat xs) (succ n) (drkProgress xs row rest p q) h;
+    ih rest bound (drkPartition xs rows) (fun (r : drkRows rs) (t : drkSameSum rest rs) =>
+      @and_intro (drkRows rows) (drkSameSum xs rows) (drkRows_cons row rs p r) (drkSum_rows xs row rest rs q t)))
+
+theorem drkLoop_ok (es : List DEdge) : forall (n : Nat) (xs : List Nat), drkFuel n (drkLoop es n) xs :=
+  let inv := fun (n : Nat) => drkFuel n (drkLoop es n);
+  natInd (fun (n : Nat) => forall (xs : List Nat), inv n xs)
+    (lind Nat (inv zero) (fun (h : Le zero zero) => drkPartition_nil)
+      (fun (x : Nat) (tail : List Nat) (u : inv zero tail) (h : Le (succ (length Nat tail)) zero) =>
+        not_succ_le_zero (length Nat tail) (drkPartition (dPut x tail) (nilL (List Nat))) h))
+    (fun (n : Nat) (ih : forall (xs : List Nat), inv n xs) =>
+      lind Nat (inv (succ n)) (fun (h : Le zero (succ n)) => drkPartition_nil)
+        (fun (x : Nat) (tail : List Nat) (u : inv (succ n) tail) (h : Le (length Nat (dPut x tail)) (succ n)) =>
+          drkPass n (drkLoop es n) ih (dPut x tail) h (drkRound es x tail) (drkRound_ok es x tail)))
+
+# dRange appends the new index at each successor. The recurrence below
+# turns conservation relative to the input into an absolute occurrence count.
+def drkCell (i n : Nat) : Nat := pick Nat (leb (succ i) n) one zero
+def drkCellStep (n i : Nat) : Prop :=
+  Eq Nat (add (add zero (delta i n)) (drkCell i n)) (drkCell i (succ n))
+
+theorem drkCell_step : forall (n i : Nat), drkCellStep n i :=
+  natInd (fun (n : Nat) => forall (i : Nat), drkCellStep n i)
+    (fun (i : Nat) => nat_cases i (drkCellStep zero) (eq_refl one) (fun (j : Nat) => eq_refl zero))
+    (fun (n : Nat) (ih : forall (i : Nat), drkCellStep n i) (i : Nat) =>
+      nat_cases i (drkCellStep (succ n)) (eq_refl one) ih)
+
+theorem drkRange (i : Nat) : forall (n : Nat), Eq Nat (drkSum (delta i) (dRange n)) (drkCell i n) :=
+  let total := fun (n : Nat) => drkSum (delta i) (dRange n);
+  natInd (fun (n : Nat) => Eq Nat (total n) (drkCell i n)) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (total n) (drkCell i n)) =>
+      let k := add zero (delta i n);
+      @eq_trans Nat (total (succ n)) (add k (total n)) (drkCell i (succ n))
+        (drkSum_append (delta i) (dPut n dEmpty) (dRange n))
+        (@eq_trans Nat (add k (total n)) (add k (drkCell i n)) (drkCell i (succ n))
+          (@eq_congr Nat Nat (total n) (drkCell i n) (add k) ih) (drkCell_step n i)))
+
+theorem d_ranked (g : DGraph) : DRanked g (dLayers g) :=
+  let n := length DNode (dNodes g);
+  let xs := dIndices DNode (dNodes g);
+  let rs := dLayers g;
+  drkLoop_ok (drkEdges g) (length Nat xs) xs (le_refl (length Nat xs)) (DRanked g rs)
+    (fun (h : drkRows rs) (s : drkSameSum xs rs) =>
+      @and_intro (drkRows rs) (forall (i : Nat), Eq Nat (drkCount i rs) (drkCell i n)) h
+        (fun (i : Nat) => @eq_trans Nat (drkCount i rs) (drkSum (delta i) xs) (drkCell i n)
+          (s (delta i)) (drkRange i n)))
