@@ -1,0 +1,72 @@
+import X64Placement
+import NatKInvokeGuest
+
+# Port of FormLang/Backend/X64PairedService.lean, part one: Input, predict and
+# prediction. Input drops Lean's `image : PairedImage.accept b` field (no
+# theorem in this file or X64PairedService uses it), so hypotheses are weaker
+# and statements stronger. Form's Req input is an N rather than a UInt8, so
+# Lean's intrinsic `q.input.toNat < 256` is the explicit field `byte`.
+# Lean's Option Response is PRes over ONat (prSome (osome v) = result v, onone = invalid).
+
+def Input : KB -> Tenant -> Req -> Prop := fun (b : KB) (t : Tenant) (q : Req) => forall (R : Prop),
+  (Holds (layout b t) -> Le (kiLen q) n256 -> Lt (kiIn q) n256 -> Eq Nat (entry b (add (kroot t) four) zero) (kiIn q) ->
+   Eq Nat (entry b (add (kroot t) four) one) (kiLen q) -> Eq Nat (entry b (add (kroot t) four) two) (kiLen q) ->
+   (forall (j : Nat), Lt j (kiLen q) -> Eq Nat (entry b (add (kroot t) four) (add three j)) (kbLoad (Req_code q) j)) -> R) -> R
+
+def PRes : Type := %type
+def prNone : PRes := %ctor
+def prSome : ONat -> PRes := %ctor
+def presRec : forall (C : PRes -> Type), C prNone -> (forall (o : ONat), C (prSome o)) -> forall (r : PRes), C r := %rec
+
+def psW : KB -> Tenant -> Nat -> Nat := fun (b : KB) (t : Tenant) (i : Nat) => entry b (add (kroot t) four) i
+def predict : KB -> Tenant -> PRes := fun (b : KB) (t : Tenant) =>
+  pick PRes (andB (leb (succ (psW b t zero)) n256) (andB (leb (psW b t one) n256) (leb (psW b t two) n256)))
+    (prSome (obindN (kgInterpret (fun (j : Nat) => psW b t (add three j)) (psW b t zero) zero (psW b t one) (psW b t two)) kbOut)) prNone
+
+# Lean KGuest.interpret_span: the interpreter only reads the code window.
+theorem interp_span (m1 m2 : Nat -> Nat) (L : Nat) (H : forall (j : Nat), Lt j L -> Eq Nat (m1 j) (m2 j)) :
+    forall (n : Nat) (a p g : Nat), Le (add p n) L -> Eq ONat (kgInterp m1 n a p g) (kgInterp m2 n a p g) :=
+  natInd (fun (n : Nat) => forall (a p g : Nat), Le (add p n) L -> Eq ONat (kgInterp m1 n a p g) (kgInterp m2 n a p g))
+    (fun (a p g : Nat) (h : Le (add p zero) L) => eq_refl (osome a))
+    (fun (k : Nat) (ih : forall (a p g : Nat), Le (add p k) L -> Eq ONat (kgInterp m1 k a p g) (kgInterp m2 k a p g)) (a p : Nat) =>
+      natInd (fun (g : Nat) => Le (add p (succ k)) L -> Eq ONat (kgInterp m1 (succ k) a p g) (kgInterp m2 (succ k) a p g))
+        (fun (h : Le (add p (succ k)) L) => eq_refl onone)
+        (fun (g1 : Nat) (u : Le (add p (succ k)) L -> Eq ONat (kgInterp m1 (succ k) a p g1) (kgInterp m2 (succ k) a p g1)) (h : Le (add p (succ k)) L) =>
+          (fun (hk : Le (add (succ p) k) L) =>
+            @eq_subst Nat (m1 p) (m2 p)
+              (fun (z : Nat) => Eq ONat (obindN (kgStep a (m1 p)) (fun (v : Nat) => kgInterp m1 k v (succ p) g1)) (obindN (kgStep a z) (fun (v : Nat) => kgInterp m2 k v (succ p) g1)))
+              (H p (le_trans (succ p) (add (succ p) k) L (le_add_r (succ p) k) hk))
+              (ki_bind_cong (fun (v : Nat) => kgInterp m1 k v (succ p) g1) (fun (v : Nat) => kgInterp m2 k v (succ p) g1)
+                (fun (v : Nat) => ih v (succ p) g1 hk) (kgStep a (m1 p))))
+          (rw_le (succ (add p k)) L (add (succ p) k) L (@eq_symm Nat (add (succ p) k) (succ (add p k)) (succ_add k p)) (eq_refl L) h)))
+
+theorem kgi_cong (M : Nat -> Nat) (a a2 n n2 g g2 : Nat) (ea : Eq Nat a a2) (en : Eq Nat n n2) (eg : Eq Nat g g2) :
+    Eq ONat (kgInterpret M a zero n g) (kgInterpret M a2 zero n2 g2) :=
+  @eq_subst Nat a a2 (fun (z : Nat) => Eq ONat (kgInterpret M a zero n g) (kgInterpret M z zero n2 g2)) ea
+    (@eq_subst Nat n n2 (fun (z : Nat) => Eq ONat (kgInterpret M a zero n g) (kgInterpret M a zero z g2)) en
+      (@eq_subst Nat g g2 (fun (z : Nat) => Eq ONat (kgInterpret M a zero n g) (kgInterpret M a zero n z)) eg
+        (eq_refl (kgInterpret M a zero n g))))
+
+theorem prediction (b : KB) (t : Tenant) (q : Req) (h : Input b t q) : Eq PRes (predict b t) (prSome (kbEngine (Req_input q) (Req_code q))) :=
+  h (Eq PRes (predict b t) (prSome (kbEngine (Req_input q) (Req_code q))))
+    (fun (job : Holds (layout b t)) (len : Le (kiLen q) n256) (byte : Lt (kiIn q) n256) (e0 : Eq Nat (psW b t zero) (kiIn q))
+         (e1 : Eq Nat (psW b t one) (kiLen q)) (e2 : Eq Nat (psW b t two) (kiLen q))
+         (pay : forall (j : Nat), Lt j (kiLen q) -> Eq Nat (psW b t (add three j)) (kbLoad (Req_code q) j)) =>
+      @eq_trans PRes (predict b t)
+        (prSome (obindN (kgInterpret (fun (j : Nat) => psW b t (add three j)) (psW b t zero) zero (psW b t one) (psW b t two)) kbOut))
+        (prSome (kbEngine (Req_input q) (Req_code q)))
+        (pick_t PRes (andB (leb (succ (psW b t zero)) n256) (andB (leb (psW b t one) n256) (leb (psW b t two) n256)))
+          (prSome (obindN (kgInterpret (fun (j : Nat) => psW b t (add three j)) (psW b t zero) zero (psW b t one) (psW b t two)) kbOut)) prNone
+          (holds_and (leb (succ (psW b t zero)) n256) (andB (leb (psW b t one) n256) (leb (psW b t two) n256))
+            (@eq_subst Nat (kiIn q) (psW b t zero) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (psW b t zero) (kiIn q) e0) byte)
+            (holds_and (leb (psW b t one) n256) (leb (psW b t two) n256)
+              (@eq_subst Nat (kiLen q) (psW b t one) (fun (z : Nat) => Holds (leb z n256)) (@eq_symm Nat (psW b t one) (kiLen q) e1) len)
+              (@eq_subst Nat (kiLen q) (psW b t two) (fun (z : Nat) => Holds (leb z n256)) (@eq_symm Nat (psW b t two) (kiLen q) e2) len))))
+        (@eq_congr ONat PRes (kgInterpret (fun (j : Nat) => psW b t (add three j)) (psW b t zero) zero (psW b t one) (psW b t two))
+          (kgInterpret (kbLoad (Req_code q)) (kiIn q) zero (kiLen q) (kiLen q)) (fun (o : ONat) => prSome (obindN o kbOut))
+          (@eq_trans ONat (kgInterpret (fun (j : Nat) => psW b t (add three j)) (psW b t zero) zero (psW b t one) (psW b t two))
+            (kgInterpret (fun (j : Nat) => psW b t (add three j)) (kiIn q) zero (kiLen q) (kiLen q))
+            (kgInterpret (kbLoad (Req_code q)) (kiIn q) zero (kiLen q) (kiLen q))
+            (kgi_cong (fun (j : Nat) => psW b t (add three j)) (psW b t zero) (kiIn q) (psW b t one) (kiLen q) (psW b t two) (kiLen q) e0 e1 e2)
+            (interp_span (fun (j : Nat) => psW b t (add three j)) (kbLoad (Req_code q)) (kiLen q) pay (kiLen q) (kiIn q) zero (kiLen q)
+              (rw_le (kiLen q) (kiLen q) (add zero (kiLen q)) (kiLen q) (@eq_symm Nat (add zero (kiLen q)) (kiLen q) (zero_add (kiLen q))) (eq_refl (kiLen q)) (le_refl (kiLen q)))))))
