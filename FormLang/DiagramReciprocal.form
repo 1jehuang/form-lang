@@ -1,0 +1,120 @@
+import DiagramCycle
+
+def drecBetween (d : DDir) (a b : DRect) (k : Nat) : Prop :=
+  Or (Le (add (dTrailing d a b) k) (dLeading d a b))
+     (Le (add (dTrailing d b a) k) (dLeading d b a))
+
+# Switching the arc's endpoints presents the opposite side of the same
+# box. This bound holds even for a degenerate box or an invalid plan.
+theorem drec_axis (a b : DRect) : forall (d : DDir), Le (dLeading d a b) (dTrailing d b a) :=
+  let horiz := fun (r : DRect) => le_trans (dLeft r) (dCX r) (dRight r) (dwv_left_le r) (dwv_cx_le r);
+  dDirInd (fun (d : DDir) => Le (dLeading d a b) (dTrailing d b a))
+    (dwv_top_le b) (dwv_top_le a) (horiz b) (horiz a)
+
+theorem drec_opposed (d : DDir) (a b : DRect) (k : Nat) (pos : Lt zero k)
+    (fwd : Holds (dProgress d k a b)) (back : Holds (dProgress d k b a)) : Falsity :=
+  let x := dTrailing d a b;
+  let y := dTrailing d b a;
+  not_lt_le x y
+    (le_trans (succ x) (dLeading d a b) y (dcy_mono d a b one k pos fwd) (drec_axis a b d))
+    (le_trans y (dLeading d b a) x (dcy_mono d b a zero k (le_zero k) back) (drec_axis b a d))
+
+# For any two distinct members, at least one passes. A failed head uses
+# the whole budget, so every tail occurrence must pass. No deduplication
+# or decidable equality on elements is needed.
+theorem drec_pass (A : Type) (test : A -> Bit) (a b : A) (diff : Not (Eq A a b)) :
+    forall (xs : List A), Le (dFaults A test xs) one -> Mem A a xs -> Mem A b xs ->
+      Or (Holds (test a)) (Holds (test b)) :=
+  let good := fun (x : A) => Holds (test x);
+  let R := Or (good a) (good b);
+  let left := @or_inl (good a) (good b);
+  let right := @or_inr (good a) (good b);
+  let P := fun (xs : List A) => Le (dFaults A test xs) one -> Mem A a xs -> Mem A b xs -> R;
+  lind A P
+    (fun (low : Le zero one) (ma mb : Falsity) => ma R)
+    (fun (x : A) (xs : List A) (ih : P xs) (low : Le (dFaults A test (consL A x xs)) one)
+        (ma : Mem A a (consL A x xs)) (mb : Mem A b (consL A x xs)) =>
+      let n := dFaults A test xs;
+      let cost := fun (v : Bit) => Le (add n (dqsIndicator (notB v))) one;
+      bit_cases (test x) R
+        (fun (pass : good x) => ma R
+          (fun (e : Eq A a x) => left (@eq_symm A a x e good pass))
+          (fun (ta : Mem A a xs) => mb R
+            (fun (e : Eq A b x) => right (@eq_symm A b x e good pass))
+            (fun (tb : Mem A b xs) => ih (pass cost low) ta tb)))
+        (fun (fail : Same (test x) no) =>
+          have all : AllP A test xs := dcv_forward (d_no_faults A test xs)
+            (le_antisymm n zero (fail cost low) (le_zero n));
+          ma R (fun (e : Eq A a x) => mb R
+            (fun (f : Eq A b x) => diff (@eq_symm A b x f (Eq A a) e) R)
+            (fun (tb : Mem A b xs) => right (all b tb)))
+            (fun (ta : Mem A a xs) => left (all a ta))))
+
+# An arc grants an actual occurrence and directedness, not just endpoint
+# indices. Transport any endpoint property back from that witness.
+theorem drec_arc (g : DGraph) (P : Nat -> Nat -> Prop)
+    (prove : forall (e : DEdge), Mem DEdge e (dEdges g) -> Holds (dDirected e) -> P (dSource e) (dTarget e))
+    (i j : Nat) (arc : Holds (dcyArc g i j)) : P i j :=
+  let test := dcyLink i j;
+  dcv_forward (any_true DEdge test (dEdges g)) arc (P i j)
+    (fun (e : DEdge) (h : And (Mem DEdge e (dEdges g)) (Holds (test e))) =>
+      let a := dSource e;
+      let b := dTarget e;
+      and_split (dDirected e) (andB (beq a i) (beq b j)) (and_right h) (P i j)
+        (fun (go : Holds (dDirected e)) (hit : Holds (andB (beq a i) (beq b j))) =>
+          beq_sound a i (land_l (beq a i) (beq b j) hit) (fun (x : Nat) => P x j)
+            (beq_sound b j (land_r (beq a i) (beq b j) hit) (P a) (prove e (and_left h) go))))
+
+theorem drec_distinct (g : DGraph) (i j : Nat) (arc : Holds (dcyArc g i j)) : Not (Eq Nat i j) :=
+  drec_arc g (fun (a b : Nat) => Not (Eq Nat a b))
+    (fun (e : DEdge) (m : Mem DEdge e (dEdges g)) (go : Holds (dDirected e)) =>
+      let a := dSource e;
+      let b := dTarget e;
+      fun (same : Eq Nat a b) => not_use (beq a b)
+        (land_r (dOneWay (dStyleOf e)) (notB (beq a b)) go) (beq_complete a b same)) i j arc
+
+theorem drec_pair (g : DGraph) (p : DPlan) (k : Nat)
+    (onefault : Le (dFaults DEdge (dAdvance g p k) (dEdges g)) one)
+    (i j x y : Nat) (ij : Holds (dcyArc g i j)) (xy : Holds (dcyArc g x y))
+    (diff : Not (And (Eq Nat i x) (Eq Nat j y))) :
+    Or (Holds (dProgress (dDirection g) k (dBoxAt p i) (dBoxAt p j)))
+       (Holds (dProgress (dDirection g) k (dBoxAt p x) (dBoxAt p y))) :=
+  let go := fun (a b : Nat) => Holds (dProgress (dDirection g) k (dBoxAt p a) (dBoxAt p b));
+  let P := fun (a b u v : Nat) => Not (And (Eq Nat a u) (Eq Nat b v)) -> Or (go a b) (go u v);
+  drec_arc g (fun (a b : Nat) => P a b x y)
+    (fun (e : DEdge) (m : Mem DEdge e (dEdges g)) (de : Holds (dDirected e)) =>
+      drec_arc g (P (dSource e) (dTarget e))
+        (fun (f : DEdge) (n : Mem DEdge f (dEdges g)) (df : Holds (dDirected f))
+            (ne : Not (And (Eq Nat (dSource e) (dSource f)) (Eq Nat (dTarget e) (dTarget f)))) =>
+          let A := go (dSource e) (dTarget e);
+          let B := go (dSource f) (dTarget f);
+          have apart : Not (Eq DEdge e f) := fun (h : Eq DEdge e f) => ne
+            (and_intro (@eq_congr DEdge Nat e f dSource h) (@eq_congr DEdge Nat e f dTarget h));
+          drec_pass DEdge (dAdvance g p k) e f apart (dEdges g) onefault m n (Or A B)
+            (fun (h : Holds (dAdvance g p k e)) => @or_inl A B (dfl_progress g p k e de h))
+            (fun (h : Holds (dAdvance g p k f)) => @or_inr A B (dfl_progress g p k f df h))) x y xy)
+    i j ij diff
+
+# The opposed arcs spend the only possible fault between them. If a
+# third arc failed, each of the two pairs containing it would force the
+# other member to progress, contradicting the projection bound.
+theorem d_reciprocal (g : DGraph) (p : DPlan) (i j k : Nat) (pos : Lt zero k)
+    (fwd : Holds (dcyArc g i j)) (back : Holds (dcyArc g j i))
+    (onefault : Le (dFaults DEdge (dAdvance g p k) (dEdges g)) one) :
+    And (drecBetween (dDirection g) (dBoxAt p i) (dBoxAt p j) k)
+      (forall (x y : Nat), Holds (dcyArc g x y) -> Not (And (Eq Nat x i) (Eq Nat y j)) ->
+        Not (And (Eq Nat x j) (Eq Nat y i)) ->
+        Le (add (dTrailing (dDirection g) (dBoxAt p x) (dBoxAt p y)) k)
+          (dLeading (dDirection g) (dBoxAt p x) (dBoxAt p y))) :=
+  let go := fun (a b : Nat) => Holds (dProgress (dDirection g) k (dBoxAt p a) (dBoxAt p b));
+  let apart := fun (a b u v : Nat) => Not (And (Eq Nat a u) (Eq Nat b v));
+  let either := drec_pair g p k onefault;
+  have different : apart i j j i := fun (h : And (Eq Nat i j) (Eq Nat j i)) =>
+    drec_distinct g i j fwd (and_left h);
+  have rest : forall (x y : Nat), Holds (dcyArc g x y) -> apart x y i j -> apart x y j i -> go x y :=
+    fun (x y : Nat) (arc : Holds (dcyArc g x y)) (nf : apart x y i j) (nb : apart x y j i) =>
+      let pass := fun (h : go x y) => h;
+      either x y i j arc fwd nf (go x y) pass (fun (a : go i j) =>
+        either x y j i arc back nb (go x y) pass (fun (b : go j i) =>
+          drec_opposed (dDirection g) (dBoxAt p i) (dBoxAt p j) k pos a b (go x y)));
+  and_intro (either i j j i fwd back different) rest

@@ -1,0 +1,122 @@
+import DiagramFloor
+import DiagramForkFloor
+
+# Validity excludes both a repeated point and a diagonal. Keep only the
+# two possible headings for the scorer's endpoint equality bits.
+theorem dtn_axis_cases (s : dcvLeg) (P : Bit -> Bit -> Prop)
+    (vertical : P yes no) (horizontal : P no yes) :
+    Holds (dcvAxis s) -> P (dqsSameX s) (dqsSameY s) :=
+  dqs_split (fun (x y : Bit) => Holds (orB (dqsVertical x y) (dqsHorizontal x y)) -> P x y)
+    (fun (h : Holds no) => holds_no h (P yes yes))
+    (fun (h : Holds yes) => vertical) (fun (h : Holds yes) => horizontal)
+    (fun (h : Holds no) => holds_no h (P no no)) (dqsSameX s) (dqsSameY s)
+
+# Simplicity excludes both parallel cases, regardless of travel direction.
+# Either remaining joint is a bend in the actual score.
+theorem dtn_joint (s t : dcvLeg) (a : Holds (dcvAxis s)) (b : Holds (dcvAxis t)) :
+    Holds (dsmTurn (pair dcvLeg dcvLeg s t)) -> Holds (dqsChange s t) :=
+  let P := fun (x y u v : Bit) => Holds (orB (andB x v) (andB y u)) -> Holds (dqsTurnAt s t x y u v);
+  dtn_axis_cases s (fun (x y : Bit) => P x y (dqsSameX t) (dqsSameY t))
+    (dtn_axis_cases t (P yes no)
+      (fun (h : Holds no) => holds_no h (Holds (dqsTurnAt s t yes no yes no)))
+      (fun (h : Holds yes) => holds_yes) b)
+    (dtn_axis_cases t (P no yes)
+      (fun (h : Holds yes) => holds_yes)
+      (fun (h : Holds no) => holds_no h (Holds (dqsTurnAt s t no yes no yes))) b) a
+
+# On two or more legs peel off exactly one joint. The second leg is
+# retained in the induction hypothesis, so consecutive bends both count.
+theorem dtn_changes : forall (us : List dcvLeg), AllP dcvLeg dcvAxis us ->
+    AllP dsmJoint dsmTurn (dcvZip dcvLeg dcvLeg us (tailL dcvLeg us)) ->
+    Eq Nat (dqsChanges us) (pred (length dcvLeg us)) :=
+  let joints := fun (us : List dcvLeg) => dcvZip dcvLeg dcvLeg us (tailL dcvLeg us);
+  let axes := AllP dcvLeg dcvAxis;
+  let turns := fun (us : List dcvLeg) => AllP dsmJoint dsmTurn (joints us);
+  let P := fun (us : List dcvLeg) => axes us -> turns us -> Eq Nat (dqsChanges us) (pred (length dcvLeg us));
+  lind dcvLeg P (fun (a : axes (nilL dcvLeg)) (b : turns (nilL dcvLeg)) => eq_refl zero)
+    (fun (s : dcvLeg) =>
+      let put := consL dcvLeg s;
+      lind dcvLeg (fun (us : List dcvLeg) => P us -> P (put us))
+        (fun (ih : P (nilL dcvLeg)) (a : axes (put (nilL dcvLeg))) (b : turns (put (nilL dcvLeg))) => eq_refl zero)
+        (fun (t : dcvLeg) (us : List dcvLeg) (unused : P us -> P (put us)) (ih : P (consL dcvLeg t us))
+            (a : axes (put (consL dcvLeg t us))) (b : turns (put (consL dcvLeg t us))) =>
+          let ts := consL dcvLeg t us;
+          let j := pair dcvLeg dcvLeg s t;
+          have tail : axes ts := fun (u : dcvLeg) (m : Mem dcvLeg u ts) => a u (mem_tail dcvLeg u s ts m);
+          have turn : Holds (dqsChange s t) := dtn_joint s t (a s (mem_head dcvLeg s ts))
+            (tail t (mem_head dcvLeg t us)) (b j (mem_head dsmJoint j (joints ts)));
+          add_eq2 (dqsChanges ts) (length dcvLeg us) (dqsIndicator (dqsChange s t)) one
+            (ih tail (fun (k : dsmJoint) (m : Mem dsmJoint k (joints ts)) => b k (mem_tail dsmJoint k j (joints ts) m)))
+            (@eq_congr Bit Nat (dqsChange s t) yes dqsIndicator turn)))
+
+theorem dtn_length (A : Type) : forall (xs : List A),
+    Eq Nat (length (Prod A A) (dqsAdjacent A xs)) (pred (length A xs)) :=
+  let n := fun (xs : List A) => length (Prod A A) (dqsAdjacent A xs);
+  let P := fun (xs : List A) => Eq Nat (n xs) (pred (length A xs));
+  lind A P (eq_refl zero) (fun (x : A) =>
+    lind A (fun (xs : List A) => P xs -> P (consL A x xs))
+      (fun (h : P (nilL A)) => eq_refl zero)
+      (fun (y : A) (ys : List A) (unused : P ys -> P (consL A x ys)) (ih : P (consL A y ys)) =>
+        @eq_congr Nat Nat (n (consL A y ys)) (length A ys) succ ih))
+
+theorem d_turns (w : DWire)
+    (axis : dcvEach dcvLeg (fun (u : dcvLeg) => Holds (dcvAxis u)) (dcvLegs (dPath w)))
+    (simple : dsmWireOK w) : Eq Nat (dqsTurns w) (pred (pred (length DPoint (dPath w)))) :=
+  let us := dcvLegs (dPath w);
+  let js := dcvZip dcvLeg dcvLeg us (tailL dcvLeg us);
+  have turns : AllP dsmJoint dsmTurn js := dcv_forward (all_true dsmJoint dsmTurn js)
+    (land_l (all dsmJoint dsmTurn js) (dcvPairs dsmJoint dsmApart js) (dcv_backward (dsm_wire w) simple));
+  have count : Eq Nat (dqsTurns w) (pred (length dcvLeg (dqsRaw w))) :=
+    @eq_symm (List dcvLeg) (dqsRaw w) us (dff_adjacent DPoint (dPath w))
+      (fun (xs : List dcvLeg) => Eq Nat (dqsChanges xs) (pred (length dcvLeg xs))) (dtn_changes us axis turns);
+  eq_trans count (eq_congr pred (dtn_length DPoint (dPath w)))
+
+theorem dtn_route_axis (g : DGraph) (p : DPlan) (e : DEdge) (w : DWire)
+    (ok : dcvWireOK g p (pair DEdge DWire e w)) : AllP dcvLeg dcvAxis (dcvLegs (dPath w)) :=
+  let ts := dPath w;
+  let n := length DPoint ts;
+  let ends := And (dcvAttached g p (dSource e) (dGet DPoint dOrigin ts zero))
+                  (dcvAttached g p (dTarget e) (dGet DPoint dOrigin ts (pred n)));
+  let legs := dcvAligned DPoint DPoint (dcvLegOK p) ts (tailL DPoint ts);
+  have parts : And (Le two n) (And ends (And (And (dcvEach DPoint (dcvInCanvas p) ts) legs)
+    (dcvLabelOK p e (dTag w) ts))) := ok;
+  have safe : legs := and_right (and_left (and_right (and_right parts)));
+  fun (u : dcvLeg) (m : Mem dcvLeg u (dcvLegs ts)) =>
+    dcv_backward (dcv_axis u) (@and_left (dcvOrthogonal u) (dcvEach DRect (dcvAvoids u) (dBoxes p))
+      (safe u (dcv_forward (dcv_zip_mem DPoint DPoint ts (tailL DPoint ts) u) m)))
+
+# Look up the matching edge at this wire occurrence. Equal list lengths
+# are essential: validity of the zipped pairs alone would miss extra wires.
+theorem dtn_valid_axis (g : DGraph) (p : DPlan) (ok : DValid g p) (w : DWire)
+    (mem : Mem DWire w (dWires p)) : AllP dcvLeg dcvAxis (dcvLegs (dPath w)) :=
+  let ws := dWires p;
+  let es := dEdges g;
+  let R := AllP dcvLeg dcvAxis (dcvLegs (dPath w));
+  have len : Eq Nat (length DWire ws) (length DEdge es) := and_right (and_left (dfl_data g p ok));
+  have wires : dcvAligned DEdge DWire (dcvWireOK g p) es ws := and_right (and_right (dfl_data g p ok));
+  dcv_forward (mem_iff_nth DWire w ws) mem R (fun (i : Nat) (hw : dcvGet DWire ws i w) =>
+    dwv_get_exists DEdge es i (len (Lt i) (dwv_get_lt DWire w ws i hw)) R
+      (fun (e : DEdge) (he : dcvGet DEdge es i e) =>
+        let z := pair DEdge DWire e w;
+        dtn_route_axis g p e w (wires z (@ex_intro Nat (fun (j : Nat) => dcvAt DEdge DWire es ws j z)
+          i (and_intro he hw)))))
+
+theorem d_legible_turns (g : DGraph) (p : DPlan) (ok : DLegible g p) (w : DWire)
+    (mem : Mem DWire w (dWires p)) : Eq Nat (dqsTurns w) (pred (pred (length DPoint (dPath w)))) :=
+  let rest := And (DCaptionClear g p) (And (DBoundaryClear g p)
+    (And (DDocksClear p) (And (DJoinsClear p) (DStemsClear p))));
+  have read : And (DFramed g p) (And (DPanelsClear g p) (And (DSimple p) rest)) :=
+    @and_right (DValid g p) (DReadable g p) ok;
+  have simple : DSimple p := and_left (and_right (and_right read));
+  d_turns w (dtn_valid_axis g p (@and_left (DValid g p) (DReadable g p) ok) w mem) (simple w mem)
+
+# Neither premise can be dropped. A repeated point passes the joint test,
+# and a straight split has two valid axes. Both have one joint but no bend.
+def dtnRepeat : DWire := dqsVia dOrigin (dqsLine dOrigin (dPoint one zero))
+def dtnSplit : DWire := dqsVia dOrigin (dqsLine (dPoint one zero) (dPoint two zero))
+theorem dtn_repeat : And (dsmWireOK dtnRepeat)
+    (Not (Eq Nat (dqsTurns dtnRepeat) (pred (pred (length DPoint (dPath dtnRepeat)))))) :=
+  and_intro (dcv_forward (dsm_wire dtnRepeat) holds_yes) (zero_ne_succ zero Falsity)
+theorem dtn_split : And (AllP dcvLeg dcvAxis (dcvLegs (dPath dtnSplit)))
+    (Not (Eq Nat (dqsTurns dtnSplit) (pred (pred (length DPoint (dPath dtnSplit)))))) :=
+  and_intro (dcv_forward (all_true dcvLeg dcvAxis (dcvLegs (dPath dtnSplit))) holds_yes) (zero_ne_succ zero Falsity)
