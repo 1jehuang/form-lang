@@ -18,9 +18,12 @@ def dsHeader (p : DPlan) : DSvgDoc :=
     (ds4 dsViewBox (dsNumber w) dsSpace (dsNumber h))
     (dsJoin dsTypeFace dsTypeSize) (ds4 dsMarker dsTip dsHeadPath dsPaper)
 
+# Common text anchoring, whitespace preservation, join and stroke width
+# live on the root. Blue squares restore the miter join. Only captions
+# and heavy links override the inherited font weight and width.
 def dsStroke : DStyle -> DSvgDoc := dStyleRec (fun (s : DStyle) => DSvgDoc)
-  (dsJoin dsThin dsEndArrow) (ds3 dsThin dsDashed dsEndArrow)
-  (dsJoin dsHeavy dsEndArrow) dsThin (ds3 dsThin dsStartArrow dsEndArrow)
+  dsEndArrow (dsJoin dsDashed dsEndArrow)
+  (dsJoin dsHeavy dsEndArrow) (dsFixed dEmpty) (dsJoin dsStartArrow dsEndArrow)
 def dsEdge (i : Nat) (e : DEdge) (w : DWire) : DSvgDoc :=
   ds4 (dsAttr dsEdgeAttr i) (dsAttr dsFromAttr (dSource e)) (dsAttr dsToAttr (dTarget e))
     (ds4 dsLineOpen (dsPoints (dPath w)) dsInk (dsJoin (dsStroke (dStyleOf e)) dsLineClose))
@@ -106,7 +109,10 @@ def dsWriteSvg (g : DGraph) (p : DPlan) : DSvgWriter :=
     (dsSeq (dsWriteRows DEdge DWire dBare dsEdge (dEdges g) zero (dWires p))
       (dsSeq (dsWriteRows DEdge DWire dBare dsCaption (dEdges g) zero (dWires p))
         (dsSeq (dsWriteRows DNode DRect dBlank dsNode (dNodes g) zero (dBoxes p)) (dsWrite dsCloseSvg))))
-def dSvg (g : DGraph) (p : DPlan) : DText := dsWriteSvg g p dEmpty
+# Eliminate the selected plan once before any projection in the document.
+def dSvg (g : DGraph) : DPlan -> DText :=
+  dPlanRec (fun (p : DPlan) => DText)
+    (fun (w h : Nat) (bs : List DRect) (ws : List DWire) => dsWriteSvg g (dPlan w h bs ws) dEmpty)
 
 # dEnumerate with the initial index exposed, for induction over a suffix.
 def dsItems (A : Type) (f : Nat -> A -> DSvgDoc) : List A -> Nat -> List DSvgDoc :=
@@ -183,9 +189,12 @@ theorem ds_cat_empty : forall (s : DText), Eq DText (dCat s dEmpty) s :=
   lind Nat (fun (s : DText) => Eq DText (dCat s dEmpty) s) (eq_refl dEmpty)
     (fun (c : Nat) (s : DText) (ih : Eq DText (dCat s dEmpty) s) =>
       @eq_congr DText DText (dCat s dEmpty) s (dPut c) ih)
-theorem d_svg_bytes (g : DGraph) (p : DPlan) : Eq DText (dSvg g p) (dsDocument g p dsNumeral dsEscape) :=
+theorem ds_stream_bytes (g : DGraph) (p : DPlan) : Eq DText (dsWriteSvg g p dEmpty) (dsDocument g p dsNumeral dsEscape) :=
   let s := dsDocument g p dsNumeral dsEscape;
-  @eq_trans DText (dSvg g p) (dCat s dEmpty) s (ds_document g p dEmpty) (ds_cat_empty s)
+  @eq_trans DText (dsWriteSvg g p dEmpty) (dCat s dEmpty) s (ds_document g p dEmpty) (ds_cat_empty s)
+theorem d_svg_bytes (g : DGraph) (p : DPlan) : Eq DText (dSvg g p) (dsDocument g p dsNumeral dsEscape) :=
+  dPlanInd (fun (q : DPlan) => Eq DText (dSvg g q) (dsDocument g q dsNumeral dsEscape))
+    (fun (w h : Nat) (bs : List DRect) (ws : List DWire) => ds_stream_bytes g (dPlan w h bs ws)) p
 
 theorem d_svg_exact (g : DGraph) (p : DPlan) : DSvg g p (dSvg g p) :=
   let spec := DSvgSerialization g p (dSvg g p);

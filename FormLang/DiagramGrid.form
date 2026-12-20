@@ -66,13 +66,14 @@ def dgrSeatAt : List DSeat -> Nat -> DSeat := dGet DSeat dgrNilSeat
 # one full caption height inside each rank for a return lane.
 def dgrIncident (ids : List Nat) (e : DEdge) : Bit :=
   orB (elem Nat beq (dSource e) ids) (elem Nat beq (dTarget e) ids)
-def dgrBand (g : DGraph) (reserve : Nat) (ids : List Nat) : DBand :=
+def dgrBand (g : DGraph) (tight : Bit) (reserve : Nat) (ids : List Nat) : DBand :=
   let maxC := dgrMax Nat (fun (i : Nat) => dX (dgrSize g i)) ids;
   let maxF := dgrMax Nat (fun (i : Nat) => dY (dgrSize g i)) ids;
   let label := dgrMax DEdge (fun (e : DEdge) => dX (dgrTagSize g e))
     (filter DEdge (dgrIncident ids) (dEdges g));
   let reach := natMax maxF reserve;
-  let pitch := natMax dn14 (natMax (add maxC seven) (add label four));
+  let pitch := pick Nat tight (natMax (add maxC two) (add label two))
+    (natMax dn14 (natMax (add maxC seven) (add label four)));
   dBand ids pitch (add (mul pitch (pred (length Nat ids))) maxC) reach
 
 def dgrOneRow (g : DGraph) (axis level f : Nat) (b : DBand) : List (Prod Nat DSeat) :=
@@ -126,6 +127,36 @@ def dgrSideWidth (low : Bit) (lanes : List DLane) : Nat :=
     (fun (l : DLane) (xs : List DLane) (total : Nat) =>
       pick Nat (beqB low (dLow l)) (add total (dBreadth l)) total) lanes
 
+def dgrRectangle (g : DGraph) (id : Nat) : Bit :=
+  dShapeRec (fun (s : DShape) => Bit) yes yes no no no (dShapeOf (dNodeAt g id))
+
+# Independent uncaptioned links between aligned flat faces can share a
+# gap without sharing ink. Distribute them symmetrically at pitch four.
+# The offset is relative to the left edge of the source (hence invariant
+# under the final translation). Zero means no reserved direct lane.
+def dgrBundle (g : DGraph) (past : List DEdge) (e : DEdge) (s t : DRect) : Nat :=
+  let same := dgrParallel e;
+  let group := filter DEdge same (dEdges g);
+  let n := length DEdge group;
+  let radius := dgrTwice (pred n);
+  let room := leb (add radius three) (nmin (dHW s) (dHW t));
+  let bare := notB (any DEdge dHasTag group);
+  let flat := andB (dgrRectangle g (dSource e)) (dgrRectangle g (dTarget e));
+  let pos := length DEdge (filter DEdge same past);
+  pick Nat (andB (beq (dCX s) (dCX t)) (andB flat (andB (leb two n) (andB bare room))))
+    (add (natSub (dHW s) radius) (dgrTwice (dgrTwice pos))) zero
+
+# A short feedback arc can return between its own rank and the previous
+# singleton instead of wrapping around both. Keep it clear of the
+# singleton's side ports so they remain available for forward branches.
+def dgrInside (e : DEdge) (a b : DSeat) : Bit :=
+  let s := dHull a;
+  let c := dCX (dHull b);
+  let margin := dStyleRec (fun (k : DStyle) => Nat) two two two two three (dStyleOf e);
+  andB (beq (succ (dLevel b)) (dLevel a)) (andB (notB (dHasTag e))
+    (andB (andB (dFirst b) (dLast b))
+      (orB (leb (add (dRight s) margin) c) (leb (add c margin) (dLeft s)))))
+
 def dgrAddLane (g : DGraph) (seats : List DSeat) (axis : Nat) (escape : Bit)
     (state : Prod (List DEdge) (List DLane)) (e : DEdge) : Prod (List DEdge) (List DLane) :=
   let past := fst (List DEdge) (List DLane) state;
@@ -134,7 +165,8 @@ def dgrAddLane (g : DGraph) (seats : List DSeat) (axis : Nat) (escape : Bit)
   let b := dgrSeatAt seats (dTarget e);
   let next := beq (succ (dLevel a)) (dLevel b);
   let duplicate := any DEdge (dgrParallel e) past;
-  let outside := orB escape (orB (notB next) duplicate);
+  let direct := pick Nat next (dgrBundle g past e (dHull a) (dHull b)) zero;
+  let outside := orB escape (pick Bit duplicate (isZero direct) (notB (orB next (dgrInside e a b))));
   let span := add (dCX (dHull a)) (dCX (dHull b));
   # On the centerline, opposite directions must not retrace each other
   # just because an intervening loop changed the lane-width balance.
@@ -148,7 +180,7 @@ def dgrAddLane (g : DGraph) (seats : List DSeat) (axis : Nat) (escape : Bit)
   let gutter := pick Nat (dHasTag e) four eight;
   let width := add (dgrTwice tag) gutter;
   let offset := add (dgrSideWidth low lanes) (add tag gutter);
-  let lane := pick DLane outside (dLane yes low offset width) dgrZeroLane;
+  let lane := pick DLane outside (dLane yes low offset width) (dLane no no direct zero);
   pair (List DEdge) (List DLane) (consL DEdge e past) (consL DLane lane lanes)
 
 def dgrLanes (g : DGraph) (seats : List DSeat) (axis : Nat) (escape : Bit) : List DLane :=

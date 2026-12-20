@@ -38,10 +38,21 @@ def dgrLoopDepth (g : DGraph) (seats : List DSeat) (e : DEdge) : Nat :=
   pick Nat (andB (dHasTag e) (beq (dSource e) (dTarget e)))
     (add (add y five) (dgrTwice (dgrLoopHalf g e))) zero
 
+# A narrow fork with flat receivers needs no extra outside channels
+# between peers. Keep the wider pitch for loops, repeated links and
+# banks of three or more, which can need through tracks.
+def dgrNarrow (g : DGraph) (rs : DRows) : Bit :=
+  let twoWide := fun (ids : List Nat) => orB (leb (length Nat ids) one)
+    (andB (beq (length Nat ids) two) (all Nat (dgrRectangle g) ids));
+  let distinct := fun (e : DEdge) => andB (notB (beq (dSource e) (dTarget e)))
+    (leb (length DEdge (filter DEdge (dgrParallel e) (dEdges g))) one);
+  andB (all (List Nat) twoWide rs) (all DEdge distinct (dEdges g))
+
 def dgrGrid (g : DGraph) (rs : DRows) (escape : Bit) : DGrid :=
   let tag := dgrMax DEdge (fun (e : DEdge) => dY (dgrTagSize g e)) (dEdges g);
-  let half := add tag eight;
-  let bands := map (List Nat) DBand (dgrBand g (pick Nat escape (add tag two) zero)) rs;
+  let tight := andB (notB escape) (dgrNarrow g rs);
+  let half := pick Nat tight (natMax eight (add tag three)) (add tag eight);
+  let bands := map (List Nat) DBand (dgrBand g tight (pick Nat escape (add tag two) zero)) rs;
   let spread := dgrMax DBand dSpread bands;
   let axis := add spread eight;
   let seats := dgrSeatList g (dgrTwice half) axis bands;
@@ -60,9 +71,6 @@ def dgrUp (box : DRect) : DPoint := dPoint (dCX box) (dTop box)
 def dgrFlank (low : Bit) (box : DRect) : DPoint := dPoint (dgrSide low box) (dCY box)
 def dgrEnd (p : DPoint) : List DPoint := consL DPoint p (nilL DPoint)
 def dgrVia : DPoint -> List DPoint -> List DPoint := consL DPoint
-def dgrRectangle (g : DGraph) (id : Nat) : Bit :=
-  dShapeRec (fun (s : DShape) => Bit) yes yes no no no (dShapeOf (dNodeAt g id))
-
 # Six possible vertices. Enter the gutter straight out from the source,
 # traverse its clear band, use the dedicated track, then reverse the
 # process at the target. At an exposed flank two vertices are unnecessary.
@@ -104,8 +112,8 @@ def dgrBusy (g : DGraph) (grid : DGrid) (id : Nat) (low : Bit) : Bit :=
 def dgrFree (g : DGraph) (grid : DGrid) (id : Nat) (a : DSeat) (c : Nat) : Bit :=
   let r := dHull a;
   let low := leb c (dCX r);
-  let room := orB (leb (add c four) (dLeft r)) (leb (add (dRight r) four) c);
-  andB (andB (dFirst a) (dLast a)) (andB room (notB (dgrBusy g grid id low)))
+  let room := orB (leb (add c two) (dLeft r)) (leb (add (dRight r) two) c);
+  andB (andB (dFirst a) (dLast a)) (andB room (orB (dgrRectangle g id) (notB (dgrBusy g grid id low))))
 
 def dgrCount (g : DGraph) (f : DEdge -> Nat) (i : Nat) : Nat :=
   length DEdge (filter DEdge (fun (e : DEdge) => beq (f e) i) (dEdges g))
@@ -149,7 +157,7 @@ def dgrFlatHi (r : DRect) (flat : Bit) : Nat := pick Nat flat (natSub (dRight r)
 
 # Otherwise try a single turn from a free cardinal port before spending
 # two turns on a dogleg. Every candidate still faces the same checks.
-def dgrNext (g : DGraph) (grid : DGrid) (e : DEdge) (a b : DSeat) : DWire :=
+def dgrNext (g : DGraph) (grid : DGrid) (e : DEdge) (a b : DSeat) (offset : Nat) : DWire :=
   let s := dHull a;
   let t := dHull b;
   let x := dCX s;
@@ -161,19 +169,38 @@ def dgrNext (g : DGraph) (grid : DGrid) (e : DEdge) (a b : DSeat) : DWire :=
   let hi := nmin (dgrFlatHi s aFlat) (dgrFlatHi t bFlat);
   let line := fun (u : Nat) => dWire (dgrVia (dPoint u (dBottom s)) (dgrEnd (dPoint u (dTop t))))
     (dRect (dPoint u mid) zero zero);
-  let branch := dgrVia (dgrFlank (leb y x) s) (dgrVia (dPoint y (dCY s)) (dgrEnd (dgrUp t)));
+  let busy := dgrBusy g grid (dSource e) (leb y x);
+  let port := pick Nat busy (add (dCY s) three) (dCY s);
+  # A peer's center may be inside the projection of a wide decision.
+  # Slide the landing just far enough along its flat face for an elbow.
+  let aim := pick Nat (leb y x) (natSub (dLeft s) two) (add (dRight s) two);
+  # A cardinal join can already use both flanks for incoming arms.
+  # Leave those ports alone rather than turning departures back at them.
+  let space := orB aFlat (leb (dgrCount g dTarget (dSource e)) two);
+  let legal := andB space (andB bFlat (andB (leb (add (dLeft t) two) aim) (leb (add aim two) (dRight t))));
+  let dock := pick Nat legal aim y;
+  let branch := dgrVia (dPoint (dgrSide (leb y x) s) port)
+    (dgrVia (dPoint dock port) (dgrEnd (dPoint dock (dTop t))));
   let join := dgrVia (dgrDown s) (dgrVia (dPoint x (dCY t)) (dgrEnd (dgrFlank (leb x y) t)));
   let tag := fun (c : Nat) => dRect (dPoint c mid) zero zero;
-  pick DWire (beq x y) (line x)
+  pick DWire (beq x y) (line (pick Nat (isZero offset) x (add (dLeft s) offset)))
     (pick DWire (leb lo hi) (line (add lo (natDiv (natSub hi lo) two)))
-    (pick DWire (dgrFree g grid (dSource e) a y) (dWire branch (tag y))
+    (pick DWire (dgrFree g grid (dSource e) a dock) (dWire branch (tag dock))
       (pick DWire (dgrFree g grid (dTarget e) b x) (dWire join (tag x)) (dgrElbow g e a b mid))))
 
 def dgrConnect (g : DGraph) (grid : DGrid) (i : Nat) (e : DEdge) : DWire :=
   let a := dgrSeatAt (dSeats grid) (dSource e);
   let b := dgrSeatAt (dSeats grid) (dTarget e);
   let lane := dGet DLane dgrZeroLane (dChannels grid) i;
-  let route := pick DWire (dOutside lane) (dgrReturn g e grid a b lane) (dgrNext g grid e a b);
+  let adjacent := beq (succ (dLevel a)) (dLevel b);
+  let t := dHull b;
+  let s := dHull a;
+  let onSide := dShapeRec (fun (shape : DShape) => Nat)
+    (succ (dTop s)) (add (dTop s) two) (dCY s) (dCY s) (dCY s) (dShapeOf (dNodeAt g (dSource e)));
+  let back := dWire (dgrVia (dPoint (dgrSide (leb (dCX t) (dCX s)) s) onSide)
+    (dgrVia (dPoint (dCX t) onSide) (dgrEnd (dgrDown t)))) dBlank;
+  let route := pick DWire (dOutside lane) (dgrReturn g e grid a b lane)
+    (pick DWire adjacent (dgrNext g grid e a b (dOffset lane)) back);
   let label := dgrOrient g (dDepth grid) (dCenter (dTag route));
   let path := map DPoint DPoint (dgrOrient g (dDepth grid)) (dPath route);
   dWire path (dRect label (dTagHW e) (dTagHH e))
