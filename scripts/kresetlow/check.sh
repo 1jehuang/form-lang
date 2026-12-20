@@ -1,5 +1,34 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-lake build FormLang.Backend.X64RetirePair
-lake env lean --run scripts/kresetlow/check.lean
+mut=FormLang/ZzKResetLowMut.form
+trap 'rm -f -- "$mut"' EXIT
+# Form replacement for the legacy lake build of X64RetirePair plus check.lean.
+# Form has no axioms, so Lean's axiom audit is the closure check itself.
+# Lean name -> Form declaration (file):
+#   native_lowers          native_lowers (X64Scrub)
+#   reset_encoded          resetBytes literal = encoder image (X64ResetBytes)
+#   wrapped / survivor     reset_wrapped, survivor (X64ResetWrap)
+#   walk                   rl_walk (X64ResetWalk)
+#   tables_preserved       tables_preserved (X64ResetActive)
+#   Active.after/.call     active_after, active_call (X64ResetAfter)
+#   execute                reset_execute (X64ResetExec; source conjunct OPEN)
+#   completed/both_cleared rp_completed, rp_both_cleared (X64RetireDone;
+#                          Prepared read as RActive + regs)
+#   quota_reset            quota_reset (X64RetireQuota, any top/start/count)
+# OPEN (see file headers): paired/linked (PairedImage.accept + loaded give
+#   Tables), reset_decoded/reset_branches/linked_decode, execute.source and
+#   quota_handoff (import closure cap), and the check.lean dirty-state
+#   simulation over .lake/serverless/paired.elf.
+for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64RetireDone X64RetireQuota; do
+  ./form --check "FormLang/$f.form" >/dev/null
+done
+# DATA mutant: the second call must clear every tenant's bytes to 0, not 1.
+src=FormLang/X64RetireDone.form
+orig='    (And (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) (forall (t : Tenant) (i : Nat), privateByte t i -> Eq Nat (rbyte w i) zero))'
+test "$(grep -cxF "$orig" "$src")" = 1
+sed 's/^    (And (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) (forall (t : Tenant) (i : Nat), privateByte t i -> Eq Nat (rbyte w i) zero))$/    (And (forall (i : Nat), privateByte (peer j) i -> Eq Nat (rbyte y i) (rbyte x i)) (forall (t : Tenant) (i : Nat), privateByte t i -> Eq Nat (rbyte w i) one))/' "$src" >"$mut"
+if cmp -s "$src" "$mut"; then echo "kresetlow mutant did not apply" >&2; exit 1; fi
+if mout=$(./form --check "$mut" 2>&1); then echo "kresetlow mutant was accepted" >&2; exit 1; fi
+grep -q "declaration rp_both_cleared failed" <<<"$mout" || { echo "kresetlow mutant rejected elsewhere: $mout" >&2; exit 1; }
+echo "kresetlow: Form checks passed, mutant rejected at rp_both_cleared"
