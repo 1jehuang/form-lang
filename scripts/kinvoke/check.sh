@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
+# form_invoke gate without Lean: Form checks invoke_bytes (encodeAll ivProg =
+# brok invokeBytes, FormLang/X64InvokeBytes.form), the reference text and
+# instruction boundaries are read from that proof, and linked.py compares
+# them with the form_invoke symbol of the linked image.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-lake build FormLang.Backend.X64Invoke FormLang.Sys.KScrub >/dev/null
-d=$(mktemp -d .lake/kinvoke.XXXXXXXX)
+log=$(./form --check FormLang/X64InvokeBytes.form)
+if grep -q 'failed\|unknown' <<<"$log" || ! grep -qx 'checked invoke_bytes by term' <<<"$log"; then
+  grep -v '^checked ' <<<"$log" >&2 || true
+  echo 'kinvoke: invoke_bytes not proved' >&2
+  exit 1
+fi
+d=$(mktemp -d "${TMPDIR:-/tmp}/kinvoke.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-# Compile the independent reference emitter as an importable module. This keeps
-# serverless.sh usable from a clean checkout without a new build prerequisite.
-mkdir -p "$d/scripts/serverless"
-lake env lean -o "$d/scripts/serverless/emit.olean" scripts/serverless/emit.lean
-# Lake now builds scripts.kpages.Check. Put this ephemeral scripts/ tree
-# first *after* Lake sets LEAN_PATH or the reference emitter is shadowed.
-KINVOKE_BYTES="$d/expected" lake env bash -c 'export LEAN_PATH="$1:$LEAN_PATH"; exec lean scripts/kinvoke/Bytes.lean' _ "$PWD/$d"
-python3 -B scripts/kernel/objects.py "$d" Invoke
-objcopy -O binary -j .text "$d/invoke.o" "$d/emitted"
-cmp "$d/expected" "$d/emitted"
+python3 -B scripts/kinvoke/invoke_ref.py "$d"
 LC_ALL=C python3 scripts/kinvoke/linked.py "$d/expected" "${1:-.lake/serverless/paired.elf}"
