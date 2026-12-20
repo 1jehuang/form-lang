@@ -23,23 +23,44 @@ REVERSE = ('reverse_packet', 4*PAGE-257, 2*PAGE-257, 257)
 ROUTES = (FORWARD, REVERSE, ('small_src', *FORWARD[1:3], 13), ('small_dst', *FORWARD[1:3], 19))
 
 
+PROVED = ('kpf_sound_forward', 'kpf_sound_reverse', 'kpf_sound_smallsrc', 'kpf_sound_smalldst')
+
+
+def form_check(d):
+    """The reference images are proved: kpf_sound_* tie each to kaAsm (kpCode ...)."""
+    out = subprocess.run(['./form', '--check', 'FormLang/KPacketFixture.form'], cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode or any(f'checked {t} by term\n' not in out.stdout for t in PROVED) \
+            or 'axioms:' in out.stdout:
+        raise SystemExit('KPacketFixture.form did not check: ' + out.stdout[-2000:] + out.stderr)
+    # Data mutant: one wrong word in the parametric image breaks kpe_img_t.
+    mut = d / 'mutant'
+    mut.mkdir()
+    for src in (ROOT / 'FormLang').glob('*.form'):
+        try:
+            (mut / src.name).write_bytes(src.read_bytes())
+        except FileNotFoundError:  # other agents' scratch files may vanish
+            pass
+    emit = mut / 'KPacketEmit.form'
+    old = 'def kpeW_t_4 : WEL := (wcons (wk kpeC7) '
+    text = emit.read_text()
+    if text.count(old) != 1:
+        raise SystemExit('mutant site missing')
+    emit.write_text(text.replace(old, 'def kpeW_t_4 : WEL := (wcons (wk kpeC8) '))
+    bad = subprocess.run(['./form', '--check', str(mut / 'KPacketFixture.form')], cwd=ROOT,
+                         capture_output=True, text=True)
+    if bad.returncode == 0 or 'declaration kpe_img_t failed type checking' not in bad.stdout + bad.stderr:
+        raise SystemExit('KPacketEmit data mutant was not rejected at kpe_img_t')
+    print('KPacketFixture: 4 images proved, data mutant rejected at kpe_img_t')
+
+
 def build(d, gp):
-    lib = ROOT / '.lake/build/lib/lean'
-    for name in ('Sys/ByteMem', 'Backend/X64Reference'):
-        if not (lib / f'FormLang/{name}.olean').is_file():
-            raise SystemExit(f'missing local build of {name}')
-    env = dict(os.environ, LEAN_PATH=f'{d}:{lib}', TMPDIR=str(d))
-    out = d / 'FormLang/Sys/KPacket.olean'
-    out.parent.mkdir(parents=True)
-    for folder in (Path('FormLang'), Path('FormLang/Sys')):
-        for entry in (lib / folder).iterdir():
-            if entry.name != 'Sys' and not entry.name.startswith('KPacket.'):
-                (d / folder / entry.name).symlink_to(entry)
+    form_check(d)
     reference = d / 'reference'
     reference.mkdir()
-    for opts in (['-o', out, 'FormLang/Sys/KPacket.lean'],
-                 ['--run', 'scripts/kpacket/emit.lean', reference, str(gp)]):
-        subprocess.run(['lean', *opts], cwd=ROOT, env=env, check=True)
+    subprocess.run([sys.executable, '-B', str(HERE / 'reference.py'), str(reference), str(gp)],
+                   check=True)
+    env = dict(os.environ, TMPDIR=str(d))
     objects = []
     for route in ROUTES:
         checked_packet(d, *route, base=gp)
