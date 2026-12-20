@@ -1,0 +1,192 @@
+import DiagramGeometry
+
+# Quality is measured on the final points, in grid units. Only eligibility
+# can justify using a score to select a plan. The functions below are total:
+# a zero or diagonal leg has no heading or pair events, but its Manhattan
+# length is still charged. Adjacent points are not merged or deduplicated.
+
+def dqsHead (A B : Type) (empty : B) (f : A -> B) : List A -> B :=
+  lrec A (fun (xs : List A) => B) empty (fun (x : A) (xs : List A) (r : B) => f x)
+def dqsWindows (A B : Type) (f : A -> A -> B) : List A -> List B :=
+  lrec A (fun (xs : List A) => List B) (nilL B)
+    (fun (x : A) (xs : List A) (r : List B) =>
+      dqsHead A (List B) r (fun (y : A) => consL B (f x y) r) xs)
+def dqsAdjacent (A : Type) : List A -> List (Prod A A) :=
+  dqsWindows A (Prod A A) (pair A A)
+
+# Mathematical specification. A segment is just an ordered pair of points.
+# The triangle lists every unordered pair of distinct wire occurrences once:
+# (head, each later wire), then the triangle of the tail. Equal values are
+# still different occurrences. For a wire pair we sum over the full Cartesian
+# product of their legs, not just the first event between the wires.
+def dqsSegment : Type := Prod DPoint DPoint
+def dqsRaw (w : DWire) : List dqsSegment := dqsAdjacent DPoint (dPath w)
+def dqsTriangle : List DWire -> List (Prod DWire DWire) :=
+  lrec DWire (fun (ws : List DWire) => List (Prod DWire DWire)) (nilL (Prod DWire DWire))
+    (fun (w : DWire) (ws : List DWire) (r : List (Prod DWire DWire)) =>
+      append (Prod DWire DWire) (map DWire (Prod DWire DWire) (pair DWire DWire w) ws) r)
+def dqsSum (A : Type) (f : A -> Nat) : List A -> Nat :=
+  lrec A (fun (xs : List A) => Nat) zero (fun (x : A) (xs : List A) (n : Nat) => add n (f x))
+def dqsIndicator (b : Bit) : Nat := pick Nat b one zero
+def dqsCount (A : Type) (p : A -> Bit) : List A -> Nat :=
+  dqsSum A (fun (x : A) => dqsIndicator (p x))
+def dqsFrom (s : dqsSegment) : DPoint := fst DPoint DPoint s
+def dqsTo (s : dqsSegment) : DPoint := snd DPoint DPoint s
+def dqsX0 (s : dqsSegment) : Nat := dX (dqsFrom s)
+def dqsX1 (s : dqsSegment) : Nat := dX (dqsTo s)
+def dqsY0 (s : dqsSegment) : Nat := dY (dqsFrom s)
+def dqsY1 (s : dqsSegment) : Nat := dY (dqsTo s)
+def dqsSameX (s : dqsSegment) : Bit := beq (dqsX0 s) (dqsX1 s)
+def dqsSameY (s : dqsSegment) : Bit := beq (dqsY0 s) (dqsY1 s)
+def dqsHorizontal (x y : Bit) : Bit := andB y (notB x)
+def dqsVertical (x y : Bit) : Bit := andB x (notB y)
+def dqsLt (a b : Nat) : Bit := leb (succ a) b
+
+# Strict interval tests: each lower endpoint is below the other upper
+# endpoint on the same line. A transverse meeting must be interior on BOTH
+# axes. In particular neither shared endpoints nor T contacts qualify.
+def dqsCommon (k a b l c d : Nat) : Bit :=
+  andB (beq k l) (andB (dqsLt (nmin a b) (natMax c d)) (dqsLt (nmin c d) (natMax a b)))
+def dqsInside (a b x : Nat) : Bit :=
+  andB (dqsLt (nmin a b) x) (dqsLt x (natMax a b))
+def dqsInterior (h v : dqsSegment) : Bit :=
+  andB (dqsInside (dqsX0 h) (dqsX1 h) (dqsX0 v)) (dqsInside (dqsY0 v) (dqsY1 v) (dqsY0 h))
+def dqsOpposite (a b c d : Nat) : Bit :=
+  pick Bit (leb a b) (notB (leb c d)) (leb c d)
+
+# x,y are the endpoint equalities on the first segment and u,v on the
+# second. Parameterizing these bits lets the proof split the axes once.
+def dqsOverlapAt (s t : dqsSegment) (x y u v : Bit) : Bit :=
+  pick Bit (andB (dqsHorizontal x y) (dqsHorizontal u v))
+    (dqsCommon (dqsY0 s) (dqsX0 s) (dqsX1 s) (dqsY0 t) (dqsX0 t) (dqsX1 t))
+    (andB (andB (dqsVertical x y) (dqsVertical u v))
+      (dqsCommon (dqsX0 s) (dqsY0 s) (dqsY1 s) (dqsX0 t) (dqsY0 t) (dqsY1 t)))
+def dqsCrossAt (s t : dqsSegment) (x y u v : Bit) : Bit :=
+  pick Bit (andB (dqsHorizontal x y) (dqsVertical u v)) (dqsInterior s t)
+    (andB (andB (dqsVertical x y) (dqsHorizontal u v)) (dqsInterior t s))
+def dqsTurnAt (s t : dqsSegment) (x y u v : Bit) : Bit :=
+  pick Bit (andB (dqsHorizontal x y) (dqsHorizontal u v))
+    (dqsOpposite (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t))
+    (pick Bit (andB (dqsVertical x y) (dqsVertical u v))
+      (dqsOpposite (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t))
+      (orB (andB (dqsHorizontal x y) (dqsVertical u v)) (andB (dqsVertical x y) (dqsHorizontal u v))))
+def dqsOverlap (s t : dqsSegment) : Bit :=
+  dqsOverlapAt s t (dqsSameX s) (dqsSameY s) (dqsSameX t) (dqsSameY t)
+def dqsCross (s t : dqsSegment) : Bit :=
+  dqsCrossAt s t (dqsSameX s) (dqsSameY s) (dqsSameX t) (dqsSameY t)
+def dqsChange (s t : dqsSegment) : Bit :=
+  dqsTurnAt s t (dqsSameX s) (dqsSameY s) (dqsSameX t) (dqsSameY t)
+def dqsDelta (a b : Nat) : Nat := natSub (natMax a b) (nmin a b)
+def dqsManhattan (s : dqsSegment) : Nat :=
+  add (dqsDelta (dqsX0 s) (dqsX1 s)) (dqsDelta (dqsY0 s) (dqsY1 s))
+
+def dqsPredicate : Type := dqsSegment -> dqsSegment -> Bit
+def dqsProductCount (p : dqsPredicate) (a b : DWire) : Nat :=
+  dqsSum dqsSegment (fun (s : dqsSegment) => dqsCount dqsSegment (p s) (dqsRaw b)) (dqsRaw a)
+def dqsWireCount (p : dqsPredicate) (ws : List DWire) : Nat :=
+  dqsSum (Prod DWire DWire) (fun (ab : Prod DWire DWire) =>
+    dqsProductCount p (fst DWire DWire ab) (snd DWire DWire ab)) (dqsTriangle ws)
+def dqsChanges (xs : List dqsSegment) : Nat :=
+  dqsCount (Prod dqsSegment dqsSegment) (fun (st : Prod dqsSegment dqsSegment) =>
+    dqsChange (fst dqsSegment dqsSegment st) (snd dqsSegment dqsSegment st)) (dqsAdjacent dqsSegment xs)
+def dqsTurns (w : DWire) : Nat := dqsChanges (dqsRaw w)
+def dqsDistance (w : DWire) : Nat := dqsSum dqsSegment dqsManhattan (dqsRaw w)
+
+def DQuality (p : DPlan) (cost : List Nat) : Prop :=
+  Eq (List Nat) cost
+    (dPut (dqsWireCount dqsOverlap (dWires p))
+    (dPut (dqsWireCount dqsCross (dWires p))
+    (dPut (dqsSum DWire dqsTurns (dWires p))
+    (dPut (dqsSum DWire dqsDistance (dWires p))
+    (dPut (add (dWidth p) (dHeight p)) dEmpty)))))
+
+# Execution. Normalize each leg once, retaining its signed heading. The
+# common axis-aligned case requires only one subtraction for length. A run
+# stores the fixed coordinate, low, high, and whether travel is increasing.
+def dqsRun : Type := %type
+def dqsRunOf : Nat -> Nat -> Nat -> Bit -> dqsRun := %ctor
+def dqsRunRec : forall (C : dqsRun -> Type),
+  (forall (k a b : Nat) (f : Bit), C (dqsRunOf k a b f)) -> forall (r : dqsRun), C r := %rec
+def dqsNormalize (k a b : Nat) : dqsRun :=
+  let f : Bit := leb a b;
+  dqsRunOf k (pick Nat f a b) (pick Nat f b a) f
+def dqsHR (s : dqsSegment) : dqsRun := dqsNormalize (dqsY0 s) (dqsX0 s) (dqsX1 s)
+def dqsVR (s : dqsSegment) : dqsRun := dqsNormalize (dqsX0 s) (dqsY0 s) (dqsY1 s)
+def dqsLeg : Type := %type
+def dqsH : dqsRun -> dqsLeg := %ctor
+def dqsV : dqsRun -> dqsLeg := %ctor
+def dqsOther : Nat -> dqsLeg := %ctor
+def dqsLegRec : forall (C : dqsLeg -> Type),
+  (forall (h : dqsRun), C (dqsH h)) -> (forall (v : dqsRun), C (dqsV v)) ->
+  (forall (n : Nat), C (dqsOther n)) -> forall (s : dqsLeg), C s := %rec
+def dqsClass (s : dqsSegment) (x y : Bit) : dqsLeg :=
+  let other : Unit -> dqsLeg := fun (z : Unit) => dqsOther (dqsManhattan s);
+  pick (Unit -> dqsLeg) x
+    (pick (Unit -> dqsLeg) y other (fun (z : Unit) => dqsV (dqsVR s)))
+    (pick (Unit -> dqsLeg) y (fun (z : Unit) => dqsH (dqsHR s)) other) unit
+def dqsPrepare (s : dqsSegment) : dqsLeg := dqsClass s (dqsSameX s) (dqsSameY s)
+def dqsTrack : Type := List dqsLeg
+def dqsCache (w : DWire) : dqsTrack :=
+  dqsWindows DPoint dqsLeg (fun (a b : DPoint) => dqsPrepare (pair DPoint DPoint a b)) (dPath w)
+
+def dqsRunLength : dqsRun -> Nat :=
+  dqsRunRec (fun (s : dqsRun) => Nat) (fun (k a b : Nat) (f : Bit) => natSub b a)
+def dqsLength : dqsLeg -> Nat :=
+  dqsLegRec (fun (s : dqsLeg) => Nat) dqsRunLength dqsRunLength (fun (n : Nat) => n)
+def dqsForward : dqsRun -> Bit :=
+  dqsRunRec (fun (s : dqsRun) => Bit) (fun (k a b : Nat) (f : Bit) => f)
+def dqsReversed (s t : dqsRun) : Bit := pick Bit (dqsForward s) (notB (dqsForward t)) (dqsForward t)
+def dqsTurn : dqsLeg -> dqsLeg -> Bit :=
+  dqsLegRec (fun (s : dqsLeg) => dqsLeg -> Bit)
+    (fun (h : dqsRun) => dqsLegRec (fun (s : dqsLeg) => Bit)
+      (dqsReversed h) (fun (v : dqsRun) => yes) (fun (n : Nat) => no))
+    (fun (v : dqsRun) => dqsLegRec (fun (s : dqsLeg) => Bit)
+      (fun (h : dqsRun) => yes) (dqsReversed v) (fun (n : Nat) => no))
+    (fun (n : Nat) (s : dqsLeg) => no)
+
+def dqsShared : dqsRun -> dqsRun -> Bit :=
+  dqsRunRec (fun (s : dqsRun) => dqsRun -> Bit) (fun (k a b : Nat) (f : Bit) =>
+    dqsRunRec (fun (t : dqsRun) => Bit) (fun (l c d : Nat) (g : Bit) =>
+      andB (beq k l) (andB (dqsLt a d) (dqsLt c b))))
+def dqsProper : dqsRun -> dqsRun -> Bit :=
+  dqsRunRec (fun (h : dqsRun) => dqsRun -> Bit) (fun (y a b : Nat) (f : Bit) =>
+    dqsRunRec (fun (v : dqsRun) => Bit) (fun (x c d : Nat) (g : Bit) =>
+      andB (andB (dqsLt a x) (dqsLt x b)) (andB (dqsLt c y) (dqsLt y d))))
+
+# Both counters are updated in the same pass. Nat addition recurses on
+# its second argument, so put the increment there, never the running sum.
+def dqsCounter : Type := Prod Nat Nat
+def dqsBoth : Nat -> Nat -> dqsCounter := pair Nat Nat
+def dqsAction : Type := dqsCounter -> dqsCounter
+def dqsInc (i j : Nat) : dqsAction :=
+  prodRec Nat Nat (fun (p : dqsCounter) => dqsCounter) (fun (a b : Nat) => dqsBoth (add a i) (add b j))
+def dqsParallel (s t : dqsRun) : dqsAction := dqsInc (dqsIndicator (dqsShared s t)) zero
+def dqsTransverse (h v : dqsRun) : dqsAction := dqsInc zero (dqsIndicator (dqsProper h v))
+def dqsSkip (n : Nat) : dqsAction := dqsInc zero zero
+def dqsEvent : dqsLeg -> dqsLeg -> dqsAction :=
+  dqsLegRec (fun (s : dqsLeg) => dqsLeg -> dqsAction)
+    (fun (h : dqsRun) => dqsLegRec (fun (t : dqsLeg) => dqsAction)
+      (dqsParallel h) (dqsTransverse h) dqsSkip)
+    (fun (v : dqsRun) => dqsLegRec (fun (t : dqsLeg) => dqsAction)
+      (fun (h : dqsRun) => dqsTransverse h v) (dqsParallel v) dqsSkip)
+    (fun (n : Nat) (s : dqsLeg) => dqsSkip n)
+
+def dqsFold (A : Type) (step : A -> dqsAction) (xs : List A) (start : dqsCounter) : dqsCounter :=
+  lrec A (fun (l : List A) => dqsCounter) start (fun (x : A) (l : List A) (r : dqsCounter) => step x r) xs
+def dqsCompare (a b : dqsTrack) : dqsAction :=
+  dqsFold dqsLeg (fun (s : dqsLeg) => dqsFold dqsLeg (dqsEvent s) b) a
+def dqsInteractions (ws : List dqsTrack) (start : dqsCounter) : dqsCounter :=
+  lrec dqsTrack (fun (l : List dqsTrack) => dqsCounter) start
+    (fun (w : dqsTrack) (later : List dqsTrack) (r : dqsCounter) =>
+      dqsFold dqsTrack (dqsCompare w) later r) ws
+def dqsWalk (xs : dqsTrack) (start : dqsCounter) : dqsCounter :=
+  lrec dqsLeg (fun (l : dqsTrack) => dqsCounter) start
+    (fun (s : dqsLeg) (l : dqsTrack) (r : dqsCounter) =>
+      dqsInc (dqsIndicator (dqsHead dqsLeg Bit no (dqsTurn s) l)) (dqsLength s) r) xs
+
+def dScore (p : DPlan) : List Nat :=
+  let tracks : List dqsTrack := map DWire dqsTrack dqsCache (dWires p);
+  let events : dqsCounter := dqsInteractions tracks (dqsBoth zero zero);
+  let walks : dqsCounter := dqsFold dqsTrack dqsWalk tracks (dqsBoth zero zero);
+  dPut (fst Nat Nat events) (dPut (snd Nat Nat events)
+    (dPut (fst Nat Nat walks) (dPut (snd Nat Nat walks) (dPut (add (dWidth p) (dHeight p)) dEmpty))))
