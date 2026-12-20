@@ -27,20 +27,43 @@ class Reply(C.Structure):
     _fields_ = [('success', U), ('value', U)]
 
 
+PROVED = ('kj_spec', 'kj_compiled_prefix', 'kj_retry', 'kj_old_or_new', 'kj_committed',
+          'kj_completed', 'kj_kstore_recovery')
+
+
+def form_check(d):
+    """The phase images are normal forms of jProg, the programs kj_spec proves."""
+    out = subprocess.run(['./form', '--check', 'FormLang/KJournal.form'], cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode or 'axioms:' in out.stdout or \
+            any(f'checked {t} by term\n' not in out.stdout for t in PROVED):
+        raise SystemExit('KJournal.form did not check: ' + out.stdout[-2000:] + out.stderr)
+    # Data mutant: swapping the replay store operands breaks kj_spec_replay.
+    mut = d / 'mutant'
+    mut.mkdir()
+    for src in (ROOT / 'FormLang').glob('*.form'):
+        try:
+            (mut / src.name).write_bytes(src.read_bytes())
+        except FileNotFoundError:  # other agents' scratch files may vanish
+            pass
+    journal = mut / 'KJournal.form'
+    text = journal.read_text()
+    if '(sbasic (st kc19 kj21))' not in text:
+        raise SystemExit('mutant site missing')
+    journal.write_text(text.replace('(sbasic (st kc19 kj21))', '(sbasic (st kj21 kc19))'))
+    bad = subprocess.run(['./form', '--check', str(journal)], cwd=ROOT, capture_output=True, text=True)
+    if bad.returncode == 0 or 'declaration kj_spec_replay failed type checking' not in bad.stdout + bad.stderr:
+        raise SystemExit('KJournal data mutant was not rejected at kj_spec_replay')
+    print('KJournal: proofs checked, data mutant rejected at kj_spec_replay')
+
+
 def build(d, gp):
-    lib = ROOT / '.lake/build/lib/lean'
-    out = d / 'FormLang/Sys/KJournal.olean'
-    out.parent.mkdir(parents=True)
-    for folder in ('FormLang', 'FormLang/Sys'):
-        for entry in (lib / folder).iterdir():
-            if entry.name != 'Sys' and not entry.name.startswith('KJournal.'):
-                (d / folder / entry.name).symlink_to(entry)
-    env = dict(os.environ, LEAN_PATH=f'{d}:{lib}', TMPDIR=str(d))
+    form_check(d)
+    env = dict(os.environ, TMPDIR=str(d))
     reference = d / 'reference'
     reference.mkdir()
-    for args in (['-DwarningAsError=true', '-o', out, 'FormLang/Sys/KJournal.lean'],
-                 ['--run', 'scripts/kjournal/emit.lean', reference, str(gp)]):
-        subprocess.run(['lean', *args], cwd=ROOT, env=env, check=True)
+    subprocess.run([sys.executable, '-B', str(HERE / 'reference.py'), str(reference), str(gp)],
+                   check=True)
     address, payload, valid = WORDS, WORDS + 1, WORDS + 2
     record = (HERE / 'Record.form.in').read_text()
     marker = (HERE / 'Marker.form.in').read_text()
