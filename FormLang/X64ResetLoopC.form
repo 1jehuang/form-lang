@@ -1,0 +1,83 @@
+# Port of FormLang/Backend/X64ResetLow.lean `loop` (induction part): from
+# Ready s p n with every word 8(p+i), i < n, mapped writable, the loop at
+# pc 11..21 reaches pc 22 in lc n = 11n+2 steps, zeroes exactly those words,
+# keeps every other byte, rsp, the mapping and the untouched registers, and
+# ends Ready (p+n) 0. All theorems PROVED (no axioms). Conventions as in
+# X64ResetLoopB (code P is any program holding the loop at pcs 11..21).
+import X64ResetLoopB
+
+# Code shape hypotheses for the loop, bundled.
+def LCode : XL -> Prop := fun (P : XL) =>
+  forall (G : Prop), (forall (oF oB : Int) (pre post : XL),
+    Eq OXI (fetchX P i11) (oxsome (xtest rR11)) -> Eq OXI (fetchX P i12) (oxsome (xjz oF)) -> Eq Int (intAdd i12 oF) i22 ->
+    Eq XL P (xlapp pre (xlapp iterF post)) -> Eq Nat (xllen pre) n13 ->
+    Eq OXI (fetchX P i21) (oxsome (xjmp oB)) -> Eq Int (intAdd i21 oB) i11 -> G) -> G
+
+theorem tT_r (s : XSt) (k : N) : Eq N (xr (tT s) k) (xr s k) := eq_refl (xr s k)
+theorem tT_rr {s : XSt} {p n : Nat} (r : RReady s p n) : RReady (tT s) p n :=
+  @rr_mk (tT s) p n (@kv (tT s) s zero rR15 (tT_r s rR15) (rr_15 r)) (@kv (tT s) s one rR0 (tT_r s rR0) (rr_0 r))
+    (@kv (tT s) s zero rR10 (tT_r s rR10) (rr_10 r)) (@kv (tT s) s p rR3 (tT_r s rR3) (rr_3 r)) (@kv (tT s) s n rR11 (tT_r s rR11) (rr_11 r))
+theorem tT_m (s : XSt) (x : N) : Eq N (mmem (xm (tT s)) x) (mmem (xm s) x) := eq_refl (mmem (xm s) x)
+theorem tT_hit {s : XSt} {a : N} {w : Bit} (h : Hit (xm s) a w) : Hit (xm (tT s)) a w := @stable_hit s (tT s) a w (t1_stab s) h
+theorem lt_pred {n X : Nat} (h : Lt (succ n) X) : Lt n X := le_trans (succ n) (succ (succ n)) X (le_succ (succ n)) h
+theorem av_s (p j : Nat) (x : N) (e : Eq Nat (val x) (aV (add (succ p) j))) : Eq Nat (val x) (aV (add p (succ j))) :=
+  @eq_trans Nat (val x) (aV (add (succ p) j)) (aV (add p (succ j))) e (@eq_congr Nat Nat (add (succ p) j) (add p (succ j)) aV (succ_add j p))
+theorem av_u (p j : Nat) (x : N) (e : Eq Nat (val x) (aV (add p (succ j)))) : Eq Nat (val x) (aV (add (succ p) j)) :=
+  @eq_trans Nat (val x) (aV (add p (succ j))) (aV (add (succ p) j)) e (@eq_congr Nat Nat (add p (succ j)) (add (succ p) j) aV (@eq_symm Nat (add (succ p) j) (add p (succ j)) (succ_add j p)))
+
+# One iteration followed by the IH run from the tick state y.
+theorem step_lb {P : XL} {s y z : XSt} {p n : Nat} (A : XSteps P i11 s i11 y (add (add two u8) one))
+    (S : Stable s y) (T : TickR (tT s) p n y) (L : LoopB P y (succ p) n z) : LoopB P s p (succ n) z :=
+  @lb_mk P s p (succ n) z
+    (@xs_trans P i11 i11 i22 s y z (add (add two u8) one) (lc n) A (lb_a L))
+    (@stable_trans s y z S (lb_b L))
+    (@eq_trans N (xr z RSP) (xr y RSP) (xr s RSP) (lb_c L) (tk_sp T))
+    (fun (i : Nat) => nat_cases i (fun (i : Nat) => Lt i (succ n) -> forall (x : N), Eq Nat (val x) (aV (add p i)) -> Eq Nat (val (mmem (xm z) x)) zero)
+      (fun (hi : Lt zero (succ n)) (x : N) (ex : Eq Nat (val x) (aV p)) =>
+        @eq_trans Nat (val (mmem (xm z) x)) (val (mmem (xm y) x)) zero
+          (@eq_congr N Nat (mmem (xm z) x) (mmem (xm y) x) val (lb_e L x (fun (j : Nat) (hj : Lt j n) (e2 : Eq Nat (val x) (aV (add (succ p) j))) => ne8 p j (val x) ex e2)))
+          (mh_a (tk_m T) x ex))
+      (fun (k : Nat) (hi : Lt (succ k) (succ n)) (x : N) (ex : Eq Nat (val x) (aV (add p (succ k)))) => lb_d L k hi x (av_u p k x ex)))
+    (fun (x : N) (hx : forall (i : Nat), Lt i (succ n) -> Not (Eq Nat (val x) (aV (add p i)))) =>
+      @eq_trans N (mmem (xm z) x) (mmem (xm y) x) (mmem (xm s) x)
+        (lb_e L x (fun (j : Nat) (hj : Lt j n) (e2 : Eq Nat (val x) (aV (add (succ p) j))) => hx (succ j) hj (av_s p j x e2)))
+        (mh_b (tk_m T) x (fun (e0 : Eq Nat (val x) (aV p)) => hx zero (le_zero n) e0)))
+    (@eq_subst Nat (add (succ p) n) (add p (succ n)) (fun (m : Nat) => RReady z m zero) (succ_add n p) (lb_f L))
+    (fun (q : N) (a : NB q rR3) (b : NB q rR11) (c : NB q rR13) (d : NB q rR14) =>
+      @eq_trans N (xr z q) (xr y q) (xr s q) (lb_g L q a b c d) (tk_k T q a b c d))
+
+theorem loop_succ {wb : Nat} {wn : N} (P : XL) (C : LCode P) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb))
+    (n : Nat) (ih : LoopIH P wb n) : LoopIH P wb (succ n) :=
+  fun (s : XSt) (p : Nat) (r : RReady s p (succ n)) (hn : Lt (succ n) (pow2 wb)) (H : RHits s p (succ n)) =>
+  C (LoopR P s p (succ n)) (fun (oF oB : Int) (pre post : XL)
+      (f11 : Eq OXI (fetchX P i11) (oxsome (xtest rR11))) (f12 : Eq OXI (fetchX P i12) (oxsome (xjz oF))) (hF : Eq Int (intAdd i12 oF) i22)
+      (hP : Eq XL P (xlapp pre (xlapp iterF post))) (hl : Eq Nat (xllen pre) n13)
+      (f21 : Eq OXI (fetchX P i21) (oxsome (xjmp oB))) (hB : Eq Int (intAdd i21 oB) i11) =>
+    ih (execL iterF (tT s)) (succ p)
+      (tk_r (@tick wb wn (tT s) p n hwb hN hW (tT_rr r) hn (fun (a : N) (e : Eq Nat (val a) (aV p)) => @tT_hit s a yes (H zero (le_zero n) a e))))
+      (lt_pred hn)
+      (fun (j : Nat) (hj : Lt j n) (a : N) (e : Eq Nat (val a) (aV (add (succ p) j))) =>
+        @stable_hit s (execL iterF (tT s)) a yes
+          (@stable_trans s (tT s) (execL iterF (tT s)) (t1_stab s) (tk_s (@tick wb wn (tT s) p n hwb hN hW (tT_rr r) hn (fun (a : N) (e : Eq Nat (val a) (aV p)) => @tT_hit s a yes (H zero (le_zero n) a e)))))
+          (H (succ j) hj a (av_s p j a e)))
+      (LoopR P s p (succ n))
+      (fun (z : XSt) (L : LoopB P (execL iterF (tT s)) (succ p) n z) =>
+        ex_intro (LoopB P s p (succ n)) z
+          (@step_lb P s (execL iterF (tT s)) z p n
+            (@xs_trans P i11 i21 i11 s (execL iterF (tT s)) (execL iterF (tT s)) (add two u8) one
+              (@xs_trans P i11 i13 i21 s (tT s) (execL iterF (tT s)) two u8 (st_a P oF f11 f12 s n (rr_11 r)) (st_b P pre post hP hl (tT s)))
+              (st_c P oB f21 hB (execL iterF (tT s))))
+            (@stable_trans s (tT s) (execL iterF (tT s)) (t1_stab s) (tk_s (@tick wb wn (tT s) p n hwb hN hW (tT_rr r) hn (fun (a : N) (e : Eq Nat (val a) (aV p)) => @tT_hit s a yes (H zero (le_zero n) a e)))))
+            (@tick wb wn (tT s) p n hwb hN hW (tT_rr r) hn (fun (a : N) (e : Eq Nat (val a) (aV p)) => @tT_hit s a yes (H zero (le_zero n) a e)))
+            L)))
+
+# Lean loop: every n below 2^64.
+theorem loop {wb : Nat} {wn : N} (P : XL) (C : LCode P) (hwb : Eq Nat wb u64) (hN : Eq N W64 wn) (hW : Eq Nat (val wn) (pow2 wb)) :
+    forall (n : Nat), LoopIH P wb n :=
+  natInd (LoopIH P wb)
+    (fun (s : XSt) (p : Nat) (r : RReady s p zero) (hn : Lt zero (pow2 wb)) (H : RHits s p zero) =>
+      C (LoopR P s p zero) (fun (oF oB : Int) (pre post : XL)
+          (f11 : Eq OXI (fetchX P i11) (oxsome (xtest rR11))) (f12 : Eq OXI (fetchX P i12) (oxsome (xjz oF))) (hF : Eq Int (intAdd i12 oF) i22)
+          (hP : Eq XL P (xlapp pre (xlapp iterF post))) (hl : Eq Nat (xllen pre) n13)
+          (f21 : Eq OXI (fetchX P i21) (oxsome (xjmp oB))) (hB : Eq Int (intAdd i21 oB) i11) => loop_zero P oF f11 f12 hF s p r))
+    (@loop_succ wb wn P C hwb hN hW)
