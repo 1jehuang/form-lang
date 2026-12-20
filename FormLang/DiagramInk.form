@@ -1,0 +1,106 @@
+import DiagramScore
+
+# One occurrence of shared ink can be a short common fork or a long
+# double trace. Break ties on the actual length of common intervals.
+def dCommonUnits (a b c d : Nat) : Nat :=
+  natSub (nmin (natMax a b) (natMax c d)) (natMax (nmin a b) (nmin c d))
+def dSharedExtent (s t : dqsSegment) : Nat :=
+  pick Nat (dqsOverlap s t)
+    (pick Nat (dqsSameX s) (dCommonUnits (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t))
+                           (dCommonUnits (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t))) zero
+def dSharedUnits (p : DPlan) : Nat :=
+  dqsSum (Prod DWire DWire) (fun (ab : Prod DWire DWire) =>
+    dqsSum dqsSegment (fun (s : dqsSegment) =>
+      dqsSum dqsSegment (dSharedExtent s) (dqsRaw (snd DWire DWire ab))) (dqsRaw (fst DWire DWire ab)))
+    (dqsTriangle (dWires p))
+
+# Charge the length on already classified ordinary runs, never on
+# diagonal/degenerate input. Only compute the endpoints of a nonempty
+# intersection. No validity assumption is needed for correspondence.
+def dcsExtent : dqsRun -> dqsRun -> Nat :=
+  dqsRunRec (fun (s : dqsRun) => dqsRun -> Nat) (fun (k a b : Nat) (f : Bit) =>
+    dqsRunRec (fun (t : dqsRun) => Nat) (fun (l c d : Nat) (g : Bit) =>
+      pick (Unit -> Nat) (andB (beq k l) (andB (dqsLt a d) (dqsLt c b)))
+        (fun (z : Unit) => natSub (nmin b d) (natMax a c)) (fun (z : Unit) => zero) unit))
+def dcsExtentOf : dqsLeg -> dqsLeg -> Nat :=
+  dqsLegRec (fun (s : dqsLeg) => dqsLeg -> Nat)
+    (fun (h : dqsRun) => dqsLegRec (fun (t : dqsLeg) => Nat)
+      (dcsExtent h) (fun (v : dqsRun) => zero) (fun (n : Nat) => zero))
+    (fun (v : dqsRun) => dqsLegRec (fun (t : dqsLeg) => Nat)
+      (fun (h : dqsRun) => zero) (dcsExtent v) (fun (n : Nat) => zero))
+    (fun (n : Nat) (t : dqsLeg) => zero)
+
+def dcsPairs (a b : dqsTrack) : Nat :=
+  dqsSum dqsLeg (fun (s : dqsLeg) => dqsSum dqsLeg (dcsExtentOf s) b) a
+def dcsTotal : List dqsTrack -> Nat :=
+  lrec dqsTrack (fun (l : List dqsTrack) => Nat) zero
+    (fun (a : dqsTrack) (bs : List dqsTrack) (n : Nat) => add n (dqsSum dqsTrack (dcsPairs a) bs))
+def dcsFast (p : DPlan) : Nat := dcsTotal (map DWire dqsTrack dqsCache (dWires p))
+
+theorem dcs_delay (n : Nat) : forall (b : Bit),
+    Eq Nat (pick (Unit -> Nat) b (fun (u : Unit) => n) (fun (u : Unit) => zero) unit) (pick Nat b n zero) :=
+  bitInd (fun (b : Bit) => Eq Nat (pick (Unit -> Nat) b (fun (u : Unit) => n) (fun (u : Unit) => zero) unit)
+    (pick Nat b n zero)) (eq_refl n) (eq_refl zero)
+
+def dcsClass (s t : dqsSegment) (x y u v : Bit) : Prop :=
+  Eq Nat (dcsExtentOf (dqsClass s x y) (dqsClass t u v))
+    (pick Nat (dqsOverlapAt s t x y u v)
+      (pick Nat x (dCommonUnits (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t))
+                  (dCommonUnits (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t))) zero)
+
+theorem dcs_leg (s t : dqsSegment) :
+    Eq Nat (dcsExtentOf (dqsPrepare s) (dqsPrepare t)) (dSharedExtent s t) :=
+  let cost := fun (p q : dqsSegment -> Nat) => dCommonUnits (p s) (q s) (p t) (q t);
+  let nul := eq_refl zero;
+  dqs_split (fun (x y : Bit) => forall (u v : Bit), dcsClass s t x y u v)
+    (dqs_split (dcsClass s t yes yes) nul nul nul nul)
+    (dqs_split (dcsClass s t yes no) nul
+      (dcs_delay (cost dqsY0 dqsY1) (dqsShared (dqsVR s) (dqsVR t))) nul nul)
+    (dqs_split (dcsClass s t no yes) nul nul
+      (dcs_delay (cost dqsX0 dqsX1) (dqsShared (dqsHR s) (dqsHR t))) nul)
+    (dqs_split (dcsClass s t no no) nul nul nul nul)
+    (dqsSameX s) (dqsSameY s) (dqsSameX t) (dqsSameY t)
+
+theorem dcs_map (A B : Type) (f : A -> B) (p : B -> Nat) (q : A -> Nat)
+    (step : forall (x : A), Eq Nat (p (f x)) (q x)) :
+    forall (xs : List A), Eq Nat (dqsSum B p (map A B f xs)) (dqsSum A q xs) :=
+  let fast := fun (xs : List A) => dqsSum B p (map A B f xs);
+  let slow := dqsSum A q;
+  lind A (fun (xs : List A) => Eq Nat (fast xs) (slow xs)) (eq_refl zero)
+    (fun (x : A) (xs : List A) (ih : Eq Nat (fast xs) (slow xs)) =>
+      step x (fun (z : Nat) => Eq Nat (add (fast xs) (p (f x))) (add (slow xs) z))
+        (@eq_congr Nat Nat (fast xs) (slow xs) (fun (n : Nat) => add n (p (f x))) ih))
+
+def dcsProduct (a b : DWire) : Nat :=
+  dqsSum dqsSegment (fun (s : dqsSegment) => dqsSum dqsSegment (dSharedExtent s) (dqsRaw b)) (dqsRaw a)
+theorem dcs_pairs (a b : DWire) : Eq Nat (dcsPairs (dqsCache a) (dqsCache b)) (dcsProduct a b) :=
+  let xs := dqsRaw a;
+  let ys := dqsRaw b;
+  let F := fun (u v : dqsTrack) => Eq Nat (dcsPairs u v) (dcsProduct a b);
+  @eq_symm dqsTrack (dqsCache a) (dqsPrepared xs) (dqs_cache_exact a) (fun (v : dqsTrack) => F v (dqsCache b))
+    (@eq_symm dqsTrack (dqsCache b) (dqsPrepared ys) (dqs_cache_exact b) (F (dqsPrepared xs))
+      (dcs_map dqsSegment dqsLeg dqsPrepare (fun (s : dqsLeg) => dqsSum dqsLeg (dcsExtentOf s) (dqsPrepared ys))
+        (fun (s : dqsSegment) => dqsSum dqsSegment (dSharedExtent s) ys)
+        (fun (s : dqsSegment) => dcs_map dqsSegment dqsLeg dqsPrepare (dcsExtentOf (dqsPrepare s))
+          (dSharedExtent s) (dcs_leg s) ys) xs))
+
+# The triangular traversal includes each pair of distinct occurrences,
+# with the same multiplicity as the specification, even on duplicates.
+def dcsSpec (ws : List DWire) : Nat := dqsSum (Prod DWire DWire)
+  (fun (ab : Prod DWire DWire) => dcsProduct (fst DWire DWire ab) (snd DWire DWire ab)) (dqsTriangle ws)
+theorem dcs_total : forall (ws : List DWire), Eq Nat (dcsTotal (dqsTracks ws)) (dcsSpec ws) :=
+  let raw := fun (ab : Prod DWire DWire) => dcsProduct (fst DWire DWire ab) (snd DWire DWire ab);
+  let fast := fun (ws : List DWire) => dcsTotal (dqsTracks ws);
+  lind DWire (fun (ws : List DWire) => Eq Nat (fast ws) (dcsSpec ws)) (eq_refl zero)
+    (fun (w : DWire) (ws : List DWire) (ih : Eq Nat (fast ws) (dcsSpec ws)) =>
+      let rs := consL DWire w ws;
+      let row := dqsSum DWire (dcsProduct w) ws;
+      let calc := dqsSum dqsTrack (dcsPairs (dqsCache w)) (dqsTracks ws);
+      have e : Eq Nat calc row := dcs_map DWire dqsTrack dqsCache (dcsPairs (dqsCache w))
+        (dcsProduct w) (dcs_pairs w) ws;
+      @eq_symm Nat (dcsSpec rs) (add (dcsSpec ws) row)
+        (dqs_prefix_sum DWire (Prod DWire DWire) (pair DWire DWire w) raw (dqsTriangle ws) ws)
+        (Eq Nat (fast rs)) (e (fun (z : Nat) => Eq Nat (fast rs) (add (dcsSpec ws) z))
+          (@eq_congr Nat Nat (fast ws) (dcsSpec ws) (fun (n : Nat) => add n calc) ih)))
+
+theorem d_ink_exact (p : DPlan) : Eq Nat (dcsFast p) (dSharedUnits p) := dcs_total (dWires p)
