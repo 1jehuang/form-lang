@@ -68,13 +68,16 @@ class Monitor:
 
     async def registers(self):
         text = await self.inspect('info registers')
-        return tuple(int(x, 16) for x in re.findall(r'\bR1[2345]=([0-9a-fA-F]{8})\b', text))
+        regs = re.findall(r'\bR(1[2345])=([0-9a-fA-F]{8})\b', text)
+        if [n for n, _ in regs] != ['12', '13', '14', '15']:
+            raise ValueError('unexpected M55 register dump')
+        return tuple(int(x, 16) for _, x in regs)
 
     async def observe(self, image, before):
         if 'QMP' not in await self.receive():
             raise ValueError('missing QEMU greeting')
         await self.command('qmp_capabilities')
-        if (await self.registers())[-2:] != (0xffffffff, 0x40):
+        if (await self.registers())[1:] != (STACK, 0xffffffff, 0x40):
             raise ValueError('not at the reset vector')
         if await self.read(0, len(image)) != image or await self.read(RAM, MAIL.size) != before:
             raise ValueError('unexpected initial image or memory')
@@ -96,6 +99,8 @@ async def boot(work, image, before, timeout=5):
     (work / 'mail.bin').write_bytes(before)
     (work / 'boot.bin').write_bytes(image)
     qemu = os.environ.get('QEMU', 'qemu-system-arm')
+    if os.sep in qemu:
+        qemu = os.path.abspath(qemu)
     proc = await asyncio.create_subprocess_exec(
         qemu, '-M', 'mps3-an547', '-accel', 'tcg', '-display', 'none', '-monitor', 'none',
         '-qmp', 'stdio', '-serial', 'none', '-nic', 'none', '-no-reboot', '-S',
@@ -111,7 +116,7 @@ async def boot(work, image, before, timeout=5):
     finally:
         if proc.returncode is None:
             proc.kill()
-        await proc.wait()
+        await proc.communicate()
 
 
 async def main():
@@ -119,10 +124,10 @@ async def main():
         work = Path(directory)
         image = build(work)
         print(f'Form M55: {len(image)} checked bytes, sha256 {sha256(image).hexdigest()}')
-        request = randrange(1, 2**31)
+        request = randrange(1, 2**30)
         peer = request | 0x80000000
         for name, a, b in [('no request', 0, peer), ('local', request, 0),
-                           ('peer', request, peer), ('new cold start', peer, 0)]:
+                           ('peer', request + 1, peer), ('new cold start', peer, 0)]:
             await boot(work, image, seed(a, b))
             print(f'PASS {name}: cleared workspace, checked result and guards, returned')
         print('QEMU RAM only. No physical boot, persistence or recovery claim.')

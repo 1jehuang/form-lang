@@ -20,6 +20,8 @@ def command(*args, stdin=None):
 
 def stage(work):
     """Form requires regular sibling imports. Snapshot only the used modules."""
+    if any(work.iterdir()):
+        raise FileExistsError('expected an empty private build directory')
     pin = (ROOT / 'bootstrap/form.sha256').read_text().split()[0]
     compiler = (ROOT / 'form').read_bytes()
     if sha256(compiler).hexdigest() != pin:
@@ -48,28 +50,45 @@ def emit(work, stem, claims):
     return list(ROW.iter_unpack(output.read_bytes()))
 
 
+def leaf_evidence(name, source):
+    # Erased proofs can be weakened without changing a single output byte.
+    # Require the same claims, in the same order, as scripts/kernel/objects.py.
+    raw = f'theorem {name}_raw_image (P : ImageFold -> Prop) (h : P {name}Raw) : P @image := h'
+    table = f'theorem {name}_image (P : Words -> Prop) (h : P {name}Rows) : P (imageWords @image) := h'
+    lines = source.splitlines()
+    claims = [f'{name}_raw_image', f'{name}_image']
+    if lines.count(raw) != 1 or lines.count(table) != 1 or lines.index(raw) >= lines.index(table):
+        raise ValueError(f'{name}: missing or changed row claims')
+    if name == 'reset':
+        contract = 'theorem reset_contract : ResetContract (imageWords @image) := resetVerified'
+        if lines.count('import ResetProof') != 1 or lines.count(contract) != 1 or lines[-1] != contract:
+            raise ValueError('missing or changed reset_contract')
+        claims.append('reset_contract')
+    if source.count('@') != len(claims):
+        raise ValueError('unexpected image use')
+    return claims, source[source.index(f'def {name}RawRows'):source.index(raw)]
+
+
 def start(work):
     program = (HERE / 'Start.form.in').read_text()
     library = 'import ImageWords\n'
     for name, count in [('reset', 9), ('dispatch', 6)]:
         stem = 'Kernel' + name.capitalize()
         source = (work / f'{stem}.form').read_text()
-        raw = f'theorem {name}_raw_image (P : ImageFold -> Prop) (h : P {name}Raw) : P @image := h'
-        if source.splitlines().count(raw) != 1:
-            raise ValueError(f'{stem}: missing whole-image claim')
-        claims = [f'{name}_raw_image', f'{name}_image']
-        if name == 'reset':
-            claims.append('reset_contract')
+        claims, reference = leaf_evidence(name, source)
         rows = emit(work, stem, claims)
         if len(rows) != count:
             raise ValueError(f'{stem}: unexpected row count')
         # Take program words from the checked output, but the reference fold
         # from the leaf's declaration. Form compares them in the joined root.
-        library += source[source.index(f'def {name}RawRows'):source.index(raw)]
+        library += reference
         words = ' '.join(str(x) for row in rows for x in row)
         program = program.replace('@' + name, f'A {count} {words}')
     (work / 'Leaves.form').write_text(library)
     (work / 'Start.form').write_text(program)
+    claim = 'theorem start_raw_image (P : ImageFold -> Prop) (h : P startRaw) : P @image := h'
+    if program.splitlines()[-1] != claim or program.count('@') != 1:
+        raise ValueError('expected exact startup image claim')
     rows = emit(work, 'Start', ['start_raw_image'])
     if len(rows) != 24:
         raise ValueError('unexpected startup size')
@@ -125,7 +144,7 @@ def check_image(work, rows, image):
     (work / 'Linked.form').write_text(program + '\ndef loaded : NList :=\n' + quote
         + '  nil' + ')' * (len(image) // 4) + '\n'
         + 'theorem linked_m55 : Eq NList (mBoard @image) loaded := refl NList loaded\n')
-    if emit(work, 'Linked', ['start_raw_image', 'linked_m55']) != rows:
+    if emit(work, 'Linked', ['start_raw_image', 'm55_back_edge', 'linked_m55']) != rows:
         raise ValueError('startup changed during byte check')
 
 
