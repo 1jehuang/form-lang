@@ -14,17 +14,18 @@ class Verifier(unittest.TestCase):
         self.baseline[0x12000:0x12000+2072] = encode(0, b'\x02', 1)
 
     def compare(self, raw, expected=None, mode='--predict'):
-        # Skip the envelope check to directly test rejection by both versions
-        # of the Lean checker. No modified image is executed.
+        # Skip the envelope check to directly test rejection by the Form checker
+        # (check.py) against the legacy compiled formcheck. No modified image is executed.
         verdicts = []
-        for cmd in [['lake', 'env', 'lean', '--run', 'scripts/kpages/Check.lean'],
+        for cmd in [['python3', 'scripts/kpages/check.py', '--no-envelope', '/dev/stdin'],
                     [str(ROOT / '.lake/build/bin/formcheck')]]:
             run = subprocess.run([*cmd, mode], input=raw, cwd=ROOT,
                                  capture_output=True, timeout=40)
             self.assertEqual(run.returncode, 1 if expected is None else 0, run.stderr)
             if expected is not None:
                 self.assertEqual(run.stdout, expected)
-            verdicts.append((run.stdout, run.stderr))
+            # Rejection wording differs (Form names the failing check), so compare verdicts and output.
+            verdicts.append((run.returncode, run.stdout))
         self.assertEqual(*verdicts)
 
     def test_predictions(self):

@@ -127,6 +127,8 @@ def main():
     mode.add_argument('--service-wire', action='store_true', help='require the full-gas ingress and sentinel profile')
     mode.add_argument('--wire', action='store_true', help='predict exact private UART transcript')
     mode.add_argument('--predict', action='store_true', help='validate job bounds and emit private expected receipts')
+    parser.add_argument('--no-envelope', action='store_true',
+                        help='tests only: skip the envelope digest so mutated images reach the Form and legacy checks')
     args = parser.parse_args()
     with args.image.open('rb') as f:
         image = f.read(max(ENVELOPES) + 1)
@@ -137,7 +139,7 @@ def main():
     for root in (0x4000, 0xe000):
         # 259 input words after the four (KpPinned) table pages.
         pinned[root + 16384:root + 16384 + 2072] = bytes(2072)
-    if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
+    if not args.no_envelope and hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
     check_receipt(image)
     flag = ('--service-wire' if args.service_wire else '--wire' if args.wire else
