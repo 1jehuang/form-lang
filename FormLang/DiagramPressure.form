@@ -1,0 +1,69 @@
+import DiagramPressureCount
+
+# A graph-only certificate. Starting at the zero-based index first, find
+# at least five incident edge occurrences, not necessarily consecutive.
+# Use first = zero to consider the entire graph. A missing node falls
+# back to dBox, which fails dprCardinal.
+def dPressure (g : DGraph) (node first : Nat) : Bit :=
+  andB (dprCardinal (dShapeOf (dNodeAt g node)))
+       (leb five (dprHits node (drop DEdge first (dEdges g))))
+
+theorem dpr_suffix (node : Nat) : forall (es : List DEdge) (first : Nat),
+    Le (dprHits node (drop DEdge first es)) (dprHits node es) :=
+  let count := dprHits node;
+  let P := fun (es : List DEdge) (i : Nat) => Le (count (drop DEdge i es)) (count es);
+  lind DEdge (fun (es : List DEdge) => forall (i : Nat), P es i)
+    (fun (i : Nat) => @eq_symm (List DEdge) (drop DEdge i (nilL DEdge)) (nilL DEdge) (drop_nil DEdge i)
+      (fun (us : List DEdge) => Le (count us) zero) (le_refl zero))
+    (fun (e : DEdge) (es : List DEdge) (ih : forall (i : Nat), P es i) (i : Nat) =>
+      let edges := consL DEdge e es;
+      nat_cases i (P edges) (le_refl (count edges))
+        (fun (j : Nat) => @eq_symm (List DEdge) (drop DEdge (succ j) edges) (drop DEdge j es)
+          (drop_succ_cons DEdge e es j) (fun (us : List DEdge) => Le (count us) (count edges))
+          (le_trans (count (drop DEdge j es)) (count es) (count edges) (ih j)
+            (le_add_r (count es) (dqsIndicator (dprIncident node e))))))
+
+# In fact the whole degree excess is a lower bound. No generation,
+# ranking, layout family or restriction on the number of bends is used.
+theorem d_pressure_bound (g : DGraph) (p : DPlan) (node : Nat)
+    (card : Holds (dprCardinal (dShapeOf (dNodeAt g node))))
+    (valid : DValid g p) (clear : DBoundaryClear g p) :
+    Le (dprHits node (dEdges g)) (add (dqsWireCount dqsOverlap (dWires p)) four) :=
+  let es := dEdges g;
+  let ws := dWires p;
+  let boxes := And (dcvAligned DNode DRect (dcvNodeOK p) (dNodes g) (dBoxes p))
+    (dcvOrdered DRect dcvSeparated (dBoxes p));
+  let routes := dcvAligned DEdge DWire (dcvWireOK g p) es ws;
+  let pairs := dcvOrderedAligned DEdge DWire dcvCompatibleOK es ws;
+  let layout := And boxes (And routes pairs);
+  let canvas := @and_left (dcvCanvasOK g p) layout valid;
+  let checks := @and_right (dcvCanvasOK g p) layout valid;
+  let sizes := @and_right (And (Lt zero (dWidth p)) (Lt zero (dHeight p)))
+    (And (Eq Nat (length DRect (dBoxes p)) (length DNode (dNodes g))) (Eq Nat (length DWire ws) (length DEdge es))) canvas;
+  have len : Le (length DEdge es) (length DWire ws) := and_right sizes
+    (fun (n : Nat) => Le n (length DWire ws)) (le_refl (length DWire ws));
+  let aligned := @and_left routes pairs (@and_right boxes (And routes pairs) checks);
+  dpr_bound (dBoxAt p node) node es ws len (dRange four)
+    (fun (z : dcvRoute) (m : Mem dcvRoute z (dcvZip DEdge DWire es ws)) =>
+      let matched := dcv_forward (dcv_zip_mem DEdge DWire es ws z) m;
+      dpr_wire g p node z card (aligned z matched) (clear z matched))
+
+theorem d_pressure (g : DGraph) (p : DPlan) (node first : Nat)
+    (h : Holds (dPressure g node first)) (ok : DLegible g p) :
+    Le one (dqsWireCount dqsOverlap (dWires p)) :=
+  let valid := @and_left (DValid g p) (DReadable g p) ok;
+  let readable := @and_right (DValid g p) (DReadable g p) ok;
+  let rest := And (DJoinsClear p) (DStemsClear p);
+  let bounds := And (DBoundaryClear g p) rest;
+  let captions := And (DCaptionClear g p) bounds;
+  let simple := And (DSimple p) captions;
+  let clear := @and_left (DBoundaryClear g p) rest (@and_right (DCaptionClear g p) bounds
+    (@and_right (DSimple p) captions (@and_right (DFramed g p) simple readable)));
+  let card := dprCardinal (dShapeOf (dNodeAt g node));
+  let n := dprHits node (drop DEdge first (dEdges g));
+  let m := dprHits node (dEdges g);
+  let score := dqsWireCount dqsOverlap (dWires p);
+  and_split card (leb five n) h (Le one score)
+    (fun (c : Holds card) (hits : Le five n) => add_le_cancel_r one score four
+      (le_trans five m (add score four) (le_trans five n m hits (dpr_suffix node (dEdges g) first))
+        (d_pressure_bound g p node c valid clear)))

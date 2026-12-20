@@ -1,0 +1,154 @@
+import DiagramProblem
+import DiagramPorts
+
+# These are exactly the shapes on which the boundary contract requires
+# centre contacts. An edge occurrence is counted once, even on a loop.
+def dprCardinal : DShape -> Bit := dShapeRec (fun (s : DShape) => Bit) no no yes yes yes
+def dprIncident (node : Nat) (e : DEdge) : Bit := orB (beq (dSource e) node) (beq (dTarget e) node)
+
+theorem dpr_center (lo mid hi t : Nat) : forall (s : DShape),
+    Holds (dprCardinal s) -> dbcOnSide s lo mid hi t -> Eq Nat t mid :=
+  let centered := fun (h : Holds yes) (e : Eq Nat t mid) => e;
+  dShapeInd (fun (s : DShape) => Holds (dprCardinal s) -> dbcOnSide s lo mid hi t -> Eq Nat t mid)
+    (fun (h : Holds no) => holds_no h (dbcOnSide dBox lo mid hi t -> Eq Nat t mid))
+    (fun (h : Holds no) => holds_no h (dbcOnSide dRound lo mid hi t -> Eq Nat t mid))
+    centered centered centered
+
+theorem dpr_start : forall (s : DStyle), Le one (dbcStart s) :=
+  dStyleInd (fun (s : DStyle) => Le one (dbcStart s)) decide decide decide decide decide
+theorem dpr_end (n : Nat) : forall (s : DStyle), Le one (dbcEnd s n) :=
+  dStyleInd (fun (s : DStyle) => Le one (dbcEnd s n)) decide decide decide decide
+    (bitInd (fun (b : Bit) => Le one (pick Nat b six three)) decide decide (beq n two))
+
+# Positive marker clearance turns each weak outward inequality into a
+# strict ray. The other coordinate is fixed at the centre of the side.
+theorem dpr_exit (k lo hi a b : Nat) (pos : Le one k) (h : dbcOutward k lo hi a b)
+    (P : Nat -> Prop) (low : Lt b lo -> P lo) (high : Lt hi b -> P hi) : P a :=
+  h (P a)
+    (fun (u : And (Eq Nat a lo) (Le (add b k) lo)) =>
+      @eq_symm Nat a lo (and_left u) P
+        (low (le_trans (succ b) (add b k) lo (add_le_add_l one k b pos) (and_right u))))
+    (fun (u : And (Eq Nat a hi) (Le (add hi k) b)) =>
+      @eq_symm Nat a hi (and_left u) P
+        (high (le_trans (succ hi) (add hi k) b (add_le_add_l one k hi pos) (and_right u))))
+
+theorem dpr_normal (s : DShape) (r : DRect) (k : Nat) (a b : DPoint)
+    (card : Holds (dprCardinal s)) (pos : Le one k) (h : dbcNormal s r k (pair DPoint DPoint a b)) :
+    dptOutward r (pair DPoint DPoint a b) :=
+  let P := fun (x y u v : Nat) => dptOutward r (pair DPoint DPoint (dPoint x y) (dPoint u v));
+  let x := dX a;
+  let y := dY a;
+  let u := dX b;
+  let v := dY b;
+  let cx := dCX r;
+  let cy := dCY r;
+  djv_eta a (fun (t : DPoint) => dptOutward r (pair DPoint DPoint t b))
+    (djv_eta b (fun (t : DPoint) => dptOutward r (pair DPoint DPoint (dPoint x y) t))
+      (h (P x y u v)
+        (fun (z : And (dbcOutward k (dLeft r) (dRight r) x u)
+                       (And (Eq Nat y v) (dbcOnSide s (dTop r) cy (dBottom r) y))) =>
+          and_left (and_right z) (P x y u)
+            (@eq_symm Nat y cy (dpr_center (dTop r) cy (dBottom r) y s card (and_right (and_right z)))
+              (fun (t : Nat) => P x t u t)
+              (dpr_exit k (dLeft r) (dRight r) x u pos (and_left z) (fun (t : Nat) => P t cy u cy)
+                (dpt_out r dRL u) (dpt_out r dLR u))))
+        (fun (z : And (dbcOutward k (dTop r) (dBottom r) y v)
+                       (And (Eq Nat x u) (dbcOnSide s (dLeft r) cx (dRight r) x))) =>
+          and_left (and_right z) (fun (t : Nat) => P x y t v)
+            (@eq_symm Nat x cx (dpr_center (dLeft r) cx (dRight r) x s card (and_right (and_right z)))
+              (fun (t : Nat) => P t y t v)
+              (dpr_exit k (dTop r) (dBottom r) y v pos (and_left z) (fun (t : Nat) => P cx t cx v)
+                (dpt_out r dBT v) (dpt_out r dTB v))))))
+
+# The scoring traversal forms consecutive windows, not the checker's
+# zip. At a successor index both lookups shift by exactly one drop.
+def dprWindow (ts : List DPoint) (i : Nat) : Prop :=
+  Mem dqsSegment (dbcLeg ts i (succ i)) (dqsAdjacent DPoint ts)
+theorem dpr_windows : forall (ts : List DPoint) (x : DPoint) (i : Nat), Lt i (length DPoint ts) ->
+    dprWindow (consL DPoint x ts) i :=
+  let P := fun (ts : List DPoint) => forall (x : DPoint) (i : Nat), Lt i (length DPoint ts) ->
+    dprWindow (consL DPoint x ts) i;
+  lind DPoint P
+    (fun (x : DPoint) (i : Nat) => not_succ_le_zero i (dprWindow (consL DPoint x (nilL DPoint)) i))
+    (fun (y : DPoint) (ys : List DPoint) (ih : P ys) (x : DPoint) (i : Nat) =>
+      let ts := consL DPoint y ys;
+      let xs := consL DPoint x ts;
+      let s := pair DPoint DPoint x y;
+      nat_cases i (fun (j : Nat) => Lt j (length DPoint ts) -> dprWindow xs j)
+        (fun (h : Lt zero (length DPoint ts)) => mem_head dqsSegment s (dqsAdjacent DPoint ts))
+        (fun (j : Nat) (h : Lt j (length DPoint ys)) =>
+          @eq_symm (List DPoint) (drop DPoint (succ j) xs) (drop DPoint j ts) (drop_succ_cons DPoint x ts j)
+            (fun (us : List DPoint) => Mem dqsSegment (dbcLeg us zero one) (dqsAdjacent DPoint xs))
+            (mem_tail dqsSegment (dbcLeg ts j (succ j)) s (dqsAdjacent DPoint ts) (ih y j h))))
+
+theorem dpr_window : forall (ts : List DPoint) (i : Nat), Lt (succ i) (length DPoint ts) -> dprWindow ts i :=
+  let P := fun (ts : List DPoint) => forall (i : Nat), Lt (succ i) (length DPoint ts) -> dprWindow ts i;
+  lind DPoint P
+    (fun (i : Nat) => not_succ_le_zero (succ i) (dprWindow (nilL DPoint) i))
+    (fun (x : DPoint) (ts : List DPoint) (ih : P ts) => dpr_windows ts x)
+
+theorem dpr_last (ts : List DPoint) (len : Le two (length DPoint ts)) :
+    Mem dqsSegment (dbcLeg ts (pred (pred (length DPoint ts))) (pred (length DPoint ts))) (dqsAdjacent DPoint ts) :=
+  let W := fun (n : Nat) => forall (i : Nat), Lt (succ i) n -> dprWindow ts i;
+  let R := fun (n : Nat) => Mem dqsSegment (dbcLeg ts (pred (pred n)) (pred n)) (dqsAdjacent DPoint ts);
+  let P := fun (n : Nat) => Le two n -> W n -> R n;
+  nat_cases (length DPoint ts) P (not_succ_le_zero one (W zero -> R zero))
+    (fun (n : Nat) => nat_cases n (fun (m : Nat) => P (succ m)) (not_succ_le_zero zero (W one -> R one))
+      (fun (i : Nat) (h : Le two (succ (succ i))) (at : W (succ (succ i))) => at i (le_refl (succ (succ i)))))
+    len (dpr_window ts)
+
+# Always describe the port ray outwards. Keep evidence of its order in
+# the original wire: the scorer sees the opposite order for an arrival.
+def dprFlip (s : dqsSegment) : dqsSegment := pair DPoint DPoint (dqsTo s) (dqsFrom s)
+def dprHas (w : DWire) (s : dqsSegment) : Prop :=
+  Or (Mem dqsSegment s (dqsRaw w)) (Mem dqsSegment (dprFlip s) (dqsRaw w))
+def dprUse (r : DRect) (d : DDir) (w : DWire) (s : dqsSegment) : Prop :=
+  And (dprHas w s) (dptNormal r d s)
+def dprUses (r : DRect) (d : DDir) (w : DWire) : Prop := Ex dqsSegment (dprUse r d w)
+def dprSeat (r : DRect) (ps : List Nat) (w : DWire) (i : Nat) : Prop :=
+  And (Mem Nat i ps) (dprUses r (dptFace i) w)
+
+theorem dpr_admit (r : DRect) (w : DWire) (s : dqsSegment) (has : dprHas w s) (out : dptOutward r s) :
+    Ex Nat (dprSeat r (dRange four) w) :=
+  let ps := dRange four;
+  let R := Ex Nat (dprSeat r ps w);
+  have de : DecEq Nat beq := fun (a b : Nat) => and_intro (beq_sound a b) (beq_complete a b);
+  let put := fun (i : Nat) (h : Holds (elem Nat beq i ps)) (n : dptNormal r (dptFace i) s) =>
+    let m := dcv_forward (mem_elem Nat beq de i ps) h;
+    let u := @ex_intro dqsSegment (dprUse r (dptFace i) w) s (and_intro has n);
+    @ex_intro Nat (dprSeat r ps w) i (and_intro m u);
+  out R (dDirInd (fun (d : DDir) => dptNormal r d s -> R)
+    (put zero decide) (put one decide) (put two decide) (put three decide))
+
+theorem dpr_wire (g : DGraph) (p : DPlan) (node : Nat) (z : dcvRoute)
+    (card : Holds (dprCardinal (dShapeOf (dNodeAt g node)))) (valid : dcvWireOK g p z)
+    (clear : dbcWireOK g p z) (hit : Holds (dprIncident node (dcvE z))) :
+    Ex Nat (dprSeat (dBoxAt p node) (dRange four) (dcvW z)) :=
+  let e := dcvE z;
+  let w := dcvW z;
+  let ts := dPath w;
+  let n := length DPoint ts;
+  let a := dbcLeg ts zero one;
+  let b := dbcLeg ts (pred n) (pred (pred n));
+  let start := dbcStart (dStyleOf e);
+  let stop := dbcEnd (dStyleOf e) n;
+  let shape := fun (i : Nat) => dShapeOf (dNodeAt g i);
+  let port := fun (k : Nat) (s : dqsSegment) (i : Nat) => dbcNormal (shape i) (dBoxAt p i) k s;
+  let r := dBoxAt p node;
+  let attached := And (dcvAttached g p (dSource e) (dcvA a)) (dcvAttached g p (dTarget e) (dcvA b));
+  let safe := And (dcvEach DPoint (dcvInCanvas p) ts)
+    (dcvAligned DPoint DPoint (dcvLegOK p) ts (tailL DPoint ts));
+  have len : Le two n := @and_left (Le two n) (And attached (And safe (dcvLabelOK p e (dTag w) ts))) valid;
+  let ends := @and_left (And (port start a (dSource e)) (port stop b (dTarget e)))
+    (dcvEach DRect (dbcBoxOK n a b (dbcInner ts)) (dBoxes p)) clear;
+  or_split (beq (dSource e) node) (beq (dTarget e) node) hit (Ex Nat (dprSeat r (dRange four) w))
+    (fun (src : Holds (beq (dSource e) node)) =>
+      dpr_admit r w a
+        (@or_inl (Mem dqsSegment a (dqsRaw w)) (Mem dqsSegment (dprFlip a) (dqsRaw w)) (dpr_window ts zero len))
+        (dpr_normal (shape node) r start (dcvA a) (dcvB a) card (dpr_start (dStyleOf e))
+          (beq_sound (dSource e) node src (port start a) (and_left ends))))
+    (fun (tgt : Holds (beq (dTarget e) node)) =>
+      dpr_admit r w b
+        (@or_inr (Mem dqsSegment b (dqsRaw w)) (Mem dqsSegment (dprFlip b) (dqsRaw w)) (dpr_last ts len))
+        (dpr_normal (shape node) r stop (dcvA b) (dcvB b) card (dpr_end n (dStyleOf e))
+          (beq_sound (dTarget e) node tgt (port stop b) (and_right ends))))
