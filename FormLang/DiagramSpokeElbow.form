@@ -1,0 +1,226 @@
+import DiagramSpoke
+
+# Each axis of a leg is charged by the actual Manhattan score. A clearance
+# of two also rules out the degenerate fixed-axis case in dspTurn.
+theorem dspe_dx (a z : DPoint) : Le (dqsDelta (dX a) (dX z)) (dspLeg a z) :=
+  le_add_r (dqsDelta (dX a) (dX z)) (dqsDelta (dY a) (dY z))
+theorem dspe_dy (a z : DPoint) : Le (dqsDelta (dY a) (dY z)) (dspLeg a z) :=
+  le_add_l (dqsDelta (dX a) (dX z)) (dqsDelta (dY a) (dY z))
+
+theorem dspe_forward (x y : Nat) (h : Le (add x two) y) : Le two (dqsDelta x y) :=
+  let d := dqsDelta x y;
+  dd_gap x y x y d two (le_refl x) (le_refl y) (and_left (dd_sides x y d (le_refl d))) h
+theorem dspe_backward (x y : Nat) (h : Le (add y two) x) : Le two (dqsDelta x y) :=
+  let d := dqsDelta x y;
+  dd_gap y x y x d two (le_refl y) (le_refl x) (and_right (dd_sides x y d (le_refl d))) h
+
+theorem dspe_out (lo hi z q : Nat) (out : dbcOutward two lo hi z q) : Le two (dqsDelta q z) :=
+  let P := fun (x : Nat) => Le two (dqsDelta q x);
+  out (P z)
+    (fun (h : And (Eq Nat z lo) (Le (add q two) lo)) =>
+      @eq_symm Nat z lo (and_left h) P (dspe_forward q lo (and_right h)))
+    (fun (h : And (Eq Nat z hi) (Le (add hi two) q)) =>
+      @eq_symm Nat z hi (and_left h) P (dspe_backward q hi (and_right h)))
+
+theorem dspe_ne (x y : Nat) (m : Le two (dqsDelta x y)) (e : Eq Nat x y) (P : Prop) : P :=
+  not_succ_le_zero one P (le_trans two (dqsDelta x y) zero m
+    (e (fun (t : Nat) => Le (dqsDelta x t) zero) (dd_still x)))
+
+# Compose ordered axis offsets, accounting for the two interior margins
+# in either order according to which rectangle lies on the left.
+theorem dspe_step {x i y j z : Nat} (a : Le (add x i) y) (b : Le (add y j) z) : Le (add x (add i j)) z :=
+  add_assoc x i j (fun (n : Nat) => Le n z)
+    (le_trans (add (add x i) j) (add y j) z (add_le_add_r (add x i) y a j) b)
+
+theorem dspe_span {x i u k v j y cost : Nat} (a : Le (add x i) u) (g : Le (add u k) v)
+    (b : Le (add v j) y) (h : Le y (add cost x)) : Le (add k (add i j)) cost :=
+  add_swap i k j (fun (n : Nat) => Le n cost)
+    (dd_gap x y x y cost (add i (add k j)) (le_refl x) (le_refl y) h (dspe_step a (dspe_step g b)))
+
+theorem dspe_across (r b : DRect) (k i j : Nat) (a z : DPoint) (gap : dspGap r b k)
+    (u : And (Le (add (dLeft r) i) (dX a)) (Le (add (dX a) i) (dRight r)))
+    (v : And (Le (add (dLeft b) j) (dX z)) (Le (add (dX z) j) (dRight b))) :
+    Le (add k (add i j)) (dspLeg a z) :=
+  let n := dspLeg a z;
+  let walk := dd_sides (dX a) (dX z) n (dspe_dx a z);
+  gap (Le (add k (add i j)) n)
+    (fun (g : Le (add (dRight r) k) (dLeft b)) =>
+      dspe_span (and_right u) g (and_left v) (and_left walk))
+    (fun (g : Le (add (dRight b) k) (dLeft r)) =>
+      add_comm j i (fun (m : Nat) => Le (add k m) n)
+        (dspe_span (and_right v) g (and_left u) (and_right walk)))
+
+# The fit premise in dspSized prevents truncation on the low side.
+theorem dspe_half (c h n : Nat) (size : Eq Nat h n) (fits : Le n c) :
+    And (Le (add (natSub c h) n) c) (Le (add c n) (add c h)) :=
+  @eq_symm Nat h n size (fun (t : Nat) => And (Le (add (natSub c t) n) c) (Le (add c n) (add c t)))
+    (and_intro (le_of_eq (add (natSub c n) n) c (sub_add_le n c fits)) (le_refl (add c n)))
+
+# Read the fixed coordinate of a terminal normal at the bend itself.
+# A rounded outline requires two units of inset rather than just one.
+def dspeInset (round : Bit) : Nat := pick Nat round two one
+theorem dspe_side (lo mid hi z q : Nat) (e : Eq Nat z q) : forall (round : Bit),
+    dbcOnSide (dspShape round) lo mid hi z ->
+    And (Le (add lo (dspeInset round)) q) (Le (add q (dspeInset round)) hi) :=
+  let P := fun (n x : Nat) => And (Le (add lo n) x) (Le (add x n) hi);
+  bitInd (fun (r : Bit) => dbcOnSide (dspShape r) lo mid hi z -> P (dspeInset r) q)
+    (e (P two)) (e (P one))
+
+# Split the peer normal into its two possible axes. The first and last
+# legs cannot both move in the same coordinate: one of the two equalities
+# in dspTurn would then contradict the corresponding clearance.
+theorem dspe_turn (b : DRect) (a q z : DPoint) (U V : Prop)
+    (end : Or (And (dbcOutward two (dLeft b) (dRight b) (dX z) (dX q)) U)
+              (And (dbcOutward two (dTop b) (dBottom b) (dY z) (dY q)) V)) (bend : dspTurn a q z) :
+    And (Le two (dqsDelta (dY a) (dY q)) -> And (dbcOutward two (dLeft b) (dRight b) (dX z) (dX q)) U)
+        (Le two (dqsDelta (dX a) (dX q)) -> And (dbcOutward two (dTop b) (dBottom b) (dY z) (dY q)) V) :=
+  let X := And (dbcOutward two (dLeft b) (dRight b) (dX z) (dX q)) U;
+  let Y := And (dbcOutward two (dTop b) (dBottom b) (dY z) (dY q)) V;
+  let vh := And (Eq Nat (dX a) (dX q)) (Eq Nat (dY q) (dY z));
+  let hv := And (Eq Nat (dY a) (dY q)) (Eq Nat (dX q) (dX z));
+  and_intro
+    (fun (m : Le two (dqsDelta (dY a) (dY q))) => end X (fun (x : X) => x)
+      (fun (y : Y) =>
+        let last := dspe_out (dTop b) (dBottom b) (dY z) (dY q) (and_left y);
+        bend X (fun (u : vh) => dspe_ne (dY q) (dY z) last (and_right u) X)
+               (fun (u : hv) => dspe_ne (dY a) (dY q) m (and_left u) X)))
+    (fun (m : Le two (dqsDelta (dX a) (dX q))) => end Y
+      (fun (x : X) =>
+        let last := dspe_out (dLeft b) (dRight b) (dX z) (dX q) (and_left x);
+        bend Y (fun (u : vh) => dspe_ne (dX a) (dX q) m (and_left u) Y)
+               (fun (u : hv) => dspe_ne (dX q) (dX z) last (and_right u) Y))
+      (fun (y : Y) => y))
+
+# A vertical start fixes q at the hub's horizontal centre. From there it
+# costs at least 14+k to reach either vertical side of the peer. Its side
+# inset adds one or two to the 10+2 vertical displacement at the turn.
+theorem dspe_vertical (r b : DRect) (round : Bit) (k : Nat) (a q z : DPoint)
+    (hub : dspSized r dn14 dn10) (gap : dspGap r b k) (center : Eq Nat (dX q) (dCX r))
+    (move : Le two (dqsDelta (dY a) (dY q)))
+    (stop : And (dbcOutward two (dLeft b) (dRight b) (dX z) (dX q))
+      (And (Eq Nat (dY z) (dY q)) (dbcOnSide (dspShape round) (dTop b) (dCY b) (dBottom b) (dY z)))) :
+    And (Le (add k dn16) (add (dspLeg q z) (dspLeg a q)))
+        (And (Le (add (dCY r) dn12) (dY q) -> dspStripe r b round dTB)
+             (Le (add (dY q) dn12) (dCY r) -> dspStripe r b round dBT)) :=
+  have dims : And (And (Eq Nat (dHW r) dn14) (Eq Nat (dHH r) dn10))
+    (And (Le dn14 (dCX r)) (Le dn10 (dCY r))) := hub;
+  let near := @eq_symm Nat (dX q) (dCX r) center
+    (fun (x : Nat) => And (Le (add (dLeft r) dn14) x) (Le (add x dn14) (dRight r)))
+    (dspe_half (dCX r) (dHW r) dn14 (and_left (and_left dims)) (and_left (and_right dims)));
+  let L := Eq Nat (dX z) (dLeft b);
+  let R := Eq Nat (dX z) (dRight b);
+  let far := dd_extreme (dCX b) (dHW b) (dX z)
+    (and_left stop (Or L R)
+      (fun (h : And L (Le (add (dX q) two) (dLeft b))) => @or_inl L R (and_left h))
+      (fun (h : And R (Le (add (dRight b) two) (dX q))) => @or_inr L R (and_left h)));
+  let dx := dspe_across r b k dn14 zero q z gap near far;
+  let dy := le_trans two (dqsDelta (dY a) (dY q)) (dspLeg a q) move (dspe_dy a q);
+  let side := dspe_side (dTop b) (dCY b) (dBottom b) (dY z) (dY q)
+    (and_left (and_right stop)) round (and_right (and_right stop));
+  have offset : Eq Nat (add dn12 (dspeInset round)) (pick Nat round dn14 dn13) :=
+    bitInd (fun (t : Bit) => Eq Nat (add dn12 (dspeInset t)) (pick Nat t dn14 dn13))
+      (eq_refl dn14) (eq_refl dn13) round;
+  and_intro (add_le_add (add k dn14) (dspLeg q z) two (dspLeg a q) dx dy)
+    (@and_intro (Le (add (dCY r) dn12) (dY q) -> dspStripe r b round dTB)
+                (Le (add (dY q) dn12) (dCY r) -> dspStripe r b round dBT)
+      (fun (h : Le (add (dCY r) dn12) (dY q)) => offset (dspDown r b) (dspe_step h (and_right side)))
+      (fun (h : Le (add (dY q) dn12) (dCY r)) => offset (dspUp r b)
+        (add_comm (dspeInset round) dn12 (dspUp r b) (dspe_step (and_left side) h))))
+
+theorem dspe_height (r : DRect) (w h : Nat) (size : dspSized r w h) :
+    And (Le (add (dTop r) h) (dCY r)) (Le (add (dCY r) h) (dBottom r)) :=
+  have dims : And (And (Eq Nat (dHW r) w) (Eq Nat (dHH r) h))
+    (And (Le w (dCX r)) (Le h (dCY r))) := size;
+  dspe_half (dCY r) (dHH r) h (and_right (and_left dims)) (and_right (and_right dims))
+
+# Turning on the hub equator onto a vertical normal leaves the peer's
+# near side at least two away, hence its far side at least 2+12 away.
+theorem dspe_tall (r b : DRect) (peer : dspSized b dn12 six) (y : Nat)
+    (out : dbcOutward two (dTop b) (dBottom b) y (dCY r)) : dspTall r b :=
+  let halves := dspe_height b dn12 six peer;
+  have height : Le (add (dTop b) dn12) (dBottom b) := dspe_step (and_left halves) (and_right halves);
+  out (dspTall r b)
+    (fun (h : And (Eq Nat y (dTop b)) (Le (add (dCY r) two) (dTop b))) =>
+      @or_inl (dspDown r b dn14) (dspUp r b dn14) (dspe_step (and_right h) height))
+    (fun (h : And (Eq Nat y (dBottom b)) (Le (add (dBottom b) two) (dCY r))) =>
+      @or_inr (dspDown r b dn14) (dspUp r b dn14) (dspe_step height (and_right h)))
+
+# The contact lies strictly inside the peer's horizontal span. The first
+# leg therefore travels at least k+1, even for a square-cornered box.
+theorem dspe_horizontal (r b : DRect) (round : Bit) (k : Nat) (a q z : DPoint)
+    (peer : dspSized b dn12 six) (gap : dspGap r b k) (center : Eq Nat (dY q) (dCY r))
+    (face : Or (Eq Nat (dX a) (dLeft r)) (Eq Nat (dX a) (dRight r)))
+    (stop : And (dbcOutward two (dTop b) (dBottom b) (dY z) (dY q))
+      (And (Eq Nat (dX z) (dX q)) (dbcOnSide (dspShape round) (dLeft b) (dCX b) (dRight b) (dX z)))) :
+    And (Le (add k three) (add (dspLeg q z) (dspLeg a q))) (dspTall r b) :=
+  let near := dd_extreme (dCX r) (dHW r) (dX a) face;
+  let side := dspe_side (dLeft b) (dCX b) (dRight b) (dX z) (dX q)
+    (and_left (and_right stop)) round (and_right (and_right stop));
+  let m := add zero (dspeInset round);
+  have inset : Le one m := bitInd (fun (t : Bit) => Le one (add zero (dspeInset t)))
+    (le_succ one) (le_refl one) round;
+  let dx := le_trans (add k one) (add k m) (dspLeg a q) (add_le_add_l one m k inset)
+    (dspe_across r b k zero (dspeInset round) a q gap near side);
+  let dy := le_trans two (dqsDelta (dY q) (dY z)) (dspLeg q z)
+    (dspe_out (dTop b) (dBottom b) (dY z) (dY q) (and_left stop)) (dspe_dy q z);
+  have cost : Le (add k three) (add (dspLeg q z) (dspLeg a q)) :=
+    add_comm (dspLeg a q) (dspLeg q z) (Le (add k three))
+      (add_le_add (add k one) (dspLeg a q) two (dspLeg q z) dx dy);
+  and_intro cost (dspe_tall r b peer (dY z)
+    (center (dbcOutward two (dTop b) (dBottom b) (dY z)) (and_left stop)))
+
+# One turn is minimal for a vertical departure, but the first extra turn
+# for a horizontal departure. The two clearance premises suffice to tell
+# the axes apart, without using strict positivity of the inter-box gap.
+theorem dsp_elbow (r b : DRect) (round : Bit) (k : Nat) (d : DDir)
+    (hub : dspSized r dn14 dn10) (peer : dspSized b dn12 six) (pos : Le one k) (gap : dspGap r b k)
+    (a q z : DPoint) (ray : dspRay r d two a q) (end : dspPeer b round two z q) (bend : dspTurn a q z) :
+    dspRate r b round k d one (add (dspLeg q z) (dspLeg a q)) :=
+  let cost := add (dspLeg q z) (dspLeg a q);
+  let fee := add (add k dn16) three;
+  let extra := And (Le fee cost) (Eq Nat cost fee -> And (Holds no) (dspTall r b));
+  let tight := Eq Nat cost (add k three) -> And (Holds yes) (dspTall r b);
+  let minimum := fun (S : Prop) (stripe : S) (bound : Le (add k dn16) cost) =>
+    and_intro (le_refl one) (@and_intro (Eq Nat one one -> And S (Le (add k dn16) cost)) (Eq Nat one two -> extra)
+      (fun (e : Eq Nat one one) => and_intro stripe bound)
+      (fun (e : Eq Nat one two) => zero_ne_succ zero extra (succ_inj zero one e)));
+  let surcharge := fun (S : Prop) (h : And (Le (add k three) cost) (dspTall r b)) =>
+    and_intro (le_zero one) (@and_intro (Eq Nat one zero -> And S (Le k cost))
+      (Eq Nat one one -> And (Le (add k three) cost) tight)
+      (fun (e : Eq Nat one zero) => succ_ne_zero zero (And S (Le k cost)) e)
+      (fun (e : Eq Nat one one) => @and_intro (Le (add k three) cost) tight (and_left h)
+        (fun (eq : Eq Nat cost (add k three)) => and_intro holds_yes (and_right h))));
+  let turn := dspe_turn b a q z
+    (And (Eq Nat (dY z) (dY q)) (dbcOnSide (dspShape round) (dTop b) (dCY b) (dBottom b) (dY z)))
+    (And (Eq Nat (dX z) (dX q)) (dbcOnSide (dspShape round) (dLeft b) (dCX b) (dRight b) (dX z))) end bend;
+  let X := And (Eq Nat (dX a) (dCX r)) (Eq Nat (dX q) (dX a));
+  let Y := And (Eq Nat (dY a) (dCY r)) (Eq Nat (dY q) (dY a));
+  let L := Eq Nat (dX a) (dLeft r);
+  let R := Eq Nat (dX a) (dRight r);
+  let V := And (Le (add k dn16) cost)
+    (And (Le (add (dCY r) dn12) (dY q) -> dspStripe r b round dTB)
+         (Le (add (dY q) dn12) (dCY r) -> dspStripe r b round dBT));
+  let vertical := fun (axis : X) (m : Le two (dqsDelta (dY a) (dY q))) =>
+    dspe_vertical r b round k a q z hub gap (eq_trans (and_right axis) (and_left axis)) m (and_left turn m);
+  let horizontal := fun (axis : Y) (face : Or L R) (m : Le two (dqsDelta (dX a) (dX q))) =>
+    dspe_horizontal r b round k a q z peer gap (eq_trans (and_right axis) (and_left axis)) face (and_right turn m);
+  let half := dspe_height r dn14 dn10 hub;
+  dDirInd (fun (v : DDir) => dspRay r v two a q -> dspRate r b round k v one cost)
+    (fun (h : And X (And (Eq Nat (dY a) (dBottom r)) (Le (add (dY a) two) (dY q)))) =>
+      let out := and_right h;
+      have v : V := vertical (and_left h) (dspe_forward (dY a) (dY q) (and_right out));
+      have reach : Le (add (dBottom r) two) (dY q) :=
+        and_left out (fun (n : Nat) => Le (add n two) (dY q)) (and_right out);
+      minimum (dspStripe r b round dTB) (and_left (and_right v) (dspe_step (and_right half) reach)) (and_left v))
+    (fun (h : And X (And (Eq Nat (dY a) (dTop r)) (Le (add (dY q) two) (dY a)))) =>
+      let out := and_right h;
+      have v : V := vertical (and_left h) (dspe_backward (dY a) (dY q) (and_right out));
+      have reach : Le (add (dY q) two) (dTop r) := and_left out (Le (add (dY q) two)) (and_right out);
+      minimum (dspStripe r b round dBT) (and_right (and_right v) (dspe_step reach (and_left half))) (and_left v))
+    (fun (h : And Y (And R (Le (add (dX a) two) (dX q)))) =>
+      surcharge (dspStripe r b round dLR) (horizontal (and_left h) (@or_inr L R (and_left (and_right h)))
+        (dspe_forward (dX a) (dX q) (and_right (and_right h)))))
+    (fun (h : And Y (And L (Le (add (dX q) two) (dX a)))) =>
+      surcharge (dspStripe r b round dRL) (horizontal (and_left h) (@or_inl L R (and_left (and_right h)))
+        (dspe_backward (dX a) (dX q) (and_right (and_right h)))))
+    d ray

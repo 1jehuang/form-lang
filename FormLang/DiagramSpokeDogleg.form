@@ -1,0 +1,168 @@
+import DiagramSpoke
+
+# Read an outward clearance in either order, but always score the leg
+# in path order. In particular the terminal normal is read from z to v.
+theorem dspdg_axis (a b n : Nat) :
+    And (Le (add a n) b -> Le n (dqsDelta a b)) (Le (add b n) a -> Le n (dqsDelta a b)) :=
+  let c := dqsDelta a b;
+  let sides := dd_sides a b c (le_refl c);
+  and_intro (dd_gap a b a b c n (le_refl a) (le_refl b) (and_left sides))
+            (dd_gap b a b a c n (le_refl b) (le_refl a) (and_right sides))
+
+theorem dspdg_out (n lo hi a b : Nat) (out : dbcOutward n lo hi a b) : Le n (dqsDelta b a) :=
+  let P := fun (x : Nat) => Le n (dqsDelta b x);
+  out (P a)
+    (fun (h : And (Eq Nat a lo) (Le (add b n) lo)) =>
+      @eq_symm Nat a lo (and_left h) P (and_left (dspdg_axis b lo n) (and_right h)))
+    (fun (h : And (Eq Nat a hi) (Le (add hi n) b)) =>
+      @eq_symm Nat a hi (and_left h) P (and_right (dspdg_axis b hi n) (and_right h)))
+
+theorem dspdg_moved (a b n : Nat) (min : Le two n) (paid : Le n (dqsDelta a b)) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => not_succ_le_zero one Falsity
+    (le_trans two n zero min (le_trans n (dqsDelta a b) zero paid
+      (@eq_symm Nat a b e (fun (x : Nat) => Le (dqsDelta x b) zero) (dd_still b))))
+
+# A vertical start forces equal y's across the middle. Orthogonality
+# excludes a zero middle leg, so the second turn fixes the final x.
+theorem dspdg_turns (a u v z : DPoint) (moved : Not (Eq Nat (dY a) (dY u)))
+    (first : dspTurn a u v) (second : dspTurn u v z) (axis : dcvOrthogonal (pair DPoint DPoint u v)) :
+    Eq Nat (dX v) (dX z) :=
+  let X := Eq Nat (dX u) (dX v);
+  let Y := Eq Nat (dY u) (dY v);
+  let Z := Eq Nat (dX v) (dX z);
+  have level : Y := first Y
+    (fun (h : And (Eq Nat (dX a) (dX u)) Y) => and_right h)
+    (fun (h : And (Eq Nat (dY a) (dY u)) X) => moved (and_left h) Y);
+  have across : Not X := axis (Not X)
+    (fun (h : And X (Not Y)) => and_right h level (Not X))
+    (fun (h : And Y (Not X)) => and_right h);
+  second Z
+    (fun (h : And X (Eq Nat (dY v) (dY z))) => across (and_left h) Z)
+    (fun (h : And Y Z) => and_right h)
+
+# The horizontal normal is then impossible. The vertical contact lies
+# strictly between the two corners, for both box and rounded peers.
+theorem dspdg_peer (b : DRect) (round : Bit) (v z : DPoint) (n : Nat) (nn : Le two n)
+    (fixed : Eq Nat (dX v) (dX z)) (end : dspPeer b round n z v) :
+    And (And (Lt (dLeft b) (dX v)) (Lt (dX v) (dRight b))) (Le n (dqsDelta (dY v) (dY z))) :=
+  let l := dLeft b;
+  let h := dRight b;
+  let x := dX z;
+  let y := dY z;
+  let inside := fun (t : Nat) => And (Lt l t) (Lt t h);
+  let face := fun (t : Bit) => dbcOnSide (dspShape t) l (dCX b) h x;
+  have margin : face round -> inside x := bitInd (fun (t : Bit) => face t -> inside x)
+    (fun (p : And (Le (add l two) x) (Le (add x two) h)) => and_intro
+      (le_trans (succ l) (add l two) x (le_succ (succ l)) (and_left p))
+      (le_trans (succ x) (add x two) h (le_succ (succ x)) (and_right p)))
+    (fun (p : inside x) => p) round;
+  let R := And (inside (dX v)) (Le n (dqsDelta (dY v) y));
+  end R
+    (fun (p : And (dbcOutward n l h x (dX v))
+              (And (Eq Nat y (dY v)) (dbcOnSide (dspShape round) (dTop b) (dCY b) (dBottom b) y))) =>
+      dspdg_moved (dX v) x n nn (dspdg_out n l h x (dX v) (and_left p)) fixed R)
+    (fun (p : And (dbcOutward n (dTop b) (dBottom b) y (dY v)) (And (Eq Nat x (dX v)) (face round))) =>
+      @and_intro (inside (dX v)) (Le n (dqsDelta (dY v) y))
+        (@eq_symm Nat (dX v) x fixed inside (margin (and_right (and_right p))))
+        (dspdg_out n (dTop b) (dBottom b) y (dY v) (and_left p)))
+
+# Cross a gap of k with margins i and j. The same calculation applies
+# from left to right in either arrangement of the hub and peer.
+theorem dspdg_cross (a l h b i k j : Nat) (start : Le (add a i) l)
+    (gap : Le (add l k) h) (stop : Le (add h j) b) : Le (add a (add (add k i) j)) b :=
+  have near : Le (add a (add k i)) h := add_comm i k (fun (t : Nat) => Le (add a t) h)
+    (add_assoc a i k (fun (t : Nat) => Le t h)
+      (le_trans (add (add a i) k) (add l k) h (add_le_add_r (add a i) l start k) gap));
+  add_assoc a (add k i) j (fun (t : Nat) => Le t b)
+    (le_trans (add (add a (add k i)) j) (add h j) b (add_le_add_r (add a (add k i)) h near j) stop)
+
+# The hub's horizontal fit recovers the full half-width on the west side
+# despite truncated subtraction. No peer extent or positive k is needed.
+theorem dspdg_middle (r b : DRect) (k x : Nat) (hub : dspSized r dn14 dn10) (gap : dspGap r b k)
+    (side : And (Lt (dLeft b) x) (Lt x (dRight b))) : Le (add k dn15) (dqsDelta (dCX r) x) :=
+  let c := dCX r;
+  let w := dHW r;
+  let R := Le (add k dn15) (dqsDelta c x);
+  hub R (fun (size : And (Eq Nat w dn14) (Eq Nat (dHH r) dn10))
+             (fit : And (Le dn14 c) (Le dn10 (dCY r))) =>
+    let width := and_left size;
+    have fits : Le w c := @eq_symm Nat w dn14 width (fun (t : Nat) => Le t c) (and_left fit);
+    have east : Le (add c dn14) (dRight r) := width (fun (t : Nat) => Le (add c t) (dRight r))
+      (le_refl (dRight r));
+    have west : Le (add (dLeft r) dn14) c := width (fun (t : Nat) => Le (add (dLeft r) t) c)
+      (le_of_eq (add (dLeft r) w) c (sub_add_le w c fits));
+    let dx := dspdg_axis c x (add k dn15);
+    gap R
+      (fun (g : Le (add (dRight r) k) (dLeft b)) => and_left dx
+        (dspdg_cross c (dRight r) (dLeft b) x dn14 k one east g (and_left side)))
+      (fun (g : Le (add (dRight b) k) (dLeft r)) => and_right dx
+        (dspdg_cross x (dRight b) (dLeft r) c one k dn14 (and_right side) g west)))
+
+# The terminal vertical lengths add even if their signed displacements
+# cancel. Reorder the bound into the tail-first Manhattan score.
+theorem dspdg_total (k m n x y z : Nat) (start : Le m x) (across : Le (add k dn15) y)
+    (stop : Le n z) (sum : Le five (add m n)) : Le (add k dn20) (add (add z y) x) :=
+  let P := Le (add k dn20);
+  have vertical : Le five (add z x) := le_trans five (add n m) (add z x)
+    (add_comm m n (Le five) sum) (add_le_add n z m x stop start);
+  @eq_symm Nat (add (add z y) x) (add z (add y x)) (add_assoc z y x) P
+    (add_swap y z x P (add_le_add (add k dn15) y five (add z x) across vertical))
+
+theorem dspdg_vhv (r b : DRect) (round : Bit) (k : Nat) (hub : dspSized r dn14 dn10) (gap : dspGap r b k)
+    (a u v z : DPoint) (m n : Nat) (mm : Le two m) (nn : Le two n) (sum : Le five (add m n))
+    (center : Eq Nat (dX u) (dCX r)) (start : Le m (dqsDelta (dY a) (dY u)))
+    (end : dspPeer b round n z v) (first : dspTurn a u v) (second : dspTurn u v z)
+    (axis : dcvOrthogonal (pair DPoint DPoint u v)) :
+    Le (add k dn20) (add (add (dspLeg v z) (dspLeg u v)) (dspLeg a u)) :=
+  let fixed := dspdg_turns a u v z (dspdg_moved (dY a) (dY u) m mm start) first second axis;
+  let contact := dspdg_peer b round v z n nn fixed end;
+  have dx : Le (add k dn15) (dqsDelta (dX u) (dX v)) :=
+    @eq_symm Nat (dX u) (dCX r) center (fun (x : Nat) => Le (add k dn15) (dqsDelta x (dX v)))
+      (dspdg_middle r b k (dX v) hub gap (and_left contact));
+  let vertical := fun (p q : DPoint) => le_add_l (dqsDelta (dX p) (dX q)) (dqsDelta (dY p) (dY q));
+  dspdg_total k m n (dspLeg a u) (dspLeg u v) (dspLeg v z)
+    (le_trans m (dqsDelta (dY a) (dY u)) (dspLeg a u) start (vertical a u))
+    (le_trans (add k dn15) (dqsDelta (dX u) (dX v)) (dspLeg u v) dx
+      (le_add_r (dqsDelta (dX u) (dX v)) (dqsDelta (dY u) (dY v))))
+    (le_trans n (dqsDelta (dY v) (dY z)) (dspLeg v z) (and_right contact) (vertical v z)) sum
+
+# Two turns exceed the first surcharge tier for a horizontal departure.
+# For a vertical one, k + 20 strictly exceeds the tier's price k + 19.
+theorem dsp_dogleg (r b : DRect) (round : Bit) (k : Nat) (d : DDir)
+    (hub : dspSized r dn14 dn10) (peer : dspSized b dn12 six) (pos : Le one k) (gap : dspGap r b k)
+    (a u v z : DPoint) (m n : Nat) (mm : Le two m) (nn : Le two n) (sum : Le five (add m n))
+    (ray : dspRay r d m a u) (end : dspPeer b round n z v)
+    (first : dspTurn a u v) (second : dspTurn u v z) (axis : dcvOrthogonal (pair DPoint DPoint u v)) :
+    dspRate r b round k d two (add (add (dspLeg v z) (dspLeg u v)) (dspLeg a u)) :=
+  let cost := add (add (dspLeg v z) (dspLeg u v)) (dspLeg a u);
+  let tier := fun (s : DDir) => Eq Nat two (succ (dspMin s)) -> Lt (add (dspPrice k s) three) cost;
+  let center := And (Eq Nat (dX a) (dCX r)) (Eq Nat (dX u) (dX a));
+  let vertical := fun (x : center) (y : Le m (dqsDelta (dY a) (dY u))) (e : Eq Nat two two) =>
+    have fixed : Eq Nat (dX u) (dCX r) := x (Eq Nat (dX u) (dCX r))
+      (fun (at : Eq Nat (dX a) (dCX r)) (same : Eq Nat (dX u) (dX a)) => at (Eq Nat (dX u)) same);
+    dspdg_vhv r b round k hub gap a u v z m n mm nn sum fixed y end first second axis;
+  let horizontal := fun (e : Eq Nat two one) => lt_irrefl one (Lt (add k three) cost) (le_of_eq two one e);
+  let dy := dspdg_axis (dY a) (dY u) m;
+  have strict : tier d := dDirInd (fun (s : DDir) => dspRay r s m a u -> tier s)
+    (fun (p : dspRay r dTB m a u) => p (tier dTB) (fun (x : center)
+        (y : And (Eq Nat (dY a) (dBottom r)) (Le (add (dY a) m) (dY u))) =>
+      vertical x (and_left dy (and_right y))))
+    (fun (p : dspRay r dBT m a u) => p (tier dBT) (fun (x : center)
+        (y : And (Eq Nat (dY a) (dTop r)) (Le (add (dY u) m) (dY a))) =>
+      vertical x (and_right dy (and_right y))))
+    (fun (p : dspRay r dLR m a u) => horizontal)
+    (fun (p : dspRay r dRL m a u) => horizontal) d ray;
+  let t := dspMin d;
+  let c := dspPrice k d;
+  let base := And (dspStripe r b round d) (Le c cost);
+  let tie := And (Holds (dHorizontal d)) (dspTall r b);
+  have min : Le t one := bitInd (fun (f : Bit) => Le (pick Nat f zero one) one)
+    (le_zero one) (le_refl one) (dHorizontal d);
+  have exact : Eq Nat two t -> base := fun (e : Eq Nat two t) => not_lt_le one t (le_of_eq two t e) min base;
+  have plus : Eq Nat two (succ t) -> And (Le (add c three) cost) (Eq Nat cost (add c three) -> tie) :=
+    fun (e : Eq Nat two (succ t)) =>
+      @and_intro (Le (add c three) cost) (Eq Nat cost (add c three) -> tie)
+        (lt_le (add c three) cost (strict e))
+        (fun (equal : Eq Nat cost (add c three)) => not_lt_le (add c three) cost (strict e)
+          (le_of_eq cost (add c three) equal) tie);
+  and_intro (le_step t one min) (and_intro exact plus)
