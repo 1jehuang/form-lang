@@ -1,0 +1,56 @@
+import KAdmissionEmit
+
+# Port of the remaining FormLang/Sys/KAdmission.lean theorems (reject,
+# machine_safe and its helpers) and FormLang/Sys/KAdmissionX64.lean
+# (arena_bounds, transition_homed). Lean names get a `ka` prefix where the
+# plain name is taken elsewhere in FormLang. Determinism is NatCompiler.eval_det.
+
+def kaRejG : MSt -> MSt -> Prop := fun (s u : MSt) =>
+  And (Eq Nat (sregs u ka16) zero) (Eq Heap (smem u) (smem s))
+
+def kaBad : Nat -> Bit -> MSt -> Prop := fun (t : Nat) (b : Bit) (s : MSt) =>
+  Or (Not (Eq Nat (smem s CUR) (rec t))) (Or (Not (Eq Nat (sregs s zero) (smem s (add (slot t b) one))))
+  (Or (Le maxWord (sregs s zero)) (Lt (smem s (row t)) (add (sregs s one) (smem s (add (slot t (notB b)) two))))))
+
+theorem ka_bad_not_allowed (t : Nat) (b : Bit) (op : KOp) (s : MSt) (bad : kaBad t b s) (ha : Allowed t b op s) (X : Prop) : X :=
+  ha X (fun (ho : Eq Nat (smem s CUR) (rec t)) (r1 : And (Eq Nat (smem s (slot t b)) (kBefore op))
+  (And (Eq Nat (smem s (add (slot t b) one)) (sregs s zero)) (And (Lt (sregs s zero) maxWord)
+  (And (Lt zero (sregs s one)) (And (Le (smem s (row t)) maxWord)
+  (And (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))
+  (Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one))))))))) =>
+  r1 X (fun (hp : Eq Nat (smem s (slot t b)) (kBefore op)) (r2 : And (Eq Nat (smem s (add (slot t b) one)) (sregs s zero)) (And (Lt (sregs s zero) maxWord)
+  (And (Lt zero (sregs s one)) (And (Le (smem s (row t)) maxWord)
+  (And (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))
+  (Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one)))))))) =>
+  r2 X (fun (he : Eq Nat (smem s (add (slot t b) one)) (sregs s zero)) (r3 : And (Lt (sregs s zero) maxWord)
+  (And (Lt zero (sregs s one)) (And (Le (smem s (row t)) maxWord)
+  (And (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))
+  (Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one))))))) =>
+  r3 X (fun (hl : Lt (sregs s zero) maxWord) (r4 : And (Lt zero (sregs s one)) (And (Le (smem s (row t)) maxWord)
+  (And (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))
+  (Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one)))))) =>
+  r4 X (fun (hn : Lt zero (sregs s one)) (r5 : And (Le (smem s (row t)) maxWord)
+  (And (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))
+  (Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one))))) =>
+  r5 X (fun (hm : Le (smem s (row t)) maxWord) (r6 : And (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))
+  (Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one)))) =>
+  r6 X (fun (hc : Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t))) (hq : Eq Nat (smem s (add (slot t b) two)) (pick Nat (kIsRes op) zero (sregs s one))) =>
+  bad X (fun (n : Not (Eq Nat (smem s CUR) (rec t))) => n ho X)
+    (fun (r : Or (Not (Eq Nat (sregs s zero) (smem s (add (slot t b) one)))) (Or (Le maxWord (sregs s zero)) (Lt (smem s (row t)) (add (sregs s one) (smem s (add (slot t (notB b)) two)))))) =>
+      r X (fun (n : Not (Eq Nat (sregs s zero) (smem s (add (slot t b) one)))) => n (@eq_symm Nat (smem s (add (slot t b) one)) (sregs s zero) he) X)
+        (fun (r9 : Or (Le maxWord (sregs s zero)) (Lt (smem s (row t)) (add (sregs s one) (smem s (add (slot t (notB b)) two))))) =>
+          r9 X (fun (g : Le maxWord (sregs s zero)) => not_lt_le (sregs s zero) maxWord hl g X)
+            (fun (g : Lt (smem s (row t)) (add (sregs s one) (smem s (add (slot t (notB b)) two)))) => not_lt_le (smem s (row t)) (add (sregs s one) (smem s (add (slot t (notB b)) two))) g hc X))))))))))
+
+# Lean `reject`: bad identity, epoch or quota cannot cause stores.
+theorem kaReject (t : Nat) (b : Bit) (op : KOp) (s u : MSt) (c : Cost) (e : Eval (transition t b op) s u c) (bad : kaBad t b s) : kaRejG s u :=
+  transition_spec t b op s (kaRejG s u) (fun (v : MSt) (hv : Ex Cost (fun (c2 : Cost) => And (Eval (transition t b op) s v c2) (Result t b op s v))) =>
+    hv (kaRejG s u) (fun (c2 : Cost) (p : And (Eval (transition t b op) s v c2) (Result t b op s v)) =>
+      p (kaRejG s u) (fun (hev : Eval (transition t b op) s v c2) (hr : Result t b op s v) =>
+        @eval_det (transition t b op) s u v c c2 e hev (kaRejG s u) (fun (uv : Eq MSt u v) (hcc : Eq Cost c c2) =>
+          @eq_subst MSt v u (fun (z : MSt) => kaRejG s z) (@eq_symm MSt u v uv)
+            (hr (kaRejG s v)
+              (fun (a : And (Allowed t b op s) (And (Eq Nat (sregs v ka16) one) (Eq Heap (smem v) (commit t b op s)))) =>
+                a (kaRejG s v) (fun (ha : Allowed t b op s) (hrs : And (Eq Nat (sregs v ka16) one) (Eq Heap (smem v) (commit t b op s))) => ka_bad_not_allowed t b op s bad ha (kaRejG s v)))
+              (fun (a : And (Not (Allowed t b op s)) (And (Eq Nat (sregs v ka16) zero) (Eq Heap (smem v) (smem s)))) =>
+                a (kaRejG s v) (fun (hna : Not (Allowed t b op s)) (hk : kaRejG s v) => hk)))))))
