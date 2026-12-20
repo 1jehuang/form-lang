@@ -23,24 +23,48 @@ U = C.c_uint64
 JOBS = {0: 'first', 1: 'second', 15: 'guarded', 65535: 'last_job'}
 
 
+PROVED = ('kbe_img', 'kbe_sound', 'kbe_sound_first', 'kbe_sound_second', 'kbe_sound_guarded',
+          'kbe_sound_lastjob', 'kb_code_len')
+
+
+def form_check(d):
+    """Reference images are proved: kbe_sound ties kbeBin J to kaAsm (kbCode (val J)).
+
+    OPEN in Form: the KBuffer.lean theorems (see FormLang/KBufferStmt.form).
+    """
+    out = subprocess.run(['./form', '--check', 'FormLang/KBufferEmit.form'], cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode or 'axioms:' in out.stdout or \
+            any(f'checked {t} by term\n' not in out.stdout for t in PROVED):
+        raise SystemExit('KBufferEmit.form did not check: ' + out.stdout[-2000:] + out.stderr)
+    # Data mutant: a 35-word row breaks the binary row constant kbe_v34.
+    mut = d / 'mutant'
+    mut.mkdir()
+    for src in (ROOT / 'FormLang').glob('*.form'):
+        try:
+            (mut / src.name).write_bytes(src.read_bytes())
+        except FileNotFoundError:  # other agents' scratch files may vanish
+            pass
+    stmt = mut / 'KBufferStmt.form'
+    old = 'def kb34 : Nat := add (mul eight four) two\n'
+    text = stmt.read_text()
+    if text.count(old) != 1:
+        raise SystemExit('mutant site missing')
+    stmt.write_text(text.replace(old, 'def kb34 : Nat := add (mul eight four) three\n'))
+    bad = subprocess.run(['./form', '--check', str(mut / 'KBufferEmit.form')], cwd=ROOT,
+                         capture_output=True, text=True)
+    if bad.returncode == 0 or 'declaration kbe_v34 failed type checking' not in bad.stdout + bad.stderr:
+        raise SystemExit('KBuffer data mutant was not rejected at kbe_v34')
+    print('KBufferEmit: 4 job images proved, data mutant rejected at kbe_v34')
+
+
 def build(d, gp):
-    lib = ROOT / '.lake/build/lib/lean'
-    if not all((lib / 'FormLang' / name).is_file() for name in
-               ('Sys/ByteMem.olean', 'Backend/X64Reference.olean')):
-        raise SystemExit('Build FormLang.Sys.ByteMem and FormLang.Backend.X64Reference locally first')
-    env = dict(os.environ, LEAN_PATH=f'{d}:{lib}', TMPDIR=str(d))
-    out = d / 'FormLang/Sys/KBuffer.olean'
-    out.parent.mkdir(parents=True)
-    # Lean resolves a package under a single root. Overlay only the new module.
-    for folder in (Path("FormLang"), Path("FormLang/Sys")):
-        for entry in (lib / folder).iterdir():
-            if entry.name != "Sys" and not entry.name.startswith("KBuffer."):
-                (d / folder / entry.name).symlink_to(entry)
+    form_check(d)
+    env = dict(os.environ, TMPDIR=str(d))
     reference = d / 'reference'
     reference.mkdir()
-    for opts in (['-o', out, 'FormLang/Sys/KBuffer.lean'],
-                 ['--run', 'scripts/kbuffer/emit.lean', reference, str(gp)]):
-        subprocess.run(['lean', *opts], cwd=ROOT, env=env, check=True)
+    subprocess.run([sys.executable, '-B', str(HERE / 'reference.py'), str(reference), str(gp)],
+                   check=True)
     template = (HERE / 'Buffer.form.in').read_text()
     objects = []
     for job, symbol in JOBS.items():
