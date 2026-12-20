@@ -1,0 +1,42 @@
+# Port of FormLang/Backend/X64ResetLow.lean `walk` (legacy Lean, frozen).
+# Lean a : Nat is the canonical word ofU a. Lean leaf j a is wkLeaf j a: the
+# frame is the walker's 2 MiB frame term (val a/4096*4096 for a < 2^21, see
+# wk_frame), entry address raA j 2 (val (root j+2)*4096), w/u/g/xd = t/f/f/f,
+# pk 0.
+import X64ResetHit
+import X86
+
+# ---- reductions of the walker step ------------------------------------
+theorem wk_pk2 (A : Type) (P Q : Bit) (L R M : A) (hp : Eq Bit P yes) (hq : Eq Bit Q no) : Eq A (pick A P (pick A Q L R) M) R :=
+  @eq_subst Bit yes P (fun (c : Bit) => Eq A (pick A c (pick A Q L R) M) R) (@eq_symm Bit P yes hp)
+    (@eq_subst Bit no Q (fun (c : Bit) => Eq A (pick A c L R) R) (@eq_symm Bit Q no hq) (eq_refl R))
+theorem wk_pk1 (A : Type) (P Q : Bit) (L R M : A) (hp : Eq Bit P yes) (hq : Eq Bit Q yes) : Eq A (pick A P (pick A Q L R) M) L :=
+  @eq_subst Bit yes P (fun (c : Bit) => Eq A (pick A c (pick A Q L R) M) L) (@eq_symm Bit P yes hp)
+    (@eq_subst Bit yes Q (fun (c : Bit) => Eq A (pick A c L R) L) (@eq_symm Bit Q yes hq) (eq_refl L))
+theorem wk_bump (r : WR) : Eq OL (wleaf (wbump r)) (wleaf r) :=
+  wrInd (fun (q : WR) => Eq OL (wleaf (wbump q)) (wleaf q)) (fun (o : OL) (c : Nat) (m : X86Mem) => eq_refl o) r
+
+# ---- val determinism of entry decoding --------------------------------
+theorem wk_dv (k : Nat) (e f : N) (h : Eq Nat (val e) (val f)) : Eq Nat (val (divP k e)) (val (divP k f)) :=
+  @eq_trans Nat (val (divP k e)) (natDiv (val f) (pow2 k)) (val (divP k f))
+    (@eq_trans Nat (val (divP k e)) (natDiv (val e) (pow2 k)) (natDiv (val f) (pow2 k)) (hv_div k e) (@eq_congr Nat Nat (val e) (val f) (fun (c : Nat) => natDiv c (pow2 k)) h))
+    (@eq_symm Nat (val (divP k f)) (natDiv (val f) (pow2 k)) (hv_div k f))
+theorem wk_bit (k : Nat) (e f : N) (h : Eq Nat (val e) (val f)) : Eq Bit (bitAt k e) (bitAt k f) := hv_low (divP k e) (divP k f) (wk_dv k e f h)
+theorem wk_pko (e f : N) (h : Eq Nat (val e) (val f)) : Eq N (pkOf e) (pkOf f) := md_det four (divP u59 e) (divP u59 f) (wk_dv u59 e f h)
+theorem wk_lf (L : Nat) (va e f : N) (h : Eq Nat (val e) (val f)) : Eq N (largeFrame L va e) (largeFrame L va f) :=
+  @eq_congr N N (modP u52 e) (modP u52 f) (fun (c : N) => nadd (mulP (lsh L) (divP (lsh L) c)) (mulP u12 (divP u12 (modP (lsh L) va)))) (md_det u52 e f h)
+theorem wk_ne (A B : N) (ne : Not (Eq Nat (val A) (val B))) : Eq Bit (neq A B) no :=
+  bitInd (fun (c : Bit) => Eq Bit (neq A B) c -> Eq Bit (neq A B) no)
+    (fun (e : Eq Bit (neq A B) yes) => ne (neq_sound A B e) (Eq Bit (neq A B) no))
+    (fun (e : Eq Bit (neq A B) no) => e) (neq A B) (eq_refl (neq A B))
+
+# ---- low addresses index entry 0 at levels 1..3 -----------------------
+theorem wk_d0 (k : Nat) (a : N) (h : Lt (val a) (pow2 k)) : Eq Nat (val (divP k a)) (val nz) :=
+  @eq_trans Nat (val (divP k a)) (natDiv (val a) (pow2 k)) zero (hv_div k a)
+    (@and_left (Eq Nat (natDiv (val a) (pow2 k)) zero) (Eq Nat (natMod (val a) (pow2 k)) (val a))
+      (kd_dm_unique (pow2 k) zero (val a) (val a) h (@eq_symm Nat (add (mul zero (pow2 k)) (val a)) (val a) (@eq_trans Nat (add (mul zero (pow2 k)) (val a)) (add zero (val a)) (val a) (@eq_congr Nat Nat (mul zero (pow2 k)) zero (fun (c : Nat) => add c (val a)) (hv_zm (pow2 k))) (nat_zero_add (val a))))))
+theorem wk_idx (l : Nat) (a : N) (h : Lt (val a) (pow2 kn21)) (hl : Le (pow2 kn21) (pow2 (lsh l))) : Eq N (idx a l) raI :=
+  md_det u9 (divP (lsh l) a) nz (wk_d0 (lsh l) a (le_trans (succ (val a)) (pow2 kn21) (pow2 (lsh l)) h hl))
+theorem wk_i3 (a : N) (h : Lt (val a) (pow2 kn21)) : Eq N (idx a three) raI := wk_idx three a h (hv_p2m kn21 (natSub (lsh three) kn21))
+theorem wk_i2 (a : N) (h : Lt (val a) (pow2 kn21)) : Eq N (idx a two) raI := wk_idx two a h (hv_p2m kn21 (natSub (lsh two) kn21))
+theorem wk_i1 (a : N) (h : Lt (val a) (pow2 kn21)) : Eq N (idx a one) raI := wk_idx one a h (hv_p2m kn21 (natSub (lsh one) kn21))
