@@ -94,6 +94,15 @@ if p < 46866 goto constant_clear
 [9924] = 0
 [9925] = 16600004
 [9929] = 0
+# Axiom tracking (docs/FORM-KERNEL.md#axioms): the set of kernel axioms a
+# declaration reads, directly or through a global, accumulates in 9974
+# (propext), 9975 (reserved), 9976 (funext). 9977 is the axiom kind being
+# declared. Commit stores 9974 + 2*9975 + 4*9976 at 1580000 + g, in the
+# words between the largest action frame (1573377) and the continuations.
+[9974] = 0
+[9975] = 0
+[9976] = 0
+[9977] = 0
 
 # Direct-mapped rewrite results, local to this frame. Empty the key in
 # every slot even when running on dirty RAM. No canonical node is zero.
@@ -153,11 +162,32 @@ p = 10000 + globals + globals
 [p] = [sp - 2]
 # A theorem is opaque: its value is never unfolded, so store none. Its
 # type is a proposition (checked above) and conversion ignores proofs.
-if op != 8 goto stored
+# An axiom has no value at all.
+if op == 8 goto opaque
+if [9977] == 0 goto stored
+opaque:
 [p] = 0
 stored:
 [p + 1] = [sp - 4]
 globals = globals + 1
+if [9977] == 0 goto axiom_mask
+if [9977] == 1 goto axiom_own_one
+[9976] = 1
+goto axiom_mask
+axiom_own_one:
+[9974] = 1
+axiom_mask:
+q = [9974] + [9975]
+q = q + [9975]
+q = q + [9976]
+q = q + [9976]
+q = q + [9976]
+q = q + [9976]
+[1580000 + globals] = q
+[9974] = 0
+[9975] = 0
+[9976] = 0
+[9977] = 0
 # Start the next declaration with a fresh budget. Remember where it
 # starts (9943) and whether the heap then held only live nodes (9944):
 # if it runs out of budget on a heap with garbage, collect and check it
@@ -564,6 +594,18 @@ goto rewrite
 global:
 if arg == 0 goto reject
 if arg > globals goto reject
+q = [1580000 + arg]
+if q < 4 goto global_axiom_two
+[9976] = 1
+q = q - 4
+global_axiom_two:
+if q < 2 goto global_axiom_one
+[9975] = 1
+q = q - 2
+global_axiom_one:
+if q == 0 goto global_axioms_done
+[9974] = 1
+global_axioms_done:
 p = 9998 + arg + arg
 # Native type, constructor and recursor values stay literal so iota
 # sees them. A sort value stays literal too, so a slot holding a sort
@@ -2467,7 +2509,7 @@ if op == 13 goto push_domain
 if op == 14 goto push_domain
 if [9924] != 0 goto reject
 if arg != 0 goto reject
-if op > 12 goto reject
+if op > 16 goto reject
 if ctx != 50000 goto reject
 if sp != 100002 goto reject
 # Positivity and recursor synthesis read the declared type structurally,
@@ -2482,6 +2524,8 @@ goto force_nf
 native_ready:
 if op == 11 goto new_constructor
 if op == 12 goto new_recursor
+if op == 15 goto new_propext
+if op == 16 goto new_funext
 
 # def I : (A1 : Type) -> ... -> (An : Type) -> Type := (10,0), n <= 8
 # uniform parameters. A fresh constant, sealing the active family. Row
@@ -2687,6 +2731,251 @@ native_value:
 [sp] = node
 [sp + 1] = [sp - 2]
 sp = sp + 2
+goto read
+
+# Axioms (docs/FORM-KERNEL.md#axioms). The user supplies only the declared
+# type T. The kernel writes the fixed statement S as ordinary actions, runs
+# them, and commit converts T to S. The global has no value, and every
+# declaration that reads it records the axiom in its mask.
+# propext: forall (a b : Prop), (a -> b) -> (b -> a) ->
+#   forall (P : Prop -> Prop), P a -> P b
+new_propext:
+[9977] = 1
+[47402] = 0
+[47403] = 0
+[47404] = 3
+[47405] = 0
+[47406] = 0
+[47407] = 0
+[47408] = 3
+[47409] = 0
+[47410] = 1
+[47411] = 2
+[47412] = 3
+[47413] = 0
+[47414] = 1
+[47415] = 2
+[47416] = 4
+[47417] = 0
+[47418] = 3
+[47419] = 0
+[47420] = 1
+[47421] = 2
+[47422] = 3
+[47423] = 0
+[47424] = 1
+[47425] = 4
+[47426] = 4
+[47427] = 0
+[47428] = 3
+[47429] = 0
+[47430] = 0
+[47431] = 0
+[47432] = 3
+[47433] = 0
+[47434] = 0
+[47435] = 0
+[47436] = 4
+[47437] = 0
+[47438] = 3
+[47439] = 0
+[47440] = 1
+[47441] = 1
+[47442] = 1
+[47443] = 5
+[47444] = 6
+[47445] = 0
+[47446] = 3
+[47447] = 0
+[47448] = 1
+[47449] = 2
+[47450] = 1
+[47451] = 5
+[47452] = 6
+[47453] = 0
+[47454] = 4
+[47455] = 0
+[47456] = 4
+[47457] = 0
+[47458] = 4
+[47459] = 0
+[47460] = 4
+[47461] = 0
+[47462] = 4
+[47463] = 0
+[47464] = 4
+[47465] = 0
+q = 47466
+goto axiom_synthesize
+# funext at the literal sorts of T, read structurally: T starts with
+# (A : Sort s1) (B : A -> Sort s2), s1 and s2 below 32. Every instance is
+# Lean's funext at those universes with Leibniz equality:
+# forall (A : Sort s1) (B : A -> Sort s2) (f g : forall (x : A), B x),
+#   (forall (x : A) (P : B x -> Prop), P (f x) -> P (g x)) ->
+#   forall (P : (forall (x : A), B x) -> Prop), P f -> P g
+new_funext:
+q = [sp - 2]
+if [q] != 2 goto reject
+p = [q + 1]
+if [p] != 0 goto reject
+cut = [p + 1]
+if cut > 31 goto reject
+q = [q + 2]
+if [q] != 2 goto reject
+p = [q + 1]
+if [p] == 2 goto funext_codomain
+if [p] != 6 goto reject
+funext_codomain:
+p = [p + 2]
+if [p] != 0 goto reject
+lift = [p + 1]
+if lift > 31 goto reject
+[9977] = 4
+[47402] = 0
+[47403] = cut
+[47404] = 3
+[47405] = 0
+[47406] = 1
+[47407] = 1
+[47408] = 3
+[47409] = 0
+[47410] = 0
+[47411] = lift
+[47412] = 4
+[47413] = 0
+[47414] = 3
+[47415] = 0
+[47416] = 1
+[47417] = 2
+[47418] = 3
+[47419] = 0
+[47420] = 1
+[47421] = 2
+[47422] = 1
+[47423] = 1
+[47424] = 6
+[47425] = 0
+[47426] = 4
+[47427] = 0
+[47428] = 3
+[47429] = 0
+[47430] = 1
+[47431] = 3
+[47432] = 3
+[47433] = 0
+[47434] = 1
+[47435] = 3
+[47436] = 1
+[47437] = 1
+[47438] = 6
+[47439] = 0
+[47440] = 4
+[47441] = 0
+[47442] = 3
+[47443] = 0
+[47444] = 1
+[47445] = 4
+[47446] = 3
+[47447] = 0
+[47448] = 1
+[47449] = 4
+[47450] = 1
+[47451] = 1
+[47452] = 6
+[47453] = 0
+[47454] = 3
+[47455] = 0
+[47456] = 0
+[47457] = 0
+[47458] = 4
+[47459] = 0
+[47460] = 3
+[47461] = 0
+[47462] = 1
+[47463] = 1
+[47464] = 1
+[47465] = 4
+[47466] = 1
+[47467] = 2
+[47468] = 6
+[47469] = 0
+[47470] = 6
+[47471] = 0
+[47472] = 3
+[47473] = 0
+[47474] = 1
+[47475] = 2
+[47476] = 1
+[47477] = 4
+[47478] = 1
+[47479] = 3
+[47480] = 6
+[47481] = 0
+[47482] = 6
+[47483] = 0
+[47484] = 4
+[47485] = 0
+[47486] = 4
+[47487] = 0
+[47488] = 4
+[47489] = 0
+[47490] = 3
+[47491] = 0
+[47492] = 1
+[47493] = 5
+[47494] = 3
+[47495] = 0
+[47496] = 1
+[47497] = 5
+[47498] = 1
+[47499] = 1
+[47500] = 6
+[47501] = 0
+[47502] = 4
+[47503] = 0
+[47504] = 3
+[47505] = 0
+[47506] = 0
+[47507] = 0
+[47508] = 4
+[47509] = 0
+[47510] = 3
+[47511] = 0
+[47512] = 1
+[47513] = 1
+[47514] = 1
+[47515] = 4
+[47516] = 6
+[47517] = 0
+[47518] = 3
+[47519] = 0
+[47520] = 1
+[47521] = 2
+[47522] = 1
+[47523] = 4
+[47524] = 6
+[47525] = 0
+[47526] = 4
+[47527] = 0
+[47528] = 4
+[47529] = 0
+[47530] = 4
+[47531] = 0
+[47532] = 4
+[47533] = 0
+[47534] = 4
+[47535] = 0
+[47536] = 4
+[47537] = 0
+[47538] = 4
+[47539] = 0
+q = 47540
+axiom_synthesize:
+[9922] = pc
+[9923] = end
+goto synthesize
+axiom_value:
+[sp - 1] = [sp - 2]
 goto read
 
 # def r : T := (12,0). T must start (C : I -> Sort s) with concrete s.
@@ -2977,6 +3266,7 @@ end = [9923]
 [9924] = 0
 if sp != 100004 goto reject
 [9929] = 1
+if [9977] != 0 goto axiom_value
 tag = 9
 a = [9926]
 b = [9927]
@@ -3211,6 +3501,10 @@ if [9966] == 0 goto exhausted_retry
 if [9944] != 0 goto exhausted_final
 exhausted_retry:
 [9966] = 1
+[9974] = 0
+[9975] = 0
+[9976] = 0
+[9977] = 0
 [9945] = 1
 k = 1600000
 ctx = 50000

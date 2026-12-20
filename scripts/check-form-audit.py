@@ -6,7 +6,10 @@ maps roots to Form theorems. For every mapped root this gate requires that
   - the root still exists in Audit.lean (no stale rows),
   - the Form file declares `theorem NAME` and `./form --check` reports
     `checked NAME`,
-  - the file and its import closure contain no `%axiom` and no `sorry`.
+  - the file and its import closure contain no `%axiom` and no `sorry`,
+  - no mapped theorem depends on a kernel axiom (`%propext`, `%funext`;
+    the checker appends `axioms: ...` to its line) unless
+    scripts/form-axiom-allow.tsv lists that file, theorem and axiom.
 It then prints coverage. Lake stays in check-service-proofs.sh until coverage
 is 100%. `--self-test` runs two mutants: deleting a mapped theorem must fail
 as missing, and altering a mapped statement must fail at that declaration."""
@@ -25,6 +28,26 @@ def manifest():
             rows.append(tuple(line.split('\t')))
     return rows
 
+def axiom_allow(base):
+    allow = set()
+    p = base / 'scripts/form-axiom-allow.tsv'
+    if p.exists():
+        for line in p.read_text().splitlines():
+            if line and not line.startswith('#'):
+                f, thm, axs = line.split('\t')
+                allow |= {(f, thm, a) for a in axs.split(',')}
+    return allow
+
+def axiom_violations(out, f, thms, allow):
+    """Mapped theorems whose checked line names an axiom not allowed for them."""
+    bad = []
+    for t in thms:
+        m = re.search(rf'^checked {re.escape(t)} by term axioms:((?: \S+)+)$', out, re.M)
+        for a in (m.group(1).split() if m else []):
+            if (f, t, a) not in allow:
+                bad.append(f'{t} uses {a}')
+    return bad
+
 def closure(base, f, seen):
     if f in seen:
         return
@@ -36,6 +59,7 @@ def run(base):
     roots = set(audit_roots())
     rows = manifest()
     files = {}
+    allow = axiom_allow(base)
     for lean, f, thm, st in rows:
         if st not in ('stmt-reviewed', 'alias-unreviewed', 'name-only'):
             raise SystemExit(f'bad status {st} for {lean}')
@@ -54,7 +78,7 @@ def run(base):
         for t in thms:
             if not re.search(rf'^theorem {re.escape(t)}\b', src, re.M):
                 raise SystemExit(f'missing theorem {t} in {f}')
-        r = subprocess.run(['./form', '--check', f], cwd=base, capture_output=True, text=True)
+        r = subprocess.run([os.environ.get('FORM', './form'), '--check', f], cwd=base, capture_output=True, text=True)
         out = r.stdout + r.stderr
         m = re.search(r'declaration (\S+) failed', out)
         if r.returncode != 0 or m:
@@ -62,6 +86,9 @@ def run(base):
         for t in thms:
             if f'checked {t} ' not in out:
                 raise SystemExit(f'theorem {t} not reported checked in {f}')
+        bad = axiom_violations(out, f, thms, allow)
+        if bad:
+            raise SystemExit(f'axiom not allowed in {f}: {", ".join(bad)}')
     rev = sum(1 for r in rows if r[3] == 'stmt-reviewed')
     return len(rows), len(roots), rev
 
@@ -80,7 +107,7 @@ def mutant(edit):
 
 def main():
     n, total, rev = run(ROOT)
-    print(f'Form audit: {n}/{total} Audit.lean roots mapped and checked ({100*n/total:.1f}%), {rev} stmt-reviewed, closure axiom- and sorry-free')
+    print(f'Form audit: {n}/{total} Audit.lean roots mapped and checked ({100*n/total:.1f}%), {rev} stmt-reviewed, closure axiom- and sorry-free, no unlisted kernel axioms')
     if '--self-test' in sys.argv:
         F = 'FormLang/KServicePump.form'
         def delete(w):
@@ -98,7 +125,17 @@ def main():
         msg = mutant(alter)
         if not msg or msg != f'check failed in {F} at drive_fits':
             raise SystemExit(f'statement mutant not rejected at drive_fits: {msg}')
-        print('Form audit self-test: delete mutant missing, statement mutant rejected at drive_fits')
+        # A mapped theorem that starts to depend on propext must fail.
+        def use_axiom(w):
+            p = w / F
+            t = p.read_text().replace('theorem drive_fits ', 'theorem kp_was_drive_fits ', 1)
+            p.write_text(t + '\ndef kpPropext : forall (a b : Prop), (a -> b) -> (b -> a) -> forall (P : Prop -> Prop), P a -> P b := %propext\n'
+                         'theorem drive_fits : forall (a : Prop), a -> a by term fun (a : Prop) (h : a) => '
+                         'kpPropext a a (fun (x : a) => x) (fun (x : a) => x) (fun (q : Prop) => q) h\n')
+        msg = mutant(use_axiom)
+        if msg != f'axiom not allowed in {F}: drive_fits uses propext':
+            raise SystemExit(f'axiom mutant not rejected: {msg}')
+        print('Form audit self-test: delete mutant missing, statement mutant rejected at drive_fits, propext mutant refused')
 
 if __name__ == '__main__':
     main()

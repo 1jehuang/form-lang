@@ -332,6 +332,72 @@ no flipping mutant because smallness already rejects a type-valued field
 Trusted delta: parameter telescope check, family instance match, field
 smallness, shifted recursor synthesis, arity-shifted iota. No new axioms.
 
+### Axioms
+
+**Trusted-base change.** The kernel now has two axioms, `propext` and
+`funext`. Both hold in Lean. Form has no classical axioms: there is no
+excluded middle, no choice and no `Classical`. CIC with impredicative
+`Prop`, propext and funext is consistent, and excluded middle is
+independent of it.
+
+```
+def propext : forall (a b : Prop), (a -> b) -> (b -> a) ->
+  forall (P : Prop -> Prop), P a -> P b := %propext
+def funext : forall (A : Type) (B : A -> Type) (f g : forall (x : A), B x),
+  (forall (x : A), Eq (B x) (f x) (g x)) -> Eq (forall (x : A), B x) f g := %funext
+```
+
+The user supplies the declared type `T` and nothing else. The kernel
+(`new_propext` and `new_funext` in `bootstrap/term.form`, wire actions 15
+and 16) writes the fixed statement `S` as ordinary actions and runs them.
+This is the same path as recursor synthesis. The commit then converts `T`
+to `S`, so `T` can only be an alias of `S`. In `S`, equality is Leibniz
+(`forall P, P x -> P y`), which is how every Form library defines `Eq`.
+`propext` is curried, and Lean's `Iff` form is a one-line corollary
+(`propext_iff` in `scripts/test-form-axioms.py`). `funext` is Lean's
+dependent version at the literal sorts `Sort s1` of `A` and `Sort s2` of
+`B x` that `T` names, with `s1, s2 < 32`. Every such instance is an
+instance of Lean's universe-polymorphic axiom. Symbolic levels are
+rejected. An axiom has no value (it is opaque like a theorem), must be
+at top level and is committed immediately.
+
+**Tracking.** Each global `g` has an axiom mask at kernel word
+`1580000+g`: 1 for propext and 4 for funext. 2 is reserved for a future
+`Quot.sound`. Each global read (`2,i`) adds the read global's mask to the
+current declaration, and the commit stores it. The axiom's own bit is
+included. Masks are therefore transitive through definitions, theorems
+and tactic output, like Lean `#print axioms`. `form --check` prints them
+after the verdict:
+
+```
+checked pe by term axioms: propext
+checked two by term axioms: funext propext
+```
+
+A declaration that uses neither axiom prints exactly the old line. No file
+can depend on an axiom without declaring or importing a `%propext` or
+`%funext` global, and no existing file did. `scripts/check-form-audit.py`
+fails if a mapped audit theorem reports an axiom not listed in
+`scripts/form-axiom-allow.tsv`. That list is empty. Its self-test adds a
+propext-using `drive_fits` and must see the refusal.
+
+Regression: `scripts/test-form-axioms.py` checks exact report lines for
+propext, its Iff form, `funext` closing `add zero = id` (not convertible,
+needs induction), Prop/Type/Type1 instances and a theorem using both
+axioms. It rejects one-directional, swapped and Type-level propext,
+funext without a hypothesis, with a symbolic level, a non-telescope or
+a Type motive, nested or applied or proof-position axioms, misspellings,
+`%em`, `%choice`, excluded middle declared as either axiom, and an
+excluded-middle proof attempt that uses both. Mutants: removing the
+statement conversion accepts excluded middle as `%propext`, and removing
+propagation on a global read drops the `via` report.
+
+Open (Lean parity): `Quot` with `Quot.lift`/`Quot.ind` iota and
+`Quot.sound` is not implemented, so `funext` is an axiom here rather than
+derived from `Quot.sound` as in Lean. Mutual, nested and indexed native
+inductives and structure eta are also not implemented (see the v1 limits
+above).
+
 ## Baseline rewriting
 
 [KernelTyping](../FormLang/KernelTyping.form) allows closed weakening,
