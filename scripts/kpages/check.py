@@ -2,13 +2,78 @@
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
 ENVELOPES = {
-    105836: 'f82117f67f2be9566a55389b5d01cc758367202531a3e2123dcab67256583af5',
+    105836: 'c9686c77f6ff8844ad62f68eeabec4bcf76ed2b3c8dea71ca28472b4039eb2aa',
 }
+
+PINNED = ROOT / 'FormLang' / 'KPagesPinned.form'
+EXACT = ROOT / 'FormLang' / 'KBootPagesExact.form'
+# SHA-256 of the KpPinned spec text that pinned_bytes() mirrors. Any edit to the Form spec
+# fails here until this glue is re-reviewed against it.
+SPEC_SHA = '188945b8953eaf6dd11f6997f7ee56725a6d22597355cb824ca9b10c714312a2'
+SPEC_DEFS = ('def kpPteN', 'def kpNxN', 'def kpCr3N')
+
+
+def spec_text(text):
+    lines = [l for l in text.splitlines() if l.startswith(SPEC_DEFS)]
+    return '\n'.join(lines) + '\n' + text[text.index('def kpRootN'):text.index('# Entry value lemmas')]
+
+
+def nlit(text, name):
+    """Value of a binary numeral `def NAME : N := (n1 (n0 ... nz))`, least significant bit first."""
+    m = re.search(rf'^def {name} : N := (.*)$', text, re.M)
+    toks = re.findall(r'\bn[01]\b|\bnz\b', m.group(1)) if m else []
+    if not toks or toks[-1] != 'nz' or 'nz' in toks[:-1]:
+        raise ValueError(f'missing N literal {name}')
+    v = 0
+    for t in reversed(toks[:-1]):
+        v = 2 * v + (t == 'n1')
+    return v
+
+
+def pinned_bytes():
+    """Trusted glue: the byte map KpPinned (FormLang/KPagesPinned.form) requires.
+
+    kp_accept proves KpPinned b -> Holds (KBootPagesExact.accept b). This mirrors KpPinned:
+    kpOff t l i = 8192 + (root+l-257)*4096 + 8i holds the little-endian bytes of kpE<l> t i
+    for l < 4 and i < 512, and kpOff t 6 1 holds kpCr3N root.
+    """
+    pinned, exact = PINNED.read_text(encoding='ascii'), EXACT.read_text(encoding='ascii')
+    if hashlib.sha256(spec_text(pinned).encode()).hexdigest() != SPEC_SHA:
+        raise ValueError('KpPinned spec changed; re-review pinned_bytes')
+    m = re.search(r'^def slot : Tenant -> Nat := tenantRec \(fun \(x : Tenant\) => Nat\) one two$', exact, re.M)
+    if not m or not re.search(r'^def kpRootN : Tenant -> N := tenantRec \(fun \(x : Tenant\) => N\) kb259 kb269$', pinned, re.M):
+        raise ValueError('tenant shape changed')
+    k = {n: nlit(exact, n) for n in ('kb259', 'kb269', 'kb257', 'kb131', 'kb400083', 'kb600083', 'kb200005', 'kb18000')}
+    nx, pte = 1 << 63, lambda r, c: (r + c) * 4096 + 7
+    out = {}
+    for r, slot in ((k['kb259'], 1), (k['kb269'], 2)):
+        levels = ({0: pte(r, 1)}, {0: pte(r, 2)},
+                  {0: k['kb131'], 1: pte(r, 3), 2: nx + k['kb400083'], 3: nx + k['kb600083']},
+                  {4: nx + pte(r, 5), slot: nx + pte(r, 4), 0: k['kb200005']})
+        for l, ents in enumerate(levels):
+            for i in range(512):
+                off = 8192 + (r + l - k['kb257']) * 4096 + 8 * i
+                out.update(zip(range(off, off + 8), ents.get(i, 0).to_bytes(8, 'little')))
+        off = 8192 + (r + 6 - k['kb257']) * 4096 + 8
+        out.update(zip(range(off, off + 8), (r * 4096).to_bytes(8, 'little')))
+    return k['kb18000'], out
+
+
+def check_pinned(image):
+    """KpPinned holds of IMAGE, so KBootPagesExact.accept holds by kp_accept."""
+    size, want = pinned_bytes()
+    out = subprocess.run(['./form', '--check', 'FormLang/KPagesPinned.form'], cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode or 'checked kp_accept by term' not in out.stdout:
+        sys.exit('FAIL: kp_accept does not check')
+    if len(image) < size or any(image[o] != v for o, v in want.items()):
+        sys.exit('FAIL: page tables differ from KpPinned')
 
 
 def main():
@@ -23,11 +88,11 @@ def main():
         image = f.read(max(ENVELOPES) + 1)
     if len(image) not in ENVELOPES:
         sys.exit('FAIL: wrong paired ELF size')
+    check_pinned(image)
     pinned = bytearray(image)
     for root in (0x4000, 0xe000):
-        # Four table pages and 259 input words. Job CR3 is at job+8.
-        pinned[root:root + 16384 + 2072] = bytes(16384 + 2072)
-        pinned[root + 24584:root + 24592] = bytes(8)
+        # 259 input words after the four (KpPinned) table pages.
+        pinned[root + 16384:root + 16384 + 2072] = bytes(2072)
     if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
     return subprocess.run([ROOT / '.lake/build/bin/formcheck'] +
