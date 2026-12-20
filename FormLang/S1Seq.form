@@ -1,0 +1,112 @@
+# Port of FormLang/Stage1/Proof.lean seq_case (same statement).
+# Instance: s1_ex_seqw evaluates the weight bound on a concrete seq.
+import S1Push
+
+theorem s1_asm_app (B : IList) : forall (A : IList), Eq NList (kaAsm (iapp A B)) (kaApp (kaAsm A) (kaAsm B)) :=
+  ilistInd (fun (A : IList) => Eq NList (kaAsm (iapp A B)) (kaApp (kaAsm A) (kaAsm B))) (eq_refl (kaAsm B))
+    (fun (x : Instr) (t : IList) (ih : Eq NList (kaAsm (iapp t B)) (kaApp (kaAsm t) (kaAsm B))) =>
+      @eq_trans NList (kaApp (kaEnc x) (kaAsm (iapp t B))) (kaApp (kaEnc x) (kaApp (kaAsm t) (kaAsm B))) (kaApp (kaApp (kaEnc x) (kaAsm t)) (kaAsm B))
+        (@eq_congr NList NList (kaAsm (iapp t B)) (kaApp (kaAsm t) (kaAsm B)) (kaApp (kaEnc x)) ih)
+        (@eq_symm NList (kaApp (kaApp (kaEnc x) (kaAsm t)) (kaAsm B)) (kaApp (kaEnc x) (kaApp (kaAsm t) (kaAsm B))) (fs_app_assoc (kaAsm t) (kaAsm B) (kaEnc x))))
+
+# Validity is invariant under item equality.
+def S1VIt : S1Ctx -> S1Item -> Prop := fun (c : S1Ctx) (i : S1Item) => s1ItemRec (fun (j : S1Item) => Prop) (fun (a : Nat) (s : Stmt) => S1VI c a s) (fun (a b : Nat) => Truth) i
+theorem s1_vi_eq {c : S1Ctx} {a x : Nat} {s y : Stmt} (e : Eq S1Item (s1comp a s) (s1comp x y)) (h : S1VI c x y) : S1VI c a s :=
+  @eq_subst S1Item (s1comp x y) (s1comp a s) (S1VIt c) (@eq_symm S1Item (s1comp a s) (s1comp x y) e) h
+theorem s1_valid2 {c : S1Ctx} {W : S1W} {x y : Nat} {s t : Stmt} (hv : S1Valid c W) (hs : S1VI c x s) (ht : S1VI c y t) :
+    S1Valid c (consL S1Item (s1comp x s) (consL S1Item (s1comp y t) W)) :=
+  fun (a : Nat) (u : Stmt) (m : Mem S1Item (s1comp a u) (consL S1Item (s1comp x s) (consL S1Item (s1comp y t) W))) =>
+    m (S1VI c a u) (fun (e : Eq S1Item (s1comp a u) (s1comp x s)) => s1_vi_eq e hs)
+      (fun (m2 : Mem S1Item (s1comp a u) (consL S1Item (s1comp y t) W)) => m2 (S1VI c a u) (fun (e : Eq S1Item (s1comp a u) (s1comp y t)) => s1_vi_eq e ht)
+        (fun (m3 : Mem S1Item (s1comp a u) W) => hv a u m3))
+
+# Weight drops: sz s + (sz t + w) < (1 + sz s + sz t) + w.
+theorem s1_seq_wt (x y w : Nat) : Lt (add x (add y w)) (add (add (add one x) y) w) :=
+  @eq_subst Nat (add one (add x (add y w))) (add (add (add one x) y) w) (fun (z : Nat) => Lt (add x (add y w)) z)
+    (@eq_symm Nat (add (add (add one x) y) w) (add one (add x (add y w)))
+      (@eq_trans Nat (add (add (add one x) y) w) (add (add one x) (add y w)) (add one (add x (add y w))) (add_assoc (add one x) y w) (add_assoc one x (add y w))))
+    (s1_lt_one_add (add x (add y w)))
+
+# Output bookkeeping: done ++ asm(s ++ t) ++ outW W = done ++ (asm s ++ (asm t ++ outW W)).
+theorem s1_seq_tot (done A B O T : NList) (he : Eq NList (kaApp (kaApp done (kaApp A B)) O) T) : Eq NList (kaApp done (kaApp A (kaApp B O))) T :=
+  @eq_trans NList (kaApp done (kaApp A (kaApp B O))) (kaApp done (kaApp (kaApp A B) O)) T
+    (@eq_congr NList NList (kaApp A (kaApp B O)) (kaApp (kaApp A B) O) (kaApp done) (@eq_symm NList (kaApp (kaApp A B) O) (kaApp A (kaApp B O)) (fs_app_assoc B O A)))
+    (@eq_trans NList (kaApp done (kaApp (kaApp A B) O)) (kaApp (kaApp done (kaApp A B)) O) T (@eq_symm NList (kaApp (kaApp done (kaApp A B)) O) (kaApp done (kaApp (kaApp A B) O)) (fs_app_assoc (kaApp A B) O done)) he)
+
+def s1SP : Stmt := s1sq (s1li five one) (s1add one s1R11 five)
+def s1SR3 : Stmt := s1sq (s1li five one) (s1sq (s1add s1R14 s1R11 five) (s1Push zero s1R14 s1R14))
+def s1SR2 : Stmt := s1sq (s1Push zero one one) s1SR3
+def s1SW2 : Nat -> Nat -> Stmt -> Stmt -> S1W -> S1W := fun (x y : Nat) (s t : Stmt) (W : S1W) => consL S1Item (s1comp x s) (consL S1Item (s1comp y t) W)
+
+# The serialized children of seq s t lie in the input copy.
+def S1SB : S1Ctx -> Nat -> Stmt -> Stmt -> Prop -> Prop := fun (c : S1Ctx) (a : Nat) (s t : Stmt) (R : Prop) =>
+  fmAt (cM c) (succ a) (fsSer s) -> S1VI c (succ a) s -> S1VI c (add (succ a) (fsLen (fsSer s))) t -> R
+theorem s1_seq_bounds {c : S1Ctx} {a : Nat} {s t : Stmt} (hva : S1VI c a (sseq s t)) (R : Prop) (k : S1SB c a s t R) : R :=
+  hva R (fun (hM : fmAt (cM c) a (fsSer (sseq s t))) (hb : And (Le (cBb c) a) (Le (add a (fsLen (fsSer (sseq s t)))) (cSB c))) =>
+  hb R (fun (hb1 : Le (cBb c) a) (hb2 : Le (add a (fsLen (fsSer (sseq s t)))) (cSB c)) =>
+  hM R (fun (h0 : Eq Nat (cM c a) one) (hM2 : fmAt (cM c) (succ a) (kaApp (fsSer s) (fsSer t))) =>
+  s1_at_split (fsSer s) (cM c) (succ a) (fsSer t) hM2 R (fun (ms : fmAt (cM c) (succ a) (fsSer s)) (mt : fmAt (cM c) (add (succ a) (fsLen (fsSer s))) (fsSer t)) =>
+  (fun (hEnd : Le (add (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) (cSB c)) =>
+    k ms
+      (@and_intro (fmAt (cM c) (succ a) (fsSer s)) (And (Le (cBb c) (succ a)) (Le (add (succ a) (fsLen (fsSer s))) (cSB c))) ms
+        (@and_intro (Le (cBb c) (succ a)) (Le (add (succ a) (fsLen (fsSer s))) (cSB c)) (le_trans (cBb c) a (succ a) hb1 (le_succ a))
+          (le_trans (add (succ a) (fsLen (fsSer s))) (add (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) (cSB c) (le_add_r (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) hEnd)))
+      (@and_intro (fmAt (cM c) (add (succ a) (fsLen (fsSer s))) (fsSer t)) (And (Le (cBb c) (add (succ a) (fsLen (fsSer s)))) (Le (add (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) (cSB c))) mt
+        (@and_intro (Le (cBb c) (add (succ a) (fsLen (fsSer s)))) (Le (add (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) (cSB c))
+          (le_trans (cBb c) a (add (succ a) (fsLen (fsSer s))) hb1 (le_trans a (succ a) (add (succ a) (fsLen (fsSer s))) (le_succ a) (le_add_r (succ a) (fsLen (fsSer s))))) hEnd)))
+  (@eq_subst Nat (add a (succ (add (fsLen (fsSer s)) (fsLen (fsSer t))))) (add (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) (fun (z : Nat) => Le z (cSB c))
+    (@eq_symm Nat (add (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) (add a (succ (add (fsLen (fsSer s)) (fsLen (fsSer t)))))
+      (@eq_trans Nat (add (add (succ a) (fsLen (fsSer s))) (fsLen (fsSer t))) (add (succ a) (add (fsLen (fsSer s)) (fsLen (fsSer t)))) (add a (succ (add (fsLen (fsSer s)) (fsLen (fsSer t)))))
+        (add_assoc (succ a) (fsLen (fsSer s)) (fsLen (fsSer t))) (fm_succ_add a (add (fsLen (fsSer s)) (fsLen (fsSer t))))))
+    (@eq_subst Nat (fsLen (kaApp (fsSer s) (fsSer t))) (add (fsLen (fsSer s)) (fsLen (fsSer t))) (fun (z : Nat) => Le (add a (succ z)) (cSB c)) (fm_len_app (fsSer s) (fsSer t)) hb2))))))
+
+# seq_case (Lean).
+theorem s1_seq_case {c : S1Ctx} {W : S1W} {done : NList} {st : MSt} {a : Nat} {s t : Stmt} (hg : S1Good c W done st) (hv : S1Valid c W)
+    (hva : S1VI c a (sseq s t)) (he : Eq NList (kaApp (kaApp done (kaAsm (compile (sseq s t)))) (s1OutW W)) (cTot c)) (h11 : Eq Nat (sregs st s1R11) a) :
+    Runs s1CSeq st (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))) :=
+  s1_seq_bounds hva (Runs s1CSeq st (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))))
+  (fun (ms : fmAt (cM c) (succ a) (fsSer s)) (vs : S1VI c (succ a) s) (vt : S1VI c (add (succ a) (fsLen (fsSer s))) t) =>
+  s1_good_read hg hva (Runs s1CSeq st (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))))
+  (fun (h0 : Eq Nat (smem st a) one) (hin : fmAt (smem st) (succ a) (kaApp (fsSer s) (fsSer t))) =>
+  s1_at_split (fsSer s) (smem st) (succ a) (fsSer t) hin (Runs s1CSeq st (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))))
+  (fun (hs : fmAt (smem st) (succ a) (fsSer s)) (hts : fmAt (smem st) (add (succ a) (fsLen (fsSer s))) (fsSer t)) =>
+  @s1_seq_lf s1SP (sseq s1Scan s1SR2) st (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))) s1Yes
+  (@runs_seq s1Scan s1SR2 (fmRun s1SP st) (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))) (fun (m : MSt) => Runs s1SR2 m (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))))
+    (s1_scan_spec s (fmRun s1SP st)
+      (@eq_subst Nat a (sregs st s1R11) (fun (z : Nat) => fmAt (smem st) (succ z) (fsSer s)) (@eq_symm Nat (sregs st s1R11) a h11) hs)
+      (fun (m : MSt) => Runs s1SR2 m (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))))
+      (fun (st1 : MSt) (h1 : Eq Nat (sregs st1 one) (add (succ (sregs st s1R11)) (fsLen (fsSer s)))) (h2 : Eq Nat (sregs st1 two) (ilen (compile s)))
+          (hm : Eq Heap (smem st1) (smem st)) (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st1 r) (sregs (fmRun s1SP st) r)) =>
+        @s1_push_k c W done st1 zero one one s1SR3 (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))) (s1comp (sregs st1 one) t)
+          (@s1_good_same c W done st st1 hg hm (hR eight s1Yes) (hR fmNine s1Yes) (hR s1R10 s1Yes))
+          (s1_nq one five s1Yes holds_no) (s1_nq one six s1Yes holds_no) (s1_nq one eight s1Yes holds_no)
+          (s1_nq one five s1Yes holds_no) (s1_nq one six s1Yes holds_no) (s1_nq one eight s1Yes holds_no)
+          (eq_refl (cons zero (cons (sregs st1 one) (cons (sregs st1 one) nil))))
+          (fun (st2 : MSt) (g2 : S1Good c (consL S1Item (s1comp (sregs st1 one) t) W) done st2) (r2 : S1PRF st1 st2) =>
+            (fun (e11 : Eq Nat (sregs st2 s1R11) a) =>
+            @s1_seq_lf (s1li five one) (s1sq (s1add s1R14 s1R11 five) (s1Push zero s1R14 s1R14)) st2 (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))) s1Yes
+            (@s1_seq_lf (s1add s1R14 s1R11 five) (s1Push zero s1R14 s1R14) (fmRun (s1li five one) st2) (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))) s1Yes
+            (@s1_push_last c (consL S1Item (s1comp (sregs st1 one) t) W) done (fmRun (s1add s1R14 s1R11 five) (fmRun (s1li five one) st2)) zero s1R14 s1R14
+              (S1MP c (add (s1Sz (sseq s t)) (s1WtW W))) (s1comp (succ a) s)
+              (@s1_good_same c (consL S1Item (s1comp (sregs st1 one) t) W) done st2 (fmRun (s1add s1R14 s1R11 five) (fmRun (s1li five one) st2)) g2
+                (eq_refl (smem st2)) (eq_refl (sregs st2 eight)) (eq_refl (sregs st2 fmNine)) (eq_refl (sregs st2 s1R10)))
+              (s1_nq s1R14 five s1Yes holds_no) (s1_nq s1R14 six s1Yes holds_no) (s1_nq s1R14 eight s1Yes holds_no)
+              (s1_nq s1R14 five s1Yes holds_no) (s1_nq s1R14 six s1Yes holds_no) (s1_nq s1R14 eight s1Yes holds_no)
+              (@eq_subst Nat a (sregs st2 s1R11) (fun (z : Nat) => Eq NList (cons zero (cons (succ a) (cons (succ a) nil))) (cons zero (cons (succ z) (cons (succ z) nil))))
+                (@eq_symm Nat (sregs st2 s1R11) a e11) (eq_refl (cons zero (cons (succ a) (cons (succ a) nil)))))
+              (fun (st3 : MSt) (g3 : S1Good c (s1SW2 (succ a) (sregs st1 one) s t W) done st3) (r3 : S1PRF (fmRun (s1add s1R14 s1R11 five) (fmRun (s1li five one) st2)) st3) =>
+                @s1_mp_mk c (add (s1Sz (sseq s t)) (s1WtW W)) st3 (s1SW2 (succ a) (sregs st1 one) s t W) done
+                  (s1_seq_wt (s1Sz s) (s1Sz t) (s1WtW W)) g3
+                  (@s1_valid2 c W (succ a) (sregs st1 one) s t hv vs
+                    (@eq_subst Nat (add (succ a) (fsLen (fsSer s))) (sregs st1 one) (fun (z : Nat) => S1VI c z t)
+                      (@eq_symm Nat (sregs st1 one) (add (succ a) (fsLen (fsSer s)))
+                        (@eq_subst Nat (sregs st s1R11) a (fun (z : Nat) => Eq Nat (sregs st1 one) (add (succ z) (fsLen (fsSer s)))) h11 h1)) vt))
+                  (s1_seq_tot done (kaAsm (compile s)) (kaAsm (compile t)) (s1OutW W) (cTot c)
+                    (@eq_subst NList (kaAsm (iapp (compile s) (compile t))) (kaApp (kaAsm (compile s)) (kaAsm (compile t))) (fun (z : NList) => Eq NList (kaApp (kaApp done z) (s1OutW W)) (cTot c))
+                      (s1_asm_app (compile t) (compile s)) he))))))
+            (@eq_trans Nat (sregs st2 s1R11) (sregs st1 s1R11) a (r2 s1R11 (s1_nq s1R11 five s1Yes holds_no) (s1_nq s1R11 six s1Yes holds_no) (s1_nq s1R11 eight s1Yes holds_no))
+              (@eq_trans Nat (sregs st1 s1R11) (sregs st s1R11) a (hR s1R11 s1Yes) h11)))))
+    (fun (m : MSt) (r : Runs s1SR2 m (S1MP c (add (s1Sz (sseq s t)) (s1WtW W)))) => r)))))
+
+# Instance: the weight bound on a concrete seq of two basics (1 + (1 + 0) < 3 + 0).
+theorem s1_ex_seqw : Lt (add (s1Sz (sbasic fence)) (add (s1Sz (sbasic fence)) zero)) (add (s1Sz (sseq (sbasic fence) (sbasic fence))) zero) := s1_seq_wt one one zero
