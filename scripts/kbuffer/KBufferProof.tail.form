@@ -15,3 +15,121 @@ theorem kb_contract (j : Nat) (s t : MSt) (c : Cost)
         (@eq_symm MSt t u (@and_left (Eq MSt t u) (Eq Cost c d)
           (@machine_eq_source (kbSyscall j) s u t d c (@and_left (Eval (kbSyscall j) s u d) (Eq KBP (kbp (sregs u kc16) (smem u)) (kbSpec j s)) p) run)))
         (@and_right (Eval (kbSyscall j) s u d) (Eq KBP (kbp (sregs u kc16) (smem u)) (kbSpec j s)) p)))
+
+# ---------------------------------------------------------------------------
+# Ownership (Lean Own, disjoint, bounded) and separation.
+def kbOwn : Nat -> Nat -> Prop := fun (j w : Nat) => And (Le (kbRow j) w) (Lt w (add (kbRow j) kb34))
+def kbOut : Nat -> Nat -> Prop := fun (j w : Nat) => Or (Lt w (kbRow j)) (Le (add (kbRow j) kb34) w)
+def kb32 : Nat := mul four (add four four)
+theorem kb_lt_or_ge (a b : Nat) (R : Prop) (l : Lt a b -> R) (g : Le b a -> R) : R :=
+  bit_cases (leb b a) R (fun (h : Same (leb b a) yes) => g h)
+    (fun (h : Same (leb b a) no) => l (kb_tr (leb (succ a) b) (notB (leb b a)) yes (kb_lt_not b a) (@eq_congr Bit Bit (leb b a) no notB h)))
+theorem kb_row_step (a b : Nat) (h : Lt a b) : Le (add (kbRow a) kb34) (kbRow b) :=
+  rw_le (mul (succ a) kb34) (mul b kb34) (add (kbRow a) kb34) (kbRow b)
+    (@eq_trans Nat (mul (succ a) kb34) (mul kb34 (succ a)) (add (kbRow a) kb34) (kd_mul_comm kb34 (succ a)) (eq_refl (mul kb34 (succ a))))
+    (kd_mul_comm kb34 b) (mul_le_mul_r kb34 (succ a) b h)
+# Lean disjoint, as: a word owned by k is outside j.
+theorem kb_disjoint (j k w : Nat) (ne : Not (Eq Nat j k)) (own : kbOwn k w) : kbOut j w :=
+  kb_lt_or_ge j k (kbOut j w)
+    (fun (h : Lt j k) => fun (R : Prop) (l : Lt w (kbRow j) -> R) (r : Le (add (kbRow j) kb34) w -> R) =>
+      r (le_trans (add (kbRow j) kb34) (kbRow k) w (kb_row_step j k h) (@and_left (Le (kbRow k) w) (Lt w (add (kbRow k) kb34)) own)))
+    (fun (g : Le k j) => kb_lt_or_ge k j (kbOut j w)
+      (fun (h : Lt k j) => fun (R : Prop) (l : Lt w (kbRow j) -> R) (r : Le (add (kbRow j) kb34) w -> R) =>
+        l (le_trans (succ w) (add (kbRow k) kb34) (kbRow j) (@and_right (Le (kbRow k) w) (Lt w (add (kbRow k) kb34)) own) (kb_row_step k j h)))
+      (fun (g2 : Le j k) => ne (le_antisymm j k g2 g) (kbOut j w)))
+theorem kb_out_ne (j w x : Nat) (o : kbOut j w) (lo : Le (kbRow j) x) (hi : Lt x (add (kbRow j) kb34)) : Not (Eq Nat w x) :=
+  fun (e : Eq Nat w x) => o Falsity
+    (fun (l : Lt w (kbRow j)) => lt_irrefl x Falsity (@eq_subst Nat w x (fun (z : Nat) => Lt z x) e (le_trans (succ w) (kbRow j) x l lo)))
+    (fun (r : Le (add (kbRow j) kb34) w) => lt_irrefl x Falsity (le_trans (succ x) (add (kbRow j) kb34) x hi (@eq_subst Nat w x (fun (z : Nat) => Le (add (kbRow j) kb34) z) e r)))
+theorem kb_div_lt (i : Nat) (hi : Lt i kb256) : Lt (natDiv i eight) kb32 :=
+  kb_lt_or_ge (natDiv i eight) kb32 (Lt (natDiv i eight) kb32) (fun (h : Lt (natDiv i eight) kb32) => h)
+    (fun (g : Le kb32 (natDiv i eight)) => not_lt_le i kb256 hi
+      (le_trans kb256 (mul (natDiv i eight) eight) i (mul_le_mul_r eight kb32 (natDiv i eight) g)
+        (rw_le (mul (natDiv i eight) eight) (add (mul (natDiv i eight) eight) (natMod i eight)) (mul (natDiv i eight) eight) i
+          (eq_refl (mul (natDiv i eight) eight)) (kd_div_mod eight i) (le_add_r (mul (natDiv i eight) eight) (natMod i eight))))
+      (Lt (natDiv i eight) kb32))
+theorem kb_rdist (a q n : Nat) : Eq Nat (add (mul a n) (mul q n)) (mul (add a q) n) :=
+  @eq_trans Nat (add (mul a n) (mul q n)) (add (mul n a) (mul q n)) (mul (add a q) n)
+    (@eq_congr Nat Nat (mul a n) (mul n a) (fun (z : Nat) => add z (mul q n)) (kd_mul_comm n a))
+    (@eq_trans Nat (add (mul n a) (mul q n)) (add (mul n a) (mul n q)) (mul (add a q) n)
+      (@eq_congr Nat Nat (mul q n) (mul n q) (fun (z : Nat) => add (mul n a) z) (kd_mul_comm n q))
+      (@eq_trans Nat (add (mul n a) (mul n q)) (mul n (add a q)) (mul (add a q) n)
+        (@eq_symm Nat (mul n (add a q)) (add (mul n a) (mul n q)) (mul_add_r n a q)) (kd_mul_comm (add a q) n)))
+theorem kb_word_eq (a i b : Nat) (hb : Eq Nat b (mul a eight)) :
+    Eq Nat (add b i) (add (mul (add a (natDiv i eight)) eight) (natMod i eight)) :=
+  @eq_trans Nat (add b i) (add (mul a eight) (add (mul (natDiv i eight) eight) (natMod i eight))) (add (mul (add a (natDiv i eight)) eight) (natMod i eight))
+    (@eq_trans Nat (add b i) (add (mul a eight) i) (add (mul a eight) (add (mul (natDiv i eight) eight) (natMod i eight)))
+      (@eq_congr Nat Nat b (mul a eight) (fun (z : Nat) => add z i) hb)
+      (@eq_congr Nat Nat i (add (mul (natDiv i eight) eight) (natMod i eight)) (fun (z : Nat) => add (mul a eight) z)
+        (@eq_symm Nat (add (mul (natDiv i eight) eight) (natMod i eight)) i (kd_div_mod eight i))))
+    (@eq_trans Nat (add (mul a eight) (add (mul (natDiv i eight) eight) (natMod i eight))) (add (add (mul a eight) (mul (natDiv i eight) eight)) (natMod i eight)) (add (mul (add a (natDiv i eight)) eight) (natMod i eight))
+      (@eq_symm Nat (add (add (mul a eight) (mul (natDiv i eight) eight)) (natMod i eight)) (add (mul a eight) (add (mul (natDiv i eight) eight) (natMod i eight))) (add_assoc (mul a eight) (mul (natDiv i eight) eight) (natMod i eight)))
+      (@eq_congr Nat Nat (add (mul a eight) (mul (natDiv i eight) eight)) (mul (add a (natDiv i eight)) eight) (fun (z : Nat) => add z (natMod i eight)) (kb_rdist a (natDiv i eight) eight)))
+theorem kb_word (j i : Nat) : Eq Nat (natDiv (add (kbBase j) i) eight) (add (add (kbRow j) two) (natDiv i eight)) :=
+  @and_left (Eq Nat (natDiv (add (kbBase j) i) eight) (add (add (kbRow j) two) (natDiv i eight)))
+    (Eq Nat (natMod (add (kbBase j) i) eight) (natMod i eight))
+    (kd_dm_unique eight (add (add (kbRow j) two) (natDiv i eight)) (natMod i eight) (add (kbBase j) i)
+      (kd_mod_lt eight (le_zero seven) i)
+      (kb_word_eq (add (kbRow j) two) i (kbBase j) (kd_mul_comm (add (kbRow j) two) eight)))
+theorem kb_lt34 (r q : Nat) (h : Lt q kb32) : Lt (add (add r two) q) (add r kb34) :=
+  rw_le (succ (add r (add q two))) (add r kb34) (succ (add (add r two) q)) (add r kb34)
+    (@eq_congr Nat Nat (add r (add q two)) (add (add r two) q) succ
+      (@eq_trans Nat (add r (add q two)) (add r (add two q)) (add (add r two) q)
+        (@eq_congr Nat Nat (add q two) (add two q) (fun (z : Nat) => add r z) (add_comm q two))
+        (@eq_symm Nat (add (add r two) q) (add r (add two q)) (add_assoc r two q))))
+    (eq_refl (add r kb34))
+    (add_le_add_l (succ (add q two)) kb34 r (add_le_add_r (succ q) kb32 h two))
+# Lean bounded (ownership half): the byte word of offset i < 256 is j's.
+theorem kb_bounded (j i : Nat) (hi : Lt i kb256) : kbOwn j (natDiv (add (kbBase j) i) eight) :=
+  @eq_subst Nat (add (add (kbRow j) two) (natDiv i eight)) (natDiv (add (kbBase j) i) eight) (fun (z : Nat) => kbOwn j z)
+    (@eq_symm Nat (natDiv (add (kbBase j) i) eight) (add (add (kbRow j) two) (natDiv i eight)) (kb_word j i))
+    (@and_intro (Le (kbRow j) (add (add (kbRow j) two) (natDiv i eight))) (Lt (add (add (kbRow j) two) (natDiv i eight)) (add (kbRow j) kb34))
+      (le_trans (kbRow j) (add (kbRow j) two) (add (add (kbRow j) two) (natDiv i eight)) (le_add_r (kbRow j) two) (le_add_r (add (kbRow j) two) (natDiv i eight)))
+      (kb_lt34 (kbRow j) (natDiv i eight) (kb_div_lt i hi)))
+theorem kb_pick (b : Bit) (X Y : KBP) (P : KBP -> Prop) (hx : Same b yes -> P X) (hy : Same b no -> P Y) : P (pick KBP b X Y) :=
+  bit_cases b (P (pick KBP b X Y))
+    (fun (h : Same b yes) => @eq_subst KBP X (pick KBP b X Y) P (@eq_symm KBP (pick KBP b X Y) X (pick_t KBP b X Y h)) (hx h))
+    (fun (h : Same b no) => @eq_subst KBP Y (pick KBP b X Y) P (@eq_symm KBP (pick KBP b X Y) Y (pick_f KBP b X Y h)) (hy h))
+theorem kb_upd_miss (m : Nat -> Nat) (a v w : Nat) (ne : Not (Eq Nat w a)) : Eq Nat (upd m a v w) (m w) :=
+  bit_cases (beq a w) (Eq Nat (upd m a v w) (m w))
+    (fun (h : Same (beq a w) yes) => ne (@eq_symm Nat a w (beq_sound a w h)) (Eq Nat (upd m a v w) (m w)))
+    (fun (h : Same (beq a w) no) => pick_f Nat (beq a w) v (m w) h)
+def KBF : Nat -> MSt -> KBP -> Prop := fun (w : Nat) (s : MSt) (p : KBP) => Eq Nat (kbpM p w) (smem s w)
+theorem kb_le_1_34 : Le one kb34 := eq_refl yes
+theorem kb_le_2_34 : Le two kb34 := eq_refl yes
+theorem kb_f_rel (j w : Nat) (s : MSt) (o : kbOut j w) : KBF w s (kbp zero (kbRelease j (smem s))) :=
+  @eq_trans Nat (kbRelease j (smem s) w) (upd (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) w) (smem s w)
+    (kb_upd_miss (upd (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j)))) (kbRow j) zero w
+      (kb_out_ne j w (kbRow j) o (le_refl (kbRow j)) (add_le_add_l one kb34 (kbRow j) kb_le_1_34)))
+    (kb_upd_miss (smem s) (add (kbRow j) one) (add (smem s (add (kbRow j) one)) (smem s (kbRow j))) w
+      (kb_out_ne j w (add (kbRow j) one) o (le_succ (kbRow j)) (add_le_add_l two kb34 (kbRow j) kb_le_2_34)))
+theorem kb_f_wr (j w : Nat) (s : MSt) (o : kbOut j w) (hi : Lt (sregs s one) kb256) (r : Nat) :
+    KBF w s (kbp r (kbWrite (smem s) (kbX j s) (sregs s two))) :=
+  kb_upd_miss (smem s) (natDiv (kbX j s) eight) (putB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one (sregs s two)) w
+    (kb_out_ne j w (natDiv (kbX j s) eight) o
+      (@and_left (Le (kbRow j) (natDiv (kbX j s) eight)) (Lt (natDiv (kbX j s) eight) (add (kbRow j) kb34)) (kb_bounded j (sregs s one) hi))
+      (@and_right (Le (kbRow j) (natDiv (kbX j s) eight)) (Lt (natDiv (kbX j s) eight) (add (kbRow j) kb34)) (kb_bounded j (sregs s one) hi)))
+# The spec only changes words of job j.
+theorem kb_frame (j w : Nat) (s : MSt) (o : kbOut j w) : KBF w s (kbSpec j s) :=
+  kb_pick (beq (smem s (kbRow j)) zero) (kbp zero (smem s)) (kbS2 j s) (KBF w s)
+    (fun (h1 : Same (beq (smem s (kbRow j)) zero) yes) => eq_refl (smem s w))
+    (fun (h1 : Same (beq (smem s (kbRow j)) zero) no) =>
+      kb_pick (leb kb256 (sregs s one)) (kbp zero (kbRelease j (smem s))) (kbS3 j s) (KBF w s)
+        (fun (h2 : Same (leb kb256 (sregs s one)) yes) => kb_f_rel j w s o)
+        (fun (h2 : Same (leb kb256 (sregs s one)) no) =>
+          kb_pick (beq (sregs s zero) zero) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kbS4 j s) (KBF w s)
+            (fun (h3 : Same (beq (sregs s zero) zero) yes) => eq_refl (smem s w))
+            (fun (h3 : Same (beq (sregs s zero) zero) no) =>
+              kb_pick (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256))
+                (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbp zero (kbRelease j (smem s))) (KBF w s)
+                (fun (h4 : Same (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256)) yes) =>
+                  kb_f_wr j w s o (kb_tr (leb (succ (sregs s one)) kb256) (notB (leb kb256 (sregs s one))) yes (kb_lt_not kb256 (sregs s one))
+                    (@eq_congr Bit Bit (leb kb256 (sregs s one)) no notB h2)) (add (sregs s two) one))
+                (fun (h4 : Same (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256)) no) => kb_f_rel j w s o))))
+# Lean separation: a run of job j leaves every word owned by another job k alone.
+theorem kb_separation (j k : Nat) (s t : MSt) (c : Cost)
+    (run : Steps (kbCode j) (ofNat zero) s (ofNat (ilen (kbCode j))) t c)
+    (ne : Not (Eq Nat j k)) (w : Nat) (peer : kbOwn k w) : Eq Nat (smem t w) (smem s w) :=
+  @eq_trans Nat (smem t w) (kbpM (kbSpec j s) w) (smem s w)
+    (@eq_congr KBP Nat (kbp (sregs t kc16) (smem t)) (kbSpec j s) (fun (p : KBP) => kbpM p w) (kb_contract j s t c run))
+    (kb_frame j w s (kb_disjoint j k w ne peer))
