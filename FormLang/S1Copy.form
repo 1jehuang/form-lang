@@ -1,0 +1,185 @@
+# Port of FormLang/Stage1/Scan.lean CopyInv / copy_spec: s1Copy copies the
+# buffer xs from src (r1) to a disjoint dst (r9), count in r3, touching only
+# [dst, dst + len) and registers 1, 3, 4, 5, 9. Same statement as Lean
+# (At m dst (take i xs) is carried as an explicit split xs = pre ++ post).
+# Instance: s1_ex_copy runs s1Copy with the sound interpreter.
+import S1Scan
+
+theorem s1_gt_ne (k a : Nat) (h : Lt a k) : Same (beq a k) no :=
+  bit_cases (beq a k) (Same (beq a k) no)
+    (fun (y : Same (beq a k) yes) => lt_irrefl k (Same (beq a k) no) (beq_sound a k y (fun (z : Nat) => Lt z k) h))
+    (fun (n : Same (beq a k) no) => n)
+theorem s1_upd_gt (m : Heap) (a v k : Nat) (h : Lt a k) : Eq Nat (upd m a v k) (m k) := pick_f Nat (beq a k) v (m k) (s1_gt_ne k a h)
+theorem s1_upd_ne (m : Heap) (a v k : Nat) (h : Not (Eq Nat k a)) : Eq Nat (upd m a v k) (m k) :=
+  pick_f Nat (beq a k) v (m k) (bit_cases (beq a k) (Same (beq a k) no)
+    (fun (y : Same (beq a k) yes) => h (beq_sound a k y (fun (z : Nat) => Eq Nat z a) (eq_refl a)) (Same (beq a k) no))
+    (fun (n : Same (beq a k) no) => n))
+
+def S1MF : Nat -> Nat -> Heap -> MSt -> Prop := fun (dst i : Nat) (m0 : Heap) (st : MSt) =>
+  forall (x : Nat), Or (Lt x dst) (Le (add dst i) x) -> Eq Nat (smem st x) (m0 x)
+def S1RF : Heap -> MSt -> Prop := fun (R0 : Heap) (st : MSt) =>
+  forall (r : Nat), Not (Eq Nat r one) -> Not (Eq Nat r three) -> Not (Eq Nat r four) -> Not (Eq Nat r five) -> Not (Eq Nat r fmNine) -> Eq Nat (sregs st r) (R0 r)
+def S1CK : Nat -> Nat -> NList -> Heap -> Heap -> Nat -> MSt -> NList -> NList -> Prop -> Prop :=
+  fun (src dst : Nat) (xs : NList) (m0 R0 : Heap) (n : Nat) (st : MSt) (pre post : NList) (R : Prop) =>
+  Eq NList (kaApp pre post) xs -> Eq Nat (fsLen post) n -> Eq Nat (sregs st one) (add src (fsLen pre)) -> Eq Nat (sregs st fmNine) (add dst (fsLen pre)) ->
+  Eq Nat (sregs st three) n -> fmAt (smem st) dst pre -> S1MF dst (fsLen pre) m0 st -> S1RF R0 st -> R
+def S1CT : Nat -> Nat -> NList -> Heap -> Heap -> Nat -> MSt -> NList -> NList -> Prop :=
+  fun (src dst : Nat) (xs : NList) (m0 R0 : Heap) (n : Nat) (st : MSt) (pre post : NList) => forall (R : Prop), S1CK src dst xs m0 R0 n st pre post R -> R
+# CopyInv (Lean).
+def S1CI : Nat -> Nat -> NList -> Heap -> Heap -> Nat -> MSt -> Prop := fun (src dst : Nat) (xs : NList) (m0 R0 : Heap) (n : Nat) (st : MSt) =>
+  Ex NList (fun (pre : NList) => Ex NList (fun (post : NList) => S1CT src dst xs m0 R0 n st pre post))
+theorem s1_ci_mk {src dst : Nat} {xs : NList} {m0 R0 : Heap} {n : Nat} {st : MSt} (pre post : NList)
+    (hx : Eq NList (kaApp pre post) xs) (hn : Eq Nat (fsLen post) n) (h1 : Eq Nat (sregs st one) (add src (fsLen pre))) (h9 : Eq Nat (sregs st fmNine) (add dst (fsLen pre)))
+    (h3 : Eq Nat (sregs st three) n) (ha : fmAt (smem st) dst pre) (hm : S1MF dst (fsLen pre) m0 st) (hR : S1RF R0 st) : S1CI src dst xs m0 R0 n st :=
+  @ex_intro NList (fun (p : NList) => Ex NList (fun (q : NList) => S1CT src dst xs m0 R0 n st p q)) pre
+    (@ex_intro NList (fun (q : NList) => S1CT src dst xs m0 R0 n st pre q) post
+      (fun (R : Prop) (k : S1CK src dst xs m0 R0 n st pre post R) => k hx hn h1 h9 h3 ha hm hR))
+
+# Register stages of one copyBody pass.
+def s1q1 : MSt -> Heap := fun (st : MSt) => upd (sregs st) four (smem st (sregs st one))
+def s1q2 : MSt -> Heap := fun (st : MSt) => upd (s1q1 st) five one
+def s1q3 : MSt -> Heap := fun (st : MSt) => upd (s1q2 st) one (add (s1q2 st one) (s1q2 st five))
+def s1q4 : MSt -> Heap := fun (st : MSt) => upd (s1q3 st) fmNine (add (s1q3 st fmNine) (s1q3 st five))
+def s1CM : MSt -> Heap := fun (st : MSt) => upd (smem st) (sregs st fmNine) (smem st (sregs st one))
+
+# The source byte read by copyBody is the next element of xs (disjointness).
+theorem s1_veq (src dst : Nat) (xs : NList) (m0 : Heap) (hsrc : fmAt m0 src xs) (hd : Or (Le (add dst (fsLen xs)) src) (Le (add src (fsLen xs)) dst))
+    (st : MSt) (pre : NList) (v : Nat) (post : NList) (hx : Eq NList (kaApp pre (cons v post)) xs) (h1 : Eq Nat (sregs st one) (add src (fsLen pre)))
+    (hm : S1MF dst (fsLen pre) m0 st) : Eq Nat (smem st (sregs st one)) v :=
+  @eq_subst Nat (add src (fsLen pre)) (sregs st one) (fun (z : Nat) => Eq Nat (smem st z) v) (@eq_symm Nat (sregs st one) (add src (fsLen pre)) h1)
+  (@eq_trans Nat (smem st (add src (fsLen pre))) (m0 (add src (fsLen pre))) v
+    (hm (add src (fsLen pre))
+      (@eq_subst NList xs (kaApp pre (cons v post)) (fun (z : NList) => Or (Le (add dst (fsLen z)) src) (Le (add src (fsLen z)) dst)) (@eq_symm NList (kaApp pre (cons v post)) xs hx) hd
+        (Or (Lt (add src (fsLen pre)) dst) (Le (add dst (fsLen pre)) (add src (fsLen pre))))
+        (fun (c1 : Le (add dst (fsLen (kaApp pre (cons v post)))) src) => @or_inr (Lt (add src (fsLen pre)) dst) (Le (add dst (fsLen pre)) (add src (fsLen pre)))
+          (le_trans (add dst (fsLen pre)) src (add src (fsLen pre))
+            (le_trans (add dst (fsLen pre)) (add dst (fsLen (kaApp pre (cons v post)))) src
+              (add_le_add_l (fsLen pre) (fsLen (kaApp pre (cons v post))) dst
+                (@eq_subst Nat (add (fsLen pre) (succ (fsLen post))) (fsLen (kaApp pre (cons v post))) (fun (z : Nat) => Le (fsLen pre) z)
+                  (@eq_symm Nat (fsLen (kaApp pre (cons v post))) (add (fsLen pre) (succ (fsLen post))) (fm_len_app pre (cons v post))) (le_add_r (fsLen pre) (succ (fsLen post)))))
+              c1)
+            (le_add_r src (fsLen pre))))
+        (fun (c2 : Le (add src (fsLen (kaApp pre (cons v post)))) dst) => @or_inl (Lt (add src (fsLen pre)) dst) (Le (add dst (fsLen pre)) (add src (fsLen pre)))
+          (le_trans (add src (succ (fsLen pre))) (add src (fsLen (kaApp pre (cons v post)))) dst
+            (add_le_add_l (succ (fsLen pre)) (fsLen (kaApp pre (cons v post))) src
+              (@eq_subst Nat (add (fsLen pre) (succ (fsLen post))) (fsLen (kaApp pre (cons v post))) (fun (z : Nat) => Le (succ (fsLen pre)) z)
+                (@eq_symm Nat (fsLen (kaApp pre (cons v post))) (add (fsLen pre) (succ (fsLen post))) (fm_len_app pre (cons v post))) (le_add_r (fsLen pre) (fsLen post))))
+            c2))))
+    (s1_at_split pre m0 src (cons v post) (@eq_subst NList xs (kaApp pre (cons v post)) (fun (z : NList) => fmAt m0 src z) (@eq_symm NList (kaApp pre (cons v post)) xs hx) hsrc)
+      (Eq Nat (m0 (add src (fsLen pre))) v)
+      (fun (a : fmAt m0 src pre) (b : fmAt m0 (add src (fsLen pre)) (cons v post)) => b (Eq Nat (m0 (add src (fsLen pre))) v) (fun (e : Eq Nat (m0 (add src (fsLen pre))) v) (r : fmAt m0 (succ (add src (fsLen pre))) post) => e))))
+
+theorem s1_copy_core (src dst : Nat) (xs : NList) (m0 R0 : Heap) (hsrc : fmAt m0 src xs) (hd : Or (Le (add dst (fsLen xs)) src) (Le (add src (fsLen xs)) dst))
+    (n : Nat) (st : MSt) (pre : NList) (v : Nat) (post : NList)
+    (hx : Eq NList (kaApp pre (cons v post)) xs) (hn : Eq Nat (succ (fsLen post)) n) (h1 : Eq Nat (sregs st one) (add src (fsLen pre))) (h9 : Eq Nat (sregs st fmNine) (add dst (fsLen pre)))
+    (h3 : Eq Nat (sregs st three) n) (ha : fmAt (smem st) dst pre) (hm : S1MF dst (fsLen pre) m0 st) (hR : S1RF R0 st) :
+    S1CI src dst xs m0 R0 (pred n) (fmRun s1CopyBody st) :=
+  @s1_ci_mk src dst xs m0 R0 (pred n) (fmRun s1CopyBody st) (kaApp pre (cons v nil)) post
+    (@eq_trans NList (kaApp (kaApp pre (cons v nil)) post) (kaApp pre (cons v post)) xs (fs_app_assoc (cons v nil) post pre) hx)
+    (@eq_congr Nat Nat (succ (fsLen post)) n pred hn)
+    (@eq_trans Nat (succ (sregs st one)) (succ (add src (fsLen pre))) (add src (fsLen (kaApp pre (cons v nil))))
+      (@eq_congr Nat Nat (sregs st one) (add src (fsLen pre)) succ h1)
+      (@eq_congr Nat Nat (succ (fsLen pre)) (fsLen (kaApp pre (cons v nil))) (add src) (@eq_symm Nat (fsLen (kaApp pre (cons v nil))) (succ (fsLen pre)) (fm_len_app pre (cons v nil)))))
+    (@eq_trans Nat (succ (sregs st fmNine)) (succ (add dst (fsLen pre))) (add dst (fsLen (kaApp pre (cons v nil))))
+      (@eq_congr Nat Nat (sregs st fmNine) (add dst (fsLen pre)) succ h9)
+      (@eq_congr Nat Nat (succ (fsLen pre)) (fsLen (kaApp pre (cons v nil))) (add dst) (@eq_symm Nat (fsLen (kaApp pre (cons v nil))) (succ (fsLen pre)) (fm_len_app pre (cons v nil)))))
+    (@eq_congr Nat Nat (sregs st three) n pred h3)
+    (fm_at_app pre (s1CM st) dst (cons v nil)
+      (s1_at_range pre (smem st) (s1CM st) dst ha (fun (k : Nat) (lo : Le dst k) (hi : Lt k (add dst (fsLen pre))) =>
+        fm_upd_miss (smem st) (sregs st fmNine) (smem st (sregs st one)) k (@eq_subst Nat (add dst (fsLen pre)) (sregs st fmNine) (fun (z : Nat) => Lt k z) (@eq_symm Nat (sregs st fmNine) (add dst (fsLen pre)) h9) hi)))
+      (@and_intro (Eq Nat (s1CM st (add dst (fsLen pre))) v) Truth
+        (@eq_trans Nat (s1CM st (add dst (fsLen pre))) (smem st (sregs st one)) v
+          (@eq_subst Nat (sregs st fmNine) (add dst (fsLen pre)) (fun (z : Nat) => Eq Nat (s1CM st z) (smem st (sregs st one))) h9 (fm_upd_hit (smem st) (sregs st fmNine) (smem st (sregs st one))))
+          (s1_veq src dst xs m0 hsrc hd st pre v post hx h1 hm))
+        truth))
+    (fun (x : Nat) (o : Or (Lt x dst) (Le (add dst (fsLen (kaApp pre (cons v nil)))) x)) => o (Eq Nat (s1CM st x) (m0 x))
+      (fun (lt : Lt x dst) => @eq_trans Nat (s1CM st x) (smem st x) (m0 x)
+        (fm_upd_miss (smem st) (sregs st fmNine) (smem st (sregs st one)) x
+          (@eq_subst Nat (add dst (fsLen pre)) (sregs st fmNine) (fun (z : Nat) => Lt x z) (@eq_symm Nat (sregs st fmNine) (add dst (fsLen pre)) h9) (le_trans (succ x) dst (add dst (fsLen pre)) lt (le_add_r dst (fsLen pre)))))
+        (hm x (@or_inl (Lt x dst) (Le (add dst (fsLen pre)) x) lt)))
+      (fun (ge : Le (add dst (fsLen (kaApp pre (cons v nil)))) x) => @eq_trans Nat (s1CM st x) (smem st x) (m0 x)
+        (s1_upd_gt (smem st) (sregs st fmNine) (smem st (sregs st one)) x
+          (@eq_subst Nat (add dst (fsLen pre)) (sregs st fmNine) (fun (z : Nat) => Lt z x) (@eq_symm Nat (sregs st fmNine) (add dst (fsLen pre)) h9)
+            (@eq_subst Nat (fsLen (kaApp pre (cons v nil))) (succ (fsLen pre)) (fun (z : Nat) => Le (add dst z) x) (fm_len_app pre (cons v nil)) ge)))
+        (hm x (@or_inr (Lt x dst) (Le (add dst (fsLen pre)) x)
+          (le_trans (add dst (fsLen pre)) (succ (add dst (fsLen pre))) x (le_succ (add dst (fsLen pre)))
+            (@eq_subst Nat (fsLen (kaApp pre (cons v nil))) (succ (fsLen pre)) (fun (z : Nat) => Le (add dst z) x) (fm_len_app pre (cons v nil)) ge))))))
+    (fun (r : Nat) (n1 : Not (Eq Nat r one)) (n3 : Not (Eq Nat r three)) (n4 : Not (Eq Nat r four)) (n5 : Not (Eq Nat r five)) (n9 : Not (Eq Nat r fmNine)) =>
+      @eq_trans Nat (upd (s1q4 st) three (natSub (s1q4 st three) (s1q4 st five)) r) (s1q4 st r) (R0 r) (s1_upd_ne (s1q4 st) three (natSub (s1q4 st three) (s1q4 st five)) r n3)
+      (@eq_trans Nat (s1q4 st r) (s1q3 st r) (R0 r) (s1_upd_ne (s1q3 st) fmNine (add (s1q3 st fmNine) (s1q3 st five)) r n9)
+      (@eq_trans Nat (s1q3 st r) (s1q2 st r) (R0 r) (s1_upd_ne (s1q2 st) one (add (s1q2 st one) (s1q2 st five)) r n1)
+      (@eq_trans Nat (s1q2 st r) (s1q1 st r) (R0 r) (s1_upd_ne (s1q1 st) five one r n5)
+      (@eq_trans Nat (s1q1 st r) (sregs st r) (R0 r) (s1_upd_ne (sregs st) four (smem st (sregs st one)) r n4) (hR r n1 n3 n4 n5 n9))))))
+
+theorem s1_ncases (l : NList) (G : Prop) (hn : Eq NList l nil -> G) (hc : forall (v : Nat) (t : NList), Eq NList l (cons v t) -> G) : G :=
+  fsNInd (fun (q : NList) => (Eq NList q nil -> G) -> (forall (v : Nat) (t : NList), Eq NList q (cons v t) -> G) -> G)
+    (fun (a : Eq NList nil nil -> G) (b : forall (v : Nat) (t : NList), Eq NList nil (cons v t) -> G) => a (eq_refl nil))
+    (fun (x : Nat) (t : NList) (ih : (Eq NList t nil -> G) -> (forall (v : Nat) (u : NList), Eq NList t (cons v u) -> G) -> G)
+      (a : Eq NList (cons x t) nil -> G) (b : forall (v : Nat) (u : NList), Eq NList (cons x t) (cons v u) -> G) => b x t (eq_refl (cons x t)))
+    l hn hc
+
+# copy_spec postcondition (Lean hQ).
+def S1CPost : MSt -> NList -> (MSt -> Prop) -> Prop := fun (st0 : MSt) (xs : NList) (Q : MSt -> Prop) =>
+  forall (st : MSt), Eq Nat (sregs st one) (add (sregs st0 one) (fsLen xs)) -> Eq Nat (sregs st fmNine) (add (sregs st0 fmNine) (fsLen xs)) ->
+    fmAt (smem st) (sregs st0 fmNine) xs -> S1MF (sregs st0 fmNine) (fsLen xs) (smem st0) st -> S1RF (sregs st0) st -> Q st
+def S1CD : MSt -> NList -> Prop := fun (st0 : MSt) (xs : NList) =>
+  Or (Le (add (sregs st0 fmNine) (fsLen xs)) (sregs st0 one)) (Le (add (sregs st0 one) (fsLen xs)) (sregs st0 fmNine))
+
+theorem s1_copy_exit (st0 : MSt) (xs : NList) (Q : MSt -> Prop) (hQ : S1CPost st0 xs Q) (n : Nat) (st : MSt)
+    (hi : S1CI (sregs st0 one) (sregs st0 fmNine) xs (smem st0) (sregs st0) n st) (z : Eq Nat (sregs st three) zero) : Q st :=
+  hi (Q st) (fun (pre : NList) (hp : Ex NList (fun (post : NList) => S1CT (sregs st0 one) (sregs st0 fmNine) xs (smem st0) (sregs st0) n st pre post)) =>
+  hp (Q st) (fun (post : NList) (ht : S1CT (sregs st0 one) (sregs st0 fmNine) xs (smem st0) (sregs st0) n st pre post) =>
+  ht (Q st) (fun (hx : Eq NList (kaApp pre post) xs) (hn : Eq Nat (fsLen post) n) (h1 : Eq Nat (sregs st one) (add (sregs st0 one) (fsLen pre)))
+      (h9 : Eq Nat (sregs st fmNine) (add (sregs st0 fmNine) (fsLen pre))) (h3 : Eq Nat (sregs st three) n) (ha : fmAt (smem st) (sregs st0 fmNine) pre)
+      (hm : S1MF (sregs st0 fmNine) (fsLen pre) (smem st0) st) (hR : S1RF (sregs st0) st) =>
+    s1_ncases post (Q st)
+      (fun (e : Eq NList post nil) =>
+        @eq_subst NList xs pre (fun (w : NList) => Eq Nat (sregs st one) (add (sregs st0 one) (fsLen w)) -> Eq Nat (sregs st fmNine) (add (sregs st0 fmNine) (fsLen w)) ->
+            fmAt (smem st) (sregs st0 fmNine) w -> S1MF (sregs st0 fmNine) (fsLen w) (smem st0) st -> S1RF (sregs st0) st -> Q st)
+          (@eq_symm NList pre xs (@eq_trans NList pre (kaApp pre nil) xs (@eq_symm NList (kaApp pre nil) pre (fs_app_nil pre))
+            (@eq_subst NList post nil (fun (w : NList) => Eq NList (kaApp pre w) xs) e hx)))
+          (hQ st) h1 h9 ha hm hR)
+      (fun (v : Nat) (t : NList) (e : Eq NList post (cons v t)) => nat_succ_ne_zero (fsLen t)
+        (@eq_trans Nat (succ (fsLen t)) n zero (@eq_subst NList post (cons v t) (fun (w : NList) => Eq Nat (fsLen w) n) e hn)
+          (@eq_trans Nat n (sregs st three) zero (@eq_symm Nat (sregs st three) n h3) z)) (Q st)))))
+
+theorem s1_copy_step (src dst : Nat) (xs : NList) (m0 R0 : Heap) (hsrc : fmAt m0 src xs) (hd : Or (Le (add dst (fsLen xs)) src) (Le (add src (fsLen xs)) dst))
+    (n : Nat) (st : MSt) (hi : S1CI src dst xs m0 R0 n st) (nz : Not (Eq Nat (sregs st three) zero)) : Runs s1CopyBody st (S1CI src dst xs m0 R0 (pred n)) :=
+  hi (Runs s1CopyBody st (S1CI src dst xs m0 R0 (pred n))) (fun (pre : NList) (hp : Ex NList (fun (post : NList) => S1CT src dst xs m0 R0 n st pre post)) =>
+  hp (Runs s1CopyBody st (S1CI src dst xs m0 R0 (pred n))) (fun (post : NList) (ht : S1CT src dst xs m0 R0 n st pre post) =>
+  ht (Runs s1CopyBody st (S1CI src dst xs m0 R0 (pred n))) (fun (hx : Eq NList (kaApp pre post) xs) (hn : Eq Nat (fsLen post) n) (h1 : Eq Nat (sregs st one) (add src (fsLen pre)))
+      (h9 : Eq Nat (sregs st fmNine) (add dst (fsLen pre))) (h3 : Eq Nat (sregs st three) n) (ha : fmAt (smem st) dst pre) (hm : S1MF dst (fsLen pre) m0 st) (hR : S1RF R0 st) =>
+    s1_ncases post (Runs s1CopyBody st (S1CI src dst xs m0 R0 (pred n)))
+      (fun (e : Eq NList post nil) => nz (@eq_trans Nat (sregs st three) n zero h3
+        (@eq_symm Nat zero n (@eq_subst NList post nil (fun (w : NList) => Eq Nat (fsLen w) n) e hn))) (Runs s1CopyBody st (S1CI src dst xs m0 R0 (pred n))))
+      (fun (v : Nat) (t : NList) (e : Eq NList post (cons v t)) =>
+        @runs_lf s1CopyBody st (S1CI src dst xs m0 R0 (pred n)) s1Yes
+          (s1_copy_core src dst xs m0 R0 hsrc hd n st pre v t
+            (@eq_subst NList post (cons v t) (fun (w : NList) => Eq NList (kaApp pre w) xs) e hx)
+            (@eq_subst NList post (cons v t) (fun (w : NList) => Eq Nat (fsLen w) n) e hn) h1 h9 h3 ha hm hR)))))
+
+theorem s1_copy_pos (src dst : Nat) (xs : NList) (m0 R0 : Heap) (n : Nat) (st : MSt) (hi : S1CI src dst xs m0 R0 n st) (nz : Not (Eq Nat (sregs st three) zero)) : Not (Eq Nat n zero) :=
+  fun (e : Eq Nat n zero) => hi Falsity (fun (pre : NList) (hp : Ex NList (fun (post : NList) => S1CT src dst xs m0 R0 n st pre post)) =>
+  hp Falsity (fun (post : NList) (ht : S1CT src dst xs m0 R0 n st pre post) =>
+  ht Falsity (fun (hx : Eq NList (kaApp pre post) xs) (hn : Eq Nat (fsLen post) n) (h1 : Eq Nat (sregs st one) (add src (fsLen pre)))
+      (h9 : Eq Nat (sregs st fmNine) (add dst (fsLen pre))) (h3 : Eq Nat (sregs st three) n) (ha : fmAt (smem st) dst pre) (hm : S1MF dst (fsLen pre) m0 st) (hR : S1RF R0 st) =>
+    nz (@eq_trans Nat (sregs st three) n zero h3 e))))
+
+# copy_spec (Lean), same statement.
+theorem s1_copy_spec (xs : NList) (st : MSt) (h : fmAt (smem st) (sregs st one) xs) (hc : Eq Nat (sregs st three) (fsLen xs))
+    (hd : S1CD st xs) (Q : MSt -> Prop) (hQ : S1CPost st xs Q) : Runs s1Copy st Q :=
+  runs_loop (S1CI (sregs st one) (sregs st fmNine) xs (smem st) (sregs st)) Q
+    (s1_copy_exit st xs Q hQ)
+    (s1_copy_step (sregs st one) (sregs st fmNine) xs (smem st) (sregs st) h hd)
+    (s1_copy_pos (sregs st one) (sregs st fmNine) xs (smem st) (sregs st))
+    (fsLen xs) st
+    (@s1_ci_mk (sregs st one) (sregs st fmNine) xs (smem st) (sregs st) (fsLen xs) st nil xs (eq_refl xs) (eq_refl (fsLen xs))
+      (eq_refl (sregs st one)) (eq_refl (sregs st fmNine)) hc truth
+      (fun (x : Nat) (o : Or (Lt x (sregs st fmNine)) (Le (sregs st fmNine) x)) => eq_refl (smem st x))
+      (fun (r : Nat) (n1 : Not (Eq Nat r one)) (n3 : Not (Eq Nat r three)) (n4 : Not (Eq Nat r four)) (n5 : Not (Eq Nat r five)) (n9 : Not (Eq Nat r fmNine)) => eq_refl (sregs st r)))
+
+# Instance: copy the 3-word buffer [5,6,7] at 0 to 10 with the sound interpreter.
+def s1ExCL : NList := cons five (cons six (cons fmNine nil))
+def s1ExCSt : MSt := mst (fun (r : Nat) => pick Nat (beq r three) three (pick Nat (beq r fmNine) s1R10 zero)) (s1ExLoad s1ExCL)
+def s1ExCMem : Nat -> Nat := fun (a : Nat) => oresRec (fun (o : ORes) => Nat) s1R20 (fun (t : MSt) (c : Cost) => smem t a) (exec s1R20 s1Copy s1ExCSt)
+theorem s1_ex_copy : fmAt s1ExCMem s1R10 s1ExCL := and_intro (eq_refl five) (and_intro (eq_refl six) (and_intro (eq_refl fmNine) truth))
