@@ -1,6 +1,12 @@
 # Port of Lean Low.cold/warm/ready/reachable/paired (FormLang/Backend/X64DispatchLow.lean).
 # Memory respect (MR) is preserved by loads and stores (walks only xupd), so the
-# concrete witness discharges dlE with no remaining hypotheses.
+# concrete witness can discharge dlE's MR conjunct with no hypotheses.
+# PROVED: mr_cold, mr_warm, mr_ready, walk_mr, ld_mr, st_mr, dp_hit (Hit intro).
+# OPEN: Lean filled/initialized/reachable/paired. Evaluating any field of dpWarm
+# (even xle KBASE (dlA dpWarm dq7)) exhausts the checker budget: nested loads
+# re-evaluate each xlate without sharing, and N results are not canonical
+# (modP/nmul/nextBase differ syntactically from literals), so staging by
+# eq_refl to literal states fails too.
 import X64DispatchLowRun
 import X86
 
@@ -92,3 +98,22 @@ theorem st_mr (ra rs : N) (t : XSt) (h : MR (mmem (xm t))) : MR (mmem (xm (xexec
       (fun (pa : N) => mkSC (wDc (wPsc (wTlb (wMmem (xm t) (xupd m pa (mreg (xm t) rs))) T) (fillPsc (xm t) (mreg (xm t) ra))) (dcAcc (xm t) (mreg (xm t) ra) pa))
         (cadd (cv one one zero (pick Nat (xle PT pa) one zero) zero w zero zero) (cd (dcMiss (xm t) (mreg (xm t) ra) pa)))) o)))) hm (fun (pa : N) => mr_xupd m pa (mreg (xm t) rs) hm) o)
     (xlate (xm t) (mreg (xm t) ra) yes) (xlate_mr (xm t) (mreg (xm t) ra) yes h)
+
+def dpIs : ON -> N -> Bit := fun (o : ON) (c : N) => onRec (fun (o : ON) => Bit) no (fun (f : N) => neq f c) o
+def dpRA6 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def dpReady : N -> N -> XSt := fun (rs pe : N) => xset (xexec1 (xst dR14 nz) (xset (xset dpWarm nz pe) dR14 dpRA6)) dq2 rs
+theorem mr_cold : MR (mmem (xm dpCold)) := mr_xupd (xupd (xupd (fun (a : N) => nz) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))))))))) (n1 (n1 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))) (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))))))))) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))) (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))
+  (mr_xupd (xupd (fun (a : N) => nz) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))))))))) (n1 (n1 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))) (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))))))))) (mr_xupd (fun (a : N) => nz) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))))))))) (n1 (n1 (n0 (n0 (n0 (n1 (n1 (n1 nz)))))))) (mr_const nz)))
+theorem mr_warm : MR (mmem (xm dpWarm)) := ld_mr nz LA10 (xexec1 (xld nz LA9) (xexec1 (xld nz LA8) dpCold)) (ld_mr nz LA9 (xexec1 (xld nz LA8) dpCold) (ld_mr nz LA8 dpCold mr_cold))
+theorem xset_mr (t : XSt) (q v : N) (h : MR (mmem (xm t))) : MR (mmem (xm (xset t q v))) := h
+theorem mr_ready (rs pe : N) : MR (mmem (xm (dpReady rs pe))) := xset_mr (xexec1 (xst dR14 nz) (xset (xset dpWarm nz pe) dR14 dpRA6)) dq2 rs
+  (st_mr dR14 nz (xset (xset dpWarm nz pe) dR14 dpRA6) (xset_mr (xset dpWarm nz pe) dR14 dpRA6 (xset_mr dpWarm nz pe mr_warm)))
+theorem dp_hit (m : XMSt) (a : N) (w : Bit) (e0 : Eq Bit (xle KBASE a) no) (e1 : Eq ON (look (tlb m) (pcid m) (vpn a)) (osn (ogetD (look (tlb m) (pcid m) (vpn a)) nz)))
+    (e2 : Eq Bit (orB (notB w) (dBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) yes) (e3 : Eq Bit (allowed m w (wBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (uBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (pkOf (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) yes)
+    (e4 : Holds (neq (nadd (fr (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (modP u12 a)) a)) : Hit m a w :=
+  @and_intro (Eq Bit (xle KBASE a) no) (Ex N (HitF m a w)) e0 (ex_intro (HitF m a w) (ogetD (look (tlb m) (pcid m) (vpn a)) nz)
+    (@and_intro (Eq ON (look (tlb m) (pcid m) (vpn a)) (osn (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) (And (Eq Bit (orB (notB w) (dBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) yes)
+      (And (Eq Bit (allowed m w (wBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (uBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (pkOf (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) yes) (NEq (nadd (fr (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (modP u12 a)) a))) e1
+      (@and_intro (Eq Bit (orB (notB w) (dBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) yes) (And (Eq Bit (allowed m w (wBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (uBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (pkOf (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) yes) (NEq (nadd (fr (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (modP u12 a)) a)) e2
+        (@and_intro (Eq Bit (allowed m w (wBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (uBit (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (pkOf (ogetD (look (tlb m) (pcid m) (vpn a)) nz))) yes) (NEq (nadd (fr (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (modP u12 a)) a) e3
+          (neq_sound (nadd (fr (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (modP u12 a)) a e4)))))
