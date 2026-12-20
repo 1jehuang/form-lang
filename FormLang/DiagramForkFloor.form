@@ -1,0 +1,204 @@
+import DiagramStem
+import DiagramExtent
+
+# The score's moving-axis test needs nonempty intervals. Retain the fixed
+# coordinate equalities as well, to recover the checker's line predicate.
+theorem dff_axes (s : dqsSegment) (P : Bit -> Bit -> Prop) (point : P yes yes)
+    (vertical : Holds (dqsSameX s) -> Same (dqsSameY s) no -> P yes no)
+    (horizontal : Holds (dqsSameY s) -> Same (dqsSameX s) no -> P no yes)
+    (diagonal : P no no) : P (dqsSameX s) (dqsSameY s) :=
+  dqs_split (fun (x y : Bit) => Same (dqsSameX s) x -> Same (dqsSameY s) y -> P x y)
+    (fun (hx : Holds (dqsSameX s)) (hy : Holds (dqsSameY s)) => point)
+    vertical
+    (fun (hx : Same (dqsSameX s) no) (hy : Holds (dqsSameY s)) => horizontal hy hx)
+    (fun (hx : Same (dqsSameX s) no) (hy : Same (dqsSameY s) no) => diagonal)
+    (dqsSameX s) (dqsSameY s) (eq_refl (dqsSameX s)) (eq_refl (dqsSameY s))
+
+theorem dff_along (k f : DPoint -> Nat) (s t : dcvLeg)
+    (ks : Holds (beq (k (dcvA s)) (k (dcvB s)))) (fs : Same (beq (f (dcvA s)) (f (dcvB s))) no)
+    (kt : Holds (beq (k (dcvA t)) (k (dcvB t)))) (ft : Same (beq (f (dcvA t)) (f (dcvB t))) no)
+    (hit : Holds (dqsCommon (k (dcvA s)) (f (dcvA s)) (f (dcvB s)) (k (dcvA t)) (f (dcvA t)) (f (dcvB t)))) :
+    dstAlong k f s t :=
+  have common : And (Eq Nat (k (dcvA s)) (k (dcvA t))) (dstExtent f s t) :=
+    dcv_forward (dqs_common_exact (k (dcvA s)) (f (dcvA s)) (f (dcvB s))
+      (k (dcvA t)) (f (dcvA t)) (f (dcvB t)) fs ft) hit;
+  have fixed : dstParallel k s t := and_intro (beq_sound (k (dcvA s)) (k (dcvB s)) ks)
+    (beq_sound (k (dcvA t)) (k (dcvB t)) kt);
+  and_intro (and_left common) (and_intro fixed (and_right common))
+
+theorem dff_overlap_shared (s t : dqsSegment) : Holds (dqsOverlap s t) -> dstShared s t :=
+  let P := fun (x y u v : Bit) => Holds (dqsOverlapAt s t x y u v) -> dstShared s t;
+  let miss := fun (h : Holds no) => holds_no h (dstShared s t);
+  dff_axes s (fun (x y : Bit) => P x y (dqsSameX t) (dqsSameY t)) miss
+    (fun (sx : Holds (dqsSameX s)) (sy : Same (dqsSameY s) no) => dff_axes t (P yes no) miss
+      (fun (tx : Holds (dqsSameX t)) (ty : Same (dqsSameY t) no) (h : Holds (dqsOverlapAt s t yes no yes no)) =>
+        @or_inr (dstAlong dY dX s t) (dstAlong dX dY s t) (dff_along dX dY s t sx sy tx ty h))
+      (fun (ty : Holds (dqsSameY t)) (tx : Same (dqsSameX t) no) => miss) miss)
+    (fun (sy : Holds (dqsSameY s)) (sx : Same (dqsSameX s) no) => dff_axes t (P no yes) miss
+      (fun (tx : Holds (dqsSameX t)) (ty : Same (dqsSameY t) no) => miss)
+      (fun (ty : Holds (dqsSameY t)) (tx : Same (dqsSameX t) no) (h : Holds (dqsOverlapAt s t no yes no yes)) =>
+        @or_inl (dstAlong dY dX s t) (dstAlong dX dY s t) (dff_along dY dX s t sy sx ty tx h)) miss)
+    miss
+
+# A run cannot be supplied by a constant coordinate, even if the other
+# leg extends either side of it. The common interval lies inside s.
+theorem dff_fixed (f : DPoint -> Nat) (s t : dcvLeg) (e : Eq Nat (f (dcvA s)) (f (dcvB s)))
+    (h : dstRun f s t) : Falsity :=
+  let a := f (dcvA s);
+  let lo := natMax (dstLow f s) (dstLow f t);
+  let hi := nmin (dstHigh f s) (dstHigh f t);
+  have flat : Le (dstHigh f s) (dstLow f s) := e (fun (b : Nat) => Le (natMax a b) (nmin a b))
+    (max_le a a (nmin a a) (le_min a a a (le_refl a) (le_refl a)) (le_min a a a (le_refl a) (le_refl a)));
+  not_lt_le lo hi (lt_le (succ lo) hi h)
+    (le_trans hi (dstHigh f s) lo (nmin_le_l (dstHigh f s) (dstHigh f t))
+      (le_trans (dstHigh f s) (dstLow f s) lo flat (le_max_l (dstLow f s) (dstLow f t)))) Falsity
+
+theorem dff_run_units (f : DPoint -> Nat) (s t : dcvLeg) (h : dstRun f s t) :
+    Le two (dCommonUnits (f (dcvA s)) (f (dcvB s)) (f (dcvA t)) (f (dcvB t))) :=
+  let lo := natMax (dstLow f s) (dstLow f t);
+  let hi := nmin (dstHigh f s) (dstHigh f t);
+  add_le_cancel_r two (natSub hi lo) lo
+    (add_comm lo two (fun (n : Nat) => Le n (add (natSub hi lo) lo))
+      (le_trans (add lo two) hi (add (natSub hi lo) lo) h (le_sub_add hi lo)))
+
+theorem dff_constant (k f : DPoint -> Nat) (s t : dcvLeg) (h : dstAlong k f s t) :
+    Eq Nat (k (dcvA s)) (k (dcvB s)) :=
+  have parts : And (dstParallel k s t) (dstExtent f s t) :=
+    @and_right (Eq Nat (k (dcvA s)) (k (dcvA t))) (And (dstParallel k s t) (dstExtent f s t)) h;
+  @and_left (Eq Nat (k (dcvA s)) (k (dcvB s))) (Eq Nat (k (dcvA t)) (k (dcvB t))) (and_left parts)
+
+# The axis chosen by dSharedExtent must be the one providing the run.
+theorem dff_room_units (s t : dqsSegment) (shared : dstShared s t) (room : dstRoom s t) :
+    Le two (pick Nat (dqsSameX s) (dCommonUnits (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t))
+      (dCommonUnits (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t))) :=
+  let dx := dCommonUnits (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t);
+  let dy := dCommonUnits (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t);
+  let P := fun (x : Bit) => Le two (pick Nat x dy dx);
+  room (P (dqsSameX s))
+    (fun (run : dstRun dX s t) => bitInd (fun (x : Bit) => Same (dqsSameX s) x -> P x)
+      (fun (x : Holds (dqsSameX s)) => dff_fixed dX s t (beq_sound (dqsX0 s) (dqsX1 s) x) run (P yes))
+      (fun (x : Same (dqsSameX s) no) => dff_run_units dX s t run) (dqsSameX s) (eq_refl (dqsSameX s)))
+    (fun (run : dstRun dY s t) =>
+      have x : Eq Nat (dqsX0 s) (dqsX1 s) := shared (Eq Nat (dqsX0 s) (dqsX1 s))
+        (fun (h : dstAlong dY dX s t) => dff_fixed dY s t (dff_constant dY dX s t h) run
+          (Eq Nat (dqsX0 s) (dqsX1 s)))
+        (dff_constant dX dY s t);
+      @eq_symm Bit (dqsSameX s) yes (beq_complete (dqsX0 s) (dqsX1 s) x) P (dff_run_units dY s t run))
+
+theorem dff_segment (s t : dqsSegment) (clear : dstShared s t -> dstRoom s t) :
+    Le (add (dqsIndicator (dqsOverlap s t)) (dqsIndicator (dqsOverlap s t))) (dSharedExtent s t) :=
+  let dx := dCommonUnits (dqsX0 s) (dqsX1 s) (dqsX0 t) (dqsX1 t);
+  let dy := dCommonUnits (dqsY0 s) (dqsY1 s) (dqsY0 t) (dqsY1 t);
+  bitInd (fun (b : Bit) => Same (dqsOverlap s t) b ->
+      Le (add (dqsIndicator b) (dqsIndicator b)) (pick Nat b (pick Nat (dqsSameX s) dy dx) zero))
+    (fun (h : Holds (dqsOverlap s t)) =>
+      have shared : dstShared s t := dff_overlap_shared s t h;
+      dff_room_units s t shared (clear shared))
+    (fun (h : Same (dqsOverlap s t) no) => le_refl zero) (dqsOverlap s t) (eq_refl (dqsOverlap s t))
+
+# Sliding windows and a zip with the one-point tail agree as lists, even
+# when a path is empty, a singleton, or contains repeated points.
+theorem dff_adjacent (A : Type) : forall (xs : List A),
+    Eq (List (Prod A A)) (dqsAdjacent A xs) (dcvZip A A xs (tailL A xs)) :=
+  let T := Prod A A;
+  let P := fun (xs : List A) => Eq (List T) (dqsAdjacent A xs) (dcvZip A A xs (tailL A xs));
+  lind A P (eq_refl (nilL T)) (fun (x : A) =>
+    lind A (fun (xs : List A) => P xs -> P (consL A x xs))
+      (fun (h : P (nilL A)) => h)
+      (fun (y : A) (ys : List A) (ih : P ys -> P (consL A x ys)) (h : P (consL A y ys)) =>
+        @eq_congr (List T) (List T) (dqsAdjacent A (consL A y ys)) (dcvZip A A (consL A y ys) ys)
+          (consL T (pair A A x y)) h))
+
+theorem dff_raw (w : DWire) (s : dqsSegment) (m : Mem dqsSegment s (dqsRaw w)) :
+    dcvMatch DPoint DPoint (dPath w) (tailL DPoint (dPath w)) s :=
+  dcv_forward (dcv_zip_mem DPoint DPoint (dPath w) (tailL DPoint (dPath w)) s)
+    (dff_adjacent DPoint (dPath w) (Mem dqsSegment s) m)
+
+# Every pair in the score's triangle has distinct ordered positions. The
+# two wires need not be distinct values. Split off exactly the first row.
+theorem dff_triangle (P : DWire -> DWire -> Prop) : forall (ws : List DWire),
+    dcvOrdered DWire P ws -> dcvEach (Prod DWire DWire)
+      (fun (ab : Prod DWire DWire) => P (fst DWire DWire ab) (snd DWire DWire ab)) (dqsTriangle ws) :=
+  let T := Prod DWire DWire;
+  let R := fun (ab : T) => P (fst DWire DWire ab) (snd DWire DWire ab);
+  let Q := fun (ws : List DWire) => dcvOrdered DWire P ws -> dcvEach T R (dqsTriangle ws);
+  lind DWire Q
+    (fun (h : dcvOrdered DWire P (nilL DWire)) (ab : T) => mem_nil T ab (R ab))
+    (fun (a : DWire) (ws : List DWire) (ih : Q ws) (h : dcvOrdered DWire P (consL DWire a ws))
+        (ab : T) (m : Mem T ab (dqsTriangle (consL DWire a ws))) =>
+      let row := pair DWire DWire a;
+      have parts : And (dcvEach DWire (P a) ws) (dcvOrdered DWire P ws) :=
+        dcv_backward (dcv_ordered_cons DWire P a ws) h;
+      dcv_forward (mem_append T ab (dqsTriangle ws) (map DWire T row ws)) m (R ab)
+        (fun (r : Mem T ab (map DWire T row ws)) => dcv_forward (mem_map DWire T row ab ws) r (R ab)
+          (fun (b : DWire) (k : And (Mem DWire b ws) (Eq T (row b) ab)) =>
+            and_right k R (and_left parts b (and_left k))))
+        (ih (and_right parts) ab))
+
+# Membership supplies the local premise only. Induction over the unaltered
+# list charges every occurrence, with the same multiplicity in both sums.
+theorem dff_sum (A : Type) (f g : A -> Nat) : forall (xs : List A),
+    dcvEach A (fun (x : A) => Le (add (f x) (f x)) (g x)) xs ->
+    Le (add (dqsSum A f xs) (dqsSum A f xs)) (dqsSum A g xs) :=
+  let P := fun (x : A) => Le (add (f x) (f x)) (g x);
+  let Q := fun (xs : List A) => dcvEach A P xs -> Le (add (dqsSum A f xs) (dqsSum A f xs)) (dqsSum A g xs);
+  lind A Q (fun (h : dcvEach A P (nilL A)) => le_refl zero)
+    (fun (x : A) (xs : List A) (ih : Q xs) (h : dcvEach A P (consL A x xs)) =>
+      let n := dqsSum A f xs;
+      let u := dqsSum A g xs;
+      add_swap4 n n (f x) (f x) (fun (z : Nat) => Le z (add u (g x)))
+        (add_le_add (add n n) u (add (f x) (f x)) (g x)
+          (ih (fun (y : A) (m : Mem A y xs) => h y (mem_tail A y x xs m))) (h x (mem_head A x xs))))
+
+theorem dff_product (a b : DWire) (h : dstWires a b) :
+    Le (add (dqsProductCount dqsOverlap a b) (dqsProductCount dqsOverlap a b))
+      (dqsSum dqsSegment (fun (s : dqsSegment) => dqsSum dqsSegment (dSharedExtent s) (dqsRaw b)) (dqsRaw a)) :=
+  dff_sum dqsSegment (fun (s : dqsSegment) => dqsCount dqsSegment (dqsOverlap s) (dqsRaw b))
+    (fun (s : dqsSegment) => dqsSum dqsSegment (dSharedExtent s) (dqsRaw b)) (dqsRaw a)
+    (fun (s : dqsSegment) (ms : Mem dqsSegment s (dqsRaw a)) =>
+      dff_sum dqsSegment (fun (t : dqsSegment) => dqsIndicator (dqsOverlap s t)) (dSharedExtent s) (dqsRaw b)
+        (fun (t : dqsSegment) (mt : Mem dqsSegment t (dqsRaw b)) => dff_segment s t
+          (fun (shared : dstShared s t) => @and_right (dstIncident (dPath a) (dPath b) s t) (dstRoom s t)
+            (h s (dff_raw a s ms) t (dff_raw b t mt) shared))))
+
+# Unlike d_extent_floor, the doubled bound needs stem clearance. It does
+# not require valid, simple or generated paths.
+theorem d_stem_extent_floor (p : DPlan) (h : DStemsClear p) :
+    Le (add (dqsWireCount dqsOverlap (dWires p)) (dqsWireCount dqsOverlap (dWires p))) (dSharedUnits p) :=
+  let T := Prod DWire DWire;
+  let units := fun (b : DWire) (s : dqsSegment) => dqsSum dqsSegment (dSharedExtent s) (dqsRaw b);
+  dff_sum T (fun (ab : T) => dqsProductCount dqsOverlap (fst DWire DWire ab) (snd DWire DWire ab))
+    (fun (ab : T) => dqsSum dqsSegment (units (snd DWire DWire ab)) (dqsRaw (fst DWire DWire ab)))
+    (dqsTriangle (dWires p)) (fun (ab : T) (m : Mem T ab (dqsTriangle (dWires p))) =>
+      dff_product (fst DWire DWire ab) (snd DWire DWire ab) (dff_triangle dstWires (dWires p) h ab m))
+
+# Three equal elbows give three wire pairs. Each shares both a horizontal
+# start and a decreasing vertical end. These test stem clearance, not DValid.
+def dffTriple (x y : Nat) : DPlan :=
+  let w := dqsVia (dPoint zero y) (dqsLine (dPoint x y) (dPoint x zero));
+  dPlan six five (nilL DRect) (consL DWire w (dqsTwo w w))
+def dffInk (p : DPlan) : dqsCounter := dqsBoth (dqsWireCount dqsOverlap (dWires p)) (dSharedUnits p)
+
+theorem dff_tight_clear : DStemsClear (dffTriple two two) :=
+  dcv_forward (d_stems_clear_iff (dffTriple two two)) holds_yes
+theorem dff_tight_count : Eq dqsCounter (dffInk (dffTriple two two)) (dqsBoth six dn12) := by rfl
+
+# Incidence alone would admit six one-unit shares, violating the bound.
+theorem dff_thin_count : Eq dqsCounter (dffInk (dffTriple one one)) (dqsBoth six six) := by rfl
+theorem dff_thin_invalid : Not (DStemsClear (dffTriple one one)) :=
+  fun (h : DStemsClear (dffTriple one one)) => holds_no (d_stem_extent_floor (dffTriple one one) h)
+
+# Conversely, lengthening the vertical legs can mask the short starts in
+# the total. The same score coordinates as the tight case do not suffice.
+theorem dff_masked_count : Eq dqsCounter (dffInk (dffTriple one three)) (dqsBoth six dn12) := by rfl
+theorem dff_masked_rejected : Same (dStemsClear (dffTriple one three)) no := eq_refl no
+
+# Revisit the same leg after a loop. This is not a simple path, but both
+# occurrences are incident and the score must charge both of them.
+def dffRepeat : DPlan :=
+  let b := dPoint two zero;
+  let edge := dqsLine dOrigin b;
+  let twice := dqsVia dOrigin (dqsVia b (dqsVia (dPoint two two) (dqsVia (dPoint zero two) edge)));
+  dPlan six five (nilL DRect) (dqsTwo edge twice)
+theorem dff_repeat_clear : DStemsClear dffRepeat := dcv_forward (d_stems_clear_iff dffRepeat) holds_yes
+theorem dff_repeat_count : Eq dqsCounter (dffInk dffRepeat) (dqsBoth two four) := by rfl

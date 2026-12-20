@@ -1,0 +1,86 @@
+import DiagramFloor
+import DiagramExtent
+
+# A graph-only certificate is a start vertex and a list of intermediate
+# vertices. Check the closing arc as well. No loop, plain line or two-head
+# link can stand in for a strictly directed arc.
+def dcyLink (i j : Nat) (e : DEdge) : Bit :=
+  andB (dDirected e) (andB (beq (dSource e) i) (beq (dTarget e) j))
+def dcyArc (g : DGraph) (i j : Nat) : Bit := any DEdge (dcyLink i j) (dEdges g)
+def dcyWalk (g : DGraph) (dest : Nat) : List Nat -> Nat -> Bit :=
+  lrec Nat (fun (via : List Nat) => Nat -> Bit) (fun (i : Nat) => dcyArc g i dest)
+    (fun (j : Nat) (via : List Nat) (tail : Nat -> Bit) (i : Nat) =>
+      andB (leb (succ j) (dwvN g)) (andB (dcyArc g i j) (tail j)))
+def dCycle (g : DGraph) (i : Nat) (via : List Nat) : Bit := dcyWalk g i via i
+
+theorem dcy_arc (g : DGraph) (i j : Nat) (arc : Holds (dcyArc g i j)) : DGapRule g one i j one :=
+  let test := dcyLink i j;
+  let R := DGapRule g one i j one;
+  dcv_forward (any_true DEdge test (dEdges g)) arc R
+    (fun (e : DEdge) (h : And (Mem DEdge e (dEdges g)) (Holds (test e))) =>
+      let a := dSource e;
+      let b := dTarget e;
+      and_split (dDirected e) (andB (beq a i) (beq b j)) (and_right h) R
+        (fun (go : Holds (dDirected e)) (hit : Holds (andB (beq a i) (beq b j))) =>
+          have bound : DGapRule g one a b one :=
+            fun (p : DPlan) (ok : DValid g p) (all : AllP DEdge (dAdvance g p one) (dEdges g)) =>
+              dfl_progress g p one e go (all e (and_left h));
+          beq_sound a i (land_l (beq a i) (beq b j) hit) (fun (x : Nat) => DGapRule g one x j one)
+            (beq_sound b j (land_r (beq a i) (beq b j) hit) (fun (x : Nat) => DGapRule g one a x one) bound)))
+
+theorem dcy_mono (d : DDir) (a b : DRect) (m n : Nat) (small : Le m n)
+    (h : Holds (dProgress d n a b)) : Holds (dProgress d m a b) :=
+  let x := dTrailing d a b;
+  le_trans (add x m) (add x n) (dLeading d a b) (add_le_add_l m n x small) h
+
+theorem dcy_chain (g : DGraph) (i j k : Nat) (within : Lt j (dwvN g))
+    (a : DGapRule g one i j one) (b : DGapRule g one j k one) : DGapRule g one i k one :=
+  dwv_get_exists DNode (dNodes g) j within (DGapRule g one i k one)
+    (fun (v : DNode) (at : dcvGet DNode (dNodes g) j v) =>
+      let partial := add one (dSpanExtent (dDirection g) v);
+      fun (p : DPlan) (ok : DValid g p) (all : AllP DEdge (dAdvance g p one) (dEdges g)) =>
+        dcy_mono (dDirection g) (dBoxAt p i) (dBoxAt p k) one (add partial one) (le_add_l partial one)
+          (d_chain_gap g one i j k one one v at a b p ok all))
+
+theorem dcy_walk (g : DGraph) (k : Nat) : forall (via : List Nat) (i : Nat),
+    Holds (dcyWalk g k via i) -> DGapRule g one i k one :=
+  let P := fun (vs : List Nat) => forall (i : Nat), Holds (dcyWalk g k vs i) -> DGapRule g one i k one;
+  lind Nat P (fun (i : Nat) => dcy_arc g i k)
+    (fun (j : Nat) (vs : List Nat) (ih : P vs) (i : Nat) (h : Holds (dcyWalk g k (dPut j vs) i)) =>
+      let tail := dcyWalk g k vs j;
+      let R := DGapRule g one i k one;
+      and_split (leb (succ j) (dwvN g)) (andB (dcyArc g i j) tail) h R
+        (fun (at : Lt j (dwvN g)) (pair : Holds (andB (dcyArc g i j) tail)) =>
+          dcy_chain g i j k at (dcy_arc g i j (land_l (dcyArc g i j) tail pair))
+            (ih j (land_r (dcyArc g i j) tail pair))))
+
+theorem d_cycle (g : DGraph) (i : Nat) (via : List Nat) (h : Holds (dCycle g i via)) :
+    forall (p : DPlan), DValid g p -> Le one (dAgainst g p) :=
+  d_cycle_against g i one (dcy_walk g i via i h) holds_yes
+
+# A fault at the strict-flow threshold remains a fault at any greater
+# spacing. The converse is false even on a forward one-edge graph.
+theorem dcy_faults : forall (a b : Bit), (Holds b -> Holds a) ->
+    Le (dqsIndicator (notB a)) (dqsIndicator (notB b)) :=
+  let P := fun (a b : Bit) => (Holds b -> Holds a) -> Le (dqsIndicator (notB a)) (dqsIndicator (notB b));
+  bitInd (fun (a : Bit) => forall (b : Bit), P a b)
+    (fun (b : Bit) (pass : Holds b -> Holds yes) => le_zero (dqsIndicator (notB b)))
+    (bitInd (P no) (fun (bad : Holds yes -> Holds no) => holds_no (bad holds_yes) (Le one zero))
+      (fun (pass : Holds no -> Holds no) => le_refl one))
+
+theorem d_flow_spacing (g : DGraph) (p : DPlan) : Le (dAgainst g p) (dShort g p) :=
+  let cost := fun (k : Nat) (e : DEdge) => dqsIndicator (notB (dAdvance g p k e));
+  dqs_sum_mono DEdge (cost one) (cost dFlowGap) (fun (e : DEdge) =>
+    let a := dBoxAt p (dSource e);
+    let b := dBoxAt p (dTarget e);
+    let R := Holds (dAdvance g p one e);
+    let ok := notB (dDirected e);
+    dcy_faults (dAdvance g p one e) (dAdvance g p dFlowGap e)
+      (fun (h : Holds (dAdvance g p dFlowGap e)) =>
+        or_split ok (dProgress (dDirection g) dFlowGap a b) h R
+          (fun (q : Holds ok) => @eq_symm Bit ok yes q
+            (fun (x : Bit) => Holds (orB x (dProgress (dDirection g) one a b))) holds_yes)
+          (fun (q : Holds (dProgress (dDirection g) dFlowGap a b)) =>
+            let go := dProgress (dDirection g) one a b;
+            have fwd : Holds go := dcy_mono (dDirection g) a b one dFlowGap holds_yes q;
+            bitInd (fun (x : Bit) => Holds (orB x go)) holds_yes fwd ok))) (dEdges g)

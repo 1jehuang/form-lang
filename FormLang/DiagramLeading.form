@@ -1,0 +1,65 @@
+import DiagramCycle
+import DiagramPressure
+import DiagramForkFloor
+
+# Six independent coordinate minima. In particular, the first FOUR
+# coordinates are optimal together, not merely among ranked layouts.
+# No bound here on turns, total length or the sum of canvas dimensions.
+def dldRuns (p : DPlan) : Nat := dqsWireCount dqsOverlap (dWires p)
+def dldCrossings (p : DPlan) : Nat := dqsWireCount dqsCross (dWires p)
+def DComponentFloor (g : DGraph) (flow runs ink crossings spacing frame : Nat) : Prop :=
+  forall (q : DPlan), DLegible g q ->
+    And (Le flow (dAgainst g q)) (And (Le runs (dldRuns q)) (And (Le ink (dSharedUnits q))
+      (And (Le crossings (dldCrossings q)) (And (Le spacing (dShort g q)) (Le frame (dUnpadded q))))))
+def DLeadingOptimal (g : DGraph) (p : DPlan) : Prop :=
+  And (DLegible g p) (DComponentFloor g (dAgainst g p) (dldRuns p) (dSharedUnits p)
+    (dldCrossings p) (dShort g p) (dUnpadded p))
+def DRunFloor (g : DGraph) (runs : Nat) : Prop := forall (q : DPlan), DLegible g q -> Le runs (dldRuns q)
+
+theorem d_component_floor (g : DGraph) (i : Nat) (via : List Nat) (n : Nat)
+    (cyclic : Holds (dCycle g i via)) (pressure : DRunFloor g n) :
+    DComponentFloor g one n (add n n) zero one zero :=
+  fun (q : DPlan) (ok : DLegible g q) =>
+    have flow : Le one (dAgainst g q) := d_cycle g i via cyclic q (@and_left (DValid g q) (DReadable g q) ok);
+    have space : Le one (dShort g q) := le_trans one (dAgainst g q) (dShort g q) flow (d_flow_spacing g q);
+    let k := dldRuns q;
+    have runs : Le n k := pressure q ok;
+    have ink : Le (add n n) (dSharedUnits q) := le_trans (add n n) (add k k) (dSharedUnits q)
+      (add_le_add n k n k runs runs) (d_stem_extent_floor q (and_right (d_legible_ports g q ok)));
+    and_intro flow (and_intro runs (and_intro ink
+      (and_intro (le_zero (dldCrossings q)) (and_intro space (le_zero (dUnpadded q))))))
+
+# Transport precisely the constrained entries of the measured vector.
+# All three other costs remain arbitrary, including turns before spacing.
+def dldReport (n bends length size : Nat) : DText :=
+  dPut one (dPut n (dPut (add n n) (dPut zero (dPut bends
+    (dPut one (dPut length (dPut zero (dPut size dEmpty))))))))
+theorem d_leading_hit (g : DGraph) (p : DPlan) (n bends length size : Nat) (ok : DLegible g p)
+    (floor : DComponentFloor g one n (add n n) zero one zero)
+    (hit : Eq DText (dObjective g p) (dldReport n bends length size)) : DLeadingOptimal g p :=
+  let F := fun (xs : DText) =>
+    let cost := dGet Nat zero xs;
+    DComponentFloor g (cost zero) (cost one) (cost two) (cost three) (cost five) (cost seven);
+  @and_intro (DLegible g p) (F (dObjective g p)) ok
+    (@eq_symm DText (dObjective g p) (dldReport n bends length size) hit F floor)
+
+# Explicit comparison of equal-length prefixes (not a short list against
+# a full list, where a missing coordinate could give a spurious win).
+def dLeadingCost (g : DGraph) (p : DPlan) : DText :=
+  dPut (dAgainst g p) (dPut (dldRuns p) (dPut (dSharedUnits p) (dPut (dldCrossings p) dEmpty)))
+
+theorem dld_step {P : Prop} (a b : Nat) (h : Le a b) (k : P) : dlxHead a b P :=
+  @and_intro (Le a b) (Eq Nat a b -> P) h (fun (e : Eq Nat a b) => k)
+
+theorem d_leading_lex (g : DGraph) (p : DPlan) (best : DLeadingOptimal g p)
+    (q : DPlan) (ok : DLegible g q) : DNoWorse (dLeadingCost g p) (dLeadingCost g q) :=
+  let F := DComponentFloor g (dAgainst g p) (dldRuns p) (dSharedUnits p) (dldCrossings p)
+    (dShort g p) (dUnpadded p);
+  have h : And (Le (dAgainst g p) (dAgainst g q)) (And (Le (dldRuns p) (dldRuns q))
+      (And (Le (dSharedUnits p) (dSharedUnits q)) (And (Le (dldCrossings p) (dldCrossings q))
+        (And (Le (dShort g p) (dShort g q)) (Le (dUnpadded p) (dUnpadded q)))))) :=
+    @and_right (DLegible g p) F best q ok;
+  dld_step (dAgainst g p) (dAgainst g q) (and_left h)
+    (dld_step (dldRuns p) (dldRuns q) (and_left (and_right h))
+    (dld_step (dSharedUnits p) (dSharedUnits q) (and_left (and_right (and_right h)))
+      (dld_step (dldCrossings p) (dldCrossings q) (and_left (and_right (and_right (and_right h)))) truth)))

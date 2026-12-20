@@ -1,0 +1,66 @@
+import DiagramSamples
+import DiagramLeading
+
+# Use the two measured reports, not a fresh run of the search, and the
+# actual solution painted by the byte filter. In particular, these are
+# nonvacuous: each conclusion includes successful parsing and emission.
+def DLeadingPicture (src : DText) (g : DGraph) : Prop :=
+  And (DReads src g) (And (DLeadingOptimal g (dPlanFor g))
+    (And (Eq (Option DText) (filterMain src) (some DText (dPaint g)))
+      (DCheckedOutput src (dPaint g))))
+def DLeadingResult (src : DText) : Prop := Ex DGraph (DLeadingPicture src)
+
+theorem d_leading_any (src : DText) (h : DLeadingResult src) (g : DGraph) (r : DReads src g) :
+    DLeadingPicture src g :=
+  h (DLeadingPicture src g) (fun (a : DGraph) (ok : DLeadingPicture src a) =>
+    let out := And (Eq (Option DText) (filterMain src) (some DText (dPaint a))) (DCheckedOutput src (dPaint a));
+    have s : DReads src a := @and_left (DReads src a) (And (DLeadingOptimal a (dPlanFor a)) out) ok;
+    d_reads_unique src a g s r (DLeadingPicture src) ok)
+
+# A graph-only fact about the actual parsed input. Neither the generator
+# nor a separately specified sample graph occurs in the test.
+def dlsTest (test : DGraph -> Bit) : Option DGraph -> Bit :=
+  optionRec DGraph (fun (v : Option DGraph) => Bit) no test
+theorem dls_read (src : DText) (test : DGraph -> Bit) (h : Holds (dlsTest test (dParse src)))
+    (g : DGraph) (r : DReads src g) : Holds (test g) :=
+  mpr (Eq (Option DGraph) (dParse src) (some DGraph g)) (DReads src g) (d_parse_iff src g) r
+    (fun (o : Option DGraph) => Holds (dlsTest test o)) h
+
+theorem dls_result (src : DText) (count n bends length size : Nat) (i : Nat) (via : List Nat)
+    (cyclic : Holds (dlsTest (fun (g : DGraph) => dCycle g i via) (dParse src)))
+    (runs : forall (g : DGraph), DReads src g -> DRunFloor g n)
+    (score : DSample src (dPut count (dldReport n bends length size))) : DLeadingResult src :=
+  let cost := dldReport n bends length size;
+  let report := dPut count cost;
+  let W := fun (g : DGraph) => DWinner g (dPlanFor g);
+  let V := fun (g : DGraph) => dPut (dOrderingCount (dLayers g)) (dObjective g (dPlanFor g));
+  let C := fun (g : DGraph) => DCheckedOutput src (dPaint g);
+  let R := DLeadingResult src;
+  score R (fun (g : DGraph) (h : And (DReads src g) (And (W g) (And (Eq DText (V g) report) (C g)))) =>
+    h R (fun (r : DReads src g) (t : And (W g) (And (Eq DText (V g) report) (C g))) =>
+      let p := dPlanFor g;
+      have win : DOptimal g p := @and_left (DOptimal g p) (DFirst g p) (and_left t);
+      have ok : DLegible g p := @and_right (DAlternative g p) (DLegible g p)
+        (@and_left (DAdmissible g p) (DBest g p) win);
+      have hit : Eq DText (dObjective g p) cost := @eq_congr DText DText (V g) report
+        (tailL Nat) (and_left (and_right t));
+      have cycle : Holds (dCycle g i via) := dls_read src (fun (a : DGraph) => dCycle a i via) cyclic g r;
+      have best : DLeadingOptimal g p := d_leading_hit g p n bends length size ok
+        (d_component_floor g i via n cycle (runs g r)) hit;
+      @ex_intro DGraph (DLeadingPicture src) g
+        (and_intro r (and_intro best (and_intro (d_read_success src g r) (and_right (and_right t)))))))
+
+# Retry: Ready? -> Retry -> Ready?. Build: Build -> Lint -> All pass?
+# -> Fix -> Build. Three incoming and two outgoing edge occurrences put
+# pressure on the four cardinal ports of All pass?, starting at index 3.
+theorem d_retry_leading : DLeadingResult dRetryInput :=
+  dls_result dRetryInput two zero five (add dn100 dn88) (add dn100 dn108) one (dPut two dEmpty) holds_yes
+    (fun (g : DGraph) (r : DReads dRetryInput g) (q : DPlan) (ok : DLegible g q) => le_zero (dldRuns q))
+    d_retry_score
+
+theorem d_build_leading : DLeadingResult dBuildInput :=
+  dls_result dBuildInput dn12 one dn11 (add dBuildSize dBuildSize) dBuildSize zero
+    (dPut one (dPut four (dPut five dEmpty))) holds_yes
+    (fun (g : DGraph) (r : DReads dBuildInput g) (q : DPlan) => d_pressure g q four three
+      (dls_read dBuildInput (fun (a : DGraph) => dPressure a four three) holds_yes g r))
+    d_build_score
