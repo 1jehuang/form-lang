@@ -35,23 +35,25 @@ def rpDecl (args : BL) : BL := blApp (rpSeg (blApp args (bl1 (n0 (n0 (n1 (n0 (n0
 def rpAtom (i : Param) (n : Nat) : BL := pick BL (isZero n) (bl1 (nad (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (ofN (rmPIdx i)))) (blcons (nad (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (ofN (rmPIdx i))) (bl2 (nad (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (ofN n)) (n1 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))
 
 # Memory helpers.
-def rpWords (t : RbT) (a : N) (n : Nat) : BL := natRec (fun (k : Nat) => N -> BL) (fun (x : N) => blnil) (fun (k : Nat) (r : N -> BL) (x : N) => blcons (rbGetF x t) (r (nad x tbOne))) n a
-# Force a memory before the next step, so long store chains never build a
-# deep thunk (rbout has strict fields).
-def rbSeq (A : Type) (s : RbT) (k : RbT -> A) : A := rboRec (fun (y : RbOut) => A) (fun (t : RbT) (o : BOpt) => k t) (rbout s bnone)
-def rpFillW (t : RbT) (a v : N) (n : Nat) : RbT := natRec (fun (k : Nat) => N -> RbT -> RbT) (fun (x : N) (s : RbT) => s) (fun (k : Nat) (r : N -> RbT -> RbT) (x : N) (s : RbT) => rbSeq RbT (rbSetF x s v) (fun (s2 : RbT) => r (nad x tbOne) s2)) n a t
-def rpEmit (wire : BL) (t : RbT) (fields : BL) : BLL :=
-  bllcons wire (bllcons fields (bllcons (rpWords t rpK (succ four)) (bllcons (rpWords t rpS (add (val (nsb (rbGetF C_N t) B_N)) (val (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))))))) bllnil)))
+# Force an address before the next step (no chain of nested nad thunks).
+def nSeq (A : Type) (x : N) (k : N -> A) : A := nRec (fun (y : N) => A) (k x) (fun (m : N) (r : A) => k x) (fun (m : N) (r : A) => k x) x
+def rpWords (t : RbM) (a : N) (n : Nat) : BL := natRec (fun (k : Nat) => N -> BL) (fun (x : N) => blnil) (fun (k : Nat) (r : N -> BL) (x : N) => blcons (rbGetM x t) (nSeq BL (nad x tbOne) r)) n a
+# Force a memory before the next step by casing on the tree itself (a case
+# on a literal rbout would be iota-reduced away by the checker).
+def rbSeq (A : Type) (s : RbM) (k : RbM -> A) : A := rbmRec (fun (y : RbM) => A) (fun (l h : RbT) => rbtRec (fun (y : RbT) => A) (fun (d : N) => rbtRec (fun (y : RbT) => A) (fun (e : N) => k s) (fun (e : N) (p q : RbT) (x y : A) => k s) h) (fun (d : N) (p q : RbT) (x y : A) => rbtRec (fun (y : RbT) => A) (fun (e : N) => k s) (fun (e : N) (p2 q2 : RbT) (x2 y2 : A) => k s) h) l) s
+def rpFillW (t : RbM) (a v : N) (n : Nat) : RbM := natRec (fun (k : Nat) => N -> RbM -> RbM) (fun (x : N) (s : RbM) => s) (fun (k : Nat) (r : N -> RbM -> RbM) (x : N) (s : RbM) => rbSeq RbM (rbSetM x s v) (fun (s2 : RbM) => nSeq RbM (nad x tbOne) (fun (y : N) => r y s2))) n a t
+def rpEmit (wire : BL) (t : RbM) (fields : BL) : BLL :=
+  bllcons wire (bllcons fields (bllcons (rpWords t rpK (succ four)) (bllcons (rpWords t rpS (add (val (nsb (rbGetM C_N t) B_N)) (val (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))))))) bllnil)))
 
 # Ops at the production layout.
-def rpPar (t : RbT) (i : Param) (f : Nat) : RbOut := rbParameter T_N C_N B_N L_N rpK k213 t i f
-def rpSuc (t : RbT) (p : N) (f : Nat) : RbOut := rbSuccessor T_N C_N B_N L_N k213 t p f
-def rpExe (t : RbT) (f : Nat) : RbOut := rbExecute T_N C_N B_N L_N k213 t f
+def rpPar (t : RbM) (i : Param) (f : Nat) : RbOut := rbParameter T_N C_N B_N L_N rpK k213 t i f
+def rpSuc (t : RbM) (p : N) (f : Nat) : RbOut := rbSuccessor T_N C_N B_N L_N k213 t p f
+def rpExe (t : RbM) (f : Nat) : RbOut := rbExecute T_N C_N B_N L_N k213 t f
 def rpBad : N := rpPoison
-def rpThen (A : Type) (x : RbOut) (d : A) (k : RbT -> N -> A) : A :=
-  rboRec (fun (y : RbOut) => A) (fun (t : RbT) (o : BOpt) => boRec (fun (z : BOpt) => A) d (fun (p : N) => k t p) o) x
+def rpThen (A : Type) (x : RbOut) (d : A) (k : RbM -> N -> A) : A :=
+  rboRec (fun (y : RbOut) => A) (fun (t : RbM) (o : BOpt) => boRec (fun (z : BOpt) => A) d (fun (p : N) => k t p) o) x
 
-def rpStart : RbT := rbBoot rpK C_N B_N (rpFillW (rpFillW (rbLeaf nz) rpK rpPoison (succ four)) rpS rpPoison (val (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))
+def rpStart : RbM := rbBoot rpK C_N B_N (rpFillW (rpFillW (rbm (rbLeaf nz) (rbLeaf nz)) rpK rpPoison (succ four)) rpS rpPoison (val (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))
 
 # Capacity groups: (param, n) items.
 def It : Type := %type
@@ -64,18 +66,18 @@ def itRev (l : It) : It := itRec (fun (x : It) => It -> It) (fun (a : It) => a) 
 def rpGroups : It := itRev (itcons kp2 (val (n1 (n1 (n1 (n1 (n1 nz)))))) (itRange kp2 (val (n0 (n0 (n0 (n1 nz))))) (itRange kp1 (val (n1 (n1 (n1 (n1 (n1 nz)))))) (itRange kp0 (val (n1 (n1 (n1 (n1 (n1 nz)))))) itnil))))
 
 def LS : Type := %type
-def mkLS : RbT -> BL -> BL -> LS := %ctor
-def lsRec : forall (C : LS -> Type), (forall (t : RbT) (w r : BL), C (mkLS t w r)) -> forall (s : LS), C s := %rec
-def lsT (s : LS) : RbT := lsRec (fun (x : LS) => RbT) (fun (t : RbT) (w r : BL) => t) s
-def lsW (s : LS) : BL := lsRec (fun (x : LS) => BL) (fun (t : RbT) (w r : BL) => w) s
-def lsR (s : LS) : BL := lsRec (fun (x : LS) => BL) (fun (t : RbT) (w r : BL) => r) s
+def mkLS : RbM -> BL -> BL -> LS := %ctor
+def lsRec : forall (C : LS -> Type), (forall (t : RbM) (w r : BL), C (mkLS t w r)) -> forall (s : LS), C s := %rec
+def lsT (s : LS) : RbM := lsRec (fun (x : LS) => RbM) (fun (t : RbM) (w r : BL) => t) s
+def lsW (s : LS) : BL := lsRec (fun (x : LS) => BL) (fun (t : RbM) (w r : BL) => w) s
+def lsR (s : LS) : BL := lsRec (fun (x : LS) => BL) (fun (t : RbM) (w r : BL) => r) s
 def rpBadLS (s : LS) : LS := mkLS (lsT s) (lsW s) (blcons rpBad (lsR s))
 
 def rpItem (i : Param) (n : Nat) (s : LS) : LS :=
-  rpThen LS (rpPar (lsT s) i rpF) (rpBadLS s) (fun (cache : RbT) (var : N) =>
-    rpThen LS (pick RbOut (isZero n) (rbout cache (bsome var)) (rpExe (rbPrep T_N cache (klTJoin kjmax (klTParam i) (klTLit n))) rpF)) (rpBadLS s) (fun (value : RbT) (p : N) =>
-      rpThen LS (rpSuc value p rpF) (rpBadLS s) (fun (target : RbT) (q : N) =>
-        rpThen LS (rpSuc target q rpF) (rpBadLS s) (fun (typed : RbT) (r : N) =>
+  rpThen LS (rpPar (lsT s) i rpF) (rpBadLS s) (fun (cache : RbM) (var : N) =>
+    rpThen LS (pick RbOut (isZero n) (rbout cache (bsome var)) (rpExe (rbPrep T_N cache (klTJoin kjmax (klTParam i) (klTLit n))) rpF)) (rpBadLS s) (fun (value : RbM) (p : N) =>
+      rpThen LS (rpSuc value p rpF) (rpBadLS s) (fun (target : RbM) (q : N) =>
+        rpThen LS (rpSuc target q rpF) (rpBadLS s) (fun (typed : RbM) (r : N) =>
           mkLS typed (blApp (lsW s) (rpDecl (rpAtom i n))) (blApp (lsR s) (bl2 p q))))))
 def rpLoop (l : It) (s : LS) : LS := itRec (fun (x : It) => LS -> LS) (fun (a : LS) => a) (fun (i : Param) (n : Nat) (t : It) (r : LS -> LS) (a : LS) => r (rpItem i n a)) l s
 
@@ -83,60 +85,60 @@ def rpBegun : BL := blcons nz (blcons (n1 nz) (blcons nz (blcons nz (blcons (n1 
 def rpRest : BL := blcons nz (blcons (n1 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons nz (blcons (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons nz (blcons (n1 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (bl2 (n1 (n1 (n1 nz))) nz))))))
 def rpFail : BLL := bllcons (bl1 rpBad) bllnil
 
-def rpFull (start : RbT) : BLL :=
+def rpFull (start : RbM) : BLL :=
   (fun (s : LS) =>
-    (fun (m : RbT) =>
-      rpThen BLL (rpExe (rbLift T_N m (rpAddr (val (n1 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz))))))))))) (val (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))))) rpFail (fun (hit : RbT) (p : N) =>
-        rpThen BLL (rpSuc hit (rpAddr (val (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz)))))))))) rpF) rpFail (fun (body : RbT) (z : N) =>
-          (fun (committed : RbT) =>
+    (fun (m : RbM) =>
+      rpThen BLL (rpExe (rbLift T_N m (rpAddr (val (n1 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz))))))))))) (val (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))))) rpFail (fun (hit : RbM) (p : N) =>
+        rpThen BLL (rpSuc hit (rpAddr (val (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz)))))))))) rpF) rpFail (fun (body : RbM) (z : N) =>
+          (fun (committed : RbM) =>
             bllApp (rpEmit (blApp (lsW s) (rpDecl (rpAtom kp2 (val (n1 (n1 (n1 (n1 (n1 nz))))))))) committed (blApp (lsR s) (bl2 (rpAddr (val (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz)))))))))) (rpAddr (val (n1 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz)))))))))))))
-              (bllApp (rpEmit (blApp (lsW s) (rpDecl (blApp (rpAtom kp2 (val (n1 (n1 (n1 (n1 (n1 nz))))))) (bl1 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))) (rbSetF rpS (rbM (rpSuc committed p (val (n1 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))))))) p) (lsR s))
+              (bllApp (rpEmit (blApp (lsW s) (rpDecl (blApp (rpAtom kp2 (val (n1 (n1 (n1 (n1 (n1 nz))))))) (bl1 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))) (rbSetM rpS (rbM (rpSuc committed p (val (n1 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))))))) p) (lsR s))
                 (rpEmit (blApp (lsW s) (rpDecl (bl1 (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))) (rbM (rpPar committed kp3 rpF)) (lsR s))))
-          (rbSetF rpS1 (rbSetF rpS body (rpAddr (val (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz))))))))))) (n1 (n1 (n1 (n1 (n1 nz)))))))))
+          (rbSetM rpS1 (rbSetM rpS body (rpAddr (val (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 nz))))))))))) (n1 (n1 (n1 (n1 (n1 nz)))))))))
     (lsT s))
   (rpLoop rpGroups (mkLS start blnil blnil))
 
-def rpCapacity (start : RbT) : BLL :=
-  rpThen BLL (rpPar start kp0 kl80) rpFail (fun (first : RbT) (base : N) =>
-    rpThen BLL (rpSuc first base rpF) rpFail (fun (second : RbT) (one1 : N) =>
-      rpThen BLL (rpSuc second one1 rpF) rpFail (fun (typed : RbT) (z1 : N) =>
-        rpThen BLL (rpSuc typed base rpF) rpFail (fun (body : RbT) (z2 : N) =>
-          bllApp (rpEmit (blApp rpBegun rpRest) (rbSetF rpS body base) (bl2 nz (n1 nz)))
-            (bllApp (rpEmit (blApp rpBegun (blApp (bl2 (n0 (n1 nz)) (n1 nz)) rpRest)) (rbSetF rpS second one1) (bl2 nz (n1 nz)))
-              (bllApp (rpEmit (blApp rpBegun (blApp (bl2 nz B_N) rpRest)) (rbSetF rpS second one1) (bl2 nz (n1 nz)))
+def rpCapacity (start : RbM) : BLL :=
+  rpThen BLL (rpPar start kp0 kl80) rpFail (fun (first : RbM) (base : N) =>
+    rpThen BLL (rpSuc first base rpF) rpFail (fun (second : RbM) (one1 : N) =>
+      rpThen BLL (rpSuc second one1 rpF) rpFail (fun (typed : RbM) (z1 : N) =>
+        rpThen BLL (rpSuc typed base rpF) rpFail (fun (body : RbM) (z2 : N) =>
+          bllApp (rpEmit (blApp rpBegun rpRest) (rbSetM rpS body base) (bl2 nz (n1 nz)))
+            (bllApp (rpEmit (blApp rpBegun (blApp (bl2 (n0 (n1 nz)) (n1 nz)) rpRest)) (rbSetM rpS second one1) (bl2 nz (n1 nz)))
+              (bllApp (rpEmit (blApp rpBegun (blApp (bl2 nz B_N) rpRest)) (rbSetM rpS second one1) (bl2 nz (n1 nz)))
                 (rpFull start)))))))
 
 # masked: with z imax(imax(imax(z,u),v),w), without imax(imax(u,v),w).
 def MS : Type := %type
-def mkMS : RbT -> N -> Table -> MS := %ctor
-def msRec : forall (C : MS -> Type), (forall (t : RbT) (p : N) (u : Table), C (mkMS t p u)) -> forall (s : MS), C s := %rec
+def mkMS : RbM -> N -> Table -> MS := %ctor
+def msRec : forall (C : MS -> Type), (forall (t : RbM) (p : N) (u : Table), C (mkMS t p u)) -> forall (s : MS), C s := %rec
 def PL : Type := %type
 def plnil : PL := %ctor
 def plcons : Param -> PL -> PL := %ctor
 def plRec : forall (C : PL -> Type), C plnil -> (forall (i : Param) (t : PL), C t -> C (plcons i t)) -> forall (l : PL), C l := %rec
 def MR : Type := %type
-def mkMR : RbT -> N -> N -> MR := %ctor
-def mrRec : forall (C : MR -> Type), (forall (t : RbT) (p q : N), C (mkMR t p q)) -> forall (s : MR), C s := %rec
-def mrBad : MR := mkMR (rbLeaf nz) rpBad rpBad
+def mkMR : RbM -> N -> N -> MR := %ctor
+def mrRec : forall (C : MR -> Type), (forall (t : RbM) (p q : N), C (mkMR t p q)) -> forall (s : MR), C s := %rec
+def mrBad : MR := mkMR (rbm (rbLeaf nz) (rbLeaf nz)) rpBad rpBad
 def rpJoinStep (j : Param) (s : MS) : MS :=
-  msRec (fun (x : MS) => MS) (fun (m : RbT) (p : N) (u : Table) =>
-    rpThen MS (rpPar m j rpF) (mkMS m rpBad u) (fun (next : RbT) (z : N) =>
-      rpThen MS (rpExe (rbPrep T_N next (klTJoin kjimax u (klTParam j))) rpF) (mkMS m rpBad u) (fun (m2 : RbT) (p2 : N) => mkMS m2 p2 (klTJoin kjimax u (klTParam j))))) s
+  msRec (fun (x : MS) => MS) (fun (m : RbM) (p : N) (u : Table) =>
+    rpThen MS (rpPar m j rpF) (mkMS m rpBad u) (fun (next : RbM) (z : N) =>
+      rpThen MS (rpExe (rbPrep T_N next (klTJoin kjimax u (klTParam j))) rpF) (mkMS m rpBad u) (fun (m2 : RbM) (p2 : N) => mkMS m2 p2 (klTJoin kjimax u (klTParam j))))) s
 def rpJoins (l : PL) (s : MS) : MS := plRec (fun (x : PL) => MS -> MS) (fun (a : MS) => a) (fun (i : Param) (t : PL) (r : MS -> MS) (a : MS) => r (rpJoinStep i a)) l s
-def rpMasked (start : RbT) (first : Param) (rest : PL) : MR :=
-  rpThen MR (rpPar start first rpF) mrBad (fun (m0 : RbT) (p0 : N) =>
-    msRec (fun (x : MS) => MR) (fun (m : RbT) (p : N) (u : Table) =>
-      rpThen MR (rpSuc m p rpF) mrBad (fun (target : RbT) (q : N) =>
-        rpThen MR (rpSuc target q rpF) mrBad (fun (typed : RbT) (z : N) =>
-          rpThen MR (rpSuc typed p rpF) mrBad (fun (body : RbT) (again : N) =>
-            mkMR (rbSetF rpS1 (rbSetF rpS body p) (rbGetF rpK2 body)) p q))))
+def rpMasked (start : RbM) (first : Param) (rest : PL) : MR :=
+  rpThen MR (rpPar start first rpF) mrBad (fun (m0 : RbM) (p0 : N) =>
+    msRec (fun (x : MS) => MR) (fun (m : RbM) (p : N) (u : Table) =>
+      rpThen MR (rpSuc m p rpF) mrBad (fun (target : RbM) (q : N) =>
+        rpThen MR (rpSuc target q rpF) mrBad (fun (typed : RbM) (z : N) =>
+          rpThen MR (rpSuc typed p rpF) mrBad (fun (body : RbM) (again : N) =>
+            mkMR (rbSetM rpS1 (rbSetM rpS body p) (rbGetM rpK2 body)) p q))))
       (rpJoins rest (mkMS m0 p0 (klTParam first))))
 
 def rpLastB : BL := blcons (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons (n1 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (bl2 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))
 def rpLastA : BL := blcons (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons (n1 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (bl2 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (n0 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))
-def rpLastWord (start : RbT) : BLL :=
-  mrRec (fun (x : MR) => BLL) (fun (m : RbT) (lp lq : N) =>
-    mrRec (fun (x : MR) => BLL) (fun (r : RbT) (rp rq : N) =>
+def rpLastWord (start : RbM) : BLL :=
+  mrRec (fun (x : MR) => BLL) (fun (m : RbM) (lp lq : N) =>
+    mrRec (fun (x : MR) => BLL) (fun (r : RbM) (rp rq : N) =>
       (fun (valid : BL) =>
         bllApp (rpEmit valid r (blcons lp (blcons lq (bl2 rp rq))))
           (rpEmit (blApp valid (blApp (rpSeg (blApp rpLastB (bl1 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))) (blApp (rpSeg rpLastA) (bl2 (n1 (n1 (n1 nz))) nz)))) r (blcons lp (blcons lq (bl2 rp rq)))))
