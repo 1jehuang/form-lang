@@ -1,0 +1,92 @@
+import BindExportsFlow
+import BindPass
+
+# above describes 5 < kind. Kind 12 is the exception.
+def bkExpected (V : Type1) (lit : W64 -> V) (kind : V) (above : Prop) (t : V) : Prop :=
+  forall (Q : V -> Prop), (BCNever above -> Q (lit 0x7)) ->
+    (above -> BCIdent V kind (lit 0xc) -> Q (lit 0x7)) ->
+    (above -> BCDiff V kind (lit 0xc) -> Q (lit 0x8)) -> Q t
+
+def BKExport : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> V -> (V -> R) -> R) (lookup : V -> (V -> R) -> R)
+    (commit : V -> V -> (V -> R) -> R) (unused : V -> V -> V -> R)
+    (kind i : V) (ok : R -> Prop) (above : Prop)
+    (slots loads commits : V -> V -> V -> Prop) (refs : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (split : forall (a b : R) (Q : Prop), (above -> ok a -> Q) -> (BCNever above -> ok b -> Q) -> ok (lt (lit 0x5) kind a b) -> Q)
+    (locate : BCReply V R ok (slot kind i) (slots kind i))
+    (read : forall (s j : V), BCReply V R ok (read64 s j) (loads s j))
+    (find : forall (n : V), BCReply V R ok (lookup n) (refs n))
+    (check : forall (x t : V), BCReply V R ok (commit x t) (commits x t))
+    (store : BCWrite V R ok write64) (P : Prop)
+    (use : forall (s n old t x v : V), slots kind i s -> BCDiff V s (lit 0x0) ->
+      loads s (lit 0x0) n -> BCDiff V n (lit 0x0) -> loads s (lit 0x10) old -> BCIdent V old (lit 0x0) ->
+      bkExpected V lit kind above t -> refs n x -> commits x t v -> BCDiff V v (lit 0x0) ->
+      ok (write64 s (lit 0x10) x (ret x)) -> ok (ret x) -> P),
+    ok (Plan_bkeTake V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 slot lookup commit (Plan_bkeTake_found V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 slot lookup commit unused) kind i) -> P
+
+theorem bkExportLaw : BKExport :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (slot : V -> V -> (V -> R) -> R) (lookup : V -> (V -> R) -> R)
+    (commit : V -> V -> (V -> R) -> R) (unused : V -> V -> V -> R)
+    (kind i : V) (ok : R -> Prop) (above : Prop)
+    (slots loads commits : V -> V -> V -> Prop) (refs : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (split : forall (a b : R) (Q : Prop), (above -> ok a -> Q) -> (BCNever above -> ok b -> Q) -> ok (lt (lit 0x5) kind a b) -> Q)
+    (locate : BCReply V R ok (slot kind i) (slots kind i))
+    (read : forall (s j : V), BCReply V R ok (read64 s j) (loads s j))
+    (find : forall (n : V), BCReply V R ok (lookup n) (refs n))
+    (check : forall (x t : V), BCReply V R ok (commit x t) (commits x t))
+    (store : BCWrite V R ok write64) (P : Prop)
+    (use : forall (s n old t x v : V), slots kind i s -> BCDiff V s (lit 0x0) ->
+      loads s (lit 0x0) n -> BCDiff V n (lit 0x0) -> loads s (lit 0x10) old -> BCIdent V old (lit 0x0) ->
+      bkExpected V lit kind above t -> refs n x -> commits x t v -> BCDiff V v (lit 0x0) ->
+      ok (write64 s (lit 0x10) x (ret x)) -> ok (ret x) -> P) =>
+  let found := Plan_bkeTake_found V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 slot lookup commit unused;
+  let z := lit 0x0;
+  let off := lit 0x10;
+  let bad := ret z;
+  let choose := fun (s n : V) => lt (lit 0x5) kind
+    (eq kind (lit 0xc) (found s n (lit 0x7)) (found s n (lit 0x8))) (found s n (lit 0x7));
+  let empty := fun (s n : V) => read64 s off (fun (old : V) => eq old z (choose s n) bad);
+  bcGuard V R ok eq z cases bad closed (slot kind i) (slots kind i) locate
+    (fun (s : V) => read64 s z (fun (n : V) => eq n z bad (empty s n))) P
+    (fun (s : V) (hs : slots kind i s) (ds : BCDiff V s z) =>
+    bcGuard V R ok eq z cases bad closed (read64 s z) (loads s z) (read s z) (empty s) P
+    (fun (n : V) (hn : loads s z n) (dn : BCDiff V n z) =>
+    read s off (fun (old : V) => eq old z (choose s n) bad) P
+    (fun (old : V) (ho : loads s off old) =>
+    cases old z (choose s n) bad P (fun (zero : BCIdent V old z) =>
+      let finish := fun (t : V) (expected : bkExpected V lit kind above t) =>
+        find n (fun (x : V) => commit x t (fun (v : V) => eq v z bad (write64 s off x (ret x)))) P
+          (fun (x : V) (hx : refs n x) =>
+          bcGuard V R ok eq z cases bad closed (commit x t) (commits x t) (check x t)
+            (fun (v : V) => write64 s off x (ret x)) P
+            (fun (v : V) (hv : commits x t v) (dv : BCDiff V v z) (w : ok (write64 s off x (ret x))) =>
+              use s n old t x v hs ds hn dn ho zero expected hx hv dv w (store s off x (ret x) w)));
+      let seven := found s n (lit 0x7);
+      let eight := found s n (lit 0x8);
+      split (eq kind (lit 0xc) seven eight) seven P
+        (fun (hi : above) => cases kind (lit 0xc) seven eight P
+          (fun (same : BCIdent V kind (lit 0xc)) => finish (lit 0x7) (fun (Q : V -> Prop)
+            (a : BCNever above -> Q (lit 0x7)) (b : above -> BCIdent V kind (lit 0xc) -> Q (lit 0x7))
+            (c : above -> BCDiff V kind (lit 0xc) -> Q (lit 0x8)) => b hi same))
+          (fun (diff : BCDiff V kind (lit 0xc)) => finish (lit 0x8) (fun (Q : V -> Prop)
+            (a : BCNever above -> Q (lit 0x7)) (b : above -> BCIdent V kind (lit 0xc) -> Q (lit 0x7))
+            (c : above -> BCDiff V kind (lit 0xc) -> Q (lit 0x8)) => c hi diff)))
+        (fun (lo : BCNever above) => finish (lit 0x7) (fun (Q : V -> Prop)
+            (a : BCNever above -> Q (lit 0x7)) (b : above -> BCIdent V kind (lit 0xc) -> Q (lit 0x7))
+            (c : above -> BCDiff V kind (lit 0xc) -> Q (lit 0x8)) => a lo)))
+      (fun (occupied : BCDiff V old z) => closed P))))

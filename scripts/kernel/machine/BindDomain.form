@@ -1,0 +1,110 @@
+import BindLeafLaw
+import BindApplyLaw
+import BindWalkLaw
+system implements LinkProfile
+
+# Pending right children: domain, actual, depth. Each push consumes
+# one visit, so even a left spine cannot exceed 524288 frames.
+space bkdPending 12582912
+
+proc bkdLeaf x y depth argv count
+local tag i slot
+tag = load64 x
+if tag != 1 goto exact
+i = load64 x 8
+if i == 0 goto bad
+if i <= depth goto exact
+i = i - depth
+if i > count goto bad
+tag = load64 y
+if tag != 2 goto bad
+slot = count - i
+slot = slot * 8
+slot = argv + slot
+x = load64 slot
+exact:
+if x != y goto bad
+return 1
+bad:
+return 0
+end
+
+proc bkDomain domain actual argv count
+local base top depth fuel tag other x y ok
+if count > 4096 goto bad
+base = addr bkdPending
+top = base
+depth = 0
+fuel = 524288
+visit:
+if fuel == 0 goto bad
+fuel = fuel - 1
+if domain == 0 goto bad
+if actual == 0 goto bad
+tag = load64 domain
+if tag <= 2 goto leaf
+if tag < 4 goto bad
+if tag > 6 goto bad
+other = load64 actual
+if tag != other goto bad
+x = load64 domain 16
+y = load64 actual 16
+store64 top x
+store64 top y 8
+# Only Pi and Lam introduce a binder on their right edge.
+if tag == 6 goto save
+other = depth + 1
+goto push
+save:
+other = depth
+push:
+store64 top other 16
+top = top + 24
+domain = load64 domain 8
+actual = load64 actual 8
+goto visit
+leaf:
+ok = call bkdLeaf domain actual depth argv count
+if ok == 0 goto bad
+if top == base goto done
+top = top - 24
+domain = load64 top
+actual = load64 top 8
+depth = load64 top 16
+goto visit
+done:
+return 1
+bad:
+return 0
+end
+
+# Keep the telescope unchanged. Only its consumed prefix is in scope.
+proc bkApply root argv count
+local used p arg tag commit actual domain ok
+if count > 4096 goto bad
+used = 0
+p = argv
+loop:
+if used == count goto done
+if root == 0 goto bad
+tag = load64 root
+if tag != 4 goto bad
+arg = load64 p
+if arg == 0 goto bad
+tag = load64 arg
+if tag != 2 goto bad
+commit = load64 arg 16
+if commit == 0 goto bad
+actual = load64 commit 8
+domain = load64 root 8
+ok = call bkDomain domain actual argv used
+if ok == 0 goto bad
+root = load64 root 16
+used = used + 1
+p = p + 8
+goto loop
+done:
+return root
+bad:
+return 0
+end

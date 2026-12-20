@@ -1,0 +1,341 @@
+import BindApplyLaw
+import BindLeafLaw
+
+# Compare against a domain under simultaneous substitution. The pending
+# stack is real state: a right argument keeps its depth; the right side
+# of Pi or Lam is read back one binder deeper. No write may be erased.
+def BKVisit (V R : Type1) : Type1 := V -> V -> V -> V -> V -> V -> V -> V -> R
+
+def BKRight (V : Type1) (tag app depth more saved : V) : Prop :=
+  forall (Q : V -> Prop), (BCIdent V tag app -> Q depth) ->
+    (BCDiff V tag app -> Q more) -> Q saved
+
+def BKPending (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S)
+    (s : S) (top x y saved : V) : S :=
+  put (put (put s top (lit 0x0) x) top (lit 0x8) y) top (lit 0x10) saved
+
+def BKWalks (V R S : Type1) (ok : S -> R -> Prop)
+    (valid : S -> V -> V -> V -> V -> V -> Prop)
+    (argv count base : V) (P : Prop) (visit : BKVisit V R) : Prop :=
+  forall (s : S) (x y top depth fuel : V), valid s x y top depth fuel ->
+    ok s (visit x y argv count base top depth fuel) -> P
+
+# The checked leaf, including its exact final identity comparison. Its
+# contract BKLeaf distinguishes local variables from outer references.
+def BKAtLeaf (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (x y depth argv count : V) : R :=
+  Plan_bkdLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    (Plan_bkdLeaf_exact V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      (fun (a b : V) => ret (lit 0x0))) x y depth argv count
+
+# One traversal step, wiring push directly to visit. Neither block
+# assumes the subsequent visit succeeds. An unused jump is blocked.
+def BKStack (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkdLeaf : V -> V -> V -> V -> V -> (V -> R) -> R) (base : V) (visit : BKVisit V R) :
+    V -> V -> V -> V -> V -> V -> V -> V -> V -> R :=
+  Plan_bkDomain_push V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf visit
+    (fun (a b c d e f g h i : V) => ret (lit 0x0)) base
+
+def BKNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkdLeaf : V -> V -> V -> V -> V -> (V -> R) -> R) (base : V) (visit : BKVisit V R) : BKVisit V R :=
+  Plan_bkDomain_visit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf visit
+    (BKStack V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf base visit) base
+
+# Three preservation cases: push an aligned pair, pop a saved pair,
+# or close after a checked leaf on an empty stack. The invariant is
+# arbitrary; the cases specify exact reads and state updates, not
+# success of any handler or the result of a subsequent visit.
+def BKVisitOnce : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkdLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit 0x0))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (leaf : forall (s : S) (x y d a n : V),
+      BCReply V R (ok s) (use_bkdLeaf x y d a n) (fun (answer : V) =>
+        BCDiff V answer (lit 0x0) -> ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d a n)))
+    (argv count base : V) (P : Prop) (valid : S -> V -> V -> V -> V -> V -> Prop)
+    (fork : forall (s : S) (x y top d fuel tag other a b saved u v : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      less (lit 0x2) tag -> BCNever (less tag (lit 0x4)) -> BCNever (less (lit 0x6) tag) ->
+      load s y (lit 0x0) other -> BCIdent V tag other ->
+      load s x (lit 0x10) a -> load s y (lit 0x10) b ->
+      BKRight V tag (lit 0x6) d (plus d (lit 0x1)) saved ->
+      load (BKPending V S lit put s top a b saved) x (lit 0x8) u ->
+      load (BKPending V S lit put s top a b saved) y (lit 0x8) v ->
+      valid (BKPending V S lit put s top a b saved) u v (plus top (lit 0x18)) d (sat fuel (lit 0x1)))
+    (pop : forall (s : S) (x y top d fuel tag u v saved : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCDiff V top base ->
+      load s (sat top (lit 0x18)) (lit 0x0) u -> load s (sat top (lit 0x18)) (lit 0x8) v ->
+      load s (sat top (lit 0x18)) (lit 0x10) saved ->
+      valid s u v (sat top (lit 0x18)) saved (sat fuel (lit 0x1)))
+    (finish : forall (s : S) (x y top d fuel tag : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCIdent V top base -> ok s (ret (lit 0x1)) -> P)
+    (visit : BKVisit V R) (ih : BKWalks V R S ok valid argv count base P visit),
+    BKWalks V R S ok valid argv count base P (BKNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf base visit)
+
+theorem bkVisitOnce : BKVisitOnce :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkdLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit 0x0))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (leaf : forall (s : S) (x y d a n : V),
+      BCReply V R (ok s) (use_bkdLeaf x y d a n) (fun (answer : V) =>
+        BCDiff V answer (lit 0x0) -> ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d a n)))
+    (argv count base : V) (P : Prop) (valid : S -> V -> V -> V -> V -> V -> Prop)
+    (fork : forall (s : S) (x y top d fuel tag other a b saved u v : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      less (lit 0x2) tag -> BCNever (less tag (lit 0x4)) -> BCNever (less (lit 0x6) tag) ->
+      load s y (lit 0x0) other -> BCIdent V tag other ->
+      load s x (lit 0x10) a -> load s y (lit 0x10) b ->
+      BKRight V tag (lit 0x6) d (plus d (lit 0x1)) saved ->
+      load (BKPending V S lit put s top a b saved) x (lit 0x8) u ->
+      load (BKPending V S lit put s top a b saved) y (lit 0x8) v ->
+      valid (BKPending V S lit put s top a b saved) u v (plus top (lit 0x18)) d (sat fuel (lit 0x1)))
+    (pop : forall (s : S) (x y top d fuel tag u v saved : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCDiff V top base ->
+      load s (sat top (lit 0x18)) (lit 0x0) u -> load s (sat top (lit 0x18)) (lit 0x8) v ->
+      load s (sat top (lit 0x18)) (lit 0x10) saved ->
+      valid s u v (sat top (lit 0x18)) saved (sat fuel (lit 0x1)))
+    (finish : forall (s : S) (x y top d fuel tag : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCIdent V top base -> ok s (ret (lit 0x1)) -> P)
+    (visit : BKVisit V R) (ih : BKWalks V R S ok valid argv count base P visit)
+    (s : S) (x y top d fuel : V) (inv : valid s x y top d fuel) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let word := lit 0x8;
+    let right := lit 0x10;
+    let size := lit 0x18;
+    let t2 := lit 0x2;
+    let t4 := lit 0x4;
+    let app := lit 0x6;
+    let fail := ret z;
+    let next := sat fuel one;
+    let prev := sat top size;
+    let deeper := plus d one;
+    let push := BKStack V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf base visit x y argv count base top d next;
+    let save := fun (tag : V) => eq tag app (push d) (push deeper);
+    let keep := fun (tag a b : V) => write64 top z a (write64 top word b (save tag));
+    let first := fun (tag a : V) => read64 y right (keep tag a);
+    let aligned := fun (tag other : V) => eq tag other (read64 x right (first tag)) fail;
+    let upper := fun (tag : V) => lt app tag fail (read64 y z (aligned tag));
+    let branch := fun (tag : V) => lt tag t4 fail (upper tag);
+    let restore := fun (u v saved : V) => visit u v argv count base prev saved next;
+    let second := fun (u v : V) => read64 prev right (restore u v);
+    let pair := fun (u : V) => read64 prev word (second u);
+    let after := eq top base (ret one) (read64 prev z pair);
+    let check := use_bkdLeaf x y d argv count;
+    let simple := check (fun (v : V) => eq v z fail after);
+    let split := fun (tag : V) => lt t2 tag (branch tag) simple;
+    let inspect := read64 x z split;
+    let checkY := eq y z fail inspect;
+    cases s fuel z fail (eq x z fail checkY) P (fun (h : BCIdent V fuel z) => zero s P)
+      (fun (burn : BCDiff V fuel z) =>
+        cases s x z fail checkY P (fun (h : BCIdent V x z) => zero s P)
+        (fun (liveX : BCDiff V x z) =>
+          cases s y z fail inspect P (fun (h : BCIdent V y z) => zero s P)
+          (fun (liveY : BCDiff V y z) =>
+            reads s x z split P (fun (tag : V) (r : load s x z tag) =>
+              order s t2 tag (branch tag) simple P
+                (fun (big : less t2 tag) =>
+                  order s tag t4 fail (upper tag) P (fun (h : less tag t4) => zero s P)
+                  (fun (lower : BCNever (less tag t4)) =>
+                    order s app tag fail (read64 y z (aligned tag)) P (fun (h : less app tag) => zero s P)
+                    (fun (high : BCNever (less app tag)) =>
+                      reads s y z (aligned tag) P (fun (other : V) (r0 : load s y z other) =>
+                        cases s tag other (read64 x right (first tag)) fail P
+                        (fun (same : BCIdent V tag other) =>
+                          reads s x right (first tag) P (fun (a : V) (r1 : load s x right a) =>
+                            reads s y right (keep tag a) P (fun (b : V) (r2 : load s y right b) =>
+                              let partial := put s top z a;
+                              let both := put partial top word b;
+                              let descend := fun (saved : V) (why : BKRight V tag app d deeper saved) =>
+                                let st := put both top right saved;
+                                let go := fun (u v : V) => visit u v argv count base (plus top size) d next;
+                                let atX := fun (u : V) => read64 y word (go u);
+                                let left := read64 x word atX;
+                                fun (accept : ok both (push saved)) =>
+                                  reads st x word atX P (fun (u : V) (r3 : load st x word u) =>
+                                    reads st y word (go u) P (fun (v : V) (r4 : load st y word v) =>
+                                      ih st u v (plus top size) d next
+                                        (fork s x y top d fuel tag other a b saved u v inv burn liveX liveY
+                                          r big lower high r0 same r1 r2 why r3 r4)))
+                                    (stores both top right saved left accept);
+                              fun (accept : ok s (keep tag a b)) =>
+                                cases both tag app (push d) (push deeper) P
+                                  (fun (isApp : BCIdent V tag app) => descend d
+                                    (fun (Q : V -> Prop) (yes : BCIdent V tag app -> Q d)
+                                      (no : BCDiff V tag app -> Q deeper) => yes isApp))
+                                  (fun (binds : BCDiff V tag app) => descend deeper
+                                    (fun (Q : V -> Prop) (yes : BCIdent V tag app -> Q d)
+                                      (no : BCDiff V tag app -> Q deeper) => no binds))
+                                  (stores partial top word b (save tag)
+                                    (stores s top z a (write64 top word b (save tag)) accept)))))
+                        (fun (h : BCDiff V tag other) => zero s P)))))
+                (fun (small : BCNever (less t2 tag)) =>
+                  let atom := BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count;
+                  bcGuard V R (ok s) eq z (cases s) fail (zero s) check
+                    (fun (v : V) => BCDiff V v z -> ok s atom) (leaf s x y d argv count)
+                    (fun (v : V) => after) P
+                    (fun (answer : V) (hit : BCDiff V answer z -> ok s atom) (yes : BCDiff V answer z) =>
+                      cases s top base (ret one) (read64 prev z pair) P
+                        (finish s x y top d fuel tag inv burn liveX liveY r small (hit yes))
+                        (fun (pending : BCDiff V top base) =>
+                          reads s prev z pair P (fun (u : V) (r1 : load s prev z u) =>
+                            reads s prev word (second u) P (fun (v : V) (r2 : load s prev word v) =>
+                              reads s prev right (restore u v) P (fun (saved : V) (r3 : load s prev right saved) =>
+                                ih s u v prev saved next
+                                  (pop s x y top d fuel tag u v saved inv burn liveX liveY r small
+                                    (hit yes) pending r1 r2 r3)))))))))))
+
+# The public entry starts with no pending right children. Fold the
+# preservation result over any finite unrolling of the actual loop.
+def BKWalk : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkdLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit 0x0))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (leaf : forall (s : S) (x y d a n : V),
+      BCReply V R (ok s) (use_bkdLeaf x y d a n) (fun (answer : V) =>
+        BCDiff V answer (lit 0x0) -> ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d a n)))
+    (argv count base : V) (P : Prop) (valid : S -> V -> V -> V -> V -> V -> Prop)
+    (fork : forall (s : S) (x y top d fuel tag other a b saved u v : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      less (lit 0x2) tag -> BCNever (less tag (lit 0x4)) -> BCNever (less (lit 0x6) tag) ->
+      load s y (lit 0x0) other -> BCIdent V tag other ->
+      load s x (lit 0x10) a -> load s y (lit 0x10) b ->
+      BKRight V tag (lit 0x6) d (plus d (lit 0x1)) saved ->
+      load (BKPending V S lit put s top a b saved) x (lit 0x8) u ->
+      load (BKPending V S lit put s top a b saved) y (lit 0x8) v ->
+      valid (BKPending V S lit put s top a b saved) u v (plus top (lit 0x18)) d (sat fuel (lit 0x1)))
+    (pop : forall (s : S) (x y top d fuel tag u v saved : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCDiff V top base ->
+      load s (sat top (lit 0x18)) (lit 0x0) u -> load s (sat top (lit 0x18)) (lit 0x8) v ->
+      load s (sat top (lit 0x18)) (lit 0x10) saved ->
+      valid s u v (sat top (lit 0x18)) saved (sat fuel (lit 0x1)))
+    (finish : forall (s : S) (x y top d fuel tag : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCIdent V top base -> ok s (ret (lit 0x1)) -> P)
+    (empty run : BKVisit V R)
+    (blocked : forall (s : S) (x y a n b t d f : V), BCNever (ok s (empty x y a n b t d f)))
+    (finite : BKUnroll (BKVisit V R) (BKNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf base) empty run)
+    (s : S) (domain actual : V)
+    (start : valid s domain actual base (lit 0x0) (lit 0x80000)),
+    ok s (Plan_bkDomain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf
+      run (BKStack V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf base run) base domain actual argv count) -> P
+
+theorem bkWalkLaw : BKWalk :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkdLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit 0x0))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (leaf : forall (s : S) (x y d a n : V),
+      BCReply V R (ok s) (use_bkdLeaf x y d a n) (fun (answer : V) =>
+        BCDiff V answer (lit 0x0) -> ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d a n)))
+    (argv count base : V) (P : Prop) (valid : S -> V -> V -> V -> V -> V -> Prop)
+    (fork : forall (s : S) (x y top d fuel tag other a b saved u v : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      less (lit 0x2) tag -> BCNever (less tag (lit 0x4)) -> BCNever (less (lit 0x6) tag) ->
+      load s y (lit 0x0) other -> BCIdent V tag other ->
+      load s x (lit 0x10) a -> load s y (lit 0x10) b ->
+      BKRight V tag (lit 0x6) d (plus d (lit 0x1)) saved ->
+      load (BKPending V S lit put s top a b saved) x (lit 0x8) u ->
+      load (BKPending V S lit put s top a b saved) y (lit 0x8) v ->
+      valid (BKPending V S lit put s top a b saved) u v (plus top (lit 0x18)) d (sat fuel (lit 0x1)))
+    (pop : forall (s : S) (x y top d fuel tag u v saved : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCDiff V top base ->
+      load s (sat top (lit 0x18)) (lit 0x0) u -> load s (sat top (lit 0x18)) (lit 0x8) v ->
+      load s (sat top (lit 0x18)) (lit 0x10) saved ->
+      valid s u v (sat top (lit 0x18)) saved (sat fuel (lit 0x1)))
+    (finish : forall (s : S) (x y top d fuel tag : V),
+      valid s x y top d fuel -> BCDiff V fuel (lit 0x0) ->
+      BCDiff V x (lit 0x0) -> BCDiff V y (lit 0x0) -> load s x (lit 0x0) tag ->
+      BCNever (less (lit 0x2) tag) ->
+      ok s (BKAtLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 x y d argv count) -> BCIdent V top base -> ok s (ret (lit 0x1)) -> P)
+    (empty run : BKVisit V R)
+    (blocked : forall (s : S) (x y a n b t d f : V), BCNever (ok s (empty x y a n b t d f)))
+    (finite : BKUnroll (BKVisit V R) (BKNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf base) empty run)
+    (s : S) (domain actual : V)
+    (start : valid s domain actual base (lit 0x0) (lit 0x80000)) =>
+    let z := lit 0x0;
+    let limit := lit 0x80000;
+    let done := finite (BKWalks V R S ok valid argv count base P)
+      (fun (w : S) (x y t d f : V) (i : valid w x y t d f) => blocked w x y argv count base t d f P)
+      (bkVisitOnce V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkdLeaf
+      S ok load put less cases zero reads stores order leaf argv count base P valid fork pop finish);
+    order s (lit 0x1000) count (ret z) (run domain actual argv count base base z limit) P
+      (fun (h : less (lit 0x1000) count) => zero s P)
+      (fun (h : BCNever (less (lit 0x1000) count)) => done s domain actual base z limit start)

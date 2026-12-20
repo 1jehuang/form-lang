@@ -1,0 +1,186 @@
+import BindExportLaw
+system implements LinkProfile
+
+# A reference contains both the name and the complete commit. Definitions
+# supply data; only a theorem can supply a proof argument.
+proc bkCommit ref kind
+local tag decl
+if ref == 0 goto bad
+tag = load64 ref
+if tag != 2 goto bad
+decl = load64 ref 16
+tag = load64 decl
+if tag != kind goto bad
+return decl
+bad:
+return 0
+end
+
+proc bkThm ref
+local decl ty
+decl = call bkCommit ref 8
+if decl == 0 goto bad
+ty = load64 decl 8
+return ty
+bad:
+return 0
+end
+
+proc bkDef ref
+local decl body
+decl = call bkCommit ref 7
+if decl == 0 goto bad
+body = load64 decl 16
+return body
+bad:
+return 0
+end
+
+# Single use, from the prescribed producer only. bptPut has validated
+# this exact name followed by a space. Use it to find this frame's row,
+# not as a substitute for comparing the declarations across frames.
+proc bkeTake kind i
+local slot name test ref tag
+slot = call bptSlot kind i
+if slot == 0 goto bad
+name = load64 slot
+if name == 0 goto bad
+test = load64 slot 16
+if test != 0 goto bad
+tag = 7
+if kind <= 5 goto found
+if kind == 12 goto found
+tag = 8
+found:
+ref = call bkLookup name
+test = call bkCommit ref tag
+if test == 0 goto bad
+store64 slot ref 16
+return ref
+bad:
+return 0
+end
+
+proc bkePanel i
+local test id info owner
+test = call bkeTake 1 i
+if test == 0 goto bad
+test = call bkeTake 2 i
+if test == 0 goto bad
+test = call bkeTake 6 i
+if test == 0 goto bad
+test = call bkeTake 7 i
+if test == 0 goto bad
+test = call bkeTake 10 i
+if test == 0 goto bad
+id = 1
+loop:
+info = call bvtSpot id
+owner = load64 info 16
+if i != owner goto next
+test = call bkeTake 8 id
+if test == 0 goto bad
+next:
+id = id + 1
+if id <= 16 goto loop
+return 1
+bad:
+return 0
+end
+
+# Remember exactly the partition supplied to buBundle. Completion order
+# can differ from submission order; the owner of each argument cannot.
+space bkeRanges 2064
+proc bkRange group first size
+local p n
+if group == 0 goto bad
+if group > 128 goto bad
+if size == 0 goto bad
+if size > 3 goto bad
+p = addr bkeRanges
+n = group * 16
+p = p + n
+store64 p first
+store64 p size 8
+return 1
+bad:
+return 0
+end
+
+proc bkeBundle group
+local p n i test
+p = addr bkeRanges
+n = group * 16
+p = p + n
+i = load64 p
+n = load64 p 8
+if n == 0 goto bad
+loop:
+test = call bkePanel i
+if test == 0 goto bad
+i = i + 1
+n = n - 1
+if n != 0 goto loop
+return 1
+bad:
+return 0
+end
+
+proc bkeSector i last
+local a p v
+v = call bkeTake 9 i
+if v == 0 goto bad
+if v != last goto bad
+v = call bkeTake 3 i
+if v == 0 goto bad
+a = addr bphSectors
+p = i * 48
+p = a + p
+v = load64 p 16
+if v == 0 goto next
+v = call bkeTake 4 i
+if v == 0 goto bad
+next:
+v = load64 p 32
+if v == 0 goto done
+v = call bkeTake 5 i
+if v == 0 goto bad
+done:
+return 1
+bad:
+return 0
+end
+
+# Grant22 imports Bundle1 and closes both the launch charge and the
+# first panel group. Require the actual last global in each job.
+proc bkExports role last
+local ref group ok
+if role > 300 goto sector
+if role > 100 goto bundle
+ref = call bkeTake 11 role
+if ref == 0 goto bad
+if ref != last goto bad
+if role != 22 goto done
+group = 1
+goto pairs
+bundle:
+group = role - 100
+pairs:
+ref = call bkeTake 12 group
+if ref == 0 goto bad
+ref = call bkeTake 13 group
+if ref == 0 goto bad
+if group == 1 goto first
+if ref != last goto bad
+first:
+ok = call bkeBundle group
+return ok
+sector:
+role = role - 300
+ok = call bkeSector role last
+return ok
+done:
+return 1
+bad:
+return 0
+end

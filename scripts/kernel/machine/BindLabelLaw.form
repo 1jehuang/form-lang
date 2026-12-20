@@ -1,0 +1,75 @@
+import BindLabelsFlow
+import BindPass
+
+def BKLabel : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bklBucket : V -> V -> (V -> R) -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (to_len : V -> V -> V -> R)
+    (to_find : V -> V -> R)
+    (to_loop : V -> V -> V -> V -> R)
+    (at_bklNext at_bkTable : V)
+    (in_name in_n in_chain in_links : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (Word : V -> V -> V -> Prop) (Same : V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (Word a b))
+    (compare : forall (a b c : V), BCReply V R ok (use_bklSame a b c) (Same a b c))
+    (zero : BCNever (ok (ret (lit 0x0))))
+    (next : forall (a b c d : V), BCNever (ok (to_loop a b c d))) (P : Prop)
+    (hit : (forall (i m ref : V),
+      Word in_chain (lit 0x0) i -> BCDiff V i (lit 0x0) ->
+      Same in_name in_n (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) m ->
+      BCDiff V m (lit 0x0) ->
+      Word (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) (lit 0x10) ref ->
+      ok (ret ref) -> P)),
+  ok (Plan_bkLookup_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+    write8 write16 write32 write64 use_bklBucket
+    use_bklSame
+    to_len to_find to_loop at_bklNext at_bkTable in_name in_n in_chain in_links) -> P
+
+theorem bkLabelLaw : BKLabel :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bklBucket : V -> V -> (V -> R) -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (to_len : V -> V -> V -> R)
+    (to_find : V -> V -> R)
+    (to_loop : V -> V -> V -> V -> R)
+    (at_bklNext at_bkTable : V)
+    (in_name in_n in_chain in_links : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (Word : V -> V -> V -> Prop) (Same : V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (Word a b))
+    (compare : forall (a b c : V), BCReply V R ok (use_bklSame a b c) (Same a b c))
+    (zero : BCNever (ok (ret (lit 0x0))))
+    (next : forall (a b c d : V), BCNever (ok (to_loop a b c d))) (P : Prop)
+    (hit : (forall (i m ref : V),
+      Word in_chain (lit 0x0) i -> BCDiff V i (lit 0x0) ->
+      Same in_name in_n (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) m ->
+      BCDiff V m (lit 0x0) ->
+      Word (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) (lit 0x10) ref ->
+      ok (ret ref) -> P)) =>
+  let z := lit 0x0;
+  let row := fun (i : V) => sat i (lit 0x1);
+  let item := fun (i : V) => plus at_bkTable (mul (row i) (lit 0x18));
+  let link := fun (i : V) => plus in_links (mul (row i) (lit 0x8));
+  let miss := fun (i : V) => to_loop in_name in_n (link i) in_links;
+  let found := fun (i : V) => read64 (item i) (lit 0x10) ret;
+  let test := fun (i : V) => use_bklSame in_name in_n (item i);
+  bcGuard V R ok eq z cases (ret z) zero
+    (read64 in_chain z) (Word in_chain z) (reads in_chain z)
+    (fun (i : V) => test i (fun (m : V) => eq m z (miss i) (found i))) P
+    (fun (i : V) (index : Word in_chain z i) (live : BCDiff V i z) =>
+      bcGuard V R ok eq z cases (miss i) (next in_name in_n (link i) in_links)
+        (test i) (Same in_name in_n (item i)) (compare in_name in_n (item i))
+        (fun (m : V) => found i) P
+        (fun (m : V) (answer : Same in_name in_n (item i) m) (matchOk : BCDiff V m z) =>
+          reads (item i) (lit 0x10) ret P
+            (fun (ref : V) => hit i m ref index live answer matchOk)))

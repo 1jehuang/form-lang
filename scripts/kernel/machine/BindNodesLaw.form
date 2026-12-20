@@ -1,0 +1,80 @@
+import BindNodesFlow
+import BindPass
+
+# A field mismatch cannot produce a local hit when advancing is blocked.
+theorem bkField (V R : Type1) (ok : R -> Prop) (eq : V -> V -> R -> R -> R)
+    (cases : BCCase V R ok eq) (next : R) (blocked : BCNever (ok next))
+    (op : (V -> R) -> R) (fact : V -> Prop) (read : BCReply V R ok op fact)
+    (want : V) (hit : R) (P : Prop) (use : fact want -> ok hit -> P) :
+    ok (op (fun (x : V) => eq x want hit next)) -> P :=
+  read (fun (x : V) => eq x want hit next) P (fun (x : V) (got : fact x) =>
+    cases x want hit next P
+      (fun (same : BCIdent V x want) => use (same fact got))
+      (fun (diff : BCDiff V x want) => blocked P))
+
+def BKNode : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (to_scan : V -> V -> V -> V -> V -> V -> R)
+    (to_next : V -> V -> V -> V -> V -> V -> R)
+    (at_bknHeads at_bknUsed at_bknPool : V)
+    (in_tag in_a in_b in_slot in_p in_head : V)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq)
+    (reads : forall (q i : V), BCReply V R ok (read64 q i) (load q i))
+    (candidate : BCDiff V in_p (lit 0x0))
+    (blocked : BCNever (ok (to_next in_tag in_a in_b in_slot in_p in_head)))
+    (P : Prop) (use : load in_p (lit 0x8) in_a -> load in_p (lit 0x10) in_b ->
+      load in_p (lit 0x0) in_tag -> ok (ret in_p) -> P),
+    ok (Plan_bkNode_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 to_scan to_next
+      at_bknHeads at_bknUsed at_bknPool in_tag in_a in_b in_slot in_p in_head) -> P
+
+theorem bkNodeLaw : BKNode :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (to_scan : V -> V -> V -> V -> V -> V -> R)
+    (to_next : V -> V -> V -> V -> V -> V -> R)
+    (at_bknHeads at_bknUsed at_bknPool : V)
+    (in_tag in_a in_b in_slot in_p in_head : V)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq)
+    (reads : forall (q i : V), BCReply V R ok (read64 q i) (load q i))
+    (candidate : BCDiff V in_p (lit 0x0))
+    (blocked : BCNever (ok (to_next in_tag in_a in_b in_slot in_p in_head)))
+    (P : Prop) (use : load in_p (lit 0x8) in_a -> load in_p (lit 0x10) in_b ->
+      load in_p (lit 0x0) in_tag -> ok (ret in_p) -> P) =>
+    let next := to_next in_tag in_a in_b in_slot in_p in_head;
+    let checkTag := read64 in_p (lit 0x0) (fun (t : V) => eq t in_tag (ret in_p) next);
+    let checkB := read64 in_p (lit 0x10) (fun (b : V) => eq b in_b checkTag next);
+    let checkA := read64 in_p (lit 0x8) (fun (a : V) => eq a in_a checkB next);
+    let fresh := (read64 at_bknUsed (lit 0x0) (fun (v_n24 : V) =>
+      lt v_n24 (lit 0x800000)
+        (let v_x26 := mul v_n24 (lit 0x20);
+        let v_p28 := plus at_bknPool v_x26;
+        write64 v_p28 (lit 0x0) in_tag
+          (write64 v_p28 (lit 0x8) in_a
+            (write64 v_p28 (lit 0x10) in_b
+              (write64 v_p28 (lit 0x18) in_head
+                (let v_n33 := plus v_n24 (lit 0x1);
+                write64 at_bknUsed (lit 0x0) v_n33
+                  (write64 in_slot (lit 0x0) v_p28
+                    (ret v_p28)))))))
+        (ret (lit 0x0))));
+    cases in_p (lit 0x0) fresh checkA P
+      (fun (zero : BCIdent V in_p (lit 0x0)) (h : ok fresh) => candidate P zero)
+      (fun (nz : BCDiff V in_p (lit 0x0)) =>
+        bkField V R ok eq cases next blocked (read64 in_p (lit 0x8))
+          (load in_p (lit 0x8)) (reads in_p (lit 0x8)) in_a checkB P
+          (fun (a : load in_p (lit 0x8) in_a) =>
+            bkField V R ok eq cases next blocked (read64 in_p (lit 0x10))
+              (load in_p (lit 0x10)) (reads in_p (lit 0x10)) in_b checkTag P
+              (fun (b : load in_p (lit 0x10) in_b) =>
+                bkField V R ok eq cases next blocked (read64 in_p (lit 0x0))
+                  (load in_p (lit 0x0)) (reads in_p (lit 0x0)) in_tag (ret in_p) P (use a b))))

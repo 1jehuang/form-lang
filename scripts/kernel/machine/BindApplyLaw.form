@@ -1,0 +1,160 @@
+import BindDomainFlow
+import BindPass
+
+# A cursor is the actual residual loop in the compiler's continuation
+# plan, not a second iterator. Quantify over *all* finite unfoldings,
+# starting at a continuation which cannot accept. There is no induction
+# hypothesis that a recursive call returns, or succeeds if it returns.
+def BKCursor (V R : Type1) : Type1 := V -> V -> V -> V -> V -> R
+
+def BKUnroll (X : Type1) (step : X -> X) (blocked run : X) : Prop :=
+  forall (I : X -> Prop), I blocked -> (forall (f : X), I f -> I (step f)) -> I run
+
+def BKPreserves (V R : Type1) (ok : R -> Prop) (valid : V -> V -> V -> V -> V -> Prop)
+    (P : Prop) (run : BKCursor V R) : Prop :=
+  forall (root args count used ptr : V), valid root args count used ptr ->
+    ok (run root args count used ptr) -> P
+
+# Extension of an application derivation by exactly one argument. The
+# consumed list is from args up to ptr, used counts the binders already supplied.
+# The cursor must have obtained a Pi, the actual global at ptr, its type
+# (not its term), a successful match under that prefix, and the Pi tail.
+def BKAdvance (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (read : V -> V -> V -> Prop) (compare : V -> V -> V -> V -> V -> Prop)
+    (valid : V -> V -> V -> V -> V -> Prop) : Prop :=
+  forall (root args count used ptr tag arg kind decl ty domain answer tail : V),
+    valid root args count used ptr -> BCDiff V used count -> BCDiff V root (lit 0x0) ->
+    read root (lit 0x0) tag -> BCIdent V tag (lit 0x4) ->
+    read ptr (lit 0x0) arg -> BCDiff V arg (lit 0x0) ->
+    read arg (lit 0x0) kind -> BCIdent V kind (lit 0x2) ->
+    read arg (lit 0x10) decl -> BCDiff V decl (lit 0x0) ->
+    read decl (lit 0x8) ty -> read root (lit 0x8) domain ->
+    compare domain ty args used answer -> BCDiff V answer (lit 0x0) ->
+    read root (lit 0x10) tail ->
+    valid tail args count (plus used (lit 0x1)) (plus ptr (lit 0x8))
+
+def BKFirst : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkDomain : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit 0x0))))
+    (read : V -> V -> V -> Prop) (compare : V -> V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (read a b))
+    (checks : forall (d t args used : V), BCReply V R ok (use_bkDomain d t args used) (compare d t args used))
+    (valid : V -> V -> V -> V -> V -> Prop)
+    (advance : BKAdvance V lit plus read compare valid) (P : Prop)
+    (stop : forall (root args count used ptr : V), valid root args count used ptr ->
+      BCIdent V used count -> ok (ret root) -> P)
+    (f : BKCursor V R) (ih : BKPreserves V R ok valid P f),
+    BKPreserves V R ok valid P (Plan_bkApply_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain f)
+
+theorem bkApplyOne : BKFirst :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkDomain : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit 0x0))))
+    (read : V -> V -> V -> Prop) (compare : V -> V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (read a b))
+    (checks : forall (d t args used : V), BCReply V R ok (use_bkDomain d t args used) (compare d t args used))
+    (valid : V -> V -> V -> V -> V -> Prop)
+    (advance : BKAdvance V lit plus read compare valid) (P : Prop)
+    (stop : forall (root args count used ptr : V), valid root args count used ptr ->
+      BCIdent V used count -> ok (ret root) -> P)
+    (f : BKCursor V R) (ih : BKPreserves V R ok valid P f)
+    (root args count used ptr : V) (inv : valid root args count used ptr) =>
+    let z := lit 0x0;
+    let fail := ret z;
+    let go := fun (tail : V) => f tail args count (plus used (lit 0x1)) (plus ptr (lit 0x8));
+    let answerAt := fun (answer : V) => eq answer z fail (read64 root (lit 0x10) go);
+    let domainAt := fun (ty domain : V) => use_bkDomain domain ty args used answerAt;
+    let typeAt := fun (ty : V) => read64 root (lit 0x8) (domainAt ty);
+    let declAt := fun (decl : V) => eq decl z fail (read64 decl (lit 0x8) typeAt);
+    let kindAt := fun (arg kind : V) => eq kind (lit 0x2) (read64 arg (lit 0x10) declAt) fail;
+    let argAt := fun (arg : V) => eq arg z fail (read64 arg z (kindAt arg));
+    let tagAt := fun (tag : V) => eq tag (lit 0x4) (read64 ptr z argAt) fail;
+    let step := eq root z fail (read64 root z tagAt);
+    cases used count (ret root) step P (stop root args count used ptr inv)
+      (fun (more : BCDiff V used count) =>
+        cases root z fail (read64 root z tagAt) P (fun (e : BCIdent V root z) => zero P)
+        (fun (live : BCDiff V root z) =>
+          reads root z tagAt P (fun (tag : V) (r1 : read root z tag) =>
+            cases tag (lit 0x4) (read64 ptr z argAt) fail P
+            (fun (pi : BCIdent V tag (lit 0x4)) =>
+              reads ptr z argAt P (fun (arg : V) (r2 : read ptr z arg) =>
+                cases arg z fail (read64 arg z (kindAt arg)) P (fun (e : BCIdent V arg z) => zero P)
+                (fun (present : BCDiff V arg z) =>
+                  reads arg z (kindAt arg) P (fun (kind : V) (r3 : read arg z kind) =>
+                    cases kind (lit 0x2) (read64 arg (lit 0x10) declAt) fail P
+                    (fun (global : BCIdent V kind (lit 0x2)) =>
+                      reads arg (lit 0x10) declAt P (fun (decl : V) (r4 : read arg (lit 0x10) decl) =>
+                        cases decl z fail (read64 decl (lit 0x8) typeAt) P (fun (e : BCIdent V decl z) => zero P)
+                        (fun (committed : BCDiff V decl z) =>
+                          reads decl (lit 0x8) typeAt P (fun (ty : V) (r5 : read decl (lit 0x8) ty) =>
+                            reads root (lit 0x8) (domainAt ty) P (fun (dom : V) (r6 : read root (lit 0x8) dom) =>
+                              bcGuard V R ok eq z cases fail zero (use_bkDomain dom ty args used)
+                                (compare dom ty args used) (checks dom ty args used)
+                                (fun (v : V) => read64 root (lit 0x10) go) P
+                                (fun (answer : V) (hit : compare dom ty args used answer) (yes : BCDiff V answer z) =>
+                                  reads root (lit 0x10) go P (fun (tail : V) (r7 : read root (lit 0x10) tail) =>
+                                    ih tail args count (plus used (lit 0x1)) (plus ptr (lit 0x8))
+                                      (advance root args count used ptr tag arg kind decl ty dom answer tail inv more live
+                                        r1 pi r2 present r3 global r4 committed r5 r6 hit yes r7))))))))
+                    (fun (d : BCDiff V kind (lit 0x2)) => zero P)))))
+            (fun (d : BCDiff V tag (lit 0x4)) => zero P))))
+
+# Acceptance of the public entry for a finite execution entails the
+# invariant at a fully consumed telescope. No progress is assumed.
+def BKApply : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkDomain : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit 0x0))))
+    (read : V -> V -> V -> Prop) (compare : V -> V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (read a b))
+    (checks : forall (d t args used : V), BCReply V R ok (use_bkDomain d t args used) (compare d t args used))
+    (valid : V -> V -> V -> V -> V -> Prop)
+    (advance : BKAdvance V lit plus read compare valid) (P : Prop)
+    (stop : forall (root args count used ptr : V), valid root args count used ptr ->
+      BCIdent V used count -> ok (ret root) -> P)
+    (empty run : BKCursor V R)
+    (no : forall (r a n i p : V), BCNever (ok (empty r a n i p)))
+    (finite : BKUnroll (BKCursor V R) (Plan_bkApply_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain) empty run)
+    (root argv count : V) (start : valid root argv count (lit 0x0) argv)
+    (bounds : forall (x y : V) (a b : R) (Q : Prop),
+      (ok a -> Q) -> (ok b -> Q) -> ok (lt x y a b) -> Q),
+    ok (Plan_bkApply V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain run root argv count) -> P
+
+theorem bkApplyLaw : BKApply :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkDomain : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit 0x0))))
+    (read : V -> V -> V -> Prop) (compare : V -> V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (read a b))
+    (checks : forall (d t args used : V), BCReply V R ok (use_bkDomain d t args used) (compare d t args used))
+    (valid : V -> V -> V -> V -> V -> Prop)
+    (advance : BKAdvance V lit plus read compare valid) (P : Prop)
+    (stop : forall (root args count used ptr : V), valid root args count used ptr ->
+      BCIdent V used count -> ok (ret root) -> P)
+    (empty run : BKCursor V R)
+    (no : forall (r a n i p : V), BCNever (ok (empty r a n i p)))
+    (finite : BKUnroll (BKCursor V R) (Plan_bkApply_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain) empty run)
+    (root argv count : V) (start : valid root argv count (lit 0x0) argv)
+    (bounds : forall (x y : V) (a b : R) (Q : Prop),
+      (ok a -> Q) -> (ok b -> Q) -> ok (lt x y a b) -> Q) =>
+    let done := finite (BKPreserves V R ok valid P)
+      (fun (r a n i p : V) (inv : valid r a n i p) => no r a n i p P)
+      (bkApplyOne V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkDomain
+        ok cases zero read compare reads checks valid advance P stop);
+    bounds (lit 0x1000) count (ret (lit 0x0)) (run root argv count (lit 0x0) argv) P
+      (zero P) (done root argv count (lit 0x0) argv start)

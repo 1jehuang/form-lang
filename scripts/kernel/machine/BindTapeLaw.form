@@ -1,0 +1,146 @@
+import BindTapeFlow
+import BindPass
+
+# le y x describes the false arm of x < y.
+def bkScopeOrder (V R : Type1) (ok : R -> Prop) (lt : V -> V -> R -> R -> R)
+    (le : V -> V -> Prop) : Prop :=
+  forall (x y : V) (a b : R) (P : Prop),
+    (BCNever (le y x) -> ok a -> P) -> (le y x -> ok b -> P) -> ok (lt x y a b) -> P
+
+def BKTapeScope : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkNode : V -> V -> V -> (V -> R) -> R)
+    (to_make : V -> V -> R)
+    (tag arg depth table done : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (notZero : BCDiff V tag (lit 0x0)) (notOne : BCDiff V tag (lit 0x1))
+    (le : V -> V -> Prop) (order : bkScopeOrder V R ok lt le)
+    (load : V -> V -> V -> Prop)
+    (reads : forall (p i : V), BCReply V R ok (read64 p i) (load p i))
+    (P : Prop) (use : BCDiff V arg (lit 0x0) -> le arg done -> forall (node : V),
+      load (plus table (mul (sat arg (lit 0x1)) (lit 0x18))) (lit 0x10) node ->
+      BCDiff V node (lit 0x0) -> ok (ret node) -> P),
+    ok (Plan_bktLeaf V R lit ret
+      eq lt
+      plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64
+      write8 write16 write32 write64
+      use_bkNode
+      to_make
+      tag arg depth table done) -> P
+
+theorem bkTapeScope : BKTapeScope :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkNode : V -> V -> V -> (V -> R) -> R)
+    (to_make : V -> V -> R)
+    (tag arg depth table done : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (notZero : BCDiff V tag (lit 0x0)) (notOne : BCDiff V tag (lit 0x1))
+    (le : V -> V -> Prop) (order : bkScopeOrder V R ok lt le)
+    (load : V -> V -> V -> Prop)
+    (reads : forall (p i : V), BCReply V R ok (read64 p i) (load p i))
+    (P : Prop) (use : BCDiff V arg (lit 0x0) -> le arg done -> forall (node : V),
+      load (plus table (mul (sat arg (lit 0x1)) (lit 0x18))) (lit 0x10) node ->
+      BCDiff V node (lit 0x0) -> ok (ret node) -> P) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let p := plus table (mul (sat arg one) (lit 0x18));
+  let fetch := read64 p (lit 0x10) (fun (node : V) => ret node);
+  let scoped := lt done arg bad fetch;
+  let variable := lt depth arg bad (to_make tag arg);
+  let nonzero := eq tag one variable scoped;
+  cases tag z (lt arg (lit 0x20) (to_make tag arg) bad) (eq arg z bad nonzero) P
+    (fun (h : BCIdent V tag z) => notZero (ok (lt arg (lit 0x20) (to_make tag arg) bad) -> P) h)
+    (fun (h : BCDiff V tag z) => cases arg z bad nonzero P
+      (fun (zero : BCIdent V arg z) => closed P)
+      (fun (nz : BCDiff V arg z) => cases tag one variable scoped P
+        (fun (var : BCIdent V tag one) => notOne (ok variable -> P) var)
+        (fun (ref : BCDiff V tag one) => order done arg bad fetch P
+          (fun (forward : BCNever (le arg done)) => closed P)
+          (fun (bound : le arg done) => reads p (lit 0x10) (fun (node : V) => ret node) P
+            (fun (node : V) (got : load p (lit 0x10) node) (accepted : ok (ret node)) =>
+              use nz bound node got
+                (fun (Q : Prop) (zero : BCIdent V node z) =>
+                  closed Q (zero (fun (v : V) => ok (ret v)) accepted)) accepted)))))
+
+def BKTapeEnd : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bktCommit : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktPair : V -> V -> (V -> R) -> R)
+    (to_loop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (to_pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (to_push : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (to_next : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (at_bktTerms at_bktFloors : V)
+    (data table n count base top floor frames depth done : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (last : BCIdent V (sat count (lit 0x1)) (lit 0x0))
+    (P : Prop) (use : BCIdent V depth (lit 0x0) -> BCIdent V top base ->
+      BCIdent V done n -> ok (ret (lit 0x1)) -> P),
+    ok (Plan_bkTape_next V R lit ret
+      eq lt
+      plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64
+      write8 write16 write32 write64
+      use_bktCommit
+      use_bktLeaf
+      use_bktPair
+      to_loop
+      to_pair
+      to_push
+      to_next
+      at_bktTerms at_bktFloors
+      data table n count base top floor frames depth done) -> P
+
+theorem bkTapeEnd : BKTapeEnd :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bktCommit : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktPair : V -> V -> (V -> R) -> R)
+    (to_loop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (to_pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (to_push : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (to_next : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (at_bktTerms at_bktFloors : V)
+    (data table n count base top floor frames depth done : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (last : BCIdent V (sat count (lit 0x1)) (lit 0x0))
+    (P : Prop) (use : BCIdent V depth (lit 0x0) -> BCIdent V top base ->
+      BCIdent V done n -> ok (ret (lit 0x1)) -> P) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let good := ret (lit 0x1);
+  let left := sat count (lit 0x1);
+  let more := to_loop (plus data (lit 0x10)) table n left base top floor frames depth done;
+  let complete := eq done n good bad;
+  let balanced := eq top base complete bad;
+  cases left z (eq depth z balanced bad) more P
+    (fun (end : BCIdent V left z) => cases depth z balanced bad P
+      (fun (empty : BCIdent V depth z) => cases top base complete bad P
+        (fun (flat : BCIdent V top base) => cases done n good bad P
+          (use empty flat) (fun (short : BCDiff V done n) => closed P))
+        (fun (extra : BCDiff V top base) => closed P))
+      (fun (nested : BCDiff V depth z) => closed P))
+    (fun (again : BCDiff V left z) => again (ok more -> P) last)

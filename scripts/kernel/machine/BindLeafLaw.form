@@ -1,0 +1,89 @@
+import BindDomainFlow
+import BindPass
+
+# Three alternatives expressed by elimination into any proposition P.
+def BKLeaf : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop) (less : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (reads : forall (a j : V), BCReply V R ok (read64 a j) (load a j))
+    (order : forall (a b : V) (u v : R) (Q : Prop),
+      (less a b -> ok u -> Q) -> (BCNever (less a b) -> ok v -> Q) -> ok (lt a b u v) -> Q)
+    (x y depth argv count : V) (P : Prop)
+    (plain : forall (t : V), load x (lit 0x0) t -> BCDiff V t (lit 0x1) -> BCIdent V x y -> P)
+    (bound : forall (t : V), load x (lit 0x0) t -> BCIdent V t (lit 0x1) ->
+      forall (i : V), load x (lit 0x8) i -> BCDiff V i (lit 0x0) ->
+      BCNever (less depth i) -> BCIdent V x y -> P)
+    (outer : forall (t : V), load x (lit 0x0) t -> BCIdent V t (lit 0x1) ->
+      forall (i : V), load x (lit 0x8) i -> BCDiff V i (lit 0x0) ->
+      less depth i -> BCNever (less count (sat i depth)) ->
+      forall (s : V), load y (lit 0x0) s -> BCIdent V s (lit 0x2) ->
+      forall (w : V), load (plus argv (mul (sat count (sat i depth)) (lit 0x8))) (lit 0x0) w ->
+      BCIdent V w y -> P),
+  ok (Plan_bkdLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    (Plan_bkdLeaf_exact V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (a b : V) => ret (lit 0x0))) x y depth argv count) -> P
+
+theorem bkLeafLaw : BKLeaf :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop) (less : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (reads : forall (a j : V), BCReply V R ok (read64 a j) (load a j))
+    (order : forall (a b : V) (u v : R) (Q : Prop),
+      (less a b -> ok u -> Q) -> (BCNever (less a b) -> ok v -> Q) -> ok (lt a b u v) -> Q)
+    (x y depth argv count : V) (P : Prop)
+    (plain : forall (t : V), load x (lit 0x0) t -> BCDiff V t (lit 0x1) -> BCIdent V x y -> P)
+    (bound : forall (t : V), load x (lit 0x0) t -> BCIdent V t (lit 0x1) ->
+      forall (i : V), load x (lit 0x8) i -> BCDiff V i (lit 0x0) ->
+      BCNever (less depth i) -> BCIdent V x y -> P)
+    (outer : forall (t : V), load x (lit 0x0) t -> BCIdent V t (lit 0x1) ->
+      forall (i : V), load x (lit 0x8) i -> BCDiff V i (lit 0x0) ->
+      less depth i -> BCNever (less count (sat i depth)) ->
+      forall (s : V), load y (lit 0x0) s -> BCIdent V s (lit 0x2) ->
+      forall (w : V), load (plus argv (mul (sat count (sat i depth)) (lit 0x8))) (lit 0x0) w ->
+      BCIdent V w y -> P) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let bad := ret z;
+  let exact := Plan_bkdLeaf_exact V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 (fun (a b : V) => ret (lit 0x0));
+  let finish := fun (w : V) (use : BCIdent V w y -> P) =>
+    cases w y (ret one) bad P
+      (fun (same : BCIdent V w y) (h : ok (ret one)) => use same)
+      (fun (diff : BCDiff V w y) => closed P);
+  let slot := fun (i : V) => plus argv (mul (sat count (sat i depth)) (lit 0x8));
+  let fetch := fun (i : V) => read64 (slot i) z (fun (w : V) => exact w y);
+  let actual := fun (i s : V) => eq s (lit 0x2) (fetch i) bad;
+  let lookup := fun (i : V) => lt count (sat i depth) bad (read64 y z (actual i));
+  let scope := fun (i : V) => lt depth i (lookup i) (exact x y);
+  let variable := read64 x (lit 0x8) (fun (i : V) => eq i z bad (scope i));
+  reads x z (fun (t : V) => eq t one variable (exact x y)) P
+    (fun (t : V) (tag : load x z t) =>
+      cases t one variable (exact x y) P
+        (fun (var : BCIdent V t one) =>
+          bcGuard V R ok eq z cases bad closed (read64 x (lit 0x8)) (load x (lit 0x8))
+            (reads x (lit 0x8)) scope P
+            (fun (i : V) (idx : load x (lit 0x8) i) (nz : BCDiff V i z) =>
+              order depth i (lookup i) (exact x y) P
+                (fun (free : less depth i) =>
+                  order count (sat i depth) bad (read64 y z (actual i)) P
+                    (fun (over : less count (sat i depth)) => closed P)
+                    (fun (fits : BCNever (less count (sat i depth))) =>
+                      reads y z (actual i) P (fun (s : V) (got : load y z s) =>
+                        cases s (lit 0x2) (fetch i) bad P
+                          (fun (two : BCIdent V s (lit 0x2)) =>
+                            reads (slot i) z (fun (w : V) => exact w y) P
+                              (fun (w : V) (arg : load (slot i) z w) =>
+                                finish w (outer t tag var i idx nz free fits s got two w arg)))
+                          (fun (wrong : BCDiff V s (lit 0x2)) => closed P))))
+                (fun (local : BCNever (less depth i)) => finish x (bound t tag var i idx nz local))))
+        (fun (other : BCDiff V t one) => finish x (plain t tag other)))

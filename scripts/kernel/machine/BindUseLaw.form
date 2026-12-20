@@ -1,0 +1,191 @@
+import BindVerifyFlow
+import BindPass
+
+def BKBring : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (defn : V -> (V -> R) -> R)
+    (applyFn : V -> V -> V -> (V -> R) -> R)
+    (bring rows n : V) (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (loadFact : V -> V -> V -> Prop)
+    (loadRule : forall (a b : V), BCReply V R ok (read64 a b) (loadFact a b))
+    (defnFact : V -> V -> Prop)
+    (defnRule : forall (a : V), BCReply V R ok (defn a) (defnFact a))
+    (applyFnFact : V -> V -> V -> V -> Prop)
+    (applyFnRule : forall (a b c : V), BCReply V R ok (applyFn a b c) (applyFnFact a b c))
+    (P : Prop) (finish : forall (closure tag root tail : V),
+      defnFact bring closure ->
+      BCDiff V closure (lit 0x0) ->
+      loadFact closure (lit 0x0) tag ->
+      BCIdent V tag (lit 0x5) ->
+      loadFact closure (lit 0x10) root ->
+      applyFnFact root rows n tail ->
+      BCDiff V tail (lit 0x0) ->
+      ok (ret tail) -> P),
+    ok (Plan_bkvBring V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      defn applyFn bring rows n) -> P
+
+theorem bkBringLaw : BKBring :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (defn : V -> (V -> R) -> R)
+    (applyFn : V -> V -> V -> (V -> R) -> R)
+    (bring rows n : V) (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (loadFact : V -> V -> V -> Prop)
+    (loadRule : forall (a b : V), BCReply V R ok (read64 a b) (loadFact a b))
+    (defnFact : V -> V -> Prop)
+    (defnRule : forall (a : V), BCReply V R ok (defn a) (defnFact a))
+    (applyFnFact : V -> V -> V -> V -> Prop)
+    (applyFnRule : forall (a b c : V), BCReply V R ok (applyFn a b c) (applyFnFact a b c))
+    (P : Prop) (finish : forall (closure tag root tail : V),
+      defnFact bring closure ->
+      BCDiff V closure (lit 0x0) ->
+      loadFact closure (lit 0x0) tag ->
+      BCIdent V tag (lit 0x5) ->
+      loadFact closure (lit 0x10) root ->
+      applyFnFact root rows n tail ->
+      BCDiff V tail (lit 0x0) ->
+      ok (ret tail) -> P) =>
+    let bkAfterRoot := fun (closure tag root : V) =>
+      applyFn root rows n (fun (tail : V) => ret tail);
+    let bkAfterTag := fun (closure tag : V) =>
+      read64 closure (lit 0x10) (fun (root : V) => bkAfterRoot closure tag root);
+    let bkAfterClosure := fun (closure : V) =>
+      read64 closure (lit 0x0) (fun (tag : V) => eq tag (lit 0x5) (bkAfterTag closure tag) (ret (lit 0x0)));
+    bcGuard V R ok eq (lit 0x0) cases (ret (lit 0x0)) closed
+      (defn bring) (defnFact bring) (defnRule bring)
+      (fun (closure : V) => bkAfterClosure closure) P
+      (fun (closure : V) (hclosure : defnFact bring closure) (checkedclosure : BCDiff V closure (lit 0x0)) =>
+      loadRule closure (lit 0x0)
+      (fun (tag : V) => eq tag (lit 0x5) (bkAfterTag closure tag) (ret (lit 0x0))) P
+      (fun (tag : V) (htag : loadFact closure (lit 0x0) tag) =>
+      cases tag (lit 0x5) (bkAfterTag closure tag) (ret (lit 0x0)) P
+      (fun (checkedtag : BCIdent V tag (lit 0x5)) =>
+      loadRule closure (lit 0x10)
+      (fun (root : V) => bkAfterRoot closure tag root) P
+      (fun (root : V) (hroot : loadFact closure (lit 0x10) root) =>
+      applyFnRule root rows n
+      (fun (tail : V) => ret tail) P
+      (fun (tail : V) (htail : applyFnFact root rows n tail) (accepted : ok (ret tail)) =>
+      let checkedtail : BCDiff V tail (lit 0x0) := fun (Q : Prop) (same : BCIdent V tail (lit 0x0)) => closed Q (same (fun (u : V) => ok (ret u)) accepted);
+      finish closure tag root tail
+      hclosure checkedclosure htag checkedtag hroot htail checkedtail accepted)))
+      (fun (wrong : BCDiff V tag (lit 0x5)) => closed P)))
+
+def BKUse : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (spine : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (indices : V -> V -> V -> V -> (V -> R) -> R)
+    (domain : V -> V -> V -> V -> (V -> R) -> R)
+    (bringAddr argvArg argvData consumer grants parts sectors tail n : V) (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (stores : BCWrite V R ok write64)
+    (loadFact : V -> V -> V -> Prop)
+    (loadRule : forall (a b : V), BCReply V R ok (read64 a b) (loadFact a b))
+    (spineFact : V -> V -> V -> V -> V -> V -> V -> Prop)
+    (spineRule : forall (a b c d e f : V), BCReply V R ok (spine a b c d e f) (spineFact a b c d e f))
+    (indicesFact : V -> V -> V -> V -> V -> Prop)
+    (indicesRule : forall (a b c d : V), BCReply V R ok (indices a b c d) (indicesFact a b c d))
+    (domainFact : V -> V -> V -> V -> V -> Prop)
+    (domainRule : forall (a b c d : V), BCReply V R ok (domain a b c d) (domainFact a b c d))
+    (P : Prop) (finish : forall (root fnVal goal bring status expected answer : V),
+      loadFact consumer (lit 0x0) root ->
+      loadFact consumer (lit 0x8) fnVal ->
+      loadFact consumer (lit 0x10) goal ->
+      loadFact bringAddr (lit 0x0) bring ->
+      spineFact root fnVal bring goal argvArg grants status ->
+      BCDiff V status (lit 0x0) ->
+      indicesFact (plus argvData (lit 0x8)) parts sectors goal expected ->
+      BCDiff V expected (lit 0x0) ->
+      domainFact tail expected argvData (plus n (lit 0x1)) answer ->
+      BCDiff V answer (lit 0x0) ->
+      ok (ret answer) -> P),
+    ok (Plan_bkvUse V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      spine indices domain bringAddr argvArg argvData consumer grants parts sectors tail n) -> P
+
+theorem bkUseLaw : BKUse :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (spine : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (indices : V -> V -> V -> V -> (V -> R) -> R)
+    (domain : V -> V -> V -> V -> (V -> R) -> R)
+    (bringAddr argvArg argvData consumer grants parts sectors tail n : V) (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0))))
+    (stores : BCWrite V R ok write64)
+    (loadFact : V -> V -> V -> Prop)
+    (loadRule : forall (a b : V), BCReply V R ok (read64 a b) (loadFact a b))
+    (spineFact : V -> V -> V -> V -> V -> V -> V -> Prop)
+    (spineRule : forall (a b c d e f : V), BCReply V R ok (spine a b c d e f) (spineFact a b c d e f))
+    (indicesFact : V -> V -> V -> V -> V -> Prop)
+    (indicesRule : forall (a b c d : V), BCReply V R ok (indices a b c d) (indicesFact a b c d))
+    (domainFact : V -> V -> V -> V -> V -> Prop)
+    (domainRule : forall (a b c d : V), BCReply V R ok (domain a b c d) (domainFact a b c d))
+    (P : Prop) (finish : forall (root fnVal goal bring status expected answer : V),
+      loadFact consumer (lit 0x0) root ->
+      loadFact consumer (lit 0x8) fnVal ->
+      loadFact consumer (lit 0x10) goal ->
+      loadFact bringAddr (lit 0x0) bring ->
+      spineFact root fnVal bring goal argvArg grants status ->
+      BCDiff V status (lit 0x0) ->
+      indicesFact (plus argvData (lit 0x8)) parts sectors goal expected ->
+      BCDiff V expected (lit 0x0) ->
+      domainFact tail expected argvData (plus n (lit 0x1)) answer ->
+      BCDiff V answer (lit 0x0) ->
+      ok (ret answer) -> P) =>
+    let bkAfterExpected := fun (root fnVal goal bring status expected : V) =>
+      domain tail expected argvData (plus n (lit 0x1)) (fun (answer : V) => ret answer);
+    let bkAfterStatus := fun (root fnVal goal bring status : V) =>
+      indices (plus argvData (lit 0x8)) parts sectors goal (fun (expected : V) => eq expected (lit 0x0) (ret (lit 0x0)) (bkAfterExpected root fnVal goal bring status expected));
+    let bkAfterBring := fun (root fnVal goal bring : V) =>
+      spine root fnVal bring goal argvArg grants (fun (status : V) => eq status (lit 0x0) (ret (lit 0x0)) (write64 argvData (lit 0x0) goal (bkAfterStatus root fnVal goal bring status)));
+    let bkAfterGoal := fun (root fnVal goal : V) =>
+      read64 bringAddr (lit 0x0) (fun (bring : V) => bkAfterBring root fnVal goal bring);
+    let bkAfterFnval := fun (root fnVal : V) =>
+      read64 consumer (lit 0x10) (fun (goal : V) => bkAfterGoal root fnVal goal);
+    let bkAfterRoot := fun (root : V) =>
+      read64 consumer (lit 0x8) (fun (fnVal : V) => bkAfterFnval root fnVal);
+    loadRule consumer (lit 0x0)
+      (fun (root : V) => bkAfterRoot root) P
+      (fun (root : V) (hroot : loadFact consumer (lit 0x0) root) =>
+      loadRule consumer (lit 0x8)
+      (fun (fnVal : V) => bkAfterFnval root fnVal) P
+      (fun (fnVal : V) (hfnVal : loadFact consumer (lit 0x8) fnVal) =>
+      loadRule consumer (lit 0x10)
+      (fun (goal : V) => bkAfterGoal root fnVal goal) P
+      (fun (goal : V) (hgoal : loadFact consumer (lit 0x10) goal) =>
+      loadRule bringAddr (lit 0x0)
+      (fun (bring : V) => bkAfterBring root fnVal goal bring) P
+      (fun (bring : V) (hbring : loadFact bringAddr (lit 0x0) bring) =>
+      bcGuard V R ok eq (lit 0x0) cases (ret (lit 0x0)) closed
+      (spine root fnVal bring goal argvArg grants) (spineFact root fnVal bring goal argvArg grants) (spineRule root fnVal bring goal argvArg grants)
+      (fun (status : V) => write64 argvData (lit 0x0) goal (bkAfterStatus root fnVal goal bring status)) P
+      (fun (status : V) (hstatus : spineFact root fnVal bring goal argvArg grants status) (checkedstatus : BCDiff V status (lit 0x0)) =>
+      fun (written : ok (write64 argvData (lit 0x0) goal (bkAfterStatus root fnVal goal bring status))) =>
+      bcGuard V R ok eq (lit 0x0) cases (ret (lit 0x0)) closed
+      (indices (plus argvData (lit 0x8)) parts sectors goal) (indicesFact (plus argvData (lit 0x8)) parts sectors goal) (indicesRule (plus argvData (lit 0x8)) parts sectors goal)
+      (fun (expected : V) => bkAfterExpected root fnVal goal bring status expected) P
+      (fun (expected : V) (hexpected : indicesFact (plus argvData (lit 0x8)) parts sectors goal expected) (checkedexpected : BCDiff V expected (lit 0x0)) =>
+      domainRule tail expected argvData (plus n (lit 0x1))
+      (fun (answer : V) => ret answer) P
+      (fun (answer : V) (hanswer : domainFact tail expected argvData (plus n (lit 0x1)) answer) (accepted : ok (ret answer)) =>
+      let checkedanswer : BCDiff V answer (lit 0x0) := fun (Q : Prop) (same : BCIdent V answer (lit 0x0)) => closed Q (same (fun (u : V) => ok (ret u)) accepted);
+      finish root fnVal goal bring status expected answer
+      hroot hfnVal hgoal hbring hstatus checkedstatus hexpected checkedexpected hanswer checkedanswer accepted))
+      (stores argvData (lit 0x0) goal (bkAfterStatus root fnVal goal bring status) written))))))

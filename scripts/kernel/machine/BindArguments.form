@@ -1,0 +1,126 @@
+import BindArgumentLaw
+system implements LinkProfile
+
+# Use the same directory for all three applications. A nonempty recorded
+# head must have exactly one checked global. A missing head is permitted
+# only in the two sparse queue columns (absence also checked by the
+# producers and by exact saturation of the telescope).
+space bkaData 20488
+space bkaGrants 176
+space bkaPairs 2048
+
+proc bkaGet kind i
+local p ref
+p = call bptSlot kind i
+if p == 0 goto bad
+ref = load64 p 16
+return ref
+bad:
+return 0
+end
+
+proc bkaRows parts sectors
+local k i n base out p h ref used
+if parts == 0 goto bad
+if parts > 256 goto bad
+if sectors == 0 goto bad
+if sectors > 256 goto bad
+base = addr bkaData
+base = base + 8
+out = base
+k = 1
+next:
+n = parts
+if k == 3 goto physical
+if k == 4 goto physical
+if k == 5 goto physical
+if k == 9 goto physical
+if k != 8 goto column
+n = 16
+goto column
+physical:
+n = sectors
+column:
+i = 1
+item:
+p = call bptSlot k i
+if p == 0 goto bad
+h = load64 p
+ref = load64 p 16
+if h == 0 goto missing
+if ref == 0 goto bad
+store64 out ref
+out = out + 8
+goto more
+missing:
+if ref != 0 goto bad
+if k == 4 goto more
+if k != 5 goto bad
+more:
+i = i + 1
+if i <= n goto item
+k = k + 1
+if k <= 10 goto next
+used = out - base
+used = used / 8
+return used
+bad:
+return 0
+end
+
+proc bkaProviders
+local i p ref
+p = addr bkaGrants
+i = 1
+next:
+ref = call bkaGet 11 i
+if ref == 0 goto bad
+store64 p ref
+p = p + 8
+i = i + 1
+if i <= 22 goto next
+return 1
+bad:
+return 0
+end
+
+proc bkaPacked groups
+local i p block proof
+if groups == 0 goto bad
+if groups > 128 goto bad
+p = addr bkaPairs
+i = 1
+next:
+block = call bkaGet 12 i
+if block == 0 goto bad
+proof = call bkaGet 13 i
+if proof == 0 goto bad
+store64 p block
+store64 p proof 8
+p = p + 16
+i = i + 1
+if i <= groups goto next
+return 1
+bad:
+return 0
+end
+
+# The directory also supplies the actual number of paid pairs; require
+# exact divisibility, coverage and no unconsumed ports.
+proc bkArguments rows
+local n groups ok
+n = call bptUsed
+rows = rows + 22
+if rows >= n goto bad
+n = n - rows
+ok = n & 1
+if ok != 0 goto bad
+groups = n / 2
+ok = call bkaProviders
+if ok == 0 goto bad
+ok = call bkaPacked groups
+if ok == 0 goto bad
+return groups
+bad:
+return 0
+end

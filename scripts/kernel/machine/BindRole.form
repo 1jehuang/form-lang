@@ -1,0 +1,176 @@
+import BindReportLaw
+system implements LinkProfile
+
+string bkrGrant "Grant"
+string bkrBundle "Bundle"
+string bkrSector "Sector"
+string bkrApplied "Applied.form"
+string bkrResident "Resident.form"
+string bkrLinked "LinkedKernel.form"
+string bkrForm ".form"
+string bkrBin ".bin"
+string bkrArrow " -> "
+string bkrOpen " ("
+string bkrClose " term action frame bytes)"
+space bkrPath 32
+space bkrLine 128
+
+# Return the first unmatched input position after a complete prefix.
+proc bkrSkip p word
+local c d
+loop:
+c = load8 word
+if c == 0 goto done
+d = load8 p
+if c != d goto bad
+word = word + 1
+p = p + 1
+goto loop
+done:
+return p
+bad:
+return 0
+end
+
+proc bkrEqual p word
+local q c
+q = call bkrSkip p word
+if q == 0 goto bad
+c = load8 q
+if c != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Only sectors admit leading zeroes. Four digits bound accumulation.
+proc bkrIndex p base low high
+local n k c suffix ok
+c = load8 p
+if base == 300 goto init
+if c == 48 goto bad
+init:
+n = 0
+k = 0
+loop:
+c = load8 p
+if c == 46 goto finish
+if k == 4 goto bad
+if c < 48 goto bad
+if c > 57 goto bad
+c = c - 48
+n = n * 10
+n = n + c
+k = k + 1
+p = p + 1
+goto loop
+finish:
+if n < low goto bad
+if n > high goto bad
+if base != 300 goto check
+if k != 4 goto bad
+check:
+suffix = addr bkrForm
+ok = call bkrEqual p suffix
+if ok == 0 goto bad
+n = n + base
+return n
+bad:
+return 0
+end
+
+proc bkRole source
+local word q r
+word = addr bkrGrant
+q = call bkrSkip source word
+if q != 0 goto grant
+word = addr bkrBundle
+q = call bkrSkip source word
+if q != 0 goto bundle
+word = addr bkrSector
+q = call bkrSkip source word
+if q != 0 goto sector
+word = addr bkrApplied
+q = call bkrEqual source word
+if q != 0 goto applied
+word = addr bkrResident
+q = call bkrEqual source word
+if q != 0 goto resident
+word = addr bkrLinked
+q = call bkrEqual source word
+if q != 0 goto linked
+return 0
+grant:
+r = call bkrIndex q 0 1 22
+return r
+bundle:
+r = call bkrIndex q 100 2 128
+return r
+sector:
+r = call bkrIndex q 300 1 256
+return r
+applied:
+return 601
+resident:
+return 602
+linked:
+return 603
+end
+
+# Longest source is LinkedKernel.form (17 bytes).
+proc bkrAppend out source
+local p word
+p = call bindText out source
+word = addr bkrBin
+p = call bindText p word
+store8 p 0
+return p
+end
+
+proc bkPath source
+local role out p
+role = call bkRole source
+if role == 0 goto bad
+out = addr bkrPath
+p = call bkrAppend out source
+return out
+bad:
+return 0
+end
+
+# Rebuild independently of bkrPath so a supplied path cannot validate itself.
+proc bkReport source path bytes ptr stop
+local role line p word q ok n m c d
+if bytes < 1 goto bad
+if bytes > 8388616 goto bad
+if ptr >= stop goto bad
+role = call bkRole source
+if role == 0 goto bad
+line = addr bkrLine
+p = call bindText line source
+word = addr bkrArrow
+q = call bindText p word
+p = call bkrAppend q source
+ok = call bkrEqual path q
+if ok == 0 goto bad
+word = addr bkrOpen
+p = call bindText p word
+p = call bindNumber p bytes
+word = addr bkrClose
+p = call bindText p word
+store8 p 10
+p = p + 1
+n = p - line
+m = stop - ptr
+if n != m goto bad
+loop:
+c = load8 line
+d = load8 ptr
+if c != d goto bad
+line = line + 1
+ptr = ptr + 1
+if ptr != stop goto loop
+return 1
+bad:
+return 0
+end

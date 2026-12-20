@@ -1,0 +1,61 @@
+import BindRootsFlow
+import BindPass
+
+# The empty branch exposes acceptance of the actual store, not a postulated slot identity.
+def BKKeep : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup body : V -> (V -> R) -> R) (dest name : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0)))) (stores : BCWrite V R ok write64)
+    (found defined : V -> V -> Prop) (load : V -> V -> V -> Prop)
+    (look : BCReply V R ok (lookup name) (found name))
+    (defs : forall (x : V), BCReply V R ok (body x) (defined x))
+    (slot : BCReply V R ok (read64 dest (lit 0x0)) (load dest (lit 0x0)))
+    (P : Prop)
+    (empty : forall (x d old : V), found name x -> defined x d -> BCDiff V d (lit 0x0) ->
+      load dest (lit 0x0) old -> BCIdent V old (lit 0x0) ->
+      ok (write64 dest (lit 0x0) x (ret (lit 0x1))) -> ok (ret (lit 0x1)) -> P)
+    (same : forall (x d old : V), found name x -> defined x d -> BCDiff V d (lit 0x0) ->
+      load dest (lit 0x0) old -> BCDiff V old (lit 0x0) -> BCIdent V old x -> ok (ret (lit 0x1)) -> P),
+    ok (Plan_bkgKeep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup body dest name) -> P
+
+theorem bkKeepLaw : BKKeep :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup body : V -> (V -> R) -> R) (dest name : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (closed : BCNever (ok (ret (lit 0x0)))) (stores : BCWrite V R ok write64)
+    (found defined : V -> V -> Prop) (load : V -> V -> V -> Prop)
+    (look : BCReply V R ok (lookup name) (found name))
+    (defs : forall (x : V), BCReply V R ok (body x) (defined x))
+    (slot : BCReply V R ok (read64 dest (lit 0x0)) (load dest (lit 0x0)))
+    (P : Prop)
+    (empty : forall (x d old : V), found name x -> defined x d -> BCDiff V d (lit 0x0) ->
+      load dest (lit 0x0) old -> BCIdent V old (lit 0x0) ->
+      ok (write64 dest (lit 0x0) x (ret (lit 0x1))) -> ok (ret (lit 0x1)) -> P)
+    (same : forall (x d old : V), found name x -> defined x d -> BCDiff V d (lit 0x0) ->
+      load dest (lit 0x0) old -> BCDiff V old (lit 0x0) -> BCIdent V old x -> ok (ret (lit 0x1)) -> P) =>
+    let commit := fun (x old : V) => eq old (lit 0x0)
+      (write64 dest (lit 0x0) x (ret (lit 0x1)))
+      (eq old x (ret (lit 0x1)) (ret (lit 0x0)));
+    let checkSlot := fun (x : V) => read64 dest (lit 0x0) (commit x);
+    look (fun (x : V) => body x (fun (d : V) => eq d (lit 0x0) (ret (lit 0x0)) (checkSlot x))) P
+      (fun (x : V) (hx : found name x) =>
+        bcGuard V R ok eq (lit 0x0) cases (ret (lit 0x0)) closed (body x) (defined x) (defs x)
+          (fun (d : V) => checkSlot x) P (fun (d : V) (hd : defined x d) (live : BCDiff V d (lit 0x0)) =>
+            slot (commit x) P (fun (old : V) (got : load dest (lit 0x0) old) =>
+              cases old (lit 0x0) (write64 dest (lit 0x0) x (ret (lit 0x1)))
+                (eq old x (ret (lit 0x1)) (ret (lit 0x0))) P
+                (fun (zero : BCIdent V old (lit 0x0)) (w : ok (write64 dest (lit 0x0) x (ret (lit 0x1)))) =>
+                  empty x d old hx hd live got zero w (stores dest (lit 0x0) x (ret (lit 0x1)) w))
+                (fun (occupied : BCDiff V old (lit 0x0)) =>
+                  cases old x (ret (lit 0x1)) (ret (lit 0x0)) P (same x d old hx hd live got occupied)
+                    (fun (different : BCDiff V old x) => closed P)))))

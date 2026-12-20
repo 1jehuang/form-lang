@@ -1,0 +1,133 @@
+import BindTapeLaw
+system implements LinkProfile
+
+# One slot per possible action: only leaves increase stack size.
+space bktTerms 4194304
+space bktFloors 65536
+
+proc bktLeaf tag arg depth table done
+local off p node
+if tag == 0 goto sort
+if arg == 0 goto bad
+if tag == 1 goto var
+# Only the completed prefix belongs to this invocation.
+if arg > done goto bad
+off = arg - 1
+off = off * 24
+p = table + off
+node = load64 p 16
+return node
+var:
+if arg > depth goto bad
+goto make
+sort:
+if arg >= 32 goto bad
+make:
+node = call bkNode tag arg 0
+return node
+bad:
+return 0
+end
+
+proc bktPair tag p
+local a b node
+a = load64 p
+b = load64 p 8
+node = call bkNode tag a b
+return node
+end
+
+proc bktCommit tag base table done
+local off entry decl src len word ref
+decl = call bktPair tag base
+if decl == 0 goto bad
+off = done * 24
+entry = table + off
+src = load64 entry
+len = load64 entry 8
+word = call bkWord src len
+if word == 0 goto bad
+ref = call bkNode 2 word decl
+if ref == 0 goto bad
+entry = entry + 16
+store64 entry ref
+return 1
+bad:
+return 0
+end
+
+proc bkTape data size table n
+local count expected base top floor frames depth done tag arg used node
+if n == 0 goto bad
+if n > 16384 goto bad
+if size < 8 goto bad
+count = load64 data
+if count == 0 goto bad
+if count > 524288 goto bad
+expected = count * 16
+expected = expected + 8
+if expected != size goto bad
+data = data + 8
+base = addr bktTerms
+top = base
+floor = base
+frames = addr bktFloors
+depth = 0
+done = 0
+loop:
+tag = load64 data
+arg = load64 data 8
+if tag < 3 goto leaf
+if tag > 8 goto bad
+if arg != 0 goto bad
+used = top - floor
+if tag == 3 goto enter
+if tag < 6 goto close
+if tag == 6 goto apply
+if depth != 0 goto bad
+if used != 16 goto bad
+if done >= n goto bad
+node = call bktCommit tag base table done
+if node == 0 goto bad
+done = done + 1
+top = base
+goto next
+leaf:
+node = call bktLeaf tag arg depth table done
+goto push
+enter:
+# Leave domain immediately below the new floor, inaccessible to App.
+if used == 0 goto bad
+if depth >= 8192 goto bad
+store64 frames floor
+frames = frames + 8
+floor = top
+depth = depth + 1
+goto next
+close:
+if depth == 0 goto bad
+if used != 8 goto bad
+depth = depth - 1
+frames = frames - 8
+floor = load64 frames
+goto pair
+apply:
+if used < 16 goto bad
+pair:
+top = top - 16
+node = call bktPair tag top
+push:
+if node == 0 goto bad
+store64 top node
+top = top + 8
+next:
+data = data + 16
+count = count - 1
+if count != 0 goto loop
+if depth != 0 goto bad
+if top != base goto bad
+if done != n goto bad
+return 1
+bad:
+return 0
+end

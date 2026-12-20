@@ -1,0 +1,88 @@
+import BindIndexesFlow
+import BindPass
+
+# Only accepting continuations supply witnesses. The last node returns
+# directly, so its nonzero result follows from rejection of ret zero.
+def BKIndex : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkiSlice : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bkNode : V -> V -> V -> (V -> R) -> R)
+    (use_bkDef : V -> (V -> R) -> R)
+    (j a n s b : V) (ok : R -> Prop)
+    (load : V -> V -> V -> Prop) (body : V -> V -> Prop)
+    (slice : V -> V -> V -> V -> V -> V -> Prop) (node : V -> V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (loads : forall (p i : V), BCReply V R ok (read64 p i) (load p i))
+    (defs : forall (t : V), BCReply V R ok (use_bkDef t) (body t))
+    (calls : forall (f p c d e : V), BCReply V R ok (use_bkiSlice f p c d e) (slice f p c d e))
+    (nodes : forall (tag x y : V), BCReply V R ok (use_bkNode tag x y) (node tag x y))
+    (P : Prop)
+    (leaf : BCIdent V n (lit 0x1) -> forall (t u : V), load a (lit 0x0) t -> body t u ->
+      BCDiff V u (lit 0x0) -> ok (ret t) -> P)
+    (branch : BCDiff V n (lit 0x1) -> forall (l r h out : V),
+      slice j a (shr (plus n b) (lit 0x1)) s b l -> BCDiff V l (lit 0x0) ->
+      slice j (plus a (mul (shr (plus n b) (lit 0x1)) s)) (sat n (shr (plus n b) (lit 0x1))) s b r ->
+      BCDiff V r (lit 0x0) -> node (lit 0x6) j l h -> BCDiff V h (lit 0x0) ->
+      node (lit 0x6) h r out -> BCDiff V out (lit 0x0) -> ok (ret out) -> P),
+    ok (Plan_bkiSlice V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bkiSlice use_bkNode use_bkDef j a n s b) -> P
+
+theorem bkIndexLaw : BKIndex :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bkiSlice : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bkNode : V -> V -> V -> (V -> R) -> R)
+    (use_bkDef : V -> (V -> R) -> R)
+    (j a n s b : V) (ok : R -> Prop)
+    (load : V -> V -> V -> Prop) (body : V -> V -> Prop)
+    (slice : V -> V -> V -> V -> V -> V -> Prop) (node : V -> V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit 0x0))))
+    (loads : forall (p i : V), BCReply V R ok (read64 p i) (load p i))
+    (defs : forall (t : V), BCReply V R ok (use_bkDef t) (body t))
+    (calls : forall (f p c d e : V), BCReply V R ok (use_bkiSlice f p c d e) (slice f p c d e))
+    (nodes : forall (tag x y : V), BCReply V R ok (use_bkNode tag x y) (node tag x y))
+    (P : Prop)
+    (leaf : BCIdent V n (lit 0x1) -> forall (t u : V), load a (lit 0x0) t -> body t u ->
+      BCDiff V u (lit 0x0) -> ok (ret t) -> P)
+    (branch : BCDiff V n (lit 0x1) -> forall (l r h out : V),
+      slice j a (shr (plus n b) (lit 0x1)) s b l -> BCDiff V l (lit 0x0) ->
+      slice j (plus a (mul (shr (plus n b) (lit 0x1)) s)) (sat n (shr (plus n b) (lit 0x1))) s b r ->
+      BCDiff V r (lit 0x0) -> node (lit 0x6) j l h -> BCDiff V h (lit 0x0) ->
+      node (lit 0x6) h r out -> BCDiff V out (lit 0x0) -> ok (ret out) -> P) =>
+    let z := lit 0x0;
+    let split := shr (plus n b) (lit 0x1);
+    let next := plus a (mul split s);
+    let rest := sat n split;
+    let finish := fun (h r : V) => use_bkNode (lit 0x6) h r ret;
+    let combine := fun (l r : V) => use_bkNode (lit 0x6) j l (fun (h : V) => eq h z (ret z) (finish h r));
+    let right := fun (l : V) => use_bkiSlice j next rest s b (fun (r : V) => eq r z (ret z) (combine l r));
+    let guard := bcGuard V R ok eq z cases (ret z) closed;
+    cases n (lit 0x1)
+      (read64 a z (fun (t : V) => use_bkDef t (fun (u : V) => eq u z (ret z) (ret t))))
+      (use_bkiSlice j a split s b (fun (l : V) => eq l z (ret z) (right l))) P
+      (fun (one : BCIdent V n (lit 0x1)) =>
+        loads a z (fun (t : V) => use_bkDef t (fun (u : V) => eq u z (ret z) (ret t))) P
+          (fun (t : V) (got : load a z t) =>
+            guard (use_bkDef t) (body t) (defs t) (fun (u : V) => ret t) P
+              (fun (u : V) (du : body t u) => leaf one t u got du)))
+      (fun (many : BCDiff V n (lit 0x1)) =>
+        guard (use_bkiSlice j a split s b) (slice j a split s b) (calls j a split s b) right P
+          (fun (l : V) (dl : slice j a split s b l) (nl : BCDiff V l z) =>
+            guard (use_bkiSlice j next rest s b) (slice j next rest s b) (calls j next rest s b) (combine l) P
+              (fun (r : V) (dr : slice j next rest s b r) (nr : BCDiff V r z) =>
+                guard (use_bkNode (lit 0x6) j l) (node (lit 0x6) j l) (nodes (lit 0x6) j l)
+                  (fun (h : V) => finish h r) P
+                  (fun (h : V) (dh : node (lit 0x6) j l h) (nh : BCDiff V h z) =>
+                    nodes (lit 0x6) h r ret P
+                      (fun (out : V) (dout : node (lit 0x6) h r out) (accepted : ok (ret out)) =>
+                        branch many l r h out dl nl dr nr dh nh dout
+                          (fun (Q : Prop) (same : BCIdent V out z) =>
+                            closed Q (same (fun (x : V) => ok (ret x)) accepted)) accepted)))))

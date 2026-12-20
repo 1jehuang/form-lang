@@ -1,0 +1,64 @@
+import BindArgumentsFlow
+import BindPass
+
+def BKArgument : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (used providers : (V -> R) -> R) (packed : V -> (V -> R) -> R)
+    (rows : V) (ok : R -> Prop) (less : V -> V -> Prop) (divide : V -> V -> V)
+    (count supplied : V -> Prop) (pairs : V -> V -> Prop)
+    (closed : BCNever (ok (ret (lit 0x0)))) (cases : BCCase V R ok eq)
+    (bound : forall (x y : V) (a : R) (Q : Prop),
+      (less x y -> ok a -> Q) -> ok (lt x y a (ret (lit 0x0))) -> Q)
+    (counts : BCReply V R ok used count)
+    (division : forall (x y : V), BCReply V R ok (quot x y) (fun (g : V) => BCIdent V g (divide x y)))
+    (supply : BCReply V R ok providers supplied)
+    (pack : forall (g : V), BCReply V R ok (packed g) (pairs g))
+    (P : Prop) (finish : forall (n g p q : V), count n -> less (plus rows (lit 0x16)) n ->
+      BCIdent V (band (sat n (plus rows (lit 0x16))) (lit 0x1)) (lit 0x0) ->
+      BCIdent V g (divide (sat n (plus rows (lit 0x16))) (lit 0x2)) ->
+      supplied p -> BCDiff V p (lit 0x0) -> pairs g q -> BCDiff V q (lit 0x0) -> ok (ret g) -> P),
+    ok (Plan_bkArguments V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 used providers packed rows) -> P
+
+theorem bkArgumentLaw : BKArgument :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (used providers : (V -> R) -> R) (packed : V -> (V -> R) -> R)
+    (rows : V) (ok : R -> Prop) (less : V -> V -> Prop) (divide : V -> V -> V)
+    (count supplied : V -> Prop) (pairs : V -> V -> Prop)
+    (closed : BCNever (ok (ret (lit 0x0)))) (cases : BCCase V R ok eq)
+    (bound : forall (x y : V) (a : R) (Q : Prop),
+      (less x y -> ok a -> Q) -> ok (lt x y a (ret (lit 0x0))) -> Q)
+    (counts : BCReply V R ok used count)
+    (division : forall (x y : V), BCReply V R ok (quot x y) (fun (g : V) => BCIdent V g (divide x y)))
+    (supply : BCReply V R ok providers supplied)
+    (pack : forall (g : V), BCReply V R ok (packed g) (pairs g))
+    (P : Prop) (finish : forall (n g p q : V), count n -> less (plus rows (lit 0x16)) n ->
+      BCIdent V (band (sat n (plus rows (lit 0x16))) (lit 0x1)) (lit 0x0) ->
+      BCIdent V g (divide (sat n (plus rows (lit 0x16))) (lit 0x2)) ->
+      supplied p -> BCDiff V p (lit 0x0) -> pairs g q -> BCDiff V q (lit 0x0) -> ok (ret g) -> P) =>
+    let z := lit 0x0;
+    let bad := ret z;
+    let base := plus rows (lit 0x16);
+    let last := fun (g : V) => packed g (fun (q : V) => eq q z bad (ret g));
+    let both := fun (g : V) => providers (fun (p : V) => eq p z bad (last g));
+    let even := fun (d : V) => eq (band d (lit 0x1)) z (quot d (lit 0x2) both) bad;
+    counts (fun (n : V) => lt base n (even (sat n base)) bad) P
+      (fun (n : V) (hn : count n) =>
+        let d := sat n base;
+        bound base n (even d) P (fun (hb : less base n) =>
+          cases (band d (lit 0x1)) z (quot d (lit 0x2) both) bad P
+            (fun (he : BCIdent V (band d (lit 0x1)) z) =>
+              division d (lit 0x2) both P (fun (g : V) (hg : BCIdent V g (divide d (lit 0x2))) =>
+                bcGuard V R ok eq z cases bad closed providers supplied supply (fun (p : V) => last g) P
+                  (fun (p : V) (hp : supplied p) (np : BCDiff V p z) =>
+                    bcGuard V R ok eq z cases bad closed (packed g) (pairs g) (pack g) (fun (q : V) => ret g) P
+                      (fun (q : V) => finish n g p q hn hb he hg hp np))))
+            (fun (odd : BCDiff V (band d (lit 0x1)) z) => closed P)))

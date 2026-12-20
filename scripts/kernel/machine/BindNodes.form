@@ -1,0 +1,71 @@
+import BindNodesLaw
+system implements LinkProfile
+
+space bknHeads 33554432
+space bknPool 268435456
+space bknUsed 8
+
+# Take high product bits so aligned pointers spread across all buckets.
+# The hash selects a chain only. Equality always checks all three words.
+proc bkNode tag a b
+local h x slot p used n head
+h = a * 0x9e3779b97f4a7c15
+x = b * 0xc2b2ae3d27d4eb4f
+h = h + x
+x = tag * 0x165667b19e3779f9
+h = h + x
+h = h >> 42
+h = h * 8
+slot = addr bknHeads
+slot = slot + h
+head = load64 slot
+p = head
+scan:
+if p == 0 goto fresh
+x = load64 p 8
+if x != a goto next
+x = load64 p 16
+if x != b goto next
+x = load64 p
+if x == tag goto hit
+next:
+p = load64 p 24
+goto scan
+fresh:
+used = addr bknUsed
+n = load64 used
+if n >= 8388608 goto full
+x = n * 32
+p = addr bknPool
+p = p + x
+# Each link points to an older immutable node or zero.
+store64 p tag
+store64 p a 8
+store64 p b 16
+store64 p head 24
+n = n + 1
+store64 used n
+store64 slot p
+hit:
+return p
+full:
+return 0
+end
+
+# The running pointer denotes exactly the bytes already consumed.
+proc bkWord src len
+local p c
+if len == 0 goto bad
+if len > 255 goto bad
+p = 0
+loop:
+c = load8 src
+p = call bkNode 9 p c
+if p == 0 goto bad
+src = src + 1
+len = len - 1
+if len != 0 goto loop
+return p
+bad:
+return 0
+end

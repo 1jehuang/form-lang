@@ -1,0 +1,204 @@
+import BindLabelLaw
+system implements LinkProfile
+
+space bklHeads 262144
+space bklNext 131072
+
+# Return identifier length only after matching the full suffix and LF.
+proc bklName start stop
+local p c n left word
+p = start
+n = 0
+loop:
+left = stop - p
+if left < 9 goto bad
+c = load8 p
+if c == 32 goto suffix
+if n == 255 goto bad
+if c == 95 goto more
+if c < 48 goto bad
+if c <= 57 goto digit
+if c < 65 goto bad
+if c <= 90 goto more
+if c < 97 goto bad
+if c > 122 goto bad
+goto more
+digit:
+if n == 0 goto bad
+more:
+n = n + 1
+p = p + 1
+goto loop
+suffix:
+word = load64 p
+if word != 0x6d72657420796220 goto bad
+c = load8 p 8
+if c != 10 goto bad
+return n
+bad:
+return 0
+end
+
+proc bklBucket p n
+local h c base
+h = 0
+loop:
+c = load8 p
+h = h * 131
+h = h + c
+p = p + 1
+n = n - 1
+if n != 0 goto loop
+h = h % 32768
+h = h * 8
+base = addr bklHeads
+base = base + h
+return base
+end
+
+proc bklSame p n entry
+local q len a b
+len = load64 entry 8
+if len != n goto no
+q = load64 entry
+loop:
+a = load8 p
+b = load8 q
+if a != b goto no
+p = p + 1
+q = q + 1
+n = n - 1
+if n != 0 goto loop
+return 1
+no:
+return 0
+end
+
+# One-based chains. Each reachable next slot was written this invocation.
+proc bklInsert table count p n
+local head links i offset entry same slot first
+head = call bklBucket p n
+links = addr bklNext
+first = load64 head
+i = first
+loop:
+if i == 0 goto fresh
+i = i - 1
+offset = i * 24
+entry = table + offset
+same = call bklSame p n entry
+if same != 0 goto bad
+offset = i * 8
+slot = links + offset
+i = load64 slot
+goto loop
+fresh:
+offset = count * 24
+entry = table + offset
+store64 entry p
+store64 entry n 8
+offset = count * 8
+slot = links + offset
+store64 slot first
+count = count + 1
+store64 head count
+return count
+bad:
+return 0
+end
+
+# Caller checks report text. Here enforce exactly one nonempty line.
+proc bklReport p stop count
+local left c
+left = stop - p
+if left < 2 goto bad
+loop:
+c = load8 p
+if c == 0 goto bad
+p = p + 1
+if c == 10 goto done
+if p < stop goto loop
+bad:
+return 0
+done:
+if p != stop goto bad
+return count
+end
+
+proc bkLabels log size table
+local p stop limit count left word n
+p = addr bklHeads
+limit = p + 262144
+clear:
+store64 p 0
+p = p + 8
+if p < limit goto clear
+p = log
+stop = log + size
+count = 0
+line:
+left = stop - p
+if left < 7 goto report
+word = load32 p
+if word != 0x63656863 goto report
+word = load16 p 4
+if word != 0x656b goto report
+word = load8 p 6
+if word != 100 goto report
+if left < 8 goto bad
+word = load8 p 7
+if word != 32 goto bad
+if count == 16384 goto bad
+p = p + 8
+n = call bklName p stop
+if n == 0 goto bad
+count = call bklInsert table count p n
+if count == 0 goto bad
+p = p + n
+p = p + 9
+goto line
+report:
+count = call bklReport p stop count
+return count
+bad:
+return 0
+end
+
+# The name table borrows this log only until the next receipt.
+# Return the closed global, never an address in the log. Search for
+# a literal name or the name before the first space of a port head.
+space bkTable 393216
+proc bkLookup name
+local n p c chain links i off item same ref
+n = 0
+p = name
+len:
+c = load8 p
+if c == 0 goto find
+if c == 32 goto find
+p = p + 1
+n = n + 1
+if n <= 255 goto len
+return 0
+find:
+if n == 0 goto bad
+chain = call bklBucket name n
+links = addr bklNext
+loop:
+i = load64 chain
+if i == 0 goto bad
+i = i - 1
+off = i * 24
+item = addr bkTable
+item = item + off
+same = call bklSame name n item
+if same != 0 goto hit
+off = i * 8
+chain = links + off
+goto loop
+hit:
+ref = load64 item 16
+return ref
+bad:
+return 0
+end

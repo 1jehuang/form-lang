@@ -71,8 +71,8 @@ class LinkedBytes(unittest.TestCase):
         self.check_mutations([
             ('BindMainLaw', 'BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_ok40 (lit 0x0)', 'bcPublish'),
             ('BindMainLaw', 'BindMainFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
-            ('BindMainLaw', 'BindMainFlow', 'v_ok60 : V) =>\n    ret (lit 0x1)',
-             'v_ok60 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
+            ('BindMainLaw', 'BindMainFlow', 'v_ok62 : V) =>\n    ret (lit 0x1)',
+             'v_ok62 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
             ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
              'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
             ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
@@ -102,11 +102,52 @@ class LinkedBytes(unittest.TestCase):
             ('BindWaitLaw', 'BindJobsFlow', 'eq v_ok14 (lit 0x0)', 'eq v_ok14 v_ok14', 'bcWait'),
         ])
 
-    def test_binder_implementation(self):
+    def test_frame_controls(self):
+        # The flow obligations are about operands and guards, not merely
+        # the presence of a call somewhere in an accepting function.
+        self.check_mutations([
+            ('BindMainLaw', 'BindMainFlow', 'eq v_ok44 (lit 0x0)', 'eq v_ok42 (lit 0x0)', 'bcPublish'),
+            ('BindReceiptLaw', 'BindJobsFlow', 'eq v_ok15 (lit 0x0)', 'eq in_ok (lit 0x0)', 'bcReceipt'),
+            ('BindFrameLaw', 'BindFramesFlow', 'eq v_ok15 (lit 0x0)', 'eq v_ok13 (lit 0x0)', 'bkFrameLaw'),
+            ('BindFrameLaw', 'BindFramesFlow', 'use_bkAccept v_role0 at_bkTable',
+             'use_bkAccept v_role0 at_bkBytes', 'bkFrameLaw'),
+            ('BindReportLaw', 'BindRoleFlow', 'eq v_c23 v_d24', 'eq v_c23 v_c23', 'bkReportLaw'),
+            ('BindLabelLaw', 'BindLabelsFlow', 'eq v_same21 (lit 0x0)',
+             'eq v_same21 v_same21', 'bkLabelLaw'),
+            ('BindKeepLaw', 'BindRootsFlow', 'eq v_old3 v_ref0', 'eq v_old3 v_old3', 'bkKeepLaw'),
+            ('BindNodesLaw', 'BindNodesFlow', 'eq v_x17 in_tag', 'eq v_x17 v_x17', 'bkNodeLaw'),
+            ('BindTapeLaw', 'BindTapeFlow', 'lt in_depth in_arg', 'lt in_arg in_depth', 'bkTapeScope'),
+            ('BindTapeLaw', 'BindTapeFlow', 'eq in_done in_n', 'eq in_done in_done', 'bkTapeEnd'),
+            ('BindExportLaw', 'BindExportsFlow', 'eq v_test4 (lit 0x0)\n              (lt',
+             'eq v_test4 v_test4\n              (lt', 'bkExportLaw'),
+            ('BindArgumentLaw', 'BindArgumentsFlow', 'eq v_ok9 (lit 0x0)',
+             'eq v_ok7 (lit 0x0)', 'bkArgumentLaw'),
+            ('BindLeafLaw', 'BindDomainFlow', 'eq in_x in_y', 'eq in_x in_x', 'bkLeafLaw'),
+            ('BindWalkLaw', 'BindDomainFlow', 'plus in_depth (lit 0x1)',
+             'plus in_depth (lit 0x0)', 'bkVisitOnce'),
+            ('BindWalkLaw', 'BindDomainFlow', 'read64 v_top35 (lit 0x10)',
+             'read64 v_top35 (lit 0x8)', 'bkVisitOnce'),
+            ('BindWalkLaw', 'BindDomainFlow', 'write64 in_top (lit 0x8) v_y17',
+             'write64 in_top (lit 0x8) v_x16', 'bkVisitOnce'),
+            ('BindApplyLaw', 'BindDomainFlow', 'plus in_p (lit 0x8)',
+             'plus in_p (lit 0x10)', 'bkApplyOne'),
+            ('BindSpineLaw', 'BindSpineFlow', 'eq v_check22 in_result',
+             'eq v_check22 v_check22', 'bkSpineLaw'),
+            ('BindIndexLaw', 'BindIndexesFlow', 'eq v_right8 (lit 0x0)',
+             'eq v_right8 v_right8', 'bkIndexLaw'),
+            ('BindVerifyLaw', 'BindVerifyFlow', 'use_bkvUse at_bkgFinal (lit 0x16)',
+             'use_bkvUse at_bkgFinal (lit 0x8)', 'bkVerifyLaw'),
+            ('BindUseLaw', 'BindVerifyFlow', 'eq v_expected11 (lit 0x0)',
+             'eq (lit 0x0) (lit 0x0)', 'bkUseLaw'),
+            ('BindLaunchLaw', 'BindVerifyFlow', 'mul in_groups (lit 0x2)',
+             'mul in_groups (lit 0x1)', 'bkLaunchLaw'),
+        ])
+
+    def admitted_binder(self, order, receipts):
         # Change just the implementation, then the implementation AND
         # plan. Acknowledge each new hash in this disposable fixture only:
         # rejection must come from the actual proof, not a stale hash.
-        order = ('BindMain', 'BindMainLaw', 'BindMainFlow', 'BindPass', 'Words')
+        target = order[0]
         for stem in (*order, 'LinkProfile'):
             file = stem + '.form'
             shutil.copyfile(CHECK.parent / file, self.work / file)
@@ -121,7 +162,8 @@ class LinkedBytes(unittest.TestCase):
             h = hashlib.sha256()
             for stem in order:
                 h.update(stem.encode() + b'\0' + (self.work / (stem + '.form')).read_bytes() + b'\0')
-            revised = re.sub(r'^module BindMain [0-9a-f]{64}$', 'module BindMain ' + h.hexdigest(),
+            revised = re.sub(r'^module ' + target + r' [0-9a-f]{64}$',
+                             'module ' + target + ' ' + h.hexdigest(),
                              template, flags=re.M)
             profile.write_text(revised)
             key = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest()
@@ -129,13 +171,13 @@ class LinkedBytes(unittest.TestCase):
                 self.assertEqual(template, revised)
                 self.assertEqual(arch.split()[0], key)
             return subprocess.run([Path('form').resolve(), '--assembly', '--architecture',
-                                   key + ' ' + arch.split(' ', 1)[1], 'BindMain.form', out],
+                                   key + ' ' + arch.split(' ', 1)[1], target + '.form', out],
                                   cwd=self.work, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
         good = compile_binder(baseline=True)
         self.assertEqual(good.returncode, 0, good.stdout)
-        self.assertIn('checked ArchFlow_bindMain_direct by term', good.stdout)
-        self.assertIn('checked ArchLaw_bcPublish by term', good.stdout)
+        for receipt in receipts:
+            self.assertIn(f'checked {receipt} by term', good.stdout)
         saved = out.read_bytes()
         self.assertTrue(saved)
 
@@ -145,6 +187,28 @@ class LinkedBytes(unittest.TestCase):
             self.assertIn(f'declaration {theorem} failed type checking', run.stdout)
             self.assertEqual(out.read_bytes(), saved)
 
+        return rejected
+
+    def test_domain_implementation(self):
+        # Read the proof body instead of its declared type. First change
+        # only the code. Next acknowledge the change in its plan as well.
+        order = ('BindDomain', 'BindLeafLaw', 'BindApplyLaw', 'BindWalkLaw',
+                 'BindDomainFlow', 'BindPass', 'Words')
+        rejected = self.admitted_binder(order, ['ArchFlow_bkApply_loop', 'ArchLaw_bkLeafLaw',
+                                                'ArchLaw_bkApplyLaw', 'ArchLaw_bkWalkLaw'])
+        proc = self.work / 'BindDomain.form'
+        plan = self.work / 'BindDomainFlow.form'
+        source, ref = proc.read_text(), plan.read_text()
+        self.assertEqual(source.count('actual = load64 commit 8'), 1)
+        proc.write_text(source.replace('actual = load64 commit 8', 'actual = load64 commit 16'))
+        rejected('ArchFlow_bkApply_loop')
+        self.assertEqual(ref.count('read64 v_commit12 (lit 0x8)'), 1)
+        plan.write_text(ref.replace('read64 v_commit12 (lit 0x8)', 'read64 v_commit12 (lit 0x10)'))
+        rejected('bkApplyOne')
+
+    def test_binder_implementation(self):
+        order = ('BindMain', 'BindMainLaw', 'BindMainFlow', 'BindPass', 'Words')
+        rejected = self.admitted_binder(order, ['ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
         proc = self.work / 'BindMain.form'
         plan = self.work / 'BindMainFlow.form'
         law = self.work / 'BindMainLaw.form'
@@ -703,7 +767,8 @@ class LinkedBytes(unittest.TestCase):
             shutil.copyfile(src, self.work / src.name)
         return script
 
-    def interpose(self, *, lowering=False, root='', file='', edits=(), control=False, snapshot=False):
+    def interpose(self, *, lowering=False, root='', file='', edits=(), control=False, snapshot=False,
+                  provider=False, wrong_kind=False):
         """Supply a fault between two *real* Form invocations, for refusal tests only.
 
         In lowering tests give the checker the genuine pin-matching compiler
@@ -740,7 +805,23 @@ if {lowering!r} and args[1:3] == ['--assembly', '--architecture'] and Path(args[
         subprocess.run(args, check=True)
         change()
         sys.exit(0)
-if args[1:] == ['--check', {root!r}]:
+if args[1] == '--proof-frame' and args[2] == {root!r}:
+    if {provider!r}:
+        other = Path({str(self.work)!r})
+        shutil.copyfile(args[2], other / args[2])
+        log = subprocess.check_output(args, cwd=other)
+        (other / 'control').write_bytes(log)
+        shutil.copyfile(other / args[3], args[3])
+        sys.stdout.buffer.write(log)
+        sys.exit(0)
+    if {wrong_kind!r}:
+        subprocess.run(args, check=True)
+        frame = Path(args[3])
+        data = frame.read_bytes()
+        assert data[-16:] == (8).to_bytes(16, 'little')
+        frame.write_bytes(data[:-16] + (7).to_bytes(16, 'little'))
+        sys.exit(0)
+if args[1] in ('--check', '--proof-frame') and args[2] == {root!r}:
     if {snapshot!r}:
         for src in Path.cwd().glob('*.form'):
             shutil.copyfile(src, Path({str(self.work)!r}) / src.name)
@@ -964,7 +1045,8 @@ os.execv(form, args)
             self.assertNotEqual(result.returncode, 0, log)
             self.assertNotIn(COUNT, log)
             self.assertIn(error, log)
-            if error != PROOF:
+            self.assertNotIn('proof arguments across Form frames', log)
+            if not error.startswith(PROOF):
                 self.assertNotIn(PROOF, log)
         return log
 
@@ -1263,6 +1345,27 @@ os.execv(form, args)
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
 
+    def test_cross_frame_definition(self):
+        # Same Grant3 source, same 'give3 : BLStart' and checked markers,
+        # but this invocation alone sees a different meaning of BLStart.
+        # No staged inputs are edited, even temporarily. Both invocations
+        # genuinely type-check. Only linking the actual frames can reject it.
+        (self.work / 'LiveStarted.form').write_text(
+            'def BLStart : Prop := forall (P : Prop), P -> P\n'
+            'theorem blStarted : BLStart := fun (P : Prop) (p : P) => p\n')
+        proxy = self.interpose(root='Grant3.form', provider=True)
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error='inconsistent checked proof frames: installedExecution')
+        self.assertIn('checked give3 by term', (self.work / 'control').read_text().splitlines())
+        self.assertIn('theorem give3 : BLStart := blStarted', (self.work / 'Grant3.form').read_text())
+
+    def test_frame_kind(self):
+        # Keep success, file length, every name, type and proof term.
+        # A definition in place of the theorem is not an exportable proof.
+        proxy = self.interpose(root='Grant22.form', wrong_kind=True)
+        log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF + ' Grant22.form')
+        self.assertIn('checked give22 by term', log)
+
     def test_provider_type(self):
         # This replacement genuinely checks, with the expected theorem
         # name, but can no longer establish a board from the live chart.
@@ -1363,7 +1466,8 @@ os.execv(form, args)
                 self.assertIn(f'declaration {name} failed type checking', log)
 
     def test_kernel(self):
-        self.check(KERNEL, kernel=True)
+        log = self.check(KERNEL, kernel=True)
+        self.assertRegex(log, r'Form: checked [1-9]\d+ proof arguments across Form frames')
         vectors, _ = locate(KERNEL, 'bootVectors')
         gdt, _ = locate(KERNEL, 'bootGDT')
         self.assertEqual(KERNEL.read_bytes()[vectors:vectors + 4], b'\x6a\0\x6a\0')
