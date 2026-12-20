@@ -369,3 +369,88 @@ theorem kq_other (c : Bit) : forall (i : Bit), Eq Bit (beqB c i) no -> Eq Bit c 
   bitInd (fun (c0 : Bit) => forall (i : Bit), Eq Bit (beqB c0 i) no -> Eq Bit c0 (notB i))
     (bitInd (fun (i : Bit) => Eq Bit (beqB yes i) no -> Eq Bit yes (notB i)) (fun (e : Eq Bit yes no) => bn_yes_no e (Eq Bit yes no)) (fun (e : Eq Bit no no) => eq_refl yes))
     (bitInd (fun (i : Bit) => Eq Bit (beqB no i) no -> Eq Bit no (notB i)) (fun (e : Eq Bit no no) => eq_refl no) (fun (e : Eq Bit yes no) => bn_yes_no e (Eq Bit no yes))) c
+
+# Lean `project`: a completed trace agrees, outside the other partition, with
+# replaying only this lane's calls.
+def KqPj : Nat -> Nat -> Bit -> CL -> BtMem -> BtMem -> Prop := fun (tA tB : Nat) (i : Bit) (as : CL) (m n : BtMem) =>
+  forall (s : BtMem), WF b256 m -> AllWF tA tB as -> KqAgree tA tB i m s -> KqAgree tA tB i n (kqReplay tA tB (kqSolo i as) s)
+theorem kq_skip (tA tB : Nat) (a : KCall) (wfc : CallWF tA tB a) (i : Bit) (e : Eq Bit (beqB (cLane a) i) no) (x : Nat)
+    (out : Not (kpOwn (kqTen tA tB (notB i)) x)) : Not (Writes tA tB a x) :=
+  fun (w : Writes tA tB a x) => out (@eq_subst Bit (cLane a) (notB i) (fun (z : Bit) => kpOwn (kqTen tA tB z) x) (kq_other (cLane a) i e) (kq_own tA tB a x wfc w))
+theorem kq_project_step (tA tB : Nat) (i : Bit) (a : KCall) (r : CL) (m0 : BtMem) (t : MSt) (c : Cost) (n0 : BtMem)
+    (run : KqRuns tA tB a m0 t c) (ih : KqPj tA tB i r (kqUnpack t) n0) : KqPj tA tB i (qcons a r) m0 n0 :=
+  fun (s : BtMem) (wf : WF b256 m0) (aw : AllWF tA tB (qcons a r)) (h : KqAgree tA tB i m0 s) =>
+    bn_bit_cases (beqB (cLane a) i) (KqAgree tA tB i n0 (kqReplay tA tB (kqSolo i (qcons a r)) s))
+      (fun (e : Eq Bit (beqB (cLane a) i) yes) =>
+        @eq_subst CL (qcons a (kqSolo i r)) (kqSolo i (qcons a r)) (fun (z : CL) => KqAgree tA tB i n0 (kqReplay tA tB z s))
+          (@eq_symm CL (kqSolo i (qcons a r)) (qcons a (kqSolo i r)) (@bn_pick_yes CL (beqB (cLane a) i) (qcons a (kqSolo i r)) (kqSolo i r) e))
+          (ih (applyCall tA tB a s) (kq_unpack_wf tA tB a m0 t c run wf (@and_left (CallWF tA tB a) (AllWF tA tB r) aw)) (@and_right (CallWF tA tB a) (AllWF tA tB r) aw)
+            (fun (x : Nat) (out : Not (kpOwn (kqTen tA tB (notB i)) x)) =>
+              @eq_trans Nat (kqUnpack t x) (applyCall tA tB a m0 x) (applyCall tA tB a s x)
+                (kq_unpack_eq tA tB a m0 t c run wf (@and_left (CallWF tA tB a) (AllWF tA tB r) aw) x)
+                (kq_local_step tA tB a (@and_left (CallWF tA tB a) (AllWF tA tB r) aw) i m0 s h x out))))
+      (fun (e : Eq Bit (beqB (cLane a) i) no) =>
+        @eq_subst CL (kqSolo i r) (kqSolo i (qcons a r)) (fun (z : CL) => KqAgree tA tB i n0 (kqReplay tA tB z s))
+          (@eq_symm CL (kqSolo i (qcons a r)) (kqSolo i r) (@bn_pick_no CL (beqB (cLane a) i) (qcons a (kqSolo i r)) (kqSolo i r) e))
+          (ih s (kq_unpack_wf tA tB a m0 t c run wf (@and_left (CallWF tA tB a) (AllWF tA tB r) aw)) (@and_right (CallWF tA tB a) (AllWF tA tB r) aw)
+            (fun (x : Nat) (out : Not (kpOwn (kqTen tA tB (notB i)) x)) =>
+              @eq_trans Nat (kqUnpack t x) (applyCall tA tB a m0 x) (s x)
+                (kq_unpack_eq tA tB a m0 t c run wf (@and_left (CallWF tA tB a) (AllWF tA tB r) aw) x)
+                (@eq_trans Nat (applyCall tA tB a m0 x) (m0 x) (s x)
+                  (kq_frame tA tB a m0 x (kq_skip tA tB a (@and_left (CallWF tA tB a) (AllWF tA tB r) aw) i e x out)) (h x out)))))
+theorem kq_project (tA tB : Nat) (i : Bit) (as : CL) (m n : BtMem) (tr : KqTr tA tB as m n) : KqPj tA tB i as m n :=
+  tr (KqPj tA tB i) (fun (m0 : BtMem) (s : BtMem) (wf : WF b256 m0) (aw : AllWF tA tB qnil) (h : KqAgree tA tB i m0 s) => h)
+    (kq_project_step tA tB i)
+
+# Lean `separation`: two completed schedules with the same calls on lane i and
+# initial agreement outside the other partition agree on the result there.
+theorem kq_separation (tA tB : Nat) (i : Bit) (as bs : CL) (m n m2 n2 : BtMem) (left : KqTr tA tB as m n) (right : KqTr tA tB bs m2 n2)
+    (wf : WF b256 m) (wf2 : WF b256 m2) (awa : AllWF tA tB as) (awb : AllWF tA tB bs)
+    (same : Eq CL (kqSolo i as) (kqSolo i bs)) (init : KqAgree tA tB i m m2) : KqAgree tA tB i n n2 :=
+  fun (x : Nat) (out : Not (kpOwn (kqTen tA tB (notB i)) x)) =>
+    @eq_trans Nat (n x) (kqReplay tA tB (kqSolo i bs) m2 x) (n2 x)
+      (@eq_subst CL (kqSolo i as) (kqSolo i bs) (fun (z : CL) => KqAgree tA tB i n (kqReplay tA tB z m2)) same (kq_project tA tB i as m n left m2 wf awa init) x out)
+      (@eq_symm Nat (n2 x) (kqReplay tA tB (kqSolo i bs) m2 x)
+        (kq_project tA tB i bs m2 n2 right m2 wf2 awb (fun (y : Nat) (o : Not (kpOwn (kqTen tA tB (notB i)) y)) => eq_refl (m2 y)) x out))
+
+def KqIdem : Bit -> CL -> Prop := fun (i : Bit) (as : CL) => Eq CL (kqSolo i (kqSolo i as)) (kqSolo i as)
+theorem kq_solo_idem (i : Bit) : forall (as : CL), KqIdem i as :=
+  clInd (KqIdem i) (eq_refl qnil)
+    (fun (h : KCall) (t : CL) (ih : KqIdem i t) => bn_bit_cases (beqB (cLane h) i) (KqIdem i (qcons h t))
+      (fun (e : Eq Bit (beqB (cLane h) i) yes) =>
+        @eq_subst CL (qcons h (kqSolo i t)) (kqSolo i (qcons h t)) (fun (z : CL) => Eq CL (kqSolo i z) z)
+          (@eq_symm CL (kqSolo i (qcons h t)) (qcons h (kqSolo i t)) (@bn_pick_yes CL (beqB (cLane h) i) (qcons h (kqSolo i t)) (kqSolo i t) e))
+          (@eq_trans CL (kqSolo i (qcons h (kqSolo i t))) (qcons h (kqSolo i (kqSolo i t))) (qcons h (kqSolo i t))
+            (@bn_pick_yes CL (beqB (cLane h) i) (qcons h (kqSolo i (kqSolo i t))) (kqSolo i (kqSolo i t)) e)
+            (@eq_subst CL (kqSolo i t) (kqSolo i (kqSolo i t)) (fun (z : CL) => Eq CL (qcons h z) (qcons h (kqSolo i t)))
+              (@eq_symm CL (kqSolo i (kqSolo i t)) (kqSolo i t) ih) (eq_refl (qcons h (kqSolo i t))))))
+      (fun (e : Eq Bit (beqB (cLane h) i) no) =>
+        @eq_subst CL (kqSolo i t) (kqSolo i (qcons h t)) (fun (z : CL) => Eq CL (kqSolo i z) z)
+          (@eq_symm CL (kqSolo i (qcons h t)) (kqSolo i t) (@bn_pick_no CL (beqB (cLane h) i) (qcons h (kqSolo i t)) (kqSolo i t) e)) ih))
+def KqSW : Nat -> Nat -> Bit -> CL -> Prop := fun (tA tB : Nat) (i : Bit) (as : CL) => AllWF tA tB as -> AllWF tA tB (kqSolo i as)
+theorem kq_solo_wf (tA tB : Nat) (i : Bit) : forall (as : CL), KqSW tA tB i as :=
+  clInd (KqSW tA tB i) (fun (aw : Truth) => aw)
+    (fun (h : KCall) (t : CL) (ih : KqSW tA tB i t) (aw : AllWF tA tB (qcons h t)) => bn_bit_cases (beqB (cLane h) i) (AllWF tA tB (kqSolo i (qcons h t)))
+      (fun (e : Eq Bit (beqB (cLane h) i) yes) =>
+        @eq_subst CL (qcons h (kqSolo i t)) (kqSolo i (qcons h t)) (fun (z : CL) => AllWF tA tB z)
+          (@eq_symm CL (kqSolo i (qcons h t)) (qcons h (kqSolo i t)) (@bn_pick_yes CL (beqB (cLane h) i) (qcons h (kqSolo i t)) (kqSolo i t) e))
+          (@and_intro (CallWF tA tB h) (AllWF tA tB (kqSolo i t)) (@and_left (CallWF tA tB h) (AllWF tA tB t) aw) (ih (@and_right (CallWF tA tB h) (AllWF tA tB t) aw))))
+      (fun (e : Eq Bit (beqB (cLane h) i) no) =>
+        @eq_subst CL (kqSolo i t) (kqSolo i (qcons h t)) (fun (z : CL) => AllWF tA tB z)
+          (@eq_symm CL (kqSolo i (qcons h t)) (kqSolo i t) (@bn_pick_no CL (beqB (cLane h) i) (qcons h (kqSolo i t)) (kqSolo i t) e))
+          (ih (@and_right (CallWF tA tB h) (AllWF tA tB t) aw))))
+
+theorem kq_par_lane (tA tB : Nat) (i : Bit) (as : CL) (m n o : BtMem) (wf : WF b256 m) (aw : AllWF tA tB as)
+    (tr : KqTr tA tB as m n) (ti : KqTr tA tB (kqSolo i as) m o) : KqAgree tA tB i n o :=
+  kq_separation tA tB i as (kqSolo i as) m n m o tr ti wf wf aw (kq_solo_wf tA tB i as aw)
+    (@eq_symm CL (kqSolo i (kqSolo i as)) (kqSolo i as) (kq_solo_idem i as)) (fun (y : Nat) (u : Not (kpOwn (kqTen tA tB (notB i)) y)) => eq_refl (m y))
+
+# Lean `parallel`: merging the two solo executions by partition equals the
+# interleaved schedule (stated pointwise on the Own split).
+theorem kq_parallel (tA tB : Nat) (dist : Not (Eq Nat tA tB)) (as : CL) (m n left right : BtMem) (wf : WF b256 m) (aw : AllWF tA tB as)
+    (tr : KqTr tA tB as m n) (ta : KqTr tA tB (kqSolo no as) m left) (tb : KqTr tA tB (kqSolo yes as) m right) :
+    And (forall (x : Nat), kpOwn (kqTen tA tB no) x -> Eq Nat (n x) (left x)) (forall (x : Nat), Not (kpOwn (kqTen tA tB no) x) -> Eq Nat (n x) (right x)) :=
+  @and_intro (forall (x : Nat), kpOwn (kqTen tA tB no) x -> Eq Nat (n x) (left x)) (forall (x : Nat), Not (kpOwn (kqTen tA tB no) x) -> Eq Nat (n x) (right x))
+    (fun (x : Nat) (own : kpOwn (kqTen tA tB no) x) => kq_par_lane tA tB no as m n left wf aw tr ta x
+      (kp_exclusive (kqTen tA tB no) (kqTen tA tB yes) x (kq_ten_ne tA tB dist no yes (fun (e : Eq Bit no yes) => bn_yes_no (@eq_symm Bit no yes e))) own))
+    (fun (x : Nat) (out : Not (kpOwn (kqTen tA tB no) x)) => kq_par_lane tA tB yes as m n right wf aw tr tb x out)
