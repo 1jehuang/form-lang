@@ -64,3 +64,156 @@ theorem d_reorder_widths : forall (layers perm : List (List Nat)), DReorder laye
         (fun (y : dorRow) (ys : dorLayout) (hr : dorPerm x y) (ht : DReorder xs ys) =>
           dor_perm_length x y hr (fun (n : Nat) => Eq dorRow (consL Nat (length Nat x) (dorWidths xs)) (consL Nat n (dorWidths ys)))
             (eq_congr (consL Nat (length Nat x)) (ih ys ht))))
+
+# Enumerate insertion positions from left to right. After the first
+# position, keep the head and prepend it to each insertion in the tail.
+def dorLater (x : Nat) : dorRow -> List dorRow :=
+  lrec Nat (fun (xs : dorRow) => List dorRow) (nilL dorRow)
+    (fun (y : Nat) (ys : dorRow) (rest : List dorRow) =>
+      map dorRow dorRow (consL Nat y) (consL dorRow (consL Nat x ys) rest))
+def dorInsert (x : Nat) (xs : dorRow) : List dorRow :=
+  consL dorRow (consL Nat x xs) (dorLater x xs)
+def dorPerms : dorRow -> List dorRow :=
+  lrec Nat (fun (xs : dorRow) => List dorRow) (consL dorRow (nilL Nat) (nilL dorRow))
+    (fun (x : Nat) (xs : dorRow) (ps : List dorRow) => flatMap dorRow dorRow (dorInsert x) ps)
+
+# The empty diagram has one order. For each row order, pair it with
+# every independently chosen order of the remaining layers.
+def dorPrepend (ps : List dorLayout) (y : dorRow) : List dorLayout :=
+  map dorLayout dorLayout (consL dorRow y) ps
+def dOrders (layers : List (List Nat)) : List (List (List Nat)) :=
+  lrec dorRow (fun (ls : dorLayout) => List dorLayout) (consL dorLayout (nilL dorRow) (nilL dorLayout))
+    (fun (x : dorRow) (xs : dorLayout) (ps : List dorLayout) =>
+      flatMap dorRow dorLayout (dorPrepend ps) (dorPerms x)) layers
+
+# Membership introduction and elimination for the two product operators.
+theorem dor_singleton (A : Type) (x y : A) : Iff (Mem A y (consL A x (nilL A))) (Eq A x y) :=
+  iff_intro (Mem A y (consL A x (nilL A))) (Eq A x y)
+    (fun (m : Mem A y (consL A x (nilL A))) => m (Eq A x y)
+      (fun (e : Eq A y x) => eq_symm e) (fun (f : Falsity) => f (Eq A x y)))
+    (fun (e : Eq A x y) => e (fun (z : A) => Mem A z (consL A x (nilL A))) (mem_head A x (nilL A)))
+
+theorem dor_map_intro (A B : Type) (f : A -> B) (l : List A) (a : A) (m : Mem A a l) : Mem B (f a) (map A B f l) :=
+  mpr (Mem B (f a) (map A B f l)) (MapP A B f l (f a)) (mem_map A B f (f a) l)
+    (@ex_intro A (fun (x : A) => And (Mem A x l) (Eq B (f x) (f a))) a (and_intro m (eq_refl (f a))))
+
+theorem dor_map_cases (A B : Type) (f : A -> B) (l : List A) (P : B -> Prop)
+    (step : forall (a : A), Mem A a l -> P (f a)) (b : B) (m : Mem B b (map A B f l)) : P b :=
+  mp (Mem B b (map A B f l)) (MapP A B f l b) (mem_map A B f b l) m (P b)
+    (fun (a : A) (h : And (Mem A a l) (Eq B (f a) b)) => h (P b)
+      (fun (u : Mem A a l) (e : Eq B (f a) b) => e P (step a u)))
+
+theorem dor_flat_intro (A B : Type) (f : A -> List B) (l : List A) (a : A) (b : B)
+    (u : Mem A a l) (v : Mem B b (f a)) : Mem B b (flatMap A B f l) :=
+  mpr (Mem B b (flatMap A B f l)) (FlatP A B f l b) (mem_flatMap A B f b l)
+    (@ex_intro A (fun (x : A) => And (Mem A x l) (Mem B b (f x))) a (and_intro u v))
+
+theorem dor_flat_cases (A B : Type) (f : A -> List B) (l : List A) (b : B) (R : Prop)
+    (step : forall (a : A), Mem A a l -> Mem B b (f a) -> R) (m : Mem B b (flatMap A B f l)) : R :=
+  mp (Mem B b (flatMap A B f l)) (FlatP A B f l b) (mem_flatMap A B f b l) m R
+    (fun (a : A) (h : And (Mem A a l) (Mem B b (f a))) => h R (step a))
+
+# Completeness: visit the position after any prescribed prefix.
+theorem dor_insert_intro (x : Nat) (b : dorRow) : forall (a : dorRow),
+    Mem dorRow (append Nat a (consL Nat x b)) (dorInsert x (append Nat a b)) :=
+  lind Nat (fun (a : dorRow) => Mem dorRow (append Nat a (consL Nat x b)) (dorInsert x (append Nat a b)))
+    (mem_head dorRow (consL Nat x b) (dorLater x b))
+    (fun (y : Nat) (a : dorRow) (ih : Mem dorRow (append Nat a (consL Nat x b)) (dorInsert x (append Nat a b))) =>
+      let l := dorInsert x (append Nat a b);
+      let z := append Nat a (consL Nat x b);
+      mem_tail dorRow (consL Nat y z) (consL Nat x (consL Nat y (append Nat a b))) (map dorRow dorRow (consL Nat y) l)
+        (dor_map_intro dorRow dorRow (consL Nat y) l z ih))
+
+# Soundness: every emitted row arises by splitting the input into a and b.
+theorem dor_insert_cases (x : Nat) : forall (xs : dorRow) (P : dorRow -> dorRow -> Prop),
+    (forall (a b : dorRow), P (append Nat a b) (append Nat a (consL Nat x b))) ->
+    forall (ys : dorRow), Mem dorRow ys (dorInsert x xs) -> P xs ys :=
+  let Split := fun (P : dorRow -> dorRow -> Prop) => forall (a b : dorRow), P (append Nat a b) (append Nat a (consL Nat x b));
+  let Goal := fun (xs : dorRow) => forall (P : dorRow -> dorRow -> Prop), Split P ->
+    forall (ys : dorRow), Mem dorRow ys (dorInsert x xs) -> P xs ys;
+  lind Nat Goal
+    (fun (P : dorRow -> dorRow -> Prop) (k : Split P) (ys : dorRow) (m : Mem dorRow ys (dorInsert x (nilL Nat))) =>
+      let z := consL Nat x (nilL Nat);
+      mp (Mem dorRow ys (dorInsert x (nilL Nat))) (Eq dorRow z ys) (dor_singleton dorRow z ys) m
+        (P (nilL Nat)) (k (nilL Nat) (nilL Nat)))
+    (fun (y : Nat) (xs : dorRow) (ih : Goal xs) (P : dorRow -> dorRow -> Prop) (k : Split P) (ys : dorRow)
+        (m : Mem dorRow ys (dorInsert x (consL Nat y xs))) =>
+      let row := consL Nat y xs;
+      m (P row ys)
+        (fun (e : Eq dorRow ys (consL Nat x row)) => eq_symm e (P row) (k (nilL Nat) row))
+        (dor_map_cases dorRow dorRow (consL Nat y) (dorInsert x xs) (P row)
+          (ih (fun (s t : dorRow) => P (consL Nat y s) (consL Nat y t))
+            (fun (a b : dorRow) => k (consL Nat y a) b)) ys))
+
+theorem dor_perms_iff : forall (xs ys : dorRow), Iff (Mem dorRow ys (dorPerms xs)) (dorPerm xs ys) :=
+  let Goal := fun (xs : dorRow) => forall (ys : dorRow), Iff (Mem dorRow ys (dorPerms xs)) (dorPerm xs ys);
+  lind Nat Goal (dor_singleton dorRow (nilL Nat))
+    (fun (x : Nat) (xs : dorRow) (ih : Goal xs) (ys : dorRow) =>
+      let row := consL Nat x xs;
+      iff_intro (Mem dorRow ys (dorPerms row)) (dorPerm row ys)
+        (dor_flat_cases dorRow dorRow (dorInsert x) (dorPerms xs) ys (dorPerm row ys)
+          (fun (zs : dorRow) (u : Mem dorRow zs (dorPerms xs)) (v : Mem dorRow ys (dorInsert x zs)) =>
+            dor_insert_cases x zs (fun (s t : dorRow) => dorPerm xs s -> dorPerm row t)
+              (dor_perm_intro x xs) ys v (mp (Mem dorRow zs (dorPerms xs)) (dorPerm xs zs) (ih zs) u)))
+        (dor_perm_cases x xs (fun (ps : dorRow) => Mem dorRow ps (dorPerms row))
+          (fun (a b : dorRow) (h : dorPerm xs (append Nat a b)) =>
+            let zs := append Nat a b;
+            dor_flat_intro dorRow dorRow (dorInsert x) (dorPerms xs) zs (append Nat a (consL Nat x b))
+              (mpr (Mem dorRow zs (dorPerms xs)) (dorPerm xs zs) (ih zs) h) (dor_insert_intro x b a)) ys))
+
+theorem d_orders_iff (layers perm : List (List Nat)) :
+    Iff (Mem (List (List Nat)) perm (dOrders layers)) (DReorder layers perm) :=
+  let Goal := fun (ls : dorLayout) => forall (ps : dorLayout), Iff (Mem dorLayout ps (dOrders ls)) (DReorder ls ps);
+  lind dorRow Goal (dor_singleton dorLayout (nilL dorRow))
+    (fun (x : dorRow) (xs : dorLayout) (ih : Goal xs) (ps : dorLayout) =>
+      let ls := consL dorRow x xs;
+      let f := dorPrepend (dOrders xs);
+      iff_intro (Mem dorLayout ps (dOrders ls)) (DReorder ls ps)
+        (dor_flat_cases dorRow dorLayout f (dorPerms x) ps (DReorder ls ps)
+          (fun (y : dorRow) (u : Mem dorRow y (dorPerms x)) =>
+            dor_map_cases dorLayout dorLayout (consL dorRow y) (dOrders xs) (DReorder ls)
+              (fun (ys : dorLayout) (v : Mem dorLayout ys (dOrders xs)) =>
+                and_intro (mp (Mem dorRow y (dorPerms x)) (dorPerm x y) (dor_perms_iff x y) u)
+                  (mp (Mem dorLayout ys (dOrders xs)) (DReorder xs ys) (ih ys) v)) ps))
+        (dor_layer_cases x xs (fun (out : dorLayout) => Mem dorLayout out (dOrders ls))
+          (fun (y : dorRow) (ys : dorLayout) (hr : dorPerm x y) (ht : DReorder xs ys) =>
+            dor_flat_intro dorRow dorLayout f (dorPerms x) y (consL dorRow y ys)
+              (mpr (Mem dorRow y (dorPerms x)) (dorPerm x y) (dor_perms_iff x y) hr)
+              (dor_map_intro dorLayout dorLayout (consL dorRow y) (dOrders xs) ys
+                (mpr (Mem dorLayout ys (dOrders xs)) (DReorder xs ys) (ih ys) ht))) ps)) layers perm
+
+# The tie-break is structural: both products start with their unmodified
+# arguments. Keep the actual tail so the result also witnesses membership.
+def dorStarts (A : Type) (x : A) (l : List A) : Prop := Eq (List A) (consL A x (tailL A l)) l
+theorem dor_flat_first (A B : Type) (f : A -> List B) (l : List A) (x : A) (y : B)
+    (hx : dorStarts A x l) (hy : dorStarts B y (f x)) : dorStarts B y (flatMap A B f l) :=
+  let rest := flatMap A B f (tailL A l);
+  hx (fun (s : List A) => dorStarts B y (flatMap A B f s))
+    (hy (fun (t : List B) => dorStarts B y (append B t rest))
+      (eq_refl (consL B y (append B (tailL B (f x)) rest))))
+
+theorem dor_perms_first : forall (xs : dorRow), dorStarts dorRow xs (dorPerms xs) :=
+  lind Nat (fun (xs : dorRow) => dorStarts dorRow xs (dorPerms xs))
+    (eq_refl (dorPerms (nilL Nat)))
+    (fun (x : Nat) (xs : dorRow) (ih : dorStarts dorRow xs (dorPerms xs)) =>
+      dor_flat_first dorRow dorRow (dorInsert x) (dorPerms xs) xs (consL Nat x xs) ih (eq_refl (dorInsert x xs)))
+
+theorem dor_orders_starts : forall (ls : dorLayout), dorStarts dorLayout ls (dOrders ls) :=
+  lind dorRow (fun (ls : dorLayout) => dorStarts dorLayout ls (dOrders ls))
+    (eq_refl (dOrders (nilL dorRow)))
+    (fun (x : dorRow) (xs : dorLayout) (ih : dorStarts dorLayout xs (dOrders xs)) =>
+      dor_flat_first dorRow dorLayout (dorPrepend (dOrders xs)) (dorPerms x) x (consL dorRow x xs)
+        (dor_perms_first x)
+        (ih (fun (ts : List dorLayout) => dorStarts dorLayout (consL dorRow x xs) (dorPrepend ts x))
+          (eq_refl (dorPrepend (consL dorLayout xs (tailL dorLayout (dOrders xs))) x))))
+
+theorem d_orders_first (layers : List (List Nat)) :
+    Eq (Option (List (List Nat))) (headO (List (List Nat)) (dOrders layers)) (some (List (List Nat)) layers) :=
+  dor_orders_starts layers (fun (ts : List dorLayout) => Eq (Option dorLayout) (headO dorLayout ts) (some dorLayout layers))
+    (eq_refl (some dorLayout layers))
+
+theorem d_orders_original (layers : List (List Nat)) : Mem (List (List Nat)) layers (dOrders layers) :=
+  dor_orders_starts layers (Mem dorLayout layers) (mem_head dorLayout layers (tailL dorLayout (dOrders layers)))
+
+theorem d_reorder_refl (layers : List (List Nat)) : DReorder layers layers :=
+  mp (Mem dorLayout layers (dOrders layers)) (DReorder layers layers) (d_orders_iff layers layers) (d_orders_original layers)
