@@ -1,0 +1,174 @@
+# Port of Lean FormLang/Sys/KCarveX64.lean `carve_srun` (and the private
+# `paths`): the compiled BootCarve allocator kcCode, run under the x86 safety
+# environment (wb kb gp F), retires exactly bodyCount x86 instructions
+# (26 on a fit, 13 on a miss) at cost pathCost (hitCost or missCost), and
+# ends in a state satisfying Post (KcPreserved, then KcSuccess on a fit and
+# KcFailure on a miss). PROVED, no axioms.
+# Restatements, as in X64ScrubSafe.safe_run: Lean's SRun over MSt is the Form
+# SRun over the lowered IL/ISt, linked to MSt by SRel at both ends, and the
+# existential over t is CPS (XcOut). Lean `Separate` is the six explicit
+# distinctness hypotheses of NatKCarve.carve_isa, Lean `Accessible` is the four
+# Win hypotheses (cursor r0, left r1, out r3, flag r4). Lean's `if fit` is the
+# bit xcFit s. carve_srun_w takes FitsB (pow2 wb) s for an arbitrary width;
+# carve_srun is the Lean statement at wb = 64 with Fits64.
+# OPEN: none.
+import X64CarveCode
+import NatKCarve
+import ByteGEval
+import X64SysN
+
+theorem xc_alloc : Eq Stmt bcAllocator kcCarve := eq_refl kcCarve
+
+def xcFit : MSt -> Bit := fun (s : MSt) => leb (sregs s two) (kcRemaining s)
+def xcCostB : Bit -> Cost := fun (b : Bit) => pick Cost b hitCost missCost
+def xcCountB : Bit -> Nat := fun (b : Bit) => pick Nat b (add (add kcN16 seven) three) (add seven six)
+def XcPostB : Bit -> MSt -> MSt -> Prop := fun (b : Bit) (s t : MSt) => And (KcPreserved s t) (pick Prop b (KcSuccess s t) (KcFailure s t))
+def pathCost : MSt -> Cost := fun (s : MSt) => xcCostB (xcFit s)
+def bodyCount : MSt -> Nat := fun (s : MSt) => xcCountB (xcFit s)
+def XcPost : MSt -> MSt -> Prop := fun (s t : MSt) => XcPostB (xcFit s) s t
+
+def XcOutB : Nat -> N -> Nat -> (Nat -> Prop) -> Bit -> MSt -> ISt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (b : Bit) (s : MSt) (s0 : ISt) =>
+  forall (X : Prop), (forall (t : MSt) (s2 : ISt), SRel t s2 -> SRun kcCode wb kb gp F (ofNat zero) s0 (ofNat (illen kcCode)) s2 (xcCostB b) (xcCountB b) -> XcPostB b s t -> X) -> X
+def XcOut : Nat -> N -> Nat -> (Nat -> Prop) -> MSt -> ISt -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (s0 : ISt) =>
+  XcOutB wb kb gp F (xcFit s) s s0
+
+# Determinism moves the NatKCarve postcondition to the guarded run's state.
+theorem xc_post {s t : MSt} {c c2 : Cost} {Q : MSt -> MSt -> Prop} (e : Eval kcCarve s t c2) (h : CarveOut s c Q) : And (KcPreserved s t) (Q s t) :=
+  h (And (KcPreserved s t) (Q s t)) (fun (t2 : MSt) (x : And (Eval kcCarve s t2 c) (And (KcPreserved s t2) (Q s t2))) =>
+    @eq_subst MSt t2 t (fun (z : MSt) => And (KcPreserved s z) (Q s z))
+      (@and_left (Eq MSt t2 t) (Eq Cost c c2) (@eval_det kcCarve s t2 t c c2 (@and_left (Eval kcCarve s t2 c) (And (KcPreserved s t2) (Q s t2)) x) e))
+      (@and_right (Eval kcCarve s t2 c) (And (KcPreserved s t2) (Q s t2)) x))
+
+theorem gok_seq (g : Basic -> MSt -> Prop) (a b : Stmt) (u : MSt) (ha : GOk g a u) (hb : GOk g b (srun a u)) : GOk g (sseq a b) u :=
+  @and_intro (GOk g a u) (GOk g b (srun a u)) ha hb
+
+def xy0 : Stmt := sseq (sbasic (ld kcN18 zero)) (sbasic (st three kcN18))
+def xy1 : Stmt := sseq xy0 (sbasic (iadd kcN18 kcN18 two))
+def xy2 : Stmt := sseq xy1 (sbasic (st zero kcN18))
+def xy3 : Stmt := sseq xy2 (sbasic (isub kcN16 kcN16 two))
+def xy4 : Stmt := sseq xy3 (sbasic (st one kcN16))
+def xy5 : Stmt := sseq xy4 (sbasic (li kcN17 one))
+theorem xc_yes : Eq Stmt yesCode (sseq xy5 (sbasic (st four kcN17))) := eq_refl yesCode
+
+def xcG : Nat -> N -> Nat -> (Nat -> Prop) -> Basic -> MSt -> Prop := SafeG
+def xcC : IList := compile kcCarve
+def xcU : MSt -> MSt := fun (s : MSt) => srun checkCode s
+
+theorem xc_okC (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (wl : Win wb kb gp F (sregs s one)) : GOk (SafeG wb kb gp F) checkCode s :=
+  gok_seq (SafeG wb kb gp F) (sbasic (ld kcN16 one)) (sbasic (isub kcN17 two kcN16)) s wl truth
+theorem xc_okN (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (wf : Win wb kb gp F (sregs s four)) : GOk (SafeG wb kb gp F) noCode (xcU s) :=
+  gok_seq (SafeG wb kb gp F) (sbasic (li kcN17 zero)) (sbasic (st four kcN17)) (xcU s) truth wf
+theorem xc_okY (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (wc : Win wb kb gp F (sregs s zero)) (wl : Win wb kb gp F (sregs s one))
+    (wo : Win wb kb gp F (sregs s three)) (wf : Win wb kb gp F (sregs s four)) (ov : Lt (add (kcStart s) (sregs s two)) (pow2 wb)) : GOk (SafeG wb kb gp F) yesCode (xcU s) :=
+  gok_seq (SafeG wb kb gp F) xy5 (sbasic (st four kcN17)) (xcU s)
+   (gok_seq (SafeG wb kb gp F) xy4 (sbasic (li kcN17 one)) (xcU s)
+    (gok_seq (SafeG wb kb gp F) xy3 (sbasic (st one kcN16)) (xcU s)
+     (gok_seq (SafeG wb kb gp F) xy2 (sbasic (isub kcN16 kcN16 two)) (xcU s)
+      (gok_seq (SafeG wb kb gp F) xy1 (sbasic (st zero kcN18)) (xcU s)
+       (gok_seq (SafeG wb kb gp F) xy0 (sbasic (iadd kcN18 kcN18 two)) (xcU s)
+        (gok_seq (SafeG wb kb gp F) (sbasic (ld kcN18 zero)) (sbasic (st three kcN18)) (xcU s) wc wo)
+        ov) wc) truth) wl) truth) wf
+
+def XcGs : Nat -> N -> Nat -> (Nat -> Prop) -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (p : Stmt) (u v : MSt) (c : Cost) =>
+  forall (C : IList) (pos : Int), CodeAt C pos (compile p) -> GSN C wb kb gp F pos u (intAdd pos (ofNat (ilen (compile p)))) v c (xs p)
+theorem xc_gs (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (p : Stmt) (u : MSt) (hs : Eq Bit (Straight p) yes) (ok : GOk (SafeG wb kb gp F) p u) :
+    XcGs wb kb gp F p u (srun p u) (scost p) :=
+  @and_right (Eq Cost (scost p) (scost p)) (XcGs wb kb gp F p u (srun p u) (scost p))
+    (@gsrun_straight wb kb gp F p u (srun p u) (scost p) (@gstraight (SafeG wb kb gp F) p u ok) hs)
+
+def xcP1 : Int := intAdd (ofNat zero) (ofNat (ilen (compile checkCode)))
+theorem xc_hc0 : CodeAt xcC (ofNat zero) (iapp (compile checkCode) (compile (sifz kcN17 yesCode noCode))) := codeAt_self xcC
+theorem xc_hI : CodeAt xcC xcP1 (iapp (iapp (iapp (one1 (bz kcN17 (ofNat (add (ilen (compile noCode)) two)))) (compile noCode)) (one1 (jmp (ofNat (add (ilen (compile yesCode)) one))))) (compile yesCode)) :=
+  @codeAt_right xcC (ofNat zero) (compile checkCode) (compile (sifz kcN17 yesCode noCode)) xc_hc0
+
+def xcBz : IList := one1 (bz kcN17 (ofNat (add (ilen (compile noCode)) two)))
+def xcJ : IList := one1 (jmp (ofNat (add (ilen (compile yesCode)) one)))
+
+theorem xc_hit (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four)))
+    (wc : Win wb kb gp F (sregs s zero)) (wl : Win wb kb gp F (sregs s one)) (wo : Win wb kb gp F (sregs s three)) (wf : Win wb kb gp F (sregs s four))
+    (bd : FitsB (pow2 wb) s) (fit : Le (sregs s two) (kcRemaining s)) (s0 : ISt) (h0 : SRel s s0) : XcOutB wb kb gp F yes s s0 :=
+  fun (X : Prop) (k : forall (t : MSt) (s2 : ISt), SRel t s2 -> SRun kcCode wb kb gp F (ofNat zero) s0 (ofNat (illen kcCode)) s2 (xcCostB yes) (xcCountB yes) -> XcPostB yes s t -> X) =>
+  @gsn_trans xcC wb kb gp F (ofNat zero) (intAdd xcP1 (ofNat (add (ilen (compile noCode)) two))) (intAdd (intAdd xcP1 (ofNat (ilen (iapp (iapp xcBz (compile noCode)) xcJ)))) (ofNat (ilen (compile yesCode))))
+      s (xcU s) (srun yesCode (xcU s)) (costAdd (scost checkCode) brC) (scost yesCode) (add (xs checkCode) two) (xs yesCode)
+    (@gsn_trans xcC wb kb gp F (ofNat zero) xcP1 (intAdd xcP1 (ofNat (add (ilen (compile noCode)) two))) s (xcU s) (xcU s) (scost checkCode) brC (xs checkCode) two
+      (xc_gs wb kb gp F checkCode s (eq_refl yes) (xc_okC wb kb gp F s wl) xcC (ofNat zero) (@codeAt_left xcC (ofNat zero) (compile checkCode) (compile (sifz kcN17 yesCode noCode)) xc_hc0))
+      (@gnbz_taken xcC xcP1 kcN17 (ofNat (add (ilen (compile noCode)) two)) wb kb gp F (xcU s) (@codeAt_left xcC xcP1 xcBz (compile noCode) (@codeAt_left xcC xcP1 (iapp xcBz (compile noCode)) xcJ (@codeAt_left xcC xcP1 (iapp (iapp xcBz (compile noCode)) xcJ) (compile yesCode) xc_hI)))
+        (sub_eq_zero (kcRemaining s) (sregs s two) fit)))
+    (xc_gs wb kb gp F yesCode (xcU s) (eq_refl yes) (xc_okY wb kb gp F s wc wl wo wf (@and_left (Lt (add (kcStart s) (sregs s two)) (pow2 wb)) (Eq Nat (add (add (kcStart s) (sregs s two)) (natSub (kcRemaining s) (sregs s two))) (add (kcStart s) (kcRemaining s))) (no_overflow_b (pow2 wb) s bd fit)))
+      xcC (intAdd xcP1 (ofNat (ilen (iapp (iapp xcBz (compile noCode)) xcJ)))) (@codeAt_right xcC xcP1 (iapp (iapp xcBz (compile noCode)) xcJ) (compile yesCode) xc_hI))
+    s0 h0 X
+    (fun (s2 : ISt) (h2 : SRel (srun yesCode (xcU s)) s2) (r : SRun (trL xcC) wb kb gp F (ofNat zero) s0 (intAdd (intAdd xcP1 (ofNat (ilen (iapp (iapp xcBz (compile noCode)) xcJ)))) (ofNat (ilen (compile yesCode)))) s2 (costAdd (costAdd (scost checkCode) brC) (scost yesCode)) (add (add (xs checkCode) two) (xs yesCode))) =>
+      k (srun yesCode (xcU s)) s2 h2 r
+        (@xc_post s (srun yesCode (xcU s)) hitCost (costAdd (scost checkCode) (costAdd brC (scost yesCode))) KcSuccess
+          (@eval_seq checkCode (sifz kcN17 yesCode noCode) s (xcU s) (srun yesCode (xcU s)) (scost checkCode) (costAdd brC (scost yesCode))
+            (kc_check_eval s)
+            (@eval_ifz_z kcN17 yesCode noCode (xcU s) (srun yesCode (xcU s)) (scost yesCode) (sub_eq_zero (kcRemaining s) (sregs s two) fit)
+              (straight_eval yesCode (eq_refl yes) (xcU s))))
+          (carve_fit s sr so sf ro rf oflag fit)))
+
+theorem xc_nz (s : MSt) (miss : Lt (kcRemaining s) (sregs s two)) : Not (Eq Nat (natSub (sregs s two) (kcRemaining s)) zero) :=
+  fun (hz : Eq Nat (natSub (sregs s two) (kcRemaining s)) zero) =>
+    not_lt_le (kcRemaining s) (sregs s two) miss
+      (@eq_subst Nat (add (natSub (sregs s two) (kcRemaining s)) (kcRemaining s)) (kcRemaining s) (fun (z : Nat) => Le (sregs s two) z)
+        (@eq_trans Nat (add (natSub (sregs s two) (kcRemaining s)) (kcRemaining s)) (add zero (kcRemaining s)) (kcRemaining s)
+          (@eq_congr Nat Nat (natSub (sregs s two) (kcRemaining s)) zero (fun (z : Nat) => add z (kcRemaining s)) hz) (zero_add (kcRemaining s)))
+        (le_sub_add (sregs s two) (kcRemaining s))) Falsity
+
+theorem xc_miss (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (wl : Win wb kb gp F (sregs s one)) (wf : Win wb kb gp F (sregs s four))
+    (miss : Lt (kcRemaining s) (sregs s two)) (s0 : ISt) (h0 : SRel s s0) : XcOutB wb kb gp F no s s0 :=
+  fun (X : Prop) (k : forall (t : MSt) (s2 : ISt), SRel t s2 -> SRun kcCode wb kb gp F (ofNat zero) s0 (ofNat (illen kcCode)) s2 (xcCostB no) (xcCountB no) -> XcPostB no s t -> X) =>
+  @gsn_trans xcC wb kb gp F (ofNat zero) (intAdd (intAdd xcP1 ione) (ofNat (ilen (compile noCode))))
+      (stepPc (jmp (ofNat (add (ilen (compile yesCode)) one))) (intAdd (intAdd xcP1 ione) (ofNat (ilen (compile noCode)))) (srun noCode (xcU s)))
+      s (srun noCode (xcU s)) (srun noCode (xcU s)) (costAdd (costAdd (scost checkCode) brC) (scost noCode)) (stepC (jmp (ofNat (add (ilen (compile yesCode)) one))))
+      (add (add (xs checkCode) two) (xs noCode)) (add (xLen (trI (jmp (ofNat (add (ilen (compile yesCode)) one))))) zero)
+    (@gsn_trans xcC wb kb gp F (ofNat zero) (intAdd xcP1 ione) (intAdd (intAdd xcP1 ione) (ofNat (ilen (compile noCode)))) s (xcU s) (srun noCode (xcU s))
+        (costAdd (scost checkCode) brC) (scost noCode) (add (xs checkCode) two) (xs noCode)
+      (@gsn_trans xcC wb kb gp F (ofNat zero) xcP1 (intAdd xcP1 ione) s (xcU s) (xcU s) (scost checkCode) brC (xs checkCode) two
+        (xc_gs wb kb gp F checkCode s (eq_refl yes) (xc_okC wb kb gp F s wl) xcC (ofNat zero) (@codeAt_left xcC (ofNat zero) (compile checkCode) (compile (sifz kcN17 yesCode noCode)) xc_hc0))
+        (@gnbz_fall xcC xcP1 kcN17 (ofNat (add (ilen (compile noCode)) two)) wb kb gp F (xcU s) (@codeAt_left xcC xcP1 xcBz (compile noCode) (@codeAt_left xcC xcP1 (iapp xcBz (compile noCode)) xcJ (@codeAt_left xcC xcP1 (iapp (iapp xcBz (compile noCode)) xcJ) (compile yesCode) xc_hI)))
+          (xc_nz s miss)))
+      (xc_gs wb kb gp F noCode (xcU s) (eq_refl yes) (xc_okN wb kb gp F s wf) xcC (intAdd xcP1 ione)
+        (@codeAt_right xcC xcP1 xcBz (compile noCode) (@codeAt_left xcC xcP1 (iapp xcBz (compile noCode)) xcJ (@codeAt_left xcC xcP1 (iapp (iapp xcBz (compile noCode)) xcJ) (compile yesCode) xc_hI)))))
+    (@gnstep_one xcC (intAdd (intAdd xcP1 ione) (ofNat (ilen (compile noCode)))) (jmp (ofNat (add (ilen (compile yesCode)) one))) wb kb gp F (srun noCode (xcU s)) (@codeAt_right xcC xcP1 (iapp xcBz (compile noCode)) xcJ (@codeAt_left xcC xcP1 (iapp (iapp xcBz (compile noCode)) xcJ) (compile yesCode) xc_hI)) truth)
+    s0 h0 X
+    (fun (s2 : ISt) (h2 : SRel (srun noCode (xcU s)) s2) (r : SRun (trL xcC) wb kb gp F (ofNat zero) s0 (stepPc (jmp (ofNat (add (ilen (compile yesCode)) one))) (intAdd (intAdd xcP1 ione) (ofNat (ilen (compile noCode)))) (srun noCode (xcU s))) s2
+        (costAdd (costAdd (costAdd (scost checkCode) brC) (scost noCode)) (stepC (jmp (ofNat (add (ilen (compile yesCode)) one))))) (add (add (add (xs checkCode) two) (xs noCode)) (add (xLen (trI (jmp (ofNat (add (ilen (compile yesCode)) one))))) zero))) =>
+      k (srun noCode (xcU s)) s2 h2 r
+        (@xc_post s (srun noCode (xcU s)) missCost (costAdd (scost checkCode) (costAdd (costAdd brC (scost noCode)) brC)) KcFailure
+          (@eval_seq checkCode (sifz kcN17 yesCode noCode) s (xcU s) (srun noCode (xcU s)) (scost checkCode) (costAdd (costAdd brC (scost noCode)) brC)
+            (kc_check_eval s)
+            (@eval_ifz_nz kcN17 yesCode noCode (xcU s) (srun noCode (xcU s)) (scost noCode) (xc_nz s miss)
+              (straight_eval noCode (eq_refl yes) (xcU s))))
+          (carve_miss s miss)))
+
+theorem xc_gen (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four)))
+    (wc : Win wb kb gp F (sregs s zero)) (wl : Win wb kb gp F (sregs s one)) (wo : Win wb kb gp F (sregs s three)) (wf : Win wb kb gp F (sregs s four))
+    (bd : FitsB (pow2 wb) s) (s0 : ISt) (h0 : SRel s s0) : forall (b : Bit), Same (xcFit s) b -> XcOutB wb kb gp F b s s0 :=
+  bitInd (fun (b : Bit) => Same (xcFit s) b -> XcOutB wb kb gp F b s s0)
+    (fun (e : Same (xcFit s) yes) => xc_hit wb kb gp F s sr so sf ro rf oflag wc wl wo wf bd e s0 h0)
+    (fun (e : Same (xcFit s) no) => xc_miss wb kb gp F s wl wf
+      (lt_or_le (kcRemaining s) (sregs s two) (Lt (kcRemaining s) (sregs s two))
+        (fun (l : Lt (kcRemaining s) (sregs s two)) => l)
+        (fun (g : Le (sregs s two) (kcRemaining s)) => bit_no_not (leb (sregs s two) (kcRemaining s)) e g (Lt (kcRemaining s) (sregs s two))))
+      s0 h0)
+
+# **carve_srun_w** at any word width wb, with representability FitsB (pow2 wb).
+theorem carve_srun_w (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four)))
+    (wc : Win wb kb gp F (sregs s zero)) (wl : Win wb kb gp F (sregs s one)) (wo : Win wb kb gp F (sregs s three)) (wf : Win wb kb gp F (sregs s four))
+    (bd : FitsB (pow2 wb) s) (s0 : ISt) (h0 : SRel s s0) : XcOut wb kb gp F s s0 :=
+  xc_gen wb kb gp F s sr so sf ro rf oflag wc wl wo wf bd s0 h0 (xcFit s) (fun (P : Bit -> Prop) (p : P (xcFit s)) => p)
+
+# **carve_srun (Lean carve_srun).** 64-bit words, Lean Fits64.
+theorem carve_srun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (hw : Eq Nat wb kcN64) (s : MSt) (sr : Not (Eq Nat (sregs s zero) (sregs s one))) (so : Not (Eq Nat (sregs s zero) (sregs s three)))
+    (sf : Not (Eq Nat (sregs s zero) (sregs s four))) (ro : Not (Eq Nat (sregs s one) (sregs s three)))
+    (rf : Not (Eq Nat (sregs s one) (sregs s four))) (oflag : Not (Eq Nat (sregs s three) (sregs s four)))
+    (wc : Win wb kb gp F (sregs s zero)) (wl : Win wb kb gp F (sregs s one)) (wo : Win wb kb gp F (sregs s three)) (wf : Win wb kb gp F (sregs s four))
+    (bd : Fits64 s) (s0 : ISt) (h0 : SRel s s0) : XcOut wb kb gp F s s0 :=
+  carve_srun_w wb kb gp F s sr so sf ro rf oflag wc wl wo wf
+    (@eq_subst Nat kcN64 wb (fun (z : Nat) => FitsB (pow2 z) s) (@eq_symm Nat wb kcN64 hw) bd) s0 h0
