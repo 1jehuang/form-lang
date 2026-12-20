@@ -5,6 +5,7 @@ cd "$(dirname "$0")/../.."
 # Form: transition_spec and the reference image proof kaEmit_sound.
 ./form --check FormLang/KAdmission.form >/dev/null
 ./form --check FormLang/KAdmissionEmit.form >/dev/null
+./form --check FormLang/KAdmissionSafe.form >/dev/null
 # A wrong word in the reference table must break the image proof.
 mut=$(mktemp -d)
 cp FormLang/*.form "$mut/"
