@@ -1,0 +1,39 @@
+# Port of Lean FormLang/Sys/KBootQuota.lean `retire` at the real layout.
+# kbq_retire (KBootQuota.form) takes the layout hypotheses sd/db/ss, which
+# Lean discharges by `bounds` (cases i <;> decide). Here they are discharged
+# concretely for Lean's base = 0x400000/8, saved i = 0x101000/8 + i.toNat,
+# data i = (if i then 0x111000 else 0x107000)/8, via binary xle (X86Core),
+# so kbq_retire_real has exactly Lean retire's hypotheses (r, live).
+# PROVED: kr_sd, kr_db, kr_ss, kbq_retire_real.
+import KBootQuota
+import X86Core
+def krB : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))))
+def krS0 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def krS1 : N := (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def krD0 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def krD1 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))))))))))))
+def krW : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))
+# Lean base / saved / data.
+def kbqBase : Nat := val krB
+def kbqSaved : Bit -> Nat := fun (i : Bit) => pick Nat i (val krS1) (val krS0)
+def kbqData : Bit -> Nat := fun (i : Bit) => pick Nat i (val krD1) (val krD0)
+theorem kr_lt (a b : N) (h : Holds (xle (nadd a (n1 nz)) b)) : Lt (val a) (val b) :=
+  @eq_subst Nat (val (nadd a (n1 nz))) (add (val a) (val (n1 nz))) (fun (c : Nat) => Le c (val b)) (nadd_sound a (n1 nz))
+    (@eq_subst Bit (xle (nadd a (n1 nz)) b) (leb (val (nadd a (n1 nz))) (val b)) (fun (z : Bit) => Holds z) (xle_val (nadd a (n1 nz)) b) h)
+theorem kr_w : Eq Nat (val krW) kbqW := eq_refl kbqW
+theorem kr_ltw (d : N) (h : Holds (xle (nadd (nadd d krW) (n1 nz)) krB)) : Lt (add (val d) kbqW) kbqBase :=
+  @eq_subst Nat (val (nadd d krW)) (add (val d) kbqW) (fun (c : Nat) => Lt c kbqBase)
+    (@eq_trans Nat (val (nadd d krW)) (add (val d) (val krW)) (add (val d) kbqW) (nadd_sound d krW) (@eq_congr Nat Nat (val krW) kbqW (add (val d)) kr_w))
+    (kr_lt (nadd d krW) krB h)
+theorem kr_sd : forall (i j : Bit), Lt (kbqSaved i) (kbqData j) :=
+  bitInd (fun (i : Bit) => forall (j : Bit), Lt (kbqSaved i) (kbqData j))
+    (bitInd (fun (j : Bit) => Lt (kbqSaved yes) (kbqData j)) (kr_lt krS1 krD1 holds_yes) (kr_lt krS1 krD0 holds_yes))
+    (bitInd (fun (j : Bit) => Lt (kbqSaved no) (kbqData j)) (kr_lt krS0 krD1 holds_yes) (kr_lt krS0 krD0 holds_yes))
+theorem kr_db : forall (i : Bit), Lt (add (kbqData i) kbqW) kbqBase :=
+  bitInd (fun (i : Bit) => Lt (add (kbqData i) kbqW) kbqBase) (kr_ltw krD1 holds_yes) (kr_ltw krD0 holds_yes)
+theorem kr_ss : Not (Eq Nat (kbqSaved yes) (kbqSaved no)) :=
+  fun (e : Eq Nat (val krS1) (val krS0)) =>
+    lt_irrefl (val krS0) Falsity (@eq_subst Nat (val krS1) (val krS0) (fun (c : Nat) => Lt (val krS0) c) e (kr_lt krS0 krS1 holds_yes))
+# Lean KBootQuota.retire r live, at the real layout.
+theorem kbq_retire_real (r m : Heap) (i : Bit) (fuel : Nat) (live : KbqHeld kbqBase kbqSaved m i fuel no) : KbqRetOut kbqBase kbqSaved kbqData r m i fuel :=
+  kbq_retire kbqBase kbqSaved kbqData kr_sd kr_db kr_ss r m i fuel live
