@@ -6,8 +6,9 @@ import ByteLower
 # Ported: Valid, count, transfer_run (kp_run), terminates, contract, no_partial,
 # delivered, frame, and Channel apartness from distinct owners (kp_apart).
 # byte_result is stated on the byte model (final words = wordView of kpOut).
-# OPEN: getB extraction (Lean byte_of_wordView), confinement (Confined via
-# GEval.mono and Own/exclusive), read_isolation. Instance: kp_apart_ex.
+# Also ported: byte_of_wordView (kp_getB), getB output (kp_byte_get), Own/exclusive,
+# confinement (kp_confinement via geval_mono), read_isolation. Tenants are Nat
+# (stronger than Fin 65536). OPEN: none. Instance: kp_apart_ex.
 
 # ---- Byte-memory view (Lean ByteMem `wordView`, `byte_of_wordView`, `packed`).
 theorem kp_mod1 : forall (x : Nat), Eq Nat (natMod x one) zero :=
@@ -345,7 +346,6 @@ theorem kp_no_partial (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s 
         (@eq_symm Nat (smem s a) (wordView (kpCp (kpBase so sf) (kpBase dn df) M zero) a) (kp_view0 (kpBase so sf) (kpBase dn df) M (smem s) view a))))
     (@and_right (GEval (kpSafe so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) t) (kp_contract so sf ss dn df ds M wf s t c run view ne fs fd))
 # Lean `byte_result`, at the byte model: the final words are the view of the copied bytes.
-# (The word-to-getB extraction of Lean `byte_of_wordView` is OPEN: no Form getB lemma yet.)
 def kpOut : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> BtMem -> MSt -> BtMem := fun (so sf ss dn df ds : Nat) (M : BtMem) (s : MSt) => kpCp (kpBase so sf) (kpBase dn df) M (kpCount ss ds s)
 theorem kp_byte_result (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s t : MSt) (c : Cost) (run : Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) :
     And (WF b256 (kpOut so sf ss dn df ds M s)) (forall (a : Nat), Eq Nat (smem t a) (wordView (kpOut so sf ss dn df ds M s) a)) :=
@@ -374,3 +374,131 @@ theorem kp_frame (so sf ss dn df ds : Nat) (M : BtMem) (s : MSt) (x : Nat) (outs
 # Concrete instance: tenant 0 and tenant 1 eight-byte channels at offset 0 are apart.
 theorem kp_apart_ex : kpApart (kpBase zero zero) eight (kpBase one zero) eight :=
   kp_apart zero zero eight one zero eight (fun (e : Eq Nat zero one) => holds_no (@eq_subst Nat zero one (fun (z : Nat) => Holds (leb z zero)) e decide)) decide decide
+
+# Lean `byte_of_wordView` (1-byte getB of the word view) and `byte_result` in Lean form.
+theorem kp_md1 : forall (x : Nat), Eq Nat (md one x) zero :=
+  natInd (fun (x : Nat) => Eq Nat (md one x) zero) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (md one k) zero) =>
+      @eq_subst Nat zero (md one k) (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) one) zero (succ z)) zero) (@eq_symm Nat (md one k) zero ih) (eq_refl zero))
+theorem kp_getB (M : BtMem) (wf : WF b256 M) (x : Nat) : Eq Nat (getB (wordView M (natDiv x eight)) (natMod x eight) one) (M x) :=
+  @eq_trans Nat (getB (wordView M (natDiv x eight)) (natMod x eight) one) (rdLE b256 one M x) (M x)
+    (@eq_symm Nat (rdLE b256 one M x) (getB (wordView M (natDiv x eight)) (natMod x eight) one) (ldw_val M one eight le11 e18 decide x (kp_md1 x)))
+    (@eq_subst Nat (mulR one x) x (fun (z : Nat) => Eq Nat (rdLE b256 one M z) (M x)) (mr_one x) (kp_rd1 M wf x))
+theorem kp_byte_get (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s t : MSt) (c : Cost) (run : Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) (x : Nat) :
+    Eq Nat (getB (smem t (natDiv x eight)) (natMod x eight) one) (kpOut so sf ss dn df ds M s x) :=
+  @eq_subst Nat (wordView (kpOut so sf ss dn df ds M s) (natDiv x eight)) (smem t (natDiv x eight)) (fun (z : Nat) => Eq Nat (getB z (natMod x eight) one) (kpOut so sf ss dn df ds M s x))
+    (@eq_symm Nat (smem t (natDiv x eight)) (wordView (kpOut so sf ss dn df ds M s) (natDiv x eight))
+      (@and_right (WF b256 (kpOut so sf ss dn df ds M s)) (forall (a : Nat), Eq Nat (smem t a) (wordView (kpOut so sf ss dn df ds M s) a)) (kp_byte_result so sf ss dn df ds M wf s t c run view ne fs fd) (natDiv x eight)))
+    (kp_getB (kpOut so sf ss dn df ds M s) (kp_cp_wf (kpBase so sf) (kpBase dn df) M wf (kpCount ss ds s)) x)
+
+# Lean `Own`, `exclusive`, `Confined`, `confinement` (tenants generalised from Fin 65536 to Nat).
+def kpOwn : Nat -> Nat -> Prop := fun (j x : Nat) => And (Le (mul kp4096 j) x) (Lt x (add (mul kp4096 j) kp4096))
+theorem kp_excl (o j x : Nat) (lo : Le (mul kp4096 o) x) (hi : Lt x (add (mul kp4096 o) kp4096)) (ne : Not (Eq Nat j o)) : Not (kpOwn j x) :=
+  fun (ow : kpOwn j x) => lt_or_le j o Falsity
+    (fun (l : Lt j o) => lt_irrefl x Falsity (le_trans (succ x) (mul kp4096 (succ j)) x (@and_right (Le (mul kp4096 j) x) (Lt x (add (mul kp4096 j) kp4096)) ow)
+      (le_trans (mul kp4096 (succ j)) (mul kp4096 o) x (kp_mul_mono (succ j) o l) lo)))
+    (fun (l : Le o j) => lt_or_le o j Falsity
+      (fun (l2 : Lt o j) => lt_irrefl x Falsity (le_trans (succ x) (mul kp4096 (succ o)) x hi
+        (le_trans (mul kp4096 (succ o)) (mul kp4096 j) x (kp_mul_mono (succ o) j l2) (@and_left (Le (mul kp4096 j) x) (Lt x (add (mul kp4096 j) kp4096)) ow))))
+      (fun (l3 : Le j o) => ne (le_antisymm j o l3 l)))
+theorem kp_exclusive (i j x : Nat) (ne : Not (Eq Nat i j)) (a : kpOwn i x) : Not (kpOwn j x) :=
+  kp_excl i j x (@and_left (Le (mul kp4096 i) x) (Lt x (add (mul kp4096 i) kp4096)) a) (@and_right (Le (mul kp4096 i) x) (Lt x (add (mul kp4096 i) kp4096)) a)
+    (fun (e : Eq Nat j i) => ne (@eq_symm Nat j i e))
+theorem kp_lt_cancel (c a b : Nat) (h : Lt (add c a) (add c b)) : Lt a b := add_le_cancel_l (succ a) b c h
+def kpConfW : Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (o base size bound x : Nat) =>
+  Ex Nat (fun (i : Nat) => And (Eq Nat x (add base i)) (And (Lt i bound) (And (Lt i size) (forall (j : Nat), Not (Eq Nat j o) -> Not (kpOwn j x)))))
+theorem kp_conf_w (o f size n bound x : Nat) (nb : Le n bound) (fs : Le (add f size) kp4096) (h : kpIn (kpBase o f) size n x) : kpConfW o (kpBase o f) size bound x :=
+  @eq_subst Nat (add (kpBase o f) (natSub x (kpBase o f))) x (fun (z : Nat) => Le (kpBase o f) z -> Lt z (add (kpBase o f) size) -> Lt z (add (kpBase o f) n) -> kpConfW o (kpBase o f) size bound z)
+    (sub_back (kpBase o f) x (@and_left (Le (kpBase o f) x) (And (Lt x (add (kpBase o f) size)) (Lt x (add (kpBase o f) n))) h))
+    (fun (h1 : Le (kpBase o f) (add (kpBase o f) (natSub x (kpBase o f)))) (h2 : Lt (add (kpBase o f) (natSub x (kpBase o f))) (add (kpBase o f) size)) (h3 : Lt (add (kpBase o f) (natSub x (kpBase o f))) (add (kpBase o f) n)) =>
+      ex_intro (fun (i : Nat) => And (Eq Nat (add (kpBase o f) (natSub x (kpBase o f))) (add (kpBase o f) i)) (And (Lt i bound) (And (Lt i size) (forall (j : Nat), Not (Eq Nat j o) -> Not (kpOwn j (add (kpBase o f) (natSub x (kpBase o f))))))))
+        (natSub x (kpBase o f))
+        (@and_intro (Eq Nat (add (kpBase o f) (natSub x (kpBase o f))) (add (kpBase o f) (natSub x (kpBase o f)))) (And (Lt (natSub x (kpBase o f)) bound) (And (Lt (natSub x (kpBase o f)) size) (forall (j : Nat), Not (Eq Nat j o) -> Not (kpOwn j (add (kpBase o f) (natSub x (kpBase o f))))))) (eq_refl (add (kpBase o f) (natSub x (kpBase o f))))
+          (@and_intro (Lt (natSub x (kpBase o f)) bound) (And (Lt (natSub x (kpBase o f)) size) (forall (j : Nat), Not (Eq Nat j o) -> Not (kpOwn j (add (kpBase o f) (natSub x (kpBase o f))))))
+            (le_trans (succ (natSub x (kpBase o f))) n bound (kp_lt_cancel (kpBase o f) (natSub x (kpBase o f)) n h3) nb)
+            (@and_intro (Lt (natSub x (kpBase o f)) size) (forall (j : Nat), Not (Eq Nat j o) -> Not (kpOwn j (add (kpBase o f) (natSub x (kpBase o f)))))
+              (kp_lt_cancel (kpBase o f) (natSub x (kpBase o f)) size h2)
+              (fun (j : Nat) (ne : Not (Eq Nat j o)) => kp_excl o j (add (kpBase o f) (natSub x (kpBase o f)))
+                (le_trans (mul kp4096 o) (kpBase o f) (add (kpBase o f) (natSub x (kpBase o f))) (le_add_r (mul kp4096 o) f) h1)
+                (le_trans (succ (add (kpBase o f) (natSub x (kpBase o f)))) (add (kpBase o f) size) (add (mul kp4096 o) kp4096) h2
+                  (@eq_subst Nat (add (mul kp4096 o) (add f size)) (add (kpBase o f) size) (fun (z : Nat) => Le z (add (mul kp4096 o) kp4096)) (@eq_symm Nat (add (kpBase o f) size) (add (mul kp4096 o) (add f size)) (add_assoc (mul kp4096 o) f size))
+                    (add_le_add_l (add f size) kp4096 (mul kp4096 o) fs)))
+                ne)))))
+    (@and_left (Le (kpBase o f) x) (And (Lt x (add (kpBase o f) size)) (Lt x (add (kpBase o f) n))) h)
+    (@and_left (Lt x (add (kpBase o f) size)) (Lt x (add (kpBase o f) n)) (@and_right (Le (kpBase o f) x) (And (Lt x (add (kpBase o f) size)) (Lt x (add (kpBase o f) n))) h))
+    (@and_right (Lt x (add (kpBase o f) size)) (Lt x (add (kpBase o f) n)) (@and_right (Le (kpBase o f) x) (And (Lt x (add (kpBase o f) size)) (Lt x (add (kpBase o f) n))) h))
+
+def kpConfG : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Basic -> MSt -> Prop := fun (so sb ss dn db ds r2 r3 : Nat) (b : Basic) =>
+  basicRec (fun (x : Basic) => MSt -> Prop)
+    (fun (rd k : Nat) (t : MSt) => Truth) (fun (rd a c : Nat) (t : MSt) => Truth) (fun (rd a c : Nat) (t : MSt) => Truth)
+    (fun (rd ra : Nat) (t : MSt) => Falsity) (fun (ra rs : Nat) (t : MSt) => Falsity) (fun (t : MSt) => Truth)
+    (fun (k : SW) (rd ra : Nat) (t : MSt) => swRec (fun (q : SW) => Prop) (kpConfW so sb ss r2 (sregs t ra)) Falsity Falsity k)
+    (fun (k : SW) (ra rs : Nat) (t : MSt) => swRec (fun (q : SW) => Prop) (kpConfW dn db ds r3 (sregs t ra)) Falsity Falsity k) b
+def kpConfined : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> MSt -> Basic -> MSt -> Prop := fun (so sf ss dn df ds : Nat) (s : MSt) =>
+  kpConfG so (kpBase so sf) ss dn (kpBase dn df) ds (sregs s two) (sregs s three)
+theorem kp_v2 (ss ds : Nat) (s : MSt) (h : kpValid ss ds s) : Le (sregs s zero) (sregs s two) :=
+  @and_left (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)) (@and_right (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))) (@and_right (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)))) (@and_right (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))))) (@and_right (Eq Nat (sregs s zero) (sregs s one)) (And (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)))))) (@and_right (Lt zero (sregs s zero)) (And (Eq Nat (sregs s zero) (sregs s one)) (And (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))))))) h)))))
+theorem kp_v3 (ss ds : Nat) (s : MSt) (h : kpValid ss ds s) : Le (sregs s zero) (sregs s three) :=
+  @and_right (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)) (@and_right (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))) (@and_right (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)))) (@and_right (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))))) (@and_right (Eq Nat (sregs s zero) (sregs s one)) (And (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)))))) (@and_right (Lt zero (sregs s zero)) (And (Eq Nat (sregs s zero) (sregs s one)) (And (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))))))) h)))))
+def KpSC : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> MSt -> Basic -> Prop := fun (so sf ss dn df ds : Nat) (s : MSt) (b : Basic) =>
+  forall (u : MSt), kpSafe so sf ss dn df ds s b u -> kpConfined so sf ss dn df ds s b u
+theorem kp_safe_conf (so sf ss dn df ds : Nat) (s : MSt) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) : forall (b : Basic), KpSC so sf ss dn df ds s b :=
+  basicInd (KpSC so sf ss dn df ds s)
+    (fun (rd n : Nat) (u : MSt) (h : Truth) => h) (fun (rd a c : Nat) (u : MSt) (h : Truth) => h) (fun (rd a c : Nat) (u : MSt) (h : Truth) => h)
+    (fun (rd ra : Nat) (u : MSt) (h : Falsity) => h) (fun (ra rs : Nat) (u : MSt) (h : Falsity) => h) (fun (u : MSt) (h : Truth) => h)
+    (fun (k : SW) (rd ra : Nat) => swIndL (fun (q : SW) => KpSC so sf ss dn df ds s (ldw q rd ra))
+      (fun (u : MSt) (h : And (kpValid ss ds s) (kpIn (kpBase so sf) ss (sregs s zero) (sregs u ra))) =>
+        kp_conf_w so sf ss (sregs s zero) (sregs s two) (sregs u ra) (kp_v2 ss ds s (@and_left (kpValid ss ds s) (kpIn (kpBase so sf) ss (sregs s zero) (sregs u ra)) h)) fs
+          (@and_right (kpValid ss ds s) (kpIn (kpBase so sf) ss (sregs s zero) (sregs u ra)) h))
+      (fun (u : MSt) (h : Falsity) => h) (fun (u : MSt) (h : Falsity) => h) k)
+    (fun (k : SW) (ra rs : Nat) => swIndL (fun (q : SW) => KpSC so sf ss dn df ds s (stw q ra rs))
+      (fun (u : MSt) (h : And (kpValid ss ds s) (kpIn (kpBase dn df) ds (sregs s zero) (sregs u ra))) =>
+        kp_conf_w dn df ds (sregs s zero) (sregs s three) (sregs u ra) (kp_v3 ss ds s (@and_left (kpValid ss ds s) (kpIn (kpBase dn df) ds (sregs s zero) (sregs u ra)) h)) fd
+          (@and_right (kpValid ss ds s) (kpIn (kpBase dn df) ds (sregs s zero) (sregs u ra)) h))
+      (fun (u : MSt) (h : Falsity) => h) (fun (u : MSt) (h : Falsity) => h) k)
+theorem kp_confinement (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s t : MSt) (c : Cost) (run : Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) :
+    GEval (kpConfined so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c :=
+  @geval_mono (kpSafe so sf ss dn df ds s) (kpConfined so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c (kp_safe_conf so sf ss dn df ds s fs fd)
+    (@and_left (GEval (kpSafe so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) t) (kp_contract so sf ss dn df ds M wf s t c run view ne fs fd))
+
+# Lean `read_isolation`: outputs agree when the arguments and readable source bytes agree.
+def kpValidR : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (ss ds a b c d : Nat) => (And (Lt zero a) (And (Eq Nat a b) (And (Le a kp1500) (And (Le a ss) (And (Le a ds) (And (Le a c) (Le a d)))))))
+def kpCountR : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (ss ds a b c d : Nat) => pick Nat (andB (leb one a) (andB (beq a b) (andB (leb a kp1500) (andB (leb a ss) (andB (leb a ds) (andB (leb a c) (leb a d))))))) a zero
+theorem kp_tr4 (P : Nat -> Nat -> Nat -> Nat -> Prop) (a b c d a2 b2 c2 d2 : Nat) (ea : Eq Nat a a2) (eb : Eq Nat b b2) (ec : Eq Nat c c2) (ed : Eq Nat d d2) (h : P a b c d) : P a2 b2 c2 d2 :=
+  @eq_subst Nat d d2 (fun (z : Nat) => P a2 b2 c2 z) ed (@eq_subst Nat c c2 (fun (z : Nat) => P a2 b2 z d) ec (@eq_subst Nat b b2 (fun (z : Nat) => P a2 z c d) eb (@eq_subst Nat a a2 (fun (z : Nat) => P z b c d) ea h)))
+theorem kp_vs (ss ds : Nat) (s : MSt) (h : kpValid ss ds s) : Le (sregs s zero) ss :=
+  @and_left (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)))) (@and_right (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))))) (@and_right (Eq Nat (sregs s zero) (sregs s one)) (And (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three)))))) (@and_right (Lt zero (sregs s zero)) (And (Eq Nat (sregs s zero) (sregs s one)) (And (Le (sregs s zero) kp1500) (And (Le (sregs s zero) ss) (And (Le (sregs s zero) ds) (And (Le (sregs s zero) (sregs s two)) (Le (sregs s zero) (sregs s three))))))) h)))
+theorem kp_read_isolation (so sf ss dn df ds : Nat) (M M2 : BtMem) (wf : WF b256 M) (wf2 : WF b256 M2) (s t s2 t2 : MSt) (c c2 : Cost)
+    (left : (Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c)) (right : (Steps (kpCode so sf ss dn df ds) (ofNat zero) s2 (ofNat (ilen (kpCode so sf ss dn df ds))) t2 c2))
+    (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (view2 : forall (a : Nat), Eq Nat (smem s2 a) (wordView M2 a))
+    (args : forall (r : Nat), Lt r four -> Eq Nat (sregs s r) (sregs s2 r))
+    (agree : forall (i : Nat), Lt i ss -> Lt i (sregs s two) -> Eq Nat (M (add (kpBase so sf) i)) (M2 (add (kpBase so sf) i)))
+    (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) :
+    And (Eq Nat (sregs t kc16) (sregs t2 kc16)) (forall (i : Nat), Lt i (sregs t kc16) -> Eq Nat (getB (smem t (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one)) :=
+  (fun (e0 : Eq Nat (sregs s zero) (sregs s2 zero)) (e1 : Eq Nat (sregs s one) (sregs s2 one)) (e2 : Eq Nat (sregs s two) (sregs s2 two)) (e3 : Eq Nat (sregs s three) (sregs s2 three)) =>
+   (fun (rl : Eq Nat (sregs t kc16) (kpCount ss ds s)) (rr : Eq Nat (sregs t2 kc16) (kpCount ss ds s2))
+        (ce : Eq Nat (kpCount ss ds s) (kpCount ss ds s2)) =>
+    @and_intro (Eq Nat (sregs t kc16) (sregs t2 kc16)) (forall (i : Nat), Lt i (sregs t kc16) -> Eq Nat (getB (smem t (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one))
+      (@eq_trans Nat (sregs t kc16) (kpCount ss ds s) (sregs t2 kc16) rl (@eq_trans Nat (kpCount ss ds s) (kpCount ss ds s2) (sregs t2 kc16) ce (@eq_symm Nat (sregs t2 kc16) (kpCount ss ds s2) rr)))
+      (fun (i : Nat) (hi : Lt i (sregs t kc16)) =>
+        bn_bit_cases (kpValidB ss ds s) (Eq Nat (getB (smem t (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one))
+          (fun (e : Eq Bit (kpValidB ss ds s) yes) =>
+            (fun (ok : kpValid ss ds s) =>
+              (fun (hi0 : Lt i (sregs s zero)) =>
+                @eq_trans Nat (getB (smem t (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one) (kpOut so sf ss dn df ds M s (add (kpBase dn df) i)) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one)
+                  (kp_byte_get so sf ss dn df ds M wf s t c left view ne fs fd (add (kpBase dn df) i))
+                  (@eq_trans Nat (kpOut so sf ss dn df ds M s (add (kpBase dn df) i)) (M (add (kpBase so sf) i)) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one)
+                    (kp_delivered so sf ss dn df ds M s ok i hi0)
+                    (@eq_trans Nat (M (add (kpBase so sf) i)) (M2 (add (kpBase so sf) i)) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one)
+                      (agree i (le_trans (succ i) (sregs s zero) ss hi0 (kp_vs ss ds s ok)) (le_trans (succ i) (sregs s zero) (sregs s two) hi0 (kp_v2 ss ds s ok)))
+                      (@eq_trans Nat (M2 (add (kpBase so sf) i)) (kpOut so sf ss dn df ds M2 s2 (add (kpBase dn df) i)) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one)
+                        (@eq_symm Nat (kpOut so sf ss dn df ds M2 s2 (add (kpBase dn df) i)) (M2 (add (kpBase so sf) i)) (kp_delivered so sf ss dn df ds M2 s2 (kp_tr4 (kpValidR ss ds) (sregs s zero) (sregs s one) (sregs s two) (sregs s three) (sregs s2 zero) (sregs s2 one) (sregs s2 two) (sregs s2 three) e0 e1 e2 e3 ok) i (@eq_subst Nat (sregs s zero) (sregs s2 zero) (fun (z : Nat) => Lt i z) e0 hi0)))
+                        (@eq_symm Nat (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one) (kpOut so sf ss dn df ds M2 s2 (add (kpBase dn df) i)) (kp_byte_get so sf ss dn df ds M2 wf2 s2 t2 c2 right view2 ne fs fd (add (kpBase dn df) i)))))))
+              (@eq_subst Nat (sregs t kc16) (sregs s zero) (fun (z : Nat) => Lt i z) (@eq_trans Nat (sregs t kc16) (kpCount ss ds s) (sregs s zero) rl (kp_count_ok ss ds s ok)) hi))
+            (kp_valid_b ss ds s e))
+          (fun (e : Eq Bit (kpValidB ss ds s) no) =>
+            holds_no (@eq_subst Nat (sregs t kc16) zero (fun (z : Nat) => Lt i z) (@eq_trans Nat (sregs t kc16) (kpCount ss ds s) zero rl (@bn_pick_no Nat (kpValidB ss ds s) (sregs s zero) zero e)) hi)
+              (Eq Nat (getB (smem t (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one) (getB (smem t2 (natDiv (add (kpBase dn df) i) eight)) (natMod (add (kpBase dn df) i) eight) one)))))
+   (@and_left (Eq Nat (sregs t kc16) (kpCount ss ds s)) (forall (a : Nat), Eq Nat (smem t a) (wordView (kpCp (kpBase so sf) (kpBase dn df) M (kpCount ss ds s)) a)) (@and_right (GEval (kpSafe so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) t) (kp_contract so sf ss dn df ds M wf s t c left view ne fs fd))) (@and_left (Eq Nat (sregs t2 kc16) (kpCount ss ds s2)) (forall (a : Nat), Eq Nat (smem t2 a) (wordView (kpCp (kpBase so sf) (kpBase dn df) M2 (kpCount ss ds s2)) a)) (@and_right (GEval (kpSafe so sf ss dn df ds s2) (kpTransfer so sf ss dn df ds) s2 t2 c2) (kpR (kpBase so sf) (kpBase dn df) M2 (kpCount ss ds s2) t2) (kp_contract so sf ss dn df ds M2 wf2 s2 t2 c2 right view2 ne fs fd)))
+   (kp_tr4 (fun (a b c d : Nat) => Eq Nat (kpCountR ss ds (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) (kpCountR ss ds a b c d)) (sregs s zero) (sregs s one) (sregs s two) (sregs s three) (sregs s2 zero) (sregs s2 one) (sregs s2 two) (sregs s2 three) e0 e1 e2 e3 (eq_refl (kpCount ss ds s))))
+  (args zero decide) (args one decide) (args two decide) (args three decide)

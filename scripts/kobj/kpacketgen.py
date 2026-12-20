@@ -9,8 +9,9 @@ import ByteLower
 # Ported: Valid, count, transfer_run (kp_run), terminates, contract, no_partial,
 # delivered, frame, and Channel apartness from distinct owners (kp_apart).
 # byte_result is stated on the byte model (final words = wordView of kpOut).
-# OPEN: getB extraction (Lean byte_of_wordView), confinement (Confined via
-# GEval.mono and Own/exclusive), read_isolation. Instance: kp_apart_ex.
+# Also ported: byte_of_wordView (kp_getB), getB output (kp_byte_get), Own/exclusive,
+# confinement (kp_confinement via geval_mono), read_isolation. Tenants are Nat
+# (stronger than Fin 65536). OPEN: none. Instance: kp_apart_ex.
 
 # ---- Byte-memory view (Lean ByteMem `wordView`, `byte_of_wordView`, `packed`).
 theorem kp_mod1 : forall (x : Nat), Eq Nat (natMod x one) zero :=
