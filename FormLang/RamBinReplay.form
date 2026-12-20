@@ -17,7 +17,9 @@ def rpS : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (
 def rpS1 : N := (n1 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
 def rpPoison : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 def rpF : Nat := mul kl80 (succ k213)
-def rpAddr (j : Nat) : N := nad B_N (ofN (mul j kl80))
+# B + 80 j as B + 16 j + 64 j in binary (ofN (mul j kl80) built a 16k-deep
+# lazy nad chain that overflowed --eval).
+def rpAddr (j : Nat) : N := (fun (x : N) => nad B_N (nad x (n0 (n0 x)))) (n0 (n0 (n0 (n0 (ofN j)))))
 
 # Lists.
 def blApp (a b : BL) : BL := blRec (fun (l : BL) => BL) b (fun (h : N) (t : BL) (r : BL) => blcons h r) a
@@ -79,7 +81,11 @@ def rpItem (i : Param) (n : Nat) (s : LS) : LS :=
       rpThen LS (rpSuc value p rpF) (rpBadLS s) (fun (target : RbM) (q : N) =>
         rpThen LS (rpSuc target q rpF) (rpBadLS s) (fun (typed : RbM) (r : N) =>
           mkLS typed (blApp (lsW s) (rpDecl (rpAtom i n))) (blApp (lsR s) (bl2 p q))))))
-def rpLoop (l : It) (s : LS) : LS := itRec (fun (x : It) => LS -> LS) (fun (a : LS) => a) (fun (i : Param) (n : Nat) (t : It) (r : LS -> LS) (a : LS) => r (rpItem i n a)) l s
+# Force each step's state (memory and both list heads) before the next, so
+# the 213-step fold neither nests thunks nor retains earlier memories.
+def blSeq (A : Type) (l : BL) (k : BL -> A) : A := blRec (fun (x : BL) => A) (k l) (fun (b : N) (t : BL) (x : A) => k l) l
+def lsSeq (A : Type) (s : LS) (k : LS -> A) : A := lsRec (fun (x : LS) => A) (fun (t : RbM) (w r : BL) => rbSeq A t (fun (t2 : RbM) => blSeq A w (fun (w2 : BL) => blSeq A r (fun (r2 : BL) => k s)))) s
+def rpLoop (l : It) (s : LS) : LS := itRec (fun (x : It) => LS -> LS) (fun (a : LS) => a) (fun (i : Param) (n : Nat) (t : It) (r : LS -> LS) (a : LS) => lsSeq LS (rpItem i n a) r) l s
 
 def rpBegun : BL := blcons nz (blcons (n1 nz) (blcons nz (blcons nz (blcons (n1 (n1 (n1 nz))) (blcons nz (blcons nz (blcons (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (bl2 nz (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))
 def rpRest : BL := blcons nz (blcons (n1 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons nz (blcons (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (blcons nz (blcons (n1 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))))) (bl2 (n1 (n1 (n1 nz))) nz))))))
@@ -147,5 +153,15 @@ def rpLastWord (start : RbM) : BLL :=
   (rpMasked start kp0 (plcons kp1 (plcons kp2 plnil)))
 
 def rpAll : BLL := bllApp (rpCapacity rpStart) (rpLastWord rpStart)
+
+# Run-length readback: three rows dump the 17184-word stack window, which
+# overflows the eval readback as plain binary terms. Each row becomes
+# (value, count) pairs, led by a (rpBad, 0) pair. The gate expands it and
+# compares byte for byte with the committed fixture, so a wrong encoding fails.
+def rpRleGo (l : BL) : N -> N -> BL := blRec (fun (x : BL) => N -> N -> BL) (fun (v c : N) => bl2 v c)
+  (fun (x : N) (t : BL) (r : N -> N -> BL) (v c : N) => pick BL (neqC x v) (r v (nad c tbOne)) (blcons v (blcons c (r x tbOne)))) l
+def rpRle (l : BL) : BL := rpRleGo l rpBad nz
+def bllMapRle (a : BLL) : BLL := bllRec (fun (l : BLL) => BLL) bllnil (fun (h : BL) (t : BLL) (r : BLL) => bllcons (rpRle h) r) a
+def rpAllR : BLL := bllMapRle rpAll
 
 def rpProbe : BL := rpWords rpStart rpK (succ four)
