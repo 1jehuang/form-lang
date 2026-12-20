@@ -3,7 +3,7 @@
 # No lake: statements, image proofs and the reference .bin files are Form.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for m in KObjGP KCloneStmt KClone KStore KPacket KOwnedMap KOwnedMapSafe KOwnedMapGuard KFork KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
+for m in KObjGP KCloneStmt KClone KStore KPacket KOwnedMap KOwnedMapSafe KOwnedMapGuard KFork KSnapshot KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
   ./form --check "FormLang/$m.form" >/dev/null
 done
 # A DATA mutant (one wrong word in each reference table) must break the
@@ -82,6 +82,14 @@ cp FormLang/*.form "$mut/"
 [[ $(grep -c '^def tAllocChk .*(st g17 g20)' "$mut/KFork.form") == 1 ]]
 sed -i '/^def tAllocChk /s/(st g17 g20)/(st g17 g19)/' "$mut/KFork.form"
 if ./form --check "$mut/KFork.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KFork alloc store' >&2; exit 1; fi
+grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
+# A KSnapshot disjointness mutant (second case weakened to s <= b, which
+# allows overlap) must break freeze_thaw.
+rm -f -- "$mut"/*.form
+cp FormLang/*.form "$mut/"
+[[ $(grep -c '^def ksDisj .*(Le (add s n) b)' "$mut/KSnapshot.form") == 1 ]]
+sed -i '/^def ksDisj /s/(Le (add s n) b)/(Le s b)/' "$mut/KSnapshot.form"
+if ./form --check "$mut/KSnapshot.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KSnapshot disjointness' >&2; exit 1; fi
 grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
 if [[ $# -ge 1 ]]; then
   python3 -B scripts/kobj/reference.py "$1"

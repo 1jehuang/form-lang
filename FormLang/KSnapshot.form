@@ -1,0 +1,121 @@
+import KClone
+
+# Freeze/thaw half of FormLang/Sys/KSnapshot.lean, ported to Form. freeze,
+# thaw and fork are all the runtime bulkCopy loop (NatBulkCopy.form), so the
+# statements are about bulkCopy directly. Lean -> Form:
+#   Disj -> ksDisj, freeze_spec -> freeze_spec, freeze_isa -> freeze_isa,
+#   freeze_thaw -> freeze_thaw. fork_spec is in KFork.form.
+# Instance: ks_ex. OPEN: none.
+
+def ksDisj : Nat -> Nat -> Nat -> Prop := fun (b s n : Nat) => Or (Le (add b n) s) (Le (add s n) b)
+
+# Snapshot area [s, s+n) holds region [b, b+n) of st, every other word unchanged.
+def ksFacts : MSt -> MSt -> Nat -> Nat -> Nat -> Prop := fun (st t : MSt) (s b n : Nat) =>
+  And (forall (k : Nat), Lt k n -> Eq Nat (smem t (add s k)) (smem st (add b k)))
+      (forall (j : Nat), Not (And (Le s j) (Lt j (add s n))) -> Eq Nat (smem t j) (smem st j))
+def ksFrz : MSt -> Nat -> Nat -> Nat -> Prop := fun (st : MSt) (s b n : Nat) =>
+  Ex MSt (fun (t : MSt) => And (Eval bulkCopy st t (bulkCost n)) (ksFacts st t s b n))
+def ksThaw : MSt -> MSt -> Nat -> Nat -> Prop := fun (st0 st2 : MSt) (s n : Nat) =>
+  Ex MSt (fun (t : MSt) => And (Eval bulkCopy st2 t (bulkCost n))
+    (forall (j : Nat), Not (And (Le s j) (Lt j (add s n))) -> Eq Nat (smem t j) (smem st0 j)))
+
+theorem ks_tr3 {a b c x y z : Nat} (P : Nat -> Nat -> Nat -> Prop) (ea : Eq Nat a x) (eb : Eq Nat b y) (ec : Eq Nat c z) (p : P a b c) : P x y z :=
+  @eq_subst Nat c z (fun (q : Nat) => P x y q) ec
+    (@eq_subst Nat b y (fun (q : Nat) => P x q c) eb
+      (@eq_subst Nat a x (fun (q : Nat) => P q b c) ea p))
+
+theorem ks_frz_gen (st : MSt) (hd : Disjoint (sregs st zero) (sregs st one) (sregs st two)) : ksFrz st (sregs st zero) (sregs st one) (sregs st two) :=
+  bulkCopy_spec st hd (ksFrz st (sregs st zero) (sregs st one) (sregs st two))
+    (fun (t : MSt) (h : And (Eval bulkCopy st t (bulkCost (sregs st two))) (BcPost st t)) =>
+      @ex_intro MSt (fun (u : MSt) => And (Eval bulkCopy st u (bulkCost (sregs st two))) (ksFacts st u (sregs st zero) (sregs st one) (sregs st two))) t
+        (@and_intro (Eval bulkCopy st t (bulkCost (sregs st two))) (ksFacts st t (sregs st zero) (sregs st one) (sregs st two))
+          (@and_left (Eval bulkCopy st t (bulkCost (sregs st two))) (BcPost st t) h)
+          (@and_intro (forall (k : Nat), Lt k (sregs st two) -> Eq Nat (smem t (add (sregs st zero) k)) (smem st (add (sregs st one) k)))
+                      (forall (j : Nat), Not (And (Le (sregs st zero) j) (Lt j (add (sregs st zero) (sregs st two)))) -> Eq Nat (smem t j) (smem st j))
+            (fun (k : Nat) (hk : Lt k (sregs st two)) => kc_hit (smem st) (smem t) (sregs st zero) (sregs st one) (sregs st two) (@and_right (Eval bulkCopy st t (bulkCost (sregs st two))) (BcPost st t) h) k hk)
+            (fun (j : Nat) (hj : Not (And (Le (sregs st zero) j) (Lt j (add (sregs st zero) (sregs st two))))) => kc_miss (smem st) (smem t) (sregs st zero) (sregs st one) (sregs st two) (@and_right (Eval bulkCopy st t (bulkCost (sregs st two))) (BcPost st t) h) j hj))))
+
+# Freeze: r0 = s (snapshot), r1 = b (region), r2 = n.
+theorem freeze_spec (st : MSt) (s b n : Nat) (h0 : Eq Nat (sregs st zero) s) (h1 : Eq Nat (sregs st one) b)
+    (h2 : Eq Nat (sregs st two) n) (hd : ksDisj b s n) : ksFrz st s b n :=
+  @ks_tr3 (sregs st zero) (sregs st one) (sregs st two) s b n (fun (x y z : Nat) => ksDisj y x z -> ksFrz st x y z) h0 h1 h2
+    (fun (h : ksDisj (sregs st one) (sregs st zero) (sregs st two)) => ks_frz_gen st h) hd
+
+# Freeze, on the ISA, with exact cost.
+theorem freeze_isa (st : MSt) (hd : ksDisj (sregs st one) (sregs st zero) (sregs st two)) :
+    Ex MSt (fun (s2 : MSt) => Steps (compile bulkCopy) (ofNat zero) st (ofNat (ilen (compile bulkCopy))) s2
+      (mk (add (add five (mul (sregs st two) seven)) one) (sregs st two) (sregs st two) (add (mul (sregs st two) two) one) zero)) :=
+  bulkCopy_isa st hd
+
+theorem ks_swap (b s n : Nat) (hd : ksDisj b s n) : ksDisj s b n :=
+  hd (ksDisj s b n) (fun (h : Le (add b n) s) => @or_inr (Le (add s n) b) (Le (add b n) s) h)
+    (fun (h : Le (add s n) b) => @or_inl (Le (add s n) b) (Le (add b n) s) h)
+theorem ks_in (b n j : Nat) (h : Eq Bit (inR b n j) yes) : And (Eq Nat (add b (natSub j b)) j) (Lt (natSub j b) n) :=
+  @and_intro (Eq Nat (add b (natSub j b)) j) (Lt (natSub j b) n)
+    (@eq_trans Nat (add b (natSub j b)) (add (natSub j b) b) j (add_comm b (natSub j b)) (sub_add_le b j (land_l (leb b j) (leb (succ j) (add b n)) h)))
+    (add_le_cancel_l (succ (natSub j b)) n b
+      (@eq_subst Nat j (add b (natSub j b)) (fun (q : Nat) => Lt q (add b n))
+        (@eq_symm Nat (add b (natSub j b)) j (@eq_trans Nat (add b (natSub j b)) (add (natSub j b) b) j (add_comm b (natSub j b)) (sub_add_le b j (land_l (leb b j) (leb (succ j) (add b n)) h))))
+        (land_r (leb b j) (leb (succ j) (add b n)) h)))
+theorem ks_out (b n j : Nat) (h : Eq Bit (inR b n j) no) : Not (And (Le b j) (Lt j (add b n))) :=
+  fun (a : And (Le b j) (Lt j (add b n))) => yes_ne_no (@eq_trans Bit yes (inR b n j) no
+    (@eq_symm Bit (inR b n j) yes (@andB_yes (leb b j) (leb (succ j) (add b n)) (@and_left (Le b j) (Lt j (add b n)) a) (@and_right (Le b j) (Lt j (add b n)) a))) h)
+# The snapshot word s+k (k < n) lies outside the region.
+theorem ks_sep (b s n k : Nat) (hd : ksDisj b s n) (hk : Lt k n) : Not (And (Le b (add s k)) (Lt (add s k) (add b n))) :=
+  fun (a : And (Le b (add s k)) (Lt (add s k) (add b n))) => hd Falsity
+    (fun (h1 : Le (add b n) s) => lt_irrefl (add s k) Falsity
+      (le_trans (succ (add s k)) (add b n) (add s k) (@and_right (Le b (add s k)) (Lt (add s k) (add b n)) a) (le_trans (add b n) s (add s k) h1 (le_add_r s k))))
+    (fun (h2 : Le (add s n) b) => lt_irrefl (add s k) Falsity
+      (le_trans (succ (add s k)) (add s n) (add s k) (bn_leb_add_mono_left s (succ k) n hk) (le_trans (add s n) b (add s k) h2 (@and_left (Le b (add s k)) (Lt (add s k) (add b n)) a))))
+
+theorem ks_word_in (st0 st1 st2 t3 : MSt) (s b n j : Nat) (hd : ksDisj b s n)
+    (hrun : forall (i : Nat), Not (And (Le b i) (Lt i (add b n))) -> Eq Nat (smem st2 i) (smem st1 i))
+    (f1 : ksFacts st0 st1 s b n) (f3 : ksFacts st2 t3 b s n) (hy : Eq Bit (inR b n j) yes) : Eq Nat (smem t3 j) (smem st0 j) :=
+  @eq_subst Nat (add b (natSub j b)) j (fun (q : Nat) => Eq Nat (smem t3 q) (smem st0 q))
+    (@and_left (Eq Nat (add b (natSub j b)) j) (Lt (natSub j b) n) (ks_in b n j hy))
+    (@eq_trans Nat (smem t3 (add b (natSub j b))) (smem st2 (add s (natSub j b))) (smem st0 (add b (natSub j b)))
+      (@and_left (forall (k : Nat), Lt k n -> Eq Nat (smem t3 (add b k)) (smem st2 (add s k))) (forall (i : Nat), Not (And (Le b i) (Lt i (add b n))) -> Eq Nat (smem t3 i) (smem st2 i)) f3
+        (natSub j b) (@and_right (Eq Nat (add b (natSub j b)) j) (Lt (natSub j b) n) (ks_in b n j hy)))
+      (@eq_trans Nat (smem st2 (add s (natSub j b))) (smem st1 (add s (natSub j b))) (smem st0 (add b (natSub j b)))
+        (hrun (add s (natSub j b)) (ks_sep b s n (natSub j b) hd (@and_right (Eq Nat (add b (natSub j b)) j) (Lt (natSub j b) n) (ks_in b n j hy))))
+        (@and_left (forall (k : Nat), Lt k n -> Eq Nat (smem st1 (add s k)) (smem st0 (add b k))) (forall (i : Nat), Not (And (Le s i) (Lt i (add s n))) -> Eq Nat (smem st1 i) (smem st0 i)) f1
+          (natSub j b) (@and_right (Eq Nat (add b (natSub j b)) j) (Lt (natSub j b) n) (ks_in b n j hy)))))
+theorem ks_word (st0 st1 st2 t3 : MSt) (s b n j : Nat) (hd : ksDisj b s n)
+    (hrun : forall (i : Nat), Not (And (Le b i) (Lt i (add b n))) -> Eq Nat (smem st2 i) (smem st1 i))
+    (f1 : ksFacts st0 st1 s b n) (f3 : ksFacts st2 t3 b s n) (hj : Not (And (Le s j) (Lt j (add s n)))) : Eq Nat (smem t3 j) (smem st0 j) :=
+  bn_bit_cases (inR b n j) (Eq Nat (smem t3 j) (smem st0 j))
+    (fun (hy : Eq Bit (inR b n j) yes) => ks_word_in st0 st1 st2 t3 s b n j hd hrun f1 f3 hy)
+    (fun (hn : Eq Bit (inR b n j) no) =>
+      @eq_trans Nat (smem t3 j) (smem st2 j) (smem st0 j)
+        (@and_right (forall (k : Nat), Lt k n -> Eq Nat (smem t3 (add b k)) (smem st2 (add s k))) (forall (i : Nat), Not (And (Le b i) (Lt i (add b n))) -> Eq Nat (smem t3 i) (smem st2 i)) f3 j (ks_out b n j hn))
+        (@eq_trans Nat (smem st2 j) (smem st1 j) (smem st0 j) (hrun j (ks_out b n j hn))
+          (@and_right (forall (k : Nat), Lt k n -> Eq Nat (smem st1 (add s k)) (smem st0 (add b k))) (forall (i : Nat), Not (And (Le s i) (Lt i (add s n))) -> Eq Nat (smem st1 i) (smem st0 i)) f1 j hj)))
+
+theorem ks_thaw_core (st0 st1 st2 : MSt) (s b n : Nat) (hd : ksDisj b s n)
+    (hrun : forall (j : Nat), Not (And (Le b j) (Lt j (add b n))) -> Eq Nat (smem st2 j) (smem st1 j))
+    (g0 : Eq Nat (sregs st2 zero) b) (g1 : Eq Nat (sregs st2 one) s) (g2 : Eq Nat (sregs st2 two) n)
+    (f1 : ksFacts st0 st1 s b n) : ksThaw st0 st2 s n :=
+  freeze_spec st2 b s n g0 g1 g2 (ks_swap b s n hd) (ksThaw st0 st2 s n)
+    (fun (t3 : MSt) (p3 : And (Eval bulkCopy st2 t3 (bulkCost n)) (ksFacts st2 t3 b s n)) =>
+      @ex_intro MSt (fun (t : MSt) => And (Eval bulkCopy st2 t (bulkCost n)) (forall (j : Nat), Not (And (Le s j) (Lt j (add s n))) -> Eq Nat (smem t j) (smem st0 j))) t3
+        (@and_intro (Eval bulkCopy st2 t3 (bulkCost n)) (forall (j : Nat), Not (And (Le s j) (Lt j (add s n))) -> Eq Nat (smem t3 j) (smem st0 j))
+          (@and_left (Eval bulkCopy st2 t3 (bulkCost n)) (ksFacts st2 t3 b s n) p3)
+          (fun (j : Nat) (hj : Not (And (Le s j) (Lt j (add s n)))) =>
+            ks_word st0 st1 st2 t3 s b n j hd hrun f1 (@and_right (Eval bulkCopy st2 t3 (bulkCost n)) (ksFacts st2 t3 b s n) p3) hj)))
+
+# Freeze then thaw is the identity off the snapshot area.
+theorem freeze_thaw (st0 st1 st2 : MSt) (s b n : Nat) (c : Cost) (hd : ksDisj b s n)
+    (hf : Eval bulkCopy st0 st1 c) (h0 : Eq Nat (sregs st0 zero) s) (h1 : Eq Nat (sregs st0 one) b) (h2 : Eq Nat (sregs st0 two) n)
+    (hrun : forall (j : Nat), Not (And (Le b j) (Lt j (add b n))) -> Eq Nat (smem st2 j) (smem st1 j))
+    (g0 : Eq Nat (sregs st2 zero) b) (g1 : Eq Nat (sregs st2 one) s) (g2 : Eq Nat (sregs st2 two) n) : ksThaw st0 st2 s n :=
+  freeze_spec st0 s b n h0 h1 h2 hd (ksThaw st0 st2 s n)
+    (fun (t1 : MSt) (p1 : And (Eval bulkCopy st0 t1 (bulkCost n)) (ksFacts st0 t1 s b n)) =>
+      ks_thaw_core st0 st1 st2 s b n hd hrun g0 g1 g2
+        (@eq_subst MSt t1 st1 (fun (q : MSt) => ksFacts st0 q s b n)
+          (@eq_symm MSt st1 t1 (@and_left (Eq MSt st1 t1) (Eq Cost c (bulkCost n))
+            (@eval_det bulkCopy st0 st1 t1 c (bulkCost n) hf (@and_left (Eval bulkCopy st0 t1 (bulkCost n)) (ksFacts st0 t1 s b n) p1))))
+          (@and_right (Eval bulkCopy st0 t1 (bulkCost n)) (ksFacts st0 t1 s b n) p1)))
+
+# Instance: freeze any state whose registers are s = 4, b = 0, n = 2.
+theorem ks_ex (st : MSt) (h0 : Eq Nat (sregs st zero) four) (h1 : Eq Nat (sregs st one) zero) (h2 : Eq Nat (sregs st two) two) : ksFrz st four zero two :=
+  freeze_spec st four zero two h0 h1 h2 (@or_inl (Le (add zero two) four) (Le (add four two) zero) decide)
