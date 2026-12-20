@@ -157,15 +157,21 @@ theorem dwv_start_mono (w i j : Nat) (h : Le i j) : Le (dwvStart w i) (dwvStart 
   let p := add (add w w) six;
   add_le_add_l (mul i p) (mul j p) six (mul_le_mul_r p i j h)
 
-theorem dwv_next (w i : Nat) : Lt (add (add (dwvStart w i) w) w) (dwvStart w (succ i)) :=
+# Keep the full gutter in the cell invariant. Erasing it to strict
+# separation here would lose the clearance needed by wires and markers.
+theorem dwv_inside_six (a b : Nat) (h : Le (add a six) b) : Lt a b :=
+  le_trans (succ a) (add a six) b (add_le_add_l one six a holds_yes) h
+
+theorem dwv_next (w i : Nat) : Le (add (add (add (dwvStart w i) w) w) six) (dwvStart w (succ i)) :=
   let x := dwvStart w i;
   let p := add (add w w) six;
-  have step : Lt (add (add x w) w) (add x p) :=
-    @eq_symm Nat (add (add x w) w) (add x (add w w)) (add_assoc x w w)
-      (fun (z : Nat) => Lt z (add x p)) (add_le_add_l one six (add x (add w w)) holds_yes);
+  let r := add (add (add x w) w) six;
+  have fit : Eq Nat r (add x p) := @eq_trans Nat r (add (add x (add w w)) six) (add x p)
+    (@eq_congr Nat Nat (add (add x w) w) (add x (add w w)) (fun (z : Nat) => add z six) (add_assoc x w w))
+    (add_assoc x (add w w) six);
   @eq_symm Nat (mul (succ i) p) (add (mul i p) p) (succ_mul i p)
-    (fun (z : Nat) => Lt (add (add x w) w) (add six z))
-    (add_assoc six (mul i p) p (fun (z : Nat) => Lt (add (add x w) w) z) step)
+    (fun (z : Nat) => Le r (add six z))
+    (add_assoc six (mul i p) p (Le r) (le_of_eq r (add x p) fit))
 
 theorem dwv_low (x w a : Nat) (h : Le a w) : Le x (natSub (add x w) a) :=
   add_le_cancel_r x (natSub (add x w) a) a
@@ -189,7 +195,7 @@ theorem dwv_lower_bound (g : DGraph) (i : Nat) (h : Lt i (dwvM g)) :
     (dwv_offset_mono i (dwvM g) (lt_le i (dwvM g) h))
 
 def dwvCell (g : DGraph) (k : Nat) (r : DRect) : Prop :=
-  And (Le (dwvStart (dwvW g) k) (dLeft r)) (Lt (dRight r) (dwvStart (dwvW g) (succ k)))
+  And (Le (dwvStart (dwvW g) k) (dLeft r)) (Le (add (dRight r) six) (dwvStart (dwvW g) (succ k)))
 def dwvBand (g : DGraph) (r : DRect) : Prop :=
   And (Le (dwvRoof g) (dTop r)) (Le (dBottom r) (dwvFloor g))
 def dwvSlot (g : DGraph) (k : Nat) (r : DRect) : Prop :=
@@ -204,12 +210,15 @@ theorem dwv_place (g : DGraph) (k a b : Nat) (hk : Lt k (add (dwvN g) (dwvM g)))
   let x := add s w;
   let y := dwvMid g;
   let n := add (dwvN g) (dwvM g);
-  have right : Lt (add x a) (dwvStart w (succ k)) := dwv_after (add_le_add_l a w x ha) (dwv_next w k);
+  have right : Le (add (add x a) six) (dwvStart w (succ k)) :=
+    le_trans (add (add x a) six) (add (add x w) six) (dwvStart w (succ k))
+      (add_le_add_r (add x a) (add x w) (add_le_add_l a w x ha) six) (dwv_next w k);
+  have strict : Lt (add x a) (dwvStart w (succ k)) := dwv_inside_six (add x a) (dwvStart w (succ k)) right;
   have bottom : Le (add y b) (dwvFloor g) := add_le_add_l b h y hb;
   and_intro
     (and_intro (and_intro (eq_refl a) (eq_refl b))
       (and_intro (and_intro (le_trans a w x ha (le_add_l s w)) (le_trans b h y hb (le_add_l (dwvRoof g) h)))
-        (and_intro (lt_le (add x a) (dwvStart w n) (dwv_before right (dwv_start_mono w (succ k) n hk)))
+        (and_intro (lt_le (add x a) (dwvStart w n) (dwv_before strict (dwv_start_mono w (succ k) n hk)))
           (le_trans (add y b) (dwvFloor g) (dHeight (dWitness g)) bottom (le_add_r (dwvFloor g) (dwvOffset (dwvM g)))))))
     (and_intro (and_intro (dwv_low s w a ha) right) (and_intro (dwv_low (dwvRoof g) h b hb) bottom))
 
@@ -290,14 +299,31 @@ theorem dwv_far (a b : DRect) (h : Lt (dRight a) (dLeft b)) : dwvSameOrGap a b :
 theorem dwv_separated (a b : DRect) (h : dwvGap a b) : dcvSeparated a b :=
   @or_inl (dwvGap a b) (Or (Lt (dBottom a) (dTop b)) (Lt (dBottom b) (dTop a))) h
 
+theorem dwv_room (g : DGraph) (i k : Nat) (r : DRect) (s : dwvSlot g k r) :
+    And (Le (add (dwvUpper (dwvM g) i) six) (dTop r))
+        (Le (add (dBottom r) six) (dwvLower (dwvFloor g) i)) :=
+  let m := dwvM g;
+  let u := dwvUpper m i;
+  let v := dwvLower (dwvFloor g) i;
+  have rail : Le u (dwvOffset m) := dwv_offset_mono (natSub m i) m (sub_le i m);
+  have top : Le (add u six) (dwvRoof g) := add_le_add u (dwvOffset m) six six rail holds_yes;
+  dwv_band g k r s (And (Le (add u six) (dTop r)) (Le (add (dBottom r) six) v))
+    (fun (a : Le (dwvRoof g) (dTop r)) (b : Le (dBottom r) (dwvFloor g)) =>
+      and_intro (le_trans (add u six) (dwvRoof g) (dTop r) top a)
+        (add_le_add (dBottom r) (dwvFloor g) six (dwvOffset i) b holds_yes))
+
+theorem dwv_air (g : DGraph) (i j : Nat) (a b : DRect) (h : Lt i j)
+    (ha : dwvSlot g i a) (hb : dwvSlot g j b) : Le (add (dRight a) six) (dLeft b) :=
+  let s := dwvStart (dwvW g);
+  let x := add (dRight a) six;
+  have u : Le x (s (succ i)) := @and_right (Le (s i) (dLeft a)) (Le x (s (succ i))) (dwv_cell g i a ha);
+  have v : Le (s j) (dLeft b) :=
+    @and_left (Le (s j) (dLeft b)) (Le (add (dRight b) six) (s (succ j))) (dwv_cell g j b hb);
+  le_trans x (s j) (dLeft b) (le_trans x (s (succ i)) (s j) u (dwv_start_mono (dwvW g) (succ i) j h)) v
+
 theorem dwv_gap (g : DGraph) (i j : Nat) (a b : DRect) (h : Lt i j)
     (ha : dwvSlot g i a) (hb : dwvSlot g j b) : Lt (dRight a) (dLeft b) :=
-  let s := dwvStart (dwvW g);
-  have u : Lt (dRight a) (s (succ i)) :=
-    @and_right (Le (s i) (dLeft a)) (Lt (dRight a) (s (succ i))) (dwv_cell g i a ha);
-  have v : Le (s j) (dLeft b) :=
-    @and_left (Le (s j) (dLeft b)) (Lt (dRight b) (s (succ j))) (dwv_cell g j b hb);
-  dwv_before (dwv_before u (dwv_start_mono (dwvW g) (succ i) j h)) v
+  dwv_inside_six (dRight a) (dLeft b) (dwv_air g i j a b h ha hb)
 
 theorem dwv_node_gap (g : DGraph) (i j : Nat) (hi : Lt i (dwvN g)) (hj : Lt j (dwvN g)) (h : Lt i j) :
     Lt (dRight (dwvNode g i)) (dLeft (dwvNode g j)) :=
