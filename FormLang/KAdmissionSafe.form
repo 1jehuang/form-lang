@@ -1,4 +1,5 @@
 import KAdmissionEmit
+import X64
 
 # Port of the remaining FormLang/Sys/KAdmission.lean theorems (reject,
 # machine_safe and its helpers) and FormLang/Sys/KAdmissionX64.lean
@@ -54,3 +55,20 @@ theorem kaReject (t : Nat) (b : Bit) (op : KOp) (s u : MSt) (c : Cost) (e : Eval
                 a (kaRejG s v) (fun (ha : Allowed t b op s) (hrs : And (Eq Nat (sregs v ka16) one) (Eq Heap (smem v) (commit t b op s))) => ka_bad_not_allowed t b op s bad ha (kaRejG s v)))
               (fun (a : And (Not (Allowed t b op s)) (And (Eq Nat (sregs v ka16) zero) (Eq Heap (smem v) (smem s)))) =>
                 a (kaRejG s v) (fun (hna : Not (Allowed t b op s)) (hk : kaRejG s v) => hk)))))))
+
+# KAdmissionX64.lean `homed`: every operand register has an x64 home and is
+# not r2 (kept for the arena pointer). Branch tests included.
+def kaRes : Nat -> Bit := fun (r : Nat) => andB (ohRec (fun (o : OHN) => Bit) no (fun (n : N) => yes) (homeO r)) (notB (beq r two))
+def kaHomedB : Basic -> Bit := basicRec (fun (x : Basic) => Bit)
+  (fun (d n : Nat) => kaRes d) (fun (d a b : Nat) => andB (kaRes d) (andB (kaRes a) (kaRes b)))
+  (fun (d a b : Nat) => andB (kaRes d) (andB (kaRes a) (kaRes b))) (fun (a b : Nat) => andB (kaRes a) (kaRes b))
+  (fun (a b : Nat) => andB (kaRes a) (kaRes b)) no (fun (w : SW) (a b : Nat) => no) (fun (w : SW) (a b : Nat) => no)
+def kaHomed : Instr -> Bit := instrRec (fun (i : Instr) => Bit) kaHomedB (fun (r : Nat) (d : Int) => kaRes r) (fun (d : Int) => yes)
+def kaAllHomed : IList -> Bit := ilistRec (fun (l : IList) => Bit) yes (fun (x : Instr) (t : IList) (r : Bit) => andB (kaHomed x) r)
+
+theorem kahom_g (rt p rw pe m1 mw q : Nat) : forall (op : KOp), Holds (kaAllHomed (compile (guards (checksA rt p rw pe (kBefore op) m1 mw (kIsRes op)) (writeSlot q op)))) :=
+  kopInd (fun (op : KOp) => Holds (kaAllHomed (compile (guards (checksA rt p rw pe (kBefore op) m1 mw (kIsRes op)) (writeSlot q op))))) (fun (P : Bit -> Prop) (h : P yes) => h) (fun (P : Bit -> Prop) (h : P yes) => h) (fun (P : Bit -> Prop) (h : P yes) => h)
+
+# Lean `transition_homed`, for every tenant (no bound needed).
+theorem kaTransition_homed (t : Nat) (b : Bit) (op : KOp) : Holds (kaAllHomed (compile (transition t b op))) :=
+  kahom_g (rec t) (slot t b) (row t) (add (slot t (notB b)) two) (natSub maxWord one) maxWord (slot t b) op
