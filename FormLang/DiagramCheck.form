@@ -1,0 +1,125 @@
+import DiagramGeometry
+
+# Feasibility in the *final* orientation, independent of placement, routing
+# and scoring. Zipping traverses the two lists in lockstep. Check their
+# lengths separately so no missing or excess assignments can be ignored.
+def dcvZip (A B : Type) : List A -> List B -> List (Prod A B) :=
+  lrec A (fun (xs : List A) => List B -> List (Prod A B))
+    (fun (ys : List B) => nilL (Prod A B))
+    (fun (x : A) (xs : List A) (r : List B -> List (Prod A B)) (ys : List B) =>
+      optionRec B (fun (o : Option B) => List (Prod A B)) (nilL (Prod A B))
+        (fun (y : B) => consL (Prod A B) (pair A B x y) (r (tailL B ys))) (headO B ys))
+
+# Visit each pair of positions once, including two equal values at distinct
+# positions. In particular parallel edges are never deduplicated.
+def dcvPairs (A : Type) (f : A -> A -> Bit) : List A -> Bit :=
+  lrec A (fun (xs : List A) => Bit) yes
+    (fun (x : A) (xs : List A) (r : Bit) => andB (all A (f x) xs) r)
+
+def dcvCanvas (g : DGraph) (p : DPlan) : Bit :=
+  andB (andB (leb one (dWidth p)) (leb one (dHeight p)))
+    (andB (beq (length DRect (dBoxes p)) (length DNode (dNodes g)))
+          (beq (length DWire (dWires p)) (length DEdge (dEdges g))))
+
+# Test the lower edges before subtraction. A negative left/top coordinate
+# must not become a plausible zero through truncated natural subtraction.
+def dcvFits (p : DPlan) (r : DRect) (hw hh : Nat) : Bit :=
+  andB (andB (beq (dHW r) hw) (beq (dHH r) hh))
+    (andB (andB (leb (dHW r) (dCX r)) (leb (dHH r) (dCY r)))
+          (andB (leb (dRight r) (dWidth p)) (leb (dBottom r) (dHeight p))))
+
+def dcvNode (p : DPlan) (z : Prod DNode DRect) : Bit :=
+  let v := fst DNode DRect z;
+  dcvFits p (snd DNode DRect z) (dNodeHW v) (dNodeHH v)
+
+# Closed rectangles need a strict gap, i.e. at least one grid unit.
+def dcvApart (a b : DRect) : Bit :=
+  orB (orB (leb (succ (dRight a)) (dLeft b)) (leb (succ (dRight b)) (dLeft a)))
+      (orB (leb (succ (dBottom a)) (dTop b)) (leb (succ (dBottom b)) (dTop a)))
+
+def dcvInside (p : DPlan) (t : DPoint) : Bit :=
+  andB (leb (dX t) (dWidth p)) (leb (dY t) (dHeight p))
+
+# On a vertical side test y, on a horizontal side test x. No corners.
+# Diamond and circle silhouettes meet their envelopes at midpoints only.
+def dcvSide (s : DShape) (lo mid hi t : Nat) : Bit :=
+  andB (andB (leb (succ lo) t) (leb (succ t) hi))
+    (orB (dShapeRec (fun (k : DShape) => Bit) yes yes no yes no s) (beq t mid))
+
+def dcvPort (s : DShape) (r : DRect) (t : DPoint) : Bit :=
+  orB (andB (orB (beq (dX t) (dLeft r)) (beq (dX t) (dRight r)))
+            (dcvSide s (dTop r) (dCY r) (dBottom r) (dY t)))
+      (andB (orB (beq (dY t) (dTop r)) (beq (dY t) (dBottom r)))
+            (dcvSide s (dLeft r) (dCX r) (dRight r) (dX t)))
+
+def dcvEndpoint (g : DGraph) (p : DPlan) (i : Nat) (t : DPoint) : Bit :=
+  andB (leb (succ i) (length DNode (dNodes g)))
+    (dcvPort (dShapeOf (dNodeAt g i)) (dBoxAt p i) t)
+
+def dcvLeg : Type := Prod DPoint DPoint
+def dcvLegs (ts : List DPoint) : List dcvLeg := dcvZip DPoint DPoint ts (tailL DPoint ts)
+def dcvA : dcvLeg -> DPoint := fst DPoint DPoint
+def dcvB : dcvLeg -> DPoint := snd DPoint DPoint
+
+def dcvAxis (u : dcvLeg) : Bit :=
+  let x := beq (dX (dcvA u)) (dX (dcvB u));
+  let y := beq (dY (dcvA u)) (dY (dcvB u));
+  orB (andB x (notB y)) (andB y (notB x))
+
+# For an axis-aligned leg, avoiding the open interior is equivalent to
+# both endpoints lying in a common closed exterior half-plane. This tests
+# the entire continuous leg, not just its vertices or integer samples.
+def dcvOutside (a b lo hi : Nat) : Bit :=
+  orB (andB (leb a lo) (leb b lo)) (andB (leb hi a) (leb hi b))
+
+def dcvClear (u : dcvLeg) (r : DRect) : Bit :=
+  orB (dcvOutside (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+      (dcvOutside (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+def dcvSafe (p : DPlan) (u : dcvLeg) : Bit :=
+  andB (dcvAxis u) (all DRect (dcvClear u) (dBoxes p))
+
+def dcvBetween (a t b : Nat) : Bit :=
+  orB (andB (leb a t) (leb t b)) (andB (leb b t) (leb t a))
+
+def dcvContains (t : DPoint) (u : dcvLeg) : Bit :=
+  andB (dcvBetween (dX (dcvA u)) (dX t) (dX (dcvB u)))
+       (dcvBetween (dY (dcvA u)) (dY t) (dY (dcvB u)))
+
+def dcvLabel (p : DPlan) (e : DEdge) (r : DRect) (us : List dcvLeg) : Bit :=
+  orB (dNull Nat (dCaption e))
+    (andB (dcvFits p r (dTagHW e) (dTagHH e))
+      (andB (all DRect (dcvApart r) (dBoxes p)) (any dcvLeg (dcvContains (dCenter r)) us)))
+
+def dcvRoute : Type := Prod DEdge DWire
+def dcvE : dcvRoute -> DEdge := fst DEdge DWire
+def dcvW : dcvRoute -> DWire := snd DEdge DWire
+
+def dcvWire (g : DGraph) (p : DPlan) (z : dcvRoute) : Bit :=
+  let e := dcvE z;
+  let ts := dPath (dcvW z);
+  let n := length DPoint ts;
+  let us := dcvLegs ts;
+  andB (leb two n)
+    (andB (andB (dcvEndpoint g p (dSource e) (dGet DPoint dOrigin ts zero))
+                (dcvEndpoint g p (dTarget e) (dGet DPoint dOrigin ts (pred n))))
+      (andB (andB (all DPoint (dcvInside p) ts) (all dcvLeg (dcvSafe p) us))
+            (dcvLabel p e (dTag (dcvW z)) us)))
+
+# Protect a caption from every *other* path, never from its own. Empty
+# captions impose no condition whatsoever on their unused rectangle.
+def dcvProtect (a b : dcvRoute) : Bit :=
+  orB (dNull Nat (dCaption (dcvE a)))
+    (all dcvLeg (fun (u : dcvLeg) => dcvClear u (dTag (dcvW a))) (dcvLegs (dPath (dcvW b))))
+
+def dcvCompatible (a b : dcvRoute) : Bit :=
+  andB (orB (orB (dNull Nat (dCaption (dcvE a))) (dNull Nat (dCaption (dcvE b))))
+            (dcvApart (dTag (dcvW a)) (dTag (dcvW b))))
+       (andB (dcvProtect a b) (dcvProtect b a))
+
+def dValid (g : DGraph) (p : DPlan) : Bit :=
+  let zs := dcvZip DEdge DWire (dEdges g) (dWires p);
+  andB (dcvCanvas g p)
+    (andB (andB (all (Prod DNode DRect) (dcvNode p) (dcvZip DNode DRect (dNodes g) (dBoxes p)))
+                (dcvPairs DRect dcvApart (dBoxes p)))
+          (andB (all dcvRoute (dcvWire g p) zs) (dcvPairs dcvRoute dcvCompatible zs)))
