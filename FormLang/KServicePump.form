@@ -8,7 +8,7 @@ import Ext
 # Admission models (FR, Cr, SFL, SStep, SRun, intake) through proved bridges.
 #
 # Representation:
-# - ServicePump's `Frame` maps to Session's `FR` by `toFR`, `FL` to `SFL` by
+# - ServicePump's `Frame` maps to Session's `FR` by `toFR`, `spFL` to `SFL` by
 #   `toSFL`, `Cred` (N fields) to `Cr` (Nat fields) by `toCr` (val), `Out` to
 #   `RTL` by `toRTL`. Bridges are theorems: `kp_serve` (serve = sapp engine),
 #   `kp_reserve` (reserve relates to creserve), `kp_poll_eq`.
@@ -41,7 +41,7 @@ def kpOCredInd : forall (C : OCred -> Prop), C OCredNone -> (forall (c : Cred), 
 def kpCOCInd : forall (C : COC -> Prop), C ocNone -> (forall (d : Cr), C (ocSome d)) -> forall (x : COC), C x := %rec
 def kpRBkInd : forall (C : RBk -> Prop), (forall (r : Resp) (s : N -> Acc), C (rbk r s)) -> forall (x : RBk), C x := %rec
 def kpStateInd : forall (C : State -> Prop), (forall (a b c : N) (x y : Acc), C (state a b c x y)) -> forall (s : State), C s := %rec
-def kpFLInd : forall (C : FL -> Prop), C flNil -> (forall (f : Frame) (t : FL), C t -> C (flCons f t)) -> forall (x : FL), C x := %rec
+def kpFLInd : forall (C : spFL -> Prop), C flNil -> (forall (f : Frame) (t : spFL), C t -> C (flCons f t)) -> forall (x : spFL), C x := %rec
 
 def KFSE : State -> Prop := fun (x : State) => forall (R : Type) (k : State -> R), Eq R (fState R x k) (k x)
 theorem kp_fState_eta : forall (s : State), KFSE s :=
@@ -78,9 +78,9 @@ theorem kp_decode (f : Frame) : Eq OReq (frameDecode f) (fdec (toFR f)) :=
 theorem kp_serve (b : N -> Acc) (f : Frame) : Eq RBk (serve b f) (sapp engine b (toFR f)) :=
   @eq_congr OReq RBk (frameDecode f) (fdec (toFR f)) (fun (z : OReq) => OReqRec (fun (x : OReq) => RBk) (rbk rejected b) (fun (q : Req) => applyOne engine b q) z) (kp_decode f)
 
-def toSFL : FL -> SFL := FLRec (fun (x : FL) => SFL) fnil (fun (f : Frame) (t : FL) (r : SFL) => fcons (toFR f) r)
+def toSFL : spFL -> SFL := FLRec (fun (x : spFL) => SFL) fnil (fun (f : Frame) (t : spFL) (r : SFL) => fcons (toFR f) r)
 def toRTL : Out -> RTL := OutRec (fun (x : Out) => RTL) rtnil (fun (i : N) (r : Resp) (t : Out) (z : RTL) => rtcons (tg i r) z)
-def FLB : FL -> Prop := fun (fs : FL) => FAB (toSFL fs)
+def FLB : spFL -> Prop := fun (fs : spFL) => FAB (toSFL fs)
 
 # ---------------------------------------------------------------------------
 # Bridge 2: credits and reserve.
@@ -90,7 +90,7 @@ def ResRel : OCred -> COC -> Prop := fun (o : OCred) (d : COC) =>
   OCredRec (fun (x : OCred) => Prop) (Eq COC d ocNone) (fun (c : Cred) => Ex Cr (fun (e : Cr) => And (Eq COC d (ocSome e)) (CrEq (toCr c) e))) o
 
 theorem kp_isz_eq (a : N) : Eq Bit (isZero (val a)) (isZ a) :=
-  bsplit (isZ a) (fun (z : Bit) => Eq Bit (isZero (val a)) z)
+  sw_bsplit (isZ a) (fun (z : Bit) => Eq Bit (isZero (val a)) z)
     (fun (h : Holds (isZ a)) => @eq_subst Nat zero (val a) (fun (n : Nat) => Eq Bit (isZero n) yes) (@eq_symm Nat (val a) zero (isZ_sound a h)) (eq_refl yes))
     (fun (h : Same (isZ a) no) =>
       natInd (fun (n : Nat) => Eq Nat n (val a) -> Eq Bit (isZero n) no)
@@ -223,9 +223,9 @@ theorem kp_out_pick (A : Type) (x y z : A) (j : N) (h1 : Same (neq j nz) no) (h2
 theorem kp_classify (A : Type) (F : N -> A) (z : A) (ext : forall (a b : N), VEq a b -> Eq A (F a) (F b))
     (out : forall (j : N), Same (neq j nz) no -> Same (neq j k1) no -> Eq A (F j) z) (j : N) :
     Eq A (F j) (pick A (neq j nz) (F nz) (pick A (neq j k1) (F k1) z)) :=
-  bsplit (neq j nz) (fun (w : Bit) => Eq A (F j) (pick A w (F nz) (pick A (neq j k1) (F k1) z)))
+  sw_bsplit (neq j nz) (fun (w : Bit) => Eq A (F j) (pick A w (F nz) (pick A (neq j k1) (F k1) z)))
     (fun (h : Holds (neq j nz)) => ext j nz (neq_sound j nz h))
-    (fun (h1 : Same (neq j nz) no) => bsplit (neq j k1) (fun (w : Bit) => Eq A (F j) (pick A w (F k1) z))
+    (fun (h1 : Same (neq j nz) no) => sw_bsplit (neq j k1) (fun (w : Bit) => Eq A (F j) (pick A w (F k1) z))
       (fun (h2 : Holds (neq j k1)) => ext j k1 (neq_sound j k1 h2))
       (fun (h2 : Same (neq j k1) no) => out j h1 h2))
 
@@ -293,7 +293,7 @@ theorem kp_serves (b : N -> Acc) (g : FR) (ab : AllB (FR_p g)) : SStep Call b g 
         (fun (t : N -> Acc) (st : SStep Call b g r t) =>
           @eq_subst RBk (rbk r t) (sapp engine b g) (fun (z : RBk) => SStep Call b g (RBk_r z) (RBk_s z))
             (step_refines engine Call kt_cref b g r t st) st))
-theorem kp_sapp_ext (vm : N -> BS -> ON) (b : N -> Acc) (g : FR) (ext : Ext b) : Ext (RBk_s (sapp vm b g)) :=
+theorem kp_sapp_ext (vm : N -> BS -> spON) (b : N -> Acc) (g : FR) (ext : Ext b) : Ext (RBk_s (sapp vm b g)) :=
   oreqInd (fun (o : OReq) => Ext (RBk_s (OReqRec (fun (x : OReq) => RBk) (rbk rejected b) (fun (q : Req) => applyOne vm b q) o)))
     ext (fun (q : Req) => apply_ext vm b q ext) (fdec g)
 
@@ -378,7 +378,7 @@ theorem kp_core (s : State) (f : Frame) (ab : AllB (Frame_packet f)) (hn : Same 
 # correct: a successful poll charged exactly the reserved credits and took one
 # Step of the real Call on the bank (pointwise core of `correct`).
 theorem correct_pw (s : State) (f : Frame) (r : Resp) (t : State) (ab : AllB (Frame_packet f)) (ok : Eq ORS (poll s f) (ORSSome (rs r t))) : CorrectP s f r t :=
-  bsplit (kB s f) (fun (z : Bit) => CorrectP s f r t)
+  sw_bsplit (kB s f) (fun (z : Bit) => CorrectP s f r t)
     (fun (hy : Holds (kB s f)) =>
       @eq_subst ORS (ORSSome (rs r t)) ORSNone (ORSRec (fun (x : ORS) => Prop) Falsity (fun (p : RS) => Truth))
         (@eq_trans ORS (ORSSome (rs r t)) (poll s f) ORSNone (@eq_symm ORS (poll s f) (ORSSome (rs r t)) ok)
@@ -506,31 +506,31 @@ theorem kp_intake_resp : forall (fs : SFL), IntR fs :=
 # refines: drive is the Admission window followed by a Session Run.
 def kpORSInd : forall (C : ORS -> Prop), C ORSNone -> (forall (p : RS), C (ORSSome p)) -> forall (x : ORS), C x := %rec
 def kpRSInd : forall (C : RS -> Prop), (forall (r : Resp) (s : State), C (rs r s)) -> forall (x : RS), C x := %rec
-def kpDrvInd : forall (C : Drv -> Prop), (forall (out : Out) (st : State) (rest : FL), C (drv out st rest)) -> forall (x : Drv), C x := %rec
-def kW : State -> FL -> Win := fun (s : State) (fs : FL) => intake (toCr (credits s)) (toSFL fs)
-def kWK : State -> Frame -> FL -> COC -> Win := fun (s : State) (f : Frame) (fs : FL) (o : COC) =>
+def kpDrvInd : forall (C : Drv -> Prop), (forall (out : Out) (st : State) (rest : spFL), C (drv out st rest)) -> forall (x : Drv), C x := %rec
+def kW : State -> spFL -> Win := fun (s : State) (fs : spFL) => intake (toCr (credits s)) (toSFL fs)
+def kWK : State -> Frame -> spFL -> COC -> Win := fun (s : State) (f : Frame) (fs : spFL) (o : COC) =>
   WK (toCr (credits s)) (toFR f) (toSFL fs) (fun (d : Cr) => intake d (toSFL fs)) o
 def RefW : State -> Win -> Drv -> Prop := fun (s : State) (w : Win) (d : Drv) =>
   And (Eq SFL (toSFL (Drv_rest d)) (W_p w))
     (And (CrEq (toCr (credits (Drv_st d))) (W_l w))
       (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (W_a w) (toRTL (Drv_out d)) u) (PW u (bank (Drv_st d))))))
-def RefP : State -> FL -> Prop := fun (s : State) (fs : FL) => RefW s (kW s fs) (drive s fs)
-def kDr : State -> Frame -> FL -> ORS -> Drv := fun (s : State) (f : Frame) (fs : FL) (o : ORS) =>
+def RefP : State -> spFL -> Prop := fun (s : State) (fs : spFL) => RefW s (kW s fs) (drive s fs)
+def kDr : State -> Frame -> spFL -> ORS -> Drv := fun (s : State) (f : Frame) (fs : spFL) (o : ORS) =>
   ORSRec (fun (x : ORS) => Drv) (drv outNil s (flCons f fs)) (fun (p : RS) => RSRec (fun (x : RS) => Drv) (fun (resp : Resp) (u : State) => drvCons (Frame_owner f) resp (drive u fs)) p) o
-theorem kp_drive_eq (s : State) (f : Frame) (fs : FL) : Eq Drv (drive s (flCons f fs)) (kDr s f fs (poll s f)) :=
+theorem kp_drive_eq (s : State) (f : Frame) (fs : spFL) : Eq Drv (drive s (flCons f fs)) (kDr s f fs (poll s f)) :=
   @eq_trans Drv (drive s (flCons f fs)) (fFrame Drv f (fun (f1 : Frame) => kDr s f1 fs (poll s f1))) (kDr s f fs (poll s f))
     (kp_fState_eta s Drv (fun (s1 : State) => fFrame Drv f (fun (f1 : Frame) => kDr s1 f1 fs (poll s1 f1))))
     (kp_fFrame_eta f Drv (fun (f1 : Frame) => kDr s f1 fs (poll s f1)))
 theorem kp_dc (i : N) (r : Resp) (d : Drv) : Eq Drv (drvCons i r d) (drv (outCons i r (Drv_out d)) (Drv_st d) (Drv_rest d)) :=
   kpDrvInd (fun (x : Drv) => Eq Drv (drvCons i r x) (drv (outCons i r (Drv_out x)) (Drv_st x) (Drv_rest x)))
-    (fun (o : Out) (st : State) (re : FL) => eq_refl (drv (outCons i r o) st re)) d
+    (fun (o : Out) (st : State) (re : spFL) => eq_refl (drv (outCons i r o) st re)) d
 theorem kp_nilrun (s : State) : Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))) :=
   @ex_intro (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))) (bank s)
     (@and_intro (SRun Call (bank s) fnil rtnil (bank s)) (PW (bank s) (bank s))
       (fun (R : (N -> Acc) -> SFL -> RTL -> (N -> Acc) -> Prop) (n : forall (x : N -> Acc), R x fnil rtnil x)
         (c : forall (x : N -> Acc) (f1 : FR) (r1 : Resp) (t1 : N -> Acc) (fs1 : SFL) (rs1 : RTL) (u1 : N -> Acc), SStep Call x f1 r1 t1 -> R t1 fs1 rs1 u1 -> R x (fcons f1 fs1) (rtcons (tg (FR_o f1) r1) rs1) u1) => n (bank s))
       (fun (j : N) => eq_refl (bank s j)))
-theorem kp_ref_none (s : State) (f : Frame) (fs : FL) (e : Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone) :
+theorem kp_ref_none (s : State) (f : Frame) (fs : spFL) (e : Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone) :
     RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (drv outNil s (flCons f fs)) :=
   @eq_subst COC ocNone (creserve (toCr (credits s)) (FR_o (toFR f))) (fun (o : COC) => RefW s (kWK s f fs o) (drv outNil s (flCons f fs)))
     (@eq_symm COC (creserve (toCr (credits s)) (FR_o (toFR f))) ocNone e)
@@ -539,11 +539,11 @@ theorem kp_ref_none (s : State) (f : Frame) (fs : FL) (e : Eq COC (creserve (toC
       (eq_refl (fcons (toFR f) (toSFL fs)))
       (@and_intro (CrEq (toCr (credits s)) (toCr (credits s))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))))
         (creq_refl (toCr (credits s))) (kp_nilrun s)))
-def RefMain : State -> Frame -> FL -> Resp -> Cr -> Drv -> Prop := fun (s : State) (f : Frame) (fs : FL) (r : Resp) (e2 : Cr) (d : Drv) =>
+def RefMain : State -> Frame -> spFL -> Resp -> Cr -> Drv -> Prop := fun (s : State) (f : Frame) (fs : spFL) (r : Resp) (e2 : Cr) (d : Drv) =>
   And (Eq SFL (toSFL (Drv_rest d)) (W_p (intake e2 (toSFL fs))))
     (And (CrEq (toCr (credits (Drv_st d))) (W_l (intake e2 (toSFL fs))))
       (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) (fcons (toFR f) (W_a (intake e2 (toSFL fs)))) (rtcons (tg (Frame_owner f) r) (toRTL (Drv_out d))) u) (PW u (bank (Drv_st d))))))
-theorem kp_ref_main (s : State) (f : Frame) (fs : FL) (r : Resp) (t : State) (e2 : Cr) (ce : CrEq e2 (toCr (credits t)))
+theorem kp_ref_main (s : State) (f : Frame) (fs : spFL) (r : Resp) (t : State) (e2 : Cr) (ce : CrEq e2 (toCr (credits t)))
     (u1 : N -> Acc) (st : SStep Call (bank s) (toFR f) r u1) (pw1 : PW u1 (bank t)) (ih : RefP t fs) : RefMain s f fs r e2 (drive t fs) :=
   @and_intro (Eq SFL (toSFL (Drv_rest (drive t fs))) (W_p (intake e2 (toSFL fs))))
     (And (CrEq (toCr (credits (Drv_st (drive t fs)))) (W_l (intake e2 (toSFL fs))))
@@ -586,7 +586,7 @@ theorem kp_ref_main (s : State) (f : Frame) (fs : FL) (r : Resp) (t : State) (e2
                         (@and_left (SRun Call u1 (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u3) (PW u2 u3) p))))
                   (pw_trans u3 u2 (bank (Drv_st (drive t fs))) (pw_symm u2 u3 (@and_right (SRun Call u1 (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u3) (PW u2 u3) p))
                     (@and_right (SRun Call (bank t) (W_a (kW t fs)) (toRTL (Drv_out (drive t fs))) u2) (PW u2 (bank (Drv_st (drive t fs)))) q)))))))
-theorem kp_ref_some (s : State) (f : Frame) (fs : FL) (r : Resp) (t : State) (e2 : Cr)
+theorem kp_ref_some (s : State) (f : Frame) (fs : spFL) (r : Resp) (t : State) (e2 : Cr)
     (ce : Eq COC (creserve (toCr (credits s)) (FR_o (toFR f))) (ocSome e2)) (cq : CrEq e2 (toCr (credits t)))
     (u1 : N -> Acc) (st : SStep Call (bank s) (toFR f) r u1) (pw1 : PW u1 (bank t)) (ih : RefP t fs) :
     RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (drvCons (Frame_owner f) r (drive t fs)) :=
@@ -599,14 +599,14 @@ theorem kp_ref_some (s : State) (f : Frame) (fs : FL) (r : Resp) (t : State) (e2
 
 # refines (Lean statement): pending suffix, remaining credits (pointwise) and a
 # Run of the real Call over the admitted prefix, ending at the final bank.
-theorem refines_pw : forall (fs : FL) (s : State), FLB fs -> RefP s fs :=
-  kpFLInd (fun (fs : FL) => forall (s : State), FLB fs -> RefP s fs)
+theorem refines_pw : forall (fs : spFL) (s : State), FLB fs -> RefP s fs :=
+  kpFLInd (fun (fs : spFL) => forall (s : State), FLB fs -> RefP s fs)
     (fun (s : State) (h : FLB flNil) =>
       @and_intro (Eq SFL fnil fnil) (And (CrEq (toCr (credits s)) (toCr (credits s))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s)))))
         (eq_refl fnil)
         (@and_intro (CrEq (toCr (credits s)) (toCr (credits s))) (Ex (N -> Acc) (fun (u : N -> Acc) => And (SRun Call (bank s) fnil rtnil u) (PW u (bank s))))
           (creq_refl (toCr (credits s))) (kp_nilrun s)))
-    (fun (f : Frame) (fs : FL) (ih : forall (s : State), FLB fs -> RefP s fs) (s : State) (h : FLB (flCons f fs)) =>
+    (fun (f : Frame) (fs : spFL) (ih : forall (s : State), FLB fs -> RefP s fs) (s : State) (h : FLB (flCons f fs)) =>
       @eq_subst Drv (kDr s f fs (poll s f)) (drive s (flCons f fs)) (fun (d : Drv) => RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) d)
         (@eq_symm Drv (drive s (flCons f fs)) (kDr s f fs (poll s f)) (kp_drive_eq s f fs))
         (kpORSInd (fun (o : ORS) => Eq ORS (poll s f) o -> RefW s (kWK s f fs (creserve (toCr (credits s)) (FR_o (toFR f)))) (kDr s f fs o))
@@ -691,14 +691,14 @@ theorem correct (s : State) (f : Frame) (r : Resp) (t : State) (ab : AllB (Frame
                     (pw_eq u (bank t) (@and_right (SStep Call (bank s) (toFR f) r u) (PW u (bank t)) p))
                     (@and_left (SStep Call (bank s) (toFR f) r u) (PW u (bank t)) p))))))
 
-def RefE : State -> FL -> Prop := fun (s : State) (fs : FL) =>
+def RefE : State -> spFL -> Prop := fun (s : State) (fs : spFL) =>
   And (Eq SFL (toSFL (Drv_rest (drive s fs))) (W_p (kW s fs)))
     (And (Eq Cr (toCr (credits (Drv_st (drive s fs)))) (W_l (kW s fs)))
       (SRun Call (bank s) (W_a (kW s fs)) (toRTL (Drv_out (drive s fs))) (bank (Drv_st (drive s fs)))))
 
 # refines (Lean statement): pending suffix, remaining credits and a Run of the
 # real Call over the admitted prefix, ending at the final bank.
-theorem refines (s : State) (fs : FL) (h : FLB fs) : RefE s fs :=
+theorem refines (s : State) (fs : spFL) (h : FLB fs) : RefE s fs :=
   refines_pw fs s h (RefE s fs)
     (fun (hp : Eq SFL (toSFL (Drv_rest (drive s fs))) (W_p (kW s fs)))
          (h23 : And (CrEq (toCr (credits (Drv_st (drive s fs)))) (W_l (kW s fs)))
@@ -747,28 +747,28 @@ theorem kp_le_split : forall (m n : Nat), Holds (leb m n) -> Or (Eq Nat m n) (Ho
           ih n h (Or (Eq Nat (succ m) (succ n)) (Holds (leb (succ (succ m)) (succ n))))
             (fun (e : Eq Nat m n) => @or_inl (Eq Nat (succ m) (succ n)) (Holds (leb (succ (succ m)) (succ n))) (@eq_congr Nat Nat m n succ e))
             (fun (g : Holds (leb (succ m) n)) => @or_inr (Eq Nat (succ m) (succ n)) (Holds (leb (succ (succ m)) (succ n))) g)))
-theorem kp_drest_ep (vm : N -> BS -> ON) (a : Acc) (q : Req) (len : N) (h0 : KLe (Acc_epoch a)) (hs : KLe (nsucc (Acc_epoch a))) : EpP (drest vm a q len) :=
+theorem kp_drest_ep (vm : N -> BS -> spON) (a : Acc) (q : Req) (len : N) (h0 : KLe (Acc_epoch a)) (hs : KLe (nsucc (Acc_epoch a))) : EpP (drest vm a q len) :=
   kp_pp RA EpP (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
     (pick RA (orB (nlt k256 len) (nlt (Acc_fuel a) len)) (ra rejected a)
-      (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len))))
+      (ra (ONRec (fun (x : spON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len))))
     hs
-    (kp_pp RA EpP (ra rejected a) (ra (ONRec (fun (x : ON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len)))
+    (kp_pp RA EpP (ra rejected a) (ra (ONRec (fun (x : spON) => Resp) invalid (fun (v : N) => result v) (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len)))
       h0 hs (orB (nlt k256 len) (nlt (Acc_fuel a) len)))
     (Req_cancel q)
-theorem kp_ep_lt (vm : N -> BS -> ON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) (h : Holds (leb (succ (val (Acc_epoch a))) (val kMax))) :
+theorem kp_ep_lt (vm : N -> BS -> spON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) (h : Holds (leb (succ (val (Acc_epoch a))) (val kMax))) :
     EpP (dbody vm a q (bsLen (Req_code q))) :=
   kp_pp RA EpP (ra rejected a) (drest vm a q (bsLen (Req_code q))) h0
     (kp_drest_ep vm a q (bsLen (Req_code q)) h0
       (@eq_subst Nat (succ (val (Acc_epoch a))) (val (nsucc (Acc_epoch a))) (fun (z : Nat) => Holds (leb z (val kMax)))
         (@eq_symm Nat (val (nsucc (Acc_epoch a))) (succ (val (Acc_epoch a))) (nsucc_val (Acc_epoch a))) h))
     (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a)))
-theorem kp_ep_eq (vm : N -> BS -> ON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) (hn : Holds (nle kMax (Acc_epoch a))) :
+theorem kp_ep_eq (vm : N -> BS -> spON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) (hn : Holds (nle kMax (Acc_epoch a))) :
     EpP (dbody vm a q (bsLen (Req_code q))) :=
   bitInd (fun (b : Bit) => Holds b -> EpP (pick RA (orB (notB (neq (Req_epoch q) (Acc_epoch a))) b) (ra rejected a) (drest vm a q (bsLen (Req_code q)))))
     (fun (u : Holds yes) => bitInd (fun (x : Bit) => EpP (pick RA (orB x yes) (ra rejected a) (drest vm a q (bsLen (Req_code q))))) h0 h0 (notB (neq (Req_epoch q) (Acc_epoch a))))
     (fun (u : Holds no) => holds_no u (EpP (pick RA (orB (notB (neq (Req_epoch q) (Acc_epoch a))) no) (ra rejected a) (drest vm a q (bsLen (Req_code q))))))
     (nle kMax (Acc_epoch a)) hn
-theorem kp_disp_ep (vm : N -> BS -> ON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) : EpP (dispatch vm a q) :=
+theorem kp_disp_ep (vm : N -> BS -> spON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch a)) : EpP (dispatch vm a q) :=
   @eq_subst RA (dbody vm a q (bsLen (Req_code q))) (dispatch vm a q) EpP
     (@eq_symm RA (dispatch vm a q) (dbody vm a q (bsLen (Req_code q))) (disp_eq vm a q))
     (kp_le_split (val (Acc_epoch a)) (val kMax) h0 (EpP (dbody vm a q (bsLen (Req_code q))))
@@ -777,7 +777,7 @@ theorem kp_disp_ep (vm : N -> BS -> ON) (a : Acc) (q : Req) (h0 : KLe (Acc_epoch
           (nle_iff kMax (Acc_epoch a))
           (@eq_subst Nat (val kMax) (val (Acc_epoch a)) (fun (z : Nat) => Holds (leb (val kMax) z)) (@eq_symm Nat (val (Acc_epoch a)) (val kMax) e) (leb_refl (val kMax)))))
       (fun (g : Holds (leb (succ (val (Acc_epoch a))) (val kMax))) => kp_ep_lt vm a q h0 g))
-theorem kp_disp_af (vm : N -> BS -> ON) (a : Acc) (q : Req) (h : AF a) : AF (RA_a (dispatch vm a q)) :=
+theorem kp_disp_af (vm : N -> BS -> spON) (a : Acc) (q : Req) (h : AF a) : AF (RA_a (dispatch vm a q)) :=
   @and_intro (KLe (Acc_epoch (RA_a (dispatch vm a q)))) (KLe (Acc_fuel (RA_a (dispatch vm a q))))
     (kp_disp_ep vm a q (@and_left (KLe (Acc_epoch a)) (KLe (Acc_fuel a)) h))
     (leb_trans (val (Acc_fuel (RA_a (dispatch vm a q)))) (val (Acc_fuel a)) (val kMax)
@@ -857,10 +857,10 @@ theorem poll_fits (s : State) (f : Frame) (r : Resp) (t : State) (ok : Eq ORS (p
     (reserve (credits s) (Frame_owner f)) (eq_refl (reserve (credits s) (Frame_owner f)))
 
 # drive_fits (Lean statement).
-theorem drive_fits : forall (fs : FL) (s : State), PFits s -> PFits (Drv_st (drive s fs)) :=
-  kpFLInd (fun (fs : FL) => forall (s : State), PFits s -> PFits (Drv_st (drive s fs)))
+theorem drive_fits : forall (fs : spFL) (s : State), PFits s -> PFits (Drv_st (drive s fs)) :=
+  kpFLInd (fun (fs : spFL) => forall (s : State), PFits s -> PFits (Drv_st (drive s fs)))
     (fun (s : State) (h : PFits s) => h)
-    (fun (f : Frame) (fs : FL) (ih : forall (s : State), PFits s -> PFits (Drv_st (drive s fs))) (s : State) (h : PFits s) =>
+    (fun (f : Frame) (fs : spFL) (ih : forall (s : State), PFits s -> PFits (Drv_st (drive s fs))) (s : State) (h : PFits s) =>
       @eq_subst Drv (kDr s f fs (poll s f)) (drive s (flCons f fs)) (fun (d : Drv) => PFits (Drv_st d))
         (@eq_symm Drv (drive s (flCons f fs)) (kDr s f fs (poll s f)) (kp_drive_eq s f fs))
         (kpORSInd (fun (o : ORS) => Eq ORS (poll s f) o -> PFits (Drv_st (kDr s f fs o)))
@@ -879,9 +879,9 @@ theorem drive_fits : forall (fs : FL) (s : State), PFits s -> PFits (Drv_st (dri
 # one global slot, tenant 0 holds one slot, two empty frames from tenant 0.
 # The first is admitted (malformed, so rejected by the engine) and spends the
 # only slot; the second stays pending.
-def kpI0 : State := state k1 k1 nz (acc nz k2) (acc nz nz)
+def kpI0 : State := state k1 k1 nz (acc nz sp_k2) (acc nz nz)
 def kpIF : Frame := frameMk nz bsNil
-def kpIL : FL := flCons kpIF (flCons kpIF flNil)
-theorem kp_inst_rest : Eq FL (Drv_rest (drive kpI0 kpIL)) (flCons kpIF flNil) := eq_refl (flCons kpIF flNil)
+def kpIL : spFL := flCons kpIF (flCons kpIF flNil)
+theorem kp_inst_rest : Eq spFL (Drv_rest (drive kpI0 kpIL)) (flCons kpIF flNil) := eq_refl (flCons kpIF flNil)
 theorem kp_inst_out : Eq Out (Drv_out (drive kpI0 kpIL)) (outCons nz rejected outNil) := eq_refl (outCons nz rejected outNil)
 theorem kp_inst_slots : Eq Nat (val (State_slots (Drv_st (drive kpI0 kpIL)))) zero := eq_refl zero
