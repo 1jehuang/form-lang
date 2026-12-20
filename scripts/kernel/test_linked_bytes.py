@@ -380,6 +380,37 @@ class LinkedBytes(unittest.TestCase):
             ('MeterSplit', 'MeterSplit', 'n prefix) q bytes', 'n (xVisit W pc b n prefix)) q bytes', 'smLater'),
         ])
 
+    def test_boot_prices(self):
+        # Quote the actual price cuts, including both native handoffs.
+        # Do not assume a procedure number or a particular cut boundary.
+        script = self.staged_checker()
+        quote, boundary, _ = script.read_text().partition('\nprove() {')
+        self.assertTrue(boundary)
+        script.write_text(quote + 'cp "$work"/{LoadRangePC,Positioned,Powered,Paid,Charged,Rates,Proof*}.form "$src/"\n')
+        subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
+        terms = (self.work / 'Charged.form').read_text().split()
+        root, main, push, nested = [x for x in terms if x.startswith('Weigh')]
+        self.assertEqual(len({root, main, push, nested}), 4)
+        self.check_mutations([
+            ('Charged', 'Charged', f'{main} {push} {nested}', f'{nested} {push} {main}', 'chargedEntry'),
+            ('Charged', 'Charged', 'fpBook elfBootSite', 'fpBook elfBootReturn', 'chargedEntry'),
+            ('Charged', 'Charged', ') bb0 b00', ') ba8 b00', 'chargedEntry'),
+            ('Paid', 'Paid', 'fpPlaced ldHead ldRO', 'fpPlaced ldHead ldRW', 'paidImage'),
+        ])
+
+    def test_initial_stack(self):
+        self.check_mutations([
+            ('FootRoot', 'FootRoot', 'enter e p xNone', 'enter e p (xMore xNone)', 'fpRoot'),
+            ('FootCall', 'FootCall', 'pay e p q xNone zCredit zCredit', 'pay e p q xNone zCredit xNone', 'fpCall'),
+            ('FootChild', 'FootChild', 'zExtend W M e p q xNone', 'zExtend W M e p q (xMore xNone)', 'fpChild'),
+            ('FootChild', 'FootChild', 'zero child puts', 'zero child main', 'fpChild'),
+            ('FootBegin', 'FootBegin', 'both top home', 'both top top', 'fpBegin'),
+            ('FootSend', 'FootSend', '(hResume W M e) (addr hpPuts) arg', '(hMainSP W M e) (addr hpPuts) arg', 'fpSend'),
+            ('FootSend', 'FootSend', '(addr hpPuts) arg', '(addr hpPuts) (addr xZero)', 'fpSend'),
+            ('FootSplice', 'FootSplice', 'move a i x w end u (kAppend W xs extra)',
+             'move a i x w end u (kAppend W extra xs)', 'fpAppend'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

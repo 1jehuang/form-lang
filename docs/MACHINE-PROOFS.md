@@ -960,6 +960,39 @@ to ancestry are unique or that a service's internal transient SP is
 bounded by observing its endpoints. The build tests wrong frame and
 link calculations, rank changes, and dropped or duplicated visits.
 
+### Charging the first four generated visits
+
+There is a positive result about a particular nonempty prefix. At the
+cold CALL the build checks `chargedEntry` against the actual site, bytes,
+return PC and destination. The [book](../scripts/kernel/machine/FootBook.form)
+uses the handoff, two entry receipts and the call between them from this
+ELF's stack table. The node addresses and both allocation sizes must
+agree with the fetched code. Neither receipt numbers nor procedure
+ordinals are fixed by this proof.
+
+[fpRepeat](../scripts/kernel/machine/FootCheck.form) reuses the loader,
+row, device, memory and arithmetic witnesses retained by `IReplay`. It
+starts with the register file and saved memory of the actual handoff.
+Given the stack grid, agreement of subtraction with movement on that
+grid and subtraction of zero as identity, Form proves a **paid walk**
+without an assumption that those four charges succeed. In words below
+the top, SP starts at 1 and takes the following values:
+
+| Generated visit | SP depth | Reason |
+| --- | ---: | --- |
+| supervisor entry | 24 | save BP and allocate 22 words |
+| banner LEA | 24 | address calculation, no stack change |
+| call to `kPuts` | 25 | push the return PC |
+| `kPuts` entry | 28 | save BP and allocate two words |
+
+[fpAfter](../scripts/kernel/machine/FootAfter.form) rejoins the observer
+at the scan instruction. For every suffix from there, a paid result or
+first unpaid visit extends to the original trace in order. This does
+not prove every suffix paid. The normal build requires `paidImage` at
+the loaded image indices and the typed entry, walk, lift and linking
+proofs in addition to `meteredImage`. Negative controls change the
+receipts, stack or fall-through, and the order of visits.
+
 ### From live CR3 to a user-write result and trap
 
 [UserSystem](../scripts/kernel/machine/UserSystem.form) starts with a

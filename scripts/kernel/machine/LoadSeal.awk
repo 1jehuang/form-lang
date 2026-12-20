@@ -29,7 +29,7 @@ function ldFinish(f,    line) {
 }
 # Neither the type of a shortened claim nor an omitted provider can
 # stand in for the proof accepted by the per-module Form checks.
-function ldConsole(    f,prefix,line,hits,wired) {
+function ldConsole(    f,prefix,line,hits,wired,partNo,prevPart,pieces) {
     f=root "/Brought.form"
     prefix="theorem handedStart : HExports elfBootTarget := "
     while ((getline line < f)>0) {
@@ -74,6 +74,28 @@ function ldConsole(    f,prefix,line,hits,wired) {
     rxLine(f,"import MeterFile")
     rxLine(f,"theorem meteredImage : SMPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC",1)
     rxDone(f,"meteredImage")
+    f=root "/Charged.form"
+    while ((getline line < f)>0 && line~/^import Proof[0-9]+$/) {
+        partNo=substr(line,13)+0
+        if (partNo<=prevPart || ++pieces>4) reject("price parts")
+        prevPart=partNo
+    }
+    if (!pieces || line!="import Positioned") reject("charge input")
+    rxLine(f,"import FootBook")
+    rxLine(f,"theorem chargedEntry : FPBook elfBootSite elfBootCall elfBootReturn elfBootTarget",1)
+    rxDone(f,"chargedEntry")
+    f=root "/Paid.form"
+    rxLine(f,"import Powered")
+    rxLine(f,"import FootFile")
+    rxLine(f,"theorem paidImage : FPPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC",1)
+    rxDone(f,"paidImage")
+    rxChecked(root "/BindFootRates.form","boundFootRates")
+    rxChecked(root "/BindFootTogether.form","boundFootTogether")
+    rxChecked(root "/BindFootAdmit.form","boundFootAdmit")
+    rxChecked(root "/BindFootAfter.form","boundFootAfter")
+    rxChecked(root "/BindFootCheck.form","boundFootCheck")
+    rxChecked(root "/BindFootLift.form","boundFootLift")
+    rxChecked(root "/BindFootLink.form","boundFootLink")
     rxChecked(root "/BindMeterStart.form","boundMeterStart")
     rxChecked(root "/BindMeterLift.form","boundMeterLift")
     rxChecked(root "/BindMeterLink.form","boundMeterLink")

@@ -24,7 +24,41 @@ BEGIN {
             watch[line]=id
         }
         close(head)
+        # The other ZHandoff belongs to the interrupt path.
+        cold=dir "/Positioned.form"
+        while ((getline line < cold)>0) {
+            if (sub(/^def elfBootSite : XTape := /,"",line)) origin=line
+            if (sub(/^def elfBootCall : XTape := /,"",line)) opcode=line
+        }
+        close(cold)
+        if (!origin || !opcode) bad("handoff")
     }
+}
+# Select the exact Weigh terms for the initial stack-changing operations.
+# The middle LEA costs no words. Match the other three generated
+# operations by their complete row keys, not by their node numbers.
+function debit(k,fee,    w) {
+    if (!charge || debitRow[k] || !split(fee,w," ") || w[2]!~/^zP[0-9]+$/ ||
+        w[1]!=(k==0?"ZHandoff":k==10?"ZVisit":"ZEntry")) bad("entry charge")
+    debitRow[k]="Weigh" NR; debitNode[k]=w[2]
+    if (k==10) debitChild=w[3]
+    if (!debitSeen[part]++) debitPart[++debitCount]=part
+}
+function receipt(    f,i,p,q) {
+    p=debitNode[8]; q=debitNode[1]
+    if (!p || !q || p!=debitNode[0] || p!=debitNode[10] || q!=debitChild) bad("entry path")
+    f=dir "/Charged.form"
+    for (i=1;i<=debitCount;i++) print "import " debitPart[i] > f
+    print "import Positioned" > f
+    print "import FootBook" > f
+    print "theorem chargedEntry : FPBook elfBootSite elfBootCall elfBootReturn elfBootTarget" \
+        " := fpBook elfBootSite elfBootCall elfBootReturn elfBootTarget " p " " q \
+        " " debitRow[0] " " debitRow[8] " " debitRow[10] " " debitRow[1] \
+        " (fun (P : XTape -> Prop) (k : P elfBootTarget) => k)" \
+        " (fun (P : XTape -> Prop) (k : P hpPuts) => k)" \
+        " (zBytes (zSlots " p ") bb0 b00 (zExact (zTimes (zSlots " p ") zEight)))" \
+        " (zBytes (zSlots " q ") b10 b00 (zExact (zTimes (zSlots " q ") zEight)))" > f
+    close(f)
 }
 function midpoint(lo,hi,    n) {
     n=hi-lo+1
@@ -148,10 +182,12 @@ function flush(    start,end,t,i,k,id,label,key) {
         bytes=0; prev=charge
     }
     if (row) {
+        if (kernel && index(b[1],origin " " opcode " ")==1) debit(0,a[2])
         rows++; serial[rows]=NR; file[rows]=kernel?1:image
         if (kernel && (b[1] in watch)) {
             id=watch[b[1]]
             if (found[id]++) bad("ambiguous entry row")
+            if (id==1 || id==8 || id==10) debit(id,a[2])
             target[rows]=id; spot[++spots]=rows
         }
         name[rows]="row" NR; checked[rows]="Bound" NR
@@ -165,6 +201,7 @@ END {
     if (failed || !rows) exit 1
     flush()
     if (kernel) for (id=1;id<=16;id++) if (!found[id]) bad("omitted entry row")
+    if (kernel) receipt()
     for (key in literal) bad("unused relocation")
     print NR
 }

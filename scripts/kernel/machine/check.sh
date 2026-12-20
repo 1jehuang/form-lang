@@ -373,10 +373,12 @@ if (( kernel )); then
   # independently budgeted frames below. Never accept just the row count.
   native_laws Paging Saves Router &&
     closure Guarded saBefore saRelease segmentBelow guardedImage &&
+    bound_law FootRates 'FPRates' fpRates fpIdle fpPlaces fpRoot fpCall fpChild fpPay &&
     bound_law MeterStart '(SMStart smWatch)' smStart smOne smCaller smEnter smCall smReturn smLeaf smFlat smStop \
       smMotion smStep smInspect smHere smLater smFinal smForget smStable smAddress smPassed smFailed smResult &&
     bound_law OutletPair ODBoth odBoth odPoint odGrant odPermit odSelect odPrinted odHLeaf odHalted &&
     closure Outcome lbOutput lbLayout lbFinish lbAt atImage &&
+    bound_law FootTogether 'FPFlight' fpFlight fpFly fpBegin fpInstall fpSend fpFinish &&
     bound_law LitPackage '((MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof) -> forall (sites : NLayout), LBOutputs sites -> LBPackage hpStart sites)' lbPackage mwSeparate roLift roAddLeft gReadTape rxUnroll lbPack &&
     closure Complete ldRelease installedFile &&
     bound_law Launched "CLaunched ${startup[*]}" broughtUp "${startup[@]}" \
@@ -396,6 +398,7 @@ if (( kernel )); then
       aQuestions aAnswer aMore aSummary aOpening aContinuing &&
     # Apply the laws to the physical run and recover the earlier positive
     # result under its device condition in the same checked context.
+    bound_law FootAdmit 'FPAdmit' fpAdmit &&
     bound_law InPaths IPaths iPaths iFlight iEnter iExtend iApply iAdmit iStart iBanner iShow iPuts \
       iSent iAddressed iStatus iStackOpen &&
     bound_law AskRestore ARestore aRestore aRecover &&
@@ -410,6 +413,8 @@ if (( kernel )); then
     closure Landed lbUpgrade lbPlaced reachedImage &&
     closure Powered odUpgrade odQuiet odPlaced poweredImage &&
     closure Metered smPlaced meteredImage &&
+    closure Charged fpBook chargedEntry &&
+    closure Paid fpPlaced paidImage &&
     bound_law OutletStart ODStart odStart &&
     bound_law LitSupply '(MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof)' lbSupplied lbConstants lbCode lbRows lbPick lbStrings lbAlign lbLead lbPlaces lbProof &&
     bound_law LockProof ROProof roProof ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
@@ -440,8 +445,10 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Mode Strings Random Output &&
+    bound_law FootAfter 'FPFollow' fpAfter fpFollow fpAccept fpReject fpAppend &&
     bound_law OutletPrepare ODPlan odPlan nOffer nInitOutput odRoots &&
     closure Spoken lbFrames lbFrameIO lbSystem lbMessage lbVoice lbSpoken atBoot &&
+    bound_law FootCheck '(FPRates -> FPAdmit -> FPFlight -> FPFollow -> forall (site code ret start : XTape), FPBook site code ret start -> FPRepeat fpCost start)' fpRepeat fpCost smMotion smCaller &&
     bound_law LitInitialize '(LBTools -> BMFact -> LBStart)' lbInitialize lbStart &&
     bound_law SpanLink '(SAGuards -> SALink)' saLink saWalk saAdjacent saFit saUpper saClear \
         saStart saUpgrade saSlice saAdvance saThread saRise &&
@@ -470,7 +477,9 @@ if (( kernel )); then
   (
     native_laws Registers Validation Restore &&
     bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
+    bound_law FootLift 'FPLift' fpLift &&
     bound_law MeterLift SMLift smLift &&
+    bound_law FootLink FPLink fpJoin fpStatus smStatus &&
     bound_law MeterLink '(SMLift -> SMJoin odStatus smStatus)' smJoin &&
     bound_law OutletEngine '(ODEngine lbExecute odStatus)' odEngine &&
     bound_law OutletObserve ODObserve odObserve odSystem odAccept odTerminal odCard odReflect &&
