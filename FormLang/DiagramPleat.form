@@ -1,0 +1,153 @@
+import DiagramGrid
+
+# Pack a run of three-way banks between singleton ranks. Split a wide
+# row into two wings and a recessed middle panel. There is a through
+# lane between the wings, not through a node. The incoming docks can
+# therefore slide on flat faces independently of the three arrivals at
+# the next rank. As usual these are proposals, not trusted drawings.
+def dplAt (row : List Nat) : Nat -> Nat := dGet Nat zero row
+def dplHead (rs : DRows) : List Nat := dGet (List Nat) dEmpty rs zero
+def dplInset (g : DGraph) (i : Nat) : Nat :=
+  dShapeRec (fun (s : DShape) => Nat) one two (dX (dgrSize g i)) (dX (dgrSize g i))
+    (dX (dgrSize g i)) (dShapeOf (dNodeAt g i))
+
+# A terminal that feeds back to the entry can move above it. Try this
+# only in orders with that terminal first, leaving the opposite order
+# available to the ordinary grid. Without a fold use one wing order
+# for the staggered placement and keep its mirror for the grid.
+def dplFold (g : DGraph) (rs : DRows) : List Nat :=
+  let last := dGet (List Nat) dEmpty rs (pred (length (List Nat) rs));
+  let i := dplAt last zero;
+  let first := dplAt (dplHead rs) zero;
+  let back := fun (e : DEdge) => andB (beq (dSource e) i) (beq (dTarget e) first);
+  let fold := andB (beq (dLen last) two) (andB (dgrRectangle g i) (any DEdge back (dEdges g)));
+  pick (List Nat) fold (dPut i dEmpty) dEmpty
+
+def dplTrim (fold : List Nat) (rs : DRows) : DRows :=
+  pick DRows (dNull Nat fold) rs (map (List Nat) (List Nat) (fun (r : List Nat) =>
+    filter Nat (fun (i : Nat) => notB (beq i (dplAt fold zero))) r) rs)
+
+def dplWide (r : List Nat) : Bit := beq (dLen r) three
+def dplFits (g : DGraph) (fold : List Nat) (rs : DRows) : Bit :=
+  let single := fun (r : List Nat) => beq (dLen r) one;
+  let allowed := fun (r : List Nat) => andB (dplWide r) (andB (all Nat (dgrRectangle g) r)
+    (orB (notB (dNull Nat fold)) (leb (dplAt r zero) (dplAt r two))));
+  lrec (List Nat) (fun (rows : DRows) => Bit -> Bit) (fun (flat : Bit) => yes)
+    (fun (r : List Nat) (rows : DRows) (next : Bit -> Bit) (flat : Bit) =>
+      pick Bit (single r) (next (dgrRectangle g (dplAt r zero)))
+        (andB flat (andB (allowed r) (andB (single (dplHead rows)) (next no))))) rs no
+
+# Left/right reaches from the axis. A side marker takes three units,
+# plus the dock inset. Keep the east wing close to the axis to shorten
+# a possible return. The west wing yields enough room for a line with
+# two clear units on both sides. Leave the same clearance around the
+# recessed panel as the wires pass its sides.
+def dplSpan (g : DGraph) (bias : Bit) (r next : List Nat) : DPoint :=
+  let w := dplAt r zero;
+  let e := dplAt r two;
+  let half := fun (i : Nat) => dX (dgrSize g i);
+  let flank := natMax (add (half (dplAt next zero)) three) (add (half (dplAt r one)) two);
+  let width := dgrTwice (half e);
+  let east := natMax (add flank (dplInset g e)) (pick Nat bias (natSub width two) (add width two));
+  let across := add (dgrTwice (add (half w) (half e))) four;
+  let west := natMax (add flank (dplInset g w)) (natSub across east);
+  pick DPoint (dplWide r) (dPoint west east) (dPoint (half w) (half w))
+
+def dplSpans (g : DGraph) (bias : Bit) : DRows -> List DPoint :=
+  lrec (List Nat) (fun (rs : DRows) => List DPoint) (nilL DPoint)
+    (fun (r : List Nat) (rs : DRows) (xs : List DPoint) => consL DPoint (dplSpan g bias r (dplHead rs)) xs)
+
+# Keep the preferred arrival track with its panel. Zero means to use
+# the intersection of the two flat spans instead of a through lane.
+def dplSlot : Type := Prod DRect Nat
+def dplCell : Type := Prod Nat dplSlot
+def dplMake (g : DGraph) (i x y track : Nat) : dplCell :=
+  let sz := dgrSize g i;
+  pair Nat dplSlot i (pair DRect Nat (dRect (dPoint x y) (dX sz) (dY sz)) track)
+def dplRows (g : DGraph) (axis gap : Nat) : DRows -> List DPoint -> Nat -> List dplCell :=
+  lrec (List Nat) (fun (rs : DRows) => List DPoint -> Nat -> List dplCell)
+    (fun (spans : List DPoint) (y : Nat) => nilL dplCell)
+    (fun (r : List Nat) (rs : DRows) (rest : List DPoint -> Nat -> List dplCell) (spans : List DPoint) (y : Nat) =>
+      let span := dGet DPoint dOrigin spans zero;
+      let w := dplAt r zero;
+      let c := dplAt r one;
+      let e := dplAt r two;
+      let a := dgrSize g w;
+      let b := dgrSize g e;
+      let h := natMax (dY a) (dY b);
+      let l := add (natSub axis (dX span)) (dX a);
+      let u := natSub (add axis (dY span)) (dX b);
+      let t := natMax (add (add l (dX a)) two) (nmin axis (natSub u (add (dX b) two)));
+      let mid := add y h;
+      let next := rest (tailL DPoint spans);
+      let place := fun (i top track : Nat) =>
+        let high := dY (dgrSize g i);
+        consL dplCell (dplMake g i axis (add top high) track) (next (add (add top (dgrTwice high)) gap));
+      pick (List dplCell) (dplWide r)
+        (consL dplCell (dplMake g w l mid zero) (consL dplCell (dplMake g e u mid zero)
+          (place c (add (add mid h) three) t))) (place w y zero))
+
+def dplLookup (cells : List dplCell) (i : Nat) : dplSlot :=
+  lrec dplCell (fun (xs : List dplCell) => dplSlot) (pair DRect Nat dBlank zero)
+    (fun (c : dplCell) (cs : List dplCell) (x : dplSlot) =>
+      pick dplSlot (beq i (fst Nat dplSlot c)) (snd Nat dplSlot c) x) cells
+
+# Choose from the common interval, not just the two centers. Boxes and
+# rounded panels have different endpoint insets. Other shapes offer a
+# singleton interval. A wing leaves vertically, then hits a cardinal
+# port with just enough straight track for the marker.
+def dplJoin (g : DGraph) (fold : List Nat) (axis rail gap depth : Nat) (slots : List dplSlot) (e : DEdge) : DWire :=
+  let i := dSource e;
+  let j := dTarget e;
+  let slot := dGet dplSlot (pair DRect Nat dBlank zero) slots;
+  let s := fst DRect Nat (slot i);
+  let t := fst DRect Nat (slot j);
+  let through := snd DRect Nat (slot j);
+  let a := dplInset g i;
+  let b := dplInset g j;
+  let lo := natMax (add (dLeft s) a) (add (dLeft t) b);
+  let hi := nmin (natSub (dRight s) a) (natSub (dRight t) b);
+  let avg := fun (x y : Nat) => add x (natDiv (natSub y x) two);
+  let direct := pick Nat (isZero through) (avg lo hi) through;
+  let west := leb (dCX s) axis;
+  let end := pick Nat west (dLeft t) (dRight t);
+  let side := pick Nat west (nmin (natSub (dRight s) a) (natSub end three))
+    (natMax (add (dLeft s) a) (add end three));
+  let wing := andB (notB (beq (dCX s) axis)) (notB (elem Nat beq i fold));
+  let x := pick Nat wing side direct;
+  let via := fun (u v : Nat) => consL DPoint (dgrOrient g depth (dPoint u v));
+  let done := nilL DPoint;
+  let forward := via x (dBottom s) (pick (List DPoint) wing
+    (via x (dCY t) (via end (dCY t) done)) (via x (dTop t) done));
+  # Peel the return away as soon as the junction clears its own box.
+  # Keep its tag on the unobstructed vertical rail near the receiver.
+  let bend := add (dBottom s) two;
+  let back := via (dCX s) (dBottom s) (via (dCX s) bend (via rail bend (via rail (dBottom t) done)));
+  let up := leb (dCY t) (dCY s);
+  let tag := pick DPoint up (dPoint rail (add (dBottom t) (natDiv gap two))) (dPoint x (avg (dBottom s) (dTop t)));
+  dWire (pick (List DPoint) up back forward) (dRect (dgrOrient g depth tag) (dTagHW e) (dTagHH e))
+
+def dplDraw (g : DGraph) (fold : List Nat) (rs : DRows) : DPlan :=
+  # Without a rail, keep the through track centered. Keep it centered
+  # also on the short (transposed) faces to leave room for the fork.
+  let bias := notB (orB (dNull Nat fold) (dHorizontal (dDirection g)));
+  let spans := dplSpans g bias rs;
+  let axis := add eight (dgrMax DPoint dX spans);
+  let right := add axis (dgrMax DPoint dY spans);
+  let rail := add right two;
+  let tags := dgrMax DEdge (fun (e : DEdge) => dY (dgrTagSize g e)) (dEdges g);
+  let gap := dgrTwice (natMax eight (add tags five));
+  let f := dplAt fold zero;
+  let size := dgrSize g f;
+  let fx := natSub (add rail (dplInset g f)) (dX size);
+  let fy := add eight (dY size);
+  let open := dNull Nat fold;
+  let rows := dplRows g axis gap rs spans (pick Nat open eight (add (add fy (dY size)) gap));
+  let cells := pick (List dplCell) open rows (consL dplCell (dplMake g f fx fy zero) rows);
+  let slots := map Nat dplSlot (dplLookup cells) (dIndices DNode (dNodes g));
+  let boxes := map dplSlot DRect (fst DRect Nat) slots;
+  let width := add eight (pick Nat open right (add rail (dplInset g f)));
+  let depth := add eight (dgrMax DRect dBottom boxes);
+  let screen := dgrSwap (dHorizontal (dDirection g)) width depth;
+  dPlan (dX screen) (dY screen) (map DRect DRect (dgrProject g depth) boxes)
+    (map DEdge DWire (dplJoin g fold axis rail gap depth slots) (dEdges g))

@@ -27,10 +27,21 @@ CASES = {
                [(0, 1, 'Go'), (0, 1, 'Again'), (1, 1, 'Retry'), (1, 0, 'Back')]),
 }
 
-# Additional TD programs for the byte filter only. The first two graphs
+# Additional graph programs for the byte filter only. Contact and cross
 # once painted identical wires despite disagreeing about two destinations.
 SIX = [('rect', c) for c in 'ABCDEF']
 ADVERSARIES = {
+    # A different upstream depth and unequal wing sizes, then a transposed
+    # bank and a backwards fold with different shapes and edge order.
+    'tall': (b'graph TD; A-->Q; Q-->B[Long name here]; Q-->C; Q-->D; B-->E{Check}; C-->E; D-->E\n',
+             [('rect', s) for s in ('A', 'Q', 'Long name here', 'C', 'D')] + [('diamond', 'Check')],
+             [(0, 1, ''), (1, 2, ''), (1, 3, ''), (1, 4, ''), (2, 5, ''), (3, 5, ''), (4, 5, '')]),
+    'side': (b'graph LR; A-->B; A-->C; A-->D; B-->E; C-->E; D-->E\n', SIX[:5],
+             [(0, 1, ''), (0, 2, ''), (0, 3, ''), (1, 4, ''), (2, 4, ''), (3, 4, '')]),
+    'flip': (b'graph BT; A-->B; A-->C; A-->D; B-->G{Check}; C-->G; D-->G; G-->S; G-->R; R-->A\n',
+             SIX[:4] + [('diamond', 'Check'), ('rect', 'S'), ('rect', 'R')],
+             [(0, 1, ''), (0, 2, ''), (0, 3, ''), (1, 4, ''), (2, 4, ''), (3, 4, ''),
+              (4, 5, ''), (4, 6, ''), (6, 0, '')]),
     'twins': (b'graph TB; A-->B; A-->B\n', SIX[:2], [(0, 1, '')] * 2),
     'triple': (b'graph TB; A-->B; A-->B; A-->B\n', SIX[:2], [(0, 1, '')] * 3),
     'contact': (b'graph TD; A-->B; A-->C; D-->E; F-->E\n', SIX,
@@ -51,7 +62,7 @@ BASELINES = {'tiny': (0, 0, 0, 16, 96), 'retry': (0, 0, 5, 188, 208),
 
 # DiagramIntent.dObjective on these fixtures, not a bound on arbitrary drawings.
 OBJECTIVES = {'tiny': (0, 0, 0, 0, 0, 0, 16, 0, 96), 'retry': (1, 0, 0, 0, 3, 1, 99, 0, 168),
-              'build': (1, 1, 2, 0, 10, 1, 518, 0, 262), 'labels': (1, 0, 0, 0, 7, 1, 237, 0, 153)}
+              'build': (1, 1, 2, 0, 4, 1, 334, 0, 234), 'labels': (1, 0, 0, 0, 7, 1, 237, 0, 153)}
 
 NS = '{http://www.w3.org/2000/svg}'
 PAINT = ' fill stroke stroke-linejoin stroke-width'
@@ -231,8 +242,12 @@ def measure(w, h, direction, nodes, labels, routes, edges):
 
     # Count non-loop arrow occurrences, not endpoint pairs. Only node
     # envelopes pay for missing the preferred eight-unit frame inset.
-    gaps = [nodes[v].left - nodes[u].right if direction == 'LR' else nodes[v].top - nodes[u].bottom
-            for u, v, _ in edges if u != v]
+    def gap(a, b):
+        if direction in ('BT', 'RL'):
+            a, b = b, a
+        return b.left - a.right if direction in ('LR', 'RL') else b.top - a.bottom
+
+    gaps = [gap(nodes[u], nodes[v]) for u, v, _ in edges if u != v]
     unpadded = sum(min(b.left, b.top, w-b.right, h-b.bottom) < 8 for b in nodes)
     return (sum(g < 1 for g in gaps), runs, shared, crossings, turns, sum(g < 16 for g in gaps),
             distance, unpadded, w + h)
@@ -242,8 +257,8 @@ def inspect(name, root, regression=False):
     if name in CASES:
         direction, vertices, edges = CASES[name]
     else:
-        _, vertices, edges = ADVERSARIES[name]
-        direction = 'TB'
+        data, vertices, edges = ADVERSARIES[name]
+        direction = data.split(b';')[0].split()[1].decode().replace('TD', 'TB')
     captions = {i: c for i, (_, _, c) in enumerate(edges) if c}
     check(root.tag == 'svg' and root.get('role') == 'img', 'expected SVG image')
     check(root.get('{http://www.w3.org/XML/1998/namespace}space') == 'preserve', 'whitespace contract')
@@ -274,12 +289,18 @@ def inspect(name, root, regression=False):
 
     labels = {i: panel(root, next(groups), 'data-label', i, 'round', c) for i, c in captions.items()}
     nodes = [panel(root, next(groups), 'data-node', i, k, c) for i, (k, c) in enumerate(vertices)]
-    axis = 0 if direction == 'LR' else 1
+    axis = 0 if direction in ('LR', 'RL') else 1
     src, dst = next((u, v) for u, v, _ in edges if u != v)
+    if direction in ('BT', 'RL'):
+        src, dst = dst, src
     check(nodes[src].center[axis] < nodes[dst].center[axis], f'wrong flow direction {direction}')
     objective = measure(w, h, direction, nodes, labels, routes, edges)
     _, runs, shared, crossings, turns, _, distance, _, canvas = objective
     score = (runs, crossings, turns, distance, canvas)
+    if name in ('side', 'tall', 'flip'):
+        target = {'side': (0, 0, 0, 0, 2, 0, 207, 0, 191), 'tall': (0, 0, 0, 0, 2, 0, 183, 0, 215),
+                  'flip': OBJECTIVES['build']}
+        check(objective == target[name], f'{name}: bank score {objective} vs {target[name]}')
     if regression:
         check(score <= BASELINES[name], f'{name} layout regression: {score} vs {BASELINES[name]}')
         if score[:2] == BASELINES[name][:2]:
