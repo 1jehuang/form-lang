@@ -1,0 +1,132 @@
+import ArchCore
+import PList
+import Temporal
+
+# Port of FormLang/Architecture/Concurrent.lean: compositional refinement for
+# interleaved compiled calls. The unit of atomicity is a completed call.
+# Lean's `Component` family (I -> Component S A) is passed as per-index field
+# families (init, enabled, next, safe, view, rely, prog) plus the per-index
+# proofs (initial, preserve, impl, stable); this is the same data, unbundled as
+# in ArchCore. Events are Prod I A as in Lean.
+# PROVED (Lean statements): Safe Init Enabled Step Compatible composed
+#   (cc_next, cc_initial, cc_preserve) cc_link Observer.trace (as cc_observer_trace) leadsTo_stutter. Concrete instance: cc_skip_link.
+# RESTATED: composed.preserve and Observer.trace take `dec`, decidable
+#   equality on I. Lean discharges `j = e.1` by Classical.em; Form is
+#   constructive. Every index type used downstream (Tenant, Bool, Nat) has it.
+
+def cc_Safe : forall (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt), MSt -> Prop :=
+  fun (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (s : MSt) => forall (i : I), safe i (view i s)
+def cc_Init : forall (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt), MSt -> Prop :=
+  fun (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (s : MSt) => forall (i : I), init i (view i s)
+def cc_Enabled : forall (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt), MSt -> (Prod I A) -> Prop :=
+  fun (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (s : MSt) (e : (Prod I A)) => enabled (fst I A e) (view (fst I A e) s) (snd I A e)
+def cc_prog : forall (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt), (Prod I A) -> Stmt :=
+  fun (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (e : (Prod I A)) => prog (fst I A e) (snd I A e)
+def cc_Step : forall (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt), MSt -> (Prod I A) -> MSt -> Cost -> Prop :=
+  fun (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (s : MSt) (e : (Prod I A)) (t : MSt) (c : Cost) => Run A (prog (fst I A e)) s (snd I A e) t c
+def cc_Compatible : forall (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt), Prop :=
+  fun (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) => forall (s : MSt) (e : (Prod I A)) (t : MSt) (c : Cost), cc_Safe I S A init enabled next safe view rely prog s -> cc_Enabled I S A init enabled next safe view rely prog s e -> cc_Step I S A init enabled next safe view rely prog s e t c -> (forall (j : I), Not (Eq I j (fst I A e)) -> rely j (view j s) (view j t))
+# composed: Lean's Spec MSt (I x A) with init/safe/enabled as above and this next.
+def cc_next : forall (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt), MSt -> (Prod I A) -> MSt -> Cost -> Prop :=
+  fun (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (s : MSt) (e : (Prod I A)) (t : MSt) (c : Cost) => And (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c) (forall (j : I), Not (Eq I j (fst I A e)) -> rely j (view j s) (view j t))
+
+theorem cc_initial (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (initial : forall (i : I), SpecInitial S (init i) (safe i)) (preserve : forall (i : I), SpecPreserve S A (enabled i) (next i) (safe i)) (impl : forall (i : I), Certified S A (enabled i) (next i) (safe i) (view i) (prog i)) (stable : forall (i : I) (s t : S), safe i s -> rely i s t -> safe i t) : SpecInitial MSt (cc_Init I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) :=
+  fun (s : MSt) (h : cc_Init I S A init enabled next safe view rely prog s) (i : I) => initial i (view i s) (h i)
+
+theorem cc_preserve (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (initial : forall (i : I), SpecInitial S (init i) (safe i)) (preserve : forall (i : I), SpecPreserve S A (enabled i) (next i) (safe i)) (impl : forall (i : I), Certified S A (enabled i) (next i) (safe i) (view i) (prog i)) (stable : forall (i : I) (s t : S), safe i s -> rely i s t -> safe i t) (dec : forall (i j : I), Or (Eq I i j) (Not (Eq I i j))) :
+    SpecPreserve MSt (Prod I A) (cc_Enabled I S A init enabled next safe view rely prog) (cc_next I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) :=
+  fun (s : MSt) (e : (Prod I A)) (t : MSt) (c : Cost) (hs : cc_Safe I S A init enabled next safe view rely prog s) (he : cc_Enabled I S A init enabled next safe view rely prog s e) (hn : cc_next I S A init enabled next safe view rely prog s e t c) (j : I) =>
+    dec j (fst I A e) (safe j (view j t))
+      (fun (q : Eq I j (fst I A e)) => @eq_subst I (fst I A e) j (fun (z : I) => safe z (view z t)) (@eq_symm I j (fst I A e) q)
+        (preserve (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c (hs (fst I A e)) he (@and_left (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c) (forall (j : I), Not (Eq I j (fst I A e)) -> rely j (view j s) (view j t)) hn)))
+      (fun (q : Not (Eq I j (fst I A e))) => stable j (view j s) (view j t) (hs j) (@and_right (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c) (forall (j : I), Not (Eq I j (fst I A e)) -> rely j (view j s) (view j t)) hn j q))
+
+theorem cc_link (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (initial : forall (i : I), SpecInitial S (init i) (safe i)) (preserve : forall (i : I), SpecPreserve S A (enabled i) (next i) (safe i)) (impl : forall (i : I), Certified S A (enabled i) (next i) (safe i) (view i) (prog i)) (stable : forall (i : I) (s t : S), safe i s -> rely i s t -> safe i t) (h : cc_Compatible I S A init enabled next safe view rely prog) :
+    Certified MSt (Prod I A) (cc_Enabled I S A init enabled next safe view rely prog) (cc_next I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) (fun (s : MSt) => s) (cc_prog I S A init enabled next safe view rely prog) :=
+  fun (s : MSt) (e : (Prod I A)) (hs : cc_Safe I S A init enabled next safe view rely prog s) (he : cc_Enabled I S A init enabled next safe view rely prog s e) (Z : Prop)
+      (k : forall (t : MSt), Ex Cost (fun (c : Cost) => And (Eval (cc_prog I S A init enabled next safe view rely prog e) s t c) (cc_next I S A init enabled next safe view rely prog s e t c)) -> Z) =>
+    impl (fst I A e) s (snd I A e) (hs (fst I A e)) he Z
+      (fun (t : MSt) (et : Ex Cost (fun (c : Cost) => And (Eval (prog (fst I A e) (snd I A e)) s t c) (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c))) =>
+        et Z (fun (c : Cost) (p : And (Eval (prog (fst I A e) (snd I A e)) s t c) (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c)) =>
+          k t (ex_intro (fun (c2 : Cost) => And (Eval (cc_prog I S A init enabled next safe view rely prog e) s t c2) (cc_next I S A init enabled next safe view rely prog s e t c2)) c
+            (@and_intro (Eval (cc_prog I S A init enabled next safe view rely prog e) s t c) (cc_next I S A init enabled next safe view rely prog s e t c) (@and_left (Eval (prog (fst I A e) (snd I A e)) s t c) (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c) p)
+              (@and_intro (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c) (forall (j : I), Not (Eq I j (fst I A e)) -> rely j (view j s) (view j t)) (@and_right (Eval (prog (fst I A e) (snd I A e)) s t c) (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c) p)
+                (h s e t c hs he (@compile_run (prog (fst I A e) (snd I A e)) s t c (@and_left (Eval (prog (fst I A e) (snd I A e)) s t c) (next (fst I A e) (view (fst I A e) s) (snd I A e) (view (fst I A e) t) c) p))))))))
+
+# Observer match: none => view t = view s, some b => enabled and next.
+def cc_obs : forall (V B : Type) (oenabled : V -> B -> Prop) (onext : V -> B -> V -> Cost -> Prop) (oview : MSt -> V), Option B -> MSt -> MSt -> Cost -> Prop :=
+  fun (V B : Type) (oenabled : V -> B -> Prop) (onext : V -> B -> V -> Cost -> Prop) (oview : MSt -> V) (o : Option B) (s t : MSt) (c : Cost) =>
+    optionRec B (fun (o : Option B) => Prop) (Eq V (oview t) (oview s)) (fun (b : B) => And (oenabled (oview s) b) (onext (oview s) b (oview t) c)) o
+
+theorem cc_obs_safe (V B : Type) (oenabled : V -> B -> Prop) (onext : V -> B -> V -> Cost -> Prop) (osafe : V -> Prop) (oview : MSt -> V)
+    (opreserve : SpecPreserve V B oenabled onext osafe) (s t : MSt) (c : Cost) :
+    forall (o : Option B), (cc_obs V B oenabled onext oview o s t c) -> osafe (oview s) -> osafe (oview t) :=
+  optionInd B (fun (o : Option B) => (cc_obs V B oenabled onext oview o s t c) -> osafe (oview s) -> osafe (oview t))
+    (fun (h : Eq V (oview t) (oview s)) (i : osafe (oview s)) => @eq_subst V (oview s) (oview t) osafe (@eq_symm V (oview t) (oview s) h) i)
+    (fun (b : B) (h : And (oenabled (oview s) b) (onext (oview s) b (oview t) c)) (i : osafe (oview s)) =>
+      opreserve (oview s) b (oview t) c i (@and_left (oenabled (oview s) b) (onext (oview s) b (oview t) c) h) (@and_right (oenabled (oview s) b) (onext (oview s) b (oview t) c) h))
+
+theorem cc_observer_trace (I S A : Type) (init : I -> S -> Prop) (enabled : I -> S -> A -> Prop) (next : I -> S -> A -> S -> Cost -> Prop) (safe : I -> S -> Prop) (view : I -> MSt -> S) (rely : I -> S -> S -> Prop) (prog : I -> A -> Stmt) (initial : forall (i : I), SpecInitial S (init i) (safe i)) (preserve : forall (i : I), SpecPreserve S A (enabled i) (next i) (safe i)) (impl : forall (i : I), Certified S A (enabled i) (next i) (safe i) (view i) (prog i)) (stable : forall (i : I) (s t : S), safe i s -> rely i s t -> safe i t) (V B : Type) (oinit : V -> Prop) (oenabled : V -> B -> Prop) (onext : V -> B -> V -> Cost -> Prop) (osafe : V -> Prop) (oview : MSt -> V) (olabel : Prod I A -> Option B)
+    (oinitial : SpecInitial V oinit osafe) (opreserve : SpecPreserve V B oenabled onext osafe)
+    (oinit_h : forall (s : MSt), cc_Init I S A init enabled next safe view rely prog s -> oinit (oview s))
+    (simulate : forall (s : MSt) (e : (Prod I A)) (t : MSt) (c : Cost), cc_Safe I S A init enabled next safe view rely prog s -> cc_Enabled I S A init enabled next safe view rely prog s e -> cc_next I S A init enabled next safe view rely prog s e t c -> (cc_obs V B oenabled onext oview (olabel e) s t c))
+    (dec : forall (i j : I), Or (Eq I i j) (Not (Eq I i j))) (compat : cc_Compatible I S A init enabled next safe view rely prog)
+    (x : Nat -> MSt) (event : Nat -> (Prod I A)) (cost : Nat -> Cost) (st0 : cc_Init I S A init enabled next safe view rely prog (x zero))
+    (en : forall (n : Nat), cc_Enabled I S A init enabled next safe view rely prog (x n) (event n))
+    (runs : forall (n : Nat), cc_Step I S A init enabled next safe view rely prog (x n) (event n) (x (succ n)) (cost n)) :
+    forall (n : Nat), And (cc_Safe I S A init enabled next safe view rely prog (x n)) (And (osafe (oview (x n))) (cc_obs V B oenabled onext oview (olabel (event n)) (x n) (x (succ n)) (cost n))) :=
+  fun (n : Nat) =>
+    @and_intro (cc_Safe I S A init enabled next safe view rely prog (x n)) (And (osafe (oview (x n))) (cc_obs V B oenabled onext oview (olabel (event n)) (x n) (x (succ n)) (cost n)))
+      (@and_left (cc_Safe I S A init enabled next safe view rely prog (x n)) (cc_next I S A init enabled next safe view rely prog (x n) (event n) (x (succ n)) (cost n)) ((implements_trace MSt (Prod I A) (cc_Init I S A init enabled next safe view rely prog) (cc_Enabled I S A init enabled next safe view rely prog) (cc_next I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) (cc_initial I S A init enabled next safe view rely prog initial preserve impl stable) (cc_preserve I S A init enabled next safe view rely prog initial preserve impl stable dec) (fun (s : MSt) => s) (cc_prog I S A init enabled next safe view rely prog) (cc_link I S A init enabled next safe view rely prog initial preserve impl stable compat) x event cost st0 en runs) n))
+      (@and_intro (osafe (oview (x n))) (cc_obs V B oenabled onext oview (olabel (event n)) (x n) (x (succ n)) (cost n))
+        (natInd (fun (m : Nat) => osafe (oview (x m))) (oinitial (oview (x zero)) (oinit_h (x zero) st0))
+          (fun (m : Nat) (ih : osafe (oview (x m))) => cc_obs_safe V B oenabled onext osafe oview opreserve (x m) (x (succ m)) (cost m) (olabel (event m)) (simulate (x m) (event m) (x (succ m)) (cost m) (@and_left (cc_Safe I S A init enabled next safe view rely prog (x m)) (cc_next I S A init enabled next safe view rely prog (x m) (event m) (x (succ m)) (cost m)) ((implements_trace MSt (Prod I A) (cc_Init I S A init enabled next safe view rely prog) (cc_Enabled I S A init enabled next safe view rely prog) (cc_next I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) (cc_initial I S A init enabled next safe view rely prog initial preserve impl stable) (cc_preserve I S A init enabled next safe view rely prog initial preserve impl stable dec) (fun (s : MSt) => s) (cc_prog I S A init enabled next safe view rely prog) (cc_link I S A init enabled next safe view rely prog initial preserve impl stable compat) x event cost st0 en runs) m)) (en m) (@and_right (cc_Safe I S A init enabled next safe view rely prog (x m)) (cc_next I S A init enabled next safe view rely prog (x m) (event m) (x (succ m)) (cost m)) ((implements_trace MSt (Prod I A) (cc_Init I S A init enabled next safe view rely prog) (cc_Enabled I S A init enabled next safe view rely prog) (cc_next I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) (cc_initial I S A init enabled next safe view rely prog initial preserve impl stable) (cc_preserve I S A init enabled next safe view rely prog initial preserve impl stable dec) (fun (s : MSt) => s) (cc_prog I S A init enabled next safe view rely prog) (cc_link I S A init enabled next safe view rely prog initial preserve impl stable compat) x event cost st0 en runs) m))) ih) n)
+        (simulate (x n) (event n) (x (succ n)) (cost n) (@and_left (cc_Safe I S A init enabled next safe view rely prog (x n)) (cc_next I S A init enabled next safe view rely prog (x n) (event n) (x (succ n)) (cost n)) ((implements_trace MSt (Prod I A) (cc_Init I S A init enabled next safe view rely prog) (cc_Enabled I S A init enabled next safe view rely prog) (cc_next I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) (cc_initial I S A init enabled next safe view rely prog initial preserve impl stable) (cc_preserve I S A init enabled next safe view rely prog initial preserve impl stable dec) (fun (s : MSt) => s) (cc_prog I S A init enabled next safe view rely prog) (cc_link I S A init enabled next safe view rely prog initial preserve impl stable compat) x event cost st0 en runs) n)) (en n) (@and_right (cc_Safe I S A init enabled next safe view rely prog (x n)) (cc_next I S A init enabled next safe view rely prog (x n) (event n) (x (succ n)) (cost n)) ((implements_trace MSt (Prod I A) (cc_Init I S A init enabled next safe view rely prog) (cc_Enabled I S A init enabled next safe view rely prog) (cc_next I S A init enabled next safe view rely prog) (cc_Safe I S A init enabled next safe view rely prog) (cc_initial I S A init enabled next safe view rely prog initial preserve impl stable) (cc_preserve I S A init enabled next safe view rely prog initial preserve impl stable dec) (fun (s : MSt) => s) (cc_prog I S A init enabled next safe view rely prog) (cc_link I S A init enabled next safe view rely prog initial preserve impl stable compat) x event cost st0 en runs) n))))
+
+theorem cc_hit0 (clock : Nat -> Nat) (n k : Nat) (lo : Le (clock n) k) (hk : Le k (clock n)) : Ex Nat (fun (j : Nat) => And (Le n j) (Eq Nat (clock j) k)) :=
+  ex_intro (fun (j : Nat) => And (Le n j) (Eq Nat (clock j) k)) n (@and_intro (Le n n) (Eq Nat (clock n) k) (le_refl n) (le_antisymm (clock n) k lo hk))
+theorem cc_hit_le (n d : Nat) : Le n (succ (add n d)) := le_trans n (add n d) (succ (add n d)) (le_add_r n d) (le_step (add n d) (add n d) (le_refl (add n d)))
+theorem cc_lt_le (c k : Nat) (hlt : Lt c k) : Le c k := le_trans c (succ c) k (le_step c c (le_refl c)) hlt
+theorem cc_hit_step (clock : Nat -> Nat) (hunit : forall (n : Nat), Or (Eq Nat (clock (succ n)) (clock n)) (Eq Nat (clock (succ n)) (succ (clock n)))) (n d k : Nat) (hlt : Lt (clock (add n d)) k) : Le (clock (succ (add n d))) k :=
+              hunit (add n d) (Le (clock (succ (add n d))) k)
+                (fun (q : Eq Nat (clock (succ (add n d))) (clock (add n d))) => @eq_subst Nat (clock (add n d)) (clock (succ (add n d))) (fun (z : Nat) => Le z k) (@eq_symm Nat (clock (succ (add n d))) (clock (add n d)) q)
+                  (le_trans (clock (add n d)) (succ (clock (add n d))) k (le_step (clock (add n d)) (clock (add n d)) (le_refl (clock (add n d)))) hlt))
+                (fun (q : Eq Nat (clock (succ (add n d))) (succ (clock (add n d)))) => @eq_subst Nat (succ (clock (add n d))) (clock (succ (add n d))) (fun (z : Nat) => Le z k) (@eq_symm Nat (clock (succ (add n d))) (succ (clock (add n d))) q) hlt)
+theorem cc_hit (clock : Nat -> Nat) (hunit : forall (n : Nat), Or (Eq Nat (clock (succ n)) (clock n)) (Eq Nat (clock (succ n)) (succ (clock n)))) (n k : Nat) (lo : Le (clock n) k) :
+    forall (d : Nat), Le k (clock (add n d)) -> Ex Nat (fun (j : Nat) => And (Le n j) (Eq Nat (clock j) k)) :=
+  natInd (fun (d : Nat) => Le k (clock (add n d)) -> Ex Nat (fun (j : Nat) => And (Le n j) (Eq Nat (clock j) k)))
+    (cc_hit0 clock n k lo)
+    (fun (d : Nat) (ih : Le k (clock (add n d)) -> Ex Nat (fun (j : Nat) => And (Le n j) (Eq Nat (clock j) k))) (hk : Le k (clock (succ (add n d)))) =>
+      lt_or_le (clock (add n d)) k (Ex Nat (fun (j : Nat) => And (Le n j) (Eq Nat (clock j) k)))
+        (fun (hlt : Lt (clock (add n d)) k) => ex_intro (fun (j : Nat) => And (Le n j) (Eq Nat (clock j) k)) (succ (add n d))
+          (@and_intro (Le n (succ (add n d))) (Eq Nat (clock (succ (add n d))) k) (cc_hit_le n d) (le_antisymm (clock (succ (add n d))) k (cc_hit_step clock hunit n d k hlt) hk)))
+        ih)
+
+theorem leadsTo_stutter (V : Type) (y : Nat -> V) (pre post : V -> Prop) (h : leadsTo V y pre post) (clock : Nat -> Nat) (hunit : forall (n : Nat), Or (Eq Nat (clock (succ n)) (clock n)) (Eq Nat (clock (succ n)) (succ (clock n))))
+    (live : forall (n k : Nat), Ex Nat (fun (m : Nat) => And (Le n m) (Le k (clock m)))) :
+    leadsTo V (fun (i : Nat) => y (clock i)) pre post :=
+  fun (n : Nat) (hn : pre (y (clock n))) (R : Prop) (fin : forall (j : Nat), And (NatLe n j) (post (y (clock j))) -> R) =>
+    h (clock n) hn R (fun (k : Nat) (pk : And (NatLe (clock n) k) (post (y k))) =>
+      live n k R (fun (m : Nat) (pm : And (Le n m) (Le k (clock m))) =>
+        cc_hit clock hunit n k (@and_left (NatLe (clock n) k) (post (y k)) pk) (natSub m n)
+          (@eq_subst Nat m (add n (natSub m n)) (fun (z : Nat) => Le k (clock z))
+            (@eq_symm Nat (add n (natSub m n)) m (@eq_trans Nat (add n (natSub m n)) (add (natSub m n) n) m (add_comm n (natSub m n)) (sub_add_le n m (@and_left (Le n m) (Le k (clock m)) pm))))
+            (@and_right (Le n m) (Le k (clock m)) pm))
+          R (fun (j : Nat) (pj : And (Le n j) (Eq Nat (clock j) k)) =>
+            fin j (@and_intro (NatLe n j) (post (y (clock j))) (@and_left (Le n j) (Eq Nat (clock j) k) pj)
+              (@eq_subst Nat k (clock j) (fun (z : Nat) => post (y z)) (@eq_symm Nat (clock j) k (@and_right (Le n j) (Eq Nat (clock j) k) pj)) (@and_right (NatLe (clock n) k) (post (y k)) pk))))))
+
+
+# Concrete instance: one skip component (I = Unit) composed and linked.
+theorem cc_skip_link :
+    Certified MSt (Prod Unit Nat) (cc_Enabled Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) => skipNext) (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) => s) (fun (i : Unit) (s t : MSt) => Truth) (fun (i : Unit) (a : Nat) => sskip))
+      (cc_next Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) => skipNext) (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) => s) (fun (i : Unit) (s t : MSt) => Truth) (fun (i : Unit) (a : Nat) => sskip))
+      (cc_Safe Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) => skipNext) (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) => s) (fun (i : Unit) (s t : MSt) => Truth) (fun (i : Unit) (a : Nat) => sskip))
+      (fun (s : MSt) => s)
+      (cc_prog Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) => skipNext) (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) => s) (fun (i : Unit) (s t : MSt) => Truth) (fun (i : Unit) (a : Nat) => sskip)) :=
+  cc_link Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) => skipNext) (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) => s) (fun (i : Unit) (s t : MSt) => Truth) (fun (i : Unit) (a : Nat) => sskip)
+    (fun (i : Unit) (s : MSt) (h : Truth) => h)
+    (fun (i : Unit) (s : MSt) (a : Nat) (t : MSt) (c : Cost) (h : Truth) (e : Truth) (n : skipNext s a t c) => h)
+    (fun (i : Unit) => skip_implements)
+    (fun (i : Unit) (s t : MSt) (h : Truth) (r : Truth) => h)
+    (fun (s : MSt) (e : Prod Unit Nat) (t : MSt) (c : Cost) (hs : forall (i : Unit), Truth) (he : Truth) (r : Run Nat (fun (a : Nat) => sskip) s (snd Unit Nat e) t c) (j : Unit) (q : Not (Eq Unit j (fst Unit Nat e))) => truth)
