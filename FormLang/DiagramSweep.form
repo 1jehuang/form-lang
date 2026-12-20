@@ -203,3 +203,90 @@ theorem d_reorder_ranked (g : DGraph) (rs ps : DRows) (hr : DRanked g rs) (ho : 
     dspPartition rs ps ho r (DRanked g ps) (fun (t : drkRows ps) (s : drkSameSum (drkFlat rs) ps) =>
       @and_intro (drkRows ps) (counts ps) t (fun (i : Nat) =>
         @eq_trans Nat (drkCount i ps) (drkCount i rs) (drkCell i n) (s (delta i)) (c i))))
+
+# Rank counts bound every row independently. Only this per-row condition
+# is needed for the sweep, so changing the traversal direction is harmless.
+def dspRows : DRows -> Prop := lrec dorRow (fun (rs : DRows) => Prop) Truth
+  (fun (row : dorRow) (rs : DRows) (rest : Prop) => And (dspThin row) rest)
+
+theorem dspFlatRows : forall (rs : DRows), dspThin (drkFlat rs) -> dspRows rs :=
+  let goal := fun (rs : DRows) => dspThin (drkFlat rs) -> dspRows rs;
+  lind dorRow goal (fun (t : dspThin dEmpty) => truth)
+    (fun (row : dorRow) (rs : DRows) (ih : goal rs) (h : dspThin (dCat row (drkFlat rs))) =>
+      let a := fun (i : Nat) => drkCount i rs;
+      let b := fun (i : Nat) => drkSum (delta i) row;
+      have both : forall (i : Nat), Le (add (a i) (b i)) one := fun (i : Nat) =>
+        drkSum_append (delta i) (drkFlat rs) row (fun (n : Nat) => Le n one) (h i);
+      @and_intro (dspThin row) (dspRows rs)
+        (fun (i : Nat) => le_trans (b i) (add (a i) (b i)) one (le_add_l (a i) (b i)) (both i))
+        (ih (fun (i : Nat) => le_trans (a i) (add (a i) (b i)) one (le_add_r (a i) (b i)) (both i))))
+
+theorem dspRankRows (g : DGraph) (rs : DRows) (h : DRanked g rs) : dspRows rs :=
+  let n := length DNode (dNodes g);
+  h (dspRows rs) (fun (r : drkRows rs) (counts : forall (i : Nat), Eq Nat (drkCount i rs) (drkCell i n)) =>
+    dspFlatRows rs (fun (i : Nat) =>
+      @eq_symm Nat (drkCount i rs) (drkCell i n) (counts i) (fun (k : Nat) => Le k one)
+        (bitInd (fun (b : Bit) => Le (pick Nat b one zero) one) (le_refl one) (le_zero one) (leb (succ i) n))))
+
+# Generalize dSweep's initial dEmpty to an arbitrary previous row. The
+# recursive call receives the real sorted row, not the pre-sweep one.
+theorem dspSweep (g : DGraph) (back : Bit) : forall (rs : DRows), dspRows rs -> DReorder rs (dSweep g back rs) :=
+  let walk := lrec dorRow (fun (rs : DRows) => dorRow -> DRows)
+    (fun (prev : dorRow) => nilL dorRow)
+    (fun (row : dorRow) (rs : DRows) (next : dorRow -> DRows) (prev : dorRow) =>
+      let sorted := dContact g back prev row;
+      consL dorRow sorted (next sorted));
+  let goal := fun (rs : DRows) => dspRows rs -> forall (prev : dorRow), DReorder rs (walk rs prev);
+  have run : forall (rs : DRows), goal rs := lind dorRow goal
+    (fun (t : Truth) (prev : dorRow) => eq_refl (nilL dorRow))
+    (fun (row : dorRow) (rs : DRows) (ih : goal rs) (h : dspRows (consL dorRow row rs)) (prev : dorRow) =>
+      let sorted := dContact g back prev row;
+      @and_intro (dorPerm row sorted) (DReorder rs (walk rs sorted))
+        (dspContact g back prev row (@and_left (dspThin row) (dspRows rs) h))
+        (ih (@and_right (dspThin row) (dspRows rs) h) sorted));
+  fun (rs : DRows) (h : dspRows rs) => run rs h dEmpty
+
+# Sink order reverses the layer sequence before and after the sweep.
+# Work directly with reverse's accumulator so the paired row permutations
+# survive the two reversals without an index or length side condition.
+def dspRev : DRows -> DRows -> DRows := foldl dorRow DRows (revOnto dorRow)
+
+theorem dspRevRows : forall (rs : DRows), dspRows rs -> forall (a : DRows), dspRows a -> dspRows (dspRev a rs) :=
+  let goal := fun (rs : DRows) => dspRows rs -> forall (a : DRows), dspRows a -> dspRows (dspRev a rs);
+  lind dorRow goal
+    (fun (t : Truth) (a : DRows) (p : dspRows a) => p)
+    (fun (x : dorRow) (xs : DRows) (ih : goal xs) (h : dspRows (consL dorRow x xs)) (a : DRows) (p : dspRows a) =>
+      ih (@and_right (dspThin x) (dspRows xs) h) (consL dorRow x a)
+        (@and_intro (dspThin x) (dspRows a) (@and_left (dspThin x) (dspRows xs) h) p))
+
+theorem dspRevOrder : forall (rs ps : DRows), DReorder rs ps ->
+    forall (a b : DRows), DReorder a b -> DReorder (dspRev a rs) (dspRev b ps) :=
+  let both := fun (rs ps : DRows) => forall (a b : DRows), DReorder a b -> DReorder (dspRev a rs) (dspRev b ps);
+  let goal := fun (rs : DRows) => forall (ps : DRows), DReorder rs ps -> both rs ps;
+  lind dorRow goal
+    (fun (ps : DRows) (e : Eq DRows (nilL dorRow) ps) => e (both (nilL dorRow))
+      (fun (a b : DRows) (p : DReorder a b) => p))
+    (fun (x : dorRow) (xs : DRows) (ih : goal xs) =>
+      dor_layer_cases x xs (both (consL dorRow x xs))
+        (fun (y : dorRow) (ys : DRows) (p : dorPerm x y) (q : DReorder xs ys) (a b : DRows) (r : DReorder a b) =>
+          ih ys q (consL dorRow x a) (consL dorRow y b) (@and_intro (dorPerm x y) (DReorder a b) p r)))
+
+theorem dspRevTwice : forall (rs a : DRows), Eq DRows (reverse dorRow (dspRev a rs)) (dspRev rs a) :=
+  let goal := fun (rs : DRows) => forall (a : DRows), Eq DRows (reverse dorRow (dspRev a rs)) (dspRev rs a);
+  lind dorRow goal (fun (a : DRows) => eq_refl (reverse dorRow a))
+    (fun (x : dorRow) (xs : DRows) (ih : goal xs) (a : DRows) => ih (consL dorRow x a))
+
+theorem dspSink (g : DGraph) (rs : DRows) (h : dspRows rs) : DReorder rs (dSinkOrder g rs) :=
+  let empty := nilL dorRow;
+  let rev := reverse dorRow rs;
+  let out := dSweep g yes rev;
+  have p : DReorder rev out := dspSweep g yes rev (dspRevRows rs h empty truth);
+  dspRevTwice rs empty (fun (ls : DRows) => DReorder ls (dSinkOrder g rs))
+    (dspRevOrder rev out p empty empty (d_reorder_refl empty))
+
+theorem d_sweep_orders (g : DGraph) :
+    And (DReorder (dLayers g) (dSourceOrder g (dLayers g))) (DReorder (dLayers g) (dSinkOrder g (dLayers g))) :=
+  let rs := dLayers g;
+  have h : dspRows rs := dspRankRows g rs (d_ranked g);
+  @and_intro (DReorder rs (dSourceOrder g rs)) (DReorder rs (dSinkOrder g rs))
+    (dspSweep g no rs h) (dspSink g rs h)
