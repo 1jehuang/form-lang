@@ -61,6 +61,16 @@ sed -i 's/(sbasic (st kc19 kj21))/(sbasic (st kj21 kc19))/g' "$mut/KJournal.form
 if ./form --check "$mut/KJournal.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kj_spec_replay failed type checking' "$mut/log"
 rm -rf -- "$mut"
+# Form: Lean KPartition (KPartition.form), two isolated receive partitions.
+./form --check FormLang/KPartition.form >/dev/null
+# Collapsing the layout (both lanes -> tenant tA) breaks kq_ingress.
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+grep -Fq '=> pick Nat i tB tA' "$mut/KPartition.form"
+sed -i 's/=> pick Nat i tB tA/=> pick Nat i tA tA/' "$mut/KPartition.form"
+if ./form --check "$mut/KPartition.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration kq_ingress failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # Legacy Lean cross-check, OPEN in Form: every relocatable (.o). All twelve
 # .bin images (proc_* here, the rest from scripts/kobj) must equal the
 # Form-evaluated ones byte for byte and are then replaced by them.
