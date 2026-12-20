@@ -1,0 +1,166 @@
+import DiagramSvg
+import DiagramReadSafe
+
+# Printable reader text falls in the identity domain of the XML scalar map.
+# The left hand side of DSvgText is the original label, not its sanitization.
+theorem d_svg_preserves (s : DText) (h : DReadText s) : DSvgText s (dsEscape s) :=
+  d_svg_text_faithful s (mpr (Holds (all Nat dsAllowed s)) (AllP Nat dsAllowed s)
+    (all_true Nat dsAllowed s) (fun (c : Nat) (m : Mem Nat c s) =>
+      let a := leb dn32 c;
+      let b := leb c dn126;
+      pick_t Bit (andB a b) yes (orB (beq c dn9) (orB (beq c dn10) (beq c dn13)))
+        (mpr (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b) (h c m))))
+
+def DSvgLabels (g : DGraph) : Prop :=
+  And (forall (v : DNode), Mem DNode v (dNodes g) -> DSvgText (dLabel v) (dsEscape (dLabel v)))
+      (forall (e : DEdge), Mem DEdge e (dEdges g) -> DSvgText (dCaption e) (dsEscape (dCaption e)))
+
+theorem d_svg_labels (g : DGraph) (h : DReadSafe g) : DSvgLabels g :=
+  let count := length DNode (dNodes g);
+  let P := forall (v : DNode), Mem DNode v (dNodes g) -> DReadNode v;
+  let Q := forall (e : DEdge), Mem DEdge e (dEdges g) -> DReadEdge count e;
+  have rows : And P Q := @and_right (Le one count) (And P Q) h;
+  @and_intro
+    (forall (v : DNode), Mem DNode v (dNodes g) -> DSvgText (dLabel v) (dsEscape (dLabel v)))
+    (forall (e : DEdge), Mem DEdge e (dEdges g) -> DSvgText (dCaption e) (dsEscape (dCaption e)))
+    (fun (v : DNode) (m : Mem DNode v (dNodes g)) =>
+      let s := dLabel v;
+      d_svg_preserves s (@and_right (Le one (dLen s)) (DReadText s)
+        (@and_right (DReadName (dId v)) (DReadName s) (@and_left P Q rows v m))))
+    (fun (e : DEdge) (m : Mem DEdge e (dEdges g)) =>
+      let s := dCaption e;
+      let target := Le (succ (dTarget e)) count;
+      d_svg_preserves s (@and_right target (DReadText s)
+        (@and_right (Le (succ (dSource e)) count) (And target (DReadText s)) (@and_right P Q rows e m))))
+
+# This bound holds even without the reader precondition: escaping replaces
+# out-of-domain scalars, and the serializer only inserts ASCII bytes.
+def DOctets (bytes : DText) : Prop := forall (c : Nat), Mem Nat c bytes -> Le c dn126
+
+theorem db_nil : DOctets dEmpty := fun (c : Nat) (m : Mem Nat c dEmpty) => m (Le c dn126)
+theorem db_put {s : DText} (x : Nat) (h : Le x dn126) (t : DOctets s) : DOctets (dPut x s) :=
+  fun (c : Nat) (m : Mem Nat c (dPut x s)) => m (Le c dn126)
+    (fun (e : Eq Nat c x) => le_trans c x dn126 (le_of_eq c x e) h) (t c)
+theorem db_cat {s t : DText} (a : DOctets s) (b : DOctets t) : DOctets (dCat s t) :=
+  fun (c : Nat) (m : Mem Nat c (dCat s t)) =>
+    mp (Mem Nat c (dCat s t)) (Or (Mem Nat c s) (Mem Nat c t)) (mem_append Nat c t s) m
+      (Le c dn126) (a c) (b c)
+
+# The little-endian counter spells each digit as 48+d, with d at most 9.
+theorem db_digits : forall (s : DText), DSvgDigits s -> DOctets (dsSpelling s) :=
+  lind Nat (fun (s : DText) => DSvgDigits s -> DOctets (dsSpelling s)) (fun (h : Truth) => db_nil)
+    (fun (d : Nat) (s : DText) (ih : DSvgDigits s -> DOctets (dsSpelling s)) (h : DSvgDigits (dPut d s)) =>
+      h (DOctets (dsSpelling (dPut d s)))
+        (fun (b : Le d dn9) (r : And (Lt zero (dsValue (dPut d s))) (DSvgDigits s)) =>
+          db_cat (ih (and_right r))
+            (db_put (add dn48 d) (le_trans (add dn48 d) dn57 dn126 (add_le_add_l d dn9 dn48 b) holds_yes) db_nil)))
+theorem db_number (n : Nat) : DOctets (dsNumeral n) :=
+  let s := dsCount n;
+  bitInd (fun (b : Bit) => DOctets (pick DText b (dPut dn48 dEmpty) (dsSpelling s)))
+    (db_put dn48 holds_yes db_nil) (db_digits s (@and_left (DSvgDigits s) (Eq Nat (dsValue s) n) (ds_count n)))
+    (dNull Nat s)
+
+theorem db_vertex (p : DPoint) : DOctets (dsVertex dsNumeral p) :=
+  db_cat (db_number (dX p)) (db_put dn44 holds_yes (db_number (dY p)))
+theorem db_more : forall (ps : List DPoint), DOctets (dsMore dsNumeral ps) :=
+  lind DPoint (fun (ps : List DPoint) => DOctets (dsMore dsNumeral ps)) db_nil
+    (fun (p : DPoint) (ps : List DPoint) (ih : DOctets (dsMore dsNumeral ps)) =>
+      db_cat (db_put dn32 holds_yes (db_vertex p)) ih)
+theorem db_points : forall (ps : List DPoint), DOctets (dsPolyline dsNumeral ps) :=
+  lind DPoint (fun (ps : List DPoint) => DOctets (dsPolyline dsNumeral ps)) db_nil
+    (fun (p : DPoint) (ps : List DPoint) (ih : DOctets (dsPolyline dsNumeral ps)) =>
+      db_cat (db_vertex p) (db_more ps))
+
+# Specialize the comparison to the common limit before folding over a
+# literal. The recursion on the bound is shared by all closed terminals.
+def dbLimit : Nat -> Nat -> Bit :=
+  natRec (fun (n : Nat) => Nat -> Bit) isZero
+    (fun (n : Nat) (f : Nat -> Bit) => natRec (fun (c : Nat) => Bit) yes (fun (k : Nat) (t : Bit) => f k))
+theorem db_limit : forall (n c : Nat), Holds (dbLimit n c) -> Le c n :=
+  natInd (fun (n : Nat) => forall (c : Nat), Holds (dbLimit n c) -> Le c n)
+    (fun (c : Nat) => nat_cases c (fun (k : Nat) => Holds (isZero k) -> Le k zero)
+      (fun (h : Holds yes) => h) (fun (k : Nat) (h : Holds no) => h))
+    (fun (n : Nat) (ih : forall (c : Nat), Holds (dbLimit n c) -> Le c n) (c : Nat) =>
+      nat_cases c (fun (k : Nat) => Holds (dbLimit (succ n) k) -> Le k (succ n))
+        (fun (h : Holds yes) => h) (fun (k : Nat) => ih k))
+def dbBound : Nat -> Bit := dbLimit dn126
+theorem db_fixed (s : DText) (h : Holds (all Nat dbBound s)) : DOctets s :=
+  fun (c : Nat) (m : Mem Nat c s) => db_limit dn126 c
+    (mp (Holds (all Nat dbBound s)) (AllP Nat dbBound s) (all_true Nat dbBound s) h c m)
+
+# The XML grammar emits an allowed scalar or one of eight fixed references.
+theorem db_match (c k : Nat) (h : Le k dn126) (e : Holds (beq c k)) : Le c dn126 :=
+  le_trans c k dn126 (le_of_eq c k (beq_sound c k e)) h
+theorem db_allowed (c : Nat) (h : Holds (dsAllowed c)) : Le c dn126 :=
+  let q := Le c dn126;
+  let line := orB (beq c dn10) (beq c dn13);
+  let control := orB (beq c dn9) line;
+  or_split (andB (leb dn32 c) (leb c dn126)) control h q (land_r (leb dn32 c) (leb c dn126))
+    (fun (u : Holds control) => or_split (beq c dn9) line u q (db_match c dn9 holds_yes)
+      (fun (v : Holds line) => or_split (beq c dn10) (beq c dn13) v q
+        (db_match c dn10 holds_yes) (db_match c dn13 holds_yes)))
+theorem db_token (c : Nat) (s : DText) (h : DSvgToken c s) : DOctets s :=
+  h (fun (x : Nat) (t : DText) => DOctets t)
+    (fun (x : Nat) (ok : Holds (dsAllowed x)) (plain : Same (dsSpecial x) no) =>
+      db_put x (db_allowed x ok) db_nil)
+    (db_fixed dsLt holds_yes) (db_fixed dsGt holds_yes) (db_fixed dsAmp holds_yes) (db_fixed dsQuot holds_yes)
+    (db_fixed dsApos holds_yes) (db_fixed dsTab holds_yes) (db_fixed dsLf holds_yes) (db_fixed dsCr holds_yes)
+theorem db_text (s : DText) : DOctets (dsEscape s) :=
+  ds_escaped s (fun (u v : DText) => DOctets v) db_nil
+    (fun (c : Nat) (a u v : DText) (h : DSvgToken c a) (ih : DOctets v) => db_cat (db_token c a h) ih)
+
+# Check only the closed terminals of a phrase. Coordinates and text are
+# holes here, not example values substituted for variable data.
+def dbLiterals : DSvgDoc -> Bit :=
+  dsDocRec (fun (d : DSvgDoc) => Bit) (all Nat dbBound) (fun (n : Nat) => yes)
+    (fun (s : DText) => yes) (fun (ps : List DPoint) => yes)
+    (fun (u v : DSvgDoc) (x y : Bit) => andB x y)
+
+theorem db_header (p : DPlan) : Holds (dbLiterals (dsHeader p)) := holds_yes
+theorem db_join (a b : DSvgDoc) (h : Holds (dbLiterals a)) (k : Holds (dbLiterals b)) :
+    Holds (dbLiterals (dsJoin a b)) :=
+  @eq_trans Bit (dbLiterals (dsJoin a b)) (dbLiterals b) yes (pick_t Bit (dbLiterals a) (dbLiterals b) no h) k
+theorem db_edge (i : Nat) (e : DEdge) (w : DWire) : Holds (dbLiterals (dsEdge i e w)) :=
+  db_join (dsStroke (dStyleOf e)) dsLineClose
+    (dStyleInd (fun (z : DStyle) => Holds (dbLiterals (dsStroke z)))
+      holds_yes holds_yes holds_yes holds_yes holds_yes (dStyleOf e)) holds_yes
+theorem db_node (i : Nat) (v : DNode) (b : DRect) : Holds (dbLiterals (dsNode i v b)) :=
+  db_join (dsShape b (dShapeOf v)) (dsText b (dLabel v))
+    (dShapeInd (fun (z : DShape) => Holds (dbLiterals (dsShape b z)))
+      holds_yes holds_yes holds_yes holds_yes holds_yes (dShapeOf v)) holds_yes
+theorem db_caption (i : Nat) (e : DEdge) (w : DWire) : Holds (dbLiterals (dsCaption i e w)) :=
+  dEdgeInd (fun (a : DEdge) => Holds (dbLiterals (dsCaption i a w)))
+    (fun (x y : Nat) (t : DText) (s : DStyle) =>
+      let P := fun (u : DText) => Holds (dbLiterals (dsCaption i (dEdge x y u s) w));
+      lind Nat P holds_yes (fun (c : Nat) (u : DText) (ih : P u) => holds_yes) t) e
+
+# The static check plus the three hole theorems covers every grammar tree.
+theorem db_phrase : forall (d : DSvgDoc),
+    Holds (dbLiterals d) -> DOctets (dsPhrase dsNumeral dsEscape d) :=
+  let P := fun (d : DSvgDoc) => Holds (dbLiterals d) -> DOctets (dsPhrase dsNumeral dsEscape d);
+  dsDocInd P db_fixed (fun (n : Nat) (h : Holds yes) => db_number n)
+    (fun (s : DText) (h : Holds yes) => db_text s)
+    (fun (ps : List DPoint) (h : Holds yes) => db_points ps)
+    (fun (u v : DSvgDoc) (a : P u) (b : P v) (h : Holds (dbLiterals (dsJoin u v))) =>
+      @db_cat (dsPhrase dsNumeral dsEscape u) (dsPhrase dsNumeral dsEscape v)
+        (a (land_l (dbLiterals u) (dbLiterals v) h)) (b (land_r (dbLiterals u) (dbLiterals v) h)))
+
+theorem db_layer (A : Type) (f : Nat -> A -> DSvgDoc)
+    (ok : forall (i : Nat) (x : A), Holds (dbLiterals (f i x))) :
+    forall (xs : List A) (i : Nat), DOctets (dsLayer dsNumeral dsEscape (dsItems A f xs i)) :=
+  let P := fun (xs : List A) => forall (i : Nat), DOctets (dsLayer dsNumeral dsEscape (dsItems A f xs i));
+  lind A P (fun (i : Nat) => db_nil)
+    (fun (x : A) (xs : List A) (ih : P xs) (i : Nat) =>
+      @db_cat (dsPhrase dsNumeral dsEscape (f i x)) (dsLayer dsNumeral dsEscape (dsItems A f xs (succ i)))
+        (db_phrase (f i x) (ok i x)) (ih (succ i)))
+
+theorem d_svg_octets (g : DGraph) (p : DPlan) : DOctets (dSvg g p) :=
+  @eq_symm DText (dSvg g p) (dsDocument g p dsNumeral dsEscape) (d_svg_bytes g p) DOctets
+    (db_cat (db_phrase (dsHeader p) (db_header p))
+      (db_cat (db_layer DEdge (fun (i : Nat) (e : DEdge) => dsEdge i e (dWireAt p i))
+          (fun (i : Nat) (e : DEdge) => db_edge i e (dWireAt p i)) (dEdges g) zero)
+        (db_cat (db_layer DEdge (fun (i : Nat) (e : DEdge) => dsCaption i e (dWireAt p i))
+            (fun (i : Nat) (e : DEdge) => db_caption i e (dWireAt p i)) (dEdges g) zero)
+          (db_cat (db_layer DNode (fun (i : Nat) (v : DNode) => dsNode i v (dBoxAt p i))
+              (fun (i : Nat) (v : DNode) => db_node i v (dBoxAt p i)) (dNodes g) zero)
+            (db_phrase dsCloseSvg holds_yes)))))
