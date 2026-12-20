@@ -130,13 +130,13 @@ def main():
     if len(image) not in ENVELOPES:
         sys.exit('FAIL: wrong paired ELF size')
     check_pinned(image)
-    check_receipt(image)
     pinned = bytearray(image)
     for root in (0x4000, 0xe000):
         # 259 input words after the four (KpPinned) table pages.
         pinned[root + 16384:root + 16384 + 2072] = bytes(2072)
     if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
+    check_receipt(image)
     if args.predict:
         # Legacy cross-check for the remaining image checks (PairedImage, Placement, Shim/Exit, probes).
         rest = subprocess.run([ROOT / '.lake/build/bin/formcheck'], cwd=ROOT, input=image, capture_output=True)

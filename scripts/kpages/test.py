@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
-LEAN = 'Lean rejected page tables or job CR3'
+LEAN = 'page tables differ from KpPinned'
 PIN = 'unrecognized ELF envelope'
 NX = 1 << 63
 
