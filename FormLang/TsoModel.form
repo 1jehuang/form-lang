@@ -1,4 +1,5 @@
 import Native
+import TsoBase
 
 # x86-TSO model for Sys threads over native Nat (port of FormLang/Sys/Tso.lean,
 # data and executable part). One shared memory, one FIFO store buffer per CPU.
@@ -6,32 +7,9 @@ import Native
 # families because the kernel has no parameterized inductives.
 
 # Logic.
-def And : Prop -> Prop -> Prop := fun (P Q : Prop) => forall (R : Prop), (P -> Q -> R) -> R
-def Or : Prop -> Prop -> Prop := fun (P Q : Prop) => forall (R : Prop), (P -> R) -> (Q -> R) -> R
-def Not : Prop -> Prop := fun (P : Prop) => P -> Falsity
-def Ex : forall (A : Type), (A -> Prop) -> Prop := fun (A : Type) (P : A -> Prop) => forall (R : Prop), (forall (x : A), P x -> R) -> R
-def Eq : forall (A : Type), A -> A -> Prop := fun (A : Type) (x y : A) => forall (P : A -> Prop), P x -> P y
-theorem and_intro {P Q : Prop} (p : P) (q : Q) : And P Q := fun (R : Prop) (k : P -> Q -> R) => k p q
-theorem and_left {P Q : Prop} (h : And P Q) : P := h P (fun (p : P) (q : Q) => p)
-theorem and_right {P Q : Prop} (h : And P Q) : Q := h Q (fun (p : P) (q : Q) => q)
-theorem or_inl {P Q : Prop} (p : P) : Or P Q := fun (R : Prop) (l : P -> R) (r : Q -> R) => l p
-theorem or_inr {P Q : Prop} (q : Q) : Or P Q := fun (R : Prop) (l : P -> R) (r : Q -> R) => r q
-theorem ex_intro {A : Type} (P : A -> Prop) (x : A) (p : P x) : Ex A P := fun (R : Prop) (k : forall (y : A), P y -> R) => k x p
-theorem eq_refl {A : Type} (x : A) : Eq A x x := fun (P : A -> Prop) (h : P x) => h
-theorem eq_symm {A : Type} {x y : A} (h : Eq A x y) : Eq A y x := h (fun (z : A) => Eq A z x) (eq_refl x)
-theorem eq_trans {A : Type} {x y z : A} (h : Eq A x y) (k : Eq A y z) : Eq A x z := k (Eq A x) h
-theorem eq_congr {A B : Type} {x y : A} (f : A -> B) (h : Eq A x y) : Eq B (f x) (f y) := h (fun (z : A) => Eq B (f x) (f z)) (eq_refl (f x))
-theorem eq_subst {A : Type} {x y : A} (P : A -> Prop) (h : Eq A x y) (p : P x) : P y := h P p
 
 # Bit helpers.
-def notB : Bit -> Bit := fun (b : Bit) => pick Bit b no yes
-def orB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a yes b
 def implB : Bit -> Bit -> Bit := fun (a b : Bit) => pick Bit a b yes
-theorem holds_yes : Holds yes := decide
-theorem and_split : forall (a b : Bit), Holds (andB a b) -> And (Holds a) (Holds b) :=
-  bitInd (fun (a : Bit) => forall (b : Bit), Holds (andB a b) -> And (Holds a) (Holds b))
-    (fun (b : Bit) (h : Holds b) => and_intro holds_yes h)
-    (fun (b : Bit) (h : Holds no) => holds_no h (And (Holds no) (Holds b)))
 theorem impl_use : forall (a b : Bit), Holds (implB a b) -> Holds a -> Holds b :=
   bitInd (fun (a : Bit) => forall (b : Bit), Holds (implB a b) -> Holds a -> Holds b)
     (fun (b : Bit) (h : Holds b) (u : Holds yes) => h)
@@ -44,57 +22,12 @@ theorem not_use : forall (a : Bit), Holds (notB a) -> Holds a -> Falsity :=
   bitInd (fun (a : Bit) => Holds (notB a) -> Holds a -> Falsity)
     (fun (h : Holds no) (u : Holds yes) => holds_no h)
     (fun (h : Holds yes) (u : Holds no) => holds_no u)
-theorem beq_refl : forall (n : Nat), Holds (beq n n) :=
-  natInd (fun (n : Nat) => Holds (beq n n)) decide (fun (n : Nat) (ih : Holds (beq n n)) => ih)
-theorem beq_complete (m n : Nat) (e : EqNat m n) : Holds (beq m n) := e (fun (x : Nat) => Holds (beq m x)) (beq_refl m)
 
 # Nat helpers.
-def pred : Nat -> Nat := natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => x)
-def natSub : Nat -> Nat -> Nat := fun (m n : Nat) => natRec (fun (x : Nat) => Nat) m (fun (x r : Nat) => pred r) n
-def leb : Nat -> Nat -> Bit := fun (m : Nat) => natRec (fun (x : Nat) => Nat -> Bit) (fun (n : Nat) => yes)
-  (fun (k : Nat) (r : Nat -> Bit) (n : Nat) => natRec (fun (x : Nat) => Bit) no (fun (j : Nat) (s : Bit) => r j) n) m
-def Lt : Nat -> Nat -> Prop := fun (m n : Nat) => Holds (leb (succ m) n)
-def Heap : Type := Nat -> Nat
-def four : Nat := succ three
-def five : Nat := succ four
-def six : Nat := succ five
-def seven : Nat := succ six
 
 # ISA basic instructions (FormLang/Isa.lean `SW`, `Basic`).
-def SW : Type := %type
-def b1 : SW := %ctor
-def b2 : SW := %ctor
-def b4 : SW := %ctor
-def swRec : forall (C : SW -> Type), C b1 -> C b2 -> C b4 -> forall (s : SW), C s := %rec
-def Basic : Type := %type
-def li : Nat -> Nat -> Basic := %ctor
-def iadd : Nat -> Nat -> Nat -> Basic := %ctor
-def isub : Nat -> Nat -> Nat -> Basic := %ctor
-def ld : Nat -> Nat -> Basic := %ctor
-def st : Nat -> Nat -> Basic := %ctor
-def fence : Basic := %ctor
-def ldw : SW -> Nat -> Nat -> Basic := %ctor
-def stw : SW -> Nat -> Nat -> Basic := %ctor
-def basicRec : forall (C : Basic -> Type),
-  (forall (rd n : Nat), C (li rd n)) -> (forall (rd a b : Nat), C (iadd rd a b)) ->
-  (forall (rd a b : Nat), C (isub rd a b)) -> (forall (rd ra : Nat), C (ld rd ra)) ->
-  (forall (ra rs : Nat), C (st ra rs)) -> C fence ->
-  (forall (k : SW) (rd ra : Nat), C (ldw k rd ra)) -> (forall (k : SW) (ra rs : Nat), C (stw k ra rs)) ->
-  forall (x : Basic), C x := %rec
-def basicInd : forall (C : Basic -> Prop),
-  (forall (rd n : Nat), C (li rd n)) -> (forall (rd a b : Nat), C (iadd rd a b)) ->
-  (forall (rd a b : Nat), C (isub rd a b)) -> (forall (rd ra : Nat), C (ld rd ra)) ->
-  (forall (ra rs : Nat), C (st ra rs)) -> C fence ->
-  (forall (k : SW) (rd ra : Nat), C (ldw k rd ra)) -> (forall (k : SW) (ra rs : Nat), C (stw k ra rs)) ->
-  forall (x : Basic), C x := %rec
 
 # Thread operations.
-def TOp : Type := %type
-def basic : Basic -> TOp := %ctor
-def xchg : Nat -> Nat -> Nat -> TOp := %ctor
-def cmpxchg : Nat -> Nat -> Nat -> Nat -> TOp := %ctor
-def xadd : Nat -> Nat -> Nat -> TOp := %ctor
-def mfence : TOp := %ctor
 def topRec : forall (C : TOp -> Type), (forall (b : Basic), C (basic b)) ->
   (forall (rd ra rs : Nat), C (xchg rd ra rs)) -> (forall (rd ra re rn : Nat), C (cmpxchg rd ra re rn)) ->
   (forall (rd ra rs : Nat), C (xadd rd ra rs)) -> C mfence -> forall (o : TOp), C o := %rec
@@ -103,64 +36,25 @@ def topInd : forall (C : TOp -> Prop), (forall (b : Basic), C (basic b)) ->
   (forall (rd ra rs : Nat), C (xadd rd ra rs)) -> C mfence -> forall (o : TOp), C o := %rec
 
 # Thread code (`List TOp`).
-def Ops : Type := %type
-def onil : Ops := %ctor
-def ocons : TOp -> Ops -> Ops := %ctor
-def opsRec : forall (C : Ops -> Type), C onil -> (forall (o : TOp) (t : Ops), C t -> C (ocons o t)) -> forall (l : Ops), C l := %rec
-def opsInd : forall (C : Ops -> Prop), C onil -> (forall (o : TOp) (t : Ops), C t -> C (ocons o t)) -> forall (l : Ops), C l := %rec
 def oappend : Ops -> Ops -> Ops := fun (l k : Ops) => opsRec (fun (x : Ops) => Ops) k (fun (o : TOp) (t r : Ops) => ocons o r) l
 
 # Store buffer (`List (Nat x Nat)`, oldest first).
-def Buf : Type := %type
-def bnil : Buf := %ctor
-def bcons : Nat -> Nat -> Buf -> Buf := %ctor
-def bufRec : forall (C : Buf -> Type), C bnil -> (forall (a v : Nat) (t : Buf), C t -> C (bcons a v t)) -> forall (l : Buf), C l := %rec
-def bufInd : forall (C : Buf -> Prop), C bnil -> (forall (a v : Nat) (t : Buf), C t -> C (bcons a v t)) -> forall (l : Buf), C l := %rec
 def bsnoc : Buf -> Nat -> Nat -> Buf := fun (l : Buf) (a v : Nat) => bufRec (fun (x : Buf) => Buf) (bcons a v bnil) (fun (x y : Nat) (t r : Buf) => bcons x y r) l
 def isNilB : Buf -> Bit := bufRec (fun (x : Buf) => Bit) yes (fun (a v : Nat) (t : Buf) (r : Bit) => no)
 
 # Option Nat.
-def ONat : Type := %type
-def onone : ONat := %ctor
-def osome : Nat -> ONat := %ctor
-def onatRec : forall (C : ONat -> Type), C onone -> (forall (n : Nat), C (osome n)) -> forall (o : ONat), C o := %rec
-def getD : ONat -> Nat -> Nat := fun (o : ONat) (d : Nat) => onatRec (fun (x : ONat) => Nat) d (fun (n : Nat) => n) o
 
 # A CPU: remaining code, registers, store buffer.
-def Th : Type := %type
-def mkTh : Ops -> Heap -> Buf -> Th := %ctor
-def thRec : forall (C : Th -> Type), (forall (p : Ops) (r : Heap) (b : Buf), C (mkTh p r b)) -> forall (t : Th), C t := %rec
-def thInd : forall (C : Th -> Prop), (forall (p : Ops) (r : Heap) (b : Buf), C (mkTh p r b)) -> forall (t : Th), C t := %rec
 def prog : Th -> Ops := thRec (fun (t : Th) => Ops) (fun (p : Ops) (r : Heap) (b : Buf) => p)
-def regs : Th -> Heap := thRec (fun (t : Th) => Heap) (fun (p : Ops) (r : Heap) (b : Buf) => r)
 def buf : Th -> Buf := thRec (fun (t : Th) => Buf) (fun (p : Ops) (r : Heap) (b : Buf) => b)
 
-def Ths : Type := %type
-def tnil : Ths := %ctor
-def tcons : Th -> Ths -> Ths := %ctor
-def thsRec : forall (C : Ths -> Type), C tnil -> (forall (h : Th) (t : Ths), C t -> C (tcons h t)) -> forall (l : Ths), C l := %rec
-def thsInd : forall (C : Ths -> Prop), C tnil -> (forall (h : Th) (t : Ths), C t -> C (tcons h t)) -> forall (l : Ths), C l := %rec
 def tlength : Ths -> Nat := thsRec (fun (l : Ths) => Nat) zero (fun (h : Th) (t : Ths) (r : Nat) => succ r)
-def thDefault : Th := mkTh onil (fun (k : Nat) => zero) bnil
 # `l.getD i default` and `l[i]` (the latter is only used under `i < length`).
-def nth : Ths -> Nat -> Th := thsRec (fun (l : Ths) => Nat -> Th) (fun (i : Nat) => thDefault)
-  (fun (h : Th) (t : Ths) (r : Nat -> Th) (i : Nat) => natRec (fun (x : Nat) => Th) h (fun (j : Nat) (s : Th) => r j) i)
 def tset : Ths -> Nat -> Th -> Ths := fun (l : Ths) => thsRec (fun (l : Ths) => Nat -> Th -> Ths) (fun (i : Nat) (x : Th) => tnil)
   (fun (h : Th) (t : Ths) (r : Nat -> Th -> Ths) (i : Nat) (x : Th) => natRec (fun (y : Nat) => Ths) (tcons x t) (fun (j : Nat) (s : Ths) => tcons h (r j x)) i) l
 
-def Cfg : Type := %type
-def mkCfg : Ths -> Heap -> Cfg := %ctor
-def cfgRec : forall (C : Cfg -> Type), (forall (t : Ths) (m : Heap), C (mkCfg t m)) -> forall (c : Cfg), C c := %rec
-def cfgInd : forall (C : Cfg -> Prop), (forall (t : Ths) (m : Heap), C (mkCfg t m)) -> forall (c : Cfg), C c := %rec
-def ths : Cfg -> Ths := cfgRec (fun (c : Cfg) => Ths) (fun (t : Ths) (m : Heap) => t)
-def mem : Cfg -> Heap := cfgRec (fun (c : Cfg) => Heap) (fun (t : Ths) (m : Heap) => m)
 
 # Option (regs, buf, mem).
-def Res : Type := %type
-def rnone : Res := %ctor
-def rsome : Heap -> Buf -> Heap -> Res := %ctor
-def resRec : forall (C : Res -> Type), C rnone -> (forall (r : Heap) (b : Buf) (m : Heap), C (rsome r b m)) -> forall (x : Res), C x := %rec
-def resInd : forall (C : Res -> Prop), C rnone -> (forall (r : Heap) (b : Buf) (m : Heap), C (rsome r b m)) -> forall (x : Res), C x := %rec
 
 # Load with store forwarding: newest own buffered store to `a`, else memory.
 def readB : Buf -> Heap -> Nat -> Nat := fun (b : Buf) (m : Heap) (a : Nat) =>
@@ -253,7 +147,6 @@ def Final : Cfg -> Prop := fun (c : Cfg) => Holds (finalB c)
 
 # Measure: 2 * |prog| + |buf| summed over CPUs (an upper bound on run length).
 def olen : Ops -> Nat := opsRec (fun (x : Ops) => Nat) zero (fun (o : TOp) (t : Ops) (r : Nat) => succ (succ r))
-def blen : Buf -> Nat := bufRec (fun (x : Buf) => Nat) zero (fun (a v : Nat) (t : Buf) (r : Nat) => succ r)
 def measure : Cfg -> Nat := fun (c : Cfg) => thsRec (fun (l : Ths) => Nat) zero
   (fun (h : Th) (t : Ths) (r : Nat) => add (add (olen (prog h)) (blen (buf h))) r) (ths c)
 
@@ -272,9 +165,7 @@ def chkEx : (Cfg -> Bit) -> Nat -> Cfg -> Bit := fun (P : Cfg -> Bit) (n : Nat) 
     (fun (k : Nat) (r : Cfg -> Bit) (c : Cfg) => orB (andB (finalB c) (P c)) (anyC r (succs c))) n
 
 # Register `k` of CPU `i`.
-def reg : Cfg -> Nat -> Nat -> Nat := fun (c : Cfg) (i k : Nat) => regs (nth (ths c) i) k
 # Litmus register file: 1 holds address x = 0, 2 holds y = 1, 3 holds 1.
-def r0 : Heap := fun (k : Nat) => pick Nat (beq k two) one (pick Nat (beq k three) one zero)
 def Progs : Type := %type
 def pnil : Progs := %ctor
 def pcons : Ops -> Progs -> Progs := %ctor
@@ -484,7 +375,6 @@ theorem mem_step (c d : Cfg) (u : MemC d (succs c)) : Step c d :=
                 (ex_intro (fun (m2 : Heap) => And (TStep (nth (ths c) i) (mem c) t m2) (Eq Cfg d (mkCfg (tset (ths c) i t) m2))) n
                   (@and_intro (TStep (nth (ths c) i) (mem c) t n) (Eq Cfg d (mkCfg (tset (ths c) i t) n))
                     (mem_tstep (mem c) t n (nth (ths c) i) (and_left z)) (and_right z))))))))
-def Iff : Prop -> Prop -> Prop := fun (P Q : Prop) => And (P -> Q) (Q -> P)
 theorem tstep_iff (t : Th) (m : Heap) (t2 : Th) (m2 : Heap) : Iff (TStep t m t2 m2) (MemTM t2 m2 (tsucc t m)) :=
   @and_intro (TStep t m t2 m2 -> MemTM t2 m2 (tsucc t m)) (MemTM t2 m2 (tsucc t m) -> TStep t m t2 m2) (tstep_mem t m t2 m2) (mem_tstep m t2 m2 t)
 theorem step_iff (c d : Cfg) : Iff (Step c d) (MemC d (succs c)) :=
