@@ -1,0 +1,128 @@
+import PList
+
+# Lexicographic <= on natural costs, including vectors of different lengths.
+# The empty prefix wins. At a shared position the left cost must be <= the
+# right cost, and only equal costs impose a further obligation on the tails.
+def dlxHead : Nat -> Nat -> Prop -> Prop := fun (x y : Nat) (P : Prop) =>
+  And (Le x y) (Eq Nat x y -> P)
+
+def DNoWorse : List Nat -> List Nat -> Prop :=
+  lrec Nat (fun (xs : List Nat) => List Nat -> Prop) (fun (ys : List Nat) => Truth)
+    (fun (x : Nat) (xs : List Nat) (r : List Nat -> Prop) =>
+      lrec Nat (fun (ys : List Nat) => Prop) Falsity
+        (fun (y : Nat) (ys : List Nat) (unused : Prop) => dlxHead x y (r ys)))
+
+# Choose the continuation before applying it to the tail. An unequal head
+# decides the comparison without comparing lower-priority components.
+def dLex : List Nat -> List Nat -> Bit :=
+  lrec Nat (fun (xs : List Nat) => List Nat -> Bit) (fun (ys : List Nat) => yes)
+    (fun (x : Nat) (xs : List Nat) (r : List Nat -> Bit) =>
+      lrec Nat (fun (ys : List Nat) => Bit) no
+        (fun (y : Nat) (ys : List Nat) (unused : Bit) =>
+          pick (List Nat -> Bit) (beq x y) r (fun (zs : List Nat) => leb x y) ys))
+
+theorem dlx_pick (A : Type) (b : Bit) (x y : A) (P : A -> Prop)
+    (hy : Holds b -> P x) (hn : Same b no -> P y) : P (pick A b x y) :=
+  bitInd (fun (c : Bit) => (Holds c -> P x) -> (Same c no -> P y) -> P (pick A c x y))
+    (fun (f : Holds yes -> P x) (g : Same yes no -> P y) => f holds_yes)
+    (fun (f : Holds no -> P x) (g : Same no no -> P y) => g (@eq_refl Bit no)) b hy hn
+
+theorem dlx_cases (P : List Nat -> Prop) (hn : P (nilL Nat))
+    (hc : forall (x : Nat) (xs : List Nat), P (consL Nat x xs)) : forall (xs : List Nat), P xs :=
+  lind Nat P hn (fun (x : Nat) (xs : List Nat) (ih : P xs) => hc x xs)
+
+theorem dlx_head_compare (x y : Nat) (r : List Nat -> Bit) (ys : List Nat) (P : Prop)
+    (ih : Iff (Holds (r ys)) P) :
+    Iff (Holds (pick (List Nat -> Bit) (beq x y) r (fun (zs : List Nat) => leb x y) ys)) (dlxHead x y P) :=
+  dlx_pick (List Nat -> Bit) (beq x y) r (fun (zs : List Nat) => leb x y)
+    (fun (f : List Nat -> Bit) => Iff (Holds (f ys)) (dlxHead x y P))
+    (fun (h : Holds (beq x y)) =>
+      have e : Eq Nat x y := beq_sound x y h;
+      iff_intro (Holds (r ys)) (dlxHead x y P)
+        (fun (t : Holds (r ys)) => @and_intro (Le x y) (Eq Nat x y -> P) (le_of_eq x y e) (fun (q : Eq Nat x y) => mp (Holds (r ys)) P ih t))
+        (fun (g : dlxHead x y P) => mpr (Holds (r ys)) P ih (@and_right (Le x y) (Eq Nat x y -> P) g e)))
+    (fun (h : Same (beq x y) no) =>
+      iff_intro (Le x y) (dlxHead x y P)
+        (fun (t : Le x y) => @and_intro (Le x y) (Eq Nat x y -> P) t (fun (q : Eq Nat x y) => bit_contra (beq x y) (beq_complete x y q) h P))
+        (@and_left (Le x y) (Eq Nat x y -> P)))
+
+theorem dlx_compare : forall (xs ys : List Nat), Iff (Holds (dLex xs ys)) (DNoWorse xs ys) :=
+  lind Nat (fun (xs : List Nat) => forall (ys : List Nat), Iff (Holds (dLex xs ys)) (DNoWorse xs ys))
+    (fun (ys : List Nat) => iff_intro (Holds yes) Truth (fun (h : Holds yes) => truth) (fun (t : Truth) => holds_yes))
+    (fun (x : Nat) (xs : List Nat) (ih : forall (ys : List Nat), Iff (Holds (dLex xs ys)) (DNoWorse xs ys)) =>
+      let l := consL Nat x xs;
+      dlx_cases (fun (ys : List Nat) => Iff (Holds (dLex l ys)) (DNoWorse l ys))
+        (iff_intro (Holds no) Falsity holds_no (fun (f : Falsity) => f (Holds no)))
+        (fun (y : Nat) (ys : List Nat) => dlx_head_compare x y (dLex xs) ys (DNoWorse xs ys) (ih ys)))
+
+theorem dlx_head_lt (x y : Nat) (P : Prop) (h : Lt x y) : dlxHead x y P :=
+  @and_intro (Le x y) (Eq Nat x y -> P) (lt_le x y h) (fun (e : Eq Nat x y) => not_lt_le x y h (le_of_eq y x (@eq_symm Nat x y e)) P)
+
+theorem dlx_head_total (x y : Nat) (P Q : Prop) (tails : Or P Q) : Or (dlxHead x y P) (dlxHead y x Q) :=
+  let L := dlxHead x y P;
+  let R := dlxHead y x Q;
+  tails (Or L R)
+    (fun (p : P) => lt_or_le y x (Or L R)
+      (fun (lt : Lt y x) => @or_inr L R (dlx_head_lt y x Q lt))
+      (fun (le : Le x y) => @or_inl L R (@and_intro (Le x y) (Eq Nat x y -> P) le (fun (e : Eq Nat x y) => p))))
+    (fun (q : Q) => lt_or_le x y (Or L R)
+      (fun (lt : Lt x y) => @or_inl L R (dlx_head_lt x y P lt))
+      (fun (le : Le y x) => @or_inr L R (@and_intro (Le y x) (Eq Nat y x -> Q) le (fun (e : Eq Nat y x) => q))))
+
+theorem dlx_total : forall (xs ys : List Nat), Or (DNoWorse xs ys) (DNoWorse ys xs) :=
+  lind Nat (fun (xs : List Nat) => forall (ys : List Nat), Or (DNoWorse xs ys) (DNoWorse ys xs))
+    (fun (ys : List Nat) => @or_inl Truth (DNoWorse ys (nilL Nat)) truth)
+    (fun (x : Nat) (xs : List Nat) (ih : forall (ys : List Nat), Or (DNoWorse xs ys) (DNoWorse ys xs)) =>
+      let l := consL Nat x xs;
+      dlx_cases (fun (ys : List Nat) => Or (DNoWorse l ys) (DNoWorse ys l))
+        (@or_inr Falsity Truth truth)
+        (fun (y : Nat) (ys : List Nat) => dlx_head_total x y (DNoWorse xs ys) (DNoWorse ys xs) (ih ys)))
+
+theorem dlx_refl (xs : List Nat) : DNoWorse xs xs :=
+  dlx_total xs xs (DNoWorse xs xs) (fun (h : DNoWorse xs xs) => h) (fun (h : DNoWorse xs xs) => h)
+
+theorem dlx_head_trans (x y z : Nat) (P Q R : Prop) (ih : P -> Q -> R)
+    (h : dlxHead x y P) (g : dlxHead y z Q) : dlxHead x z R :=
+  h (dlxHead x z R) (fun (xy : Le x y) (p : Eq Nat x y -> P) =>
+    g (dlxHead x z R) (fun (yz : Le y z) (q : Eq Nat y z -> Q) =>
+      @and_intro (Le x z) (Eq Nat x z -> R) (le_trans x y z xy yz) (fun (e : Eq Nat x z) =>
+        ih (p (le_antisymm x y xy (@eq_symm Nat x z e (Le y) yz)))
+           (q (le_antisymm y z yz (e (fun (u : Nat) => Le u y) xy))))))
+
+theorem dlx_trans : forall (xs ys zs : List Nat), DNoWorse xs ys -> DNoWorse ys zs -> DNoWorse xs zs :=
+  let chain := fun (xs ys zs : List Nat) => DNoWorse xs ys -> DNoWorse ys zs -> DNoWorse xs zs;
+  lind Nat (fun (xs : List Nat) => forall (ys zs : List Nat), chain xs ys zs)
+    (fun (ys zs : List Nat) (h : Truth) (g : DNoWorse ys zs) => truth)
+    (fun (x : Nat) (xs : List Nat) (ih : forall (ys zs : List Nat), chain xs ys zs) =>
+      let l := consL Nat x xs;
+      dlx_cases (fun (ys : List Nat) => forall (zs : List Nat), chain l ys zs)
+        (fun (zs : List Nat) (h : Falsity) (g : Truth) => h (DNoWorse l zs))
+        (fun (y : Nat) (ys : List Nat) =>
+          dlx_cases (chain l (consL Nat y ys))
+            (fun (h : DNoWorse l (consL Nat y ys)) (g : Falsity) => g)
+            (fun (z : Nat) (zs : List Nat) =>
+              dlx_head_trans x y z (DNoWorse xs ys) (DNoWorse ys zs) (DNoWorse xs zs) (ih ys zs))))
+
+# Mutual bounds mean equality of the entire vectors, not just their heads.
+theorem dlx_antisymm : forall (xs ys : List Nat), DNoWorse xs ys -> DNoWorse ys xs -> Eq (List Nat) xs ys :=
+  let anti := fun (xs ys : List Nat) => DNoWorse xs ys -> DNoWorse ys xs -> Eq (List Nat) xs ys;
+  lind Nat (fun (xs : List Nat) => forall (ys : List Nat), anti xs ys)
+    (dlx_cases (anti (nilL Nat))
+      (fun (h g : Truth) => eq_refl (nilL Nat))
+      (fun (y : Nat) (ys : List Nat) (h : Truth) (g : Falsity) => g (Eq (List Nat) (nilL Nat) (consL Nat y ys))))
+    (fun (x : Nat) (xs : List Nat) (ih : forall (ys : List Nat), anti xs ys) =>
+      let l := consL Nat x xs;
+      dlx_cases (anti l)
+        (fun (h : Falsity) (g : Truth) => h (Eq (List Nat) l (nilL Nat)))
+        (fun (y : Nat) (ys : List Nat) (h : dlxHead x y (DNoWorse xs ys)) (g : dlxHead y x (DNoWorse ys xs)) =>
+          let R := Eq (List Nat) l (consL Nat y ys);
+          h R (fun (xy : Le x y) (p : Eq Nat x y -> DNoWorse xs ys) =>
+            g R (fun (yx : Le y x) (q : Eq Nat y x -> DNoWorse ys xs) =>
+              have e : Eq Nat x y := le_antisymm x y xy yx;
+              e (fun (z : Nat) => Eq (List Nat) l (consL Nat z ys))
+                (@eq_congr (List Nat) (List Nat) xs ys (consL Nat x) (ih ys (p e) (q (@eq_symm Nat x y e))))))))
+
+theorem dlx_priority : Holds (dLex (consL Nat one (consL Nat eight (nilL Nat))) (consL Nat two (nilL Nat))) := holds_yes
+theorem dlx_prefix : Holds (dLex (consL Nat one (nilL Nat)) (consL Nat one (consL Nat zero (nilL Nat)))) := holds_yes
+theorem dlx_longer : Same (dLex (consL Nat one (consL Nat zero (nilL Nat))) (consL Nat one (nilL Nat))) no := eq_refl no
+theorem dlx_equal : Holds (dLex (consL Nat two (nilL Nat)) (consL Nat two (nilL Nat))) := holds_yes
