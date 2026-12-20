@@ -66,6 +66,7 @@ PORTED = {
     'FormLang.Backend.X64.Dispatch.exactObject': ('X64DispatchObj', 'disp_exactObject', 'any symbol name'),
     'FormLang.Backend.X64.Dispatch.decoded': ('X64DispatchDecoded', 'disp_decoded', ''),
     'FormLang.Backend.X64.Dispatch.sysv': ('X64DispatchSysv', 'disp_sysv', 'Entry state as SRel source; final word eq as WM+SRel+footprint'),
+    'FormLang.Backend.X64.Dispatch.Low.native_dominates': ('X64DispatchRSafe', 'native_dominates', 'both runs via wrapper_sysv (SvOut); Outside writes as equal bd_footprint; slow count = fast + 2'),
     'FormLang.Backend.X64.Dispatch.Low.execute': ('X64DispatchLowRun', 'execute', 'r15-relative addresses; footprint over dlView; frame via NEq'),
     'FormLang.Backend.X64.Dispatch.Low.competitor': ('X64DispatchPlans', 'competitor', ''),
     'FormLang.Backend.X64.Dispatch.Low.text_size': ('X64DispatchPlans', 'text_size', 'size via DPSize'),
@@ -124,7 +125,7 @@ OPEN = {
     A + 'BootPair.initialized': 'no Form port',
     A + 'PairedImage.initialization': 'no Form port',
     **{'FormLang.Backend.X64.Dispatch.' + n: 'no Form port of X64Dispatch(Low/Plans)' for n in (
-        'Low.native_dominates', 'Low.paired')},
+        'Low.paired',)},
     S + 'KCarve.carve_srun': 'no Form port of KCarveX64',
     S + 'KCarve.carve_sysv': 'no Form port of KCarveX64',
     S + 'KImage.compile_handler': 'no Form port of Stage2 Pipeline',
