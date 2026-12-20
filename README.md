@@ -178,6 +178,13 @@ Look for `snap_rival_exact` and `snap_rival_tight`. Together they show that the 
 
 ## What runs today
 
+### Generate a checked Mermaid flowchart
+
+From the full checkout, run `python3 scripts/mermaid.py examples/mermaid/retry.json`.
+[Form](FormLang/Mermaid.form) checks the graph and writes the diagram. Before printing,
+the adapter asks Form to prove that the proposed bytes describe that input graph.
+See the [example, input format and proof scope](docs/MERMAID.md).
+
 ### Run Linux programs in Form Kernel
 
 [Form Kernel](docs/RESIDENT.md#linux-applications) runs unmodified x86-64 Linux programs in a disposable VM. Build it from the **full checkout** with GNU binutils on Linux, using KVM or QEMU TCG. No Lean installation is needed.
