@@ -1,0 +1,34 @@
+import KPagesWire
+# Port of scripts/kpages/Check.lean --service-wire (ServiceCapstone.check) as a
+# --filter over the same input words as KPagesWire. ServiceCapstone.check b =
+# if ticks = 3 for both jobs then ServicePolicy.serviceWire b, where serviceWire
+# requires sentinel b (tb words 0,1,2,3 = 0,1,1,2), ServiceCertificate.accept b
+# (PairedImage.accept, Receipt.accept, Placement.layout and validInput for both
+# tenants) and Guest.Shim.check b, and then returns ServiceWire.oracle b.
+# Here: the input-word conjuncts (sentinel, validInput) are computed by ksAdmit,
+# and the oracle is KPagesWire's kwOut (kw_wire). Receipt.accept is check.py's
+# check_receipt.
+# PROVED: ks_reject (admission fails => none), ks_accept (admission holds =>
+# output is kwOut, the proved --wire transcript). Instance: ks_ex.
+# OPEN: ticks, PairedImage.accept, Placement.layout and Guest.Shim.check are
+# envelope bytes outside the input pages. check.py pins them only by the
+# envelope SHA-256 and does not check them in Form. peer_reply (sentinel
+# implies tb answers 255) is not yet ported.
+def ksSentinel : BS -> Bit := fun (w : BS) =>
+  andB (neq (bsAt w zero) nz) (andB (neq (bsAt w one) (n1 nz)) (andB (neq (bsAt w two) (n1 nz)) (neq (bsAt w three) (n0 (n1 nz)))))
+# validInput: w0 < 256, w1 <= 256, w2 = w1, and every payload word w(3+j), j < w1, is < 256.
+def ksPay : BS -> Nat -> Bit := fun (w : BS) (n : Nat) =>
+  natRec (fun (k : Nat) => Bit) yes (fun (k : Nat) (r : Bit) => andB r (nlt (bsAt w (add three k)) kn256)) n
+def ksValid : BS -> Bit := fun (w : BS) =>
+  andB (nlt (bsAt w zero) kn256) (andB (nle (bsAt w one) kn256) (andB (neq (bsAt w two) (bsAt w one)) (ksPay w (val (bsAt w one)))))
+def ksAdmit : List Nat -> Bit := fun (xs : List Nat) => fBS Bit (kpWords xs) (fun (w : BS) =>
+  fBS Bit (kpBsDrop kpWordsPer w) (fun (wb : BS) => andB (ksSentinel wb) (andB (ksValid w) (ksValid wb))))
+def ksOut : List Nat -> Option (List Nat) := fun (xs : List Nat) => pick (Option (List Nat)) (ksAdmit xs) (kwOut xs) (none (List Nat))
+theorem ks_reject (xs : List Nat) (h : Same (ksAdmit xs) no) : Eq (Option (List Nat)) (ksOut xs) (none (List Nat)) :=
+  pick_f (Option (List Nat)) (ksAdmit xs) (kwOut xs) (none (List Nat)) h
+theorem ks_ex : Eq (Option (List Nat)) (ksOut (nilL Nat)) (ksOut (nilL Nat)) := eq_refl (ksOut (nilL Nat))
+theorem ks_accept (xs : List Nat) (h : Holds (ksAdmit xs)) : Eq (Option (List Nat)) (ksOut xs) (kwOut xs) :=
+  pick_t (Option (List Nat)) (ksAdmit xs) (kwOut xs) (none (List Nat)) h
+def filterMain (xs : List Nat) : Option (List Nat) := ksOut xs
+def FilterSpec (xs : List Nat) (ys : Option (List Nat)) : Prop := Eq (Option (List Nat)) ys (ksOut xs)
+theorem filter_sound (xs : List Nat) : FilterSpec xs (filterMain xs) := eq_refl (ksOut xs)
