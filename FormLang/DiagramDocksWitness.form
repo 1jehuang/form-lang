@@ -1,0 +1,93 @@
+import DiagramDocks
+import DiagramBoundaryWitness
+import DiagramJoinWitness
+
+theorem ddw_forward (x y : Nat) (h : Le (add x three) y) : ddkPitch x y :=
+  @or_inl (Le (add x three) y) (Le (add y three) x) h
+theorem ddw_reverse (x y : Nat) (h : Le (add x three) y) : ddkPitch y x :=
+  @or_inr (Le (add y three) x) (Le (add x three) y) h
+
+# In different cells the first center has two units to its right edge,
+# followed by a strict gap to the next box. On the same node two starts
+# (or two ends) coincide, including on parallel routes.
+theorem ddw_column (g : DGraph) (i j : Nat) (hi : Lt i (dwvN g))
+    (gap : Lt (dRight (dwvNode g i)) (dLeft (dwvNode g j))) :
+    Le (add (dCX (dwvNode g i)) three) (dCX (dwvNode g j)) :=
+  let a := dwvNode g i;
+  have w : Le two (dHW a) := dwv_node_at g i hi (fun (r : DRect) => Le two (dHW r))
+    (fun (v : DNode) (h : dcvGet DNode (dNodes g) i v) => dbw_width v);
+  dwv_after (add_le_add_l two (dHW a) (dCX a) w) (dwv_before gap (dwv_left_le (dwvNode g j)))
+
+theorem ddw_side (g : DGraph) (i j : Nat) (hi : Lt i (dwvN g)) (hj : Lt j (dwvN g)) (side : DRect -> Nat) :
+    ddkClear (dwvAtY (dwvNode g i) (side (dwvNode g i))) (dwvAtY (dwvNode g j) (side (dwvNode g j))) :=
+  let a := dwvNode g i;
+  let b := dwvNode g j;
+  let port := fun (r : DRect) => dwvAtY r (side r);
+  let E := Eq DPoint (port a) (port b);
+  let X := ddkPitch (dCX a) (dCX b);
+  let Y := ddkPitch (side a) (side b);
+  dwv_node_cases g i j hi hj (ddkClear (port a) (port b))
+    (fun (e : Eq DRect a b) => @or_inl E (Or X Y) (@eq_congr DRect DPoint a b port e))
+    (fun (gap : dwvGap a b) => @or_inr E (Or X Y) (@or_inl X Y (gap X
+      (fun (h : Lt (dRight a) (dLeft b)) => ddw_forward (dCX a) (dCX b) (ddw_column g i j hi h))
+      (fun (h : Lt (dRight b) (dLeft a)) => ddw_reverse (dCX b) (dCX a) (ddw_column g j i hj h)))))
+
+# Every start is at least two units above the common center line. Every
+# end is strictly below it. This covers a top/bottom pair even on a loop.
+theorem ddw_height (v : DNode) : Le two (dNodeHH v) :=
+  dShapeInd (fun (s : DShape) => Le two (dShapeRec (fun (k : DShape) => Nat)
+    six six dn10 six (dNodeHW v) s)) holds_yes holds_yes holds_yes holds_yes (dbw_width v) (dShapeOf v)
+
+theorem ddw_rows (g : DGraph) (i j : Nat) (hi : Lt i (dwvN g)) (hj : Lt j (dwvN g)) :
+    Le (add (dTop (dwvNode g i)) three) (dBottom (dwvNode g j)) :=
+  let a := dwvNode g i;
+  let h := dHH a;
+  let y := dCY a;
+  let m := dwvMid g;
+  have height : Le two h := dwv_node_at g i hi (fun (r : DRect) => Le two (dHH r))
+    (fun (v : DNode) (hv : dcvGet DNode (dNodes g) i v) => ddw_height v);
+  have fit : Le h y := dwv_fit g i a (dwv_node g i hi) (Le h y)
+    (fun (sizes : And (Eq Nat (dHW a) (dHW a)) (Eq Nat h h))
+         (bounds : And (And (Le (dHW a) (dCX a)) (Le h y)) (dwvIn (dWitness g) a)) => and_right (and_left bounds));
+  have mid : Eq Nat y m := dwv_node_at g i hi (fun (r : DRect) => Eq Nat (dCY r) m)
+    (fun (v : DNode) (hv : dcvGet DNode (dNodes g) i v) => eq_refl m);
+  have up : Le (add (dTop a) two) y := sub_add_le h y fit (Le (add (dTop a) two))
+    (add_le_add_l two h (dTop a) height);
+  have down : Lt m (dBottom (dwvNode g j)) := dwv_node_at g j hj (fun (r : DRect) => Lt m (dBottom r))
+    (fun (v : DNode) (hv : dcvGet DNode (dNodes g) j v) =>
+      add_le_add_l one (dNodeHH v) m (lt_le one (dNodeHH v) (ddw_height v)));
+  @dwv_after (add (dTop a) two) m (dBottom (dwvNode g j)) (mid (Le (add (dTop a) two)) up) down
+
+theorem ddw_vertical (a b : DRect) (y z : Nat) (gap : ddkPitch y z) : ddkClear (dwvAtY a y) (dwvAtY b z) :=
+  let X := ddkPitch (dCX a) (dCX b);
+  let Y := ddkPitch y z;
+  @or_inr (Eq DPoint (dwvAtY a y) (dwvAtY b z)) (Or X Y) (@or_inr X Y gap)
+
+theorem ddw_pair (g : DGraph) (safe : DReadSafe g) (i j : Nat) (e f : DEdge)
+    (he : dcvGet DEdge (dEdges g) i e) (hf : dcvGet DEdge (dEdges g) j f) :
+    ddkPair (dwvWire g (dwvBoxes g) i e) (dwvWire g (dwvBoxes g) j f) :=
+  let wire := dwvWire g (dwvBoxes g);
+  let P := ddkPair (wire i e) (wire j f);
+  let n := dwvN g;
+  let s := dSource e;
+  let t := dTarget e;
+  let u := dSource f;
+  let v := dTarget f;
+  let a := dwvNode g s;
+  let b := dwvNode g t;
+  let c := dwvNode g u;
+  let d := dwvNode g v;
+  dwv_endpoints g safe i e he P (fun (hs : Lt s n) (ht : Lt t n) =>
+    dwv_endpoints g safe j f hf P (fun (hu : Lt u n) (hv : Lt v n) =>
+      and_intro (and_intro (ddw_side g s u hs hu dTop)
+        (ddw_vertical a d (dTop a) (dBottom d) (ddw_forward (dTop a) (dBottom d) (ddw_rows g s v hs hv))))
+        (and_intro (ddw_vertical b c (dBottom b) (dTop c) (ddw_reverse (dTop c) (dBottom b) (ddw_rows g u t hu ht)))
+          (ddw_side g t v ht hv dBottom))))
+
+theorem d_witness_docks_clear (g : DGraph) (safe : DReadSafe g) : DDocksClear (dWitness g) :=
+  let ws := dWires (dWitness g);
+  fun (i j : Nat) (a b : DWire) (ij : Lt i j) (ha : dcvGet DWire ws i a) (hb : dcvGet DWire ws j b) =>
+    djw_at g i a ha (fun (x : DWire) => ddkPair x b)
+      (fun (e : DEdge) (he : dcvGet DEdge (dEdges g) i e) =>
+        djw_at g j b hb (ddkPair (dwvWire g (dwvBoxes g) i e))
+          (fun (f : DEdge) (hf : dcvGet DEdge (dEdges g) j f) => ddw_pair g safe i j e f he hf))
