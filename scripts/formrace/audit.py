@@ -63,6 +63,8 @@ PORTED = {
     S + 'KAccess.reset_prefix': ('NatKAccess', 'reset_prefix', 'both conjuncts as WrOK'),
     S + 'KAdmission.transition_spec': ('KAdmission', 'transition_spec', ''),
     S + 'KAdmission.Frame.other': ('KAdmissionSafe', 'ka_other', ''),
+    'FormLang.Backend.X64.Dispatch.exactObject': ('X64DispatchObj', 'disp_exactObject', 'any symbol name'),
+    S + 'KCarve.exactObject': ('X64CarveObj', 'carve_exact', 'any symbol name; text values = pin'),
     S + 'KAdmission.layout': ('KAdmissionLayout', 'kaLayout', ''),
     S + 'KAdmission.Allowed.bounds': ('KAdmissionLayout', 'kaAllowed_bounds', ''),
     S + 'KAdmission.valid_empty': ('KAdmissionLayout', 'kaValid_empty', ''),
@@ -113,12 +115,11 @@ OPEN = {
     A + 'BootPair.initialized': 'no Form port',
     A + 'PairedImage.initialization': 'no Form port',
     **{'FormLang.Backend.X64.Dispatch.' + n: 'no Form port of X64Dispatch(Low/Plans)' for n in (
-        'decoded', 'exactObject', 'sysv', 'Low.competitor', 'Low.text_size', 'Low.native_dominates',
+        'decoded', 'sysv', 'Low.competitor', 'Low.text_size', 'Low.native_dominates',
         'Low.execute', 'Low.paired')},
     S + 'KCarve.carve_srun': 'no Form port of KCarveX64',
     S + 'KCarve.carve_sysv': 'no Form port of KCarveX64',
     S + 'KCarve.decoded': 'no Form port of KCarveX64',
-    S + 'KCarve.exactObject': 'no Form port of KCarveX64',
     **{S + 'KImage.' + n: 'no Form port of KImage' for n in (
         'execution', 'history_iff', 'capstone', 'compile_handler')},
 }
