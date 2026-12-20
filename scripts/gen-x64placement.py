@@ -123,4 +123,7 @@ emit(f'''theorem patch_offsets : And (Eq Nat (fileBase ta) (val kb8000)) (Eq Nat
   @and_intro (Eq Nat (fileBase ta) (val kb8000)) (Eq Nat (fileBase tb) (val kb12000)) {feq(fileBase('ta'),0x8000)} {feq(fileBase('tb'),0x12000)}
 ''')
 exec(open(__file__.replace('.py','-2.py')).read())
-open('/home/jeremy/form-lang/FormLang/X64Placement.form','w').write('\n'.join(OUT)+'\n')
+import os
+_d = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'FormLang')
+open(os.path.join(_d, 'X64Placement.form'),'w').write('\n'.join(OUT[:SPLIT])+'\n')
+open(os.path.join(_d, 'X64PlacementWalk.form'),'w').write('import X64Placement\n\n# Page-walk half of the X64Placement port (split for the 128 KiB source limit).\n# See X64Placement.form for the PROVED/OPEN header.\n\n'+'\n'.join(OUT[SPLIT:])+'\n')

@@ -64,3 +64,5 @@ emit(f'''theorem scaled (t : Tenant) (j : Nat) : Eq Nat (add zero (mul u8 (add {
 ''')
 exec(open(__file__.replace('.py','-3.py')).read())
 exec(open(__file__.replace('.py','-4.py')).read())
+exec(open(__file__.replace('.py','-5.py')).read())
+exec(open(__file__.replace('.py','-6.py')).read())
