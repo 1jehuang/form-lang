@@ -1,0 +1,93 @@
+import KProcessValid
+import NatKReady
+
+# Port of `links` and `dispatch` from FormLang/Sys/KProcess.lean (legacy Lean).
+# The scheduler is NatKReady's proved round-robin scan (kr_schedule_spec).
+
+# Lean `links`: a process call keeps the tenant ring and the current pointer.
+theorem kp_base80 (i : Nat) : Le (mul ten eight) (kpBase i) := add_le2 TT (rec i) (add ten six) (add ten six) (le_add_r TT (mul i four)) (le_refl (add ten six))
+theorem kp_low_ok (i j : Nat) (lt : Lt j (mul ten eight)) : And (KpOut (kpBase i) j) (Lt j (kpDst i)) :=
+  @and_intro (KpOut (kpBase i) j) (Lt j (kpDst i))
+    (fun (h : And (Le (kpBase i) j) (Lt j (add (kpBase i) four))) => lt_irrefl j Falsity (le_trans (succ j) (kpBase i) j (le_trans (succ j) (mul ten eight) (kpBase i) lt (kp_base80 i)) (@and_left (Le (kpBase i) j) (Lt j (add (kpBase i) four)) h)))
+    (le_trans (succ j) (mul ten eight) (kpDst i) lt (le_trans (mul ten eight) (add (mul ten (add ten three)) six) (kpDst i) (fun (P : Bit -> Prop) (p : P yes) => p) (le_add_r (add (mul ten (add ten three)) six) (mul eight i))))
+theorem kp_low_at (i j : Nat) (lt : Lt j (mul ten eight)) (mail : Not (Eq Nat (add (mul ten six) one) j)) (o : KPOp) (s t : MSt) (h : kpResult i o s t) : Eq Nat (smem t j) (smem s j) :=
+  kp_frame_lo i o s t h j mail
+    (@and_left (KpOut (kpBase i) j) (Lt j (kpDst i)) (kp_low_ok i j lt))
+    (@and_right (KpOut (kpBase i) j) (Lt j (kpDst i)) (kp_low_ok i j lt))
+def KpRingW : Nat -> Prop := fun (j : Nat) => And (Lt (add (rec j) three) (mul ten eight)) (Not (Eq Nat (add (mul ten six) one) (add (rec j) three)))
+theorem kp_ringw (j : Nat) (hj : Lt j four) : KpRingW j :=
+  kp_slots KpRingW
+    (@and_intro (Lt (add (rec zero) three) (mul ten eight)) (Not (Eq Nat (add (mul ten six) one) (add (rec zero) three))) (fun (P : Bit -> Prop) (p : P yes) => p) (fun (e : Eq Nat (add (mul ten six) one) (add (rec zero) three)) => holds_no (kp_cl (add (mul ten six) one) (add (rec zero) three) e)))
+    (@and_intro (Lt (add (rec one) three) (mul ten eight)) (Not (Eq Nat (add (mul ten six) one) (add (rec one) three))) (fun (P : Bit -> Prop) (p : P yes) => p) (fun (e : Eq Nat (add (mul ten six) one) (add (rec one) three)) => holds_no (kp_cl (add (mul ten six) one) (add (rec one) three) e)))
+    (@and_intro (Lt (add (rec two) three) (mul ten eight)) (Not (Eq Nat (add (mul ten six) one) (add (rec two) three))) (fun (P : Bit -> Prop) (p : P yes) => p) (fun (e : Eq Nat (add (mul ten six) one) (add (rec two) three)) => holds_no (kp_cl (add (mul ten six) one) (add (rec two) three) e)))
+    (@and_intro (Lt (add (rec three) three) (mul ten eight)) (Not (Eq Nat (add (mul ten six) one) (add (rec three) three))) (fun (P : Bit -> Prop) (p : P yes) => p) (fun (e : Eq Nat (add (mul ten six) one) (add (rec three) three)) => holds_no (kp_cl (add (mul ten six) one) (add (rec three) three) e)))
+    j hj
+theorem kp_links (i : Nat) (o : KPOp) (s t : MSt) (h : kpResult i o s t) (hr : Ring four (smem s)) : And (Ring four (smem t)) (Eq Nat (smem t CUR) (smem s CUR)) :=
+  @and_intro (Ring four (smem t)) (Eq Nat (smem t CUR) (smem s CUR))
+    (fun (j : Nat) (hj : Lt j four) =>
+      @eq_trans Nat (smem t (add (rec j) three)) (smem s (add (rec j) three)) (rec (natMod (succ j) four))
+        (kp_low_at i (add (rec j) three) (@and_left (Lt (add (rec j) three) (mul ten eight)) (Not (Eq Nat (add (mul ten six) one) (add (rec j) three))) (kp_ringw j hj))
+          (@and_right (Lt (add (rec j) three) (mul ten eight)) (Not (Eq Nat (add (mul ten six) one) (add (rec j) three))) (kp_ringw j hj)) o s t h)
+        (hr j hj))
+    (kp_low_at i CUR (fun (P : Bit -> Prop) (p : P yes) => p) (fun (e : Eq Nat (add (mul ten six) one) CUR) => holds_no (kp_cl (add (mul ten six) one) CUR e)) o s t h)
+
+# Lean `dispatch`: the round-robin scan selects a live child or proves none is live.
+theorem kp_keep_valid (s t : MSt) (inv : KpValid (smem s)) (f : forall (a : Nat), Not (Eq Nat a CUR) -> Eq Nat (smem t a) (smem s a)) : KpValid (smem t) :=
+  fun (k : Nat) (hk : Lt k four) =>
+    @eq_subst Nat (smem s (kpBase k)) (smem t (kpBase k)) (fun (z : Nat) => KpVA3 z (smem t (succ (kpBase k))) (smem t (add (kpBase k) two))) (@eq_symm Nat (smem t (kpBase k)) (smem s (kpBase k)) (f (kpBase k) (kr_addr k (add ten six))))
+      (@eq_subst Nat (smem s (succ (kpBase k))) (smem t (succ (kpBase k))) (fun (z : Nat) => KpVA3 (smem s (kpBase k)) z (smem t (add (kpBase k) two))) (@eq_symm Nat (smem t (succ (kpBase k))) (smem s (succ (kpBase k))) (f (succ (kpBase k)) (kr_addr k (add ten seven))))
+        (@eq_subst Nat (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two)) (fun (z : Nat) => KpVA3 (smem s (kpBase k)) (smem s (succ (kpBase k))) z) (@eq_symm Nat (smem t (add (kpBase k) two)) (smem s (add (kpBase k) two)) (f (add (kpBase k) two) (kr_addr k (add ten eight)))) (inv k hk)))
+theorem kp_keep_out (s t : MSt) (inv : KpValid (smem s)) (hr : Ring four (smem s)) (out : Or (Ex Nat (fun (j : Nat) => KrSelected s t j)) (KrIdle s t)) : KpValid (smem t) :=
+  kp_keep_valid s t inv (@and_left (forall (a : Nat), Not (Eq Nat a CUR) -> Eq Nat (smem t a) (smem s a)) (And (Ring four (smem t)) (forall (D j : Nat), Eq Nat (krFlag (smem t) D j) (krFlag (smem s) D j))) (kr_isolated s t four hr out))
+theorem kp_live (s : MSt) (inv : KpValid (smem s)) (d : Eq Nat (sregs s one) (add ten six)) (i : Nat) (hi : Lt i four) (f : Not (Eq Nat (krFlag (smem s) (sregs s one) i) zero)) : Eq Nat (smem s (succ (kpBase i))) two :=
+  @and_left (Not (Eq Nat (smem s (kpBase i)) zero) -> Eq Nat (smem s (succ (kpBase i))) two) (Eq Nat (smem s (succ (kpBase i))) two -> Not (Eq Nat (smem s (kpBase i)) zero))
+    (@and_right (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two)) (@and_right (Le (smem s (add (kpBase i) two)) kpLimit) (And (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))) (inv i hi)))
+    (@eq_subst Nat (sregs s one) (add ten six) (fun (z : Nat) => Not (Eq Nat (smem s (add (rec i) z)) zero)) d f)
+theorem kp_dead (s : MSt) (inv : KpValid (smem s)) (d : Eq Nat (sregs s one) (add ten six)) (i : Nat) (hi : Lt i four) (z : Eq Nat (krFlag (smem s) (sregs s one) i) zero) : Not (Eq Nat (smem s (succ (kpBase i))) two) :=
+  fun (live : Eq Nat (smem s (succ (kpBase i))) two) =>
+    @and_right (Not (Eq Nat (smem s (kpBase i)) zero) -> Eq Nat (smem s (succ (kpBase i))) two) (Eq Nat (smem s (succ (kpBase i))) two -> Not (Eq Nat (smem s (kpBase i)) zero))
+      (@and_right (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two)) (@and_right (Le (smem s (add (kpBase i) two)) kpLimit) (And (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))) (inv i hi)))
+      live (@eq_subst Nat (sregs s one) (add ten six) (fun (y : Nat) => Eq Nat (smem s (add (rec i) y)) zero) d z)
+theorem kp_disp_hit (s : MSt) (inv : KpValid (smem s)) (hr : Ring four (smem s)) (cur : Nat) (d : Eq Nat (sregs s one) (add ten six)) (k : Nat) (t : MSt)
+    (first : KrFirst (smem s) (sregs s one) four cur k) (ran : KrRan s t (krHitCost k)) (sel : KrSelected s t (krCandidate four cur k)) : Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))))) :=
+  fun (R : Prop) (kx : forall (t2 : MSt), Ex Cost (fun (c : Cost) => And (KrRan s t2 c) (And (KpValid (smem t2)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t2 i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t2))))) -> R) =>
+    kx t (fun (R2 : Prop) (kc : forall (c : Cost), And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))) -> R2) =>
+      kc (krHitCost k)
+        (@and_intro (KrRan s t (krHitCost k)) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))) ran
+          (@and_intro (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))
+            (kp_keep_out s t inv hr (@or_inl (Ex Nat (fun (j : Nat) => KrSelected s t j)) (KrIdle s t) (fun (R3 : Prop) (kj : forall (j : Nat), KrSelected s t j -> R3) => kj (krCandidate four cur k) sel)))
+            (@or_inl (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t))
+              (fun (R3 : Prop) (ki : forall (i : Nat), And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)) -> R3) =>
+                ki (krCandidate four cur k)
+                  (@and_intro (Lt (krCandidate four cur k) four) (And (Eq Nat (smem s (succ (kpBase (krCandidate four cur k)))) two) (KrSelected s t (krCandidate four cur k)))
+                    (nmod_lt four (fun (P : Bit -> Prop) (p : P yes) => p) (add (add cur k) one))
+                    (@and_intro (Eq Nat (smem s (succ (kpBase (krCandidate four cur k)))) two) (KrSelected s t (krCandidate four cur k))
+                      (kp_live s inv d (krCandidate four cur k) (nmod_lt four (fun (P : Bit -> Prop) (p : P yes) => p) (add (add cur k) one))
+                        (@and_left (Not (Eq Nat (krFlag (smem s) (sregs s one) (krCandidate four cur k)) zero)) (KrPast (smem s) (sregs s one) four cur k) first))
+                      sel)))))))
+theorem kp_disp_idle (s : MSt) (inv : KpValid (smem s)) (hr : Ring four (smem s)) (d : Eq Nat (sregs s one) (add ten six)) (all : forall (j : Nat), Lt j four -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (t : MSt)
+    (ran : KrRan s t (krMissCost four)) (idle : KrIdle s t) : Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))))) :=
+  fun (R : Prop) (kx : forall (t2 : MSt), Ex Cost (fun (c : Cost) => And (KrRan s t2 c) (And (KpValid (smem t2)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t2 i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t2))))) -> R) =>
+    kx t (fun (R2 : Prop) (kc : forall (c : Cost), And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))) -> R2) =>
+      kc (krMissCost four)
+        (@and_intro (KrRan s t (krMissCost four)) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))) ran
+          (@and_intro (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))
+            (kp_keep_out s t inv hr (@or_inr (Ex Nat (fun (j : Nat) => KrSelected s t j)) (KrIdle s t) idle))
+            (@or_inr (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t))
+              (@and_intro (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)
+                (fun (i : Nat) (hi : Lt i four) => kp_dead s inv d i hi (all i hi)) idle)))))
+theorem kp_dispatch (s : MSt) (inv : KpValid (smem s)) (hr : Ring four (smem s)) (cur : Nat) (hcur : Lt cur four) (hc : Eq Nat (smem s CUR) (rec cur))
+    (n : Eq Nat (sregs s zero) four) (d : Eq Nat (sregs s one) (add ten six)) : Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))))) :=
+  kr_schedule_spec four cur s n hr hcur hc (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))))))
+    (fun (hit : Ex Nat (fun (k : Nat) => Ex MSt (fun (u : MSt) => And (Lt k four) (And (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate four cur k))))))) =>
+      hit (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t))))))) (fun (k : Nat) (hu : Ex MSt (fun (u : MSt) => And (Lt k four) (And (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s u (krHitCost k)) (KrSelected s u (krCandidate four cur k)))))) =>
+        hu (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t))))))) (fun (t : MSt) (q : And (Lt k four) (And (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k))))) =>
+          kp_disp_hit s inv hr cur d k t
+            (@and_left (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k))) (@and_right (Lt k four) (And (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k)))) q))
+            (@and_left (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k)) (@and_right (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k))) (@and_right (Lt k four) (And (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k)))) q)))
+            (@and_right (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k)) (@and_right (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k))) (@and_right (Lt k four) (And (KrFirst (smem s) (sregs s one) four cur k) (And (KrRan s t (krHitCost k)) (KrSelected s t (krCandidate four cur k)))) q))))))
+    (fun (idle : And (forall (j : Nat), Lt j four -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost four)) (KrIdle s u)))) =>
+      @and_right (forall (j : Nat), Lt j four -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost four)) (KrIdle s u))) idle (Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (KrRan s t c) (And (KpValid (smem t)) (Or (Ex Nat (fun (i : Nat) => And (Lt i four) (And (Eq Nat (smem s (succ (kpBase i))) two) (KrSelected s t i)))) (And (forall (i : Nat), Lt i four -> Not (Eq Nat (smem s (succ (kpBase i))) two)) (KrIdle s t)))))))
+        (fun (t : MSt) (q : And (KrRan s t (krMissCost four)) (KrIdle s t)) =>
+          kp_disp_idle s inv hr d (@and_left (forall (j : Nat), Lt j four -> Eq Nat (krFlag (smem s) (sregs s one) j) zero) (Ex MSt (fun (u : MSt) => And (KrRan s u (krMissCost four)) (KrIdle s u))) idle) t
+            (@and_left (KrRan s t (krMissCost four)) (KrIdle s t) q) (@and_right (KrRan s t (krMissCost four)) (KrIdle s t) q)))

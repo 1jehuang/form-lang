@@ -25,6 +25,8 @@ rm -rf -- "$mut"
 ./form --check FormLang/KProcess.form >/dev/null
 # Form: Lean initial/preserve/history/reuse (KProcessValid.form).
 ./form --check FormLang/KProcessValid.form >/dev/null
+# Form: Lean links/dispatch (KProcessDispatch.form).
+./form --check FormLang/KProcessDispatch.form >/dev/null
 mkdir "$mut"
 cp FormLang/*.form "$mut/"
 from='(li (add ten seven) (add (mul ten six) one))'
