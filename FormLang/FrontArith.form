@@ -1,0 +1,304 @@
+# Port of FormLang/Stage2/FrontArithmetic.lean on the native Nat world: every
+# loop-free piece of the machine front end (FrontMachine) meets its dynamic
+# safety obligations `fslOK` (FrontSafeLink): stores inside [0x1200, 2^24),
+# no subword transfers, no add reaching 2^64.
+# The output address is the parameter `inn` with 0x1200 <= inn (Lean fixes
+# IN = SelfHost.IN, which satisfies it), so the statements are Lean's for every
+# admissible placement.
+import FrontSafeLink
+
+def fa32 : Nat := natPow two (mul fsN16 two)
+def fa128 : Nat := natPow two seven
+
+# ---------------------------------------------------------------------------
+# Powers of two, without evaluating them.
+theorem fa_dbl (y : Nat) : Eq Nat (mul y two) (add y y) :=
+  @eq_congr Nat Nat (add zero y) y (fun (z : Nat) => add z y) (zero_add y)
+theorem fa_pow_step (e : Nat) : Le (natPow two e) (natPow two (succ e)) :=
+  @eq_subst Nat (add (natPow two e) (natPow two e)) (mul (natPow two e) two) (fun (z : Nat) => Le (natPow two e) z)
+    (@eq_symm Nat (mul (natPow two e) two) (add (natPow two e) (natPow two e)) (fa_dbl (natPow two e)))
+    (le_add_r (natPow two e) (natPow two e))
+theorem fa_pow_mono (e : Nat) : forall (k : Nat), Le (natPow two e) (natPow two (add e k)) :=
+  natInd (fun (k : Nat) => Le (natPow two e) (natPow two (add e k))) (le_refl (natPow two e))
+    (fun (k : Nat) (ih : Le (natPow two e) (natPow two (add e k))) =>
+      le_trans (natPow two e) (natPow two (add e k)) (natPow two (succ (add e k))) ih (fa_pow_step (add e k)))
+theorem fa_pow_le (e f : Nat) (h : Le e f) : Le (natPow two e) (natPow two f) :=
+  @eq_subst Nat (add e (natSub f e)) f (fun (z : Nat) => Le (natPow two e) (natPow two z))
+    (@eq_trans Nat (add e (natSub f e)) (add (natSub f e) e) f (add_comm e (natSub f e)) (sub_add_le e f h))
+    (fa_pow_mono e (natSub f e))
+theorem fa_end_w : Le fslEnd fslW := fa_pow_le (add fsN16 eight) fsN64 decide
+theorem fa_128_32 : Le fa128 fa32 := fa_pow_le seven (mul fsN16 two) decide
+theorem fa_33_w : Le (add fa32 fa32) fslW :=
+  @eq_subst Nat (natPow two (succ (mul fsN16 two))) (add fa32 fa32) (fun (z : Nat) => Le z fslW) (fa_dbl fa32)
+    (fa_pow_le (succ (mul fsN16 two)) fsN64 decide)
+
+# Proofs below are generic in the word bound W, the memory end E and the
+# character bound B (instantiated with 2^64, 2^24 and 2^32 at the end), so
+# no conversion ever unfolds a power of two.
+def FaB : Nat -> Nat -> Nat -> Prop := fun (W E B : Nat) => And (Le E W) (And (Le fa128 B) (Le (add B B) W))
+theorem fa_b_std : FaB fslW fslEnd fa32 :=
+  @and_intro (Le fslEnd fslW) (And (Le fa128 fa32) (Le (add fa32 fa32) fslW)) fa_end_w
+    (@and_intro (Le fa128 fa32) (Le (add fa32 fa32) fslW) fa_128_32 fa_33_w)
+theorem fa_ew {W E B : Nat} (hb : FaB W E B) : Le E W := @and_left (Le E W) (And (Le fa128 B) (Le (add B B) W)) hb
+theorem fa_128 {W E B : Nat} (hb : FaB W E B) : Le fa128 B :=
+  @and_left (Le fa128 B) (Le (add B B) W) (@and_right (Le E W) (And (Le fa128 B) (Le (add B B) W)) hb)
+theorem fa_bbw {W E B : Nat} (hb : FaB W E B) : Le (add B B) W :=
+  @and_right (Le fa128 B) (Le (add B B) W) (@and_right (Le E W) (And (Le fa128 B) (Le (add B B) W)) hb)
+
+# a <= 128, b <= c < B: the sum stays below W.
+theorem fa_w32 {W E B : Nat} (hB : FaB W E B) (a b c : Nat) (ha : Le a fa128) (hb : Le b c) (hc : Lt c B) : Lt (add a b) W :=
+  le_trans (succ (add a b)) (add B B) W
+    (le_trans (add a (succ b)) (add fa128 B) (add B B)
+      (add_le_add a fa128 (succ b) B ha (le_trans (succ b) (succ c) B hb hc))
+      (add_le_add_r fa128 B (fa_128 hB) B))
+    (fa_bbw hB)
+theorem fa_lt_le (a b N : Nat) (h : Le a b) (hb : Lt b N) : Lt a N := le_trans (succ a) (succ b) N h hb
+theorem fa_lt_end_w {W E B : Nat} (hB : FaB W E B) (x : Nat) (h : Lt x E) : Lt x W := le_trans (succ x) E W h (fa_ew hB)
+theorem fa_add1 (x L : Nat) : Eq Nat (add (add x one) L) (add x (succ L)) :=
+  @eq_trans Nat (add (add x one) L) (add x (add one L)) (add x (succ L)) (add_assoc x one L)
+    (@eq_congr Nat Nat (add one L) (succ L) (add x)
+      (@eq_trans Nat (add one L) (succ (add zero L)) (succ L) (succ_add L zero) (@eq_congr Nat Nat (add zero L) L succ (zero_add L))))
+
+# ---------------------------------------------------------------------------
+# emitL (Lean `emit_ok`).
+def FaEP : Nat -> Nat -> NList -> Prop := fun (W E : Nat) (vs : NList) => forall (s : MSt), Eq Nat (sregs s eight) one -> Le fslLo (sregs s two) ->
+  Lt (add (sregs s two) (fsLen vs)) E -> fslOKg W E (fmEmitL vs) s
+theorem fa_emit_ok {W E B : Nat} (hB : FaB W E B) : forall (vs : NList), FaEP W E vs :=
+  fsNInd (FaEP W E)
+    (fun (s : MSt) (h8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two)) (room : Lt (sregs s two) E) => fslTrue)
+    (fun (v : Nat) (vs : NList) (ih : FaEP W E vs) (s : MSt) (h8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two))
+        (room : Lt (add (sregs s two) (succ (fsLen vs))) E) =>
+      @and_intro (fslOKg W E (fmEmitW v) s) (fslOKg W E (fmEmitL vs) (fmRun (fmEmitW v) s))
+        (@and_intro Truth (And (And (Le fslLo (sregs s two)) (Lt (sregs s two) E)) (Lt (add (sregs s two) (sregs s eight)) W)) fslTrue
+          (@and_intro (And (Le fslLo (sregs s two)) (Lt (sregs s two) E)) (Lt (add (sregs s two) (sregs s eight)) W)
+            (@and_intro (Le fslLo (sregs s two)) (Lt (sregs s two) E) lo
+              (fa_lt_le (sregs s two) (add (sregs s two) (succ (fsLen vs))) E (le_add_r (sregs s two) (succ (fsLen vs))) room))
+            (@eq_subst Nat one (sregs s eight) (fun (z : Nat) => Lt (add (sregs s two) z) W) (@eq_symm Nat (sregs s eight) one h8)
+              (fa_lt_end_w hB (add (sregs s two) one) (fa_lt_le (add (sregs s two) one) (add (sregs s two) (succ (fsLen vs))) E (le_add_r (sregs s two) (fsLen vs)) room)))))
+        (ih (fmRun (fmEmitW v) s) h8
+          (le_trans fslLo (sregs s two) (add (sregs s two) (sregs s eight)) lo (le_add_r (sregs s two) (sregs s eight)))
+          (@eq_subst Nat one (sregs s eight) (fun (z : Nat) => Lt (add (add (sregs s two) z) (fsLen vs)) E) (@eq_symm Nat (sregs s eight) one h8)
+            (@eq_subst Nat (add (sregs s two) (succ (fsLen vs))) (add (add (sregs s two) one) (fsLen vs)) (fun (z : Nat) => Lt z E)
+              (@eq_symm Nat (add (add (sregs s two) one) (fsLen vs)) (add (sregs s two) (succ (fsLen vs))) (fa_add1 (sregs s two) (fsLen vs))) room))))
+
+# ---------------------------------------------------------------------------
+# kwChain (Lean `chain_ok`).
+theorem fa_pickP (P Q : Prop) (p : P) (q : Q) : forall (b : Bit), pick Prop b P Q := bitInd (fun (b : Bit) => pick Prop b P Q) p q
+theorem fa_code_le : forall (k : fsKw), Le (fsKwCode k) fa128 :=
+  fsKwInd (fun (k : fsKw) => Le (fsKwCode k) fa128) decide decide decide decide decide decide decide decide decide decide
+theorem fa_tmpl_le : forall (k : fsKw), Le (fsLen (fsKwTmpl k)) five :=
+  fsKwInd (fun (k : fsKw) => Le (fsLen (fsKwTmpl k)) five) decide decide decide decide decide decide decide decide decide decide
+def FaCP : Nat -> Nat -> Nat -> fmKwL -> Prop := fun (W E B : Nat) (ks : fmKwL) => forall (s : MSt), Eq Nat (sregs s eight) one -> Le fslLo (sregs s two) ->
+  Lt (sregs s three) B -> Lt (add (sregs s two) five) E -> fslOKg W E (fmKwChain ks) s
+def faEqS : Nat -> MSt -> MSt := fun (n : Nat) (s : MSt) => fmRun (fmEqTest n) s
+theorem fa_eqtest_ok {W E B : Nat} (hB : FaB W E B) (k : fsKw) (s : MSt) (bound : Lt (sregs s three) B) : fslOKg W E (fmEqTest (fsKwCode k)) s :=
+  @and_intro Truth (And Truth (And Truth (Lt (add (natSub (fsKwCode k) (sregs s three)) (natSub (sregs s three) (fsKwCode k))) W))) fslTrue
+    (@and_intro Truth (And Truth (Lt (add (natSub (fsKwCode k) (sregs s three)) (natSub (sregs s three) (fsKwCode k))) W)) fslTrue
+      (@and_intro Truth (Lt (add (natSub (fsKwCode k) (sregs s three)) (natSub (sregs s three) (fsKwCode k))) W) fslTrue
+        (fa_w32 hB (natSub (fsKwCode k) (sregs s three)) (natSub (sregs s three) (fsKwCode k)) (sregs s three)
+          (le_trans (natSub (fsKwCode k) (sregs s three)) (fsKwCode k) fa128 (sub_le (sregs s three) (fsKwCode k)) (fa_code_le k))
+          (sub_le (fsKwCode k) (sregs s three)) bound)))
+theorem fa_kwcode_ok {W E B : Nat} (hB : FaB W E B) (k : fsKw) (s : MSt) (h8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two))
+    (room : Lt (add (sregs s two) five) E) : fslOKg W E (fmKwCode k) s :=
+  @and_intro (fslOKg W E (fmEmitL (fsKwTmpl k)) s) (And Truth Truth)
+    (fa_emit_ok hB (fsKwTmpl k) s h8 lo
+      (fa_lt_le (add (sregs s two) (fsLen (fsKwTmpl k))) (add (sregs s two) five) E (add_le_add_l (fsLen (fsKwTmpl k)) five (sregs s two) (fa_tmpl_le k)) room))
+    (@and_intro Truth Truth fslTrue fslTrue)
+theorem fa_chain_ok {W E B : Nat} (hB : FaB W E B) : forall (ks : fmKwL), FaCP W E B ks :=
+  lind fsKw (FaCP W E B)
+    (fun (s : MSt) (h8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two)) (bound : Lt (sregs s three) B) (room : Lt (add (sregs s two) five) E) => fslTrue)
+    (fun (k : fsKw) (ks : fmKwL) (ih : FaCP W E B ks) (s : MSt) (h8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two))
+        (bound : Lt (sregs s three) B) (room : Lt (add (sregs s two) five) E) =>
+      @and_intro (fslOKg W E (fmEqTest (fsKwCode k)) s)
+        (fslOKg W E (sifz fmNine (fmKwCode k) (fmKwChain ks)) (faEqS (fsKwCode k) s))
+        (fa_eqtest_ok hB k s bound)
+        (fa_pickP (fslOKg W E (fmKwCode k) (faEqS (fsKwCode k) s)) (fslOKg W E (fmKwChain ks) (faEqS (fsKwCode k) s))
+          (fa_kwcode_ok hB k (faEqS (fsKwCode k) s) h8 lo room)
+          (ih (faEqS (fsKwCode k) s) h8 lo bound room)
+          (isZero (sregs (faEqS (fsKwCode k) s) fmNine))))
+
+# ---------------------------------------------------------------------------
+# flush, then the keyword chain (Lean `flush_ok`).
+theorem fa_room_k (E x k : Nat) (hk : Le k eight) (room : Lt (add x eight) E) : Lt (add x k) E :=
+  fa_lt_le (add x k) (add x eight) E (add_le_add_l k eight x hk) room
+def faNe : MSt -> MSt := fun (s : MSt) => fmRun fmNumEmit s
+def faFl : MSt -> MSt := fun (s : MSt) => fmRun fmFlush s
+# What a flush can do to the registers the chain needs.
+def FaG : MSt -> MSt -> Prop := fun (s z : MSt) => And (Eq Nat (sregs z eight) one) (And (Eq Nat (sregs z three) (sregs s three))
+  (And (Le (sregs s two) (sregs z two)) (Le (sregs z two) (add (sregs s two) two))))
+theorem fa_g_mk (s z : MSt) (a : Eq Nat (sregs z eight) one) (b : Eq Nat (sregs z three) (sregs s three)) (c : Le (sregs s two) (sregs z two))
+    (d : Le (sregs z two) (add (sregs s two) two)) : FaG s z :=
+  @and_intro (Eq Nat (sregs z eight) one) (And (Eq Nat (sregs z three) (sregs s three)) (And (Le (sregs s two) (sregs z two)) (Le (sregs z two) (add (sregs s two) two)))) a
+    (@and_intro (Eq Nat (sregs z three) (sregs s three)) (And (Le (sregs s two) (sregs z two)) (Le (sregs z two) (add (sregs s two) two))) b
+      (@and_intro (Le (sregs s two) (sregs z two)) (Le (sregs z two) (add (sregs s two) two)) c d))
+theorem fa_ne_g (s : MSt) (h8 : Eq Nat (sregs s eight) one) (pad : Le (sregs s seven) one) : FaG s (faNe s) :=
+  bitInd (fun (b : Bit) => FaG s (pick MSt b (fmRun (sseq (fmAdd two two seven) (fmLi seven zero)) (fmRun (sseq (fmSt two four) (sseq (fmAdd two two eight) (sseq (fmLi fmNine zero) (sseq (fmSt two fmNine) (fmSub six six eight))))) s))
+      (fmRun (sseq (fmSt two four) (sseq (fmAdd two two eight) (sseq (fmLi fmNine zero) (sseq (fmSt two fmNine) (fmSub six six eight))))) s)))
+    (fa_g_mk s (fmRun (sseq (fmAdd two two seven) (fmLi seven zero)) (fmRun (sseq (fmSt two four) (sseq (fmAdd two two eight) (sseq (fmLi fmNine zero) (sseq (fmSt two fmNine) (fmSub six six eight))))) s))
+      h8 (eq_refl (sregs s three))
+      (le_trans (sregs s two) (add (sregs s two) (sregs s eight)) (add (add (sregs s two) (sregs s eight)) (sregs s seven)) (le_add_r (sregs s two) (sregs s eight)) (le_add_r (add (sregs s two) (sregs s eight)) (sregs s seven)))
+      (@eq_subst Nat one (sregs s eight) (fun (z : Nat) => Le (add (add (sregs s two) z) (sregs s seven)) (add (sregs s two) two)) (@eq_symm Nat (sregs s eight) one h8)
+        (add_le_add_l (sregs s seven) one (add (sregs s two) one) pad)))
+    (fa_g_mk s (fmRun (sseq (fmSt two four) (sseq (fmAdd two two eight) (sseq (fmLi fmNine zero) (sseq (fmSt two fmNine) (fmSub six six eight))))) s)
+      h8 (eq_refl (sregs s three)) (le_add_r (sregs s two) (sregs s eight))
+      (@eq_subst Nat one (sregs s eight) (fun (z : Nat) => Le (add (sregs s two) z) (add (sregs s two) two)) (@eq_symm Nat (sregs s eight) one h8)
+        (le_succ (add (sregs s two) one))))
+    (isZero (natSub (sregs s six) (sregs s eight)))
+theorem fa_fl_g (s : MSt) (h8 : Eq Nat (sregs s eight) one) (pad : Le (sregs s seven) one) : FaG s (pick MSt (isZero (sregs s five)) s (faNe s)) :=
+  bitInd (fun (b : Bit) => FaG s (pick MSt b s (faNe s)))
+    (fa_g_mk s s h8 (eq_refl (sregs s three)) (le_refl (sregs s two)) (le_add_r (sregs s two) two))
+    (fa_ne_g s h8 pad)
+    (isZero (sregs s five))
+theorem fa_numemit_ok {W E B : Nat} (hB : FaB W E B) (s : MSt) (h8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two)) (pad : Le (sregs s seven) one)
+    (room : Lt (add (sregs s two) eight) E) : fslOKg W E fmNumEmit s :=
+  @eq_subst Nat one (sregs s eight) (fun (z : Nat) =>
+      And (And (Le fslLo (sregs s two)) (Lt (sregs s two) E))
+       (And (Lt (add (sregs s two) z) W)
+        (And Truth
+         (And (And (Le fslLo (add (sregs s two) z)) (Lt (add (sregs s two) z) E))
+          (And Truth
+           (pick Prop (isZero (natSub (sregs s six) z)) (And (Lt (add (add (sregs s two) z) (sregs s seven)) W) Truth) Truth))))))
+    (@eq_symm Nat (sregs s eight) one h8)
+    (@and_intro (And (Le fslLo (sregs s two)) (Lt (sregs s two) E))
+       (And (Lt (add (sregs s two) one) W)
+        (And Truth
+         (And (And (Le fslLo (add (sregs s two) one)) (Lt (add (sregs s two) one) E))
+          (And Truth
+           (pick Prop (isZero (natSub (sregs s six) one)) (And (Lt (add (add (sregs s two) one) (sregs s seven)) W) Truth) Truth)))))
+      (@and_intro (Le fslLo (sregs s two)) (Lt (sregs s two) E) lo (fa_room_k E (sregs s two) zero decide room))
+      (@and_intro (Lt (add (sregs s two) one) W)
+        (And Truth
+         (And (And (Le fslLo (add (sregs s two) one)) (Lt (add (sregs s two) one) E))
+          (And Truth
+           (pick Prop (isZero (natSub (sregs s six) one)) (And (Lt (add (add (sregs s two) one) (sregs s seven)) W) Truth) Truth))))
+        (fa_lt_end_w hB (add (sregs s two) one) (fa_room_k E (sregs s two) one decide room))
+        (@and_intro Truth
+          (And (And (Le fslLo (add (sregs s two) one)) (Lt (add (sregs s two) one) E))
+           (And Truth
+            (pick Prop (isZero (natSub (sregs s six) one)) (And (Lt (add (add (sregs s two) one) (sregs s seven)) W) Truth) Truth)))
+          fslTrue
+          (@and_intro (And (Le fslLo (add (sregs s two) one)) (Lt (add (sregs s two) one) E))
+            (And Truth
+             (pick Prop (isZero (natSub (sregs s six) one)) (And (Lt (add (add (sregs s two) one) (sregs s seven)) W) Truth) Truth))
+            (@and_intro (Le fslLo (add (sregs s two) one)) (Lt (add (sregs s two) one) E) (le_trans fslLo (sregs s two) (add (sregs s two) one) lo (le_succ (sregs s two)))
+              (fa_room_k E (sregs s two) one decide room))
+            (@and_intro Truth (pick Prop (isZero (natSub (sregs s six) one)) (And (Lt (add (add (sregs s two) one) (sregs s seven)) W) Truth) Truth) fslTrue
+              (fa_pickP (And (Lt (add (add (sregs s two) one) (sregs s seven)) W) Truth) Truth
+                (@and_intro (Lt (add (add (sregs s two) one) (sregs s seven)) W) Truth
+                  (fa_lt_end_w hB (add (add (sregs s two) one) (sregs s seven))
+                    (fa_lt_le (add (add (sregs s two) one) (sregs s seven)) (add (sregs s two) two) E (add_le_add_l (sregs s seven) one (add (sregs s two) one) pad)
+                      (fa_room_k E (sregs s two) two decide room)))
+                  fslTrue)
+                fslTrue (isZero (natSub (sregs s six) one))))))))
+theorem fa_flush_ok {W E B : Nat} (hB : FaB W E B) (s : MSt) (h8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two)) (pad : Le (sregs s seven) one)
+    (bound : Lt (sregs s three) B) (room : Lt (add (sregs s two) eight) E) : fslOKg W E (sseq fmFlush (fmKwChain fmAllKw)) s :=
+  (fa_fl_g s h8 pad) (fslOKg W E (sseq fmFlush (fmKwChain fmAllKw)) s)
+    (fun (g8 : Eq Nat (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) eight) one)
+        (r : And (Eq Nat (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) three) (sregs s three))
+          (And (Le (sregs s two) (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two)) (Le (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two) (add (sregs s two) two)))) =>
+      r (fslOKg W E (sseq fmFlush (fmKwChain fmAllKw)) s)
+        (fun (g3 : Eq Nat (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) three) (sregs s three))
+            (r2 : And (Le (sregs s two) (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two)) (Le (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two) (add (sregs s two) two))) =>
+          r2 (fslOKg W E (sseq fmFlush (fmKwChain fmAllKw)) s)
+            (fun (ga : Le (sregs s two) (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two)) (gb : Le (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two) (add (sregs s two) two)) =>
+              @and_intro (fslOKg W E fmFlush s) (fslOKg W E (fmKwChain fmAllKw) (faFl s))
+                (@and_intro (pick Prop (isZero (sregs s five)) Truth (fslOKg W E fmNumEmit s)) (And Truth Truth)
+                  (fa_pickP Truth (fslOKg W E fmNumEmit s) fslTrue (fa_numemit_ok hB s h8 lo pad room) (isZero (sregs s five)))
+                  (@and_intro Truth Truth fslTrue fslTrue))
+                (fa_chain_ok hB fmAllKw (faFl s) g8
+                  (le_trans fslLo (sregs s two) (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two) lo ga)
+                  (@eq_subst Nat (sregs s three) (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) three) (fun (z : Nat) => Lt z B)
+                    (@eq_symm Nat (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) three) (sregs s three) g3) bound)
+                  (fa_lt_le (add (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two) five) (add (add (sregs s two) two) five) E
+                    (add_le_add_r (sregs (pick MSt (isZero (sregs s five)) s (faNe s)) two) (add (sregs s two) two) gb five)
+                    (fa_room_k E (sregs s two) seven decide room))))))
+
+# ---------------------------------------------------------------------------
+# body (Lean `body_ok`).
+def faX2 : Nat -> Nat := fun (v : Nat) => add v v
+def faX4 : Nat -> Nat := fun (v : Nat) => add (faX2 v) (faX2 v)
+def faX8 : Nat -> Nat := fun (v : Nat) => add (faX4 v) (faX4 v)
+def FaDig : Nat -> Nat -> Nat -> Prop := fun (W v d : Nat) =>
+  And (Lt (add v v) W) (And (Lt (add (faX2 v) (faX2 v)) W) (And (Lt (add (faX4 v) (faX4 v)) W) (And (Lt (add (faX8 v) (faX2 v)) W)
+    (And Truth (And Truth (And (Lt (add (fmD10 v) d) W) Truth))))))
+theorem fa_dig (W v d : Nat) (h : Lt (add (fmD10 v) d) W) : FaDig W v d :=
+  @and_intro (Lt (add v v) W) (And (Lt (add (faX2 v) (faX2 v)) W) (And (Lt (add (faX4 v) (faX4 v)) W) (And (Lt (add (faX8 v) (faX2 v)) W)
+    (And Truth (And Truth (And (Lt (add (fmD10 v) d) W) Truth))))))
+    (fa_lt_le (faX2 v) (faX4 v) W (le_add_r (faX2 v) (faX2 v))
+      (fa_lt_le (faX4 v) (faX8 v) W (le_add_r (faX4 v) (faX4 v))
+        (fa_lt_le (faX8 v) (fmD10 v) W (le_add_r (faX8 v) (faX2 v))
+          (fa_lt_le (fmD10 v) (add (fmD10 v) d) W (le_add_r (fmD10 v) d) h))))
+    (@and_intro (Lt (add (faX2 v) (faX2 v)) W) (And (Lt (add (faX4 v) (faX4 v)) W) (And (Lt (add (faX8 v) (faX2 v)) W)
+        (And Truth (And Truth (And (Lt (add (fmD10 v) d) W) Truth)))))
+      (fa_lt_le (faX4 v) (faX8 v) W (le_add_r (faX4 v) (faX4 v))
+        (fa_lt_le (faX8 v) (fmD10 v) W (le_add_r (faX8 v) (faX2 v))
+          (fa_lt_le (fmD10 v) (add (fmD10 v) d) W (le_add_r (fmD10 v) d) h)))
+      (@and_intro (Lt (add (faX4 v) (faX4 v)) W) (And (Lt (add (faX8 v) (faX2 v)) W) (And Truth (And Truth (And (Lt (add (fmD10 v) d) W) Truth))))
+        (fa_lt_le (faX8 v) (fmD10 v) W (le_add_r (faX8 v) (faX2 v))
+          (fa_lt_le (fmD10 v) (add (fmD10 v) d) W (le_add_r (fmD10 v) d) h))
+        (@and_intro (Lt (add (faX8 v) (faX2 v)) W) (And Truth (And Truth (And (Lt (add (fmD10 v) d) W) Truth)))
+          (fa_lt_le (fmD10 v) (add (fmD10 v) d) W (le_add_r (fmD10 v) d) h)
+          (@and_intro Truth (And Truth (And (Lt (add (fmD10 v) d) W) Truth)) fslTrue
+            (@and_intro Truth (And (Lt (add (fmD10 v) d) W) Truth) fslTrue
+              (@and_intro (Lt (add (fmD10 v) d) W) Truth h fslTrue))))))
+theorem fa_digtest_ok {W E B : Nat} (hB : FaB W E B) (s : MSt) (bound : Lt (sregs s three) B) : fslOKg W E fmDigTest s :=
+  @and_intro Truth (And Truth (And Truth (And Truth (Lt (add (natSub fsN48 (sregs s three)) (natSub (sregs s three) fsN57)) W)))) fslTrue
+    (@and_intro Truth (And Truth (And Truth (Lt (add (natSub fsN48 (sregs s three)) (natSub (sregs s three) fsN57)) W))) fslTrue
+      (@and_intro Truth (And Truth (Lt (add (natSub fsN48 (sregs s three)) (natSub (sregs s three) fsN57)) W)) fslTrue
+        (@and_intro Truth (Lt (add (natSub fsN48 (sregs s three)) (natSub (sregs s three) fsN57)) W) fslTrue
+          (fa_w32 hB (natSub fsN48 (sregs s three)) (natSub (sregs s three) fsN57) (sregs s three)
+            (le_trans (natSub fsN48 (sregs s three)) fsN48 fa128 (sub_le (sregs s three) fsN48) decide)
+            (sub_le fsN57 (sregs s three)) bound))))
+def FaBr : Nat -> Nat -> Nat -> MSt -> Bit -> Prop := fun (W E inn : Nat) (s : MSt) (b : Bit) =>
+  Eq Bit b (fsIsDigit (sregs s three)) -> pick Prop b (fslOKg W E fmDigit (fmDT s)) (fslOKg W E (sseq fmFlush (fmKwChain fmAllKw)) (fmDT s))
+theorem fa_body_ok {W E B : Nat} (hB : FaB W E B) (inn : Nat) (acc : fsON) (x : fsX) (s : MSt) (rep : FmRep inn acc x s) (loinn : Le fslLo inn)
+    (bound : Lt (sregs s three) B) (room : Lt (add (sregs s two) eight) E)
+    (digit : Holds (fsIsDigit (sregs s three)) -> Lt (add (mul (fsGetD0 acc) ten) (natSub (sregs s three) fsN48)) W) : fslOKg W E fmBody s :=
+  rep (fslOKg W E fmBody s)
+    (fun (hv : Eq Nat (sregs s four) (fsGetD0 acc)) (hh : Eq Nat (sregs s five) (fmHas acc)) (hk : Eq Nat (sregs s six) (fmXK x))
+        (hz : Eq Nat (sregs s seven) (fmXZ x)) (zle : Le (fmXZ x) one) (h1 : Eq Nat (sregs s eight) one)
+        (hq : Eq Nat (sregs s two) (add inn (fsLen (fsXOut x)))) (ho : fmAt (smem s) inn (fsXOut x)) =>
+      @and_intro (fslOKg W E fmDigTest s) (pick Prop (isZero (sregs (fmDT s) fmNine)) (fslOKg W E fmDigit (fmDT s)) (fslOKg W E (sseq fmFlush (fmKwChain fmAllKw)) (fmDT s)))
+        (fa_digtest_ok hB s bound)
+        (bitInd (FaBr W E inn s)
+          (fun (e : Eq Bit yes (fsIsDigit (sregs s three))) =>
+            fa_dig W (sregs s four) (natSub (sregs s three) fsN48)
+              (@eq_subst Nat (fsGetD0 acc) (sregs s four) (fun (z : Nat) => Lt (add (fmD10 z) (natSub (sregs s three) fsN48)) W) (@eq_symm Nat (sregs s four) (fsGetD0 acc) hv)
+                (@eq_subst Nat (mul (fsGetD0 acc) ten) (fmD10 (fsGetD0 acc)) (fun (z : Nat) => Lt (add z (natSub (sregs s three) fsN48)) W) (fm_ten (fsGetD0 acc))
+                  (digit (e (fun (z : Bit) => Same z yes) (fun (P : Bit -> Prop) (p : P yes) => p))))))
+          (fun (e : Eq Bit no (fsIsDigit (sregs s three))) =>
+            fa_flush_ok hB (fmDT s) h1
+              (le_trans fslLo inn (sregs s two) loinn (@eq_subst Nat (add inn (fsLen (fsXOut x))) (sregs s two) (fun (z : Nat) => Le inn z)
+                (@eq_symm Nat (sregs s two) (add inn (fsLen (fsXOut x))) hq) (le_add_r inn (fsLen (fsXOut x)))))
+              (@eq_subst Nat (fmXZ x) (sregs s seven) (fun (z : Nat) => Le z one) (@eq_symm Nat (sregs s seven) (fmXZ x) hz) zle)
+              bound room)
+          (isZero (sregs (fmDT s) fmNine))
+          (fm_isz_rng fsN48 (sregs s three) fsN57)))
+
+# ---------------------------------------------------------------------------
+# The Lean statements, at W = 2^64, memoryEnd = 2^24 and the 2^32 character bound.
+theorem fa_emit_std (vs : NList) (s : MSt) (one8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two))
+    (room : Lt (add (sregs s two) (fsLen vs)) fslEnd) : fslOK (fmEmitL vs) s := fa_emit_ok fa_b_std vs s one8 lo room
+theorem fa_chain_std (ks : fmKwL) (s : MSt) (one8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two))
+    (bound : Lt (sregs s three) fa32) (room : Lt (add (sregs s two) five) fslEnd) : fslOK (fmKwChain ks) s :=
+  fa_chain_ok fa_b_std ks s one8 lo bound room
+theorem fa_flush_std (s : MSt) (one8 : Eq Nat (sregs s eight) one) (lo : Le fslLo (sregs s two)) (pad : Le (sregs s seven) one)
+    (bound : Lt (sregs s three) fa32) (room : Lt (add (sregs s two) eight) fslEnd) : fslOK (sseq fmFlush (fmKwChain fmAllKw)) s :=
+  fa_flush_ok fa_b_std s one8 lo pad bound room
+# **body_ok**, for every output address inn >= 0x1200.
+theorem fa_body_std (inn : Nat) (acc : fsON) (x : fsX) (s : MSt) (rep : FmRep inn acc x s) (loinn : Le fslLo inn)
+    (bound : Lt (sregs s three) fa32) (room : Lt (add (sregs s two) eight) fslEnd)
+    (digit : Holds (fsIsDigit (sregs s three)) -> Lt (add (mul (fsGetD0 acc) ten) (natSub (sregs s three) fsN48)) fslW) : fslOK fmBody s :=
+  fa_body_ok fa_b_std inn acc x s rep loinn bound room digit
+
+# ---------------------------------------------------------------------------
+# Instance: emitting one word from output cursor 0x1200 is safe.
+def faS0 : MSt := mst (fun (r : Nat) => pick Nat (beq r two) fslLo (pick Nat (beq r eight) one zero)) (fun (a : Nat) => zero)
+theorem fa_lo_13 : Lt (add fslLo one) (natPow two (add eight five)) := decide
+theorem fa_ex1 : fslOK (fmEmitL (cons fsN57 nil)) faS0 :=
+  fa_emit_std (cons fsN57 nil) faS0 (eq_refl one) (le_refl fslLo)
+    (le_trans (succ (add fslLo one)) (natPow two (add eight five)) fslEnd fa_lo_13 (fa_pow_le (add eight five) (add fsN16 eight) decide))
+# ... and so it is a safe run (FrontSafeLink Run.lf) and an exact-cost evaluation (Run.eval).
+theorem fa_ex1_run : FslRun (fmEmitL (cons fsN57 nil)) faS0 (fmRun (fmEmitL (cons fsN57 nil)) faS0) :=
+  fsl_run_lf (fmEmitL (cons fsN57 nil)) (fun (P : Bit -> Prop) (p : P yes) => p) faS0 fa_ex1
+theorem fa_ex1_eval : FmEv (fmEmitL (cons fsN57 nil)) faS0 (fmRun (fmEmitL (cons fsN57 nil)) faS0) := fsl_run_eval fa_ex1_run

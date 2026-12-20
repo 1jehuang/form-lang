@@ -1,0 +1,150 @@
+# Port of FormLang/Stage2/SafeLink.lean (source half) on the native Nat world.
+# `fslSafeB N`: per-instruction dynamic safety (loads/stores inside
+# [0x1200, N), no subword transfers, adds that do not overflow 2^64).
+# `fslOK`: the obligations on the selected path of a loop-free statement.
+# `FslRun`: safe structural execution, with the loop-free rule (fsl_run_lf),
+# the variant loop rule (fsl_run_loop) and soundness for Eval (fsl_run_eval).
+# OPEN (not ported here): SafeAt.safe, Protected/Path, single, Run.path_of_le,
+# Run.link*, Run.whole. They are stated over the RV64 backend relation
+# (Backend/Rv64Proof SRun/Steps), whose Nat-world port is still pending.
+import FrontMachine
+
+def fslW : Nat := natPow two fsN64
+def fslEnd : Nat := natPow two (add fsN16 eight)
+def fslLo : Nat := mul (add fsN16 two) n256
+def fslTrue : Truth := fun (X : Prop) (x : X) => x
+
+# Generic in the word bound W, so proofs never unfold 2^64 (fslSafeB fixes W = 2^64).
+def fslSafeBg : Nat -> Nat -> Basic -> MSt -> Prop := fun (W N : Nat) (b : Basic) (s : MSt) =>
+  basicRec (fun (x : Basic) => Prop)
+    (fun (rd n : Nat) => Truth)
+    (fun (rd a c : Nat) => Lt (add (sregs s a) (sregs s c)) W)
+    (fun (rd a c : Nat) => Truth)
+    (fun (rd ra : Nat) => And (Le fslLo (sregs s ra)) (Lt (sregs s ra) N))
+    (fun (ra rs : Nat) => And (Le fslLo (sregs s ra)) (Lt (sregs s ra) N))
+    Truth
+    (fun (k : SW) (rd ra : Nat) => Falsity)
+    (fun (k : SW) (ra rs : Nat) => Falsity)
+    b
+def fslSafeB : Nat -> Basic -> MSt -> Prop := fslSafeBg fslW
+def fslSafeAt : Nat -> Instr -> MSt -> Prop := fun (N : Nat) (i : Instr) (s : MSt) =>
+  instrRec (fun (x : Instr) => Prop) (fun (b : Basic) => fslSafeB N b s) (fun (r : Nat) (d : Int) => Truth) (fun (d : Int) => Truth) i
+
+def fslAsmOK : IList -> Prop := ilistRec (fun (l : IList) => Prop) Truth (fun (x : Instr) (t : IList) (r : Prop) => Falsity)
+def fslOKg : Nat -> Nat -> Stmt -> MSt -> Prop := fun (W E : Nat) => stmtRec (fun (s : Stmt) => MSt -> Prop)
+  (fun (b : Basic) (st : MSt) => fslSafeBg W E b st)
+  (fun (s t : Stmt) (os ot : MSt -> Prop) (st : MSt) => And (os st) (ot (fmRun s st)))
+  (fun (r : Nat) (s t : Stmt) (os ot : MSt -> Prop) (st : MSt) => pick Prop (isZero (sregs st r)) (os st) (ot st))
+  (fun (r : Nat) (s : Stmt) (os : MSt -> Prop) (st : MSt) => Falsity)
+  (fun (D : IList) (st : MSt) => fslAsmOK D)
+def fslOK : Stmt -> MSt -> Prop := fslOKg fslW fslEnd
+
+# ---------------------------------------------------------------------------
+# Safe structural execution (Lean `Run`).
+def FslR : Type := Stmt -> MSt -> MSt -> Prop
+def FrB : FslR -> Prop := fun (R : FslR) => forall (b : Basic) (s : MSt), fslSafeB fslEnd b s -> R (sbasic b) s (execB b s)
+def FrK : FslR -> Prop := fun (R : FslR) => forall (s : MSt), R (sasm inil) s s
+def FrS : FslR -> Prop := fun (R : FslR) => forall (a b : Stmt) (s t u : MSt), R a s t -> R b t u -> R (sseq a b) s u
+def FrZ : FslR -> Prop := fun (R : FslR) => forall (r : Nat) (a b : Stmt) (s t : MSt), Eq Nat (sregs s r) zero -> R a s t -> R (sifz r a b) s t
+def FrN : FslR -> Prop := fun (R : FslR) => forall (r : Nat) (a b : Stmt) (s t : MSt), Not (Eq Nat (sregs s r) zero) -> R b s t -> R (sifz r a b) s t
+def FrWZ : FslR -> Prop := fun (R : FslR) => forall (r : Nat) (a : Stmt) (s : MSt), Eq Nat (sregs s r) zero -> R (swhile r a) s s
+def FrWN : FslR -> Prop := fun (R : FslR) => forall (r : Nat) (a : Stmt) (s t u : MSt), Not (Eq Nat (sregs s r) zero) -> R a s t -> R (swhile r a) t u -> R (swhile r a) s u
+def FslRun : FslR := fun (a : Stmt) (s t : MSt) =>
+  forall (R : FslR), FrB R -> FrK R -> FrS R -> FrZ R -> FrN R -> FrWZ R -> FrWN R -> R a s t
+
+theorem fsl_basic (b : Basic) (s : MSt) (h : fslSafeB fslEnd b s) : FslRun (sbasic b) s (execB b s) :=
+  fun (R : FslR) (p1 : FrB R) (p2 : FrK R) (p3 : FrS R) (p4 : FrZ R) (p5 : FrN R) (p6 : FrWZ R) (p7 : FrWN R) => p1 b s h
+theorem fsl_skip (s : MSt) : FslRun (sasm inil) s s :=
+  fun (R : FslR) (p1 : FrB R) (p2 : FrK R) (p3 : FrS R) (p4 : FrZ R) (p5 : FrN R) (p6 : FrWZ R) (p7 : FrWN R) => p2 s
+theorem fsl_seq {a b : Stmt} {s t u : MSt} (x : FslRun a s t) (y : FslRun b t u) : FslRun (sseq a b) s u :=
+  fun (R : FslR) (p1 : FrB R) (p2 : FrK R) (p3 : FrS R) (p4 : FrZ R) (p5 : FrN R) (p6 : FrWZ R) (p7 : FrWN R) =>
+    p3 a b s t u (x R p1 p2 p3 p4 p5 p6 p7) (y R p1 p2 p3 p4 p5 p6 p7)
+theorem fsl_ifz_z {r : Nat} {a b : Stmt} {s t : MSt} (hz : Eq Nat (sregs s r) zero) (x : FslRun a s t) : FslRun (sifz r a b) s t :=
+  fun (R : FslR) (p1 : FrB R) (p2 : FrK R) (p3 : FrS R) (p4 : FrZ R) (p5 : FrN R) (p6 : FrWZ R) (p7 : FrWN R) =>
+    p4 r a b s t hz (x R p1 p2 p3 p4 p5 p6 p7)
+theorem fsl_ifz_nz {r : Nat} {a b : Stmt} {s t : MSt} (hz : Not (Eq Nat (sregs s r) zero)) (x : FslRun b s t) : FslRun (sifz r a b) s t :=
+  fun (R : FslR) (p1 : FrB R) (p2 : FrK R) (p3 : FrS R) (p4 : FrZ R) (p5 : FrN R) (p6 : FrWZ R) (p7 : FrWN R) =>
+    p5 r a b s t hz (x R p1 p2 p3 p4 p5 p6 p7)
+theorem fsl_w_z {r : Nat} {a : Stmt} {s : MSt} (hz : Eq Nat (sregs s r) zero) : FslRun (swhile r a) s s :=
+  fun (R : FslR) (p1 : FrB R) (p2 : FrK R) (p3 : FrS R) (p4 : FrZ R) (p5 : FrN R) (p6 : FrWZ R) (p7 : FrWN R) => p6 r a s hz
+theorem fsl_w_nz {r : Nat} {a : Stmt} {s t u : MSt} (hz : Not (Eq Nat (sregs s r) zero)) (x : FslRun a s t) (y : FslRun (swhile r a) t u) : FslRun (swhile r a) s u :=
+  fun (R : FslR) (p1 : FrB R) (p2 : FrK R) (p3 : FrS R) (p4 : FrZ R) (p5 : FrN R) (p6 : FrWZ R) (p7 : FrWN R) =>
+    p7 r a s t u hz (x R p1 p2 p3 p4 p5 p6 p7) (y R p1 p2 p3 p4 p5 p6 p7)
+
+# ---------------------------------------------------------------------------
+# Run.lf: a loop-free statement whose path obligations hold runs safely to fmRun.
+def FslLF : Stmt -> Prop := fun (a : Stmt) => Holds (fmLF a) -> forall (s : MSt), fslOK a s -> FslRun a s (fmRun a s)
+theorem fsl_ifz_lf (r : Nat) (a b : Stmt) (ha : FslLF a) (hb : FslLF b) (ha1 : Holds (fmLF a)) (hb1 : Holds (fmLF b)) (s : MSt) :
+    forall (v : Nat), Eq Nat (sregs s r) v -> pick Prop (isZero v) (fslOK a s) (fslOK b s) ->
+      FslRun (sifz r a b) s (pick MSt (isZero v) (fmRun a s) (fmRun b s)) :=
+  natInd (fun (v : Nat) => Eq Nat (sregs s r) v -> pick Prop (isZero v) (fslOK a s) (fslOK b s) ->
+      FslRun (sifz r a b) s (pick MSt (isZero v) (fmRun a s) (fmRun b s)))
+    (fun (e : Eq Nat (sregs s r) zero) (o : fslOK a s) => @fsl_ifz_z r a b s (fmRun a s) e (ha ha1 s o))
+    (fun (k : Nat) (u : Eq Nat (sregs s r) k -> pick Prop (isZero k) (fslOK a s) (fslOK b s) -> FslRun (sifz r a b) s (pick MSt (isZero k) (fmRun a s) (fmRun b s)))
+        (e : Eq Nat (sregs s r) (succ k)) (o : fslOK b s) =>
+      @fsl_ifz_nz r a b s (fmRun b s)
+        (fun (z : Eq Nat (sregs s r) zero) => succ_ne_zero k Falsity (@eq_trans Nat (succ k) (sregs s r) zero (@eq_symm Nat (sregs s r) (succ k) e) z))
+        (hb hb1 s o))
+theorem fsl_run_lf : forall (a : Stmt), FslLF a :=
+  stmtInd FslLF
+    (fun (b : Basic) (h : Holds yes) (s : MSt) (o : fslSafeB fslEnd b s) => fsl_basic b s o)
+    (fun (a b : Stmt) (ha : FslLF a) (hb : FslLF b) (h : Holds (andB (fmLF a) (fmLF b))) (s : MSt) (o : And (fslOK a s) (fslOK b (fmRun a s))) =>
+      o (FslRun (sseq a b) s (fmRun b (fmRun a s)))
+        (fun (o1 : fslOK a s) (o2 : fslOK b (fmRun a s)) =>
+          @fsl_seq a b s (fmRun a s) (fmRun b (fmRun a s)) (ha (land_l (fmLF a) (fmLF b) h) s o1) (hb (land_r (fmLF a) (fmLF b) h) (fmRun a s) o2)))
+    (fun (r : Nat) (a b : Stmt) (ha : FslLF a) (hb : FslLF b) (h : Holds (andB (fmLF a) (fmLF b))) (s : MSt) =>
+      fsl_ifz_lf r a b ha hb (land_l (fmLF a) (fmLF b) h) (land_r (fmLF a) (fmLF b) h) s (sregs s r) (eq_refl (sregs s r)))
+    (fun (r : Nat) (a : Stmt) (ha : FslLF a) (h : Holds no) (s : MSt) (o : Falsity) => holds_no h (FslRun (swhile r a) s s))
+    (ilistInd (fun (D : IList) => FslLF (sasm D))
+      (fun (h : Holds yes) (s : MSt) (o : Truth) => fsl_skip s)
+      (fun (x : Instr) (t : IList) (ih : FslLF (sasm t)) (h : Holds no) (s : MSt) (o : Falsity) => holds_no h (FslRun (sasm (icons x t)) s s)))
+
+# ---------------------------------------------------------------------------
+# Run.loop: decreasing variant and a prescribed final state.
+def FslLoopB : Nat -> Stmt -> MSt -> (Nat -> MSt -> Prop) -> Nat -> Prop := fun (r : Nat) (a : Stmt) (t : MSt) (I : Nat -> MSt -> Prop) (k : Nat) =>
+  forall (n : Nat), Lt n k -> forall (s : MSt), I n s -> FslRun (swhile r a) s t
+theorem fsl_run_loop {r : Nat} {a : Stmt} {t : MSt} (I : Nat -> MSt -> Prop)
+    (hexit : forall (n : Nat) (s : MSt), I n s -> Eq Nat (sregs s r) zero -> Eq MSt s t)
+    (hstep : forall (n : Nat) (s : MSt), I n s -> Not (Eq Nat (sregs s r) zero) ->
+      Ex MSt (fun (u : MSt) => Ex Nat (fun (m : Nat) => And (FslRun a s u) (And (Lt m n) (I m u))))) :
+    forall (n : Nat) (s : MSt), I n s -> FslRun (swhile r a) s t :=
+  fun (n : Nat) => natInd (FslLoopB r a t I)
+    (fun (n0 : Nat) (lt : Lt n0 zero) (s : MSt) (hi : I n0 s) => holds_no lt (FslRun (swhile r a) s t))
+    (fun (k : Nat) (ih : FslLoopB r a t I k) (n0 : Nat) (lt : Lt n0 (succ k)) (s : MSt) (hi : I n0 s) =>
+      zero_or_nz (sregs s r) (FslRun (swhile r a) s t)
+        (fun (hz : Eq Nat (sregs s r) zero) =>
+          @eq_subst MSt s t (fun (z : MSt) => FslRun (swhile r a) s z) (hexit n0 s hi hz) (@fsl_w_z r a s hz))
+        (fun (hz : Not (Eq Nat (sregs s r) zero)) =>
+          hstep n0 s hi hz (FslRun (swhile r a) s t)
+            (fun (u : MSt) (e1 : Ex Nat (fun (m : Nat) => And (FslRun a s u) (And (Lt m n0) (I m u)))) =>
+              e1 (FslRun (swhile r a) s t)
+                (fun (m : Nat) (p : And (FslRun a s u) (And (Lt m n0) (I m u))) =>
+                  p (FslRun (swhile r a) s t)
+                    (fun (body : FslRun a s u) (q : And (Lt m n0) (I m u)) =>
+                      q (FslRun (swhile r a) s t)
+                        (fun (mlt : Lt m n0) (hu : I m u) =>
+                          @fsl_w_nz r a s u t hz body (ih m (le_trans (succ m) n0 k mlt lt) u hu)))))))
+    (succ n) n (le_refl n)
+
+# ---------------------------------------------------------------------------
+# Run.eval: a safe run is an exact-cost source evaluation.
+def FslEv : FslR := fun (a : Stmt) (s t : MSt) => FmEv a s t
+theorem fsl_run_eval {a : Stmt} {s t : MSt} (h : FslRun a s t) : FmEv a s t :=
+  h FslEv
+    (fun (b : Basic) (st : MSt) (o : fslSafeB fslEnd b st) => @fm_ev_mk (sbasic b) st (execB b st) (bcost b) (eval_basic b st))
+    (fun (st : MSt) => @fm_ev_mk (sasm inil) st st c0 (eval_skip st))
+    (fun (x y : Stmt) (s1 s2 s3 : MSt) (e1 : FmEv x s1 s2) (e2 : FmEv y s2 s3) =>
+      e1 (FmEv (sseq x y) s1 s3) (fun (c1 : Cost) (v1 : Eval x s1 s2 c1) =>
+        e2 (FmEv (sseq x y) s1 s3) (fun (c2 : Cost) (v2 : Eval y s2 s3 c2) =>
+          @fm_ev_mk (sseq x y) s1 s3 (costAdd c1 c2) (@eval_seq x y s1 s2 s3 c1 c2 v1 v2))))
+    (fun (r : Nat) (x y : Stmt) (s1 s2 : MSt) (hz : Eq Nat (sregs s1 r) zero) (e : FmEv x s1 s2) =>
+      e (FmEv (sifz r x y) s1 s2) (fun (c : Cost) (v : Eval x s1 s2 c) =>
+        @fm_ev_mk (sifz r x y) s1 s2 (costAdd brC c) (@eval_ifz_z r x y s1 s2 c hz v)))
+    (fun (r : Nat) (x y : Stmt) (s1 s2 : MSt) (hz : Not (Eq Nat (sregs s1 r) zero)) (e : FmEv y s1 s2) =>
+      e (FmEv (sifz r x y) s1 s2) (fun (c : Cost) (v : Eval y s1 s2 c) =>
+        @fm_ev_mk (sifz r x y) s1 s2 (costAdd (costAdd brC c) brC) (@eval_ifz_nz r x y s1 s2 c hz v)))
+    (fun (r : Nat) (x : Stmt) (s1 : MSt) (hz : Eq Nat (sregs s1 r) zero) => @fm_ev_mk (swhile r x) s1 s1 brC (@eval_w_z r x s1 hz))
+    (fun (r : Nat) (x : Stmt) (s1 s2 s3 : MSt) (hz : Not (Eq Nat (sregs s1 r) zero)) (e1 : FmEv x s1 s2) (e2 : FmEv (swhile r x) s2 s3) =>
+      e1 (FmEv (swhile r x) s1 s3) (fun (c1 : Cost) (v1 : Eval x s1 s2 c1) =>
+        e2 (FmEv (swhile r x) s1 s3) (fun (c2 : Cost) (v2 : Eval (swhile r x) s2 s3 c2) =>
+          @fm_ev_mk (swhile r x) s1 s3 (costAdd (costAdd (costAdd brC c1) brC) c2) (@eval_w_nz r x s1 s2 s3 c1 c2 hz v1 v2))))
