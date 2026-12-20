@@ -263,6 +263,65 @@ script interface separately. The result is conditional on the source path,
 permissions and machine model. It neither forces the next guard to succeed
 nor models external writes between instruction fetches.
 
+### Native operations before projection
+
+A service can agree with its source after discarding registers without
+saying what happened to the physical tuple. The [grant proof](../scripts/kernel/machine/UprightEquipment.form)
+now supplies a physical visit at the actual registers for every granted
+`nBus` request, given the installed, proved and loaded device deck and
+the byte-world interpretation. The decode, input reads, permission,
+frame, bytes, environment and output view belong to the same row.
+[Selecting the operation](../scripts/kernel/machine/UprightPanel.form)
+does not assume that decoding is globally unique.
+
+The [board proof](../scripts/kernel/machine/UprightBoard.form) covers
+83 installed entries and the three event boundaries:
+
+* 50 outputs are identity views, so their existing postconditions suffice.
+* For 29 entries in the mode, validation, output, register and random/time
+  banks, Form proves the unprojected operation produces a tuple or a stop
+  under the existing device interfaces.
+* The seven string entries use the **actual grant**. The [input proof](../scripts/kernel/machine/UprightRecover.form)
+  transports its guard to the physical registers by liveness. This is not
+  another request for permission. In particular the proof needs no global
+  finiteness axiom for repeat counts or global restriction on incoming flags.
+
+The checker requires the six concrete bank specializations, board assembly
+and grant theorem separately, and rejects missing receipts. The larger
+register specialization checks all twelve decoded operations, including
+their individual register and flag witnesses; this costs more than checking
+the generic rule but avoids assuming the decoder matches the operations.
+The result is conditional on a grant. It does not assert device availability,
+interrupt timing, entropy quality or progress beyond a stop.
+
+### The controller chooses the physical visit
+
+[PatrolUse](../scripts/kernel/machine/PatrolUse.form) applies the signed-off
+instruction rows to every finite granted `LPath` of the kernel controller
+on byte RAM. The [drive](../scripts/kernel/machine/PatrolLane.form) is
+`dDrive` with `nRaw`, `nBook` and `nBus` from one deck. The theorem
+starts at an arbitrary agreeing live register state with the same BP, SP,
+PC and protected image as above. It returns both histories, including a
+physical execution with the exact packet visits and an instruction walk
+with the same unprojected endpoints. It no longer asks every device to
+preserve register shape independently of its grant.
+
+* The [route](../scripts/kernel/machine/PatrolPick.form) supplies either
+  a generated key or a request to the exact board. The bus case uses
+  the grant proof for that request. The [generated-key case](../scripts/kernel/machine/PatrolOffer.form)
+  uses the *offered* action and its permission; a key alone does not
+  prove an offer was generated, or that there is no other decoder.
+* The [installation proof](../scripts/kernel/machine/PatrolInstall.form)
+  uses the original installed and loaded slots, the unprojected board
+  evidence and an address condition: any native entry on a generated key
+  must expose its full output. The three asynchronous entries satisfy
+  this for **any** interrupted PC. No unique decoder or successful future
+  grant is assumed.
+* [Induction](../scripts/kernel/machine/PatrolMove.form) feeds the result
+  of each visit to the next, including its writes. A source path supplies
+  the accepted requests, not a candidate physical run. The theorem does
+  not assert that the next request, if any, will be granted.
+
 ### From Multiboot to the first generated instruction
 
 [`cFromMultiboot`](../scripts/kernel/machine/ColdBoot.form) constructs a

@@ -175,7 +175,20 @@ END {
     rxChecked(root "/BindStreamAll.form","boundStreamAll")
     rxChecked(root "/BindStreamUse.form","boundStreamUse")
     verifyTargets()
-    if (kernel) verifyInstall()
+    if (kernel) {
+        verifyInstall()
+        rxChecked(root "/BindPatrolInstall.form","boundPatrolInstall")
+        rxChecked(root "/BindPatrolLinked.form","boundPatrolLinked")
+        rxChecked(root "/BindPatrolUse.form","boundPatrolUse")
+        rxChecked(root "/BindUprightBankMode.form","boundUprightBankMode")
+        rxChecked(root "/BindUprightBankOutput.form","boundUprightBankOutput")
+        rxChecked(root "/BindUprightBankRandom.form","boundUprightBankRandom")
+        rxChecked(root "/BindUprightBankRegisters.form","boundUprightBankRegisters")
+        rxChecked(root "/BindUprightBankStrings.form","boundUprightBankStrings")
+        rxChecked(root "/BindUprightBankValidation.form","boundUprightBankValidation")
+        rxChecked(root "/BindUprightBoard.form","boundUprightBoard")
+        rxChecked(root "/BindUprightEquipment.form","boundUprightEquipment")
+    }
     print "Form: checked " leaves " instruction leaves in " parts " fragments of " files " image(s)"
     print "Form: checked instruction expansion for " ixDone " image(s)"
     print "Form: checked " count " linked machine propositions"

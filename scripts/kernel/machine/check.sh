@@ -385,7 +385,15 @@ if (( kernel )); then
   # ceiling as the row bundles. All jobs are joined before acceptance.
   # verifiedStart consumes the exact witness types produced by the six
   # independently budgeted frames below. Never accept just the row count.
+  # A projected postcondition cannot justify unprojected execution.
+  # In the same four queues, require the six concrete banks that can
+  # hide registers, the exact board, and the granted-operation rule.
+  # The installed deck and closed traversal specialize the exact same
+  # IXComplete script at byte RAM; all three proofs are mandatory.
   native_laws Paging Saves Router &&
+    bound_law PatrolUse PAApply paApply paDispatch paRelease bmWorld stInstall &&
+    bound_law UprightBankRegisters URInitRegisters urInitRegisters \
+        urSetGS urSetFS urGetGS urGetFS urInvalidate urSaveFP urLoadFP urFlush urClock urFault urRoot urSwitch &&
     closure Guarded saBefore saRelease segmentBelow guardedImage &&
     bound_law FootRates 'FPRates' fpRates fpIdle fpPlaces fpRoot fpCall fpChild fpPay &&
     bound_law MeterStart '(SMStart smWatch)' smStart smOne smCaller smEnter smCall smReturn smLeaf smFlat smStop \
@@ -426,6 +434,13 @@ if (( kernel )); then
   # Convert the *same* table and startup receipt to the byte machine.
   # The exact continuation is checked in a separate Form budget below.
   native_laws Vectors Events &&
+    bound_law PatrolLinked PAProofs paAll paResolve paPick paClean paBoth paChoice urEquipment paMove paRun &&
+    bound_law UprightBankMode URInitMode urInitMode \
+        urFatal urMatch urWhole urSame urMake urBind &&
+    bound_law UprightBankOutput URInitOutput urInitOutput \
+        urPutByte urBurst urDebug urHalt urStop urSleep &&
+    bound_law UprightEquipment URBus urEquipment \
+        urHardware urBus urCanon urFull urGranted urRead &&
     closure Landed lbUpgrade lbPlaced reachedImage &&
     closure Powered odUpgrade odQuiet odPlaced poweredImage &&
     closure Metered smPlaced meteredImage &&
@@ -463,6 +478,10 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Mode Strings Random Output &&
+    bound_law UprightBankRandom URInitRandom urInitRandom \
+        urFeature urWord urTry urBad urWall urHave urByte urOK &&
+    bound_law UprightBoard URDeploy urDeploy \
+        urRoll urMount urFree urCombine &&
     bound_law FootAfter 'FPFollow' fpAfter fpFollow fpAccept fpReject fpAppend &&
     bound_law OutletPrepare ODPlan odPlan nOffer nInitOutput odRoots &&
     closure Spoken lbFrames lbFrameIO lbSystem lbMessage lbVoice lbSpoken atBoot &&
@@ -495,6 +514,11 @@ if (( kernel )); then
   pids+=("$!")
   (
     native_laws Registers Validation Restore &&
+    bound_law PatrolInstall PAInstall paInstall paNotice paOverlay nExactLayout nInFile nInspect nChecked &&
+    bound_law UprightBankStrings URInitStrings urInitStrings \
+        urPaid urFill urSetWords urZero urCopy urPrefix urPrefixPositive urVacant &&
+    bound_law UprightBankValidation URInitValidation urInitValidation \
+        urResume urEnter &&
     bound_law LitTools 'LBTools' lbTools lbNumeric lbReal lbRestored lbCompare lbFlag lbDynamic &&
     bound_law FootLift 'FPLift' fpLift &&
     bound_law MeterLift SMLift smLift &&

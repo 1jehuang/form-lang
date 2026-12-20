@@ -519,6 +519,35 @@ class LinkedBytes(unittest.TestCase):
             ('StreamErase', 'StreamErase', 'device d enabled decoded', 'plain decoded', 'stRead'),
         ])
 
+    def test_native_registers(self):
+        self.check_mutations([
+            ('UprightAllow', 'UprightAllow', 'action ok keep m bp sp pc', 'action ok keep m bp pc sp', 'urGranted'),
+            ('UprightTuple', 'UprightTuple', 'whole m bp sp pc ax di si dx cx r8 r9',
+             'whole m bp sp pc ax di si dx cx r9 r8', 'urFull'),
+            ('UprightRestore', 'UprightRestore',
+             'dState W M ram bp stack target ax di si dx cx r8 r9 (carry fg) xFalse;',
+             'dState W M ram bp stack target ax di si dx cx r8 r9 xFalse (carry fg);', 'urRestoreLanding'),
+            ('UprightDraw', 'UprightDraw', 'dState W M (pack (ram m) (bx m) t)',
+             'dState W M (pack (ram m) (bx m) (dev m))', 'urTry'),
+            ('UprightPort', 'UprightPort', 'portOut (dev m) b70 (lo8 (zx32 di))',
+             'portOut (dev m) b70 (lo8 (zx32 si))', 'urWall'),
+            ('UprightStore', 'UprightStore', 'a d si dx z r8 r9', 'a d si dx z r9 r8', 'urStoreLoop'),
+            ('UprightTransfer', 'UprightTransfer', '(inc i) (inc j)', '(inc i) j', 'urCopy'),
+            ('UprightWrite', 'UprightWrite', 'send be9 (low di) t2', 'send be9 (low si) t2', 'urPutByte'),
+        ])
+
+    def test_granted_execution(self):
+        self.check_mutations([
+            ('PatrolQuiet', 'PatrolQuiet', 'row l e key', 'row i e key', 'paClean'),
+            ('PatrolPages', 'PatrolPages', 'rows (event m pc) slots', 'rows a slots', 'paNotice'),
+            ('PatrolJoin', 'PatrolJoin', 'events W M a d e b i o p', 'events W M a d e b o i p', 'paBoth'),
+            ('PatrolOffer', 'PatrolOffer', 'base W M m bp sp q ax di si', 'base W M m bp sp q ax si di', 'paChoice'),
+            ('PatrolOffer', 'PatrolOffer', 'kPlain W M e n x', 'kPlain W M e q x', 'paChoice'),
+            ('PatrolMove', 'PatrolMove', 'kAppend W h g', 'kAppend W g h', 'paMove'),
+            ('PatrolMove', 'PatrolMove', 'stable m pc loc', 'stable image pc loc', 'paMove'),
+            ('PatrolPick', 'PatrolPick', 'accepted l s pc b n', 'accepted l s n b pc', 'paPick'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),

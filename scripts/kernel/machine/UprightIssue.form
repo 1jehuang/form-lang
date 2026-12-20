@@ -1,0 +1,36 @@
+import UprightClaim
+import StreamIssue
+
+def URHardware : Prop := forall (W M : Type1) (port : KPort W M) (line : FRTrack W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (v e : XEnv W M XTest) (l i o : XStep)
+    (d : KDecode W M) (p : KOp W M) (s a : XState W M)
+    (g : RMask W M) (ok : FPermit W) (keep : M -> Prop) (bp sp : W), STRegs W M a m bp sp pc -> port m pc n e d ->
+  KReady W M (URDecode W M d e i o g) e b i o p -> xHolds (s (urTest W M g ok keep)) -> XFeeds l i -> XLive W M v l s a ->
+  STOffer W M port line a m pc b n e o (kRun W M p s)
+
+theorem urHardware (again : STAgain) (actual : STActual) (copy : STCopy)
+    (read : URRead) (full : URFull) (accept : URGranted)
+    (signal : STPort) (issue : STPeripheral) : URHardware :=
+  fun (W M : Type1) (port : KPort W M) (line : FRTrack W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (v e : XEnv W M XTest) (l i o : XStep)
+    (d : KDecode W M) (p : KOp W M) (s a : XState W M)
+    (g : RMask W M) (ok : FPermit W) (keep : M -> Prop) (bp sp : W) (regs : STRegs W M a m bp sp pc) (enabled : port m pc n e d)
+    (ready : KReady W M (URDecode W M d e i o g) e b i o p)
+    (grant : xHolds (s (urTest W M g ok keep))) (feed : XFeeds l i) (live : XLive W M v l s a) =>
+    let after := kRun W M p s;
+    let once := xVisit W pc b n (xDone W);
+    fun (Z : Prop) (use : forall (u : KOp W M) (ticks : XVisits W),
+        STIssue W M port line a m pc b n e u ticks -> XVisible o ->
+        XLive W M e o after (kRun W M u a) -> STOpen W M after (kRun W M u a) -> Z) =>
+      kMatched W M (URDecode W M d e i o g) v e s a b l i o p live feed ready Z
+        (fun (u : KOp W M) (dec : URDecode W M d e i o g b u) (vis : XVisible o)
+            (next : XLive W M e o after (kRun W M u a)) =>
+          let y := kRun W M u a;
+          let emit := fun (body : d b u) => use u once (issue W M port line a m pc b n e d u enabled body) vis next;
+          dec Z (fun (body : d b u) (all : STReport W M e o) =>
+            emit body (copy W M after y (actual W M e o after y all next)))
+            (fun (body : d b u) (io : URWhole W M u) =>
+              emit body (again W M e o after y vis next (signal W M u a m bp sp pc (full W M u io) regs)))
+            (fun (body : d b u) (mask : URStable W M i g) (effect : NAction W M u g) =>
+              let now := read W M g ok keep s a v l i mask feed live grant;
+              emit body (again W M e o after y vis next (accept W M g ok keep u a m bp sp pc effect regs now))))
