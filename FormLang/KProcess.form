@@ -403,3 +403,75 @@ theorem kp_eligible_spec (i : Nat) (hi : Lt i four) (s : MSt) (inv : KpValid (sm
       (eq_refl (smem s))
       (@and_right (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))
         (@and_right (Le (smem s (add (kpBase i) two)) kpLimit) (And (Le (smem s (succ (kpBase i))) three) (Iff (Not (Eq Nat (smem s (kpBase i)) zero)) (Eq Nat (smem s (succ (kpBase i))) two))) (inv i hi))))
+
+# Lean wait_once: after a successful exit and no intervening memory changes,
+# the matching reap delivers the exit word at 61, frees the slot, and any
+# further reap (any generation) is rejected without effect.
+def kpXH : Nat -> Heap -> Nat -> Heap := fun (i : Nat) (m : Heap) (x : Nat) => upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three
+def kpRH : Nat -> Heap -> Heap := fun (i : Nat) (m : Heap) => upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero
+theorem kp_xh_gen (i : Nat) (m : Heap) (x : Nat) : Eq Nat (kpXH i m x (add (kpBase i) two)) (m (add (kpBase i) two)) :=
+  @eq_trans Nat (kpXH i m x (add (kpBase i) two)) (upd (upd m (kpBase i) zero) (add (kpBase i) three) x (add (kpBase i) two)) (m (add (kpBase i) two))
+    (kp_mis (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero))
+    (@eq_trans Nat (upd (upd m (kpBase i) zero) (add (kpBase i) three) x (add (kpBase i) two)) (upd m (kpBase i) zero (add (kpBase i) two)) (m (add (kpBase i) two))
+      (kp_mis (upd m (kpBase i) zero) (add (kpBase i) three) x (add (kpBase i) two) (kp_ne_dn (add (kpBase i) two) zero))
+      (kp_mis m (kpBase i) zero (add (kpBase i) two) (kp_ne_up (kpBase i) one)))
+theorem kp_xh_st (i : Nat) (m : Heap) (x : Nat) : Eq Nat (kpXH i m x (add (kpBase i) three)) x :=
+  @eq_trans Nat (kpXH i m x (add (kpBase i) three)) (upd (upd m (kpBase i) zero) (add (kpBase i) three) x (add (kpBase i) three)) x
+    (kp_mis (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three (add (kpBase i) three) (kp_ne_up (succ (kpBase i)) one))
+    (kp_hit (upd m (kpBase i) zero) (add (kpBase i) three) x)
+theorem kp_rh_61 (i : Nat) (m : Heap) : Eq Nat (kpRH i m (add (mul ten six) one)) (m (add (kpBase i) three)) :=
+  @eq_trans Nat (kpRH i m (add (mul ten six) one)) (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (add (mul ten six) one)) (m (add (kpBase i) three))
+    (kp_mis (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero (add (mul ten six) one) (kp_ne61 i one))
+    (@eq_trans Nat (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (add (mul ten six) one)) (upd m (add (mul ten six) one) (m (add (kpBase i) three)) (add (mul ten six) one)) (m (add (kpBase i) three))
+      (kp_mis (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (add (mul ten six) one) (kp_ne61 i three))
+      (kp_hit m (add (mul ten six) one) (m (add (kpBase i) three))))
+
+def KpWaitOut : Nat -> MSt -> MSt -> MSt -> Prop := fun (i : Nat) (s v z : MSt) =>
+  And (Eq Nat (sregs v (add ten six)) one) (And (Eq Nat (smem v (add (mul ten six) one)) (sregs s one)) (And (Eq Nat (smem v (succ (kpBase i))) zero)
+    (And (Eq Nat (sregs z (add ten six)) zero) (Eq Heap (smem z) (smem v)))))
+
+theorem kp_wait_once (i : Nat) (fits : Le (add (kpDst i) eight) kpC) (s t u v w z : MSt) (c d e : Cost)
+    (leave : KpCode (process i kpExit) s t c) (ok : Eq Nat (sregs t (add ten six)) one)
+    (same : Eq Heap (smem u) (smem t)) (pid : Eq Nat (sregs u zero) (sregs s zero))
+    (wait : KpCode (process i kpReap) u v d)
+    (again : Eq Heap (smem w) (smem v)) (retry : KpCode (process i kpReap) w z e) : KpWaitOut i s v z :=
+  kp_res_ok i kpExit s t (kp_contract_exit i s t c leave) (kp_one_nz (sregs t (add ten six)) ok) (KpWaitOut i s v z)
+    (fun (ax : kpAllowed i kpExit s) (ex : And (Eq Nat (sregs t (add ten six)) one) (Eq Heap (smem t) (kpXH i (smem s) (sregs s one)))) =>
+      (fun (tx : Eq Heap (smem t) (kpXH i (smem s) (sregs s one))) =>
+      (fun (au : kpAllowed i kpReap u) =>
+        (fun (rv : And (Eq Nat (sregs v (add ten six)) one) (Eq Heap (smem v) (kpRH i (smem u)))) =>
+          (fun (vx : Eq Heap (smem v) (kpRH i (smem u))) =>
+          (fun (free : Eq Nat (smem v (succ (kpBase i))) zero) =>
+            (fun (nz : KpNoop w z) =>
+              @and_intro (Eq Nat (sregs v (add ten six)) one) (And (Eq Nat (smem v (add (mul ten six) one)) (sregs s one)) (And (Eq Nat (smem v (succ (kpBase i))) zero) (And (Eq Nat (sregs z (add ten six)) zero) (Eq Heap (smem z) (smem v)))))
+                (@and_left (Eq Nat (sregs v (add ten six)) one) (Eq Heap (smem v) (kpRH i (smem u))) rv)
+              (@and_intro (Eq Nat (smem v (add (mul ten six) one)) (sregs s one)) (And (Eq Nat (smem v (succ (kpBase i))) zero) (And (Eq Nat (sregs z (add ten six)) zero) (Eq Heap (smem z) (smem v))))
+                (@eq_trans Nat (smem v (add (mul ten six) one)) (kpRH i (smem u) (add (mul ten six) one)) (sregs s one) (kp_at (smem v) (kpRH i (smem u)) (add (mul ten six) one) vx)
+                  (@eq_trans Nat (kpRH i (smem u) (add (mul ten six) one)) (smem u (add (kpBase i) three)) (sregs s one) (kp_rh_61 i (smem u))
+                    (@eq_trans Nat (smem u (add (kpBase i) three)) (smem t (add (kpBase i) three)) (sregs s one) (kp_at (smem u) (smem t) (add (kpBase i) three) same)
+                      (@eq_trans Nat (smem t (add (kpBase i) three)) (kpXH i (smem s) (sregs s one) (add (kpBase i) three)) (sregs s one) (kp_at (smem t) (kpXH i (smem s) (sregs s one)) (add (kpBase i) three) tx)
+                        (kp_xh_st i (smem s) (sregs s one))))))
+              (@and_intro (Eq Nat (smem v (succ (kpBase i))) zero) (And (Eq Nat (sregs z (add ten six)) zero) (Eq Heap (smem z) (smem v))) free
+              (@and_intro (Eq Nat (sregs z (add ten six)) zero) (Eq Heap (smem z) (smem v))
+                (@and_left (Eq Nat (sregs z (add ten six)) zero) (Eq Heap (smem z) (smem w)) nz)
+                (@eq_trans Heap (smem z) (smem w) (smem v) (@and_right (Eq Nat (sregs z (add ten six)) zero) (Eq Heap (smem z) (smem w)) nz) again)))))
+            (kp_res_rej i kpReap w z (kp_contract_reap i w z e retry)
+              (fun (aw : kpAllowed i kpReap w) => zero_ne_succ two Falsity
+                (@eq_trans Nat zero (smem w (succ (kpBase i))) three
+                  (@eq_symm Nat (smem w (succ (kpBase i))) zero (@eq_trans Nat (smem w (succ (kpBase i))) (smem v (succ (kpBase i))) zero (kp_at (smem w) (smem v) (succ (kpBase i)) again) free))
+                  (kpa_ph (kpBound kpReap) i kpReap w aw)))))
+          (@eq_trans Nat (smem v (succ (kpBase i))) (kpRH i (smem u) (succ (kpBase i))) zero (kp_at (smem v) (kpRH i (smem u)) (succ (kpBase i)) vx)
+            (kp_hit (upd (upd (smem u) (add (mul ten six) one) (smem u (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero)))
+          (@and_right (Eq Nat (sregs v (add ten six)) one) (Eq Heap (smem v) (kpRH i (smem u))) rv))
+        (kp_res_eff i kpReap u v (kp_contract_reap i u v d wait) au))
+      (@and_intro (Eq Nat (smem u (succ (kpBase i))) three) (And (Eq Nat (smem u (add (kpBase i) two)) (sregs u zero)) (Le (sregs u zero) kpLimit))
+        (@eq_trans Nat (smem u (succ (kpBase i))) (smem t (succ (kpBase i))) three (kp_at (smem u) (smem t) (succ (kpBase i)) same)
+          (@eq_trans Nat (smem t (succ (kpBase i))) (kpXH i (smem s) (sregs s one) (succ (kpBase i))) three (kp_at (smem t) (kpXH i (smem s) (sregs s one)) (succ (kpBase i)) tx)
+            (kp_hit (upd (upd (smem s) (kpBase i) zero) (add (kpBase i) three) (sregs s one)) (succ (kpBase i)) three)))
+        (@and_intro (Eq Nat (smem u (add (kpBase i) two)) (sregs u zero)) (Le (sregs u zero) kpLimit)
+          (@eq_trans Nat (smem u (add (kpBase i) two)) (smem t (add (kpBase i) two)) (sregs u zero) (kp_at (smem u) (smem t) (add (kpBase i) two) same)
+            (@eq_trans Nat (smem t (add (kpBase i) two)) (kpXH i (smem s) (sregs s one) (add (kpBase i) two)) (sregs u zero) (kp_at (smem t) (kpXH i (smem s) (sregs s one)) (add (kpBase i) two) tx)
+              (@eq_trans Nat (kpXH i (smem s) (sregs s one) (add (kpBase i) two)) (smem s (add (kpBase i) two)) (sregs u zero) (kp_xh_gen i (smem s) (sregs s one))
+                (@eq_trans Nat (smem s (add (kpBase i) two)) (sregs s zero) (sregs u zero) (kpa_gen (kpBound kpExit) i kpExit s ax) (@eq_symm Nat (sregs u zero) (sregs s zero) pid)))))
+          (@eq_subst Nat (sregs s zero) (sregs u zero) (fun (g : Nat) => Le g kpLimit) (@eq_symm Nat (sregs u zero) (sregs s zero) pid) (kpa_le (kpBound kpExit) i kpExit s ax)))))
+      (@and_right (Eq Nat (sregs t (add ten six)) one) (Eq Heap (smem t) (kpXH i (smem s) (sregs s one))) ex))
