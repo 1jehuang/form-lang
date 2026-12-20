@@ -1,0 +1,354 @@
+import Rv64Lay
+
+# Port of Rv64Proof.lean "Whole-program simulation" and "Cost map": SRun,
+# SRun.toSteps, RSteps.one (rsteps_one, Rv64Sem), sim, sim_halt,
+# lowerA_correct, rvLen_add/sub/ld/st/fence/bz/jmp, liS_len_pos, rvLen_li.
+# Restatements (as in X64Proof.form): an existential conclusion is a CPS
+# eliminator (SOut, CCOut); `0 <= pc /\ pc <= C.length` is
+# `pc = ofNat k /\ k <= ilen C`. Names get an r6 prefix where X64Proof
+# already owns the bare one.
+
+# ---------------------------------------------------------------------------
+# SRun.
+def R6RelC : Type := Int -> MSt -> Int -> MSt -> Cost -> Nat -> Prop
+def R6SRefl : R6RelC -> Prop := fun (R : R6RelC) => forall (pc : Int) (s : MSt), R pc s pc s c0 zero
+def R6SStep : IList -> Nat -> R6RelC -> Prop := fun (C : IList) (N : Nat) (R : R6RelC) =>
+  forall (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost) (n : Nat),
+    Eq OInstr (fetch C pc) (isome i) -> Safe N i s -> R (stepPc i pc s) (stepSt i s) pc2 s2 c n -> R pc s pc2 s2 (costAdd (stepC i) c) (add (rvLen i) n)
+def R6SRun : IList -> Nat -> R6RelC := fun (C : IList) (N : Nat) (a : Int) (s : MSt) (b : Int) (s2 : MSt) (c : Cost) (n : Nat) =>
+  forall (R : R6RelC), R6SRefl R -> R6SStep C N R -> R a s b s2 c n
+theorem r6srun_refl (C : IList) (N : Nat) (pc : Int) (s : MSt) : R6SRun C N pc s pc s c0 zero :=
+  fun (R : R6RelC) (hr : R6SRefl R) (hs : R6SStep C N R) => hr pc s
+theorem r6srun_step (C : IList) (N : Nat) (pc : Int) (s : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c : Cost) (n : Nat)
+    (hf : Eq OInstr (fetch C pc) (isome i)) (hs : Safe N i s) (h : R6SRun C N (stepPc i pc s) (stepSt i s) pc2 s2 c n) :
+    R6SRun C N pc s pc2 s2 (costAdd (stepC i) c) (add (rvLen i) n) :=
+  fun (R : R6RelC) (hr : R6SRefl R) (hc : R6SStep C N R) => hc pc s i pc2 s2 c n hf hs (h R hr hc)
+# SRun.toSteps.
+theorem r6srun_toSteps (C : IList) (N : Nat) (a b : Int) (s s2 : MSt) (c : Cost) (n : Nat) (h : R6SRun C N a s b s2 c n) : Steps C a s b s2 c :=
+  h (fun (a0 : Int) (x0 : MSt) (b0 : Int) (x2 : MSt) (c1 : Cost) (n1 : Nat) => Steps C a0 x0 b0 x2 c1)
+    (fun (pc : Int) (x : MSt) => steps_refl C pc x)
+    (fun (pc : Int) (x : MSt) (i : Instr) (pc2 : Int) (x2 : MSt) (c1 : Cost) (n1 : Nat) (hf : Eq OInstr (fetch C pc) (isome i)) (hs : Safe N i x)
+         (ih : Steps C (stepPc i pc x) (stepSt i x) pc2 x2 c1)
+         (R : Int -> MSt -> Int -> MSt -> Cost -> Prop) (r : forall (p : Int) (y : MSt), R p y p y c0)
+         (st : forall (p : Int) (y : MSt) (j : Instr) (p2 : Int) (y2 : MSt) (c2 : Cost),
+           Eq OInstr (fetch C p) (isome j) -> R (stepPc j p y) (stepSt j y) p2 y2 c2 -> R p y p2 y2 (costAdd (stepC j) c2)) =>
+      st pc x i pc2 x2 c1 hf (ih R r st))
+
+# ---------------------------------------------------------------------------
+# Arithmetic and small facts.
+theorem r6ofnat_sn (c : Nat) : Eq Int (ofNat c) (subNatNat c zero) := int_eta (ofNat c)
+theorem r6jmp_arith (c X : Nat) : Eq Int (intAdd (ofNat c) (subNatNat X c)) (ofNat X) :=
+  @eq_trans Int (intAdd (ofNat c) (subNatNat X c)) (intAdd (subNatNat c zero) (subNatNat X c)) (ofNat X)
+    (@eq_congr Int Int (ofNat c) (subNatNat c zero) (fun (z : Int) => intAdd z (subNatNat X c)) (r6ofnat_sn c))
+    (@eq_trans Int (intAdd (subNatNat c zero) (subNatNat X c)) (subNatNat (add c X) (add zero c)) (ofNat X) (add_sub c zero X c)
+      (@eq_trans Int (subNatNat (add c X) (add zero c)) (subNatNat X zero) (ofNat X)
+        (sub_eq (add c X) (add zero c) X zero (@eq_congr Nat Nat c (add zero c) (fun (z : Nat) => add z X) (@eq_symm Nat (add zero c) c (zero_add c))))
+        (@eq_symm Int (ofNat X) (subNatNat X zero) (r6ofnat_sn X))))
+theorem r6nn_eq : forall (x : Int), Holds (nonneg x) -> Eq Int x (ofNat (toNat x)) :=
+  intInd (fun (x : Int) => Holds (nonneg x) -> Eq Int x (ofNat (toNat x)))
+    (fun (n : Nat) (h : Holds yes) => eq_refl (ofNat n))
+    (fun (n : Nat) (h : Holds no) => holds_no h (Eq Int (negSucc n) (ofNat zero)))
+def R6ILt : IList -> Prop := fun (C : IList) => forall (k : Nat) (i : Instr), Eq OInstr (iget C k) (isome i) -> Lt k (ilen C)
+theorem r6iget_lt : forall (C : IList), R6ILt C :=
+  ilistInd R6ILt (fun (k : Nat) (i : Instr) (h : Eq OInstr inone (isome i)) => none_ne_some h (Lt k zero))
+    (fun (x : Instr) (t : IList) (ih : R6ILt t) (k : Nat) =>
+      nat_cases k (fun (m : Nat) => forall (i : Instr), Eq OInstr (iget (icons x t) m) (isome i) -> Lt m (ilen (icons x t)))
+        (fun (i : Instr) (h : Eq OInstr (isome x) (isome i)) => decide)
+        (fun (m : Nat) (i : Instr) (h : Eq OInstr (iget t m) (isome i)) => ih m i h))
+theorem r6ofnat_inj (a b : Nat) (e : Eq Int (ofNat a) (ofNat b)) : Eq Nat a b := @eq_congr Int Nat (ofNat a) (ofNat b) toNat e
+
+# Lean tgt_ok in the `pc + d = ofNat m` form.
+def R6Tg : IList -> Nat -> Int -> Int -> Prop := fun (C : IList) (k : Nat) (d o : Int) => forall (X : Prop),
+  (forall (m : Nat), Eq Int (intAdd (ofNat k) d) (ofNat m) -> Le m (ilen C) -> Eq Int o (subNatNat (r6start C m) (r6start C k)) -> X) -> X
+theorem r6tg (C : IList) (k : Nat) (d o : Int) (h : Eq RIR (r6tgt C k d) (riok o)) : R6Tg C k d o :=
+  fun (X : Prop) (kk : forall (m : Nat), Eq Int (intAdd (ofNat k) d) (ofNat m) -> Le m (ilen C) -> Eq Int o (subNatNat (r6start C m) (r6start C k)) -> X) =>
+    r6tgt_ok C k d o h X (fun (h0 : Holds (nonneg (r6T k d)))
+        (h12 : And (Le (toNat (r6T k d)) (ilen C)) (Eq Int o (subNatNat (r6start C (toNat (r6T k d))) (r6start C k)))) =>
+      h12 X (fun (h1 : Le (toNat (r6T k d)) (ilen C)) (h2 : Eq Int o (subNatNat (r6start C (toNat (r6T k d))) (r6start C k))) =>
+        kk (toNat (r6T k d)) (r6nn_eq (r6T k d) h0) h1 h2))
+
+# ---------------------------------------------------------------------------
+# Simulation outcome.
+def R6SOut : Nat -> Nat -> IList -> R6L -> Int -> MSt -> Nat -> Nat -> RSt -> Prop :=
+  fun (gp N : Nat) (C : IList) (P : R6L) (pc2 : Int) (s2 : MSt) (n k : Nat) (t : RSt) => forall (X : Prop),
+    (forall (t2 : RSt) (k2 : Nat), Eq Int pc2 (ofNat k2) -> Le k2 (ilen C) -> RSteps P (ofNat (r6start C k)) t (ofNat (r6start C k2)) t2 n -> Rel gp N s2 t2 -> X) -> X
+def R6SimM : Nat -> Nat -> IList -> R6L -> Int -> MSt -> Int -> MSt -> Nat -> Prop :=
+  fun (gp N : Nat) (C : IList) (P : R6L) (pc : Int) (s : MSt) (pc2 : Int) (s2 : MSt) (n : Nat) =>
+    forall (t : RSt) (k : Nat), Eq Int pc (ofNat k) -> Le k (ilen C) -> Rel gp N s t -> R6SOut gp N C P pc2 s2 n k t
+theorem r6sout_pre (gp N : Nat) (C : IList) (P : R6L) (pc2 : Int) (s2 : MSt) (n m k j : Nat) (t t1 : RSt)
+    (r1 : RSteps P (ofNat (r6start C k)) t (ofNat (r6start C j)) t1 m) (h : R6SOut gp N C P pc2 s2 n j t1) : R6SOut gp N C P pc2 s2 (add m n) k t :=
+  fun (X : Prop) (kk : forall (t2 : RSt) (k2 : Nat), Eq Int pc2 (ofNat k2) -> Le k2 (ilen C) -> RSteps P (ofNat (r6start C k)) t (ofNat (r6start C k2)) t2 (add m n) -> Rel gp N s2 t2 -> X) =>
+    h X (fun (t2 : RSt) (k2 : Nat) (e : Eq Int pc2 (ofNat k2)) (hl : Le k2 (ilen C)) (r2 : RSteps P (ofNat (r6start C j)) t1 (ofNat (r6start C k2)) t2 n) (R2 : Rel gp N s2 t2) =>
+      kk t2 k2 e hl (rsteps_trans P (ofNat (r6start C k)) (ofNat (r6start C j)) (ofNat (r6start C k2)) t t1 t2 m n r1 r2) R2)
+theorem r6rs_cast (P : R6L) (a a2 b b2 : Nat) (t t2 : RSt) (n n2 : Nat) (ea : Eq Nat a a2) (eb : Eq Nat b b2) (en : Eq Nat n n2)
+    (h : RSteps P (ofNat a) t (ofNat b) t2 n) : RSteps P (ofNat a2) t (ofNat b2) t2 n2 :=
+  @eq_subst Nat n n2 (fun (z : Nat) => RSteps P (ofNat a2) t (ofNat b2) t2 z) en
+    (@eq_subst Nat b b2 (fun (z : Nat) => RSteps P (ofNat a2) t (ofNat z) t2 n) eb
+      (@eq_subst Nat a a2 (fun (z : Nat) => RSteps P (ofNat z) t (ofNat b) t2 n) ea h))
+theorem r6fetch_P (P pre post : R6L) (i : RI) (hP : Eq R6L P (r6app pre (r6app (r61 i) post))) : Eq ORI (fetchR P (ofNat (r6len pre))) (orSome i) :=
+  @eq_subst R6L (r6app pre (r6app (r61 i) post)) P (fun (Q : R6L) => Eq ORI (fetchR Q (ofNat (r6len pre))) (orSome i))
+    (@eq_symm R6L P (r6app pre (r6app (r61 i) post)) hP) (fetchR_mid pre post i)
+theorem r6hp_sub (P pre b b2 post : R6L) (e : Eq R6L b b2) (hP : Eq R6L P (r6app pre (r6app b post))) : Eq R6L P (r6app pre (r6app b2 post)) :=
+  @eq_subst R6L b b2 (fun (z : R6L) => Eq R6L P (r6app pre (r6app z post))) e hP
+
+# Case basic.
+theorem r6cb_steps (C : IList) (k : Nat) (i : Instr) (P pre b post : R6L) (t : RSt) (hf : Eq OInstr (iget C k) (isome i)) (hb : Eq RLR (lowerI C k i) (rlok b))
+    (hP : Eq R6L P (r6app pre (r6app b post))) (hpre : Eq Nat (r6len pre) (r6start C k)) (hq : AllSeq b) :
+    RSteps P (ofNat (r6start C k)) t (ofNat (r6start C (succ k))) (execL b t) (rvLen i) :=
+  r6rs_cast P (r6len pre) (r6start C k) (add (r6len pre) (r6len b)) (r6start C (succ k)) t (execL b t) (r6len b) (rvLen i) hpre
+    (@eq_trans Nat (add (r6len pre) (r6len b)) (add (r6start C k) (rvLen i)) (r6start C (succ k))
+      (r6cong2 add (r6len pre) (r6start C k) (r6len b) (rvLen i) hpre (r6lowerI_len C k i b hb))
+      (@eq_symm Nat (r6start C (succ k)) (add (r6start C k) (rvLen i)) (r6start_succ C k i hf)))
+    (r6lowerI_len C k i b hb)
+    (@eq_subst R6L (r6app pre (r6app b post)) P (fun (Q : R6L) => RSteps Q (ofNat (r6len pre)) t (ofNat (add (r6len pre) (r6len b))) (execL b t) (r6len b))
+      (@eq_symm R6L P (r6app pre (r6app b post)) hP) (run_seq post b pre t hq))
+theorem r6sim_cb (gp N : Nat) (C : IList) (P pre post b : R6L) (k : Nat) (s : MSt) (t : RSt) (pc2 : Int) (s2 : MSt) (n : Nat) (bb : Basic)
+    (hf : Eq OInstr (iget C k) (isome (ib bb))) (hb : Eq RLR (lowerI C k (ib bb)) (rlok b)) (hP : Eq R6L P (r6app pre (r6app b post)))
+    (hpre : Eq Nat (r6len pre) (r6start C k)) (hs : Safe N (ib bb) s) (hR : Rel gp N s t)
+    (ih : R6SimM gp N C P (ofNat (succ k)) (execB bb s) pc2 s2 n) : R6SOut gp N C P pc2 s2 (add (rvLen (ib bb)) n) k t :=
+  sim_basic gp N bb b s t hb hR hs (R6SOut gp N C P pc2 s2 (add (rvLen (ib bb)) n) k t)
+    (fun (R1 : Rel gp N (execB bb s) (execL b t)) (hq : AllSeq b) =>
+      r6sout_pre gp N C P pc2 s2 n (rvLen (ib bb)) k (succ k) t (execL b t)
+        (r6cb_steps C k (ib bb) P pre b post t hf hb hP hpre hq)
+        (ih (execL b t) (succ k) (eq_refl (ofNat (succ k))) (r6iget_lt C k (ib bb) hf) R1))
+
+# Case jmp.
+theorem r6sim_cj (gp N : Nat) (C : IList) (P pre post b : R6L) (k : Nat) (s : MSt) (t : RSt) (pc2 : Int) (s2 : MSt) (n : Nat) (d : Int)
+    (hb : Eq RLR (lowerI C k (jmp d)) (rlok b)) (hP : Eq R6L P (r6app pre (r6app b post)))
+    (hpre : Eq Nat (r6len pre) (r6start C k)) (hR : Rel gp N s t)
+    (ih : R6SimM gp N C P (intAdd (ofNat k) d) s pc2 s2 n) : R6SOut gp N C P pc2 s2 (add one n) k t :=
+  r6lowerI_jmp C k d b hb (R6SOut gp N C P pc2 s2 (add one n) k t)
+    (fun (o : Int) (hh : And (Eq RIR (r6tgt C k d) (riok o)) (Eq R6L b (r61 (rj o)))) =>
+      hh (R6SOut gp N C P pc2 s2 (add one n) k t) (fun (ho : Eq RIR (r6tgt C k d) (riok o)) (e : Eq R6L b (r61 (rj o))) =>
+        r6tg C k d o ho (R6SOut gp N C P pc2 s2 (add one n) k t)
+          (fun (m : Nat) (ev : Eq Int (intAdd (ofNat k) d) (ofNat m)) (hl : Le m (ilen C)) (eo : Eq Int o (subNatNat (r6start C m) (r6start C k))) =>
+            r6sout_pre gp N C P pc2 s2 n one k m t t
+              (r6rs_cast P (r6len pre) (r6start C k) (r6start C m) (r6start C m) t t one one hpre (eq_refl (r6start C m)) (eq_refl one)
+                (rsteps_one P (ofNat (r6len pre)) (ofNat (r6start C m)) t (rj o)
+                  (r6fetch_P P pre post (rj o) (r6hp_sub P pre b (r61 (rj o)) post e hP))
+                  (@eq_congr Int ROI (intAdd (ofNat (r6len pre)) o) (ofNat (r6start C m)) roSome
+                    (@eq_subst Nat (r6start C k) (r6len pre) (fun (z : Nat) => Eq Int (intAdd (ofNat z) o) (ofNat (r6start C m))) (@eq_symm Nat (r6len pre) (r6start C k) hpre)
+                      (@eq_subst Int (subNatNat (r6start C m) (r6start C k)) o (fun (w : Int) => Eq Int (intAdd (ofNat (r6start C k)) w) (ofNat (r6start C m)))
+                        (@eq_symm Int o (subNatNat (r6start C m) (r6start C k)) eo) (r6jmp_arith (r6start C k) (r6start C m)))))))
+              (ih t m ev hl hR))))
+
+# Case bz: one `beq (5+r) x0 o`.
+def R6BZc : Nat -> Nat -> IList -> R6L -> R6L -> Nat -> Int -> Int -> Nat -> MSt -> RSt -> Int -> MSt -> Nat -> Bit -> Prop :=
+  fun (gp N : Nat) (C : IList) (P pre : R6L) (k : Nat) (d o : Int) (r : Nat) (s : MSt) (t : RSt) (pc2 : Int) (s2 : MSt) (n : Nat) (z : Bit) =>
+    Eq Bit (beq (sregs s r) zero) z -> R6SimM gp N C P (pick Int z (intAdd (ofNat k) d) (intAdd (ofNat k) ione)) s pc2 s2 n ->
+    Eq ORI (fetchR P (ofNat (r6len pre))) (orSome (rbeq (add five r) zero o)) ->
+    R6SOut gp N C P pc2 s2 (add one n) k t
+theorem r6next_bz (t : RSt) (pc : Int) (r : Nat) (o : Int) (v : Nat) (hv : Eq Nat (rsrd t (add five r)) v) :
+    Eq ROI (r6next (rbeq (add five r) zero o) pc t) (roSome (pick Int (beq v zero) (intAdd pc o) (intAdd pc ione))) :=
+  @eq_subst Nat (rsrd t (add five r)) v (fun (y : Nat) => Eq ROI (r6next (rbeq (add five r) zero o) pc t) (roSome (pick Int (beq y zero) (intAdd pc o) (intAdd pc ione))))
+    hv (eq_refl (r6next (rbeq (add five r) zero o) pc t))
+theorem r6sim_bzc (gp N : Nat) (C : IList) (P pre : R6L) (k : Nat) (d o : Int) (r : Nat) (s : MSt) (t : RSt) (pc2 : Int) (s2 : MSt) (n : Nat)
+    (hpre : Eq Nat (r6len pre) (r6start C k)) (hR : Rel gp N s t) (hk : Lt k (ilen C)) (hst : Eq Nat (r6start C (succ k)) (add (r6start C k) one))
+    (hv : Eq Nat (rsrd t (add five r)) (sregs s r))
+    (m : Nat) (ev : Eq Int (intAdd (ofNat k) d) (ofNat m)) (hl : Le m (ilen C)) (eo : Eq Int o (subNatNat (r6start C m) (r6start C k))) :
+    forall (z : Bit), R6BZc gp N C P pre k d o r s t pc2 s2 n z :=
+  bitInd (R6BZc gp N C P pre k d o r s t pc2 s2 n)
+    (fun (hz : Eq Bit (beq (sregs s r) zero) yes) (ih : R6SimM gp N C P (intAdd (ofNat k) d) s pc2 s2 n)
+         (hf : Eq ORI (fetchR P (ofNat (r6len pre))) (orSome (rbeq (add five r) zero o))) =>
+      r6sout_pre gp N C P pc2 s2 n one k m t t
+        (r6rs_cast P (r6len pre) (r6start C k) (r6start C m) (r6start C m) t t one one hpre (eq_refl (r6start C m)) (eq_refl one)
+          (rsteps_one P (ofNat (r6len pre)) (ofNat (r6start C m)) t (rbeq (add five r) zero o) hf
+            (@eq_trans ROI (r6next (rbeq (add five r) zero o) (ofNat (r6len pre)) t)
+              (roSome (pick Int (beq (sregs s r) zero) (intAdd (ofNat (r6len pre)) o) (intAdd (ofNat (r6len pre)) ione))) (roSome (ofNat (r6start C m)))
+              (r6next_bz t (ofNat (r6len pre)) r o (sregs s r) hv)
+              (@eq_subst Bit yes (beq (sregs s r) zero) (fun (w : Bit) => Eq ROI (roSome (pick Int w (intAdd (ofNat (r6len pre)) o) (intAdd (ofNat (r6len pre)) ione))) (roSome (ofNat (r6start C m))))
+                (@eq_symm Bit (beq (sregs s r) zero) yes hz)
+                (@eq_congr Int ROI (intAdd (ofNat (r6len pre)) o) (ofNat (r6start C m)) roSome
+                  (@eq_subst Nat (r6start C k) (r6len pre) (fun (y : Nat) => Eq Int (intAdd (ofNat y) o) (ofNat (r6start C m))) (@eq_symm Nat (r6len pre) (r6start C k) hpre)
+                    (@eq_subst Int (subNatNat (r6start C m) (r6start C k)) o (fun (w : Int) => Eq Int (intAdd (ofNat (r6start C k)) w) (ofNat (r6start C m)))
+                      (@eq_symm Int o (subNatNat (r6start C m) (r6start C k)) eo) (r6jmp_arith (r6start C k) (r6start C m)))))))))
+        (ih t m ev hl hR))
+    (fun (hz : Eq Bit (beq (sregs s r) zero) no) (ih : R6SimM gp N C P (ofNat (succ k)) s pc2 s2 n)
+         (hf : Eq ORI (fetchR P (ofNat (r6len pre))) (orSome (rbeq (add five r) zero o))) =>
+      r6sout_pre gp N C P pc2 s2 n one k (succ k) t t
+        (r6rs_cast P (r6len pre) (r6start C k) (succ (r6len pre)) (r6start C (succ k)) t t one one hpre
+          (@eq_symm Nat (r6start C (succ k)) (succ (r6len pre))
+            (@eq_trans Nat (r6start C (succ k)) (add (r6start C k) one) (succ (r6len pre)) hst
+              (@eq_congr Nat Nat (r6start C k) (r6len pre) succ (@eq_symm Nat (r6len pre) (r6start C k) hpre))))
+          (eq_refl one)
+          (rsteps_one P (ofNat (r6len pre)) (ofNat (succ (r6len pre))) t (rbeq (add five r) zero o) hf
+            (@eq_trans ROI (r6next (rbeq (add five r) zero o) (ofNat (r6len pre)) t)
+              (roSome (pick Int (beq (sregs s r) zero) (intAdd (ofNat (r6len pre)) o) (intAdd (ofNat (r6len pre)) ione))) (roSome (ofNat (succ (r6len pre))))
+              (r6next_bz t (ofNat (r6len pre)) r o (sregs s r) hv)
+              (@eq_subst Bit no (beq (sregs s r) zero) (fun (w : Bit) => Eq ROI (roSome (pick Int w (intAdd (ofNat (r6len pre)) o) (intAdd (ofNat (r6len pre)) ione))) (roSome (ofNat (succ (r6len pre)))))
+                (@eq_symm Bit (beq (sregs s r) zero) no hz) (eq_refl (roSome (ofNat (succ (r6len pre)))))))))
+        (ih t (succ k) (eq_refl (ofNat (succ k))) hk hR))
+theorem r6sim_cz (gp N : Nat) (C : IList) (P pre post b : R6L) (k : Nat) (s : MSt) (t : RSt) (pc2 : Int) (s2 : MSt) (n : Nat) (r : Nat) (d : Int)
+    (hf : Eq OInstr (iget C k) (isome (bz r d))) (hb : Eq RLR (lowerI C k (bz r d)) (rlok b)) (hP : Eq R6L P (r6app pre (r6app b post)))
+    (hpre : Eq Nat (r6len pre) (r6start C k)) (hR : Rel gp N s t)
+    (ih : R6SimM gp N C P (pick Int (beq (sregs s r) zero) (intAdd (ofNat k) d) (intAdd (ofNat k) ione)) s pc2 s2 n) : R6SOut gp N C P pc2 s2 (add one n) k t :=
+  r6lowerI_bz C k r d b hb (R6SOut gp N C P pc2 s2 (add one n) k t)
+    (fun (hr : Le r r6n26) (ex : Ex Int (fun (o : Int) => And (Eq RIR (r6tgt C k d) (riok o)) (Eq R6L b (r61 (rbeq (add five r) zero o))))) =>
+      ex (R6SOut gp N C P pc2 s2 (add one n) k t) (fun (o : Int) (hh : And (Eq RIR (r6tgt C k d) (riok o)) (Eq R6L b (r61 (rbeq (add five r) zero o)))) =>
+        hh (R6SOut gp N C P pc2 s2 (add one n) k t) (fun (ho : Eq RIR (r6tgt C k d) (riok o)) (e : Eq R6L b (r61 (rbeq (add five r) zero o))) =>
+          r6tg C k d o ho (R6SOut gp N C P pc2 s2 (add one n) k t)
+            (fun (m : Nat) (ev : Eq Int (intAdd (ofNat k) d) (ofNat m)) (hl : Le m (ilen C)) (eo : Eq Int o (subNatNat (r6start C m) (r6start C k))) =>
+              r6sim_bzc gp N C P pre k d o r s t pc2 s2 n hpre hR (r6iget_lt C k (bz r d) hf) (r6start_succ C k (bz r d) hf)
+                (rel_rd gp N s t hR r hr) m ev hl eo
+                (beq (sregs s r) zero) (eq_refl (beq (sregs s r) zero)) ih
+                (r6fetch_P P pre post (rbeq (add five r) zero o) (r6hp_sub P pre b (r61 (rbeq (add five r) zero o)) post e hP))))))
+
+# Per-instruction dispatch.
+def R6Slot : IList -> Nat -> Instr -> R6L -> R6L -> R6L -> R6L -> Prop := fun (C : IList) (k : Nat) (i : Instr) (P b pre post : R6L) =>
+  And (Eq RLR (lowerI C k i) (rlok b)) (And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k)))
+def R6KM : Nat -> Nat -> IList -> R6L -> Nat -> MSt -> RSt -> Int -> MSt -> Nat -> R6L -> R6L -> R6L -> Instr -> Prop :=
+  fun (gp N : Nat) (C : IList) (P : R6L) (k : Nat) (s : MSt) (t : RSt) (pc2 : Int) (s2 : MSt) (n : Nat) (b pre post : R6L) (i : Instr) =>
+    Eq OInstr (iget C k) (isome i) -> Safe N i s -> R6SimM gp N C P (stepPc i (ofNat k) s) (stepSt i s) pc2 s2 n ->
+    R6Slot C k i P b pre post -> R6SOut gp N C P pc2 s2 (add (rvLen i) n) k t
+theorem r6sim_k (gp N : Nat) (C : IList) (P : R6L) (k : Nat) (s : MSt) (t : RSt) (pc2 : Int) (s2 : MSt) (n : Nat) (b pre post : R6L) (hR : Rel gp N s t) :
+    forall (i : Instr), R6KM gp N C P k s t pc2 s2 n b pre post i :=
+  instrInd (R6KM gp N C P k s t pc2 s2 n b pre post)
+    (fun (bb : Basic) (hf : Eq OInstr (iget C k) (isome (ib bb))) (hs : Safe N (ib bb) s) (ih : R6SimM gp N C P (ofNat (succ k)) (execB bb s) pc2 s2 n)
+         (sl : R6Slot C k (ib bb) P b pre post) =>
+      sl (R6SOut gp N C P pc2 s2 (add (rvLen (ib bb)) n) k t) (fun (hb : Eq RLR (lowerI C k (ib bb)) (rlok b))
+          (h2 : And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k))) =>
+        h2 (R6SOut gp N C P pc2 s2 (add (rvLen (ib bb)) n) k t) (fun (hP : Eq R6L P (r6app pre (r6app b post))) (hpre : Eq Nat (r6len pre) (r6start C k)) =>
+          r6sim_cb gp N C P pre post b k s t pc2 s2 n bb hf hb hP hpre hs hR ih)))
+    (fun (r : Nat) (d : Int) (hf : Eq OInstr (iget C k) (isome (bz r d))) (hs : Truth)
+         (ih : R6SimM gp N C P (pick Int (beq (sregs s r) zero) (intAdd (ofNat k) d) (intAdd (ofNat k) ione)) s pc2 s2 n)
+         (sl : R6Slot C k (bz r d) P b pre post) =>
+      sl (R6SOut gp N C P pc2 s2 (add one n) k t) (fun (hb : Eq RLR (lowerI C k (bz r d)) (rlok b))
+          (h2 : And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k))) =>
+        h2 (R6SOut gp N C P pc2 s2 (add one n) k t) (fun (hP : Eq R6L P (r6app pre (r6app b post))) (hpre : Eq Nat (r6len pre) (r6start C k)) =>
+          r6sim_cz gp N C P pre post b k s t pc2 s2 n r d hf hb hP hpre hR ih)))
+    (fun (d : Int) (hf : Eq OInstr (iget C k) (isome (jmp d))) (hs : Truth) (ih : R6SimM gp N C P (intAdd (ofNat k) d) s pc2 s2 n)
+         (sl : R6Slot C k (jmp d) P b pre post) =>
+      sl (R6SOut gp N C P pc2 s2 (add one n) k t) (fun (hb : Eq RLR (lowerI C k (jmp d)) (rlok b))
+          (h2 : And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k))) =>
+        h2 (R6SOut gp N C P pc2 s2 (add one n) k t) (fun (hP : Eq R6L P (r6app pre (r6app b post))) (hpre : Eq Nat (r6len pre) (r6start C k)) =>
+          r6sim_cj gp N C P pre post b k s t pc2 s2 n d hb hP hpre hR ih)))
+
+# Slot from the layout (index `0 + k` normalised to k).
+theorem r6slot (C : IList) (P : R6L) (hP : Eq RLR (lowerA C) (rlok P)) (k : Nat) (i : Instr) (hf : Eq OInstr (iget C k) (isome i)) (X : Prop)
+    (kk : forall (b pre post : R6L), R6Slot C k i P b pre post -> X) : X :=
+  r6lowerFrom_layout C C zero P hP X (fun (l1 : Lay1 C C zero P) (l2 : Lay2 C P) =>
+    l1 k i hf X (fun (b : R6L) (w1 : Ex R6L (fun (pre : R6L) => Ex R6L (fun (post : R6L) =>
+        And (Eq RLR (lowerI C (add zero k) i) (rlok b)) (And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k)))))) =>
+      w1 X (fun (pre : R6L) (w2 : Ex R6L (fun (post : R6L) =>
+          And (Eq RLR (lowerI C (add zero k) i) (rlok b)) (And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k))))) =>
+        w2 X (fun (post : R6L) (hh : And (Eq RLR (lowerI C (add zero k) i) (rlok b)) (And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k)))) =>
+          hh X (fun (h1 : Eq RLR (lowerI C (add zero k) i) (rlok b)) (h23 : And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k))) =>
+            kk b pre post (@and_intro (Eq RLR (lowerI C k i) (rlok b)) (And (Eq R6L P (r6app pre (r6app b post))) (Eq Nat (r6len pre) (r6start C k)))
+              (@eq_subst Nat (add zero k) k (fun (z : Nat) => Eq RLR (lowerI C z i) (rlok b)) (zero_add k) h1) h23))))))
+
+# **sim**.
+theorem r6sim (gp N : Nat) (C : IList) (P : R6L) (hP : Eq RLR (lowerA C) (rlok P)) (pc pc2 : Int) (s s2 : MSt) (cs : Cost) (n : Nat)
+    (h : R6SRun C N pc s pc2 s2 cs n) : R6SimM gp N C P pc s pc2 s2 n :=
+  h (fun (a0 : Int) (x0 : MSt) (b0 : Int) (x2 : MSt) (c1 : Cost) (n1 : Nat) => R6SimM gp N C P a0 x0 b0 x2 n1)
+    (fun (pc0 : Int) (s0 : MSt) (t : RSt) (k : Nat) (e : Eq Int pc0 (ofNat k)) (hl : Le k (ilen C)) (hR : Rel gp N s0 t) (X : Prop)
+         (kk : forall (t2 : RSt) (k2 : Nat), Eq Int pc0 (ofNat k2) -> Le k2 (ilen C) -> RSteps P (ofNat (r6start C k)) t (ofNat (r6start C k2)) t2 zero -> Rel gp N s0 t2 -> X) =>
+      kk t k e hl (rsteps_refl P (ofNat (r6start C k)) t) hR)
+    (fun (pc0 : Int) (s0 : MSt) (i : Instr) (pc3 : Int) (s3 : MSt) (c1 : Cost) (n0 : Nat) (hf : Eq OInstr (fetch C pc0) (isome i)) (hs : Safe N i s0)
+         (ih : R6SimM gp N C P (stepPc i pc0 s0) (stepSt i s0) pc3 s3 n0) (t : RSt) (k : Nat) (e : Eq Int pc0 (ofNat k)) (hl : Le k (ilen C)) (hR : Rel gp N s0 t) =>
+      @eq_subst Int (ofNat k) pc0
+        (fun (z : Int) => Eq OInstr (fetch C z) (isome i) -> R6SimM gp N C P (stepPc i z s0) (stepSt i s0) pc3 s3 n0 -> R6SOut gp N C P pc3 s3 (add (rvLen i) n0) k t)
+        (@eq_symm Int pc0 (ofNat k) e)
+        (fun (hf2 : Eq OInstr (iget C k) (isome i)) (ih2 : R6SimM gp N C P (stepPc i (ofNat k) s0) (stepSt i s0) pc3 s3 n0) =>
+          r6slot C P hP k i hf2 (R6SOut gp N C P pc3 s3 (add (rvLen i) n0) k t)
+            (fun (b pre post : R6L) (sl : R6Slot C k i P b pre post) => r6sim_k gp N C P k s0 t pc3 s3 n0 b pre post hR i hf2 hs ih2 sl))
+        hf ih)
+
+# **sim_halt**.
+theorem r6sim_halt (C : IList) (P : R6L) (hP : Eq RLR (lowerA C) (rlok P)) : Eq ORI (fetchR P (ofNat (r6start C (ilen C)))) (orSome recall) :=
+  r6lowerFrom_layout C C zero P hP (Eq ORI (fetchR P (ofNat (r6start C (ilen C)))) (orSome recall))
+    (fun (l1 : Lay1 C C zero P) (l2 : Lay2 C P) =>
+      l2 (Eq ORI (fetchR P (ofNat (r6start C (ilen C)))) (orSome recall))
+        (fun (pre : R6L) (hh : And (Eq R6L P (r6app pre (r61 recall))) (Eq Nat (r6len pre) (r6sum C))) =>
+          hh (Eq ORI (fetchR P (ofNat (r6start C (ilen C)))) (orSome recall))
+            (fun (h1 : Eq R6L P (r6app pre (r61 recall))) (h2 : Eq Nat (r6len pre) (r6sum C)) =>
+              @eq_subst Nat (r6len pre) (r6start C (ilen C)) (fun (z : Nat) => Eq ORI (fetchR P (ofNat z)) (orSome recall))
+                (@eq_trans Nat (r6len pre) (r6sum C) (r6start C (ilen C)) h2 (@eq_symm Nat (r6start C (ilen C)) (r6sum C) (r6start_len C)))
+                (@eq_subst R6L (r6app pre (r61 recall)) P (fun (Q : R6L) => Eq ORI (fetchR Q (ofNat (r6len pre))) (orSome recall))
+                  (@eq_symm R6L P (r6app pre (r61 recall)) h1) (fetchR_mid pre r6nil recall)))))
+
+# **lowerA_correct**.
+def R6CCOut : Nat -> Nat -> IList -> R6L -> MSt -> Cost -> RSt -> MSt -> Nat -> Prop :=
+  fun (gp N : Nat) (C : IList) (P : R6L) (s : MSt) (cs : Cost) (t : RSt) (s2 : MSt) (n : Nat) => forall (X : Prop),
+    (Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs -> forall (t2 : RSt), RSteps P (ofNat zero) t (ofNat (r6start C (ilen C))) t2 n -> Rel gp N s2 t2 ->
+      Eq ORI (fetchR P (ofNat (r6start C (ilen C)))) (orSome recall) -> X) -> X
+theorem r6lowerA_correct (gp N : Nat) (C : IList) (P : R6L) (hP : Eq RLR (lowerA C) (rlok P)) (s s2 : MSt) (cs : Cost) (n : Nat)
+    (h : R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n) (t : RSt) (hR : Rel gp N s t) : R6CCOut gp N C P s cs t s2 n :=
+  fun (X : Prop) (kk : Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs -> forall (t2 : RSt), RSteps P (ofNat zero) t (ofNat (r6start C (ilen C))) t2 n -> Rel gp N s2 t2 ->
+        Eq ORI (fetchR P (ofNat (r6start C (ilen C)))) (orSome recall) -> X) =>
+    r6sim gp N C P hP (ofNat zero) (ofNat (ilen C)) s s2 cs n h t zero (eq_refl (ofNat zero)) decide hR X
+      (fun (t2 : RSt) (k2 : Nat) (e : Eq Int (ofNat (ilen C)) (ofNat k2)) (hl : Le k2 (ilen C)) (r : RSteps P (ofNat (r6start C zero)) t (ofNat (r6start C k2)) t2 n) (R2 : Rel gp N s2 t2) =>
+        kk (r6srun_toSteps C N (ofNat zero) (ofNat (ilen C)) s s2 cs n h) t2
+          (@eq_subst Nat (r6start C zero) zero (fun (y : Nat) => RSteps P (ofNat y) t (ofNat (r6start C (ilen C))) t2 n) (r6start_zero C)
+            (@eq_subst Nat k2 (ilen C) (fun (z : Nat) => RSteps P (ofNat (r6start C zero)) t (ofNat (r6start C z)) t2 n) (@eq_symm Nat (ilen C) k2 (r6ofnat_inj (ilen C) k2 e)) r))
+          R2 (r6sim_halt C P hP))
+
+# ---------------------------------------------------------------------------
+# Cost map.
+def r6lenR : RLR -> Nat := rlrRec (fun (r : RLR) => Nat) r6len zero
+theorem r6nb_ok (x : Nat) (K : Nat -> RLR) (h : Le x r6n26) : Eq RLR (r6nbind (r6reg x) K) (K (add five x)) :=
+  @eq_congr RNR RLR (r6reg x) (rnok (add five x)) (fun (o : RNR) => r6nbind o K) (pick_t RNR (leb x r6n26) (rnok (add five x)) rnerr h)
+theorem r6nb3 (x y z : Nat) (K : Nat -> Nat -> Nat -> RLR) (h1 : Le x r6n26) (h2 : Le y r6n26) (h3 : Le z r6n26) :
+    Eq RLR (r6nbind (r6reg x) (fun (a : Nat) => r6nbind (r6reg y) (fun (b : Nat) => r6nbind (r6reg z) (fun (c : Nat) => K a b c)))) (K (add five x) (add five y) (add five z)) :=
+  @eq_trans RLR (r6nbind (r6reg x) (fun (a : Nat) => r6nbind (r6reg y) (fun (b : Nat) => r6nbind (r6reg z) (fun (c : Nat) => K a b c))))
+    (r6nbind (r6reg y) (fun (b : Nat) => r6nbind (r6reg z) (fun (c : Nat) => K (add five x) b c))) (K (add five x) (add five y) (add five z))
+    (r6nb_ok x (fun (a : Nat) => r6nbind (r6reg y) (fun (b : Nat) => r6nbind (r6reg z) (fun (c : Nat) => K a b c))) h1)
+    (@eq_trans RLR (r6nbind (r6reg y) (fun (b : Nat) => r6nbind (r6reg z) (fun (c : Nat) => K (add five x) b c)))
+      (r6nbind (r6reg z) (fun (c : Nat) => K (add five x) (add five y) c)) (K (add five x) (add five y) (add five z))
+      (r6nb_ok y (fun (b : Nat) => r6nbind (r6reg z) (fun (c : Nat) => K (add five x) b c)) h2)
+      (r6nb_ok z (fun (c : Nat) => K (add five x) (add five y) c) h3))
+theorem r6nb2 (x y : Nat) (K : Nat -> Nat -> RLR) (h1 : Le x r6n26) (h2 : Le y r6n26) :
+    Eq RLR (r6nbind (r6reg x) (fun (a : Nat) => r6nbind (r6reg y) (fun (b : Nat) => K a b))) (K (add five x) (add five y)) :=
+  @eq_trans RLR (r6nbind (r6reg x) (fun (a : Nat) => r6nbind (r6reg y) (fun (b : Nat) => K a b)))
+    (r6nbind (r6reg y) (fun (b : Nat) => K (add five x) b)) (K (add five x) (add five y))
+    (r6nb_ok x (fun (a : Nat) => r6nbind (r6reg y) (fun (b : Nat) => K a b)) h1)
+    (r6nb_ok y (fun (b : Nat) => K (add five x) b) h2)
+def r6KAdd : Nat -> Nat -> Nat -> RLR := fun (d x y : Nat) => rlok (r61 (radd d x y))
+def r6KSub : Nat -> Nat -> Nat -> RLR := fun (d x y : Nat) =>
+  rlok (r6cons (rsltu r6TP x y) (r6cons (rsub d x y) (r6cons (raddi r6TP r6TP (negSucc zero)) (r61 (rand d d r6TP)))))
+def r6KLd : Nat -> Nat -> RLR := fun (a d : Nat) => rlok (r6cons (rslli r6TP a three) (r6cons (radd r6TP r6TP r6GP) (r61 (rld d r6TP))))
+def r6KSt : Nat -> Nat -> RLR := fun (a s : Nat) => rlok (r6cons (rslli r6TP a three) (r6cons (radd r6TP r6TP r6GP) (r61 (rsd s r6TP))))
+theorem r6rvLen_add (rd a b : Nat) (h1 : Le rd r6n26) (h2 : Le a r6n26) (h3 : Le b r6n26) : Eq Nat (rvLen (ib (iadd rd a b))) one :=
+  @eq_congr RLR Nat (lowerB (iadd rd a b)) (r6KAdd (add five rd) (add five a) (add five b)) r6lenR (r6nb3 rd a b r6KAdd h1 h2 h3)
+theorem r6rvLen_sub (rd a b : Nat) (h1 : Le rd r6n26) (h2 : Le a r6n26) (h3 : Le b r6n26) : Eq Nat (rvLen (ib (isub rd a b))) four :=
+  @eq_congr RLR Nat (lowerB (isub rd a b)) (r6KSub (add five rd) (add five a) (add five b)) r6lenR (r6nb3 rd a b r6KSub h1 h2 h3)
+theorem r6rvLen_ld (rd ra : Nat) (h1 : Le rd r6n26) (h2 : Le ra r6n26) : Eq Nat (rvLen (ib (ld rd ra))) three :=
+  @eq_congr RLR Nat (lowerB (ld rd ra)) (r6KLd (add five ra) (add five rd)) r6lenR (r6nb2 ra rd r6KLd h2 h1)
+theorem r6rvLen_st (ra rs : Nat) (h1 : Le ra r6n26) (h2 : Le rs r6n26) : Eq Nat (rvLen (ib (st ra rs))) three :=
+  @eq_congr RLR Nat (lowerB (st ra rs)) (r6KSt (add five ra) (add five rs)) r6lenR (r6nb2 ra rs r6KSt h1 h2)
+theorem r6rvLen_fence : Eq Nat (rvLen (ib fence)) one := eq_refl one
+theorem r6rvLen_bz (r : Nat) (d : Int) : Eq Nat (rvLen (bz r d)) one := eq_refl one
+theorem r6rvLen_jmp (d : Int) : Eq Nat (rvLen (jmp d)) one := eq_refl one
+
+# liS_len_pos and rvLen_li.
+def R6Pos : R6L -> Prop := fun (L : R6L) => Lt zero (r6len L)
+theorem r6pos_app (X : R6L) (y : RI) (Z : R6L) : R6Pos (r6app X (r6cons y Z)) :=
+  @eq_subst Nat (add (succ (r6len Z)) (r6len X)) (r6len (r6app X (r6cons y Z))) (fun (w : Nat) => Lt zero w)
+    (@eq_symm Nat (r6len (r6app X (r6cons y Z))) (add (succ (r6len Z)) (r6len X)) (r6len_app (r6cons y Z) X))
+    (@eq_subst Nat (succ (add (r6len Z) (r6len X))) (add (succ (r6len Z)) (r6len X)) (fun (w : Nat) => Lt zero w)
+      (@eq_symm Nat (add (succ (r6len Z)) (r6len X)) (succ (add (r6len Z) (r6len X))) (succ_add (r6len X) (r6len Z))) decide)
+theorem r6liS_len_pos (rd f : Nat) (v : Int) : R6Pos (liS rd (succ f) v) :=
+  bit_split (r6fits v r6n12) (fun (c : Bit) => R6Pos (r6liPick rd (liS rd f) v c))
+    (fun (h : Holds (r6fits v r6n12)) => decide)
+    (fun (h : Same (r6fits v r6n12) no) =>
+      bit_split (r6fits v r6n32) (fun (c : Bit) => R6Pos (pick (Bit -> R6L) c (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
+          (fun (u : Bit) => r6app (liS rd f (r6hiS v)) (r6cons (rslli rd rd r6n12) (r6optA rd (r6loS v)))) yes))
+        (fun (h2 : Holds (r6fits v r6n32)) => decide)
+        (fun (h2 : Same (r6fits v r6n32) no) => r6pos_app (liS rd f (r6hiS v)) (rslli rd rd r6n12) (r6optA rd (r6loS v))))
+theorem r6rvLen_ib (bb : Basic) : Eq Nat (r6lenR (lowerB bb)) (rvLen (ib bb)) := eq_refl (rvLen (ib bb))
+theorem r6li_posv (d : Nat) (v : Int) : Le one (r6lenR (rlok (liS d r6n12 v))) := r6liS_len_pos d r6n11 v
+theorem r6li_pos (rd n : Nat) : Le one (r6lenR (r6kLi n (add five rd))) := r6li_posv (add five rd) (r6toS64 n)
+theorem r6rvLen_li (rd n : Nat) (h1 : Le rd r6n26) (h2 : Lt n (r6p r6n64)) : Le one (rvLen (ib (li rd n))) :=
+  @eq_subst Nat (r6lenR (lowerB (li rd n))) (rvLen (ib (li rd n))) (fun (w : Nat) => Le one w) (r6rvLen_ib (li rd n))
+    (@eq_subst RLR (r6kLi n (add five rd)) (lowerB (li rd n)) (fun (o : RLR) => Le one (r6lenR o))
+      (@eq_symm RLR (lowerB (li rd n)) (r6kLi n (add five rd)) (r6_lowerB_li rd n (add five rd) h2 (pick_t RNR (leb rd r6n26) (rnok (add five rd)) rnerr h1)))
+      (r6li_pos rd n))
+
+# ---------------------------------------------------------------------------
+# Instances.
+def r6ms0 : MSt := mst (fun (a : Nat) => zero) (fun (a : Nat) => zero)
+theorem r6_ex_srun : R6SRun r6LayC zero (ofNat zero) r6ms0 (ofNat one) (execB (li one five) r6ms0) (costAdd (stepC (ib (li one five))) c0) (add (rvLen (ib (li one five))) zero) :=
+  r6srun_step r6LayC zero (ofNat zero) r6ms0 (ib (li one five)) (ofNat one) (execB (li one five) r6ms0) c0 zero
+    (eq_refl (isome (ib (li one five)))) truth (r6srun_refl r6LayC zero (ofNat one) (execB (li one five) r6ms0))
+theorem r6_ex_halt : Eq ORI (fetchR (r6cons (raddi six zero (ofNat five)) (r61 recall)) (ofNat (r6start r6LayC (ilen r6LayC)))) (orSome recall) :=
+  r6sim_halt r6LayC (r6cons (raddi six zero (ofNat five)) (r61 recall)) r6_ex_li
+theorem r6_ex_rvLen_add : Eq Nat (rvLen (ib (iadd zero one two))) one := r6rvLen_add zero one two decide decide decide
