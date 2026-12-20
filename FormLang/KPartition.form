@@ -241,3 +241,131 @@ theorem kq_wrong_tenant (tA tB : Nat) (a : KCall) (m : BtMem) (t : MSt) (c : Cos
     (fun (v : KV tA tB a) => wrong Falsity
       (fun (n1 : Not (Eq Nat (cWo a) (kqTen tA tB (cLane a)))) => n1 (kq_auth_wo tA tB a (kq_auth_of_valid tA tB a v)))
       (fun (n2 : Not (Eq Nat (cDn a) (kqTen tA tB (cLane a)))) => n2 (kq_auth_dn tA tB a (kq_auth_of_valid tA tB a v))))
+
+# Lean `Guard`/`guarded`: every byte store is a Writes byte, every byte load
+# is an authorized read of the ingress source grant, nothing else touches memory.
+def kqGuard : Nat -> Nat -> KCall -> Basic -> MSt -> Prop := fun (tA tB : Nat) (a : KCall) (b : Basic) =>
+  basicRec (fun (x : Basic) => MSt -> Prop)
+    (fun (rd k : Nat) (u : MSt) => Truth) (fun (rd p q : Nat) (u : MSt) => Truth) (fun (rd p q : Nat) (u : MSt) => Truth)
+    (fun (rd ra : Nat) (u : MSt) => Falsity) (fun (ra rs : Nat) (u : MSt) => Falsity) (fun (u : MSt) => Truth)
+    (fun (k : SW) (rd ra : Nat) (u : MSt) => swRec (fun (q : SW) => Prop) (And (Auth tA tB a) (SrcA a (sregs u ra))) Falsity Falsity k)
+    (fun (k : SW) (ra rs : Nat) (u : MSt) => swRec (fun (q : SW) => Prop) (Writes tA tB a (sregs u ra)) Falsity Falsity k) b
+def KqGC : Nat -> Nat -> KCall -> BtMem -> Basic -> Prop := fun (tA tB : Nat) (a : KCall) (m : BtMem) (b : Basic) =>
+  forall (u : MSt), kpSafe (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a) (kqStart tA tB a m) b u -> kqGuard tA tB a b u
+theorem kq_guard_ld (tA tB : Nat) (a : KCall) (m : BtMem) (x : Nat)
+    (h : And (KV tA tB a) (kpIn (cSb a) (cSs a) (cDc a) x)) : And (Auth tA tB a) (SrcA a x) :=
+  @and_intro (Auth tA tB a) (SrcA a x) (kq_auth_of_valid tA tB a (@and_left (KV tA tB a) (kpIn (cSb a) (cSs a) (cDc a) x) h))
+    (@and_intro (Le (cSb a) x) (Lt x (add (cSb a) (cSs a)))
+      (@and_left (Le (cSb a) x) (And (Lt x (add (cSb a) (cSs a))) (Lt x (add (cSb a) (cDc a)))) (@and_right (KV tA tB a) (kpIn (cSb a) (cSs a) (cDc a) x) h))
+      (@and_left (Lt x (add (cSb a) (cSs a))) (Lt x (add (cSb a) (cDc a))) (@and_right (Le (cSb a) x) (And (Lt x (add (cSb a) (cSs a))) (Lt x (add (cSb a) (cDc a)))) (@and_right (KV tA tB a) (kpIn (cSb a) (cSs a) (cDc a) x) h))))
+theorem kq_guard_st (tA tB : Nat) (a : KCall) (x : Nat)
+    (h : And (KV tA tB a) (kpIn (cDb a) (cDs a) (cDc a) x)) : Writes tA tB a x :=
+  @and_intro (Le (cDb a) x) (Lt x (add (cDb a) (kqLen tA tB a)))
+    (@and_left (Le (cDb a) x) (And (Lt x (add (cDb a) (cDs a))) (Lt x (add (cDb a) (cDc a)))) (@and_right (KV tA tB a) (kpIn (cDb a) (cDs a) (cDc a) x) h))
+    (@eq_subst Nat (cDc a) (kqLen tA tB a) (fun (z : Nat) => Lt x (add (cDb a) z))
+      (@eq_symm Nat (kqLen tA tB a) (cDc a) (kq_len_ok tA tB a (@and_left (KV tA tB a) (kpIn (cDb a) (cDs a) (cDc a) x) h)))
+      (@and_right (Lt x (add (cDb a) (cDs a))) (Lt x (add (cDb a) (cDc a))) (@and_right (Le (cDb a) x) (And (Lt x (add (cDb a) (cDs a))) (Lt x (add (cDb a) (cDc a)))) (@and_right (KV tA tB a) (kpIn (cDb a) (cDs a) (cDc a) x) h))))
+theorem kq_safe_guard (tA tB : Nat) (a : KCall) (m : BtMem) : forall (b : Basic), KqGC tA tB a m b :=
+  basicInd (KqGC tA tB a m)
+    (fun (rd n : Nat) (u : MSt) (h : Truth) => h) (fun (rd p q : Nat) (u : MSt) (h : Truth) => h) (fun (rd p q : Nat) (u : MSt) (h : Truth) => h)
+    (fun (rd ra : Nat) (u : MSt) (h : Falsity) => h) (fun (ra rs : Nat) (u : MSt) (h : Falsity) => h) (fun (u : MSt) (h : Truth) => h)
+    (fun (k : SW) (rd ra : Nat) => swIndL (fun (q : SW) => KqGC tA tB a m (ldw q rd ra))
+      (fun (u : MSt) (h : And (KV tA tB a) (kpIn (cSb a) (cSs a) (cDc a) (sregs u ra))) => kq_guard_ld tA tB a m (sregs u ra) h)
+      (fun (u : MSt) (h : Falsity) => h) (fun (u : MSt) (h : Falsity) => h) k)
+    (fun (k : SW) (ra rs : Nat) => swIndL (fun (q : SW) => KqGC tA tB a m (stw q ra rs))
+      (fun (u : MSt) (h : And (KV tA tB a) (kpIn (cDb a) (cDs a) (cDc a) (sregs u ra))) => kq_guard_st tA tB a (sregs u ra) h)
+      (fun (u : MSt) (h : Falsity) => h) (fun (u : MSt) (h : Falsity) => h) k)
+theorem kq_guarded (tA tB : Nat) (a : KCall) (m : BtMem) (t : MSt) (c : Cost) (run : KqRuns tA tB a m t c) (wf : WF b256 m) (wfc : CallWF tA tB a) :
+    GEval (kqGuard tA tB a) (kpTransfer (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a)) (kqStart tA tB a m) t c :=
+  @geval_mono (kpSafe (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a) (kqStart tA tB a m)) (kqGuard tA tB a) (kpTransfer (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a)) (kqStart tA tB a m) t c
+    (kq_safe_guard tA tB a m)
+    (@and_left (GEval (kpSafe (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a) (kqStart tA tB a m)) (kpTransfer (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a)) (kqStart tA tB a m) t c)
+      (kpR (cSb a) (cDb a) m (kqLen tA tB a) t)
+      (kp_contract (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a) m wf (kqStart tA tB a m) t c run (kq_view tA tB a m) (kq_wf_ne tA tB a wfc) (kq_wf_s tA tB a wfc) (kq_wf_d tA tB a wfc)))
+
+# Lean `unpack` and `unpack_eq` (pointwise): the returned packed memory is applyCall.
+def kqUnpack : MSt -> BtMem := fun (t : MSt) (x : Nat) => getB (smem t (natDiv x eight)) (natMod x eight) one
+theorem kq_unpack_eq (tA tB : Nat) (a : KCall) (m : BtMem) (t : MSt) (c : Cost) (run : KqRuns tA tB a m t c) (wf : WF b256 m) (wfc : CallWF tA tB a) (x : Nat) :
+    Eq Nat (kqUnpack t x) (applyCall tA tB a m x) :=
+  kp_byte_get (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a) m wf (kqStart tA tB a m) t c run (kq_view tA tB a m) (kq_wf_ne tA tB a wfc) (kq_wf_s tA tB a wfc) (kq_wf_d tA tB a wfc) x
+theorem kq_unpack_wf (tA tB : Nat) (a : KCall) (m : BtMem) (t : MSt) (c : Cost) (run : KqRuns tA tB a m t c) (wf : WF b256 m) (wfc : CallWF tA tB a) : WF b256 (kqUnpack t) :=
+  fun (x : Nat) => @eq_subst Nat (applyCall tA tB a m x) (kqUnpack t x) (fun (z : Nat) => Holds (leb (succ z) b256))
+    (@eq_symm Nat (kqUnpack t x) (applyCall tA tB a m x) (kq_unpack_eq tA tB a m t c run wf wfc x)) (kq_preserves tA tB a m wf x)
+
+# Schedules of calls.
+def CL : Type := %type
+def qnil : CL := %ctor
+def qcons : KCall -> CL -> CL := %ctor
+def clRec : forall (C : CL -> Type), C qnil -> (forall (h : KCall) (t : CL), C t -> C (qcons h t)) -> forall (l : CL), C l := %rec
+def clInd : forall (C : CL -> Prop), C qnil -> (forall (h : KCall) (t : CL), C t -> C (qcons h t)) -> forall (l : CL), C l := %rec
+def AllWF : Nat -> Nat -> CL -> Prop := fun (tA tB : Nat) => clRec (fun (l : CL) => Prop) Truth (fun (h : KCall) (t : CL) (r : Prop) => And (CallWF tA tB h) r)
+
+# Lean `Trace`.
+def KqTr : Nat -> Nat -> CL -> BtMem -> BtMem -> Prop := fun (tA tB : Nat) (as : CL) (m n : BtMem) =>
+  forall (P : CL -> BtMem -> BtMem -> Prop), (forall (m0 : BtMem), P qnil m0 m0) ->
+    (forall (a : KCall) (r : CL) (m0 : BtMem) (t : MSt) (c : Cost) (n0 : BtMem), KqRuns tA tB a m0 t c -> P r (kqUnpack t) n0 -> P (qcons a r) m0 n0) -> P as m n
+theorem kqtr_nil (tA tB : Nat) (m : BtMem) : KqTr tA tB qnil m m :=
+  fun (P : CL -> BtMem -> BtMem -> Prop) (hn : forall (m0 : BtMem), P qnil m0 m0)
+    (hc : forall (a : KCall) (r : CL) (m0 : BtMem) (t : MSt) (c : Cost) (n0 : BtMem), KqRuns tA tB a m0 t c -> P r (kqUnpack t) n0 -> P (qcons a r) m0 n0) => hn m
+theorem kqtr_cons (tA tB : Nat) (a : KCall) (r : CL) (m : BtMem) (t : MSt) (c : Cost) (n : BtMem) (run : KqRuns tA tB a m t c) (tl : KqTr tA tB r (kqUnpack t) n) : KqTr tA tB (qcons a r) m n :=
+  fun (P : CL -> BtMem -> BtMem -> Prop) (hn : forall (m0 : BtMem), P qnil m0 m0)
+    (hc : forall (a0 : KCall) (r0 : CL) (m0 : BtMem) (t0 : MSt) (c0 : Cost) (n0 : BtMem), KqRuns tA tB a0 m0 t0 c0 -> P r0 (kqUnpack t0) n0 -> P (qcons a0 r0) m0 n0) =>
+    hc a r m t c n run (tl P hn hc)
+
+# Lean `total`: every schedule of well-formed calls completes.
+def KqTot : Nat -> Nat -> CL -> Prop := fun (tA tB : Nat) (as : CL) =>
+  forall (m : BtMem), WF b256 m -> AllWF tA tB as -> Ex BtMem (fun (n : BtMem) => KqTr tA tB as m n)
+theorem kq_total (tA tB : Nat) : forall (as : CL), KqTot tA tB as :=
+  clInd (KqTot tA tB)
+    (fun (m : BtMem) (wf : WF b256 m) (aw : Truth) => ex_intro (fun (n : BtMem) => KqTr tA tB qnil m n) m (kqtr_nil tA tB m))
+    (fun (a : KCall) (r : CL) (ih : KqTot tA tB r) (m : BtMem) (wf : WF b256 m) (aw : AllWF tA tB (qcons a r)) =>
+      kp_terminates (cSo a) (cSf a) (cSs a) (cDn a) (cDf a) (cDs a) m wf (kqStart tA tB a m) (kq_view tA tB a m)
+        (kq_wf_ne tA tB a (@and_left (CallWF tA tB a) (AllWF tA tB r) aw)) (kq_wf_s tA tB a (@and_left (CallWF tA tB a) (AllWF tA tB r) aw)) (kq_wf_d tA tB a (@and_left (CallWF tA tB a) (AllWF tA tB r) aw))
+        (Ex BtMem (fun (n : BtMem) => KqTr tA tB (qcons a r) m n))
+        (fun (t : MSt) (ht : Ex Cost (fun (c : Cost) => KqRuns tA tB a m t c)) => ht (Ex BtMem (fun (n : BtMem) => KqTr tA tB (qcons a r) m n))
+          (fun (c : Cost) (run : KqRuns tA tB a m t c) =>
+            ih (kqUnpack t) (kq_unpack_wf tA tB a m t c run wf (@and_left (CallWF tA tB a) (AllWF tA tB r) aw)) (@and_right (CallWF tA tB a) (AllWF tA tB r) aw)
+              (Ex BtMem (fun (n : BtMem) => KqTr tA tB (qcons a r) m n))
+              (fun (n : BtMem) (tl : KqTr tA tB r (kqUnpack t) n) => ex_intro (fun (n0 : BtMem) => KqTr tA tB (qcons a r) m n0) n (kqtr_cons tA tB a r m t c n run tl)))))
+
+# Lean `Agree`: all bytes outside the other partition, including ingress.
+def KqAgree : Nat -> Nat -> Bit -> BtMem -> BtMem -> Prop := fun (tA tB : Nat) (i : Bit) (m n : BtMem) =>
+  forall (x : Nat), Not (kpOwn (kqTen tA tB (notB i)) x) -> Eq Nat (m x) (n x)
+
+theorem kq_sub_lt (d x n : Nat) (lo : Le d x) (hi : Lt x (add d n)) : Lt (natSub x d) n :=
+  add_le_cancel_l (succ (natSub x d)) n d
+    (@eq_subst Nat x (add d (natSub x d)) (fun (z : Nat) => Le (succ z) (add d n)) (@eq_symm Nat (add d (natSub x d)) x (sub_back d x lo)) hi)
+# The source byte of a copied position is ingress, hence outside both partitions.
+theorem kq_src_out (tA tB : Nat) (a : KCall) (wfc : CallWF tA tB a) (j : Bit) (x : Nat) (w : Writes tA tB a x) :
+    Not (kpOwn (kqTen tA tB j) (add (cSb a) (natSub x (cDb a)))) :=
+  kp_exclusive (cSo a) (kqTen tA tB j) (add (cSb a) (natSub x (cDb a))) (kq_ingress tA tB a wfc j)
+    (kq_win_own (cSo a) (cSf a) (cSs a) (add (cSb a) (natSub x (cDb a))) (kq_wf_s tA tB a wfc) (le_add_r (cSb a) (natSub x (cDb a)))
+      (add_le_add_l (succ (natSub x (cDb a))) (cSs a) (cSb a)
+        (le_trans (succ (natSub x (cDb a))) (cDc a) (cSs a)
+          (kq_sub_lt (cDb a) x (cDc a) (@and_left (Le (cDb a) x) (Lt x (add (cDb a) (kqLen tA tB a))) w) (kq_writes_dc tA tB a x w))
+          (kq_v_ss (cSs a) (cDs a) (kqStart tA tB a kqZ) (kq_writes_valid tA tB a x w)))))
+theorem kq_local_step (tA tB : Nat) (a : KCall) (wfc : CallWF tA tB a) (i : Bit) (m n : BtMem) (h : KqAgree tA tB i m n) :
+    KqAgree tA tB i (applyCall tA tB a m) (applyCall tA tB a n) :=
+  fun (x : Nat) (out : Not (kpOwn (kqTen tA tB (notB i)) x)) => bn_bit_cases (kpCB (cDb a) (kqLen tA tB a) x) (Eq Nat (applyCall tA tB a m x) (applyCall tA tB a n x))
+    (fun (e : Eq Bit (kpCB (cDb a) (kqLen tA tB a) x) yes) =>
+      @eq_trans Nat (applyCall tA tB a m x) (m (add (cSb a) (natSub x (cDb a)))) (applyCall tA tB a n x)
+        (@bn_pick_yes Nat (kpCB (cDb a) (kqLen tA tB a) x) (m (add (cSb a) (natSub x (cDb a)))) (m x) e)
+        (@eq_trans Nat (m (add (cSb a) (natSub x (cDb a)))) (n (add (cSb a) (natSub x (cDb a)))) (applyCall tA tB a n x)
+          (h (add (cSb a) (natSub x (cDb a))) (kq_src_out tA tB a wfc (notB i) x
+            (@and_intro (Le (cDb a) x) (Lt x (add (cDb a) (kqLen tA tB a))) (andB_left (leb (cDb a) x) (leb (succ x) (add (cDb a) (kqLen tA tB a))) e) (andB_right (leb (cDb a) x) (leb (succ x) (add (cDb a) (kqLen tA tB a))) e))))
+          (@eq_symm Nat (applyCall tA tB a n x) (n (add (cSb a) (natSub x (cDb a)))) (@bn_pick_yes Nat (kpCB (cDb a) (kqLen tA tB a) x) (n (add (cSb a) (natSub x (cDb a)))) (n x) e))))
+    (fun (e : Eq Bit (kpCB (cDb a) (kqLen tA tB a) x) no) =>
+      @eq_trans Nat (applyCall tA tB a m x) (m x) (applyCall tA tB a n x)
+        (@bn_pick_no Nat (kpCB (cDb a) (kqLen tA tB a) x) (m (add (cSb a) (natSub x (cDb a)))) (m x) e)
+        (@eq_trans Nat (m x) (n x) (applyCall tA tB a n x) (h x out)
+          (@eq_symm Nat (applyCall tA tB a n x) (n x) (@bn_pick_no Nat (kpCB (cDb a) (kqLen tA tB a) x) (n (add (cSb a) (natSub x (cDb a)))) (n x) e))))
+
+# Lean `solo` and `replay`.
+def kqSolo : Bit -> CL -> CL := fun (i : Bit) => clRec (fun (l : CL) => CL) qnil (fun (h : KCall) (t : CL) (r : CL) => pick CL (beqB (cLane h) i) (qcons h r) r)
+def kqReplay : Nat -> Nat -> CL -> BtMem -> BtMem := fun (tA tB : Nat) => clRec (fun (l : CL) => BtMem -> BtMem) (fun (s : BtMem) => s)
+  (fun (h : KCall) (t : CL) (r : BtMem -> BtMem) (s : BtMem) => r (applyCall tA tB h s))
+
+theorem kq_other (c : Bit) : forall (i : Bit), Eq Bit (beqB c i) no -> Eq Bit c (notB i) :=
+  bitInd (fun (c0 : Bit) => forall (i : Bit), Eq Bit (beqB c0 i) no -> Eq Bit c0 (notB i))
+    (bitInd (fun (i : Bit) => Eq Bit (beqB yes i) no -> Eq Bit yes (notB i)) (fun (e : Eq Bit yes no) => bn_yes_no e (Eq Bit yes no)) (fun (e : Eq Bit no no) => eq_refl yes))
+    (bitInd (fun (i : Bit) => Eq Bit (beqB no i) no -> Eq Bit no (notB i)) (fun (e : Eq Bit no no) => eq_refl no) (fun (e : Eq Bit yes no) => bn_yes_no e (Eq Bit no yes))) c
