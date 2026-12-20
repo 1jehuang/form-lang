@@ -21,6 +21,51 @@ TARGET = 'x86_64-unknown-none'
 MODULE = 'FormLang.Sys.TsoBucketCode'
 
 
+def lit(n):
+    """Binary N literal, LSB outermost, as FormLang/BinNat spells it."""
+    s = 'nz'
+    for b in (bin(n)[2:] if n else ''):
+        s = f'(n{b} {s})'
+    return s
+
+
+def bl(data):
+    s = 'blnil'
+    for b in reversed(bytes(data)):
+        s = f'(blcons {lit(b)} {s})'
+    return s
+
+
+def form_decide(claims, mutate=None):
+    """Decide each (name, Bit expr, expected) in Form against
+    FormLang/TsoBucketCode.form, in a scratch copy of FormLang. `mutate` edits
+    TsoBucketCode.form text first. Returns the `form --check` result."""
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as t:
+        root = Path(t)
+        shutil.copytree(ROOT / 'FormLang', root / 'FormLang',
+                        ignore=shutil.ignore_patterns('*.olean', '.lake'))
+        shutil.copy(ROOT / 'form', root / 'form')
+        if mutate:
+            code = root / 'FormLang/TsoBucketCode.form'
+            code.write_text(mutate(code.read_text()))
+        lines = ['import TsoBucketCode', '']
+        for name, expr, want in claims:
+            lines.append(f'theorem {name} : Holds ({expr if want else f"tbNot ({expr})"}) := decide')
+        (root / 'FormLang/TsoBucketGate.form').write_text('\n'.join(lines) + '\n')
+        return subprocess.run(['./form', '--check', 'FormLang/TsoBucketGate.form'], cwd=root,
+                              capture_output=True, text=True)
+
+
+def drop_lock(text):
+    """DATA mutant: the advance block loses its claim LOCK prefix (f0 -> 90)."""
+    i = text.index('def tb_advance : BL := ')
+    old = f'(blcons {lit(0xf0)} '
+    j = text.index(old, i)
+    if j > text.index('\n', i):
+        raise SystemExit('tb_advance has no LOCK byte')
+    return text[:j] + f'(blcons {lit(0x90)} ' + text[j + len(old):]
+
+
 def compile_hal(src, obj):
     subprocess.run(['rustc', '--crate-name', 'hal', '--edition=2024', '-O',
                     '-Awarnings', '-Cpanic=abort', '-Ccodegen-units=1',
@@ -82,16 +127,19 @@ def linked(kernel):
         raw.extend(bytes.fromhex(data))
     if len(raw) != 0x1a8 - 0xcf:
         raise SystemExit('truncated pay_debt disassembly')
-    checks = ['open Bios', 'set_option maxRecDepth 4096', 'set_option maxHeartbeats 4000000',
-              f'def code : Bytes := {list(raw)}',
-              f'theorem accepted : accept {base} {bucket} code = true := by decide +kernel',
-              '#check certificate accepted']
+    # Form decides the image and the 5 mutants. Lean keeps only the legacy
+    # `certificate` link (semantics + replay theorems not yet ported: OPEN).
+    claims = [('bios_accepted', f'tbAccept {lit(base)} {lit(bucket)} {bl(raw)}', True)]
     for off in [0x115, 0x11a, 0x122, 0x183, 0x1a7]:
         i = off - 0xcf
-        checks.append(f'example : accept {base} {bucket} (code.set {i} {raw[i] ^ 1}) = false '
-                      ':= by decide +kernel')
+        bad = raw[:i] + bytes([raw[i] ^ 1]) + raw[i+1:]
+        claims.append((f'bios_mut_{off:x}', f'tbAccept {lit(base)} {lit(bucket)} {bl(bad)}', False))
+    lean = ['open Bios', 'set_option maxRecDepth 4096', 'set_option maxHeartbeats 4000000',
+            f'def code : Bytes := {list(raw)}',
+            f'theorem accepted : accept {base} {bucket} code = true := by decide +kernel',
+            '#check certificate accepted']
     print(f'BIOS pay_debt +0xcf..+0x1a8 at {start:#x}, BUCKET at {bucket:#x}', flush=True)
-    return checks
+    return claims, lean
 
 
 def main():
@@ -121,25 +169,36 @@ def main():
         compile_hal(mutant, obj)
         give_up = method(obj, '9refill_at')
 
-    # Lean kernel checks equality for both bodies, inequality for all mutants.
-    checks = [f'import {MODULE}', 'open FormLang.Sys.Tso.Ipi.BucketCode']
-    for body, data, pred in [('refillHex', refill, '='), ('takeHex', take, '='),
-                             ('refillHex', give_up, '≠')]:
-        checks.append(f'example : {body} {pred} "{data.hex()}" := by decide +kernel')
-    for body, data, pc, old, new in [
-            ('refillHex', refill, 0x45, 0xf0, 0x90),  # remove claim LOCK
-            ('refillHex', refill, 0x4e, 0x74, 0x75),  # credit the loser
-            ('refillHex', refill, 0x9f, 0x75, 0x74),  # repeat successful credit
-            ('takeHex', take, 0x24, 0x75, 0x74)]:    # report stale success
+    # Form decides equality for both bodies, inequality for all mutants.
+    claims = [('refill_eq', f'bleq tb_refill {bl(refill)}', True),
+              ('take_eq', f'bleq tb_take {bl(take)}', True),
+              ('rust_lost_retry', f'bleq tb_refill {bl(give_up)}', False)]
+    for name, body, data, pc, old, new in [
+            ('mut_lock', 'tb_refill', refill, 0x45, 0xf0, 0x90),  # remove claim LOCK
+            ('mut_loser', 'tb_refill', refill, 0x4e, 0x74, 0x75),  # credit the loser
+            ('mut_repeat', 'tb_refill', refill, 0x9f, 0x75, 0x74),  # repeat successful credit
+            ('mut_stale', 'tb_take', take, 0x24, 0x75, 0x74)]:    # report stale success
         if data[pc:pc+1] != bytes([old]):
             raise SystemExit(f'{body}: opcode drift at {pc:#x}')
         bad = data[:pc] + bytes([new]) + data[pc+1:]
-        checks.append(f'example : {body} ≠ "{bad.hex()}" := by decide +kernel')
-    checks.extend(linked(src.parents[2]))
-    subprocess.run(['lake', 'env', 'lean', '--stdin'], cwd=ROOT, check=True,
-                   text=True, input='\n'.join(checks) + '\n')
-    print(f'{TARGET}: HAL refill_at {len(refill)} B, try_take {len(take)} B matched; '
-          'lost-retry Rust mutant and 4 object mutants rejected, BIOS matched and 5 mutants rejected')
+        claims.append((name, f'bleq {body} {bl(bad)}', False))
+    bios, lean = linked(src.parents[2])
+    claims += bios
+    r = form_decide(claims)
+    if r.returncode or any(f'checked {n} by term' not in r.stdout for n, _, _ in claims):
+        raise SystemExit('Form bucket checks failed: ' + (r.stdout + r.stderr)[-400:])
+    # DATA mutant in the Form encoding table itself.
+    r = form_decide(claims[:1], drop_lock)
+    if r.returncode == 0 or 'refill_eq' not in r.stdout + r.stderr:
+        raise SystemExit('Form DATA mutant (tb_advance LOCK dropped) not rejected at refill_eq')
+    print('rejected: Form DATA mutant tb_advance LOCK->NOP at refill_eq')
+    # Legacy cross-check (scheduled for porting): Lean certificate over the BIOS bytes.
+    subprocess.run(['lake', 'env', 'lean', '--stdin'], cwd=ROOT, check=True, text=True,
+                   input='\n'.join([f'import {MODULE}', 'open FormLang.Sys.Tso.Ipi.BucketCode']
+                                    + lean) + '\n')
+    print(f'{TARGET}: HAL refill_at {len(refill)} B, try_take {len(take)} B matched in Form; '
+          'lost-retry Rust mutant and 4 object mutants rejected, BIOS accepted and 5 mutants '
+          'rejected in Form. OPEN in Form: lifted semantics and certificate (legacy lake check)')
 
 
 if __name__ == '__main__':
