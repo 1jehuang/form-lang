@@ -1,4 +1,5 @@
 import NatKGuestBridge
+import NatKInvokeGuest
 import NatKScrub
 import NatKInvokeCode
 
@@ -19,62 +20,8 @@ import NatKInvokeCode
 # Lean's statements: receipt, unchanged memory, instr <= 19 len + 12, reset
 # cost exactly scrubCost 256, and the arena [p, p+256) zero, all else kept.
 
-def kiRcpt : MSt -> ONat := fun (t : MSt) => pick ONat (beq (sregs t four) one) (kbOut (sregs t five)) onone
-def kiPrep : Nat -> MSt -> MSt := fun (p : Nat) (t : MSt) =>
-  mst (fun (i : Nat) => pick Nat (beq i zero) p (pick Nat (beq i one) n256 zero)) (smem t)
-def kiLen : Req -> Nat := fun (q : Req) => bsLenU (Req_code q)
-def kiIn : Req -> Nat := fun (q : Req) => val (Req_input q)
-def KiOwn : Req -> Nat -> MSt -> Prop := fun (q : Req) (p : Nat) (s : MSt) =>
-  forall (i : Nat), Lt i (kiLen q) -> Eq Nat (smem s (add p i)) (kbLoad (Req_code q) i)
-def Loaded : Req -> Nat -> MSt -> Prop := fun (q : Req) (p : Nat) (s : MSt) => forall (R : Prop),
-  (Le (kiLen q) n256 -> Lt (kiIn q) n256 -> Eq Nat (sregs s zero) (kiIn q) -> Eq Nat (sregs s one) p ->
-    Eq Nat (sregs s two) (kiLen q) -> Eq Nat (sregs s three) (kiLen q) -> KiOwn q p s -> R) -> R
 def Completed : Nat -> MSt -> MSt -> MSt -> Cost -> Cost -> Prop := fun (p : Nat) (s t u : MSt) (c d : Cost) =>
   And (Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c) (Steps kiR (ofNat zero) (kiPrep p t) (ofNat (ilen kiR)) u d)
-
-# ---------------------------------------------------------------------------
-# relocate: the interpreter only reads the k program words.
-def onatInd : forall (C : ONat -> Prop), C onone -> (forall (n : Nat), C (osome n)) -> forall (o : ONat), C o := %rec
-theorem ki_bind_cong (f g : Nat -> ONat) (h : forall (b : Nat), Eq ONat (f b) (g b)) : forall (o : ONat), Eq ONat (obindN o f) (obindN o g) :=
-  onatInd (fun (o : ONat) => Eq ONat (obindN o f) (obindN o g)) (eq_refl onone) h
-def KiSame : (Nat -> Nat) -> (Nat -> Nat) -> Nat -> Nat -> Nat -> Prop := fun (m n : Nat -> Nat) (k p r : Nat) =>
-  forall (i : Nat), Lt i k -> Eq Nat (m (add p i)) (n (add r i))
-def KiRel : (Nat -> Nat) -> (Nat -> Nat) -> Nat -> Prop := fun (m n : Nat -> Nat) (k : Nat) =>
-  forall (a p r : Nat), KiSame m n k p r -> Eq ONat (kgInterp m k a p k) (kgInterp n k a r k)
-theorem ki_shift (m : Nat -> Nat) (p i : Nat) : Eq Nat (m (add p (succ i))) (m (add (succ p) i)) :=
-  @eq_congr Nat Nat (add p (succ i)) (add (succ p) i) m (@eq_symm Nat (add (succ p) i) (add p (succ i)) (nat_succ_add p i))
-theorem ki_relocate (m n : Nat -> Nat) : forall (k : Nat), KiRel m n k :=
-  natInd (KiRel m n) (fun (a p r : Nat) (h : KiSame m n zero p r) => eq_refl (osome a))
-    (fun (k : Nat) (ih : KiRel m n k) (a p r : Nat) (h : KiSame m n (succ k) p r) =>
-      @eq_subst Nat (m p) (n r)
-        (fun (z : Nat) => Eq ONat (obindN (kgStep a (m p)) (fun (b : Nat) => kgInterp m k b (succ p) k)) (obindN (kgStep a z) (fun (b : Nat) => kgInterp n k b (succ r) k)))
-        (h zero decide)
-        (ki_bind_cong (fun (b : Nat) => kgInterp m k b (succ p) k) (fun (b : Nat) => kgInterp n k b (succ r) k)
-          (fun (b : Nat) => ih b (succ p) (succ r)
-            (fun (i : Nat) (hi : Lt i k) =>
-              @eq_trans Nat (m (add (succ p) i)) (m (add p (succ i))) (n (add (succ r) i))
-                (@eq_symm Nat (m (add p (succ i))) (m (add (succ p) i)) (ki_shift m p i))
-                (@eq_trans Nat (m (add p (succ i))) (n (add r (succ i))) (n (add (succ r) i)) (h (succ i) hi) (ki_shift n r i))))
-          (kgStep a (m p))))
-
-# ---------------------------------------------------------------------------
-# The receipt reads the returned registers.
-def KiO : ONat -> Prop := fun (v : ONat) => Eq ONat (pick ONat (beq (kgIsSomeN v) one) (kbOut (getD v zero)) onone) (obindN v kbOut)
-theorem ki_out (t : MSt) (v : ONat) (h : kgOutput t v) : Eq ONat (kiRcpt t) (obindN v kbOut) :=
-  h (Eq ONat (kiRcpt t) (obindN v kbOut)) (fun (h4 : Eq Nat (sregs t four) (kgIsSomeN v)) (h5 : Eq Nat (sregs t five) (getD v zero)) =>
-    @eq_subst Nat (kgIsSomeN v) (sregs t four) (fun (z : Nat) => Eq ONat (pick ONat (beq z one) (kbOut (sregs t five)) onone) (obindN v kbOut))
-      (@eq_symm Nat (sregs t four) (kgIsSomeN v) h4)
-      (@eq_subst Nat (getD v zero) (sregs t five) (fun (z : Nat) => Eq ONat (pick ONat (beq (kgIsSomeN v) one) (kbOut z) onone) (obindN v kbOut))
-        (@eq_symm Nat (sregs t five) (getD v zero) h5)
-        (onatInd KiO (eq_refl onone) (fun (n : Nat) => eq_refl (kbOut n)) v)))
-
-theorem ki_cong4 {a b c d a2 b2 c2 d2 : Nat} (m : Nat -> Nat) (ea : Eq Nat a a2) (eb : Eq Nat b b2) (ec : Eq Nat c c2) (ed : Eq Nat d d2) :
-    Eq ONat (kgInterpret m a b c d) (kgInterpret m a2 b2 c2 d2) :=
-  @eq_subst Nat d d2 (fun (z : Nat) => Eq ONat (kgInterpret m a b c d) (kgInterpret m a2 b2 c2 z)) ed
-  (@eq_subst Nat c c2 (fun (z : Nat) => Eq ONat (kgInterpret m a b c d) (kgInterpret m a2 b2 z d)) ec
-  (@eq_subst Nat b b2 (fun (z : Nat) => Eq ONat (kgInterpret m a b c d) (kgInterpret m a2 z c d)) eb
-  (@eq_subst Nat a a2 (fun (z : Nat) => Eq ONat (kgInterpret m a b c d) (kgInterpret m z b c d)) ea
-    (eq_refl (kgInterpret m a b c d)))))
 
 # What the guest computes from a loaded state is the engine's answer.
 theorem ki_value (q : Req) (p : Nat) (s : MSt) (r0 : Eq Nat (sregs s zero) (kiIn q)) (r1 : Eq Nat (sregs s one) p)
@@ -82,23 +29,8 @@ theorem ki_value (q : Req) (p : Nat) (s : MSt) (r0 : Eq Nat (sregs s zero) (kiIn
     Eq ONat (obindN (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) kbOut) (onv (engine (Req_input q) (Req_code q))) :=
   @eq_trans ONat (obindN (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) kbOut)
     (kbEngine (Req_input q) (Req_code q)) (onv (engine (Req_input q) (Req_code q)))
-    (@eq_congr ONat ONat (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three))
-      (kgInterpret (kbLoad (Req_code q)) (kiIn q) zero (kiLen q) (kiLen q)) (fun (z : ONat) => obindN z kbOut)
-      (@eq_trans ONat (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three))
-        (kgInterpret (smem s) (kiIn q) p (kiLen q) (kiLen q)) (kgInterpret (kbLoad (Req_code q)) (kiIn q) zero (kiLen q) (kiLen q))
-        (ki_cong4 (smem s) r0 r1 r2 r3)
-        (ki_relocate (smem s) (kbLoad (Req_code q)) (kiLen q) (kiIn q) p zero
-          (fun (i : Nat) (hi : Lt i (kiLen q)) =>
-            @eq_trans Nat (smem s (add p i)) (kbLoad (Req_code q) i) (kbLoad (Req_code q) (add zero i)) (own i hi)
-              (@eq_congr Nat Nat i (add zero i) (kbLoad (Req_code q)) (@eq_symm Nat (add zero i) i (nat_zero_add i)))))))
+    (ki_value_k q p s r0 r1 r2 r3 own)
     (@eq_symm ONat (onv (engine (Req_input q) (Req_code q))) (kbEngine (Req_input q) (Req_code q)) (engine_bridge (Req_input q) (Req_code q)))
-
-# Left monotonicity of multiplication.
-theorem ki_mul_mono (n a b : Nat) (h : Le a b) : Le (mul n a) (mul n b) :=
-  @eq_subst Nat (add (natSub b a) a) b (fun (z : Nat) => Le (mul n a) (mul n z)) (sub_add_le a b h)
-    (@eq_subst Nat (add (mul n (natSub b a)) (mul n a)) (mul n (add (natSub b a) a)) (fun (z : Nat) => Le (mul n a) z)
-      (@eq_symm Nat (mul n (add (natSub b a) a)) (add (mul n (natSub b a)) (mul n a)) (mul_add_r n (natSub b a) a))
-      (le_add_l (mul n (natSub b a)) (mul n a)))
 
 # ---------------------------------------------------------------------------
 # Guest and reset halves of the contract.
@@ -110,27 +42,13 @@ def KiRP : Nat -> MSt -> MSt -> Cost -> Prop := fun (p : Nat) (s u : MSt) (d : C
 def KiContract : Req -> Nat -> MSt -> MSt -> MSt -> Cost -> Cost -> Prop := fun (q : Req) (p : Nat) (s t u : MSt) (c d : Cost) =>
   And (KiGP q s t c) (KiRP p s u d)
 
-theorem ki_byte (q : Req) (s : MSt) (b : Lt (kiIn q) n256) (r0 : Eq Nat (sregs s zero) (kiIn q)) : Holds (leb (succ (sregs s zero)) n256) :=
-  @eq_subst Nat (kiIn q) (sregs s zero) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (sregs s zero) (kiIn q) r0) b
-
 theorem ki_guest_c (q : Req) (p : Nat) (s t : MSt) (c : Cost) (r0 : Eq Nat (sregs s zero) (kiIn q)) (r1 : Eq Nat (sregs s one) p)
     (r2 : Eq Nat (sregs s two) (kiLen q)) (r3 : Eq Nat (sregs s three) (kiLen q)) (own : KiOwn q p s) (k : KgContract s t c) : KiGP q s t c :=
-  k (KiGP q s t c) (fun (ho : kgOutput t (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)))
-      (r : And (Eq (Nat -> Nat) (smem t) (smem s)) (And (Eq Nat (cStore c) zero) (And (Eq Nat (cFlush c) zero) (KgCP s c (cLoad c))))) =>
-    r (KiGP q s t c) (fun (hm : Eq (Nat -> Nat) (smem t) (smem s)) (r4 : And (Eq Nat (cStore c) zero) (And (Eq Nat (cFlush c) zero) (KgCP s c (cLoad c)))) =>
-      r4 (KiGP q s t c) (fun (x1 : Eq Nat (cStore c) zero) (r5 : And (Eq Nat (cFlush c) zero) (KgCP s c (cLoad c))) =>
-        r5 (KiGP q s t c) (fun (x2 : Eq Nat (cFlush c) zero) (cp : KgCP s c (cLoad c)) =>
-          cp (KiGP q s t c) (fun (ln : Le (cLoad c) (sregs s two)) (r6 : And (Le (cLoad c) (sregs s three)) (And (Le (cInstr c) (add (mul n19 (cLoad c)) kgTwelve)) (Le (cBranch c) (add (mul eleven (cLoad c)) four)))) =>
-            r6 (KiGP q s t c) (fun (lg : Le (cLoad c) (sregs s three)) (r7 : And (Le (cInstr c) (add (mul n19 (cLoad c)) kgTwelve)) (Le (cBranch c) (add (mul eleven (cLoad c)) four))) =>
-              r7 (KiGP q s t c) (fun (li : Le (cInstr c) (add (mul n19 (cLoad c)) kgTwelve)) (lb : Le (cBranch c) (add (mul eleven (cLoad c)) four)) =>
-                @and_intro (Eq ONat (kiRcpt t) (onv (engine (Req_input q) (Req_code q)))) (And (Eq (Nat -> Nat) (smem t) (smem s)) (Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve)))
-                  (@eq_trans ONat (kiRcpt t) (obindN (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) kbOut) (onv (engine (Req_input q) (Req_code q)))
-                    (ki_out t (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) ho)
-                    (ki_value q p s r0 r1 r2 r3 own))
-                  (@and_intro (Eq (Nat -> Nat) (smem t) (smem s)) (Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve)) hm
-                    (le_trans (cInstr c) (add (mul n19 (cLoad c)) kgTwelve) (add (mul n19 (kiLen q)) kgTwelve) li
-                      (add_le_add_r (mul n19 (cLoad c)) (mul n19 (kiLen q))
-                        (ki_mul_mono n19 (cLoad c) (kiLen q) (@eq_subst Nat (sregs s two) (kiLen q) (fun (z : Nat) => Le (cLoad c) z) r2 ln)) kgTwelve))))))))))
+  ki_guest_k q p s t c r0 r1 r2 r3 own k (KiGP q s t c)
+    (fun (e : Eq ONat (kiRcpt t) (kbEngine (Req_input q) (Req_code q))) (r : And (Eq (Nat -> Nat) (smem t) (smem s)) (Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve))) =>
+      @and_intro (Eq ONat (kiRcpt t) (onv (engine (Req_input q) (Req_code q)))) (And (Eq (Nat -> Nat) (smem t) (smem s)) (Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve)))
+        (@eq_trans ONat (kiRcpt t) (kbEngine (Req_input q) (Req_code q)) (onv (engine (Req_input q) (Req_code q))) e
+          (@eq_symm ONat (onv (engine (Req_input q) (Req_code q))) (kbEngine (Req_input q) (Req_code q)) (engine_bridge (Req_input q) (Req_code q)))) r)
 
 theorem ki_reset_c (p : Nat) (s t u : MSt) (hm : Eq (Nat -> Nat) (smem t) (smem s)) (o : KsOut (kiPrep p t) u) : KiRP p s u (scrubCost n256) :=
   o (KiRP p s u (scrubCost n256)) (fun (cl : Cleared (kiPrep p t) u n256) (pr : Preserved (kiPrep p t) u) =>

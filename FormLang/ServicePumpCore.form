@@ -1,0 +1,126 @@
+import BinNat
+import NatDivMod
+
+# Port of scripts/proof-witness/Pump.lean and the executable definitions it
+# exercises from FormLang/Sys/{KGuest,KService,KInvoke,KServiceWire,
+# KServiceSession,KServiceAdmission,KServicePump,KServiceArbiter,KServiceABI,
+# KServiceMailbox}.lean. Nat, UInt8 and UInt64 are binary naturals `N`
+# (UInt8.ofNat and UInt64.ofNat keep the low 8 or 64 bits), Bool is `Bit`,
+# List UInt8 is `BS`. Each `#guard` becomes a `by decide` theorem. Lean's
+# `Input.packet` carries a length proof; Form constructors take no proof
+# fields, so `packetOk` states the bound and is decided for every packet used.
+# Only the executable model is ported here: the Lean theorems about it stay in
+# the Lean build. No axioms.
+
+# ---------------------------------------------------------------------------
+# Numbers.
+def sixtyFour : Nat := natRec (fun (x : Nat) => Nat) zero (fun (x r : Nat) => add r eight) eight
+def k1 : N := (n1 nz)
+def sp_k2 : N := (n0 (n1 nz))
+def sp_k3 : N := (n1 (n1 nz))
+def k255 : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))
+def k256 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))
+def k268 : N := (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))
+def kMax : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+# The kernel reduces lazily without sharing: a bound value used twice is
+# computed twice. `fN R x k` evaluates x once to constructor form and passes
+# the value to k, so it can then be copied freely. Every type has such a
+# forcer, and each definition forces a value before using it more than once.
+def fN : forall (R : Type), N -> (N -> R) -> R := fun (R : Type) (x : N) =>
+  nRec (fun (z : N) => (N -> R) -> R) (fun (k : N -> R) => k nz)
+    (fun (n : N) (r : (N -> R) -> R) (k : N -> R) => r (fun (v : N) => k (n0 v)))
+    (fun (n : N) (r : (N -> R) -> R) (k : N -> R) => r (fun (v : N) => k (n1 v))) x
+def fBit : forall (R : Type), Bit -> (Bit -> R) -> R := fun (R : Type) (b : Bit) =>
+  bitRec (fun (z : Bit) => (Bit -> R) -> R) (fun (k : Bit -> R) => k yes) (fun (k : Bit -> R) => k no) b
+def isZ : N -> Bit := fun (a : N) => fN Bit a (fun (v : N) => neq v nz)
+def eqN : N -> N -> Bit := fun (a b : N) => fN Bit a (fun (x : N) => fN Bit b (fun (y : N) => neq x y))
+def nle : N -> N -> Bit := fun (a b : N) => fN Bit a (fun (x : N) => fN Bit b (fun (y : N) => isZ (nsub x y)))
+def nlt : N -> N -> Bit := fun (a b : N) => notB (nle b a)
+def nsucc : N -> N := fun (a : N) => fN N a (fun (x : N) => nadd x k1)
+def nsubV : N -> N -> N := fun (a b : N) => fN N a (fun (x : N) => fN N b (fun (y : N) => nsub x y))
+def byteOf : N -> N := fun (a : N) => fN N a (fun (x : N) => lowK eight x)
+def wordOf : N -> N := fun (a : N) => fN N a (fun (x : N) => lowK sixtyFour x)
+def bitNat : Bit -> N := fun (b : Bit) => pick N b k1 nz
+def eqBit : Bit -> Bit -> Bit := beqB
+
+# Byte strings.
+def BS : Type := %type
+def bsNil : BS := %ctor
+def bsCons : N -> BS -> BS := %ctor
+def bsRec : forall (C : BS -> Type), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+def fBS : forall (R : Type), BS -> (BS -> R) -> R := fun (R : Type) (l : BS) =>
+  bsRec (fun (z : BS) => (BS -> R) -> R) (fun (k : BS -> R) => k bsNil)
+    (fun (h : N) (t : BS) (r : (BS -> R) -> R) (k : BS -> R) => fN R h (fun (x : N) => r (fun (u : BS) => k (bsCons x u)))) l
+def bsLen : BS -> N := bsRec (fun (l : BS) => N) nz (fun (h : N) (t : BS) (r : N) => nsucc r)
+def bsLenU : BS -> Nat := bsRec (fun (l : BS) => Nat) zero (fun (h : N) (t : BS) (r : Nat) => succ r)
+def bsTail : BS -> BS := bsRec (fun (l : BS) => BS) bsNil (fun (h : N) (t r : BS) => t)
+def bsHead : BS -> N := bsRec (fun (l : BS) => N) nz (fun (h : N) (t : BS) (r : N) => h)
+# code[i]?.getD 0
+def bsAt : BS -> Nat -> N := fun (l : BS) (i : Nat) => bsHead (natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) i)
+def UC : Type := %type
+def ucNil : UC := %ctor
+def ucCons : N -> BS -> UC := %ctor
+def UCRec : forall (C : UC -> Type), C ucNil -> (forall (h : N) (t : BS), C (ucCons h t)) -> forall (x : UC), C x := %rec
+def uncons : BS -> UC := bsRec (fun (l : BS) => UC) ucNil (fun (h : N) (t : BS) (r : UC) => ucCons h t)
+def bsEq : BS -> BS -> Bit := bsRec (fun (l : BS) => BS -> Bit)
+  (fun (k : BS) => UCRec (fun (u : UC) => Bit) yes (fun (h2 : N) (t2 : BS) => no) (uncons k))
+  (fun (h : N) (t : BS) (r : BS -> Bit) (k : BS) => UCRec (fun (u : UC) => Bit) no (fun (h2 : N) (t2 : BS) => andB (eqN h h2) (r t2)) (uncons k))
+
+# ---------------------------------------------------------------------------
+# KGuest.interpret and KInvoke.engine.
+def spON : Type := %type
+def ONNone : spON := %ctor
+def ONSome : N -> spON := %ctor
+def ONRec : forall (C : spON -> Type), C ONNone -> (forall (v : N), C (ONSome v)) -> forall (x : spON), C x := %rec
+def fON : forall (R : Type), spON -> (spON -> R) -> R := fun (R : Type) (v : spON) =>
+  ONRec (fun (z : spON) => (spON -> R) -> R)
+    (fun (k : spON -> R) => k ONNone)
+    (fun (x0 : N) (k : spON -> R) => fN R x0 (fun (y0 : N) => k (ONSome y0))) v
+def onBind : spON -> (N -> spON) -> spON := fun (o : spON) (k : N -> spON) => ONRec (fun (x : spON) => spON) ONNone (fun (v : N) => k v) o
+# step a op: 0 => some a | 1 => some ((a+1) % 256) | 2 => some ((a+255) % 256) | _ => none
+def gstep : N -> N -> spON := fun (a op : N) => fN spON op (fun (o : N) =>
+  pick spON (neq o nz) (ONSome a)
+    (pick spON (neq o k1) (ONSome (byteOf (nadd a k1)))
+      (pick spON (neq o sp_k2) (ONSome (byteOf (nadd a k255))) ONNone)))
+# interpret m a p n gas: match n, gas with 0,_ => some a | _+1,0 => none
+# | k+1,g+1 => (step a (m p)).bind fun b => interpret m b (p+1) k g
+def interpret : (Nat -> N) -> N -> Nat -> Nat -> Nat -> spON := fun (m : Nat -> N) (a : N) (p n gas : Nat) =>
+  natRec (fun (x : Nat) => N -> Nat -> Nat -> spON) (fun (a : N) (p g : Nat) => ONSome a)
+    (fun (k : Nat) (r : N -> Nat -> Nat -> spON) (a : N) (p g : Nat) =>
+      pick spON (isZero g) ONNone (onBind (gstep a (m p)) (fun (b : N) => fN spON b (fun (c : N) => r c (succ p) (pred g))))) n a p gas
+def engine : N -> BS -> spON := fun (arg : N) (bytes : BS) => fBS spON bytes (fun (code : BS) =>
+  onBind (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v)))
+
+# ---------------------------------------------------------------------------
+# KService.
+def Acc : Type := %type
+def acc : N -> N -> Acc := %ctor
+def AccRec : forall (C : Acc -> Type), (forall (epoch : N) (fuel : N), C (acc epoch fuel)) -> forall (x : Acc), C x := %rec
+def Acc_epoch : Acc -> N := AccRec (fun (x : Acc) => N) (fun (epoch : N) (fuel : N) => epoch)
+def Acc_fuel : Acc -> N := AccRec (fun (x : Acc) => N) (fun (epoch : N) (fuel : N) => fuel)
+def fAcc : forall (R : Type), Acc -> (Acc -> R) -> R := fun (R : Type) (v : Acc) =>
+  AccRec (fun (z : Acc) => (Acc -> R) -> R)
+    (fun (x0 : N) (x1 : N) (k : Acc -> R) => fN R x0 (fun (y0 : N) => fN R x1 (fun (y1 : N) => k (acc y0 y1)))) v
+def Req : Type := %type
+def req : N -> N -> N -> BS -> Bit -> Req := %ctor
+def ReqRec : forall (C : Req -> Type), (forall (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit), C (req owner epoch input code cancel)) -> forall (x : Req), C x := %rec
+def Req_owner : Req -> N := ReqRec (fun (x : Req) => N) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => owner)
+def Req_epoch : Req -> N := ReqRec (fun (x : Req) => N) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => epoch)
+def Req_input : Req -> N := ReqRec (fun (x : Req) => N) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => input)
+def Req_code : Req -> BS := ReqRec (fun (x : Req) => BS) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => code)
+def Req_cancel : Req -> Bit := ReqRec (fun (x : Req) => Bit) (fun (owner : N) (epoch : N) (input : N) (code : BS) (cancel : Bit) => cancel)
+def fReq : forall (R : Type), Req -> (Req -> R) -> R := fun (R : Type) (v : Req) =>
+  ReqRec (fun (z : Req) => (Req -> R) -> R)
+    (fun (x0 : N) (x1 : N) (x2 : N) (x3 : BS) (x4 : Bit) (k : Req -> R) => fN R x0 (fun (y0 : N) => fN R x1 (fun (y1 : N) => fN R x2 (fun (y2 : N) => fBS R x3 (fun (y3 : BS) => fBit R x4 (fun (y4 : Bit) => k (req y0 y1 y2 y3 y4))))))) v
+def Resp : Type := %type
+def rejected : Resp := %ctor
+def cancelled : Resp := %ctor
+def invalid : Resp := %ctor
+def result : N -> Resp := %ctor
+def RespRec : forall (C : Resp -> Type), C rejected -> C cancelled -> C invalid -> (forall (value : N), C (result value)) -> forall (x : Resp), C x := %rec
+def fResp : forall (R : Type), Resp -> (Resp -> R) -> R := fun (R : Type) (v : Resp) =>
+  RespRec (fun (z : Resp) => (Resp -> R) -> R)
+    (fun (k : Resp -> R) => k rejected)
+    (fun (k : Resp -> R) => k cancelled)
+    (fun (k : Resp -> R) => k invalid)
+    (fun (x0 : N) (k : Resp -> R) => fN R x0 (fun (y0 : N) => k (result y0))) v
