@@ -1,0 +1,305 @@
+import NatExec
+import NatLin
+import NatArith
+
+# Port of FormLang/Sys/KPipe.lean (legacy Lean) to Form: bounded,
+# serialized word IPC. r0 = base, r1 = capacity, r2 = send word, r3 =
+# success, r4 = received word. Words at base: count, head, tail, slots.
+# Lean `Bool` sending flags are Form Bits (yes = sending). Lean's List Nat
+# is NL (lget, kpLen, kpApp).
+
+def kp16 : Nat := add eight eight
+def kp17 : Nat := succ kp16
+def kp18 : Nat := succ kp17
+def kp19 : Nat := succ kp18
+def kp20 : Nat := succ kp19
+def kp21 : Nat := succ kp20
+def kp22 : Nat := succ kp21
+def kp23 : Nat := succ kp22
+def kp24 : Nat := succ kp23
+def kp25 : Nat := succ kp24
+
+def kpCheckRecv : Stmt := sseq (sbasic (li three zero)) (sbasic (ld kp16 zero))
+def kpCheckSend : Stmt := sseq kpCheckRecv (sbasic (isub five one kp16))
+def kpCursor : Bit -> Stmt := fun (b : Bit) =>
+  sseq (sseq (sbasic (li kp17 (pick Nat b two one))) (sbasic (iadd kp18 zero kp17))) (sbasic (ld kp19 kp18))
+def kpSlot : Bit -> Stmt := fun (b : Bit) =>
+  sseq (sseq (sseq (kpCursor b) (sbasic (li kp20 three))) (sbasic (iadd kp21 zero kp20))) (sbasic (iadd kp22 kp21 kp19))
+def kpMoved : Bit -> Stmt := fun (b : Bit) => sseq (kpSlot b) (sbasic (pick Basic b (st kp22 two) (ld four kp22)))
+def kpTransfer : Bit -> Stmt := fun (b : Bit) =>
+  sseq (sseq (sseq (kpMoved b) (sbasic (li kp23 one))) (sbasic (iadd kp24 kp19 kp23))) (sbasic (isub kp25 one kp24))
+def kpWrap : Stmt := sifz kp25 (sbasic (li kp24 zero)) sskip
+def kpFinish : Bit -> Stmt := fun (b : Bit) =>
+  sseq (sseq (sseq (sbasic (st kp18 kp24)) (sbasic (pick Basic b (iadd kp16 kp16 kp23) (isub kp16 kp16 kp23)))) (sbasic (st zero kp16)))
+    (sbasic (li three one))
+def kpBody : Bit -> Stmt := fun (b : Bit) => sseq (sseq (kpTransfer b) kpWrap) (kpFinish b)
+
+def kpSend : Stmt := sseq kpCheckSend (sifz five sskip (kpBody yes))
+def kpReceive : Stmt := sseq kpCheckRecv (sifz kp16 sskip (kpBody no))
+
+theorem kp_send_code : Eq Stmt kpSend (sseq kpCheckSend (sifz five sskip (kpBody yes))) := eq_refl kpSend
+theorem kp_receive_code : Eq Stmt kpReceive (sseq kpCheckRecv (sifz kp16 sskip (kpBody no))) := eq_refl kpReceive
+
+# A valid cursor plus at most one lap.
+def kpPos : Nat -> Nat -> Nat -> Nat := fun (c h k : Nat) => pick Nat (leb (succ (add h k)) c) (add h k) (natSub (add h k) c)
+def k21 : Nat := add (mul four five) one
+def kpOkCost : Bit -> Nat -> Nat -> Cost := fun (b : Bit) (c i : Nat) =>
+  mk (pick Nat b k21 (mul four five)) (pick Nat b two three) (pick Nat b three two) (pick Nat (leb (succ (add i one)) c) four three) zero
+
+# Lean send_full.
+def KFull : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (Eval kpSend s t (mk four one zero one zero)) (And (Eq Nat (sregs t three) zero) (And (Eq (Nat -> Nat) (smem t) (smem s))
+    (And (Eq Nat (sregs t zero) (sregs s zero)) (Eq Nat (sregs t one) (sregs s one)))))
+theorem kp_send_full (s : MSt) (hn : Le (sregs s one) (smem s (sregs s zero))) : Ex MSt (KFull s) :=
+  ex_intro (KFull s) (srun kpCheckSend s)
+    (@and_intro (Eval kpSend s (srun kpCheckSend s) (mk four one zero one zero)) (And (Eq Nat zero zero) (And (Eq (Nat -> Nat) (smem s) (smem s))
+      (And (Eq Nat (sregs s zero) (sregs s zero)) (Eq Nat (sregs s one) (sregs s one)))))
+      (@eval_seq kpCheckSend (sifz five sskip (kpBody yes)) s (srun kpCheckSend s) (srun kpCheckSend s) (scost kpCheckSend) (costAdd brC c0)
+        (straight_eval kpCheckSend (eq_refl yes) s)
+        (@eval_ifz_z five sskip (kpBody yes) (srun kpCheckSend s) (srun kpCheckSend s) c0
+          (sub_eq_zero (smem s (sregs s zero)) (sregs s one) hn) (eval_skip (srun kpCheckSend s))))
+      (@and_intro (Eq Nat zero zero) (And (Eq (Nat -> Nat) (smem s) (smem s)) (And (Eq Nat (sregs s zero) (sregs s zero)) (Eq Nat (sregs s one) (sregs s one))))
+        (eq_refl zero)
+        (@and_intro (Eq (Nat -> Nat) (smem s) (smem s)) (And (Eq Nat (sregs s zero) (sregs s zero)) (Eq Nat (sregs s one) (sregs s one)))
+          (eq_refl (smem s))
+          (@and_intro (Eq Nat (sregs s zero) (sregs s zero)) (Eq Nat (sregs s one) (sregs s one)) (eq_refl (sregs s zero)) (eq_refl (sregs s one))))))
+
+# ---------------------------------------------------------------------------
+# Small facts.
+theorem kp_se (b c : Bit) (h : Same b c) : Eq Bit b c := h (fun (z : Bit) => Eq Bit b z) (eq_refl b)
+theorem kp_es (b c : Bit) (h : Eq Bit b c) : Same b c := fun (P : Bit -> Prop) (p : P b) => @eq_subst Bit b c P h p
+theorem kp_beq_no (a k : Nat) (h : Not (Eq Nat a k)) : Same (beq a k) no :=
+  bit_cases (beq a k) (Same (beq a k) no) (fun (y : Same (beq a k) yes) => h (beq_sound a k y) (Same (beq a k) no)) (fun (n : Same (beq a k) no) => n)
+theorem kp_upd_ne (m : Nat -> Nat) (a v k : Nat) (h : Not (Eq Nat a k)) : Eq Nat (upd m a v k) (m k) :=
+  pick_f Nat (beq a k) v (m k) (kp_beq_no a k h)
+theorem kp_ne (a b : Nat) (h : Same (beq a b) no) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => bit_no_not (beq a a) (@eq_subst Nat b a (fun (z : Nat) => Same (beq a z) no) (@eq_symm Nat a b e) h) (beq_refl a) Falsity
+# x = [n < c], y = [c - n = 0] are complementary.
+theorem kp_xy1 (n c : Nat) (h : Same (leb (succ n) c) yes) : Same (beq (natSub c n) zero) no :=
+  kp_es (beq (natSub c n) zero) no (beq_nz (natSub c n)
+    (fun (e : Eq Nat (natSub c n) zero) => not_succ_le_zero zero Falsity (@eq_subst Nat (natSub c n) zero (fun (z : Nat) => Le one z) e (sub_pos n c h))))
+theorem kp_le_of_no (n c : Nat) (h : Same (leb (succ n) c) no) : Le c n :=
+  lt_or_le n c (Le c n) (fun (l : Lt n c) => bit_no_not (leb (succ n) c) h l (Le c n)) (fun (g : Le c n) => g)
+theorem kp_xy2 (n c : Nat) (h : Same (leb (succ n) c) no) : Same (beq (natSub c n) zero) yes :=
+  kp_es (beq (natSub c n) zero) yes (beq_zero_yes (sub_eq_zero n c (kp_le_of_no n c h)))
+theorem kp_cases (n c : Nat) (P : Bit -> Bit -> Prop) (h1 : P yes no) (h2 : P no yes) : P (leb (succ n) c) (beq (natSub c n) zero) :=
+  bit_cases (leb (succ n) c) (P (leb (succ n) c) (beq (natSub c n) zero))
+    (fun (x : Same (leb (succ n) c) yes) =>
+      @eq_subst Bit no (beq (natSub c n) zero) (fun (z : Bit) => P (leb (succ n) c) z) (@eq_symm Bit (beq (natSub c n) zero) no (kp_se (beq (natSub c n) zero) no (kp_xy1 n c x)))
+        (@eq_subst Bit yes (leb (succ n) c) (fun (z : Bit) => P z no) (@eq_symm Bit (leb (succ n) c) yes (kp_se (leb (succ n) c) yes x)) h1))
+    (fun (x : Same (leb (succ n) c) no) =>
+      @eq_subst Bit yes (beq (natSub c n) zero) (fun (z : Bit) => P (leb (succ n) c) z) (@eq_symm Bit (beq (natSub c n) zero) yes (kp_se (beq (natSub c n) zero) yes (kp_xy2 n c x)))
+        (@eq_subst Bit no (leb (succ n) c) (fun (z : Bit) => P z yes) (@eq_symm Bit (leb (succ n) c) no (kp_se (leb (succ n) c) no x)) h2))
+
+# Lean advance: the wrap test computes the next cursor.
+def KAdvP : Nat -> Nat -> Bit -> Bit -> Prop := fun (c i : Nat) (x y : Bit) =>
+  Eq Nat (pick Nat y zero (add i one)) (pick Nat x (add i one) (natSub (add i one) c))
+theorem kp_advance (c i : Nat) (hi : Lt i c) : Eq Nat (pick Nat (beq (natSub c (add i one)) zero) zero (add i one)) (kpPos c i one) :=
+  kp_cases (add i one) c (KAdvP c i) (eq_refl (add i one))
+    (@eq_symm Nat (natSub (add i one) c) zero (sub_eq_zero c (add i one) hi))
+
+# ---------------------------------------------------------------------------
+# Lean wrap_run.
+def kpWrapC : Nat -> Cost := fun (d : Nat) => mk two zero zero (pick Nat (beq d zero) one two) zero
+def KWOut : MSt -> MSt -> Cost -> Prop := fun (p t : MSt) (c : Cost) =>
+  forall (R : Prop), (Eval kpWrap p t c -> Eq (Nat -> Nat) (smem t) (smem p) ->
+    (forall (r : Nat), Not (Eq Nat kp24 r) -> Eq Nat (sregs t r) (sregs p r)) ->
+    Eq Nat (sregs t kp24) (pick Nat (beq (sregs p kp25) zero) zero (sregs p kp24)) -> Eq Cost c (kpWrapC (sregs p kp25)) -> R) -> R
+def KWEx : MSt -> Prop := fun (p : MSt) => Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => KWOut p t c))
+def KWOk : MSt -> Bit -> Prop := fun (p : MSt) (y : Bit) => Eq Bit (beq (sregs p kp25) zero) y -> KWEx p
+theorem kp_wrap_z (p : MSt) (hz : Eq Nat (sregs p kp25) zero) : KWEx p :=
+  ex_intro (fun (t : MSt) => Ex Cost (fun (c : Cost) => KWOut p t c)) (execB (li kp24 zero) p)
+    (ex_intro (fun (c : Cost) => KWOut p (execB (li kp24 zero) p) c) (costAdd brC (bcost (li kp24 zero)))
+      (fun (R : Prop) (k : Eval kpWrap p (execB (li kp24 zero) p) (costAdd brC (bcost (li kp24 zero)))
+          -> Eq (Nat -> Nat) (smem p) (smem p)
+          -> (forall (r : Nat), Not (Eq Nat kp24 r) -> Eq Nat (upd (sregs p) kp24 zero r) (sregs p r))
+          -> Eq Nat zero (pick Nat (beq (sregs p kp25) zero) zero (sregs p kp24))
+          -> Eq Cost (costAdd brC (bcost (li kp24 zero))) (kpWrapC (sregs p kp25)) -> R) =>
+        k (@eval_ifz_z kp25 (sbasic (li kp24 zero)) sskip p (execB (li kp24 zero) p) (bcost (li kp24 zero)) hz (eval_basic (li kp24 zero) p))
+          (eq_refl (smem p))
+          (fun (r : Nat) (ne : Not (Eq Nat kp24 r)) => kp_upd_ne (sregs p) kp24 zero r ne)
+          (@eq_subst Nat zero (sregs p kp25) (fun (z : Nat) => Eq Nat zero (pick Nat (beq z zero) zero (sregs p kp24))) (@eq_symm Nat (sregs p kp25) zero hz) (eq_refl zero))
+          (@eq_subst Nat zero (sregs p kp25) (fun (z : Nat) => Eq Cost (costAdd brC (bcost (li kp24 zero))) (kpWrapC z)) (@eq_symm Nat (sregs p kp25) zero hz)
+            (eq_refl (kpWrapC zero)))))
+theorem kp_wrap_nz (p : MSt) (hn : Not (Eq Nat (sregs p kp25) zero)) : KWEx p :=
+  ex_intro (fun (t : MSt) => Ex Cost (fun (c : Cost) => KWOut p t c)) p
+    (ex_intro (fun (c : Cost) => KWOut p p c) (costAdd (costAdd brC c0) brC)
+      (fun (R : Prop) (k : Eval kpWrap p p (costAdd (costAdd brC c0) brC)
+          -> Eq (Nat -> Nat) (smem p) (smem p)
+          -> (forall (r : Nat), Not (Eq Nat kp24 r) -> Eq Nat (sregs p r) (sregs p r))
+          -> Eq Nat (sregs p kp24) (pick Nat (beq (sregs p kp25) zero) zero (sregs p kp24))
+          -> Eq Cost (costAdd (costAdd brC c0) brC) (kpWrapC (sregs p kp25)) -> R) =>
+        k (@eval_ifz_nz kp25 (sbasic (li kp24 zero)) sskip p p c0 hn (eval_skip p))
+          (eq_refl (smem p))
+          (fun (r : Nat) (ne : Not (Eq Nat kp24 r)) => eq_refl (sregs p r))
+          (@eq_symm Nat (pick Nat (beq (sregs p kp25) zero) zero (sregs p kp24)) (sregs p kp24)
+            (pick_f Nat (beq (sregs p kp25) zero) zero (sregs p kp24) (kp_es (beq (sregs p kp25) zero) no (beq_nz (sregs p kp25) hn))))
+          (@eq_subst Bit no (beq (sregs p kp25) zero) (fun (z : Bit) => Eq Cost (costAdd (costAdd brC c0) brC) (mk two zero zero (pick Nat z one two) zero))
+            (@eq_symm Bit (beq (sregs p kp25) zero) no (beq_nz (sregs p kp25) hn)) (eq_refl (mk two zero zero two zero)))))
+theorem kp_wrap (p : MSt) : KWEx p :=
+  zero_or_nz (sregs p kp25) (KWEx p) (kp_wrap_z p) (kp_wrap_nz p)
+
+# ---------------------------------------------------------------------------
+# Lean send_ok / receive_ok (with Lean total / accept_run inlined). Each
+# wrap branch is a concrete straight-line run, so the final memory is the
+# literal upd chain; only the written cursor and the wrap-branch cost need
+# rewriting, through kp_adv_z / kp_adv_nz and kp_lt_z / kp_lt_nz.
+theorem kp_lt_nz (n c : Nat) (h : Not (Eq Nat (natSub c n) zero)) : Eq Nat four (pick Nat (leb (succ n) c) four three) :=
+  bit_cases (leb (succ n) c) (Eq Nat four (pick Nat (leb (succ n) c) four three))
+    (fun (x : Same (leb (succ n) c) yes) => @eq_symm Nat (pick Nat (leb (succ n) c) four three) four (pick_t Nat (leb (succ n) c) four three x))
+    (fun (x : Same (leb (succ n) c) no) => h (beq_sound (natSub c n) zero (kp_xy2 n c x)) (Eq Nat four (pick Nat (leb (succ n) c) four three)))
+theorem kp_lt_z (n c : Nat) (h : Eq Nat (natSub c n) zero) : Eq Nat three (pick Nat (leb (succ n) c) four three) :=
+  bit_cases (leb (succ n) c) (Eq Nat three (pick Nat (leb (succ n) c) four three))
+    (fun (x : Same (leb (succ n) c) yes) => bit_no_not (beq zero zero)
+      (@eq_subst Nat (natSub c n) zero (fun (z : Nat) => Same (beq z zero) no) h (kp_xy1 n c x)) (beq_refl zero) (Eq Nat three (pick Nat (leb (succ n) c) four three)))
+    (fun (x : Same (leb (succ n) c) no) => @eq_symm Nat (pick Nat (leb (succ n) c) four three) three (pick_f Nat (leb (succ n) c) four three x))
+theorem kp_adv_z (c i : Nat) (hi : Lt i c) (h : Eq Nat (natSub c (add i one)) zero) : Eq Nat zero (kpPos c i one) :=
+  @eq_subst Nat (natSub c (add i one)) zero (fun (z : Nat) => Eq Nat (pick Nat (beq z zero) zero (add i one)) (kpPos c i one)) h (kp_advance c i hi)
+theorem kp_adv_nz (c i : Nat) (hi : Lt i c) (h : Not (Eq Nat (natSub c (add i one)) zero)) : Eq Nat (add i one) (kpPos c i one) :=
+  @eq_subst Bit (beq (natSub c (add i one)) zero) no (fun (z : Bit) => Eq Nat (pick Nat z zero (add i one)) (kpPos c i one))
+    (beq_nz (natSub c (add i one)) h) (kp_advance c i hi)
+theorem kp_nz_of_lt (m c : Nat) (h : Lt m c) : Not (Eq Nat (natSub c m) zero) :=
+  fun (e : Eq Nat (natSub c m) zero) => not_succ_le_zero zero Falsity (@eq_subst Nat (natSub c m) zero (fun (z : Nat) => Le one z) e (sub_pos m c h))
+
+def okCostD : Bit -> Nat -> Cost := fun (b : Bit) (d : Nat) =>
+  mk (pick Nat b k21 (mul four five)) (pick Nat b two three) (pick Nat b three two) d zero
+def kpSendMem : MSt -> Nat -> Nat -> Nat := fun (s : MSt) (v : Nat) =>
+  upd (upd (upd (smem s) (add (add (sregs s zero) three) (smem s (add (sregs s zero) two))) (sregs s two)) (add (sregs s zero) two) v)
+    (sregs s zero) (add (smem s (sregs s zero)) one)
+def KSendV : MSt -> Nat -> Nat -> MSt -> Prop := fun (s : MSt) (v d : Nat) (t : MSt) =>
+  And (Eval kpSend s t (okCostD yes d)) (And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t zero) (sregs s zero))
+    (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpSendMem s v)))))
+# Lean send_ok, exactly: cost okCost true c i, memory with pos c i 1.
+def KSendOk : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  KSendV s (kpPos (sregs s one) (smem s (add (sregs s zero) two)) one) (pick Nat (leb (succ (add (smem s (add (sregs s zero) two)) one)) (sregs s one)) four three) t
+
+def kpQs : MSt -> MSt := fun (s : MSt) => srun kpCheckSend s
+def kpPs : MSt -> MSt := fun (s : MSt) => srun (kpTransfer yes) (kpQs s)
+def kpTsN : MSt -> MSt := fun (s : MSt) => srun (kpFinish yes) (kpPs s)
+def kpTsZ : MSt -> MSt := fun (s : MSt) => srun (kpFinish yes) (execB (li kp24 zero) (kpPs s))
+
+theorem kp_send_eval (s : MSt) (w : MSt) (cw : Cost) (h5 : Not (Eq Nat (sregs (kpQs s) five) zero)) (ew : Eval kpWrap (kpPs s) w cw) :
+    Eval kpSend s (srun (kpFinish yes) w) (costAdd (scost kpCheckSend) (costAdd (costAdd brC (costAdd (costAdd (scost (kpTransfer yes)) cw) (scost (kpFinish yes)))) brC)) :=
+  @eval_seq kpCheckSend (sifz five sskip (kpBody yes)) s (kpQs s) (srun (kpFinish yes) w) (scost kpCheckSend) (costAdd (costAdd brC (costAdd (costAdd (scost (kpTransfer yes)) cw) (scost (kpFinish yes)))) brC)
+    (straight_eval kpCheckSend (eq_refl yes) s)
+    (@eval_ifz_nz five sskip (kpBody yes) (kpQs s) (srun (kpFinish yes) w) (costAdd (costAdd (scost (kpTransfer yes)) cw) (scost (kpFinish yes))) h5
+      (@eval_seq (sseq (kpTransfer yes) kpWrap) (kpFinish yes) (kpQs s) w (srun (kpFinish yes) w) (costAdd (scost (kpTransfer yes)) cw) (scost (kpFinish yes))
+        (@eval_seq (kpTransfer yes) kpWrap (kpQs s) (kpPs s) w (scost (kpTransfer yes)) cw (straight_eval (kpTransfer yes) (eq_refl yes) (kpQs s)) ew)
+        (straight_eval (kpFinish yes) (eq_refl yes) w)))
+
+def KSV5 : MSt -> Nat -> Nat -> MSt -> Prop := fun (s : MSt) (v d : Nat) (t : MSt) =>
+  And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t zero) (sregs s zero))
+    (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpSendMem s v))))
+theorem kp_send_rest (s t : MSt) (v : Nat) (hm : Eq (Nat -> Nat) (smem t) (kpSendMem s v)) (h3 : Eq Nat (sregs t three) one)
+    (h0 : Eq Nat (sregs t zero) (sregs s zero)) (h1 : Eq Nat (sregs t one) (sregs s one)) : KSV5 s v zero t :=
+  @and_intro (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t zero) (sregs s zero)) (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpSendMem s v)))) h3
+    (@and_intro (Eq Nat (sregs t zero) (sregs s zero)) (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpSendMem s v))) h0
+      (@and_intro (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpSendMem s v)) h1 hm))
+
+theorem kp_send_ok (s : MSt) (hn : Lt (smem s (sregs s zero)) (sregs s one)) (hi : Lt (smem s (add (sregs s zero) two)) (sregs s one)) : Ex MSt (KSendOk s) :=
+  zero_or_nz (natSub (sregs s one) (add (smem s (add (sregs s zero) two)) one)) (Ex MSt (KSendOk s))
+    (fun (hz : Eq Nat (natSub (sregs s one) (add (smem s (add (sregs s zero) two)) one)) zero) =>
+      ex_intro (KSendOk s) (kpTsZ s)
+        (@eq_subst Nat three (pick Nat (leb (succ (add (smem s (add (sregs s zero) two)) one)) (sregs s one)) four three)
+          (fun (d : Nat) => KSendV s (kpPos (sregs s one) (smem s (add (sregs s zero) two)) one) d (kpTsZ s))
+          (kp_lt_z (add (smem s (add (sregs s zero) two)) one) (sregs s one) hz)
+          (@eq_subst Nat zero (kpPos (sregs s one) (smem s (add (sregs s zero) two)) one)
+            (fun (v : Nat) => KSendV s v three (kpTsZ s))
+            (kp_adv_z (sregs s one) (smem s (add (sregs s zero) two)) hi hz)
+            (@and_intro (Eval kpSend s (kpTsZ s) (okCostD yes three)) (KSV5 s zero zero (kpTsZ s))
+              (kp_send_eval s (execB (li kp24 zero) (kpPs s)) (costAdd brC (bcost (li kp24 zero))) (kp_nz_of_lt (smem s (sregs s zero)) (sregs s one) hn)
+                (@eval_ifz_z kp25 (sbasic (li kp24 zero)) sskip (kpPs s) (execB (li kp24 zero) (kpPs s)) (bcost (li kp24 zero)) hz (eval_basic (li kp24 zero) (kpPs s))))
+              (kp_send_rest s (kpTsZ s) zero (eq_refl (kpSendMem s zero)) (eq_refl one) (eq_refl (sregs s zero)) (eq_refl (sregs s one)))))))
+    (fun (hz : Not (Eq Nat (natSub (sregs s one) (add (smem s (add (sregs s zero) two)) one)) zero)) =>
+      ex_intro (KSendOk s) (kpTsN s)
+        (@eq_subst Nat four (pick Nat (leb (succ (add (smem s (add (sregs s zero) two)) one)) (sregs s one)) four three)
+          (fun (d : Nat) => KSendV s (kpPos (sregs s one) (smem s (add (sregs s zero) two)) one) d (kpTsN s))
+          (kp_lt_nz (add (smem s (add (sregs s zero) two)) one) (sregs s one) hz)
+          (@eq_subst Nat (add (smem s (add (sregs s zero) two)) one) (kpPos (sregs s one) (smem s (add (sregs s zero) two)) one)
+            (fun (v : Nat) => KSendV s v four (kpTsN s))
+            (kp_adv_nz (sregs s one) (smem s (add (sregs s zero) two)) hi hz)
+            (@and_intro (Eval kpSend s (kpTsN s) (okCostD yes four)) (KSV5 s (add (smem s (add (sregs s zero) two)) one) zero (kpTsN s))
+              (kp_send_eval s (kpPs s) (costAdd (costAdd brC c0) brC) (kp_nz_of_lt (smem s (sregs s zero)) (sregs s one) hn)
+                (@eval_ifz_nz kp25 (sbasic (li kp24 zero)) sskip (kpPs s) (kpPs s) c0 hz (eval_skip (kpPs s))))
+              (kp_send_rest s (kpTsN s) (add (smem s (add (sregs s zero) two)) one) (eq_refl (kpSendMem s (add (smem s (add (sregs s zero) two)) one))) (eq_refl one) (eq_refl (sregs s zero)) (eq_refl (sregs s one)))))))
+
+def kpI : MSt -> Nat := fun (s : MSt) => smem s (add (sregs s zero) one)
+def kpRecvMem : MSt -> Nat -> Nat -> Nat := fun (s : MSt) (v : Nat) =>
+  upd (upd (smem s) (add (sregs s zero) one) v) (sregs s zero) (natSub (smem s (sregs s zero)) one)
+def KRV5 : MSt -> Nat -> MSt -> Prop := fun (s : MSt) (v : Nat) (t : MSt) =>
+  And (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t four) (smem s (add (add (sregs s zero) three) (kpI s))))
+    (And (Eq Nat (sregs t zero) (sregs s zero)) (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpRecvMem s v)))))
+def KRecvV : MSt -> Nat -> Nat -> MSt -> Prop := fun (s : MSt) (v d : Nat) (t : MSt) =>
+  And (Eval kpReceive s t (okCostD no d)) (KRV5 s v t)
+# Lean receive_ok, exactly.
+def KRecvOk : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  KRecvV s (kpPos (sregs s one) (kpI s) one) (pick Nat (leb (succ (add (kpI s) one)) (sregs s one)) four three) t
+
+def kpQr : MSt -> MSt := fun (s : MSt) => srun kpCheckRecv s
+def kpPr : MSt -> MSt := fun (s : MSt) => srun (kpTransfer no) (kpQr s)
+def kpTrN : MSt -> MSt := fun (s : MSt) => srun (kpFinish no) (kpPr s)
+def kpTrZ : MSt -> MSt := fun (s : MSt) => srun (kpFinish no) (execB (li kp24 zero) (kpPr s))
+
+theorem kp_recv_eval (s : MSt) (w : MSt) (cw : Cost) (h5 : Not (Eq Nat (sregs (kpQr s) kp16) zero)) (ew : Eval kpWrap (kpPr s) w cw) :
+    Eval kpReceive s (srun (kpFinish no) w) (costAdd (scost kpCheckRecv) (costAdd (costAdd brC (costAdd (costAdd (scost (kpTransfer no)) cw) (scost (kpFinish no)))) brC)) :=
+  @eval_seq kpCheckRecv (sifz kp16 sskip (kpBody no)) s (kpQr s) (srun (kpFinish no) w) (scost kpCheckRecv) (costAdd (costAdd brC (costAdd (costAdd (scost (kpTransfer no)) cw) (scost (kpFinish no)))) brC)
+    (straight_eval kpCheckRecv (eq_refl yes) s)
+    (@eval_ifz_nz kp16 sskip (kpBody no) (kpQr s) (srun (kpFinish no) w) (costAdd (costAdd (scost (kpTransfer no)) cw) (scost (kpFinish no))) h5
+      (@eval_seq (sseq (kpTransfer no) kpWrap) (kpFinish no) (kpQr s) w (srun (kpFinish no) w) (costAdd (scost (kpTransfer no)) cw) (scost (kpFinish no))
+        (@eval_seq (kpTransfer no) kpWrap (kpQr s) (kpPr s) w (scost (kpTransfer no)) cw (straight_eval (kpTransfer no) (eq_refl yes) (kpQr s)) ew)
+        (straight_eval (kpFinish no) (eq_refl yes) w)))
+
+theorem kp_recv_rest (s t : MSt) (v : Nat) (hm : Eq (Nat -> Nat) (smem t) (kpRecvMem s v)) (h3 : Eq Nat (sregs t three) one)
+    (h4 : Eq Nat (sregs t four) (smem s (add (add (sregs s zero) three) (kpI s))))
+    (h0 : Eq Nat (sregs t zero) (sregs s zero)) (h1 : Eq Nat (sregs t one) (sregs s one)) : KRV5 s v t :=
+  @and_intro (Eq Nat (sregs t three) one) (And (Eq Nat (sregs t four) (smem s (add (add (sregs s zero) three) (kpI s))))
+    (And (Eq Nat (sregs t zero) (sregs s zero)) (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpRecvMem s v))))) h3
+   (@and_intro (Eq Nat (sregs t four) (smem s (add (add (sregs s zero) three) (kpI s))))
+    (And (Eq Nat (sregs t zero) (sregs s zero)) (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpRecvMem s v)))) h4
+    (@and_intro (Eq Nat (sregs t zero) (sregs s zero)) (And (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpRecvMem s v))) h0
+      (@and_intro (Eq Nat (sregs t one) (sregs s one)) (Eq (Nat -> Nat) (smem t) (kpRecvMem s v)) h1 hm)))
+
+theorem kp_receive_ok (s : MSt) (hn : Not (Eq Nat (smem s (sregs s zero)) zero)) (hi : Lt (kpI s) (sregs s one)) : Ex MSt (KRecvOk s) :=
+  zero_or_nz (natSub (sregs s one) (add (kpI s) one)) (Ex MSt (KRecvOk s))
+    (fun (hz : Eq Nat (natSub (sregs s one) (add (kpI s) one)) zero) =>
+      ex_intro (KRecvOk s) (kpTrZ s)
+        (@eq_subst Nat three (pick Nat (leb (succ (add (kpI s) one)) (sregs s one)) four three)
+          (fun (d : Nat) => KRecvV s (kpPos (sregs s one) (kpI s) one) d (kpTrZ s))
+          (kp_lt_z (add (kpI s) one) (sregs s one) hz)
+          (@eq_subst Nat zero (kpPos (sregs s one) (kpI s) one)
+            (fun (v : Nat) => KRecvV s v three (kpTrZ s))
+            (kp_adv_z (sregs s one) (kpI s) hi hz)
+            (@and_intro (Eval kpReceive s (kpTrZ s) (okCostD no three)) (KRV5 s zero (kpTrZ s))
+              (kp_recv_eval s (execB (li kp24 zero) (kpPr s)) (costAdd brC (bcost (li kp24 zero))) hn
+                (@eval_ifz_z kp25 (sbasic (li kp24 zero)) sskip (kpPr s) (execB (li kp24 zero) (kpPr s)) (bcost (li kp24 zero)) hz (eval_basic (li kp24 zero) (kpPr s))))
+              (kp_recv_rest s (kpTrZ s) zero (eq_refl (kpRecvMem s zero)) (eq_refl one) (eq_refl (sregs (kpTrZ s) four)) (eq_refl (sregs s zero)) (eq_refl (sregs s one)))))))
+    (fun (hz : Not (Eq Nat (natSub (sregs s one) (add (kpI s) one)) zero)) =>
+      ex_intro (KRecvOk s) (kpTrN s)
+        (@eq_subst Nat four (pick Nat (leb (succ (add (kpI s) one)) (sregs s one)) four three)
+          (fun (d : Nat) => KRecvV s (kpPos (sregs s one) (kpI s) one) d (kpTrN s))
+          (kp_lt_nz (add (kpI s) one) (sregs s one) hz)
+          (@eq_subst Nat (add (kpI s) one) (kpPos (sregs s one) (kpI s) one)
+            (fun (v : Nat) => KRecvV s v four (kpTrN s))
+            (kp_adv_nz (sregs s one) (kpI s) hi hz)
+            (@and_intro (Eval kpReceive s (kpTrN s) (okCostD no four)) (KRV5 s (add (kpI s) one) (kpTrN s))
+              (kp_recv_eval s (kpPr s) (costAdd (costAdd brC c0) brC) hn
+                (@eval_ifz_nz kp25 (sbasic (li kp24 zero)) sskip (kpPr s) (kpPr s) c0 hz (eval_skip (kpPr s))))
+              (kp_recv_rest s (kpTrN s) (add (kpI s) one) (eq_refl (kpRecvMem s (add (kpI s) one))) (eq_refl one) (eq_refl (sregs (kpTrN s) four)) (eq_refl (sregs s zero)) (eq_refl (sregs s one)))))))
+
+# Lean receive_empty.
+def KEmpty : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (Eval kpReceive s t (mk three one zero one zero)) (And (Eq Nat (sregs t three) zero) (And (Eq (Nat -> Nat) (smem t) (smem s))
+    (And (Eq Nat (sregs t zero) (sregs s zero)) (And (Eq Nat (sregs t one) (sregs s one)) (Eq Nat (sregs t four) (sregs s four))))))
+theorem kp_receive_empty (s : MSt) (hn : Eq Nat (smem s (sregs s zero)) zero) : Ex MSt (KEmpty s) :=
+  ex_intro (KEmpty s) (kpQr s)
+    (@and_intro (Eval kpReceive s (kpQr s) (mk three one zero one zero)) (And (Eq Nat zero zero) (And (Eq (Nat -> Nat) (smem s) (smem s))
+      (And (Eq Nat (sregs s zero) (sregs s zero)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s four) (sregs s four))))))
+      (@eval_seq kpCheckRecv (sifz kp16 sskip (kpBody no)) s (kpQr s) (kpQr s) (scost kpCheckRecv) (costAdd brC c0)
+        (straight_eval kpCheckRecv (eq_refl yes) s)
+        (@eval_ifz_z kp16 sskip (kpBody no) (kpQr s) (kpQr s) c0 hn (eval_skip (kpQr s))))
+      (@and_intro (Eq Nat zero zero) (And (Eq (Nat -> Nat) (smem s) (smem s)) (And (Eq Nat (sregs s zero) (sregs s zero)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s four) (sregs s four)))))
+        (eq_refl zero)
+        (@and_intro (Eq (Nat -> Nat) (smem s) (smem s)) (And (Eq Nat (sregs s zero) (sregs s zero)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s four) (sregs s four))))
+          (eq_refl (smem s))
+          (@and_intro (Eq Nat (sregs s zero) (sregs s zero)) (And (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s four) (sregs s four))) (eq_refl (sregs s zero))
+            (@and_intro (Eq Nat (sregs s one) (sregs s one)) (Eq Nat (sregs s four) (sregs s four)) (eq_refl (sregs s one)) (eq_refl (sregs s four)))))))
