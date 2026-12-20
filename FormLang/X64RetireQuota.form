@@ -1,0 +1,63 @@
+# Port of FormLang/Backend/X64RetirePair.lean quota_reset.
+# Lean `KBootQuota.data i = first (job i)` (proved by rfl in Lean) is folded
+# in: the statement is over any tenant j with the reset start rfirst j, which
+# covers both job values. Lean `x.m.mem (8*k)` is mmem (xm x) a at any a : N
+# with val a = 8k, Lean values are val. Lean outside j a is
+# Out a (rstack j - 48) top. Result j x y is RResultJ j x y.
+# Stated over any top / start F / count n (RangeResult top F n), which is
+# stronger: Lean's instance is top = rstack j, F = rfirst j, n = 1024
+# (X64ResetWrap RResultJ). This file avoids importing X64ResetWrap so the
+# import closure stays under the source cap.
+# PROVED: quota_reset (stronger, as above).
+import X64ResetRange
+import KBootQuota
+def RqSame : Nat -> XSt -> Heap -> Prop := fun (top : Nat) (x : XSt) (m : Heap) =>
+  forall (k : Nat) (a : N), Eq Nat (val a) (aV k) -> Out (val a) (natSub top d6) top -> Eq Nat (val (mmem (xm x) a)) (m k)
+theorem rq_andl (x y : Bit) : Holds (andB x y) -> Holds x :=
+  bitInd (fun (x : Bit) => Holds (andB x y) -> Holds x) (fun (h : Holds (andB yes y)) => holds_yes) (fun (h : Holds no) => h) x
+theorem rq_andr (x y : Bit) : Holds (andB x y) -> Holds y :=
+  bitInd (fun (x : Bit) => Holds (andB x y) -> Holds y) (fun (h : Holds y) => h) (fun (h : Holds no) => holds_no h (Holds y)) x
+theorem rq_pick_f (A : Type) (b : Bit) (x y : A) (h : Same b no) : Eq A (pick A b x y) y :=
+  @eq_symm A y (pick A b x y) (h (fun (c : Bit) => Eq A (pick A c x y) (pick A b x y)) (eq_refl (pick A b x y)))
+theorem rq_inR (F n i : Nat) (hi : Lt i n) : Holds (inR F n (add F i)) :=
+  holds_and (leb F (add F i)) (leb (succ (add F i)) (add F n)) (le_add_r F i) (add_le_add_l (succ i) n F hi)
+theorem rq_aV_inj (k m : Nat) (e : Eq Nat (aV k) (aV m)) : Eq Nat k m :=
+  le_antisymm k m (le_cancel8 k m (le_of_eq (aV k) (aV m) e)) (le_cancel8 m k (le_of_eq (aV m) (aV k) (eq_symm e)))
+theorem rq_split (F n k : Nat) (h : Holds (inR F n k)) (G : Prop) (g : forall (i : Nat), Lt i n -> Eq Nat k (add F i) -> G) : G :=
+  g (natSub k F)
+    (add_le_cancel_r (succ (natSub k F)) n F
+      (@eq_subst Nat (add F n) (add n F) (fun (c : Nat) => Le (add (succ (natSub k F)) F) c) (add_comm F n)
+        (@eq_subst Nat (succ k) (add (succ (natSub k F)) F) (fun (c : Nat) => Le c (add F n))
+          (@eq_trans Nat (succ k) (succ (add (natSub k F) F)) (add (succ (natSub k F)) F)
+            (@eq_congr Nat Nat k (add (natSub k F) F) succ (eq_symm (sub_add_le F k (rq_andl (leb F k) (leb (succ k) (add F n)) h))))
+            (eq_symm (succ_add F (natSub k F))))
+          (rq_andr (leb F k) (leb (succ k) (add F n)) h))))
+    (@eq_trans Nat k (add (natSub k F) F) (add F (natSub k F)) (eq_symm (sub_add_le F k (rq_andl (leb F k) (leb (succ k) (add F n)) h))) (add_comm (natSub k F) F))
+theorem rq_l5 (top F n : Nat) (x y : XSt) (r : RangeResult top F n x y) : (And (ZeroR y F n) (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a))) :=
+  @and_right (Eq Bit (xdf y) (xdf x)) (And (ZeroR y F n) (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a))) (@and_right (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y F n) (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a)))) (@and_right (Saved6 x y) (And (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y F n) (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a))))) (@and_right (Stable x y) (And (Saved6 x y) (And (Eq Nat (val (xr y RSP)) top) (And (Eq Bit (xdf y) (xdf x)) (And (ZeroR y F n) (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a)))))) r)))
+theorem rq_zero (top F n : Nat) (x y : XSt) (r : RangeResult top F n x y) : ZeroR y F n := @and_left (ZeroR y F n) (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a)) (rq_l5 top F n x y r)
+theorem rq_fr (top F n : Nat) (x y : XSt) (r : RangeResult top F n x y) : (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a)) := @and_right (ZeroR y F n) (forall (a : N), Out (val a) (natSub top d6) top -> NotData F n a -> Eq N (mmem (xm y) a) (mmem (xm x) a)) (rq_l5 top F n x y r)
+theorem quota_reset (top F n : Nat) (x y : XSt) (scratch m w : Heap) (r : RangeResult top F n x y) (same : RqSame top x m)
+    (spec : KbqReset scratch m F n w) : RqSame top y w :=
+  fun (k : Nat) (a : N) (ea : Eq Nat (val a) (aV k)) (o : Out (val a) (natSub top d6) top) =>
+    @eq_subst Nat (pick Nat (inR F n k) zero (m k)) (w k) (fun (c : Nat) => Eq Nat (val (mmem (xm y) a)) c)
+      (eq_symm (kbq_reset_clear scratch m F n w spec k))
+      (bit_cases (inR F n k) (Eq Nat (val (mmem (xm y) a)) (pick Nat (inR F n k) zero (m k)))
+        (fun (hy : Same (inR F n k) yes) =>
+          rq_split F n k hy (Eq Nat (val (mmem (xm y) a)) (pick Nat (inR F n k) zero (m k)))
+            (fun (i : Nat) (hi : Lt i n) (ek : Eq Nat k (add F i)) =>
+              @eq_trans Nat (val (mmem (xm y) a)) zero (pick Nat (inR F n k) zero (m k))
+                (rq_zero top F n x y r i hi a
+                  (@eq_subst Nat k (add F i) (fun (c : Nat) => Eq Nat (val a) (aV c)) ek ea))
+                (eq_symm (pick_t Nat (inR F n k) zero (m k) hy))))
+        (fun (hn : Same (inR F n k) no) =>
+          @eq_trans Nat (val (mmem (xm y) a)) (m k) (pick Nat (inR F n k) zero (m k))
+            (@eq_subst N (mmem (xm x) a) (mmem (xm y) a) (fun (c : N) => Eq Nat (val c) (m k))
+              (eq_symm (rq_fr top F n x y r a o
+                (fun (i : Nat) (hi : Lt i n) (e : Eq Nat (val a) (aV (add F i))) =>
+                  holds_no (hn (fun (c : Bit) => Holds c)
+                    (@eq_subst Nat (add F i) k (fun (c : Nat) => Holds (inR F n c))
+                      (rq_aV_inj (add F i) k (@eq_trans Nat (aV (add F i)) (val a) (aV k) (eq_symm e) ea))
+                      (rq_inR F n i hi))))))
+              (same k a ea o))
+            (eq_symm (rq_pick_f Nat (inR F n k) zero (m k) hn))))
