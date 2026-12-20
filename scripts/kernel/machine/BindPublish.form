@@ -3,6 +3,15 @@ system implements LinkProfile
 
 # Every file records its own end ordinal. The same monotone sequence
 # drives the checked proof terms and the required checker receipts.
+# The proof and the physical byte cover both import the same marks.
+# Keep the imported definitions out of the large proof module so that
+# checking one sector never needs the proof terms of two whole panels.
+space bpIndex 262144
+space bpTail 8
+space bpStep 8
+string bpMarks "Marks"
+string bpImport "import Marks"
+string bpStock "import GatherStock"
 string bpBase "import MachineRows"
 string bpJoin "import BoundRows"
 string bpPaid "import Rates"
@@ -12,7 +21,11 @@ string bpPC "import GatePC"
 string bpRoot "Proof"
 string bpExtension ".form"
 space bpName 32
-space bpPart 160000
+string bpRel "import RelUse"
+string bpTwin "import RelEight"
+string bpLabels "import InLabels"
+string bpGuide "import InFocus"
+space bpPart 524288
 space bpEnds 80000
 
 proc bpLine p word
@@ -22,11 +35,34 @@ return p
 end
 
 proc bpStart s
-local p t paid
-p = addr bpPart
+local p t paid q
+q = addr bpIndex
 t = addr bpBase
-p = call bpLine p t
+q = call bpLine q t
+t = addr bpStock
+q = call bpLine q t
+t = addr bpTail
+store64 t q
+t = addr bpStep
+store64 t q
+p = addr bpPart
+t = addr bpImport
+p = call bindText p t
+t = load64 s 48
+t = t + 1
+p = call bpStem p t
+p = call brLF p
 t = addr bpJoin
+p = call bpLine p t
+t = addr bpRel
+p = call bpLine p t
+t = addr bpTwin
+p = call bpLine p t
+t = addr bpLabels
+p = call bpLine p t
+t = addr bpGuide
+p = call bpLine p t
+t = addr bloPlaced
 p = call bpLine p t
 paid = load64 s 24
 if paid == 0 goto plain
@@ -69,8 +105,8 @@ store8 p 0
 return name
 end
 
-# At most 128 table leaves, and a fixed reserve for the final row, its
-# charge and the join proof. Enforce the source limit on the result too.
+# Reserve room for the join, paired relocation tree and startup lenses;
+# always enforce the actual module and proof closure bounds as well.
 proc bpClose s
 local out first last part base size name ok
 out = load64 s 56
@@ -78,7 +114,17 @@ first = load64 s 64
 last = load64 s 40
 part = load64 s 48
 part = part + 1
-out = call bindSheet out first last part
+if part > 256 goto bad
+base = addr bpTail
+size = load64 base
+base = addr bpIndex
+size = size - base
+if size > 131072 goto bad
+name = addr bpMarks
+name = call bphFile name part
+ok = call bindFile name base size
+if ok == 0 goto bad
+out = call bvtFinish out first last part
 if out == 0 goto bad
 base = addr bpPart
 size = out - base
@@ -105,11 +151,25 @@ last = load64 s 40
 first = load64 s 64
 if first == 0 goto write
 size = last - first
-if size >= 127 goto flush
+if size >= 95 goto flush
+# The first plain panel carries eight entry membership proofs too.
+if paid != 0 goto normal
+base = load64 s 8
+out = load64 s 48
+if base != out goto normal
+if size >= 63 goto flush
+normal:
 base = addr bpPart
 out = load64 s 56
 size = out - base
-if size <= 79000 goto write
+# Reserve the imported row definitions in the same closure budget.
+base = addr bpTail
+out = load64 base
+base = addr bpStep
+base = load64 base
+out = out - base
+size = size + out
+if size <= 84500 goto write
 flush:
 ok = call bpClose s
 if ok == 0 goto bad

@@ -82,7 +82,7 @@ function memory(mode,w,h,    n,d,r,b,a) {
 function site(at,n) {
     return "(x8 " le32(at) " b00 b00 b00 b00) " tape(at,n)
 }
-function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,obs,used,proof,decision) {
+function claim(kind,args,view,lemma,okArgs,guard,writes,origin,    stmt,loc,input,call,obs,used,proof,decision) {
     if (!proving) return
     stmt="s" kind args
     if (args!="") stmt="(" stmt ")"
@@ -104,7 +104,12 @@ function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,
     # address, width or decision term is rejected by the Form checker.
     decision=guard
     if (!sub(/^\(f/,"(l",decision)) sub(/^f/,"l",decision)
-    if (kind=="Store") decision=substr(decision,1,length(decision)-1) " lWidth" substr(args,4,1) ")"
+    if (kind=="Store") {
+        # Supply the same address operand to the guard transport proof.
+        if (!sub(/^\(xSlot /,"(lCell ",origin) && !sub(/^\(xImm /,"(lImm ",origin))
+            reject("unrepresented store address")
+        decision=substr(decision,1,length(decision)-1) " lWidth" substr(args,4,1) " " origin ")"
+    }
     emit("DReady " loc " " input " " obs " " used " " guard " := " \
          (call?"dClaimCall ":"dClaim ") loc " " (call?"":input " ") obs " " stmt " " guard proof " " writes " " decision \
          (call?"":" d" substr(input,2)) " d" substr(obs,2))
@@ -175,7 +180,7 @@ function translate(line,    f,n,k,u,v,w,d,t,b) {
         claim("Load"," b0" f[3]/8 " " v " " d " " w,"","","","(fSlot " w ")")
     } else if (k=="store") {
         u=readVal("ax",f[3]); v=readVal("cx",f[4]); d=memory("Store",f[2],f[5])
-        claim("Store"," b0" f[2]/8 " " u " " v " " d,"","","","(fTarget b0" f[2]/8 " " u " " d ")")
+        claim("Store"," b0" f[2]/8 " " u " " v " " d,"","","","(fTarget b0" f[2]/8 " " u " " d ")","",u)
     } else reject("unsupported statement: " line)
 }
 BEGIN {

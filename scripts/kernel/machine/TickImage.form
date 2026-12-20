@@ -1,0 +1,35 @@
+import TickFront
+import MirrorRead
+
+# Quantify over arbitrary pieces as well as complete runs from cold entry.
+# This includes short observations, common prefixes, and both residuals
+# of a disagreement. No resolver or source-match assumption is needed.
+def IXAll (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W)
+    (read : XFetch W M) : Prop := forall (s t : XState W M) (h : XVisits W),
+  KPhysical W M (kMachine W M port) read s t h ->
+    IXExpansion W M (IXWalk W M port read byte inc) s t h
+
+def IXImage (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W)
+    (early late : XFetch W M) : Prop :=
+  let every := IXAll W M port byte inc;
+  forall (P : Prop), (every early -> every late -> every (mrRead W M early late) -> P) -> P
+
+theorem ixReadBoth (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (a b : XFetch W M)
+    (l : IXData W M a byte inc) (r : IXData W M b byte inc) : IXData W M (mrRead W M a b) byte inc :=
+  fun (m : M) (pc : W) (code : XTape) (n : W) (e : XEnv W M XTest)
+      (h : mrRead W M a b m pc code n e) =>
+    h (XPairP (XLoaded W M byte inc m pc code) (forall (P : W -> Prop), P (xEnd W inc pc code) -> P n))
+      (l m pc code n e) (r m pc code n e)
+
+theorem ixImage (data : IXPure) (run : IXRun) (W M : Type1) (port : KPort W M)
+    (byte : M -> W -> XByte) (inc : W -> W) (v env : M -> W -> XTape -> XEnv W M XTest) :
+    IXImage W M port byte inc (xFetch W M byte inc v) (xFetch W M byte inc env) :=
+  let early := xFetch W M byte inc v;
+  let late := xFetch W M byte inc env;
+  let every := IXAll W M port byte inc;
+  let both := mrRead W M early late;
+  let l := data W M v byte inc;
+  let r := data W M env byte inc;
+  fun (P : Prop) (k : every early -> every late -> every both -> P) =>
+    k (run W M port early byte inc l) (run W M port late byte inc r)
+      (run W M port both byte inc (ixReadBoth W M byte inc early late l r))

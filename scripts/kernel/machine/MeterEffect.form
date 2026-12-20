@@ -1,0 +1,53 @@
+import MeterView
+import StackSafety
+import StackTuple
+import GatePhysical
+
+# The relation used to eliminate the instruction cases, not a premise of
+# those cases. It accounts for the *actual* member of a selected LDrive.
+def smSafe (W M : Type1) (loc : XCount -> W) : SMRule W M :=
+  fun (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (p : KOp W M) =>
+    SMBound W M loc s -> SMBound W M loc (kRun W M p s)
+
+theorem smIndex (W M : Type1) (e : XEnv W M XTest) (p : ZNode) (u r : XCount)
+    (path : ZPath W M e p u r) : ZNum u :=
+  zPaid W M e p u r path (ZNum u)
+    (fun (fu : ZNum u) (fr : ZNum r) (fp : ZNum (zFee p)) (fit : ZFit u r (zFee p)) => fu)
+
+theorem smShow (W M : Type1) (loc : XCount -> W) (j : XCount) (s : XState W M)
+    (m : M) (bp sp pc : W) (num : ZNum j) (fits : ZAllow j)
+    (head : ZHead W M m bp sp pc s) (eq : ZEq W sp (loc j)) : SMBound W M loc s :=
+  fun (P : Prop) (yes : forall (i : XCount), ZNum i -> ZAllow i -> SMAt W M s (loc i) -> P)
+      (no : SMOff W M s -> P) =>
+    yes j num fits (eq (SMAt W M s)
+      (fun (k : W -> XTest) => head (fun (t : M) (base stack ip : W) => k stack)))
+
+def SMEnter (W M : Type1) (loc : XCount -> W) (Q : SMRule W M) : Prop :=
+  forall (e : XEnv W M XTest) (node : ZNode) (u r : XCount) (b : XTape)
+      (i op : XStep) (mask : FMask) (n : W) (m : M) (bp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let pc := kLit W M e (zPC node); let sp := loc (xMore u);
+    ZDown W M e loc -> ZSubtract W M e loc ->
+    (forall (q : W), ZEq W q (kSub W M e q (kLit W M e xZero))) ->
+    ZPath W M e node u r -> ZEntry node b i op mask ->
+    Q (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) pc b n e (kPlain W M e n op)
+
+def SMCall (W M : Type1) (loc : XCount -> W) (Q : SMRule W M) : Prop :=
+  forall (e : XEnv W M XTest) (node child : ZNode) (u r t : XCount)
+      (b : XTape) (i op : XStep) (mask : FMask) (g : ZCheck) (a c d : XTape) (o push : XStep)
+      (m : M) (ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let pc := kLit W M e a; let n := kLit W M e d;
+    let bp := loc (zBaseAt u); let sp := loc (zBottom node u);
+    ZDown W M e loc -> ZPath W M e node u r -> ZEntry node b i op mask ->
+    ZVisit node child g a c d o push -> g W M e m bp r t ->
+    Q (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) pc c n e (kPlain W M e n push)
+
+def SMReturn (W M : Type1) (loc : XCount -> W) (Q : SMRule W M) : Prop :=
+  forall (e : XEnv W M XTest) (node : ZNode) (u r : XCount)
+      (b : XTape) (i op : XStep) (mask : FMask) (a c d : XTape) (v : XVal)
+      (m : M) (ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let pc := kLit W M e a; let n := kLit W M e d;
+    let bp := loc (zBaseAt u); let sp := loc (zBottom node u);
+    ZUp W M e loc -> ZPath W M e node u r -> ZEntry node b i op mask ->
+    DReady a c xDrop xKeep (sReturn v) fNone -> ZAhead (zPC node) a -> ZAhead d (zEnd node) ->
+    ZNext a c d ->
+    Q (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf) pc c n e (kPlain W M e n (sReturn v))

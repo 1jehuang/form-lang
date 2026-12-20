@@ -1,0 +1,44 @@
+import StreamPorts
+import FreshLine
+
+# Keep both the packet boundary states of KPhysical and their actual
+# per-instruction tuples. Equality is at EVERY continuation, not merely
+# the output projection. No line at an arbitrary instruction predicate.
+def STCut (W M : Type1) (line : FRTrack W M) (mode : IXKind) (pc : W) (b : XTape)
+    (n : W) (s t : XState W M) (ticks : XVisits W) : Prop :=
+  forall (Z : Prop), (forall (r : XBit) (a c : XState W M), IXSame W M s a -> IXSame W M t c ->
+    line r mode pc b n a c ticks -> Z) -> Z
+
+def STChunk (W M : Type1) (line : FRTrack W M) (pc : W) (b : XTape)
+    (n : W) (s t : XState W M) (ticks : XVisits W) : Prop :=
+  forall (Z : Prop), (STCut W M line IXOp pc b n s t ticks -> Z) ->
+    (STCut W M line XExit pc b n s t ticks -> Z) -> Z
+
+# A device remains one real hardware interval. Its own decoder and port
+# must be enabled for precisely this memory and these instruction bytes.
+def STIssue (W M : Type1) (port : KPort W M) (line : FRTrack W M) (a : XState W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (u : KOp W M) (ticks : XVisits W) : Prop :=
+  forall (P : KOp W M -> XVisits W -> Prop),
+    (forall (q : XStep) (h : XVisits W), XBlock b q ->
+      STChunk W M line pc b n a (xRun W M n e q a) h -> P (kPlain W M e n q) h) ->
+    (forall (d : KDecode W M) (q : KOp W M), port m pc n e d -> d b q ->
+      P q (xVisit W pc b n (xDone W))) -> P u ticks
+
+def STOffer (W M : Type1) (port : KPort W M) (line : FRTrack W M) (a : XState W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (o : XStep) (s : XState W M) : Prop :=
+  forall (Z : Prop), (forall (u : KOp W M) (ticks : XVisits W),
+    STIssue W M port line a m pc b n e u ticks -> XVisible o ->
+    XLive W M e o s (kRun W M u a) -> STOpen W M s (kRun W M u a) -> Z) -> Z
+
+def STOrdinary : Prop := forall (W M : Type1) (port : KPort W M) (line : FRTrack W M) (a : XState W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (q : XStep) (ticks : XVisits W),
+  XBlock b q -> STChunk W M line pc b n a (xRun W M n e q a) ticks ->
+  STIssue W M port line a m pc b n e (kPlain W M e n q) ticks
+
+def STPeripheral : Prop := forall (W M : Type1) (port : KPort W M) (line : FRTrack W M) (a : XState W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (d : KDecode W M) (q : KOp W M),
+  port m pc n e d -> d b q -> STIssue W M port line a m pc b n e q (xVisit W pc b n (xDone W))
+
+def STRead : Prop := forall (W M : Type1) (port : KPort W M) (line : FRTrack W M) (a : XState W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (u : KOp W M) (ticks : XVisits W),
+  STIssue W M port line a m pc b n e u ticks -> kMachine W M port m pc n e b u

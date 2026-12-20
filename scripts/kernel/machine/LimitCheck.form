@@ -31,7 +31,26 @@ def LPairs (W : Type1) (g h : LAsk W) : LAsk W := fun (ok : FPermit W) => XPairP
 def LWord (W : Type1) (inc : W -> W) (win : W -> Prop) : Prop :=
   forall (w : XByte) (a : W), FWidth w -> LJudge W inc win (LOnce W w a)
 
-def LMask (g : FMask) : Prop :=
+def LTest (g : FMask) : Prop :=
   forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (win : W -> Prop)
     (dec : LWord W inc win) (m : M) (bp sp : W),
     LJudge W inc win (fun (ok : FPermit W) => g W M e ok m bp sp)
+
+# A row guard may use the literal decoder, arithmetic and the entry RAM
+# at the observed addresses. It must not depend on, e.g., the effect of
+# writing, the exception callback, or the representation of the RAM.
+def LProbe (W M N : Type1) (e : XEnv W M XTest) (f : XEnv W N XTest) (m : M) (n : N) : Prop :=
+  forall (P : (XTape -> W) -> (XByte -> W -> W -> W) -> (XByte -> W -> W) -> Prop),
+    P (xLit W M XTest e) (xAlu W M XTest e) (fun (w : XByte) (a : W) => xRd W M XTest e w m a) ->
+    P (xLit W N XTest f) (xAlu W N XTest f) (fun (w : XByte) (a : W) => xRd W N XTest f w n a)
+
+def LTransfer (g : FMask) : Prop := forall (W M N : Type1) (e : XEnv W M XTest) (f : XEnv W N XTest)
+    (m : M) (n : N) (ok : FPermit W) (bp sp : W), LProbe W M N e f m n -> g W M e ok m bp sp -> g W N f ok n bp sp
+
+def LMask (g : FMask) : Prop := XPairP (LTest g) (LTransfer g)
+
+theorem lTest (g : FMask) (h : LMask g) : LTest g :=
+  h (LTest g) (fun (d : LTest g) (r : LTransfer g) => d)
+
+theorem lMask (g : FMask) (d : LTest g) (r : LTransfer g) : LMask g :=
+  fun (Z : Prop) (k : LTest g -> LTransfer g -> Z) => k d r

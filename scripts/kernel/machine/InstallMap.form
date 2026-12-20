@@ -1,0 +1,40 @@
+import WholeScope
+import ByteCell
+
+# A left-to-right copy of a flat file extent. No lookup in a table of
+# instructions, gap filling, or assumption about the old RAM contents.
+def rxCopy (W : Type1) (eq : BMEq W) (inc : W -> W) (t : XTape) : W -> BMMap W -> BMMap W :=
+  t (W -> BMMap W -> BMMap W)
+    (fun (a : XByte) (k : W -> BMMap W -> BMMap W) (p : W) (m : BMMap W) =>
+      k (inc p) (bmSet W eq m p a))
+    (fun (p : W) (m : BMMap W) => m)
+
+def rxBefore (W : Type1) (prior : W -> Prop) (p q : W) : Prop :=
+  forall (Z : Prop), (prior q -> Z) -> (DEq W p q -> Z) -> Z
+
+# Only the address walk matters here; values in the input are ignored.
+def RXFresh (W : Type1) (inc : W -> W) (t : XTape) : W -> (W -> Prop) -> Prop :=
+  t (W -> (W -> Prop) -> Prop)
+    (fun (a : XByte) (k : W -> (W -> Prop) -> Prop) (p : W) (prior : W -> Prop) =>
+      XPairP (prior p -> LFalse) (k (inc p) (rxBefore W prior p)))
+    (fun (p : W) (prior : W -> Prop) => forall (Z : Prop), Z -> Z)
+
+def RXClear (W : Type1) (inc : W -> W) (t : XTape) (p : W) : Prop :=
+  RXFresh W inc t p (fun (q : W) => LFalse)
+
+def rxMatches (W : Type1) (ram : BMMap W) : GPoint W :=
+  fun (p : W) (a : XByte) => XSameByte (ram p) a
+
+def RXRepeat (W : Type1) (eq : BMEq W) (inc : W -> W) (t : XTape) : Prop :=
+  forall (p : W) (prior : W -> Prop) (m : BMMap W), RXFresh W inc t p prior ->
+    let ram := rxCopy W eq inc t p m;
+    XPairP (forall (q : W), prior q -> XSameByte (ram q) (m q))
+      (gSweep W inc p t (rxMatches W ram))
+
+def RXMore : Prop := forall (W : Type1) (eq : BMEq W) (inc : W -> W),
+  BMHit W eq -> BMMiss W eq -> forall (a : XByte) (t : XTape),
+    RXRepeat W eq inc t -> RXRepeat W eq inc (xJoin (x1 a) t)
+
+def RXUntouched : Prop := forall (W : Type1) (eq : BMEq W) (inc : W -> W),
+  BMMiss W eq -> forall (t : XTape), XFiniteTape t -> forall (p : W) (m : BMMap W) (q : W),
+    MWMiss W (gSweep W inc p t) q -> XSameByte (rxCopy W eq inc t p m q) (m q)

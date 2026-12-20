@@ -1,0 +1,26 @@
+import LockView
+import DriveStages
+
+# Read the live state of any admitted endpoint. It need not expose the
+# physical state's dead registers: a visible last step preserves RAM/PC.
+def RORead (W M : Type1) (byte : M -> W -> XByte) (view : GScope W) (t : XState W M) : Prop :=
+  forall (m : M) (pc : W), XLocated W M t m pc ->
+  forall (q : W) (v : XByte), GHere W view q v -> XSameByte (byte m q) v
+
+def ROTrack (W M : Type1) (byte : M -> W -> XByte) (win : W -> Prop) (image : M) (view : GScope W) : Prop :=
+  forall (cpu : KISA W M) (early late : XFetch W M) (s mid : XState W M) (first : XVisits W)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    DReaches W M cpu early late byte win image s mid first z last t h -> RORead W M byte view t
+
+theorem roTrack (W M : Type1) (byte : M -> W -> XByte) (win : W -> Prop) (image : M)
+    (view : GScope W) (stable : ROFix W (byte image) win view) : ROTrack W M byte win image view :=
+  fun (cpu : KISA W M) (early late : XFetch W M) (s mid : XState W M) (first : XVisits W)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (reach : DReaches W M cpu early late byte win image s mid first z last t h) =>
+    reach (RORead W M byte view t) (fun (out : XState W M)
+        (reset : KPhysical W M cpu early s mid first) (tail : KPhysical W M cpu late mid out h)
+        (both : forall (fetch : XFetch W M), DIncludes W M early fetch -> DIncludes W M late fetch ->
+          KPhysical W M cpu fetch s out (kAppend W first h))
+        (visible : XVisible last) (live : XLive W M z last t out) (frame : KMFixed W M byte win image out)
+        (m : M) (pc : W) (loc : XLocated W M t m pc) =>
+      stable (byte m) (frame m pc (xLocated W M z last t out live visible m pc loc)))

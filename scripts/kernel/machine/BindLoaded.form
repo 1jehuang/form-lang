@@ -1,0 +1,377 @@
+import BindLoadedFlow
+system implements LinkProfile
+
+string bldxJoin "(dFiniteJoin "
+string bldxLeaf "(dFinite"
+string bldxConcat "(rxConcat "
+string bldxEmpty " rxNone rxNone rxNone rxNone "
+string bldxPart "(rxPartAt "
+string bldxSlice " (saSlice"
+string bldxCount " raCount"
+string bldxBefore " (saBefore"
+
+proc bldxFinite p t n
+local s l r q v
+if n == 0 goto bad
+if n > 2048 goto bad
+if t == 0 goto bad
+q = t + n
+if q < t goto bad
+if n <= 10 goto leaf
+l = n / 2
+r = n - l
+q = t + l
+s = addr bldxJoin
+p = call bindText p s
+p = call bgTape p t l
+p = call bgChar p 32
+p = call bgTape p q r
+p = call bgChar p 32
+p = call bldxFinite p t l
+p = call bgChar p 32
+p = call bldxFinite p q r
+goto close
+leaf:
+s = addr bldxLeaf
+p = call bindText p s
+p = call bindNumber p n
+again:
+v = load8 t
+p = call bgByte p v
+t = t + 1
+if t < q goto again
+close:
+p = call bgChar p 41
+return p
+bad:
+return 0
+end
+
+proc bldxTriple p a
+p = call bgBytes p a 3
+p = p - 1
+return p
+end
+
+proc bldxSmall p a t n
+local s b
+b = a + n
+s = addr bldxPart
+p = call bindText p s
+p = call bindWord a 8 p
+p = call bgChar p 32
+p = call bgTape p t n
+p = call bgChar p 32
+p = call bindWord b 8 p
+p = call bgChar p 32
+p = call bldxFinite p t n
+s = addr bldxSlice
+p = call bindText p s
+p = call bldxTriple p a
+p = call bgByte p n
+p = call bgChar p 32
+p = call bgTape p t n
+s = addr bldxCount
+p = call bindText p s
+p = call bindNumber p n
+p = call bgChar p 41
+p = call bgChar p 41
+return p
+end
+
+proc bldxChain p a t n
+local s l r q m b
+if n > 80 goto split
+p = call bldxSmall p a t n
+return p
+split:
+l = n / 2
+r = n - l
+q = t + l
+m = a + l
+b = a + n
+s = addr bldxConcat
+p = call bindText p s
+p = call bindWord a 8 p
+p = call bgChar p 32
+p = call bindWord m 8 p
+p = call bgChar p 32
+p = call bindWord b 8 p
+p = call bgChar p 32
+p = call bgTape p t l
+p = call bgChar p 32
+p = call bgTape p q r
+s = addr bldxEmpty
+p = call bindText p s
+p = call bldxChain p a t l
+p = call bgChar p 32
+p = call bldxChain p m q r
+p = call bgChar p 41
+return p
+end
+
+string bldxOct "import Octets"
+string bldxRange "import LoadRangePC"
+string bldxIndex "import LoadIndex"
+string bldxMap "import LoadMap"
+string bldxLit "import LitIndex"
+string bldxSeen "theorem seenText : LBLabels ldRO ldConstants := lbLabels "
+string bldxHead "def ldHead : XTape := "
+string bldxHE "def ldHE : XTape := "
+string bldxRO "def ldRO : XTape := "
+string bldxRE "def ldRE : XTape := "
+string bldxRW "def ldRW : XTape := "
+string bldxZ "def ldZ : XTape := "
+string bldxEnd "def ldEnd : XTape := "
+string bldxPC "def endPC : XTape := "
+string bldxHeader "def ldHeader : XTape := "
+string bldxConstants "def ldConstants : XTape := "
+string bldxSeed "def ldSeed : XTape := "
+string bldxHC "theorem ldHeaderCopied : RXChain ldHead ldHeader ldHE rxNone rxNone := "
+string bldxRC "theorem ldConstantsCopied : RXChain ldRO ldConstants ldRE rxNone rxNone := "
+string bldxWC "theorem ldSeedCopied : RXChain ldRW ldSeed ldZ rxNone rxNone := "
+
+proc bldxDef p s a
+p = call bindText p s
+p = call bindWord a 8 p
+p = call bgChar p 10
+return p
+end
+
+proc bldxRanges p c a b
+local s v
+s = addr bldxOct
+p = call brHeaderLine p s
+s = addr bldxHead
+p = call bldxDef p s a
+s = addr bldxHE
+p = call bldxDef p s b
+s = addr bldxRO
+v = load64 c 40
+p = call bldxDef p s v
+s = addr bldxRE
+v = load64 c 48
+p = call bldxDef p s v
+s = addr bldxRW
+v = load64 c 64
+p = call bldxDef p s v
+s = addr bldxZ
+v = load64 c 72
+p = call bldxDef p s v
+s = addr bldxEnd
+v = load64 c 80
+p = call bldxDef p s v
+s = addr bldxPC
+v = load64 c 24
+p = call bldxDef p s v
+return p
+end
+
+proc bldxRow p mode s a t n
+p = call bindText p s
+if mode == 3 goto chain
+p = call bgTape p t n
+goto done
+chain:
+p = call bldxChain p a t n
+done:
+p = call bgChar p 10
+return p
+end
+
+proc bldxRows p mode c a nr nw
+local s h r w t n
+if mode == 3 goto proof
+s = addr bldxRange
+p = call brHeaderLine p s
+h = addr bldxHeader
+r = addr bldxConstants
+w = addr bldxSeed
+goto rows
+proof:
+s = addr bldxIndex
+p = call brHeaderLine p s
+s = addr bldxMap
+p = call brHeaderLine p s
+h = addr bldxHC
+r = addr bldxRC
+w = addr bldxWC
+rows:
+t = load64 c
+n = load64 c 104
+p = call bldxRow p mode h a t n
+a = load64 c 40
+t = load64 c 56
+p = call bldxRow p mode r a t nr
+a = load64 c 64
+t = load64 c 88
+p = call bldxRow p mode w a t nw
+return p
+end
+
+string bldxPrepared "theorem prepared : LDData "
+string bldxParams "ldHead ldHeader ldHE ldRO ldConstants ldRE ldRW ldSeed ldZ ldEnd endPC"
+string bldxData " := ldData "
+string bldxCopied " ldHeaderCopied ldConstantsCopied ldSeedCopied"
+string bldxAt "theorem preparedAt (P : XTape -> XTape -> XTape -> Prop)"
+string bldxUse "    (use : forall (x y v : XTape), LDData ldHead x ldHE ldRO y ldRE ldRW v ldZ ldEnd endPC -> P x y v) :"
+string bldxApply "    P ldHeader ldConstants ldSeed := use ldHeader ldConstants ldSeed prepared"
+
+proc bldxGap p a b
+local s n
+n = b - a
+n = n - 1
+s = addr bldxBefore
+p = call bindText p s
+p = call bldxTriple p a
+p = call bgBytes p n 3
+return p
+end
+
+proc bldxFinish p c he
+local s args a b
+s = addr bldxPrepared
+p = call bindText p s
+args = addr bldxParams
+p = call bindText p args
+s = addr bldxData
+p = call bindText p s
+p = call bindText p args
+s = addr bldxCopied
+p = call bindText p s
+b = load64 c 16
+p = call bldxGap p he b
+a = load64 c 24
+b = load64 c 40
+p = call bldxGap p a b
+a = load64 c 48
+b = load64 c 64
+p = call bldxGap p a b
+a = load64 c 72
+b = load64 c 80
+p = call bldxGap p a b
+a = load64 c 48
+p = call bldxGap p a 0x122000
+p = call bgChar p 10
+s = addr bldxAt
+p = call brHeaderLine p s
+s = addr bldxUse
+p = call brHeaderLine p s
+s = addr bldxApply
+p = call brHeaderLine p s
+return p
+end
+
+proc bldxLabel p t n
+local s
+s = addr bldxIndex
+p = call brHeaderLine p s
+s = addr bldxLit
+p = call brHeaderLine p s
+s = addr bldxSeen
+p = call bindText p s
+t = t + 51
+n = n - 51
+p = call bgTape p t n
+p = call bgChar p 10
+return p
+end
+
+proc bldxFits c t n
+local base size off room
+base = load64 c
+size = load64 c 8
+if t < base goto bad
+off = t - base
+if off > size goto bad
+room = size - off
+if n > room goto bad
+return 1
+bad:
+return 0
+end
+
+proc bldxHeadVA c
+local t size n x
+t = load64 c
+if t == 0 goto bad
+size = load64 c 8
+x = t + size
+if x < t goto bad
+n = load64 c 104
+if n < 84 goto bad
+if n > size goto bad
+if n > 2048 goto bad
+x = load32 t 28
+if x != 52 goto bad
+x = load16 t 42
+if x != 32 goto bad
+x = load16 t 44
+x = x * 32
+x = x + 52
+if x != n goto bad
+x = load32 t 52
+if x != 1 goto bad
+x = load32 t 56
+if x != 0 goto bad
+x = load32 t 68
+if x != n goto bad
+x = load32 t 72
+if x != n goto bad
+x = load32 t 60
+return x
+bad:
+return 0
+end
+
+proc bindLoaded c mode p
+local a he lo hi ro re rw z stop nr nw t ok
+if mode < 1 goto bad
+if mode > 4 goto bad
+a = call bldxHeadVA c
+if a == 0 goto bad
+he = load64 c 104
+he = he + a
+lo = load64 c 16
+hi = load64 c 24
+ro = load64 c 40
+re = load64 c 48
+rw = load64 c 64
+z = load64 c 72
+stop = load64 c 80
+if he >= lo goto bad
+if lo >= hi goto bad
+if hi >= ro goto bad
+if ro >= re goto bad
+if re >= 0x122000 goto bad
+if re >= rw goto bad
+if rw >= z goto bad
+if z >= stop goto bad
+if stop > 0xffffff goto bad
+nr = re - ro
+nw = z - rw
+if nr <= 51 goto bad
+if nr > 2048 goto bad
+if nw > 256 goto bad
+t = load64 c 88
+ok = call bldxFits c t nw
+if ok == 0 goto bad
+t = load64 c 56
+ok = call bldxFits c t nr
+if ok == 0 goto bad
+if mode == 4 goto labelout
+if mode == 1 goto ranges
+p = call bldxRows p mode c a nr nw
+if mode == 2 goto done
+p = call bldxFinish p c he
+done:
+return p
+ranges:
+p = call bldxRanges p c a he
+return p
+labelout:
+p = call bldxLabel p t nr
+return p
+bad:
+return 0
+end

@@ -1,0 +1,307 @@
+import BindSliceFlow
+system implements LinkProfile
+
+string bslcSubject "def t"
+string bslcActual " : XTape := sct1"
+string bslcImport "import InstallChain"
+string bslcDef "def"
+string bslcThm "theorem"
+string bslcTape " : XTape := "
+string bslcList " : RXList := "
+string bslcOne "rxOne"
+string bslcNone "rxNone"
+string bslcCat "rxCat"
+string bslcJoin "xJoin"
+string bslcChain " : RXChain"
+string bslcPaid " := rxPriceAt"
+string bslcPlain " := rxPlainAt"
+string bslcSlice " (saSlice"
+string bslcCount " raCount"
+string bslcConcat " := rxConcat"
+string bslcCovered "theorem Covered"
+string bslcAssign " :="
+
+proc bslcRef p c i
+p = call bgChar p 32
+p = call bgChar p 115
+p = call bgChar p 99
+p = call bgChar p c
+p = call bindNumber p i
+return p
+end
+
+proc bslcStart p c i
+local s
+s = addr bslcDef
+if c != 104 goto emit
+s = addr bslcThm
+emit:
+p = call bindText p s
+p = call bslcRef p c i
+s = addr bslcTape
+if c == 97 goto done
+if c == 116 goto done
+s = addr bslcList
+if c != 104 goto done
+s = addr bslcChain
+done:
+p = call bindText p s
+return p
+end
+
+proc bslcSite p i k j
+p = call bslcRef p 97 i
+p = call bslcRef p 116 k
+p = call bslcRef p 97 j
+return p
+end
+
+proc bslcLists p k
+p = call bslcRef p 100 k
+p = call bslcRef p 101 k
+return p
+end
+
+proc bslcUnit p c k i yes
+local s
+p = call bslcStart p c k
+if yes == 0 goto empty
+s = addr bslcOne
+p = call bindText p s
+p = call bslcRef p 97 i
+p = call bslcRef p 116 k
+goto done
+empty:
+s = addr bslcNone
+p = call bindText p s
+done:
+p = call bgChar p 10
+return p
+end
+
+proc bslcLeaf p r t i k
+local a n b pay j s free
+pay = load64 r 8
+a = load64 r 16
+n = load64 r 24
+b = a + n
+j = i + 1
+p = call bslcStart p 97 j
+p = call bindWord b 8 p
+p = call bgChar p 10
+p = call bslcStart p 116 k
+p = call bgTape p t n
+p = call bgChar p 10
+free = 1 - pay
+p = call bslcUnit p 100 k i pay
+p = call bslcUnit p 101 k i free
+a = load64 r 16
+p = call bslcStart p 104 k
+p = call bslcSite p i k j
+p = call bslcLists p k
+s = addr bslcPlain
+if pay == 0 goto emit
+s = addr bslcPaid
+emit:
+p = call bindText p s
+p = call bslcSite p i k j
+p = call bgChar p 32
+p = call bldxFinite p t n
+if p == 0 goto bad
+s = addr bslcSlice
+p = call bindText p s
+p = call bgBytes p a 3
+p = p - 1
+p = call bgByte p n
+p = call bslcRef p 116 k
+s = addr bslcCount
+p = call bindText p s
+p = call bindNumber p n
+p = call bgChar p 41
+p = call bgChar p 10
+bad:
+return p
+end
+
+proc bslcMerge p c k l r
+local s
+p = call bslcStart p c k
+s = addr bslcCat
+if c != 116 goto emit
+s = addr bslcJoin
+emit:
+p = call bindText p s
+p = call bslcRef p c l
+p = call bslcRef p c r
+p = call bgChar p 10
+return p
+end
+
+proc bslcGlue p i m j k
+local l r s
+l = k * 2
+r = l + 1
+p = call bslcMerge p 116 k l r
+p = call bslcMerge p 100 k l r
+p = call bslcMerge p 101 k l r
+p = call bslcStart p 104 k
+p = call bslcSite p i k j
+p = call bslcLists p k
+s = addr bslcConcat
+p = call bindText p s
+p = call bslcRef p 97 i
+p = call bslcRef p 97 m
+p = call bslcRef p 97 j
+p = call bslcRef p 116 l
+p = call bslcRef p 116 r
+p = call bslcLists p l
+p = call bslcLists p r
+p = call bslcRef p 104 l
+p = call bslcRef p 104 r
+p = call bgChar p 10
+return p
+end
+
+proc bslcTree p rows t i n k
+local l r m j off q w
+if n == 1 goto leaf
+l = n + 1
+l = l / 2
+r = n - l
+m = i + l
+j = i + n
+q = k * 2
+p = call bslcTree p rows t i l q
+if p == 0 goto bad
+off = l * 32
+w = load64 rows 16
+rows = rows + off
+off = load64 rows 16
+off = off - w
+t = t + off
+q = q + 1
+p = call bslcTree p rows t m r q
+if p == 0 goto bad
+p = call bslcGlue p i m j k
+return p
+leaf:
+p = call bslcLeaf p rows t i k
+bad:
+return p
+end
+
+proc bindSlice ctx rows count part p state
+local q stop a pc n total pay serial d e dn en next s t limit priced firstFree last start ok
+priced = load64 state 16
+firstFree = priced + 110
+last = load64 state 40
+if ctx == 0 goto bad
+if rows == 0 goto bad
+if p == 0 goto bad
+if count == 0 goto bad
+if count > 96 goto bad
+if part == 0 goto bad
+if part > 256 goto bad
+limit = p + 131072
+if limit < p goto bad
+stop = count * 32
+stop = rows + stop
+if stop < rows goto bad
+a = load64 rows 16
+pc = a
+q = rows
+d = 0
+e = 0
+dn = 0
+en = 0
+total = 0
+again:
+next = load64 q 16
+if pc != next goto bad
+if pc > 0xffffff goto bad
+n = load64 q 24
+if n == 0 goto bad
+if n > 80 goto bad
+total = total + n
+if total > 1680 goto bad
+pc = pc + n
+serial = load64 q
+pay = load64 q 8
+if pay > 1 goto bad
+if pay == 0 goto plain
+if serial < 3 goto bad
+if serial > priced goto bad
+if dn != 0 goto priced
+d = serial
+priced:
+next = d + dn
+if next != serial goto bad
+dn = dn + 1
+goto advance
+plain:
+if serial < firstFree goto bad
+if serial > last goto bad
+if en != 0 goto unpaid
+e = serial
+unpaid:
+next = e + en
+if next != serial goto bad
+en = en + 1
+advance:
+q = q + 32
+if q < stop goto again
+t = call bcTape ctx a total
+if t == 0 goto bad
+next = t + total
+if next < t goto bad
+# One priced and one plain run at most. Force their actual rows
+# to have the addresses and bytes derived independently from RAM.
+if dn == 0 goto other
+next = call bphPart d
+if next == 0 goto bad
+s = addr bsoUse
+p = call bindText p s
+p = call bpStem p next
+p = call brLF p
+other:
+if en == 0 goto chain
+next = call bphPart e
+if next == 0 goto bad
+s = addr bsoUse
+p = call bindText p s
+p = call bpStem p next
+p = call brLF p
+chain:
+s = addr bslcImport
+p = call brHeaderLine p s
+p = call bslcStart p 97 0
+p = call bindWord a 8 p
+p = call bgChar p 10
+p = call bslcTree p rows t 0 count 1
+if p == 0 goto bad
+# The tape is the physical tree itself, not another quotation of it.
+start = p
+s = addr bslcSubject
+p = call bwName p s part
+s = addr bslcActual
+p = call brHeaderLine p s
+ok = call bptPut 3 part start p
+if ok == 0 goto bad
+start = p
+s = addr bslcCovered
+p = call bwName p s part
+s = addr bsgChain
+p = call bindText p s
+s = addr bphSectors
+p = call bsgType p s part part
+s = addr bslcAssign
+p = call bindText p s
+p = call bslcRef p 104 1
+p = call brLF p
+if p >= limit goto bad
+ok = call bptPut 9 part start p
+if ok == 0 goto bad
+return p
+bad:
+return 0
+end

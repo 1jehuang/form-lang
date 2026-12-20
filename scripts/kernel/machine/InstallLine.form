@@ -1,0 +1,45 @@
+import RelMath
+import GatherStock
+import WholeScope
+
+# A byte range is consumed in address order, even though the script
+# separates stack-charged rows from all other rows. The two queues are
+# continuations: grouping changes neither their order nor their end.
+def RXItem : Type2 := XTape -> XTape -> Prop
+def RXList : Type2 := RXItem -> Prop -> Prop
+def rxNone : RXList := fun (r : RXItem) (Z : Prop) => Z
+def rxOne (a b : XTape) : RXList := fun (r : RXItem) (Z : Prop) => XPairP (r a b) Z
+def rxCat (l u : RXList) : RXList := fun (r : RXItem) (Z : Prop) => l r (u r Z)
+def rxRow (s : GScript) : RXList := fun (r : RXItem) (Z : Prop) =>
+  XPairP (s (fun (a b : XTape) (i o p : XStep) (g : FMask) => r a b)) Z
+
+def RXOut (l : RXList) (r : RXItem) : Prop := forall (Z : Prop), Z -> l r Z
+
+def RXOrders (s : GScript) (l : RXList) : Prop := forall (r : RXItem) (Z : Prop),
+  l r Z -> XPairP (s (fun (a b : XTape) (i o p : XStep) (g : FMask) => r a b)) Z
+
+def RXOrderJoin : Prop := forall (s t : GScript) (l u : RXList),
+  RXOrders s l -> RXOrders t u -> RXOrders (gTree s t) (rxCat l u)
+
+def RXEnd : Prop := forall (W : Type1) (inc : W -> W) (a b : XTape), XFiniteTape a ->
+  forall (x : W), HEq W (xEnd W inc x (xJoin a b)) (xEnd W inc (xEnd W inc x a) b)
+
+def RXSplit : Prop := forall (W : Type1) (inc : W -> W) (a b : XTape), XFiniteTape a ->
+  forall (x : W) (r : GPoint W), gSweep W inc x (xJoin a b) r ->
+    XPairP (gSweep W inc x a r) (gSweep W inc (xEnd W inc x a) b r)
+
+def rxObserve (W : Type1) (addr : XTape -> W) (inc : W -> W) (r : GPoint W) : RXItem :=
+  fun (a b : XTape) => gSweep W inc (addr a) b r
+
+def RXRecords (a bytes : XTape) (l u : RXList) : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (inc : W -> W),
+  HAddZero W M e -> RAStep W M e inc -> RAPlus W M e ->
+  forall (r : GPoint W), gSweep W inc (kLit W M e a) bytes r ->
+    let atPC := rxObserve W (kLit W M e) inc r;
+    XPairP (RXOut l atPC) (RXOut u atPC)
+
+def RXLine (a bytes stop : XTape) (l u : RXList) : Prop := forall (Z : Prop),
+  (XFiniteTape bytes -> RAAdvance a bytes stop -> RXRecords a bytes l u -> Z) -> Z
+
+def RXAppend : Prop := RXEnd -> RXSplit -> forall (a b c t v : XTape) (l u m n : RXList),
+  RXLine a t b l u -> RXLine b v c m n -> RXLine a (xJoin t v) c (rxCat l m) (rxCat u n)

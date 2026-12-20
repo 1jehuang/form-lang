@@ -1,0 +1,50 @@
+import MeterView
+import StackStep
+import HeadRam
+
+# No smallness assumption on W. Build the address by iteration on the
+# finite word index, starting from the literal supervisor stack top.
+def SMCell (W M : Type1) (e : XEnv W M XTest) (i : XCount) (q : W) : Prop :=
+  forall (P : XCount -> W -> Prop), P xNone (hTop W M e) ->
+    (forall (j : XCount) (a : W), P j a -> P (xMore j) (kDown W M e a)) -> P i q
+
+def SMPhysical (W M : Type1) (e : XEnv W M XTest) (sp : W) : Prop :=
+  forall (Z : Prop), (forall (j : XCount), ZNum j -> ZAllow j -> SMCell W M e j sp -> Z) -> Z
+
+def SMHereAt (W M : Type1) (e : XEnv W M XTest) (s : XState W M) : Prop :=
+  forall (m : M) (bp sp pc : W), ZHead W M m bp sp pc s -> SMPhysical W M e sp
+
+def SMGrid (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) : Prop :=
+  forall (Z : Prop), (ZEq W (hTop W M e) (loc xNone) -> ZDown W M e loc -> Z) -> Z
+
+theorem smCell (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W)
+    (grid : SMGrid W M e loc) (j : XCount) (num : ZNum j) : SMCell W M e j (loc j) :=
+  fun (P : XCount -> W -> Prop) (top : P xNone (hTop W M e))
+      (step : forall (i : XCount) (a : W), P i a -> P (xMore i) (kDown W M e a)) =>
+    grid (P j (loc j))
+      (fun (base : ZEq W (hTop W M e) (loc xNone)) (down : ZDown W M e loc) =>
+        num (fun (i : XCount) => P i (loc i)) (base (P xNone) top)
+          (fun (i : XCount) (prev : P i (loc i)) => down i (P (xMore i)) (step i (loc i) prev)))
+
+def SMAddress : Prop :=
+  forall (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W), SMGrid W M e loc ->
+    forall (s : XState W M), SMBound W M loc s -> SMHereAt W M e s
+
+theorem smAddress : SMAddress :=
+  fun (W M : Type1) (e : XEnv W M XTest) (loc : XCount -> W) (grid : SMGrid W M e loc)
+      (s : XState W M) (bound : SMBound W M loc s) (m : M) (bp sp pc : W)
+      (head : ZHead W M m bp sp pc s) =>
+    let want := SMPhysical W M e;
+    let see := fun (q : W) => xTest (want q);
+    let read := fun (t : M) (b q c : W) => see q;
+    let view := xHead W M read;
+    let take := fun (h : xHolds (s view)) =>
+      head read (fun (x : XTest) => xHolds x -> want sp) (fun (k : want sp) => k) h;
+    bound (want sp)
+      (fun (j : XCount) (num : ZNum j) (fits : ZAllow j) (stack : SMAt W M s (loc j)) =>
+        take (stack see xHolds (fun (Z : Prop) (k : forall (i : XCount),
+            ZNum i -> ZAllow i -> SMCell W M e i (loc j) -> Z) =>
+          k j num fits (smCell W M e loc grid j num))))
+      (fun (off : SMOff W M s) =>
+        let ok := fun (t : M) (b q c : W) => xTest (forall (Z : Prop), Z -> Z);
+        take (off (xHead W M ok) view xHolds (head ok xHolds (fun (Z : Prop) (k : Z) => k))))

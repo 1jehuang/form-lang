@@ -5,6 +5,13 @@ system implements LinkProfile
 # bundle closes its own sheets and charge obligations; the final application
 # rule uses precisely these block/Packed pairs in the same order.
 string bqImport "import Proof"
+string bqOrder "import Sort"
+string bqBook " fpBook chargedEntry"
+string bqTwin " Twin"
+string bqShift " Shift"
+string bqWitness " Witness"
+string bqFocus " Focus"
+string bqSorted " Sorted"
 string bqBundle "Bundle"
 string bqPacked " Packed"
 string bqSheet " sheet"
@@ -68,7 +75,23 @@ p = call bpStem p t
 p = call brLF p
 i = i + 1
 if i < size goto again
+i = 0
+order:
+t = addr bqOrder
+p = call bindText p t
+t = first + i
+p = call bpStem p t
+p = call brLF p
+i = i + 1
+if i < size goto order
+if group != 1 goto pack
+t = addr bfbImports
+p = call brHeaderLine p t
+p = call bfbBook p size
+if p == 0 goto bad
+pack:
 p = call buBundle p group first size
+if p == 0 goto bad
 file = addr bqFile
 t = addr bqBundle
 name = call bwName file t group
@@ -77,6 +100,29 @@ name = call bindText name t
 store8 name 0
 ok = call bxSeal file p
 return ok
+bad:
+return 0
+end
+
+proc bqEvidence p part
+local t id k
+t = addr bqWitness
+p = call bwName p t part
+t = addr bqTwin
+p = call bwName p t part
+t = addr bqSorted
+p = call bwName p t part
+id = 1
+next:
+t = call bvtSpot id
+k = load64 t 16
+if part != k goto skip
+t = addr bqFocus
+p = call bwName p t id
+skip:
+id = id + 1
+if id <= 16 goto next
+return p
 end
 
 proc bqCheck s first size group
@@ -90,6 +136,8 @@ p = call bwName p t group
 if group != 1 goto parts
 p = call bqLedger p
 if p == 0 goto bad
+t = addr bqBook
+p = call bindText p t
 parts:
 paid = load64 s 16
 i = first - 1
@@ -100,6 +148,7 @@ t = addr bqSheet
 p = call bwName p t i
 t = addr bqGather
 p = call bwName p t i
+p = call bqEvidence p i
 last = call bqLast i
 if pos >= last goto bad
 t = last - pos
@@ -108,8 +157,15 @@ next:
 pos = pos + 1
 t = addr bqBound
 p = call bwName p t pos
-if pos > paid goto skip
+if pos > paid goto absolute
 t = addr bqPrice
+p = call bwName p t pos
+absolute:
+t = addr bvtShifted
+t = t + pos
+t = load8 t
+if t == 0 goto skip
+t = addr bqShift
 p = call bwName p t pos
 skip:
 if pos < last goto next
@@ -142,7 +198,9 @@ n = total - paid
 n = n + 2
 n = n / 3
 groups = groups + n
-result = call bindJoin ctx groups
+result = call bnsFirst
+if result == 0 goto bad
+result = call bphSubmit 1
 if result == 0 goto bad
 first = 1
 group = 0
@@ -163,9 +221,21 @@ size = n
 submit:
 result = call bqCheck s first size group
 if result == 0 goto bad
+if group != 1 goto more
+# Check the entry/profile, grades and the first actual bundle early.
+# This never replaces the all-input comparison after every checker exits.
+result = call bindDrain
+if result == 0 goto bad
+result = call bstStable
+if result == 0 goto bad
+result = call bindStatic
+if result == 0 goto bad
+more:
 first = first + size
 if first <= total goto next
 if group != groups goto bad
+result = call bindJoin ctx groups
+if result == 0 goto bad
 result = call bindDrain
 return result
 bad:

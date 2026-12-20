@@ -1,0 +1,60 @@
+import LoadMap
+import LoadTape
+import LoadGap
+import LoadRange
+import LoadMerge
+import LoadNext
+import LoadInsert
+
+theorem ldPre (W M : Type1) (e : XEnv W M XTest) (lt : SALess W)
+    (tr : SATrans W lt) (strict : SAOrder W M e lt)
+    (a b : XTape) (earlier : SABefore a b) : LDPre W lt (kLit W M e a) (kLit W M e b) :=
+  fun (q : W) (less : lt q (kLit W M e a)) =>
+    tr q (kLit W M e a) (kLit W M e b) less
+      (earlier (fun (x y : XTape) => lt (kLit W M e x) (kLit W M e y)) strict)
+
+# Adjacent data/BSS loads and separated rodata form one upper region.
+# Insert the executable in the gap between the header and that region.
+theorem ldInitial (h hdr he ro data re rw seed z endMem text stop : XTape) (l u : RXList)
+    (exec : RXChain pcMultiboot text stop l u) (file : LDData h hdr he ro data re rw seed z endMem stop) :
+    LDInitial h hdr ro data rw seed z endMem text :=
+  file (LDInitial h hdr ro data rw seed z endMem text) (fun
+    (head : RXChain h hdr he rxNone rxNone)
+    (only : RXChain ro data re rxNone rxNone)
+    (init : RXChain rw seed z rxNone rxNone)
+    (early : SABefore he pcMultiboot)
+    (late : SABefore stop ro)
+    (gap : SABefore re rw)
+    (tail : SABefore z endMem)
+    (ceiling : SABefore re saFloor) =>
+  fun (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (eq cmp : BMEq W)
+    (lt : SALess W) (test : BMTest W eq) (decide : LDCmp W lt cmp)
+    (never : SANever W lt) (tr : SATrans W lt) (zero : HAddZero W M e)
+    (step : RAStep W M e inc) (plus : RAPlus W M e) (band : SABand W M e inc lt)
+    (strict : SAOrder W M e lt) (old : BMMap W) =>
+    let lit := kLit W M e;
+    let part := ldTape W M e inc eq lt test never tr zero step plus band;
+    let join := ldNext ldCasePair ldSeparate ldMerge ldEnclose W lt;
+    let pre := ldPre W M e lt tr strict;
+    let m := rxCopy W eq inc hdr (lit h) old;
+    let n := rxCopy W eq inc data (lit ro) m;
+    let o := rxCopy W eq inc seed (lit rw) n;
+    let p := ldFill W cmp (lit z) (lit endMem) o;
+    let q := rxCopy W eq inc text (lit pcMultiboot) p;
+    let hdrs := gSweep W inc (lit h) hdr;
+    let consts := gSweep W inc (lit ro) data;
+    let seeds := gSweep W inc (lit rw) seed;
+    let zeros := ldZeros W lt (lit z) (lit endMem);
+    let code := gSweep W inc (lit pcMultiboot) text;
+    let bss := ldPiece W lt (lit z) (lit endMem) zeros o p
+      (ldExtent W lt (lit z) (lit endMem) (pre z endMem tail))
+      (ldZero W lt cmp decide (lit z) (lit endMem) o);
+    let global := join (lit rw) (lit z) (lit z) (lit endMem) seeds zeros n o p
+      (fun (x : W) (below : lt x (lit z)) => below) (part rw seed z rxNone rxNone init n) bss;
+    let upper := join (lit ro) (lit re) (lit rw) (lit endMem) consts (mwUnion W seeds zeros) m n p
+      (pre re rw gap) (part ro data re rxNone rxNone only m) global;
+    ldInsert ldCasePair ldSeparate ldMerge W lt
+      (lit h) (lit he) (lit pcMultiboot) (lit stop) (lit ro) (lit endMem)
+      hdrs code (mwUnion W consts (mwUnion W seeds zeros)) old m p q
+      (pre he pcMultiboot early) (pre stop ro late)
+      (part h hdr he rxNone rxNone head old) upper (part pcMultiboot text stop l u exec p))

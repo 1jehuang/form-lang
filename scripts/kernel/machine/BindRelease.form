@@ -1,0 +1,376 @@
+import BindReleaseFlow
+system implements LinkProfile
+
+string rcuTree "(gTree "
+string rcuJoin "(gJoin "
+string rcuPair "(raJoin "
+string rcuGather "Gather"
+string rcuBoth "Both"
+string rcuLeft "(iLeft "
+string rcuRight "(iRight "
+string rcuTag "ig"
+string rcuBoot "(ig8 elfBootTarget)"
+string rcuFocus "Focus"
+
+proc rcuName out s i
+out = call bindText out s
+out = call bindNumber out i
+return out
+end
+
+# Half-open ranges. Column 112 is p (original), 102 is f (fixed).
+proc rcuIndex out a b col
+local m s
+m = a + b
+m = m / 2
+if m == a goto leaf
+s = addr rcuTree
+out = call bindText out s
+out = call rcuIndex out a m col
+out = call bgChar out 32
+out = call rcuIndex out m b col
+out = call bgChar out 41
+return out
+leaf:
+out = call bgChar out col
+out = call bindNumber out a
+return out
+end
+
+proc rcuChildren out a m b col
+out = call rcuIndex out a m col
+out = call bgChar out 32
+out = call rcuIndex out m b col
+out = call bgChar out 32
+return out
+end
+
+proc rcuProof out a b mode
+local m s
+m = a + b
+m = m / 2
+if m == a goto leaf
+s = addr rcuJoin
+if mode != 3 goto node
+s = addr rcuPair
+node:
+out = call bindText out s
+out = call rcuChildren out a m b 112
+if mode != 3 goto recurse
+out = call rcuChildren out a m b 102
+recurse:
+out = call rcuProof out a m mode
+out = call bgChar out 32
+out = call rcuProof out m b mode
+out = call bgChar out 41
+return out
+leaf:
+s = addr rcuGather
+if mode != 3 goto emit
+s = addr rcuBoth
+emit:
+out = call rcuName out s a
+return out
+end
+
+proc rcuGoal out i
+local s
+if i == 8 goto boot
+s = addr rcuTag
+out = call rcuName out s i
+return out
+boot:
+s = addr rcuBoot
+out = call bindText out s
+return out
+end
+
+proc rcuLens out a b i panel
+local s m
+m = a + b
+m = m / 2
+if m == a goto leaf
+s = addr rcuLeft
+if panel < m goto node
+s = addr rcuRight
+node:
+out = call bindText out s
+out = call rcuChildren out a m b 112
+out = call rcuGoal out i
+out = call bgChar out 32
+if panel < m goto left
+out = call rcuLens out m b i panel
+goto close
+left:
+out = call rcuLens out a m i panel
+close:
+out = call bgChar out 41
+return out
+leaf:
+s = addr rcuFocus
+out = call rcuName out s i
+return out
+end
+
+string rcuScripts " : GScript)"
+string rcuValid " : GValid p"
+string rcuPlan " : RAPlan p"
+string rcuFixed " f"
+string rcuArg "  ("
+string rcuUse " Gather"
+
+proc rcuNames out b mode
+local i s
+i = 1
+names:
+if i == 1 goto first
+out = call bgChar out 32
+first:
+out = call bgChar out 112
+out = call bindNumber out i
+if mode != 3 goto next
+s = addr rcuFixed
+out = call rcuName out s i
+next:
+i = i + 1
+if i < b goto names
+s = addr rcuScripts
+out = call brHeaderLine out s
+return out
+end
+
+proc rcuPrereqs out b mode
+local i s
+i = 1
+cuts:
+s = addr rcuArg
+out = call bindText out s
+if mode == 3 goto pair
+s = addr rcuGather
+out = call rcuName out s i
+s = addr rcuValid
+out = call rcuName out s i
+goto finish
+pair:
+s = addr rcuBoth
+out = call rcuName out s i
+s = addr rcuPlan
+out = call rcuName out s i
+s = addr rcuFixed
+out = call rcuName out s i
+finish:
+out = call bgChar out 41
+out = call bgChar out 10
+i = i + 1
+if i < b goto cuts
+return out
+end
+
+proc rcuArgs out b mode
+out = call rcuNames out b mode
+out = call rcuPrereqs out b mode
+return out
+end
+
+string rcuEntry "theorem entryOpened ("
+string rcuIFocus " : IFocus p"
+string rcuFile "  : IFile "
+string rcuMake " elfBootTarget := iFile "
+string rcuApply " elfBootTarget (Delivered1 "
+string rcuIndent "    "
+
+proc rcuSights out refs
+local s i p panel
+i = 1
+focus:
+p = i * 8
+p = refs + p
+panel = load64 p
+s = addr rcuArg
+out = call bindText out s
+s = addr rcuFocus
+out = call rcuName out s i
+s = addr rcuIFocus
+out = call rcuName out s panel
+out = call bgChar out 32
+out = call rcuGoal out i
+out = call bgChar out 41
+out = call bgChar out 10
+i = i + 1
+if i <= 16 goto focus
+return out
+end
+
+proc rcuOpen out b refs
+local s i p panel
+s = addr rcuEntry
+out = call bindText out s
+out = call rcuArgs out b 1
+out = call rcuSights out refs
+s = addr rcuFile
+out = call bindText out s
+out = call rcuIndex out 1 b 112
+s = addr rcuMake
+out = call bindText out s
+out = call rcuIndex out 1 b 112
+s = addr rcuApply
+out = call bindText out s
+out = call bgChar out 112
+i = 1
+args:
+out = call bindNumber out i
+i = i + 1
+if i == b goto uses
+out = call bgChar out 32
+out = call bgChar out 112
+goto args
+uses:
+i = 1
+cuts:
+s = addr rcuUse
+out = call rcuName out s i
+i = i + 1
+if i < b goto cuts
+out = call bgChar out 41
+out = call bgChar out 10
+i = 1
+lenses:
+p = i * 8
+p = refs + p
+panel = load64 p
+s = addr rcuIndent
+out = call bindText out s
+out = call rcuLens out 1 b i panel
+out = call bgChar out 10
+i = i + 1
+if i <= 16 goto lenses
+return out
+end
+
+string rcuKernel "import GatherKernel"
+string rcuLink "import InLink"
+string rcuPosition "import Positioned"
+string rcuJoins "import GatherJoin"
+string rcuFiles "import GatherFile"
+string rcuTick "import TickFile"
+string rcuRel "import RelTrees"
+string rcuContract "import RelContract"
+string rcuDelivered "theorem Delivered1 ("
+string rcuStepped "theorem Stepped1 ("
+string rcuAbsolute "theorem Absolute1 ("
+
+proc rcuHead out mode
+local s
+if mode == 3 goto rel
+if mode == 2 goto step
+s = addr rcuKernel
+out = call brHeaderLine out s
+s = addr rcuLink
+out = call brHeaderLine out s
+s = addr rcuPosition
+out = call brHeaderLine out s
+s = addr rcuJoins
+out = call brHeaderLine out s
+s = addr rcuFiles
+out = call brHeaderLine out s
+s = addr rcuDelivered
+goto done
+step:
+s = addr rcuTick
+out = call brHeaderLine out s
+s = addr rcuJoins
+out = call brHeaderLine out s
+s = addr rcuStepped
+goto done
+rel:
+s = addr rcuRel
+out = call brHeaderLine out s
+s = addr rcuContract
+out = call brHeaderLine out s
+s = addr rcuAbsolute
+done:
+out = call bindText out s
+return out
+end
+
+string rcuReleased "  : GReleased "
+string rcuRelease " := gReleased "
+string rcuProgram " (gProgram "
+string rcuIX "  : IXProgram "
+string rcuIxMake " := ixProgram "
+string rcuRA "  (release : RARelease)"
+string rcuRAFile "  : RAFile "
+string rcuRAMake " := release "
+
+proc rcuResult out b mode
+local s t
+if mode == 3 goto rel
+if mode == 2 goto step
+s = addr rcuReleased
+out = call bindText out s
+out = call rcuIndex out 1 b 112
+s = addr rcuRelease
+out = call bindText out s
+out = call rcuIndex out 1 b 112
+t = addr rcuProgram
+goto body
+step:
+s = addr rcuIX
+out = call bindText out s
+out = call rcuIndex out 1 b 112
+t = addr rcuIxMake
+goto body
+rel:
+s = addr rcuRA
+out = call brHeaderLine out s
+s = addr rcuRAFile
+out = call bindText out s
+out = call rcuIndex out 1 b 112
+out = call bgChar out 32
+out = call rcuIndex out 1 b 102
+t = addr rcuRAMake
+body:
+out = call bindText out t
+out = call rcuIndex out 1 b 112
+out = call bgChar out 32
+if mode != 3 goto proof
+out = call rcuIndex out 1 b 102
+out = call bgChar out 32
+proof:
+out = call rcuProof out 1 b mode
+if mode != 1 goto done
+out = call bgChar out 41
+done:
+out = call bgChar out 10
+return out
+end
+
+proc bindRelease out mode parts refs
+local b i p panel
+if out == 0 goto bad
+if mode < 1 goto bad
+if mode > 3 goto bad
+if parts < 1 goto bad
+if parts > 256 goto bad
+if refs == 0 goto bad
+i = 1
+check:
+p = i * 8
+p = refs + p
+if p < refs goto bad
+panel = load64 p
+if panel < 1 goto bad
+if panel > parts goto bad
+i = i + 1
+if i <= 16 goto check
+b = parts + 1
+out = call rcuHead out mode
+out = call rcuArgs out b mode
+out = call rcuResult out b mode
+if mode != 1 goto done
+out = call rcuOpen out b refs
+done:
+return out
+bad:
+return 0
+end

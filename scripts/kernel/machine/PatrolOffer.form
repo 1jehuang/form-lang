@@ -1,0 +1,65 @@
+import PatrolInterval
+import UprightBus
+import StreamScalar
+import StreamDevice
+
+# Refine precisely this granted offer. The filter supplies the key,
+# not a second row from which to substitute a different action.
+def PAChoice : Prop := forall (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest),
+  FCertified rows -> RChecked W M r -> STBook W M addr rows byte inc win image env ->
+  PAStill W M addr rows (kCombine W M raw (kEvents W M)) ->
+  forall (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop),
+    lOffers W M addr rows raw port r byte inc win image env l s pc b n e o p allow why ->
+    DKey W addr rows l pc -> urDirect W M port byte inc win image env l s pc b n e o p allow why
+
+theorem paChoice (base : STBase) (scalar : STScalar) (device : STHardware) : PAChoice :=
+  fun (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+    (checked : FCertified rows) (plans : RChecked W M r) (book : STBook W M addr rows byte inc win image env)
+    (still : PAStill W M addr rows (kCombine W M raw (kEvents W M))) =>
+  fun (l : XStep) (s : XState W M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop)
+      (offer : lOffers W M addr rows raw port r byte inc win image env l s pc b n e o p allow why) =>
+    let here := fun (m : M) (q : W) (k : M -> W -> XTest) (P : XTest -> Prop) (h : P (k m q)) => h;
+    let send := fun (u : XState W M) (q : W) (y : KOp W M) (Z : Prop) =>
+      forall (m : M), XLocated W M u m q -> KMFetch W M byte inc win image env m q b n e ->
+      KMFixed W M byte win m (kRun W M y u) ->
+      (forall (v : XEnv W M XTest) (t : XState W M), FKeep W M byte win image m ->
+        XLive W M v l u t -> STOpen W M u t ->
+        STOffer W M port (stLine W M byte inc win image e) t m q b n e o (kRun W M y u)) -> Z;
+    offer (fun (u : XState W M) (q : W) (y : KOp W M) (ok bad : Prop) =>
+      DKey W addr rows l q -> urDirect W M port byte inc win image env l u q b n e o y ok bad)
+      (fun (a : XTape) (i x : XStep) (g : FMask) (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+        (row : rows a b i o x g) (bits : FChoice W M e)
+        (at : KMFetch W M byte inc win image env m (addr a) b n e)
+        (law : FWriteLaw W M e byte inc) (feed : XFeeds l i) (key : DKey W addr rows l (addr a))
+        (grant : g W M e (fAway W inc win) m bp sp) =>
+        let q := addr a;
+        let u := xState W M m bp sp q ax di si dx cx r8 r9 cf zf;
+        let y := kPlain W M e n x;
+        let cut := fGuard W M e g (fAway W inc win) m bp sp q ax di si dx cx r8 r9 cf zf grant;
+        fun (Z : Prop) (give : send u q y Z) =>
+          checked a b i o x g row Z (fun (ready : XReady a b i o x) (plan : FPlan x g) =>
+            give m (here m q) at (fEffect W M e x g plan byte inc win law bits m q n u cut)
+              (fun (v : XEnv W M XTest) (t : XState W M) (keep : FKeep W M byte win image m) =>
+                scalar W M addr rows byte inc win image env port book a b i o x g m n e v l u t row at keep cut feed)))
+      (fun (a : XTape) (i : XStep) (y : KOp W M) (d : KDecode W M) (g : RMask W M)
+        (m : M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+        (row : kCombine W M raw (kEvents W M) a d e b i o y) (active : port m (addr a) n e d)
+        (check : r e y g) (at : KMFetch W M byte inc win image env m (addr a) b n e)
+        (law : FWriteLaw W M e byte inc) (feed : XFeeds l i) (key : DKey W addr rows l (addr a))
+        (grant : g (fAway W inc win) (FKeep W M byte win m) m bp sp (addr a) ax di si dx cx r8 r9 cf zf) =>
+        let q := addr a;
+        let u := xState W M m bp sp q ax di si dx cx r8 r9 cf zf;
+        let cut := rGuard W M (fAway W inc win) (FKeep W M byte win m) g m bp sp q ax di si dx cx r8 r9 cf zf grant;
+        let ready := still a d e b i o y row l key;
+        fun (Z : Prop) (give : send u q y Z) =>
+          give m (here m q) at (rEffect W M e y g (plans e y g check) byte inc win law m q u cut)
+            (fun (v : XEnv W M XTest) (t : XState W M) (keep : FKeep W M byte win image m)
+                (live : XLive W M v l u t) (enter : STOpen W M u t) =>
+              device W M port (stLine W M byte inc win image e) m q b n v e l i o d y u t bp sp
+                (enter m bp sp q (base W M m bp sp q ax di si dx cx r8 r9 cf zf)) active ready feed live))

@@ -1,0 +1,33 @@
+import TickWalk
+import StreamBook
+
+# Indices: packet history, real machine endpoints, expanded history.
+# The same operation advances both histories. No independent choices
+# of intermediate states, instruction bytes, or environments.
+def STNext (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (r : IXCourse W M) : Prop :=
+  forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (u : KOp W M) (rest h g : XVisits W), XLocated W M s m pc -> FKeep W M byte win image m ->
+    xFetch W M byte inc env m pc b n e ->
+    STIssue W M port (stLine W M byte inc win image e) s m pc b n e u h ->
+    r rest (kRun W M u s) t g -> r (xVisit W pc b n rest) s t (kAppend W h g)
+
+def STWalk (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : IXCourse W M :=
+  fun (packets : XVisits W) (s t : XState W M) (ticks : XVisits W) =>
+    forall (r : IXCourse W M), IXBase W M r -> STNext W M port byte inc win image env r -> r packets s t ticks
+
+def STEmpty : Prop := forall (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest), IXBase W M (STWalk W M port byte inc win image env)
+def STCons : Prop := forall (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest), STNext W M port byte inc win image env (STWalk W M port byte inc win image env)
+
+def STErase : Prop := forall (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (h : XVisits W) (s t : XState W M) (g : XVisits W),
+  STWalk W M port byte inc win image env h s t g -> KPhysical W M (kMachine W M port) (xFetch W M byte inc env) s t h
+
+def STAppend : Prop := forall (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (h : XVisits W) (s t : XState W M) (u : XVisits W),
+  STWalk W M port byte inc win image env h s t u ->
+  forall (g : XVisits W) (z : XState W M) (v : XVisits W),
+    STWalk W M port byte inc win image env g t z v -> STWalk W M port byte inc win image env (kAppend W h g) s z (kAppend W u v)

@@ -1,0 +1,60 @@
+import PatrolProofs
+import PatrolInput
+import StreamBoard
+import ByteWorld
+
+# Specialize to byte RAM, using precisely the table proved by IXComplete.
+def PAApplicable (rows : FSheet) : Prop := forall (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte)
+    (lit : XTape -> W) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W)
+    (lt : BMEq W) (fault : BMMem W -> W -> W -> XTest) (rip : BMRip W)
+    (test : BMTest W eq) (order : BMOrder W lt) (win : W -> Prop) (image : BMMem W) (addr : XTape -> W),
+  let M := BMMem W;
+  let byte := bmRam W;
+  let env := bmDynamic W eq inc cut lit alu wide lt fault rip;
+  forall (deck : NDeck W M) (port : KPort W M),
+    PAInput W M addr rows deck byte inc win image ->
+      PAExecute W M port byte inc win image env (paDrive W M addr rows deck port byte inc win image env)
+
+# Usable with the stock of any installed kernel. Keep the precise table
+# index for applying to a continuation, not just an existential tree.
+def PADispatch : Prop := forall (rows : FSheet), GPass rows IXReady -> PAApplicable rows
+
+def PAFile (batch : GScript) : Prop := forall (P : Prop),
+  (forall (rows : FSheet), GStock batch rows -> GPass rows IXReady -> batch IXReady ->
+    IXSource (fForget rows) -> PAApplicable rows -> STAppend -> P) -> P
+
+def PARelease : Prop := forall (batch : GScript), IXComplete batch -> PAFile batch
+
+def PAApply : Prop := PAProofs -> forall (P : Prop), (PADispatch -> PARelease -> P) -> P
+
+theorem paDispatch (install : STInstall) (pick : PAPick) (advance : PAAdvance) : PADispatch :=
+  fun (rows : FSheet) (ready : GPass rows IXReady) (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte)
+    (lit : XTape -> W) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W)
+    (lt : BMEq W) (fault : BMMem W -> W -> W -> XTest) (rip : BMRip W)
+    (test : BMTest W eq) (order : BMOrder W lt) (win : W -> Prop) (image : BMMem W) (addr : XTape -> W) =>
+    let M := BMMem W;
+    let byte := bmRam W;
+    let env := bmDynamic W eq inc cut lit alu wide lt fault rip;
+    let book := install rows ready W eq inc cut lit alu wide lt fault rip test order win image addr;
+    fun (deck : NDeck W M) (port : KPort W M) (input : PAInput W M addr rows deck byte inc win image) =>
+      let drive := paDrive W M addr rows deck port byte inc win image env;
+      input (PAExecute W M port byte inc win image env drive)
+        (fun (all : NProved W M deck) (extra : URReady W M deck) (load : NImage W M addr deck byte inc win image)
+            (same : PAReport W M addr rows (nRaw W M deck)) =>
+          advance W M port byte inc win image env drive
+            (pick W M addr rows deck port byte inc win image env (stCertified rows ready) book all extra load
+              (bmWorld W eq inc cut lit alu wide lt fault rip test order) same))
+
+theorem paRelease (dispatch : PADispatch) (splice : STAppend) : PARelease :=
+  fun (batch : GScript) (done : IXComplete batch) (P : Prop)
+      (use : forall (rows : FSheet), GStock batch rows -> GPass rows IXReady -> batch IXReady ->
+        IXSource (fForget rows) -> PAApplicable rows -> STAppend -> P) =>
+    done P (fun (rows : FSheet) (stock : GStock batch rows) (all : GPass rows IXReady)
+        (every : batch IXReady) (source : IXSource (fForget rows)) =>
+      use rows stock all every source (dispatch rows all) splice)
+
+theorem paApply : PAApply :=
+  fun (rules : PAProofs) (P : Prop) (use : PADispatch -> PARelease -> P) =>
+    rules P (fun (pick : PAPick) (advance : PAAdvance) (splice : STAppend) =>
+      let dispatch := paDispatch (stInstall stWindow) pick advance;
+      use dispatch (paRelease dispatch splice))

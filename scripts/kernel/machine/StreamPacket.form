@@ -1,0 +1,39 @@
+import StreamOutcome
+
+# A generated packet at its exact entry with code preservation still
+# available. The hypothesis here is just the conclusion of FRBoard.
+def STExec (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop) (line : FRTrack W M)
+    (pc : W) (b : XTape) (n : W) (o : XStep) (s a : XState W M) : Prop :=
+  forall (Z : Prop), (forall (u : XStep), XBlock b u -> XVisible o ->
+    XLive W M e o s (xRun W M n e u a) -> FRRun W M e keep line pc b n a (xRun W M n e u a) -> Z) -> Z
+
+def STPacket : Prop := forall (W M : Type1) (port : KPort W M) (e : XEnv W M XTest)
+    (keep : M -> Prop) (line : FRTrack W M) (m : M) (pc : W) (b : XTape) (n : W)
+    (o : XStep) (s a t : XState W M),
+  IXSame W M a t -> STExec W M e keep line pc b n o s t -> STOffer W M port line a m pc b n e o s
+
+theorem stFlip (W M : Type1) (s t : XState W M) (h : IXSame W M s t) : IXSame W M t s :=
+  fun (k : XOut W M XTest) (P : XTest -> Prop) =>
+    h k (fun (v : XTest) => P v -> P (s k)) (fun (x : P (s k)) => x)
+
+theorem stPacket (result : STResult) (issue : STOrdinary) (carry : STCarry) (share : STShare)
+    (again : STAgain) : STPacket :=
+  fun (W M : Type1) (port : KPort W M) (e : XEnv W M XTest)
+      (keep : M -> Prop) (line : FRTrack W M) (m : M) (pc : W) (b : XTape) (n : W)
+      (o : XStep) (s a t : XState W M) (same : IXSame W M a t)
+      (run : STExec W M e keep line pc b n o s t) (Z : Prop)
+      (use : forall (u : KOp W M) (ticks : XVisits W),
+        STIssue W M port line a m pc b n e u ticks -> XVisible o ->
+        XLive W M e o s (kRun W M u a) -> STOpen W M s (kRun W M u a) -> Z) =>
+    run Z (fun (u : XStep) (code : XBlock b u) (vis : XVisible o)
+        (live : XLive W M e o s (xRun W M n e u t))
+        (walk : FRRun W M e keep line pc b n t (xRun W M n e u t)) =>
+      let p := kPlain W M e n u;
+      let x := kRun W M p a;
+      let y := kRun W M p t;
+      let end := carry W M p a t same;
+      let next := share W M e o s y x live (stFlip W M x y end);
+      result W M e keep line pc b n t y a x same end walk Z
+        (fun (ticks : XVisits W) (chunk : STChunk W M line pc b n a x ticks) (shape : STShape W M x) =>
+          use p ticks (issue W M port line a m pc b n e u ticks code chunk) vis next
+            (again W M e o s x vis next shape)))

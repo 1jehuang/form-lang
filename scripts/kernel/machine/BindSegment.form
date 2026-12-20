@@ -1,0 +1,226 @@
+import BindSegmentFlow
+system implements LinkProfile
+
+string bsgImport "import InstallChain"
+string bsgHead "theorem Assembled ("
+string bsgTape ": XTape) ("
+string bsgList ": RXList)"
+string bsgHyp "    (Covered"
+string bsgChain " : RXChain "
+string bsgResult "    : RXChain "
+string bsgDef " := "
+string bsgCov "Covered"
+string bsgNone "rxNone"
+string bsgJoin "(xJoin "
+string bsgCat "(rxCat "
+string bsgConcat "(rxConcat "
+
+proc bsgName p i c
+p = call bgChar p c
+p = call bindNumber p i
+return p
+end
+
+proc bsgLeaf p a i mode
+local r v s
+if mode == 1 goto tape
+r = i * 48
+r = a + r
+if mode == 3 goto plain
+v = load64 r 16
+if v == 0 goto absent
+p = call bsgName p i 100
+return p
+plain:
+v = load64 r 32
+if v == 0 goto absent
+p = call bsgName p i 101
+return p
+tape:
+p = call bsgName p i 116
+return p
+absent:
+s = addr bsgNone
+p = call bindText p s
+return p
+end
+
+proc bsgBranch p a lo hi mode
+local m s
+if mode < 1 goto bad
+if mode > 3 goto bad
+if lo < 1 goto bad
+if hi > 256 goto bad
+if lo > hi goto empty
+if lo == hi goto leaf
+m = lo + hi
+m = m / 2
+s = addr bsgCat
+if mode != 1 goto node
+s = addr bsgJoin
+node:
+p = call bindText p s
+p = call bsgBranch p a lo m mode
+p = call bgChar p 32
+m = m + 1
+p = call bsgBranch p a m hi mode
+p = call bgChar p 41
+return p
+leaf:
+p = call bsgLeaf p a lo mode
+return p
+empty:
+s = addr bsgNone
+p = call bindText p s
+return p
+bad:
+return 0
+end
+
+proc bsgQueues p a n
+local i r v
+if n < 1 goto bad
+if n > 256 goto bad
+i = 1
+loop:
+r = i * 48
+r = a + r
+v = load64 r 16
+if v == 0 goto plain
+p = call bsgName p i 100
+p = call bgChar p 32
+plain:
+v = load64 r 32
+if v == 0 goto next
+p = call bsgName p i 101
+p = call bgChar p 32
+next:
+i = i + 1
+if i <= n goto loop
+return p
+bad:
+return 0
+end
+
+proc bsgEdge p a i side
+local r v
+r = i * 48
+r = a + r
+v = load64 r
+if side == 0 goto emit
+v = load64 r 8
+emit:
+p = call bindWord v 8 p
+p = call bgChar p 32
+return p
+end
+
+proc bsgPair p a lo hi
+p = call bsgBranch p a lo hi 2
+p = call bgChar p 32
+p = call bsgBranch p a lo hi 3
+return p
+end
+
+proc bsgProof p a lo hi
+local m k s
+if lo == hi goto leaf
+m = lo + hi
+m = m / 2
+k = m + 1
+s = addr bsgConcat
+p = call bindText p s
+p = call bsgEdge p a lo 0
+p = call bsgEdge p a k 0
+p = call bsgEdge p a hi 1
+p = call bsgBranch p a lo m 1
+p = call bgChar p 32
+p = call bsgBranch p a k hi 1
+p = call bgChar p 32
+p = call bsgPair p a lo m
+p = call bgChar p 32
+p = call bsgPair p a k hi
+p = call bgChar p 32
+p = call bsgProof p a lo m
+p = call bgChar p 32
+p = call bsgProof p a k hi
+p = call bgChar p 41
+return p
+leaf:
+s = addr bsgCov
+p = call bindText p s
+p = call bindNumber p lo
+return p
+end
+
+proc bsgType p a lo hi
+p = call bsgEdge p a lo 0
+p = call bsgBranch p a lo hi 1
+p = call bgChar p 32
+p = call bsgEdge p a hi 1
+p = call bsgPair p a lo hi
+return p
+end
+
+proc bsgTapes p n
+local i
+i = 1
+loop:
+p = call bsgName p i 116
+p = call bgChar p 32
+i = i + 1
+if i <= n goto loop
+return p
+end
+
+proc bsgIntro p a n
+local s
+s = addr bsgImport
+p = call brHeaderLine p s
+s = addr bsgHead
+p = call bindText p s
+p = call bsgTapes p n
+s = addr bsgTape
+p = call bindText p s
+p = call bsgQueues p a n
+s = addr bsgList
+p = call brHeaderLine p s
+return p
+end
+
+proc bsgHypotheses p sectors count
+local i s
+i = 1
+loop:
+s = addr bsgHyp
+p = call bindText p s
+p = call bindNumber p i
+s = addr bsgChain
+p = call bindText p s
+p = call bsgType p sectors i i
+p = call bgChar p 41
+p = call bgChar p 10
+i = i + 1
+if i <= count goto loop
+return p
+end
+
+proc bindSegment out sectors count
+local p s size
+if count < 1 goto bad
+if count > 256 goto bad
+p = call bsgIntro out sectors count
+p = call bsgHypotheses p sectors count
+s = addr bsgResult
+p = call bindText p s
+p = call bsgType p sectors 1 count
+s = addr bsgDef
+p = call bindText p s
+p = call bsgProof p sectors 1 count
+p = call bgChar p 10
+size = p - out
+if size >= 131072 goto bad
+return p
+bad:
+return 0
+end

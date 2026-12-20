@@ -1,0 +1,45 @@
+import LimitCheck
+
+# The actual memory may also contain device state and privileged registers.
+# Only loads of generated instructions must read from the indicated bytes.
+def FRReader (W : Type1) : Type1 := XByte -> (W -> XByte) -> W -> W
+
+def frLive (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W)
+    (base : XEnv W M XTest) : XEnv W M XTest :=
+  fun (T : Type1) (use : (XTape -> W) -> (XByte -> M -> W -> W) ->
+      (XByte -> M -> W -> W -> M) -> (XByte -> W -> W -> W) -> (XByte -> W -> W -> W -> W) ->
+      (W -> W -> XBit) -> (W -> W -> XBit) -> (M -> W -> W -> XTest) -> W -> T) =>
+    use (xLit W M XTest base) (fun (w : XByte) (m : M) => read w (byte m))
+      (xWr W M XTest base) (xAlu W M XTest base) (xWide W M XTest base)
+      (xEq W M XTest base) (xLt W M XTest base) (xFault W M XTest base) (xRip W M XTest base)
+
+# Accumulate a proof obligation at every write. Neither RAM reads nor
+# arithmetic can inspect the obligation. A fault must expose it as well.
+def FRTag (M : Type1) : Type1 := forall (T : Type), (M -> Prop -> T) -> T
+
+def frTag (M : Type1) (m : M) (h : Prop) : FRTag M := fun (T : Type) (k : M -> Prop -> T) => k m h
+
+def frFlag (M : Type1) (t : FRTag M) : Prop := t Prop (fun (m : M) (h : Prop) => h)
+
+def frBytes (W M : Type1) (byte : M -> W -> XByte) (t : FRTag M) (q : W) : XByte :=
+  fun (T : Type) (b : T -> T -> T -> T -> T -> T -> T -> T -> T) (y n : T) =>
+    t T (fun (m : M) (h : Prop) => byte m q T b y n)
+
+def frWrite (W M : Type1) (base : XEnv W M XTest) (ok : FPermit W)
+    (w : XByte) (t : FRTag M) (a v : W) : FRTag M :=
+  fun (T : Type) (k : M -> Prop -> T) => t T (fun (m : M) (h : Prop) =>
+    k (xWr W M XTest base w m a v) (XPairP h (ok w a)))
+
+def frLift (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W) (base : XEnv W M XTest) (ok : FPermit W) : XEnv W (FRTag M) XTest :=
+  fun (T : Type1) (use : (XTape -> W) -> (XByte -> FRTag M -> W -> W) ->
+      (XByte -> FRTag M -> W -> W -> FRTag M) -> (XByte -> W -> W -> W) -> (XByte -> W -> W -> W -> W) ->
+      (W -> W -> XBit) -> (W -> W -> XBit) -> (FRTag M -> W -> W -> XTest) -> W -> T) =>
+    use (xLit W M XTest base) (fun (w : XByte) (t : FRTag M) => read w (frBytes W M byte t))
+      (frWrite W M base ok) (xAlu W M XTest base) (xWide W M XTest base)
+      (xEq W M XTest base) (xLt W M XTest base)
+      (fun (t : FRTag M) (bp sp : W) => xTest (frFlag M t)) (xRip W M XTest base)
+
+theorem frProbe (W M : Type1) (byte : M -> W -> XByte) (read : FRReader W) (base : XEnv W M XTest) (ok : FPermit W) (m : M) (h : Prop) :
+    LProbe W M (FRTag M) (frLive W M byte read base) (frLift W M byte read base ok) m (frTag M m h) :=
+  fun (P : (XTape -> W) -> (XByte -> W -> W -> W) -> (XByte -> W -> W) -> Prop)
+    (z : P (xLit W M XTest base) (xAlu W M XTest base) (fun (w : XByte) => read w (byte m))) => z

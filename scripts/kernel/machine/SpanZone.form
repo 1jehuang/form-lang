@@ -1,0 +1,38 @@
+import SpanArray
+import ColdLayout
+
+# The smallest domain containing the low 24-bit literals closed under
+# at most 2048 additions of 0..127 (less than 17 MiB even at the top).
+# The index is remaining headroom. Discarding one unit is also legal.
+def saAdd (W M : Type1) (e : XEnv W M XTest) (p : W) (n : XByte) : W :=
+  kAdd W M e p (kLit W M e (raLow n b00 b00))
+def SAReach (W M : Type1) (e : XEnv W M XTest) (j : XCount) (p : W) : Prop :=
+  forall (P : XCount -> W -> Prop),
+    (forall (a b c : XByte), P saCeiling (kLit W M e (raLow a b c))) ->
+    (forall (i : XCount) (x : W), P (xMore i) x -> P i x) ->
+    (forall (i : XCount) (x : W) (n : XByte), P (xMore i) x -> RASmall n -> P i (saAdd W M e x n)) ->
+    P j p
+
+def SABand (W M : Type1) (e : XEnv W M XTest) (inc : W -> W) (lt : SALess W) : Prop :=
+  forall (j : XCount) (p : W), SAReach W M e j p -> forall (n : XByte), RASmall n ->
+    lt (saAdd W M e p n) (inc (saAdd W M e p n))
+
+# Address operations in 32-bit mode on that same bounded domain.
+def SAKind (W : Type1) : Type1 := W -> XByte -> W
+def saNarrow (W M : Type1) (e : XEnv W M XTest) : SAKind W :=
+  fun (p : W) (n : XByte) => kgAdd W M e p (kgLit W M e n b00 b00 b00)
+def saOp (W M : Type1) (e : XEnv W M XTest) (alu : XByte -> W -> W -> W) (op : XByte) : SAKind W :=
+  fun (p : W) (n : XByte) => alu op p (kLit W M e (x4 n b00 b00 b00))
+def SAShort (W M : Type1) (e : XEnv W M XTest) (add : SAKind W) : Prop :=
+  forall (j : XCount) (p : W), SAReach W M e j p -> forall (n : XByte), RASmall n ->
+    CWord W (add p n) (saAdd W M e p n)
+
+def SAAbove (W M : Type1) (e : XEnv W M XTest) (lt : SALess W) (endPC : W) (j : XCount) (p : W) : Prop :=
+  XPairP (SAReach W M e j p) (lt endPC p)
+def SAMove (W M : Type1) (e : XEnv W M XTest) (lt : SALess W) (endPC : W) : Prop :=
+  forall (add : SAKind W), SAShort W M e add -> forall (f : RASpan) (n : XByte),
+  RAWidth f n -> RASmall n -> forall (j : XCount) (p : W),
+    SAAbove W M e lt endPC (xMore j) p -> SAAbove W M e lt endPC j (add p n)
+def SAPermit (W M : Type1) (e : XEnv W M XTest) (lt : SALess W) (endPC : W) (ok : FPermit W) : Prop :=
+  forall (j : XCount) (p : W), SAAbove W M e lt endPC j p ->
+    forall (w : XByte), FWidth w -> ok w p

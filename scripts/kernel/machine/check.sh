@@ -202,7 +202,7 @@ FORM
     cd "$work"
     # Frozen v2 closure, not inferred from the candidate or refreshed by
     # the publisher. No source or byte quotation is performed in shell.
-    architecture='2:433c4b1bf4dcee5828db3ca5d55ac94890d952b5f1e6a185cae340acde962e4b BindAssembly BindBudget BindCharge BindClaim BindConstants BindEntry BindFiles BindFixed BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindInput BindJobs BindJoin BindLayout BindLedger BindLog BindLower BindMain BindMatch BindPage BindPieces BindPositions BindPublish BindRates BindReceipts BindRetain BindRules BindSheet BindSource BindSpan BindStatement BindStatic BindSurface BindText BindTid BindWitness BindHost'
+    architecture='2:fc937ed191c8ad6657995fe4922e6c7fb831ad6d4ea26a533818ff0df73b5c50 BindAssembly BindBacking BindBook BindBudget BindCharge BindClaim BindConstants BindCover BindEntry BindExtents BindFence BindFiles BindFixed BindFocus BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindInput BindJobs BindJoin BindLayout BindLedger BindLenses BindLoaded BindLoci BindLog BindLower BindMain BindMatch BindMount BindPage BindPieces BindPortal BindPorts BindPositions BindProgram BindPublish BindRates BindReceipts BindRelease BindRetain BindRules BindSectors BindSegment BindSequence BindSheet BindShift BindSlice BindSort BindSource BindSpan BindStatement BindStatic BindSurface BindText BindTid BindTwin BindUnified BindWitness BindHost'
     compile_binder() {
       local mod=$1
       if ! "$form" --assembly --architecture "$architecture" "$mod.form" "$mod.s" >"$mod.log" 2>&1; then

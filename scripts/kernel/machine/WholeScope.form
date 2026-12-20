@@ -1,0 +1,40 @@
+import GatherLoad
+import DriveIndex
+
+# Byte locations, not statement starts. A miss excludes the address in
+# every component of the scope, including repetitions and overlays.
+def mwByte (W : Type1) (p : W) (v : XByte) : GScope W := fun (r : GPoint W) => r p v
+def mwUnion (W : Type1) (s t : GScope W) : GScope W :=
+  fun (r : GPoint W) => XPairP (s r) (t r)
+def mwNone (W : Type1) : GScope W := fun (r : GPoint W) => forall (P : Prop), P -> P
+
+def MWAt (W : Type1) (s : GScope W) (p : W) : Prop :=
+  forall (P : Prop), (forall (v : XByte), GHere W s p v -> P) -> P
+
+def MWMiss (W : Type1) (s : GScope W) (q : W) : Prop :=
+  s (fun (p : W) (v : XByte) => DEq W p q -> LFalse)
+
+def MWSearch (W : Type1) (s : GScope W) : Prop :=
+  forall (q : W) (P : Prop), (MWAt W s q -> P) -> (MWMiss W s q -> P) -> P
+
+def MWFirst : Prop :=
+  forall (W : Type1) (p : W) (v : XByte), DEqual W -> MWSearch W (mwByte W p v)
+def MWJoin : Prop :=
+  forall (W : Type1) (s t : GScope W), MWSearch W s -> MWSearch W t -> MWSearch W (mwUnion W s t)
+def MWTape : Prop :=
+  forall (W : Type1) (inc : W -> W) (eq : DEqual W) (b : XTape) (fin : XFiniteTape b) (p : W),
+    MWSearch W (gSweep W inc p b)
+def MWLayout : Prop :=
+  forall (W : Type1) (addr : XTape -> W) (inc : W -> W) (eq : DEqual W) (s : NLayout),
+    NPhoto s -> MWSearch W (gScope W addr inc s)
+
+# Only actual bytes must agree with the loader's memory. No claim
+# about the contents of unused addresses, or the absence of overlap.
+def MWLoaded (W M : Type1) (byte : M -> W -> XByte) (image : M) (s : GScope W) : Prop :=
+  forall (p : W) (v : XByte), GHere W s p v -> XSameByte (byte image p) v
+
+def MWSeparate : Prop :=
+  forall (W M : Type1) (byte : M -> W -> XByte) (image : M) (s t : GScope W),
+  let win := MWAt W (mwUnion W s t);
+    MWLoaded W M byte image (mwUnion W s t) ->
+      XPairP (GLoader W M byte win image s) (GLoader W M byte win image t)

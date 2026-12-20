@@ -1,0 +1,203 @@
+import BindPortsFlow
+system implements LinkProfile
+
+# One pointer and length per (kind,index). State holds bytes and count.
+space bptTable 53248
+space bptArena 262144
+space bptState 16
+space bptExpected 32
+string bptSheet "def sheet"
+string bptFixed "def fixed"
+string bptT "def t"
+string bptD "def d"
+string bptE "def e"
+string bptWitness "theorem Witness"
+string bptTwin "theorem Twin"
+string bptFocus "theorem Focus"
+string bptCovered "theorem Covered"
+string bptSorted "theorem Sorted"
+string bptGive "theorem give"
+string bptBlock "def block"
+string bptPacked "theorem Packed"
+string bptColon " : "
+
+proc bptSlot kind i
+local p n
+if kind < 1 goto bad
+if kind > 13 goto bad
+if i < 1 goto bad
+if i > 256 goto bad
+n = kind - 1
+n = n * 256
+n = n + i
+n = n - 1
+n = n * 16
+p = addr bptTable
+p = p + n
+return p
+bad:
+return 0
+end
+
+proc bptStem kind
+local p
+p = addr bptSheet
+if kind == 1 goto done
+p = addr bptFixed
+if kind == 2 goto done
+p = addr bptT
+if kind == 3 goto done
+p = addr bptD
+if kind == 4 goto done
+p = addr bptE
+if kind == 5 goto done
+p = addr bptWitness
+if kind == 6 goto done
+p = addr bptTwin
+if kind == 7 goto done
+p = addr bptFocus
+if kind == 8 goto done
+p = addr bptCovered
+if kind == 9 goto done
+p = addr bptSorted
+if kind == 10 goto done
+p = addr bptGive
+if kind == 11 goto done
+p = addr bptBlock
+if kind == 12 goto done
+p = addr bptPacked
+done:
+return p
+end
+
+proc bptHead kind i p stop
+local s q limit a b
+s = call bptStem kind
+q = addr bptExpected
+limit = call bindText q s
+limit = call bindNumber limit i
+s = addr bptColon
+limit = call bindText limit s
+again:
+if p >= stop goto bad
+a = load8 p
+b = load8 q
+if a != b goto bad
+p = p + 1
+q = q + 1
+if q < limit goto again
+return p
+bad:
+return 0
+end
+
+proc bptLine p stop
+local c seen
+seen = 0
+again:
+if p >= stop goto bad
+c = load8 p
+if c == 10 goto done
+if c == 0 goto bad
+if c == 13 goto bad
+if c <= 32 goto next
+seen = 1
+next:
+p = p + 1
+goto again
+done:
+return seen
+bad:
+return 0
+end
+
+# Match little-endian space colon equals space, excluding it from n.
+proc bptLength start p stop
+local n left c seen ok
+seen = 0
+again:
+n = p - start
+if n > 2048 goto bad
+left = stop - p
+if left < 6 goto bad
+c = load8 p
+if c == 0 goto bad
+if c == 10 goto bad
+if c == 13 goto bad
+if c == 32 goto spaceByte
+if c <= 32 goto next
+seen = 1
+goto next
+spaceByte:
+c = load32 p
+if c == 0x203d3a20 goto rhs
+next:
+p = p + 1
+goto again
+rhs:
+if seen == 0 goto bad
+p = p + 4
+ok = call bptLine p stop
+if ok == 0 goto bad
+return n
+bad:
+return 0
+end
+
+proc bptPut kind i begin stop
+local slot p start n state used total dst count
+if begin == 0 goto bad
+if begin >= stop goto bad
+slot = call bptSlot kind i
+if slot == 0 goto bad
+p = load64 slot
+if p != 0 goto bad
+p = call bptHead kind i begin stop
+if p == 0 goto bad
+start = begin + 4
+if kind <= 5 goto archive
+if kind == 12 goto archive
+start = begin + 8
+archive:
+n = call bptLength start p stop
+if n == 0 goto bad
+state = addr bptState
+used = load64 state
+total = used + n
+if total > 262144 goto bad
+dst = addr bptArena
+dst = dst + used
+p = call bgText dst start n
+store64 slot dst
+store64 slot n 8
+store64 state total
+count = load64 state 8
+count = count + 1
+store64 state count 8
+return 1
+bad:
+return 0
+end
+
+proc bptGet out kind i
+local slot src n
+if out == 0 goto bad
+slot = call bptSlot kind i
+if slot == 0 goto bad
+src = load64 slot
+if src == 0 goto bad
+n = load64 slot 8
+out = call bgChar out 40
+out = call bgText out src n
+out = call bgChar out 41
+return out
+bad:
+return 0
+end
+
+proc bptUsed
+local state n
+state = addr bptState
+n = load64 state 8
+return n
+end

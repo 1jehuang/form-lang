@@ -1,0 +1,46 @@
+import TickFront
+import TraceRun
+import TraceTable
+
+# Plain generated paths have no device escape hatch.
+def ixShut (W M : Type1) : KPort W M :=
+  fun (m : M) (pc n : W) (e : XEnv W M XTest) (d : KDecode W M) => forall (P : Prop), P
+
+theorem ixMachine (W M : Type1) (read : XFetch W M) (a z : XState W M) (h : XVisits W)
+    (run : XPhysical W M read a z h) : KPhysical W M (kMachine W M (ixShut W M)) read a z h :=
+  fun (r : XPath W M) (base : XBase W M r) (step : KNext W M (kMachine W M (ixShut W M)) read r) =>
+    run r base (fun (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+        (p : XStep) (rest : XVisits W) (loc : XLocated W M s m pc) (fetch : read m pc b n e)
+        (ins : XBlock b p) (tail : r (xRun W M n e p s) t rest) =>
+      let op := kPlain W M e n p;
+      step s t m pc b n e op rest loc fetch
+        (fun (Z : Prop) (ordinary : kX86 W M e n b op -> Z)
+            (raw : forall (d : KDecode W M), ixShut W M m pc n e d -> d b op -> Z) =>
+          ordinary (fun (P : KOp W M -> Prop) (k : forall (u : XStep), XBlock b u -> P (kPlain W M e n u)) => k p ins)) tail)
+
+def IXSource (rows : XSheet) : Prop :=
+  forall (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte) (inc : W -> W)
+      (env : M -> W -> XTape -> XEnv W M XTest) (v : XEnv W M XTest) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+  let read := xFetch W M byte inc env;
+  XSource W M read (xImage W addr rows) v xId s z last t h ->
+  forall (P : Prop), (forall (u : XState W M) (g : XVisits W),
+    XPhysical W M read s u h -> IXWalk W M (ixShut W M) read byte inc h s u g ->
+    XVisible last -> XLive W M z last t u -> P) -> P
+
+theorem ixSource (data : IXPure) (expand : IXRun) (rows : XSheet) (proof : XCertified rows) : IXSource rows :=
+  fun (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte) (inc : W -> W)
+      (env : M -> W -> XTape -> XEnv W M XTest) (v : XEnv W M XTest) (s : XState W M)
+      (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    let read := xFetch W M byte inc env;
+    let program := xImage W addr rows;
+    let walk := IXWalk W M (ixShut W M) read byte inc;
+    fun (prefix : XSource W M read program v xId s z last t h) (P : Prop)
+        (k : forall (u : XState W M) (g : XVisits W), XPhysical W M read s u h -> walk h s u g ->
+          XVisible last -> XLive W M z last t u -> P) =>
+      xExecute W M read program (xInstalled W addr rows proof) v s z last t h prefix P
+        (fun (u : XState W M) (path : XPhysical W M read s u h) (show : XVisible last)
+            (live : XLive W M z last t u) =>
+          expand W M (ixShut W M) read byte inc (data W M env byte inc) s u h
+            (ixMachine W M read s u h path) P
+            (fun (g : XVisits W) (steps : walk h s u g) => k u g path steps show live))

@@ -1,0 +1,182 @@
+import BindExtentsFlow
+system implements LinkProfile
+
+# The 159-node installed layout is itself the source of the projection
+# cuts. Preserve the backing text while checking all of its projections.
+space bexScratch 524288
+space bexSlots 7680
+space bexEdges 1728
+space bexSpans 712
+string bexPositioned "Positioned.form"
+string bexGuarded "Guarded.form"
+string bexLoadRangePC "LoadRangePC.form"
+string bexLoadIndex "LoadIndex.form"
+string bexLoaded "Loaded.form"
+string bexLabel "Label.form"
+string bexMounted "Mounted.form"
+string bexOrigins "Origins.form"
+string bexLinked "LinkedPrefix.form"
+string bexSlabs "Slabs.form"
+string bexSlices "Slices.form"
+string bexBacking "Backing.form"
+
+proc bexMark flags pc
+local off
+if pc < 1048576 goto bad
+if pc > 1050303 goto bad
+off = pc - 1048576
+flags = flags + off
+store8 flags 1
+return 1
+bad:
+return 0
+end
+
+proc bexCollect slots flags
+local n leaves lo hi ok
+n = 0
+leaves = 0
+again:
+slots = slots + 48
+lo = load64 slots
+hi = load64 slots 8
+if lo == 0 goto pair
+if hi <= lo goto bad
+ok = call bexMark flags lo
+if ok == 0 goto bad
+ok = call bexMark flags hi
+if ok == 0 goto bad
+leaves = leaves + 1
+goto next
+pair:
+if hi != 0 goto bad
+next:
+n = n + 1
+if n < 159 goto again
+if leaves != 80 goto bad
+ok = call bexMark flags 1048588
+ok = call bexMark flags 1049094
+ok = call bexMark flags 1049099
+ok = call bexMark flags 1049784
+ok = call bexMark flags 1049789
+return 1
+bad:
+return 0
+end
+
+# One disjoint cover even for shared tails and overlapping service views.
+proc bexPartition slots spans
+local flags ok n pos width bit
+flags = addr bexEdges
+ok = call bexCollect slots flags
+if ok == 0 goto bad
+spans = spans + 8
+pos = 1048576
+store64 spans pos
+n = 0
+start:
+width = 0
+again:
+flags = flags + 1
+width = width + 1
+pos = pos + 1
+if pos == 1050303 goto finish
+if width == 80 goto finish
+bit = load8 flags
+if bit == 0 goto again
+finish:
+n = n + 1
+if n > 87 goto bad
+spans = spans + 8
+store64 spans pos
+if pos < 1050303 goto start
+if n != 87 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bexHardware ctx p
+local slots spans q name ok
+slots = addr bexSlots
+spans = addr bexSpans
+q = call bindMount ctx slots p
+name = addr bexMounted
+ok = call bxSeal name q
+if ok == 0 goto bad
+ok = call bexPartition slots spans
+if ok == 0 goto bad
+# The slot operands are slices of Mounted, so use disjoint scratch for the rest.
+p = addr bexScratch
+q = call bindFence slots p
+name = addr bexOrigins
+if q <= p goto bad
+q = q - p
+if q > 131072 goto bad
+ok = call bindFile name p q
+if ok == 0 goto bad
+q = call bindSectors ctx spans 3 p
+name = addr bexLinked
+if q <= p goto bad
+q = q - p
+if q > 131072 goto bad
+ok = call bindFile name p q
+if ok == 0 goto bad
+q = call bindSectors ctx spans 1 p
+name = addr bexSlabs
+if q <= p goto bad
+q = q - p
+if q > 131072 goto bad
+ok = call bindFile name p q
+if ok == 0 goto bad
+q = call bindSectors ctx spans 2 p
+name = addr bexSlices
+if q <= p goto bad
+q = q - p
+if q > 131072 goto bad
+ok = call bindFile name p q
+if ok == 0 goto bad
+q = call bindBacking slots spans p
+name = addr bexBacking
+if q <= p goto bad
+q = q - p
+if q > 131072 goto bad
+ok = call bindFile name p q
+if ok == 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bindLayout ctx first
+local p q name ok
+p = addr bxSource
+q = call bindLoci ctx first p
+name = addr bexPositioned
+ok = call bxSeal name q
+if ok == 0 goto bad
+q = call bindGuard ctx p
+name = addr bexGuarded
+ok = call bxSeal name q
+if ok == 0 goto bad
+q = call bindLoaded ctx 1 p
+name = addr bexLoadRangePC
+ok = call bxSeal name q
+if ok == 0 goto bad
+q = call bindLoaded ctx 2 p
+name = addr bexLoadIndex
+ok = call bxSeal name q
+if ok == 0 goto bad
+q = call bindLoaded ctx 3 p
+name = addr bexLoaded
+ok = call bxSeal name q
+if ok == 0 goto bad
+q = call bindLoaded ctx 4 p
+name = addr bexLabel
+ok = call bxSeal name q
+if ok == 0 goto bad
+ok = call bexHardware ctx p
+return ok
+bad:
+return 0
+end

@@ -1,0 +1,237 @@
+import BindSequenceFlow
+system implements LinkProfile
+
+# Directory at byte 900000 of the caller's MiB. Each panel points into
+# a shared vector of at most 513 tags: calls, then 2*k (d) or 2*k+1 (e).
+proc bsqIndex tab panels parts sectors count
+local vec i offset p lo hi entry start j k row a b tag prev total needed
+vec = tab + 4112
+store64 vec 0
+vec = vec + 8
+total = 1
+prev = 0
+i = 1
+again:
+offset = i * 16
+p = panels + offset
+lo = load64 p
+hi = load64 p 8
+if lo <= prev goto bad
+if hi < lo goto bad
+needed = lo
+prev = hi
+entry = tab + offset
+start = vec
+if i != 1 goto scan
+if lo != 1 goto bad
+if hi < 2 goto bad
+start = vec - 8
+needed = 3
+scan:
+store64 entry start
+j = 0
+row = sectors + 64
+next:
+k = j / 2
+k = k + 1
+if k > count goto finish
+a = load64 row
+if a < lo goto skip
+if a > hi goto skip
+b = load64 row 8
+if b < a goto bad
+if b > hi goto bad
+if a != needed goto bad
+needed = b + 1
+if total >= 513 goto bad
+tag = j + 2
+store64 vec tag
+vec = vec + 8
+total = total + 1
+skip:
+row = row + 16
+j = j + 1
+tag = j % 2
+if tag != 0 goto next
+row = row + 16
+goto next
+finish:
+if needed <= hi goto bad
+if vec == start goto bad
+offset = vec - start
+offset = offset / 8
+store64 entry offset 8
+i = i + 1
+if i <= parts goto again
+return 1
+bad:
+return 0
+end
+
+proc bsqRuns out vec n
+local left delta tag s c
+if n == 1 goto leaf
+s = addr bsqCat
+out = call bindText out s
+left = n + 1
+left = left / 2
+out = call bsqRuns out vec left
+out = call bgChar out 32
+delta = left * 8
+vec = vec + delta
+n = n - left
+out = call bsqRuns out vec n
+out = call bgChar out 41
+return out
+leaf:
+tag = load64 vec
+if tag == 0 goto raw
+c = tag % 2
+c = c + 100
+out = call bgChar out c
+tag = tag / 2
+out = call bindNumber out tag
+return out
+raw:
+s = addr bsqCalls
+out = call bindText out s
+return out
+end
+
+proc bsqQueue out tab i
+local p vec n
+p = i * 16
+p = tab + p
+vec = load64 p
+n = load64 p 8
+out = call bsqRuns out vec n
+return out
+end
+
+# Modes 1, 2, 3 print script, ordered queue, and proof respectively.
+proc bsqTree out tab i n mode
+local left right j s m
+if n == 1 goto leaf
+left = n / 2
+right = n - left
+j = i + left
+m = mode
+s = addr bsqTreeOpen
+if mode == 1 goto open
+s = addr bsqCat
+if mode == 2 goto open
+s = addr bsqJoin
+m = 1
+open:
+out = call bindText out s
+pair:
+out = call bsqTree out tab i left m
+out = call bgChar out 32
+out = call bsqTree out tab j right m
+if mode != 3 goto close
+if m == 3 goto close
+out = call bgChar out 32
+m = m + 1
+goto pair
+close:
+out = call bgChar out 41
+return out
+leaf:
+if mode == 2 goto queue
+s = addr bsqPart
+if mode == 1 goto name
+s = addr bsqSorted
+name:
+out = call bindText out s
+out = call bindNumber out i
+return out
+queue:
+out = call bsqQueue out tab i
+return out
+end
+
+proc bsqHeader out tab parts sectors count
+local i s
+s = addr bsqImport
+out = call brHeaderLine out s
+s = addr bsqTheorem
+out = call bindText out s
+i = 1
+keys:
+s = addr bsqPart
+out = call bindText out s
+out = call bindNumber out i
+out = call bgChar out 32
+i = i + 1
+if i <= parts goto keys
+s = addr bsqScripts
+out = call bindText out s
+out = call bsgQueues out sectors count
+s = addr bsqList
+out = call brHeaderLine out s
+out = call bsqHypotheses out tab parts
+return out
+end
+
+proc bsqHypotheses out tab parts
+local i s
+i = 1
+hyps:
+s = addr bsqHyp
+out = call bindText out s
+out = call bindNumber out i
+s = addr bsqOrder
+out = call bindText out s
+out = call bindNumber out i
+out = call bgChar out 32
+out = call bsqQueue out tab i
+out = call bgChar out 41
+out = call bgChar out 10
+i = i + 1
+if i <= parts goto hyps
+return out
+end
+
+proc bindSequence out panels parts sectors count
+local tab ok s
+if parts == 0 goto bad
+if parts > 256 goto bad
+if count == 0 goto bad
+if count > 256 goto bad
+tab = out + 900000
+ok = call bsqIndex tab panels parts sectors count
+if ok == 0 goto bad
+out = call bsqHeader out tab parts sectors count
+s = addr bsqGoal
+out = call bindText out s
+out = call bsqTree out tab 1 parts 1
+s = addr bsqInput
+out = call bindText out s
+out = call bsgBranch out sectors 1 count 2
+out = call bgChar out 41
+out = call bgChar out 32
+out = call bsgBranch out sectors 1 count 3
+s = addr bsqBy
+out = call bindText out s
+out = call bsqTree out tab 1 parts 3
+out = call bgChar out 10
+return out
+bad:
+return 0
+end
+
+string bsqCat "(rxCat "
+string bsqCalls "blCalls"
+string bsqTreeOpen "(gTree "
+string bsqJoin "(rxOrderJoin "
+string bsqPart "p"
+string bsqSorted "Sorted"
+string bsqImport "import InstallOrder"
+string bsqTheorem "theorem Organized ("
+string bsqScripts ": GScript) (blCalls "
+string bsqList ": RXList)"
+string bsqHyp "    (Sorted"
+string bsqOrder " : RXOrders p"
+string bsqGoal "    : RXOrders "
+string bsqInput " (rxCat (rxCat blCalls "
+string bsqBy ") := "

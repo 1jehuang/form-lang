@@ -1,0 +1,37 @@
+import InFlight
+import ColdBoundary
+
+# The state before and RAM after the generated prologue are functions
+# of the SAME boot tuple. The first saved return PC comes from the CALL
+# that entered generated code. The second comes from the call to kPuts.
+def iSaved (W M : Type1) (e : XEnv W M XTest) (m : M) : M :=
+  kStore W M e m (hCaller W M e) (kLit W M e cReturn)
+
+def IFrom (W M : Type1) (e : XEnv W M XTest) (keep : M -> Prop) (arg pc : W)
+    (s : XState W M) (u : M) : Prop :=
+  forall (P : XState W M -> M -> Prop),
+    (forall (m : M) (bp ax si dx cx r8 r9 : W) (cf zf : XBit),
+      let saved := iSaved W M e m;
+      keep m -> keep saved ->
+      P (xState W M saved bp (hCaller W M e) pc ax arg si dx cx r8 r9 cf zf) (iMain W M e saved bp arg)) ->
+    P s u
+
+def IFour (W M : Type1) (e : XEnv W M XTest) (rip : M -> W -> XTape -> W)
+    (keep : M -> Prop) (arg : W) (start : XTape) (run : LDrive W M) (mid : XState W M) : Prop :=
+  let addr := kLit W M e;
+  forall (Z : Prop), (forall (u : M),
+    IFrom W M e keep arg (addr start) mid u ->
+    LPath W M run e xId mid (iPc W M e rip u) xDrop (iScan W M e u) (iTrace W addr start) ->
+    DRegular W M xDrop (iScan W M e u) ->
+    HEq W (kLoad W M e (iLoop W M e u) (hPtr W M e)) (addr hpWelcome) -> Z) -> Z
+
+def IEnter : Prop := IFlight ->
+  forall (W M : Type1) (e : XEnv W M XTest) (rip : M -> W -> XTape -> W)
+    (rows : FSheet) (inc : W -> W) (win : W -> Prop) (run : LDrive W M) (start : XTape),
+    let addr := kLit W M e; let env := iFetch W M e rip;
+    IRows W M addr rows inc win env run -> iEntry start rows -> IChart start ->
+    CSuccessor W M e inc -> HForward W M e -> HBackward W M e ->
+    IRip W M e rip -> IFill W M e -> IStack W M e inc win ->
+    forall (keep : M -> Prop) (arg : W) (mid : XState W M),
+      CEntry W M e keep (hTop W M e) arg (addr start) mid ->
+      IFour W M e rip keep arg start run mid

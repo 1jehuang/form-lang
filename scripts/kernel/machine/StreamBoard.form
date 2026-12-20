@@ -1,0 +1,45 @@
+import TickGoal
+import StreamWindow
+
+# Bind the actual generated table to the byte CPU used by the resident
+# kernel. The address and RIP functions are not replaced by constants.
+def STBoard (rows : FSheet) : Prop := forall (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte)
+    (lit : XTape -> W) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W)
+    (lt : BMEq W) (fault : BMMem W -> W -> W -> XTest) (rip : BMRip W)
+    (test : BMTest W eq) (order : BMOrder W lt) (win : W -> Prop) (image : BMMem W) (addr : XTape -> W),
+    STBook W (BMMem W) addr rows (bmRam W) inc win image (bmDynamic W eq inc cut lit alu wide lt fault rip)
+
+def STInstall : Prop := forall (rows : FSheet), GPass rows IXReady -> STBoard rows
+
+theorem stCertified (rows : FSheet) (allowed : GPass rows IXReady) : FCertified rows :=
+  lCertified rows (dLimit rows
+    (fun (a b : XTape) (i o p : XStep) (g : FMask) (h : rows a b i o p g) =>
+      allowed a b i o p g h (DReady a b i o p g)
+        (fun (ready : DReady a b i o p g) (first : IXRow a b i o p)
+            (fresh : FRRow a b i o p g) (real : FRBoard a b i o p g) => ready)))
+
+theorem stInstall (window : STWindow) : STInstall :=
+  fun (rows : FSheet) (allowed : GPass rows IXReady) (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte)
+    (lit : XTape -> W) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W)
+    (lt : BMEq W) (fault : BMMem W -> W -> W -> XTest) (rip : BMRip W)
+    (test : BMTest W eq) (order : BMOrder W lt) (win : W -> Prop) (image : BMMem W) (addr : XTape -> W) =>
+    let M := BMMem W;
+    let byte := bmRam W;
+    let env := bmDynamic W eq inc cut lit alu wide lt fault rip;
+    let keep := FKeep W M byte win image;
+    fun (a b : XTape) (i o p : XStep) (g : FMask) (h : rows a b i o p g) (m : M) (n : W) (e : XEnv W M XTest) =>
+      let pc := addr a;
+      let ask := fun (q : W) (u : XEnv W M XTest) =>
+        forall (v : XEnv W M XTest) (l : XStep) (s : XState W M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit),
+          let t := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+          g W M u (fAway W inc win) m bp sp -> XLive W M v l s t -> XFeeds l i ->
+          STExec W M u keep (stLine W M byte inc win image u) pc b q o (xRun W M q u p s) t;
+      let row := allowed a b i o p g h (FRBoard a b i o p g)
+        (fun (ready : DReady a b i o p g) (first : IXRow a b i o p)
+            (fresh : FRRow a b i o p g) (real : FRBoard a b i o p g) => real);
+      fun (fetch : KMFetch W M byte inc win image env m pc b n e) (safe : keep m) =>
+        window W M byte inc win image env m pc b n e fetch ask
+          (fun (bytes : XLoaded W M byte inc image pc b) (cover : KMSpan W win inc pc b)
+              (v : XEnv W M XTest) (l : XStep) (s : XState W M) (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit) =>
+            row W eq inc cut lit alu wide lt fault (rip m pc b) test order win image addr v l s m
+              bp sp ax di si dx cx r8 r9 cf zf bytes cover safe)

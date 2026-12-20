@@ -1,0 +1,284 @@
+import BindFenceFlow
+system implements LinkProfile
+
+# Bank widths encoded as ASCII offset 48. Leaves precede postorder pairs.
+string bfxWidths "44Q232256;8"
+space bfxRoots 88
+string bfxImport "import NativeManifest"
+string bfxWard "import WardSeal"
+string bfxX "def firstCall : XTape := "
+string bfxY "def otherCall : XTape := "
+string bfxZ "def edgePC : XTape := "
+string bfxDef "def band"
+string bfxProp " : Prop := "
+string bfxBand "WDBand firstCall otherCall edgePC "
+string bfxPair "XPairP band"
+string bfxRight " band"
+string bfxThm "theorem limits"
+string bfxType " : band"
+string bfxProof " := "
+string bfxJoin "wdPair band"
+string bfxLim " limits"
+string bfxFirst "wdFirst firstCall otherCall edgePC "
+string bfxMiddle "wdBetween firstCall otherCall edgePC "
+string bfxLast "wdLast firstCall otherCall edgePC "
+string bfxBefore " (saBefore"
+string bfxChart "theorem originMap : WDMap firstCall otherCall edgePC nLinkedSlots := wdChart firstCall otherCall edgePC nLinkedSlots"
+string bfxSeal "theorem wardedImage : WDFence firstCall otherCall edgePC nLinkedSlots := wdSeal firstCall otherCall edgePC nLinkedSlots originMap"
+
+proc bfxRoot base i
+local p
+if base == 0 goto bank
+p = base + i
+return p
+bank:
+p = addr bfxRoots
+i = i * 8
+p = p + i
+p = load64 p
+return p
+end
+
+# Every internal node splits at one distinct boundary between leaves.
+proc bfxSplit slots base n root cut
+local lo mid l r p a b
+lo = 0
+again:
+l = n / 2
+r = n - l
+mid = lo + l
+if cut < mid goto left
+if cut > mid goto right
+p = root * 48
+p = slots + p
+a = load64 p
+if a != 0 goto bad
+a = load64 p 8
+if a != 0 goto bad
+a = root - r
+if l != 1 goto haveLeft
+a = call bfxRoot base lo
+haveLeft:
+b = root - 1
+if r != 1 goto haveRight
+b = call bfxRoot base mid
+haveRight:
+l = load64 p 16
+r = load64 p 24
+if l != a goto bad
+if r != b goto bad
+return 1
+left:
+root = root - r
+n = l
+goto again
+right:
+root = root - 1
+lo = mid
+n = r
+goto again
+bad:
+return 0
+end
+
+proc bfxTree slots base n root
+local i ok
+i = 1
+loop:
+ok = call bfxSplit slots base n root i
+if ok == 0 goto bad
+i = i + 1
+if i < n goto loop
+return 1
+bad:
+return 0
+end
+
+proc bfxShape slots
+local widths roots i base n root ok
+widths = addr bfxWidths
+roots = addr bfxRoots
+base = 1
+i = 0
+loop:
+n = load8 widths
+n = n - 48
+root = n * 2
+root = root + base
+root = root - 2
+ok = call bfxTree slots base n root
+if ok == 0 goto bad
+store64 roots root
+roots = roots + 8
+base = root + 1
+widths = widths + 1
+i = i + 1
+if i < 11 goto loop
+ok = call bfxTree slots 0 11 159
+return ok
+bad:
+return 0
+end
+
+proc bfxGap p a b
+local s d
+d = b - a
+d = d - 1
+s = addr bfxBefore
+p = call bindText p s
+p = call bgByte p a
+a = a >> 8
+p = call bgByte p a
+a = a >> 8
+p = call bgByte p a
+p = call bgBytes p d 3
+return p
+end
+
+proc bfxLit p s a
+p = call bindText p s
+p = call bindWord a 8 p
+return p
+end
+
+proc bfxHeader p
+local s
+s = addr bfxImport
+p = call brHeaderLine p s
+s = addr bfxWard
+p = call brHeaderLine p s
+s = addr bfxX
+p = call bfxLit p s 1049094
+p = call bgChar p 10
+s = addr bfxY
+p = call bfxLit p s 1049784
+p = call bgChar p 10
+s = addr bfxZ
+p = call bfxLit p s 1050303
+p = call bgChar p 10
+return p
+end
+
+proc bfxFooter p root
+local s
+s = addr bfxChart
+p = call bindText p s
+p = call bfxGap p 1049094 1049784
+p = call bfxGap p 1049784 1050303
+s = addr bfxLim
+p = call bindText p s
+p = call bindNumber p root
+p = call bgChar p 10
+s = addr bfxSeal
+p = call brHeaderLine p s
+return p
+end
+
+proc bfxRefs p s a t b
+p = call bindText p s
+p = call bindNumber p a
+p = call bindText p t
+p = call bindNumber p b
+return p
+end
+
+proc bfxTheorem p i
+local s t
+p = call bgChar p 10
+s = addr bfxThm
+t = addr bfxType
+p = call bfxRefs p s i t i
+s = addr bfxProof
+p = call bindText p s
+return p
+end
+
+proc bfxPairRow p i l r
+local s t
+s = addr bfxPair
+t = addr bfxRight
+p = call bfxRefs p s l t r
+p = call bfxTheorem p i
+s = addr bfxJoin
+p = call bfxRefs p s l t r
+s = addr bfxLim
+p = call bfxRefs p s l s r
+return p
+end
+
+proc bfxSite p i a
+local s
+s = addr bfxBand
+p = call bfxLit p s a
+p = call bfxTheorem p i
+if a < 1049094 goto first
+if a < 1049784 goto middle
+s = addr bfxLast
+p = call bfxLit p s a
+p = call bfxGap p 1049784 a
+p = call bfxGap p a 1050303
+return p
+middle:
+s = addr bfxMiddle
+p = call bfxLit p s a
+p = call bfxGap p 1049094 a
+p = call bfxGap p a 1049784
+return p
+first:
+s = addr bfxFirst
+p = call bfxLit p s a
+p = call bfxGap p a 1049094
+return p
+end
+
+proc bindFence slots out
+local ok p i q a b l r s count
+if slots == 0 goto bad
+if out == 0 goto bad
+ok = call bfxShape slots
+if ok == 0 goto bad
+p = call bfxHeader out
+count = 0
+i = 1
+loop:
+q = i * 48
+q = slots + q
+a = load64 q
+b = load64 q 8
+l = load64 q 16
+r = load64 q 24
+s = addr bfxDef
+p = call bindText p s
+p = call bindNumber p i
+s = addr bfxProp
+p = call bindText p s
+if l != 0 goto pair
+if r != 0 goto bad
+if a < 1048576 goto bad
+if b <= a goto bad
+if b > 1050303 goto bad
+if b <= 1049094 goto valid
+if a < 1049099 goto bad
+if b <= 1049784 goto valid
+if a < 1049789 goto bad
+valid:
+count = count + 1
+p = call bfxSite p i a
+goto next
+pair:
+if a != 0 goto bad
+if b != 0 goto bad
+if r == 0 goto bad
+if l >= i goto bad
+if r >= i goto bad
+p = call bfxPairRow p i l r
+next:
+p = call bgChar p 10
+i = i + 1
+if i <= 159 goto loop
+if count != 80 goto bad
+p = call bfxFooter p 159
+return p
+bad:
+return 0
+end

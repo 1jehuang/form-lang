@@ -1,0 +1,43 @@
+import InstallRAM
+import InstallImage
+
+# Install the bytes into arbitrary prior RAM, not an already valid
+# image. The freshness hypothesis is solely about the address walk.
+def RXReport (W : Type1) (e : XEnv W (BMMem W) XTest) (inc : W -> W)
+    (text stop prefix : XTape) (sites : NLayout) (old : BMMap W) (reg : BMRegs)
+    (io : BMMap W) (image : BMMem W) : Prop :=
+  let M := BMMem W; let addr := kLit W M e;
+  let span := mwCode W addr inc (addr pcSetup) prefix sites;
+  forall (Z : Prop), (HEq W (xEnd W inc (addr pcMultiboot) text) (addr stop) ->
+    RXWritten W inc text (addr pcMultiboot) old reg io image ->
+    MWLoaded W M (bmRam W) image span -> Z) -> Z
+
+def RXPlace : Prop := forall (text stop prefix : XTape) (sites : NLayout),
+  RXImage text stop prefix sites -> forall (W : Type1) (e : XEnv W (BMMem W) XTest)
+    (eq : BMEq W) (inc : W -> W) (old : BMMap W) (reg : BMRegs) (io : BMMap W),
+  let M := BMMem W; let pc := kLit W M e pcMultiboot;
+  BMTest W eq -> HAddZero W M e -> RAStep W M e inc -> RAPlus W M e -> RXClear W inc text pc ->
+    RXReport W e inc text stop prefix sites old reg io (rxInstall W eq inc text pc old reg io)
+
+theorem rxPlace : RXPlace :=
+  fun (text stop prefix : XTape) (sites : NLayout) (file : RXImage text stop prefix sites)
+      (W : Type1) (e : XEnv W (BMMem W) XTest) (eq : BMEq W) (inc : W -> W)
+      (old : BMMap W) (reg : BMRegs) (io : BMMap W) =>
+    let M := BMMem W; let addr := kLit W M e; let pc := addr pcMultiboot;
+    let image := rxInstall W eq inc text pc old reg io;
+    let span := mwCode W addr inc (addr pcSetup) prefix sites;
+    fun (test : BMTest W eq) (zero : HAddZero W M e) (step : RAStep W M e inc)
+        (plus : RAPlus W M e) (clear : RXClear W inc text pc) (Z : Prop)
+        (use : HEq W (xEnd W inc pc text) (addr stop) -> RXWritten W inc text pc old reg io image ->
+          MWLoaded W M (bmRam W) image span -> Z) =>
+      file Z (fun (fin : XFiniteTape text) (last : RAAdvance pcMultiboot text stop)
+          (see : RXContains text prefix sites) =>
+        let write := rxWritten W eq inc test text fin pc clear old reg io;
+        let check := rxMatches W (bmRam W image);
+        write Z (fun (reads : gSweep W inc pc text check)
+            (rest : forall (q : W), MWMiss W (gSweep W inc pc text) q -> XSameByte (bmRam W image q) (old q))
+            (regs : forall (tag i : XByte), XSameByte (bmRegs W image tag i) (reg tag i))
+            (ports : forall (q : W), XSameByte (bmIO W image q) (io q)) =>
+          let ready := see W M e inc zero step plus check reads;
+          use (last W M e inc zero step plus) write
+            (fun (p : W) (v : XByte) (here : GHere W span p v) => here check ready)))

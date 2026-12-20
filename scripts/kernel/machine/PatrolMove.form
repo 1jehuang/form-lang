@@ -1,0 +1,54 @@
+import PatrolLane
+
+# The original packet path is the induction witness, not the physical
+# history we construct. Each tail receives the previous physical result.
+theorem paMove (cons : STCons) : PAMove :=
+  fun (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (drive : LDrive W M)
+    (pay : PAPaid W M port byte inc win image env drive) =>
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (rest : XVisits W)
+      (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (o : XStep) (p : KOp W M) (allow why : Prop)
+      (offer : drive l s pc b n e o p allow why) (ok : allow)
+      (ih : STFollow W M port byte inc win image env e o (kRun W M p s) z last t rest) =>
+    let follow := STFollow W M port byte inc win image env;
+    pay l s pc b n e o p allow why offer ok (follow v l s z last t (xVisit W pc b n rest))
+      (fun (m : M) (loc : XLocated W M s m pc) (fetch : KMFetch W M byte inc win image env m pc b n e)
+          (local : KMFixed W M byte win m (kRun W M p s))
+          (serve : forall (v : XEnv W M XTest) (a : XState W M), FKeep W M byte win image m ->
+            XLive W M v l s a -> STOpen W M s a ->
+            STOffer W M port (stLine W M byte inc win image e) a m pc b n e o (kRun W M p s)) =>
+      let source := kRun W M p s;
+      let line := stLine W M byte inc win image e;
+      fun (a : XState W M) (vis : XVisible l) (live : XLive W M v l s a) (enter : STOpen W M s a)
+          (stable : KMFixed W M byte win image s) (Z : Prop)
+          (send : forall (d : XState W M) (ticks : XVisits W),
+            STWalk W M port byte inc win image env (xVisit W pc b n rest) a d ticks ->
+            XVisible last -> XLive W M z last t d -> STOpen W M t d -> KMFixed W M byte win image t -> Z) =>
+        let keep := stable m pc loc;
+        let next := fun (x : M) (q : W) (at : XLocated W M source x q) (j : W) (w : win j)
+            (P : XByte -> Prop) (h : P (byte x j)) => keep j w P (local x q at j w P h);
+        let loaded := fTransfer W M byte inc win image env m pc b n e keep fetch;
+        let here := xLocated W M v l s a live vis m pc loc;
+        serve v a keep live enter Z
+          (fun (u : KOp W M) (h : XVisits W) (step : STIssue W M port line a m pc b n e u h)
+              (show : XVisible o) (agree : XLive W M e o source (kRun W M u a))
+              (proceed : STOpen W M source (kRun W M u a)) =>
+            ih (kRun W M u a) show agree proceed next Z
+              (fun (d : XState W M) (g : XVisits W)
+                  (tail : STWalk W M port byte inc win image env rest (kRun W M u a) d g) =>
+                send d (kAppend W h g) (cons W M port byte inc win image env a d m pc b n e u rest h g here keep loaded step tail))))
+
+theorem paAdvance (rest : STRest) (move : PAMove) (finish : STFinishPath) : PAAdvance :=
+  fun (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (drive : LDrive W M)
+    (pay : PAPaid W M port byte inc win image env drive)
+    (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (source : LPath W M drive v l s z last t h)
+      (a : XState W M) (vis : XVisible l) (live : XLive W M v l s a) (enter : STOpen W M s a)
+      (held : KMFixed W M byte win image s) =>
+    finish W M port byte inc win image env a z last t h
+      (source (STFollow W M port byte inc win image env) (rest W M port byte inc win image env)
+        (move W M port byte inc win image env drive pay) a vis live enter held)

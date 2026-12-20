@@ -1,0 +1,243 @@
+import BindCoverFlow
+system implements LinkProfile
+
+# The physical sequence has no labels and excludes the assembly prefix.
+# Keep one distinct record per source position even for repeated bytes.
+# Fields: serial, price class, current PC, byte length. The assembly
+# handoffs have serials 1 and 2. Of the 111 fixed records, the other
+# 109 cover assembly / descriptors and never enter the DReady queue.
+space bphRows 1600000
+space bphSectors 12336
+string bphPrefix "Sector"
+string bphCover "Covered"
+string bphSort "Sort"
+space bphName 32
+space bphRequired 32
+
+proc bphPart serial
+local p n
+if serial == 0 goto bad
+if serial > 50111 goto bad
+p = addr bvtOwner
+n = serial * 8
+p = p + n
+n = load64 p
+return n
+bad:
+return 0
+end
+
+proc bphOrder s rec count
+local rows left last first paid plain pc n width kind charge serial dest k
+if count > 50000 goto bad
+if count == 0 goto bad
+rows = addr bphRows
+left = count
+last = load64 s 40
+first = load64 s 16
+if first < 2 goto bad
+if first >= last goto bad
+paid = 2
+plain = first + 109
+pc = 1050303
+n = 0
+next:
+kind = load64 rec
+if kind == 12 goto advance
+if kind == 0 goto bad
+if kind > 11 goto bad
+if kind == 1 goto charged
+if kind == 9 goto charged
+charge = 0
+plain = plain + 1
+if plain > last goto bad
+serial = plain
+goto mark
+charged:
+charge = 1
+paid = paid + 1
+if paid > first goto bad
+serial = paid
+mark:
+k = call bphPart serial
+if k == 0 goto bad
+k = load64 rec 144
+if k != pc goto bad
+width = load64 rec 152
+if width == 0 goto bad
+if width > 80 goto bad
+store64 rows serial
+store64 rows charge 8
+store64 rows pc 16
+store64 rows width 24
+pc = pc + width
+rows = rows + 32
+n = n + 1
+advance:
+rec = rec + 176
+left = left - 1
+if left != 0 goto next
+if paid != first goto bad
+if plain != last goto bad
+dest = load64 s
+dest = load64 dest 24
+if pc != dest goto bad
+return n
+bad:
+return 0
+end
+
+# A sector contains at most one consecutive piece of each class, never
+# straddling a panel edge. The independent checker proves each byte span
+# is adjacent and covers the stated tape. Endpoints are half-open.
+proc bphScan rows left sector
+local n size a width serial paid part hi lo field prev seen
+n = 0
+size = 0
+hi = 0
+lo = 0
+a = load64 rows 16
+store64 sector a
+next:
+if n >= left goto done
+if n >= 96 goto done
+width = load64 rows 24
+width = width + size
+if width > 1680 goto done
+serial = load64 rows
+paid = load64 rows 8
+part = call bphPart serial
+if part == 0 goto bad
+if paid == 0 goto plain
+if hi == 0 goto set
+if hi != part goto done
+set:
+hi = part
+field = sector + 16
+goto record
+plain:
+if lo == 0 goto take
+if lo != part goto done
+take:
+lo = part
+field = sector + 32
+record:
+seen = load64 field
+if seen != 0 goto another
+store64 field serial
+goto push
+another:
+prev = load64 field 8
+prev = prev + 1
+if prev != serial goto bad
+push:
+store64 field serial 8
+size = width
+rows = rows + 32
+n = n + 1
+goto next
+done:
+a = a + size
+store64 sector a 8
+return n
+bad:
+return 0
+end
+
+proc bphFile stem number
+local name p t
+name = addr bphName
+p = call bindText name stem
+p = call bpStem p number
+t = addr bpExtension
+p = call bindText p t
+store8 p 0
+return name
+end
+
+proc bphSlices s left
+local sectors part rows n p ctx file ok
+ctx = load64 s
+rows = addr bphRows
+sectors = addr bphSectors
+part = 0
+next:
+part = part + 1
+if part > 256 goto bad
+sectors = sectors + 48
+n = call bphScan rows left sectors
+if n == 0 goto bad
+if n > left goto bad
+p = addr bxSource
+p = call bindSlice ctx rows n part p s
+file = addr bphPrefix
+file = call bphFile file part
+ok = call bxSeal file p
+if ok == 0 goto bad
+left = left - n
+n = n * 32
+rows = rows + n
+if left != 0 goto next
+return part
+bad:
+return 0
+end
+
+proc bphSorts parts count
+local panels sectors part p file ok tab
+panels = addr bvtPanels
+sectors = addr bphSectors
+p = addr bxSource
+tab = p + 900000
+ok = call bsqIndex tab panels parts sectors count
+if ok == 0 goto bad
+part = 1
+next:
+p = addr bxSource
+p = call bsoRuns p tab part sectors
+file = addr bsoRun
+file = call bphFile file part
+ok = call bxSeal file p
+if ok == 0 goto bad
+p = addr bxSource
+p = call bindSort p panels part tab
+file = addr bphSort
+file = call bphFile file part
+ok = call bxSeal file p
+if ok == 0 goto bad
+part = part + 1
+if part <= parts goto next
+return 1
+bad:
+return 0
+end
+
+proc bphSubmit part
+local base name t p ok
+base = addr bphRequired
+t = addr bphPrefix
+name = call bphFile t part
+t = addr bphCover
+p = call bwName base t part
+store8 p 0
+ok = call bindSubmit name 0 base
+return ok
+end
+
+# The first sector is admitted together with the first proof bundle.
+proc bindSectorsChecked count
+local part ok
+if count == 0 goto bad
+part = 1
+next:
+if part == count goto done
+part = part + 1
+ok = call bphSubmit part
+if ok == 0 goto bad
+goto next
+done:
+ok = call bindDrain
+return ok
+bad:
+return 0
+end

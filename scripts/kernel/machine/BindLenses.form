@@ -1,0 +1,152 @@
+import BindLensesFlow
+system implements LinkProfile
+
+# bvtSpots is populated by the 16 actual source lookups in the startup
+# program: record address, serial (after partition), owning panel. No
+# second search by statement spelling or by hard-coded position.
+space bvtSpots 408
+space bvtRefs 136
+space bvtShifted 50112
+space bvtOwner 400896
+space bvtPanels 4112
+string bvtActual "theorem Witness"
+string bvtValid " : GValid sheet"
+string bvtOpen " := bOpen sheet"
+
+proc bvtSpot id
+local p n
+p = addr bvtSpots
+n = id * 24
+p = p + n
+return p
+end
+
+proc bvtSerial rec serial
+local p i x
+p = addr bvtSpots
+i = 0
+next:
+p = p + 24
+x = load64 p
+if x != rec goto skip
+x = load64 p 8
+if x != 0 goto bad
+store64 p serial 8
+skip:
+i = i + 1
+if i < 16 goto next
+return 1
+bad:
+return 0
+end
+
+# Only a real displacement or handoff can enter the relocation bitmap.
+# All remaining rows produce raKeep, using their actual Bound proof.
+proc bvtMove s rec serial out
+local ctx index p dest k fix ok
+if serial > 50111 goto bad
+ctx = load64 s
+index = load64 s 72
+fix = 0
+if rec == 0 goto raw
+ok = call bvtSerial rec serial
+if ok == 0 goto bad
+k = load64 rec
+if k < 6 goto shift
+if k > 9 goto shift
+goto changed
+raw:
+if index == 9 goto changed
+if index != 49 goto shift
+changed:
+fix = 1
+shift:
+dest = call bindShift ctx rec index serial out
+if dest == 0 goto bad
+if fix == 0 goto same
+if dest <= out goto bad
+p = addr bvtShifted
+p = p + serial
+store8 p 1
+return dest
+same:
+if dest != out goto bad
+return dest
+bad:
+return 0
+end
+
+proc bvtLocated first last part
+local p n ptr seen
+p = addr bvtPanels
+n = part * 16
+p = p + n
+store64 p first
+store64 p last 8
+ptr = addr bvtOwner
+n = first * 8
+ptr = ptr + n
+next:
+seen = load64 ptr
+if seen != 0 goto bad
+store64 ptr part
+ptr = ptr + 8
+first = first + 1
+if first <= last goto next
+return 1
+bad:
+return 0
+end
+
+proc bvtFinish out first last part
+local id count p bits row n serial t ok start
+if part > 256 goto bad
+if first == 0 goto bad
+if last > 50111 goto bad
+if last < first goto bad
+ok = call bvtLocated first last part
+if ok == 0 goto bad
+count = last - first
+count = count + 1
+out = call bindSheet out first last part
+if out == 0 goto bad
+start = out
+t = addr bvtActual
+out = call bwName out t part
+t = addr bvtValid
+out = call bwName out t part
+t = addr bvtOpen
+out = call bwName out t part
+t = addr bqGather
+out = call bwName out t part
+out = call brLF out
+ok = call bptPut 6 part start out
+if ok == 0 goto bad
+bits = addr bvtShifted
+out = call bindTwin out first count part bits
+if out == 0 goto bad
+id = 1
+next:
+row = call bvtSpot id
+serial = load64 row 8
+if serial < first goto skip
+if serial > last goto skip
+n = load64 row 16
+if n != 0 goto bad
+store64 row part 16
+p = addr bvtRefs
+n = id * 8
+p = p + n
+store64 p part
+start = out
+out = call bindFocus out first count part serial id
+if out == 0 goto bad
+ok = call bptPut 8 id start out
+if ok == 0 goto bad
+skip:
+id = id + 1
+if id <= 16 goto next
+return out
+bad:
+return 0
+end

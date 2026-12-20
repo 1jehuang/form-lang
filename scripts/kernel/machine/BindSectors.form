@@ -1,0 +1,491 @@
+import BindSectorsFlow
+system implements LinkProfile
+
+# Node: start, limit, ordinal, left, right, high list (0 none, 1/2 unit, 2+ordinal paid).
+space bscxNodes 8352
+string bscxSlab "slab"
+string bscxTape "tape"
+string bscxJoin "combined"
+string bscxRaw "raw"
+string bscxGlue "glue"
+string bscxOne "one"
+string bscxBoth "both"
+string bscxNil "rxNone"
+string bscxUnit "unit"
+string bscxPaid "paid"
+string bscxDef "def "
+string bscxThm "theorem "
+string bscxType " : XTape := "
+string bscxCat "xJoin "
+string bscxSingle " : RXList := rxOne "
+string bscxList " : RXList := rxCat "
+string bscxChain " : RXChain "
+string bscxLow " rxNone"
+string bscxPrice " := rxPriceAt "
+string bscxPart " := rxPartAt "
+string bscxSlice " (saSlice"
+string bscxCount " raCount"
+string bscxConcat " := rxConcat "
+string bscxProj " : RXProj "
+string bscxLeft " := rxLeft "
+string bscxRight " := rxRight "
+string bscxTop " := rxTop "
+string bscxText " rawText"
+string bscxImport "import InstallChain"
+string bscxLinked "import LinkedPrefix"
+string bscxCalls "def blCalls : RXList := rxCat unit1 unit2"
+string bscxSlabs "import Slabs"
+string bscxProject "import InstallProject"
+string bscxFull "def rawText : XTape := "
+string bscxHead "theorem HeadChain : RXChain "
+string bscxFinish " (rxCat unit1 unit2) rxNone := "
+
+proc bscxNode i
+local p d
+p = addr bscxNodes
+d = i * 48
+p = p + d
+return p
+end
+
+proc bscxLeaves spans
+local i a b n x h mask
+if spans == 0 goto bad
+spans = spans + 8
+a = load64 spans
+if a != 1048576 goto bad
+i = 1
+mask = 0
+again:
+spans = spans + 8
+b = load64 spans
+if b <= a goto bad
+if b > 1050303 goto bad
+n = b - a
+if n > 80 goto bad
+h = 0
+if a != 1048588 goto first
+mask = mask | 4
+first:
+if a != 1049094 goto second
+h = 1
+second:
+if a != 1049784 goto save
+h = 2
+save:
+if h == 0 goto put
+if n != 5 goto bad
+mask = mask | h
+put:
+x = call bscxNode i
+store64 x a
+store64 x b 8
+store64 x i 16
+store64 x 0 24
+store64 x 0 32
+store64 x h 40
+a = b
+i = i + 1
+if i <= 87 goto again
+if a != 1050303 goto bad
+if mask != 7 goto bad
+return 1
+bad:
+return 0
+end
+
+# Postorder numbering: the right subtree consumes hi - m - 1 internal IDs.
+proc bscxTree lo hi id
+local m j l r x a b
+if lo != hi goto split
+x = call bscxNode lo
+return x
+split:
+m = lo + hi
+m = m / 2
+j = id + m
+j = j - hi
+l = call bscxTree lo m j
+m = m + 1
+j = id - 1
+r = call bscxTree m hi j
+j = id + 87
+x = call bscxNode j
+a = load64 l
+b = load64 r 8
+store64 x a
+store64 x b 8
+store64 x id 16
+store64 x l 24
+store64 x r 32
+a = load64 l 40
+b = load64 r 40
+if a == 0 goto inheritRight
+if b == 0 goto saveHigh
+a = id + 2
+goto saveHigh
+inheritRight:
+a = b
+saveHigh:
+store64 x a 40
+return x
+end
+
+proc bscxName p x kind
+local i l s h
+i = load64 x 16
+l = load64 x 24
+if kind == 1 goto rule
+if kind == 2 goto piece
+s = addr bscxJoin
+if l != 0 goto emit
+s = addr bscxSlab
+h = load64 x 40
+if h == 0 goto emit
+s = addr bscxTape
+i = h
+goto emit
+rule:
+s = addr bscxRaw
+if l == 0 goto emit
+s = addr bscxGlue
+goto emit
+piece:
+s = addr bscxOne
+if l == 0 goto emit
+s = addr bscxBoth
+emit:
+p = call bindText p s
+p = call bindNumber p i
+return p
+end
+
+proc bscxHigh p x
+local h s
+h = load64 x 40
+if h != 0 goto some
+s = addr bscxNil
+p = call bindText p s
+return p
+some:
+s = addr bscxUnit
+if h <= 2 goto emit
+s = addr bscxPaid
+h = h - 2
+emit:
+p = call bindText p s
+p = call bindNumber p h
+return p
+end
+
+proc bscxLists p x
+local s
+p = call bscxHigh p x
+s = addr bscxLow
+p = call bindText p s
+return p
+end
+
+proc bscxSite p x
+local a
+a = load64 x
+p = call bindWord a 8 p
+p = call bgChar p 32
+p = call bscxName p x 0
+return p
+end
+
+proc bscxRange p x
+local b
+p = call bscxSite p x
+p = call bgChar p 32
+b = load64 x 8
+p = call bindWord b 8 p
+p = call bgChar p 32
+return p
+end
+
+proc bscxBegin p x
+local s
+s = addr bscxDef
+p = call bindText p s
+p = call bscxName p x 0
+s = addr bscxType
+p = call bindText p s
+return p
+end
+
+proc bscxClaim p x
+local s
+s = addr bscxThm
+p = call bindText p s
+p = call bscxName p x 1
+s = addr bscxChain
+p = call bindText p s
+p = call bscxRange p x
+p = call bscxLists p x
+return p
+end
+
+proc bscxDefine p x t n h
+local s
+p = call bscxBegin p x
+p = call bgTape p t n
+p = call bgChar p 10
+if h == 0 goto done
+s = addr bscxDef
+p = call bindText p s
+p = call bscxHigh p x
+s = addr bscxSingle
+p = call bindText p s
+p = call bscxSite p x
+p = call bgChar p 10
+done:
+return p
+end
+
+proc bscxLeaf p x t
+local a b n h s v
+a = load64 x
+b = load64 x 8
+n = b - a
+h = load64 x 40
+if h != 0 goto claim
+p = call bscxDefine p x t n h
+claim:
+p = call bscxClaim p x
+s = addr bscxPart
+if h == 0 goto proof
+s = addr bscxPrice
+proof:
+p = call bindText p s
+p = call bscxRange p x
+p = call bldxFinite p t n
+s = addr bscxSlice
+p = call bindText p s
+p = call bgByte p a
+v = a >> 8
+p = call bgByte p v
+v = v >> 8
+p = call bgByte p v
+p = call bgByte p n
+p = call bgChar p 32
+p = call bscxName p x 0
+s = addr bscxCount
+p = call bindText p s
+p = call bindNumber p n
+p = call bgChar p 41
+p = call bgChar p 10
+return p
+end
+
+proc bscxPair p l r kind
+p = call bscxName p l kind
+p = call bgChar p 32
+p = call bscxName p r kind
+return p
+end
+
+proc bscxMerge p x
+local l r h s a m b
+l = load64 x 24
+r = load64 x 32
+p = call bscxBegin p x
+s = addr bscxCat
+p = call bindText p s
+p = call bscxPair p l r 0
+p = call bgChar p 10
+h = load64 l 40
+if h == 0 goto claim
+h = load64 r 40
+if h == 0 goto claim
+s = addr bscxDef
+p = call bindText p s
+p = call bscxHigh p x
+s = addr bscxList
+p = call bindText p s
+p = call bscxHigh p l
+p = call bgChar p 32
+p = call bscxHigh p r
+p = call bgChar p 10
+claim:
+p = call bscxClaim p x
+s = addr bscxConcat
+p = call bindText p s
+a = load64 l
+m = load64 r
+b = load64 r 8
+p = call bindWord a 8 p
+p = call bgChar p 32
+p = call bindWord m 8 p
+p = call bgChar p 32
+p = call bindWord b 8 p
+p = call bgChar p 32
+p = call bscxPair p l r 0
+p = call bgChar p 32
+p = call bscxLists p l
+p = call bgChar p 32
+p = call bscxLists p r
+p = call bgChar p 32
+p = call bscxPair p l r 1
+p = call bgChar p 10
+return p
+end
+
+proc bscxBacking p
+local s
+p = call bindWord 1048576 8 p
+s = addr bscxText
+p = call bindText p s
+return p
+end
+
+proc bscxTitle p x
+local s
+s = addr bscxThm
+p = call bindText p s
+p = call bscxName p x 2
+s = addr bscxProj
+p = call bindText p s
+p = call bscxBacking p
+p = call bgChar p 32
+return p
+end
+
+proc bscxSide p x y s
+local l r
+l = load64 x 24
+r = load64 x 32
+p = call bscxTitle p y
+p = call bscxSite p y
+p = call bindText p s
+p = call bscxBacking p
+p = call bgChar p 32
+p = call bscxRange p l
+p = call bscxLists p l
+p = call bgChar p 32
+p = call bscxName p r 0
+p = call bgChar p 32
+p = call bscxName p l 1
+p = call bgChar p 32
+p = call bscxName p x 2
+p = call bgChar p 10
+return p
+end
+
+proc bscxWalk p x
+local l r s
+l = load64 x 24
+if l == 0 goto done
+r = load64 x 32
+s = addr bscxLeft
+p = call bscxSide p x l s
+s = addr bscxRight
+p = call bscxSide p x r s
+p = call bscxWalk p l
+p = call bscxWalk p r
+done:
+return p
+end
+
+proc bscxSlices p root
+local s
+s = addr bscxSlabs
+p = call brHeaderLine p s
+s = addr bscxProject
+p = call brHeaderLine p s
+p = call bscxTitle p root
+p = call bscxBacking p
+s = addr bscxTop
+p = call bindText p s
+p = call bscxBacking p
+p = call bgChar p 10
+p = call bscxWalk p root
+return p
+end
+
+proc bscxEmitLeaves p t prefix
+local i x d u h n
+i = 1
+leaves:
+x = call bscxNode i
+d = load64 x
+h = load64 x 40
+d = d - 1048576
+u = t + d
+if prefix == 0 goto slab
+if h == 0 goto next
+n = load64 x 8
+d = load64 x
+n = n - d
+p = call bscxDefine p x u n h
+goto next
+slab:
+p = call bscxLeaf p x u
+next:
+i = i + 1
+if i <= 87 goto leaves
+return p
+end
+
+proc bscxPrefix p t
+local s
+s = addr bscxImport
+p = call brHeaderLine p s
+p = call bscxEmitLeaves p t 1
+s = addr bscxFull
+p = call bindText p s
+p = call bgTape p t 1727
+p = call bgChar p 10
+s = addr bscxCalls
+p = call brHeaderLine p s
+return p
+end
+
+proc bscxWrite p root t
+local s i x
+s = addr bscxLinked
+p = call brHeaderLine p s
+p = call bscxEmitLeaves p t 0
+i = 88
+pairs:
+x = call bscxNode i
+p = call bscxMerge p x
+i = i + 1
+if i <= 173 goto pairs
+s = addr bscxHead
+p = call bindText p s
+p = call bscxBacking p
+p = call bgChar p 32
+p = call bindWord 1050303 8 p
+s = addr bscxFinish
+p = call bindText p s
+p = call bscxName p root 1
+p = call bgChar p 10
+return p
+end
+
+proc bindSectors ctx spans mode out
+local ok root t p
+if ctx == 0 goto bad
+if out == 0 goto bad
+if mode < 1 goto bad
+if mode > 3 goto bad
+ok = call bscxLeaves spans
+if ok == 0 goto bad
+t = call bcTape ctx 1048576 1727
+if t == 0 goto bad
+if mode == 3 goto prefix
+root = call bscxTree 1 87 86
+if mode == 2 goto slices
+p = call bscxWrite out root t
+return p
+prefix:
+p = call bscxPrefix out t
+return p
+slices:
+p = call bscxSlices out root
+return p
+bad:
+return 0
+end

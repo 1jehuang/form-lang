@@ -1,0 +1,58 @@
+import StreamWalk
+import FramePath
+
+def STReach (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (a : XState W M) (z : XEnv W M XTest)
+    (last : XStep) (t : XState W M) (h : XVisits W) : Prop :=
+  forall (Z : Prop), (forall (d : XState W M) (ticks : XVisits W),
+    STWalk W M port byte inc win image env h a d ticks -> XVisible last -> XLive W M z last t d ->
+    STOpen W M t d -> KMFixed W M byte win image t -> Z) -> Z
+
+def STFollow (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) : XSPath W M :=
+  fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) =>
+    forall (a : XState W M), XVisible l -> XLive W M v l s a -> STOpen W M s a ->
+      KMFixed W M byte win image s -> STReach W M port byte inc win image env a z last t h
+
+def STRest : Prop := forall (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest), XSeed W M (STFollow W M port byte inc win image env)
+
+def STRoll : Prop := forall (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest),
+  FCertified rows -> RChecked W M r -> STBook W M addr rows byte inc win image env -> STValid W M raw ->
+  FAdvance W M addr rows raw port r byte inc win image env (STFollow W M port byte inc win image env)
+
+def STAdvance : Prop := forall (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest),
+  FCertified rows -> RChecked W M r -> STBook W M addr rows byte inc win image env -> STValid W M raw ->
+  forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    FSource W M addr rows raw port r byte inc win image env v l s z last t h -> STFollow W M port byte inc win image env v l s z last t h
+
+theorem stRest (empty : STEmpty) : STRest :=
+  fun (W M : Type1) (port : KPort W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (v : XEnv W M XTest) (l : XStep) (s a : XState W M)
+      (vis : XVisible l) (live : XLive W M v l s a) (enter : STOpen W M s a)
+      (held : KMFixed W M byte win image s) (P : Prop)
+      (give : forall (d : XState W M) (g : XVisits W),
+        STWalk W M port byte inc win image env (xDone W) a d g -> XVisible l -> XLive W M v l s d ->
+        STOpen W M s d -> KMFixed W M byte win image s -> P) =>
+    give a (xDone W) (empty W M port byte inc win image env a) vis live enter held
+
+theorem stAdvance (rest : STRest) (roll : STRoll) : STAdvance :=
+  fun (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M)
+      (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+      (rowsOK : FCertified rows) (rawOK : RChecked W M r)
+      (book : STBook W M addr rows byte inc win image env) (devices : STValid W M raw)
+      (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+      (path : FSource W M addr rows raw port r byte inc win image env v l s z last t h) =>
+    path (STFollow W M port byte inc win image env) (rest W M port byte inc win image env)
+      (roll W M addr rows raw port r byte inc win image env rowsOK rawOK book devices)

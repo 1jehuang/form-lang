@@ -1,0 +1,350 @@
+import BindBackingFlow
+system implements LinkProfile
+
+space bbkxCount 8
+string bbkxSlices "import Slices"
+string bbkxManifest "import NativeManifest"
+string bbkxBoot "import InstallBoot"
+string bbkxPosition "import Positioned"
+string bbkxRaw " rawText "
+string bbkxSlab "slab"
+string bbkxFirst "tape1"
+string bbkxOther "tape2"
+string bbkxJoin "(xJoin "
+string bbkxJoined "joined"
+string bbkxOne "one"
+string bbkxTheorem "theorem joined"
+string bbkxProj " : RXProj "
+string bbkxBridge " := rxBridge "
+string bbkxNone " rxNone rxNone "
+string bbkxUnitA " unit1 rxNone "
+string bbkxUnitB " unit2 rxNone "
+string bbkxRule " raw"
+string bbkxPiece " one"
+string bbkxDef "def strip"
+string bbkxSite " : NLayout := nSite "
+string bbkxPair " : NLayout := nPair "
+string bbkxNative "theorem native"
+string bbkxSites " : RXSites "
+string bbkxStrip "strip"
+string bbkxRxSite " := rxSite "
+string bbkxRxPair " := rxPair "
+string bbkxChild " native"
+string bbkxRoot "theorem nativeBacking : RXSites "
+string bbkxLinked "nLinkedSlots := native"
+string bbkxSetup "theorem setupBacking : RXProj "
+string bbkxPrefix "pcSetup (rxPrefix elfBootCall) := "
+
+proc bbkxPC spans i
+local a
+ a = i * 8
+ a = spans + a
+ a = load64 a
+return a
+end
+
+proc bbkxFind spans pc
+local i a
+i = 1
+scan:
+a = call bbkxPC spans i
+if a == pc goto found
+i = i + 1
+if i <= 88 goto scan
+return 0
+found:
+return i
+end
+
+proc bbkxBase p spans
+local a s
+a = load64 spans 8
+p = call bindWord a 8 p
+s = addr bbkxRaw
+p = call bindText p s
+return p
+end
+
+proc bbkxAt p spans i
+local a
+p = call bbkxBase p spans
+a = call bbkxPC spans i
+p = call bindWord a 8 p
+p = call bgChar p 32
+return p
+end
+
+proc bbkxBody p spans i
+local a s
+a = call bbkxPC spans i
+s = addr bbkxFirst
+if a == 1049094 goto tape
+s = addr bbkxOther
+if a == 1049784 goto tape
+s = addr bbkxSlab
+p = call bindText p s
+p = call bindNumber p i
+return p
+tape:
+p = call bindText p s
+return p
+end
+
+# Right-associated tape over inclusive slab indices.
+proc bbkxTree p spans i hi
+local s n
+n = hi - i
+s = addr bbkxJoin
+more:
+if i == hi goto last
+p = call bindText p s
+p = call bbkxBody p spans i
+p = call bgChar p 32
+i = i + 1
+goto more
+last:
+p = call bbkxBody p spans hi
+close:
+if n == 0 goto done
+p = call bgChar p 41
+n = n - 1
+goto close
+done:
+return p
+end
+
+proc bbkxReceipt p i hi
+local s a
+s = addr bbkxOne
+if i == hi goto emit
+s = addr bbkxJoined
+a = addr bbkxCount
+i = load64 a
+emit:
+p = call bindText p s
+p = call bindNumber p i
+return p
+end
+
+proc bbkxHop p spans i j hi
+local a s
+p = call bbkxAt p spans i
+p = call bbkxBody p spans i
+p = call bgChar p 32
+a = call bbkxPC spans j
+p = call bindWord a 8 p
+a = call bbkxPC spans i
+s = addr bbkxUnitA
+if a == 1049094 goto emit
+s = addr bbkxUnitB
+if a == 1049784 goto emit
+s = addr bbkxNone
+emit:
+p = call bindText p s
+p = call bbkxTree p spans j hi
+s = addr bbkxRule
+p = call bindText p s
+p = call bindNumber p i
+s = addr bbkxPiece
+p = call bindText p s
+p = call bindNumber p i
+p = call bgChar p 32
+p = call bbkxReceipt p j hi
+p = call bgChar p 10
+return p
+end
+
+# Cap both depth and cumulative bridge output across overlapping sites.
+proc bbkxSpan p spans lo hi
+local i j s a n
+if lo == 0 goto bad
+if hi < lo goto bad
+if hi > 87 goto bad
+i = hi - lo
+if i > 15 goto bad
+a = addr bbkxCount
+j = hi
+loop:
+if j == lo goto done
+i = j - 1
+n = load64 a
+if n >= 128 goto bad
+n = n + 1
+s = addr bbkxTheorem
+p = call bindText p s
+p = call bindNumber p n
+s = addr bbkxProj
+p = call bindText p s
+p = call bbkxAt p spans i
+p = call bbkxTree p spans i hi
+s = addr bbkxBridge
+p = call bindText p s
+p = call bbkxHop p spans i j hi
+store64 a n
+j = i
+goto loop
+done:
+return p
+bad:
+return 0
+end
+
+proc bbkxNode p spans row k
+local l r a b args n s lo hi
+lo = 0
+hi = 0
+l = load64 row 16
+r = load64 row 24
+a = load64 row
+b = load64 row 8
+args = load64 row 32
+n = load64 row 40
+if args == 0 goto bad
+if n == 0 goto bad
+if n > 2048 goto bad
+s = addr bbkxDef
+p = call bindText p s
+p = call bindNumber p k
+if l == 0 goto leaf
+if l >= k goto bad
+if r == 0 goto bad
+if r >= k goto bad
+if a != 0 goto bad
+if b != 0 goto bad
+s = addr bbkxPair
+goto layout
+leaf:
+if r != 0 goto bad
+if b <= a goto bad
+lo = call bbkxFind spans a
+hi = call bbkxFind spans b
+if hi == 0 goto bad
+hi = hi - 1
+s = addr bbkxSite
+layout:
+p = call bindText p s
+p = call bgText p args n
+p = call bgChar p 10
+if l != 0 goto theorem
+p = call bbkxSpan p spans lo hi
+if p == 0 goto bad
+theorem:
+s = addr bbkxNative
+p = call bindText p s
+p = call bindNumber p k
+s = addr bbkxSites
+p = call bindText p s
+p = call bbkxBase p spans
+s = addr bbkxStrip
+p = call bindText p s
+p = call bindNumber p k
+s = addr bbkxRxPair
+if l != 0 goto cover
+s = addr bbkxRxSite
+cover:
+p = call bindText p s
+p = call bbkxBase p spans
+p = call bgText p args n
+if l == 0 goto site
+s = addr bbkxChild
+p = call bindText p s
+p = call bindNumber p l
+p = call bindText p s
+p = call bindNumber p r
+goto done
+site:
+p = call bgChar p 32
+p = call bbkxReceipt p lo hi
+done:
+p = call bgChar p 10
+return p
+bad:
+return 0
+end
+
+proc bbkxCheck spans
+local i a b n c
+a = load64 spans 8
+if a != 1048576 goto bad
+i = 2
+c = 0
+loop:
+b = call bbkxPC spans i
+if b <= a goto bad
+n = b - a
+if n > 80 goto bad
+if a == 1049094 goto priced
+if a != 1049784 goto next
+priced:
+if n != 5 goto bad
+c = c + 1
+next:
+a = b
+i = i + 1
+if i <= 88 goto loop
+if a != 1050303 goto bad
+if c != 2 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bindBacking slots spans out
+local p s k row lo hi a leaves
+if slots == 0 goto bad
+if spans == 0 goto bad
+if out == 0 goto bad
+a = call bbkxCheck spans
+if a == 0 goto bad
+a = addr bbkxCount
+store64 a 0
+s = addr bbkxSlices
+p = call brHeaderLine out s
+s = addr bbkxManifest
+p = call brHeaderLine p s
+s = addr bbkxBoot
+p = call brHeaderLine p s
+s = addr bbkxPosition
+p = call brHeaderLine p s
+k = 1
+leaves = 0
+loop:
+row = k * 48
+row = slots + row
+p = call bbkxNode p spans row k
+if p == 0 goto bad
+a = load64 row 16
+if a != 0 goto next
+leaves = leaves + 1
+next:
+if k == 159 goto root
+k = k + 1
+goto loop
+root:
+if leaves != 80 goto bad
+s = addr bbkxRoot
+p = call bindText p s
+p = call bbkxBase p spans
+s = addr bbkxLinked
+p = call bindText p s
+p = call bindNumber p k
+p = call bgChar p 10
+a = load64 spans 8
+a = a + 12
+lo = call bbkxFind spans a
+hi = call bbkxFind spans 1049099
+if hi == 0 goto bad
+hi = hi - 1
+p = call bbkxSpan p spans lo hi
+if p == 0 goto bad
+s = addr bbkxSetup
+p = call bindText p s
+p = call bbkxBase p spans
+s = addr bbkxPrefix
+p = call bindText p s
+p = call bbkxReceipt p lo hi
+p = call bgChar p 10
+return p
+bad:
+return 0
+end

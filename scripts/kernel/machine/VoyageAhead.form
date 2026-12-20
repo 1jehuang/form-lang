@@ -1,0 +1,60 @@
+import VoyageReady
+import VoyageLog
+import ExtendAppend
+
+# A single chosen hardware prefix and all its admissible continuations.
+# The suffix must start at out, even when the logical state is a
+# projection. Neither the prefix nor its hidden registers can be reset.
+def VOAhead (W M : Type1) (port : KPort W M)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (early : XFetch W M)
+    (s mid : XState W M) (first : XVisits W)
+    (run : LDrive W M) (e z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (out : XState W M) (ticks : XVisits W) : Prop :=
+  forall (w : XEnv W M XTest) (end : XStep) (u : XState W M) (more : XVisits W),
+    LPath W M run z last t w end u more ->
+    forall (P : Prop), (forall (final : XState W M) (tail : XVisits W),
+      LPath W M run e xId mid w end u (kAppend W h more) ->
+      STWalk W M port byte inc win image env more out final tail ->
+      VORecord W M port byte inc win image env early s mid first w end u (kAppend W h more)
+        final (kAppend W ticks tail) -> P) -> P
+
+def VOProceed : Prop := forall (W M : Type1) (port : KPort W M)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (early : XFetch W M)
+    (s mid : XState W M) (first : XVisits W)
+    (run : LDrive W M) (e z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+  KPhysical W M (kMachine W M port) early s mid first ->
+  PAExecute W M port byte inc win image env run -> LPath W M run e xId mid z last t h ->
+  forall (out : XState W M) (ticks : XVisits W),
+    VORecord W M port byte inc win image env early s mid first z last t h out ticks ->
+    VOAhead W M port byte inc win image env early s mid first run e z last t h out ticks
+
+theorem voProceed (extend : VOExtend) : VOProceed :=
+  fun (W M : Type1) (port : KPort W M)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop) (image : M)
+    (env : M -> W -> XTape -> XEnv W M XTest) (early : XFetch W M)
+    (s mid : XState W M) (first : XVisits W)
+    (run : LDrive W M) (e z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W)
+    (setup : KPhysical W M (kMachine W M port) early s mid first)
+    (go : PAExecute W M port byte inc win image env run) (path : LPath W M run e xId mid z last t h)
+    (out : XState W M) (ticks : XVisits W) (here : VORecord W M port byte inc win image env early s mid first z last t h out ticks) =>
+    let cpu := kMachine W M port; let late := xFetch W M byte inc env;
+    here (VOAhead W M port byte inc win image env early s mid first run e z last t h out ticks)
+      (fun (old : STWalk W M port byte inc win image env h mid out ticks)
+          (actual : KPhysical W M cpu late mid out h)
+          (same : forall (fetch : XFetch W M), DIncludes W M early fetch -> DIncludes W M late fetch ->
+            KPhysical W M cpu fetch s out (kAppend W first h))
+          (vis : XVisible last) (live : XLive W M z last t out) (open : STOpen W M t out)
+          (held : KMFixed W M byte win image t) (safe : KMFixed W M byte win image out)
+          (w : XEnv W M XTest) (end : XStep) (u : XState W M) (more : XVisits W)
+          (next : LPath W M run z last t w end u more) (P : Prop)
+          (use : forall (final : XState W M) (tail : XVisits W),
+            LPath W M run e xId mid w end u (kAppend W h more) ->
+            STWalk W M port byte inc win image env more out final tail ->
+            VORecord W M port byte inc win image env early s mid first w end u (kAppend W h more)
+              final (kAppend W ticks tail) -> P) =>
+        extend W M port byte inc win image env early s mid first setup z last t h out ticks here w end u more
+          (go z last t w end u more next out vis live open held) P
+          (fun (final : XState W M) (tail : XVisits W) =>
+            use final tail (eAppend W M run e xId mid z last t h w end u more path next)))

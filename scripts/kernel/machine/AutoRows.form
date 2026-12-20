@@ -1,0 +1,49 @@
+import DriveIndex
+import RawIndex
+import GateCatalog
+import TraceTape
+
+# Physical devices choose parameters at the *current* address, before
+# executing anything. Bytes, projections, decoder, effect and write
+# test are one row, not independently chosen entries in two indexes.
+def NDecode (W M : Type1) : Type2 := XEnv W M XTest -> KDecode W M
+def NEffect (W M : Type1) : Type2 := XEnv W M XTest -> KOp W M
+def NGuard (W M : Type1) : Type2 := XEnv W M XTest -> RMask W M
+def NPage (W M : Type1) : Type2 := XTape -> XTape -> XStep -> XStep ->
+  NDecode W M -> NEffect W M -> NGuard W M -> Prop
+def NDeck (W M : Type1) : Type2 := M -> W -> NPage W M
+
+def NAction (W M : Type1) (p : KOp W M) (g : RMask W M) : Prop :=
+  forall (ok : FPermit W) (keep : M -> Prop) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    g ok keep m bp sp pc ax di si dx cx r8 r9 cf zf ->
+    DShape W M (kRun W M p (xState W M m bp sp pc ax di si dx cx r8 r9 cf zf))
+
+def NRule (W M : Type1) (b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M) : Prop :=
+  forall (e : XEnv W M XTest) (Z : Prop),
+    (KReady W M (d e) e b i o (p e) -> RPlan W M e (p e) (g e) ->
+      NAction W M (p e) (g e) -> Z) -> Z
+
+def NRow (W M : Type1) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M) : Prop :=
+  forall (Z : Prop), (DView i -> DView o -> XFiniteTape b -> NRule W M b i o d p g -> Z) -> Z
+
+def NChecked (W M : Type1) (page : NPage W M) : Prop :=
+  forall (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M), page a b i o d p g -> NRow W M a b i o d p g
+
+def nOne (W M : Type1) (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M) : NPage W M :=
+  fun (u v : XTape) (j k : XStep) (f : NDecode W M) (h : NEffect W M) (r : NGuard W M) =>
+    forall (P : NPage W M), P a b i o d p g -> P u v j k f h r
+
+def nMerge (W M : Type1) (left right : NPage W M) : NPage W M :=
+  fun (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M) =>
+    forall (Z : Prop), (left a b i o d p g -> Z) -> (right a b i o d p g -> Z) -> Z
+
+# Induction on a finite tree, even when parameters (e.g. a hardware
+# interrupt vector or the next user snapshot) differ at every visit.
+def NTable (W M : Type1) (page : NPage W M) : Prop :=
+  forall (P : NPage W M -> Prop),
+    (forall (a b : XTape) (i o : XStep) (d : NDecode W M) (p : NEffect W M) (g : NGuard W M),
+      NRow W M a b i o d p g -> P (nOne W M a b i o d p g)) ->
+    (forall (u v : NPage W M), P u -> P v -> P (nMerge W M u v)) -> P page
+
+def NAll (W M : Type1) (deck : NDeck W M) : Prop :=
+  forall (m : M) (pc : W), NTable W M (deck m pc)

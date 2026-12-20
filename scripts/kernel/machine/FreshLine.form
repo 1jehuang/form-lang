@@ -1,0 +1,43 @@
+import FreshAtom
+
+# A bit marks whether the packet retires. The last PC in the type is
+# its nominal fall-through, even for a transfer or a stopped prefix.
+def FRTrack (W M : Type1) : Type2 := XBit -> IXTrack W M
+
+def FRRetire (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W)
+    (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop) (r : FRTrack W M) : Prop :=
+  forall (mode : IXKind) (b : XTape) (p : XStep) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit)
+      (a : M) (i j l u v w x y z g : W) (c d : XBit),
+    let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+    let t := xState W M a i j l u v w x y z g c d;
+    let n := xEnd W inc pc b;
+    mode b p -> IXWidth b -> keep m -> XLoaded W M byte inc m pc b ->
+    IXSame W M (xRun W M n e p s) t -> FRChange W M e ok m a -> keep a ->
+    r xTrue mode pc b n s t (xVisit W pc b n (xDone W))
+
+def FRStop (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W)
+    (e : XEnv W M XTest) (keep : M -> Prop) (r : FRTrack W M) : Prop :=
+  forall (mode : IXKind) (b : XTape) (p : XStep) (m : M) (bp sp pc ax di si dx cx r8 r9 : W) (cf zf : XBit),
+    let s := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+    let t := fFault W M e m bp sp;
+    let n := xEnd W inc pc b;
+    mode b p -> IXWidth b -> keep m -> XLoaded W M byte inc m pc b ->
+    IXSame W M (xRun W M n e p s) t ->
+    r xFalse mode pc b n s t (xVisit W pc b n (xDone W))
+
+def FRAppend (W M : Type1) (r : FRTrack W M) : Prop :=
+  forall (retired : XBit) (mode : IXKind) (pc mid n : W) (b c : XTape) (s u t : XState W M) (h g : XVisits W),
+    r xTrue IXOp pc b mid s u h -> r retired mode mid c n u t g ->
+    r retired mode pc (xJoin b c) n s t (kAppend W h g)
+
+# If the first half faults, the rest is not retired or even fetched.
+# Do not extend the visits with an invented execution of the suffix.
+def FRCut (W M : Type1) (inc : W -> W) (r : FRTrack W M) : Prop :=
+  forall (mode : IXKind) (pc mid : W) (b c : XTape) (s t : XState W M) (h : XVisits W),
+    r xFalse IXOp pc b mid s t h -> r xFalse mode pc (xJoin b c) (xEnd W inc mid c) s t h
+
+def FRLine (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W)
+    (e : XEnv W M XTest) (ok : FPermit W) (keep : M -> Prop) : FRTrack W M :=
+  fun (retired : XBit) (mode : IXKind) (pc : W) (b : XTape) (n : W) (s t : XState W M) (h : XVisits W) =>
+    forall (r : FRTrack W M), FRRetire W M byte inc e ok keep r -> FRStop W M byte inc e keep r ->
+      FRAppend W M r -> FRCut W M inc r -> r retired mode pc b n s t h

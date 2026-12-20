@@ -27,7 +27,7 @@ space bjActive 8
 # Per child: pid, 32 bytes log name, 4096 bytes source name,
 # 131072 bytes checker requirements. Neither path nor marker list can
 # alias a subsequent submission, even when reusing a source buffer.
-space bjSlots 540832
+space bjSlots 1081664
 
 proc bjOpen tool
 local p v
@@ -100,20 +100,6 @@ x = call bindIO 60 127 0 0
 goto bad
 end
 
-proc bjWait pid
-local status result
-status = addr bjExit
-loop:
-result = call bindIO 61 pid status 0
-if result == BJInterrupted goto loop
-if result != pid goto bad
-result = load32 status
-if result != 0 goto bad
-return 1
-bad:
-return 0
-end
-
 proc bjReject source why failed
 local base p c n ok
 base = addr bjMessage
@@ -147,13 +133,11 @@ ok = call bindWrite 2 base n
 return 0
 end
 
-proc bjReceipt job
-local pid path src needs ok data size reason bad
-pid = load64 job
+proc bjReceipt job ok
+local path src needs data size reason bad
 path = job + 8
 src = job + 40
 needs = job + 4136
-ok = call bjWait pid
 data = addr bjBuffer
 size = call bindRead path data 1048577
 if size == 0 goto fail
@@ -187,22 +171,64 @@ ok = call bindWrite 2 data size
 return 0
 end
 
-# Reap all outstanding jobs, including after the first child failure.
+# At most eight children. Wait for the next completed process, not
+# the oldest or a batch barrier. Match its PID before consulting that
+# exact submission's private log. Always drain after any refusal.
+proc bjLocate pid
+local p n x
+p = addr bjSlots
+n = 8
+again:
+x = load64 p
+if x == pid goto found
+p = p + 135208
+n = n - 1
+if n != 0 goto again
+return 0
+found:
+return p
+end
+
+proc bjReap
+local status pid job active count ok
+active = addr bjActive
+count = load64 active
+if count == 0 goto bad
+status = addr bjExit
+again:
+pid = call bindIO 61 0xffffffffffffffff status 0
+if pid == BJInterrupted goto again
+if pid > 0x7fffffff goto bad
+if pid == 0 goto bad
+job = call bjLocate pid
+if job == 0 goto bad
+store64 job 0
+count = count - 1
+store64 active count
+ok = load32 status
+if ok == 0 goto success
+ok = call bjReceipt job 0
+return 0
+success:
+ok = call bjReceipt job 1
+return ok
+bad:
+return 0
+end
+
 proc bindDrain
-local head left item ok result
+local head left ok result next
 head = addr bjActive
-left = load64 head
-item = addr bjSlots
 result = 1
 loop:
+left = load64 head
 if left == 0 goto done
-ok = call bjReceipt item
+ok = call bjReap
 result = result & ok
-item = item + 135208
-left = left - 1
-goto loop
+next = load64 head
+if next < left goto loop
+return 0
 done:
-store64 head 0
 return result
 end
 
@@ -210,14 +236,13 @@ proc bindSubmit source out required
 local active n job log field p number next ok pid
 active = addr bjActive
 n = load64 active
-if n < 4 goto slot
-ok = call bindDrain
+if n < 8 goto slot
+ok = call bjReap
 if ok == 0 goto bad
-n = 0
+n = load64 active
 slot:
-job = addr bjSlots
-p = n * 135208
-job = job + p
+job = call bjLocate 0
+if job == 0 goto bad
 p = job + 40
 ok = call bjCopy p source 4096
 if ok == 0 goto bad

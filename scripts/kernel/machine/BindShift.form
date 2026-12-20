@@ -1,0 +1,306 @@
+import BindShiftFlow
+system implements LinkProfile
+
+string bshxDef "def dest"
+string bshxMark " : GScript := gMark "
+string bshxThm "theorem Shift"
+string bshxPlan " : RAPlan row"
+string bshxDest " dest"
+string bshxGlobal " := raGlobal "
+string bshxControl " := raControl "
+string bshxBound " Bound"
+string bshxTarget " (raTarget "
+string bshxAdvance " (raAdvance"
+string bshxCount " raCount"
+string bshxAbs " (raAbsolute "
+string bshxData "(raData"
+string bshxJump "raJump"
+string bshxTest "(raTest cc"
+string bshxCall "(raCall"
+string bshxZero "raCall0"
+string bshxPush "raPush"
+string bshxDrop " xDrop xDrop"
+string bshxId " xId xId"
+string bshxTop " fTop"
+string bshxNone " fNone"
+string bshxSlot " (fSlot"
+
+proc bshxDigits out v n
+again:
+out = call bgByte out v
+v = v >> 8
+n = n - 1
+if n != 0 goto again
+return out
+end
+
+proc bshxOp out r k
+local p a s
+if k == 0 goto push
+if k == 7 goto jump
+if k == 6 goto data
+a = r + 48
+s = load64 r 8
+if k == 8 goto test
+if s == 0 goto zero
+p = addr bshxCall
+out = call bindText out p
+out = call bindNumber out s
+out = call bgVals out a s
+goto close
+test:
+p = addr bshxTest
+out = call bindText out p
+p = addr bgCodes
+s = s - 1
+s = s * 2
+p = p + s
+out = call bgText out p 2
+out = call bgVals out a 2
+goto close
+data:
+p = addr bshxData
+out = call bindText out p
+s = load64 r 16
+out = call bgHome out s
+close:
+out = call bgChar out 41
+return out
+push:
+p = addr bshxPush
+goto emit
+jump:
+p = addr bshxJump
+goto emit
+zero:
+p = addr bshxZero
+emit:
+out = call bindText out p
+return out
+end
+
+proc bshxMask out r k
+local p s
+if k == 6 goto slot
+p = addr bshxTop
+if k == 0 goto emit
+if k == 9 goto emit
+p = addr bshxNone
+emit:
+out = call bindText out p
+return out
+slot:
+p = addr bshxSlot
+out = call bindText out p
+s = load64 r 16
+out = call bgHome out s
+out = call bgChar out 41
+return out
+end
+
+proc bshxView out r k pc t n
+local p s
+out = call bindWord pc 8 out
+out = call bgChar out 32
+out = call bgTape out t n
+if k == 9 goto args
+p = addr bshxId
+if k == 0 goto emit
+p = addr bshxDrop
+emit:
+out = call bindText out p
+return out
+args:
+p = addr bgCall
+out = call bindText out p
+s = load64 r 8
+out = call bindNumber out s
+return out
+end
+
+proc bshxPlanHead out serial k
+local p
+out = call bgChar out 10
+p = addr bshxThm
+out = call bindText out p
+out = call bindNumber out serial
+p = addr bshxPlan
+out = call bindText out p
+out = call bindNumber out serial
+p = addr bshxDest
+out = call bindText out p
+out = call bindNumber out serial
+p = addr bshxControl
+if k != 6 goto emit
+p = addr bshxGlobal
+emit:
+out = call bindText out p
+return out
+end
+
+proc bshxTail out pc t n d serial
+local p base
+p = addr bshxBound
+out = call bindText out p
+out = call bindNumber out serial
+p = addr bshxTarget
+out = call bindText out p
+out = call bindWord pc 8 out
+out = call bgChar out 32
+out = call bgTape out t n
+base = pc + n
+out = call bshxDigits out base 3
+out = call bshxDigits out d 4
+p = addr bshxAdvance
+out = call bindText out p
+out = call bshxDigits out pc 3
+out = call bgByte out n
+out = call bgChar out 32
+out = call bgTape out t n
+p = addr bshxCount
+out = call bindText out p
+out = call bindNumber out n
+out = call bgChar out 41
+out = call bgChar out 41
+out = call bgChar out 10
+return out
+end
+
+# Entry handoffs use a private site descriptor, kind zero.
+space bshxEntry 176
+proc bshxRaw ctx index
+local p pc j n dst r d
+pc = load64 ctx 16
+if pc >= 16777216 goto bad
+p = addr beParts
+j = 1
+again:
+if j == index goto found
+if j >= 49 goto bad
+n = call beNumber p
+pc = pc + n
+p = call beSkip p
+j = j + 1
+goto again
+found:
+if index == 9 goto start
+p = addr beTrap
+dst = call beTarget ctx p 15
+goto ready
+start:
+p = addr beStart
+dst = call beTarget ctx p 16
+ready:
+if dst == 0 goto bad
+d = dst -% pc
+d = d -% 5
+r = addr bshxEntry
+store64 r 0
+store64 r d 24
+store64 r pc 144
+store64 r 5 152
+return r
+bad:
+return 0
+end
+
+proc bshxWrite out r k t dst serial
+local p pc n d a m s
+pc = load64 r 144
+n = load64 r 152
+d = load64 r 24
+p = addr bshxDef
+out = call bindText out p
+out = call bindNumber out serial
+p = addr bshxMark
+out = call bindText out p
+out = call bshxView out r k pc t n
+p = addr bshxAbs
+out = call bindText out p
+out = call bshxOp out r k
+out = call bgChar out 32
+out = call bindWord dst 8 out
+out = call bgChar out 41
+out = call bshxMask out r k
+out = call bshxPlanHead out serial k
+if k == 6 goto data
+out = call bshxView out r k pc t n
+out = call bshxMask out r k
+out = call bgChar out 32
+out = call bshxOp out r k
+out = call bgSigned out d 0
+goto finish
+data:
+out = call bindWord pc 8 out
+out = call bshxDigits out d 4
+out = call bgChar out 32
+a = t + 7
+m = n - 7
+out = call bgTape out a m
+s = load64 r 16
+out = call bgHome out s
+n = 7
+finish:
+out = call bgChar out 32
+out = call bindWord dst 8 out
+out = call bshxTail out pc t n d serial
+return out
+end
+
+proc bindShift ctx rec index serial out
+local k pc n size base d dst t s
+if index == 0 goto bad
+if index > 111 goto ordinary
+if rec != 0 goto bad
+if index == 9 goto raw
+if index != 49 goto skip
+raw:
+rec = call bshxRaw ctx index
+if rec == 0 goto bad
+k = 0
+goto site
+ordinary:
+if rec == 0 goto bad
+k = load64 rec
+if k < 6 goto skip
+if k > 9 goto skip
+s = load64 rec 8
+if k == 7 goto site
+if k == 6 goto address
+if s > 6 goto bad
+if k == 9 goto site
+if s == 0 goto bad
+goto site
+address:
+s = load64 rec 16
+if s == 0 goto bad
+if s > 120 goto bad
+site:
+pc = load64 rec 144
+if pc >= 16777216 goto bad
+n = load64 rec 152
+if n < 2 goto bad
+if k == 7 goto extent
+if n < 5 goto bad
+extent:
+if n > 80 goto bad
+size = n
+if k != 6 goto resolve
+if n <= 7 goto bad
+size = 7
+resolve:
+base = pc + size
+if base >= 16777216 goto bad
+d = load64 rec 24
+s = call bgFits d
+if s == 0 goto bad
+dst = base + d
+if dst > 4294967295 goto bad
+t = call bcTape ctx pc n
+if t == 0 goto bad
+out = call bshxWrite out rec k t dst serial
+skip:
+return out
+bad:
+return 0
+end

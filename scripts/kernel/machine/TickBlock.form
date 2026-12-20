@@ -1,0 +1,58 @@
+import TickConnection
+
+# Preserve the whole prefix invariant in the motive of XBody. An
+# arbitrarily nested sequence may precede another body or a jump.
+def IXBody (b : XTape) (p : XStep) : Prop := forall (P : Prop),
+  (XFiniteTape b -> IXShift p -> IXShow IXOp b p -> P) -> P
+
+def IXPacket (b : XTape) (p : XStep) : Prop := forall (P : Prop),
+  (IXShow IXOp b p -> P) -> (IXShow XExit b p -> P) -> P
+
+def IXBlock : Prop := forall (b : XTape) (p : XStep), XBlock b p -> IXPacket b p
+
+theorem ixLonger (b c : XTape) (l : XFiniteTape b) (r : XFiniteTape c) : XFiniteTape (xJoin b c) :=
+  l (fun (s : XTape) => XFiniteTape (xJoin s c)) r
+    (fun (a : XByte) (s : XTape) (f : XFiniteTape (xJoin s c)) => ixCons a (xJoin s c) f)
+
+theorem ixSingle (first : IXFirst) (b : XTape) (p : XStep) (ins : IXOp b p) (info : IXNormal b p) : IXBody b p :=
+  info (IXBody b p) (fun (width : IXWidth b) (shift : IXShift p) (P : Prop)
+      (k : XFiniteTape b -> IXShift p -> IXShow IXOp b p -> P) =>
+    k (ixFinite b width) shift (first IXOp b p ins width))
+
+theorem ixNext (glue : IXJoin) (move : IXMove) (b c : XTape) (p q : XStep)
+    (l : IXBody b p) (r : IXBody c q) : IXBody (xJoin b c) (xThen p q) :=
+  let goalType := IXBody (xJoin b c) (xThen p q);
+  l goalType (fun (f : XFiniteTape b) (shift : IXShift p) (left : IXShow IXOp b p) =>
+    r goalType (fun (g : XFiniteTape c) (step : IXShift q) (right : IXShow IXOp c q)
+        (P : Prop) (k : XFiniteTape (xJoin b c) -> IXShift (xThen p q) -> IXShow IXOp (xJoin b c) (xThen p q) -> P) =>
+      k (ixLonger b c f g) (move p q shift step) (glue IXOp b c p q f shift left right)))
+
+theorem ixBody (first : IXFirst) (glue : IXJoin) (move : IXMove)
+    (read : IXRead) (mov : IXMov) (save : IXSave) (memory : IXMemory) (ins : IXIns)
+    (t : XTape) (u : XStep) (h : XBody t u) : IXBody t u :=
+  h IXBody
+    (fun (b : XTape) (p : XStep) (i : XRead b p) =>
+      ixSingle first b p (IXOp_read b p i) (read b p i))
+    (fun (b : XTape) (p : XStep) (i : XMov b p) =>
+      ixSingle first b p (IXOp_mov b p i) (mov b p i))
+    (fun (b : XTape) (p : XStep) (i : XSave b p) =>
+      ixSingle first b p (IXOp_save b p i) (save b p i))
+    (fun (b : XTape) (p : XStep) (i : XMemory b p) =>
+      ixSingle first b p (IXOp_memory b p i) (memory b p i))
+    (fun (b : XTape) (p : XStep) (i : XIns b p) =>
+      ixSingle first b p (IXOp_ins b p i) (ins b p i))
+    (ixNext glue move)
+
+theorem ixBlock (body : forall (b : XTape) (p : XStep), XBody b p -> IXBody b p)
+    (exit : IXExit) (first : IXFirst) (glue : IXJoin) : IXBlock :=
+  fun (t : XTape) (u : XStep) (x : XBlock t u) => x IXPacket
+    (fun (b : XTape) (p : XStep) (h : XBody b p) (P : Prop)
+        (plain : IXShow IXOp b p -> P) (end : IXShow XExit b p -> P) =>
+      body b p h P (fun (f : XFiniteTape b) (shift : IXShift p) (l : IXShow IXOp b p) => plain l))
+    (fun (b : XTape) (p : XStep) (h : XExit b p) (P : Prop)
+        (plain : IXShow IXOp b p -> P) (end : IXShow XExit b p -> P) =>
+      end (first XExit b p h (exit b p h)))
+    (fun (b c : XTape) (p q : XStep) (h : XBody b p) (j : XExit c q) (P : Prop)
+        (plain : IXShow IXOp (xJoin b c) (xThen p q) -> P) (end : IXShow XExit (xJoin b c) (xThen p q) -> P) =>
+      body b p h P (fun (f : XFiniteTape b) (shift : IXShift p) (l : IXShow IXOp b p) =>
+        end (glue XExit b c p q f shift l (first XExit c q j (exit c q j)))))
