@@ -1,0 +1,250 @@
+import DiagramLex
+
+# Traverse the proposals once, keeping a feasible winner paired with its cost.
+# In a right fold the current proposal is earlier than the suffix winner, so
+# the non-strict comparison below implements the first-wins tie break.
+def dlxEntry : Type -> Type := fun (A : Type) => Prod A (List Nat)
+def dlxTag : forall (A : Type), (A -> List Nat) -> A -> dlxEntry A :=
+  fun (A : Type) (score : A -> List Nat) (a : A) => pair A (List Nat) a (score a)
+
+def dlxMerge : forall (A : Type), dlxEntry A -> Option (dlxEntry A) -> Option (dlxEntry A) :=
+  fun (A : Type) (x : dlxEntry A) =>
+    let E := dlxEntry A;
+    optionRec E (fun (o : Option E) => Option E) (some E x)
+      (fun (a : E) => pick (Option E) (dLex (snd A (List Nat) x) (snd A (List Nat) a)) (some E x) (some E a))
+
+# Test feasibility before tagging. The score function is never applied to
+# the incumbent again, and the infeasible branch needs no candidate score.
+def dlxFold : forall (A : Type), (A -> Bit) -> (A -> List Nat) -> List A -> Option (dlxEntry A) :=
+  fun (A : Type) (ok : A -> Bit) (score : A -> List Nat) =>
+    let O := Option (dlxEntry A);
+    lrec A (fun (xs : List A) => O) (none (dlxEntry A))
+      (fun (x : A) (xs : List A) => pick (O -> O) (ok x)
+        (fun (o : O) => dlxMerge A (dlxTag A score x) o) (fun (o : O) => o))
+
+def dlxValue : forall (A : Type), Option (dlxEntry A) -> Option A := fun (A : Type) =>
+  optionRec (dlxEntry A) (fun (o : Option (dlxEntry A)) => Option A) (none A)
+    (fun (p : dlxEntry A) => some A (fst A (List Nat) p))
+
+def dSelect : forall (A : Type), (A -> Bit) -> (A -> List Nat) -> List A -> Option A :=
+  fun (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) =>
+    dlxValue A (dlxFold A ok score xs)
+
+def DMinimum : forall (A : Type), (A -> Bit) -> (A -> List Nat) -> List A -> A -> Prop :=
+  fun (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (a : A) =>
+    And (Mem A a xs) (And (Holds (ok a))
+      (forall (b : A), Mem A b xs -> Holds (ok b) -> DNoWorse (score a) (score b)))
+
+# A witness for the first occurrence: reach a after skipping only proposals
+# that, if feasible, cannot be as good as a. This excludes every earlier tie.
+def dlxSkip : forall (A : Type), (A -> Bit) -> (A -> List Nat) -> A -> A -> Prop :=
+  fun (A : Type) (ok : A -> Bit) (score : A -> List Nat) (a x : A) =>
+    Holds (ok x) -> DNoWorse (score x) (score a) -> Falsity
+
+def dlxFirst : forall (A : Type), (A -> Bit) -> (A -> List Nat) -> List A -> A -> Prop :=
+  fun (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (a : A) =>
+    lrec A (fun (ys : List A) => Prop) Falsity
+      (fun (x : A) (ys : List A) (r : Prop) => Or (Eq A a x) (And (dlxSkip A ok score a x) r)) xs
+
+# Common quantifier for properties of all feasible members.
+def dlxAll : forall (A : Type), (A -> Bit) -> List A -> (A -> Prop) -> Prop :=
+  fun (A : Type) (ok : A -> Bit) (xs : List A) (P : A -> Prop) =>
+    forall (b : A), Mem A b xs -> Holds (ok b) -> P b
+
+def dlxEmpty : forall (A : Type), (A -> Bit) -> List A -> Prop :=
+  fun (A : Type) (ok : A -> Bit) (xs : List A) => dlxAll A ok xs (fun (b : A) => Falsity)
+
+def dlxBound : forall (A : Type), (A -> Bit) -> (A -> List Nat) -> List A -> A -> Prop :=
+  fun (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (a : A) =>
+    dlxAll A ok xs (fun (b : A) => DNoWorse (score a) (score b))
+
+theorem dlx_cons (A : Type) (ok : A -> Bit) (xs : List A) (x : A) (P : A -> Prop)
+    (head : Holds (ok x) -> P x) (tail : dlxAll A ok xs P) : dlxAll A ok (consL A x xs) P :=
+  fun (b : A) (m : Mem A b (consL A x xs)) => m (Holds (ok b) -> P b)
+    (fun (e : Eq A b x) => @eq_symm A b x e (fun (z : A) => Holds (ok z) -> P z) head)
+    (tail b)
+
+theorem dlx_unpack (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (a : A)
+    (d : DMinimum A ok score xs a) (P : Prop)
+    (k : Mem A a xs -> Holds (ok a) -> dlxBound A ok score xs a -> P) : P :=
+  d P (fun (m : Mem A a xs) (h : And (Holds (ok a)) (dlxBound A ok score xs a)) => h P (k m))
+
+# Elimination form of the fold invariant. Only two states are possible:
+# none when no member is feasible, or a tagged first minimum. Quantifying
+# over the consumer P pins the stored cost to score a without assuming it.
+def dlxInv : forall (A : Type), (A -> Bit) -> (A -> List Nat) -> List A -> Option (dlxEntry A) -> Prop :=
+  fun (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (r : Option (dlxEntry A)) =>
+    forall (P : Option (dlxEntry A) -> Prop),
+      (dlxEmpty A ok xs -> P (none (dlxEntry A))) ->
+      (forall (a : A), DMinimum A ok score xs a -> dlxFirst A ok score xs a ->
+        P (some (dlxEntry A) (dlxTag A score a))) -> P r
+
+theorem dlx_take (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (x : A)
+    (ox : Holds (ok x)) (bound : dlxBound A ok score xs x) :
+    dlxInv A ok score (consL A x xs) (some (dlxEntry A) (dlxTag A score x)) :=
+  let ys := consL A x xs;
+  let E := dlxEntry A;
+  let B := dlxBound A ok score ys x;
+  fun (P : Option E -> Prop) (n : dlxEmpty A ok ys -> P (none E))
+      (w : forall (a : A), DMinimum A ok score ys a -> dlxFirst A ok score ys a -> P (some E (dlxTag A score a))) =>
+    w x (@and_intro (Mem A x ys) (And (Holds (ok x)) B) (mem_head A x xs)
+      (@and_intro (Holds (ok x)) B ox (dlx_cons A ok xs x (fun (b : A) => DNoWorse (score x) (score b))
+        (fun (h : Holds (ok x)) => dlx_refl (score x)) bound)))
+      (@or_inl (Eq A x x) (And (dlxSkip A ok score x x) (dlxFirst A ok score xs x)) (eq_refl x))
+
+theorem dlx_keep (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (x a : A)
+    (skip : dlxSkip A ok score a x) (m : DMinimum A ok score xs a) (first : dlxFirst A ok score xs a) :
+    dlxInv A ok score (consL A x xs) (some (dlxEntry A) (dlxTag A score a)) :=
+  let ys := consL A x xs;
+  let E := dlxEntry A;
+  let B := dlxBound A ok score ys a;
+  let S := dlxSkip A ok score a x;
+  let F := dlxFirst A ok score xs a;
+  have head : Holds (ok x) -> DNoWorse (score a) (score x) := fun (ox : Holds (ok x)) =>
+    dlx_total (score x) (score a) (DNoWorse (score a) (score x))
+      (fun (u : DNoWorse (score x) (score a)) => skip ox u (DNoWorse (score a) (score x)))
+      (fun (u : DNoWorse (score a) (score x)) => u);
+  fun (P : Option E -> Prop) (n : dlxEmpty A ok ys -> P (none E))
+      (w : forall (b : A), DMinimum A ok score ys b -> dlxFirst A ok score ys b -> P (some E (dlxTag A score b))) =>
+    w a (dlx_unpack A ok score xs a m (DMinimum A ok score ys a)
+      (fun (ma : Mem A a xs) (oa : Holds (ok a)) (bound : dlxBound A ok score xs a) =>
+        @and_intro (Mem A a ys) (And (Holds (ok a)) B) (mem_tail A a x xs ma)
+          (@and_intro (Holds (ok a)) B oa (dlx_cons A ok xs x (fun (b : A) => DNoWorse (score a) (score b)) head bound))))
+      (@or_inr (Eq A a x) (And S F) (@and_intro S F skip first))
+
+theorem dlx_infeasible (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A)
+    (h : dlxEmpty A ok xs) : dlxInv A ok score xs (none (dlxEntry A)) :=
+  let E := dlxEntry A;
+  fun (P : Option E -> Prop) (n : dlxEmpty A ok xs -> P (none E))
+      (w : forall (a : A), DMinimum A ok score xs a -> dlxFirst A ok score xs a -> P (some E (dlxTag A score a))) => n h
+
+# If the new proposal beats or ties the best of the suffix, transitivity
+# puts it below every feasible suffix member. Otherwise it can be skipped.
+theorem dlx_challenge (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (x : A)
+    (ox : Holds (ok x)) (a : A) (d : DMinimum A ok score xs a) (first : dlxFirst A ok score xs a) :
+    dlxInv A ok score (consL A x xs) (dlxMerge A (dlxTag A score x) (some (dlxEntry A) (dlxTag A score a))) :=
+  let E := dlxEntry A;
+  let c := dLex (score x) (score a);
+  let L := DNoWorse (score x) (score a);
+  have cmp : Iff (Holds c) L := dlx_compare (score x) (score a);
+  dlx_pick (Option E) c (some E (dlxTag A score x)) (some E (dlxTag A score a)) (dlxInv A ok score (consL A x xs))
+    (fun (h : Holds c) => dlx_take A ok score xs x ox
+      (dlx_unpack A ok score xs a d (dlxBound A ok score xs x)
+        (fun (ma : Mem A a xs) (oa : Holds (ok a)) (bound : dlxBound A ok score xs a)
+             (b : A) (mb : Mem A b xs) (ob : Holds (ok b)) =>
+          dlx_trans (score x) (score a) (score b) (mp (Holds c) L cmp h) (bound b mb ob))))
+    (fun (h : Same c no) => dlx_keep A ok score xs x a
+      (fun (u : Holds (ok x)) (l : L) => bit_contra c (mpr (Holds c) L cmp l) h Falsity) d first)
+
+theorem dlx_fold_spec (A : Type) (ok : A -> Bit) (score : A -> List Nat) :
+    forall (xs : List A), dlxInv A ok score xs (dlxFold A ok score xs) :=
+  let O := Option (dlxEntry A);
+  lind A (fun (xs : List A) => dlxInv A ok score xs (dlxFold A ok score xs))
+    (dlx_infeasible A ok score (nilL A) (fun (b : A) (m : Falsity) (u : Holds (ok b)) => m))
+    (fun (x : A) (xs : List A) (ih : dlxInv A ok score xs (dlxFold A ok score xs)) =>
+      let V := dlxInv A ok score (consL A x xs);
+      let enter := fun (o : O) => dlxMerge A (dlxTag A score x) o;
+      dlx_pick (O -> O) (ok x) enter (fun (o : O) => o) (fun (f : O -> O) => V (f (dlxFold A ok score xs)))
+        (fun (ox : Holds (ok x)) => ih (fun (o : O) => V (enter o))
+          (fun (n : dlxEmpty A ok xs) => dlx_take A ok score xs x ox
+            (fun (b : A) (m : Mem A b xs) (ob : Holds (ok b)) => n b m ob (DNoWorse (score x) (score b))))
+          (dlx_challenge A ok score xs x ox))
+        (fun (bad : Same (ok x) no) =>
+          have reject : Holds (ok x) -> Falsity := fun (h : Holds (ok x)) => bit_contra (ok x) h bad Falsity;
+          ih V
+            (fun (n : dlxEmpty A ok xs) => dlx_infeasible A ok score (consL A x xs)
+              (dlx_cons A ok xs x (fun (b : A) => Falsity) reject n))
+            (fun (a : A) => dlx_keep A ok score xs x a
+              (fun (h : Holds (ok x)) (l : DNoWorse (score x) (score a)) => reject h))))
+
+# Public result cases, after projecting away the cached score.
+theorem dlx_result (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (P : Option A -> Prop)
+    (n : dlxEmpty A ok xs -> P (none A))
+    (w : forall (a : A), DMinimum A ok score xs a -> dlxFirst A ok score xs a -> P (some A a)) :
+    P (dSelect A ok score xs) :=
+  dlx_fold_spec A ok score xs (fun (r : Option (dlxEntry A)) => P (dlxValue A r)) n w
+
+# Two tied feasible proposals cannot both be first unless they coincide:
+# they must skip exactly the same prefix, since neither may skip the other.
+theorem dlx_unique (A : Type) (ok : A -> Bit) (score : A -> List Nat) (a b : A)
+    (oa : Holds (ok a)) (ob : Holds (ok b)) (ab : DNoWorse (score a) (score b)) (ba : DNoWorse (score b) (score a)) :
+    forall (xs : List A), dlxFirst A ok score xs a -> dlxFirst A ok score xs b -> Eq A a b :=
+  let F := dlxFirst A ok score;
+  let S := dlxSkip A ok score;
+  let R := Eq A a b;
+  lind A (fun (xs : List A) => F xs a -> F xs b -> R)
+    (fun (u v : Falsity) => u R)
+    (fun (x : A) (xs : List A) (ih : F xs a -> F xs b -> R) (u : F (consL A x xs) a) (v : F (consL A x xs) b) =>
+      u R
+        (fun (e : Eq A a x) => v R
+          (fun (q : Eq A b x) => @eq_trans A a x b e (@eq_symm A b x q))
+          (fun (t : And (S b x) (F xs b)) => @eq_symm A a x e (S b) (@and_left (S b x) (F xs b) t) oa ab R))
+        (fun (s : And (S a x) (F xs a)) => v R
+          (fun (q : Eq A b x) => @eq_symm A b x q (S a) (@and_left (S a x) (F xs a) s) ob ba R)
+          (fun (t : And (S b x) (F xs b)) => ih (@and_right (S a x) (F xs a) s) (@and_right (S b x) (F xs b) t))))
+
+theorem d_select_first (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (a : A) :
+    Iff (Eq (Option A) (dSelect A ok score xs) (some A a)) (And (DMinimum A ok score xs a) (dlxFirst A ok score xs a)) :=
+  let M := DMinimum A ok score xs;
+  let F := dlxFirst A ok score xs;
+  let B := dlxBound A ok score xs;
+  let W := fun (x : A) => And (M x) (F x);
+  let E := fun (o : Option A) => Eq (Option A) o (some A a);
+  dlx_result A ok score xs (fun (o : Option A) => Iff (E o) (W a))
+    (fun (n : dlxEmpty A ok xs) => iff_intro (E (none A)) (W a)
+      (fun (e : E (none A)) => opt_none_ne_some A a e (W a))
+      (fun (h : W a) => dlx_unpack A ok score xs a (@and_left (M a) (F a) h) (E (none A))
+        (fun (m : Mem A a xs) (oa : Holds (ok a)) (bound : B a) => n a m oa (E (none A)))))
+    (fun (b : A) (d : M b) (f : F b) => iff_intro (E (some A b)) (W a)
+      (fun (e : E (some A b)) => opt_some_inj A b a e W (@and_intro (M b) (F b) d f))
+      (fun (h : W a) => @eq_congr A (Option A) b a (some A)
+        (dlx_unpack A ok score xs b d (Eq A b a) (fun (mb : Mem A b xs) (ob : Holds (ok b)) (lb : B b) =>
+          dlx_unpack A ok score xs a (@and_left (M a) (F a) h) (Eq A b a)
+            (fun (ma : Mem A a xs) (oa : Holds (ok a)) (la : B a) =>
+              dlx_unique A ok score b a ob oa (lb a ma oa) (la b mb ob) xs f (@and_right (M a) (F a) h))))))
+
+theorem d_select_sound (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) (a : A)
+    (h : Eq (Option A) (dSelect A ok score xs) (some A a)) : DMinimum A ok score xs a :=
+  let M := DMinimum A ok score xs a;
+  let F := dlxFirst A ok score xs a;
+  @and_left M F (mp (Eq (Option A) (dSelect A ok score xs) (some A a)) (And M F) (d_select_first A ok score xs a) h)
+
+theorem d_select_none (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    Iff (Eq (Option A) (dSelect A ok score xs) (none A)) (forall (b : A), Mem A b xs -> Holds (ok b) -> Falsity) :=
+  let N := dlxEmpty A ok xs;
+  let empty := fun (o : Option A) => Eq (Option A) o (none A);
+  dlx_result A ok score xs (fun (o : Option A) => Iff (empty o) N)
+    (fun (n : N) => iff_intro (empty (none A)) N (fun (e : empty (none A)) => n) (fun (u : N) => eq_refl (none A)))
+    (fun (a : A) (d : DMinimum A ok score xs a) (first : dlxFirst A ok score xs a) =>
+      let R := empty (some A a);
+      iff_intro R N (fun (e : R) => e (isSome A) truth N)
+        (fun (n : N) => dlx_unpack A ok score xs a d R
+          (fun (m : Mem A a xs) (oa : Holds (ok a)) (bound : dlxBound A ok score xs a) => n a m oa R)))
+
+theorem dlx_head_wins (A : Type) (ok : A -> Bit) (score : A -> List Nat) (x : A) (xs : List A)
+    (h : DMinimum A ok score (consL A x xs) x) : Eq (Option A) (dSelect A ok score (consL A x xs)) (some A x) :=
+  let ys := consL A x xs;
+  let M := DMinimum A ok score ys x;
+  let F := dlxFirst A ok score ys x;
+  mpr (Eq (Option A) (dSelect A ok score ys) (some A x)) (And M F) (d_select_first A ok score ys x)
+    (@and_intro M F h (@or_inl (Eq A x x) (And (dlxSkip A ok score x x) (dlxFirst A ok score xs x)) (eq_refl x)))
+
+# Zero would have the best score but is infeasible. Three and two tie at
+# [1,2] behind a worse feasible proposal, so their input order decides.
+def dlxCosts : Nat -> List Nat := fun (x : Nat) =>
+  consL Nat one (consL Nat (pick Nat (beq x three) two x) (nilL Nat))
+def dlxProposals : Nat -> Nat -> List Nat := fun (x y : Nat) =>
+  consL Nat zero (consL Nat five (consL Nat x (consL Nat y (consL Nat four (nilL Nat)))))
+
+theorem dlx_tie : Eq (Option Nat) (dSelect Nat (leb one) dlxCosts (dlxProposals three two)) (some Nat three) :=
+  eq_refl (some Nat three)
+theorem dlx_tie_swapped : Eq (Option Nat) (dSelect Nat (leb one) dlxCosts (dlxProposals two three)) (some Nat two) :=
+  eq_refl (some Nat two)
+theorem dlx_tie_minimum : DMinimum Nat (leb one) dlxCosts (dlxProposals three two) three :=
+  d_select_sound Nat (leb one) dlxCosts (dlxProposals three two) three dlx_tie
+theorem dlx_all_invalid : Eq (Option Nat) (dSelect Nat (beq one) dlxCosts (dlxProposals three two)) (none Nat) :=
+  eq_refl (none Nat)
+theorem dlx_empty : Eq (Option Nat) (dSelect Nat (leb zero) dlxCosts (nilL Nat)) (none Nat) := eq_refl (none Nat)
+theorem dlx_empty_costs : Eq (Option Bit)
+    (dSelect Bit (fun (b : Bit) => yes) (fun (b : Bit) => nilL Nat) (consL Bit no (consL Bit yes (nilL Bit)))) (some Bit no) :=
+  eq_refl (some Bit no)
