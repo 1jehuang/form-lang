@@ -206,17 +206,60 @@ theorem rb_storeF (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a v : N) : RbC (upd 
 
 # ---------------------------------------------------------------------------
 # Split memory. Addresses >= rbSp (the stack/pool window, 16760000) live in a
-# second trie keyed by the address itself (no subtraction on the hot path:
-# nsub cost ~4x a whole trie read). RbCM is the
+# second trie keyed by the address with its low 24 bits complemented
+# (rbHk24). The window ends at 2^24, so its keys are 2^24-1-a < 17216: a
+# compact 15-level tree, where raw addresses would add a 9-node chain per
+# key (quadratic GC in --eval) and nsub costs ~4x a trie read. rbHk24 is
+# injective on values (rbm_bsub, from rb_cpl_beq). RbCM is the
 # same pointwise correspondence as RbC, for the pair.
+# rbCpl n a flips the low n bits of a (missing bits count as 0).
+def rbCpl : Nat -> N -> N := natRec (fun (n : Nat) => N -> N) (fun (a : N) => a)
+  (fun (n : Nat) (r : N -> N) (a : N) => nRec (fun (x : N) => N) (n1 (r nz)) (fun (y : N) (z : N) => n1 (r y)) (fun (y : N) (z : N) => n0 (r y)) a)
+# Its meaning on values, through tbParh (parity, half).
+def rbCplV : Nat -> Nat -> Nat := natRec (fun (n : Nat) => Nat -> Nat) (fun (x : Nat) => x)
+  (fun (n : Nat) (r : Nat -> Nat) (x : Nat) => tbPBRec (fun (p : TbPB) => Nat) (fun (b : Bit) (h : Nat) => pick Nat b (twice (r h)) (succ (twice (r h)))) (tbParh x))
+def RbCplC (n : Nat) : Prop := forall (a : N), Eq Nat (val (rbCpl n a)) (rbCplV n (val a))
+theorem rb_cpl_val : forall (n : Nat), RbCplC n :=
+  natInd RbCplC (fun (a : N) => eq_refl (val a))
+    (fun (n : Nat) (ih : RbCplC n) =>
+      nInd (fun (a : N) => Eq Nat (val (rbCpl (succ n) a)) (rbCplV (succ n) (val a)))
+        (@eq_congr Nat Nat (val (rbCpl n nz)) (rbCplV n zero) (fun (z : Nat) => succ (twice z)) (ih nz))
+        (fun (y : N) (u : Eq Nat (val (rbCpl (succ n) y)) (rbCplV (succ n) (val y))) =>
+          @eq_subst TbPB (tbMkPB no (val y)) (tbParh (twice (val y))) (fun (p : TbPB) => Eq Nat (succ (twice (val (rbCpl n y)))) (tbPBRec (fun (q : TbPB) => Nat) (fun (b : Bit) (h : Nat) => pick Nat b (twice (rbCplV n h)) (succ (twice (rbCplV n h)))) p))
+            (@eq_symm TbPB (tbParh (twice (val y))) (tbMkPB no (val y)) (tb_parh_twice (val y)))
+            (@eq_congr Nat Nat (val (rbCpl n y)) (rbCplV n (val y)) (fun (z : Nat) => succ (twice z)) (ih y)))
+        (fun (y : N) (u : Eq Nat (val (rbCpl (succ n) y)) (rbCplV (succ n) (val y))) =>
+          @eq_subst TbPB (tbMkPB no (val y)) (tbParh (twice (val y))) (fun (p : TbPB) => Eq Nat (twice (val (rbCpl n y))) (tbPBRec (fun (q : TbPB) => Nat) (fun (b : Bit) (h : Nat) => pick Nat b (twice (rbCplV n h)) (succ (twice (rbCplV n h)))) (tbPBStep p)))
+            (@eq_symm TbPB (tbParh (twice (val y))) (tbMkPB no (val y)) (tb_parh_twice (val y)))
+            (@eq_congr Nat Nat (val (rbCpl n y)) (rbCplV n (val y)) (fun (z : Nat) => twice z) (ih y))))
+def RbCplI (n : Nat) : Prop := forall (a : N), Eq Nat (val (rbCpl n (rbCpl n a))) (val a)
+theorem rb_cpl_inv : forall (n : Nat), RbCplI n :=
+  natInd RbCplI (fun (a : N) => eq_refl (val a))
+    (fun (n : Nat) (ih : RbCplI n) =>
+      nInd (fun (a : N) => Eq Nat (val (rbCpl (succ n) (rbCpl (succ n) a))) (val a))
+        (@eq_congr Nat Nat (val (rbCpl n (rbCpl n nz))) zero twice (ih nz))
+        (fun (y : N) (u : Eq Nat (val (rbCpl (succ n) (rbCpl (succ n) y))) (val y)) => @eq_congr Nat Nat (val (rbCpl n (rbCpl n y))) (val y) twice (ih y))
+        (fun (y : N) (u : Eq Nat (val (rbCpl (succ n) (rbCpl (succ n) y))) (val y)) => @eq_congr Nat Nat (val (rbCpl n (rbCpl n y))) (val y) (fun (z : Nat) => succ (twice z)) (ih y)))
+theorem rb_cpl_resp (n : Nat) (a k : N) (e : Eq Nat (val a) (val k)) : Eq Nat (val (rbCpl n a)) (val (rbCpl n k)) :=
+  @eq_trans Nat (val (rbCpl n a)) (rbCplV n (val k)) (val (rbCpl n k))
+    (@eq_subst Nat (val a) (val k) (fun (z : Nat) => Eq Nat (val (rbCpl n a)) (rbCplV n z)) e (rb_cpl_val n a))
+    (@eq_symm Nat (val (rbCpl n k)) (rbCplV n (val k)) (rb_cpl_val n k))
+theorem rb_cpl_beq (n : Nat) (a k : N) : Eq Bit (beq (val (rbCpl n a)) (val (rbCpl n k))) (beq (val a) (val k)) :=
+  tb_bit_ext (beq (val (rbCpl n a)) (val (rbCpl n k))) (beq (val a) (val k))
+    (fun (h : Holds (beq (val (rbCpl n a)) (val (rbCpl n k)))) =>
+      beq_complete (val a) (val k)
+        (@eq_trans Nat (val a) (val (rbCpl n (rbCpl n a))) (val k) (@eq_symm Nat (val (rbCpl n (rbCpl n a))) (val a) (rb_cpl_inv n a))
+          (@eq_trans Nat (val (rbCpl n (rbCpl n a))) (val (rbCpl n (rbCpl n k))) (val k) (rb_cpl_resp n (rbCpl n a) (rbCpl n k) (beq_sound (val (rbCpl n a)) (val (rbCpl n k)) h)) (rb_cpl_inv n k))))
+    (fun (h : Holds (beq (val a) (val k))) => beq_complete (val (rbCpl n a)) (val (rbCpl n k)) (rb_cpl_resp n a k (beq_sound (val a) (val k) h)))
+def rbHk24 (a : N) : N := rbCpl (val (n0 (n0 (n0 (n1 (n1 nz)))))) a
 def RbM : Type := %type
 def rbm : RbT -> RbT -> RbM := %ctor
 def rbmRec : forall (C : RbM -> Type), (forall (l h : RbT), C (rbm l h)) -> forall (x : RbM), C x := %rec
 def rbmLo (M : RbM) : RbT := rbmRec (fun (x : RbM) => RbT) (fun (l h : RbT) => l) M
 def rbmHi (M : RbM) : RbT := rbmRec (fun (x : RbM) => RbT) (fun (l h : RbT) => h) M
 def rbSp : N := (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))
-def rbGetM (a : N) (M : RbM) : N := pick N (nle rbSp a) (rbGetF a (rbmHi M)) (rbGetF a (rbmLo M))
-def rbSetM (a : N) (M : RbM) (v : N) : RbM := pick RbM (nle rbSp a) (rbm (rbmLo M) (rbSetF a (rbmHi M) v)) (rbm (rbSetF a (rbmLo M) v) (rbmHi M))
+def rbGetM (a : N) (M : RbM) : N := pick N (nle rbSp a) (rbGetF (rbHk24 a) (rbmHi M)) (rbGetF a (rbmLo M))
+def rbSetM (a : N) (M : RbM) (v : N) : RbM := pick RbM (nle rbSp a) (rbm (rbmLo M) (rbSetF (rbHk24 a) (rbmHi M) v)) (rbm (rbSetF a (rbmLo M) v) (rbmHi M))
 def RbCM (m : Nat -> Nat) (M : RbM) : Prop := forall (k : N), Eq Nat (m (val k)) (val (rbGetM k M))
 theorem rbm_sp : Eq Nat (val rbSp) (val (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))))))))))))))) := eq_refl (val rbSp)
 
@@ -238,24 +281,24 @@ theorem rbm_ne2 (A X S : Nat) (ha : Not (Holds (leb S A))) (hx : Holds (leb S X)
   bitInd (fun (c : Bit) => Eq Bit (beq A X) c -> Eq Bit (beq A X) no)
     (fun (e : Eq Bit (beq A X) yes) => ha (@eq_subst Nat X A (fun (z : Nat) => Holds (leb S z)) (@eq_symm Nat A X (beq_sound A X e)) hx) (Eq Bit (beq A X) no))
     (fun (e : Eq Bit (beq A X) no) => e) (beq A X) (eq_refl (beq A X))
-theorem rbm_bsub (a k : N) (ha : Holds (leb (val rbSp) (val a))) (hk : Holds (leb (val rbSp) (val k))) : Eq Bit (beq (val a) (val k)) (beq (val a) (val k)) := eq_refl (beq (val a) (val k))
+theorem rbm_bsub (a k : N) (ha : Holds (leb (val rbSp) (val a))) (hk : Holds (leb (val rbSp) (val k))) : Eq Bit (beq (val (rbHk24 a)) (val (rbHk24 k))) (beq (val a) (val k)) := rb_cpl_beq (val (n0 (n0 (n0 (n1 (n1 nz)))))) a k
 theorem rbm_le (x : N) (c : Bit) (e : Eq Bit (nle rbSp x) c) : Eq Bit (leb (val rbSp) (val x)) c :=
   @eq_trans Bit (leb (val rbSp) (val x)) (nle rbSp x) c (@eq_symm Bit (nle rbSp x) (leb (val rbSp) (val x)) (@eq_trans Bit (nle rbSp x) (nleB rbSp x) (leb (val rbSp) (val x)) (nle_eq rbSp x) (tb_nleB rbSp x))) e
 theorem rbm_nle (x : N) (e : Eq Bit (nle rbSp x) no) : Not (Holds (leb (val rbSp) (val x))) :=
   fun (hh : Holds (leb (val rbSp) (val x))) => holds_no (@eq_subst Bit (leb (val rbSp) (val x)) no (fun (z : Bit) => Holds z) (rbm_le x no e) hh)
 theorem rbm_fin (c c2 : Bit) (V x y R : Nat) (ec : Eq Bit c2 c) (ex : Eq Nat x y) (er : Eq Nat R (pick Nat c2 V y)) : Eq Nat (pick Nat c V x) R :=
   @eq_symm Nat R (pick Nat c V x) (@eq_subst Nat y x (fun (z : Nat) => Eq Nat R (pick Nat c V z)) (@eq_symm Nat x y ex) (@eq_subst Bit c2 c (fun (z : Bit) => Eq Nat R (pick Nat z V y)) ec er))
-def RbHk (m : Nat -> Nat) (k : N) (H L : RbT) (d : Bit) : Prop := Eq Nat (m (val k)) (val (pick N d (rbGetF k H) (rbGetF k L)))
+def RbHk (m : Nat -> Nat) (k : N) (H L : RbT) (d : Bit) : Prop := Eq Nat (m (val k)) (val (pick N d (rbGetF (rbHk24 k) H) (rbGetF k L)))
 theorem rbm_hk (m : Nat -> Nat) (M : RbM) (h : RbCM m M) (k : N) (d : Bit) (ed : Eq Bit (nle rbSp k) d) : RbHk m k (rbmHi M) (rbmLo M) d :=
   @eq_subst Bit (nle rbSp k) d (fun (z : Bit) => RbHk m k (rbmHi M) (rbmLo M) z) ed (h k)
-def RbSG (m : Nat -> Nat) (a v k : N) (H L : RbT) (d : Bit) : Prop := Eq Nat (upd m (val a) (val v) (val k)) (val (pick N d (rbGetF k H) (rbGetF k L)))
+def RbSG (m : Nat -> Nat) (a v k : N) (H L : RbT) (d : Bit) : Prop := Eq Nat (upd m (val a) (val v) (val k)) (val (pick N d (rbGetF (rbHk24 k) H) (rbGetF k L)))
 theorem rb_storeM (m : Nat -> Nat) (M : RbM) (h : RbCM m M) (a v : N) : RbCM (upd m (val a) (val v)) (rbSetM a M v) :=
-  fun (k : N) => bitInd (fun (c : Bit) => Eq Bit (nle rbSp a) c -> Eq Nat (upd m (val a) (val v) (val k)) (val (rbGetM k (pick RbM c (rbm (rbmLo M) (rbSetF a (rbmHi M) v)) (rbm (rbSetF a (rbmLo M) v) (rbmHi M))))))
+  fun (k : N) => bitInd (fun (c : Bit) => Eq Bit (nle rbSp a) c -> Eq Nat (upd m (val a) (val v) (val k)) (val (rbGetM k (pick RbM c (rbm (rbmLo M) (rbSetF (rbHk24 a) (rbmHi M) v)) (rbm (rbSetF a (rbmLo M) v) (rbmHi M))))))
     (fun (ea : Eq Bit (nle rbSp a) yes) =>
-      bitInd (fun (d : Bit) => Eq Bit (nle rbSp k) d -> RbSG m a v k (rbSetF a (rbmHi M) v) (rbmLo M) d)
+      bitInd (fun (d : Bit) => Eq Bit (nle rbSp k) d -> RbSG m a v k (rbSetF (rbHk24 a) (rbmHi M) v) (rbmLo M) d)
         (fun (ek : Eq Bit (nle rbSp k) yes) =>
-          rbm_fin (beq (val a) (val k)) (beq (val a) (val k)) (val v) (m (val k)) (val (rbGetF k (rbmHi M))) (val (rbGetF k (rbSetF a (rbmHi M) v)))
-            (rbm_bsub a k (rbm_le a yes ea) (rbm_le k yes ek)) (rbm_hk m M h k yes ek) (rbm_gs a k (rbmHi M) v))
+          rbm_fin (beq (val a) (val k)) (beq (val (rbHk24 a)) (val (rbHk24 k))) (val v) (m (val k)) (val (rbGetF (rbHk24 k) (rbmHi M))) (val (rbGetF (rbHk24 k) (rbSetF (rbHk24 a) (rbmHi M) v)))
+            (rbm_bsub a k (rbm_le a yes ea) (rbm_le k yes ek)) (rbm_hk m M h k yes ek) (rbm_gs (rbHk24 a) (rbHk24 k) (rbmHi M) v))
         (fun (ek : Eq Bit (nle rbSp k) no) =>
           rbm_fin (beq (val a) (val k)) no (val v) (m (val k)) (val (rbGetF k (rbmLo M))) (val (rbGetF k (rbmLo M)))
             (@eq_symm Bit (beq (val a) (val k)) no (rbm_ne (val a) (val k) (val rbSp) (rbm_le a yes ea) (rbm_nle k ek))) (rbm_hk m M h k no ek) (eq_refl (val (rbGetF k (rbmLo M)))))
@@ -263,8 +306,8 @@ theorem rb_storeM (m : Nat -> Nat) (M : RbM) (h : RbCM m M) (a v : N) : RbCM (up
     (fun (ea : Eq Bit (nle rbSp a) no) =>
       bitInd (fun (d : Bit) => Eq Bit (nle rbSp k) d -> RbSG m a v k (rbmHi M) (rbSetF a (rbmLo M) v) d)
         (fun (ek : Eq Bit (nle rbSp k) yes) =>
-          rbm_fin (beq (val a) (val k)) no (val v) (m (val k)) (val (rbGetF k (rbmHi M))) (val (rbGetF k (rbmHi M)))
-            (@eq_symm Bit (beq (val a) (val k)) no (rbm_ne2 (val a) (val k) (val rbSp) (rbm_nle a ea) (rbm_le k yes ek))) (rbm_hk m M h k yes ek) (eq_refl (val (rbGetF k (rbmHi M)))))
+          rbm_fin (beq (val a) (val k)) no (val v) (m (val k)) (val (rbGetF (rbHk24 k) (rbmHi M))) (val (rbGetF (rbHk24 k) (rbmHi M)))
+            (@eq_symm Bit (beq (val a) (val k)) no (rbm_ne2 (val a) (val k) (val rbSp) (rbm_nle a ea) (rbm_le k yes ek))) (rbm_hk m M h k yes ek) (eq_refl (val (rbGetF (rbHk24 k) (rbmHi M)))))
         (fun (ek : Eq Bit (nle rbSp k) no) =>
           rbm_fin (beq (val a) (val k)) (beq (val a) (val k)) (val v) (m (val k)) (val (rbGetF k (rbmLo M))) (val (rbGetF k (rbSetF a (rbmLo M) v)))
             (eq_refl (beq (val a) (val k))) (rbm_hk m M h k no ek) (rbm_gs a k (rbmLo M) v))
