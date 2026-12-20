@@ -439,10 +439,10 @@ GATES = [
      '(msBin msBand five two p)', '(msBin msBor five two p)',
      'ms_same_step'),
     ('X64ResetBytes',
-     ['rbN100', 'rbN29', 'rbN51', 'rbN6', 'rbN32', 'rbN22', 'rbN84', 'rbN5', 'rbN40', 'rbN11', 'rbN28', 'rbN99', 'resetBytes', 'reset_encoded', 'reset_encodeAll', 'reset_decoded', 'rbN12', 'rbN21', 'rb_at', 'rbe1', 'rbe3', 'rbe2', 'rb_dec', 'rbr1', 'rbr3', 'rbr2', 'rbr4', 'rbr5', 'rb_assoc', 'RDJ', 'RGJ', 'SpecP', 'rsp_nil', 'rsp_tl', 'rsp_body', 'rsp_fin', 'rsp_cons', 'rsp_all', 'linked_decode', 'reset_branches'],
-     # The first reset byte (push rbx, 0x53) is changed to 0x52, so the encoder equation must reject.
-     'def resetBytes : Bytes := (bscons (n1 (n1 (n0',
-     'def resetBytes : Bytes := (bscons (n0 (n1 (n0',
+     ['reset_encoded', 'reset_encodeAll', 'reset_decoded', 'rb_at', 'rbe1', 'rbe3', 'rbe2', 'rb_dec', 'rbr1', 'rbr3', 'rbr2', 'rbr4', 'rbr5', 'rb_assoc', 'RDJ', 'RGJ', 'SpecP', 'rsp_nil', 'rsp_tl', 'rsp_body', 'rsp_fin', 'rsp_cons', 'rsp_all', 'linked_decode', 'reset_branches'],
+     # The encoder equation claims an extra leading byte; resetBytes lives in X64ResetBytesData.
+     '(brok resetBytes) := eq_refl (brok resetBytes)',
+     '(brok (bscons nz resetBytes)) := eq_refl (brok (bscons nz resetBytes))',
      'reset_encoded'),
     ('RamReplayLoop',
      ['rf_ready_append', 'rf_ready_fill', 'RfExecRes', 'rf_exec_step', 'rf_fill_fits', 'rf_prep_step', 'rf_succ_no', 'rf_succ_step', 'rfpList', 'rf_list_len', 'RfGet', 'rf_list_get', 'rf_list_mem', 'rf_list_fresh', 'rf_list_fresh_lift', 'rfMissMem', 'RfMissRes', 'rf_miss_step', 'rf_room', 'rf_fuel_le', 'rf_fuel', 'rf_src', 'RfWB', 'rf_succ_list', 'RfSlots', 'rf_keep_af', 'rf_slots_trans', 'rf_lt_pred', 'rfSuccMem', 'rfA', 'RfTail', 'rf_tail', 'rmBind', 'rfStage1', 'RfHeadM', 'RfHead', 'rf_slot_ne', 'rf_addr_nz', 'rf_head_zero', 'rfJoinT', 'rfJoinMem', 'rf_head_succ', 'rfS', 'rfImp', 'rfD0', 'rfK0', 'rfD1', 'rfK1', 'rfD2', 'rfK2', 'rfX4', 'rfX3', 'rfX2', 'rfX1', 'rfDec', 'rfSlotOk', 'rfPB', 'rfP2', 'rfP1', 'rfPOk', 'rfAL', 'rfLeS', 'rfY2', 'rfY1', 'rfY0', 'rfAtomOk', 'rf71', 'rfAChk', 'RfAChkS', 'rf_achk_sound', 'rf_achk', 'rf_atom_ok', 'rf_beq', 'rf_imp', 'rf_ok_dec', 'rf_ok_y0', 'rf_ok_slot', 'rf_ok_y1', 'rf_ok_p', 'rf_ok_y2', 'rf_ok_les', 'rf_ok_ht', 'rf_ok_pj', 'rf_dec_x1', 'rf_dec_x2', 'rf_dec_x3', 'rf_dec_x4', 'rf_at_dec', 'rf_at0', 'rf_at1', 'rf_at2', 'rf_l1', 'rf_l2', 'rf_eq_r', 'RfSl', 'RfLInv', 'rf_sl_v', 'rf_sl_z', 'rf_pick_v', 'rf_inv_rd', 'rf_inv_sl', 'rf_head_n', 'rf_ht0', 'rf_head_any', 'rfK2f', 'rfK1f', 'rfAtomO', 'rfM3', 'RfAtomR', 'RfTrip', 'rf_hm_rest', 'rf_hm_rd', 'RfT1', 'RfT2', 'RfT3', 'RfT4', 'rf_tl1', 'rf_tl2', 'rf_tl34', 'rf_tl3', 'rf_tl4', 'rf_atom_of', 'rf_atom', 'rfRunK', 'rfRun', 'RfRunM', 'RfRunS', 'rf_run'],
@@ -530,10 +530,10 @@ GATES = [
      'def gR8 : N := (n0 (n0 (n0 (n1 nz))))', 'def gR8 : N := (n1 (n0 (n0 (n1 nz))))',
      'gR8_val'),
     ('ArchPairedProc',
-     ['Role', 'rdispatch', 'rinvoke', 'rreset', 'raccount', 'roleRec', 'roleInd', 'pp_roles', 'ppx1640', 'ppx19050', 'ppx1cb0', 'ppx1690', 'ppx19a0', 'ppx18000', 'ppx18310', 'ppx18620', 'ppx18930', 'pp_offN', 'pp_offset', 'pp_m0', 'pp_ms', 'pp_complete', 'pp_Nodup', 'pp_nodupB', 'pp_andl', 'pp_andr', 'pp_neq', 'pp_notmem', 'pp_nodup_sound', 'pp_nodup_offsets', 'pp_unique', 'pp_tenant', 'pp_source', 'pp_requires', 'pp_ensures', 'pp_safe', 'pp_enabled', 'pp_next', 'pp_prog', 'pp_initial', 'pp_preserve', 'pp_lift', 'pp_implements', 'pp_code', 'pp_contract', 'pp_reset_zst'],
-     # A duplicate offset is introduced.
-     'ppx18310 ppx1690 ppx18000 o', 'ppx18310 ppx1690 ppx18310 o',
-     'pp_nodup_offsets'),
+     ['pp_roles', 'pp_m0', 'pp_ms', 'pp_complete', 'pp_Nodup', 'pp_nodupB', 'pp_andl', 'pp_andr', 'pp_neq', 'pp_notmem', 'pp_nodup_sound', 'pp_nodup_offsets', 'pp_unique', 'pp_tenant', 'pp_source', 'pp_requires', 'pp_ensures', 'pp_safe', 'pp_enabled', 'pp_next', 'pp_prog', 'pp_initial', 'pp_preserve', 'pp_lift', 'pp_implements', 'pp_code', 'pp_contract', 'pp_reset_zst'],
+     # One role is listed twice (rreset replaced by rdispatch); gates ArchPairedRole via its importer.
+     'consL Role rdispatch (consL Role rinvoke (consL Role rreset (consL Role (raccount no kdispatch) (consL Role (raccount yes kdispatch)\n', 'consL Role rdispatch (consL Role rinvoke (consL Role rdispatch (consL Role (raccount no kdispatch) (consL Role (raccount yes kdispatch)\n',
+     'pp_complete'),
     ('ArchBootPair',
      ['bpS13', 'bpS09', 'bpR', 'bp_slotN', 'bp_tokenN', 'bp_slot', 'bp_token', 'bp_result', 'bp_token_lit', 'bp_token_slot', 'bp_result_word', 'bp_nne', 'bp_distinct', 'bp_outside', 'bp_token_ne', 'bp_resume', 'bp_abi', 'bp_Live', 'bp_init', 'bp_safe', 'bp_enabled', 'bp_price', 'bp_Frame', 'bp_next', 'bp_view', 'bp_rely', 'bp_prog', 'bp_inl', 'bp_inr', 'bp_initial', 'bp_preserve', 'bp_upd_same', 'bp_upd_other', 'bp_ne_sym', 'BpFp', 'bp_fp', 'bp_fp_rw', 'bp_post', 'bp_impl', 'bp_stable', 'bp_other', 'bp_dec', 'bpSafe', 'bpInit', 'bpEnabled', 'bpStep', 'bpNext', 'bpProg', 'bp_n2', 'bp_n3', 'bp_n4', 'bp_n1', 'bp_refine', 'bp_compatible', 'bp_linked', 'bp_cpreserve', 'bp_cinitial', 'lc_init', 'lc_safe', 'lc_enabled', 'lc_next', 'lc_initial', 'lc_preserve', 'bp_oview', 'bp_label', 'bp_tenant_initial', 'bp_sim_same', 'BpSim', 'bp_sim_eq', 'bp_sim_case_same', 'bp_sim_case_diff', 'bp_tenant_simulate', 'BpStepH', 'bp_nr_core', 'bp_nr_step', 'BpNR', 'bp_nr_ind', 'bp_no_resurrection', 'BpDec', 'bp_allj', 'bp_pick', 'bp_decide', 'bp_decision', 'bp_mem0', 'bp_s0', 'bp_two', 'bp_s0_yes', 'bp_s0_no', 'bp_s0_init', 'bp_s0_safe'],
      # A distinctness witness compares a state with itself.
@@ -545,10 +545,35 @@ GATES = [
      'def pi_callBytes : KB := ', 'def pi_callBytes : KB := kbcons nz ',
      'pi_site_ends'),
     ('ArchLoaderCoh',
-     ['ValKeyed', 'ld_mem', 'ld_keyed', 'ld_coh', 'ld_mem_coh', 'ld_inst', 'ld_inst_keyed'],
+     ['ValKeyed', 'ld_mem', 'ld_keyed', 'ld_coh', 'ld_mem_coh', 'ld_inst', 'ld_inst_keyed', 'ld_le', 'ld_pa0', 'ld_place', 'ld_place_coh', 'BootLoaded', 'boot_coh', 'BootImage', 'boot_image_coh', 'boot_image_inst'],
      # The loaded memory is keyed by the wrong function.
      'h) (ld_keyed img)', 'h) (ld_keyed ofU)',
      'ld_mem_coh'),
+    ('ArchPairedGen',
+     ['pg_kb', 'pg_br', 'pg_tenant', 'pg_account', 'pg_blk', 'pg_reset', 'pg_dispatch', 'pg_invoke', 'pg_acc', 'pg_accs', 'pg_tr', 'pg_ti', 'pg_generated', 'pg_accept', 'pg_accept_base', 'pg_linked', 'pg_dispatch_linked', 'pg_invoke_linked', 'pg_reset_linked', 'pg_acc0_linked', 'pg_reset_size', 'pg_reset_off', 'pg_dispatch_off'],
+     # The reset text is claimed one byte shorter (gates X64ResetBytesData via its importer).
+     'resetBytes)) rbN100 := eq_refl rbN100', 'resetBytes)) rbN99 := eq_refl rbN99',
+     'pg_reset_size'),
+    ('X64Receipt',
+     ['roundtrip', 'read_field', 'read_line', 'emit_eq', 'rc_gen', 'interrupt_eq', 'exit_line', 'paired', 'terminal'],
+     # A receipt digit constant is off by one.
+     'def rn87 : N := (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))', 'def rn87 : N := (n0 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))',
+     'digit_eq_n'),
+    ('X64ResetWrap',
+     ['t_awb', 't_away', 'reset_wrapped'],
+     # A tenant stack literal loses its top bit.
+     '(n1 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))', '(n1 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 nz))))))))))))',
+     't_awb'),
+    ('X64ResetRange',
+     ['cnt_eq'],
+     # The reset word count is off by one.
+     'def c19 : Nat := add (add six five) (add two six)', 'def c19 : Nat := add (add six five) (add two five)',
+     'cnt_eq'),
+    ('X64InvokeBytes',
+     ['invoke_bytes', 'en83', 'ivY_eq'],
+     # One invoke chunk's first byte is changed.
+     'def ivB83 : Bytes := (bscons (n1 (n1 (n0', 'def ivB83 : Bytes := (bscons (n0 (n1 (n0',
+     'en83'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
