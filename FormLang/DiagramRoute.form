@@ -1,0 +1,147 @@
+import DiagramGrid
+
+# Two routing policies over exactly the same typed graph. The compact
+# policy uses free side ports and elbow tracks. The alternative gives
+# every edge its own outside lane, including ordinary forward edges.
+def DGrid : Type := %type
+def dGrid : (List DSeat) -> (List DLane) -> Nat -> Nat -> Nat -> Nat -> Bit -> DGrid := %ctor
+def dGridRec : forall (C : DGrid -> Type),
+  (forall (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit), C (dGrid v0 v1 v2 v3 v4 v5 v6)) -> forall (x : DGrid), C x := %rec
+def dGridInd : forall (C : DGrid -> Prop),
+  (forall (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit), C (dGrid v0 v1 v2 v3 v4 v5 v6)) -> forall (x : DGrid), C x := %rec
+def dSeats : DGrid -> List DSeat :=
+  dGridRec (fun (a : DGrid) => List DSeat) (fun (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit) => v0)
+def dChannels : DGrid -> List DLane :=
+  dGridRec (fun (a : DGrid) => List DLane) (fun (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit) => v1)
+def dMinC : DGrid -> Nat :=
+  dGridRec (fun (a : DGrid) => Nat) (fun (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit) => v2)
+def dMaxC : DGrid -> Nat :=
+  dGridRec (fun (a : DGrid) => Nat) (fun (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit) => v3)
+def dDepth : DGrid -> Nat :=
+  dGridRec (fun (a : DGrid) => Nat) (fun (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit) => v4)
+def dGapHalf : DGrid -> Nat :=
+  dGridRec (fun (a : DGrid) => Nat) (fun (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit) => v5)
+def dEscape : DGrid -> Bit :=
+  dGridRec (fun (a : DGrid) => Bit) (fun (v0 : List DSeat) (v1 : List DLane) (v2 : Nat) (v3 : Nat) (v4 : Nat) (v5 : Nat) (v6 : Bit) => v6)
+
+def dgrShift (pad : Nat) (seat : DSeat) : DSeat :=
+  let box := dHull seat;
+  let center := dPoint (add (dCX box) pad) (dCY box);
+  dSeat (dLevel seat) (dStart seat) (dEnd seat) (dFirst seat) (dLast seat)
+    (dRect center (dHW box) (dHH box))
+
+def dgrGrid (g : DGraph) (rs : DRows) (escape : Bit) : DGrid :=
+  let tag := dgrMax DEdge (fun (e : DEdge) => dY (dgrTagSize g e)) (dEdges g);
+  let half := add tag eight;
+  let bands := map (List Nat) DBand (dgrBand g (pick Nat escape (add tag two) zero)) rs;
+  let spread := dgrMax DBand dSpread bands;
+  let axis := add spread eight;
+  let seats := dgrSeatList g (dgrTwice half) axis bands;
+  let lanes := dgrLanes g seats axis escape;
+  let pad := dgrSideWidth yes lanes;
+  let low := add pad eight;
+  let high := add low (dgrTwice spread);
+  let depth := add (dgrMax DSeat dEnd seats) eight;
+  dGrid (map DSeat DSeat (dgrShift pad) seats) lanes low high depth half escape
+
+def dgrWidth (grid : DGrid) : Nat := add (dMaxC grid) (add eight (dgrSideWidth no (dChannels grid)))
+def dgrOuter (low : Bit) (s : DSeat) : Bit := pick Bit low (dFirst s) (dLast s)
+def dgrSide (low : Bit) (box : DRect) : Nat := pick Nat low (dLeft box) (dRight box)
+def dgrDown (box : DRect) : DPoint := dPoint (dCX box) (dBottom box)
+def dgrUp (box : DRect) : DPoint := dPoint (dCX box) (dTop box)
+def dgrFlank (low : Bit) (box : DRect) : DPoint := dPoint (dgrSide low box) (dCY box)
+def dgrEnd (p : DPoint) : List DPoint := consL DPoint p (nilL DPoint)
+def dgrVia : DPoint -> List DPoint -> List DPoint := consL DPoint
+
+# Six possible vertices. Enter the gutter straight out from the source,
+# traverse its clear band, use the dedicated track, then reverse the
+# process at the target. At an exposed flank two vertices are unnecessary.
+def dgrReturn (grid : DGrid) (a b : DSeat) (l : DLane) : DWire :=
+  let low := dLow l;
+  let c := pick Nat low (natSub (dMinC grid) (dOffset l)) (add (dMaxC grid) (dOffset l));
+  let s := dHull a;
+  let t := dHull b;
+  let self := beq (dLevel a) (dLevel b);
+  let compact := notB (dEscape grid);
+  let startSide := andB compact (andB (notB self) (dgrOuter low a));
+  let endSide := andB compact (dgrOuter low b);
+  let f := pick Nat startSide (dCY s) (add (dEnd a) four);
+  let h := pick Nat endSide (dCY t) (natSub (dStart b) four);
+  let arrival := pick (List DPoint) endSide (dgrEnd (dgrFlank low t))
+    (dgrVia (dPoint (dCX t) h) (dgrEnd (dgrUp t)));
+  let trunk := dgrVia (dPoint c f) (dgrVia (dPoint c h) arrival);
+  let path := pick (List DPoint) startSide (dgrVia (dgrFlank low s) trunk)
+    (dgrVia (dgrDown s) (dgrVia (dPoint (dCX s) f) trunk));
+  let next := leb (succ (dLevel a)) (dLevel b);
+  let label := pick Nat self (pick Nat endSide (add (dCY s) four) (dCY s))
+    (pick Nat next (add (dEnd a) (dGapHalf grid)) (natSub (dStart a) (dGapHalf grid)));
+  dWire path (dRect (dPoint c label) zero zero)
+
+# A return lane can already occupy the side of an isolated decision.
+# Do not draw a forward branch on top of that return arrow.
+def dgrBusy (g : DGraph) (grid : DGrid) (id : Nat) (low : Bit) : Bit :=
+  any Nat (fun (i : Nat) =>
+    let l := dGet DLane dgrZeroLane (dChannels grid) i;
+    let e := dEdgeAt g i;
+    andB (andB (dOutside l) (beqB low (dLow l)))
+      (orB (beq (dSource e) id) (beq (dTarget e) id))) (dIndices DEdge (dEdges g))
+def dgrFree (g : DGraph) (grid : DGrid) (id : Nat) (a : DSeat) (c : Nat) : Bit :=
+  let r := dHull a;
+  let low := leb c (dCX r);
+  let room := orB (leb (add c four) (dLeft r)) (leb (add (dRight r) four) c);
+  andB (andB (dFirst a) (dLast a)) (andB room (notB (dgrBusy g grid id low)))
+
+def dgrCount (g : DGraph) (f : DEdge -> Nat) (i : Nat) : Nat :=
+  length DEdge (filter DEdge (fun (e : DEdge) => beq (f e) i) (dEdges g))
+# Offset ports only on a flat part of a straight side. Ellipses, pills
+# and diamonds keep their cardinal points regardless of flow direction.
+def dgrPort (g : DGraph) (id count c other : Nat) : Nat :=
+  let rect := dShapeRec (fun (s : DShape) => Bit) yes yes no no no (dShapeOf (dNodeAt g id));
+  let shift := pick Nat (leb c other) (add c three) (natSub c three);
+  pick Nat (andB rect (leb two count)) shift c
+
+def dgrElbow (g : DGraph) (e : DEdge) (a b : DSeat) (mid : Nat) : DWire :=
+  let s := dHull a;
+  let t := dHull b;
+  let outgoing := dgrCount g dSource (dSource e);
+  let incoming := dgrCount g dTarget (dTarget e);
+  let u := dgrPort g (dSource e) outgoing (dCX s) (dCX t);
+  let v := dgrPort g (dTarget e) incoming (dCX t) (dCX s);
+  let near := leb two incoming;
+  let lane := pick Nat near (natSub (dStart b) four) (add (dEnd a) four);
+  let bend := pick Nat (dHasTag e) lane mid;
+  let dest := dgrEnd (dPoint v (dTop t));
+  let via := dgrVia (dPoint u bend) (dgrVia (dPoint v bend) dest);
+  let path := dgrVia (dPoint u (dBottom s)) (pick (List DPoint) (beq u v) dest via);
+  dWire path (dRect (dPoint (pick Nat near u v) mid) zero zero)
+
+# Parallel rank faces need no turn. For a split or merge try a single
+# turn from a free cardinal port before spending two turns on a dogleg.
+def dgrNext (g : DGraph) (grid : DGrid) (e : DEdge) (a b : DSeat) : DWire :=
+  let s := dHull a;
+  let t := dHull b;
+  let x := dCX s;
+  let y := dCX t;
+  let mid := add (dEnd a) (dGapHalf grid);
+  let straight := dgrVia (dgrDown s) (dgrEnd (dgrUp t));
+  let branch := dgrVia (dgrFlank (leb y x) s) (dgrVia (dPoint y (dCY s)) (dgrEnd (dgrUp t)));
+  let join := dgrVia (dgrDown s) (dgrVia (dPoint x (dCY t)) (dgrEnd (dgrFlank (leb x y) t)));
+  let tag := fun (c : Nat) => dRect (dPoint c mid) zero zero;
+  pick DWire (beq x y) (dWire straight (tag x))
+    (pick DWire (dgrFree g grid (dSource e) a y) (dWire branch (tag y))
+      (pick DWire (dgrFree g grid (dTarget e) b x) (dWire join (tag x)) (dgrElbow g e a b mid)))
+
+def dgrConnect (g : DGraph) (grid : DGrid) (i : Nat) (e : DEdge) : DWire :=
+  let a := dgrSeatAt (dSeats grid) (dSource e);
+  let b := dgrSeatAt (dSeats grid) (dTarget e);
+  let lane := dGet DLane dgrZeroLane (dChannels grid) i;
+  let route := pick DWire (dOutside lane) (dgrReturn grid a b lane) (dgrNext g grid e a b);
+  let label := dgrOrient g (dDepth grid) (dCenter (dTag route));
+  let path := map DPoint DPoint (dgrOrient g (dDepth grid)) (dPath route);
+  dWire path (dRect label (dTagHW e) (dTagHH e))
+
+def dgrDraw (g : DGraph) (escape : Bit) (rs : DRows) : DPlan :=
+  let grid := dgrGrid g rs escape;
+  let screen := dgrSwap (dHorizontal (dDirection g)) (dgrWidth grid) (dDepth grid);
+  let boxes := map DSeat DRect (fun (s : DSeat) => dgrProject g (dDepth grid) (dHull s)) (dSeats grid);
+  dPlan (dX screen) (dY screen) boxes (dEnumerate DEdge DWire (dgrConnect g grid) (dEdges g))

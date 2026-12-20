@@ -1,0 +1,150 @@
+import DiagramGeometry
+
+# The router has one coordinate system. x is across the row, y is distance
+# along the flow. A screen rectangle is transposed, never its text. Mirror
+# before rotating, then check and measure the resulting screen positions.
+def DRows : Type := List (List Nat)
+def dgrSwap (b : Bit) (a c : Nat) : DPoint := pick DPoint b (dPoint c a) (dPoint a c)
+def dgrOrient (g : DGraph) (depth : Nat) (p : DPoint) : DPoint :=
+  let f := dY p;
+  dgrSwap (dHorizontal (dDirection g)) (dX p)
+    (pick Nat (dBackward (dDirection g)) (natSub depth f) f)
+def dgrProject (g : DGraph) (depth : Nat) (r : DRect) : DRect :=
+  let s := dgrSwap (dHorizontal (dDirection g)) (dHW r) (dHH r);
+  dRect (dgrOrient g depth (dCenter r)) (dX s) (dY s)
+def dgrSize (g : DGraph) (i : Nat) : DPoint :=
+  let v := dNodeAt g i;
+  dgrSwap (dHorizontal (dDirection g)) (dNodeHW v) (dNodeHH v)
+def dgrTagSize (g : DGraph) (e : DEdge) : DPoint :=
+  dgrSwap (dHorizontal (dDirection g)) (dTagHW e) (dTagHH e)
+def dgrMax (A : Type) (f : A -> Nat) : List A -> Nat :=
+  lrec A (fun (xs : List A) => Nat) zero (fun (x : A) (xs : List A) (n : Nat) => natMax (f x) n)
+def dgrTwice (x : Nat) : Nat := add x x
+
+# Row start and end denote the outer faces of the tallest box. Every
+# row shares a center axis, including rows with an even number of slots.
+def DBand : Type := %type
+def dBand : (List Nat) -> Nat -> Nat -> Nat -> DBand := %ctor
+def dBandRec : forall (C : DBand -> Type),
+  (forall (v0 : List Nat) (v1 : Nat) (v2 : Nat) (v3 : Nat), C (dBand v0 v1 v2 v3)) -> forall (x : DBand), C x := %rec
+def dBandInd : forall (C : DBand -> Prop),
+  (forall (v0 : List Nat) (v1 : Nat) (v2 : Nat) (v3 : Nat), C (dBand v0 v1 v2 v3)) -> forall (x : DBand), C x := %rec
+def dMembers : DBand -> List Nat :=
+  dBandRec (fun (a : DBand) => List Nat) (fun (v0 : List Nat) (v1 : Nat) (v2 : Nat) (v3 : Nat) => v0)
+def dPitch : DBand -> Nat :=
+  dBandRec (fun (a : DBand) => Nat) (fun (v0 : List Nat) (v1 : Nat) (v2 : Nat) (v3 : Nat) => v1)
+def dSpread : DBand -> Nat :=
+  dBandRec (fun (a : DBand) => Nat) (fun (v0 : List Nat) (v1 : Nat) (v2 : Nat) (v3 : Nat) => v2)
+def dReach : DBand -> Nat :=
+  dBandRec (fun (a : DBand) => Nat) (fun (v0 : List Nat) (v1 : Nat) (v2 : Nat) (v3 : Nat) => v3)
+
+def DSeat : Type := %type
+def dSeat : Nat -> Nat -> Nat -> Bit -> Bit -> DRect -> DSeat := %ctor
+def dSeatRec : forall (C : DSeat -> Type),
+  (forall (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect), C (dSeat v0 v1 v2 v3 v4 v5)) -> forall (x : DSeat), C x := %rec
+def dSeatInd : forall (C : DSeat -> Prop),
+  (forall (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect), C (dSeat v0 v1 v2 v3 v4 v5)) -> forall (x : DSeat), C x := %rec
+def dLevel : DSeat -> Nat :=
+  dSeatRec (fun (a : DSeat) => Nat) (fun (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect) => v0)
+def dStart : DSeat -> Nat :=
+  dSeatRec (fun (a : DSeat) => Nat) (fun (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect) => v1)
+def dEnd : DSeat -> Nat :=
+  dSeatRec (fun (a : DSeat) => Nat) (fun (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect) => v2)
+def dFirst : DSeat -> Bit :=
+  dSeatRec (fun (a : DSeat) => Bit) (fun (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect) => v3)
+def dLast : DSeat -> Bit :=
+  dSeatRec (fun (a : DSeat) => Bit) (fun (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect) => v4)
+def dHull : DSeat -> DRect :=
+  dSeatRec (fun (a : DSeat) => DRect) (fun (v0 : Nat) (v1 : Nat) (v2 : Nat) (v3 : Bit) (v4 : Bit) (v5 : DRect) => v5)
+
+def dgrNilSeat : DSeat := dSeat zero zero zero no no dBlank
+def dgrSeatAt : List DSeat -> Nat -> DSeat := dGet DSeat dgrNilSeat
+
+# Reserve horizontal space for incoming and outgoing caption envelopes,
+# not just the node glyphs. The along-axis gap has two clear tracks and
+# room for the largest annotation. The outside-only router also reserves
+# one full caption height inside each rank for a return lane.
+def dgrIncident (ids : List Nat) (e : DEdge) : Bit :=
+  orB (elem Nat beq (dSource e) ids) (elem Nat beq (dTarget e) ids)
+def dgrBand (g : DGraph) (reserve : Nat) (ids : List Nat) : DBand :=
+  let maxC := dgrMax Nat (fun (i : Nat) => dX (dgrSize g i)) ids;
+  let maxF := dgrMax Nat (fun (i : Nat) => dY (dgrSize g i)) ids;
+  let label := dgrMax DEdge (fun (e : DEdge) => dX (dgrTagSize g e))
+    (filter DEdge (dgrIncident ids) (dEdges g));
+  let reach := natMax maxF reserve;
+  let pitch := natMax dn14 (natMax (add maxC seven) (add label four));
+  dBand ids pitch (add (mul pitch (pred (length Nat ids))) maxC) reach
+
+def dgrOneRow (g : DGraph) (axis level f : Nat) (b : DBand) : List (Prod Nat DSeat) :=
+  let last := pred (length Nat (dMembers b));
+  let base := natSub axis (mul (dPitch b) last);
+  let mid := add f (dReach b);
+  dEnumerate Nat (Prod Nat DSeat) (fun (j i : Nat) =>
+    let c := add base (mul (dgrTwice (dPitch b)) j);
+    let sz := dgrSize g i;
+    let box := dRect (dPoint c mid) (dX sz) (dY sz);
+    pair Nat DSeat i (dSeat level f (add mid (dReach b)) (isZero j) (beq j last) box)) (dMembers b)
+
+def dgrRows (g : DGraph) (gap axis : Nat) (bs : List DBand) : List (Prod Nat DSeat) :=
+  lrec DBand (fun (rows : List DBand) => Nat -> Nat -> List (Prod Nat DSeat))
+    (fun (level f : Nat) => nilL (Prod Nat DSeat))
+    (fun (b : DBand) (rows : List DBand) (next : Nat -> Nat -> List (Prod Nat DSeat)) (level f : Nat) =>
+      append (Prod Nat DSeat) (dgrOneRow g axis level f b)
+        (next (succ level) (add (add f (dgrTwice (dReach b))) gap))) bs zero eight
+
+def dgrLocate (cells : List (Prod Nat DSeat)) (id : Nat) : DSeat :=
+  lrec (Prod Nat DSeat) (fun (l : List (Prod Nat DSeat)) => DSeat) dgrNilSeat
+    (fun (kv : Prod Nat DSeat) (l : List (Prod Nat DSeat)) (r : DSeat) =>
+      pick DSeat (beq (fst Nat DSeat kv) id) (snd Nat DSeat kv) r) cells
+
+def dgrSeatList (g : DGraph) (gap axis : Nat) (bs : List DBand) : List DSeat :=
+  let cells := dgrRows g gap axis bs;
+  map Nat DSeat (dgrLocate cells) (dIndices DNode (dNodes g))
+
+# A side track is indexed by edge occurrence, so repeated statements
+# do not collapse onto the first arrow. Offsets are measured outwards.
+def DLane : Type := %type
+def dLane : Bit -> Bit -> Nat -> Nat -> DLane := %ctor
+def dLaneRec : forall (C : DLane -> Type),
+  (forall (v0 : Bit) (v1 : Bit) (v2 : Nat) (v3 : Nat), C (dLane v0 v1 v2 v3)) -> forall (x : DLane), C x := %rec
+def dLaneInd : forall (C : DLane -> Prop),
+  (forall (v0 : Bit) (v1 : Bit) (v2 : Nat) (v3 : Nat), C (dLane v0 v1 v2 v3)) -> forall (x : DLane), C x := %rec
+def dOutside : DLane -> Bit :=
+  dLaneRec (fun (a : DLane) => Bit) (fun (v0 : Bit) (v1 : Bit) (v2 : Nat) (v3 : Nat) => v0)
+def dLow : DLane -> Bit :=
+  dLaneRec (fun (a : DLane) => Bit) (fun (v0 : Bit) (v1 : Bit) (v2 : Nat) (v3 : Nat) => v1)
+def dOffset : DLane -> Nat :=
+  dLaneRec (fun (a : DLane) => Nat) (fun (v0 : Bit) (v1 : Bit) (v2 : Nat) (v3 : Nat) => v2)
+def dBreadth : DLane -> Nat :=
+  dLaneRec (fun (a : DLane) => Nat) (fun (v0 : Bit) (v1 : Bit) (v2 : Nat) (v3 : Nat) => v3)
+
+def dgrZeroLane : DLane := dLane no no zero zero
+def dgrParallel (e f : DEdge) : Bit :=
+  andB (beq (dSource e) (dSource f)) (beq (dTarget e) (dTarget f))
+def dgrSideWidth (low : Bit) (lanes : List DLane) : Nat :=
+  lrec DLane (fun (xs : List DLane) => Nat) zero
+    (fun (l : DLane) (xs : List DLane) (total : Nat) =>
+      pick Nat (beqB low (dLow l)) (add total (dBreadth l)) total) lanes
+
+def dgrAddLane (g : DGraph) (seats : List DSeat) (axis : Nat) (escape : Bit)
+    (state : Prod (List DEdge) (List DLane)) (e : DEdge) : Prod (List DEdge) (List DLane) :=
+  let past := fst (List DEdge) (List DLane) state;
+  let lanes := snd (List DEdge) (List DLane) state;
+  let a := dgrSeatAt seats (dSource e);
+  let b := dgrSeatAt seats (dTarget e);
+  let next := beq (succ (dLevel a)) (dLevel b);
+  let duplicate := any DEdge (dgrParallel e) past;
+  let outside := orB escape (orB (notB next) duplicate);
+  let span := add (dCX (dHull a)) (dCX (dHull b));
+  let low := pick Bit (beq span (dgrTwice axis))
+    (leb (succ (dgrSideWidth yes lanes)) (dgrSideWidth no lanes)) (leb span (dgrTwice axis));
+  let tag := dX (dgrTagSize g e);
+  let width := add (dgrTwice tag) eight;
+  let offset := add (dgrSideWidth low lanes) (add tag eight);
+  let lane := pick DLane outside (dLane yes low offset width) dgrZeroLane;
+  pair (List DEdge) (List DLane) (consL DEdge e past) (consL DLane lane lanes)
+
+def dgrLanes (g : DGraph) (seats : List DSeat) (axis : Nat) (escape : Bit) : List DLane :=
+  let state := pair (List DEdge) (List DLane) (nilL DEdge) (nilL DLane);
+  let result := foldl DEdge (Prod (List DEdge) (List DLane)) (dgrAddLane g seats axis escape) state (dEdges g);
+  reverse DLane (snd (List DEdge) (List DLane) result)
