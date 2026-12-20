@@ -165,11 +165,16 @@ theorem rbr_eq (t : RbT) : Eq RbT (rbR t) (rbRight t) :=
 def rbGetF : N -> RbT -> N := nRec (fun (b : N) => RbT -> N) (fun (t : RbT) => rbHere t)
   (fun (b : N) (r : RbT -> N) (t : RbT) => pick N (isZ b) (rbHere t) (r (rbL t)))
   (fun (b : N) (r : RbT -> N) (t : RbT) => r (rbR t))
+# Case the node once and build from its fields: a lazy rbR t (or rbL t,
+# rbHere t) sibling would keep every older version of t alive in --eval.
+def rbK (A : Type) (t : RbT) (k : N -> RbT -> RbT -> A) : A := rbtRec (fun (x : RbT) => A) (fun (d : N) => k d t t) (fun (h : N) (l r : RbT) (x y : A) => k h l r) t
+theorem rbk_eq (A : Type) (t : RbT) (k : N -> RbT -> RbT -> A) : Eq A (rbK A t k) (k (rbHere t) (rbL t) (rbR t)) :=
+  rbtInd (fun (x : RbT) => Eq A (rbK A x k) (k (rbHere x) (rbL x) (rbR x))) (fun (d : N) => eq_refl (k d (rbLeaf d) (rbLeaf d))) (fun (h : N) (l r : RbT) (a : Eq A (rbK A l k) (k (rbHere l) (rbL l) (rbR l))) (b : Eq A (rbK A r k) (k (rbHere r) (rbL r) (rbR r))) => eq_refl (k h l r)) t
 def rbSetF : N -> RbT -> N -> RbT := nRec (fun (a : N) => RbT -> N -> RbT)
-  (fun (t : RbT) (v : N) => rbNode v (rbL t) (rbR t))
+  (fun (t : RbT) (v : N) => rbK RbT t (fun (h : N) (l r : RbT) => rbNode v l r))
   (fun (a : N) (r : RbT -> N -> RbT) (t : RbT) (v : N) =>
-    pick RbT (isZ a) (rbNode v (rbL t) (rbR t)) (rbNode (rbHere t) (r (rbL t) v) (rbR t)))
-  (fun (a : N) (r : RbT -> N -> RbT) (t : RbT) (v : N) => rbNode (rbHere t) (rbL t) (r (rbR t) v))
+    rbK RbT t (fun (h : N) (l q : RbT) => pick RbT (isZ a) (rbNode v l q) (rbNode h (r l v) q)))
+  (fun (a : N) (r : RbT -> N -> RbT) (t : RbT) (v : N) => rbK RbT t (fun (h : N) (l q : RbT) => rbNode h l (r q v)))
 def GetFE (a : N) : Prop := forall (t : RbT), Eq N (rbGetF a t) (rbGet a t)
 theorem getf_eq : forall (a : N), GetFE a :=
   nInd GetFE (fun (t : RbT) => eq_refl (rbHere t))
@@ -184,18 +189,18 @@ theorem setf_eq : forall (a : N), SetFE a :=
   nInd SetFE
     (fun (t : RbT) (v : N) =>
       @eq_subst RbT (rbR t) (rbRight t) (fun (z : RbT) => Eq RbT (rbSetF nz t v) (rbNode v (rbLeft t) z)) (rbr_eq t)
-        (@eq_subst RbT (rbL t) (rbLeft t) (fun (z : RbT) => Eq RbT (rbSetF nz t v) (rbNode v z (rbR t))) (rbl_eq t) (eq_refl (rbSetF nz t v))))
+        (@eq_subst RbT (rbL t) (rbLeft t) (fun (z : RbT) => Eq RbT (rbSetF nz t v) (rbNode v z (rbR t))) (rbl_eq t) (rbk_eq RbT t (fun (h : N) (l q : RbT) => rbNode v l q))))
     (fun (b : N) (ih : SetFE b) (t : RbT) (v : N) =>
       @eq_subst RbT (rbR t) (rbRight t) (fun (z : RbT) => Eq RbT (rbSetF (n0 b) t v) (pick RbT (rbZ (n0 b)) (rbNode v (rbLeft t) z) (rbNode (rbHere t) (rbSet b (rbLeft t) v) z))) (rbr_eq t)
         (@eq_subst RbT (rbL t) (rbLeft t) (fun (z : RbT) => Eq RbT (rbSetF (n0 b) t v) (pick RbT (rbZ (n0 b)) (rbNode v z (rbR t)) (rbNode (rbHere t) (rbSet b z v) (rbR t)))) (rbl_eq t)
           (@eq_subst Bit (isZ b) (rbZ (n0 b)) (fun (z : Bit) => Eq RbT (rbSetF (n0 b) t v) (pick RbT z (rbNode v (rbL t) (rbR t)) (rbNode (rbHere t) (rbSet b (rbL t) v) (rbR t)))) (isz_ok (n0 b))
             (@eq_subst RbT (rbSetF b (rbL t) v) (rbSet b (rbL t) v) (fun (z : RbT) => Eq RbT (rbSetF (n0 b) t v) (pick RbT (isZ b) (rbNode v (rbL t) (rbR t)) (rbNode (rbHere t) z (rbR t)))) (ih (rbL t) v)
-              (eq_refl (rbSetF (n0 b) t v))))))
+              (rbk_eq RbT t (fun (h : N) (l q : RbT) => pick RbT (isZ b) (rbNode v l q) (rbNode h (rbSetF b l v) q)))))))
     (fun (b : N) (ih : SetFE b) (t : RbT) (v : N) =>
       @eq_subst RbT (rbR t) (rbRight t) (fun (z : RbT) => Eq RbT (rbSetF (n1 b) t v) (rbNode (rbHere t) (rbLeft t) (rbSet b z v))) (rbr_eq t)
         (@eq_subst RbT (rbL t) (rbLeft t) (fun (z : RbT) => Eq RbT (rbSetF (n1 b) t v) (rbNode (rbHere t) z (rbSet b (rbR t) v))) (rbl_eq t)
           (@eq_subst RbT (rbSetF b (rbR t) v) (rbSet b (rbR t) v) (fun (z : RbT) => Eq RbT (rbSetF (n1 b) t v) (rbNode (rbHere t) (rbL t) z)) (ih (rbR t) v)
-            (eq_refl (rbSetF (n1 b) t v)))))
+            (rbk_eq RbT t (fun (h : N) (l q : RbT) => rbNode h l (rbSetF b q v))))))
 theorem rb_storeF (m : Nat -> Nat) (t : RbT) (h : RbC m t) (a v : N) : RbC (upd m (val a) (val v)) (rbSetF a t v) :=
   @eq_subst RbT (rbSet a t v) (rbSetF a t v) (fun (z : RbT) => RbC (upd m (val a) (val v)) z) (@eq_symm RbT (rbSetF a t v) (rbSet a t v) (setf_eq a t v)) (rb_store m t h a v)
 
