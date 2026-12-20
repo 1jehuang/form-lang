@@ -242,3 +242,343 @@ def DValid (g : DGraph) (p : DPlan) : Prop :=
               (dcvOrdered DRect dcvSeparated (dBoxes p)))
          (And (dcvAligned DEdge DWire (dcvWireOK g p) (dEdges g) (dWires p))
               (dcvOrderedAligned DEdge DWire dcvCompatibleOK (dEdges g) (dWires p))))
+
+# Reflection combinators. All equivalences are constructive.
+theorem dcv_and {a b : Bit} {P Q : Prop} (ha : Iff (Holds a) P) (hb : Iff (Holds b) Q) :
+    Iff (Holds (andB a b)) (And P Q) :=
+  iff_intro (Holds (andB a b)) (And P Q)
+    (fun (h : Holds (andB a b)) => and_split a b h (And P Q)
+      (fun (u : Holds a) (v : Holds b) => and_intro (mp (Holds a) P ha u) (mp (Holds b) Q hb v)))
+    (fun (h : And P Q) => h (Holds (andB a b))
+      (fun (u : P) (v : Q) => mpr (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b)
+        (and_intro (mpr (Holds a) P ha u) (mpr (Holds b) Q hb v))))
+
+theorem dcv_or {a b : Bit} {P Q : Prop} (ha : Iff (Holds a) P) (hb : Iff (Holds b) Q) :
+    Iff (Holds (orB a b)) (Or P Q) :=
+  iff_intro (Holds (orB a b)) (Or P Q)
+    (fun (h : Holds (orB a b)) => or_split a b h (Or P Q)
+      (fun (u : Holds a) => @or_inl P Q (mp (Holds a) P ha u))
+      (fun (v : Holds b) => @or_inr P Q (mp (Holds b) Q hb v)))
+    (fun (h : Or P Q) => mpr (Holds (orB a b)) (Or (Holds a) (Holds b)) (holds_orB a b)
+      (h (Or (Holds a) (Holds b))
+        (fun (u : P) => @or_inl (Holds a) (Holds b) (mpr (Holds a) P ha u))
+        (fun (v : Q) => @or_inr (Holds a) (Holds b) (mpr (Holds b) Q hb v))))
+
+theorem dcv_not {a : Bit} {P : Prop} (ha : Iff (Holds a) P) : Iff (Holds (notB a)) (Not P) :=
+  iff_intro (Holds (notB a)) (Not P)
+    (fun (h : Holds (notB a)) (u : P) => not_use a h (mpr (Holds a) P ha u))
+    (fun (h : Not P) => bit_cases a (Holds (notB a))
+      (fun (u : Holds a) => h (mp (Holds a) P ha u) (Holds (notB a)))
+      (fun (v : Same a no) => pick_f Bit a no yes v))
+
+theorem dcv_le (a b : Nat) : Iff (Holds (leb a b)) (Le a b) :=
+  iff_intro (Le a b) (Le a b) (fun (h : Le a b) => h) (fun (h : Le a b) => h)
+theorem dcv_lt (a b : Nat) : Iff (Holds (leb (succ a) b)) (Lt a b) := dcv_le (succ a) b
+theorem dcv_eq (a b : Nat) : Iff (Holds (beq a b)) (Eq Nat a b) :=
+  iff_intro (Holds (beq a b)) (Eq Nat a b) (beq_sound a b) (beq_complete a b)
+
+theorem dcv_forward {P Q : Prop} (h : Iff P Q) : P -> Q := mp P Q h
+theorem dcv_backward {P Q : Prop} (h : Iff P Q) : Q -> P := mpr P Q h
+theorem dcv_trans {P Q R : Prop} (h : Iff P Q) (k : Iff Q R) : Iff P R :=
+  iff_intro P R (fun (p : P) => mp Q R k (mp P Q h p)) (fun (r : R) => mpr P Q h (mpr Q R k r))
+
+# Positional lookup lemmas. In particular a zip at i exists exactly when
+# both inputs have the indicated components there, even on unequal lists.
+def dcvGet (A : Type) (xs : List A) (i : Nat) (x : A) : Prop :=
+  Eq (Option A) (getO A xs i) (some A x)
+
+theorem dcv_get_nil (A : Type) (i : Nat) (x : A) (h : dcvGet A (nilL A) i x) : Falsity :=
+  opt_none_ne_some A x (drop_nil A i (fun (l : List A) => Eq (Option A) (headO A l) (some A x)) h)
+
+theorem dcv_get_cons (A : Type) (x : A) (xs : List A) (i : Nat) (y : A) :
+    Iff (dcvGet A (consL A x xs) (succ i) y) (dcvGet A xs i y) :=
+  iff_intro (dcvGet A (consL A x xs) (succ i) y) (dcvGet A xs i y)
+    (nth_succ_cons A x xs i (fun (o : Option A) => Eq (Option A) o (some A y)))
+    (fun (h : dcvGet A xs i y) =>
+      @eq_trans (Option A) (getO A (consL A x xs) (succ i)) (getO A xs i) (some A y) (nth_succ_cons A x xs i) h)
+
+theorem dcv_pair_intro (A B : Type) (x : A) (y : B) : forall (z : Prod A B),
+    Eq A x (fst A B z) -> Eq B y (snd A B z) ->
+    Eq (Option (Prod A B)) (some (Prod A B) (pair A B x y)) (some (Prod A B) z) :=
+  let K := fun (z : Prod A B) => Eq (Option (Prod A B)) (some (Prod A B) (pair A B x y)) (some (Prod A B) z);
+  prodInd A B (fun (z : Prod A B) => Eq A x (fst A B z) -> Eq B y (snd A B z) -> K z)
+    (fun (a : A) (b : B) (ha : Eq A x a) (hb : Eq B y b) =>
+      ha (fun (u : A) => K (pair A B u b))
+        (hb (fun (v : B) => K (pair A B x v)) (eq_refl (some (Prod A B) (pair A B x y)))))
+
+theorem dcv_zip_head (A B : Type) (x : A) (xs : List A) (y : B) (ys : List B) (z : Prod A B) :
+    Iff (dcvGet (Prod A B) (dcvZip A B (consL A x xs) (consL B y ys)) zero z)
+        (dcvAt A B (consL A x xs) (consL B y ys) zero z) :=
+  let T := Prod A B;
+  let H := Eq (Option T) (some T (pair A B x y)) (some T z);
+  let X := Eq (Option A) (some A x) (some A (fst A B z));
+  let Y := Eq (Option B) (some B y) (some B (snd A B z));
+  iff_intro H (And X Y)
+    (fun (h : H) =>
+      have e : Eq T (pair A B x y) z := opt_some_inj T (pair A B x y) z h;
+      @and_intro X Y
+        (e (fun (q : T) => Eq (Option A) (some A x) (some A (fst A B q))) (eq_refl (some A x)))
+        (e (fun (q : T) => Eq (Option B) (some B y) (some B (snd A B q))) (eq_refl (some B y))))
+    (fun (h : And X Y) => h H (fun (hx : X) (hy : Y) =>
+      dcv_pair_intro A B x y z (opt_some_inj A x (fst A B z) hx) (opt_some_inj B y (snd A B z) hy)))
+
+theorem dcv_shift_at (A B : Type) (x : A) (xs : List A) (y : B) (ys : List B) (i : Nat) (z : Prod A B) :
+    Iff (dcvAt A B xs ys i z) (dcvAt A B (consL A x xs) (consL B y ys) (succ i) z) :=
+  let H := dcvAt A B xs ys i z;
+  let K := dcvAt A B (consL A x xs) (consL B y ys) (succ i) z;
+  let X := fst A B z;
+  let Y := snd A B z;
+  iff_intro H K
+    (fun (h : H) => h K (fun (hx : dcvGet A xs i X) (hy : dcvGet B ys i Y) =>
+      and_intro (dcv_backward (dcv_get_cons A x xs i X) hx) (dcv_backward (dcv_get_cons B y ys i Y) hy)))
+    (fun (k : K) => k H (fun (hx : dcvGet A (consL A x xs) (succ i) X) (hy : dcvGet B (consL B y ys) (succ i) Y) =>
+      and_intro (dcv_forward (dcv_get_cons A x xs i X) hx) (dcv_forward (dcv_get_cons B y ys i Y) hy)))
+
+theorem dcv_zip_get (A B : Type) (z : Prod A B) : forall (xs : List A) (ys : List B) (i : Nat),
+    Iff (dcvGet (Prod A B) (dcvZip A B xs ys) i z) (dcvAt A B xs ys i z) :=
+  let T := Prod A B;
+  let K := fun (xs : List A) (ys : List B) (i : Nat) => Iff (dcvGet T (dcvZip A B xs ys) i z) (dcvAt A B xs ys i z);
+  lind A (fun (xs : List A) => forall (ys : List B) (i : Nat), K xs ys i)
+    (fun (ys : List B) (i : Nat) =>
+      let H := dcvGet T (nilL T) i z;
+      let R := dcvAt A B (nilL A) ys i z;
+      iff_intro H R (fun (h : H) => dcv_get_nil T i z h R)
+        (fun (r : R) => r H (fun (hx : dcvGet A (nilL A) i (fst A B z)) (hy : dcvGet B ys i (snd A B z)) =>
+          dcv_get_nil A i (fst A B z) hx H)))
+    (fun (x : A) (xs : List A) (ih : forall (ys : List B) (i : Nat), K xs ys i) =>
+      let X := consL A x xs;
+      lind B (fun (ys : List B) => forall (i : Nat), K X ys i)
+        (fun (i : Nat) =>
+          let H := dcvGet T (nilL T) i z;
+          let R := dcvAt A B X (nilL B) i z;
+          iff_intro H R (fun (h : H) => dcv_get_nil T i z h R)
+            (fun (r : R) => r H (fun (hx : dcvGet A X i (fst A B z)) (hy : dcvGet B (nilL B) i (snd A B z)) =>
+              dcv_get_nil B i (snd A B z) hy H)))
+        (fun (y : B) (ys : List B) (unused : forall (i : Nat), K X ys i) (i : Nat) =>
+          nat_cases i (K X (consL B y ys)) (dcv_zip_head A B x xs y ys z)
+            (fun (j : Nat) =>
+              have q : Iff (dcvGet T (dcvZip A B xs ys) j z) (dcvAt A B xs ys j z) := ih ys j;
+              dcv_trans (dcv_get_cons T (pair A B x y) (dcvZip A B xs ys) j z)
+                (dcv_trans q (dcv_shift_at A B x xs y ys j z)))))
+
+theorem dcv_zip_mem (A B : Type) (xs : List A) (ys : List B) (z : Prod A B) :
+    Iff (Mem (Prod A B) z (dcvZip A B xs ys)) (dcvMatch A B xs ys z) :=
+  let T := Prod A B;
+  let zs := dcvZip A B xs ys;
+  let M := dcvMatch A B xs ys z;
+  dcv_trans (mem_iff_nth T z zs)
+    (iff_intro (NthP T z zs) M
+      (fun (h : NthP T z zs) => h M (fun (i : Nat) (k : dcvGet T zs i z) =>
+        @ex_intro Nat (fun (j : Nat) => dcvAt A B xs ys j z) i (dcv_forward (dcv_zip_get A B z xs ys i) k)))
+      (fun (m : M) => m (NthP T z zs) (fun (i : Nat) (k : dcvAt A B xs ys i z) =>
+        @ex_intro Nat (fun (j : Nat) => dcvGet T zs j z) i (dcv_backward (dcv_zip_get A B z xs ys i) k))))
+
+theorem dcv_each (A : Type) (f : A -> Bit) (P : A -> Prop)
+    (h : forall (x : A), Iff (Holds (f x)) (P x)) (xs : List A) :
+    Iff (Holds (all A f xs)) (dcvEach A P xs) :=
+  dcv_trans (all_true A f xs)
+    (iff_intro (AllP A f xs) (dcvEach A P xs)
+      (fun (k : AllP A f xs) (x : A) (m : Mem A x xs) => dcv_forward (h x) (k x m))
+      (fun (k : dcvEach A P xs) (x : A) (m : Mem A x xs) => dcv_backward (h x) (k x m)))
+
+theorem dcv_aligned (A B : Type) (f : Prod A B -> Bit) (P : Prod A B -> Prop)
+    (h : forall (z : Prod A B), Iff (Holds (f z)) (P z)) (xs : List A) (ys : List B) :
+    Iff (Holds (all (Prod A B) f (dcvZip A B xs ys))) (dcvAligned A B P xs ys) :=
+  let T := Prod A B;
+  let zs := dcvZip A B xs ys;
+  dcv_trans (dcv_each T f P h zs)
+    (iff_intro (dcvEach T P zs) (dcvAligned A B P xs ys)
+      (fun (k : dcvEach T P zs) (z : T) (m : dcvMatch A B xs ys z) =>
+        k z (dcv_backward (dcv_zip_mem A B xs ys z) m))
+      (fun (k : dcvAligned A B P xs ys) (z : T) (m : Mem T z zs) =>
+        k z (dcv_forward (dcv_zip_mem A B xs ys z) m)))
+
+theorem dcv_exists_aligned (A B : Type) (f : Prod A B -> Bit) (P : Prod A B -> Prop)
+    (h : forall (z : Prod A B), Iff (Holds (f z)) (P z)) (xs : List A) (ys : List B) :
+    Iff (Holds (any (Prod A B) f (dcvZip A B xs ys)))
+        (Ex (Prod A B) (fun (z : Prod A B) => And (dcvMatch A B xs ys z) (P z))) :=
+  let T := Prod A B;
+  let zs := dcvZip A B xs ys;
+  let X := fun (z : T) => And (Mem T z zs) (Holds (f z));
+  let Y := fun (z : T) => And (dcvMatch A B xs ys z) (P z);
+  dcv_trans (any_true T f zs)
+    (iff_intro (Ex T X) (Ex T Y)
+      (fun (k : Ex T X) => k (Ex T Y) (fun (z : T) (u : X z) =>
+        u (Ex T Y) (fun (m : Mem T z zs) (p : Holds (f z)) => @ex_intro T Y z
+          (and_intro (dcv_forward (dcv_zip_mem A B xs ys z) m) (dcv_forward (h z) p)))))
+      (fun (k : Ex T Y) => k (Ex T X) (fun (z : T) (u : Y z) =>
+        u (Ex T X) (fun (m : dcvMatch A B xs ys z) (p : P z) => @ex_intro T X z
+          (and_intro (dcv_backward (dcv_zip_mem A B xs ys z) m) (dcv_backward (h z) p))))))
+
+# Split i < j into i = 0 < j, or both indices in the tail. This relates
+# the triangular scan to all and only ordered pairs of distinct positions.
+theorem dcv_ordered_intro (A : Type) (P : A -> A -> Prop) (x : A) (xs : List A)
+    (head : dcvEach A (P x) xs) (tail : dcvOrdered A P xs) : dcvOrdered A P (consL A x xs) :=
+  fun (i j : Nat) (a b : A) =>
+    let X := consL A x xs;
+    let F := fun (k l : Nat) => Lt k l -> dcvGet A X k a -> dcvGet A X l b -> P a b;
+    nat_cases j (F i)
+      (fun (bad : Lt i zero) => not_succ_le_zero i (dcvGet A X i a -> dcvGet A X zero b -> P a b) bad)
+      (fun (l : Nat) => nat_cases i (fun (k : Nat) => F k (succ l))
+        (fun (lt : Lt zero (succ l)) (ha : dcvGet A X zero a) (hb : dcvGet A X (succ l) b) =>
+          opt_some_inj A x a ha (fun (v : A) => P v b)
+            (head b (dcv_backward (mem_iff_nth A b xs)
+              (@ex_intro Nat (fun (n : Nat) => dcvGet A xs n b) l (dcv_forward (dcv_get_cons A x xs l b) hb)))))
+        (fun (k : Nat) (lt : Lt (succ k) (succ l)) (ha : dcvGet A X (succ k) a) (hb : dcvGet A X (succ l) b) =>
+          tail k l a b lt (dcv_forward (dcv_get_cons A x xs k a) ha) (dcv_forward (dcv_get_cons A x xs l b) hb)))
+
+theorem dcv_ordered_cons (A : Type) (P : A -> A -> Prop) (x : A) (xs : List A) :
+    Iff (And (dcvEach A (P x) xs) (dcvOrdered A P xs)) (dcvOrdered A P (consL A x xs)) :=
+  let H := dcvEach A (P x) xs;
+  let T := dcvOrdered A P xs;
+  let R := dcvOrdered A P (consL A x xs);
+  iff_intro (And H T) R
+    (fun (k : And H T) => k R (dcv_ordered_intro A P x xs))
+    (fun (r : R) => @and_intro H T
+      (fun (y : A) (m : Mem A y xs) => dcv_forward (mem_iff_nth A y xs) m (P x y)
+        (fun (j : Nat) (hy : dcvGet A xs j y) =>
+          r zero (succ j) x y holds_yes (eq_refl (some A x)) (dcv_backward (dcv_get_cons A x xs j y) hy)))
+      (fun (i j : Nat) (a b : A) (lt : Lt i j) (ha : dcvGet A xs i a) (hb : dcvGet A xs j b) =>
+        r (succ i) (succ j) a b lt (dcv_backward (dcv_get_cons A x xs i a) ha) (dcv_backward (dcv_get_cons A x xs j b) hb)))
+
+theorem dcv_pairs (A : Type) (f : A -> A -> Bit) (P : A -> A -> Prop)
+    (h : forall (x y : A), Iff (Holds (f x y)) (P x y)) : forall (xs : List A),
+    Iff (Holds (dcvPairs A f xs)) (dcvOrdered A P xs) :=
+  lind A (fun (xs : List A) => Iff (Holds (dcvPairs A f xs)) (dcvOrdered A P xs))
+    (iff_intro (Holds yes) (dcvOrdered A P (nilL A))
+      (fun (ok : Holds yes) (i j : Nat) (a b : A) (lt : Lt i j) (ha : dcvGet A (nilL A) i a) =>
+        dcv_get_nil A i a ha (dcvGet A (nilL A) j b -> P a b))
+      (fun (r : dcvOrdered A P (nilL A)) => holds_yes))
+    (fun (x : A) (xs : List A) (ih : Iff (Holds (dcvPairs A f xs)) (dcvOrdered A P xs)) =>
+      dcv_trans (dcv_and (dcv_each A (f x) (P x) (h x) xs) ih) (dcv_ordered_cons A P x xs))
+
+theorem dcv_pairs_aligned (A B : Type) (f : Prod A B -> Prod A B -> Bit) (P : Prod A B -> Prod A B -> Prop)
+    (h : forall (x y : Prod A B), Iff (Holds (f x y)) (P x y)) (xs : List A) (ys : List B) :
+    Iff (Holds (dcvPairs (Prod A B) f (dcvZip A B xs ys))) (dcvOrderedAligned A B P xs ys) :=
+  let T := Prod A B;
+  let zs := dcvZip A B xs ys;
+  let H := dcvOrdered T P zs;
+  let R := dcvOrderedAligned A B P xs ys;
+  dcv_trans (dcv_pairs T f P h zs)
+    (iff_intro H R
+      (fun (k : H) (i j : Nat) (x y : T) (lt : Lt i j) (hx : dcvAt A B xs ys i x) (hy : dcvAt A B xs ys j y) =>
+        k i j x y lt (dcv_backward (dcv_zip_get A B x xs ys i) hx) (dcv_backward (dcv_zip_get A B y xs ys j) hy))
+      (fun (k : R) (i j : Nat) (x y : T) (lt : Lt i j) (hx : dcvGet T zs i x) (hy : dcvGet T zs j y) =>
+        k i j x y lt (dcv_forward (dcv_zip_get A B x xs ys i) hx) (dcv_forward (dcv_zip_get A B y xs ys j) hy)))
+
+# Reflect the primitive comparisons and the two finite case splits.
+theorem dcv_empty : forall (t : DText), Iff (Holds (dNull Nat t)) (Eq DText t dEmpty) :=
+  lind Nat (fun (t : DText) => Iff (Holds (dNull Nat t)) (Eq DText t dEmpty))
+    (iff_intro (Holds yes) (Eq DText dEmpty dEmpty)
+      (fun (h : Holds yes) => eq_refl dEmpty) (fun (e : Eq DText dEmpty dEmpty) => holds_yes))
+    (fun (x : Nat) (xs : DText) (ih : Iff (Holds (dNull Nat xs)) (Eq DText xs dEmpty)) =>
+      let E := Eq DText (dPut x xs) dEmpty;
+      iff_intro (Holds no) E (fun (h : Holds no) => holds_no h E)
+        (fun (e : E) => e (fun (t : DText) => IsNo (dNull Nat t)) truth (Holds no)))
+
+theorem dcv_flat : forall (s : DShape),
+    Iff (Holds (dShapeRec (fun (k : DShape) => Bit) yes yes no yes no s)) (dcvFlat s) :=
+  have y : Iff (Holds yes) Truth := iff_intro (Holds yes) Truth
+    (fun (h : Holds yes) => truth) (fun (h : Truth) => holds_yes);
+  have n : Iff (Holds no) Falsity := iff_intro (Holds no) Falsity holds_no (fun (f : Falsity) => f (Holds no));
+  dShapeInd (fun (s : DShape) => Iff (Holds (dShapeRec (fun (k : DShape) => Bit) yes yes no yes no s)) (dcvFlat s))
+    y y n y n
+
+theorem dcv_canvas (g : DGraph) (p : DPlan) : Iff (Holds (dcvCanvas g p)) (dcvCanvasOK g p) :=
+  dcv_and (dcv_and (dcv_lt zero (dWidth p)) (dcv_lt zero (dHeight p)))
+    (dcv_and (dcv_eq (length DRect (dBoxes p)) (length DNode (dNodes g)))
+             (dcv_eq (length DWire (dWires p)) (length DEdge (dEdges g))))
+
+theorem dcv_fits (p : DPlan) (r : DRect) (hw hh : Nat) :
+    Iff (Holds (dcvFits p r hw hh)) (dcvEnvelope p r hw hh) :=
+  dcv_and (dcv_and (dcv_eq (dHW r) hw) (dcv_eq (dHH r) hh))
+    (dcv_and (dcv_and (dcv_le (dHW r) (dCX r)) (dcv_le (dHH r) (dCY r)))
+             (dcv_and (dcv_le (dRight r) (dWidth p)) (dcv_le (dBottom r) (dHeight p))))
+
+theorem dcv_node (p : DPlan) (z : Prod DNode DRect) : Iff (Holds (dcvNode p z)) (dcvNodeOK p z) :=
+  let v := fst DNode DRect z;
+  dcv_fits p (snd DNode DRect z) (dNodeHW v) (dNodeHH v)
+
+theorem dcv_apart (a b : DRect) : Iff (Holds (dcvApart a b)) (dcvSeparated a b) :=
+  dcv_or (dcv_or (dcv_lt (dRight a) (dLeft b)) (dcv_lt (dRight b) (dLeft a)))
+         (dcv_or (dcv_lt (dBottom a) (dTop b)) (dcv_lt (dBottom b) (dTop a)))
+
+theorem dcv_inside (p : DPlan) (t : DPoint) : Iff (Holds (dcvInside p t)) (dcvInCanvas p t) :=
+  dcv_and (dcv_le (dX t) (dWidth p)) (dcv_le (dY t) (dHeight p))
+
+theorem dcv_side (s : DShape) (lo mid hi t : Nat) :
+    Iff (Holds (dcvSide s lo mid hi t)) (dcvOnSide s lo mid hi t) :=
+  dcv_and (dcv_and (dcv_lt lo t) (dcv_lt t hi)) (dcv_or (dcv_flat s) (dcv_eq t mid))
+
+theorem dcv_port (s : DShape) (r : DRect) (t : DPoint) :
+    Iff (Holds (dcvPort s r t)) (dcvOnBoundary s r t) :=
+  dcv_or (dcv_and (dcv_or (dcv_eq (dX t) (dLeft r)) (dcv_eq (dX t) (dRight r)))
+                  (dcv_side s (dTop r) (dCY r) (dBottom r) (dY t)))
+         (dcv_and (dcv_or (dcv_eq (dY t) (dTop r)) (dcv_eq (dY t) (dBottom r)))
+                  (dcv_side s (dLeft r) (dCX r) (dRight r) (dX t)))
+
+theorem dcv_endpoint (g : DGraph) (p : DPlan) (i : Nat) (t : DPoint) :
+    Iff (Holds (dcvEndpoint g p i t)) (dcvAttached g p i t) :=
+  dcv_and (dcv_lt i (length DNode (dNodes g))) (dcv_port (dShapeOf (dNodeAt g i)) (dBoxAt p i) t)
+
+theorem dcv_axis (u : dcvLeg) : Iff (Holds (dcvAxis u)) (dcvOrthogonal u) :=
+  dcv_or (dcv_and (dcv_eq (dX (dcvA u)) (dX (dcvB u))) (dcv_not (dcv_eq (dY (dcvA u)) (dY (dcvB u)))))
+         (dcv_and (dcv_eq (dY (dcvA u)) (dY (dcvB u))) (dcv_not (dcv_eq (dX (dcvA u)) (dX (dcvB u)))))
+
+theorem dcv_outside (a b lo hi : Nat) : Iff (Holds (dcvOutside a b lo hi)) (dcvOneSide a b lo hi) :=
+  dcv_or (dcv_and (dcv_le a lo) (dcv_le b lo)) (dcv_and (dcv_le hi a) (dcv_le hi b))
+
+theorem dcv_clear (u : dcvLeg) (r : DRect) : Iff (Holds (dcvClear u r)) (dcvAvoids u r) :=
+  dcv_or (dcv_outside (dX (dcvA u)) (dX (dcvB u)) (dLeft r) (dRight r))
+         (dcv_outside (dY (dcvA u)) (dY (dcvB u)) (dTop r) (dBottom r))
+
+theorem dcv_safe (p : DPlan) (u : dcvLeg) : Iff (Holds (dcvSafe p u)) (dcvLegOK p u) :=
+  dcv_and (dcv_axis u) (dcv_each DRect (dcvClear u) (dcvAvoids u) (dcv_clear u) (dBoxes p))
+
+theorem dcv_between (a t b : Nat) : Iff (Holds (dcvBetween a t b)) (dcvInterval a t b) :=
+  dcv_or (dcv_and (dcv_le a t) (dcv_le t b)) (dcv_and (dcv_le b t) (dcv_le t a))
+
+theorem dcv_contains (t : DPoint) (u : dcvLeg) : Iff (Holds (dcvContains t u)) (dcvOnLeg t u) :=
+  dcv_and (dcv_between (dX (dcvA u)) (dX t) (dX (dcvB u)))
+          (dcv_between (dY (dcvA u)) (dY t) (dY (dcvB u)))
+
+# Lift the geometry to captions, paths, and interference between wires.
+theorem dcv_label (p : DPlan) (e : DEdge) (r : DRect) (ts : List DPoint) :
+    Iff (Holds (dcvLabel p e r (dcvLegs ts))) (dcvLabelOK p e r ts) :=
+  dcv_or (dcv_empty (dCaption e))
+    (dcv_and (dcv_fits p r (dTagHW e) (dTagHH e))
+      (dcv_and (dcv_each DRect (dcvApart r) (dcvSeparated r) (dcv_apart r) (dBoxes p))
+        (dcv_exists_aligned DPoint DPoint (dcvContains (dCenter r)) (dcvOnLeg (dCenter r))
+          (dcv_contains (dCenter r)) ts (tailL DPoint ts))))
+
+theorem dcv_wire (g : DGraph) (p : DPlan) (z : dcvRoute) :
+    Iff (Holds (dcvWire g p z)) (dcvWireOK g p z) :=
+  let e := dcvE z;
+  let ts := dPath (dcvW z);
+  let n := length DPoint ts;
+  dcv_and (dcv_le two n)
+    (dcv_and (dcv_and (dcv_endpoint g p (dSource e) (dGet DPoint dOrigin ts zero))
+                      (dcv_endpoint g p (dTarget e) (dGet DPoint dOrigin ts (pred n))))
+      (dcv_and (dcv_and (dcv_each DPoint (dcvInside p) (dcvInCanvas p) (dcv_inside p) ts)
+                        (dcv_aligned DPoint DPoint (dcvSafe p) (dcvLegOK p) (dcv_safe p) ts (tailL DPoint ts)))
+               (dcv_label p e (dTag (dcvW z)) ts)))
+
+theorem dcv_protect (a b : dcvRoute) : Iff (Holds (dcvProtect a b)) (dcvProtected a b) :=
+  let ts := dPath (dcvW b);
+  let r := dTag (dcvW a);
+  dcv_or (dcv_empty (dCaption (dcvE a)))
+    (dcv_aligned DPoint DPoint (fun (u : dcvLeg) => dcvClear u r) (fun (u : dcvLeg) => dcvAvoids u r)
+      (fun (u : dcvLeg) => dcv_clear u r) ts (tailL DPoint ts))
+
+theorem dcv_compatible (a b : dcvRoute) : Iff (Holds (dcvCompatible a b)) (dcvCompatibleOK a b) :=
+  dcv_and (dcv_or (dcv_or (dcv_empty (dCaption (dcvE a))) (dcv_empty (dCaption (dcvE b))))
+                  (dcv_apart (dTag (dcvW a)) (dTag (dcvW b))))
+          (dcv_and (dcv_protect a b) (dcv_protect b a))
+
+# Soundness and completeness for every graph and every proposed plan.
+theorem d_valid_iff (g : DGraph) (p : DPlan) : Iff (Holds (dValid g p)) (DValid g p) :=
+  dcv_and (dcv_canvas g p)
+    (dcv_and (dcv_and (dcv_aligned DNode DRect (dcvNode p) (dcvNodeOK p) (dcv_node p) (dNodes g) (dBoxes p))
+                      (dcv_pairs DRect dcvApart dcvSeparated dcv_apart (dBoxes p)))
+             (dcv_and (dcv_aligned DEdge DWire (dcvWire g p) (dcvWireOK g p) (dcv_wire g p) (dEdges g) (dWires p))
+                      (dcv_pairs_aligned DEdge DWire dcvCompatible dcvCompatibleOK dcv_compatible (dEdges g) (dWires p))))
