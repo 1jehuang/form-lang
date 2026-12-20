@@ -291,3 +291,80 @@ theorem kp_ok_valid (ss ds : Nat) (s : MSt) (ok : kpOkG {CL} s) : kpValid ss ds 
 # Lean `count`.
 def kpCount : Nat -> Nat -> MSt -> Nat := fun (ss ds : Nat) (s : MSt) => pick Nat (kpValidB ss ds s) (sregs s zero) zero
 """)
+P("""# Lean `Channel`: distinct owners and offset + size <= 4096 make the windows apart.
+theorem kp_mul_up (a : Nat) : forall (d : Nat), Le (mul kp4096 a) (mul kp4096 (add a d)) :=
+  natInd (fun (d : Nat) => Le (mul kp4096 a) (mul kp4096 (add a d))) (le_refl (mul kp4096 a))
+    (fun (d : Nat) (ih : Le (mul kp4096 a) (mul kp4096 (add a d))) => le_trans (mul kp4096 a) (mul kp4096 (add a d)) (add (mul kp4096 (add a d)) kp4096) ih (le_add_r (mul kp4096 (add a d)) kp4096))
+theorem kp_mul_mono (a b : Nat) (h : Le a b) : Le (mul kp4096 a) (mul kp4096 b) :=
+  @eq_subst Nat (add a (natSub b a)) b (fun (z : Nat) => Le (mul kp4096 a) (mul kp4096 z))
+    (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b h)) (kp_mul_up a (natSub b a))
+theorem kp_apart1 (so sf ss dn df : Nat) (lt : Lt so dn) (fs : Le (add sf ss) kp4096) : Le (add (kpBase so sf) ss) (kpBase dn df) :=
+  le_trans (add (kpBase so sf) ss) (mul kp4096 dn) (kpBase dn df)
+    (le_trans (add (kpBase so sf) ss) (mul kp4096 (succ so)) (mul kp4096 dn)
+      (@eq_subst Nat (add (mul kp4096 so) (add sf ss)) (add (kpBase so sf) ss) (fun (z : Nat) => Le z (mul kp4096 (succ so))) (@eq_symm Nat (add (kpBase so sf) ss) (add (mul kp4096 so) (add sf ss)) (add_assoc (mul kp4096 so) sf ss))
+        (add_le_add_l (add sf ss) kp4096 (mul kp4096 so) fs))
+      (kp_mul_mono (succ so) dn lt))
+    (le_add_r (mul kp4096 dn) df)
+theorem kp_apart (so sf ss dn df ds : Nat) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) : kpApart (kpBase so sf) ss (kpBase dn df) ds :=
+  lt_or_le so dn (kpApart (kpBase so sf) ss (kpBase dn df) ds)
+    (fun (l : Lt so dn) => @or_inl (Le (add (kpBase so sf) ss) (kpBase dn df)) (Le (add (kpBase dn df) ds) (kpBase so sf)) (kp_apart1 so sf ss dn df l fs))
+    (fun (l : Le dn so) => lt_or_le dn so (kpApart (kpBase so sf) ss (kpBase dn df) ds)
+      (fun (l2 : Lt dn so) => @or_inr (Le (add (kpBase so sf) ss) (kpBase dn df)) (Le (add (kpBase dn df) ds) (kpBase so sf)) (kp_apart1 dn df ds so sf l2 fd))
+      (fun (l2 : Le so dn) => ne (le_antisymm so dn l2 l) (kpApart (kpBase so sf) ss (kpBase dn df) ds)))
+""")
+P("""# Lean `transfer_run`: total, guarded, with receipt `count` and the copy.
+theorem kp_clamp_s (ss ds : Nat) : Le (kpClamp ss ds) ss := bn_leb_trans (kpClamp ss ds) (nmin ss ds) ss (nmin_le_r kp1500 (nmin ss ds)) (nmin_le_l ss ds)
+theorem kp_clamp_d (ss ds : Nat) : Le (kpClamp ss ds) ds := bn_leb_trans (kpClamp ss ds) (nmin ss ds) ds (nmin_le_r kp1500 (nmin ss ds)) (nmin_le_r ss ds)
+def kpSafe : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> MSt -> Basic -> MSt -> Prop := fun (so sf ss dn df ds : Nat) (s : MSt) => kpSafeG (kpValid ss ds s) (kpBase so sf) ss (kpBase dn df) ds (sregs s zero)
+theorem kp_run (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s : MSt) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) :
+    GG (kpSafe so sf ss dn df ds s) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s)) (kpTransfer so sf ss dn df ds) s :=
+  bn_bit_cases (kpValidB ss ds s) (GG (kpSafe so sf ss dn df ds s) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s)) (kpTransfer so sf ss dn df ds) s)
+    (fun (e : Eq Bit (kpValidB ss ds s) yes) =>
+      @eq_subst Nat (sregs s zero) (kpCount ss ds s) (fun (z : Nat) => GG (kpSafe so sf ss dn df ds s) (kpR (kpBase so sf) (kpBase dn df) M z) (kpTransfer so sf ss dn df ds) s)
+        (@eq_symm Nat (kpCount ss ds s) (sregs s zero) (@bn_pick_yes Nat (kpValidB ss ds s) (sregs s zero) zero e))
+        (kp_run_ok (kpValid ss ds s) (kpClamp ss ds) (kpBase so sf) ss (kpBase dn df) ds M wf s view (kp_valid_b ss ds s e) (kp_clamp_s ss ds) (kp_clamp_d ss ds) (kp_apart so sf ss dn df ds ne fs fd) (kp_valid_ok ss ds s (kp_valid_b ss ds s e))))
+    (fun (e : Eq Bit (kpValidB ss ds s) no) =>
+      @eq_subst Nat zero (kpCount ss ds s) (fun (z : Nat) => GG (kpSafe so sf ss dn df ds s) (kpR (kpBase so sf) (kpBase dn df) M z) (kpTransfer so sf ss dn df ds) s)
+        (@eq_symm Nat (kpCount ss ds s) zero (@bn_pick_no Nat (kpValidB ss ds s) (sregs s zero) zero e))
+        (kp_run_bad (kpValid ss ds s) (kpClamp ss ds) (kpBase so sf) ss (kpBase dn df) ds M wf s view
+          (fun (ok : kpOkG (kpClamp ss ds) s) => yes_ne_no (@eq_trans Bit yes (kpValidB ss ds s) no (@eq_symm Bit (kpValidB ss ds s) yes (kp_b_valid ss ds s (kp_ok_valid ss ds s ok))) e))))
+# Lean `terminates`.
+theorem kp_terminates (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s : MSt) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) :
+    Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c)) :=
+  gg_steps (kpSafe so sf ss dn df ds s) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s)) (kpTransfer so sf ss dn df ds) s (kp_run so sf ss dn df ds M wf s view ne fs fd)
+# Lean `contract`: every machine run of the code is the guarded run, with receipt and copy.
+theorem kp_contract (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s t : MSt) (c : Cost) (run : Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) :
+    And (GEval (kpSafe so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) t) :=
+  gg_contract (kpSafe so sf ss dn df ds s) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s)) (kpTransfer so sf ss dn df ds) s t c (kp_run so sf ss dn df ds M wf s view ne fs fd) run
+""")
+P("""# Lean `no_partial`: a rejected call returns 0 and leaves memory unchanged.
+theorem kp_count_bad (ss ds : Nat) (s : MSt) (bad : Not (kpValid ss ds s)) : Eq Nat (kpCount ss ds s) zero :=
+  bn_bit_cases (kpValidB ss ds s) (Eq Nat (kpCount ss ds s) zero)
+    (fun (e : Eq Bit (kpValidB ss ds s) yes) => bad (kp_valid_b ss ds s e) (Eq Nat (kpCount ss ds s) zero))
+    (fun (e : Eq Bit (kpValidB ss ds s) no) => @bn_pick_no Nat (kpValidB ss ds s) (sregs s zero) zero e)
+theorem kp_count_ok (ss ds : Nat) (s : MSt) (ok : kpValid ss ds s) : Eq Nat (kpCount ss ds s) (sregs s zero) :=
+  @bn_pick_yes Nat (kpValidB ss ds s) (sregs s zero) zero (kp_b_valid ss ds s ok)
+theorem kp_no_partial (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s t : MSt) (c : Cost) (run : Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) (bad : Not (kpValid ss ds s)) :
+    And (Eq Nat (sregs t kc16) zero) (forall (a : Nat), Eq Nat (smem t a) (smem s a)) :=
+  @eq_subst Nat zero (kpCount ss ds s) (fun (z : Nat) => kpR (kpBase so sf) (kpBase dn df) M z t -> And (Eq Nat (sregs t kc16) zero) (forall (a : Nat), Eq Nat (smem t a) (smem s a)))
+    (@eq_symm Nat (kpCount ss ds s) zero (kp_count_bad ss ds s bad))
+    (fun (r : kpR (kpBase so sf) (kpBase dn df) M zero t) => @and_intro (Eq Nat (sregs t kc16) zero) (forall (a : Nat), Eq Nat (smem t a) (smem s a))
+      (@and_left (Eq Nat (sregs t kc16) zero) (forall (a : Nat), Eq Nat (smem t a) (wordView (kpCp (kpBase so sf) (kpBase dn df) M zero) a)) r)
+      (fun (a : Nat) => @eq_trans Nat (smem t a) (wordView (kpCp (kpBase so sf) (kpBase dn df) M zero) a) (smem s a)
+        (@and_right (Eq Nat (sregs t kc16) zero) (forall (a2 : Nat), Eq Nat (smem t a2) (wordView (kpCp (kpBase so sf) (kpBase dn df) M zero) a2)) r a)
+        (@eq_symm Nat (smem s a) (wordView (kpCp (kpBase so sf) (kpBase dn df) M zero) a) (kp_view0 (kpBase so sf) (kpBase dn df) M (smem s) view a))))
+    (@and_right (GEval (kpSafe so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) t) (kp_contract so sf ss dn df ds M wf s t c run view ne fs fd))
+# Lean `byte_result`, at the byte model: the final words are the view of the copied bytes.
+# (The word-to-getB extraction of Lean `byte_of_wordView` is OPEN: no Form getB lemma yet.)
+def kpOut : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> BtMem -> MSt -> BtMem := fun (so sf ss dn df ds : Nat) (M : BtMem) (s : MSt) => kpCp (kpBase so sf) (kpBase dn df) M (kpCount ss ds s)
+theorem kp_byte_result (so sf ss dn df ds : Nat) (M : BtMem) (wf : WF b256 M) (s t : MSt) (c : Cost) (run : Steps (kpCode so sf ss dn df ds) (ofNat zero) s (ofNat (ilen (kpCode so sf ss dn df ds))) t c) (view : forall (a : Nat), Eq Nat (smem s a) (wordView M a)) (ne : Not (Eq Nat so dn)) (fs : Le (add sf ss) kp4096) (fd : Le (add df ds) kp4096) :
+    And (WF b256 (kpOut so sf ss dn df ds M s)) (forall (a : Nat), Eq Nat (smem t a) (wordView (kpOut so sf ss dn df ds M s) a)) :=
+  @and_intro (WF b256 (kpOut so sf ss dn df ds M s)) (forall (a : Nat), Eq Nat (smem t a) (wordView (kpOut so sf ss dn df ds M s) a))
+    (kp_cp_wf (kpBase so sf) (kpBase dn df) M wf (kpCount ss ds s))
+    (@and_right (Eq Nat (sregs t kc16) (kpCount ss ds s)) (forall (a : Nat), Eq Nat (smem t a) (wordView (kpOut so sf ss dn df ds M s) a))
+      (@and_right (GEval (kpSafe so sf ss dn df ds s) (kpTransfer so sf ss dn df ds) s t c) (kpR (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) t) (kp_contract so sf ss dn df ds M wf s t c run view ne fs fd)))
+# Lean `delivered`.
+theorem kp_delivered (so sf ss dn df ds : Nat) (M : BtMem) (s : MSt) (ok : kpValid ss ds s) (i : Nat) (hi : Lt i (sregs s zero)) :
+    Eq Nat (kpOut so sf ss dn df ds M s (add (kpBase dn df) i)) (M (add (kpBase so sf) i)) :=
+  kp_cp_in (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) i (@eq_subst Nat (sregs s zero) (kpCount ss ds s) (fun (z : Nat) => Lt i z) (@eq_symm Nat (kpCount ss ds s) (sregs s zero) (kp_count_ok ss ds s ok)) hi)
+""")
