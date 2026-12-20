@@ -1,0 +1,49 @@
+# SelfHost.lean, discharged for the concrete bootstrap compiler.
+# SelfHost.form/SelfHostCost.form state the four theorems for an abstract
+# p under CompilerSpec, with a WireStmt premise (Form's Stmt is Church
+# encoded, Lean's inductive Stmt has no exotic terms). Here p is the real
+# StageMain stage1 at the standard ABI: CompilerSpec comes from
+# stage1_spec and WireStmt p from wire_stage1, so no premise on the
+# compiler remains. The input program a keeps WireStmt (encoding premise:
+# OPEN-premise for arbitrary inputs, see header of SelfHost.form).
+import SelfHost
+import SelfHostCost
+import StageSelfHost
+import StageWire
+import IsaWord
+
+theorem sh1_spec : forall (src : Count) (dst : Count), HostABI src dst -> CompilerSpec src dst (stage1 src dst)
+  by term fun (src : Count) (dst : Count) (h : HostABI src dst) =>
+    stage1_spec src dst (abi_src src dst h) (abi_dst src dst h)
+
+# bootstrap_fixpoint, no premise on stage1.
+theorem sh1_fixpoint : forall (src : Count) (dst : Count), HostABI src dst ->
+    forall (s : MSt), InputAt src (stage1 src dst) s -> Build dst (stage1 src dst) (stage1 src dst) s
+  by term fun (src : Count) (dst : Count) (h : HostABI src dst) =>
+    bootstrap_fixpoint src dst (stage1 src dst) (sh1_spec src dst h) (wire_stage1 src dst)
+
+# self_hosted_correct for stage1, applied to itself: the produced image runs.
+theorem sh1_correct_self : forall (src : Count) (dst : Count), HostABI src dst ->
+    forall (s : MSt), InputAt src (stage1 src dst) s -> forall (Z : Prop),
+    (forall (t : MSt) (c : Vec), Eval (stage1 src dst) s t c -> OutputAt dst (stage1 src dst) t -> Executes dst (stage1 src dst) t -> Z) -> Z
+  by term fun (src : Count) (dst : Count) (h : HostABI src dst) =>
+    self_hosted_correct src dst (stage1 src dst) (sh1_spec src dst h) (stage1 src dst) (wire_stage1 src dst)
+
+# self_hosted_optimal for stage1 on any wire input.
+theorem sh1_optimal : forall (src : Count) (dst : Count), HostABI src dst ->
+    forall (post : SpecI) (a : Stmt), WireStmt a -> SOptimal post a -> forall (s : MSt),
+    InputAt src a s -> Both (Build dst (stage1 src dst) a s) (MOptimal post (compileStmt a))
+  by term fun (src : Count) (dst : Count) (h : HostABI src dst) =>
+    self_hosted_optimal src dst (stage1 src dst) (sh1_spec src dst h)
+
+# Concrete instance: the standard ABI (IN = 2^20, OUT = 2^21) is inhabited,
+# so the theorems above apply to the real addresses.
+theorem sh1_pow : forall (k : Count), IsCount k -> PowTwo k (powI k)
+  by term fun (k : Count) (hk : IsCount k) => both_left (PowTwo k (powI k)) (forall (x : Count), PowTwo k x -> EqN (powI k) x) (pow_result k hk)
+theorem sh1_k : IsCount (timesI w5 w4) by term is_times w5 w4 sn5 sn4
+theorem sh1_abi : HostABI (powI (timesI w5 w4)) (powI (succN (timesI w5 w4)))
+  by term both_intro (PowTwo (timesI w5 w4) (powI (timesI w5 w4))) (PowTwo (succN (timesI w5 w4)) (powI (succN (timesI w5 w4))))
+    (sh1_pow (timesI w5 w4) sh1_k) (sh1_pow (succN (timesI w5 w4)) (is_succ (timesI w5 w4) sh1_k))
+theorem sh1_ex_fixpoint : forall (s : MSt), InputAt (powI (timesI w5 w4)) (stage1 (powI (timesI w5 w4)) (powI (succN (timesI w5 w4)))) s ->
+    Build (powI (succN (timesI w5 w4))) (stage1 (powI (timesI w5 w4)) (powI (succN (timesI w5 w4)))) (stage1 (powI (timesI w5 w4)) (powI (succN (timesI w5 w4)))) s
+  by term sh1_fixpoint (powI (timesI w5 w4)) (powI (succN (timesI w5 w4))) sh1_abi
