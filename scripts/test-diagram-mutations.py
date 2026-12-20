@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Reject stale diagram evidence in isolated copies of the real proof roots."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+# Root, implementation or witness, unchanged proof, unique edit.
+CASES = (
+    ('DiagramRender', 'DiagramSvg', 'd_svg_bytes',
+     b'dsWriteSvg g (dPlan w h bs ws)', b'dsWriteSvg g (dPlan (succ w) h bs ws)'),
+    ('DiagramRender', 'DiagramIntent', 'd_price_exact',
+     b'dCharge g p (dcsFast p)', b'dCharge g p zero'),
+    ('DiagramRender', 'DiagramProblem', 'd_legible_iff',
+     b'andB (dValid g p) (dReadable g p)', b'dValid g p'),
+    ('DiagramRetryFloor', 'DiagramRetryFloor', 'drf_lex',
+     b'dPut dn99 (dPut zero', b'dPut dn100 (dPut zero'),
+    ('DiagramBuildRivals', 'DiagramBuildRivals', 'dbrBoundary',
+     b'dbrLine dn34 dn48 dn79', b'dbrLine dn35 dn48 dn79'),
+    ('DiagramMinimax', 'DiagramOracle', 'dqa_ask_node',
+     b'dqMeter A ok score (fun (n : Nat) => n) succ',
+     b'dqMeter A ok score (fun (n : Nat) => n) (fun (n : Nat) => n)'),
+)
+
+
+def stage(directory, module):
+    path = directory / f'{module}.form'
+    if path.exists():
+        return
+    data = (ROOT/'FormLang'/path.name).read_bytes()
+    path.write_bytes(data)
+    for line in data.splitlines():
+        match = re.fullmatch(rb'import\s+([A-Za-z_]\w*)', line.partition(b'#')[0].strip())
+        if match:
+            stage(directory, match[1].decode())
+
+
+def reject(directory, root, proof, *inputs):
+    mode = '--filter' if inputs else '--check'
+    result = subprocess.run([ROOT/'form', mode, f'{root}.form', *inputs],
+                            cwd=directory, env={'PATH': ''}, capture_output=True)
+    expected = f'declaration {proof} failed type checking\n'.encode()
+    if result.returncode != 1 or result.stderr != expected or (inputs and result.stdout):
+        raise SystemExit(f'{root} {mode}: expected rejection at {proof}, got exit {result.returncode}, '
+                         f'{len(result.stdout)} stdout bytes, stderr {result.stderr!r}')
+    print(f'PASS: {root} {mode} rejected at {proof}')
+
+
+def main():
+    for root, module, proof, before, after in CASES:
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR') or None) as tmp:
+            directory = Path(tmp)
+            stage(directory, root)
+            path = directory / f'{module}.form'
+            data = path.read_bytes()
+            if data.count(before) != 1:
+                raise SystemExit(f'{module}: expected exactly one occurrence of {before!r}')
+            path.write_bytes(data.replace(before, after))
+            reject(directory, root, proof)
+            if module == 'DiagramSvg':
+                reject(directory, root, proof, ROOT/'examples/mermaid/tiny.mmd')
+
+
+if __name__ == '__main__':
+    main()
