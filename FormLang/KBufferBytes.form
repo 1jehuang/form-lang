@@ -1,0 +1,91 @@
+import KBufferProof
+import ByteLower
+import NatArith
+
+# Byte-view theorems of FormLang/Sys/KBuffer.lean (legacy Lean) in Form:
+# packed, read_byte and write_byte, over ByteLower's wordView of a byte
+# memory, for the real kbCode j of every job j.
+# PROVED: packed (kb_packed), read_byte (kb_read_byte), write_byte
+#   (kb_write_byte). Form has no funext, so packed and the memory half of
+#   write_byte are stated pointwise (for every word a). Lean derives its
+#   function equality from exactly this pointwise statement.
+# Mutant: packed claiming the byte v + 1 is written is rejected at kb_packed.
+
+theorem kb_hB : Holds (leb one b256) := eq_refl yes
+# Lean packed: a word update writes exactly one byte, neighbours included.
+theorem kb_packed (m : BtMem) (x v : Nat) (hv : Lt v kb256) (a : Nat) :
+    Eq Nat (kbWrite (wordView m) x v a) (wordView (upd m x v) a) :=
+  @eq_trans Nat (kbWrite (wordView m) x v a) (wordView (wrLE b256 (wBytes (swWidth b1)) m (mulR one x) v) a) (wordView (upd m x v) a)
+    (@eq_symm Nat (wordView (wrLE b256 (wBytes (swWidth b1)) m (mulR one x) v) a) (kbWrite (wordView m) x v a)
+      (stK b1 m (wordView m) (fun (y : Nat) => eq_refl (wordView m y)) x v (mod_one x) a))
+    (@eq_trans Nat (wordView (wrLE b256 one m (mulR one x) v) a) (wordView (upd m x (md b256 v)) a) (wordView (upd m x v) a)
+      (@eq_congr Nat Nat (mulR one x) x (fun (y : Nat) => wordView (wrLE b256 one m y v) a) (mr_one x))
+      (@eq_congr Nat Nat (md b256 v) v (fun (z : Nat) => wordView (upd m x z) a) (md_small b256 kb_hB v hv)))
+
+theorem kb_not_yes (b : Bit) (h : Same (notB b) yes) : Same b no :=
+  bit_cases b (Same b no) (fun (y : Same b yes) => yes_ne_no (kb_tr yes (notB b) no (kb_sy (notB b) yes h) (@eq_congr Bit Bit b yes notB y)) (Same b no))
+    (fun (n : Same b no) => n)
+theorem kb_spec3 (j : Nat) (s : MSt) (on : Not (Eq Nat (smem s (kbRow j)) zero)) (hi : Lt (sregs s one) kb256) :
+    Eq KBP (kbSpec j s) (kbS3 j s) :=
+  @eq_trans KBP (kbSpec j s) (kbS2 j s) (kbS3 j s) (kb_s1 j s (beq_nz (smem s (kbRow j)) on))
+    (pick_f KBP (leb kb256 (sregs s one)) (kbp zero (kbRelease j (smem s))) (kbS3 j s)
+      (kb_not_yes (leb kb256 (sregs s one)) (kb_tr (notB (leb kb256 (sregs s one))) (leb (succ (sregs s one)) kb256) yes
+        (kb_sy (leb (succ (sregs s one)) kb256) (notB (leb kb256 (sregs s one))) (kb_lt_not kb256 (sregs s one))) hi)))
+# A byte of a well-formed byte memory, read through its word view.
+theorem kb_byte (m : BtMem) (wf : WF b256 m) (x : Nat) : Eq Nat (getB (wordView m (natDiv x eight)) (natMod x eight) one) (m x) :=
+  @eq_trans Nat (getB (wordView m (natDiv x eight)) (natMod x eight) one) (rdLE b256 one m x) (m x)
+    (@eq_symm Nat (rdLE b256 one m x) (getB (wordView m (natDiv x eight)) (natMod x eight) one)
+      (@eq_trans Nat (rdLE b256 one m x) (rdLE b256 one m (mulR one x)) (getB (wordView m (natDiv x eight)) (natMod x eight) one)
+        (@eq_congr Nat Nat x (mulR one x) (rdLE b256 one m) (@eq_symm Nat (mulR one x) x (mr_one x)))
+        (ldK b1 m (wordView m) (fun (y : Nat) => eq_refl (wordView m y)) x (mod_one x))))
+    (md_small b256 kb_hB (m x) (wf x))
+
+def KBRead : Nat -> MSt -> MSt -> BtMem -> Prop := fun (j : Nat) (s t : MSt) (m : BtMem) =>
+  And (Eq Nat (sregs t kc16) (add (m (kbX j s)) one)) (Eq (Nat -> Nat) (smem t) (smem s))
+# Lean read_byte.
+theorem kb_read_byte (j : Nat) (s t : MSt) (c : Cost) (m : BtMem)
+    (run : Steps (kbCode j) (ofNat zero) s (ofNat (ilen (kbCode j))) t c)
+    (view : Eq (Nat -> Nat) (smem s) (wordView m)) (wf : WF b256 m)
+    (on : Not (Eq Nat (smem s (kbRow j)) zero)) (op : Eq Nat (sregs s zero) zero) (hi : Lt (sregs s one) kb256) : KBRead j s t m :=
+  kb_inj (sregs t kc16) (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem t) (smem s)
+    (kb_run_spec j s t c run (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s))
+      (@eq_trans KBP (kbSpec j s) (kbS3 j s) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s))
+        (kb_spec3 j s on hi)
+        (pick_t KBP (beq (sregs s zero) zero) (kbp (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (smem s)) (kbS4 j s)
+          (@beq_zero_yes (sregs s zero) op))))
+    (KBRead j s t m)
+    (fun (e1 : Eq Nat (sregs t kc16) (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one)) (e2 : Eq (Nat -> Nat) (smem t) (smem s)) =>
+      @and_intro (Eq Nat (sregs t kc16) (add (m (kbX j s)) one)) (Eq (Nat -> Nat) (smem t) (smem s))
+        (@eq_trans Nat (sregs t kc16) (add (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) one) (add (m (kbX j s)) one) e1
+          (@eq_congr Nat Nat (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) (m (kbX j s)) succ
+            (@eq_trans Nat (getB (smem s (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) (getB (wordView m (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) (m (kbX j s))
+              (@eq_congr (Nat -> Nat) Nat (smem s) (wordView m) (fun (f : Nat -> Nat) => getB (f (natDiv (kbX j s) eight)) (natMod (kbX j s) eight) one) view)
+              (kb_byte m wf (kbX j s)))))
+        e2)
+
+def KBWr : Nat -> MSt -> MSt -> BtMem -> Prop := fun (j : Nat) (s t : MSt) (m : BtMem) =>
+  And (Eq Nat (sregs t kc16) (add (sregs s two) one))
+    (forall (a : Nat), Eq Nat (smem t a) (wordView (upd m (kbX j s) (sregs s two)) a))
+# Lean write_byte.
+theorem kb_write_byte (j : Nat) (s t : MSt) (c : Cost) (m : BtMem)
+    (run : Steps (kbCode j) (ofNat zero) s (ofNat (ilen (kbCode j))) t c)
+    (view : Eq (Nat -> Nat) (smem s) (wordView m))
+    (on : Not (Eq Nat (smem s (kbRow j)) zero)) (op : Eq Nat (sregs s zero) one) (hi : Lt (sregs s one) kb256) (hv : Lt (sregs s two) kb256) : KBWr j s t m :=
+  kb_inj (sregs t kc16) (add (sregs s two) one) (smem t) (kbWrite (smem s) (kbX j s) (sregs s two))
+    (kb_run_spec j s t c run (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two)))
+      (@eq_trans KBP (kbSpec j s) (kbS3 j s) (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two)))
+        (kb_spec3 j s on hi)
+        (@eq_trans KBP (kbS3 j s) (kbS4 j s) (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two)))
+          (kb_s3 j s (@eq_subst Nat one (sregs s zero) (fun (z : Nat) => Same (beq z zero) no) (@eq_symm Nat (sregs s zero) one op) (eq_refl no)))
+          (pick_t KBP (andB (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256))
+            (kbp (add (sregs s two) one) (kbWrite (smem s) (kbX j s) (sregs s two))) (kbp zero (kbRelease j (smem s)))
+            (kb_and_y (beq (sregs s zero) one) (leb (succ (sregs s two)) kb256) yes (beq_complete (sregs s zero) one op) hv)))))
+    (KBWr j s t m)
+    (fun (e1 : Eq Nat (sregs t kc16) (add (sregs s two) one)) (e2 : Eq (Nat -> Nat) (smem t) (kbWrite (smem s) (kbX j s) (sregs s two))) =>
+      @and_intro (Eq Nat (sregs t kc16) (add (sregs s two) one)) (forall (a : Nat), Eq Nat (smem t a) (wordView (upd m (kbX j s) (sregs s two)) a))
+        e1
+        (fun (a : Nat) => @eq_trans Nat (smem t a) (kbWrite (wordView m) (kbX j s) (sregs s two) a) (wordView (upd m (kbX j s) (sregs s two)) a)
+          (@eq_trans Nat (smem t a) (kbWrite (smem s) (kbX j s) (sregs s two) a) (kbWrite (wordView m) (kbX j s) (sregs s two) a)
+            (kb_mem_eq (smem t) (kbWrite (smem s) (kbX j s) (sregs s two)) e2 a)
+            (@eq_congr (Nat -> Nat) Nat (smem s) (wordView m) (fun (f : Nat -> Nat) => kbWrite f (kbX j s) (sregs s two) a) view))
+          (kb_packed m (kbX j s) (sregs s two) hv a)))
