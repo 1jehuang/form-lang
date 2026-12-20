@@ -1,0 +1,32 @@
+import NatKTraceSession
+
+# Lean KTrace.Call.total and KTrace.total at the strength of their Lean types.
+# Lean's Request has `input : UInt8` and `code : List UInt8`. Form's Req keeps
+# both as unbounded N, so a Lean Request is exactly a Form Req satisfying
+# KServiceWire.RBytes (Byte input, AllB code). Quantifying over RBytes requests
+# is therefore Lean's quantification over all Requests, not an extra
+# assumption. Any request produced by the wire decoder from a byte frame
+# satisfies it (NatKTraceSession.dec_byte, kt_ctot), so the hypothesis is
+# also discharged from the decoder.
+#
+# PROVED: kt_call_total_t (Call.total), kt_total_t (total).
+
+theorem kt_call_total_t (a : Acc) (q : Req) (rb : RBytes q) : Ex RA (Call a q) :=
+  kt_call_total a q (byte_ktin q (@and_left (Byte (Req_input q)) (AllB (Req_code q)) rb))
+
+def RBAll : QL -> Prop := qlRec (fun (l : QL) => Prop) Truth (fun (q : Req) (t : QL) (r : Prop) => And (RBytes q) r)
+def KtAI : QL -> Prop := fun (qs : QL) => RBAll qs -> Holds (ktAllIn qs)
+theorem kt_allin : forall (qs : QL), KtAI qs :=
+  qlInd KtAI (fun (h : Truth) => decide)
+    (fun (q : Req) (t : QL) (ih : KtAI t) (h : And (RBytes q) (RBAll t)) =>
+      w_holds_and (KtIn q) (ktAllIn t)
+        (byte_ktin q (@and_left (Byte (Req_input q)) (AllB (Req_code q)) (@and_left (RBytes q) (RBAll t) h)))
+        (ih (@and_right (RBytes q) (RBAll t) h)))
+
+theorem kt_total_t (i : N) (s : N -> Acc) (qs : QL) (rb : RBAll qs) : Ex OT (Trace i s qs) :=
+  kt_total i qs s (kt_allin qs rb)
+
+# Concrete instance: the empty request is a Lean Request and has a call.
+theorem kt_reg_total : Ex RA (Call (acc nz k256) (req nz nz nz bsNil no)) :=
+  kt_call_total_t (acc nz k256) (req nz nz nz bsNil no)
+    (@and_intro (Byte nz) (AllB bsNil) (fun (R : Prop) (k : forall (e : Nat), Eq Nat (pow2 eight) (add (val nz) (succ e)) -> R) => k (natSub n256 one) (eq_refl n256)) truth)
