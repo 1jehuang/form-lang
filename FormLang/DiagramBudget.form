@@ -1,0 +1,82 @@
+import DiagramSolve
+
+# Count permutations of positions, even when some IDs coincide. Neither
+# the empty row nor the empty list of rows contributes a factor of zero.
+def dctFactorial : Nat -> Nat := natRec (fun (i : Nat) => Nat) one
+  (fun (i n : Nat) => mul n (succ i))
+def dOrderingCount : DRows -> Nat := lrec (List Nat) (fun (rs : DRows) => Nat) one
+  (fun (row : List Nat) (rs : DRows) (n : Nat) => mul n (dctFactorial (length Nat row)))
+
+# Clipping the input to a nondecreasing-size step cannot affect its
+# clipped result. Multiplication by zero is constant, handled separately.
+theorem dct_push (f : Nat -> Nat) (grow : forall (x : Nat), Le x (f x)) (x : Nat) :
+    Eq Nat (dCut (f (dCut x))) (dCut (f x)) :=
+  bit_cases (leb dn25 x) (Eq Nat (dCut (f (dCut x))) (dCut (f x)))
+    (fun (h : Le dn25 x) =>
+      have big : Le dn25 (dCut x) := le_min dn25 dn25 x (le_refl dn25) h;
+      eq_trans (nmin_eq_l dn25 (f (dCut x)) (le_trans dn25 (dCut x) (f (dCut x)) big (grow (dCut x))))
+        (eq_symm (nmin_eq_l dn25 (f x) (le_trans dn25 x (f x) h (grow x)))))
+    (fun (h : Same (leb dn25 x) no) =>
+      eq_congr (fun (z : Nat) => dCut (f z)) (pick_f Nat (leb dn25 x) dn25 x h))
+
+theorem dct_left (x y : Nat) : Eq Nat (dCut (mul (dCut x) y)) (dCut (mul x y)) :=
+  nat_cases y (fun (z : Nat) => Eq Nat (dCut (mul (dCut x) z)) (dCut (mul x z))) (eq_refl zero)
+    (fun (i : Nat) => dct_push (fun (z : Nat) => mul z (succ i)) (fun (z : Nat) => le_add_l (mul z i) z) x)
+
+theorem dct_right (x y : Nat) : Eq Nat (dCut (mul x (dCut y))) (dCut (mul x y)) :=
+  nat_cases x (fun (z : Nat) => Eq Nat (dCut (mul z (dCut y))) (dCut (mul z y)))
+    (eq_congr dCut (eq_trans (zero_mul (dCut y)) (eq_symm (zero_mul y))))
+    (fun (i : Nat) => dct_push (mul (succ i)) (le_mul_succ i) y)
+
+# The early exit avoids even multiplying a saturated factorial by i + 1.
+theorem dct_shortcut (i x : Nat) :
+    Eq Nat (pick Nat (leb dn25 x) dn25 (dCut (mul x (succ i)))) (dCut (mul x (succ i))) :=
+  let y := mul x (succ i);
+  bit_cases (leb dn25 x) (Eq Nat (pick Nat (leb dn25 x) dn25 (dCut y)) (dCut y))
+    (fun (h : Le dn25 x) => eq_trans (pick_t Nat (leb dn25 x) dn25 (dCut y) h)
+      (eq_symm (nmin_eq_l dn25 y (le_trans dn25 x y h (le_add_l (mul x i) x)))))
+    (pick_f Nat (leb dn25 x) dn25 (dCut y))
+
+theorem dct_volume : forall (n : Nat), Eq Nat (dVolume n) (dCut (dctFactorial n)) :=
+  natInd (fun (n : Nat) => Eq Nat (dVolume n) (dCut (dctFactorial n))) (eq_refl one)
+    (fun (i : Nat) (ih : Eq Nat (dVolume i) (dCut (dctFactorial i))) =>
+      let f := fun (z : Nat) => dCut (mul z (succ i));
+      let x := dctFactorial i;
+      @eq_trans Nat (dVolume (succ i)) (f (dVolume i)) (f x) (dct_shortcut i (dVolume i))
+        (@eq_trans Nat (f (dVolume i)) (f (dCut x)) (f x)
+          (@eq_congr Nat Nat (dVolume i) (dCut x) f ih) (dct_left x (succ i))))
+
+theorem dct_space : forall (rs : DRows), Eq Nat (dSpace rs) (dCut (dOrderingCount rs)) :=
+  let Goal := fun (rs : DRows) => Eq Nat (dSpace rs) (dCut (dOrderingCount rs));
+  lind (List Nat) Goal (eq_refl one)
+    (fun (r : List Nat) (rs : DRows) (ih : Goal rs) =>
+      let n := length Nat r;
+      let x := dOrderingCount rs;
+      let y := dctFactorial n;
+      let P := fun (a b : Nat) => Eq Nat (dCut (mul a b)) (dCut (mul x y));
+      @eq_symm Nat (dSpace rs) (dCut x) ih (fun (z : Nat) => P z (dVolume n))
+        (@eq_symm Nat (dVolume n) (dCut y) (dct_volume n) (P (dCut x))
+          (eq_trans (dct_left x (dCut y)) (dct_right x y))))
+
+theorem d_space_iff (rs : DRows) : Iff (Holds (dExhaustive rs)) (Le (dOrderingCount rs) dn24) :=
+  let x := dOrderingCount rs;
+  have e : Eq Nat (dSpace rs) (dCut x) := dct_space rs;
+  iff_intro (Le (dSpace rs) dn24) (Le x dn24)
+    (fun (h : Le (dSpace rs) dn24) => lt_or_le dn24 x (Le x dn24)
+      (fun (big : Le dn25 x) => lt_irrefl dn24 (Le x dn24)
+        (eq_trans e (nmin_eq_l dn25 x big) (fun (z : Nat) => Le z dn24) h))
+      (fun (small : Le x dn24) => small))
+    (fun (h : Le x dn24) => le_trans (dSpace rs) x dn24
+      (le_trans (dSpace rs) (dCut x) x (le_of_eq (dSpace rs) (dCut x) e) (nmin_le_r dn25 x)) h)
+
+# 4! is included. Adding a two-element row crosses the budget without
+# either row exceeding it alone. Width six exercises the early exit.
+def dctAt : DRows := consL dorRow (dRange four) (nilL dorRow)
+def dctOver : DRows := consL dorRow (dRange two) dctAt
+theorem dct_at : And (Eq Nat (dOrderingCount dctAt) dn24) (Holds (dExhaustive dctAt)) :=
+  and_intro (eq_refl dn24) (eq_refl yes)
+theorem dct_over : And (Eq Nat (dOrderingCount dctOver) dn48)
+    (And (Eq Nat (dSpace dctOver) dn25) (Same (dExhaustive dctOver) no)) :=
+  have e : Eq Nat (dSpace dctOver) dn25 := dct_space dctOver;
+  and_intro (eq_refl dn48) (and_intro e (@eq_congr Nat Bit (dSpace dctOver) dn25 (fun (z : Nat) => leb z dn24) e))
+theorem dct_wide : Eq Nat (dVolume six) dn25 := dct_volume six
