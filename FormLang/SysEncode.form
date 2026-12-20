@@ -1,0 +1,100 @@
+# Decoder half of FormLang/Sys/Encode.lean (decInt, decSW, decode1,
+# decodeAll, decode_assemble) over the SysIsa Instr, against the assembler
+# kaAsm (KAdmissionEmit, Encode.lean encode/assemble). Split from
+# ArchKernelArtifact so image proofs need not load ArchKernelLeaf.
+# PROVED: ak_decode_assemble. No axioms.
+import KAdmissionEmit
+import PList
+
+def akCase : forall (A : Type), Nat -> A -> (Nat -> A) -> A := fun (A : Type) (n : Nat) (z : A) (s : Nat -> A) =>
+  natRec (fun (k : Nat) => A) z (fun (k : Nat) (r : A) => s k) n
+
+def akBind : Option Instr -> (Instr -> Option IList) -> Option IList := fun (o : Option Instr) (f : Instr -> Option IList) =>
+  optionRec Instr (fun (x : Option Instr) => Option IList) (none IList) f o
+def akMapSW : Option SW -> (SW -> Instr) -> Option Instr := fun (o : Option SW) (f : SW -> Instr) =>
+  optionRec SW (fun (x : Option SW) => Option Instr) (none Instr) (fun (k : SW) => some Instr (f k)) o
+def akMapL : (IList -> IList) -> Option IList -> Option IList := fun (f : IList -> IList) (o : Option IList) =>
+  optionRec IList (fun (x : Option IList) => Option IList) (none IList) (fun (l : IList) => some IList (f l)) o
+
+# decInt s m = if s = 0 then m else -m.
+def akDecInt : Nat -> Nat -> Int := fun (s m : Nat) =>
+  akCase Int s (ofNat m) (fun (s1 : Nat) => akCase Int m (ofNat zero) (fun (m1 : Nat) => negSucc m1))
+def akDecSW : Nat -> Option SW := fun (c : Nat) =>
+  akCase (Option SW) c (some SW b1) (fun (c1 : Nat) => akCase (Option SW) c1 (some SW b2)
+    (fun (c2 : Nat) => akCase (Option SW) c2 (some SW b4) (fun (c3 : Nat) => none SW)))
+
+def akDec1 : Nat -> Nat -> Nat -> Nat -> Option Instr := fun (op a b c : Nat) =>
+  akCase (Option Instr) op (some Instr (ib (li a b))) (fun (o1 : Nat) =>
+  akCase (Option Instr) o1 (some Instr (ib (iadd a b c))) (fun (o2 : Nat) =>
+  akCase (Option Instr) o2 (some Instr (ib (isub a b c))) (fun (o3 : Nat) =>
+  akCase (Option Instr) o3 (some Instr (ib (ld a b))) (fun (o4 : Nat) =>
+  akCase (Option Instr) o4 (some Instr (ib (st a b))) (fun (o5 : Nat) =>
+  akCase (Option Instr) o5 (some Instr (ib fence)) (fun (o6 : Nat) =>
+  akCase (Option Instr) o6 (some Instr (bz a (akDecInt b c))) (fun (o7 : Nat) =>
+  akCase (Option Instr) o7 (some Instr (jmp (akDecInt a b))) (fun (o8 : Nat) =>
+  akCase (Option Instr) o8 (akMapSW (akDecSW c) (fun (k : SW) => ib (ldw k a b))) (fun (o9 : Nat) =>
+  akCase (Option Instr) o9 (akMapSW (akDecSW c) (fun (k : SW) => ib (stw k a b))) (fun (o10 : Nat) =>
+  none Instr))))))))))
+
+# decodeAll reads four words per instruction. The fold carries a phase
+# (words buffered so far) and the buffered words. A partial record at the
+# end is rejected, as in Lean.
+def AkDec : Type := Nat -> Nat -> Nat -> Nat -> Option IList
+def akDecFold : NList -> AkDec := listRec (fun (l : NList) => AkDec)
+  (fun (p a b c : Nat) => akCase (Option IList) p (some IList inil) (fun (p1 : Nat) => none IList))
+  (fun (h : Nat) (t : NList) (r : AkDec) (p a b c : Nat) =>
+    akCase (Option IList) p (r one h zero zero) (fun (p1 : Nat) =>
+    akCase (Option IList) p1 (r two a h zero) (fun (p2 : Nat) =>
+    akCase (Option IList) p2 (r three a b h) (fun (p3 : Nat) =>
+    akBind (akDec1 a b c h) (fun (i : Instr) => akMapL (icons i) (r zero zero zero zero))))))
+def akDecodeAll : NList -> Option IList := fun (w : NList) => akDecFold w zero zero zero zero
+
+def AkRound : Instr -> Prop := fun (x : Instr) => forall (t : IList),
+  Eq (Option IList) (akDecodeAll (kaAsm t)) (some IList t) ->
+  Eq (Option IList) (akDecodeAll (kaAsm (icons x t))) (some IList (icons x t))
+def akRoundBy : forall (x : Instr), (forall (t : IList), Eq (Option IList) (akDecodeAll (kaAsm (icons x t))) (akMapL (icons x) (akDecodeAll (kaAsm t)))) -> AkRound x :=
+  fun (x : Instr) (r : forall (t : IList), Eq (Option IList) (akDecodeAll (kaAsm (icons x t))) (akMapL (icons x) (akDecodeAll (kaAsm t))))
+    (t : IList) (ih : Eq (Option IList) (akDecodeAll (kaAsm t)) (some IList t)) =>
+    eq_trans (r t) (eq_congr (akMapL (icons x)) ih)
+
+# Prop eliminator for SW (as ByteLower's swIndL).
+def akSwInd : forall (C : SW -> Prop), C b1 -> C b2 -> C b4 -> forall (k : SW), C k := %rec
+def AkRoundSW : SW -> Prop := fun (k : SW) => forall (rd ra : Nat), And (AkRound (ib (ldw k rd ra))) (AkRound (ib (stw k rd ra)))
+theorem ak_round_sw (k : SW) : AkRoundSW k :=
+  akSwInd AkRoundSW
+    (fun (rd ra : Nat) => and_intro (akRoundBy (ib (ldw b1 rd ra)) (fun (t : IList) => eq_refl (akMapL (icons (ib (ldw b1 rd ra))) (akDecodeAll (kaAsm t)))))
+      (akRoundBy (ib (stw b1 rd ra)) (fun (t : IList) => eq_refl (akMapL (icons (ib (stw b1 rd ra))) (akDecodeAll (kaAsm t))))))
+    (fun (rd ra : Nat) => and_intro (akRoundBy (ib (ldw b2 rd ra)) (fun (t : IList) => eq_refl (akMapL (icons (ib (ldw b2 rd ra))) (akDecodeAll (kaAsm t)))))
+      (akRoundBy (ib (stw b2 rd ra)) (fun (t : IList) => eq_refl (akMapL (icons (ib (stw b2 rd ra))) (akDecodeAll (kaAsm t))))))
+    (fun (rd ra : Nat) => and_intro (akRoundBy (ib (ldw b4 rd ra)) (fun (t : IList) => eq_refl (akMapL (icons (ib (ldw b4 rd ra))) (akDecodeAll (kaAsm t)))))
+      (akRoundBy (ib (stw b4 rd ra)) (fun (t : IList) => eq_refl (akMapL (icons (ib (stw b4 rd ra))) (akDecodeAll (kaAsm t))))))
+    k
+
+theorem ak_round_int (r : Nat) : forall (d : Int), And (AkRound (bz r d)) (AkRound (jmp d)) :=
+  intInd (fun (d : Int) => And (AkRound (bz r d)) (AkRound (jmp d)))
+    (fun (n : Nat) => and_intro (akRoundBy (bz r (ofNat n)) (fun (t : IList) => eq_refl (akMapL (icons (bz r (ofNat n))) (akDecodeAll (kaAsm t)))))
+      (akRoundBy (jmp (ofNat n)) (fun (t : IList) => eq_refl (akMapL (icons (jmp (ofNat n))) (akDecodeAll (kaAsm t))))))
+    (fun (n : Nat) => and_intro (akRoundBy (bz r (negSucc n)) (fun (t : IList) => eq_refl (akMapL (icons (bz r (negSucc n))) (akDecodeAll (kaAsm t)))))
+      (akRoundBy (jmp (negSucc n)) (fun (t : IList) => eq_refl (akMapL (icons (jmp (negSucc n))) (akDecodeAll (kaAsm t))))))
+
+theorem ak_round_basic : forall (b : Basic), AkRound (ib b) :=
+  basicInd (fun (b : Basic) => AkRound (ib b))
+    (fun (rd n : Nat) => akRoundBy (ib (li rd n)) (fun (t : IList) => eq_refl (akMapL (icons (ib (li rd n))) (akDecodeAll (kaAsm t)))))
+    (fun (rd a b : Nat) => akRoundBy (ib (iadd rd a b)) (fun (t : IList) => eq_refl (akMapL (icons (ib (iadd rd a b))) (akDecodeAll (kaAsm t)))))
+    (fun (rd a b : Nat) => akRoundBy (ib (isub rd a b)) (fun (t : IList) => eq_refl (akMapL (icons (ib (isub rd a b))) (akDecodeAll (kaAsm t)))))
+    (fun (rd ra : Nat) => akRoundBy (ib (ld rd ra)) (fun (t : IList) => eq_refl (akMapL (icons (ib (ld rd ra))) (akDecodeAll (kaAsm t)))))
+    (fun (ra rs : Nat) => akRoundBy (ib (st ra rs)) (fun (t : IList) => eq_refl (akMapL (icons (ib (st ra rs))) (akDecodeAll (kaAsm t)))))
+    (akRoundBy (ib fence) (fun (t : IList) => eq_refl (akMapL (icons (ib fence)) (akDecodeAll (kaAsm t)))))
+    (fun (k : SW) (rd ra : Nat) => @and_left (AkRound (ib (ldw k rd ra))) (AkRound (ib (stw k rd ra))) (ak_round_sw k rd ra))
+    (fun (k : SW) (ra rs : Nat) => @and_right (AkRound (ib (ldw k ra rs))) (AkRound (ib (stw k ra rs))) (ak_round_sw k ra rs))
+
+theorem ak_round : forall (x : Instr), AkRound x :=
+  instrInd AkRound ak_round_basic
+    (fun (r : Nat) (d : Int) => @and_left (AkRound (bz r d)) (AkRound (jmp d)) (ak_round_int r d))
+    (fun (d : Int) => @and_right (AkRound (bz zero d)) (AkRound (jmp d)) (ak_round_int zero d))
+
+# **decode_assemble**: the decoder inverts the assembler.
+theorem ak_decode_assemble : forall (C : IList), Eq (Option IList) (akDecodeAll (kaAsm C)) (some IList C) :=
+  ilistInd (fun (C : IList) => Eq (Option IList) (akDecodeAll (kaAsm C)) (some IList C))
+    (eq_refl (some IList inil))
+    (fun (x : Instr) (t : IList) (ih : Eq (Option IList) (akDecodeAll (kaAsm t)) (some IList t)) => ak_round x t ih)
