@@ -80,12 +80,20 @@ def pinned_bytes():
     return k['kb18000'], out
 
 
+def pinned_proof_checks():
+    """kp_accept checks in Form. Production runs this on every call."""
+    out = subprocess.run(['./form', '--check', 'FormLang/KPagesPinned.form'], cwd=ROOT,
+                         capture_output=True, text=True)
+    return not out.returncode and 'checked kp_accept by term' in out.stdout
+
+
+PINNED_PROOF = pinned_proof_checks  # replaced only by the test entry check_noenv.py
+
+
 def check_pinned(image):
     """KpPinned holds of IMAGE, so KBootPagesExact.accept holds by kp_accept."""
     size, want = pinned_bytes()
-    out = subprocess.run(['./form', '--check', 'FormLang/KPagesPinned.form'], cwd=ROOT,
-                         capture_output=True, text=True)
-    if out.returncode or 'checked kp_accept by term' not in out.stdout:
+    if not PINNED_PROOF():
         sys.exit('FAIL: kp_accept does not check')
     if len(image) < size or any(image[o] != v for o, v in want.items()):
         sys.exit('FAIL: page tables differ from KpPinned')
@@ -112,6 +120,36 @@ def check_receipt(image):
         p += 8 + n
     if not ok:
         sys.exit('FAIL: invalid paired reporting slice')
+
+
+
+def check_env(image):
+    """The Check.lean envelope checks hold of IMAGE: Guest.Shim/Exit regions, Placement.layout
+    and ticks for both tenants, and PairedImage.accept with KBootPages accept (ks_shim, ks_exit,
+    ks_env_layout, ks_pi_accept in FormLang/KPagesEnvAccept.form). That module emits ksEnvOut
+    from the same ksEnvL that ksEnvAccept checks; slicing and comparing here is trusted glue."""
+    with tempfile.NamedTemporaryFile() as empty:
+        out = subprocess.run(['./form', '--filter', 'FormLang/KPagesEnvAccept.form', empty.name],
+                             cwd=ROOT, capture_output=True)
+    if out.returncode:
+        sys.exit('FAIL: envelope span filter')
+    d, p, bad = out.stdout, 0, []
+    while p < len(d):
+        off, n = int.from_bytes(d[p:p + 4], 'little'), int.from_bytes(d[p + 4:p + 8], 'little')
+        if n == 0 or p + 8 + n > len(d):
+            sys.exit('FAIL: envelope span filter')
+        bad.append(image[off:off + n] != d[p + 8:p + 8 + n])
+        p += 8 + n
+    # ksEnvL order: shim, exit (2), layout ta, tb (10), BootPair (4), fixed blocks (14).
+    # The split only picks Check.lean's message, in its order; any mismatch rejects.
+    if len(bad) != 30:
+        sys.exit('FAIL: envelope span filter')
+    if any(bad[12:]):
+        sys.exit('FAIL: paired dispatcher initialization or executable bytes')
+    if any(bad[2:12]):
+        sys.exit('FAIL: invalid private job addresses or saved stack')
+    if any(bad[:2]):
+        sys.exit('FAIL: invalid user shim, output stores or exit interrupt')
 
 
 # kpOff t 4 0 for ta and tb: the input page that PairedService.predict reads (259 words).
@@ -153,6 +191,7 @@ def main(skip_envelope=False):
         pinned[root + 16384:root + 16384 + 2072] = bytes(2072)
     if not skip_envelope and hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
+    check_env(image)
     check_receipt(image)
     flag = ('--service-wire' if args.service_wire else '--wire' if args.wire else
             '--predict' if args.predict else None)
@@ -163,8 +202,8 @@ def main(skip_envelope=False):
         sys.stderr.buffer.write(legacy.stderr)
         return legacy.returncode
     out = run_filter(FILTERS[flag], image)
-    # Legacy cross-check for the checks not yet in Form (PairedImage, Placement, Shim/Exit,
-    # probes, ticks): formcheck must accept and agree byte for byte.
+    # Legacy cross-check (PairedImage, Placement, Shim/Exit and ticks are now also checked in
+    # Form by check_env): formcheck must accept and agree byte for byte.
     if out is None or out != legacy.stdout:
         sys.exit(f'FAIL: Form {flag} filter disagrees with legacy checker')
     sys.stdout.buffer.write(out)
