@@ -13,7 +13,7 @@ class Shim(unittest.TestCase):
             with self.subTest(off=hex(off)):
                 mutated = bytearray(raw)
                 mutated[off] ^= 1
-                r = subprocess.run(['python3', 'scripts/kpages/check.py', '--no-envelope', '/dev/stdin'],
+                r = subprocess.run(['python3', 'scripts/kpages/check_noenv.py', '/dev/stdin'],
                                    cwd=ROOT, input=mutated, capture_output=True, timeout=30)
                 self.assertEqual(r.returncode, 1)
                 self.assertIn(b'FAIL: invalid user shim', r.stderr)

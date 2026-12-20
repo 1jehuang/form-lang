@@ -14,7 +14,6 @@ ENVELOPES = {
 
 PINNED = ROOT / 'FormLang' / 'KPagesPinned.form'
 EXACT = ROOT / 'FormLang' / 'KBootPagesExact.form'
-TENANT = ROOT / 'FormLang' / 'KBootTenant.form'  # kb259/kb269 live here; KBootPagesExact imports it
 # SHA-256 of the KpPinned spec text that pinned_bytes() mirrors. Any edit to the Form spec
 # fails here until this glue is re-reviewed against it.
 SPEC_SHA = '188945b8953eaf6dd11f6997f7ee56725a6d22597355cb824ca9b10c714312a2'
@@ -38,6 +37,20 @@ def nlit(text, name):
     return v
 
 
+def closure_text(root):
+    """Source of ROOT and its transitive imports, so definitions may move between leaves."""
+    seen, todo, parts = set(), [root.stem], []
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        text = (ROOT / 'FormLang' / f'{name}.form').read_text(encoding='ascii')
+        parts.append(text)
+        todo += re.findall(r'^import (\S+)$', text, re.M)
+    return '\n'.join(parts)
+
+
 def pinned_bytes():
     """Trusted glue: the byte map KpPinned (FormLang/KPagesPinned.form) requires.
 
@@ -45,7 +58,7 @@ def pinned_bytes():
     kpOff t l i = 8192 + (root+l-257)*4096 + 8i holds the little-endian bytes of kpE<l> t i
     for l < 4 and i < 512, and kpOff t 6 1 holds kpCr3N root.
     """
-    pinned, exact = PINNED.read_text(encoding='ascii'), EXACT.read_text(encoding='ascii') + '\n' + TENANT.read_text(encoding='ascii')
+    pinned, exact = PINNED.read_text(encoding='ascii'), closure_text(EXACT)
     if hashlib.sha256(spec_text(pinned).encode()).hexdigest() != SPEC_SHA:
         raise ValueError('KpPinned spec changed; re-review pinned_bytes')
     m = re.search(r'^def slot : Tenant -> Nat := tenantRec \(fun \(x : Tenant\) => Nat\) one two$', exact, re.M)
@@ -120,15 +133,14 @@ def run_filter(module, image):
         out = subprocess.run(['./form', '--filter', module, f.name], cwd=ROOT, capture_output=True)
     return None if out.returncode else out.stdout
 
-def main():
+def main(skip_envelope=False):
+    # skip_envelope is reachable only from the test entry point check_noenv.py.
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('image', type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--service-wire', action='store_true', help='require the full-gas ingress and sentinel profile')
     mode.add_argument('--wire', action='store_true', help='predict exact private UART transcript')
     mode.add_argument('--predict', action='store_true', help='validate job bounds and emit private expected receipts')
-    parser.add_argument('--no-envelope', action='store_true',
-                        help='tests only: skip the envelope digest so mutated images reach the Form and legacy checks')
     args = parser.parse_args()
     with args.image.open('rb') as f:
         image = f.read(max(ENVELOPES) + 1)
@@ -139,7 +151,7 @@ def main():
     for root in (0x4000, 0xe000):
         # 259 input words after the four (KpPinned) table pages.
         pinned[root + 16384:root + 16384 + 2072] = bytes(2072)
-    if not args.no_envelope and hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
+    if not skip_envelope and hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
     check_receipt(image)
     flag = ('--service-wire' if args.service_wire else '--wire' if args.wire else

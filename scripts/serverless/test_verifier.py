@@ -17,7 +17,7 @@ class Verifier(unittest.TestCase):
         # Skip the envelope check to directly test rejection by the Form checker
         # (check.py) against the legacy compiled formcheck. No modified image is executed.
         verdicts = []
-        for cmd in [['python3', 'scripts/kpages/check.py', '--no-envelope', '/dev/stdin'],
+        for cmd in [['python3', 'scripts/kpages/check_noenv.py', '/dev/stdin'],
                     [str(ROOT / '.lake/build/bin/formcheck')]]:
             run = subprocess.run([*cmd, mode], input=raw, cwd=ROOT,
                                  capture_output=True, timeout=40)
