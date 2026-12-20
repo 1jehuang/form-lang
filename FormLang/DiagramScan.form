@@ -6,14 +6,21 @@ import DiagramMin
 def dscState (A : Type) : Type := Option (dlxEntry A)
 def dscCost (A : Type) : dlxEntry A -> List Nat := snd A (List Nat)
 def dscBeats (A : Type) (a b : dlxEntry A) : Bit := dLex (dscCost A a) (dscCost A b)
-def dscOffer (A : Type) (b : Bit) (x : dlxEntry A) (o : dscState A) : dscState A :=
-  pick (dscState A) b (some (dlxEntry A) x) o
+
+# Shared control for the executable (V = cached entry) and the symbolic
+# comparison tree (V = proposal label). The executable instantiates ask
+# by a single dLex and takes just one continuation. Neither the losing
+# proposal's feasibility test nor a tree construction is required.
+def dscControl (V B : Type) (ask : V -> V -> (Unit -> B) -> (Unit -> B) -> B)
+    (next : Option V -> B) (check : Unit -> Bit) (z : V) (o : Option V) : B :=
+  let challenge := fun (u : Unit) => next (pick (Option V) (check u) (some V z) o);
+  optionRec V (fun (q : Option V) => Unit -> B) challenge
+    (fun (a : V) (u : Unit) => ask a z (fun (v : Unit) => next o) challenge) o unit
 
 def dscAct (A : Type) (check : Unit -> Bit) (z : dlxEntry A) (o : dscState A) : dscState A :=
   let S := dscState A;
-  let challenge := fun (u : Unit) => dscOffer A (check u) z o;
-  optionRec (dlxEntry A) (fun (q : S) => Unit -> S) challenge
-    (fun (a : dlxEntry A) => pick (Unit -> S) (dscBeats A a z) (fun (u : Unit) => o) challenge) o unit
+  dscControl (dlxEntry A) S (fun (a b : dlxEntry A) (win lose : Unit -> S) =>
+    pick (Unit -> S) (dscBeats A a b) win lose unit) (fun (r : S) => r) check z o
 
 def dscStep (A : Type) (ok : A -> Bit) (score : A -> List Nat) (o : dscState A) (x : A) : dscState A :=
   dscAct A (fun (u : Unit) => ok x) (dlxTag A score x) o

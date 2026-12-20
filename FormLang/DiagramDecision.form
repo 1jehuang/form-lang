@@ -1,0 +1,172 @@
+import DiagramMin
+
+# Black-box minimum selection. Each question compares two labels with dLex
+# (lexicographic <=) and follows one of two independently chosen subtrees.
+# Leaves return a label or none. Only the chosen path costs comparisons.
+# A leaf may attach the score for output, but cannot branch on that score.
+# These are finite deterministic decision trees, not evaluator step counts.
+def dctTree : Type -> Type := %type
+def dctNone : forall (A : Type), dctTree A := %ctor
+def dctLeaf : forall (A : Type), A -> dctTree A := %ctor
+def dctAsk : forall (A : Type), A -> A -> dctTree A -> dctTree A -> dctTree A := %ctor
+def dctRec : forall (A : Type) (C : dctTree A -> Type), C (dctNone A) ->
+  (forall (a : A), C (dctLeaf A a)) ->
+  (forall (a b : A) (x y : dctTree A), C x -> C y -> C (dctAsk A a b x y)) ->
+  forall (t : dctTree A), C t := %rec
+def dctInd : forall (A : Type) (C : dctTree A -> Prop), C (dctNone A) ->
+  (forall (a : A), C (dctLeaf A a)) ->
+  (forall (a b : A) (x y : dctTree A), C x -> C y -> C (dctAsk A a b x y)) ->
+  forall (t : dctTree A), C t := %rec
+
+# The two observations we will also take of the actual chooser.
+def dlxGauge : Type -> Type := fun (A : Type) => Prod (Option (dlxEntry A)) Nat
+def dlxOut : forall (A : Type), dlxGauge A -> Option (dlxEntry A) := fun (A : Type) => fst (Option (dlxEntry A)) Nat
+def dlxTicks : forall (A : Type), dlxGauge A -> Nat := fun (A : Type) => snd (Option (dlxEntry A)) Nat
+def dctTick : forall (A : Type), dlxGauge A -> dlxGauge A := fun (A : Type) (r : dlxGauge A) =>
+  pair (Option (dlxEntry A)) Nat (dlxOut A r) (succ (dlxTicks A r))
+
+def dctRun : forall (A : Type), (A -> List Nat) -> dctTree A -> dlxGauge A :=
+  fun (A : Type) (score : A -> List Nat) =>
+    let E := dlxEntry A;
+    let G := dlxGauge A;
+    dctRec A (fun (t : dctTree A) => G) (pair (Option E) Nat (none E) zero)
+      (fun (a : A) => pair (Option E) Nat (some E (dlxTag A score a)) zero)
+      (fun (a b : A) (x y : dctTree A) (u v : G) => dctTick A (pick G (dLex (score a) (score b)) u v))
+
+def dctChoice : forall (A : Type), (A -> List Nat) -> dctTree A -> Option A :=
+  fun (A : Type) (score : A -> List Nat) (t : dctTree A) => dlxValue A (dlxOut A (dctRun A score t))
+def dctCost : forall (A : Type), (A -> List Nat) -> dctTree A -> Nat :=
+  fun (A : Type) (score : A -> List Nat) (t : dctTree A) => dlxTicks A (dctRun A score t)
+
+# The k feasible occurrences have independent scores and labels 0,...,k-1.
+# Competing trees may repeat questions, compare a label with itself, choose
+# any minimum on ties and stop at different depths for different answers.
+def dctUses : forall (A : Type), (A -> Prop) -> dctTree A -> Prop := fun (A : Type) (P : A -> Prop) =>
+  dctRec A (fun (t : dctTree A) => Prop) Truth P
+    (fun (a b : A) (x y : dctTree A) (u v : Prop) => And (And (P a) (P b)) (And u v))
+def dctLegal : Nat -> dctTree Nat -> Prop := fun (k : Nat) => dctUses Nat (fun (i : Nat) => Lt i k)
+def dctMinimum : Nat -> (Nat -> List Nat) -> Option Nat -> Prop := fun (k : Nat) (score : Nat -> List Nat) =>
+  optionRec Nat (fun (o : Option Nat) => Prop) (Eq Nat k zero)
+    (fun (a : Nat) => And (Lt a k) (forall (i : Nat), Lt i k -> DNoWorse (score a) (score i)))
+def dctCorrect : Nat -> dctTree Nat -> Prop := fun (k : Nat) (t : dctTree Nat) =>
+  forall (score : Nat -> List Nat), dctMinimum k score (dctChoice Nat score t)
+def dctWithin : Nat -> Nat -> dctTree Nat -> Prop := fun (k n : Nat) (t : dctTree Nat) =>
+  And (dctLegal k t) (And (dctCorrect k t) (forall (score : Nat -> List Nat), Le (dctCost Nat score t) n))
+def dctBudget : Nat -> Nat -> Prop := fun (k n : Nat) => Ex (dctTree Nat) (dctWithin k n)
+def dctOptimal : Nat -> Nat -> Prop := fun (k n : Nat) =>
+  And (dctBudget k n) (forall (m : Nat), dctBudget k m -> Le n m)
+
+# Coverage counts distinct required labels even if the list repeats labels
+# or contains irrelevant ones. Removing label k strictly shrinks a list that
+# covers 0,...,k and preserves coverage of the smaller initial segment.
+def dctCovers : Nat -> List Nat -> Prop := fun (k : Nat) (xs : List Nat) =>
+  forall (i : Nat), Lt i k -> Mem Nat i xs
+
+theorem dct_shrink (p : Nat -> Bit) (i : Nat) (bad : Same (p i) no) :
+    forall (xs : List Nat), Mem Nat i xs -> Lt (length Nat (filter Nat p xs)) (length Nat xs) :=
+  let L := length Nat;
+  let F := filter Nat p;
+  lind Nat (fun (xs : List Nat) => Mem Nat i xs -> Lt (L (F xs)) (L xs))
+    (fun (m : Falsity) => m (Lt zero zero))
+    (fun (a : Nat) (xs : List Nat) (ih : Mem Nat i xs -> Lt (L (F xs)) (L xs)) (m : Mem Nat i (consL Nat a xs)) =>
+      dlx_pick (List Nat) (p a) (consL Nat a (F xs)) (F xs) (fun (ys : List Nat) => Lt (L ys) (succ (L xs)))
+        (fun (h : Holds (p a)) => m (Lt (L (F xs)) (L xs))
+          (fun (e : Eq Nat i a) => bit_contra (p a) h (e (fun (j : Nat) => Same (p j) no) bad) (Lt (L (F xs)) (L xs))) ih)
+        (fun (h : Same (p a) no) => length_filter_le Nat p xs))
+
+theorem dct_card : forall (k : Nat) (xs : List Nat), dctCovers k xs -> Le k (length Nat xs) :=
+  let L := length Nat;
+  natInd (fun (k : Nat) => forall (xs : List Nat), dctCovers k xs -> Le k (L xs))
+    (fun (xs : List Nat) (h : dctCovers zero xs) => le_zero (L xs))
+    (fun (k : Nat) (ih : forall (xs : List Nat), dctCovers k xs -> Le k (L xs))
+        (xs : List Nat) (h : dctCovers (succ k) xs) =>
+      let p := fun (i : Nat) => notB (beq i k);
+      let ys := filter Nat p xs;
+      have keep : dctCovers k ys := fun (i : Nat) (lt : Lt i k) =>
+        mpr (Mem Nat i ys) (FiltP Nat p xs i) (mem_filter Nat p i xs)
+          (@and_intro (Mem Nat i xs) (Holds (p i)) (h i (le_step (succ i) k lt))
+            (bit_cases (beq i k) (Holds (p i))
+              (fun (q : Holds (beq i k)) => lt_irrefl k (Holds (p i)) (beq_sound i k q (fun (j : Nat) => Lt j k) lt))
+              (pick_f Bit (beq i k) no yes)));
+      le_trans (succ k) (succ (L ys)) (L xs) (ih ys keep)
+        (dct_shrink p k (pick_t Bit (beq k k) no yes (beq_refl k)) xs (h k (le_refl k))))
+
+# The adversary needs just two singleton vectors. On the tied input [1]
+# every question goes left. Mark its right operand, and finally mark the
+# returned label if any. The list is not assumed to cover the candidates.
+def dctLow : List Nat := consL Nat zero (nilL Nat)
+def dctHigh : List Nat := consL Nat one (nilL Nat)
+def dctTies : Nat -> List Nat := fun (a : Nat) => dctHigh
+def dctDip : Nat -> Nat -> List Nat := fun (i a : Nat) => pick (List Nat) (beq i a) dctLow dctHigh
+def dctMarks : dctTree Nat -> List Nat :=
+  dctRec Nat (fun (t : dctTree Nat) => List Nat) (nilL Nat) (fun (a : Nat) => consL Nat a (nilL Nat))
+    (fun (a b : Nat) (x y : dctTree Nat) (u v : List Nat) => consL Nat b u)
+
+theorem dct_marks_cost : forall (t : dctTree Nat), Le (length Nat (dctMarks t)) (succ (dctCost Nat dctTies t)) :=
+  let P := fun (t : dctTree Nat) => Le (length Nat (dctMarks t)) (succ (dctCost Nat dctTies t));
+  dctInd Nat P (le_zero one) (fun (a : Nat) => le_refl one)
+    (fun (a b : Nat) (x y : dctTree Nat) (u : P x) (v : P y) => u)
+
+# Making i uniquely cheap cannot change a yes answer unless the right
+# operand is i. This includes comparisons having i on the left.
+theorem dct_still_yes (i a b : Nat) (ne : Same (beq i b) no) : Holds (dLex (dctDip i a) (dctDip i b)) :=
+  @eq_symm (List Nat) (dctDip i b) dctHigh (pick_f (List Nat) (beq i b) dctLow dctHigh ne)
+    (fun (ys : List Nat) => Holds (dLex (dctDip i a) ys))
+    (dlx_pick (List Nat) (beq i a) dctLow dctHigh (fun (xs : List Nat) => Holds (dLex xs dctHigh))
+      (fun (h : Holds (beq i a)) => holds_yes) (fun (h : Same (beq i a) no) => holds_yes))
+
+# If a tree returns i on that changed input, either the tied transcript
+# marks i at a question or it follows the same path to the leaf returning i.
+theorem dct_forced (i : Nat) : forall (t : dctTree Nat),
+    Eq (Option Nat) (dctChoice Nat (dctDip i) t) (some Nat i) -> Mem Nat i (dctMarks t) :=
+  let T := dctTree Nat;
+  let G := dlxGauge Nat;
+  let run := dctRun Nat (dctDip i);
+  let wins := fun (r : G) => Eq (Option Nat) (dlxValue Nat (dlxOut Nat r)) (some Nat i);
+  let P := fun (t : T) => wins (run t) -> Mem Nat i (dctMarks t);
+  dctInd Nat P (opt_none_ne_some Nat i)
+    (fun (a : Nat) (e : Eq (Option Nat) (some Nat a) (some Nat i)) =>
+      @or_inl (Eq Nat i a) Falsity (@eq_symm Nat a i (opt_some_inj Nat a i e)))
+    (fun (a b : Nat) (x y : T) (u : P x) (v : P y) (e : wins (run (dctAsk Nat a b x y))) =>
+      let M := Mem Nat i (dctMarks x);
+      bit_cases (beq i b) (Or (Eq Nat i b) M)
+        (fun (q : Holds (beq i b)) => @or_inl (Eq Nat i b) M (beq_sound i b q))
+        (fun (q : Same (beq i b) no) => @or_inr (Eq Nat i b) M
+          (u (pick_t G (dLex (dctDip i a) (dctDip i b)) (run x) (run y) (dct_still_yes i a b q) wins e))))
+
+theorem dct_dip_unique (i a : Nat) (h : DNoWorse (dctDip i a) (dctDip i i)) : Eq Nat a i :=
+  let P := fun (xs : List Nat) => Holds (dLex (dctDip i a) xs);
+  have low : P dctLow := pick_t (List Nat) (beq i i) dctLow dctHigh (beq_refl i) P
+    (mpr (P (dctDip i i)) (DNoWorse (dctDip i a) (dctDip i i)) (dlx_compare (dctDip i a) (dctDip i i)) h);
+  bit_cases (beq i a) (Eq Nat a i)
+    (fun (q : Holds (beq i a)) => @eq_symm Nat i a (beq_sound i a q))
+    (fun (q : Same (beq i a) no) => holds_no (pick_f (List Nat) (beq i a) dctLow dctHigh q
+      (fun (xs : List Nat) => Holds (dLex xs dctLow)) low) (Eq Nat a i))
+
+theorem dct_dip_winner (k i : Nat) (lt : Lt i k) : forall (o : Option Nat),
+    dctMinimum k (dctDip i) o -> Eq (Option Nat) o (some Nat i) :=
+  let R := fun (o : Option Nat) => Eq (Option Nat) o (some Nat i);
+  let M := dctMinimum k (dctDip i);
+  optionInd Nat (fun (o : Option Nat) => M o -> R o)
+    (fun (e : Eq Nat k zero) => not_succ_le_zero i (R (none Nat)) (e (Lt i) lt))
+    (fun (a : Nat) (h : M (some Nat a)) => h (R (some Nat a))
+      (fun (ok : Lt a k) (min : forall (j : Nat), Lt j k -> DNoWorse (dctDip i a) (dctDip i j)) =>
+        @eq_congr Nat (Option Nat) a i (some Nat) (dct_dip_unique i a (min i lt))))
+
+# This lower bound does not even require legality of the question labels.
+# It uses correctness on the k single-dip assignments, not a hypothesis
+# about how the tree eliminates candidates or how it resolves ties.
+theorem dct_tie_lower (k : Nat) (t : dctTree Nat) (correct : dctCorrect k t) :
+    Le (pred k) (dctCost Nat dctTies t) :=
+  have cover : dctCovers k (dctMarks t) := fun (i : Nat) (lt : Lt i k) =>
+    dct_forced i t (dct_dip_winner k i lt (dctChoice Nat (dctDip i) t) (correct (dctDip i)));
+  let n := dctCost Nat dctTies t;
+  sub_le_iff k one n (le_trans k (length Nat (dctMarks t)) (succ n) (dct_card k (dctMarks t) cover) (dct_marks_cost t))
+
+theorem dct_budget_lower (k n : Nat) (h : dctBudget k n) : Le (pred k) n :=
+  let R := Le (pred k) n;
+  h R (fun (t : dctTree Nat) (w : dctWithin k n t) =>
+    let B := forall (score : Nat -> List Nat), Le (dctCost Nat score t) n;
+    w R (fun (legal : dctLegal k t) (p : And (dctCorrect k t) B) =>
+      p R (fun (correct : dctCorrect k t) (bound : B) =>
+        le_trans (pred k) (dctCost Nat dctTies t) n (dct_tie_lower k t correct) (bound dctTies))))

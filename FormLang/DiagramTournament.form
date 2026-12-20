@@ -1,0 +1,189 @@
+import DiagramScan
+import DiagramDecision
+
+# Reify the SAME control as dscStep using labels instead of cached
+# entries. The tree may be exponentially large: it is a mathematical
+# witness, never built, traversed or imported by the renderer.
+def dstAsk (A : Type) (x y : A) (u v : Unit -> dctTree A) : dctTree A :=
+  dctAsk A x y (u unit) (v unit)
+def dstBuild (A : Type) (ok : A -> Bit) : List A -> Option A -> dctTree A :=
+  lrec A (fun (l : List A) => Option A -> dctTree A)
+    (optionRec A (fun (o : Option A) => dctTree A) (dctNone A) (dctLeaf A))
+    (fun (x : A) (l : List A) (next : Option A -> dctTree A) =>
+      dscControl A (dctTree A) (dstAsk A) next (fun (u : Unit) => ok x) x)
+def dstTag (A : Type) (score : A -> List Nat) : Option A -> dscState A :=
+  optionRec A (fun (o : Option A) => dscState A) (none (dlxEntry A))
+    (fun (a : A) => some (dlxEntry A) (dlxTag A score a))
+
+theorem dst_offer (A : Type) (score : A -> List Nat) (run : Option A -> dscState A)
+    (fold : dscState A -> dscState A) (ih : forall (o : Option A), Eq (dscState A) (run o) (fold (dstTag A score o)))
+    (x : A) (o : Option A) : forall (b : Bit),
+    Eq (dscState A) (run (pick (Option A) b (some A x) o))
+      (fold (pick (dscState A) b (dstTag A score (some A x)) (dstTag A score o))) :=
+  let S := dscState A;
+  let tag := dstTag A score;
+  bitInd (fun (b : Bit) => Eq S (run (pick (Option A) b (some A x) o))
+    (fold (pick S b (tag (some A x)) (tag o)))) (ih (some A x)) (ih o)
+
+theorem dst_branches (A : Type) (u v : dlxGauge A) (f : dscState A -> dscState A)
+    (x y : dscState A) (a : Eq (dscState A) (dlxOut A u) (f x)) (b : Eq (dscState A) (dlxOut A v) (f y)) :
+    forall (k : Bit), Eq (dscState A) (dlxOut A (pick (dlxGauge A) k u v))
+      (f (pick (Unit -> dscState A) k (fun (z : Unit) => x) (fun (z : Unit) => y) unit)) :=
+  let S := dscState A;
+  bitInd (fun (k : Bit) => Eq S (dlxOut A (pick (dlxGauge A) k u v))
+    (f (pick (Unit -> S) k (fun (z : Unit) => x) (fun (z : Unit) => y) unit))) a b
+
+theorem dst_fold (A : Type) (ok : A -> Bit) (score : A -> List Nat) : forall (xs : List A) (o : Option A),
+    Eq (dscState A) (dlxOut A (dctRun A score (dstBuild A ok xs o)))
+      (foldl A (dscState A) (dscStep A ok score) (dstTag A score o) xs) :=
+  let S := dscState A;
+  let tag := dstTag A score;
+  let run := fun (xs : List A) (o : Option A) => dctRun A score (dstBuild A ok xs o);
+  let fold := fun (xs : List A) (s : S) => foldl A S (dscStep A ok score) s xs;
+  let P := fun (xs : List A) (o : Option A) => Eq S (dlxOut A (run xs o)) (fold xs (tag o));
+  lind A (fun (xs : List A) => forall (o : Option A), P xs o)
+    (optionInd A (P (nilL A)) (eq_refl (tag (none A))) (fun (a : A) => eq_refl (tag (some A a))))
+    (fun (x : A) (xs : List A) (ih : forall (o : Option A), P xs o) =>
+      let out := fun (o : Option A) => dlxOut A (run xs o);
+      let offer := dst_offer A score out (fold xs) ih x;
+      optionInd A (P (consL A x xs)) (offer (none A) (ok x))
+        (fun (a : A) =>
+          let o := some A a;
+          let y := pick (Option A) (ok x) (some A x) o;
+          let z := pick S (ok x) (tag (some A x)) (tag o);
+          dst_branches A (run xs o) (run xs y) (fold xs) (tag o) z (ih o) (offer o (ok x))
+            (dLex (score a) (score x))))
+
+theorem dst_select (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    Eq (Option A) (dctChoice A score (dstBuild A ok xs (none A))) (dPick A ok score xs) :=
+  @eq_congr (dscState A) (Option A) (dlxOut A (dctRun A score (dstBuild A ok xs (none A))))
+    (dScan A ok score xs) (dlxValue A) (dst_fold A ok score xs (none A))
+
+# Once a feasible incumbent exists, each remaining occurrence costs
+# exactly one comparison, whatever its price or feasibility.
+theorem dst_filled (A : Type) (ok : A -> Bit) (score : A -> List Nat) : forall (xs : List A) (a : A),
+    Eq Nat (dctCost A score (dstBuild A ok xs (some A a))) (length A xs) :=
+  let run := fun (xs : List A) (o : Option A) => dctRun A score (dstBuild A ok xs o);
+  let P := fun (xs : List A) (o : Option A) => Eq Nat (dlxTicks A (run xs o)) (length A xs);
+  lind A (fun (xs : List A) => forall (a : A), P xs (some A a))
+    (fun (a : A) => eq_refl zero)
+    (fun (x : A) (xs : List A) (ih : forall (a : A), P xs (some A a)) (a : A) =>
+      let o := some A a;
+      let y := pick (Option A) (ok x) (some A x) o;
+      let cmp := dLex (score a) (score x);
+      have h : P xs y := dlx_pick (Option A) (ok x) (some A x) o (P xs)
+        (fun (yesX : Holds (ok x)) => ih x) (fun (noX : Same (ok x) no) => ih a);
+      @eq_congr Nat Nat (dlxTicks A (pick (dlxGauge A) cmp (run xs o) (run xs y))) (length A xs) succ
+        (dlx_pick (dlxGauge A) cmp (run xs o) (run xs y) (fun (r : dlxGauge A) => Eq Nat (dlxTicks A r) (length A xs))
+          (fun (win : Holds cmp) => ih a) (fun (lose : Same cmp no) => h)))
+
+theorem dst_pred (n : Nat) : Le (pred n) n :=
+  nat_cases n (fun (k : Nat) => Le (pred k) k) holds_yes (fun (k : Nat) => le_add_r k one)
+
+theorem dst_bound (A : Type) (ok : A -> Bit) (score : A -> List Nat) : forall (xs : List A),
+    Le (dctCost A score (dstBuild A ok xs (none A))) (pred (length A xs)) :=
+  let n := none A;
+  let C := fun (xs : List A) (o : Option A) => dctCost A score (dstBuild A ok xs o);
+  lind A (fun (xs : List A) => Le (C xs n) (pred (length A xs))) holds_yes
+    (fun (x : A) (xs : List A) (ih : Le (C xs n) (pred (length A xs))) =>
+      let l := length A xs;
+      dlx_pick (Option A) (ok x) (some A x) n (fun (o : Option A) => Le (C xs o) l)
+        (fun (h : Holds (ok x)) => le_of_eq (C xs (some A x)) l (dst_filled A ok score xs x))
+        (fun (h : Same (ok x) no) => le_trans (C xs n) (pred l) l ih (dst_pred l)))
+
+# No tree may introduce labels outside its actual inputs.
+theorem dst_uses (A : Type) (ok : A -> Bit) (P : A -> Prop) : forall (xs : List A),
+    (forall (x : A), Mem A x xs -> P x) -> forall (o : Option A),
+    optionRec A (fun (v : Option A) => Prop) Truth P o -> dctUses A P (dstBuild A ok xs o) :=
+  let allowed := optionRec A (fun (v : Option A) => Prop) Truth P;
+  let V := dctUses A P;
+  let H := fun (xs : List A) => (forall (x : A), Mem A x xs -> P x) ->
+    forall (o : Option A), allowed o -> V (dstBuild A ok xs o);
+  lind A H (fun (empty : forall (x : A), Mem A x (nilL A) -> P x) =>
+    optionInd A (fun (o : Option A) => allowed o -> V (dstBuild A ok (nilL A) o))
+      (fun (t : Truth) => t) (fun (a : A) (h : P a) => h))
+    (fun (x : A) (xs : List A) (ih : H xs) (all : forall (y : A), Mem A y (consL A x xs) -> P y) =>
+      let next := dstBuild A ok xs;
+      have hx : P x := all x (mem_head A x xs);
+      have tail : forall (o : Option A), allowed o -> V (next o) := ih (fun (y : A) (m : Mem A y xs) =>
+        all y (mem_tail A y x xs m));
+      let lose := fun (o : Option A) (h : allowed o) =>
+        dlx_pick (Option A) (ok x) (some A x) o (fun (t : Option A) => V (next t))
+          (fun (b : Holds (ok x)) => tail (some A x) hx) (fun (b : Same (ok x) no) => tail o h);
+      optionInd A (fun (o : Option A) => allowed o -> V (dstBuild A ok (consL A x xs) o))
+        (lose (none A)) (fun (a : A) (ha : P a) =>
+          let o := some A a;
+          let L := V (next o);
+          let R := V (next (pick (Option A) (ok x) (some A x) o));
+          @and_intro (And (P a) (P x)) (And L R) (and_intro ha hx)
+            (@and_intro L R (tail o ha) (lose o ha))))
+
+# Worst case over k independent feasible slots. Even if every
+# alternative is known eligible, the lower-bound adversary still applies.
+def dctSlots : Nat -> List Nat := natRec (fun (k : Nat) => List Nat) (nilL Nat) (consL Nat)
+def dctAdmit : Nat -> Bit := fun (i : Nat) => yes
+def dctWitness (k : Nat) : dctTree Nat := dstBuild Nat dctAdmit (dctSlots k) (none Nat)
+
+theorem dct_slot_mem (i : Nat) : forall (k : Nat), Iff (Mem Nat i (dctSlots k)) (Lt i k) :=
+  let M := fun (k : Nat) => Mem Nat i (dctSlots k);
+  natInd (fun (k : Nat) => Iff (M k) (Lt i k))
+    (iff_intro Falsity (Lt i zero) (fun (h : Falsity) => h (Lt i zero)) holds_no)
+    (fun (k : Nat) (ih : Iff (M k) (Lt i k)) =>
+      iff_intro (M (succ k)) (Le i k)
+        (fun (h : M (succ k)) => h (Le i k) (le_of_eq i k) (fun (m : M k) => lt_le i k (mp (M k) (Lt i k) ih m)))
+        (fun (h : Le i k) => lt_or_le i k (M (succ k))
+          (fun (lt : Lt i k) => mem_tail Nat i k (dctSlots k) (mpr (M k) (Lt i k) ih lt))
+          (fun (le : Le k i) => @or_inl (Eq Nat i k) (M k) (le_antisymm i k h le))))
+
+theorem dct_length : forall (k : Nat), Eq Nat (length Nat (dctSlots k)) k :=
+  natInd (fun (k : Nat) => Eq Nat (length Nat (dctSlots k)) k) (eq_refl zero)
+    (fun (k : Nat) (h : Eq Nat (length Nat (dctSlots k)) k) => eq_congr succ h)
+
+theorem dct_witness_legal (k : Nat) : dctLegal k (dctWitness k) :=
+  dst_uses Nat dctAdmit (fun (i : Nat) => Lt i k) (dctSlots k)
+    (fun (i : Nat) => mp (Mem Nat i (dctSlots k)) (Lt i k) (dct_slot_mem i k)) (none Nat) truth
+
+theorem dct_witness_correct (k : Nat) : dctCorrect k (dctWitness k) :=
+  let xs := dctSlots k;
+  let M := fun (i : Nat) => Mem Nat i xs;
+  have cover : dctCovers k xs := fun (i : Nat) => mpr (M i) (Lt i k) (dct_slot_mem i k);
+  fun (score : Nat -> List Nat) =>
+    let R := dctMinimum k score;
+    @eq_symm (Option Nat) (dctChoice Nat score (dctWitness k)) (dSelect Nat dctAdmit score xs)
+      (@eq_trans (Option Nat) (dctChoice Nat score (dctWitness k)) (dPick Nat dctAdmit score xs)
+        (dSelect Nat dctAdmit score xs) (dst_select Nat dctAdmit score xs) (d_pick_exact Nat dctAdmit score xs)) R
+      (dlx_result Nat dctAdmit score xs R
+        (fun (empty : dlxEmpty Nat dctAdmit xs) => le_antisymm k zero
+          (lt_or_le zero k (Le k zero)
+            (fun (lt : Lt zero k) => empty zero (cover zero lt) holds_yes (Le k zero))
+            (fun (le : Le k zero) => le)) (le_zero k))
+        (fun (a : Nat) (d : DMinimum Nat dctAdmit score xs a) (first : dlxFirst Nat dctAdmit score xs a) =>
+          dlx_unpack Nat dctAdmit score xs a d (R (some Nat a))
+            (fun (m : M a) (ok : Holds yes) (bound : dlxBound Nat dctAdmit score xs a) =>
+              @and_intro (Lt a k) (forall (i : Nat), Lt i k -> DNoWorse (score a) (score i))
+                (mp (M a) (Lt a k) (dct_slot_mem a k) m)
+                (fun (i : Nat) (lt : Lt i k) => bound i (cover i lt) holds_yes))))
+
+theorem dct_witness_cost (k : Nat) (score : Nat -> List Nat) :
+    Eq Nat (dctCost Nat score (dctWitness k)) (pred k) :=
+  nat_cases k (fun (n : Nat) => Eq Nat (dctCost Nat score (dctWitness n)) (pred n)) (eq_refl zero)
+    (fun (n : Nat) => @eq_trans Nat (dctCost Nat score (dctWitness (succ n))) (length Nat (dctSlots n)) n
+      (dst_filled Nat dctAdmit score (dctSlots n) n) (dct_length n))
+
+theorem dct_budget_iff (k n : Nat) : Iff (dctBudget k n) (Le (pred k) n) :=
+  let t := dctWitness k;
+  let B := forall (score : Nat -> List Nat), Le (dctCost Nat score t) n;
+  iff_intro (dctBudget k n) (Le (pred k) n) (dct_budget_lower k n)
+    (fun (h : Le (pred k) n) => @ex_intro (dctTree Nat) (dctWithin k n) t
+      (@and_intro (dctLegal k t) (And (dctCorrect k t) B) (dct_witness_legal k)
+        (@and_intro (dctCorrect k t) B (dct_witness_correct k)
+          (fun (score : Nat -> List Nat) => @eq_symm Nat (dctCost Nat score t) (pred k) (dct_witness_cost k score)
+            (fun (m : Nat) => Le m n) h))))
+
+theorem dct_optimal (k : Nat) : dctOptimal k (pred k) :=
+  let n := pred k;
+  @and_intro (dctBudget k n) (forall (m : Nat), dctBudget k m -> Le n m)
+    (mpr (dctBudget k n) (Le n n) (dct_budget_iff k n) (le_refl n)) (dct_budget_lower k)
+
+theorem dct_two_insufficient : Not (dctBudget four two) :=
+  fun (h : dctBudget four two) => holds_no (dct_budget_lower four two h)
