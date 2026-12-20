@@ -1,0 +1,168 @@
+import KBootPagesExact
+# KpPinned is a pure byte predicate over the paired image: size, every byte of both tenants' four
+# page-table pages, and both CR3 slots. kp_accept proves it implies KBootPagesExact.accept.
+# scripts/kpages/check.py reads these declarations and compares the bytes (trusted glue).
+# Generic lemmas (bytes to entries, val through picks, Bit and allR introduction).
+def kpShr8 : Nat -> N -> N := natRec (fun (k : Nat) => N -> N) (fun (y : N) => y) (fun (j : Nat) (r : N -> N) (y : N) => r (shrK eight y))
+def kpByte : N -> Nat -> Nat := fun (x : N) (k : Nat) => val (lowK eight (kpShr8 k x))
+def kpLE : Nat -> N -> Nat := natRec (fun (n : Nat) => N -> Nat) (fun (y : N) => zero)
+  (fun (n : Nat) (r : N -> Nat) (y : N) => add (val (lowK eight y)) (mul (pow2 eight) (r (shrK eight y))))
+def KpBytesAt : KB -> Nat -> Nat -> N -> Prop := fun (b : KB) (o n : Nat) (x : N) =>
+  forall (k : Nat), Lt k n -> Eq Nat (kbget b (add o k)) (kpByte x k)
+theorem kp_kle (b : KB) : forall (n : Nat) (o : Nat) (x : N), KpBytesAt b o n x -> Eq Nat (kle b o n) (kpLE n x) :=
+  natInd (fun (n : Nat) => forall (o : Nat) (x : N), KpBytesAt b o n x -> Eq Nat (kle b o n) (kpLE n x))
+    (fun (o : Nat) (x : N) (h : KpBytesAt b o zero x) => eq_refl zero)
+    (fun (n : Nat) (ih : forall (o : Nat) (x : N), KpBytesAt b o n x -> Eq Nat (kle b o n) (kpLE n x)) (o : Nat) (x : N) (h : KpBytesAt b o (succ n) x) =>
+      @cong_add (kbget b o) (val (lowK eight x)) (mul (pow2 eight) (kle b (succ o) n)) (mul (pow2 eight) (kpLE n (shrK eight x)))
+        (h zero decide)
+        (@eq_congr Nat Nat (kle b (succ o) n) (kpLE n (shrK eight x)) (fun (z : Nat) => mul (pow2 eight) z)
+          (ih (succ o) (shrK eight x) (fun (k : Nat) (hk : Lt k n) =>
+            @eq_subst Nat (succ (add o k)) (add (succ o) k) (fun (z : Nat) => Eq Nat (kbget b z) (kpByte (shrK eight x) k))
+              (@eq_symm Nat (add (succ o) k) (succ (add o k)) (nat_succ_add o k)) (h (succ k) hk)))))
+theorem kp_le_val : forall (n : Nat) (x : N), Eq Nat (val (kpShr8 n x)) zero -> Eq Nat (kpLE n x) (val x) :=
+  natInd (fun (n : Nat) => forall (x : N), Eq Nat (val (kpShr8 n x)) zero -> Eq Nat (kpLE n x) (val x))
+    (fun (x : N) (h : Eq Nat (val x) zero) => @eq_symm Nat (val x) zero h)
+    (fun (n : Nat) (ih : forall (x : N), Eq Nat (val (kpShr8 n x)) zero -> Eq Nat (kpLE n x) (val x)) (x : N) (h : Eq Nat (val (kpShr8 n (shrK eight x))) zero) =>
+      @eq_trans Nat (kpLE (succ n) x) (add (val (lowK eight x)) (mul (pow2 eight) (val (shrK eight x)))) (val x)
+        (@cong_add (val (lowK eight x)) (val (lowK eight x)) (mul (pow2 eight) (kpLE n (shrK eight x))) (mul (pow2 eight) (val (shrK eight x)))
+          (eq_refl (val (lowK eight x)))
+          (@eq_congr Nat Nat (kpLE n (shrK eight x)) (val (shrK eight x)) (fun (z : Nat) => mul (pow2 eight) z) (ih (shrK eight x) h)))
+        (@eq_symm Nat (val x) (add (val (lowK eight x)) (mul (pow2 eight) (val (shrK eight x)))) (split_sound eight x)))
+theorem kp_le_pick (n : Nat) (a d : N) : forall (c : Bit), Eq Nat (kpLE n (pick N c a d)) (pick Nat c (kpLE n a) (kpLE n d)) :=
+  bitInd (fun (c : Bit) => Eq Nat (kpLE n (pick N c a d)) (pick Nat c (kpLE n a) (kpLE n d))) (eq_refl (kpLE n a)) (eq_refl (kpLE n d))
+theorem kp_pick_cong (a a2 d d2 : Nat) (ea : Eq Nat a a2) (ed : Eq Nat d d2) : forall (c : Bit), Eq Nat (pick Nat c a d) (pick Nat c a2 d2) :=
+  bitInd (fun (c : Bit) => Eq Nat (pick Nat c a d) (pick Nat c a2 d2)) ea ed
+# kpLE 8 through one pick, with the two branch facts.
+theorem kp_pk (c : Bit) (a d : N) (A D : Nat) (ea : Eq Nat (kpLE eight a) A) (ed : Eq Nat (kpLE eight d) D) : Eq Nat (kpLE eight (pick N c a d)) (pick Nat c A D) :=
+  @eq_trans Nat (kpLE eight (pick N c a d)) (pick Nat c (kpLE eight a) (kpLE eight d)) (pick Nat c A D) (kp_le_pick eight a d c) (kp_pick_cong (kpLE eight a) A (kpLE eight d) D ea ed c)
+def kpPteN : N -> N -> N := fun (r c : N) => nadd (nmul (nadd r c) (kp2 kn12)) (n1 (n1 (n1 nz)))
+theorem kp_pte_val (r c : N) : Eq Nat (val (kpPteN r c)) (add (mul (add (val r) (val c)) kP) seven) :=
+  @eq_trans Nat (val (kpPteN r c)) (add (val (nmul (nadd r c) (kp2 kn12))) seven) (add (mul (add (val r) (val c)) kP) seven)
+    (nadd_sound (nmul (nadd r c) (kp2 kn12)) (n1 (n1 (n1 nz))))
+    (@eq_congr Nat Nat (val (nmul (nadd r c) (kp2 kn12))) (mul (add (val r) (val c)) kP) (fun (z : Nat) => add z seven)
+      (@eq_trans Nat (val (nmul (nadd r c) (kp2 kn12))) (mul (val (nadd r c)) (val (kp2 kn12))) (mul (add (val r) (val c)) kP)
+        (nmul_sound (nadd r c) (kp2 kn12))
+        (@eq_trans Nat (mul (val (nadd r c)) (val (kp2 kn12))) (mul (add (val r) (val c)) (val (kp2 kn12))) (mul (add (val r) (val c)) kP)
+          (@eq_congr Nat Nat (val (nadd r c)) (add (val r) (val c)) (fun (z : Nat) => mul z (val (kp2 kn12))) (nadd_sound r c))
+          (@eq_congr Nat Nat (val (kp2 kn12)) kP (fun (z : Nat) => mul (add (val r) (val c)) z) (kp2_val kn12)))))
+def kpNxN : N -> N := fun (x : N) => nadd (kp2 kn63) x
+theorem kp_nx_val (x : N) (X : Nat) (hx : Eq Nat (val x) X) : Eq Nat (val (kpNxN x)) (add (pow2 kn63) X) :=
+  @eq_trans Nat (val (kpNxN x)) (add (val (kp2 kn63)) (val x)) (add (pow2 kn63) X) (nadd_sound (kp2 kn63) x)
+    (@cong_add (val (kp2 kn63)) (pow2 kn63) (val x) X (kp2_val kn63) hx)
+def kpCr3N : N -> N := fun (r : N) => nmul r (kp2 kn12)
+theorem kp_cr3_val (r : N) : Eq Nat (val (kpCr3N r)) (mul (val r) kP) :=
+  @eq_trans Nat (val (kpCr3N r)) (mul (val r) (val (kp2 kn12))) (mul (val r) kP) (nmul_sound r (kp2 kn12))
+    (@eq_congr Nat Nat (val (kp2 kn12)) kP (fun (z : Nat) => mul (val r) z) (kp2_val kn12))
+# Bit introduction.
+theorem kp_holds_symm (a : Bit) (h : Holds a) : Same yes a := h (fun (z : Bit) => Same z a) (fun (P : Bit -> Prop) (q : P a) => q)
+theorem kp_and_i (a d : Bit) (ha : Holds a) (hd : Holds d) : Holds (andB a d) :=
+  kp_holds_symm a ha (fun (z : Bit) => Holds (andB z d)) hd
+theorem kp_allR_i (f : Nat -> Bit) : forall (n : Nat), (forall (i : Nat), Lt i n -> Holds (f i)) -> Holds (allR n f) :=
+  natInd (fun (n : Nat) => (forall (i : Nat), Lt i n -> Holds (f i)) -> Holds (allR n f))
+    (fun (h : forall (i : Nat), Lt i zero -> Holds (f i)) => decide)
+    (fun (n : Nat) (ih : (forall (i : Nat), Lt i n -> Holds (f i)) -> Holds (allR n f)) (h : forall (i : Nat), Lt i (succ n) -> Holds (f i)) =>
+      kp_and_i (allR n f) (f n) (ih (fun (i : Nat) (q : Lt i n) => h i (leb_succ (succ i) n q))) (h n (leb_refl (succ n))))
+theorem kp_allT_i (f : Tenant -> Bit) (ha : Holds (f ta)) (hb : Holds (f tb)) : Holds (allT f) := kp_and_i (f ta) (f tb) ha hb
+theorem kp_beq_i (a d : Nat) (h : Eq Nat a d) : Holds (beq a d) := @eq_subst Nat a d (fun (z : Nat) => Holds (beq a z)) h (beq_refl a)
+# Pinned table contents as structural N values (same shape as `expected`).
+def kpRootN : Tenant -> N := tenantRec (fun (x : Tenant) => N) kb259 kb269
+def kpC1 : N := n1 nz
+def kpC2 : N := n0 (n1 nz)
+def kpC3 : N := n1 (n1 nz)
+def kpC4 : N := n0 (n0 (n1 nz))
+def kpC5 : N := n1 (n0 (n1 nz))
+def kpE0 : Tenant -> Nat -> N := fun (t : Tenant) (i : Nat) => pick N (beq i zero) (kpPteN (kpRootN t) kpC1) nz
+def kpE1 : Tenant -> Nat -> N := fun (t : Tenant) (i : Nat) => pick N (beq i zero) (kpPteN (kpRootN t) kpC2) nz
+def kpE2 : Tenant -> Nat -> N := fun (t : Tenant) (i : Nat) =>
+  pick N (beq i zero) kb131 (pick N (beq i one) (kpPteN (kpRootN t) kpC3) (pick N (beq i two) (kpNxN kb400083) (pick N (beq i three) (kpNxN kb600083) nz)))
+def kpE3 : Tenant -> Nat -> N := fun (t : Tenant) (i : Nat) =>
+  pick N (beq i zero) kb200005 (pick N (beq i (slot t)) (kpNxN (kpPteN (kpRootN t) kpC4)) (pick N (beq i four) (kpNxN (kpPteN (kpRootN t) kpC5)) nz))
+def kpOff : Tenant -> Nat -> Nat -> Nat := fun (t : Tenant) (l i : Nat) => add (add (pow2 kn13) (mul (natSub (add (kroot t) l) (val kb257)) kP)) (mul i eight)
+def KpLevel : KB -> Tenant -> Nat -> (Tenant -> Nat -> N) -> Prop := fun (b : KB) (t : Tenant) (l : Nat) (e : Tenant -> Nat -> N) =>
+  forall (i : Nat), Lt i kn512 -> KpBytesAt b (kpOff t l i) eight (e t i)
+def KpTenant : KB -> Tenant -> Prop := fun (b : KB) (t : Tenant) =>
+  And (KpLevel b t zero kpE0) (And (KpLevel b t one kpE1) (And (KpLevel b t two kpE2) (And (KpLevel b t three kpE3)
+    (KpBytesAt b (kpOff t six one) eight (kpCr3N (kpRootN t))))))
+# The pinned predicate: image size, every byte of both tenants' four table pages, and both CR3 slots.
+def KpPinned : KB -> Prop := fun (b : KB) => And (Holds (leb (val kb18000) (kbsize b))) (And (KpTenant b ta) (KpTenant b tb))
+
+# Entry value lemmas, generic in the tenant given 64-bit fit facts.
+theorem kp_leaf (x : N) (Y : Nat) (hs : Eq Nat (val (kpShr8 eight x)) zero) (hy : Eq Nat (val x) Y) : Eq Nat (kpLE eight x) Y :=
+  @eq_trans Nat (kpLE eight x) (val x) Y (kp_le_val eight x hs) hy
+theorem kp_z : Eq Nat (kpLE eight nz) zero := eq_refl zero
+def kpFit : N -> Prop := fun (x : N) => Eq Nat (val (kpShr8 eight x)) zero
+theorem kp_pte_e (t : Tenant) (c : N) (C : Nat) (hc : Eq Nat (val c) C) (hs : kpFit (kpPteN (kpRootN t) c)) :
+    Eq Nat (kpLE eight (kpPteN (kpRootN t) c)) (add (mul (add (kroot t) C) kP) seven) :=
+  kp_leaf (kpPteN (kpRootN t) c) (add (mul (add (kroot t) C) kP) seven) hs
+    (@eq_trans Nat (val (kpPteN (kpRootN t) c)) (add (mul (add (kroot t) (val c)) kP) seven) (add (mul (add (kroot t) C) kP) seven)
+      (kp_pte_val (kpRootN t) c) (@eq_congr Nat Nat (val c) C (fun (z : Nat) => add (mul (add (kroot t) z) kP) seven) hc))
+theorem kp_pte_e_val (t : Tenant) (c : N) (C : Nat) (hc : Eq Nat (val c) C) : Eq Nat (val (kpPteN (kpRootN t) c)) (add (mul (add (kroot t) C) kP) seven) :=
+  @eq_trans Nat (val (kpPteN (kpRootN t) c)) (add (mul (add (kroot t) (val c)) kP) seven) (add (mul (add (kroot t) C) kP) seven)
+    (kp_pte_val (kpRootN t) c) (@eq_congr Nat Nat (val c) C (fun (z : Nat) => add (mul (add (kroot t) z) kP) seven) hc)
+theorem kp_nx_e (x : N) (X : Nat) (hx : Eq Nat (val x) X) (hs : kpFit (kpNxN x)) : Eq Nat (kpLE eight (kpNxN x)) (add (pow2 kn63) X) :=
+  kp_leaf (kpNxN x) (add (pow2 kn63) X) hs (kp_nx_val x X hx)
+def kpLv : KB -> Tenant -> Nat -> Nat -> Bit := fun (b : KB) (t : Tenant) (l i : Nat) => beq (entry b (add (kroot t) l) i) (expected t l i)
+theorem kp_level (b : KB) (t : Tenant) (l : Nat) (e : Tenant -> Nat -> N) (h : KpLevel b t l e)
+    (v : forall (i : Nat), Eq Nat (kpLE eight (e t i)) (expected t l i)) : Holds (allR kn512 (kpLv b t l)) :=
+  kp_allR_i (kpLv b t l) kn512 (fun (i : Nat) (hi : Lt i kn512) =>
+    kp_beq_i (entry b (add (kroot t) l) i) (expected t l i)
+      (@eq_trans Nat (entry b (add (kroot t) l) i) (kpLE eight (e t i)) (expected t l i) (kp_kle b eight (kpOff t l i) (e t i) (h i hi)) (v i)))
+theorem kp_v0 (t : Tenant) (f1 : kpFit (kpPteN (kpRootN t) kpC1)) (i : Nat) : Eq Nat (kpLE eight (kpE0 t i)) (expected t zero i) :=
+  kp_pk (beq i zero) (kpPteN (kpRootN t) kpC1) nz (add (mul (add (kroot t) one) kP) seven) zero (kp_pte_e t kpC1 one (eq_refl one) f1) kp_z
+theorem kp_v1 (t : Tenant) (f2 : kpFit (kpPteN (kpRootN t) kpC2)) (i : Nat) : Eq Nat (kpLE eight (kpE1 t i)) (expected t one i) :=
+  kp_pk (beq i zero) (kpPteN (kpRootN t) kpC2) nz (add (mul (add (kroot t) two) kP) seven) zero (kp_pte_e t kpC2 two (eq_refl two) f2) kp_z
+theorem kp_v2 (t : Tenant) (f3 : kpFit (kpPteN (kpRootN t) kpC3)) (i : Nat) : Eq Nat (kpLE eight (kpE2 t i)) (expected t two i) :=
+  kp_pk (beq i zero) kb131 (pick N (beq i one) (kpPteN (kpRootN t) kpC3) (pick N (beq i two) (kpNxN kb400083) (pick N (beq i three) (kpNxN kb600083) nz)))
+    (val kb131) (pick Nat (beq i one) (add (mul (add (kroot t) three) kP) seven) (pick Nat (beq i two) (add (pow2 kn63) (val kb400083)) (pick Nat (beq i three) (add (pow2 kn63) (val kb600083)) zero)))
+    (kp_leaf kb131 (val kb131) (eq_refl zero) (eq_refl (val kb131)))
+    (kp_pk (beq i one) (kpPteN (kpRootN t) kpC3) (pick N (beq i two) (kpNxN kb400083) (pick N (beq i three) (kpNxN kb600083) nz))
+      (add (mul (add (kroot t) three) kP) seven) (pick Nat (beq i two) (add (pow2 kn63) (val kb400083)) (pick Nat (beq i three) (add (pow2 kn63) (val kb600083)) zero))
+      (kp_pte_e t kpC3 three (eq_refl three) f3)
+      (kp_pk (beq i two) (kpNxN kb400083) (pick N (beq i three) (kpNxN kb600083) nz) (add (pow2 kn63) (val kb400083)) (pick Nat (beq i three) (add (pow2 kn63) (val kb600083)) zero)
+        (kp_nx_e kb400083 (val kb400083) (eq_refl (val kb400083)) (eq_refl zero))
+        (kp_pk (beq i three) (kpNxN kb600083) nz (add (pow2 kn63) (val kb600083)) zero (kp_nx_e kb600083 (val kb600083) (eq_refl (val kb600083)) (eq_refl zero)) kp_z)))
+theorem kp_v3 (t : Tenant) (f4 : kpFit (kpNxN (kpPteN (kpRootN t) kpC4))) (f5 : kpFit (kpNxN (kpPteN (kpRootN t) kpC5))) (i : Nat) : Eq Nat (kpLE eight (kpE3 t i)) (expected t three i) :=
+  kp_pk (beq i zero) kb200005 (pick N (beq i (slot t)) (kpNxN (kpPteN (kpRootN t) kpC4)) (pick N (beq i four) (kpNxN (kpPteN (kpRootN t) kpC5)) nz))
+    (val kb200005) (pick Nat (beq i (slot t)) (add (pow2 kn63) (add (mul (add (kroot t) four) kP) seven)) (pick Nat (beq i four) (add (pow2 kn63) (add (mul (add (kroot t) five) kP) seven)) zero))
+    (kp_leaf kb200005 (val kb200005) (eq_refl zero) (eq_refl (val kb200005)))
+    (kp_pk (beq i (slot t)) (kpNxN (kpPteN (kpRootN t) kpC4)) (pick N (beq i four) (kpNxN (kpPteN (kpRootN t) kpC5)) nz)
+      (add (pow2 kn63) (add (mul (add (kroot t) four) kP) seven)) (pick Nat (beq i four) (add (pow2 kn63) (add (mul (add (kroot t) five) kP) seven)) zero)
+      (kp_nx_e (kpPteN (kpRootN t) kpC4) (add (mul (add (kroot t) four) kP) seven) (kp_pte_e_val t kpC4 four (eq_refl four)) f4)
+      (kp_pk (beq i four) (kpNxN (kpPteN (kpRootN t) kpC5)) nz (add (pow2 kn63) (add (mul (add (kroot t) five) kP) seven)) zero
+        (kp_nx_e (kpPteN (kpRootN t) kpC5) (add (mul (add (kroot t) five) kP) seven) (kp_pte_e_val t kpC5 five (eq_refl five)) f5) kp_z))
+theorem kp_cr3 (b : KB) (t : Tenant) (h : KpBytesAt b (kpOff t six one) eight (kpCr3N (kpRootN t))) (f6 : kpFit (kpCr3N (kpRootN t))) : Holds (beq (jobCR3 b t) (mul (kroot t) kP)) :=
+  kp_beq_i (jobCR3 b t) (mul (kroot t) kP)
+    (@eq_trans Nat (jobCR3 b t) (kpLE eight (kpCr3N (kpRootN t))) (mul (kroot t) kP) (kp_kle b eight (kpOff t six one) (kpCr3N (kpRootN t)) h)
+      (kp_leaf (kpCr3N (kpRootN t)) (mul (kroot t) kP) f6 (kp_cr3_val (kpRootN t))))
+def kpChk : KB -> Tenant -> Bit := fun (b : KB) (t : Tenant) => allR four (fun (l : Nat) => allR kn512 (fun (i : Nat) => beq (entry b (add (kroot t) l) i) (expected t l i)))
+theorem kp_tenant (b : KB) (t : Tenant) (h : KpTenant b t)
+    (f1 : kpFit (kpPteN (kpRootN t) kpC1)) (f2 : kpFit (kpPteN (kpRootN t) kpC2)) (f3 : kpFit (kpPteN (kpRootN t) kpC3))
+    (f4 : kpFit (kpNxN (kpPteN (kpRootN t) kpC4))) (f5 : kpFit (kpNxN (kpPteN (kpRootN t) kpC5))) (f6 : kpFit (kpCr3N (kpRootN t))) :
+    And (Holds (kpChk b t)) (Holds (beq (jobCR3 b t) (mul (kroot t) kP))) :=
+  h (And (Holds (kpChk b t)) (Holds (beq (jobCR3 b t) (mul (kroot t) kP))))
+    (fun (h0 : KpLevel b t zero kpE0) (r0 : And (KpLevel b t one kpE1) (And (KpLevel b t two kpE2) (And (KpLevel b t three kpE3) (KpBytesAt b (kpOff t six one) eight (kpCr3N (kpRootN t)))))) =>
+      r0 (And (Holds (kpChk b t)) (Holds (beq (jobCR3 b t) (mul (kroot t) kP))))
+      (fun (h1 : KpLevel b t one kpE1) (r1 : And (KpLevel b t two kpE2) (And (KpLevel b t three kpE3) (KpBytesAt b (kpOff t six one) eight (kpCr3N (kpRootN t))))) =>
+        r1 (And (Holds (kpChk b t)) (Holds (beq (jobCR3 b t) (mul (kroot t) kP))))
+        (fun (h2 : KpLevel b t two kpE2) (r2 : And (KpLevel b t three kpE3) (KpBytesAt b (kpOff t six one) eight (kpCr3N (kpRootN t)))) =>
+          r2 (And (Holds (kpChk b t)) (Holds (beq (jobCR3 b t) (mul (kroot t) kP))))
+          (fun (h3 : KpLevel b t three kpE3) (hc : KpBytesAt b (kpOff t six one) eight (kpCr3N (kpRootN t))) =>
+            fun (C : Prop) (k : Holds (kpChk b t) -> Holds (beq (jobCR3 b t) (mul (kroot t) kP)) -> C) => k
+              (kp_and_i (andB (andB (andB yes (allR kn512 (kpLv b t zero))) (allR kn512 (kpLv b t one))) (allR kn512 (kpLv b t two))) (allR kn512 (kpLv b t three))
+                (kp_and_i (andB (andB yes (allR kn512 (kpLv b t zero))) (allR kn512 (kpLv b t one))) (allR kn512 (kpLv b t two))
+                  (kp_and_i (andB yes (allR kn512 (kpLv b t zero))) (allR kn512 (kpLv b t one))
+                    (kp_and_i yes (allR kn512 (kpLv b t zero)) decide (kp_level b t zero kpE0 h0 (kp_v0 t f1)))
+                    (kp_level b t one kpE1 h1 (kp_v1 t f2)))
+                  (kp_level b t two kpE2 h2 (kp_v2 t f3)))
+                (kp_level b t three kpE3 h3 (kp_v3 t f4 f5)))
+              (kp_cr3 b t hc f6)))))
+theorem kp_accept (b : KB) (h : KpPinned b) : Holds (accept b) :=
+  h (Holds (accept b)) (fun (hs : Holds (leb (val kb18000) (kbsize b))) (ht : And (KpTenant b ta) (KpTenant b tb)) =>
+    ht (Holds (accept b)) (fun (ha : KpTenant b ta) (hb : KpTenant b tb) =>
+      kp_tenant b ta ha (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero)
+        (Holds (accept b)) (fun (ca : Holds (kpChk b ta)) (ja : Holds (beq (jobCR3 b ta) (mul (kroot ta) kP))) =>
+      kp_tenant b tb hb (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero) (eq_refl zero)
+        (Holds (accept b)) (fun (cb : Holds (kpChk b tb)) (jb : Holds (beq (jobCR3 b tb) (mul (kroot tb) kP))) =>
+      kp_and_i (check b) (allT (fun (t : Tenant) => beq (jobCR3 b t) (mul (kroot t) kP)))
+        (kp_and_i (leb (val kb18000) (kbsize b)) (allT (kpChk b)) hs (kp_and_i (kpChk b ta) (kpChk b tb) ca cb))
+        (kp_and_i (beq (jobCR3 b ta) (mul (kroot ta) kP)) (beq (jobCR3 b tb) (mul (kroot tb) kP)) ja jb)))))
