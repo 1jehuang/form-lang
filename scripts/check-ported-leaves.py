@@ -983,6 +983,16 @@ GATES = [
      # Mutant at g_lo0.
      '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP plo) (add mP mlo) :=', '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP mlo) (add mP plo) :=',
      'g_lo0'),
+    ('KPagesEnvAccept',
+     ['ks_all_app', 'ks_v8', 'ks_lit', 'ks_word', 'ks_o1', 'ks_o2', 'ks_bpone', 'ks_bp', 'ks_fixed', 'ks_env_accept_def', 'ks_l', 'ks_r', 'ks_r1', 'ks_r2', 'ks_r3', 'ks_r4', 'ks_shim', 'ks_exit', 'ks_env_layout', 'ks_pi_accept', 'filter_sound'],
+     # Mutant at ks_o1.
+     'def ksBpQ1 : Bit -> N := fun (i : Bit) => pick N i (n0 ', 'def ksBpQ1 : Bit -> N := fun (i : Bit) => pick N i (n1 ',
+     'ks_o1'),
+    ('Rv64Basic',
+     ['allseq_app', 'allseq_one', 'allseq_opt', 'allseq_optA', 'liS_seq', 'rel_eqT', 'simb_L', 'sim_li', 'r6beq_symm', 'r6cong2', 'r6p_pow2', 'r6lt_pow2', 'r6lt1', 'land_k0', 'land_full', 'r6predW_lt', 'zcp_m1', 'wr_m1', 'r6sM_eq', 'r6sM1', 'r6sM0', 'r6sub_le', 'sub_val', 'rd_miss', 'x_miss', 'r6ne4', 'r6exL1', 'r6ex_add', 'sim_add', 'r6ex_sub', 'sub_core', 'sim_sub', 'addr_lt', 'r6nz3', 'addr_eq', 'a2_x', 'a2_m', 'a2_rd', 'r6ex_ld', 'ld_core', 'allseq3', 'sim_ld', 'beq_addr', 'beq_mul8', 'beq_off', 'upd_cong', 'r6ex_st', 'st_core', 'sim_st', 'sim_basic', 'r6_ex_sim_add', 'r6_ex_sim_sub', 'r6_ex_sim_fence', 'r6_ex_landfull'],
+     # Mutant at r6cong2.
+     '(eb : Eq Nat b b2) : Eq Nat (f a b) (f a2 b2) :=', '(eb : Eq Nat b b2) : Eq Nat (f a b) (f a2 b) :=',
+     'r6cong2'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
