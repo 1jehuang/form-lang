@@ -519,6 +519,36 @@ GATES = [
      # The instance next relation is replaced by a constant one.
      'cc_link Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) => skipNext)', 'cc_link Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) (t : MSt) (c : Cost) => Eq MSt s zst)',
      'cc_skip_link'),
+    ('ArchKernelLeaf',
+     ['kl_inl', 'kl_inr', 'kl_resetPre', 'kl_resetPost', 'kl_reset_total', 'kl_invokePre', 'kl_invoke_total', 'kl_dispatchPost', 'kl_dispatch_total', 'kl_readyPre', 'kl_readyPost', 'kl_ready_total', 'kl_carvePost', 'kl_carve_pick', 'kl_carve_total', 'kl_reset_zst'],
+     # The carve cost is changed from hit to miss.
+     '(Eq Cost c hitCost)', '(Eq Cost c missCost)',
+     'kl_carve_total'),
+    ('X64GuestLoad',
+     ['lt_le_lt', 'gl_bound', 'GLOut', 'guest_loaded', 'GROut', 'guest_refines', 'gR8', 'gR9', 'gR8_val', 'gR9_val', 'gl_r8', 'gl_r9', 'GROut8', 'gr_r89', 'guest_refines_r89'],
+     # Register 8 is changed to 9.
+     'def gR8 : N := (n0 (n0 (n0 (n1 nz))))', 'def gR8 : N := (n1 (n0 (n0 (n1 nz))))',
+     'gR8_val'),
+    ('ArchPairedProc',
+     ['Role', 'rdispatch', 'rinvoke', 'rreset', 'raccount', 'roleRec', 'roleInd', 'pp_roles', 'ppx1640', 'ppx19050', 'ppx1cb0', 'ppx1690', 'ppx19a0', 'ppx18000', 'ppx18310', 'ppx18620', 'ppx18930', 'pp_offN', 'pp_offset', 'pp_m0', 'pp_ms', 'pp_complete', 'pp_Nodup', 'pp_nodupB', 'pp_andl', 'pp_andr', 'pp_neq', 'pp_notmem', 'pp_nodup_sound', 'pp_nodup_offsets', 'pp_unique', 'pp_tenant', 'pp_source', 'pp_requires', 'pp_ensures', 'pp_safe', 'pp_enabled', 'pp_next', 'pp_prog', 'pp_initial', 'pp_preserve', 'pp_lift', 'pp_implements', 'pp_code', 'pp_contract', 'pp_reset_zst'],
+     # A duplicate offset is introduced.
+     'ppx18310 ppx1690 ppx18000 o', 'ppx18310 ppx1690 ppx18310 o',
+     'pp_nodup_offsets'),
+    ('ArchBootPair',
+     ['bpS13', 'bpS09', 'bpR', 'bp_slotN', 'bp_tokenN', 'bp_slot', 'bp_token', 'bp_result', 'bp_token_lit', 'bp_token_slot', 'bp_result_word', 'bp_nne', 'bp_distinct', 'bp_outside', 'bp_token_ne', 'bp_resume', 'bp_abi', 'bp_Live', 'bp_init', 'bp_safe', 'bp_enabled', 'bp_price', 'bp_Frame', 'bp_next', 'bp_view', 'bp_rely', 'bp_prog', 'bp_inl', 'bp_inr', 'bp_initial', 'bp_preserve', 'bp_upd_same', 'bp_upd_other', 'bp_ne_sym', 'BpFp', 'bp_fp', 'bp_fp_rw', 'bp_post', 'bp_impl', 'bp_stable', 'bp_other', 'bp_dec', 'bpSafe', 'bpInit', 'bpEnabled', 'bpStep', 'bpNext', 'bpProg', 'bp_n2', 'bp_n3', 'bp_n4', 'bp_n1', 'bp_refine', 'bp_compatible', 'bp_linked', 'bp_cpreserve', 'bp_cinitial', 'lc_init', 'lc_safe', 'lc_enabled', 'lc_next', 'lc_initial', 'lc_preserve', 'bp_oview', 'bp_label', 'bp_tenant_initial', 'bp_sim_same', 'BpSim', 'bp_sim_eq', 'bp_sim_case_same', 'bp_sim_case_diff', 'bp_tenant_simulate', 'BpStepH', 'bp_nr_core', 'bp_nr_step', 'BpNR', 'bp_nr_ind', 'bp_no_resurrection', 'BpDec', 'bp_allj', 'bp_pick', 'bp_decide', 'bp_decision', 'bp_mem0', 'bp_s0', 'bp_two', 'bp_s0_yes', 'bp_s0_no', 'bp_s0_init', 'bp_s0_safe'],
+     # A distinctness witness compares a state with itself.
+     'bp_nne bpS13 bpR decide', 'bp_nne bpS13 bpS13 decide',
+     'bp_outside'),
+    ('ArchPairedImage',
+     ['pi_callBytes', 'pi_interruptBytes', 'pi_idtSetup', 'pi_gateWriter', 'pi_idtr', 'pi_zeroHigh', 'pi_lgdt', 'pi_taskSetup', 'pi_taskDesc', 'pi_firstJob', 'pi_resumeSetup', 'pi_restoreBytes', 'Block', 'pi_fixed', 'pi_blocks', 'pi_Extract', 'pi_matchB', 'pi_matchesBlock', 'pi_initialWord', 'pi_bpOne', 'pi_bpCheck', 'pi_one', 'pi_ones', 'pi_init_of', 'pi_initialized', 'pi_accept', 'pi_all_mem', 'pi_match_sound', 'pi_linked', 'pi_accept_pages', 'pi_accept_pair', 'pi_m0', 'pi_ms', 'pi_dispatch_site', 'pi_interrupt_site', 'pi_site_ends', 'pi_match_inst'],
+     # An extra byte is prepended to the call bytes.
+     'def pi_callBytes : KB := ', 'def pi_callBytes : KB := kbcons nz ',
+     'pi_site_ends'),
+    ('ArchLoaderCoh',
+     ['ValKeyed', 'ld_mem', 'ld_keyed', 'ld_coh', 'ld_mem_coh', 'ld_inst', 'ld_inst_keyed'],
+     # The loaded memory is keyed by the wrong function.
+     'h) (ld_keyed img)', 'h) (ld_keyed ofU)',
+     'ld_mem_coh'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
