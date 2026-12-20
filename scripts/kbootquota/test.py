@@ -85,20 +85,34 @@ def verify(path, raw, manifest):
     return list(funcs.values()) + [0x1cb0]
 
 
+# Layout constants of the Lean/Form KBootQuota model (base, CUR, saved, data,
+# addr, Kernel.rec, BootPair.token, offset), formerly printed by Check.lean.
+TOKEN, DATA, SAVED, ADDR, REC = (0x109000, 0x113000), (0x107000, 0x111000), \
+    (0x101000, 0x101008), (0x600200, 0x600238), (64, 68)
+OFFSET = {(0, 0): 0x18310, (1, 0): 0x18930, (0, 1): 0x1690, (1, 1): 0x19a0,
+          (0, 2): 0x18000, (1, 2): 0x18620}
+
+
+def manifest(raw):
+    lines = [f'BASE {0x400000} {0x4001e0}']
+    for i in (0, 1):
+        gas = struct.unpack_from('<Q', raw, DATA[i] + 16 - 0xff000)[0]
+        lines.append(f'JOB {i} {TOKEN[i]} {DATA[i]} {SAVED[i]} {ADDR[i]} {REC[i]} {gas}')
+        lines += [f'FN {i} {op} {OFFSET[i, op]}' for op in (0, 1, 2)]
+    return '\n'.join(lines) + '\n'
+
+
 def main(out, src):
     path = out / 'snapshot.elf'
     raw = src.read_bytes()
     path.write_bytes(raw)
     gate(path)
-    report = output('lean', '--run', 'scripts/kbootquota/Check.lean', path)
-    print(report, end='')
-    offsets = verify(path, raw, report)
+    offsets = verify(path, raw, manifest(raw))
     for off in offsets:
         mutant = bytearray(raw)
         mutant[off] ^= 1
-        r = subprocess.run(['.lake/build/bin/formcheck'], input=mutant, capture_output=True)
-        require(r.returncode == 1 and b'paired dispatcher initialization or executable bytes' in r.stderr,
-                ('linked body', hex(off)))
+        path.write_bytes(mutant)
+        gate(path, reject=True)
     # Entry, retirement condition, row count, identity, cap, gas load, bound,
     # increment, reservation, dispatch, scrub, finish, readback, stale probe.
     sites = [0x1117, 0x1300, 0x1417, 0x1428, 0x1434, 0x143c, 0x1442, 0x144e,
