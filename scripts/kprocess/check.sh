@@ -43,6 +43,14 @@ sed -i 's/(kpB (li two eight))/(kpB (li two seven))/' "$mut/KProcessStmt.form"
 if ./form --check "$mut/KProcess.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
 grep -Fq 'declaration kp_fin_fwd failed type checking' "$mut/log"
 rm -rf -- "$mut"
+# links/dispatch: moving CUR onto the mailbox word 61 breaks kp_links.
+mkdir "$mut"
+cp FormLang/*.form "$mut/"
+grep -Fq 'def CUR : Nat := add (mul ten six) zero' "$mut/TenantTable.form"
+sed -i 's/def CUR : Nat := add (mul ten six) zero/def CUR : Nat := add (mul ten six) one/' "$mut/TenantTable.form"
+if ./form --check "$mut/KProcessDispatch.form" >"$mut/log" 2>&1; then echo 'mutant accepted' >&2; exit 1; fi
+grep -Fq 'declaration kp_links failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # Legacy Lean cross-check, OPEN in Form: every relocatable (.o). All twelve
 # .bin images (proc_* here, the rest from scripts/kobj) must equal the
 # Form-evaluated ones byte for byte and are then replaced by them.
