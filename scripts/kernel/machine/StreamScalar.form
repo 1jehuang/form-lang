@@ -1,0 +1,38 @@
+import StreamBook
+import FrameResult
+
+def STScalar : Prop := forall (W M : Type1) (addr : XTape -> W) (rows : FSheet)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (port : KPort W M),
+  STBook W M addr rows byte inc win image env ->
+    forall (k b : XTape) (i o p : XStep) (g : FMask) (m : M) (n : W) (e v : XEnv W M XTest)
+      (l : XStep) (s a : XState W M),
+    let pc := addr k;
+    rows k b i o p g -> KMFetch W M byte inc win image env m pc b n e -> FKeep W M byte win image m ->
+    FGuard W M e g (fAway W inc win) m pc s -> XFeeds l i -> XLive W M v l s a -> STOpen W M s a ->
+    STOffer W M port (stLine W M byte inc win image e) a m pc b n e o (xRun W M n e p s)
+
+theorem stScalar (packet : STPacket) (base : STBase) (share : STShare) : STScalar :=
+  fun (W M : Type1) (addr : XTape -> W) (rows : FSheet)
+    (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest) (port : KPort W M)
+    (book : STBook W M addr rows byte inc win image env)
+    (k b : XTape) (i o p : XStep) (g : FMask) (m : M) (n : W) (e v : XEnv W M XTest)
+    (l : XStep) (s a : XState W M) =>
+    let pc := addr k;
+    let keep := FKeep W M byte win image;
+    let line := stLine W M byte inc win image e;
+    let goal := fun (u : XState W M) => XLive W M v l u a -> STOpen W M u a ->
+      STOffer W M port line a m pc b n e o (xRun W M n e p u);
+    fun (h : rows k b i o p g) (f : KMFetch W M byte inc win image env m pc b n e) (safe : keep m)
+        (cut : FGuard W M e g (fAway W inc win) m pc s) (feed : XFeeds l i) =>
+      cut goal (fun (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit) (allow : g W M e (fAway W inc win) m bp sp) =>
+        let u := xState W M m bp sp pc ax di si dx cx r8 r9 cf zf;
+        fun (live : XLive W M v l u a) (enter : STOpen W M u a) =>
+          enter m bp sp pc (base W M m bp sp pc ax di si dx cx r8 r9 cf zf) (STOffer W M port line a m pc b n e o (xRun W M n e p u))
+            (fun (y d j x c r z : W) (carry zero : XBit) =>
+              let t := xState W M m bp sp pc y d j x c r z carry zero;
+              fun (same : IXSame W M a t) =>
+                packet W M port e keep line m pc b n o (xRun W M n e p u) a t same
+                  (book k b i o p g h m n e f safe v l u bp sp y d j x c r z carry zero allow
+                    (share W M v l u a t live same) feed)))

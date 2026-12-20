@@ -232,6 +232,37 @@ uses the row's RIP environment, machine arithmetic and bit tests; it does
 not inject asynchronous interrupts or DMA between instructions. Raw port
 contracts are not converted into ordinary generated instructions.
 
+### Keeping the physical registers across mixed execution
+
+[StreamUse](../scripts/kernel/machine/StreamUse.form) consumes the same
+per-file instruction proof. For **any finite protected source path** on
+byte RAM it produces a [single trace](../scripts/kernel/machine/StreamTrace.form)
+with both the original packet visits and the expanded instruction visits.
+Start in the same state, or in a state agreeing on live inputs and carrying
+a real register tuple with the same RAM, BP, SP and PC whenever the source
+does. The induction maintains that relation and the protected bytes on both
+sides. It does **not** refill discarded physical registers from the source
+at statement boundaries.
+
+* Each generated packet uses the current PC and RAM. Its substeps use
+  live refetch, including the short history on a fault. A selected raw
+  port remains one device visit, not a fabricated list of CPU instructions.
+* [Erasing](../scripts/kernel/machine/StreamProjection.form) the expanded
+  visits recovers a physical path with the same endpoints and packet
+  visits. [Appending](../scripts/kernel/machine/StreamAppend.form) requires
+  the exact intermediate physical state and preserves both visit orders.
+* A [port](../scripts/kernel/machine/StreamPorts.form) must still satisfy
+  the device and frame contracts. If its output view hides registers,
+  the selected unprojected operation on a tuple must produce a tuple or a
+  stopped state. Projected equality alone would not establish this. For
+  identity outputs, including the three [event boundaries](../scripts/kernel/machine/StreamEvents.form),
+  Form discharges this extra check without a new device assumption.
+
+The build checks the generic induction and the application to the indexed
+script interface separately. The result is conditional on the source path,
+permissions and machine model. It neither forces the next guard to succeed
+nor models external writes between instruction fetches.
+
 ### From Multiboot to the first generated instruction
 
 [`cFromMultiboot`](../scripts/kernel/machine/ColdBoot.form) constructs a

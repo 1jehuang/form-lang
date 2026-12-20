@@ -172,6 +172,8 @@ END {
         bad("totals")
     if (ixOpen || ixParts!=parts || ixFiles!=files || ixDone!=files) bad("step totals")
     rxChecked(root "/BindFreshFile.form","boundFreshFile")
+    rxChecked(root "/BindStreamAll.form","boundStreamAll")
+    rxChecked(root "/BindStreamUse.form","boundStreamUse")
     verifyTargets()
     if (kernel) verifyInstall()
     print "Form: checked " leaves " instruction leaves in " parts " fragments of " files " image(s)"

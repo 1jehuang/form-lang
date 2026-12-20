@@ -1,0 +1,64 @@
+import StreamTrace
+import StreamRules
+import StreamBoard
+
+
+
+def STApplicable (rows : FSheet) : Prop := forall (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte)
+    (lit : XTape -> W) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W)
+    (lt : BMEq W) (fault : BMMem W -> W -> W -> XTest) (rip : BMRip W)
+    (test : BMTest W eq) (order : BMOrder W lt) (win : W -> Prop) (image : BMMem W) (addr : XTape -> W),
+  let M := BMMem W;
+  let byte := bmRam W;
+  let env := bmDynamic W eq inc cut lit alu wide lt fault rip;
+  forall (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M), RChecked W M r -> STValid W M raw ->
+    forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W),
+    FSource W M addr rows raw port r byte inc win image env v l s z last t h ->
+    forall (a : XState W M), XVisible l -> XLive W M v l s a -> STOpen W M s a ->
+    KMFixed W M byte win image s -> STTrace W M port byte inc win image env a z last t h
+
+# Usable with the stock of any installed kernel. Keep the precise table
+# index for applying to a continuation, not just an existential tree.
+def STDispatch : Prop := forall (rows : FSheet), GPass rows IXReady -> STApplicable rows
+
+def STFile (batch : GScript) : Prop := forall (P : Prop),
+  (forall (rows : FSheet), GStock batch rows -> GPass rows IXReady -> batch IXReady ->
+    IXSource (fForget rows) -> STApplicable rows -> STAppend -> P) -> P
+
+def STRelease : Prop := forall (batch : GScript), IXComplete batch -> STFile batch
+
+def STApply : Prop := STRules -> forall (P : Prop), (STDispatch -> STRelease -> P) -> P
+
+theorem stDispatch (install : STInstall) (advance : STAdvance) (finish : STFinishPath) : STDispatch :=
+  fun (rows : FSheet) (ready : GPass rows IXReady) (W : Type1) (eq : BMEq W) (inc : W -> W) (cut : W -> XByte -> XByte)
+    (lit : XTape -> W) (alu : XByte -> W -> W -> W) (wide : XByte -> W -> W -> W -> W)
+    (lt : BMEq W) (fault : BMMem W -> W -> W -> XTest) (rip : BMRip W)
+    (test : BMTest W eq) (order : BMOrder W lt) (win : W -> Prop) (image : BMMem W) (addr : XTape -> W) =>
+    let M := BMMem W;
+    let byte := bmRam W;
+    let env := bmDynamic W eq inc cut lit alu wide lt fault rip;
+    let book := install rows ready W eq inc cut lit alu wide lt fault rip test order win image addr;
+    fun (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (check : RChecked W M r) (ports : STValid W M raw) =>
+      let run := advance W M addr rows raw port r byte inc win image env (stCertified rows ready) check book ports;
+      fun (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (z : XEnv W M XTest) (last : XStep) (t : XState W M) (h : XVisits W) (source : FSource W M addr rows raw port r byte inc win image env v l s z last t h)
+          (a : XState W M) (vis : XVisible l) (live : XLive W M v l s a) (enter : STOpen W M s a)
+          (held : KMFixed W M byte win image s) =>
+        finish W M port byte inc win image env a z last t h (run v l s z last t h source a vis live enter held)
+
+theorem stRelease (dispatch : STDispatch) (splice : STAppend) : STRelease :=
+  fun (batch : GScript) (done : IXComplete batch) (P : Prop)
+      (use : forall (rows : FSheet), GStock batch rows -> GPass rows IXReady -> batch IXReady ->
+        IXSource (fForget rows) -> STApplicable rows -> STAppend -> P) =>
+    done P (fun (rows : FSheet) (stock : GStock batch rows) (all : GPass rows IXReady)
+        (every : batch IXReady) (source : IXSource (fForget rows)) =>
+      use rows stock all every source (dispatch rows all) splice)
+
+theorem stApply : STApply :=
+  fun (rules : STRules) (P : Prop) (use : STDispatch -> STRelease -> P) =>
+    rules P (fun (advance : STAdvance) (erase : STErase) (splice : STAppend) =>
+      let dispatch := stDispatch (stInstall stWindow) advance (stFinishPath erase);
+      use dispatch (stRelease dispatch splice))

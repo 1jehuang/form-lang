@@ -344,6 +344,12 @@ closure Stepped ixDecode ixBurst ixFirst ixPair ixMove ixPass ixJoin ixNext ixBo
 # and the 144-way kernel script in the same 0.4.0 conversion budget.
 bound_law FreshFile '(forall (batch : GScript), IXProgram batch -> IXComplete batch)' \
     frProgram frFull frBoard frLink frLinked frDecode frJoin frFirst frWalk frTrim frCharge frExpose frStores
+# Carry the original script across any number of guarded packet visits.
+# The two closed rules and their same-table application are separate
+# checked cuts; neither entry may be supplied by the ELF or the caller.
+bound_law StreamAll STRules stRules stPrepend stVisit stScalar stPacket stHardware stEvents stHead stFail \
+    stRun stAdvance stRoll stErasure stSplice
+bound_law StreamUse STApply stApply stRelease stDispatch stInstall stWindow stFinishPath stCertified
 # The 0.4 checker has a bounded expansion budget. Require the actual
 # RARelease proof at the type consumed by every paired file application.
 bound_law RelFile RARelease raRelease raCertified raResolve raPath raExecute raFetch raVisit raChange raTransfer fExecute

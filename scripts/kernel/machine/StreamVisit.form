@@ -1,0 +1,49 @@
+import StreamScalar
+import StreamDevice
+import FrameVisit
+
+# Dispatch from the source evidence, never by assuming a physical path.
+def STVisit : Prop := forall (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest),
+    STBook W M addr rows byte inc win image env -> STValid W M raw ->
+    forall (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (a : XState W M),
+    FVisit W M addr rows raw port r byte inc win s m pc b n e i o p ->
+    KMFetch W M byte inc win image env m pc b n e -> FKeep W M byte win image m ->
+    XFeeds l i -> XLive W M v l s a -> STOpen W M s a ->
+    STOffer W M port (stLine W M byte inc win image e) a m pc b n e o (kRun W M p s)
+
+theorem stVisit (base : STBase) (scalar : STScalar) (device : STHardware) (events : STEvents) : STVisit :=
+  fun (W M : Type1) (addr : XTape -> W) (rows : FSheet) (raw : KIndex W M)
+    (port : KPort W M) (r : RBook W M) (byte : M -> W -> XByte) (inc : W -> W) (win : W -> Prop)
+    (image : M) (env : M -> W -> XTape -> XEnv W M XTest)
+      (book : STBook W M addr rows byte inc win image env) (ports : STValid W M raw)
+      (v : XEnv W M XTest) (l : XStep) (s : XState W M)
+    (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (i o : XStep) (p : KOp W M) (a : XState W M)
+      (site : FVisit W M addr rows raw port r byte inc win s m pc b n e i o p) =>
+    let ok := fAway W inc win;
+    let keep := FKeep W M byte win image;
+    let line := stLine W M byte inc win image e;
+    let next := fun (q : W) (u : KOp W M) =>
+      KMFetch W M byte inc win image env m q b n e -> keep m -> XFeeds l i ->
+      XLive W M v l s a -> STOpen W M s a -> STOffer W M port line a m q b n e o (kRun W M u s);
+    site next (fun (k : XTape) (x : XStep) (g : FMask) (h : rows k b i o x g)
+        (bits : FChoice W M e) (cut : FGuard W M e g ok m (addr k) s)
+        (fetch : KMFetch W M byte inc win image env m (addr k) b n e) (held : keep m) =>
+      scalar W M addr rows byte inc win image env port book k b i o x g m n e v l s a h fetch held cut)
+      (fun (k : XTape) (d : KDecode W M) (g : RMask W M)
+          (h : kCombine W M raw (kEvents W M) k d e b i o p) (enabled : port m (addr k) n e d)
+          (test : r e p g) (cut : RGuard W M ok (FKeep W M byte win m) g m (addr k) s)
+          (fetch : KMFetch W M byte inc win image env m (addr k) b n e) (held : keep m) (feed : XFeeds l i) =>
+        let q := addr k;
+        let ready := h (KReady W M (STFilter W M d e o) e b i o p)
+          (ports k d e b i o p) (events W M k d e b i o p);
+        let goal := fun (x : XState W M) => XLive W M v l x a -> STOpen W M x a ->
+          STOffer W M port line a m q b n e o (kRun W M p x);
+        cut goal (fun (bp sp ax di si dx cx r8 r9 : W) (cf zf : XBit)
+            (permit : g ok (FKeep W M byte win m) m bp sp q ax di si dx cx r8 r9 cf zf) =>
+          let x := xState W M m bp sp q ax di si dx cx r8 r9 cf zf;
+          fun (live : XLive W M v l x a) (enter : STOpen W M x a) =>
+            device W M port line m q b n v e l i o d p x a bp sp
+              (enter m bp sp q (base W M m bp sp q ax di si dx cx r8 r9 cf zf)) enabled ready feed live))

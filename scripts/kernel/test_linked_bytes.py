@@ -497,6 +497,28 @@ class LinkedBytes(unittest.TestCase):
              'trim W M byte inc e ok keep mode pc mid b b', 'frJoin'),
         ])
 
+    def test_stream_cut(self):
+        # Keep both file-specific results. Drop just the bridge from
+        # that stock to arbitrary mixed scalar and device paths.
+        script = self.staged_checker()
+        text = script.read_text()
+        done = '# Replay the original row subjects'
+        self.assertEqual(text.count(done), 1)
+        script.write_text(text.replace(done, ': >"$work/BindStreamUse.form.log"\n' + done))
+        self.check(LINUX, script=script, error='incomplete machine evidence: segment unchecked boundStreamUse')
+
+    def test_mixed_refetch(self):
+        self.check_mutations([
+            ('StreamReturn', 'StreamReturn', 'signal m bp sp pc ax di si', 'signal m bp sp pc ax si di', 'stPort'),
+            ('StreamEmit', 'StreamEmit', 'peripheral d q enabled decoded', 'peripheral d q decoded enabled', 'stPeripheral'),
+            ('StreamFault', 'StreamFault', '=> k n d', '=> k n c', 'stFail'),
+            ('StreamModes', 'StreamModes', '=> exit cut', '=> op cut', 'stResult'),
+            ('StreamAppend', 'StreamAppend', 'kAppend W q v', 'kAppend W v q', 'stAppend'),
+            ('StreamPacket', 'StreamPacket', 'use p ticks', 'use p (xDone W)', 'stPacket'),
+            ('StreamProject', 'StreamProject', 'same (o W M XTest v k)', 'same k', 'stShare'),
+            ('StreamErase', 'StreamErase', 'device d enabled decoded', 'plain decoded', 'stRead'),
+        ])
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
