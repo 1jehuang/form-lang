@@ -39,13 +39,34 @@ def rpAtom (i : Param) (n : Nat) : BL := pick BL (isZero n) (bl1 (nad (n0 (n0 (n
 # Memory helpers.
 # Force an address before the next step (no chain of nested nad thunks).
 def nSeq (A : Type) (x : N) (k : N -> A) : A := nRec (fun (y : N) => A) (k x) (fun (m : N) (r : A) => k x) (fun (m : N) (r : A) => k x) x
+# Words a .. a+n-1 then acc, recursing on the binary count: nesting stays
+# O(log n), where a unary count of the 17184-word window built a deep
+# strict chain and failed in --eval.
+def rpWordsB (t : RbM) : N -> N -> BL -> BL := fun (a0 cnt : N) => nRec (fun (n : N) => N -> BL -> BL) (fun (a : N) (acc : BL) => acc)
+  (fun (m : N) (r : N -> BL -> BL) (a : N) (acc : BL) => r a (r (nad a m) acc))
+  (fun (m : N) (r : N -> BL -> BL) (a : N) (acc : BL) => blcons (rbGetM a t) (r (nad a tbOne) (r (nad (nad a tbOne) m) acc))) cnt a0
+# Run-length form of rpWordsB: acc is (value, count) pairs and each word read
+# is pushed onto the first pair, so the 17184-word window never exists as a
+# flat list (that overran --eval). Words are pushed from the highest address
+# down and every acc is forced before the next push, so no forcing chain grows
+# with the window (a lazy acc failed at 2^15 words). The gate expands pairs.
+def blSeqW (A : Type) (l : BL) (k : BL -> A) : A := blRec (fun (x : BL) => A) (k l) (fun (b : N) (t : BL) (x : A) => k l) l
+def rleCons (w : N) (acc : BL) : BL := blRec (fun (x : BL) => BL) (bl2 w tbOne)
+  (fun (v : N) (t : BL) (r : BL) => blRec (fun (x : BL) => BL) (blcons w (blcons tbOne acc))
+    (fun (c : N) (u : BL) (r2 : BL) => pick BL (neqC w v) (nSeq BL (nad c tbOne) (fun (c2 : N) => blcons v (blcons c2 u))) (blcons w (blcons tbOne acc))) t) acc
+def rpWordsR (t : RbM) : N -> N -> BL -> BL := fun (a0 cnt : N) => nRec (fun (n : N) => N -> BL -> BL) (fun (a : N) (acc : BL) => acc)
+  (fun (m : N) (r : N -> BL -> BL) (a : N) (acc : BL) => blSeqW BL (r (nad a m) acc) (fun (x : BL) => r a x))
+  (fun (m : N) (r : N -> BL -> BL) (a : N) (acc : BL) => blSeqW BL (r (nad (nad a tbOne) m) acc) (fun (x : BL) => blSeqW BL (r (nad a tbOne) x) (fun (y : BL) => rleCons (rbGetM a t) y))) cnt a0
 def rpWords (t : RbM) (a : N) (n : Nat) : BL := natRec (fun (k : Nat) => N -> BL) (fun (x : N) => blnil) (fun (k : Nat) (r : N -> BL) (x : N) => blcons (rbGetM x t) (nSeq BL (nad x tbOne) r)) n a
 # Force a memory before the next step by casing on the tree itself (a case
 # on a literal rbout would be iota-reduced away by the checker).
 def rbSeq (A : Type) (s : RbM) (k : RbM -> A) : A := rbmRec (fun (y : RbM) => A) (fun (l h : RbT) => rbtRec (fun (y : RbT) => A) (fun (d : N) => rbtRec (fun (y : RbT) => A) (fun (e : N) => k s) (fun (e : N) (p q : RbT) (x y : A) => k s) h) (fun (d : N) (p q : RbT) (x y : A) => rbtRec (fun (y : RbT) => A) (fun (e : N) => k s) (fun (e : N) (p2 q2 : RbT) (x2 y2 : A) => k s) h) l) s
 def rpFillW (t : RbM) (a v : N) (n : Nat) : RbM := natRec (fun (k : Nat) => N -> RbM -> RbM) (fun (x : N) (s : RbM) => s) (fun (k : Nat) (r : N -> RbM -> RbM) (x : N) (s : RbM) => rbSeq RbM (rbSetM x s v) (fun (s2 : RbM) => nSeq RbM (nad x tbOne) (fun (y : N) => r y s2))) n a t
+def rpRleGo (l : BL) : N -> N -> BL := blRec (fun (x : BL) => N -> N -> BL) (fun (v c : N) => bl2 v c)
+  (fun (x : N) (t : BL) (r : N -> N -> BL) (v c : N) => pick BL (neqC x v) (r v (nad c tbOne)) (blcons v (blcons c (r x tbOne)))) l
+def rpRle (l : BL) : BL := rpRleGo l nz nz
 def rpEmit (wire : BL) (t : RbM) (fields : BL) : BLL :=
-  bllcons wire (bllcons fields (bllcons (rpWords t rpK (succ four)) (bllcons (rpWords t rpS (add (val (nsb (rbGetM C_N t) B_N)) (val (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))))))) bllnil)))
+  bllcons (rpRle wire) (bllcons (rpRle fields) (bllcons (rpWordsR t rpK (n1 (n0 (n1 nz))) blnil) (bllcons (rpWordsR t rpS (nad (nsb (rbGetM C_N t) B_N) (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))))) blnil) bllnil)))
 
 # Ops at the production layout.
 def rpPar (t : RbM) (i : Param) (f : Nat) : RbOut := rbParameter T_N C_N B_N L_N rpK k213 t i f
@@ -63,9 +84,8 @@ def itnil : It := %ctor
 def itcons : Param -> Nat -> It -> It := %ctor
 def itRec : forall (C : It -> Type), C itnil -> (forall (i : Param) (n : Nat) (t : It), C t -> C (itcons i n t)) -> forall (l : It), C l := %rec
 def itRange (i : Param) (n : Nat) (tl : It) : It := natRec (fun (k : Nat) => It -> It) (fun (x : It) => x) (fun (k : Nat) (r : It -> It) (x : It) => r (itcons i k x)) n tl
-# itRange i n tl prepends n-1 .. 0, so build in reverse and reverse once.
-def itRev (l : It) : It := itRec (fun (x : It) => It -> It) (fun (a : It) => a) (fun (i : Param) (n : Nat) (t : It) (r : It -> It) (a : It) => r (itcons i n a)) l itnil
-def rpGroups : It := itRev (itcons kp2 (val (n1 (n1 (n1 (n1 (n1 nz)))))) (itRange kp2 (val (n0 (n0 (n0 (n1 nz))))) (itRange kp1 (val (n1 (n1 (n1 (n1 (n1 nz)))))) (itRange kp0 (val (n1 (n1 (n1 (n1 (n1 nz)))))) itnil))))
+# itRange i n tl prepends i,0 .. i,n-1 (ascending) onto tl.
+def rpGroups : It := itRange kp0 (val (n1 (n1 (n1 (n1 (n1 nz)))))) (itRange kp1 (val (n1 (n1 (n1 (n1 (n1 nz)))))) (itRange kp2 (val (n0 (n0 (n0 (n1 nz))))) (itcons kp2 (val (n1 (n1 (n1 (n1 (n1 nz)))))) itnil)))
 
 def LS : Type := %type
 def mkLS : RbM -> BL -> BL -> LS := %ctor
@@ -109,7 +129,7 @@ def rpCapacity (start : RbM) : BLL :=
     rpThen BLL (rpSuc first base rpF) rpFail (fun (second : RbM) (one1 : N) =>
       rpThen BLL (rpSuc second one1 rpF) rpFail (fun (typed : RbM) (z1 : N) =>
         rpThen BLL (rpSuc typed base rpF) rpFail (fun (body : RbM) (z2 : N) =>
-          bllApp (rpEmit (blApp rpBegun rpRest) (rbSetM rpS body base) (bl2 nz (n1 nz)))
+          bllApp (rpEmit (blApp rpBegun rpRest) (rbSetM rpS body base) (blcons nz (blcons (n1 nz) (bl2 base one1))))
             (bllApp (rpEmit (blApp rpBegun (blApp (bl2 (n0 (n1 nz)) (n1 nz)) rpRest)) (rbSetM rpS second one1) (bl2 nz (n1 nz)))
               (bllApp (rpEmit (blApp rpBegun (blApp (bl2 nz B_N) rpRest)) (rbSetM rpS second one1) (bl2 nz (n1 nz)))
                 (rpFull start)))))))
@@ -155,13 +175,9 @@ def rpLastWord (start : RbM) : BLL :=
 def rpAll : BLL := bllApp (rpCapacity rpStart) (rpLastWord rpStart)
 
 # Run-length readback: three rows dump the 17184-word stack window, which
-# overflows the eval readback as plain binary terms. Each row becomes
-# (value, count) pairs, led by a (rpBad, 0) pair. The gate expands it and
-# compares byte for byte with the committed fixture, so a wrong encoding fails.
-def rpRleGo (l : BL) : N -> N -> BL := blRec (fun (x : BL) => N -> N -> BL) (fun (v c : N) => bl2 v c)
-  (fun (x : N) (t : BL) (r : N -> N -> BL) (v c : N) => pick BL (neqC x v) (r v (nad c tbOne)) (blcons v (blcons c (r x tbOne)))) l
-def rpRle (l : BL) : BL := rpRleGo l rpBad nz
-def bllMapRle (a : BLL) : BLL := bllRec (fun (l : BLL) => BLL) bllnil (fun (h : BL) (t : BLL) (r : BLL) => bllcons (rpRle h) r) a
-def rpAllR : BLL := bllMapRle rpAll
+# overflows the eval readback as plain binary terms. Every row is emitted as
+# (value, count) pairs (rpRle for short rows, rpWordsR fused for windows). The
+# gate expands them and compares byte for byte with the committed fixture.
+def rpAllR : BLL := rpAll
 
 def rpProbe : BL := rpWords rpStart rpK (succ four)

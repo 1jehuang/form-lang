@@ -1,12 +1,14 @@
 """Run adversarial symbolic-level frames in the unchanged RV64 term checker."""
 import importlib
 import os
+import shutil
 from pathlib import Path
 import struct
 import subprocess
 import tempfile
 
 from rv64_guest import halted
+import form_eval_bll
 
 native = importlib.import_module('native-build')
 address = importlib.import_module('test-kernel-level').address
@@ -27,10 +29,56 @@ CASES = {
 }
 
 
+# Expected rows, captured once from the frozen Lean KernelLevelRamReplay and
+# committed. The Form evaluator (FormLang/RamBinReplay.form, rpAll) must
+# reproduce them byte for byte; no lake is run.
+FIXTURE = native.ROOT / 'scripts/fixtures/kernel-level-ram.txt'
+MUTANT = ('FormLang/RamBinOps.form',
+          'def rbLiftW (c : Bit) (v : N) : N := pick N c (nad v tbOne)',
+          'def rbLiftW (c : Bit) (v : N) : N := pick N c (nad v nz)', 'rb_liftw')
+
+
+def form_rows(root=native.ROOT):
+    r = subprocess.run(['./form', '--eval', 'FormLang/RamBinReplay.form', 'rpAllR'],
+                       cwd=root, capture_output=True, text=True)
+    if r.returncode:
+        raise AssertionError(f'form --eval rpAllR failed: {(r.stdout + r.stderr)[-300:]}')
+    # rpAllR run-length encodes each row as (value, count) pairs.
+    rows = [[v for k in range(0, len(p), 2) for v in [p[k]] * p[k + 1]]
+            for p in form_eval_bll.bll(r.stdout)]
+    if len(rows) != 4 * len(CASES):
+        raise AssertionError(f'form --eval rpAll: {len(rows)} rows')
+    out = ''
+    for i, name in enumerate(CASES):
+        out += name + '\n' + ''.join(' '.join(map(str, row)) + '\n' for row in rows[4*i:4*i+4])
+    return out
+
+
+def mutant():
+    path, old, new, decl = MUTANT
+    src = (native.ROOT / path).read_text()
+    if src.count(old) != 1:
+        raise AssertionError(f'mutant anchor drift: {old}')
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
+        work = Path(tmp)
+        shutil.copytree(native.ROOT / 'FormLang', work / 'FormLang',
+                        ignore=shutil.ignore_patterns('*.lean', '*.olean', '.lake', 'Zz*'))
+        shutil.copy2(native.ROOT / 'form', work / 'form')
+        (work / path).write_text(src.replace(old, new))
+        r = subprocess.run(['./form', '--check', 'FormLang/RamBinReplay.form'], cwd=work,
+                           capture_output=True, text=True)
+        out = r.stdout + r.stderr
+        if r.returncode == 0 or f'declaration {decl} failed' not in out:
+            raise AssertionError(f'RAM DATA mutant not rejected at {decl}: {out[-300:]}')
+
+
 def fixtures():
-    lines = subprocess.check_output(
-        ['lake', 'env', 'lean', '--run', 'scripts/KernelLevelRamReplay.lean'],
-        cwd=native.ROOT, text=True).splitlines()
+    text = form_rows()
+    if text != FIXTURE.read_text():
+        got = Path(os.getenv('JCODE_SCRATCH_DIR') or tempfile.gettempdir()) / 'kernel-level-ram.got'
+        got.write_text(text)
+        raise AssertionError(f'form --eval rpAll differs from the committed RAM fixtures (got: {got})')
+    lines = text.splitlines()
     if len(lines) != 5 * len(CASES):
         raise AssertionError('unexpected RAM fixture count')
     for i, (name, (rows, accept, tables)) in enumerate(CASES.items()):
@@ -87,6 +135,7 @@ def replay(guest, tmp, name, status, wire, fields, cache, tail):
 
 
 def test(tmp):
+    mutant()
     guest = native.kernel('term', native.ROOT / 'bootstrap/native.elf', tmp)
     for i, case in enumerate(fixtures()):
         replay(guest, tmp / str(i), *case)
