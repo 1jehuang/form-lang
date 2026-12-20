@@ -1,22 +1,21 @@
 # Machine-code proofs
 
-Form checks **installation and fetched execution from the kernel entry** as well as
-**linked x86-64 instruction traces, scalar SysV objects, scalar RV64 images
-and mixed RV64 payloads** in the kernel build. The legacy checks cover
-additional targets and execution properties.
-These are not a claim that Form already checks the entire proof chain.
-Rejection is not a proof of a compiler bug.
+Run `scripts/kernel/build.sh form-kernel` to check the generated code and
+boot proof for the **actual linked supervisor ELF**. The build runs Form on the
+emitted bytes and the source inputs before replacing the published files.
+Checking a library lemma alone does not check a new binary.
 
-There are two distinct questions:
+| Question | What Form proves | Where the guarantee ends |
+| --- | --- | --- |
+| Did the [linked x86-64](#native-linked-x86-64) translation preserve the program? | Each certified block implements the quoted source statement. Guarded source paths give matching fetches and live state. | Form trusts the input adapters and the ISA interpretation. These checks do not verify handwritten Linux code or turn `--unverified` output into a verified program. |
+| Does the [supervisor run from the installed ELF](#applying-the-physical-run-to-the-loaded-elf)? | One installed image supplies the boot state and instruction history. Each granted step extends that same history. The finite-budget theorem allows a first refusal. | This is a single-core model under explicit hardware, memory and device contracts, not a proof that all requests succeed. |
+| What about [SysV objects](#native-scalar-sysv-objects), [RV64 images](#native-scalar-rv64) and [mixed payloads](#native-mixed-rv64-payloads)? | The checks relate serialized Form ISA and ABI inputs to actual emitted bytes, including the checked register assignment or vector layout. | These artifacts are separate from the supervisor. A checked payload is not a verified vector ELF. |
 
-* **Did the compiler preserve the program?** For the leaf targets the
-  program is the serialized Form ISA and the arguments describing the ABI.
-  For linked system code it is the declarations and statements read from
-  the input modules. The theorems below cover these translations.
-* **Is the program itself correct?** In particular, does every source path
-  respect the ABI and memory contracts, enforce every syscall's policy and
-  isolate processes? The translation theorem does not prove that. See
-  [the remaining whole-machine obligations](COMPLETION.md).
+These are **translation and execution** theorems. They do not prove the
+compiler and checker correct on every input, every syscall safe, or
+processes isolated. A rejected build need not indicate a compiler bug.
+See the [trust boundary](#trust-boundary-and-regression-checks)
+and [open whole-machine obligations](COMPLETION.md#m2-bootable-kernel).
 
 ## Native linked x86-64
 

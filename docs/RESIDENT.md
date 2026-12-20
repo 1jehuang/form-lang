@@ -121,8 +121,14 @@ decidable permissions, Form then [constructs a prefix](MACHINE-PROOFS.md#reachin
 to any finite visit budget or the first unavailable or denied step, without
 assuming a successful path. [Generated dispatch](MACHINE-PROOFS.md#finding-the-next-generated-statement)
 uses the current PC and live registers to find a compatible checked row or
-prove there is none in the table. This leaves assembly and device selection
-external. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
+prove there is none in the table. For the installed board,
+[the controller](MACHINE-PROOFS.md#the-controller-chooses-the-physical-visit)
+also handles native requests under their device grants. The
+[loaded-ELF proof](MACHINE-PROOFS.md#applying-the-physical-run-to-the-loaded-elf)
+uses the same RAM, register state and protected code for the source and
+physical runs. Each granted continuation extends the original boot history;
+it does not restart from a copy of the visible registers.
+[Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
 derives live code preservation from per-visit write permissions and the
 primitive hardware laws. It does not prove those conditions hold
 for every device, request or reachable state. A source pin protects the
