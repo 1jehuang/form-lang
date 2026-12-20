@@ -12,6 +12,9 @@ import xml.etree.ElementTree as ET
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Regression ceiling for the illustrated examples, not the --filter ABI
+# limit or an approved release policy.
+SAMPLE_CAP = 4096
 # Transcribed from the four .mmd inputs, in source order. All edges are solid -->.
 CASES = {
     'tiny': ('TB', [('rect', 'A'), ('rect', 'B')], [(0, 1, '')]),
@@ -44,6 +47,7 @@ ADVERSARIES = {
               (4, 5, ''), (4, 6, ''), (6, 0, '')]),
     'twins': (b'graph TB; A-->B; A-->B\n', SIX[:2], [(0, 1, '')] * 2),
     'triple': (b'graph TB; A-->B; A-->B; A-->B\n', SIX[:2], [(0, 1, '')] * 3),
+    'shortcut': (b'graph TB; A-->B-->C; A-->C', SIX[:3], [(0, 1, ''), (1, 2, ''), (0, 2, '')]),
     'contact': (b'graph TD; A-->B; A-->C; D-->E; F-->E\n', SIX,
                 [(0, 1, ''), (0, 2, ''), (3, 4, ''), (5, 4, '')]),
     'cross': (b'graph TD; A-->B; C; D; A-->E; D-->C; F-->E\n', SIX,
@@ -341,7 +345,7 @@ def inspect_directory(directory, regression=False):
         file = directory / (name + '.svg')
         try:
             root = load(file)
-            print(f'{name}: {inspect(name, root, regression)}')
+            print(f'{name}: bytes={file.stat().st_size} {inspect(name, root, regression)}')
             # Rejection controls on the actual XML, without touching the files.
             if name == 'tiny':
                 del root[-1]
@@ -447,12 +451,20 @@ def run_filter(directory):
     # input or evidence. Compare the entire constructor spelling, including
     # the final newline of each tracked file. Do not accept a name prefix.
     def literal(name):
-        raw = (ROOT/'examples/mermaid'/(name + '.mmd')).read_bytes()
+        raw = (ADVERSARIES[name][0] if name in ADVERSARIES else
+               (ROOT/'examples/mermaid'/(name + '.mmd')).read_bytes())
         terms = b''.join(b'(consL Nat ' + b'(succ '*c + b'zero' + b')'*c + b' ' for c in raw)
         return terms + b'(nilL Nat)' + b')'*len(raw)
 
-    args = [ROOT/'form', '--eval', ROOT/'FormLang/DiagramSamples.form', 'dSampleInputs']
-    out = subprocess.check_output(args, cwd=directory, env={'PATH': ''}, timeout=300)
+    def evaluate(module, term):
+        args = [ROOT/'form', '--eval', ROOT/'FormLang'/f'{module}.form', term]
+        return subprocess.check_output(args, cwd=directory, env={'PATH': ''}, timeout=300)
+
+    check(evaluate('DiagramGlobalSamples', 'dTinyInput') == literal('tiny') + b'\n',
+          'global proof input differs from tiny.mmd')
+    check(evaluate('DiagramShortcutTests', 'dShortcutInput') == literal('shortcut') + b'\n',
+          'counterexample input differs from the shortcut test')
+    out = evaluate('DiagramSamples', 'dSampleInputs')
     expected = b'(pair (List Nat) (List Nat) ' + literal('retry') + b' ' + literal('build') + b')\n'
     check(out == expected, 'sample proof inputs differ from retry.mmd or build.mmd')
 
@@ -460,6 +472,7 @@ def run_filter(directory):
         src = ROOT/'examples/mermaid'/(name + '.mmd')
         data = render(src)
         if name in ('retry', 'build'):
+            check(0 < len(data) <= SAMPLE_CAP, f'{name}: {len(data)} bytes outside 1..{SAMPLE_CAP}')
             check(data == src.with_suffix('.svg').read_bytes(), f'stale documented SVG: {name}')
         (directory/(name + '.svg')).write_bytes(data)
     inspect_directory(directory, regression=True)

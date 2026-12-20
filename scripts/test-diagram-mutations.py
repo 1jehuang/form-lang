@@ -20,9 +20,11 @@ CASES = (
      b'dPut dn99 (dPut zero', b'dPut dn100 (dPut zero'),
     ('DiagramBuildRivals', 'DiagramBuildRivals', 'dbrBoundary',
      b'dbrLine dn34 dn48 dn79', b'dbrLine dn35 dn48 dn79'),
-    ('DiagramBankMeasure', 'DiagramBankMeasure', 'dkq_measure',
+    ('DiagramShortcutTests', 'DiagramShortcutTests', 'd_shortcut_legible',
+     b'box dn23 dn42', b'box dn22 dn42'),
+    ('DiagramBuildSample', 'DiagramBankMeasure', 'dkq_measure',
      b'add dn120 (add dn120 dn94)', b'add dn120 (add dn120 dn95)'),
-    ('DiagramBankMeasure', 'DiagramBankMeasure', 'dkq_measure',
+    ('DiagramBuildSample', 'DiagramBankMeasure', 'dkq_measure',
      b'add dn120 dn114', b'add dn120 dn115'),
     # Keep a normal, type-correct router but delay its split. The score
     # certificate must reject the new production result, not the rival.
@@ -69,7 +71,7 @@ def main():
             path.write_bytes(data.replace(before, after))
             print(f'{module}: {before!r} -> {after!r}')
             reject(directory, root, proof)
-            if module == 'DiagramSvg':
+            if root == 'DiagramRender':
                 reject(directory, root, proof, ROOT/'examples/mermaid/tiny.mmd')
 
 
