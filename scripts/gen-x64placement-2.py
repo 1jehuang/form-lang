@@ -63,3 +63,4 @@ emit(f'''theorem scaled (t : Tenant) (j : Nat) : Eq Nat (add zero (mul u8 (add {
           (f'(add (val KBASE) (add {X} (mul u8 j)))', None)])}
 ''')
 exec(open(__file__.replace('.py','-3.py')).read())
+exec(open(__file__.replace('.py','-4.py')).read())

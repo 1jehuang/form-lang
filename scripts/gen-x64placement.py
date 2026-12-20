@@ -91,9 +91,12 @@ import X64AbiW
 # facts are evaluated in binary N and closed by neq_sound/xle_val. Lean's
 # `frame sp` is X64AbiW's wframe, `Win (wEnv 0 x)` is
 # Win u64 KBASE zero (wframe (val (xr x RSP))), X86.W is pow2 u64.
-# PROGRESS: patch_offsets saved stack frame_bytes scaled PROVED (Lean
-# statements). word_bytes span raw_fails data_walk stack_walk separated
-# view payload_word stack_word isaMem memory: OPEN, not yet ported.
+# PROVED (Lean statements): patch_offsets saved stack frame_bytes scaled
+# word_bytes span raw_fails view payload_word stack_word read_bound isaMem.
+# RESTATED: memory. Lean's hm is function equality x.m.mem = view on Nat
+# keys; Form's machine memory is N -> N, so hm is pointwise over N keys and
+# conclusion 1 is in FMem shape (forall p, val p = 0 + 8a - KBASE -> ...).
+# OPEN, not yet ported: page data_walk stack_walk separated.
 
 def kb205000 : N := ''' + L(0x205000) + '''
 def kb204fc8 : N := ''' + L(0x204fc8) + '''
