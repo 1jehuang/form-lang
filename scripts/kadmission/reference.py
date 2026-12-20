@@ -1,4 +1,8 @@
-"""Write DIR/kadmission_<t>_<b>_<op>.bin reference images evaluated in Form.
+"""Write DIR/kadmission_<t>_<b>_<op>.{bin,o} references evaluated in Form.
+
+The .o files are `kaObjB` from FormLang/KAdmissionObj.form (OPEN: no Form
+theorem yet ties that writer to X64 lowerA; the gate cross-checks it
+against the independent objects.py producer).
 
 Replaces the legacy Lean emit.lean. Each image is the normal form of
 `kaImgB t b op` from FormLang/KAdmissionEmit.form, which `kaEmit_sound`
@@ -11,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,25 +46,21 @@ TOKEN = re.compile(r'\(|\)|[A-Za-z0-9_]+')
 
 
 def parse(text: str):
-    toks = TOKEN.findall(text)
-    pos = 0
-
-    def term():
-        nonlocal pos
-        tok = toks[pos]
-        pos += 1
-        if tok != '(':
-            return tok
-        items = []
-        while toks[pos] != ')':
-            items.append(term())
-        pos += 1
-        return items
-
-    value = term()
-    if pos != len(toks):
+    # Iterative: object byte lists nest thousands deep.
+    stack: list[list] = [[]]
+    for tok in TOKEN.findall(text):
+        if tok == '(':
+            stack.append([])
+        elif tok == ')':
+            if len(stack) < 2:
+                fail('unbalanced output from form --eval')
+            done = stack.pop()
+            stack[-1].append(done)
+        else:
+            stack[-1].append(tok)
+    if len(stack) != 1 or len(stack[0]) != 1:
         fail('trailing output from form --eval')
-    return value
+    return stack[0][0]
 
 
 def nat(term) -> int:
@@ -124,6 +125,49 @@ def main() -> None:
                 fail('ISA word out of range')
             data += w.to_bytes(8, 'little')
         (out / f'kadmission_{t}_{b}_{OPS[i]}.bin').write_bytes(bytes(data))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for name, data in pool.map(lambda c: obj(*c), cases):
+            (out / f'{name}.o').write_bytes(data)
+
+
+def bytes_term(data: bytes) -> str:
+    body = 'bsnil'
+    for x in reversed(data):
+        body = f'(bscons {numeral_lsb(x)} {body})'
+    return body
+
+
+def byte_list(term) -> bytes:
+    out = bytearray()
+    while term != 'bsnil':
+        head, x, term = term
+        if head != 'bscons':
+            fail(f'unexpected byte constructor {head}')
+        if nat(x) > 255:
+            fail('byte out of range')
+        out.append(nat(x))
+    return bytes(out)
+
+
+def obj(t: int, b: int, i: int) -> tuple[str, bytes]:
+    """The relocatable object `kaObjB sym t b op` (KAdmissionObj.form)."""
+    name = f'kadmission_{t}_{b}_{OPS[i]}'
+    bit = 'yes' if b else 'no'
+    with tempfile.TemporaryDirectory() as tmp:
+        for src in (ROOT / 'FormLang').glob('*.form'):
+            shutil.copy(src, tmp)
+        module = Path(tmp) / 'KAdmissionObject.form'
+        module.write_text('import KAdmissionObj\n'
+                          f'def kaObject : BR := kaObjB {bytes_term(name.encode())} '
+                          f'{numeral_lsb(t)} {bit} {FORM_OPS[i]}\n', encoding='ascii')
+        res = subprocess.run([str(ROOT / 'form'), '--eval', str(module), 'kaObject'],
+                             capture_output=True, text=True)
+    if res.returncode != 0 or not res.stdout.startswith('('):
+        fail(res.stdout + res.stderr)
+    head, body = parse(res.stdout)
+    if head != 'brok':
+        fail(f'{name}: object writer failed')
+    return name, byte_list(body)
 
 
 if __name__ == '__main__':
