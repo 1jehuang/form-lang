@@ -1,0 +1,73 @@
+import DiagramAdversary
+import DiagramProbes
+import DiagramWork
+
+# Not just two unrelated worst cases. Since an adversary can force
+# both bills together, the same algorithm is minimax for every monotone
+# tariff on these two counts, including any nonnegative weighted sum.
+def DQueryTariff (f : Nat -> Nat -> Nat) : Prop :=
+  forall (a b x y : Nat), Le a b -> Le x y -> Le (f a x) (f b y)
+def DQueryBill (f : Nat -> Nat -> Nat) (t : dqTree Nat) (limit : Nat) : Prop :=
+  forall (ok : Nat -> Bit) (score : Nat -> List Nat),
+    Le (f (dqChecks Nat ok score t) (dqCompares Nat ok score t)) limit
+def DQueryOptimum (n : Nat) (f : Nat -> Nat -> Nat) (t : dqTree Nat) (limit : Nat) : Prop :=
+  And (dqCorrect n t) (And (DQueryBill f t limit)
+    (forall (u : dqTree Nat) (k : Nat), dqCorrect n u -> DQueryBill f u k -> Le limit k))
+
+theorem dq_limits (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    And (Le (dqChecks A ok score (dqBuild A xs (none A))) (length A xs))
+        (Le (dqCompares A ok score (dqBuild A xs (none A))) (pred (length A xs))) :=
+  let n := length A xs;
+  let t := dqBuild A xs (none A);
+  let price := dctCost A score (dstBuild A ok xs (none A));
+  and_intro (dq_checks A ok score xs)
+    (@eq_symm Nat (dqCompares A ok score t) price (dq_compare A ok score xs)
+      (fun (k : Nat) => Le k (pred n)) (dst_bound A ok score xs))
+
+theorem dq_floor (n : Nat) (f : Nat -> Nat -> Nat) (mono : DQueryTariff f) (u : dqTree Nat) (k : Nat)
+    (correct : dqCorrect n u) (bill : DQueryBill f u k) : Le (f n (pred n)) k :=
+  let P := fun (ok : Nat -> Bit) (s : Nat -> List Nat) =>
+    And (Le n (dqChecks Nat ok s u)) (Le (pred n) (dqCompares Nat ok s u));
+  let R := Le (f n (pred n)) k;
+  dq_joint_lower n u correct R (fun (ok : Nat -> Bit) (h : Ex (Nat -> List Nat) (P ok)) =>
+    h R (fun (s : Nat -> List Nat) (due : P ok s) =>
+      let a := dqChecks Nat ok s u;
+      let b := dqCompares Nat ok s u;
+      due R (fun (x : Le n a) (y : Le (pred n) b) =>
+        le_trans (f n (pred n)) (f a b) k (mono n a (pred n) b x y) (bill ok s))))
+
+theorem d_query_minimax (n : Nat) (f : Nat -> Nat -> Nat) (mono : DQueryTariff f) :
+    DQueryOptimum n f (dqBuild Nat (dctSlots n) (none Nat)) (f n (pred n)) :=
+  let xs := dctSlots n;
+  let t := dqBuild Nat xs (none Nat);
+  have bound : DQueryBill f t (f n (pred n)) := fun (ok : Nat -> Bit) (s : Nat -> List Nat) =>
+    let a := dqChecks Nat ok s t;
+    let b := dqCompares Nat ok s t;
+    let l := length Nat xs;
+    dq_limits Nat ok s xs (Le (f a b) (f n (pred n)))
+      (fun (x : Le a l) (y : Le b (pred l)) => dct_length n
+        (fun (k : Nat) => Le (f a b) (f k (pred k))) (mono a l b (pred l) x y));
+  and_intro (dq_scan_correct n) (and_intro bound (dq_floor n f mono))
+
+# Instantiate the upper bound on *these* plan occurrences. This does not
+# assume the geometry realizes every table used by the lower bound.
+def dProbeTree (g : DGraph) : dqTree DPlan := dqBuild DPlan (dProposals g) (none DPlan)
+def dChecks (g : DGraph) : Nat := dqChecks DPlan (dLegible g) (dPrice g) (dProbeTree g)
+def DProbeRun (g : DGraph) : Prop :=
+  let ok := dLegible g;
+  let score := dPrice g;
+  let t := dProbeTree g;
+  let n := length DPlan (dProposals g);
+  And (Eq (Option DPlan) (dqChoice DPlan ok score t) (dSolve g))
+    (And (Eq Nat (dqCompares DPlan ok score t) (dComparisons g))
+      (And (Le (dChecks g) n) (Le (dComparisons g) (pred n))))
+theorem d_probe_run (g : DGraph) : DProbeRun g :=
+  let ok := dLegible g;
+  let score := dPrice g;
+  let xs := dProposals g;
+  and_intro (dq_select DPlan ok score xs) (and_intro (dq_compare DPlan ok score xs)
+    (and_intro (dq_checks DPlan ok score xs) (dst_bound DPlan ok score xs)))
+
+theorem d_probe_cap (g : DGraph) : And (Le (dChecks g) dn25) (Le (dComparisons g) dn24) :=
+  and_intro (le_trans (dChecks g) (length DPlan (dProposals g)) dn25
+    (dq_checks DPlan (dLegible g) (dPrice g) (dProposals g)) (d_proposals_bound g)) (d_compare_cap g)

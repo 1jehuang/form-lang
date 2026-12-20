@@ -1,0 +1,159 @@
+import DiagramOracle
+import DiagramAdversaryState
+
+# Prefix lists T and M pay for probes and comparisons respectively. A
+# continuation can consume any compatible *single* pair of oracle tables if
+# the chosen subtree pays both remaining debts. It supplies correctness for
+# every compatible pair, including the alternative tables used at leaves.
+def dqaDebt (n : Nat) (xs : List Nat) : Nat := natSub n (length Nat xs)
+def dqaDue (n : Nat) (T M : List Nat) (R : Prop) (checks compares : Nat) : Prop :=
+  Le (dqaDebt n T) checks -> Le (dqaDebt (pred n) M) compares -> R
+def dqaRun (n : Nat) (t : dqTree Nat) (T M : List Nat) (A : Nat -> Bit) (R : Prop) : Prop :=
+  forall (ok : Nat -> Bit) (p : Nat -> List Nat), dqaAnswers T A ok -> dqaFixed M A p -> dqaLive A p ->
+    And (dqMinimum n ok p (dqChoice Nat ok p t)) (dqaDue n T M R (dqChecks Nat ok p t) (dqCompares Nat ok p t))
+def dqaPlay (n : Nat) (t : dqTree Nat) : Prop :=
+  forall (T M : List Nat) (A : Nat -> Bit), dqaSeen T A -> dqaRejected T M A ->
+    forall (R : Prop), dqaRun n t T M A R -> R
+
+theorem dqa_charge (n : Nat) (xs : List Nat) (i c : Nat) (h : Le (dqaDebt n (consL Nat i xs)) c) :
+    Le (dqaDebt n xs) (succ c) :=
+  let d := dqaDebt n xs;
+  le_trans d (succ (pred d)) (succ c) (le_sub_add d one) h
+
+# One answer selects the same child for the output and both meters.
+def dqaBranch (n : Nat) (x y : dqTree Nat) (T M : List Nat) (R : Prop)
+    (ok : Nat -> Bit) (p : Nat -> List Nat) (b : Bit) : Prop :=
+  let out := dqChoice Nat ok p;
+  let tests := dqChecks Nat ok p;
+  let asks := dqCompares Nat ok p;
+  And (dqMinimum n ok p (pick (Option Nat) b (out x) (out y)))
+    (dqaDue n T M R (pick Nat b (tests x) (tests y)) (pick Nat b (asks x) (asks y)))
+
+theorem dqa_branch (n : Nat) (x y : dqTree Nat) (u : dqaPlay n x) (v : dqaPlay n y)
+    (T M : List Nat) (A : Nat -> Bit) (seen : dqaSeen T A) (bad : dqaRejected T M A) (R : Prop) (b : Bit) :
+    (forall (ok : Nat -> Bit) (p : Nat -> List Nat), dqaAnswers T A ok -> dqaFixed M A p -> dqaLive A p ->
+      dqaBranch n x y T M R ok p b) -> R :=
+  bitInd (fun (c : Bit) => (forall (ok : Nat -> Bit) (p : Nat -> List Nat),
+    dqaAnswers T A ok -> dqaFixed M A p -> dqaLive A p -> dqaBranch n x y T M R ok p c) -> R)
+    (u T M A seen bad R) (v T M A seen bad R) b
+
+theorem dqa_test_node (n a : Nat) (x y : dqTree Nat) (u : dqaPlay n x) (v : dqaPlay n y) :
+    dqaPlay n (dqTest Nat a x y) :=
+  let t := dqTest Nat a x y;
+  fun (T M : List Nat) (A : Nat -> Bit) (seen : dqaSeen T A) (bad : dqaRejected T M A)
+      (R : Prop) (run : dqaRun n t T M A R) =>
+    let U := consL Nat a T;
+    dqa_probe T M A seen bad a R
+      (fun (B : Nat -> Bit) (seenB : dqaSeen U B) (badB : dqaRejected U M B)
+          (grows : dqaGrows A B) (keep : dqaAnswers M A B) =>
+        dqa_branch n x y u v U M B seenB badB R (B a)
+          (fun (ok : Nat -> Bit) (p : Nat -> List Nat) (tested : dqaAnswers U B ok)
+              (fixed : dqaFixed M B p) (live : dqaLive B p) =>
+            let P := dqaBranch n x y U M R ok p;
+            let W := dqMinimum n ok p (dqChoice Nat ok p t);
+            let c := pick Nat (ok a) (dqChecks Nat ok p x) (dqChecks Nat ok p y);
+            let d := dqCompares Nat ok p t;
+            tested a (mem_head Nat a T) P
+              (run ok p (dqa_old_answers T M A B ok a bad grows keep tested)
+                (fun (i : Nat) (m : Mem Nat i M) => keep i m (fun (b : Bit) => Eq (List Nat) (dqaPrice b) (p i)) (fixed i m))
+                (fun (i : Nat) (h : Holds (A i)) => live i (grows i h))
+                (P (ok a)) (fun (w : W) (due : dqaDue n T M R (succ c) d) =>
+                  @and_intro W (dqaDue n U M R c d) w
+                    (fun (h : Le (dqaDebt n U) c) => due (dqa_charge n T a c h))))))
+
+theorem dqa_ask_node (n a b : Nat) (x y : dqTree Nat) (u : dqaPlay n x) (v : dqaPlay n y) :
+    dqaPlay n (dqAsk Nat a b x y) :=
+  let t := dqAsk Nat a b x y;
+  fun (T M : List Nat) (A : Nat -> Bit) (seen : dqaSeen T A) (bad : dqaRejected T M A)
+      (R : Prop) (run : dqaRun n t T M A R) =>
+    dqa_ask M A a b R
+      (fun (i : Nat) (answer : Bit) (agrees : forall (p : Nat -> List Nat),
+          dqaFixed (consL Nat i M) A p -> dqaLive A p -> Same (dLex (p a) (p b)) answer) =>
+        let U := consL Nat i M;
+        dqa_branch n x y u v T U A seen
+          (fun (j : Nat) (m : Mem Nat j T) (off : Same (A j) no) => mem_tail Nat j i M (bad j m off)) R answer
+          (fun (ok : Nat -> Bit) (p : Nat -> List Nat) (tested : dqaAnswers T A ok)
+              (fixed : dqaFixed U A p) (live : dqaLive A p) =>
+            let P := dqaBranch n x y T U R ok p;
+            let W := dqMinimum n ok p (dqChoice Nat ok p t);
+            let c := dqChecks Nat ok p t;
+            let q := dLex (p a) (p b);
+            let d := pick Nat q (dqCompares Nat ok p x) (dqCompares Nat ok p y);
+            agrees p fixed live P
+              (run ok p tested (fun (j : Nat) (m : Mem Nat j M) => fixed j (mem_tail Nat j i M m)) live
+                (P q) (fun (w : W) (due : dqaDue n T M R c (succ d)) =>
+                  @and_intro W (dqaDue n T U R c d) w
+                    (fun (h : Le (dqaDebt n T) c) (g : Le (dqaDebt (pred n) U) d) =>
+                      due h (dqa_charge (pred n) M i d g))))))
+
+# The returned label can account for at most one missing comparison mark.
+# dct_card handles duplicates and questions about labels outside [0,n).
+theorem dqa_paid (n : Nat) (T M : List Nat) (a : Nat) (R : Prop)
+    (tests : dctCovers n T) (marks : dctCovers n (consL Nat a M)) (due : dqaDue n T M R zero zero) : R :=
+  let t := length Nat T;
+  let m := length Nat M;
+  have bound : Le (pred n) m := sub_le_iff n one m (dct_card n (consL Nat a M) marks);
+  due (le_of_eq (dqaDebt n T) zero (sub_eq_zero t n (dct_card n T tests)))
+    (le_of_eq (dqaDebt (pred n) M) zero (sub_eq_zero m (pred n) bound))
+
+# Returning none forces every label to be tested and rejected, hence
+# marked already. Even the spare label in dqa_paid is not needed here.
+theorem dqa_none (n : Nat) : dqaPlay n (dqNone Nat) :=
+  fun (T M : List Nat) (A : Nat -> Bit) (seen : dqaSeen T A) (bad : dqaRejected T M A)
+      (R : Prop) (run : dqaRun n (dqNone Nat) T M A R) =>
+    let empty := fun (ok : Nat -> Bit) => dqMinimum n ok (dqaBase A) (none Nat);
+    let D := dqaDue n T M R zero zero;
+    have tests : dctCovers n T := dqa_test_cover n T A seen
+      (fun (ok : Nat -> Bit) (tested : dqaAnswers T A ok) (i : Nat) (lt : Lt i n)
+          (hi : Holds (ok i)) (off : Same (A i) no) =>
+        @and_left (empty ok) D (run ok (dqaBase A) tested (dqa_base_fixed M A) (dqa_base_live A)) i lt hi);
+    run A (dqaBase A) (dqa_base_answers T A) (dqa_base_fixed M A) (dqa_base_live A) R
+      (fun (noneOk : empty A) (due : D) => dqa_paid n T M zero R tests
+        (fun (i : Nat) (lt : Lt i n) => mem_tail Nat i zero M (bad i (tests i lt) (dqa_no (A i) (noneOk i lt)))) due)
+
+def dqaBest (n a : Nat) (ok : Nat -> Bit) (p : Nat -> List Nat) : Prop :=
+  forall (i : Nat), Lt i n -> Holds (ok i) -> DNoWorse (p a) (p i)
+theorem dqa_winner (n a : Nat) (ok : Nat -> Bit) (p : Nat -> List Nat)
+    (win : dqMinimum n ok p (some Nat a)) : And (Holds (ok a)) (dqaBest n a ok p) :=
+  @and_right (Lt a n) (And (Holds (ok a)) (dqaBest n a ok p)) win
+
+theorem dqa_leaf (n a : Nat) : dqaPlay n (dqLeaf Nat a) :=
+  fun (T M : List Nat) (A : Nat -> Bit) (seen : dqaSeen T A) (bad : dqaRejected T M A)
+      (R : Prop) (run : dqaRun n (dqLeaf Nat a) T M A R) =>
+    let base := dqaBase A;
+    let D := dqaDue n T M R zero zero;
+    let W := fun (ok : Nat -> Bit) (p : Nat -> List Nat) => dqMinimum n ok p (some Nat a);
+    run A base (dqa_base_answers T A) (dqa_base_fixed M A) (dqa_base_live A) R
+      (fun (win : W A base) (due : D) =>
+        have on : Holds (A a) := and_left (dqa_winner n a A base win);
+        have tests : dctCovers n T := dqa_test_cover n T A seen
+          (fun (ok : Nat -> Bit) (tested : dqaAnswers T A ok) (i : Nat) (lt : Lt i n)
+              (hi : Holds (ok i)) (off : Same (A i) no) =>
+            have alt : W ok base := @and_left (W ok base) D (run ok base tested (dqa_base_fixed M A) (dqa_base_live A));
+            have best : DNoWorse (base a) (base i) := and_right (dqa_winner n a ok base alt) i lt hi;
+            on (fun (b : Bit) => DNoWorse (dqaPrice b) (nilL Nat))
+              (off (fun (b : Bit) => DNoWorse (base a) (dqaPrice b)) best));
+        have marks : dctCovers n (consL Nat a M) := dqa_mark_cover n T M A bad tests a on
+          (fun (p : Nat -> List Nat) (fixed : dqaFixed M A p) (live : dqaLive A p) =>
+            and_right (dqa_winner n a A p (@and_left (W A p) D (run A p (dqa_base_answers T A) fixed live))));
+        dqa_paid n T M a R tests marks due)
+
+# Start with no answers or marks. The continuation packages both lower
+# bounds on the very same tables. Neither tree legality nor tie-breaking
+# is assumed, and pred gives the zero lower bound for the empty problem.
+theorem dq_joint_lower (n : Nat) (t : dqTree Nat) (correct : dqCorrect n t) : dqHard n t :=
+  let z := nilL Nat;
+  let A := fun (i : Nat) => no;
+  let W := fun (ok : Nat -> Bit) (p : Nat -> List Nat) =>
+    And (Le n (dqChecks Nat ok p t)) (Le (pred n) (dqCompares Nat ok p t));
+  dqInd Nat (dqaPlay n) (dqa_none n) (dqa_leaf n) (dqa_test_node n) (dqa_ask_node n) t z z A
+    (fun (i : Nat) => holds_no)
+    (fun (i : Nat) (m : Falsity) (h : Same no no) => m)
+    (dqHard n t)
+    (fun (ok : Nat -> Bit) (p : Nat -> List Nat) (tested : dqaAnswers z A ok)
+        (fixed : dqaFixed z A p) (live : dqaLive A p) =>
+      @and_intro (dqMinimum n ok p (dqChoice Nat ok p t))
+        (dqaDue n z z (dqHard n t) (dqChecks Nat ok p t) (dqCompares Nat ok p t)) (correct ok p)
+        (fun (checks : Le n (dqChecks Nat ok p t)) (compares : Le (pred n) (dqCompares Nat ok p t)) =>
+          @ex_intro (Nat -> Bit) (fun (f : Nat -> Bit) => Ex (Nat -> List Nat) (W f)) ok
+            (@ex_intro (Nat -> List Nat) (W ok) p (and_intro checks compares))))

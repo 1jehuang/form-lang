@@ -1,0 +1,156 @@
+import DiagramDecision
+
+# T records probes, M records one operand per comparison (both may repeat).
+# A is the set of active labels: probes already answered yes. A rejected
+# probe must have been marked. In particular, a fresh unmarked probe can
+# always be activated without contradicting an earlier answer.
+def dqaSeen (T : List Nat) (A : Nat -> Bit) : Prop :=
+  forall (i : Nat), Holds (A i) -> Mem Nat i T
+def dqaRejected (T M : List Nat) (A : Nat -> Bit) : Prop :=
+  forall (i : Nat), Mem Nat i T -> Same (A i) no -> Mem Nat i M
+
+# Every table satisfying these three conditions can still be used. Marked
+# prices are fixed at [1] for active labels and [] otherwise. An active
+# price must beat or tie [1] but lose to [], so it can drop to [0] until
+# marked. Inactive unmarked prices and untested eligibility bits are free.
+def dqaPrice (b : Bit) : List Nat := pick (List Nat) b dctHigh (nilL Nat)
+def dqaRange (p : List Nat) : Prop :=
+  And (Same (dLex p (nilL Nat)) no) (Holds (dLex p dctHigh))
+def dqaAnswers (T : List Nat) (A ok : Nat -> Bit) : Prop :=
+  forall (i : Nat), Mem Nat i T -> Same (ok i) (A i)
+def dqaFixed (M : List Nat) (A : Nat -> Bit) (p : Nat -> List Nat) : Prop :=
+  forall (i : Nat), Mem Nat i M -> Eq (List Nat) (dqaPrice (A i)) (p i)
+def dqaLive (A : Nat -> Bit) (p : Nat -> List Nat) : Prop :=
+  forall (i : Nat), Holds (A i) -> dqaRange (p i)
+
+theorem dqa_mem (i : Nat) (xs : List Nat) (R : Prop)
+    (hit : Mem Nat i xs -> R) (miss : Not (Mem Nat i xs) -> R) : R :=
+  have dec : DecEq Nat beq := fun (a b : Nat) => and_intro (beq_sound a b) (beq_complete a b);
+  let b := elem Nat beq i xs;
+  let P := Mem Nat i xs;
+  have spec : Iff (Holds b) P := mem_elem Nat beq dec i xs;
+  bit_cases b R (fun (h : Holds b) => hit (mp (Holds b) P spec h))
+    (fun (h : Same b no) => miss (fun (m : P) => bit_contra b (mpr (Holds b) P spec m) h Falsity))
+
+theorem dqa_no (b : Bit) (h : Not (Holds b)) : Same b no :=
+  bit_cases b (Same b no) (fun (e : Holds b) => h e (Same b no)) (fun (e : Same b no) => e)
+
+def dqaRaise (A : Nat -> Bit) (i j : Nat) : Bit := pick Bit (beq j i) yes (A j)
+theorem dqa_raise_self (A : Nat -> Bit) (i : Nat) : Holds (dqaRaise A i i) :=
+  pick_t Bit (beq i i) yes (A i) (beq_refl i)
+theorem dqa_raise_away (A : Nat -> Bit) (i : Nat) (xs : List Nat) (miss : Not (Mem Nat i xs)) :
+    dqaAnswers xs A (dqaRaise A i) :=
+  fun (j : Nat) (m : Mem Nat j xs) => pick_f Bit (beq j i) yes (A j)
+    (dqa_no (beq j i) (fun (h : Holds (beq j i)) => miss (beq_sound j i h (fun (k : Nat) => Mem Nat k xs) m)))
+
+# Probe a. Already marked labels retain their status. Otherwise activate a.
+# The two last facts say that we only activate and never change marks.
+def dqaGrows (A B : Nat -> Bit) : Prop := forall (i : Nat), Holds (A i) -> Holds (B i)
+theorem dqa_probe (T M : List Nat) (A : Nat -> Bit) (seen : dqaSeen T A) (bad : dqaRejected T M A)
+    (a : Nat) (R : Prop) (k : forall (B : Nat -> Bit),
+      dqaSeen (consL Nat a T) B -> dqaRejected (consL Nat a T) M B ->
+      dqaGrows A B -> dqaAnswers M A B -> R) : R :=
+  dqa_mem a M R
+    (fun (mark : Mem Nat a M) => k A
+      (fun (i : Nat) (h : Holds (A i)) => mem_tail Nat i a T (seen i h))
+      (fun (i : Nat) (m : Mem Nat i (consL Nat a T)) (h : Same (A i) no) => m (Mem Nat i M)
+        (fun (e : Eq Nat i a) => @eq_symm Nat i a e (fun (j : Nat) => Mem Nat j M) mark)
+        (fun (t : Mem Nat i T) => bad i t h))
+      (fun (i : Nat) (h : Holds (A i)) => h) (fun (i : Nat) (m : Mem Nat i M) => eq_refl (A i)))
+    (fun (fresh : Not (Mem Nat a M)) =>
+      let B := dqaRaise A a;
+      have grows : dqaGrows A B := fun (i : Nat) (h : Holds (A i)) =>
+        dlx_pick Bit (beq i a) yes (A i) Holds
+          (fun (e : Holds (beq i a)) => holds_yes) (fun (e : Same (beq i a) no) => h);
+      k B
+        (fun (i : Nat) (h : Holds (B i)) => bit_cases (beq i a) (Mem Nat i (consL Nat a T))
+          (fun (e : Holds (beq i a)) => @or_inl (Eq Nat i a) (Mem Nat i T) (beq_sound i a e))
+          (fun (e : Same (beq i a) no) => mem_tail Nat i a T (seen i (pick_f Bit (beq i a) yes (A i) e Holds h))))
+        (fun (i : Nat) (m : Mem Nat i (consL Nat a T)) (h : Same (B i) no) => m (Mem Nat i M)
+          (fun (e : Eq Nat i a) => bit_contra (B a) (dqa_raise_self A a) (e (fun (j : Nat) => Same (B j) no) h) (Mem Nat i M))
+          (fun (t : Mem Nat i T) => bad i t (dqa_no (A i) (fun (q : Holds (A i)) => bit_contra (B i) (grows i q) h Falsity))))
+        grows (dqa_raise_away A a M fresh))
+
+theorem dqa_old_answers (T M : List Nat) (A B ok : Nat -> Bit) (a : Nat)
+    (bad : dqaRejected T M A) (grows : dqaGrows A B) (keep : dqaAnswers M A B)
+    (tested : dqaAnswers (consL Nat a T) B ok) : dqaAnswers T A ok :=
+  fun (i : Nat) (m : Mem Nat i T) =>
+    have e : Same (ok i) (B i) := tested i (mem_tail Nat i a T m);
+    bit_cases (A i) (Same (ok i) (A i))
+      (fun (h : Holds (A i)) => @eq_symm Bit (A i) yes h (Same (ok i)) (grows i h (Same (ok i)) e))
+      (fun (h : Same (A i) no) => keep i (bad i m h) (Same (ok i)) e)
+
+# If the left label is inactive, fix it at [] and answer yes. Otherwise
+# fix the right label: comparison with it succeeds iff it is active. Tied
+# low prices suffice since we never need a strict order between two lows.
+theorem dqa_bound (x : List Nat) (r : dqaRange x) : forall (b : Bit), Same (dLex x (dqaPrice b)) b :=
+  let lo := Same (dLex x (nilL Nat)) no;
+  let hi := Holds (dLex x dctHigh);
+  bitInd (fun (b : Bit) => Same (dLex x (dqaPrice b)) b) (@and_right lo hi r) (@and_left lo hi r)
+
+theorem dqa_ask (M : List Nat) (A : Nat -> Bit) (a b : Nat) (R : Prop)
+    (k : forall (i : Nat) (answer : Bit), (forall (p : Nat -> List Nat),
+      dqaFixed (consL Nat i M) A p -> dqaLive A p -> Same (dLex (p a) (p b)) answer) -> R) : R :=
+  bit_cases (A a) R
+    (fun (on : Holds (A a)) => k b (A b)
+      (fun (p : Nat -> List Nat) (fixed : dqaFixed (consL Nat b M) A p) (live : dqaLive A p) =>
+        fixed b (mem_head Nat b M) (fun (x : List Nat) => Same (dLex (p a) x) (A b))
+          (dqa_bound (p a) (live a on) (A b))))
+    (fun (off : Same (A a) no) => k a yes
+      (fun (p : Nat -> List Nat) (fixed : dqaFixed (consL Nat a M) A p) (live : dqaLive A p) =>
+        off (fun (c : Bit) => Eq (List Nat) (dqaPrice c) (p a)) (fixed a (mem_head Nat a M))
+          (fun (x : List Nat) => Holds (dLex x (p b))) holds_yes))
+
+# At a leaf, take exactly the active labels as eligible and tie them at
+# [1]. If an untested label were eligible instead, its [] would beat them.
+def dqaBase (A : Nat -> Bit) (i : Nat) : List Nat := dqaPrice (A i)
+theorem dqa_high : dqaRange dctHigh := and_intro (eq_refl no) holds_yes
+theorem dqa_base_live (A : Nat -> Bit) : dqaLive A (dqaBase A) :=
+  fun (i : Nat) (on : Holds (A i)) => @eq_symm Bit (A i) yes on (fun (b : Bit) => dqaRange (dqaPrice b)) dqa_high
+theorem dqa_base_fixed (M : List Nat) (A : Nat -> Bit) : dqaFixed M A (dqaBase A) :=
+  fun (i : Nat) (m : Mem Nat i M) => eq_refl (dqaBase A i)
+theorem dqa_base_answers (T : List Nat) (A : Nat -> Bit) : dqaAnswers T A A :=
+  fun (i : Nat) (m : Mem Nat i T) => eq_refl (A i)
+
+theorem dqa_test_cover (n : Nat) (T : List Nat) (A : Nat -> Bit) (seen : dqaSeen T A)
+    (force : forall (ok : Nat -> Bit), dqaAnswers T A ok ->
+      forall (i : Nat), Lt i n -> Holds (ok i) -> Same (A i) no -> Falsity) : dctCovers n T :=
+  fun (i : Nat) (lt : Lt i n) => dqa_mem i T (Mem Nat i T) (fun (m : Mem Nat i T) => m)
+    (fun (miss : Not (Mem Nat i T)) => force (dqaRaise A i) (dqa_raise_away A i T miss) i lt
+      (dqa_raise_self A i) (dqa_no (A i) (fun (on : Holds (A i)) => miss (seen i on))) (Mem Nat i T))
+
+# A tested but unmarked label is active. Lower only its price to [0] and
+# use the one-oracle unique-minimum argument on the active labels.
+def dqaDip (A : Nat -> Bit) (i j : Nat) : List Nat := pick (List Nat) (A j) (dctDip i j) (nilL Nat)
+theorem dqa_dip_fixed (M : List Nat) (A : Nat -> Bit) (i : Nat) (miss : Not (Mem Nat i M)) :
+    dqaFixed M A (dqaDip A i) :=
+  fun (j : Nat) (m : Mem Nat j M) =>
+    have ne : Same (beq i j) no := dqa_no (beq i j) (fun (e : Holds (beq i j)) =>
+      miss (@eq_symm Nat i j (beq_sound i j e) (fun (k : Nat) => Mem Nat k M) m));
+    @eq_symm (List Nat) (dctDip i j) dctHigh (pick_f (List Nat) (beq i j) dctLow dctHigh ne)
+      (fun (x : List Nat) => Eq (List Nat) (dqaPrice (A j)) (pick (List Nat) (A j) x (nilL Nat)))
+      (eq_refl (dqaPrice (A j)))
+
+theorem dqa_dip_live (A : Nat -> Bit) (i : Nat) : dqaLive A (dqaDip A i) :=
+  fun (j : Nat) (on : Holds (A j)) =>
+    @eq_symm (List Nat) (dqaDip A i j) (dctDip i j) (pick_t (List Nat) (A j) (dctDip i j) (nilL Nat) on) dqaRange
+      (dlx_pick (List Nat) (beq i j) dctLow dctHigh dqaRange
+        (fun (e : Holds (beq i j)) => and_intro (eq_refl no) holds_yes)
+        (fun (e : Same (beq i j) no) => dqa_high))
+
+theorem dqa_mark_cover (n : Nat) (T M : List Nat) (A : Nat -> Bit) (bad : dqaRejected T M A)
+    (tests : dctCovers n T) (a : Nat) (on : Holds (A a))
+    (wins : forall (p : Nat -> List Nat), dqaFixed M A p -> dqaLive A p ->
+      forall (i : Nat), Lt i n -> Holds (A i) -> DNoWorse (p a) (p i)) : dctCovers n (consL Nat a M) :=
+  fun (i : Nat) (lt : Lt i n) =>
+    let R := Mem Nat i (consL Nat a M);
+    dqa_mem i M R (mem_tail Nat i a M)
+      (fun (miss : Not (Mem Nat i M)) => bit_cases (A i) R
+        (fun (hi : Holds (A i)) =>
+          let p := dqaDip A i;
+          have best : DNoWorse (p a) (p i) := wins p (dqa_dip_fixed M A i miss) (dqa_dip_live A i) i lt hi;
+          have e : Eq Nat a i := dct_dip_unique i a
+            (pick_t (List Nat) (A i) (dctDip i i) (nilL Nat) hi (DNoWorse (dctDip i a))
+              (pick_t (List Nat) (A a) (dctDip i a) (nilL Nat) on (fun (x : List Nat) => DNoWorse x (p i)) best));
+          @or_inl (Eq Nat i a) (Mem Nat i M) (@eq_symm Nat a i e))
+        (fun (off : Same (A i) no) => mem_tail Nat i a M (bad i (tests i lt) off)))
