@@ -368,3 +368,20 @@ theorem kp_delivered (so sf ss dn df ds : Nat) (M : BtMem) (s : MSt) (ok : kpVal
     Eq Nat (kpOut so sf ss dn df ds M s (add (kpBase dn df) i)) (M (add (kpBase so sf) i)) :=
   kp_cp_in (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) i (@eq_subst Nat (sregs s zero) (kpCount ss ds s) (fun (z : Nat) => Lt i z) (@eq_symm Nat (kpCount ss ds s) (sregs s zero) (kp_count_ok ss ds s ok)) hi)
 """)
+P(f"""# Lean `frame`: outside the destination grant no byte changes.
+theorem kp_count_le (ss ds : Nat) (s : MSt) : Le (kpCount ss ds s) ds :=
+  bn_bit_cases (kpValidB ss ds s) (Le (kpCount ss ds s) ds)
+    (fun (e : Eq Bit (kpValidB ss ds s) yes) => (@eq_subst Nat (sregs s zero) (kpCount ss ds s) (fun (z : Nat) => Le z ds) (@eq_symm Nat (kpCount ss ds s) (sregs s zero) (kp_count_ok ss ds s (kp_valid_b ss ds s e))) ((fun (h : kpValid ss ds s) => {pr(VT,4,"h")}) (kp_valid_b ss ds s e))))
+    (fun (e : Eq Bit (kpValidB ss ds s) no) => @eq_subst Nat zero (kpCount ss ds s) (fun (z : Nat) => Le z ds) (@eq_symm Nat (kpCount ss ds s) zero (@bn_pick_no Nat (kpValidB ss ds s) (sregs s zero) zero e)) (le_zero ds))
+theorem kp_frame (so sf ss dn df ds : Nat) (M : BtMem) (s : MSt) (x : Nat) (outside : Not (And (Le (kpBase dn df) x) (Lt x (add (kpBase dn df) ds)))) :
+    Eq Nat (kpOut so sf ss dn df ds M s x) (M x) :=
+  kp_cp_out (kpBase so sf) (kpBase dn df) M (kpCount ss ds s) x
+    (fun (h : And (Le (kpBase dn df) x) (Lt x (add (kpBase dn df) (kpCount ss ds s)))) => outside (@and_intro (Le (kpBase dn df) x) (Lt x (add (kpBase dn df) ds))
+      (@and_left (Le (kpBase dn df) x) (Lt x (add (kpBase dn df) (kpCount ss ds s))) h)
+      (le_trans (succ x) (add (kpBase dn df) (kpCount ss ds s)) (add (kpBase dn df) ds) (@and_right (Le (kpBase dn df) x) (Lt x (add (kpBase dn df) (kpCount ss ds s))) h)
+        (add_le_add_l (kpCount ss ds s) ds (kpBase dn df) (kp_count_le ss ds s)))))
+""")
+P("""# Concrete instance: tenant 0 and tenant 1 eight-byte channels at offset 0 are apart.
+theorem kp_apart_ex : kpApart (kpBase zero zero) eight (kpBase one zero) eight :=
+  kp_apart zero zero eight one zero eight (fun (e : Eq Nat zero one) => holds_no (@eq_subst Nat zero one (fun (z : Nat) => Holds (leb z zero)) e decide)) decide decide
+""")
