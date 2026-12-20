@@ -29,7 +29,7 @@ def main(src):
     with tempfile.TemporaryDirectory(dir=HERE) as d:
         path = Path(d) / 'candidate.elf'
         run(path, 'baseline', original)
-        # Exercise the Lean condition independently. The public envelope pin
+        # Exercise the checker (Form filters + compiled formcheck) independently. The public envelope pin
         # would otherwise mask every executable and token mutation here.
         for off in (0x135e, 0x1367, 0x1376, 0x137c, 0x1380, 0x1382,
                     0x1015, 0x1059, 0x1061, 0x106b, 0x1072, 0x1078, 0x107c,
@@ -44,11 +44,14 @@ def main(src):
                     0x18310, 0x18620, 0x18930, 0xa000, 0x14000, 0xa010, 0x14010):
             mutant = bytearray(original)
             mutant[off] ^= 1
-            result = subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kpages/Check.lean'],
+            result = subprocess.run([sys.executable, HERE / 'check_noenv.py', '/dev/stdin'],
                                     input=mutant, cwd=HERE.parents[1], capture_output=True)
-            if result.returncode != 1 or b'FAIL: paired dispatcher initialization or executable bytes' not in result.stderr:
+            # The Form receipt-span check (check.py) runs before formcheck and may reject first.
+            if result.returncode != 1 or not any(m in result.stderr for m in (
+                    b'FAIL: paired dispatcher initialization or executable bytes',
+                    b'FAIL: invalid paired reporting slice')):
                 raise RuntimeError(f'certificate mutation at {off:#x}: {result.stderr!r}')
-        print('6 restore, 20 TSS/resume, 15 IDT, 12 interrupt, 8 call-site, 9 executable and 4 slot/peer mutations rejected by Lean')
+        print('6 restore, 20 TSS/resume, 15 IDT, 12 interrupt, 8 call-site, 9 executable and 4 slot/peer mutations rejected by check_noenv')
         patched = bytearray(original)
         for off in (0x8000, 0x12000):
             patched[off:off+2072] = bytes(range(256))*8 + bytes(24)
