@@ -100,3 +100,112 @@ theorem kaArena_bounds (t : Nat) (b : Bit) (h : Lt t kaTenants) : And (Lt (add (
         (@eq_trans Nat (row (val (pow2N ka16))) (val (rowN (pow2N ka16))) (val kaArenaN)
           (@eq_symm Nat (val (rowN (pow2N ka16))) (row (val (pow2N ka16))) (v_row (pow2N ka16)))
           (@eq_congr N Nat (rowN (pow2N ka16)) kaArenaN val (@eq_refl N kaArenaN))))
+
+# ---------------------------------------------------------------------------
+# KAdmission.lean Valid, Frame, commit_frame, Frame.other, Frame.peer,
+# Op.valid_after, committed and machine_safe. Tenants are Nat; Valid keeps
+# Lean's bound `t < 65536`, the frame lemmas need no bound.
+
+theorem ka_and (P Q : Prop) (p : P) (q : Q) : And P Q := fun (R : Prop) (k : P -> Q -> R) => k p q
+theorem ka_ne_l (a b : Nat) (h : Lt a b) : Not (Eq Nat b a) := fun (e : Eq Nat b a) => lt_irrefl a Falsity (@eq_subst Nat b a (fun (z : Nat) => Lt a z) e h)
+theorem ka_ne_r (a b : Nat) (h : Lt a b) : Not (Eq Nat a b) := fun (e : Eq Nat a b) => lt_irrefl b Falsity (@eq_subst Nat a b (fun (z : Nat) => Lt z b) e h)
+theorem ka_beq_no (m n : Nat) (ne : Not (Eq Nat m n)) : Same (beq m n) no :=
+  bit_cases (beq m n) (Same (beq m n) no) (fun (hy : Same (beq m n) yes) => ne (beq_sound m n hy) (Same (beq m n) no)) (fun (hn : Same (beq m n) no) => hn)
+theorem ka_upd_hit (m : Heap) (a v : Nat) : Eq Nat (upd m a v a) v := pick_t Nat (beq a a) v (m a) (beq_refl a)
+theorem ka_upd_miss (m : Heap) (a v k : Nat) (ne : Not (Eq Nat a k)) : Eq Nat (upd m a v k) (m k) := pick_f Nat (beq a k) v (m k) (ka_beq_no a k ne)
+theorem ka_rw3 (P : Nat -> Nat -> Nat -> Prop) (a b c x y z : Nat) (ea : Eq Nat x a) (eb : Eq Nat y b) (ec : Eq Nat z c) (h : P a b c) : P x y z :=
+  @eq_subst Nat a x (fun (w : Nat) => P w y z) (@eq_symm Nat x a ea) (@eq_subst Nat b y (fun (w : Nat) => P a w z) (@eq_symm Nat y b eb) (@eq_subst Nat c z (fun (w : Nat) => P a b w) (@eq_symm Nat z c ec) h))
+theorem ka_pick_le (b : Bit) (x : Nat) : Le (pick Nat b zero x) x := bitInd (fun (b : Bit) => Le (pick Nat b zero x) x) (le_zero x) (le_refl x) b
+theorem ka_lt_of_le_ne (a b : Nat) (h : Le a b) (ne : Not (Eq Nat b a)) : Lt a b :=
+  lt_or_le a b (Lt a b) (fun (x : Lt a b) => x) (fun (g : Le b a) => ne (le_antisymm b a g h) (Lt a b))
+
+def kaOut : Nat -> Nat -> Prop := fun (p j : Nat) => Or (Lt j p) (Lt (add p two) j)
+def kaNe3 : Nat -> Nat -> Prop := fun (p j : Nat) => And (Not (Eq Nat p j)) (And (Not (Eq Nat (add p one) j)) (Not (Eq Nat (add p two) j)))
+def kaFrame : Nat -> Bit -> Heap -> Heap -> Prop := fun (t : Nat) (b : Bit) (m n : Heap) => forall (j : Nat), kaOut (slot t b) j -> Eq Nat (n j) (m j)
+def kaUpd3 : Heap -> Nat -> Nat -> Nat -> Nat -> Heap := fun (m : Heap) (p a b c : Nat) => upd (upd (upd m p a) (add p one) b) (add p two) c
+
+theorem ka_out3 (p j : Nat) (hj : kaOut p j) : kaNe3 p j :=
+  hj (kaNe3 p j)
+    (fun (h : Lt j p) => ka_and (Not (Eq Nat p j)) (And (Not (Eq Nat (add p one) j)) (Not (Eq Nat (add p two) j))) (ka_ne_l j p h)
+      (ka_and (Not (Eq Nat (add p one) j)) (Not (Eq Nat (add p two) j))
+        (ka_ne_l j (add p one) (le_trans (succ j) p (add p one) h (le_add_r p one)))
+        (ka_ne_l j (add p two) (le_trans (succ j) p (add p two) h (le_add_r p two)))))
+    (fun (h : Lt (add p two) j) => ka_and (Not (Eq Nat p j)) (And (Not (Eq Nat (add p one) j)) (Not (Eq Nat (add p two) j)))
+      (ka_ne_r p j (le_trans (succ p) (succ (add p two)) j (add_le_add_l one three p decide) h))
+      (ka_and (Not (Eq Nat (add p one) j)) (Not (Eq Nat (add p two) j))
+        (ka_ne_r (add p one) j (le_trans (succ (add p one)) (succ (add p two)) j (add_le_add_l two three p decide) h))
+        (ka_ne_r (add p two) j h)))
+
+theorem ka_upd3_out (m : Heap) (p a b c j : Nat) (hj : kaOut p j) : Eq Nat (kaUpd3 m p a b c j) (m j) :=
+  ka_out3 p j hj (Eq Nat (kaUpd3 m p a b c j) (m j)) (fun (n0 : Not (Eq Nat p j)) (r : And (Not (Eq Nat (add p one) j)) (Not (Eq Nat (add p two) j))) =>
+    r (Eq Nat (kaUpd3 m p a b c j) (m j)) (fun (n1 : Not (Eq Nat (add p one) j)) (n2 : Not (Eq Nat (add p two) j)) =>
+      @eq_trans Nat (kaUpd3 m p a b c j) (upd (upd m p a) (add p one) b j) (m j) (ka_upd_miss (upd (upd m p a) (add p one) b) (add p two) c j n2)
+        (@eq_trans Nat (upd (upd m p a) (add p one) b j) (upd m p a j) (m j) (ka_upd_miss (upd m p a) (add p one) b j n1) (ka_upd_miss m p a j n0))))
+theorem ka_upd3_0 (m : Heap) (p a b c : Nat) : Eq Nat (kaUpd3 m p a b c p) a :=
+  @eq_trans Nat (kaUpd3 m p a b c p) (upd (upd m p a) (add p one) b p) a (ka_upd_miss (upd (upd m p a) (add p one) b) (add p two) c p (ka_ne_l p (add p two) (add_le_add_l one two p decide)))
+    (@eq_trans Nat (upd (upd m p a) (add p one) b p) (upd m p a p) a (ka_upd_miss (upd m p a) (add p one) b p (ka_ne_l p (add p one) (le_refl (succ p)))) (ka_upd_hit m p a))
+theorem ka_upd3_1 (m : Heap) (p a b c : Nat) : Eq Nat (kaUpd3 m p a b c (add p one)) b :=
+  @eq_trans Nat (kaUpd3 m p a b c (add p one)) (upd (upd m p a) (add p one) b (add p one)) b (ka_upd_miss (upd (upd m p a) (add p one) b) (add p two) c (add p one) (ka_ne_l (add p one) (add p two) (le_refl (add p two))))
+    (ka_upd_hit (upd m p a) (add p one) b)
+theorem ka_upd3_2 (m : Heap) (p a b c : Nat) : Eq Nat (kaUpd3 m p a b c (add p two)) c := ka_upd_hit (upd (upd m p a) (add p one) b) (add p two) c
+
+# Lean commit_frame.
+theorem ka_commit_frame (t : Nat) (b : Bit) (op : KOp) (s : MSt) : kaFrame t b (smem s) (commit t b op s) :=
+  fun (j : Nat) (hj : kaOut (slot t b) j) => ka_upd3_out (smem s) (slot t b) (kAfter op) (add (sregs s zero) (pick Nat (kIsFin op) one zero)) (pick Nat (kIsFin op) zero (sregs s one)) j hj
+
+theorem ka_row_le (v t : Nat) (h : Lt v t) : Le (add (row v) seven) (row t) :=
+  @eq_subst Nat (add (rec kaTenants) (add (mul seven v) seven)) (add (row v) seven) (fun (z : Nat) => Le z (row t))
+    (@eq_symm Nat (add (row v) seven) (add (rec kaTenants) (add (mul seven v) seven)) (add_assoc (rec kaTenants) (mul seven v) seven))
+    (add_le_add_l (mul seven (succ v)) (mul seven t) (rec kaTenants) (mul_mono_l seven (succ v) t h))
+
+# Lean Frame.other: other tenants' rows are untouched.
+theorem ka_other (t : Nat) (b : Bit) (v : Nat) (m n : Heap) (f : kaFrame t b m n) (ne : Not (Eq Nat v t)) (i : Nat) (hi : Lt i seven) : Eq Nat (n (add (row v) i)) (m (add (row v) i)) :=
+  f (add (row v) i) (lt_or_le v t (kaOut (slot t b) (add (row v) i))
+    (fun (h : Lt v t) => @or_inl (Lt (add (row v) i) (slot t b)) (Lt (add (slot t b) two) (add (row v) i))
+      (le_trans (succ (add (row v) i)) (row t) (slot t b)
+        (le_trans (succ (add (row v) i)) (add (row v) seven) (row t) (add_le_add_l (succ i) seven (row v) hi) (ka_row_le v t h))
+        (le_add_r (row t) (pick Nat b four one))))
+    (fun (h : Le t v) => @or_inr (Lt (add (row v) i) (slot t b)) (Lt (add (slot t b) two) (add (row v) i))
+      (le_trans (succ (add (slot t b) two)) (row v) (add (row v) i)
+        (le_trans (succ (add (slot t b) two)) (add (row t) seven) (row v) (ka_slot_lt t b) (ka_row_le t v (ka_lt_of_le_ne t v h ne)))
+        (le_add_r (row v) i))))
+
+def kaVS : Nat -> Nat -> Nat -> Prop := fun (a b c : Nat) =>
+  And (Le a two) (And (Iff (Eq Nat a zero) (Eq Nat c zero)) (And (Le b maxWord) (Not (Eq Nat a zero) -> Lt b maxWord)))
+def kaVSlot : Heap -> Nat -> Prop := fun (m : Heap) (p : Nat) => kaVS (m p) (m (add p one)) (m (add p two))
+def kaVRow : Heap -> Nat -> Prop := fun (m : Heap) (t : Nat) =>
+  And (Le (m (row t)) maxWord) (And (Le (add (m (add (slot t no) two)) (m (add (slot t yes) two))) (m (row t))) (forall (b : Bit), kaVSlot m (slot t b)))
+# Lean Valid.
+def kaValid : Heap -> Prop := fun (m : Heap) => forall (t : Nat), Lt t kaTenants -> kaVRow m t
+
+theorem ka_vrow_move (m n : Heap) (v : Nat) (e : forall (i : Nat), Lt i seven -> Eq Nat (n (add (row v) i)) (m (add (row v) i))) (h : kaVRow m v) : kaVRow n v :=
+  h (kaVRow n v) (fun (h0 : Le (m (row v)) maxWord) (r1 : And (Le (add (m (add (slot v no) two)) (m (add (slot v yes) two))) (m (row v))) (forall (d : Bit), kaVSlot m (slot v d))) =>
+    r1 (kaVRow n v) (fun (h1 : Le (add (m (add (slot v no) two)) (m (add (slot v yes) two))) (m (row v))) (h2 : forall (d : Bit), kaVSlot m (slot v d)) =>
+      ka_and (Le (n (row v)) maxWord) (And (Le (add (n (add (slot v no) two)) (n (add (slot v yes) two))) (n (row v))) (forall (d : Bit), kaVSlot n (slot v d)))
+        (@eq_subst Nat (m (row v)) (n (row v)) (fun (z : Nat) => Le z maxWord) (@eq_symm Nat (n (row v)) (m (row v)) (e zero decide)) h0)
+        (ka_and (Le (add (n (add (slot v no) two)) (n (add (slot v yes) two))) (n (row v))) (forall (d : Bit), kaVSlot n (slot v d))
+          (ka_rw3 (fun (x y z : Nat) => Le (add x y) z) (m (add (row v) three)) (m (add (row v) six)) (m (row v)) (n (add (row v) three)) (n (add (row v) six)) (n (row v)) (e three decide) (e six decide) (e zero decide) h1)
+          (fun (d : Bit) => bitInd (fun (d : Bit) => kaVSlot n (slot v d))
+            (ka_rw3 kaVS (m (add (row v) four)) (m (add (row v) five)) (m (add (row v) six)) (n (add (row v) four)) (n (add (row v) five)) (n (add (row v) six)) (e four decide) (e five decide) (e six decide) (h2 yes))
+            (ka_rw3 kaVS (m (add (row v) one)) (m (add (row v) two)) (m (add (row v) three)) (n (add (row v) one)) (n (add (row v) two)) (n (add (row v) three)) (e one decide) (e two decide) (e three decide) (h2 no)) d))))
+
+# Lean Op.valid_after.
+theorem ka_vafter (e n : Nat) (he : Lt e maxWord) (hn : Lt zero n) : forall (op : KOp), kaVS (kAfter op) (add e (pick Nat (kIsFin op) one zero)) (pick Nat (kIsFin op) zero n) :=
+  kopInd (fun (op : KOp) => kaVS (kAfter op) (add e (pick Nat (kIsFin op) one zero)) (pick Nat (kIsFin op) zero n))
+    (ka_and (Le one two) (And (Iff (Eq Nat one zero) (Eq Nat n zero)) (And (Le e maxWord) (Not (Eq Nat one zero) -> Lt e maxWord))) decide
+      (ka_and (Iff (Eq Nat one zero) (Eq Nat n zero)) (And (Le e maxWord) (Not (Eq Nat one zero) -> Lt e maxWord))
+        (ka_and (Eq Nat one zero -> Eq Nat n zero) (Eq Nat n zero -> Eq Nat one zero) (fun (h : Eq Nat one zero) => succ_ne_zero zero (Eq Nat n zero) h)
+          (fun (h : Eq Nat n zero) => lt_irrefl zero (Eq Nat one zero) (@eq_subst Nat n zero (fun (z : Nat) => Lt zero z) h hn)))
+        (ka_and (Le e maxWord) (Not (Eq Nat one zero) -> Lt e maxWord) (lt_le e maxWord he) (fun (x : Not (Eq Nat one zero)) => he))))
+    (ka_and (Le two two) (And (Iff (Eq Nat two zero) (Eq Nat n zero)) (And (Le e maxWord) (Not (Eq Nat two zero) -> Lt e maxWord))) decide
+      (ka_and (Iff (Eq Nat two zero) (Eq Nat n zero)) (And (Le e maxWord) (Not (Eq Nat two zero) -> Lt e maxWord))
+        (ka_and (Eq Nat two zero -> Eq Nat n zero) (Eq Nat n zero -> Eq Nat two zero) (fun (h : Eq Nat two zero) => succ_ne_zero one (Eq Nat n zero) h)
+          (fun (h : Eq Nat n zero) => lt_irrefl zero (Eq Nat two zero) (@eq_subst Nat n zero (fun (z : Nat) => Lt zero z) h hn)))
+        (ka_and (Le e maxWord) (Not (Eq Nat two zero) -> Lt e maxWord) (lt_le e maxWord he) (fun (x : Not (Eq Nat two zero)) => he))))
+    (ka_and (Le zero two) (And (Iff (Eq Nat zero zero) (Eq Nat zero zero)) (And (Le (succ e) maxWord) (Not (Eq Nat zero zero) -> Lt (succ e) maxWord))) decide
+      (ka_and (Iff (Eq Nat zero zero) (Eq Nat zero zero)) (And (Le (succ e) maxWord) (Not (Eq Nat zero zero) -> Lt (succ e) maxWord))
+        (ka_and (Eq Nat zero zero -> Eq Nat zero zero) (Eq Nat zero zero -> Eq Nat zero zero) (fun (h : Eq Nat zero zero) => h) (fun (h : Eq Nat zero zero) => h))
+        (ka_and (Le (succ e) maxWord) (Not (Eq Nat zero zero) -> Lt (succ e) maxWord) he (fun (x : Not (Eq Nat zero zero)) => x (eq_refl zero) (Lt (succ e) maxWord)))))
+
+def kaParts : Nat -> Bit -> MSt -> Prop := fun (t : Nat) (b : Bit) (s : MSt) =>
+  And (Lt (sregs s zero) maxWord) (And (Lt zero (sregs s one)) (And (Le (smem s (row t)) maxWord) (Le (add (sregs s one) (smem s (add (slot t (notB b)) two))) (smem s (row t)))))
