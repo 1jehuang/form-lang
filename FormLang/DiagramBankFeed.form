@@ -1,0 +1,161 @@
+import DiagramBankRail
+
+def dkfPrice (d : DDir) : Nat := pick Nat (dHorizontal d) dn60 dn47
+
+# Read the arrival outwards. In a line or an elbow we can keep the
+# first horizontal displacement in addition to the full vertical one.
+theorem dkf_walk (s t : dcvLeg) (n c : Nat) (walk : dpaWalk s t n c) (short : Le n one) :
+    Le (add (dqsDelta (dX (dcvA s)) (dX (dcvB s))) (dqsDelta (dY (dcvA s)) (dY (dcvA t)))) c :=
+  let price := fun (u v : dcvLeg) (k : Nat) =>
+    Le (add (dqsDelta (dX (dcvA u)) (dX (dcvB u))) (dqsDelta (dY (dcvA u)) (dY (dcvA v)))) k;
+  walk (fun (u v : dcvLeg) (i k : Nat) => Le i one -> price u v k)
+    (fun (a z : DPoint) (h : Le zero one) => le_refl (dspLeg a z))
+    (fun (a q z : DPoint) (turn : dspTurn a q z) (h : Le one one) =>
+      let x := dqsDelta (dX a) (dX q);
+      let y := dqsDelta (dY a) (dY q);
+      let dy := dqsDelta (dY a) (dY z);
+      let tail := dspLeg q z;
+      add_swap x tail y (Le (add x dy)) (add_le_add_l dy (add tail y) x
+        (dd_triangle (dY a) (dY q) (dY z) y tail (le_refl y) (dspe_dy q z))))
+    (fun (a u v z : DPoint) (first : dspTurn a u v) (last : dspTurn u v z) (axis : dcvOrthogonal (dpaSeg u v)) =>
+      not_succ_le_zero zero (price (dpaSeg a u) (dpaSeg z v) (add (add (dspLeg v z) (dspLeg u v)) (dspLeg a u))))
+    (fun (u v : dcvLeg) (i k : Nat) => not_succ_le_zero (succ i) (price u v k)) short
+
+# The first wire reaches the top face. The only uncharged height between
+# the root and the second wire is at most the panel's twelve units.
+theorem dkf_panel (a b : DRect) (w : DWire) (peer : dspSized b dn12 six) (ab : dbaBefore a b)
+    (start : darArrow a b dRound dBox w) (line : Eq Nat (dqsTurns w) zero) :
+    Le (dBottom b) (add (add dn12 (dqsDistance w)) (dBottom a)) :=
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let u := dY (dcvA s);
+  let v := dY (dcvA t);
+  let n := dqsTurns w;
+  let m := dqsDistance w;
+  let gap := Le (dTop b) (add m (dBottom a));
+  have step : gap := start gap (fun (k : Nat) (pos : Le one k) (extra : Le one n -> Le two k)
+      (walk : dpaWalk s t n m) (first : dprHas w s) (last : dprHas w t)
+      (from : dbcNormal dRound a k s) (to : dbcNormal dBox b three t) =>
+    let link := dvf_line a b yes no s t m ab (line (fun (i : Nat) => dpaWalk s t i m) walk)
+      (dsp_reduce dRound a k one s pos from) (dsp_reduce dBox b three one t (le_zero two) to);
+    rw_le v (add m u) (dTop b) (add m (dBottom a)) (and_left (and_right link))
+      (@eq_congr Nat Nat u (dBottom a) (add m) (and_left link)) (and_left (dd_sides u v m (d_wire_dy w))));
+  let y := dCY b;
+  have dims : And (And (Eq Nat (dHW b) dn12) (Eq Nat (dHH b) six)) (And (Le dn12 (dCX b)) (Le six y)) := peer;
+  let height := fun (h : Nat) => Le (add y h) (add dn12 (natSub y h));
+  have span : height (dHH b) := @eq_symm Nat (dHH b) six (and_right (and_left dims)) height
+    (add_comm (natSub y six) dn12 (Le (add y six))
+      (add_le_add_r y (add (natSub y six) six) (le_sub_add y six) six));
+  dd_chain (dBottom a) (dTop b) (dBottom b) m dn12 step span
+
+# The hub contact y lies at least k below its top. Charge the remaining
+# depth to the two wires, cancelling the panel height only once.
+theorem dkf_vertical (lo mid hi y z m k : Nat) (panel : Le mid (add (add dn12 m) lo))
+    (depth : Le (add lo dn59) hi) (contact : Le z mid) (reach : Le (add hi k) y) :
+    Le (add dn47 k) (add (dqsDelta y z) m) :=
+  let dy := dqsDelta y z;
+  let cost := add dy (add dn12 m);
+  have last : Le y (add dy mid) := le_trans y (add dy z) (add dy mid)
+    (and_right (dd_sides y z dy (le_refl dy))) (add_le_add_l z mid dy contact);
+  have full : Le (add dn59 k) cost := dd_gap lo y lo y cost (add dn59 k) (le_refl lo) (le_refl y)
+    (dd_chain lo mid y (add dn12 m) dy panel last) (dspe_step depth reach);
+  add_le_cancel_l (add dn47 k) (add dy m) dn12 (add_swap dy dn12 m (Le (add dn12 (add dn47 k)))
+    (add_assoc dn12 dn47 k (fun (u : Nat) => Le u cost) full))
+
+# The bend column q is strictly inside the panel. If the run from x
+# costs at most three, the corresponding face can be at most two away.
+theorem dkf_close (b : DRect) (x q : Nat) (inside : dvrInset b q) (short : Le (dqsDelta x q) three) :
+    And (Le (dLeft b) (add x two)) (Le x (add (dRight b) two)) :=
+  have span : And (Lt (dLeft b) q) (Lt q (dRight b)) := inside;
+  let run := dd_sides x q three short;
+  and_intro (le_trans (succ (dLeft b)) q (add x three) (and_left span) (add_comm three x (Le q) (and_left run)))
+    (le_trans x (add q three) (add (dRight b) two) (add_comm three q (Le x) (and_right run))
+      (add_le_add_r (succ q) (dRight b) (and_right span) two))
+
+def dkfDock (r b : DRect) : DDir -> Prop := dDirRec (fun (v : DDir) => Prop) Truth Truth
+  (Le (dLeft b) (add (dRight r) two)) (Le (dLeft r) (add (dRight b) two))
+
+# Keep the actual horizontal run until the tie case. The north port is
+# at the hub top. Either lateral port is ten lower and needs a run of
+# three, with no room for a longer run at the sixty-unit price.
+theorem dkf_rate (r b : DRect) (z : DWire) (d : DDir) (lo m : Nat)
+    (hub : dspSized r dn18 dn10) (br : dbaBefore b r) (depth : Le (add lo dn59) (dTop r))
+    (panel : Le (dBottom b) (add (add dn12 m) lo)) (end : dbpIn r b z d)
+    (hit : Eq Nat (dqsTurns z) (dvrMin d)) (notSouth : Not (Eq DDir d dTB)) :
+    And (Le (dkfPrice d) (add (dqsDistance z) m)) (Le (add (dqsDistance z) m) (dkfPrice d) -> dkfDock r b d) :=
+  let s := dbpLast z;
+  let t := dbpFirst z;
+  let n := dqsTurns z;
+  let c := dqsDistance z;
+  let total := add c m;
+  let x := dX (dcvA s);
+  let X := dX (dcvB s);
+  let y := dY (dcvA s);
+  let Y := dY (dcvB s);
+  let v := dY (dcvA t);
+  let dx := dqsDelta x X;
+  let dy := dqsDelta y v;
+  have data : And (dbpRay r d three s) (And (dbcNormal dBox b one t) (dpaWalk s t n c)) := end;
+  let normal := and_left (and_right data);
+  let walk := and_right (and_right data);
+  let contact := and_right (and_left (dvr_peer b no (dcvA t) (dcvB t) normal));
+  let charge := fun (k : Nat) (reach : Le (add (dTop r) k) y) (short : Le n one) =>
+    let bound := dkf_vertical lo (dBottom b) (dTop r) y v m k panel depth contact reach;
+    le_trans (add dx (add dn47 k)) (add dx (add dy m)) total (add_le_add_l (add dn47 k) (add dy m) dx bound)
+      (add_assoc dx dy m (fun (u : Nat) => Le u total) (add_le_add_r (add dx dy) c (dkf_walk s t n c walk short) m));
+  let mid := dCY r;
+  let axis := And (Eq Nat y mid) (Eq Nat Y y);
+  let near := And (Le (dLeft b) (add x two)) (Le x (add (dRight b) two));
+  let lateral := fun (P : Prop) (ax : And (Eq Nat y mid) (Eq Nat Y y)) (far : Le three dx)
+      (dock : near -> P) (e : Eq Nat n one) =>
+    have reach : Le (add (dTop r) dn10) y := @eq_symm Nat y mid (and_left ax) (Le (add (dTop r) dn10))
+      (and_left (dspe_height r dn18 dn10 hub));
+    have paid : Le (add dx dn57) total := charge dn10 reach (le_of_eq n one e);
+    have price : Le dn60 total := le_trans dn60 (add dx dn57) total (add_le_add_r three dx far dn57) paid;
+    @and_intro (Le dn60 total) (Le total dn60 -> P) price (fun (sharp : Le total dn60) =>
+      have short : Le dx three := add_le_cancel_r dx three dn57 (le_trans (add dx dn57) total dn60 paid sharp);
+      have below : Lt (dBottom b) Y := @eq_symm Nat Y mid (eq_trans (and_right ax) (and_left ax)) (Lt (dBottom b))
+        (le_trans (succ (dBottom b)) (dTop r) mid br (sub_le (dHH r) mid));
+      have exit : And (Le one n) (Eq Nat n one -> And (Eq Nat y Y) (dvrInset b X)) :=
+        and_right (dvr_walk b no s t n c normal walk) below;
+      dock (dkf_close b x X (@and_right (Eq Nat y Y) (dvrInset b X) (and_right exit e)) short));
+  let run := dd_sides x X dx (le_refl dx);
+  let far := fun (a q : Nat) => dd_gap a q a q dx three (le_refl a) (le_refl q);
+  let R := fun (i : DDir) => And (Le (dkfPrice i) total) (Le total (dkfPrice i) -> dkfDock r b i);
+  dDirInd (fun (i : DDir) => dbpRay r i three s -> Eq Nat n (dvrMin i) -> Not (Eq DDir i dTB) -> R i)
+    (fun (h : dbpRay r dTB three s) (e : Eq Nat n two) (bad : Not (Eq DDir dTB dTB)) => bad (eq_refl dTB) (R dTB))
+    (fun (h : And (And (Eq Nat x (dCX r)) (Eq Nat X x)) (And (Eq Nat y (dTop r)) (Le (add Y three) y)))
+        (e : Eq Nat n zero) (ok : Not (Eq DDir dBT dTB)) =>
+      have reach : Le (dTop r) y := @eq_symm Nat y (dTop r) (and_left (and_right h)) (Le (dTop r)) (le_refl (dTop r));
+      have short : Le n one := le_step n zero (le_of_eq n zero e);
+      @and_intro (Le dn47 total) (Le total dn47 -> Truth)
+        (le_trans dn47 (add dx dn47) total (le_add_l dx dn47) (charge zero reach short))
+        (fun (sharp : Le total dn47) => truth))
+    (fun (h : And axis (And (Eq Nat x (dRight r)) (Le (add x three) X)))
+        (e : Eq Nat n one) (ok : Not (Eq DDir dLR dTB)) =>
+      lateral (dkfDock r b dLR) (and_left h) (far x X (and_left run) (and_right (and_right h)))
+        (fun (p : And (Le (dLeft b) (add x two)) (Le x (add (dRight b) two))) =>
+          and_left (and_right h) (fun (u : Nat) => Le (dLeft b) (add u two)) (and_left p)) e)
+    (fun (h : And axis (And (Eq Nat x (dLeft r)) (Le (add X three) x)))
+        (e : Eq Nat n one) (ok : Not (Eq DDir dRL dTB)) =>
+      lateral (dkfDock r b dRL) (and_left h) (far X x (and_right run) (and_right (and_right h)))
+        (fun (p : And (Le (dLeft b) (add x two)) (Le x (add (dRight b) two))) =>
+          and_left (and_right h) (fun (u : Nat) => Le u (add (dRight b) two)) (and_right p)) e)
+    d (and_left data) hit notSouth
+
+theorem dkf_feed (a r b : DRect) (w z : DWire) (d : DDir)
+    (hub : dspSized r dn18 dn10) (peer : dspSized b dn12 six)
+    (ab : dbaBefore a b) (br : dbaBefore b r) (depth : Le (add (dBottom a) dn59) (dTop r))
+    (start : darArrow a b dRound dBox w) (end : dbpIn r b z d)
+    (line : Eq Nat (dqsTurns w) zero) (hit : Eq Nat (dqsTurns z) (dvrMin d)) (notSouth : Not (Eq DDir d dTB)) :
+    Le (dkfPrice d) (add (dqsDistance z) (dqsDistance w)) :=
+  and_left (dkf_rate r b z d (dBottom a) (dqsDistance w) hub br depth (dkf_panel a b w peer ab start line) end hit notSouth)
+
+theorem dkf_dock (a r b : DRect) (w z : DWire) (d : DDir)
+    (hub : dspSized r dn18 dn10) (peer : dspSized b dn12 six)
+    (ab : dbaBefore a b) (br : dbaBefore b r) (depth : Le (add (dBottom a) dn59) (dTop r))
+    (start : darArrow a b dRound dBox w) (end : dbpIn r b z d)
+    (line : Eq Nat (dqsTurns w) zero) (hit : Eq Nat (dqsTurns z) (dvrMin d)) (notSouth : Not (Eq DDir d dTB))
+    (sharp : Le (add (dqsDistance z) (dqsDistance w)) (dkfPrice d)) :
+    dDirRec (fun (i : DDir) => Prop) Truth Truth (Le (dLeft b) (add (dRight r) two)) (Le (dLeft r) (add (dRight b) two)) d :=
+  and_right (dkf_rate r b z d (dBottom a) (dqsDistance w) hub br depth (dkf_panel a b w peer ab start line) end hit notSouth) sharp

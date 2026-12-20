@@ -1,0 +1,135 @@
+import DiagramBankRail
+
+# The two outputs reuse one port. Charge their combined turns in the
+# order of the plan's sum: feedback first, then the sink.
+def dkeMin : DDir -> Nat := dDirRec (fun (d : DDir) => Nat) two one two two
+
+theorem dke_gap (r b : DRect) (gap : Le (add (dBottom r) dn16) (dTop b)) : dbaBefore r b :=
+  le_trans (succ (dBottom r)) (add (dBottom r) dn16) (dTop b)
+    (add_le_add_l one dn16 (dBottom r) holds_yes) gap
+
+# A northbound first leg ends above the hub, hence above the sink.
+theorem dke_north (r s : DRect) (w : DWire) (rs : dbaBefore r s) (out : dbpOut r s yes w dBT) :
+    Le one (dqsTurns w) :=
+  let u := dbpFirst w;
+  let v := dbpLast w;
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  let a := dcvA u;
+  let q := dcvB u;
+  have data : And (dbpRay r dBT one u) (And (dbcNormal dRound s three v) (dpaWalk u v n c)) := out;
+  have ray : And (And (Eq Nat (dX a) (dCX r)) (Eq Nat (dX q) (dX a)))
+      (And (Eq Nat (dY a) (dTop r)) (Lt (dY q) (dY a))) := and_left data;
+  let up := and_right ray;
+  have high : Lt (dY q) (dTop r) := and_left up (Lt (dY q)) (and_right up);
+  and_left (dvr_walk s yes u v n c (dsp_reduce dRound s three one v (le_zero two)
+    (and_left (and_right data))) (and_right (and_right data)))
+    (le_trans (succ (dY q)) (dTop r) (dTop s) high
+      (le_trans (dTop r) (dBottom r) (dTop s) (dvf_span r) (lt_le (dBottom r) (dTop s) rs)))
+
+# Both lateral directions cost a turn on each output, whichever side
+# of the hub the feedback panel occupies vertically.
+theorem dke_side (r s f : DRect) (x y : DWire) (d : DDir)
+    (down : Le one (pick Nat (dHorizontal d) one zero)) (up : Le one (dvrMin d))
+    (rs : dbaBefore r s) (rf : Or (Le (add (dBottom r) dn16) (dTop f)) (dbaBefore f r))
+    (S : dbpOut r s yes x d) (F : dbpOut r f no y d) : Le two (add (dqsTurns y) (dqsTurns x)) :=
+  let u := dbpFirst y;
+  let v := dbpLast y;
+  let n := dqsTurns y;
+  let c := dqsDistance y;
+  let k := pick Nat (dHorizontal d) one zero;
+  have data : And (dbpRay r d one u) (And (dbcNormal dBox f three v) (dpaWalk u v n c)) := F;
+  let ray := and_left data;
+  let end := dsp_reduce dBox f three one v (le_zero two) (and_left (and_right data));
+  let walk := and_right (and_right data);
+  have turn : Le one n := rf (Le one n)
+    (fun (gap : Le (add (dBottom r) dn16) (dTop f)) => le_trans one k n down
+      (dvr_down r f no d u v one n c (le_refl one) (dke_gap r f gap) ray end walk))
+    (fun (fr : dbaBefore f r) => le_trans one (dvrMin d) n up
+      (and_left (dvr_up r f no d u v one n c (le_refl one) fr ray end walk)));
+  add_le_add one n one (dqsTurns x) turn (le_trans one k (dqsTurns x) down (dba_sink r s x d rs S))
+
+# A genuine turn after a south leg leaves horizontally. Its bend is at
+# the height of the contact, so the first leg spans the entire gap.
+theorem dke_elbow (r b : DRect) (v : Bit) (gap : Le (add (dBottom r) dn16) (dTop b))
+    (a q z : DPoint) (bend : dspTurn a q z) (ray : dspRay r dTB one a q) (end : dspPeer b v one z q) :
+    dspRay r dTB three a q :=
+  let y := dY a;
+  let Y := dY q;
+  let Z := dY z;
+  have start : And (And (Eq Nat (dX a) (dCX r)) (Eq Nat (dX q) (dX a)))
+      (And (Eq Nat y (dBottom r)) (Lt y Y)) := ray;
+  let down := and_right start;
+  have level : Eq Nat Y Z := bend (Eq Nat Y Z)
+    (fun (h : And (Eq Nat (dX a) (dX q)) (Eq Nat Y Z)) => and_right h)
+    (fun (h : And (Eq Nat y Y) (Eq Nat (dX q) (dX z))) => lt_irrefl Y (Eq Nat Y Z)
+      (and_left h (fun (t : Nat) => Lt t Y) (and_right down)));
+  have reached : Le (dTop b) Y := @eq_symm Nat Y Z level (Le (dTop b))
+    (and_left (and_left (dvr_peer b v z q end)));
+  have run : Le (add y dn16) Y := le_trans (add y dn16) (dTop b) Y
+    (@eq_symm Nat y (dBottom r) (and_left down) (fun (t : Nat) => Le (add t dn16) (dTop b)) gap) reached;
+  and_intro (and_left start) (and_intro (and_left down)
+    (le_trans (add y three) (add y dn16) Y (add_le_add_l three dn16 y holds_yes) run))
+
+# A straight wire already has a three-unit terminal leg. With at most
+# one turn the only other possibility is the elbow just priced.
+theorem dke_long (r b : DRect) (v : Bit) (w : DWire) (gap : Le (add (dBottom r) dn16) (dTop b))
+    (out : dbpOut r b v w dTB) (cheap : Le (dqsTurns w) one) : dbpRay r dTB three (dbpFirst w) :=
+  let x := dbpFirst w;
+  let y := dbpLast w;
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  let A := dbpRay r dTB one;
+  let E := dbcNormal (dspShape v) b one;
+  let R := dbpRay r dTB three;
+  let price := fun (s t : dcvLeg) (m : Nat) => (Eq Nat m zero -> R s) -> A s -> E t -> R s;
+  let bad := fun (s t : dcvLeg) (m : Nat) => not_succ_le_zero m (price s t (succ (succ m)));
+  have data : And (A x) (And (dbcNormal (dspShape v) b three y) (dpaWalk x y n c)) := out;
+  and_right (and_right data) (fun (s t : dcvLeg) (m cost : Nat) => Le m one -> price s t m)
+    (fun (a z : DPoint) (h : Le zero one) (line : Eq Nat zero zero -> R (dpaSeg a z))
+        (ray : A (dpaSeg a z)) (end : E (dpaSeg z a)) => line (eq_refl zero))
+    (fun (a q z : DPoint) (bend : dspTurn a q z) (h : Le one one) (line : Eq Nat one zero -> R (dpaSeg a q)) =>
+      dke_elbow r b v gap a q z bend)
+    (fun (a q u z : DPoint) (left : dspTurn a q u) (right : dspTurn q u z) (axis : dcvOrthogonal (dpaSeg q u)) =>
+      bad (dpaSeg a q) (dpaSeg z u) zero)
+    (fun (s t : dcvLeg) (m cost : Nat) => bad s t (succ m))
+    cheap (dbp_straight r b v w out) (and_left data)
+    (dsp_reduce (dspShape v) b three one y (le_zero two) (and_left (and_right data)))
+
+# A budget of one turn in total would make both first rays long. Read
+# them at their actual wire indices so the plan's two-unit cap applies.
+theorem dke_south (p : DPlan) (r s f : DRect) (x y : DWire)
+    (limit : Le (dSharedUnits p) two) (X : dbpAt p six x) (Y : dbpAt p seven y)
+    (rs : Le (add (dBottom r) dn16) (dTop s)) (rf : Le (add (dBottom r) dn16) (dTop f))
+    (S : dbpOut r s yes x dTB) (F : dbpOut r f no y dTB) : Le two (add (dqsTurns y) (dqsTurns x)) :=
+  let a := dqsTurns x;
+  let b := dqsTurns y;
+  let n := add b a;
+  have u : And (dcvGet DWire (dWires p) six x) (Le two (length DPoint (dPath x))) := X;
+  have v : And (dcvGet DWire (dWires p) seven y) (Le two (length DPoint (dPath y))) := Y;
+  let raw := fun (w : DWire) (len : Le two (length DPoint (dPath w))) =>
+    @or_inl (Mem dqsSegment (dbpFirst w) (dqsRaw w)) (Mem dqsSegment (dprFlip (dbpFirst w)) (dqsRaw w))
+      (dpr_window (dPath w) zero len);
+  lt_or_le one n (Le two n) (fun (enough : Lt one n) => enough) (fun (cheap : Le n one) =>
+    dlp_distinct p six seven x y r dTB dTB (dbpFirst x) (dbpFirst y) three three limit holds_yes
+      (and_left u) (and_left v) (raw x (and_right u)) (raw y (and_right v)) (le_refl three) (le_refl three)
+      (dke_long r s yes x rs S (le_trans a n one (le_add_l b a) cheap))
+      (dke_long r f no y rf F (le_trans b n one (le_add_r b a) cheap)) (eq_refl dTB) (Le two n))
+
+theorem dke_exit (p : DPlan) (r s f : DRect) (x y : DWire) (d : DDir)
+    (limit : Le (dSharedUnits p) two) (X : dbpAt p six x) (Y : dbpAt p seven y)
+    (S : dbpOut r s yes x d) (F : dbpOut r f no y d)
+    (rs : Le (add (dBottom r) dn16) (dTop s)) (rf : Or (Le (add (dBottom r) dn16) (dTop f)) (dbaBefore f r)) :
+    Le (dkeMin d) (add (dqsTurns y) (dqsTurns x)) :=
+  let a := dqsTurns x;
+  let b := dqsTurns y;
+  let n := add b a;
+  let below := dke_gap r s rs;
+  dDirInd (fun (i : DDir) => dbpOut r s yes x i -> dbpOut r f no y i -> Le (dkeMin i) n)
+    (fun (u : dbpOut r s yes x dTB) (v : dbpOut r f no y dTB) => rf (Le two n)
+      (fun (gap : Le (add (dBottom r) dn16) (dTop f)) => dke_south p r s f x y limit X Y rs gap u v)
+      (fun (fr : dbaBefore f r) => le_trans two b n (dba_return r f y fr v) (le_add_r b a)))
+    (fun (u : dbpOut r s yes x dBT) (v : dbpOut r f no y dBT) =>
+      le_trans one a n (dke_north r s x below u) (le_add_l b a))
+    (dke_side r s f x y dLR holds_yes holds_yes below rf)
+    (dke_side r s f x y dRL holds_yes holds_yes below rf) d S F

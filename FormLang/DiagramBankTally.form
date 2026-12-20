@@ -1,0 +1,51 @@
+import DiagramBankBill
+import DiagramBankExit
+
+# Shift both sides by one to reuse dbi_charge without granting slack.
+theorem dkt_charge {m x n y : Nat} {P : Prop} (cost : Le n y)
+    (bill : dlxHead (succ m) (succ x) (Eq Nat y n -> P)) :
+    dlxHead (succ (add m n)) (succ (add x y)) P :=
+  succ_add n m (fun (z : Nat) => dlxHead z (succ (add x y)) P) (dbi_charge cost bill)
+
+# Away from TB the pair alone strictly exceeds the direction's quota.
+# At TB equality spends both turns on the pair and none on the last wire.
+theorem dkt_exit (s t f : Nat) (d : DDir) (pair : Le (dkeMin d) (add t s)) (P : Prop)
+    (give : Eq DDir d dTB -> Eq Nat f zero -> Le (add t s) two -> P) :
+    dlxHead (succ (dvrMin d)) (succ (add (add (add zero f) t) s)) P :=
+  let both := add t s;
+  let total := add (add (add zero f) t) s;
+  have part : Le both total := add_le_add_r t (add (add zero f) t) (le_add_l (add zero f) t) s;
+  let over := fun (m : Nat) (h : Le (succ m) both) =>
+    dlx_head_lt (succ m) (succ total) P (le_trans (succ m) both total h part);
+  dDirInd (fun (e : DDir) => Eq DDir d e -> Le (dkeMin e) both -> dlxHead (succ (dvrMin e)) (succ total) P)
+    (fun (down : Eq DDir d dTB) (pay : Le two both) =>
+      @and_intro (Le three (succ total)) (Eq Nat three (succ total) -> P) (le_trans two both total pay part)
+        (fun (tie : Eq Nat three (succ total)) =>
+          have cap : Le total two := tie (fun (x : Nat) => Le x three) (le_refl three);
+          have low : Le (add f two) total :=
+            @eq_symm Nat total (add (add zero f) both) (add_assoc (add zero f) t s)
+              (Le (add f two)) (add_le_add f (add zero f) two both (le_add_l zero f) pay);
+          give down (le_antisymm f zero (le_trans (add f two) total two low cap) (le_zero f))
+            (le_trans both total two part cap)))
+    (fun (e : Eq DDir d dBT) => over zero)
+    (fun (e : Eq DDir d dLR) => over one) (fun (e : Eq DDir d dRL) => over one) d (eq_refl d) pair
+
+theorem dkt_tally (a b c u v w s t f : Nat) (i j k d : DDir)
+    (distinct : dspDistinct i j k d) (ui : Le (dvrMin i) u) (vj : Le (dvrMin j) v) (wk : Le (dvrMin k) w)
+    (pair : Le (dkeMin d) (add t s)) (cap : Le (dbiSum a b c u v w s t f) four)
+    (P : Prop) (give : Eq DDir d dTB -> Eq Nat a zero -> Eq Nat b zero -> Eq Nat c zero ->
+      Eq Nat u (dvrMin i) -> Eq Nat v (dvrMin j) -> Eq Nat w (dvrMin k) -> Eq Nat f zero -> Le (add t s) two -> P) : P :=
+  let n := dbiSum a b c u v w s t f;
+  let exits := dkt_exit s t f d pair
+    (Eq Nat w (dvrMin k) -> Eq Nat v (dvrMin j) -> Eq Nat u (dvrMin i) ->
+     Eq Nat c zero -> Eq Nat b zero -> Eq Nat a zero -> P)
+    (fun (down : Eq DDir d dTB) (fz : Eq Nat f zero) (bound : Le (add t s) two)
+         (we : Eq Nat w (dvrMin k)) (ve : Eq Nat v (dvrMin j)) (ue : Eq Nat u (dvrMin i))
+         (cz : Eq Nat c zero) (bz : Eq Nat b zero) (az : Eq Nat a zero) =>
+      give down az bz cz ue ve we fz bound);
+  let ports := dkt_charge ui (dkt_charge vj (dkt_charge wk exits));
+  let bill := dkt_charge (le_zero a) (dkt_charge (le_zero b) (dkt_charge (le_zero c) ports));
+  have sharp : dlxHead five (succ n) P :=
+    and_right (dsp_full i j k d distinct) dvrMin (fun (x : Nat) => dlxHead (succ x) (succ n) P) bill;
+  sharp P (fun (lo : Le five (succ n)) (hit : Eq Nat five (succ n) -> P) =>
+    hit (le_antisymm five (succ n) lo cap))
