@@ -13,11 +13,12 @@ import ArchGrammar
 #   `notB (e a b)` where Lean writes `b != a`. Under DecEq both keep the same
 #   elements; this orientation matches eraseDups so the head case is a list
 #   equality.
-# - mem_exhaustive for an arbitrary observed action a: OPEN. Lean proves it by
-#   rewriting generate along a permuted action list, which needs funext.
-#   mem_exhaustive_head is a NON-PORT substitute, not a port of mem_exhaustive:
-#   it proves only the case solve uses (a is the head of the workload), as an
-#   equality of lists.
+# - mem_exhaustive: exact port for any observed action a. As in Lean it goes
+#   through mem_generate in both directions, whose backward half uses the
+#   kernel funext axiom (Ext.form via ArchGrammar), so it is listed in
+#   scripts/form-axiom-allow.tsv. Lean uses the same axiom.
+#   mem_exhaustive_head is the axiom-free list equality for the head case
+#   that solve uses.
 # - solve, solve_exact, solve_compiled: exact ports (they only use the head case).
 
 # ---- Family.search ---------------------------------------------------------
@@ -180,7 +181,7 @@ theorem branches_lower (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (price 
                     (fun (c : A) (mc : Mem A c work) (ne : Not (Eq A c a)) =>
                       @and_left (forall (d : A), Mem A d (remaining A e a work) -> Mem I (p d) (rules d))
                           (forall (d : A), Not (Mem A d (remaining A e a work)) -> Eq I (p d) (base d))
-                        (mem_generate A I e de rules base (remaining A e a work) p (@and_left (Mem (A -> I) p G) (Eq (A -> I) (gput A I e a i p) q) v))
+                        (mem_generate_fwd A I e de rules base (remaining A e a work) p (@and_left (Mem (A -> I) p G) (Eq (A -> I) (gput A I e a i p) q) v))
                         c (mpr (Mem A c (remaining A e a work)) (FiltP A (fun (d : A) => notB (e a d)) (eraseDups A e work) c)
                             (mem_filter A (fun (d : A) => notB (e a d)) c (eraseDups A e work))
                             (@and_intro (Mem A c (eraseDups A e work)) (Holds (notB (e a c)))
@@ -219,6 +220,63 @@ theorem mem_exhaustive_head (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (e
     (exhaustive_eq A I e price (learn A I eI examples) base a (consL A a as))
     (@eq_congr (List A) (List (A -> I)) (consL A a (remaining A e a (consL A a as))) (eraseDups A e (consL A a as))
       (generate A I e (learn A I eI examples) base) (erase_head A e de a as))
+
+# Equal membership predicates give equal generation specs.
+theorem gen_same (A I : Type) (rules : A -> List I) (base : A -> I) (l1 l2 : List A) (h : forall (b : A), Iff (Mem A b l1) (Mem A b l2))
+    (p : A -> I) (g : GenSpec A I rules base l1 p) : GenSpec A I rules base l2 p :=
+  @and_intro (forall (c : A), Mem A c l2 -> Mem I (p c) (rules c)) (forall (c : A), Not (Mem A c l2) -> Eq I (p c) (base c))
+    (fun (c : A) (m : Mem A c l2) =>
+      @and_left (forall (c : A), Mem A c l1 -> Mem I (p c) (rules c)) (forall (c : A), Not (Mem A c l1) -> Eq I (p c) (base c)) g c
+        (mpr (Mem A c l1) (Mem A c l2) (h c) m))
+    (fun (c : A) (n : Not (Mem A c l2)) =>
+      @and_right (forall (c : A), Mem A c l1 -> Mem I (p c) (rules c)) (forall (c : A), Not (Mem A c l1) -> Eq I (p c) (base c)) g c
+        (fun (m : Mem A c l1) => n (mp (Mem A c l1) (Mem A c l2) (h c) m)))
+
+# For an observed a, a followed by the remaining actions has the members of
+# the deduplicated workload.
+theorem remaining_same (A : Type) (e : A -> A -> Bit) (de : DecEq A e) (a : A) (work : List A) (ha : Mem A a work) (b : A) :
+    Iff (Mem A b (consL A a (remaining A e a work))) (Mem A b (eraseDups A e work)) :=
+  @and_intro (Mem A b (consL A a (remaining A e a work)) -> Mem A b (eraseDups A e work)) (Mem A b (eraseDups A e work) -> Mem A b (consL A a (remaining A e a work)))
+    (fun (m : Or (Eq A b a) (Mem A b (remaining A e a work))) =>
+      m (Mem A b (eraseDups A e work))
+        (fun (eq : Eq A b a) => @eq_subst A a b (fun (z : A) => Mem A z (eraseDups A e work)) (@eq_symm A b a eq)
+          (mpr (Mem A a (eraseDups A e work)) (Mem A a work) (mem_eraseDups A e de a work) ha))
+        (fun (r : Mem A b (remaining A e a work)) =>
+          @and_left (Mem A b (eraseDups A e work)) (Holds (notB (e a b)))
+            (mp (Mem A b (remaining A e a work)) (FiltP A (fun (d : A) => notB (e a d)) (eraseDups A e work) b)
+              (mem_filter A (fun (d : A) => notB (e a d)) b (eraseDups A e work)) r)))
+    (fun (m : Mem A b (eraseDups A e work)) =>
+      bit_cases (e a b) (Or (Eq A b a) (Mem A b (remaining A e a work)))
+        (fun (hy : Same (e a b) yes) => @or_inl (Eq A b a) (Mem A b (remaining A e a work)) (@eq_symm A a b (e_yes A e de a b hy)))
+        (fun (hn : Same (e a b) no) => @or_inr (Eq A b a) (Mem A b (remaining A e a work))
+          (mpr (Mem A b (remaining A e a work)) (FiltP A (fun (d : A) => notB (e a d)) (eraseDups A e work) b)
+            (mem_filter A (fun (d : A) => notB (e a d)) b (eraseDups A e work))
+            (@and_intro (Mem A b (eraseDups A e work)) (Holds (notB (e a b))) m
+              (@eq_symm Bit (e a b) no hn (fun (z : Bit) => Holds (notB z)) holds_yes)))))
+
+# Lean mem_exhaustive: splitting at any observed action covers exactly the
+# discovered language.
+theorem mem_exhaustive (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (price : I -> A -> Cost)
+    (examples : List (A -> I)) (base : A -> I) (a : A) (work : List A) (ha : Mem A a work) (p : A -> I) :
+    Iff (Mem (A -> I) p (exhaustive (A -> I) (branches A I e price (learn A I eI examples) base a work)))
+      (Mem (A -> I) p (discover A I e eI examples base work)) :=
+  let R := learn A I eI examples;
+  let L1 := consL A a (remaining A e a work);
+  let W := eraseDups A e work;
+  let X := exhaustive (A -> I) (branches A I e price R base a work);
+  have hx : Eq (List (A -> I)) X (generate A I e R base L1) := exhaustive_eq A I e price R base a work;
+  have same : forall (b : A), Iff (Mem A b L1) (Mem A b W) := remaining_same A e de a work ha;
+  @and_intro (Mem (A -> I) p X -> Mem (A -> I) p (discover A I e eI examples base work)) (Mem (A -> I) p (discover A I e eI examples base work) -> Mem (A -> I) p X)
+    (fun (m : Mem (A -> I) p X) =>
+      generate_complete A I e de R base W p
+        (gen_same A I R base L1 W same p
+          (mem_generate_fwd A I e de R base L1 p (@eq_subst (List (A -> I)) X (generate A I e R base L1) (fun (z : List (A -> I)) => Mem (A -> I) p z) hx m))))
+    (fun (m : Mem (A -> I) p (discover A I e eI examples base work)) =>
+      @eq_subst (List (A -> I)) (generate A I e R base L1) X (fun (z : List (A -> I)) => Mem (A -> I) p z) (@eq_symm (List (A -> I)) X (generate A I e R base L1) hx)
+        (generate_complete A I e de R base L1 p
+          (gen_same A I R base W L1 (fun (b : A) => @and_intro (Mem A b W -> Mem A b L1) (Mem A b L1 -> Mem A b W)
+              (mpr (Mem A b L1) (Mem A b W) (same b)) (mp (Mem A b L1) (Mem A b W) (same b))) p
+            (mem_generate_fwd A I e de R base W p m))))
 
 # Seeds are explicit extra candidates. A rejected seed cannot prune anything.
 def solve : forall (A I : Type), (A -> A -> Bit) -> (I -> I -> Bit) -> (I -> A -> Cost) -> List (A -> I) -> (A -> I) -> List A ->

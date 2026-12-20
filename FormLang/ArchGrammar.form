@@ -1,16 +1,18 @@
 import ArchSynthesis
+import Ext
 
 # Port of FormLang/Architecture/Grammar.lean. Infer an action grammar from
 # examples of complete designs. Each production chooses an implementation for
 # one action, and unobserved actions use a fallback. Lean's `DecidableEq A` /
 # `DecidableEq I` are explicit Bit tests `e`/`eI` with PList `DecEq` specs.
 #
-# Status of `mem_generate`: the forward direction is ported exactly
-# (`mem_generate`). Lean's backward direction concludes function equality and
-# needs funext, which Form lacks: it is OPEN. `generate_complete_pt` and
-# `discover_complete_pt` are NON-PORTS. They are weaker pointwise variants
-# (some generated policy agrees with `p` at every action) and do not discharge
-# the Lean obligation.
+# `mem_generate` and `mem_discover` are Lean's iff statements. The forward
+# directions (`mem_generate_fwd`, `mem_discover_fwd`) use no axiom. The
+# backward directions (`generate_complete`, `discover_complete`) conclude
+# membership of a function, which Lean proves with funext. Form uses the
+# kernel funext axiom (Ext.form) in `ptmem_mem` to lift the pointwise
+# `generate_complete_pt`/`discover_complete_pt`. Those theorems are listed in
+# scripts/form-axiom-allow.tsv. Lean uses the same axiom.
 
 # A policy selects code at generation time; every policy is safe (Family.mix).
 def mixBuild : forall (A I : Type), (I -> A -> Stmt) -> (A -> I) -> A -> Stmt :=
@@ -74,7 +76,7 @@ theorem put_spec (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A ->
               (fun (mb : Mem A b as) => nm (@or_inr (Eq A b a) (Mem A b as) mb)))))
 
 # Exact forward direction of Lean `mem_generate`.
-theorem mem_generate (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I) :
+theorem mem_generate_fwd (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I) :
     forall (as : List A) (p : A -> I), Mem (A -> I) p (generate A I e rules base as) -> GenSpec A I rules base as p :=
   lind A (fun (as : List A) => forall (p : A -> I), Mem (A -> I) p (generate A I e rules base as) -> GenSpec A I rules base as p)
     (fun (p : A -> I) (m : Or (Eq (A -> I) p base) Falsity) =>
@@ -104,7 +106,7 @@ def PtMem : forall (A I : Type), List (A -> I) -> (A -> I) -> Prop :=
   fun (A I : Type) (l : List (A -> I)) (p : A -> I) =>
     Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q l) (forall (b : A), Eq I (q b) (p b)))
 
-# NON-PORT: pointwise substitute for Lean's backward direction (OPEN, funext).
+# Pointwise core of Lean's backward direction.
 theorem generate_complete_pt (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I) :
     forall (as : List A) (p : A -> I), GenSpec A I rules base as p -> PtMem A I (generate A I e rules base as) p :=
   lind A (fun (as : List A) => forall (p : A -> I), GenSpec A I rules base as p -> PtMem A I (generate A I e rules base as) p)
@@ -171,12 +173,12 @@ def DiscSpec : forall (A I : Type), List (A -> I) -> (A -> I) -> List A -> (A ->
         (forall (a : A), Not (Mem A a work) -> Eq I (p a) (base a))
 
 # Exact forward direction of Lean `mem_discover`.
-theorem mem_discover (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (deI : DecEq I eI)
+theorem mem_discover_fwd (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (deI : DecEq I eI)
     (examples : List (A -> I)) (base : A -> I) (work : List A) (p : A -> I)
     (m : Mem (A -> I) p (discover A I e eI examples base work)) : DiscSpec A I examples base work p :=
   let R := learn A I eI examples;
   let W := eraseDups A e work;
-  have g : GenSpec A I R base W p := mem_generate A I e de R base W p m;
+  have g : GenSpec A I R base W p := mem_generate_fwd A I e de R base W p m;
   @and_intro (forall (a : A), Mem A a work -> Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q examples) (Eq I (q a) (p a))))
       (forall (a : A), Not (Mem A a work) -> Eq I (p a) (base a))
     (fun (a : A) (mw : Mem A a work) =>
@@ -190,7 +192,7 @@ theorem mem_discover (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -
       @and_right (forall (c : A), Mem A c W -> Mem I (p c) (R c)) (forall (c : A), Not (Mem A c W) -> Eq I (p c) (base c)) g a
         (fun (mW : Mem A a W) => nw (mp (Mem A a W) (Mem A a work) (mem_eraseDups A e de a work) mW)))
 
-# NON-PORT: pointwise substitute for Lean `mem_discover` backward (OPEN, funext).
+# Pointwise core of Lean `mem_discover` backward.
 theorem discover_complete_pt (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (deI : DecEq I eI)
     (examples : List (A -> I)) (base : A -> I) (work : List A) (p : A -> I)
     (s : DiscSpec A I examples base work p) : PtMem A I (discover A I e eI examples base work) p :=
@@ -209,6 +211,34 @@ theorem discover_complete_pt (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (
         @and_right (forall (c : A), Mem A c work -> Ex (A -> I) (fun (q : A -> I) => And (Mem (A -> I) q examples) (Eq I (q c) (p c))))
             (forall (c : A), Not (Mem A c work) -> Eq I (p c) (base c)) s a
           (fun (mw : Mem A a work) => nW (mpr (Mem A a W) (Mem A a work) (mem_eraseDups A e de a work) mw))))
+
+# Funext turns a pointwise-equal member into membership of p itself.
+theorem ptmem_mem (A I : Type) (l : List (A -> I)) (p : A -> I) (h : PtMem A I l p) : Mem (A -> I) p l :=
+  h (Mem (A -> I) p l) (fun (q : A -> I) (w : And (Mem (A -> I) q l) (forall (b : A), Eq I (q b) (p b))) =>
+    @eq_subst (A -> I) q p (fun (z : A -> I) => Mem (A -> I) z l)
+      (funext A (fun (b : A) => I) q p (@and_right (Mem (A -> I) q l) (forall (b : A), Eq I (q b) (p b)) w))
+      (@and_left (Mem (A -> I) q l) (forall (b : A), Eq I (q b) (p b)) w))
+
+theorem generate_complete (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I)
+    (as : List A) (p : A -> I) (s : GenSpec A I rules base as p) : Mem (A -> I) p (generate A I e rules base as) :=
+  ptmem_mem A I (generate A I e rules base as) p (generate_complete_pt A I e de rules base as p s)
+
+theorem discover_complete (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (deI : DecEq I eI)
+    (examples : List (A -> I)) (base : A -> I) (work : List A) (p : A -> I)
+    (s : DiscSpec A I examples base work p) : Mem (A -> I) p (discover A I e eI examples base work) :=
+  ptmem_mem A I (discover A I e eI examples base work) p (discover_complete_pt A I e de eI deI examples base work p s)
+
+# Lean `mem_generate` and `mem_discover`.
+theorem mem_generate (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (rules : A -> List I) (base : A -> I) (as : List A) (p : A -> I) :
+    Iff (Mem (A -> I) p (generate A I e rules base as)) (GenSpec A I rules base as p) :=
+  @and_intro (Mem (A -> I) p (generate A I e rules base as) -> GenSpec A I rules base as p) (GenSpec A I rules base as p -> Mem (A -> I) p (generate A I e rules base as))
+    (mem_generate_fwd A I e de rules base as p) (generate_complete A I e de rules base as p)
+
+theorem mem_discover (A I : Type) (e : A -> A -> Bit) (de : DecEq A e) (eI : I -> I -> Bit) (deI : DecEq I eI)
+    (examples : List (A -> I)) (base : A -> I) (work : List A) (p : A -> I) :
+    Iff (Mem (A -> I) p (discover A I e eI examples base work)) (DiscSpec A I examples base work p) :=
+  @and_intro (Mem (A -> I) p (discover A I e eI examples base work) -> DiscSpec A I examples base work p) (DiscSpec A I examples base work p -> Mem (A -> I) p (discover A I e eI examples base work))
+    (mem_discover_fwd A I e de eI deI examples base work p) (discover_complete A I e de eI deI examples base work p)
 
 # Concrete instance: two actions, two examples each choosing a design per action.
 def exA : Nat -> Nat := fun (a : Nat) => pick Nat (beq a zero) one two
