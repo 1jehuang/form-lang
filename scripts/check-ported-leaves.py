@@ -489,6 +489,36 @@ GATES = [
      # The 0x8000 constant becomes 0x8001.
      'def kb8000 : N := (n0 (n0', 'def kb8000 : N := (n1 (n0',
      'patch_offsets'),
+    ('KProcessEmit',
+     ['kpC0', 'kpC1', 'kpC2', 'kpC3', 'kpC4', 'kpC5', 'kpC6', 'kpC7', 'kpC8', 'kpC9', 'kpC10', 'kpC11', 'kpC12', 'kpC13', 'kpC14', 'kpC15', 'kpC16', 'kpC17', 'kpC18', 'kpC19', 'kpC20', 'kpC21', 'kpC22', 'kpC23', 'kpC24', 'kpC25', 'kpC26', 'kpC27', 'kpC28', 'kpC29', 'kpC30', 'kpC31', 'kpC32', 'kpC33', 'kpC34', 'kpC35', 'kpC36', 'kpC37', 'kpC38', 'kpC39', 'kpC40', 'kpC41', 'kpC42', 'kpC43', 'kpC44', 'kpC45', 'kpC46', 'kpC47', 'kpC48', 'kpC49', 'kpC50', 'kpC51', 'kpC52', 'kpC53', 'kpC54', 'kpC55', 'kpC56', 'kpC57', 'kpC58', 'kpC59', 'kpC60', 'kpC61', 'kpC62', 'kpC63', 'kpC64', 'kpC65', 'kpC66', 'kpC67', 'kpC68', 'kpC69', 'kpC70', 'kpC71', 'kpC72', 'kpC73', 'kpC74', 'kpC75', 'kpC76', 'kpC77', 'kpC78', 'kpC79', 'kpC80', 'kpC81', 'kpC82', 'kpC83', 'kpC84', 'kpC85', 'kpC86', 'kpC87', 'kpC88', 'kpC89', 'kpC90', 'kpC91', 'kpC92', 'kpC93', 'kpC94', 'kpC95', 'kpC96', 'kpC97', 'kpC98', 'kpC99', 'kpC100', 'kpC101', 'kpC102', 'kpC103', 'kpC104', 'kpC105', 'kpC106', 'kpC107', 'kpC108', 'kpC109', 'kpC110', 'kpC111', 'kpC112', 'kpC113', 'kpC114', 'kpC115', 'kpC116', 'kpC117', 'kpC118', 'kpC119', 'kpC120', 'kpC121', 'kpC122', 'kpC123', 'kpC124', 'kpC125', 'kpC126', 'kpC127', 'kpC128', 'kpC129', 'kpC130', 'kpC131', 'kpC132', 'kpC133', 'kpC134', 'kpC135', 'kpC136', 'kpC137', 'kpC138', 'kpC139', 'kpC140', 'kpC141', 'kpC142', 'kpC143', 'kpC144', 'kpC145', 'kpC146', 'kpC147', 'kpC148', 'kpC149', 'kpC150', 'kpC151', 'kpC152', 'kpC153', 'kpC154', 'kpC155', 'kpC156', 'kpC157', 'kpC158', 'kpC159', 'kpC160', 'kpC161', 'kpC162', 'kpC163', 'kpC164', 'kpC165', 'kpC166', 'kpC167', 'kpC168', 'kpWes0_5', 'kpWes0_4', 'kpWes0_3', 'kpWes0_2', 'kpWes0_1', 'kpWes0_0', 'kpWes1_14', 'kpWes1_13', 'kpWes1_12', 'kpWes1_11', 'kpWes1_10', 'kpWes1_9', 'kpWes1_8', 'kpWes1_7', 'kpWes1_6', 'kpWes1_5', 'kpWes1_4', 'kpWes1_3', 'kpWes1_2', 'kpWes1_1', 'kpWes1_0', 'kpWes2_5', 'kpWes2_4', 'kpWes2_3', 'kpWes2_2', 'kpWes2_1', 'kpWes2_0', 'kpWes3_6', 'kpWes3_5', 'kpWes3_4', 'kpWes3_3', 'kpWes3_2', 'kpWes3_1', 'kpWes3_0', 'kpWes4_0', 'kpWes', 'kpGen', 'kpU', 'kpimg_g', 'kpimg_e', 'kpM1N', 'kpBoundN', 'kp_v_m1', 'kp_v_bound', 'kpZ', 'kpImgB', 'kpImgE', 'kpEmit_sound', 'kpEmit_ready'],
+     # One emitted word is changed.
+     'def kpWes0_0 : WEL := (wcons (wk kpC0) (wcons (wk kpC16) (wcons (wk kpC85)', 'def kpWes0_0 : WEL := (wcons (wk kpC0) (wcons (wk kpC16) (wcons (wk kpC16)',
+     'kpimg_g'),
+    ('KCloneEmit',
+     ['kce18', 'kceC0', 'kceC1', 'kceC2', 'kceC3', 'kceC4', 'kceC5', 'kceC6', 'kceC7', 'kceC8', 'kceC9', 'kceC10', 'kceC11', 'kceC12', 'kceC13', 'kceC14', 'kceC15', 'kceC16', 'kceC17', 'kceC18', 'kceC19', 'kceC20', 'kceC21', 'kceC22', 'kceC23', 'kceC24', 'kceC25', 'kceC26', 'kceC27', 'kceC28', 'kceC29', 'kceC30', 'kceC31', 'kceC32', 'kceW_clone_7', 'kceW_clone_6', 'kceW_clone_5', 'kceW_clone_4', 'kceW_clone_3', 'kceW_clone_2', 'kceW_clone_1', 'kceW_clone_0', 'kce_img_clone', 'kceBin_clonearena', 'kce_sound_clonearena'],
+     # The first emitted word is changed.
+     'def kceW_clone_0 : WEL := (wcons (wk kceC0)', 'def kceW_clone_0 : WEL := (wcons (wk kceC1)',
+     'kce_img_clone'),
+    ('KStoreEmit',
+     ['kseC0', 'kseC1', 'kseC2', 'kseC3', 'kseC4', 'kseC5', 'kseC6', 'kseC7', 'kseC8', 'kseC9', 'kseC10', 'kseC11', 'kseC12', 'kseC13', 'kseC14', 'kseC15', 'kseC16', 'kseC17', 'kseC18', 'kseC19', 'kseC20', 'kseW_w_3', 'kseW_w_2', 'kseW_w_1', 'kseW_w_0', 'kse_img_w', 'kseW_r_2', 'kseW_r_1', 'kseW_r_0', 'kse_img_r', 'kseBin_storeparent', 'kse_sound_storeparent', 'kseBin_storechild', 'kse_sound_storechild'],
+     # The first emitted word is changed.
+     'def kseW_w_0 : WEL := (wcons (wk kseC0)', 'def kseW_w_0 : WEL := (wcons (wk kseC1)',
+     'kse_img_w'),
+    ('KPacketEmit',
+     ['kpeS8', 'kpeSO', 'kpeSF', 'kpeDO', 'kpeDF', 'kpe_vb', 'kpe_vsb', 'kpe_vdb', 'kpeC0', 'kpeC1', 'kpeC2', 'kpeC3', 'kpeC4', 'kpeC5', 'kpeC6', 'kpeC7', 'kpeC8', 'kpeC9', 'kpeC10', 'kpeC11', 'kpeC12', 'kpeC13', 'kpeC14', 'kpeC15', 'kpeC16', 'kpeC17', 'kpeC18', 'kpeC19', 'kpeC20', 'kpeC21', 'kpeW_t_4', 'kpeW_t_3', 'kpeW_t_2', 'kpeW_t_1', 'kpeW_t_0', 'kpe_img_t', 'kpeBin_sendchild', 'kpe_sound_sendchild'],
+     # The first emitted word is changed.
+     'def kpeW_t_0 : WEL := (wcons (wk kpeC0)', 'def kpeW_t_0 : WEL := (wcons (wk kpeC1)',
+     'kpe_img_t'),
+    ('KOwnedMapEmit',
+     ['kmeC0', 'kmeC1', 'kmeC2', 'kmeC3', 'kmeC4', 'kmeC5', 'kmeC6', 'kmeC7', 'kmeC8', 'kmeC9', 'kmeC10', 'kmeC11', 'kmeC12', 'kmeC13', 'kmeC14', 'kmeC15', 'kmeC16', 'kmeC17', 'kmeC18', 'kmeC19', 'kmeC20', 'kmeC21', 'kmeC22', 'kmeC23', 'kmeC24', 'kmeC25', 'kmeC26', 'kmeC27', 'kmeC28', 'kmeC29', 'kmeC30', 'kmeC31', 'kmeC32', 'kmeC33', 'kmeC34', 'kmeC35', 'kmeC36', 'kmeC37', 'kmeC38', 'kmeC39', 'kmeC40', 'kmeC41', 'kmeC42', 'kmeC43', 'kmeC44', 'kmeC45', 'kmeC46', 'kmeC47', 'kmeW_p_10', 'kmeW_p_9', 'kmeW_p_8', 'kmeW_p_7', 'kmeW_p_6', 'kmeW_p_5', 'kmeW_p_4', 'kmeW_p_3', 'kmeW_p_2', 'kmeW_p_1', 'kmeW_p_0', 'kme_img_p', 'kmeW_d_10', 'kmeW_d_9', 'kmeW_d_8', 'kmeW_d_7', 'kmeW_d_6', 'kmeW_d_5', 'kmeW_d_4', 'kmeW_d_3', 'kmeW_d_2', 'kmeW_d_1', 'kmeW_d_0', 'kme_img_d', 'kmeBin_frameparent', 'kme_sound_frameparent', 'kmeBin_framechild', 'kme_sound_framechild', 'kmeBin_framedrop', 'kme_sound_framedrop'],
+     # The first emitted word is changed.
+     'def kmeW_p_0 : WEL := (wcons (wk kmeC0)', 'def kmeW_p_0 : WEL := (wcons (wk kmeC1)',
+     'kme_img_p'),
+    ('ArchConcurrent',
+     ['cc_Safe', 'cc_Init', 'cc_Enabled', 'cc_prog', 'cc_Step', 'cc_Compatible', 'cc_next', 'cc_initial', 'cc_preserve', 'cc_link', 'cc_obs', 'cc_obs_safe', 'cc_observer_trace', 'cc_hit0', 'cc_hit_le', 'cc_lt_le', 'cc_hit_step', 'cc_hit', 'leadsTo_stutter', 'cc_skip_link'],
+     # The instance next relation is replaced by a constant one.
+     'cc_link Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) => skipNext)', 'cc_link Unit MSt Nat (fun (i : Unit) (s : MSt) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) => Truth) (fun (i : Unit) (s : MSt) (a : Nat) (t : MSt) (c : Cost) => Eq MSt s zst)',
+     'cc_skip_link'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
@@ -497,4 +527,11 @@ GATES = [
 ]
 
 if __name__ == '__main__':
-    arch.run_gates(GATES)
+    import sys
+    # Optional gate names select a subset for a fast precheck. With no
+    # arguments every gate runs, which is what integration requires.
+    only = set(sys.argv[1:])
+    unknown = only - {g[0] for g in GATES}
+    if unknown:
+        sys.exit('unknown gates: ' + ' '.join(sorted(unknown)))
+    arch.run_gates([g for g in GATES if not only or g[0] in only])
