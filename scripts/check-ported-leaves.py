@@ -1033,6 +1033,16 @@ GATES = [
      # Mutant at s1_push_core.
      '(le_trans (cBb c) (cSB c) (sregs st eight) gB sbL)))))', '(le_trans (cBb c) (cSB c) (sregs st eight) gB gB)))))',
      's1_push_core'),
+    ('S1Prog',
+     ['s1_ex_sizes'],
+     # Mutant at s1_ex_sizes.
+     '(s1st eight rb) (s1add eight eight five)))))))', '(s1st eight rb) (s1sub eight eight five)))))))',
+     's1_ex_sizes'),
+    ('S1Scan',
+     ['s1_runs_mono', 's1_lvl', 's1_gt6', 's1_ar2', 's1_ar2b', 's1_ar3', 's1_dbl', 's1_rep4', 's1_le_pred', 's1_ser_pos', 's1_si_mk', 's1_si_at', 's1_scan_gen', 's1_step_tag', 's1_scan_cases', 's1_scan_step', 's1_loop_exit', 's1_loop_pos', 's1_loop_step', 's1_scan_spec', 's1_ex_scan'],
+     # Mutant at s1_scan_cases.
+     '(cons two (cons r nil)) one two hi', '(cons two (cons r nil)) one one hi',
+     's1_scan_cases'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
