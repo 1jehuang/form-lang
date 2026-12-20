@@ -10,6 +10,7 @@ form=$1
 kind=$2
 shift 2
 work=$(mktemp -d "${TMPDIR:-/tmp}/form-bytes.XXXXXXXX")
+work=$(cd "$work" && pwd)
 trap 'rm -rf -- "$work"' EXIT
 cp "$q"/*.form "$work/"
 
@@ -186,23 +187,50 @@ FORM
     exit 0
     ;;
   kernel)
-    [[ $# == 1 ]]
-    kernel=1
-    digest=$(sha256sum "$src/Architecture.form")
-    roots=$(awk '$1=="module"{print $2}' "$src/Architecture.form" | paste -sd ' ')
-    inventory=$(awk -F'"' '/^string modules /{print $2}' "$src/Build.form")
-    [[ $inventory == "2:${digest%% *} $roots" && -n $roots ]] || {
-      echo 'machine input: supervisor inventory or architecture pin mismatch' >&2; exit 1;
+    # Independent CLI: ELF. The publisher additionally supplies the exact
+    # directory of .s files consumed by the assembler in this build.
+    (( $# == 1 || $# == 2 ))
+    [[ -f $1 ]]
+    candidate=$1
+    [[ $candidate == /* ]] || candidate=$PWD/$candidate
+    [[ $form == /* ]] || form=$PWD/$form
+    units=()
+    if (( $# == 2 )); then
+      [[ -d $2 ]]
+      units+=("$(cd "$2" && pwd)")
+    fi
+    cd "$work"
+    # Frozen v2 closure, not inferred from the candidate or refreshed by
+    # the publisher. No source or byte quotation is performed in shell.
+    architecture='2:4f48112feddee2ec0748e32dfe978f6b2f977b8c35078e437083a2b84f2fb727 BindAssembly BindBudget BindCharge BindClaim BindConstants BindEntry BindFiles BindFixed BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindInput BindJobs BindJoin BindLayout BindLedger BindLog BindLower BindMain BindMatch BindPage BindPieces BindPositions BindPublish BindRates BindReceipts BindRetain BindRules BindSheet BindSource BindSpan BindStatement BindStatic BindSurface BindText BindTid BindWitness BindHost'
+    compile_binder() {
+      local mod=$1
+      if ! "$form" --assembly --architecture "$architecture" "$mod.form" "$mod.s" >"$mod.log" 2>&1; then
+        echo "machine binder rejected: $mod" >&2
+        tail -8 "$mod.log" >&2
+        return 1
+      fi
+      as --64 -o "$mod.o" "$mod.s"
     }
-    set -- "$1" "${roots// /,}"
+    objects=()
+    for mod in ${architecture#* }; do
+      compile_binder "$mod" &
+      pids+=("$!")
+      objects+=("$mod.o")
+      if (( ${#pids[@]} == 4 )); then join; fi
+    done
+    join
+    ld --fatal-warnings -z noexecstack -o Binder "${objects[@]}"
+    ./Binder "$form" "$src" "$candidate" "${units[@]}"
+    exit 0
     ;;
-  port) kernel=0; [[ $# == 1 ]]; src=$src/..; set -- "$1" PortCode ;;
-  linux) kernel=0; (( $# && $# % 2 == 0 )) ;;
+  port) [[ $# == 1 ]]; src=$src/..; set -- "$1" PortCode ;;
+  linux) (( $# && $# % 2 == 0 )) ;;
   *) exit 2 ;;
 esac
 
-# Inputs to the proof checker are closed: no symbol spelling, file path,
-# comment, string, or other arbitrary token is copied into a proposition.
+# Linux executables still use the independent ELF64 adapter. No symbol,
+# pathname, comment or arbitrary text is copied into a proposition.
 while (( $# )); do
   file=$1
   [[ -f $file && $2 =~ ^[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*$ ]]
@@ -211,45 +239,20 @@ while (( $# )); do
   od -An -v -tx1 -- "$file" >"$work/bytes"
   nm -n -- "$file" >"$work/symbols"
   awk -v dump="$work/bytes" -v names="$work/symbols" -v dir="$src" \
-      -v rates="$work/Rates.form" -v budgets="$work/budgets" \
-      -v tid="$work/Taken.form" -v route="$work/Routed.form" \
-      -v pages="$work/Paged.form" -v sizes="$work/Measured.form" -v visit="$work/Visited.form" -v exits="$work/Returned.form" \
-      -v kernel="$kernel" -v launch="$work/Launched.form" -v head="$work/Brought.form" -v roots="$roots" -v artifact="$file" \
+      -v roots="$roots" -v artifact="$file" \
       -f "$q/QuoteNumbers.awk" -f "$q/QuoteSource.awk" -f "$q/QuoteElf.awk" \
-      -f "$q/QuoteGlobals.awk" -f "$q/QuoteEntry.awk" -f "$q/QuoteDescriptor.awk" \
-      -f "$q/QuoteRows.awk" -f "$q/QuoteHead.awk" -f "$q/QuoteStack.awk" \
-      -f "$q/QuotePages.awk" -f "$q/QuoteVisit.awk" -f "$q/QuoteReturn.awk" \
-      -f "$q/QuoteTid.awk" -f "$q/QuoteImage.awk" >"$work/unit"
+      -f "$q/QuoteGlobals.awk" -f "$q/QuoteRows.awk" -f "$q/QuoteImage.awk" >"$work/unit"
   [[ -s $work/unit ]]
   cat "$work/unit" >>"$work/claims"
 done
 
-# Recompute coverage from the quoted operations, independently of the
-# stack solver. Group priced rows so only they need the closed rate table.
-priced=0
-set -- "$work/claims"
-: > "$work/nodes"
-if (( kernel )); then
-  priced=$(awk -v dir="$work" -f "$q/StackPair.awk" "$src/Architecture.form" \
-      "$work/Rates.form" "$work/budgets" "$work/claims")
-  set -- "$work/priced" "$work/plain"
-fi
-
-# Split below the host source and checker limits. Every price proof uses
-# the preceding checked row, never a second quotation or a free premise.
-awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" '
+awk -v dir="$work" '
   {
-    n=split($0,a,"\t"); charge=(NR<=bound)
-    if (n!=1+charge || a[1]!~/^theorem Bound[0-9]+ : (DReady|EntryMatch|EntryAt) /) exit 1
-    $0=a[1]; $2="Bound" NR
-    if (charge) {
-      if (gsub(/ Bound0 /," " $2 " ",a[2])!=1) exit 1
-      $0=$0 "\ntheorem Weigh" NR " : " a[2]
-    }
-    if (length($0)>110000) exit 1
-    if (!out || charge!=prev || bytes + length($0) > (charge ? 92000 : 117000)) {
+    if ($0 !~ /^theorem Bound[0-9]+ : DReady / || length($0)>110000) exit 1
+    $2="Bound" NR
+    if (!out || bytes + length($0) > 117000) {
       if (out) close(out)
-      if (!group || charge!=prev || parts>=(charge ? 2 : 3)) {
+      if (!group || parts>=3) {
         if (group) close(group)
         group=sprintf("%s/Bundle%04d.form",dir,++groups); parts=0
       }
@@ -257,15 +260,13 @@ awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" '
       print "import " name > group
       out=dir "/" name ".form"
       print "import MachineRows" > out
-      if (charge) print "import Rates\nimport StackTable" > out
-      else if (kernel) print "import DescriptorBytes\nimport GatePC" > out
-      bytes=0; prev=charge
+      bytes=0
     }
     print > out
     bytes+=length($0)+1
   }
   END {if (!NR) exit 1; print NR}
-' "$@" >"$work/expected"
+' "$work/claims" >"$work/expected"
 
 prove() {
   local part=$1
@@ -275,143 +276,21 @@ prove() {
     return 1
   fi
 }
-# Requiring the precise exported theorem names also rejects a deleted
-# import or an empty but syntactically valid module. Independent roots
-# bound the native parser's peak size; every root is mandatory.
-closure() {
-  local root=$1 name
-  shift
-  prove "$work/$root.form" || return 1
-  for name; do
-    if ! grep -Fxq "checked $name by term" "$work/$root.form.log"; then
-      echo "incomplete machine evidence: $root.$name" >&2
-      return 1
-    fi
-  done
-}
-# Form 0.4.0 cannot admit the entire expanded trap and return proofs in one module.
-# Force the exact type of each argument of QCertified and YCertified in Form. Merely
-# reusing a theorem name at a weaker type does not discharge it.
-bound_law() {
-  local root=$1 type=$2 name=$3
-  shift 3
-  printf 'import %s\n\ntheorem bound%s : %s := %s\n' \
-    "$root" "$root" "$type" "$name" >"$work/Bind$root.form" || return 1
-  closure "Bind$root" "$name" "bound$root" "$@"
-}
-if (( kernel )); then
-  # A single receipt applies both ELF-derived profiles, including every
-  # untaken arm. The four proof inputs to JPaging are mandatory too.
-  closure Measured page{1..52} issued{Limit,Init,Index,Flags,Fix,Take,Return} issued \
-    dist{1..52} measured{Limit,Init,Index,Flags,Fix,Take,Return} measured jReceipt installedPages &
-  pids+=("$!")
-  # Fail early on a changed entrypoint or message, alongside the first
-  # row batches. The other six proofs supplying HFinal are mandatory too.
-  closure Brought cExtend cClose hComplete hSeal hVerified hClaims hRanges hLock \
-      run{1..16} step{1..20} started verifiedStart &
-  pids+=("$!")
-  closure Returned exit{Resume,Enter,Tests,Start,Handler,Clear,Pop,Slow,Fatal,Halt} \
-      yAppend yDistance returnBytes yVerified installedReturns &&
-    closure StackExecution zOpen zNoOver zUniform zPay zBegin zVisitPay zEntryOpen zFirst zExtend \
-      zPaid zRegion zInside zService zEntryOk zLocalOk zPushOk zCalls zEnters zRestore \
-      zFetch zHandover zDescend zSave zHold zBook zBookLive zActivate zMemory zRetire &
-  pids+=("$!")
-  # Two file-derived profiles and four checked arguments discharge
-  # TLinked. Bind each argument at its exact type before publication.
-  closure Routed op{1..55} span{1..55} whole{5,20,28,52} base{5,20,28,52} \
-      symbolsRead selected extents tSelector tReads tKeep tConserve tSystem tReceipt installedTid &&
-    closure Visited trap{0..38} qBranch trapTarget trapVectors trapEntry qVerified installedTraps \
-      wArrival wStart wDoor installedCall &
-  pids+=("$!")
-  join
-fi
 for part in "$work"/Bundle*.form; do
   prove "$part" &
   pids+=("$!")
   if (( ${#pids[@]} == 4 )); then join; fi
 done
 join
-if (( kernel )); then
-  # Expensive, independent static theorems share the same concurrency
-  # ceiling as the row bundles. All jobs are joined before acceptance.
-  # verifiedStart consumes the exact witness types produced by the six
-  # independently budgeted frames below. Never accept just the row count.
-  closure Launched cLoaded cWhole cEndGate cMountAll cFromMultiboot cLaunch broughtUp &&
-    closure HeadMap hWalkDistance hToFetch hLeaPlace hOrdinary hMap hRoute &&
-    closure HeadAssemble hRunTurn hRunLast hRepeat hRunPuts hMain hReject hProcedures hCompiled &&
-    closure PageSolver jOriginal jSelect jMachineProof jFrameLaw jFrames jLaunch jBranches \
-      jPrime jLocate jVerify jTurn jPick jMasked jRound jBottom jLoop jBody jPerform jSolve jSolver &&
-    bound_law VisitStorage QStorageProof qStorage qEdge21 qPosition qPush qSaves qInspect qAt22 qSystemProof qInterruptProof &&
-    bound_law VisitProof QSolution qRunWith qStoresOrigin qMaskedOrigin qHWOrigin qSysOrigin qHold qReport qDeliver &&
-    bound_law TidInstall TInstall tInstall jLift jUse tUse &&
-    bound_law ReturnHalt YStopLaw yStopLaw kmFatalReady hServiceHalt yPanic &
-  pids+=("$!")
-  closure KernelRun kBootChecked kServiceChecked kFixedChecked keSysReady keIrqReady \
-    kInstalled kExecute kReset kRunning kFromBoot &&
-    closure DriveKernel dClaim dClaimCall dLeaf dJoin dChecked dLimit dFiniteBlock dFiniteRow \
-      dFeeds dSearch dStep dPrefix dQuiet dFetch dHit dAbsent dResolve dRun dContinue dKernel &&
-    closure HeadResult hObservePorts hPoint hWriteSlots hRealize hPreparedCaller hProgress hProgram &&
-    closure UserStable uTables uUnchanged uContinue uReplay uSnapshot uStable uImmutable &&
-    closure PageRunner jPin jReadSame jIdentify jFuture jActive jRestrict jFree jRunner &&
-    bound_law VisitResults QResults qResults qOutSys qOutError qOutSimple &&
-    bound_law TidExecution TExecution tExecution \
-      tDo{Start,Vector,Dispatch,Index,Select,Lookup,Identity,Task,Load,Answer,Complete,Reload,Refuse,Store,Signal,Leave} &&
-    bound_law ReturnGates YGateProof yGateProof yLift yIssue yGateLaw \
-      kvReadyEnter kvReadyResume kpPopReady kpIretReady &
-  pids+=("$!")
-  (
-    closure TrapMasks rTrapMasksChecked eventFrameIrqFrame popFrameIret &&
-    closure ServiceMasks rServiceMasksChecked randomFramewallRead RegisterFramekSaveFP &&
-    closure LimitFull cEntryFixed cEntryPC cEntryRead cContinue cFollow cKernel \
-        lSingle lCollect lWord lRefuse lDecides lMove lSource lResult lKernel lSafe lFull lUnblocked &&
-    closure RawProofs vstVector32 tsSnapshot tsWhole tvExactResume tvExactbootIret rngetEntropy &&
-    closure UserSystem uDecide uExpose uGrant uDest uCommitted uExact uImage uServe uInterval \
-        uEpoch uArrival uNoDoor uCodes uAdmit uReach uExtend uCR3 uCR2 uPageFault uDelivered uAccess uSystem &&
-    closure PageLimitRun jShortLaw jLimitStart jLimitEnd jCalculate jResolve jRejects jInterval jLimitRun &&
-    bound_law VisitControl QControlProof qControl qPlain qTimer qSignal qSnapshot qLearn qDispatch &&
-    bound_law TidEngine '(TExecution -> TServe)' tServe tWriteLive tASCII tSubtract tRules \
-      tGuarded tRelocate tSequence tLinkRead tAct tCall2 tBranch tSat tReport &&
-    bound_law VisitCatalog QVCheck qVectors qIndex qRebase qIssue qTable &&
-    # installedCall, installedTid and installedReturns supply the three
-    # components of WTrip, all from this image and the same snapshot.
-    bound_law RoundTrip WTrip wTrip wReadAny wCarry wArguments wAfter wTransit wLegal \
-      wSanitized wRegisters wAt wDeliver wExit wJoin wConnect
-  ) &
-  pids+=("$!")
-  (
-    closure FrameCold rSetupMasksChecked fEffect rEffect fTransferPath fPhysical fExecute fFromBoot &&
-    closure GateLaws fspSaveLayout kvlErrorSave kvlNoErrorSave nelHandoff kfFrame KMExecute \
-      kArrived kAborted kPhysicalAppend kSourceAppend kUnbounded kReflect &&
-    closure HeadLaunch hToString hServicePrint hServiceHalt hRules hLaunch &&
-    closure HeadKernel hBridge hAdvance hAttach hKernel &&
-    closure PageFinal jMap jLift jUse jFour jService jWalkFile jShort jLimitFile jFinal &&
-    bound_law VisitEntrance QEntryProof qEntry qLift qEvent qSysReady qSyscall qRaiseOne qRaiseTwo &&
-    bound_law VisitRouter QRCheck qRouted qBare qDirect qMatchCall qIssue &&
-    bound_law TidPhysical '(TInstall -> TPhysical)' tPhysical tZip &&
-    bound_law ReturnTotal YEngine yTotal yEngine yCheck yTestCS yScanRule yFailed yCommit \
-      yEnter yResume yFields ySameRead ySafe yExitKeep yPair yMatch yFast ySlow yFinishLaw
-  ) &
-  pids+=("$!")
-  join
-fi
-awk -v n="$(cat "$work/expected")" -v cost="$priced" '
-  FILENAME==ARGV[1] {need[++k]=$1; next}
-  FILENAME==ARGV[2] && $1=="checked" && $2~/^z[GN][0-9]+$/ {
-    if ($2!=need[++nodes] || $3!="by" || $4!="term") bad=1
-  }
+awk -v n="$(cat "$work/expected")" '
   $1=="checked" && $2~/^Bound[0-9]+$/ {
     count++
-    if (due || $2!="Bound" count || $3!="by" || $4!="term") bad=1
-    due=(count<=cost)
-  }
-  $1=="checked" && $2~/^Weigh[0-9]+$/ {
-    if (!due || $2!="Weigh" count || $3!="by" || $4!="term") bad=1
-    fees++; due=0
+    if ($2!="Bound" count || $3!="by" || $4!="term") bad=1
   }
   END {
-    if (bad || !n || count!=n || nodes+0!=k+0 || fees+0!=cost || due) {
+    if (bad || !n || count!=n) {
       print "incomplete machine evidence" > "/dev/stderr"; exit 1
     }
     print "Form: checked " count " linked machine propositions"
   }
-' "$work/nodes" "$work"/Bundle*.form.log
+' "$work"/Bundle*.form.log

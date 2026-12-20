@@ -1,0 +1,220 @@
+import BindClaimFlow
+system implements LinkProfile
+
+string bclHead "dClaim"
+string bclCall "dClaimCall"
+string bclTop " fTop"
+string bclProof " (x"
+string bclOK "OK"
+string bclReads ") (xReads"
+string bclVisible ") xVisible"
+string bclWrites " (f"
+string bclWidth " lWidth"
+string bclView " d"
+string bclOps "AddSatWrapMulDivRemAndOr XorShlShr"
+
+# Only applied to balanced applications emitted by bindGoal.
+proc bclAfter p
+local depth c
+depth = 0
+next:
+c = load8 p
+p = p + 1
+if c == 40 goto open
+if c != 41 goto next
+depth = depth - 1
+if depth != 0 goto next
+return p
+open:
+depth = depth + 1
+goto next
+end
+
+proc bclSpace p
+local c
+next:
+c = load8 p
+if c == 32 goto done
+p = p + 1
+goto next
+done:
+return p
+end
+
+proc bclCopy p a b
+local n
+if a == b goto done
+n = b - a
+p = call bgText p a n
+done:
+return p
+end
+
+proc bclDecision p guard stop k args
+local c s
+p = call bgChar p 32
+c = load8 guard
+if c != 40 goto simple
+p = call bgChar p 40
+guard = guard + 1
+simple:
+p = call bgChar p 108
+guard = guard + 1
+if k == 5 goto target
+p = call bclCopy p guard stop
+return p
+target:
+stop = stop - 1
+p = call bclCopy p guard stop
+s = addr bclWidth
+p = call bindText p s
+c = load8 args 3
+p = call bgChar p c
+p = call bgChar p 41
+return p
+end
+
+proc bclBinary p sub
+local s n
+s = addr bclOps
+sub = sub - 1
+sub = sub * 3
+s = s + sub
+if sub <= 6 goto aligned
+s = s + 1
+aligned:
+n = 3
+if sub != 6 goto short
+n = 4
+short:
+if sub != 21 goto emit
+n = 2
+emit:
+p = call bgText p s n
+return p
+end
+
+# Binary writes use the operation constructor with OK before its byte.
+proc bclWrite p args
+local a b s c
+a = args + 1
+c = load8 a
+if c == 40 goto app
+a = a + 1
+p = call bgText p a 3
+s = addr bclOK
+p = call bindText p s
+return p
+app:
+a = a + 2
+b = call bclSpace a
+p = call bclCopy p a b
+s = addr bclOK
+p = call bindText p s
+p = call bgText p b 4
+return p
+end
+
+proc bindClaim rec tape out
+local k sub base n stop s p input obs stmt guard name args limit rest q
+k = load64 rec
+sub = load64 rec 8
+base = out
+s = addr bclHead
+if k != 9 goto goal
+base = out + 4
+s = addr bclCall
+goal:
+n = call bindGoal rec tape base
+if n == 0 goto bad
+stop = base + n
+p = call bindText out s
+p = p + 1
+p = call bclAfter p
+p = p + 1
+p = call bclAfter p
+input = p + 1
+obs = input + 6
+stmt = obs + 6
+if k != 9 goto ordinary
+# Compact xDrop xArgN (xThen stmt xArgN) to xArgN stmt.
+q = obs + 6
+q = q + 7
+limit = call bclAfter q
+p = call bgText input obs 6
+obs = input
+stmt = p
+p = call bclCopy p q limit
+guard = p + 1
+s = addr bclTop
+stop = call bindText p s
+goto applied
+ordinary:
+n = load8 stmt
+if n == 40 goto application
+name = stmt + 1
+args = name + 9
+limit = args
+guard = args + 1
+goto common
+application:
+guard = call bclAfter stmt
+guard = guard + 1
+applied:
+name = stmt + 2
+args = call bclSpace name
+limit = guard - 2
+common:
+s = addr bclProof
+p = call bindText stop s
+rest = args
+if k == 3 goto binary
+p = call bclCopy p name args
+goto ok
+binary:
+p = call bclBinary p sub
+q = args + 1
+if sub == 2 goto sat
+rest = call bclAfter q
+goto ok
+sat:
+rest = q + 4
+ok:
+s = addr bclOK
+p = call bindText p s
+p = call bclCopy p rest limit
+p = call bindPieces rec tape p
+if p == 0 goto bad
+s = addr bclReads
+p = call bindText p s
+p = call bclCopy p name limit
+s = addr bclVisible
+p = call bindText p s
+q = obs + 1
+p = call bgText p q 4
+s = addr bclWrites
+p = call bindText p s
+if k == 3 goto alu
+p = call bclCopy p name args
+s = addr bclOK
+p = call bindText p s
+goto writes
+alu:
+p = call bclWrite p args
+writes:
+p = call bclCopy p rest limit
+p = call bgChar p 41
+p = call bclDecision p guard stop k args
+s = addr bclView
+if k == 9 goto visible
+p = call bindText p s
+q = input + 1
+p = call bgText p q 4
+visible:
+p = call bindText p s
+q = obs + 1
+p = call bgText p q 4
+return p
+bad:
+return 0
+end

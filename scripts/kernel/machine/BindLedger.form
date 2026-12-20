@@ -1,0 +1,292 @@
+import BindLedgerFlow
+system implements LinkProfile
+
+# Rows: entry PC, symbol bytes, length, Enter pointer, port price.
+space bldRows 2000920
+space bldLimit 8
+string bldPrice "machine input: stack price inequality"
+space bldError 128
+string bldPorts "fk_0_kIdle fk_0_readFault fk_2_getEntropy fk_1_burstBytes fk_1_kInvalidate fk_1_kLoadFP fk_0_kGetFS fk_1_putByte fk_1_kSetGS fk_0_kClock fk_3_kPrefix fk_3_kCopy fk_3_kFill fk_1_wallRead fk_1_kEnter fk_1_kSaveFP fk_1_kHalt fk_3_debugBytes fk_3_kSetWords fk_1_kSwitch fk_1_kSetFS fk_0_kGetGS fk_0_kRoot "
+string bldStart "fk_1_kernelStart"
+string bldTrap "fk_1_kernelTrap"
+string bldWalk "fk_5_spWalk"
+string bldElf "fk_3_elfObject"
+string bldEvent "fk_1_eventReady"
+string bldScan "fk_3_evScan"
+
+proc bldFind pc stop
+local p x
+p = addr bldRows
+loop:
+if p >= stop goto bad
+x = load64 p
+if x == pc goto found
+p = p + 40
+goto loop
+found:
+return p
+bad:
+return 0
+end
+
+proc bldFee row
+local r f n
+r = load64 row 24
+if r == 0 goto port
+f = load64 r 16
+f = f / 8
+n = load64 r 160
+f = f + n
+f = f + 2
+return f
+port:
+f = load64 row 32
+return f
+end
+
+proc bindCost pc
+local p row
+p = addr bldLimit
+p = load64 p
+row = call bldFind pc p
+if row == 0 goto bad
+p = call bldFee row
+return p
+bad:
+return 0
+end
+
+proc bldRaw ctx first
+local p s t n pc x fee lo
+p = addr bldRows
+s = addr bldPorts
+lo = load64 ctx 16
+loop:
+t = s
+scan:
+x = load8 t
+if x == 32 goto found
+t = t + 1
+goto scan
+found:
+n = t - s
+pc = call bindSymbol ctx s n
+if pc == 0 goto bad
+if pc < lo goto bad
+if pc >= first goto bad
+x = call bldFind pc p
+if x != 0 goto bad
+fee = 1
+x = addr bldRows
+if p != x goto entropy
+fee = 25
+entropy:
+x = x + 80
+if p != x goto save
+fee = 2
+save:
+store64 p pc
+store64 p s 8
+store64 p n 16
+store64 p 0 24
+store64 p fee 32
+p = p + 40
+s = t + 1
+x = load8 s
+if x != 0 goto loop
+return p
+bad:
+return 0
+end
+
+proc bldIndex ctx r stop p
+local prev pc hi x s n a
+prev = 0
+hi = load64 ctx 24
+loop:
+x = load64 r
+if x != 1 goto next
+pc = load64 r 144
+if pc >= hi goto bad
+if prev == 0 goto check
+x = load64 prev 144
+if pc <= x goto bad
+store64 prev pc 168
+check:
+s = load64 r 32
+n = load64 r 40
+x = call bindSymbol ctx s n
+if x != pc goto bad
+a = load64 r 8
+if a > 6 goto bad
+x = load64 r 16
+if x > 960 goto bad
+a = a * 8
+if x < a goto bad
+x = x % 16
+if x != 0 goto bad
+store64 r 0 160
+store64 p pc
+store64 p s 8
+store64 p n 16
+store64 p r 24
+p = p + 40
+prev = r
+next:
+r = r + 176
+if r < stop goto loop
+store64 prev hi 168
+return p
+bad:
+return 0
+end
+
+proc bldDiscount owner r
+local s x
+s = addr bldWalk
+x = call bcIs owner s 11
+if x != 0 goto walk
+s = addr bldElf
+x = call bcIs owner s 14
+if x != 0 goto elf
+s = addr bldEvent
+x = call bcIs owner s 15
+if x == 0 goto keep
+s = addr bldScan
+x = call bcIs r s 11
+return x
+walk:
+x = call bcIs r s 11
+return x
+elf:
+x = call bcIs r s 14
+return x
+keep:
+return 0
+end
+
+proc bldEdge owner r limit
+local pc x row s n fee a
+pc = load64 r 144
+x = load64 r 152
+pc = pc + x
+x = load64 r 24
+pc = pc + x
+row = call bldFind pc limit
+if row == 0 goto bad
+s = load64 row 8
+n = load64 row 16
+x = call bcIs r s n
+if x == 0 goto bad
+a = load8 s 3
+x = load64 r 8
+if x > 6 goto bad
+x = x + 48
+if x != a goto bad
+fee = call bldFee row
+x = call bldDiscount owner r
+if x == 0 goto done
+# Clamp negative contributions at the zero lower bound.
+fee = fee - 42
+done:
+return fee
+bad:
+return 226
+end
+
+proc bldPass r stop limit
+local owner k n fee changed
+changed = 0
+owner = r
+loop:
+k = load64 r
+if k == 1 goto enter
+if k != 9 goto next
+fee = call bldEdge owner r limit
+if fee > 225 goto bad
+n = load64 owner 160
+if fee <= n goto next
+store64 owner fee 160
+changed = 1
+goto next
+enter:
+owner = r
+next:
+r = r + 176
+if r < stop goto loop
+return changed
+bad:
+return 2
+end
+
+proc bldRoots p limit
+local r s x mask
+mask = 0
+loop:
+r = load64 p 24
+s = addr bldStart
+x = call bcIs r s 16
+if x == 0 goto trap
+mask = mask | 1
+goto check
+trap:
+s = addr bldTrap
+x = call bcIs r s 15
+if x == 0 goto next
+mask = mask | 2
+check:
+x = call bldFee p
+if x > 225 goto excess
+next:
+p = p + 40
+if p < limit goto loop
+if mask != 3 goto bad
+return 1
+excess:
+s = addr bldPrice
+r = addr bldError
+x = call brHeaderLine r s
+x = x - r
+x = call bindWrite 2 r x
+bad:
+return 0
+end
+
+proc bindLedger ctx first count
+local state x stop codes limit rounds
+state = addr bldLimit
+store64 state 0
+if count == 0 goto bad
+if count > 50000 goto bad
+x = count * 176
+stop = first + x
+if stop < first goto bad
+x = load64 first
+if x != 1 goto bad
+x = load64 first 144
+codes = call bldRaw ctx x
+if codes == 0 goto bad
+limit = call bldIndex ctx first stop codes
+if limit == 0 goto bad
+x = addr bldRows
+x = limit - x
+x = x / 40
+rounds = load64 ctx 200
+if rounds != x goto bad
+rounds = limit - codes
+rounds = rounds / 40
+loop:
+x = call bldPass first stop limit
+if x == 2 goto bad
+if x == 0 goto done
+if rounds == 0 goto bad
+rounds = rounds - 1
+goto loop
+done:
+x = call bldRoots codes limit
+if x == 0 goto bad
+store64 state limit
+return 1
+bad:
+return 0
+end

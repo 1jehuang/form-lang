@@ -1,0 +1,493 @@
+import BindGoalFlow
+system implements LinkProfile
+
+string bgHead "DReady (x8"
+string bgHex "0123456789abcdef"
+string bgJoin "(xJoin "
+string bgLeaf "(x"
+string bgLong " (xS32"
+string bgShort " (xS8"
+string bgImm " (xImm"
+string bgWide " (x8"
+string bgLocal " (xSlot"
+string bgZero " xZero"
+string bgBare " xDrop xDrop sEnterBare fTop"
+string bgArg " xArg"
+string bgEnter " xDrop (sEnter"
+string bgFrame ") fEnter"
+string bgTop ") fTop"
+string bgCall " xDrop xArg"
+string bgThen " (xThen (sCall"
+string bgAssign " xDrop xDrop (sAssign"
+string bgBinary " xDrop xDrop (sBinary "
+string bgLoad " xDrop xDrop (sLoad"
+string bgStore " xDrop xDrop (sStore"
+string bgTarget ") (fTarget"
+string bgAddress " xDrop xDrop (sAddress"
+string bgJump " xDrop xDrop (sJump"
+string bgBranch " xDrop xDrop (sBranch cc"
+string bgCapture " xKeep xDrop (sCapture"
+string bgReturn " xDrop xKeep (sReturn"
+string bgNone ") fNone"
+string bgSlotGuard ") (fSlot"
+string bgCodes "EqNeLtGtLeGe"
+string bgOp "(sOp"
+string bgSat "sSat"
+string bgUnsigned "(sUnsigned"
+
+proc bgText p src n
+local c
+again:
+c = load8 src
+store8 p c
+src = src + 1
+p = p + 1
+n = n - 1
+if n != 0 goto again
+return p
+end
+
+proc bgChar p c
+store8 p c
+p = p + 1
+return p
+end
+
+proc bgDigit p n
+n = n + 48
+store8 p n
+p = p + 1
+return p
+end
+
+proc bgByte p v
+local h a b
+h = addr bgHex
+a = v >> 4
+a = a & 15
+b = v & 15
+a = h + a
+b = h + b
+a = load8 a
+b = load8 b
+store8 p 32
+store8 p 98 1
+store8 p a 2
+store8 p b 3
+p = p + 4
+return p
+end
+
+proc bgBytes p v n
+again:
+p = call bgByte p v
+v = v >> 8
+n = n - 1
+if n != 0 goto again
+p = call bgChar p 41
+return p
+end
+
+proc bgTape p t n
+local s a v
+if n <= 10 goto leaf
+s = addr bgJoin
+p = call bgText p s 7
+a = n / 2
+p = call bgTape p t a
+p = call bgChar p 32
+t = t + a
+n = n - a
+p = call bgTape p t n
+goto close
+leaf:
+s = addr bgLeaf
+p = call bgText p s 2
+if n < 10 goto digit
+p = call bgDigit p 1
+a = 0
+goto last
+digit:
+a = n
+last:
+p = call bgDigit p a
+again:
+v = load8 t
+p = call bgByte p v
+t = t + 1
+n = n - 1
+if n != 0 goto again
+close:
+p = call bgChar p 41
+return p
+end
+
+proc bgFits v
+if v <= 0x7fffffff goto yes
+if v < 0xffffffff80000000 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+proc bgSmall v
+if v <= 127 goto yes
+if v < 0xffffffffffffff80 goto no
+yes:
+return 1
+no:
+return 0
+end
+
+proc bgSigned p v short
+local s
+if short == 0 goto wide
+s = addr bgShort
+p = call bgText p s 5
+p = call bgBytes p v 1
+return p
+wide:
+s = addr bgLong
+p = call bgText p s 6
+p = call bgBytes p v 4
+return p
+end
+
+proc bgAuto p v
+local z
+z = call bgSmall v
+p = call bgSigned p v z
+return p
+end
+
+proc bgHome p slot
+local d
+d = slot * 8
+d = 0 -% d
+p = call bgAuto p d
+return p
+end
+
+proc bgVal p a
+local slot v s z
+slot = load64 a
+v = load64 a 8
+if slot == 0 goto imm
+s = addr bgLocal
+p = call bgText p s 7
+p = call bgHome p slot
+goto close
+imm:
+s = addr bgImm
+p = call bgText p s 6
+z = call bgFits v
+if z == 0 goto wide
+p = call bgSigned p v 0
+goto close
+wide:
+s = addr bgWide
+p = call bgText p s 4
+p = call bgBytes p v 8
+close:
+p = call bgChar p 41
+return p
+end
+
+proc bgVals p a n
+again:
+if n == 0 goto done
+p = call bgVal p a
+a = a + 16
+n = n - 1
+goto again
+done:
+return p
+end
+
+proc bgCalc p k
+local s
+if k == 2 goto sat
+if k < 3 goto op
+if k <= 4 goto pair
+if k <= 6 goto div
+k = k - 3
+goto op
+pair:
+k = k - 1
+op:
+s = addr bgOp
+p = call bgText p s 4
+goto code
+div:
+s = addr bgUnsigned
+p = call bgText p s 10
+k = k - 4
+code:
+p = call bgByte p k
+p = call bgChar p 41
+return p
+sat:
+s = addr bgSat
+p = call bgText p s 4
+return p
+end
+
+proc bgBegin p n frame
+local s
+if n > 6 goto bad
+if frame > 960 goto bad
+s = frame % 16
+if s != 0 goto bad
+s = n * 8
+if frame < s goto bad
+if frame != 0 goto alloc
+s = addr bgBare
+p = call bgText p s 28
+return p
+alloc:
+s = addr bgArg
+p = call bgText p s 5
+p = call bgDigit p n
+s = addr bgEnter
+p = call bgText p s 14
+p = call bgDigit p n
+p = call bgAuto p frame
+if n == 0 goto top
+s = addr bgFrame
+p = call bgText p s 8
+p = call bgDigit p n
+return p
+top:
+s = addr bgTop
+p = call bgText p s 6
+return p
+bad:
+return 0
+end
+
+proc bgInvoke p a n d
+local s
+s = addr bgCall
+p = call bgText p s 11
+p = call bgDigit p n
+s = addr bgThen
+p = call bgText p s 14
+p = call bgDigit p n
+p = call bgVals p a n
+p = call bgSigned p d 0
+p = call bgChar p 41
+s = addr bgArg
+p = call bgText p s 5
+p = call bgDigit p n
+s = addr bgTop
+p = call bgText p s 6
+return p
+end
+
+proc bgMem p d
+local s
+if d != 0 goto offset
+s = addr bgZero
+p = call bgText p s 6
+return p
+offset:
+p = call bgAuto p d
+return p
+end
+
+proc bgMemory p a w d k
+local s
+if w == 1 goto valid
+if w == 2 goto valid
+if w == 4 goto valid
+if w != 8 goto bad
+valid:
+if k == 5 goto write
+s = addr bgLoad
+p = call bgText p s 19
+p = call bgByte p w
+p = call bgVal p a
+p = call bgMem p d
+return p
+write:
+s = addr bgStore
+p = call bgText p s 20
+p = call bgByte p w
+p = call bgVals p a 2
+p = call bgMem p d
+s = addr bgTarget
+p = call bgText p s 10
+p = call bgByte p w
+p = call bgVal p a
+p = call bgMem p d
+p = call bgChar p 41
+return p
+bad:
+return 0
+end
+
+proc bgSize a
+local slot v
+slot = load64 a
+if slot == 0 goto imm
+if slot <= 16 goto small
+return 7
+small:
+return 4
+imm:
+v = load64 a 8
+v = call bgFits v
+if v == 0 goto wide
+return 7
+wide:
+return 10
+end
+
+proc bgControl p a k sub d n
+local s m b
+if k == 11 goto leave
+if k == 7 goto jump
+if sub == 0 goto bad
+if sub > 6 goto bad
+s = addr bgBranch
+p = call bgText p s 24
+s = addr bgCodes
+b = sub - 1
+b = b * 2
+s = s + b
+p = call bgText p s 2
+p = call bgVals p a 2
+m = call bgSize a
+b = a + 16
+b = call bgSize b
+m = m + b
+m = m + 5
+if n == m goto short
+m = m + 4
+if n != m goto bad
+goto near
+jump:
+s = addr bgJump
+p = call bgText p s 19
+if n == 2 goto short
+if n != 5 goto bad
+near:
+p = call bgSigned p d 0
+goto none
+short:
+s = call bgSmall d
+if s == 0 goto bad
+p = call bgSigned p d 1
+goto none
+leave:
+s = addr bgReturn
+p = call bgText p s 21
+p = call bgVal p a
+none:
+s = addr bgNone
+p = call bgText p s 7
+return p
+bad:
+return 0
+end
+
+proc bgStmt p rec n
+local k sub dst d a s
+k = load64 rec
+sub = load64 rec 8
+dst = load64 rec 16
+d = load64 rec 24
+a = rec + 48
+s = call bgFits d
+if s == 0 goto bad
+if k == 1 goto enter
+if k == 9 goto invoke
+if k == 7 goto control
+if k == 8 goto control
+if k == 11 goto control
+if k == 5 goto memory
+if dst == 0 goto bad
+if dst > 120 goto bad
+if k == 4 goto memory
+if k == 6 goto address
+if k == 10 goto capture
+if k == 3 goto binary
+if k != 2 goto bad
+s = addr bgAssign
+p = call bgText p s 21
+p = call bgVal p a
+goto save
+binary:
+if sub == 0 goto bad
+if sub > 11 goto bad
+s = addr bgBinary
+p = call bgText p s 22
+p = call bgCalc p sub
+p = call bgVals p a 2
+goto save
+capture:
+s = addr bgCapture
+p = call bgText p s 22
+goto save
+address:
+s = addr bgAddress
+p = call bgText p s 22
+p = call bgSigned p d 0
+goto save
+memory:
+p = call bgMemory p a sub d k
+if p == 0 goto bad
+if k == 5 goto done
+save:
+p = call bgHome p dst
+s = addr bgSlotGuard
+p = call bgText p s 8
+p = call bgHome p dst
+p = call bgChar p 41
+done:
+return p
+enter:
+p = call bgBegin p sub dst
+return p
+invoke:
+if sub > 6 goto bad
+p = call bgInvoke p a sub d
+return p
+control:
+p = call bgControl p a k sub d n
+return p
+bad:
+return 0
+end
+
+proc bindGoal rec tape out
+local n pc a stop v s p
+n = load64 rec 152
+if n == 0 goto bad
+if n > 80 goto bad
+pc = load64 rec 144
+if pc > 0x7fffffff goto bad
+a = rec + 48
+stop = rec + 144
+check:
+s = load64 a
+if s > 120 goto bad
+if s == 0 goto next
+v = load64 a 8
+if v != 0 goto bad
+next:
+a = a + 16
+if a < stop goto check
+s = addr bgHead
+p = call bgText out s 10
+p = call bgBytes p pc 8
+p = call bgChar p 32
+p = call bgTape p tape n
+p = call bgStmt p rec n
+if p == 0 goto bad
+n = p - out
+return n
+bad:
+return 0
+end

@@ -1,0 +1,128 @@
+import BindPublishFlow
+system implements LinkProfile
+
+# Every file records its own end ordinal. The same monotone sequence
+# drives the checked proof terms and the required checker receipts.
+string bpBase "import MachineRows"
+string bpJoin "import BoundRows"
+string bpPaid "import Rates"
+string bpStack "import StackTable"
+string bpFixed "import DescriptorBytes"
+string bpPC "import GatePC"
+string bpRoot "Proof"
+string bpExtension ".form"
+space bpName 32
+space bpPart 160000
+space bpEnds 80000
+
+proc bpLine p word
+p = call bindText p word
+p = call bgChar p 10
+return p
+end
+
+proc bpStart s
+local p t paid
+p = addr bpPart
+t = addr bpBase
+p = call bpLine p t
+t = addr bpJoin
+p = call bpLine p t
+paid = load64 s 24
+if paid == 0 goto plain
+t = addr bpPaid
+p = call bpLine p t
+t = addr bpStack
+goto ready
+plain:
+t = addr bpFixed
+p = call bpLine p t
+t = addr bpPC
+ready:
+p = call bpLine p t
+store64 s p 56
+store64 s 0 64
+return 1
+end
+
+proc bpStem p part
+local scale
+scale = 1000
+pad:
+if part >= scale goto number
+p = call bgChar p 48
+scale = scale / 10
+goto pad
+number:
+p = call bindNumber p part
+return p
+end
+
+proc bpFile name part
+local p t
+t = addr bpRoot
+p = call bindText name t
+p = call bpStem p part
+t = addr bpExtension
+p = call bindText p t
+store8 p 0
+return name
+end
+
+# At most 128 table leaves, and a fixed reserve for the final row, its
+# charge and the join proof. Enforce the source limit on the result too.
+proc bpClose s
+local out first last part base size name ok
+out = load64 s 56
+first = load64 s 64
+last = load64 s 40
+part = load64 s 48
+part = part + 1
+out = call bindSheet out first last part
+if out == 0 goto bad
+base = addr bpPart
+size = out - base
+if size > 131072 goto bad
+name = addr bpName
+name = call bpFile name part
+ok = call bindFile name base size
+if ok == 0 goto bad
+base = addr bpEnds
+size = part * 8
+base = base + size
+store64 base last
+store64 s part 48
+return 1
+bad:
+return 0
+end
+
+proc bpRow s rec paid
+local pass last first size base out ok
+pass = load64 s 24
+if paid != pass goto skip
+last = load64 s 40
+first = load64 s 64
+if first == 0 goto write
+size = last - first
+if size >= 127 goto flush
+base = addr bpPart
+out = load64 s 56
+size = out - base
+if size <= 79000 goto write
+flush:
+ok = call bpClose s
+if ok == 0 goto bad
+ok = call bpStart s
+write:
+out = load64 s 56
+last = last + 1
+out = call bwRow s rec last out
+if out == 0 goto bad
+store64 s last 40
+store64 s out 56
+skip:
+return 1
+bad:
+return 0
+end

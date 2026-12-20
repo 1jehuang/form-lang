@@ -1,0 +1,393 @@
+import BindBudgetFlow
+system implements LinkProfile
+
+string bbgRelS " (zRel"
+string bbgPlus " (oPlus32"
+string bbgLowS " (zLow"
+string bbgAheadS " (zAhead"
+string bbgNext " (zNext"
+string bbgSize " (zExact (zSize "
+string bbgClose "))"
+string bbgBound " Bound0"
+string bbgGen " zG"
+string bbgRoom " zR"
+string bbgSlack " (zSlack (zFee zP"
+string bbgW " zW"
+string bbgF " zF"
+string bbgCeil " (zCeiling zP"
+string bbgZero " xZero"
+string bbgBare " ZEnter_bare"
+string bbgEnter " (ZEnter_arity"
+string bbgBytes " (zBytes"
+string bbgSlotsS " (zSlots zP"
+string bbgTimes " (zExact (zTimes"
+string bbgEight " zEight)))"
+string bbgArgs " (zArgs"
+string bbgNo " (zNoArgs"
+string bbgArgPad " (zSlack zW"
+string bbgApply " (zApplies zP"
+string bbgCall " (ZCall_arity"
+string bbgWalk " (ZCall_walk"
+string bbgElf " (ZCall_elf"
+string bbgEvent " (ZCall_event"
+string bbgEdge " (zEdge zP"
+string bbgNode " zP"
+string bbgKeepC " xNone zKeepClass zEmpty"
+string bbgWalkC " zCharge zWalkClass zNCharge"
+string bbgElfC " zCharge zElfClass zNCharge"
+string bbgEventC " zCharge zEventClass zNCharge"
+string bbgFeeds " xFeedsArg"
+string bbgStart "fk_1_kernelStart"
+string bbgTrap "fk_1_kernelTrap"
+
+proc bbgNum p s v
+p = call bindText p s
+p = call bindNumber p v
+return p
+end
+
+proc bbgLE p v n
+loop:
+p = call bgByte p v
+v = v >> 8
+n = n - 1
+if n != 0 goto loop
+return p
+end
+
+proc bbgRel p a b
+local s d
+d = b -% a
+s = addr bbgRelS
+p = call bindText p s
+p = call bbgLE p a 3
+p = call bbgLE p d 4
+p = call bbgLE p b 3
+s = addr bbgPlus
+p = call bindText p s
+p = call bbgLE p a 4
+p = call bgBytes p d 4
+p = call bgChar p 41
+return p
+end
+
+proc bbgLow p a
+local s
+s = addr bbgLowS
+p = call bindText p s
+p = call bgBytes p a 3
+return p
+end
+
+proc bbgAhead p a b
+local s d
+s = addr bbgAheadS
+p = call bindText p s
+p = call bbgLow p a
+p = call bbgLow p b
+d = b - a
+p = call bbgLE p d 3
+p = call bbgRel p a b
+p = call bgChar p 41
+return p
+end
+
+proc bbgPast p ctx a n target
+local s t b
+t = call bcTape ctx a n
+if t == 0 goto bad
+b = a + n
+s = addr bbgNext
+p = call bindText p s
+p = call bbgLow p a
+p = call bgChar p 32
+p = call bgTape p t n
+p = call bbgLow p b
+p = call bgByte p n
+s = addr bbgSize
+p = call bindText p s
+p = call bgTape p t n
+s = addr bbgClose
+p = call bindText p s
+p = call bbgRel p a b
+p = call bgChar p 41
+p = call bbgRel p b target
+return p
+bad:
+return 0
+end
+
+proc bbgPad p n
+local s
+s = addr bbgW
+p = call bbgNum p s n
+s = addr bbgF
+p = call bbgNum p s n
+s = addr bbgClose
+p = call bindText p s
+return p
+end
+
+proc bbgPrice p target cap
+local s cost n
+cost = call bindCost target
+if cost == 0 goto bad
+if cost > cap goto bad
+n = cap - cost
+if n > 225 goto bad
+s = addr bbgRoom
+p = call bbgNum p s target
+s = addr bbgSlack
+p = call bbgNum p s target
+p = call bgChar p 41
+p = call bbgPad p n
+return p
+bad:
+return 0
+end
+
+proc bbgRaw p ctx index
+local pc target s d b
+if index == 49 goto trap
+pc = 0x100206
+s = addr bbgStart
+target = call bindSymbol ctx s 16
+goto quote
+trap:
+pc = 0x1004b8
+s = addr bbgTrap
+target = call bindSymbol ctx s 15
+quote:
+if target == 0 goto bad
+if target >= 16777216 goto bad
+b = pc + 5
+d = target -% b
+p = call bgSigned p d 0
+s = addr bbgBound
+p = call bindText p s
+p = call bbgPast p ctx pc 5 target
+if p == 0 goto bad
+s = addr bbgCeil
+p = call bbgNum p s target
+p = call bbgPrice p target 225
+return p
+bad:
+return 0
+end
+
+proc bbgGenerated p pc
+local s
+s = addr bbgGen
+p = call bbgNum p s pc
+s = addr bbgBound
+p = call bindText p s
+return p
+end
+
+proc bbgSlots p pc
+local s
+s = addr bbgSlotsS
+p = call bbgNum p s pc
+p = call bgChar p 41
+return p
+end
+
+proc bbgEntry p rec
+local pc a f s n
+pc = load64 rec 144
+a = load64 rec 8
+f = load64 rec 16
+if f == 0 goto bare
+p = call bgAuto p f
+p = call bbgGenerated p pc
+s = addr bbgEnter
+p = call bbgNum p s a
+p = call bgAuto p f
+p = call bgChar p 41
+goto bytes
+bare:
+s = addr bbgZero
+p = call bindText p s
+p = call bbgGenerated p pc
+s = addr bbgBare
+p = call bindText p s
+bytes:
+s = addr bbgBytes
+p = call bindText p s
+p = call bbgSlots p pc
+p = call bbgLE p f 2
+s = addr bbgTimes
+p = call bindText p s
+p = call bbgSlots p pc
+s = addr bbgEight
+p = call bindText p s
+if a == 0 goto none
+s = addr bbgArgs
+p = call bbgNum p s a
+p = call bbgSlots p pc
+s = addr bbgArgPad
+p = call bbgNum p s a
+n = f / 8
+n = n - a
+p = call bbgPad p n
+goto apply
+none:
+s = addr bbgNo
+p = call bindText p s
+p = call bbgSlots p pc
+p = call bgChar p 41
+apply:
+s = addr bbgApply
+p = call bbgNum p s pc
+p = call bgChar p 41
+return p
+end
+
+# bcFlag emits a space, z, then K, W, E(lf) or E(vent).
+proc bbgClass p owner rec
+local q c
+q = call bcFlag p owner rec
+c = load8 p 2
+if c == 75 goto keep
+if c == 87 goto walk
+c = load8 p 3
+if c == 108 goto elf
+return 3
+elf:
+return 2
+walk:
+return 1
+keep:
+return 0
+end
+
+proc bbgCase p rec mode d
+local a s v n
+a = load64 rec 8
+v = rec + 48
+if mode == 1 goto walk
+if mode == 2 goto elf
+if mode == 3 goto event
+s = addr bbgCall
+p = call bbgNum p s a
+n = a
+goto args
+walk:
+if a != 5 goto bad
+s = addr bbgWalk
+n = 2
+goto special
+elf:
+if a != 3 goto bad
+s = addr bbgElf
+n = 2
+goto special
+event:
+if a != 3 goto bad
+s = addr bbgEvent
+n = 1
+special:
+p = call bindText p s
+args:
+p = call bgSigned p d 0
+p = call bgVals p v n
+if mode != 1 goto done
+v = v + 48
+p = call bgVals p v 2
+done:
+p = call bgChar p 41
+return p
+bad:
+return 0
+end
+
+proc bbgRate p rec owner target mode
+local s cap pc a
+cap = load64 owner 160
+pc = load64 owner 144
+s = addr bbgEdge
+p = call bbgNum p s pc
+s = addr bbgNode
+p = call bbgNum p s target
+p = call bcFlag p owner rec
+s = addr bbgKeepC
+if mode == 0 goto price
+cap = cap + 42
+s = addr bbgWalkC
+if mode == 1 goto price
+s = addr bbgElfC
+if mode == 2 goto price
+s = addr bbgEventC
+price:
+p = call bindText p s
+p = call bbgPrice p target cap
+if p == 0 goto bad
+s = addr bbgFeeds
+a = load64 rec 8
+p = call bbgNum p s a
+return p
+bad:
+return 0
+end
+
+proc bbgVisit p ctx rec owner
+local pc n b first last target d mode s v
+pc = load64 rec 144
+n = load64 rec 152
+b = pc + n
+first = load64 owner 144
+last = load64 owner 168
+if first > pc goto bad
+if last < b goto bad
+if last >= 16777216 goto bad
+s = load64 rec 32
+v = load64 rec 40
+target = call bindSymbol ctx s v
+if target == 0 goto bad
+if target >= 16777216 goto bad
+d = target -% b
+v = load64 rec 24
+if v != d goto bad
+mode = call bbgClass p owner rec
+p = call bgSigned p d 0
+p = call bbgGenerated p first
+p = call bbgCase p rec mode d
+if p == 0 goto bad
+p = call bbgAhead p first pc
+p = call bbgAhead p b last
+p = call bbgPast p ctx pc n target
+if p == 0 goto bad
+p = call bbgRate p rec owner target mode
+return p
+bad:
+return 0
+end
+
+proc bindBudget ctx rec owner index out
+local n p k v
+n = call bindCharge ctx rec owner index out
+if n == 0 goto bad
+if n > 2048 goto bad
+store8 out 122
+p = out + n
+if index < 112 goto raw
+k = load64 owner
+if k != 1 goto bad
+v = load64 owner 160
+if v > 225 goto bad
+k = load64 rec
+if k == 1 goto enter
+p = call bbgVisit p ctx rec owner
+return p
+enter:
+if owner != rec goto bad
+p = call bbgEntry p rec
+return p
+raw:
+if rec != 0 goto bad
+if owner != 0 goto bad
+p = call bbgRaw p ctx index
+return p
+bad:
+return 0
+end

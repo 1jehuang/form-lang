@@ -1,0 +1,309 @@
+import BindMatchFlow
+system implements LinkProfile
+
+# One cursor over the parsed assembly of this module. The independently
+# visited Form declarations must consume every record, in order, including
+# labels, captures, unused procedures and untaken arms. Match symbolic
+# operands BEFORE relocation and before the file bytes enter the proof.
+# state: record, stop, consumed operands, slots, ordinal, arity, phase.
+space bsmState 56
+space bsmLocals 30720
+space bsmFunction 256
+space bsmName 4160
+space bsmLiteral 8
+
+proc bsLen p
+local q c
+q = p
+again:
+c = load8 q
+if c == 0 goto done
+q = q + 1
+goto again
+done:
+q = q - p
+return q
+end
+
+proc bsEq a b
+local x y
+again:
+x = load8 a
+y = load8 b
+if x != y goto no
+if x == 0 goto yes
+a = a + 1
+b = b + 1
+goto again
+yes:
+return 1
+no:
+return 0
+end
+
+proc bsBytes a b n
+local x y
+again:
+if n == 0 goto yes
+x = load8 a
+y = load8 b
+if x != y goto no
+a = a + 1
+b = b + 1
+n = n - 1
+goto again
+yes:
+return 1
+no:
+return 0
+end
+
+proc bsSlot name
+local t i n s ok
+s = addr bsmState
+n = load64 s 24
+t = addr bsmLocals
+i = 0
+again:
+if i >= n goto none
+i = i + 1
+ok = call bsEq name t
+if ok != 0 goto yes
+t = t + 256
+goto again
+yes:
+return i
+none:
+return 0
+end
+
+proc bsLocal name
+local s i p ok
+s = addr bsmState
+ok = load64 s 48
+if ok != 1 goto bad
+i = load64 s 24
+if i >= 120 goto bad
+ok = call bsSlot name
+if ok != 0 goto bad
+p = addr bsmLocals
+ok = i * 256
+p = p + ok
+ok = call bjCopy p name 256
+if ok == 0 goto bad
+i = i + 1
+store64 s i 24
+return 1
+bad:
+return 0
+end
+
+proc bsAtom i slot value
+local s r x d
+s = addr bsmState
+r = load64 s
+x = load64 s 8
+if r >= x goto bad
+x = load64 s 16
+if i != x goto bad
+if i >= 6 goto bad
+d = i * 16
+d = r + d
+x = load64 d 48
+if x != slot goto bad
+x = load64 d 56
+if x != value goto bad
+i = i + 1
+store64 s i 16
+return 1
+bad:
+return 0
+end
+
+proc bsOperand i name
+local v d slot ok
+v = 0
+slot = call bsSlot name
+if slot != 0 goto check
+d = addr bsmLiteral
+ok = call bsValue name d
+if ok == 0 goto bad
+v = load64 d
+check:
+ok = call bsAtom i slot v
+return ok
+bad:
+return 0
+end
+
+proc bsmArgs kind sub
+if kind == 2 goto one
+if kind == 3 goto two
+if kind == 4 goto one
+if kind == 5 goto two
+if kind == 8 goto two
+if kind == 9 goto arity
+if kind == 11 goto one
+return 0
+one:
+return 1
+two:
+return 2
+arity:
+return sub
+end
+
+proc bsmSymbol r kind sub name
+local base p t n s
+n = load64 r 40
+if name == 0 goto empty
+if n == 0 goto bad
+s = call bsLen name
+if s == 0 goto bad
+if s > 4095 goto bad
+base = addr bsmName
+p = base
+if kind == 6 goto suffix
+if kind == 9 goto procName
+if kind == 1 goto procName
+t = addr baLab
+p = call bindText p t
+s = addr bsmState
+sub = load64 s 32
+goto decorated
+procName:
+t = addr baFn
+p = call bindText p t
+decorated:
+p = call bindNumber p sub
+p = call bgChar p 95
+suffix:
+p = call bindText p name
+s = p - base
+if s != n goto bad
+t = load64 r 32
+s = call bsBytes base t n
+return s
+empty:
+if n != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bsCheck kind sub dst name disp
+local s r x n
+s = addr bsmState
+x = load64 s 48
+if x != 2 goto bad
+r = load64 s
+x = load64 s 8
+if r >= x goto bad
+x = load64 r
+if x != kind goto bad
+x = load64 r 8
+if x != sub goto bad
+x = load64 r 16
+if x != dst goto bad
+x = load64 r 24
+if x != disp goto bad
+n = call bsmArgs kind sub
+x = load64 s 16
+if n != x goto bad
+x = call bsmSymbol r kind sub name
+if x == 0 goto bad
+r = r + 176
+store64 s r
+store64 s 0 16
+return 1
+bad:
+return 0
+end
+
+proc bsOpen name arity
+local s n p ok
+s = addr bsmState
+n = load64 s 48
+if n != 0 goto bad
+if arity > 6 goto bad
+p = addr bsmFunction
+ok = call bjCopy p name 256
+if ok == 0 goto bad
+ok = call bsHeading name
+if ok == 0 goto bad
+store64 s 0 24
+n = load64 s 32
+n = n + 1
+store64 s n 32
+store64 s arity 40
+store64 s 1 48
+return 1
+bad:
+return 0
+end
+
+proc bsStart
+local s n arity name ok
+s = addr bsmState
+n = load64 s 48
+if n != 1 goto bad
+n = load64 s 24
+arity = load64 s 40
+if n < arity goto bad
+n = n + 1
+n = n / 2
+n = n * 16
+store64 s 2 48
+name = addr bsmFunction
+ok = call bsCheck 1 arity n name 0
+return ok
+bad:
+return 0
+end
+
+proc bsStop
+local s r n
+s = addr bsmState
+n = load64 s 48
+if n != 2 goto bad
+n = load64 s 16
+if n != 0 goto bad
+r = load64 s
+n = load64 s 8
+if r == n goto done
+n = load64 r
+if n != 1 goto bad
+done:
+store64 s 0 48
+return 1
+bad:
+return 0
+end
+
+proc bsRows records count
+local s stop
+s = addr bsmState
+store64 s records
+stop = count * 176
+stop = records + stop
+store64 s stop 8
+store64 s 0 16
+store64 s 0 24
+store64 s 0 32
+store64 s 0 40
+store64 s 0 48
+return 1
+end
+
+proc bsClosed
+local s r n
+s = addr bsmState
+n = load64 s 48
+if n != 0 goto bad
+r = load64 s
+n = load64 s 8
+if r != n goto bad
+return 1
+bad:
+return 0
+end

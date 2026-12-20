@@ -28,7 +28,7 @@ echo 'form: OK'
 # Bind the trusted input adapters and every required proof source. This
 # pin is for review of the proof chain, NOT a digest of an output ELF.
 evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-[[ ${evidence%% *} == 597a4e52ce2dec561e4ae375f83002da6f58c75195e63bbd124cf2d1b2d5fc08 ]] || {
+[[ ${evidence%% *} == 0836da29ea6c0dbdb1ccee34d5de72709c657b809c27a5a4db2aab8885f4cbd8 ]] || {
   echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
 }
 check_bytes() {
@@ -122,7 +122,7 @@ build_abi() (
   bash "$src/check-link.sh" form-kernel.elf || {
     echo 'Form Kernel: supervisor differs from checked source-to-x86 link' >&2; exit 1;
   }
-  check_bytes kernel "$d/abi/form-kernel.elf"
+  check_bytes kernel "$d/abi/form-kernel.elf" "$d/abi"
   assemble_unlinked Pack
   assemble_unlinked Run
   assemble_unlinked Bind

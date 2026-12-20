@@ -1,0 +1,222 @@
+import BindConstantsFlow
+system implements LinkProfile
+space bsiRows 1081344
+space bsiCount 8
+space bsiTemp 8
+string bsiConst "const"
+string bsiMask "mask"
+
+proc bsiDigit c
+if c < 48 goto bad
+if c <= 57 goto dec
+c = c | 32
+if c < 97 goto bad
+if c > 102 goto bad
+c = c - 87
+return c
+dec:
+c = c - 48
+return c
+bad:
+return 16
+end
+
+proc bsNum name dst
+local base limit last v c d
+base = 10
+limit = 1844674407370955161
+last = 5
+c = load8 name
+if c != 48 goto begin
+c = load8 name 1
+if c != 120 goto begin
+base = 16
+limit = 0xfffffffffffffff
+last = 15
+name = name + 2
+begin:
+v = 0
+loop:
+c = load8 name
+d = call bsiDigit c
+if d >= base goto bad
+if v > limit goto bad
+if v < limit goto accumulate
+if d > last goto bad
+accumulate:
+v = v * base
+v = v + d
+name = name + 1
+c = load8 name
+if c != 0 goto loop
+store64 dst v
+return 1
+bad:
+return 0
+end
+
+proc bsConstants
+local p
+p = addr bsiCount
+store64 p 0
+return 1
+end
+
+proc bsiFind name
+local p n ok
+p = addr bsiCount
+n = load64 p
+p = addr bsiRows
+loop:
+if n == 0 goto absent
+ok = call bsEq p name
+if ok == 1 goto found
+p = p + 264
+n = n - 1
+goto loop
+found:
+return p
+absent:
+return 0
+end
+
+proc bsiKey p
+local c i lower
+i = 0
+loop:
+c = load8 p
+if c == 0 goto done
+if i >= 255 goto bad
+if c == 95 goto next
+lower = c | 32
+if lower < 97 goto digit
+if lower <= 122 goto next
+digit:
+if i == 0 goto bad
+if c < 48 goto bad
+if c > 57 goto bad
+next:
+i = i + 1
+p = p + 1
+goto loop
+done:
+if i == 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bsAdd name value
+local count n ok p offset q
+count = addr bsiCount
+n = load64 count
+if n >= 4096 goto bad
+ok = call bsiKey name
+if ok == 0 goto bad
+p = call bsiFind name
+if p != 0 goto bad
+p = addr bsiRows
+offset = n * 264
+p = p + offset
+q = call bindText p name
+store8 q 0
+store64 p value 256
+n = n + 1
+store64 count n
+return 1
+bad:
+return 0
+end
+
+proc bsValue name dst
+local c p v
+c = load8 name
+if c < 48 goto lookup
+if c > 57 goto lookup
+v = call bsNum name dst
+return v
+lookup:
+p = call bsiFind name
+if p == 0 goto bad
+v = load64 p 256
+store64 dst v
+return 1
+bad:
+return 0
+end
+
+proc bsJoin out a b
+local x y p
+x = call bsLen a
+y = call bsLen b
+if x == 0 goto bad
+if y == 0 goto bad
+x = x + y
+if x > 254 goto bad
+p = call bindText out a
+store8 p 95
+p = p + 1
+p = call bindText p b
+store8 p 0
+return 1
+bad:
+return 0
+end
+
+proc bsiCombine op x y dst
+local c v
+c = load8 op
+if c == 0 goto bad
+v = load8 op 1
+if v != 0 goto bad
+if c == 38 goto both
+if c == 124 goto either
+if c != 94 goto bad
+v = x ^ y
+goto save
+both:
+v = x & y
+goto save
+either:
+v = x | y
+save:
+store64 dst v
+return 1
+bad:
+return 0
+end
+
+proc bsConst t n
+local word key p ok x y dst op
+if n == 3 goto keyword
+if n != 5 goto bad
+keyword:
+word = load64 t
+p = addr bsiConst
+ok = call bsEq word p
+if ok == 1 goto expression
+p = addr bsiMask
+ok = call bsEq word p
+if ok == 0 goto bad
+expression:
+key = load64 t 8
+dst = addr bsiTemp
+p = load64 t 16
+ok = call bsValue p dst
+if ok == 0 goto bad
+x = load64 dst
+if n == 3 goto define
+op = load64 t 24
+p = load64 t 32
+ok = call bsValue p dst
+if ok == 0 goto bad
+y = load64 dst
+ok = call bsiCombine op x y dst
+if ok == 0 goto bad
+x = load64 dst
+define:
+ok = call bsAdd key x
+return ok
+bad:
+return 0
+end

@@ -1,0 +1,447 @@
+import BindGlobalsFlow
+system implements LinkProfile
+
+# Validated ELF32 context. State: RO cursor, BSS cursor, boot seen, RO limit.
+string bdMismatch "machine input: string mismatch: "
+space bdError 384
+string bdBss ".bss"
+string bdPage ".balign 4096"
+string bdAlign ".balign 16"
+string bdTss "bootTSS"
+string bdIdt "bootIDT"
+string bdSmall ".zero 104"
+string bdLarge ".zero 528"
+string bdText ".text"
+string bdSection ".section .rodata"
+string bdGlobal ".globl "
+string bdZero ".zero "
+string bdAscii ".asciz "
+string bdCode ".code32"
+string bdWide ".code64"
+string bdLong ".long "
+string bdQuad ".quad "
+string bdWord ".word "
+string bdData ".data"
+string bdFour ".balign 4"
+
+proc bindDataStart ctx state
+local base p n t x ro rw limit a size q seen
+base = load64 ctx
+p = load32 base 32
+p = base + p
+n = load16 base 48
+ro = load64 ctx 40
+rw = load64 ctx 72
+rw = rw + 4095
+rw = rw & 0xfffffffffffff000
+limit = load64 ctx 80
+if rw >= limit goto bad
+store64 state ro
+store64 state rw 8
+store64 state 0 16
+seen = 0
+loop:
+if n == 0 goto done
+t = load32 p 4
+a = load32 p 12
+size = load32 p 20
+if t == 8 goto bss
+if t != 1 goto next
+if a != ro goto next
+x = seen & 1
+if x != 0 goto bad
+x = load32 p 8
+if x != 2 goto bad
+q = load32 p 16
+q = base + q
+x = load64 ctx 56
+if q != x goto bad
+x = ro + size
+q = load64 ctx 48
+if x > q goto bad
+store64 state x 24
+seen = seen + 1
+goto next
+bss:
+x = load32 p 8
+if x != 3 goto bad
+if a != rw goto bad
+x = a + size
+if x != limit goto bad
+if seen >= 2 goto bad
+seen = seen + 2
+next:
+p = p + 40
+n = n - 1
+goto loop
+done:
+if seen != 3 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bdPrefix p stop s
+local c x
+loop:
+c = load8 s
+if c == 0 goto done
+if p >= stop goto bad
+x = load8 p
+if x != c goto bad
+p = p + 1
+s = s + 1
+goto loop
+done:
+return p
+bad:
+return 0
+end
+
+proc bdLine p stop s
+local q x
+if p == 0 goto bad
+q = call bdPrefix p stop s
+if q == 0 goto bad
+if q >= stop goto bad
+x = load8 q
+if x != 10 goto bad
+q = q + 1
+return q
+bad:
+return 0
+end
+
+proc bdLabel p stop name n
+local x y
+if p == 0 goto bad
+loop:
+if p >= stop goto bad
+if n == 0 goto colon
+x = load8 p
+y = load8 name
+if x != y goto bad
+p = p + 1
+name = name + 1
+n = n - 1
+goto loop
+colon:
+x = load8 p
+if x != 58 goto bad
+p = p + 1
+if p >= stop goto bad
+x = load8 p
+if x != 10 goto bad
+p = p + 1
+return p
+bad:
+return 0
+end
+
+proc bdBoot ctx state p stop
+local s x a
+x = load64 state 16
+if x != 0 goto bad
+a = load64 state 8
+s = addr bdTss
+x = call bindSymbol ctx s 7
+if x != a goto bad
+p = call bdLabel p stop s 7
+s = addr bdSmall
+p = call bdLine p stop s
+s = addr bdAlign
+p = call bdLine p stop s
+s = addr bdIdt
+a = a + 112
+x = call bindSymbol ctx s 7
+if x != a goto bad
+p = call bdLabel p stop s 7
+s = addr bdLarge
+p = call bdLine p stop s
+s = addr bdText
+p = call bdLine p stop s
+if p == 0 goto bad
+a = a + 528
+x = load64 ctx 80
+if a > x goto bad
+store64 state a 8
+store64 state 1 16
+return p
+bad:
+return 0
+end
+
+proc bdSpace ctx state p stop va
+local a x s n
+x = load64 state 16
+if x != 1 goto bad
+a = load64 state 8
+a = a + 4095
+a = a & 0xfffffffffffff000
+if a != va goto bad
+s = addr bdZero
+p = call bdPrefix p stop s
+if p == 0 goto bad
+if p >= stop goto bad
+x = load8 p
+if x == 48 goto bad
+n = 0
+loop:
+if p >= stop goto bad
+x = load8 p
+p = p + 1
+if x == 10 goto done
+if x < 48 goto bad
+if x > 57 goto bad
+x = x - 48
+n = n * 10
+n = n + x
+if n > 0xffffffff goto bad
+goto loop
+done:
+if n == 0 goto bad
+a = a + n
+x = load64 ctx 80
+if a > x goto bad
+store64 state a 8
+return p
+bad:
+return 0
+end
+
+proc bdString ctx state p stop va
+local a limit s q x y
+a = load64 state
+if a != va goto bad
+limit = load64 state 24
+s = addr bdAscii
+p = call bdPrefix p stop s
+if p == 0 goto bad
+if p >= stop goto bad
+x = load8 p
+if x != 34 goto bad
+p = p + 1
+x = load64 ctx 40
+q = a - x
+x = load64 ctx 56
+q = q + x
+loop:
+if p >= stop goto bad
+if a >= limit goto bad
+x = load8 p
+y = load8 q
+p = p + 1
+a = a + 1
+if x == 34 goto done
+if x < 32 goto bad
+if x == 92 goto bad
+if x != y goto bad
+q = q + 1
+goto loop
+done:
+if y != 0 goto bad
+if p >= stop goto bad
+x = load8 p
+if x != 10 goto bad
+p = p + 1
+store64 state a
+return p
+bad:
+return 0
+end
+
+proc bdDecl ctx state p stop kind
+local s name n x va
+s = addr bdGlobal
+name = call bdPrefix p stop s
+if name == 0 goto bad
+p = name
+loop:
+if p >= stop goto bad
+x = load8 p
+if x == 10 goto done
+if x == 95 goto next
+if x < 48 goto bad
+if x <= 57 goto digit
+if x < 65 goto bad
+if x <= 90 goto next
+if x < 97 goto bad
+if x > 122 goto bad
+goto next
+digit:
+if p == name goto bad
+next:
+p = p + 1
+goto loop
+done:
+n = p - name
+va = call bindSymbol ctx name n
+if va == 0 goto bad
+p = p + 1
+p = call bdLabel p stop name n
+if p == 0 goto bad
+if kind == 1 goto spaceBlock
+p = call bdString ctx state p stop va
+if p == 0 goto mismatch
+goto finish
+spaceBlock:
+p = call bdSpace ctx state p stop va
+finish:
+s = addr bdText
+p = call bdLine p stop s
+return p
+mismatch:
+if n == 0 goto bad
+if n > 255 goto bad
+s = addr bdMismatch
+p = addr bdError
+x = call bindText p s
+x = call bgText x name n
+x = call brLF x
+x = x - p
+x = call bindWrite 2 p x
+bad:
+return 0
+end
+
+proc bdRaw p stop entry
+local s x
+s = addr bdGlobal
+x = call bdPrefix p stop s
+if x != 0 goto ok
+s = addr bdText
+x = call bdLine p stop s
+if x != 0 goto ok
+if entry == 0 goto bad
+s = addr bdWide
+x = call bdLine p stop s
+if x != 0 goto ok
+s = addr bdFour
+x = call bdLine p stop s
+if x != 0 goto ok
+s = addr bdAlign
+x = call bdLine p stop s
+if x != 0 goto ok
+s = addr bdPage
+x = call bdLine p stop s
+if x != 0 goto ok
+s = addr bdData
+x = call bdLine p stop s
+if x != 0 goto ok
+s = addr bdLong
+x = call bdPrefix p stop s
+if x != 0 goto ok
+s = addr bdQuad
+x = call bdPrefix p stop s
+if x != 0 goto ok
+s = addr bdWord
+x = call bdPrefix p stop s
+if x == 0 goto bad
+ok:
+return 1
+bad:
+return 0
+end
+
+proc bindData ctx state base size
+local p stop s q x entry
+stop = base + size
+if stop <= base goto bad
+p = base
+entry = 0
+loop:
+if p == stop goto done
+if p == 0 goto bad
+x = load8 p
+if x != 46 goto skip
+q = p + 1
+if q >= stop goto bad
+x = load8 q
+if x == 76 goto skip
+s = addr bdSection
+q = call bdLine p stop s
+if q != 0 goto literal
+s = addr bdBss
+q = call bdLine p stop s
+if q != 0 goto reserve
+s = addr bdCode
+q = call bdLine p stop s
+if q != 0 goto raw
+x = call bdRaw p stop entry
+if x == 0 goto bad
+skip:
+if p >= stop goto bad
+x = load8 p
+p = p + 1
+if x != 10 goto skip
+goto loop
+raw:
+if entry != 0 goto bad
+x = load64 state 16
+if x != 0 goto bad
+entry = 1
+p = q
+goto loop
+literal:
+p = call bdDecl ctx state q stop 2
+goto loop
+reserve:
+s = addr bdPage
+p = call bdLine q stop s
+if p == 0 goto boot
+p = call bdDecl ctx state p stop 1
+goto loop
+boot:
+if entry == 0 goto bad
+s = addr bdAlign
+p = call bdLine q stop s
+if p == 0 goto bad
+p = call bdBoot ctx state p stop
+goto loop
+done:
+if entry == 0 goto ok
+x = load64 state 16
+if x != 1 goto bad
+ok:
+return 1
+bad:
+return 0
+end
+
+proc bindDataEnd ctx state
+local a x p q
+x = load64 state 16
+if x != 1 goto bad
+a = load64 state 8
+x = load64 ctx 80
+if a != x goto bad
+a = load64 state
+x = load64 state 24
+if a != x goto bad
+# The profile ends RO with an eight-aligned GNU property note.
+x = load64 ctx 40
+p = a - x
+x = load64 ctx 56
+p = p + x
+q = a + 7
+q = q & 0xfffffffffffffff8
+x = q + 40
+q = load64 ctx 48
+if x != q goto bad
+q = q - 40
+pad:
+if a == q goto note
+x = load8 p
+if x != 0 goto bad
+p = p + 1
+a = a + 1
+goto pad
+note:
+x = load64 p
+if x != 0x1800000004 goto bad
+x = load64 p 8
+if x != 0x00554e4700000005 goto bad
+return 1
+bad:
+return 0
+end

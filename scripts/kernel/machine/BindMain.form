@@ -1,0 +1,156 @@
+import BindMainFlow
+system implements LinkProfile
+
+# Derive both sets of proofs from the *same* checked assembly and ELF.
+# A label has no bytes; ENTER and CALL (including both handoffs) have
+# exactly one charge. Nothing else can be skipped or charged.
+space bmContext 256
+space bmRecords 8800000
+space bmState 80
+space bmReport 256
+space bmInputs 528
+string bmStatus "Form: checked "
+string bmFees " stack charges in "
+string bmSheets " joined proof sheets"
+string bmClaims " linked machine propositions"
+string bmMismatch "live proof input mismatch at row "
+string bmInvalid "invalid live image, assembly or stack table"
+
+proc bmRows s rec count
+local index paid kind ok
+index = 1
+store64 s 0 32
+fixed:
+store64 s index 72
+paid = 1
+if index == 9 goto boot
+if index == 49 goto boot
+paid = 0
+boot:
+ok = call bpRow s 0 paid
+if ok == 0 goto bad
+index = index + 1
+if index <= 111 goto fixed
+next:
+kind = load64 rec
+if kind == 12 goto label
+store64 s index 72
+paid = 1
+if kind != 1 goto maybe
+store64 s rec 32
+goto issue
+maybe:
+if kind == 9 goto issue
+paid = 0
+issue:
+ok = call bpRow s rec paid
+if ok == 0 goto bad
+index = index + 1
+label:
+rec = rec + 176
+count = count - 1
+if count != 0 goto next
+store64 s index 72
+ok = call bpClose s
+return ok
+bad:
+return 0
+end
+
+proc bmPass s rec count paid
+local ok
+store64 s paid 24
+ok = call bpStart s
+ok = call bmRows s rec count
+return ok
+end
+
+proc bmResult s priced
+local p t base n parts ok
+base = addr bmReport
+n = load64 s 40
+parts = load64 s 48
+t = addr bmStatus
+p = call bindText base t
+p = call bindNumber p priced
+t = addr bmFees
+p = call bindText p t
+p = call bindNumber p parts
+t = addr bmSheets
+p = call brHeaderLine p t
+t = addr bmStatus
+p = call bindText p t
+p = call bindNumber p n
+t = addr bmClaims
+p = call brHeaderLine p t
+n = p - base
+ok = call bindWrite 1 base n
+if ok == 0 goto bad
+return 0
+bad:
+return 1
+end
+
+proc bindMain argc argv
+local ctx records count s ok priced base p n input file tool src
+ctx = addr bmContext
+records = addr bmRecords
+s = addr bmState
+store64 s ctx
+base = addr bmReport
+n = 0
+if argc == 4 goto direct
+if argc != 5 goto invalid
+n = load64 argv 32
+direct:
+tool = load64 argv 8
+src = load64 argv 16
+file = load64 argv 24
+ok = call bstInventory src n
+if ok == 0 goto invalid
+ok = call bjOpen tool
+if ok == 0 goto invalid
+input = addr bmInputs
+argc = call bindLower src file input
+if argc == 0 goto fail
+count = call bindInput ctx records argc input src
+if count == 0 goto invalid
+ok = call bindReceipts ctx records count
+if ok == 0 goto invalid
+ok = call bmPass s records count 1
+if ok == 0 goto bad
+priced = load64 s 40
+n = load64 s 48
+store64 s n 8
+store64 s priced 16
+ok = call bmPass s records count 0
+if ok == 0 goto bad
+n = load64 s 72
+n = n - 1
+ok = load64 s 40
+if n != ok goto bad
+ok = call bindStatic
+if ok == 0 goto fail
+ok = call bindGroups ctx s
+if ok == 0 goto fail
+ok = call bstStable
+if ok == 0 goto fail
+ok = call bmResult s priced
+return ok
+invalid:
+p = addr bmInvalid
+p = call bindText base p
+goto report
+bad:
+p = addr bmMismatch
+p = call bindText base p
+n = load64 s 72
+p = call bindNumber p n
+report:
+p = call bgChar p 10
+n = p - base
+ok = call bindWrite 2 base n
+fail:
+ok = call bindDrain
+return 1
+end

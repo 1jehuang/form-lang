@@ -1,0 +1,427 @@
+import BindSourceFlow
+system implements LinkProfile
+space bsuState 48
+space bsuFiles 2048
+space bsuPath 4096
+space bsuRaw 2228225
+space bsuWords 8388608
+space bsuPtrs 33554432
+string bsuSuffix ".form"
+string bsuHeader "system implements Architecture"
+string bsuImport "import"
+string bsuDef "def"
+string bsuThm "theorem"
+string bsuStruct "structure"
+string bsuInd "inductive"
+string bsuMask "mask"
+string bsuLayout "layout"
+string bsuBits "bitlayout"
+string bsuPolicy "policy"
+string bsuDispatch "dispatch"
+string bsuWord "word"
+
+proc bsuValid p
+local a c
+a = p
+again:
+c = load8 p
+if c == 0 goto done
+if c < 65 goto digit
+if c <= 90 goto next
+if c == 95 goto tail
+if c < 97 goto bad
+if c > 122 goto bad
+goto next
+digit:
+if c < 48 goto bad
+if c > 57 goto bad
+tail:
+if p == a goto bad
+next:
+p = p + 1
+goto again
+done:
+if p == a goto bad
+return 1
+bad:
+return 0
+end
+
+proc bsuRead s name
+local dir n m p q base used
+dir = load64 s
+n = call bsLen dir
+m = call bsLen name
+if n > 4089 goto bad
+m = m + n
+if m > 4089 goto bad
+p = addr bsuPath
+q = call bindText p dir
+store8 q 47
+q = q + 1
+q = call bindText q name
+base = addr bsuSuffix
+q = call bindText q base
+store8 q 0
+used = load64 s 8
+base = addr bsuRaw
+base = base + used
+n = call bstRead p base 131073
+if n == 0 goto bad
+if n > 131072 goto bad
+used = used + n
+if used > 2097152 goto bad
+store64 s used 8
+return used
+bad:
+return 0
+end
+
+proc bsuSpace c
+if c == 32 goto yes
+if c == 9 goto yes
+if c == 13 goto yes
+return 0
+yes:
+return 1
+end
+
+proc bsuToken p limit
+local c x
+c = load8 p
+if c == 34 goto quoted
+if c == 59 goto single
+word:
+if p == limit goto done
+c = load8 p
+if c == 34 goto bad
+if c == 59 goto done
+x = call bsuSpace c
+if x == 1 goto done
+p = p + 1
+goto word
+quoted:
+p = p + 1
+quote:
+if p == limit goto bad
+c = load8 p
+if c == 92 goto bad
+p = p + 1
+if c != 34 goto quote
+if p == limit goto done
+c = load8 p
+if c == 59 goto done
+x = call bsuSpace c
+if x == 0 goto bad
+goto done
+single:
+p = p + 1
+done:
+return p
+bad:
+return 0
+end
+
+# Across two scans, at most two tokens and four storage bytes per input byte.
+proc bsuLex s p limit
+local t w c x q n
+t = load64 s 16
+w = load64 s 24
+again:
+if p == limit goto done
+c = load8 p
+x = call bsuSpace c
+if x == 1 goto skip
+q = call bsuToken p limit
+if q == 0 goto bad
+n = q - p
+if n > 4095 goto bad
+store64 t w
+t = t + 8
+copy:
+c = load8 p
+store8 w c
+w = w + 1
+p = p + 1
+if p != q goto copy
+store8 w 0
+w = w + 1
+goto again
+skip:
+p = p + 1
+goto again
+done:
+store64 s t 16
+store64 s w 24
+return 1
+bad:
+return 0
+end
+
+proc bsuClean s p limit
+local a b c x quoted
+a = 0
+b = 0
+quoted = 0
+again:
+if p == limit goto finish
+c = load8 p
+p = p + 1
+if c == 0 goto bad
+if c == 10 goto finish
+if c == 35 goto hash
+if c != 34 goto check
+quoted = quoted ^ 1
+check:
+x = call bsuSpace c
+if x == 1 goto again
+if a != 0 goto mark
+a = p - 1
+mark:
+b = p
+goto again
+hash:
+if quoted == 1 goto check
+comment:
+if p == limit goto finish
+c = load8 p
+if c == 0 goto bad
+p = p + 1
+if c != 10 goto comment
+finish:
+if quoted != 0 goto bad
+store64 s a 32
+store64 s b 40
+return p
+bad:
+return 0
+end
+
+proc bsuKind name
+local p x
+p = addr bsuImport
+x = call bsEq name p
+if x == 1 goto k1
+p = addr bsuDef
+x = call bsEq name p
+if x == 1 goto k2
+p = addr bsuThm
+x = call bsEq name p
+if x == 1 goto k2
+p = addr bsuStruct
+x = call bsEq name p
+if x == 1 goto k2
+p = addr bsuInd
+x = call bsEq name p
+if x == 1 goto k2
+p = addr bsuMask
+x = call bsEq name p
+if x == 1 goto k3
+p = addr bsuLayout
+x = call bsEq name p
+if x == 1 goto k3
+p = addr bsuBits
+x = call bsEq name p
+if x == 1 goto k3
+p = addr bsuPolicy
+x = call bsEq name p
+if x == 1 goto k3
+p = addr bsuDispatch
+x = call bsEq name p
+if x == 1 goto k3
+p = addr bsuWord
+x = call bsEq name p
+if x == 1 goto k3
+return 0
+k1:
+return 1
+k2:
+return 2
+k3:
+return 3
+end
+
+proc bsuFlush s t
+local n x p
+if t == 0 goto ok
+p = load64 t
+x = call bsuKind p
+if x == 2 goto ok
+if x != 3 goto bad
+n = load64 s 16
+n = n - t
+n = n / 8
+x = call bsDecl t n
+return x
+ok:
+return 1
+bad:
+return 0
+end
+
+proc bsuIsHeader a b
+local p c x
+p = addr bsuHeader
+again:
+c = load8 p
+if a == b goto done
+if c == 0 goto bad
+x = load8 a
+if x != c goto bad
+a = a + 1
+p = p + 1
+goto again
+done:
+if c != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bsuProcess s p limit root
+local start a b pending sys t n x name
+pending = 0
+sys = 0
+again:
+if p == limit goto finish
+start = p
+p = call bsuClean s p limit
+if p == 0 goto bad
+a = load64 s 32
+if a == 0 goto again
+b = load64 s 40
+if sys == 1 goto exec
+if start != a goto more
+x = call bsuFlush s pending
+if x == 0 goto bad
+pending = 0
+x = call bsuIsHeader a b
+if x == 1 goto header
+t = load64 s 16
+x = call bsuLex s a b
+if x == 0 goto bad
+name = load64 t
+x = call bsuKind name
+if x == 0 goto bad
+if x == 1 goto again
+pending = t
+goto again
+more:
+if pending == 0 goto bad
+x = call bsuLex s a b
+if x == 0 goto bad
+goto again
+header:
+if root == 0 goto bad
+sys = 1
+goto again
+exec:
+x = call bsuIsHeader a b
+if x == 1 goto bad
+t = load64 s 16
+x = call bsuLex s a b
+if x == 0 goto bad
+n = load64 s 16
+n = n - t
+n = n / 8
+b = b - a
+x = call bsLine t n a b
+if x == 0 goto bad
+goto again
+finish:
+if sys != root goto bad
+x = call bsuFlush s pending
+return x
+bad:
+return 0
+end
+
+proc bsuImports s p limit
+local a b t n name key x start
+key = addr bsuImport
+again:
+if p == limit goto done
+start = p
+p = call bsuClean s p limit
+if p == 0 goto bad
+a = load64 s 32
+if a == 0 goto again
+b = load64 s 40
+t = load64 s 16
+x = call bsuLex s a b
+if x == 0 goto bad
+name = load64 t
+x = call bsEq name key
+if x == 0 goto again
+if a != start goto bad
+n = load64 s 16
+n = n - t
+if n != 16 goto bad
+name = load64 t 8
+x = call bsuVisit s name 0
+if x == 0 goto bad
+goto again
+done:
+return 1
+bad:
+return 0
+end
+
+proc bsuVisit s name root
+local f endp old x p limit base
+x = call bsuValid name
+if x == 0 goto bad
+f = addr bsuFiles
+endp = f + 2048
+again:
+if f == endp goto bad
+old = load64 f
+if old == 0 goto fresh
+x = call bsEq old name
+if x == 1 goto seen
+f = f + 16
+goto again
+seen:
+x = load64 f 8
+return x
+fresh:
+store64 f name
+store64 f 0 8
+p = load64 s 8
+limit = call bsuRead s name
+if limit == 0 goto bad
+base = addr bsuRaw
+p = base + p
+limit = base + limit
+x = call bsuImports s p limit
+if x == 0 goto bad
+x = call bsuProcess s p limit root
+if x == 0 goto bad
+store64 f 1 8
+return 1
+bad:
+return 0
+end
+
+proc bsRoot dir stem
+local p q s x
+x = load8 dir
+if x != 47 goto bad
+p = addr bsuFiles
+q = p + 2048
+clear:
+store64 p 0
+p = p + 16
+if p != q goto clear
+s = addr bsuState
+store64 s dir
+store64 s 0 8
+p = addr bsuPtrs
+store64 s p 16
+p = addr bsuWords
+store64 s p 24
+x = call bsuVisit s stem 1
+return x
+bad:
+return 0
+end

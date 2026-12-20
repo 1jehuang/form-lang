@@ -1,0 +1,187 @@
+import BindLayoutFlow
+system implements LinkProfile
+string bszLayout "layout"
+string bszBits "bitlayout"
+string bszAt "at"
+string bszWhere "where"
+string bszColon ":"
+string bszSemi ";"
+string bszMask "mask"
+string bszWidth "width"
+string bszSize "size"
+space bszKey 256
+space bszDerived 256
+space bszNumber 8
+
+proc bszName p
+local c
+c = load8 p
+goto first
+next:
+p = p + 1
+c = load8 p
+if c == 0 goto good
+if c < 48 goto bad
+if c <= 57 goto next
+first:
+if c == 95 goto next
+if c < 65 goto bad
+if c <= 90 goto next
+if c < 97 goto bad
+if c <= 122 goto next
+bad:
+return 0
+good:
+return 1
+end
+
+proc bszSave base suffix v
+local p ok
+p = addr bszDerived
+ok = call bsJoin p base suffix
+if ok == 0 goto bad
+ok = call bsAdd p v
+return ok
+bad:
+return 0
+end
+
+proc bszField t base
+local a b p ok
+a = load64 t
+ok = call bszName a
+if ok == 0 goto bad
+p = addr bszWhere
+ok = call bsEq a p
+if ok != 0 goto bad
+b = load64 t 8
+p = addr bszColon
+ok = call bsEq b p
+if ok == 0 goto bad
+p = addr bszKey
+ok = call bsJoin p base a
+if ok == 0 goto bad
+b = load64 t 16
+p = addr bszNumber
+ok = call bsNum b p
+if ok == 0 goto bad
+a = load64 p
+return a
+bad:
+return 0
+end
+
+proc bszBitField key pos w
+local stop mask shift p ok
+if w > 64 goto bad
+stop = pos + w
+if stop > 64 goto bad
+shift = 64 - w
+mask = 0xffffffffffffffff
+mask = mask >> shift
+mask = mask << pos
+p = addr bszMask
+ok = call bszSave key p mask
+if ok == 0 goto bad
+p = addr bszWidth
+ok = call bszSave key p w
+return ok
+bad:
+return 0
+end
+
+proc bszPad pos w
+local r
+r = pos % w
+r = w - r
+r = r % w
+return r
+end
+
+proc bszRows t n base bits pos
+local align key w ok pad tmp
+align = 1
+key = addr bszKey
+again:
+if n < 3 goto bad
+w = call bszField t base
+if w == 0 goto bad
+if bits == 0 goto bytes
+ok = call bszBitField key pos w
+if ok == 0 goto bad
+goto save
+bytes:
+if w > 8 goto bad
+tmp = w - 1
+tmp = tmp & w
+if tmp != 0 goto bad
+if w <= align goto aligned
+align = w
+aligned:
+pad = call bszPad pos w
+tmp = pos + pad
+if tmp < pos goto bad
+pos = tmp
+save:
+tmp = pos + w
+if tmp < pos goto bad
+ok = call bsAdd key pos
+if ok == 0 goto bad
+pos = tmp
+if n == 3 goto finish
+tmp = load64 t 24
+pad = addr bszSemi
+ok = call bsEq tmp pad
+if ok == 0 goto bad
+t = t + 32
+n = n - 4
+goto again
+finish:
+pad = call bszPad pos align
+tmp = pos + pad
+if tmp < pos goto bad
+pad = addr bszSize
+ok = call bszSave base pad tmp
+return ok
+bad:
+return 0
+end
+
+proc bsLayout t n
+local kind base p a bits ok pos
+if n < 6 goto bad
+kind = load64 t
+base = load64 t 8
+ok = call bszName base
+if ok == 0 goto bad
+pos = 0
+p = addr bszBits
+bits = call bsEq kind p
+if bits != 0 goto checkWhere
+p = addr bszLayout
+ok = call bsEq kind p
+if ok == 0 goto bad
+a = load64 t 16
+p = addr bszAt
+ok = call bsEq a p
+if ok == 0 goto checkWhere
+if n < 8 goto bad
+a = load64 t 24
+p = addr bszNumber
+ok = call bsNum a p
+if ok == 0 goto bad
+pos = load64 p
+t = t + 16
+n = n - 2
+checkWhere:
+a = load64 t 16
+p = addr bszWhere
+ok = call bsEq a p
+if ok == 0 goto bad
+t = t + 24
+n = n - 3
+ok = call bszRows t n base bits pos
+return ok
+bad:
+return 0
+end

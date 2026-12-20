@@ -108,8 +108,6 @@ function claim(kind,args,view,lemma,okArgs,guard,writes,    stmt,loc,input,call,
     emit("DReady " loc " " input " " obs " " used " " guard " := " \
          (call?"dClaimCall ":"dClaim ") loc " " (call?"":input " ") obs " " stmt " " guard proof " " writes " " decision \
          (call?"":" d" substr(input,2)) " d" substr(obs,2))
-    if (kernel && call) zLinked(kind,obs,used)
-    if (kernel && kind~/^Enter/) zPrologue(kind,input,used,guard)
 }
 function binary(f,    u,v,w,d,k) {
     u=readVal("ax",f[4]); v=readVal("cx",f[5]); k=f[3]
@@ -131,7 +129,7 @@ function transfer(f,n,    cmp,d,z,v,w,b,a,i,s,name,key) {
     if (f[1]=="call") {
         name=f[2]
         for (i=3;i<=n;i++) {
-            zArg[i-2]=readVal(argReg[i-2],f[i]); s=s " " zArg[i-2]
+            s=s " " readVal(argReg[i-2],f[i])
         }
         b=take(5)
         if (!proving) return

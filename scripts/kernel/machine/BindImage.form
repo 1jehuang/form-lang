@@ -1,0 +1,424 @@
+import BindImageFlow
+system implements LinkProfile
+
+# ELF32 only. Widen all ELF span arithmetic before checking bounds.
+proc biHeader base size ctx
+local x n m sh stop
+if size < 52 goto bad
+x = base + size
+if x < base goto bad
+x = load32 base
+if x != 0x464c457f goto bad
+x = load32 base 4
+if x != 0x10101 goto bad
+x = load64 base 8
+if x != 0 goto bad
+x = load32 base 16
+if x != 0x30002 goto bad
+x = load32 base 20
+if x != 1 goto bad
+x = load32 base 28
+if x != 52 goto bad
+x = load32 base 36
+if x != 0 goto bad
+x = load32 base 40
+if x != 0x200034 goto bad
+x = load16 base 46
+if x != 40 goto bad
+n = load16 base 44
+m = load16 base 48
+x = load16 base 50
+if x == 0 goto bad
+if x >= m goto bad
+sh = load32 base 32
+stop = n * 32
+stop = stop + 52
+if sh < stop goto bad
+x = m * 40
+x = x + sh
+if x != size goto bad
+store64 ctx base
+store64 ctx size 8
+x = load32 base 24
+store64 ctx x 96
+store64 ctx stop 104
+store64 ctx sh 112
+return 1
+bad:
+return 0
+end
+
+proc biLoad ctx p a b c f
+local o g x ptr hi k
+if c == 0 goto bad
+o = load32 p 4
+g = load32 p 28
+x = a % 4096
+if x != 0 goto bad
+x = o % 4096
+if x != 0 goto bad
+if g == 4096 goto aligned
+if g != 16384 goto bad
+if f != 5 goto bad
+if o != g goto bad
+x = a % g
+if x != 0 goto bad
+aligned:
+x = load64 ctx 120
+if a < x goto bad
+hi = a + c
+store64 ctx hi 120
+if b == 0 goto empty
+x = load64 ctx 128
+if o < x goto bad
+x = o + b
+store64 ctx x 128
+empty:
+ptr = load64 ctx
+ptr = ptr + o
+k = load64 ctx 136
+k = k + 1
+store64 ctx k 136
+if k == 4 goto writable
+if b != c goto bad
+if k == 2 goto text
+if f != 4 goto bad
+if k == 3 goto ro
+if k != 1 goto bad
+if o != 0 goto bad
+x = load64 ctx 104
+if b != x goto bad
+return 1
+text:
+if f != 5 goto bad
+if o != g goto bad
+store64 ctx a 16
+store64 ctx hi 24
+store64 ctx ptr 32
+return 1
+ro:
+store64 ctx a 40
+store64 ctx hi 48
+store64 ctx ptr 56
+return 1
+writable:
+if f != 6 goto bad
+x = a + b
+store64 ctx a 64
+store64 ctx x 72
+store64 ctx hi 80
+store64 ctx ptr 88
+return 1
+bad:
+return 0
+end
+
+proc biSegment ctx p
+local t a b c f x limit
+t = load32 p
+a = load32 p 8
+b = load32 p 16
+c = load32 p 20
+f = load32 p 24
+x = load32 p 12
+if x != a goto bad
+if b > c goto bad
+x = a + c
+if x > 4194304 goto bad
+x = load32 p 4
+x = x + b
+limit = load64 ctx 112
+if x > limit goto bad
+if t == 4 goto note
+if t == 1685382483 goto note
+if t == 1685382481 goto stack
+if t != 1 goto bad
+x = call biLoad ctx p a b c f
+return x
+note:
+if f != 4 goto bad
+return 1
+stack:
+if f != 6 goto bad
+if c != 0 goto bad
+x = load64 ctx 144
+if x != 0 goto bad
+store64 ctx 1 144
+return 1
+bad:
+return 0
+end
+
+proc biMap base ctx
+local p stop x entry
+p = base + 52
+stop = load64 ctx 104
+stop = base + stop
+loop:
+if p >= stop goto done
+x = call biSegment ctx p
+if x == 0 goto bad
+p = p + 32
+goto loop
+done:
+x = load64 ctx 136
+if x != 4 goto bad
+x = load64 ctx 144
+if x != 1 goto bad
+entry = load64 ctx 96
+x = load64 ctx 16
+if entry < x goto bad
+x = load64 ctx 24
+if entry >= x goto bad
+return 1
+bad:
+return 0
+end
+
+# All file-backed sections are bounded before dereferencing either table.
+proc biSections base ctx
+local sh p m i sym t x n off limit names
+limit = load64 ctx 112
+sh = base + limit
+m = load16 base 48
+p = sh
+i = 0
+sym = 0
+loop:
+t = load32 p 4
+if t == 8 goto next
+off = load32 p 16
+n = load32 p 20
+x = off + n
+if x > limit goto bad
+if t != 2 goto next
+if sym != 0 goto bad
+if i == 0 goto bad
+sym = p
+next:
+p = p + 40
+i = i + 1
+if i < m goto loop
+if sym == 0 goto bad
+x = load32 sym 36
+if x != 16 goto bad
+n = load32 sym 20
+if n < 32 goto bad
+x = n % 16
+if x != 0 goto bad
+x = load32 sym 24
+if x == 0 goto bad
+if x >= m goto bad
+x = x * 40
+names = sh + x
+x = load32 names 4
+if x != 3 goto bad
+off = load32 sym 16
+p = base + off
+x = load64 p
+if x != 0 goto bad
+x = load64 p 8
+if x != 0 goto bad
+x = p + n
+store64 ctx x 160
+p = p + 16
+store64 ctx p 152
+n = load32 names 20
+if n == 0 goto bad
+off = load32 names 16
+p = base + off
+x = load8 p
+if x != 0 goto bad
+store64 ctx p 168
+store64 ctx n 176
+p = p + n
+p = p - 1
+x = load8 p
+if x != 0 goto bad
+x = load32 sym 28
+if x == 0 goto bad
+x = x * 16
+n = load32 sym 20
+if x > n goto bad
+p = load64 ctx 152
+p = p - 16
+p = p + x
+store64 ctx p 184
+return 1
+bad:
+return 0
+end
+
+proc biEqual p name length
+local x y
+loop:
+x = load8 p
+if length == 0 goto last
+if x == 0 goto bad
+y = load8 name
+if x != y goto bad
+name = name + 1
+p = p + 1
+length = length - 1
+goto loop
+last:
+if x != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+# Validated immutable image. Final string byte is NUL, so biEqual
+# stops in bounds even for a query longer than the remaining suffix.
+proc bindSymbol ctx name length
+local p stop strings n x found result
+x = load64 ctx 192
+if x != 1 goto bad
+if length == 0 goto bad
+n = load64 ctx 176
+if length >= n goto bad
+x = name + length
+if x < name goto bad
+strings = load64 ctx 168
+p = load64 ctx 152
+stop = load64 ctx 160
+found = 0
+result = 0
+loop:
+x = load32 p
+if x >= n goto bad
+x = strings + x
+x = call biEqual x name length
+if x == 0 goto next
+if found != 0 goto bad
+found = 1
+result = load32 p 4
+next:
+p = p + 16
+if p < stop goto loop
+return result
+bad:
+return 0
+end
+
+proc biSymbols base ctx
+local p stop strings n m split x q hits entry
+p = load64 ctx 152
+stop = load64 ctx 160
+strings = load64 ctx 168
+n = load64 ctx 176
+split = load64 ctx 184
+m = load16 base 48
+entry = load64 ctx 96
+hits = 0
+loop:
+x = load16 p 14
+if x == 0 goto bad
+if x == 0xfff1 goto defined
+if x >= m goto bad
+defined:
+x = load8 p 12
+if p >= split goto nonlocal
+if x >= 16 goto bad
+goto checkName
+nonlocal:
+if x < 16 goto bad
+checkName:
+x = load32 p
+if x >= n goto bad
+q = strings + x
+x = n - x
+if x < 7 goto next
+x = load32 q
+if x != 0x6174735f goto next
+x = load16 q 4
+if x != 0x7472 goto next
+x = load8 q 6
+if x != 0 goto next
+x = load32 p 4
+if x != entry goto bad
+hits = hits + 1
+next:
+p = p + 16
+if p < stop goto loop
+if hits != 1 goto bad
+store64 ctx 1 192
+return 1
+bad:
+return 0
+end
+
+# Each named object is unambiguous even if no instruction refers to it.
+# Count the callable namespace independently: every fk_ symbol must then
+# have exactly one distinct owner in the source/primitive ledger.
+string biReadOnly "__fk_ro"
+proc biIndex ctx
+local p stop strings n name len value x keys
+p = load64 ctx 152
+stop = load64 ctx 160
+strings = load64 ctx 168
+n = stop - p
+if n > 65536 goto bad
+keys = 0
+next:
+if p == stop goto done
+x = load32 p
+name = strings + x
+len = call bsLen name
+if len == 0 goto bad
+if len > 255 goto bad
+x = load8 p 12
+if x == 4 goto file
+value = load32 p 4
+if value == 0 goto bad
+x = call bindSymbol ctx name len
+if x != value goto bad
+if len < 3 goto skip
+x = load16 name
+if x != 0x6b66 goto skip
+x = load8 name 2
+if x != 95 goto skip
+x = load8 p 12
+if x != 16 goto bad
+keys = keys + 1
+goto skip
+file:
+x = load16 p 14
+if x != 65521 goto bad
+x = load32 p 4
+if x != 0 goto bad
+skip:
+p = p + 16
+goto next
+done:
+name = addr biReadOnly
+value = call bindSymbol ctx name 7
+x = load64 ctx 40
+if value != x goto bad
+store64 ctx keys 200
+return 1
+bad:
+return 0
+end
+
+proc bindImage base size ctx
+local i p ok
+i = 0
+clear:
+p = ctx + i
+store64 p 0
+i = i + 8
+if i < 256 goto clear
+ok = call biHeader base size ctx
+if ok == 0 goto bad
+ok = call biMap base ctx
+if ok == 0 goto bad
+ok = call biSections base ctx
+if ok == 0 goto bad
+ok = call biSymbols base ctx
+if ok == 0 goto bad
+ok = call biIndex ctx
+return ok
+bad:
+return 0
+end

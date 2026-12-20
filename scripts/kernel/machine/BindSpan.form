@@ -1,0 +1,157 @@
+import BindSpanFlow
+system implements LinkProfile
+
+# Shared witnesses for startup, translation, IDT service, returns and
+# gettid. The inputs are checked program counters and row pointers, not
+# pieces of a proposed proof. Zero is never a valid result cursor.
+string bdTheorem "theorem "
+string bdColon " : "
+string bdEqual " := "
+string bdWalkType "HWalk "
+string bdLet " := let z := "
+string bdBy "; "
+string bdByte "(hWalkByte"
+string bdTarget " z "
+string bdEmpty "xEmpty"
+string bdEnd "(hWalkEmpty z)"
+
+proc bdSymbol ctx name
+local limit c n
+limit = name
+again:
+c = load8 limit
+if c == 0 goto done
+limit = limit + 1
+goto again
+done:
+n = limit - name
+n = call bindSymbol ctx name n
+return n
+end
+
+# Ordinals count instructions of exactly one procedure (including the
+# prologue), not labels. Do not run off its end into the next function.
+proc bdItem first count pc ordinal
+local kind atPC seen
+if count == 0 goto bad
+if ordinal == 0 goto bad
+seen = 0
+next:
+kind = load64 first
+if kind == 12 goto advance
+if kind != 1 goto body
+if seen != 0 goto bad
+atPC = load64 first 144
+if atPC != pc goto advance
+seen = 1
+body:
+if seen == 0 goto advance
+ordinal = ordinal - 1
+if ordinal == 0 goto done
+advance:
+first = first + 176
+count = count - 1
+if count != 0 goto next
+bad:
+return 0
+done:
+return first
+end
+
+proc bdTitle p name suffix
+local t
+t = addr bdTheorem
+p = call bindText p t
+p = call bindText p name
+if suffix == 10000 goto done
+p = call bindNumber p suffix
+done:
+t = addr bdColon
+p = call bindText p t
+return p
+end
+
+# Measure the exact successor of each physical byte, without sharing an
+# unchecked successor calculation with the instruction witness.
+proc bdTravel p a t n
+local s count c
+count = n
+next:
+s = addr bdByte
+p = call bindText p s
+p = call bgBytes p a 3
+# Reuse the inner bytes only; this constructor has more arguments.
+p = p - 1
+c = load8 t
+p = call bgByte p c
+p = call bgChar p 32
+a = a + 1
+t = t + 1
+n = n - 1
+if n == 0 goto empty
+p = call bgTape p t n
+goto tail
+empty:
+s = addr bdEmpty
+p = call bindText p s
+tail:
+s = addr bdTarget
+p = call bindText p s
+if n != 0 goto next
+s = addr bdEnd
+p = call bindText p s
+close:
+p = call bgChar p 41
+count = count - 1
+if count != 0 goto close
+p = call bgChar p 10
+return p
+end
+
+proc bdWalk ctx a z out name suffix
+local tape n s
+if a >= z goto bad
+if z >= 16777216 goto bad
+n = z - a
+if n > 40 goto bad
+tape = call bcTape ctx a n
+if tape == 0 goto bad
+out = call bdTitle out name suffix
+s = addr bdWalkType
+out = call bindText out s
+out = call beSite ctx a n out
+out = call bgChar out 32
+out = call bindWord z 8 out
+s = addr bdLet
+out = call bindText out s
+out = call bindWord z 8 out
+s = addr bdBy
+out = call bindText out s
+out = call bdTravel out a tape n
+return out
+bad:
+return 0
+end
+
+proc bdRow ctx rec out name suffix
+local s tape pc n
+if rec == 0 goto bad
+pc = load64 rec 144
+n = load64 rec 152
+if n == 0 goto bad
+if n > 80 goto bad
+tape = call bcTape ctx pc n
+if tape == 0 goto bad
+out = call bdTitle out name suffix
+n = call bindGoal rec tape out
+if n == 0 goto bad
+out = out + n
+s = addr bdEqual
+out = call bindText out s
+out = call bindClaim rec tape out
+if out == 0 goto bad
+out = call bgChar out 10
+return out
+bad:
+return 0
+end

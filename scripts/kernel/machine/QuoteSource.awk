@@ -1,5 +1,5 @@
 # Source operand quotation only. Call once per artifact, LC_ALL=C.
-function sources(dir,roots,kernel,    a,n,i,k) {
+function sources(dir,roots,    a,n,i,k) {
     n = split(roots,a," ")
     if (!n || dir !~ /^\//) reject("source inventory")
     for (i=1;i<=n;i++) {
@@ -7,12 +7,12 @@ function sources(dir,roots,kernel,    a,n,i,k) {
         for (k in srcConst) delete srcConst[k]
         for (k in srcNames) delete srcNames[k]
         unit=a[i]
-        srcVisit(dir,unit,1,kernel)
+        srcVisit(dir,unit,1)
     }
 }
 
 # KernelSource.closure: read each file once per unit, expand imports first.
-function srcVisit(dir,name,root,kernel,    path,r,line,lines,n,i,t,m) {
+function srcVisit(dir,name,root,    path,r,line,lines,n,i,t,m) {
     if (name !~ /^[A-Za-z][A-Za-z0-9_]*$/ || srcSeen[name]==1) reject("bad import " name)
     if (srcSeen[name]==2) return
     srcSeen[name]=1
@@ -22,12 +22,12 @@ function srcVisit(dir,name,root,kernel,    path,r,line,lines,n,i,t,m) {
         m=split(line,t," ")
         if (t[1]=="import") {
             if (m!=2) reject("import in " path)
-            srcVisit(dir,t[2],0,kernel)
+            srcVisit(dir,t[2],0)
         }
     }
     close(path)
     if (r<0) reject("cannot read " path)
-    srcProcess(lines,n,name,root,kernel)
+    srcProcess(lines,n,name,root)
     srcSeen[name]=2
 }
 
@@ -45,8 +45,8 @@ function srcClean(line,plain,    i,c,q) {
     return line
 }
 
-function srcProcess(lines,n,name,root,kernel,    plain,i,s,pending,sys,t,m,rows,count) {
-    plain=root && !kernel
+function srcProcess(lines,n,name,root,    plain,i,s,pending,sys,t,m,rows,count) {
+    plain=root
     for (i=1;i<=n;i++) {
         s=srcClean(lines[i],plain)
         if (s=="") continue
@@ -71,7 +71,7 @@ function srcProcess(lines,n,name,root,kernel,    plain,i,s,pending,sys,t,m,rows,
     }
     srcDecl(pending)
     if (!!sys!=root) reject("unexpected system status " name)
-    if (root) srcExec(rows,count,plain || name=="Entry")
+    if (root) srcExec(rows,count)
 }
 
 function srcLit(x) { return (x in srcConst) ? srcConst[x] : number64(x) }
@@ -124,7 +124,7 @@ function srcStatement(s,    t,n,d,x,i,out) {
     }
 }
 
-function srcExec(rows,count,machine,    i,s,n,t,f,body,j,a,q,label,arity) {
+function srcExec(rows,count,    i,s,n,t,f,body,j,a,q,label,arity) {
     for (i=1;i<=count;i++) {
         s=rows[i]
         n=split(s,t," ")
@@ -148,7 +148,7 @@ function srcExec(rows,count,machine,    i,s,n,t,f,body,j,a,q,label,arity) {
         else if (t[1]=="string" && n>=2) {
             if (index(t[2],"\"") || split(s,q,/"/)!=3 || q[3]!="" || index(q[2],"\\") || split(q[1],t," ")!=2) reject(s)
             globalvar(t[2],"string",q[2])
-        } else if (t[1]=="machine" && machine && n>=2) {
+        } else if (t[1]=="machine" && n>=2) {
             gap=1
             if (n==2 && t[2]~/^[A-Za-z_][A-Za-z_0-9]*:$/) anchor(substr(t[2],1,length(t[2])-1))
             if (n==2 && t[2]~/^fk_[0-9]+_[A-Za-z0-9_]+:$/) {

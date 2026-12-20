@@ -1,0 +1,214 @@
+import BindHeadingsFlow
+system implements LinkProfile
+
+# Parallel to the instruction cursor: no raw lines outside Entry; in Entry
+# compare the entire emitted assembly with the literal machine declarations.
+# In ordinary modules skip only validated procedure interiors, stopping at
+# each .text, .bss or .section header in the independently parsed assembly.
+space bshState 24
+space bshDecimal 32
+string bshMachine "machine "
+
+proc bsHeadings base size entry
+local s limit
+s = addr bshState
+limit = base + size
+store64 s base
+store64 s limit 8
+store64 s entry 16
+return 1
+end
+
+# The checked machine template may reference a source layout. Use the
+# value computed in this very import closure, not a handwritten offset.
+space bshKey 256
+space bshValue 8
+proc bshField s p stop
+local key i c q n ok value
+p = p + 1
+if p >= stop goto bad
+c = load8 p
+if c != 123 goto bad
+p = p + 1
+key = addr bshKey
+i = 0
+again:
+if p >= stop goto bad
+c = load8 p
+p = p + 1
+if c == 125 goto found
+if i >= 255 goto bad
+q = key + i
+store8 q c
+i = i + 1
+goto again
+found:
+if i == 0 goto bad
+q = key + i
+store8 q 0
+value = addr bshValue
+ok = call bsValue key value
+if ok == 0 goto bad
+value = load64 value
+key = addr bshDecimal
+q = call bindNumber key value
+n = q - key
+ok = call baRepeat s key n
+if ok == 0 goto bad
+return p
+bad:
+return 0
+end
+
+proc bsRaw raw len
+local s p ok t stop c
+s = addr bshState
+ok = load64 s 16
+if ok == 0 goto bad
+if len <= 8 goto bad
+t = addr bshMachine
+ok = call bsBytes raw t 8
+if ok == 0 goto bad
+p = raw + 8
+stop = raw + len
+next:
+if p == stop goto finish
+c = load8 p
+if c == 64 goto field
+ok = call baRepeat s p 1
+if ok == 0 goto bad
+p = p + 1
+goto next
+field:
+p = call bshField s p stop
+if p == 0 goto bad
+goto next
+finish:
+t = addr baNL
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+proc bshSeek s
+local p limit c x
+p = load64 s
+limit = load64 s 8
+c = load64 s 16
+if c != 0 goto done
+line:
+if p >= limit goto done
+c = load8 p
+if c != 46 goto skip
+x = p + 1
+if x >= limit goto bad
+c = load8 x
+if c == 98 goto done
+if c == 115 goto done
+if c == 116 goto done
+skip:
+c = load8 p
+p = p + 1
+if c == 10 goto line
+if p < limit goto skip
+bad:
+return 0
+done:
+store64 s p
+return 1
+end
+
+proc bsHeading name
+local s t n ok
+s = addr bshState
+t = load64 s 16
+if t != 0 goto bad
+ok = call bshSeek s
+if ok == 0 goto bad
+t = addr baText
+ok = call baEat s t
+if ok == 0 goto bad
+n = call bsLen name
+ok = call baRepeat s name n
+if ok == 0 goto bad
+t = addr baNL
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+proc bshQuote s
+local p limit c
+p = load64 s
+limit = load64 s 8
+if p >= limit goto bad
+c = load8 p
+if c != 34 goto bad
+p = p + 1
+store64 s p
+return 1
+bad:
+return 0
+end
+
+proc bsGlobal name data size
+local s t n ok q
+s = addr bshState
+ok = call bshSeek s
+if ok == 0 goto bad
+t = addr baBss
+if data == 0 goto head
+t = addr baRo
+head:
+ok = call baEat s t
+if ok == 0 goto bad
+n = call bsLen name
+ok = call baRepeat s name n
+if ok == 0 goto bad
+t = addr baNL
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baRepeat s name n
+if ok == 0 goto bad
+if data == 0 goto space
+t = addr baAsc
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call bshQuote s
+if ok == 0 goto bad
+ok = call baRepeat s data size
+if ok == 0 goto bad
+ok = call bshQuote s
+if ok == 0 goto bad
+goto final
+space:
+t = addr baZero
+ok = call baEat s t
+if ok == 0 goto bad
+t = addr bshDecimal
+q = call bindNumber t size
+n = q - t
+ok = call baRepeat s t n
+if ok == 0 goto bad
+final:
+t = addr baTail
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+proc bsFinish
+local s ok p t
+s = addr bshState
+ok = call bshSeek s
+if ok == 0 goto bad
+p = load64 s
+t = load64 s 8
+if p != t goto bad
+return 1
+bad:
+return 0
+end

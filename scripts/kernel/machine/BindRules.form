@@ -1,0 +1,319 @@
+import BindRulesFlow
+system implements LinkProfile
+string bsyPolicy "policy"
+string bsyDispatch "dispatch"
+string bsyWithin "within"
+string bsyWhere "where"
+string bsyArg "arg"
+string bsyMask "mask"
+string bsyPtr "ptr"
+string bsyMiss "miss"
+string bsyDefault "Miss"
+string bsyTable "Table"
+space bsyNum 8
+space bsyField 256
+space bsyData 512
+space bsyRows 320
+
+proc bsyIdent p
+local c first
+first = 1
+loop:
+c = load8 p
+if c == 0 goto done
+if c == 95 goto next
+if c < 48 goto bad
+if c > 57 goto letter
+if first == 1 goto bad
+goto next
+letter:
+c = c | 32
+if c < 97 goto bad
+if c > 122 goto bad
+next:
+first = 0
+p = p + 1
+goto loop
+done:
+if first == 1 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bsyPunct p c
+local x
+x = load8 p
+if x != c goto bad
+x = load8 p 1
+if x != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bsyBegin name second limit
+local ok p
+ok = call bsOpen name 1
+if ok == 0 goto bad
+p = addr bsyArg
+ok = call bsLocal p
+if ok == 0 goto bad
+ok = call bsLocal second
+if ok == 0 goto bad
+ok = call bsStart
+if ok == 0 goto bad
+ok = call bsAtom 0 1 0
+if ok == 0 goto bad
+ok = call bsAtom 1 0 limit
+if ok == 0 goto bad
+p = addr bsyMiss
+ok = call bsCheck 8 6 0 p 0
+return ok
+bad:
+return 0
+end
+
+proc bsyBinary op slot val
+local ok
+ok = call bsAtom 0 2 0
+if ok == 0 goto bad
+ok = call bsAtom 1 slot val
+if ok == 0 goto bad
+ok = call bsCheck 3 op 2 0 0
+return ok
+bad:
+return 0
+end
+
+proc bsyFinish
+local ok p
+ok = call bsAtom 0 2 0
+if ok == 0 goto bad
+ok = call bsCheck 11 0 0 0 0
+if ok == 0 goto bad
+p = addr bsyMiss
+ok = call bsCheck 12 0 0 p 0
+if ok == 0 goto bad
+ok = call bsAtom 0 0 0
+if ok == 0 goto bad
+ok = call bsCheck 11 0 0 0 0
+if ok == 0 goto bad
+ok = call bsStop
+return ok
+bad:
+return 0
+end
+
+proc bsyEmitPolicy name bits
+local ok p
+p = addr bsyMask
+ok = call bsyBegin name p 64
+if ok == 0 goto bad
+ok = call bsAtom 0 0 bits
+if ok == 0 goto bad
+ok = call bsCheck 2 0 2 0 0
+if ok == 0 goto bad
+ok = call bsyBinary 11 1 0
+if ok == 0 goto bad
+ok = call bsyBinary 7 0 1
+if ok == 0 goto bad
+ok = call bsyFinish
+return ok
+bad:
+return 0
+end
+
+proc bsPolicy t n
+local p q ok name bits tmp k bit x
+if n < 4 goto bad
+p = load64 t
+q = addr bsyPolicy
+ok = call bsEq p q
+if ok == 0 goto bad
+name = load64 t 8
+ok = call bsyIdent name
+if ok == 0 goto bad
+p = load64 t 16
+q = addr bsyWithin
+ok = call bsEq p q
+if ok == 0 goto header
+if n < 6 goto bad
+p = load64 t 24
+ok = call bsyIdent p
+if ok == 0 goto bad
+t = t + 16
+n = n - 2
+header:
+p = load64 t 16
+q = addr bsyWhere
+ok = call bsEq p q
+if ok == 0 goto bad
+t = t + 24
+n = n - 3
+tmp = addr bsyNum
+bits = 0
+loop:
+p = load64 t
+ok = call bsNum p tmp
+if ok == 0 goto bad
+k = load64 tmp
+if k >= 64 goto bad
+bit = 1 << k
+x = bits & bit
+if x != 0 goto bad
+bits = bits | bit
+if n == 1 goto done
+if n < 3 goto bad
+p = load64 t 8
+ok = call bsyPunct p 59
+if ok == 0 goto bad
+t = t + 16
+n = n - 2
+goto loop
+done:
+ok = call bsyEmitPolicy name bits
+return ok
+bad:
+return 0
+end
+
+proc bsyEmitDispatch name data
+local ok p table
+table = addr bsyField
+p = addr bsyTable
+ok = call bsJoin table name p
+if ok == 0 goto bad
+ok = call bsGlobal table data 512
+if ok == 0 goto bad
+p = addr bsyPtr
+ok = call bsyBegin name p 512
+if ok == 0 goto bad
+ok = call bsCheck 6 0 2 table 0
+if ok == 0 goto bad
+ok = call bsyBinary 1 1 0
+if ok == 0 goto bad
+ok = call bsAtom 0 2 0
+if ok == 0 goto bad
+ok = call bsCheck 4 1 2 0 0
+if ok == 0 goto bad
+ok = call bsyBinary 2 0 48
+if ok == 0 goto bad
+ok = call bsyFinish
+return ok
+bad:
+return 0
+end
+
+proc bsyRow name field index
+local p ok i old
+if index > 40 goto bad
+ok = call bsyIdent field
+if ok == 0 goto bad
+p = addr bsyWhere
+ok = call bsEq field p
+if ok != 0 goto bad
+p = addr bsyDefault
+ok = call bsEq field p
+if ok != 0 goto bad
+p = addr bsyTable
+ok = call bsEq field p
+if ok != 0 goto bad
+p = addr bsyRows
+i = 1
+loop:
+if i == index goto add
+old = load64 p
+ok = call bsEq old field
+if ok != 0 goto bad
+p = p + 8
+i = i + 1
+goto loop
+add:
+store64 p field
+p = addr bsyField
+ok = call bsJoin p name field
+if ok == 0 goto bad
+ok = call bsAdd p index
+return ok
+bad:
+return 0
+end
+
+proc bsyFill name t n data
+local index p ok tmp k dst x
+tmp = addr bsyNum
+index = 1
+row:
+if n < 3 goto bad
+p = load64 t 8
+ok = call bsyPunct p 58
+if ok == 0 goto bad
+p = load64 t
+ok = call bsyRow name p index
+if ok == 0 goto bad
+t = t + 16
+n = n - 2
+key:
+p = load64 t
+ok = call bsNum p tmp
+if ok == 0 goto bad
+k = load64 tmp
+if k >= 512 goto bad
+dst = data + k
+x = load8 dst
+if x != 48 goto bad
+x = index + 48
+store8 dst x
+t = t + 8
+n = n - 1
+if n == 0 goto done
+p = load64 t
+ok = call bsyPunct p 59
+if ok == 0 goto key
+t = t + 8
+n = n - 1
+index = index + 1
+goto row
+done:
+return 1
+bad:
+return 0
+end
+
+proc bsDispatch t n
+local p q ok name data i
+if n < 6 goto bad
+p = load64 t
+q = addr bsyDispatch
+ok = call bsEq p q
+if ok == 0 goto bad
+name = load64 t 8
+ok = call bsyIdent name
+if ok == 0 goto bad
+p = load64 t 16
+q = addr bsyWhere
+ok = call bsEq p q
+if ok == 0 goto bad
+p = addr bsyField
+q = addr bsyDefault
+ok = call bsJoin p name q
+if ok == 0 goto bad
+ok = call bsAdd p 0
+if ok == 0 goto bad
+data = addr bsyData
+i = 0
+clear:
+p = data + i
+store8 p 48
+i = i + 1
+if i < 512 goto clear
+t = t + 24
+n = n - 3
+ok = call bsyFill name t n data
+if ok == 0 goto bad
+ok = call bsyEmitDispatch name data
+return ok
+bad:
+return 0
+end

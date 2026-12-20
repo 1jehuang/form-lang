@@ -1,0 +1,345 @@
+import BindHeadFlow
+system implements LinkProfile
+
+string bhxStart "fk_1_kernelStart"
+string bhxPuts "fk_1_kPuts"
+string bhxPut "fk_1_putByte"
+string bhxBurst "fk_1_burstBytes"
+string bhxHalt "fk_1_kHalt"
+string bhxStop "bootStop"
+string bhxBanner "banner"
+string bhxError "setupError"
+string bhxRefuse ".L15_refuse"
+string bhxRows "import MachineRows"
+string bhxComplete "import HeadComplete"
+string bhxRun "run"
+string bhxStep "step"
+string bhxCold "import ColdLink"
+string bhxUp "theorem broughtUp : CLaunched "
+string bhxLaunch " := cLaunch"
+string bhxJoin "(xJoin (x1"
+string bhxEmpty "xEmpty"
+string bhxStarted "theorem started : HLocked "
+string bhxLock " := hLock (hClaims"
+string bhxRanges " (hRanges"
+string bhxFinal "theorem verifiedStart : HFinal "
+string bhxVerified " := hVerified "
+string bhxSeal " (hSeal "
+string bhxDone " started)"
+
+proc bhxOrigin ctx
+local t pc a b
+pc = load64 ctx 96
+if pc != 1048588 goto bad
+pc = pc + 506
+t = call bcTape ctx pc 5
+if t == 0 goto bad
+a = load8 t
+if a != 232 goto bad
+a = load32 t 1
+if a >= 65536 goto bad
+a = a + pc
+a = a + 5
+b = addr bhxStart
+b = call bdSymbol ctx b
+if a != b goto bad
+return pc
+bad:
+return 0
+end
+
+proc bhxCall ctx pc p
+local t
+p = call beSite ctx pc 5 p
+p = call bgChar p 32
+pc = pc + 5
+p = call bindWord pc 8 p
+p = call bgChar p 32
+t = addr bhxStart
+t = call bdSymbol ctx t
+p = call bindWord t 8 p
+return p
+end
+
+proc bindLaunch ctx out
+local pc s t c
+pc = call bhxOrigin ctx
+if pc == 0 goto bad
+s = addr bhxCold
+out = call brHeaderLine out s
+out = call brLF out
+s = addr bhxUp
+out = call bindText out s
+out = call bhxCall ctx pc out
+s = addr bhxLaunch
+out = call bindText out s
+t = call bcTape ctx pc 5
+c = load8 t 1
+out = call bgByte out c
+c = load8 t 2
+out = call bgByte out c
+out = call brLF out
+return out
+bad:
+return 0
+end
+
+proc bhxMessage ctx name p
+local a lo hi t n c s
+a = call bdSymbol ctx name
+if a == 0 goto bad
+lo = load64 ctx 40
+hi = load64 ctx 48
+if a < lo goto bad
+p = call bgChar p 32
+p = call bindWord a 8 p
+p = call bgChar p 32
+t = load64 ctx 56
+lo = a - lo
+t = t + lo
+n = 0
+next:
+if n >= 64 goto bad
+if a >= hi goto bad
+c = load8 t
+s = addr bhxJoin
+p = call bindText p s
+p = call bgByte p c
+p = call bgChar p 41
+p = call bgChar p 32
+n = n + 1
+t = t + 1
+a = a + 1
+if c != 0 goto next
+s = addr bhxEmpty
+p = call bindText p s
+close:
+p = call bgChar p 41
+n = n - 1
+if n != 0 goto close
+return p
+bad:
+return 0
+end
+
+proc bhxRange ctx p id
+local a z n t
+if id == 17 goto put
+a = addr bhxHalt
+z = addr bhxStop
+goto lookup
+put:
+a = addr bhxPut
+z = addr bhxBurst
+lookup:
+a = call bdSymbol ctx a
+z = call bdSymbol ctx z
+if z <= a goto bad
+n = z - a
+if n > 40 goto bad
+t = call bcTape ctx a n
+if t == 0 goto bad
+t = addr bhxStep
+p = call bdWalk ctx a z p t id
+return p
+bad:
+return 0
+end
+
+proc bhxSite ctx p left right
+local a z n t
+a = call bdSymbol ctx left
+z = call bdSymbol ctx right
+if z <= a goto bad
+n = z - a
+if n > 40 goto bad
+t = call bcTape ctx a n
+if t == 0 goto bad
+p = call bgChar p 32
+p = call beSite ctx a n p
+return p
+bad:
+return 0
+end
+
+proc bhxActual ctx p
+local a b
+a = addr bhxStart
+a = call bdSymbol ctx a
+p = call bindWord a 8 p
+p = call bgChar p 32
+a = addr bhxPuts
+a = call bdSymbol ctx a
+p = call bindWord a 8 p
+a = addr bhxPut
+b = addr bhxBurst
+p = call bhxSite ctx p a b
+if p == 0 goto bad
+a = addr bhxHalt
+b = addr bhxStop
+p = call bhxSite ctx p a b
+if p == 0 goto bad
+a = addr bhxBanner
+p = call bhxMessage ctx a p
+if p == 0 goto bad
+a = addr bhxError
+p = call bhxMessage ctx a p
+return p
+bad:
+return 0
+end
+
+proc bhxOrdinal first count pc
+local seen k a t s i x y
+seen = 0
+next:
+if count == 0 goto bad
+k = load64 first
+if k != 1 goto body
+if seen != 0 goto bad
+a = load64 first 144
+if a != pc goto advance
+body:
+if k == 12 goto label
+if seen != 0 goto inc
+if k != 1 goto advance
+inc:
+seen = seen + 1
+goto advance
+label:
+if seen == 0 goto advance
+a = load64 first 40
+if a != 11 goto advance
+t = load64 first 32
+s = addr bhxRefuse
+i = 0
+compare:
+x = load8 t
+y = load8 s
+if x != y goto advance
+t = t + 1
+s = s + 1
+i = i + 1
+if i < 11 goto compare
+if seen < 6 goto bad
+seen = seen + 1
+return seen
+advance:
+first = first + 176
+count = count - 1
+goto next
+bad:
+return 0
+end
+
+proc bhxSeries ctx first count p
+local puts start refusal id rec i s a z n ripA ripB
+puts = addr bhxPuts
+puts = call bdSymbol ctx puts
+if puts == 0 goto bad
+rec = call bdItem first count puts 8
+if rec != 0 goto bad
+start = addr bhxStart
+start = call bdSymbol ctx start
+if start == 0 goto bad
+refusal = call bhxOrdinal first count start
+if refusal == 0 goto bad
+ripA = 0
+ripB = 0
+id = 1
+next:
+if id <= 7 goto early
+i = id - 7
+if id <= 13 goto mainRows
+i = id - 14
+i = refusal + i
+mainRows:
+rec = call bdItem first count start i
+goto emit
+early:
+rec = call bdItem first count puts id
+emit:
+if rec == 0 goto bad
+s = addr bhxRun
+p = call bdRow ctx rec p s id
+if p == 0 goto bad
+a = load64 rec 144
+n = load64 rec 152
+z = a + n
+s = addr bhxStep
+p = call bdWalk ctx a z p s id
+if p == 0 goto bad
+if id != 9 goto second
+ripA = a
+second:
+if id != 12 goto more
+ripB = a
+more:
+id = id + 1
+if id <= 16 goto next
+p = call bhxRange ctx p 17
+if p == 0 goto bad
+p = call bhxRange ctx p 18
+if p == 0 goto bad
+z = ripA + 7
+p = call bdWalk ctx ripA z p s 19
+if p == 0 goto bad
+z = ripB + 7
+p = call bdWalk ctx ripB z p s 20
+return p
+bad:
+return 0
+end
+
+proc bhxList p s n
+local i
+i = 1
+next:
+p = call bgChar p 32
+p = call bindText p s
+p = call bindNumber p i
+i = i + 1
+if i <= n goto next
+p = call bgChar p 41
+return p
+end
+
+proc bindHead ctx first count out
+local pc s
+pc = call bhxOrigin ctx
+if pc == 0 goto bad
+s = addr bhxRows
+out = call brHeaderLine out s
+s = addr bhxComplete
+out = call brHeaderLine out s
+out = call bhxSeries ctx first count out
+if out == 0 goto bad
+s = addr bhxStarted
+out = call bindText out s
+out = call bhxActual ctx out
+if out == 0 goto bad
+s = addr bhxLock
+out = call bindText out s
+s = addr bhxRun
+out = call bhxList out s 16
+s = addr bhxRanges
+out = call bindText out s
+s = addr bhxStep
+out = call bhxList out s 20
+out = call brLF out
+s = addr bhxFinal
+out = call bindText out s
+out = call bhxCall ctx pc out
+s = addr bhxVerified
+out = call bindText out s
+out = call bhxCall ctx pc out
+s = addr bhxSeal
+out = call bindText out s
+out = call bhxActual ctx out
+if out == 0 goto bad
+s = addr bhxDone
+out = call brHeaderLine out s
+return out
+bad:
+return 0
+end

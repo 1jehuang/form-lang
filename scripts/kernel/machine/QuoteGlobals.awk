@@ -12,16 +12,8 @@ function layoutGlobal(name,kind,value) {
     } else reject("unknown reservation: " name)
 }
 function layoutAlign(p,w) { return p+(w-p%w)%w }
-function finishGlobals(kernel,    p,i,name) {
+function finishGlobals(    p,i,name) {
     p=elfZero+0
-    if (kernel) {
-        # Entry.form reserves TSS and IDT before page-aligned source spaces.
-        p=layoutAlign(p,4096)
-        if (!("bootTSS" in sym) || sym["bootTSS"]!=p) reject("bootTSS placement")
-        p=layoutAlign(p+104,16)
-        if (!("bootIDT" in sym) || sym["bootIDT"]!=p) reject("bootIDT placement")
-        p+=528
-    }
     for (i=1;i<=layoutCount;i++) {
         name=layoutNames[i]
         p=layoutAlign(p,4096)

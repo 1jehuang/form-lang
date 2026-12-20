@@ -1,0 +1,258 @@
+import BindJobsFlow
+system implements LinkProfile
+
+# A successful exit is necessary but not sufficient. In proof mode also
+# check all required declarations in this very invocation's private log.
+# The only possible child is the supplied pinned Form compiler. Its argv
+# contains either --assembly --architecture <fixed> or --check, never an
+# option from the artifact under inspection. No shell or candidate runs.
+const BJInterrupted 0xfffffffffffffffc
+string bjAssembly "--assembly"
+string bjArch "--architecture"
+string bjCheck "--check"
+string bjInfer "ArchInfer"
+string bjLocale "LC_ALL=C"
+string bjLog "link-check."
+string bjRejected "machine proof rejected: "
+string bjMissing "incomplete machine evidence: "
+string bjFailure "machine input: kernel lowering failed: "
+space bjTool 8
+space bjEnv 16
+space bjArgs 56
+space bjBuffer 1048577
+space bjMessage 8192
+space bjExit 4
+space bjNext 8
+space bjActive 8
+# Per child: pid, 32 bytes log name, 4096 bytes source name,
+# 131072 bytes checker requirements. Neither path nor marker list can
+# alias a subsequent submission, even when reusing a source buffer.
+space bjSlots 540832
+
+proc bjOpen tool
+local p v
+v = load8 tool
+if v != 47 goto bad
+p = addr bjTool
+store64 p tool
+p = addr bjEnv
+v = addr bjLocale
+store64 p v
+return 1
+bad:
+return 0
+end
+
+proc bjCopy dst src left
+local c
+loop:
+c = load8 src
+store8 dst c
+if c == 0 goto done
+left = left - 1
+if left == 0 goto bad
+dst = dst + 1
+src = src + 1
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+proc bjChild log source out
+local fd x args compiler environment
+fd = call bindIO 2 log 0x200c1 384
+if fd > 0x7fffffff goto bad
+if fd <= 2 goto bad
+x = call bindIO 33 fd 1 0
+if x != 1 goto bad
+x = call bindIO 33 fd 2 0
+if x != 2 goto bad
+x = call bindIO 3 fd 0 0
+if x != 0 goto bad
+args = addr bjArgs
+compiler = addr bjTool
+compiler = load64 compiler
+store64 args compiler
+if out == 0 goto proof
+x = addr bjAssembly
+store64 args x 8
+x = addr bjArch
+store64 args x 16
+x = addr blrArchitecture
+store64 args x 24
+store64 args source 32
+store64 args out 40
+store64 args 0 48
+goto exec
+proof:
+x = addr bjCheck
+store64 args x 8
+store64 args source 16
+store64 args 0 24
+exec:
+environment = addr bjEnv
+x = call bindIO 59 compiler args environment
+if x == BJInterrupted goto exec
+bad:
+x = call bindIO 60 127 0 0
+goto bad
+end
+
+proc bjWait pid
+local status result
+status = addr bjExit
+loop:
+result = call bindIO 61 pid status 0
+if result == BJInterrupted goto loop
+if result != pid goto bad
+result = load32 status
+if result != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bjReject source why failed
+local base p c n ok
+base = addr bjMessage
+p = call bindText base why
+again:
+c = load8 source
+if c == 0 goto after
+p = call bgChar p c
+source = source + 1
+goto again
+after:
+if failed == 0 goto done
+n = p - base
+if n < 5 goto dot
+p = p - 5
+dot:
+p = call bgChar p 46
+n = 0
+name:
+c = load8 failed
+if c == 0 goto done
+if c == 32 goto done
+p = call bgChar p c
+failed = failed + 1
+n = n + 1
+if n < 256 goto name
+done:
+p = call bgChar p 10
+n = p - base
+ok = call bindWrite 2 base n
+return 0
+end
+
+proc bjReceipt job
+local pid path src needs ok data size reason bad
+pid = load64 job
+path = job + 8
+src = job + 40
+needs = job + 4136
+ok = call bjWait pid
+data = addr bjBuffer
+size = call bindRead path data 1048577
+if size == 0 goto fail
+if ok == 0 goto fail
+ok = load8 needs
+if ok == 0 goto lowered
+bad = call bindMissing data size needs
+if bad == 0 goto done
+reason = addr bjMissing
+ok = call bjReject src reason bad
+return 0
+lowered:
+reason = addr bjInfer
+bad = call bindMissing data size reason
+if bad != 0 goto fail
+done:
+return 1
+fail:
+reason = addr bjRejected
+ok = load8 needs
+if ok != 0 goto say
+reason = addr bjFailure
+say:
+ok = call bjReject src reason 0
+if size <= 1600 goto tail
+data = data + size
+data = data - 1600
+size = 1600
+tail:
+ok = call bindWrite 2 data size
+return 0
+end
+
+# Reap all outstanding jobs, including after the first child failure.
+proc bindDrain
+local head left item ok result
+head = addr bjActive
+left = load64 head
+item = addr bjSlots
+result = 1
+loop:
+if left == 0 goto done
+ok = call bjReceipt item
+result = result & ok
+item = item + 135208
+left = left - 1
+goto loop
+done:
+store64 head 0
+return result
+end
+
+proc bindSubmit source out required
+local active n job log field p number next ok pid
+active = addr bjActive
+n = load64 active
+if n < 4 goto slot
+ok = call bindDrain
+if ok == 0 goto bad
+n = 0
+slot:
+job = addr bjSlots
+p = n * 135208
+job = job + p
+p = job + 40
+ok = call bjCopy p source 4096
+if ok == 0 goto bad
+field = job + 4136
+store8 field 0
+if required == 0 goto compile
+if out != 0 goto bad
+ok = load8 required
+if ok == 0 goto bad
+ok = call bjCopy field required 131072
+if ok == 0 goto bad
+goto prepare
+compile:
+if out == 0 goto bad
+prepare:
+next = addr bjNext
+number = load64 next
+number = number + 1
+store64 next number
+log = job + 8
+p = addr bjLog
+p = call bindText log p
+p = call bindNumber p number
+store8 p 0
+spawn:
+pid = call bindIO 57 0 0 0
+if pid == BJInterrupted goto spawn
+if pid == 0 goto child
+if pid > 0x7fffffff goto bad
+store64 job pid
+n = n + 1
+store64 active n
+return 1
+child:
+ok = call bjChild log source out
+bad:
+return 0
+end

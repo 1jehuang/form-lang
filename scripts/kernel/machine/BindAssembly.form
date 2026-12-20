@@ -1,0 +1,853 @@
+import BindAssemblyFlow
+system implements LinkProfile
+# baState: cursor, exclusive limit, frame bytes, procedure ordinal.
+space baState 32
+string baHex "0x"
+string baNL "|"
+string baUnder "_"
+string baColon ":|"
+string baDash "-"
+string baDollar "$"
+string baEndSlot "(%rbp)"
+string baFn "fk_"
+string baLab ".L"
+string baText ".text|.globl "
+string baGlob "|.globl "
+string baHead "pushq %rbp|movq %rsp,%rbp|subq $"
+string baPad " "
+string baStack ",%rsp|"
+string baBss ".bss|.balign 4096|.globl "
+string baRo ".section .rodata|.globl "
+string baZero ":|.zero "
+string baAsc ":|.asciz "
+string baTail "|.text|"
+
+# Templates encode LF as |. Failure never moves the cursor.
+proc baEat s t
+local p e a b
+p = load64 s
+e = load64 s 8
+loop:
+a = load8 t
+if a == 0 goto done
+if p >= e goto bad
+if a != 124 goto compare
+a = 10
+compare:
+b = load8 p
+if a != b goto bad
+p = p + 1
+t = t + 1
+goto loop
+done:
+store64 s p
+return 1
+bad:
+return 0
+end
+
+proc baRepeat s q n
+local p e a b
+p = load64 s
+e = load64 s 8
+loop:
+if n == 0 goto done
+if p >= e goto bad
+a = load8 p
+b = load8 q
+if a != b goto bad
+p = p + 1
+q = q + 1
+n = n - 1
+goto loop
+done:
+store64 s p
+return 1
+bad:
+return 0
+end
+
+proc baId s
+local p e start c n
+start = load64 s
+p = start
+e = load64 s 8
+loop:
+if p >= e goto done
+c = load8 p
+if c == 95 goto next
+if c < 48 goto done
+if c > 57 goto letter
+if p == start goto bad
+goto next
+letter:
+if c < 65 goto done
+if c <= 90 goto next
+if c < 97 goto done
+if c > 122 goto done
+next:
+p = p + 1
+goto loop
+done:
+n = p - start
+if n > 63 goto bad
+store64 s p
+return n
+bad:
+return 0
+end
+
+# Return success separately so UINT64_MAX remains an operand.
+proc baNum s dst hex
+local p start e c radix v t ok
+radix = 10
+if hex == 0 goto begin
+t = addr baHex
+ok = call baEat s t
+if ok == 0 goto begin
+radix = 16
+begin:
+p = load64 s
+start = p
+e = load64 s 8
+v = 0
+loop:
+if p >= e goto done
+c = load8 p
+if c < 48 goto done
+if c > 57 goto alpha
+c = c - 48
+goto scale
+alpha:
+if radix != 16 goto done
+if c < 65 goto done
+if c > 70 goto lower
+c = c - 55
+goto scale
+lower:
+if c < 97 goto done
+if c > 102 goto done
+c = c - 87
+scale:
+if radix == 16 goto wide
+if v != 0 goto bound
+if p != start goto bad
+bound:
+if v > 1844674407370955161 goto bad
+if v < 1844674407370955161 goto add
+if c > 5 goto bad
+goto add
+wide:
+if v > 1152921504606846975 goto bad
+add:
+v = v * radix
+v = v + c
+p = p + 1
+goto loop
+done:
+if p == start goto bad
+store64 dst v
+store64 s p
+return 1
+bad:
+return 0
+end
+
+proc baQuoted s
+local p e c
+p = load64 s
+e = load64 s 8
+if p >= e goto bad
+c = load8 p
+if c != 34 goto bad
+loop:
+p = p + 1
+if p >= e goto bad
+c = load8 p
+if c < 32 goto bad
+if c > 126 goto bad
+if c == 92 goto bad
+if c != 34 goto loop
+p = p + 1
+store64 s p
+return 1
+bad:
+return 0
+end
+
+proc baData s r ro
+local p n t ok v
+p = load64 s
+n = call baId s
+if n == 0 goto bad
+t = addr baNL
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baRepeat s p n
+if ok == 0 goto bad
+if ro == 1 goto quoted
+t = addr baZero
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baNum s r 1
+if ok == 0 goto bad
+v = load64 r
+if v == 0 goto bad
+if v > 1073741824 goto bad
+goto tail
+quoted:
+t = addr baAsc
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baQuoted s
+if ok == 0 goto bad
+tail:
+t = addr baTail
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+proc baName s r labelMode
+local p t ok d n m
+p = load64 s
+t = addr baFn
+if labelMode == 0 goto prefix
+t = addr baLab
+prefix:
+ok = call baEat s t
+if ok == 0 goto bad
+d = r + 8
+ok = call baNum s d 0
+if ok == 0 goto bad
+n = load64 d
+if labelMode == 0 goto fn
+m = load64 s 24
+if n != m goto bad
+store64 d 0
+goto suffix
+fn:
+if n > 6 goto bad
+suffix:
+t = addr baUnder
+ok = call baEat s t
+if ok == 0 goto bad
+n = call baId s
+if n == 0 goto bad
+m = load64 s
+m = m - p
+store64 r p 32
+store64 r m 40
+return 1
+bad:
+return 0
+end
+
+string baP1 "movq %rdi,-8(%rbp)|"
+string baP2 "movq %rsi,-16(%rbp)|"
+string baP3 "movq %rdx,-24(%rbp)|"
+string baP4 "movq %rcx,-32(%rbp)|"
+string baP5 "movq %r8,-40(%rbp)|"
+string baP6 "movq %r9,-48(%rbp)|"
+
+proc baFrame s r
+local t p q n ok a d
+p = load64 s
+t = addr baPad
+ok = call baEat s t
+ok = call baEat s t
+d = r + 16
+ok = call baNum s d 0
+if ok == 0 goto bad
+q = load64 s
+q = q - p
+if q != 3 goto bad
+n = load64 d
+if n > 960 goto bad
+q = n % 16
+if q != 0 goto bad
+store64 s n 16
+a = load64 r 8
+q = a * 8
+if n < q goto bad
+t = addr baStack
+ok = call baEat s t
+if ok == 0 goto bad
+if a == 0 goto done
+t = addr baP1
+ok = call baEat s t
+if ok == 0 goto bad
+if a == 1 goto done
+t = addr baP2
+ok = call baEat s t
+if ok == 0 goto bad
+if a == 2 goto done
+t = addr baP3
+ok = call baEat s t
+if ok == 0 goto bad
+if a == 3 goto done
+t = addr baP4
+ok = call baEat s t
+if ok == 0 goto bad
+if a == 4 goto done
+t = addr baP5
+ok = call baEat s t
+if ok == 0 goto bad
+if a == 5 goto done
+t = addr baP6
+ok = call baEat s t
+if ok == 0 goto bad
+done:
+n = load64 s 24
+n = n + 1
+store64 s n 24
+store64 r 1
+return 1
+bad:
+return 0
+end
+
+proc baEnter s r
+local p n t ok q m
+p = load64 s
+t = addr baFn
+ok = call baEat s t
+if ok != 0 goto bad
+n = call baId s
+if n == 0 goto bad
+t = addr baGlob
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baName s r 0
+if ok == 0 goto bad
+q = load64 r 32
+m = load64 r 40
+t = n + 5
+if m != t goto bad
+t = addr baNL
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baRepeat s p n
+if ok == 0 goto bad
+t = addr baColon
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baRepeat s q m
+if ok == 0 goto bad
+t = load64 s
+t = t - n
+store64 s t
+ok = call baRepeat s p n
+if ok == 0 goto bad
+t = addr baColon
+ok = call baEat s t
+if ok == 0 goto bad
+t = addr baHead
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baFrame s r
+return ok
+bad:
+return 0
+end
+
+string baMov "movq "
+string baSave "movq %rax,"
+string baAx ",%rax|"
+string baCx ",%rcx|"
+string baDi ",%rdi|"
+string baSi ",%rsi|"
+string baDx ",%rdx|"
+string baEight ",%r8|"
+string baNine ",%r9|"
+string baInvoke "call "
+string baRet "leave|ret|"
+string baLea "leaq "
+string baRip "(%rip),%rax|"
+string baJmp "jmp "
+
+proc baSlot s d
+local t ok n f
+t = addr baDash
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baNum s d 0
+if ok == 0 goto bad
+n = load64 d
+f = load64 s 16
+if n > f goto bad
+if n == 0 goto bad
+f = n % 8
+if f != 0 goto bad
+n = n / 8
+store64 d n
+t = addr baEndSlot
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+proc baDest s r
+local t ok d
+t = addr baSave
+ok = call baEat s t
+if ok == 0 goto bad
+d = r + 16
+ok = call baSlot s d
+if ok == 0 goto bad
+t = addr baNL
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+proc baOperand s d
+local t ok
+t = addr baMov
+ok = call baEat s t
+if ok == 0 goto bad
+t = addr baDollar
+ok = call baEat s t
+if ok == 0 goto slot
+d = d + 8
+ok = call baNum s d 1
+return ok
+slot:
+ok = call baSlot s d
+return ok
+bad:
+return 0
+end
+
+proc baCall s r i
+local t ok d a
+loop:
+t = addr baInvoke
+ok = call baEat s t
+if ok != 0 goto invoke
+if i >= 6 goto bad
+d = i * 16
+d = d + 48
+d = d + r
+ok = call baOperand s d
+if ok == 0 goto bad
+t = addr baSi
+if i == 1 goto reg
+t = addr baDx
+if i == 2 goto reg
+t = addr baCx
+if i == 3 goto reg
+t = addr baEight
+if i == 4 goto reg
+t = addr baNine
+reg:
+ok = call baEat s t
+if ok == 0 goto bad
+i = i + 1
+goto loop
+invoke:
+ok = call baName s r 0
+if ok == 0 goto bad
+a = load64 r 8
+if a != i goto bad
+store64 r 9
+t = addr baNL
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+string baLb "movzbq "
+string baLw "movzwq "
+string baLl "movl "
+string baSb "movb %cl,"
+string baSw "movw %cx,"
+string baSl "movl %ecx,"
+string baSq "movq %rcx,"
+string baSource "(%rax),%rax|"
+string baSourceL "(%rax),%eax|"
+string baTarget "(%rax)|"
+
+proc baMem s r k w
+local d t ok n
+d = r + 24
+ok = call baNum s d 1
+if ok == 0 goto bad
+n = load64 d
+if n > 2147483647 goto bad
+store64 r k
+store64 r w 8
+if k == 5 goto write
+t = addr baSource
+if w != 4 goto read
+t = addr baSourceL
+read:
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baDest s r
+return ok
+write:
+t = addr baTarget
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+string baAdd "addq %rcx,%rax|"
+string baSat "xorl %edx,%edx|subq %rcx,%rax|cmovbq %rdx,%rax|"
+string baSub "subq %rcx,%rax|"
+string baMul "imulq %rcx,%rax|"
+string baDiv "xorl %edx,%edx|divq %rcx|"
+string baMod "movq %rdx,%rax|"
+string baAnd "andq %rcx,%rax|"
+string baOr "orq %rcx,%rax|"
+string baXor "xorq %rcx,%rax|"
+string baSal "salq %cl,%rax|"
+string baShr "shrq %cl,%rax|"
+string baCmp "cmpq %rcx,%rax|"
+string baEq "je "
+string baNe "jne "
+string baLt "jb "
+string baGt "ja "
+string baLe "jbe "
+string baGe "jae "
+
+proc baOp s
+local t ok
+t = addr baAdd
+ok = call baEat s t
+if ok == 0 goto sat
+return 1
+sat:
+t = addr baSat
+ok = call baEat s t
+if ok == 0 goto sub
+return 2
+sub:
+t = addr baSub
+ok = call baEat s t
+if ok == 0 goto mul
+return 3
+mul:
+t = addr baMul
+ok = call baEat s t
+if ok == 0 goto div
+return 4
+div:
+t = addr baDiv
+ok = call baEat s t
+if ok == 0 goto and
+t = addr baMod
+ok = call baEat s t
+ok = ok + 5
+return ok
+and:
+t = addr baAnd
+ok = call baEat s t
+if ok == 0 goto or
+return 7
+or:
+t = addr baOr
+ok = call baEat s t
+if ok == 0 goto xor
+return 8
+xor:
+t = addr baXor
+ok = call baEat s t
+if ok == 0 goto sal
+return 9
+sal:
+t = addr baSal
+ok = call baEat s t
+if ok == 0 goto shr
+return 10
+shr:
+t = addr baShr
+ok = call baEat s t
+if ok == 0 goto bad
+return 11
+bad:
+return 0
+end
+
+proc baCondition s
+local t ok
+t = addr baEq
+ok = call baEat s t
+if ok == 0 goto ne
+return 1
+ne:
+t = addr baNe
+ok = call baEat s t
+if ok == 0 goto lt
+return 2
+lt:
+t = addr baLt
+ok = call baEat s t
+if ok == 0 goto gt
+return 3
+gt:
+t = addr baGt
+ok = call baEat s t
+if ok == 0 goto le
+return 4
+le:
+t = addr baLe
+ok = call baEat s t
+if ok == 0 goto ge
+return 5
+ge:
+t = addr baGe
+ok = call baEat s t
+if ok == 0 goto bad
+return 6
+bad:
+return 0
+end
+
+proc baLabel s r k
+local ok t
+ok = call baName s r 1
+if ok == 0 goto bad
+store64 r k
+t = addr baNL
+if k != 12 goto finish
+t = addr baColon
+finish:
+ok = call baEat s t
+return ok
+bad:
+return 0
+end
+
+proc baPair s r
+local d t ok n
+d = r + 64
+ok = call baOperand s d
+if ok == 0 goto bad
+t = addr baCx
+ok = call baEat s t
+if ok == 0 goto bad
+t = addr baCmp
+ok = call baEat s t
+if ok != 0 goto branch
+t = addr baSb
+ok = call baEat s t
+n = 1
+if ok != 0 goto write
+t = addr baSw
+ok = call baEat s t
+n = 2
+if ok != 0 goto write
+t = addr baSl
+ok = call baEat s t
+n = 4
+if ok != 0 goto write
+t = addr baSq
+ok = call baEat s t
+n = 8
+if ok != 0 goto write
+n = call baOp s
+if n == 0 goto bad
+store64 r 3
+store64 r n 8
+ok = call baDest s r
+return ok
+write:
+ok = call baMem s r 5 n
+return ok
+branch:
+n = call baCondition s
+if n == 0 goto bad
+ok = call baLabel s r 8
+store64 r n 8
+return ok
+bad:
+return 0
+end
+
+proc baAxTail s r
+local t ok p n c
+t = addr baRet
+ok = call baEat s t
+if ok == 0 goto save
+store64 r 11
+return 1
+save:
+p = load64 s
+ok = call baDest s r
+if ok == 0 goto loads
+store64 r 2
+return 1
+loads:
+store64 s p
+t = addr baLb
+ok = call baEat s t
+n = 1
+if ok != 0 goto read
+t = addr baLw
+ok = call baEat s t
+n = 2
+if ok != 0 goto read
+t = addr baLl
+ok = call baEat s t
+n = 4
+if ok != 0 goto read
+t = addr baMov
+ok = call baEat s t
+if ok == 0 goto bad
+t = load64 s
+n = load64 s 8
+if t >= n goto bad
+c = load8 t
+if c == 36 goto pair
+if c == 45 goto pair
+n = 8
+read:
+ok = call baMem s r 4 n
+return ok
+pair:
+store64 s p
+ok = call baPair s r
+return ok
+bad:
+return 0
+end
+
+proc baStatement s r prev
+local t p n ok d
+p = load64 s
+t = addr baJmp
+ok = call baEat s t
+if ok == 0 goto label
+ok = call baLabel s r 7
+return ok
+label:
+t = addr baLab
+ok = call baEat s t
+if ok == 0 goto address
+store64 s p
+ok = call baLabel s r 12
+return ok
+address:
+t = addr baLea
+ok = call baEat s t
+if ok == 0 goto invoke
+p = load64 s
+n = call baId s
+if n == 0 goto bad
+store64 r 6
+store64 r p 32
+store64 r n 40
+t = addr baRip
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baDest s r
+return ok
+invoke:
+t = addr baInvoke
+ok = call baEat s t
+if ok == 0 goto capture
+store64 s p
+ok = call baCall s r 0
+return ok
+capture:
+if prev != 9 goto move
+ok = call baDest s r
+if ok == 0 goto restore
+store64 r 10
+return 1
+restore:
+store64 s p
+move:
+d = r + 48
+ok = call baOperand s d
+if ok == 0 goto bad
+t = addr baDi
+ok = call baEat s t
+if ok == 0 goto ax
+ok = call baCall s r 1
+return ok
+ax:
+t = addr baAx
+ok = call baEat s t
+if ok == 0 goto bad
+ok = call baAxTail s r
+return ok
+bad:
+return 0
+end
+
+proc bindAssembly base size out capacity
+local s e p prev r count t ok i d ro
+s = addr baState
+e = base + size
+if e <= base goto bad
+store64 s base
+store64 s e 8
+store64 s 0 16
+store64 s 0 24
+prev = 0
+count = 0
+r = out
+loop:
+p = load64 s
+if p == e goto finish
+if prev == 0 goto outer
+if prev == 7 goto outer
+if prev != 11 goto row
+outer:
+t = addr baBss
+ok = call baEat s t
+ro = 0
+if ok != 0 goto data
+t = addr baRo
+ok = call baEat s t
+ro = 1
+if ok == 0 goto row
+data:
+d = s + 16
+ok = call baData s d ro
+if ok == 0 goto bad
+prev = 0
+goto loop
+row:
+if count >= capacity goto bad
+i = 0
+clear:
+d = r + i
+store64 d 0
+i = i + 8
+if i < 176 goto clear
+t = addr baText
+ok = call baEat s t
+if ok == 0 goto body
+if prev == 0 goto enter
+if prev == 7 goto enter
+if prev != 11 goto bad
+enter:
+ok = call baEnter s r
+goto step
+body:
+if prev == 0 goto bad
+ok = call baStatement s r prev
+step:
+if ok == 0 goto bad
+prev = load64 r
+count = count + 1
+r = r + 176
+goto loop
+finish:
+if prev == 0 goto done
+if prev == 7 goto done
+if prev != 11 goto bad
+done:
+return count
+bad:
+return 0
+end

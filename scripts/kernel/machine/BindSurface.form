@@ -1,0 +1,317 @@
+import BindSurfaceFlow
+system implements LinkProfile
+space bsfState 24
+string bsfProc "proc"
+string bsfLocal "local"
+string bsfEnd "end"
+string bsfConst "const"
+string bsfSpace "space"
+string bsfString "string"
+string bsfMachine "machine"
+string bsfWord "word"
+string bsfWhere "where"
+string bsfSemi ";"
+string bsfEqual "="
+string bsfReturn "return"
+string bsfLayout "layout"
+string bsfBits "bitlayout"
+string bsfMask "mask"
+string bsfPolicy "policy"
+string bsfDispatch "dispatch"
+
+proc bsSurface entry
+local p
+p = addr bsfState
+store64 p 0
+store64 p entry 8
+return 1
+end
+
+proc bsComplete
+local p state
+p = addr bsfState
+state = load64 p
+if state != 0 goto bad
+return 1
+bad:
+return 0
+end
+
+proc bsfNames t n
+local x ok
+loop:
+if n == 0 goto done
+x = load64 t
+ok = call bsLocal x
+if ok == 0 goto bad
+t = t + 8
+n = n - 1
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+proc bsfBegin t a
+local name ok
+if a > 6 goto bad
+name = load64 t 8
+ok = call bsOpen name a
+if ok == 0 goto bad
+t = t + 16
+ok = call bsfNames t a
+return ok
+bad:
+return 0
+end
+
+proc bsfBody t n state p
+local x k ok
+x = load64 t
+k = addr bsfEnd
+ok = call bsEq x k
+if ok != 0 goto close
+k = addr bsfLocal
+ok = call bsEq x k
+if ok != 0 goto names
+if state == 2 goto stmt
+ok = call bsStart
+if ok == 0 goto bad
+store64 p 2
+stmt:
+ok = call bsStatement t n
+return ok
+names:
+if state != 1 goto bad
+if n < 2 goto bad
+t = t + 8
+n = n - 1
+ok = call bsfNames t n
+return ok
+close:
+if state != 2 goto bad
+if n != 1 goto bad
+ok = call bsStop
+if ok == 0 goto bad
+store64 p 0
+return 1
+bad:
+return 0
+end
+
+proc bsfData t n quoted
+local name x p size ok c limit
+if n != 3 goto bad
+name = load64 t 8
+x = load64 t 16
+if quoted != 0 goto text
+p = addr bsfState
+p = p + 16
+ok = call bsNum x p
+if ok == 0 goto bad
+size = load64 p
+ok = call bsGlobal name 0 size
+return ok
+text:
+size = call bsLen x
+if size < 2 goto bad
+c = load8 x
+if c != 34 goto bad
+limit = x + size
+limit = limit - 1
+c = load8 limit
+if c != 34 goto bad
+x = x + 1
+p = x
+loop:
+if p == limit goto done
+c = load8 p
+if c == 34 goto bad
+if c == 92 goto bad
+p = p + 1
+goto loop
+done:
+size = size - 2
+ok = call bsGlobal name x size
+return ok
+bad:
+return 0
+end
+
+proc bsLine t n raw len
+local p state x k ok a
+if n == 0 goto bad
+p = addr bsfState
+state = load64 p
+if state != 0 goto body
+if n < 2 goto bad
+x = load64 t
+k = addr bsfProc
+ok = call bsEq x k
+if ok != 0 goto begin
+k = addr bsfConst
+ok = call bsEq x k
+if ok != 0 goto constant
+k = addr bsfSpace
+ok = call bsEq x k
+if ok != 0 goto data
+k = addr bsfString
+ok = call bsEq x k
+if ok != 0 goto data
+k = addr bsfMachine
+ok = call bsEq x k
+if ok == 0 goto bad
+a = load64 p 8
+if a != 1 goto bad
+ok = call bsRaw raw len
+return ok
+data:
+k = addr bsfString
+a = call bsEq x k
+ok = call bsfData t n a
+return ok
+constant:
+ok = call bsConst t n
+return ok
+begin:
+a = n - 2
+ok = call bsfBegin t a
+if ok == 0 goto bad
+store64 p 1
+return 1
+body:
+ok = call bsfBody t n state p
+return ok
+bad:
+return 0
+end
+
+proc bsfRow t n last emit
+local k x ok
+if last != 0 goto result
+if n < 3 goto bad
+if emit != 0 goto statement
+k = addr bsfEqual
+x = load64 t 8
+ok = call bsEq x k
+if ok == 0 goto bad
+x = load64 t
+ok = call bsLocal x
+return ok
+result:
+if n != 2 goto bad
+if emit != 0 goto statement
+k = addr bsfReturn
+x = load64 t
+ok = call bsEq x k
+return ok
+statement:
+ok = call bsStatement t n
+return ok
+bad:
+return 0
+end
+
+proc bsfRows t n emit
+local p count semi whereKey x ok
+semi = addr bsfSemi
+whereKey = addr bsfWhere
+p = t
+count = 0
+loop:
+if n == 0 goto last
+x = load64 p
+ok = call bsEq x whereKey
+if ok != 0 goto bad
+ok = call bsEq x semi
+p = p + 8
+n = n - 1
+if ok != 0 goto split
+count = count + 1
+goto loop
+split:
+ok = call bsfRow t count 0 emit
+if ok == 0 goto bad
+t = p
+count = 0
+goto loop
+last:
+ok = call bsfRow t count 1 emit
+return ok
+bad:
+return 0
+end
+
+proc bsfExpand t n
+local p a k x ok
+p = t + 16
+n = n - 2
+a = 0
+k = addr bsfWhere
+loop:
+if n == 0 goto bad
+if a > 6 goto bad
+x = load64 p
+ok = call bsEq x k
+p = p + 8
+n = n - 1
+if ok != 0 goto begin
+a = a + 1
+goto loop
+begin:
+ok = call bsfBegin t a
+if ok == 0 goto bad
+ok = call bsfRows p n 0
+if ok == 0 goto bad
+ok = call bsStart
+if ok == 0 goto bad
+ok = call bsfRows p n 1
+if ok == 0 goto bad
+ok = call bsStop
+return ok
+bad:
+return 0
+end
+
+proc bsDecl t n
+local x k ok
+if n < 2 goto bad
+ok = call bsComplete
+if ok == 0 goto bad
+x = load64 t
+k = addr bsfLayout
+ok = call bsEq x k
+if ok != 0 goto layoutRow
+k = addr bsfBits
+ok = call bsEq x k
+if ok != 0 goto layoutRow
+k = addr bsfMask
+ok = call bsEq x k
+if ok != 0 goto maskRow
+k = addr bsfPolicy
+ok = call bsEq x k
+if ok != 0 goto policyRow
+k = addr bsfDispatch
+ok = call bsEq x k
+if ok != 0 goto dispatchRow
+k = addr bsfWord
+ok = call bsEq x k
+if ok == 0 goto bad
+ok = call bsfExpand t n
+return ok
+layoutRow:
+ok = call bsLayout t n
+return ok
+maskRow:
+ok = call bsConst t n
+return ok
+policyRow:
+ok = call bsPolicy t n
+return ok
+dispatchRow:
+ok = call bsDispatch t n
+return ok
+bad:
+return 0
+end

@@ -1,0 +1,188 @@
+import BindLogFlow
+system implements LinkProfile
+
+# Bucket heads and ordered rows (name, length, hits, next).
+space bmxHeads 32768
+space bmxRows 80000
+
+proc bmxBucket p n
+local h c base
+h = 0
+loop:
+c = load8 p
+h = h * 131
+h = h + c
+h = h & 4095
+p = p + 1
+n = n - 1
+if n != 0 goto loop
+base = addr bmxHeads
+h = h * 8
+base = base + h
+return base
+end
+
+proc bmxFind bucket p n
+local r m q i a b x
+r = load64 bucket
+loop:
+if r == 0 goto done
+m = load64 r 8
+if m != n goto next
+q = load64 r
+i = 0
+compare:
+x = q + i
+a = load8 x
+x = p + i
+b = load8 x
+if a != b goto next
+i = i + 1
+if i < n goto compare
+done:
+return r
+next:
+r = load64 r 24
+goto loop
+end
+
+proc bmxIndex p
+local r left q c n bucket old
+r = addr bmxRows
+left = 2500
+start:
+if left == 0 goto bad
+q = p
+scan:
+c = load8 q
+if c == 0 goto save
+if c == 32 goto save
+if c == 95 goto valid
+if c < 48 goto bad
+if c <= 57 goto valid
+if c < 65 goto bad
+if c <= 90 goto valid
+if c < 97 goto bad
+if c > 122 goto bad
+valid:
+q = q + 1
+goto scan
+save:
+if p == q goto bad
+n = q - p
+bucket = call bmxBucket p n
+old = call bmxFind bucket p n
+if old != 0 goto bad
+old = load64 bucket
+store64 r p
+store64 r n 8
+store64 r 0 16
+store64 r old 24
+store64 bucket r
+r = r + 32
+if c == 0 goto done
+left = left - 1
+p = q + 1
+goto start
+done:
+return r
+bad:
+return 0
+end
+
+# The row/charge namespace must be exact and in the same order as
+# the underlying records; extra unknown ordinals are not evidence.
+space bmxPrevious 8
+proc bmxOrdered p n row
+local x prev last
+if n < 6 goto done
+x = load32 p
+if x == 0x6e756f42 goto bound
+if x != 0x67696557 goto done
+x = load8 p 4
+if x != 104 goto done
+goto digit
+bound:
+x = load8 p 4
+if x != 100 goto done
+digit:
+x = load8 p 5
+if x < 48 goto done
+if x > 57 goto done
+prev = addr bmxPrevious
+last = load64 prev
+if row <= last goto bad
+store64 prev row
+done:
+return 1
+bad:
+return 0
+end
+
+# q points at LF. Compare the eight bytes on each side of the name.
+proc bmxLine p q
+local n word bucket r hits
+n = q - p
+if n <= 16 goto done
+word = load64 p
+if word != 0x2064656b63656863 goto done
+q = q - 8
+word = load64 q
+if word != 0x6d72657420796220 goto done
+p = p + 8
+n = n - 16
+bucket = call bmxBucket p n
+r = call bmxFind bucket p n
+word = call bmxOrdered p n r
+if word == 0 goto order
+if r == 0 goto done
+hits = load64 r 16
+hits = hits + 1
+store64 r hits 16
+done:
+return 0
+order:
+return 1
+end
+
+proc bindMissing log size wanted
+local p q limit rows c ignored r hits
+if size > 1048576 goto bad
+if log == 0 goto bad
+if wanted == 0 goto bad
+p = addr bmxPrevious
+store64 p 0
+p = addr bmxHeads
+limit = p + 32768
+clear:
+store64 p 0
+p = p + 8
+if p < limit goto clear
+rows = call bmxIndex wanted
+if rows == 0 goto bad
+p = log
+q = log
+limit = log + size
+scan:
+if q == limit goto check
+c = load8 q
+if c != 10 goto advance
+ignored = call bmxLine p q
+if ignored != 0 goto bad
+p = q + 1
+advance:
+q = q + 1
+goto scan
+check:
+r = addr bmxRows
+loop:
+hits = load64 r 16
+if hits != 1 goto missing
+r = r + 32
+if r < rows goto loop
+return 0
+missing:
+wanted = load64 r
+bad:
+return wanted
+end

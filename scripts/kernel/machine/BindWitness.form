@@ -1,0 +1,189 @@
+import BindWitnessFlow
+system implements LinkProfile
+
+# Build both the goal and its proof from freshly resolved operands. For
+# instructions and handoffs the proof also supplies a table leaf, and for
+# ENTER/CALL the exact same leaf discharges the stack claim.
+space bwScratch 8192
+space bwTerm 8192
+string bwClaim "theorem Bound"
+string bwTarget " : "
+string bwBy " := "
+string bwDef "def row"
+string bwScript " : GScript := gMark "
+string bwValid " : GValid row"
+string bwFee "theorem Weigh"
+string bwChecked " (gChecked row"
+string bwProof " Bound"
+
+proc bwName out word number
+out = call bindText out word
+out = call bindNumber out number
+return out
+end
+
+# Exactly one whole-token Bound0 reference in the generated charge. The
+# inserted term eliminates the same GValid just proved for this row.
+proc bwApply out p stop serial
+local marker limit c t n
+marker = 0
+limit = stop - 8
+next:
+if p > limit goto tail
+c = load64 p
+if c == 0x2030646e756f4220 goto replace
+c = load8 p
+out = call bgChar out c
+p = p + 1
+goto next
+replace:
+if marker != 0 goto bad
+marker = 1
+t = addr bwChecked
+out = call bwName out t serial
+t = addr bwProof
+out = call bwName out t serial
+out = call bgChar out 41
+p = p + 7
+goto next
+tail:
+if marker == 0 goto bad
+n = stop - p
+out = call bgText out p n
+out = call bgChar out 10
+return out
+bad:
+return 0
+end
+
+proc bwCharge s rec out serial
+local ctx index owner tmp n q p stop t
+ctx = load64 s
+owner = load64 s 32
+index = load64 s 72
+tmp = addr bwScratch
+n = call bindCharge ctx rec owner index tmp
+if n == 0 goto bad
+if n > 4096 goto bad
+p = addr bwTerm
+stop = call bindBudget ctx rec owner index p
+if stop == 0 goto bad
+q = stop - p
+if q > 8192 goto bad
+t = addr bwFee
+out = call bwName out t serial
+t = addr bwTarget
+out = call bindText out t
+out = call bgText out tmp n
+t = addr bwBy
+out = call bindText out t
+out = call bwApply out p stop serial
+return out
+bad:
+return 0
+end
+
+proc bwType s rec dst
+local ctx pc lo off n tape hi
+ctx = load64 s
+if rec == 0 goto fixed
+pc = load64 rec 144
+n = load64 rec 152
+lo = load64 ctx 16
+hi = load64 ctx 24
+if pc < lo goto bad
+if pc >= hi goto bad
+off = hi - pc
+if n > off goto bad
+off = pc - lo
+tape = load64 ctx 32
+tape = tape + off
+n = call bindGoal rec tape dst
+return n
+fixed:
+n = load64 s 72
+n = call bindEntry ctx n dst
+return n
+bad:
+return 0
+end
+
+# Render only the validated indices, with a name derived from the
+# monotone counter, never the proposed theorem name. A table leaf has
+# six fields; the two xId CALL handoffs are leaves too.
+proc bwHeader out serial ty n leaf
+local t
+if leaf == 0 goto simple
+t = addr bwDef
+out = call bwName out t serial
+t = addr bwScript
+out = call bindText out t
+ty = ty + 7
+n = n - 7
+out = call bgText out ty n
+out = call bgChar out 10
+t = addr bwClaim
+out = call bwName out t serial
+t = addr bwValid
+out = call bwName out t serial
+goto done
+simple:
+t = addr bwClaim
+out = call bwName out t serial
+t = addr bwTarget
+out = call bindText out t
+out = call bgText out ty n
+done:
+t = addr bwBy
+out = call bindText out t
+return out
+end
+
+proc bwRow s rec serial out
+local ty index ctx n tape p stop paid c first pc size
+index = load64 s 72
+ctx = load64 s
+ty = addr bwScratch
+n = call bwType s rec ty
+if n < 8 goto bad
+if n > 4096 goto bad
+p = addr bwTerm
+if rec == 0 goto fixed
+pc = load64 rec 144
+size = load64 rec 152
+tape = call bcTape ctx pc size
+if tape == 0 goto bad
+stop = call bindClaim rec tape p
+goto ready
+fixed:
+stop = call bindFixed ctx index p
+ready:
+if stop <= p goto bad
+size = stop - p
+if size > 8192 goto bad
+paid = load64 s 24
+c = load8 ty
+if c == 68 goto leaf
+if paid != 0 goto bad
+out = call bwHeader out serial ty n 0
+goto proof
+leaf:
+first = load64 s 64
+if first != 0 goto mark
+store64 s serial 64
+mark:
+out = call bwHeader out serial ty n 1
+c = load8 p
+if c != 100 goto bad
+# dClaim and dClaimCall have the same binders as gClaim and gClaimCall.
+store8 p 103
+proof:
+out = call bgText out p size
+out = call bgChar out 10
+if paid == 0 goto done
+out = call bwCharge s rec out serial
+done:
+return out
+bad:
+return 0
+end

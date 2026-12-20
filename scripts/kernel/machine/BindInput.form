@@ -1,0 +1,138 @@
+import BindInputFlow
+system implements LinkProfile
+
+# Retain every pointer into the original checked assembly until after
+# label, operand and symbol resolution. One pass over each module, in
+# the exact order required by the v2 architecture. Only Entry is raw.
+space lvAsm 8388609
+space lvImage 8388609
+space lvGlobals 128
+space lvRates 131072
+string lvNames "Rates.form"
+
+space lvStem 256
+space lvReport 512
+string lvError "machine input: source or lowering mismatch: "
+string lvWhere " at record "
+
+# The only stems are the private assembly output names constructed by
+# bindLower from the architecture. The live input is read independently.
+proc lvSource dir path base size rows count
+local entry stem n p t ok
+n = call bsLen path
+if n <= 2 goto bad
+n = n - 2
+if n >= 256 goto bad
+stem = addr lvStem
+p = call bgText stem path n
+store8 p 0
+entry = 0
+if count != 0 goto init
+entry = 1
+init:
+ok = call bsConstants
+ok = call bsRows rows count
+ok = call bsHeadings base size entry
+ok = call bsSurface entry
+ok = call bsRoot dir stem
+if ok == 0 goto fail
+ok = call bsComplete
+if ok == 0 goto fail
+ok = call bsClosed
+if ok == 0 goto fail
+ok = call bsFinish
+if ok == 0 goto fail
+return 1
+fail:
+base = addr lvReport
+t = addr lvError
+p = call bindText base t
+p = call bindText p stem
+t = addr lvWhere
+p = call bindText p t
+t = addr bsmState
+n = load64 t
+n = n - rows
+n = n / 176
+n = n + 1
+p = call bindNumber p n
+p = call brLF p
+n = p - base
+ok = call bindWrite 2 base n
+bad:
+return 0
+end
+
+proc lvReadUnits ctx records argv left dir
+local base remain data path n rows count limit r ok entry
+base = addr lvAsm
+remain = 8388609
+data = addr lvGlobals
+ok = call bindDataStart ctx data
+if ok == 0 goto fail
+rows = 0
+entry = 1
+again:
+path = load64 argv
+n = call bstRead path base remain
+if n == 0 goto fail
+ok = call bstSame path base n
+if ok == 0 goto fail
+ok = call bindData ctx data base n
+if ok == 0 goto fail
+r = rows * 176
+r = records + r
+count = 0
+if entry != 0 goto next
+limit = 50000 - rows
+count = call bindAssembly base n r limit
+if count == 0 goto fail
+if count > limit goto fail
+rows = rows + count
+next:
+ok = call lvSource dir path base n r count
+if ok == 0 goto fail
+entry = 0
+base = base + n
+remain = remain - n
+argv = argv + 8
+left = left - 1
+if left != 0 goto again
+ok = call bindDataEnd ctx data
+if ok == 0 goto fail
+return rows
+fail:
+return 0
+end
+
+proc bindInput ctx records argc argv dir
+local image file size ok count rates
+if argc < 4 goto fail
+if argc > 66 goto fail
+image = addr lvImage
+file = load64 argv 8
+size = call bstRead file image 8388609
+if size == 0 goto fail
+ok = call bindImage image size ctx
+if ok == 0 goto fail
+ok = call bindEntryProfile ctx
+if ok == 0 goto fail
+argc = argc - 2
+argv = argv + 16
+count = call lvReadUnits ctx records argv argc dir
+if count == 0 goto fail
+ok = call bindPositions ctx records count 1050303
+if ok == 0 goto fail
+ok = call bindLedger ctx records count
+if ok == 0 goto fail
+rates = addr lvRates
+size = call bindRates ctx records count rates 131072
+if size == 0 goto fail
+size = size - rates
+file = addr lvNames
+ok = call bindFile file rates size
+if ok == 0 goto fail
+return count
+fail:
+return 0
+end

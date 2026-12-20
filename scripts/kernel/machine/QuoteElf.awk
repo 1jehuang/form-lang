@@ -11,20 +11,20 @@ function elfGet(p,w,    s) {
     while (w--) s=s elfByte[p+w]
     return elfNum(s)
 }
-function elfMap(k,    w,h,l,z,n,m,sh,end,p,t,f,o,a,b,c,g,i,j,prev,last,loads,stack,entry) {
-    w=k?4:8; h=k?52:64; l=k?32:56; z=k?40:64
+function elfMap(    w,h,l,z,n,m,sh,end,p,t,f,o,a,b,c,g,i,j,prev,last,loads,stack,entry) {
+    w=8; h=64; l=56; z=64
     n=elfGet(h-8,2); m=elfGet(h-4,2); sh=elfGet(24+2*w,w)
     end=h+l*n; entry=elfGet(24,w)
     if (elfGet(0,4)!=1179403647 || elfGet(4,4)!=65792+w/4 || elfGet(8,8) ||
-        elfGet(16,2)!=2 || elfGet(18,2)!=(k?3:62) || elfGet(20,4)!=1 ||
+        elfGet(16,2)!=2 || elfGet(18,2)!=62 || elfGet(20,4)!=1 ||
         elfGet(24+w,w)!=h || elfGet(h-16,4) || elfGet(h-12,2)!=h || elfGet(h-10,2)!=l ||
         elfGet(h-6,2)!=z || !m || elfGet(h-2,2)>=m || sh<end || sh+z*m!=elfSize)
         reject("invalid ELF header or extent")
     for (p=h;p<end;p+=l) {
-        t=elfGet(p,4); f=elfGet(p+(k?24:4),4)
+        t=elfGet(p,4); f=elfGet(p+4,4)
         o=elfGet(p+w,w); a=elfGet(p+2*w,w)
         b=elfGet(p+4*w,w); c=elfGet(p+5*w,w); g=elfGet(p+l-w,w)
-        if (o>sh-b || a>(k?4194304:2^47-4096)-c || b>c || elfGet(p+3*w,w)!=a)
+        if (o>sh-b || a>(2^47-4096)-c || b>c || elfGet(p+3*w,w)!=a)
             reject("invalid ELF segment extent")
         if (t==4 || t==1685382483) {
             if (f!=4) reject("invalid ELF note permissions")
@@ -45,14 +45,14 @@ function elfMap(k,    w,h,l,z,n,m,sh,end,p,t,f,o,a,b,c,g,i,j,prev,last,loads,sta
             for (i=0;i<b;i++) octet[a+i]=elfByte[o+i]
         } else if (loads==3 && f==4 && b==c) {
             elfRO=a; elfLimit=prev; elfDelta=o-a
-        } else if (loads==4 && f==6 && (k || !b)) {
+        } else if (loads==4 && f==6 && !b) {
             elfRW=a; elfZero=a+b; elfStop=prev
         } else reject("invalid ELF load permissions or layout")
     }
-    if (!stack || loads<(k?4:3) || entry<textLo || entry>=textHi) reject("incomplete ELF map or bad entry")
+    if (!stack || loads<3 || entry<textLo || entry>=textHi) reject("incomplete ELF map or bad entry")
     elfEntry=entry
 }
-function image(dump,names,kernel,    r,line,x,i,n,count) {
+function image(dump,names,    r,line,x,i,n,count) {
     if (elfReady) reject("multiple ELF images")
     elfSize=0
     while ((r=(getline line < dump))>0) {
@@ -64,9 +64,9 @@ function image(dump,names,kernel,    r,line,x,i,n,count) {
     }
     close(dump)
     if (r<0) reject("cannot read ELF dump")
-    elfMap(kernel)
+    elfMap()
     while ((r=(getline line < names))>0) {
-        if (split(line,x," ")!=3 || x[1]!~/^[0-9a-f]+$/ || length(x[1])>(kernel?8:16) ||
+        if (split(line,x," ")!=3 || x[1]!~/^[0-9a-f]+$/ || length(x[1])>16 ||
             x[2]!~/^[a-zA-Z]$/ || x[2]=="U") reject("invalid nm record: " line)
         if (x[2]=="N") continue
         if (x[3] in sym) reject("ambiguous symbol: " x[3])

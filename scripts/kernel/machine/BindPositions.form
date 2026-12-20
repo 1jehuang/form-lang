@@ -1,0 +1,418 @@
+import BindPositionsFlow
+system implements LinkProfile
+
+proc bpSigned x
+if x < 128 goto tiny
+if x >= 0xffffffffffffff80 goto tiny
+if x < 0x80000000 goto word
+if x >= 0xffffffff80000000 goto word
+return 0
+word:
+return 4
+tiny:
+return 1
+end
+
+proc bpHome s slots
+if s == 0 goto bad
+if s > slots goto bad
+if s > 16 goto wide
+return 4
+wide:
+return 7
+bad:
+return 0
+end
+
+proc bpArgs r n slots
+local p s x size total
+p = r + 48
+total = 0
+again:
+if n == 0 goto done
+s = load64 p
+if s == 0 goto imm
+size = call bpHome s slots
+if size == 0 goto bad
+goto addSize
+imm:
+x = load64 p 8
+size = call bpSigned x
+if size == 0 goto big
+size = 7
+goto addSize
+big:
+size = 10
+addSize:
+total = total + size
+p = p + 16
+n = n - 1
+goto again
+done:
+return total
+bad:
+return 0
+end
+
+proc bpMemory k w d
+local n b
+n = call bpSigned d
+if n == 0 goto bad
+if d != 0 goto width
+n = 0
+width:
+b = 3
+if w == 8 goto done
+b = 2
+if w == 4 goto done
+b = 4
+if k == 4 goto done
+b = 2
+if w == 1 goto done
+b = 3
+done:
+n = n + b
+return n
+bad:
+return 0
+end
+
+proc bpAlu op
+if op == 2 goto sat
+if op == 4 goto mul
+if op == 5 goto div
+if op == 6 goto rem
+return 3
+sat:
+return 9
+mul:
+return 4
+div:
+return 5
+rem:
+return 8
+end
+
+proc bpTransfer ctx pc prefix k
+local hi left lo p op n
+hi = load64 ctx 24
+left = hi - pc
+if prefix >= left goto bad
+lo = load64 ctx 16
+p = pc - lo
+p = p + prefix
+lo = load64 ctx 32
+p = p + lo
+if p < lo goto bad
+op = load8 p
+n = 2
+if k == 8 goto conditional
+if op == 0xeb goto done
+if op != 0xe9 goto bad
+n = 5
+goto done
+conditional:
+if op == 0x0f goto near
+if op < 0x70 goto bad
+if op > 0x7f goto bad
+goto done
+near:
+n = 6
+done:
+n = n + prefix
+return n
+bad:
+return 0
+end
+
+proc bpEnter frame arity
+local x n
+if frame > 960 goto bad
+x = frame % 16
+if x != 0 goto bad
+if arity > 6 goto bad
+x = arity * 8
+if x > frame goto bad
+if frame == 0 goto bare
+n = arity * 4
+n = n + 8
+if frame < 128 goto done
+n = n + 3
+done:
+return n
+bare:
+return 4
+bad:
+return 0
+end
+
+proc bpLength ctx r pc slots
+local k sub dst n a b d
+k = load64 r
+sub = load64 r 8
+dst = load64 r 16
+if k == 1 goto enter
+if k == 12 goto label
+if k == 7 goto jump
+if k == 9 goto invoke
+n = 0
+if k == 5 goto args
+if k == 8 goto args
+if k == 11 goto args
+n = call bpHome dst slots
+if n == 0 goto bad
+if k == 10 goto done
+if k == 6 goto address
+args:
+a = 2
+if k == 3 goto read
+if k == 5 goto read
+if k == 8 goto read
+a = 1
+read:
+b = call bpArgs r a slots
+if b == 0 goto bad
+n = n + b
+if k == 2 goto done
+if k == 11 goto leave
+if k == 8 goto branch
+if k == 3 goto binary
+if k == 4 goto memory
+if k != 5 goto bad
+memory:
+d = load64 r 24
+b = call bpMemory k sub d
+if b == 0 goto bad
+goto plus
+binary:
+b = call bpAlu sub
+plus:
+n = n + b
+goto done
+leave:
+n = n + 2
+goto done
+address:
+n = n + 7
+goto done
+invoke:
+if sub > 6 goto bad
+n = call bpArgs r sub slots
+if sub == 0 goto callSize
+if n == 0 goto bad
+callSize:
+n = n + 5
+goto done
+jump:
+n = 0
+goto transfer
+branch:
+n = n + 3
+transfer:
+n = call bpTransfer ctx pc n k
+goto done
+enter:
+n = call bpEnter dst sub
+done:
+return n
+label:
+return 0
+bad:
+return 0
+end
+
+proc bpLayout ctx first stop pc
+local hi r slots k n left
+hi = load64 ctx 24
+r = first
+slots = 0
+again:
+if r == stop goto done
+k = load64 r
+n = call bpLength ctx r pc slots
+if k == 12 goto save
+if n == 0 goto bad
+if k != 1 goto save
+slots = load64 r 16
+slots = slots / 8
+save:
+left = hi - pc
+if n > left goto bad
+store64 r pc 144
+store64 r n 152
+pc = pc + n
+r = r + 176
+goto again
+done:
+if pc != hi goto bad
+return 1
+bad:
+return 0
+end
+
+proc bpSame a b
+local p q n m x y
+n = load64 a 40
+m = load64 b 40
+if n != m goto bad
+p = load64 a 32
+q = load64 b 32
+again:
+if n == 0 goto done
+x = load8 p
+y = load8 q
+if x != y goto bad
+p = p + 1
+q = q + 1
+n = n - 1
+goto again
+done:
+return 1
+bad:
+return 0
+end
+
+proc bpLabel start stop r
+local p k same found
+p = start + 176
+found = 0
+again:
+if p == stop goto done
+k = load64 p
+if k == 1 goto done
+if k != 12 goto next
+same = call bpSame p r
+if same == 0 goto next
+if found != 0 goto bad
+found = p
+next:
+p = p + 176
+goto again
+done:
+return found
+bad:
+return 0
+end
+
+proc bpSymbol ctx r k
+local p n x arity target pc
+p = load64 r 32
+n = load64 r 40
+if k == 6 goto lookup
+if n <= 5 goto bad
+x = load8 p 3
+arity = load64 r 8
+arity = arity + 48
+if x != arity goto bad
+lookup:
+target = call bindSymbol ctx p n
+if target == 0 goto bad
+if k != 1 goto done
+pc = load64 r 144
+if pc != target goto bad
+p = p + 5
+n = n - 5
+x = call bindSymbol ctx p n
+if x != pc goto bad
+done:
+return target
+bad:
+return 0
+end
+
+proc bpOffset r target k
+local pc n base limit diff
+pc = load64 r 144
+n = load64 r 152
+limit = 0x80000000
+if k == 6 goto address
+if k == 9 goto check
+if k == 7 goto jump
+n = call bpArgs r 2 120
+n = n + 5
+diff = load64 r 152
+if n != diff goto long
+limit = 128
+long:
+n = diff
+goto check
+jump:
+if n != 2 goto check
+limit = 128
+goto check
+address:
+n = 7
+check:
+base = pc + n
+if target < base goto backward
+diff = target - base
+if diff >= limit goto bad
+goto save
+backward:
+diff = base - target
+if diff > limit goto bad
+save:
+diff = target -% base
+store64 r diff 24
+return 1
+bad:
+return 0
+end
+
+proc bpResolve ctx first stop
+local r start k p target ok
+r = first
+start = first
+again:
+if r == stop goto done
+k = load64 r
+if k == 1 goto enter
+if k == 6 goto symbol
+if k == 9 goto symbol
+if k == 7 goto localTarget
+if k == 8 goto localTarget
+if k != 12 goto next
+localTarget:
+p = call bpLabel start stop r
+if p == 0 goto bad
+if k == 12 goto next
+target = load64 p 144
+goto offset
+enter:
+start = r
+symbol:
+target = call bpSymbol ctx r k
+if target == 0 goto bad
+if k == 1 goto next
+offset:
+ok = call bpOffset r target k
+if ok == 0 goto bad
+next:
+r = r + 176
+goto again
+done:
+return 1
+bad:
+return 0
+end
+
+proc bindPositions ctx first count lo
+local x stop ok
+if count == 0 goto bad
+if count > 50000 goto bad
+x = load64 ctx 16
+if lo < x goto bad
+x = load64 ctx 24
+if lo >= x goto bad
+x = count * 176
+stop = first + x
+if stop < first goto bad
+x = load64 first
+if x != 1 goto bad
+ok = call bpLayout ctx first stop lo
+if ok == 0 goto bad
+ok = call bpResolve ctx first stop
+return ok
+bad:
+return 0
+end

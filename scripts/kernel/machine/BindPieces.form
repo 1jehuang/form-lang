@@ -1,0 +1,322 @@
+import BindPiecesFlow
+system implements LinkProfile
+
+string bixRegs "axcxdisidxcxr8r9"
+string bixCodes "EqNeLtGtLeGe"
+string bixRead " (read"
+string bixMov " (mov"
+string bixSave " (saveax"
+string bixJump " (XExit_jump"
+string bixBranch " (XExit_j"
+string bixCall " (XExit_call"
+string bixIns " (XBody_ins"
+string bixAlloc " (xAlloc"
+string bixLea " (xLEA"
+string bixIa ") (XIns_alloc"
+string bixIl ") (XIns_lea"
+string bixMem " (XBody_memory"
+string bixLoad " (xLoad"
+string bixStore " (xStore"
+string bixMl ") (XMemory_load"
+string bixMs ") (XMemory_store"
+string bixSigned " (xS"
+string bixZero " xZero"
+
+proc bixPart p t n
+p = call bgChar p 32
+p = call bgTape p t n
+return p
+end
+
+proc bixBits p n
+local b
+b = n * 8
+p = call bindNumber p b
+return p
+end
+
+proc bixDisp p v n
+local s
+if n == 0 goto zero
+s = addr bixSigned
+p = call bindText p s
+p = call bixBits p n
+p = call bgBytes p v n
+return p
+zero:
+s = addr bixZero
+p = call bindText p s
+return p
+end
+
+proc bixSlot slot
+if slot <= 16 goto small
+return 4
+small:
+return 1
+end
+
+proc bixSize a
+local slot v
+slot = load64 a
+if slot == 0 goto imm
+if slot <= 16 goto small
+return 7
+small:
+return 4
+imm:
+v = load64 a 8
+v = v + 0x80000000
+if v <= 0xffffffff goto narrow
+return 10
+narrow:
+return 7
+end
+
+proc bixValue p a reg len
+local slot v n s
+slot = load64 a
+if slot == 0 goto imm
+s = addr bixRead
+v = slot * 8
+v = 0 -% v
+n = len - 3
+goto emit
+imm:
+s = addr bixMov
+v = load64 a 8
+n = 4
+if len == 7 goto emit
+n = 8
+emit:
+p = call bindText p s
+p = call bgText p reg 2
+p = call bixBits p n
+p = call bgBytes p v n
+return p
+end
+
+proc bixPut p t slot pass
+local n v s
+n = call bixSlot slot
+if pass == 0 goto part
+v = slot * 8
+v = 0 -% v
+s = addr bixSave
+p = call bindText p s
+p = call bixBits p n
+p = call bgBytes p v n
+return p
+part:
+n = n + 3
+p = call bixPart p t n
+return p
+end
+
+proc bixInstruction p t rec pass
+local k n v s w len
+k = load64 rec
+n = 4
+v = load64 rec 24
+s = addr bixLea
+w = addr bixIl
+if k == 6 goto ready
+t = t + 4
+v = load64 rec 16
+if v == 0 goto done
+s = addr bixAlloc
+w = addr bixIa
+if v >= 128 goto ready
+n = 1
+ready:
+len = n + 3
+if pass == 0 goto part
+k = addr bixIns
+p = call bindText p k
+p = call bixPart p t len
+p = call bindText p s
+p = call bixDisp p v n
+p = call bindText p w
+k = load64 rec
+if k == 6 goto bytes
+p = call bixBits p n
+bytes:
+p = call bgBytes p v n
+p = call bgChar p 41
+done:
+return p
+part:
+p = call bixPart p t len
+return p
+end
+
+proc bixMemory p t rec len pass
+local k s w v n a width
+if pass == 0 goto part
+s = addr bixMem
+p = call bindText p s
+p = call bixPart p t len
+k = load64 rec
+s = addr bixLoad
+w = addr bixMl
+if k == 4 goto mode
+s = addr bixStore
+w = addr bixMs
+mode:
+width = load64 rec 8
+p = call bindText p s
+p = call bgByte p width
+v = load64 rec 24
+n = 0
+if v == 0 goto disp
+n = 1
+a = v + 128
+if a < 256 goto disp
+n = 4
+disp:
+p = call bixDisp p v n
+p = call bindText p w
+p = call bixBits p width
+p = call bgChar p 68
+p = call bixBits p n
+if n == 0 goto zero
+p = call bgBytes p v n
+goto close
+zero:
+p = call bgChar p 41
+close:
+p = call bgChar p 41
+return p
+part:
+p = call bixPart p t len
+return p
+end
+
+proc bixExit p t rec len pass
+local k v s n a
+if pass == 0 goto part
+v = load64 rec 24
+k = load64 rec
+if k == 9 goto invoke
+if k == 8 goto branch
+s = addr bixJump
+p = call bindText p s
+goto size
+branch:
+s = addr bixBranch
+p = call bindText p s
+s = addr bixCodes
+a = load64 rec 8
+a = a - 1
+a = a * 2
+s = s + a
+p = call bgText p s 2
+size:
+n = 4
+if len != 2 goto emit
+n = 1
+emit:
+p = call bixBits p n
+p = call bgBytes p v n
+return p
+invoke:
+s = addr bixCall
+p = call bindText p s
+p = call bgBytes p v 4
+return p
+part:
+p = call bixPart p t len
+return p
+end
+
+proc bixCount k rec
+if k == 9 goto invoke
+if k == 3 goto two
+if k == 5 goto two
+if k == 8 goto two
+if k == 2 goto one
+if k == 4 goto one
+if k == 11 goto one
+return 0
+one:
+return 1
+two:
+return 2
+invoke:
+k = load64 rec 8
+return k
+end
+
+# Walk the same slices twice: first executable parts, then their witnesses.
+proc bixPass rec t p pass
+local k slot len stop count reg a n last
+k = load64 rec
+slot = load64 rec 16
+len = load64 rec 152
+stop = t + len
+if k == 1 goto ins
+if k == 6 goto ins
+count = call bixCount k rec
+reg = addr bixRegs
+if k != 9 goto start
+reg = reg + 4
+start:
+a = rec + 48
+loop:
+if count == 0 goto tail
+n = call bixSize a
+if pass == 0 goto part
+p = call bixValue p a reg n
+goto advance
+part:
+p = call bixPart p t n
+advance:
+t = t + n
+a = a + 16
+reg = reg + 2
+count = count - 1
+goto loop
+tail:
+if k == 11 goto done
+if k == 5 goto store
+if k == 8 goto cmp
+if k == 7 goto exit
+if k == 9 goto exit
+goto put
+cmp:
+t = t + 3
+exit:
+len = stop - t
+p = call bixExit p t rec len pass
+return p
+store:
+len = stop - t
+p = call bixMemory p t rec len pass
+return p
+ins:
+p = call bixInstruction p t rec pass
+if k == 1 goto done
+put:
+n = call bixSlot slot
+n = n + 3
+last = stop - n
+if k != 4 goto save
+len = last - t
+p = call bixMemory p t rec len pass
+save:
+p = call bixPut p last slot pass
+done:
+return p
+end
+
+proc bindPieces rec tape out
+local k p
+k = load64 rec
+if k < 1 goto bad
+if k > 11 goto bad
+p = call bixPass rec tape out 0
+p = call bixPass rec tape p 1
+return p
+bad:
+return 0
+end

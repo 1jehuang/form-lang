@@ -1,0 +1,72 @@
+import BindFilesFlow
+system implements LinkProfile
+
+# The scratch directory and source inputs belong to the builder. Never
+# execute an input. Accept complete nonempty files, never a short prefix.
+const BFInterrupted 0xfffffffffffffffc
+proc bfRead fd p cap
+local room n
+room = cap
+next:
+n = call bindIO 0 fd p room
+if n == BFInterrupted goto next
+if n == 0 goto done
+if n >= room goto bad
+p = p + n
+room = room - n
+goto next
+done:
+n = cap - room
+return n
+bad:
+return 0
+end
+
+proc bindRead name p cap
+local fd size c
+again:
+fd = call bindIO 2 name 0x20800 0
+if fd == BFInterrupted goto again
+if fd > 0x7fffffff goto bad
+size = call bfRead fd p cap
+c = call bindIO 3 fd 0 0
+if c != 0 goto bad
+return size
+bad:
+return 0
+end
+
+proc bindWrite fd p size
+local n
+next:
+if size == 0 goto done
+n = call bindIO 1 fd p size
+if n == BFInterrupted goto next
+if n == 0 goto bad
+if n > size goto bad
+size = size - n
+p = p + n
+goto next
+done:
+return 1
+bad:
+return 0
+end
+
+# Files are created exclusively. A failed run leaves no accepted output:
+# only the caller's private staging directory can contain a partial part.
+proc bindFile name p size
+local fd ok c
+ok = call bstKeep name p size
+if ok == 0 goto bad
+again:
+fd = call bindIO 2 name 0x200c1 384
+if fd == BFInterrupted goto again
+if fd > 0x7fffffff goto bad
+ok = call bindWrite fd p size
+c = call bindIO 3 fd 0 0
+if c != 0 goto bad
+return ok
+bad:
+return 0
+end
