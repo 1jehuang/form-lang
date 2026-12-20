@@ -1,0 +1,292 @@
+import NatTlb
+import BulkCopyNat
+
+# Port of FormLang/Sys/Trap.lean (legacy Lean, frozen) to Form: trap entry/exit
+# and context switch with exact cost. Registers 0 .. k-1 are the user context;
+# register S >= k is the kernel scratch register. A frame is k words at fr.
+# Lean `if fr <= a /\ a < fr + k then .. else ..` is `pick (trInFr fr k a)`,
+# the same decidable condition (Le/Lt are Holds of leb).
+# PROVED: tr_save_straight, tr_restore_straight, tr_save_cost, tr_restore_cost,
+# tr_save_spec, tr_restore_spec, tr_trap_roundtrip, tr_switch_cost,
+# tr_switch_straight, tr_switch_spec, tr_switch_tlb_flushed, tr_trapEntry_cost,
+# tr_trapExit_cost, tr_ctxSwitch_cost, tr_sys_switch, and the 31-register
+# instance tr_example.
+
+def trSave : Nat -> Nat -> Nat -> Stmt := fun (fr S k : Nat) =>
+  natRec (fun (x : Nat) => Stmt) sskip (fun (i : Nat) (r : Stmt) => sseq r (sseq (sbasic (li S (add fr i))) (sbasic (st S i)))) k
+def trRestore : Nat -> Nat -> Nat -> Stmt := fun (fr S k : Nat) =>
+  natRec (fun (x : Nat) => Stmt) sskip (fun (i : Nat) (r : Stmt) => sseq r (sseq (sbasic (li S (add fr i))) (sbasic (ld i S)))) k
+
+theorem tr_ay (b : Bit) (h : Eq Bit b yes) : Eq Bit (andB b yes) yes :=
+  @eq_subst Bit yes b (fun (z : Bit) => Eq Bit (andB z yes) yes) (@eq_symm Bit b yes h) (eq_refl yes)
+theorem tr_save_straight (fr S : Nat) : forall (k : Nat), Eq Bit (Straight (trSave fr S k)) yes :=
+  natInd (fun (k : Nat) => Eq Bit (Straight (trSave fr S k)) yes) (eq_refl yes)
+    (fun (k : Nat) (ih : Eq Bit (Straight (trSave fr S k)) yes) => tr_ay (Straight (trSave fr S k)) ih)
+theorem tr_restore_straight (fr S : Nat) : forall (k : Nat), Eq Bit (Straight (trRestore fr S k)) yes :=
+  natInd (fun (k : Nat) => Eq Bit (Straight (trRestore fr S k)) yes) (eq_refl yes)
+    (fun (k : Nat) (ih : Eq Bit (Straight (trRestore fr S k)) yes) => tr_ay (Straight (trRestore fr S k)) ih)
+
+# Lean save_cost: mk (2k) 0 k 0; restore_cost: mk (2k) k 0 0.
+theorem tr_save_cost (fr S : Nat) : forall (k : Nat), Eq Cost (scost (trSave fr S k)) (mk (mul two k) zero k zero zero) :=
+  natInd (fun (k : Nat) => Eq Cost (scost (trSave fr S k)) (mk (mul two k) zero k zero zero)) (eq_refl c0)
+    (fun (k : Nat) (ih : Eq Cost (scost (trSave fr S k)) (mk (mul two k) zero k zero zero)) =>
+      @eq_subst Cost (mk (mul two k) zero k zero zero) (scost (trSave fr S k))
+        (fun (c : Cost) => Eq Cost (costAdd c (costAdd (mk one zero zero zero zero) (mk one zero one zero zero))) (mk (mul two (succ k)) zero (succ k) zero zero))
+        (@eq_symm Cost (scost (trSave fr S k)) (mk (mul two k) zero k zero zero) ih) (eq_refl (mk (mul two (succ k)) zero (succ k) zero zero)))
+theorem tr_restore_cost (fr S : Nat) : forall (k : Nat), Eq Cost (scost (trRestore fr S k)) (mk (mul two k) k zero zero zero) :=
+  natInd (fun (k : Nat) => Eq Cost (scost (trRestore fr S k)) (mk (mul two k) k zero zero zero)) (eq_refl c0)
+    (fun (k : Nat) (ih : Eq Cost (scost (trRestore fr S k)) (mk (mul two k) k zero zero zero)) =>
+      @eq_subst Cost (mk (mul two k) k zero zero zero) (scost (trRestore fr S k))
+        (fun (c : Cost) => Eq Cost (costAdd c (costAdd (mk one zero zero zero zero) (mk one one zero zero zero))) (mk (mul two (succ k)) (succ k) zero zero zero))
+        (@eq_symm Cost (scost (trRestore fr S k)) (mk (mul two k) k zero zero zero) ih) (eq_refl (mk (mul two (succ k)) (succ k) zero zero zero)))
+
+# Small arithmetic and Bit facts.
+def trInFr : Nat -> Nat -> Nat -> Bit := fun (fr k a : Nat) => andB (leb fr a) (leb (succ a) (add fr k))
+theorem tr_and_yy (p q : Bit) (hp : Eq Bit p yes) (hq : Eq Bit q yes) : Eq Bit (andB p q) yes :=
+  @eq_subst Bit yes p (fun (z : Bit) => Eq Bit (andB z q) yes) (@eq_symm Bit p yes hp) hq
+theorem tr_and_xn (p q : Bit) (hq : Eq Bit q no) : Eq Bit (andB p q) no :=
+  @eq_subst Bit no q (fun (z : Bit) => Eq Bit (andB p z) no) (@eq_symm Bit q no hq)
+    (bitInd (fun (z : Bit) => Eq Bit (andB z no) no) (eq_refl no) (eq_refl no) p)
+theorem tr_and_nx (p q : Bit) (hp : Eq Bit p no) : Eq Bit (andB p q) no :=
+  @eq_subst Bit no p (fun (z : Bit) => Eq Bit (andB z q) no) (@eq_symm Bit p no hp) (eq_refl no)
+theorem tr_lt_ne (j S : Nat) (h : Le (succ j) S) (e : Eq Nat j S) : Falsity :=
+  bn_leb_anti S S (bn_leb_refl S) (@eq_subst Nat j S (fun (z : Nat) => Le (succ z) S) e h)
+theorem tr_lt_le_ne (j k S : Nat) (hj : Lt j k) (hk : Le k S) (e : Eq Nat j S) : Falsity :=
+  tr_lt_ne j S (bn_leb_trans (succ j) k S hj hk) e
+theorem tr_inframe (fr k j : Nat) (hj : Lt j k) : Eq Bit (trInFr fr k (add fr j)) yes :=
+  tr_and_yy (leb fr (add fr j)) (leb (succ (add fr j)) (add fr k)) (bn_leb_add fr j) (bn_leb_add_mono_left fr (succ j) k hj)
+theorem tr_upd_cong (m : Nat -> Nat) (a a2 v v2 x : Nat) (ea : Eq Nat a a2) (ev : Eq Nat v v2) : Eq Nat (upd m a v x) (upd m a2 v2 x) :=
+  @eq_subst Nat a a2 (fun (z : Nat) => Eq Nat (upd m a v x) (upd m z v2 x)) ea
+    (@eq_subst Nat v v2 (fun (z : Nat) => Eq Nat (upd m a v x) (upd m a z x)) ev (eq_refl (upd m a v x)))
+theorem tr_pick_cong (A : Type) (b c : Bit) (x y : A) (e : Eq Bit b c) : Eq A (pick A b x y) (pick A c x y) :=
+  @eq_congr Bit A b c (fun (z : Bit) => pick A z x y) e
+
+# Lean save_spec.
+def TrSS : Nat -> Nat -> MSt -> Nat -> Prop := fun (fr S : Nat) (s : MSt) (k : Nat) => Le k S ->
+  And (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (srun (trSave fr S k) s) j) (sregs s j))
+      (forall (a : Nat), Eq Nat (smem (srun (trSave fr S k) s) a) (pick Nat (trInFr fr k a) (sregs s (natSub a fr)) (smem s a)))
+def trSv : Nat -> Nat -> Nat -> MSt -> MSt := fun (fr S k : Nat) (s : MSt) => srun (trSave fr S k) s
+def trSv1 : Nat -> Nat -> Nat -> MSt -> MSt := fun (fr S k : Nat) (s : MSt) => execB (li S (add fr k)) (trSv fr S k s)
+theorem tr_ss_mem_hit (fr S k : Nat) (s : MSt) (hk : Le (succ k) S)
+    (hr : forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trSv fr S k s) j) (sregs s j)) :
+    Eq Nat (smem (trSv fr S (succ k) s) (add fr k)) (pick Nat (trInFr fr (succ k) (add fr k)) (sregs s (natSub (add fr k) fr)) (smem s (add fr k))) :=
+  @eq_trans Nat (smem (trSv fr S (succ k) s) (add fr k)) (upd (smem (trSv fr S k s)) (add fr k) (sregs s k) (add fr k)) (pick Nat (trInFr fr (succ k) (add fr k)) (sregs s (natSub (add fr k) fr)) (smem s (add fr k)))
+    (tr_upd_cong (smem (trSv fr S k s)) (sregs (trSv1 fr S k s) S) (add fr k) (sregs (trSv1 fr S k s) k) (sregs s k) (add fr k)
+      (bn_upd_hit (sregs (trSv fr S k s)) S (add fr k))
+      (@eq_trans Nat (sregs (trSv1 fr S k s) k) (sregs (trSv fr S k s) k) (sregs s k)
+        (bn_upd_miss (sregs (trSv fr S k s)) S (add fr k) k (fun (e : Eq Nat S k) => tr_lt_ne k S hk (@eq_symm Nat S k e)))
+        (hr k (tr_lt_ne k S hk))))
+    (@eq_trans Nat (upd (smem (trSv fr S k s)) (add fr k) (sregs s k) (add fr k)) (sregs s k) (pick Nat (trInFr fr (succ k) (add fr k)) (sregs s (natSub (add fr k) fr)) (smem s (add fr k)))
+      (bn_upd_hit (smem (trSv fr S k s)) (add fr k) (sregs s k))
+      (@eq_symm Nat (pick Nat (trInFr fr (succ k) (add fr k)) (sregs s (natSub (add fr k) fr)) (smem s (add fr k))) (sregs s k)
+        (@eq_trans Nat (pick Nat (trInFr fr (succ k) (add fr k)) (sregs s (natSub (add fr k) fr)) (smem s (add fr k))) (sregs s (natSub (add fr k) fr)) (sregs s k)
+          (@bn_pick_yes Nat (trInFr fr (succ k) (add fr k)) (sregs s (natSub (add fr k) fr)) (smem s (add fr k)) (tr_inframe fr (succ k) k (bn_leb_refl (succ k))))
+          (@eq_congr Nat Nat (natSub (add fr k) fr) k (sregs s) (bn_add_sub_left fr k)))))
+theorem tr_ss_mem_miss (fr S k : Nat) (s : MSt) (a : Nat) (hk : Le (succ k) S) (ne : Not (Eq Nat (add fr k) a))
+    (hr : forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trSv fr S k s) j) (sregs s j))
+    (hm : Eq Nat (smem (trSv fr S k s) a) (pick Nat (trInFr fr k a) (sregs s (natSub a fr)) (smem s a))) :
+    Eq Nat (smem (trSv fr S (succ k) s) a) (pick Nat (trInFr fr (succ k) a) (sregs s (natSub a fr)) (smem s a)) :=
+  @eq_trans Nat (smem (trSv fr S (succ k) s) a) (smem (trSv fr S k s) a) (pick Nat (trInFr fr (succ k) a) (sregs s (natSub a fr)) (smem s a))
+    (@eq_trans Nat (smem (trSv fr S (succ k) s) a) (upd (smem (trSv fr S k s)) (add fr k) (sregs s k) a) (smem (trSv fr S k s) a)
+      (tr_upd_cong (smem (trSv fr S k s)) (sregs (trSv1 fr S k s) S) (add fr k) (sregs (trSv1 fr S k s) k) (sregs s k) a
+        (bn_upd_hit (sregs (trSv fr S k s)) S (add fr k))
+        (@eq_trans Nat (sregs (trSv1 fr S k s) k) (sregs (trSv fr S k s) k) (sregs s k)
+          (bn_upd_miss (sregs (trSv fr S k s)) S (add fr k) k (fun (e : Eq Nat S k) => tr_lt_ne k S hk (@eq_symm Nat S k e)))
+          (hr k (tr_lt_ne k S hk))))
+      (bn_upd_miss (smem (trSv fr S k s)) (add fr k) (sregs s k) a ne))
+    (@eq_trans Nat (smem (trSv fr S k s) a) (pick Nat (trInFr fr k a) (sregs s (natSub a fr)) (smem s a)) (pick Nat (trInFr fr (succ k) a) (sregs s (natSub a fr)) (smem s a))
+      hm
+      (tr_pick_cong Nat (trInFr fr k a) (trInFr fr (succ k) a) (sregs s (natSub a fr)) (smem s a)
+        (@eq_congr Bit Bit (leb (succ a) (add fr k)) (leb a (add fr k)) (fun (z : Bit) => andB (leb fr a) z)
+          (bn_leb_succ_ne a (add fr k) (fun (e : Eq Nat a (add fr k)) => ne (@eq_symm Nat a (add fr k) e))))))
+theorem tr_save_spec (fr S : Nat) (s : MSt) : forall (k : Nat), TrSS fr S s k :=
+  natInd (TrSS fr S s)
+    (fun (hk : Le zero S) => @and_intro (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs s j) (sregs s j)) (forall (a : Nat), Eq Nat (smem s a) (pick Nat (trInFr fr zero a) (sregs s (natSub a fr)) (smem s a)))
+      (fun (j : Nat) (hj : Not (Eq Nat j S)) => eq_refl (sregs s j))
+      (fun (a : Nat) => @eq_symm Nat (pick Nat (trInFr fr zero a) (sregs s (natSub a fr)) (smem s a)) (smem s a)
+        (@bn_pick_no Nat (trInFr fr zero a) (sregs s (natSub a fr)) (smem s a)
+          (bn_bit_cases (leb fr a) (Eq Bit (trInFr fr zero a) no)
+            (fun (e : Eq Bit (leb fr a) yes) => tr_and_xn (leb fr a) (leb (succ a) (add fr zero)) (@bn_leb_false (succ a) (add fr zero) e))
+            (fun (e : Eq Bit (leb fr a) no) => tr_and_nx (leb fr a) (leb (succ a) (add fr zero)) e)))))
+    (fun (k : Nat) (ih : TrSS fr S s k) (hk : Le (succ k) S) =>
+      ih (bn_leb_trans k (succ k) S (bn_leb_add k one) hk)
+        (And (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trSv fr S (succ k) s) j) (sregs s j))
+             (forall (a : Nat), Eq Nat (smem (trSv fr S (succ k) s) a) (pick Nat (trInFr fr (succ k) a) (sregs s (natSub a fr)) (smem s a))))
+        (fun (hr : forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trSv fr S k s) j) (sregs s j))
+             (hm : forall (a : Nat), Eq Nat (smem (trSv fr S k s) a) (pick Nat (trInFr fr k a) (sregs s (natSub a fr)) (smem s a))) =>
+          @and_intro (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trSv fr S (succ k) s) j) (sregs s j))
+             (forall (a : Nat), Eq Nat (smem (trSv fr S (succ k) s) a) (pick Nat (trInFr fr (succ k) a) (sregs s (natSub a fr)) (smem s a)))
+            (fun (j : Nat) (hj : Not (Eq Nat j S)) =>
+              @eq_trans Nat (sregs (trSv fr S (succ k) s) j) (sregs (trSv fr S k s) j) (sregs s j)
+                (bn_upd_miss (sregs (trSv fr S k s)) S (add fr k) j (fun (e : Eq Nat S j) => hj (@eq_symm Nat S j e))) (hr j hj))
+            (fun (a : Nat) => bn_eq_or_ne (add fr k) a (Eq Nat (smem (trSv fr S (succ k) s) a) (pick Nat (trInFr fr (succ k) a) (sregs s (natSub a fr)) (smem s a)))
+              (fun (e : Eq Nat (add fr k) a) => @eq_subst Nat (add fr k) a (fun (z : Nat) => Eq Nat (smem (trSv fr S (succ k) s) z) (pick Nat (trInFr fr (succ k) z) (sregs s (natSub z fr)) (smem s z))) e
+                (tr_ss_mem_hit fr S k s hk hr))
+              (fun (ne : Not (Eq Nat (add fr k) a)) => tr_ss_mem_miss fr S k s a hk ne hr (hm a)))))
+
+# Lean restore_spec.
+def TrRS : Nat -> Nat -> MSt -> Nat -> Prop := fun (fr S : Nat) (s : MSt) (k : Nat) => Le k S ->
+  And (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (srun (trRestore fr S k) s) j) (pick Nat (leb (succ j) k) (smem s (add fr j)) (sregs s j)))
+      (Eq (Nat -> Nat) (smem (srun (trRestore fr S k) s)) (smem s))
+def trRs : Nat -> Nat -> Nat -> MSt -> MSt := fun (fr S k : Nat) (s : MSt) => srun (trRestore fr S k) s
+def trRs1 : Nat -> Nat -> Nat -> MSt -> MSt := fun (fr S k : Nat) (s : MSt) => execB (li S (add fr k)) (trRs fr S k s)
+theorem tr_rs_hit (fr S k : Nat) (s : MSt) (hm : Eq (Nat -> Nat) (smem (trRs fr S k s)) (smem s)) :
+    Eq Nat (sregs (trRs fr S (succ k) s) k) (pick Nat (leb (succ k) (succ k)) (smem s (add fr k)) (sregs s k)) :=
+  @eq_trans Nat (sregs (trRs fr S (succ k) s) k) (smem (trRs fr S k s) (sregs (trRs1 fr S k s) S)) (pick Nat (leb (succ k) (succ k)) (smem s (add fr k)) (sregs s k))
+    (bn_upd_hit (sregs (trRs1 fr S k s)) k (smem (trRs fr S k s) (sregs (trRs1 fr S k s) S)))
+    (@eq_trans Nat (smem (trRs fr S k s) (sregs (trRs1 fr S k s) S)) (smem s (add fr k)) (pick Nat (leb (succ k) (succ k)) (smem s (add fr k)) (sregs s k))
+      (@eq_subst (Nat -> Nat) (smem s) (smem (trRs fr S k s)) (fun (m : Nat -> Nat) => Eq Nat (m (sregs (trRs1 fr S k s) S)) (smem s (add fr k)))
+        (@eq_symm (Nat -> Nat) (smem (trRs fr S k s)) (smem s) hm)
+        (@eq_congr Nat Nat (sregs (trRs1 fr S k s) S) (add fr k) (smem s) (bn_upd_hit (sregs (trRs fr S k s)) S (add fr k))))
+      (@eq_symm Nat (pick Nat (leb (succ k) (succ k)) (smem s (add fr k)) (sregs s k)) (smem s (add fr k)) (@bn_pick_yes Nat (leb (succ k) (succ k)) (smem s (add fr k)) (sregs s k) (bn_leb_refl k))))
+theorem tr_rs_miss (fr S k : Nat) (s : MSt) (j : Nat) (hj : Not (Eq Nat j S)) (ne : Not (Eq Nat k j))
+    (hr : Eq Nat (sregs (trRs fr S k s) j) (pick Nat (leb (succ j) k) (smem s (add fr j)) (sregs s j))) :
+    Eq Nat (sregs (trRs fr S (succ k) s) j) (pick Nat (leb (succ j) (succ k)) (smem s (add fr j)) (sregs s j)) :=
+  @eq_trans Nat (sregs (trRs fr S (succ k) s) j) (sregs (trRs fr S k s) j) (pick Nat (leb (succ j) (succ k)) (smem s (add fr j)) (sregs s j))
+    (@eq_trans Nat (sregs (trRs fr S (succ k) s) j) (sregs (trRs1 fr S k s) j) (sregs (trRs fr S k s) j)
+      (bn_upd_miss (sregs (trRs1 fr S k s)) k (smem (trRs fr S k s) (sregs (trRs1 fr S k s) S)) j ne)
+      (bn_upd_miss (sregs (trRs fr S k s)) S (add fr k) j (fun (e : Eq Nat S j) => hj (@eq_symm Nat S j e))))
+    (@eq_trans Nat (sregs (trRs fr S k s) j) (pick Nat (leb (succ j) k) (smem s (add fr j)) (sregs s j)) (pick Nat (leb (succ j) (succ k)) (smem s (add fr j)) (sregs s j))
+      hr (tr_pick_cong Nat (leb (succ j) k) (leb j k) (smem s (add fr j)) (sregs s j) (bn_leb_succ_ne j k (fun (e : Eq Nat j k) => ne (@eq_symm Nat j k e)))))
+theorem tr_restore_spec (fr S : Nat) (s : MSt) : forall (k : Nat), TrRS fr S s k :=
+  natInd (TrRS fr S s)
+    (fun (hk : Le zero S) => @and_intro (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs s j) (pick Nat (leb (succ j) zero) (smem s (add fr j)) (sregs s j))) (Eq (Nat -> Nat) (smem s) (smem s))
+      (fun (j : Nat) (hj : Not (Eq Nat j S)) => eq_refl (sregs s j)) (eq_refl (smem s)))
+    (fun (k : Nat) (ih : TrRS fr S s k) (hk : Le (succ k) S) =>
+      ih (bn_leb_trans k (succ k) S (bn_leb_add k one) hk)
+        (And (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trRs fr S (succ k) s) j) (pick Nat (leb (succ j) (succ k)) (smem s (add fr j)) (sregs s j)))
+             (Eq (Nat -> Nat) (smem (trRs fr S (succ k) s)) (smem s)))
+        (fun (hr : forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trRs fr S k s) j) (pick Nat (leb (succ j) k) (smem s (add fr j)) (sregs s j)))
+             (hm : Eq (Nat -> Nat) (smem (trRs fr S k s)) (smem s)) =>
+          @and_intro (forall (j : Nat), Not (Eq Nat j S) -> Eq Nat (sregs (trRs fr S (succ k) s) j) (pick Nat (leb (succ j) (succ k)) (smem s (add fr j)) (sregs s j)))
+             (Eq (Nat -> Nat) (smem (trRs fr S (succ k) s)) (smem s))
+            (fun (j : Nat) (hj : Not (Eq Nat j S)) => bn_eq_or_ne k j (Eq Nat (sregs (trRs fr S (succ k) s) j) (pick Nat (leb (succ j) (succ k)) (smem s (add fr j)) (sregs s j)))
+              (fun (e : Eq Nat k j) => @eq_subst Nat k j (fun (z : Nat) => Eq Nat (sregs (trRs fr S (succ k) s) z) (pick Nat (leb (succ z) (succ k)) (smem s (add fr z)) (sregs s z))) e
+                (tr_rs_hit fr S k s hm))
+              (fun (ne : Not (Eq Nat k j)) => tr_rs_miss fr S k s j hj ne (hr j hj)))
+            hm))
+
+# A saved frame word holds its register.
+theorem tr_save_frame (fr S : Nat) (s : MSt) (k : Nat) (hk : Le k S) (j : Nat) (hj : Lt j k) :
+    Eq Nat (smem (srun (trSave fr S k) s) (add fr j)) (sregs s j) :=
+  tr_save_spec fr S s k hk (Eq Nat (smem (srun (trSave fr S k) s) (add fr j)) (sregs s j))
+    (fun (hr : forall (i : Nat), Not (Eq Nat i S) -> Eq Nat (sregs (srun (trSave fr S k) s) i) (sregs s i))
+         (hm : forall (a : Nat), Eq Nat (smem (srun (trSave fr S k) s) a) (pick Nat (trInFr fr k a) (sregs s (natSub a fr)) (smem s a))) =>
+      @eq_trans Nat (smem (srun (trSave fr S k) s) (add fr j)) (sregs s (natSub (add fr j) fr)) (sregs s j)
+        (@eq_trans Nat (smem (srun (trSave fr S k) s) (add fr j)) (pick Nat (trInFr fr k (add fr j)) (sregs s (natSub (add fr j) fr)) (smem s (add fr j))) (sregs s (natSub (add fr j) fr))
+          (hm (add fr j)) (@bn_pick_yes Nat (trInFr fr k (add fr j)) (sregs s (natSub (add fr j) fr)) (smem s (add fr j)) (tr_inframe fr k j hj)))
+        (@eq_congr Nat Nat (natSub (add fr j) fr) j (sregs s) (bn_add_sub_left fr j)))
+# A restored register j < k holds its frame word.
+theorem tr_restore_reg (fr S : Nat) (s : MSt) (k : Nat) (hk : Le k S) (j : Nat) (hj : Lt j k) :
+    Eq Nat (sregs (srun (trRestore fr S k) s) j) (smem s (add fr j)) :=
+  tr_restore_spec fr S s k hk (Eq Nat (sregs (srun (trRestore fr S k) s) j) (smem s (add fr j)))
+    (fun (hr : forall (i : Nat), Not (Eq Nat i S) -> Eq Nat (sregs (srun (trRestore fr S k) s) i) (pick Nat (leb (succ i) k) (smem s (add fr i)) (sregs s i)))
+         (hm : Eq (Nat -> Nat) (smem (srun (trRestore fr S k) s)) (smem s)) =>
+      @eq_trans Nat (sregs (srun (trRestore fr S k) s) j) (pick Nat (leb (succ j) k) (smem s (add fr j)) (sregs s j)) (smem s (add fr j))
+        (hr j (tr_lt_le_ne j k S hj hk)) (@bn_pick_yes Nat (leb (succ j) k) (smem s (add fr j)) (sregs s j) hj))
+
+# Lean trap_roundtrip: any handler that leaves the frame alone.
+def TrRT : Nat -> Nat -> Nat -> Stmt -> MSt -> Cost -> MSt -> Prop := fun (fr S k : Nat) (h : Stmt) (s : MSt) (ch : Cost) (fin : MSt) =>
+  And (Eval (sseq (sseq (trSave fr S k) h) (trRestore fr S k)) s fin (costAdd (costAdd (mk (mul two k) zero k zero zero) ch) (mk (mul two k) k zero zero zero)))
+      (forall (j : Nat), Lt j k -> Eq Nat (sregs fin j) (sregs s j))
+theorem tr_trap_roundtrip {s s2 : MSt} {ch : Cost} (fr S k : Nat) (hk : Le k S) (h : Stmt)
+    (hh : Eval h (srun (trSave fr S k) s) s2 ch)
+    (hframe : forall (j : Nat), Lt j k -> Eq Nat (smem s2 (add fr j)) (smem (srun (trSave fr S k) s) (add fr j))) :
+    Ex MSt (TrRT fr S k h s ch) :=
+  @ex_intro MSt (TrRT fr S k h s ch) (srun (trRestore fr S k) s2)
+    (@and_intro (Eval (sseq (sseq (trSave fr S k) h) (trRestore fr S k)) s (srun (trRestore fr S k) s2) (costAdd (costAdd (mk (mul two k) zero k zero zero) ch) (mk (mul two k) k zero zero zero)))
+      (forall (j : Nat), Lt j k -> Eq Nat (sregs (srun (trRestore fr S k) s2) j) (sregs s j))
+      (@eq_subst Cost (scost (trSave fr S k)) (mk (mul two k) zero k zero zero)
+        (fun (c : Cost) => Eval (sseq (sseq (trSave fr S k) h) (trRestore fr S k)) s (srun (trRestore fr S k) s2) (costAdd (costAdd c ch) (mk (mul two k) k zero zero zero)))
+        (tr_save_cost fr S k)
+        (@eq_subst Cost (scost (trRestore fr S k)) (mk (mul two k) k zero zero zero)
+          (fun (c : Cost) => Eval (sseq (sseq (trSave fr S k) h) (trRestore fr S k)) s (srun (trRestore fr S k) s2) (costAdd (costAdd (scost (trSave fr S k)) ch) c))
+          (tr_restore_cost fr S k)
+          (@eval_seq (sseq (trSave fr S k) h) (trRestore fr S k) s s2 (srun (trRestore fr S k) s2) (costAdd (scost (trSave fr S k)) ch) (scost (trRestore fr S k))
+            (@eval_seq (trSave fr S k) h s (srun (trSave fr S k) s) s2 (scost (trSave fr S k)) ch (straight_eval (trSave fr S k) (tr_save_straight fr S k) s) hh)
+            (straight_eval (trRestore fr S k) (tr_restore_straight fr S k) s2))))
+      (fun (j : Nat) (hj : Lt j k) =>
+        @eq_trans Nat (sregs (srun (trRestore fr S k) s2) j) (smem s2 (add fr j)) (sregs s j) (tr_restore_reg fr S s2 k hk j hj)
+          (@eq_trans Nat (smem s2 (add fr j)) (smem (srun (trSave fr S k) s) (add fr j)) (sregs s j) (hframe j hj) (tr_save_frame fr S s k hk j hj))))
+
+# Context switch: save to a, fence, restore from b.
+def trSwitch : Nat -> Nat -> Nat -> Nat -> Stmt := fun (a b S k : Nat) => sseq (sseq (trSave a S k) (sbasic fence)) (trRestore b S k)
+theorem tr_dbl4 : forall (k : Nat), Eq Nat (add (mul two k) (mul two k)) (mul four k) :=
+  natInd (fun (k : Nat) => Eq Nat (add (mul two k) (mul two k)) (mul four k)) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (add (mul two k) (mul two k)) (mul four k)) =>
+      @eq_congr Nat Nat (add (succ (succ (mul two k))) (mul two k)) (succ (succ (mul four k))) (fun (z : Nat) => succ (succ z))
+        (@eq_trans Nat (add (succ (succ (mul two k))) (mul two k)) (succ (add (succ (mul two k)) (mul two k))) (succ (succ (mul four k)))
+          (bn_succ_add (succ (mul two k)) (mul two k))
+          (@eq_congr Nat Nat (add (succ (mul two k)) (mul two k)) (succ (mul four k)) succ
+            (@eq_trans Nat (add (succ (mul two k)) (mul two k)) (succ (add (mul two k) (mul two k))) (succ (mul four k))
+              (bn_succ_add (mul two k) (mul two k)) (@eq_congr Nat Nat (add (mul two k) (mul two k)) (mul four k) succ ih)))))
+theorem tr_switch_cost (a b S k : Nat) : Eq Cost (scost (trSwitch a b S k)) (mk (add (mul four k) one) k k zero one) :=
+  @eq_subst Cost (mk (mul two k) zero k zero zero) (scost (trSave a S k))
+    (fun (c : Cost) => Eq Cost (costAdd (costAdd c (mk one zero zero zero one)) (scost (trRestore b S k))) (mk (add (mul four k) one) k k zero one))
+    (@eq_symm Cost (scost (trSave a S k)) (mk (mul two k) zero k zero zero) (tr_save_cost a S k))
+    (@eq_subst Cost (mk (mul two k) k zero zero zero) (scost (trRestore b S k))
+      (fun (c : Cost) => Eq Cost (costAdd (costAdd (mk (mul two k) zero k zero zero) (mk one zero zero zero one)) c) (mk (add (mul four k) one) k k zero one))
+      (@eq_symm Cost (scost (trRestore b S k)) (mk (mul two k) k zero zero zero) (tr_restore_cost b S k))
+      (mk_congr
+        (@eq_trans Nat (add (succ (mul two k)) (mul two k)) (succ (add (mul two k) (mul two k))) (add (mul four k) one)
+          (bn_succ_add (mul two k) (mul two k)) (@eq_congr Nat Nat (add (mul two k) (mul two k)) (mul four k) succ (tr_dbl4 k)))
+        (bn_zero_add k) (eq_refl k) (eq_refl zero) (eq_refl one)))
+theorem tr_switch_straight (a b S k : Nat) : Eq Bit (Straight (trSwitch a b S k)) yes :=
+  tr_and_yy (andB (Straight (trSave a S k)) yes) (Straight (trRestore b S k)) (tr_ay (Straight (trSave a S k)) (tr_save_straight a S k)) (tr_restore_straight b S k)
+
+# Lean switch_spec: for disjoint frames, the new context comes from b, the old lands in a.
+theorem tr_out_frame (a b k j : Nat) (hj : Lt j k) (hd : Or (Le (add a k) b) (Le (add b k) a)) : Eq Bit (trInFr a k (add b j)) no :=
+  hd (Eq Bit (trInFr a k (add b j)) no)
+    (fun (h1 : Le (add a k) b) => tr_and_xn (leb a (add b j)) (leb (succ (add b j)) (add a k))
+      (@bn_leb_false (succ (add b j)) (add a k) (bn_leb_trans (add a k) b (add b j) h1 (bn_leb_add b j))))
+    (fun (h2 : Le (add b k) a) => tr_and_nx (leb a (add b j)) (leb (succ (add b j)) (add a k))
+      (@bn_leb_false a (add b j) (bn_leb_trans (add b (succ j)) (add b k) a (bn_leb_add_mono_left b (succ j) k hj) h2)))
+def TrSw : Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (a b S k : Nat) (s : MSt) =>
+  And (forall (j : Nat), Lt j k -> Eq Nat (sregs (srun (trSwitch a b S k) s) j) (smem s (add b j)))
+      (forall (j : Nat), Lt j k -> Eq Nat (smem (srun (trSwitch a b S k) s) (add a j)) (sregs s j))
+theorem tr_switch_spec (a b S k : Nat) (hk : Le k S) (hd : Or (Le (add a k) b) (Le (add b k) a)) (s : MSt) : TrSw a b S k s :=
+  tr_save_spec a S s k hk (TrSw a b S k s)
+    (fun (hr : forall (i : Nat), Not (Eq Nat i S) -> Eq Nat (sregs (srun (trSave a S k) s) i) (sregs s i))
+         (hm : forall (x : Nat), Eq Nat (smem (srun (trSave a S k) s) x) (pick Nat (trInFr a k x) (sregs s (natSub x a)) (smem s x))) =>
+      @and_intro (forall (j : Nat), Lt j k -> Eq Nat (sregs (srun (trSwitch a b S k) s) j) (smem s (add b j)))
+        (forall (j : Nat), Lt j k -> Eq Nat (smem (srun (trSwitch a b S k) s) (add a j)) (sregs s j))
+        (fun (j : Nat) (hj : Lt j k) =>
+          @eq_trans Nat (sregs (srun (trSwitch a b S k) s) j) (smem (srun (trSave a S k) s) (add b j)) (smem s (add b j))
+            (tr_restore_reg b S (srun (trSave a S k) s) k hk j hj)
+            (@eq_trans Nat (smem (srun (trSave a S k) s) (add b j)) (pick Nat (trInFr a k (add b j)) (sregs s (natSub (add b j) a)) (smem s (add b j))) (smem s (add b j))
+              (hm (add b j)) (@bn_pick_no Nat (trInFr a k (add b j)) (sregs s (natSub (add b j) a)) (smem s (add b j)) (tr_out_frame a b k j hj hd))))
+        (fun (j : Nat) (hj : Lt j k) =>
+          tr_restore_spec b S (srun (trSave a S k) s) k hk (Eq Nat (smem (srun (trSwitch a b S k) s) (add a j)) (sregs s j))
+            (fun (hr2 : forall (i : Nat), Not (Eq Nat i S) -> Eq Nat (sregs (srun (trRestore b S k) (srun (trSave a S k) s)) i) (pick Nat (leb (succ i) k) (smem (srun (trSave a S k) s) (add b i)) (sregs (srun (trSave a S k) s) i)))
+                 (hm2 : Eq (Nat -> Nat) (smem (srun (trRestore b S k) (srun (trSave a S k) s))) (smem (srun (trSave a S k) s))) =>
+              @eq_trans Nat (smem (srun (trSwitch a b S k) s) (add a j)) (smem (srun (trSave a S k) s) (add a j)) (sregs s j)
+                (@eq_congr (Nat -> Nat) Nat (smem (srun (trRestore b S k) (srun (trSave a S k) s))) (smem (srun (trSave a S k) s)) (fun (m : Nat -> Nat) => m (add a j)) hm2)
+                (tr_save_frame a S s k hk j hj))))
+
+# Lean switch_tlb_flushed: the fence leaves the TLB empty.
+theorem tr_switch_tlb_flushed (ptb : Nat) (t : TSt) (v : Nat) : Eq OptN (ttl (tlExec ptb fence t) v) (none Nat) := eq_refl (none Nat)
+
+# Entry points.
+def trapEntry : Nat -> Nat -> Nat -> Stmt := trSave
+def trapExit : Nat -> Nat -> Nat -> Stmt := trRestore
+def ctxSwitch : Nat -> Nat -> Nat -> Nat -> Stmt := trSwitch
+theorem tr_trapEntry_cost (fr S k : Nat) : Eq Cost (scost (trapEntry fr S k)) (mk (mul two k) zero k zero zero) := tr_save_cost fr S k
+theorem tr_trapExit_cost (fr S k : Nat) : Eq Cost (scost (trapExit fr S k)) (mk (mul two k) k zero zero zero) := tr_restore_cost fr S k
+theorem tr_ctxSwitch_cost (a b S k : Nat) : Eq Cost (scost (ctxSwitch a b S k)) (mk (add (mul four k) one) k k zero one) := tr_switch_cost a b S k
+
+# Lean sys_switch: the compiled switch runs on the ISA at that exact cost.
+theorem tr_sys_switch (a b S k : Nat) (s : MSt) :
+    Steps (compile (ctxSwitch a b S k)) (ofNat zero) s (ofNat (ilen (compile (ctxSwitch a b S k)))) (srun (trSwitch a b S k) s) (mk (add (mul four k) one) k k zero one) :=
+  @eq_subst Cost (scost (ctxSwitch a b S k)) (mk (add (mul four k) one) k k zero one)
+    (fun (c : Cost) => Steps (compile (ctxSwitch a b S k)) (ofNat zero) s (ofNat (ilen (compile (ctxSwitch a b S k)))) (srun (trSwitch a b S k) s) c)
+    (tr_ctxSwitch_cost a b S k)
+    (compile_run (straight_eval (ctxSwitch a b S k) (tr_switch_straight a b S k) s))
+
+# Instance: a 31-register context, frames 0x8000 and 0x9000: 125 instructions,
+# 31 loads, 31 stores, one flush.
+def tr31 : Nat := add (mul three tl10) one
+def tr1024 : Nat := add tl1000 (add (mul two tl10) four)
+def trA : Nat := mul (succ tr31) tr1024
+def trB : Nat := mul (add tr31 five) tr1024
+def tr125 : Nat := add tl100 (add (mul two tl10) five)
+theorem tr_example : Eq Cost (scost (ctxSwitch trA trB tr31 tr31)) (mk tr125 tr31 tr31 zero one) := tr_ctxSwitch_cost trA trB tr31 tr31
