@@ -1,0 +1,116 @@
+import Rv64Mod
+
+# sext32 and the fits bit for the RV64 li proof (Rv64Proof.lean liS_exec).
+# * InB b v: -b <= v < b, stated on the (ipp, imm) pair of v.
+# * inb_of_fits / fits_of_inb: r6fits v w is exactly InB (2^(w-1)) v.
+# * sx_range: sext32 is the identity on [-2^31, 2^31).
+# * sx_cong: sext32 z is congruent to z mod 2^32.
+# * r6pow_add, r6W_split: 2^64 = 2^32 * 2^32, so mod 2^64 implies mod 2^32.
+
+def InB : Nat -> Int -> Prop := fun (b : Nat) (v : Int) => And (Le (imm v) b) (Lt (ipp v) b)
+theorem r6and_intro (x y : Bit) (hx : Holds x) (hy : Holds y) : Holds (andB x y) :=
+  bit_split x (fun (c : Bit) => Holds c -> Holds (andB c y)) (fun (u : Holds x) (v : Holds yes) => hy)
+    (fun (n : Same x no) (v : Holds no) => no_not_holds no (fun (P : Bit -> Prop) (p : P no) => p) v (Holds (andB no y))) hx
+def FitsH : Nat -> Int -> Bit := fun (h : Nat) (v : Int) => andB (ileb (subNN zero h) v) (r6ltb v (ofNat h))
+
+theorem inb_of_fits (h : Nat) (pos : Lt zero h) : forall (v : Int), Holds (FitsH h v) -> InB h v :=
+  intInd (fun (v : Int) => Holds (FitsH h v) -> InB h v)
+    (fun (n : Nat) (H : Holds (FitsH h (ofNat n))) =>
+      @and_intro (Le zero h) (Lt n h) (le_zero h) (land_r (ileb (subNN zero h) (ofNat n)) (r6ltb (ofNat n) (ofNat h)) H))
+    (fun (m : Nat) (H : Holds (FitsH h (negSucc m))) =>
+      @and_intro (Le (succ m) h) (Lt zero h)
+        (add_le_cancel_l (succ m) h (ipp (subNN zero h))
+          (rw_le (add (ipp (subNN zero h)) (succ m)) (add zero (imm (subNN zero h))) (add (ipp (subNN zero h)) (succ m)) (add (ipp (subNN zero h)) h)
+            (eq_refl (add (ipp (subNN zero h)) (succ m)))
+            (@eq_trans Nat (add zero (imm (subNN zero h))) (imm (subNN zero h)) (add (ipp (subNN zero h)) h)
+              (zero_add (imm (subNN zero h))) (@eq_symm Nat (add (ipp (subNN zero h)) h) (add (imm (subNN zero h)) zero) (zv_sub zero h)))
+            (land_l (ileb (subNN zero h) (negSucc m)) (r6ltb (negSucc m) (ofNat h)) H)))
+        pos)
+theorem fits_of_inb (h : Nat) (v : Int) (H : InB h v) : Holds (FitsH h v) :=
+  r6and_intro (ileb (subNN zero h) v) (r6ltb v (ofNat h))
+    (le_trans (add (ipp (subNN zero h)) (imm v)) (add (ipp (subNN zero h)) h) (add (ipp v) (imm (subNN zero h)))
+      (add_le_add_l (imm v) h (ipp (subNN zero h)) (@and_left (Le (imm v) h) (Lt (ipp v) h) H))
+      (rw_le (imm (subNN zero h)) (add (ipp v) (imm (subNN zero h))) (add (ipp (subNN zero h)) h) (add (ipp v) (imm (subNN zero h)))
+        (@eq_symm Nat (add (ipp (subNN zero h)) h) (add (imm (subNN zero h)) zero) (zv_sub zero h)) (eq_refl (add (ipp v) (imm (subNN zero h))))
+        (le_add_l (ipp v) (imm (subNN zero h)))))
+    (le_trans (succ (ipp v)) h (add h (imm v)) (@and_right (Le (imm v) h) (Lt (ipp v) h) H) (le_add_r h (imm v)))
+
+# ---------------------------------------------------------------------------
+# sext32 = sxr (2^31) (2^32) (z mod 2^32).
+def sxr : Nat -> Nat -> Nat -> Int := fun (h D r : Nat) => pick Int (leb (succ r) h) (ofNat r) (subNN r D)
+theorem sx_range_neg (h D m : Nat) (hD : Eq Nat D (add h h)) (pos : Lt zero h) (H : Le (succ m) h) : Eq Int (sxr h D (natSub (pred D) m)) (negSucc m) :=
+  have hle : Le h D := rw_le h (add h h) h D (eq_refl h) (@eq_symm Nat D (add h h) hD) (le_add_r h h);
+  have e1 : Eq Nat (succ (pred D)) D := r6succ_pred D (le_trans one h D pos hle);
+  have hmD : Le m (pred D) := rw_le (succ m) D (succ m) (succ (pred D)) (eq_refl (succ m)) (@eq_symm Nat (succ (pred D)) D e1) (le_trans (succ m) h D H hle);
+  have er : Eq Nat (add (natSub (pred D) m) m) (pred D) := sub_add_le m (pred D) hmD;
+  have hx : Le (add h m) (pred D) :=
+    rw_le (add h (succ m)) (add h h) (add h (succ m)) (succ (pred D)) (eq_refl (add h (succ m)))
+      (@eq_trans Nat (add h h) D (succ (pred D)) (@eq_symm Nat D (add h h) hD) (@eq_symm Nat (succ (pred D)) D e1)) (add_le_add_l (succ m) h h H);
+  have hhr : Le h (natSub (pred D) m) :=
+    add_le_cancel_r h (natSub (pred D) m) m (rw_le (add h m) (pred D) (add h m) (add (natSub (pred D) m) m) (eq_refl (add h m)) (@eq_symm Nat (add (natSub (pred D) m) m) (pred D) er) hx);
+  @eq_trans Int (sxr h D (natSub (pred D) m)) (subNN (natSub (pred D) m) D) (negSucc m)
+    (pick_f Int (leb (succ (natSub (pred D) m)) h) (ofNat (natSub (pred D) m)) (subNN (natSub (pred D) m) D) (r6leb_no (natSub (pred D) m) h hhr))
+    (ze_eq (subNN (natSub (pred D) m) D) (negSucc m)
+      (r6canc (add (ipp (subNN (natSub (pred D) m) D)) (succ m)) (imm (subNN (natSub (pred D) m) D)) (natSub (pred D) m)
+        (add (ipp (subNN (natSub (pred D) m) D)) (add (natSub (pred D) m) (succ m))) (add (ipp (subNN (natSub (pred D) m) D)) D)
+        (ac_eq (lcons (ipp (subNN (natSub (pred D) m) D)) (lcons (succ m) (lcons (natSub (pred D) m) lnil)))
+          (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat zero) (apl (aat two) (aat one))) decide)
+        (@eq_congr Nat Nat (add (natSub (pred D) m) (succ m)) D (add (ipp (subNN (natSub (pred D) m) D)))
+          (@eq_trans Nat (succ (add (natSub (pred D) m) m)) (succ (pred D)) D (@eq_congr Nat Nat (add (natSub (pred D) m) m) (pred D) succ er) e1))
+        (zv_sub (natSub (pred D) m) D)))
+theorem sx_range (h D : Nat) (hD : Eq Nat D (add h h)) (pos : Lt zero h) : forall (z : Int), InB h z -> Eq Int (sxr h D (riMod z D)) z :=
+  have hle : Le h D := rw_le h (add h h) h D (eq_refl h) (@eq_symm Nat D (add h h) hD) (le_add_r h h);
+  intInd (fun (z : Int) => InB h z -> Eq Int (sxr h D (riMod z D)) z)
+    (fun (n : Nat) (H : InB h (ofNat n)) =>
+      @eq_subst Nat n (natMod n D) (fun (q : Nat) => Eq Int (sxr h D q) (ofNat n))
+        (@eq_symm Nat (natMod n D) n (and_right (mod_small n D (le_trans (succ n) h D (@and_right (Le zero h) (Lt n h) H) hle))))
+        (pick_t Int (leb (succ n) h) (ofNat n) (subNN n D) (@and_right (Le zero h) (Lt n h) H)))
+    (fun (m : Nat) (H : InB h (negSucc m)) =>
+      @eq_subst Nat m (natMod m D) (fun (q : Nat) => Eq Int (sxr h D (natSub (pred D) q)) (negSucc m))
+        (@eq_symm Nat (natMod m D) m (and_right (mod_small m D (le_trans (succ m) h D (@and_left (Le (succ m) h) (Lt zero h) H) hle))))
+        (sx_range_neg h D m hD pos (@and_left (Le (succ m) h) (Lt zero h) H)))
+theorem zcp_selfm (d p : Nat) : ZCP d p d p zero :=
+  zcp_intro d p d p zero one zero
+    (@eq_trans Nat (add p (mul one d)) (add p d) (add (add d p) (mul zero d))
+      (@eq_congr Nat Nat (mul one d) d (add p) (r6one_mul d))
+      (@eq_trans Nat (add p d) (add d p) (add (add d p) (mul zero d)) (add_comm p d)
+        (@eq_symm Nat (add (add d p) (mul zero d)) (add d p) (@eq_congr Nat Nat (mul zero d) zero (add (add d p)) (zero_mul d)))))
+theorem sx_cong (h D : Nat) (posD : Lt zero D) (z : Int) : ZCP D (ipp (sxr h D (riMod z D))) (imm (sxr h D (riMod z D))) (ipp z) (imm z) :=
+  bit_split (leb (succ (riMod z D)) h)
+    (fun (c : Bit) => ZCP D (ipp (pick Int c (ofNat (riMod z D)) (subNN (riMod z D) D))) (imm (pick Int c (ofNat (riMod z D)) (subNN (riMod z D) D))) (ipp z) (imm z))
+    (fun (hy : Holds (leb (succ (riMod z D)) h)) => zcp_mod_of D posD z)
+    (fun (hn : Same (leb (succ (riMod z D)) h) no) =>
+      zcp_trans D (ipp (subNN (riMod z D) D)) (imm (subNN (riMod z D) D)) (riMod z D) D (ipp z) (imm z)
+        (zv_zcp D (subNN (riMod z D) D) (riMod z D) D (zv_sub (riMod z D) D))
+        (zcp_trans D (riMod z D) D (riMod z D) zero (ipp z) (imm z) (zcp_selfm D (riMod z D)) (zcp_mod_of D posD z)))
+
+# ---------------------------------------------------------------------------
+# Powers.
+theorem r6pow_add (a : Nat) : forall (b : Nat), Eq Nat (r6p (add a b)) (mul (r6p a) (r6p b)) :=
+  natInd (fun (b : Nat) => Eq Nat (r6p (add a b)) (mul (r6p a) (r6p b))) (@eq_symm Nat (add zero (r6p a)) (r6p a) (zero_add (r6p a)))
+    (fun (b : Nat) (ih : Eq Nat (r6p (add a b)) (mul (r6p a) (r6p b))) =>
+      @eq_trans Nat (mul (r6p (add a b)) two) (mul (mul (r6p a) (r6p b)) two) (mul (r6p a) (mul (r6p b) two))
+        (@eq_congr Nat Nat (r6p (add a b)) (mul (r6p a) (r6p b)) (fun (z : Nat) => mul z two) ih) (r6assoc (r6p a) (r6p b) two))
+def r6h31 : Nat := r6p (pred r6n32)
+def r6D : Nat := r6p r6n32
+theorem r6p_pos (e : Nat) : Lt zero (r6p e) := r6_lt_pow zero zero e holds_yes (le_zero e)
+theorem r6W_split : Eq Nat r6W (mul r6D r6D) := r6pow_add r6n32 r6n32
+theorem r6hD : Eq Nat r6D (add r6h31 r6h31) :=
+  @eq_trans Nat r6D (mul r6h31 (r6p one)) (add r6h31 r6h31) (r6pow_add (pred r6n32) one) (r6_dbl r6h31)
+theorem zcp_W_D (p1 m1 p2 m2 : Nat) (h : ZCP r6W p1 m1 p2 m2) : ZCP r6D p1 m1 p2 m2 :=
+  zcp_div r6D r6D p1 m1 p2 m2 (@eq_subst Nat r6W (mul r6D r6D) (fun (d : Nat) => ZCP d p1 m1 p2 m2) r6W_split h)
+
+# sext32 facts.
+theorem sext_range (z : Int) (H : InB r6h31 z) : Eq Int (sext32 z) z := sx_range r6h31 r6D r6hD (r6p_pos (pred r6n32)) z H
+theorem sext_cong (z : Int) : ZCP r6D (ipp (sext32 z)) (imm (sext32 z)) (ipp z) (imm z) := sx_cong r6h31 r6D (r6p_pos r6n32) z
+theorem sext_dep (a b : Int) (e : Eq Nat (riMod a r6D) (riMod b r6D)) : Eq Int (sext32 a) (sext32 b) :=
+  @eq_congr Nat Int (riMod a r6D) (riMod b r6D) (sxr r6h31 r6D) e
+theorem fits32_inb (v : Int) (H : Holds (r6fits v r6n32)) : InB r6h31 v := inb_of_fits r6h31 (r6p_pos (pred r6n32)) v H
+theorem wr_cong (a b : Int) (h : ZCP r6W (ipp a) (imm a) (ipp b) (imm b)) : Eq Nat (wr a) (wr b) := zcp_mod r6W (r6p_pos r6n64) a b h
+theorem wr_zcp (z : Int) : ZCP r6W (wr z) zero (ipp z) (imm z) := zcp_mod_of r6W (r6p_pos r6n64) z
+
+# Instances.
+theorem r6_ex_sx : Eq Int (sxr four eight (riMod (negSucc two) eight)) (negSucc two) := eq_refl (negSucc two)
+theorem r6_ex_sxr : Eq Int (sxr four eight (riMod (negSucc two) eight)) (negSucc two) :=
+  sx_range four eight (eq_refl eight) holds_yes (negSucc two) (@and_intro (Le three four) (Lt zero four) holds_yes holds_yes)
+theorem r6_ex_inb : InB four (ofNat three) := inb_of_fits four holds_yes (ofNat three) holds_yes
