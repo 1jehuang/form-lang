@@ -1,0 +1,131 @@
+import DiagramBankPort
+import DiagramReturnRail
+import DiagramVertical
+import DiagramVerticalRay
+import DiagramFeedbackSpacing
+
+def dbaBefore (a b : DRect) : Prop := Lt (dBottom a) (dTop b)
+
+theorem dba_via (a b c : DRect) (ab : dbaBefore a b) (bc : dbaBefore b c) : dbaBefore a c :=
+  dfb_via dTB one a b c ab bc
+
+# Straight connectors from the rounded root reach a flat face of each
+# feeder, bounding their horizontal spread even if vertically staggered.
+theorem dba_link (a b : DRect) (w : DWire) (sa : dspSized a dn12 six) (sb : dspSized b dn12 six)
+    (gap : dbaBefore a b) (arrow : darArrow a b dRound dBox w) (line : Eq Nat (dqsTurns w) zero) : draLink a b :=
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let x := dX (dcvA s);
+  let y := dX (dcvA t);
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  arrow (draLink a b) (fun (k : Nat) (pos : Le one k) (extra : Le one n -> Le two k)
+      (walk : dpaWalk s t n c) (first : dprHas w s) (last : dprHas w t)
+      (start : dbcNormal dRound a k s) (end : dbcNormal dBox b three t) =>
+    let aligned := dvf_line a b yes no s t c gap (line (fun (m : Nat) => dpaWalk s t m c) walk)
+      (dsp_reduce dRound a k one s pos start) (dsp_reduce dBox b three one t (le_zero two) end);
+    let links := and_right (and_right aligned);
+    let side := dbcOnSide dBox (dLeft b) (dCX b) (dRight b);
+    dra_link a b sa sb x (and_left (and_right links))
+      (@eq_symm Nat x y (and_left links) side (and_right (and_right links))))
+
+def dbaCorridor (p : DPlan) (a f : DRect) (x : Nat) : Prop :=
+  forall (b : DRect), Mem DRect b (dBoxes p) -> dbaBefore a b -> dbaBefore b f -> draClear x b
+
+theorem dba_rail (p : DPlan) (a f : DRect) (w : DWire) (gap : dbaBefore a f)
+    (arrow : darArrow f a dBox dRound w) (room : darRoom p w) (line : Eq Nat (dqsTurns w) zero)
+    (P : Prop) (give : forall (x : Nat), Le (dLeft a) x -> Le x (dRight a) -> dbaCorridor p a f x -> P) : P :=
+  let xs := dPath w;
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let x := dX (dcvA t);
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  arrow P (fun (k : Nat) (pos : Le one k) (extra : Le one n -> Le two k)
+      (walk : dpaWalk s t n c) (first : dprHas w s) (last : dprHas w t)
+      (start : dbcNormal dBox f k s) (end : dbcNormal dRound a three t) =>
+    have back : dpaWalk t s zero c := line (fun (m : Nat) => dpaWalk t s m c) (dpa_reverse s t n c walk);
+    let aligned := dvf_line a f yes no t s c gap back (dsp_reduce dRound a three one t (le_zero two) end)
+      (dsp_reduce dBox f k one s pos start);
+    let loc := and_right (and_right aligned);
+    have dock : And (Le (add (dLeft a) two) x) (Le (add x two) (dRight a)) := and_left (and_right loc);
+    give x (le_trans (dLeft a) (add (dLeft a) two) x (le_add_r (dLeft a) two) (and_left dock))
+      (le_trans x (add x two) (dRight a) (le_add_r x two) (and_right dock))
+      (fun (b : DRect) (mem : Mem DRect b (dBoxes p)) (ab : dbaBefore a b) (bf : dbaBefore b f) =>
+        dvf_clear b s t c (length DPoint xs) (dbcInner xs) (room b mem) back
+          (@eq_symm Nat (dY (dcvA s)) (dTop f) (and_left (and_right aligned)) (Lt (dBottom b)) bf)
+          (@eq_symm Nat (dY (dcvA t)) (dBottom a) (and_left aligned) (fun (j : Nat) => Lt j (dTop b)) ab)
+          (and_left loc)))
+
+def dbaArm (p : DPlan) (a r : DRect) (d : DDir) : Prop :=
+  forall (f : DRect) (x : Nat), dbaBefore r f -> Le (dLeft a) x -> Le x (dRight a) ->
+    dbaCorridor p a f x -> draBank a r x d
+
+theorem dba_wing (p : DPlan) (a r b : DRect) (mem : Mem DRect b (dBoxes p))
+    (ab : dbaBefore a b) (br : dbaBefore b r) (link : draLink a b) (d : DDir) (side : dvrSide r b d) :
+    dbaArm p a r d :=
+  fun (f : DRect) (x : Nat) (rf : dbaBefore r f) (lo : Le (dLeft a) x) (hi : Le x (dRight a))
+      (rail : dbaCorridor p a f x) =>
+    let clear := rail b mem ab (dba_via b r f br rf);
+    dDirInd (fun (i : DDir) => dvrSide r b i -> draBank a r x i)
+      (fun (h : Truth) => truth) (fun (h : Truth) => truth)
+      (dra_right a b r x hi link clear) (dra_left a b r x lo link clear) d side
+
+# The equality consequence is about whichever of the three panels used
+# this port. No assumption about their order or about a particular path.
+def dbaBranch (p : DPlan) (a r : DRect) (w z : DWire) (d : DDir) : Prop :=
+  And (Le (dvrMin d) (dqsTurns z))
+    (Eq Nat (dqsTurns w) zero -> Eq Nat (dqsTurns z) (dvrMin d) -> dbaArm p a r d)
+
+theorem dba_branch (p : DPlan) (a r b : DRect) (w z : DWire) (d : DDir)
+    (sa : dspSized a dn12 six) (sb : dspSized b dn12 six) (mem : Mem DRect b (dBoxes p))
+    (ab : dbaBefore a b) (br : dbaBefore b r) (first : darArrow a b dRound dBox w) (last : dbpIn r b z d) :
+    dbaBranch p a r w z d :=
+  let s := dbpLast z;
+  let t := dbpFirst z;
+  let n := dqsTurns z;
+  let c := dqsDistance z;
+  have data : And (dbpRay r d three s) (And (dbcNormal dBox b one t) (dpaWalk s t n c)) := last;
+  let price := dvr_up r b no d s t three n c (le_zero two) br (and_left data)
+    (and_left (and_right data)) (and_right (and_right data));
+  let onTie := Eq Nat (dqsTurns w) zero -> Eq Nat n (dvrMin d) -> dbaArm p a r d;
+  @and_intro (Le (dvrMin d) n) onTie (and_left price)
+    (fun (h : Eq Nat (dqsTurns w) zero) (e : Eq Nat n (dvrMin d)) =>
+      dba_wing p a r b mem ab br (dba_link a b w sa sb ab first h) d (and_right price (le_refl three) e))
+
+theorem dba_sink (r s : DRect) (w : DWire) (d : DDir) (rs : dbaBefore r s) (out : dbpOut r s yes w d) :
+    Le (pick Nat (dHorizontal d) one zero) (dqsTurns w) :=
+  let x := dbpFirst w;
+  let y := dbpLast w;
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  have h : And (dbpRay r d one x) (And (dbcNormal dRound s three y) (dpaWalk x y n c)) := out;
+  dvr_down r s yes d x y one n c (le_refl one) rs (and_left h)
+    (dsp_reduce dRound s three one y (le_zero two) (and_left (and_right h))) (and_right (and_right h))
+
+theorem dba_return (r f : DRect) (w : DWire) (fr : dbaBefore f r) (out : dbpOut r f no w dTB) :
+    Le two (dqsTurns w) :=
+  let x := dbpFirst w;
+  let y := dbpLast w;
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  have h : And (dbpRay r dTB one x) (And (dbcNormal dBox f three y) (dpaWalk x y n c)) := out;
+  and_left (dvr_up r f no dTB x y one n c (le_refl one) fr (and_left h)
+    (dsp_reduce dBox f three one y (le_zero two) (and_left (and_right h))) (and_right (and_right h)))
+
+# A cheap solution would use the south port for both exits. If the
+# feedback panel precedes the root, reaching it from there needs two
+# turns already. If it follows the decision, no straight return fits.
+theorem dba_deny (p : DPlan) (a r f : DRect) (y z : DWire) (i j k : DDir)
+    (distinct : dspDistinct i j k dTB) (ar : dbaBefore a r) (either : Or (dbaBefore r f) (dbaBefore f a))
+    (wide : Le (add (dLeft r) dn36) (dRight r)) (mem : Mem DRect r (dBoxes p))
+    (out : dbpOut r f no y dTB) (back : darArrow f a dBox dRound z) (room : darRoom p z)
+    (I : dbaArm p a r i) (J : dbaArm p a r j) (K : dbaArm p a r k)
+    (line : Eq Nat (dqsTurns z) zero) (cheap : Le (dqsTurns y) one) : Falsity :=
+  either Falsity
+    (fun (rf : dbaBefore r f) => dba_rail p a f z (dba_via a r f ar rf) back room line Falsity
+      (fun (x : Nat) (lo : Le (dLeft a) x) (hi : Le x (dRight a)) (rail : dbaCorridor p a f x) =>
+        let all := and_left (dsp_full i j k dTB distinct) (draBank a r x)
+          (I f x rf lo hi rail) (J f x rf lo hi rail) (K f x rf lo hi rail) truth;
+        dra_blocked a r x wide (all dRL) (all dLR) (rail r mem ar rf)))
+    (fun (fa : dbaBefore f a) => not_lt_le one (dqsTurns y) (dba_return r f y (dba_via f a r fa ar) out) cheap)

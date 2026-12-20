@@ -1,0 +1,180 @@
+import DiagramLongPorts
+import DiagramMixedPorts
+import DiagramSpokeQuota
+
+# Three arrivals and two departures at a cardinal decision. Retain the
+# actual walks and occurrence indices: the common ink budget is imposed
+# on the whole plan, not just on a list of five idealized segments.
+def dbpFirst (w : DWire) : dcvLeg := dpaFirst (dPath w)
+def dbpLast (w : DWire) : dcvLeg := dpaLast (dPath w)
+def dbpRay (r : DRect) (d : DDir) (k : Nat) (s : dcvLeg) : Prop := dspRay r d k (dcvA s) (dcvB s)
+def dbpAt (p : DPlan) (i : Nat) (w : DWire) : Prop :=
+  And (dcvGet DWire (dWires p) i w) (Le two (length DPoint (dPath w)))
+def dbpIn (r b : DRect) (w : DWire) (d : DDir) : Prop :=
+  And (dbpRay r d three (dbpLast w)) (And (dbcNormal dBox b one (dbpFirst w))
+    (dpaWalk (dbpLast w) (dbpFirst w) (dqsTurns w) (dqsDistance w)))
+def dbpOut (r b : DRect) (v : Bit) (w : DWire) (d : DDir) : Prop :=
+  And (dbpRay r d one (dbpFirst w)) (And (dbcNormal (dspShape v) b three (dbpLast w))
+    (dpaWalk (dbpFirst w) (dbpLast w) (dqsTurns w) (dqsDistance w)))
+
+theorem dbp_direction (r : DRect) (k : Nat) (pos : Le one k) (a b : DPoint)
+    (normal : dbcNormal dDiamond r k (dpaSeg a b)) (P : Prop)
+    (give : forall (d : DDir), dbpRay r d k (dpaSeg a b) -> P) : P :=
+  dsp_orientation r a b k pos normal P (fun (d : DDir) (h : And (dspRay r d k a b) (dptNormal r d (dpaSeg a b))) =>
+    give d (and_left h))
+
+theorem dbp_in (r b : DRect) (w : DWire) (arrow : darArrow b r dBox dDiamond w) : Ex DDir (dbpIn r b w) :=
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  let goal := Ex DDir (dbpIn r b w);
+  arrow goal (fun (k : Nat) (pos : Le one k) (extra : Le one n -> Le two k)
+      (walk : dpaWalk s t n c) (a : dprHas w s) (z : dprHas w t)
+      (start : dbcNormal dBox b k s) (end : dbcNormal dDiamond r three t) =>
+    dbp_direction r three (le_zero two) (dcvA t) (dcvB t) end goal
+      (fun (d : DDir) (ray : dbpRay r d three t) => @ex_intro DDir (dbpIn r b w) d
+        (and_intro ray (and_intro (dsp_reduce dBox b k one s pos start) (dpa_reverse s t n c walk)))))
+
+theorem dbp_out (r b : DRect) (v : Bit) (w : DWire)
+    (arrow : darArrow r b dDiamond (dspShape v) w) : Ex DDir (dbpOut r b v w) :=
+  let s := dbpFirst w;
+  let t := dbpLast w;
+  let n := dqsTurns w;
+  let c := dqsDistance w;
+  let goal := Ex DDir (dbpOut r b v w);
+  arrow goal (fun (k : Nat) (pos : Le one k) (extra : Le one n -> Le two k)
+      (walk : dpaWalk s t n c) (a : dprHas w s) (z : dprHas w t)
+      (start : dbcNormal dDiamond r k s) (end : dbcNormal (dspShape v) b three t) =>
+    dbp_direction r one (le_refl one) (dcvA s) (dcvB s) (dsp_reduce dDiamond r k one s pos start) goal
+      (fun (d : DDir) (ray : dbpRay r d one s) => @ex_intro DDir (dbpOut r b v w) d
+        (and_intro ray (and_intro end walk))))
+
+theorem dbp_pair (p : DPlan) (r : DRect) (limit : Le (dSharedUnits p) two)
+    (b c : DRect) (i j : Nat) (lt : Lt i j) (w x : DWire) (d e : DDir)
+    (W : dbpAt p i w) (X : dbpAt p j x) (u : dbpIn r b w d) (v : dbpIn r c x e) : Not (Eq DDir d e) :=
+  let s := dbpLast w;
+  let t := dbpLast x;
+  let raw := fun (z : DWire) (len : Le two (length DPoint (dPath z))) =>
+    @or_inr (Mem dqsSegment (dbpLast z) (dqsRaw z)) (Mem dqsSegment (dprFlip (dbpLast z)) (dqsRaw z))
+      (dpr_last (dPath z) len);
+  have a : And (dcvGet DWire (dWires p) i w) (Le two (length DPoint (dPath w))) := W;
+  have z : And (dcvGet DWire (dWires p) j x) (Le two (length DPoint (dPath x))) := X;
+  let rest := fun (m : DRect) (y : DWire) => And (dbcNormal dBox m one (dbpFirst y))
+    (dpaWalk (dbpLast y) (dbpFirst y) (dqsTurns y) (dqsDistance y));
+  dlp_distinct p i j w x r d e s t three three limit lt (and_left a) (and_left z)
+    (raw w (and_right a)) (raw x (and_right z)) (le_refl three) (le_refl three)
+    (@and_left (dbpRay r d three s) (rest b w) u) (@and_left (dbpRay r e three t) (rest c x) v)
+
+theorem dbp_mixed (p : DPlan) (r : DRect) (clear : DStemsClear p)
+    (b c : DRect) (f : Bit) (i j : Nat) (lt : Lt i j) (w x : DWire) (d e : DDir)
+    (W : dbpAt p i w) (X : dbpAt p j x) (u : dbpIn r b w d) (v : dbpOut r c f x e) : Not (Eq DDir d e) :=
+  have a : And (dcvGet DWire (dWires p) i w) (Le two (length DPoint (dPath w))) := W;
+  have z : And (dcvGet DWire (dWires p) j x) (Le two (length DPoint (dPath x))) := X;
+  let B := And (dbcNormal dBox b one (dbpFirst w)) (dpaWalk (dbpLast w) (dbpFirst w) (dqsTurns w) (dqsDistance w));
+  let C := And (dbcNormal (dspShape f) c three (dbpLast x)) (dpaWalk (dbpFirst x) (dbpLast x) (dqsTurns x) (dqsDistance x));
+  dmp_distinct p i j w x r d e one clear lt (and_left a) (and_left z) (and_right a) (and_right z) (le_refl one)
+    (@and_left (dbpRay r d three (dbpLast w)) B u) (@and_left (dbpRay r e one (dbpFirst x)) C v)
+
+# A straight southbound output must have three units all the way from
+# its start because it is also the terminal leg of a one-headed arrow.
+theorem dbp_line (r b : DRect) (shape : DShape) (a z : DPoint)
+    (ray : dspRay r dTB one a z) (end : dbcNormal shape b three (dpaSeg z a)) : dspRay r dTB three a z :=
+  let x := dX a;
+  let y := dY a;
+  let Y := dY z;
+  let coord := And (Eq Nat x (dCX r)) (Eq Nat (dX z) x);
+  have p : And coord (And (Eq Nat y (dBottom r)) (Lt y Y)) := ray;
+  let down := and_right p;
+  let l := dTop b;
+  let h := dBottom b;
+  let hor := And (dbcOutward three (dLeft b) (dRight b) (dX z) x)
+    (And (Eq Nat Y y) (dbcOnSide shape l (dCY b) h Y));
+  let vert := And (dbcOutward three l h Y y)
+    (And (Eq Nat (dX z) x) (dbcOnSide shape (dLeft b) (dCX b) (dRight b) (dX z)));
+  let P := Le (add y three);
+  have length : P Y := end (P Y)
+    (fun (u : hor) => not_lt_le y Y (and_right down) (le_of_eq Y y (and_left (and_right u))) (P Y))
+    (fun (v : vert) => dspn_face three l h Y y (and_left v) (fun (t : Nat) => Lt y t -> P t)
+      (fun (low : P l) (fwd : Lt y l) => low)
+      (fun (high : Le (add h three) y) (fwd : Lt y h) => not_lt_le y h fwd
+        (le_trans h (add h three) y (le_add_r h three) high) (P h)) (and_right down));
+  and_intro (and_left p) (and_intro (and_left down) length)
+
+theorem dbp_straight (r b : DRect) (v : Bit) (w : DWire) (out : dbpOut r b v w dTB)
+    (cost : Eq Nat (dqsTurns w) zero) : dbpRay r dTB three (dbpFirst w) :=
+  let shape := dspShape v;
+  let S := fun (s : dcvLeg) => dbpRay r dTB one s;
+  let E := dbcNormal shape b three;
+  let F := fun (s t : dcvLeg) (n c : Nat) => Eq Nat n zero -> S s -> E t -> dbpRay r dTB three s;
+  let x := dbpFirst w;
+  let y := dbpLast w;
+  have data : And (S x) (And (E y) (dpaWalk x y (dqsTurns w) (dqsDistance w))) := out;
+  let impossible := fun (s t : dcvLeg) (n : Nat) (e : Eq Nat (succ n) zero) =>
+    not_succ_le_zero n (S s -> E t -> dbpRay r dTB three s) (le_of_eq (succ n) zero e);
+  have priced : F x y (dqsTurns w) (dqsDistance w) := and_right (and_right data) F
+    (fun (a z : DPoint) (e : Eq Nat zero zero) => dbp_line r b shape a z)
+    (fun (a q z : DPoint) (bend : dspTurn a q z) => impossible (dpaSeg a q) (dpaSeg z q) zero)
+    (fun (a q u z : DPoint) (left : dspTurn a q u) (right : dspTurn q u z) (axis : dcvOrthogonal (dpaSeg q u)) =>
+      impossible (dpaSeg a q) (dpaSeg z u) one)
+    (fun (s t : dcvLeg) (n c : Nat) => impossible s t (succ (succ n)));
+  priced cost (and_left data) (and_left (and_right data))
+
+theorem dbp_split (p : DPlan) (r b c : DRect) (w x : DWire) (i j : Nat) (lt : Lt i j)
+    (limit : Le (dSharedUnits p) two) (W : dbpAt p i w) (X : dbpAt p j x)
+    (u : dbpOut r b yes w dTB) (v : dbpOut r c no x dTB) : Le one (add (dqsTurns x) (dqsTurns w)) :=
+  let a := dqsTurns w;
+  let z := dqsTurns x;
+  let n := add z a;
+  let get := fun (k : Nat) (y : DWire) (m : dbpAt p k y) =>
+    @and_left (dcvGet DWire (dWires p) k y) (Le two (length DPoint (dPath y))) m;
+  let raw := fun (k : Nat) (y : DWire) (m : dbpAt p k y) =>
+    @or_inl (Mem dqsSegment (dbpFirst y) (dqsRaw y)) (Mem dqsSegment (dprFlip (dbpFirst y)) (dqsRaw y))
+      (dpr_window (dPath y) zero (@and_right (dcvGet DWire (dWires p) k y) (Le two (length DPoint (dPath y))) m));
+  lt_or_le zero n (Le one n) (fun (yes : Lt zero n) => yes) (fun (none : Le n zero) =>
+    have aw : Eq Nat a zero := le_antisymm a zero (le_trans a n zero (le_add_l z a) none) (le_zero a);
+    have zx : Eq Nat z zero := le_antisymm z zero (le_trans z n zero (le_add_r z a) none) (le_zero z);
+    dlp_distinct p i j w x r dTB dTB (dbpFirst w) (dbpFirst x) three three limit lt (get i w W) (get j x X)
+      (raw i w W) (raw j x X) (le_refl three) (le_refl three) (dbp_straight r b yes w u aw)
+      (dbp_straight r c no x v zx) (eq_refl dTB) (Le one n))
+
+# The fifth incidence has only one remaining direction. In particular,
+# two shared units are never enough to send both outputs straight south.
+theorem dbp_fifth (i j k d e : DDir) (distinct : dspDistinct i j k d)
+    (a : Not (Eq DDir i e)) (b : Not (Eq DDir j e)) (c : Not (Eq DDir k e)) : Eq DDir e d :=
+  let P := fun (x : DDir) => Eq DDir x e -> Eq DDir e d;
+  and_left (dsp_full i j k d distinct) P
+    (fun (h : Eq DDir i e) => a h (Eq DDir e d)) (fun (h : Eq DDir j e) => b h (Eq DDir e d))
+    (fun (h : Eq DDir k e) => c h (Eq DDir e d)) (@eq_symm DDir d e) e (eq_refl e)
+
+theorem dbp_ports (p : DPlan) (r a b c s f : DRect) (u v w x y : DWire)
+    (limit : Le (dSharedUnits p) two) (clear : DStemsClear p)
+    (U : dbpAt p three u) (V : dbpAt p four v) (W : dbpAt p five w) (X : dbpAt p six x) (Y : dbpAt p seven y)
+    (au : darArrow a r dBox dDiamond u) (av : darArrow b r dBox dDiamond v) (aw : darArrow c r dBox dDiamond w)
+    (ax : darArrow r s dDiamond dRound x) (ay : darArrow r f dDiamond dBox y)
+    (P : Prop) (give : forall (i j k d : DDir), dspDistinct i j k d ->
+      dbpIn r a u i -> dbpIn r b v j -> dbpIn r c w k -> dbpOut r s yes x d -> dbpOut r f no y d ->
+      (Eq DDir d dTB -> Le one (add (dqsTurns y) (dqsTurns x))) -> P) : P :=
+  let pair := dbp_pair p r limit;
+  let mix := dbp_mixed p r clear;
+  dbp_in r a u au P (fun (i : DDir) (A : dbpIn r a u i) =>
+    dbp_in r b v av P (fun (j : DDir) (B : dbpIn r b v j) =>
+      dbp_in r c w aw P (fun (k : DDir) (C : dbpIn r c w k) =>
+        dbp_out r s yes x ax P (fun (d : DDir) (S : dbpOut r s yes x d) =>
+          dbp_out r f no y ay P (fun (e : DDir) (F : dbpOut r f no y e) =>
+            have ij : Not (Eq DDir i j) := pair a b three four holds_yes u v i j U V A B;
+            have ik : Not (Eq DDir i k) := pair a c three five holds_yes u w i k U W A C;
+            have jk : Not (Eq DDir j k) := pair b c four five holds_yes v w j k V W B C;
+            have id : Not (Eq DDir i d) := mix a s yes three six holds_yes u x i d U X A S;
+            have jd : Not (Eq DDir j d) := mix b s yes four six holds_yes v x j d V X B S;
+            have kd : Not (Eq DDir k d) := mix c s yes five six holds_yes w x k d W X C S;
+            have diff : dspDistinct i j k d := and_intro ij
+              (and_intro ik (and_intro id (and_intro jk (and_intro jd kd))));
+            have same : Eq DDir e d := dbp_fifth i j k d e diff
+              (mix a f no three seven holds_yes u y i e U Y A F)
+              (mix b f no four seven holds_yes v y j e V Y B F)
+              (mix c f no five seven holds_yes w y k e W Y C F);
+            have T : dbpOut r f no y d := same (dbpOut r f no y) F;
+            give i j k d diff A B C S T (fun (south : Eq DDir d dTB) =>
+              dbp_split p r s f x y six seven holds_yes limit X Y (south (dbpOut r s yes x) S)
+                (south (dbpOut r f no y) T)))))))

@@ -1,0 +1,167 @@
+import DiagramSpokeRoute
+
+# Read both terminal legs outwards, including on a reversed arrow.
+# The peer is above the hub: south must turn twice and north need not turn.
+def dvrMin : DDir -> Nat := dDirRec (fun (d : DDir) => Nat) two zero one one
+def dvrSide (r b : DRect) : DDir -> Prop := dDirRec (fun (d : DDir) => Prop) Truth Truth
+  (Le (add (dRight r) four) (dRight b)) (Le (add (dLeft b) four) (dLeft r))
+
+def dvrInset (b : DRect) (x : Nat) : Prop := And (Lt (dLeft b) x) (Lt x (dRight b))
+
+# Every contact lies in the peer's vertical span. A terminal leg reaching
+# below that span must start on the bottom face, strictly between corners.
+theorem dvr_peer (b : DRect) (flat : Bit) (z q : DPoint) (end : dspPeer b flat one z q) :
+    And (And (Le (dTop b) (dY z)) (Le (dY z) (dBottom b)))
+      (Lt (dBottom b) (dY q) -> And (Eq Nat (dY z) (dBottom b)) (dvrInset b (dX q))) :=
+  let x := dX z;
+  let y := dY z;
+  let X := dX q;
+  let Y := dY q;
+  let lo := dTop b;
+  let hi := dBottom b;
+  let span := fun (t : Nat) => And (Le lo t) (Le t hi);
+  let dock := And (Eq Nat y hi) (dvrInset b X);
+  let R := And (span y) (Lt hi Y -> dock);
+  have order : Le lo hi := le_trans lo (dCY b) hi (sub_le (dHH b) (dCY b)) (le_add_r (dCY b) (dHH b));
+  end R
+    (fun (h : And (dbcOutward one (dLeft b) (dRight b) x X)
+        (And (Eq Nat y Y) (dbcOnSide (dspShape flat) lo (dCY b) hi y))) =>
+      have side : And (Lt lo y) (Lt y hi) := dsd_between lo (dCY b) hi y flat (and_right (and_right h));
+      have cap : Le y hi := lt_le y hi (and_right side);
+      have miss : Lt hi Y -> dock := fun (far : Lt hi Y) => not_lt_le hi Y far
+        (and_left (and_right h) (fun (t : Nat) => Le t hi) cap) dock;
+      and_intro (and_intro (lt_le lo y (and_left side)) cap) miss)
+    (fun (v : And (dbcOutward one lo hi y Y)
+        (And (Eq Nat x X) (dbcOnSide (dspShape flat) (dLeft b) (dCX b) (dRight b) x))) =>
+      have inside : dvrInset b X := and_left (and_right v) (dvrInset b)
+        (dsd_between (dLeft b) (dCX b) (dRight b) x flat (and_right (and_right v)));
+      and_left v R
+        (fun (top : And (Eq Nat y lo) (Lt Y lo)) =>
+          have miss : Lt hi Y -> dock := fun (far : Lt hi Y) => not_lt_le hi Y far
+            (le_trans Y lo hi (lt_le Y lo (and_right top)) order) dock;
+          @and_intro (span y) (Lt hi Y -> dock)
+            (@eq_symm Nat y lo (and_left top) span (and_intro (le_refl lo) order)) miss)
+        (fun (bot : And (Eq Nat y hi) (Lt hi Y)) =>
+          have hit : Lt hi Y -> dock := fun (far : Lt hi Y) => and_intro (and_left bot) inside;
+          @and_intro (span y) (Lt hi Y -> dock)
+            (@eq_symm Nat y hi (and_left bot) span (and_intro order (le_refl hi))) hit))
+
+# If the first leg ends below the peer, one turn is possible only when
+# the leg stays level and reaches a column strictly inside the peer.
+def dvrExit (b : DRect) (a q : DPoint) (n : Nat) : Prop :=
+  And (Le one n) (Eq Nat n one -> And (Eq Nat (dY a) (dY q)) (dvrInset b (dX q)))
+
+theorem dvr_walk (b : DRect) (flat : Bit) (s t : dcvLeg) (n c : Nat)
+    (end : dbcNormal (dspShape flat) b one t) (walk : dpaWalk s t n c) :
+    And (Lt (dY (dcvB s)) (dTop b) -> Le one n)
+      (Lt (dBottom b) (dY (dcvB s)) -> dvrExit b (dcvA s) (dcvB s) n) :=
+  let lo := dTop b;
+  let hi := dBottom b;
+  let R := fun (a q : DPoint) (m : Nat) =>
+    And (Lt (dY q) lo -> Le one m) (Lt hi (dY q) -> dvrExit b a q m);
+  let plenty := fun (a q : DPoint) (j : Nat) =>
+    let m := succ (succ j);
+    let tight := And (Eq Nat (dY a) (dY q)) (dvrInset b (dX q));
+    have miss : Eq Nat m one -> tight := fun (e : Eq Nat m one) => succ_ne_zero j tight (succ_inj (succ j) zero e);
+    @and_intro (Lt (dY q) lo -> Le one m) (Lt hi (dY q) -> dvrExit b a q m)
+      (fun (h : Lt (dY q) lo) => le_zero (succ j))
+      (fun (h : Lt hi (dY q)) => and_intro (le_zero (succ j)) miss);
+  walk (fun (u v : dcvLeg) (m cost : Nat) => dbcNormal (dspShape flat) b one v -> R (dcvA u) (dcvB u) m)
+    (fun (a z : DPoint) (stop : dspPeer b flat one z a) =>
+      have span : And (Le lo (dY z)) (Le (dY z) hi) := and_left (dvr_peer b flat z a stop);
+      @and_intro (Lt (dY z) lo -> Le one zero) (Lt hi (dY z) -> dvrExit b a z zero)
+        (fun (h : Lt (dY z) lo) => not_lt_le (dY z) lo h (and_left span) (Le one zero))
+        (fun (h : Lt hi (dY z)) => not_lt_le hi (dY z) h (and_right span) (dvrExit b a z zero)))
+    (fun (a q z : DPoint) (turn : dspTurn a q z) (stop : dspPeer b flat one z q) =>
+      let Y := dY q;
+      have below : Lt hi Y -> dvrExit b a q one := fun (far : Lt hi Y) =>
+        have dock : And (Eq Nat (dY z) hi) (dvrInset b (dX q)) := and_right (dvr_peer b flat z q stop) far;
+        let level := Eq Nat (dY a) Y;
+        have same : level := turn level
+          (fun (v : And (Eq Nat (dX a) (dX q)) (Eq Nat Y (dY z))) =>
+            not_lt_le hi Y far (le_of_eq Y hi (eq_trans (and_right v) (and_left dock))) level)
+          (fun (h : And level (Eq Nat (dX q) (dX z))) => and_left h);
+        @and_intro (Le one one) (Eq Nat one one -> And level (dvrInset b (dX q)))
+          (le_refl one) (fun (e : Eq Nat one one) => and_intro same (and_right dock));
+      @and_intro (Lt Y lo -> Le one one) (Lt hi Y -> dvrExit b a q one)
+        (fun (h : Lt Y lo) => le_refl one) below)
+    (fun (a u v z : DPoint) (x : dspTurn a u v) (y : dspTurn u v z) (axis : dcvOrthogonal (dpaSeg u v))
+        (stop : dspPeer b flat one z v) => plenty a u zero)
+    (fun (u v : dcvLeg) (j cost : Nat) (stop : dbcNormal (dspShape flat) b one v) =>
+      plenty (dcvA u) (dcvB u) (succ j)) end
+
+# A south ray ends below the peer and cannot be level. A lateral ray
+# ends there too, but at equality its run and the dock inset add up.
+theorem dvr_up (r b : DRect) (flat : Bit) (d : DDir) (s t : dcvLeg) (k n c : Nat) (pos : Le one k)
+    (above : Lt (dBottom b) (dTop r)) (ray : dspRay r d k (dcvA s) (dcvB s))
+    (end : dbcNormal (dspShape flat) b one t) (walk : dpaWalk s t n c) :
+    And (Le (dvrMin d) n) (Le three k -> Eq Nat n (dvrMin d) -> dvrSide r b d) :=
+  let a := dcvA s;
+  let q := dcvB s;
+  let x := dX a;
+  let y := dY a;
+  let X := dX q;
+  let Y := dY q;
+  let mid := dCY r;
+  let hi := dBottom b;
+  let axis := And (Eq Nat y mid) (Eq Nat Y y);
+  let tight := Eq Nat n one -> And (Eq Nat y Y) (dvrInset b X);
+  have exit : Lt hi Y -> And (Le one n) tight := and_right (dvr_walk b flat s t n c end walk);
+  have gap : Lt hi mid := le_trans (succ hi) (dTop r) mid above (sub_le (dHH r) mid);
+  let vertical := fun (m : Nat) (low : Le m n) =>
+    @and_intro (Le m n) (Le three k -> Eq Nat n m -> Truth) low
+      (fun (large : Le three k) (e : Eq Nat n m) => truth);
+  let lateral := fun (S : Prop) (ax : And (Eq Nat y mid) (Eq Nat Y y))
+      (reach : Le three k -> dvrInset b X -> S) =>
+    have center : Eq Nat Y mid := eq_trans (and_right ax) (and_left ax);
+    have hit : And (Le one n) tight := exit (@eq_symm Nat Y mid center (Lt hi) gap);
+    @and_intro (Le one n) (Le three k -> Eq Nat n one -> S) (and_left hit)
+      (fun (large : Le three k) (e : Eq Nat n one) =>
+        reach large (@and_right (Eq Nat y Y) (dvrInset b X) (and_right hit e)));
+  let R := fun (v : DDir) => And (Le (dvrMin v) n) (Le three k -> Eq Nat n (dvrMin v) -> dvrSide r b v);
+  dDirInd (fun (v : DDir) => dspRay r v k a q -> R v)
+    (fun (h : And (And (Eq Nat x (dCX r)) (Eq Nat X x))
+        (And (Eq Nat y (dBottom r)) (Le (add y k) Y))) =>
+      have step : Lt y Y := le_trans (succ y) (add y k) Y (add_le_add_l one k y pos) (and_right (and_right h));
+      have low : Le mid Y := le_trans mid (dBottom r) Y (le_add_r mid (dHH r))
+        (and_left (and_right h) (fun (u : Nat) => Le u Y) (lt_le y Y step));
+      have hit : And (Le one n) tight := exit (le_trans (succ hi) mid Y gap low);
+      vertical two (lt_or_le one n (Le two n) (fun (l : Lt one n) => l)
+        (fun (l : Le n one) =>
+          have same : Eq Nat y Y := @and_left (Eq Nat y Y) (dvrInset b X)
+            (and_right hit (le_antisymm n one l (and_left hit)));
+          lt_irrefl Y (Le two n) (same (fun (u : Nat) => Lt u Y) step))))
+    (fun (h : dspRay r dBT k a q) => vertical zero (le_zero n))
+    (fun (h : And axis (And (Eq Nat x (dRight r)) (Le (add x k) X))) =>
+      lateral (dvrSide r b dLR) (and_left h)
+        (fun (large : Le three k) (inside : And (Lt (dLeft b) X) (Lt X (dRight b))) =>
+          have step : Le (add x three) X := le_trans (add x three) (add x k) X
+            (add_le_add_l three k x large) (and_right (and_right h));
+          @dspe_step (dRight r) three X one (dRight b)
+            (and_left (and_right h) (fun (u : Nat) => Le (add u three) X) step) (and_right inside)))
+    (fun (h : And axis (And (Eq Nat x (dLeft r)) (Le (add X k) x))) =>
+      lateral (dvrSide r b dRL) (and_left h)
+        (fun (large : Le three k) (inside : And (Lt (dLeft b) X) (Lt X (dRight b))) =>
+          have step : Le (add X three) x := le_trans (add X three) (add X k) x
+            (add_le_add_l three k X large) (and_right (and_right h));
+          @dspe_step (dLeft b) one X three (dLeft r)
+            (and_left inside) (and_left (and_right h) (Le (add X three)) step))) d ray
+
+# For a peer below, any horizontal first leg finishes above its top.
+theorem dvr_down (r b : DRect) (flat : Bit) (d : DDir) (s t : dcvLeg) (k n c : Nat) (pos : Le one k)
+    (below : Lt (dBottom r) (dTop b)) (ray : dspRay r d k (dcvA s) (dcvB s))
+    (end : dbcNormal (dspShape flat) b one t) (walk : dpaWalk s t n c) :
+    Le (pick Nat (dHorizontal d) one zero) n :=
+  let a := dcvA s;
+  let q := dcvB s;
+  let mid := dCY r;
+  have gap : Lt mid (dTop b) := le_trans (succ mid) (succ (dBottom r)) (dTop b) (le_add_r mid (dHH r)) below;
+  let lateral := fun (M : Prop) (h : And (And (Eq Nat (dY a) mid) (Eq Nat (dY q) (dY a))) M) =>
+    have center : Eq Nat (dY q) mid := eq_trans (and_right (and_left h)) (and_left (and_left h));
+    and_left (dvr_walk b flat s t n c end walk)
+      (@eq_symm Nat (dY q) mid center (fun (u : Nat) => Lt u (dTop b)) gap);
+  dDirInd (fun (v : DDir) => dspRay r v k a q -> Le (pick Nat (dHorizontal v) one zero) n)
+    (fun (h : dspRay r dTB k a q) => le_zero n)
+    (fun (h : dspRay r dBT k a q) => le_zero n)
+    (lateral (And (Eq Nat (dX a) (dRight r)) (Le (add (dX a) k) (dX q))))
+    (lateral (And (Eq Nat (dX a) (dLeft r)) (Le (add (dX q) k) (dX a)))) d ray

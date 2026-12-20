@@ -1,0 +1,129 @@
+import DiagramSpokeRoute
+
+# At zero turns the outward readings are opposite views of a single
+# segment. Obtain both endpoint identities from the walk itself.
+theorem dvf_join (x y : dcvLeg) (n : Nat) (walk : dpaWalk x y zero n) :
+    And (Eq DPoint (dcvB x) (dcvA y)) (Eq DPoint (dcvB y) (dcvA x)) :=
+  let link := fun (u v : dcvLeg) => And (Eq DPoint (dcvB u) (dcvA v)) (Eq DPoint (dcvB v) (dcvA u));
+  walk (fun (u v : dcvLeg) (t c : Nat) => Le t zero -> link u v)
+    (fun (p q : DPoint) (h : Le zero zero) => and_intro (eq_refl q) (eq_refl p))
+    (fun (p u q : DPoint) (turn : dspTurn p u q) =>
+      not_succ_le_zero zero (link (dpaSeg p u) (dpaSeg q u)))
+    (fun (p u v q : DPoint) (left : dspTurn p u v) (right : dspTurn u v q)
+        (axis : dcvOrthogonal (dpaSeg u v)) => not_succ_le_zero one (link (dpaSeg p u) (dpaSeg q v)))
+    (fun (u v : dcvLeg) (t c : Nat) => not_succ_le_zero (succ (succ t)) (link u v)) (le_refl zero)
+
+theorem dvf_span (r : DRect) : Le (dTop r) (dBottom r) :=
+  le_trans (dTop r) (dCY r) (dBottom r) (sub_le (dHH r) (dCY r)) (le_add_r (dCY r) (dHH r))
+
+# The contact is in the closed vertical span, even if the top clips to
+# zero. A change in height rules out a horizontal normal and preserves
+# the precise shape-dependent side constraint on the fixed coordinate.
+def dvfVertical (r : DRect) (s : Bit) (p q : DPoint) : Prop :=
+  And (dbcOutward one (dTop r) (dBottom r) (dY p) (dY q))
+      (And (Eq Nat (dX p) (dX q)) (dbcOnSide (dspShape s) (dLeft r) (dCX r) (dRight r) (dX p)))
+
+theorem dvf_normal (r : DRect) (s : Bit) (x : dcvLeg) (q : DPoint)
+    (link : Eq DPoint (dcvB x) q) (normal : dbcNormal (dspShape s) r one x) :
+    And (And (Le (dTop r) (dY (dcvA x))) (Le (dY (dcvA x)) (dBottom r)))
+        (Not (Eq Nat (dY (dcvA x)) (dY q)) -> dvfVertical r s (dcvA x) q) :=
+  let p := dcvA x;
+  let u := dcvB x;
+  let y := dY p;
+  let v := dY u;
+  let lo := dTop r;
+  let hi := dBottom r;
+  let span := fun (z : Nat) => And (Le lo z) (Le z hi);
+  let P := fun (z : DPoint) => And (span y) (Not (Eq Nat y (dY z)) -> dvfVertical r s p z);
+  let make := @and_intro (span y) (Not (Eq Nat y v) -> dvfVertical r s p u);
+  link P (normal (P u)
+    (fun (h : And (dbcOutward one (dLeft r) (dRight r) (dX p) (dX u))
+        (And (Eq Nat y v) (dbcOnSide (dspShape s) lo (dCY r) hi y))) =>
+      let side := dsd_between lo (dCY r) hi y s (and_right (and_right h));
+      make (and_intro (lt_le lo y (and_left side)) (lt_le y hi (and_right side)))
+        (fun (ne : Not (Eq Nat y v)) => ne (and_left (and_right h)) (dvfVertical r s p u)))
+    (fun (h : And (dbcOutward one lo hi y v)
+        (And (Eq Nat (dX p) (dX u)) (dbcOnSide (dspShape s) (dLeft r) (dCX r) (dRight r) (dX p)))) =>
+      make (dspn_face one lo hi y v (and_left h) span
+        (fun (up : Lt v lo) => and_intro (le_refl lo) (dvf_span r))
+        (fun (down : Lt hi v) => and_intro (dvf_span r) (le_refl hi)))
+        (fun (ne : Not (Eq Nat y v)) => h)))
+
+theorem dvf_line (a b : DRect) (s t : Bit) (x y : dcvLeg) (n : Nat)
+    (above : Lt (dBottom a) (dTop b)) (walk : dpaWalk x y zero n)
+    (first : dbcNormal (dspShape s) a one x) (last : dbcNormal (dspShape t) b one y) :
+    And (Eq Nat (dY (dcvA x)) (dBottom a)) (And (Eq Nat (dY (dcvA y)) (dTop b))
+      (And (Eq Nat (dX (dcvA x)) (dX (dcvA y)))
+        (And (dbcOnSide (dspShape s) (dLeft a) (dCX a) (dRight a) (dX (dcvA x)))
+             (dbcOnSide (dspShape t) (dLeft b) (dCX b) (dRight b) (dX (dcvA y)))))) :=
+  let p := dcvA x;
+  let q := dcvA y;
+  let u := dY p;
+  let v := dY q;
+  let links := dvf_join x y n walk;
+  let start := dvf_normal a s x q (and_left links) first;
+  let stop := dvf_normal b t y p (and_right links) last;
+  let bad := fun (h : Le v u) => not_lt_le (dBottom a) (dTop b) above
+    (le_trans (dTop b) v (dBottom a) (and_left (and_left stop))
+      (le_trans v u (dBottom a) h (and_right (and_left start))));
+  have down : And (dbcOutward one (dTop a) (dBottom a) u v)
+      (And (Eq Nat (dX p) (dX q)) (dbcOnSide (dspShape s) (dLeft a) (dCX a) (dRight a) (dX p))) :=
+    and_right start (fun (e : Eq Nat u v) => bad (le_of_eq v u (@eq_symm Nat u v e)) Falsity);
+  have up : And (dbcOutward one (dTop b) (dBottom b) v u)
+      (And (Eq Nat (dX q) (dX p)) (dbcOnSide (dspShape t) (dLeft b) (dCX b) (dRight b) (dX q))) :=
+    and_right stop (fun (e : Eq Nat v u) => bad (le_of_eq v u e) Falsity);
+  have bottom : Eq Nat u (dBottom a) := and_left down (Eq Nat u (dBottom a))
+    (fun (h : And (Eq Nat u (dTop a)) (Lt v (dTop a))) =>
+      bad (@eq_symm Nat u (dTop a) (and_left h) (Le v) (lt_le v (dTop a) (and_right h))) (Eq Nat u (dBottom a)))
+    (fun (h : And (Eq Nat u (dBottom a)) (Lt (dBottom a) v)) => and_left h);
+  have top : Eq Nat v (dTop b) := and_left up (Eq Nat v (dTop b))
+    (fun (h : And (Eq Nat v (dTop b)) (Lt u (dTop b))) => and_left h)
+    (fun (h : And (Eq Nat v (dBottom b)) (Lt (dBottom b) u)) =>
+      bad (@eq_symm Nat v (dBottom b) (and_left h) (fun (z : Nat) => Le z u)
+        (lt_le (dBottom b) u (and_right h))) (Eq Nat v (dTop b)));
+  and_intro bottom (and_intro top (and_intro (and_left (and_right down))
+    (and_intro (and_right (and_right down)) (and_right (and_right up)))))
+
+# The box check is for x to y, while the walk reads from the upper
+# endpoint y. Neither endpoint can own the intermediate rectangle, so
+# even a two-point wire must pass its full non-contact margin check.
+theorem dvf_clear (r : DRect) (x y : dcvLeg) (n k : Nat) (xs : List DPoint)
+    (box : dbcBoxOK k x y xs r) (walk : dpaWalk y x zero n)
+    (low : Lt (dBottom r) (dY (dcvA x))) (high : Lt (dY (dcvA y)) (dTop r))
+    (vert : Eq Nat (dX (dcvA y)) (dX (dcvA x))) :
+    Or (Le (add (dX (dcvA y)) two) (dLeft r)) (Le (add (dRight r) two) (dX (dcvA y))) :=
+  let p := dcvA y;
+  let q := dcvA x;
+  let L := dLeft r;
+  let R := dRight r;
+  let T := dTop r;
+  let B := dBottom r;
+  let enter := dbcAvoids zero two r x;
+  let leave := dbcAvoids zero two r y;
+  let direct := And (Eq Nat k two) (Or (dbcContactOK r x) (dbcContactOK r y));
+  let inside := dcvAligned DPoint DPoint (dbcAvoids two two r) xs (tailL DPoint xs);
+  have bounds : forall (u : dcvLeg), dbcContactOK r u -> And (Le T (dY (dcvA u))) (Le (dY (dcvA u)) B) :=
+    fun (u : dcvLeg) (hit : dbcContactOK r u) => and_right (dd_port dBox r (dcvA u)
+      (@and_left (dcvOnBoundary dBox r (dcvA u)) (dbcAvoids zero one r u) hit));
+  have away : leave := @and_left (Or (And enter leave) direct) inside box leave
+    (fun (h : And enter leave) => and_right h)
+    (fun (h : direct) => @and_right (Eq Nat k two) (Or (dbcContactOK r x) (dbcContactOK r y)) h leave
+      (fun (hit : dbcContactOK r x) => not_lt_le B (dY q) low (and_right (bounds x hit)) leave)
+      (fun (hit : dbcContactOK r y) => not_lt_le (dY p) T high (and_left (bounds y hit)) leave));
+  let X := fun (z : DPoint) => dbcBeyond zero two (dX p) (dX z) L R;
+  let Y := fun (z : DPoint) => dbcBeyond zero two (dY p) (dY z) T B;
+  have outside : Or (X q) (Y q) := and_left (dvf_join y x n walk)
+    (fun (z : DPoint) => Or (X z) (Y z)) away;
+  let left := Le (add (dX q) two) L;
+  let right := Le (add R two) (dX q);
+  let gap := fun (z : Nat) => Or (Le (add z two) L) (Le (add R two) z);
+  @eq_symm Nat (dX p) (dX q) vert gap (outside (gap (dX q))
+    (fun (h : X q) => h (gap (dX q))
+      (fun (a : And (Le (dX p) L) left) => @or_inl left right (and_right a))
+      (fun (a : And (Le R (dX p)) right) => @or_inr left right (and_right a)))
+    (fun (h : Y q) => h (gap (dX q))
+      (fun (a : And (Le (dY p) T) (Le (add (dY q) two) T)) => not_lt_le B (dY q) low
+        (le_trans (dY q) T B (le_trans (dY q) (add (dY q) two) T (le_add_r (dY q) two) (and_right a))
+          (dvf_span r)) (gap (dX q)))
+      (fun (a : And (Le B (dY p)) (Le (add B two) (dY q))) => not_lt_le (dY p) T high
+        (le_trans T B (dY p) (dvf_span r) (and_left a)) (gap (dX q)))))

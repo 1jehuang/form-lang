@@ -1,0 +1,71 @@
+import DiagramSpokeQuota
+import DiagramVerticalRay
+
+def dbiSum (a b c u v w s t f : Nat) : Nat := add (add (add (add (add (add (add (add (add zero f) t) s) w) v) u) c) b) a
+
+# Allow the running bill one turn of slack. If the extended bill uses
+# all of it, the new charge and the old bill both hit their bounds.
+theorem dbi_charge {m x n y : Nat} {P : Prop} (cost : Le n y)
+    (bill : dlxHead m (succ x) (Eq Nat y n -> P)) : dlxHead (add m n) (succ (add x y)) P :=
+  let l := succ x;
+  let lo := add m n;
+  let hi := add l y;
+  succ_add y x (fun (z : Nat) => dlxHead lo z P)
+    (bill (dlxHead lo hi P) (fun (prev : Le m l) (hit : Eq Nat m l -> Eq Nat y n -> P) =>
+      @and_intro (Le lo hi) (Eq Nat lo hi -> P) (add_le_add m l n y prev cost)
+        (fun (tie : Eq Nat lo hi) =>
+          have yn : Eq Nat y n := le_antisymm y n
+            (add_le_cancel_l y n m (@eq_symm Nat lo hi tie (Le (add m y)) (add_le_add_r m l prev y))) cost;
+          hit (add_cancel_r m l n (yn (fun (z : Nat) => Eq Nat lo (add l z)) tie)) yn)))
+
+# The repeated direction costs its full minimum except possibly at TB.
+# There t+s already pays one, so a shortfall forces f = 0 and t <= 1.
+theorem dbi_exit (s t f : Nat) (d : DDir) (side : Le (pick Nat (dHorizontal d) one zero) s)
+    (split : Eq DDir d dTB -> Le one (add t s)) (P : Prop)
+    (next : Eq DDir d dTB -> Eq Nat f zero -> Le t one -> P) :
+    dlxHead (dvrMin d) (succ (add (add (add zero f) t) s)) P :=
+  let ft := add (add zero f) t;
+  let total := add ft s;
+  let flat := fun (h : Le one s) => dlx_head_lt one (succ total) P
+    (le_trans one s total h (le_add_l ft s));
+  dDirInd (fun (e : DDir) => Eq DDir d e -> Le (pick Nat (dHorizontal e) one zero) s ->
+      dlxHead (dvrMin e) (succ total) P)
+    (fun (down : Eq DDir d dTB) (h : Le zero s) =>
+      let both := add t s;
+      have part : Le both total := add_le_add_r t ft (le_add_l (add zero f) t) s;
+      have pay : Le (add f one) total :=
+        @eq_symm Nat total (add (add zero f) both) (add_assoc (add zero f) t s)
+          (Le (add f one)) (add_le_add f (add zero f) one both (le_add_l zero f) (split down));
+      @and_intro (Le two (succ total)) (Eq Nat two (succ total) -> P)
+        (le_trans one both total (split down) part)
+        (fun (tie : Eq Nat two (succ total)) =>
+          have cap : Le total one := le_of_eq total one (succ_inj total one (@eq_symm Nat two (succ total) tie));
+          next down (le_antisymm f zero (le_trans (add f one) total one pay cap) (le_zero f))
+            (le_trans t both one (le_add_r t s) (le_trans both total one part cap))))
+    (fun (e : Eq DDir d dBT) (h : Le zero s) => dlx_head_lt zero (succ total) P (le_zero total))
+    (fun (e : Eq DDir d dLR) => flat) (fun (e : Eq DDir d dRL) => flat) d (eq_refl d) side
+
+# Tallying all four directions gives four. A bill of only three would
+# use the reserved turn, activating every equality in reverse bill order.
+theorem dbi_floor (a b c u v w s t f : Nat) (i j k d : DDir)
+    (distinct : dspDistinct i j k d) (ui : Le (dvrMin i) u) (vj : Le (dvrMin j) v) (wk : Le (dvrMin k) w)
+    (side : Le (pick Nat (dHorizontal d) one zero) s)
+    (split : Eq DDir d dTB -> Le one (add t s))
+    (deny : Eq DDir d dTB -> Eq Nat a zero -> Eq Nat b zero -> Eq Nat c zero ->
+      Eq Nat u (dvrMin i) -> Eq Nat v (dvrMin j) -> Eq Nat w (dvrMin k) -> Eq Nat f zero -> Le t one -> Falsity) :
+    Le four (dbiSum a b c u v w s t f) :=
+  let n := dbiSum a b c u v w s t f;
+  let exits := dbi_exit s t f d side split
+    (Eq Nat w (dvrMin k) -> Eq Nat v (dvrMin j) -> Eq Nat u (dvrMin i) ->
+     Eq Nat c zero -> Eq Nat b zero -> Eq Nat a zero -> Falsity)
+    (fun (down : Eq DDir d dTB) (fz : Eq Nat f zero) (cap : Le t one)
+         (we : Eq Nat w (dvrMin k)) (ve : Eq Nat v (dvrMin j)) (ue : Eq Nat u (dvrMin i))
+         (cz : Eq Nat c zero) (bz : Eq Nat b zero) (az : Eq Nat a zero) =>
+      deny down az bz cz ue ve we fz cap);
+  let ports := dbi_charge ui (dbi_charge vj (dbi_charge wk exits));
+  let bill := dbi_charge (le_zero a) (dbi_charge (le_zero b) (dbi_charge (le_zero c) ports));
+  have sharp : dlxHead four (succ n) Falsity :=
+    and_right (dsp_full i j k d distinct) dvrMin (fun (x : Nat) => dlxHead x (succ n) Falsity) bill;
+  sharp (Le four n) (fun (lo : Le four (succ n)) (miss : Eq Nat four (succ n) -> Falsity) =>
+    lt_or_le three n (Le four n) (fun (ok : Lt three n) => ok)
+      (fun (cap : Le n three) => miss (le_antisymm four (succ n) lo cap) (Le four n)))
