@@ -1,0 +1,82 @@
+import DiagramSpokeStripe
+
+def dspFour (a b c d : Nat) : Nat := add (add (add d c) b) a
+def dspDistinct (a b c d : DDir) : Prop :=
+  And (Not (Eq DDir a b)) (And (Not (Eq DDir a c)) (And (Not (Eq DDir a d))
+    (And (Not (Eq DDir b c)) (And (Not (Eq DDir b d)) (Not (Eq DDir c d))))))
+
+# A full set of ports covers every direction and counts any weight exactly once.
+def dspCover (a b c d : DDir) : Prop :=
+  forall (P : DDir -> Prop), P a -> P b -> P c -> P d -> forall (x : DDir), P x
+def dspTotal (f : DDir -> Nat) : Nat := dspFour (f dTB) (f dBT) (f dLR) (f dRL)
+def dspTally (a b c d : DDir) : Prop :=
+  forall (f : DDir -> Nat), Eq Nat (dspFour (f a) (f b) (f c) (f d)) (dspTotal f)
+
+theorem dsp_full (a b c d : DDir) (diff : dspDistinct a b c d) :
+    And (dspCover a b c d) (dspTally a b c d) :=
+  let full := fun (w x y z : DDir) => And (dspCover w x y z) (dspTally w x y z);
+  let pack := fun (w x y z : DDir) => @and_intro (dspCover w x y z) (dspTally w x y z);
+  let goal := full a b c d;
+  # Adjacent exchanges preserve both invariants.
+  let swap1 := fun (w x y z : DDir) (h : full w x y z) =>
+    h (full x w y z) (fun (p : dspCover w x y z) (s : dspTally w x y z) =>
+      pack x w y z (fun (P : DDir -> Prop) (u : P x) (v : P w) => p P v u)
+        (fun (f : DDir -> Nat) => swap23 (add (f z) (f y)) (f x) (f w)
+          (fun (n : Nat) => Eq Nat n (dspTotal f)) (s f)));
+  let swap2 := fun (w x y z : DDir) (h : full w x y z) =>
+    h (full w y x z) (fun (p : dspCover w x y z) (s : dspTally w x y z) =>
+      pack w y x z (fun (P : DDir -> Prop) (t : P w) (u : P y) (v : P x) => p P t v u)
+        (fun (f : DDir -> Nat) => swap23 (f z) (f y) (f x)
+          (fun (n : Nat) => Eq Nat (add n (f w)) (dspTotal f)) (s f)));
+  let swap3 := fun (w x y z : DDir) (h : full w x y z) =>
+    h (full w x z y) (fun (p : dspCover w x y z) (s : dspTally w x y z) =>
+      pack w x z y (fun (P : DDir -> Prop) (r : P w) (t : P x) (u : P z) (v : P y) => p P r t v u)
+        (fun (f : DDir -> Nat) => add_comm (f z) (f y)
+          (fun (n : Nat) => Eq Nat (add (add n (f x)) (f w)) (dspTotal f)) (s f)));
+  # Locate the next requested port in the current order. Distinctness
+  # excludes the fixed prefix, so only the suffix ever needs exchanging.
+  let locate := fun (w x y z t : DDir) (h : full w x y z)
+      (i : Eq DDir w t -> goal) (j : Eq DDir x t -> goal)
+      (k : Eq DDir y t -> goal) (l : Eq DDir z t -> goal) =>
+    h goal (fun (p : dspCover w x y z) (s : dspTally w x y z) =>
+      p (fun (q : DDir) => Eq DDir q t -> goal) i j k l t (eq_refl t));
+  let ne := fun (x y : DDir) => Not (Eq DDir x y);
+  have ab : And (ne a b) (And (ne a c) (And (ne a d) (And (ne b c) (And (ne b d) (ne c d))))) := diff;
+  let ac := and_right ab;
+  let ad := and_right ac;
+  let bc := and_right ad;
+  let bd := and_right bc;
+  let clash := fun (x y : DDir) (h : ne x y) (e : Eq DDir x y) => h e goal;
+  let takeD := fun (z : DDir) (h : full a b c z) =>
+    locate a b c z d h (clash a d (and_left ad)) (clash b d (and_left bd)) (clash c d (and_right bd))
+      (fun (e : Eq DDir z d) => e (full a b c) h);
+  let takeC := fun (y z : DDir) (h : full a b y z) (e : Eq DDir y c) =>
+    takeD z (e (fun (q : DDir) => full a b q z) h);
+  let takeB := fun (x y z : DDir) (h : full a x y z) (e : Eq DDir x b) =>
+    let u := e (fun (q : DDir) => full a q y z) h;
+    locate a b y z c u (clash a c (and_left ac)) (clash b c (and_left bc))
+      (takeC y z u) (takeC z y (swap3 a b y z u));
+  let takeA := fun (w x y z : DDir) (h : full w x y z) (e : Eq DDir w a) =>
+    let u := e (fun (q : DDir) => full q x y z) h;
+    locate a x y z b u (clash a b (and_left ab)) (takeB x y z u)
+      (takeB y x z (swap2 a x y z u)) (takeB z x y (swap2 a x z y (swap3 a x y z u)));
+  let start := pack dTB dBT dLR dRL dDirInd (fun (f : DDir -> Nat) => eq_refl (dspTotal f));
+  locate dTB dBT dLR dRL a start
+    (takeA dTB dBT dLR dRL start)
+    (takeA dBT dTB dLR dRL (swap1 dTB dBT dLR dRL start))
+    (takeA dLR dTB dBT dRL (swap1 dTB dLR dBT dRL (swap2 dTB dBT dLR dRL start)))
+    (takeA dRL dTB dBT dLR (swap1 dTB dRL dBT dLR (swap2 dTB dBT dRL dLR (swap3 dTB dBT dLR dRL start))))
+
+theorem dsp_quota (a b c d : DDir) (diff : dspDistinct a b c d) :
+    And (Eq Nat (dspFour (dspMin a) (dspMin b) (dspMin c) (dspMin d)) two)
+      (Eq Nat (dspFour (dspPrice dn16 a) (dspPrice dn16 b) (dspPrice dn16 c) (dspPrice dn16 d)) dn96) :=
+  let count := and_right (dsp_full a b c d diff);
+  and_intro (count dspMin) (count (dspPrice dn16))
+
+# Both vertical ports occur, so the hub equator has 22 units on each side.
+theorem dsp_wings (p : DPlan) (r : DRect) (a b c d : DDir) (diff : dspDistinct a b c d)
+    (wa : dspWing p r a) (wb : dspWing p r b) (wc : dspWing p r c) (wd : dspWing p r d) :
+    Le dn44 (dHeight p) :=
+  let wing := and_left (dsp_full a b c d diff) (dspWing p r) wa wb wc wd;
+  le_trans dn44 (add (dCY r) dn22) (dHeight p)
+    (add_le_add_r dn22 (dCY r) (wing dBT) dn22) (wing dTB)

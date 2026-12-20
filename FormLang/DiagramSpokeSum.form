@@ -1,0 +1,200 @@
+import DiagramSpokeRate
+import DiagramSpokeQuota
+
+# If two lower bounds on summands are attained in total, both are
+# attained individually. Keep both equality continuations: we will need
+# the winning geometry as well as the two numbers on the bill.
+theorem dsu_exact (a b x y : Nat) (ax : Le a x) (loB : Le b y) (hit : Eq Nat (add a b) (add x y)) :
+    And (Eq Nat a x) (Eq Nat b y) :=
+  let left := fun (s t u v : Nat) (sv : Le s u) (h : Eq Nat (add s t) (add u v)) =>
+    add_le_cancel_l v t s (@eq_symm Nat (add s t) (add u v) h (Le (add s v)) (add_le_add_r s u sv v));
+  have rev : Eq Nat (add b a) (add y x) := add_comm a b (fun (n : Nat) => Eq Nat n (add y x))
+    (add_comm x y (Eq Nat (add a b)) hit);
+  and_intro (le_antisymm a x ax (left b a y x loB rev)) (le_antisymm b y loB (left a b x y ax hit))
+
+def dsuBound (t c n l : Nat) (P : Prop) : Prop := dlxHead t n (dlxHead c l P)
+theorem dsu_add (a b x y : Nat) (P Q R : Prop) (h : dlxHead a x P) (j : dlxHead b y Q)
+    (k : P -> Q -> R) : dlxHead (add a b) (add x y) R :=
+  let e := Eq Nat a x;
+  let f := Eq Nat b y;
+  have ax : Le a x := @and_left (Le a x) (e -> P) h;
+  have loB : Le b y := @and_left (Le b y) (f -> Q) j;
+  @and_intro (Le (add a b) (add x y)) (Eq Nat (add a b) (add x y) -> R) (add_le_add a x b y ax loB)
+    (fun (tie : Eq Nat (add a b) (add x y)) => dsu_exact a b x y ax loB tie R (fun (s : e) (t : f) =>
+      k (@and_right (Le a x) (e -> P) h s) (@and_right (Le b y) (f -> Q) j t)))
+
+theorem dsu_combine (a b u v x y m n : Nat) (P Q R : Prop)
+    (h : dsuBound a u x m P) (j : dsuBound b v y n Q) (both : P -> Q -> R) :
+    dsuBound (add a b) (add u v) (add x y) (add m n) R :=
+  dsu_add a b x y (dlxHead u m P) (dlxHead v n Q) (dlxHead (add u v) (add m n) R)
+    h j (fun (c : dlxHead u m P) (d : dlxHead v n Q) => dsu_add u v m n P Q R c d both)
+
+theorem dsu_rewrite (a b u v x y : Nat) (P : Prop) (ha : Eq Nat a x) (hb : Eq Nat b y)
+    (h : dsuBound a b u v P) : dsuBound x y u v P :=
+  ha (fun (t : Nat) => dsuBound t y u v P) (hb (fun (c : Nat) => dsuBound a c u v P) h)
+
+# The two equality cases in dspRate generate lexicographic bounds.
+theorem dsu_min (r b : DRect) (round : Bit) (k : Nat) (d : DDir) (w : DWire)
+    (h : DSpoke r b round k w d) (P : Prop) (next : dspStripe r b round d -> P) :
+    dsuBound (dspMin d) (dspPrice k d) (dqsTurns w) (dqsDistance w) P :=
+  let n := dqsTurns w;
+  let l := dqsDistance w;
+  let t := dspMin d;
+  let c := dspPrice k d;
+  let Q := dspStripe r b round d;
+  let hit := Eq Nat n t -> And Q (Le c l);
+  let more := Eq Nat n (succ t) -> And (Le (add c three) l)
+    (Eq Nat l (add c three) -> And (Holds (dHorizontal d)) (dspTall r b));
+  have data : And (Le t n) (And hit more) := @and_right (dprUses r d w) (dspRate r b round k d n l) h;
+  @and_intro (Le t n) (Eq Nat t n -> dlxHead c l P) (and_left data) (fun (e : Eq Nat t n) =>
+    and_left (and_right data) (@eq_symm Nat t n e) (dlxHead c l P) (fun (stripe : Q) (bound : Le c l) =>
+      @and_intro (Le c l) (Eq Nat c l -> P) bound (fun (equal : Eq Nat c l) => next stripe)))
+
+theorem dsu_extra (r b : DRect) (k : Nat) (d : DDir) (w : DWire) (h : DSpoke r b no k w d)
+    (raised : Lt (dspMin d) (dqsTurns w)) :
+    dsuBound (succ (dspMin d)) (add (dspPrice k d) three) (dqsTurns w) (dqsDistance w)
+      (And (Holds (dHorizontal d)) (dspTall r b)) :=
+  let n := dqsTurns w;
+  let l := dqsDistance w;
+  let t := dspMin d;
+  let c := add (dspPrice k d) three;
+  let Q := And (Holds (dHorizontal d)) (dspTall r b);
+  let hit := Eq Nat n t -> And (dspStripe r b no d) (Le (dspPrice k d) l);
+  let more := Eq Nat n (succ t) -> And (Le c l) (Eq Nat l c -> Q);
+  have data : And (Le t n) (And hit more) := @and_right (dprUses r d w) (dspRate r b no k d n l) h;
+  @and_intro (Le (succ t) n) (Eq Nat (succ t) n -> dlxHead c l Q) raised (fun (e : Eq Nat (succ t) n) =>
+    and_right (and_right data) (@eq_symm Nat (succ t) n e) (dlxHead c l Q)
+      (fun (price : Le c l) (tie : Eq Nat l c -> Q) => @and_intro (Le c l) (Eq Nat c l -> Q) price
+        (fun (equal : Eq Nat c l) => tie (@eq_symm Nat c l equal))))
+
+# The repeated peer has two separate paths. At least one must spend
+# another turn: otherwise its 12-unit face would meet incompatible stripes.
+theorem dsu_choose (r b : DRect) (k : Nat) (d : DDir) (w : DWire) (h : DSpoke r b no k w d)
+    (P : Prop) (more : Lt (dspMin d) (dqsTurns w) -> P) (exact : dspStripe r b no d -> P) : P :=
+  let t := dspMin d;
+  let c := dspPrice k d;
+  let n := dqsTurns w;
+  let l := dqsDistance w;
+  let S := dspStripe r b no d;
+  let hit := Eq Nat n t -> And S (Le c l);
+  let plus := Eq Nat n (succ t) -> And (Le (add c three) l)
+    (Eq Nat l (add c three) -> And (Holds (dHorizontal d)) (dspTall r b));
+  have data : And (Le t n) (And hit plus) := @and_right (dprUses r d w) (dspRate r b no k d n l) h;
+  lt_or_le t n P more (fun (back : Le n t) =>
+    exact (@and_left S (Le c l) (and_left (and_right data) (le_antisymm n t back (and_left data)))))
+
+theorem dsu_flat (p : DPlan) (r : DRect) : forall (d : DDir), Holds (dHorizontal d) -> dspWing p r d :=
+  let bad := bit_no_not no (eq_refl no);
+  dDirInd (fun (d : DDir) => Holds (dHorizontal d) -> dspWing p r d)
+    (fun (h : Holds no) => bad h (dspWing p r dTB)) (fun (h : Holds no) => bad h (dspWing p r dBT))
+    (fun (h : Holds yes) => truth) (fun (h : Holds yes) => truth)
+
+def dsuWing (p : DPlan) (r b : DRect) (d : DDir) : Prop := Holds (dPadded p b) -> dspWing p r d
+
+theorem dsu_twin (p : DPlan) (r b : DRect) (k : Nat) (d e : DDir) (w z : DWire)
+    (peer : dspSized b dn12 six) (x : DSpoke r b no k w d) (y : DSpoke r b no k z e)
+    (raise : Lt (dspMin e) (dqsTurns z)) (P : Prop) (join : dsuWing p r b d -> dsuWing p r b e -> P) :
+    dsuBound (succ (add (dspMin d) (dspMin e))) (add (add (dspPrice k d) (dspPrice k e)) three)
+      (add (dqsTurns w) (dqsTurns z)) (add (dqsDistance w) (dqsDistance z)) P :=
+  let S := dspStripe r b no d;
+  let T := And (Holds (dHorizontal e)) (dspTall r b);
+  dsu_combine (dspMin d) (succ (dspMin e)) (dspPrice k d) (add (dspPrice k e) three)
+    (dqsTurns w) (dqsTurns z) (dqsDistance w) (dqsDistance z) S T P
+    (dsu_min r b no k d w x S (fun (s : S) => s)) (dsu_extra r b k e z y raise)
+    (fun (s : S) (t : And (Holds (dHorizontal e)) (dspTall r b)) =>
+      join (fun (pad : Holds (dPadded p b)) => dsp_wing p r b no d peer pad s
+              (fun (unused : Same no no) => and_right t))
+           (fun (pad : Holds (dPadded p b)) => dsu_flat p r e (and_left t)))
+
+theorem dsu_pair (p : DPlan) (r b : DRect) (k : Nat) (d e : DDir) (w z : DWire)
+    (peer : dspSized b dn12 six) (x : DSpoke r b no k w d) (y : DSpoke r b no k z e)
+    (diff : Not (Eq DDir d e)) :
+    dsuBound (succ (add (dspMin d) (dspMin e))) (add (add (dspPrice k d) (dspPrice k e)) three)
+      (add (dqsTurns w) (dqsTurns z)) (add (dqsDistance w) (dqsDistance z))
+      (And (dsuWing p r b d) (dsuWing p r b e)) :=
+  let a := dspMin d;
+  let f := dspMin e;
+  let u := dspPrice k d;
+  let v := dspPrice k e;
+  let m := dqsTurns w;
+  let n := dqsTurns z;
+  let i := dqsDistance w;
+  let j := dqsDistance z;
+  let left := dsuWing p r b d;
+  let right := dsuWing p r b e;
+  let S := And left right;
+  let F := fun (t c turns len : Nat) => dsuBound (succ t) (add c three) turns len S;
+  let P := F (add a f) (add u v) (add m n) (add i j);
+  dsu_choose r b k e z y P
+    (fun (extra : Lt f n) => dsu_twin p r b k d e w z peer x y extra S (@and_intro left right))
+    (fun (sz : dspStripe r b no e) => dsu_choose r b k d w x P
+      (fun (extra : Lt a m) =>
+        add_comm f a (fun (t : Nat) => F t (add u v) (add m n) (add i j))
+          (add_comm v u (fun (c : Nat) => F (add f a) c (add m n) (add i j))
+            (add_comm n m (fun (t : Nat) => F (add f a) (add v u) t (add i j))
+              (add_comm j i (F (add f a) (add v u) (add n m))
+                (dsu_twin p r b k e d z w peer y x extra S (fun (q : right) (s : left) => and_intro s q))))))
+      (fun (sw : dspStripe r b no d) => diff (dsp_stripe_unique r b peer d e sw sz) P))
+
+theorem dsu_round (p : DPlan) (r b : DRect) (k : Nat) (d : DDir) (w : DWire)
+    (peer : dspSized b dn12 six) (h : DSpoke r b yes k w d) :
+    dsuBound (dspMin d) (dspPrice k d) (dqsTurns w) (dqsDistance w) (dsuWing p r b d) :=
+  dsu_min r b yes k d w h (dsuWing p r b d)
+    (fun (s : dspStripe r b yes d) (pad : Holds (dPadded p b)) => dsp_wing p r b yes d peer pad s
+      (fun (e : Same yes no) => bit_no_not yes e holds_yes (dspTall r b)))
+
+theorem dsu_slide (a b n : Nat) : Eq Nat (add (add a n) b) (add (add a b) n) :=
+  let t := add (add a n) b;
+  @eq_symm Nat (add (add a b) n) (add a (add b n)) (add_assoc a b n) (Eq Nat t)
+    (add_comm n b (fun (m : Nat) => Eq Nat t (add a m)) (add_assoc a n b))
+
+theorem dsu_shift (u v x y m n s t j k : Nat) (P Q R : Prop)
+    (h : dsuBound (add u j) (add v k) x y P) (q : dsuBound m n s t Q)
+    (next : P -> Q -> R) : dsuBound (add (add u m) j) (add (add v n) k) (add x s) (add y t) R :=
+  dsu_rewrite (add (add u j) m) (add (add v k) n) (add x s) (add y t) (add (add u m) j) (add (add v n) k) R
+    (dsu_slide u m j) (dsu_slide v n k)
+    (dsu_combine (add u j) m (add v k) n x s y t P Q R h q next)
+
+# Ordered spokes: two rounded peers, then the outbound and returning
+# wires of a third, square peer. At the 16-unit gap the fee is 99.
+def dsuFee (k : Nat) : Nat := add (dspTotal (dspPrice k)) three
+def dsuHeight (p : DPlan) (s t u : DRect) : Prop :=
+  Holds (dPadded p s) -> Holds (dPadded p t) -> Holds (dPadded p u) -> Le dn44 (dHeight p)
+def dsuSum (f : DWire -> Nat) (w x y z : DWire) : Nat := dspFour (f w) (f x) (f y) (f z)
+
+theorem d_spoke_sum (p : DPlan) (r s t u : DRect) (k : Nat) (w x y z : DWire) (a b c d : DDir)
+    (S : dspSized s dn12 six) (T : dspSized t dn12 six) (U : dspSized u dn12 six)
+    (W : DSpoke r s yes k w a) (X : DSpoke r t yes k x b) (Y : DSpoke r u no k y c) (Z : DSpoke r u no k z d)
+    (diff : dspDistinct a b c d) :
+    dsuBound three (dsuFee k) (dsuSum dqsTurns w x y z) (dsuSum dqsDistance w x y z) (dsuHeight p s t u) :=
+  let m := dspMin;
+  let f := dspPrice k;
+  let n := dqsTurns;
+  let l := dqsDistance;
+  let A := dsuWing p r s a;
+  let B := dsuWing p r t b;
+  let C := dsuWing p r u c;
+  let D := dsuWing p r u d;
+  let pair := And D C;
+  let triple := And pair B;
+  let mn := add (m d) (m c);
+  let fee := add (f d) (f c);
+  let cost := add (n z) (n y);
+  let dist := add (l z) (l y);
+  have distinct : And (Not (Eq DDir a b)) (And (Not (Eq DDir a c)) (And (Not (Eq DDir a d))
+      (And (Not (Eq DDir b c)) (And (Not (Eq DDir b d)) (Not (Eq DDir c d)))))) := diff;
+  have dc : Not (Eq DDir d c) := fun (e : Eq DDir d c) =>
+    and_right (and_right (and_right (and_right (and_right distinct)))) (@eq_symm DDir d c e);
+  let together := dsu_shift mn fee cost dist (m b) (f b) (n x) (l x) one three pair B triple
+    (dsu_pair p r u k d c z y U Z Y dc) (dsu_round p r t k b x T X) (@and_intro pair B);
+  let result := dsu_shift (add mn (m b)) (add fee (f b)) (add cost (n x)) (add dist (l x))
+    (m a) (f a) (n w) (l w) one three triple A (dsuHeight p s t u) together (dsu_round p r s k a w S W)
+    (fun (h : And (And D C) B) (left : A) (ps : Holds (dPadded p s)) (pt : Holds (dPadded p t))
+        (pu : Holds (dPadded p u)) => dsp_wings p r a b c d diff (left ps) (and_right h pt)
+      (and_right (and_left h) pu) (and_left (and_left h) pu));
+  let total := fun (g : DDir -> Nat) => dspFour (g a) (g b) (g c) (g d);
+  have tally : dspTally a b c d := and_right (dsp_full a b c d diff);
+  dsu_rewrite (succ (total m)) (add (total f) three) (dsuSum n w x y z) (dsuSum l w x y z)
+    three (dsuFee k) (dsuHeight p s t u)
+    (@eq_congr Nat Nat (total m) two succ (tally m))
+    (@eq_congr Nat Nat (total f) (dspTotal f) (fun (i : Nat) => add i three) (tally f)) result
