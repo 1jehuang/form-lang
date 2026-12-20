@@ -1,0 +1,154 @@
+import X64GuestLow
+import NatKInvokeGuest
+import X64InvokeSysvLeaf
+
+# Port of FormLang/Backend/X64Service.lean `execute` and `every_return`
+# (sv_execute, sv_every_return), for every lowering P of the guest code with
+# hP : lowerA ivCode ivTail = ok P. Lean's Invoke.program is pro ++ P for the
+# concrete P of X64InvokeLow.iv_lowered. PROVED, no axioms.
+# Restatements: Entry (SvEntry) states Lean's regs/words/mem/fits on an ISt s0
+# with SRel s s0 (as X64GuestLoad), i.e. WReg/FWord/WMem/FMword, and the
+# supervisor clause as Sup x. Post (SvPost): `slot` is SlotKeep x y (as
+# X64AbiProj); the reply is an ONat (result v <-> osome v, invalid <-> onone)
+# compared with kbEngine (KInvoke.engine); equalities on UInt64/UInt8 and the
+# frame clause are on val. svN95 = 95, svN76 = 76.
+# OPEN (closure cap): Lean's Decodes conjunct and the concrete instance
+# P = ivQ0. Both need the program literal and X64InvokeLow/X64Enc*, and this
+# closure is already within 2 KB of the 1 MiB cap. The only hypothesis used
+# on P is hP itself, so the instance is sv_execute ivQ0 iv_lowered.
+
+def svStop : Int := (ofNat (add (add u7 (xstart ivCode (illen ivCode))) u8))
+def svZ : XSt -> XSt -> St := fun (x y : XSt) => (proj (xexec1 xret y) (raOf x))
+def svReply : XSt -> XSt -> ONat := fun (x y : XSt) =>
+  pick ONat (beq (val (sreg (svZ x y) rax)) one) (osome (val (lowK w8 (sreg (svZ x y) rdx)))) onone
+def svFrame : XSt -> XSt -> Prop := fun (x y : XSt) => forall (a : Nat), Win u64 KBASE (val nz) (wframe (val (xr x RSP))) a -> forall (p : N),
+  Eq Nat (val p) (natSub (gaddr (val nz) a) (val KBASE)) -> Eq Nat (val (mmem (xm (xexec1 xret y)) p)) (val (mmem (xm x) p))
+def svN95 : Nat := mul five n19
+def svN60 : Nat := mul five kgTwelve
+def svN76 : Nat := add svN60 (add u8 u8)
+def SvPost : Req -> XL -> XSt -> N -> XSt -> Nat -> Prop := fun (q : Req) (P : XL) (x : XSt) (ip : N) (y : XSt) (m : Nat) =>
+  And (Eq OXI (fetchX (xlapp (pro nz) P) svStop) (oxsome xret)) (And (SlotKeep x y) (And (returned (proj x ip) (svZ x y) (raOf x)) (And (Eq ONat (svReply x y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ m) (add (mul svN95 (kiLen q)) svN76)) (svFrame x y)))))
+def SvEx : Req -> XL -> XSt -> N -> Prop := fun (q : Req) (P : XL) (x : XSt) (ip : N) =>
+  Ex XSt (fun (y : XSt) => Ex Nat (fun (m : Nat) => And (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y m) (SvPost q P x ip y m)))
+
+theorem sv_lk (j : Nat) : forall (k : Nat) (a : N), Eq N (lowK k (lowK (add j k) a)) (lowK k a) :=
+  natInd (fun (k : Nat) => forall (a : N), Eq N (lowK k (lowK (add j k) a)) (lowK k a)) (fun (a : N) => eq_refl nz)
+    (fun (k : Nat) (ih : forall (a : N), Eq N (lowK k (lowK (add j k) a)) (lowK k a)) (a : N) =>
+      @eq_trans N (ncons (low (ncons (low a) (lowK (add j k) (shr a)))) (lowK k (shr (ncons (low a) (lowK (add j k) (shr a))))))
+        (ncons (low a) (lowK k (shr (ncons (low a) (lowK (add j k) (shr a)))))) (ncons (low a) (lowK k (shr a)))
+        (@eq_congr Bit N (low (ncons (low a) (lowK (add j k) (shr a)))) (low a) (fun (b : Bit) => ncons b (lowK k (shr (ncons (low a) (lowK (add j k) (shr a))))))
+          (bs_low_ncons (low a) (lowK (add j k) (shr a))))
+        (@eq_congr N N (lowK k (shr (ncons (low a) (lowK (add j k) (shr a))))) (lowK k (shr a)) (ncons (low a))
+          (@eq_trans N (lowK k (shr (ncons (low a) (lowK (add j k) (shr a))))) (lowK k (lowK (add j k) (shr a))) (lowK k (shr a))
+            (@eq_congr N N (shr (ncons (low a) (lowK (add j k) (shr a)))) (lowK (add j k) (shr a)) (lowK k) (bs_shr_ncons (low a) (lowK (add j k) (shr a))))
+            (ih (shr a)))))
+theorem sv_rdx (a b : N) (t : MSt) (e : Eq Nat (val b) (val (lowK w64 a))) (ea : Eq Nat (val a) (sregs t five)) : Eq Nat (val (lowK w8 b)) (natMod (sregs t five) n256) :=
+  @eq_trans Nat (val (lowK w8 b)) (val (lowK w8 (lowK w64 a))) (natMod (sregs t five) n256) (lowK_resp w8 b (lowK w64 a) e)
+  (@eq_trans Nat (val (lowK w8 (lowK w64 a))) (val (lowK w8 a)) (natMod (sregs t five) n256)
+    (@eq_congr N Nat (lowK w8 (lowK (add (natSub w64 w8) w8) a)) (lowK w8 a) val (sv_lk (natSub w64 w8) w8 a))
+    (@eq_trans Nat (val (lowK w8 a)) (natMod (val a) (pow2 w8)) (natMod (sregs t five) n256) (low_mod w8 a)
+      (@eq_congr Nat Nat (val a) (sregs t five) (fun (z : Nat) => natMod z n256) ea)))
+theorem sv_rax (a b : N) (v : ONat) (e : Eq Nat (val b) (val (lowK w64 a))) (ea : Eq Nat (val a) (kgIsSomeN v)) : Eq Nat (val b) (kgIsSomeN v) :=
+  @eq_trans Nat (val b) (val (lowK w64 a)) (kgIsSomeN v) e
+    (onatInd (fun (o : ONat) => Eq Nat (val a) (kgIsSomeN o) -> Eq Nat (val (lowK w64 a)) (kgIsSomeN o))
+      (fun (h : Eq Nat (val a) zero) => lowK_resp w64 a nz h)
+      (fun (m : Nat) (h : Eq Nat (val a) one) => lowK_resp w64 a (n1 nz) h) v ea)
+theorem sv_resp (Z : St) (s2 : ISt) (t : MSt) (v : ONat) (E : ONat) (hr : SRel t s2) (h4 : Eq Nat (sregs t four) (kgIsSomeN v))
+    (ra : Eq Nat (val (sreg Z rax)) (val (lowK w64 (iregs s2 u4)))) (rd : Eq Nat (val (sreg Z rdx)) (val (lowK w64 (iregs s2 u5))))
+    (g : Eq ONat (kiRcpt t) E) : Eq ONat (pick ONat (beq (val (sreg Z rax)) one) (osome (val (lowK w8 (sreg Z rdx)))) onone) E :=
+  @eq_subst Nat (sregs t four) (val (sreg Z rax)) (fun (z : Nat) => Eq ONat (pick ONat (beq z one) (osome (val (lowK w8 (sreg Z rdx)))) onone) E)
+    (@eq_trans Nat (sregs t four) (kgIsSomeN v) (val (sreg Z rax)) h4
+      (@eq_symm Nat (val (sreg Z rax)) (kgIsSomeN v) (sv_rax (iregs s2 u4) (sreg Z rax) v ra (@eq_trans Nat (val (iregs s2 four)) (sregs t four) (kgIsSomeN v) (sr_reg hr four) h4))))
+    (@eq_subst Nat (natMod (sregs t five) n256) (val (lowK w8 (sreg Z rdx))) (fun (z : Nat) => Eq ONat (pick ONat (beq (sregs t four) one) (osome z) onone) E)
+      (@eq_symm Nat (val (lowK w8 (sreg Z rdx))) (natMod (sregs t five) n256) (sv_rdx (iregs s2 u5) (sreg Z rdx) t rd (sr_reg hr five))) g)
+theorem sv_bound (n ci L : Nat) (h1 : Le n (mul five ci)) (h2 : Le ci (add (mul n19 L) kgTwelve)) : Le (succ (add (add u7 n) u8)) (add (mul svN95 L) svN76) :=
+  @eq_subst Nat (add n u7) (add u7 n) (fun (z : Nat) => Le (succ (add z u8)) (add (mul svN95 L) svN76)) (add_comm n u7)
+  (le_trans n (mul five ci) (add (mul svN95 L) svN60) h1
+    (@eq_subst Nat (mul five (add (mul n19 L) kgTwelve)) (add (mul svN95 L) svN60) (fun (z : Nat) => Le (mul five ci) z)
+      (@eq_trans Nat (mul five (add (mul n19 L) kgTwelve)) (add (mul five (mul n19 L)) svN60) (add (mul svN95 L) svN60)
+        (mul_add_r five (mul n19 L) kgTwelve)
+        (@eq_congr Nat Nat (mul five (mul n19 L)) (mul svN95 L) (fun (z : Nat) => add z svN60)
+          (@eq_symm Nat (mul svN95 L) (mul five (mul n19 L)) (mul_assoc five n19 L))))
+      (ki_mul_mono five ci (add (mul n19 L) kgTwelve) h2)))
+theorem sv_frame (x y : XSt) (s : MSt) (s0 s2 : ISt) (t : MSt) (hr : SRel t s2) (hm : Eq (Nat -> Nat) (smem t) (smem s)) (h0 : SRel s s0)
+    (hmem : WMem nz x s0) (wm : WM nz x s2 (xexec1 xret y)) : svFrame x y :=
+  fun (a : Nat) (w : Win u64 KBASE (val nz) (wframe (val (xr x RSP))) a) (p : N) (ep : Eq Nat (val p) (natSub (gaddr (val nz) a) (val KBASE))) =>
+    @eq_trans Nat (val (mmem (xm (xexec1 xret y)) p)) (val (ismem s2 a)) (val (mmem (xm x) p)) (wm a w p ep)
+    (@eq_trans Nat (val (ismem s2 a)) (smem t a) (val (mmem (xm x) p)) (sr_mem hr a)
+    (@eq_trans Nat (smem t a) (smem s a) (val (mmem (xm x) p)) (@eq_congr (Nat -> Nat) Nat (smem t) (smem s) (fun (f : Nat -> Nat) => f a) hm)
+    (@eq_trans Nat (smem s a) (val (ismem s0 a)) (val (mmem (xm x) p)) (@eq_symm Nat (val (ismem s0 a)) (smem s a) (sr_mem h0 a))
+      (@eq_symm Nat (val (mmem (xm x) p)) (val (ismem s0 a)) (hmem a w p ep)))))
+def R0x : Req -> XL -> XSt -> N -> XSt -> Nat -> Prop := fun (q : Req) (P : XL) (x : XSt) (ip : N) (y : XSt) (n : Nat) =>
+  And (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y (add (add u7 n) u8)) (SvPost q P x ip y (add (add u7 n) u8))
+theorem sv_post (q : Req) (P : XL) (x : XSt) (ip : N) (s : MSt) (s0 s2 : ISt) (t : MSt) (c : Cost) (n : Nat) (v : ONat) (y : XSt)
+    (h0 : SRel s s0) (hmem : WMem nz x s0) (hr : SRel t s2) (h4 : Eq Nat (sregs t four) (kgIsSomeN v)) (h1 : Le n (mul five (cInstr c)))
+    (g1 : Eq ONat (kiRcpt t) (kbEngine (Req_input q) (Req_code q))) (hm : Eq (Nat -> Nat) (smem t) (smem s)) (g3 : Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve))
+    (w : IvSv ivCode P x s2 n ip y) : R0x q P x ip y n :=
+  w (R0x q P x ip y n) (fun (xs : XSteps (xlapp (pro nz) P) (ofNat zero) x (ofNat (add (add u7 (xstart ivCode (illen ivCode))) u8)) y (add (add u7 n) u8)) (r_xs : And (Eq OXI (fetchX (xlapp (pro nz) P) (ofNat (add (add u7 (xstart ivCode (illen ivCode))) u8))) (oxsome xret)) (And (SlotKeep x y) (And (returned (proj x ip) (proj (xexec1 xret y) (raOf x)) (raOf x)) (And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rax)) (val (bsOfNat w64 (iregs s2 u4)))) (And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rdx)) (val (bsOfNat w64 (iregs s2 u5)))) (WM nz x s2 (xexec1 xret y))))))) => r_xs (R0x q P x ip y n) (fun (f1 : Eq OXI (fetchX (xlapp (pro nz) P) (ofNat (add (add u7 (xstart ivCode (illen ivCode))) u8))) (oxsome xret)) (r_f1 : And (SlotKeep x y) (And (returned (proj x ip) (proj (xexec1 xret y) (raOf x)) (raOf x)) (And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rax)) (val (bsOfNat w64 (iregs s2 u4)))) (And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rdx)) (val (bsOfNat w64 (iregs s2 u5)))) (WM nz x s2 (xexec1 xret y)))))) => r_f1 (R0x q P x ip y n) (fun (sk : SlotKeep x y) (r_sk : And (returned (proj x ip) (proj (xexec1 xret y) (raOf x)) (raOf x)) (And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rax)) (val (bsOfNat w64 (iregs s2 u4)))) (And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rdx)) (val (bsOfNat w64 (iregs s2 u5)))) (WM nz x s2 (xexec1 xret y))))) => r_sk (R0x q P x ip y n) (fun (ret : returned (proj x ip) (proj (xexec1 xret y) (raOf x)) (raOf x)) (r_ret : And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rax)) (val (bsOfNat w64 (iregs s2 u4)))) (And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rdx)) (val (bsOfNat w64 (iregs s2 u5)))) (WM nz x s2 (xexec1 xret y)))) => r_ret (R0x q P x ip y n) (fun (ra : Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rax)) (val (bsOfNat w64 (iregs s2 u4)))) (r_ra : And (Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rdx)) (val (bsOfNat w64 (iregs s2 u5)))) (WM nz x s2 (xexec1 xret y))) => r_ra (R0x q P x ip y n) (fun (rd : Eq Nat (val (sreg (proj (xexec1 xret y) (raOf x)) rdx)) (val (bsOfNat w64 (iregs s2 u5)))) (r_rd : WM nz x s2 (xexec1 xret y)) => (fun (wm : WM nz x s2 (xexec1 xret y)) => @and_intro (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y (add (add u7 n) u8)) (SvPost q P x ip y (add (add u7 n) u8)) xs (@and_intro (Eq OXI (fetchX (xlapp (pro nz) P) svStop) (oxsome xret)) (And (SlotKeep x y) (And (returned (proj x ip) (svZ x y) (raOf x)) (And (Eq ONat (svReply x y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ (add (add u7 n) u8)) (add (mul svN95 (kiLen q)) svN76)) (svFrame x y))))) f1 (@and_intro (SlotKeep x y) (And (returned (proj x ip) (svZ x y) (raOf x)) (And (Eq ONat (svReply x y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ (add (add u7 n) u8)) (add (mul svN95 (kiLen q)) svN76)) (svFrame x y)))) sk (@and_intro (returned (proj x ip) (svZ x y) (raOf x)) (And (Eq ONat (svReply x y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ (add (add u7 n) u8)) (add (mul svN95 (kiLen q)) svN76)) (svFrame x y))) ret (@and_intro (Eq ONat (svReply x y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ (add (add u7 n) u8)) (add (mul svN95 (kiLen q)) svN76)) (svFrame x y)) (sv_resp (proj (xexec1 xret y) (raOf x)) s2 t v (kbEngine (Req_input q) (Req_code q)) hr h4 ra rd g1) (@and_intro (Le (succ (add (add u7 n) u8)) (add (mul svN95 (kiLen q)) svN76)) (svFrame x y) (sv_bound n (cInstr c) (kiLen q) h1 g3) (sv_frame x y s s0 s2 t hr hm h0 hmem wm))))))) r_rd))))))
+
+theorem sv_ltle (j b c : Nat) (h : Lt j b) (e : Le b c) : Lt j c := le_trans (succ j) b c h e
+
+def SvEntry : Req -> Nat -> MSt -> ISt -> XSt -> N -> Prop := fun (q : Req) (p : Nat) (s : MSt) (s0 : ISt) (x : XSt) (ip : N) =>
+  And (Loaded q p s) (And (forall (j : Nat), Lt j (kiLen q) -> Win u64 KBASE (val nz) (wframe (val (xr x RSP))) (add p j))
+  (And (Le (add (val KBASE) n48) (val (xr x RSP))) (And (SRel s s0) (And (WReg x s0) (And (FWord u64 s0) (And (WMem nz x s0)
+  (And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x)))))))))
+
+theorem sv_pack (q : Req) (P : XL) (x : XSt) (ip : N) (y : XSt) (m : Nat) (zz : And (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y m) (SvPost q P x ip y m)) : SvEx q P x ip :=
+  @ex_intro XSt (fun (y2 : XSt) => Ex Nat (fun (m2 : Nat) => And (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y2 m2) (SvPost q P x ip y2 m2))) y
+    (@ex_intro Nat (fun (m2 : Nat) => And (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y m2) (SvPost q P x ip y m2)) m zz)
+
+theorem sv_run (q : Req) (P : XL) (hP : Eq XLR (lowerA ivCode ivTail) (xlrok P)) (p : Nat) (s : MSt) (s0 : ISt) (x : XSt) (ip : N)
+    (loaded : Loaded q p s) (span : forall (j : Nat), Lt j (kiLen q) -> Win u64 KBASE (val nz) (wframe (val (xr x RSP))) (add p j))
+    (hsp : Le (add (val KBASE) n48) (val (xr x RSP))) (h0 : SRel s s0) (hreg : WReg x s0) (hword : FWord u64 s0) (hmem : WMem nz x s0)
+    (hmword : FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (he : onEntry (proj x ip)) (hc : Sup x) : SvEx q P x ip :=
+  loaded (SvEx q P x ip) (fun (cap : Le (kiLen q) n256) (b : Lt (kiIn q) n256) (r0 : Eq Nat (sregs s zero) (kiIn q)) (r1 : Eq Nat (sregs s one) p)
+      (r2 : Eq Nat (sregs s two) (kiLen q)) (r3 : Eq Nat (sregs s three) (kiLen q)) (own : KiOwn q p s) =>
+    guest_srun64 KBASE (val nz) (wframe (val (xr x RSP))) s (ki_byte q s b r0)
+      (fun (j : Nat) (hj : Lt j (nmin (sregs s two) (sregs s three))) =>
+        @eq_subst Nat p (sregs s one) (fun (z : Nat) => Win u64 KBASE (val nz) (wframe (val (xr x RSP))) (add z j)) (@eq_symm Nat (sregs s one) p r1)
+          (span j (sv_ltle j (nmin (sregs s two) (sregs s three)) (kiLen q) hj
+            (@eq_subst Nat (sregs s two) (kiLen q) (fun (z : Nat) => Le (nmin (sregs s two) (sregs s three)) z) r2
+              (nmin_le_l (sregs s two) (sregs s three))))))
+      (SvEx q P x ip)
+      (fun (t : MSt) (c : Cost) (st : Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c) (gs : GS kiG u64 KBASE (val nz) (wframe (val (xr x RSP))) (ofNat zero) s (ofNat (ilen kiG)) t c) (post : KgContract s t c) =>
+        gs s0 h0 (SvEx q P x ip) (fun (s2 : ISt) (n : Nat) (hr : SRel t s2) (run0 : SRun (trL kiG) u64 KBASE (val nz) (wframe (val (xr x RSP))) (ofNat zero) s0 (ofNat (ilen kiG)) s2 c n) =>
+          (fun (run : SRun ivCode u64 KBASE (val nz) (wframe (val (xr x RSP))) (ofNat zero) s0 (ofNat (illen ivCode)) s2 c n) =>
+            iv_sysv ivCode P hP x hsp hc s0 s2 c n run hreg hword hmem hmword ip he (SvEx q P x ip)
+              (fun (y : XSt) (w : IvSv ivCode P x s2 n ip y) =>
+                ki_guest_k q p s t c r0 r1 r2 r3 own post (SvEx q P x ip)
+                  (fun (g1 : Eq ONat (kiRcpt t) (kbEngine (Req_input q) (Req_code q))) (g23 : And (Eq (Nat -> Nat) (smem t) (smem s)) (Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve))) =>
+                    g23 (SvEx q P x ip) (fun (hm : Eq (Nat -> Nat) (smem t) (smem s)) (g3 : Le (cInstr c) (add (mul n19 (kiLen q)) kgTwelve)) =>
+                      post (SvEx q P x ip) (fun (ho : kgOutput t (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three))) (rest : And (Eq (Nat -> Nat) (smem t) (smem s)) (And (Eq Nat (cStore c) zero) (And (Eq Nat (cFlush c) zero) (KgCP s c (cLoad c))))) =>
+                        ho (SvEx q P x ip) (fun (h4 : Eq Nat (sregs t four) (kgIsSomeN (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)))) (h5 : Eq Nat (sregs t five) (getD (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) zero)) =>
+                          sv_pack q P x ip y (add (add u7 n) u8) (sv_post q P x ip s s0 s2 t c n (kgInterpret (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s three)) y
+                                h0 hmem hr h4 (@guest_retired (ofNat zero) (ofNat (ilen kiG)) s0 s2 c n u64 KBASE (val nz) (wframe (val (xr x RSP))) run0) g1 hm g3 w)))))))
+            (@eq_subst Int (ofNat (ilen kiG)) (ofNat (illen (trL kiG))) (fun (e : Int) => SRun ivCode u64 KBASE (val nz) (wframe (val (xr x RSP))) (ofNat zero) s0 e s2 c n) len_kiG run0))))
+
+theorem sv_execute (q : Req) (P : XL) (hP : Eq XLR (lowerA ivCode ivTail) (xlrok P)) (p : Nat) (s : MSt) (s0 : ISt) (x : XSt) (ip : N)
+    (h : SvEntry q p s s0 x ip) : SvEx q P x ip :=
+  h (SvEx q P x ip) (fun (a1 : Loaded q p s) (b1 : And (forall (j : Nat), Lt j (kiLen q) -> Win u64 KBASE (val nz) (wframe (val (xr x RSP))) (add p j))
+  (And (Le (add (val KBASE) n48) (val (xr x RSP))) (And (SRel s s0) (And (WReg x s0) (And (FWord u64 s0) (And (WMem nz x s0)
+  (And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x))))))))) =>
+  b1 (SvEx q P x ip) (fun (a2 : forall (j : Nat), Lt j (kiLen q) -> Win u64 KBASE (val nz) (wframe (val (xr x RSP))) (add p j)) (b2 : And (Le (add (val KBASE) n48) (val (xr x RSP))) (And (SRel s s0) (And (WReg x s0) (And (FWord u64 s0) (And (WMem nz x s0)
+  (And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x)))))))) =>
+  b2 (SvEx q P x ip) (fun (a3 : Le (add (val KBASE) n48) (val (xr x RSP))) (b3 : And (SRel s s0) (And (WReg x s0) (And (FWord u64 s0) (And (WMem nz x s0)
+  (And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x))))))) =>
+  b3 (SvEx q P x ip) (fun (a4 : SRel s s0) (b4 : And (WReg x s0) (And (FWord u64 s0) (And (WMem nz x s0)
+  (And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x)))))) =>
+  b4 (SvEx q P x ip) (fun (a5 : WReg x s0) (b5 : And (FWord u64 s0) (And (WMem nz x s0)
+  (And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x))))) =>
+  b5 (SvEx q P x ip) (fun (a6 : FWord u64 s0) (b6 : And (WMem nz x s0)
+  (And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x)))) =>
+  b6 (SvEx q P x ip) (fun (a7 : WMem nz x s0) (b7 : And (FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (And (onEntry (proj x ip)) (Sup x))) =>
+  b7 (SvEx q P x ip) (fun (a8 : FMword u64 KBASE (val nz) (wframe (val (xr x RSP))) s0) (b8 : And (onEntry (proj x ip)) (Sup x)) =>
+  b8 (SvEx q P x ip) (fun (a9 : onEntry (proj x ip)) (a10 : Sup x) =>
+    sv_run q P hP p s s0 x ip a1 a2 a3 a4 a5 a6 a7 a8 a9 a10)))))))))
+
+theorem sv_every_return (q : Req) (P : XL) (hP : Eq XLR (lowerA ivCode ivTail) (xlrok P)) (p : Nat) (s : MSt) (s0 : ISt) (x : XSt) (ip : N)
+    (h : SvEntry q p s s0 x ip) (y : XSt) (n : Nat) (r : XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y n) : SvPost q P x ip y n :=
+  sv_execute q P hP p s s0 x ip h (SvPost q P x ip y n) (fun (y1 : XSt) (e1 : Ex Nat (fun (m : Nat) => And (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y1 m) (SvPost q P x ip y1 m))) =>
+    e1 (SvPost q P x ip y n) (fun (m : Nat) (w : And (XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y1 m) (SvPost q P x ip y1 m)) =>
+      w (SvPost q P x ip y n) (fun (path : XSteps (xlapp (pro nz) P) (ofNat zero) x svStop y1 m) (post : SvPost q P x ip y1 m) =>
+        post (SvPost q P x ip y n) (fun (f1 : Eq OXI (fetchX (xlapp (pro nz) P) svStop) (oxsome xret)) (rest : And (SlotKeep x y1) (And (returned (proj x ip) (svZ x y1) (raOf x)) (And (Eq ONat (svReply x y1) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ m) (add (mul svN95 (kiLen q)) svN76)) (svFrame x y1))))) =>
+          (ret_det f1 path r) (SvPost q P x ip y n) (fun (ey : Eq XSt y1 y) (en : Eq Nat m n) =>
+            @eq_subst Nat m n (fun (k : Nat) => SvPost q P x ip y k) en (@eq_subst XSt y1 y (fun (z : XSt) => SvPost q P x ip z m) ey post))))))
