@@ -1,0 +1,284 @@
+import NatExec
+import BulkCopyMem
+
+# Port of FormLang/Sys/BulkCopy.lean on native Nat: exact bulk copy for every
+# disjoint source and destination. r0 = dst, r1 = src, r2 = n; the loop counter
+# is r18, the cursors r19 (dst) and r20 (src), the step r16 = 1.
+# `Copied`/`Disjoint`/`copied_step` are BulkCopyMem's. Lean's `7 * n` and
+# `2 * n` are written `mul n seven` and `mul n two` (same value, Form's `mul`
+# recurses on its second argument).
+
+def g16 : Nat := add eight eight
+def g17 : Nat := succ g16
+def g18 : Nat := succ g17
+def g19 : Nat := succ g18
+def g20 : Nat := succ g19
+def g21 : Nat := succ g20
+
+def bcBody : Stmt :=
+  sseq (sseq (sseq (sseq (sbasic (ld g21 g20)) (sbasic (st g19 g21))) (sbasic (iadd g19 g19 g16)))
+    (sbasic (iadd g20 g20 g16))) (sbasic (isub g18 g18 g16))
+def bcPrelude : Stmt :=
+  sseq (sseq (sseq (sseq (sbasic (li g16 one)) (sbasic (li g17 zero))) (sbasic (iadd g18 two g17)))
+    (sbasic (iadd g19 zero g17))) (sbasic (iadd g20 one g17))
+
+# Reference for `scripts/x64/form_bulk_copy.form`.
+def bulkCopy : Stmt := sseq bcPrelude (swhile g18 bcBody)
+theorem bulkCopy_code : Eq Stmt bulkCopy (sseq bcPrelude (swhile g18 bcBody)) := eq_refl bulkCopy
+
+def iterC : Cost := costAdd (costAdd brC (scost bcBody)) brC
+# Exact cost, closed form.
+def bulkCost : Nat -> Cost := fun (n : Nat) => costAdd (scost bcPrelude) (costAdd (nsm n iterC) brC)
+
+theorem bulkCost_eq (n : Nat) : Eq Cost (bulkCost n) (mk (add (add five (mul n seven)) one) n n (add (mul n two) one) zero) :=
+  @cost_ext (bulkCost n) (mk (add (add five (mul n seven)) one) n n (add (mul n two) one) zero)
+    (@eq_trans Nat (add five (add (cInstr (nsm n iterC)) one)) (add five (add (mul n seven) one)) (add (add five (mul n seven)) one)
+      (@eq_congr Nat Nat (cInstr (nsm n iterC)) (mul n seven) (fun (z : Nat) => add five (add z one)) (nsm_get_instr n iterC))
+      (@eq_symm Nat (add (add five (mul n seven)) one) (add five (add (mul n seven) one)) (nat_add_assoc five (mul n seven) one)))
+    (@eq_trans Nat (add zero (cLoad (nsm n iterC))) (cLoad (nsm n iterC)) n (nat_zero_add (cLoad (nsm n iterC)))
+      (@eq_trans Nat (cLoad (nsm n iterC)) (mul n one) n (nsm_get_load n iterC) (mul_one n)))
+    (@eq_trans Nat (add zero (cStore (nsm n iterC))) (cStore (nsm n iterC)) n (nat_zero_add (cStore (nsm n iterC)))
+      (@eq_trans Nat (cStore (nsm n iterC)) (mul n one) n (nsm_get_store n iterC) (mul_one n)))
+    (@eq_trans Nat (add zero (add (cBranch (nsm n iterC)) one)) (add (cBranch (nsm n iterC)) one) (add (mul n two) one)
+      (nat_zero_add (add (cBranch (nsm n iterC)) one))
+      (@eq_congr Nat Nat (cBranch (nsm n iterC)) (mul n two) (fun (z : Nat) => add z one) (nsm_get_branch n iterC)))
+    (@eq_trans Nat (add zero (cFlush (nsm n iterC))) (cFlush (nsm n iterC)) zero (nat_zero_add (cFlush (nsm n iterC)))
+      (@eq_trans Nat (cFlush (nsm n iterC)) (mul n zero) zero (nsm_get_flush n iterC) (eq_refl zero)))
+
+def bcInv : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (m0 : Nat -> Nat) (dst src n k : Nat) (s : MSt) =>
+  And (Holds (leb k n)) (And (Eq Nat (sregs s g16) one) (And (Eq Nat (sregs s g18) k)
+    (And (Eq Nat (sregs s g19) (add dst (natSub n k))) (And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s))))))
+
+def bcInvP : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (m0 : Nat -> Nat) (dst src n k : Nat) (s : MSt) =>
+  And (Eq Nat (sregs s g16) one) (And (Eq Nat (sregs s g18) k)
+    (And (Eq Nat (sregs s g19) (add dst (natSub n k))) (And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s)))))
+
+theorem bc_inv_mk {m0 : Nat -> Nat} {dst src n k : Nat} {s : MSt} (hk : Holds (leb k n)) (h16 : Eq Nat (sregs s g16) one) (h18 : Eq Nat (sregs s g18) k)
+    (h19 : Eq Nat (sregs s g19) (add dst (natSub n k))) (h20 : Eq Nat (sregs s g20) (add src (natSub n k))) (hc : Copied m0 dst src (natSub n k) (smem s)) :
+    bcInv m0 dst src n k s :=
+  @and_intro (Holds (leb k n)) (bcInvP m0 dst src n k s) hk
+    (@and_intro (Eq Nat (sregs s g16) one) (And (Eq Nat (sregs s g18) k) (And (Eq Nat (sregs s g19) (add dst (natSub n k))) (And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s))))) h16
+      (@and_intro (Eq Nat (sregs s g18) k) (And (Eq Nat (sregs s g19) (add dst (natSub n k))) (And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s)))) h18
+        (@and_intro (Eq Nat (sregs s g19) (add dst (natSub n k))) (And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s))) h19
+          (@and_intro (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s)) h20 hc))))
+
+# Eliminator: all six components at once.
+theorem bc_inv_elim {m0 : Nat -> Nat} {dst src n k : Nat} {s : MSt} {R : Prop} (h : bcInv m0 dst src n k s)
+    (f : Holds (leb k n) -> Eq Nat (sregs s g16) one -> Eq Nat (sregs s g18) k -> Eq Nat (sregs s g19) (add dst (natSub n k)) ->
+      Eq Nat (sregs s g20) (add src (natSub n k)) -> Copied m0 dst src (natSub n k) (smem s) -> R) : R :=
+  h R (fun (hk : Holds (leb k n)) (h2 : bcInvP m0 dst src n k s) =>
+    h2 R (fun (h16 : Eq Nat (sregs s g16) one) (h3 : And (Eq Nat (sregs s g18) k) (And (Eq Nat (sregs s g19) (add dst (natSub n k))) (And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s))))) =>
+      h3 R (fun (h18 : Eq Nat (sregs s g18) k) (h4 : And (Eq Nat (sregs s g19) (add dst (natSub n k))) (And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s)))) =>
+        h4 R (fun (h19 : Eq Nat (sregs s g19) (add dst (natSub n k))) (h5 : And (Eq Nat (sregs s g20) (add src (natSub n k))) (Copied m0 dst src (natSub n k) (smem s))) =>
+          h5 R (fun (h20 : Eq Nat (sregs s g20) (add src (natSub n k))) (hc : Copied m0 dst src (natSub n k) (smem s)) => f hk h16 h18 h19 h20 hc)))))
+
+# Arithmetic of one iteration: with n = (k+1) + j, n-(k+1) = j and n-k = j+1.
+theorem bc_sub_succ (k j : Nat) : Eq Nat (natSub (add (succ k) j) (succ k)) j :=
+  @eq_subst Nat (add j (succ k)) (add (succ k) j) (fun (z : Nat) => Eq Nat (natSub z (succ k)) j) (nat_add_comm j (succ k)) (bn_add_sub (succ k) j)
+theorem bc_n_alt (k j : Nat) : Eq Nat (add (succ k) j) (add (succ j) k) :=
+  @eq_trans Nat (add (succ k) j) (succ (add k j)) (add (succ j) k) (bn_succ_add k j)
+    (@eq_trans Nat (succ (add k j)) (succ (add j k)) (add (succ j) k) (@eq_congr Nat Nat (add k j) (add j k) succ (nat_add_comm k j))
+      (@eq_symm Nat (add (succ j) k) (succ (add j k)) (bn_succ_add j k)))
+theorem bc_sub_k (k j : Nat) : Eq Nat (natSub (add (succ k) j) k) (succ j) :=
+  @eq_subst Nat (add (succ j) k) (add (succ k) j) (fun (z : Nat) => Eq Nat (natSub z k) (succ j)) (@eq_symm Nat (add (succ k) j) (add (succ j) k) (bc_n_alt k j)) (bn_add_sub k (succ j))
+
+theorem bc_add_one {x y z : Nat} (hx : Eq Nat x z) (hy : Eq Nat y one) : Eq Nat (add x y) (succ z) :=
+  @eq_subst Nat one y (fun (w : Nat) => Eq Nat (add x w) (succ z)) (@eq_symm Nat y one hy) (@eq_congr Nat Nat x z succ hx)
+theorem bc_sub_one {x y k : Nat} (hx : Eq Nat x (succ k)) (hy : Eq Nat y one) : Eq Nat (natSub x y) k :=
+  @eq_subst Nat one y (fun (w : Nat) => Eq Nat (natSub x w) k) (@eq_symm Nat y one hy)
+    (@eq_subst Nat (succ k) x (fun (w : Nat) => Eq Nat (natSub w one) k) (@eq_symm Nat x (succ k) hx) (eq_refl k))
+
+# The cursor after one step: base + (n-(k+1)) + 1 = base + (n-k).
+theorem bc_cursor {x y : Nat} (base k j : Nat) (hx : Eq Nat x (add base (natSub (add (succ k) j) (succ k)))) (hy : Eq Nat y one) :
+    Eq Nat (add x y) (add base (natSub (add (succ k) j) k)) :=
+  @eq_trans Nat (add x y) (succ (add base j)) (add base (natSub (add (succ k) j) k))
+    (@bc_add_one x y (add base j)
+      (@eq_trans Nat x (add base (natSub (add (succ k) j) (succ k))) (add base j) hx
+        (@eq_congr Nat Nat (natSub (add (succ k) j) (succ k)) j (fun (z : Nat) => add base z) (bc_sub_succ k j))) hy)
+    (@eq_congr Nat Nat (succ j) (natSub (add (succ k) j) k) (fun (z : Nat) => add base z) (@eq_symm Nat (natSub (add (succ k) j) k) (succ j) (bc_sub_k k j)))
+
+# The body's effect, as equations on an abstract post-state `t`.
+def BcPostSt : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (Eq Nat (sregs t g16) (sregs s g16)) (And (Eq Nat (sregs t g18) (natSub (sregs s g18) (sregs s g16)))
+    (And (Eq Nat (sregs t g19) (add (sregs s g19) (sregs s g16))) (And (Eq Nat (sregs t g20) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20)))))))
+
+# The only place the body is executed by reduction.
+theorem bc_post (s : MSt) : BcPostSt s (srun bcBody s) :=
+  @and_intro (Eq Nat (sregs s g16) (sregs s g16)) (And (Eq Nat (natSub (sregs s g18) (sregs s g16)) (natSub (sregs s g18) (sregs s g16)))
+    (And (Eq Nat (add (sregs s g19) (sregs s g16)) (add (sregs s g19) (sregs s g16))) (And (Eq Nat (add (sregs s g20) (sregs s g16)) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) (upd (smem s) (sregs s g19) (smem s (sregs s g20)))))))
+    (eq_refl (sregs s g16))
+  (@and_intro (Eq Nat (natSub (sregs s g18) (sregs s g16)) (natSub (sregs s g18) (sregs s g16)))
+    (And (Eq Nat (add (sregs s g19) (sregs s g16)) (add (sregs s g19) (sregs s g16))) (And (Eq Nat (add (sregs s g20) (sregs s g16)) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) (upd (smem s) (sregs s g19) (smem s (sregs s g20))))))
+    (eq_refl (natSub (sregs s g18) (sregs s g16)))
+  (@and_intro (Eq Nat (add (sregs s g19) (sregs s g16)) (add (sregs s g19) (sregs s g16)))
+    (And (Eq Nat (add (sregs s g20) (sregs s g16)) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) (upd (smem s) (sregs s g19) (smem s (sregs s g20)))))
+    (eq_refl (add (sregs s g19) (sregs s g16)))
+  (@and_intro (Eq Nat (add (sregs s g20) (sregs s g16)) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) (upd (smem s) (sregs s g19) (smem s (sregs s g20))))
+    (eq_refl (add (sregs s g20) (sregs s g16)))
+    (eq_refl (upd (smem s) (sregs s g19) (smem s (sregs s g20)))))))
+
+theorem bc_post_elim {s t : MSt} {R : Prop} (h : BcPostSt s t)
+    (f : Eq Nat (sregs t g16) (sregs s g16) -> Eq Nat (sregs t g18) (natSub (sregs s g18) (sregs s g16)) ->
+      Eq Nat (sregs t g19) (add (sregs s g19) (sregs s g16)) -> Eq Nat (sregs t g20) (add (sregs s g20) (sregs s g16)) ->
+      Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) -> R) : R :=
+  h R (fun (e16 : Eq Nat (sregs t g16) (sregs s g16)) (h2 : And (Eq Nat (sregs t g18) (natSub (sregs s g18) (sregs s g16)))
+    (And (Eq Nat (sregs t g19) (add (sregs s g19) (sregs s g16))) (And (Eq Nat (sregs t g20) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20))))))) =>
+  h2 R (fun (e18 : Eq Nat (sregs t g18) (natSub (sregs s g18) (sregs s g16))) (h3 : And (Eq Nat (sregs t g19) (add (sregs s g19) (sregs s g16))) (And (Eq Nat (sregs t g20) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20)))))) =>
+  h3 R (fun (e19 : Eq Nat (sregs t g19) (add (sregs s g19) (sregs s g16))) (h4 : And (Eq Nat (sregs t g20) (add (sregs s g20) (sregs s g16)))
+      (Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20))))) =>
+  h4 R (fun (e20 : Eq Nat (sregs t g20) (add (sregs s g20) (sregs s g16))) (em : Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20)))) =>
+    f e16 e18 e19 e20 em))))
+
+theorem bc_k_le (k j : Nat) (hk : Holds (leb (succ k) (add (succ k) j))) : Holds (leb k (add (succ k) j)) := bn_leb_trans k (succ k) (add (succ k) j) (bn_leb_add k one) hk
+
+# The copied prefix grows by the byte the body stores.
+theorem bc_copy (m0 : Nat -> Nat) (dst src k j : Nat) (s : MSt) (hdis : Disjoint dst src (add (succ k) j))
+         (h19 : Eq Nat (sregs s g19) (add dst (natSub (add (succ k) j) (succ k)))) (h20 : Eq Nat (sregs s g20) (add src (natSub (add (succ k) j) (succ k))))
+         (hc : Copied m0 dst src (natSub (add (succ k) j) (succ k)) (smem s)) : Copied m0 dst src (natSub (add (succ k) j) k) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) :=
+  @eq_subst Nat (succ j) (natSub (add (succ k) j) k) (fun (z : Nat) => Copied m0 dst src z (upd (smem s) (sregs s g19) (smem s (sregs s g20))))
+    (@eq_symm Nat (natSub (add (succ k) j) k) (succ j) (bc_sub_k k j))
+    (@eq_subst Nat (add src j) (sregs s g20) (fun (z : Nat) => Copied m0 dst src (succ j) (upd (smem s) (sregs s g19) (smem s z)))
+      (@eq_symm Nat (sregs s g20) (add src j) (@eq_trans Nat (sregs s g20) (add src (natSub (add (succ k) j) (succ k))) (add src j) h20
+        (@eq_congr Nat Nat (natSub (add (succ k) j) (succ k)) j (fun (z : Nat) => add src z) (bc_sub_succ k j))))
+      (@eq_subst Nat (add dst j) (sregs s g19) (fun (z : Nat) => Copied m0 dst src (succ j) (upd (smem s) z (smem s (add src j))))
+        (@eq_symm Nat (sregs s g19) (add dst j) (@eq_trans Nat (sregs s g19) (add dst (natSub (add (succ k) j) (succ k))) (add dst j) h19
+          (@eq_congr Nat Nat (natSub (add (succ k) j) (succ k)) j (fun (z : Nat) => add dst z) (bc_sub_succ k j))))
+        (copied_step m0 dst src (add (succ k) j) j (smem s) hdis
+          (@bn_leb_of (succ j) (add (succ k) j) k (bc_n_alt k j))
+          (@eq_subst Nat (natSub (add (succ k) j) (succ k)) j (fun (z : Nat) => Copied m0 dst src z (smem s)) (bc_sub_succ k j) hc))))
+
+# The invariant at any post-state described by `BcPostSt`.
+theorem bc_next (m0 : Nat -> Nat) (dst src k j : Nat) (s t : MSt) (hp : BcPostSt s t) (hdis : Disjoint dst src (add (succ k) j))
+    (hk : Holds (leb (succ k) (add (succ k) j))) (h16 : Eq Nat (sregs s g16) one) (h18 : Eq Nat (sregs s g18) (succ k))
+    (h19 : Eq Nat (sregs s g19) (add dst (natSub (add (succ k) j) (succ k)))) (h20 : Eq Nat (sregs s g20) (add src (natSub (add (succ k) j) (succ k))))
+    (hc : Copied m0 dst src (natSub (add (succ k) j) (succ k)) (smem s)) : bcInv m0 dst src (add (succ k) j) k t :=
+  @bc_post_elim s t (bcInv m0 dst src (add (succ k) j) k t) hp
+    (fun (e16 : Eq Nat (sregs t g16) (sregs s g16)) (e18 : Eq Nat (sregs t g18) (natSub (sregs s g18) (sregs s g16)))
+         (e19 : Eq Nat (sregs t g19) (add (sregs s g19) (sregs s g16))) (e20 : Eq Nat (sregs t g20) (add (sregs s g20) (sregs s g16)))
+         (em : Eq (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20)))) =>
+      @bc_inv_mk m0 dst src (add (succ k) j) k t (bc_k_le k j hk)
+        (@eq_trans Nat (sregs t g16) (sregs s g16) one e16 h16)
+        (@eq_trans Nat (sregs t g18) (natSub (sregs s g18) (sregs s g16)) k e18 (@bc_sub_one (sregs s g18) (sregs s g16) k h18 h16))
+        (@eq_trans Nat (sregs t g19) (add (sregs s g19) (sregs s g16)) (add dst (natSub (add (succ k) j) k)) e19 (@bc_cursor (sregs s g19) (sregs s g16) dst k j h19 h16))
+        (@eq_trans Nat (sregs t g20) (add (sregs s g20) (sregs s g16)) (add src (natSub (add (succ k) j) k)) e20 (@bc_cursor (sregs s g20) (sregs s g16) src k j h20 h16))
+        (@eq_subst (Nat -> Nat) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) (smem t) (fun (z : Nat -> Nat) => Copied m0 dst src (natSub (add (succ k) j) k) z)
+          (@eq_symm (Nat -> Nat) (smem t) (upd (smem s) (sregs s g19) (smem s (sregs s g20))) em)
+          (bc_copy m0 dst src k j s hdis h19 h20 hc)))
+
+# The body runs to a state described by `BcPostSt`. The post-state stays
+# abstract afterwards: the checker compares types by normalization, and
+# `bcInv` at `srun bcBody s` normalizes to a very large term.
+def BcRun : MSt -> MSt -> Prop := fun (s t : MSt) => And (Eq MSt (srun bcBody s) t) (Eval bcBody s t (scost bcBody))
+theorem bc_eval_ex (s : MSt) : Ex MSt (fun (t : MSt) => And (BcRun s t) (BcPostSt s t)) :=
+  @ex_intro MSt (fun (t : MSt) => And (BcRun s t) (BcPostSt s t)) (srun bcBody s)
+    (@and_intro (BcRun s (srun bcBody s)) (BcPostSt s (srun bcBody s))
+      (@and_intro (Eq MSt (srun bcBody s) (srun bcBody s)) (Eval bcBody s (srun bcBody s) (scost bcBody)) (eq_refl (srun bcBody s)) (straight_eval bcBody (eq_refl yes) s))
+      (bc_post s))
+
+# One iteration, with `n` written as (k+1) + j.
+theorem body_step_j (m0 : Nat -> Nat) (dst src k j : Nat) (s : MSt) (hdis : Disjoint dst src (add (succ k) j))
+    (h : bcInv m0 dst src (add (succ k) j) (succ k) s) :
+    And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src (add (succ k) j) k t))) :=
+  @bc_inv_elim m0 dst src (add (succ k) j) (succ k) s (And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src (add (succ k) j) k t)))) h
+    (fun (hk : Holds (leb (succ k) (add (succ k) j))) (h16 : Eq Nat (sregs s g16) one) (h18 : Eq Nat (sregs s g18) (succ k))
+         (h19 : Eq Nat (sregs s g19) (add dst (natSub (add (succ k) j) (succ k)))) (h20 : Eq Nat (sregs s g20) (add src (natSub (add (succ k) j) (succ k))))
+         (hc : Copied m0 dst src (natSub (add (succ k) j) (succ k)) (smem s)) =>
+      @and_intro (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src (add (succ k) j) k t)))
+        (fun (e : Eq Nat (sregs s g18) zero) => nat_succ_ne_zero k (@eq_trans Nat (succ k) (sregs s g18) zero (@eq_symm Nat (sregs s g18) (succ k) h18) e))
+        (bc_eval_ex s (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src (add (succ k) j) k t)))
+          (fun (t : MSt) (ht : And (BcRun s t) (BcPostSt s t)) =>
+            ht (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src (add (succ k) j) k t)))
+              (fun (ev : BcRun s t) (hp : BcPostSt s t) =>
+                @ex_intro MSt (fun (u : MSt) => And (BcRun s u) (bcInv m0 dst src (add (succ k) j) k u)) t
+                  (@and_intro (BcRun s t) (bcInv m0 dst src (add (succ k) j) k t) ev
+                    (bc_next m0 dst src k j s t hp hdis hk h16 h18 h19 h20 hc))))))
+
+# One iteration (Lean `body_step`, with the post-state named: the body
+# evaluates to some `t` satisfying the invariant).
+theorem body_step (m0 : Nat -> Nat) (dst src n k : Nat) (s : MSt) (hdis : Disjoint dst src n) (h : bcInv m0 dst src n (succ k) s) :
+    And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src n k t))) :=
+  @bc_inv_elim m0 dst src n (succ k) s (And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src n k t)))) h
+    (fun (hk : Holds (leb (succ k) n)) (h16 : Eq Nat (sregs s g16) one) (h18 : Eq Nat (sregs s g18) (succ k))
+         (h19 : Eq Nat (sregs s g19) (add dst (natSub n (succ k)))) (h20 : Eq Nat (sregs s g20) (add src (natSub n (succ k))))
+         (hc : Copied m0 dst src (natSub n (succ k)) (smem s)) =>
+      bn_leb_ex (succ k) n hk (And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src n k t))))
+        (fun (j : Nat) (en : Eq Nat n (add (succ k) j)) =>
+          @eq_subst Nat (add (succ k) j) n (fun (z : Nat) => And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src z k t))))
+            (@eq_symm Nat n (add (succ k) j) en)
+            (body_step_j m0 dst src k j s
+              (@eq_subst Nat n (add (succ k) j) (fun (z : Nat) => Disjoint dst src z) en hdis)
+              (@eq_subst Nat n (add (succ k) j) (fun (z : Nat) => bcInv m0 dst src z (succ k) s) en h))))
+
+# `body_step` in the shape `while_exact` consumes.
+theorem body_step_eval (m0 : Nat -> Nat) (dst src n k : Nat) (s : MSt) (hdis : Disjoint dst src n) (h : bcInv m0 dst src n (succ k) s) :
+    And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (Eval bcBody s t (scost bcBody)) (bcInv m0 dst src n k t))) :=
+  body_step m0 dst src n k s hdis h (And (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (Eval bcBody s t (scost bcBody)) (bcInv m0 dst src n k t))))
+    (fun (hnz : Not (Eq Nat (sregs s g18) zero)) (hx : Ex MSt (fun (t : MSt) => And (BcRun s t) (bcInv m0 dst src n k t))) =>
+      @and_intro (Not (Eq Nat (sregs s g18) zero)) (Ex MSt (fun (t : MSt) => And (Eval bcBody s t (scost bcBody)) (bcInv m0 dst src n k t))) hnz
+        (hx (Ex MSt (fun (t : MSt) => And (Eval bcBody s t (scost bcBody)) (bcInv m0 dst src n k t)))
+          (fun (t : MSt) (ht : And (BcRun s t) (bcInv m0 dst src n k t)) =>
+            ht (Ex MSt (fun (u : MSt) => And (Eval bcBody s u (scost bcBody)) (bcInv m0 dst src n k u)))
+              (fun (hr : BcRun s t) (hi : bcInv m0 dst src n k t) =>
+                @ex_intro MSt (fun (u : MSt) => And (Eval bcBody s u (scost bcBody)) (bcInv m0 dst src n k u)) t
+                  (@and_intro (Eval bcBody s t (scost bcBody)) (bcInv m0 dst src n k t)
+                    (@and_right (Eq MSt (srun bcBody s) t) (Eval bcBody s t (scost bcBody)) hr) hi)))))
+
+theorem bc_init (s : MSt) : bcInv (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s two) (srun bcPrelude s) :=
+  @bc_inv_mk (smem s) (sregs s zero) (sregs s one) (sregs s two) (sregs s two) (srun bcPrelude s)
+    (bn_leb_refl (sregs s two)) (eq_refl one) (eq_refl (sregs s two))
+    (@eq_congr Nat Nat zero (natSub (sregs s two) (sregs s two)) (fun (z : Nat) => add (sregs s zero) z) (@eq_symm Nat (natSub (sregs s two) (sregs s two)) zero (sub_self (sregs s two))))
+    (@eq_congr Nat Nat zero (natSub (sregs s two) (sregs s two)) (fun (z : Nat) => add (sregs s one) z) (@eq_symm Nat (natSub (sregs s two) (sregs s two)) zero (sub_self (sregs s two))))
+    (@eq_subst Nat zero (natSub (sregs s two) (sregs s two)) (fun (z : Nat) => Copied (smem s) (sregs s zero) (sregs s one) z (smem s))
+      (@eq_symm Nat (natSub (sregs s two) (sregs s two)) zero (sub_self (sregs s two))) (copied_zero (smem s) (sregs s zero) (sregs s one)))
+
+def BcPost : MSt -> MSt -> Prop := fun (s s2 : MSt) =>
+  forall (j : Nat), Eq Nat (smem s2 j) (pick Nat (inR (sregs s zero) (sregs s two) j) (smem s (add (sregs s one) (natSub j (sregs s zero)))) (smem s j))
+
+# **Bulk copy, for every `n`.** With disjoint buffers, the loop terminates,
+# `[dst, dst+n)` ends up equal to `[src, src+n)`, everything else is unchanged,
+# and the cost is exactly `bulkCost n`.
+theorem bulkCopy_spec (s : MSt) (hdis : Disjoint (sregs s zero) (sregs s one) (sregs s two)) :
+    Ex MSt (fun (s2 : MSt) => And (Eval bulkCopy s s2 (bulkCost (sregs s two))) (BcPost s s2)) :=
+  @while_exact g18 bcBody (scost bcBody) (bcInv (smem s) (sregs s zero) (sregs s one) (sregs s two))
+    (fun (s1 : MSt) (h : bcInv (smem s) (sregs s zero) (sregs s one) (sregs s two) zero s1) =>
+      @bc_inv_elim (smem s) (sregs s zero) (sregs s one) (sregs s two) zero s1 (Eq Nat (sregs s1 g18) zero) h
+        (fun (a : Holds (leb zero (sregs s two))) (b : Eq Nat (sregs s1 g16) one) (c : Eq Nat (sregs s1 g18) zero) (d : Eq Nat (sregs s1 g19) (add (sregs s zero) (sregs s two)))
+             (e : Eq Nat (sregs s1 g20) (add (sregs s one) (sregs s two))) (f : Copied (smem s) (sregs s zero) (sregs s one) (sregs s two) (smem s1)) => c))
+    (fun (k : Nat) (s1 : MSt) (h : bcInv (smem s) (sregs s zero) (sregs s one) (sregs s two) (succ k) s1) =>
+      body_step_eval (smem s) (sregs s zero) (sregs s one) (sregs s two) k s1 hdis h)
+    (sregs s two) (srun bcPrelude s) (bc_init s)
+    (Ex MSt (fun (s2 : MSt) => And (Eval bulkCopy s s2 (bulkCost (sregs s two))) (BcPost s s2)))
+    (fun (s2 : MSt) (hw : And (Eval (swhile g18 bcBody) (srun bcPrelude s) s2 (costAdd (nsm (sregs s two) iterC) brC)) (bcInv (smem s) (sregs s zero) (sregs s one) (sregs s two) zero s2)) =>
+      hw (Ex MSt (fun (s3 : MSt) => And (Eval bulkCopy s s3 (bulkCost (sregs s two))) (BcPost s s3)))
+        (fun (ev : Eval (swhile g18 bcBody) (srun bcPrelude s) s2 (costAdd (nsm (sregs s two) iterC) brC)) (hi : bcInv (smem s) (sregs s zero) (sregs s one) (sregs s two) zero s2) =>
+          @ex_intro MSt (fun (s3 : MSt) => And (Eval bulkCopy s s3 (bulkCost (sregs s two))) (BcPost s s3)) s2
+            (@and_intro (Eval bulkCopy s s2 (bulkCost (sregs s two))) (BcPost s s2)
+              (@eval_seq bcPrelude (swhile g18 bcBody) s (srun bcPrelude s) s2 (scost bcPrelude) (costAdd (nsm (sregs s two) iterC) brC)
+                (straight_eval bcPrelude (eq_refl yes) s) ev)
+              (@bc_inv_elim (smem s) (sregs s zero) (sregs s one) (sregs s two) zero s2 (BcPost s s2) hi
+                (fun (a : Holds (leb zero (sregs s two))) (b : Eq Nat (sregs s2 g16) one) (c : Eq Nat (sregs s2 g18) zero) (d : Eq Nat (sregs s2 g19) (add (sregs s zero) (sregs s two)))
+                     (e : Eq Nat (sregs s2 g20) (add (sregs s one) (sregs s two))) (f : Copied (smem s) (sregs s zero) (sregs s one) (sregs s two) (smem s2)) => f)))))
+
+# The same statement, on the machine.
+theorem bulkCopy_isa (s : MSt) (hdis : Disjoint (sregs s zero) (sregs s one) (sregs s two)) :
+    Ex MSt (fun (s2 : MSt) => Steps (compile bulkCopy) (ofNat zero) s (ofNat (ilen (compile bulkCopy))) s2
+      (mk (add (add five (mul (sregs s two) seven)) one) (sregs s two) (sregs s two) (add (mul (sregs s two) two) one) zero)) :=
+  bulkCopy_spec s hdis
+    (Ex MSt (fun (s2 : MSt) => Steps (compile bulkCopy) (ofNat zero) s (ofNat (ilen (compile bulkCopy))) s2
+      (mk (add (add five (mul (sregs s two) seven)) one) (sregs s two) (sregs s two) (add (mul (sregs s two) two) one) zero)))
+    (fun (s2 : MSt) (h : And (Eval bulkCopy s s2 (bulkCost (sregs s two))) (BcPost s s2)) =>
+      @ex_intro MSt (fun (s3 : MSt) => Steps (compile bulkCopy) (ofNat zero) s (ofNat (ilen (compile bulkCopy))) s3
+        (mk (add (add five (mul (sregs s two) seven)) one) (sregs s two) (sregs s two) (add (mul (sregs s two) two) one) zero)) s2
+        (@eq_subst Cost (bulkCost (sregs s two)) (mk (add (add five (mul (sregs s two) seven)) one) (sregs s two) (sregs s two) (add (mul (sregs s two) two) one) zero)
+          (fun (z : Cost) => Steps (compile bulkCopy) (ofNat zero) s (ofNat (ilen (compile bulkCopy))) s2 z) (bulkCost_eq (sregs s two))
+          (@compile_run bulkCopy s s2 (bulkCost (sregs s two)) (@and_left (Eval bulkCopy s s2 (bulkCost (sregs s two))) (BcPost s s2) h))))
+
+# Regression: the closed-form cost at n = 2.
+theorem bulkCost_two : Holds (costBeq (bulkCost two) (mk (add (add five (mul two seven)) one) two two (add (mul two two) one) zero)) by decide
