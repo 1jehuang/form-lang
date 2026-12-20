@@ -1,5 +1,5 @@
 # Port of FormLang/Backend/X64Receipt.lean (legacy Lean, read only):
-# poll, putc, transmit, sent, wire_length and checked_wire.
+# rcPoll, putc, transmit, sent, wire_length and checked_wire.
 # PROVED: rw_putc (putc), rw_sent (sent), wire_length. checked_wire composes
 # these with checked_pair in X64ReceiptWireImage.form.
 # Statements match Lean: (lsr j).any (fun b => b &&& 32 != 0) is
@@ -12,26 +12,26 @@ def rp3f8 : Nat := mul (succ seven) (natSub (mul sixteen (succ seven)) one)
 # b &&& 0x20 != 0: bit 1 of the high nibble.
 def thre : RcByte -> Bit := prodRec RcNib RcNib (fun (q : RcByte) => Bit) (fun (h l : RcNib) => low (shr (nibN h)))
 def PO : Type := Prod Nat RcByte
-def poll : RcByte -> RcBytes -> Option PO := fun (ah : RcByte) =>
+def rcPoll : RcByte -> RcBytes -> Option PO := fun (ah : RcByte) =>
   lrec RcByte (fun (z : RcBytes) => Option PO) (none PO)
     (fun (al : RcByte) (rest : RcBytes) (r : Option PO) => pick (Option PO) (thre al) (some PO (pair Nat RcByte rp3f8 ah)) r)
 def transmit : (Nat -> RcBytes) -> Nat -> RcBytes -> Option (List PO) := fun (lsr : Nat -> RcBytes) (i : Nat) (bs : RcBytes) =>
   lrec RcByte (fun (z : RcBytes) => Nat -> Option (List PO)) (fun (k : Nat) => some (List PO) (nilL PO))
     (fun (c : RcByte) (cs : RcBytes) (r : Nat -> Option (List PO)) (k : Nat) =>
-      bindO PO (List PO) (poll c (lsr k)) (fun (o : PO) => bindO (List PO) (List PO) (r (succ k)) (fun (t : List PO) => some (List PO) (consL PO o t)))) bs i
+      bindO PO (List PO) (rcPoll c (lsr k)) (fun (o : PO) => bindO (List PO) (List PO) (r (succ k)) (fun (t : List PO) => some (List PO) (consL PO o t)))) bs i
 def tag : RcByte -> PO := fun (c : RcByte) => pair Nat RcByte rp3f8 c
 
-# putc: poll ah samples = if samples.any thre then some (0x3f8, ah) else none.
+# putc: rcPoll ah samples = if samples.any thre then some (0x3f8, ah) else none.
 def PutC : RcByte -> RcBytes -> Prop := fun (ah : RcByte) (s : RcBytes) =>
-  Eq (Option PO) (poll ah s) (pick (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO))
+  Eq (Option PO) (rcPoll ah s) (pick (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO))
 theorem rw_putc (ah : RcByte) : forall (s : RcBytes), PutC ah s :=
   lind RcByte (PutC ah) (eq_refl (none PO))
     (fun (al : RcByte) (rest : RcBytes) (ih : PutC ah rest) =>
-      bitInd (fun (b : Bit) => Eq (Option PO) (pick (Option PO) b (some PO (tag ah)) (poll ah rest)) (pick (Option PO) (orB b (any RcByte thre rest)) (some PO (tag ah)) (none PO)))
+      bitInd (fun (b : Bit) => Eq (Option PO) (pick (Option PO) b (some PO (tag ah)) (rcPoll ah rest)) (pick (Option PO) (orB b (any RcByte thre rest)) (some PO (tag ah)) (none PO)))
         (eq_refl (some PO (tag ah))) ih (thre al))
 
-theorem poll_ok (ah : RcByte) (s : RcBytes) (h : Holds (any RcByte thre s)) : Eq (Option PO) (poll ah s) (some PO (tag ah)) :=
-  @eq_trans (Option PO) (poll ah s) (pick (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO)) (some PO (tag ah))
+theorem poll_ok (ah : RcByte) (s : RcBytes) (h : Holds (any RcByte thre s)) : Eq (Option PO) (rcPoll ah s) (some PO (tag ah)) :=
+  @eq_trans (Option PO) (rcPoll ah s) (pick (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO)) (some PO (tag ah))
     (rw_putc ah s) (pick_t (Option PO) (any RcByte thre s) (some PO (tag ah)) (none PO) h)
 
 # sent: every LSR window i .. i+|bs| has THRE set, so all bytes go to 0x3f8.
@@ -42,9 +42,9 @@ def Sent : (Nat -> RcBytes) -> RcBytes -> Prop := fun (lsr : Nat -> RcBytes) (bs
 theorem rw_sent (lsr : Nat -> RcBytes) : forall (bs : RcBytes), Sent lsr bs :=
   lind RcByte (Sent lsr) (fun (i : Nat) (r : Ready lsr i zero) => eq_refl (some (List PO) (nilL PO)))
     (fun (c : RcByte) (cs : RcBytes) (ih : Sent lsr cs) (i : Nat) (r : Ready lsr i (succ (length RcByte cs))) =>
-      @eq_subst (Option PO) (some PO (tag c)) (poll c (lsr i))
+      @eq_subst (Option PO) (some PO (tag c)) (rcPoll c (lsr i))
         (fun (z : Option PO) => Eq (Option (List PO)) (bindO PO (List PO) z (fun (o : PO) => bindO (List PO) (List PO) (transmit lsr (succ i) cs) (fun (t : List PO) => some (List PO) (consL PO o t)))) (some (List PO) (map RcByte PO tag (consL RcByte c cs))))
-        (@eq_symm (Option PO) (poll c (lsr i)) (some PO (tag c)) (poll_ok c (lsr i) (r i (le_refl i) (le_add_r i (length RcByte cs)))))
+        (@eq_symm (Option PO) (rcPoll c (lsr i)) (some PO (tag c)) (poll_ok c (lsr i) (r i (le_refl i) (le_add_r i (length RcByte cs)))))
         (@eq_subst (Option (List PO)) (some (List PO) (map RcByte PO tag cs)) (transmit lsr (succ i) cs)
           (fun (z : Option (List PO)) => Eq (Option (List PO)) (bindO (List PO) (List PO) z (fun (t : List PO) => some (List PO) (consL PO (tag c) t))) (some (List PO) (map RcByte PO tag (consL RcByte c cs))))
           (@eq_symm (Option (List PO)) (transmit lsr (succ i) cs) (some (List PO) (map RcByte PO tag cs))
