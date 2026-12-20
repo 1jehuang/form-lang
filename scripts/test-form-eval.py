@@ -50,6 +50,10 @@ def ev_big : Nat := ev_pow (succ (succ (succ (succ (succ (succ (succ (succ (succ
 def ev_rep : Nat -> Bit := natRec (fun (k : Nat) => Bit) yes (fun (k : Nat) (r : Bit) => pick Bit (isZero (add k ev_big)) r r)
 def ev_deep : Bit := ev_rep (ev_pow (succ (succ (succ (succ zero)))))
 '''
+# 2^18 succ levels exceed the 2499000-word continuation stack on readback.
+STACK = '''import Native
+def ev_dbl : Nat -> Nat := fun (n : Nat) => add n n
+def ev_tall : Nat := ''' + 'ev_dbl (' * 18 + 'succ zero' + ')' * 18 + '\n'
 # The kernel stores normal forms, so nsub's let (fun q => ...) (subF ...)
 # arrives with subF's result substituted at both of its uses, and subF
 # itself reads each step's result twice. Without per-environment thunk
@@ -170,6 +174,17 @@ def main(binary=ROOT / 'form'):
             if r.returncode == 0 or '(' in r.stdout:
                 print(f'FAIL {name}: expected failure, rc={r.returncode} out {r.stdout[:120]!r}')
                 return 1
+        # Failure reasons are distinct: a non-literal normal form keeps host
+        # 039, an exhausted evaluator budget names its limit and reports 301.
+        r = run(binary, tmp, UNARY, 'ev_bad')
+        if 'invalid proof job or count' not in r.stderr or 'eval:' in r.stdout:
+            print(f'FAIL ev_bad reason: {r.stdout[:80]!r} {r.stderr[:120]!r}')
+            return 1
+        r = run(binary, tmp, STACK, 'ev_tall')
+        if (r.returncode == 0 or r.stdout != 'eval: stack\n'
+                or 'checker budget exhausted' not in r.stderr):
+            print(f'FAIL ev_tall reason: rc={r.returncode} {r.stdout[:80]!r} {r.stderr[:120]!r}')
+            return 1
     print(f'form --eval: {len(ok)} values, nsub 24 bits in {took:.1f} s, {len(KERNEL_DIGESTS)} kernel agreements and {len(bad)} failures ok')
     return 0
 

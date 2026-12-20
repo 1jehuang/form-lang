@@ -158,6 +158,13 @@ the definition `NAME` as an S-expression of constructors, for example
 rejected, the name is unknown or opaque, or the result is not a
 constructor tree, such as a lambda.
 
+A stuck or non-literal result reports host 039. If the evaluator exhausts
+a budget, it prints one stdout line, `eval: fuel`, `eval: stack`
+(2499000-word continuation stack, reached for example by a 2^18-deep
+unary literal) or `eval: heap` (heap still full after a collection), and
+then fails with host 301 (budget exhausted, not a refutation).
+Regression: `scripts/test-form-eval.py`.
+
 The output is untrusted. Evaluation starts only after the verdict and
 never feeds back into `--check`. Consumers such as QEMU replay compare it
 independently. The checker's budgets are unchanged.
