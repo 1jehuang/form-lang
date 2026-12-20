@@ -1,0 +1,105 @@
+import DiagramReciprocal
+
+def dfbArc (g : DGraph) (i j : Nat) : Prop := Holds (dcyArc g i j)
+def dfbGo (g : DGraph) (p : DPlan) (k i j : Nat) : Prop :=
+  Holds (dProgress (dDirection g) k (dBoxAt p i) (dBoxAt p j))
+
+# Group each parallel arm together. The final forward arc goes to Ship.
+def dfbForward (R : Nat -> Nat -> Prop) : Prop :=
+  And (And (R zero one) (R one four))
+    (And (And (R zero two) (R two four))
+      (And (And (R zero three) (R three four)) (R four six)))
+
+def dfbArcs (g : DGraph) : Prop :=
+  And (dfbForward (dfbArc g)) (And (dfbArc g four five) (dfbArc g five zero))
+def dfbSpacing (g : DGraph) (p : DPlan) (k : Nat) : Prop :=
+  And (dfbForward (dfbGo g p k)) (Or (dfbGo g p k four five) (dfbGo g p k five zero))
+
+# The middle box has at least zero extent, even without plan validity.
+# Compose two gaps on the declared axis, retaining just one of them.
+theorem dfb_via (d : DDir) (k : Nat) (a b c : DRect)
+    (ab : Holds (dProgress d k a b)) (bc : Holds (dProgress d k b c)) :
+    Holds (dProgress d k a c) :=
+  let height := drec_axis b b dTB;
+  let width := drec_axis b b dLR;
+  dcy_mono d a c k (add k k) (le_add_r k k)
+    (dDirInd (fun (u : DDir) => Holds (dProgress u k a b) -> Holds (dProgress u k b c) ->
+        Holds (dProgress u (add k k) a c))
+      (@dsn_through (dTop b) (dBottom b) zero height (dBottom a) (dTop c) k k)
+      (@dsn_through_back (dTop b) (dBottom b) zero height (dBottom c) (dTop a) k k)
+      (@dsn_through (dLeft b) (dRight b) zero width (dRight a) (dLeft c) k k)
+      (@dsn_through_back (dLeft b) (dRight b) zero width (dRight c) (dLeft a) k k)
+      d ab bc)
+
+def dfbApart (i j x y : Nat) : Prop := Holds (notB (andB (beq i x) (beq j y)))
+
+theorem dfb_pair (g : DGraph) (p : DPlan) (k : Nat)
+    (onefault : Le (dFaults DEdge (dAdvance g p k) (dEdges g)) one)
+    (i j x y : Nat) (ij : dfbArc g i j) (xy : dfbArc g x y) (diff : dfbApart i j x y) :
+    Or (dfbGo g p k i j) (dfbGo g p k x y) :=
+  drec_pair g p k onefault i j x y ij xy
+    (dcv_forward (dcv_not (dcv_and (dcv_eq i x) (dcv_eq j y))) diff)
+
+# If a two-arc path cannot fully advance, every other arc must advance.
+# Pair that arc with each path member, without assuming any edge order.
+theorem dfb_other (g : DGraph) (p : DPlan) (k : Nat)
+    (onefault : Le (dFaults DEdge (dAdvance g p k) (dEdges g)) one)
+    (x y z : Nat) (path : And (dfbArc g x y) (dfbArc g y z))
+    (blocked : Not (And (dfbGo g p k x y) (dfbGo g p k y z)))
+    (i j : Nat) (arc : dfbArc g i j) (a : dfbApart i j x y) (b : dfbApart i j y z) :
+    dfbGo g p k i j :=
+  let go := dfbGo g p k;
+  let either := dfb_pair g p k onefault i j;
+  let pass := fun (h : go i j) => h;
+  either x y arc (and_left path) a (go i j) pass (fun (u : go x y) =>
+    either y z arc (and_right path) b (go i j) pass (fun (v : go y z) =>
+      blocked (and_intro u v) (go i j)))
+
+# Just two independent arms suffice. If the return advances throughout,
+# neither arm can advance throughout. But blocking the second arm forces
+# both arcs of the first, closing a strictly advancing cycle.
+theorem dfb_pressure (g : DGraph) (p : DPlan) (k : Nat) (pos : Le one k)
+    (onefault : Le (dFaults DEdge (dAdvance g p k) (dEdges g)) one)
+    (first : And (dfbArc g zero one) (dfbArc g one four))
+    (second : And (dfbArc g zero two) (dfbArc g two four)) :
+    Not (And (dfbGo g p k four five) (dfbGo g p k five zero)) :=
+  let d := dDirection g;
+  let box := dBoxAt p;
+  let go := dfbGo g p k;
+  fun (both : And (go four five) (go five zero)) =>
+    have back : go four zero := dfb_via d k (box four) (box five) (box zero)
+      (and_left both) (and_right both);
+    have blocked : forall (m : Nat), Not (And (go zero m) (go m four)) :=
+      fun (m : Nat) (arm : And (go zero m) (go m four)) =>
+        drec_opposed d (box zero) (box four) k pos
+          (dfb_via d k (box zero) (box m) (box four) (and_left arm) (and_right arm)) back;
+    let force := dfb_other g p k onefault zero two four second (blocked two);
+    blocked one (and_intro (force zero one (and_left first) holds_yes holds_yes)
+                           (force one four (and_right first) holds_yes holds_yes))
+
+# The return therefore spends the only fault. Its two distinct arcs cannot
+# both fail either. This works at the strict-flow and spacing thresholds.
+theorem d_feedback_spacing (g : DGraph) (p : DPlan) (k : Nat) (pos : Le one k)
+    (onefault : Le (dFaults DEdge (dAdvance g p k) (dEdges g)) one)
+    (arcs : dfbArcs g) : dfbSpacing g p k :=
+  let arc := dfbArc g;
+  have parts : And (dfbForward arc) (And (arc four five) (arc five zero)) := arcs;
+  have forward : And (And (arc zero one) (arc one four))
+    (And (And (arc zero two) (arc two four))
+      (And (And (arc zero three) (arc three four)) (arc four six))) := and_left parts;
+  let ret := and_right parts;
+  let first := and_left forward;
+  let second := and_left (and_right forward);
+  let third := and_left (and_right (and_right forward));
+  let ship := and_right (and_right (and_right forward));
+  let blocked := dfb_pressure g p k pos onefault first second;
+  let force := dfb_other g p k onefault four five zero ret blocked;
+  let lint := and_intro (force zero one (and_left first) holds_yes holds_yes)
+                        (force one four (and_right first) holds_yes holds_yes);
+  let test := and_intro (force zero two (and_left second) holds_yes holds_yes)
+                        (force two four (and_right second) holds_yes holds_yes);
+  let review := and_intro (force zero three (and_left third) holds_yes holds_yes)
+                          (force three four (and_right third) holds_yes holds_yes);
+  let exit := force four six ship holds_yes holds_yes;
+  and_intro (and_intro lint (and_intro test (and_intro review exit)))
+    (dfb_pair g p k onefault four five five zero (and_left ret) (and_right ret) holds_yes)

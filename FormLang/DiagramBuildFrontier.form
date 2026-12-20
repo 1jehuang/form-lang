@@ -1,0 +1,58 @@
+import DiagramBuildRivals
+import DiagramLeading
+
+# Position 5 is the first coordinate not fixed by the six component floors.
+# A lexicographic improvement cannot pay for a turn by improving an earlier
+# position once all four earlier floors have actually been attained.
+def dbfTurns (p : DPlan) : Nat := dqsSum DWire dqsTurns (dWires p)
+
+theorem dbfPeel (a b : Nat) (P : Prop) (floor : Le a b) (cost : dlxHead b a P) : P :=
+  let Q := Eq Nat b a -> P;
+  @and_right (Le b a) Q cost (le_antisymm b a (@and_left (Le b a) Q cost) floor)
+
+theorem dbfNoWorseTurns (g : DGraph) (p q : DPlan) (lead : DLeadingOptimal g p)
+    (ok : DLegible g q) (hit : DNoWorse (dObjective g q) (dObjective g p)) :
+    Le (dbfTurns q) (dbfTurns p) :=
+  let F := DComponentFloor g (dAgainst g p) (dldRuns p) (dSharedUnits p) (dldCrossings p)
+    (dShort g p) (dUnpadded p);
+  have floors : And (Le (dAgainst g p) (dAgainst g q)) (And (Le (dldRuns p) (dldRuns q))
+      (And (Le (dSharedUnits p) (dSharedUnits q)) (And (Le (dldCrossings p) (dldCrossings q))
+        (And (Le (dShort g p) (dShort g q)) (Le (dUnpadded p) (dUnpadded q)))))) :=
+    @and_right (DLegible g p) F lead q ok;
+  let rest := fun (r : DPlan) => drop Nat five (dObjective g r);
+  let after := DNoWorse (rest q) (rest p);
+  let turns := dlxHead (dbfTurns q) (dbfTurns p) after;
+  let crossing := dlxHead (dldCrossings q) (dldCrossings p) turns;
+  let ink := dlxHead (dSharedUnits q) (dSharedUnits p) crossing;
+  let runs := dlxHead (dldRuns q) (dldRuns p) ink;
+  have a : runs := dbfPeel (dAgainst g p) (dAgainst g q) runs (and_left floors) hit;
+  have b : ink := dbfPeel (dldRuns p) (dldRuns q) ink (and_left (and_right floors)) a;
+  have c : crossing := dbfPeel (dSharedUnits p) (dSharedUnits q) crossing (and_left (and_right (and_right floors))) b;
+  have d : turns := dbfPeel (dldCrossings p) (dldCrossings q) turns (and_left (and_right (and_right (and_right floors)))) c;
+  @and_left (Le (dbfTurns q) (dbfTurns p)) (Eq Nat (dbfTurns q) (dbfTurns p) -> after) d
+
+# The graph certificate uses only the real parser, cycle and five incident
+# occurrences. Neither a ranked solution nor its membership is a hypothesis.
+theorem dbfFloors : DComponentFloor dBuildGraph one one two zero one zero :=
+  d_component_floor dBuildGraph zero (dPut one (dPut four (dPut five dEmpty))) one holds_yes
+    (fun (q : DPlan) => d_pressure dBuildGraph q four three holds_yes)
+theorem dbfLeading : DLeadingOptimal dBuildGraph dBuildTight :=
+  d_leading_hit dBuildGraph dBuildTight one four (add dn120 (add dn120 dn94)) (add dn120 dn114)
+    d_build_tight dbfFloors d_build_tight_score
+theorem dbfCount : Eq Nat (dbfTurns dBuildTight) four := @eq_refl Nat four
+
+theorem dbfUpper (g : DGraph) (r : DReads dBuildInput g) (q : DPlan) (ok : DLegible g q)
+    (win : DNoWorse (dObjective g q) (dObjective g dBuildTight)) : Le (dbfTurns q) four :=
+  have lead : DLeadingOptimal g dBuildTight := dbrUnique g r (fun (a : DGraph) => DLeadingOptimal a dBuildTight) dbfLeading;
+  dbfCount (Le (dbfTurns q)) (dbfNoWorseTurns g dBuildTight q lead ok win)
+
+theorem d_build_global_upper (g : DGraph) (r : DReads dBuildInput g) (q : DPlan)
+    (best : DGlobalOptimal g q) : Le (dbfTurns q) four :=
+  let lower := DLowerBound g (dObjective g q);
+  have feasible : DLegible g dBuildTight := dbrUnique g r (fun (a : DGraph) => DLegible a dBuildTight) d_build_tight;
+  dbfUpper g r q (@and_left (DLegible g q) lower best)
+    (@and_right (DLegible g q) lower best dBuildTight feasible)
+
+theorem dbfRejectMore (g : DGraph) (r : DReads dBuildInput g) (q : DPlan)
+    (more : Lt four (dbfTurns q)) : Not (DGlobalOptimal g q) :=
+  fun (best : DGlobalOptimal g q) => not_lt_le four (dbfTurns q) more (d_build_global_upper g r q best)
