@@ -1,0 +1,615 @@
+# Port of FormLang/Front/Machine.lean on the native Nat world: the front end
+# as a machine program `fmFront`, proved against the reference parser of
+# FrontSyntax (fsParse) and the serializer fsSer.
+# The text address TXT and output address IN are parameters (txt, inn), so the
+# theorem holds for every placement with txt + |cs| < inn (Lean fixes
+# TXT = 0x80000 and IN = SelfHost.IN, an instance of this).
+# Registers: P=1 Q=2 C=3 V=4 H=5 K=6 Z=7 ONE=8, scratch 9 10 11.
+import FrontSyntax
+import NatExec
+import NatLin
+
+def fmNine : Nat := succ eight
+def fmEleven : Nat := succ ten
+def fmLi : Nat -> Nat -> Stmt := fun (r n : Nat) => sbasic (li r n)
+def fmAdd : Nat -> Nat -> Nat -> Stmt := fun (d a b : Nat) => sbasic (iadd d a b)
+def fmSub : Nat -> Nat -> Nat -> Stmt := fun (d a b : Nat) => sbasic (isub d a b)
+def fmLd : Nat -> Nat -> Stmt := fun (d a : Nat) => sbasic (ld d a)
+def fmSt : Nat -> Nat -> Stmt := fun (a v : Nat) => sbasic (st a v)
+
+# ---------------------------------------------------------------------------
+# The program.
+def fmEmitW : Nat -> Stmt := fun (v : Nat) => sseq (fmLi fmNine v) (sseq (fmSt two fmNine) (fmAdd two two eight))
+def fmEmitL : NList -> Stmt := listRec (fun (l : NList) => Stmt) sskip (fun (v : Nat) (vs : NList) (r : Stmt) => sseq (fmEmitW v) r)
+def fmKwCode : fsKw -> Stmt := fun (k : fsKw) => sseq (fmEmitL (fsKwTmpl k)) (sseq (fmLi six (fsKwK k)) (fmLi seven (fsKwZ k)))
+# r9 := (n - c) + (c - n), zero iff c = n.
+def fmEqTest : Nat -> Stmt := fun (n : Nat) =>
+  sseq (fmLi fmNine n) (sseq (fmSub ten three fmNine) (sseq (fmSub fmNine fmNine three) (fmAdd fmNine fmNine ten)))
+def fmKwL : Type := List fsKw
+def fmKwChain : fmKwL -> Stmt := lrec fsKw (fun (l : fmKwL) => Stmt) sskip
+  (fun (k : fsKw) (ks : fmKwL) (r : Stmt) => sseq (fmEqTest (fsKwCode k)) (sifz fmNine (fmKwCode k) r))
+def fmAllKw : fmKwL := consL fsKw fsKS (consL fsKw fsKI (consL fsKw fsKW (consL fsKw fsKA (consL fsKw fsKL
+  (consL fsKw fsKP (consL fsKw fsKM (consL fsKw fsKR (consL fsKw fsKT (consL fsKw fsKF (nilL fsKw))))))))))
+# Emit the pending numeral V, then pad if it was the last operand.
+def fmNumEmit : Stmt :=
+  sseq (fmSt two four) (sseq (fmAdd two two eight) (sseq (fmLi fmNine zero) (sseq (fmSt two fmNine)
+    (sseq (fmSub six six eight) (sifz six (sseq (fmAdd two two seven) (fmLi seven zero)) sskip)))))
+def fmFlush : Stmt := sseq (sifz five sskip fmNumEmit) (sseq (fmLi four zero) (fmLi five zero))
+# V := 10 V + (C - '0'), adds only.
+def fmDigit : Stmt :=
+  sseq (fmAdd ten four four) (sseq (fmAdd fmEleven ten ten) (sseq (fmAdd fmEleven fmEleven fmEleven) (sseq (fmAdd fmEleven fmEleven ten)
+    (sseq (fmLi ten fsN48) (sseq (fmSub ten three ten) (sseq (fmAdd four fmEleven ten) (fmLi five one)))))))
+# r9 := (48 - C) + (C - 57), zero iff C is a digit.
+def fmDigTest : Stmt :=
+  sseq (fmLi fmNine fsN48) (sseq (fmSub fmNine fmNine three) (sseq (fmLi ten fsN57) (sseq (fmSub ten three ten) (fmAdd fmNine fmNine ten))))
+def fmBody : Stmt := sseq fmDigTest (sifz fmNine fmDigit (sseq fmFlush (fmKwChain fmAllKw)))
+def fmLoopB : Stmt := sseq fmBody (sseq (fmAdd one one eight) (fmLd three one))
+def fmInit : Nat -> Nat -> Stmt := fun (txt inn : Nat) =>
+  sseq (fmLi one txt) (sseq (fmLi two inn) (sseq (fmLi eight one) (sseq (fmLi four zero) (sseq (fmLi five zero)
+    (sseq (fmLi six zero) (sseq (fmLi seven zero) (fmLd three one)))))))
+# **The front end.**
+def fmFront : Nat -> Nat -> Stmt := fun (txt inn : Nat) => sseq (fmInit txt inn) (sseq (swhile three fmLoopB) fmBody)
+
+# ---------------------------------------------------------------------------
+# Loop-free execution (Lean `LoopFree`/`lrun`/`Runs.lf`).
+def fmLF : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit)
+  (fun (b : Basic) => yes) (fun (s t : Stmt) (a b : Bit) => andB a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => andB a b) (fun (r : Nat) (s : Stmt) (a : Bit) => no) nilB
+def fmRun : Stmt -> MSt -> MSt := stmtRec (fun (s : Stmt) => MSt -> MSt)
+  (fun (b : Basic) (st : MSt) => execB b st) (fun (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => rt (rs st))
+  (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => pick MSt (isZero (sregs st r)) (rs st) (rt st))
+  (fun (r : Nat) (s : Stmt) (rs : MSt -> MSt) (st : MSt) => st)
+  (fun (D : IList) (st : MSt) => st)
+def Runs : Stmt -> MSt -> (MSt -> Prop) -> Prop := fun (s : Stmt) (st : MSt) (Q : MSt -> Prop) =>
+  Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval s st st2 c) (Q st2)))
+def FmEv : Stmt -> MSt -> MSt -> Prop := fun (s : Stmt) (st st2 : MSt) => Ex Cost (fun (c : Cost) => Eval s st st2 c)
+def FmLFOk : Stmt -> Prop := fun (s : Stmt) => Holds (fmLF s) -> forall (st : MSt), FmEv s st (fmRun s st)
+theorem fm_ev_mk {s : Stmt} {st st2 : MSt} (c : Cost) (e : Eval s st st2 c) : FmEv s st st2 :=
+  @ex_intro Cost (fun (c2 : Cost) => Eval s st st2 c2) c e
+theorem fm_ifz_ev (r : Nat) (s t : Stmt) (hs : FmLFOk s) (ht : FmLFOk t) (hs1 : Holds (fmLF s)) (ht1 : Holds (fmLF t)) (st : MSt) :
+    forall (v : Nat), Eq Nat (sregs st r) v -> FmEv (sifz r s t) st (pick MSt (isZero v) (fmRun s st) (fmRun t st)) :=
+  natInd (fun (v : Nat) => Eq Nat (sregs st r) v -> FmEv (sifz r s t) st (pick MSt (isZero v) (fmRun s st) (fmRun t st)))
+    (fun (e : Eq Nat (sregs st r) zero) => hs hs1 st (FmEv (sifz r s t) st (fmRun s st))
+      (fun (c : Cost) (h : Eval s st (fmRun s st) c) => @fm_ev_mk (sifz r s t) st (fmRun s st) (costAdd brC c) (@eval_ifz_z r s t st (fmRun s st) c e h)))
+    (fun (k : Nat) (u : Eq Nat (sregs st r) k -> FmEv (sifz r s t) st (pick MSt (isZero k) (fmRun s st) (fmRun t st))) (e : Eq Nat (sregs st r) (succ k)) =>
+      ht ht1 st (FmEv (sifz r s t) st (fmRun t st))
+        (fun (c : Cost) (h : Eval t st (fmRun t st) c) => @fm_ev_mk (sifz r s t) st (fmRun t st) (costAdd (costAdd brC c) brC)
+          (@eval_ifz_nz r s t st (fmRun t st) c (fun (z : Eq Nat (sregs st r) zero) => succ_ne_zero k Falsity (@eq_trans Nat (succ k) (sregs st r) zero (@eq_symm Nat (sregs st r) (succ k) e) z)) h)))
+theorem fm_lf : forall (s : Stmt), FmLFOk s :=
+  stmtInd FmLFOk
+    (fun (b : Basic) (h : Holds yes) (st : MSt) => @fm_ev_mk (sbasic b) st (execB b st) (bcost b) (eval_basic b st))
+    (fun (s t : Stmt) (hs : FmLFOk s) (ht : FmLFOk t) (h : Holds (andB (fmLF s) (fmLF t))) (st : MSt) =>
+      hs (land_l (fmLF s) (fmLF t) h) st (FmEv (sseq s t) st (fmRun t (fmRun s st)))
+        (fun (c1 : Cost) (e1 : Eval s st (fmRun s st) c1) => ht (land_r (fmLF s) (fmLF t) h) (fmRun s st) (FmEv (sseq s t) st (fmRun t (fmRun s st)))
+          (fun (c2 : Cost) (e2 : Eval t (fmRun s st) (fmRun t (fmRun s st)) c2) =>
+            @fm_ev_mk (sseq s t) st (fmRun t (fmRun s st)) (costAdd c1 c2) (@eval_seq s t st (fmRun s st) (fmRun t (fmRun s st)) c1 c2 e1 e2))))
+    (fun (r : Nat) (s t : Stmt) (hs : FmLFOk s) (ht : FmLFOk t) (h : Holds (andB (fmLF s) (fmLF t))) (st : MSt) =>
+      fm_ifz_ev r s t hs ht (land_l (fmLF s) (fmLF t) h) (land_r (fmLF s) (fmLF t) h) st (sregs st r) (eq_refl (sregs st r)))
+    (fun (r : Nat) (s : Stmt) (hs : FmLFOk s) (h : Holds no) (st : MSt) => holds_no h (FmEv (swhile r s) st st))
+    (ilistInd (fun (D : IList) => FmLFOk (sasm D))
+      (fun (h : Holds yes) (st : MSt) => @fm_ev_mk (sasm inil) st st c0 (eval_skip st))
+      (fun (x : Instr) (t : IList) (ih : FmLFOk (sasm t)) (h : Holds no) (st : MSt) => holds_no h (FmEv (sasm (icons x t)) st st)))
+theorem runs_lf {s : Stmt} {st : MSt} {Q : MSt -> Prop} (h : Holds (fmLF s)) (q : Q (fmRun s st)) : Runs s st Q :=
+  fm_lf s h st (Runs s st Q) (fun (c : Cost) (e : Eval s st (fmRun s st) c) =>
+    @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval s st st2 c2) (Q st2))) (fmRun s st)
+      (@ex_intro Cost (fun (c2 : Cost) => And (Eval s st (fmRun s st) c2) (Q (fmRun s st))) c (@and_intro (Eval s st (fmRun s st) c) (Q (fmRun s st)) e q)))
+theorem runs_seq {s t : Stmt} {st : MSt} {Q R : MSt -> Prop} (h1 : Runs s st R) (h2 : forall (m : MSt), R m -> Runs t m Q) : Runs (sseq s t) st Q :=
+  h1 (Runs (sseq s t) st Q) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval s st m c) (R m))) =>
+    x (Runs (sseq s t) st Q) (fun (c1 : Cost) (y : And (Eval s st m c1) (R m)) =>
+      y (Runs (sseq s t) st Q) (fun (e1 : Eval s st m c1) (r1 : R m) =>
+        h2 m r1 (Runs (sseq s t) st Q) (fun (m2 : MSt) (x2 : Ex Cost (fun (c : Cost) => And (Eval t m m2 c) (Q m2))) =>
+          x2 (Runs (sseq s t) st Q) (fun (c2 : Cost) (y2 : And (Eval t m m2 c2) (Q m2)) =>
+            y2 (Runs (sseq s t) st Q) (fun (e2 : Eval t m m2 c2) (q : Q m2) =>
+              @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (sseq s t) st st2 c) (Q st2))) m2
+                (@ex_intro Cost (fun (c : Cost) => And (Eval (sseq s t) st m2 c) (Q m2)) (costAdd c1 c2)
+                  (@and_intro (Eval (sseq s t) st m2 (costAdd c1 c2)) (Q m2) (@eval_seq s t st m m2 c1 c2 e1 e2) q))))))))
+# Loop rule with a decreasing measure (Lean `Runs.loop`).
+def FmLoopOk : Nat -> Stmt -> (Nat -> MSt -> Prop) -> (MSt -> Prop) -> Nat -> Prop := fun (r : Nat) (b : Stmt) (I : Nat -> MSt -> Prop) (Q : MSt -> Prop) (n : Nat) =>
+  forall (st : MSt), I n st -> Runs (swhile r b) st Q
+theorem runs_loop {r : Nat} {b : Stmt} (I : Nat -> MSt -> Prop) (Q : MSt -> Prop)
+    (hx : forall (n : Nat) (st : MSt), I n st -> Eq Nat (sregs st r) zero -> Q st)
+    (hs : forall (n : Nat) (st : MSt), I n st -> Not (Eq Nat (sregs st r) zero) -> Runs b st (I (pred n)))
+    (hd : forall (n : Nat) (st : MSt), I n st -> Not (Eq Nat (sregs st r) zero) -> Not (Eq Nat n zero)) :
+    forall (n : Nat), FmLoopOk r b I Q n :=
+  natInd (FmLoopOk r b I Q)
+    (fun (st : MSt) (hi : I zero st) => zero_or_nz (sregs st r) (Runs (swhile r b) st Q)
+      (fun (z : Eq Nat (sregs st r) zero) => @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) st st2 c) (Q st2))) st
+        (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) st st c) (Q st)) brC (@and_intro (Eval (swhile r b) st st brC) (Q st) (@eval_w_z r b st z) (hx zero st hi z))))
+      (fun (nz : Not (Eq Nat (sregs st r) zero)) => hd zero st hi nz (eq_refl zero) (Runs (swhile r b) st Q)))
+    (fun (n : Nat) (ih : FmLoopOk r b I Q n) (st : MSt) (hi : I (succ n) st) => zero_or_nz (sregs st r) (Runs (swhile r b) st Q)
+      (fun (z : Eq Nat (sregs st r) zero) => @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) st st2 c) (Q st2))) st
+        (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) st st c) (Q st)) brC (@and_intro (Eval (swhile r b) st st brC) (Q st) (@eval_w_z r b st z) (hx (succ n) st hi z))))
+      (fun (nz : Not (Eq Nat (sregs st r) zero)) =>
+        hs (succ n) st hi nz (Runs (swhile r b) st Q) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval b st m c) (I n m))) =>
+          x (Runs (swhile r b) st Q) (fun (c1 : Cost) (y : And (Eval b st m c1) (I n m)) =>
+            y (Runs (swhile r b) st Q) (fun (e1 : Eval b st m c1) (i1 : I n m) =>
+              ih m i1 (Runs (swhile r b) st Q) (fun (m2 : MSt) (x2 : Ex Cost (fun (c : Cost) => And (Eval (swhile r b) m m2 c) (Q m2))) =>
+                x2 (Runs (swhile r b) st Q) (fun (c2 : Cost) (y2 : And (Eval (swhile r b) m m2 c2) (Q m2)) =>
+                  y2 (Runs (swhile r b) st Q) (fun (e2 : Eval (swhile r b) m m2 c2) (q : Q m2) =>
+                    @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) st st2 c) (Q st2))) m2
+                      (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) st m2 c) (Q m2)) (costAdd (costAdd (costAdd brC c1) brC) c2)
+                        (@and_intro (Eval (swhile r b) st m2 (costAdd (costAdd (costAdd brC c1) brC) c2)) (Q m2)
+                          (@eval_w_nz r b st m m2 c1 c2 nz e1 e2) q))))))))))
+
+# ---------------------------------------------------------------------------
+# Memory blocks and updates.
+def fmAt : (Nat -> Nat) -> Nat -> NList -> Prop := fun (m : Nat -> Nat) (a : Nat) (xs : NList) =>
+  listRec (fun (l : NList) => Nat -> Prop) (fun (b : Nat) => Truth) (fun (h : Nat) (t : NList) (r : Nat -> Prop) (b : Nat) => And (Eq Nat (m b) h) (r (succ b))) xs a
+theorem fm_beq_refl (a : Nat) : Holds (beq a a) := beq_complete a a (eqNat_refl a)
+theorem fm_upd_hit (m : Nat -> Nat) (a v : Nat) : Eq Nat (upd m a v a) v := pick_t Nat (beq a a) v (m a) (fm_beq_refl a)
+theorem fm_lt_ne (k a : Nat) (h : Lt k a) : Same (beq a k) no :=
+  bit_cases (beq a k) (Same (beq a k) no)
+    (fun (y : Same (beq a k) yes) => lt_irrefl k (Same (beq a k) no) (beq_sound a k y (fun (z : Nat) => Lt k z) h))
+    (fun (n : Same (beq a k) no) => n)
+theorem fm_upd_miss (m : Nat -> Nat) (a v k : Nat) (h : Lt k a) : Eq Nat (upd m a v k) (m k) := pick_f Nat (beq a k) v (m k) (fm_lt_ne k a h)
+theorem fm_lt_succ (k a : Nat) (h : Lt k a) : Lt k (succ a) := le_trans k (succ k) a (le_succ k) h
+theorem fm_lt_self (a : Nat) : Lt a (succ a) := le_refl a
+theorem fm_lt_add_succ (a n : Nat) : Lt a (add a (succ n)) := le_add_r a n
+theorem fm_succ_add (a n : Nat) : Eq Nat (add (succ a) n) (add a (succ n)) := succ_add n a
+def FmAtFr : NList -> Prop := fun (xs : NList) => forall (m m2 : Nat -> Nat) (a : Nat), fmAt m a xs ->
+  (forall (k : Nat), Lt k (add a (fsLen xs)) -> Eq Nat (m2 k) (m k)) -> fmAt m2 a xs
+theorem fm_at_frame : forall (xs : NList), FmAtFr xs :=
+  fsNInd FmAtFr (fun (m m2 : Nat -> Nat) (a : Nat) (h : Truth) (f : forall (k : Nat), Lt k a -> Eq Nat (m2 k) (m k)) => h)
+    (fun (x : Nat) (t : NList) (ih : FmAtFr t) (m m2 : Nat -> Nat) (a : Nat) (h : And (Eq Nat (m a) x) (fmAt m (succ a) t))
+        (f : forall (k : Nat), Lt k (add a (succ (fsLen t))) -> Eq Nat (m2 k) (m k)) =>
+      h (fmAt m2 a (cons x t)) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) t) =>
+        @and_intro (Eq Nat (m2 a) x) (fmAt m2 (succ a) t)
+          (@eq_trans Nat (m2 a) (m a) x (f a (fm_lt_add_succ a (fsLen t))) h1)
+          (ih m m2 (succ a) h2 (fun (k : Nat) (hk : Lt k (add (succ a) (fsLen t))) =>
+            f k (@eq_subst Nat (add (succ a) (fsLen t)) (add a (succ (fsLen t))) (fun (z : Nat) => Lt k z) (fm_succ_add a (fsLen t)) hk)))))
+theorem fm_at_shift (m : Nat -> Nat) (a b : Nat) (xs : NList) (e : Eq Nat a b) (h : fmAt m a xs) : fmAt m b xs :=
+  @eq_subst Nat a b (fun (z : Nat) => fmAt m z xs) e h
+def FmAtApp : NList -> Prop := fun (xs : NList) => forall (m : Nat -> Nat) (a : Nat) (ys : NList), fmAt m a xs -> fmAt m (add a (fsLen xs)) ys -> fmAt m a (kaApp xs ys)
+theorem fm_at_app : forall (xs : NList), FmAtApp xs :=
+  fsNInd FmAtApp (fun (m : Nat -> Nat) (a : Nat) (ys : NList) (h : Truth) (hy : fmAt m a ys) => hy)
+    (fun (x : Nat) (t : NList) (ih : FmAtApp t) (m : Nat -> Nat) (a : Nat) (ys : NList) (h : And (Eq Nat (m a) x) (fmAt m (succ a) t)) (hy : fmAt m (add a (succ (fsLen t))) ys) =>
+      h (fmAt m a (cons x (kaApp t ys))) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) t) =>
+        @and_intro (Eq Nat (m a) x) (fmAt m (succ a) (kaApp t ys)) h1
+          (ih m (succ a) ys h2 (fm_at_shift m (add a (succ (fsLen t))) (add (succ a) (fsLen t)) ys (@eq_symm Nat (add (succ a) (fsLen t)) (add a (succ (fsLen t))) (fm_succ_add a (fsLen t))) hy))))
+
+# ---------------------------------------------------------------------------
+# emitL: append words at Q, touching only registers 2 and 9.
+def FmRF : Heap -> Heap -> Prop := fun (r r2 : Heap) => forall (j : Nat), Same (beq two j) no -> Same (beq fmNine j) no -> Eq Nat (r2 j) (r j)
+def FmEQ : NList -> MSt -> MSt -> Prop := fun (vs : NList) (st st2 : MSt) =>
+  And (Eq Nat (sregs st2 two) (add (sregs st two) (fsLen vs))) (And (FmRF (sregs st) (sregs st2))
+    (And (fmAt (smem st2) (sregs st two) vs) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a))))
+def FmEP : NList -> Prop := fun (vs : NList) => forall (st : MSt), Eq Nat (sregs st eight) one -> FmEQ vs st (fmRun (fmEmitL vs) st)
+theorem fm_emit_step (v : Nat) (vs : NList) (st : MSt) (h8 : Eq Nat (sregs st eight) one) (st2 : MSt)
+    (ih : FmEQ vs (fmRun (fmEmitW v) st) st2) : FmEQ (cons v vs) st st2 :=
+  ih (FmEQ (cons v vs) st st2) (fun (e2 : Eq Nat (sregs st2 two) (add (add (sregs st two) (sregs st eight)) (fsLen vs)))
+      (rest : And (FmRF (sregs (fmRun (fmEmitW v) st)) (sregs st2)) (And (fmAt (smem st2) (add (sregs st two) (sregs st eight)) vs)
+        (forall (a : Nat), Lt a (add (sregs st two) (sregs st eight)) -> Eq Nat (smem st2 a) (upd (smem st) (sregs st two) v a)))) =>
+    rest (FmEQ (cons v vs) st st2) (fun (rf : FmRF (sregs (fmRun (fmEmitW v) st)) (sregs st2))
+      (rest2 : And (fmAt (smem st2) (add (sregs st two) (sregs st eight)) vs)
+        (forall (a : Nat), Lt a (add (sregs st two) (sregs st eight)) -> Eq Nat (smem st2 a) (upd (smem st) (sregs st two) v a))) =>
+    rest2 (FmEQ (cons v vs) st st2) (fun (at1 : fmAt (smem st2) (add (sregs st two) (sregs st eight)) vs)
+      (mf : forall (a : Nat), Lt a (add (sregs st two) (sregs st eight)) -> Eq Nat (smem st2 a) (upd (smem st) (sregs st two) v a)) =>
+    @eq_subst Nat one (sregs st eight) (fun (z : Nat) =>
+        Eq Nat (sregs st2 two) (add (add (sregs st two) z) (fsLen vs)) -> fmAt (smem st2) (add (sregs st two) z) vs ->
+        (forall (a : Nat), Lt a (add (sregs st two) z) -> Eq Nat (smem st2 a) (upd (smem st) (sregs st two) v a)) -> FmEQ (cons v vs) st st2)
+      (@eq_symm Nat (sregs st eight) one h8)
+      (fun (e2b : Eq Nat (sregs st2 two) (add (succ (sregs st two)) (fsLen vs))) (at2 : fmAt (smem st2) (succ (sregs st two)) vs)
+          (mf2 : forall (a : Nat), Lt a (succ (sregs st two)) -> Eq Nat (smem st2 a) (upd (smem st) (sregs st two) v a)) =>
+        @and_intro (Eq Nat (sregs st2 two) (add (sregs st two) (succ (fsLen vs)))) (And (FmRF (sregs st) (sregs st2))
+            (And (fmAt (smem st2) (sregs st two) (cons v vs)) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a))))
+          (@eq_trans Nat (sregs st2 two) (add (succ (sregs st two)) (fsLen vs)) (add (sregs st two) (succ (fsLen vs))) e2b (fm_succ_add (sregs st two) (fsLen vs)))
+          (@and_intro (FmRF (sregs st) (sregs st2)) (And (fmAt (smem st2) (sregs st two) (cons v vs)) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a)))
+            (fun (j : Nat) (n2 : Same (beq two j) no) (n9 : Same (beq fmNine j) no) =>
+              @eq_trans Nat (sregs st2 j) (sregs (fmRun (fmEmitW v) st) j) (sregs st j) (rf j n2 n9)
+                (@eq_trans Nat (sregs (fmRun (fmEmitW v) st) j) (upd (sregs st) fmNine v j) (sregs st j)
+                  (pick_f Nat (beq two j) (add (sregs st two) (sregs st eight)) (upd (sregs st) fmNine v j) n2)
+                  (pick_f Nat (beq fmNine j) v (sregs st j) n9)))
+            (@and_intro (fmAt (smem st2) (sregs st two) (cons v vs)) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a))
+              (@and_intro (Eq Nat (smem st2 (sregs st two)) v) (fmAt (smem st2) (succ (sregs st two)) vs)
+                (@eq_trans Nat (smem st2 (sregs st two)) (upd (smem st) (sregs st two) v (sregs st two)) v (mf2 (sregs st two) (fm_lt_self (sregs st two))) (fm_upd_hit (smem st) (sregs st two) v))
+                at2)
+              (fun (a : Nat) (ha : Lt a (sregs st two)) =>
+                @eq_trans Nat (smem st2 a) (upd (smem st) (sregs st two) v a) (smem st a) (mf2 a (fm_lt_succ a (sregs st two) ha)) (fm_upd_miss (smem st) (sregs st two) v a ha)))))
+      e2 at1 mf)))
+theorem fm_emit : forall (vs : NList), FmEP vs :=
+  fsNInd FmEP
+    (fun (st : MSt) (h8 : Eq Nat (sregs st eight) one) =>
+      @and_intro (Eq Nat (sregs st two) (sregs st two)) (And (FmRF (sregs st) (sregs st)) (And Truth (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st a) (smem st a))))
+        (eq_refl (sregs st two)) (@and_intro (FmRF (sregs st) (sregs st)) (And Truth (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st a) (smem st a)))
+          (fun (j : Nat) (n2 : Same (beq two j) no) (n9 : Same (beq fmNine j) no) => eq_refl (sregs st j))
+          (@and_intro Truth (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st a) (smem st a)) truth (fun (a : Nat) (ha : Lt a (sregs st two)) => eq_refl (smem st a)))))
+    (fun (v : Nat) (vs : NList) (ih : FmEP vs) (st : MSt) (h8 : Eq Nat (sregs st eight) one) =>
+      fm_emit_step v vs st h8 (fmRun (fmEmitL vs) (fmRun (fmEmitW v) st)) (ih (fmRun (fmEmitW v) st) h8))
+
+def fmXInd : forall (C : fsX -> Prop), (forall (k z : Nat) (o : NList), C (fsMkX k z o)) -> forall (x : fsX), C x := %rec
+def fmXK : fsX -> Nat := fsXRec (fun (x : fsX) => Nat) (fun (k z : Nat) (o : NList) => k)
+def fmXZ : fsX -> Nat := fsXRec (fun (x : fsX) => Nat) (fun (k z : Nat) (o : NList) => z)
+def fmHas : fsON -> Nat := optionRec Nat (fun (o : fsON) => Nat) zero (fun (v : Nat) => one)
+
+# Representation of the transducer state (Lean `Rep`).
+def FmRep : Nat -> fsON -> fsX -> MSt -> Prop := fun (inn : Nat) (acc : fsON) (x : fsX) (st : MSt) =>
+  forall (R : Prop), (Eq Nat (sregs st four) (fsGetD0 acc) -> Eq Nat (sregs st five) (fmHas acc) -> Eq Nat (sregs st six) (fmXK x) ->
+    Eq Nat (sregs st seven) (fmXZ x) -> Le (fmXZ x) one -> Eq Nat (sregs st eight) one ->
+    Eq Nat (sregs st two) (add inn (fsLen (fsXOut x))) -> fmAt (smem st) inn (fsXOut x) -> R) -> R
+theorem fm_rep_mk {inn : Nat} {acc : fsON} {x : fsX} {st : MSt} (hv : Eq Nat (sregs st four) (fsGetD0 acc)) (hh : Eq Nat (sregs st five) (fmHas acc))
+    (hk : Eq Nat (sregs st six) (fmXK x)) (hz : Eq Nat (sregs st seven) (fmXZ x)) (zle : Le (fmXZ x) one) (h1 : Eq Nat (sregs st eight) one)
+    (hq : Eq Nat (sregs st two) (add inn (fsLen (fsXOut x)))) (ho : fmAt (smem st) inn (fsXOut x)) : FmRep inn acc x st :=
+  fun (R : Prop) (k : Eq Nat (sregs st four) (fsGetD0 acc) -> Eq Nat (sregs st five) (fmHas acc) -> Eq Nat (sregs st six) (fmXK x) ->
+    Eq Nat (sregs st seven) (fmXZ x) -> Le (fmXZ x) one -> Eq Nat (sregs st eight) one ->
+    Eq Nat (sregs st two) (add inn (fsLen (fsXOut x))) -> fmAt (smem st) inn (fsXOut x) -> R) => k hv hh hk hz zle h1 hq ho
+# Frame: the text pointer, the current character and everything below IN.
+def FmFr : Nat -> MSt -> MSt -> Prop := fun (inn : Nat) (st st2 : MSt) =>
+  And (Eq Nat (sregs st2 one) (sregs st one)) (And (Eq Nat (sregs st2 three) (sregs st three)) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)))
+theorem fm_fr_mk {inn : Nat} {st st2 : MSt} (h1 : Eq Nat (sregs st2 one) (sregs st one)) (h3 : Eq Nat (sregs st2 three) (sregs st three))
+    (hm : forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)) : FmFr inn st st2 :=
+  @and_intro (Eq Nat (sregs st2 one) (sregs st one)) (And (Eq Nat (sregs st2 three) (sregs st three)) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a))) h1
+    (@and_intro (Eq Nat (sregs st2 three) (sregs st three)) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)) h3 hm)
+theorem fm_fr_trans {inn : Nat} {a b c : MSt} (f1 : FmFr inn a b) (f2 : FmFr inn b c) : FmFr inn a c :=
+  f1 (FmFr inn a c) (fun (x1 : Eq Nat (sregs b one) (sregs a one)) (y1 : And (Eq Nat (sregs b three) (sregs a three)) (forall (k : Nat), Lt k inn -> Eq Nat (smem b k) (smem a k))) =>
+  y1 (FmFr inn a c) (fun (x3 : Eq Nat (sregs b three) (sregs a three)) (xm : forall (k : Nat), Lt k inn -> Eq Nat (smem b k) (smem a k)) =>
+  f2 (FmFr inn a c) (fun (z1 : Eq Nat (sregs c one) (sregs b one)) (y2 : And (Eq Nat (sregs c three) (sregs b three)) (forall (k : Nat), Lt k inn -> Eq Nat (smem c k) (smem b k))) =>
+  y2 (FmFr inn a c) (fun (z3 : Eq Nat (sregs c three) (sregs b three)) (zm : forall (k : Nat), Lt k inn -> Eq Nat (smem c k) (smem b k)) =>
+    @fm_fr_mk inn a c (@eq_trans Nat (sregs c one) (sregs b one) (sregs a one) z1 x1) (@eq_trans Nat (sregs c three) (sregs b three) (sregs a three) z3 x3)
+      (fun (k : Nat) (hk : Lt k inn) => @eq_trans Nat (smem c k) (smem b k) (smem a k) (zm k hk) (xm k hk))))))
+def FmRF2 : MSt -> MSt -> Prop := fun (st st2 : MSt) => FmFr zero st st2
+theorem fm_lt_add (a inn n : Nat) (h : Lt a inn) : Lt a (add inn n) := le_trans (succ a) inn (add inn n) h (le_add_r inn n)
+theorem fm_len_app : forall (a b : NList), Eq Nat (fsLen (kaApp a b)) (add (fsLen a) (fsLen b)) :=
+  fsNInd (fun (a : NList) => forall (b : NList), Eq Nat (fsLen (kaApp a b)) (add (fsLen a) (fsLen b)))
+    (fun (b : NList) => @eq_symm Nat (add zero (fsLen b)) (fsLen b) (zero_add (fsLen b)))
+    (fun (h : Nat) (t : NList) (ih : forall (b : NList), Eq Nat (fsLen (kaApp t b)) (add (fsLen t) (fsLen b))) (b : NList) =>
+      @eq_trans Nat (succ (fsLen (kaApp t b))) (succ (add (fsLen t) (fsLen b))) (add (succ (fsLen t)) (fsLen b))
+        (@eq_congr Nat Nat (fsLen (kaApp t b)) (add (fsLen t) (fsLen b)) succ (ih b))
+        (@eq_symm Nat (add (succ (fsLen t)) (fsLen b)) (succ (add (fsLen t) (fsLen b))) (succ_add (fsLen b) (fsLen t))))
+theorem fm_q_app (inn : Nat) (o t : NList) : Eq Nat (add (add inn (fsLen o)) (fsLen t)) (add inn (fsLen (kaApp o t))) :=
+  @eq_trans Nat (add (add inn (fsLen o)) (fsLen t)) (add inn (add (fsLen o) (fsLen t))) (add inn (fsLen (kaApp o t)))
+    (add_assoc inn (fsLen o) (fsLen t)) (@eq_congr Nat Nat (add (fsLen o) (fsLen t)) (fsLen (kaApp o t)) (add inn) (@eq_symm Nat (fsLen (kaApp o t)) (add (fsLen o) (fsLen t)) (fm_len_app o t)))
+# Appending t at Q keeps the representation (out := out ++ t).
+theorem fm_out_app (inn : Nat) (o t : NList) (st st2 : MSt) (hq : Eq Nat (sregs st two) (add inn (fsLen o))) (ho : fmAt (smem st) inn o)
+    (he : FmEQ t st st2) (R : Prop)
+    (k : Eq Nat (sregs st2 two) (add inn (fsLen (kaApp o t))) -> FmRF (sregs st) (sregs st2) -> fmAt (smem st2) inn (kaApp o t) ->
+      (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)) -> R) : R :=
+  he R (fun (e2 : Eq Nat (sregs st2 two) (add (sregs st two) (fsLen t)))
+      (r1 : And (FmRF (sregs st) (sregs st2)) (And (fmAt (smem st2) (sregs st two) t) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a)))) =>
+    r1 R (fun (rf : FmRF (sregs st) (sregs st2)) (r2 : And (fmAt (smem st2) (sregs st two) t) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a))) =>
+    r2 R (fun (at1 : fmAt (smem st2) (sregs st two) t) (mf : forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a)) =>
+      k (@eq_trans Nat (sregs st2 two) (add (add inn (fsLen o)) (fsLen t)) (add inn (fsLen (kaApp o t)))
+           (@eq_trans Nat (sregs st2 two) (add (sregs st two) (fsLen t)) (add (add inn (fsLen o)) (fsLen t)) e2 (@eq_congr Nat Nat (sregs st two) (add inn (fsLen o)) (fun (z : Nat) => add z (fsLen t)) hq))
+           (fm_q_app inn o t))
+        rf
+        (fm_at_app o (smem st2) inn t
+          (fm_at_frame o (smem st) (smem st2) inn ho (fun (a : Nat) (ha : Lt a (add inn (fsLen o))) => mf a (@eq_subst Nat (add inn (fsLen o)) (sregs st two) (fun (z : Nat) => Lt a z) (@eq_symm Nat (sregs st two) (add inn (fsLen o)) hq) ha)))
+          (fm_at_shift (smem st2) (sregs st two) (add inn (fsLen o)) t hq at1))
+        (fun (a : Nat) (ha : Lt a inn) => mf a (@eq_subst Nat (add inn (fsLen o)) (sregs st two) (fun (z : Nat) => Lt a z) (@eq_symm Nat (sregs st two) (add inn (fsLen o)) hq) (fm_lt_add a inn (fsLen o) ha))))))
+def fmNo : Same no no := fun (P : Bit -> Prop) (p : P no) => p
+def FmKwPost : Nat -> fsX -> fsKw -> MSt -> Prop := fun (inn : Nat) (x : fsX) (k : fsKw) (st : MSt) =>
+  And (FmRep inn (none Nat) (fsTokStep x (fsTkw k)) (fmRun (fmKwCode k) st)) (FmFr inn st (fmRun (fmKwCode k) st))
+theorem fm_kwz_le : forall (k : fsKw), Le (fsKwZ k) one := fsKwInd (fun (k : fsKw) => Le (fsKwZ k) one) decide decide decide decide decide decide decide decide decide decide
+theorem fm_kwcode_mk (inn : Nat) (k : fsKw) (K Z : Nat) (o : NList) (st : MSt) (hr : FmRep inn (none Nat) (fsMkX K Z o) st) : FmKwPost inn (fsMkX K Z o) k st :=
+  hr (FmKwPost inn (fsMkX K Z o) k st) (fun (hv : Eq Nat (sregs st four) zero) (hh : Eq Nat (sregs st five) zero) (hk : Eq Nat (sregs st six) K)
+      (hz : Eq Nat (sregs st seven) Z) (zle : Le Z one) (h1 : Eq Nat (sregs st eight) one) (hq : Eq Nat (sregs st two) (add inn (fsLen o))) (ho : fmAt (smem st) inn o) =>
+    fm_out_app inn o (fsKwTmpl k) st (fmRun (fmEmitL (fsKwTmpl k)) st) hq ho (fm_emit (fsKwTmpl k) st h1) (FmKwPost inn (fsMkX K Z o) k st)
+      (fun (q2 : Eq Nat (sregs (fmRun (fmEmitL (fsKwTmpl k)) st) two) (add inn (fsLen (kaApp o (fsKwTmpl k)))))
+          (rf : FmRF (sregs st) (sregs (fmRun (fmEmitL (fsKwTmpl k)) st))) (o2 : fmAt (smem (fmRun (fmEmitL (fsKwTmpl k)) st)) inn (kaApp o (fsKwTmpl k)))
+          (mf : forall (a : Nat), Lt a inn -> Eq Nat (smem (fmRun (fmEmitL (fsKwTmpl k)) st) a) (smem st a)) =>
+        @and_intro (FmRep inn (none Nat) (fsMkX (fsKwK k) (fsKwZ k) (kaApp o (fsKwTmpl k))) (fmRun (fmKwCode k) st)) (FmFr inn st (fmRun (fmKwCode k) st))
+          (@fm_rep_mk inn (none Nat) (fsMkX (fsKwK k) (fsKwZ k) (kaApp o (fsKwTmpl k))) (fmRun (fmKwCode k) st)
+            (@eq_trans Nat (sregs (fmRun (fmEmitL (fsKwTmpl k)) st) four) (sregs st four) zero (rf four fmNo fmNo) hv)
+            (@eq_trans Nat (sregs (fmRun (fmEmitL (fsKwTmpl k)) st) five) (sregs st five) zero (rf five fmNo fmNo) hh)
+            (eq_refl (fsKwK k)) (eq_refl (fsKwZ k)) (fm_kwz_le k)
+            (@eq_trans Nat (sregs (fmRun (fmEmitL (fsKwTmpl k)) st) eight) (sregs st eight) one (rf eight fmNo fmNo) h1)
+            q2 o2)
+          (@fm_fr_mk inn st (fmRun (fmKwCode k) st) (rf one fmNo fmNo) (rf three fmNo fmNo) mf)))
+theorem fm_kwcode (inn : Nat) (k : fsKw) : forall (x : fsX) (st : MSt), FmRep inn (none Nat) x st -> FmKwPost inn x k st :=
+  fmXInd (fun (x : fsX) => forall (st : MSt), FmRep inn (none Nat) x st -> FmKwPost inn x k st)
+    (fun (K Z : Nat) (o : NList) (st : MSt) (hr : FmRep inn (none Nat) (fsMkX K Z o) st) => fm_kwcode_mk inn k K Z o st hr)
+
+# ---------------------------------------------------------------------------
+# Zero tests: r9 = (a - c) + (c - b) is zero iff a <= c <= b.
+theorem fm_same_sym {a b : Bit} (h : Same a b) : Same b a := h (fun (z : Bit) => Same z a) (fun (P : Bit -> Prop) (p : P a) => p)
+theorem fm_isz_add (x : Nat) : forall (y : Nat), Eq Bit (isZero (add x y)) (andB (isZero x) (isZero y)) :=
+  natInd (fun (y : Nat) => Eq Bit (isZero (add x y)) (andB (isZero x) (isZero y)))
+    (bitInd (fun (z : Bit) => Eq Bit z (pick Bit z yes no)) (eq_refl yes) (eq_refl no) (isZero x))
+    (fun (y : Nat) (ih : Eq Bit (isZero (add x y)) (andB (isZero x) (isZero y))) =>
+      bitInd (fun (z : Bit) => Eq Bit no (pick Bit z no no)) (eq_refl no) (eq_refl no) (isZero x))
+theorem fm_isz_nz : forall (v : Nat), Not (Eq Nat v zero) -> Eq Bit (isZero v) no :=
+  natInd (fun (v : Nat) => Not (Eq Nat v zero) -> Eq Bit (isZero v) no)
+    (fun (h : Not (Eq Nat zero zero)) => h (eq_refl zero) (Eq Bit yes no))
+    (fun (v : Nat) (ih : Not (Eq Nat v zero) -> Eq Bit (isZero v) no) (h : Not (Eq Nat (succ v) zero)) => eq_refl no)
+theorem fm_sub0_le (a c : Nat) (h : Eq Nat (natSub a c) zero) : Le a c :=
+  rw_le a (add (natSub a c) c) a c (eq_refl a)
+    (@eq_trans Nat (add (natSub a c) c) (add zero c) c (@eq_congr Nat Nat (natSub a c) zero (fun (z : Nat) => add z c) h) (zero_add c))
+    (le_sub_add a c)
+theorem fm_isz_sub (a c : Nat) : Eq Bit (isZero (natSub a c)) (leb a c) :=
+  bit_cases (leb a c) (Eq Bit (isZero (natSub a c)) (leb a c))
+    (fun (y : Same (leb a c) yes) => fm_same_sym y (fun (z : Bit) => Eq Bit (isZero (natSub a c)) z)
+      (@eq_subst Nat zero (natSub a c) (fun (z : Nat) => Eq Bit (isZero z) yes) (@eq_symm Nat (natSub a c) zero (sub_eq_zero c a y)) (eq_refl yes)))
+    (fun (n : Same (leb a c) no) => fm_same_sym n (fun (z : Bit) => Eq Bit (isZero (natSub a c)) z)
+      (zero_or_nz (natSub a c) (Eq Bit (isZero (natSub a c)) no)
+        (fun (z : Eq Nat (natSub a c) zero) => bit_no_not (leb a c) n (fm_sub0_le a c z) (Eq Bit (isZero (natSub a c)) no))
+        (fun (nz : Not (Eq Nat (natSub a c) zero)) => fm_isz_nz (natSub a c) nz)))
+theorem fm_isz_rng (a c b : Nat) : Eq Bit (isZero (add (natSub a c) (natSub c b))) (andB (leb a c) (leb c b)) :=
+  @eq_trans Bit (isZero (add (natSub a c) (natSub c b))) (andB (isZero (natSub a c)) (isZero (natSub c b))) (andB (leb a c) (leb c b))
+    (fm_isz_add (natSub a c) (natSub c b))
+    (@eq_trans Bit (andB (isZero (natSub a c)) (isZero (natSub c b))) (andB (leb a c) (isZero (natSub c b))) (andB (leb a c) (leb c b))
+      (@eq_congr Bit Bit (isZero (natSub a c)) (leb a c) (fun (z : Bit) => andB z (isZero (natSub c b))) (fm_isz_sub a c))
+      (@eq_congr Bit Bit (isZero (natSub c b)) (leb c b) (andB (leb a c)) (fm_isz_sub c b)))
+theorem fm_and_leb (n c : Nat) : Eq Bit (andB (leb n c) (leb c n)) (beq c n) :=
+  bit_cases (beq c n) (Eq Bit (andB (leb n c) (leb c n)) (beq c n))
+    (fun (y : Same (beq c n) yes) =>
+      beq_sound c n y (fun (z : Nat) => Eq Bit (andB (leb z c) (leb c z)) (beq c z))
+        (@eq_trans Bit (andB (leb c c) (leb c c)) yes (beq c c)
+          (@eq_subst Bit yes (leb c c) (fun (z : Bit) => Eq Bit (andB z z) yes) (@fm_same_sym (leb c c) yes (le_refl c)) (eq_refl yes))
+          (@fm_same_sym (beq c c) yes (beq_refl c))))
+    (fun (n0 : Same (beq c n) no) =>
+      bit_cases (andB (leb n c) (leb c n)) (Eq Bit (andB (leb n c) (leb c n)) (beq c n))
+        (fun (y : Same (andB (leb n c) (leb c n)) yes) =>
+          bit_no_not (beq c n) n0 (beq_complete c n (le_antisymm c n (land_r (leb n c) (leb c n) y) (land_l (leb n c) (leb c n) y))) (Eq Bit (andB (leb n c) (leb c n)) (beq c n)))
+        (fun (m0 : Same (andB (leb n c) (leb c n)) no) => @eq_trans Bit (andB (leb n c) (leb c n)) no (beq c n) m0 (fm_same_sym n0)))
+theorem fm_eqt (n c : Nat) : Eq Bit (isZero (add (natSub n c) (natSub c n))) (beq c n) :=
+  @eq_trans Bit (isZero (add (natSub n c) (natSub c n))) (andB (leb n c) (leb c n)) (beq c n) (fm_isz_rng n c n) (fm_and_leb n c)
+
+# ---------------------------------------------------------------------------
+# The keyword chain (Lean `kwChain_spec`).
+def fmFindX : fmKwL -> Nat -> fsX -> fsX := fun (ks : fmKwL) (c : Nat) => lrec fsKw (fun (l : fmKwL) => fsX -> fsX) (fun (x : fsX) => x)
+  (fun (k : fsKw) (ks2 : fmKwL) (r : fsX -> fsX) (x : fsX) => pick fsX (beq c (fsKwCode k)) (fsTokStep x (fsTkw k)) (r x)) ks
+def FmChP : Nat -> MSt -> fsX -> MSt -> Prop := fun (inn : Nat) (st : MSt) (x : fsX) (z : MSt) => And (FmRep inn (none Nat) x z) (FmFr inn st z)
+def FmChS : Nat -> Nat -> fmKwL -> Prop := fun (inn c : Nat) (ks : fmKwL) =>
+  forall (x : fsX) (st : MSt), FmRep inn (none Nat) x st -> Eq Nat (sregs st three) c -> FmChP inn st (fmFindX ks c x) (fmRun (fmKwChain ks) st)
+def fmEqSt : Nat -> MSt -> MSt := fun (n : Nat) (st : MSt) => fmRun (fmEqTest n) st
+theorem fm_fr_eq (inn n : Nat) (st : MSt) : FmFr inn st (fmEqSt n st) :=
+  @fm_fr_mk inn st (fmEqSt n st) (eq_refl (sregs st one)) (eq_refl (sregs st three)) (fun (a : Nat) (h : Lt a inn) => eq_refl (smem st a))
+theorem fm_chp_trans {inn : Nat} {st st1 : MSt} {x : fsX} {z : MSt} (f : FmFr inn st st1) (h : FmChP inn st1 x z) : FmChP inn st x z :=
+  h (FmChP inn st x z) (fun (r : FmRep inn (none Nat) x z) (f2 : FmFr inn st1 z) =>
+    @and_intro (FmRep inn (none Nat) x z) (FmFr inn st z) r (@fm_fr_trans inn st st1 z f f2))
+theorem fm_chain_step (inn c : Nat) (k : fsKw) (ks : fmKwL) (ih : FmChS inn c ks) : FmChS inn c (consL fsKw k ks) :=
+  fun (x : fsX) (st : MSt) (hr : FmRep inn (none Nat) x st) (hc : Eq Nat (sregs st three) c) =>
+    @eq_subst Bit (beq (sregs st three) (fsKwCode k)) (isZero (sregs (fmEqSt (fsKwCode k) st) fmNine))
+      (fun (z : Bit) => FmChP inn st (pick fsX (beq c (fsKwCode k)) (fsTokStep x (fsTkw k)) (fmFindX ks c x))
+        (pick MSt z (fmRun (fmKwCode k) (fmEqSt (fsKwCode k) st)) (fmRun (fmKwChain ks) (fmEqSt (fsKwCode k) st))))
+      (@eq_symm Bit (isZero (sregs (fmEqSt (fsKwCode k) st) fmNine)) (beq (sregs st three) (fsKwCode k)) (fm_eqt (fsKwCode k) (sregs st three)))
+      (@eq_subst Nat c (sregs st three)
+        (fun (cc : Nat) => FmChP inn st (pick fsX (beq c (fsKwCode k)) (fsTokStep x (fsTkw k)) (fmFindX ks c x))
+          (pick MSt (beq cc (fsKwCode k)) (fmRun (fmKwCode k) (fmEqSt (fsKwCode k) st)) (fmRun (fmKwChain ks) (fmEqSt (fsKwCode k) st))))
+        (@eq_symm Nat (sregs st three) c hc)
+        (bitInd (fun (b : Bit) => FmChP inn st (pick fsX b (fsTokStep x (fsTkw k)) (fmFindX ks c x))
+            (pick MSt b (fmRun (fmKwCode k) (fmEqSt (fsKwCode k) st)) (fmRun (fmKwChain ks) (fmEqSt (fsKwCode k) st))))
+          (@fm_chp_trans inn st (fmEqSt (fsKwCode k) st) (fsTokStep x (fsTkw k)) (fmRun (fmKwCode k) (fmEqSt (fsKwCode k) st))
+            (fm_fr_eq inn (fsKwCode k) st) (fm_kwcode inn k x (fmEqSt (fsKwCode k) st) hr))
+          (@fm_chp_trans inn st (fmEqSt (fsKwCode k) st) (fmFindX ks c x) (fmRun (fmKwChain ks) (fmEqSt (fsKwCode k) st))
+            (fm_fr_eq inn (fsKwCode k) st) (ih x (fmEqSt (fsKwCode k) st) hr hc))
+          (beq c (fsKwCode k))))
+theorem fm_chain (inn c : Nat) : forall (ks : fmKwL), FmChS inn c ks :=
+  lind fsKw (FmChS inn c)
+    (fun (x : fsX) (st : MSt) (hr : FmRep inn (none Nat) x st) (hc : Eq Nat (sregs st three) c) =>
+      @and_intro (FmRep inn (none Nat) x st) (FmFr inn st st) hr
+        (@fm_fr_mk inn st st (eq_refl (sregs st one)) (eq_refl (sregs st three)) (fun (a : Nat) (h : Lt a inn) => eq_refl (smem st a))))
+    (fun (k : fsKw) (ks : fmKwL) (ih : FmChS inn c ks) => fm_chain_step inn c k ks ih)
+def fmTry : fmKwL -> Nat -> fsOKw := fun (ks : fmKwL) (c : Nat) => lrec fsKw (fun (l : fmKwL) => fsOKw) (none fsKw)
+  (fun (k : fsKw) (ks2 : fmKwL) (r : fsOKw) => fsKwTry k c r) ks
+def fmOTok : fsOKw -> fsTL := optionRec fsKw (fun (o : fsOKw) => fsTL) fsTnil (fun (k : fsKw) => fsTcons (fsTkw k) fsTnil)
+theorem fm_find_try (c : Nat) (x : fsX) : forall (ks : fmKwL), Eq fsX (fsTokRun (fmOTok (fmTry ks c)) x) (fmFindX ks c x) :=
+  lind fsKw (fun (ks : fmKwL) => Eq fsX (fsTokRun (fmOTok (fmTry ks c)) x) (fmFindX ks c x)) (eq_refl x)
+    (fun (k : fsKw) (ks : fmKwL) (ih : Eq fsX (fsTokRun (fmOTok (fmTry ks c)) x) (fmFindX ks c x)) =>
+      bitInd (fun (b : Bit) => Eq fsX (fsTokRun (fmOTok (pick fsOKw b (some fsKw k) (fmTry ks c))) x) (pick fsX b (fsTokStep x (fsTkw k)) (fmFindX ks c x)))
+        (eq_refl (fsTokStep x (fsTkw k))) ih (beq c (fsKwCode k)))
+theorem fm_find_all (c : Nat) (x : fsX) : Eq fsX (fsTokRun (fsKwL c) x) (fmFindX fmAllKw c x) := fm_find_try c x fmAllKw
+
+# ---------------------------------------------------------------------------
+# flush (Lean `flush_spec`).
+def FmMQ : NList -> MSt -> MSt -> Prop := fun (vs : NList) (st st2 : MSt) =>
+  And (Eq Nat (sregs st2 two) (add (sregs st two) (fsLen vs))) (And (fmAt (smem st2) (sregs st two) vs) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a)))
+def FmOut : Nat -> NList -> MSt -> Prop := fun (inn : Nat) (o : NList) (st : MSt) =>
+  And (Eq Nat (sregs st two) (add inn (fsLen o))) (fmAt (smem st) inn o)
+theorem fm_out_mq (inn : Nat) (o t : NList) (st st2 : MSt) (h0 : FmOut inn o st) (he : FmMQ t st st2) :
+    And (FmOut inn (kaApp o t) st2) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)) :=
+  h0 (And (FmOut inn (kaApp o t) st2) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)))
+  (fun (hq : Eq Nat (sregs st two) (add inn (fsLen o))) (ho : fmAt (smem st) inn o) =>
+  he (And (FmOut inn (kaApp o t) st2) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)))
+   (fun (e2 : Eq Nat (sregs st2 two) (add (sregs st two) (fsLen t)))
+      (r2 : And (fmAt (smem st2) (sregs st two) t) (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a))) =>
+    r2 (And (FmOut inn (kaApp o t) st2) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a)))
+     (fun (at1 : fmAt (smem st2) (sregs st two) t) (mf : forall (a : Nat), Lt a (sregs st two) -> Eq Nat (smem st2 a) (smem st a)) =>
+      @and_intro (FmOut inn (kaApp o t) st2) (forall (a : Nat), Lt a inn -> Eq Nat (smem st2 a) (smem st a))
+       (@and_intro (Eq Nat (sregs st2 two) (add inn (fsLen (kaApp o t)))) (fmAt (smem st2) inn (kaApp o t))
+        (@eq_trans Nat (sregs st2 two) (add (add inn (fsLen o)) (fsLen t)) (add inn (fsLen (kaApp o t)))
+           (@eq_trans Nat (sregs st2 two) (add (sregs st two) (fsLen t)) (add (add inn (fsLen o)) (fsLen t)) e2 (@eq_congr Nat Nat (sregs st two) (add inn (fsLen o)) (fun (z : Nat) => add z (fsLen t)) hq))
+           (fm_q_app inn o t))
+        (fm_at_app o (smem st2) inn t
+          (fm_at_frame o (smem st) (smem st2) inn ho (fun (a : Nat) (ha : Lt a (add inn (fsLen o))) => mf a (@eq_subst Nat (add inn (fsLen o)) (sregs st two) (fun (z : Nat) => Lt a z) (@eq_symm Nat (sregs st two) (add inn (fsLen o)) hq) ha)))
+          (fm_at_shift (smem st2) (sregs st two) (add inn (fsLen o)) t hq at1)))
+       (fun (a : Nat) (ha : Lt a inn) => mf a (@eq_subst Nat (add inn (fsLen o)) (sregs st two) (fun (z : Nat) => Lt a z) (@eq_symm Nat (sregs st two) (add inn (fsLen o)) hq) (fm_lt_add a inn (fsLen o) ha))))))
+# store r4 at Q, Q += r8
+def fmSA : Stmt := sseq (fmSt two four) (fmAdd two two eight)
+theorem fm_mq_sa (st : MSt) (h8 : Eq Nat (sregs st eight) one) : FmMQ (cons (sregs st four) nil) st (fmRun fmSA st) :=
+  @and_intro (Eq Nat (add (sregs st two) (sregs st eight)) (add (sregs st two) one)) (And (fmAt (upd (smem st) (sregs st two) (sregs st four)) (sregs st two) (cons (sregs st four) nil))
+      (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (upd (smem st) (sregs st two) (sregs st four) a) (smem st a)))
+    (@eq_congr Nat Nat (sregs st eight) one (add (sregs st two)) h8)
+    (@and_intro (fmAt (upd (smem st) (sregs st two) (sregs st four)) (sregs st two) (cons (sregs st four) nil))
+      (forall (a : Nat), Lt a (sregs st two) -> Eq Nat (upd (smem st) (sregs st two) (sregs st four) a) (smem st a))
+      (@and_intro (Eq Nat (upd (smem st) (sregs st two) (sregs st four) (sregs st two)) (sregs st four)) Truth (fm_upd_hit (smem st) (sregs st two) (sregs st four)) truth)
+      (fun (a : Nat) (ha : Lt a (sregs st two)) => fm_upd_miss (smem st) (sregs st two) (sregs st four) a ha))
+def fmPad : Stmt := sseq (fmAdd two two seven) (fmLi seven zero)
+def fmTail : Stmt := sseq (fmLi four zero) (fmLi five zero)
+def fmS5 : MSt -> MSt := fun (s : MSt) => fmRun (fmSub six six eight) (fmRun (fmSt two fmNine) (fmRun (fmLi fmNine zero) s))
+def fmZM : Nat -> MSt -> MSt -> Prop := fun (z : Nat) (s s2 : MSt) =>
+  And (fmAt (smem s2) (sregs s two) (fsZeros z)) (forall (a : Nat), Lt a (sregs s two) -> Eq Nat (smem s2 a) (smem s a))
+theorem fm_zm (z : Nat) (s s2 : MSt) (h : fmAt (upd (smem s) (sregs s two) zero) (sregs s two) (fsZeros z)) :
+    fmZM z s (mst (sregs s2) (upd (smem s) (sregs s two) zero)) :=
+  @and_intro (fmAt (upd (smem s) (sregs s two) zero) (sregs s two) (fsZeros z)) (forall (a : Nat), Lt a (sregs s two) -> Eq Nat (upd (smem s) (sregs s two) zero a) (smem s a))
+    h (fun (a : Nat) (ha : Lt a (sregs s two)) => fm_upd_miss (smem s) (sregs s two) zero a ha)
+theorem fm_nopad_mq (s : MSt) : FmMQ nil s (fmRun fmTail (fmS5 s)) :=
+  @and_intro (Eq Nat (sregs s two) (sregs s two)) (fmZM zero s (fmRun fmTail (fmS5 s))) (eq_refl (sregs s two))
+    (fm_zm zero s (fmRun fmTail (fmS5 s)) truth)
+def FmPadM : MSt -> Nat -> Prop := fun (s : MSt) (z : Nat) => Eq Nat (sregs s seven) z -> Le z one -> FmMQ (fsZeros z) s (fmRun fmTail (fmRun fmPad (fmS5 s)))
+theorem fm_pad_mq (s : MSt) : forall (z : Nat), FmPadM s z :=
+  natInd (FmPadM s)
+    (fun (hz : Eq Nat (sregs s seven) zero) (le : Le zero one) =>
+      @and_intro (Eq Nat (add (sregs s two) (sregs s seven)) (sregs s two)) (fmZM zero s (fmRun fmTail (fmRun fmPad (fmS5 s))))
+        (@eq_congr Nat Nat (sregs s seven) zero (add (sregs s two)) hz) (fm_zm zero s (fmRun fmTail (fmRun fmPad (fmS5 s))) truth))
+    (fun (z : Nat) (ih : FmPadM s z) =>
+      natInd (fun (w : Nat) => FmPadM s (succ w))
+        (fun (hz : Eq Nat (sregs s seven) one) (le : Le one one) =>
+          @and_intro (Eq Nat (add (sregs s two) (sregs s seven)) (add (sregs s two) one)) (fmZM one s (fmRun fmTail (fmRun fmPad (fmS5 s))))
+            (@eq_congr Nat Nat (sregs s seven) one (add (sregs s two)) hz)
+            (fm_zm one s (fmRun fmTail (fmRun fmPad (fmS5 s)))
+              (@and_intro (Eq Nat (upd (smem s) (sregs s two) zero (sregs s two)) zero) Truth (fm_upd_hit (smem s) (sregs s two) zero) truth)))
+        (fun (w : Nat) (ih2 : FmPadM s (succ w)) (hz : Eq Nat (sregs s seven) (succ (succ w))) (le : Le (succ (succ w)) one) =>
+          bit_no_not (leb (succ w) zero) (fun (P : Bit -> Prop) (p : P no) => p) le (FmMQ (fsZeros (succ (succ w))) s (fmRun fmTail (fmRun fmPad (fmS5 s)))))
+        z)
+theorem fm_isz_yes : forall (n : Nat), Eq Bit (isZero n) yes -> Eq Nat n zero :=
+  natInd (fun (n : Nat) => Eq Bit (isZero n) yes -> Eq Nat n zero) (fun (h : Eq Bit yes yes) => eq_refl zero)
+    (fun (n : Nat) (ih : Eq Bit (isZero n) yes -> Eq Nat n zero) (h : Eq Bit no yes) => h (fun (b : Bit) => pick Prop b (Eq Nat (succ n) zero) Truth) truth)
+theorem fm_app_nil (o : NList) (v : Nat) : Eq NList (kaApp (kaApp o (cons v nil)) nil) (kaApp o (cons v nil)) := fs_app_assoc (cons v nil) nil o
+def fmSA2 : MSt -> MSt := fun (st : MSt) => fmRun fmSA st
+def FmFlG : Nat -> NList -> MSt -> Prop := fun (inn : Nat) (o : NList) (st : MSt) =>
+  FmChP inn st (fsTokStep (fsMkX (sregs st six) (sregs st seven) o) (fsTnum (sregs st four))) (fmRun fmFlush st)
+theorem fm_fr_below {inn z : Nat} {o : NList} {st s2 : MSt} (h1 : Eq Nat (sregs s2 one) (sregs st one)) (h3 : Eq Nat (sregs s2 three) (sregs st three))
+    (a : And (FmOut inn (kaApp (kaApp o (cons (sregs st four) nil)) (fsZeros z)) s2) (forall (k : Nat), Lt k inn -> Eq Nat (smem s2 k) (smem (fmSA2 st) k)))
+    (b : forall (k : Nat), Lt k inn -> Eq Nat (smem (fmSA2 st) k) (smem st k)) : FmFr inn st s2 :=
+  a (FmFr inn st s2) (fun (u : FmOut inn (kaApp (kaApp o (cons (sregs st four) nil)) (fsZeros z)) s2) (f : forall (k : Nat), Lt k inn -> Eq Nat (smem s2 k) (smem (fmSA2 st) k)) =>
+    @fm_fr_mk inn st s2 h1 h3 (fun (k : Nat) (hk : Lt k inn) => @eq_trans Nat (smem s2 k) (smem (fmSA2 st) k) (smem st k) (f k hk) (b k hk)))
+theorem fm_chp_mk {inn : Nat} {st : MSt} {x : fsX} {z : MSt} (hv : Eq Nat (sregs z four) zero) (hh : Eq Nat (sregs z five) zero)
+    (hk : Eq Nat (sregs z six) (fmXK x)) (hz : Eq Nat (sregs z seven) (fmXZ x)) (zle : Le (fmXZ x) one) (h1 : Eq Nat (sregs z eight) one)
+    (out : FmOut inn (fsXOut x) z) (fr : FmFr inn st z) : FmChP inn st x z :=
+  out (FmChP inn st x z) (fun (hq : Eq Nat (sregs z two) (add inn (fsLen (fsXOut x)))) (ho : fmAt (smem z) inn (fsXOut x)) =>
+    @and_intro (FmRep inn (none Nat) x z) (FmFr inn st z) (@fm_rep_mk inn (none Nat) x z hv hh hk hz zle h1 hq ho) fr)
+def fmLe01 : Le zero one := fun (P : Bit -> Prop) (p : P yes) => p
+def fmPadSt : MSt -> MSt := fun (st : MSt) => fmRun fmTail (fmRun fmPad (fmS5 (fmSA2 st)))
+def fmNoPadSt : MSt -> MSt := fun (st : MSt) => fmRun fmTail (fmS5 (fmSA2 st))
+def fmN6 : MSt -> Nat := fun (st : MSt) => natSub (sregs st six) (sregs st eight)
+def fmX1 : MSt -> NList -> fsX := fun (st : MSt) (o : NList) => fsMkX zero zero (kaApp o (cons (sregs st four) (fsZeros (sregs st seven))))
+def fmX2 : MSt -> NList -> fsX := fun (st : MSt) (o : NList) => fsMkX (pred (sregs st six)) (sregs st seven) (kaApp o (cons (sregs st four) nil))
+theorem fm_flush_pad (inn : Nat) (o : NList) (st : MSt) (h8 : Eq Nat (sregs st eight) one) (zle : Le (sregs st seven) one) (h0 : FmOut inn o st)
+    (hb : Eq Bit (isZero (fmN6 st)) yes) : FmChP inn st (fmX1 st o) (fmPadSt st) :=
+  (fm_out_mq inn o (cons (sregs st four) nil) st (fmSA2 st) h0 (fm_mq_sa st h8)) (FmChP inn st (fmX1 st o) (fmPadSt st))
+  (fun (o1 : FmOut inn (kaApp o (cons (sregs st four) nil)) (fmSA2 st)) (f1 : forall (k : Nat), Lt k inn -> Eq Nat (smem (fmSA2 st) k) (smem st k)) =>
+    @fm_chp_mk inn st (fmX1 st o) (fmPadSt st) (eq_refl zero) (eq_refl zero) (fm_isz_yes (fmN6 st) hb) (eq_refl zero) fmLe01 h8
+      (@eq_subst NList (kaApp (kaApp o (cons (sregs st four) nil)) (fsZeros (sregs st seven))) (kaApp o (cons (sregs st four) (fsZeros (sregs st seven))))
+        (fun (l : NList) => FmOut inn l (fmPadSt st)) (fs_app_assoc (cons (sregs st four) nil) (fsZeros (sregs st seven)) o)
+        (and_left (fm_out_mq inn (kaApp o (cons (sregs st four) nil)) (fsZeros (sregs st seven)) (fmSA2 st) (fmPadSt st) o1
+          (fm_pad_mq (fmSA2 st) (sregs st seven) (eq_refl (sregs st seven)) zle))))
+      (@fm_fr_below inn (sregs st seven) o st (fmPadSt st) (eq_refl (sregs st one)) (eq_refl (sregs st three))
+        (fm_out_mq inn (kaApp o (cons (sregs st four) nil)) (fsZeros (sregs st seven)) (fmSA2 st) (fmPadSt st) o1
+          (fm_pad_mq (fmSA2 st) (sregs st seven) (eq_refl (sregs st seven)) zle)) f1))
+theorem fm_flush_nopad (inn : Nat) (o : NList) (st : MSt) (h8 : Eq Nat (sregs st eight) one) (zle : Le (sregs st seven) one) (h0 : FmOut inn o st)
+    (e6 : Eq Nat (fmN6 st) (pred (sregs st six))) : FmChP inn st (fmX2 st o) (fmNoPadSt st) :=
+  (fm_out_mq inn o (cons (sregs st four) nil) st (fmSA2 st) h0 (fm_mq_sa st h8)) (FmChP inn st (fmX2 st o) (fmNoPadSt st))
+  (fun (o1 : FmOut inn (kaApp o (cons (sregs st four) nil)) (fmSA2 st)) (f1 : forall (k : Nat), Lt k inn -> Eq Nat (smem (fmSA2 st) k) (smem st k)) =>
+    @fm_chp_mk inn st (fmX2 st o) (fmNoPadSt st) (eq_refl zero) (eq_refl zero) e6 (eq_refl (sregs st seven)) zle h8
+      (@eq_subst NList (kaApp (kaApp o (cons (sregs st four) nil)) nil) (kaApp o (cons (sregs st four) nil))
+        (fun (l : NList) => FmOut inn l (fmNoPadSt st)) (fm_app_nil o (sregs st four))
+        (and_left (fm_out_mq inn (kaApp o (cons (sregs st four) nil)) nil (fmSA2 st) (fmNoPadSt st) o1 (fm_nopad_mq (fmSA2 st)))))
+      (@fm_fr_below inn zero o st (fmNoPadSt st) (eq_refl (sregs st one)) (eq_refl (sregs st three))
+        (fm_out_mq inn (kaApp o (cons (sregs st four) nil)) nil (fmSA2 st) (fmNoPadSt st) o1 (fm_nopad_mq (fmSA2 st))) f1))
+def FmFlB : Nat -> NList -> MSt -> Bit -> Prop := fun (inn : Nat) (o : NList) (st : MSt) (b : Bit) =>
+  Eq Bit (isZero (fmN6 st)) b -> FmChP inn st (pick fsX b (fmX1 st o) (fmX2 st o)) (fmRun fmTail (pick MSt b (fmRun fmPad (fmS5 (fmSA2 st))) (fmS5 (fmSA2 st))))
+theorem fm_flush_core (inn : Nat) (o : NList) (st : MSt) (h5 : Eq Nat (sregs st five) one) (h8 : Eq Nat (sregs st eight) one)
+    (zle : Le (sregs st seven) one) (h0 : FmOut inn o st) : FmFlG inn o st :=
+  @eq_subst Nat one (sregs st five)
+    (fun (n : Nat) => FmChP inn st (fsTokStep (fsMkX (sregs st six) (sregs st seven) o) (fsTnum (sregs st four)))
+      (fmRun fmTail (pick MSt (isZero n) (fmRun sskip st) (fmRun fmNumEmit st))))
+    (@eq_symm Nat (sregs st five) one h5)
+    (@eq_subst Nat (fmN6 st) (pred (sregs st six))
+      (fun (m : Nat) => FmChP inn st (pick fsX (isZero m) (fmX1 st o) (fmX2 st o)) (fmRun fmTail (pick MSt (isZero (fmN6 st)) (fmRun fmPad (fmS5 (fmSA2 st))) (fmS5 (fmSA2 st)))))
+      (@eq_congr Nat Nat (sregs st eight) one (natSub (sregs st six)) h8)
+      (bitInd (FmFlB inn o st)
+        (fun (hb : Eq Bit (isZero (fmN6 st)) yes) => fm_flush_pad inn o st h8 zle h0 hb)
+        (fun (hb : Eq Bit (isZero (fmN6 st)) no) => fm_flush_nopad inn o st h8 zle h0 (@eq_congr Nat Nat (sregs st eight) one (natSub (sregs st six)) h8))
+        (isZero (fmN6 st)) (eq_refl (isZero (fmN6 st)))))
+def FmFlS : Nat -> fsON -> Prop := fun (inn : Nat) (acc : fsON) =>
+  forall (x : fsX) (st : MSt), FmRep inn acc x st -> FmChP inn st (fsTokRun (fsFlushL acc) x) (fmRun fmFlush st)
+theorem fm_flush_none (inn : Nat) (x : fsX) (st : MSt) (hr : FmRep inn (none Nat) x st) : FmChP inn st x (fmRun fmFlush st) :=
+  hr (FmChP inn st x (fmRun fmFlush st)) (fun (hv : Eq Nat (sregs st four) zero) (hh : Eq Nat (sregs st five) zero) (hk : Eq Nat (sregs st six) (fmXK x))
+      (hz : Eq Nat (sregs st seven) (fmXZ x)) (zle : Le (fmXZ x) one) (h1 : Eq Nat (sregs st eight) one)
+      (hq : Eq Nat (sregs st two) (add inn (fsLen (fsXOut x)))) (ho : fmAt (smem st) inn (fsXOut x)) =>
+    @eq_subst Nat zero (sregs st five) (fun (n : Nat) => FmChP inn st x (fmRun fmTail (pick MSt (isZero n) (fmRun sskip st) (fmRun fmNumEmit st))))
+      (@eq_symm Nat (sregs st five) zero hh)
+      (@fm_chp_mk inn st x (fmRun fmTail (fmRun sskip st)) (eq_refl zero) (eq_refl zero) hk hz zle h1
+        (@and_intro (Eq Nat (sregs st two) (add inn (fsLen (fsXOut x)))) (fmAt (smem st) inn (fsXOut x)) hq ho)
+        (@fm_fr_mk inn st (fmRun fmTail (fmRun sskip st)) (eq_refl (sregs st one)) (eq_refl (sregs st three)) (fun (a : Nat) (h : Lt a inn) => eq_refl (smem st a)))))
+def FmFlK : Nat -> Nat -> NList -> MSt -> Nat -> Nat -> Nat -> Prop := fun (inn : Nat) (v : Nat) (o : NList) (st : MSt) (k z w : Nat) =>
+  FmChP inn st (fsTokStep (fsMkX k z o) (fsTnum w)) (fmRun fmFlush st)
+theorem fm_flush_some (inn v K Z : Nat) (o : NList) (st : MSt) (hr : FmRep inn (some Nat v) (fsMkX K Z o) st) :
+    FmChP inn st (fsTokStep (fsMkX K Z o) (fsTnum v)) (fmRun fmFlush st) :=
+  hr (FmChP inn st (fsTokStep (fsMkX K Z o) (fsTnum v)) (fmRun fmFlush st))
+   (fun (hv : Eq Nat (sregs st four) v) (hh : Eq Nat (sregs st five) one) (hk : Eq Nat (sregs st six) K)
+      (hz : Eq Nat (sregs st seven) Z) (zle : Le Z one) (h1 : Eq Nat (sregs st eight) one)
+      (hq : Eq Nat (sregs st two) (add inn (fsLen o))) (ho : fmAt (smem st) inn o) =>
+    @eq_subst Nat (sregs st four) v (FmFlK inn v o st K Z) hv
+     (@eq_subst Nat (sregs st seven) Z (fun (z : Nat) => FmFlK inn v o st K z (sregs st four)) hz
+      (@eq_subst Nat (sregs st six) K (fun (k : Nat) => FmFlK inn v o st k (sregs st seven) (sregs st four)) hk
+        (fm_flush_core inn o st hh h1 (@eq_subst Nat Z (sregs st seven) (fun (z : Nat) => Le z one) (@eq_symm Nat (sregs st seven) Z hz) zle)
+          (@and_intro (Eq Nat (sregs st two) (add inn (fsLen o))) (fmAt (smem st) inn o) hq ho)))))
+theorem fm_flush (inn : Nat) : forall (acc : fsON), FmFlS inn acc :=
+  optionInd Nat (FmFlS inn) (fun (x : fsX) (st : MSt) (hr : FmRep inn (none Nat) x st) => fm_flush_none inn x st hr)
+    (fun (v : Nat) => fmXInd (fun (x : fsX) => forall (st : MSt), FmRep inn (some Nat v) x st -> FmChP inn st (fsTokRun (fsFlushL (some Nat v)) x) (fmRun fmFlush st))
+      (fun (K Z : Nat) (o : NList) (st : MSt) (hr : FmRep inn (some Nat v) (fsMkX K Z o) st) => fm_flush_some inn v K Z o st hr))
+
+# ---------------------------------------------------------------------------
+# digit (Lean `digit_spec`).
+theorem fm_mul_add (m p : Nat) : forall (q : Nat), Eq Nat (mul m (add p q)) (add (mul m p) (mul m q)) :=
+  natInd (fun (q : Nat) => Eq Nat (mul m (add p q)) (add (mul m p) (mul m q))) (eq_refl (mul m p))
+    (fun (q : Nat) (ih : Eq Nat (mul m (add p q)) (add (mul m p) (mul m q))) =>
+      @eq_trans Nat (add (mul m (add p q)) m) (add (add (mul m p) (mul m q)) m) (add (mul m p) (add (mul m q) m))
+        (@eq_congr Nat Nat (mul m (add p q)) (add (mul m p) (mul m q)) (fun (z : Nat) => add z m) ih)
+        (add_assoc (mul m p) (mul m q) m))
+def fmD10 : Nat -> Nat := fun (v : Nat) => add (add (add (add v v) (add v v)) (add (add v v) (add v v))) (add v v)
+def fmT10 : Nat -> Nat -> Prop := fun (v y : Nat) => Eq Nat (mul v ten) (add (add (add y y) (add y y)) y)
+theorem fm_ten (v : Nat) : Eq Nat (mul v ten) (fmD10 v) :=
+  @eq_subst Nat (mul v two) (add v v) (fmT10 v)
+    (@eq_congr Nat Nat (add zero v) v (fun (z : Nat) => add z v) (zero_add v))
+    (@eq_trans Nat (mul v (add (add (add two two) (add two two)) two)) (add (mul v (add (add two two) (add two two))) (mul v two)) (add (add (add (mul v two) (mul v two)) (add (mul v two) (mul v two))) (mul v two))
+      (fm_mul_add v (add (add two two) (add two two)) two)
+      (@eq_congr Nat Nat (mul v (add (add two two) (add two two))) (add (add (mul v two) (mul v two)) (add (mul v two) (mul v two))) (fun (z : Nat) => add z (mul v two))
+        (@eq_trans Nat (mul v (add (add two two) (add two two))) (add (mul v (add two two)) (mul v (add two two))) (add (add (mul v two) (mul v two)) (add (mul v two) (mul v two)))
+          (fm_mul_add v (add two two) (add two two))
+          (@eq_trans Nat (add (mul v (add two two)) (mul v (add two two))) (add (add (mul v two) (mul v two)) (mul v (add two two))) (add (add (mul v two) (mul v two)) (add (mul v two) (mul v two)))
+            (@eq_congr Nat Nat (mul v (add two two)) (add (mul v two) (mul v two)) (fun (z : Nat) => add z (mul v (add two two))) (fm_mul_add v two two))
+            (@eq_congr Nat Nat (mul v (add two two)) (add (mul v two) (mul v two)) (add (add (mul v two) (mul v two))) (fm_mul_add v two two))))))
+theorem fm_digit (inn c : Nat) (acc : fsON) (x : fsX) (st : MSt) (hr : FmRep inn acc x st) (hc : Eq Nat (sregs st three) c) :
+    And (FmRep inn (fsDigAcc acc c) x (fmRun fmDigit st)) (FmFr inn st (fmRun fmDigit st)) :=
+  hr (And (FmRep inn (fsDigAcc acc c) x (fmRun fmDigit st)) (FmFr inn st (fmRun fmDigit st)))
+   (fun (hv : Eq Nat (sregs st four) (fsGetD0 acc)) (hh : Eq Nat (sregs st five) (fmHas acc)) (hk : Eq Nat (sregs st six) (fmXK x))
+      (hz : Eq Nat (sregs st seven) (fmXZ x)) (zle : Le (fmXZ x) one) (h1 : Eq Nat (sregs st eight) one)
+      (hq : Eq Nat (sregs st two) (add inn (fsLen (fsXOut x)))) (ho : fmAt (smem st) inn (fsXOut x)) =>
+    @and_intro (FmRep inn (fsDigAcc acc c) x (fmRun fmDigit st)) (FmFr inn st (fmRun fmDigit st))
+      (@fm_rep_mk inn (fsDigAcc acc c) x (fmRun fmDigit st)
+        (@eq_trans Nat (add (fmD10 (sregs st four)) (natSub (sregs st three) fsN48)) (add (fmD10 (fsGetD0 acc)) (natSub c fsN48)) (add (mul (fsGetD0 acc) ten) (natSub c fsN48))
+          (@eq_trans Nat (add (fmD10 (sregs st four)) (natSub (sregs st three) fsN48)) (add (fmD10 (fsGetD0 acc)) (natSub (sregs st three) fsN48)) (add (fmD10 (fsGetD0 acc)) (natSub c fsN48))
+            (@eq_congr Nat Nat (sregs st four) (fsGetD0 acc) (fun (z : Nat) => add (fmD10 z) (natSub (sregs st three) fsN48)) hv)
+            (@eq_congr Nat Nat (sregs st three) c (fun (z : Nat) => add (fmD10 (fsGetD0 acc)) (natSub z fsN48)) hc))
+          (@eq_congr Nat Nat (fmD10 (fsGetD0 acc)) (mul (fsGetD0 acc) ten) (fun (z : Nat) => add z (natSub c fsN48)) (@eq_symm Nat (mul (fsGetD0 acc) ten) (fmD10 (fsGetD0 acc)) (fm_ten (fsGetD0 acc)))))
+        (eq_refl one) hk hz zle h1 hq ho)
+      (@fm_fr_mk inn st (fmRun fmDigit st) (eq_refl (sregs st one)) (eq_refl (sregs st three)) (fun (a : Nat) (h : Lt a inn) => eq_refl (smem st a))))
+
+# ---------------------------------------------------------------------------
+# One character (Lean `body_spec`).
+def FmBP : Nat -> MSt -> fsSX -> MSt -> Prop := fun (inn : Nat) (st : MSt) (s : fsSX) (z : MSt) =>
+  And (FmRep inn (fst fsON fsX s) (snd fsON fsX s) z) (FmFr inn st z)
+def fmDT : MSt -> MSt := fun (st : MSt) => fmRun fmDigTest st
+theorem fm_fr_refl (inn : Nat) (st z : MSt) (h1 : Eq Nat (sregs z one) (sregs st one)) (h3 : Eq Nat (sregs z three) (sregs st three)) (hm : Eq Heap (smem z) (smem st)) : FmFr inn st z :=
+  @fm_fr_mk inn st z h1 h3 (fun (a : Nat) (h : Lt a inn) => @eq_congr Heap Nat (smem z) (smem st) (fun (m : Heap) => m a) hm)
+theorem fm_body_no (inn c : Nat) (acc : fsON) (x : fsX) (st : MSt) (hr : FmRep inn acc x st) (hc : Eq Nat (sregs st three) c) :
+    FmChP inn st (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)) (fmRun (fmKwChain fmAllKw) (fmRun fmFlush (fmDT st))) :=
+  (fm_flush inn acc x (fmDT st) hr) (FmChP inn st (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)) (fmRun (fmKwChain fmAllKw) (fmRun fmFlush (fmDT st))))
+   (fun (r1 : FmRep inn (none Nat) (fsTokRun (fsFlushL acc) x) (fmRun fmFlush (fmDT st))) (f1 : FmFr inn (fmDT st) (fmRun fmFlush (fmDT st))) =>
+    @fm_chp_trans inn st (fmRun fmFlush (fmDT st)) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)) (fmRun (fmKwChain fmAllKw) (fmRun fmFlush (fmDT st)))
+      (@fm_fr_trans inn st (fmDT st) (fmRun fmFlush (fmDT st)) (fm_fr_refl inn st (fmDT st) (eq_refl (sregs st one)) (eq_refl (sregs st three)) (eq_refl (smem st))) f1)
+      (@eq_subst fsX (fmFindX fmAllKw c (fsTokRun (fsFlushL acc) x)) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x))
+        (fun (y : fsX) => FmChP inn (fmRun fmFlush (fmDT st)) y (fmRun (fmKwChain fmAllKw) (fmRun fmFlush (fmDT st))))
+        (@eq_symm fsX (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x)) (fmFindX fmAllKw c (fsTokRun (fsFlushL acc) x)) (fm_find_all c (fsTokRun (fsFlushL acc) x)))
+        (fm_chain inn c fmAllKw (fsTokRun (fsFlushL acc) x) (fmRun fmFlush (fmDT st)) r1
+          (@eq_trans Nat (sregs (fmRun fmFlush (fmDT st)) three) (sregs st three) c (@and_left (Eq Nat (sregs (fmRun fmFlush (fmDT st)) three) (sregs st three)) (forall (a : Nat), Lt a inn -> Eq Nat (smem (fmRun fmFlush (fmDT st)) a) (smem (fmDT st) a))
+            (@and_right (Eq Nat (sregs (fmRun fmFlush (fmDT st)) one) (sregs st one)) (And (Eq Nat (sregs (fmRun fmFlush (fmDT st)) three) (sregs st three)) (forall (a : Nat), Lt a inn -> Eq Nat (smem (fmRun fmFlush (fmDT st)) a) (smem (fmDT st) a))) f1)) hc))))
+theorem fm_body_yes (inn c : Nat) (acc : fsON) (x : fsX) (st : MSt) (hr : FmRep inn acc x st) (hc : Eq Nat (sregs st three) c) :
+    FmBP inn st (pair fsON fsX (fsDigAcc acc c) x) (fmRun fmDigit (fmDT st)) :=
+  (fm_digit inn c acc x (fmDT st) hr hc) (FmBP inn st (pair fsON fsX (fsDigAcc acc c) x) (fmRun fmDigit (fmDT st)))
+   (fun (r1 : FmRep inn (fsDigAcc acc c) x (fmRun fmDigit (fmDT st))) (f1 : FmFr inn (fmDT st) (fmRun fmDigit (fmDT st))) =>
+    @and_intro (FmRep inn (fsDigAcc acc c) x (fmRun fmDigit (fmDT st))) (FmFr inn st (fmRun fmDigit (fmDT st))) r1
+      (@fm_fr_trans inn st (fmDT st) (fmRun fmDigit (fmDT st)) (fm_fr_refl inn st (fmDT st) (eq_refl (sregs st one)) (eq_refl (sregs st three)) (eq_refl (smem st))) f1))
+def FmBB : Nat -> Nat -> fsON -> fsX -> MSt -> Bit -> Prop := fun (inn c : Nat) (acc : fsON) (x : fsX) (st : MSt) (b : Bit) =>
+  FmBP inn st (pick fsSX b (pair fsON fsX (fsDigAcc acc c) x) (pair fsON fsX (none Nat) (fsTokRun (fsKwL c) (fsTokRun (fsFlushL acc) x))))
+    (pick MSt b (fmRun fmDigit (fmDT st)) (fmRun (sseq fmFlush (fmKwChain fmAllKw)) (fmDT st)))
+theorem fm_body (inn c : Nat) (acc : fsON) (x : fsX) (st : MSt) (hr : FmRep inn acc x st) (hc : Eq Nat (sregs st three) c) :
+    FmBP inn st (fsCharStep c (pair fsON fsX acc x)) (fmRun fmBody st) :=
+  @eq_subst Bit (fsIsDigit c) (isZero (sregs (fmDT st) fmNine)) (fun (b : Bit) => FmBP inn st (fsCharStep c (pair fsON fsX acc x))
+      (pick MSt b (fmRun fmDigit (fmDT st)) (fmRun (sseq fmFlush (fmKwChain fmAllKw)) (fmDT st))))
+    (@eq_symm Bit (isZero (sregs (fmDT st) fmNine)) (fsIsDigit c)
+      (@eq_trans Bit (isZero (sregs (fmDT st) fmNine)) (fsIsDigit (sregs st three)) (fsIsDigit c) (fm_isz_rng fsN48 (sregs st three) fsN57)
+        (@eq_congr Nat Bit (sregs st three) c fsIsDigit hc)))
+    (bitInd (FmBB inn c acc x st) (fm_body_yes inn c acc x st hr hc) (fm_body_no inn c acc x st hr hc) (fsIsDigit c))
