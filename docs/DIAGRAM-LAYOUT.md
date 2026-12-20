@@ -1,60 +1,130 @@
 # What makes a good flowchart?
 
-This is the contract for a Form renderer. It is **not** a claim that a single
-metric captures taste, that every Mermaid program has a drawing in the search
-space, or that a drawing is optimal just because it fits on the screen.
+The [Form renderer](MERMAID.md) has two separate obligations: **draw the
+right graph without breaking any hard condition**, then **minimize a stated
+cost among admissible alternatives**. The objective is a design choice, not
+a definition of beauty or an attempt to reproduce another renderer.
 
 ## 1. Preserve the message
 
-The input is a flowchart program, not a screenshot. Resolve references by ID,
-not by visible text. Keep distinct nodes with identical labels, declarations
-without incident edges, parallel arrows, edge captions, direction, cycles and
-loops. Unsupported syntax must not silently discard information. Text is data,
-not markup. A result is a static SVG, with no scripts, HTML or network fetches.
+Read a flowchart program, not a screenshot. Resolve references by ID, not by
+visible text. Keep distinct nodes with identical labels, isolated declarations,
+parallel arrows, captions, direction, cycles and loops. Consume the whole
+input. Text is data, not markup. The [static SVG grammar](../FormLang/DiagramSvg.form)
+paints edges, captions and nodes in three layers, each in graph order. It has
+no scripts, HTML or network requests.
 
 ## 2. Make invalid drawings ineligible
 
 Use the [typed graph](../FormLang/DiagramData.form) and [integer geometry](../FormLang/DiagramGeometry.form).
-One unit is four CSS pixels. Positions are centers and sizes are half-extents.
-Node boxes and caption boxes include room for the text. A plan assigns one box
-per node and one ordered path per edge, in graph order. Require:
+One grid unit is four CSS pixels at the SVG's declared size. Positions are
+centers and sizes are half-extents. [`d_valid_iff`](../FormLang/DiagramCheck.form)
+relates the executable test to `DValid`, quantified over the graph and plan
+in the **final orientation**:
 
-- Positive drawing dimensions, enough space for every label, everything in
-  bounds and distinct text-bearing boxes separated, including edge captions.
-- A route starts on its own source and ends on its own target. Every leg is
-  horizontal or vertical and nonzero. No leg enters a node interior, even
-  its own. A caption belongs on its own route, not on some other arrow.
-- Test geometry in the final orientation, not on a convenient intermediate
-  drawing. If nothing is admissible, fail instead of dropping a condition.
+- The canvas is positive. Each node has one prescribed box and each edge
+  occurrence one ordered path. All vertices and used boxes fit. Closed node
+  and caption boxes have at least a one-unit gap from one another.
+- Each path starts and ends at ports on its actual source and target boxes.
+  Corners are excluded. Diamonds and circles require side midpoints. Each leg
+  is horizontal or vertical, nonzero and clear of every open node interior,
+  including its own endpoints' boxes.
+- The center of a nonempty caption is on its own path. Other wires may not
+  enter the caption's open interior. Empty captions need no rectangle.
 
-These are geometric envelopes and centerlines. Fonts, antialiasing and viewer
-behavior are not mathematical rectangles.
+The model uses geometric envelopes and centerlines. Boundary contact can be
+legal. It does not model the rasterized shapes of glyphs, strokes, markers or
+rounded corners. In particular `DValid` does not require a path to leave a
+port along its outward normal.
 
 ## 3. Rank only eligible drawings
 
-Minimize a **lexicographic** vector. First avoid coincident runs of distinct
-arrows that make two relationships look like one. Then avoid crossings, then
-bends, then total Manhattan wire length, then the sum of the canvas dimensions.
-A smaller final coordinate can never pay for a worse earlier one. Prefer the
-first proposal on an exact tie for reproducibility. In particular, a compact
-diagram with an obscured label is never preferable to a larger valid diagram.
+Minimize the following vector **lexicographically**, in order:
+
+| Coordinate | Measurement on final polylines |
+| --- | --- |
+| Shared runs | Pairs of collinear legs sharing a positive-length interval, not its length. |
+| Proper crossings | Perpendicular legs meeting strictly inside both. Endpoints and T contacts do not count. |
+| Bends | Changes of directed heading between consecutive legs, including reversals. |
+| Wire length | Sum of Manhattan lengths, in grid units. |
+| Canvas | Width plus height in grid units, not area. |
+
+For the first two coordinates take each unordered pair of distinct **wire
+occurrences** once and compare all pairs of their legs. Equal-valued parallel
+edges still count. No self-pairs or merging adjacent legs. A shorter wire
+cannot compensate for even one extra crossing. On an exact tie the first
+feasible minimum in proposal order wins.
+
+[`d_score_exact`](../FormLang/DiagramScore.form) equates the optimized score
+with `dMeasurements`, a separate sum over the points. The [order proof](../FormLang/DiagramLex.form)
+and [selection proof](../FormLang/DiagramMin.form) establish comparison,
+first-minimum selection and the exact condition for finding no feasible plan.
 
 ## 4. State the alternatives
 
-A layered layout fixes the ranks, permits changes in the order of nodes
-within a rank, and assigns routes under an explicit grid and routing policy.
-For exact search, compare with **every** ordering of **each** layer, not just
-the one produced by a sorting heuristic. Fixing ranks and routing defines a
-restricted family. A comparison over a smaller neighborhood for larger graphs
-must say so. Neither claim implies optimality over arbitrary planar drawings,
-other label sizes, other routing policies, or other diagram languages.
+[Ranking](../FormLang/DiagramRank.form) peels all remaining sources at a time,
+ignoring self-loops for this step only. If none exist it takes one pending
+node, preferring the first reached from a placed node, otherwise the first in
+index order. Each node appears once. For graphs admitting increasing heights
+on all non-loop arcs, [`drk_forward`](../FormLang/DiagramRankOrder.form)
+puts each such source in a strictly earlier layer than its target. This is
+about ranks, not monotonicity of every wire segment.
 
-## 5. What would count as evidence?
+Fix those ranks, the [grid](../FormLang/DiagramGrid.form) and the
+[routing rules](../FormLang/DiagramRoute.form). Let `N` be the **product of
+the factorials of the layer widths**. The [budget proof](../FormLang/DiagramBudget.form)
+shows that computing it with saturation at 25 makes exactly the right choice:
 
-Prove the relationship between text, graph, selected drawing and emitted SVG
-in Form. Quantify over alternatives independently of which one wins. Prove
-that the minimum is feasible and that no valid alternative scores better.
-Use actual diagram files, changed inputs, negative cases, and a second reader
-of the SVG geometry as checks on the *model*. A nice screenshot cannot replace
-a proof. A minimum for diagram quality is not a minimum for CPU runtime or
-a release certificate for an executable.
+- **N ≤ 24:** try the compact router on every permutation of every layer in
+  combination. [Permutation coverage](../FormLang/DiagramOrders.form) uses
+  within-row split witnesses. No node may move between layers.
+- **N > 24:** try the compact router on the original order and two
+  [first-contact sweeps](../FormLang/DiagramSweep.form), one from sources and
+  one from sinks. These three orders can coincide. This is not exhaustive.
+- **Both regimes:** append one outside-track drawing of the original order,
+  with a separate lane per edge occurrence. This proposal is subject to the
+  same checks. It is not the reserve.
+
+[`DAlternative`](../FormLang/DiagramSolve.form) describes this family without
+calling the selector. [`d_candidates_iff` and `d_every_order`](../FormLang/DiagramOptimal.form)
+connect enumeration and the all-orders guarantee to that relation. The
+comparison is over `DAlternative` **and** `DValid`, not arbitrary ranks,
+port choices, routes, label sizes or planar drawings.
+
+If and only if no ranked alternative is valid, use the [constructive reserve](../FormLang/DiagramWitness.form).
+It assigns separate cells to nodes and edge occurrences and routes outside the
+band. `d_witness_valid` works for every safe graph, including loops and parallel
+edges. It gives no flow-direction or compactness guarantee. The reserve is not
+another candidate. [`d_chosen_valid` and `d_chosen_best`](../FormLang/DiagramChoice.form)
+apply in both cases: on the reserve the comparison has an empty domain, but
+the validity proof is substantive. Checker exhaustion is not a reason to use
+the reserve.
+
+## 5. Check concrete diagrams
+
+| Input | Compact orders certified | Shared | Crossings | Bends | Length | Canvas sum |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Tiny](../examples/mermaid/tiny.mmd) | not asserted | 0 | 0 | 0 | 16 | 96 |
+| [Retry](../examples/mermaid/retry.mmd) | 2 | 0 | 0 | 5 | 188 | 208 |
+| [Build](../examples/mermaid/build.mmd) | 12 | 1 | 0 | 11 | 524 | 262 |
+| [Labels and loops](../examples/mermaid/labels.mmd) | not asserted | 0 | 0 | 7 | 255 | 160 |
+
+[`d_retry_score` and `d_build_score`](../FormLang/DiagramSamples.form) prove
+successful reading, a **ranked** winner, the order count, measured vector and
+checked output for the two literal inputs. There are 3 and 13 proposals
+respectively including the extra outside-track plan, before validity checks.
+The [external regression](../scripts/test-diagram-svg.py) matches the literals
+to both files and independently measures all four SVGs. Tiny and Labels here
+are measurements, not additional closed score theorems.
+
+In [Build](../examples/mermaid/build.svg), the two exits from *All pass?*
+share the segment `(66,96)` to `(66,98)`: one event, two grid units. The
+[conditional port bound](../FormLang/DiagramPorts.form) says that `n` wire
+occurrences using outward-normal legs at four cardinal ports force at least
+`max(0, n - 4)` overlap events. Orient arrivals outward for this local test.
+The separate five-leg witness attains one event. This does not prove that
+all `DValid` drawings of Build require an overlap, or minimize shared length.
+
+See [reproduction and proof scope](MERMAID.md#reproduce-the-renderer-checks).
+A minimum in this layout family is not a runtime minimum, an assessment of
+another renderer or a release certificate.

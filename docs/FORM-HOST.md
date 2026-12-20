@@ -33,6 +33,7 @@ parent for the destination. Only after two archives match does it retain
 | Command | Result |
 | --- | --- |
 | `./form --check examples/image.form` | Check declarations without writing a file. Fails on an empty proof job list. |
+| `./form --filter FormLang/DiagramRender.form examples/mermaid/tiny.mmd` | Write checked raw bytes to stdout (full checkout). See [byte filters](#checked-byte-filters). |
 | `./form examples/double.form double.elf` | Bare-metal RV64 ELF, not a Linux program. Same as `--kind elf`. |
 | `./form --kind form examples/double.form double.bin` | Four little-endian u64 fields per Form instruction. |
 | `./form --kind serialized examples/double.form double.ser` | Serialized Sys statement. |
@@ -183,6 +184,50 @@ the kernel rewriter's normal form (commit 16858616), by
 and ran out of heap at k>=12. Time grows about 6x per two k because each
 `rbZ` test costs O(address bits) unary steps. These timings are
 measurements, not guarantees.
+
+## Checked byte filters
+
+`./form --filter MODULE.form INPUT` reads a file as bytes, including NULs and
+trailing whitespace. It does not load input as Form source, run a program or
+parse `--eval` text. The module and its imports must form a single declaration
+job with the following interface (types shown without bodies):
+
+```text
+def filterMain : List Nat -> Option (List Nat)
+def FilterSpec : List Nat -> Option (List Nat) -> Prop
+theorem filter_sound (xs : List Nat) : FilterSpec xs (filterMain xs)
+```
+
+Use the native families `Nat` (`zero`, `succ`), `List` (`nilL`, `consL`) and
+`Option` (`none`, `some`), in those constructor orders. The host resolves names
+in the job and checks family and constructor identities, counts and signatures,
+including the polymorphic arguments. The two definitions must be transparent.
+The theorem must be opaque and must check at the universal type above, not just
+on the current input. Axiom dependencies through imports count too.
+
+1. [Proof framing](../bootstrap/proofs.form) appends the type checks, byte
+   numerals, literal input, application and universal binding. After a complete
+   verdict the [kernel](../bootstrap/term.form) normalizes the application to
+   **propose** a result. The host decodes native constructors into a buffer.
+2. The host quotes that buffer as `literal` (or quotes `none`), keeps the same
+   module and input actions, clears the guest and runs the ordinary checker
+   again. With `output = filterMain input` it checks both
+   `forall (P : Option (List Nat) -> Prop), P output -> P literal` by the
+   identity function and `FilterSpec input literal` from the theorem. The
+   binding, equality and concrete proof must have empty axiom masks. Even a
+   vacuous module specification cannot authorize a different buffer.
+3. Only a checked `some` reaches the [driver's](../bootstrap/driver.form)
+   stdout write, with no extra newline. `some []` succeeds with zero bytes.
+   `none` reports `filter rejected input` and exits nonzero. File, ABI, type,
+   non-octet and budget failures also stop before the write. Check exit status.
+
+The caps are 16,384 input bytes and 65,536 output bytes. These are ceilings,
+not guarantees: the generated declarations (268 in the final frame) and
+actions share the ordinary limits below. `--unverified` is not available.
+The author supplies the specification. Review it separately. The source and
+byte mapping, checker, host binary, buffer handling and OS I/O are trusted.
+This command is not a release verdict. See the [flowchart example](MERMAID.md)
+and [ABI and corrupted-buffer tests](../scripts/test-form-filter.py).
 
 ## Limits and trust
 

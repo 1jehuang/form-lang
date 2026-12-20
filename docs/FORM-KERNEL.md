@@ -669,6 +669,22 @@ which is not a refutation.
    That call-by-name duplication made lazy cost 2.7x eager on Tso
    (8.05M against 2.95M, with 360k unfolds). With the memo, Tso costs
    325k.
+   *Closed delta misses.* For a closed application with folded globals,
+   `memo_head` can unfold a transparent head and reapply the original
+   arguments through `intern` before normalizing the body. For an exactly
+   saturated native recursor with at least one family parameter, `memo_major`
+   tries the closed major containing folded globals first. Arity here is
+   parameters + motive + constructor cases + major. If the major changes,
+   `memo_reduced` rebuilds the application through `intern` and resumes
+   normalization. An unchanged major, partial or oversaturated application,
+   or parameter-free family uses ordinary child traversal. In particular,
+   nested `Nat` folds can share the normalized spine. The enclosing frame
+   retains the original `(node,sub,cut,lift)` key until `remember` stores a
+   completed result. This changes reduction order, not the conversion rules,
+   key or fuel limits. [Budget tests](../scripts/test-form-budget.py) check
+   both `MyersGates.mo_tab` and the [closed diagram scores](../FormLang/DiagramSamples.form).
+   These regressions do not prove the native implementation correct.
+
    *Iota memo.* Every iota contraction built by intern is memoized per
    (recursor spine, major, tag) in the rewrite memo slots. Iota passes
    the recursive result eagerly, so without the memo `leb k n` (whose

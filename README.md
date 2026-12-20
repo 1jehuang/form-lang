@@ -178,12 +178,22 @@ Look for `snap_rival_exact` and `snap_rival_tight`. Together they show that the 
 
 ## What runs today
 
-### Generate a checked Mermaid flowchart
+### Render a Mermaid flowchart to checked SVG
 
-From the full checkout, run `python3 scripts/mermaid.py examples/mermaid/retry.json`.
-[Form](FormLang/Mermaid.form) checks the graph and writes the diagram. Before printing,
-the adapter asks Form to prove that the proposed bytes describe that input graph.
-See the [example, input format and proof scope](docs/MERMAID.md).
+From the full checkout on Linux x86-64:
+
+```sh
+./form --filter FormLang/DiagramRender.form examples/mermaid/retry.mmd > retry.svg
+```
+
+![Form rendering of the retry loop](examples/mermaid/retry.svg)
+
+[Form](FormLang/DiagramRender.form) parses the flowchart, compares valid layouts
+and writes SVG. The host rechecks the exact proposed bytes before printing.
+No browser, Python or external layout engine is needed. See the
+[supported subset and proof boundary](docs/MERMAID.md), the
+[layout objective and search limits](docs/DIAGRAM-LAYOUT.md) and the separate
+[JSON-to-Mermaid generator](docs/MERMAID.md#generate-mermaid-text-from-json).
 
 ### Run Linux programs in Form Kernel
 

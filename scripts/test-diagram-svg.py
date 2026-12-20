@@ -269,7 +269,10 @@ def run_filter(directory):
 
     for name in CASES:
         src = ROOT/'examples/mermaid'/(name + '.mmd')
-        (directory/(name + '.svg')).write_bytes(render(src))
+        data = render(src)
+        if name in ('retry', 'build'):
+            check(data == src.with_suffix('.svg').read_bytes(), f'stale documented SVG: {name}')
+        (directory/(name + '.svg')).write_bytes(data)
     inspect_directory(directory, regression=True)
 
     src = directory/'input.mmd'
