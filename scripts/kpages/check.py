@@ -14,6 +14,7 @@ ENVELOPES = {
 
 PINNED = ROOT / 'FormLang' / 'KPagesPinned.form'
 EXACT = ROOT / 'FormLang' / 'KBootPagesExact.form'
+TENANT = ROOT / 'FormLang' / 'KBootTenant.form'  # kb259/kb269 live here; KBootPagesExact imports it
 # SHA-256 of the KpPinned spec text that pinned_bytes() mirrors. Any edit to the Form spec
 # fails here until this glue is re-reviewed against it.
 SPEC_SHA = '188945b8953eaf6dd11f6997f7ee56725a6d22597355cb824ca9b10c714312a2'
@@ -44,7 +45,7 @@ def pinned_bytes():
     kpOff t l i = 8192 + (root+l-257)*4096 + 8i holds the little-endian bytes of kpE<l> t i
     for l < 4 and i < 512, and kpOff t 6 1 holds kpCr3N root.
     """
-    pinned, exact = PINNED.read_text(encoding='ascii'), EXACT.read_text(encoding='ascii')
+    pinned, exact = PINNED.read_text(encoding='ascii'), EXACT.read_text(encoding='ascii') + '\n' + TENANT.read_text(encoding='ascii')
     if hashlib.sha256(spec_text(pinned).encode()).hexdigest() != SPEC_SHA:
         raise ValueError('KpPinned spec changed; re-review pinned_bytes')
     m = re.search(r'^def slot : Tenant -> Nat := tenantRec \(fun \(x : Tenant\) => Nat\) one two$', exact, re.M)
@@ -104,18 +105,20 @@ def check_receipt(image):
 INPUTS = ((0x8000, 0x8818), (0x12000, 0x12818))
 
 
-def predict(image):
-    """Print --predict output computed by FormLang/KPagesPredictFilter.form (kpPredOut)."""
+FILTERS = {
+    '--predict': 'FormLang/KPagesPredictFilter.form',   # kpPredOut
+    '--wire': 'FormLang/KPagesWireFilter.form',         # kwOut
+    '--service-wire': 'FormLang/KPagesService.form',    # ksOut
+}
+
+
+def run_filter(module, image):
+    """Output of a Form filter over the two input pages, or None if it rejects."""
     with tempfile.NamedTemporaryFile() as f:
         f.write(b''.join(image[a:b] for a, b in INPUTS))
         f.flush()
-        out = subprocess.run(['./form', '--filter', 'FormLang/KPagesPredictFilter.form', f.name],
-                             cwd=ROOT, capture_output=True)
-    if out.returncode:
-        return 1
-    sys.stdout.buffer.write(out.stdout)
-    return 0
-
+        out = subprocess.run(['./form', '--filter', module, f.name], cwd=ROOT, capture_output=True)
+    return None if out.returncode else out.stdout
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -137,16 +140,21 @@ def main():
     if hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
     check_receipt(image)
-    if args.predict:
-        # Legacy cross-check for the remaining image checks (PairedImage, Placement, Shim/Exit, probes).
-        rest = subprocess.run([ROOT / '.lake/build/bin/formcheck'], cwd=ROOT, input=image, capture_output=True)
-        if rest.returncode:
-            sys.stderr.buffer.write(rest.stderr)
-            return rest.returncode
-        return predict(image)
-    return subprocess.run([ROOT / '.lake/build/bin/formcheck'] +
-                          (['--service-wire'] if args.service_wire else ['--wire'] if args.wire else []),
-                          cwd=ROOT, input=image).returncode
+    flag = ('--service-wire' if args.service_wire else '--wire' if args.wire else
+            '--predict' if args.predict else None)
+    legacy = subprocess.run([ROOT / '.lake/build/bin/formcheck'] + ([flag] if flag else []),
+                            cwd=ROOT, input=image, capture_output=True)
+    if flag is None or legacy.returncode:
+        sys.stdout.buffer.write(legacy.stdout)
+        sys.stderr.buffer.write(legacy.stderr)
+        return legacy.returncode
+    out = run_filter(FILTERS[flag], image)
+    # Legacy cross-check for the checks not yet in Form (PairedImage, Placement, Shim/Exit,
+    # probes, ticks): formcheck must accept and agree byte for byte.
+    if out is None or out != legacy.stdout:
+        sys.exit(f'FAIL: Form {flag} filter disagrees with legacy checker')
+    sys.stdout.buffer.write(out)
+    return 0
 
 if __name__ == '__main__':
     sys.exit(main())
