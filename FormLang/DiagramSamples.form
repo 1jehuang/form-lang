@@ -8,14 +8,14 @@ import DiagramProposalCount
 # independent sums over final polylines, not the search fold's cached cost.
 def dSamplePlan (g : DGraph) : Option DPlan -> Option (List Nat) :=
   optionRec DPlan (fun (o : Option DPlan) => Option (List Nat)) (none (List Nat))
-    (fun (p : DPlan) => some (List Nat) (dPut (dOrderingCount (dLayers g)) (dMeasurements p)))
+    (fun (p : DPlan) => some (List Nat) (dPut (dOrderingCount (dLayers g)) (dObjective g p)))
 def dSampleGraph : Option DGraph -> Option (List Nat) :=
   optionRec DGraph (fun (o : Option DGraph) => Option (List Nat)) (none (List Nat))
     (fun (g : DGraph) => dSamplePlan g (dSolve g))
 
 def DSample (src : DText) (report : List Nat) : Prop :=
   Ex DGraph (fun (g : DGraph) => And (DReads src g) (And (DWinner g (dPlanFor g))
-    (And (Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dMeasurements (dPlanFor g))) report)
+    (And (Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dObjective g (dPlanFor g))) report)
       (DCheckedOutput src (dPaint g)))))
 
 theorem d_sample (src : DText) (report : List Nat)
@@ -24,7 +24,7 @@ theorem d_sample (src : DText) (report : List Nat)
   let E := fun (r : O) => Eq O r (some (List Nat) report);
   let P := DSample src report;
   let win := fun (g : DGraph) (p : DPlan) => And (DWinner g p)
-    (And (Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dMeasurements p)) report) (DCheckedOutput src (dPaint g)));
+    (And (Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dObjective g p)) report) (DCheckedOutput src (dPaint g)));
   d_option_cases DGraph (dParse src) P
     (fun (e : Eq (Option DGraph) (dParse src) (none DGraph)) =>
       opt_none_ne_some (List Nat) report (e (fun (o : Option DGraph) => E (dSampleGraph o)) h) P)
@@ -37,7 +37,7 @@ theorem d_sample (src : DText) (report : List Nat)
         (fun (b : Eq (Option DPlan) (dSolve g) (none DPlan)) =>
           opt_none_ne_some (List Nat) report (b (fun (o : Option DPlan) => E (dSamplePlan g o)) a) P)
         (fun (p : DPlan) (b : Eq (Option DPlan) (dSolve g) (some DPlan p)) =>
-          let values := dPut (dOrderingCount (dLayers g)) (dMeasurements p);
+          let values := dPut (dOrderingCount (dLayers g)) (dObjective g p);
           have m : Eq (List Nat) values report := opt_some_inj (List Nat) values report
             (b (fun (o : Option DPlan) => E (dSamplePlan g o)) a);
           have w : DWinner g p := mp (Eq (Option DPlan) (dSolve g) (some DPlan p)) (DWinner g p) (d_solve_iff g p) b;
@@ -105,13 +105,16 @@ def dBuildInput : DText :=
 # Checking this module twice would also repeat both complete searches.
 def dSampleInputs : Prod DText DText := pair DText DText dRetryInput dBuildInput
 
-# Orderings, then (shared runs, crossings, bends, length, width + height).
-# Retry: 2; (0, 0, 5, 188, 208). Build: 12; (1, 0, 11, 524, 262).
+# Orderings, then all nine published coordinates in policy order.
+# Retry: 2; (1, 0, 0, 0, 5, 1, 188, 0, 208).
+# Build: 12; (1, 1, 2, 0, 11, 1, 524, 0, 262).
 def dRetryReport : List Nat :=
-  dPut two (dPut zero (dPut zero (dPut five (dPut (add dn100 dn88) (dPut (add dn100 dn108) dEmpty)))))
+  dPut two (dPut one (dPut zero (dPut zero (dPut zero (dPut five (dPut one
+    (dPut (add dn100 dn88) (dPut zero (dPut (add dn100 dn108) dEmpty)))))))))
 def dBuildSize : Nat := add (add dn100 dn100) dn62
 def dBuildReport : List Nat :=
-  dPut dn12 (dPut one (dPut zero (dPut dn11 (dPut (add dBuildSize dBuildSize) (dPut dBuildSize dEmpty)))))
+  dPut dn12 (dPut one (dPut one (dPut two (dPut zero (dPut dn11 (dPut one
+    (dPut (add dBuildSize dBuildSize) (dPut zero (dPut dBuildSize dEmpty)))))))))
 
 theorem d_retry_score : DSample dRetryInput dRetryReport :=
   d_sample dRetryInput dRetryReport (@eq_refl (Option (List Nat)) (some (List Nat) dRetryReport))
@@ -126,14 +129,33 @@ theorem d_reads_unique (src : DText) (g h : DGraph) (r : DReads src g) (s : DRea
   have v : E h := mpr (E h) (DReads src h) (d_parse_iff src h) s;
   opt_some_inj DGraph g h (u (fun (o : Option DGraph) => Eq (Option DGraph) o (some DGraph h)) v)
 
-# Shared runs are the first objective. This bound needs no hypothesis
-# about port orientation, but its competitors must be ranked and valid.
+# A lower bound for coordinate two needs the first coordinate to tie.
+# Check this separately for every proposal, even ineligible ones. It is
+# not a general property of the objective or an assumed fact about ranks.
+def DUniformFlow (g : DGraph) (k : Nat) : Prop :=
+  forall (q : DPlan), DAdmissible g q -> Eq Nat (dAgainst g q) k
+def dUniformFlow (k : Nat) : Option DGraph -> Bit :=
+  optionRec DGraph (fun (o : Option DGraph) => Bit) no (fun (g : DGraph) =>
+    all DPlan (fun (p : DPlan) => beq (dAgainst g p) k) (dProposals g))
+theorem d_uniform_flow (src : DText) (k : Nat) (h : Holds (dUniformFlow k (dParse src)))
+    (g : DGraph) (r : DReads src g) : DUniformFlow g k :=
+  let f := fun (p : DPlan) => beq (dAgainst g p) k;
+  have parse : Eq (Option DGraph) (dParse src) (some DGraph g) :=
+    mpr (Eq (Option DGraph) (dParse src) (some DGraph g)) (DReads src g) (d_parse_iff src g) r;
+  have ok : Holds (all DPlan f (dProposals g)) := parse (fun (o : Option DGraph) => Holds (dUniformFlow k o)) h;
+  fun (q : DPlan) (a : DAdmissible g q) => beq_sound (dAgainst g q) k
+    (mp (Holds (all DPlan f (dProposals g))) (AllP DPlan f (dProposals g)) (all_true DPlan f (dProposals g)) ok q
+      (mpr (Mem DPlan q (dProposals g)) (DAlternative g q) (d_candidates_iff g q)
+        (@and_left (DAlternative g q) (DLegible g q) a)))
+
 def dSharedRuns (p : DPlan) : Nat := dqsWireCount dqsOverlap (dWires p)
-theorem d_shared_le (p q : DPlan) (h : DNoWorse (dMeasurements p) (dMeasurements q)) :
-    Le (dSharedRuns p) (dSharedRuns q) :=
-  let rest := fun (a : DPlan) => tailL Nat (dMeasurements a);
-  @and_left (Le (dSharedRuns p) (dSharedRuns q))
-    (Eq Nat (dSharedRuns p) (dSharedRuns q) -> DNoWorse (rest p) (rest q)) h
+theorem d_shared_le (g : DGraph) (p q : DPlan) (eq : Eq Nat (dAgainst g p) (dAgainst g q))
+    (h : DNoWorse (dObjective g p) (dObjective g q)) : Le (dSharedRuns p) (dSharedRuns q) :=
+  let tail := fun (t : DPlan) => tailL Nat (dObjective g t);
+  let R := DNoWorse (tail p) (tail q);
+  have k : R := @and_right (Le (dAgainst g p) (dAgainst g q)) (Eq Nat (dAgainst g p) (dAgainst g q) -> R) h eq;
+  @and_left (Le (dSharedRuns p) (dSharedRuns q)) (Eq Nat (dSharedRuns p) (dSharedRuns q) ->
+    DNoWorse (tailL Nat (tail p)) (tailL Nat (tail q))) k
 
 def DSearchResult (g : DGraph) (count shared : Nat) : Prop :=
   let p := dPlanFor g;
@@ -142,36 +164,40 @@ def DSearchResult (g : DGraph) (count shared : Nat) : Prop :=
       (forall (q : DPlan), DAdmissible g q -> Le shared (dSharedRuns q))))
 
 theorem d_winner_search (g : DGraph) (n k : Nat) (xs : List Nat) (small : Le n dn24)
-    (w : DWinner g (dPlanFor g))
-    (e : Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dMeasurements (dPlanFor g))) (dPut n (dPut k xs))) :
+    (uniform : DUniformFlow g one) (w : DWinner g (dPlanFor g))
+    (e : Eq (List Nat) (dPut (dOrderingCount (dLayers g)) (dObjective g (dPlanFor g))) (dPut n (dPut one (dPut k xs)))) :
     DSearchResult g (succ n) k :=
   let p := dPlanFor g;
   let count := dOrderingCount (dLayers g);
-  let value := dPut count (dMeasurements p);
-  let report := dPut n (dPut k xs);
+  let value := dPut count (dObjective g p);
+  let report := dPut n (dPut one (dPut k xs));
   have opt : DOptimal g p := @and_left (DOptimal g p) (DFirst g p) w;
   have m : Eq Nat count n := @eq_congr (List Nat) Nat value report drFirst e;
   have z : Eq Nat (dSharedRuns p) k := @eq_congr (List Nat) Nat value report
-    (fun (ys : List Nat) => drFirst (tailL Nat ys)) e;
+    (fun (ys : List Nat) => drFirst (tailL Nat (tailL Nat ys))) e;
   have h : Le count dn24 := @eq_symm Nat count n m (fun (j : Nat) => Le j dn24) small;
   have l : Eq Nat (length DPlan (dProposals g)) (succ n) := eq_trans (d_proposals_exact g h) (eq_congr succ m);
   have best : DBest g p := @and_right (DAdmissible g p) (DBest g p) opt;
+  have hero : DAdmissible g p := @and_left (DAdmissible g p) (DBest g p) opt;
+  have equal : forall (q : DPlan), DAdmissible g q -> Eq Nat (dAgainst g p) (dAgainst g q) :=
+    fun (q : DPlan) (ok : DAdmissible g q) => @eq_trans Nat (dAgainst g p) one (dAgainst g q)
+      (uniform p hero) (@eq_symm Nat (dAgainst g q) one (uniform q ok));
   have low : forall (q : DPlan), DAdmissible g q -> Le k (dSharedRuns q) :=
-    fun (q : DPlan) (ok : DAdmissible g q) => z (fun (i : Nat) => Le i (dSharedRuns q)) (d_shared_le p q (best q ok));
+    fun (q : DPlan) (ok : DAdmissible g q) => z (fun (i : Nat) => Le i (dSharedRuns q)) (d_shared_le g p q (equal q ok) (best q ok));
   and_intro l (and_intro (@and_left (DAdmissible g p) (DBest g p) opt) (and_intro z low))
 
 theorem d_sample_search (src : DText) (n k : Nat) (xs : List Nat) (small : Le n dn24)
-    (sample : DSample src (dPut n (dPut k xs))) (g : DGraph) (r : DReads src g) : DSearchResult g (succ n) k :=
+    (flow : Holds (dUniformFlow one (dParse src))) (sample : DSample src (dPut n (dPut one (dPut k xs)))) (g : DGraph) (r : DReads src g) : DSearchResult g (succ n) k :=
   let goal := fun (a : DGraph) => DSearchResult a (succ n) k;
   let W := fun (a : DGraph) => DWinner a (dPlanFor a);
-  let E := fun (a : DGraph) => Eq (List Nat) (dPut (dOrderingCount (dLayers a)) (dMeasurements (dPlanFor a)))
-    (dPut n (dPut k xs));
+  let E := fun (a : DGraph) => Eq (List Nat) (dPut (dOrderingCount (dLayers a)) (dObjective a (dPlanFor a)))
+    (dPut n (dPut one (dPut k xs)));
   let C := fun (a : DGraph) => DCheckedOutput src (dPaint a);
   sample (goal g) (fun (a : DGraph) (t : And (DReads src a) (And (W a) (And (E a) (C a)))) =>
     t (goal g) (fun (s : DReads src a) (b : And (W a) (And (E a) (C a))) =>
-      d_reads_unique src a g s r goal (d_winner_search a n k xs small (and_left b) (and_left (and_right b)))))
+      d_reads_unique src a g s r goal (d_winner_search a n k xs small (d_uniform_flow src one flow a s) (and_left b) (and_left (and_right b)))))
 
 theorem d_retry_search (g : DGraph) (r : DReads dRetryInput g) : DSearchResult g three zero :=
-  d_sample_search dRetryInput two zero (tailL Nat (tailL Nat dRetryReport)) decide d_retry_score g r
+  d_sample_search dRetryInput two zero (tailL Nat (tailL Nat (tailL Nat dRetryReport))) decide holds_yes d_retry_score g r
 theorem d_build_search (g : DGraph) (r : DReads dBuildInput g) : DSearchResult g dn13 one :=
-  d_sample_search dBuildInput dn12 one (tailL Nat (tailL Nat dBuildReport)) decide d_build_score g r
+  d_sample_search dBuildInput dn12 one (tailL Nat (tailL Nat (tailL Nat dBuildReport))) decide holds_yes d_build_score g r

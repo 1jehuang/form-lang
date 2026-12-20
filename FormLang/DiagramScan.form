@@ -1,0 +1,133 @@
+import DiagramMin
+
+# Same first feasible minimum, different evaluation order. Challenge a
+# prefix winner with each proposal. Only a strict improvement (or an empty
+# prefix) requires a new geometry check. A tie belongs to the incumbent.
+def dscState (A : Type) : Type := Option (dlxEntry A)
+def dscCost (A : Type) : dlxEntry A -> List Nat := snd A (List Nat)
+def dscBeats (A : Type) (a b : dlxEntry A) : Bit := dLex (dscCost A a) (dscCost A b)
+def dscOffer (A : Type) (b : Bit) (x : dlxEntry A) (o : dscState A) : dscState A :=
+  pick (dscState A) b (some (dlxEntry A) x) o
+
+def dscAct (A : Type) (check : Unit -> Bit) (z : dlxEntry A) (o : dscState A) : dscState A :=
+  let S := dscState A;
+  let challenge := fun (u : Unit) => dscOffer A (check u) z o;
+  optionRec (dlxEntry A) (fun (q : S) => Unit -> S) challenge
+    (fun (a : dlxEntry A) => pick (Unit -> S) (dscBeats A a z) (fun (u : Unit) => o) challenge) o unit
+
+def dscStep (A : Type) (ok : A -> Bit) (score : A -> List Nat) (o : dscState A) (x : A) : dscState A :=
+  dscAct A (fun (u : Unit) => ok x) (dlxTag A score x) o
+
+def dScan (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) : dscState A :=
+  foldl A (dscState A) (dscStep A ok score) (none (dlxEntry A)) xs
+def dPick (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) : Option A :=
+  dlxValue A (dScan A ok score xs)
+
+# Left-bias is associative because lexicographic comparison is a total
+# preorder. If a <= b, even a later improvement on b cannot need b.
+theorem dsc_trans (A : Type) (a b c : dlxEntry A)
+    (ab : Holds (dscBeats A a b)) (bc : Holds (dscBeats A b c)) : Holds (dscBeats A a c) :=
+  let x := dscCost A a;
+  let y := dscCost A b;
+  let z := dscCost A c;
+  mpr (Holds (dLex x z)) (DNoWorse x z) (dlx_compare x z)
+    (dlx_trans x y z (mp (Holds (dLex x y)) (DNoWorse x y) (dlx_compare x y) ab)
+      (mp (Holds (dLex y z)) (DNoWorse y z) (dlx_compare y z) bc))
+
+theorem dsc_strict (A : Type) (a b c : dlxEntry A)
+    (ab : Same (dscBeats A a b) no) (bc : Same (dscBeats A b c) no) : Same (dscBeats A a c) no :=
+  let y := dscCost A b;
+  let z := dscCost A c;
+  let R := Same (dscBeats A a c) no;
+  dlx_total y z R
+    (fun (le : DNoWorse y z) => bit_contra (dLex y z)
+      (mpr (Holds (dLex y z)) (DNoWorse y z) (dlx_compare y z) le) bc R)
+    (fun (rev : DNoWorse z y) =>
+      have cb : Holds (dLex z y) := mpr (Holds (dLex z y)) (DNoWorse z y) (dlx_compare z y) rev;
+      dlx_pick Bit (dscBeats A a c) yes no (fun (b : Bit) => R)
+        (fun (ac : Holds (dscBeats A a c)) => bit_contra (dscBeats A a b) (dsc_trans A a c b ac cb) ab R)
+        (fun (h : R) => h))
+
+theorem dsc_yes (A : Type) (a b : dlxEntry A) (h : Holds (dscBeats A a b)) :
+    Eq (dscState A) (dlxMerge A a (some (dlxEntry A) b)) (some (dlxEntry A) a) :=
+  let s := some (dlxEntry A);
+  @eq_congr Bit (dscState A) (dscBeats A a b) yes (fun (x : Bit) => pick (dscState A) x (s a) (s b)) h
+
+theorem dsc_no (A : Type) (a b : dlxEntry A) (h : Same (dscBeats A a b) no) :
+    Eq (dscState A) (dlxMerge A a (some (dlxEntry A) b)) (some (dlxEntry A) b) :=
+  let s := some (dlxEntry A);
+  @eq_congr Bit (dscState A) (dscBeats A a b) no (fun (x : Bit) => pick (dscState A) x (s a) (s b)) h
+
+theorem dsc_win (A : Type) (a b : dlxEntry A) (ab : Holds (dscBeats A a b)) :
+    forall (o : dscState A), Eq (dscState A) (dlxMerge A a (dlxMerge A b o)) (dlxMerge A a o) :=
+  let S := dscState A;
+  let s := some (dlxEntry A);
+  let f := dlxMerge A a;
+  optionInd (dlxEntry A) (fun (o : S) => Eq S (f (dlxMerge A b o)) (f o)) (dsc_yes A a b ab)
+    (fun (c : dlxEntry A) => dlx_pick S (dscBeats A b c) (s b) (s c) (fun (x : S) => Eq S (f x) (f (s c)))
+      (fun (bc : Holds (dscBeats A b c)) => @eq_trans S (f (s b)) (s a) (f (s c)) (dsc_yes A a b ab)
+        (@eq_symm S (f (s c)) (s a) (dsc_yes A a c (dsc_trans A a b c ab bc))))
+      (fun (bc : Same (dscBeats A b c) no) => eq_refl (f (s c))))
+
+theorem dsc_lose (A : Type) (a b : dlxEntry A) (ab : Same (dscBeats A a b) no) :
+    forall (o : dscState A), Eq (dscState A) (dlxMerge A a (dlxMerge A b o)) (dlxMerge A b o) :=
+  let S := dscState A;
+  let s := some (dlxEntry A);
+  let P := fun (x : S) => Eq S (dlxMerge A a x) x;
+  optionInd (dlxEntry A) (fun (o : S) => P (dlxMerge A b o)) (dsc_no A a b ab)
+    (fun (c : dlxEntry A) => dlx_pick S (dscBeats A b c) (s b) (s c) P
+      (fun (bc : Holds (dscBeats A b c)) => dsc_no A a b ab)
+      (fun (bc : Same (dscBeats A b c) no) => dsc_no A a c (dsc_strict A a b c ab bc)))
+
+# Combine the prefix and suffix states. Moving the next proposal across
+# that cut changes neither the selected entry nor its cached cost.
+def dscJoin (A : Type) : dscState A -> dscState A -> dscState A :=
+  optionRec (dlxEntry A) (fun (x : dscState A) => dscState A -> dscState A)
+    (fun (s : dscState A) => s) (dlxMerge A)
+
+theorem dsc_cut (A : Type) (z : dlxEntry A) (tail : dscState A) :
+    forall (o : dscState A) (b : Bit),
+      Eq (dscState A) (dscJoin A o (pick (dscState A -> dscState A) b (dlxMerge A z) (fun (s : dscState A) => s) tail))
+        (dscJoin A (dscAct A (fun (u : Unit) => b) z o) tail) :=
+  let S := dscState A;
+  let s := some (dlxEntry A);
+  let P := fun (o : S) (b : Bit) =>
+    Eq S (dscJoin A o (pick (S -> S) b (dlxMerge A z) (fun (t : S) => t) tail))
+      (dscJoin A (dscAct A (fun (u : Unit) => b) z o) tail);
+  optionInd (dlxEntry A) (fun (o : S) => forall (b : Bit), P o b)
+    (bitInd (P (none (dlxEntry A))) (eq_refl (dlxMerge A z tail)) (eq_refl tail))
+    (fun (a : dlxEntry A) =>
+      let keep := fun (u : Unit) => s a;
+      let take := fun (u : Unit) => s z;
+      let f := dlxMerge A a;
+      let Q := fun (x : S) (k : Unit -> S) => Eq S (f x) (dscJoin A (k unit) tail);
+      bitInd (P (s a))
+        (dlx_pick (Unit -> S) (dscBeats A a z) keep take (Q (dlxMerge A z tail))
+          (fun (ab : Holds (dscBeats A a z)) => dsc_win A a z ab tail)
+          (fun (ab : Same (dscBeats A a z) no) => dsc_lose A a z ab tail))
+        (dlx_pick (Unit -> S) (dscBeats A a z) keep keep (Q tail)
+          (fun (ab : Holds (dscBeats A a z)) => eq_refl (f tail))
+          (fun (ab : Same (dscBeats A a z) no) => eq_refl (f tail))))
+
+theorem dsc_fold (A : Type) (ok : A -> Bit) (score : A -> List Nat) : forall (xs : List A) (o : dscState A),
+    Eq (dscState A) (dscJoin A o (dlxFold A ok score xs)) (foldl A (dscState A) (dscStep A ok score) o xs) :=
+  let S := dscState A;
+  let step := dscStep A ok score;
+  let suffix := dlxFold A ok score;
+  let P := fun (xs : List A) (o : S) => Eq S (dscJoin A o (suffix xs)) (foldl A S step o xs);
+  lind A (fun (xs : List A) => forall (o : S), P xs o)
+    (optionInd (dlxEntry A) (P (nilL A)) (eq_refl (none (dlxEntry A)))
+      (fun (a : dlxEntry A) => eq_refl (some (dlxEntry A) a)))
+    (fun (x : A) (xs : List A) (ih : forall (o : S), P xs o) (o : S) =>
+      @eq_trans S (dscJoin A o (suffix (consL A x xs))) (dscJoin A (step o x) (suffix xs))
+        (foldl A S step (step o x) xs) (dsc_cut A (dlxTag A score x) (suffix xs) o (ok x)) (ih (step o x)))
+
+theorem d_scan_exact (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    Eq (dscState A) (dScan A ok score xs) (dlxFold A ok score xs) :=
+  @eq_symm (dscState A) (dlxFold A ok score xs) (dScan A ok score xs)
+    (dsc_fold A ok score xs (none (dlxEntry A)))
+
+theorem d_pick_exact (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    Eq (Option A) (dPick A ok score xs) (dSelect A ok score xs) :=
+  @eq_congr (dscState A) (Option A) (dScan A ok score xs) (dlxFold A ok score xs)
+    (dlxValue A) (d_scan_exact A ok score xs)

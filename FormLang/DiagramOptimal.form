@@ -3,11 +3,11 @@ import DiagramSweep
 
 # An admissible alternative is a combination of (a) a member of the
 # independent drawing space and (b) the quantified geometric conditions.
-# Neither membership test here uses dSelect, dSolve, dScore or dValid.
-def DAdmissible (g : DGraph) (p : DPlan) : Prop := And (DAlternative g p) (DValid g p)
+# Neither membership test here uses dSelect, dSolve, dPrice or dLegible.
+def DAdmissible (g : DGraph) (p : DPlan) : Prop := And (DAlternative g p) (DLegible g p)
 def DOptimal (g : DGraph) (p : DPlan) : Prop :=
   And (DAdmissible g p) (forall (q : DPlan), DAdmissible g q ->
-    DNoWorse (dMeasurements p) (dMeasurements q))
+    DNoWorse (dObjective g p) (dObjective g q))
 
 # A three-element list is used only in the named, large-space regime.
 theorem d_three_iff (A : Type) (v x y z : A) :
@@ -69,41 +69,41 @@ theorem d_candidates_iff (g : DGraph) (p : DPlan) :
 # Feasibility is not a weighted penalty. Candidates that fail a hard
 # condition are excluded from the competition entirely.
 def DEligible (g : DGraph) (p : DPlan) : Prop :=
-  And (Mem DPlan p (dProposals g)) (Holds (dValid g p))
+  And (Mem DPlan p (dProposals g)) (Holds (dLegible g p))
 
 theorem d_eligible_iff (g : DGraph) (p : DPlan) : Iff (DEligible g p) (DAdmissible g p) :=
   let A := Mem DPlan p (dProposals g);
-  let B := Holds (dValid g p);
+  let B := Holds (dLegible g p);
   let C := DAlternative g p;
-  let D := DValid g p;
+  let D := DLegible g p;
   have ac : Iff A C := d_candidates_iff g p;
-  have bd : Iff B D := d_valid_iff g p;
+  have bd : Iff B D := d_legible_iff g p;
   iff_intro (And A B) (And C D)
     (fun (h : And A B) => @and_intro C D (mp A C ac (@and_left A B h)) (mp B D bd (@and_right A B h)))
     (fun (h : And C D) => @and_intro A B (mpr A C ac (@and_left C D h)) (mpr B D bd (@and_right C D h)))
 
 # Replace both computed scores with the independent sums over the final
 # polylines. No candidate, including the winner, supplies its own score.
-theorem d_quality_iff (p q : DPlan) : Iff (DNoWorse (dScore p) (dScore q))
-    (DNoWorse (dMeasurements p) (dMeasurements q)) :=
-  let P := DNoWorse (dScore p) (dScore q);
-  let Q := DNoWorse (dMeasurements p) (dMeasurements q);
-  let left := fun (x : List Nat) => DNoWorse x (dScore q);
-  let right := DNoWorse (dMeasurements p);
-  have a : Eq (List Nat) (dScore p) (dMeasurements p) := d_score_exact p;
-  have b : Eq (List Nat) (dScore q) (dMeasurements q) := d_score_exact q;
+theorem d_quality_iff (g : DGraph) (p q : DPlan) : Iff (DNoWorse (dPrice g p) (dPrice g q))
+    (DNoWorse (dObjective g p) (dObjective g q)) :=
+  let P := DNoWorse (dPrice g p) (dPrice g q);
+  let Q := DNoWorse (dObjective g p) (dObjective g q);
+  let left := fun (x : List Nat) => DNoWorse x (dPrice g q);
+  let right := DNoWorse (dObjective g p);
+  have a : Eq (List Nat) (dPrice g p) (dObjective g p) := d_price_exact g p;
+  have b : Eq (List Nat) (dPrice g q) (dObjective g q) := d_price_exact g q;
   iff_intro P Q (fun (h : P) => b right (a left h))
-    (fun (h : Q) => @eq_symm DText (dScore p) (dMeasurements p) a left
-      (@eq_symm DText (dScore q) (dMeasurements q) b right h))
+    (fun (h : Q) => @eq_symm DText (dPrice g p) (dObjective g p) a left
+      (@eq_symm DText (dPrice g q) (dObjective g q) b right h))
 
-def DOptimalRaw (g : DGraph) : DPlan -> Prop := DMinimum DPlan (dValid g) dScore (dProposals g)
-def DFirst (g : DGraph) : DPlan -> Prop := dlxFirst DPlan (dValid g) dScore (dProposals g)
+def DOptimalRaw (g : DGraph) : DPlan -> Prop := DMinimum DPlan (dLegible g) (dPrice g) (dProposals g)
+def DFirst (g : DGraph) : DPlan -> Prop := dlxFirst DPlan (dLegible g) (dPrice g) (dProposals g)
 
 theorem d_optimal_iff (g : DGraph) (p : DPlan) : Iff (DOptimalRaw g p) (DOptimal g p) :=
   let M := fun (q : DPlan) => Mem DPlan q (dProposals g);
-  let V := fun (q : DPlan) => Holds (dValid g q);
-  let T := fun (q : DPlan) => DNoWorse (dScore p) (dScore q);
-  let R := fun (q : DPlan) => DNoWorse (dMeasurements p) (dMeasurements q);
+  let V := fun (q : DPlan) => Holds (dLegible g q);
+  let T := fun (q : DPlan) => DNoWorse (dPrice g p) (dPrice g q);
+  let R := fun (q : DPlan) => DNoWorse (dObjective g p) (dObjective g q);
   let B := forall (q : DPlan), M q -> V q -> T q;
   let C := forall (q : DPlan), DAdmissible g q -> R q;
   let ok := fun (q : DPlan) => mpr (DEligible g q) (DAdmissible g q) (d_eligible_iff g q);
@@ -111,13 +111,18 @@ theorem d_optimal_iff (g : DGraph) (p : DPlan) : Iff (DOptimalRaw g p) (DOptimal
   iff_intro (DOptimalRaw g p) (DOptimal g p)
     (fun (w : DOptimalRaw g p) => w (DOptimal g p) (fun (m : M p) (z : And (V p) B) =>
       @and_intro (DAdmissible g p) C (valid p (@and_intro (M p) (V p) m (@and_left (V p) B z)))
-        (fun (q : DPlan) (h : DAdmissible g q) => mp (T q) (R q) (d_quality_iff p q)
+        (fun (q : DPlan) (h : DAdmissible g q) => mp (T q) (R q) (d_quality_iff g p q)
           (ok q h (T q) (@and_right (V p) B z q)))))
     (fun (w : DOptimal g p) => w (DOptimalRaw g p) (fun (d : DAdmissible g p) (u : C) =>
       ok p d (DOptimalRaw g p) (fun (m : M p) (v : V p) =>
         @and_intro (M p) (And (V p) B) m (@and_intro (V p) B v
-          (fun (q : DPlan) (a : M q) (b : V q) => mpr (T q) (R q) (d_quality_iff p q)
+          (fun (q : DPlan) (a : M q) (b : V q) => mpr (T q) (R q) (d_quality_iff g p q)
             (u q (valid q (@and_intro (M q) (V q) a b))))))))
+
+theorem d_solve_fold (g : DGraph) :
+    Eq (Option DPlan) (dSelect DPlan (dLegible g) (dPrice g) (dProposals g)) (dSolve g) :=
+  @eq_symm (Option DPlan) (dSolve g) (dSelect DPlan (dLegible g) (dPrice g) (dProposals g))
+    (d_pick_exact DPlan (dLegible g) (dPrice g) (dProposals g))
 
 theorem d_solve_iff (g : DGraph) (p : DPlan) :
     Iff (Eq (Option DPlan) (dSolve g) (some DPlan p)) (And (DOptimal g p) (DFirst g p)) :=
@@ -125,7 +130,9 @@ theorem d_solve_iff (g : DGraph) (p : DPlan) :
   let Y := DOptimalRaw g p;
   let Z := DOptimal g p;
   let F := DFirst g p;
-  have sel : Iff X (And Y F) := d_select_first DPlan (dValid g) dScore (dProposals g) p;
+  have sel : Iff X (And Y F) := d_solve_fold g
+    (fun (u : Option DPlan) => Iff (Eq (Option DPlan) u (some DPlan p)) (And Y F))
+    (d_select_first DPlan (dLegible g) (dPrice g) (dProposals g) p);
   have opt : Iff Y Z := d_optimal_iff g p;
   iff_intro X (And Z F)
     (fun (x : X) => mp X (And Y F) sel x (And Z F)
@@ -137,9 +144,11 @@ def DImpossible (g : DGraph) : Prop := forall (p : DPlan), DAdmissible g p -> Fa
 theorem d_solve_none (g : DGraph) : Iff (Eq (Option DPlan) (dSolve g) (none DPlan)) (DImpossible g) :=
   let N := Eq (Option DPlan) (dSolve g) (none DPlan);
   let M := fun (q : DPlan) => Mem DPlan q (dProposals g);
-  let V := fun (q : DPlan) => Holds (dValid g q);
+  let V := fun (q : DPlan) => Holds (dLegible g q);
   let C := forall (q : DPlan), M q -> V q -> Falsity;
-  have k : Iff N C := d_select_none DPlan (dValid g) dScore (dProposals g);
+  have k : Iff N C := d_solve_fold g
+    (fun (u : Option DPlan) => Iff (Eq (Option DPlan) u (none DPlan)) C)
+    (d_select_none DPlan (dLegible g) (dPrice g) (dProposals g));
   iff_intro N (DImpossible g)
     (fun (n : N) (q : DPlan) (a : DAdmissible g q) =>
       mpr (DEligible g q) (DAdmissible g q) (d_eligible_iff g q) a Falsity (mp N C k n q))
@@ -190,16 +199,16 @@ theorem d_alternative_ranked (g : DGraph) (p : DPlan) (a : DAlternative g p) : D
 # is a legal competitor for the compact routing policy.
 theorem d_every_order (g : DGraph) (p : DPlan) (opt : DOptimal g p)
     (small : Le (dOrderingCount (dLayers g)) dn24) (order : DRows)
-    (perm : DReorder (dLayers g) order) (valid : DValid g (dgrDraw g no order)) :
-    DNoWorse (dMeasurements p) (dMeasurements (dgrDraw g no order)) :=
+    (perm : DReorder (dLayers g) order) (valid : DLegible g (dgrDraw g no order)) :
+    DNoWorse (dObjective g p) (dObjective g (dgrDraw g no order)) :=
   let rs := dLayers g;
   let b := dExhaustive rs;
   let q := dgrDraw g no order;
   let S := fun (r : DRows) => DScheduled g rs r b;
   let K := fun (r : DRows) => And (S r) (Eq DPlan (dgrDraw g no r) q);
-  let B := forall (t : DPlan), DAdmissible g t -> DNoWorse (dMeasurements p) (dMeasurements t);
+  let B := forall (t : DPlan), DAdmissible g t -> DNoWorse (dObjective g p) (dObjective g t);
   have eh : Holds b := mpr (Holds b) (Le (dOrderingCount rs) dn24) (d_space_iff rs) small;
   have s : S order := @eq_symm Bit b yes eh (DScheduled g rs order) perm;
   have a : DAlternative g q := @or_inl (Ex DRows K) (Eq DPlan q (dEscapePlan g rs))
     (@ex_intro DRows K order (@and_intro (S order) (Eq DPlan q q) s (eq_refl q)));
-  @and_right (DAdmissible g p) B opt q (@and_intro (DAlternative g q) (DValid g q) a valid)
+  @and_right (DAdmissible g p) B opt q (@and_intro (DAlternative g q) (DLegible g q) a valid)

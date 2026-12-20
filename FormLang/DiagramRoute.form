@@ -30,6 +30,14 @@ def dgrShift (pad : Nat) (seat : DSeat) : DSeat :=
   dSeat (dLevel seat) (dStart seat) (dEnd seat) (dFirst seat) (dLast seat)
     (dRect center (dHW box) (dHH box))
 
+# A labelled loop needs the full caption plus a straight run beyond
+# BOTH ends. Account for the last row here, before reversing an axis.
+def dgrLoopHalf (g : DGraph) (e : DEdge) : Nat := add (dY (dgrTagSize g e)) three
+def dgrLoopDepth (g : DGraph) (seats : List DSeat) (e : DEdge) : Nat :=
+  let y := dCY (dHull (dgrSeatAt seats (dSource e)));
+  pick Nat (andB (dHasTag e) (beq (dSource e) (dTarget e)))
+    (add (add y five) (dgrTwice (dgrLoopHalf g e))) zero
+
 def dgrGrid (g : DGraph) (rs : DRows) (escape : Bit) : DGrid :=
   let tag := dgrMax DEdge (fun (e : DEdge) => dY (dgrTagSize g e)) (dEdges g);
   let half := add tag eight;
@@ -41,7 +49,7 @@ def dgrGrid (g : DGraph) (rs : DRows) (escape : Bit) : DGrid :=
   let pad := dgrSideWidth yes lanes;
   let low := add pad eight;
   let high := add low (dgrTwice spread);
-  let depth := add (dgrMax DSeat dEnd seats) eight;
+  let depth := natMax (add (dgrMax DSeat dEnd seats) eight) (dgrMax DEdge (dgrLoopDepth g seats) (dEdges g));
   dGrid (map DSeat DSeat (dgrShift pad) seats) lanes low high depth half escape
 
 def dgrWidth (grid : DGrid) : Nat := add (dMaxC grid) (add eight (dgrSideWidth no (dChannels grid)))
@@ -67,19 +75,21 @@ def dgrReturn (g : DGraph) (e : DEdge) (grid : DGrid) (a b : DSeat) (l : DLane) 
   let compact := notB (dEscape grid);
   let startSide := andB compact (andB (notB self) (dgrOuter low a));
   let endSide := andB compact (dgrOuter low b);
-  let f := pick Nat startSide (dCY s) (add (dEnd a) four);
+  let base := pick Nat startSide (dCY s) (add (dEnd a) four);
   # A loop comes back from beyond the row. Leave the middle of the
   # flank for a return edge and stay on the straight part of the side.
   let shift := andB self (dgrRectangle g (dTarget e));
   let port := pick Nat shift (add (dCY t) three) (dCY t);
   let h := pick Nat endSide port (natSub (dStart b) four);
+  let half := dgrLoopHalf g e;
+  let f := pick Nat (andB self (dHasTag e)) (natMax base (add h (dgrTwice half))) base;
   let arrival := pick (List DPoint) endSide (dgrEnd (dPoint (dgrSide low t) h))
     (dgrVia (dPoint (dCX t) h) (dgrEnd (dgrUp t)));
   let trunk := dgrVia (dPoint c f) (dgrVia (dPoint c h) arrival);
   let path := pick (List DPoint) startSide (dgrVia (dgrFlank low s) trunk)
     (dgrVia (dgrDown s) (dgrVia (dPoint (dCX s) f) trunk));
   let next := leb (succ (dLevel a)) (dLevel b);
-  let label := pick Nat self (pick Nat endSide (add h five) (dCY s))
+  let label := pick Nat self (add h half)
     (pick Nat next (add (dEnd a) (dGapHalf grid)) (natSub (dStart a) (dGapHalf grid)));
   dWire path (dRect (dPoint c label) zero zero)
 
@@ -117,28 +127,47 @@ def dgrElbow (g : DGraph) (e : DEdge) (a b : DSeat) (mid : Nat) : DWire :=
   # Split early unless a start marker needs the full straight run.
   let arrow := dStyleRec (fun (k : DStyle) => Bit) no no no no yes (dStyleOf e);
   let split := andB (leb two outgoing) (notB (orB arrow (dgrRectangle g (dSource e))));
-  let lane := pick Nat near (natSub (dStart b) four) (add (dEnd a) (pick Nat split two four));
-  let bend := pick Nat (dHasTag e) lane mid;
+  # Separate departures from arrivals in a busy gap. At the midpoint
+  # two unrelated elbows in adjacent columns can form a false crossing.
+  # A tagged leg needs three units of air past the edge of its caption.
+  let early := add (dEnd a) five;
+  let late := natSub (dStart b) five;
+  let lane := pick Nat near late (pick Nat split (add (dEnd a) two) early);
+  let alone := andB (dFirst a) (dLast a);
+  let stagger := pick Nat near early (pick Nat (leb two outgoing) late mid);
+  let bend := pick Nat (dHasTag e) lane (pick Nat alone mid stagger);
   let dest := dgrEnd (dPoint v (dTop t));
   let via := dgrVia (dPoint u bend) (dgrVia (dPoint v bend) dest);
   let path := dgrVia (dPoint u (dBottom s)) (pick (List DPoint) (beq u v) dest via);
   dWire path (dRect (dPoint (pick Nat near u v) mid) zero zero)
 
-# Parallel rank faces need no turn. For a split or merge try a single
-# turn from a free cardinal port before spending two turns on a dogleg.
+# Opposing faces can admit a straight run even when their centers differ.
+# Use the midpoint of their common flat span, staying three units away
+# from corners. Shapes without a flat face contribute just their center.
+def dgrFlatLo (r : DRect) (flat : Bit) : Nat := pick Nat flat (add (dLeft r) three) (dCX r)
+def dgrFlatHi (r : DRect) (flat : Bit) : Nat := pick Nat flat (natSub (dRight r) three) (dCX r)
+
+# Otherwise try a single turn from a free cardinal port before spending
+# two turns on a dogleg. Every candidate still faces the same checks.
 def dgrNext (g : DGraph) (grid : DGrid) (e : DEdge) (a b : DSeat) : DWire :=
   let s := dHull a;
   let t := dHull b;
   let x := dCX s;
   let y := dCX t;
   let mid := add (dEnd a) (dGapHalf grid);
-  let straight := dgrVia (dgrDown s) (dgrEnd (dgrUp t));
+  let aFlat := dgrRectangle g (dSource e);
+  let bFlat := dgrRectangle g (dTarget e);
+  let lo := natMax (dgrFlatLo s aFlat) (dgrFlatLo t bFlat);
+  let hi := nmin (dgrFlatHi s aFlat) (dgrFlatHi t bFlat);
+  let line := fun (u : Nat) => dWire (dgrVia (dPoint u (dBottom s)) (dgrEnd (dPoint u (dTop t))))
+    (dRect (dPoint u mid) zero zero);
   let branch := dgrVia (dgrFlank (leb y x) s) (dgrVia (dPoint y (dCY s)) (dgrEnd (dgrUp t)));
   let join := dgrVia (dgrDown s) (dgrVia (dPoint x (dCY t)) (dgrEnd (dgrFlank (leb x y) t)));
   let tag := fun (c : Nat) => dRect (dPoint c mid) zero zero;
-  pick DWire (beq x y) (dWire straight (tag x))
+  pick DWire (beq x y) (line x)
+    (pick DWire (leb lo hi) (line (add lo (natDiv (natSub hi lo) two)))
     (pick DWire (dgrFree g grid (dSource e) a y) (dWire branch (tag y))
-      (pick DWire (dgrFree g grid (dTarget e) b x) (dWire join (tag x)) (dgrElbow g e a b mid)))
+      (pick DWire (dgrFree g grid (dTarget e) b x) (dWire join (tag x)) (dgrElbow g e a b mid))))
 
 def dgrConnect (g : DGraph) (grid : DGrid) (i : Nat) (e : DEdge) : DWire :=
   let a := dgrSeatAt (dSeats grid) (dSource e);
