@@ -1,0 +1,559 @@
+import X64Guest
+
+# Port of FormLang/Backend/X64Guest.lean (lowering half). See X64Guest.form for
+# the ISA safety half. Restatements (equivalent or stronger):
+# * Lean's MSt-level SRun guestCode is Form's GS (an ISA SRun of trL kiG from
+#   every ISt related by SRel); Lean's single Rel E s x is SRel s s0 plus
+#   Rel u64 KBASE gp sp F m0 s0 x (as in X64Sys.x64_run).
+# * Existential conclusions are CPS eliminators.
+
+theorem gofUv : forall (n : Nat), Eq Nat (val (ofU n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (val (ofU n)) n) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (val (ofU n)) n) =>
+      @eq_trans Nat (val (nadd (ofU n) (n1 nz))) (add (val (ofU n)) (val (n1 nz))) (succ n) (nadd_sound (ofU n) (n1 nz))
+        (@eq_congr Nat Nat (val (ofU n)) n (fun (z : Nat) => add z (val (n1 nz))) ih))
+theorem gxle_v (a x y : N) (e : Eq Nat (val x) (val y)) : Eq Bit (xle a x) (xle a y) :=
+  @eq_trans Bit (xle a x) (leb (val a) (val x)) (xle a y) (xle_val a x)
+    (@eq_trans Bit (leb (val a) (val x)) (leb (val a) (val y)) (xle a y)
+      (@eq_congr Nat Bit (val x) (val y) (fun (v : Nat) => leb (val a) v) e)
+      (@eq_symm Bit (xle a y) (leb (val a) (val y)) (xle_val a y)))
+
+theorem ox_inj {i j : XI} (e : Eq OXI (oxsome i) (oxsome j)) : Eq XI i j := @eq_congr OXI XI (oxsome i) (oxsome j) (oxget xret) e
+theorem ret_stuck {P : XL} {pc : Int} {t : XSt} {i : XI} {pc1 : Int}
+    (stop : Eq OXI (fetchX P pc) (oxsome xret)) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) : Falsity :=
+  @oinone_ne pc1 (@ox_inj i xret (@eq_trans OXI (oxsome i) (fetchX P pc) (oxsome xret) (@eq_symm OXI (fetchX P pc) (oxsome i) hf) stop)
+    (fun (j : XI) => Eq OI (next j pc t) (oisome pc1)) hn)
+
+# Inversion of XSteps (pairing the inversion with the relation itself).
+def XIL : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) =>
+  And (Eq Int a b) (And (Eq XSt x z) (Eq Nat m zero))
+def XIB : XL -> Int -> XSt -> Int -> XSt -> Nat -> XI -> Int -> Nat -> Prop :=
+  fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) (i : XI) (pc1 : Int) (k : Nat) =>
+  And (Eq OXI (fetchX P a) (oxsome i)) (And (Eq OI (next i a x) (oisome pc1)) (And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat m (succ k))))
+def XIR : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) =>
+  Ex XI (fun (i : XI) => Ex Int (fun (pc1 : Int) => Ex Nat (fun (k : Nat) => XIB P a x b z m i pc1 k)))
+def XInvS : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) => Or (XIL P a x b z m) (XIR P a x b z m)
+def XPair : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (z : XSt) (m : Nat) => And (XSteps P a x b z m) (XInvS P a x b z m)
+theorem xinv_left (P : XL) (pc : Int) (t : XSt) : XInvS P pc t pc t zero :=
+  fun (R : Prop) (l : XIL P pc t pc t zero -> R) (r : XIR P pc t pc t zero -> R) =>
+    l (fun (R3 : Prop) (k3 : Eq Int pc pc -> And (Eq XSt t t) (Eq Nat zero zero) -> R3) => k3 (eq_refl pc)
+      (fun (R4 : Prop) (k4 : Eq XSt t t -> Eq Nat zero zero -> R4) => k4 (eq_refl t) (eq_refl zero)))
+theorem xinv_right {P : XL} {a b : Int} {x z : XSt} {i : XI} {pc1 : Int} {k : Nat}
+    (hf : Eq OXI (fetchX P a) (oxsome i)) (hn : Eq OI (next i a x) (oisome pc1)) (tl : XSteps P pc1 (xexec1 i x) b z k) : XInvS P a x b z (succ k) :=
+  fun (R : Prop) (l : XIL P a x b z (succ k) -> R) (r : XIR P a x b z (succ k) -> R) =>
+    r (fun (R5 : Prop) (k5 : forall (i2 : XI), Ex Int (fun (q1 : Int) => Ex Nat (fun (kk : Nat) => XIB P a x b z (succ k) i2 q1 kk)) -> R5) => k5 i
+      (fun (R6 : Prop) (k6 : forall (q1 : Int), Ex Nat (fun (kk : Nat) => XIB P a x b z (succ k) i q1 kk) -> R6) => k6 pc1
+        (fun (R7 : Prop) (k7 : forall (kk : Nat), XIB P a x b z (succ k) i pc1 kk -> R7) => k7 k
+          (fun (R8 : Prop) (k8 : Eq OXI (fetchX P a) (oxsome i) -> And (Eq OI (next i a x) (oisome pc1)) (And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat (succ k) (succ k))) -> R8) => k8 hf
+            (fun (R9 : Prop) (k9 : Eq OI (next i a x) (oisome pc1) -> And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat (succ k) (succ k)) -> R9) => k9 hn
+              (fun (R10 : Prop) (k10 : XSteps P pc1 (xexec1 i x) b z k -> Eq Nat (succ k) (succ k) -> R10) => k10 tl (eq_refl (succ k))))))))
+theorem xpair_closed (P : XL) : XClosed P (XPair P) :=
+  fun (Q : Prop) (kq : XRefl (XPair P) -> XStepC P (XPair P) -> Q) => kq
+    (fun (pc : Int) (t : XSt) (R : Prop) (k : XSteps P pc t pc t zero -> XInvS P pc t pc t zero -> R) => k (xs_refl P pc t) (xinv_left P pc t))
+    (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : XPair P pc1 (xexec1 i t) pc2 t2 n)
+         (R : Prop) (k : XSteps P pc t pc2 t2 (succ n) -> XInvS P pc t pc2 t2 (succ n) -> R) =>
+      ih R (fun (tl : XSteps P pc1 (xexec1 i t) pc2 t2 n) (iv : XInvS P pc1 (xexec1 i t) pc2 t2 n) =>
+        k (@xs_step P pc t i pc1 pc2 t2 n hf hn tl) (@xinv_right P pc pc2 t t2 i pc1 n hf hn tl)))
+theorem xs_inv {P : XL} {a b : Int} {x z : XSt} {m : Nat} (h : XSteps P a x b z m) : XInvS P a x b z m :=
+  h (XPair P) (xpair_closed P) (XInvS P a x b z m) (fun (s1 : XSteps P a x b z m) (iv : XInvS P a x b z m) => iv)
+theorem xinv_elim {P : XL} {a b : Int} {x z : XSt} {m : Nat} (G : Prop) (iv : XInvS P a x b z m)
+    (l : Eq Int a b -> Eq XSt x z -> Eq Nat m zero -> G)
+    (r : forall (i : XI) (pc1 : Int) (k : Nat), Eq OXI (fetchX P a) (oxsome i) -> Eq OI (next i a x) (oisome pc1) -> XSteps P pc1 (xexec1 i x) b z k -> Eq Nat m (succ k) -> G) : G :=
+  iv G (fun (la : XIL P a x b z m) => la G (fun (e1 : Eq Int a b) (rest : And (Eq XSt x z) (Eq Nat m zero)) => rest G (fun (e2 : Eq XSt x z) (e3 : Eq Nat m zero) => l e1 e2 e3)))
+    (fun (ex : XIR P a x b z m) => ex G (fun (i : XI) (ex2 : Ex Int (fun (pc1 : Int) => Ex Nat (fun (k : Nat) => XIB P a x b z m i pc1 k))) =>
+      ex2 G (fun (pc1 : Int) (ex3 : Ex Nat (fun (k : Nat) => XIB P a x b z m i pc1 k)) =>
+        ex3 G (fun (k : Nat) (a4 : XIB P a x b z m i pc1 k) =>
+          a4 G (fun (hf : Eq OXI (fetchX P a) (oxsome i)) (r2 : And (Eq OI (next i a x) (oisome pc1)) (And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat m (succ k)))) =>
+            r2 G (fun (hn : Eq OI (next i a x) (oisome pc1)) (r3 : And (XSteps P pc1 (xexec1 i x) b z k) (Eq Nat m (succ k))) =>
+              r3 G (fun (tl : XSteps P pc1 (xexec1 i x) b z k) (em : Eq Nat m (succ k)) => r i pc1 k hf hn tl em)))))))
+
+# **ret_det (identical).** Two machine runs from the same state to a RET site agree.
+def RetD : XL -> XRel := fun (P : XL) (a : Int) (x : XSt) (b : Int) (y : XSt) (n : Nat) =>
+  Eq OXI (fetchX P b) (oxsome xret) -> forall (z : XSt) (m : Nat), XSteps P a x b z m -> And (Eq XSt y z) (Eq Nat n m)
+theorem and2 {A B : Prop} (a : A) (b : B) : And A B := fun (R : Prop) (k : A -> B -> R) => k a b
+theorem retd_closed (P : XL) : XClosed P (RetD P) :=
+  fun (Q : Prop) (kq : XRefl (RetD P) -> XStepC P (RetD P) -> Q) => kq
+    (fun (pc : Int) (t : XSt) (stop : Eq OXI (fetchX P pc) (oxsome xret)) (z : XSt) (m : Nat) (g : XSteps P pc t pc z m) =>
+      @xinv_elim P pc pc t z m (And (Eq XSt t z) (Eq Nat zero m)) (@xs_inv P pc pc t z m g)
+        (fun (e1 : Eq Int pc pc) (e2 : Eq XSt t z) (e3 : Eq Nat m zero) => @and2 (Eq XSt t z) (Eq Nat zero m) e2 (@eq_symm Nat m zero e3))
+        (fun (i : XI) (pc1 : Int) (k : Nat) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (tl : XSteps P pc1 (xexec1 i t) pc z k) (em : Eq Nat m (succ k)) =>
+          @ret_stuck P pc t i pc1 stop hf hn (And (Eq XSt t z) (Eq Nat zero m))))
+    (fun (pc : Int) (t : XSt) (i : XI) (pc1 pc2 : Int) (t2 : XSt) (n : Nat) (hf : Eq OXI (fetchX P pc) (oxsome i)) (hn : Eq OI (next i pc t) (oisome pc1)) (ih : RetD P pc1 (xexec1 i t) pc2 t2 n)
+         (stop : Eq OXI (fetchX P pc2) (oxsome xret)) (z : XSt) (m : Nat) (g : XSteps P pc t pc2 z m) =>
+      @xinv_elim P pc pc2 t z m (And (Eq XSt t2 z) (Eq Nat (succ n) m)) (@xs_inv P pc pc2 t z m g)
+        (fun (e1 : Eq Int pc pc2) (e2 : Eq XSt t z) (e3 : Eq Nat m zero) =>
+          @ret_stuck P pc t i pc1 (@eq_symm Int pc pc2 e1 (fun (q : Int) => Eq OXI (fetchX P q) (oxsome xret)) stop) hf hn (And (Eq XSt t2 z) (Eq Nat (succ n) m)))
+        (fun (i2 : XI) (q1 : Int) (k : Nat) (hf2 : Eq OXI (fetchX P pc) (oxsome i2)) (hn2 : Eq OI (next i2 pc t) (oisome q1)) (tl : XSteps P q1 (xexec1 i2 t) pc2 z k) (em : Eq Nat m (succ k)) =>
+          ih stop z k
+            (@oisome_inj q1 pc1 (@eq_trans OI (oisome q1) (next i pc t) (oisome pc1)
+                (@eq_symm OI (next i pc t) (oisome q1) (@ox_inj i2 i (@eq_trans OXI (oxsome i2) (fetchX P pc) (oxsome i) (@eq_symm OXI (fetchX P pc) (oxsome i2) hf2) hf) (fun (j : XI) => Eq OI (next j pc t) (oisome q1)) hn2)) hn)
+              (fun (q : Int) => XSteps P q (xexec1 i t) pc2 z k)
+              (@ox_inj i2 i (@eq_trans OXI (oxsome i2) (fetchX P pc) (oxsome i) (@eq_symm OXI (fetchX P pc) (oxsome i2) hf2) hf) (fun (j : XI) => XSteps P q1 (xexec1 j t) pc2 z k) tl))
+            (And (Eq XSt t2 z) (Eq Nat (succ n) m))
+            (fun (ey : Eq XSt t2 z) (en : Eq Nat n k) => @and2 (Eq XSt t2 z) (Eq Nat (succ n) m) ey
+              (@eq_trans Nat (succ n) (succ k) m (@eq_congr Nat Nat n k succ en) (@eq_symm Nat m (succ k) em)))))
+theorem ret_det {P : XL} {a b : Int} {x y z : XSt} {n m : Nat}
+    (stop : Eq OXI (fetchX P b) (oxsome xret)) (h : XSteps P a x b y n) (g : XSteps P a x b z m) : And (Eq XSt y z) (Eq Nat n m) :=
+  h (RetD P) (retd_closed P) stop z m g
+
+# ---------------------------------------------------------------------------
+# **guest_retired (identical).** Every safe ISA run of the guest retires at
+# most 5 x86 instructions per ISA instruction. Proved for any code C whose
+# instructions each lower to at most 5 x86 instructions and cost at least one
+# instruction (allB), then instantiated with the guest (checked by decide).
+def okB : IIns -> Bit := fun (i : IIns) => andB (leb (xLen i) five) (leb one (cInstr (icostN i)))
+def allB : IL -> Bit := ilRec (fun (l : IL) => Bit) yes (fun (i : IIns) (t : IL) (r : Bit) => andB (okB i) r)
+def AllGet : IL -> Prop := fun (C : IL) => Holds (allB C) -> forall (k : Nat) (i : IIns), Eq OII (ilget C k) (oiisome i) -> Holds (okB i)
+theorem allget : forall (C : IL), AllGet C :=
+  ilInd AllGet
+    (fun (h : Holds (allB ilnil)) (k : Nat) (i : IIns) (e : Eq OII oiinone (oiisome i)) =>
+      e (oiiRec (fun (o : OII) => Prop) Truth (fun (j : IIns) => Falsity)) truth (Holds (okB i)))
+    (fun (x : IIns) (t : IL) (ih : AllGet t) (h : Holds (andB (okB x) (allB t))) (k : Nat) (i : IIns) =>
+      nat_cases k (fun (q : Nat) => Eq OII (ilget (ilcons x t) q) (oiisome i) -> Holds (okB i))
+        (fun (e : Eq OII (oiisome x) (oiisome i)) =>
+          @eq_subst IIns x i (fun (j : IIns) => Holds (okB j)) (@eq_congr OII IIns (oiisome x) (oiisome i) oiiget e) (land_l (okB x) (allB t) h))
+        (fun (m : Nat) (e : Eq OII (ilget t m) (oiisome i)) => ih (land_r (okB x) (allB t) h) m i e))
+theorem pick_some (x : OII) (i : IIns) : forall (b : Bit), Eq OII (pick OII b x oiinone) (oiisome i) -> Eq OII x (oiisome i) :=
+  bitInd (fun (b : Bit) => Eq OII (pick OII b x oiinone) (oiisome i) -> Eq OII x (oiisome i))
+    (fun (e : Eq OII x (oiisome i)) => e)
+    (fun (e : Eq OII oiinone (oiisome i)) => e (oiiRec (fun (o : OII) => Prop) Truth (fun (j : IIns) => Falsity)) truth (Eq OII x (oiisome i)))
+theorem fetch_ok {C : IL} {pc : Int} {i : IIns} (h : Holds (allB C)) (e : Eq OII (ifetch C pc) (oiisome i)) : Holds (okB i) :=
+  allget C h (toNat pc) i (pick_some (ilget C (toNat pc)) i (nonneg pc) e)
+theorem five_le (c : Nat) (h : Le one c) : Le five (mul five c) :=
+  nat_cases c (fun (q : Nat) => Le one q -> Le five (mul five q))
+    (fun (g : Le one zero) => not_succ_le_zero zero (Le five (mul five zero)) g)
+    (fun (d : Nat) (g : Le one (succ d)) => le_add_l (mul five d) five) h
+def RetB : IRelC := fun (a : Int) (s : ISt) (b : Int) (s2 : ISt) (c : Cost) (n : Nat) => Le n (mul five (cInstr c))
+theorem retired_code {a b : Int} {s t : ISt} {c : Cost} {n : Nat} (C : IL) (hC : Holds (allB C)) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
+    (run : SRun C wb kb gp F a s b t c n) : Le n (mul five (cInstr c)) :=
+  run RetB (fun (pc : Int) (s0 : ISt) => le_zero (mul five (cInstr c0)))
+    (fun (pc : Int) (s0 : ISt) (i : IIns) (pc2 : Int) (s2 : ISt) (c2 : Cost) (n2 : Nat) (hf : Eq OII (ifetch C pc) (oiisome i)) (sf : SafeI wb kb gp F i s0) (ih : Le n2 (mul five (cInstr c2))) =>
+      @eq_subst Nat (add (mul five (cInstr (icostN i))) (mul five (cInstr c2))) (mul five (add (cInstr (icostN i)) (cInstr c2)))
+        (fun (z : Nat) => Le (add (xLen i) n2) z)
+        (@eq_symm Nat (mul five (add (cInstr (icostN i)) (cInstr c2))) (add (mul five (cInstr (icostN i))) (mul five (cInstr c2))) (mul_add_r five (cInstr (icostN i)) (cInstr c2)))
+        (add_le_add (xLen i) (mul five (cInstr (icostN i))) n2 (mul five (cInstr c2))
+          (le_trans (xLen i) five (mul five (cInstr (icostN i))) (land_l (leb (xLen i) five) (leb one (cInstr (icostN i))) (@fetch_ok C pc i hC hf))
+            (five_le (cInstr (icostN i)) (land_r (leb (xLen i) five) (leb one (cInstr (icostN i))) (@fetch_ok C pc i hC hf))))
+          ih))
+
+# The guest code as a literal list (trL kiG reduces to it).
+def gq0 : Nat := zero
+def gq1 : Nat := succ gq0
+def gq2 : Nat := succ gq1
+def gq3 : Nat := succ gq2
+def gq4 : Nat := succ gq3
+def gq5 : Nat := succ gq4
+def gq6 : Nat := succ gq5
+def gq7 : Nat := succ gq6
+def gq8 : Nat := succ gq7
+def gq9 : Nat := succ gq8
+def gq10 : Nat := succ gq9
+def gq11 : Nat := succ gq10
+def gq12 : Nat := succ gq11
+def gq13 : Nat := succ gq12
+def gq14 : Nat := succ gq13
+def gq15 : Nat := succ gq14
+def gq16 : Nat := succ gq15
+def gq17 : Nat := succ gq16
+def gq18 : Nat := succ gq17
+def gq19 : Nat := succ gq18
+def gq20 : Nat := succ gq19
+def gq21 : Nat := succ gq20
+def gq22 : Nat := succ gq21
+def gq23 : Nat := succ gq22
+def gq24 : Nat := succ gq23
+def gq25 : Nat := succ gq24
+def gq26 : Nat := succ gq25
+def gq27 : Nat := succ gq26
+def gq28 : Nat := succ gq27
+def gq29 : Nat := succ gq28
+def gq30 : Nat := succ gq29
+def gq31 : Nat := succ gq30
+def gq32 : Nat := succ gq31
+def gq33 : Nat := succ gq32
+def gq34 : Nat := succ gq33
+def gq35 : Nat := succ gq34
+def gq36 : Nat := succ gq35
+def gq37 : Nat := succ gq36
+def gq38 : Nat := succ gq37
+def gq39 : Nat := succ gq38
+def gq40 : Nat := succ gq39
+def gq41 : Nat := succ gq40
+def gq42 : Nat := succ gq41
+def gq43 : Nat := succ gq42
+def gq44 : Nat := succ gq43
+def gq45 : Nat := succ gq44
+def gq46 : Nat := succ gq45
+def gq47 : Nat := succ gq46
+def gq48 : Nat := succ gq47
+def gq49 : Nat := succ gq48
+def gq50 : Nat := succ gq49
+def gq51 : Nat := succ gq50
+def gq52 : Nat := succ gq51
+def gq53 : Nat := succ gq52
+def gq54 : Nat := succ gq53
+def gq55 : Nat := succ gq54
+def gq56 : Nat := succ gq55
+def gq57 : Nat := succ gq56
+def gq58 : Nat := succ gq57
+def gq59 : Nat := succ gq58
+def gq60 : Nat := succ gq59
+def gq61 : Nat := succ gq60
+def gq62 : Nat := succ gq61
+def gq63 : Nat := succ gq62
+def gq64 : Nat := succ gq63
+def gq65 : Nat := succ gq64
+def gq66 : Nat := succ gq65
+def gq67 : Nat := succ gq66
+def gq68 : Nat := succ gq67
+def gq69 : Nat := succ gq68
+def gq70 : Nat := succ gq69
+def gq71 : Nat := succ gq70
+def gq72 : Nat := succ gq71
+def gq73 : Nat := succ gq72
+def gq74 : Nat := succ gq73
+def gq75 : Nat := succ gq74
+def gq76 : Nat := succ gq75
+def gq77 : Nat := succ gq76
+def gq78 : Nat := succ gq77
+def gq79 : Nat := succ gq78
+def gq80 : Nat := succ gq79
+def gq81 : Nat := succ gq80
+def gq82 : Nat := succ gq81
+def gq83 : Nat := succ gq82
+def gq84 : Nat := succ gq83
+def gq85 : Nat := succ gq84
+def gq86 : Nat := succ gq85
+def gq87 : Nat := succ gq86
+def gq88 : Nat := succ gq87
+def gq89 : Nat := succ gq88
+def gq90 : Nat := succ gq89
+def gq91 : Nat := succ gq90
+def gq92 : Nat := succ gq91
+def gq93 : Nat := succ gq92
+def gq94 : Nat := succ gq93
+def gq95 : Nat := succ gq94
+def gq96 : Nat := succ gq95
+def gq97 : Nat := succ gq96
+def gq98 : Nat := succ gq97
+def gq99 : Nat := succ gq98
+def gq100 : Nat := succ gq99
+def gq101 : Nat := succ gq100
+def gq102 : Nat := succ gq101
+def gq103 : Nat := succ gq102
+def gq104 : Nat := succ gq103
+def gq105 : Nat := succ gq104
+def gq106 : Nat := succ gq105
+def gq107 : Nat := succ gq106
+def gq108 : Nat := succ gq107
+def gq109 : Nat := succ gq108
+def gq110 : Nat := succ gq109
+def gq111 : Nat := succ gq110
+def gq112 : Nat := succ gq111
+def gq113 : Nat := succ gq112
+def gq114 : Nat := succ gq113
+def gq115 : Nat := succ gq114
+def gq116 : Nat := succ gq115
+def gq117 : Nat := succ gq116
+def gq118 : Nat := succ gq117
+def gq119 : Nat := succ gq118
+def gq120 : Nat := succ gq119
+def gq121 : Nat := succ gq120
+def gq122 : Nat := succ gq121
+def gq123 : Nat := succ gq122
+def gq124 : Nat := succ gq123
+def gq125 : Nat := succ gq124
+def gq126 : Nat := succ gq125
+def gq127 : Nat := succ gq126
+def gq128 : Nat := succ gq127
+def gq129 : Nat := succ gq128
+def gq130 : Nat := succ gq129
+def gq131 : Nat := succ gq130
+def gq132 : Nat := succ gq131
+def gq133 : Nat := succ gq132
+def gq134 : Nat := succ gq133
+def gq135 : Nat := succ gq134
+def gq136 : Nat := succ gq135
+def gq137 : Nat := succ gq136
+def gq138 : Nat := succ gq137
+def gq139 : Nat := succ gq138
+def gq140 : Nat := succ gq139
+def gq141 : Nat := succ gq140
+def gq142 : Nat := succ gq141
+def gq143 : Nat := succ gq142
+def gq144 : Nat := succ gq143
+def gq145 : Nat := succ gq144
+def gq146 : Nat := succ gq145
+def gq147 : Nat := succ gq146
+def gq148 : Nat := succ gq147
+def gq149 : Nat := succ gq148
+def gq150 : Nat := succ gq149
+def gq151 : Nat := succ gq150
+def gq152 : Nat := succ gq151
+def gq153 : Nat := succ gq152
+def gq154 : Nat := succ gq153
+def gq155 : Nat := succ gq154
+def gq156 : Nat := succ gq155
+def gq157 : Nat := succ gq156
+def gq158 : Nat := succ gq157
+def gq159 : Nat := succ gq158
+def gq160 : Nat := succ gq159
+def gq161 : Nat := succ gq160
+def gq162 : Nat := succ gq161
+def gq163 : Nat := succ gq162
+def gq164 : Nat := succ gq163
+def gq165 : Nat := succ gq164
+def gq166 : Nat := succ gq165
+def gq167 : Nat := succ gq166
+def gq168 : Nat := succ gq167
+def gq169 : Nat := succ gq168
+def gq170 : Nat := succ gq169
+def gq171 : Nat := succ gq170
+def gq172 : Nat := succ gq171
+def gq173 : Nat := succ gq172
+def gq174 : Nat := succ gq173
+def gq175 : Nat := succ gq174
+def gq176 : Nat := succ gq175
+def gq177 : Nat := succ gq176
+def gq178 : Nat := succ gq177
+def gq179 : Nat := succ gq178
+def gq180 : Nat := succ gq179
+def gq181 : Nat := succ gq180
+def gq182 : Nat := succ gq181
+def gq183 : Nat := succ gq182
+def gq184 : Nat := succ gq183
+def gq185 : Nat := succ gq184
+def gq186 : Nat := succ gq185
+def gq187 : Nat := succ gq186
+def gq188 : Nat := succ gq187
+def gq189 : Nat := succ gq188
+def gq190 : Nat := succ gq189
+def gq191 : Nat := succ gq190
+def gq192 : Nat := succ gq191
+def gq193 : Nat := succ gq192
+def gq194 : Nat := succ gq193
+def gq195 : Nat := succ gq194
+def gq196 : Nat := succ gq195
+def gq197 : Nat := succ gq196
+def gq198 : Nat := succ gq197
+def gq199 : Nat := succ gq198
+def gq200 : Nat := succ gq199
+def gq201 : Nat := succ gq200
+def gq202 : Nat := succ gq201
+def gq203 : Nat := succ gq202
+def gq204 : Nat := succ gq203
+def gq205 : Nat := succ gq204
+def gq206 : Nat := succ gq205
+def gq207 : Nat := succ gq206
+def gq208 : Nat := succ gq207
+def gq209 : Nat := succ gq208
+def gq210 : Nat := succ gq209
+def gq211 : Nat := succ gq210
+def gq212 : Nat := succ gq211
+def gq213 : Nat := succ gq212
+def gq214 : Nat := succ gq213
+def gq215 : Nat := succ gq214
+def gq216 : Nat := succ gq215
+def gq217 : Nat := succ gq216
+def gq218 : Nat := succ gq217
+def gq219 : Nat := succ gq218
+def gq220 : Nat := succ gq219
+def gq221 : Nat := succ gq220
+def gq222 : Nat := succ gq221
+def gq223 : Nat := succ gq222
+def gq224 : Nat := succ gq223
+def gq225 : Nat := succ gq224
+def gq226 : Nat := succ gq225
+def gq227 : Nat := succ gq226
+def gq228 : Nat := succ gq227
+def gq229 : Nat := succ gq228
+def gq230 : Nat := succ gq229
+def gq231 : Nat := succ gq230
+def gq232 : Nat := succ gq231
+def gq233 : Nat := succ gq232
+def gq234 : Nat := succ gq233
+def gq235 : Nat := succ gq234
+def gq236 : Nat := succ gq235
+def gq237 : Nat := succ gq236
+def gq238 : Nat := succ gq237
+def gq239 : Nat := succ gq238
+def gq240 : Nat := succ gq239
+def gq241 : Nat := succ gq240
+def gq242 : Nat := succ gq241
+def gq243 : Nat := succ gq242
+def gq244 : Nat := succ gq243
+def gq245 : Nat := succ gq244
+def gq246 : Nat := succ gq245
+def gq247 : Nat := succ gq246
+def gq248 : Nat := succ gq247
+def gq249 : Nat := succ gq248
+def gq250 : Nat := succ gq249
+def gq251 : Nat := succ gq250
+def gq252 : Nat := succ gq251
+def gq253 : Nat := succ gq252
+def gq254 : Nat := succ gq253
+def gq255 : Nat := succ gq254
+def gS36 : IL := ilnil
+def gS35 : IL := ilcons (ijmp (negSucc gq29)) gS36
+def gS34 : IL := ilcons (ibas (li gq5 gq0)) gS35
+def gS33 : IL := ilcons (ibas (li gq4 gq0)) gS34
+def gS32 : IL := ilcons (ibas (li gq2 gq0)) gS33
+def gS31 : IL := ilcons (ijmp (ofNat gq4)) gS32
+def gS30 : IL := ilcons (ijmp (ofNat gq1)) gS31
+def gS29 : IL := ilcons (ibas (li gq5 gq0)) gS30
+def gS28 : IL := ilcons (ijmp (ofNat gq2)) gS29
+def gS27 : IL := ilcons (ibas (iadd gq5 gq5 gq16)) gS28
+def gS26 : IL := ilcons (ibz gq19 (ofNat gq3)) gS27
+def gS25 : IL := ilcons (ibas (isub gq19 gq17 gq5)) gS26
+def gS24 : IL := ilcons (ijmp (ofNat gq6)) gS25
+def gS23 : IL := ilcons (ibas (li gq5 gq255)) gS24
+def gS22 : IL := ilcons (ijmp (ofNat gq2)) gS23
+def gS21 : IL := ilcons (ibas (isub gq5 gq5 gq16)) gS22
+def gS20 : IL := ilcons (ibz gq5 (ofNat gq3)) gS21
+def gS19 : IL := ilcons (ijmp (ofNat gq5)) gS20
+def gS18 : IL := ilcons (ibas (li gq5 gq0)) gS19
+def gS17 : IL := ilcons (ibas (li gq4 gq0)) gS18
+def gS16 : IL := ilcons (ibas (li gq2 gq0)) gS17
+def gS15 : IL := ilcons (ibz gq18 (ofNat gq5)) gS16
+def gS14 : IL := ilcons (ibas (isub gq18 gq18 gq16)) gS15
+def gS13 : IL := ilcons (ibz gq18 (ofNat gq12)) gS14
+def gS12 : IL := ilcons (ibas (isub gq18 gq18 gq16)) gS13
+def gS11 : IL := ilcons (ibz gq18 (ofNat gq20)) gS12
+def gS10 : IL := ilcons (ibas (isub gq3 gq3 gq16)) gS11
+def gS9 : IL := ilcons (ibas (isub gq2 gq2 gq16)) gS10
+def gS8 : IL := ilcons (ibas (iadd gq1 gq1 gq16)) gS9
+def gS7 : IL := ilcons (ibas (ld gq18 gq1)) gS8
+def gS6 : IL := ilcons (ibz gq3 (ofNat gq26)) gS7
+def gS5 : IL := ilcons (ibz gq2 (ofNat gq31)) gS6
+def gS4 : IL := ilcons (ibas (iadd gq5 gq0 gq5)) gS5
+def gS3 : IL := ilcons (ibas (li gq5 gq0)) gS4
+def gS2 : IL := ilcons (ibas (li gq4 gq1)) gS3
+def gS1 : IL := ilcons (ibas (li gq17 gq255)) gS2
+def gS0 : IL := ilcons (ibas (li gq16 gq1)) gS1
+theorem gS_lit : Eq IL (trL kiG) gS0 := eq_refl gS0
+theorem land_i : forall (x y : Bit), Holds x -> Holds y -> Holds (andB x y) :=
+  fun (x y : Bit) => bitInd (fun (b : Bit) => Holds b -> Holds y -> Holds (andB b y)) (fun (hx : Holds yes) (hy : Holds y) => hy) (fun (hx : Holds no) (hy : Holds y) => holds_no hx (Holds (andB no y))) x
+def g255 : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))
+theorem g255_fit : Eq Bit (xle W64 g255) no := eq_refl no
+theorem gli_low (rd n : Nat) (d : N) (hf : Eq Bit (xle W64 (ofU n)) no) (hh : Eq OHN (home rd) (hosome d)) :
+    Eq XLR (lowerB (li rd n)) (xlrok (x1 (xmovI d (ofU n)))) :=
+  @eq_subst Bit no (xle W64 (ofU n)) (fun (c : Bit) => Eq XLR (pick XLR c xlrerr (hbind (home rd) (fun (e : N) => xlrok (x1 (xmovI e (ofU n)))))) (xlrok (x1 (xmovI d (ofU n)))))
+    (@eq_symm Bit (xle W64 (ofU n)) no hf)
+    (@eq_subst OHN (hosome d) (home rd) (fun (o : OHN) => Eq XLR (hbind o (fun (e : N) => xlrok (x1 (xmovI e (ofU n))))) (xlrok (x1 (xmovI d (ofU n)))))
+      (@eq_symm OHN (home rd) (hosome d) hh) (eq_refl (xlrok (x1 (xmovI d (ofU n))))))
+theorem g255_ofU : Eq Bit (xle W64 (ofU gq255)) no :=
+  @eq_trans Bit (xle W64 (ofU gq255)) (xle W64 g255) no (gxle_v W64 (ofU gq255) g255 (@eq_trans Nat (val (ofU gq255)) gq255 (val g255) (gofUv gq255) (eq_refl gq255))) g255_fit
+theorem gli_ok (rd : Nat) (d : N) (hh : Eq OHN (home rd) (hosome d)) (hc : Holds (leb one (cInstr (icostN (ibas (li rd gq255)))))) : Holds (okB (ibas (li rd gq255))) :=
+  @eq_subst XLR (xlrok (x1 (xmovI d (ofU gq255)))) (lowerB (li rd gq255))
+    (fun (r : XLR) => Holds (andB (leb (xlrRec (fun (q : XLR) => Nat) xllen zero r) five) (leb one (cInstr (icostN (ibas (li rd gq255)))))))
+    (@eq_symm XLR (lowerB (li rd gq255)) (xlrok (x1 (xmovI d (ofU gq255)))) (gli_low rd gq255 d g255_ofU hh))
+    (land_i (leb one five) (leb one (cInstr (icostN (ibas (li rd gq255))))) holds_yes hc)
+theorem gok0 : Holds (okB (ibas (li gq16 gq1))) := decide
+theorem gok1 : Holds (okB (ibas (li gq17 gq255))) := gli_ok gq17 (n0 (n1 (n0 (n1 nz)))) (eq_refl (hosome (n0 (n1 (n0 (n1 nz)))))) decide
+theorem gok2 : Holds (okB (ibas (li gq4 gq1))) := decide
+theorem gok3 : Holds (okB (ibas (li gq5 gq0))) := decide
+theorem gok4 : Holds (okB (ibas (iadd gq5 gq0 gq5))) := decide
+theorem gok5 : Holds (okB (ibz gq2 (ofNat gq31))) := decide
+theorem gok6 : Holds (okB (ibz gq3 (ofNat gq26))) := decide
+theorem gok7 : Holds (okB (ibas (ld gq18 gq1))) := decide
+theorem gok8 : Holds (okB (ibas (iadd gq1 gq1 gq16))) := decide
+theorem gok9 : Holds (okB (ibas (isub gq2 gq2 gq16))) := decide
+theorem gok10 : Holds (okB (ibas (isub gq3 gq3 gq16))) := decide
+theorem gok11 : Holds (okB (ibz gq18 (ofNat gq20))) := decide
+theorem gok12 : Holds (okB (ibas (isub gq18 gq18 gq16))) := decide
+theorem gok13 : Holds (okB (ibz gq18 (ofNat gq12))) := decide
+theorem gok14 : Holds (okB (ibas (isub gq18 gq18 gq16))) := decide
+theorem gok15 : Holds (okB (ibz gq18 (ofNat gq5))) := decide
+theorem gok16 : Holds (okB (ibas (li gq2 gq0))) := decide
+theorem gok17 : Holds (okB (ibas (li gq4 gq0))) := decide
+theorem gok18 : Holds (okB (ibas (li gq5 gq0))) := decide
+theorem gok19 : Holds (okB (ijmp (ofNat gq5))) := decide
+theorem gok20 : Holds (okB (ibz gq5 (ofNat gq3))) := decide
+theorem gok21 : Holds (okB (ibas (isub gq5 gq5 gq16))) := decide
+theorem gok22 : Holds (okB (ijmp (ofNat gq2))) := decide
+theorem gok23 : Holds (okB (ibas (li gq5 gq255))) := gli_ok gq5 (n1 (n0 (n0 (n1 nz)))) (eq_refl (hosome (n1 (n0 (n0 (n1 nz)))))) decide
+theorem gok24 : Holds (okB (ijmp (ofNat gq6))) := decide
+theorem gok25 : Holds (okB (ibas (isub gq19 gq17 gq5))) := decide
+theorem gok26 : Holds (okB (ibz gq19 (ofNat gq3))) := decide
+theorem gok27 : Holds (okB (ibas (iadd gq5 gq5 gq16))) := decide
+theorem gok28 : Holds (okB (ijmp (ofNat gq2))) := decide
+theorem gok29 : Holds (okB (ibas (li gq5 gq0))) := decide
+theorem gok30 : Holds (okB (ijmp (ofNat gq1))) := decide
+theorem gok31 : Holds (okB (ijmp (ofNat gq4))) := decide
+theorem gok32 : Holds (okB (ibas (li gq2 gq0))) := decide
+theorem gok33 : Holds (okB (ibas (li gq4 gq0))) := decide
+theorem gok34 : Holds (okB (ibas (li gq5 gq0))) := decide
+theorem gok35 : Holds (okB (ijmp (negSucc gq29))) := decide
+theorem gall36 : Holds (allB gS36) := holds_yes
+theorem gall35 : Holds (allB gS35) := land_i (okB (ijmp (negSucc gq29))) (allB gS36) gok35 gall36
+theorem gall34 : Holds (allB gS34) := land_i (okB (ibas (li gq5 gq0))) (allB gS35) gok34 gall35
+theorem gall33 : Holds (allB gS33) := land_i (okB (ibas (li gq4 gq0))) (allB gS34) gok33 gall34
+theorem gall32 : Holds (allB gS32) := land_i (okB (ibas (li gq2 gq0))) (allB gS33) gok32 gall33
+theorem gall31 : Holds (allB gS31) := land_i (okB (ijmp (ofNat gq4))) (allB gS32) gok31 gall32
+theorem gall30 : Holds (allB gS30) := land_i (okB (ijmp (ofNat gq1))) (allB gS31) gok30 gall31
+theorem gall29 : Holds (allB gS29) := land_i (okB (ibas (li gq5 gq0))) (allB gS30) gok29 gall30
+theorem gall28 : Holds (allB gS28) := land_i (okB (ijmp (ofNat gq2))) (allB gS29) gok28 gall29
+theorem gall27 : Holds (allB gS27) := land_i (okB (ibas (iadd gq5 gq5 gq16))) (allB gS28) gok27 gall28
+theorem gall26 : Holds (allB gS26) := land_i (okB (ibz gq19 (ofNat gq3))) (allB gS27) gok26 gall27
+theorem gall25 : Holds (allB gS25) := land_i (okB (ibas (isub gq19 gq17 gq5))) (allB gS26) gok25 gall26
+theorem gall24 : Holds (allB gS24) := land_i (okB (ijmp (ofNat gq6))) (allB gS25) gok24 gall25
+theorem gall23 : Holds (allB gS23) := land_i (okB (ibas (li gq5 gq255))) (allB gS24) gok23 gall24
+theorem gall22 : Holds (allB gS22) := land_i (okB (ijmp (ofNat gq2))) (allB gS23) gok22 gall23
+theorem gall21 : Holds (allB gS21) := land_i (okB (ibas (isub gq5 gq5 gq16))) (allB gS22) gok21 gall22
+theorem gall20 : Holds (allB gS20) := land_i (okB (ibz gq5 (ofNat gq3))) (allB gS21) gok20 gall21
+theorem gall19 : Holds (allB gS19) := land_i (okB (ijmp (ofNat gq5))) (allB gS20) gok19 gall20
+theorem gall18 : Holds (allB gS18) := land_i (okB (ibas (li gq5 gq0))) (allB gS19) gok18 gall19
+theorem gall17 : Holds (allB gS17) := land_i (okB (ibas (li gq4 gq0))) (allB gS18) gok17 gall18
+theorem gall16 : Holds (allB gS16) := land_i (okB (ibas (li gq2 gq0))) (allB gS17) gok16 gall17
+theorem gall15 : Holds (allB gS15) := land_i (okB (ibz gq18 (ofNat gq5))) (allB gS16) gok15 gall16
+theorem gall14 : Holds (allB gS14) := land_i (okB (ibas (isub gq18 gq18 gq16))) (allB gS15) gok14 gall15
+theorem gall13 : Holds (allB gS13) := land_i (okB (ibz gq18 (ofNat gq12))) (allB gS14) gok13 gall14
+theorem gall12 : Holds (allB gS12) := land_i (okB (ibas (isub gq18 gq18 gq16))) (allB gS13) gok12 gall13
+theorem gall11 : Holds (allB gS11) := land_i (okB (ibz gq18 (ofNat gq20))) (allB gS12) gok11 gall12
+theorem gall10 : Holds (allB gS10) := land_i (okB (ibas (isub gq3 gq3 gq16))) (allB gS11) gok10 gall11
+theorem gall9 : Holds (allB gS9) := land_i (okB (ibas (isub gq2 gq2 gq16))) (allB gS10) gok9 gall10
+theorem gall8 : Holds (allB gS8) := land_i (okB (ibas (iadd gq1 gq1 gq16))) (allB gS9) gok8 gall9
+theorem gall7 : Holds (allB gS7) := land_i (okB (ibas (ld gq18 gq1))) (allB gS8) gok7 gall8
+theorem gall6 : Holds (allB gS6) := land_i (okB (ibz gq3 (ofNat gq26))) (allB gS7) gok6 gall7
+theorem gall5 : Holds (allB gS5) := land_i (okB (ibz gq2 (ofNat gq31))) (allB gS6) gok5 gall6
+theorem gall4 : Holds (allB gS4) := land_i (okB (ibas (iadd gq5 gq0 gq5))) (allB gS5) gok4 gall5
+theorem gall3 : Holds (allB gS3) := land_i (okB (ibas (li gq5 gq0))) (allB gS4) gok3 gall4
+theorem gall2 : Holds (allB gS2) := land_i (okB (ibas (li gq4 gq1))) (allB gS3) gok2 gall3
+theorem gall1 : Holds (allB gS1) := land_i (okB (ibas (li gq17 gq255))) (allB gS2) gok1 gall2
+theorem gall0 : Holds (allB gS0) := land_i (okB (ibas (li gq16 gq1))) (allB gS1) gok0 gall1
+theorem guest_small : Holds (allB (trL kiG)) := @eq_subst IL gS0 (trL kiG) (fun (C : IL) => Holds (allB C)) (@eq_symm IL (trL kiG) gS0 gS_lit) gall0
+theorem guest_retired {a b : Int} {s t : ISt} {c : Cost} {n : Nat} (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop)
+    (run : SRun (trL kiG) wb kb gp F a s b t c n) : Le n (mul five (cInstr c)) :=
+  @retired_code a b s t c n (trL kiG) guest_small wb kb gp F run
+
+# ---------------------------------------------------------------------------
+# **guest_compile_correct (stronger: any lowering P of the guest, so in
+# particular guestProgram via guest_lower).** Arbitrary gas, length and words:
+# the safe ISA run (also returned, with its retired count n) is simulated by
+# the lowered x86 code from every related machine state, stopping at RET.
+def GCCOut : Nat -> Nat -> (Nat -> Prop) -> (N -> N) -> XL -> MSt -> ISt -> XSt -> Prop :=
+  fun (gp sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (P : XL) (s : MSt) (s0 : ISt) (x : XSt) => forall (R : Prop),
+    (forall (t : MSt) (c : Cost) (n : Nat) (y : XSt) (s2 : ISt),
+      Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c -> SRel t s2 ->
+      SRun (trL kiG) u64 KBASE gp F (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c n -> KgContract s t c ->
+      XSteps P (ofNat zero) x (ofNat (xstart (trL kiG) (illen (trL kiG)))) y n -> Rel u64 KBASE gp sp F m0 s2 y ->
+      Eq OXI (fetchX P (ofNat (xstart (trL kiG) (illen (trL kiG))))) (oxsome xret) -> R) -> R
+theorem len_kiG : Eq Int (ofNat (ilen kiG)) (ofNat (illen (trL kiG))) :=
+  @eq_congr Nat Int (ilen kiG) (illen (trL kiG)) ofNat (@eq_symm Nat (illen (trL kiG)) (ilen kiG) (len_tr kiG))
+theorem guest_compile_correct {gp sp : Nat} {F : Nat -> Prop} {m0 : N -> N} (P : XL) (hP : Eq XLR (lowerA (trL kiG) (x1 xret)) (xlrok P))
+    (s : MSt) (s0 : ISt) (h0 : SRel s s0) (x : XSt) (rel : Rel u64 KBASE gp sp F m0 s0 x)
+    (byte : Lt (sregs s zero) n256) (span : Span u64 KBASE gp F s) : GCCOut gp sp F m0 P s s0 x :=
+  fun (R : Prop) (k : forall (t : MSt) (c : Cost) (n : Nat) (y : XSt) (s2 : ISt),
+      Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c -> SRel t s2 ->
+      SRun (trL kiG) u64 KBASE gp F (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c n -> KgContract s t c ->
+      XSteps P (ofNat zero) x (ofNat (xstart (trL kiG) (illen (trL kiG)))) y n -> Rel u64 KBASE gp sp F m0 s2 y ->
+      Eq OXI (fetchX P (ofNat (xstart (trL kiG) (illen (trL kiG))))) (oxsome xret) -> R) =>
+    guest_srun64 KBASE gp F s byte span R
+      (fun (t : MSt) (c : Cost) (st : Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c) (gs : GS kiG u64 KBASE gp F (ofNat zero) s (ofNat (ilen kiG)) t c) (post : KgContract s t c) =>
+        gs s0 h0 R (fun (s2 : ISt) (n : Nat) (hr : SRel t s2) (run0 : SRun (trL kiG) u64 KBASE gp F (ofNat zero) s0 (ofNat (ilen kiG)) s2 c n) =>
+          (fun (run : SRun (trL kiG) u64 KBASE gp F (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c n) =>
+            compile_correct_k (trL kiG) P hP s0 s2 c n run x rel R
+              (fun (hs : ISteps (trL kiG) (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c) (y : XSt)
+                   (xs : XSteps P (ofNat zero) x (ofNat (xstart (trL kiG) (illen (trL kiG)))) y n) (r2 : Rel u64 KBASE gp sp F m0 s2 y)
+                   (stop : Eq OXI (fetchX P (ofNat (xstart (trL kiG) (illen (trL kiG))))) (oxsome xret)) => k t c n y s2 st hr run post xs r2 stop))
+          (len_kiG (fun (z : Int) => SRun (trL kiG) u64 KBASE gp F (ofNat zero) s0 z s2 c n) run0)))
