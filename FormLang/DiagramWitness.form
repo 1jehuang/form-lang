@@ -1,63 +1,5 @@
-import DiagramCheck
 import DiagramReadSafe
-import DiagramGrid
-
-# A rank-independent feasibility witness. The left block of cells belongs
-# to nodes, the right block to edge occurrences (even when unlabelled).
-# Each wire turns around its own caption cell, with the two horizontal
-# runs strictly outside the whole band. This also works for a self-loop.
-# This is a fallback, not a claim about flow direction or crossing count.
-def dwvN (g : DGraph) : Nat := length DNode (dNodes g)
-def dwvM (g : DGraph) : Nat := length DEdge (dEdges g)
-def dwvW (g : DGraph) : Nat :=
-  natMax (dgrMax DNode dNodeHW (dNodes g)) (dgrMax DEdge dTagHW (dEdges g))
-def dwvH (g : DGraph) : Nat :=
-  natMax (dgrMax DNode dNodeHH (dNodes g)) (dgrMax DEdge dTagHH (dEdges g))
-
-# With n nodes, m edges and maximum half-extents w and h, the canvas
-# measures 6 + (n + m)(2w + 6) by 18 + 6m + 2h in grid units.
-def dwvStart (w i : Nat) : Nat := add six (mul i (add (add w w) six))
-def dwvOffset (i : Nat) : Nat := add (mul i three) six
-def dwvRoof (g : DGraph) : Nat := add (dwvOffset (dwvM g)) six
-def dwvMid (g : DGraph) : Nat := add (dwvRoof g) (dwvH g)
-def dwvFloor (g : DGraph) : Nat := add (dwvMid g) (dwvH g)
-
-# Nest longer turns outside the shorter ones. Increasing i moves the
-# upper rail up, the return rail down, and the caption stem right.
-def dwvUpper (m i : Nat) : Nat := dwvOffset (natSub m i)
-def dwvLower (base i : Nat) : Nat := add base (dwvOffset i)
-def dwvPlace (w y k hw hh : Nat) : DRect :=
-  dRect (dPoint (add (dwvStart w k) w) y) hw hh
-
-def dwvBox (g : DGraph) : Nat -> DNode -> DRect :=
-  let place := dwvPlace (dwvW g) (dwvMid g);
-  fun (i : Nat) (v : DNode) => place i (dNodeHW v) (dNodeHH v)
-def dwvBoxes (g : DGraph) : List DRect := dEnumerate DNode DRect (dwvBox g) (dNodes g)
-def dwvLabel (g : DGraph) : Nat -> DEdge -> DRect :=
-  let place := dwvPlace (dwvW g) (dwvMid g);
-  let n := dwvN g;
-  fun (i : Nat) (e : DEdge) => place (add n i) (dTagHW e) (dTagHH e)
-
-def dwvSix (a b c d e f : DPoint) : List DPoint :=
-  consL DPoint a (consL DPoint b (consL DPoint c
-    (consL DPoint d (consL DPoint e (consL DPoint f (nilL DPoint))))))
-def dwvAtY (r : DRect) (y : Nat) : DPoint := dPoint (dCX r) y
-def dwvPath (a b t : DRect) (u v : Nat) : List DPoint :=
-  dwvSix (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
-         (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
-def dwvWire (g : DGraph) (bs : List DRect) : Nat -> DEdge -> DWire :=
-  let node := dGet DRect dBlank bs;
-  let label := dwvLabel g;
-  let up := dwvUpper (dwvM g);
-  let down := dwvLower (dwvFloor g);
-  fun (i : Nat) (e : DEdge) =>
-    let t := label i e;
-    dWire (dwvPath (node (dSource e)) (node (dTarget e)) t (up i) (down i)) t
-
-def dWitness (g : DGraph) : DPlan :=
-  let bs := dwvBoxes g;
-  dPlan (dwvStart (dwvW g) (add (dwvN g) (dwvM g))) (dwvLower (dwvFloor g) (dwvM g)) bs
-    (dEnumerate DEdge DWire (dwvWire g bs) (dEdges g))
+import DiagramFallback
 
 # Positional facts about dEnumerate. Generalize the initial counter in
 # its defining fold so the induction hypothesis applies to the tail.
@@ -72,33 +14,6 @@ theorem dwv_length (A B : Type) (f : Nat -> A -> B) (xs : List A) :
     (fun (k : Nat) => eq_refl zero)
     (fun (x : A) (ys : List A) (ih : forall (k : Nat), L ys k) (k : Nat) =>
       @eq_congr Nat Nat (length B (dwvFrom A B f ys (succ k))) (length A ys) succ (ih (succ k))) xs zero
-
-theorem dwv_get_lt (A : Type) (x : A) : forall (xs : List A) (i : Nat),
-    dcvGet A xs i x -> Lt i (length A xs) :=
-  let H := fun (xs : List A) (i : Nat) => dcvGet A xs i x -> Lt i (length A xs);
-  lind A (fun (xs : List A) => forall (i : Nat), H xs i)
-    (fun (i : Nat) (h : dcvGet A (nilL A) i x) => dcv_get_nil A i x h (Lt i zero))
-    (fun (a : A) (xs : List A) (ih : forall (i : Nat), H xs i) (i : Nat) =>
-      nat_cases i (H (consL A a xs))
-        (fun (h : dcvGet A (consL A a xs) zero x) => le_zero (length A xs))
-        (fun (j : Nat) (h : dcvGet A (consL A a xs) (succ j) x) =>
-          ih j (dcv_forward (dcv_get_cons A a xs j x) h)))
-
-theorem dwv_get_mem (A : Type) (xs : List A) (i : Nat) (x : A) (h : dcvGet A xs i x) : Mem A x xs :=
-  dcv_backward (mem_iff_nth A x xs) (@ex_intro Nat (fun (j : Nat) => dcvGet A xs j x) i h)
-
-theorem dwv_get_exists (A : Type) : forall (xs : List A) (i : Nat),
-    Lt i (length A xs) -> Ex A (dcvGet A xs i) :=
-  let H := fun (xs : List A) (i : Nat) => Lt i (length A xs) -> Ex A (dcvGet A xs i);
-  lind A (fun (xs : List A) => forall (i : Nat), H xs i)
-    (fun (i : Nat) (h : Lt i zero) => not_succ_le_zero i (Ex A (dcvGet A (nilL A) i)) h)
-    (fun (a : A) (xs : List A) (ih : forall (i : Nat), H xs i) (i : Nat) =>
-      let ys := consL A a xs;
-      nat_cases i (H ys)
-        (fun (h : Lt zero (length A ys)) => @ex_intro A (dcvGet A ys zero) a (eq_refl (some A a)))
-        (fun (j : Nat) (h : Lt j (length A xs)) => ih j h (Ex A (dcvGet A ys (succ j)))
-          (fun (x : A) (k : dcvGet A xs j x) => @ex_intro A (dcvGet A ys (succ j)) x
-            (dcv_backward (dcv_get_cons A a xs j x) k))))
 
 theorem dwv_from_get (A B : Type) (f : Nat -> A -> B) (x : A) : forall (xs : List A) (k i : Nat),
     dcvGet A xs i x -> dcvGet B (dwvFrom A B f xs k) i (f (add k i) x) :=
@@ -149,9 +64,6 @@ theorem dwv_max (A : Type) (f : A -> Nat) (x : A) : forall (xs : List A),
       m (Le (f x) (natMax (f y) t))
         (fun (e : Eq A x y) => @eq_symm A x y e (fun (z : A) => Le (f z) (natMax (f y) t)) (le_max_l (f y) t))
         (fun (u : Mem A x xs) => le_trans (f x) t (natMax (f y) t) (ih u) (le_max_r (f y) t)))
-
-theorem dwv_before {a b c : Nat} (h : Lt a b) (k : Le b c) : Lt a c := le_trans (succ a) b c h k
-theorem dwv_after {a b c : Nat} (h : Le a b) (k : Lt b c) : Lt a c := le_trans (succ a) (succ b) c h k
 
 theorem dwv_start_mono (w i j : Nat) (h : Le i j) : Le (dwvStart w i) (dwvStart w j) :=
   let p := add (add w w) six;
@@ -409,15 +321,10 @@ theorem dwv_in (g : DGraph) (k : Nat) (r : DRect) (s : dwvSlot g k r) : dwvIn (d
     (fun (sizes : And (Eq Nat (dHW r) (dHW r)) (Eq Nat (dHH r) (dHH r)))
          (fit : And (And (Le (dHW r) (dCX r)) (Le (dHH r) (dCY r))) (dwvIn p r)) => and_right fit)
 
-theorem dwv_top_le (r : DRect) : Le (dTop r) (dBottom r) :=
-  le_trans (dTop r) (dCY r) (dBottom r) (sub_le (dHH r) (dCY r)) (le_add_r (dCY r) (dHH r))
-
 theorem dwv_rail_order (u v : Nat) (r : DRect) (h : dwvOuter u v r) : Lt u v :=
   h (Lt u v) (fun (a : Lt u (dTop r)) (b : Lt (dBottom r) v) =>
     dwv_before (dwv_before a (dwv_top_le r)) (lt_le (dBottom r) v b))
 
-theorem dwv_cx_le (a : DRect) : Le (dCX a) (dRight a) := le_add_r (dCX a) (dHW a)
-theorem dwv_left_le (a : DRect) : Le (dLeft a) (dCX a) := sub_le (dHW a) (dCX a)
 theorem dwv_cx_lt (a b : DRect) (h : Lt (dRight a) (dLeft b)) : Lt (dCX a) (dCX b) :=
   dwv_after (dwv_cx_le a) (dwv_before h (dwv_left_le b))
 

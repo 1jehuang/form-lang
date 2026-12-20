@@ -1,0 +1,58 @@
+import DiagramPosition
+import DiagramGrid
+
+# A rank-independent feasibility witness. The left block of cells belongs
+# to nodes, the right block to edge occurrences (even when unlabelled).
+# Each wire turns around its own caption cell, with the two horizontal
+# runs strictly outside the whole band. This also works for a self-loop.
+# This is a fallback, not a claim about flow direction or crossing count.
+def dwvM (g : DGraph) : Nat := length DEdge (dEdges g)
+def dwvW (g : DGraph) : Nat :=
+  natMax (dgrMax DNode dNodeHW (dNodes g)) (dgrMax DEdge dTagHW (dEdges g))
+def dwvH (g : DGraph) : Nat :=
+  natMax (dgrMax DNode dNodeHH (dNodes g)) (dgrMax DEdge dTagHH (dEdges g))
+
+# With n nodes, m edges and maximum half-extents w and h, the canvas
+# measures 6 + (n + m)(2w + 6) by 18 + 6m + 2h in grid units.
+def dwvStart (w i : Nat) : Nat := add six (mul i (add (add w w) six))
+def dwvOffset (i : Nat) : Nat := add (mul i three) six
+def dwvRoof (g : DGraph) : Nat := add (dwvOffset (dwvM g)) six
+def dwvMid (g : DGraph) : Nat := add (dwvRoof g) (dwvH g)
+def dwvFloor (g : DGraph) : Nat := add (dwvMid g) (dwvH g)
+
+# Nest longer turns outside the shorter ones. Increasing i moves the
+# upper rail up, the return rail down, and the caption stem right.
+def dwvUpper (m i : Nat) : Nat := dwvOffset (natSub m i)
+def dwvLower (base i : Nat) : Nat := add base (dwvOffset i)
+def dwvPlace (w y k hw hh : Nat) : DRect :=
+  dRect (dPoint (add (dwvStart w k) w) y) hw hh
+
+def dwvBox (g : DGraph) : Nat -> DNode -> DRect :=
+  let place := dwvPlace (dwvW g) (dwvMid g);
+  fun (i : Nat) (v : DNode) => place i (dNodeHW v) (dNodeHH v)
+def dwvBoxes (g : DGraph) : List DRect := dEnumerate DNode DRect (dwvBox g) (dNodes g)
+def dwvLabel (g : DGraph) : Nat -> DEdge -> DRect :=
+  let place := dwvPlace (dwvW g) (dwvMid g);
+  let n := dwvN g;
+  fun (i : Nat) (e : DEdge) => place (add n i) (dTagHW e) (dTagHH e)
+
+def dwvSix (a b c d e f : DPoint) : List DPoint :=
+  consL DPoint a (consL DPoint b (consL DPoint c
+    (consL DPoint d (consL DPoint e (consL DPoint f (nilL DPoint))))))
+def dwvAtY (r : DRect) (y : Nat) : DPoint := dPoint (dCX r) y
+def dwvPath (a b t : DRect) (u v : Nat) : List DPoint :=
+  dwvSix (dwvAtY a (dTop a)) (dwvAtY a u) (dwvAtY t u)
+         (dwvAtY t v) (dwvAtY b v) (dwvAtY b (dBottom b))
+def dwvWire (g : DGraph) (bs : List DRect) : Nat -> DEdge -> DWire :=
+  let node := dGet DRect dBlank bs;
+  let label := dwvLabel g;
+  let up := dwvUpper (dwvM g);
+  let down := dwvLower (dwvFloor g);
+  fun (i : Nat) (e : DEdge) =>
+    let t := label i e;
+    dWire (dwvPath (node (dSource e)) (node (dTarget e)) t (up i) (down i)) t
+
+def dWitness (g : DGraph) : DPlan :=
+  let bs := dwvBoxes g;
+  dPlan (dwvStart (dwvW g) (add (dwvN g) (dwvM g))) (dwvLower (dwvFloor g) (dwvM g)) bs
+    (dEnumerate DEdge DWire (dwvWire g bs) (dEdges g))
