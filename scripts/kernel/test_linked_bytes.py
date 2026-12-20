@@ -386,7 +386,7 @@ class LinkedBytes(unittest.TestCase):
         script = self.staged_checker()
         quote, boundary, _ = script.read_text().partition('\nprove() {')
         self.assertTrue(boundary)
-        script.write_text(quote + 'cp "$work"/{LoadRangePC,Positioned,Powered,Paid,Charged,Rates,Proof*}.form "$src/"\n')
+        script.write_text(quote + 'cp "$work"/{LoadRangePC,Positioned,Powered,Paid,Mirrored,Charged,Rates,Proof*}.form "$src/"\n')
         subprocess.run(['bash', script, './form', 'kernel', KERNEL], check=True)
         terms = (self.work / 'Charged.form').read_text().split()
         root, main, push, nested = [x for x in terms if x.startswith('Weigh')]
@@ -396,6 +396,7 @@ class LinkedBytes(unittest.TestCase):
             ('Charged', 'Charged', 'fpBook elfBootSite', 'fpBook elfBootReturn', 'chargedEntry'),
             ('Charged', 'Charged', ') bb0 b00', ') ba8 b00', 'chargedEntry'),
             ('Paid', 'Paid', 'fpPlaced ldHead ldRO', 'fpPlaced ldHead ldRW', 'paidImage'),
+            ('Mirrored', 'Mirrored', 'mrPlaced ldHead ldRO', 'mrPlaced ldHead ldRW', 'observedImage'),
         ])
 
     def test_initial_stack(self):
@@ -409,6 +410,18 @@ class LinkedBytes(unittest.TestCase):
             ('FootSend', 'FootSend', '(addr hpPuts) arg', '(addr hpPuts) (addr xZero)', 'fpSend'),
             ('FootSplice', 'FootSplice', 'move a i x w end u (kAppend W xs extra)',
              'move a i x w end u (kAppend W extra xs)', 'fpAppend'),
+        ])
+
+    def test_physical_converse(self):
+        self.check_mutations([
+            ('MirrorStart', 'MirrorStart', 'kNext W M cpu read a c m', 'kNext W M cpu read a a m', 'mrBegin'),
+            ('MirrorHeadStep', 'MirrorHeadStep', 'use s (xDone W)', 'use u (xDone W)', 'mrRoot'),
+            ('MirrorCarry', 'MirrorCarry', 'accept m (xVisit W pc b n pre)', 'accept m pre', 'mrEarlier'),
+            ('MirrorCarry', 'MirrorCarry', '=> P (xVisit W pc b n x)', '=> P x', 'mrEarlier'),
+            ('MirrorCarry', 'MirrorCarry', 'n x) (xVisit W pc b n y)', 'n x) y', 'mrEarlier'),
+            ('MirrorSplit', 'MirrorSplit', 'step j (xCount W v)', 'step (xCount W v) j', 'mrSplit'),
+            ('MirrorReorder', 'MirrorReorder', 'prefix second first', 'prefix first second', 'mrSwap'),
+            ('MirrorBeyond', 'MirrorBeyond', 'late pc b n rest gap path', 'early pc b n rest gap path', 'mrLate'),
         ])
 
     def test_generated_inventory(self):

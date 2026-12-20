@@ -378,6 +378,7 @@ if (( kernel )); then
       smMotion smStep smInspect smHere smLater smFinal smForget smStable smAddress smPassed smFailed smResult &&
     bound_law OutletPair ODBoth odBoth odPoint odGrant odPermit odSelect odPrinted odHLeaf odHalted &&
     closure Outcome lbOutput lbLayout lbFinish lbAt atImage &&
+    bound_law MirrorFull '(MRDerive mrScope)' mrReady mrAnalyze mrCompare mrClose mrAdvance mrFull mrDerive mrSeen &&
     bound_law FootTogether 'FPFlight' fpFlight fpFly fpBegin fpInstall fpSend fpFinish &&
     bound_law LitPackage '((MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof) -> forall (sites : NLayout), LBOutputs sites -> LBPackage hpStart sites)' lbPackage mwSeparate roLift roAddLeft gReadTape rxUnroll lbPack &&
     closure Complete ldRelease installedFile &&
@@ -398,6 +399,7 @@ if (( kernel )); then
       aQuestions aAnswer aMore aSummary aOpening aContinuing &&
     # Apply the laws to the physical run and recover the earlier positive
     # result under its device condition in the same checked context.
+    bound_law MirrorPromote '(forall (scope : MRScope), MRDerive scope -> MRLift (MRKernel scope))' mrLift &&
     bound_law FootAdmit 'FPAdmit' fpAdmit &&
     bound_law InPaths IPaths iPaths iFlight iEnter iExtend iApply iAdmit iStart iBanner iShow iPuts \
       iSent iAddressed iStatus iStackOpen &&
@@ -415,6 +417,7 @@ if (( kernel )); then
     closure Metered smPlaced meteredImage &&
     closure Charged fpBook chargedEntry &&
     closure Paid fpPlaced paidImage &&
+    closure Mirrored mrPlaced observedImage &&
     bound_law OutletStart ODStart odStart &&
     bound_law LitSupply '(MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof)' lbSupplied lbConstants lbCode lbRows lbPick lbStrings lbAlign lbLead lbPlaces lbProof &&
     bound_law LockProof ROProof roProof ldZero ldExtent ldCasePair ldPoint ldLower ldSeparate ldEnclose \
@@ -448,6 +451,7 @@ if (( kernel )); then
     bound_law FootAfter 'FPFollow' fpAfter fpFollow fpAccept fpReject fpAppend &&
     bound_law OutletPrepare ODPlan odPlan nOffer nInitOutput odRoots &&
     closure Spoken lbFrames lbFrameIO lbSystem lbMessage lbVoice lbSpoken atBoot &&
+    bound_law MirrorLink 'MRLink' mrJoin fpStatus mrStatus &&
     bound_law FootCheck '(FPRates -> FPAdmit -> FPFlight -> FPFollow -> forall (site code ret start : XTape), FPBook site code ret start -> FPRepeat fpCost start)' fpRepeat fpCost smMotion smCaller &&
     bound_law LitInitialize '(LBTools -> BMFact -> LBStart)' lbInitialize lbStart &&
     bound_law SpanLink '(SAGuards -> SALink)' saLink saWalk saAdjacent saFit saUpper saClear \

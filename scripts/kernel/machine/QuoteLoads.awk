@@ -114,4 +114,10 @@ function loads(args,    data,params,gaps,f) {
     print "theorem paidImage : FPPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" \
         " := fpPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC poweredImage" > f
     close(f)
+    f="Mirrored.form"
+    print "import Paid" > f
+    print "import MirrorFile" > f
+    print "theorem observedImage : MRPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC" \
+        " := mrPlaced ldHead ldRO ldRW ldZ ldEnd elfBootSite elfBootCall elfBootReturn elfBootTarget endPC paidImage" > f
+    close(f)
 }

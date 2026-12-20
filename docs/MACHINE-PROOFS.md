@@ -62,6 +62,7 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/LockProof.form
 ./form --check scripts/kernel/machine/LoadLink.form
 ./form --check scripts/kernel/machine/LoadRelease.form
+./form --check scripts/kernel/machine/MirrorFull.form
 ./form --check scripts/kernel/machine/TrapMasks.form
 ./form --check scripts/kernel/machine/ServiceMasks.form
 bash scripts/kernel/machine/check.sh ./form kernel .lake/serverless/form-kernel.elf
@@ -992,6 +993,50 @@ not prove every suffix paid. The normal build requires `paidImage` at
 the loaded image indices and the typed entry, walk, lift and linking
 proofs in addition to `meteredImage`. Negative controls change the
 receipts, stack or fall-through, and the order of visits.
+
+### From an observed machine run back to a source history
+
+[observedImage](../scripts/kernel/machine/MirrorFile.form) strengthens
+`paidImage` at the same segment and CALL indices. This time the input is
+**any finite `KPhysical` execution from the initial machine**, including
+one that ends before the CALL. It does not supply a guarded source trace,
+an agreed endpoint, or even a division between setup and generated code.
+The [two RAM fetch rules](../scripts/kernel/machine/MirrorRead.form)
+can be used together, or embedded in a common fetch relation.
+
+[MRProof](../scripts/kernel/machine/MirrorFinish.form) gives four possible
+explanations. The [source certificate](../scripts/kernel/machine/MirrorSource.form)
+in each case contains an actual admitted path and its source execution,
+live-register agreement and preservation of the protected bytes.
+
+* **Match.** The certificate is about the observed endpoint itself. The
+  setup prefix followed by the source visits is the observed trace.
+* **Short observation.** A nonempty suffix of machine steps from the
+  observed endpoint completes the certified setup and four startup visits.
+* **Policy boundary.** The source driver has no offer, or a specific
+  offered step fails its permission with a reason. The nonempty remaining
+  machine history starts exactly there. It is not certified by this case.
+* **Disagreement.** There is a [common machine prefix](../scripts/kernel/machine/MirrorFork.form),
+  then two real steps from the same state which disagree on PC, bytes,
+  fall-through or successor. The two tails reconstruct the entire
+  candidate and observed histories. Neither is replaced by a length.
+
+[The comparison](../scripts/kernel/machine/MirrorWalk.form) uses induction
+on physical steps. [The scan](../scripts/kernel/machine/MirrorScan.form)
+uses the actual number of visits, budgeting only the remainder after
+startup. Local guard and step-comparison decisions suffice to produce a
+witness. With neither, [the report](../scripts/kernel/machine/MirrorStatement.form)
+still gives every stable consequence and rules out the simultaneous
+absence of all four explanations. Local uniqueness excludes disagreement;
+it is **not** assumed for the general theorem. The modeled fetch and ISA
+relations may allow more than one block boundary or device response.
+This is not a proof that every observation matches, that x86 hardware
+implements the model, or that a refused operation traps in hardware.
+
+The normal build requires the concrete image application and typed proofs
+of `mrReady`, `mrLift` and `mrJoin`. These separate checks keep the scanner,
+physical induction and installed output bridge within the Form checker
+limits without sampling instructions or imposing a visit limit.
 
 ### From live CR3 to a user-write result and trap
 
