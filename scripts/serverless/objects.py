@@ -15,7 +15,7 @@ def main(directory: Path) -> None:
     if any(directory.iterdir()):
         raise FileExistsError('expected an empty private SERVICE build directory')
     sources = build_leaves(directory, ('Reset', 'Dispatch', 'Invoke'))
-    subprocess.run(['lake', 'env', 'lean', '--run', 'scripts/kadmission/emit.lean',
+    subprocess.run([sys.executable, '-B', 'scripts/kadmission/reference.py',
                     directory / 'reference', '0', '1'], cwd=ROOT, check=True)
     template = (ROOT / 'scripts/kadmission/transition.form.in').read_text(encoding='ascii')
     for tenant in (0, 1):

@@ -18,6 +18,10 @@ FORM_DIR = ROOT / 'FormLang'
 
 # leaf -> (rows, binders, witness, pre, post, total)
 LEAVES = {
+    'reset': (9, '', 'scrub', 'kl_resetPre', 'kl_resetPost', 'kl_reset_total'),
+    'dispatch': (6, '', 'bd_dispatch', 'bd_separated', 'kl_dispatchPost', 'kl_dispatch_total'),
+    'invoke': (36, '', 'kgGuest', 'kl_invokePre', 'KgContract', 'kl_invoke_total'),
+    'carve': (14, '', 'bcAllocator', 'BcSep', 'kl_carvePost', 'kl_carve_total'),
     'ready': (18, ' (N i : Nat)', 'krScheduleStmt', '(kl_readyPre N i)', '(kl_readyPost N i)',
               '(kl_ready_total N i)'),
 }
@@ -76,12 +80,14 @@ def prove(images: dict[str, bytes]) -> None:
 def main() -> None:
     images = {}
     with tempfile.TemporaryDirectory() as tmp:
-        for name, source in (('ready', FORM_DIR / 'KernelReady.form'),):
+        names = [a for a in sys.argv[1:] if a in LEAVES] or list(LEAVES)
+        for name in names:
+            source = FORM_DIR / f'Kernel{name.capitalize()}.form'
             out = Path(tmp) / f'{name}.bin'
             subprocess.run(['./form', '--kind', 'form', source, out], cwd=ROOT, check=True,
                            stdout=subprocess.DEVNULL)
             images[name] = out.read_bytes()
-        if len(sys.argv) > 1 and sys.argv[1] == '--mutate':
+        if '--mutate' in sys.argv and 'ready' in images:
             # DATA mutant: flip the last row's opcode (jmp 7 -> 6).
             b = bytearray(images['ready'])
             b[-32] ^= 1

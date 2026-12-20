@@ -7,6 +7,19 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from form_objects import ROOT, checked_object
 from kernel_artifacts import check_artifacts
+from reset_ref import elf_obj, reset_object
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kinvoke'))
+import invoke_ref  # noqa: E402
+import re  # noqa: E402
+
+DISPATCH = ROOT / 'FormLang' / 'X64DispatchExpected.form'
+
+
+def literal_bytes(path, name):
+    m = re.search(rf'^def {name} : Bytes := (.*)$', path.read_text(encoding='ascii'), re.M)
+    if not m:
+        raise ValueError(f'missing def {name}')
+    return invoke_ref.literal(m.group(1))
 
 # Expected claim and its independent row expression, memory base, return registers.
 LEAVES = {
@@ -23,10 +36,17 @@ def references(directory, leaves):
     ref = directory / 'reference'
     ref.mkdir()
     lean = ['lake', 'env', 'lean', '--run']
-    if {'Reset', 'Invoke'}.intersection(leaves):
-        subprocess.run([*lean, 'scripts/serverless/emit.lean', ref], cwd=ROOT, check=True)
+    if 'Reset' in leaves:
+        # Form-proved resetBytes (X64ResetBytes.form: reset_encodeAll) in an elfObj wrapper.
+        (ref / 'reset.o').write_bytes(reset_object())
+    if 'Invoke' in leaves:
+        # Form-proved invokeBytes (X64InvokeBytes.form: invoke_bytes = encodeAll ivProg).
+        (ref / 'invoke.o').write_bytes(elf_obj('form_invoke', invoke_ref.read()[0]))
     if 'Dispatch' in leaves:
-        subprocess.run([*lean, 'scripts/formboot/Dispatch.lean', ref / 'dispatch.o'], cwd=ROOT, check=True)
+        # Ported pin dispatchBytes (X64DispatchExpected.form). OPEN: its encodeAll
+        # link (Lean `encoded`) is not yet proved in Form.
+        (ref / 'dispatch.o').write_bytes(elf_obj('form_dispatch', literal_bytes(DISPATCH, 'dispatchBytes')))
+    # OPEN: no Form x86 byte proof for carve and ready yet; legacy Lean references.
     if 'Carve' in leaves:
         subprocess.run([*lean, 'scripts/formrace/emit.lean', ref / 'carve.o'], cwd=ROOT, check=True)
     if 'Ready' in leaves:
