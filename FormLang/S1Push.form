@@ -1,0 +1,72 @@
+# Port of FormLang/Stage1/Proof.lean push_facts, good_push', push_k, push_last.
+# push_facts is split into its four conjuncts (s1_pf8, s1_pf_at, s1_pf_mem,
+# s1_pf_reg), together the same statement as Lean.
+# Instance: s1_ex_push runs s1Push with the sound interpreter.
+import S1Cases
+
+theorem s1_nq (a b : Nat) (h : Holds (beq a a)) (n : Holds (beq a b) -> Falsity) : Not (Eq Nat a b) := fun (e : Eq Nat a b) => n (s1_dne a b h e)
+
+# Register / memory stages of push k ra rb.
+def s1PR1 : Nat -> MSt -> Heap := fun (k : Nat) (st : MSt) => upd (sregs st) six k
+def s1PR2 : Nat -> MSt -> Heap := fun (k : Nat) (st : MSt) => upd (s1PR1 k st) five one
+def s1PR3 : Nat -> MSt -> Heap := fun (k : Nat) (st : MSt) => upd (s1PR2 k st) eight (add (sregs st eight) one)
+def s1PR4 : Nat -> MSt -> Heap := fun (k : Nat) (st : MSt) => upd (s1PR3 k st) eight (add (sregs st eight) two)
+def s1PR5 : Nat -> MSt -> Heap := fun (k : Nat) (st : MSt) => upd (s1PR4 k st) eight (add (sregs st eight) three)
+def s1PM1 : Nat -> MSt -> Heap := fun (k : Nat) (st : MSt) => upd (smem st) (sregs st eight) k
+def s1PM2 : Nat -> Nat -> MSt -> Heap := fun (k ra : Nat) (st : MSt) => upd (s1PM1 k st) (add (sregs st eight) one) (s1PR3 k st ra)
+def s1PM3 : Nat -> Nat -> Nat -> MSt -> Heap := fun (k ra rb : Nat) (st : MSt) => upd (s1PM2 k ra st) (add (sregs st eight) two) (s1PR4 k st rb)
+
+theorem s1_pf_r3 (k r : Nat) (st : MSt) (n5 : Not (Eq Nat r five)) (n6 : Not (Eq Nat r six)) (n8 : Not (Eq Nat r eight)) : Eq Nat (s1PR3 k st r) (sregs st r) :=
+  @eq_trans Nat (s1PR3 k st r) (s1PR2 k st r) (sregs st r) (s1_upd_ne (s1PR2 k st) eight (add (sregs st eight) one) r n8)
+  (@eq_trans Nat (s1PR2 k st r) (s1PR1 k st r) (sregs st r) (s1_upd_ne (s1PR1 k st) five one r n5) (s1_upd_ne (sregs st) six k r n6))
+theorem s1_pf_r4 (k r : Nat) (st : MSt) (n5 : Not (Eq Nat r five)) (n6 : Not (Eq Nat r six)) (n8 : Not (Eq Nat r eight)) : Eq Nat (s1PR4 k st r) (sregs st r) :=
+  @eq_trans Nat (s1PR4 k st r) (s1PR3 k st r) (sregs st r) (s1_upd_ne (s1PR3 k st) eight (add (sregs st eight) two) r n8) (s1_pf_r3 k r st n5 n6 n8)
+
+theorem s1_pf8 (k ra rb : Nat) (st : MSt) : Eq Nat (sregs (fmRun (s1Push k ra rb) st) eight) (add (sregs st eight) three) := eq_refl (add (sregs st eight) three)
+theorem s1_pf_at (k ra rb : Nat) (st : MSt) (h5a : Not (Eq Nat ra five)) (h6a : Not (Eq Nat ra six)) (h8a : Not (Eq Nat ra eight))
+    (h5b : Not (Eq Nat rb five)) (h6b : Not (Eq Nat rb six)) (h8b : Not (Eq Nat rb eight)) :
+    fmAt (smem (fmRun (s1Push k ra rb) st)) (sregs st eight) (cons k (cons (sregs st ra) (cons (sregs st rb) nil))) :=
+  @eq_subst Nat (s1PR3 k st ra) (sregs st ra) (fun (z : Nat) => fmAt (s1PM3 k ra rb st) (sregs st eight) (cons k (cons z (cons (sregs st rb) nil)))) (s1_pf_r3 k ra st h5a h6a h8a)
+  (@eq_subst Nat (s1PR4 k st rb) (sregs st rb) (fun (z : Nat) => fmAt (s1PM3 k ra rb st) (sregs st eight) (cons k (cons (s1PR3 k st ra) (cons z nil)))) (s1_pf_r4 k rb st h5b h6b h8b)
+    (s1_at_snoc (s1PM2 k ra st) (sregs st eight) (cons k (cons (s1PR3 k st ra) nil))
+      (s1_at_snoc (s1PM1 k st) (sregs st eight) (cons k nil) (s1_at_snoc (smem st) (sregs st eight) nil truth k) (s1PR3 k st ra)) (s1PR4 k st rb)))
+theorem s1_pf_mem (k ra rb : Nat) (st : MSt) : forall (x : Nat), Or (Lt x (sregs st eight)) (Le (add (sregs st eight) three) x) ->
+    Eq Nat (smem (fmRun (s1Push k ra rb) st) x) (smem st x) :=
+  fun (x : Nat) (o : Or (Lt x (sregs st eight)) (Le (add (sregs st eight) three) x)) =>
+    @eq_trans Nat (s1PM3 k ra rb st x) (s1PM2 k ra st x) (smem st x) (s1_upd_out (s1PM2 k ra st) (sregs st eight) three two (s1PR4 k st rb) x s1Yes o)
+    (@eq_trans Nat (s1PM2 k ra st x) (s1PM1 k st x) (smem st x) (s1_upd_out (s1PM1 k st) (sregs st eight) three one (s1PR3 k st ra) x s1Yes o)
+      (s1_upd_out (smem st) (sregs st eight) three zero k x s1Yes o))
+def S1PRF : MSt -> MSt -> Prop := fun (st st2 : MSt) =>
+  forall (r : Nat), Not (Eq Nat r five) -> Not (Eq Nat r six) -> Not (Eq Nat r eight) -> Eq Nat (sregs st2 r) (sregs st r)
+theorem s1_pf_reg (k ra rb : Nat) (st : MSt) : S1PRF st (fmRun (s1Push k ra rb) st) :=
+  fun (r : Nat) (n5 : Not (Eq Nat r five)) (n6 : Not (Eq Nat r six)) (n8 : Not (Eq Nat r eight)) =>
+    @eq_trans Nat (s1PR5 k st r) (s1PR4 k st r) (sregs st r) (s1_upd_ne (s1PR4 k st) eight (add (sregs st eight) three) r n8) (s1_pf_r4 k r st n5 n6 n8)
+
+# good_push' (Lean), split as Good plus the register frame s1_pf_reg.
+theorem s1_good_push2 {c : S1Ctx} {W : S1W} {done : NList} {st : MSt} (it : S1Item) (k ra rb : Nat) (hg : S1Good c W done st)
+    (h5a : Not (Eq Nat ra five)) (h6a : Not (Eq Nat ra six)) (h8a : Not (Eq Nat ra eight))
+    (h5b : Not (Eq Nat rb five)) (h6b : Not (Eq Nat rb six)) (h8b : Not (Eq Nat rb eight))
+    (henc : Eq NList (s1Enc it) (cons k (cons (sregs st ra) (cons (sregs st rb) nil)))) : S1Good c (consL S1Item it W) done (fmRun (s1Push k ra rb) st) :=
+  @s1_good_push c W done st (fmRun (s1Push k ra rb) st) it hg (s1_pf8 k ra rb st) (eq_refl (sregs st s1R10)) (eq_refl (sregs st fmNine))
+    (@eq_subst NList (cons k (cons (sregs st ra) (cons (sregs st rb) nil))) (s1Enc it) (fun (z : NList) => fmAt (smem (fmRun (s1Push k ra rb) st)) (sregs st eight) z)
+      (@eq_symm NList (s1Enc it) (cons k (cons (sregs st ra) (cons (sregs st rb) nil))) henc) (s1_pf_at k ra rb st h5a h6a h8a h5b h6b h8b))
+    (fun (x : Nat) (l : Lt x (sregs st eight)) => s1_pf_mem k ra rb st x (@or_inl (Lt x (sregs st eight)) (Le (add (sregs st eight) three) x) l))
+
+# push_k and push_last (Lean).
+theorem s1_push_k {c : S1Ctx} {W : S1W} {done : NList} {st : MSt} {k ra rb : Nat} {tl : Stmt} {Q : MSt -> Prop} (it : S1Item) (hg : S1Good c W done st)
+    (h5a : Not (Eq Nat ra five)) (h6a : Not (Eq Nat ra six)) (h8a : Not (Eq Nat ra eight))
+    (h5b : Not (Eq Nat rb five)) (h6b : Not (Eq Nat rb six)) (h8b : Not (Eq Nat rb eight))
+    (henc : Eq NList (s1Enc it) (cons k (cons (sregs st ra) (cons (sregs st rb) nil))))
+    (hk : forall (st2 : MSt), S1Good c (consL S1Item it W) done st2 -> S1PRF st st2 -> Runs tl st2 Q) : Runs (sseq (s1Push k ra rb) tl) st Q :=
+  @s1_seq_lf (s1Push k ra rb) tl st Q s1Yes (hk (fmRun (s1Push k ra rb) st) (@s1_good_push2 c W done st it k ra rb hg h5a h6a h8a h5b h6b h8b henc) (s1_pf_reg k ra rb st))
+theorem s1_push_last {c : S1Ctx} {W : S1W} {done : NList} {st : MSt} {k ra rb : Nat} {Q : MSt -> Prop} (it : S1Item) (hg : S1Good c W done st)
+    (h5a : Not (Eq Nat ra five)) (h6a : Not (Eq Nat ra six)) (h8a : Not (Eq Nat ra eight))
+    (h5b : Not (Eq Nat rb five)) (h6b : Not (Eq Nat rb six)) (h8b : Not (Eq Nat rb eight))
+    (henc : Eq NList (s1Enc it) (cons k (cons (sregs st ra) (cons (sregs st rb) nil))))
+    (hk : forall (st2 : MSt), S1Good c (consL S1Item it W) done st2 -> S1PRF st st2 -> Q st2) : Runs (s1Push k ra rb) st Q :=
+  @runs_lf (s1Push k ra rb) st Q s1Yes (hk (fmRun (s1Push k ra rb) st) (@s1_good_push2 c W done st it k ra rb hg h5a h6a h8a h5b h6b h8b henc) (s1_pf_reg k ra rb st))
+
+# Instance: push 1 r1 r4 at r8 = 2 writes [1, 7, 3] at 2.
+def s1ExPSt : MSt := mst (fun (r : Nat) => pick Nat (beq r eight) two (pick Nat (beq r one) seven (pick Nat (beq r four) three zero))) (fun (a : Nat) => zero)
+def s1ExPMem : Nat -> Nat := fun (a : Nat) => oresRec (fun (o : ORes) => Nat) s1R20 (fun (t : MSt) (c : Cost) => smem t a) (exec s1R10 (s1Push one one four) s1ExPSt)
+theorem s1_ex_push : fmAt s1ExPMem two (cons one (cons seven (cons three nil))) := and_intro (eq_refl one) (and_intro (eq_refl seven) (and_intro (eq_refl three) truth))
