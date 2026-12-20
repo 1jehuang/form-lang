@@ -1215,6 +1215,20 @@ the translated calls using the same named evidence rule. Do not put an
 implicit group after an explicit one or use `_` as an arbitrary Lean
 metavariable. Imports and axioms remain outside the bridge.
 
+#### Slow conversions: pin the reduction with eq_subst
+
+When a proof term's type only matches its goal after a recursor or a
+function defined by a recursor reduces, the checker may unfold the
+surrounding definitions first and spend seconds comparing large terms.
+Measured: in `FormLang/KPartition.form` the nil case of `kq_project`
+was checked directly as `h : KqAgree i m0 s` against
+`KqAgree i m0 (kqReplay (kqSolo i qnil) s)`. That one lambda took about
+20 s. Stating the reduction as a separate `eq_refl` lemma
+(`kq_replay_nil : Eq BtMem s (kqReplay (kqSolo i qnil) s)`) and
+transporting `h` with `@eq_subst` brought the whole file back to about
+2 s. If an otherwise trivial case is slow, bisect by truncating the file,
+then move the definitional step into its own small equation.
+
 ### Exporting a term frame
 
 Run `./form --proof-frame Keep.form Keep.bin` after porting. Use
