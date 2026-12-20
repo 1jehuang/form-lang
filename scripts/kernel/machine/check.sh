@@ -244,7 +244,7 @@ fi
 # Reuse the very same indexed leaf for pricing and dispatch. Split below
 # host limits and generate a typed consumer for the fragments of each ELF.
 awk -v dir="$work" -v kernel="$kernel" -v bound="$priced" -f "$q/Gather.awk" "$@" >"$work/expected"
-awk -v kernel="$kernel" -v selected="$work/selected" -f "$q/GatherFiles.awk" "$work/sheets" >"$work/Delivered.form"
+awk -v steps="$work/Stepped.form" -v kernel="$kernel" -v selected="$work/selected" -f "$q/GatherFiles.awk" "$work/sheets" >"$work/Delivered.form"
 awk -f "$q/RelImage.awk" "$work/sheets" >"$work/Rebased.form"
 if (( kernel )); then
   # Read the same ELF, claims and charged/plain partition. All cut
@@ -336,6 +336,10 @@ fi
 release=()
 if (( kernel )); then release=(gExec gLaunch gBuild gAutomatic gReleased iTip iLeft iRight iActual iFile entryOpened); fi
 closure Delivered gForward gBackward gComplete gJoin gPin gReadTape gReadScript gConsistent gPhoto gProgram "${release[@]}"
+# Require instruction-state and tape refinement for all files, not just
+# the kernel: each Stepped theorem consumes the very same ordered cuts.
+closure Stepped ixDecode ixBurst ixFirst ixPair ixMove ixPass ixJoin ixNext ixBody ixBlock \
+    ixPush ixDevice ixRun ixFull ixPure ixMachine ixReady ixSource ixProgram
 # The 0.4 checker has a bounded expansion budget. Require the actual
 # RARelease proof at the type consumed by every paired file application.
 bound_law RelFile RARelease raRelease raCertified raResolve raPath raExecute raFetch raVisit raChange raTransfer fExecute
@@ -417,6 +421,7 @@ if (( kernel )); then
     closure Metered smPlaced meteredImage &&
     closure Charged fpBook chargedEntry &&
     closure Paid fpPlaced paidImage &&
+    bound_law TickKernel '(forall (subject : MRSubject), MRLift subject -> MRLift (ixSubject subject))' ixKernel ixLift ixImage ixReadBoth ixPure ixFull &&
     closure Mirrored mrPlaced observedImage &&
     bound_law OutletStart ODStart odStart &&
     bound_law LitSupply '(MWSeparate -> ROLift -> ROAdd -> GReadTape -> RXUnroll -> LBProof)' lbSupplied lbConstants lbCode lbRows lbPick lbStrings lbAlign lbLead lbPlaces lbProof &&
@@ -513,5 +518,5 @@ awk -v n="$(cat "$work/expected")" -v cost="$priced" -v kernel="$kernel" -v imag
     -v root="$work" -v fixes="$work/changes" -f "$q/GatherSeal.awk" -f "$q/RelSeal.awk" \
     -f "$q/QuoteElf.awk" -f "$q/QuoteRows.awk" -f "$q/LoadSeal.awk" -f "$q/InstallSeal.awk" \
     "$work/catalog" "$work/budgets" "$work/claims" \
-    "$work"/Proof*.form "$work"/Bundle*.form "$work/Delivered.form" "$work/Rebased.form" "$work/nodes" \
-    "$work"/Bundle*.form.log "$work/Delivered.form.log" "$work/Rebased.form.log"
+    "$work"/Proof*.form "$work"/Bundle*.form "$work/Delivered.form" "$work/Stepped.form" "$work/Rebased.form" "$work/nodes" \
+    "$work"/Bundle*.form.log "$work/Delivered.form.log" "$work/Stepped.form.log" "$work/Rebased.form.log"

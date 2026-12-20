@@ -1,0 +1,48 @@
+import TickLine
+
+# A line either stays in the body or ends in a single transfer.
+def IXChunk (W M : Type1) (line : IXTrack W M) (pc : W) (b : XTape) (n : W)
+    (s t : XState W M) (h : XVisits W) : Prop := forall (P : Prop),
+  (line IXOp pc b n s t h -> P) -> (line XExit pc b n s t h -> P) -> P
+
+def IXTaken (W M : Type1) (line : IXTrack W M) (pc : W) (b : XTape) (n : W)
+    (s t : XState W M) : Prop := forall (P : Prop),
+  (forall (h : XVisits W), IXChunk W M line pc b n s t h -> P) -> P
+
+def IXCourse (W M : Type1) : Type2 := XVisits W -> XPath W M
+
+def IXBase (W M : Type1) (r : IXCourse W M) : Prop :=
+  forall (s : XState W M), r (xDone W) s s (xDone W)
+
+def IXIssue (W M : Type1) (read : XFetch W M) (byte : M -> W -> XByte) (inc : W -> W)
+    (r : IXCourse W M) : Prop := forall (s u t : XState W M) (m : M)
+      (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest) (rest h g : XVisits W),
+    XLocated W M s m pc -> read m pc b n e ->
+    IXChunk W M (IXLine W M byte inc m e) pc b n s u h -> r rest u t g ->
+    r (xVisit W pc b n rest) s t (kAppend W h g)
+
+# A device / hardware rule is one labeled interval, not a claim that
+# each handwritten service or user epoch is a single instruction.
+def IXOther (W M : Type1) (port : KPort W M) (read : XFetch W M) (r : IXCourse W M) : Prop :=
+  forall (s t : XState W M) (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest)
+      (d : KDecode W M) (op : KOp W M) (rest g : XVisits W),
+    XLocated W M s m pc -> read m pc b n e -> port m pc n e d -> d b op ->
+    r rest (kRun W M op s) t g -> r (xVisit W pc b n rest) s t (xVisit W pc b n g)
+
+def IXWalk (W M : Type1) (port : KPort W M) (read : XFetch W M)
+    (byte : M -> W -> XByte) (inc : W -> W) : IXCourse W M :=
+  fun (h : XVisits W) (s t : XState W M) (g : XVisits W) => forall (r : IXCourse W M),
+    IXBase W M r -> IXIssue W M read byte inc r -> IXOther W M port read r -> r h s t g
+
+def IXExpansion (W M : Type1) (walk : IXCourse W M) : XPath W M :=
+  fun (s t : XState W M) (h : XVisits W) => forall (P : Prop),
+    (forall (g : XVisits W), walk h s t g -> P) -> P
+
+def IXData (W M : Type1) (read : XFetch W M) (byte : M -> W -> XByte) (inc : W -> W) : Prop :=
+  forall (m : M) (pc : W) (b : XTape) (n : W) (e : XEnv W M XTest), read m pc b n e ->
+    XPairP (XLoaded W M byte inc m pc b) (forall (P : W -> Prop), P (xEnd W inc pc b) -> P n)
+
+def IXRun : Prop := forall (W M : Type1) (port : KPort W M) (read : XFetch W M)
+    (byte : M -> W -> XByte) (inc : W -> W), IXData W M read byte inc ->
+    forall (s t : XState W M) (h : XVisits W), KPhysical W M (kMachine W M port) read s t h ->
+      IXExpansion W M (IXWalk W M port read byte inc) s t h

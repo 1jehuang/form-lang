@@ -39,6 +39,15 @@ function opening(result,    line,n,f,i,args,joins) {
     print "      (Delivered1" args joins ")"
     for (i=1;i<=16;i++) print "      " lens(1,count,i)
 }
+# The instruction-level proof uses all and only the same GValid cuts.
+# Its result index must agree with Delivered, even on a one-part file.
+function stepping(result,    i) {
+    printf "theorem Stepped%d (",file > steps
+    for (i=1;i<=count;i++) printf "part%d ",key[i] > steps
+    print ": GScript)" > steps
+    for (i=1;i<=count;i++) print "    (Gather" key[i] " : GValid part" key[i] ")" > steps
+    print "    : IXProgram " result " := ixProgram " result " " proof(1,count) > steps
+}
 function release(    i,result,input) {
     if (!count) fail()
     printf "theorem Delivered%d (",file
@@ -49,10 +58,13 @@ function release(    i,result,input) {
     input="gProgram " result " " proof(1,count)
     if (kernel) print "    : GReleased " result " := gReleased " result " (" input ")"
     else print "    : GProgram " result " := " input
+    stepping(result)
     if (kernel) opening(result)
     count=0
 }
 BEGIN {
+    if (!steps) fail()
+    print "import TickFile\nimport GatherJoin" > steps
     if (kernel) print "import GatherKernel\nimport InLink\nimport Positioned"
     print "import GatherJoin"
     print "import GatherFile"

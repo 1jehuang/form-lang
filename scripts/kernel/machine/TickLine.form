@@ -1,0 +1,46 @@
+import TickShape
+import GateSequence
+
+# Only the five non-branch instruction families can precede another
+# instruction in the same packet. There is no concatenation rule here.
+inductive IXOp : XTape -> XStep -> Prop where
+  | read (b : XTape) (p : XStep) (h : XRead b p) : IXOp b p
+  | mov (b : XTape) (p : XStep) (h : XMov b p) : IXOp b p
+  | save (b : XTape) (p : XStep) (h : XSave b p) : IXOp b p
+  | memory (b : XTape) (p : XStep) (h : XMemory b p) : IXOp b p
+  | ins (b : XTape) (p : XStep) (h : XIns b p) : IXOp b p
+
+def IXKind : Type2 := XTape -> XStep -> Prop
+def IXTrack (W M : Type1) : Type2 := IXKind -> W -> XTape -> W -> XPath W M
+
+def IXSame (W M : Type1) (s t : XState W M) : Prop :=
+  forall (k : XOut W M XTest), XTestEq (s k) (t k)
+
+# A packet uses the live fetch snapshot m and decoded environment e of
+# that visit. Each constituent has its own loaded bytes and next PC. No
+# projection drops any scratch state at an internal boundary.
+def IXUnit (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+    (e : XEnv W M XTest) (r : IXTrack W M) : Prop :=
+  forall (mode : IXKind) (pc : W) (b : XTape) (p : XStep) (s t : XState W M),
+    mode b p -> IXWidth b -> XLoaded W M byte inc m pc b ->
+    IXSame W M (xRun W M (xEnd W inc pc b) e p s) t ->
+    r mode pc b (xEnd W inc pc b) s t (xVisit W pc b (xEnd W inc pc b) (xDone W))
+
+def IXGlue (W M : Type1) (r : IXTrack W M) : Prop :=
+  forall (mode : IXKind) (pc mid n : W) (b c : XTape) (s u t : XState W M) (h g : XVisits W),
+    r IXOp pc b mid s u h -> r mode mid c n u t g -> r mode pc (xJoin b c) n s t (kAppend W h g)
+
+def IXLine (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+    (e : XEnv W M XTest) : IXTrack W M :=
+  fun (mode : IXKind) (pc : W) (b : XTape) (n : W) (s t : XState W M) (h : XVisits W) =>
+    forall (r : IXTrack W M), IXUnit W M byte inc m e r -> IXGlue W M r -> r mode pc b n s t h
+
+def IXFound (W M : Type1) (line : IXTrack W M) (mode : IXKind) (pc : W) (b : XTape) (n : W)
+    (s t : XState W M) : Prop :=
+  forall (P : Prop), (forall (h : XVisits W), line mode pc b n s t h -> P) -> P
+
+def IXShow (mode : IXKind) (b : XTape) (p : XStep) : Prop :=
+  forall (W M : Type1) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+      (e : XEnv W M XTest) (pc : W) (s t : XState W M), XLoaded W M byte inc m pc b ->
+    IXSame W M (xRun W M (xEnd W inc pc b) e p s) t ->
+    IXFound W M (IXLine W M byte inc m e) mode pc b (xEnd W inc pc b) s t

@@ -121,10 +121,29 @@ FILENAME~/\/Delivered\.form$/ {
     }
     next
 }
+# The second consumer supplies IXProgram on exactly the file tree used
+# by Delivered. Its checker log must contain each application in order.
+FILENAME~/\/Stepped\.form$/ {
+    if ($1=="import" || !NF) next
+    if (!ixOpen) {
+        ixFiles++; ixParams="("
+        for (j=ixParts+1;j<=stop[ixFiles];j++) ixParams=ixParams "part" part[j] " "
+        if (ixFiles>delivery || $0!="theorem Stepped" ixFiles " " ixParams ": GScript)") bad("step parameters")
+        ixOpen=1
+    } else if (ixParts<stop[ixFiles]) {
+        i=part[++ixParts]
+        if ($0!="    (Gather" i " : GValid part" i ")") bad("step input")
+    } else {
+        if (index($0,"    : IXProgram " relative[ixFiles] " := ")!=1) bad("step script")
+        ixOpen=0
+    }
+    next
+}
 FILENAME~/\/Rebased\.form$/ { absolute(); next }
 FILENAME~/\/nodes$/ { need[++k]=$1; next }
 $1=="checked" {
     relocated()
+    if ($2~/^Stepped[0-9]+$/ && (FILENAME!~/\/Stepped\.form\.log$/ || $2!="Stepped" (++ixDone))) bad("unchecked step file")
     if ($3!="by" || $4!="term") bad("checker log")
     if (FILENAME~/\/Bundle0001\.form\.log$/ && $2~/^z[GN][0-9]+$/ && $2!=need[++nodes]) bad("price node")
     if ($2~/^row[0-9]+$/ && $2!="row" leaf[++named]) bad("unchecked row")
@@ -151,8 +170,10 @@ END {
         paid+0!=cost || paid+plain!=total || nodes+0!=k+0 || fees+0!=cost || due || pending || openFile ||
         !leaves || named!=leaves || leaves!=used || inputs!=parts || linked!=parts || done!=files || delivery!=files)
         bad("totals")
+    if (ixOpen || ixParts!=parts || ixFiles!=files || ixDone!=files) bad("step totals")
     verifyTargets()
     if (kernel) verifyInstall()
     print "Form: checked " leaves " instruction leaves in " parts " fragments of " files " image(s)"
+    print "Form: checked instruction expansion for " ixDone " image(s)"
     print "Form: checked " count " linked machine propositions"
 }

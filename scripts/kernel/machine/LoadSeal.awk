@@ -97,6 +97,7 @@ function ldConsole(    f,prefix,line,hits,wired,partNo,prevPart,pieces) {
     rxChecked(root "/BindMirrorFull.form","boundMirrorFull")
     rxChecked(root "/BindMirrorPromote.form","boundMirrorPromote")
     rxChecked(root "/BindMirrorLink.form","boundMirrorLink")
+    rxChecked(root "/BindTickKernel.form","boundTickKernel")
     rxChecked(root "/BindFootRates.form","boundFootRates")
     rxChecked(root "/BindFootTogether.form","boundFootTogether")
     rxChecked(root "/BindFootAdmit.form","boundFootAdmit")

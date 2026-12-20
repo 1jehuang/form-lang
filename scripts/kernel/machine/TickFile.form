@@ -1,0 +1,62 @@
+import TickDecode
+import TickBurst
+import TickRun
+import TickPrepend
+import TickHardware
+import TickFetch
+import TickSource
+import DriveChecked
+import GatherComplete
+import GatherBackward
+
+# Per-row result, even for rows not reached by a selected workload.
+# Both states are arbitrary; only the live-register view is shared.
+def IXRow (a b : XTape) (i o p : XStep) : Prop :=
+  forall (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+        (v e : XEnv W M XTest) (prev : XStep) (s t : XState W M),
+      let pc := addr a;
+      let n := xEnd W inc pc b;
+      XLoaded W M byte inc m pc b -> XLive W M v prev s t -> XFeeds prev i ->
+      forall (P : Prop), (forall (u : XState W M) (h : XVisits W),
+        IXChunk W M (IXLine W M byte inc m e) pc b n t u h -> XVisible o ->
+        XLive W M e o (xRun W M n e p s) u -> P) -> P
+
+def IXReady : FSheet := fun (a b : XTape) (i o p : XStep) (g : FMask) =>
+  XPairP (DReady a b i o p g) (IXRow a b i o p)
+
+theorem ixReady (a b : XTape) (i o p : XStep) (g : FMask) (ready : DReady a b i o p g)
+    (proved : XBound b i o p) : IXReady a b i o p g :=
+  fun (R : Prop) (use : DReady a b i o p g -> IXRow a b i o p -> R) =>
+    use ready (fun (W M : Type1) (addr : XTape -> W) (byte : M -> W -> XByte) (inc : W -> W) (m : M)
+        (v e : XEnv W M XTest) (prev : XStep) (s t : XState W M) =>
+      let pc := addr a;
+      let n := xEnd W inc pc b;
+      fun (bytes : XLoaded W M byte inc m pc b) (live : XLive W M v prev s t) (feed : XFeeds prev i)
+          (P : Prop) (k : forall (u : XState W M) (h : XVisits W),
+            IXChunk W M (IXLine W M byte inc m e) pc b n t u h -> XVisible o ->
+            XLive W M e o (xRun W M n e p s) u -> P) =>
+        xMatched W M v e n s t b prev i o p live feed proved P (fun (op : XStep)
+            (step : XBlock b op) (visible : XVisible o)
+            (same : XLive W M e o (xRun W M n e p s) (xRun W M n e op t)) =>
+          ixBurst W M byte inc m pc b e t op (ixDecode b op step) bytes P
+            (fun (h : XVisits W) (run : IXChunk W M (IXLine W M byte inc m e) pc b n t (xRun W M n e op t) h) =>
+              k (xRun W M n e op t) h run visible same)))
+
+theorem ixFull : IXRun := ixRun (ixExpand ixDecode) ixPush ixDevice
+
+# No hypothetical table: the same stock must cover the original ordered
+# script at the instruction level as well as all guarded source paths.
+def IXProgram (batch : GScript) : Prop := forall (P : Prop),
+  (forall (rows : FSheet), GStock batch rows -> GPass rows IXReady -> batch IXReady ->
+    IXSource (fForget rows) -> P) -> P
+
+theorem ixProgram (batch : GScript) (valid : GValid batch) : IXProgram batch :=
+  fun (P : Prop) (k : forall (rows : FSheet), GStock batch rows -> GPass rows IXReady ->
+      batch IXReady -> IXSource (fForget rows) -> P) =>
+    valid P (fun (rows : FSheet) (stock : GStock batch rows) =>
+      let checked := dChecked rows (gComplete batch rows stock);
+      let full := fCertified rows (lCertified rows (dLimit rows checked));
+      let all := fun (a b : XTape) (i o p : XStep) (g : FMask) (h : rows a b i o p g) =>
+        ixReady a b i o p g (checked a b i o p g h)
+          (full a b i o p (fun (Z : Prop) (see : forall (w : FMask), rows a b i o p w -> Z) => see g h));
+      k rows stock all (gBackward batch rows stock IXReady all) (ixSource ixPure ixFull (fForget rows) full))

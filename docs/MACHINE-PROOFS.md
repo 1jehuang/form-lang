@@ -1,7 +1,7 @@
 # Machine-code proofs
 
 Form checks **installation and fetched execution from the kernel entry** as well as
-**linked x86-64 statement traces, scalar SysV objects, scalar RV64 images
+**linked x86-64 instruction traces, scalar SysV objects, scalar RV64 images
 and mixed RV64 payloads** in the kernel build. The legacy checks cover
 additional targets and execution properties.
 These are not a claim that Form already checks the entire proof chain.
@@ -28,6 +28,8 @@ outputs. This includes checking a newly linked builder and segment checker
 ```sh
 scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/MachineRows.form
+./form --check scripts/kernel/machine/TickFile.form
+./form --check scripts/kernel/machine/TickKernel.form
 ./form --check scripts/kernel/machine/RawProofs.form
 ./form --check scripts/kernel/machine/GateLaws.form
 ./form --check scripts/kernel/machine/KernelRun.form
@@ -149,6 +151,49 @@ source lines or successful boot tests.
   corresponding PCs, with the specified mode, flags, memory and devices.
   A visit is not an instruction or a cycle. The [progress theorem](../scripts/kernel/machine/GateProgress.form)
   lifts arbitrarily long *guarded* prefixes.
+
+### From a fetched statement to individual instructions
+
+Every linked file now also gets a [Stepped theorem](../scripts/kernel/machine/GatherFiles.awk).
+[IXProgram](../scripts/kernel/machine/TickFile.form) takes the same ordered
+fragments as Delivered. It supplies an actual table, not a condition on a
+possibly empty table. For **each** leaf, including unreachable rows,
+`IXRow` turns loaded bytes, live inputs and register compatibility into
+a sequence of instructions agreeing with the source result on the live
+outputs. [IXSource](../scripts/kernel/machine/TickSource.form) also
+constructs the unbatched trace for any guarded path over those rows,
+with the same physical endpoint. This second proof has no device rule
+available to explain away an ordinary instruction.
+
+[The induction](../scripts/kernel/machine/TickBlock.form) covers arbitrary
+nesting of straight-line bodies and allows a transfer only at the end.
+A [single instruction](../scripts/kernel/machine/TickLine.form) uses one of
+101 indexed encoding cases, has a first byte and a finite tail, and takes
+its own fall-through, not the end of the whole statement. At a join Form
+[splits the actual fetched bytes](../scripts/kernel/machine/TickJoin.form),
+uses the very same intermediate PC and machine state on both sides, and
+[commutes the PC update](../scripts/kernel/machine/TickFall.form) only
+through the non-transfer part. A CALL therefore pushes the correct return
+PC. The execution equality is for **all** continuations, including faults.
+
+For the running kernel, [ixKernel](../scripts/kernel/machine/TickKernel.form)
+transforms the physical observation result at the same installed indices.
+[IXWalk](../scripts/kernel/machine/TickWalk.form) retains both the original
+visits and the expanded order. Each generated packet has its own live
+fetch. Each non-generated port transition still has to supply its actual
+hardware rule. This applies to the setup, continuation and their union,
+including observations shorter than startup and the residual histories
+of a disagreement.
+
+The semantics buffers a packet from its entry RAM and uses its decoded
+environment, including the specified RIP source for LEA. It does **not**
+model refetch from changed memory inside a packet, asynchronous delivery
+between its instructions, or assert that instructions after a fault retire.
+Hardware intervals are still intervals, not instruction or cycle counts.
+The checker processes the finite encoding families once per file batch,
+not once per execution. The [independent replay](../scripts/kernel/machine/GatherSeal.awk)
+checks all fragment parameters, proof inputs, result trees and accepted
+terms against the original file boundaries.
 
 ### From Multiboot to the first generated instruction
 

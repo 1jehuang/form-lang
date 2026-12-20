@@ -424,6 +424,40 @@ class LinkedBytes(unittest.TestCase):
             ('MirrorBeyond', 'MirrorBeyond', 'late pc b n rest gap path', 'early pc b n rest gap path', 'mrLate'),
         ])
 
+    def test_instruction_steps(self):
+        self.check_mutations([
+            ('TickExit', 'TickExit', 'ix2 b74 d', 'ix2 b75 d', 'ixExit'),
+            ('TickShift', 'TickShift', 'hp W M e n (q', 'hp W M e n (p', 'ixMove'),
+            ('TickFall', 'TickFall', 'shift W M e n', 'shift W M e mid', 'ixPass'),
+            ('TickFirst', 'TickFirst', 'xVisit W pc b (xEnd W inc pc b)', 'xVisit W pc b pc', 'ixFirst'),
+            ('TickSplice', 'TickSplice', 'b c s u t h g', 'b c s s t h g', 'ixPair'),
+            ('TickSplice', 'TickSplice', 'kAppend W h g', 'kAppend W g h', 'ixPair'),
+            ('TickHardware', 'TickHardware', 'op rest g loc', 'op rest rest loc', 'ixDevice'),
+            ('TickPrepend', 'TickPrepend', 'issue s u t m', 'issue s t t m', 'ixPush'),
+        ])
+
+    def test_instruction_cuts(self):
+        # Keep the library, original row proofs and Delivered intact. A
+        # missing scalar application must fail even for a one-fragment ELF.
+        script = self.staged_checker()
+        consumer = script.parent / 'GatherFiles.awk'
+        text = consumer.read_text()
+        old = '    stepping(result)'
+        self.assertEqual(text.count(old), 1)
+        consumer.write_text(text.replace(old, ''))
+        self.check(LINUX, script=script, error='incomplete machine evidence: step totals')
+
+        # Both terms still type-check, but the second now uses parts of
+        # the first file, unlike the corresponding Delivered theorem.
+        other = '    if (file==2) key[1]=1\n    stepping(tree(1,count))'
+        consumer.write_text(text.replace(old, other))
+        args = ['bash', script, './form', 'linux', LINUX, 'CloseProbe',
+                LINUX.with_name('SessionProbe'), 'SessionProbe']
+        bad = subprocess.run(args, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertNotIn(COUNT, bad.stdout)
+        self.assertIn('incomplete machine evidence: step parameters', bad.stdout)
+
     def test_generated_inventory(self):
         self.check_mutations([
             ('GatherForward', 'GatherForward', 'right r hy a b i o p g', 'right r hy b a i o p g', 'gForward'),
