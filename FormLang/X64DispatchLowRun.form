@@ -4,6 +4,7 @@
 # memory respects value equality; X86Mem is N -> N, so Entry carries MR.
 import X64DispatchLow
 import X64DispatchRun
+import Ext
 
 def MR : X86Mem -> Prop := fun (f : X86Mem) => forall (x y : N), NEq x y -> Eq N (f x) (f y)
 def dlA : XSt -> N -> N := fun (t : XSt) (r : N) => nadd (xr t dq15) (nmul N8 (xr t r))
@@ -144,3 +145,86 @@ theorem run (t : XSt) (e : dlE t) : DlRun t :=
   r1 (DlRun t) (fun (hc : Hit (xm t) (dlA t dq7) yes) (r2 : And (Hit (xm t) (dlA t dq6) no) (And (Hit (xm t) (dlA t dq1) yes) (MR (mmem (xm t))))) =>
   r2 (DlRun t) (fun (hp : Hit (xm t) (dlA t dq6) no) (r3 : And (Hit (xm t) (dlA t dq1) yes) (MR (mmem (xm t)))) =>
   r3 (DlRun t) (fun (hd : Hit (xm t) (dlA t dq1) yes) (mr : MR (mmem (xm t))) => run_c t sep hc hp hd mr))))
+
+# execute: word view (Lean `view`, word j at lea address r15 + 8*j) and the boot footprint.
+def dlAt : XSt -> Nat -> N := fun (t : XSt) (j : Nat) => nadd (xr t dq15) (nmul N8 (ofU j))
+def dlView : XSt -> MSt := fun (t : XSt) => mst (fun (r : Nat) => val (xr t (ohRec (fun (o : OHN) => N) nz (fun (n : N) => n) (homeO r)))) (fun (j : Nat) => val (mmem (xm t) (dlAt t j)))
+theorem dl_beq (m n : Nat) (h : Holds (beq m n)) : Eq Nat m n := beq_sound m n h (fun (z : Nat) => Eq Nat m z) (eq_refl m)
+theorem dl_vpick (b : Bit) (X Y : N) : Eq Nat (val (pick N b X Y)) (pick Nat b (val X) (val Y)) :=
+  bit_cases b (Eq Nat (val (pick N b X Y)) (pick Nat b (val X) (val Y)))
+    (fun (hy : Same b yes) => @eq_trans Nat (val (pick N b X Y)) (val X) (pick Nat b (val X) (val Y)) (@eq_congr N Nat (pick N b X Y) X val (@pick_holds N b X Y hy)) (@eq_symm Nat (pick Nat b (val X) (val Y)) (val X) (@pick_holds Nat b (val X) (val Y) hy)))
+    (fun (hn : Same b no) => @eq_trans Nat (val (pick N b X Y)) (val Y) (pick Nat b (val X) (val Y)) (@eq_congr N Nat (pick N b X Y) Y val (@pick_no N b X Y hn)) (@eq_symm Nat (pick Nat b (val X) (val Y)) (val Y) (@pick_no Nat b (val X) (val Y) hn)))
+theorem dl_pc (b c : Bit) (e : Eq Bit b c) (x x2 y y2 : Nat) (ex : Eq Nat x x2) (ey : Eq Nat y y2) : Eq Nat (pick Nat b x y) (pick Nat c x2 y2) :=
+  @eq_subst Bit b c (fun (z : Bit) => Eq Nat (pick Nat b x y) (pick Nat z x2 y2)) e
+  (@eq_subst Nat x x2 (fun (z : Nat) => Eq Nat (pick Nat b x y) (pick Nat b z y2)) ex
+  (@eq_subst Nat y y2 (fun (z : Nat) => Eq Nat (pick Nat b x y) (pick Nat b x z)) ey (eq_refl (pick Nat b x y))))
+theorem dl_m8 (x y : N) (e : Eq Nat (val x) (val y)) : Eq Nat (val (nmul N8 x)) (val (nmul N8 y)) :=
+  @eq_trans Nat (val (nmul N8 x)) (mul eight (val x)) (val (nmul N8 y)) (nmul_sound N8 x)
+    (@eq_trans Nat (mul eight (val x)) (mul eight (val y)) (val (nmul N8 y)) (@eq_congr Nat Nat (val x) (val y) (mul eight) e) (@eq_symm Nat (val (nmul N8 y)) (mul eight (val y)) (nmul_sound N8 y)))
+theorem dl_a8 (b x y : N) (e : Eq Nat (val x) (val y)) : Eq Nat (val (nadd b x)) (val (nadd b y)) :=
+  @eq_trans Nat (val (nadd b x)) (add (val b) (val x)) (val (nadd b y)) (nadd_sound b x)
+    (@eq_trans Nat (add (val b) (val x)) (add (val b) (val y)) (val (nadd b y)) (@eq_congr Nat Nat (val x) (val y) (add (val b)) e) (@eq_symm Nat (val (nadd b y)) (add (val b) (val y)) (nadd_sound b y)))
+theorem dl_at_val (t : XSt) (x : N) (j : Nat) (e : Eq Nat (val (xr t x)) j) : NEq (dlAt t j) (dlA t x) :=
+  dl_a8 (xr t dq15) (nmul N8 (ofU j)) (nmul N8 (xr t x)) (dl_m8 (ofU j) (xr t x) (@eq_trans Nat (val (ofU j)) j (val (xr t x)) (ofU_val j) (@eq_symm Nat (val (xr t x)) j e)))
+theorem dl_bitL (t : XSt) (x : N) (j : Nat) : Eq Bit (neq (dlAt t j) (dlA t x)) (beq (val (xr t x)) j) :=
+  bit_cases (beq (val (xr t x)) j) (Eq Bit (neq (dlAt t j) (dlA t x)) (beq (val (xr t x)) j))
+    (fun (hy : Same (beq (val (xr t x)) j) yes) => @eq_trans Bit (neq (dlAt t j) (dlA t x)) yes (beq (val (xr t x)) j)
+      (same_eq (neq (dlAt t j) (dlA t x)) yes (neq_complete (dlAt t j) (dlA t x) (dl_at_val t x j (dl_beq (val (xr t x)) j hy)))) (@eq_symm Bit (beq (val (xr t x)) j) yes (same_eq (beq (val (xr t x)) j) yes hy)))
+    (fun (hn : Same (beq (val (xr t x)) j) no) => @eq_trans Bit (neq (dlAt t j) (dlA t x)) no (beq (val (xr t x)) j)
+      (same_eq (neq (dlAt t j) (dlA t x)) no (dl_neq_no (dlAt t j) (dlA t x) (fun (e : NEq (dlAt t j) (dlA t x)) =>
+        holds_no (@eq_subst Bit (beq (val (xr t x)) j) no (fun (z : Bit) => Holds z) (same_eq (beq (val (xr t x)) j) no hn)
+          (@eq_subst Nat (val (ofU j)) j (fun (z : Nat) => Holds (beq (val (xr t x)) z)) (ofU_val j)
+            (@eq_subst Nat (val (xr t x)) (val (ofU j)) (fun (z : Nat) => Holds (beq (val (xr t x)) z)) (@eq_symm Nat (val (ofU j)) (val (xr t x)) (dl_n8 t (ofU j) (xr t x) e)) (beq_refl (val (xr t x)))))))))
+      (@eq_symm Bit (beq (val (xr t x)) j) no (same_eq (beq (val (xr t x)) j) no hn)))
+theorem dl_bitZ (m : N) : Eq Bit (neq m nz) (beq (val m) zero) :=
+  bit_cases (beq (val m) zero) (Eq Bit (neq m nz) (beq (val m) zero))
+    (fun (hy : Same (beq (val m) zero) yes) => @eq_trans Bit (neq m nz) yes (beq (val m) zero) (same_eq (neq m nz) yes (neq_complete m nz (dl_beq (val m) zero hy))) (@eq_symm Bit (beq (val m) zero) yes (same_eq (beq (val m) zero) yes hy)))
+    (fun (hn : Same (beq (val m) zero) no) => @eq_trans Bit (neq m nz) no (beq (val m) zero)
+      (same_eq (neq m nz) no (dl_neq_no m nz (fun (e : NEq m nz) => holds_no (@eq_subst Bit (beq (val m) zero) no (fun (z : Bit) => Holds z) (same_eq (beq (val m) zero) no hn)
+        (@eq_subst Nat zero (val m) (fun (z : Nat) => Holds (beq z zero)) (@eq_symm Nat (val m) zero e) (beq_refl zero))))))
+      (@eq_symm Bit (beq (val m) zero) no (same_eq (beq (val m) zero) no hn)))
+def dlRhs : XSt -> Heap := fun (t : XSt) => upd (upd (smem (dlView t)) (sregs (dlView t) zero) (sregs (dlView t) two)) (sregs (dlView t) three) (dchoose (sregs (dlView t) two) (smem (dlView t) (sregs (dlView t) one)))
+theorem dl_rhs_eq (t : XSt) (j : Nat) : Eq Nat (dlRhs t j) (pick Nat (beq (val (xr t dq1)) j) (dchoose (val (xr t dq2)) (val (mmem (xm t) (dlAt t (val (xr t dq6)))))) (pick Nat (beq (val (xr t dq7)) j) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j))))) := eq_refl (dlRhs t j)
+theorem dl_w_eq (t : XSt) (j : Nat) : Eq N (dlW t (dlAt t j)) (pick N (neq (dlAt t j) (dlA t dq1)) (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6))) (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j))) := eq_refl (dlW t (dlAt t j))
+theorem dl_hk (t : XSt) (mr : MR (mmem (xm t))) : Eq Nat (val (mmem (xm t) (dlA t dq6))) (val (mmem (xm t) (dlAt t (val (xr t dq6))))) :=
+  @eq_congr N Nat (mmem (xm t) (dlA t dq6)) (mmem (xm t) (dlAt t (val (xr t dq6)))) val (mr (dlA t dq6) (dlAt t (val (xr t dq6))) (@eq_symm Nat (val (dlAt t (val (xr t dq6)))) (val (dlA t dq6)) (dl_at_val t dq6 (val (xr t dq6)) (eq_refl (val (xr t dq6))))))
+theorem dl_vP (t : XSt) (mr : MR (mmem (xm t))) : Eq Nat (val (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6)))) (dchoose (val (xr t dq2)) (val (mmem (xm t) (dlAt t (val (xr t dq6)))))) :=
+  @eq_trans Nat (val (pick N (neq (mmem (xm t) (dlA t dq6)) nz) (xr t dq2) (mmem (xm t) (dlA t dq6)))) (pick Nat (neq (mmem (xm t) (dlA t dq6)) nz) (val (xr t dq2)) (val (mmem (xm t) (dlA t dq6)))) (dchoose (val (xr t dq2)) (val (mmem (xm t) (dlAt t (val (xr t dq6))))))
+    (dl_vpick (neq (mmem (xm t) (dlA t dq6)) nz) (xr t dq2) (mmem (xm t) (dlA t dq6)))
+    (dl_pc (neq (mmem (xm t) (dlA t dq6)) nz) (beq (val (mmem (xm t) (dlAt t (val (xr t dq6))))) zero)
+      (@eq_trans Bit (neq (mmem (xm t) (dlA t dq6)) nz) (beq (val (mmem (xm t) (dlA t dq6))) zero) (beq (val (mmem (xm t) (dlAt t (val (xr t dq6))))) zero) (dl_bitZ (mmem (xm t) (dlA t dq6)))
+        (@eq_congr Nat Bit (val (mmem (xm t) (dlA t dq6))) (val (mmem (xm t) (dlAt t (val (xr t dq6))))) (fun (z : Nat) => beq z zero) (dl_hk t mr)))
+      (val (xr t dq2)) (val (xr t dq2)) (val (mmem (xm t) (dlA t dq6))) (val (mmem (xm t) (dlAt t (val (xr t dq6))))) (eq_refl (val (xr t dq2))) (dl_hk t mr))
+theorem dl_vQ (t : XSt) (j : Nat) : Eq Nat (val (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j))) (pick Nat (beq (val (xr t dq7)) j) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j)))) :=
+  @eq_trans Nat (val (pick N (neq (dlAt t j) (dlA t dq7)) (xr t dq2) (mmem (xm t) (dlAt t j)))) (pick Nat (neq (dlAt t j) (dlA t dq7)) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j)))) (pick Nat (beq (val (xr t dq7)) j) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j))))
+    (dl_vpick (neq (dlAt t j) (dlA t dq7)) (xr t dq2) (mmem (xm t) (dlAt t j)))
+    (dl_pc (neq (dlAt t j) (dlA t dq7)) (beq (val (xr t dq7)) j) (dl_bitL t dq7 j) (val (xr t dq2)) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j))) (val (mmem (xm t) (dlAt t j))) (eq_refl (val (xr t dq2))) (eq_refl (val (mmem (xm t) (dlAt t j)))))
+theorem dl_vw (t : XSt) (mr : MR (mmem (xm t))) (j : Nat) : Eq Nat (val (dlW t (dlAt t j))) (dlRhs t j) :=
+  @eq_trans Nat (val (dlW t (dlAt t j))) (pick Nat (beq (val (xr t dq1)) j) (dchoose (val (xr t dq2)) (val (mmem (xm t) (dlAt t (val (xr t dq6)))))) (pick Nat (beq (val (xr t dq7)) j) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j))))) (dlRhs t j)
+  (@eq_trans Nat (val (dlW t (dlAt t j))) (pick Nat (neq (dlAt t j) (dlA t dq1)) (val (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6)))) (val (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j)))) (pick Nat (beq (val (xr t dq1)) j) (dchoose (val (xr t dq2)) (val (mmem (xm t) (dlAt t (val (xr t dq6)))))) (pick Nat (beq (val (xr t dq7)) j) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j)))))
+    (@eq_trans Nat (val (dlW t (dlAt t j))) (val (pick N (neq (dlAt t j) (dlA t dq1)) (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6))) (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j)))) (pick Nat (neq (dlAt t j) (dlA t dq1)) (val (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6)))) (val (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j))))
+      (@eq_congr N Nat (dlW t (dlAt t j)) (pick N (neq (dlAt t j) (dlA t dq1)) (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6))) (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j))) val (dl_w_eq t j))
+      (dl_vpick (neq (dlAt t j) (dlA t dq1)) (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6))) (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j))))
+    (dl_pc (neq (dlAt t j) (dlA t dq1)) (beq (val (xr t dq1)) j) (dl_bitL t dq1 j)
+      (val (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6)))) (dchoose (val (xr t dq2)) (val (mmem (xm t) (dlAt t (val (xr t dq6))))))
+      (val (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) (dlAt t j))) (pick Nat (beq (val (xr t dq7)) j) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j)))) (dl_vP t mr) (dl_vQ t j)))
+  (@eq_symm Nat (dlRhs t j) (pick Nat (beq (val (xr t dq1)) j) (dchoose (val (xr t dq2)) (val (mmem (xm t) (dlAt t (val (xr t dq6)))))) (pick Nat (beq (val (xr t dq7)) j) (val (xr t dq2)) (val (mmem (xm t) (dlAt t j))))) (dl_rhs_eq t j))
+theorem dl_fp (t v : XSt) (mr : MR (mmem (xm t))) (hm : forall (x : N), Eq N (mmem (xm v) x) (dlW t x)) (hb : Eq N (xr v dq15) (xr t dq15)) : bd_footprint (dlView t) (dlView v) :=
+  funext Nat (fun (j : Nat) => Nat) (smem (dlView v)) (dlRhs t) (fun (j : Nat) =>
+    @eq_subst N (xr t dq15) (xr v dq15) (fun (z : N) => Eq Nat (val (mmem (xm v) (nadd z (nmul N8 (ofU j))))) (dlRhs t j)) (@eq_symm N (xr v dq15) (xr t dq15) hb)
+      (@eq_trans Nat (val (mmem (xm v) (dlAt t j))) (val (dlW t (dlAt t j))) (dlRhs t j) (@eq_congr N Nat (mmem (xm v) (dlAt t j)) (dlW t (dlAt t j)) val (hm (dlAt t j))) (dl_vw t mr j)))
+theorem dl_frame (t v : XSt) (hm : forall (x : N), Eq N (mmem (xm v) x) (dlW t x)) (a : N) (n7 : Not (NEq a (dlA t dq7))) (n1 : Not (NEq a (dlA t dq1))) : Eq N (mmem (xm v) a) (mmem (xm t) a) :=
+  @eq_trans N (mmem (xm v) a) (dlW t a) (mmem (xm t) a) (hm a)
+    (@eq_trans N (dlW t a) (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) a) (mmem (xm t) a)
+      (@pick_no N (neq a (dlA t dq1)) (dlPick (xr t dq2) (mmem (xm t) (dlA t dq6))) (xupd (mmem (xm t)) (dlA t dq7) (xr t dq2) a) (dl_neq_no a (dlA t dq1) n1))
+      (@pick_no N (neq a (dlA t dq7)) (xr t dq2) (mmem (xm t) a) (dl_neq_no a (dlA t dq7) n7)))
+def DlExec : XSt -> Prop := fun (t : XSt) => forall (X : Prop), (forall (v : XSt), XSteps dImage (ofNat zero) t (ofNat d11) v (xticks (mmem (xm t) (dlA t dq6))) ->
+  Eq X86Mem (mmem (xm v)) (dlW t) -> bd_footprint (dlView t) (dlView v) ->
+  (forall (a : N), Not (NEq a (dlA t dq7)) -> Not (NEq a (dlA t dq1)) -> Eq N (mmem (xm v) a) (mmem (xm t) a)) -> X) -> X
+theorem execute (t : XSt) (e : dlE t) : DlExec t :=
+  fun (X : Prop) (k : forall (v : XSt), XSteps dImage (ofNat zero) t (ofNat d11) v (xticks (mmem (xm t) (dlA t dq6))) -> Eq X86Mem (mmem (xm v)) (dlW t) -> bd_footprint (dlView t) (dlView v) ->
+      (forall (a : N), Not (NEq a (dlA t dq7)) -> Not (NEq a (dlA t dq1)) -> Eq N (mmem (xm v) a) (mmem (xm t) a)) -> X) =>
+  run t e X (fun (v : XSt) (st : XSteps dImage (ofNat zero) t (ofNat d11) v (xticks (mmem (xm t) (dlA t dq6)))) (hm : forall (x : N), Eq N (mmem (xm v) x) (dlW t x)) (sv : Stable t v) (hb : Eq N (xr v dq15) (xr t dq15)) =>
+    k v st (funext N (fun (x : N) => N) (mmem (xm v)) (dlW t) hm)
+      (dl_fp t v (@and_right (Hit (xm t) (dlA t dq1) yes) (MR (mmem (xm t))) (@and_right (Hit (xm t) (dlA t dq6) no) (And (Hit (xm t) (dlA t dq1) yes) (MR (mmem (xm t)))) (@and_right (Hit (xm t) (dlA t dq7) yes) (And (Hit (xm t) (dlA t dq6) no) (And (Hit (xm t) (dlA t dq1) yes) (MR (mmem (xm t))))) (@and_right (Not (Eq Nat (val (xr t dq6)) (val (xr t dq7)))) (And (Hit (xm t) (dlA t dq7) yes) (And (Hit (xm t) (dlA t dq6) no) (And (Hit (xm t) (dlA t dq1) yes) (MR (mmem (xm t)))))) e)))) hm hb)
+      (dl_frame t v hm))
