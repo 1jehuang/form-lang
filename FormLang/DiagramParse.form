@@ -1,0 +1,101 @@
+import DiagramReadSafe
+
+# End of file supplies one final line break, not a missing delimiter. Only
+# the idle state is accepting, so dangling operators and unfinished labels
+# cannot yield a partial graph. Restore source order for the accumulated edges.
+def drFinish : DRState -> Option DGraph :=
+  drStateRec (fun (s : DRState) => Option DGraph)
+    (fun (raw : DGraph) => some DGraph (drOutput raw))
+    (fun (raw : DGraph) (m : DRMode) (req : DText) => none DGraph)
+
+def drContinue (o : DRNext) (next : DRState -> Option DGraph) : Option DGraph :=
+  optionRec DRState (fun (z : DRNext) => Option DGraph) (none DGraph) next o
+
+def drRun : DText -> DRState -> Option DGraph :=
+  lrec Nat (fun (src : DText) => DRState -> Option DGraph)
+    (fun (s : DRState) => drContinue (drStep dn10 dEmpty s) drFinish)
+    (fun (c : Nat) (xs : DText) (r : DRState -> Option DGraph) (s : DRState) =>
+      drContinue (drStep c xs s) r)
+
+def dParse (src : DText) : Option DGraph := drCheck (drRun src drBegin)
+
+# Relational semantics. Every actual byte must have a successor cursor
+# satisfying the remaining trace. At EOF the successor of the final line
+# break must be idle and its graph must agree with g, including edge order.
+def DRStop (g : DGraph) : DRState -> Prop :=
+  drStateRec (fun (s : DRState) => Prop)
+    (fun (raw : DGraph) => Eq DGraph (drOutput raw) g)
+    (fun (raw : DGraph) (m : DRMode) (req : DText) => Falsity)
+
+def DRMove (o : DRNext) (P : DRState -> Prop) : Prop :=
+  Ex DRState (fun (s : DRState) => And (Eq DRNext o (some DRState s)) (P s))
+
+def DRTrace (g : DGraph) : DText -> DRState -> Prop :=
+  lrec Nat (fun (src : DText) => DRState -> Prop)
+    (fun (s : DRState) => DRMove (drStep dn10 dEmpty s) (DRStop g))
+    (fun (c : Nat) (xs : DText) (tail : DRState -> Prop) (s : DRState) =>
+      DRMove (drStep c xs s) tail)
+
+def DReads (src : DText) (g : DGraph) : Prop := And (DRTrace g src drBegin) (DReadSafe g)
+
+theorem dr_finish_iff (g : DGraph) : forall (s : DRState),
+    Iff (Eq (Option DGraph) (drFinish s) (some DGraph g)) (DRStop g s) :=
+  drStateInd (fun (s : DRState) => Iff (Eq (Option DGraph) (drFinish s) (some DGraph g)) (DRStop g s))
+    (fun (raw : DGraph) =>
+      let x := drOutput raw;
+      iff_intro (Eq (Option DGraph) (some DGraph x) (some DGraph g)) (Eq DGraph x g)
+        (opt_some_inj DGraph x g) (@eq_congr DGraph (Option DGraph) x g (some DGraph)))
+    (fun (raw : DGraph) (m : DRMode) (req : DText) =>
+      let H := Eq (Option DGraph) (none DGraph) (some DGraph g);
+      iff_intro H Falsity (opt_none_ne_some DGraph g) (fun (h : Falsity) => h H))
+
+theorem dr_continue_iff (g : DGraph) (f : DRState -> Option DGraph) (P : DRState -> Prop)
+    (spec : forall (s : DRState), Iff (Eq (Option DGraph) (f s) (some DGraph g)) (P s)) :
+    forall (o : DRNext), Iff (Eq (Option DGraph) (drContinue o f) (some DGraph g)) (DRMove o P) :=
+  let H := fun (o : DRNext) => Eq (Option DGraph) (drContinue o f) (some DGraph g);
+  optionInd DRState (fun (o : DRNext) => Iff (H o) (DRMove o P))
+    (iff_intro (H drFail) (DRMove drFail P)
+      (fun (h : H drFail) => opt_none_ne_some DGraph g h (DRMove drFail P))
+      (fun (h : DRMove drFail P) => h (H drFail)
+        (fun (s : DRState) (k : And (Eq DRNext drFail (some DRState s)) (P s)) =>
+          opt_none_ne_some DRState s (@and_left (Eq DRNext drFail (some DRState s)) (P s) k) (H drFail))))
+    (fun (s : DRState) =>
+      let o := some DRState s;
+      let R := fun (z : DRState) => And (Eq DRNext o (some DRState z)) (P z);
+      iff_intro (H o) (DRMove o P)
+        (fun (h : H o) => @ex_intro DRState R s
+          (@and_intro (Eq DRNext o o) (P s) (eq_refl o) (mp (H o) (P s) (spec s) h)))
+        (fun (h : DRMove o P) => h (H o)
+          (fun (z : DRState) (k : R z) =>
+            let E := Eq DRNext o (some DRState z);
+            have e : Eq DRState s z := opt_some_inj DRState s z (@and_left E (P z) k);
+            mpr (H o) (P s) (spec s) (@eq_symm DRState s z e P (@and_right E (P z) k)))))
+
+theorem dr_run_iff (g : DGraph) : forall (src : DText) (s : DRState),
+    Iff (Eq (Option DGraph) (drRun src s) (some DGraph g)) (DRTrace g src s) :=
+  let R := fun (src : DText) => forall (s : DRState),
+    Iff (Eq (Option DGraph) (drRun src s) (some DGraph g)) (DRTrace g src s);
+  lind Nat R
+    (fun (s : DRState) => dr_continue_iff g drFinish (DRStop g) (dr_finish_iff g) (drStep dn10 dEmpty s))
+    (fun (c : Nat) (xs : DText) (ih : R xs) (s : DRState) =>
+      dr_continue_iff g (drRun xs) (DRTrace g xs) ih (drStep c xs s))
+
+theorem d_parse_iff (src : DText) (g : DGraph) :
+    Iff (Eq (Option DGraph) (dParse src) (some DGraph g)) (DReads src g) :=
+  let H := Eq (Option DGraph) (dParse src) (some DGraph g);
+  let R := Eq (Option DGraph) (drRun src drBegin) (some DGraph g);
+  let T := DRTrace g src drBegin;
+  let S := DReadSafe g;
+  have checked : Iff H (And R S) := dr_check_iff (drRun src drBegin) g;
+  have trace : Iff R T := dr_run_iff g src drBegin;
+  iff_intro H (DReads src g)
+    (fun (h : H) =>
+      have k : And R S := mp H (And R S) checked h;
+      @and_intro T S (mp R T trace (@and_left R S k)) (@and_right R S k))
+    (fun (h : DReads src g) => mpr H (And R S) checked
+      (@and_intro R S (mpr R T trace (@and_left T S h)) (@and_right T S h)))
+
+theorem d_parse_safe (src : DText) (g : DGraph)
+    (h : Eq (Option DGraph) (dParse src) (some DGraph g)) : DReadSafe g :=
+  @and_right (DRTrace g src drBegin) (DReadSafe g)
+    (mp (Eq (Option DGraph) (dParse src) (some DGraph g)) (DReads src g) (d_parse_iff src g) h)

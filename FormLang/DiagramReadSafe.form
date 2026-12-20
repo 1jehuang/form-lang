@@ -1,0 +1,113 @@
+import DiagramRead
+
+# The final check is independent of the state machine. Its propositional
+# contract quantifies over actual members, not indices with a fallback.
+def DReadText (text : DText) : Prop :=
+  forall (c : Nat), Mem Nat c text -> And (Le dn32 c) (Le c dn126)
+def DReadName (text : DText) : Prop := And (Le one (dLen text)) (DReadText text)
+def DReadNode (node : DNode) : Prop := And (DReadName (dId node)) (DReadName (dLabel node))
+def DReadEdge (count : Nat) (e : DEdge) : Prop :=
+  And (Le (succ (dSource e)) count)
+    (And (Le (succ (dTarget e)) count) (DReadText (dCaption e)))
+def DReadSafe (g : DGraph) : Prop :=
+  let count := length DNode (dNodes g);
+  And (Le one count)
+    (And (forall (node : DNode), Mem DNode node (dNodes g) -> DReadNode node)
+         (forall (e : DEdge), Mem DEdge e (dEdges g) -> DReadEdge count e))
+
+def drSafeText : DText -> Bit := all Nat drPrintable
+def drSafeName (t : DText) : Bit := andB (leb one (dLen t)) (drSafeText t)
+def drSafeNode (n : DNode) : Bit := andB (drSafeName (dId n)) (drSafeName (dLabel n))
+def drSafeEdge (count : Nat) (e : DEdge) : Bit :=
+  andB (leb (succ (dSource e)) count)
+    (andB (leb (succ (dTarget e)) count) (drSafeText (dCaption e)))
+def drSafe (g : DGraph) : Bit :=
+  let count := length DNode (dNodes g);
+  andB (leb one count)
+    (andB (all DNode drSafeNode (dNodes g)) (all DEdge (drSafeEdge count) (dEdges g)))
+
+theorem dr_self (P : Prop) : Iff P P :=
+  iff_intro P P (fun (h : P) => h) (fun (h : P) => h)
+
+theorem dr_and (a b : Bit) (P Q : Prop)
+    (pa : Iff (Holds a) P) (qb : Iff (Holds b) Q) : Iff (Holds (andB a b)) (And P Q) :=
+  let H := Holds (andB a b);
+  let K := And (Holds a) (Holds b);
+  iff_intro H (And P Q)
+    (fun (h : H) =>
+      have k : K := mp H K (holds_andB a b) h;
+      @and_intro P Q (mp (Holds a) P pa (@and_left (Holds a) (Holds b) k))
+        (mp (Holds b) Q qb (@and_right (Holds a) (Holds b) k)))
+    (fun (h : And P Q) => mpr H K (holds_andB a b)
+      (@and_intro (Holds a) (Holds b) (mpr (Holds a) P pa (@and_left P Q h))
+        (mpr (Holds b) Q qb (@and_right P Q h))))
+
+theorem dr_all (A : Type) (test : A -> Bit) (P : A -> Prop)
+    (spec : forall (x : A), Iff (Holds (test x)) (P x)) (xs : List A) :
+    Iff (Holds (all A test xs)) (forall (x : A), Mem A x xs -> P x) :=
+  let H := Holds (all A test xs);
+  let K := forall (x : A), Mem A x xs -> P x;
+  iff_intro H K
+    (fun (h : H) (x : A) (m : Mem A x xs) => mp (Holds (test x)) (P x) (spec x)
+      (mp H (AllP A test xs) (all_true A test xs) h x m))
+    (fun (h : K) => mpr H (AllP A test xs) (all_true A test xs)
+      (fun (x : A) (m : Mem A x xs) => mpr (Holds (test x)) (P x) (spec x) (h x m)))
+
+theorem dr_text_iff (t : DText) : Iff (Holds (drSafeText t)) (DReadText t) :=
+  dr_all Nat drPrintable (fun (c : Nat) => And (Le dn32 c) (Le c dn126))
+    (fun (c : Nat) => holds_andB (leb dn32 c) (leb c dn126)) t
+
+theorem dr_name_iff (t : DText) : Iff (Holds (drSafeName t)) (DReadName t) :=
+  dr_and (leb one (dLen t)) (drSafeText t) (Le one (dLen t)) (DReadText t)
+    (dr_self (Le one (dLen t))) (dr_text_iff t)
+
+theorem dr_node_iff (n : DNode) : Iff (Holds (drSafeNode n)) (DReadNode n) :=
+  dr_and (drSafeName (dId n)) (drSafeName (dLabel n)) (DReadName (dId n)) (DReadName (dLabel n))
+    (dr_name_iff (dId n)) (dr_name_iff (dLabel n))
+
+theorem dr_edge_iff (count : Nat) (e : DEdge) : Iff (Holds (drSafeEdge count e)) (DReadEdge count e) :=
+  let x := succ (dSource e);
+  let y := succ (dTarget e);
+  let t := dCaption e;
+  dr_and (leb x count) (andB (leb y count) (drSafeText t))
+    (Le x count) (And (Le y count) (DReadText t)) (dr_self (Le x count))
+    (dr_and (leb y count) (drSafeText t) (Le y count) (DReadText t)
+      (dr_self (Le y count)) (dr_text_iff t))
+
+theorem dr_safe_iff (g : DGraph) : Iff (Holds (drSafe g)) (DReadSafe g) :=
+  let ns := dNodes g;
+  let es := dEdges g;
+  let count := length DNode ns;
+  let a := all DNode drSafeNode ns;
+  let b := all DEdge (drSafeEdge count) es;
+  let P := forall (n : DNode), Mem DNode n ns -> DReadNode n;
+  let Q := forall (e : DEdge), Mem DEdge e es -> DReadEdge count e;
+  dr_and (leb one count) (andB a b) (Le one count) (And P Q) (dr_self (Le one count))
+    (dr_and a b P Q (dr_all DNode drSafeNode DReadNode dr_node_iff ns)
+      (dr_all DEdge (drSafeEdge count) (DReadEdge count) (dr_edge_iff count) es))
+
+def drAccepts : Option DGraph -> Bit := optionRec DGraph (fun (o : Option DGraph) => Bit) no drSafe
+def drCheck (o : Option DGraph) : Option DGraph :=
+  pick (Option DGraph) (drAccepts o) o (none DGraph)
+
+theorem dr_check_iff (o : Option DGraph) (g : DGraph) :
+    Iff (Eq (Option DGraph) (drCheck o) (some DGraph g))
+        (And (Eq (Option DGraph) o (some DGraph g)) (DReadSafe g)) :=
+  let A := Option DGraph;
+  let val := some DGraph g;
+  let H := Eq A (drCheck o) val;
+  let P := Eq A o val;
+  let Q := And P (DReadSafe g);
+  let ok := fun (z : A) => Holds (drAccepts z);
+  iff_intro H Q
+    (fun (h : H) => bit_cases (drAccepts o) Q
+      (fun (hy : Holds (drAccepts o)) =>
+        have e : P := pick_t A (drAccepts o) o (none DGraph) hy (fun (z : A) => Eq A z val) h;
+        @and_intro P (DReadSafe g) e (mp (ok val) (DReadSafe g) (dr_safe_iff g) (e ok hy)))
+      (fun (hn : Same (drAccepts o) no) => opt_none_ne_some DGraph g
+        (pick_f A (drAccepts o) o (none DGraph) hn (fun (z : A) => Eq A z val) h) Q))
+    (fun (h : Q) =>
+      have e : P := @and_left P (DReadSafe g) h;
+      have hy : ok val := mpr (ok val) (DReadSafe g) (dr_safe_iff g) (@and_right P (DReadSafe g) h);
+      @eq_trans A (drCheck o) o val
+        (pick_t A (drAccepts o) o (none DGraph) (@eq_symm A o val e ok hy)) e)

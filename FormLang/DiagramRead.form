@@ -1,0 +1,269 @@
+import DiagramData
+
+# Streaming flowchart grammar. One step consumes one byte. Lookahead selects
+# a production, never skips input: fixed suffixes must still match in full.
+# The graph in a cursor keeps nodes in ID order, but edges in reverse order.
+
+def drBetween (lo hi c : Nat) : Bit := andB (leb lo c) (leb c hi)
+def drPrintable : Nat -> Bit := drBetween dn32 dn126
+def drSpace (c : Nat) : Bit := orB (beq c dn32) (beq c dn9)
+def drWord (c : Nat) : Bit :=
+  orB (drBetween dn65 dn90 c) (orB (drBetween dn97 dn122 c)
+    (orB (drBetween dn48 dn57 c) (beq c dn95)))
+def drFirst (s : DText) : Nat := optGet Nat zero (headO Nat s)
+def drOne (x : Nat) : DText := dPut x dEmpty
+def drTwo (x y : Nat) : DText := dPut x (drOne y)
+def drThree (x y z : Nat) : DText := dPut x (drTwo y z)
+def drLTrim : DText -> DText :=
+  lrec Nat (fun (s : DText) => DText) dEmpty
+    (fun (x : Nat) (xs r : DText) => pick DText (drSpace x) r (dPut x xs))
+
+# A new ID gets the next index. A later explicit declaration changes the
+# existing node in place. A bare reference never erases an explicit label.
+def DRIndex : Type := Prod Nat (List DNode)
+def drIntern (node : DNode) (explicit : Bit) : List DNode -> DRIndex :=
+  lrec DNode (fun (xs : List DNode) => DRIndex)
+    (pair Nat (List DNode) zero (consL DNode node (nilL DNode)))
+    (fun (x : DNode) (xs : List DNode) (r : DRIndex) =>
+      pick DRIndex (dEqText (dId node) (dId x))
+        (pair Nat (List DNode) zero (consL DNode (pick DNode explicit node x) xs))
+        (prodRec Nat (List DNode) (fun (p : DRIndex) => DRIndex)
+          (fun (i : Nat) (ns : List DNode) => pair Nat (List DNode) (succ i) (consL DNode x ns)) r))
+
+def DRPending : Type := %type
+def drRoot : DRPending := %ctor
+def drVia : Nat -> DStyle -> DText -> DRPending := %ctor
+def drPendingRec : forall (C : DRPending -> Type), C drRoot ->
+  (forall (i : Nat) (s : DStyle) (t : DText), C (drVia i s t)) -> forall (p : DRPending), C p := %rec
+
+def drConnect (p : DRPending) (j : Nat) (es : List DEdge) : List DEdge :=
+  drPendingRec (fun (q : DRPending) => List DEdge) es
+    (fun (i : Nat) (s : DStyle) (t : DText) => consL DEdge (dEdge i j t s) es) p
+
+def drOutput (g : DGraph) : DGraph := dGraph (dDirection g) (dNodes g) (reverse DEdge (dEdges g))
+
+def DRTitle : Type := %type
+def drNodeTitle : DRPending -> DText -> DShape -> DRTitle := %ctor
+def drBarTitle : Nat -> DStyle -> DRTitle := %ctor
+def drInfixTitle : Nat -> DRTitle := %ctor
+def drTitleRec : forall (C : DRTitle -> Type),
+  (forall (p : DRPending) (id : DText) (s : DShape), C (drNodeTitle p id s)) ->
+  (forall (i : Nat) (s : DStyle), C (drBarTitle i s)) ->
+  (forall (i : Nat), C (drInfixTitle i)) -> forall (t : DRTitle), C t := %rec
+
+# Modes describe exactly what remains pending in an unfinished statement.
+# Buffers in drIdent, drPlain and drQuoted are accumulated back to front.
+def DRMode : Type := %type
+def drStart : DRMode := %ctor
+def drGap : DRMode := %ctor
+def drDir : DRMode := %ctor
+def drHeadEnd : DRMode := %ctor
+def drComment : Bit -> DRMode := %ctor
+def drIdent : DRPending -> DText -> DRMode := %ctor
+def drNamed : DRPending -> DText -> DRMode := %ctor
+def drLinked : Nat -> DRMode := %ctor
+def drEdge : Nat -> DStyle -> DRMode := %ctor
+def drTarget : DRPending -> DRMode := %ctor
+def drPlain : DRTitle -> DText -> DRMode := %ctor
+def drQuoted : DRTitle -> DText -> DRMode := %ctor
+def drClose : DRTitle -> DText -> DRMode := %ctor
+def drModeRec : forall (C : DRMode -> Type),
+  C drStart -> C drGap -> C drDir -> C drHeadEnd ->
+  (forall (pre : Bit), C (drComment pre)) ->
+  (forall (p : DRPending) (s : DText), C (drIdent p s)) ->
+  (forall (p : DRPending) (s : DText), C (drNamed p s)) ->
+  (forall (i : Nat), C (drLinked i)) ->
+  (forall (i : Nat) (s : DStyle), C (drEdge i s)) ->
+  (forall (p : DRPending), C (drTarget p)) ->
+  (forall (t : DRTitle) (s : DText), C (drPlain t s)) ->
+  (forall (t : DRTitle) (s : DText), C (drQuoted t s)) ->
+  (forall (t : DRTitle) (s : DText), C (drClose t s)) -> forall (m : DRMode), C m := %rec
+
+# Only drIdle may stop. Even an unfinished comment marker and a partially
+# matched literal are represented as drReading, never as an idle cursor.
+def DRState : Type := %type
+def drIdle : DGraph -> DRState := %ctor
+def drReading : DGraph -> DRMode -> DText -> DRState := %ctor
+def drStateRec : forall (C : DRState -> Type),
+  (forall (g : DGraph), C (drIdle g)) ->
+  (forall (g : DGraph) (m : DRMode) (req : DText), C (drReading g m req)) ->
+  forall (s : DRState), C s := %rec
+def drStateInd : forall (C : DRState -> Prop),
+  (forall (g : DGraph), C (drIdle g)) ->
+  (forall (g : DGraph) (m : DRMode) (req : DText), C (drReading g m req)) ->
+  forall (s : DRState), C s := %rec
+
+def DRNext : Type := Option DRState
+def drFail : DRNext := none DRState
+def drIf : Bit -> DRNext -> DRNext -> DRNext := pick DRNext
+def drDone (g : DGraph) : DRNext := some DRState (drIdle g)
+def drNeed (g : DGraph) (m : DRMode) (s : DText) : DRNext := some DRState (drReading g m s)
+def drMore (g : DGraph) (m : DRMode) : DRNext := drNeed g m dEmpty
+def drInitial (dir : DDir) : DGraph := dGraph dir (nilL DNode) (nilL DEdge)
+def drBegin : DRState := drReading (drInitial dTB) drStart dEmpty
+
+# Finish a node and any incident pending edge together. Both a shaped node
+# and an implicit one then continue the chain from their resolved index.
+def drCommit (g : DGraph) (pending : DRPending) (node : DNode) (explicit : Bit)
+    (next : DGraph -> Nat -> DRNext) : DRNext :=
+  prodRec Nat (List DNode) (fun (p : DRIndex) => DRNext)
+    (fun (j : Nat) (ns : List DNode) =>
+      next (dGraph (dDirection g) ns (drConnect pending j (dEdges g))) j)
+    (drIntern node explicit (dNodes g))
+
+# A percent is special only between complete statements, never within a
+# title. Reject directive syntax %%{...} rather than treating it as trivia.
+def drCommentAt (g : DGraph) (pre : Bit) (c : Nat) (xs : DText) : DRNext :=
+  drIf (andB (beq c dn37) (notB (beq (drFirst (tailL Nat xs)) dn123)))
+    (drNeed g (drComment pre) (drOne dn37)) drFail
+
+def drEndAt (g : DGraph) (c : Nat) (xs : DText) : DRNext :=
+  drIf (orB (beq c dn10) (beq c dn59)) (drDone g) (drCommentAt g no c xs)
+
+def drStartAt (g : DGraph) (c : Nat) (xs : DText) : DRNext :=
+  drIf (orB (drSpace c) (beq c dn10)) (drMore g drStart)
+  (drIf (beq c dn103) (drNeed g drGap (dPut dn114 (drThree dn97 dn112 dn104)))
+  (drIf (beq c dn102) (drNeed g drGap (dPut dn108 (dPut dn111 (dPut dn119
+    (dPut dn99 (dPut dn104 (drThree dn97 dn114 dn116)))))))
+    (drCommentAt g yes c xs)))
+
+def drDirectionAt (g : DGraph) (c : Nat) (xs : DText) : DRNext :=
+  drIf (drSpace c) (drMore g drDir)
+  (drIf (beq c dn84) (drNeed (drInitial dTB) drHeadEnd
+    (drOne (pick Nat (beq (drFirst xs) dn68) dn68 dn66)))
+  (drIf (beq c dn66) (drNeed (drInitial dBT) drHeadEnd (drOne dn84))
+  (drIf (beq c dn76) (drNeed (drInitial dLR) drHeadEnd (drOne dn82))
+  (drIf (beq c dn82) (drNeed (drInitial dRL) drHeadEnd (drOne dn76)) drFail))))
+
+def drFirstId (g : DGraph) (p : DRPending) (c : Nat) : DRNext :=
+  drIf (drWord c) (drMore g (drIdent p (drOne c))) drFail
+
+def drIdleAt (g : DGraph) (c : Nat) (xs : DText) : DRNext :=
+  drIf (orB (drSpace c) (beq c dn10)) (drDone g)
+    (drIf (beq c dn37) (drCommentAt g no c xs) (drFirstId g drRoot c))
+
+# A dash within an ID must be between two word characters. Otherwise this
+# is the start of an operator. Fixed tails disambiguate -->, --- and -.->.
+def drDashAt (g : DGraph) (i : Nat) (xs : DText) : DRNext :=
+  drIf (beq (drFirst xs) dn45)
+    (let c := drFirst (tailL Nat xs);
+     drIf (beq c dn62) (drNeed g (drEdge i dArrow) (drTwo dn45 dn62))
+     (drIf (beq c dn45) (drNeed g (drEdge i dLine) (drTwo dn45 dn45))
+       (drNeed g (drPlain (drInfixTitle i) dEmpty) (drOne dn45))))
+    (drNeed g (drEdge i dDash) (drThree dn46 dn45 dn62))
+
+def drLinkedAt (c : Nat) (xs : DText) (g : DGraph) (i : Nat) : DRNext :=
+  drIf (drSpace c) (drMore g (drLinked i))
+  (drIf (beq c dn45) (drDashAt g i xs)
+  (drIf (beq c dn61) (drNeed g (drEdge i dBold) (drTwo dn61 dn62))
+  (drIf (beq c dn60) (drNeed g (drEdge i dBoth) (drThree dn45 dn45 dn62))
+    (drEndAt g c xs))))
+
+def drNamedAt (g : DGraph) (p : DRPending) (id : DText) (c : Nat) (xs : DText) : DRNext :=
+  let title := fun (shape : DShape) => drPlain (drNodeTitle p id shape) dEmpty;
+  drIf (drSpace c) (drMore g (drNamed p id))
+  (drIf (beq c dn91) (drMore g (title dBox))
+  (drIf (beq c dn123) (drMore g (title dDiamond))
+  (drIf (beq c dn40)
+    (drIf (beq (drFirst xs) dn91) (drNeed g (title dPill) (drOne dn91))
+    (drIf (beq (drFirst xs) dn40) (drNeed g (title dCircle) (drOne dn40))
+      (drMore g (title dRound))))
+    (drCommit g p (dNode id id dBox) no (drLinkedAt c xs)))))
+
+def drIdentAt (g : DGraph) (p : DRPending) (rev : DText) (c : Nat) (xs : DText) : DRNext :=
+  drIf (orB (drWord c) (andB (beq c dn45) (drWord (drFirst xs))))
+    (drMore g (drIdent p (dPut c rev))) (drNamedAt g p (reverse Nat rev) c xs)
+
+def drEdgeAt (g : DGraph) (i : Nat) (s : DStyle) (c : Nat) : DRNext :=
+  drIf (drSpace c) (drMore g (drEdge i s))
+    (drIf (beq c dn124) (drMore g (drPlain (drBarTitle i s) dEmpty))
+      (drFirstId g (drVia i s dEmpty) c))
+
+# The required delimiter depends on where the title occurs. Closing the
+# first byte commits the node or prepares the target. drNeed still requires
+# every remaining byte of a double delimiter or of the infix -->.
+def drShapeEnd : DShape -> DText :=
+  dShapeRec (fun (s : DShape) => DText) (drOne dn93) (drOne dn41) (drOne dn125)
+    (drTwo dn93 dn41) (drTwo dn41 dn41)
+
+def drEnds (title : DRTitle) (c : Nat) (xs : DText) : Bit :=
+  drTitleRec (fun (t : DRTitle) => Bit)
+    (fun (p : DRPending) (id : DText) (s : DShape) => beq c (drFirst (drShapeEnd s)))
+    (fun (i : Nat) (s : DStyle) => beq c dn124)
+    (fun (i : Nat) => andB (beq c dn45) (beq (drFirst xs) dn45)) title
+
+def drEmit (g : DGraph) (title : DRTitle) (text : DText) : DRNext :=
+  drIf (all Nat drSpace text) drFail
+    (drTitleRec (fun (t : DRTitle) => DRNext)
+      (fun (p : DRPending) (id : DText) (s : DShape) =>
+        drCommit g p (dNode id text s) yes
+          (fun (h : DGraph) (i : Nat) => drNeed h (drLinked i) (tailL Nat (drShapeEnd s))))
+      (fun (i : Nat) (s : DStyle) => drMore g (drTarget (drVia i s text)))
+      (fun (i : Nat) => drNeed g (drTarget (drVia i dArrow text)) (drTwo dn45 dn62)) title)
+
+# Quoting permits brackets and other literal punctuation, but not newlines
+# or quote escapes. Plain node titles must not imitate unsupported shapes.
+def drBracket (c : Nat) : Bit :=
+  orB (drBetween dn40 dn41 c) (orB (beq c dn91) (orB (beq c dn93)
+    (orB (beq c dn123) (beq c dn125))))
+
+def drSlash (c : Nat) : Bit := orB (beq c dn47) (beq c dn92)
+def drPlainChar (title : DRTitle) (c : Nat) (xs : DText) : Bit :=
+  drTitleRec (fun (t : DRTitle) => Bit)
+    (fun (p : DRPending) (id : DText) (s : DShape) => notB (drBracket c))
+    (fun (i : Nat) (s : DStyle) => yes)
+    (fun (i : Nat) => notB (orB (beq c dn59) (orB (beq c dn124)
+      (andB (beq c dn37) (beq (drFirst xs) dn37))))) title
+
+def drEmitPlain (g : DGraph) (title : DRTitle) (rev : DText) : DRNext :=
+  let text := reverse Nat rev;
+  drTitleRec (fun (t : DRTitle) => DRNext)
+    (fun (p : DRPending) (id : DText) (s : DShape) =>
+      let box := dShapeRec (fun (z : DShape) => Bit) yes no no no no s;
+      drIf (andB box (andB (drSlash (drFirst text)) (drSlash (drFirst rev))))
+        drFail (drEmit g title text))
+    (fun (i : Nat) (s : DStyle) => drEmit g title text)
+    (fun (i : Nat) => drEmit g title (drLTrim (reverse Nat (drLTrim rev)))) title
+
+def drPlainAt (g : DGraph) (title : DRTitle) (rev : DText) (c : Nat) (xs : DText) : DRNext :=
+  drIf (beq c dn34) (drIf (all Nat drSpace rev) (drMore g (drQuoted title dEmpty)) drFail)
+  (drIf (drEnds title c xs) (drEmitPlain g title rev)
+  (drIf (andB (drPrintable c) (drPlainChar title c xs))
+    (drMore g (drPlain title (dPut c rev))) drFail))
+
+def drQuotedAt (g : DGraph) (title : DRTitle) (rev : DText) (c : Nat) : DRNext :=
+  drIf (beq c dn34) (drMore g (drClose title (reverse Nat rev)))
+    (drIf (drPrintable c) (drMore g (drQuoted title (dPut c rev))) drFail)
+
+def drCloseAt (g : DGraph) (title : DRTitle) (text : DText) (c : Nat) (xs : DText) : DRNext :=
+  drIf (drSpace c) (drMore g (drClose title text))
+    (drIf (drEnds title c xs) (drEmit g title text) drFail)
+
+def drCommentByte (g : DGraph) (pre : Bit) (c : Nat) : DRNext :=
+  drIf (beq c dn10) (drIf pre (drMore g drStart) (drDone g))
+    (drIf (orB (drPrintable c) (beq c dn9)) (drMore g (drComment pre)) drFail)
+
+def drModeAt (g : DGraph) (c : Nat) (xs : DText) : DRMode -> DRNext :=
+  drModeRec (fun (m : DRMode) => DRNext)
+    (drStartAt g c xs)
+    (drIf (drSpace c) (drMore g drDir) drFail)
+    (drDirectionAt g c xs)
+    (drIf (drSpace c) (drMore g drHeadEnd) (drEndAt g c xs))
+    (fun (pre : Bit) => drCommentByte g pre c)
+    (fun (p : DRPending) (rev : DText) => drIdentAt g p rev c xs)
+    (fun (p : DRPending) (id : DText) => drNamedAt g p id c xs)
+    (drLinkedAt c xs g)
+    (fun (i : Nat) (s : DStyle) => drEdgeAt g i s c)
+    (fun (p : DRPending) => drIf (drSpace c) (drMore g (drTarget p)) (drFirstId g p c))
+    (fun (t : DRTitle) (rev : DText) => drPlainAt g t rev c xs)
+    (fun (t : DRTitle) (rev : DText) => drQuotedAt g t rev c)
+    (fun (t : DRTitle) (text : DText) => drCloseAt g t text c xs)
+
+def drStep (c : Nat) (xs : DText) (s : DRState) : DRNext :=
+  drIf (beq c dn13) (drIf (beq (drFirst xs) dn10) (some DRState s) drFail)
+    (drStateRec (fun (z : DRState) => DRNext)
+      (fun (g : DGraph) => drIdleAt g c xs)
+      (fun (g : DGraph) (m : DRMode) =>
+        lrec Nat (fun (req : DText) => DRNext) (drModeAt g c xs m)
+          (fun (x : Nat) (rest : DText) (r : DRNext) =>
+            drIf (beq c x) (drNeed g m rest) drFail)) s)
