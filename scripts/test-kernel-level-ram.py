@@ -95,7 +95,7 @@ def replay(guest, tmp, name, status, wire, fields, cache, tail):
     tmp.mkdir()
     frame = struct.pack(f'<5Q{len(wire)}Q', native.MAX_TEXT, 0, POISON, POISON,
                         len(wire)//2, *wire)
-    spans = [(address(native.TXT-4), frame), (address(9911), b'\xff' * (8 * 6)),
+    spans = [(address(native.TXT-4), frame), (address(9911), b'\xff' * (8 * 8)),
              (address(10000), b'\xff' * (8 * (len(fields) + 2))),
              (address(STACK), b'\xff' * (8 * (END - STACK)))]
     loaders = []
@@ -115,7 +115,9 @@ def replay(guest, tmp, name, status, wire, fields, cache, tail):
                     raise AssertionError(f'{name}: word {start+offset}: {got} != {want}')
 
         check(native.TXT-2, status)
-        check(9911, cache + (POISON,))
+        # 9916..9918 are the native-inductive constant buckets (bootstrap/term.form,
+        # since 4b2d4ac4), zeroed at boot; a level frame defines no inductive.
+        check(9911, cache + (0, 0, 0))
         # Stack, temporary, entire pool and *all* untouched tail words,
         # including the final 32 words that never constitute another slot.
         check(STACK, tail + (POISON,) * (END - STACK - len(tail)))
@@ -139,7 +141,7 @@ def test(tmp):
     guest = native.kernel('term', native.ROOT / 'bootstrap/native.elf', tmp)
     for i, case in enumerate(fixtures()):
         replay(guest, tmp / str(i), *case)
-    print(f'PASS: {len(CASES)} RV64 level RAM frames, full pool hit/misses, final-word '
+    print(f'PASS (OBSERVED: Form eval fixtures, no lake): {len(CASES)} RV64 level RAM frames, full pool hit/misses, final-word '
           f'contrast, malformed extensions and {END - STACK} checked tail words per halt')
 
 
