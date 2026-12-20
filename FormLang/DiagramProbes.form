@@ -1,0 +1,93 @@
+import DiagramOracle
+import DiagramTournament
+
+# Reify both questions of the production driver. Neither table is known
+# when building the tree. Only the chosen path is charged at evaluation.
+def dqBuild (A : Type) : List A -> Option A -> dqTree A :=
+  let T := dqTree A;
+  let ask := fun (a b : A) (win lose : Unit -> T) => dqAsk A a b (win unit) (lose unit);
+  let test := fun (z : A) (u : Unit) (k : Bit -> T) => dqTest A z (k yes) (k no);
+  lrec A (fun (xs : List A) => Option A -> T)
+    (optionRec A (fun (o : Option A) => T) (dqNone A) (dqLeaf A))
+    (fun (x : A) (xs : List A) (next : Option A -> T) => dscDrive A T ask test next x)
+
+# Resolving the tests against ok recovers the comparison-only tournament,
+# for every incoming incumbent and without charging a comparison for a test.
+theorem dq_fold (A : Type) (ok : A -> Bit) (score : A -> List Nat) : forall (xs : List A) (o : Option A),
+    And (Eq (Option A) (dqChoice A ok score (dqBuild A xs o)) (dctChoice A score (dstBuild A ok xs o)))
+      (Eq Nat (dqCompares A ok score (dqBuild A xs o)) (dctCost A score (dstBuild A ok xs o))) :=
+  let O := Option A;
+  let G := dlxGauge A;
+  let choice := dqChoice A ok score;
+  let cost := dqCompares A ok score;
+  let R := fun (o : O) (n : Nat) (g : G) =>
+    And (Eq O o (dlxValue A (dlxOut A g))) (Eq Nat n (dlxTicks A g));
+  let tick := fun (o : O) (n : Nat) (g : G)
+      (h : And (Eq O o (dlxValue A (dlxOut A g))) (Eq Nat n (dlxTicks A g))) =>
+    and_intro (and_left h) (eq_congr succ (and_right h));
+  let P := fun (xs : List A) (o : O) =>
+    R (choice (dqBuild A xs o)) (cost (dqBuild A xs o)) (dctRun A score (dstBuild A ok xs o));
+  lind A (fun (xs : List A) => forall (o : O), P xs o)
+    (optionInd A (P (nilL A)) (and_intro (eq_refl (none A)) (eq_refl zero))
+      (fun (a : A) => and_intro (eq_refl (some A a)) (eq_refl zero)))
+    (fun (x : A) (xs : List A) (ih : forall (o : O), P xs o) =>
+      let next := dqBuild A xs;
+      let run := fun (o : O) => dctRun A score (dstBuild A ok xs o);
+      let z := some A x;
+      let offer := fun (o : O) => bitInd (fun (b : Bit) => R
+        (pick O b (choice (next z)) (choice (next o)))
+        (pick Nat b (cost (next z)) (cost (next o))) (run (pick O b z o))) (ih z) (ih o) (ok x);
+      optionInd A (P (consL A x xs)) (offer (none A))
+        (fun (a : A) =>
+          let o := some A a;
+          let test := dqTest A x (next z) (next o);
+          let y := pick O (ok x) z o;
+          bitInd (fun (b : Bit) => R (pick O b (choice (next o)) (choice test))
+            (succ (pick Nat b (cost (next o)) (cost test))) (dctTick A (pick G b (run o) (run y))))
+            (tick (choice (next o)) (cost (next o)) (run o) (ih o))
+            (tick (choice test) (cost test) (run y) (offer o)) (dLex (score a) (score x))))
+
+theorem dq_select (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    Eq (Option A) (dqChoice A ok score (dqBuild A xs (none A))) (dPick A ok score xs) :=
+  eq_trans (and_left (dq_fold A ok score xs (none A))) (dst_select A ok score xs)
+
+theorem dq_compare (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    Eq Nat (dqCompares A ok score (dqBuild A xs (none A))) (dctCost A score (dstBuild A ok xs (none A))) :=
+  and_right (dq_fold A ok score xs (none A))
+
+# A challenge spends one check. Keeping the incumbent skips that check.
+theorem dq_checks (A : Type) (ok : A -> Bit) (score : A -> List Nat) (xs : List A) :
+    Le (dqChecks A ok score (dqBuild A xs (none A))) (length A xs) :=
+  let O := Option A;
+  let C := fun (ys : List A) (o : O) => dqChecks A ok score (dqBuild A ys o);
+  let P := fun (ys : List A) (o : O) => Le (C ys o) (length A ys);
+  lind A (fun (ys : List A) => forall (o : O), P ys o)
+    (optionInd A (P (nilL A)) holds_yes (fun (a : A) => holds_yes))
+    (fun (x : A) (ys : List A) (ih : forall (o : O), P ys o) =>
+      let n := length A ys;
+      let z := some A x;
+      let test := fun (o : O) => succ (pick Nat (ok x) (C ys z) (C ys o));
+      have bound : forall (o : O), Le (test o) (succ n) := fun (o : O) =>
+        bitInd (fun (b : Bit) => Le (pick Nat b (C ys z) (C ys o)) n) (ih z) (ih o) (ok x);
+      optionInd A (P (consL A x ys)) (bound (none A))
+        (fun (a : A) =>
+          let o := some A a;
+          bitInd (fun (b : Bit) => Le (pick Nat b (C ys o) (test o)) (succ n))
+            (le_step (C ys o) n (ih o)) (bound o) (dLex (score a) (score x))))
+    xs (none A)
+
+theorem dq_scan_correct (n : Nat) : dqCorrect n (dqBuild Nat (dctSlots n) (none Nat)) :=
+  let xs := dctSlots n;
+  let M := fun (i : Nat) => Mem Nat i xs;
+  have cover : dctCovers n xs := fun (i : Nat) => mpr (M i) (Lt i n) (dct_slot_mem i n);
+  fun (ok : Nat -> Bit) (score : Nat -> List Nat) =>
+    let R := dqMinimum n ok score;
+    eq_symm (eq_trans (dq_select Nat ok score xs) (d_pick_exact Nat ok score xs)) R
+      (dlx_result Nat ok score xs R
+        (fun (empty : dlxEmpty Nat ok xs) (i : Nat) (lt : Lt i n) => empty i (cover i lt))
+        (fun (a : Nat) (d : DMinimum Nat ok score xs a) (first : dlxFirst Nat ok score xs a) =>
+          dlx_unpack Nat ok score xs a d (R (some Nat a))
+            (fun (m : M a) (h : Holds (ok a)) (bound : dlxBound Nat ok score xs a) =>
+              let B := forall (i : Nat), Lt i n -> Holds (ok i) -> DNoWorse (score a) (score i);
+              @and_intro (Lt a n) (And (Holds (ok a)) B) (mp (M a) (Lt a n) (dct_slot_mem a n) m)
+                (@and_intro (Holds (ok a)) B h (fun (i : Nat) (lt : Lt i n) => bound i (cover i lt))))))

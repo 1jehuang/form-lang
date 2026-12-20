@@ -1,0 +1,48 @@
+import DiagramDecision
+
+# Two independent oracles per slot. Rivals may interleave questions
+# adaptively, compare a price before asking eligibility, and return any
+# eligible minimum. A price comparison is not a probe of either flag.
+def dqTree : Type -> Type := %type
+def dqNone : forall (A : Type), dqTree A := %ctor
+def dqLeaf : forall (A : Type), A -> dqTree A := %ctor
+def dqTest : forall (A : Type), A -> dqTree A -> dqTree A -> dqTree A := %ctor
+def dqAsk : forall (A : Type), A -> A -> dqTree A -> dqTree A -> dqTree A := %ctor
+def dqRec : forall (A : Type) (C : dqTree A -> Type),
+  C (dqNone A) -> (forall (a : A), C (dqLeaf A a)) ->
+  (forall (a : A) (x y : dqTree A), C x -> C y -> C (dqTest A a x y)) ->
+  (forall (a b : A) (x y : dqTree A), C x -> C y -> C (dqAsk A a b x y)) ->
+  forall (t : dqTree A), C t := %rec
+def dqInd : forall (A : Type) (C : dqTree A -> Prop),
+  C (dqNone A) -> (forall (a : A), C (dqLeaf A a)) ->
+  (forall (a : A) (x y : dqTree A), C x -> C y -> C (dqTest A a x y)) ->
+  (forall (a b : A) (x y : dqTree A), C x -> C y -> C (dqAsk A a b x y)) ->
+  forall (t : dqTree A), C t := %rec
+
+def dqChoice (A : Type) (ok : A -> Bit) (score : A -> List Nat) : dqTree A -> Option A :=
+  dqRec A (fun (t : dqTree A) => Option A) (none A) (some A)
+    (fun (a : A) (x y : dqTree A) => pick (Option A) (ok a))
+    (fun (a b : A) (x y : dqTree A) => pick (Option A) (dLex (score a) (score b)))
+
+def dqMeter (A : Type) (ok : A -> Bit) (score : A -> List Nat) (probe cmp : Nat -> Nat) : dqTree A -> Nat :=
+  dqRec A (fun (t : dqTree A) => Nat) zero (fun (a : A) => zero)
+    (fun (a : A) (x y : dqTree A) (u v : Nat) => probe (pick Nat (ok a) u v))
+    (fun (a b : A) (x y : dqTree A) (u v : Nat) => cmp (pick Nat (dLex (score a) (score b)) u v))
+def dqChecks (A : Type) (ok : A -> Bit) (score : A -> List Nat) : dqTree A -> Nat :=
+  dqMeter A ok score succ (fun (n : Nat) => n)
+def dqCompares (A : Type) (ok : A -> Bit) (score : A -> List Nat) : dqTree A -> Nat :=
+  dqMeter A ok score (fun (n : Nat) => n) succ
+
+# The first n slots are the problem. Giving a competitor access even to
+# irrelevant labels cannot help: it must work for *all* oracle tables.
+def dqMinimum (n : Nat) (ok : Nat -> Bit) (score : Nat -> List Nat) : Option Nat -> Prop :=
+  optionRec Nat (fun (o : Option Nat) => Prop)
+    (forall (i : Nat), Lt i n -> Holds (ok i) -> Falsity)
+    (fun (a : Nat) => And (Lt a n) (And (Holds (ok a))
+      (forall (i : Nat), Lt i n -> Holds (ok i) -> DNoWorse (score a) (score i))))
+def dqCorrect (n : Nat) (t : dqTree Nat) : Prop :=
+  forall (ok : Nat -> Bit) (score : Nat -> List Nat), dqMinimum n ok score (dqChoice Nat ok score t)
+
+def dqHard (n : Nat) (t : dqTree Nat) : Prop :=
+  Ex (Nat -> Bit) (fun (ok : Nat -> Bit) => Ex (Nat -> List Nat) (fun (score : Nat -> List Nat) =>
+    And (Le n (dqChecks Nat ok score t)) (Le (pred n) (dqCompares Nat ok score t))))
