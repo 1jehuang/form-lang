@@ -1,0 +1,104 @@
+import DiagramGeometry
+
+# A writer places bytes in front of any given suffix. This invariant lets us
+# prove concatenation laws once, without ever appending to a growing buffer.
+def DSvgWriter : Type := DText -> DText
+def dsSeq (u v : DSvgWriter) : DSvgWriter := fun (t : DText) => u (v t)
+def DSvgWrites (w : DSvgWriter) (s : DText) : Prop :=
+  forall (t : DText), Eq DText (w t) (dCat s t)
+theorem ds_bytes (s : DText) : DSvgWrites (dCat s) s := fun (t : DText) => eq_refl (dCat s t)
+theorem ds_byte (c : Nat) : DSvgWrites (dPut c) (dPut c dEmpty) := fun (t : DText) => eq_refl (dPut c t)
+theorem ds_seq {u v : DSvgWriter} {x y : DText} (a : DSvgWrites u x) (b : DSvgWrites v y) :
+    DSvgWrites (dsSeq u v) (dCat x y) :=
+  fun (t : DText) =>
+    @eq_trans DText (u (v t)) (dCat x (v t)) (dCat (dCat x y) t) (a (v t))
+      (@eq_trans DText (dCat x (v t)) (dCat x (dCat y t)) (dCat (dCat x y) t)
+        (@eq_congr DText DText (v t) (dCat y t) (dCat x) (b t))
+        (@eq_symm DText (dCat (dCat x y) t) (dCat x (dCat y t)) (append_assoc Nat y t x)))
+theorem ds_choice {u v : DSvgWriter} {x y : DText} (b : Bit) (a : DSvgWrites u x) (c : DSvgWrites v y) :
+    DSvgWrites (pick DSvgWriter b u v) (pick DText b x y) :=
+  bitInd (fun (k : Bit) => DSvgWrites (pick DSvgWriter k u v) (pick DText k x y)) a c b
+
+# Decimal grammar. Digits are little endian in the witness, most significant
+# first in the XML. Positive value at every nonempty suffix rules out leading
+# zeroes. Only the empty witness spells zero, as one ASCII '0'.
+def dsValue : DText -> Nat := lrec Nat (fun (xs : DText) => Nat) zero
+  (fun (d : Nat) (xs : DText) (r : Nat) => add (mul dn10 r) d)
+def DSvgDigits : DText -> Prop := lrec Nat (fun (xs : DText) => Prop) Truth
+  (fun (d : Nat) (xs : DText) (r : Prop) => And (Le d dn9) (And (Lt zero (dsValue (dPut d xs))) r))
+def dsSpelling : DText -> DText := lrec Nat (fun (xs : DText) => DText) dEmpty
+  (fun (d : Nat) (xs r : DText) => dCat r (dPut (add dn48 d) dEmpty))
+def dsDecimalBytes (xs : DText) : DText := pick DText (dNull Nat xs) (dPut dn48 dEmpty) (dsSpelling xs)
+def DSvgDecimal (n : Nat) (s : DText) : Prop := Ex DText (fun (xs : DText) =>
+  And (DSvgDigits xs) (And (Eq Nat (dsValue xs) n) (Eq DText s (dsDecimalBytes xs))))
+
+# Increment a decimal counter instead of repeatedly dividing a unary Nat.
+# A carry visits just the low nines and their first successor.
+def dsCarry : DText -> DText := lrec Nat (fun (xs : DText) => DText) (dPut one dEmpty)
+  (fun (d : Nat) (xs r : DText) => pick DText (leb dn9 d) (dPut zero r) (dPut (succ d) xs))
+def dsCount : Nat -> DText := natRec (fun (n : Nat) => DText) dEmpty
+  (fun (n : Nat) (xs : DText) => dsCarry xs)
+def dsWriteDigits : DText -> DSvgWriter := lrec Nat (fun (xs : DText) => DSvgWriter) (dCat dEmpty)
+  (fun (d : Nat) (xs : DText) (r : DSvgWriter) => dsSeq r (dPut (add dn48 d)))
+def dsWriteNumber (n : Nat) : DSvgWriter :=
+  let xs := dsCount n;
+  pick DSvgWriter (dNull Nat xs) (dPut dn48) (dsWriteDigits xs)
+
+def DSvgRep (n : Nat) (xs : DText) : Prop := And (DSvgDigits xs) (Eq Nat (dsValue xs) n)
+theorem ds_cons_digit (d : Nat) (xs : DText) (n : Nat) (b : Le d dn9) (h : DSvgDigits xs)
+    (e : Eq Nat (dsValue (dPut d xs)) (succ n)) : DSvgRep (succ n) (dPut d xs) :=
+  have pos : Lt zero (dsValue (dPut d xs)) :=
+    @eq_symm Nat (dsValue (dPut d xs)) (succ n) e (Lt zero) holds_yes;
+  and_intro (and_intro b (and_intro pos h)) e
+
+theorem ds_carry : forall (xs : DText), DSvgDigits xs -> DSvgRep (succ (dsValue xs)) (dsCarry xs) :=
+  lind Nat (fun (xs : DText) => DSvgDigits xs -> DSvgRep (succ (dsValue xs)) (dsCarry xs))
+    (fun (h : Truth) => ds_cons_digit one dEmpty zero holds_yes truth (eq_refl one))
+    (fun (d : Nat) (xs : DText) (ih : DSvgDigits xs -> DSvgRep (succ (dsValue xs)) (dsCarry xs))
+        (h : DSvgDigits (dPut d xs)) =>
+      let k := dsValue (dPut d xs);
+      let A := dPut zero (dsCarry xs);
+      let B := dPut (succ d) xs;
+      have bound : Le d dn9 := @and_left (Le d dn9) (And (Lt zero k) (DSvgDigits xs)) h;
+      have valid : DSvgDigits xs := @and_right (Lt zero k) (DSvgDigits xs)
+        (@and_right (Le d dn9) (And (Lt zero k) (DSvgDigits xs)) h);
+      lt_or_le d dn9 (DSvgRep (succ k) (dsCarry (dPut d xs)))
+        (fun (lt : Lt d dn9) =>
+          have noCarry : Same (leb dn9 d) no := bit_cases (leb dn9 d) (Same (leb dn9 d) no)
+            (fun (hy : Le dn9 d) => not_lt_le d dn9 lt hy (Same (leb dn9 d) no))
+            (fun (hn : Same (leb dn9 d) no) => hn);
+          @eq_symm DText (dsCarry (dPut d xs)) B (pick_f DText (leb dn9 d) A B noCarry) (DSvgRep (succ k))
+            (ds_cons_digit (succ d) xs k lt valid (eq_refl (succ k))))
+        (fun (ge : Le dn9 d) =>
+          have nine : Eq Nat d dn9 := le_antisymm d dn9 bound ge;
+          have ok : DSvgDigits (dsCarry xs) := @and_left (DSvgDigits (dsCarry xs))
+            (Eq Nat (dsValue (dsCarry xs)) (succ (dsValue xs))) (ih valid);
+          have step : Eq Nat (dsValue (dsCarry xs)) (succ (dsValue xs)) := @and_right (DSvgDigits (dsCarry xs))
+            (Eq Nat (dsValue (dsCarry xs)) (succ (dsValue xs))) (ih valid);
+          have value : Eq Nat (dsValue A) (succ k) :=
+            @eq_symm Nat d dn9 nine (fun (z : Nat) => Eq Nat (dsValue A) (succ (dsValue (dPut z xs))))
+              (@eq_congr Nat Nat (dsValue (dsCarry xs)) (succ (dsValue xs)) (mul dn10) step);
+          @eq_symm DText (dsCarry (dPut d xs)) A (pick_t DText (leb dn9 d) A B ge) (DSvgRep (succ k))
+            (ds_cons_digit zero (dsCarry xs) k holds_yes ok value)))
+
+theorem ds_count : forall (n : Nat), DSvgRep n (dsCount n) :=
+  natInd (fun (n : Nat) => DSvgRep n (dsCount n)) (and_intro truth (eq_refl zero))
+    (fun (n : Nat) (ih : DSvgRep n (dsCount n)) =>
+      let xs := dsCount n;
+      @and_right (DSvgDigits xs) (Eq Nat (dsValue xs) n) ih
+        (fun (z : Nat) => DSvgRep (succ z) (dsCarry xs))
+        (ds_carry xs (@and_left (DSvgDigits xs) (Eq Nat (dsValue xs) n) ih)))
+
+def dsNumeral (n : Nat) : DText := dsDecimalBytes (dsCount n)
+theorem d_svg_decimal (n : Nat) : DSvgDecimal n (dsNumeral n) :=
+  let xs := dsCount n;
+  @ex_intro DText (fun (ys : DText) => And (DSvgDigits ys)
+    (And (Eq Nat (dsValue ys) n) (Eq DText (dsNumeral n) (dsDecimalBytes ys)))) xs
+    (and_intro (@and_left (DSvgDigits xs) (Eq Nat (dsValue xs) n) (ds_count n))
+      (and_intro (@and_right (DSvgDigits xs) (Eq Nat (dsValue xs) n) (ds_count n)) (eq_refl (dsNumeral n))))
+theorem ds_digits : forall (xs : DText), DSvgWrites (dsWriteDigits xs) (dsSpelling xs) :=
+  lind Nat (fun (xs : DText) => DSvgWrites (dsWriteDigits xs) (dsSpelling xs)) (ds_bytes dEmpty)
+    (fun (d : Nat) (xs : DText) (ih : DSvgWrites (dsWriteDigits xs) (dsSpelling xs)) =>
+      ds_seq ih (ds_byte (add dn48 d)))
+theorem ds_number (n : Nat) : DSvgWrites (dsWriteNumber n) (dsNumeral n) :=
+  ds_choice (dNull Nat (dsCount n)) (ds_byte dn48) (ds_digits (dsCount n))
