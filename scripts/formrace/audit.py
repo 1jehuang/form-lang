@@ -64,6 +64,7 @@ PORTED = {
     S + 'KAdmission.transition_spec': ('KAdmission', 'transition_spec', ''),
     S + 'KAdmission.Frame.other': ('KAdmissionSafe', 'ka_other', ''),
     'FormLang.Backend.X64.Dispatch.exactObject': ('X64DispatchObj', 'disp_exactObject', 'any symbol name'),
+    'FormLang.Backend.X64.Dispatch.decoded': ('X64DispatchDecoded', 'disp_decoded', ''),
     S + 'KCarve.decoded': ('X64CarveDecoded', 'carve_decoded', 'text values = pin'),
     S + 'KCarve.exactObject': ('X64CarveObj', 'carve_exact', 'any symbol name; text values = pin'),
     S + 'KAdmission.layout': ('KAdmissionLayout', 'kaLayout', ''),
@@ -116,7 +117,7 @@ OPEN = {
     A + 'BootPair.initialized': 'no Form port',
     A + 'PairedImage.initialization': 'no Form port',
     **{'FormLang.Backend.X64.Dispatch.' + n: 'no Form port of X64Dispatch(Low/Plans)' for n in (
-        'decoded', 'sysv', 'Low.competitor', 'Low.text_size', 'Low.native_dominates',
+        'sysv', 'Low.competitor', 'Low.text_size', 'Low.native_dominates',
         'Low.execute', 'Low.paired')},
     S + 'KCarve.carve_srun': 'no Form port of KCarveX64',
     S + 'KCarve.carve_sysv': 'no Form port of KCarveX64',
