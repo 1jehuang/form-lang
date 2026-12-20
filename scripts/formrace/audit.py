@@ -64,6 +64,7 @@ PORTED = {
     S + 'KAdmission.transition_spec': ('KAdmission', 'transition_spec', ''),
     S + 'KAdmission.Frame.other': ('KAdmissionSafe', 'ka_other', ''),
     'FormLang.Backend.X64.Dispatch.exactObject': ('X64DispatchObj', 'disp_exactObject', 'any symbol name'),
+    S + 'KCarve.decoded': ('X64CarveDecoded', 'carve_decoded', 'text values = pin'),
     S + 'KCarve.exactObject': ('X64CarveObj', 'carve_exact', 'any symbol name; text values = pin'),
     S + 'KAdmission.layout': ('KAdmissionLayout', 'kaLayout', ''),
     S + 'KAdmission.Allowed.bounds': ('KAdmissionLayout', 'kaAllowed_bounds', ''),
@@ -119,7 +120,6 @@ OPEN = {
         'Low.execute', 'Low.paired')},
     S + 'KCarve.carve_srun': 'no Form port of KCarveX64',
     S + 'KCarve.carve_sysv': 'no Form port of KCarveX64',
-    S + 'KCarve.decoded': 'no Form port of KCarveX64',
     **{S + 'KImage.' + n: 'no Form port of KImage' for n in (
         'execution', 'history_iff', 'capstone', 'compile_handler')},
 }
