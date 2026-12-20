@@ -23,6 +23,8 @@ rm -rf -- "$mut"
 # Form: Lean process_spec for stage/exit/reap (KProcess.form). Reap must
 # deliver the status at word 61: retargeting it to 62 breaks kp_act_reap.
 ./form --check FormLang/KProcess.form >/dev/null
+# Form: Lean initial/preserve/history/reuse (KProcessValid.form).
+./form --check FormLang/KProcessValid.form >/dev/null
 mkdir "$mut"
 cp FormLang/*.form "$mut/"
 from='(li (add ten seven) (add (mul ten six) one))'

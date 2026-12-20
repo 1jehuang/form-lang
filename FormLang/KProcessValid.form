@@ -1,0 +1,196 @@
+import KProcess
+
+# Port of the Valid half of FormLang/Sys/KProcess.lean (legacy Lean):
+# initial, preserve, history and reuse.
+
+# Lean `initial`: a zeroed slot table (words 80..95) is Valid.
+theorem kp_zero_two (X : Prop) (e : Eq Nat zero two) : X := holds_no (e (fun (n : Nat) => Le n zero) (le_zero zero)) X
+theorem kp_valid_zero (m : Heap) (i : Nat) (z0 : Eq Nat (m (kpBase i)) zero) (z1 : Eq Nat (m (succ (kpBase i))) zero) (z2 : Eq Nat (m (add (kpBase i) two)) zero) : KpValidAt m i :=
+  @and_intro (Le (m (add (kpBase i) two)) kpLimit) (And (Le (m (succ (kpBase i))) three) (Iff (Not (Eq Nat (m (kpBase i)) zero)) (Eq Nat (m (succ (kpBase i))) two)))
+    (@eq_subst Nat zero (m (add (kpBase i) two)) (fun (z : Nat) => Le z kpLimit) (@eq_symm Nat (m (add (kpBase i) two)) zero z2) (le_zero kpLimit))
+    (@and_intro (Le (m (succ (kpBase i))) three) (Iff (Not (Eq Nat (m (kpBase i)) zero)) (Eq Nat (m (succ (kpBase i))) two))
+      (@eq_subst Nat zero (m (succ (kpBase i))) (fun (z : Nat) => Le z three) (@eq_symm Nat (m (succ (kpBase i))) zero z1) (le_zero three))
+      (@and_intro (Not (Eq Nat (m (kpBase i)) zero) -> Eq Nat (m (succ (kpBase i))) two) (Eq Nat (m (succ (kpBase i))) two -> Not (Eq Nat (m (kpBase i)) zero))
+        (fun (h : Not (Eq Nat (m (kpBase i)) zero)) => h z0 (Eq Nat (m (succ (kpBase i))) two))
+        (fun (e : Eq Nat (m (succ (kpBase i))) two) => kp_zero_two (Not (Eq Nat (m (kpBase i)) zero)) (@eq_trans Nat zero (m (succ (kpBase i))) two (@eq_symm Nat (m (succ (kpBase i))) zero z1) e))))
+def KpZeroT : Heap -> Prop := fun (m : Heap) => forall (j : Nat), Le (mul ten eight) j -> Lt j (add (mul ten eight) (add ten six)) -> Eq Nat (m j) zero
+theorem kp_init_at (m : Heap) (z : KpZeroT m) (i : Nat) (a0 : Le (mul ten eight) (kpBase i)) (b2 : Lt (add (kpBase i) two) (add (mul ten eight) (add ten six))) : KpValidAt m i :=
+  kp_valid_zero m i
+    (z (kpBase i) a0 (le_trans (succ (kpBase i)) (succ (add (kpBase i) two)) (add (mul ten eight) (add ten six)) (le_add_r (succ (kpBase i)) two) b2))
+    (z (succ (kpBase i)) (le_trans (mul ten eight) (kpBase i) (succ (kpBase i)) a0 (le_succ (kpBase i))) (le_trans (succ (succ (kpBase i))) (succ (add (kpBase i) two)) (add (mul ten eight) (add ten six)) (le_add_r (succ (succ (kpBase i))) one) b2))
+    (z (add (kpBase i) two) (le_trans (mul ten eight) (kpBase i) (add (kpBase i) two) a0 (le_add_r (kpBase i) two)) b2)
+theorem kp_initial (m : Heap) (z : KpZeroT m) : KpValid m :=
+  kp_slots (KpValidAt m)
+    (kp_init_at m z zero (fun (P : Bit -> Prop) (p : P yes) => p) (fun (P : Bit -> Prop) (p : P yes) => p))
+    (kp_init_at m z one (fun (P : Bit -> Prop) (p : P yes) => p) (fun (P : Bit -> Prop) (p : P yes) => p))
+    (kp_init_at m z two (fun (P : Bit -> Prop) (p : P yes) => p) (fun (P : Bit -> Prop) (p : P yes) => p))
+    (kp_init_at m z three (fun (P : Bit -> Prop) (p : P yes) => p) (fun (P : Bit -> Prop) (p : P yes) => p))
+theorem kp_lim_pos : Le one kpLimit := fun (P : Bit -> Prop) (p : P yes) => p
+
+# Lean `preserve`: every result keeps Valid and never lowers a generation.
+def KpVA3 : Nat -> Nat -> Nat -> Prop := fun (a p g : Nat) => And (Le g kpLimit) (And (Le p three) (Iff (Not (Eq Nat a zero)) (Eq Nat p two)))
+def KpPres : Heap -> Heap -> Nat -> Prop := fun (m n : Heap) (i : Nat) => And (KpValidAt n i) (Le (m (add (kpBase i) two)) (n (add (kpBase i) two)))
+theorem kp_cl (a b : Nat) (e : Eq Nat a b) : Holds (beq a b) := beq_complete a b e
+theorem kp_ev (n h : Heap) (j v : Nat) (e : Eq Heap n h) (r : Eq Nat (h j) v) : Eq Nat (n j) v := @eq_trans Nat (n j) (h j) v (kp_at n h j e) r
+theorem kp_le_l (x v c : Nat) (e : Eq Nat x v) (h : Le v c) : Le x c := @eq_subst Nat v x (fun (z : Nat) => Le z c) (@eq_symm Nat x v e) h
+theorem kp_le_r (c x v : Nat) (e : Eq Nat x v) (h : Le c v) : Le c x := @eq_subst Nat v x (fun (z : Nat) => Le c z) (@eq_symm Nat x v e) h
+theorem kp_va_off (a p g c : Nat) (z : Eq Nat a zero) (pc : Eq Nat p c) (c3 : Le c three) (c2 : Not (Eq Nat c two)) (gl : Le g kpLimit) : KpVA3 a p g :=
+  @and_intro (Le g kpLimit) (And (Le p three) (Iff (Not (Eq Nat a zero)) (Eq Nat p two))) gl
+    (@and_intro (Le p three) (Iff (Not (Eq Nat a zero)) (Eq Nat p two)) (kp_le_l p c three pc c3)
+      (@and_intro (Not (Eq Nat a zero) -> Eq Nat p two) (Eq Nat p two -> Not (Eq Nat a zero))
+        (fun (h : Not (Eq Nat a zero)) => h z (Eq Nat p two))
+        (fun (e : Eq Nat p two) => c2 (@eq_trans Nat c p two (@eq_symm Nat p c pc) e) (Not (Eq Nat a zero)))))
+theorem kp_va_on (a p g : Nat) (o : Eq Nat a one) (pc : Eq Nat p two) (gl : Le g kpLimit) : KpVA3 a p g :=
+  @and_intro (Le g kpLimit) (And (Le p three) (Iff (Not (Eq Nat a zero)) (Eq Nat p two))) gl
+    (@and_intro (Le p three) (Iff (Not (Eq Nat a zero)) (Eq Nat p two)) (kp_le_l p two three pc (fun (P : Bit -> Prop) (p : P yes) => p))
+      (@and_intro (Not (Eq Nat a zero) -> Eq Nat p two) (Eq Nat p two -> Not (Eq Nat a zero))
+        (fun (h : Not (Eq Nat a zero)) => pc)
+        (fun (e : Eq Nat p two) (y : Eq Nat a zero) => holds_no (kp_cl one zero (@eq_trans Nat one a zero (@eq_symm Nat a one o) y)) Falsity)))
+theorem kp_n02 (e : Eq Nat zero two) : Falsity := holds_no (kp_cl zero two e)
+theorem kp_n12 (e : Eq Nat one two) : Falsity := holds_no (kp_cl one two e)
+theorem kp_n32 (e : Eq Nat three two) : Falsity := holds_no (kp_cl three two e)
+theorem kp_zero_of (a p : Nat) (v : Iff (Not (Eq Nat a zero)) (Eq Nat p two)) (np : Not (Eq Nat p two)) : Eq Nat a zero :=
+  bit_cases (beq a zero) (Eq Nat a zero) (fun (hy : Same (beq a zero) yes) => beq_sound a zero hy)
+    (fun (hn : Same (beq a zero) no) => np (@and_left (Not (Eq Nat a zero) -> Eq Nat p two) (Eq Nat p two -> Not (Eq Nat a zero)) v
+      (fun (e : Eq Nat a zero) => bit_no_not (beq a zero) hn (beq_complete a zero e) Falsity)) (Eq Nat a zero))
+theorem kp_old0 (m : Heap) (i c : Nat) (inv : KpValidAt m i) (ph : Eq Nat (m (succ (kpBase i))) c) (c2 : Not (Eq Nat c two)) : Eq Nat (m (kpBase i)) zero :=
+  kp_zero_of (m (kpBase i)) (m (succ (kpBase i))) (@and_right (Le (m (succ (kpBase i))) three) (Iff (Not (Eq Nat (m (kpBase i)) zero)) (Eq Nat (m (succ (kpBase i))) two)) (@and_right (Le (m (add (kpBase i) two)) kpLimit) (And (Le (m (succ (kpBase i))) three) (Iff (Not (Eq Nat (m (kpBase i)) zero)) (Eq Nat (m (succ (kpBase i))) two))) inv))
+    (fun (e : Eq Nat (m (succ (kpBase i))) two) => c2 (@eq_trans Nat c (m (succ (kpBase i))) two (@eq_symm Nat (m (succ (kpBase i))) c ph) e))
+theorem kp_inv_g (m : Heap) (i : Nat) (inv : KpValidAt m i) : Le (m (add (kpBase i) two)) kpLimit :=
+  @and_left (Le (m (add (kpBase i) two)) kpLimit) (And (Le (m (succ (kpBase i))) three) (Iff (Not (Eq Nat (m (kpBase i)) zero)) (Eq Nat (m (succ (kpBase i))) two))) inv
+theorem kp_b2lo (i : Nat) (hi : Lt i four) : Lt (add (kpBase i) two) (kpDst i) := kp_slots (fun (n : Nat) => Lt (add (kpBase n) two) (kpDst n)) (fun (P : Bit -> Prop) (p : P yes) => p) (fun (P : Bit -> Prop) (p : P yes) => p) (fun (P : Bit -> Prop) (p : P yes) => p) (fun (P : Bit -> Prop) (p : P yes) => p) i hi
+theorem kp_mk (m n : Heap) (i : Nat) (va : KpVA3 (n (kpBase i)) (n (succ (kpBase i))) (n (add (kpBase i) two))) (mono : Le (m (add (kpBase i) two)) (n (add (kpBase i) two))) : KpPres m n i := @and_intro (KpValidAt n i) (Le (m (add (kpBase i) two)) (n (add (kpBase i) two))) va mono
+theorem kp_keep (m n : Heap) (i : Nat) (inv : KpValidAt m i) (z : Eq Nat (n (kpBase i)) zero) (c : Nat) (pc : Eq Nat (n (succ (kpBase i))) c) (c3 : Le c three) (c2 : Not (Eq Nat c two)) (eg : Eq Nat (n (add (kpBase i) two)) (m (add (kpBase i) two))) : KpPres m n i :=
+  kp_mk m n i (kp_va_off (n (kpBase i)) (n (succ (kpBase i))) (n (add (kpBase i) two)) c z pc c3 c2 (kp_le_l (n (add (kpBase i) two)) (m (add (kpBase i) two)) kpLimit eg (kp_inv_g m i inv))) (le_of_eq (m (add (kpBase i) two)) (n (add (kpBase i) two)) (@eq_symm Nat (n (add (kpBase i) two)) (m (add (kpBase i) two)) eg))
+
+theorem kp_pr_stage (m n : Heap) (i g : Nat) (inv : KpValidAt m i) (ph : Eq Nat (m (succ (kpBase i))) zero) (gen : Eq Nat (m (add (kpBase i) two)) g) (bnd : Le g (natSub kpLimit one))
+    (e : Eq Heap n (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one)) : KpPres m n i :=
+  kp_mk m n i
+    (kp_va_off (n (kpBase i)) (n (succ (kpBase i))) (n (add (kpBase i) two)) one
+      (kp_ev n (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one) (kpBase i) zero e
+        (@eq_trans Nat (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one (kpBase i)) (upd m (add (kpBase i) two) (add g one) (kpBase i)) zero (kp_mis (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one (kpBase i) (kp_ne_dn (kpBase i) zero))
+          (@eq_trans Nat (upd m (add (kpBase i) two) (add g one) (kpBase i)) (m (kpBase i)) zero (kp_mis m (add (kpBase i) two) (add g one) (kpBase i) (kp_ne_dn (kpBase i) one)) (kp_old0 m i zero inv ph kp_n02))))
+      (kp_ev n (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one) (succ (kpBase i)) one e (kp_hit (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one))
+      (fun (P : Bit -> Prop) (p : P yes) => p) kp_n12
+      (kp_le_l (n (add (kpBase i) two)) (add g one) kpLimit
+        (kp_ev n (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one) (add (kpBase i) two) (add g one) e
+          (@eq_trans Nat (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one (add (kpBase i) two)) (upd m (add (kpBase i) two) (add g one) (add (kpBase i) two)) (add g one) (kp_mis (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero)) (kp_hit m (add (kpBase i) two) (add g one))))
+        (kp_le_r (add g one) kpLimit (add (natSub kpLimit one) one) (@eq_symm Nat (add (natSub kpLimit one) one) kpLimit (sub_add_le one kpLimit kp_lim_pos))
+          (add_le2 g (natSub kpLimit one) one one bnd (le_refl one)))))
+    (kp_le_l (m (add (kpBase i) two)) g (n (add (kpBase i) two)) gen
+      (kp_le_r g (n (add (kpBase i) two)) (add g one)
+        (kp_ev n (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one) (add (kpBase i) two) (add g one) e
+          (@eq_trans Nat (upd (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one (add (kpBase i) two)) (upd m (add (kpBase i) two) (add g one) (add (kpBase i) two)) (add g one) (kp_mis (upd m (add (kpBase i) two) (add g one)) (succ (kpBase i)) one (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero)) (kp_hit m (add (kpBase i) two) (add g one))))
+        (le_add_r g one)))
+
+theorem kp_pr_rej (m n : Heap) (i : Nat) (inv : KpValidAt m i) (ph : Eq Nat (m (succ (kpBase i))) one) (e : Eq Heap n (upd m (succ (kpBase i)) zero)) : KpPres m n i :=
+  kp_keep m n i inv
+    (kp_ev n (upd m (succ (kpBase i)) zero) (kpBase i) zero e (@eq_trans Nat (upd m (succ (kpBase i)) zero (kpBase i)) (m (kpBase i)) zero (kp_mis m (succ (kpBase i)) zero (kpBase i) (kp_ne_dn (kpBase i) zero)) (kp_old0 m i one inv ph kp_n12)))
+    zero (kp_ev n (upd m (succ (kpBase i)) zero) (succ (kpBase i)) zero e (kp_hit m (succ (kpBase i)) zero)) (fun (P : Bit -> Prop) (p : P yes) => p) kp_n02
+    (kp_ev n (upd m (succ (kpBase i)) zero) (add (kpBase i) two) (m (add (kpBase i) two)) e (kp_mis m (succ (kpBase i)) zero (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero)))
+
+theorem kp_pr_acc (m n v : Heap) (i : Nat) (hi : Lt i four) (inv : KpValidAt m i) (cp : kpCopied i m v) (e : Eq Heap n (upd (upd v (succ (kpBase i)) two) (kpBase i) one)) : KpPres m n i :=
+  kp_mk m n i
+    (kp_va_on (n (kpBase i)) (n (succ (kpBase i))) (n (add (kpBase i) two))
+      (kp_ev n (upd (upd v (succ (kpBase i)) two) (kpBase i) one) (kpBase i) one e (kp_hit (upd v (succ (kpBase i)) two) (kpBase i) one))
+      (kp_ev n (upd (upd v (succ (kpBase i)) two) (kpBase i) one) (succ (kpBase i)) two e (@eq_trans Nat (upd (upd v (succ (kpBase i)) two) (kpBase i) one (succ (kpBase i))) (upd v (succ (kpBase i)) two (succ (kpBase i))) two (kp_mis (upd v (succ (kpBase i)) two) (kpBase i) one (succ (kpBase i)) (kp_ne_up (kpBase i) zero)) (kp_hit v (succ (kpBase i)) two)))
+      (kp_le_l (n (add (kpBase i) two)) (m (add (kpBase i) two)) kpLimit
+        (kp_ev n (upd (upd v (succ (kpBase i)) two) (kpBase i) one) (add (kpBase i) two) (m (add (kpBase i) two)) e
+          (@eq_trans Nat (upd (upd v (succ (kpBase i)) two) (kpBase i) one (add (kpBase i) two)) (upd v (succ (kpBase i)) two (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis (upd v (succ (kpBase i)) two) (kpBase i) one (add (kpBase i) two) (kp_ne_up (kpBase i) one))
+            (@eq_trans Nat (upd v (succ (kpBase i)) two (add (kpBase i) two)) (v (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis v (succ (kpBase i)) two (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero))
+              (@and_right (forall (k : Nat), Lt k eight -> Eq Nat (v (add (kpDst i) k)) (m (add kp128 k))) (forall (j : Nat), Not (And (Le (kpDst i) j) (Lt j (add (kpDst i) eight))) -> Eq Nat (v j) (m j)) cp (add (kpBase i) two) (kp_lo_img i (add (kpBase i) two) (kp_b2lo i hi))))))
+        (kp_inv_g m i inv)))
+    (le_of_eq (m (add (kpBase i) two)) (n (add (kpBase i) two)) (@eq_symm Nat (n (add (kpBase i) two)) (m (add (kpBase i) two))
+        (kp_ev n (upd (upd v (succ (kpBase i)) two) (kpBase i) one) (add (kpBase i) two) (m (add (kpBase i) two)) e
+          (@eq_trans Nat (upd (upd v (succ (kpBase i)) two) (kpBase i) one (add (kpBase i) two)) (upd v (succ (kpBase i)) two (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis (upd v (succ (kpBase i)) two) (kpBase i) one (add (kpBase i) two) (kp_ne_up (kpBase i) one))
+            (@eq_trans Nat (upd v (succ (kpBase i)) two (add (kpBase i) two)) (v (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis v (succ (kpBase i)) two (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero))
+              (@and_right (forall (k : Nat), Lt k eight -> Eq Nat (v (add (kpDst i) k)) (m (add kp128 k))) (forall (j : Nat), Not (And (Le (kpDst i) j) (Lt j (add (kpDst i) eight))) -> Eq Nat (v j) (m j)) cp (add (kpBase i) two) (kp_lo_img i (add (kpBase i) two) (kp_b2lo i hi))))))))
+
+theorem kp_pr_exit (m n : Heap) (i x : Nat) (inv : KpValidAt m i) (e : Eq Heap n (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three)) : KpPres m n i :=
+  kp_keep m n i inv
+    (kp_ev n (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three) (kpBase i) zero e
+      (@eq_trans Nat (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three (kpBase i)) (upd (upd m (kpBase i) zero) (add (kpBase i) three) x (kpBase i)) zero (kp_mis (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three (kpBase i) (kp_ne_dn (kpBase i) zero))
+        (@eq_trans Nat (upd (upd m (kpBase i) zero) (add (kpBase i) three) x (kpBase i)) (upd m (kpBase i) zero (kpBase i)) zero (kp_mis (upd m (kpBase i) zero) (add (kpBase i) three) x (kpBase i) (kp_ne_dn (kpBase i) two)) (kp_hit m (kpBase i) zero))))
+    three (kp_ev n (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three) (succ (kpBase i)) three e (kp_hit (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three)) (fun (P : Bit -> Prop) (p : P yes) => p) kp_n32
+    (kp_ev n (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three) (add (kpBase i) two) (m (add (kpBase i) two)) e
+      (@eq_trans Nat (upd (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three (add (kpBase i) two)) (upd (upd m (kpBase i) zero) (add (kpBase i) three) x (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis (upd (upd m (kpBase i) zero) (add (kpBase i) three) x) (succ (kpBase i)) three (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero))
+        (@eq_trans Nat (upd (upd m (kpBase i) zero) (add (kpBase i) three) x (add (kpBase i) two)) (upd m (kpBase i) zero (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis (upd m (kpBase i) zero) (add (kpBase i) three) x (add (kpBase i) two) (kp_ne_dn (add (kpBase i) two) zero)) (kp_mis m (kpBase i) zero (add (kpBase i) two) (kp_ne_up (kpBase i) one)))))
+
+theorem kp_pr_reap (m n : Heap) (i : Nat) (inv : KpValidAt m i) (ph : Eq Nat (m (succ (kpBase i))) three) (e : Eq Heap n (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero)) : KpPres m n i :=
+  kp_keep m n i inv
+    (kp_ev n (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero) (kpBase i) zero e
+      (@eq_trans Nat (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero (kpBase i)) (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (kpBase i)) zero (kp_mis (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero (kpBase i) (kp_ne_dn (kpBase i) zero))
+        (@eq_trans Nat (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (kpBase i)) (upd m (add (mul ten six) one) (m (add (kpBase i) three)) (kpBase i)) zero (kp_mis (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (kpBase i) (kp_ne_dn (kpBase i) two))
+          (@eq_trans Nat (upd m (add (mul ten six) one) (m (add (kpBase i) three)) (kpBase i)) (m (kpBase i)) zero (kp_mis m (add (mul ten six) one) (m (add (kpBase i) three)) (kpBase i) (kp_ne61r i zero)) (kp_old0 m i three inv ph kp_n32)))))
+    zero (kp_ev n (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero) (succ (kpBase i)) zero e (kp_hit (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero)) (fun (P : Bit -> Prop) (p : P yes) => p) kp_n02
+    (kp_ev n (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero) (add (kpBase i) two) (m (add (kpBase i) two)) e
+      (@eq_trans Nat (upd (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero (add (kpBase i) two)) (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero))
+        (@eq_trans Nat (upd (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (add (kpBase i) two)) (upd m (add (mul ten six) one) (m (add (kpBase i) three)) (add (kpBase i) two)) (m (add (kpBase i) two)) (kp_mis (upd m (add (mul ten six) one) (m (add (kpBase i) three))) (add (kpBase i) three) zero (add (kpBase i) two) (kp_ne_dn (add (kpBase i) two) zero)) (kp_mis m (add (mul ten six) one) (m (add (kpBase i) three)) (add (kpBase i) two) (kp_ne61r i two)))))
+
+theorem kp_pres_self (i : Nat) (hi : Lt i four) (o : KPOp) (s t : MSt) (h : kpResult i o s t) (inv : KpValidAt (smem s) i) : KpPres (smem s) (smem t) i :=
+  h (KpPres (smem s) (smem t) i)
+    (fun (p : And (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) =>
+      kpopInd (fun (o : KPOp) => kpAllowed i o s -> kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t) -> KpPres (smem s) (smem t) i)
+        (fun (a : kpAllowed i kpStage s) (e : kpEffect i kpStage (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) =>
+          kp_pr_stage (smem s) (smem t) i (sregs s zero) inv (kpa_ph (kpBound kpStage) i kpStage s a) (kpa_gen (kpBound kpStage) i kpStage s a) (kpa_le (kpBound kpStage) i kpStage s a)
+            (@and_right (Eq Nat (sregs t (add ten six)) (add (sregs s zero) one)) (Eq Heap (smem t) (upd (upd (smem s) (add (kpBase i) two) (add (sregs s zero) one)) (succ (kpBase i)) one)) e))
+        (fun (a : kpAllowed i kpFinish s) (e : kpEffect i kpFinish (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) =>
+          e (KpPres (smem s) (smem t) i)
+            (fun (q : And (Le kp136 (sregs s one)) (And (Le (sregs s one) (kpDst i)) (And (Eq Nat (sregs t (add ten six)) one) (Ex Heap (fun (v : Heap) => And (kpCopied i (smem s) v) (Eq Heap (smem t) (upd (upd v (succ (kpBase i)) two) (kpBase i) one))))))) =>
+              @and_right (Eq Nat (sregs t (add ten six)) one) (Ex Heap (fun (v : Heap) => And (kpCopied i (smem s) v) (Eq Heap (smem t) (upd (upd v (succ (kpBase i)) two) (kpBase i) one)))) (@and_right (Le (sregs s one) (kpDst i)) (And (Eq Nat (sregs t (add ten six)) one) (Ex Heap (fun (v : Heap) => And (kpCopied i (smem s) v) (Eq Heap (smem t) (upd (upd v (succ (kpBase i)) two) (kpBase i) one))))) (@and_right (Le kp136 (sregs s one)) (And (Le (sregs s one) (kpDst i)) (And (Eq Nat (sregs t (add ten six)) one) (Ex Heap (fun (v : Heap) => And (kpCopied i (smem s) v) (Eq Heap (smem t) (upd (upd v (succ (kpBase i)) two) (kpBase i) one)))))) q)) (KpPres (smem s) (smem t) i)
+                (fun (v : Heap) (r : And (kpCopied i (smem s) v) (Eq Heap (smem t) (upd (upd v (succ (kpBase i)) two) (kpBase i) one))) =>
+                  kp_pr_acc (smem s) (smem t) v i hi inv (@and_left (kpCopied i (smem s) v) (Eq Heap (smem t) (upd (upd v (succ (kpBase i)) two) (kpBase i) one)) r) (@and_right (kpCopied i (smem s) v) (Eq Heap (smem t) (upd (upd v (succ (kpBase i)) two) (kpBase i) one)) r)))
+            (fun (q : And (Not (And (Le kp136 (sregs s one)) (Le (sregs s one) (kpDst i)))) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (upd (smem s) (succ (kpBase i)) zero)))) =>
+              kp_pr_rej (smem s) (smem t) i inv (kpa_ph (kpBound kpFinish) i kpFinish s a)
+                (@and_right (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (upd (smem s) (succ (kpBase i)) zero)) (@and_right (Not (And (Le kp136 (sregs s one)) (Le (sregs s one) (kpDst i)))) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (upd (smem s) (succ (kpBase i)) zero))) q))))
+        (fun (a : kpAllowed i kpExit s) (e : kpEffect i kpExit (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) =>
+          kp_pr_exit (smem s) (smem t) i (sregs s one) inv (@and_right (Eq Nat (sregs t (add ten six)) one) (Eq Heap (smem t) (upd (upd (upd (smem s) (kpBase i) zero) (add (kpBase i) three) (sregs s one)) (succ (kpBase i)) three)) e))
+        (fun (a : kpAllowed i kpReap s) (e : kpEffect i kpReap (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) =>
+          kp_pr_reap (smem s) (smem t) i inv (kpa_ph (kpBound kpReap) i kpReap s a) (@and_right (Eq Nat (sregs t (add ten six)) one) (Eq Heap (smem t) (upd (upd (upd (smem s) (add (mul ten six) one) (smem s (add (kpBase i) three))) (add (kpBase i) three) zero) (succ (kpBase i)) zero)) e))
+        o (@and_left (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) p) (@and_right (kpAllowed i o s) (kpEffect i o (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) p))
+    (fun (p : And (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)))) =>
+      @eq_subst Heap (smem s) (smem t) (fun (z : Heap) => KpPres (smem s) z i)
+        (@eq_symm Heap (smem t) (smem s) (@and_right (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)) (@and_right (Not (kpAllowed i o s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))) p)))
+        (kp_mk (smem s) (smem s) i inv (le_refl (smem s (add (kpBase i) two)))))
+theorem kp_pres_oth (i : Nat) (hi : Lt i four) (o : KPOp) (s t : MSt) (h : kpResult i o s t) (k : Nat) (hk : Lt k four) (ne : Not (Eq Nat k i)) (inv : KpValidAt (smem s) k) : KpPres (smem s) (smem t) k :=
+  @and_intro (KpValidAt (smem t) k) (Le (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two)))
+    (@eq_subst Nat (smem s (kpBase k)) (smem t (kpBase k)) (fun (z : Nat) => KpVA3 z (smem t (succ (kpBase k))) (smem t (add (kpBase k) two))) (@eq_symm Nat (smem t (kpBase k)) (smem s (kpBase k)) (kp_other i hi o s t h k hk ne zero (fun (P : Bit -> Prop) (p : P yes) => p)))
+      (@eq_subst Nat (smem s (succ (kpBase k))) (smem t (succ (kpBase k))) (fun (z : Nat) => KpVA3 (smem s (kpBase k)) z (smem t (add (kpBase k) two))) (@eq_symm Nat (smem t (succ (kpBase k))) (smem s (succ (kpBase k))) (kp_other i hi o s t h k hk ne one (fun (P : Bit -> Prop) (p : P yes) => p)))
+        (@eq_subst Nat (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two)) (fun (z : Nat) => KpVA3 (smem s (kpBase k)) (smem s (succ (kpBase k))) z) (@eq_symm Nat (smem t (add (kpBase k) two)) (smem s (add (kpBase k) two)) (kp_other i hi o s t h k hk ne two (fun (P : Bit -> Prop) (p : P yes) => p))) inv)))
+    (le_of_eq (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two)) (@eq_symm Nat (smem t (add (kpBase k) two)) (smem s (add (kpBase k) two)) (kp_other i hi o s t h k hk ne two (fun (P : Bit -> Prop) (p : P yes) => p))))
+theorem kp_preserve (i : Nat) (hi : Lt i four) (o : KPOp) (s t : MSt) (h : kpResult i o s t) (inv : KpValid (smem s)) : forall (k : Nat), Lt k four -> KpPres (smem s) (smem t) k :=
+  fun (k : Nat) (hk : Lt k four) =>
+    bit_cases (beq k i) (KpPres (smem s) (smem t) k)
+      (fun (hy : Same (beq k i) yes) => @eq_subst Nat i k (fun (z : Nat) => KpPres (smem s) (smem t) z) (@eq_symm Nat k i (beq_sound k i hy)) (kp_pres_self i hi o s t h (inv i hi)))
+      (fun (hn : Same (beq k i) no) => kp_pres_oth i hi o s t h k hk (fun (e : Eq Nat k i) => bit_no_not (beq k i) hn (beq_complete k i e) Falsity) (inv k hk))
+
+# Lean `history`: serialized calls (any slot, op and arguments) keep Valid and never lower a generation.
+def KpGenLe : Heap -> Heap -> Prop := fun (a b : Heap) => forall (k : Nat), Lt k four -> Le (a (add (kpBase k) two)) (b (add (kpBase k) two))
+def KpHistP : Heap -> Heap -> Prop := fun (a b : Heap) => And (KpValid b) (KpGenLe a b)
+def KpHist : Heap -> Heap -> Prop := fun (a b : Heap) => forall (P : Heap -> Prop), P a ->
+  (forall (s t : MSt) (i : Nat) (o : KPOp) (c : Cost), Lt i four -> P (smem s) -> KpCode (process i o) s t c -> P (smem t)) -> P b
+theorem kp_fits (i : Nat) (hi : Lt i four) : Le (add (kpDst i) eight) kpC := kp_slots (fun (n : Nat) => Le (add (kpDst n) eight) kpC) kp_fits0 kp_fits1 kp_fits2 kp_fits3 i hi
+theorem kp_hist_step (a : Heap) (s t : MSt) (i : Nat) (o : KPOp) (c : Cost) (hi : Lt i four) (ih : KpHistP a (smem s)) (run : KpCode (process i o) s t c) : KpHistP a (smem t) :=
+  @and_intro (KpValid (smem t)) (KpGenLe a (smem t))
+    (fun (k : Nat) (hk : Lt k four) => @and_left (KpValidAt (smem t) k) (Le (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two))) (kp_preserve i hi o s t (kp_contract_all i (kp_fits i hi) o s t c run) (@and_left (KpValid (smem s)) (KpGenLe a (smem s)) ih) k hk))
+    (fun (k : Nat) (hk : Lt k four) => le_trans (a (add (kpBase k) two)) (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two)) (@and_right (KpValid (smem s)) (KpGenLe a (smem s)) ih k hk)
+      (@and_right (KpValidAt (smem t) k) (Le (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two))) (kp_preserve i hi o s t (kp_contract_all i (kp_fits i hi) o s t c run) (@and_left (KpValid (smem s)) (KpGenLe a (smem s)) ih) k hk)))
+theorem kp_history (a b : Heap) (h : KpHist a b) (inv : KpValid a) : KpHistP a b :=
+  h (KpHistP a) (@and_intro (KpValid a) (KpGenLe a a) inv (fun (k : Nat) (hk : Lt k four) => le_refl (a (add (kpBase k) two)))) (kp_hist_step a)
+
+# Lean `reuse`: after a successful stage, any later call with the old token is a no-op.
+theorem kp_stage_gen (i : Nat) (s t : MSt) (h : kpResult i kpStage s t) (ok : Not (Eq Nat (sregs t (add ten six)) zero)) : Eq Nat (smem t (add (kpBase i) two)) (add (sregs s zero) one) :=
+  h (Eq Nat (smem t (add (kpBase i) two)) (add (sregs s zero) one))
+    (fun (p : And (kpAllowed i kpStage s) (kpEffect i kpStage (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t))) =>
+      kp_ev (smem t) (upd (upd (smem s) (add (kpBase i) two) (add (sregs s zero) one)) (succ (kpBase i)) one) (add (kpBase i) two) (add (sregs s zero) one) (@and_right (Eq Nat (sregs t (add ten six)) (add (sregs s zero) one)) (Eq Heap (smem t) (upd (upd (smem s) (add (kpBase i) two) (add (sregs s zero) one)) (succ (kpBase i)) one)) (@and_right (kpAllowed i kpStage s) (kpEffect i kpStage (smem s) (sregs s zero) (sregs s one) (sregs t (add ten six)) (smem t)) p))
+        (@eq_trans Nat (upd (upd (smem s) (add (kpBase i) two) (add (sregs s zero) one)) (succ (kpBase i)) one (add (kpBase i) two)) (upd (smem s) (add (kpBase i) two) (add (sregs s zero) one) (add (kpBase i) two)) (add (sregs s zero) one) (kp_mis (upd (smem s) (add (kpBase i) two) (add (sregs s zero) one)) (succ (kpBase i)) one (add (kpBase i) two) (kp_ne_up (succ (kpBase i)) zero)) (kp_hit (smem s) (add (kpBase i) two) (add (sregs s zero) one))))
+    (fun (p : And (Not (kpAllowed i kpStage s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)))) =>
+      ok (@and_left (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s)) (@and_right (Not (kpAllowed i kpStage s)) (And (Eq Nat (sregs t (add ten six)) zero) (Eq Heap (smem t) (smem s))) p)) (Eq Nat (smem t (add (kpBase i) two)) (add (sregs s zero) one)))
+theorem kp_reuse (i : Nat) (hi : Lt i four) (s t u v : MSt) (o : KPOp) (c d : Cost) (inv : KpValid (smem s))
+    (start : KpCode (process i kpStage) s t c) (ok : Not (Eq Nat (sregs t (add ten six)) zero)) (later : KpHist (smem t) (smem u)) (old : Eq Nat (sregs u zero) (sregs s zero))
+    (run : KpCode (process i o) u v d) : KpNoop u v :=
+  kp_stale i (kp_fits i hi) o u v d run
+    (fun (e : Eq Nat (sregs u zero) (smem u (add (kpBase i) two))) => lt_irrefl (sregs s zero) Falsity
+      (kp_le_r (succ (sregs s zero)) (sregs s zero) (smem u (add (kpBase i) two)) (@eq_trans Nat (sregs s zero) (sregs u zero) (smem u (add (kpBase i) two)) (@eq_symm Nat (sregs u zero) (sregs s zero) old) e)
+        (kp_le_l (succ (sregs s zero)) (smem t (add (kpBase i) two)) (smem u (add (kpBase i) two)) (@eq_symm Nat (smem t (add (kpBase i) two)) (add (sregs s zero) one) (kp_stage_gen i s t (kp_contract_stage i s t c start) ok))
+          (@and_right (KpValid (smem u)) (KpGenLe (smem t) (smem u)) (kp_history (smem t) (smem u) later (fun (k : Nat) (hk : Lt k four) => @and_left (KpValidAt (smem t) k) (Le (smem s (add (kpBase k) two)) (smem t (add (kpBase k) two))) (kp_preserve i hi kpStage s t (kp_contract_stage i s t c start) inv k hk))) i hi))))
