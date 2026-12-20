@@ -1,0 +1,104 @@
+import KAdmissionSafe
+# Port of the last three FormLang/Sys/KAdmission.lean theorems: layout,
+# Allowed.bounds and valid_empty. Lean `Tenant := Fin 65536` is a Nat `t`
+# with `Lt t kaTenants` where the bound is used. maxWord is compared to the
+# arena end through binary subtraction (nsub_sound), never in unary.
+
+# Arena end (row 65536) fits in a 64-bit word.
+theorem ka_arena_le_max : Le kaArenaWords maxWord :=
+  @eq_subst Nat (val kaArenaN) kaArenaWords (fun (z : Nat) => Le z maxWord)
+    (@eq_symm Nat kaArenaWords (val kaArenaN) (@eq_trans Nat kaArenaWords (row (val (pow2N ka16))) (val kaArenaN)
+        (@eq_congr Nat Nat kaTenants (val (pow2N ka16)) row (@eq_symm Nat (val (pow2N ka16)) kaTenants (kval_pow2N ka16)))
+        (@eq_trans Nat (row (val (pow2N ka16))) (val (rowN (pow2N ka16))) (val kaArenaN)
+          (@eq_symm Nat (val (rowN (pow2N ka16))) (row (val (pow2N ka16))) (v_row (pow2N ka16)))
+          (@eq_congr N Nat (rowN (pow2N ka16)) kaArenaN val (@eq_refl N kaArenaN)))))
+    (@eq_subst Nat (add (natSub (val kaArenaN) maxWord) maxWord) maxWord (fun (z : Nat) => Le (val kaArenaN) z)
+      (@eq_subst Nat zero (natSub (val kaArenaN) maxWord) (fun (z : Nat) => Eq Nat (add z maxWord) maxWord)
+        (@eq_trans Nat zero (val (nsub kaArenaN kaMaxN)) (natSub (val kaArenaN) maxWord) (@eq_refl Nat zero) (nsub_sound kaArenaN kaMaxN))
+        (zero_add maxWord))
+      (le_sub_add (val kaArenaN) maxWord))
+
+theorem ka_cur_lt (t : Nat) : Lt CUR (rec t) :=
+  le_trans (succ CUR) TT (rec t) decide (le_add_r TT (mul t four))
+
+theorem ka_rec_row (t : Nat) (h : Lt t kaTenants) : Le (add (rec t) four) (row t) :=
+  le_trans (add (rec t) four) (rec kaTenants) (row t)
+    (@eq_subst Nat (add TT (add (mul t four) four)) (add (rec t) four) (fun (z : Nat) => Le z (rec kaTenants))
+      (@eq_symm Nat (add (rec t) four) (add TT (add (mul t four) four)) (add_assoc TT (mul t four) four))
+      (@eq_subst Nat (mul (succ t) four) (add (mul t four) four) (fun (z : Nat) => Le (add TT z) (rec kaTenants))
+        (succ_mul t four)
+        (add_le_add_l (mul (succ t) four) (mul kaTenants four) TT (mul_le_mul_r four (succ t) kaTenants h))))
+    (le_add_r (rec kaTenants) (mul seven t))
+
+theorem ka_row_slot (t : Nat) : forall (b : Bit), Lt (row t) (kaslot t b) :=
+  bitInd (fun (b : Bit) => Lt (row t) (kaslot t b))
+    (add_le_add_l one four (row t) decide)
+    (le_refl (succ (row t)))
+
+def KaLayout : Nat -> Bit -> Prop := fun (t : Nat) (b : Bit) =>
+  And (Lt CUR (rec t)) (And (Le (add (rec t) four) (row t)) (And (Lt (row t) (kaslot t b))
+  (And (Lt (add (kaslot t b) two) (add (row t) seven)) (Le (add (row t) seven) maxWord))))
+
+# Lean `layout`.
+theorem kaLayout (t : Nat) (b : Bit) (h : Lt t kaTenants) : KaLayout t b :=
+  fun (R : Prop) (k : Lt CUR (rec t) -> And (Le (add (rec t) four) (row t)) (And (Lt (row t) (kaslot t b)) (And (Lt (add (kaslot t b) two) (add (row t) seven)) (Le (add (row t) seven) maxWord))) -> R) =>
+  k (ka_cur_lt t)
+   (fun (R2 : Prop) (k2 : Le (add (rec t) four) (row t) -> And (Lt (row t) (kaslot t b)) (And (Lt (add (kaslot t b) two) (add (row t) seven)) (Le (add (row t) seven) maxWord)) -> R2) =>
+    k2 (ka_rec_row t h)
+     (fun (R3 : Prop) (k3 : Lt (row t) (kaslot t b) -> And (Lt (add (kaslot t b) two) (add (row t) seven)) (Le (add (row t) seven) maxWord) -> R3) =>
+      k3 (ka_row_slot t b)
+       (fun (R4 : Prop) (k4 : Lt (add (kaslot t b) two) (add (row t) seven) -> Le (add (row t) seven) maxWord -> R4) =>
+        k4 (ka_slot_lt t b) (le_trans (add (row t) seven) kaArenaWords maxWord (ka_row7 t h) ka_arena_le_max))))
+
+def KaBounds : Nat -> Bit -> MSt -> Prop := fun (t : Nat) (b : Bit) (s : MSt) =>
+  And (Le (add (sregs s zero) one) maxWord) (Le (add (sregs s one) (smem s (add (kaslot t (notB b)) two))) maxWord)
+def kaQ : Nat -> Bit -> MSt -> Prop := fun (t : Nat) (b : Bit) (s : MSt) => Le (add (sregs s one) (smem s (add (kaslot t (notB b)) two))) (smem s (row t))
+def kaT6 : Nat -> Bit -> KOp -> MSt -> Prop := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) => And (kaQ t b s) (Eq Nat (smem s (add (kaslot t b) two)) (pick Nat (kIsRes op) zero (sregs s one)))
+def kaT5 : Nat -> Bit -> KOp -> MSt -> Prop := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) => And (Le (smem s (row t)) maxWord) (kaT6 t b op s)
+def kaT4 : Nat -> Bit -> KOp -> MSt -> Prop := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) => And (Lt zero (sregs s one)) (kaT5 t b op s)
+def kaT3 : Nat -> Bit -> KOp -> MSt -> Prop := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) => And (Lt (sregs s zero) maxWord) (kaT4 t b op s)
+def kaT2 : Nat -> Bit -> KOp -> MSt -> Prop := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) => And (Eq Nat (smem s (add (kaslot t b) one)) (sregs s zero)) (kaT3 t b op s)
+def kaT1 : Nat -> Bit -> KOp -> MSt -> Prop := fun (t : Nat) (b : Bit) (op : KOp) (s : MSt) => And (Eq Nat (smem s (kaslot t b)) (kBefore op)) (kaT2 t b op s)
+
+# Lean `Allowed.bounds`.
+theorem kaAllowed_bounds (t : Nat) (b : Bit) (op : KOp) (s : MSt) (h : Allowed t b op s) : KaBounds t b s :=
+  h (KaBounds t b s) (fun (h1 : Eq Nat (smem s CUR) (rec t)) (r1 : kaT1 t b op s) =>
+   r1 (KaBounds t b s) (fun (h2 : Eq Nat (smem s (kaslot t b)) (kBefore op)) (r2 : kaT2 t b op s) =>
+    r2 (KaBounds t b s) (fun (h3 : Eq Nat (smem s (add (kaslot t b) one)) (sregs s zero)) (r3 : kaT3 t b op s) =>
+     r3 (KaBounds t b s) (fun (he : Lt (sregs s zero) maxWord) (r4 : kaT4 t b op s) =>
+      r4 (KaBounds t b s) (fun (h5 : Lt zero (sregs s one)) (r5 : kaT5 t b op s) =>
+       r5 (KaBounds t b s) (fun (hc : Le (smem s (row t)) maxWord) (r6 : kaT6 t b op s) =>
+        r6 (KaBounds t b s) (fun (hb : kaQ t b s) (h8 : Eq Nat (smem s (add (kaslot t b) two)) (pick Nat (kIsRes op) zero (sregs s one))) =>
+         fun (R : Prop) (k : Le (add (sregs s zero) one) maxWord -> Le (add (sregs s one) (smem s (add (kaslot t (notB b)) two))) maxWord -> R) =>
+          k he (le_trans (add (sregs s one) (smem s (add (kaslot t (notB b)) two))) (smem s (row t)) maxWord hb hc))))))))
+
+def KaEmpty : Heap -> Prop := fun (m : Heap) => forall (t : Nat) (b : Bit),
+  And (Eq Nat (m (kaslot t b)) zero) (And (Eq Nat (m (add (kaslot t b) one)) zero) (Eq Nat (m (add (kaslot t b) two)) zero))
+
+theorem ka_vs_zero : kaVS zero zero zero :=
+  fun (R : Prop) (k : Le zero two -> And (Iff (Eq Nat zero zero) (Eq Nat zero zero)) (And (Le zero maxWord) (Not (Eq Nat zero zero) -> Lt zero maxWord)) -> R) =>
+   k decide (fun (R2 : Prop) (k2 : Iff (Eq Nat zero zero) (Eq Nat zero zero) -> And (Le zero maxWord) (Not (Eq Nat zero zero) -> Lt zero maxWord) -> R2) =>
+    k2 (fun (R3 : Prop) (k3 : (Eq Nat zero zero -> Eq Nat zero zero) -> (Eq Nat zero zero -> Eq Nat zero zero) -> R3) => k3 (fun (x : Eq Nat zero zero) => x) (fun (x : Eq Nat zero zero) => x))
+     (fun (R4 : Prop) (k4 : Le zero maxWord -> (Not (Eq Nat zero zero) -> Lt zero maxWord) -> R4) =>
+      k4 decide (fun (n : Not (Eq Nat zero zero)) => n (@eq_refl Nat zero) (Lt zero maxWord))))
+
+theorem ka_vslot_empty (m : Heap) (p : Nat) (h : And (Eq Nat (m p) zero) (And (Eq Nat (m (add p one)) zero) (Eq Nat (m (add p two)) zero))) : kaVSlot m p :=
+  h (kaVSlot m p) (fun (a : Eq Nat (m p) zero) (r : And (Eq Nat (m (add p one)) zero) (Eq Nat (m (add p two)) zero)) =>
+   r (kaVSlot m p) (fun (b : Eq Nat (m (add p one)) zero) (c : Eq Nat (m (add p two)) zero) =>
+    @eq_subst Nat zero (m p) (fun (x : Nat) => kaVS x (m (add p one)) (m (add p two))) (@eq_symm Nat (m p) zero a)
+     (@eq_subst Nat zero (m (add p one)) (fun (y : Nat) => kaVS zero y (m (add p two))) (@eq_symm Nat (m (add p one)) zero b)
+      (@eq_subst Nat zero (m (add p two)) (fun (z : Nat) => kaVS zero zero z) (@eq_symm Nat (m (add p two)) zero c) ka_vs_zero))))
+
+theorem ka_sum_empty (m : Heap) (t : Nat) (e : KaEmpty m) : Le (add (m (add (kaslot t no) two)) (m (add (kaslot t yes) two))) (m (row t)) :=
+  @eq_subst Nat zero (m (add (kaslot t no) two)) (fun (x : Nat) => Le (add x (m (add (kaslot t yes) two))) (m (row t)))
+   (@eq_symm Nat (m (add (kaslot t no) two)) zero (@and_right (Eq Nat (m (add (kaslot t no) one)) zero) (Eq Nat (m (add (kaslot t no) two)) zero) (@and_right (Eq Nat (m (kaslot t no)) zero) (And (Eq Nat (m (add (kaslot t no) one)) zero) (Eq Nat (m (add (kaslot t no) two)) zero)) (e t no))))
+   (@eq_subst Nat zero (m (add (kaslot t yes) two)) (fun (y : Nat) => Le (add zero y) (m (row t)))
+    (@eq_symm Nat (m (add (kaslot t yes) two)) zero (@and_right (Eq Nat (m (add (kaslot t yes) one)) zero) (Eq Nat (m (add (kaslot t yes) two)) zero) (@and_right (Eq Nat (m (kaslot t yes)) zero) (And (Eq Nat (m (add (kaslot t yes) one)) zero) (Eq Nat (m (add (kaslot t yes) two)) zero)) (e t yes))))
+    (le_zero (m (row t))))
+
+# Lean `valid_empty`.
+theorem kaValid_empty (m : Heap) (cap : forall (t : Nat), Le (m (row t)) maxWord) (e : KaEmpty m) : kaValid m :=
+  fun (t : Nat) (ht : Lt t kaTenants) =>
+   fun (R : Prop) (k : Le (m (row t)) maxWord -> And (Le (add (m (add (kaslot t no) two)) (m (add (kaslot t yes) two))) (m (row t))) (forall (b : Bit), kaVSlot m (kaslot t b)) -> R) =>
+    k (cap t) (fun (R2 : Prop) (k2 : Le (add (m (add (kaslot t no) two)) (m (add (kaslot t yes) two))) (m (row t)) -> (forall (b : Bit), kaVSlot m (kaslot t b)) -> R2) =>
+     k2 (ka_sum_empty m t e) (fun (b : Bit) => ka_vslot_empty m (kaslot t b) (e t b)))
