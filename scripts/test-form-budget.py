@@ -278,9 +278,20 @@ def iota_memo(binary):
         # Still a refutation: 2^3 < 16.
         r = run(binary, source, LEB.format(e='(succ (succ (succ zero)))') + ok)
         assert r.returncode != 0 and 'le failed type checking' in r.stderr, r
-        # Mutant: no iota memo.
+        # The closed-body beta shortcut can now discard s without doing
+        # the recursive work, even with the iota cache disabled. Demand s
+        # by cases, returning r j in either branch. Keep the original
+        # positive and refutation above, and distinguish the cache itself.
+        strict = LEB.replace('=> r j) n',
+                             '=> natRec (fun (v : Nat) => Nat) (r j) '
+                             '(fun (u t : Nat) => r j) s) n')
+        assert strict != LEB
+        r = run(binary, source, strict.format(e='n8') + ok)
+        assert 'checked le by term' in r.stdout, r
+        r = run(binary, source, strict.format(e='(succ (succ (succ zero)))') + ok)
+        assert r.returncode != 0 and 'le failed type checking' in r.stderr, r
         bad = build_mutant(binary, tmp, 'if a < 2600000 goto iota_plain\n', 'goto iota_plain\n')
-        r = run(bad, source, LEB.format(e='n8') + ok)
+        r = run(bad, source, strict.format(e='n8') + ok)
         assert r.returncode != 0 and BUDGET in r.stderr, r
     print('PASS: iota contractions are memoized, leb k n is not binomial')
 
