@@ -22,6 +22,7 @@ scripts/formboot/test.sh
 scripts/check-boot-refinement.sh
 scripts/check-service-proofs.sh .lake/serverless/paired.elf
 ./form --check FormLang/KPagesInventory.form
+./form --check FormLang/KPagesKA3.form   # likewise KA4..KA8
 nm -g --defined-only .lake/serverless/{paired.elf,form.so}
 nm -n .lake/serverless/paired.elf
 ```
@@ -72,8 +73,10 @@ Neither test alone verifies the linker or the x86 calling context.
 
 `scripts/kpages/inventory.py` checks global and weak symbols, sizes, file
 offsets and RX mappings against the Form registry
-`FormLang/KPagesInventory.form` (offsets and three sizes proved by
-`--check`, the six kadmission sizes observed by `--eval`) plus fixed
+`FormLang/KPagesInventory.form` (offsets and all nine sizes proved by
+`--check`: three there, the six kadmission sizes in `KPagesKA3..8.form`
+from the generic encoder length theorem `ImgLen.il_enc_len`; `--eval`
+remains a cross-check) plus fixed
 `_start`, `stackA/B` and `dataA/B`. It rejects added, removed and renamed
 exports using GNU tools. Inspect local assembly too: boot, long-mode entry,
 trap stubs, interrupt/resume, `start_service`, `end_service`, `user_entry`,

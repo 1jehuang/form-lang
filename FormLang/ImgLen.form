@@ -1,0 +1,190 @@
+import ImgPos
+
+# Byte length of ImgObject.ioCode, by induction (no evaluation of bytes).
+# il_len: whenever ioEncF P T l k succeeds, its output has xbl l bytes, the
+#   sum of the per-instruction lengths xblen (displacement independent).
+# il_ok: ioEncF P (ioPos P) l k succeeds whenever the cheap per-instruction
+#   check ilChk holds (branch range brOk, non-branch encodability) and the
+#   whole program has fewer than 2^31 bytes (rel32 offsets fit).
+# il_code: the two combined for ioCode, stated as the kp_sizeN-style count
+#   ilN (Nat -> N via kaInc) of ArchPairedGen.pg_br.
+
+def ilGet : BR -> Bytes := brRec (fun (r : BR) => Bytes) (fun (l : Bytes) => l) bsnil
+theorem il_err (bs : Bytes) (h : Eq BR brerr (brok bs)) (P : Prop) : P := holds_no (eq_same no yes (@eq_congr BR Bit brerr (brok bs) ipOk h)) P
+theorem bind_inv (f : Bytes -> BR) (B : Bytes) : forall (r : BR), Eq BR (bbind r f) (brok B) ->
+    And (Eq BR r (brok (ilGet r))) (Eq BR (f (ilGet r)) (brok B)) :=
+  ipBrInd (fun (r : BR) => Eq BR (bbind r f) (brok B) -> And (Eq BR r (brok (ilGet r))) (Eq BR (f (ilGet r)) (brok B)))
+    (fun (l : Bytes) (h : Eq BR (f l) (brok B)) => @and_intro (Eq BR (brok l) (brok l)) (Eq BR (f l) (brok B)) (eq_refl (brok l)) h)
+    (fun (h : Eq BR brerr (brok B)) => il_err B h (And (Eq BR brerr (brok (ilGet brerr))) (Eq BR (f (ilGet brerr)) (brok B))))
+theorem len_app (q : Bytes) : forall (b : Bytes), Eq Nat (bslen (bsapp b q)) (add (bslen b) (bslen q)) :=
+  bytesInd (fun (b : Bytes) => Eq Nat (bslen (bsapp b q)) (add (bslen b) (bslen q)))
+    (@eq_symm Nat (add zero (bslen q)) (bslen q) (zero_add (bslen q)))
+    (fun (x : N) (t : Bytes) (ih : Eq Nat (bslen (bsapp t q)) (add (bslen t) (bslen q))) =>
+      @eq_trans Nat (succ (bslen (bsapp t q))) (succ (add (bslen t) (bslen q))) (add (succ (bslen t)) (bslen q))
+        (@eq_congr Nat Nat (bslen (bsapp t q)) (add (bslen t) (bslen q)) succ ih)
+        (@eq_symm Nat (add (succ (bslen t)) (bslen q)) (succ (add (bslen t) (bslen q))) (succ_add (bslen q) (bslen t))))
+def xbl : XL -> Nat := xlRec (fun (l : XL) => Nat) zero (fun (i : XI) (t : XL) (r : Nat) => add (xblen i) r)
+def ilNJ : XI -> Bit := fun (i : XI) => pick Bit (ioIsJ i) yes (ipOk (xenc (ofNat zero) i))
+def ilChk : XL -> XL -> Nat -> Bit := fun (P : XL) => xlRec (fun (l : XL) => Nat -> Bit) (fun (k : Nat) => yes)
+  (fun (i : XI) (t : XL) (r : Nat -> Bit) (k : Nat) => andB (brOk P k i) (andB (ilNJ i) (r (succ k))))
+
+# ---- Length.
+def ILX : XI -> Prop := fun (i : XI) => forall (T : IWL) (k : Nat) (b : Bytes), Eq BR (ioXenc T k i) (brok b) -> Eq Nat (xblen i) (bslen b)
+theorem il_nj (i : XI) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) i) (brok b)) : Eq Nat (xblen i) (bslen b) :=
+  @eq_congr BR Nat (xenc (ofNat zero) i) (brok b) (brRec (fun (r : BR) => Nat) bslen zero) h
+theorem il_jb (E : Bytes) (b : Bytes) (n : Nat) (hn : Eq Nat (bslen E) n) (c1 c2 : Bit) (h : Eq BR (pick BR c1 (pick BR c2 (brok E) brerr) brerr) (brok b)) : Eq Nat n (bslen b) :=
+  ip_pinv (pick BR c2 (brok E) brerr) b c1 h (Eq Nat n (bslen b))
+    (fun (h1 : Eq Bit c1 yes) (h2 : Eq BR (pick BR c2 (brok E) brerr) (brok b)) =>
+      ip_pinv (brok E) b c2 h2 (Eq Nat n (bslen b))
+        (fun (h3 : Eq Bit c2 yes) (h4 : Eq BR (brok E) (brok b)) =>
+          @eq_subst Nat (bslen E) n (fun (z : Nat) => Eq Nat z (bslen b)) hn
+            (@eq_congr BR Nat (brok E) (brok b) (fun (r : BR) => bslen (ilGet r)) h4)))
+theorem il_x : forall (i : XI), ILX i :=
+  xiInd ILX
+    (fun (rd n : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xmovI rd n)) (brok b)) => il_nj (xmovI rd n) T k b h)
+    (fun (rd a c : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xlea rd a c)) (brok b)) => il_nj (xlea rd a c) T k b h)
+    (fun (rd a c : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xleaS rd a c)) (brok b)) => il_nj (xleaS rd a c) T k b h)
+    (fun (rd ra : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xld rd ra)) (brok b)) => il_nj (xld rd ra) T k b h)
+    (fun (ra rs : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xst ra rs)) (brok b)) => il_nj (xst ra rs) T k b h)
+    (fun (rd rs : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xmovR rd rs)) (brok b)) => il_nj (xmovR rd rs) T k b h)
+    (fun (rd : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xzero rd)) (brok b)) => il_nj (xzero rd) T k b h)
+    (fun (rd rs : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xsubR rd rs)) (brok b)) => il_nj (xsubR rd rs) T k b h)
+    (fun (rd rs : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xcmovb rd rs)) (brok b)) => il_nj (xcmovb rd rs) T k b h)
+    (fun (r : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xtest r)) (brok b)) => il_nj (xtest r) T k b h)
+    (fun (o : Int) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (ioXenc T k (xjz o)) (brok b)) =>
+      il_jb (bsapp (ioJPre (xjz o)) (le (lowK u32 (nadd (nadd (ioNth T (ipTA k o)) (ioNotK u32 (ioNth T (succ k)))) (n1 nz))) four)) b (xblen (xjz o))
+        (eq_refl (xblen (xjz o)))
+        (notB (xle (pow2N u31) (ioNth T (ipTA k o)))) (notB (xle (pow2N u31) (ioNth T (succ k)))) h)
+    (fun (o : Int) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (ioXenc T k (xjmp o)) (brok b)) =>
+      il_jb (bsapp (ioJPre (xjmp o)) (le (lowK u32 (nadd (nadd (ioNth T (ipTA k o)) (ioNotK u32 (ioNth T (succ k)))) (n1 nz))) four)) b (xblen (xjmp o))
+        (eq_refl (xblen (xjmp o)))
+        (notB (xle (pow2N u31) (ioNth T (ipTA k o)))) (notB (xle (pow2N u31) (ioNth T (succ k)))) h)
+    (fun (r : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xpush r)) (brok b)) => il_nj (xpush r) T k b h)
+    (fun (r : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xpop r)) (brok b)) => il_nj (xpop r) T k b h)
+    (fun (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) xret) (brok b)) => il_nj xret T k b h)
+    (fun (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) xmfence) (brok b)) => il_nj xmfence T k b h)
+    (fun (w rd ra : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xldz w rd ra)) (brok b)) => il_nj (xldz w rd ra) T k b h)
+    (fun (w ra rs : N) (T : IWL) (k : Nat) (b : Bytes) (h : Eq BR (xenc (ofNat zero) (xstn w ra rs)) (brok b)) => il_nj (xstn w ra rs) T k b h)
+
+def ILL : XL -> IWL -> XL -> Prop := fun (P : XL) (T : IWL) (l : XL) => forall (k : Nat) (B : Bytes), Eq BR (ioEncF P T l k) (brok B) -> Eq Nat (bslen B) (xbl l)
+theorem il_len (P : XL) (T : IWL) : forall (l : XL), ILL P T l :=
+  xlInd (ILL P T)
+    (fun (k : Nat) (B : Bytes) (h : Eq BR (brok bsnil) (brok B)) => @eq_congr BR Nat (brok B) (brok bsnil) (fun (r : BR) => bslen (ilGet r)) (@eq_symm BR (brok bsnil) (brok B) h))
+    (fun (i : XI) (t : XL) (ih : ILL P T t) (k : Nat) (B : Bytes)
+         (h : Eq BR (pick BR (brOk P k i) (bbind (ioXenc T k i) (fun (c : Bytes) => bbind (ioEncF P T t (succ k)) (fun (q : Bytes) => brok (bsapp c q)))) brerr) (brok B)) =>
+      ip_pinv (bbind (ioXenc T k i) (fun (c : Bytes) => bbind (ioEncF P T t (succ k)) (fun (q : Bytes) => brok (bsapp c q)))) B (brOk P k i) h (Eq Nat (bslen B) (xbl (xlcons i t)))
+        (fun (h1 : Eq Bit (brOk P k i) yes) (h2 : Eq BR (bbind (ioXenc T k i) (fun (c : Bytes) => bbind (ioEncF P T t (succ k)) (fun (q : Bytes) => brok (bsapp c q)))) (brok B)) =>
+          (fun (a : And (Eq BR (ioXenc T k i) (brok (ilGet (ioXenc T k i)))) (Eq BR (bbind (ioEncF P T t (succ k)) (fun (q : Bytes) => brok (bsapp (ilGet (ioXenc T k i)) q))) (brok B))) =>
+            (fun (a2 : And (Eq BR (ioEncF P T t (succ k)) (brok (ilGet (ioEncF P T t (succ k))))) (Eq BR (brok (bsapp (ilGet (ioXenc T k i)) (ilGet (ioEncF P T t (succ k))))) (brok B))) =>
+              @eq_trans Nat (bslen B) (bslen (bsapp (ilGet (ioXenc T k i)) (ilGet (ioEncF P T t (succ k))))) (xbl (xlcons i t))
+                (@eq_congr BR Nat (brok B) (brok (bsapp (ilGet (ioXenc T k i)) (ilGet (ioEncF P T t (succ k))))) (fun (r : BR) => bslen (ilGet r))
+                  (@eq_symm BR (brok (bsapp (ilGet (ioXenc T k i)) (ilGet (ioEncF P T t (succ k))))) (brok B) (@and_right (Eq BR (ioEncF P T t (succ k)) (brok (ilGet (ioEncF P T t (succ k))))) (Eq BR (brok (bsapp (ilGet (ioXenc T k i)) (ilGet (ioEncF P T t (succ k))))) (brok B)) a2)))
+                (@eq_trans Nat (bslen (bsapp (ilGet (ioXenc T k i)) (ilGet (ioEncF P T t (succ k))))) (add (bslen (ilGet (ioXenc T k i))) (bslen (ilGet (ioEncF P T t (succ k))))) (add (xblen i) (xbl t))
+                  (len_app (ilGet (ioEncF P T t (succ k))) (ilGet (ioXenc T k i)))
+                  (@eq_trans Nat (add (bslen (ilGet (ioXenc T k i))) (bslen (ilGet (ioEncF P T t (succ k))))) (add (xblen i) (bslen (ilGet (ioEncF P T t (succ k))))) (add (xblen i) (xbl t))
+                    (@eq_congr Nat Nat (bslen (ilGet (ioXenc T k i))) (xblen i) (fun (z : Nat) => add z (bslen (ilGet (ioEncF P T t (succ k)))))
+                      (@eq_symm Nat (xblen i) (bslen (ilGet (ioXenc T k i))) (il_x i T k (ilGet (ioXenc T k i)) (@and_left (Eq BR (ioXenc T k i) (brok (ilGet (ioXenc T k i)))) (Eq BR (bbind (ioEncF P T t (succ k)) (fun (q : Bytes) => brok (bsapp (ilGet (ioXenc T k i)) q))) (brok B)) a))))
+                    (@eq_congr Nat Nat (bslen (ilGet (ioEncF P T t (succ k)))) (xbl t) (add (xblen i))
+                      (ih (succ k) (ilGet (ioEncF P T t (succ k))) (@and_left (Eq BR (ioEncF P T t (succ k)) (brok (ilGet (ioEncF P T t (succ k))))) (Eq BR (brok (bsapp (ilGet (ioXenc T k i)) (ilGet (ioEncF P T t (succ k))))) (brok B)) a2))))))
+            (bind_inv (fun (q : Bytes) => brok (bsapp (ilGet (ioXenc T k i)) q)) B (ioEncF P T t (succ k)) (@and_right (Eq BR (ioXenc T k i) (brok (ilGet (ioXenc T k i)))) (Eq BR (bbind (ioEncF P T t (succ k)) (fun (q : Bytes) => brok (bsapp (ilGet (ioXenc T k i)) q))) (brok B)) a)))
+          (bind_inv (fun (c : Bytes) => bbind (ioEncF P T t (succ k)) (fun (q : Bytes) => brok (bsapp c q))) B (ioXenc T k i) h2)))
+
+# ---- Success.
+theorem il_lt (a b c : Nat) (h : Le a b) (h2 : Lt b c) : Lt a c := le_trans (succ a) (succ b) c h h2
+def ILB : XL -> Prop := fun (P : XL) => forall (m : Nat), Le (bpos P m) (xbl P)
+theorem il_bpos : forall (P : XL), ILB P :=
+  xlInd ILB (fun (m : Nat) => le_refl zero)
+    (fun (i : XI) (t : XL) (ih : ILB t) (m : Nat) =>
+      nat_cases m (fun (j : Nat) => Le (bpos (xlcons i t) j) (xbl (xlcons i t)))
+        (le_zero (add (xblen i) (xbl t)))
+        (fun (j : Nat) => add_le_add_l (bpos t j) (xbl t) (xblen i) (ih j)))
+theorem il_fit (t : N) (h : Lt (val t) (pow2 u31)) : Eq Bit (notB (xle (pow2N u31) t)) yes :=
+  @eq_congr Bit Bit (xle (pow2N u31) t) no notB
+    (@eq_trans Bit (xle (pow2N u31) t) (leb (val (pow2N u31)) (val t)) no (xle_val (pow2N u31) t)
+      (@eq_subst Nat (pow2 u31) (val (pow2N u31)) (fun (z : Nat) => Eq Bit (leb z (val t)) no) (@eq_symm Nat (val (pow2N u31)) (pow2 u31) (ip_p2 u31))
+        (ip_nle (val t) (pow2 u31) h)))
+theorem il_at (P : XL) (m : Nat) (hm : Le m (xllen P)) (hs : Lt (xbl P) (pow2 u31)) : Eq Bit (notB (xle (pow2N u31) (ioNth (ioPos P) m))) yes :=
+  il_fit (ioNth (ioPos P) m)
+    (@eq_subst Nat (bpos P m) (val (ioNth (ioPos P) m)) (fun (z : Nat) => Lt z (pow2 u31)) (@eq_symm Nat (val (ioNth (ioPos P) m)) (bpos P m) (ip_pos P m hm))
+      (il_lt (bpos P m) (xbl P) (pow2 u31) (il_bpos P m) hs))
+theorem il_jok (E : Bytes) (c1 c2 : Bit) (h1 : Eq Bit c1 yes) (h2 : Eq Bit c2 yes) : Eq Bit (ipOk (pick BR c1 (pick BR c2 (brok E) brerr) brerr)) yes :=
+  @eq_subst Bit yes c1 (fun (c : Bit) => Eq Bit (ipOk (pick BR c (pick BR c2 (brok E) brerr) brerr)) yes) (@eq_symm Bit c1 yes h1)
+    (@eq_subst Bit yes c2 (fun (c : Bit) => Eq Bit (ipOk (pick BR yes (pick BR c (brok E) brerr) brerr)) yes) (@eq_symm Bit c2 yes h2) (eq_refl yes))
+def ILO : XL -> Nat -> XI -> Prop := fun (P : XL) (k : Nat) (i : XI) =>
+  Eq Bit (brOk P k i) yes -> Eq Bit (ilNJ i) yes -> Lt k (xllen P) -> Lt (xbl P) (pow2 u31) -> Eq Bit (ipOk (ioXenc (ioPos P) k i)) yes
+theorem il_jx (P : XL) (k : Nat) (o : Int) (E : Bytes) (hb : Eq Bit (brIn P k o) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) :
+    Eq Bit (ipOk (pick BR (notB (xle (pow2N u31) (ioNth (ioPos P) (ipTA k o)))) (pick BR (notB (xle (pow2N u31) (ioNth (ioPos P) (succ k)))) (brok E) brerr) brerr)) yes :=
+  il_jok E (notB (xle (pow2N u31) (ioNth (ioPos P) (ipTA k o)))) (notB (xle (pow2N u31) (ioNth (ioPos P) (succ k))))
+    (il_at P (ipTA k o) (iz_le (ipTA k o) (xllen P) (@and_right (Eq Bit (nonneg (intAdd (ofNat k) o)) yes) (Eq Bit (isZero (natSub (ipTA k o) (xllen P))) yes) (and_inv (isZero (natSub (ipTA k o) (xllen P))) (nonneg (intAdd (ofNat k) o)) hb))) hs)
+    (il_at P (succ k) hl hs)
+theorem il_ox (P : XL) (k : Nat) : forall (i : XI), ILO P k i :=
+  xiInd (ILO P k)
+    (fun (rd n : N) (hb : Eq Bit (brOk P k (xmovI rd n)) yes) (hn : Eq Bit (ilNJ (xmovI rd n)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (rd a c : N) (hb : Eq Bit (brOk P k (xlea rd a c)) yes) (hn : Eq Bit (ilNJ (xlea rd a c)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (rd a c : N) (hb : Eq Bit (brOk P k (xleaS rd a c)) yes) (hn : Eq Bit (ilNJ (xleaS rd a c)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (rd ra : N) (hb : Eq Bit (brOk P k (xld rd ra)) yes) (hn : Eq Bit (ilNJ (xld rd ra)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (ra rs : N) (hb : Eq Bit (brOk P k (xst ra rs)) yes) (hn : Eq Bit (ilNJ (xst ra rs)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (rd rs : N) (hb : Eq Bit (brOk P k (xmovR rd rs)) yes) (hn : Eq Bit (ilNJ (xmovR rd rs)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (rd : N) (hb : Eq Bit (brOk P k (xzero rd)) yes) (hn : Eq Bit (ilNJ (xzero rd)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (rd rs : N) (hb : Eq Bit (brOk P k (xsubR rd rs)) yes) (hn : Eq Bit (ilNJ (xsubR rd rs)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (rd rs : N) (hb : Eq Bit (brOk P k (xcmovb rd rs)) yes) (hn : Eq Bit (ilNJ (xcmovb rd rs)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (r : N) (hb : Eq Bit (brOk P k (xtest r)) yes) (hn : Eq Bit (ilNJ (xtest r)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (o : Int) (hb : Eq Bit (brIn P k o) yes) (hn : Eq Bit (ilNJ (xjz o)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) =>
+      il_jx P k o (bsapp (ioJPre (xjz o)) (le (lowK u32 (nadd (nadd (ioNth (ioPos P) (ipTA k o)) (ioNotK u32 (ioNth (ioPos P) (succ k)))) (n1 nz))) four)) hb hl hs)
+    (fun (o : Int) (hb : Eq Bit (brIn P k o) yes) (hn : Eq Bit (ilNJ (xjmp o)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) =>
+      il_jx P k o (bsapp (ioJPre (xjmp o)) (le (lowK u32 (nadd (nadd (ioNth (ioPos P) (ipTA k o)) (ioNotK u32 (ioNth (ioPos P) (succ k)))) (n1 nz))) four)) hb hl hs)
+    (fun (r : N) (hb : Eq Bit (brOk P k (xpush r)) yes) (hn : Eq Bit (ilNJ (xpush r)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (r : N) (hb : Eq Bit (brOk P k (xpop r)) yes) (hn : Eq Bit (ilNJ (xpop r)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (hb : Eq Bit (brOk P k xret) yes) (hn : Eq Bit (ilNJ xret) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (hb : Eq Bit (brOk P k xmfence) yes) (hn : Eq Bit (ilNJ xmfence) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (w rd ra : N) (hb : Eq Bit (brOk P k (xldz w rd ra)) yes) (hn : Eq Bit (ilNJ (xldz w rd ra)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+    (fun (w ra rs : N) (hb : Eq Bit (brOk P k (xstn w ra rs)) yes) (hn : Eq Bit (ilNJ (xstn w ra rs)) yes) (hl : Lt k (xllen P)) (hs : Lt (xbl P) (pow2 u31)) => hn)
+theorem il_bok (X R : BR) (hX : Eq Bit (ipOk X) yes) (hR : Eq Bit (ipOk R) yes) : Eq Bit (ipOk (bbind X (fun (c : Bytes) => bbind R (fun (q : Bytes) => brok (bsapp c q))))) yes :=
+  ipBrInd (fun (x : BR) => Eq Bit (ipOk x) yes -> Eq Bit (ipOk (bbind x (fun (c : Bytes) => bbind R (fun (q : Bytes) => brok (bsapp c q))))) yes)
+    (fun (l : Bytes) (h : Eq Bit yes yes) =>
+      ipBrInd (fun (r : BR) => Eq Bit (ipOk r) yes -> Eq Bit (ipOk (bbind r (fun (q : Bytes) => brok (bsapp l q)))) yes)
+        (fun (q : Bytes) (h2 : Eq Bit yes yes) => eq_refl yes) (fun (h2 : Eq Bit no yes) => h2) R hR)
+    (fun (h : Eq Bit no yes) => h) X hX
+def ILK : XL -> XL -> Prop := fun (P l : XL) => forall (k : Nat), Eq Nat (add k (xllen l)) (xllen P) -> Eq Bit (ilChk P l k) yes ->
+  Eq Bit (ipOk (ioEncF P (ioPos P) l k)) yes
+theorem il_okf (P : XL) (hs : Lt (xbl P) (pow2 u31)) : forall (l : XL), ILK P l :=
+  xlInd (ILK P) (fun (k : Nat) (hk : Eq Nat (add k zero) (xllen P)) (hc : Eq Bit yes yes) => eq_refl yes)
+    (fun (i : XI) (t : XL) (ih : ILK P t) (k : Nat) (hk : Eq Nat (add k (succ (xllen t))) (xllen P))
+         (hc : Eq Bit (andB (brOk P k i) (andB (ilNJ i) (ilChk P t (succ k)))) yes) =>
+      (fun (a : And (Eq Bit (brOk P k i) yes) (Eq Bit (andB (ilNJ i) (ilChk P t (succ k))) yes)) =>
+        (fun (a2 : And (Eq Bit (ilNJ i) yes) (Eq Bit (ilChk P t (succ k)) yes)) =>
+          @eq_subst Bit yes (brOk P k i)
+            (fun (c : Bit) => Eq Bit (ipOk (pick BR c (bbind (ioXenc (ioPos P) k i) (fun (c2 : Bytes) => bbind (ioEncF P (ioPos P) t (succ k)) (fun (q : Bytes) => brok (bsapp c2 q)))) brerr)) yes)
+            (@eq_symm Bit (brOk P k i) yes (@and_left (Eq Bit (brOk P k i) yes) (Eq Bit (andB (ilNJ i) (ilChk P t (succ k))) yes) a))
+            (il_bok (ioXenc (ioPos P) k i) (ioEncF P (ioPos P) t (succ k))
+              (il_ox P k i (@and_left (Eq Bit (brOk P k i) yes) (Eq Bit (andB (ilNJ i) (ilChk P t (succ k))) yes) a)
+                (@and_left (Eq Bit (ilNJ i) yes) (Eq Bit (ilChk P t (succ k)) yes) a2)
+                (rw_le (add k one) (add (add k (xllen t)) one) (succ k) (xllen P) (eq_refl (succ k)) hk (add_le_add_r k (add k (xllen t)) (le_add_r k (xllen t)) one))
+                hs)
+              (ih (succ k) (@eq_trans Nat (add (succ k) (xllen t)) (succ (add k (xllen t))) (xllen P) (succ_add (xllen t) k) hk)
+                (@and_right (Eq Bit (ilNJ i) yes) (Eq Bit (ilChk P t (succ k)) yes) a2))))
+          (and_inv (ilChk P t (succ k)) (ilNJ i) (@and_right (Eq Bit (brOk P k i) yes) (Eq Bit (andB (ilNJ i) (ilChk P t (succ k))) yes) a)))
+        (and_inv (andB (ilNJ i) (ilChk P t (succ k))) (brOk P k i) hc))
+
+# ---- The whole encoder: success and length.
+# The 2^31 bound from a small one: P has under 2^10 bytes (unary 2^31 is far
+# beyond the checker budget, 2^10 is cheap).
+theorem il_p2mono (i : Nat) : forall (d : Nat), Le (pow2 i) (pow2 (add i d)) :=
+  natInd (fun (d : Nat) => Le (pow2 i) (pow2 (add i d))) (le_refl (pow2 i))
+    (fun (d : Nat) (ih : Le (pow2 i) (pow2 (add i d))) =>
+      le_trans (pow2 i) (pow2 (add i d)) (twice (pow2 (add i d))) ih (le_add_r (pow2 (add i d)) (pow2 (add i d))))
+def il_u10 : Nat := succ (succ u8)
+def il_d21 : Nat := add (add u8 u8) (succ (succ (succ (succ (succ zero)))))
+theorem il_u31 : Eq Nat (add il_u10 il_d21) u31 := eq_refl u31
+theorem il_fitb (n : Nat) (h : Lt n (pow2 il_u10)) : Lt n (pow2 u31) :=
+  @eq_subst Nat (add il_u10 il_d21) u31 (fun (z : Nat) => Lt n (pow2 z)) il_u31
+    (le_trans (succ n) (pow2 il_u10) (pow2 (add il_u10 il_d21)) h (il_p2mono il_u10 il_d21))
+theorem il_enc (P : XL) (hs : Lt (xbl P) (pow2 u31)) (hc : Eq Bit (ilChk P P zero) yes) :
+    Eq BR (ioEncAll P) (brok (ilGet (ioEncAll P))) :=
+  ipBrInd (fun (r : BR) => Eq Bit (ipOk r) yes -> Eq BR r (brok (ilGet r)))
+    (fun (l : Bytes) (h : Eq Bit yes yes) => eq_refl (brok l))
+    (fun (h : Eq Bit no yes) => holds_no (eq_same no yes h) (Eq BR brerr (brok (ilGet brerr))))
+    (ioEncAll P) (il_okf P hs P zero (zero_add (xllen P)) hc)
+theorem il_enc_len (P : XL) (hs : Lt (xbl P) (pow2 u31)) (hc : Eq Bit (ilChk P P zero) yes) :
+    Eq Nat (bslen (ilGet (ioEncAll P))) (xbl P) :=
+  il_len P (ioPos P) P zero (ilGet (ioEncAll P)) (il_enc P hs hc)
