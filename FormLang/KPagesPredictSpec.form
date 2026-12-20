@@ -1,0 +1,88 @@
+import KPagesPredict
+import KServiceEta
+import KGuest
+# Port of X64PairedService.prediction (Lean, frozen) to the Form predict of
+# KPagesPredict.form. For a tenant's input page w (259 words), with code c,
+#   Input: w0 < 256, w1 <= 256, w2 = w1, len code = val w1, and the payload words
+#          w(3+j) agree with code j for j < len code
+#   => kpPredictW w = some ((engine w0 code).elim invalid result).
+# This is the statement predicted_return composes with Service.every_return; the
+# kpPredictW here is the same declaration the --predict filter runs.
+def onInd : forall (C : spON -> Prop), C ONNone -> (forall (v : N), C (ONSome v)) -> forall (x : spON), C x := %rec
+def kpElim : spON -> Resp := ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result v)
+def kpCode : BS -> BS := fun (w : BS) => natRec (fun (k : Nat) => BS) w (fun (k : Nat) (r : BS) => bsTail r) three
+theorem kp_elim_bind : forall (o : spON),
+    Eq Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) o)
+      (kpElim (onBind o (fun (v : N) => ONSome (byteOf v)))) :=
+  onInd (fun (o : spON) => Eq Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) o)
+      (kpElim (onBind o (fun (v : N) => ONSome (byteOf v)))))
+    (eq_refl invalid) (fun (v : N) => eq_refl (result (byteOf v)))
+def KpBody : BS -> BS -> Option Resp := fun (w code : BS) =>
+  pick (Option Resp) (andB (nlt (bsAt w zero) kn256) (andB (nle (bsAt w one) kn256) (nle (bsAt w two) kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v))
+      (interpret (fun (j : Nat) => bsAt code j) (bsAt w zero) zero (val (bsAt w one)) (val (bsAt w two)))))
+    (none Resp)
+# Forcing stages of kpPredictW (each is the identity by fN_eta / fBS_eta).
+def kpS0 : BS -> Option Resp := fun (w : BS) => fBS (Option Resp) (kpCode w) (fun (code : BS) => fN (Option Resp) (bsAt w zero) (fun (w0 : N) => fN (Option Resp) (bsAt w one) (fun (w1 : N) => fN (Option Resp) (bsAt w two) (fun (x2 : N) => pick (Option Resp) (andB (nlt w0 kn256) (andB (nle w1 kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt code j) w0 zero (val w1) (val x2))))
+    (none Resp)))))
+def kpS1 : BS -> Option Resp := fun (w : BS) => fN (Option Resp) (bsAt w zero) (fun (w0 : N) => fN (Option Resp) (bsAt w one) (fun (w1 : N) => fN (Option Resp) (bsAt w two) (fun (x2 : N) => pick (Option Resp) (andB (nlt w0 kn256) (andB (nle w1 kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt (kpCode w) j) w0 zero (val w1) (val x2))))
+    (none Resp))))
+def kpS2 : BS -> Option Resp := fun (w : BS) => fN (Option Resp) (bsAt w one) (fun (w1 : N) => fN (Option Resp) (bsAt w two) (fun (x2 : N) => pick (Option Resp) (andB (nlt (bsAt w zero) kn256) (andB (nle w1 kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt (kpCode w) j) (bsAt w zero) zero (val w1) (val x2))))
+    (none Resp)))
+def kpS3 : BS -> Option Resp := fun (w : BS) => fN (Option Resp) (bsAt w two) (fun (x2 : N) => pick (Option Resp) (andB (nlt (bsAt w zero) kn256) (andB (nle (bsAt w one) kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt (kpCode w) j) (bsAt w zero) zero (val (bsAt w one)) (val x2))))
+    (none Resp))
+theorem kp_force (w : BS) : Eq (Option Resp) (kpPredictW w) (KpBody w (kpCode w)) :=
+  @eq_trans (Option Resp) (kpPredictW w) (kpS0 w) (KpBody w (kpCode w))
+    (fBS_eta w (Option Resp) (fun (u : BS) => fBS (Option Resp) (kpCode u) (fun (code : BS) => fN (Option Resp) (bsAt u zero) (fun (w0 : N) => fN (Option Resp) (bsAt u one) (fun (w1 : N) => fN (Option Resp) (bsAt u two) (fun (x2 : N) => pick (Option Resp) (andB (nlt w0 kn256) (andB (nle w1 kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt code j) w0 zero (val w1) (val x2))))
+    (none Resp)))))))
+  (@eq_trans (Option Resp) (kpS0 w) (kpS1 w) (KpBody w (kpCode w))
+    (fBS_eta (kpCode w) (Option Resp) (fun (code : BS) => fN (Option Resp) (bsAt w zero) (fun (w0 : N) => fN (Option Resp) (bsAt w one) (fun (w1 : N) => fN (Option Resp) (bsAt w two) (fun (x2 : N) => pick (Option Resp) (andB (nlt w0 kn256) (andB (nle w1 kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt code j) w0 zero (val w1) (val x2))))
+    (none Resp))))))
+  (@eq_trans (Option Resp) (kpS1 w) (kpS2 w) (KpBody w (kpCode w))
+    (fN_eta (bsAt w zero) (Option Resp) (fun (w0 : N) => fN (Option Resp) (bsAt w one) (fun (w1 : N) => fN (Option Resp) (bsAt w two) (fun (x2 : N) => pick (Option Resp) (andB (nlt w0 kn256) (andB (nle w1 kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt (kpCode w) j) w0 zero (val w1) (val x2))))
+    (none Resp)))))
+  (@eq_trans (Option Resp) (kpS2 w) (kpS3 w) (KpBody w (kpCode w))
+    (fN_eta (bsAt w one) (Option Resp) (fun (w1 : N) => fN (Option Resp) (bsAt w two) (fun (x2 : N) => pick (Option Resp) (andB (nlt (bsAt w zero) kn256) (andB (nle w1 kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt (kpCode w) j) (bsAt w zero) zero (val w1) (val x2))))
+    (none Resp))))
+    (fN_eta (bsAt w two) (Option Resp) (fun (x2 : N) => pick (Option Resp) (andB (nlt (bsAt w zero) kn256) (andB (nle (bsAt w one) kn256) (nle x2 kn256)))
+    (some Resp (ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v)) (interpret (fun (j : Nat) => bsAt (kpCode w) j) (bsAt w zero) zero (val (bsAt w one)) (val x2))))
+    (none Resp))))))
+def kpRaw : spON -> Resp := ONRec (fun (z : spON) => Resp) invalid (fun (v : N) => result (byteOf v))
+def kpGoal : BS -> BS -> Prop := fun (w code : BS) => Eq (Option Resp) (kpPredictW w) (some Resp (kpElim (engine (bsAt w zero) code)))
+def kpMid : BS -> BS -> Nat -> Nat -> Option Resp := fun (w c : BS) (a b : Nat) => some Resp (kpRaw (interpret (bsAt c) (bsAt w zero) zero a b))
+theorem kp_cong (A B : Type) (f : A -> B) (x y : A) (h : Eq A x y) : Eq B (f x) (f y) :=
+  h (fun (z : A) => Eq B (f x) (f z)) (eq_refl (f x))
+# The engine side, with the agreed code.
+theorem kp_engine (w code : BS) : Eq (Option Resp) (kpMid w code (bsLenU code) (bsLenU code)) (some Resp (kpElim (engine (bsAt w zero) code))) :=
+  kp_cong Resp (Option Resp) (some Resp) (kpRaw (interpret (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code))) (kpElim (engine (bsAt w zero) code))
+    (@eq_trans Resp (kpRaw (interpret (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code)))
+      (kpElim (onBind (interpret (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v))))
+      (kpElim (engine (bsAt w zero) code))
+      (kp_elim_bind (interpret (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code)))
+      (kp_cong spON Resp kpElim (onBind (interpret (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v))) (engine (bsAt w zero) code)
+        (@eq_symm spON (engine (bsAt w zero) code) (onBind (interpret (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v)))
+          (fBS_eta code spON (fun (c : BS) => onBind (interpret (bsAt c) (bsAt w zero) zero (bsLenU c) (bsLenU c)) (fun (v : N) => ONSome (byteOf v)))))))
+# PROVED: kp_prediction, the hypotheses of Lean `prediction` (Input) on the page words.
+theorem kp_prediction (w code : BS)
+    (hb : Holds (andB (nlt (bsAt w zero) kn256) (andB (nle (bsAt w one) kn256) (nle (bsAt w two) kn256))))
+    (e1 : Eq Nat (val (bsAt w one)) (bsLenU code)) (e2 : Eq Nat (val (bsAt w two)) (bsLenU code))
+    (ag : SpanAgree (bsAt (kpCode w)) (bsAt code) zero (bsLenU code) (bsLenU code)) : kpGoal w code :=
+  @eq_trans (Option Resp) (kpPredictW w) (KpBody w (kpCode w)) (some Resp (kpElim (engine (bsAt w zero) code)))
+    (kp_force w)
+    (@eq_trans (Option Resp) (KpBody w (kpCode w)) (kpMid w (kpCode w) (val (bsAt w one)) (val (bsAt w two))) (some Resp (kpElim (engine (bsAt w zero) code)))
+      (pick_t (Option Resp) (andB (nlt (bsAt w zero) kn256) (andB (nle (bsAt w one) kn256) (nle (bsAt w two) kn256)))
+        (kpMid w (kpCode w) (val (bsAt w one)) (val (bsAt w two))) (none Resp) hb)
+      (@eq_symm Nat (val (bsAt w one)) (bsLenU code) e1 (fun (a : Nat) => Eq (Option Resp) (kpMid w (kpCode w) a (val (bsAt w two))) (some Resp (kpElim (engine (bsAt w zero) code))))
+        (@eq_symm Nat (val (bsAt w two)) (bsLenU code) e2 (fun (b : Nat) => Eq (Option Resp) (kpMid w (kpCode w) (bsLenU code) b) (some Resp (kpElim (engine (bsAt w zero) code))))
+          (@eq_symm spON (interpret (bsAt (kpCode w)) (bsAt w zero) zero (bsLenU code) (bsLenU code)) (interpret (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code))
+            (interpret_span (bsAt (kpCode w)) (bsAt code) (bsAt w zero) zero (bsLenU code) (bsLenU code) ag)
+            (fun (o : spON) => Eq (Option Resp) (some Resp (kpRaw o)) (some Resp (kpElim (engine (bsAt w zero) code))))
+            (kp_engine w code)))))
