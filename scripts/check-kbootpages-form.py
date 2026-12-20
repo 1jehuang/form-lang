@@ -18,8 +18,8 @@ for t in ('theorem checked ', 'theorem confinement ', 'theorem no_cross ', 'theo
         raise SystemExit(f'missing {t}')
 subprocess.run(['./form', '--check', F], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
 # Mutant: shrink each tenant's private window by one page; the second data page must escape it.
-old = '(Lt p (mul (add (root t) six) kP))'
-mut = src.replace(old, '(Lt p (mul (add (root t) five) kP))', 1)
+old = '(Lt p (mul (add (kroot t) six) kP))'
+mut = src.replace(old, '(Lt p (mul (add (kroot t) five) kP))', 1)
 assert mut != src
 with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
     w = Path(tmp)
