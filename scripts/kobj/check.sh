@@ -3,7 +3,7 @@
 # No lake: statements, image proofs and the reference .bin files are Form.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-for m in KCloneStmt KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
+for m in KCloneStmt KClone KStoreStmt KPacketStmt KOwnedMapStmt KCloneEmit KStoreEmit KPacketEmit KOwnedMapEmit; do
   ./form --check "FormLang/$m.form" >/dev/null
 done
 # A DATA mutant (one wrong word in each reference table) must break the
@@ -21,7 +21,24 @@ for spec in KCloneEmit:kce_img_clone:kceW_clone_0:kce KStoreEmit:kse_img_w:kseW_
   if ./form --check "$mut/$file.form" >"$mut/log" 2>&1; then echo "mutant accepted: $file" >&2; exit 1; fi
   grep -Fq "declaration $decl failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
 done
+# KClone.form is generated, and must match its generator.
+python3 -B scripts/kobj/kclonegen.py "$mut/KClone.gen"
+cmp -s "$mut/KClone.gen" FormLang/KClone.form || { echo 'KClone.form is stale: rerun scripts/kobj/kclonegen.py FormLang/KClone.form' >&2; exit 1; }
+# A CODE mutant (the min(de-src, se-dst) disjointness check reads r4 instead
+# of r5) must break the clone_spec proof chain.
+rm -f -- "$mut"/*.form
+cp FormLang/*.form "$mut/"
+from='(sbasic (isub five three five)))))))))))))'
+grep -Fq "$from" "$mut/KCloneStmt.form"
+python3 - "$mut/KCloneStmt.form" "$from" <<'PY'
+import sys
+p, f = sys.argv[1], sys.argv[2]
+s = open(p).read()
+open(p, 'w').write(s.replace(f, f.replace('isub five three five', 'isub five three four')))
+PY
+if ./form --check "$mut/KClone.form" >"$mut/log" 2>&1; then echo 'mutant accepted: KCloneStmt min check' >&2; exit 1; fi
+grep -q "failed type checking" "$mut/log" || { cat "$mut/log" >&2; exit 1; }
 if [[ $# -ge 1 ]]; then
   python3 -B scripts/kobj/reference.py "$1"
 fi
-echo 'KObj Form images checked, table mutants rejected'
+echo 'KObj Form images and KClone contract checked, table and code mutants rejected'
