@@ -5,17 +5,23 @@ cd "$(dirname "$0")/../.."
 src=$PWD/scripts/formboot
 d=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/formboot-test.XXXXXXXX")
 trap 'rm -rf -- "$d"' EXIT
-lake build FormLang.Sys.KCarveX64 FormLang.Architecture.BootDispatch FormLang.Backend.X64
-python3 -B scripts/kernel/objects.py "$d" Carve Dispatch >"$d/axioms"
+python3 -B scripts/kernel/objects.py "$d" Carve Dispatch >"$d/objects"
 mv "$d/carve.o" "$d/payload.o"
-for name in Architecture.BootCarve.{unique,comparison,allocator_exact} Sys.KCarve.selected_code; do
-    grep -Eq "^'FormLang\.${name//./\\.}' (does not depend on any axioms|depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\])$" "$d/axioms"
+# Form row claims of both leaves (byte proofs are checked by reference.py).
+for name in Carve Dispatch; do
+    grep -Eq "^PASS: $name Form object and ${name,,}_raw_image, ${name,,}_image$" "$d/objects"
+done
+# Form ports of the plan theorems formerly audited with #print axioms.
+for spec in ArchBootCarve:bc_unique,bc_selected_guarded,bc_comparison,bc_allocator_exact \
+            ArchBootDispatch:bd_retire,bd_unique,selected_forward,dispatch_isa; do
+    IFS=, read -ra names <<<"${spec#*:}"
+    ./form --check "FormLang/${spec%%:*}.form" >"$d/check"
+    for name in "${names[@]}"; do
+        grep -Fxq "checked $name by term" "$d/check"
+    done
 done
 scripts/form-boot-x64.sh "$d/payload.o"
 
-for name in retire dispatch_isa; do
-    grep -Eq "^'$name' depends on axioms: \\[(propext|Classical.choice|Quot.sound)(, (propext|Classical.choice|Quot.sound))*\\]$" "$d/axioms"
-done
 cp "$src"/{fixture.inc,console.inc,kernel.ld,qemu.sh} "$d/"
 bash "$src/qemu.sh" "$d" spinner
 reject() {

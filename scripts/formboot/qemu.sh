@@ -4,7 +4,7 @@ set -euo pipefail
 src=$(cd "$(dirname "$0")" && pwd)
 # test.sh copies this driver and the assembly fixtures to a private directory.
 cert=$src
-if [[ ! -f $cert/CarveBytes.lean ]]; then
+if [[ ! -f $cert/reference.py ]]; then
     cert=$PWD/scripts/formboot
 fi
 cd "$1"
@@ -14,11 +14,8 @@ case ${3:-tcg} in
     kvm) runner=("$cert/../serverless/kvm_accept.py" --fixture) ;;
     *) echo 'unknown acceptance accelerator' >&2; exit 2 ;;
 esac
-(
-    cd "$cert/../.."
-    lake build FormLang.Sys.KCarveX64 FormLang.Backend.X64DispatchPlans >/dev/null
-    lake env lean --run scripts/formboot/CarveBytes.lean "$reference"
-)
+# Form references: carve_encodeAll, disp_bytes and FormBootRef start scans.
+python3 -B "$cert/reference.py" "$reference"
 
 # Compare the whole serial transcript, not a guest-supplied success substring.
 # Job VA, vector, error, CR2 (PF only), user RSP, cursor, remaining, output, flag.
