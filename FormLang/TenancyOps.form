@@ -1,0 +1,257 @@
+import PList
+
+# Port of FormLang/TenancySpec.lean (Lean namespace FormLang.Tenancy.Spec,
+# legacy Lean, frozen) to Form. Leaf of the KernelCompiler chain
+# (Syscall, KCapstone, KCapstone2 use Op / S / step / obs / purge).
+# Lean `{Tn} [DecidableEq Tn]` is a decider te : Tn -> Tn -> Bit with
+# soundness (te x y = yes -> x = y) and reflexivity (te x x = yes), which is
+# equivalent. Lean `if own a = u` is pick on te (own a) u, Lean Bool is Bit,
+# Lean `Tn x Op` is Prod Tn TsOp, results are Prod Nat Nat (value, cost).
+# Lean fence is the Bit f. Lean `s.c u = s'.c u` (inside the proof only) is
+# pointwise.
+# PROVED: ts_fence_ni (Lean fence_ni), ts_fence_price (fence_price),
+# ts_spec_leaks (spec_leaks, Tn = Bit, own a = beq a 0, P = 100).
+
+def TsOp : Type := %type
+def tsLd : Nat -> TsOp := %ctor
+def tsSt : Nat -> Nat -> TsOp := %ctor
+def tsCall : Nat -> TsOp := %ctor
+def tsOpRec : forall (C : TsOp -> Type), (forall (a : Nat), C (tsLd a)) -> (forall (a v : Nat), C (tsSt a v)) -> (forall (i : Nat), C (tsCall i)) -> forall (o : TsOp), C o := %rec
+def tsOpInd : forall (C : TsOp -> Prop), (forall (a : Nat), C (tsLd a)) -> (forall (a v : Nat), C (tsSt a v)) -> (forall (i : Nat), C (tsCall i)) -> forall (o : TsOp), C o := %rec
+
+# Lean `S Tn` (mem, cache) as a pair: Form parametric constructors cannot
+# take fields that are functions of the parameter, so S is Prod.
+def TsS : Type -> Type := fun (Tn : Type) => Prod (Nat -> Nat) (Tn -> Nat -> Bit)
+def mkS : forall (Tn : Type), (Nat -> Nat) -> (Tn -> Nat -> Bit) -> TsS Tn := fun (Tn : Type) => pair (Nat -> Nat) (Tn -> Nat -> Bit)
+def tsMem : forall (Tn : Type), TsS Tn -> Nat -> Nat := fun (Tn : Type) (s : TsS Tn) => fst (Nat -> Nat) (Tn -> Nat -> Bit) s
+def tsC : forall (Tn : Type), TsS Tn -> Tn -> Nat -> Bit := fun (Tn : Type) (s : TsS Tn) => snd (Nat -> Nat) (Tn -> Nat -> Bit) s
+
+def PNN : Type := Prod Nat Nat
+def TsR : Type -> Type := fun (Tn : Type) => Prod (TsS Tn) PNN
+def TsEv : Type -> Type := fun (Tn : Type) => Prod Tn TsOp
+def tsTr : forall (Tn : Type), TsS Tn -> Nat -> Nat -> TsR Tn := fun (Tn : Type) (x : TsS Tn) (y z : Nat) => pair (TsS Tn) PNN x (pair Nat Nat y z)
+
+# Lean `touch`.
+def tsTouch : forall (Tn : Type), (Tn -> Tn -> Bit) -> TsS Tn -> Tn -> Nat -> TsS Tn := fun (Tn : Type) (te : Tn -> Tn -> Bit) (s : TsS Tn) (u : Tn) (a : Nat) =>
+  mkS Tn (tsMem Tn s) (fun (v : Tn) (b : Nat) => pick Bit (andB (te v u) (beq b a)) yes (tsC Tn s v b))
+def tsUpd : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat := fun (m : Nat -> Nat) (a v b : Nat) => pick Nat (beq b a) v (m b)
+
+# Lean `step`.
+def tsStep : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Bit -> Tn -> TsOp -> TsS Tn -> TsR Tn :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (f : Bit) (u : Tn) (o : TsOp) (s : TsS Tn) =>
+    tsOpRec (fun (o : TsOp) => TsR Tn)
+      (fun (a : Nat) => pick (TsR Tn) (te (own a) u) (tsTr Tn (tsTouch Tn te s u a) (tsMem Tn s a) (pick Nat (tsC Tn s u a) one two)) (tsTr Tn s zero one))
+      (fun (a v : Nat) => pick (TsR Tn) (te (own a) u) (tsTr Tn (mkS Tn (tsUpd (tsMem Tn s) a v) (tsC Tn s)) zero one) (tsTr Tn s zero one))
+      (fun (i : Nat) => tsTr Tn (pick (TsS Tn) f s (tsTouch Tn te s u (add P (tsMem Tn s i)))) (pick Nat (te (own i) u) (tsMem Tn s i) zero) (pick Nat f two one))
+      o
+def tsNx : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Bit -> Tn -> TsOp -> TsS Tn -> TsS Tn :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (f : Bit) (u : Tn) (o : TsOp) (s : TsS Tn) => fst (TsS Tn) PNN (tsStep Tn te own P f u o s)
+def tsRes : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Bit -> Tn -> TsOp -> TsS Tn -> PNN :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (f : Bit) (u : Tn) (o : TsOp) (s : TsS Tn) => snd (TsS Tn) PNN (tsStep Tn te own P f u o s)
+
+# Lean `obs`.
+def tsObs : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Bit -> Tn -> List (TsEv Tn) -> TsS Tn -> List PNN :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (f : Bit) (u : Tn) (t : List (TsEv Tn)) =>
+    lrec (TsEv Tn) (fun (l : List (TsEv Tn)) => TsS Tn -> List PNN) (fun (s : TsS Tn) => nilL PNN)
+      (fun (p : TsEv Tn) (xs : List (TsEv Tn)) (r : TsS Tn -> List PNN) (s : TsS Tn) =>
+        append PNN (pick (List PNN) (te (fst Tn TsOp p) u) (consL PNN (tsRes Tn te own P f (fst Tn TsOp p) (snd Tn TsOp p) s) (nilL PNN)) (nilL PNN))
+          (r (tsNx Tn te own P f (fst Tn TsOp p) (snd Tn TsOp p) s)))
+      t
+
+# Lean `purge`.
+def tsPurge : forall (Tn : Type), (Tn -> Tn -> Bit) -> Tn -> List (TsEv Tn) -> List (TsEv Tn) :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (u : Tn) (t : List (TsEv Tn)) => filter (TsEv Tn) (fun (p : TsEv Tn) => te (fst Tn TsOp p) u) t
+
+# Lean `NI`.
+def TsNI : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Bit -> Prop :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (f : Bit) =>
+    forall (u : Tn) (t : List (TsEv Tn)) (s : TsS Tn), Eq (List PNN) (tsObs Tn te own P f u t s) (tsObs Tn te own P f u (tsPurge Tn te u t) s)
+
+# Generic helpers.
+theorem ts_cases (b : Bit) (G : Prop) (hy : Eq Bit b yes -> G) (hn : Eq Bit b no -> G) : G :=
+  bitInd (fun (x : Bit) => Eq Bit b x -> G) hy hn b (eq_refl b)
+theorem ts_yn (h : Eq Bit yes no) : Falsity := h (fun (b : Bit) => pick Prop b Truth Falsity) truth
+theorem ts_pair (x x2 y y2 : Nat) (ex : Eq Nat x x2) (ey : Eq Nat y y2) : Eq PNN (pair Nat Nat x y) (pair Nat Nat x2 y2) :=
+  @eq_subst Nat y y2 (fun (z : Nat) => Eq PNN (pair Nat Nat x y) (pair Nat Nat x2 z)) ey
+    (@eq_subst Nat x x2 (fun (z : Nat) => Eq PNN (pair Nat Nat x y) (pair Nat Nat z y)) ex (eq_refl (pair Nat Nat x y)))
+theorem ts_cons (r r2 : PNN) (l l2 : List PNN) (er : Eq PNN r r2) (el : Eq (List PNN) l l2) : Eq (List PNN) (consL PNN r l) (consL PNN r2 l2) :=
+  @eq_subst (List PNN) l l2 (fun (z : List PNN) => Eq (List PNN) (consL PNN r l) (consL PNN r2 z)) el
+    (@eq_subst PNN r r2 (fun (z : PNN) => Eq (List PNN) (consL PNN r l) (consL PNN z l)) er (eq_refl (consL PNN r l)))
+theorem ts_pk (c : Bit) (X Y : Nat) (h : Eq Bit c yes -> Falsity) : Eq Nat (pick Nat c X Y) Y :=
+  bitInd (fun (c : Bit) => (Eq Bit c yes -> Falsity) -> Eq Nat (pick Nat c X Y) Y) (fun (h : Eq Bit yes yes -> Falsity) => h (eq_refl yes) (Eq Nat X Y)) (fun (h : Eq Bit no yes -> Falsity) => eq_refl Y) c h
+
+# Agreement of two states on u's memory and u's cache.
+def TsAg : forall (Tn : Type), (Nat -> Tn) -> Tn -> TsS Tn -> TsS Tn -> Prop := fun (Tn : Type) (own : Nat -> Tn) (u : Tn) (s s2 : TsS Tn) =>
+  And (forall (a : Nat), Eq Tn (own a) u -> Eq Nat (tsMem Tn s a) (tsMem Tn s2 a)) (forall (b : Nat), Eq Bit (tsC Tn s u b) (tsC Tn s2 u b))
+def TsAgM : forall (Tn : Type), (Nat -> Tn) -> Tn -> TsS Tn -> TsS Tn -> Prop := fun (Tn : Type) (own : Nat -> Tn) (u : Tn) (s s2 : TsS Tn) =>
+  forall (a : Nat), Eq Tn (own a) u -> Eq Nat (tsMem Tn s a) (tsMem Tn s2 a)
+def TsAgC : forall (Tn : Type), Tn -> TsS Tn -> TsS Tn -> Prop := fun (Tn : Type) (u : Tn) (s s2 : TsS Tn) =>
+  forall (b : Nat), Eq Bit (tsC Tn s u b) (tsC Tn s2 u b)
+theorem ag_mk (Tn : Type) (own : Nat -> Tn) (u : Tn) (s s2 : TsS Tn) (m : TsAgM Tn own u s s2) (c : TsAgC Tn u s s2) : TsAg Tn own u s s2 :=
+  @and_intro (TsAgM Tn own u s s2) (TsAgC Tn u s s2) m c
+theorem ag_m {Tn : Type} {own : Nat -> Tn} {u : Tn} {s s2 : TsS Tn} (h : TsAg Tn own u s s2) : TsAgM Tn own u s s2 := @and_left (TsAgM Tn own u s s2) (TsAgC Tn u s s2) h
+theorem ag_c {Tn : Type} {own : Nat -> Tn} {u : Tn} {s s2 : TsS Tn} (h : TsAg Tn own u s s2) : TsAgC Tn u s s2 := @and_right (TsAgM Tn own u s s2) (TsAgC Tn u s s2) h
+theorem ts_ag_refl (Tn : Type) (own : Nat -> Tn) (u : Tn) (s : TsS Tn) : TsAg Tn own u s s :=
+  ag_mk Tn own u s s (fun (a : Nat) (h : Eq Tn (own a) u) => eq_refl (tsMem Tn s a)) (fun (b : Nat) => eq_refl (tsC Tn s u b))
+theorem ts_ag_trans (Tn : Type) (own : Nat -> Tn) (u : Tn) (s1 s2 s3 : TsS Tn) (h : TsAg Tn own u s1 s2) (k : TsAg Tn own u s2 s3) : TsAg Tn own u s1 s3 :=
+  ag_mk Tn own u s1 s3 (fun (a : Nat) (e : Eq Tn (own a) u) => @eq_trans Nat (tsMem Tn s1 a) (tsMem Tn s2 a) (tsMem Tn s3 a) (ag_m h a e) (ag_m k a e)) (fun (b : Nat) => @eq_trans Bit (tsC Tn s1 u b) (tsC Tn s2 u b) (tsC Tn s3 u b) (ag_c h b) (ag_c k b))
+
+# The caller's own step (fenced) maps agreeing states to agreeing states
+# with equal results.
+def TsOwnG : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Tn -> Tn -> TsS Tn -> TsS Tn -> TsOp -> Prop :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u v : Tn) (s s2 : TsS Tn) (o : TsOp) =>
+    And (TsAg Tn own u (tsNx Tn te own P yes v o s) (tsNx Tn te own P yes v o s2)) (Eq PNN (tsRes Tn te own P yes v o s) (tsRes Tn te own P yes v o s2))
+def TsOwnB : forall (Tn : Type), (Nat -> Tn) -> Tn -> TsR Tn -> TsR Tn -> Prop := fun (Tn : Type) (own : Nat -> Tn) (u : Tn) (r r2 : TsR Tn) =>
+  And (TsAg Tn own u (fst (TsS Tn) PNN r) (fst (TsS Tn) PNN r2)) (Eq PNN (snd (TsS Tn) PNN r) (snd (TsS Tn) PNN r2))
+theorem ownb_mk (Tn : Type) (own : Nat -> Tn) (u : Tn) (r r2 : TsR Tn) (h : TsAg Tn own u (fst (TsS Tn) PNN r) (fst (TsS Tn) PNN r2)) (k : Eq PNN (snd (TsS Tn) PNN r) (snd (TsS Tn) PNN r2)) : TsOwnB Tn own u r r2 :=
+  @and_intro (TsAg Tn own u (fst (TsS Tn) PNN r) (fst (TsS Tn) PNN r2)) (Eq PNN (snd (TsS Tn) PNN r) (snd (TsS Tn) PNN r2)) h k
+def tsLdR : forall (Tn : Type), (Tn -> Tn -> Bit) -> Tn -> Nat -> Bit -> TsS Tn -> TsR Tn := fun (Tn : Type) (te : Tn -> Tn -> Bit) (u : Tn) (a : Nat) (b : Bit) (s : TsS Tn) =>
+  pick (TsR Tn) b (tsTr Tn (tsTouch Tn te s u a) (tsMem Tn s a) (pick Nat (tsC Tn s u a) one two)) (tsTr Tn s zero one)
+def tsStR : forall (Tn : Type), Nat -> Nat -> Bit -> TsS Tn -> TsR Tn := fun (Tn : Type) (a v : Nat) (b : Bit) (s : TsS Tn) =>
+  pick (TsR Tn) b (tsTr Tn (mkS Tn (tsUpd (tsMem Tn s) a v) (tsC Tn s)) zero one) (tsTr Tn s zero one)
+theorem ts_own (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y)
+    (u : Tn) (s s2 : TsS Tn) (ag : TsAg Tn own u s s2) : forall (o : TsOp), TsOwnG Tn te own P u u s s2 o :=
+  tsOpInd (TsOwnG Tn te own P u u s s2)
+    (fun (a : Nat) => bitInd (fun (b : Bit) => (Eq Bit b yes -> Eq Tn (own a) u) -> TsOwnB Tn own u (tsLdR Tn te u a b s) (tsLdR Tn te u a b s2))
+      (fun (hb : Eq Bit yes yes -> Eq Tn (own a) u) =>
+        ownb_mk Tn own u (tsLdR Tn te u a yes s) (tsLdR Tn te u a yes s2)
+          (ag_mk Tn own u (tsTouch Tn te s u a) (tsTouch Tn te s2 u a) (fun (x : Nat) (h : Eq Tn (own x) u) => ag_m ag x h)
+            (fun (y : Nat) => @eq_congr Bit Bit (tsC Tn s u y) (tsC Tn s2 u y) (fun (z : Bit) => pick Bit (andB (te u u) (beq y a)) yes z) (ag_c ag y)))
+          (ts_pair (tsMem Tn s a) (tsMem Tn s2 a) (pick Nat (tsC Tn s u a) one two) (pick Nat (tsC Tn s2 u a) one two)
+            (ag_m ag a (hb (eq_refl yes))) (@eq_congr Bit Nat (tsC Tn s u a) (tsC Tn s2 u a) (fun (z : Bit) => pick Nat z one two) (ag_c ag a))))
+      (fun (hb : Eq Bit no yes -> Eq Tn (own a) u) => ownb_mk Tn own u (tsLdR Tn te u a no s) (tsLdR Tn te u a no s2) ag (eq_refl (pair Nat Nat zero one)))
+      (te (own a) u) (sound (own a) u))
+    (fun (a v : Nat) => bitInd (fun (b : Bit) => TsOwnB Tn own u (tsStR Tn a v b s) (tsStR Tn a v b s2))
+      (ownb_mk Tn own u (tsStR Tn a v yes s) (tsStR Tn a v yes s2)
+        (ag_mk Tn own u (mkS Tn (tsUpd (tsMem Tn s) a v) (tsC Tn s)) (mkS Tn (tsUpd (tsMem Tn s2) a v) (tsC Tn s2))
+          (fun (x : Nat) (h : Eq Tn (own x) u) => @eq_congr Nat Nat (tsMem Tn s x) (tsMem Tn s2 x) (fun (z : Nat) => pick Nat (beq x a) v z) (ag_m ag x h))
+          (ag_c ag)) (eq_refl (pair Nat Nat zero one)))
+      (ownb_mk Tn own u (tsStR Tn a v no s) (tsStR Tn a v no s2) ag (eq_refl (pair Nat Nat zero one)))
+      (te (own a) u))
+    (fun (i : Nat) => ownb_mk Tn own u (tsStep Tn te own P yes u (tsCall i) s) (tsStep Tn te own P yes u (tsCall i) s2) ag
+      (bitInd (fun (b : Bit) => (Eq Bit b yes -> Eq Tn (own i) u) -> Eq PNN (pair Nat Nat (pick Nat b (tsMem Tn s i) zero) two) (pair Nat Nat (pick Nat b (tsMem Tn s2 i) zero) two))
+        (fun (hb : Eq Bit yes yes -> Eq Tn (own i) u) => ts_pair (tsMem Tn s i) (tsMem Tn s2 i) two two (ag_m ag i (hb (eq_refl yes))) (eq_refl two))
+        (fun (hb : Eq Bit no yes -> Eq Tn (own i) u) => eq_refl (pair Nat Nat zero two))
+        (te (own i) u) (sound (own i) u)))
+theorem ts_own_v (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y)
+    (u v : Tn) (ev : Eq Tn v u) (s s2 : TsS Tn) (ag : TsAg Tn own u s s2) (o : TsOp) : TsOwnG Tn te own P u v s s2 o :=
+  @eq_subst Tn u v (fun (w : Tn) => TsOwnG Tn te own P u w s s2 o) (eq_symm ev) (ts_own Tn te own P sound u s s2 ag o)
+
+# Another tenant's (fenced) step leaves u's memory and cache unchanged.
+theorem ts_off (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y)
+    (u v : Tn) (nv : Eq Tn v u -> Falsity) (hn : Eq Bit (te u v) no) (s : TsS Tn) : forall (o : TsOp), TsAg Tn own u (tsNx Tn te own P yes v o s) s :=
+  tsOpInd (fun (o : TsOp) => TsAg Tn own u (tsNx Tn te own P yes v o s) s)
+    (fun (a : Nat) => bitInd (fun (b : Bit) => TsAg Tn own u (fst (TsS Tn) PNN (tsLdR Tn te v a b s)) s)
+      (ag_mk Tn own u (tsTouch Tn te s v a) s (fun (x : Nat) (h : Eq Tn (own x) u) => eq_refl (tsMem Tn s x))
+        (fun (y : Nat) => @eq_subst Bit no (te u v) (fun (z : Bit) => Eq Bit (pick Bit (andB z (beq y a)) yes (tsC Tn s u y)) (tsC Tn s u y)) (eq_symm hn) (eq_refl (tsC Tn s u y))))
+      (ts_ag_refl Tn own u s)
+      (te (own a) v))
+    (fun (a w : Nat) => bitInd (fun (b : Bit) => (Eq Bit b yes -> Eq Tn (own a) v) -> TsAg Tn own u (fst (TsS Tn) PNN (tsStR Tn a w b s)) s)
+      (fun (hb : Eq Bit yes yes -> Eq Tn (own a) v) => ag_mk Tn own u (mkS Tn (tsUpd (tsMem Tn s) a w) (tsC Tn s)) s
+        (fun (x : Nat) (h : Eq Tn (own x) u) => ts_pk (beq x a) w (tsMem Tn s x)
+          (fun (e : Eq Bit (beq x a) yes) => nv (@eq_trans Tn v (own a) u (@eq_symm Tn (own a) v (hb (eq_refl yes)))
+            (@eq_trans Tn (own a) (own x) u (@eq_congr Nat Tn a x own (@eq_symm Nat x a (beq_sound x a e))) h))))
+        (fun (y : Nat) => eq_refl (tsC Tn s u y)))
+      (fun (hb : Eq Bit no yes -> Eq Tn (own a) v) => ts_ag_refl Tn own u s)
+      (te (own a) v) (sound (own a) v))
+    (fun (i : Nat) => ts_ag_refl Tn own u s)
+
+# Lean `obs` / `purge` on a cons, split by the event owner.
+theorem ts_obs_yes (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (f : Bit) (u v : Tn) (o : TsOp) (ey : Eq Bit (te v u) yes) (l : List (TsEv Tn)) (s : TsS Tn) :
+    Eq (List PNN) (tsObs Tn te own P f u (consL (TsEv Tn) (pair Tn TsOp v o) l) s) (consL PNN (tsRes Tn te own P f v o s) (tsObs Tn te own P f u l (tsNx Tn te own P f v o s))) :=
+  @eq_subst Bit yes (te v u) (fun (z : Bit) => Eq (List PNN) (append PNN (pick (List PNN) z (consL PNN (tsRes Tn te own P f v o s) (nilL PNN)) (nilL PNN)) (tsObs Tn te own P f u l (tsNx Tn te own P f v o s))) (consL PNN (tsRes Tn te own P f v o s) (tsObs Tn te own P f u l (tsNx Tn te own P f v o s))))
+    (eq_symm ey) (eq_refl (consL PNN (tsRes Tn te own P f v o s) (tsObs Tn te own P f u l (tsNx Tn te own P f v o s))))
+theorem ts_obs_no (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (f : Bit) (u v : Tn) (o : TsOp) (en : Eq Bit (te v u) no) (l : List (TsEv Tn)) (s : TsS Tn) :
+    Eq (List PNN) (tsObs Tn te own P f u (consL (TsEv Tn) (pair Tn TsOp v o) l) s) (tsObs Tn te own P f u l (tsNx Tn te own P f v o s)) :=
+  @eq_subst Bit no (te v u) (fun (z : Bit) => Eq (List PNN) (append PNN (pick (List PNN) z (consL PNN (tsRes Tn te own P f v o s) (nilL PNN)) (nilL PNN)) (tsObs Tn te own P f u l (tsNx Tn te own P f v o s))) (tsObs Tn te own P f u l (tsNx Tn te own P f v o s)))
+    (eq_symm en) (eq_refl (tsObs Tn te own P f u l (tsNx Tn te own P f v o s)))
+theorem ts_purge_yes (Tn : Type) (te : Tn -> Tn -> Bit) (u v : Tn) (o : TsOp) (ey : Eq Bit (te v u) yes) (l : List (TsEv Tn)) :
+    Eq (List (TsEv Tn)) (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) l)) (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u l)) :=
+  @eq_subst Bit yes (te v u) (fun (z : Bit) => Eq (List (TsEv Tn)) (pick (List (TsEv Tn)) z (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u l)) (tsPurge Tn te u l)) (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u l)))
+    (eq_symm ey) (eq_refl (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u l)))
+theorem ts_purge_no (Tn : Type) (te : Tn -> Tn -> Bit) (u v : Tn) (o : TsOp) (en : Eq Bit (te v u) no) (l : List (TsEv Tn)) :
+    Eq (List (TsEv Tn)) (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) l)) (tsPurge Tn te u l) :=
+  @eq_subst Bit no (te v u) (fun (z : Bit) => Eq (List (TsEv Tn)) (pick (List (TsEv Tn)) z (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u l)) (tsPurge Tn te u l)) (tsPurge Tn te u l))
+    (eq_symm en) (eq_refl (tsPurge Tn te u l))
+
+# Lean fence_ni's `key`.
+def TsKey : forall (Tn : Type), (Tn -> Tn -> Bit) -> (Nat -> Tn) -> Nat -> Tn -> List (TsEv Tn) -> Prop :=
+  fun (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn) (t : List (TsEv Tn)) =>
+    forall (s s2 : TsS Tn), TsAg Tn own u s s2 -> Eq (List PNN) (tsObs Tn te own P yes u t s) (tsObs Tn te own P yes u (tsPurge Tn te u t) s2)
+theorem ts_key_yes (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y)
+    (u v : Tn) (o : TsOp) (xs : List (TsEv Tn)) (ih : TsKey Tn te own P u xs) (s s2 : TsS Tn) (ag : TsAg Tn own u s s2) (ey : Eq Bit (te v u) yes) :
+    Eq (List PNN) (tsObs Tn te own P yes u (consL (TsEv Tn) (pair Tn TsOp v o) xs) s) (tsObs Tn te own P yes u (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs)) s2) :=
+  @eq_trans (List PNN) (tsObs Tn te own P yes u (consL (TsEv Tn) (pair Tn TsOp v o) xs) s)
+    (consL PNN (tsRes Tn te own P yes v o s) (tsObs Tn te own P yes u xs (tsNx Tn te own P yes v o s)))
+    (tsObs Tn te own P yes u (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs)) s2)
+    (ts_obs_yes Tn te own P yes u v o ey xs s)
+    (@eq_subst (List (TsEv Tn)) (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u xs)) (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs))
+      (fun (l : List (TsEv Tn)) => Eq (List PNN) (consL PNN (tsRes Tn te own P yes v o s) (tsObs Tn te own P yes u xs (tsNx Tn te own P yes v o s))) (tsObs Tn te own P yes u l s2))
+      (@eq_symm (List (TsEv Tn)) (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs)) (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u xs)) (ts_purge_yes Tn te u v o ey xs))
+      (@eq_trans (List PNN) (consL PNN (tsRes Tn te own P yes v o s) (tsObs Tn te own P yes u xs (tsNx Tn te own P yes v o s)))
+        (consL PNN (tsRes Tn te own P yes v o s2) (tsObs Tn te own P yes u (tsPurge Tn te u xs) (tsNx Tn te own P yes v o s2)))
+        (tsObs Tn te own P yes u (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u xs)) s2)
+        (ts_cons (tsRes Tn te own P yes v o s) (tsRes Tn te own P yes v o s2) (tsObs Tn te own P yes u xs (tsNx Tn te own P yes v o s)) (tsObs Tn te own P yes u (tsPurge Tn te u xs) (tsNx Tn te own P yes v o s2))
+          (@and_right (TsAg Tn own u (tsNx Tn te own P yes v o s) (tsNx Tn te own P yes v o s2)) (Eq PNN (tsRes Tn te own P yes v o s) (tsRes Tn te own P yes v o s2)) (ts_own_v Tn te own P sound u v (sound v u ey) s s2 ag o))
+          (ih (tsNx Tn te own P yes v o s) (tsNx Tn te own P yes v o s2)
+            (@and_left (TsAg Tn own u (tsNx Tn te own P yes v o s) (tsNx Tn te own P yes v o s2)) (Eq PNN (tsRes Tn te own P yes v o s) (tsRes Tn te own P yes v o s2)) (ts_own_v Tn te own P sound u v (sound v u ey) s s2 ag o))))
+        (@eq_symm (List PNN) (tsObs Tn te own P yes u (consL (TsEv Tn) (pair Tn TsOp v o) (tsPurge Tn te u xs)) s2)
+          (consL PNN (tsRes Tn te own P yes v o s2) (tsObs Tn te own P yes u (tsPurge Tn te u xs) (tsNx Tn te own P yes v o s2)))
+          (ts_obs_yes Tn te own P yes u v o ey (tsPurge Tn te u xs) s2))))
+theorem ts_key_no (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y)
+    (trefl : forall (x : Tn), Eq Bit (te x x) yes)
+    (u v : Tn) (o : TsOp) (xs : List (TsEv Tn)) (ih : TsKey Tn te own P u xs) (s s2 : TsS Tn) (ag : TsAg Tn own u s s2) (en : Eq Bit (te v u) no) :
+    Eq (List PNN) (tsObs Tn te own P yes u (consL (TsEv Tn) (pair Tn TsOp v o) xs) s) (tsObs Tn te own P yes u (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs)) s2) :=
+  @eq_trans (List PNN) (tsObs Tn te own P yes u (consL (TsEv Tn) (pair Tn TsOp v o) xs) s)
+    (tsObs Tn te own P yes u xs (tsNx Tn te own P yes v o s))
+    (tsObs Tn te own P yes u (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs)) s2)
+    (ts_obs_no Tn te own P yes u v o en xs s)
+    (@eq_subst (List (TsEv Tn)) (tsPurge Tn te u xs) (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs))
+      (fun (l : List (TsEv Tn)) => Eq (List PNN) (tsObs Tn te own P yes u xs (tsNx Tn te own P yes v o s)) (tsObs Tn te own P yes u l s2))
+      (@eq_symm (List (TsEv Tn)) (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs)) (tsPurge Tn te u xs) (ts_purge_no Tn te u v o en xs))
+      (ih (tsNx Tn te own P yes v o s) s2
+        (ts_ag_trans Tn own u (tsNx Tn te own P yes v o s) s s2
+          (ts_off Tn te own P sound u v
+            (fun (e : Eq Tn v u) => ts_yn (@eq_trans Bit yes (te v u) no (@eq_symm Bit (te v u) yes (@eq_subst Tn v u (fun (w : Tn) => Eq Bit (te v w) yes) e (trefl v))) en))
+            (ts_cases (te u v) (Eq Bit (te u v) no)
+              (fun (e : Eq Bit (te u v) yes) => ts_yn (@eq_trans Bit yes (te v u) no (@eq_symm Bit (te v u) yes (@eq_subst Tn u v (fun (w : Tn) => Eq Bit (te w u) yes) (sound u v e) (trefl u))) en) (Eq Bit (te u v) no))
+              (fun (e : Eq Bit (te u v) no) => e))
+            s o)
+          ag)))
+theorem ts_key (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y)
+    (trefl : forall (x : Tn), Eq Bit (te x x) yes) (u : Tn) : forall (t : List (TsEv Tn)), TsKey Tn te own P u t :=
+  lind (TsEv Tn) (TsKey Tn te own P u)
+    (fun (s s2 : TsS Tn) (ag : TsAg Tn own u s s2) => eq_refl (nilL PNN))
+    (fun (p : TsEv Tn) (xs : List (TsEv Tn)) (ih : TsKey Tn te own P u xs) =>
+      prodInd Tn TsOp (fun (p : TsEv Tn) => TsKey Tn te own P u (consL (TsEv Tn) p xs))
+        (fun (v : Tn) (o : TsOp) (s s2 : TsS Tn) (ag : TsAg Tn own u s s2) =>
+          ts_cases (te v u) (Eq (List PNN) (tsObs Tn te own P yes u (consL (TsEv Tn) (pair Tn TsOp v o) xs) s) (tsObs Tn te own P yes u (tsPurge Tn te u (consL (TsEv Tn) (pair Tn TsOp v o) xs)) s2))
+            (ts_key_yes Tn te own P sound u v o xs ih s s2 ag)
+            (ts_key_no Tn te own P sound trefl u v o xs ih s s2 ag))
+        p)
+
+# Lean `fence_ni`: the barrier restores noninterference, timing included.
+theorem ts_fence_ni (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (sound : forall (x y : Tn), Eq Bit (te x y) yes -> Eq Tn x y)
+    (trefl : forall (x : Tn), Eq Bit (te x x) yes) : TsNI Tn te own P yes :=
+  fun (u : Tn) (t : List (TsEv Tn)) (s : TsS Tn) => ts_key Tn te own P sound trefl u t s s (ts_ag_refl Tn own u s)
+
+# Lean `fence_price`: one extra instruction per side-door call.
+def tsExtra : TsOp -> Nat := tsOpRec (fun (o : TsOp) => Nat) (fun (a : Nat) => zero) (fun (a v : Nat) => zero) (fun (i : Nat) => one)
+theorem ts_fence_price (Tn : Type) (te : Tn -> Tn -> Bit) (own : Nat -> Tn) (P : Nat) (u : Tn) (s : TsS Tn) : forall (o : TsOp),
+    Eq Nat (snd Nat Nat (tsRes Tn te own P yes u o s)) (add (snd Nat Nat (tsRes Tn te own P no u o s)) (tsExtra o)) :=
+  tsOpInd (fun (o : TsOp) => Eq Nat (snd Nat Nat (tsRes Tn te own P yes u o s)) (add (snd Nat Nat (tsRes Tn te own P no u o s)) (tsExtra o)))
+    (fun (a : Nat) => eq_refl (snd Nat Nat (tsRes Tn te own P no u (tsLd a) s)))
+    (fun (a v : Nat) => eq_refl (snd Nat Nat (tsRes Tn te own P no u (tsSt a v) s)))
+    (fun (i : Nat) => eq_refl two)
+
+# Lean `spec_leaks`: without the barrier, tenant no learns tenant yes's store.
+def tsP100 : Nat := mul (add (add two three) (add two three)) (add (add two three) (add two three))
+def tsOwn0 : Nat -> Bit := fun (a : Nat) => beq a zero
+def tsTrace : List (TsEv Bit) := consL (TsEv Bit) (pair Bit TsOp yes (tsSt zero one)) (consL (TsEv Bit) (pair Bit TsOp no (tsCall zero)) (consL (TsEv Bit) (pair Bit TsOp no (tsLd (succ tsP100))) (nilL (TsEv Bit))))
+def tsInit : TsS Bit := mkS Bit (fun (a : Nat) => zero) (fun (v : Bit) (b : Nat) => no)
+def tsCostSum : List PNN -> Nat := fun (l : List PNN) => lrec PNN (fun (l : List PNN) => Nat) zero (fun (p : PNN) (xs : List PNN) (r : Nat) => add (snd Nat Nat p) r) l
+theorem ts_spec_leaks : TsNI Bit beqB tsOwn0 tsP100 no -> Falsity :=
+  fun (h : TsNI Bit beqB tsOwn0 tsP100 no) =>
+    ts_yn (@eq_subst Nat two three (fun (n : Nat) => Eq Bit (beq n three) no)
+      (@eq_congr (List PNN) Nat (tsObs Bit beqB tsOwn0 tsP100 no no tsTrace tsInit) (tsObs Bit beqB tsOwn0 tsP100 no no (tsPurge Bit beqB no tsTrace) tsInit) tsCostSum (h no tsTrace tsInit))
+      (eq_refl no))
