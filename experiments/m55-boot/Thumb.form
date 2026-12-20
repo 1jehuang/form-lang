@@ -1,0 +1,63 @@
+import ImageWords
+import Native
+
+# A reference encoding for this ONE checked startup, not a backend for
+# arbitrary Form input. One four-byte Thumb slot per Form row, little endian.
+# The build quotes the actual assembled bytes and checks them against this
+# fold over @image. The two runs must emit identical Form rows.
+def mNat (n : Count) : Nat :=
+  n (forall (X : Type), Nat) (fun (f : forall (X : Type), Nat) (x : Type) => succ (f x))
+    (fun (x : Type) => zero) Nat
+def mSub (x y : Nat) : Nat := natRec (fun (n : Nat) => Nat) x
+  (fun (n r : Nat) => natRec (fun (k : Nat) => Nat) zero (fun (k t : Nat) => k) r) y
+def mTwice (n : Nat) : Nat := add n n
+def mEight (n : Nat) : Nat := mTwice (mTwice (mTwice n))
+def mSlot (a b c d : Nat) (tail : NList) : NList := cons a (cons b (cons c (cons d tail)))
+def mQuote (a b c d : Count) : NList -> NList := mSlot (mNat a) (mNat b) (mNat c) (mNat d)
+
+# r0..3 and r16..19 occupy low registers r0..7. r12 is the RAM base.
+def mReg (n : Nat) : Nat := pick Nat (isZero (mSub n three)) n (mSub n (mNat 12))
+def mMem (op index value : Nat) : NList -> NList :=
+  mSlot op (mNat 248) (add (mNat 32) index) (mTwice (mEight value))
+def mNop (lo hi : Nat) : NList -> NList := mSlot lo hi zero (mNat 191)
+
+# ADDS/SUBS T1: the second source is always r4 or r5 on this path. Its
+# high bit contributes 1 to the high byte. SUBS only decrements a positive
+# count and all address arithmetic fits, unlike general Form arithmetic.
+def mArith (op d x y : Nat) : NList -> NList :=
+  mNop (add (add (mEight x) d) (mEight (mEight (mSub y (mNat 4))))) op
+
+# Branch PC is four bytes ahead. BEQ follows a two-byte CMP, hence
+# 2*distance-3 halfwords. B is first in its slot, hence +/-2*distance-2.
+def mEncode (op a b c : Nat) : NList -> NList :=
+  let d := mReg a; let x := mReg b; let y := mReg c;
+  pick (NList -> NList) (isZero op) (mNop b (add (mNat 32) d))
+  (pick (NList -> NList) (beq op one) (mArith (mNat 25) d x y)
+  (pick (NList -> NList) (beq op two) (mArith (mNat 27) d x y)
+  (pick (NList -> NList) (beq op three) (mMem (mNat 92) x d)
+  (pick (NList -> NList) (beq op (mNat 4)) (mMem (mNat 76) d x)
+  (pick (NList -> NList) (beq op (mNat 6))
+    (mSlot zero (add (mNat 40) d) (mSub (mTwice c) three) (mNat 208))
+  (pick (NList -> NList) (isZero a)
+    (mNop (mSub (mTwice b) two) (mNat 224))
+    (mNop (mSub (mNat 254) (mTwice b)) (mNat 231))))))))
+
+# Lift the small list to the universe of ImageFold's accumulator.
+def MCode : Type3 := forall (X : Type2), NList
+def mRow (op a b c : Count) (tail : MCode) : MCode := fun (X : Type2) =>
+  mEncode (mNat op) (mNat a) (mNat b) (mNat c) (tail X)
+def mThumb (image : ImageFold) (tail : NList) : NList :=
+  image Count MCode (fun (n : Count) => addN n n) (fun (n : Count) => succN (addN n n)) zeroN
+    mRow (fun (X : Type2) => tail) Count
+
+# AN547 test fixture only. SP = 0x20008000, reset = 0x41, traps = 0x4d.
+# The stub sets r12, calls the kernel at 0x50 and waits after its return.
+def mTrap2 (t : NList) : NList := mQuote 77 0 0 0 (mQuote 77 0 0 0 t)
+def mTrap4 (t : NList) : NList := mTrap2 (mTrap2 t)
+def mBoard (image : ImageFold) : NList :=
+  let body := mThumb image (mQuote 112 71 0 191 nil);
+  let stub := mQuote 79 240 0 92 (mQuote 0 240 4 248 (mQuote 48 191 253 231 (mQuote 254 231 0 191 body)));
+  mQuote 0 128 0 32 (mQuote 65 0 0 0 (mTrap4 (mTrap4 (mTrap4 (mTrap2 stub)))))
+
+theorem m55_back_edge : Eq NList (mEncode (mNat 7) one (mNat 4) zero nil) (mQuote 246 231 0 191 nil) :=
+  refl NList (mQuote 246 231 0 191 nil)
