@@ -1,0 +1,183 @@
+import X64Service
+import X64PlacementSpan
+import X64PairedPredict
+
+# Port of FormLang/Backend/X64PairedService.lean, part two: project, source,
+# start_ok, execute, same_receipt and predicted_return. Input/predict are in
+# X64PairedPredict; `linked` is OPEN pending its own leaf. Form's SvEntry and
+# SvEx take the ISt witness (psI) and the lowered program P with its lowering
+# proof hP explicitly, as X64Service does. OPEN: the Decodes conjunct of execute.
+
+def psN8 : N := (n0 (n0 (n0 (n1 nz))))
+def spN : N := nadd KBASE (nsub kb205000 psN8)
+def psRest : XSt -> Nat -> Nat := fun (x : XSt) (j : Nat) => val (lowK u64 (mmem (xm x) (ofU j)))
+# psRegAt takes the fixed register values as parameters (Lean projectAt), so
+# register lookups never evaluate them.
+def psRegAt : N -> N -> N -> N -> N -> XSt -> N -> N := fun (r7 r6 r2 r1 s : N) (x : XSt) (q : N) =>
+  pick N (beq (val q) seven) r7 (pick N (beq (val q) six) r6 (pick N (beq (val q) two) r2
+  (pick N (beq (val q) one) r1 (pick N (beq (val q) four) s (lowK u64 (xr x q))))))
+def psReg : KB -> Tenant -> XSt -> N -> N := fun (b : KB) (t : Tenant) (x : XSt) =>
+  psRegAt (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x
+def psM : KB -> Tenant -> XSt -> XMSt := fun (b : KB) (t : Tenant) (x : XSt) =>
+  mkM (psReg b t x) (fun (p : N) => ofU (view b t (psRest x) (val p))) (cr3 (xm x)) (tlb (xm x)) (btb (xm x)) (specCtrl (xm x)) nz
+    (nxe (xm x)) (smep (xm x)) (smap (xm x)) (ac (xm x)) (pkru (xm x)) (psc (xm x)) (dc (xm x))
+# Lean `project`: fixed argument registers and stack pointer, the image view, cpl 0, df clear.
+def project : KB -> Tenant -> XSt -> XSt := fun (b : KB) (t : Tenant) (x : XSt) => mkXS (psM b t x) (xcf x) (xzf x) no
+def hget : Nat -> N := fun (r : Nat) => ohRec (fun (o : OHN) => N) nz (fun (n : N) => n) (homeO r)
+def psSR : KB -> Tenant -> XSt -> Nat -> Nat := fun (b : KB) (t : Tenant) (x : XSt) (i : Nat) => val (xr (project b t x) (hget i))
+def source : KB -> Tenant -> XSt -> MSt := fun (b : KB) (t : Tenant) (x : XSt) => mst (psSR b t x) (isaMem b t (psRest x))
+# The ISA state over abstract register and memory functions, so lemmas about it never evaluate them.
+def psIAt : (Nat -> Nat) -> (Nat -> Nat) -> ISt := fun (R M : Nat -> Nat) => mkIS (fun (r : Nat) => ofU (R r)) (fun (a : Nat) => ofU (M a))
+def psI : KB -> Tenant -> XSt -> ISt := fun (b : KB) (t : Tenant) (x : XSt) => psIAt (psSR b t x) (isaMem b t (psRest x))
+
+theorem sp_val : Eq Nat (val spN) sp :=
+  @eq_trans Nat (val spN) (add (val KBASE) (val (nsub kb205000 psN8))) sp (nadd_sound KBASE (nsub kb205000 psN8))
+    (@cong_add (val KBASE) (val KBASE) (val (nsub kb205000 psN8)) (natSub (val kb205000) u8) (eq_refl (val KBASE)) (nsub_sound kb205000 psN8))
+theorem ps_at (r7 r6 r2 r1 s : N) (x : XSt) : Eq N (psRegAt r7 r6 r2 r1 s x RSP) s := eq_refl s
+theorem ps_rspN (b : KB) (t : Tenant) (x : XSt) : Eq N (xr (project b t x) RSP) spN := ps_at (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x
+theorem ps_rsp (b : KB) (t : Tenant) (x : XSt) : Eq Nat (val (xr (project b t x) RSP)) sp :=
+  @eq_trans Nat (val (xr (project b t x) RSP)) (val spN) sp (@eq_congr N Nat (xr (project b t x) RSP) spN val (ps_rspN b t x)) sp_val
+theorem ps_lt (a d : N) (W : Nat) (ha : Lt (val a) W) (hd : Lt (val d) W) : forall (c : Bit), Lt (val (pick N c a d)) W :=
+  fun (c : Bit) => bit_cases c (Lt (val (pick N c a d)) W)
+    (fun (hy : Same c yes) => @eq_subst N a (pick N c a d) (fun (z : N) => Lt (val z) W) (@eq_symm N (pick N c a d) a (pick_t N c a d hy)) ha)
+    (fun (hn : Same c no) => @eq_subst N d (pick N c a d) (fun (z : N) => Lt (val z) W) (@eq_symm N (pick N c a d) d (pick_f N c a d hn)) hd)
+theorem ps_le_lt (a b c : Nat) (h : Le a b) (g : Lt b c) : Lt a c := le_trans (succ a) (succ b) c h g
+theorem ps_ofu (n : Nat) (W : Nat) (h : Lt n W) : Lt (val (ofU n)) W := @eq_subst Nat n (val (ofU n)) (fun (z : Nat) => Lt z W) (@eq_symm Nat (val (ofU n)) n (ofU_val n)) h
+theorem ps_small (n : Nat) (h : Le n n256) : Lt n (pow2 u64) :=
+  le_trans (succ n) (pow2 (succ u8)) (pow2 u64) (le_trans (succ n) (succ n256) (pow2 (succ u8)) h decide) (pow2_mono (succ u8) u64 decide)
+theorem ps_base (b : KB) (t : Tenant) (x : XSt) : Lt (base t) (pow2 u64) :=
+  ps_le_lt (base t) (add zero (mul u8 (add (base t) zero))) (pow2 u64)
+    (le_trans (base t) (mul u8 (base t)) (add zero (mul u8 (base t))) (le_mul_succ u7 (base t)) (le_add_l zero (mul u8 (base t))))
+    (span_b (project b t x) (ps_rsp b t x) t one decide zero decide)
+theorem ps_fit (b : KB) (t : Tenant) (q : Req) (h : Input b t q) (x : XSt) : forall (p : N), Lt (val (psReg b t x p)) (pow2 u64) :=
+  h (forall (p : N), Lt (val (psReg b t x p)) (pow2 u64))
+    (fun (job : Holds (layout b t)) (len : Le (kiLen q) n256) (byte : Lt (kiIn q) n256) (e0 : Eq Nat (psW b t zero) (kiIn q))
+         (e1 : Eq Nat (psW b t one) (kiLen q)) (e2 : Eq Nat (psW b t two) (kiLen q))
+         (pay : forall (j : Nat), Lt j (kiLen q) -> Eq Nat (psW b t (add three j)) (kbLoad (Req_code q) j)) (p : N) =>
+      ps_lt (ofU (psW b t zero)) (pick N (beq (val p) six) (ofU (base t)) (pick N (beq (val p) two) (ofU (psW b t one))
+          (pick N (beq (val p) one) (ofU (psW b t two)) (pick N (beq (val p) four) spN (lowK u64 (xr x p)))))) (pow2 u64)
+        (ps_ofu (psW b t zero) (pow2 u64) (@eq_subst Nat (kiIn q) (psW b t zero) (fun (z : Nat) => Lt z (pow2 u64)) (@eq_symm Nat (psW b t zero) (kiIn q) e0) (ps_small (kiIn q) (lt_le (kiIn q) n256 byte))))
+      (ps_lt (ofU (base t)) (pick N (beq (val p) two) (ofU (psW b t one))
+          (pick N (beq (val p) one) (ofU (psW b t two)) (pick N (beq (val p) four) spN (lowK u64 (xr x p))))) (pow2 u64)
+        (ps_ofu (base t) (pow2 u64) (ps_base b t x))
+      (ps_lt (ofU (psW b t one)) (pick N (beq (val p) one) (ofU (psW b t two)) (pick N (beq (val p) four) spN (lowK u64 (xr x p)))) (pow2 u64)
+        (ps_ofu (psW b t one) (pow2 u64) (@eq_subst Nat (kiLen q) (psW b t one) (fun (z : Nat) => Lt z (pow2 u64)) (@eq_symm Nat (psW b t one) (kiLen q) e1) (ps_small (kiLen q) len)))
+      (ps_lt (ofU (psW b t two)) (pick N (beq (val p) four) spN (lowK u64 (xr x p))) (pow2 u64)
+        (ps_ofu (psW b t two) (pow2 u64) (@eq_subst Nat (kiLen q) (psW b t two) (fun (z : Nat) => Lt z (pow2 u64)) (@eq_symm Nat (psW b t two) (kiLen q) e2) (ps_small (kiLen q) len)))
+      (ps_lt spN (lowK u64 (xr x p)) (pow2 u64)
+        (@eq_subst Nat sp (val spN) (fun (z : Nat) => Lt z (pow2 u64)) (@eq_symm Nat (val spN) sp sp_val) (stack (Lt sp (pow2 u64)) (fun (s1 : Le (add (val KBASE) (val kb48)) sp) (s2 : And (Lt sp (pow2 u64)) (Eq Nat (natMod sp u16) u8)) => s2 (Lt sp (pow2 u64)) (fun (s3 : Lt sp (pow2 u64)) (s4 : Eq Nat (natMod sp u16) u8) => s3))))
+        (below_lt (val (lowK u64 (xr x p))) (pow2 u64) (lowK_below u64 (xr x p)))
+        (beq (val p) four)) (beq (val p) one)) (beq (val p) two)) (beq (val p) six)) (beq (val p) seven))
+
+theorem ps_hget (r : Nat) (q : N) (hq : HQ r q) : Eq N (hget r) q := @eq_congr OHN N (homeO r) (hosome q) (ohRec (fun (o : OHN) => N) nz (fun (n : N) => n)) hq
+
+theorem ps_g0 (r7 r6 r2 r1 s : N) (x : XSt) : Eq N (psRegAt r7 r6 r2 r1 s x (hget zero)) r7 := eq_refl r7
+theorem ps_g1 (r7 r6 r2 r1 s : N) (x : XSt) : Eq N (psRegAt r7 r6 r2 r1 s x (hget one)) r6 := eq_refl r6
+theorem ps_g2 (r7 r6 r2 r1 s : N) (x : XSt) : Eq N (psRegAt r7 r6 r2 r1 s x (hget two)) r2 := eq_refl r2
+theorem ps_g3 (r7 r6 r2 r1 s : N) (x : XSt) : Eq N (psRegAt r7 r6 r2 r1 s x (hget three)) r1 := eq_refl r1
+theorem ps_reg (b : KB) (t : Tenant) (x : XSt) (i : Nat) (r n : Nat) (g : Eq N (psRegAt (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x (hget i)) (ofU r)) (e : Eq Nat r n) :
+    Eq Nat (sregs (source b t x) i) n :=
+  @eq_trans Nat (val (psRegAt (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x (hget i))) r n
+    (@eq_trans Nat (val (psRegAt (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x (hget i))) (val (ofU r)) r (@eq_congr N Nat (psRegAt (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x (hget i)) (ofU r) val g) (ofU_val r)) e
+theorem ps_loaded (b : KB) (t : Tenant) (q : Req) (h : Input b t q) (x : XSt) : Loaded q (base t) (source b t x) :=
+  h (Loaded q (base t) (source b t x))
+    (fun (job : Holds (layout b t)) (len : Le (kiLen q) n256) (byte : Lt (kiIn q) n256) (e0 : Eq Nat (psW b t zero) (kiIn q))
+         (e1 : Eq Nat (psW b t one) (kiLen q)) (e2 : Eq Nat (psW b t two) (kiLen q))
+         (pay : forall (j : Nat), Lt j (kiLen q) -> Eq Nat (psW b t (add three j)) (kbLoad (Req_code q) j))
+         (R : Prop) (k : Le (kiLen q) n256 -> Lt (kiIn q) n256 -> Eq Nat (sregs (source b t x) zero) (kiIn q) -> Eq Nat (sregs (source b t x) one) (base t) ->
+            Eq Nat (sregs (source b t x) two) (kiLen q) -> Eq Nat (sregs (source b t x) three) (kiLen q) -> KiOwn q (base t) (source b t x) -> R) =>
+      k len byte (ps_reg b t x zero (psW b t zero) (kiIn q) (ps_g0 (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x) e0) (ps_reg b t x one (base t) (base t) (ps_g1 (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x) (eq_refl (base t)))
+        (ps_reg b t x two (psW b t one) (kiLen q) (ps_g2 (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x) e1)
+        (ps_reg b t x three (psW b t two) (kiLen q) (ps_g3 (ofU (psW b t zero)) (ofU (base t)) (ofU (psW b t one)) (ofU (psW b t two)) spN x) e2)
+        (fun (i : Nat) (hi : Lt i (kiLen q)) => @eq_trans Nat (isaMem b t (psRest x) (add (base t) i)) (psW b t (add three i)) (kbLoad (Req_code q) i)
+           (payload_word b t (psRest x) i (le_trans (succ i) (kiLen q) (val kb256) hi len)) (pay i hi)))
+theorem ps_len (b : KB) (t : Tenant) (q : Req) (h : Input b t q) : Le (kiLen q) (val kb256) :=
+  h (Le (kiLen q) (val kb256)) (fun (job : Holds (layout b t)) (len : Le (kiLen q) n256) (byte : Lt (kiIn q) n256) (e0 : Eq Nat (psW b t zero) (kiIn q))
+         (e1 : Eq Nat (psW b t one) (kiLen q)) (e2 : Eq Nat (psW b t two) (kiLen q))
+         (pay : forall (j : Nat), Lt j (kiLen q) -> Eq Nat (psW b t (add three j)) (kbLoad (Req_code q) j)) => len)
+theorem ps_hsp (b : KB) (t : Tenant) (x : XSt) : Le (add (val KBASE) n48) (val (xr (project b t x) RSP)) :=
+  rw_le (add (val KBASE) (val kb48)) sp (add (val KBASE) n48) (val (xr (project b t x) RSP)) (eq_refl (add (val KBASE) n48)) (@eq_symm Nat (val (xr (project b t x) RSP)) sp (ps_rsp b t x))
+    (stack (Le (add (val KBASE) (val kb48)) sp) (fun (s1 : Le (add (val KBASE) (val kb48)) sp) (s2 : And (Lt sp (pow2 u64)) (Eq Nat (natMod sp u16) u8)) => s1))
+theorem g_srel (R M : Nat -> Nat) : SRel (mst R M) (psIAt R M) :=
+  @and_intro (forall (r : Nat), Eq Nat (val (iregs (psIAt R M) r)) (R r)) (forall (a : Nat), Eq Nat (val (ismem (psIAt R M) a)) (M a))
+    (fun (r : Nat) => ofU_val (R r)) (fun (a : Nat) => ofU_val (M a))
+theorem g_wreg (P : XSt) (R M : Nat -> Nat) (hr : forall (r : Nat) (q : N), HQ r q -> Eq Nat (val (xr P q)) (R r)) : WReg P (psIAt R M) :=
+  fun (r : Nat) (q : N) (hq : HQ r q) => @eq_trans Nat (val (xr P q)) (R r) (val (ofU (R r))) (hr r q hq) (@eq_symm Nat (val (ofU (R r))) (R r) (ofU_val (R r)))
+theorem g_fword (R M : Nat -> Nat) (hf : forall (r : Nat), Lt (R r) (pow2 u64)) : FWord u64 (psIAt R M) :=
+  fun (r : Nat) (q : N) (hq : HQ r q) => ps_ofu (R r) (pow2 u64) (hf r)
+theorem g_wmem (P : XSt) (R M : Nat -> Nat)
+    (hm : forall (a : Nat), Win u64 KBASE zero (wframe (val (xr P RSP))) a -> forall (p : N), Eq Nat (val p) (natSub (gaddr zero a) (val KBASE)) -> Eq Nat (val (mmem (xm P) p)) (M a)) :
+    WMem nz P (psIAt R M) :=
+  fun (a : Nat) (w : Win u64 KBASE zero (wframe (val (xr P RSP))) a) (p : N) (e : Eq Nat (val p) (natSub (gaddr zero a) (val KBASE))) =>
+    @eq_trans Nat (val (mmem (xm P) p)) (M a) (val (ofU (M a))) (hm a w p e) (@eq_symm Nat (val (ofU (M a))) (M a) (ofU_val (M a)))
+theorem g_fmw (P : XSt) (R M : Nat -> Nat) (hb : forall (a : Nat), Win u64 KBASE zero (wframe (val (xr P RSP))) a -> Lt (M a) (pow2 u64)) :
+    FMword u64 KBASE (val nz) (wframe (val (xr P RSP))) (psIAt R M) :=
+  fun (a : Nat) (w : Win u64 KBASE zero (wframe (val (xr P RSP))) a) => ps_ofu (M a) (pow2 u64) (hb a w)
+theorem ps_srel (b : KB) (t : Tenant) (x : XSt) : SRel (source b t x) (psI b t x) := g_srel (psSR b t x) (isaMem b t (psRest x))
+theorem ps_wreg (b : KB) (t : Tenant) (x : XSt) : WReg (project b t x) (psI b t x) :=
+  g_wreg (project b t x) (psSR b t x) (isaMem b t (psRest x)) (fun (r : Nat) (p : N) (hq : HQ r p) =>
+    @eq_congr N Nat p (hget r) (fun (z : N) => val (xr (project b t x) z)) (@eq_symm N (hget r) p (ps_hget r p hq)))
+theorem ps_fword (b : KB) (t : Tenant) (q : Req) (h : Input b t q) (x : XSt) : FWord u64 (psI b t x) :=
+  g_fword (psSR b t x) (isaMem b t (psRest x)) (fun (r : Nat) => ps_fit b t q h x (hget r))
+def PsMem : KB -> Tenant -> XSt -> Prop := fun (b : KB) (t : Tenant) (x : XSt) =>
+  And (forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> forall (p : N), Eq Nat (val p) (natSub (gaddr zero a) (val KBASE)) -> Eq Nat (val (mmem (xm (project b t x)) p)) (isaMem b t (psRest x) a))
+    (forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> Lt (isaMem b t (psRest x) a) (pow2 u64))
+theorem ps_memory (b : KB) (t : Tenant) (x : XSt) : PsMem b t x :=
+  memory (project b t x) b t (psRest x) (fun (p : N) => ofU_val (view b t (psRest x) (val p)))
+    (fun (v : Nat) => below_lt (val (lowK u64 (mmem (xm x) (ofU v)))) (pow2 u64) (lowK_below u64 (mmem (xm x) (ofU v))))
+theorem ps_wmem (b : KB) (t : Tenant) (x : XSt) : WMem nz (project b t x) (psI b t x) :=
+  g_wmem (project b t x) (psSR b t x) (isaMem b t (psRest x)) (ps_memory b t x (forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> forall (p : N), Eq Nat (val p) (natSub (gaddr zero a) (val KBASE)) -> Eq Nat (val (mmem (xm (project b t x)) p)) (isaMem b t (psRest x) a))
+    (fun (m1 : forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> forall (p : N), Eq Nat (val p) (natSub (gaddr zero a) (val KBASE)) -> Eq Nat (val (mmem (xm (project b t x)) p)) (isaMem b t (psRest x) a))
+         (m2 : forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> Lt (isaMem b t (psRest x) a) (pow2 u64)) => m1))
+theorem ps_fmword (b : KB) (t : Tenant) (x : XSt) : FMword u64 KBASE (val nz) (wframe (val (xr (project b t x) RSP))) (psI b t x) :=
+  g_fmw (project b t x) (psSR b t x) (isaMem b t (psRest x)) (ps_memory b t x (forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> Lt (isaMem b t (psRest x) a) (pow2 u64))
+    (fun (m1 : forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> forall (p : N), Eq Nat (val p) (natSub (gaddr zero a) (val KBASE)) -> Eq Nat (val (mmem (xm (project b t x)) p)) (isaMem b t (psRest x) a))
+         (m2 : forall (a : Nat), Win u64 KBASE zero (wframe (val (xr (project b t x) RSP))) a -> Lt (isaMem b t (psRest x) a) (pow2 u64)) => m2))
+theorem ps_low4 (b : KB) (t : Tenant) (x : XSt) : Eq Nat (val (lowK four (lowK (add (natSub w64 four) four) (xr (project b t x) RSP)))) w8 :=
+  @eq_trans Nat (val (lowK four (lowK (add (natSub w64 four) four) (xr (project b t x) RSP)))) (val (lowK four spN)) w8
+    (@eq_congr N Nat (lowK four (lowK (add (natSub w64 four) four) (xr (project b t x) RSP))) (lowK four spN) val
+      (@eq_trans N (lowK four (lowK (add (natSub w64 four) four) (xr (project b t x) RSP))) (lowK four (xr (project b t x) RSP)) (lowK four spN) (sv_lk (natSub w64 four) four (xr (project b t x) RSP))
+        (@eq_congr N N (xr (project b t x) RSP) spN (lowK four) (ps_rspN b t x))))
+    (@eq_trans Nat (val (lowK four spN)) (natMod (val spN) (pow2 four)) w8 (low_mod four spN)
+      (@eq_subst Nat sp (val spN) (fun (z : Nat) => Eq Nat (natMod z u16) u8) (@eq_symm Nat (val spN) sp sp_val)
+        (stack (Eq Nat (natMod sp u16) u8) (fun (s1 : Le (add (val KBASE) (val kb48)) sp) (s2 : And (Lt sp (pow2 u64)) (Eq Nat (natMod sp u16) u8)) =>
+          s2 (Eq Nat (natMod sp u16) u8) (fun (s3 : Lt sp (pow2 u64)) (s4 : Eq Nat (natMod sp u16) u8) => s4)))))
+theorem ps_on (b : KB) (t : Tenant) (x : XSt) (ip : N) : onEntry (proj (project b t x) ip) :=
+  @and_intro (Eq Nat (bsToNat four (sreg (proj (project b t x) ip) rsp)) w8) (Eq Bit (df (proj (project b t x) ip)) no) (ps_low4 b t x) (eq_refl no)
+theorem pss_sup (b : KB) (t : Tenant) (x : XSt) : Sup (project b t x) := fun (e : NEq nz n3) => nat_succ_ne_zero two (@eq_symm Nat zero three e)
+
+theorem start_ok (b : KB) (t : Tenant) (q : Req) (h : Input b t q) (x : XSt) (ip : N) :
+    SvEntry q (base t) (source b t x) (psI b t x) (project b t x) ip :=
+  and_intro (ps_loaded b t q h x) (and_intro (span (project b t x) (ps_rsp b t x) t (kiLen q) (ps_len b t q h)) (and_intro (ps_hsp b t x)
+    (and_intro (ps_srel b t x) (and_intro (ps_wreg b t x) (and_intro (ps_fword b t q h x) (and_intro (ps_wmem b t x)
+    (and_intro (ps_fmword b t x) (and_intro (ps_on b t x ip) (pss_sup b t x)))))))))
+
+theorem execute (b : KB) (t : Tenant) (q : Req) (h : Input b t q) (x : XSt) (ip : N) (P : XL) (hP : Eq XLR (lowerA ivCode ivTail) (xlrok P)) :
+    SvEx q P (project b t x) ip := sv_execute q P hP (base t) (source b t x) (psI b t x) (project b t x) ip (start_ok b t q h x ip)
+
+theorem ps_reply (b : KB) (t : Tenant) (q : Req) (h : Input b t q) (x y : XSt) (n : Nat) (P : XL) (hP : Eq XLR (lowerA ivCode ivTail) (xlrok P))
+    (r : XSteps (xlapp (pro nz) P) (ofNat zero) (project b t x) svStop y n) : Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q)) :=
+  sv_every_return q P hP (base t) (source b t x) (psI b t x) (project b t x) nz (start_ok b t q h x nz) y n r
+    (Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q)))
+    (fun (f1 : Eq OXI (fetchX (xlapp (pro nz) P) svStop) (oxsome xret)) (r1 : And (SlotKeep (project b t x) y) (And (returned (proj (project b t x) nz) (svZ (project b t x) y) (raOf (project b t x))) (And (Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ n) (add (mul svN95 (kiLen q)) svN76)) (svFrame (project b t x) y))))) =>
+      r1 (Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q)))
+        (fun (r2 : SlotKeep (project b t x) y) (r3 : And (returned (proj (project b t x) nz) (svZ (project b t x) y) (raOf (project b t x))) (And (Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ n) (add (mul svN95 (kiLen q)) svN76)) (svFrame (project b t x) y)))) =>
+          r3 (Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q)))
+            (fun (r4 : returned (proj (project b t x) nz) (svZ (project b t x) y) (raOf (project b t x))) (r5 : And (Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q))) (And (Le (succ n) (add (mul svN95 (kiLen q)) svN76)) (svFrame (project b t x) y))) =>
+              r5 (Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q)))
+                (fun (r6 : Eq ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q))) (r7 : And (Le (succ n) (add (mul svN95 (kiLen q)) svN76)) (svFrame (project b t x) y)) => r6))))
+
+# No requirement that the peer's input, stack, registers or output agree.
+theorem same_receipt (b b2 : KB) (t t2 : Tenant) (q : Req) (x x2 y y2 : XSt) (n n2 : Nat) (P : XL) (hP : Eq XLR (lowerA ivCode ivTail) (xlrok P))
+    (a : Input b t q) (d : Input b2 t2 q)
+    (r : XSteps (xlapp (pro nz) P) (ofNat zero) (project b t x) svStop y n) (r2 : XSteps (xlapp (pro nz) P) (ofNat zero) (project b2 t2 x2) svStop y2 n2) :
+    Eq ONat (svReply (project b t x) y) (svReply (project b2 t2 x2) y2) :=
+  @eq_trans ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q)) (svReply (project b2 t2 x2) y2)
+    (ps_reply b t q a x y n P hP r) (@eq_symm ONat (svReply (project b2 t2 x2) y2) (kbEngine (Req_input q) (Req_code q)) (ps_reply b2 t2 q d x2 y2 n2 P hP r2))
+
+# Every completed modeled wrapper execution returns the bounded checker's response on its own image.
+theorem predicted_return (b : KB) (t : Tenant) (q : Req) (x y : XSt) (n : Nat) (P : XL) (hP : Eq XLR (lowerA ivCode ivTail) (xlrok P)) (h : Input b t q)
+    (r : XSteps (xlapp (pro nz) P) (ofNat zero) (project b t x) svStop y n) : Eq PRes (predict b t) (prSome (svReply (project b t x) y)) :=
+  @eq_trans PRes (predict b t) (prSome (kbEngine (Req_input q) (Req_code q))) (prSome (svReply (project b t x) y)) (prediction b t q h)
+    (@eq_congr ONat PRes (kbEngine (Req_input q) (Req_code q)) (svReply (project b t x) y) prSome
+      (@eq_symm ONat (svReply (project b t x) y) (kbEngine (Req_input q) (Req_code q)) (ps_reply b t q h x y n P hP r)))
