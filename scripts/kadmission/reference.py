@@ -103,8 +103,7 @@ def main() -> None:
         bit = 'yes' if b else 'no'
         body = f'(bllcons (kaImgB {numeral_lsb(t)} {bit} {FORM_OPS[i]}) {body})'
     with tempfile.TemporaryDirectory() as tmp:
-        for src in (ROOT / 'FormLang').glob('*.form'):
-            shutil.copy(src, tmp)
+        copy_sources(tmp)
         module = Path(tmp) / 'KAdmissionReference.form'
         module.write_text('import KAdmissionEmit\n'
                           'def BLL : Type := %type\n'
@@ -128,6 +127,15 @@ def main() -> None:
     with ThreadPoolExecutor(max_workers=6) as pool:
         for name, data in pool.map(lambda c: obj(*c), cases):
             (out / f'{name}.o').write_bytes(data)
+
+
+def copy_sources(tmp: str) -> None:
+    # Other agents' scratch files may vanish between glob and copy.
+    for src in (ROOT / 'FormLang').glob('*.form'):
+        try:
+            shutil.copy(src, tmp)
+        except FileNotFoundError:
+            pass
 
 
 def bytes_term(data: bytes) -> str:
@@ -154,8 +162,7 @@ def obj(t: int, b: int, i: int) -> tuple[str, bytes]:
     name = f'kadmission_{t}_{b}_{OPS[i]}'
     bit = 'yes' if b else 'no'
     with tempfile.TemporaryDirectory() as tmp:
-        for src in (ROOT / 'FormLang').glob('*.form'):
-            shutil.copy(src, tmp)
+        copy_sources(tmp)
         module = Path(tmp) / 'KAdmissionObject.form'
         module.write_text('import KAdmissionObj\n'
                           f'def kaObject : BR := kaObjB {bytes_term(name.encode())} '

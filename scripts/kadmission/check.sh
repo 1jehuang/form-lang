@@ -6,7 +6,17 @@ cd "$(dirname "$0")/../.."
 ./form --check FormLang/KAdmission.form >/dev/null
 ./form --check FormLang/KAdmissionEmit.form >/dev/null
 ./form --check FormLang/KAdmissionSafe.form >/dev/null
+./form --check FormLang/ImgObject.form >/dev/null
 ./form --check FormLang/KAdmissionObj.form >/dev/null
+# A wrong header size must break elf_text's header lemma.
+mut=$(mktemp -d)
+cp FormLang/*.form "$mut/"
+from='^def io64 : N := n0 (n0'
+grep -q "$from" "$mut/ImgObject.form"
+sed -i "s/$from/def io64 : N := n1 (n0/" "$mut/ImgObject.form"
+if ./form --check "$mut/ImgObject.form" >"$mut/log" 2>&1; then exit 1; fi
+grep -Fq 'declaration io_drop_hdr failed type checking' "$mut/log"
+rm -rf -- "$mut"
 # A wrong word in the reference table must break the image proof.
 mut=$(mktemp -d)
 cp FormLang/*.form "$mut/"

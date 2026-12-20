@@ -3,148 +3,16 @@
 #   push saved; mov GP, rdx; lowerA (compile (transition t b op)) (epi ++ [ret])
 # then encodeAll and elfObj with an empty fixup table.
 #
-# The input is the proved ISA image kaImgB (kaEmit_sound in KAdmissionEmit).
-# Its 4-word rows are decoded to KI, which is IIns except that `li` keeps its
-# constant in binary N, so 2^64-1 is never built in unary. The other
-# operations are the X64.form ones (lowerB, home, xstart arithmetic,
-# encodeAll, elfObj) on the decoded rows.
-# OPEN in Form: a theorem that kaObjB t b op equals the X64.form `lowerA`
-# path on `trL (compile (transition (val t) b op))`. The bytes are checked
-# against the legacy Lean admissionObject output in scripts/kadmission/check.sh.
-import X64
+# The input is the proved ISA image kaImgB (kaEmit_sound in KAdmissionEmit),
+# fed to the generic ImgObject.objOfImg with the standard prologue ioSaved.
+# PROVED (ImgObject.elf_text): the .text payload is exactly ioCode.
+# OPEN in Form: ioCode equals the X64.form `lowerA` path on
+# `trL (compile (transition (val t) b op))`. The bytes are checked against
+# the objects.py producer in scripts/kadmission/check.sh.
+import ImgObject
 import KAdmissionEmit
 
-def KI : Type := %type
-def kli : Nat -> N -> KI := %ctor
-def kbas : Basic -> KI := %ctor
-def kbz : Nat -> Int -> KI := %ctor
-def kjmp : Int -> KI := %ctor
-def kbad : KI := %ctor
-def kiRec : forall (C : KI -> Type), (forall (r : Nat) (n : N), C (kli r n)) -> (forall (b : Basic), C (kbas b)) -> (forall (r : Nat) (d : Int), C (kbz r d)) ->
-  (forall (d : Int), C (kjmp d)) -> C kbad -> forall (i : KI), C i := %rec
-def KL : Type := %type
-def klnil : KL := %ctor
-def klcons : KI -> KL -> KL := %ctor
-def klRec : forall (C : KL -> Type), C klnil -> (forall (i : KI) (t : KL), C t -> C (klcons i t)) -> forall (l : KL), C l := %rec
-def kllen : KL -> Nat := klRec (fun (l : KL) => Nat) zero (fun (i : KI) (t : KL) (r : Nat) => succ r)
-
-# Inverse of kaEnc on one row (op a b c).
-def kaInt : N -> N -> Int := fun (s m : N) => pick Int (beq (val s) zero) (ofNat (val m)) (negSucc (pred (val m)))
-def kaRow : N -> N -> N -> N -> KI := fun (o a b c : N) =>
-  pick KI (beq (val o) zero) (kli (val a) b)
-  (pick KI (beq (val o) one) (kbas (iadd (val a) (val b) (val c)))
-  (pick KI (beq (val o) two) (kbas (isub (val a) (val b) (val c)))
-  (pick KI (beq (val o) three) (kbas (ld (val a) (val b)))
-  (pick KI (beq (val o) four) (kbas (st (val a) (val b)))
-  (pick KI (beq (val o) six) (kbz (val a) (kaInt b c))
-  (pick KI (beq (val o) seven) (kjmp (kaInt a b)) kbad))))))
-
-# Words to rows: walk the list keeping up to three pending words.
-def W3 : Type := %type
-def w3e : W3 := %ctor
-def w3a : N -> W3 := %ctor
-def w3b : N -> N -> W3 := %ctor
-def w3c : N -> N -> N -> W3 := %ctor
-def w3Rec : forall (C : W3 -> Type), C w3e -> (forall (a : N), C (w3a a)) -> (forall (a b : N), C (w3b a b)) -> (forall (a b c : N), C (w3c a b c)) -> forall (w : W3), C w := %rec
-def kaRowsF : BL -> W3 -> KL := blRec (fun (l : BL) => W3 -> KL) (fun (w : W3) => klnil)
-  (fun (x : N) (t : BL) (r : W3 -> KL) (w : W3) => w3Rec (fun (v : W3) => KL) (r (w3a x)) (fun (a : N) => r (w3b a x)) (fun (a b : N) => r (w3c a b x))
-    (fun (a b c : N) => klcons (kaRow a b c x) (r w3e)) w)
-def kaRows : BL -> KL := fun (l : BL) => kaRowsF l w3e
-
-# lowering, as lowerB/lowerI/xstart/tgt on KI.
-def kaLowB : KI -> XLR := kiRec (fun (i : KI) => XLR)
-  (fun (rd : Nat) (n : N) => pick XLR (xle W64 n) xlrerr (hbind (home rd) (fun (d : N) => xlrok (x1 (xmovI d n)))))
-  (fun (b : Basic) => lowerB b) (fun (r : Nat) (d : Int) => xlrerr) (fun (d : Int) => xlrerr) xlrerr
-def kaXLen : KI -> Nat := kiRec (fun (i : KI) => Nat)
-  (fun (rd : Nat) (n : N) => xlrRec (fun (r : XLR) => Nat) xllen zero (kaLowB (kli rd n)))
-  (fun (b : Basic) => xlrRec (fun (r : XLR) => Nat) xllen zero (lowerB b)) (fun (r : Nat) (d : Int) => two) (fun (d : Int) => one) zero
-def kaStart : KL -> Nat -> Nat := klRec (fun (l : KL) => Nat -> Nat) (fun (k : Nat) => zero)
-  (fun (i : KI) (t : KL) (r : Nat -> Nat) (k : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (u : Nat) => add (kaXLen i) (r j)) k)
-def kaTgt : KL -> Nat -> Int -> IR := fun (C : KL) (pc : Nat) (d : Int) =>
-  pick IR (orB (notB (nonneg (intAdd (ofNat pc) d))) (notB (isZero (natSub (toNat (intAdd (ofNat pc) d)) (kllen C)))))
-    irerr (irok (subNatNat (kaStart C (toNat (intAdd (ofNat pc) d))) (kaStart C pc)))
-def kaLowI : KL -> Nat -> KI -> XLR := fun (C : KL) (pc : Nat) => kiRec (fun (i : KI) => XLR)
-  (fun (rd : Nat) (n : N) => kaLowB (kli rd n)) (fun (b : Basic) => lowerB b)
-  (fun (r : Nat) (d : Int) => hbind (home r) (fun (q : N) => ibind (kaTgt C pc d) (fun (o : Int) =>
-    xlrok (x2 (xtest q) (xjz (intAdd o (negSucc zero)))))))
-  (fun (d : Int) => ibind (kaTgt C pc d) (fun (o : Int) => xlrok (x1 (xjmp o)))) xlrerr
-def kaLowF : KL -> XL -> KL -> Nat -> XLR := fun (C : KL) (tail : XL) => klRec (fun (l : KL) => Nat -> XLR)
-  (fun (k : Nat) => xlrok tail)
-  (fun (i : KI) (rest : KL) (r : Nat -> XLR) (k : Nat) =>
-    xbind (kaLowI C k i) (fun (b : XL) => xbind (r (succ k)) (fun (q : XL) => xlrok (xlapp b q))))
-
-# Lean `saved.map XInstr.push ++ [.movR GP 2]`; rdx is home of Isa r2.
-def kaSaved : XL := xlcons (xpush (n1 (n1 nz))) (xlcons (xpush (n1 (n0 (n1 nz)))) (xlcons (xpush (n0 (n0 (n1 (n1 nz))))) (xlcons (xpush (n1 (n0 (n1 (n1 nz)))))
-  (xlcons (xpush (n0 (n1 (n1 (n1 nz))))) (xlcons (xpush (n1 (n1 (n1 (n1 nz))))) (x1 (xmovR GP (n0 (n1 nz)))))))))
-# encodeAll with the byte offsets (bpos) tabulated once instead of
-# re-encoding the prefix at every branch. Same rows: relAt and brOk below are
-# X64.form's with `bpos P` replaced by binary `kaNth (kaPos P)`.
-def kaLens : XL -> BL := xlRec (fun (l : XL) => BL) blnil (fun (i : XI) (t : XL) (r : BL) => blcons (ofU (xblen i)) r)
-def kaPfx : BL -> N -> BL := blRec (fun (l : BL) => N -> BL) (fun (a : N) => blcons a blnil)
-  (fun (h : N) (t : BL) (r : N -> BL) (a : N) => blcons a (r (lowK u16 (nadd a h))))
-def kaPos : XL -> BL := fun (P : XL) => kaPfx (kaLens P) nz
-def kaNth : BL -> Nat -> N := blRec (fun (l : BL) => Nat -> N) (fun (k : Nat) => nz)
-  (fun (h : N) (t : BL) (r : Nat -> N) (k : Nat) => natRec (fun (x : Nat) => N) h (fun (j : Nat) (u : N) => r j) k)
-# subNatNat on the (small) offsets. nsub is avoided, see kaLeI.
-def kaSubN : N -> N -> Int := fun (a b : N) => subNatNat (val a) (val b)
-def kaRel : BL -> Nat -> XI -> Int := fun (T : BL) (k : Nat) (i : XI) =>
-  xiRec (fun (i : XI) => Int)
-  (fun (rd n : N) => ofNat zero) (fun (rd a b : N) => ofNat zero) (fun (rd b i : N) => ofNat zero)
-  (fun (rd ra : N) => ofNat zero) (fun (ra rs : N) => ofNat zero) (fun (rd rs : N) => ofNat zero)
-  (fun (rd : N) => ofNat zero) (fun (rd rs : N) => ofNat zero) (fun (rd rs : N) => ofNat zero)
-  (fun (r : N) => ofNat zero)
-  (fun (o : Int) => kaSubN (kaNth T (toNat (intAdd (ofNat k) o))) (kaNth T (succ k)))
-  (fun (o : Int) => kaSubN (kaNth T (toNat (intAdd (ofNat k) o))) (kaNth T (succ k)))
-  (fun (r : N) => ofNat zero) (fun (r : N) => ofNat zero) (ofNat zero) (ofNat zero)
-  (fun (k rd ra : N) => ofNat zero) (fun (k ra rs : N) => ofNat zero) i
-# Negative rel32 without Lean-emod nsub: two's complement as the bitwise
-# complement of the low 32 bits (Workaround: X64.form leI's nested nsub is
-# recomputed by --eval; same value, 2^32-1-n).
-def kaNotK : Nat -> N -> N := natRec (fun (k : Nat) => N -> N) (fun (a : N) => nz) (fun (k : Nat) (r : N -> N) (a : N) => ncons (notB (low a)) (r (shr a)))
-def kaLeI : Int -> Bytes := intRec (fun (z : Int) => Bytes) (fun (n : Nat) => le (lowK u32 (ofU n)) four) (fun (n : Nat) => le (kaNotK u32 (ofU n)) four)
-def kaIsJ : XI -> Bit := fun (i : XI) => xiRec (fun (i : XI) => Bit)
-  (fun (rd n : N) => no) (fun (rd a b : N) => no) (fun (rd b i : N) => no)
-  (fun (rd ra : N) => no) (fun (ra rs : N) => no) (fun (rd rs : N) => no)
-  (fun (rd : N) => no) (fun (rd rs : N) => no) (fun (rd rs : N) => no)
-  (fun (r : N) => no)
-  (fun (o : Int) => yes) (fun (o : Int) => yes)
-  (fun (r : N) => no) (fun (r : N) => no) no no
-  (fun (k rd ra : N) => no) (fun (k ra rs : N) => no) i
-def kaJPre : XI -> Bytes := fun (i : XI) => xiRec (fun (i : XI) => Bytes)
-  (fun (rd n : N) => bsnil) (fun (rd a b : N) => bsnil) (fun (rd b i : N) => bsnil)
-  (fun (rd ra : N) => bsnil) (fun (ra rs : N) => bsnil) (fun (rd rs : N) => bsnil)
-  (fun (rd : N) => bsnil) (fun (rd rs : N) => bsnil) (fun (rd rs : N) => bsnil)
-  (fun (r : N) => bsnil)
-  (fun (o : Int) => (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) bsnil))) (fun (o : Int) => (bscons (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) bsnil))
-  (fun (r : N) => bsnil) (fun (r : N) => bsnil) bsnil bsnil
-  (fun (k rd ra : N) => bsnil) (fun (k ra rs : N) => bsnil) i
-# Jump target / next-instruction offsets, kept binary (N).
-def kaTgtN : BL -> Nat -> XI -> N := fun (T : BL) (k : Nat) (i : XI) =>
-  xiRec (fun (i : XI) => N)
-  (fun (rd n : N) => nz) (fun (rd a b : N) => nz) (fun (rd b i : N) => nz)
-  (fun (rd ra : N) => nz) (fun (ra rs : N) => nz) (fun (rd rs : N) => nz)
-  (fun (rd : N) => nz) (fun (rd rs : N) => nz) (fun (rd rs : N) => nz)
-  (fun (r : N) => nz)
-  (fun (o : Int) => kaNth T (toNat (intAdd (ofNat k) o)))
-  (fun (o : Int) => kaNth T (toNat (intAdd (ofNat k) o)))
-  (fun (r : N) => nz) (fun (r : N) => nz) nz nz
-  (fun (k rd ra : N) => nz) (fun (k ra rs : N) => nz) i
-# rel32 = tgt - next mod 2^32 = tgt + not32(next) + 1. Both offsets below
-# 2^31 imply the signed difference fits in 32 bits.
-def kaXenc : BL -> Nat -> XI -> BR := fun (T : BL) (k : Nat) (i : XI) =>
-  (fun (t : N) (x : N) =>
-    pick BR (kaIsJ i)
-      (pick BR (notB (xle (pow2N u31) t)) (pick BR (notB (xle (pow2N u31) x))
-        (brok (bsapp (kaJPre i) (le (lowK u32 (nadd (nadd t (kaNotK u32 x)) (n1 nz))) four))) brerr) brerr)
-      (xenc (ofNat zero) i))
-  (kaTgtN T k i) (kaNth T (succ k))
-def kaEncF : XL -> BL -> XL -> Nat -> BR := fun (P : XL) (T : BL) => xlRec (fun (l : XL) => Nat -> BR)
-  (fun (k : Nat) => brok bsnil)
-  (fun (i : XI) (rest : XL) (r : Nat -> BR) (k : Nat) =>
-    pick BR (brOk P k i) (bbind (kaXenc T k i) (fun (b : Bytes) => bbind (r (succ k)) (fun (q : Bytes) => brok (bsapp b q)))) brerr)
-def kaEncAll : XL -> BR := fun (P : XL) => kaEncF P (kaPos P) P zero
-
-def kaCodeB : BL -> BR := fun (img : BL) =>
-  xlrRec (fun (r : XLR) => BR) (fun (B : XL) => kaEncAll (xlapp kaSaved B)) brerr (kaLowF (kaRows img) (xlapp epi (x1 xret)) (kaRows img) zero)
+def kaIW : BL -> IWL := blRec (fun (l : BL) => IWL) iwnil (fun (x : N) (t : BL) (r : IWL) => iwcons x r)
+def kaCodeB : BL -> BR := fun (img : BL) => ioCode (kaIW img) ioSaved
 def kaObjB : Bytes -> N -> Bit -> KOp -> BR := fun (sym : Bytes) (t : N) (b : Bit) (op : KOp) =>
-  bbind (kaCodeB (kaImgB t b op)) (fun (B : Bytes) => brok (elfObj sym B etnil))
+  objOfImg sym (kaIW (kaImgB t b op)) ioSaved

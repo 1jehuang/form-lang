@@ -1,0 +1,185 @@
+# Generic image -> relocatable x86-64 object, evaluated in Form.
+# objOfImg sym img pro: decode the 4-word Form ISA rows of img, lower them
+# (lowerB/lowerI/xstart as in X64.form, li constants kept in binary N),
+# prepend the prologue pro, append epi ++ [ret], encode with tabulated
+# byte offsets, and wrap in elfObj with an empty fixup table.
+# First instance: KAdmissionObj.kaObjB (prologue kaSaved).
+# PROVED: elf_text, the .text payload at file offset 64 is exactly the
+# encoded code.
+# OPEN: ioCode img pro equals X64.form encodeAll (lowerA ...) on the program
+# whose image is img.
+import X64
+
+def IWL : Type := %type
+def iwnil : IWL := %ctor
+def iwcons : N -> IWL -> IWL := %ctor
+def iwRec : forall (C : IWL -> Type), C iwnil -> (forall (x : N) (t : IWL), C t -> C (iwcons x t)) -> forall (l : IWL), C l := %rec
+
+def KI : Type := %type
+def kli : Nat -> N -> KI := %ctor
+def kbas : Basic -> KI := %ctor
+def kbz : Nat -> Int -> KI := %ctor
+def kjmp : Int -> KI := %ctor
+def kbad : KI := %ctor
+def kiRec : forall (C : KI -> Type), (forall (r : Nat) (n : N), C (kli r n)) -> (forall (b : Basic), C (kbas b)) -> (forall (r : Nat) (d : Int), C (kbz r d)) ->
+  (forall (d : Int), C (kjmp d)) -> C kbad -> forall (i : KI), C i := %rec
+def KL : Type := %type
+def klnil : KL := %ctor
+def klcons : KI -> KL -> KL := %ctor
+def klRec : forall (C : KL -> Type), C klnil -> (forall (i : KI) (t : KL), C t -> C (klcons i t)) -> forall (l : KL), C l := %rec
+def kllen : KL -> Nat := klRec (fun (l : KL) => Nat) zero (fun (i : KI) (t : KL) (r : Nat) => succ r)
+
+# Inverse of ioEnc on one row (op a b c).
+def ioInt : N -> N -> Int := fun (s m : N) => pick Int (beq (val s) zero) (ofNat (val m)) (negSucc (pred (val m)))
+def ioRow : N -> N -> N -> N -> KI := fun (o a b c : N) =>
+  pick KI (beq (val o) zero) (kli (val a) b)
+  (pick KI (beq (val o) one) (kbas (iadd (val a) (val b) (val c)))
+  (pick KI (beq (val o) two) (kbas (isub (val a) (val b) (val c)))
+  (pick KI (beq (val o) three) (kbas (ld (val a) (val b)))
+  (pick KI (beq (val o) four) (kbas (st (val a) (val b)))
+  (pick KI (beq (val o) six) (kbz (val a) (ioInt b c))
+  (pick KI (beq (val o) seven) (kjmp (ioInt a b)) kbad))))))
+
+# Words to rows: walk the list keeping up to three pending words.
+def W3 : Type := %type
+def w3e : W3 := %ctor
+def w3a : N -> W3 := %ctor
+def w3b : N -> N -> W3 := %ctor
+def w3c : N -> N -> N -> W3 := %ctor
+def w3Rec : forall (C : W3 -> Type), C w3e -> (forall (a : N), C (w3a a)) -> (forall (a b : N), C (w3b a b)) -> (forall (a b c : N), C (w3c a b c)) -> forall (w : W3), C w := %rec
+def ioRowsF : IWL -> W3 -> KL := iwRec (fun (l : IWL) => W3 -> KL) (fun (w : W3) => klnil)
+  (fun (x : N) (t : IWL) (r : W3 -> KL) (w : W3) => w3Rec (fun (v : W3) => KL) (r (w3a x)) (fun (a : N) => r (w3b a x)) (fun (a b : N) => r (w3c a b x))
+    (fun (a b c : N) => klcons (ioRow a b c x) (r w3e)) w)
+def ioRows : IWL -> KL := fun (l : IWL) => ioRowsF l w3e
+
+# lowering, as lowerB/lowerI/xstart/tgt on KI.
+def ioLowB : KI -> XLR := kiRec (fun (i : KI) => XLR)
+  (fun (rd : Nat) (n : N) => pick XLR (xle W64 n) xlrerr (hbind (home rd) (fun (d : N) => xlrok (x1 (xmovI d n)))))
+  (fun (b : Basic) => lowerB b) (fun (r : Nat) (d : Int) => xlrerr) (fun (d : Int) => xlrerr) xlrerr
+def ioXLen : KI -> Nat := kiRec (fun (i : KI) => Nat)
+  (fun (rd : Nat) (n : N) => xlrRec (fun (r : XLR) => Nat) xllen zero (ioLowB (kli rd n)))
+  (fun (b : Basic) => xlrRec (fun (r : XLR) => Nat) xllen zero (lowerB b)) (fun (r : Nat) (d : Int) => two) (fun (d : Int) => one) zero
+def ioStart : KL -> Nat -> Nat := klRec (fun (l : KL) => Nat -> Nat) (fun (k : Nat) => zero)
+  (fun (i : KI) (t : KL) (r : Nat -> Nat) (k : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (u : Nat) => add (ioXLen i) (r j)) k)
+def ioTgt : KL -> Nat -> Int -> IR := fun (C : KL) (pc : Nat) (d : Int) =>
+  pick IR (orB (notB (nonneg (intAdd (ofNat pc) d))) (notB (isZero (natSub (toNat (intAdd (ofNat pc) d)) (kllen C)))))
+    irerr (irok (subNatNat (ioStart C (toNat (intAdd (ofNat pc) d))) (ioStart C pc)))
+def ioLowI : KL -> Nat -> KI -> XLR := fun (C : KL) (pc : Nat) => kiRec (fun (i : KI) => XLR)
+  (fun (rd : Nat) (n : N) => ioLowB (kli rd n)) (fun (b : Basic) => lowerB b)
+  (fun (r : Nat) (d : Int) => hbind (home r) (fun (q : N) => ibind (ioTgt C pc d) (fun (o : Int) =>
+    xlrok (x2 (xtest q) (xjz (intAdd o (negSucc zero)))))))
+  (fun (d : Int) => ibind (ioTgt C pc d) (fun (o : Int) => xlrok (x1 (xjmp o)))) xlrerr
+def ioLowF : KL -> XL -> KL -> Nat -> XLR := fun (C : KL) (tail : XL) => klRec (fun (l : KL) => Nat -> XLR)
+  (fun (k : Nat) => xlrok tail)
+  (fun (i : KI) (rest : KL) (r : Nat -> XLR) (k : Nat) =>
+    xbind (ioLowI C k i) (fun (b : XL) => xbind (r (succ k)) (fun (q : XL) => xlrok (xlapp b q))))
+
+# Lean `saved.map XInstr.push ++ [.movR GP 2]`; rdx is home of Isa r2.
+def ioSaved : XL := xlcons (xpush (n1 (n1 nz))) (xlcons (xpush (n1 (n0 (n1 nz)))) (xlcons (xpush (n0 (n0 (n1 (n1 nz))))) (xlcons (xpush (n1 (n0 (n1 (n1 nz)))))
+  (xlcons (xpush (n0 (n1 (n1 (n1 nz))))) (xlcons (xpush (n1 (n1 (n1 (n1 nz))))) (x1 (xmovR GP (n0 (n1 nz)))))))))
+# encodeAll with the byte offsets (bpos) tabulated once instead of
+# re-encoding the prefix at every branch. Same rows: relAt and brOk below are
+# X64.form's with `bpos P` replaced by binary `ioNth (ioPos P)`.
+def ioLens : XL -> IWL := xlRec (fun (l : XL) => IWL) iwnil (fun (i : XI) (t : XL) (r : IWL) => iwcons (ofU (xblen i)) r)
+def ioPfx : IWL -> N -> IWL := iwRec (fun (l : IWL) => N -> IWL) (fun (a : N) => iwcons a iwnil)
+  (fun (h : N) (t : IWL) (r : N -> IWL) (a : N) => iwcons a (r (lowK u16 (nadd a h))))
+def ioPos : XL -> IWL := fun (P : XL) => ioPfx (ioLens P) nz
+def ioNth : IWL -> Nat -> N := iwRec (fun (l : IWL) => Nat -> N) (fun (k : Nat) => nz)
+  (fun (h : N) (t : IWL) (r : Nat -> N) (k : Nat) => natRec (fun (x : Nat) => N) h (fun (j : Nat) (u : N) => r j) k)
+# Negative rel32 without Lean-emod nsub: two's complement as the bitwise
+# complement of the low 32 bits (Workaround: X64.form leI's nested nsub is
+# recomputed by --eval; same value, 2^32-1-n).
+def ioNotK : Nat -> N -> N := natRec (fun (k : Nat) => N -> N) (fun (a : N) => nz) (fun (k : Nat) (r : N -> N) (a : N) => ncons (notB (low a)) (r (shr a)))
+def ioIsJ : XI -> Bit := fun (i : XI) => xiRec (fun (i : XI) => Bit)
+  (fun (rd n : N) => no) (fun (rd a b : N) => no) (fun (rd b i : N) => no)
+  (fun (rd ra : N) => no) (fun (ra rs : N) => no) (fun (rd rs : N) => no)
+  (fun (rd : N) => no) (fun (rd rs : N) => no) (fun (rd rs : N) => no)
+  (fun (r : N) => no)
+  (fun (o : Int) => yes) (fun (o : Int) => yes)
+  (fun (r : N) => no) (fun (r : N) => no) no no
+  (fun (k rd ra : N) => no) (fun (k ra rs : N) => no) i
+def ioJPre : XI -> Bytes := fun (i : XI) => xiRec (fun (i : XI) => Bytes)
+  (fun (rd n : N) => bsnil) (fun (rd a b : N) => bsnil) (fun (rd b i : N) => bsnil)
+  (fun (rd ra : N) => bsnil) (fun (ra rs : N) => bsnil) (fun (rd rs : N) => bsnil)
+  (fun (rd : N) => bsnil) (fun (rd rs : N) => bsnil) (fun (rd rs : N) => bsnil)
+  (fun (r : N) => bsnil)
+  (fun (o : Int) => (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) bsnil))) (fun (o : Int) => (bscons (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) bsnil))
+  (fun (r : N) => bsnil) (fun (r : N) => bsnil) bsnil bsnil
+  (fun (k rd ra : N) => bsnil) (fun (k ra rs : N) => bsnil) i
+# Jump target / next-instruction offsets, kept binary (N).
+def ioTgtN : IWL -> Nat -> XI -> N := fun (T : IWL) (k : Nat) (i : XI) =>
+  xiRec (fun (i : XI) => N)
+  (fun (rd n : N) => nz) (fun (rd a b : N) => nz) (fun (rd b i : N) => nz)
+  (fun (rd ra : N) => nz) (fun (ra rs : N) => nz) (fun (rd rs : N) => nz)
+  (fun (rd : N) => nz) (fun (rd rs : N) => nz) (fun (rd rs : N) => nz)
+  (fun (r : N) => nz)
+  (fun (o : Int) => ioNth T (toNat (intAdd (ofNat k) o)))
+  (fun (o : Int) => ioNth T (toNat (intAdd (ofNat k) o)))
+  (fun (r : N) => nz) (fun (r : N) => nz) nz nz
+  (fun (k rd ra : N) => nz) (fun (k ra rs : N) => nz) i
+# rel32 = tgt - next mod 2^32 = tgt + not32(next) + 1. Both offsets below
+# 2^31 imply the signed difference fits in 32 bits.
+def ioXenc : IWL -> Nat -> XI -> BR := fun (T : IWL) (k : Nat) (i : XI) =>
+  (fun (t : N) (x : N) =>
+    pick BR (ioIsJ i)
+      (pick BR (notB (xle (pow2N u31) t)) (pick BR (notB (xle (pow2N u31) x))
+        (brok (bsapp (ioJPre i) (le (lowK u32 (nadd (nadd t (ioNotK u32 x)) (n1 nz))) four))) brerr) brerr)
+      (xenc (ofNat zero) i))
+  (ioTgtN T k i) (ioNth T (succ k))
+def ioEncF : XL -> IWL -> XL -> Nat -> BR := fun (P : XL) (T : IWL) => xlRec (fun (l : XL) => Nat -> BR)
+  (fun (k : Nat) => brok bsnil)
+  (fun (i : XI) (rest : XL) (r : Nat -> BR) (k : Nat) =>
+    pick BR (brOk P k i) (bbind (ioXenc T k i) (fun (b : Bytes) => bbind (r (succ k)) (fun (q : Bytes) => brok (bsapp b q)))) brerr)
+def ioEncAll : XL -> BR := fun (P : XL) => ioEncF P (ioPos P) P zero
+
+def ioCode : IWL -> XL -> BR := fun (img : IWL) (pro : XL) =>
+  xlrRec (fun (r : XLR) => BR) (fun (B : XL) => ioEncAll (xlapp pro B)) brerr (ioLowF (ioRows img) (xlapp epi (x1 xret)) (ioRows img) zero)
+def objOfImg : Bytes -> IWL -> XL -> BR := fun (sym : Bytes) (img : IWL) (pro : XL) =>
+  bbind (ioCode img pro) (fun (B : Bytes) => brok (elfObj sym B etnil))
+
+# ---- .text placement: elfObj puts the code bytes at file offset 64.
+def ioPadZ : Bytes -> Bytes := fun (l : Bytes) =>
+  bzeros (pick Nat (isZero (m8 (bslen l))) zero (natSub u8 (m8 (bslen l))))
+def ioDrop : Nat -> Bytes -> Bytes := natRec (fun (k : Nat) => Bytes -> Bytes) (fun (l : Bytes) => l)
+  (fun (k : Nat) (r : Bytes -> Bytes) (l : Bytes) => r (bytesRec (fun (x : Bytes) => Bytes) bsnil (fun (b : N) (t : Bytes) (u : Bytes) => t) l))
+def io64 : N := n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))
+def ioShs : Bytes -> ET -> N -> N -> N -> N -> Bytes -> Bytes -> Bytes -> Bytes :=
+  fun (code : Bytes) (E : ET) (oText oEx oRela oSym : N) (rela strtab body : Bytes) =>
+  elfShs code E oText oEx oRela oSym (nadd oSym (lenN (symtab code))) (nadd (nadd oSym (lenN (symtab code))) (lenN strtab))
+    rela strtab (nadd io64 (lenN body))
+theorem io_app_assoc (b c : Bytes) : forall (a : Bytes), Eq Bytes (bsapp (bsapp a b) c) (bsapp a (bsapp b c)) :=
+  bytesInd (fun (a : Bytes) => Eq Bytes (bsapp (bsapp a b) c) (bsapp a (bsapp b c))) (eq_refl (bsapp b c))
+    (fun (x : N) (t : Bytes) (ih : Eq Bytes (bsapp (bsapp t b) c) (bsapp t (bsapp b c))) =>
+      @eq_congr Bytes Bytes (bsapp (bsapp t b) c) (bsapp t (bsapp b c)) (bscons x) ih)
+theorem io_app4 (a b c d e : Bytes) : Eq Bytes (bsapp (bsapp (bsapp (bsapp a b) c) d) e) (bsapp a (bsapp b (bsapp c (bsapp d e)))) :=
+  @eq_trans Bytes (bsapp (bsapp (bsapp (bsapp a b) c) d) e) (bsapp (bsapp (bsapp a b) c) (bsapp d e)) (bsapp a (bsapp b (bsapp c (bsapp d e))))
+    (io_app_assoc d e (bsapp (bsapp a b) c))
+    (@eq_trans Bytes (bsapp (bsapp (bsapp a b) c) (bsapp d e)) (bsapp (bsapp a b) (bsapp c (bsapp d e))) (bsapp a (bsapp b (bsapp c (bsapp d e))))
+      (io_app_assoc c (bsapp d e) (bsapp a b))
+      (io_app_assoc b (bsapp c (bsapp d e)) a))
+# The 64-byte ELF header has a fixed shape, so dropping it is computation.
+theorem io_hdr (x : N) (R : Bytes) : Eq Bytes (ioDrop u64 (bsapp (elfHdr x) R)) R := eq_refl R
+theorem io_drop_hdr (code : Bytes) (E : ET) (oText oEx oRela oSym : N) (rela strtab body : Bytes) :
+  Eq Bytes (ioDrop u64 (elfObjO code E oText oEx oRela oSym rela strtab body)) (bsapp body (ioShs code E oText oEx oRela oSym rela strtab body)) :=
+  io_hdr (nadd io64 (lenN body)) (bsapp body (ioShs code E oText oEx oRela oSym rela strtab body))
+def ioRest : Bytes -> Bytes -> ET -> Bytes := fun (sym code : Bytes) (E : ET) =>
+  bsapp (pad8 (exSec E)) (bsapp (exRela E) (bsapp (symtab code) (bsapp (bsapp (bsone nz) (z0 sym)) shstr)))
+def ioOT : Bytes -> ET -> N := fun (code : Bytes) (E : ET) => nadd io64 (lenN (pad8 code))
+def ioOR : Bytes -> ET -> N := fun (code : Bytes) (E : ET) => nadd (ioOT code E) (lenN (pad8 (exSec E)))
+def ioOS : Bytes -> ET -> N := fun (code : Bytes) (E : ET) => nadd (ioOR code E) (lenN (exRela E))
+def ioTail : Bytes -> Bytes -> ET -> Bytes := fun (sym code : Bytes) (E : ET) =>
+  bsapp (ioPadZ code) (bsapp (ioRest sym code E) (bsapp (ioPadZ (bsapp (pad8 code) (ioRest sym code E)))
+    (ioShs code E io64 (ioOT code E) (ioOR code E) (ioOS code E) (exRela E) (bsapp (bsone nz) (z0 sym))
+      (pad8 (bsapp (pad8 code) (ioRest sym code E))))))
+# PROVED: after the 64-byte header, an object starts with exactly its code.
+theorem elf_text (sym code : Bytes) (E : ET) : Eq Bytes (ioDrop u64 (elfObj sym code E)) (bsapp code (ioTail sym code E)) :=
+  @eq_trans Bytes (ioDrop u64 (elfObj sym code E))
+    (bsapp (pad8 (bsapp (pad8 code) (ioRest sym code E))) (ioShs code E io64 (ioOT code E) (ioOR code E) (ioOS code E) (exRela E) (bsapp (bsone nz) (z0 sym)) (pad8 (bsapp (pad8 code) (ioRest sym code E)))))
+    (bsapp code (ioTail sym code E))
+    (io_drop_hdr code E io64 (ioOT code E) (ioOR code E) (ioOS code E) (exRela E) (bsapp (bsone nz) (z0 sym)) (pad8 (bsapp (pad8 code) (ioRest sym code E))))
+    (io_app4 code (ioPadZ code) (ioRest sym code E) (ioPadZ (bsapp (pad8 code) (ioRest sym code E)))
+      (ioShs code E io64 (ioOT code E) (ioOR code E) (ioOS code E) (exRela E) (bsapp (bsone nz) (z0 sym)) (pad8 (bsapp (pad8 code) (ioRest sym code E)))))
+# objOfImg: whenever it succeeds, its .text is the encoded ioCode bytes.
+theorem objOfImg_text (sym : Bytes) (img : IWL) (pro : XL) (code : Bytes) (h : Eq BR (ioCode img pro) (brok code)) :
+  Eq BR (objOfImg sym img pro) (brok (elfObj sym code etnil)) :=
+  @eq_congr BR BR (ioCode img pro) (brok code) (fun (r : BR) => bbind r (fun (B : Bytes) => brok (elfObj sym B etnil))) h
