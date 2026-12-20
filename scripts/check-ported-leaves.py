@@ -454,6 +454,11 @@ GATES = [
      # The wrong lift address must break rf_lift211.
      'def rfr211 : Nat := add (mul rfr70 three) one', 'def rfr211 : Nat := add (mul rfr70 three) two',
      'rf_lift211'),
+    ('KResetCheck',
+     ['krcP', 'krc16392', 'krcK', 'krc42', 'krc37', 'krc8184', 'krc8192', 'krc8193', 'krc48', 'krc16344', 'krcHi', 'krcSP', 'krcReg', 'krcMem', 'krcT', 'krcB', 'krc_lt', 'krc_pick', 'krc_t1', 'krc_t2', 'krc_t3', 'krc_t4', 'krc_rg', 'krc_xr', 'krc_regs', 'krc_mm', 'krc_mem', 'krc_coh', 'krc_sup', 'krc_v8', 'krc_e1', 'krc_g', 'krc_adr', 'krc_xsp', 'krc_sp', 'krc_lo', 'krc_48', 'krc_8k', 'krc_l2', 'krc_gap', 'krc_nf', 'krc_hi', 'krc_win', 'krc_kk', 'krc_top', 'krc_ar', 'krc_base', 'krc_r7', 'krc_r7v', 'krc_entry', 'krc1023', 'krc_no', 'krc_out', 'krc_a0', 'krc_a1', 'krc_a2', 'krc_i0', 'krc_i1', 'KrcGoal', 'krc_rm', 'krc_example'],
+     # 1023 becomes 1022.
+     'def krc1023 : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))', 'def krc1023 : N := (n0 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))',
+     'krc_a1'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
