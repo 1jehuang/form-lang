@@ -57,6 +57,23 @@ def reject(compiler):
     print('PASS: malformed-prefix controls preserved prior output in Form, QEMU and reference adapters')
 
 
+def default_compiler(tmp):
+    """Build compiler.bin from bootstrap/pipeline.form with the pinned
+    native.elf, as reference-bootstrap.sh does, and require its pin."""
+    out = Path(tmp)/'compiler3.bin'
+    subprocess.run([sys.executable, 'scripts/native-build.py', '--unverified', '--kind', 'form',
+                    'bootstrap/pipeline.form', out, ROOT/'bootstrap/native.elf'],
+                   cwd=ROOT, check=True, capture_output=True, timeout=600)
+    from hashlib import sha256
+    if sha256(out.read_bytes()).hexdigest() != (ROOT/'bootstrap/compiler.sha256').read_text().split()[0]:
+        raise ValueError('rebuilt compiler does not match bootstrap/compiler.sha256')
+    return out
+
+
 if __name__ == '__main__':
     differential()
-    reject(Path(sys.argv[1]).resolve())
+    if len(sys.argv) > 1:
+        reject(Path(sys.argv[1]).resolve())
+    else:
+        with tempfile.TemporaryDirectory(dir=os.environ.get('JCODE_SCRATCH_DIR')) as tmp:
+            reject(default_compiler(tmp))
