@@ -1,0 +1,371 @@
+import KOwnedMap
+import NatTlb
+import NatArith
+
+# Port of FormLang/Sys/KMap.lean (legacy Lean, frozen): checked physical
+# updates of a one-level tlWalk table. The code (check, writePte, code) is
+# KOwnedMapStmt's kmCheck/kmWritePte/kmCode, the same declarations the owned
+# map image is built from. Lean Bool `put` and `accepted` are Bit; Lean's
+# `t.regs 16 = (accepted put s).toNat` and `t.mem = if accepted ...` are the
+# two implications of KmResult (one per Bit value), which is equivalent.
+# Ports: accepted/entry/slot/cost/Preserved/Result (kmAcc .. KmResult),
+# check_spec (km_check_pres, km_spec_yes/no), run (km_run), run_isa
+# (km_run_isa), Result.reject/success/frame/other/outside/safe/after_fence
+# (km_reject, km_success, km_frame, km_other, km_outside, km_safe,
+# km_after_fence). OPEN: none.
+
+def kmAcc : Bit -> MSt -> Bit := fun (put : Bit) (s : MSt) =>
+  andB (leb (succ (sregs s one)) (sregs s five))
+    (pick Bit put (andB (leb one (sregs s two)) (andB (leb (sregs s three) (sregs s two)) (leb (succ (sregs s two)) (sregs s four)))) yes)
+def kmEntry : Bit -> MSt -> Nat := fun (put : Bit) (s : MSt) => pick Nat put (sregs s two) zero
+def kmSlot : MSt -> Nat := fun (s : MSt) => add (sregs s zero) (sregs s one)
+def kmCost : Bit -> Bit -> Cost := fun (put ok : Bit) =>
+  pick Cost ok (pick Cost put (mk (add ten six) zero one two one) (mk (add five four) zero one two one))
+    (pick Cost put (mk (add ten two) zero zero one zero) (mk five zero zero one zero))
+def KmPres : MSt -> MSt -> Prop := fun (s t : MSt) => forall (r : Nat), Or (Lt r kc16) (Lt kc18 r) -> Eq Nat (sregs t r) (sregs s r)
+def KmResult : Bit -> MSt -> MSt -> Prop := fun (put : Bit) (s t : MSt) =>
+  And (KmPres s t)
+   (And (Eq Bit (kmAcc put s) yes -> And (Eq Nat (sregs t kc16) one) (Eq (Nat -> Nat) (smem t) (upd (smem s) (kmSlot s) (kmEntry put s))))
+        (Eq Bit (kmAcc put s) no -> And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s))))
+
+# ---------------------------------------------------------------------------
+# Register frame: every check instruction writes only r16..r18.
+theorem km_upd_other (f : Nat -> Nat) (a x k : Nat) (ne : Not (Eq Nat k a)) : Eq Nat (upd f a x k) (f k) :=
+  bit_cases (beq a k) (Eq Nat (upd f a x k) (f k))
+    (fun (y : Same (beq a k) yes) => ne (@eq_symm Nat a k (beq_sound a k y)) (Eq Nat (upd f a x k) (f k)))
+    (fun (n0 : Same (beq a k) no) => pick_f Nat (beq a k) x (f k) n0)
+theorem km_upd_eq (m : Nat -> Nat) (x v : Nat) : Eq Nat (upd m x v x) v := pick_t Nat (beq x x) v (m x) (beq_refl x)
+def kmIn : Nat -> Bit := fun (rd : Nat) => andB (leb kc16 rd) (leb rd kc18)
+def kmOkB : Basic -> Bit := fun (b : Basic) => basicRec (fun (x : Basic) => Bit)
+  (fun (rd n : Nat) => kmIn rd) (fun (rd a c : Nat) => kmIn rd) (fun (rd a c : Nat) => kmIn rd) (fun (rd ra : Nat) => kmIn rd)
+  (fun (ra rs : Nat) => yes) yes (fun (k : SW) (rd ra : Nat) => kmIn rd) (fun (k : SW) (ra rs : Nat) => yes) b
+def kmOkL : KBL -> Bit := kblRec (fun (l : KBL) => Bit) yes (fun (b : Basic) (t : KBL) (r : Bit) => andB (kmOkB b) r)
+theorem km_ne (r rd : Nat) (out : Or (Lt r kc16) (Lt kc18 r)) (h : Eq Bit (kmIn rd) yes) : Not (Eq Nat r rd) :=
+  fun (e : Eq Nat r rd) => out Falsity
+    (fun (x : Lt r kc16) => not_lt_le rd kc16 (@eq_subst Nat r rd (fun (z : Nat) => Lt z kc16) e x) (andB_left (leb kc16 rd) (leb rd kc18) h) Falsity)
+    (fun (x : Lt kc18 r) => not_lt_le kc18 rd (@eq_subst Nat r rd (fun (z : Nat) => Lt kc18 z) e x) (andB_right (leb kc16 rd) (leb rd kc18) h) Falsity)
+def KmKeepB : Nat -> Basic -> Prop := fun (r : Nat) (b : Basic) => Eq Bit (kmOkB b) yes -> forall (st : MSt), Eq Nat (sregs (execB b st) r) (sregs st r)
+theorem km_keep_b (r : Nat) (out : Or (Lt r kc16) (Lt kc18 r)) : forall (b : Basic), KmKeepB r b :=
+  basicInd (KmKeepB r)
+    (fun (rd n : Nat) (h : Eq Bit (kmIn rd) yes) (st : MSt) => km_upd_other (sregs st) rd n r (km_ne r rd out h))
+    (fun (rd a c : Nat) (h : Eq Bit (kmIn rd) yes) (st : MSt) => km_upd_other (sregs st) rd (add (sregs st a) (sregs st c)) r (km_ne r rd out h))
+    (fun (rd a c : Nat) (h : Eq Bit (kmIn rd) yes) (st : MSt) => km_upd_other (sregs st) rd (natSub (sregs st a) (sregs st c)) r (km_ne r rd out h))
+    (fun (rd ra : Nat) (h : Eq Bit (kmIn rd) yes) (st : MSt) => km_upd_other (sregs st) rd (smem st (sregs st ra)) r (km_ne r rd out h))
+    (fun (ra rs : Nat) (h : Eq Bit yes yes) (st : MSt) => eq_refl (sregs st r))
+    (fun (h : Eq Bit yes yes) (st : MSt) => eq_refl (sregs st r))
+    (fun (k : SW) (rd ra : Nat) (h : Eq Bit (kmIn rd) yes) (st : MSt) =>
+      km_upd_other (sregs st) rd (getB (smem st (natDiv (sregs st ra) eight)) (natMod (sregs st ra) eight) (swBytes k)) r (km_ne r rd out h))
+    (fun (k : SW) (ra rs : Nat) (h : Eq Bit yes yes) (st : MSt) => eq_refl (sregs st r))
+def KmKeepL : Nat -> KBL -> Prop := fun (r : Nat) (bs : KBL) => Eq Bit (kmOkL bs) yes ->
+  forall (c : Stmt) (st : MSt), Eq Nat (sregs (srun c st) r) (sregs st r) -> Eq Nat (sregs (srun (kbFold bs c) st) r) (sregs st r)
+theorem km_keep_l (r : Nat) (out : Or (Lt r kc16) (Lt kc18 r)) : forall (bs : KBL), KmKeepL r bs :=
+  kblInd (KmKeepL r)
+    (fun (h : Eq Bit yes yes) (c : Stmt) (st : MSt) (k : Eq Nat (sregs (srun c st) r) (sregs st r)) => k)
+    (fun (b : Basic) (t : KBL) (ih : KmKeepL r t) (h : Eq Bit (andB (kmOkB b) (kmOkL t)) yes) (c : Stmt) (st : MSt) (k : Eq Nat (sregs (srun c st) r) (sregs st r)) =>
+      ih (andB_right (kmOkB b) (kmOkL t) h) (sseq c (sbasic b)) st
+        (@eq_trans Nat (sregs (execB b (srun c st)) r) (sregs (srun c st) r) (sregs st r) (km_keep_b r out b (andB_left (kmOkB b) (kmOkL t) h) (srun c st)) k))
+def kmX : Bit -> MSt -> MSt := fun (put : Bit) (s : MSt) => srun (kmCheck put) s
+theorem km_check_pres (put : Bit) (s : MSt) : KmPres s (kmX put s) :=
+  fun (r : Nat) (out : Or (Lt r kc16) (Lt kc18 r)) =>
+    km_keep_l r out (kbApp kmVs (pick KBL put kmPs kanil))
+      (bitInd (fun (q : Bit) => Eq Bit (kmOkL (kbApp kmVs (pick KBL q kmPs kanil))) yes) (eq_refl yes) (eq_refl yes) put)
+      sskip s (eq_refl (sregs s r))
+
+# ---------------------------------------------------------------------------
+# Saturating error bits.
+theorem km_z (x : Nat) (h : Le one x) : Eq Nat (natSub one x) zero := sub_eq_zero x one h
+theorem km_zl (a b : Nat) (h : Lt a b) : Eq Nat (natSub one (natSub b a)) zero := km_z (natSub b a) (sub_pos a b h)
+theorem km_lt_of (a b : Nat) (h : Eq Nat (natSub one (natSub b a)) zero) : Lt a b :=
+  lt_or_le a b (Lt a b) (fun (x : Lt a b) => x)
+    (fun (y : Le b a) => kom_one_nz (Lt a b) (@eq_trans Nat one (natSub one (natSub b a)) zero
+      (@eq_congr Nat Nat zero (natSub b a) (natSub one) (@eq_symm Nat (natSub b a) zero (sub_eq_zero a b y))) h))
+theorem km_one_of (x : Nat) (h : Eq Nat (natSub one x) zero) : Le one x :=
+  lt_or_le zero x (Le one x) (fun (l : Lt zero x) => l)
+    (fun (y : Le x zero) => kom_one_nz (Le one x) (@eq_trans Nat one (natSub one x) zero
+      (@eq_congr Nat Nat zero x (natSub one) (@eq_symm Nat x zero (le_antisymm x zero y (le_zero x)))) h))
+theorem km_le_of (a b : Nat) (h : Eq Nat (natSub a b) zero) : Le a b :=
+  lt_or_le b a (Le a b) (fun (x : Lt b a) => not_succ_le_zero zero (Le a b) (@eq_subst Nat (natSub a b) zero (fun (z : Nat) => Le one z) h (sub_pos b a x))) (fun (y : Le a b) => y)
+theorem km_and (a b : Bit) (ha : Eq Bit a yes) (hb : Eq Bit b yes) : Eq Bit (andB a b) yes :=
+  @eq_subst Bit yes a (fun (z : Bit) => Eq Bit (andB z b) yes) (@eq_symm Bit a yes ha) hb
+theorem km_dec (x : Nat) (G : Prop) (z : Eq Nat x zero -> G) (nz : Not (Eq Nat x zero) -> G) : G :=
+  lt_or_le zero x G
+    (fun (l : Lt zero x) => nz (fun (e : Eq Nat x zero) => not_succ_le_zero zero Falsity (@eq_subst Nat x zero (fun (q : Nat) => Le one q) e l)))
+    (fun (y : Le x zero) => z (le_antisymm x zero y (le_zero x)))
+theorem km_yn (a : Bit) (h1 : Eq Bit a yes) (h2 : Eq Bit a no) (X : Prop) : X := tl_yn (@eq_trans Bit yes a no (@eq_symm Bit a yes h1) h2) X
+
+def kmD0 : MSt -> Nat := fun (s : MSt) => natSub one (natSub (sregs s five) (sregs s one))
+def kmD1 : MSt -> Nat := fun (s : MSt) => natSub one (sregs s two)
+def kmD2 : MSt -> Nat := fun (s : MSt) => natSub (sregs s three) (sregs s two)
+def kmD3 : MSt -> Nat := fun (s : MSt) => natSub one (natSub (sregs s four) (sregs s two))
+def kmC1 : MSt -> Bit := fun (s : MSt) => leb (succ (sregs s one)) (sregs s five)
+def kmL1 : MSt -> Bit := fun (s : MSt) => leb one (sregs s two)
+def kmL2 : MSt -> Bit := fun (s : MSt) => leb (sregs s three) (sregs s two)
+def kmL3 : MSt -> Bit := fun (s : MSt) => leb (succ (sregs s two)) (sregs s four)
+
+theorem km_acc_yes (s : MSt) (e0 : Eq Nat (kmD0 s) zero) (e1 : Eq Nat (kmD1 s) zero) (e2 : Eq Nat (kmD2 s) zero) (e3 : Eq Nat (kmD3 s) zero) : Eq Bit (kmAcc yes s) yes :=
+  km_and (kmC1 s) (andB (kmL1 s) (andB (kmL2 s) (kmL3 s))) (km_lt_of (sregs s one) (sregs s five) e0)
+    (km_and (kmL1 s) (andB (kmL2 s) (kmL3 s)) (km_one_of (sregs s two) e1)
+      (km_and (kmL2 s) (kmL3 s) (km_le_of (sregs s three) (sregs s two) e2) (km_lt_of (sregs s two) (sregs s four) e3)))
+
+# check_spec, map: r16 is the acceptance bit.
+theorem km_spec_yes (s : MSt) : And (Eq Bit (kmAcc yes s) yes -> Eq Nat (sregs (kmX yes s) kc16) one) (Eq Bit (kmAcc yes s) no -> Eq Nat (sregs (kmX yes s) kc16) zero) :=
+  @and_intro (Eq Bit (kmAcc yes s) yes -> Eq Nat (sregs (kmX yes s) kc16) one) (Eq Bit (kmAcc yes s) no -> Eq Nat (sregs (kmX yes s) kc16) zero)
+    (fun (h : Eq Bit (kmAcc yes s) yes) =>
+      have r1 : Eq Bit (andB (kmL1 s) (andB (kmL2 s) (kmL3 s))) yes := andB_right (kmC1 s) (andB (kmL1 s) (andB (kmL2 s) (kmL3 s))) h;
+      have r2 : Eq Bit (andB (kmL2 s) (kmL3 s)) yes := andB_right (kmL1 s) (andB (kmL2 s) (kmL3 s)) r1;
+      komA4_one (kmD0 s) (kmD1 s) (kmD2 s) (kmD3 s)
+        (km_zl (sregs s one) (sregs s five) (andB_left (kmC1 s) (andB (kmL1 s) (andB (kmL2 s) (kmL3 s))) h))
+        (km_z (sregs s two) (andB_left (kmL1 s) (andB (kmL2 s) (kmL3 s)) r1))
+        (sub_eq_zero (sregs s two) (sregs s three) (andB_left (kmL2 s) (kmL3 s) r2))
+        (km_zl (sregs s two) (sregs s four) (andB_right (kmL2 s) (kmL3 s) r2)))
+    (fun (h : Eq Bit (kmAcc yes s) no) =>
+      km_dec (sregs (kmX yes s) kc16) (Eq Nat (sregs (kmX yes s) kc16) zero) (fun (z : Eq Nat (sregs (kmX yes s) kc16) zero) => z)
+        (fun (nz : Not (Eq Nat (sregs (kmX yes s) kc16) zero)) =>
+          komA4_pos (kmD0 s) (kmD1 s) (kmD2 s) (kmD3 s) nz (Eq Nat (sregs (kmX yes s) kc16) zero)
+            (fun (e0 : Eq Nat (kmD0 s) zero) (q1 : And (Eq Nat (kmD1 s) zero) (And (Eq Nat (kmD2 s) zero) (Eq Nat (kmD3 s) zero))) =>
+              q1 (Eq Nat (sregs (kmX yes s) kc16) zero) (fun (e1 : Eq Nat (kmD1 s) zero) (q2 : And (Eq Nat (kmD2 s) zero) (Eq Nat (kmD3 s) zero)) =>
+                q2 (Eq Nat (sregs (kmX yes s) kc16) zero) (fun (e2 : Eq Nat (kmD2 s) zero) (e3 : Eq Nat (kmD3 s) zero) =>
+                  km_yn (kmAcc yes s) (km_acc_yes s e0 e1 e2 e3) h (Eq Nat (sregs (kmX yes s) kc16) zero))))))
+
+# check_spec, unmap: r16 is the bit and r18 the (zero) virtual-bound error.
+theorem km_spec_no (s : MSt) : And (Eq Bit (kmAcc no s) yes -> And (Eq Nat (sregs (kmX no s) kc16) one) (Eq Nat (sregs (kmX no s) kc18) zero)) (Eq Bit (kmAcc no s) no -> Eq Nat (sregs (kmX no s) kc16) zero) :=
+  @and_intro (Eq Bit (kmAcc no s) yes -> And (Eq Nat (sregs (kmX no s) kc16) one) (Eq Nat (sregs (kmX no s) kc18) zero)) (Eq Bit (kmAcc no s) no -> Eq Nat (sregs (kmX no s) kc16) zero)
+    (fun (h : Eq Bit (kmAcc no s) yes) =>
+      have e0 : Eq Nat (kmD0 s) zero := km_zl (sregs s one) (sregs s five) (andB_left (kmC1 s) yes h);
+      @and_intro (Eq Nat (sregs (kmX no s) kc16) one) (Eq Nat (sregs (kmX no s) kc18) zero) (komA1_one (kmD0 s) e0) e0)
+    (fun (h : Eq Bit (kmAcc no s) no) =>
+      km_dec (sregs (kmX no s) kc16) (Eq Nat (sregs (kmX no s) kc16) zero) (fun (z : Eq Nat (sregs (kmX no s) kc16) zero) => z)
+        (fun (nz : Not (Eq Nat (sregs (kmX no s) kc16) zero)) =>
+          km_yn (kmAcc no s) (km_and (kmC1 s) yes (km_lt_of (sregs s one) (sregs s five) (komA1_pos (kmD0 s) nz)) (eq_refl yes)) h (Eq Nat (sregs (kmX no s) kc16) zero)))
+
+# ---------------------------------------------------------------------------
+# Memory frame of the check: it contains no stores.
+def kmMB : Basic -> Bit := fun (b : Basic) => basicRec (fun (x : Basic) => Bit)
+  (fun (rd n : Nat) => yes) (fun (rd a c : Nat) => yes) (fun (rd a c : Nat) => yes) (fun (rd ra : Nat) => yes)
+  (fun (ra rs : Nat) => no) yes (fun (k : SW) (rd ra : Nat) => yes) (fun (k : SW) (ra rs : Nat) => no) b
+def kmML : KBL -> Bit := kblRec (fun (l : KBL) => Bit) yes (fun (b : Basic) (t : KBL) (r : Bit) => andB (kmMB b) r)
+def KmMemB : Basic -> Prop := fun (b : Basic) => Eq Bit (kmMB b) yes -> forall (st : MSt), Eq (Nat -> Nat) (smem (execB b st)) (smem st)
+theorem km_mem_b : forall (b : Basic), KmMemB b :=
+  basicInd KmMemB
+    (fun (rd n : Nat) (h : Eq Bit yes yes) (m0 : MSt) => eq_refl (smem m0))
+    (fun (rd a c : Nat) (h : Eq Bit yes yes) (m0 : MSt) => eq_refl (smem m0))
+    (fun (rd a c : Nat) (h : Eq Bit yes yes) (m0 : MSt) => eq_refl (smem m0))
+    (fun (rd ra : Nat) (h : Eq Bit yes yes) (m0 : MSt) => eq_refl (smem m0))
+    (fun (ra rs : Nat) (h : Eq Bit no yes) (m0 : MSt) => @no_yes_false (Eq (Nat -> Nat) (smem (execB (st ra rs) m0)) (smem m0)) h)
+    (fun (h : Eq Bit yes yes) (m0 : MSt) => eq_refl (smem m0))
+    (fun (k : SW) (rd ra : Nat) (h : Eq Bit yes yes) (m0 : MSt) => eq_refl (smem m0))
+    (fun (k : SW) (ra rs : Nat) (h : Eq Bit no yes) (m0 : MSt) => @no_yes_false (Eq (Nat -> Nat) (smem (execB (stw k ra rs) m0)) (smem m0)) h)
+def KmMemL : KBL -> Prop := fun (bs : KBL) => Eq Bit (kmML bs) yes ->
+  forall (c : Stmt) (st : MSt), Eq (Nat -> Nat) (smem (srun c st)) (smem st) -> Eq (Nat -> Nat) (smem (srun (kbFold bs c) st)) (smem st)
+theorem km_mem_l : forall (bs : KBL), KmMemL bs :=
+  kblInd KmMemL
+    (fun (h : Eq Bit yes yes) (c : Stmt) (st : MSt) (k : Eq (Nat -> Nat) (smem (srun c st)) (smem st)) => k)
+    (fun (b : Basic) (t : KBL) (ih : KmMemL t) (h : Eq Bit (andB (kmMB b) (kmML t)) yes) (c : Stmt) (st : MSt) (k : Eq (Nat -> Nat) (smem (srun c st)) (smem st)) =>
+      ih (andB_right (kmMB b) (kmML t) h) (sseq c (sbasic b)) st
+        (@eq_trans (Nat -> Nat) (smem (execB b (srun c st))) (smem (srun c st)) (smem st) (km_mem_b b (andB_left (kmMB b) (kmML t) h) (srun c st)) k))
+theorem km_check_mem (put : Bit) (s : MSt) : Eq (Nat -> Nat) (smem (kmX put s)) (smem s) :=
+  km_mem_l (kbApp kmVs (pick KBL put kmPs kanil))
+    (bitInd (fun (q : Bit) => Eq Bit (kmML (kbApp kmVs (pick KBL q kmPs kanil))) yes) (eq_refl yes) (eq_refl yes) put)
+    sskip s (eq_refl (smem s))
+theorem km_low (r : Nat) (h : Lt r kc16) : Or (Lt r kc16) (Lt kc18 r) := @or_inl (Lt r kc16) (Lt kc18 r) h
+theorem km_x0 (put : Bit) (s : MSt) : Eq Nat (sregs (kmX put s) zero) (sregs s zero) := km_check_pres put s zero (km_low zero decide)
+theorem km_x1 (put : Bit) (s : MSt) : Eq Nat (sregs (kmX put s) one) (sregs s one) := km_check_pres put s one (km_low one decide)
+theorem km_x2 (put : Bit) (s : MSt) : Eq Nat (sregs (kmX put s) two) (sregs s two) := km_check_pres put s two (km_low two decide)
+
+# ---------------------------------------------------------------------------
+# The write.
+def kmT : Bit -> MSt -> MSt := fun (put : Bit) (s : MSt) => srun (kmWritePte put) (kmX put s)
+def kmSrc : Bit -> Nat := fun (put : Bit) => pick Nat put two kc18
+theorem km_neb (a b : Nat) (h : Eq Bit (beq a b) no) : Not (Eq Nat a b) :=
+  fun (e : Eq Nat a b) => @eq_subst Nat a b (fun (z : Nat) => Eq Bit (beq a z) no -> Falsity) e
+    (fun (hh : Eq Bit (beq a a) no) => tl_yn (@eq_trans Bit yes (beq a a) no (@eq_symm Bit (beq a a) yes (beq_refl a)) hh) Falsity) h
+theorem km_src_ne : forall (put : Bit), Not (Eq Nat (kmSrc put) kc17) :=
+  bitInd (fun (q : Bit) => Not (Eq Nat (kmSrc q) kc17)) (km_neb two kc17 (eq_refl no)) (km_neb kc18 kc17 (eq_refl no))
+theorem km_src : forall (put : Bit) (s : MSt), Eq Bit (kmAcc put s) yes -> Eq Nat (sregs (kmX put s) (kmSrc put)) (kmEntry put s) :=
+  bitInd (fun (q : Bit) => forall (s : MSt), Eq Bit (kmAcc q s) yes -> Eq Nat (sregs (kmX q s) (kmSrc q)) (kmEntry q s))
+    (fun (s : MSt) (h : Eq Bit (kmAcc yes s) yes) => km_x2 yes s)
+    (fun (s : MSt) (h : Eq Bit (kmAcc no s) yes) => km_spec_no s (Eq Nat (sregs (kmX no s) kc18) zero)
+      (fun (a : Eq Bit (kmAcc no s) yes -> And (Eq Nat (sregs (kmX no s) kc16) one) (Eq Nat (sregs (kmX no s) kc18) zero)) (b : Eq Bit (kmAcc no s) no -> Eq Nat (sregs (kmX no s) kc16) zero) =>
+        a h (Eq Nat (sregs (kmX no s) kc18) zero) (fun (p : Eq Nat (sregs (kmX no s) kc16) one) (q : Eq Nat (sregs (kmX no s) kc18) zero) => q)))
+def kmX1 : Bit -> MSt -> MSt := fun (put : Bit) (s : MSt) => execB (iadd kc17 zero one) (kmX put s)
+theorem km_t_regs (put : Bit) (s : MSt) (r : Nat) (ne : Not (Eq Nat r kc17)) : Eq Nat (sregs (kmT put s) r) (sregs (kmX put s) r) :=
+  km_upd_other (sregs (kmX put s)) kc17 (add (sregs (kmX put s) zero) (sregs (kmX put s) one)) r ne
+theorem km_t_pres (put : Bit) (s : MSt) : KmPres s (kmT put s) :=
+  fun (r : Nat) (out : Or (Lt r kc16) (Lt kc18 r)) =>
+    @eq_trans Nat (sregs (kmT put s) r) (sregs (kmX put s) r) (sregs s r)
+      (km_t_regs put s r (km_ne r kc17 out (eq_refl yes))) (km_check_pres put s r out)
+theorem km_t_slot (put : Bit) (s : MSt) : Eq Nat (sregs (kmX1 put s) kc17) (kmSlot s) :=
+  @eq_trans Nat (sregs (kmX1 put s) kc17) (add (sregs (kmX put s) zero) (sregs (kmX put s) one)) (kmSlot s)
+    (km_upd_eq (sregs (kmX put s)) kc17 (add (sregs (kmX put s) zero) (sregs (kmX put s) one)))
+    (@eq_subst Nat (sregs s one) (sregs (kmX put s) one) (fun (z : Nat) => Eq Nat (add (sregs (kmX put s) zero) z) (kmSlot s)) (@eq_symm Nat (sregs (kmX put s) one) (sregs s one) (km_x1 put s))
+      (@eq_subst Nat (sregs s zero) (sregs (kmX put s) zero) (fun (z : Nat) => Eq Nat (add z (sregs s one)) (kmSlot s)) (@eq_symm Nat (sregs (kmX put s) zero) (sregs s zero) (km_x0 put s)) (eq_refl (kmSlot s))))
+theorem km_t_mem (put : Bit) (s : MSt) (h : Eq Bit (kmAcc put s) yes) : Eq (Nat -> Nat) (smem (kmT put s)) (upd (smem s) (kmSlot s) (kmEntry put s)) :=
+  have e1 : Eq Nat (sregs (kmX1 put s) (kmSrc put)) (kmEntry put s) :=
+    @eq_trans Nat (sregs (kmX1 put s) (kmSrc put)) (sregs (kmX put s) (kmSrc put)) (kmEntry put s)
+      (km_upd_other (sregs (kmX put s)) kc17 (add (sregs (kmX put s) zero) (sregs (kmX put s) one)) (kmSrc put) (km_src_ne put)) (km_src put s h);
+  @eq_subst (Nat -> Nat) (smem s) (smem (kmX put s)) (fun (m : Nat -> Nat) => Eq (Nat -> Nat) (upd m (sregs (kmX1 put s) kc17) (sregs (kmX1 put s) (kmSrc put))) (upd (smem s) (kmSlot s) (kmEntry put s)))
+    (@eq_symm (Nat -> Nat) (smem (kmX put s)) (smem s) (km_check_mem put s))
+    (@eq_subst Nat (kmSlot s) (sregs (kmX1 put s) kc17) (fun (a : Nat) => Eq (Nat -> Nat) (upd (smem s) a (sregs (kmX1 put s) (kmSrc put))) (upd (smem s) (kmSlot s) (kmEntry put s)))
+      (@eq_symm Nat (sregs (kmX1 put s) kc17) (kmSlot s) (km_t_slot put s))
+      (@eq_subst Nat (kmEntry put s) (sregs (kmX1 put s) (kmSrc put)) (fun (v : Nat) => Eq (Nat -> Nat) (upd (smem s) (kmSlot s) v) (upd (smem s) (kmSlot s) (kmEntry put s)))
+        (@eq_symm Nat (sregs (kmX1 put s) (kmSrc put)) (kmEntry put s) e1) (eq_refl (upd (smem s) (kmSlot s) (kmEntry put s)))))
+
+# ---------------------------------------------------------------------------
+# run and run_isa.
+theorem km_r16 : forall (put : Bit) (s : MSt), And (Eq Bit (kmAcc put s) yes -> Eq Nat (sregs (kmX put s) kc16) one) (Eq Bit (kmAcc put s) no -> Eq Nat (sregs (kmX put s) kc16) zero) :=
+  bitInd (fun (q : Bit) => forall (s : MSt), And (Eq Bit (kmAcc q s) yes -> Eq Nat (sregs (kmX q s) kc16) one) (Eq Bit (kmAcc q s) no -> Eq Nat (sregs (kmX q s) kc16) zero))
+    km_spec_yes
+    (fun (s : MSt) => km_spec_no s (And (Eq Bit (kmAcc no s) yes -> Eq Nat (sregs (kmX no s) kc16) one) (Eq Bit (kmAcc no s) no -> Eq Nat (sregs (kmX no s) kc16) zero))
+      (fun (a : Eq Bit (kmAcc no s) yes -> And (Eq Nat (sregs (kmX no s) kc16) one) (Eq Nat (sregs (kmX no s) kc18) zero)) (b : Eq Bit (kmAcc no s) no -> Eq Nat (sregs (kmX no s) kc16) zero) =>
+        @and_intro (Eq Bit (kmAcc no s) yes -> Eq Nat (sregs (kmX no s) kc16) one) (Eq Bit (kmAcc no s) no -> Eq Nat (sregs (kmX no s) kc16) zero)
+          (fun (h : Eq Bit (kmAcc no s) yes) => a h (Eq Nat (sregs (kmX no s) kc16) one) (fun (p : Eq Nat (sregs (kmX no s) kc16) one) (q : Eq Nat (sregs (kmX no s) kc18) zero) => p)) b))
+theorem km_st_check : forall (put : Bit), Eq Bit (Straight (kmCheck put)) yes := bitInd (fun (q : Bit) => Eq Bit (Straight (kmCheck q)) yes) (eq_refl yes) (eq_refl yes)
+theorem km_st_write : forall (put : Bit), Eq Bit (Straight (kmWritePte put)) yes := bitInd (fun (q : Bit) => Eq Bit (Straight (kmWritePte q)) yes) (eq_refl yes) (eq_refl yes)
+theorem km_cost_no : forall (put : Bit), Eq Cost (costAdd (scost (kmCheck put)) (costAdd brC c0)) (kmCost put no) :=
+  bitInd (fun (q : Bit) => Eq Cost (costAdd (scost (kmCheck q)) (costAdd brC c0)) (kmCost q no)) (eq_refl (kmCost yes no)) (eq_refl (kmCost no no))
+theorem km_cost_yes : forall (put : Bit), Eq Cost (costAdd (scost (kmCheck put)) (costAdd (costAdd brC (scost (kmWritePte put))) brC)) (kmCost put yes) :=
+  bitInd (fun (q : Bit) => Eq Cost (costAdd (scost (kmCheck q)) (costAdd (costAdd brC (scost (kmWritePte q))) brC)) (kmCost q yes)) (eq_refl (kmCost yes yes)) (eq_refl (kmCost no yes))
+def KmRunAt : Bit -> MSt -> MSt -> Prop := fun (put : Bit) (s t : MSt) => And (Eval (kmCode put) s t (kmCost put (kmAcc put s))) (KmResult put s t)
+def KmRun : Bit -> MSt -> Prop := fun (put : Bit) (s : MSt) => Ex MSt (KmRunAt put s)
+def KmOk : Bit -> MSt -> MSt -> Prop := fun (put : Bit) (s t : MSt) => Eq Bit (kmAcc put s) yes -> And (Eq Nat (sregs t kc16) one) (Eq (Nat -> Nat) (smem t) (upd (smem s) (kmSlot s) (kmEntry put s)))
+def KmBad : Bit -> MSt -> MSt -> Prop := fun (put : Bit) (s t : MSt) => Eq Bit (kmAcc put s) no -> And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s))
+theorem km_run_yes (put : Bit) (s : MSt) (h : Eq Bit (kmAcc put s) yes) : KmRun put s :=
+  have r16 : Eq Nat (sregs (kmX put s) kc16) one := km_r16 put s (Eq Nat (sregs (kmX put s) kc16) one)
+    (fun (a : Eq Bit (kmAcc put s) yes -> Eq Nat (sregs (kmX put s) kc16) one) (b : Eq Bit (kmAcc put s) no -> Eq Nat (sregs (kmX put s) kc16) zero) => a h);
+  have nz : Not (Eq Nat (sregs (kmX put s) kc16) zero) := fun (e : Eq Nat (sregs (kmX put s) kc16) zero) =>
+    kom_one_nz Falsity (@eq_trans Nat one (sregs (kmX put s) kc16) zero (@eq_symm Nat (sregs (kmX put s) kc16) one r16) e);
+  have ev : Eval (kmCode put) s (kmT put s) (kmCost put yes) :=
+    @eq_subst Cost (costAdd (scost (kmCheck put)) (costAdd (costAdd brC (scost (kmWritePte put))) brC)) (kmCost put yes) (fun (c : Cost) => Eval (kmCode put) s (kmT put s) c) (km_cost_yes put)
+      (@eval_seq (kmCheck put) (sifz kc16 sskip (kmWritePte put)) s (kmX put s) (kmT put s) (scost (kmCheck put)) (costAdd (costAdd brC (scost (kmWritePte put))) brC)
+        (straight_eval (kmCheck put) (km_st_check put) s)
+        (@eval_ifz_nz kc16 sskip (kmWritePte put) (kmX put s) (kmT put s) (scost (kmWritePte put)) nz (straight_eval (kmWritePte put) (km_st_write put) (kmX put s))));
+  have r16t : Eq Nat (sregs (kmT put s) kc16) one := @eq_trans Nat (sregs (kmT put s) kc16) (sregs (kmX put s) kc16) one (km_t_regs put s kc16 (km_neb kc16 kc17 (eq_refl no))) r16;
+  @ex_intro MSt (KmRunAt put s) (kmT put s)
+    (@and_intro (Eval (kmCode put) s (kmT put s) (kmCost put (kmAcc put s))) (KmResult put s (kmT put s))
+      (@eq_subst Bit yes (kmAcc put s) (fun (b : Bit) => Eval (kmCode put) s (kmT put s) (kmCost put b)) (@eq_symm Bit (kmAcc put s) yes h) ev)
+      (@and_intro (KmPres s (kmT put s)) (And (KmOk put s (kmT put s)) (KmBad put s (kmT put s))) (km_t_pres put s)
+        (@and_intro (KmOk put s (kmT put s)) (KmBad put s (kmT put s))
+          (fun (h2 : Eq Bit (kmAcc put s) yes) => @and_intro (Eq Nat (sregs (kmT put s) kc16) one) (Eq (Nat -> Nat) (smem (kmT put s)) (upd (smem s) (kmSlot s) (kmEntry put s))) r16t (km_t_mem put s h))
+          (fun (h2 : Eq Bit (kmAcc put s) no) => km_yn (kmAcc put s) h h2 (And (Eq Nat (sregs (kmT put s) kc16) zero) (Eq (Nat -> Nat) (smem (kmT put s)) (smem s)))))))
+theorem km_run_no (put : Bit) (s : MSt) (h : Eq Bit (kmAcc put s) no) : KmRun put s :=
+  have r16 : Eq Nat (sregs (kmX put s) kc16) zero := km_r16 put s (Eq Nat (sregs (kmX put s) kc16) zero)
+    (fun (a : Eq Bit (kmAcc put s) yes -> Eq Nat (sregs (kmX put s) kc16) one) (b : Eq Bit (kmAcc put s) no -> Eq Nat (sregs (kmX put s) kc16) zero) => b h);
+  have ev : Eval (kmCode put) s (kmX put s) (kmCost put no) :=
+    @eq_subst Cost (costAdd (scost (kmCheck put)) (costAdd brC c0)) (kmCost put no) (fun (c : Cost) => Eval (kmCode put) s (kmX put s) c) (km_cost_no put)
+      (@eval_seq (kmCheck put) (sifz kc16 sskip (kmWritePte put)) s (kmX put s) (kmX put s) (scost (kmCheck put)) (costAdd brC c0)
+        (straight_eval (kmCheck put) (km_st_check put) s)
+        (@eval_ifz_z kc16 sskip (kmWritePte put) (kmX put s) (kmX put s) c0 r16 (eval_skip (kmX put s))));
+  @ex_intro MSt (KmRunAt put s) (kmX put s)
+    (@and_intro (Eval (kmCode put) s (kmX put s) (kmCost put (kmAcc put s))) (KmResult put s (kmX put s))
+      (@eq_subst Bit no (kmAcc put s) (fun (b : Bit) => Eval (kmCode put) s (kmX put s) (kmCost put b)) (@eq_symm Bit (kmAcc put s) no h) ev)
+      (@and_intro (KmPres s (kmX put s)) (And (KmOk put s (kmX put s)) (KmBad put s (kmX put s))) (km_check_pres put s)
+        (@and_intro (KmOk put s (kmX put s)) (KmBad put s (kmX put s))
+          (fun (h2 : Eq Bit (kmAcc put s) yes) => km_yn (kmAcc put s) h2 h (And (Eq Nat (sregs (kmX put s) kc16) one) (Eq (Nat -> Nat) (smem (kmX put s)) (upd (smem s) (kmSlot s) (kmEntry put s)))))
+          (fun (h2 : Eq Bit (kmAcc put s) no) => @and_intro (Eq Nat (sregs (kmX put s) kc16) zero) (Eq (Nat -> Nat) (smem (kmX put s)) (smem s)) r16 (km_check_mem put s)))))
+theorem km_run (put : Bit) (s : MSt) : KmRun put s :=
+  bitInd (fun (b : Bit) => Eq Bit (kmAcc put s) b -> KmRun put s) (km_run_yes put s) (km_run_no put s) (kmAcc put s) (eq_refl (kmAcc put s))
+
+def KmIsaAt : Bit -> MSt -> MSt -> Prop := fun (put : Bit) (s t : MSt) =>
+  And (Steps (compile (kmCode put)) (ofNat zero) s (ofNat (ilen (compile (kmCode put)))) t (kmCost put (kmAcc put s))) (KmResult put s t)
+theorem km_run_isa (put : Bit) (s : MSt) : Ex MSt (KmIsaAt put s) :=
+  km_run put s (Ex MSt (KmIsaAt put s)) (fun (t : MSt) (p : KmRunAt put s t) =>
+    p (Ex MSt (KmIsaAt put s)) (fun (e : Eval (kmCode put) s t (kmCost put (kmAcc put s))) (r : KmResult put s t) =>
+      @ex_intro MSt (KmIsaAt put s) t
+        (@and_intro (Steps (compile (kmCode put)) (ofNat zero) s (ofNat (ilen (compile (kmCode put)))) t (kmCost put (kmAcc put s))) (KmResult put s t)
+          (@compile_run (kmCode put) s t (kmCost put (kmAcc put s)) e) r)))
+
+# ---------------------------------------------------------------------------
+# Consequences of Result.
+theorem km_res_pres {put : Bit} {s t : MSt} (h : KmResult put s t) : KmPres s t :=
+  h (KmPres s t) (fun (a : KmPres s t) (b : And (KmOk put s t) (KmBad put s t)) => a)
+theorem km_res_ok {put : Bit} {s t : MSt} (h : KmResult put s t) : KmOk put s t :=
+  h (KmOk put s t) (fun (a : KmPres s t) (b : And (KmOk put s t) (KmBad put s t)) => b (KmOk put s t) (fun (x : KmOk put s t) (y : KmBad put s t) => x))
+theorem km_reject {put : Bit} {s t : MSt} (h : KmResult put s t) (bad : Eq Bit (kmAcc put s) no) : And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s)) :=
+  h (And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s))) (fun (a : KmPres s t) (b : And (KmOk put s t) (KmBad put s t)) =>
+    b (And (Eq Nat (sregs t kc16) zero) (Eq (Nat -> Nat) (smem t) (smem s))) (fun (x : KmOk put s t) (y : KmBad put s t) => y bad))
+theorem km_success {put : Bit} {s t : MSt} (h : KmResult put s t) (ok : Eq Bit (kmAcc put s) yes) :
+    And (Eq Nat (sregs t kc16) one) (Eq Nat (tlWalk (sregs s zero) t (sregs s one)) (kmEntry put s)) :=
+  km_res_ok h ok (And (Eq Nat (sregs t kc16) one) (Eq Nat (tlWalk (sregs s zero) t (sregs s one)) (kmEntry put s)))
+    (fun (a : Eq Nat (sregs t kc16) one) (m : Eq (Nat -> Nat) (smem t) (upd (smem s) (kmSlot s) (kmEntry put s))) =>
+      @and_intro (Eq Nat (sregs t kc16) one) (Eq Nat (tlWalk (sregs s zero) t (sregs s one)) (kmEntry put s)) a
+        (@eq_subst (Nat -> Nat) (upd (smem s) (kmSlot s) (kmEntry put s)) (smem t) (fun (f : Nat -> Nat) => Eq Nat (f (kmSlot s)) (kmEntry put s))
+          (@eq_symm (Nat -> Nat) (smem t) (upd (smem s) (kmSlot s) (kmEntry put s)) m) (km_upd_eq (smem s) (kmSlot s) (kmEntry put s))))
+theorem km_frame {put : Bit} {s t : MSt} (h : KmResult put s t) (a : Nat) (hne : Not (Eq Nat a (kmSlot s))) : Eq Nat (smem t a) (smem s a) :=
+  bitInd (fun (b : Bit) => Eq Bit (kmAcc put s) b -> Eq Nat (smem t a) (smem s a))
+    (fun (ok : Eq Bit (kmAcc put s) yes) => km_res_ok h ok (Eq Nat (smem t a) (smem s a))
+      (fun (x : Eq Nat (sregs t kc16) one) (m : Eq (Nat -> Nat) (smem t) (upd (smem s) (kmSlot s) (kmEntry put s))) =>
+        @eq_trans Nat (smem t a) (upd (smem s) (kmSlot s) (kmEntry put s) a) (smem s a)
+          (@eq_congr (Nat -> Nat) Nat (smem t) (upd (smem s) (kmSlot s) (kmEntry put s)) (fun (f : Nat -> Nat) => f a) m)
+          (km_upd_other (smem s) (kmSlot s) (kmEntry put s) a hne)))
+    (fun (bad : Eq Bit (kmAcc put s) no) => km_reject h bad (Eq Nat (smem t a) (smem s a))
+      (fun (x : Eq Nat (sregs t kc16) zero) (m : Eq (Nat -> Nat) (smem t) (smem s)) => @eq_congr (Nat -> Nat) Nat (smem t) (smem s) (fun (f : Nat -> Nat) => f a) m))
+    (kmAcc put s) (eq_refl (kmAcc put s))
+theorem km_other {put : Bit} {s t : MSt} (h : KmResult put s t) (v : Nat) (hne : Not (Eq Nat v (sregs s one))) :
+    Eq Nat (tlWalk (sregs s zero) t v) (tlWalk (sregs s zero) s v) :=
+  km_frame h (add (sregs s zero) v) (fun (e : Eq Nat (add (sregs s zero) v) (kmSlot s)) => hne (add_cancel_l v (sregs s one) (sregs s zero) e))
+theorem km_outside {put : Bit} {s t : MSt} (h : KmResult put s t) (a : Nat) (ha : Or (Lt a (sregs s zero)) (Le (add (sregs s zero) (sregs s five)) a)) :
+    Eq Nat (smem t a) (smem s a) :=
+  bitInd (fun (b : Bit) => Eq Bit (kmAcc put s) b -> Eq Nat (smem t a) (smem s a))
+    (fun (ok : Eq Bit (kmAcc put s) yes) =>
+      have hv : Lt (sregs s one) (sregs s five) := andB_left (kmC1 s) (pick Bit put (andB (kmL1 s) (andB (kmL2 s) (kmL3 s))) yes) ok;
+      km_frame h a (fun (e : Eq Nat a (kmSlot s)) => ha Falsity
+        (fun (x : Lt a (sregs s zero)) => not_lt_le a (sregs s zero) x
+          (@eq_subst Nat (kmSlot s) a (fun (z : Nat) => Le (sregs s zero) z) (@eq_symm Nat a (kmSlot s) e) (le_add_r (sregs s zero) (sregs s one))) Falsity)
+        (fun (y : Le (add (sregs s zero) (sregs s five)) a) => not_lt_le (kmSlot s) (add (sregs s zero) (sregs s five))
+          (add_le_add_l (succ (sregs s one)) (sregs s five) (sregs s zero) hv)
+          (@eq_subst Nat a (kmSlot s) (fun (z : Nat) => Le (add (sregs s zero) (sregs s five)) z) e y) Falsity)))
+    (fun (bad : Eq Bit (kmAcc put s) no) => km_reject h bad (Eq Nat (smem t a) (smem s a))
+      (fun (x : Eq Nat (sregs t kc16) zero) (m : Eq (Nat -> Nat) (smem t) (smem s)) => @eq_congr (Nat -> Nat) Nat (smem t) (smem s) (fun (f : Nat -> Nat) => f a) m))
+    (kmAcc put s) (eq_refl (kmAcc put s))
+
+# Safe: every present translation in the table belongs to the authorized range.
+def KmGood : MSt -> Nat -> Prop := fun (s : MSt) (p : Nat) => Or (Eq Nat p zero) (And (Le (sregs s three) p) (Lt p (sregs s four)))
+def KmSafe : MSt -> Prop := fun (s : MSt) => forall (v : Nat), Lt v (sregs s five) -> KmGood s (tlWalk (sregs s zero) s v)
+theorem km_entry_good : forall (put : Bit) (s : MSt), Eq Bit (kmAcc put s) yes -> KmGood s (kmEntry put s) :=
+  bitInd (fun (q : Bit) => forall (s : MSt), Eq Bit (kmAcc q s) yes -> KmGood s (kmEntry q s))
+    (fun (s : MSt) (ok : Eq Bit (kmAcc yes s) yes) =>
+      have r1 : Eq Bit (andB (kmL1 s) (andB (kmL2 s) (kmL3 s))) yes := andB_right (kmC1 s) (andB (kmL1 s) (andB (kmL2 s) (kmL3 s))) ok;
+      have r2 : Eq Bit (andB (kmL2 s) (kmL3 s)) yes := andB_right (kmL1 s) (andB (kmL2 s) (kmL3 s)) r1;
+      @or_inr (Eq Nat (sregs s two) zero) (And (Le (sregs s three) (sregs s two)) (Lt (sregs s two) (sregs s four)))
+        (@and_intro (Le (sregs s three) (sregs s two)) (Lt (sregs s two) (sregs s four)) (andB_left (kmL2 s) (kmL3 s) r2) (andB_right (kmL2 s) (kmL3 s) r2)))
+    (fun (s : MSt) (ok : Eq Bit (kmAcc no s) yes) => @or_inl (Eq Nat zero zero) (And (Le (sregs s three) zero) (Lt zero (sregs s four))) (eq_refl zero))
+theorem km_good_t (s t : MSt) (pr : KmPres s t) (p : Nat) (g : KmGood s p) : KmGood t p :=
+  @eq_subst Nat (sregs s four) (sregs t four) (fun (z4 : Nat) => Or (Eq Nat p zero) (And (Le (sregs t three) p) (Lt p z4)))
+    (@eq_symm Nat (sregs t four) (sregs s four) (pr four (km_low four decide)))
+    (@eq_subst Nat (sregs s three) (sregs t three) (fun (z3 : Nat) => Or (Eq Nat p zero) (And (Le z3 p) (Lt p (sregs s four))))
+      (@eq_symm Nat (sregs t three) (sregs s three) (pr three (km_low three decide))) g)
+theorem km_safe {put : Bit} {s t : MSt} (h : KmResult put s t) (hs : KmSafe s) : KmSafe t :=
+  have pr : KmPres s t := km_res_pres h;
+  fun (v : Nat) (hv : Lt v (sregs t five)) =>
+    have hv5 : Lt v (sregs s five) := @eq_subst Nat (sregs t five) (sregs s five) (fun (z : Nat) => Lt v z) (pr five (km_low five decide)) hv;
+    @eq_subst Nat (sregs s zero) (sregs t zero) (fun (z0 : Nat) => KmGood t (tlWalk z0 t v)) (@eq_symm Nat (sregs t zero) (sregs s zero) (pr zero (km_low zero decide)))
+      (km_good_t s t pr (tlWalk (sregs s zero) t v)
+        (bit_cases (beq v (sregs s one)) (KmGood s (tlWalk (sregs s zero) t v))
+          (fun (y : Same (beq v (sregs s one)) yes) =>
+            @eq_subst Nat v (sregs s one) (fun (z : Nat) => KmGood s (tlWalk (sregs s zero) t z) -> KmGood s (tlWalk (sregs s zero) t v)) (beq_sound v (sregs s one) y)
+              (fun (g : KmGood s (tlWalk (sregs s zero) t v)) => g)
+              (bitInd (fun (b : Bit) => Eq Bit (kmAcc put s) b -> KmGood s (tlWalk (sregs s zero) t (sregs s one)))
+                (fun (ok : Eq Bit (kmAcc put s) yes) => km_success h ok (KmGood s (tlWalk (sregs s zero) t (sregs s one)))
+                  (fun (a : Eq Nat (sregs t kc16) one) (w : Eq Nat (tlWalk (sregs s zero) t (sregs s one)) (kmEntry put s)) =>
+                    @eq_subst Nat (kmEntry put s) (tlWalk (sregs s zero) t (sregs s one)) (fun (z : Nat) => KmGood s z) (@eq_symm Nat (tlWalk (sregs s zero) t (sregs s one)) (kmEntry put s) w) (km_entry_good put s ok)))
+                (fun (bad : Eq Bit (kmAcc put s) no) => km_reject h bad (KmGood s (tlWalk (sregs s zero) t (sregs s one)))
+                  (fun (x : Eq Nat (sregs t kc16) zero) (m : Eq (Nat -> Nat) (smem t) (smem s)) =>
+                    @eq_subst Nat (tlWalk (sregs s zero) s (sregs s one)) (tlWalk (sregs s zero) t (sregs s one)) (fun (z : Nat) => KmGood s z)
+                      (@eq_symm Nat (tlWalk (sregs s zero) t (sregs s one)) (tlWalk (sregs s zero) s (sregs s one))
+                        (@eq_congr (Nat -> Nat) Nat (smem t) (smem s) (fun (f : Nat -> Nat) => f (add (sregs s zero) (sregs s one))) m))
+                      (hs (sregs s one) (@eq_subst Nat v (sregs s one) (fun (z : Nat) => Lt z (sregs s five)) (beq_sound v (sregs s one) y) hv5))))
+                (kmAcc put s) (eq_refl (kmAcc put s))))
+          (fun (n0 : Same (beq v (sregs s one)) no) =>
+            @eq_subst Nat (tlWalk (sregs s zero) s v) (tlWalk (sregs s zero) t v) (fun (z : Nat) => KmGood s z)
+              (@eq_symm Nat (tlWalk (sregs s zero) t v) (tlWalk (sregs s zero) s v) (km_other h v (km_neb v (sregs s one) n0)))
+              (hs v hv5))))
+
+# Local post-store invalidation: after the fence even an arbitrary stale
+# cache translates the mapped page to exactly the new entry.
+def kmFenced : Nat -> MSt -> TL -> TSt := fun (root : Nat) (t : MSt) (cache : TL) => tlExec root fence (mkT t cache)
+theorem km_after_fence {put : Bit} {s t : MSt} (h : KmResult put s t) (ok : Eq Bit (kmAcc put s) yes) (cache : TL) :
+    And (TlCoh (sregs s zero) (kmFenced (sregs s zero) t cache)) (Eq Nat (xlPa (sregs s zero) (kmFenced (sregs s zero) t cache) (sregs s one)) (kmEntry put s)) :=
+  @and_intro (TlCoh (sregs s zero) (kmFenced (sregs s zero) t cache)) (Eq Nat (xlPa (sregs s zero) (kmFenced (sregs s zero) t cache) (sregs s one)) (kmEntry put s))
+    (tl_coh_fence (sregs s zero) (mkT t cache))
+    (km_success h ok (Eq Nat (xlPa (sregs s zero) (kmFenced (sregs s zero) t cache) (sregs s one)) (kmEntry put s))
+      (fun (a : Eq Nat (sregs t kc16) one) (w : Eq Nat (tlWalk (sregs s zero) t (sregs s one)) (kmEntry put s)) => w))
