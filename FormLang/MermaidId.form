@@ -1,0 +1,75 @@
+import MermaidText
+
+# Vertex identity is its position, never its label. Count in little-endian
+# decimal, then prepend each digit to get the usual most-significant first
+# spelling. No limit of ten vertices and no collisions on repeated labels.
+def MDDigits : Type := List MDDigit
+def mdCons : MDDigit -> MDDigits -> MDDigits := consL MDDigit
+def mdNext (ds : MDDigits) : MDDigits :=
+  lrec MDDigit (fun (xs : MDDigits) => MDDigits) (mdCons c49 (nilL MDDigit))
+    (fun (d : MDDigit) (xs carry : MDDigits) =>
+      mdDigitRec (fun (x : MDDigit) => MDDigits)
+        (mdCons c49 xs) (mdCons c50 xs) (mdCons c51 xs) (mdCons c52 xs) (mdCons c53 xs)
+        (mdCons c54 xs) (mdCons c55 xs) (mdCons c56 xs) (mdCons c57 xs) (mdCons c48 carry) d) ds
+def mdDigits : Nat -> MDDigits :=
+  natRec (fun (i : Nat) => MDDigits) (mdCons c48 (nilL MDDigit))
+    (fun (i : Nat) (ds : MDDigits) => mdNext ds)
+def mdWriteDigits (ds : MDDigits) (tail : MDText) : MDText :=
+  foldl MDDigit MDText (fun (t : MDText) (d : MDDigit) => mdPut (mdDec d) t) tail ds
+def mdWriteId (i : Nat) (tail : MDText) : MDText :=
+  mdPut (mdLit c110) (mdWriteDigits (mdDigits i) tail)
+def mdId (i : Nat) : MDText := mdWriteId i mdEnd
+
+# Decimal semantics. tens (succ n) reduces to ten successors of tens n.
+def mdNine : Nat := succ eight
+def mdTen : Nat := succ mdNine
+def mdTens : Nat -> Nat := natRec (fun (n : Nat) => Nat) zero
+  (fun (n r : Nat) => add r mdTen)
+def mdValue : MDDigit -> Nat := mdDigitRec (fun (d : MDDigit) => Nat)
+  zero one two three four five six seven eight mdNine
+def mdNumber : MDDigits -> Nat := lrec MDDigit (fun (xs : MDDigits) => Nat) zero
+  (fun (d : MDDigit) (xs : MDDigits) (n : Nat) => add (mdTens n) (mdValue d))
+
+theorem md_next : forall (ds : MDDigits), Eq Nat (mdNumber (mdNext ds)) (succ (mdNumber ds)) :=
+  lind MDDigit (fun (ds : MDDigits) => Eq Nat (mdNumber (mdNext ds)) (succ (mdNumber ds)))
+    (eq_refl one)
+    (fun (d : MDDigit) (xs : MDDigits) (ih : Eq Nat (mdNumber (mdNext xs)) (succ (mdNumber xs))) =>
+      mdDigitInd (fun (x : MDDigit) => Eq Nat (mdNumber (mdNext (mdCons x xs))) (succ (mdNumber (mdCons x xs))))
+        (eq_refl (mdNumber (mdCons c49 xs))) (eq_refl (mdNumber (mdCons c50 xs)))
+        (eq_refl (mdNumber (mdCons c51 xs))) (eq_refl (mdNumber (mdCons c52 xs)))
+        (eq_refl (mdNumber (mdCons c53 xs))) (eq_refl (mdNumber (mdCons c54 xs)))
+        (eq_refl (mdNumber (mdCons c55 xs))) (eq_refl (mdNumber (mdCons c56 xs)))
+        (eq_refl (mdNumber (mdCons c57 xs)))
+        (@eq_congr Nat Nat (mdNumber (mdNext xs)) (succ (mdNumber xs)) mdTens ih) d)
+
+theorem md_number : forall (i : Nat), Eq Nat (mdNumber (mdDigits i)) i :=
+  natInd (fun (i : Nat) => Eq Nat (mdNumber (mdDigits i)) i) (eq_refl zero)
+    (fun (i : Nat) (ih : Eq Nat (mdNumber (mdDigits i)) i) =>
+      @eq_trans Nat (mdNumber (mdNext (mdDigits i))) (succ (mdNumber (mdDigits i))) (succ i)
+        (md_next (mdDigits i)) (@eq_congr Nat Nat (mdNumber (mdDigits i)) i succ ih))
+
+# A left inverse on the *printed* identifier. Only runs on identifiers in
+# the image of mdId. Not a validator for arbitrary external strings.
+def mdReadDigit : MDByte -> Nat := mdByteRec (fun (b : MDByte) => Nat)
+  zero zero zero zero zero zero zero zero zero
+  (mdInkRec (fun (a : MDInk) => Nat) (fun (a : MDLetter) => zero) mdValue)
+def mdReadDigits : Nat -> MDText -> Nat := foldl MDByte Nat
+  (fun (n : Nat) (b : MDByte) => add (mdTens n) (mdReadDigit b))
+def mdReadId (bs : MDText) : Nat := mdReadDigits zero (tailL MDByte bs)
+
+theorem md_read_digits : forall (ds : MDDigits) (t : MDText),
+    Eq Nat (mdReadDigits zero (mdWriteDigits ds t)) (mdReadDigits (mdNumber ds) t) :=
+  lind MDDigit (fun (ds : MDDigits) => forall (t : MDText),
+    Eq Nat (mdReadDigits zero (mdWriteDigits ds t)) (mdReadDigits (mdNumber ds) t))
+    (fun (t : MDText) => eq_refl (mdReadDigits zero t))
+    (fun (d : MDDigit) (xs : MDDigits) (ih : forall (t : MDText),
+      Eq Nat (mdReadDigits zero (mdWriteDigits xs t)) (mdReadDigits (mdNumber xs) t))
+      (t : MDText) => ih (mdPut (mdDec d) t))
+
+theorem md_read_id (i : Nat) : Eq Nat (mdReadId (mdId i)) i :=
+  @eq_trans Nat (mdReadId (mdId i)) (mdNumber (mdDigits i)) i
+    (md_read_digits (mdDigits i) mdEnd) (md_number i)
+theorem md_id_injective (i j : Nat) (h : Eq MDText (mdId i) (mdId j)) : Eq Nat i j :=
+  @eq_trans Nat i (mdReadId (mdId j)) j
+    (h (fun (t : MDText) => Eq Nat i (mdReadId t))
+      (@eq_symm Nat (mdReadId (mdId i)) i (md_read_id i))) (md_read_id j)
