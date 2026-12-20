@@ -1,6 +1,7 @@
 """Run from repo root after building public artifacts. Never execute a candidate."""
 import hashlib
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -602,7 +603,7 @@ class LinkedBytes(unittest.TestCase):
             shutil.copyfile(src, self.work / src.name)
         return script
 
-    def interpose(self, *, lowering=False, root='', file='', edits=(), control=False):
+    def interpose(self, *, lowering=False, root='', file='', edits=(), control=False, snapshot=False):
         """Supply a fault between two *real* Form invocations, for refusal tests only.
 
         In lowering tests give the checker the genuine pin-matching compiler
@@ -614,6 +615,7 @@ class LinkedBytes(unittest.TestCase):
         proxy.write_text(f'''#!/usr/bin/python3
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -639,6 +641,9 @@ if {lowering!r} and args[1:3] == ['--assembly', '--architecture'] and Path(args[
         change()
         sys.exit(0)
 if args[1:] == ['--check', {root!r}]:
+    if {snapshot!r}:
+        for src in Path.cwd().glob('*.form'):
+            shutil.copyfile(src, Path({str(self.work)!r}) / src.name)
     change()
     if {control!r}:
         with open({str(self.work / 'control')!r}, 'w') as out:
@@ -1020,14 +1025,14 @@ os.execv(form, args)
         # fail even when every instruction receipt is still present.
         for file, old, new, diagnostic in [
             ('Proof0001.form', 'theorem Weigh4 : ZVisit', '# omitted Weigh4 : ZVisit',
-             'incomplete machine evidence: Bundle1.Weigh4'),
+             'incomplete machine evidence: Grant22.Weigh4'),
             ('Rates.form', 'pckIdle zIdleCost := zNeed', 'pckIdle zOne := zNeed',
              'declaration zN1050116 failed type checking'),
             ('Proof0001.form', '(zFee zP1052069) zW86 zF86', '(zFee zP1052069) zW85 zF85',
              'declaration Weigh1 failed type checking'),
         ]:
             with self.subTest(claim=old):
-                proxy = self.interpose(root='Bundle1.form', file=file, edits=[(old, new)])
+                proxy = self.interpose(root='Grant22.form', file=file, edits=[(old, new)])
                 message = PROOF if diagnostic.startswith('declaration') else diagnostic
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=message)
                 self.assertIn(diagnostic, log)
@@ -1101,14 +1106,14 @@ os.execv(form, args)
     def test_sheet_order(self):
         # All the same declarations, even the correct conjunction, but
         # imports deliver the instruction receipts in the wrong order.
-        proxy = self.interpose(root='Bundle1.form', file='Bundle1.form', edits=[
+        proxy = self.interpose(root='Grant22.form', file='Bundle1.form', edits=[
             ('import Proof0001\nimport Proof0002', 'import Proof0002\nimport Proof0001')])
-        self.check(KERNEL, kernel=True, compiler=proxy, error='incomplete machine evidence: Bundle1.')
+        self.check(KERNEL, kernel=True, compiler=proxy, error='incomplete machine evidence: Grant22.')
 
     def test_stale_conclusion(self):
         # Every receipt is present. The prover even approves the final
         # application, but for a tree with a duplicate and a missing sheet.
-        proxy = self.interpose(root='Bundle1.form', file='Bundle1.form', edits=[
+        proxy = self.interpose(root='Grant22.form', file='Bundle1.form', edits=[
             ('gTree sheet1 sheet2', 'gTree sheet1 sheet1'),
             ('bAppend sheet1 sheet2 Gather1 Gather2', 'bAppend sheet1 sheet1 Gather1 Gather1')])
         self.check(KERNEL, kernel=True, compiler=proxy, error='changed after binding: Bundle1.form')
@@ -1124,13 +1129,13 @@ os.execv(form, args)
     def test_physical_receipts(self):
         # All unrelocated instructions, grades and code witnesses still
         # check, but one panel has no corresponding relocation proof.
-        proxy = self.interpose(root='Bundle1.form', file='Proof0001.form', edits=[
+        proxy = self.interpose(root='Grant22.form', file='Proof0001.form', edits=[
             ('theorem Twin1 :', '# omitted Twin1 :')])
-        self.check(KERNEL, kernel=True, compiler=proxy, error='incomplete machine evidence: Bundle1.Twin1')
+        self.check(KERNEL, kernel=True, compiler=proxy, error='incomplete machine evidence: Grant22.Twin1')
 
         # Reverse the two live CALLs in just the order claim. The shared
         # LinkedPrefix declaration and the checked proof term are unchanged.
-        proxy = self.interpose(root='Bundle1.form', file='Sort0001.form', edits=[
+        proxy = self.interpose(root='Grant22.form', file='Sort0001.form', edits=[
             ('RXOrders sheet1 (rxCat (rxCat blCalls ',
              'RXOrders sheet1 (rxCat (rxCat (rxCat unit2 unit1) ')])
         log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
@@ -1168,6 +1173,81 @@ os.execv(form, args)
         log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
         self.assertIn('checked blMapped by term', (self.work / 'control').read_text().splitlines())
         self.assertIn('declaration give5 failed type checking', log)
+
+    def check_environment(self):
+        # Check the actual bytes, not just dependency names. Skip precisely
+        # the complete theorem declarations, never their definitions or
+        # their input data. Page boundaries must be transparent to Form.
+        source = (CHECK.parent / 'BindContext.form').read_text()
+        roots = re.findall(r'^string bcxSource\d+ "(\w+)"$', source, re.M)
+        self.assertTrue({'LiveTarget', 'LiveChain', 'LiveDrift', 'LiveFees',
+                         'HarborFile', 'VoyageKernel', 'OutletHeard'} <= set(roots))
+        seen, declarations = set(), []
+
+        def visit(name):
+            if name in seen:
+                return
+            seen.add(name)
+            body = (self.work / (name + '.form')).read_bytes()
+            for child in re.findall(rb'^import (\w+)', body, re.M):
+                visit(child.decode())
+            heads = list(re.finditer(rb'^(def|inductive|theorem) ', body, re.M))
+            for i, head in enumerate(heads):
+                if head[1] != b'theorem':
+                    end = heads[i + 1].start() if i + 1 < len(heads) else len(body)
+                    declarations.append(body[head.start():end] + b'\n')
+
+        for root in roots:
+            visit(root)
+        self.assertGreater(len(declarations), 2400)
+        pages = []
+        prefix = b''
+        for i in range(1, 1 + len(list(self.work.glob('Environment*.form')))):
+            page = (self.work / f'Environment{i}.form').read_bytes()
+            self.assertTrue(page.startswith(prefix))
+            pages.append(page[len(prefix):])
+            prefix = f'import Environment{i}\n'.encode()
+        self.assertEqual((self.work / 'LiveTypes.form').read_bytes(), prefix)
+        self.assertTrue(b''.join(pages) == b''.join(declarations))
+
+    def test_unknown_definition(self):
+        # No projecting just a name/signature and hoping the missing body
+        # can be supplied later. Only complete definitions are admitted.
+        script = self.staged_checker()
+        source = script.parent / 'LiveDrift.form'
+        original = source.read_text()
+        self.assertEqual(original.count('def BPChart '), 1)
+        source.write_text(original.replace('def BPChart ', 'axiom BPChart '))
+        self.check(KERNEL, kernel=True, script=script,
+                   error='machine input: cannot certify shared proof definitions')
+
+    def test_resident_application(self):
+        # The last grant is not merely proof of a proposition about a fee:
+        # the very first bundle supplies the book to the interpreter. A
+        # mix-up with the port observer must fail in the closing application.
+        proxy = self.interpose(root='Resident.form', file='Resident.form', snapshot=True,
+                               edits=[('give21 give22', 'give22 give21')])
+        log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
+        self.assertIn('declaration auditedKernel failed type checking', log)
+        self.check_environment()
+        # Reuse the original generated subjects, not independently written
+        # examples of a similar shape. In each case run a positive control.
+        self.check_mutations([
+            ('Resident', 'LiveProof', 'history body batch fixed proof complete',
+             'history body fixed batch proof complete', 'bpFinish'),
+            ('LiveReceipt', 'LiveReceipt', 'odStatus smStatus (fpStatus fpCost) meter',
+             'smStatus odStatus (fpStatus fpCost) meter', 'bpConfirm'),
+            ('Grant9', 'LiveDispatch', 'body endPC tape1 tape2 paid',
+             'body endPC tape2 tape1 paid', 'bpDispatch'),
+            ('Grant11', 'LiveAttempt', 'boundMirrorFull) boundVoyageLaw',
+             'boundMirrorFull) boundMirrorFull', 'bpLift'),
+            ('Grant17', 'LivePrint', 'ldHeader ldConstants (xJoin rawText body)',
+             'ldConstants ldHeader (xJoin rawText body)', 'bpPrint'),
+            ('Grant19', 'Grant19', 'FPRepeat fpCost elfBootTarget',
+             'FPRepeat fpCost elfBootReturn', 'give19'),
+            ('Grant21', 'LivePorts', 'wiredPorts rows elfBootTarget',
+             'wiredPorts rows edgePC', 'bpPorts'),
+        ])
 
     def test_image_receipts(self):
         for module, old, new, name in [
