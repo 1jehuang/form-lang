@@ -1,0 +1,73 @@
+# Form port of Lean X64ResetLow.paired (FormLang/Backend/X64ResetLow.lean),
+# the ELF-facing corollary of Low.execute. An accepted paired image
+# (pg_accept, Lean PairedImage.accept) with Placement.layout for job j, whose
+# loaded boot words match x, runs the 29-instruction reset from the shifted TCB
+# data field (entry (root j+6) 3 / 8), clears job j's private bytes, keeps the
+# peer's and leaves the boot words loaded.
+# Lean `walk ... .1 = some (leaf j a)` is rl_walk's wleaf/lsome (wkLeaf j a).
+# Lean `used`/`privateByte`/`byte` are raUsed/privateByte/rbyte, `Result` is
+# RResultJ, as in X64ResetExec.
+# Lean `ok : PairedImage.accept b` is weakened to KBootPages accept (implied
+# by pg_accept via ArchResetLinked.rl_acc). Lean's first conjunct (the 100
+# reset bytes at 0x1cb0) is the first conjunct of rl_linked; the import cap
+# (ArchPairedGen + X64ResetExec > 1 MiB) keeps the two in separate modules,
+# so Lean paired = rl_linked b ok j x (text) + rp_paired b j x (rl_acc b ok).
+# PROVED: rp_paired (with rp_arg = Lean Placement.saved first conjunct / 8).
+import ArchResetLoaded
+import X64ResetExec
+import X64ResetWalk
+import X64PlacementLayout
+import KBootArith
+
+# Lean `(Placement.saved layout).1` then `cases j <;> rfl`.
+theorem rp_le (a b : N) (h : Holds (xle a b)) : Le (val a) (val b) := @eq_subst Bit (xle a b) (leb (val a) (val b)) (fun (z : Bit) => Holds z) (xle_val a b) h
+theorem rp_eqN (a b : N) (h1 : Holds (xle a b)) (h2 : Holds (xle b a)) : Eq Nat (val a) (val b) := le_antisymm (val a) (val b) (rp_le a b h1) (rp_le b a h2)
+theorem rp_hiN : forall (t : Tenant), Eq Nat (val (raHi t)) (val (rwE8 (rwF t))) :=
+  tenantInd (fun (t : Tenant) => Eq Nat (val (raHi t)) (val (rwE8 (rwF t)))) (rp_eqN (raHi ta) (rwE8 (rwF ta)) holds_yes holds_yes) (rp_eqN (raHi tb) (rwE8 (rwF tb)) holds_yes holds_yes)
+theorem rp_div (t : Tenant) : Eq Nat (dataPA t) (add (mul (rfirst t) u8) zero) :=
+  @eq_trans Nat (mul (add (kroot t) four) kP) (val (raHi t)) (mul (rfirst t) u8) (@eq_symm Nat (val (raHi t)) (mul (add (kroot t) four) kP) (ra_hi_eq t))
+    (@eq_trans Nat (val (raHi t)) (val (rwE8 (rwF t))) (mul (rfirst t) u8) (rp_hiN t)
+      (@eq_trans Nat (val (rwE8 (rwF t))) (mul u8 (rfirst t)) (mul (rfirst t) u8) (rw_e8 (val (rwF t))) (mul_comm u8 (rfirst t))))
+def RpLay : KB -> Tenant -> Prop := fun (b : KB) (j : Tenant) => Holds (layout b j)
+theorem rp_arg (b : KB) (j : Tenant) (l : RpLay b j) : Eq Nat (natDiv (entry b (add (kroot j) six) three) u8) (rfirst j) :=
+  @eq_subst Nat (dataPA j) (entry b (add (kroot j) six) three) (fun (z : Nat) => Eq Nat (natDiv z u8) (rfirst j))
+    (@eq_symm Nat (entry b (add (kroot j) six) three) (dataPA j)
+      (beq_sound (entry b (add (kroot j) six) three) (dataPA j)
+        (kand_l (beq (entry b (add (kroot j) six) four) (dataVA j)) (beq (entry b (add (kroot j) six) three) (dataPA j))
+          (kand_l (beq (entry b (add (kroot j) six) (val kb2029)) (dataVA j)) (andB (beq (entry b (add (kroot j) six) three) (dataPA j)) (beq (entry b (add (kroot j) six) four) (dataVA j)))
+            (kand_l (beq (entry b (add (kroot j) six) (val kb2046)) (val kb205000)) (andB (andB (beq (entry b (add (kroot j) six) three) (dataPA j)) (beq (entry b (add (kroot j) six) four) (dataVA j))) (beq (entry b (add (kroot j) six) (val kb2029)) (dataVA j))) l)))))
+    (@and_left (Eq Nat (natDiv (dataPA j) u8) (rfirst j)) (Eq Nat (natMod (dataPA j) u8) zero) (kd_dm_unique u8 (rfirst j) zero (dataPA j) decide (rp_div j)))
+
+def RpRun : KB -> Tenant -> XSt -> XSt -> Prop := fun (b : KB) (j : Tenant) (x y : XSt) =>
+  And (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (RResultJ j x y) (And (loaded b j y) (RBytes j x y)))
+def RpPaired : KB -> Tenant -> XSt -> Prop := fun (b : KB) (j : Tenant) (x : XSt) =>
+  And (forall (a : Nat), raUsed j a -> Eq OL (wleaf (walk (mmem (xm x)) (cr3 (xm x)) (ofU a))) (lsome (wkLeaf j a))) (Ex XSt (RpRun b j x))
+
+theorem rp_post (b : KB) (j : Tenant) (x : XSt) (ok : Holds (accept b)) (y : XSt) (ey : RExec j x y) : Ex XSt (RpRun b j x) :=
+  let qrun := @and_left (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))))) ey;
+  let qr1 := @and_right (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))))
+    (@and_right (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (Eq OXI (fetchX scReset i28) (oxsome xret)) (And (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))))) ey);
+  let qres := @and_left (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))) qr1;
+  let qr2 := @and_right (RResultJ j x y) (And (RActive j y) (And (RStackKeep j x y) (RBytes j x y))) qr1;
+  let qpost := @and_left (RActive j y) (And (RStackKeep j x y) (RBytes j x y)) qr2;
+  let qbytes := @and_right (RStackKeep j x y) (RBytes j x y) (@and_right (RActive j y) (And (RStackKeep j x y) (RBytes j x y)) qr2);
+  let qLy := rl_loaded b ok j y;
+  let qtabY := @and_left (Tables j y) (And (Eq N (cpl (xm y)) nz) (forall (c : N), raUsed j (val c) -> Eq ON (look (tlb (xm y)) (pcid (xm y)) (vpn c)) (osn (hvf j c)))) qpost;
+  let qld := @and_right (loaded b j y -> Tables j y) (Tables j y -> loaded b j y) qLy qtabY;
+  @ex_intro XSt (RpRun b j x) y
+    (@and_intro (XSteps scReset (ofNat zero) x i28 y (add (mul c11 n1024) c19)) (And (RResultJ j x y) (And (loaded b j y) (RBytes j x y))) qrun
+      (@and_intro (RResultJ j x y) (And (loaded b j y) (RBytes j x y)) qres
+        (@and_intro (loaded b j y) (RBytes j x y) qld qbytes)))
+
+theorem rp_walk (b : KB) (j : Tenant) (x : XSt) (ok : Holds (accept b)) (path : loaded b j x) : forall (a : Nat), raUsed j a -> Eq OL (wleaf (walk (mmem (xm x)) (cr3 (xm x)) (ofU a))) (lsome (wkLeaf j a)) :=
+  fun (a : Nat) (ha : raUsed j a) => rl_walk j x (@and_left (loaded b j x -> Tables j x) (Tables j x -> loaded b j x) (rl_loaded b ok j x) path) a (ra_used_lo j a ha)
+theorem rp_active (b : KB) (j : Tenant) (x : XSt) (ok : Holds (accept b)) (path : loaded b j x) (hcpl : Eq N (cpl (xm x)) nz) (warm : forall (c : N), raUsed j (val c) -> Eq ON (look (tlb (xm x)) (pcid (xm x)) (vpn c)) (osn (hvf j c))) : RActive j x :=
+  @and_intro (Tables j x) (And (Eq N (cpl (xm x)) nz) (forall (c : N), raUsed j (val c) -> Eq ON (look (tlb (xm x)) (pcid (xm x)) (vpn c)) (osn (hvf j c)))) (@and_left (loaded b j x -> Tables j x) (Tables j x -> loaded b j x) (rl_loaded b ok j x) path)
+    (@and_intro (Eq N (cpl (xm x)) nz) (forall (c : N), raUsed j (val c) -> Eq ON (look (tlb (xm x)) (pcid (xm x)) (vpn c)) (osn (hvf j c))) hcpl warm)
+theorem rp_paired (b : KB) (j : Tenant) (x : XSt) (ok : Holds (accept b)) (hlay : RpLay b j)
+    (path : loaded b j x) (hcpl : Eq N (cpl (xm x)) nz) (warm : forall (c : N), raUsed j (val c) -> Eq ON (look (tlb (xm x)) (pcid (xm x)) (vpn c)) (osn (hvf j c)))
+    (harg : Eq Nat (val (xr x rR7)) (natDiv (entry b (add (kroot j) six) three) u8))
+    (count : Eq Nat (val (xr x rR6)) n1024) (sp : Eq Nat (val (xr x RSP)) (rstack j)) : RpPaired b j x :=
+  @and_intro (forall (a : Nat), raUsed j a -> Eq OL (wleaf (walk (mmem (xm x)) (cr3 (xm x)) (ofU a))) (lsome (wkLeaf j a))) (Ex XSt (RpRun b j x)) (rp_walk b j x ok path)
+    (reset_execute j x (rp_active b j x ok path hcpl warm) (@eq_trans Nat (val (xr x rR7)) (natDiv (entry b (add (kroot j) six) three) u8) (rfirst j) harg (rp_arg b j hlay)) count sp
+      (Ex XSt (RpRun b j x)) (rp_post b j x ok))

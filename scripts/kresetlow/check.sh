@@ -18,10 +18,12 @@ trap 'rm -f -- "$mut"' EXIT
 #                          Prepared read as RActive + regs)
 #   quota_reset            quota_reset (X64RetireQuota, any top/start/count)
 #   quota_handoff          quota_handoff (X64RetireHandoff)
-# OPEN (see file headers): paired/linked (PairedImage.accept + loaded give
-#   Tables), and the check.lean dirty-state
-#   simulation over .lake/serverless/paired.elf.
-for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetSurv X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64ResetExecSrc X64RetireDone X64RetireQuota X64RetireHandoff; do
+#   linked                 rl_linked (ArchResetLinked; loaded <-> Tables is
+#                          rl_loaded in ArchResetLoaded)
+#   paired                 rl_linked (text) + rp_paired (X64ResetPaired, from
+#                          KBootPages accept, implied by pg_accept via rl_acc)
+# OPEN: the check.lean dirty-state simulation over .lake/serverless/paired.elf.
+for f in X64Scrub X64ResetBytes X64ResetWrap X64ResetSurv X64ResetWalk X64ResetActive X64ResetAfter X64ResetExec X64ResetExecSrc X64RetireDone X64RetireQuota X64RetireHandoff ArchResetLoaded ArchResetLinked X64ResetPaired; do
   ./form --check "FormLang/$f.form" >/dev/null
 done
 # DATA mutant: the second call must clear every tenant's bytes to 0, not 1.
