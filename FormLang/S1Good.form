@@ -1,0 +1,237 @@
+# Port of FormLang/Stage1/Proof.lean lines 59-126: the worklist context, the
+# layout invariant Good, Valid, and the good_* transfer lemmas, on the native
+# machine (SysIsa MSt). OUT is a context field (Lean fixes OUT = 0x200000), so
+# every statement holds for any output base. No axioms.
+# PROVED: Ctx, Good, Valid, good_same, good_top, good_pop, good_read,
+# good_push (memory need only agree below SP, Lean asks for both sides),
+# good_out. Helpers: s1_at_range, s1_at_split. Instances: s1_ex_good,
+# s1_ex_pushed.
+import S1Data
+
+def S1Ctx : Type := %type
+def s1Ctx : Heap -> Nat -> Nat -> Nat -> NList -> S1Ctx := %ctor
+def s1CtxRec : forall (C : S1Ctx -> Type), (forall (M : Heap) (Bb SB OUT : Nat) (tot : NList), C (s1Ctx M Bb SB OUT tot)) -> forall (c : S1Ctx), C c := %rec
+def cM : S1Ctx -> Heap := s1CtxRec (fun (c : S1Ctx) => Heap) (fun (M : Heap) (Bb SB OUT : Nat) (tot : NList) => M)
+def cBb : S1Ctx -> Nat := s1CtxRec (fun (c : S1Ctx) => Nat) (fun (M : Heap) (Bb SB OUT : Nat) (tot : NList) => Bb)
+def cSB : S1Ctx -> Nat := s1CtxRec (fun (c : S1Ctx) => Nat) (fun (M : Heap) (Bb SB OUT : Nat) (tot : NList) => SB)
+def cOUT : S1Ctx -> Nat := s1CtxRec (fun (c : S1Ctx) => Nat) (fun (M : Heap) (Bb SB OUT : Nat) (tot : NList) => OUT)
+def cTot : S1Ctx -> NList := s1CtxRec (fun (c : S1Ctx) => NList) (fun (M : Heap) (Bb SB OUT : Nat) (tot : NList) => tot)
+
+def s1R10 : Nat := succ fmNine
+# The nine Lean conjuncts, consumed in order.
+def S1GoodK : S1Ctx -> S1W -> NList -> MSt -> Prop -> Prop := fun (c : S1Ctx) (W : S1W) (done : NList) (st : MSt) (R : Prop) =>
+  Eq Nat (sregs st s1R10) (cSB c) -> Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))) -> fmAt (smem st) (cSB c) (s1Stk W) ->
+  (forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x)) ->
+  Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done)) -> fmAt (smem st) (cOUT c) done -> Le (add (cOUT c) (fsLen (cTot c))) (cBb c) ->
+  Le (cBb c) (cSB c) -> Le (fsLen done) (fsLen (cTot c)) -> R
+def S1Good : S1Ctx -> S1W -> NList -> MSt -> Prop := fun (c : S1Ctx) (W : S1W) (done : NList) (st : MSt) =>
+  forall (R : Prop), S1GoodK c W done st R -> R
+theorem s1_good_mk {c : S1Ctx} {W : S1W} {done : NList} {st : MSt}
+    (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W)))) (gs : fmAt (smem st) (cSB c) (s1Stk W))
+    (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+    (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+    (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c))) : S1Good c W done st :=
+  fun (R : Prop) (k : S1GoodK c W done st R) => k g10 g8 gs gM g9 go gt gB gd
+
+# Every pending subtree is serialized inside the input copy.
+def S1VI : S1Ctx -> Nat -> Stmt -> Prop := fun (c : S1Ctx) (a : Nat) (s : Stmt) =>
+  And (fmAt (cM c) a (fsSer s)) (And (Le (cBb c) a) (Le (add a (fsLen (fsSer s))) (cSB c)))
+def S1Valid : S1Ctx -> S1W -> Prop := fun (c : S1Ctx) (W : S1W) =>
+  forall (a : Nat) (s : Stmt), Mem S1Item (s1comp a s) W -> S1VI c a s
+
+# Range frame: only [a, a + |xs|) must agree.
+def S1AR : NList -> Prop := fun (xs : NList) => forall (m m2 : Heap) (a : Nat), fmAt m a xs ->
+  (forall (k : Nat), Le a k -> Lt k (add a (fsLen xs)) -> Eq Nat (m2 k) (m k)) -> fmAt m2 a xs
+theorem s1_at_range : forall (xs : NList), S1AR xs :=
+  fsNInd S1AR (fun (m m2 : Heap) (a : Nat) (h : Truth) (f : forall (k : Nat), Le a k -> Lt k a -> Eq Nat (m2 k) (m k)) => h)
+    (fun (x : Nat) (t : NList) (ih : S1AR t) (m m2 : Heap) (a : Nat) (h : And (Eq Nat (m a) x) (fmAt m (succ a) t))
+        (f : forall (k : Nat), Le a k -> Lt k (add a (succ (fsLen t))) -> Eq Nat (m2 k) (m k)) =>
+      h (fmAt m2 a (cons x t)) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) t) =>
+        @and_intro (Eq Nat (m2 a) x) (fmAt m2 (succ a) t)
+          (@eq_trans Nat (m2 a) (m a) x (f a (le_refl a) (fm_lt_add_succ a (fsLen t))) h1)
+          (ih m m2 (succ a) h2 (fun (k : Nat) (lk : Le (succ a) k) (hk : Lt k (add (succ a) (fsLen t))) =>
+            f k (lt_le a k lk) (@eq_subst Nat (add (succ a) (fsLen t)) (add a (succ (fsLen t))) (fun (z : Nat) => Lt k z) (fm_succ_add a (fsLen t)) hk)))))
+
+# Split a block at an append.
+def S1Sp : NList -> Prop := fun (xs : NList) => forall (m : Heap) (a : Nat) (ys : NList), fmAt m a (kaApp xs ys) ->
+  And (fmAt m a xs) (fmAt m (add a (fsLen xs)) ys)
+theorem s1_at_split : forall (xs : NList), S1Sp xs :=
+  fsNInd S1Sp (fun (m : Heap) (a : Nat) (ys : NList) (h : fmAt m a ys) => @and_intro Truth (fmAt m a ys) truth h)
+    (fun (x : Nat) (t : NList) (ih : S1Sp t) (m : Heap) (a : Nat) (ys : NList) (h : And (Eq Nat (m a) x) (fmAt m (succ a) (kaApp t ys))) =>
+      h (And (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys)) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) (kaApp t ys)) =>
+        ih m (succ a) ys h2 (And (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys))
+          (fun (p : fmAt m (succ a) t) (q : fmAt m (add (succ a) (fsLen t)) ys) =>
+            @and_intro (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys)
+              (@and_intro (Eq Nat (m a) x) (fmAt m (succ a) t) h1 p)
+              (fm_at_shift m (add (succ a) (fsLen t)) (add a (succ (fsLen t))) ys (fm_succ_add a (fsLen t)) q))))
+
+theorem s1_mem_eq {m m2 : Heap} (hm : Eq Heap m2 m) (x : Nat) : Eq Nat (m2 x) (m x) := @eq_congr Heap Nat m2 m (fun (h : Heap) => h x) hm
+theorem s1_at_eq {m m2 : Heap} (hm : Eq Heap m2 m) (a : Nat) (xs : NList) (h : fmAt m a xs) : fmAt m2 a xs :=
+  @eq_subst Heap m m2 (fun (h2 : Heap) => fmAt h2 a xs) (@eq_symm Heap m2 m hm) h
+
+# Registers 8, 9, 10 and memory unchanged: still Good (Lean good_same).
+theorem s1_good_same {c : S1Ctx} {W : S1W} {done : NList} {st st2 : MSt} (hg : S1Good c W done st)
+    (hm : Eq Heap (smem st2) (smem st)) (h8 : Eq Nat (sregs st2 eight) (sregs st eight)) (h9 : Eq Nat (sregs st2 fmNine) (sregs st fmNine))
+    (h10 : Eq Nat (sregs st2 s1R10) (sregs st s1R10)) : S1Good c W done st2 :=
+  hg (S1Good c W done st2) (fun (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))))
+      (gs : fmAt (smem st) (cSB c) (s1Stk W)) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+      (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+      (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c))) =>
+    @s1_good_mk c W done st2 (@eq_trans Nat (sregs st2 s1R10) (sregs st s1R10) (cSB c) h10 g10)
+      (@eq_trans Nat (sregs st2 eight) (sregs st eight) (add (cSB c) (mul three (length S1Item W))) h8 g8)
+      (s1_at_eq hm (cSB c) (s1Stk W) gs)
+      (fun (x : Nat) (a : Le (cBb c) x) (b : Lt x (cSB c)) => @eq_trans Nat (smem st2 x) (smem st x) (cM c x) (s1_mem_eq hm x) (gM x a b))
+      (@eq_trans Nat (sregs st2 fmNine) (sregs st fmNine) (add (cOUT c) (fsLen done)) h9 g9)
+      (s1_at_eq hm (cOUT c) done go) gt gB gd)
+
+# The top item sits at SB + 3|W| (Lean good_top).
+theorem s1_good_top {c : S1Ctx} {it : S1Item} {W : S1W} {done : NList} {st : MSt} (hg : S1Good c (consL S1Item it W) done st) :
+    fmAt (smem st) (add (cSB c) (mul three (length S1Item W))) (s1Enc it) :=
+  hg (fmAt (smem st) (add (cSB c) (mul three (length S1Item W))) (s1Enc it))
+    (fun (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item (consL S1Item it W)))))
+      (gs : fmAt (smem st) (cSB c) (kaApp (s1Stk W) (s1Enc it))) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+      (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+      (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c))) =>
+    s1_at_split (s1Stk W) (smem st) (cSB c) (s1Enc it) gs (fmAt (smem st) (add (cSB c) (mul three (length S1Item W))) (s1Enc it))
+      (fun (p : fmAt (smem st) (cSB c) (s1Stk W)) (q : fmAt (smem st) (add (cSB c) (fsLen (s1Stk W))) (s1Enc it)) =>
+        fm_at_shift (smem st) (add (cSB c) (fsLen (s1Stk W))) (add (cSB c) (mul three (length S1Item W))) (s1Enc it)
+          (@eq_congr Nat Nat (fsLen (s1Stk W)) (mul three (length S1Item W)) (add (cSB c)) (s1_stk_length W)) q))
+
+# Popping the top item (Lean good_pop).
+theorem s1_good_pop {c : S1Ctx} {it : S1Item} {W : S1W} {done : NList} {st st2 : MSt} (hg : S1Good c (consL S1Item it W) done st)
+    (hm : Eq Heap (smem st2) (smem st)) (h8 : Eq Nat (sregs st2 eight) (add (cSB c) (mul three (length S1Item W))))
+    (h10 : Eq Nat (sregs st2 s1R10) (sregs st s1R10)) (h9 : Eq Nat (sregs st2 fmNine) (sregs st fmNine)) : S1Good c W done st2 :=
+  hg (S1Good c W done st2)
+    (fun (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item (consL S1Item it W)))))
+      (gs : fmAt (smem st) (cSB c) (kaApp (s1Stk W) (s1Enc it))) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+      (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+      (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c))) =>
+    s1_at_split (s1Stk W) (smem st) (cSB c) (s1Enc it) gs (S1Good c W done st2)
+      (fun (p : fmAt (smem st) (cSB c) (s1Stk W)) (q : fmAt (smem st) (add (cSB c) (fsLen (s1Stk W))) (s1Enc it)) =>
+        @s1_good_mk c W done st2 (@eq_trans Nat (sregs st2 s1R10) (sregs st s1R10) (cSB c) h10 g10) h8
+          (s1_at_eq hm (cSB c) (s1Stk W) p)
+          (fun (x : Nat) (a : Le (cBb c) x) (b : Lt x (cSB c)) => @eq_trans Nat (smem st2 x) (smem st x) (cM c x) (s1_mem_eq hm x) (gM x a b))
+          (@eq_trans Nat (sregs st2 fmNine) (sregs st fmNine) (add (cOUT c) (fsLen done)) h9 g9)
+          (s1_at_eq hm (cOUT c) done go) gt gB gd))
+
+# A pending subtree can be read from live memory (Lean good_read).
+theorem s1_good_read {c : S1Ctx} {W : S1W} {done : NList} {st : MSt} {a : Nat} {s : Stmt} (hg : S1Good c W done st) (hv : S1VI c a s) :
+    fmAt (smem st) a (fsSer s) :=
+  hg (fmAt (smem st) a (fsSer s))
+    (fun (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))))
+      (gs : fmAt (smem st) (cSB c) (s1Stk W)) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+      (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+      (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c))) =>
+    hv (fmAt (smem st) a (fsSer s)) (fun (v1 : fmAt (cM c) a (fsSer s)) (v23 : And (Le (cBb c) a) (Le (add a (fsLen (fsSer s))) (cSB c))) =>
+      v23 (fmAt (smem st) a (fsSer s)) (fun (v2 : Le (cBb c) a) (v3 : Le (add a (fsLen (fsSer s))) (cSB c)) =>
+        s1_at_range (fsSer s) (cM c) (smem st) a v1 (fun (k : Nat) (ak : Le a k) (kl : Lt k (add a (fsLen (fsSer s)))) =>
+          gM k (le_trans (cBb c) a k v2 ak) (le_trans (succ k) (add a (fsLen (fsSer s))) (cSB c) kl v3)))))
+
+# Pushing an item at SP (Lean good_push; memory need only agree below SP).
+theorem s1_push_core {c : S1Ctx} {W : S1W} {done : NList} {st st2 : MSt} (it : S1Item)
+    (h8 : Eq Nat (sregs st2 eight) (add (sregs st eight) three)) (h10 : Eq Nat (sregs st2 s1R10) (sregs st s1R10))
+    (h9 : Eq Nat (sregs st2 fmNine) (sregs st fmNine)) (hat : fmAt (smem st2) (sregs st eight) (s1Enc it))
+    (hm : forall (x : Nat), Lt x (sregs st eight) -> Eq Nat (smem st2 x) (smem st x))
+    (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))))
+    (gs : fmAt (smem st) (cSB c) (s1Stk W)) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+    (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+    (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c)))
+    (e8 : Eq Nat (add (cSB c) (fsLen (s1Stk W))) (sregs st eight)) (sbL : Le (cSB c) (sregs st eight)) : S1Good c (consL S1Item it W) done st2 :=
+  @s1_good_mk c (consL S1Item it W) done st2 (@eq_trans Nat (sregs st2 s1R10) (sregs st s1R10) (cSB c) h10 g10)
+    (@eq_trans Nat (sregs st2 eight) (add (sregs st eight) three) (add (cSB c) (mul three (length S1Item (consL S1Item it W)))) h8
+      (@eq_trans Nat (add (sregs st eight) three) (add (add (cSB c) (mul three (length S1Item W))) three) (add (cSB c) (add (mul three (length S1Item W)) three))
+        (@eq_congr Nat Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))) (fun (z : Nat) => add z three) g8)
+        (add_assoc (cSB c) (mul three (length S1Item W)) three)))
+    (fm_at_app (s1Stk W) (smem st2) (cSB c) (s1Enc it)
+      (s1_at_range (s1Stk W) (smem st) (smem st2) (cSB c) gs (fun (k : Nat) (a : Le (cSB c) k) (b : Lt k (add (cSB c) (fsLen (s1Stk W)))) =>
+        hm k (@eq_subst Nat (add (cSB c) (fsLen (s1Stk W))) (sregs st eight) (fun (z : Nat) => Lt k z) e8 b)))
+      (fm_at_shift (smem st2) (sregs st eight) (add (cSB c) (fsLen (s1Stk W))) (s1Enc it) (@eq_symm Nat (add (cSB c) (fsLen (s1Stk W))) (sregs st eight) e8) hat))
+    (fun (x : Nat) (a : Le (cBb c) x) (b : Lt x (cSB c)) => @eq_trans Nat (smem st2 x) (smem st x) (cM c x) (hm x (le_trans (succ x) (cSB c) (sregs st eight) b sbL)) (gM x a b))
+    (@eq_trans Nat (sregs st2 fmNine) (sregs st fmNine) (add (cOUT c) (fsLen done)) h9 g9)
+    (s1_at_range done (smem st) (smem st2) (cOUT c) go (fun (k : Nat) (a : Le (cOUT c) k) (b : Lt k (add (cOUT c) (fsLen done))) =>
+      hm k (le_trans (succ k) (add (cOUT c) (fsLen done)) (sregs st eight) b
+        (le_trans (add (cOUT c) (fsLen done)) (cBb c) (sregs st eight)
+          (le_trans (add (cOUT c) (fsLen done)) (add (cOUT c) (fsLen (cTot c))) (cBb c) (add_le_add_l (fsLen done) (fsLen (cTot c)) (cOUT c) gd) gt)
+          (le_trans (cBb c) (cSB c) (sregs st eight) gB sbL)))))
+    gt gB gd
+theorem s1_good_push {c : S1Ctx} {W : S1W} {done : NList} {st st2 : MSt} (it : S1Item) (hg : S1Good c W done st)
+    (h8 : Eq Nat (sregs st2 eight) (add (sregs st eight) three)) (h10 : Eq Nat (sregs st2 s1R10) (sregs st s1R10))
+    (h9 : Eq Nat (sregs st2 fmNine) (sregs st fmNine)) (hat : fmAt (smem st2) (sregs st eight) (s1Enc it))
+    (hm : forall (x : Nat), Lt x (sregs st eight) -> Eq Nat (smem st2 x) (smem st x)) : S1Good c (consL S1Item it W) done st2 :=
+  hg (S1Good c (consL S1Item it W) done st2)
+    (fun (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))))
+      (gs : fmAt (smem st) (cSB c) (s1Stk W)) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+      (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+      (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c))) =>
+    @s1_push_core c W done st st2 it h8 h10 h9 hat hm g10 g8 gs gM g9 go gt gB gd
+      (@eq_trans Nat (add (cSB c) (fsLen (s1Stk W))) (add (cSB c) (mul three (length S1Item W))) (sregs st eight)
+        (@eq_congr Nat Nat (fsLen (s1Stk W)) (mul three (length S1Item W)) (add (cSB c)) (s1_stk_length W))
+        (@eq_symm Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))) g8))
+      (@eq_subst Nat (add (cSB c) (mul three (length S1Item W))) (sregs st eight) (fun (z : Nat) => Le (cSB c) z)
+        (@eq_symm Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))) g8) (le_add_r (cSB c) (mul three (length S1Item W)))))
+
+# Emitting xs at OP (Lean good_out).
+theorem s1_out_core {c : S1Ctx} {W : S1W} {done xs : NList} {st st2 : MSt}
+    (h8 : Eq Nat (sregs st2 eight) (sregs st eight)) (h10 : Eq Nat (sregs st2 s1R10) (sregs st s1R10))
+    (h9 : Eq Nat (sregs st2 fmNine) (add (sregs st fmNine) (fsLen xs))) (hat : fmAt (smem st2) (sregs st fmNine) xs)
+    (hm : forall (x : Nat), Or (Lt x (sregs st fmNine)) (Le (add (sregs st fmNine) (fsLen xs)) x) -> Eq Nat (smem st2 x) (smem st x))
+    (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))))
+    (gs : fmAt (smem st) (cSB c) (s1Stk W)) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+    (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+    (gB : Le (cBb c) (cSB c)) (gd2 : Le (fsLen (kaApp done xs)) (fsLen (cTot c)))
+    (hiB : Le (add (sregs st fmNine) (fsLen xs)) (cBb c))
+    (e9 : Eq Nat (add (sregs st fmNine) (fsLen xs)) (add (cOUT c) (fsLen (kaApp done xs)))) : S1Good c W (kaApp done xs) st2 :=
+  @s1_good_mk c W (kaApp done xs) st2 (@eq_trans Nat (sregs st2 s1R10) (sregs st s1R10) (cSB c) h10 g10)
+    (@eq_trans Nat (sregs st2 eight) (sregs st eight) (add (cSB c) (mul three (length S1Item W))) h8 g8)
+    (s1_at_range (s1Stk W) (smem st) (smem st2) (cSB c) gs (fun (k : Nat) (a : Le (cSB c) k) (b : Lt k (add (cSB c) (fsLen (s1Stk W)))) =>
+      hm k (@or_inr (Lt k (sregs st fmNine)) (Le (add (sregs st fmNine) (fsLen xs)) k)
+        (le_trans (add (sregs st fmNine) (fsLen xs)) (cBb c) k hiB (le_trans (cBb c) (cSB c) k gB a)))))
+    (fun (x : Nat) (a : Le (cBb c) x) (b : Lt x (cSB c)) => @eq_trans Nat (smem st2 x) (smem st x) (cM c x)
+      (hm x (@or_inr (Lt x (sregs st fmNine)) (Le (add (sregs st fmNine) (fsLen xs)) x) (le_trans (add (sregs st fmNine) (fsLen xs)) (cBb c) x hiB a))) (gM x a b))
+    (@eq_trans Nat (sregs st2 fmNine) (add (sregs st fmNine) (fsLen xs)) (add (cOUT c) (fsLen (kaApp done xs))) h9 e9)
+    (fm_at_app done (smem st2) (cOUT c) xs
+      (s1_at_range done (smem st) (smem st2) (cOUT c) go (fun (k : Nat) (a : Le (cOUT c) k) (b : Lt k (add (cOUT c) (fsLen done))) =>
+        hm k (@or_inl (Lt k (sregs st fmNine)) (Le (add (sregs st fmNine) (fsLen xs)) k)
+          (@eq_subst Nat (add (cOUT c) (fsLen done)) (sregs st fmNine) (fun (z : Nat) => Lt k z) (@eq_symm Nat (sregs st fmNine) (add (cOUT c) (fsLen done)) g9) b))))
+      (fm_at_shift (smem st2) (sregs st fmNine) (add (cOUT c) (fsLen done)) xs g9 hat))
+    gt gB gd2
+theorem s1_good_out {c : S1Ctx} {W : S1W} {done xs : NList} {st st2 : MSt} (hg : S1Good c W done st)
+    (hb : Le (add (fsLen done) (fsLen xs)) (fsLen (cTot c)))
+    (h8 : Eq Nat (sregs st2 eight) (sregs st eight)) (h10 : Eq Nat (sregs st2 s1R10) (sregs st s1R10))
+    (h9 : Eq Nat (sregs st2 fmNine) (add (sregs st fmNine) (fsLen xs))) (hat : fmAt (smem st2) (sregs st fmNine) xs)
+    (hm : forall (x : Nat), Or (Lt x (sregs st fmNine)) (Le (add (sregs st fmNine) (fsLen xs)) x) -> Eq Nat (smem st2 x) (smem st x)) :
+    S1Good c W (kaApp done xs) st2 :=
+  hg (S1Good c W (kaApp done xs) st2)
+    (fun (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) (mul three (length S1Item W))))
+      (gs : fmAt (smem st) (cSB c) (s1Stk W)) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+      (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen done))) (go : fmAt (smem st) (cOUT c) done) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+      (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen done) (fsLen (cTot c))) =>
+    (fun (e9 : Eq Nat (add (sregs st fmNine) (fsLen xs)) (add (cOUT c) (add (fsLen done) (fsLen xs)))) =>
+      @s1_out_core c W done xs st st2 h8 h10 h9 hat hm g10 g8 gs gM g9 go gt gB
+        (rw_le (add (fsLen done) (fsLen xs)) (fsLen (cTot c)) (fsLen (kaApp done xs)) (fsLen (cTot c))
+          (@eq_symm Nat (fsLen (kaApp done xs)) (add (fsLen done) (fsLen xs)) (fm_len_app done xs)) (eq_refl (fsLen (cTot c))) hb)
+        (rw_le (add (cOUT c) (add (fsLen done) (fsLen xs))) (cBb c) (add (sregs st fmNine) (fsLen xs)) (cBb c)
+          (@eq_symm Nat (add (sregs st fmNine) (fsLen xs)) (add (cOUT c) (add (fsLen done) (fsLen xs))) e9) (eq_refl (cBb c))
+          (le_trans (add (cOUT c) (add (fsLen done) (fsLen xs))) (add (cOUT c) (fsLen (cTot c))) (cBb c) (add_le_add_l (add (fsLen done) (fsLen xs)) (fsLen (cTot c)) (cOUT c) hb) gt))
+        (@eq_trans Nat (add (sregs st fmNine) (fsLen xs)) (add (cOUT c) (add (fsLen done) (fsLen xs))) (add (cOUT c) (fsLen (kaApp done xs))) e9
+          (@eq_congr Nat Nat (add (fsLen done) (fsLen xs)) (fsLen (kaApp done xs)) (add (cOUT c)) (@eq_symm Nat (fsLen (kaApp done xs)) (add (fsLen done) (fsLen xs)) (fm_len_app done xs)))))
+    (@eq_trans Nat (add (sregs st fmNine) (fsLen xs)) (add (add (cOUT c) (fsLen done)) (fsLen xs)) (add (cOUT c) (add (fsLen done) (fsLen xs)))
+      (@eq_congr Nat Nat (sregs st fmNine) (add (cOUT c) (fsLen done)) (fun (z : Nat) => add z (fsLen xs)) g9)
+      (add_assoc (cOUT c) (fsLen done) (fsLen xs))))
+
+# Instance: the empty worklist at the start of the work loop is Good.
+def s1ExM : Heap := fun (x : Nat) => x
+def s1ExC : S1Ctx := s1Ctx s1ExM five five five nil
+def s1ExSt : MSt := mst (fun (r : Nat) => five) s1ExM
+theorem s1_ex_good : S1Good s1ExC (nilL S1Item) nil s1ExSt :=
+  @s1_good_mk s1ExC (nilL S1Item) nil s1ExSt (eq_refl five) (eq_refl five) truth
+    (fun (x : Nat) (a : Le five x) (b : Lt x five) => eq_refl x) (eq_refl five) truth (le_refl five) (le_refl five) (le_refl zero)
+def s1ExM2 : Heap := upd (upd s1ExM five one) six two
+def s1ExR2 : Heap := upd (fun (r : Nat) => five) eight eight
+theorem s1_ex_pushed : S1Good s1ExC (consL S1Item (s1jmp two seven) (nilL S1Item)) nil (mst s1ExR2 s1ExM2) :=
+  @s1_good_push s1ExC (nilL S1Item) nil s1ExSt (mst s1ExR2 s1ExM2) (s1jmp two seven) s1_ex_good (eq_refl eight) (eq_refl five) (eq_refl five)
+    (@and_intro (Eq Nat one one) (And (Eq Nat two two) (And (Eq Nat seven seven) Truth)) (eq_refl one)
+      (@and_intro (Eq Nat two two) (And (Eq Nat seven seven) Truth) (eq_refl two) (@and_intro (Eq Nat seven seven) Truth (eq_refl seven) truth)))
+    (fun (x : Nat) (h : Lt x five) => @eq_trans Nat (s1ExM2 x) (upd s1ExM five one x) x
+      (fm_upd_miss (upd s1ExM five one) six two x (le_trans (succ x) five six h (le_succ five)))
+      (fm_upd_miss s1ExM five one x h))
