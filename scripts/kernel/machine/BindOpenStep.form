@@ -1,0 +1,42 @@
+import BindInputTrace
+
+# Retry from the state returned by open. Only a successful close can return a nonzero size.
+theorem biPath : BIPath :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (pull again : BPArity3 V S)
+    (read : BIPull V S lit plus sat less io pull) (retry : BIRead V S lit plus sat less io again)
+    (name ptr cap : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (biOpen V S lit plus sat less io pull again name ptr cap) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  let limit := lit bpPidLimitWord;
+  let post := bxPost V S v t;
+  let ret := bxReturn V S;
+  let eq := bxBranch V S (BCIdent V);
+  let finish := fun (n m : V) => eq m z (ret n) (ret z);
+  let close := fun (f n : V) => bxUse V S (io (lit bvThree) f z z) (finish n);
+  let fetch := fun (f : V) => bpCall3 V S pull f ptr cap (close f);
+  let bound := fun (f : V) => bxBranch V S less limit f (ret z) (fetch f);
+  fun (I : S -> Prop)
+    (interrupt : forall (a b : S) (f : V), io (lit bvTwo) name (lit 0x20800) z a f b -> BCIdent V f e -> I b -> I a)
+    (done : forall (a b c d : S) (f n m : V), io (lit bvTwo) name (lit 0x20800) z a f b ->
+      BCDiff V f e -> BCNever (less limit f) -> BIChunk V S lit plus sat less io f ptr cap cap b n c ->
+      BCDiff V n z -> io (lit bvThree) f z z c m d -> BCIdent V m z -> BCIdent S d t -> BCIdent V n v -> I a) =>
+  run (I s) (fun (f : V) (b : S) (opened : io (lit bvTwo) name (lit 0x20800) z s f b)
+    (test : eq f e (again name ptr cap) (bound f) b post) =>
+    test (I s)
+      (fun (hit : BCIdent V f e) (next : bxRun V S (again name ptr cap) b v t) =>
+        interrupt s b f opened hit (retry name ptr cap b v t next nz I interrupt done))
+      (fun (miss : BCDiff V f e) (check : bound f b post) =>
+        check (I s)
+          (fun (high : less limit f) => bxZero V S v z t nz b (I s))
+          (fun (ok : BCNever (less limit f)) (get : fetch f b post) =>
+            get (I s) (fun (n : V) (c : S) (chunk : bxRun V S (pull f ptr cap) b n c) (end : close f n c post) =>
+              end (I s) (fun (m : V) (d : S) (closed : io (lit bvThree) f z z c m d) (result : finish n m d post) =>
+                result (I s)
+                  (fun (good : BCIdent V m z) (out : post d n) =>
+                    out (I s) (fun (state : BCIdent S d t) (size : BCIdent V n v) =>
+                      let nonzero := fun (P : Prop) (zero : BCIdent V n z) => nz P (size (fun (x : V) => BCIdent V x z) zero);
+                      done s b c d f n m opened miss ok (read f ptr cap b n c chunk nonzero) nonzero closed good state size))
+                  (fun (bad : BCDiff V m z) => bxZero V S v z t nz d (I s)))))))

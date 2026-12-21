@@ -1,0 +1,39 @@
+import BindInputTrace
+
+# Fold the first read into the trace of the remaining calls.
+theorem biStream : BIStream :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (next : BPArity4 V S)
+    (loop : BILoop V S lit plus sat less io next)
+    (f p c r : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (biMore V S lit plus sat less io next f p c r) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  let post := bxPost V S v t;
+  let advance := fun (n : V) => bxBranch V S less n r
+    (next f (plus p n) c (sat r n)) (bxReturn V S z);
+  let finish := fun (n : V) => bxBranch V S (BCIdent V) n z
+    (bxReturn V S (sat c r)) (advance n);
+  let reply := fun (n : V) => bxBranch V S (BCIdent V) n e (next f p c r) (finish n);
+  fun (I : V -> V -> S -> Prop)
+    (retry : forall (x y m : V) (a b : S), io z f x y a m b -> BCIdent V m e -> I x y b -> I x y a)
+    (step : forall (x y m : V) (a b : S), io z f x y a m b -> BCDiff V m e -> BCDiff V m z -> less m y ->
+      I (plus x m) (sat y m) b -> I x y a)
+    (endRead : forall (x y m : V) (a b : S), io z f x y a m b -> BCIdent V m z ->
+      BCIdent S b t -> BCIdent V (sat c y) v -> I x y a) =>
+  let goal := I p r s;
+  run goal (fun (n : V) (b : S) (read : io z f p r s n b) (h : reply n b post) =>
+    h goal
+      (fun (intr : BCIdent V n e) (again : next f p c r b post) =>
+        retry p r n s b read intr (loop f p c r b v t again nz I retry step endRead))
+      (fun (ok : BCDiff V n e) (k : finish n b post) =>
+        k goal
+          (fun (eof : BCIdent V n z) (done : post b (sat c r)) =>
+            done goal (endRead p r n s b read eof))
+          (fun (data : BCDiff V n z) (q : advance n b post) =>
+            q goal
+              (fun (fits : less n r) (tail : next f (plus p n) c (sat r n) b post) =>
+                step p r n s b read ok data fits
+                  (loop f (plus p n) c (sat r n) b v t tail nz I retry step endRead))
+              (fun (full : BCNever (less n r)) => bxZero V S v z t nz b goal))))

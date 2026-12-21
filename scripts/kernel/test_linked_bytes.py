@@ -346,7 +346,7 @@ class LinkedBytes(unittest.TestCase):
         # The result must be the closed application of the three actual
         # proofs. A correct local check of the wrong term is insufficient.
         challenge = self.admitted_binder(self.proof_order('BindFinal'), [
-            'ArchFlow_bgShape', 'ArchFlow_bgApply', 'ArchFlow_bgFinish', 'ArchLaw_bgCompose',
+            'ArchFlow_bgShape', 'ArchFlow_bgApply', 'ArchFlow_bgFinish',
             'ArchLaw_bgRecord', 'ArchLaw_bgRetain', 'ArchLaw_bgApplyLaw',
             'ArchLaw_bgShapeLaw', 'ArchLaw_bgEndLaw'])
         wrong = ('BindFinal', 'bkNode 6 partial second', 'bkNode 6 partial first')
@@ -437,6 +437,26 @@ class LinkedBytes(unittest.TestCase):
         challenge('bqFold',
                   ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
                   ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
+
+    def test_input_application(self):
+        # Follow the same log and spool reads through the combined table.
+        # A correct length alone cannot justify a different byte slice.
+        challenge = self.admitted_binder(self.proof_order('BindFiles'), [
+            'ArchFlow_bfRead_next', 'ArchLaw_brInput', 'ArchLaw_biInputs'])
+        wrong = ('BindFiles', 'p = p + n\nroom = room - n', 'p = p + room\nroom = room - n')
+        challenge('ArchFlow_bfRead_next', wrong)
+        challenge('brRdLoop', wrong, ('BindFetchFlow', 'plus in_p v_n2', 'plus in_p in_room'))
+        challenge('biStream', ('BindInputTrace', 'I (plus p n) (sat r n) b', 'I (plus p r) (sat r n) b'))
+        challenge('biAccum', ('BindFilePrefix', 'copy j inside', 'copy i inside'))
+        challenge('biInputs', ('BindInputProof', 'name ptr cap a v b run nz', 'name cap ptr a v b run nz'))
+        prefix = ('(Plan_bindRead_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr\n'
+                  '        quotient rem rb rh rw rd wb wh ww wd\n        call (bpCall3 V S ')
+        self.check_mutations([
+            ('BindInputReader', 'BindReader', prefix + 'p_bfRead)', prefix + 'p_bindRead)', 'biEmbedded')])
+        certify = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchFlow_bvInfer', 'ArchLaw_bgCompose'])
+        certify('bgCompose', ('BindComplete', 'bgPhysical memory reads general',
+                              'bgPhysical memory jobs general'))
 
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [

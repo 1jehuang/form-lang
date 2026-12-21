@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-114 `law` proofs, including properties of **those same definitions**.
+115 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1032,6 +1032,17 @@ instance. They do not assert that an arbitrary host memory map satisfies
 the layout requirements.
 `test_memory_instance` changes the operands, recomputes the source
 pin and requires the corresponding Form declaration to fail.
+
+The same instance has a [file specialization](../scripts/kernel/machine/BindDisk.form)
+for both the saved job's log and its binary frame. [biEmbedded](../scripts/kernel/machine/BindInputReader.form)
+selects the actual four reader and loop entries. [biInputs](../scripts/kernel/machine/BindInputProof.form)
+uses the resulting open, read and close transitions, including retries.
+Under the local descriptor, range and transfer laws, a nonzero return
+means the descriptor closed, the returned length is the file size and
+every byte in that range agrees with the file. This does not require an
+initial promise about the contents of the destination buffer. The
+intervening bookkeeping may change scratch memory. `test_input_application`
+changes the read pointer advance, dispatch, prefix and proof arguments.
 
 The proof quantifies over word operations, memory, system-call effects
 and the possible replies of the other frame and queue operations. The

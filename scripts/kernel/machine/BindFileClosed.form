@@ -1,0 +1,39 @@
+import BindInputEffects
+
+# Interrupted opens preserve the path. Close preserves every accumulated byte.
+theorem biExact : BIAccum -> BIExact :=
+  fun (acc : BIAccum) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (mem : S -> V -> V) (file : V -> V) (size : V)
+    (live : S -> V -> V -> Prop) (region : V -> V -> Prop) (path closed : S -> V -> Prop)
+    (handles : BIHandle V S lit less io mem live path closed)
+    (transfer : BITransfer V S lit plus sat less io mem file size live) (ranges : BIRange V lit plus sat less region)
+    (name ptr cap : V) (s : S) (v : V) (t : S) (start : path s name) (space : region ptr cap)
+    (trace : BILoad V S lit plus sat less io name ptr cap s v t) (P : Prop)
+    (done : forall (f : V), closed t f -> BCIdent V v size -> BIBytes V S plus less mem file size ptr t -> P) =>
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  let bytes := BIBytes V S plus less mem file size ptr;
+  handles P (fun
+    (retry : forall (a b : S) (u f : V), path a u -> io (lit bvTwo) u (lit 0x20800) z a f b -> BCIdent V f e -> path b u)
+    (opened : forall (a b : S) (u f : V), path a u -> io (lit bvTwo) u (lit 0x20800) z a f b -> BCDiff V f e ->
+      BCNever (less (lit bpPidLimitWord) f) -> live b f z)
+    (finish : forall (a b : S) (f m k : V), live a f k -> io (lit bvThree) f z z a m b -> BCIdent V m z ->
+      forall (Q : Prop), (closed b f -> (forall (x : V), BCIdent V (mem a x) (mem b x)) -> Q) -> Q) =>
+    trace (fun (a : S) => path a name -> P)
+      (fun (a b : S) (f : V) (op : io (lit bvTwo) name (lit 0x20800) z a f b)
+        (intr : BCIdent V f e) (ih : path b name -> P) (pa : path a name) =>
+        ih (retry a b name f pa op intr))
+      (fun (a b c d : S) (f n m : V) (op : io (lit bvTwo) name (lit 0x20800) z a f b)
+        (ok : BCDiff V f e) (bound : BCNever (less (lit bpPidLimitWord) f))
+        (chunk : BIChunk V S lit plus sat less io f ptr cap cap b n c) (nz : BCDiff V n z)
+        (cl : io (lit bvThree) f z z c m d) (success : BCIdent V m z)
+        (dt : BCIdent S d t) (nv : BCIdent V n v) (pa : path a name) =>
+        acc V S lit plus sat less io mem file size live region transfer ranges f ptr cap b n c
+          (opened a b name f pa op ok bound) space chunk P
+          (fun (exact : BCIdent V n size) (active : live c f size) (data : bytes c) =>
+            finish c d f m size active cl success P
+              (fun (shut : closed d f) (same : forall (x : V), BCIdent V (mem c x) (mem d x)) =>
+                done f (dt (fun (u : S) => closed u f) shut)
+                  (nv (fun (x : V) => BCIdent V x size) exact)
+                  (dt bytes (fun (i : V) (small : less i size) =>
+                    same (plus ptr i) (BCIdent V (file i)) (data i small)))))) start)
