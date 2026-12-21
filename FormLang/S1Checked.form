@@ -1,0 +1,192 @@
+# Port of FormLang/Stage2/ResourceStack.lean, first half: the checked
+# execution Checked P s x y (a state predicate holds at every primitive
+# boundary; no rule for raw assembly), Checked.eval, the monotone register
+# check (monotoneB/monotone), Ordered, orderedB, InBounds, Ramp, combine and
+# ramp. Same statements as Lean, with Bool `up` as Bit. No axioms.
+import S1Main
+import S1Layout
+
+def S1PB : Type := Stmt -> MSt -> MSt -> Prop
+def ChB : (MSt -> Prop) -> S1PB -> Prop := fun (P : MSt -> Prop) (R : S1PB) => forall (b : Basic) (x : MSt), P x -> P (execB b x) -> R (sbasic b) x (execB b x)
+def ChS : S1PB -> Prop := fun (R : S1PB) => forall (s t : Stmt) (x y z : MSt), R s x y -> R t y z -> R (sseq s t) x z
+def ChIZ : S1PB -> Prop := fun (R : S1PB) => forall (r : Nat) (s t : Stmt) (x y : MSt), Eq Nat (sregs x r) zero -> R s x y -> R (sifz r s t) x y
+def ChINZ : S1PB -> Prop := fun (R : S1PB) => forall (r : Nat) (s t : Stmt) (x y : MSt), Not (Eq Nat (sregs x r) zero) -> R t x y -> R (sifz r s t) x y
+def ChWZ : (MSt -> Prop) -> S1PB -> Prop := fun (P : MSt -> Prop) (R : S1PB) => forall (r : Nat) (s : Stmt) (x : MSt), Eq Nat (sregs x r) zero -> P x -> R (swhile r s) x x
+def ChWNZ : S1PB -> Prop := fun (R : S1PB) => forall (r : Nat) (s : Stmt) (x y z : MSt), Not (Eq Nat (sregs x r) zero) -> R s x y -> R (swhile r s) y z -> R (swhile r s) x z
+def Checked : (MSt -> Prop) -> Stmt -> MSt -> MSt -> Prop := fun (P : MSt -> Prop) (s : Stmt) (x y : MSt) =>
+  forall (R : S1PB), ChB P R -> ChS R -> ChIZ R -> ChINZ R -> ChWZ P R -> ChWNZ R -> R s x y
+
+theorem ck_basic {P : MSt -> Prop} (b : Basic) (x : MSt) (p : P x) (q : P (execB b x)) : Checked P (sbasic b) x (execB b x) :=
+  fun (R : S1PB) (h1 : ChB P R) (h2 : ChS R) (h3 : ChIZ R) (h4 : ChINZ R) (h5 : ChWZ P R) (h6 : ChWNZ R) => h1 b x p q
+theorem ck_seq {P : MSt -> Prop} {s t : Stmt} {x y z : MSt} (a : Checked P s x y) (b : Checked P t y z) : Checked P (sseq s t) x z :=
+  fun (R : S1PB) (h1 : ChB P R) (h2 : ChS R) (h3 : ChIZ R) (h4 : ChINZ R) (h5 : ChWZ P R) (h6 : ChWNZ R) => h2 s t x y z (a R h1 h2 h3 h4 h5 h6) (b R h1 h2 h3 h4 h5 h6)
+theorem ck_ifz_z {P : MSt -> Prop} {r : Nat} {s t : Stmt} {x y : MSt} (z : Eq Nat (sregs x r) zero) (a : Checked P s x y) : Checked P (sifz r s t) x y :=
+  fun (R : S1PB) (h1 : ChB P R) (h2 : ChS R) (h3 : ChIZ R) (h4 : ChINZ R) (h5 : ChWZ P R) (h6 : ChWNZ R) => h3 r s t x y z (a R h1 h2 h3 h4 h5 h6)
+theorem ck_ifz_nz {P : MSt -> Prop} {r : Nat} {s t : Stmt} {x y : MSt} (z : Not (Eq Nat (sregs x r) zero)) (a : Checked P t x y) : Checked P (sifz r s t) x y :=
+  fun (R : S1PB) (h1 : ChB P R) (h2 : ChS R) (h3 : ChIZ R) (h4 : ChINZ R) (h5 : ChWZ P R) (h6 : ChWNZ R) => h4 r s t x y z (a R h1 h2 h3 h4 h5 h6)
+theorem ck_w_z {P : MSt -> Prop} {r : Nat} {s : Stmt} {x : MSt} (z : Eq Nat (sregs x r) zero) (p : P x) : Checked P (swhile r s) x x :=
+  fun (R : S1PB) (h1 : ChB P R) (h2 : ChS R) (h3 : ChIZ R) (h4 : ChINZ R) (h5 : ChWZ P R) (h6 : ChWNZ R) => h5 r s x z p
+theorem ck_w_nz {P : MSt -> Prop} {r : Nat} {s : Stmt} {x y z : MSt} (nz : Not (Eq Nat (sregs x r) zero)) (a : Checked P s x y) (b : Checked P (swhile r s) y z) : Checked P (swhile r s) x z :=
+  fun (R : S1PB) (h1 : ChB P R) (h2 : ChS R) (h3 : ChIZ R) (h4 : ChINZ R) (h5 : ChWZ P R) (h6 : ChWNZ R) => h6 r s x y z nz (a R h1 h2 h3 h4 h5 h6) (b R h1 h2 h3 h4 h5 h6)
+
+# Checked.eval.
+def S1EvE : S1PB := fun (s : Stmt) (x y : MSt) => Ex Cost (fun (c : Cost) => Eval s x y c)
+theorem checked_eval {P : MSt -> Prop} {s : Stmt} {x y : MSt} (h : Checked P s x y) : S1EvE s x y :=
+  h S1EvE (fun (b : Basic) (x : MSt) (p : P x) (q : P (execB b x)) => @ex_intro Cost (fun (c : Cost) => Eval (sbasic b) x (execB b x) c) (bcost b) (eval_basic b x))
+    (fun (s t : Stmt) (x y z : MSt) (a : S1EvE s x y) (b : S1EvE t y z) => a (S1EvE (sseq s t) x z) (fun (c1 : Cost) (e1 : Eval s x y c1) =>
+      b (S1EvE (sseq s t) x z) (fun (c2 : Cost) (e2 : Eval t y z c2) => @ex_intro Cost (fun (c : Cost) => Eval (sseq s t) x z c) (costAdd c1 c2) (eval_seq e1 e2))))
+    (fun (r : Nat) (s t : Stmt) (x y : MSt) (z : Eq Nat (sregs x r) zero) (a : S1EvE s x y) => a (S1EvE (sifz r s t) x y) (fun (c : Cost) (e : Eval s x y c) =>
+      @ex_intro Cost (fun (c : Cost) => Eval (sifz r s t) x y c) (costAdd brC c) (@eval_ifz_z r s t x y c z e)))
+    (fun (r : Nat) (s t : Stmt) (x y : MSt) (z : Not (Eq Nat (sregs x r) zero)) (a : S1EvE t x y) => a (S1EvE (sifz r s t) x y) (fun (c : Cost) (e : Eval t x y c) =>
+      @ex_intro Cost (fun (c : Cost) => Eval (sifz r s t) x y c) (costAdd (costAdd brC c) brC) (@eval_ifz_nz r s t x y c z e)))
+    (fun (r : Nat) (s : Stmt) (x : MSt) (z : Eq Nat (sregs x r) zero) (p : P x) => @ex_intro Cost (fun (c : Cost) => Eval (swhile r s) x x c) brC (@eval_w_z r s x z))
+    (fun (r : Nat) (s : Stmt) (x y z : MSt) (nz : Not (Eq Nat (sregs x r) zero)) (a : S1EvE s x y) (b : S1EvE (swhile r s) y z) =>
+      a (S1EvE (swhile r s) x z) (fun (c1 : Cost) (e1 : Eval s x y c1) => b (S1EvE (swhile r s) x z) (fun (c2 : Cost) (e2 : Eval (swhile r s) y z c2) =>
+        @ex_intro Cost (fun (c : Cost) => Eval (swhile r s) x z c) (costAdd (costAdd (costAdd brC c1) brC) c2) (@eval_w_nz r s x y z c1 c2 nz e1 e2))))
+
+# monotoneB / monotone: the pop block (up = no) only decreases r8, the rest
+# (up = yes) only increases it; r9 is monotone in both.
+def s1NE : Nat -> Nat -> Bit := fun (d k : Nat) => notB (beq d k)
+def s1N9 : Nat := succ eight
+def s1NE89 : Nat -> Bit := fun (d : Nat) => andB (s1NE d eight) (s1NE d s1N9)
+def monotoneB : Bit -> Basic -> Bit := fun (up : Bit) => basicRec (fun (b : Basic) => Bit)
+  (fun (d n : Nat) => s1NE89 d)
+  (fun (d a c : Nat) => andB (orB (s1NE d eight) (andB up (beq a eight))) (orB (s1NE d s1N9) (beq a s1N9)))
+  (fun (d a c : Nat) => andB (orB (s1NE d eight) (andB (notB up) (beq a eight))) (s1NE d s1N9))
+  (fun (d ra : Nat) => s1NE89 d) (fun (ra rs : Nat) => yes) yes (fun (k : SW) (d ra : Nat) => s1NE89 d) (fun (k : SW) (ra rs : Nat) => yes)
+def monotone : Bit -> Stmt -> Bit := fun (up : Bit) => stmtRec (fun (s : Stmt) => Bit) (monotoneB up)
+  (fun (s t : Stmt) (a b : Bit) => andB a b) (fun (r : Nat) (s t : Stmt) (a b : Bit) => andB a b) (fun (r : Nat) (s : Stmt) (a : Bit) => a) (fun (D : IList) => no)
+
+def S1OV : Bit -> Nat -> Nat -> Prop := fun (up : Bit) (a b : Nat) => pick Prop up (Le a b) (Le b a)
+def Ordered : Bit -> MSt -> MSt -> Prop := fun (up : Bit) (x y : MSt) => And (S1OV up (sregs x eight) (sregs y eight)) (Le (sregs x s1N9) (sregs y s1N9))
+
+theorem s1_hno (h : Holds no) (X : Prop) : X := bit_no_not no (fun (P : Bit -> Prop) (p : P no) => p) h X
+theorem s1_andl (a b : Bit) : Holds (andB a b) -> Holds a := bitInd (fun (a : Bit) => Holds (andB a b) -> Holds a) (fun (h : Holds b) => holds_yes) (fun (h : Holds no) => h) a
+theorem s1_andr (a b : Bit) : Holds (andB a b) -> Holds b := bitInd (fun (a : Bit) => Holds (andB a b) -> Holds b) (fun (h : Holds b) => h) (fun (h : Holds no) => s1_hno h (Holds b)) a
+theorem s1_ov_refl (a : Nat) : forall (up : Bit), S1OV up a a := bitInd (fun (up : Bit) => S1OV up a a) (le_refl a) (le_refl a)
+# A register write at d: either d is not k (value kept) or the write is ordered.
+theorem s1_upd_ov (up : Bit) (R : Nat -> Nat) (d k v : Nat) (h : Holds (beq d k) -> S1OV up (R k) v) : S1OV up (R k) (upd R d v k) :=
+  bitInd (fun (e : Bit) => (Holds e -> S1OV up (R k) v) -> S1OV up (R k) (pick Nat e v (R k)))
+    (fun (g : Holds yes -> S1OV up (R k) v) => g holds_yes) (fun (g : Holds no -> S1OV up (R k) v) => s1_ov_refl (R k) up) (beq d k) h
+theorem s1_upd_le (R : Nat -> Nat) (d k v : Nat) (h : Holds (beq d k) -> Le (R k) v) : Le (R k) (upd R d v k) :=
+  bitInd (fun (e : Bit) => (Holds e -> Le (R k) v) -> Le (R k) (pick Nat e v (R k)))
+    (fun (g : Holds yes -> Le (R k) v) => g holds_yes) (fun (g : Holds no -> Le (R k) v) => le_refl (R k)) (beq d k) h
+theorem s1_ne_hit (d k : Nat) (h : Holds (s1NE d k)) (g : Holds (beq d k)) (X : Prop) : X :=
+  bitInd (fun (e : Bit) => Holds (notB e) -> Holds e -> X) (fun (p : Holds no) (q : Holds yes) => s1_hno p X) (fun (p : Holds yes) (q : Holds no) => s1_hno q X) (beq d k) h g
+theorem s1_or_hit (d k : Nat) (Q : Bit) (h : Holds (orB (s1NE d k) Q)) (g : Holds (beq d k)) : Holds Q :=
+  bitInd (fun (e : Bit) => Holds (orB (notB e) Q) -> Holds e -> Holds Q) (fun (p : Holds Q) (q : Holds yes) => p) (fun (p : Holds yes) (q : Holds no) => s1_hno q (Holds Q)) (beq d k) h g
+theorem s1_eqn (a k : Nat) (P : Nat -> Prop) (g : Holds (beq a k)) (p : P a) : P k := beq_sound a k g P p
+
+theorem s1_ord_w (up : Bit) (x : MSt) (m : Nat -> Nat) (d v : Nat) (h : Holds (s1NE89 d)) : Ordered up x (mst (upd (sregs x) d v) m) :=
+  @and_intro (S1OV up (sregs x eight) (upd (sregs x) d v eight)) (Le (sregs x s1N9) (upd (sregs x) d v s1N9))
+    (s1_upd_ov up (sregs x) d eight v (fun (g : Holds (beq d eight)) => s1_ne_hit d eight (s1_andl (s1NE d eight) (s1NE d s1N9) h) g (S1OV up (sregs x eight) v)))
+    (s1_upd_le (sregs x) d s1N9 v (fun (g : Holds (beq d s1N9)) => s1_ne_hit d s1N9 (s1_andr (s1NE d eight) (s1NE d s1N9) h) g (Le (sregs x s1N9) v)))
+theorem s1_ord_same (up : Bit) (x : MSt) (m : Nat -> Nat) : Ordered up x (mst (sregs x) m) :=
+  @and_intro (S1OV up (sregs x eight) (sregs x eight)) (Le (sregs x s1N9) (sregs x s1N9)) (s1_ov_refl (sregs x eight) up) (le_refl (sregs x s1N9))
+def S1OB : Bit -> Basic -> Prop := fun (up : Bit) (b : Basic) => forall (x : MSt), Holds (monotoneB up b) -> Ordered up x (execB b x)
+theorem orderedB (up : Bit) : forall (b : Basic), S1OB up b :=
+  basicInd (S1OB up)
+    (fun (d n : Nat) (x : MSt) (h : Holds (s1NE89 d)) => s1_ord_w up x (smem x) d n h)
+    (fun (d a c : Nat) (x : MSt) (h : Holds (andB (orB (s1NE d eight) (andB up (beq a eight))) (orB (s1NE d s1N9) (beq a s1N9)))) =>
+      @and_intro (S1OV up (sregs x eight) (upd (sregs x) d (add (sregs x a) (sregs x c)) eight)) (Le (sregs x s1N9) (upd (sregs x) d (add (sregs x a) (sregs x c)) s1N9))
+        (s1_upd_ov up (sregs x) d eight (add (sregs x a) (sregs x c)) (fun (g : Holds (beq d eight)) =>
+          bitInd (fun (u : Bit) => Holds (andB u (beq a eight)) -> S1OV u (sregs x eight) (add (sregs x a) (sregs x c)))
+            (fun (q : Holds (beq a eight)) => s1_eqn a eight (fun (z : Nat) => Le (sregs x z) (add (sregs x a) (sregs x c))) q (le_add_r (sregs x a) (sregs x c)))
+            (fun (q : Holds no) => s1_hno q (S1OV no (sregs x eight) (add (sregs x a) (sregs x c))))
+            up (s1_or_hit d eight (andB up (beq a eight)) (s1_andl (orB (s1NE d eight) (andB up (beq a eight))) (orB (s1NE d s1N9) (beq a s1N9)) h) g)))
+        (s1_upd_le (sregs x) d s1N9 (add (sregs x a) (sregs x c)) (fun (g : Holds (beq d s1N9)) =>
+          s1_eqn a s1N9 (fun (z : Nat) => Le (sregs x z) (add (sregs x a) (sregs x c)))
+            (s1_or_hit d s1N9 (beq a s1N9) (s1_andr (orB (s1NE d eight) (andB up (beq a eight))) (orB (s1NE d s1N9) (beq a s1N9)) h) g) (le_add_r (sregs x a) (sregs x c)))))
+    (fun (d a c : Nat) (x : MSt) (h : Holds (andB (orB (s1NE d eight) (andB (notB up) (beq a eight))) (s1NE d s1N9))) =>
+      @and_intro (S1OV up (sregs x eight) (upd (sregs x) d (natSub (sregs x a) (sregs x c)) eight)) (Le (sregs x s1N9) (upd (sregs x) d (natSub (sregs x a) (sregs x c)) s1N9))
+        (s1_upd_ov up (sregs x) d eight (natSub (sregs x a) (sregs x c)) (fun (g : Holds (beq d eight)) =>
+          bitInd (fun (u : Bit) => Holds (andB (notB u) (beq a eight)) -> S1OV u (sregs x eight) (natSub (sregs x a) (sregs x c)))
+            (fun (q : Holds no) => s1_hno q (S1OV yes (sregs x eight) (natSub (sregs x a) (sregs x c))))
+            (fun (q : Holds (beq a eight)) => s1_eqn a eight (fun (z : Nat) => Le (natSub (sregs x a) (sregs x c)) (sregs x z)) q (sub_le (sregs x c) (sregs x a)))
+            up (s1_or_hit d eight (andB (notB up) (beq a eight)) (s1_andl (orB (s1NE d eight) (andB (notB up) (beq a eight))) (s1NE d s1N9) h) g)))
+        (s1_upd_le (sregs x) d s1N9 (natSub (sregs x a) (sregs x c)) (fun (g : Holds (beq d s1N9)) =>
+          s1_ne_hit d s1N9 (s1_andr (orB (s1NE d eight) (andB (notB up) (beq a eight))) (s1NE d s1N9) h) g (Le (sregs x s1N9) (natSub (sregs x a) (sregs x c))))))
+    (fun (d ra : Nat) (x : MSt) (h : Holds (s1NE89 d)) => s1_ord_w up x (smem x) d (smem x (sregs x ra)) h)
+    (fun (ra rs : Nat) (x : MSt) (h : Holds yes) => s1_ord_same up x (upd (smem x) (sregs x ra) (sregs x rs)))
+    (fun (x : MSt) (h : Holds yes) => @and_intro (S1OV up (sregs x eight) (sregs x eight)) (Le (sregs x s1N9) (sregs x s1N9)) (s1_ov_refl (sregs x eight) up) (le_refl (sregs x s1N9)))
+    (fun (k : SW) (d ra : Nat) (x : MSt) (h : Holds (s1NE89 d)) => s1_ord_w up x (smem x) d (getB (smem x (natDiv (sregs x ra) eight)) (natMod (sregs x ra) eight) (swBytes k)) h)
+    (fun (k : SW) (ra rs : Nat) (x : MSt) (h : Holds yes) => s1_ord_same up x (upd (smem x) (natDiv (sregs x ra) eight)
+      (putB (smem x (natDiv (sregs x ra) eight)) (natMod (sregs x ra) eight) (swBytes k) (sregs x rs))))
+
+# A rectangle in the (stack cursor, output cursor) plane, OUT = 2^21.
+def InBounds : Nat -> Nat -> Nat -> MSt -> Prop := fun (sb top last : Nat) (x : MSt) =>
+  And (Le sb (sregs x eight)) (And (Le (sregs x eight) top) (And (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last)))
+def S1RB : Stmt -> MSt -> MSt -> Prop := fun (s : Stmt) (x y : MSt) =>
+  forall (sb top last : Nat), InBounds sb top last x -> InBounds sb top last y -> Checked (InBounds sb top last) s x y
+def Ramp : Bit -> Stmt -> MSt -> MSt -> Prop := fun (up : Bit) (s : Stmt) (x y : MSt) => And (Ordered up x y) (S1RB s x y)
+
+theorem s1_ov_trans (a b c : Nat) : forall (up : Bit), S1OV up a b -> S1OV up b c -> S1OV up a c :=
+  bitInd (fun (up : Bit) => S1OV up a b -> S1OV up b c -> S1OV up a c) (fun (p : Le a b) (q : Le b c) => le_trans a b c p q) (fun (p : Le b a) (q : Le c b) => le_trans c b a q p)
+def S1BW : Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (L H a b c : Nat) => Le L a -> Le a H -> Le L c -> Le c H -> And (Le L b) (Le b H)
+theorem s1_between (L H a b c : Nat) : forall (up : Bit), S1OV up a b -> S1OV up b c -> S1BW L H a b c :=
+  bitInd (fun (up : Bit) => S1OV up a b -> S1OV up b c -> S1BW L H a b c)
+    (fun (p : Le a b) (q : Le b c) (l1 : Le L a) (h1 : Le a H) (l2 : Le L c) (h2 : Le c H) => @and_intro (Le L b) (Le b H) (le_trans L a b l1 p) (le_trans b c H q h2))
+    (fun (p : Le b a) (q : Le c b) (l1 : Le L a) (h1 : Le a H) (l2 : Le L c) (h2 : Le c H) => @and_intro (Le L b) (Le b H) (le_trans L c b l2 q) (le_trans b a H p h1))
+theorem s1_mid_bounds (up : Bit) (x y z : MSt) (sb top last : Nat) (a : Ordered up x y) (b : Ordered up y z) (hx : InBounds sb top last x) (hz : InBounds sb top last z) : InBounds sb top last y :=
+  (fun (e8 : And (Le sb (sregs y eight)) (Le (sregs y eight) top)) (e9 : And (Le s1OUT (sregs y s1N9)) (Le (sregs y s1N9) last)) =>
+    @and_intro (Le sb (sregs y eight)) (And (Le (sregs y eight) top) (And (Le s1OUT (sregs y s1N9)) (Le (sregs y s1N9) last)))
+      (@and_left (Le sb (sregs y eight)) (Le (sregs y eight) top) e8)
+      (@and_intro (Le (sregs y eight) top) (And (Le s1OUT (sregs y s1N9)) (Le (sregs y s1N9) last)) (@and_right (Le sb (sregs y eight)) (Le (sregs y eight) top) e8) e9))
+  (hx (And (Le sb (sregs y eight)) (Le (sregs y eight) top)) (fun (l1 : Le sb (sregs x eight)) (r1 : And (Le (sregs x eight) top) (And (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last))) =>
+    hz (And (Le sb (sregs y eight)) (Le (sregs y eight) top)) (fun (l2 : Le sb (sregs z eight)) (r2 : And (Le (sregs z eight) top) (And (Le s1OUT (sregs z s1N9)) (Le (sregs z s1N9) last))) =>
+      s1_between sb top (sregs x eight) (sregs y eight) (sregs z eight) up (@and_left (S1OV up (sregs x eight) (sregs y eight)) (Le (sregs x s1N9) (sregs y s1N9)) a)
+        (@and_left (S1OV up (sregs y eight) (sregs z eight)) (Le (sregs y s1N9) (sregs z s1N9)) b)
+        l1 (@and_left (Le (sregs x eight) top) (And (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last)) r1)
+        l2 (@and_left (Le (sregs z eight) top) (And (Le s1OUT (sregs z s1N9)) (Le (sregs z s1N9) last)) r2))))
+  (hx (And (Le s1OUT (sregs y s1N9)) (Le (sregs y s1N9) last)) (fun (l1 : Le sb (sregs x eight)) (r1 : And (Le (sregs x eight) top) (And (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last))) =>
+    hz (And (Le s1OUT (sregs y s1N9)) (Le (sregs y s1N9) last)) (fun (l2 : Le sb (sregs z eight)) (r2 : And (Le (sregs z eight) top) (And (Le s1OUT (sregs z s1N9)) (Le (sregs z s1N9) last))) =>
+      s1_between s1OUT last (sregs x s1N9) (sregs y s1N9) (sregs z s1N9) yes (@and_right (S1OV up (sregs x eight) (sregs y eight)) (Le (sregs x s1N9) (sregs y s1N9)) a)
+        (@and_right (S1OV up (sregs y eight) (sregs z eight)) (Le (sregs y s1N9) (sregs z s1N9)) b)
+        (@and_left (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last) (@and_right (Le (sregs x eight) top) (And (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last)) r1))
+        (@and_right (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last) (@and_right (Le (sregs x eight) top) (And (Le s1OUT (sregs x s1N9)) (Le (sregs x s1N9) last)) r1))
+        (@and_left (Le s1OUT (sregs z s1N9)) (Le (sregs z s1N9) last) (@and_right (Le (sregs z eight) top) (And (Le s1OUT (sregs z s1N9)) (Le (sregs z s1N9) last)) r2))
+        (@and_right (Le s1OUT (sregs z s1N9)) (Le (sregs z s1N9) last) (@and_right (Le (sregs z eight) top) (And (Le s1OUT (sregs z s1N9)) (Le (sregs z s1N9) last)) r2)))))
+
+def S1Join : Stmt -> Stmt -> Stmt -> MSt -> MSt -> MSt -> Prop := fun (s t u : Stmt) (x y z : MSt) =>
+  forall (P : MSt -> Prop), Checked P s x y -> Checked P t y z -> Checked P u x z
+theorem combine {up : Bit} {s t u : Stmt} {x y z : MSt} (i : Ramp up s x y) (j : Ramp up t y z) (join : S1Join s t u x y z) : Ramp up u x z :=
+  i (Ramp up u x z) (fun (a : Ordered up x y) (ci : S1RB s x y) => j (Ramp up u x z) (fun (b : Ordered up y z) (cj : S1RB t y z) =>
+    @and_intro (Ordered up x z) (S1RB u x z)
+      (@and_intro (S1OV up (sregs x eight) (sregs z eight)) (Le (sregs x s1N9) (sregs z s1N9))
+        (s1_ov_trans (sregs x eight) (sregs y eight) (sregs z eight) up (@and_left (S1OV up (sregs x eight) (sregs y eight)) (Le (sregs x s1N9) (sregs y s1N9)) a)
+          (@and_left (S1OV up (sregs y eight) (sregs z eight)) (Le (sregs y s1N9) (sregs z s1N9)) b))
+        (le_trans (sregs x s1N9) (sregs y s1N9) (sregs z s1N9) (@and_right (S1OV up (sregs x eight) (sregs y eight)) (Le (sregs x s1N9) (sregs y s1N9)) a)
+          (@and_right (S1OV up (sregs y eight) (sregs z eight)) (Le (sregs y s1N9) (sregs z s1N9)) b)))
+      (fun (sb top last : Nat) (hx : InBounds sb top last x) (hz : InBounds sb top last z) =>
+        (fun (hy : InBounds sb top last y) => join (InBounds sb top last) (ci sb top last hx hy) (cj sb top last hy hz))
+        (s1_mid_bounds up x y z sb top last a b hx hz))))
+
+def S1RM : Bit -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (up : Bit) (s : Stmt) (x y : MSt) (c : Cost) => Holds (monotone up s) -> Ramp up s x y
+theorem ramp {s : Stmt} {x y : MSt} {c : Cost} (e : Eval s x y c) (up : Bit) (h : Holds (monotone up s)) : Ramp up s x y :=
+  e (S1RM up)
+    (fun (b : Basic) (x : MSt) (h : Holds (monotoneB up b)) => @and_intro (Ordered up x (execB b x)) (S1RB (sbasic b) x (execB b x)) (orderedB up b x h)
+      (fun (sb top last : Nat) (p : InBounds sb top last x) (q : InBounds sb top last (execB b x)) => @ck_basic (InBounds sb top last) b x p q))
+    (fun (s t : Stmt) (x y z : MSt) (c1 c2 : Cost) (i : S1RM up s x y c1) (j : S1RM up t y z c2) (h : Holds (andB (monotone up s) (monotone up t))) =>
+      @combine up s t (sseq s t) x y z (i (s1_andl (monotone up s) (monotone up t) h)) (j (s1_andr (monotone up s) (monotone up t) h))
+        (fun (P : MSt -> Prop) (a : Checked P s x y) (b : Checked P t y z) => @ck_seq P s t x y z a b))
+    (fun (r : Nat) (s t : Stmt) (x y : MSt) (c : Cost) (z : Eq Nat (sregs x r) zero) (i : S1RM up s x y c) (h : Holds (andB (monotone up s) (monotone up t))) =>
+      (i (s1_andl (monotone up s) (monotone up t) h)) (Ramp up (sifz r s t) x y) (fun (o : Ordered up x y) (k : S1RB s x y) =>
+        @and_intro (Ordered up x y) (S1RB (sifz r s t) x y) o
+          (fun (sb top last : Nat) (p : InBounds sb top last x) (q : InBounds sb top last y) => @ck_ifz_z (InBounds sb top last) r s t x y z (k sb top last p q))))
+    (fun (r : Nat) (s t : Stmt) (x y : MSt) (c : Cost) (z : Not (Eq Nat (sregs x r) zero)) (i : S1RM up t x y c) (h : Holds (andB (monotone up s) (monotone up t))) =>
+      (i (s1_andr (monotone up s) (monotone up t) h)) (Ramp up (sifz r s t) x y) (fun (o : Ordered up x y) (k : S1RB t x y) =>
+        @and_intro (Ordered up x y) (S1RB (sifz r s t) x y) o
+          (fun (sb top last : Nat) (p : InBounds sb top last x) (q : InBounds sb top last y) => @ck_ifz_nz (InBounds sb top last) r s t x y z (k sb top last p q))))
+    (fun (r : Nat) (s : Stmt) (x : MSt) (z : Eq Nat (sregs x r) zero) (h : Holds (monotone up s)) =>
+      @and_intro (Ordered up x x) (S1RB (swhile r s) x x) (s1_ord_same up x (smem x))
+        (fun (sb top last : Nat) (p : InBounds sb top last x) (q : InBounds sb top last x) => @ck_w_z (InBounds sb top last) r s x z p))
+    (fun (r : Nat) (s : Stmt) (x y z : MSt) (c1 c2 : Cost) (nz : Not (Eq Nat (sregs x r) zero)) (i : S1RM up s x y c1) (j : S1RM up (swhile r s) y z c2) (h : Holds (monotone up s)) =>
+      @combine up s (swhile r s) (swhile r s) x y z (i h) (j h) (fun (P : MSt -> Prop) (a : Checked P s x y) (b : Checked P (swhile r s) y z) => @ck_w_nz P r s x y z nz a b))
+    (fun (D : IList) (x y : MSt) (c : Cost) (st : Steps D (ofNat zero) x (ofNat (ilen D)) y c) (h : Holds no) => s1_hno h (Ramp up (sasm D) x y))
+    h
+
+# Instances: the actual pop block only decreases r8 and the rest of the
+# work-loop body only increases it (Lean's `rfl` checks), and a ramp.
+theorem s1_mono_pop : Holds (monotone no s1Pop) := decide
+theorem s1_mono_rest : Holds (monotone yes (s1sq (sifz s1R12 s1CComp s1CJmp) (s1sub s1R19 eight s1R10))) := decide
+theorem s1_ex_ramp (x : MSt) : Ramp yes (sbasic (li three zero)) x (execB (li three zero) x) := ramp (eval_basic (li three zero) x) yes decide
