@@ -1,0 +1,132 @@
+import NativeProof
+import NativeLiteralRuntime
+import NativeLiteralStackDef
+import FrontMachineDef
+
+# Port of FormLang/Stage2/NativePassProof.lean, part 1: the record selector of
+# the production first pass (LiteralSpec, Admitted, emitted, emitted_le,
+# holds26, keep26, checked26, select, Done, basic_run, reserve_run,
+# literal_run, select_run, blockBody, body, put, body_run_pass).
+# Names carry an npp prefix. Lean `Runs` is FrontMachineDef Runs.
+
+# Lean emitted: reference lowerer words for basic instructions, none for branches.
+def nppEmitted : Instr -> NList := instrRec (fun (i : Instr) => NList)
+  (fun (b : Basic) => rlrRec (fun (r : RLR) => NList) riEncodeL nil (lowerB b))
+  (fun (r : Nat) (d : Int) => nil) (fun (d : Int) => nil)
+
+def nppEL : Instr -> Prop := fun (i : Instr) => Le (nrWLen (nppEmitted i)) (rvLen i)
+theorem npp_wl_enc : forall (P : R6L), Eq Nat (nrWLen (riEncodeL P)) (r6len P) :=
+  r6lInd (fun (P : R6L) => Eq Nat (nrWLen (riEncodeL P)) (r6len P)) (eq_refl zero)
+    (fun (i : RI) (t : R6L) (ih : Eq Nat (nrWLen (riEncodeL t)) (r6len t)) => @eq_congr Nat Nat (nrWLen (riEncodeL t)) (r6len t) succ ih)
+theorem emitted_le : forall (i : Instr), nppEL i :=
+  instrInd nppEL
+    (fun (b : Basic) => rlrInd (fun (r : RLR) => Le (nrWLen (rlrRec (fun (x : RLR) => NList) riEncodeL nil r)) (rlrRec (fun (x : RLR) => Nat) r6len zero r))
+      (fun (P : R6L) => @eq_subst Nat (r6len P) (nrWLen (riEncodeL P)) (fun (z : Nat) => Le z (r6len P)) (@eq_symm Nat (nrWLen (riEncodeL P)) (r6len P) (npp_wl_enc P)) (le_refl (r6len P)))
+      (le_refl zero) (lowerB b))
+    (fun (r : Nat) (d : Int) => le_zero one) (fun (d : Int) => le_zero one)
+
+# Lean holds26: no instruction of the statement writes register 26.
+def nppNe : Nat -> Bit := fun (d : Nat) => pick Bit (beq d nc26) no yes
+def holds26 : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit)
+  (fun (b : Basic) => basicRec (fun (x : Basic) => Bit)
+    (fun (rd n : Nat) => nppNe rd) (fun (rd a c : Nat) => nppNe rd) (fun (rd a c : Nat) => nppNe rd)
+    (fun (rd ra : Nat) => nppNe rd) (fun (ra rs : Nat) => yes) yes
+    (fun (k : SW) (rd ra : Nat) => nppNe rd) (fun (k : SW) (ra rs : Nat) => yes) b)
+  (fun (s t : Stmt) (a b : Bit) => andB a b) (fun (r : Nat) (s t : Stmt) (a b : Bit) => andB a b)
+  (fun (r : Nat) (s : Stmt) (a : Bit) => yes) (fun (D : IList) => yes)
+theorem npp_ne (d : Nat) (h : Eq Bit (nppNe d) yes) : Eq Bit (beq d nc26) no :=
+  bitInd (fun (x : Bit) => Eq Bit (pick Bit x no yes) yes -> Eq Bit x no)
+    (fun (e : Eq Bit no yes) => @no_yes_false (Eq Bit yes no) e) (fun (e : Eq Bit yes yes) => eq_refl no) (beq d nc26) h
+theorem npp_and_l (a b : Bit) (h : Eq Bit (andB a b) yes) : Eq Bit a yes :=
+  bitInd (fun (x : Bit) => Eq Bit (andB x b) yes -> Eq Bit x yes) (fun (e : Eq Bit b yes) => eq_refl yes) (fun (e : Eq Bit no yes) => e) a h
+theorem npp_and_r (a b : Bit) (h : Eq Bit (andB a b) yes) : Eq Bit b yes :=
+  bitInd (fun (x : Bit) => Eq Bit (andB x b) yes -> Eq Bit b yes) (fun (e : Eq Bit b yes) => e) (fun (e : Eq Bit no yes) => @no_yes_false (Eq Bit b yes) e) a h
+def nppK : Stmt -> Prop := fun (a : Stmt) => Eq Bit (holds26 a) yes -> forall (s : MSt), Eq Nat (sregs (brun a s) nc26) (sregs s nc26)
+def nppKB : Basic -> Prop := fun (b : Basic) => Eq Bit (holds26 (sbasic b)) yes -> forall (s : MSt), Eq Nat (sregs (execB b s) nc26) (sregs s nc26)
+theorem npp_kb : forall (b : Basic), nppKB b :=
+  basicInd nppKB
+    (fun (rd n : Nat) (h : Eq Bit (nppNe rd) yes) (s : MSt) => ne_upd_ne (sregs s) rd n nc26 (npp_ne rd h))
+    (fun (rd a c : Nat) (h : Eq Bit (nppNe rd) yes) (s : MSt) => ne_upd_ne (sregs s) rd (add (sregs s a) (sregs s c)) nc26 (npp_ne rd h))
+    (fun (rd a c : Nat) (h : Eq Bit (nppNe rd) yes) (s : MSt) => ne_upd_ne (sregs s) rd (natSub (sregs s a) (sregs s c)) nc26 (npp_ne rd h))
+    (fun (rd ra : Nat) (h : Eq Bit (nppNe rd) yes) (s : MSt) => ne_upd_ne (sregs s) rd (smem s (sregs s ra)) nc26 (npp_ne rd h))
+    (fun (ra rs : Nat) (h : Eq Bit yes yes) (s : MSt) => eq_refl (sregs s nc26))
+    (fun (h : Eq Bit yes yes) (s : MSt) => eq_refl (sregs s nc26))
+    (fun (k : SW) (rd ra : Nat) (h : Eq Bit (nppNe rd) yes) (s : MSt) => ne_upd_ne (sregs s) rd (getB (smem s (natDiv (sregs s ra) eight)) (natMod (sregs s ra) eight) (swBytes k)) nc26 (npp_ne rd h))
+    (fun (k : SW) (ra rs : Nat) (h : Eq Bit yes yes) (s : MSt) => eq_refl (sregs s nc26))
+theorem npp_sel_p (P : MSt -> Prop) (x y : MSt) (px : P x) (py : P y) : forall (n : Nat), P (nrSel n x y) :=
+  natInd (fun (n : Nat) => P (nrSel n x y)) px (fun (n : Nat) (ih : P (nrSel n x y)) => py)
+theorem keep26 : forall (a : Stmt), nppK a :=
+  stmtInd nppK
+    (fun (b : Basic) => npp_kb b)
+    (fun (a b : Stmt) (ia : nppK a) (ib : nppK b) (h : Eq Bit (andB (holds26 a) (holds26 b)) yes) (s : MSt) =>
+      @eq_trans Nat (sregs (brun b (brun a s)) nc26) (sregs (brun a s) nc26) (sregs s nc26)
+        (ib (npp_and_r (holds26 a) (holds26 b) h) (brun a s)) (ia (npp_and_l (holds26 a) (holds26 b) h) s))
+    (fun (r : Nat) (a b : Stmt) (ia : nppK a) (ib : nppK b) (h : Eq Bit (andB (holds26 a) (holds26 b)) yes) (s : MSt) =>
+      npp_sel_p (fun (z : MSt) => Eq Nat (sregs z nc26) (sregs s nc26)) (brun a s) (brun b s)
+        (ia (npp_and_l (holds26 a) (holds26 b) h) s) (ib (npp_and_r (holds26 a) (holds26 b) h) s) (sregs s r))
+    (fun (r : Nat) (a : Stmt) (ia : nppK a) (h : Eq Bit yes yes) (s : MSt) => eq_refl (sregs s nc26))
+    (fun (D : IList) (h : Eq Bit yes yes) (s : MSt) => eq_refl (sregs s nc26))
+theorem checked26 : Eq Bit (holds26 dispatchStmt) yes := eq_refl yes
+
+# Runs rules for one basic instruction and both branch outcomes.
+theorem npp_rb (b : Basic) (s : MSt) (Q : MSt -> Prop) (q : Q (execB b s)) : Runs (sbasic b) s Q :=
+  @runs_lf (sbasic b) s Q holds_yes q
+theorem npp_rz (r : Nat) (a b : Stmt) (s : MSt) (Q : MSt -> Prop) (hz : Eq Nat (sregs s r) zero) (h : Runs a s Q) : Runs (sifz r a b) s Q :=
+  h (Runs (sifz r a b) s Q) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval a s m c) (Q m))) =>
+    x (Runs (sifz r a b) s Q) (fun (c : Cost) (y : And (Eval a s m c) (Q m)) =>
+      y (Runs (sifz r a b) s Q) (fun (e : Eval a s m c) (q : Q m) =>
+        @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (sifz r a b) s st2 c2) (Q st2))) m
+          (@ex_intro Cost (fun (c2 : Cost) => And (Eval (sifz r a b) s m c2) (Q m)) (costAdd brC c)
+            (@and_intro (Eval (sifz r a b) s m (costAdd brC c)) (Q m) (@eval_ifz_z r a b s m c hz e) q)))))
+theorem npp_rnz (r : Nat) (a b : Stmt) (s : MSt) (Q : MSt -> Prop) (hz : Not (Eq Nat (sregs s r) zero)) (h : Runs b s Q) : Runs (sifz r a b) s Q :=
+  h (Runs (sifz r a b) s Q) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval b s m c) (Q m))) =>
+    x (Runs (sifz r a b) s Q) (fun (c : Cost) (y : And (Eval b s m c) (Q m)) =>
+      y (Runs (sifz r a b) s Q) (fun (e : Eval b s m c) (q : Q m) =>
+        @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (sifz r a b) s st2 c2) (Q st2))) m
+          (@ex_intro Cost (fun (c2 : Cost) => And (Eval (sifz r a b) s m c2) (Q m)) (costAdd (costAdd brC c) brC)
+            (@and_intro (Eval (sifz r a b) s m (costAdd (costAdd brC c) brC)) (Q m) (@eval_ifz_nz r a b s m c hz e) q)))))
+theorem npp_rs (a b : Stmt) (s : MSt) (Q : MSt -> Prop) (h : Runs a s (fun (m : MSt) => Runs b m Q)) : Runs (sseq a b) s Q :=
+  @runs_seq a b s Q (fun (m : MSt) => Runs b m Q) h (fun (m : MSt) (r : Runs b m Q) => r)
+
+def select : Stmt -> Stmt := fun (lit : Stmt) =>
+  sifz three (boundedStmt four nc26 (canonicalStmt six lit))
+    (sseq (sbasic (li fmNine six)) (sseq (sbasic (isub eight fmNine three)) (sifz eight
+      (boundedStmt three seven (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)))) dispatchStmt)))
+def DoneW : NList -> Nat -> MSt -> MSt -> Prop := fun (ws : NList) (n : Nat) (s t : MSt) =>
+  And (Eq Heap (smem t) (writeWords (smem s) (sregs s two) ws))
+  (And (Eq Nat (sregs t two) (add (sregs s two) n)) (And (Eq Nat (sregs t one) (sregs s one))
+  (And (Eq Nat (sregs t nTen) (sregs s nTen)) (And (Eq Nat (sregs t nTwelve) (sregs s nTwelve)) (Eq Nat (sregs t nc26) (sregs s nc26))))))
+def Done : Instr -> MSt -> MSt -> Prop := fun (i : Instr) => DoneW (nppEmitted i) (rvLen i)
+theorem npp_done (i : Instr) (ws : NList) (n : Nat) (hw : Eq NList (nppEmitted i) ws) (hn : Eq Nat (rvLen i) n) (s t : MSt) (h : DoneW ws n s t) : Done i s t :=
+  @eq_subst NList ws (nppEmitted i) (fun (w : NList) => DoneW w (rvLen i) s t) (@eq_symm NList (nppEmitted i) ws hw)
+    (@eq_subst Nat n (rvLen i) (fun (m : Nat) => DoneW ws m s t) (@eq_symm Nat (rvLen i) n hn) h)
+theorem npp_rbr (a : Stmt) (s : MSt) (Q : MSt -> Prop) (hb : Eq Bit (branching a) yes) (q : Q (brun a s)) : Runs a s Q :=
+  @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval a s st2 c) (Q st2))) (brun a s)
+    (@ex_intro Cost (fun (c : Cost) => And (Eval a s (brun a s) c) (Q (brun a s))) (bcostRun a s)
+      (@and_intro (Eval a s (brun a s) (bcostRun a s)) (Q (brun a s)) (brun_eval a hb s) q))
+
+# Lean reserve_run: branch records only advance the cursor by one reserved word.
+def nppRsv : Stmt := sseq (sbasic (li fmNine six)) (sseq (sbasic (isub eight fmNine three)) (sifz eight
+      (boundedStmt three seven (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)))) dispatchStmt))
+def nppR2 : MSt -> MSt := fun (s : MSt) => execB (isub eight fmNine three) (execB (li fmNine six) s)
+def nppR4 : MSt -> MSt := fun (s : MSt) => execB (isub eight fmNine three) (execB (li fmNine eight) (nppR2 s))
+def nppRF : MSt -> MSt := fun (s : MSt) => execB (iadd two two fmNine) (execB (li fmNine one) (nppR4 s))
+theorem npp_rsv_brun (s : MSt) (lo : Le six (sregs s three)) (hi : Lt (sregs s three) eight) : Eq MSt (brun nppRsv s) (nppRF s) :=
+  tr_z (fun (z : MSt) => Eq MSt z (nppRF s)) eight (boundedStmt three seven (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)))) dispatchStmt (nppR2 s)
+    (sub_eq_zero (sregs s three) six lo)
+    (tr_nz (fun (z : MSt) => Eq MSt z (nppRF s)) eight rejectStmt (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine))) (nppR4 s)
+      (nr_subpos (sregs s three) seven hi) (eq_refl (nppRF s)))
+theorem reserve_run (lit : Stmt) (s : MSt) (i : Instr) (lo : Le six (sregs s three)) (hi : Lt (sregs s three) eight)
+    (hole : Eq NList (nppEmitted i) nil) (width : Eq Nat (rvLen i) one) : Runs (select lit) s (Done i s) :=
+  npp_rnz three (boundedStmt four nc26 (canonicalStmt six lit)) nppRsv s (Done i s)
+    (fun (z : Eq Nat (sregs s three) zero) => not_succ_le_zero five Falsity (@eq_subst Nat (sregs s three) zero (fun (y : Nat) => Le six y) z lo))
+    (npp_rbr nppRsv s (Done i s) (eq_refl yes)
+      (@eq_subst MSt (nppRF s) (brun nppRsv s) (Done i s) (@eq_symm MSt (brun nppRsv s) (nppRF s) (npp_rsv_brun s lo hi))
+        (npp_done i nil one hole width s (nppRF s)
+          (@and_intro (Eq Heap (smem s) (smem s)) (And (Eq Nat (add (sregs s two) one) (add (sregs s two) one)) (And (Eq Nat (sregs s one) (sregs s one))
+            (And (Eq Nat (sregs s nTen) (sregs s nTen)) (And (Eq Nat (sregs s nTwelve) (sregs s nTwelve)) (Eq Nat (sregs s nc26) (sregs s nc26))))))
+            (eq_refl (smem s)) (@and_intro (Eq Nat (add (sregs s two) one) (add (sregs s two) one)) (And (Eq Nat (sregs s one) (sregs s one))
+            (And (Eq Nat (sregs s nTen) (sregs s nTen)) (And (Eq Nat (sregs s nTwelve) (sregs s nTwelve)) (Eq Nat (sregs s nc26) (sregs s nc26)))))
+            (eq_refl (add (sregs s two) one)) (@and_intro (Eq Nat (sregs s one) (sregs s one)) (And (Eq Nat (sregs s nTen) (sregs s nTen)) (And (Eq Nat (sregs s nTwelve) (sregs s nTwelve)) (Eq Nat (sregs s nc26) (sregs s nc26))))
+            (eq_refl (sregs s one)) (@and_intro (Eq Nat (sregs s nTen) (sregs s nTen)) (And (Eq Nat (sregs s nTwelve) (sregs s nTwelve)) (Eq Nat (sregs s nc26) (sregs s nc26)))
+            (eq_refl (sregs s nTen)) (@and_intro (Eq Nat (sregs s nTwelve) (sregs s nTwelve)) (Eq Nat (sregs s nc26) (sregs s nc26)) (eq_refl (sregs s nTwelve)) (eq_refl (sregs s nc26))))))))))
