@@ -1,0 +1,176 @@
+import SysCore
+import S1Spec
+import S1Layout
+
+# Port of FormLang/Stage2/SysCodegen.lean: Stage 1 written in the Sys
+# combinators. scThen (Lean thenBlock) sequences two nested blocks without
+# changing grouping, so the generator emits exactly the verified s1Stage1
+# syntax tree, parametric in IN and OUT (Lean fixes 0x100000 and 0x200000).
+# The registers are the fixed Stage1 ABI. Names carry an sc prefix.
+# Proof: scOf reads any Stmt as the Sys program that emits it, sc_of_emits
+# proves that by induction, and scCodegen is definitionally scOf of s1Stage1,
+# so no Stmt is embedded: scCodegen is spelled out block by block below.
+# Status: sc_codegen_run, sc_codegen_gen (every base), sc_codegen_spec,
+# sc_codegen_image, sc_codegen_fixpoint PROVED. No OPEN items, no axioms.
+
+def sc_congr : forall (A B : Type) (f : A -> B) (x y : A), Eq A x y -> Eq B (f x) (f y) :=
+  fun (A B : Type) (f : A -> B) (x y : A) (h : Eq A x y) => h (fun (z : A) => Eq B (f x) (f z)) (eq_refl (f x))
+def sc_trans : forall (A : Type) (x y z : A), Eq A x y -> Eq A y z -> Eq A x z :=
+  fun (A : Type) (x y z : A) (h : Eq A x y) (k : Eq A y z) => k (Eq A x) h
+
+def scSetLoad : SyExp -> SyExp -> Sys Unit := fun (d p : SyExp) => syEmit (sbasic (ld (syReg d) (syReg p)))
+def scThen : Sys Unit -> Sys Unit -> Sys Unit := fun (a b : Sys Unit) =>
+  syBind (Prod Unit Stmt) Unit (syBlock Unit a) (fun (pa : Prod Unit Stmt) =>
+    syBind (Prod Unit Stmt) Unit (syBlock Unit b) (fun (pb : Prod Unit Stmt) =>
+      syEmit (sseq (snd Unit Stmt pa) (snd Unit Stmt pb))))
+def scLi : Nat -> Nat -> Sys Unit := fun (r n : Nat) => sySetImm (syArg r) n
+def scAdd : Nat -> Nat -> Nat -> Sys Unit := fun (d a b : Nat) => sySetAdd (syArg d) (syArg a) (syArg b)
+def scSub : Nat -> Nat -> Nat -> Sys Unit := fun (d a b : Nat) => sySetSub (syArg d) (syArg a) (syArg b)
+def scLd : Nat -> Nat -> Sys Unit := fun (d a : Nat) => scSetLoad (syArg d) (syArg a)
+def scSt : Nat -> Nat -> Sys Unit := fun (a v : Nat) => syStore (syArg a) (syArg v)
+def scBr : Nat -> Sys Unit -> Sys Unit -> Sys Unit := fun (r : Nat) => syIfZero (syArg r)
+def scLoop : Nat -> Sys Unit -> Sys Unit := fun (r : Nat) => syWhileNz (syArg r)
+
+# Emits m s: running m appends exactly s and allocates nothing.
+def ScEmits : Sys Unit -> Stmt -> Prop := fun (m : Sys Unit) (s : Stmt) => forall (g : SyGen),
+  Eq (Prod Unit SyGen) (m g) (pair Unit SyGen unit (syMk (syNext g) (syAppend (syCode g) s)))
+
+theorem sc_emit_ok (s : Stmt) : ScEmits (syEmit s) s :=
+  fun (g : SyGen) => @eq_refl (Prod Unit SyGen) (syEmit s g)
+
+def scBlkF : SyGen -> Prod Unit SyGen -> Prod (Prod Unit Stmt) SyGen := fun (g : SyGen) (x : Prod Unit SyGen) =>
+  pair (Prod Unit Stmt) SyGen (pair Unit Stmt (fst Unit SyGen x) (syCode (snd Unit SyGen x))) (syMk (syNext (snd Unit SyGen x)) (syCode g))
+theorem sc_block_ok (a : Sys Unit) (sa : Stmt) (ha : ScEmits a sa) (g : SyGen) :
+    Eq (Prod (Prod Unit Stmt) SyGen) (syBlock Unit a g) (pair (Prod Unit Stmt) SyGen (pair Unit Stmt unit sa) (syMk (syNext g) (syCode g))) :=
+  sc_congr (Prod Unit SyGen) (Prod (Prod Unit Stmt) SyGen) (scBlkF g) (a (syMk (syNext g) sskip))
+    (pair Unit SyGen unit (syMk (syNext g) (syAppend sskip sa))) (ha (syMk (syNext g) sskip))
+
+def scKont : (Prod Unit Stmt -> Sys Unit) -> Prod (Prod Unit Stmt) SyGen -> Prod Unit SyGen :=
+  fun (k : Prod Unit Stmt -> Sys Unit) (x : Prod (Prod Unit Stmt) SyGen) => k (fst (Prod Unit Stmt) SyGen x) (snd (Prod Unit Stmt) SyGen x)
+def scTgt : SyGen -> Stmt -> Prod Unit SyGen := fun (g : SyGen) (s : Stmt) => pair Unit SyGen unit (syMk (syNext g) (syAppend (syCode g) s))
+
+# Bind a block whose emission is known, then continue.
+theorem sc_bind_ok (a : Sys Unit) (sa : Stmt) (ha : ScEmits a sa) (k : Prod Unit Stmt -> Sys Unit) (g : SyGen) :
+    Eq (Prod Unit SyGen) (syBind (Prod Unit Stmt) Unit (syBlock Unit a) k g) (k (pair Unit Stmt unit sa) (syMk (syNext g) (syCode g))) :=
+  sc_congr (Prod (Prod Unit Stmt) SyGen) (Prod Unit SyGen) (scKont k) (syBlock Unit a g)
+    (pair (Prod Unit Stmt) SyGen (pair Unit Stmt unit sa) (syMk (syNext g) (syCode g))) (sc_block_ok a sa ha g)
+
+theorem sc_seq_ok (a b : Sys Unit) (sa sb : Stmt) (ha : ScEmits a sa) (hb : ScEmits b sb) : ScEmits (scThen a b) (sseq sa sb) :=
+  fun (g : SyGen) => sc_trans (Prod Unit SyGen) (scThen a b g)
+    (syBind (Prod Unit Stmt) Unit (syBlock Unit b) (fun (pb : Prod Unit Stmt) => syEmit (sseq sa (snd Unit Stmt pb))) (syMk (syNext g) (syCode g)))
+    (scTgt g (sseq sa sb))
+    (sc_bind_ok a sa ha (fun (pa : Prod Unit Stmt) => syBind (Prod Unit Stmt) Unit (syBlock Unit b) (fun (pb : Prod Unit Stmt) => syEmit (sseq (snd Unit Stmt pa) (snd Unit Stmt pb)))) g)
+    (sc_bind_ok b sb hb (fun (pb : Prod Unit Stmt) => syEmit (sseq sa (snd Unit Stmt pb))) (syMk (syNext g) (syCode g)))
+
+theorem sc_branch_ok (r : Nat) (a b : Sys Unit) (sa sb : Stmt) (ha : ScEmits a sa) (hb : ScEmits b sb) : ScEmits (scBr r a b) (sifz r sa sb) :=
+  fun (g : SyGen) => sc_trans (Prod Unit SyGen) (scBr r a b g)
+    (syBind (Prod Unit Stmt) Unit (syBlock Unit b) (fun (pb : Prod Unit Stmt) => syEmit (sifz r sa (snd Unit Stmt pb))) (syMk (syNext g) (syCode g)))
+    (scTgt g (sifz r sa sb))
+    (sc_bind_ok a sa ha (fun (pa : Prod Unit Stmt) => syBind (Prod Unit Stmt) Unit (syBlock Unit b) (fun (pb : Prod Unit Stmt) => syEmit (sifz r (snd Unit Stmt pa) (snd Unit Stmt pb)))) g)
+    (sc_bind_ok b sb hb (fun (pb : Prod Unit Stmt) => syEmit (sifz r sa (snd Unit Stmt pb))) (syMk (syNext g) (syCode g)))
+
+theorem sc_loop_ok (r : Nat) (a : Sys Unit) (sa : Stmt) (ha : ScEmits a sa) : ScEmits (scLoop r a) (swhile r sa) :=
+  fun (g : SyGen) => sc_bind_ok a sa ha (fun (pb : Prod Unit Stmt) => syEmit (swhile r (snd Unit Stmt pb))) g
+
+# scOf: the Sys program emitting a given Stmt (used only in the proof).
+def scOf : Stmt -> Sys Unit := stmtRec (fun (s : Stmt) => Sys Unit)
+  (fun (b : Basic) => syEmit (sbasic b))
+  (fun (s t : Stmt) (x y : Sys Unit) => scThen x y)
+  (fun (r : Nat) (s t : Stmt) (x y : Sys Unit) => scBr r x y)
+  (fun (r : Nat) (s : Stmt) (x : Sys Unit) => scLoop r x)
+  (fun (D : IList) => syEmit (sasm D))
+theorem sc_of_emits (s : Stmt) : ScEmits (scOf s) s := stmtInd (fun (s : Stmt) => ScEmits (scOf s) s)
+  (fun (b : Basic) => sc_emit_ok (sbasic b))
+  (fun (s t : Stmt) (hs : ScEmits (scOf s) s) (ht : ScEmits (scOf t) t) => sc_seq_ok (scOf s) (scOf t) s t hs ht)
+  (fun (r : Nat) (s t : Stmt) (hs : ScEmits (scOf s) s) (ht : ScEmits (scOf t) t) => sc_branch_ok r (scOf s) (scOf t) s t hs ht)
+  (fun (r : Nat) (s : Stmt) (hs : ScEmits (scOf s) s) => sc_loop_ok r (scOf s) s hs)
+  (fun (D : IList) => sc_emit_ok (sasm D)) s
+
+# ---- Scan blocks
+def scScanBody : Sys Unit :=
+  scThen (scLd four one)
+  (scBr four (scThen (scLi five five) (scThen (scAdd one one five) (scThen (scLi five one) (scThen (scAdd two two five) (scSub three three five)))))
+   (scThen (scLi five one) (scThen (scSub four four five)
+    (scBr four (scThen (scAdd one one five) (scAdd three three five))
+    (scThen (scSub four four five)
+     (scBr four (scThen (scLi five two) (scThen (scAdd one one five) (scThen (scAdd two two five) (scThen (scLi five one) (scAdd three three five)))))
+     (scThen (scSub four four five)
+      (scBr four (scThen (scLi five two) (scThen (scAdd one one five) (scAdd two two five)))
+      (scThen (scAdd four one five) (scThen (scLd four four) (scThen (scAdd two two four) (scThen (scAdd six four four) (scThen (scAdd six six six)
+       (scThen (scAdd one one six) (scThen (scLi five two) (scThen (scAdd one one five) (scThen (scLi five one) (scSub three three five))))))))))))))))))
+def scScan : Sys Unit := scThen (scLi three one) (scThen (scLi two zero) (scLoop three scScanBody))
+def scCopyBody : Sys Unit := scThen (scLd four one) (scThen (scSt fmNine four) (scThen (scLi five one) (scThen (scAdd one one five) (scThen (scAdd fmNine fmNine five) (scSub three three five)))))
+def scCopy : Sys Unit := scLoop three scCopyBody
+
+# ---- Main blocks
+def scEmitW : Nat -> Sys Unit := fun (r : Nat) => scThen (scSt fmNine r) (scThen (scLi five one) (scAdd fmNine fmNine five))
+def scPush : Nat -> Nat -> Nat -> Sys Unit := fun (k ra rb : Nat) =>
+  scThen (scLi six k) (scThen (scSt eight six) (scThen (scLi five one) (scThen (scAdd eight eight five) (scThen (scSt eight ra)
+    (scThen (scAdd eight eight five) (scThen (scSt eight rb) (scAdd eight eight five)))))))
+def scPop : Sys Unit :=
+  scThen (scLi five three) (scThen (scSub eight eight five) (scThen (scLd s1R12 eight) (scThen (scLi five one) (scThen (scAdd s1R17 eight five)
+    (scThen (scLd s1R11 s1R17) (scThen (scAdd s1R17 s1R17 five) (scLd s1R13 s1R17)))))))
+def scCBasic : Sys Unit := scThen (scThen (scLi five one) (scThen (scAdd one s1R11 five) (scLi three four))) scCopy
+def scCSeq : Sys Unit :=
+  scThen (scThen (scLi five one) (scAdd one s1R11 five)) (scThen scScan
+    (scThen (scPush zero one one) (scThen (scLi five one) (scThen (scAdd s1R14 s1R11 five) (scPush zero s1R14 s1R14)))))
+def scHdr : Sys Unit := scThen (scLi five one) (scThen (scAdd s1R17 s1R11 five) (scThen (scLd s1R13 s1R17) (scThen (scLi five two)
+  (scThen (scAdd s1R14 s1R11 five) (scThen (scLi four zero) (scAdd one s1R14 four))))))
+def scBrBlk : Sys Unit := scThen (scLi four six) (scThen (scEmitW four) (scThen (scEmitW s1R13) (scThen (scLi four zero) (scThen (scEmitW four)
+  (scThen (scLi five two) (scThen (scAdd four two five) (scEmitW four)))))))
+def scCIfz : Sys Unit :=
+  scThen scHdr (scThen scScan (scThen (scThen (scLi four zero) (scThen (scAdd s1R15 two four) (scAdd s1R16 one four))) (scThen scScan
+    (scThen scBrBlk (scThen (scPush zero s1R14 s1R14) (scThen (scLi five one) (scThen (scAdd s1R15 s1R15 five) (scThen (scLi four zero)
+      (scThen (scPush one four s1R15) (scPush zero s1R16 s1R16))))))))))
+def scCWhile : Sys Unit :=
+  scThen scHdr (scThen scScan (scThen scBrBlk (scThen (scLi five one) (scThen (scAdd s1R15 two five) (scThen (scLi four one)
+    (scThen (scPush one four s1R15) (scPush zero s1R14 s1R14)))))))
+def scCAsm : Sys Unit :=
+  scThen (scThen (scLi five one) (scThen (scAdd s1R17 s1R11 five) (scThen (scLd three s1R17) (scThen (scAdd three three three)
+    (scThen (scAdd three three three) (scThen (scLi five two) (scAdd one s1R11 five))))))) scCopy
+def scCComp : Sys Unit :=
+  scThen (scLd four s1R11)
+  (scBr four scCBasic (scThen (scLi five one) (scThen (scSub four four five)
+   (scBr four scCSeq (scThen (scSub four four five)
+    (scBr four scCIfz (scThen (scSub four four five)
+     (scBr four scCWhile scCAsm))))))))
+def scCJmp : Sys Unit := scThen (scLi four seven) (scThen (scEmitW four) (scThen (scEmitW s1R11) (scThen (scEmitW s1R13) (scThen (scLi four zero) (scEmitW four)))))
+def scMainBody : Sys Unit := scThen scPop (scThen (scBr s1R12 scCComp scCJmp) (scSub s1R19 eight s1R10))
+def scStage1 : Nat -> Nat -> Sys Unit := fun (IN OUT : Nat) =>
+  scThen (scLi one IN) (scThen scScan
+  (scThen (scThen (scLi five OUT) (scThen (scAdd s1R20 one five) (scThen (scAdd six two two) (scThen (scAdd six six six) (scThen (scAdd s1R20 s1R20 six)
+     (scThen (scLi five IN) (scThen (scSub three one five) (scThen (scLi one IN) (scThen (scLi four zero) (scAdd fmNine s1R20 four)))))))))) (scThen scCopy
+  (scThen (scThen (scLi four zero) (scThen (scAdd s1R10 fmNine four) (scThen (scAdd eight fmNine four) (scThen (scPush zero s1R20 s1R20)
+     (scThen (scLi fmNine OUT) (scSub s1R19 eight s1R10)))))) (scLoop s1R19 scMainBody)))))
+
+def scCodegen : Nat -> Nat -> Sys Unit := scStage1
+
+theorem sc_codegen_emits (IN OUT : Nat) : ScEmits (scCodegen IN OUT) (s1Stage1 IN OUT) := sc_of_emits (s1Stage1 IN OUT)
+
+# codegen_run (Lean): full generator-state equality from an empty block.
+theorem sc_codegen_run (IN OUT n : Nat) :
+    Eq (Prod Unit SyGen) (scCodegen IN OUT (syMk n sskip)) (pair Unit SyGen unit (syMk n (s1Stage1 IN OUT))) :=
+  sc_codegen_emits IN OUT (syMk n sskip)
+
+# codegen_gen (Lean): exact emitted syntax, for every allocator base.
+theorem sc_codegen_gen (IN OUT base : Nat) : Eq Stmt (syGen Unit (scCodegen IN OUT) base) (s1Stage1 IN OUT) :=
+  sc_congr (Prod Unit SyGen) Stmt (fun (p : Prod Unit SyGen) => syCode (snd Unit SyGen p)) (scCodegen IN OUT (syMk base sskip))
+    (pair Unit SyGen unit (syMk base (s1Stage1 IN OUT))) (sc_codegen_emits IN OUT (syMk base sskip))
+
+# codegen_spec (Lean): the generated compiler meets the Stage1 contract.
+theorem sc_codegen_spec (IN OUT base : Nat) (s : Stmt) (st : MSt) (hin : fmAt (smem st) IN (fsSer s)) :
+    Runs (syGen Unit (scCodegen IN OUT) base) st (S1Fin OUT s) :=
+  @eq_symm Stmt (syGen Unit (scCodegen IN OUT) base) (s1Stage1 IN OUT) (sc_codegen_gen IN OUT base) (fun (p : Stmt) => Runs p st (S1Fin OUT s)) (s1_stage1_spec IN OUT s st hin)
+
+# codegen_image (Lean): the generator's image is the verified Stage1 image.
+theorem sc_codegen_image (IN OUT base : Nat) : Eq NList (kaAsm (compile (syGen Unit (scCodegen IN OUT) base))) (kaAsm (compile (s1Stage1 IN OUT))) :=
+  sc_congr Stmt NList (fun (p : Stmt) => kaAsm (compile p)) (syGen Unit (scCodegen IN OUT) base) (s1Stage1 IN OUT) (sc_codegen_gen IN OUT base)
+
+# codegen_fixpoint (Lean): self-compilation terminates with its own image at OUT.
+theorem sc_codegen_fixpoint (IN OUT base : Nat) (st : MSt) (hin : fmAt (smem st) IN (fsSer (syGen Unit (scCodegen IN OUT) base))) :
+    Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (syGen Unit (scCodegen IN OUT) base) st st2 c)
+      (fmAt (smem st2) OUT (kaAsm (compile (syGen Unit (scCodegen IN OUT) base)))))) :=
+  sc_codegen_spec IN OUT base (syGen Unit (scCodegen IN OUT) base) st hin
+
+# Instance at Lean's default base 16 and Lean's IN/OUT layout values.
+theorem sc_ex_gen : Eq Stmt (syGen16 Unit (scCodegen s1IN s1OUT)) (s1Stage1 s1IN s1OUT) := sc_codegen_gen s1IN s1OUT sy16
