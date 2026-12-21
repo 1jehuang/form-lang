@@ -957,6 +957,20 @@ the actual nodes in trial memory to the typing judgment. A log, three
 unrelated successful checks or a theorem with another conclusion cannot
 replace that application.
 
+[bhClosed](../scripts/kernel/machine/BindVaultClosed.form) also derives
+where **each of the five words came from**: the two arguments, function,
+implication and goal. It follows every change to the initially empty
+book through the [replay and export plans](../scripts/kernel/machine/BindVaultStep.form).
+The final read of each word identifies an actual writer, its frame's
+last reference and the matching declaration at the required name, role
+and kind. The root and selected reference are typed in the same table.
+This assumes a complete history of the book, separation from unrelated
+writes, and alignment between its final state and the application image.
+The [word-store proof](../scripts/kernel/machine/BindVaultPlane.form)
+uses the same offset-zero addresses as the implementation.
+`test_writer_provenance` re-pins a wrong lookup, final image, second
+argument, reference store and write destination.
+
 The [exit proof](../scripts/kernel/machine/BindConsecutive.form) keeps
 one ordered execution, not four independent success flags.
 [beDelivered](../scripts/kernel/machine/BindDelivered.form) specializes

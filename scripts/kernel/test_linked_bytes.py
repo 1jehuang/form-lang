@@ -491,6 +491,20 @@ class LinkedBytes(unittest.TestCase):
                                'table count layout rows n inside'))
         challenge('bhLive', ('BindCurrent', 'count p ref layout rows', 'count ref p layout rows'))
 
+    def test_writer_provenance(self):
+        # Shape and type alone do not locate the checked producers. The
+        # field must be written by a frame in this run, at the right key.
+        challenge = self.admitted_binder(self.proof_order('BindReplay'), [
+            'ArchLaw_bhClosed', 'bhTrace', 'bhFilled', 'bhStepRule'])
+        challenge('bhStepRule', ('BindVaultInduction', 'current name ref found nr',
+                                 'current root ref found nr'))
+        challenge('bhClosedRule', ('BindVaultUse', 'less keep book run', 'less keep gate run'))
+        challenge('bhFilled', ('BindVaultFilled', 'second b mb)', 'first a ma)'))
+        challenge('bhSaveLaw', ('BindFinalFlow', 'write64 v_slot1 (lit bvZero) v_ref4',
+                                'write64 v_slot1 (lit bvZero) v_d5'))
+        challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
+        challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
+
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
             'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain',
