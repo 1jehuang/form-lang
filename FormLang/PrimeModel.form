@@ -1,0 +1,115 @@
+import X64
+
+# Port of FormLang/Architecture/ServiceResidentPrime{Defs,Decode,Step,Run}.lean: the resident
+# controller entry from the near CALL through MOV EDI before the first port loop. Only the GPRs
+# touched here, ZF and aligned qword memory participate. Code is fetched from the current memory
+# image before each step. The Lean Op is PrOp, Option S is PrOS.
+
+def PrOp : Type := %type
+def pcall : PrOp := %ctor
+def pbase : PrOp := %ctor
+def pnop : PrOp := %ctor
+def pfirst : PrOp := %ctor
+def pbump : PrOp := %ctor
+def psecond : PrOp := %ctor
+def pcmpEnd : PrOp := %ctor
+def pagain : PrOp := %ctor
+def pcursor : PrOp := %ctor
+def ptarget : PrOp := %ctor
+def pzero : PrOp := %ctor
+def pinc : PrOp := %ctor
+def pstride : PrOp := %ctor
+def pcopy : PrOp := %ctor
+def pmask : PrOp := %ctor
+def plea : PrOp := %ctor
+def pstore : PrOp := %ctor
+def pcmpCount : PrOp := %ctor
+def pback : PrOp := %ctor
+def pgreeting : PrOp := %ctor
+def popRec : forall (C : PrOp -> Type), C pcall -> C pbase -> C pnop -> C pfirst -> C pbump -> C psecond -> C pcmpEnd -> C pagain -> C pcursor -> C ptarget -> C pzero -> C pinc -> C pstride -> C pcopy -> C pmask -> C plea -> C pstore -> C pcmpCount -> C pback -> C pgreeting -> forall (o : PrOp), C o := %rec
+# Memory is first-order data: writes over an arbitrary base read function.
+# pread (pupd m a v) b is X86.upd: v at a, m elsewhere. Keeping writes as
+# data avoids normalizing a closure body under its address binder.
+def PrMem : Type := %type
+def mraw : (N -> N) -> PrMem := %ctor
+def pupd : PrMem -> N -> N -> PrMem := %ctor
+def pmRec : forall (C : PrMem -> Type), (forall (f : N -> N), C (mraw f)) -> (forall (m : PrMem) (a v : N), C m -> C (pupd m a v)) -> forall (m : PrMem), C m := %rec
+def pread : PrMem -> N -> N := fun (m : PrMem) (b : N) => pmRec (fun (x : PrMem) => N) (fun (f : N -> N) => f b) (fun (m : PrMem) (a v : N) (r : N) => pick N (neq b a) v r) m
+def PrS : Type := %type
+def prMk : N -> PrMem -> N -> N -> N -> N -> N -> Bit -> PrS := %ctor
+def psRec : forall (C : PrS -> Type), (forall (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit), C (prMk pc mem sp ax cx dx di zf)) -> forall (s : PrS), C s := %rec
+def pPc : PrS -> N := psRec (fun (s : PrS) => N) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => pc)
+def pMem : PrS -> PrMem := psRec (fun (s : PrS) => PrMem) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => mem)
+def pSp : PrS -> N := psRec (fun (s : PrS) => N) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => sp)
+def pAx : PrS -> N := psRec (fun (s : PrS) => N) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => ax)
+def pCx : PrS -> N := psRec (fun (s : PrS) => N) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => cx)
+def pDx : PrS -> N := psRec (fun (s : PrS) => N) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => dx)
+def pDi : PrS -> N := psRec (fun (s : PrS) => N) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => di)
+def pZf : PrS -> Bit := psRec (fun (s : PrS) => Bit) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => zf)
+def PrOS : Type := %type
+def prnone : PrOS := %ctor
+def prsome : PrS -> PrOS := %ctor
+def proRec : forall (C : PrOS -> Type), C prnone -> (forall (s : PrS), C (prsome s)) -> forall (o : PrOS), C o := %rec
+def proInd : forall (C : PrOS -> Prop), C prnone -> (forall (s : PrS), C (prsome s)) -> forall (o : PrOS), C o := %rec
+def proBind : PrOS -> (PrS -> PrOS) -> PrOS := fun (o : PrOS) (k : PrS -> PrOS) => proRec (fun (x : PrOS) => PrOS) prnone k o
+def PrDec : Type := %type
+def pdnone : PrDec := %ctor
+def pdsome : PrOp -> Nat -> PrDec := %ctor
+def pdRec : forall (C : PrDec -> Type), C pdnone -> (forall (o : PrOp) (n : Nat), C (pdsome o n)) -> forall (d : PrDec), C d := %rec
+
+# X86.upd on qwords and the little-endian byte image.
+def u3 : Nat := succ (succ (succ zero))
+# Binary numbers are kept without leading zeros so their size tracks their value.
+def pnz : N -> Bit := nRec (fun (x : N) => Bit) no (fun (t : N) (r : Bit) => r) (fun (t : N) (r : Bit) => yes)
+def pcan : N -> N := nRec (fun (x : N) => N) nz (fun (t : N) (r : N) => pick N (pnz r) (n0 r) nz) (fun (t : N) (r : N) => n1 r)
+def pimage : PrMem -> N -> N := fun (m : PrMem) (a : N) => pcan (lowK u8 (divP (mul (val (n0 (n0 (n0 (n1 nz))))) (val (lowK u3 a))) (pread m (pcan (shlK u3 (divP u3 a))))))
+def padd : N -> N -> Nat -> N := fun (x v : N) (bits : Nat) => pcan (lowK bits (nadd x v))
+def psub : N -> N -> N := fun (x v : N) => pcan (lowK u64 (nsub (nadd x (pow2N u64)) v))
+def pst : PrMem -> N -> N -> PrMem := fun (m : PrMem) (a v : N) => pupd m (pcan a) (pcan v)
+
+# Only the fixed startup encodings, first match wins, as in the Lean pattern list.
+def pmatch : PrMem -> N -> Nat -> N -> Bit := fun (m : PrMem) (pc : N) (i : Nat) (b : N) => neq (pimage m (pcan (nadd pc (ofU i)))) b
+def pfetch : PrMem -> N -> PrDec := fun (m : PrMem) (pc : N) =>
+  (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ zero) (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n1 (n0 (n1 (n1 (n1 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ zero))) (n1 nz)) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) yes))))) (pdsome pcall (succ (succ (succ (succ (succ zero)))))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ zero) nz) (andB (pmatch m pc (succ (succ zero)) nz) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) yes))))) (pdsome pbase (succ (succ (succ (succ (succ zero)))))) (pick PrDec (andB (pmatch m pc zero (n1 (n1 (n1 (n1 nz))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n1 (n1 (n1 nz)))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ zero))) nz) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) yes))))) (pdsome pnop (succ (succ (succ (succ (succ zero)))))) (pick PrDec (andB (pmatch m pc zero (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n1 (n1 (n1 (n0 (n1 nz))))))) (andB (pmatch m pc (succ (succ (succ zero))) (n1 (n1 (n1 (n1 nz))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) (n1 (n1 (n1 (n1 (n1 nz)))))) (andB (pmatch m pc (succ (succ (succ (succ (succ zero))))) (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ zero)))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ zero))))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))) nz) yes))))))))))) (pdsome pnop (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) nz) (andB (pmatch m pc (succ (succ (succ zero))) nz) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ zero))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ zero)))))) nz) yes))))))) (pdsome pfirst (succ (succ (succ (succ (succ (succ (succ zero)))))))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n0 (n1 nz)))))) yes)))) (pdsome pbump (succ (succ (succ (succ zero))))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ zero))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ zero)))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ zero))))))) nz) yes)))))))) (pdsome psecond (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n0 (n1 (n1 (n1 (n1 nz))))))) (andB (pmatch m pc (succ (succ zero)) nz) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n0 (n1 nz)))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ (succ (succ zero))))) nz) yes)))))) (pdsome pcmpEnd (succ (succ (succ (succ (succ (succ zero))))))) (pick PrDec (andB (pmatch m pc zero (n1 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n0 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))))) yes)) (pdsome pagain (succ (succ zero))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n0 (n1 nz)))) (andB (pmatch m pc (succ (succ (succ zero))) (n1 (n0 (n1 (n0 (n0 (n1 nz))))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ (succ (succ zero))))) (n1 nz)) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ zero)))))) (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ zero))))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))) (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero)))))))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))) nz) yes)))))))))))) (pdsome pcursor (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))))))) (pick PrDec (andB (pmatch m pc zero (n0 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ zero) (n0 (n0 (n0 (n1 (n1 nz)))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n1 nz))) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) yes))))) (pdsome ptarget (succ (succ (succ (succ (succ zero)))))) (pick PrDec (andB (pmatch m pc zero (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) (andB (pmatch m pc (succ zero) (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))) yes)) (pdsome pzero (succ (succ zero))) (pick PrDec (andB (pmatch m pc zero (n1 (n1 (n1 (n1 nz))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n1 (n1 (n1 nz)))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ zero))) nz) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ zero))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ zero)))))) nz) yes))))))) (pdsome pnop (succ (succ (succ (succ (succ (succ (succ zero)))))))) (pick PrDec (andB (pmatch m pc zero (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ zero) (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n1 nz)) yes))) (pdsome pinc (succ (succ (succ zero)))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) yes)))) (pdsome pstride (succ (succ (succ (succ zero))))) (pick PrDec (andB (pmatch m pc zero (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ zero) (n1 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))) yes)) (pdsome pcopy (succ (succ zero))) (pick PrDec (andB (pmatch m pc zero (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ zero) (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n1 (n1 (n1 (n1 nz))))) yes))) (pdsome pmask (succ (succ (succ zero)))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n0 (n1 (n1 nz))))) (andB (pmatch m pc (succ (succ (succ zero))) (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ (succ (succ zero))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ zero)))))) nz) (andB (pmatch m pc (succ (succ (succ (succ (succ (succ (succ zero))))))) nz) yes)))))))) (pdsome plea (succ (succ (succ (succ (succ (succ (succ (succ zero))))))))) (pick PrDec (andB (pmatch m pc zero (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n1 (n0 (n1 (n0 (n0 (n1 nz)))))))) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))) yes)))) (pdsome pstore (succ (succ (succ (succ zero))))) (pick PrDec (andB (pmatch m pc zero (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ zero) (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n0 (n0 (n0 (n0 (n1 nz)))))) yes))) (pdsome pcmpCount (succ (succ (succ zero)))) (pick PrDec (andB (pmatch m pc zero (n1 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (andB (pmatch m pc (succ zero) (n1 (n1 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))))) yes)) (pdsome pback (succ (succ zero))) (pick PrDec (andB (pmatch m pc zero (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))))) (andB (pmatch m pc (succ zero) (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))) (andB (pmatch m pc (succ (succ zero)) (n1 (n1 (n1 nz)))) (andB (pmatch m pc (succ (succ (succ zero))) (n0 (n0 (n0 (n0 (n1 nz)))))) (andB (pmatch m pc (succ (succ (succ (succ zero)))) nz) yes))))) (pdsome pgreeting (succ (succ (succ (succ (succ zero)))))) pdnone))))))))))))))))))))))
+
+# act: each constructor is one fixed instruction.
+def pact : PrOp -> Nat -> PrS -> PrS := fun (op : PrOp) (len : Nat) (s : PrS) => popRec (fun (o : PrOp) => PrS)
+  (prMk (nadd (nadd (pPc s) (ofU len)) (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n1 (n1 (n1 nz)))))))))))))))))) (pst (pMem s) (psub (pSp s) (n0 (n0 (n0 (n1 nz))))) (nadd (pPc s) (ofU len))) (psub (pSp s) (n0 (n0 (n0 (n1 nz))))) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))))))))))))))))) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pst (pMem s) (pAx s) nz) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (padd (pAx s) (n0 (n0 (n0 (n0 (n1 nz))))) u64) (pCx s) (pDx s) (pDi s) (neq (padd (pAx s) (n0 (n0 (n0 (n0 (n1 nz))))) u64) nz))
+  (prMk (nadd (pPc s) (ofU len)) (pst (pMem s) (psub (pAx s) (n0 (n0 (n0 (n1 nz))))) nz) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (neq (pAx s) (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))))))))))))))))))))
+  (prMk (pick N (pZf s) (nadd (pPc s) (ofU len)) (nsub (nadd (pPc s) (ofU len)) (n1 (n1 (n0 (n1 (n1 nz))))))) (pMem s) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pst (pMem s) (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))))))))))))))))) (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz)))))))) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pCx s) (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))))))))))))))))) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) nz (pCx s) (pDx s) (pDi s) yes)
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (padd (pAx s) (n1 nz) u32) (pCx s) (pDx s) (pDi s) (neq (padd (pAx s) (n1 nz) u32) nz))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pCx s) (padd (pDx s) (n0 (n0 (n0 (n0 (n0 (n1 nz)))))) u64) (pDi s) (neq (padd (pDx s) (n0 (n0 (n0 (n0 (n0 (n1 nz)))))) u64) nz))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pcan (lowK u32 (pAx s))) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pcan (lowK (val (n0 (n0 (n1 nz)))) (pCx s))) (pDx s) (pDi s) (neq (lowK (val (n0 (n0 (n1 nz)))) (pCx s)) nz))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (padd (shlK (succ (succ zero)) (pCx s)) (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) u64) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pst (pMem s) (psub (pDx s) (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (pCx s)) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (neq (lowK u32 (pAx s)) (n0 (n0 (n0 (n0 (n1 nz)))))))
+  (prMk (pick N (pZf s) (nadd (pPc s) (ofU len)) (nsub (nadd (pPc s) (ofU len)) (n1 (n0 (n1 (n1 (n1 nz))))))) (pMem s) (pSp s) (pAx s) (pCx s) (pDx s) (pDi s) (pZf s))
+  (prMk (nadd (pPc s) (ofU len)) (pMem s) (pSp s) (pAx s) (pCx s) (pDx s) (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))))) (pZf s))
+  op
+
+# RIP is 64 bits wide. Truncating keeps the pc bounded across the 1420 steps;
+# every pc in this window is far below 2^64, so Lean's Nat pc agrees.
+def w64 : N -> N := fun (x : N) => pcan (lowK u64 x)
+def pwrap : PrS -> PrS := psRec (fun (s : PrS) => PrS) (fun (pc : N) (mem : PrMem) (sp ax cx dx di : N) (zf : Bit) => prMk (w64 pc) mem sp ax cx dx di zf)
+# step refuses at the first port loop and on any unknown encoding.
+def pstep : PrS -> PrOS := fun (s : PrS) => pick PrOS (neq (pPc s) (n0 (n1 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) prnone
+  (pdRec (fun (d : PrDec) => PrOS) prnone (fun (o : PrOp) (n : Nat) => prsome (pwrap (pact o n s))) (pfetch (pMem s) (pPc s)))
+def prun : Nat -> PrS -> PrOS := fun (n : Nat) =>
+  natRec (fun (k : Nat) => PrS -> PrOS) (fun (s : PrS) => prsome s) (fun (k : Nat) (r : PrS -> PrOS) (s : PrS) => proBind (pstep s) r) n
+def PRunAdd : Nat -> Nat -> Prop := fun (k n : Nat) =>
+  forall (s : PrS), Eq PrOS (prun (add k n) s) (proBind (prun n s) (prun k))
+theorem prun_add (k : Nat) : forall (n : Nat), PRunAdd k n :=
+  natInd (PRunAdd k) (fun (s : PrS) => eq_refl (prun k s))
+    (fun (n : Nat) (ih : PRunAdd k n) (s : PrS) =>
+      proInd (fun (o : PrOS) => Eq PrOS (proBind o (prun (add k n))) (proBind (proBind o (prun n)) (prun k)))
+        (eq_refl prnone) (fun (t : PrS) => ih t) (pstep s))
+
