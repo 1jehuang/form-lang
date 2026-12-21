@@ -1,0 +1,76 @@
+import ScrubFault
+import NatLin
+import NatArith
+import X64Word
+
+# The checkFaults reader: the base reader with one address overridden.
+def fltR : ScReader -> N -> N -> ScReader := fun (rd : ScReader) (a v : N) (b : Bytes) (q : N) => pick OHN (neq q a) (hosome v) (rd b q)
+theorem flt_miss (rd : ScReader) (a v : N) (b : Bytes) (q : N) (h : Not (Eq Nat (val q) (val a))) : Eq OHN (fltR rd a v b q) (rd b q) :=
+  bit_cases (neq q a) (Eq OHN (fltR rd a v b q) (rd b q)) (fun (s : Same (neq q a) yes) => h (neq_sound q a s) (Eq OHN (fltR rd a v b q) (rd b q)))
+    (fun (s : Same (neq q a) no) => pick_f OHN (neq q a) (hosome v) (rd b q) s)
+theorem flt_hit (rd : ScReader) (a v : N) (b : Bytes) (q : N) (h : Eq Nat (val q) (val a)) : Eq OHN (fltR rd a v b q) (hosome v) :=
+  pick_t OHN (neq q a) (hosome v) (rd b q) (neq_complete q a h)
+
+# A probe address lies strictly below the end of its span.
+theorem lt8 (q : N) (E m : Nat) (h : Eq Nat (add (val q) (mul scE8 (succ m))) E) : Lt (val q) E :=
+  rw_le (succ (val q)) (add (val q) (mul scE8 (succ m))) (succ (val q)) E (eq_refl (succ (val q))) h (le_add_r (val q) (add (mul scE8 m) (val (n1 (n1 (n1 nz))))))
+# Probes of a span ending at E1 miss any probe of a later span [E2 - 8 K2, E2).
+theorem ne_lo (q a : N) (E1 E2 m F K2 : Nat) (hq : Eq Nat (add (val q) (mul scE8 (succ m))) E1) (ha : Eq Nat (add (val a) (mul scE8 (succ F))) E2)
+    (hF : Lt F K2) (hd : Le (add E1 (mul scE8 K2)) E2) : Not (Eq Nat (val q) (val a)) :=
+  fun (e : Eq Nat (val q) (val a)) =>
+  lt_irrefl (val a) Falsity
+    (@eq_subst Nat (val q) (val a) (fun (z : Nat) => Lt z (val a)) e
+      (le_trans (succ (val q)) E1 (val a) (lt8 q E1 m hq)
+        (add_le_cancel_r E1 (val a) (mul scE8 K2)
+          (le_trans (add E1 (mul scE8 K2)) E2 (add (val a) (mul scE8 K2)) hd
+            (rw_le (add (val a) (mul scE8 (succ F))) (add (val a) (mul scE8 K2)) E2 (add (val a) (mul scE8 K2)) ha (eq_refl (add (val a) (mul scE8 K2)))
+              (add_le_add_l (mul scE8 (succ F)) (mul scE8 K2) (val a) (mul_mono_l scE8 (succ F) K2 hF)))))))
+theorem ne_hi (q a : N) (E1 E2 m F K1 : Nat) (hq : Eq Nat (add (val q) (mul scE8 (succ m))) E1) (ha : Eq Nat (add (val a) (mul scE8 (succ F))) E2)
+    (hm : Lt m K1) (hd : Le (add E2 (mul scE8 K1)) E1) : Not (Eq Nat (val q) (val a)) :=
+  fun (e : Eq Nat (val q) (val a)) => ne_lo a q E2 E1 F m K1 ha hq hm hd (@eq_symm Nat (val q) (val a) e)
+# Within one span, a later probe index is a different address.
+theorem ne_same (q a : N) (E m F : Nat) (hq : Eq Nat (add (val q) (mul scE8 (succ m))) E) (ha : Eq Nat (add (val a) (mul scE8 (succ F))) E)
+    (hF : Lt F m) : Not (Eq Nat (val q) (val a)) :=
+  fun (e : Eq Nat (val q) (val a)) =>
+  lt_irrefl (mul scE8 (succ F)) Falsity
+    (le_trans (succ (mul scE8 (succ F))) (mul scE8 (succ (succ F))) (mul scE8 (succ F))
+      (le_add_r (mul scE8 (succ F)) (val (n1 (n1 (n1 nz)))))
+      (rw_le (mul scE8 (succ (succ F))) (mul scE8 (succ m)) (mul scE8 (succ (succ F))) (mul scE8 (succ F)) (eq_refl (mul scE8 (succ (succ F))))
+        (add_cancel_l (mul scE8 (succ m)) (mul scE8 (succ F)) (val a)
+          (@eq_trans Nat (add (val a) (mul scE8 (succ m))) E (add (val a) (mul scE8 (succ F)))
+            (@eq_subst Nat (val q) (val a) (fun (z : Nat) => Eq Nat (add z (mul scE8 (succ m))) E) e hq) (@eq_symm Nat (add (val a) (mul scE8 (succ F))) E ha)))
+        (mul_mono_l scE8 (succ (succ F)) (succ m) hF)))
+theorem nv8 (a b : N) : Eq Nat (val (nadd a (nmul scEight b))) (add (val a) (mul scE8 (val b))) :=
+  @eq_trans Nat (val (nadd a (nmul scEight b))) (add (val a) (val (nmul scEight b))) (add (val a) (mul scE8 (val b))) (nadd_sound a (nmul scEight b))
+    (@eq_congr Nat Nat (val (nmul scEight b)) (mul scE8 (val b)) (add (val a)) (nmul_sound scEight b))
+# Span order, decided in binary.
+theorem le_bin (a1 b1 a2 b2 c : N) (h : Holds (xle (nadd (nadd a1 (nmul scEight b1)) (nmul scEight c)) (nadd a2 (nmul scEight b2)))) :
+    Le (add (add (val a1) (mul scE8 (val b1))) (mul scE8 (val c))) (add (val a2) (mul scE8 (val b2))) :=
+  rw_le (val (nadd (nadd a1 (nmul scEight b1)) (nmul scEight c))) (val (nadd a2 (nmul scEight b2)))
+    (add (add (val a1) (mul scE8 (val b1))) (mul scE8 (val c))) (add (val a2) (mul scE8 (val b2)))
+    (@eq_trans Nat (val (nadd (nadd a1 (nmul scEight b1)) (nmul scEight c))) (add (val (nadd a1 (nmul scEight b1))) (mul scE8 (val c))) (add (add (val a1) (mul scE8 (val b1))) (mul scE8 (val c)))
+      (nv8 (nadd a1 (nmul scEight b1)) c) (@eq_congr Nat Nat (val (nadd a1 (nmul scEight b1))) (add (val a1) (mul scE8 (val b1))) (fun (z : Nat) => add z (mul scE8 (val c))) (nv8 a1 b1)))
+    (nv8 a2 b2)
+    (@eq_subst Bit (xle (nadd (nadd a1 (nmul scEight b1)) (nmul scEight c)) (nadd a2 (nmul scEight b2))) (leb (val (nadd (nadd a1 (nmul scEight b1)) (nmul scEight c))) (val (nadd a2 (nmul scEight b2)))) Holds
+      (xle_val (nadd (nadd a1 (nmul scEight b1)) (nmul scEight c)) (nadd a2 (nmul scEight b2))) h)
+def SpanMem : NL -> Nat -> Nat -> Prop := fun (st : NL) (K E : Nat) =>
+  forall (b : Bytes), Eq NL (vmap b) st -> forall (q : N) (m : Nat), Eq Nat (add (val q) (mul scE8 (succ m))) E -> Lt m K -> NMemL (val q) (vmap b)
+# Reader facts for the overridden reader.
+theorem rz_flt (rd : ScReader) (hr : RS rd) (a v : N) (st : NL) (K E : Nat) (hm : SpanMem st K E)
+    (hne : forall (q : N) (m : Nat), Eq Nat (add (val q) (mul scE8 (succ m))) E -> Lt m K -> Not (Eq Nat (val q) (val a))) : RZ (fltR rd a v) st K E :=
+  fun (b : Bytes) (eb : Eq NL (vmap b) st) (q : N) (m : Nat) (h1 : Eq Nat (add (val q) (mul scE8 (succ m))) E) (h2 : Lt m K) =>
+    @eq_subst OHN (rd b q) (fltR rd a v b q) ZRead (@eq_symm OHN (fltR rd a v b q) (rd b q) (flt_miss rd a v b q (hne q m h1 h2))) (hr b q (hm b eb q m h1 h2))
+theorem rz_lo (rd : ScReader) (hr : RS rd) (a v : N) (st : NL) (K E E2 F K2 : Nat) (hm : SpanMem st K E)
+    (ha : Eq Nat (add (val a) (mul scE8 (succ F))) E2) (hF : Lt F K2) (hd : Le (add E (mul scE8 K2)) E2) : RZ (fltR rd a v) st K E :=
+  rz_flt rd hr a v st K E hm (fun (q : N) (m : Nat) (h1 : Eq Nat (add (val q) (mul scE8 (succ m))) E) (h2 : Lt m K) => ne_lo q a E E2 m F K2 h1 ha hF hd)
+theorem rz_hi (rd : ScReader) (hr : RS rd) (a v : N) (st : NL) (K E E2 F : Nat) (hm : SpanMem st K E)
+    (ha : Eq Nat (add (val a) (mul scE8 (succ F))) E2) (hd : Le (add E2 (mul scE8 K)) E) : RZ (fltR rd a v) st K E :=
+  rz_flt rd hr a v st K E hm (fun (q : N) (m : Nat) (h1 : Eq Nat (add (val q) (mul scE8 (succ m))) E) (h2 : Lt m K) => ne_hi q a E E2 m F K h1 ha h2 hd)
+theorem fz_flt (rd : ScReader) (hr : RS rd) (a v : N) (st : NL) (K E F : Nat) (hm : SpanMem st K E)
+    (ha : Eq Nat (add (val a) (mul scE8 (succ F))) E) : FZ (fltR rd a v) st K E F :=
+  fun (b : Bytes) (eb : Eq NL (vmap b) st) (q : N) (m : Nat) (h1 : Eq Nat (add (val q) (mul scE8 (succ m))) E) (h2 : Lt m K) (h3 : Lt F m) =>
+    @eq_subst OHN (rd b q) (fltR rd a v b q) ZRead (@eq_symm OHN (fltR rd a v b q) (rd b q) (flt_miss rd a v b q (ne_same q a E m F h1 ha h3))) (hr b q (hm b eb q m h1 h2))
+theorem fb_flt (rd : ScReader) (a v : N) (hv : Not (Eq Nat (val v) zero)) (st : NL) (E F : Nat)
+    (ha : Eq Nat (add (val a) (mul scE8 (succ F))) E) : FB (fltR rd a v) st E F :=
+  fun (b : Bytes) (eb : Eq NL (vmap b) st) (q : N) (h : Eq Nat (add (val q) (mul scE8 (succ F))) E) (R : Prop) (k : forall (w : N), Eq OHN (fltR rd a v b q) (hosome w) -> Not (Eq Nat (val w) zero) -> R) =>
+    k v (flt_hit rd a v b q (add_cancel_r (val q) (val a) (mul scE8 (succ F)) (@eq_trans Nat (add (val q) (mul scE8 (succ F))) E (add (val a) (mul scE8 (succ F))) h (@eq_symm Nat (add (val a) (mul scE8 (succ F))) E ha)))) hv
