@@ -1,0 +1,335 @@
+import KPrintCaller
+# KPrintFlow: port of FormLang/Backend/X64KernelPrintFlow.lean.
+# Simulate the decoded callers and track the history of each word. SP is
+# constant and BP = SP + depth. A frame word is named by its distance below
+# BP. Returning calls use a private-frame ABI summary (frame and frame
+# registers preserved, both tracked volatile registers destroyed). A store
+# through RAX not shown above the frame without wrap may overwrite every
+# initialized local with arbitrary values. Writes never remove
+# initialization. PROVED, no axioms.
+def KfEv : Type := Prod Nat KcAction
+def KfTr : Type := List (Prod Nat KcAction)
+def KfIn : Type := %type
+def kfin : Nat -> Nat -> (Nat -> Nat) -> KfIn := %ctor
+def kfinRec : forall (C : KfIn -> Type), (forall (ax di : Nat) (ow : Nat -> Nat), C (kfin ax di ow)) -> forall (v : KfIn), C v := %rec
+def iAx : KfIn -> Nat := kfinRec (fun (v : KfIn) => Nat) (fun (ax di : Nat) (ow : Nat -> Nat) => ax)
+def iDi : KfIn -> Nat := kfinRec (fun (v : KfIn) => Nat) (fun (ax di : Nat) (ow : Nat -> Nat) => di)
+def iOw : KfIn -> Nat -> Nat := kfinRec (fun (v : KfIn) => Nat -> Nat) (fun (ax di : Nat) (ow : Nat -> Nat) => ow)
+def KfLive : Type := %type
+def kflive : Nat -> Nat -> (Nat -> Option Nat) -> KfLive := %ctor
+def kfliveRec : forall (C : KfLive -> Type), (forall (ax di : Nat) (w : Nat -> Option Nat), C (kflive ax di w)) -> forall (s : KfLive), C s := %rec
+def lAx : KfLive -> Nat := kfliveRec (fun (s : KfLive) => Nat) (fun (ax di : Nat) (w : Nat -> Option Nat) => ax)
+def lDi : KfLive -> Nat := kfliveRec (fun (s : KfLive) => Nat) (fun (ax di : Nat) (w : Nat -> Option Nat) => di)
+def lW : KfLive -> Nat -> Option Nat := kfliveRec (fun (s : KfLive) => Nat -> Option Nat) (fun (ax di : Nat) (w : Nat -> Option Nat) => w)
+def kfStart : Nat -> Nat -> KfLive := fun (ax di : Nat) => kflive ax di (fun (k : Nat) => none Nat)
+def kcRegRec : forall (C : KcReg -> Type), C kc_ax -> C kc_di -> C kc_other -> forall (r : KcReg), C r := %rec
+def kcRegInd : forall (C : KcReg -> Prop), C kc_ax -> C kc_di -> C kc_other -> forall (r : KcReg), C r := %rec
+def kcActInd : forall (C : KcAction -> Prop), (forall (r : KcReg) (k : Nat), C (kca_load r k)) -> (forall (r : KcReg) (k : Nat), C (kca_save r k)) -> (forall (p : Nat), C (kca_lea p)) -> (forall (r : KcReg), C (kca_clobber r)) -> (forall (d : Nat), C (kca_store d)) -> (forall (d : Nat), C (kca_call d)) -> (forall (d : Nat), C (kca_branch d)) -> (forall (d : Nat), C (kca_jump d)) -> C kca_finish -> forall (a : KcAction), C a := %rec
+def kfRead : KfLive -> Nat -> KcReg -> Nat := fun (s : KfLive) (v : Nat) => kcRegRec (fun (r : KcReg) => Nat) (lAx s) (lDi s) v
+def kfSet : KfLive -> KcReg -> Nat -> KfLive := fun (s : KfLive) (r : KcReg) (v : Nat) =>
+  kcRegRec (fun (r : KcReg) => KfLive) (kflive v (lDi s) (lW s)) (kflive (lAx s) v (lW s)) s r
+# The wrap bound is a parameter so conversion never unfolds 2^64 in unary.
+def KfClear : Nat -> Nat -> Nat -> Prop := fun (lim bp start : Nat) => And (Le bp start) (Le (add start kc8) lim)
+def kfClearB : Nat -> Nat -> Nat -> Bit := fun (lim bp start : Nat) => andB (leb bp start) (leb (add start kc8) lim)
+def kfGetD : forall (A : Type), Option A -> A -> A := fun (A : Type) (o : Option A) (d : A) => optionRec A (fun (z : Option A) => A) d (fun (x : A) => x) o
+def kfMap : forall (A B : Type), (A -> B) -> Option A -> Option B := fun (A B : Type) (f : A -> B) (o : Option A) => optionRec A (fun (z : Option A) => Option B) (none B) (fun (x : A) => some B (f x)) o
+# Intentionally total on a missing frame word: definite initialization must
+# be proved before every read, even on a stopped prefix.
+def kfStepL : Nat -> KfLive -> Nat -> KfIn -> KcAction -> KfLive := fun (lim : Nat) (s : KfLive) (bp : Nat) (v : KfIn) =>
+  kcActRec (fun (a : KcAction) => KfLive)
+    (fun (r : KcReg) (k : Nat) => kfSet s r (kfGetD Nat (lW s k) (iAx v)))
+    (fun (r : KcReg) (k : Nat) => kflive (lAx s) (lDi s) (fun (j : Nat) => pick (Option Nat) (beq j k) (some Nat (kfRead s (iAx v) r)) (lW s j)))
+    (fun (p : Nat) => kflive p (lDi s) (lW s))
+    (fun (r : KcReg) => kfSet s r (iAx v))
+    (fun (d : Nat) => pick KfLive (kfClearB lim bp (add (lAx s) d)) s (kflive (lAx s) (lDi s) (fun (k : Nat) => kfMap Nat Nat (fun (x : Nat) => iOw v k) (lW s k))))
+    (fun (d : Nat) => kflive (iAx v) (iDi v) (lW s))
+    (fun (d : Nat) => s) (fun (d : Nat) => s) s
+def kfStep : KfLive -> Nat -> KfIn -> KcAction -> KfLive := kfStepL (pow2 kc64)
+# Traces are most-recent-first. Reach consumes the actual file bytes, with no
+# membership, certificate, provenance or successful-read premise.
+def KfReach : KB -> KcBody -> Nat -> Nat -> KfLive -> KfTr -> Prop := fun (img : KB) (b : KcBody) (sp pc : Nat) (s : KfLive) (h : KfTr) =>
+  forall (R : Nat -> KfLive -> KfTr -> Prop), (forall (ax di : Nat), R (kcEntry b) (kfStart ax di) (nilL KfEv)) ->
+    (forall (pc : Nat) (s : KfLive) (h : KfTr) (i : KcInsn) (q : Nat) (v : KfIn), R pc s h -> Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i) -> Mem Nat q (kcEdges i pc) ->
+      R q (kfStep s (add sp (kcDepth b)) v (kcAct i)) (consL KfEv (pair Nat KcAction pc (kcAct i)) h)) -> R pc s h
+theorem kf_reach_first (img : KB) (b : KcBody) (sp ax di : Nat) : KfReach img b sp (kcEntry b) (kfStart ax di) (nilL KfEv) :=
+  fun (R : Nat -> KfLive -> KfTr -> Prop) (r0 : forall (ax di : Nat), R (kcEntry b) (kfStart ax di) (nilL KfEv))
+    (r1 : forall (pc : Nat) (s : KfLive) (h : KfTr) (i : KcInsn) (q : Nat) (v : KfIn), R pc s h -> Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i) -> Mem Nat q (kcEdges i pc) -> R q (kfStep s (add sp (kcDepth b)) v (kcAct i)) (consL KfEv (pair Nat KcAction pc (kcAct i)) h)) => r0 ax di
+theorem kf_reach_next (img : KB) (b : KcBody) (sp pc : Nat) (s : KfLive) (h : KfTr) (i : KcInsn) (q : Nat) (v : KfIn) (r : KfReach img b sp pc s h) (d : Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i)) (e : Mem Nat q (kcEdges i pc)) :
+    KfReach img b sp q (kfStep s (add sp (kcDepth b)) v (kcAct i)) (consL KfEv (pair Nat KcAction pc (kcAct i)) h) :=
+  fun (R : Nat -> KfLive -> KfTr -> Prop) (r0 : forall (ax di : Nat), R (kcEntry b) (kfStart ax di) (nilL KfEv))
+    (r1 : forall (pc : Nat) (s : KfLive) (h : KfTr) (i : KcInsn) (q : Nat) (v : KfIn), R pc s h -> Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i) -> Mem Nat q (kcEdges i pc) -> R q (kfStep s (add sp (kcDepth b)) v (kcAct i)) (consL KfEv (pair Nat KcAction pc (kcAct i)) h)) =>
+    r1 pc s h i q v (r R r0 r1) d e
+# A known pointer together with the precise LEA, copies and reloads that
+# delivered it. Unknown (none) differs from an uninitialized slot.
+def KfOrigin : Type := %type
+def kforigin : Nat -> List (Prod Nat KcAction) -> KfOrigin := %ctor
+def kforiginRec : forall (C : KfOrigin -> Type), (forall (p : Nat) (c : List (Prod Nat KcAction)), C (kforigin p c)) -> forall (o : KfOrigin), C o := %rec
+def oPtr : KfOrigin -> Nat := kforiginRec (fun (o : KfOrigin) => Nat) (fun (p : Nat) (c : List (Prod Nat KcAction)) => p)
+def oChain : KfOrigin -> List (Prod Nat KcAction) := kforiginRec (fun (o : KfOrigin) => List (Prod Nat KcAction)) (fun (p : Nat) (c : List (Prod Nat KcAction)) => c)
+def KfTag : Type := Option KfOrigin
+def KfSlots : Type := List (Prod Nat (Option KfOrigin))
+def KfMarks : Type := %type
+def kfmarks : Option KfOrigin -> Option KfOrigin -> List (Prod Nat (Option KfOrigin)) -> KfMarks := %ctor
+def kfmarksRec : forall (C : KfMarks -> Type), (forall (ax di : Option KfOrigin) (sl : List (Prod Nat (Option KfOrigin))), C (kfmarks ax di sl)) -> forall (a : KfMarks), C a := %rec
+def mAx : KfMarks -> Option KfOrigin := kfmarksRec (fun (a : KfMarks) => Option KfOrigin) (fun (ax di : Option KfOrigin) (sl : List (Prod Nat (Option KfOrigin))) => ax)
+def mDi : KfMarks -> Option KfOrigin := kfmarksRec (fun (a : KfMarks) => Option KfOrigin) (fun (ax di : Option KfOrigin) (sl : List (Prod Nat (Option KfOrigin))) => di)
+def mSl : KfMarks -> List (Prod Nat (Option KfOrigin)) := kfmarksRec (fun (a : KfMarks) => List (Prod Nat (Option KfOrigin))) (fun (ax di : Option KfOrigin) (sl : List (Prod Nat (Option KfOrigin))) => sl)
+def kfMStart : KfMarks := kfmarks (none KfOrigin) (none KfOrigin) (nilL (Prod Nat (Option KfOrigin)))
+def kfMRead : KfMarks -> KcReg -> Option KfOrigin := fun (a : KfMarks) => kcRegRec (fun (r : KcReg) => Option KfOrigin) (mAx a) (mDi a) (none KfOrigin)
+def kfMSet : KfMarks -> KcReg -> Option KfOrigin -> KfMarks := fun (a : KfMarks) (r : KcReg) (t : Option KfOrigin) =>
+  kcRegRec (fun (r : KcReg) => KfMarks) (kfmarks t (mDi a) (mSl a)) (kfmarks (mAx a) t (mSl a)) a r
+def kfMark : Prod Nat KcAction -> Option KfOrigin -> Option KfOrigin := fun (e : Prod Nat KcAction) (t : Option KfOrigin) =>
+  kfMap KfOrigin KfOrigin (fun (x : KfOrigin) => kforigin (oPtr x) (consL (Prod Nat KcAction) e (oChain x))) t
+def kfLookup : List (Prod Nat (Option KfOrigin)) -> Nat -> Option (Option KfOrigin) := fun (ws : List (Prod Nat (Option KfOrigin))) (j : Nat) =>
+  lrec (Prod Nat (Option KfOrigin)) (fun (l : List (Prod Nat (Option KfOrigin))) => Option (Option KfOrigin)) (none (Option KfOrigin))
+    (fun (x : Prod Nat (Option KfOrigin)) (xs : List (Prod Nat (Option KfOrigin))) (r : Option (Option KfOrigin)) => pick (Option (Option KfOrigin)) (beq j (fst Nat (Option KfOrigin) x)) (some (Option KfOrigin) (snd Nat (Option KfOrigin) x)) r) ws
+def kfKeep : Nat -> Prod Nat (Option KfOrigin) -> Bit := fun (k : Nat) (x : Prod Nat (Option KfOrigin)) => notB (beq (fst Nat (Option KfOrigin) x) k)
+def kfReplace : List (Prod Nat (Option KfOrigin)) -> Nat -> Option KfOrigin -> List (Prod Nat (Option KfOrigin)) := fun (ws : List (Prod Nat (Option KfOrigin))) (k : Nat) (t : Option KfOrigin) =>
+  consL (Prod Nat (Option KfOrigin)) (pair Nat (Option KfOrigin) k t) (filter (Prod Nat (Option KfOrigin)) (kfKeep k) ws)
+def kfForgetF : Prod Nat (Option KfOrigin) -> Prod Nat (Option KfOrigin) := fun (x : Prod Nat (Option KfOrigin)) => pair Nat (Option KfOrigin) (fst Nat (Option KfOrigin) x) (none KfOrigin)
+def kfForget : List (Prod Nat (Option KfOrigin)) -> List (Prod Nat (Option KfOrigin)) := fun (ws : List (Prod Nat (Option KfOrigin))) => map (Prod Nat (Option KfOrigin)) (Prod Nat (Option KfOrigin)) kfForgetF ws
+def kfAboveL : Nat -> Nat -> Option KfOrigin -> Nat -> Bit := fun (st lim : Nat) (t : Option KfOrigin) (d : Nat) => optionRec KfOrigin (fun (z : Option KfOrigin) => Bit) no (fun (x : KfOrigin) => kfClearB lim st (add (oPtr x) d)) t
+def kfAbove : Option KfOrigin -> Nat -> Bit := kfAboveL kcStackTop (pow2 kc64)
+def kfMStepL : Nat -> Nat -> KfMarks -> Nat -> KcAction -> KfMarks := fun (st lim : Nat) (a : KfMarks) (pc : Nat) =>
+  kcActRec (fun (o : KcAction) => KfMarks)
+    (fun (r : KcReg) (k : Nat) => kfMSet a r (kfMark (pair Nat KcAction pc (kca_load r k)) (kfGetD (Option KfOrigin) (kfLookup (mSl a) k) (none KfOrigin))))
+    (fun (r : KcReg) (k : Nat) => kfmarks (mAx a) (mDi a) (kfReplace (mSl a) k (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))))
+    (fun (p : Nat) => kfmarks (some KfOrigin (kforigin p (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea p)) (nilL (Prod Nat KcAction))))) (mDi a) (mSl a))
+    (fun (r : KcReg) => kfMSet a r (none KfOrigin))
+    (fun (d : Nat) => pick KfMarks (kfAboveL st lim (mAx a) d) a (kfmarks (mAx a) (mDi a) (kfForget (mSl a))))
+    (fun (d : Nat) => kfmarks (none KfOrigin) (none KfOrigin) (mSl a))
+    (fun (d : Nat) => a) (fun (d : Nat) => a) a
+def kfMStep : KfMarks -> Nat -> KcAction -> KfMarks := kfMStepL kcStackTop (pow2 kc64)
+# Lean's List.Sublist as the least relation closed under its constructors.
+def KfSub : List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop := fun (l h : List (Prod Nat KcAction)) =>
+  forall (R : List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop), R (nilL (Prod Nat KcAction)) (nilL (Prod Nat KcAction)) ->
+    (forall (e : Prod Nat KcAction) (l1 l2 : List (Prod Nat KcAction)), R l1 l2 -> R l1 (consL (Prod Nat KcAction) e l2)) ->
+    (forall (e : Prod Nat KcAction) (l1 l2 : List (Prod Nat KcAction)), R l1 l2 -> R (consL (Prod Nat KcAction) e l1) (consL (Prod Nat KcAction) e l2)) -> R l h
+def KfSubR : (List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop) -> Prop := fun (R : List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop) =>
+  forall (e : Prod Nat KcAction) (l1 l2 : List (Prod Nat KcAction)), R l1 l2 -> R l1 (consL (Prod Nat KcAction) e l2)
+def KfSubR2 : (List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop) -> Prop := fun (R : List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop) =>
+  forall (e : Prod Nat KcAction) (l1 l2 : List (Prod Nat KcAction)), R l1 l2 -> R (consL (Prod Nat KcAction) e l1) (consL (Prod Nat KcAction) e l2)
+theorem kf_sub_cons (e : Prod Nat KcAction) (l h : List (Prod Nat KcAction)) (p : KfSub l h) : KfSub l (consL (Prod Nat KcAction) e h) :=
+  fun (R : List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop) (r0 : R (nilL (Prod Nat KcAction)) (nilL (Prod Nat KcAction))) (r1 : KfSubR R) (r2 : KfSubR2 R) => r1 e l h (p R r0 r1 r2)
+theorem kf_sub_cons2 (e : Prod Nat KcAction) (l h : List (Prod Nat KcAction)) (p : KfSub l h) : KfSub (consL (Prod Nat KcAction) e l) (consL (Prod Nat KcAction) e h) :=
+  fun (R : List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop) (r0 : R (nilL (Prod Nat KcAction)) (nilL (Prod Nat KcAction))) (r1 : KfSubR R) (r2 : KfSubR2 R) => r2 e l h (p R r0 r1 r2)
+theorem kf_sub_nil : forall (h : List (Prod Nat KcAction)), KfSub (nilL (Prod Nat KcAction)) h :=
+  lind (Prod Nat KcAction) (fun (h : List (Prod Nat KcAction)) => KfSub (nilL (Prod Nat KcAction)) h)
+    (fun (R : List (Prod Nat KcAction) -> List (Prod Nat KcAction) -> Prop) (r0 : R (nilL (Prod Nat KcAction)) (nilL (Prod Nat KcAction))) (r1 : KfSubR R) (r2 : KfSubR2 R) => r0)
+    (fun (e : Prod Nat KcAction) (t : List (Prod Nat KcAction)) (ih : KfSub (nilL (Prod Nat KcAction)) t) => kf_sub_cons e (nilL (Prod Nat KcAction)) t ih)
+# Every present tag names an actual earlier event chain of this path, in order.
+def KfWas : List (Prod Nat KcAction) -> Option KfOrigin -> Nat -> Prop := fun (h : List (Prod Nat KcAction)) (t : Option KfOrigin) (v : Nat) =>
+  forall (x : KfOrigin), Eq (Option KfOrigin) t (some KfOrigin x) -> And (Eq Nat v (oPtr x)) (KfSub (oChain x) h)
+def KfSlotsOK : List (Prod Nat KcAction) -> List (Prod Nat (Option KfOrigin)) -> (Nat -> Option Nat) -> Prop := fun (h : List (Prod Nat KcAction)) (sl : List (Prod Nat (Option KfOrigin))) (w : Nat -> Option Nat) =>
+  forall (k : Nat) (t : Option KfOrigin), Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) t) -> Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (w k) (some Nat v)) (KfWas h t v))
+def KfSim : List (Prod Nat KcAction) -> KfMarks -> KfLive -> Prop := fun (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) =>
+  And (KfWas h (mAx a) (lAx s)) (And (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s)))
+theorem kf_sim (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (x : KfWas h (mAx a) (lAx s)) (y : KfWas h (mDi a) (lDi s)) (z : KfSlotsOK h (mSl a) (lW s)) : KfSim h a s :=
+  @and_intro (KfWas h (mAx a) (lAx s)) (And (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s))) x (@and_intro (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s)) y z)
+theorem kf_sim_ax (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) : KfWas h (mAx a) (lAx s) :=
+  @and_left (KfWas h (mAx a) (lAx s)) (And (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s))) p
+theorem kf_sim_di (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) : KfWas h (mDi a) (lDi s) :=
+  @and_left (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s)) (@and_right (KfWas h (mAx a) (lAx s)) (And (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s))) p)
+theorem kf_sim_sl (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) : KfSlotsOK h (mSl a) (lW s) :=
+  @and_right (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s)) (@and_right (KfWas h (mAx a) (lAx s)) (And (KfWas h (mDi a) (lDi s)) (KfSlotsOK h (mSl a) (lW s))) p)
+theorem kf_unknown (h : List (Prod Nat KcAction)) (v : Nat) : KfWas h (none KfOrigin) v :=
+  fun (x : KfOrigin) (eq : Eq (Option KfOrigin) (none KfOrigin) (some KfOrigin x)) => kc_none_some KfOrigin x eq (And (Eq Nat v (oPtr x)) (KfSub (oChain x) h))
+theorem kf_was_later (h : List (Prod Nat KcAction)) (e : Prod Nat KcAction) (t : Option KfOrigin) (v : Nat) (p : KfWas h t v) : KfWas (consL (Prod Nat KcAction) e h) t v :=
+  fun (x : KfOrigin) (eq : Eq (Option KfOrigin) t (some KfOrigin x)) =>
+    p x eq (And (Eq Nat v (oPtr x)) (KfSub (oChain x) (consL (Prod Nat KcAction) e h)))
+      (fun (a : Eq Nat v (oPtr x)) (c : KfSub (oChain x) h) => @and_intro (Eq Nat v (oPtr x)) (KfSub (oChain x) (consL (Prod Nat KcAction) e h)) a (kf_sub_cons e (oChain x) h c))
+theorem kf_was_copy (h : List (Prod Nat KcAction)) (e : Prod Nat KcAction) (v : Nat) : forall (t : Option KfOrigin), KfWas h t v -> KfWas (consL (Prod Nat KcAction) e h) (kfMark e t) v :=
+  optionInd KfOrigin (fun (t : Option KfOrigin) => KfWas h t v -> KfWas (consL (Prod Nat KcAction) e h) (kfMark e t) v)
+    (fun (p : KfWas h (none KfOrigin) v) => kf_unknown (consL (Prod Nat KcAction) e h) v)
+    (fun (y : KfOrigin) (p : KfWas h (some KfOrigin y) v) (x : KfOrigin) (eq : Eq (Option KfOrigin) (some KfOrigin (kforigin (oPtr y) (consL (Prod Nat KcAction) e (oChain y)))) (some KfOrigin x)) =>
+      p y (eq_refl (some KfOrigin y)) (And (Eq Nat v (oPtr x)) (KfSub (oChain x) (consL (Prod Nat KcAction) e h)))
+        (fun (a : Eq Nat v (oPtr y)) (c : KfSub (oChain y) h) =>
+          @eq_subst KfOrigin (kforigin (oPtr y) (consL (Prod Nat KcAction) e (oChain y))) x (fun (z : KfOrigin) => And (Eq Nat v (oPtr z)) (KfSub (oChain z) (consL (Prod Nat KcAction) e h)))
+            (kc_some_inj KfOrigin (kforigin (oPtr y) (consL (Prod Nat KcAction) e (oChain y))) x eq)
+            (@and_intro (Eq Nat v (oPtr y)) (KfSub (consL (Prod Nat KcAction) e (oChain y)) (consL (Prod Nat KcAction) e h)) a (kf_sub_cons2 e (oChain y) h c))))
+theorem kf_sim_start (x y : Nat) : KfSim (nilL (Prod Nat KcAction)) kfMStart (kfStart x y) :=
+  kf_sim (nilL (Prod Nat KcAction)) kfMStart (kfStart x y) (kf_unknown (nilL (Prod Nat KcAction)) x) (kf_unknown (nilL (Prod Nat KcAction)) y)
+    (fun (k : Nat) (t : Option KfOrigin) (eq : Eq (Option (Option KfOrigin)) (none (Option KfOrigin)) (some (Option KfOrigin) t)) => kc_none_some (Option KfOrigin) t eq (Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (none Nat) (some Nat v)) (KfWas (nilL (Prod Nat KcAction)) t v))))
+theorem kf_slots_later (h : List (Prod Nat KcAction)) (e : Prod Nat KcAction) (sl : List (Prod Nat (Option KfOrigin))) (w : Nat -> Option Nat) (p : KfSlotsOK h sl w) : KfSlotsOK (consL (Prod Nat KcAction) e h) sl w :=
+  fun (k : Nat) (t : Option KfOrigin) (at : Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) t)) =>
+    p k t at (Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (w k) (some Nat v)) (KfWas (consL (Prod Nat KcAction) e h) t v)))
+      (fun (v : Nat) (c : And (Eq (Option Nat) (w k) (some Nat v)) (KfWas h t v)) =>
+        @ex_intro Nat (fun (u : Nat) => And (Eq (Option Nat) (w k) (some Nat u)) (KfWas (consL (Prod Nat KcAction) e h) t u)) v
+          (@and_intro (Eq (Option Nat) (w k) (some Nat v)) (KfWas (consL (Prod Nat KcAction) e h) t v) (@and_left (Eq (Option Nat) (w k) (some Nat v)) (KfWas h t v) c)
+            (kf_was_later h e t v (@and_right (Eq (Option Nat) (w k) (some Nat v)) (KfWas h t v) c))))
+theorem kf_sim_later (h : List (Prod Nat KcAction)) (e : Prod Nat KcAction) (a : KfMarks) (s : KfLive) (p : KfSim h a s) : KfSim (consL (Prod Nat KcAction) e h) a s :=
+  kf_sim (consL (Prod Nat KcAction) e h) a s (kf_was_later h e (mAx a) (lAx s) (kf_sim_ax h a s p)) (kf_was_later h e (mDi a) (lDi s) (kf_sim_di h a s p)) (kf_slots_later h e (mSl a) (lW s) (kf_sim_sl h a s p))
+theorem kf_sim_set (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (t : Option KfOrigin) (v : Nat) (p : KfSim h a s) (value : KfWas h t v) : forall (r : KcReg), KfSim h (kfMSet a r t) (kfSet s r v) :=
+  kcRegInd (fun (r : KcReg) => KfSim h (kfMSet a r t) (kfSet s r v))
+    (kf_sim h (kfmarks t (mDi a) (mSl a)) (kflive v (lDi s) (lW s)) value (kf_sim_di h a s p) (kf_sim_sl h a s p))
+    (kf_sim h (kfmarks (mAx a) t (mSl a)) (kflive (lAx s) v (lW s)) (kf_sim_ax h a s p) value (kf_sim_sl h a s p))
+    p
+theorem kf_sim_read (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (n : Nat) : forall (r : KcReg), KfWas h (kfMRead a r) (kfRead s n r) :=
+  kcRegInd (fun (r : KcReg) => KfWas h (kfMRead a r) (kfRead s n r)) (kf_sim_ax h a s p) (kf_sim_di h a s p) (kf_unknown h n)
+theorem kf_sim_get (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (k n : Nat) : KfWas h (kfGetD (Option KfOrigin) (kfLookup (mSl a) k) (none KfOrigin)) (kfGetD Nat (lW s k) n) :=
+  optionInd (Option KfOrigin) (fun (o : Option (Option KfOrigin)) => Eq (Option (Option KfOrigin)) (kfLookup (mSl a) k) o -> KfWas h (kfGetD (Option KfOrigin) o (none KfOrigin)) (kfGetD Nat (lW s k) n))
+    (fun (eq : Eq (Option (Option KfOrigin)) (kfLookup (mSl a) k) (none (Option KfOrigin))) => kf_unknown h (kfGetD Nat (lW s k) n))
+    (fun (tag : Option KfOrigin) (eq : Eq (Option (Option KfOrigin)) (kfLookup (mSl a) k) (some (Option KfOrigin) tag)) =>
+      kf_sim_sl h a s p k tag eq (KfWas h tag (kfGetD Nat (lW s k) n))
+        (fun (w : Nat) (c : And (Eq (Option Nat) (lW s k) (some Nat w)) (KfWas h tag w)) =>
+          @eq_subst (Option Nat) (some Nat w) (lW s k) (fun (z : Option Nat) => KfWas h tag (kfGetD Nat z n))
+            (@eq_symm (Option Nat) (lW s k) (some Nat w) (@and_left (Eq (Option Nat) (lW s k) (some Nat w)) (KfWas h tag w) c))
+            (@and_right (Eq (Option Nat) (lW s k) (some Nat w)) (KfWas h tag w) c)))
+    (kfLookup (mSl a) k) (eq_refl (kfLookup (mSl a) k))
+# Case split on a Bit, abstracting its occurrences.
+theorem kf_bit_split : forall (c : Bit) (P : Bit -> Prop), (Holds c -> P yes) -> (Not (Holds c) -> P no) -> P c :=
+  bitInd (fun (c : Bit) => forall (P : Bit -> Prop), (Holds c -> P yes) -> (Not (Holds c) -> P no) -> P c)
+    (fun (P : Bit -> Prop) (y : Holds yes -> P yes) (n : Not (Holds yes) -> P no) => y holds_yes)
+    (fun (P : Bit -> Prop) (y : Holds no -> P yes) (n : Not (Holds no) -> P no) => n (fun (q : Holds no) => holds_no q Falsity))
+theorem kf_lookup_filter (j k : Nat) (ne : Not (Eq Nat j k)) : forall (ws : List (Prod Nat (Option KfOrigin))), Eq (Option (Option KfOrigin)) (kfLookup (filter (Prod Nat (Option KfOrigin)) (kfKeep k) ws) j) (kfLookup ws j) :=
+  lind (Prod Nat (Option KfOrigin)) (fun (ws : List (Prod Nat (Option KfOrigin))) => Eq (Option (Option KfOrigin)) (kfLookup (filter (Prod Nat (Option KfOrigin)) (kfKeep k) ws) j) (kfLookup ws j))
+    (eq_refl (none (Option KfOrigin)))
+    (fun (x : Prod Nat (Option KfOrigin)) (xs : List (Prod Nat (Option KfOrigin))) (ih : Eq (Option (Option KfOrigin)) (kfLookup (filter (Prod Nat (Option KfOrigin)) (kfKeep k) xs) j) (kfLookup xs j)) =>
+      kf_bit_split (beq (fst Nat (Option KfOrigin) x) k)
+        (fun (c : Bit) => Eq (Option (Option KfOrigin)) (kfLookup (pick (List (Prod Nat (Option KfOrigin))) (notB c) (consL (Prod Nat (Option KfOrigin)) x (filter (Prod Nat (Option KfOrigin)) (kfKeep k) xs)) (filter (Prod Nat (Option KfOrigin)) (kfKeep k) xs)) j)
+          (pick (Option (Option KfOrigin)) (beq j (fst Nat (Option KfOrigin) x)) (some (Option KfOrigin) (snd Nat (Option KfOrigin) x)) (kfLookup xs j)))
+        (fun (same : Holds (beq (fst Nat (Option KfOrigin) x) k)) =>
+          kf_bit_split (beq j (fst Nat (Option KfOrigin) x))
+            (fun (c : Bit) => Eq (Option (Option KfOrigin)) (kfLookup (filter (Prod Nat (Option KfOrigin)) (kfKeep k) xs) j) (pick (Option (Option KfOrigin)) c (some (Option KfOrigin) (snd Nat (Option KfOrigin) x)) (kfLookup xs j)))
+            (fun (hj : Holds (beq j (fst Nat (Option KfOrigin) x))) => ne (@eq_trans Nat j (fst Nat (Option KfOrigin) x) k (beq_sound j (fst Nat (Option KfOrigin) x) hj) (beq_sound (fst Nat (Option KfOrigin) x) k same)) (Eq (Option (Option KfOrigin)) (kfLookup (filter (Prod Nat (Option KfOrigin)) (kfKeep k) xs) j) (some (Option KfOrigin) (snd Nat (Option KfOrigin) x))))
+            (fun (hj : Not (Holds (beq j (fst Nat (Option KfOrigin) x)))) => ih))
+        (fun (diff : Not (Holds (beq (fst Nat (Option KfOrigin) x) k))) =>
+          @eq_congr (Option (Option KfOrigin)) (Option (Option KfOrigin)) (kfLookup (filter (Prod Nat (Option KfOrigin)) (kfKeep k) xs) j) (kfLookup xs j)
+            (fun (z : Option (Option KfOrigin)) => pick (Option (Option KfOrigin)) (beq j (fst Nat (Option KfOrigin) x)) (some (Option KfOrigin) (snd Nat (Option KfOrigin) x)) z) ih))
+theorem kf_lookup_replace (ws : List (Prod Nat (Option KfOrigin))) (k j : Nat) (tag : Option KfOrigin) :
+    Eq (Option (Option KfOrigin)) (kfLookup (kfReplace ws k tag) j) (pick (Option (Option KfOrigin)) (beq j k) (some (Option KfOrigin) tag) (kfLookup ws j)) :=
+  kf_bit_split (beq j k)
+    (fun (c : Bit) => Eq (Option (Option KfOrigin)) (pick (Option (Option KfOrigin)) c (some (Option KfOrigin) tag) (kfLookup (filter (Prod Nat (Option KfOrigin)) (kfKeep k) ws) j)) (pick (Option (Option KfOrigin)) c (some (Option KfOrigin) tag) (kfLookup ws j)))
+    (fun (e : Holds (beq j k)) => eq_refl (some (Option KfOrigin) tag))
+    (fun (e : Not (Holds (beq j k))) => kf_lookup_filter j k (fun (q : Eq Nat j k) => e (beq_complete j k q)) ws)
+theorem kf_lookup_forget (k : Nat) : forall (ws : List (Prod Nat (Option KfOrigin))), Eq (Option (Option KfOrigin)) (kfLookup (kfForget ws) k) (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) (kfLookup ws k)) :=
+  lind (Prod Nat (Option KfOrigin)) (fun (ws : List (Prod Nat (Option KfOrigin))) => Eq (Option (Option KfOrigin)) (kfLookup (kfForget ws) k) (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) (kfLookup ws k)))
+    (eq_refl (none (Option KfOrigin)))
+    (fun (x : Prod Nat (Option KfOrigin)) (xs : List (Prod Nat (Option KfOrigin))) (ih : Eq (Option (Option KfOrigin)) (kfLookup (kfForget xs) k) (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) (kfLookup xs k))) =>
+      kf_bit_split (beq k (fst Nat (Option KfOrigin) x))
+        (fun (c : Bit) => Eq (Option (Option KfOrigin)) (pick (Option (Option KfOrigin)) c (some (Option KfOrigin) (none KfOrigin)) (kfLookup (kfForget xs) k))
+          (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) (pick (Option (Option KfOrigin)) c (some (Option KfOrigin) (snd Nat (Option KfOrigin) x)) (kfLookup xs k))))
+        (fun (e : Holds (beq k (fst Nat (Option KfOrigin) x))) => eq_refl (some (Option KfOrigin) (none KfOrigin)))
+        (fun (e : Not (Holds (beq k (fst Nat (Option KfOrigin) x)))) => ih))
+theorem kf_save_slots (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (pc k : Nat) (r : KcReg) (z : KfIn) :
+    KfSlotsOK (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_save r k)) h) (kfReplace (mSl a) k (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) (fun (j : Nat) => pick (Option Nat) (beq j k) (some Nat (kfRead s (iAx z) r)) (lW s j)) :=
+  (fun (j : Nat) (tag : Option KfOrigin) (present : Eq (Option (Option KfOrigin)) (kfLookup (kfReplace (mSl a) k (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) j) (some (Option KfOrigin) tag)) =>
+      kf_bit_split (beq j k)
+        (fun (c : Bit) => Eq (Option (Option KfOrigin)) (pick (Option (Option KfOrigin)) c (some (Option KfOrigin) (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) (kfLookup (mSl a) j)) (some (Option KfOrigin) tag) ->
+          Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (pick (Option Nat) c (some Nat (kfRead s (iAx z) r)) (lW s j)) (some Nat v)) (KfWas (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_save r k)) h) tag v)))
+        (fun (same : Holds (beq j k)) (pr : Eq (Option (Option KfOrigin)) (some (Option KfOrigin) (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) (some (Option KfOrigin) tag)) =>
+          @ex_intro Nat (fun (v : Nat) => And (Eq (Option Nat) (some Nat (kfRead s (iAx z) r)) (some Nat v)) (KfWas (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_save r k)) h) tag v)) (kfRead s (iAx z) r)
+            (@and_intro (Eq (Option Nat) (some Nat (kfRead s (iAx z) r)) (some Nat (kfRead s (iAx z) r))) (KfWas (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_save r k)) h) tag (kfRead s (iAx z) r)) (eq_refl (some Nat (kfRead s (iAx z) r)))
+              (@eq_subst (Option KfOrigin) (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r)) tag (fun (u : Option KfOrigin) => KfWas (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_save r k)) h) u (kfRead s (iAx z) r))
+                (kc_some_inj (Option KfOrigin) (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r)) tag pr)
+                (kf_was_copy h (pair Nat KcAction pc (kca_save r k)) (kfRead s (iAx z) r) (kfMRead a r) (kf_sim_read h a s p (iAx z) r)))))
+        (fun (diff : Not (Holds (beq j k))) (pr : Eq (Option (Option KfOrigin)) (kfLookup (mSl a) j) (some (Option KfOrigin) tag)) =>
+          kf_slots_later h (pair Nat KcAction pc (kca_save r k)) (mSl a) (lW s) (kf_sim_sl h a s p) j tag pr)
+        (@eq_trans (Option (Option KfOrigin)) (pick (Option (Option KfOrigin)) (beq j k) (some (Option KfOrigin) (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) (kfLookup (mSl a) j))
+          (kfLookup (kfReplace (mSl a) k (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) j) (some (Option KfOrigin) tag)
+          (@eq_symm (Option (Option KfOrigin)) (kfLookup (kfReplace (mSl a) k (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) j) (pick (Option (Option KfOrigin)) (beq j k) (some (Option KfOrigin) (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r))) (kfLookup (mSl a) j))
+            (kf_lookup_replace (mSl a) k j (kfMark (pair Nat KcAction pc (kca_save r k)) (kfMRead a r)))) present))
+theorem kf_sim_saveL (st lim : Nat) (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (pc k : Nat) (r : KcReg) (z : KfIn) (bp : Nat) :
+    KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_save r k)) h) (kfMStepL st lim a pc (kca_save r k)) (kfStepL lim s bp z (kca_save r k)) :=
+  kf_sim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_save r k)) h) (kfMStepL st lim a pc (kca_save r k)) (kfStepL lim s bp z (kca_save r k))
+    (kf_was_later h (pair Nat KcAction pc (kca_save r k)) (mAx a) (lAx s) (kf_sim_ax h a s p))
+    (kf_was_later h (pair Nat KcAction pc (kca_save r k)) (mDi a) (lDi s) (kf_sim_di h a s p))
+    (kf_save_slots h a s p pc k r z)
+theorem kf_sim_aboveL (st lim : Nat) (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (bp d : Nat) (top : Le bp st) (yes : Holds (kfAboveL st lim (mAx a) d)) : KfClear lim bp (add (lAx s) d) :=
+  optionInd KfOrigin (fun (t : Option KfOrigin) => KfWas h t (lAx s) -> Holds (kfAboveL st lim t d) -> KfClear lim bp (add (lAx s) d))
+    (fun (w : KfWas h (none KfOrigin) (lAx s)) (q : Holds no) => holds_no q (KfClear lim bp (add (lAx s) d)))
+    (fun (x : KfOrigin) (w : KfWas h (some KfOrigin x) (lAx s)) (q : Holds (kfClearB lim st (add (oPtr x) d))) =>
+      have ex : Eq Nat (lAx s) (oPtr x) := @and_left (Eq Nat (lAx s) (oPtr x)) (KfSub (oChain x) h) (w x (eq_refl (some KfOrigin x)));
+      have c : Holds (kfClearB lim st (add (lAx s) d)) := @eq_subst Nat (oPtr x) (lAx s) (fun (u : Nat) => Holds (kfClearB lim st (add u d))) (@eq_symm Nat (lAx s) (oPtr x) ex) q;
+      @and_intro (Le bp (add (lAx s) d)) (Le (add (add (lAx s) d) kc8) lim)
+        (le_trans bp st (add (lAx s) d) top (kand_l (leb (add (add (lAx s) d) kc8) lim) (leb st (add (lAx s) d)) c))
+        (kand_r (leb (add (add (lAx s) d) kc8) lim) (leb st (add (lAx s) d)) c))
+    (mAx a) (kf_sim_ax h a s p) yes
+theorem kf_map_none (t : Option KfOrigin) : forall (o : Option (Option KfOrigin)), Eq (Option (Option KfOrigin)) (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) o) (some (Option KfOrigin) t) ->
+    And (Ex (Option KfOrigin) (fun (u : Option KfOrigin) => Eq (Option (Option KfOrigin)) o (some (Option KfOrigin) u))) (Eq (Option KfOrigin) t (none KfOrigin)) :=
+  optionInd (Option KfOrigin) (fun (o : Option (Option KfOrigin)) => Eq (Option (Option KfOrigin)) (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) o) (some (Option KfOrigin) t) ->
+    And (Ex (Option KfOrigin) (fun (u : Option KfOrigin) => Eq (Option (Option KfOrigin)) o (some (Option KfOrigin) u))) (Eq (Option KfOrigin) t (none KfOrigin)))
+    (fun (e : Eq (Option (Option KfOrigin)) (none (Option KfOrigin)) (some (Option KfOrigin) t)) => kc_none_some (Option KfOrigin) t e (And (Ex (Option KfOrigin) (fun (u : Option KfOrigin) => Eq (Option (Option KfOrigin)) (none (Option KfOrigin)) (some (Option KfOrigin) u))) (Eq (Option KfOrigin) t (none KfOrigin))))
+    (fun (y : Option KfOrigin) (e : Eq (Option (Option KfOrigin)) (some (Option KfOrigin) (none KfOrigin)) (some (Option KfOrigin) t)) =>
+      @and_intro (Ex (Option KfOrigin) (fun (u : Option KfOrigin) => Eq (Option (Option KfOrigin)) (some (Option KfOrigin) y) (some (Option KfOrigin) u))) (Eq (Option KfOrigin) t (none KfOrigin))
+        (@ex_intro (Option KfOrigin) (fun (u : Option KfOrigin) => Eq (Option (Option KfOrigin)) (some (Option KfOrigin) y) (some (Option KfOrigin) u)) y (eq_refl (some (Option KfOrigin) y)))
+        (@eq_symm (Option KfOrigin) (none KfOrigin) t (kc_some_inj (Option KfOrigin) (none KfOrigin) t e)))
+# After a forget, every present slot is unknown but still initialized; with
+# overwrite it holds the overwrite value.
+theorem kf_forget_ok (h : List (Prod Nat KcAction)) (sl : List (Prod Nat (Option KfOrigin))) (w w2 : Nat -> Option Nat) (p : KfSlotsOK h sl w)
+    (keep : forall (k v : Nat), Eq (Option Nat) (w k) (some Nat v) -> Ex Nat (fun (u : Nat) => Eq (Option Nat) (w2 k) (some Nat u))) : KfSlotsOK h (kfForget sl) w2 :=
+  fun (k : Nat) (tag : Option KfOrigin) (present : Eq (Option (Option KfOrigin)) (kfLookup (kfForget sl) k) (some (Option KfOrigin) tag)) =>
+    kf_map_none tag (kfLookup sl k) (@eq_trans (Option (Option KfOrigin)) (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) (kfLookup sl k)) (kfLookup (kfForget sl) k) (some (Option KfOrigin) tag)
+      (@eq_symm (Option (Option KfOrigin)) (kfLookup (kfForget sl) k) (kfMap (Option KfOrigin) (Option KfOrigin) (fun (u : Option KfOrigin) => none KfOrigin) (kfLookup sl k)) (kf_lookup_forget k sl)) present)
+      (Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (w2 k) (some Nat v)) (KfWas h tag v)))
+      (fun (exo : Ex (Option KfOrigin) (fun (u : Option KfOrigin) => Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) u))) (tn : Eq (Option KfOrigin) tag (none KfOrigin)) =>
+        exo (Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (w2 k) (some Nat v)) (KfWas h tag v)))
+          (fun (other : Option KfOrigin) (atK : Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) other)) =>
+            p k other atK (Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (w2 k) (some Nat v)) (KfWas h tag v)))
+              (fun (v0 : Nat) (c : And (Eq (Option Nat) (w k) (some Nat v0)) (KfWas h other v0)) =>
+                keep k v0 (@and_left (Eq (Option Nat) (w k) (some Nat v0)) (KfWas h other v0) c) (Ex Nat (fun (v : Nat) => And (Eq (Option Nat) (w2 k) (some Nat v)) (KfWas h tag v)))
+                  (fun (u : Nat) (wu : Eq (Option Nat) (w2 k) (some Nat u)) =>
+                    @ex_intro Nat (fun (v : Nat) => And (Eq (Option Nat) (w2 k) (some Nat v)) (KfWas h tag v)) u
+                      (@and_intro (Eq (Option Nat) (w2 k) (some Nat u)) (KfWas h tag u) wu
+                        (@eq_subst (Option KfOrigin) (none KfOrigin) tag (fun (q : Option KfOrigin) => KfWas h q u) (@eq_symm (Option KfOrigin) tag (none KfOrigin) tn) (kf_unknown h u)))))))
+theorem kf_ow_keep (w : Nat -> Option Nat) (z : KfIn) (k v : Nat) (e : Eq (Option Nat) (w k) (some Nat v)) : Ex Nat (fun (u : Nat) => Eq (Option Nat) (kfMap Nat Nat (fun (x : Nat) => iOw z k) (w k)) (some Nat u)) :=
+  @ex_intro Nat (fun (u : Nat) => Eq (Option Nat) (kfMap Nat Nat (fun (x : Nat) => iOw z k) (w k)) (some Nat u)) (iOw z k)
+    (@eq_subst (Option Nat) (some Nat v) (w k) (fun (q : Option Nat) => Eq (Option Nat) (kfMap Nat Nat (fun (x : Nat) => iOw z k) q) (some Nat (iOw z k))) (@eq_symm (Option Nat) (w k) (some Nat v) e) (eq_refl (some Nat (iOw z k))))
+theorem kf_sim_storeL (st lim : Nat) (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (pc d : Nat) (z : KfIn) (bp : Nat) (top : Le bp st) :
+    KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) (kfMStepL st lim a pc (kca_store d)) (kfStepL lim s bp z (kca_store d)) :=
+  kf_bit_split (kfAboveL st lim (mAx a) d)
+    (fun (c : Bit) => KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) (pick KfMarks c a (kfmarks (mAx a) (mDi a) (kfForget (mSl a))))
+      (pick KfLive (kfClearB lim bp (add (lAx s) d)) s (kflive (lAx s) (lDi s) (fun (k : Nat) => kfMap Nat Nat (fun (x : Nat) => iOw z k) (lW s k)))))
+    (fun (ab : Holds (kfAboveL st lim (mAx a) d)) =>
+      have cl : KfClear lim bp (add (lAx s) d) := kf_sim_aboveL st lim h a s p bp d top ab;
+      kf_bit_split (kfClearB lim bp (add (lAx s) d))
+        (fun (c : Bit) => KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) a (pick KfLive c s (kflive (lAx s) (lDi s) (fun (k : Nat) => kfMap Nat Nat (fun (x : Nat) => iOw z k) (lW s k)))))
+        (fun (y : Holds (kfClearB lim bp (add (lAx s) d))) => kf_sim_later h (pair Nat KcAction pc (kca_store d)) a s p)
+        (fun (n : Not (Holds (kfClearB lim bp (add (lAx s) d)))) => n (cl (Holds (kfClearB lim bp (add (lAx s) d))) (fun (c1 : Le bp (add (lAx s) d)) (c2 : Le (add (add (lAx s) d) kc8) lim) =>
+          mpr (Holds (kfClearB lim bp (add (lAx s) d))) (And (Le bp (add (lAx s) d)) (Le (add (add (lAx s) d) kc8) lim)) (holds_andB (leb bp (add (lAx s) d)) (leb (add (add (lAx s) d) kc8) lim))
+            (@and_intro (Le bp (add (lAx s) d)) (Le (add (add (lAx s) d) kc8) lim) c1 c2))) (KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) a (kflive (lAx s) (lDi s) (fun (k : Nat) => kfMap Nat Nat (fun (x : Nat) => iOw z k) (lW s k))))))
+    (fun (nab : Not (Holds (kfAboveL st lim (mAx a) d))) =>
+      kf_bit_split (kfClearB lim bp (add (lAx s) d))
+        (fun (c : Bit) => KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) (kfmarks (mAx a) (mDi a) (kfForget (mSl a))) (pick KfLive c s (kflive (lAx s) (lDi s) (fun (k : Nat) => kfMap Nat Nat (fun (x : Nat) => iOw z k) (lW s k)))))
+        (fun (y : Holds (kfClearB lim bp (add (lAx s) d))) =>
+          kf_sim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) (kfmarks (mAx a) (mDi a) (kfForget (mSl a))) s
+            (kf_was_later h (pair Nat KcAction pc (kca_store d)) (mAx a) (lAx s) (kf_sim_ax h a s p)) (kf_was_later h (pair Nat KcAction pc (kca_store d)) (mDi a) (lDi s) (kf_sim_di h a s p))
+            (kf_forget_ok (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) (mSl a) (lW s) (lW s) (kf_slots_later h (pair Nat KcAction pc (kca_store d)) (mSl a) (lW s) (kf_sim_sl h a s p))
+              (fun (k v : Nat) (e : Eq (Option Nat) (lW s k) (some Nat v)) => @ex_intro Nat (fun (u : Nat) => Eq (Option Nat) (lW s k) (some Nat u)) v e)))
+        (fun (n : Not (Holds (kfClearB lim bp (add (lAx s) d)))) =>
+          kf_sim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) (kfmarks (mAx a) (mDi a) (kfForget (mSl a))) (kflive (lAx s) (lDi s) (fun (k : Nat) => kfMap Nat Nat (fun (x : Nat) => iOw z k) (lW s k)))
+            (kf_was_later h (pair Nat KcAction pc (kca_store d)) (mAx a) (lAx s) (kf_sim_ax h a s p)) (kf_was_later h (pair Nat KcAction pc (kca_store d)) (mDi a) (lDi s) (kf_sim_di h a s p))
+            (kf_forget_ok (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_store d)) h) (mSl a) (lW s) (fun (k : Nat) => kfMap Nat Nat (fun (x : Nat) => iOw z k) (lW s k)) (kf_slots_later h (pair Nat KcAction pc (kca_store d)) (mSl a) (lW s) (kf_sim_sl h a s p))
+              (fun (k v : Nat) (e : Eq (Option Nat) (lW s k) (some Nat v)) => kf_ow_keep (lW s) z k v e))))
+# One simulation step for arbitrary branch outcomes, external returns, opaque
+# loads, arithmetic results and possible non-frame store interference.
+theorem kf_sim_stepL (st lim : Nat) (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (pc : Nat) (z : KfIn) (bp : Nat) (top : Le bp st) :
+    forall (op : KcAction), KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc op) h) (kfMStepL st lim a pc op) (kfStepL lim s bp z op) :=
+  kcActInd (fun (op : KcAction) => KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc op) h) (kfMStepL st lim a pc op) (kfStepL lim s bp z op))
+    (fun (r : KcReg) (k : Nat) => kf_sim_set (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_load r k)) h) a s
+      (kfMark (pair Nat KcAction pc (kca_load r k)) (kfGetD (Option KfOrigin) (kfLookup (mSl a) k) (none KfOrigin))) (kfGetD Nat (lW s k) (iAx z))
+      (kf_sim_later h (pair Nat KcAction pc (kca_load r k)) a s p)
+      (kf_was_copy h (pair Nat KcAction pc (kca_load r k)) (kfGetD Nat (lW s k) (iAx z)) (kfGetD (Option KfOrigin) (kfLookup (mSl a) k) (none KfOrigin)) (kf_sim_get h a s p k (iAx z))) r)
+    (fun (r : KcReg) (k : Nat) => kf_sim_saveL st lim h a s p pc k r z bp)
+    (fun (ptr : Nat) => kf_sim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea ptr)) h) (kfMStepL st lim a pc (kca_lea ptr)) (kfStepL lim s bp z (kca_lea ptr))
+      (fun (x : KfOrigin) (eq : Eq (Option KfOrigin) (some KfOrigin (kforigin ptr (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea ptr)) (nilL (Prod Nat KcAction))))) (some KfOrigin x)) =>
+        @eq_subst KfOrigin (kforigin ptr (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea ptr)) (nilL (Prod Nat KcAction)))) x
+          (fun (u : KfOrigin) => And (Eq Nat ptr (oPtr u)) (KfSub (oChain u) (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea ptr)) h)))
+          (kc_some_inj KfOrigin (kforigin ptr (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea ptr)) (nilL (Prod Nat KcAction)))) x eq)
+          (@and_intro (Eq Nat ptr ptr) (KfSub (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea ptr)) (nilL (Prod Nat KcAction))) (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_lea ptr)) h))
+            (eq_refl ptr) (kf_sub_cons2 (pair Nat KcAction pc (kca_lea ptr)) (nilL (Prod Nat KcAction)) h (kf_sub_nil h))))
+      (kf_was_later h (pair Nat KcAction pc (kca_lea ptr)) (mDi a) (lDi s) (kf_sim_di h a s p))
+      (kf_slots_later h (pair Nat KcAction pc (kca_lea ptr)) (mSl a) (lW s) (kf_sim_sl h a s p)))
+    (fun (r : KcReg) => kf_sim_set (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_clobber r)) h) a s (none KfOrigin) (iAx z)
+      (kf_sim_later h (pair Nat KcAction pc (kca_clobber r)) a s p) (kf_unknown (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_clobber r)) h) (iAx z)) r)
+    (fun (d : Nat) => kf_sim_storeL st lim h a s p pc d z bp top)
+    (fun (d : Nat) => kf_sim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_call d)) h) (kfMStepL st lim a pc (kca_call d)) (kfStepL lim s bp z (kca_call d))
+      (kf_unknown (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_call d)) h) (iAx z)) (kf_unknown (consL (Prod Nat KcAction) (pair Nat KcAction pc (kca_call d)) h) (iDi z))
+      (kf_slots_later h (pair Nat KcAction pc (kca_call d)) (mSl a) (lW s) (kf_sim_sl h a s p)))
+    (fun (d : Nat) => kf_sim_later h (pair Nat KcAction pc (kca_branch d)) a s p)
+    (fun (d : Nat) => kf_sim_later h (pair Nat KcAction pc (kca_jump d)) a s p)
+    (kf_sim_later h (pair Nat KcAction pc kca_finish) a s p)
+# Lean's Sim.step at the fixed 2^64 wrap bound.
+theorem kf_sim_step (h : List (Prod Nat KcAction)) (a : KfMarks) (s : KfLive) (p : KfSim h a s) (pc : Nat) (z : KfIn) (bp : Nat) (top : Le bp kcStackTop) :
+    forall (op : KcAction), KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc op) h) (kfMStep a pc op) (kfStep s bp z op) :=
+  kf_sim_stepL kcStackTop (pow2 kc64) h a s p pc z bp top
