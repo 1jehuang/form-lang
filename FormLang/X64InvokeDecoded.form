@@ -1,0 +1,114 @@
+import X64InvokeBytes
+import X64DecodesDef
+import NatLin
+import BinNeq
+import X64EncJ
+
+# Port of Lean X64Invoke.decoded : Decodes program expected, the Decodes
+# conjunct of X64Service.execute / X64PairedService.execute. ivProg is
+# pro 0 ++ lowerA ivCode ivTail (Lean `program`), invokeBytes is the
+# Lean `expected` pin (invoke_bytes: encodeAll ivProg = brok invokeBytes).
+# Checked on the literal ivR0 (= ivProg by X64InvokeBytes.ivprog) with a
+# bounded Bit check whose soundness is proved for every P, B and n.
+# The conjunction with the run conjunct is not materialized in one file:
+# X64PairedService plus this closure exceeds the 1 MiB import cap. Both
+# conjuncts are proved about the same declarations.
+
+def dcAllLt : (Nat -> Bit) -> Nat -> Bit := fun (f : Nat -> Bit) (n : Nat) =>
+  natRec (fun (m : Nat) => Bit) yes (fun (m : Nat) (r : Bit) => andB r (f m)) n
+theorem dc_lt_succ (k m : Nat) (h : Lt k (succ m)) (G : Prop) (a : Lt k m -> G) (b : Eq Nat k m -> G) : G :=
+  lt_or_le k m G a (fun (g : Le m k) => b (le_antisymm k m h g))
+theorem dc_all_sound (f : Nat -> Bit) : forall (n : Nat), Holds (dcAllLt f n) -> forall (k : Nat), Lt k n -> Holds (f k) :=
+  natInd (fun (n : Nat) => Holds (dcAllLt f n) -> forall (k : Nat), Lt k n -> Holds (f k))
+    (fun (h : Holds yes) (k : Nat) (hk : Lt k zero) => not_succ_le_zero k (Holds (f k)) hk)
+    (fun (m : Nat) (ih : Holds (dcAllLt f m) -> forall (k : Nat), Lt k m -> Holds (f k)) (h : Holds (andB (dcAllLt f m) (f m))) (k : Nat) (hk : Lt k (succ m)) =>
+      dc_lt_succ k m hk (Holds (f k))
+        (fun (l : Lt k m) => ih (land_l (dcAllLt f m) (f m) h) k l)
+        (fun (e : Eq Nat k m) => @eq_subst Nat m k (fun (z : Nat) => Holds (f z)) (@eq_symm Nat k m e) (land_r (dcAllLt f m) (f m) h)))
+theorem dc_decis (i : XI) (n : Nat) : forall (d : DR), Holds (decIsB d i n) -> DecIs d i n :=
+  drInd (fun (d : DR) => Holds (decIsB d i n) -> DecIs d i n)
+    (fun (h : Holds no) => holds_no h (DecIs drnone i n))
+    (fun (j : XI) (m : Nat) (h : Holds (andB (xeqB j i) (beq m n))) =>
+      fun (R : Prop) (k : Eq Bit (xeqB j i) yes -> Eq Nat m n -> R) =>
+        k (land_l (xeqB j i) (beq m n) h) (beq_sound m n (land_r (xeqB j i) (beq m n) h)))
+
+def dcAt : XL -> Bytes -> Nat -> Bit := fun (P : XL) (B : Bytes) (k : Nat) =>
+  andB (decIsB (dec (bsdrop (bpos P k) B)) (withRel (relAt P k (xlnth P k)) (xlnth P k)) (xblen (xlnth P k))) (brOk P k (xlnth P k))
+def dcCheck : XL -> Bytes -> Bit := fun (P : XL) (B : Bytes) =>
+  andB (beq (bslen B) (bpos P (xllen P))) (dcAllLt (dcAt P B) (xllen P))
+
+# Soundness for every program and byte string.
+theorem dc_sound (P : XL) (B : Bytes) (h : Holds (dcCheck P B)) : XDecodes P B :=
+  fun (R : Prop) (k0 : Eq Nat (bslen B) (bpos P (xllen P)) -> (forall (k : Nat), Lt k (xllen P) ->
+      And (DecIs (dec (bsdrop (bpos P k) B)) (withRel (relAt P k (xlnth P k)) (xlnth P k)) (xblen (xlnth P k)))
+        (forall (o : Int), Or (Eq XI (xlnth P k) (xjz o)) (Eq XI (xlnth P k) (xjmp o)) -> TgtX P k o (relAt P k (xlnth P k)))) -> R) =>
+    k0 (beq_sound (bslen B) (bpos P (xllen P)) (land_l (beq (bslen B) (bpos P (xllen P))) (dcAllLt (dcAt P B) (xllen P)) h))
+      (fun (k : Nat) (hk : Lt k (xllen P)) =>
+        fun (R2 : Prop) (k2 : DecIs (dec (bsdrop (bpos P k) B)) (withRel (relAt P k (xlnth P k)) (xlnth P k)) (xblen (xlnth P k)) ->
+            (forall (o : Int), Or (Eq XI (xlnth P k) (xjz o)) (Eq XI (xlnth P k) (xjmp o)) -> TgtX P k o (relAt P k (xlnth P k))) -> R2) =>
+          k2 (dc_decis (withRel (relAt P k (xlnth P k)) (xlnth P k)) (xblen (xlnth P k)) (dec (bsdrop (bpos P k) B))
+                (land_l (decIsB (dec (bsdrop (bpos P k) B)) (withRel (relAt P k (xlnth P k)) (xlnth P k)) (xblen (xlnth P k))) (brOk P k (xlnth P k))
+                  (dc_all_sound (dcAt P B) (xllen P) (land_r (beq (bslen B) (bpos P (xllen P))) (dcAllLt (dcAt P B) (xllen P)) h) k hk)))
+             (fun (o : Int) (hi : Or (Eq XI (xlnth P k) (xjz o)) (Eq XI (xlnth P k) (xjmp o))) =>
+                relAt_target P k o (xlnth P k) hi
+                  (land_r (decIsB (dec (bsdrop (bpos P k) B)) (withRel (relAt P k (xlnth P k)) (xlnth P k)) (xblen (xlnth P k))) (brOk P k (xlnth P k))
+                    (dc_all_sound (dcAt P B) (xllen P) (land_r (beq (bslen B) (bpos P (xllen P))) (dcAllLt (dcAt P B) (xllen P)) h) k hk))))
+
+theorem dc_and (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) :=
+  @eq_subst Bit yes a (fun (x : Bit) => Holds (andB x b)) (@eq_symm Bit a yes ha) hb
+
+theorem bpos_zero : forall (P : XL), Eq Nat (bpos P zero) zero :=
+  xlInd (fun (P : XL) => Eq Nat (bpos P zero) zero) (eq_refl zero) (fun (i : XI) (t : XL) (ih : Eq Nat (bpos t zero) zero) => eq_refl zero)
+# Offset step: P's (k+1)-th byte offset is the k-th plus the k-th length.
+def BpsC : XL -> Prop := fun (P : XL) => forall (k : Nat), Lt k (xllen P) -> Eq Nat (bpos P (succ k)) (add (bpos P k) (xblen (xlnth P k)))
+theorem bpos_succ : forall (P : XL), BpsC P :=
+  xlInd BpsC (fun (k : Nat) (hk : Lt k zero) => not_succ_le_zero k (Eq Nat (bpos xlnil (succ k)) (add (bpos xlnil k) (xblen (xlnth xlnil k)))) hk)
+    (fun (i : XI) (t : XL) (ih : BpsC t) (k : Nat) =>
+      nat_cases k (fun (m : Nat) => Lt m (xllen (xlcons i t)) -> Eq Nat (bpos (xlcons i t) (succ m)) (add (bpos (xlcons i t) m) (xblen (xlnth (xlcons i t) m))))
+        (fun (h : Lt zero (xllen (xlcons i t))) => @eq_trans Nat (add (xblen i) (bpos t zero)) (xblen i) (add zero (xblen i))
+          (@eq_congr Nat Nat (bpos t zero) zero (add (xblen i)) (bpos_zero t)) (@eq_symm Nat (add zero (xblen i)) (xblen i) (zero_add (xblen i))))
+        (fun (j : Nat) (h : Lt (succ j) (xllen (xlcons i t))) =>
+          @eq_trans Nat (add (xblen i) (bpos t (succ j))) (add (xblen i) (add (bpos t j) (xblen (xlnth t j)))) (add (add (xblen i) (bpos t j)) (xblen (xlnth t j)))
+            (@eq_congr Nat Nat (bpos t (succ j)) (add (bpos t j) (xblen (xlnth t j))) (add (xblen i)) (ih j h))
+            (@eq_symm Nat (add (add (xblen i) (bpos t j)) (xblen (xlnth t j))) (add (xblen i) (add (bpos t j) (xblen (xlnth t j)))) (add_assoc (xblen i) (bpos t j) (xblen (xlnth t j))))))
+# Chain form: from bpos P k = p, xblen P[k] = n and p + n = v get bpos P (k+1) = v.
+theorem bp_next (P : XL) (k p n v : Nat) (hk : Lt k (xllen P)) (hp : Eq Nat (bpos P k) p) (hn : Eq Nat (xblen (xlnth P k)) n) (hv : Eq Nat (add p n) v) : Eq Nat (bpos P (succ k)) v :=
+  @eq_trans Nat (bpos P (succ k)) (add (bpos P k) (xblen (xlnth P k))) v (bpos_succ P k hk)
+    (@eq_subst Nat p (bpos P k) (fun (z : Nat) => Eq Nat (add z (xblen (xlnth P k))) v) (@eq_symm Nat (bpos P k) p hp)
+      (@eq_subst Nat n (xblen (xlnth P k)) (fun (z : Nat) => Eq Nat (add p z) v) (@eq_symm Nat (xblen (xlnth P k)) n hn) hv))
+# One instruction's check from literal facts, never evaluating bpos.
+theorem dc_at_of (P : XL) (B : Bytes) (k : Nat) (i : XI) (p : Nat) (Y : Bytes) (r : Int) (n : Nat)
+    (hi : Eq XI (xlnth P k) i) (hp : Eq Nat (bpos P k) p) (hy : Eq Bytes (bsdrop p B) Y) (hr : Eq Int (relAt P k i) r) (hn : Eq Nat (xblen i) n)
+    (hd : Holds (decIsB (dec Y) (withRel r i) n)) (hb : Holds (brOk P k i)) : Holds (dcAt P B k) :=
+  @eq_subst XI i (xlnth P k) (fun (z : XI) => Holds (andB (decIsB (dec (bsdrop (bpos P k) B)) (withRel (relAt P k z) z) (xblen z)) (brOk P k z))) (@eq_symm XI (xlnth P k) i hi)
+    (@eq_subst Nat p (bpos P k) (fun (z : Nat) => Holds (andB (decIsB (dec (bsdrop z B)) (withRel (relAt P k i) i) (xblen i)) (brOk P k i))) (@eq_symm Nat (bpos P k) p hp)
+      (@eq_subst Bytes Y (bsdrop p B) (fun (z : Bytes) => Holds (andB (decIsB (dec z) (withRel (relAt P k i) i) (xblen i)) (brOk P k i))) (@eq_symm Bytes (bsdrop p B) Y hy)
+        (@eq_subst Int r (relAt P k i) (fun (z : Int) => Holds (andB (decIsB (dec Y) (withRel z i) (xblen i)) (brOk P k i))) (@eq_symm Int (relAt P k i) r hr)
+          (@eq_subst Nat n (xblen i) (fun (z : Nat) => Holds (andB (decIsB (dec Y) (withRel r i) z) (brOk P k i))) (@eq_symm Nat (xblen i) n hn)
+            (dc_and (decIsB (dec Y) (withRel r i) n) (brOk P k i) hd hb)))))
+theorem dc_all_step (f : Nat -> Bit) (m : Nat) (h : Holds (dcAllLt f m)) (g : Holds (f m)) : Holds (dcAllLt f (succ m)) := dc_and (dcAllLt f m) (f m) h g
+theorem dc_of (P : XL) (B : Bytes) (hl : Eq Nat (bslen B) (bpos P (xllen P))) (ha : Holds (dcAllLt (dcAt P B) (xllen P))) : XDecodes P B :=
+  dc_sound P B (dc_and (beq (bslen B) (bpos P (xllen P))) (dcAllLt (dcAt P B) (xllen P)) (beq_complete (bslen B) (bpos P (xllen P)) hl) ha)
+# decIsB against xmovI r a depends on a only through val a, so literal
+# instances never evaluate an immediate such as ofU 255.
+def DvC : N -> N -> N -> Nat -> XI -> Prop := fun (r a b : N) (n : Nat) (j : XI) =>
+  forall (m : Nat), Holds (andB (xeqB j (xmovI r b)) (beq m n)) -> Holds (andB (xeqB j (xmovI r a)) (beq m n))
+theorem dv_j (r a b : N) (n : Nat) (e : Eq Nat (val a) (val b)) : forall (j : XI), DvC r a b n j :=
+  xiInd (DvC r a b n)
+    (fun (c f : N) (m : Nat) (h : Holds (andB (andB (neq c r) (neq f b)) (beq m n))) =>
+      dc_and (andB (neq c r) (neq f a)) (beq m n)
+        (dc_and (neq c r) (neq f a) (land_l (neq c r) (neq f b) (land_l (andB (neq c r) (neq f b)) (beq m n) h))
+          (tb_neq_complete f a (@eq_trans Nat (val f) (val b) (val a) (neq_sound f b (land_r (neq c r) (neq f b) (land_l (andB (neq c r) (neq f b)) (beq m n) h))) (@eq_symm Nat (val a) (val b) e))))
+        (land_r (andB (neq c r) (neq f b)) (beq m n) h))
+    (fun (x y z : N) (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (x y z : N) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (x y : N) (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (x y : N) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (x y : N) (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (x : N) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (x y : N) (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (x y : N) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (x : N) (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (o : Int) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (o : Int) (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (x : N) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (x : N) (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (m : Nat) (h : Holds (andB no (beq m n))) => h) (fun (x y z : N) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+    (fun (x y z : N) (m : Nat) (h : Holds (andB no (beq m n))) => h)
+theorem dec_movI_v (r a b : N) (n : Nat) (e : Eq Nat (val a) (val b)) : forall (d : DR), Holds (decIsB d (xmovI r b) n) -> Holds (decIsB d (xmovI r a) n) :=
+  drInd (fun (d : DR) => Holds (decIsB d (xmovI r b) n) -> Holds (decIsB d (xmovI r a) n)) (fun (h : Holds no) => h)
+    (fun (j : XI) (m : Nat) => dv_j r a b n e j m)
