@@ -1,0 +1,160 @@
+import FrontMachineCorrect
+
+# Port of FormLang/Stage2/Validation.lean, reference-parser part:
+# parseN_fence_suffix, parse_reject_fence_suffix, nums_reject_short,
+# parseN_reject_short_assembly, malformed, malformed_rejected and
+# malformed_stream, over the native parser of FrontSyntax.form.
+# Representation: Lean `nums (4 * k)` (the only use of `nums` in parseN) is
+# FrontSyntax's `fsNums4 k`, a continuation-passing reader of 4k numerals, so
+# `nums_reject_short` is stated for it with `ts.length < 4 * k` as
+# `Lt (length ts) (fsRep4 k)` and any continuation. `.out` of Lean `fin` is
+# `fsXOut`, `ser` is `fsSer`, `++` on words is `kaApp`.
+# front_total(_with_end) and malformed_compiles are proved below for every
+# placement (txt, inn), reusing the loop lemmas of FrontMachineCorrect.form.
+
+# Lean `parseN_fence_suffix`.
+theorem fv_fence_suffix (n : Nat) (rest : fsTL) :
+    Eq fsOPR (fsParseN (succ n) (fsTcons (fsTkw fsKF) rest)) (some fsPR (pair Stmt fsTL (sbasic fence) rest)) :=
+  eq_refl (some fsPR (pair Stmt fsTL (sbasic fence) rest))
+
+# Lean `parse_reject_fence_suffix`.
+def FvPK : fsTL -> Prop := fun (l : fsTL) => Eq fsOS (fsParseK (fsParseN (length fsTok l) l)) (none Stmt)
+theorem fv_reject_fence_suffix (cs : NList) (rest : fsTL) (hlex : Eq fsTL (fsLex cs) (fsTcons (fsTkw fsKF) rest))
+    (hrest : Not (Eq fsTL rest fsTnil)) : Eq fsOS (fsParse cs) (none Stmt) :=
+  @eq_symm fsTL (fsLex cs) (fsTcons (fsTkw fsKF) rest) hlex FvPK
+    (lind fsTok (fun (r : fsTL) => Not (Eq fsTL r fsTnil) -> FvPK (fsTcons (fsTkw fsKF) r))
+      (fun (h : Not (Eq fsTL fsTnil fsTnil)) => h (eq_refl fsTnil) (FvPK (fsTcons (fsTkw fsKF) fsTnil)))
+      (fun (t : fsTok) (ts : fsTL) (ih : Not (Eq fsTL ts fsTnil) -> FvPK (fsTcons (fsTkw fsKF) ts)) (h : Not (Eq fsTL (fsTcons t ts) fsTnil)) => eq_refl (none Stmt))
+      rest hrest)
+
+# Lean `nums_reject_short` (for the 4k-numeral reader the parser uses).
+theorem fv_rd1_short (g : Nat -> fsTL -> fsOPR) (n : Nat) (H : forall (v : Nat) (u : fsTL), Lt (length fsTok u) n -> Eq fsOPR (g v u) (none fsPR)) :
+    forall (ts : fsTL), Lt (length fsTok ts) (succ n) -> Eq fsOPR (fsRd1 ts g) (none fsPR) :=
+  lind fsTok (fun (ts : fsTL) => Lt (length fsTok ts) (succ n) -> Eq fsOPR (fsRd1 ts g) (none fsPR))
+    (fun (h : Lt zero (succ n)) => eq_refl (none fsPR))
+    (fun (t : fsTok) (u : fsTL) (ih : Lt (length fsTok u) (succ n) -> Eq fsOPR (fsRd1 u g) (none fsPR)) (h : Lt (succ (length fsTok u)) (succ n)) =>
+      fsTokInd (fun (x : fsTok) => Eq fsOPR (fsRd1 (fsTcons x u) g) (none fsPR))
+        (fun (k : fsKw) => eq_refl (none fsPR)) (fun (v : Nat) => H v u h) t)
+def FvNS : Nat -> Prop := fun (k : Nat) => forall (ts : fsTL) (f : NList -> fsTL -> fsOPR),
+  Lt (length fsTok ts) (fsRep4 k) -> Eq fsOPR (fsNums4 k ts f) (none fsPR)
+theorem fv_nums_short : forall (k : Nat), FvNS k :=
+  natInd FvNS
+    (fun (ts : fsTL) (f : NList -> fsTL -> fsOPR) (h : Lt (length fsTok ts) zero) => holds_no h (Eq fsOPR (fsNums4 zero ts f) (none fsPR)))
+    (fun (k : Nat) (ih : FvNS k) (ts : fsTL) (f : NList -> fsTL -> fsOPR) =>
+      fv_rd1_short (fsQ1 (fsNums4 k) f) (succ (succ (succ (fsRep4 k))))
+        (fun (a : Nat) => fv_rd1_short (fsQ2 (fsNums4 k) f a) (succ (succ (fsRep4 k)))
+          (fun (b : Nat) => fv_rd1_short (fsQ3 (fsNums4 k) f a b) (succ (fsRep4 k))
+            (fun (c : Nat) => fv_rd1_short (fsQ4 (fsNums4 k) f a b c) (fsRep4 k)
+              (fun (d : Nat) (t4 : fsTL) (h4 : Lt (length fsTok t4) (fsRep4 k)) => ih t4 (fsQ5 f a b c d) h4))))
+        ts)
+
+# Lean `parseN_reject_short_assembly`: every truncated raw-assembly payload.
+theorem fv_reject_short_asm (fuel k : Nat) (ts : fsTL) (hshort : Lt (length fsTok ts) (fsRep4 k)) :
+    Eq fsOPR (fsParseN (succ fuel) (fsTcons (fsTkw fsKA) (fsTcons (fsTnum k) ts))) (none fsPR) :=
+  fv_nums_short k ts fsBA2 hshort
+
+# Lean `malformed` = [70, 32, 70]: `F F`.
+def fvMalformed : NList := cons (fsKwCode fsKF) (cons (mul fsN16 two) (cons (fsKwCode fsKF) nil))
+theorem fv_malformed_codes : Eq NList fvMalformed (cons (add fsN64 six) (cons (add fsN16 fsN16) (cons (add fsN64 six) nil))) := eq_refl fvMalformed
+# Lean `malformed_rejected`.
+theorem fv_malformed_rejected : Eq fsOS (fsParse fvMalformed) (none Stmt) := eq_refl (none Stmt)
+# Lean `malformed_stream`: the transducer still emits both fences.
+theorem fv_malformed_stream :
+    Eq NList (fsXOut (fsFin fvMalformed (pair fsON fsX (none Nat) (fsX0 nil)))) (kaApp (fsSer (sbasic fence)) (fsSer (sbasic fence))) :=
+  eq_refl (kaApp (fsSer (sbasic fence)) (fsSer (sbasic fence)))
+
+# Concrete instances: `A 1` followed by three numerals is rejected, `F` then
+# a numeral is rejected by parse.
+theorem fv_ex_short : Eq fsOPR (fsParseN one (fsTcons (fsTkw fsKA) (fsTcons (fsTnum one) (fsTcons (fsTnum zero) (fsTcons (fsTnum zero) (fsTcons (fsTnum zero) fsTnil)))))) (none fsPR) :=
+  fv_reject_short_asm zero one (fsTcons (fsTnum zero) (fsTcons (fsTnum zero) (fsTcons (fsTnum zero) fsTnil))) decide
+# Concrete instance of fv_reject_fence_suffix: `F F` lexes to F followed by
+# the nonempty suffix [F].
+theorem fv_ex_fence : Eq fsOS (fsParse fvMalformed) (none Stmt) :=
+  fv_reject_fence_suffix fvMalformed (fsTcons (fsTkw fsKF) fsTnil) (eq_refl (fsLex fvMalformed))
+    (fun (e : Eq fsTL (fsTcons (fsTkw fsKF) fsTnil) fsTnil) => e (fun (l : fsTL) => Not (Holds (fsIsTNil l))) holds_no decide)
+
+# ---------------------------------------------------------------------------
+# Lean `front_total_with_end` / `front_total`: no parse hypothesis. The
+# machine always stops with the transducer's output and the end pointer.
+def fvS0 : NList -> fsSX := fun (cs : NList) => pair fsON fsX (none Nat) (fsX0 nil)
+def FvEnd : Nat -> NList -> MSt -> Prop := fun (inn : Nat) (cs : NList) (z : MSt) =>
+  And (fmAt (smem z) inn (fsXOut (fsFin cs (fvS0 cs)))) (Eq Nat (sregs z two) (add inn (fsLen (fsXOut (fsFin cs (fvS0 cs))))))
+theorem fv_rep_end {inn : Nat} {acc : fsON} {x : fsX} {st : MSt} (hr : FmRep inn acc x st) :
+    And (fmAt (smem st) inn (fsXOut x)) (Eq Nat (sregs st two) (add inn (fsLen (fsXOut x)))) :=
+  hr (And (fmAt (smem st) inn (fsXOut x)) (Eq Nat (sregs st two) (add inn (fsLen (fsXOut x))))) (fun (hv : Eq Nat (sregs st four) (fsGetD0 acc)) (hh : Eq Nat (sregs st five) (fmHas acc)) (hk : Eq Nat (sregs st six) (fmXK x))
+    (hz : Eq Nat (sregs st seven) (fmXZ x)) (zle : Le (fmXZ x) one) (h1 : Eq Nat (sregs st eight) one)
+    (hq : Eq Nat (sregs st two) (add inn (fsLen (fsXOut x)))) (ho : fmAt (smem st) inn (fsXOut x)) =>
+      @and_intro (fmAt (smem st) inn (fsXOut x)) (Eq Nat (sregs st two) (add inn (fsLen (fsXOut x)))) ho hq)
+def FvExG : Nat -> NList -> MSt -> NList -> Prop := fun (inn : Nat) (cs : NList) (st : MSt) (rest : NList) =>
+  forall (n : Nat) (acc : fsON) (x : fsX), FmInvW inn cs n st rest acc x -> Eq Nat (sregs st three) zero -> Runs fmBody st (FvEnd inn cs)
+theorem fv_exit (inn : Nat) (cs : NList) (st : MSt) : forall (rest : NList), FvExG inn cs st rest :=
+  fsNInd (FvExG inn cs st)
+    (fun (n : Nat) (acc : fsON) (x : fsX) (w : FmInvW inn cs n st nil acc x) (h0 : Eq Nat (sregs st three) zero) =>
+      w (Runs fmBody st (FvEnd inn cs)) (fun (a1 : Eq Nat zero n) (a2 : Truth) (a3 : fmAt (smem st) (sregs st one) (fmTxt nil)) (a4 : Lt (add (sregs st one) zero) inn)
+          (a5 : Eq Nat (sregs st three) zero) (hr : FmRep inn acc x st) (hf : Eq fsX (fsFin nil (pair fsON fsX acc x)) (fsFin cs (fvS0 cs))) =>
+        @runs_lf fmBody st (FvEnd inn cs) fmYes
+          (@eq_subst fsX (fsFin nil (pair fsON fsX acc x)) (fsFin cs (fvS0 cs))
+            (fun (y : fsX) => And (fmAt (smem (fmRun fmBody st)) inn (fsXOut y)) (Eq Nat (sregs (fmRun fmBody st) two) (add inn (fsLen (fsXOut y))))) hf
+            (@fv_rep_end inn (fst fsON fsX (fsCharStep zero (pair fsON fsX acc x))) (snd fsON fsX (fsCharStep zero (pair fsON fsX acc x))) (fmRun fmBody st)
+              (@and_left (FmRep inn (fst fsON fsX (fsCharStep zero (pair fsON fsX acc x))) (snd fsON fsX (fsCharStep zero (pair fsON fsX acc x))) (fmRun fmBody st))
+                (FmFr inn st (fmRun fmBody st)) (fm_body inn zero acc x st hr h0))))))
+    (fun (c : Nat) (t : NList) (ih : FvExG inn cs st t) (n : Nat) (acc : fsON) (x : fsX) (w : FmInvW inn cs n st (cons c t) acc x) (h0 : Eq Nat (sregs st three) zero) =>
+      w (Runs fmBody st (FvEnd inn cs)) (fun (a1 : Eq Nat (succ (fsLen t)) n) (a2 : And (Not (Eq Nat c zero)) (fmNZ t)) (a3 : fmAt (smem st) (sregs st one) (fmTxt (cons c t)))
+          (a4 : Lt (add (sregs st one) (succ (fsLen t))) inn) (a5 : Eq Nat (sregs st three) c) (hr : FmRep inn acc x st)
+          (hf : Eq fsX (fsFin (cons c t) (pair fsON fsX acc x)) (fsFin cs (fvS0 cs))) =>
+        @and_left (Not (Eq Nat c zero)) (fmNZ t) a2 (@eq_trans Nat c (sregs st three) zero (@eq_symm Nat (sregs st three) c a5) h0) (Runs fmBody st (FvEnd inn cs))))
+def FvLQ : Nat -> NList -> MSt -> Prop := fun (inn : Nat) (cs : NList) (z : MSt) => Runs fmBody z (FvEnd inn cs)
+# **Lean `front_total_with_end`**, for every placement.
+theorem fv_front_total_with_end (txt inn : Nat) (cs : NList) (hz : fmNZ cs)
+    (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) : Runs (fmFront txt inn) st (FvEnd inn cs) :=
+  @runs_seq (fmInit txt inn) (sseq (swhile three fmLoopB) fmBody) st (FvEnd inn cs) (FmInv inn cs (fsLen cs))
+    (@runs_lf (fmInit txt inn) st (FmInv inn cs (fsLen cs)) fmYes (fm_init txt inn cs hz st hin hlen))
+    (fun (m : MSt) (hm : FmInv inn cs (fsLen cs) m) =>
+      @runs_seq (swhile three fmLoopB) fmBody m (FvEnd inn cs) (FvLQ inn cs)
+        (@runs_loop three fmLoopB (FmInv inn cs) (FvLQ inn cs)
+          (fun (n : Nat) (z : MSt) (hi : FmInv inn cs n z) (h0 : Eq Nat (sregs z three) zero) =>
+            @fm_inv_elim inn cs n z (FvLQ inn cs z) hi (fun (rest : NList) (acc : fsON) (x : fsX) (w : FmInvW inn cs n z rest acc x) =>
+              fv_exit inn cs z rest n acc x w h0))
+          (fun (n : Nat) (z : MSt) (hi : FmInv inn cs n z) (nz : Not (Eq Nat (sregs z three) zero)) =>
+            @fm_inv_elim inn cs n z (Runs fmLoopB z (FmInv inn cs (pred n))) hi (fun (rest : NList) (acc : fsON) (x : fsX) (w : FmInvW inn cs n z rest acc x) =>
+              fm_step inn cs z rest n acc x w nz))
+          (fun (n : Nat) (z : MSt) (hi : FmInv inn cs n z) (nz : Not (Eq Nat (sregs z three) zero)) =>
+            @fm_inv_elim inn cs n z (Not (Eq Nat n zero)) hi (fun (rest : NList) (acc : fsON) (x : fsX) (w : FmInvW inn cs n z rest acc x) =>
+              fm_pos inn cs z rest n acc x w nz))
+          (fsLen cs) m hm)
+        (fun (m2 : MSt) (q : FvLQ inn cs m2) => q))
+
+# Runs is monotone in the postcondition (Lean `Runs.mono`).
+theorem fv_runs_mono {s : Stmt} {st : MSt} {P Q : MSt -> Prop} (h : Runs s st P) (f : forall (z : MSt), P z -> Q z) : Runs s st Q :=
+  h (Runs s st Q) (fun (z : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval s st z c) (P z))) =>
+    x (Runs s st Q) (fun (c : Cost) (y : And (Eval s st z c) (P z)) =>
+      @ex_intro MSt (fun (z2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval s st z2 c2) (Q z2))) z
+        (@ex_intro Cost (fun (c2 : Cost) => And (Eval s st z c2) (Q z)) c
+          (@and_intro (Eval s st z c) (Q z) (@and_left (Eval s st z c) (P z) y) (f z (@and_right (Eval s st z c) (P z) y))))))
+# **Lean `front_total`**.
+theorem fv_front_total (txt inn : Nat) (cs : NList) (hz : fmNZ cs)
+    (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (fmFront txt inn) st (fun (z : MSt) => fmAt (smem z) inn (fsXOut (fsFin cs (fvS0 cs)))) :=
+  @fv_runs_mono (fmFront txt inn) st (FvEnd inn cs) (fun (z : MSt) => fmAt (smem z) inn (fsXOut (fsFin cs (fvS0 cs))))
+    (fv_front_total_with_end txt inn cs hz st hin hlen)
+    (fun (z : MSt) (h : FvEnd inn cs z) => @and_left (fmAt (smem z) inn (fsXOut (fsFin cs (fvS0 cs)))) (Eq Nat (sregs z two) (add inn (fsLen (fsXOut (fsFin cs (fvS0 cs)))))) h)
+
+# fmAt of an append gives fmAt of the prefix (Lean `At_append.mp`, left part).
+def FvAP : NList -> Prop := fun (xs : NList) => forall (m : Nat -> Nat) (a : Nat) (ys : NList), fmAt m a (kaApp xs ys) -> fmAt m a xs
+theorem fv_at_pre : forall (xs : NList), FvAP xs :=
+  fsNInd FvAP (fun (m : Nat -> Nat) (a : Nat) (ys : NList) (h : fmAt m a ys) => truth)
+    (fun (x : Nat) (t : NList) (ih : FvAP t) (m : Nat -> Nat) (a : Nat) (ys : NList) (h : And (Eq Nat (m a) x) (fmAt m (succ a) (kaApp t ys))) =>
+      @and_intro (Eq Nat (m a) x) (fmAt m (succ a) t) (@and_left (Eq Nat (m a) x) (fmAt m (succ a) (kaApp t ys)) h)
+        (ih m (succ a) ys (@and_right (Eq Nat (m a) x) (fmAt m (succ a) (kaApp t ys)) h)))
+
+# **Lean `malformed_compiles`**: the malformed text `F F` still reaches a
+# compiled single fence, for any placement with txt + 3 < inn and any compiler
+# meeting the spec (Lean's CompilerSpec is FmCompSpec IN OUT (assemble . compile)).
+theorem fv_malformed_compiles (txt inn out : Nat) (img : Stmt -> NList) (p : Stmt) (hp : FmCompSpec inn out img p)
+    (st : MSt) (hin : fmAt (smem st) txt (fmTxt fvMalformed)) (hlen : Lt (add txt three) inn) :
+    Runs (sseq (fmFront txt inn) p) st (fun (z : MSt) => fmAt (smem z) out (img (sbasic fence))) :=
+  @runs_seq (fmFront txt inn) p st (fun (z : MSt) => fmAt (smem z) out (img (sbasic fence))) (FmOutP inn (sbasic fence))
+    (@fv_runs_mono (fmFront txt inn) st (fun (z : MSt) => fmAt (smem z) inn (fsXOut (fsFin fvMalformed (fvS0 fvMalformed)))) (FmOutP inn (sbasic fence))
+      (fv_front_total txt inn fvMalformed (fm_nzb fvMalformed decide) st hin hlen)
+      (fun (z : MSt) (h : fmAt (smem z) inn (kaApp (fsSer (sbasic fence)) (fsSer (sbasic fence)))) => fv_at_pre (fsSer (sbasic fence)) (smem z) inn (fsSer (sbasic fence)) h))
+    (fun (m : MSt) (h : FmOutP inn (sbasic fence) m) => hp (sbasic fence) m h)
