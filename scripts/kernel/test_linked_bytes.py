@@ -972,6 +972,29 @@ class LinkedBytes(unittest.TestCase):
             ('BindJobJudgment', 'BindJobJudgment', 'data table saved log size S',
              'data table source log size S', 'bvCollected')])
 
+    def test_entry_endpoints(self):
+        # The same sector count must reach the comparison. Substituting
+        # the earlier price for the row count is a legal word operation.
+        bad = ('BindMain', 'sectors = call bindProgram s records count',
+               'sectors = call bindProgram s records priced')
+        wrong = ('BindCommandBlockFlow', 'use_bindProgram in_s in_records v_count20',
+                 'use_bindProgram in_s in_records v_priced26')
+        main = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchFlow_bindMain_direct', 'ArchLaw_bcPublish', 'ArchLaw_dpJourney'])
+        main('ArchFlow_bindMain_direct', bad)
+        main('bcPublish', bad, wrong)
+        main('dpFold', ('BindBeforeFold', 'last work sectors q y s', 'last work priced q y s'))
+        main('dpCover', ('BindBeforeEarn', 'batch v suffix P', 'batch u suffix P'))
+        main('dpPrepare', ('BindBeforePrepared', 'batch initial route P', 'batch s route P'))
+        review = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_dpCommand', 'ArchLaw_byChecks'])
+        review('dpExecute', wrong)
+        review('dpExecute', ('BindBeforeOrder', 'bad direct initial v ni exit',
+                            'bad direct opened v ni exit'))
+        review('dpExecute', ('BindBeforeOrder', 'use sectors priced q y s x t w u',
+                            'use sectors priced q y t x t w u'))
+        review('dpTailProof', ('BindBeforeTail', 'z result u v ru', 'z result u t ru'))
+
     def test_review_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindReview'), [
             'ArchLaw_brReview', 'ArchLaw_byReviewed', 'ArchLaw_byPublication', 'ArchLaw_byChecks'])

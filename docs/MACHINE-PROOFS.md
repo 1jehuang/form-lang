@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-161 `law` proofs, including properties of **those same definitions**.
+163 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -950,8 +950,26 @@ writes and accepted frame effects holds at the state passed to
 `bgFinish`. This includes the wait on a full queue, all 17 review calls
 and the drain. `boJoin` applies the result to the same run as the
 receipts and the output, not another accepting execution.
-The schedule describes the queue events supplied by
-the caller; it is not a count of the calls inside opaque subprocedures.
+[dpCommand](../scripts/kernel/machine/BindBeforeProof.form) also starts
+at the initial state of this invocation, before the context store. It
+retains the argument branch, file, input and fee calls, both passes,
+the two intervening stores, the charge and row checks, and the path
+through sector construction and comparison. The comparison ends at the
+same state where review begins. The proof rules out status zero on each
+diagnostic and failure path.
+
+[dpJourney](../scripts/kernel/machine/BindBeforeRoute.form) concatenates
+those cuts. Given local decompositions of the called services into
+private edits, waits, drains and submissions, it derives the forward
+heap history and backward queue route from the same endpoints. The
+review's batch guarantee then supplies the jobs held at program entry
+and a walk in which every eligible explicit submission has a receipt
+for its source at submission time. Private edits must preserve the queue
+and the protected heap. The [local contracts](../scripts/kernel/machine/BindBeforeFold.form)
+are premises on service executions, not a count of the submissions made
+inside each opaque handler. `test_entry_endpoints` changes the actual
+program count, the argument and review states, the comparison operand,
+the point where a ticket is charged and the command's return state.
 `test_prior_submissions` rejects a different end state, a changed
 operand, or the source from a later snapshot. Premises include word equality,
 nonwrapping slot layout, byte and word load/store laws, disjoint buffers
@@ -1078,7 +1096,7 @@ file, log length, actual reply and memory effect. Private steps cover
 scratch stores and node allocations, not arbitrary changes to protected
 words. [boActual](../scripts/kernel/machine/BindProducers.form) applies
 this result to the parent word view. It requires a clean start, the
-preceding submission trace, disjoint queue fields, per-frame effects
+preceding trace supplied by `dpJourney`, disjoint queue fields, frame effects
 and private steps up to the resume image. `test_writer_history` changes
 store destinations, induction states and endpoints after re-pinning.
 

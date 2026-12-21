@@ -1,0 +1,38 @@
+import BindBeforeFail
+
+# A call cannot accept if every continuation refuses in every state.
+theorem dpRefusalCall (V S : Type1) (z : V) (op : BXRel V S) (next : V -> BXCode V S)
+    (stop : forall (v : V), dpNo V S z (next v)) : dpNo V S z (bxUse V S op next) :=
+  fun (P : Prop) (yes : BYStatus V S z (bxUse V S op next)) =>
+    yes P (fun (s t : S) (run : bxRun V S (bxUse V S op next) s z t) =>
+      run P (fun (v : V) (b : S) (reply : op s v b) (tail : bxRun V S (next v) b z t) =>
+        stop v P (fun (Q : Prop) (k : forall (i j : S), bxRun V S (next v) i z j -> Q) => k b t tail)))
+
+theorem dpRefuse : DPRefuse :=
+  fun (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (get : S -> V -> V -> V) (print digits char : V -> V -> BXRel V S)
+    (emit : V -> V -> V -> BXRel V S) (drain : BXRel V S) (work report invalid mismatch : V) =>
+  let fail := dpReject V S lit drain;
+  let error := dpError V S lit sat char emit fail report;
+  let z := lit bvZero;
+  let no := dpNo V S z;
+  let call := dpRefusalCall V S z;
+  fun (diff : BCDiff V (lit bvOne) z) (P : Prop)
+    (k : no fail -> no (dpInvalid V S print error report invalid) ->
+     no (dpMismatch V S lit get print digits error work report mismatch) -> P) =>
+  let refused := call drain (fun (d : V) => bxReturn V S (lit bvOne)) (fun (d : V) (Q : Prop)
+    (yes : BYStatus V S z (bxReturn V S (lit bvOne))) =>
+    yes Q (fun (s t : S) (post : bxPost V S z t s (lit bvOne)) =>
+      post Q (fun (same : BCIdent S s t) => diff Q)));
+  let diagnostic := fun (p : V) => call (char p (lit bvTen))
+    (fun (end : V) => bxUse V S (emit (lit bvTwo) report (sat end report)) (fun (status : V) => fail))
+    (fun (end : V) => call (emit (lit bvTwo) report (sat end report))
+      (fun (status : V) => fail) (fun (status : V) => refused));
+  let afterPrint := fun (p : V) => bxRead V S get work (lit bpSlotsWord) (fun (n : V) =>
+    bxUse V S (digits p n) error);
+  k refused (call (print report invalid) error diagnostic)
+    (call (print report mismatch) afterPrint (fun (p : V) (Q : Prop) (yes : BYStatus V S z (afterPrint p)) =>
+      yes Q (fun (s t : S) (run : bxRun V S (afterPrint p) s z t) =>
+        let op := digits p (get s work (lit bpSlotsWord));
+        call op error diagnostic Q (fun (R : Prop)
+          (use : forall (i j : S), bxRun V S (bxUse V S op error) i z j -> R) => use s t run))))
