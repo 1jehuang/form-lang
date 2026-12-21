@@ -1,0 +1,224 @@
+# Port of FormLang/Backend/X64GuestLow.lean, part one: the low body machine.
+# Lean `rise mem x` (shifted direct-map device) is the relation GbSh k M x y:
+# every register of y has the value of x's, plus k on RSI (Lean KBASE/8),
+# equal flags, y's memory is M and y runs at CPL 0. Lean `plain` is gbPlain;
+# Lean `commute`/`block` are gb_commute/gb_block. Lean `Hit` without the
+# identity-frame conjunct of X64DispatchLow is GbHit; gb_load is the CPL 3
+# read through a cached user translation (Lean `read`).
+import X64DispatchLow
+import NatLin
+
+def gbR6 : N := n0 (n1 (n1 nz))
+def gbSh : Nat -> N -> Nat -> Nat := fun (k : Nat) (q : N) (n : Nat) => pick Nat (neq q gbR6) (add k n) n
+def GbShR : Nat -> XSt -> XSt -> Prop := fun (k : Nat) (x y : XSt) => forall (q : N), Eq Nat (val (xr y q)) (gbSh k q (val (xr x q)))
+def GbSh : Nat -> X86Mem -> XSt -> XSt -> Prop := fun (k : Nat) (M : X86Mem) (x y : XSt) => forall (X : Prop),
+  (GbShR k x y -> Eq Bit (xcf y) (xcf x) -> Eq Bit (xzf y) (xzf x) -> Eq X86Mem (mmem (xm y)) M -> Eq N (cpl (xm y)) nz -> X) -> X
+theorem gb_mksh {k : Nat} {M : X86Mem} {x y : XSt} (a : GbShR k x y) (b : Eq Bit (xcf y) (xcf x)) (c : Eq Bit (xzf y) (xzf x))
+    (d : Eq X86Mem (mmem (xm y)) M) (e : Eq N (cpl (xm y)) nz) : GbSh k M x y :=
+  fun (X : Prop) (f : GbShR k x y -> Eq Bit (xcf y) (xcf x) -> Eq Bit (xzf y) (xzf x) -> Eq X86Mem (mmem (xm y)) M -> Eq N (cpl (xm y)) nz -> X) => f a b c d e
+# Lean `fixed y = fixed x` on the low side: translation context and memory.
+def GbFx : XSt -> XSt -> Prop := fun (x v : XSt) => And (Stable x v) (Eq X86Mem (mmem (xm v)) (mmem (xm x)))
+theorem gb_fx_refl (x : XSt) : GbFx x x :=
+  @and_intro (Stable x x) (Eq X86Mem (mmem (xm x)) (mmem (xm x)))
+    (@stable_i x x (eq_refl (tlb (xm x))) (eq_refl (cr3 (xm x))) (eq_refl (cpl (xm x))) (eq_refl (smap (xm x))) (eq_refl (ac (xm x))) (eq_refl (pkru (xm x))))
+    (eq_refl (mmem (xm x)))
+theorem gb_fx_trans {x u v : XSt} (a : GbFx x u) (b : GbFx u v) : GbFx x v :=
+  @and_intro (Stable x v) (Eq X86Mem (mmem (xm v)) (mmem (xm x)))
+    (@stable_trans x u v (@and_left (Stable x u) (Eq X86Mem (mmem (xm u)) (mmem (xm x))) a) (@and_left (Stable u v) (Eq X86Mem (mmem (xm v)) (mmem (xm u))) b))
+    (@eq_trans X86Mem (mmem (xm v)) (mmem (xm u)) (mmem (xm x)) (@and_right (Stable u v) (Eq X86Mem (mmem (xm v)) (mmem (xm u))) b) (@and_right (Stable x u) (Eq X86Mem (mmem (xm u)) (mmem (xm x))) a))
+
+# Bit facts.
+theorem gb_notb (b : Bit) : Holds (notB b) -> Eq Bit b no :=
+  bitInd (fun (z : Bit) => Holds (notB z) -> Eq Bit z no) (fun (h : Holds no) => holds_no h (Eq Bit yes no)) (fun (h : Holds yes) => eq_refl no) b
+theorem gb_andl (a b : Bit) : Holds (andB a b) -> Holds a :=
+  bitInd (fun (z : Bit) => Holds (andB z b) -> Holds z) (fun (h : Holds b) => eq_refl yes) (fun (h : Holds no) => h) a
+theorem gb_andr (a b : Bit) : Holds (andB a b) -> Holds b :=
+  bitInd (fun (z : Bit) => Holds (andB z b) -> Holds b) (fun (h : Holds b) => h) (fun (h : Holds no) => holds_no h (Holds b)) a
+theorem gb_beqb (a : Bit) : forall (b : Bit), Holds (beqB a b) -> Eq Bit a b :=
+  bitInd (fun (z : Bit) => forall (b : Bit), Holds (beqB z b) -> Eq Bit z b)
+    (fun (b : Bit) (h : Holds b) => @eq_symm Bit b yes h)
+    (fun (b : Bit) => bitInd (fun (w : Bit) => Holds (beqB no w) -> Eq Bit no w) (fun (h : Holds no) => holds_no h (Eq Bit no yes)) (fun (h : Holds yes) => eq_refl no) b)
+    a
+
+# A register update on both sides.
+theorem gb_bit_ne (q d : N) (h : Holds (neq q d)) : Eq Bit (neq q gbR6) (neq d gbR6) := neq_bit q d gbR6 (neq_sound q d h)
+theorem gb_set {k : Nat} {x y : XSt} (d vx vy : N) (h : GbShR k x y) (hv : Eq Nat (val vy) (gbSh k d (val vx))) : GbShR k (xset x d vx) (xset y d vy) :=
+  fun (q : N) =>
+    bitInd (fun (z : Bit) => Eq Bit (neq q d) z -> Eq Nat (val (pick N z vy (xr y q))) (gbSh k q (val (pick N z vx (xr x q)))))
+      (fun (e : Eq Bit (neq q d) yes) =>
+        @eq_subst Bit (neq d gbR6) (neq q gbR6) (fun (z : Bit) => Eq Nat (val vy) (pick Nat z (add k (val vx)) (val vx)))
+          (@eq_symm Bit (neq q gbR6) (neq d gbR6) (gb_bit_ne q d e)) hv)
+      (fun (e : Eq Bit (neq q d) no) => h q)
+      (neq q d) (eq_refl (neq q d))
+theorem gb_sh_no (k : Nat) (q : N) (n : Nat) (h : Eq Bit (neq q gbR6) no) : Eq Nat (gbSh k q n) n :=
+  @eq_subst Bit no (neq q gbR6) (fun (z : Bit) => Eq Nat (pick Nat z (add k n) n) n) (@eq_symm Bit (neq q gbR6) no h) (eq_refl n)
+theorem gb_vno {k : Nat} {x y : XSt} (h : GbShR k x y) (q : N) (hq : Eq Bit (neq q gbR6) no) : Eq Nat (val (xr y q)) (val (xr x q)) :=
+  @eq_trans Nat (val (xr y q)) (gbSh k q (val (xr x q))) (val (xr x q)) (h q) (gb_sh_no k q (val (xr x q)) hq)
+
+theorem gb_r {k : Nat} {M : X86Mem} {x y : XSt} (h : GbSh k M x y) : GbShR k x y :=
+  h (GbShR k x y) (fun (a : GbShR k x y) (b : Eq Bit (xcf y) (xcf x)) (c : Eq Bit (xzf y) (xzf x)) (d : Eq X86Mem (mmem (xm y)) M) (e : Eq N (cpl (xm y)) nz) => a)
+theorem gb_cf {k : Nat} {M : X86Mem} {x y : XSt} (h : GbSh k M x y) : Eq Bit (xcf y) (xcf x) :=
+  h (Eq Bit (xcf y) (xcf x)) (fun (a : GbShR k x y) (b : Eq Bit (xcf y) (xcf x)) (c : Eq Bit (xzf y) (xzf x)) (d : Eq X86Mem (mmem (xm y)) M) (e : Eq N (cpl (xm y)) nz) => b)
+theorem gb_zf {k : Nat} {M : X86Mem} {x y : XSt} (h : GbSh k M x y) : Eq Bit (xzf y) (xzf x) :=
+  h (Eq Bit (xzf y) (xzf x)) (fun (a : GbShR k x y) (b : Eq Bit (xcf y) (xcf x)) (c : Eq Bit (xzf y) (xzf x)) (d : Eq X86Mem (mmem (xm y)) M) (e : Eq N (cpl (xm y)) nz) => c)
+theorem gb_m {k : Nat} {M : X86Mem} {x y : XSt} (h : GbSh k M x y) : Eq X86Mem (mmem (xm y)) M :=
+  h (Eq X86Mem (mmem (xm y)) M) (fun (a : GbShR k x y) (b : Eq Bit (xcf y) (xcf x)) (c : Eq Bit (xzf y) (xzf x)) (d : Eq X86Mem (mmem (xm y)) M) (e : Eq N (cpl (xm y)) nz) => d)
+theorem gb_cpl {k : Nat} {M : X86Mem} {x y : XSt} (h : GbSh k M x y) : Eq N (cpl (xm y)) nz :=
+  h (Eq N (cpl (xm y)) nz) (fun (a : GbShR k x y) (b : Eq Bit (xcf y) (xcf x)) (c : Eq Bit (xzf y) (xzf x)) (d : Eq X86Mem (mmem (xm y)) M) (e : Eq N (cpl (xm y)) nz) => e)
+
+# Register write plus flag write on both sides (Lean rise_set).
+theorem gb_cs {k : Nat} {M : X86Mem} {x y : XSt} (h : GbSh k M x y) (d vx vy : N) (hv : Eq Nat (val vy) (gbSh k d (val vx)))
+    (cx zx cy zy : Bit) (ec : Eq Bit cy cx) (ez : Eq Bit zy zx) :
+    And (GbSh k M (wflags (xset x d vx) cx zx) (wflags (xset y d vy) cy zy)) (GbFx x (wflags (xset x d vx) cx zx)) :=
+  @and_intro (GbSh k M (wflags (xset x d vx) cx zx) (wflags (xset y d vy) cy zy)) (GbFx x (wflags (xset x d vx) cx zx))
+    (@gb_mksh k M (wflags (xset x d vx) cx zx) (wflags (xset y d vy) cy zy) (@gb_set k x y d vx vy (@gb_r k M x y h) hv) ec ez (@gb_m k M x y h) (@gb_cpl k M x y h))
+    (gb_fx_refl x)
+
+theorem gb_lea_v (k : Nat) (d a : N) (n m : Nat) (e : Eq Bit (neq d gbR6) (neq a gbR6)) : Eq Nat (add (gbSh k a n) m) (gbSh k d (add n m)) :=
+  @eq_subst Bit (neq a gbR6) (neq d gbR6) (fun (z : Bit) => Eq Nat (add (pick Nat (neq a gbR6) (add k n) n) m) (pick Nat z (add k (add n m)) (add n m)))
+    (@eq_symm Bit (neq d gbR6) (neq a gbR6) e)
+    (bitInd (fun (z : Bit) => Eq Nat (add (pick Nat z (add k n) n) m) (pick Nat z (add k (add n m)) (add n m))) (add_assoc k n m) (eq_refl (add n m)) (neq a gbR6))
+theorem gb_wsub_p (a b : N) : Eq Nat (val (nsub (nadd a (nmul W64 b)) b)) (natSub (add (val a) (mul (val W64) (val b))) (val b)) :=
+  @eq_trans Nat (val (nsub (nadd a (nmul W64 b)) b)) (natSub (val (nadd a (nmul W64 b))) (val b)) (natSub (add (val a) (mul (val W64) (val b))) (val b))
+    (nsub_sound (nadd a (nmul W64 b)) b)
+    (@eq_congr Nat Nat (val (nadd a (nmul W64 b))) (add (val a) (mul (val W64) (val b))) (fun (z : Nat) => natSub z (val b))
+      (@eq_trans Nat (val (nadd a (nmul W64 b))) (add (val a) (val (nmul W64 b))) (add (val a) (mul (val W64) (val b))) (nadd_sound a (nmul W64 b))
+        (@eq_congr Nat Nat (val (nmul W64 b)) (mul (val W64) (val b)) (fun (z : Nat) => add (val a) z) (nmul_sound W64 b))))
+theorem gb_wsub (a b c d : N) (e1 : Eq Nat (val a) (val c)) (e2 : Eq Nat (val b) (val d)) : Eq Nat (val (wsub a b)) (val (wsub c d)) :=
+  lowK_resp u64 (nsub (nadd a (nmul W64 b)) b) (nsub (nadd c (nmul W64 d)) d)
+    (@eq_trans Nat (val (nsub (nadd a (nmul W64 b)) b)) (natSub (add (val a) (mul (val W64) (val b))) (val b)) (val (nsub (nadd c (nmul W64 d)) d)) (gb_wsub_p a b)
+      (@eq_subst Nat (val c) (val a) (fun (z : Nat) => Eq Nat (natSub (add z (mul (val W64) (val b))) (val b)) (val (nsub (nadd c (nmul W64 d)) d))) (@eq_symm Nat (val a) (val c) e1)
+        (@eq_subst Nat (val d) (val b) (fun (w : Nat) => Eq Nat (natSub (add (val c) (mul (val W64) w)) w) (val (nsub (nadd c (nmul W64 d)) d))) (@eq_symm Nat (val b) (val d) e2)
+          (@eq_symm Nat (val (nsub (nadd c (nmul W64 d)) d)) (natSub (add (val c) (mul (val W64) (val d))) (val d)) (gb_wsub_p c d)))))
+theorem gb_xle (a b c d : N) (e1 : Eq Nat (val a) (val c)) (e2 : Eq Nat (val b) (val d)) : Eq Bit (xle a b) (xle c d) :=
+  @eq_trans Bit (xle a b) (leb (val a) (val b)) (xle c d) (xle_val a b)
+    (@eq_subst Nat (val c) (val a) (fun (z : Nat) => Eq Bit (leb z (val b)) (xle c d)) (@eq_symm Nat (val a) (val c) e1)
+      (@eq_subst Nat (val d) (val b) (fun (w : Nat) => Eq Bit (leb (val c) w) (xle c d)) (@eq_symm Nat (val b) (val d) e2)
+        (@eq_symm Bit (xle c d) (leb (val c) (val d)) (xle_val c d))))
+theorem gb_pick (Q : XSt -> XSt -> Prop) (a b c d : XSt) (h1 : Q a b) (h2 : Q c d) : forall (z : Bit), Q (pick XSt z a c) (pick XSt z b d) :=
+  bitInd (fun (z : Bit) => Q (pick XSt z a c) (pick XSt z b d)) h1 h2
+
+# Lean `plain`: instructions whose effect commutes with the RSI shift.
+def gbNo : N -> Bit := fun (q : N) => notB (neq q gbR6)
+def gbPlain : XI -> Bit := fun (i : XI) => xiRec (fun (i : XI) => Bit)
+  (fun (rd n : N) => gbNo rd)
+  (fun (rd a b : N) => andB (beqB (neq rd gbR6) (neq a gbR6)) (gbNo b))
+  (fun (rd b j : N) => no) (fun (rd ra : N) => no) (fun (ra rs : N) => no)
+  (fun (rd rs : N) => andB (gbNo rd) (gbNo rs))
+  (fun (rd : N) => gbNo rd)
+  (fun (rd rs : N) => andB (gbNo rd) (gbNo rs))
+  (fun (rd rs : N) => andB (gbNo rd) (gbNo rs))
+  (fun (r : N) => no) (fun (o : Int) => no) (fun (o : Int) => no)
+  (fun (r : N) => no) (fun (r : N) => no) no no
+  (fun (k rd ra : N) => no) (fun (k ra rs : N) => no) i
+def GbCM : Nat -> X86Mem -> XI -> Prop := fun (k : Nat) (M : X86Mem) (i : XI) =>
+  Holds (gbPlain i) -> forall (x y : XSt), GbSh k M x y -> And (GbSh k M (xexec1 i x) (xexec1 i y)) (GbFx x (xexec1 i x))
+def GbQ : Nat -> X86Mem -> XSt -> XSt -> XSt -> Prop := fun (k : Nat) (M : X86Mem) (x u v : XSt) => And (GbSh k M u v) (GbFx x u)
+theorem gb_movr_v {k : Nat} {x y : XSt} (h : GbShR k x y) (d a : N) (hd : Eq Bit (neq d gbR6) no) (ha : Eq Bit (neq a gbR6) no) :
+    Eq Nat (val (xr y a)) (gbSh k d (val (xr x a))) :=
+  @eq_trans Nat (val (xr y a)) (val (xr x a)) (gbSh k d (val (xr x a))) (@gb_vno k x y h a ha) (@eq_symm Nat (gbSh k d (val (xr x a))) (val (xr x a)) (gb_sh_no k d (val (xr x a)) hd))
+theorem gb_absurd {k : Nat} {M : X86Mem} (i : XI) (h : Holds no) : forall (x y : XSt), GbSh k M x y -> And (GbSh k M (xexec1 i x) (xexec1 i y)) (GbFx x (xexec1 i x)) :=
+  holds_no h (forall (x y : XSt), GbSh k M x y -> And (GbSh k M (xexec1 i x) (xexec1 i y)) (GbFx x (xexec1 i x)))
+theorem gb_commute (k : Nat) (M : X86Mem) : forall (i : XI), GbCM k M i :=
+  xiInd (GbCM k M)
+    (fun (d n : N) (p : Holds (gbNo d)) (x y : XSt) (h : GbSh k M x y) =>
+      @gb_cs k M x y h d n n (@eq_symm Nat (gbSh k d (val n)) (val n) (gb_sh_no k d (val n) (gb_notb (neq d gbR6) p))) (xcf x) (xzf x) (xcf y) (xzf y) (@gb_cf k M x y h) (@gb_zf k M x y h))
+    (fun (d a b : N) (p : Holds (andB (beqB (neq d gbR6) (neq a gbR6)) (gbNo b))) (x y : XSt) (h : GbSh k M x y) =>
+      @gb_cs k M x y h d (nadd (xr x a) (xr x b)) (nadd (xr y a) (xr y b))
+        (@eq_trans Nat (val (nadd (xr y a) (xr y b))) (add (val (xr y a)) (val (xr y b))) (gbSh k d (val (nadd (xr x a) (xr x b)))) (nadd_sound (xr y a) (xr y b))
+          (@eq_subst Nat (gbSh k a (val (xr x a))) (val (xr y a)) (fun (z : Nat) => Eq Nat (add z (val (xr y b))) (gbSh k d (val (nadd (xr x a) (xr x b)))))
+            (@eq_symm Nat (val (xr y a)) (gbSh k a (val (xr x a))) (@gb_r k M x y h a))
+            (@eq_subst Nat (val (xr x b)) (val (xr y b)) (fun (z : Nat) => Eq Nat (add (gbSh k a (val (xr x a))) z) (gbSh k d (val (nadd (xr x a) (xr x b)))))
+              (@eq_symm Nat (val (xr y b)) (val (xr x b)) (@gb_vno k x y (@gb_r k M x y h) b (gb_notb (neq b gbR6) (gb_andr (beqB (neq d gbR6) (neq a gbR6)) (gbNo b) p))))
+              (@eq_subst Nat (add (val (xr x a)) (val (xr x b))) (val (nadd (xr x a) (xr x b))) (fun (z : Nat) => Eq Nat (add (gbSh k a (val (xr x a))) (val (xr x b))) (gbSh k d z))
+                (@eq_symm Nat (val (nadd (xr x a) (xr x b))) (add (val (xr x a)) (val (xr x b))) (nadd_sound (xr x a) (xr x b)))
+                (gb_lea_v k d a (val (xr x a)) (val (xr x b)) (gb_beqb (neq d gbR6) (neq a gbR6) (gb_andl (beqB (neq d gbR6) (neq a gbR6)) (gbNo b) p)))))))
+        (xcf x) (xzf x) (xcf y) (xzf y) (@gb_cf k M x y h) (@gb_zf k M x y h))
+    (fun (d b j : N) (p : Holds no) => @gb_absurd k M (xleaS d b j) p)
+    (fun (d a : N) (p : Holds no) => @gb_absurd k M (xld d a) p)
+    (fun (a s : N) (p : Holds no) => @gb_absurd k M (xst a s) p)
+    (fun (d a : N) (p : Holds (andB (gbNo d) (gbNo a))) (x y : XSt) (h : GbSh k M x y) =>
+      @gb_cs k M x y h d (xr x a) (xr y a)
+        (@gb_movr_v k x y (@gb_r k M x y h) d a (gb_notb (neq d gbR6) (gb_andl (gbNo d) (gbNo a) p)) (gb_notb (neq a gbR6) (gb_andr (gbNo d) (gbNo a) p)))
+        (xcf x) (xzf x) (xcf y) (xzf y) (@gb_cf k M x y h) (@gb_zf k M x y h))
+    (fun (d : N) (p : Holds (gbNo d)) (x y : XSt) (h : GbSh k M x y) =>
+      @gb_cs k M x y h d nz nz (@eq_symm Nat (gbSh k d (val nz)) (val nz) (gb_sh_no k d (val nz) (gb_notb (neq d gbR6) p))) no yes no yes (eq_refl no) (eq_refl yes))
+    (fun (d a : N) (p : Holds (andB (gbNo d) (gbNo a))) (x y : XSt) (h : GbSh k M x y) =>
+      (fun (hd : Eq Bit (neq d gbR6) no) (ha : Eq Bit (neq a gbR6) no) =>
+        (fun (vd : Eq Nat (val (xr y d)) (val (xr x d))) (va : Eq Nat (val (xr y a)) (val (xr x a))) =>
+          (fun (ws : Eq Nat (val (wsub (xr y d) (xr y a))) (val (wsub (xr x d) (xr x a)))) =>
+            @gb_cs k M x y h d (wsub (xr x d) (xr x a)) (wsub (xr y d) (xr y a))
+              (@eq_trans Nat (val (wsub (xr y d) (xr y a))) (val (wsub (xr x d) (xr x a))) (gbSh k d (val (wsub (xr x d) (xr x a)))) ws
+                (@eq_symm Nat (gbSh k d (val (wsub (xr x d) (xr x a)))) (val (wsub (xr x d) (xr x a))) (gb_sh_no k d (val (wsub (xr x d) (xr x a))) hd)))
+              (notB (xle (xr x a) (xr x d))) (neq (wsub (xr x d) (xr x a)) nz) (notB (xle (xr y a) (xr y d))) (neq (wsub (xr y d) (xr y a)) nz)
+              (@eq_congr Bit Bit (xle (xr y a) (xr y d)) (xle (xr x a) (xr x d)) notB (gb_xle (xr y a) (xr y d) (xr x a) (xr x d) va vd))
+              (neq_bit (wsub (xr y d) (xr y a)) (wsub (xr x d) (xr x a)) nz ws))
+          (gb_wsub (xr y d) (xr y a) (xr x d) (xr x a) vd va))
+        (@gb_vno k x y (@gb_r k M x y h) d hd) (@gb_vno k x y (@gb_r k M x y h) a ha))
+      (gb_notb (neq d gbR6) (gb_andl (gbNo d) (gbNo a) p)) (gb_notb (neq a gbR6) (gb_andr (gbNo d) (gbNo a) p)))
+    (fun (d a : N) (p : Holds (andB (gbNo d) (gbNo a))) (x y : XSt) (h : GbSh k M x y) =>
+      @eq_subst Bit (xcf x) (xcf y) (fun (z : Bit) => GbQ k M x (pick XSt (xcf x) (xset x d (xr x a)) x) (pick XSt z (xset y d (xr y a)) y))
+        (@eq_symm Bit (xcf y) (xcf x) (@gb_cf k M x y h))
+        (gb_pick (GbQ k M x) (xset x d (xr x a)) (xset y d (xr y a)) x y
+          (@gb_cs k M x y h d (xr x a) (xr y a)
+            (@gb_movr_v k x y (@gb_r k M x y h) d a (gb_notb (neq d gbR6) (gb_andl (gbNo d) (gbNo a) p)) (gb_notb (neq a gbR6) (gb_andr (gbNo d) (gbNo a) p)))
+            (xcf x) (xzf x) (xcf y) (xzf y) (@gb_cf k M x y h) (@gb_zf k M x y h))
+          (@and_intro (GbSh k M x y) (GbFx x x) h (gb_fx_refl x)) (xcf x)))
+    (fun (r : N) (p : Holds no) => @gb_absurd k M (xtest r) p)
+    (fun (o : Int) (p : Holds no) => @gb_absurd k M (xjz o) p)
+    (fun (o : Int) (p : Holds no) => @gb_absurd k M (xjmp o) p)
+    (fun (r : N) (p : Holds no) => @gb_absurd k M (xpush r) p)
+    (fun (r : N) (p : Holds no) => @gb_absurd k M (xpop r) p)
+    (fun (p : Holds no) => @gb_absurd k M xret p)
+    (fun (p : Holds no) => @gb_absurd k M xmfence p)
+    (fun (c d a : N) (p : Holds no) => @gb_absurd k M (xldz c d a) p)
+    (fun (c a s : N) (p : Holds no) => @gb_absurd k M (xstn c a s) p)
+
+def gbAll : XL -> Bit := xlRec (fun (l : XL) => Bit) yes (fun (i : XI) (l : XL) (r : Bit) => andB (gbPlain i) r)
+def GbBlk : Nat -> X86Mem -> XL -> Prop := fun (k : Nat) (M : X86Mem) (L : XL) =>
+  Holds (gbAll L) -> forall (x y : XSt), GbSh k M x y -> And (GbSh k M (execL L x) (execL L y)) (GbFx x (execL L x))
+theorem gb_block (k : Nat) (M : X86Mem) : forall (L : XL), GbBlk k M L :=
+  xlInd (GbBlk k M)
+    (fun (p : Holds yes) (x y : XSt) (h : GbSh k M x y) => @and_intro (GbSh k M x y) (GbFx x x) h (gb_fx_refl x))
+    (fun (i : XI) (l : XL) (ih : GbBlk k M l) (p : Holds (andB (gbPlain i) (gbAll l))) (x y : XSt) (h : GbSh k M x y) =>
+      (fun (one : And (GbSh k M (xexec1 i x) (xexec1 i y)) (GbFx x (xexec1 i x))) =>
+        (fun (two : And (GbSh k M (execL l (xexec1 i x)) (execL l (xexec1 i y))) (GbFx (xexec1 i x) (execL l (xexec1 i x)))) =>
+          @and_intro (GbSh k M (execL l (xexec1 i x)) (execL l (xexec1 i y))) (GbFx x (execL l (xexec1 i x)))
+            (@and_left (GbSh k M (execL l (xexec1 i x)) (execL l (xexec1 i y))) (GbFx (xexec1 i x) (execL l (xexec1 i x))) two)
+            (@gb_fx_trans x (xexec1 i x) (execL l (xexec1 i x)) (@and_right (GbSh k M (xexec1 i x) (xexec1 i y)) (GbFx x (xexec1 i x)) one)
+              (@and_right (GbSh k M (execL l (xexec1 i x)) (execL l (xexec1 i y))) (GbFx (xexec1 i x) (execL l (xexec1 i x))) two)))
+        (ih (gb_andr (gbPlain i) (gbAll l) p) (xexec1 i x) (xexec1 i y) (@and_left (GbSh k M (xexec1 i x) (xexec1 i y)) (GbFx x (xexec1 i x)) one)))
+      (gb_commute k M i (gb_andl (gbPlain i) (gbAll l) p) x y h))
+
+# Lean `Hit` restricted to one address: a cached user read mapping for a.
+def GbHitF : XMSt -> N -> N -> Prop := fun (m : XMSt) (a f : N) =>
+  And (Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f)) (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes)
+def GbHit : XMSt -> N -> Prop := fun (m : XMSt) (a : N) => And (Eq Bit (xle KBASE a) no) (Ex N (GbHitF m a))
+theorem gb_trans {m : XMSt} {a : N} (h : GbHit m a) : Eq XR (xlate m a no) (mkXR (osn (phys m a)) (tlb m) zero (mmem m)) :=
+  h (Eq XR (xlate m a no) (mkXR (osn (phys m a)) (tlb m) zero (mmem m))) (fun (lo : Eq Bit (xle KBASE a) no) (ex : Ex N (GbHitF m a)) =>
+  ex (Eq XR (xlate m a no) (mkXR (osn (phys m a)) (tlb m) zero (mmem m))) (fun (f : N) (hf : GbHitF m a f) =>
+  hf (Eq XR (xlate m a no) (mkXR (osn (phys m a)) (tlb m) zero (mmem m))) (fun (lk : Eq ON (look (tlb m) (pcid m) (vpn a)) (osn f)) (al : Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) =>
+  @eq_subst N (nadd (fr f) (modP u12 a)) (phys m a) (fun (p : N) => Eq XR (xlate m a no) (mkXR (osn p) (tlb m) zero (mmem m)))
+    (@eq_symm N (phys m a) (nadd (fr f) (modP u12 a)) (hit_phys_f m a f lk))
+    (@eq_subst Bit no (xle KBASE a)
+      (fun (b : Bit) => Eq XR (pick XR b (mkXR (pick ON (isUser m) onn (osn (xsub a KBASE))) (tlb m) zero (mmem m))
+        (pick XR (hitOk m a no) (xlateHit m a no (ogetD (look (tlb m) (pcid m) (vpn a)) nz)) (xmiss m a no)))
+        (mkXR (osn (nadd (fr f) (modP u12 a))) (tlb m) zero (mmem m)))
+      (@eq_symm Bit (xle KBASE a) no lo) (dl_hit_xlate m a no f lk (eq_refl yes) al)))))
+theorem gb_load (s : XSt) (ra r a : N) (ea : Eq N (xr s ra) a) (h : GbHit (xm s) a) : LdP s ra r a :=
+  (fun (e : Eq XR (xlate (xm s) a no) (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s)))) =>
+      (@eq_subst N a (xr s ra) (fun (v : N) => Eq XSt (wxm s (scS (xrRec (fun (r2 : XR) => SC) (fun (o : ON) (tl : Tlb) (w : Nat) (m : X86Mem) =>
+          onRec (fun (o2 : ON) => SC)
+            (mkSC (wPsc (wMmem (wTlb (xm s) tl) m) (fillPsc (xm s) v)) (cv one zero zero zero zero w zero zero))
+            (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg (xm s) (xupd (mreg (xm s)) r (m pa))) tl) m) (fillPsc (xm s) v)) (dcAcc (xm s) v pa))
+              (cadd (cv one one one zero zero w zero zero) (cd (dcMiss (xm s) v pa)))) o) (xlate (xm s) v no)))) (DlLd s a (phys (xm s) a) r))
+        (@eq_symm N (xr s ra) a ea)
+      (@eq_subst XR (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s))) (xlate (xm s) a no)
+        (fun (R : XR) => Eq XSt (wxm s (scS (xrRec (fun (r2 : XR) => SC) (fun (o : ON) (tl : Tlb) (w : Nat) (m : X86Mem) =>
+          onRec (fun (o2 : ON) => SC)
+            (mkSC (wPsc (wMmem (wTlb (xm s) tl) m) (fillPsc (xm s) a)) (cv one zero zero zero zero w zero zero))
+            (fun (pa : N) => mkSC (wDc (wPsc (wMmem (wTlb (wMreg (xm s) (xupd (mreg (xm s)) r (m pa))) tl) m) (fillPsc (xm s) a)) (dcAcc (xm s) a pa))
+              (cadd (cv one one one zero zero w zero zero) (cd (dcMiss (xm s) a pa)))) o) R))) (DlLd s a (phys (xm s) a) r))
+        (@eq_symm XR (xlate (xm s) a no) (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s))) e)
+        (eq_refl (DlLd s a (phys (xm s) a) r)))))
+  (@gb_trans (xm s) a h)
