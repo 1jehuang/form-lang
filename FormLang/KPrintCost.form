@@ -1,0 +1,260 @@
+import KPrintRun
+# KPrintCost: port of the probe lower bound of
+# FormLang/Backend/X64KernelPrintCost.lean (Rival, distinguish, shorter,
+# must_read, longer, one_more, lower, inspect, depends, inspect_exact,
+# reference).
+#   KpRival p reads port: a competitor for printing the NUL-terminated string
+#     at p. Its output may depend only on the bytes it reads, and it must
+#     print the debugcon records of every literal that fits below 2^64.
+#     Memories are Nat-valued here. Every Lean (byte-valued) rival lifts to a
+#     Form rival with the same reads on byte memories by reducing values mod
+#     256, so kp_lower implies the Lean statement.
+#   kp_lower: every such rival reads at least len + 1 addresses on every
+#     literal input (Lean lower, a per-input bound, not only the worst case).
+#   kq_reference: the comparison class is inhabited by the total reference
+#     strategy kqInspect (Lean reference), so kp_lower is not vacuous.
+# PROVED, no axioms.
+def kpPacket : Nat -> List Nat := fun (b : Nat) => consL Nat kc3 (consL Nat kc1 (consL Nat zero (consL Nat b (nilL Nat))))
+def kpPackets : List Nat -> List Nat := fun (xs : List Nat) => flatMap Nat Nat kpPacket xs
+def KpDepends : (KpMem -> List Nat) -> (KpMem -> List Nat) -> Prop := fun (reads port : KpMem -> List Nat) =>
+  forall (m m2 : KpMem), (forall (a : Nat), Mem Nat a (reads m) -> Eq (Option Nat) (m2 a) (m a)) -> Eq (List Nat) (port m2) (port m)
+def KpCorrect : Nat -> (KpMem -> List Nat) -> Prop := fun (p : Nat) (port : KpMem -> List Nat) =>
+  forall (m : KpMem) (xs : List Nat), Lt (add p (kpLen xs)) (pow2 kc64) -> KpLit m xs p -> Eq (List Nat) (port m) (kpPackets xs)
+def KpRival : Nat -> (KpMem -> List Nat) -> (KpMem -> List Nat) -> Prop := fun (p : Nat) (reads port : KpMem -> List Nat) =>
+  And (KpDepends reads port) (KpCorrect p port)
+def kq4 : Nat -> Nat := fun (z : Nat) => succ (succ (succ (succ z)))
+def PkInjP : List Nat -> Prop := fun (xs : List Nat) => forall (ys : List Nat), Eq Nat (length Nat (kpPackets xs)) (length Nat (kpPackets ys)) -> Eq Nat (kpLen xs) (kpLen ys)
+theorem kq_pk_inj : forall (xs : List Nat), PkInjP xs :=
+  lind Nat (fun (xs : List Nat) => PkInjP xs)
+    (lind Nat (fun (ys : List Nat) => Eq Nat (length Nat (kpPackets (nilL Nat))) (length Nat (kpPackets ys)) -> Eq Nat (kpLen (nilL Nat)) (kpLen ys))
+      (fun (e : Eq Nat zero zero) => eq_refl zero)
+      (fun (y : Nat) (ys : List Nat) (ih : Eq Nat (length Nat (kpPackets (nilL Nat))) (length Nat (kpPackets ys)) -> Eq Nat (kpLen (nilL Nat)) (kpLen ys)) (e : Eq Nat zero (kq4 (length Nat (kpPackets ys)))) =>
+        zero_ne_succ (succ (succ (succ (length Nat (kpPackets ys))))) (Eq Nat zero (succ (kpLen ys))) e))
+    (fun (x : Nat) (xs : List Nat) (ih : PkInjP xs) =>
+      lind Nat (fun (ys : List Nat) => Eq Nat (length Nat (kpPackets (consL Nat x xs))) (length Nat (kpPackets ys)) -> Eq Nat (kpLen (consL Nat x xs)) (kpLen ys))
+        (fun (e : Eq Nat (kq4 (length Nat (kpPackets xs))) zero) => zero_ne_succ (succ (succ (succ (length Nat (kpPackets xs))))) (Eq Nat (succ (kpLen xs)) zero) (@eq_symm Nat (kq4 (length Nat (kpPackets xs))) zero e))
+        (fun (y : Nat) (ys : List Nat) (ih2 : Eq Nat (length Nat (kpPackets (consL Nat x xs))) (length Nat (kpPackets ys)) -> Eq Nat (kpLen (consL Nat x xs)) (kpLen ys)) (e : Eq Nat (kq4 (length Nat (kpPackets xs))) (kq4 (length Nat (kpPackets ys)))) =>
+          @eq_congr Nat Nat (kpLen xs) (kpLen ys) succ (ih ys
+            (succ_inj (length Nat (kpPackets xs)) (length Nat (kpPackets ys)) (succ_inj (succ (length Nat (kpPackets xs))) (succ (length Nat (kpPackets ys)))
+              (succ_inj (succ (succ (length Nat (kpPackets xs)))) (succ (succ (length Nat (kpPackets ys)))) (succ_inj (succ (succ (succ (length Nat (kpPackets xs))))) (succ (succ (succ (length Nat (kpPackets ys))))) e)))))))
+theorem kq_dist (p : Nat) (reads port : KpMem -> List Nat) (hr : KpRival p reads port) (m m2 : KpMem) (xs ys : List Nat)
+    (b1 : Lt (add p (kpLen xs)) (pow2 kc64)) (b2 : Lt (add p (kpLen ys)) (pow2 kc64)) (h1 : KpLit m xs p) (h2 : KpLit m2 ys p)
+    (diff : Not (Eq Nat (kpLen xs) (kpLen ys))) (same : forall (a : Nat), Mem Nat a (reads m) -> Eq (Option Nat) (m2 a) (m a)) : Falsity :=
+  have dep : Eq (List Nat) (port m2) (port m) := @and_left (KpDepends reads port) (KpCorrect p port) hr m m2 same;
+  have c1 : Eq (List Nat) (port m) (kpPackets xs) := @and_right (KpDepends reads port) (KpCorrect p port) hr m xs b1 h1;
+  have c2 : Eq (List Nat) (port m2) (kpPackets ys) := @and_right (KpDepends reads port) (KpCorrect p port) hr m2 ys b2 h2;
+  have e : Eq (List Nat) (kpPackets xs) (kpPackets ys) := @eq_trans (List Nat) (kpPackets xs) (port m) (kpPackets ys) (@eq_symm (List Nat) (port m) (kpPackets xs) c1) (@eq_trans (List Nat) (port m) (port m2) (kpPackets ys) (@eq_symm (List Nat) (port m2) (port m) dep) c2);
+  diff (kq_pk_inj xs ys (@eq_congr (List Nat) Nat (kpPackets xs) (kpPackets ys) (length Nat) e))
+theorem kq_dec : DecEq Nat beq := fun (a b : Nat) => @and_intro (Holds (beq a b) -> Eq Nat a b) (Eq Nat a b -> Holds (beq a b)) (beq_sound a b) (beq_complete a b)
+theorem kq_yes_no (b : Bit) (hy : Holds b) (hn : Same b no) : Falsity := yes_ne_no (@eq_trans Bit yes b no (@eq_symm Bit b yes hy) hn)
+theorem kq_beq_ne (x y : Nat) (h : Not (Eq Nat x y)) : Same (beq x y) no :=
+  bit_cases (beq x y) (Same (beq x y) no) (fun (hy : Same (beq x y) yes) => h (beq_sound x y hy) (Same (beq x y) no)) (fun (hn : Same (beq x y) no) => hn)
+theorem kq_not_mem (a : Nat) (l : List Nat) (hn : Same (elem Nat beq a l) no) (j : Nat) (hj : Mem Nat j l) : Not (Eq Nat j a) :=
+  fun (e : Eq Nat j a) => kq_yes_no (elem Nat beq a l) (mpr (Holds (elem Nat beq a l)) (Mem Nat a l) (mem_elem Nat beq kq_dec a l) (@eq_subst Nat j a (fun (z : Nat) => Mem Nat z l) e hj)) hn
+theorem kq_ne_succ_add (p k : Nat) : Not (Eq Nat p (succ (add p k))) :=
+  fun (e : Eq Nat p (succ (add p k))) => lt_irrefl (add p k) Falsity (@eq_subst Nat p (succ (add p k)) (fun (z : Nat) => Le z (add p k)) e (le_add_r p k))
+theorem kq_ne_lt (x p : Nat) (h : Le (succ p) x) : Not (Eq Nat x p) :=
+  fun (e : Eq Nat x p) => lt_irrefl p Falsity (@eq_subst Nat x p (fun (z : Nat) => Le (succ p) z) e h)
+def kqTrunc : KpMem -> Nat -> Nat -> Option Nat := fun (m : KpMem) (a j : Nat) => pick (Option Nat) (beq j a) (some Nat zero) (m j)
+def kpTake : Nat -> List Nat -> List Nat := natRec (fun (i : Nat) => List Nat -> List Nat) (fun (l : List Nat) => nilL Nat)
+  (fun (i : Nat) (r : List Nat -> List Nat) (l : List Nat) => lrec Nat (fun (l : List Nat) => List Nat) (nilL Nat) (fun (x : Nat) (xs : List Nat) (q : List Nat) => consL Nat x (r xs)) l)
+def ShortP : KpMem -> List Nat -> Prop := fun (m : KpMem) (xs : List Nat) => forall (p i : Nat), KpLit m xs p -> Lt i (kpLen xs) -> KpLit (kqTrunc m (add p i)) (kpTake i xs) p
+theorem kq_short_cons (m : KpMem) (b : Nat) (xs : List Nat) (ih : ShortP m xs) (p i : Nat) (hl : And (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))))) (hi : Lt i (succ (kpLen xs))) : KpLit (kqTrunc m (add p i)) (kpTake i (consL Nat b xs)) p :=
+      nat_cases i (fun (u : Nat) => Lt u (succ (kpLen xs)) -> KpLit (kqTrunc m (add p u)) (kpTake u (consL Nat b xs)) p)
+        (fun (h0 : Lt zero (succ (kpLen xs))) => pick_t (Option Nat) (beq p p) (some Nat zero) (m p) (beq_refl p))
+        (fun (k : Nat) (hk : Lt k (kpLen xs)) =>
+          @and_intro (Eq (Option Nat) (kqTrunc m (succ (add p k)) p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit (kqTrunc m (succ (add p k))) (kpTake k xs) (succ p))))
+            (@eq_trans (Option Nat) (kqTrunc m (succ (add p k)) p) (m p) (some Nat b) (pick_f (Option Nat) (beq p (succ (add p k))) (some Nat zero) (m p) (kq_beq_ne p (succ (add p k)) (kq_ne_succ_add p k)))
+              (@and_left (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))
+            (@and_intro (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit (kqTrunc m (succ (add p k))) (kpTake k xs) (succ p)))
+              (@and_left (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))
+              (@and_intro (Lt b kc256) (KpLit (kqTrunc m (succ (add p k))) (kpTake k xs) (succ p))
+                (@and_left (Lt b kc256) (KpLit m xs (succ p)) (@and_right (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl)))
+                (@eq_subst Nat (add (succ p) k) (succ (add p k)) (fun (z : Nat) => KpLit (kqTrunc m z) (kpTake k xs) (succ p)) (succ_add k p)
+                  (ih (succ p) k (@and_right (Lt b kc256) (KpLit m xs (succ p)) (@and_right (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))) hk))))) hi
+theorem kq_short (m : KpMem) : forall (xs : List Nat), ShortP m xs :=
+  lind Nat (fun (xs : List Nat) => ShortP m xs)
+    (fun (p i : Nat) (hl : KpLit m (nilL Nat) p) (hi : Lt i zero) => not_succ_le_zero i (KpLit (kqTrunc m (add p i)) (kpTake i (nilL Nat)) p) hi)
+    (fun (b : Nat) (xs : List Nat) (ih : ShortP m xs) => kq_short_cons m b xs ih)
+def TakeLenP : List Nat -> Prop := fun (xs : List Nat) => forall (i : Nat), Le i (kpLen xs) -> Eq Nat (kpLen (kpTake i xs)) i
+theorem kq_take_len : forall (xs : List Nat), TakeLenP xs :=
+  lind Nat (fun (xs : List Nat) => TakeLenP xs)
+    (fun (i : Nat) => nat_cases i (fun (u : Nat) => Le u zero -> Eq Nat (kpLen (kpTake u (nilL Nat))) u)
+      (fun (h : Le zero zero) => eq_refl zero)
+      (fun (k : Nat) (h : Le (succ k) zero) => not_succ_le_zero k (Eq Nat zero (succ k)) h))
+    (fun (b : Nat) (xs : List Nat) (ih : TakeLenP xs) (i : Nat) => nat_cases i (fun (u : Nat) => Le u (succ (kpLen xs)) -> Eq Nat (kpLen (kpTake u (consL Nat b xs))) u)
+      (fun (h : Le zero (succ (kpLen xs))) => eq_refl zero)
+      (fun (k : Nat) (h : Le k (kpLen xs)) => @eq_congr Nat Nat (kpLen (kpTake k xs)) k succ (ih k h)))
+theorem kq_must (p : Nat) (reads port : KpMem -> List Nat) (hr : KpRival p reads port) (m : KpMem) (xs : List Nat) (hl : KpLit m xs p)
+    (bound : Lt (add p (kpLen xs)) (pow2 kc64)) (a : Nat) (lo : Le p a) (hi : Lt a (add p (kpLen xs))) : Mem Nat a (reads m) :=
+  bit_cases (elem Nat beq a (reads m)) (Mem Nat a (reads m))
+    (fun (hy : Holds (elem Nat beq a (reads m))) => mp (Holds (elem Nat beq a (reads m))) (Mem Nat a (reads m)) (mem_elem Nat beq kq_dec a (reads m)) hy)
+    (fun (hn : Same (elem Nat beq a (reads m)) no) =>
+      have ea : Eq Nat (add p (natSub a p)) a := @eq_trans Nat (add p (natSub a p)) (add (natSub a p) p) a (add_comm p (natSub a p)) (sub_add_le p a lo);
+      have hil : Lt (natSub a p) (kpLen xs) := add_le_cancel_l (succ (natSub a p)) (kpLen xs) p (@eq_subst Nat a (add p (natSub a p)) (fun (z : Nat) => Le (succ z) (add p (kpLen xs))) (@eq_symm Nat (add p (natSub a p)) a ea) hi);
+      have tl : Eq Nat (kpLen (kpTake (natSub a p) xs)) (natSub a p) := kq_take_len xs (natSub a p) (lt_le (natSub a p) (kpLen xs) hil);
+      have sh : KpLit (kqTrunc m a) (kpTake (natSub a p) xs) p := @eq_subst Nat (add p (natSub a p)) a (fun (z : Nat) => KpLit (kqTrunc m z) (kpTake (natSub a p) xs) p) ea (kq_short m xs p (natSub a p) hl hil);
+      have ba : Lt a (pow2 kc64) := le_trans (succ a) (add p (kpLen xs)) (pow2 kc64) hi (lt_le (add p (kpLen xs)) (pow2 kc64) bound);
+      have b2 : Lt (add p (kpLen (kpTake (natSub a p) xs))) (pow2 kc64) := @eq_subst Nat (natSub a p) (kpLen (kpTake (natSub a p) xs)) (fun (z : Nat) => Lt (add p z) (pow2 kc64)) (@eq_symm Nat (kpLen (kpTake (natSub a p) xs)) (natSub a p) tl)
+        (@eq_subst Nat a (add p (natSub a p)) (fun (z : Nat) => Lt z (pow2 kc64)) (@eq_symm Nat (add p (natSub a p)) a ea) ba);
+      kq_dist p reads port hr m (kqTrunc m a) xs (kpTake (natSub a p) xs) bound b2 hl sh
+        (fun (e : Eq Nat (kpLen xs) (kpLen (kpTake (natSub a p) xs))) => lt_irrefl (natSub a p) Falsity (@eq_subst Nat (kpLen xs) (natSub a p) (fun (z : Nat) => Lt (natSub a p) z) (@eq_trans Nat (kpLen xs) (kpLen (kpTake (natSub a p) xs)) (natSub a p) e tl) hil))
+        (fun (j : Nat) (hj : Mem Nat j (reads m)) => pick_f (Option Nat) (beq j a) (some Nat zero) (m j) (kq_beq_ne j a (kq_not_mem a (reads m) hn j hj)))
+        (Mem Nat a (reads m)))
+def kqExt : KpMem -> Nat -> Nat -> Option Nat := fun (m : KpMem) (a j : Nat) => pick (Option Nat) (beq j a) (some Nat kc1) (pick (Option Nat) (beq j (succ a)) (some Nat zero) (m j))
+def kqOne : List Nat := consL Nat kc1 (nilL Nat)
+theorem kq_len_app : forall (xs : List Nat), Eq Nat (kpLen (append Nat xs kqOne)) (succ (kpLen xs)) :=
+  lind Nat (fun (xs : List Nat) => Eq Nat (kpLen (append Nat xs kqOne)) (succ (kpLen xs))) (eq_refl (succ zero))
+    (fun (b : Nat) (xs : List Nat) (ih : Eq Nat (kpLen (append Nat xs kqOne)) (succ (kpLen xs))) => @eq_congr Nat Nat (kpLen (append Nat xs kqOne)) (succ (kpLen xs)) succ ih)
+theorem kq_ne_succ (p : Nat) : Not (Eq Nat (succ p) p) := kq_ne_lt (succ p) p (le_refl (succ p))
+def LongP : KpMem -> List Nat -> Prop := fun (m : KpMem) (xs : List Nat) => forall (p : Nat), KpLit m xs p -> KpLit (kqExt m (add p (kpLen xs))) (append Nat xs kqOne) p
+theorem kq_long (m : KpMem) : forall (xs : List Nat), LongP m xs :=
+  lind Nat (fun (xs : List Nat) => LongP m xs)
+    (fun (p : Nat) (hl : Eq (Option Nat) (m p) (some Nat zero)) =>
+      @and_intro (Eq (Option Nat) (kqExt m p p) (some Nat kc1)) (And (Not (Eq Nat kc1 zero)) (And (Lt kc1 kc256) (Eq (Option Nat) (kqExt m p (succ p)) (some Nat zero))))
+        (pick_t (Option Nat) (beq p p) (some Nat kc1) (pick (Option Nat) (beq p (succ p)) (some Nat zero) (m p)) (beq_refl p))
+        (@and_intro (Not (Eq Nat kc1 zero)) (And (Lt kc1 kc256) (Eq (Option Nat) (kqExt m p (succ p)) (some Nat zero)))
+          (fun (e : Eq Nat kc1 zero) => succ_ne_zero zero Falsity e)
+          (@and_intro (Lt kc1 kc256) (Eq (Option Nat) (kqExt m p (succ p)) (some Nat zero)) decide
+            (@eq_trans (Option Nat) (kqExt m p (succ p)) (pick (Option Nat) (beq (succ p) (succ p)) (some Nat zero) (m (succ p))) (some Nat zero)
+              (pick_f (Option Nat) (beq (succ p) p) (some Nat kc1) (pick (Option Nat) (beq (succ p) (succ p)) (some Nat zero) (m (succ p))) (kq_beq_ne (succ p) p (kq_ne_succ p)))
+              (pick_t (Option Nat) (beq (succ p) (succ p)) (some Nat zero) (m (succ p)) (beq_refl (succ p)))))))
+    (fun (b : Nat) (xs : List Nat) (ih : LongP m xs) (p : Nat) (hl : And (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))))) =>
+      @and_intro (Eq (Option Nat) (kqExt m (succ (add p (kpLen xs))) p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit (kqExt m (succ (add p (kpLen xs)))) (append Nat xs kqOne) (succ p))))
+        (@eq_trans (Option Nat) (kqExt m (succ (add p (kpLen xs))) p) (pick (Option Nat) (beq p (succ (succ (add p (kpLen xs))))) (some Nat zero) (m p)) (some Nat b)
+          (pick_f (Option Nat) (beq p (succ (add p (kpLen xs)))) (some Nat kc1) (pick (Option Nat) (beq p (succ (succ (add p (kpLen xs))))) (some Nat zero) (m p)) (kq_beq_ne p (succ (add p (kpLen xs))) (kq_ne_succ_add p (kpLen xs))))
+          (@eq_trans (Option Nat) (pick (Option Nat) (beq p (succ (succ (add p (kpLen xs))))) (some Nat zero) (m p)) (m p) (some Nat b)
+            (pick_f (Option Nat) (beq p (succ (succ (add p (kpLen xs))))) (some Nat zero) (m p) (kq_beq_ne p (succ (succ (add p (kpLen xs)))) (kq_ne_succ_add p (succ (kpLen xs)))))
+            (@and_left (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl)))
+        (@and_intro (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit (kqExt m (succ (add p (kpLen xs)))) (append Nat xs kqOne) (succ p)))
+          (@and_left (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))
+          (@and_intro (Lt b kc256) (KpLit (kqExt m (succ (add p (kpLen xs)))) (append Nat xs kqOne) (succ p))
+            (@and_left (Lt b kc256) (KpLit m xs (succ p)) (@and_right (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl)))
+            (@eq_subst Nat (add (succ p) (kpLen xs)) (succ (add p (kpLen xs))) (fun (z : Nat) => KpLit (kqExt m z) (append Nat xs kqOne) (succ p)) (succ_add (kpLen xs) p)
+              (ih (succ p) (@and_right (Lt b kc256) (KpLit m xs (succ p)) (@and_right (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))))))))
+def OneMoreG : (KpMem -> List Nat) -> KpMem -> Nat -> List Nat -> Prop := fun (reads : KpMem -> List Nat) (m : KpMem) (p : Nat) (xs : List Nat) =>
+  Or (Mem Nat (add p (kpLen xs)) (reads m)) (Mem Nat (succ (add p (kpLen xs))) (reads m))
+theorem kq_one_more (p : Nat) (reads port : KpMem -> List Nat) (hr : KpRival p reads port) (m : KpMem) (xs : List Nat) (hl : KpLit m xs p)
+    (room : Lt (succ (add p (kpLen xs))) (pow2 kc64)) : OneMoreG reads m p xs :=
+  bit_cases (elem Nat beq (add p (kpLen xs)) (reads m)) (OneMoreG reads m p xs)
+    (fun (hy : Holds (elem Nat beq (add p (kpLen xs)) (reads m))) => @or_inl (Mem Nat (add p (kpLen xs)) (reads m)) (Mem Nat (succ (add p (kpLen xs))) (reads m))
+      (mp (Holds (elem Nat beq (add p (kpLen xs)) (reads m))) (Mem Nat (add p (kpLen xs)) (reads m)) (mem_elem Nat beq kq_dec (add p (kpLen xs)) (reads m)) hy))
+    (fun (hn : Same (elem Nat beq (add p (kpLen xs)) (reads m)) no) =>
+      bit_cases (elem Nat beq (succ (add p (kpLen xs))) (reads m)) (OneMoreG reads m p xs)
+        (fun (hy2 : Holds (elem Nat beq (succ (add p (kpLen xs))) (reads m))) => @or_inr (Mem Nat (add p (kpLen xs)) (reads m)) (Mem Nat (succ (add p (kpLen xs))) (reads m))
+          (mp (Holds (elem Nat beq (succ (add p (kpLen xs))) (reads m))) (Mem Nat (succ (add p (kpLen xs))) (reads m)) (mem_elem Nat beq kq_dec (succ (add p (kpLen xs))) (reads m)) hy2))
+        (fun (hn2 : Same (elem Nat beq (succ (add p (kpLen xs))) (reads m)) no) =>
+          kq_dist p reads port hr m (kqExt m (add p (kpLen xs))) xs (append Nat xs kqOne)
+            (le_trans (succ (add p (kpLen xs))) (succ (succ (add p (kpLen xs)))) (pow2 kc64) (le_succ (succ (add p (kpLen xs)))) room)
+            (@eq_subst Nat (succ (kpLen xs)) (kpLen (append Nat xs kqOne)) (fun (z : Nat) => Lt (add p z) (pow2 kc64)) (@eq_symm Nat (kpLen (append Nat xs kqOne)) (succ (kpLen xs)) (kq_len_app xs)) room)
+            hl (kq_long m xs p hl)
+            (fun (e : Eq Nat (kpLen xs) (kpLen (append Nat xs kqOne))) => kq_ne_succ (kpLen xs) (@eq_symm Nat (kpLen xs) (succ (kpLen xs)) (@eq_trans Nat (kpLen xs) (kpLen (append Nat xs kqOne)) (succ (kpLen xs)) e (kq_len_app xs))))
+            (fun (j : Nat) (hj : Mem Nat j (reads m)) =>
+              @eq_trans (Option Nat) (kqExt m (add p (kpLen xs)) j) (pick (Option Nat) (beq j (succ (add p (kpLen xs)))) (some Nat zero) (m j)) (m j)
+                (pick_f (Option Nat) (beq j (add p (kpLen xs))) (some Nat kc1) (pick (Option Nat) (beq j (succ (add p (kpLen xs)))) (some Nat zero) (m j)) (kq_beq_ne j (add p (kpLen xs)) (kq_not_mem (add p (kpLen xs)) (reads m) hn j hj)))
+                (pick_f (Option Nat) (beq j (succ (add p (kpLen xs)))) (some Nat zero) (m j) (kq_beq_ne j (succ (add p (kpLen xs))) (kq_not_mem (succ (add p (kpLen xs))) (reads m) hn2 j hj))))
+            (OneMoreG reads m p xs)))
+def kqDrop : Nat -> List Nat -> List Nat := fun (x : Nat) (l : List Nat) => filter Nat (fun (y : Nat) => notB (beq y x)) l
+def DropMotive : Nat -> Nat -> List Nat -> Bit -> Prop := fun (x y : Nat) (t : List Nat) (c : Bit) =>
+  Lt (length Nat (pick (List Nat) (notB c) (consL Nat y (kqDrop x t)) (kqDrop x t))) (succ (length Nat t))
+theorem kq_drop_lt (x : Nat) : forall (l : List Nat), Mem Nat x l -> Lt (length Nat (kqDrop x l)) (length Nat l) :=
+  lind Nat (fun (l : List Nat) => Mem Nat x l -> Lt (length Nat (kqDrop x l)) (length Nat l))
+    (fun (h : Mem Nat x (nilL Nat)) => mem_nil Nat x (Lt zero zero) h)
+    (fun (y : Nat) (t : List Nat) (ih : Mem Nat x t -> Lt (length Nat (kqDrop x t)) (length Nat t)) (h : Or (Eq Nat x y) (Mem Nat x t)) =>
+      bit_cases (beq y x) (DropMotive x y t (beq y x))
+        (fun (hy : Same (beq y x) yes) => @eq_subst Bit yes (beq y x) (DropMotive x y t) (@eq_symm Bit (beq y x) yes hy) (length_filter_le Nat (fun (z : Nat) => notB (beq z x)) t))
+        (fun (hn : Same (beq y x) no) => @eq_subst Bit no (beq y x) (DropMotive x y t) (@eq_symm Bit (beq y x) no hn)
+          (ih (h (Mem Nat x t) (fun (e : Eq Nat x y) => kq_yes_no (beq y x) (beq_complete y x (@eq_symm Nat x y e)) hn (Mem Nat x t)) (fun (hm : Mem Nat x t) => hm)))))
+theorem kq_mem_pos (a : Nat) : forall (l : List Nat), Mem Nat a l -> Le (succ zero) (length Nat l) :=
+  lind Nat (fun (l : List Nat) => Mem Nat a l -> Le (succ zero) (length Nat l))
+    (fun (h : Mem Nat a (nilL Nat)) => mem_nil Nat a (Le (succ zero) zero) h)
+    (fun (y : Nat) (t : List Nat) (ih : Mem Nat a t -> Le (succ zero) (length Nat t)) (h : Or (Eq Nat a y) (Mem Nat a t)) => le_zero (length Nat t))
+theorem kq_keep (x p : Nat) (l : List Nat) (hm : Mem Nat x l) (h : Le (succ p) x) : Mem Nat x (kqDrop p l) :=
+  mpr (Mem Nat x (kqDrop p l)) (FiltP Nat (fun (y : Nat) => notB (beq y p)) l x) (mem_filter Nat (fun (y : Nat) => notB (beq y p)) x l)
+    (@and_intro (Mem Nat x l) (Holds (notB (beq x p))) hm
+      (@eq_subst Bit no (beq x p) (fun (c : Bit) => Holds (notB c)) (@eq_symm Bit (beq x p) no (kq_beq_ne x p (kq_ne_lt x p h))) holds_yes))
+def CountP : Nat -> Prop := fun (k : Nat) => forall (p : Nat) (l : List Nat) (a : Nat),
+  (forall (x : Nat), Le p x -> Lt x (add p k) -> Mem Nat x l) -> Mem Nat a l -> Le (add p k) a -> Le (succ k) (length Nat l)
+theorem kq_count : forall (k : Nat), CountP k :=
+  natInd (fun (k : Nat) => CountP k)
+    (fun (p : Nat) (l : List Nat) (a : Nat) (hall : forall (x : Nat), Le p x -> Lt x p -> Mem Nat x l) (ha : Mem Nat a l) (hle : Le p a) => kq_mem_pos a l ha)
+    (fun (k : Nat) (ih : CountP k) (p : Nat) (l : List Nat) (a : Nat) (hall : forall (x : Nat), Le p x -> Lt x (succ (add p k)) -> Mem Nat x l) (ha : Mem Nat a l) (hle : Le (succ (add p k)) a) =>
+      have hp : Mem Nat p l := hall p (le_refl p) (le_add_r p k);
+      have hlt : Lt (length Nat (kqDrop p l)) (length Nat l) := kq_drop_lt p l hp;
+      have hall2 : forall (x : Nat), Le (succ p) x -> Lt x (add (succ p) k) -> Mem Nat x (kqDrop p l) :=
+        fun (x : Nat) (h1 : Le (succ p) x) (h2 : Lt x (add (succ p) k)) =>
+          kq_keep x p l (hall x (le_trans p (succ p) x (le_succ p) h1) (@eq_subst Nat (add (succ p) k) (succ (add p k)) (fun (z : Nat) => Lt x z) (succ_add k p) h2)) h1;
+      have hsp : Le (succ p) a := le_trans (succ p) (succ (add p k)) a (le_add_r p k) hle;
+      have ih2 : Le (succ k) (length Nat (kqDrop p l)) := ih (succ p) (kqDrop p l) a hall2 (kq_keep a p l ha hsp)
+        (@eq_subst Nat (succ (add p k)) (add (succ p) k) (fun (z : Nat) => Le z a) (@eq_symm Nat (add (succ p) k) (succ (add p k)) (succ_add k p)) hle);
+      le_trans (succ (succ k)) (succ (length Nat (kqDrop p l))) (length Nat l) ih2 hlt)
+theorem kp_lower (p : Nat) (reads port : KpMem -> List Nat) (hr : KpRival p reads port) (m : KpMem) (xs : List Nat) (hl : KpLit m xs p)
+    (room : Lt (succ (add p (kpLen xs))) (pow2 kc64)) : Le (succ (kpLen xs)) (length Nat (reads m)) :=
+  have bound : Lt (add p (kpLen xs)) (pow2 kc64) := le_trans (succ (add p (kpLen xs))) (succ (succ (add p (kpLen xs)))) (pow2 kc64) (le_succ (succ (add p (kpLen xs)))) room;
+  have hall : forall (x : Nat), Le p x -> Lt x (add p (kpLen xs)) -> Mem Nat x (reads m) := fun (x : Nat) (lo : Le p x) (hi : Lt x (add p (kpLen xs))) => kq_must p reads port hr m xs hl bound x lo hi;
+  kq_one_more p reads port hr m xs hl room (Le (succ (kpLen xs)) (length Nat (reads m)))
+    (fun (h1 : Mem Nat (add p (kpLen xs)) (reads m)) => kq_count (kpLen xs) p (reads m) (add p (kpLen xs)) hall h1 (le_refl (add p (kpLen xs))))
+    (fun (h2 : Mem Nat (succ (add p (kpLen xs))) (reads m)) => kq_count (kpLen xs) p (reads m) (succ (add p (kpLen xs))) hall h2 (le_succ (add p (kpLen xs))))
+def KqPair : Type := Prod (List Nat) (List Nat)
+def kqStop : Nat -> KqPair := fun (p : Nat) => pair (List Nat) (List Nat) (consL Nat p (nilL Nat)) (nilL Nat)
+def kqCell : Nat -> Nat -> KqPair -> KqPair := fun (p b : Nat) (tl : KqPair) =>
+  pick KqPair (beq b zero) (kqStop p) (pair (List Nat) (List Nat) (consL Nat p (fst (List Nat) (List Nat) tl)) (append Nat (kpPacket b) (snd (List Nat) (List Nat) tl)))
+def kqInspect : KpMem -> Nat -> Nat -> KqPair := fun (m : KpMem) (p k : Nat) =>
+  natRec (fun (k : Nat) => Nat -> KqPair) (fun (p : Nat) => pair (List Nat) (List Nat) (nilL Nat) (nilL Nat))
+    (fun (k : Nat) (r : Nat -> KqPair) (p : Nat) => optionRec Nat (fun (o : Option Nat) => KqPair) (kqStop p) (fun (b : Nat) => kqCell p b (r (succ p))) (m p)) k p
+def kqBody : KpMem -> Nat -> Nat -> Option Nat -> KqPair := fun (m : KpMem) (k p : Nat) (o : Option Nat) =>
+  optionRec Nat (fun (o : Option Nat) => KqPair) (kqStop p) (fun (b : Nat) => kqCell p b (kqInspect m (succ p) k)) o
+def kqR : KqPair -> List Nat := fst (List Nat) (List Nat)
+def kqP : KqPair -> List Nat := snd (List Nat) (List Nat)
+theorem kq_head (m : KpMem) (k p : Nat) : forall (o : Option Nat), Mem Nat p (kqR (kqBody m k p o)) :=
+  optionInd Nat (fun (o : Option Nat) => Mem Nat p (kqR (kqBody m k p o))) (mem_head Nat p (nilL Nat))
+    (fun (b : Nat) => bitInd (fun (c : Bit) => Mem Nat p (kqR (pick KqPair c (kqStop p) (pair (List Nat) (List Nat) (consL Nat p (kqR (kqInspect m (succ p) k))) (append Nat (kpPacket b) (kqP (kqInspect m (succ p) k)))))))
+      (mem_head Nat p (nilL Nat)) (mem_head Nat p (kqR (kqInspect m (succ p) k))) (beq b zero))
+def DepP : KpMem -> KpMem -> Nat -> Prop := fun (m m2 : KpMem) (k : Nat) => forall (p : Nat),
+  (forall (a : Nat), Mem Nat a (kqR (kqInspect m p k)) -> Eq (Option Nat) (m2 a) (m a)) -> Eq (List Nat) (kqP (kqInspect m2 p k)) (kqP (kqInspect m p k))
+def SameOn : KpMem -> KpMem -> List Nat -> Prop := fun (m m2 : KpMem) (l : List Nat) => forall (a : Nat), Mem Nat a l -> Eq (Option Nat) (m2 a) (m a)
+theorem kq_depends (m m2 : KpMem) : forall (k : Nat), DepP m m2 k :=
+  natInd (fun (k : Nat) => DepP m m2 k)
+    (fun (p : Nat) (h : SameOn m m2 (nilL Nat)) => eq_refl (nilL Nat))
+    (fun (k : Nat) (ih : DepP m m2 k) (p : Nat) (h : SameOn m m2 (kqR (kqBody m k p (m p)))) =>
+      have gen : forall (o : Option Nat), SameOn m m2 (kqR (kqBody m k p o)) -> Eq (List Nat) (kqP (kqBody m2 k p o)) (kqP (kqBody m k p o)) :=
+        optionInd Nat (fun (o : Option Nat) => SameOn m m2 (kqR (kqBody m k p o)) -> Eq (List Nat) (kqP (kqBody m2 k p o)) (kqP (kqBody m k p o)))
+          (fun (h0 : SameOn m m2 (kqR (kqStop p))) => eq_refl (nilL Nat))
+          (fun (b : Nat) => bitInd (fun (c : Bit) =>
+              SameOn m m2 (kqR (pick KqPair c (kqStop p) (pair (List Nat) (List Nat) (consL Nat p (kqR (kqInspect m (succ p) k))) (append Nat (kpPacket b) (kqP (kqInspect m (succ p) k)))))) ->
+              Eq (List Nat) (kqP (pick KqPair c (kqStop p) (pair (List Nat) (List Nat) (consL Nat p (kqR (kqInspect m2 (succ p) k))) (append Nat (kpPacket b) (kqP (kqInspect m2 (succ p) k))))))
+                (kqP (pick KqPair c (kqStop p) (pair (List Nat) (List Nat) (consL Nat p (kqR (kqInspect m (succ p) k))) (append Nat (kpPacket b) (kqP (kqInspect m (succ p) k)))))))
+            (fun (h1 : SameOn m m2 (kqR (kqStop p))) => eq_refl (nilL Nat))
+            (fun (h1 : SameOn m m2 (consL Nat p (kqR (kqInspect m (succ p) k)))) =>
+              @eq_congr (List Nat) (List Nat) (kqP (kqInspect m2 (succ p) k)) (kqP (kqInspect m (succ p) k)) (append Nat (kpPacket b))
+                (ih (succ p) (fun (a : Nat) (ha : Mem Nat a (kqR (kqInspect m (succ p) k))) => h1 a (mem_tail Nat a p (kqR (kqInspect m (succ p) k)) ha))))
+            (beq b zero));
+      have hp : Eq (Option Nat) (m2 p) (m p) := h p (kq_head m k p (m p));
+      @eq_trans (List Nat) (kqP (kqBody m2 k p (m2 p))) (kqP (kqBody m2 k p (m p))) (kqP (kqBody m k p (m p)))
+        (@eq_congr (Option Nat) (List Nat) (m2 p) (m p) (fun (o : Option Nat) => kqP (kqBody m2 k p o)) hp) (gen (m p) h))
+def ExactP : KpMem -> List Nat -> Prop := fun (m : KpMem) (xs : List Nat) => forall (p k : Nat), KpLit m xs p -> Lt (kpLen xs) k -> Eq (List Nat) (kqP (kqInspect m p k)) (kpPackets xs)
+theorem kq_exact (m : KpMem) : forall (xs : List Nat), ExactP m xs :=
+  lind Nat (fun (xs : List Nat) => ExactP m xs)
+    (fun (p k : Nat) (hl : Eq (Option Nat) (m p) (some Nat zero)) => nat_cases k (fun (u : Nat) => Lt zero u -> Eq (List Nat) (kqP (kqInspect m p u)) (nilL Nat))
+      (fun (h : Lt zero zero) => not_succ_le_zero zero (Eq (List Nat) (nilL Nat) (nilL Nat)) h)
+      (fun (j : Nat) (h : Lt zero (succ j)) => @eq_congr (Option Nat) (List Nat) (m p) (some Nat zero) (fun (o : Option Nat) => kqP (kqBody m j p o)) hl))
+    (fun (b : Nat) (xs : List Nat) (ih : ExactP m xs) (p k : Nat) (hl : And (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))))) =>
+      nat_cases k (fun (u : Nat) => Lt (succ (kpLen xs)) u -> Eq (List Nat) (kqP (kqInspect m p u)) (kpPackets (consL Nat b xs)))
+        (fun (h : Lt (succ (kpLen xs)) zero) => not_succ_le_zero (succ (kpLen xs)) (Eq (List Nat) (kqP (kqInspect m p zero)) (kpPackets (consL Nat b xs))) h)
+        (fun (j : Nat) (h : Lt (kpLen xs) j) =>
+          @eq_trans (List Nat) (kqP (kqBody m j p (m p))) (kqP (kqBody m j p (some Nat b))) (kpPackets (consL Nat b xs))
+            (@eq_congr (Option Nat) (List Nat) (m p) (some Nat b) (fun (o : Option Nat) => kqP (kqBody m j p o)) (@and_left (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))
+            (@eq_subst Bit no (beq b zero) (fun (c : Bit) => Eq (List Nat) (kqP (pick KqPair c (kqStop p) (pair (List Nat) (List Nat) (consL Nat p (kqR (kqInspect m (succ p) j))) (append Nat (kpPacket b) (kqP (kqInspect m (succ p) j)))))) (kpPackets (consL Nat b xs)))
+              (@eq_symm Bit (beq b zero) no (kp_beq_nz b (@and_left (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))))
+              (@eq_congr (List Nat) (List Nat) (kqP (kqInspect m (succ p) j)) (kpPackets xs) (append Nat (kpPacket b))
+                (ih (succ p) j (@and_right (Lt b kc256) (KpLit m xs (succ p)) (@and_right (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p))) (@and_right (Eq (Option Nat) (m p) (some Nat b)) (And (Not (Eq Nat b zero)) (And (Lt b kc256) (KpLit m xs (succ p)))) hl))) h)))))
+def kqRefReads : Nat -> KpMem -> List Nat := fun (p : Nat) (m : KpMem) => kqR (kqInspect m p (natSub (pow2 kc64) p))
+def kqRefPort : Nat -> KpMem -> List Nat := fun (p : Nat) (m : KpMem) => kqP (kqInspect m p (natSub (pow2 kc64) p))
+theorem kq_room (p L X : Nat) (h : Lt (add p L) X) : Lt L (natSub X p) :=
+  have px : Le p X := le_trans p (add p L) X (le_add_r p L) (lt_le (add p L) X h);
+  add_le_cancel_l (succ L) (natSub X p) p
+    (@eq_subst Nat X (add p (natSub X p)) (fun (z : Nat) => Le (succ (add p L)) z) (@eq_symm Nat (add p (natSub X p)) X (@eq_trans Nat (add p (natSub X p)) (add (natSub X p) p) X (add_comm p (natSub X p)) (sub_add_le p X px))) h)
+theorem kq_reference (p : Nat) : KpRival p (kqRefReads p) (kqRefPort p) :=
+  @and_intro (KpDepends (kqRefReads p) (kqRefPort p)) (KpCorrect p (kqRefPort p))
+    (fun (m m2 : KpMem) (same : forall (a : Nat), Mem Nat a (kqRefReads p m) -> Eq (Option Nat) (m2 a) (m a)) => kq_depends m m2 (natSub (pow2 kc64) p) p same)
+    (fun (m : KpMem) (xs : List Nat) (b : Lt (add p (kpLen xs)) (pow2 kc64)) (hl : KpLit m xs p) => kq_exact m xs p (natSub (pow2 kc64) p) hl (kq_room p (kpLen xs) (pow2 kc64) b))
