@@ -1,0 +1,195 @@
+import TsoIpi
+
+# Lifted cut semantics of FormLang/Sys/TsoBucketCode.lean (legacy), ported.
+# tick, claim_loop (same statement, Lean `if` as pick on leb) and retry_25.
+# Word sizes are parameters (tickW w h) so 2^64/2^32 are never unfolded;
+# tick instantiates them. OPEN in Form: credit_loop, one/invariant, replay,
+# grants_bound, exit_floor, branches, certificate.
+
+theorem pick_no {A : Type} (x y : A) : forall (b : Bit), (Holds b -> Falsity) -> Eq A (pick A b x y) y :=
+  bitInd (fun (b : Bit) => (Holds b -> Falsity) -> Eq A (pick A b x y) y)
+    (fun (h : Holds yes -> Falsity) => h holds_yes (Eq A x y))
+    (fun (h : Holds no -> Falsity) => eq_refl y)
+theorem pick_yes {A : Type} (x y : A) : forall (b : Bit), Holds b -> Eq A (pick A b x y) x :=
+  fun (b : Bit) (h : Holds b) => @eq_subst Bit yes b (fun (c : Bit) => Eq A (pick A c x y) x) (@eq_symm Bit b yes h) (eq_refl x)
+
+theorem lt_pow2 : forall (k : Nat), Lt k (pow2 k) :=
+  natInd (fun (k : Nat) => Lt k (pow2 k)) decide
+    (fun (k : Nat) (ih : Lt k (pow2 k)) =>
+      add_le_add (succ k) (pow2 k) one (pow2 k) ih (le_trans one (succ k) (pow2 k) holds_yes ih))
+
+theorem beq_lt_no (a b : Nat) (h : Lt a b) (e : Holds (beq a b)) : Falsity :=
+  fun (X : Prop) => lt_irrefl b X (@eq_subst Nat a b (fun (z : Nat) => Lt z b) (beq_sound a b e) h)
+
+theorem mod_small (n : Nat) : forall (x : Nat), Lt x n -> Eq Nat (natMod x n) x :=
+  natInd (fun (x : Nat) => Lt x n -> Eq Nat (natMod x n) x)
+    (fun (h : Lt zero n) => eq_refl zero)
+    (fun (x : Nat) (ih : Lt x n -> Eq Nat (natMod x n) x) (h : Lt (succ x) n) =>
+      @eq_subst Nat x (natMod x n)
+        (fun (z : Nat) => Eq Nat (pick Nat (beq (succ z) n) zero (succ z)) (succ x))
+        (@eq_symm Nat (natMod x n) x (ih (lt_le (succ x) n h)))
+        (pick_no zero (succ x) (beq (succ x) n) (beq_lt_no (succ x) n h)))
+def BMem : Type := Nat -> Nat
+def Job : Type := %type
+def jRefill : Nat -> Job := %ctor
+def jClaim : Nat -> Nat -> Job := %ctor
+def jLoad : Nat -> Nat -> Job := %ctor
+def jCredit : Nat -> Nat -> Nat -> Job := %ctor
+def jTake : Job := %ctor
+def jDebit : Nat -> Job := %ctor
+def jDone : Job := %ctor
+def jobRec : forall (C : Job -> Type), (forall (now : Nat), C (jRefill now)) -> (forall (now l : Nat), C (jClaim now l)) ->
+  (forall (now k : Nat), C (jLoad now k)) -> (forall (now k t : Nat), C (jCredit now k t)) -> C jTake ->
+  (forall (t : Nat), C (jDebit t)) -> C jDone -> forall (j : Job), C j := %rec
+
+def Out : Type := %type
+def mkOut : BMem -> Job -> Nat -> Out := %ctor
+def outRec : forall (C : Out -> Type), (forall (m : BMem) (j : Job) (g : Nat), C (mkOut m j g)) -> forall (o : Out), C o := %rec
+def oMem (o : Out) : BMem := outRec (fun (x : Out) => BMem) (fun (m : BMem) (j : Job) (g : Nat) => m) o
+def oNext (o : Out) : Job := outRec (fun (x : Out) => Job) (fun (m : BMem) (j : Job) (g : Nat) => j) o
+def oGrants (o : Out) : Nat := outRec (fun (x : Out) => Nat) (fun (m : BMem) (j : Job) (g : Nat) => g) o
+
+def n32 : Nat := add (add eight eight) (add eight eight)
+def W : Nat := pow2 (add n32 n32)
+def P32 : Nat := pow2 n32
+def locked (m : BMem) (a ax v : Nat) : BMem := pick BMem (beq (m a) ax) (upd m a v) m
+
+# compute (+50): `or; shr $32; jne` selects the 64-bit divide iff a high
+# half is nonzero, i.e. unless ax < 2^32 and p < 2^32 (then the 32-bit divide).
+def tbDx (h ax p : Nat) : Nat :=
+  pick Nat (andB (leb (succ ax) h) (leb (succ p) h)) (natDiv (natMod ax h) (natMod p h)) (natDiv ax p)
+def tbAdvance (w : Nat) (m : BMem) (now cx dx p : Nat) : Out :=
+  mkOut (locked m zero cx (natMod (add (natMod (mul dx p) w) cx) w))
+    (pick Job (beq (m zero) cx) (jLoad now dx) (jClaim now (m zero))) zero
+def tbCompute (w h : Nat) (m : BMem) (now cx p : Nat) : Out :=
+  pick Out (leb now cx) (mkOut m jDone zero)
+    (pick Out (leb (succ (natSub now cx)) p) (mkOut m jDone zero)
+      (tbAdvance w m now cx (tbDx h (natSub now cx) p) p))
+def tbAddTokens (w : Nat) (m : BMem) (now dx ax r8 : Nat) : Out :=
+  (fun (cx : Nat) =>
+    (fun (v : Nat) => mkOut (locked m one ax v) (pick Job (beq (m one) ax) jDone (jCredit now dx (m one))) zero)
+      (pick Nat (leb (natSub r8 cx) dx) r8 (natMod (add cx dx) w)))
+    (pick Nat (leb (succ ax) r8) ax r8)
+def tbSubtract (m : BMem) (ax : Nat) : Out :=
+  pick Out (beq ax zero) (mkOut m jDone zero)
+    (pick Out (beq (m one) ax) (mkOut (locked m one ax (natSub ax one)) jDone one)
+      (mkOut (locked m one ax (natSub ax one)) (jDebit (m one)) zero))
+
+def tickW (w h cap p : Nat) (m : BMem) (j : Job) : Out :=
+  jobRec (fun (x : Job) => Out)
+    (fun (now : Nat) => mkOut m (jClaim now (m zero)) zero)
+    (fun (now l : Nat) => tbCompute w h m now l p)
+    (fun (now k : Nat) => mkOut m (jCredit now k (m one)) zero)
+    (fun (now k t : Nat) => tbAddTokens w m now k t cap)
+    (mkOut m (jDebit (m one)) zero)
+    (fun (t : Nat) => tbSubtract m t)
+    (mkOut m jDone zero) j
+def tick (cap p : Nat) (m : BMem) (j : Job) : Out := tickW W P32 cap p m j
+
+theorem by_bit (Q : Prop) : forall (b : Bit), (Holds b -> Q) -> ((Holds b -> Falsity) -> Q) -> Q :=
+  bitInd (fun (b : Bit) => (Holds b -> Q) -> ((Holds b -> Falsity) -> Q) -> Q)
+    (fun (y : Holds yes -> Q) (n : (Holds yes -> Falsity) -> Q) => y holds_yes)
+    (fun (y : Holds no -> Q) (n : (Holds no -> Falsity) -> Q) => n holds_no)
+
+theorem div_paths (P32 d p : Nat) : Eq Nat (tbDx P32 d p) (natDiv d p) :=
+  by_bit (Eq Nat (tbDx P32 d p) (natDiv d p)) (andB (leb (succ d) P32) (leb (succ p) P32))
+    (fun (h : Holds (andB (leb (succ d) P32) (leb (succ p) P32))) =>
+      @eq_trans Nat (tbDx P32 d p) (natDiv (natMod d P32) (natMod p P32)) (natDiv d p)
+        (pick_yes (natDiv (natMod d P32) (natMod p P32)) (natDiv d p) (andB (leb (succ d) P32) (leb (succ p) P32)) h)
+        (@eq_subst Nat d (natMod d P32) (fun (z : Nat) => Eq Nat (natDiv z (natMod p P32)) (natDiv d p))
+          (@eq_symm Nat (natMod d P32) d (mod_small P32 d (and_left (and_split (leb (succ d) P32) (leb (succ p) P32) h))))
+          (@eq_subst Nat p (natMod p P32) (fun (z : Nat) => Eq Nat (natDiv d z) (natDiv d p))
+            (@eq_symm Nat (natMod p P32) p (mod_small P32 p (and_right (and_split (leb (succ d) P32) (leb (succ p) P32) h))))
+            (eq_refl (natDiv d p)))))
+    (fun (h : Holds (andB (leb (succ d) P32) (leb (succ p) P32)) -> Falsity) =>
+      pick_no (natDiv (natMod d P32) (natMod p P32)) (natDiv d p) (andB (leb (succ d) P32) (leb (succ p) P32)) h)
+
+def claimA (m : BMem) (now l p : Nat) : Out :=
+  mkOut (locked m zero l (add l (mul (mint l now p) p))) (pick Job (beq (m zero) l) (jLoad now (mint l now p)) (jClaim now (m zero))) zero
+def claimSpec (m : BMem) (now l p : Nat) : Out := pick Out (leb p (natSub now l)) (claimA m now l p) (mkOut m jDone zero)
+
+def tbD (m : BMem) : Out := mkOut m jDone zero
+def tbY (w h : Nat) (m : BMem) (now l p : Nat) : Out := tbAdvance w m now l (tbDx h (natSub now l) p) p
+def tbX (w h : Nat) (m : BMem) (now l p : Nat) : Out := pick Out (leb (succ (natSub now l)) p) (tbD m) (tbY w h m now l p)
+theorem cl_t (w h cap p : Nat) (m : BMem) (now l : Nat) :
+    Eq Out (tickW w h cap p m (jClaim now l)) (pick Out (leb now l) (tbD m) (tbX w h m now l p)) := eq_refl (tickW w h cap p m (jClaim now l))
+theorem cl_a (w h cap p : Nat) (m : BMem) (now l : Nat) (hp : Lt zero p) (h1 : Holds (leb now l)) :
+    Eq Out (tickW w h cap p m (jClaim now l)) (claimSpec m now l p) :=
+  @eq_trans Out (tickW w h cap p m (jClaim now l)) (tbD m) (claimSpec m now l p)
+    (pick_yes (tbD m) (tbX w h m now l p) (leb now l) h1)
+    (@eq_symm Out (claimSpec m now l p) (tbD m) (pick_no (claimA m now l p) (tbD m) (leb p (natSub now l))
+      (fun (g : Holds (leb p (natSub now l))) => not_lt_le zero p hp
+        (@eq_subst Nat (natSub now l) zero (fun (z : Nat) => Le p z) (sub_eq_zero l now h1) g) Falsity)))
+theorem cl_b (w h cap p : Nat) (m : BMem) (now l : Nat) (n1 : Holds (leb now l) -> Falsity) (h2 : Holds (leb (succ (natSub now l)) p)) :
+    Eq Out (tickW w h cap p m (jClaim now l)) (claimSpec m now l p) :=
+  @eq_trans Out (tickW w h cap p m (jClaim now l)) (tbD m) (claimSpec m now l p)
+    (@eq_trans Out (tickW w h cap p m (jClaim now l)) (tbX w h m now l p) (tbD m)
+      (pick_no (tbD m) (tbX w h m now l p) (leb now l) n1)
+      (pick_yes (tbD m) (tbY w h m now l p) (leb (succ (natSub now l)) p) h2))
+    (@eq_symm Out (claimSpec m now l p) (tbD m) (pick_no (claimA m now l p) (tbD m) (leb p (natSub now l))
+      (fun (g : Holds (leb p (natSub now l))) => not_lt_le (natSub now l) p h2 g Falsity)))
+theorem cl_mod (w l now kp : Nat) (hw : Lt now w) (hln : Le l now) (hkn : Le kp (natSub now l)) :
+    Eq Nat (natMod (add (natMod kp w) l) w) (add l kp) :=
+  (fun (hsum : Le (add kp l) now) =>
+    @eq_trans Nat (natMod (add (natMod kp w) l) w) (natMod (add kp l) w) (add l kp)
+      (@eq_congr Nat Nat (natMod kp w) kp (fun (z : Nat) => natMod (add z l) w)
+        (mod_small w kp (le_trans (succ kp) (succ now) w (le_trans kp (natSub now l) now hkn (sub_le l now)) hw)))
+      (@eq_trans Nat (natMod (add kp l) w) (add kp l) (add l kp)
+        (mod_small w (add kp l) (le_trans (succ (add kp l)) (succ now) w hsum hw))
+        (add_comm kp l)))
+  (rw_le (add kp l) (add (natSub now l) l) (add kp l) now (eq_refl (add kp l)) (sub_add_le l now hln)
+    (add_le_add kp (natSub now l) l l hkn (le_refl l)))
+theorem cl_c (w h cap p : Nat) (m : BMem) (now l : Nat) (hw : Lt now w)
+    (n1 : Holds (leb now l) -> Falsity) (n2 : Holds (leb (succ (natSub now l)) p) -> Falsity) :
+    Eq Out (tickW w h cap p m (jClaim now l)) (claimSpec m now l p) :=
+  (fun (hln : Le l now) =>
+    @eq_trans Out (tickW w h cap p m (jClaim now l)) (tbAdvance w m now l (natDiv (natSub now l) p) p) (claimSpec m now l p)
+      (@eq_trans Out (tickW w h cap p m (jClaim now l)) (tbY w h m now l p) (tbAdvance w m now l (natDiv (natSub now l) p) p)
+        (@eq_trans Out (tickW w h cap p m (jClaim now l)) (tbX w h m now l p) (tbY w h m now l p)
+          (pick_no (tbD m) (tbX w h m now l p) (leb now l) n1)
+          (pick_no (tbD m) (tbY w h m now l p) (leb (succ (natSub now l)) p) n2))
+        (@eq_congr Nat Out (tbDx h (natSub now l) p) (natDiv (natSub now l) p) (fun (dx : Nat) => tbAdvance w m now l dx p) (div_paths h (natSub now l) p)))
+      (@eq_trans Out (tbAdvance w m now l (natDiv (natSub now l) p) p) (claimA m now l p) (claimSpec m now l p)
+        (@eq_congr Nat Out (natMod (add (natMod (mul (natDiv (natSub now l) p) p) w) l) w) (add l (mul (natDiv (natSub now l) p) p))
+          (fun (v : Nat) => mkOut (locked m zero l v) (pick Job (beq (m zero) l) (jLoad now (natDiv (natSub now l) p)) (jClaim now (m zero))) zero)
+          (cl_mod w l now (mul (natDiv (natSub now l) p) p) hw hln (div_mul_le (natSub now l) p)))
+        (@eq_symm Out (claimSpec m now l p) (claimA m now l p) (pick_yes (claimA m now l p) (tbD m) (leb p (natSub now l))
+          (lt_or_le (natSub now l) p (Le p (natSub now l)) (fun (g : Lt (natSub now l) p) => n2 g (Le p (natSub now l))) (fun (g : Le p (natSub now l)) => g))))))
+  (lt_or_le l now (Le l now) (fun (g : Lt l now) => lt_le l now g) (fun (g : Le now l) => n1 g (Le l now)))
+theorem claim_loop_w (w h cap p : Nat) (m : BMem) (now l : Nat) (hp : Lt zero p) (hw : Lt now w) :
+    Eq Out (tickW w h cap p m (jClaim now l)) (claimSpec m now l p) :=
+  by_bit (Eq Out (tickW w h cap p m (jClaim now l)) (claimSpec m now l p)) (leb now l)
+    (cl_a w h cap p m now l hp)
+    (fun (n1 : Holds (leb now l) -> Falsity) =>
+      by_bit (Eq Out (tickW w h cap p m (jClaim now l)) (claimSpec m now l p)) (leb (succ (natSub now l)) p)
+        (cl_b w h cap p m now l n1) (cl_c w h cap p m now l hw n1))
+theorem claim_loop (cap p : Nat) (m : BMem) (now l : Nat) (hp : Lt zero p) (hw : Lt now W) :
+    Eq Out (tick cap p m (jClaim now l)) (claimSpec m now l p) := claim_loop_w W P32 cap p m now l hp hw
+
+def t25 : Nat := add twenty five
+def m10 : BMem := fun (k : Nat) => ten
+theorem lt_w_small (x : Nat) (h : Le x (add n32 n32)) : Lt x W := le_trans (succ x) (succ (add n32 n32)) W h (lt_pow2 (add n32 n32))
+theorem p10 : Lt zero ten := decide
+def a25 : Out := claimSpec m10 t25 zero ten
+def b25 : Out := claimSpec (oMem a25) t25 ten ten
+theorem r25_a : Eq Out (tick three ten m10 (jClaim t25 zero)) a25 := claim_loop three ten m10 t25 zero p10 (lt_w_small t25 decide)
+theorem r25_b : Eq Out (tick three ten (oMem a25) (jClaim t25 ten)) b25 := claim_loop three ten (oMem a25) t25 ten p10 (lt_w_small t25 decide)
+theorem retry_25_a : Eq Job (oNext a25) (jClaim t25 ten) := eq_refl (jClaim t25 ten)
+theorem retry_25_m : Eq Nat (oMem b25 zero) twenty := eq_refl twenty
+theorem retry_25_b : Eq Job (oNext b25) (jLoad t25 one) := eq_refl (jLoad t25 one)
+def R25 (o : Out) : Prop := And (Eq Job (oNext o) (jClaim t25 ten))
+  (And (Eq Nat (oMem (tick three ten (oMem o) (oNext o)) zero) twenty) (Eq Job (oNext (tick three ten (oMem o) (oNext o))) (jLoad t25 one)))
+theorem r25_m2 : Eq Nat (oMem (tick three ten (oMem a25) (jClaim t25 ten)) zero) twenty :=
+  @eq_subst Out b25 (tick three ten (oMem a25) (jClaim t25 ten)) (fun (o : Out) => Eq Nat (oMem o zero) twenty)
+    (@eq_symm Out (tick three ten (oMem a25) (jClaim t25 ten)) b25 r25_b) retry_25_m
+theorem r25_n2 : Eq Job (oNext (tick three ten (oMem a25) (jClaim t25 ten))) (jLoad t25 one) :=
+  @eq_subst Out b25 (tick three ten (oMem a25) (jClaim t25 ten)) (fun (o : Out) => Eq Job (oNext o) (jLoad t25 one))
+    (@eq_symm Out (tick three ten (oMem a25) (jClaim t25 ten)) b25 r25_b) retry_25_b
+theorem retry_25 : R25 (tick three ten m10 (jClaim t25 zero)) :=
+  @eq_subst Out a25 (tick three ten m10 (jClaim t25 zero)) R25
+    (@eq_symm Out (tick three ten m10 (jClaim t25 zero)) a25 r25_a)
+    (and_intro retry_25_a (and_intro
+      (@eq_subst Job (jClaim t25 ten) (oNext a25) (fun (j : Job) => Eq Nat (oMem (tick three ten (oMem a25) j) zero) twenty)
+        (@eq_symm Job (oNext a25) (jClaim t25 ten) retry_25_a) r25_m2)
+      (@eq_subst Job (jClaim t25 ten) (oNext a25) (fun (j : Job) => Eq Job (oNext (tick three ten (oMem a25) j)) (jLoad t25 one))
+        (@eq_symm Job (oNext a25) (jClaim t25 ten) retry_25_a) r25_n2)))
