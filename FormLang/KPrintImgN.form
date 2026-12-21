@@ -9,16 +9,24 @@ import TsoBase
 # for every image and depth, so the mirror reads exactly the bytes kbget reads.
 def KT : Type := %type
 def ktleaf : KB -> KT := %ctor
-def ktnode : Nat -> KT -> KT -> KT := %ctor
-def ktRec : forall (C : KT -> Type), (forall (l : KB), C (ktleaf l)) -> (forall (h : Nat) (e o : KT), C e -> C o -> C (ktnode h e o)) -> forall (t : KT), C t := %rec
+def ktnode : N -> KT -> KT -> KT := %ctor
+def ktRec : forall (C : KT -> Type), (forall (l : KB), C (ktleaf l)) -> (forall (h : N) (e o : KT), C e -> C o -> C (ktnode h e o)) -> forall (t : KT), C t := %rec
 def ktSplit : KB -> Prod KB KB := kbRec (fun (l : KB) => Prod KB KB) (pair KB KB kbnil kbnil)
   (fun (x : N) (t : KB) (r : Prod KB KB) => pair KB KB (kbcons x (snd KB KB r)) (fst KB KB r))
 def ktEv : KB -> KB := fun (l : KB) => fst KB KB (ktSplit l)
 def ktOd : KB -> KB := fun (l : KB) => snd KB KB (ktSplit l)
+# kbget with the stored N cell, so lookups hand back binary bytes.
+def kbgetN : KB -> Nat -> N := kbRec (fun (l : KB) => Nat -> N) (fun (o : Nat) => nz)
+  (fun (x : N) (t : KB) (r : Nat -> N) (o : Nat) => natRec (fun (y : Nat) => N) (lowK eight x) (fun (j : Nat) (u : N) => r j) o)
+theorem kb_getn : forall (l : KB) (o : Nat), Eq Nat (val (kbgetN l o)) (kbget l o) :=
+  kbInd (fun (l : KB) => forall (o : Nat), Eq Nat (val (kbgetN l o)) (kbget l o)) (fun (o : Nat) => eq_refl zero)
+    (fun (x : N) (t : KB) (ih : forall (o : Nat), Eq Nat (val (kbgetN t o)) (kbget t o)) =>
+      natInd (fun (o : Nat) => Eq Nat (val (kbgetN (kbcons x t) o)) (kbget (kbcons x t) o)) (eq_refl (val (lowK eight x))) (fun (j : Nat) (u : Eq Nat (val (kbgetN (kbcons x t) j)) (kbget (kbcons x t) j)) => ih j))
 def ktBuild : Nat -> KB -> KT := natRec (fun (d : Nat) => KB -> KT) (fun (l : KB) => ktleaf l)
-  (fun (d : Nat) (r : KB -> KT) (l : KB) => ktnode (kbget l zero) (r (ktEv l)) (r (ktOd l)))
-def ktGet : KT -> N -> Nat := ktRec (fun (t : KT) => N -> Nat) (fun (l : KB) (o : N) => kbget l (val o))
-  (fun (h : Nat) (e o : KT) (re ro : N -> Nat) (x : N) => nRec (fun (y : N) => Nat) h (fun (y : N) (z : Nat) => re y) (fun (y : N) (z : Nat) => ro y) x)
+  (fun (d : Nat) (r : KB -> KT) (l : KB) => ktnode (kbgetN l zero) (r (ktEv l)) (r (ktOd l)))
+def ktGetN : KT -> N -> N := ktRec (fun (t : KT) => N -> N) (fun (l : KB) (o : N) => kbgetN l (val o))
+  (fun (h : N) (e o : KT) (re ro : N -> N) (x : N) => nRec (fun (y : N) => N) h (fun (y : N) (z : N) => re y) (fun (y : N) (z : N) => ro y) x)
+def ktGet : KT -> N -> Nat := fun (t : KT) (o : N) => val (ktGetN t o)
 def KtSplitP : KB -> Prop := fun (l : KB) => forall (k : Nat),
   And (Eq Nat (kbget (ktEv l) k) (kbget l (add k k))) (Eq Nat (kbget (ktOd l) k) (kbget l (succ (add k k))))
 theorem kt_ev_cons (x : N) (t : KB) (ih : KtSplitP t) : forall (k : Nat), Eq Nat (kbget (ktEv (kbcons x t)) k) (kbget (kbcons x t) (add k k)) :=
@@ -34,9 +42,9 @@ theorem kt_split : forall (l : KB), KtSplitP l :=
         (kt_ev_cons x t ih k) (@and_left (Eq Nat (kbget (ktEv t) k) (kbget t (add k k))) (Eq Nat (kbget (ktOd t) k) (kbget t (succ (add k k)))) (ih k)))
 def KtGetP : Nat -> Prop := fun (d : Nat) => forall (l : KB) (o : N), Eq Nat (ktGet (ktBuild d l) o) (kbget l (val o))
 theorem kt_get : forall (d : Nat), KtGetP d :=
-  natInd KtGetP (fun (l : KB) (o : N) => eq_refl (kbget l (val o)))
+  natInd KtGetP (fun (l : KB) (o : N) => kb_getn l (val o))
     (fun (d : Nat) (ih : KtGetP d) (l : KB) =>
-      nInd (fun (o : N) => Eq Nat (ktGet (ktBuild (succ d) l) o) (kbget l (val o))) (eq_refl (kbget l zero))
+      nInd (fun (o : N) => Eq Nat (ktGet (ktBuild (succ d) l) o) (kbget l (val o))) (kb_getn l zero)
         (fun (y : N) (u : Eq Nat (ktGet (ktBuild (succ d) l) y) (kbget l (val y))) =>
           @eq_trans Nat (ktGet (ktBuild d (ktEv l)) y) (kbget (ktEv l) (val y)) (kbget l (add (val y) (val y))) (ih (ktEv l) y)
             (@and_left (Eq Nat (kbget (ktEv l) (val y)) (kbget l (add (val y) (val y)))) (Eq Nat (kbget (ktOd l) (val y)) (kbget l (succ (add (val y) (val y))))) (kt_split l (val y))))
