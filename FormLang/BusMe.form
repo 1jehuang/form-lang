@@ -1,0 +1,42 @@
+import BusWk
+
+# Pointwise memory agreement. The schedule runs on a real memory term (long
+# untrimmed walk addresses) and a pinned twin (canonical numerals); every read
+# the proofs need is moved to the twin through ME.
+def ME : X86Mem -> X86Mem -> Prop := fun (m k : X86Mem) => forall (p : N), Eq N (m p) (k p)
+theorem me_refl (m : X86Mem) : ME m m := fun (p : N) => eq_refl (m p)
+theorem me_trans (m k j : X86Mem) (h : ME m k) (g : ME k j) : ME m j := fun (p : N) => @eq_trans N (m p) (k p) (j p) (h p) (g p)
+theorem me_eq (m k : X86Mem) (e : Eq X86Mem m k) : ME m k := fun (p : N) => @eq_congr X86Mem N m k (fun (z : X86Mem) => z p) e
+theorem me_upd (m k : X86Mem) (h : ME m k) (a v : N) : ME (xupd m a v) (xupd k a v) :=
+  fun (p : N) => @eq_subst N (m p) (k p) (fun (z : N) => Eq N (xupd m a v p) (pick N (neq p a) v z)) (h p) (eq_refl (xupd m a v p))
+theorem vr_neq2 (q a c : N) (e : Eq Nat (val a) (val c)) : Eq Bit (neq q a) (neq q c) :=
+  bit_case (neq q a) (Eq Bit (neq q a) (neq q c))
+    (fun (ha : Holds (neq q a)) => @eq_trans Bit (neq q a) yes (neq q c) ha
+      (@eq_symm Bit (neq q c) yes (neq_complete q c (@eq_trans Nat (val q) (val a) (val c) (neq_sound q a ha) e))))
+    (fun (na : Same (neq q a) no) => bit_case (neq q c) (Eq Bit (neq q a) (neq q c))
+      (fun (hq : Holds (neq q c)) => holds_no (@eq_subst Bit (neq q a) no (fun (z : Bit) => Holds z) na
+        (neq_complete q a (@eq_trans Nat (val q) (val c) (val a) (neq_sound q c hq) (@eq_symm Nat (val a) (val c) e)))) (Eq Bit (neq q a) (neq q c)))
+      (fun (nq : Same (neq q c) no) => @eq_trans Bit (neq q a) no (neq q c) na (@eq_symm Bit (neq q c) no nq)))
+# Marking a long-addressed entry agrees with marking its pinned twin.
+theorem me_acc (m k : X86Mem) (h : ME m k) (vk : VR k) (a c : N) (e : Eq Nat (val a) (val c)) : ME (baccess m a) (baccess k c) :=
+  fun (p : N) =>
+    @eq_subst N (k a) (k c) (fun (z : N) => Eq N (baccess m a p) (pick N (neq p c) (setA z) (k p))) (vk a c e)
+    (@eq_subst N (m a) (k a) (fun (z : N) => Eq N (baccess m a p) (pick N (neq p c) (setA z) (k p))) (h a)
+    (@eq_subst Bit (neq p a) (neq p c) (fun (z : Bit) => Eq N (baccess m a p) (pick N z (setA (m a)) (k p))) (vr_neq2 p a c e)
+    (@eq_subst N (m p) (k p) (fun (z : N) => Eq N (baccess m a p) (pick N (neq p a) (setA (m a)) z)) (h p) (eq_refl (baccess m a p)))))
+theorem me_z8 (m k : X86Mem) (h : ME m k) (a : N) : ME (bzero8 m a) (bzero8 k a) :=
+  fun (p : N) => @eq_subst N (m p) (k p) (fun (z : N) => Eq N (bzero8 m a p) (pick N (andB (xle a p) (notB (xle (nadd a (n0 (n0 (n0 (n1 nz))))) p))) nz z)) (h p) (eq_refl (bzero8 m a p))
+def MEr : Bytes -> Prop := fun (xs : Bytes) => forall (m k : X86Mem), ME m k -> ME (berase xs m) (berase xs k)
+theorem me_erase : forall (xs : Bytes), MEr xs :=
+  bytesInd MEr (fun (m k : X86Mem) (h : ME m k) => h)
+    (fun (b : N) (t : Bytes) (ih : MEr t) (m k : X86Mem) (h : ME m k) => ih (bzero8 m b) (bzero8 k b) (me_z8 m k h b))
+def MEb : X86Mem -> X86Mem -> Nat -> Prop := fun (m k : X86Mem) (n : Nat) => forall (pc : N), Eq Bytes (bblock m pc n) (bblock k pc n)
+theorem me_block (m k : X86Mem) (h : ME m k) : forall (n : Nat), MEb m k n :=
+  natInd (MEb m k) (fun (pc : N) => eq_refl bsnil)
+    (fun (n : Nat) (ih : MEb m k n) (pc : N) =>
+      @eq_subst N (m pc) (k pc) (fun (z : N) => Eq Bytes (bblock m pc (succ n)) (bscons z (bblock k (nadd pc (n1 nz)) n))) (h pc)
+        (@eq_subst Bytes (bblock m (nadd pc (n1 nz)) n) (bblock k (nadd pc (n1 nz)) n) (fun (z : Bytes) => Eq Bytes (bblock m pc (succ n)) (bscons (m pc) z)) (ih (nadd pc (n1 nz))) (eq_refl (bblock m pc (succ n)))))
+theorem me_fetch (m k : X86Mem) (h : ME m k) (pc : N) : Eq ScDec (bfetch m pc) (bfetch k pc) :=
+  @eq_congr Bytes ScDec (bblock m pc u12n) (bblock k pc u12n) scDecode (me_block m k h u12n pc)
+theorem me_word (m k : X86Mem) (h : ME m k) (a : N) : Eq N (bword m a) (bword k a) :=
+  (@eq_subst N (m (nadd a (ofU seven))) (k (nadd a (ofU seven))) (fun (z : N) => Eq N (bword m a) (nadd (k (nadd a (ofU zero))) (mulP u8 (nadd (k (nadd a (ofU one))) (mulP u8 (nadd (k (nadd a (ofU two))) (mulP u8 (nadd (k (nadd a (ofU three))) (mulP u8 (nadd (k (nadd a (ofU four))) (mulP u8 (nadd (k (nadd a (ofU five))) (mulP u8 (nadd (k (nadd a (ofU six))) (mulP u8 (z)))))))))))))))) (h (nadd a (ofU seven))) (@eq_subst N (m (nadd a (ofU six))) (k (nadd a (ofU six))) (fun (z : N) => Eq N (bword m a) (nadd (k (nadd a (ofU zero))) (mulP u8 (nadd (k (nadd a (ofU one))) (mulP u8 (nadd (k (nadd a (ofU two))) (mulP u8 (nadd (k (nadd a (ofU three))) (mulP u8 (nadd (k (nadd a (ofU four))) (mulP u8 (nadd (k (nadd a (ofU five))) (mulP u8 (nadd z (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU six))) (@eq_subst N (m (nadd a (ofU five))) (k (nadd a (ofU five))) (fun (z : N) => Eq N (bword m a) (nadd (k (nadd a (ofU zero))) (mulP u8 (nadd (k (nadd a (ofU one))) (mulP u8 (nadd (k (nadd a (ofU two))) (mulP u8 (nadd (k (nadd a (ofU three))) (mulP u8 (nadd (k (nadd a (ofU four))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU five))) (@eq_subst N (m (nadd a (ofU four))) (k (nadd a (ofU four))) (fun (z : N) => Eq N (bword m a) (nadd (k (nadd a (ofU zero))) (mulP u8 (nadd (k (nadd a (ofU one))) (mulP u8 (nadd (k (nadd a (ofU two))) (mulP u8 (nadd (k (nadd a (ofU three))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU four))) (@eq_subst N (m (nadd a (ofU three))) (k (nadd a (ofU three))) (fun (z : N) => Eq N (bword m a) (nadd (k (nadd a (ofU zero))) (mulP u8 (nadd (k (nadd a (ofU one))) (mulP u8 (nadd (k (nadd a (ofU two))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU three))) (@eq_subst N (m (nadd a (ofU two))) (k (nadd a (ofU two))) (fun (z : N) => Eq N (bword m a) (nadd (k (nadd a (ofU zero))) (mulP u8 (nadd (k (nadd a (ofU one))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU three))) (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU two))) (@eq_subst N (m (nadd a (ofU one))) (k (nadd a (ofU one))) (fun (z : N) => Eq N (bword m a) (nadd (k (nadd a (ofU zero))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU two))) (mulP u8 (nadd (m (nadd a (ofU three))) (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU one))) (@eq_subst N (m (nadd a (ofU zero))) (k (nadd a (ofU zero))) (fun (z : N) => Eq N (bword m a) (nadd z (mulP u8 (nadd (m (nadd a (ofU one))) (mulP u8 (nadd (m (nadd a (ofU two))) (mulP u8 (nadd (m (nadd a (ofU three))) (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU zero))) (eq_refl (bword m a))))))))))
