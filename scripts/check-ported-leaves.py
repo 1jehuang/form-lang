@@ -1607,6 +1607,14 @@ GATES = [
      '(fun (b : Basic) => basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => andB (beq rd rzN27) (isZero n))', '(fun (b : Basic) => basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => andB (beq rd rzN27) no)', 'rz_ex_uses'),
     ('Rv64BranchWord', ['bw_pred_lt', 'bw_sub_pred', 'bw_sub_add2', 'bw_mod_mul', 'bw_zsub_nat', 'bw_zmul4_pos', 'bw_zmul4_neg', 'bw_pow2_k4', 'bw_off_fwd', 'bw_off_bwd', 'bw_off_bits', 'bz_word', 'bw_pow2_le_succ', 'jmp_word'], # Mutant at bw_off_bits.
      'theorem bw_off_bits (k t pc : Nat) (hb : Le pc (add t (pow2 k))) :\n    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two))', 'theorem bw_off_bits (k t pc : Nat) (hb : Le pc (add t (pow2 k))) :\n    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k three))', 'bw_off_bits'),
+    ('KPrintCfgN', ['kg_all_map', 'kg_any_map', 'kg_all_imp', 'kg_elem', 'kg_calls', 'kg_find', 'kg_expected', 'kg_callee', 'kg_obeq', 'kg_edges', 'kg_row', 'kg_rowd', 'kg_rows', 'kg_cov', 'kg_bytes', 'kg_entry', 'kg_inst', 'kg_cfg', 'kg_graph'], # Mutant at kg_bytes.
+     '(eq_refl one)) (ih (nadd o kdOne) c))', '(eq_refl zero)) (ih (nadd o kdOne) c))', 'kg_bytes'),
+    ('Rv64Exec', ['rx_map_get', 'rx_lookup', 'rx_pick', 'rx_le_of_sub', 'rx_target', 'rx_using', 'rx_emit_eq', 'rx_program_eq', 'rx_enc_len', 'rx_words_inv', 'rx_core', 'rx_words_correct', 'rx_srun_of_fetched', 'rx_fetched_correct', 'rx_ex_l0', 'rx_ex_l1', 'rx_ex_g3', 'rx_ex_lookup', 'rx_ex_res', 'rx_ex_out', 'rx_ex_back', 'rx_ex_prog', 'rx_ex_bad'], # Mutant at rx_lookup.
+     'ilistRec (fun (l : IList) => NList) (cons zero nil)', 'ilistRec (fun (l : IList) => NList) (cons one nil)', 'rx_lookup'),
+    ('KPrintMarksN', ['kg_pick', 'kg_pickb', 'kg_leq', 'kg_oeq', 'kg_reg', 'kg_actn', 'kn_val_eq', 'kg_acteq', 'kg_eveq', 'kg_treq', 'kg_orgeq', 'kg_tageq', 'kg_sleq', 'kg_markseq', 'kg_nodeeq', 'kg_mset', 'kg_mread', 'kg_mark', 'kg_lookup', 'kg_getd', 'kg_fmap', 'kg_replace', 'kg_forget', 'kg_above', 'kg_step'], # Mutant at kg_above.
+     '(eq_refl kc8)) el))))', '(eq_refl kc8)) es))))', 'kg_above'),
+    ('KPrintWalkN', ['kg_l64', 'kg_mstep', 'kg_after', 'kg_mm', 'kg_mapp', 'kg_kidv', 'kg_kids', 'kg_some_map', 'kg_elemn', 'kg_wn', 'kg_wcons', 'kg_t1', 'kg_t3', 'kg_wc2', 'kg_walk', 'kg_seed', 'kg_dec', 'kg_explore'], # Mutant at kg_explore.
+     '(kg_seed b f ef) (kg_walk', '(kg_seed b f (eq_refl (val f))) (kg_walk', 'kg_explore'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
