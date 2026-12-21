@@ -1,9 +1,9 @@
 import TsoIpi
 
 # Lifted cut semantics of FormLang/Sys/TsoBucketCode.lean (legacy), ported.
-# tick, claim_loop (same statement, Lean `if` as pick on leb) and retry_25.
+# tick, claim_loop, credit_loop (same statements, Lean `if` as pick on leb) and retry_25.
 # Word sizes are parameters (tickW w h) so 2^64/2^32 are never unfolded;
-# tick instantiates them. OPEN in Form: credit_loop, one/invariant, replay,
+# tick instantiates them. OPEN in Form: one/invariant, replay,
 # grants_bound, exit_floor, branches, certificate.
 
 theorem pick_no {A : Type} (x y : A) : forall (b : Bit), (Holds b -> Falsity) -> Eq A (pick A b x y) y :=
@@ -193,3 +193,50 @@ theorem retry_25 : R25 (tick three ten m10 (jClaim t25 zero)) :=
         (@eq_symm Job (oNext a25) (jClaim t25 ten) retry_25_a) r25_m2)
       (@eq_subst Job (jClaim t25 ten) (oNext a25) (fun (j : Job) => Eq Job (oNext (tick three ten (oMem a25) j)) (jLoad t25 one))
         (@eq_symm Job (oNext a25) (jClaim t25 ten) retry_25_a) r25_n2)))
+
+# credit_loop: the credit CAS stores min cap (t+k), for any token value t.
+theorem nmin_l (a b : Nat) (h : Le a b) : Eq Nat (nmin a b) a := pick_yes a b (leb a b) h
+def creditSpec (m : BMem) (cap now k t : Nat) : Out :=
+  mkOut (locked m one t (nmin cap (add t k))) (pick Job (beq (m one) t) jDone (jCredit now k (m one))) zero
+def crV (w cap k t : Nat) : Nat :=
+  (fun (cx : Nat) => pick Nat (leb (natSub cap cx) k) cap (natMod (add cx k) w)) (pick Nat (leb (succ t) cap) t cap)
+theorem cr_out (w h cap p : Nat) (m : BMem) (now k t : Nat) (e : Eq Nat (crV w cap k t) (nmin cap (add t k))) :
+    Eq Out (tickW w h cap p m (jCredit now k t)) (creditSpec m cap now k t) :=
+  @eq_congr Nat Out (crV w cap k t) (nmin cap (add t k))
+    (fun (v : Nat) => mkOut (locked m one t v) (pick Job (beq (m one) t) jDone (jCredit now k (m one))) zero) e
+theorem cr_v (w cap k t : Nat) (hw : Lt cap w) : Eq Nat (crV w cap k t) (nmin cap (add t k)) :=
+  by_bit (Eq Nat (crV w cap k t) (nmin cap (add t k))) (leb (succ t) cap)
+    (fun (h1 : Lt t cap) =>
+      @eq_subst Nat t (pick Nat (leb (succ t) cap) t cap)
+        (fun (cx : Nat) => Eq Nat (pick Nat (leb (natSub cap cx) k) cap (natMod (add cx k) w)) (nmin cap (add t k)))
+        (@eq_symm Nat (pick Nat (leb (succ t) cap) t cap) t (pick_yes t cap (leb (succ t) cap) h1))
+        (by_bit (Eq Nat (pick Nat (leb (natSub cap t) k) cap (natMod (add t k) w)) (nmin cap (add t k))) (leb (natSub cap t) k)
+          (fun (h2 : Le (natSub cap t) k) =>
+            @eq_trans Nat (pick Nat (leb (natSub cap t) k) cap (natMod (add t k) w)) cap (nmin cap (add t k))
+              (pick_yes cap (natMod (add t k) w) (leb (natSub cap t) k) h2)
+              (@eq_symm Nat (nmin cap (add t k)) cap (nmin_l cap (add t k)
+                (rw_le (add (natSub cap t) t) (add k t) cap (add t k) (sub_add_le t cap (lt_le t cap h1)) (add_comm k t)
+                  (add_le_add (natSub cap t) k t t h2 (le_refl t))))))
+          (fun (n2 : Holds (leb (natSub cap t) k) -> Falsity) =>
+            (fun (hlt : Lt (add t k) cap) =>
+              @eq_trans Nat (pick Nat (leb (natSub cap t) k) cap (natMod (add t k) w)) (add t k) (nmin cap (add t k))
+                (@eq_trans Nat (pick Nat (leb (natSub cap t) k) cap (natMod (add t k) w)) (natMod (add t k) w) (add t k)
+                  (pick_no cap (natMod (add t k) w) (leb (natSub cap t) k) n2)
+                  (mod_small w (add t k) (le_trans (succ (add t k)) cap w hlt (lt_le cap w hw))))
+                (@eq_symm Nat (nmin cap (add t k)) (add t k) (nmin_eq_r cap (add t k) (lt_le (add t k) cap hlt))))
+            (lt_or_le (add t k) cap (Lt (add t k) cap) (fun (g : Lt (add t k) cap) => g)
+              (fun (g : Le cap (add t k)) => n2 (sub_le_iff cap t k (rw_le cap (add t k) cap (add k t) (eq_refl cap) (add_comm t k) g)) (Lt (add t k) cap))))))
+    (fun (n1 : Lt t cap -> Falsity) =>
+      (fun (hct : Le cap t) =>
+        @eq_subst Nat cap (pick Nat (leb (succ t) cap) t cap)
+          (fun (cx : Nat) => Eq Nat (pick Nat (leb (natSub cap cx) k) cap (natMod (add cx k) w)) (nmin cap (add t k)))
+          (@eq_symm Nat (pick Nat (leb (succ t) cap) t cap) cap (pick_no t cap (leb (succ t) cap) n1))
+          (@eq_subst Nat zero (natSub cap cap)
+            (fun (z : Nat) => Eq Nat (pick Nat (leb z k) cap (natMod (add cap k) w)) (nmin cap (add t k)))
+            (@eq_symm Nat (natSub cap cap) zero (sub_self cap))
+            (@eq_symm Nat (nmin cap (add t k)) cap (nmin_l cap (add t k) (le_trans cap t (add t k) hct (le_add_r t k))))))
+      (lt_or_le t cap (Le cap t) (fun (g : Lt t cap) => n1 g (Le cap t)) (fun (g : Le cap t) => g)))
+theorem credit_loop_w (w h cap p : Nat) (m : BMem) (now k t : Nat) (hw : Lt cap w) :
+    Eq Out (tickW w h cap p m (jCredit now k t)) (creditSpec m cap now k t) := cr_out w h cap p m now k t (cr_v w cap k t hw)
+theorem credit_loop (cap p : Nat) (m : BMem) (now k t : Nat) (hw : Lt cap W) :
+    Eq Out (tick cap p m (jCredit now k t)) (creditSpec m cap now k t) := credit_loop_w W P32 cap p m now k t hw
