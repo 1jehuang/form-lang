@@ -1,0 +1,66 @@
+import BindResidual
+
+# Split each in-bounds observation at the actual old offset. The old
+# prefix stays strictly below p; the suffix is indexed into this read.
+theorem bnRanges : BNInitial -> BNPosition -> BNConsume -> BNSplitAt -> BNTranslate -> BNRange :=
+  fun (initial : BNInitial) (position : BNPosition) (take : BNConsume)
+    (parts : BNSplitAt) (shift : BNTranslate)
+    (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus sat : V -> V -> V) =>
+  let z := lit bvZero;
+  let less := bnLess V z inc;
+  let region := bnRegion V z inc plus;
+  let span := BNSegment V z inc;
+  fun (all : BNReach V z inc) (inj : BNInject V inc) (sum : BNPlus V z inc plus)
+    (right : BNRight V z inc plus) (minus : BNMinus V z inc sat)
+    (assoc : forall (x y u : V), BCIdent V (plus (plus x y) u) (plus x (plus y u)))
+    (P : Prop) (give : (forall (q c : V), region q c -> forall (Q : Prop),
+    (less z c -> BCIdent V (sat c c) z -> BCIdent V q (plus q z) -> Q) -> Q) ->
+    (forall (i : V), BCNever (less i z)) ->
+    (forall (q c p r d n : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> forall (Q : Prop), (less z (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
+      BCIdent V (plus p n) (plus q (plus d n)) -> Q) -> Q) ->
+    (forall (q c p r d n i : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> less i (plus d n) -> forall (Q : Prop),
+      (less i d -> less (plus q i) p -> Q) ->
+      (forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> Q) -> Q) -> P) =>
+  let used := bnResidual initial position take V z inc plus sat all inj sum right minus;
+  let room := fun (q c : V) (reg : region q c) => reg (less z c)
+    (fun (nz : less z c) (safe : forall (j : V), less j c -> BCDiff V (inc (plus q j)) z) => nz);
+  let add := fun (p q d n : V) (place : BCIdent V p (plus q d)) =>
+    bnRev V p (plus q d) place (fun (x : V) => BCIdent V (plus x n) (plus q (plus d n))) (assoc q d n);
+  right P (fun (zero : forall (j : V), BCIdent V (plus j z) j)
+    (next : forall (i j : V), BCIdent V (plus i (inc j)) (inc (plus i j))) =>
+  give
+    (fun (q c : V) (reg : region q c) (Q : Prop)
+      (out : less z c -> BCIdent V (sat c c) z -> BCIdent V q (plus q z) -> Q) =>
+      position V z inc sat minus z c c (initial V z inc all c) Q
+        (fun (size : BCIdent V (sat c c) z) (fits : less z c -> less z c) =>
+          out (room q c reg) size (bnRev V (plus q z) q (zero q))))
+    (fun (i : V) (Q : Prop) (bad : less i z) =>
+      bad (fun (x : V) => BCDiff V x z)
+        (fun (nz : BCDiff V (inc i) z) => nz)
+        (fun (j : V) (old : BCDiff V j z) (nz : BCDiff V (inc j) z) => nz) Q (bnId V z))
+    (fun (q c p r d n : V) (reg : region q c) (rest : BIRest V sat less c r)
+      (count : BCIdent V (sat c r) d) (at : BCIdent V p (plus q d)) (small : less n r) (Q : Prop)
+      (out : less z (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
+        BCIdent V (plus p n) (plus q (plus d n)) -> Q) =>
+      used c r (room q c reg) rest Q (fun (seg : span (sat c r) r c) (lo : less (sat c r) c) =>
+        take V z inc plus sat all inj sum right minus d r c n
+          (count (fun (x : V) => span x r c) seg) small Q
+          (fun (alive : less z (sat r n)) (tail : span (plus d n) (sat r n) c) =>
+            position V z inc sat minus (plus d n) (sat r n) c tail Q
+              (fun (offset : BCIdent V (sat c (sat r n)) (plus d n))
+                (fits : less z (sat r n) -> less (plus d n) c) => out alive offset (add p q d n at)))))
+    (fun (q c p r d n i : V) (reg : region q c) (rest : BIRest V sat less c r)
+      (count : BCIdent V (sat c r) d) (at : BCIdent V p (plus q d)) (small : less n r) (below : less i (plus d n))
+      (Q : Prop) (prior : less i d -> less (plus q i) p -> Q)
+      (now : forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> Q) =>
+      parts V z inc plus all inj right d n i below Q
+        (fun (old : less i d) => used c r (room q c reg) rest Q
+          (fun (seg : span (sat c r) r c) (lo : less (sat c r) c) =>
+            prior old (bnRev V p (plus q d) at (less (plus q i))
+              (shift V z inc plus right q c i d reg (count (fun (x : V) => less x c) lo) old))))
+        (fun (j : V) (inside : less j n) (src : BCIdent V (plus d j) i) =>
+          now j inside src (src (fun (x : V) => BCIdent V (plus p j) (plus q x)) (add p q d j at)))))

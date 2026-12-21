@@ -1,5 +1,6 @@
 import BindNumbers
 import BindFileRead
+import BindSpace
 
 def BRInput : Prop :=
   forall (V S R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
@@ -56,10 +57,12 @@ def BRInput : Prop :=
     (initial : forall (q c : V), region q c -> forall (P : Prop),
       (less (lit bvZero) c -> BCIdent V (sat c c) (lit bvZero) -> BCIdent V q (plus q (lit bvZero)) -> P) -> P)
     (bottom : forall (i : V), BCNever (less i (lit bvZero)))
-    (advance : forall (q c p r d n : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+    (advance : forall (q c p r d n : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
       less n r -> forall (P : Prop), (less (lit bvZero) (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
       BCIdent V (plus p n) (plus q (plus d n)) -> P) -> P)
-    (split : forall (q c p r d n i : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+    (split : forall (q c p r d n i : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
       less n r -> less i (plus d n) -> forall (P : Prop),
       (less i d -> less (plus q i) p -> P) ->
       (forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> P) -> P)
@@ -124,10 +127,12 @@ theorem brInput : BRInput :=
     (initial : forall (q c : V), region q c -> forall (P : Prop),
       (less (lit bvZero) c -> BCIdent V (sat c c) (lit bvZero) -> BCIdent V q (plus q (lit bvZero)) -> P) -> P)
     (bottom : forall (i : V), BCNever (less i (lit bvZero)))
-    (advance : forall (q c p r d n : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+    (advance : forall (q c p r d n : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
       less n r -> forall (P : Prop), (less (lit bvZero) (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
       BCIdent V (plus p n) (plus q (plus d n)) -> P) -> P)
-    (split : forall (q c p r d n i : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+    (split : forall (q c p r d n i : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
       less n r -> less i (plus d n) -> forall (P : Prop),
       (less i d -> less (plus q i) p -> P) ->
       (forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> P) -> P)
@@ -140,32 +145,32 @@ theorem brInput : BRInput :=
   let e := lit 0xfffffffffffffffc;
   let prefix := fun (s : S) (q d : V) => forall (i : V), less i d -> BCIdent V (file i) (mem s (plus q i));
   let goal := fun (q : V) => (BCIdent V answer size -> prefix finish q size -> P) -> P;
-  let T := fun (f p c r : V) (s : S) => forall (q d : V), region q c -> less z r ->
+  let T := fun (f p c r : V) (s : S) => forall (q d : V), region q c -> BIRest V sat less c r -> less z r ->
     BCIdent V (sat c r) d -> BCIdent V p (plus q d) -> live s f d -> prefix s q d -> goal q;
   let U := fun (m q c : V) (s : S) => path s m -> region q c -> goal q;
   brRead V S R lit eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 io ok less event cases order call
     ret answer finish zero value endState base run block finite read inlineRead stop again halt opens T
     (fun (f p c r n : V) (s t : S) (ev : event s z f p r n t) (h : BCIdent V n e) (tail : T f p c r t)
-      (q d : V) (reg : region q c) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (q d : V) (reg : region q c) (rest : BIRest V sat less c r) (pos : less z r) (count : BCIdent V (sat c r) d)
       (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s q d) =>
       resume s t f p r n d fd ev h (goal q)
         (fun (next : live t f d) (same : forall (a : V), BCIdent V (mem s a) (mem t a)) =>
-          tail q d reg pos count at next (fun (i : V) (lo : less i d) =>
+          tail q d reg rest pos count at next (fun (i : V) (lo : less i d) =>
             same (plus q i) (BCIdent V (file i)) (old i lo))))
     (fun (f p c r n : V) (s t : S) (ev : event s z f p r n t) (ne : BCDiff V n e) (nz : BCDiff V n z)
       (small : less n r) (tail : T f (plus p n) c (sat r n) t)
-      (q d : V) (reg : region q c) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (q d : V) (reg : region q c) (rest : BIRest V sat less c r) (pos : less z r) (count : BCIdent V (sat c r) d)
       (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s q d) =>
       transfer s t f p r n d fd ev ne nz small (goal q)
         (fun (next : live t f (plus d n)) (keep : forall (a : V), less a p -> BCIdent V (mem s a) (mem t a))
           (copy : forall (j : V), less j n -> BCIdent V (file (plus d j)) (mem t (plus p j))) =>
-          advance q c p r d n reg count at small (goal q)
+          advance q c p r d n reg rest count at small (goal q)
             (fun (positive : less z (sat r n)) (total : BCIdent V (sat c (sat r n)) (plus d n))
               (cursor : BCIdent V (plus p n) (plus q (plus d n))) =>
-              tail q (plus d n) reg positive total cursor next
+              tail q (plus d n) reg (biStepRest V sat less c r n rest small) positive total cursor next
                 (fun (i : V) (lo : less i (plus d n)) =>
-                  split q c p r d n i reg count at small lo (BCIdent V (file i) (mem t (plus q i)))
+                  split q c p r d n i reg rest count at small lo (BCIdent V (file i) (mem t (plus q i)))
                     (fun (prior : less i d) (before : less (plus q i) p) =>
                       keep (plus q i) before (BCIdent V (file i)) (old i prior))
                     (fun (j : V) (inside : less j n) (src : BCIdent V (plus d j) i) (dst : BCIdent V (plus p j) (plus q i)) =>
@@ -174,7 +179,7 @@ theorem brInput : BRInput :=
     (fun (f p c r n b : V) (s t u : S) (ev : event s z f p r n t) (ne : BCDiff V n e) (hz : BCIdent V n z)
       (nz : BCDiff V (sat c r) z) (cl : event t (lit 0x3) f z z b u) (hb : BCIdent V b z)
       (ans : BCIdent V (sat c r) answer) (last : BCIdent S u finish)
-      (q d : V) (reg : region q c) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (q d : V) (reg : region q c) (rest : BIRest V sat less c r) (pos : less z r) (count : BCIdent V (sat c r) d)
       (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s q d) =>
       empty s t f p r n d fd pos ev hz (goal q)
         (fun (len : BCIdent V d size) (next : live t f d) (same : forall (a : V), BCIdent V (mem s a) (mem t a))
@@ -190,6 +195,7 @@ theorem brInput : BRInput :=
       (ne : BCDiff V f e) (valid : BCNever (less (lit 0x7fffffff) f)) (tail : T f q c c t)
       (pathOk : path s m) (reg : region q c) => initial q c reg (goal q)
         (fun (pos : less z c) (count : BCIdent V (sat c c) z) (at : BCIdent V q (plus q z)) =>
-          tail q z reg pos count at (acquire s t m f pathOk ev ne valid)
+          tail q z reg (fun (I : V -> Prop) (init : I c) (step : forall (a n : V), I a -> less n a -> I (sat a n)) => init)
+            pos count at (acquire s t m f pathOk ev ne valid)
             (fun (i : V) => bottom i (BCIdent V (file i) (mem t (plus q i))))))
     name ptr cap start success named space accept

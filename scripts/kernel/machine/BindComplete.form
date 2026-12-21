@@ -50,12 +50,16 @@ def BGInMemory (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
 
 # Specialize the same checks to byte addresses and the parent fields.
 # The table protection and separation premises concern addresses only.
+# The unsigned order and the reader, queue and declaration arithmetic
+# are obtained from the same primitive word operations.
 def BGPhysical : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
-    (less : V -> V -> Prop) (join : BMJoin V) (split : V -> V -> V) (sel : BSSelect V V) (r : V -> V -> Prop)
+    (inc : V -> V) (join : BMJoin V) (split : V -> V -> V) (bit : BDProbe V)
     (raw : BMParent V -> V -> V) (bank : BMParent V -> V -> BSBit V),
   let S := V -> V;
   let Q := BMParent V;
   let z := lit bvZero;
+  let less := bnLess V z inc;
+  let sel := bdMux V lit bit;
   let image := fun (u : Q) => bmWide V lit plus join (raw u);
   forall (pool : V) (ex rt : Q -> V -> V -> V -> Prop)
     (role path : Q -> V -> V -> Prop) (read count : Q -> V -> V -> V -> V -> Prop)
@@ -69,15 +73,16 @@ def BGPhysical : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band 
     at_bqqISHandler at_bqqISType at_bqqISArrow at_bqqISBody at_bqqISPass at_bqqISDef
     at_bqqISBinder at_bqqISProp at_bqqISIndex at_bqqISTheorem at_bqqISLambda at_bqqIRows
     at_bknHeads at_bknUsed : V)
-    (layout : BVLayout V lit plus sat mul less) (ord : BXOrdinal V lit plus less)
+    (basis : BNPrimitive V lit inc plus sat mul)
     (slots : V) (fetch missing : V -> V -> V -> BYObs V Q)
     (log : V)
-    (bits : BSFinite V V sel r) (exact : BSExact V r) (diff : BCDiff V z (lit bvOne))
-    (cancel : BMAdd V plus) (zero : forall (p : V), BCIdent V (plus p z) p) (codec : BMCodec V lit join split)
+    (wire : BDWire V lit bit join split)
     (held : forall (u : Q) (size n : V), count u log size table n -> BMFrozen V lit (image u) plus mul less (bank u) table n)
     (live : forall (u : Q), bmMask V lit plus (bank u) (plus cell z) (BSOne V))
     (sep : BMSeparate V lit plus (plus cur z) (plus cell z)),
-  BYBoth (BMBus V lit plus join split sel) (BGInMemory V lit plus sat mul band less join split sel raw bank
+  forall (T : Prop), (forall (layout : BVLayout V lit plus sat mul less) (ord : BXOrdinal V lit plus less),
+    BIRange V lit plus sat less (bnRegion V z inc plus) ->
+    (BMBus V lit plus join split sel) -> (BGInMemory V lit plus sat mul band less join split sel raw bank
     pool ex rt role path read count unlink tape trailer data table wrapping bor bxor shl shr remain
     io cell credit cur src tok buf alt
     at_bqqDomains at_bqqSlots at_bklNext at_bklHeads at_bqqLPath at_bqqLSlots
@@ -86,15 +91,18 @@ def BGPhysical : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band 
     at_bqqISHandler at_bqqISType at_bqqISArrow at_bqqISBody at_bqqISPass at_bqqISDef
     at_bqqISBinder at_bqqISProp at_bqqISIndex at_bqqISTheorem at_bqqISLambda at_bqqIRows
     at_bknHeads at_bknUsed
-    layout ord slots fetch missing log)
+    layout ord slots fetch missing log) -> T) -> T
 
-theorem bgPhysical (memory : BMReal) (reads : BIInputs) (general : BGGeneral) : BGPhysical :=
+theorem bgPhysical (hardware : BDHardware) (memory : BMReal) (reads : BIInputs) (words : BNWords) (general : BGGeneral) : BGPhysical :=
   fun (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
-    (less : V -> V -> Prop) (join : BMJoin V) (split : V -> V -> V) (sel : BSSelect V V) (r : V -> V -> Prop)
+    (inc : V -> V) (join : BMJoin V) (split : V -> V -> V) (bit : BDProbe V)
     (raw : BMParent V -> V -> V) (bank : BMParent V -> V -> BSBit V) =>
   let S := V -> V;
   let Q := BMParent V;
   let z := lit bvZero;
+  let less := bnLess V z inc;
+  let sel := bdMux V lit bit;
+  let r := bdEqual V lit bit;
   let image := fun (u : Q) => bmWide V lit plus join (raw u);
   let get := fun (u : Q) => bmReadAt V lit plus join (raw u) (bank u);
   let put := fun (u : Q) => bmWriteAt V lit plus split sel;
@@ -117,14 +125,30 @@ theorem bgPhysical (memory : BMReal) (reads : BIInputs) (general : BGGeneral) : 
     at_bqqISHandler at_bqqISType at_bqqISArrow at_bqqISBody at_bqqISPass at_bqqISDef
     at_bqqISBinder at_bqqISProp at_bqqISIndex at_bqqISTheorem at_bqqISLambda at_bqqIRows
     at_bknHeads at_bknUsed : V)
-    (layout : BVLayout V lit plus sat mul less) (ord : BXOrdinal V lit plus less)
+    (basis : BNPrimitive V lit inc plus sat mul)
     (slots : V) (fetch missing : V -> V -> V -> BYObs V Q)
     (log : V)
-    (bits : BSFinite V V sel r) (exact : BSExact V r) (diff : BCDiff V z (lit bvOne))
-    (cancel : BMAdd V plus) (zero : forall (p : V), BCIdent V (plus p z) p) (codec : BMCodec V lit join split)
+    (wire : BDWire V lit bit join split)
     (held : forall (u : Q) (size n : V), count u log size table n -> BMFrozen V lit (image u) plus mul less (bank u) table n)
     (live : forall (u : Q), bmMask V lit plus (bank u) (plus cell z) (BSOne V))
     (sep : BMSeparate V lit plus (plus cur z) (plus cell z)) =>
+  fun (T : Prop) (deliver : forall (layout : BVLayout V lit plus sat mul less) (ord : BXOrdinal V lit plus less),
+    BIRange V lit plus sat less (bnRegion V z inc plus) ->
+    (BMBus V lit plus join split sel) -> (BGInMemory V lit plus sat mul band less join split sel raw bank
+    pool ex rt role path read count unlink tape trailer data table wrapping bor bxor shl shr remain
+    io cell credit cur src tok buf alt
+    at_bqqDomains at_bqqSlots at_bklNext at_bklHeads at_bqqLPath at_bqqLSlots
+    at_bqqLText at_bqqIState at_bqqINames at_bqqICases at_bqqISForall at_bqqISOpen
+    at_bqqISColon at_bqqISMotive at_bqqISClose at_bqqISComma at_bqqISPredicate at_bqqISProduct
+    at_bqqISHandler at_bqqISType at_bqqISArrow at_bqqISBody at_bqqISPass at_bqqISDef
+    at_bqqISBinder at_bqqISProp at_bqqISIndex at_bqqISTheorem at_bqqISLambda at_bqqIRows
+    at_bknHeads at_bknUsed
+    layout ord slots fetch missing log) -> T) =>
+  hardware V lit bit join split wire T (fun (bits : BSFinite V V sel r) (exact : BSExact V r)
+    (codec : BMCodec V lit join split) =>
+  words V lit inc plus sat mul basis T (fun (layout : BVLayout V lit plus sat mul less) (ord : BXOrdinal V lit plus less)
+    (range : BIRange V lit plus sat less (bnRegion V z inc plus)) (diff : BCDiff V z (lit bvOne))
+    (cancel : BMAdd V plus) (zero : forall (p : V), BCIdent V (plus p z) p) =>
   let step := fun (u : Q) => bpAttach V (BPTable V S -> BPTable V S)
     (bpReader V S lit plus sat wrapping mul band bor bxor shl shr less
     (get u) (put u) (byte u) (small u) (save u) remain (io u))
@@ -138,27 +162,16 @@ theorem bgPhysical (memory : BMReal) (reads : BIInputs) (general : BGGeneral) : 
   let pass := fun (next : Q -> BPTable V S -> BPTable V S) (takeFile : BIFrame V Q) (getLog : BILog V Q) =>
     BGReader V S Q lit image plus sat mul band less pool ex rt role path takeFile count unlink tape trailer
     data table get put cell credit cur src tok buf alt layout ord rd slots getLog missing log next word store wr;
-  let goal := BGInMemory V lit plus sat mul band less join split sel raw bank
-    pool ex rt role path read count unlink tape trailer data table wrapping bor bxor shl shr remain
-    io cell credit cur src tok buf alt
-    at_bqqDomains at_bqqSlots at_bklNext at_bklHeads at_bqqLPath at_bqqLSlots
-    at_bqqLText at_bqqIState at_bqqINames at_bqqICases at_bqqISForall at_bqqISOpen
-    at_bqqISColon at_bqqISMotive at_bqqISClose at_bqqISComma at_bqqISPredicate at_bqqISProduct
-    at_bqqISHandler at_bqqISType at_bqqISArrow at_bqqISBody at_bqqISPass at_bqqISDef
-    at_bqqISBinder at_bqqISProp at_bqqISIndex at_bqqISTheorem at_bqqISLambda at_bqqIRows
-    at_bknHeads at_bknUsed
-    layout ord slots fetch missing log;
   memory V lit plus mul less join split sel r raw bank count cell cur table log
     bits exact diff cancel zero codec held live sep
-    (BYBoth (BMBus V lit plus join split sel) goal)
+    T
     (fun (physical : BMBus V lit plus join split sel) (pick : BMSplit V) (lens : BYLens V Q lit word rd store wr)
     (stable : forall (u : Q) (size n : V), count u log size table n ->
       BXFixed V S lit (image u) plus mul less (get u) table n)
     (marked : forall (u : Q) (s : S) (x : V), BCIdent V x (get u (put u s cell (lit bvZero) x) cell (lit bvZero)))
     (apart : forall (u : Q) (s : S) (x : V), BCIdent V (get u s cell (lit bvZero))
       (get u (put u s cur (lit bvZero) x) cell (lit bvZero))) =>
-      fun (P : Prop) (use : BMBus V lit plus join split sel -> goal -> P) =>
-      use physical (biUse reads V S Q lit plus sat less io step pass read fetch
+      deliver layout ord range physical (biUse reads V S Q lit plus sat less io step pass read fetch
         (fun (u : Q) => biEmbedded V S lit plus sat wrapping mul band bor bxor shl shr less
           (get u) (put u) (byte u) (small u) (save u) remain (io u)
           cur at_bqqDomains at_bqqSlots credit cell at_bklNext
@@ -177,7 +190,7 @@ theorem bgPhysical (memory : BMReal) (reads : BIInputs) (general : BGGeneral) : 
       at_bqqISHandler at_bqqISType at_bqqISArrow at_bqqISBody at_bqqISPass at_bqqISDef
       at_bqqISBinder at_bqqISProp at_bqqISIndex at_bqqISTheorem at_bqqISLambda at_bqqIRows
       at_bknHeads at_bknUsed
-      layout ord rd slots getLog missing log stable marked apart word store wr pick lens)))
+      layout ord rd slots getLog missing log stable marked apart word store wr pick lens)))))
 
 # The specialization is part of the very conclusion checked by bgFinish.
 # The first conjunct retains the old universal interface for other models.
@@ -187,7 +200,9 @@ def BGComposition : Prop := BYChecks -> BVCollected -> BGComplete
 
 theorem bgCompose : BGComposition :=
   fun (gate : BYChecks) (receipt : BVCollected) =>
-  gate BGComplete (fun (jobs : BYQueues) (platform : BYBoth BMReal BIInputs) =>
-    platform BGComplete (fun (memory : BMReal) (reads : BIInputs) =>
+  gate BGComplete (fun (jobs : BYQueues) (platform : BYBoth BMReal (BYBoth BIInputs (BYBoth BNWords BDHardware))) =>
+    platform BGComplete (fun (memory : BMReal) (models : BYBoth BIInputs (BYBoth BNWords BDHardware)) =>
+    models BGComplete (fun (reads : BIInputs) (machine : BYBoth BNWords BDHardware) =>
+    machine BGComplete (fun (words : BNWords) (hardware : BDHardware) =>
     let general := bgGeneral jobs receipt;
-    fun (P : Prop) (both : BGGeneral -> BGPhysical -> P) => both general (bgPhysical memory reads general)))
+    fun (P : Prop) (both : BGGeneral -> BGPhysical -> P) => both general (bgPhysical hardware memory reads words general)))))

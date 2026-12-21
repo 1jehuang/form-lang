@@ -455,8 +455,8 @@ class LinkedBytes(unittest.TestCase):
             ('BindInputReader', 'BindReader', prefix + 'p_bfRead)', prefix + 'p_bindRead)', 'biEmbedded')])
         certify = self.admitted_binder(self.proof_order('BindTyping'), [
             'ArchFlow_bvInfer', 'ArchLaw_bgCompose'])
-        certify('bgCompose', ('BindComplete', 'bgPhysical memory reads general',
-                              'bgPhysical memory jobs general'))
+        certify('bgCompose', ('BindComplete', 'bgPhysical hardware memory reads words general',
+                              'bgPhysical hardware memory jobs words general'))
 
     def test_final_trace(self):
         # The main caller, not just a separately well-typed writer,
@@ -508,6 +508,36 @@ class LinkedBytes(unittest.TestCase):
                                 'write64 v_slot1 (lit bvZero) v_d5'))
         challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
         challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
+
+    def test_unsigned_machine(self):
+        # Saturating subtraction only yields the running prefix for a
+        # reachable remainder. Check the count, offset, and the actual
+        # use of those derived facts in the publication rule.
+        files = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_biInputs', 'biStepRest'])
+        files('biAccum', ('BindFilePrefix', 'c r n rest small', 'c r r rest small'))
+        files('brInput', ('BindReadResult', 'c r n rest small', 'c r r rest small'))
+        review = self.admitted_binder(self.proof_order('BindReview'), ['ArchLaw_bnWords', 'bnBounds'])
+        review('bnLayout', ('BindIndexModel', 'ms i s)', 'ms i z)'))
+        review('bnTranslate', ('BindRegionOrder', 'step q j)', 'step q i)'))
+        review('bnResidual', ('BindResidual', 'a c n before little', 'a c a before little'))
+        review('bnRanges', ('BindRangeProof', 'now j inside src', 'now i inside src'))
+        typing = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose', 'bgPhysical'])
+        typing('bgPhysical', ('BindComplete', 'words V lit inc plus sat mul basis',
+                              'words V lit inc plus sat sat basis'))
+
+    def test_bit_wiring(self):
+        # A single duplicate bit or byte breaks the concrete selector.
+        # The encoder must route all eight independent input lanes.
+        review = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_bdHardware', 'bdFinite', 'bdExact', 'bdCode'])
+        review('bdAppend', ('BindBitGrid', 'BSNode V V (b (lit bvSeven)) tail',
+                            'BSNode V V (b (lit bvSix)) tail'))
+        review('bdFinite', ('BindBitGrid', 'bdByte V lit (bit (lit bvSeven)) tail',
+                            'bdByte V lit (bit (lit bvSix)) tail'))
+        review('bdPack', ('BindBitLane', '(get (lit bvSeven))', '(get (lit bvSix))'))
+        typing = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose', 'bgPhysical'])
+        typing('bgPhysical', ('BindComplete', 'hardware V lit bit join split wire',
+                              'hardware V lit bit join plus wire'))
 
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
@@ -570,8 +600,8 @@ class LinkedBytes(unittest.TestCase):
                   ('BindReviewFlow', 'eq v_ok51 (lit bvZero)', 'eq at_brvHost (lit bvZero)'))
         self.check_mutations([
             ('BindReviewed', 'BindReviewFlow', 'ret v_ok53', 'ret v_ok51', 'byReviews'),
-            ('BindExit', 'BindExit', 'next sectors y s x t w sectorsNZ',
-             'next sectors y t x t w sectorsNZ', 'byExitRule'),
+            ('BindExit', 'BindExit', 'next sectors priced q yy s xx t ww u v sectorsNZ',
+             'next sectors priced q yy t xx t ww u v sectorsNZ', 'byExitRule'),
             ('BindPublication', 'BindPublication', 'checked s x t run yes P',
              'checked s x t run matched P', 'byPassing'),
             ('BindLineStep', 'BindSubmitFlow', 'in_file (lit 0x0) v_line5',

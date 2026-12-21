@@ -1062,7 +1062,13 @@ The checked conclusion includes both the general theorem and a
 [byte-addressed instance](../scripts/kernel/machine/BindComplete.form).
 [bmReal](../scripts/kernel/machine/BindRealized.form) supplies equality
 from a finite exact bit view, the queue word and byte projections, and
-the reader's load/store laws. The [reader](../scripts/kernel/machine/BindByteBus.form)
+the reader's load/store laws. [bdHardware](../scripts/kernel/machine/BindWired.form)
+constructs that view with an eight-by-eight comparison, and derives the
+word round trip. Each bit must be a binary projection, the 64 positions
+must distinguish words, and each join and extraction wire must reach its
+specified position. There is no assumption about equality of arbitrary
+higher-order inhabitants of `W64`. `test_bit_wiring` duplicates the top
+bit or byte and changes operands on both sides of the memory instance. The [reader](../scripts/kernel/machine/BindByteBus.form)
 assembles a word from eight low-to-high lanes. A store writes those eight
 lanes. The proof derives the count after a store and after a separate
 cursor update. The read-only mask protects the table references, declaration
@@ -1090,10 +1096,25 @@ initial promise about the contents of the destination buffer. The
 intervening bookkeeping may change scratch memory. `test_input_application`
 changes the read pointer advance, dispatch, prefix and proof arguments.
 
-The proof quantifies over word operations, memory, system-call effects
-and the possible replies of the other frame and queue operations. The
-encoding must round-trip, offsets must be cancellable, and the mask and
-separation conditions must hold at the specified addresses. The RAM proof
+The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
+for indexing, memory and I/O. Its primitives are increment, zero and
+one, unsigned reachability, and the recurrence equations for addition,
+multiplication and subtraction on nonwrapping successors. Addition
+itself may wrap. [bnWords](../scripts/kernel/machine/BindUnsignedProof.form)
+derives cancellation, the 24-byte record address, ordinal predecessor and
+successor cases and the arithmetic used for bounded reads. The input
+buffer must be a nonempty, nonwrapping extent. A short read consumes
+less than the space remaining, and an interrupted read consumes none.
+[The residual invariant](../scripts/kernel/machine/BindSpace.form)
+matters because subtraction saturates: if capacity were eight, remaining
+ten and transfer one, both computed offsets would be zero. Neither input
+proof asks for an advance law at such an unreachable count.
+`test_unsigned_machine` requires rejection of wrong residuals, strides,
+prefix offsets and arithmetic arguments even under a fresh source pin.
+
+The proof quantifies over memory, system-call effects and the possible
+replies of the other frame and queue operations. The mask and separation
+conditions must hold at the specified addresses. The RAM proof
 requires a faithful address-bit view, nonoverlapping allocation fields
 and separation of live words from later writes until the trial ends.
 These are address and lifetime conditions, not assumed values of
