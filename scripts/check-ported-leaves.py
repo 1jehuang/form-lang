@@ -11,6 +11,11 @@ arch = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(arch)
 
 GATES = [
+    ('FramePilot',
+     ['fp_movsb_spec', 'fp_shape_certified', 'fp_count_certified',
+      'fp_execute_certified', 'fp_linked_copy_pt', 'fp_ex_copy'],
+     # Read from the destination instead of the source.
+     '(r (add s k)) (r a)', '(r (add d k)) (r a)', 'fp_movsb_spec'),
     ('HwIntegerControl',
      ['add64', 'taken', 'nextRip', 'branch_targets', 'add64_below', 'ex_carry_val',
       'ex_carry_flags', 'ex_overflow_val', 'ex_overflow_flags', 'ex_less', 'ex_small_flags'],

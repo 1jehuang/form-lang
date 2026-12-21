@@ -1,0 +1,149 @@
+import NatMod
+import NatInt
+import PList
+
+# Port of FormLang/FramePilot.lean: REP MOVSB frame copy pilot.
+# Lean Mem is Nat -> UInt8. Here values range over any type V, which is
+# stronger. Bytes of the instruction stream are Nat. The Lean match on
+# [0xb9, a, b, c, e, 0xf3, 0xa4, 0xc3] is fpShape (length 8 and the fixed
+# bytes) plus fpCount (the little-endian imm32 from bytes 1..4).
+# Status:
+# - movsb_spec: PROVED (fp_movsb_spec), pointwise as in Lean.
+# - linked_copy: OPEN (equality of memories inside some needs funext, which
+#   this axiom-free pilot avoids). fp_linked_copy_pt is pointwise: execute
+#   returns some (movsb m s d 4096), and that memory agrees with the
+#   postcondition at every address. Lean's unused address-range hypotheses
+#   are dropped (stronger).
+# No axioms.
+
+# DF=0: ascending reads and writes, each read seeing all preceding writes.
+def fpMovsb : forall (V : Type), (Nat -> V) -> Nat -> Nat -> Nat -> Nat -> V :=
+  fun (V : Type) (m : Nat -> V) (s d n : Nat) =>
+    natRec (fun (x : Nat) => Nat -> V) m
+      (fun (k : Nat) (r : Nat -> V) (a : Nat) => pick V (beq a (add d k)) (r (add s k)) (r a)) n
+
+def fpIn : Nat -> Nat -> Nat -> Bit := fun (d n a : Nat) => andB (leb d a) (leb (succ a) (add d n))
+def fpSpec : forall (V : Type), (Nat -> V) -> Nat -> Nat -> Nat -> Nat -> V :=
+  fun (V : Type) (m : Nat -> V) (s d n a : Nat) => pick V (fpIn d n a) (m (add s (natSub a d))) (m a)
+def FpDisj : Nat -> Nat -> Nat -> Prop := fun (s d n : Nat) => Or (Le (add s n) d) (Le (add d n) s)
+
+theorem fp_in_yes (d n a : Nat) (h1 : Le d a) (h2 : Lt a (add d n)) : Holds (fpIn d n a) :=
+  mpr (Holds (fpIn d n a)) (And (Le d a) (Lt a (add d n))) (holds_andB (leb d a) (leb (succ a) (add d n)))
+    (@and_intro (Le d a) (Lt a (add d n)) h1 h2)
+
+theorem fp_in_no (d n a : Nat) (h : And (Le d a) (Lt a (add d n)) -> Falsity) : Same (fpIn d n a) no :=
+  bit_split (fpIn d n a) (fun (c : Bit) => Same c no)
+    (fun (hy : Holds (fpIn d n a)) =>
+      h (mp (Holds (fpIn d n a)) (And (Le d a) (Lt a (add d n))) (holds_andB (leb d a) (leb (succ a) (add d n))) hy) (Same yes no))
+    (fun (hn : Same (fpIn d n a) no) (P : Bit -> Prop) (p : P no) => p)
+
+theorem fp_disj_pred (s d n : Nat) (h : FpDisj s d (succ n)) : FpDisj s d n :=
+  h (FpDisj s d n)
+    (fun (x : Le (succ (add s n)) d) => @or_inl (Le (add s n) d) (Le (add d n) s) (le_trans (add s n) (succ (add s n)) d (le_succ (add s n)) x))
+    (fun (y : Le (succ (add d n)) s) => @or_inr (Le (add s n) d) (Le (add d n) s) (le_trans (add d n) (succ (add d n)) s (le_succ (add d n)) y))
+
+# The source byte read at step n lies outside the destination prefix.
+theorem fp_src_out (s d n : Nat) (h : FpDisj s d (succ n)) : And (Le d (add s n)) (Lt (add s n) (add d n)) -> Falsity :=
+  fun (k : And (Le d (add s n)) (Lt (add s n) (add d n))) =>
+    h Falsity
+      (fun (x : Le (succ (add s n)) d) => not_lt_le (add s n) d x (@and_left (Le d (add s n)) (Lt (add s n) (add d n)) k) Falsity)
+      (fun (y : Le (succ (add d n)) s) =>
+        not_lt_le (add d n) (add s n) (le_trans (succ (add d n)) s (add s n) y (le_add_r s n))
+          (lt_le (add s n) (add d n) (@and_right (Le d (add s n)) (Lt (add s n) (add d n)) k)) Falsity)
+
+theorem fp_sub_dn (d n : Nat) : Eq Nat (natSub (add d n) d) n :=
+  @eq_trans Nat (natSub (add d n) d) (natSub (add n d) d) n
+    (@eq_congr Nat Nat (add d n) (add n d) (fun (t : Nat) => natSub t d) (add_comm d n)) (add_sub_cancel n d)
+
+theorem fp_movsb_spec (V : Type) (m : Nat -> V) (s d : Nat) :
+    forall (n : Nat), FpDisj s d n -> forall (a : Nat), Eq V (fpMovsb V m s d n a) (fpSpec V m s d n a) :=
+  natInd (fun (n : Nat) => FpDisj s d n -> forall (a : Nat), Eq V (fpMovsb V m s d n a) (fpSpec V m s d n a))
+    (fun (h : FpDisj s d zero) (a : Nat) =>
+      @eq_symm V (fpSpec V m s d zero a) (m a)
+        (pick_f V (fpIn d zero a) (m (add s (natSub a d))) (m a)
+          (fp_in_no d zero a (fun (k : And (Le d a) (Lt a d)) => not_lt_le a d (@and_right (Le d a) (Lt a d) k) (@and_left (Le d a) (Lt a d) k) Falsity))))
+    (fun (n : Nat) (ih : FpDisj s d n -> forall (a : Nat), Eq V (fpMovsb V m s d n a) (fpSpec V m s d n a))
+         (h : FpDisj s d (succ n)) (a : Nat) =>
+      have hn : FpDisj s d n := fp_disj_pred s d n h;
+      bit_split (beq a (add d n))
+        (fun (c : Bit) => Eq V (pick V c (fpMovsb V m s d n (add s n)) (fpMovsb V m s d n a)) (fpSpec V m s d (succ n) a))
+        (fun (hy : Holds (beq a (add d n))) =>
+          have e : Eq Nat a (add d n) := beq_sound a (add d n) hy;
+          have q : Eq V (m (add s n)) (fpSpec V m s d (succ n) (add d n)) :=
+            @eq_symm V (fpSpec V m s d (succ n) (add d n)) (m (add s n))
+              (@eq_trans V (fpSpec V m s d (succ n) (add d n)) (m (add s (natSub (add d n) d))) (m (add s n))
+                (pick_t V (fpIn d (succ n) (add d n)) (m (add s (natSub (add d n) d))) (m (add d n))
+                  (fp_in_yes d (succ n) (add d n) (le_add_r d n) (le_refl (succ (add d n)))))
+                (@eq_congr Nat V (natSub (add d n) d) n (fun (t : Nat) => m (add s t)) (fp_sub_dn d n)));
+          have qa : Eq V (m (add s n)) (fpSpec V m s d (succ n) a) :=
+            @eq_subst Nat (add d n) a (fun (z : Nat) => Eq V (m (add s n)) (fpSpec V m s d (succ n) z)) (@eq_symm Nat a (add d n) e) q;
+          @eq_trans V (fpMovsb V m s d n (add s n)) (fpSpec V m s d n (add s n)) (fpSpec V m s d (succ n) a)
+            (ih hn (add s n))
+            (@eq_trans V (fpSpec V m s d n (add s n)) (m (add s n)) (fpSpec V m s d (succ n) a)
+              (pick_f V (fpIn d n (add s n)) (m (add s (natSub (add s n) d))) (m (add s n)) (fp_in_no d n (add s n) (fp_src_out s d n h)))
+              qa))
+        (fun (hno : Same (beq a (add d n)) no) =>
+          have ne : Eq Nat a (add d n) -> Falsity := fun (e : Eq Nat a (add d n)) => holds_no (hno Holds (beq_complete a (add d n) e));
+          have bits : Eq Bit (fpIn d n a) (fpIn d (succ n) a) :=
+            bit_split (fpIn d n a) (fun (c : Bit) => Eq Bit c (fpIn d (succ n) a))
+              (fun (hy : Holds (fpIn d n a)) =>
+                have k : And (Le d a) (Lt a (add d n)) := mp (Holds (fpIn d n a)) (And (Le d a) (Lt a (add d n))) (holds_andB (leb d a) (leb (succ a) (add d n))) hy;
+                @eq_symm Bit (fpIn d (succ n) a) yes
+                  (fp_in_yes d (succ n) a (@and_left (Le d a) (Lt a (add d n)) k) (le_step (succ a) (add d n) (@and_right (Le d a) (Lt a (add d n)) k))))
+              (fun (hf : Same (fpIn d n a) no) =>
+                @eq_symm Bit (fpIn d (succ n) a) no
+                  (fp_in_no d (succ n) a (fun (k : And (Le d a) (Lt a (succ (add d n)))) =>
+                    have le1 : Le a (add d n) := add_le_cancel_r a (add d n) one (@and_right (Le d a) (Lt a (succ (add d n))) k);
+                    lt_or_le a (add d n) Falsity
+                      (fun (lt : Lt a (add d n)) => holds_no (hf Holds (fp_in_yes d n a (@and_left (Le d a) (Lt a (succ (add d n))) k) lt)))
+                      (fun (ge : Le (add d n) a) => ne (le_antisymm a (add d n) le1 ge)))));
+          @eq_trans V (fpMovsb V m s d n a) (fpSpec V m s d n a) (fpSpec V m s d (succ n) a)
+            (ih hn a)
+            (@eq_congr Bit V (fpIn d n a) (fpIn d (succ n) a) (fun (c : Bit) => pick V c (m (add s (natSub a d))) (m a)) bits)))
+
+# The pilot instruction grammar: MOV ECX, imm32; REP MOVSB; RET.
+def fpSixteen : Nat := add eight eight
+def fpH : Nat -> Nat -> Nat := fun (hi lo : Nat) => add (mul fpSixteen hi) lo
+def fpBase : Nat := mul fpSixteen fpSixteen
+def fp4096 : Nat := mul fpBase fpSixteen
+def fpGet : List Nat -> Nat -> Nat := fun (bs : List Nat) (i : Nat) => optGet Nat zero (getO Nat bs i)
+def fpCount : List Nat -> Nat := fun (bs : List Nat) =>
+  add (fpGet bs one) (add (mul fpBase (fpGet bs two))
+    (add (mul (mul fpBase fpBase) (fpGet bs three)) (mul (mul fpBase (mul fpBase fpBase)) (fpGet bs four))))
+def fpShape : List Nat -> Bit := fun (bs : List Nat) =>
+  andB (beq (length Nat bs) eight)
+    (andB (beq (fpGet bs zero) (fpH (add eight three) (add eight one)))
+      (andB (beq (fpGet bs five) (fpH (add eight seven) three))
+        (andB (beq (fpGet bs six) (fpH (add eight two) four)) (beq (fpGet bs seven) (fpH (add eight four) three)))))
+def fpExecute : forall (V : Type), List Nat -> (Nat -> V) -> Nat -> Nat -> Option (Nat -> V) :=
+  fun (V : Type) (bs : List Nat) (m : Nat -> V) (s d : Nat) =>
+    pick (Option (Nat -> V)) (fpShape bs) (some (Nat -> V) (fpMovsb V m s d (fpCount bs))) (none (Nat -> V))
+
+def fpCertified : List Nat :=
+  consL Nat (fpH (add eight three) (add eight one)) (consL Nat zero (consL Nat fpSixteen (consL Nat zero (consL Nat zero
+    (consL Nat (fpH (add eight seven) three) (consL Nat (fpH (add eight two) four) (consL Nat (fpH (add eight four) three) (nilL Nat))))))))
+
+theorem fp_shape_certified : Holds (fpShape fpCertified) := decide
+# Use the general identity rather than unfolding 4096 successors.
+theorem fp_count_certified : Eq Nat (fpCount fpCertified) fp4096 := zero_add fp4096
+
+theorem fp_execute_certified (V : Type) (m : Nat -> V) (s d : Nat) :
+    Eq (Option (Nat -> V)) (fpExecute V fpCertified m s d) (some (Nat -> V) (fpMovsb V m s d fp4096)) :=
+  @eq_trans (Option (Nat -> V)) (fpExecute V fpCertified m s d) (some (Nat -> V) (fpMovsb V m s d (fpCount fpCertified))) (some (Nat -> V) (fpMovsb V m s d fp4096))
+    (pick_t (Option (Nat -> V)) (fpShape fpCertified) (some (Nat -> V) (fpMovsb V m s d (fpCount fpCertified))) (none (Nat -> V)) fp_shape_certified)
+    (@eq_congr Nat (Option (Nat -> V)) (fpCount fpCertified) fp4096 (fun (k : Nat) => some (Nat -> V) (fpMovsb V m s d k)) fp_count_certified)
+
+# NON-PORT pointwise substitute for linked_copy (OPEN, funext).
+theorem fp_linked_copy_pt (V : Type) (bytes : List Nat) (accepted : Eq (List Nat) bytes fpCertified) (m : Nat -> V) (s d : Nat)
+    (disjoint : FpDisj s d fp4096) :
+    And (Eq (Option (Nat -> V)) (fpExecute V bytes m s d) (some (Nat -> V) (fpMovsb V m s d fp4096)))
+      (forall (a : Nat), Eq V (fpMovsb V m s d fp4096 a) (fpSpec V m s d fp4096 a)) :=
+  @and_intro (Eq (Option (Nat -> V)) (fpExecute V bytes m s d) (some (Nat -> V) (fpMovsb V m s d fp4096)))
+    (forall (a : Nat), Eq V (fpMovsb V m s d fp4096 a) (fpSpec V m s d fp4096 a))
+    (@eq_subst (List Nat) fpCertified bytes (fun (bs : List Nat) => Eq (Option (Nat -> V)) (fpExecute V bs m s d) (some (Nat -> V) (fpMovsb V m s d fp4096)))
+      (@eq_symm (List Nat) bytes fpCertified accepted) (fp_execute_certified V m s d))
+    (fp_movsb_spec V m s d fp4096 disjoint)
+
+# Concrete instance: copying 2 bytes from 0 to 5 over the identity memory
+# puts source byte 1 at address 6.
+theorem fp_ex_copy : Eq Nat (fpMovsb Nat (fun (a : Nat) => a) zero five two six) one := eq_refl one
