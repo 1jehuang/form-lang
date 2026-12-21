@@ -375,7 +375,8 @@ class LinkedBytes(unittest.TestCase):
 
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
-            'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain', 'ArchLaw_bvFromSource'])
+            'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain',
+            'ArchLaw_bvFromSource', 'ArchLaw_bvCollected'])
         challenge('bkFrameLaw',
                   ('BindFrames', 'bwSealed data bytes table n', 'bwSealed data bytes table role'),
                   ('BindFramesFlow', 'use_bwSealed at_bkBytes v_bytes5 at_bkTable v_n10',
@@ -387,13 +388,51 @@ class LinkedBytes(unittest.TestCase):
                   ('BindFrames', 'bvReplay table n', 'bvReplay table role'),
                   ('BindFramesFlow', 'use_bvReplay in_table in_n', 'use_bvReplay in_table in_role'))
 
+    def test_queue_implementation(self):
+        # A correctly counted batch is not evidence that a particular
+        # source was checked. Re-pin the implementation AND its plan.
+        challenge = self.admitted_binder(self.proof_order('BindJobs'), [
+            'ArchFlow_bjIdle_loop', 'ArchLaw_byMachine', 'ArchLaw_byTracked'])
+        wrong = ('BindJobs', 'if x == pid goto found', 'if x == x goto found')
+        challenge('ArchFlow_bjLocate_again', wrong)
+        challenge('byFindLaw', wrong, ('BindJobsFlow', 'eq v_x3 in_pid', 'eq v_x3 v_x3'))
+        challenge('bySaveLaw', ('BindJobs', 'store8 dst c', 'store8 dst 0'),
+                  ('BindJobsFlow', 'write8 in_dst (lit 0x0) v_c1', 'write8 in_dst (lit 0x0) (lit 0x0)'))
+        challenge('bySendLaw', ('BindJobs', 'bjCopy field required', 'bjCopy field source'),
+                  ('BindJobsFlow', 'use_bjCopy v_field12 in_required', 'use_bjCopy v_field12 in_source'))
+        challenge('byPrepareLaw', ('BindJobs', 'store64 job pid', 'store64 job 0'),
+                  ('BindJobsFlow', 'write64 in_job (lit 0x0) v_pid34', 'write64 in_job (lit 0x0) (lit 0x0)'))
+        challenge('byIdleOpen', ('BindJobs', 'if pid != 0 goto bad', 'if pid != pid goto bad'),
+                  ('BindJobsFlow', 'eq v_pid3 (lit 0x0)', 'eq v_pid3 v_pid3'))
+        self.check_mutations([
+            ('BindRetired', 'BindJobsFlow', 'use_bjReceipt v_job9 (lit 0x1)',
+             'use_bjReceipt v_pid5 (lit 0x1)', 'byReapLaw'),
+            ('BindCollected', 'BindJobsFlow', 'use_bkFrame v_src1 at_bjBuffer',
+             'use_bkFrame v_path0 at_bjBuffer', 'byAckLaw'),
+            ('BindIndividual', 'BindHistory', 'done (byAt V S lit rd s) a',
+             'done (byAt V S lit rd t) a', 'byReceipt'),
+            ('BindJobJudgment', 'BindJobJudgment', 'data table saved log size S',
+             'data table source log size S', 'bvCollected')])
+
     def test_review_implementation(self):
-        challenge = self.admitted_binder(self.proof_order('BindReview'), ['ArchLaw_brReview'])
+        challenge = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_brReview', 'ArchLaw_byReviewed', 'ArchLaw_byPublication'])
         challenge('brReview',
                   ('BindReview', 'if ok == 0 goto bad\nok = call bindDrain',
                    'if line == 0 goto bad\nok = call bindDrain'),
                   ('BindReviewFlow', 'eq v_ok49 (lit 0x0)', 'eq at_brvHost (lit 0x0)'))
+        challenge('brReview',
+                  ('BindReview', 'if ok == 0 goto bad\nok = call bjIdle',
+                   'if line == 0 goto bad\nok = call bjIdle'),
+                  ('BindReviewFlow', 'eq v_ok51 (lit 0x0)', 'eq at_brvHost (lit 0x0)'))
         self.check_mutations([
+            ('BindReviewed', 'BindReviewFlow', 'ret v_ok53', 'ret v_ok51', 'byReviews'),
+            ('BindExit', 'BindExit', 'next sectors y s x t sectorsNZ',
+             'next sectors y t x t sectorsNZ', 'byExitRule'),
+            ('BindPublication', 'BindPublication', 'checked s x t run yes P',
+             'checked s x t run matched P', 'byPassing'),
+            ('BindLineStep', 'BindStaticFlow', 'in_file (lit 0x0) v_line5',
+             'in_file (lit 0x0) in_line', 'byLineLaw'),
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])
 

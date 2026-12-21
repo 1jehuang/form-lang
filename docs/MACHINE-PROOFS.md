@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-96 `law` proofs, including properties of **those same definitions**.
+101 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -903,7 +903,44 @@ name fails the required law. The domain and consumer tests also change
 the procedure, plan **and local proof** together. Using a proof body as
 its type, saving the wrong depth, selecting the wrong argument or accepting
 21 grants instead of 22 still fails an enclosing theorem. Each failure
-preserves the previous assembly.
+preserves the previous assembly. The queue and review tests also re-pin
+PID, saved-name, slot-scan and status mutations and require the appropriate
+plan or theorem to reject them.
+
+### Following a proof job to its receipt
+
+`bindDrain` alone is insufficient: a zero counter need not imply empty
+slots. The normal [supervisor](../scripts/kernel/machine/BindReview.form)
+now ends with a separate scan of all eight PID words. This matters even
+if the final batch has fewer than eight pending jobs.
+
+[byTracked](../scripts/kernel/machine/BindTracking.form) follows one
+successful explicit-proof submission through any finite sequence of
+successful submissions, waits, drains and unrelated steps preserving
+the live slots, ending with a successful scan. It derives a receipt for
+**that submission's saved source name**, including its terminating zero.
+It does not require FIFO completion. The proof covers the automatic wait
+on a full queue, PID lookup, status, copying and reuse of a released slot.
+The [receipt](../scripts/kernel/machine/BindJobEvidence.form) requires the
+log read and marker check **and** a nonzero frame result using the same
+saved name. It is not an assertion that the child must succeed.
+
+[byPublication](../scripts/kernel/machine/BindPublication.form) starts at
+status zero from the actual `bindMain` plan. It requires a nonzero comparison
+result and a successful [review](../scripts/kernel/machine/BindSupervisor.form).
+That yields receipts for all 17 review lines and any pending proof jobs
+on entry to review. For earlier submissions the general scheduling result
+above applies; the entry theorem alone does not count the submissions
+of arbitrary subordinate procedures. Premises include word equality,
+nonwrapping slot layout, byte and word load/store laws, disjoint buffers
+and preservation of live ticket fields by unrelated operations.
+
+[Place the frame check at the receipt](../scripts/kernel/machine/BindJobJudgment.form)
+by instantiating the frame operation with `bvInspect`. `bvCollected` then
+uses that same receipt to derive scope and typing at **every** declaration
+index. Both the status proof and this elimination rule are mandatory:
+they are separate Form roots because the combined term frame exceeds
+the single-frame limit.
 
 ### From a frame to typed source declarations
 

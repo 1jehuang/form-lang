@@ -1,0 +1,79 @@
+import BindLineText
+
+# Exclusion covers the current store and passes to the remaining window.
+theorem byWindowSpare : BYWindowSpare :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (lens : BYByteLens V S lit rd wr) (line name n : V) (s : S) (q : V) (t : S)
+    (fill : BYFill V S lit plus less rd wr line name n s q t) (x : V) =>
+  let z := lit bvZero;
+  let next := fun (a : V) => plus a (lit bvOne);
+  let see := byAt V S lit rd;
+  let span := BYWindow V lit plus less;
+  let advance := fun (I : V -> V -> Prop) => forall (p r : V), less r (lit byLast) -> I (next p) (next r) -> I p r;
+  let head := fun (d k : V) (out : BCNever (span d k x)) (P : Prop) (eq : BCIdent V d x) =>
+    out P (eq (fun (y : V) => span d k y)
+      (fun (I : V -> V -> Prop) (here : forall (r : V), I d r) (step : advance I) => here k));
+  let safe := fun (d k : V) (u w : S) => BCNever (span d k x) -> BCIdent V (see w x) (see u x);
+  lens (safe name n s t) (fun
+    (hit : forall (u : S) (d v : V), BCIdent V (see (wr u d z v) d) v)
+    (miss : forall (u : S) (d v y : V), BCDiff V d y -> BCIdent V (see (wr u d z v) y) (see u y)) =>
+    fill (fun (a d k : V) (u : S) (h : V) (w : S) => safe d k u w)
+      (fun (a d k : V) (u : S) (space : BCIdent V (see u a) (lit bySpace))
+        (out : BCNever (span d k x)) => miss u d z x (head d k out))
+      (fun (a d k : V) (u : S) (h : V) (w : S) (text : BCDiff V (see u a) (lit bySpace))
+        (nz : BCDiff V (see u a) z) (more : less k (lit byLast))
+        (tail : safe (next d) (next k) (wr u d z (see u a)) w)
+        (out : BCNever (span d k x)) (Q : V -> Prop) (qw : Q (see w x)) =>
+        miss u d (see u a) x (head d k out) Q
+          (tail (fun (P : Prop) (inside : span (next d) (next k) x) => out P
+            (fun (I : V -> V -> Prop) (here : forall (r : V), I x r) (step : advance I) =>
+              step d k more (inside I here step))) Q qw)))
+
+# Carry region validity forward and transport each observed field backward.
+theorem byLineKeeps : BYLineKeeps :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (slots line name : V) (s : S) (q : V) (t : S) (lens : BYLens V S lit get rd put wr)
+    (region : BYRegion V lit plus sat less slots line name)
+    (fill : BYFill V S lit plus less rd wr line name (lit bvZero) s q t)
+    (j : V) (job : BYJob V lit plus sat slots j) (P : Prop) =>
+  let z := lit bvZero;
+  let next := fun (a : V) => plus a (lit bvOne);
+  let span := BYWindow V lit plus less;
+  let field := BYField V lit plus sat;
+  let see := byAt V S lit rd;
+  let pid := fun (u : S) => get u j z;
+  let quiet := BYQuiet V S lit plus sat rd j;
+  let accept := fun (u w : S) => BCIdent V (pid w) (pid u) -> quiet u w -> P;
+  let goal := accept s t -> P;
+  region goal (fun (ok : V -> V -> V -> Prop) (start : ok line name z)
+    (advance : forall (a d k : V), ok a d k -> less k (lit byLast) -> ok (next a) (next d) (next k))
+    (live : forall (a d k : V), ok a d k -> BCDiff V (next a) z)
+    (apart : forall (a d k : V), ok a d k -> forall (x : V), span a k x -> BCDiff V d x)
+    (prior : forall (a d k : V), ok a d k -> less k (lit byLast) -> BCNever (span (next d) (next k) d))
+    (free : forall (a d k : V), ok a d k -> forall (b : V), BYJob V lit plus sat slots b -> BCNever (field b d)) =>
+  lens goal (fun (bytes : BYByteLens V S lit rd wr)
+    (hit : forall (u : S) (p v : V), BCIdent V (get (put u p z v) p z) v)
+    (miss : forall (u : S) (p v y : V), BCDiff V p y -> BCIdent V (get (put u p z v) y z) (get u y z))
+    (read : forall (u : S) (p v y : V), BCIdent V (rd (put u p z v) y z) (rd u y z))
+    (word : forall (u : S) (p v y : V), BCIdent V (get (wr u p z v) y z) (get u y z)) =>
+  bytes goal (fun
+    (same : forall (u : S) (d v : V), BCIdent V (see (wr u d z v) d) v)
+    (other : forall (u : S) (d v y : V), BCDiff V d y -> BCIdent V (see (wr u d z v) y) (see u y)) =>
+    let keep := fun (a d k : V) (valid : ok a d k) (u : S) (v x : V) (f : field j x) =>
+      other u d v x (fun (R : Prop) (eq : BCIdent V d x) =>
+        eq (fun (y : V) => BCNever (field j y)) (free a d k valid j job) R f);
+    fill (fun (a d k : V) (u : S) (h : V) (w : S) => ok a d k -> accept u w -> P)
+      (fun (a d k : V) (u : S) (space : BCIdent V (see u a) (lit bySpace))
+        (valid : ok a d k) (finish : accept u (wr u d z z)) =>
+        finish (word u d z j) (keep a d k valid u z))
+      (fun (a d k : V) (u : S) (h : V) (w : S) (text : BCDiff V (see u a) (lit bySpace))
+        (nz : BCDiff V (see u a) z) (more : less k (lit byLast))
+        (tail : ok (next a) (next d) (next k) -> accept (wr u d z (see u a)) w -> P)
+        (valid : ok a d k) (finish : accept u w) =>
+        let mid := wr u d z (see u a);
+        tail (advance a d k valid more) (fun (id : BCIdent V (pid w) (pid mid)) (rest : quiet mid w) =>
+          finish (fun (Q : V -> Prop) (qw : Q (pid w)) => word u d (see u a) j Q (id Q qw))
+            (fun (x : V) (f : field j x) (Q : V -> Prop) (qw : Q (see w x)) =>
+              keep a d k valid u (see u a) x f Q (rest x f Q qw)))) start)))

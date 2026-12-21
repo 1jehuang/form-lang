@@ -1,0 +1,47 @@
+import BindQueueSlots
+
+# Byte locations that a bounded copy could touch. The extent includes
+# the last byte, which may contain the terminating zero.
+def BYInside (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (d n x : V) : Prop :=
+  forall (I : V -> V -> Prop), (forall (k : V), I x k) ->
+    (forall (p k : V), BCDiff V (sat k (lit bvOne)) (lit bvZero) ->
+      I (plus p (lit bvOne)) (sat k (lit bvOne)) -> I p k) -> I d n
+
+def BYApart (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (d n a m : V) : Prop :=
+  forall (x : V), BYInside V lit plus sat d n x -> BCNever (BYInside V lit plus sat a m x)
+
+def BYSerial (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (d n : V) : Prop :=
+  forall (P : Prop), (forall (ok : V -> V -> Prop), ok d n ->
+    (forall (p k : V), ok p k -> BCDiff V (sat k (lit bvOne)) (lit bvZero) ->
+      ok (plus p (lit bvOne)) (sat k (lit bvOne))) ->
+    (forall (p k : V), ok p k -> BCDiff V (sat k (lit bvOne)) (lit bvZero) ->
+      BCNever (BYInside V lit plus sat (plus p (lit bvOne)) (sat k (lit bvOne)) p)) -> P) -> P
+
+def BYByteLens (V S : Type1) (lit : W64 -> V) (rd : S -> V -> V -> V)
+    (wr : S -> V -> V -> V -> S) : Prop :=
+  let see := byAt V S lit rd;
+  forall (P : Prop),
+    ((forall (s : S) (d v : V), BCIdent V (see (wr s d (lit bvZero) v) d) v) ->
+     (forall (s : S) (d v x : V), BCDiff V d x -> BCIdent V (see (wr s d (lit bvZero) v) x) (see s x)) -> P) -> P
+
+def BYSpare : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S),
+    BYByteLens V S lit rd wr -> forall (d a n : V) (s t : S),
+    BYBytes V S lit plus sat rd wr d a n s t -> forall (x : V),
+    BCNever (BYInside V lit plus sat d n x) ->
+    BCIdent V (byAt V S lit rd t x) (byAt V S lit rd s x)
+
+def BYCString : Prop := BYSpare -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S),
+    BYByteLens V S lit rd wr -> forall (d a n : V) (s t : S),
+    BYBytes V S lit plus sat rd wr d a n s t -> BYSerial V lit plus sat d n -> BYApart V lit plus sat d n a n ->
+    BYText V lit plus sat (byAt V S lit rd t) (byAt V S lit rd s) d a n
+
+def BYTextMove : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (now old dest base : V -> V) (d a n : V), BYText V lit plus sat now old d a n ->
+    (forall (x : V), BYInside V lit plus sat d n x -> BCIdent V (dest x) (now x)) ->
+    (forall (x : V), BYInside V lit plus sat a n x -> BCIdent V (base x) (old x)) ->
+    BYText V lit plus sat dest base d a n
+
+def BYFirstByte : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (now old : V -> V) (d a n : V), BYText V lit plus sat now old d a n -> BCIdent V (now d) (old a)
