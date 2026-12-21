@@ -1,0 +1,53 @@
+import ScrubModel
+import X64ProofA
+
+# REP STOSQ / REPE SCASQ step facts for the Scrub model, without evaluating
+# the loop. Lean's register and address equalities are value equalities.
+
+theorem sc_pick_f (A : Type) (b : Bit) (h : Eq Bit b no) (x y : A) : Eq A (pick A b x y) y :=
+  @eq_subst Bit no b (fun (z : Bit) => Eq A (pick A z x y) y) (eq_symm h) (eq_refl y)
+theorem sc_pick_y (A : Type) (b : Bit) (h : Eq Bit b yes) (x y : A) : Eq A (pick A b x y) x :=
+  @eq_subst Bit yes b (fun (z : Bit) => Eq A (pick A z x y) x) (eq_symm h) (eq_refl x)
+
+# One STOS step through sstep, given the fetch and the branch bits.
+theorem stos_step (f : ScFetch) (rd : ScReader) (s : ScS)
+    (hf : Eq ScDec (f (sSt s) (sPc s)) (odsome ostos three))
+    (ho : Eq Bit (scOutSome (sOut s)) no) (h1 : Eq Bit (neq (sR s scR1) nz) no) (hg : Eq Bit (repGuard s) yes) :
+    Eq ScOS (sstep f rd s) (ossome (stosNext three s)) :=
+  @eq_trans ScOS (sstep f rd s) (sact rd ostos three s) (ossome (stosNext three s))
+    (@eq_congr ScDec ScOS (f (sSt s) (sPc s)) (odsome ostos three) (odRec (fun (d : ScDec) => ScOS) osnone (fun (o : ScOp) (n : Nat) => sact rd o n s)) hf)
+    (@eq_trans ScOS (sact rd ostos three s) (srep rd no three s) (ossome (stosNext three s))
+      (sc_pick_f ScOS (scOutSome (sOut s)) ho osnone (srep rd no three s))
+      (@eq_trans ScOS (srep rd no three s) (pick ScOS (repGuard s) (pick ScOS no (scasRes rd three s) (ossome (stosNext three s))) osnone) (ossome (stosNext three s))
+        (sc_pick_f ScOS (neq (sR s scR1) nz) h1 (ossome (scAdv s three)) (pick ScOS (repGuard s) (pick ScOS no (scasRes rd three s) (ossome (stosNext three s))) osnone))
+        (sc_pick_y ScOS (repGuard s) hg (pick ScOS no (scasRes rd three s) (ossome (stosNext three s))) osnone)))
+
+# One SCAS step: the read result decides the state.
+theorem scas_step (f : ScFetch) (rd : ScReader) (s : ScS)
+    (hf : Eq ScDec (f (sSt s) (sPc s)) (odsome oscas three))
+    (ho : Eq Bit (scOutSome (sOut s)) no) (h1 : Eq Bit (neq (sR s scR1) nz) no) (hg : Eq Bit (repGuard s) yes) :
+    Eq ScOS (sstep f rd s) (scasRes rd three s) :=
+  @eq_trans ScOS (sstep f rd s) (sact rd oscas three s) (scasRes rd three s)
+    (@eq_congr ScDec ScOS (f (sSt s) (sPc s)) (odsome oscas three) (odRec (fun (d : ScDec) => ScOS) osnone (fun (o : ScOp) (n : Nat) => sact rd o n s)) hf)
+    (@eq_trans ScOS (sact rd oscas three s) (srep rd yes three s) (scasRes rd three s)
+      (sc_pick_f ScOS (scOutSome (sOut s)) ho osnone (srep rd yes three s))
+      (@eq_trans ScOS (srep rd yes three s) (pick ScOS (repGuard s) (pick ScOS yes (scasRes rd three s) (ossome (stosNext three s))) osnone) (scasRes rd three s)
+        (sc_pick_f ScOS (neq (sR s scR1) nz) h1 (ossome (scAdv s three)) (pick ScOS (repGuard s) (pick ScOS yes (scasRes rd three s) (ossome (stosNext three s))) osnone))
+        (sc_pick_y ScOS (repGuard s) hg (pick ScOS yes (scasRes rd three s) (ossome (stosNext three s))) osnone)))
+
+# The REP guard from value facts.
+theorem sc_holds_eq (b : Bit) (h : Holds b) : Eq Bit b yes := h (fun (z : Bit) => Eq Bit b z) (eq_refl b)
+theorem sc_xle_top (y : N) (h : Lt (val y) (pow2 u64)) : Eq Bit (xle (pow2N u64) y) no :=
+  @eq_trans Bit (xle (pow2N u64) y) (leb (val (pow2N u64)) (val y)) no (xle_val (pow2N u64) y)
+    (@eq_subst Nat (pow2 u64) (val (pow2N u64)) (fun (z : Nat) => Eq Bit (leb z (val y)) no) (eq_symm (pow2N_val u64))
+      (leb_lt_no (pow2 u64) (val y) h))
+theorem sc_and4 (a b c d : Bit) (ha : Eq Bit a no) (hb : Eq Bit b yes) (hc : Eq Bit c no) (hd : Eq Bit d no) :
+    Eq Bit (andB (notB a) (andB b (andB (notB c) (notB d)))) yes :=
+  @eq_subst Bit no a (fun (z : Bit) => Eq Bit (andB (notB z) (andB b (andB (notB c) (notB d)))) yes) (eq_symm ha)
+  (@eq_subst Bit yes b (fun (z : Bit) => Eq Bit (andB (notB no) (andB z (andB (notB c) (notB d)))) yes) (eq_symm hb)
+  (@eq_subst Bit no c (fun (z : Bit) => Eq Bit (andB (notB no) (andB yes (andB (notB z) (notB d)))) yes) (eq_symm hc)
+  (@eq_subst Bit no d (fun (z : Bit) => Eq Bit (andB (notB no) (andB yes (andB (notB no) (notB z)))) yes) (eq_symm hd) (eq_refl yes))))
+theorem guard_yes (s : ScS) (hd : Eq Bit (sDf s) no) (h0 : Eq Nat (val (sR s scR0)) zero)
+    (h7 : Lt (val (nadd (sR s scR7) scEight)) (pow2 u64)) (h1 : Lt (val (sR s scR1)) (pow2 u64)) : Eq Bit (repGuard s) yes :=
+  sc_and4 (sDf s) (neq (sR s scR0) nz) (xle (pow2N u64) (nadd (sR s scR7) scEight)) (xle (pow2N u64) (sR s scR1)) hd
+    (sc_holds_eq (neq (sR s scR0) nz) (neq_complete (sR s scR0) nz h0)) (sc_xle_top (nadd (sR s scR7) scEight) h7) (sc_xle_top (sR s scR1) h1)
