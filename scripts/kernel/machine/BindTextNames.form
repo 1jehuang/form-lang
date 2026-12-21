@@ -1,0 +1,57 @@
+import BindRootCells
+
+# Root names have an explicit .form and terminal NUL. Imported names
+# stop at the supplied delimiter. Both produce the same packed suffix.
+def BAExtension (V S : Type1) (lit : W64 -> V) (byte : S -> V -> V -> V) (s : S) (p : V) : Prop :=
+  let is := fun (k x : W64) => BCIdent V (byte s p (lit k)) (lit x);
+  forall (P : Prop), (is bvOne 0x66 -> is bvTwo 0x6f -> is bvThree 0x72 -> is bvFour 0x6d -> is bvFive bvZero -> P) -> P
+
+def BAGlyph (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (n c : V) : Prop :=
+  let ge := fun (lo : W64) => BCNever (less c (lit lo));
+  let le := fun (hi : W64) => BCNever (less (lit hi) c);
+  forall (P : Prop), (BCIdent V c (lit bpUnderscoreWord) -> P) ->
+    (ge bpDigitWord -> le bpLastDigitWord -> BCDiff V n (lit bvZero) -> P) ->
+    (ge bpFirstUpperWord -> le bpLastUpperWord -> P) -> (ge bpFirstLowerWord -> le bpLastLowerWord -> P) -> P
+
+def BALabel (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save put : S -> V -> V -> V -> S) (stop : V) (v : V) (t : S)
+    (at : (V -> V -> V -> S -> Prop) -> (V -> V -> S -> Prop) -> Prop) : Prop :=
+  let z := lit bvZero;
+  let inc := fun (q : V) => plus q (lit bvOne);
+  let eq := BCIdent V;
+  let diff := BCDiff V;
+  let dot := lit 0x2e;
+  forall (I : V -> V -> V -> S -> Prop) (F : V -> V -> S -> Prop),
+    (forall (p q n : V) (s : S), eq p stop -> F q n s -> I p q n s) ->
+    (forall (p q n : V) (s : S), diff p stop -> eq (byte s p z) dot -> eq stop z ->
+      BAExtension V S lit byte s p -> F q n s -> I p q n s) ->
+    (forall (p q n : V) (s : S), diff p stop -> diff (byte s p z) dot -> diff n (lit 0xfa) ->
+      BAGlyph V lit less n (byte s p z) ->
+      I (inc p) (inc q) (inc n) (save s q z (byte s p z)) -> I p q n s) ->
+    (forall (q n : V) (s : S), diff n z -> bxPost V S v t (put s q z (lit 0x6d726f662e)) (lit bvOne) -> F q n s) ->
+    at I F
+
+def BAChars (V S : Type1) (p q n : V) (s : S) (I : V -> V -> V -> S -> Prop) (F : V -> V -> S -> Prop) : Prop := I p q n s
+
+# Search: compare until a true mismatch or both terminators. At the
+# frontier, copy from work through the NUL into exactly slot + 24.
+def BASlots (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (work free endp : V) (v : V) (t : S)
+    (at : (V -> S -> Prop) -> (V -> V -> V -> S -> Prop) -> (V -> V -> V -> S -> Prop) -> Prop) : Prop :=
+  let z := lit bvZero;
+  let eq := BCIdent V;
+  let diff := BCDiff V;
+  let c := fun (s : S) (p : V) => byte s p z;
+  let inc := fun (q : V) => plus q (lit bvOne);
+  let name := fun (a : V) => plus a (lit bvStride);
+  forall (I : V -> S -> Prop) (E W : V -> V -> V -> S -> Prop),
+    (forall (a : V) (s : S), eq a free -> diff a endp -> W a (name a) work s -> I a s) ->
+    (forall (a : V) (s : S), diff a free -> E a (name a) work s -> I a s) ->
+    (forall (a p q : V) (s : S), diff (c s p) (c s q) -> I (plus a (lit 0x120)) s -> E a p q s) ->
+    (forall (a p q : V) (s : S), eq (c s p) (c s q) -> eq (c s p) z -> bxPost V S v t s a -> E a p q s) ->
+    (forall (a p q : V) (s : S), eq (c s p) (c s q) -> diff (c s p) z -> E a (inc p) (inc q) s -> E a p q s) ->
+    (forall (a p q : V) (s : S), eq (c s q) z -> bxPost V S v t (save s p z (c s q)) a -> W a p q s) ->
+    (forall (a p q : V) (s : S), diff (c s q) z -> W a (inc p) (inc q) (save s p z (c s q)) -> W a p q s) ->
+    at I E W
+
+def BASeek (V S : Type1) (a : V) (s : S) (I : V -> S -> Prop) (E W : V -> V -> V -> S -> Prop) : Prop := I a s

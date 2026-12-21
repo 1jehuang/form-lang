@@ -1,0 +1,86 @@
+import BindTextNames
+import BindTextDerivation
+import BindDocuments
+
+# The same validation, table lookup and two intermediate states occur
+# for a root name and for the slice between an import and its delimiter.
+def BAChosen (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save put : S -> V -> V -> V -> S) (slots work : V)
+    (p endp free : V) (s : S) (slot : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (forall (ok : V) (a : S),
+    BALabel V S lit plus less byte save put endp ok a (BAChars V S p work z s) -> BCDiff V ok z ->
+    BASlots V S lit plus byte save work free (plus slots (lit 0x90000)) slot t (BASeek V S slots a) ->
+    BCDiff V slot z -> P) -> P
+
+def BAReadAt (V S : Type1) : Type1 := V -> V -> V -> V -> V -> S -> Prop
+def BAScanAt (V S : Type1) : Type1 := V -> V -> V -> V -> V -> V -> S -> Prop
+def BAEdgeAt (V S : Type1) : Type1 := V -> V -> V -> V -> V -> V -> V -> V -> S -> Prop
+def BABodyAt (V S : Type1) : Type1 := V -> V -> V -> V -> S -> Prop
+
+# A finite derivation at a fixed file buffer, output limit and final
+# pair (v,t). I is a fresh or resumed read, J an import scan, K an
+# edge to resolve, L a post-order emission. The caller selects one.
+def BAVisit (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (put : S -> V -> V -> V -> S) (get : S -> V -> V -> V) (buf slots : V) (work : V) (band : V -> V -> V)
+    (base limit v : V) (t : S) (at : BAReadAt V S -> BAScanAt V S -> BAEdgeAt V S -> BABodyAt V S -> Prop) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let lf := lit bvTen;
+  let eq := BCIdent V;
+  let diff := BCDiff V;
+  let nz := fun (x : V) => diff x z;
+  let more := fun (x : V) => plus x o;
+  let next := fun (x : V) => plus x (lit 0x120);
+  let path := fun (slot : V) => plus slot (lit bvStride);
+  let edge := fun (q : V) => plus q (lit bvSeven);
+  let last := fun (p : V) => sat p o;
+  let back := fun (slot : V) (s : S) => plus base (get s slot (lit bvEight));
+  let select := BAChosen V S lit plus less byte save put slots work;
+  let marked := fun (slot : V) (s : S) => put s slot (lit bvSixteen) o;
+  let parent := fun (slot : V) (s : S) => get (marked slot s) slot z;
+  let line := fun (p stop : V) (s : S) (q : V) (u : S) => BAHeader V S lit plus sat band less byte get stop s q u (BAAt V p p);
+  let emit := fun (out stop : V) (s : S) (y : V) (u : S) => BAEmit V S lit plus sat band less byte get save stop limit y u (BAFrom V S base out s);
+  forall (I : BAReadAt V S) (J : BAScanAt V S) (K : BAEdgeAt V S) (L : BABodyAt V S),
+    (forall (out free slot first file : V) (s : S) (stop : V) (a : S),
+      BTModule V S lit plus sat less byte save io file base s stop a -> nz stop ->
+      BCNever (less stop (back slot a)) -> J out free slot stop (back slot a) first a -> I out free slot first file s) ->
+    (forall (out free slot stop p first : V) (s : S) (q : V) (a : S),
+      line p stop s q a -> eq q stop -> nz first -> L out free slot stop a -> J out free slot stop p first s) ->
+    (forall (out free slot stop p first : V) (s : S) (q : V) (a : S),
+      line p stop s q a -> eq q stop -> eq first z -> diff out limit ->
+      L (more out) free slot stop (save a out z lf) -> J out free slot stop p first s) ->
+    (forall (out free slot stop p first : V) (s : S) (q : V) (a : S) (u : V) (b : S),
+      line p stop s q a -> diff q stop -> BALine V S lit plus byte (edge q) stop a u b -> diff u (edge q) ->
+      eq (byte b (last u) z) lf -> K out free slot stop u (edge q) (last u) first b -> J out free slot stop p first s) ->
+    (forall (out free slot stop p first : V) (s : S) (q : V) (a : S) (u : V) (b : S),
+      line p stop s q a -> diff q stop -> BALine V S lit plus byte (edge q) stop a u b -> diff u (edge q) ->
+      diff (byte b (last u) z) lf -> K out free slot stop u (edge q) u first b -> J out free slot stop p first s) ->
+    (forall (out free slot stop p start endp first : V) (s : S) (child : V) (a : S),
+      select start endp free s child a -> diff child free -> nz (get a child (lit bvSixteen)) ->
+      J out free slot stop p first a -> K out free slot stop p start endp first s) ->
+    (forall (out free slot stop p start endp first : V) (s : S) (child : V) (a : S),
+      select start endp free s child a -> eq child free ->
+      I out (next free) child first (path child)
+        (btPushed V S lit put child slot (put a slot (lit bvEight) (sat p base))) ->
+      K out free slot stop p start endp first s) ->
+    (forall (out free slot stop : V) (s : S) (y : V) (a : S),
+      emit out stop s y a -> nz y -> eq (parent slot a) z -> bxPost V S v t (marked slot a) y -> L out free slot stop s) ->
+    (forall (out free slot stop : V) (s : S) (y : V) (a : S),
+      emit out stop s y a -> nz y -> nz (parent slot a) ->
+      I y free (parent slot a) z (path (parent slot a)) (marked slot a) -> L out free slot stop s) ->
+    at I J K L
+
+def BAFirst (V S : Type1) (out free slot first file : V) (s : S)
+    (I : BAReadAt V S) (J : BAScanAt V S) (K : BAEdgeAt V S) (L : BABodyAt V S) : Prop := I out free slot first file s
+
+def BAClosure (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (put : S -> V -> V -> V -> S) (get : S -> V -> V -> V) (buf slots : V) (work : V) (band : V -> V -> V)
+    (name out limit : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (forall (slot : V) (a : S), BCDiff V out z -> BCNever (less limit out) ->
+    BAChosen V S lit plus less byte save put slots work name z slots s slot a ->
+    BAVisit V S lit plus sat less byte save io put get buf slots work band buf limit v t
+      (BAFirst V S out (plus slots (lit 0x120)) slot (lit bvOne) name (btPushed V S lit put slot z a)) -> P) -> P

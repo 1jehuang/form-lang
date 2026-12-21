@@ -464,6 +464,68 @@ class LinkedBytes(unittest.TestCase):
                   ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
                   ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
 
+    def test_bound_input(self):
+        # Preserve the endpoints of the file call, both lexers, and the
+        # declarations (including the closure tag of a definition body).
+        self.check_mutations([
+            ('BindReaderCalls', 'BindReaderCalls', 'name p limit s y t call ok',
+             'name p limit s y s call ok', 'ddSerial'),
+            ('BindMapBatch', 'BindMapBatch', 'scan buf (sat p buf) alt', 'scan buf (sat q buf) alt', 'ddBatch'),
+            ('BindMapWalk', 'BindMapWalk', 'scan src (sat p src) tok', 'scan src (sat p src) src', 'ddWalk'),
+            ('BindMapBody', 'BindMapBody', 'foldMap (lit bvFive) z', 'foldMap (lit bvFour) z', 'ddBody'),
+            ('BindMapEntry', 'BindMapEntry', 'value (put s cur z', 'value (put s cell z', 'ddAdapt'),
+            ('BindAttached', 'BindAttached', 'entry entry read scan', 'entry entry read read', 'ddConnect'),
+            ('RecheckLibraries', 'BindRecognized', 'ddConnect ddSerial', 'ddConnect ddThread', 'ddBound'),
+        ])
+
+    def test_receipt_states(self):
+        # These are type-correct operands of the same index/state types.
+        # A count-only induction would miss a broken intermediate state.
+        self.check_mutations([
+            ('BindBasicStep', 'BindBasicStep', 'use q (lit bvEight) hq', 'use q (lit bvSeven) hq', 'bxBasicLaw'),
+            ('BindCompareStep', 'BindCompareStep', 'use named found parsed typed',
+             'use named named parsed typed', 'bxCompareLaw'),
+            ('BindExpandStep', 'BindExpandStep', 'finish r u w y k', 'finish r u u y k', 'bxExpandLaw'),
+            ('BindVisit', 'BindVisit', 'endOf s t k h seen', 'endOf s s k h seen', 'bxWitness'),
+            ('BindEntryStep', 'BindEntryStep', 'done p i k ty value u', 'done p i k ty value b', 'bxEntry'),
+            ('BindOrdered', 'BindOrdered', 'ask s t a p q files', 'ask s t s p q files', 'dxCount'),
+        ])
+
+    def test_lexical_application(self):
+        # Keep the architecture and even the execution plan synchronized:
+        # the language of accepted names must not change underneath it.
+        challenge = self.admitted_binder(self.proof_order('BindSpell'), [
+            'ArchFlow_bqqLxName_more', 'ArchLaw_dcFrontend', 'dcEmbedded', 'dcLoopStep', 'dcClassification'])
+        other = ('BindSpell', 'if n == 255 goto bad', 'if n == 254 goto bad')
+        challenge('ArchFlow_bqqLxName_more', other)
+        challenge('dcMoreStep', other, ('BindSpellFlow', 'eq in_n (lit bpOctetWord)', 'eq in_n (lit 0xfe)'))
+        challenge('dcFrontend', ('BindFrontend', 't q a lex ok', 's q a lex ok'))
+        name = ('(Plan_bqqLex_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr\n'
+                '        quotient rem rb rh rw rd wb wh ww wd\n        (bpCall2 V S p_bqqLxName)')
+        self.check_mutations([
+            ('BindTokenWrites', 'BindTokensFlow', 'write64 in_out (lit bvSixteen) in_size',
+             'write64 in_out (lit bvSixteen) in_kind', 'dcEmitStep'),
+            ('BindTokenDispatch', 'BindTokensFlow', 'read8 v_next30', 'read8 in_p', 'dcLoopStep'),
+            ('BindTokenReader', 'BindReader', name, name.replace('p_bqqLxName', 'p_bqqLxKind'), 'dcEmbedded'),
+        ])
+
+    def test_source_walk(self):
+        # Changing both the emitter and its plan must fail on the byte
+        # copied by the DFS, not merely on the architecture digest.
+        challenge = self.admitted_binder(self.proof_order('BindLibraries'), [
+            'ArchFlow_bqqLEmit', 'ArchLaw_baFlatten', 'baAtLevel', 'baAdvance', 'baEmitCopyStep'])
+        other = ('BindLibraries', 'c = load8 p\nstore8 out c', 'c = load8 out\nstore8 out c')
+        read = 'read8 in_p (lit bvZero) (fun (v_c5 : V) =>'
+        challenge('ArchFlow_bqqLEmit_copy', other)
+        challenge('baEmitCopyStep', other, ('BindLibrariesFlow', read, read.replace('in_p', 'in_out')))
+        challenge('baFlatten', ('BindSourceWalk', 'source src limit s y t call nz',
+                                'source tok limit s y t call nz'))
+        self.check_mutations([
+            ('BindRouteScanning', 'BindRouteScanning', 'foldEdge (last u) r', 'foldEdge u r', 'baScanStep'),
+            ('BindRouteBody', 'BindRouteBody', 'readRun y limit free up', 'readRun y limit free slot',
+             'baBodyStep'),
+        ])
+
     def test_source_reads(self):
         # The first open must use the submitted path. Re-pin both the code
         # and the flow before requiring the reader proof to reject it.
@@ -825,9 +887,15 @@ class LinkedBytes(unittest.TestCase):
                 closed = (CHECK.parent / 'BindLifeCurrent.form').read_text()
                 self.assertIn('theorem bfCurrent : BFLiving := bfLiving bhVisits bhChanges bhWriters',
                               closed.splitlines())
+            if key == 'Libraries':
+                self.assertIn('import BindRecognized', text)
+                self.assertEqual(names.split()[-1], 'ddBound')
+                self.assertEqual(types.split(' -> ')[-1], 'DDBound')
+                bound = (CHECK.parent / 'BindRecognized.form').read_text()
+                self.assertIn('theorem ddBound : DDBound := ddConnect ddSerial', bound.splitlines())
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
         self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
-                                      ('boCompose', 'BOClause')])
+                                      ('boCompose', 'BOClause'), ('ddBound', 'DDBound')])
 
     def test_all_loads(self):
         self.check_mutations([

@@ -39,15 +39,39 @@ def bxExpand (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
     (fun (a b : V) => bxUse V S (basic a b)) (bxUse V S peek)
       f (apply l) l cur cell buf tok table n) s v t -> P) -> P
 
-# An indexed proposition expands to a nonempty sequence of checked
-# declarations. Pass an arbitrary invariant between all such calls.
-def BXExpand : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+# The range supplied to bqqInduct starts at the original cursor and
+# excludes the first keyword of the next declaration (or the sentinel).
+def DXRange (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+    (cur : V) (s : S) (x : V) (at : (V -> Prop) -> (V -> Prop) -> Prop) : Prop :=
+  let next := fun (r : V) => plus r (lit bvStride);
+  let read := fun (r : V) => bxField V S get s (next r) (lit bvZero);
+  let eq := BCIdent V;
+  let no := BCDiff V;
+  forall (I J : V -> Prop), (bxField V S get s cur (lit bvZero) x -> I x) ->
+    (forall (r k : V), I r -> read r k -> no k (lit bvZero) -> no k (lit bvTwo) ->
+      no k (lit bvThree) -> no k (lit bvThirteen) -> I (next r)) ->
+    (forall (r k : V), I r -> read r k ->
+      (forall (P : Prop), (eq k (lit bvZero) -> P) -> (eq k (lit bvTwo) -> P) ->
+        (eq k (lit bvThree) -> P) -> (eq k (lit bvThirteen) -> P) -> P) -> J (next r)) -> at I J
+
+def DXStop (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+    (cur : V) (s : S) (x y : V) : Prop :=
+  DXRange V S lit plus get cur s x (fun (I J : V -> Prop) => J y)
+
+# The saved stop y, lexer's returned memory, first alternative token
+# and every checked declaration stay together up to the cursor restore.
+def DXBatch (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
     (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
-    (expand lex : V -> V -> V -> V -> BXRel V S)
-    (basic : V -> V -> BXRel V S) (peek : BXRel V S) (cur cell buf tok : V) (table n : V) (I : S -> Prop),
-  (forall (s t : S), I s -> BCIdent V (get s cell (lit bvZero)) (get t cell (lit bvZero)) -> I t) ->
-  (forall (s t : S) (k : V), I s -> peek s k t -> I t) ->
-  (forall (s : S) (x : V), I s -> I (put s cur (lit bvZero) x)) ->
-  (forall (s t : S) (v : V), I s -> basic table n s v t -> BCDiff V v (lit bvZero) -> I t) ->
-  forall (s t : S) (v : V), I s ->
-  bxExpand V S lit plus sat mul less get put expand lex basic peek cur cell buf tok table n s v t -> BCDiff V v (lit bvZero) -> I t
+    (expand lex : V -> V -> V -> V -> BXRel V S) (peek : BXRel V S) (cur cell buf tok : V)
+    (entry : S -> S -> Prop) (s t : S) : Prop :=
+  let z := lit bvZero;
+  let count := fun (r : S) => get r cell z;
+  forall (I : S -> V -> Prop),
+    (forall (x y p q : V) (r u : S), DXStop V S lit plus get cur s x y ->
+      expand x y buf (plus buf (lit bvExpandLimit)) s p r -> less buf p ->
+      BCNever (less (plus buf (lit bvExpandLimit)) p) ->
+      lex buf (sat p buf) tok (plus tok (lit bvAltLimit)) r q u -> less tok q ->
+      BCIdent V (count s) (count u) -> I (put u cur z tok) y) ->
+    (forall (a b c : S) (y k : V), I a y -> entry a b -> peek b k c -> BCDiff V k z -> I c y) ->
+    forall (P : Prop), (forall (a b c : S) (y k : V), I a y -> entry a b -> peek b k c ->
+      BCIdent V k z -> BCIdent S (put c cur z y) t -> P) -> P

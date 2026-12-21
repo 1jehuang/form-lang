@@ -1,0 +1,41 @@
+import BindNameSteps
+
+# Equal bytes advance together until NUL. A mismatch resumes slot search.
+theorem baCompareStep : BACompareStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (put : S -> V -> V -> V -> S) (get : S -> V -> V -> V) (buf slots : V) (work : V) (band : V -> V -> V)
+    (search : BPArity3 V S) (compare : BPArity5 V S) (copy : BPArity3 V S)
+    (searchRun : BASearchRun V S lit plus sat less byte save io put get buf slots work band search)
+    (compareRun : BACompareRun V S lit plus sat less byte save io put get buf slots work band compare)
+    (free slot p q endp : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (baCompareCell V S lit plus sat less byte save io put get buf slots work band
+      search compare copy free slot p q endp) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let eq := BCIdent V;
+  let diff := BCDiff V;
+  let c := fun (s : S) (p : V) => byte s p z;
+  let inc := fun (q : V) => plus q (lit bvOne);
+  let name := fun (a : V) => plus a (lit bvStride);
+  fun (I : V -> S -> Prop) (E W : V -> V -> V -> S -> Prop)
+    (fresh : forall (a : V) (s : S), eq a free -> diff a endp -> W a (name a) work s -> I a s)
+    (used : forall (a : V) (s : S), diff a free -> E a (name a) work s -> I a s)
+    (miss : forall (a p q : V) (s : S), diff (c s p) (c s q) -> I (plus a (lit 0x120)) s -> E a p q s)
+    (hit : forall (a p q : V) (s : S), eq (c s p) (c s q) -> eq (c s p) z -> bxPost V S v t s a -> E a p q s)
+    (move : forall (a p q : V) (s : S), eq (c s p) (c s q) -> diff (c s p) z -> E a (inc p) (inc q) s -> E a p q s)
+    (done : forall (a p q : V) (s : S), eq (c s q) z -> bxPost V S v t (save s p z (c s q)) a -> W a p q s)
+    (write : forall (a p q : V) (s : S), diff (c s q) z -> W a (inc p) (inc q) (save s p z (c s q)) -> W a p q s) =>
+  let next := plus slot (lit 0x120);
+  let more := compare free slot (inc p) (inc q) endp;
+  let post := bxPost V S v t;
+  let goal := E slot p q s;
+  run goal
+    (fun (same : eq (c s p) (c s q))
+      (test : bxBranch V S eq (c s p) z (bxReturn V S slot) more s post) =>
+      test goal (hit slot p q s same)
+        (fun (live : diff (c s p) z) (tail : more s post) =>
+          move slot p q s same live
+            (compareRun free slot (inc p) (inc q) endp s v t tail nz I E W fresh used miss hit move done write)))
+    (fun (different : diff (c s p) (c s q)) (tail : search free next endp s post) =>
+      miss slot p q s different
+        (searchRun free next endp s v t tail nz I E W fresh used miss hit move done write))

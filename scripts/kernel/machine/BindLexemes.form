@@ -1,0 +1,71 @@
+import BindStepTable
+import BindTokensFlow
+import BindSpellFlow
+
+# Maximal names. Cursor, logical length and returned width are
+# separate: the scanner may stop on an unconsumed delimiter, never
+# on a name byte. The digit zero has a special role at the start.
+def DCTaken (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (n c : V) : Prop :=
+  let ge := fun (a : W64) => BCNever (less c (lit a));
+  let le := fun (b : W64) => BCNever (less (lit b) c);
+  forall (P : Prop), (BCIdent V c (lit bpUnderscoreWord) -> P) ->
+    (ge bpDigitWord -> le bpLastDigitWord -> BCIdent V c (lit bpDigitWord) -> P) ->
+    (ge bpDigitWord -> le bpLastDigitWord -> BCDiff V n (lit bvZero) -> P) ->
+    (ge bpFirstUpperWord -> le bpLastUpperWord -> P) ->
+    (ge bpFirstLowerWord -> le bpLastLowerWord -> P) -> P
+
+def DCBreak (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (n c : V) : Prop :=
+  let above := fun (a : W64) => less (lit a) c;
+  let below := fun (a : W64) => less c (lit a);
+  forall (P : Prop), (BCDiff V c (lit bpUnderscoreWord) ->
+    (forall (R : Prop), (below bpDigitWord -> R) ->
+      (BCNever (below bpDigitWord) -> BCNever (above bpLastDigitWord) ->
+        BCDiff V c (lit bpDigitWord) -> BCIdent V n (lit bvZero) -> R) ->
+      (above bpLastDigitWord -> below bpFirstUpperWord -> R) ->
+      (above bpLastUpperWord -> below bpFirstLowerWord -> R) -> (above bpLastLowerWord -> R) -> R) -> P) -> P
+
+def DCName (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (s : S) (stop v p n : V) : Prop :=
+  let inc := fun (q : V) => plus q (lit bvOne);
+  let c := fun (q : V) => byte s q (lit bvZero);
+  forall (I : V -> V -> Prop),
+    (forall (q i : V), BCIdent V q stop -> BCIdent V i v -> I q i) ->
+    (forall (q i : V), BCDiff V q stop -> DCBreak V lit less i (c q) -> BCIdent V i v -> I q i) ->
+    (forall (q i : V), BCDiff V q stop -> DCTaken V lit less i (c q) -> BCDiff V i (lit bpOctetWord) ->
+      I (inc q) (inc i) -> I q i) -> I p n
+
+# Comparison by packed bytes, with the complete negative prefix on
+# a miss. No oracle deciding which identifiers are reserved.
+def DCMatch (V : Type1) (key text tag result : V) (otherwise : Prop) : Prop :=
+  forall (P : Prop), (BCIdent V key text -> BCIdent V tag result -> P) ->
+    (BCDiff V key text -> otherwise -> P) -> P
+
+def DCKeyword (V : Type1) (lit : W64 -> V) (word v : V) : Prop :=
+  let rule := fun (text kind : W64) => DCMatch V word (lit text) (lit kind) v;
+  rule 0x646566 bvTwo (rule 0x7468656f72656d bvThree (rule 0x696d706f7274 bvFour
+    (rule 0x666f72616c6c bvFive (rule 0x66756e bvSix (rule 0x6c6574 bvSeven
+    (rule 0x50726f70 bvEight (rule 0x54797065 bpNineWord (rule 0x5479706531 bvTen
+    (rule 0x5479706532 bvEleven (rule 0x5479706533 bpTwelveWord (BCIdent V (lit bvOne) v)))))))))))
+
+def DCPack (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (s : S) (p n v w i : V) : Prop :=
+  let inc := fun (j : V) => plus j (lit bvOne);
+  let more := fun (a j : V) => plus (mul a (lit 0x100)) (byte s (plus p j) (lit bvZero));
+  forall (I : V -> V -> Prop),
+    (forall (a j : V), less (inc j) n -> I (more a j) (inc j) -> I a j) ->
+    (forall (a j : V), BCNever (less (inc j) n) -> DCKeyword V lit (more a j) v -> I a j) -> I w i
+
+def DCKind (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (byte get : S -> V -> V -> V) (s : S) (p n v : V) : Prop :=
+  let z := lit bvZero;
+  let nine := lit bpNineWord;
+  let lone := BCIdent V (lit bvOne) v;
+  let digit := BCIdent V (byte s p z) (lit bpDigitWord);
+  let long := less nine n;
+  let nineChars := BCIdent V n nine;
+  let prefix := BCIdent V (get s p z) (lit 0x7669746375646e69);
+  forall (P : Prop), (digit -> BCIdent V (lit bpFourteenWord) v -> P) ->
+    (BCNever digit -> long -> lone -> P) -> (BCNever digit -> BCNever long -> nineChars -> BCNever prefix -> lone -> P) ->
+    (BCNever digit -> BCNever long -> nineChars -> prefix ->
+      DCMatch V (byte s p (lit bvEight)) (lit 0x65) (lit bvThirteen) v lone -> P) ->
+    (BCNever digit -> BCNever long -> BCNever nineChars -> DCPack V S lit plus mul less byte s p n v z z -> P) -> P

@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-144 `law` proofs, including properties of **those same definitions**.
+150 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1239,6 +1239,29 @@ lexer is invoked at the closure's returned state, on the output buffer
 and the length computed from that same endpoint. `test_source_reads`
 changes the path and its compiled plan together, the buffer, the read
 entry in the larger table, and the proof's state or arithmetic arguments.
+
+[baFlatten](../scripts/kernel/machine/BindSourceWalk.form) follows the
+same traversal through name validation, the visited-file table, import
+headers and comments, child visits, marking a file done and resuming
+its parent. The body emitter gives a derivation for the bytes and
+line separators it copies. [dcFrontend](../scripts/kernel/machine/BindFrontend.form)
+uses the resulting memory, input address and length. Its twelve lexer
+entries account for identifiers, keywords, word literals, punctuation,
+comments, lookahead and the three fields of each token record.
+
+[ddBound](../scripts/kernel/machine/BindRecognized.form), required by the
+[Libraries review](../scripts/kernel/machine/RecheckLibraries.form), takes
+the same `BXRecord` as the typed-source proof. It retains the file
+and token derivations at the actual intermediate states **also for
+the second lexer** when a declaration expands into more source. The
+ordered trace preserves the definition or theorem tag, name, type and
+body calls, their wrapped results, the associated typing judgment,
+restoration of the original cursor and the final count check. This is
+an implication for finite admitted executions, not a termination claim
+or an assumption that every input parses. `test_source_walk` and
+`test_lexical_application` change implementation and plan together.
+`test_receipt_states` and `test_bound_input` change intermediate states,
+operands and the proof used to connect the receipt.
 
 The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
 for indexing, memory and I/O. Its primitives are increment, zero and
