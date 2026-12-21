@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-135 `law` proofs, including properties of **those same definitions**.
+136 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -978,9 +978,12 @@ receipts. The review, inference and resumed writer cannot select
 independent success runs.
 
 [bhClosed](../scripts/kernel/machine/BindVaultClosed.form) also derives
-where **each of the five words came from**: the two arguments, function,
-implication and goal. It follows every change to the initially empty
-book through the [replay and export plans](../scripts/kernel/machine/BindVaultStep.form).
+where **all nine words came from**. The first application uses two
+arguments, a function, an implication and a goal. The second adds the
+report, function, signature and conclusion. The [combined update](../scripts/kernel/machine/BindVaultPair.form)
+starts with the [replay and export plans](../scripts/kernel/machine/BindVaultStep.form)
+and passes their resulting state, not a fresh one, to `boRemember`.
+Both stages use the same count and declaration table.
 The final read of each word identifies an actual writer, its frame's
 last reference and the matching declaration at the required name, role
 and kind. The root and selected reference are typed in the same table.
@@ -991,7 +994,7 @@ those history and final-read conditions for the [frame execution](../scripts/ker
 on word RAM. Each writer is an actual `bkFrame` call, with that call’s
 role, file read, log size, count, source rebuild and replay observations.
 Intervening operations may change **all other words**; they must preserve
-the five slots. The [word-store proof](../scripts/kernel/machine/BindVaultPlane.form)
+the nine slots. The [word-store proof](../scripts/kernel/machine/BindVaultPlane.form)
 uses the same offset-zero addresses as the implementation. The final
 heap itself is the input to the application. `test_writer_provenance`
 re-pins wrong replies, pre/post states, lookups, images, arguments,
@@ -1000,7 +1003,7 @@ reference stores and write destinations.
 A slot can keep its address even if the object it names has changed.
 [bfCurrent](../scripts/kernel/machine/BindLifeCurrent.form) proves the
 stronger result for [histories](../scripts/kernel/machine/BindLifeRun.form)
-that track the allocator as well as the five slots. It applies the
+that track the allocator as well as all nine slots. It applies the
 lifetime rule to the actual visit, update and writer proofs. The profile
 requires the rule and all three inputs; the mandatory [Cursor review](../scripts/kernel/machine/RecheckCursor.form)
 also checks and replays the application at `BFLiving`.
@@ -1038,7 +1041,7 @@ The Cursor review also checks the full application
 [Its conclusion](../scripts/kernel/machine/BindReportEnd.form) retains
 both the receipts supplied by `BYFinal` and the exact resume image.
 For every admissible history ending in that image, it identifies the
-writer and the surviving typed declaration for each of the five slots.
+writer and the surviving typed declaration for each of the nine slots.
 The [proof](../scripts/kernel/machine/BindReportJoin.form) consumes the
 same nonzero call that let the writer run. `test_report_application`
 changes the history origin, image and proof applications and requires
@@ -1048,8 +1051,12 @@ The [Source review](../scripts/kernel/machine/RecheckSource.form) checks
 `boCompose` at `BOClause`. The [capture proof](../scripts/kernel/machine/BindOuterCheck.form)
 follows the branch for the exact Cursor filename or the Source role,
 checks the corresponding last reference and orders the four additional
-saves (report, function, signature and conclusion). The first five slots
-are the subject of the lifetime induction above.
+saves. For the report, the [comparison proof](../scripts/kernel/machine/BindFileEqual.form)
+follows the two byte reads at each step and the final zero test. An
+unchanged book is not evidence of equal filenames. `test_writer_filename`
+changes both the procedure and its plan to load from the wrong string
+or check the wrong terminator. `test_writer_provenance` changes the
+filename argument to the table pointer. All three must fail by type.
 
 `test_joint_conclusion` and `test_complete_conclusion` each add a
 definitionally equal wrapper around a conclusion. The individual proofs

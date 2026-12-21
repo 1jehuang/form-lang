@@ -5,17 +5,13 @@ import BindCalculus
 # A callee supplies evidence only after excluding its zero reply.
 
 theorem bvIntroDomain (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Eval : V -> V -> V -> Prop)
-     :
+    (Eval : V -> V -> V -> Prop) :
   BVStepDomain V lit m plus sat less
     (fun (uF uDepth uOut : V) => Eval (m (m uF (lit bvEight)) (lit bvEight)) (m uF (lit bvSixteen)) uOut)
     (fun (uT uEnv uDepth uOut : V) => Eval uT uEnv uOut) :=
-  fun (f depth : V) =>
-    fun (x3 : V) (c3 : BCDiff V x3 (lit bvZero) -> Eval (m (m f (lit bvEight)) (lit bvEight)) (m f (lit
-      bvSixteen))
-      x3) =>
-  fun (nz : BCDiff V x3 (lit bvZero)) =>
-  c3 nz
+  fun (f depth out : V)
+    (call : BCDiff V out (lit bvZero) ->
+      Eval (m (m f (lit bvEight)) (lit bvEight)) (m f (lit bvSixteen)) out) => call
 
 # A zero return cannot witness success.
 theorem bvEqGuard (V : Type1) (z : V) (P R S : Prop) (next : BCNever P -> S) :
@@ -28,55 +24,75 @@ def BVEqReply (V : Type1) (z : V) (P R : Prop) : Prop :=
 def BVEqCheck (V : Type1) (z u : V) (R S : Prop) : Prop :=
   BVArms (BCIdent V u z) (BCDiff V z z -> R) S
 
+# Two guarded calls followed by a comparison of their results.
+def BVEqPairReply (V : Type1) (z : V) (A B : V -> Prop)
+    (Rel : V -> V -> V -> Prop) (level : V) (R : Prop) : Prop :=
+  forall (a : V), (BCDiff V a z -> A a) -> BVEqCheck V z a R
+    (forall (b : V), (BCDiff V b z -> B b) -> BVEqCheck V z b R
+      (BVEqReply V z (Rel a b level) R))
+
+theorem bvEqPairReply (V : Type1) (z : V) (A B : V -> Prop)
+    (Rel : V -> V -> V -> Prop) (level : V) (R : Prop)
+    (done : forall (a b : V), A a -> B b -> Rel a b level -> R) :
+    BVEqPairReply V z A B Rel level R :=
+  let Ne := BCDiff V;
+  fun (a : V) (ca : Ne a z -> A a) =>
+  bvEqGuard V z (BCIdent V a z) R
+    (forall (b : V), (Ne b z -> B b) -> BVEqCheck V z b R (BVEqReply V z (Rel a b level) R))
+    (fun (ha : Ne a z) (b : V) (cb : Ne b z -> B b) =>
+      bvEqGuard V z (BCIdent V b z) R (BVEqReply V z (Rel a b level) R)
+        (fun (hb : Ne b z) (u : V) (call : Ne u z -> Rel a b level) (ok : Ne u z) =>
+          done a b (ca ha) (cb hb) (call ok)))
+
 def BVEqBodies (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V)
     (Enter Other Related : V -> V -> V -> Prop) (x y level : V) (R : Prop) : Prop :=
-  forall (uVar6 : V), (BCDiff V uVar6 (lit bvZero) -> BVNode V lit m (lit bvEleven) level (lit
-  bvZero) uVar6) -> BVArms (BCIdent V uVar6 (lit bvZero)) (BCDiff V (lit bvZero) (lit bvZero) ->
-  R) (forall (uA8 : V), (BCDiff V uA8 (lit bvZero) -> Enter x uVar6 uA8) -> BVArms (BCIdent V uA8
-  (lit bvZero)) (BCDiff V (lit bvZero) (lit bvZero) -> R) (forall (uB10 : V), (BCDiff V uB10 (lit
-  bvZero) -> Other y uVar6 uB10) -> BVArms (BCIdent V uB10 (lit bvZero)) (BCDiff V (lit bvZero)
-  (lit bvZero) -> R) (forall (uOk13 : V), (BCDiff V uOk13 (lit bvZero) -> Related uA8 uB10 (plus
-  level (lit bvOne))) -> BCDiff V uOk13 (lit bvZero) -> R)))
+  let z := lit bvZero;
+  forall (v : V), (BCDiff V v z -> BVNode V lit m (lit bvEleven) level z v) ->
+    BVEqCheck V z v R (BVEqPairReply V z (Enter x v) (Other y v) Related (plus level (lit bvOne)) R)
 
 def BVEqAppLeaf (V : Type1) (lit : W64 -> V) (m : V -> V -> V)
     (Related : V -> V -> V -> Prop) (x y level : V) : Prop :=
-  BVArms (BCIdent V (m x (lit bvZero)) (lit bvSix)) (forall (uOk12 : V), (BCDiff V uOk12 (lit
-  bvZero) -> Related (m x (lit bvEight)) (m y (lit bvEight)) level) -> BVArms (BCIdent V uOk12
-  (lit bvZero)) (BCDiff V (lit bvZero) (lit bvZero) -> Related x y level) (forall (uOk16 : V),
-  (BCDiff V uOk16 (lit bvZero) -> Related (m x (lit bvSixteen)) (m y (lit bvSixteen)) level) ->
-  BCDiff V uOk16 (lit bvZero) -> Related x y level)) (BVArms (BCIdent V (m x (lit bvEight)) (m y
-  (lit bvEight))) (BCDiff V (lit bvOne) (lit bvZero) -> Related x y level) (BCDiff V (lit bvZero)
-  (lit bvZero) -> Related x y level))
+  let z := lit bvZero;
+  let a := lit bvEight;
+  let b := lit bvSixteen;
+  let R := Related x y level;
+  BVArms (BCIdent V (m x z) (lit bvSix))
+    (forall (u : V), (BCDiff V u z -> Related (m x a) (m y a) level) ->
+      BVEqCheck V z u R (BVEqReply V z (Related (m x b) (m y b) level) R))
+    (BVArms (BCIdent V (m x a) (m y a)) (BCDiff V (lit bvOne) z -> R) (BCDiff V z z -> R))
 
 def BVEqTags (V : Type1) (lit : W64 -> V) (m : V -> V -> V)
     (Ext Related : V -> V -> V -> Prop) (x y level : V) : Prop :=
-  BVArms (BCIdent V (m x (lit bvZero)) (lit bvTwo)) (BCDiff V (lit bvZero) (lit bvZero) -> Related
-  x y level) (BVArms (BCIdent V (m x (lit bvZero)) (lit bvFour)) (forall (uOk19 : V), (BCDiff V
-  uOk19 (lit bvZero) -> Ext x y level) -> BCDiff V uOk19 (lit bvZero) -> Related x y level)
-  (BVArms (BCIdent V (m x (lit bvZero)) (lit bvFive)) (forall (uOk19 : V), (BCDiff V uOk19 (lit
-  bvZero) -> Ext x y level) -> BCDiff V uOk19 (lit bvZero) -> Related x y level) (BVEqAppLeaf V
-  lit m Related x y level)))
+  let z := lit bvZero;
+  let tag := m x z;
+  let R := Related x y level;
+  BVArms (BCIdent V tag (lit bvTwo)) (BCDiff V z z -> R)
+    (BVArms (BCIdent V tag (lit bvFour)) (BVEqReply V z (Ext x y level) R)
+      (BVArms (BCIdent V tag (lit bvFive)) (BVEqReply V z (Ext x y level) R)
+        (BVEqAppLeaf V lit m Related x y level)))
+
+# A failed comparison takes the fallback branch.
+def BVEqFallback (V : Type1) (z one : V) (P R S : Prop) : Prop :=
+  forall (u : V), (BCDiff V u z -> P) -> BVArms (BCIdent V u z) S (BCDiff V one z -> R)
 
 def BVEqDelta (V : Type1) (k0 k1 : V) (Delta : V -> V -> Prop)
     (Related : V -> V -> V -> Prop) (uX3 uY5 level uP8 uQ9 : V) (R : Prop) : Prop :=
-  BVArms (BCIdent V uP8 uQ9) (forall (uOk13 : V), (BCDiff V uOk13 k0 -> Related uX3 uY5 level) ->
-  BVArms (BCIdent V uOk13 k0) (forall (uP15 : V), (BCDiff V uP15 k0 -> Delta uX3 uP15) -> BVArms
-  (BCIdent V uP15 k0) (BCDiff V k0 k0 -> R) (forall (uQ17 : V), (BCDiff V uQ17 k0 -> Delta uY5
-  uQ17) -> BVArms (BCIdent V uQ17 k0) (BCDiff V k0 k0 -> R) (forall (uOk19 : V), (BCDiff V uOk19
-  k0 -> Related uP15 uQ17 level) -> BCDiff V uOk19 k0 -> R))) (BCDiff V k1 k0 -> R)) (forall (uP22
-  : V), (BCDiff V uP22 k0 -> Delta uX3 uP22) -> BVArms (BCIdent V uP22 k0) (BCDiff V k0 k0 -> R)
-  (forall (uOk24 : V), (BCDiff V uOk24 k0 -> Related uP22 uY5 level) -> BCDiff V uOk24 k0 -> R))
+  BVArms (BCIdent V uP8 uQ9)
+    (BVEqFallback V k0 k1 (Related uX3 uY5 level) R
+      (BVEqPairReply V k0 (Delta uX3) (Delta uY5) Related level R))
+    (forall (p : V), (BCDiff V p k0 -> Delta uX3 p) ->
+      BVEqCheck V k0 p R (BVEqReply V k0 (Related p uY5 level) R))
 
 def BVEqRanks (V : Type1) (k0 k1 k5 : V) (m : V -> V -> V) (less Delta : V -> V -> Prop)
     (Related : V -> V -> V -> Prop) (uX3 uY5 level : V) (R : Prop) : Prop :=
-  forall (uP8 : V), forall (uQ9 : V), BVArms (less uP8 uQ9) (forall (uQ27 : V), (BCDiff V uQ27 k0
-  -> Delta uY5 uQ27) -> BVArms (BCIdent V uQ27 k0) (BCDiff V k0 k0 -> R) (forall (uOk29 : V),
-  (BCDiff V uOk29 k0 -> Related uX3 uQ27 level) -> BCDiff V uOk29 k0 -> R)) (BVArms (BCIdent V uP8
-  k0) (forall (uOk32 : V), (BCDiff V uOk32 k0 -> Related uX3 uY5 level) -> BVArms (BCIdent V uOk32
-  k0) (BVArms (BCIdent V (m uX3 k0) k5) (forall (uOk39 : V), (BCDiff V uOk39 k0 -> Related uX3 uY5
-  level) -> BCDiff V uOk39 k0 -> R) (forall (uOk36 : V), (BCDiff V uOk36 k0 -> Related uY5 uX3
-  level) -> BCDiff V uOk36 k0 -> R)) (BCDiff V k1 k0 -> R)) (BVEqDelta V k0 k1 Delta Related uX3
-  uY5 level uP8 uQ9 R))
+  forall (p q : V), BVArms (less p q)
+    (forall (b : V), (BCDiff V b k0 -> Delta uY5 b) ->
+      BVEqCheck V k0 b R (BVEqReply V k0 (Related uX3 b level) R))
+    (BVArms (BCIdent V p k0)
+      (BVEqFallback V k0 k1 (Related uX3 uY5 level) R
+        (BVArms (BCIdent V (m uX3 k0) k5) (BVEqReply V k0 (Related uX3 uY5 level) R)
+          (BVEqReply V k0 (Related uY5 uX3 level) R)))
+      (BVEqDelta V k0 k1 Delta Related uX3 uY5 level p q R))
 
 # Compare and eta differ only in the second call and the closing rule.
 theorem bvEqOpenBodies (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V)
@@ -91,25 +107,14 @@ theorem bvEqOpenBodies (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V)
   let k11 := lit bvEleven;
   fun (uVar6 : V) (c6 : Ne uVar6 k0 -> BVNode V lit m k11 level k0 uVar6) =>
   bvEqGuard V k0 (Id uVar6 k0) R
-  (forall (uA8 : V), (Ne uA8 k0 -> Enter x uVar6 uA8) -> BVEqCheck V k0 uA8 (R) (forall
-    (uB10 : V), (Ne uB10 k0 -> Other y uVar6 uB10) -> BVEqCheck V k0 uB10 (R) (forall
-    (uOk13 : V), (Ne uOk13 k0 -> Related uA8 uB10 (plus level k1)) -> Ne uOk13 k0 -> R)))
-  (fun (n7 : Ne uVar6 k0) =>
-    fun (uA8 : V) (c8 : Ne uA8 k0 -> Enter x uVar6 uA8) =>
-  bvEqGuard V k0 (Id uA8 k0) R
-  (forall (uB10 : V), (Ne uB10 k0 -> Other y uVar6 uB10) -> BVEqCheck V k0 uB10 (R)
-    (forall (uOk13 : V), (Ne uOk13 k0 -> Related uA8 uB10 (plus level k1)) -> Ne uOk13 k0 -> R))
-  (fun (n9 : Ne uA8 k0) =>
-    fun (uB10 : V) (c10 : Ne uB10 k0 -> Other y uVar6 uB10) =>
-  bvEqGuard V k0 (Id uB10 k0) R
-  (forall (uOk13 : V), (Ne uOk13 k0 -> Related uA8 uB10 (plus level k1)) -> Ne uOk13 k0 -> R)
-  (fun (n11 : Ne uB10 k0) =>
-    fun (uOk13 : V) (c13 : Ne uOk13 k0 -> Related uA8 uB10 (plus level k1)) =>
-  fun (nz : Ne uOk13 k0) =>
-  finish uVar6 uA8 uB10 (c6 n7) (c8 n9) (c10 n11) (c13 nz))))
+    (BVEqPairReply V k0 (Enter x uVar6) (Other y uVar6) Related (plus level k1) R)
+    (fun (ok : Ne uVar6 k0) =>
+      bvEqPairReply V k0 (Enter x uVar6) (Other y uVar6) Related (plus level k1) R
+        (fun (a b : V) => finish uVar6 a b (c6 ok)))
 
 theorem bvIntroCompareFun (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Enter : V -> V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Ext : V -> V -> V -> Prop) (Related : V -> V
+    (Enter : V -> V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Ext : V -> V -> V -> Prop) (Related
+        : V -> V
       -> V -> Prop)
     (byExtBodies : BVExtBodies V lit m plus Enter Eval Ext Related) :
   BVStepCompareFun V lit m plus sat less
@@ -122,25 +127,21 @@ theorem bvIntroCompareFun (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V
   let k0 := lit bvZero;
   let k8 := lit bvEight;
   fun (x y level depth : V) =>
-    fun (uA0 : V) (c0 : Ne uA0 k0 -> Eval (m (m x k8) k8) (m x (lit bvSixteen))
-      uA0) =>
-  bvEqGuard V k0 (Id uA0 k0) (Ext x y level)
-  (forall (uB2 : V), (Ne uB2 k0 -> Eval (m (m y k8) k8) (m y (lit bvSixteen))
-    uB2) -> BVEqCheck V k0 uB2 (Ext x y level) (forall (uOk4 : V), (Ne uOk4 k0 -> Related uA0 uB2
-      level) -> BVEqCheck V k0 uOk4 (Ext x y level) (BVEqBodies V lit m plus Enter Enter Related x y level (Ext x y level))))
-  (fun (n1 : Ne uA0 k0) =>
-    fun (uB2 : V) (c2 : Ne uB2 k0 -> Eval (m (m y k8) k8) (m y (lit bvSixteen))
-      uB2) =>
-  bvEqGuard V k0 (Id uB2 k0) (Ext x y level)
-  (forall (uOk4 : V), (Ne uOk4 k0 -> Related uA0 uB2 level) -> BVEqCheck V k0 uOk4 (Ext x y level)
-    (BVEqBodies V lit m plus Enter Enter Related x y level (Ext x y level)))
-  (fun (n3 : Ne uB2 k0) =>
-    fun (uOk4 : V) (c4 : Ne uOk4 k0 -> Related uA0 uB2 level) =>
-  bvEqGuard V k0 (Id uOk4 k0) (Ext x y level)
-  (BVEqBodies V lit m plus Enter Enter Related x y level (Ext x y level))
-  (fun (n5 : Ne uOk4 k0) =>
-    bvEqOpenBodies V lit m plus Enter Enter Related x y level (Ext x y level)
-      (fun (v a b : V) => byExtBodies x y level uA0 uB2 v a b (c0 n1) (c2 n3) (c4 n5)))))
+
+  let R := Ext x y level;
+  fun (a : V) (ca : Ne a k0 -> Eval (m (m x k8) k8) (m x (lit bvSixteen)) a) =>
+  bvEqGuard V k0 (Id a k0) R
+    (forall (b : V), (Ne b k0 -> Eval (m (m y k8) k8) (m y (lit bvSixteen)) b) -> BVEqCheck V k0 b R
+      (forall (u : V), (Ne u k0 -> Related a b level) -> BVEqCheck V k0 u R
+        (BVEqBodies V lit m plus Enter Enter Related x y level R)))
+    (fun (ha : Ne a k0) (b : V) (cb : Ne b k0 -> Eval (m (m y k8) k8) (m y (lit bvSixteen)) b) =>
+      bvEqGuard V k0 (Id b k0) R
+        (forall (u : V), (Ne u k0 -> Related a b level) -> BVEqCheck V k0 u R
+          (BVEqBodies V lit m plus Enter Enter Related x y level R))
+        (fun (hb : Ne b k0) (u : V) (cu : Ne u k0 -> Related a b level) =>
+          bvEqGuard V k0 (Id u k0) R (BVEqBodies V lit m plus Enter Enter Related x y level R)
+            (fun (ok : Ne u k0) => bvEqOpenBodies V lit m plus Enter Enter Related x y level R
+              (fun (v p q : V) => byExtBodies x y level a b v p q (ca ha) (cb hb) (cu ok)))))
 
 theorem bvIntroEta (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Enter : V -> V -> V -> Prop) (Invoke : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop)
@@ -156,25 +157,38 @@ theorem bvIntroEta (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less
   let k4 := lit bvFour;
   let k5 := lit bvFive;
   fun (f g level depth : V) =>
+  let R := Related f g level;
     bvBoth (Id (m f k0) k5)
-  (BVArms (Id (m g k0) k5) (Ne k0 k0 -> Related f g level) (BVArms (Id (m g k0) k4) (Ne k0 k0 -> Related f g
-    level) (BVArms (Id (m g k0) k0) (Ne k0 k0 -> Related f g level) (BVEqBodies V lit m plus Enter Invoke Related f g level (Related f g level)))))
-  (Ne k0 k0 -> Related f g level)
+  (BVArms (Id (m g k0) k5) (Ne k0 k0 -> R) (BVArms (Id (m g k0) k4) (Ne k0 k0 -> R) (BVArms (Id (m g
+      k0) k0) (Ne k0 k0 -> R) (BVEqBodies V lit m plus Enter Invoke Related f g level R))))
+  (Ne k0 k0 -> R)
   (fun (h1 : Id (m f k0) k5) =>
-    bvEqGuard V k0 (Id (m g k0) k5) (Related f g level)
-  (BVArms (Id (m g k0) k4) (Ne k0 k0 -> Related f g level) (BVArms (Id (m g k0) k0) (Ne k0 k0 -> Related f g
-    level) (BVEqBodies V lit m plus Enter Invoke Related f g level (Related f g level))))
+    bvEqGuard V k0 (Id (m g k0) k5) R
+  (BVArms (Id (m g k0) k4) (Ne k0 k0 -> R) (BVArms (Id (m g k0) k0) (Ne k0 k0 -> R) (BVEqBodies V
+      lit m plus Enter Invoke Related f g level R)))
   (fun (n3 : Ne (m g k0) k5) =>
-    bvEqGuard V k0 (Id (m g k0) k4) (Related f g level)
-  (BVArms (Id (m g k0) k0) (Ne k0 k0 -> Related f g level) (BVEqBodies V lit m plus Enter Invoke Related f g level (Related f g level)))
+    bvEqGuard V k0 (Id (m g k0) k4) R
+  (BVArms (Id (m g k0) k0) (Ne k0 k0 -> R) (BVEqBodies V lit m plus Enter Invoke Related f g level R))
   (fun (n4 : Ne (m g k0) k4) =>
-    bvEqGuard V k0 (Id (m g k0) k0) (Related f g level)
-  (BVEqBodies V lit m plus Enter Invoke Related f g level (Related f g level))
+    bvEqGuard V k0 (Id (m g k0) k0) R
+  (BVEqBodies V lit m plus Enter Invoke Related f g level R)
   (fun (n5 : Ne (m g k0) k0) =>
-    bvEqOpenBodies V lit m plus Enter Invoke Related f g level (Related f g level)
+    bvEqOpenBodies V lit m plus Enter Invoke Related f g level R
       (fun (v a b : V) => byEta f g level v a b h1 n3 n4 n5)))))
   (fun (n1 : Ne (m f k0) k5) =>
-    bvFail V k0 (Related f g level))
+    bvFail V k0 R)
+
+# The depth test never contributes evidence to the successful arm.
+theorem bvEqDepthGate (V : Type1) (z : V) (R S : Prop) (next : S) :
+    forall (d : V), BVEqCheck V z d R S :=
+  fun (d : V) => bvEqGuard V z (BCIdent V d z) R S (fun (ok : BCDiff V d z) => next)
+
+theorem bvEqFastPath (V : Type1) (z one x y : V) (R S : Prop)
+    (same : BCIdent V x y -> R) (next : S) :
+    BVArms (BCIdent V x y) (BCDiff V one z -> R) (forall (d : V), BVEqCheck V z d R S) :=
+  bvBoth (BCIdent V x y) (BCDiff V one z -> R) (forall (d : V), BVEqCheck V z d R S)
+    (fun (h : BCIdent V x y) (ok : BCDiff V one z) => same h)
+    (fun (h : BCDiff V x y) => bvEqDepthGate V z R S next)
 
 theorem bvIntroUnfold (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Invoke : V -> V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Delta : V -> V -> Prop)
@@ -192,50 +206,49 @@ theorem bvIntroUnfold (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (l
   let k8 := lit bvEight;
   let k16 := lit bvSixteen;
   fun (t depth : V) =>
-    fun (uDepth0 : V) =>
-  bvEqGuard V k0 (Id uDepth0 k0) (Delta t k0)
-  (BVArms (Id (m t k0) k2) (BVArms (Id (m (m t k16) k0) k7) (forall (uU16 : V), (Ne uU16 k0 -> Eval (m (m t k16)
-    k16) k0 uU16) -> Ne uU16 k0 -> Delta t uU16) (Ne k0 k0 -> Delta t k0)) (BVArms (Id (m t k0) k6) (forall (uP7
-    : V), (Ne uP7 k0 -> Delta (m t k8) uP7) -> BVEqCheck V k0 uP7 (Delta t k0) (forall (uU9 : V),
-    (Ne uU9 k0 -> Invoke uP7 (m t k16) uU9) -> Ne uU9 k0 -> Delta t uU9)) (Ne k0 k0 -> Delta t k0)))
-  (fun (n1 : Ne uDepth0 k0) =>
-    bvBoth (Id (m t k0) k2)
-  (BVArms (Id (m (m t k16) k0) k7) (forall (uU16 : V), (Ne uU16 k0 -> Eval (m (m t k16) k16) k0 uU16) -> Ne uU16
-    k0 -> Delta t uU16) (Ne k0 k0 -> Delta t k0))
-  (BVArms (Id (m t k0) k6) (forall (uP7 : V), (Ne uP7 k0 -> Delta (m t k8) uP7) -> BVArms (Id uP7 k0) (Ne k0 k0
-    -> Delta t k0) (forall (uU9 : V), (Ne uU9 k0 -> Invoke uP7 (m t k16) uU9) -> Ne uU9 k0 -> Delta t uU9)) (Ne
+  bvEqDepthGate V k0 (Delta t k0)
+  (BVArms (Id (m t k0) k2) (BVArms (Id (m (m t k16) k0) k7) (forall (body : V), (Ne body k0 -> Eval
+      (m (m t k16)
+    k16) k0 body) -> Ne body k0 -> Delta t body) (Ne k0 k0 -> Delta t k0)) (BVArms (Id (m t k0) k6)
+        (forall (fn
+    : V), (Ne fn k0 -> Delta (m t k8) fn) -> BVEqCheck V k0 fn (Delta t k0) (forall (app : V),
+    (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t app)) (Ne k0 k0 -> Delta t k0)))
+  (bvBoth (Id (m t k0) k2)
+  (BVArms (Id (m (m t k16) k0) k7) (forall (body : V), (Ne body k0 -> Eval (m (m t k16) k16) k0
+      body) -> Ne body
+    k0 -> Delta t body) (Ne k0 k0 -> Delta t k0))
+  (BVArms (Id (m t k0) k6) (forall (fn : V), (Ne fn k0 -> Delta (m t k8) fn) -> BVArms (Id fn k0)
+      (Ne k0 k0
+    -> Delta t k0) (forall (app : V), (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t
+        app)) (Ne
     k0 k0 -> Delta t k0))
   (fun (h3 : Id (m t k0) k2) =>
     bvBoth (Id (m (m t k16) k0) k7)
-  (forall (uU16 : V), (Ne uU16 k0 -> Eval (m (m t k16) k16) k0 uU16)
-    -> Ne uU16 k0 -> Delta t uU16)
+  (forall (body : V), (Ne body k0 -> Eval (m (m t k16) k16) k0 body)
+    -> Ne body k0 -> Delta t body)
   (Ne k0 k0 -> Delta t k0)
-  (fun (h14 : Id (m (m t k16) k0) k7) =>
-    fun (uU16 : V) (c16 : Ne uU16 k0 -> Eval (m (m t k16) k16) k0
-      uU16) =>
-  fun (nz : Ne uU16 k0) =>
-  byDeltaDef t uU16 h3 h14 (c16 nz))
+  (fun (h14 : Id (m (m t k16) k0) k7) (body : V) (c16 : Ne body k0 -> Eval (m (m t k16) k16) k0
+      body) (nz : Ne body k0) =>
+  byDeltaDef t body h3 h14 (c16 nz))
   (fun (n14 : Ne (m (m t k16) k0) k7) =>
     bvFail V k0 (Delta t k0)))
   (fun (n3 : Ne (m t k0) k2) =>
     bvBoth (Id (m t k0) k6)
-  (forall (uP7 : V), (Ne uP7 k0 -> Delta (m t k8) uP7) -> BVEqCheck V k0 uP7 (Delta t k0) (forall
-    (uU9 : V), (Ne uU9 k0 -> Invoke uP7 (m t k16) uU9) -> Ne uU9 k0 -> Delta t uU9))
+  (forall (fn : V), (Ne fn k0 -> Delta (m t k8) fn) -> BVEqCheck V k0 fn (Delta t k0) (forall
+    (app : V), (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t app))
   (Ne k0 k0 -> Delta t k0)
-  (fun (h4 : Id (m t k0) k6) =>
-    fun (uP7 : V) (c7 : Ne uP7 k0 -> Delta (m t k8) uP7) =>
-  bvEqGuard V k0 (Id uP7 k0) (Delta t k0)
-  (forall (uU9 : V), (Ne uU9 k0 -> Invoke uP7 (m t k16) uU9) -> Ne uU9 k0 -> Delta t uU9)
-  (fun (n8 : Ne uP7 k0) =>
-    fun (uU9 : V) (c9 : Ne uU9 k0 -> Invoke uP7 (m t k16) uU9) =>
-  fun (nz : Ne uU9 k0) =>
-  byDeltaApp t uP7 uU9 h4 (c7 n8) (c9 nz)))
+  (fun (h4 : Id (m t k0) k6) (fn : V) (c7 : Ne fn k0 -> Delta (m t k8) fn) =>
+  bvEqGuard V k0 (Id fn k0) (Delta t k0)
+  (forall (app : V), (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t app)
+  (fun (n8 : Ne fn k0) (app : V) (c9 : Ne app k0 -> Invoke fn (m t k16) app) (nz : Ne app k0) =>
+  byDeltaApp t fn app h4 (c7 n8) (c9 nz)))
   (fun (n4 : Ne (m t k0) k6) =>
     bvFail V k0 (Delta t k0))))
 
 theorem bvIntroMatch (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Ext : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop)
-    (byRelId : BVRelId V Related) (byRelPi : BVRelPi V lit m Ext Related) (byRelLam : BVRelLam V lit m Ext
+    (byRelId : BVRelId V Related) (byRelPi : BVRelPi V lit m Ext Related) (byRelLam : BVRelLam V lit
+        m Ext
       Related) (byRelApp : BVRelApp V lit m Related) (byRelLeaf : BVRelLeaf V lit m Related) :
   BVStepMatch V lit m plus sat less
     (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
@@ -252,99 +265,73 @@ theorem bvIntroMatch (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (le
   let k8 := lit bvEight;
   let k16 := lit bvSixteen;
   fun (x y level depth : V) =>
-    bvBoth (Id x y)
-  (Ne k1 k0 -> Related x y level)
-  (forall (uDepth1 : V), BVEqCheck V k0 uDepth1 (Related x y level) (BVArms (Id (m x k0) (m y k0))
-    (BVEqTags V lit m Ext Related x y level) (Ne k0 k0 -> Related x y level)))
-  (fun (h0 : Id x y) =>
-    fun (nz : Ne k1 k0) =>
-  byRelId x y level h0)
-  (fun (n0 : Ne x y) =>
-    fun (uDepth1 : V) =>
-  bvEqGuard V k0 (Id uDepth1 k0) (Related x y level)
-  (BVArms (Id (m x k0) (m y k0)) (BVEqTags V lit m Ext Related x y level) (Ne k0 k0 -> Related x y level))
-  (fun (n2 : Ne uDepth1 k0) =>
-    bvBoth (Id (m x k0) (m y k0))
+  let R := Related x y level;
+  bvEqFastPath V k0 k1 x y R
+  (BVArms (Id (m x k0) (m y k0)) (BVEqTags V lit m Ext Related x y level) (Ne k0 k0 -> R))
+    (byRelId x y level)
+    (bvBoth (Id (m x k0) (m y k0))
   (BVEqTags V lit m Ext Related x y level)
-  (Ne k0 k0 -> Related x y level)
+  (Ne k0 k0 -> R)
   (fun (h5 : Id (m x k0) (m y k0)) =>
-    bvEqGuard V k0 (Id (m x k0) k2) (Related x y level)
-  (BVArms (Id (m x k0) k4) (BVEqReply V k0 (Ext x y level) (Related x y
-    level)) (BVArms (Id (m x k0) k5) (BVEqReply V k0 (Ext x y level) (Related x y level)) (BVEqAppLeaf V lit m Related x y level)))
+    bvEqGuard V k0 (Id (m x k0) k2) R
+  (BVArms (Id (m x k0) k4) (BVEqReply V k0 (Ext x y level) R) (BVArms (Id (m x k0) k5) (BVEqReply V
+      k0 (Ext x y level) R) (BVEqAppLeaf V lit m Related x y level)))
   (fun (n6 : Ne (m x k0) k2) =>
     bvBoth (Id (m x k0) k4)
-  (BVEqReply V k0 (Ext x y level) (Related x y level))
-  (BVArms (Id (m x k0) k5) (BVEqReply V k0 (Ext x y level) (Related x y
-    level)) (BVEqAppLeaf V lit m Related x y level))
-  (fun (h7 : Id (m x k0) k4) =>
-    fun (uOk19 : V) (c19 : Ne uOk19 k0 -> Ext x y level) =>
-  fun (nz : Ne uOk19 k0) =>
+  (BVEqReply V k0 (Ext x y level) R)
+  (BVArms (Id (m x k0) k5) (BVEqReply V k0 (Ext x y level) R) (BVEqAppLeaf V lit m Related x y level))
+  (fun (h7 : Id (m x k0) k4) (uOk19 : V) (c19 : Ne uOk19 k0 -> Ext x y level) (nz : Ne uOk19 k0) =>
   byRelPi x y level h5 h7 (c19 nz))
   (fun (n7 : Ne (m x k0) k4) =>
     bvBoth (Id (m x k0) k5)
-  (BVEqReply V k0 (Ext x y level) (Related x y level))
+  (BVEqReply V k0 (Ext x y level) R)
   (BVEqAppLeaf V lit m Related x y level)
-  (fun (h8 : Id (m x k0) k5) =>
-    fun (uOk19 : V) (c19 : Ne uOk19 k0 -> Ext x y level) =>
-  fun (nz : Ne uOk19 k0) =>
+  (fun (h8 : Id (m x k0) k5) (uOk19 : V) (c19 : Ne uOk19 k0 -> Ext x y level) (nz : Ne uOk19 k0) =>
   byRelLam x y level h5 h8 (c19 nz))
   (fun (n8 : Ne (m x k0) k5) =>
     bvBoth (Id (m x k0) k6)
   (forall (uOk12 : V), (Ne uOk12 k0 -> Related (m x k8) (m y k8) level)
-    -> BVEqCheck V k0 uOk12 (Related x y level) (forall (uOk16 : V), (Ne uOk16 k0 -> Related (m x
-      k16) (m y k16) level) -> Ne uOk16 k0 -> Related x y level))
-  (BVArms (Id (m x k8) (m y k8)) (Ne k1 k0 -> Related x y level) (Ne k0 k0 -> Related x y level))
-  (fun (h11 : Id (m x k0) k6) =>
-    fun (uOk12 : V) (c12 : Ne uOk12 k0 -> Related (m x k8) (m y k8)
+    -> BVEqCheck V k0 uOk12 R (forall (uOk16 : V), (Ne uOk16 k0 -> Related (m x
+      k16) (m y k16) level) -> Ne uOk16 k0 -> R))
+  (BVArms (Id (m x k8) (m y k8)) (Ne k1 k0 -> R) (Ne k0 k0 -> R))
+  (fun (h11 : Id (m x k0) k6) (uOk12 : V) (c12 : Ne uOk12 k0 -> Related (m x k8) (m y k8)
       level) =>
-  bvEqGuard V k0 (Id uOk12 k0) (Related x y level)
+  bvEqGuard V k0 (Id uOk12 k0) R
   (forall (uOk16 : V), (Ne uOk16 k0 -> Related (m x k16) (m y k16)
-    level) -> Ne uOk16 k0 -> Related x y level)
-  (fun (n13 : Ne uOk12 k0) =>
-    fun (uOk16 : V) (c16 : Ne uOk16 k0 -> Related (m x k16) (m y k16)
-      level) =>
-  fun (nz : Ne uOk16 k0) =>
+    level) -> Ne uOk16 k0 -> R)
+  (fun (n13 : Ne uOk12 k0) (uOk16 : V) (c16 : Ne uOk16 k0 -> Related (m x k16) (m y k16)
+      level) (nz : Ne uOk16 k0) =>
   byRelApp x y level h5 h11 (c12 n13) (c16 nz)))
   (fun (n11 : Ne (m x k0) k6) =>
     bvBoth (Id (m x k8) (m y k8))
-  (Ne k1 k0 -> Related x y level)
-  (Ne k0 k0 -> Related x y level)
-  (fun (h22 : Id (m x k8) (m y k8)) =>
-    fun (nz : Ne k1 k0) =>
+  (Ne k1 k0 -> R)
+  (Ne k0 k0 -> R)
+  (fun (h22 : Id (m x k8) (m y k8)) (nz : Ne k1 k0) =>
   byRelLeaf x y level h5 n6 n7 n8 n11 h22)
   (fun (n22 : Ne (m x k8) (m y k8)) =>
-    bvFail V k0 (Related x y level)))))))
+    bvFail V k0 R))))))
   (fun (n5 : Ne (m x k0) (m y k0)) =>
-    bvFail V k0 (Related x y level))))
+    bvFail V k0 R))
 
 theorem bvIntroProbe (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Related : V -> V -> V -> Prop)
-     :
+    (Related : V -> V -> V -> Prop) :
   BVStepProbe V lit m plus sat less
     (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
     (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel) :=
   let Ne := BCDiff V;
   let k0 := lit bvZero;
-  fun (bvQuota bvWork x y level depth : V) =>
-    fun (uQuota1 : V) =>
-  fun (x3 : V) =>
+  fun (bvQuota bvWork x y level depth : V) (uQuota1 : V) (x3 : V) =>
   bvBoth (less uQuota1 x3)
   (forall (uOk7 : V), (Ne uOk7 k0 -> Related x y level) -> forall (uRest8 : V),
     Ne uOk7 k0 -> Related x y level)
   (BVEqReply V k0 (Related x y level) (Related x y level))
-  (fun (h4 : less uQuota1 x3) =>
-    fun (uOk7 : V) (c7 : Ne uOk7 k0 -> Related x y level) =>
-  fun (uRest8 : V) =>
-  fun (nz : Ne uOk7 k0) =>
-  c7 nz)
-  (fun (n4 : BCNever (less uQuota1 x3)) =>
-    fun (uOk13 : V) (c13 : Ne uOk13 k0 -> Related x y level) =>
-  fun (nz : Ne uOk13 k0) =>
-  c13 nz)
+  (fun (h4 : less uQuota1 x3) (uOk7 : V) (c7 : Ne uOk7 k0 -> Related x y level) (uRest8 : V) => c7)
+  (fun (n4 : BCNever (less uQuota1 x3)) (test : V) (c13 : Ne test k0 -> Related x y level) => c13)
 
 theorem bvIntroAgree (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Force : V -> V -> Prop) (Related : V -> V -> V -> Prop) (Delta : V -> V -> Prop)
-    (byRelId : BVRelId V Related) (byRelForce : BVRelForce V Force Related) (byRelRight : BVRelRight V Related
+    (byRelId : BVRelId V Related) (byRelForce : BVRelForce V Force Related) (byRelRight : BVRelRight
+        V Related
       Delta) (byRelSym : BVRelSym V Related) (byRelLeft : BVRelLeft V Related Delta) :
   BVStepAgree V lit m plus sat less
     (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
@@ -359,125 +346,88 @@ theorem bvIntroAgree (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (le
   let k1 := lit bvOne;
   let k5 := lit bvFive;
   fun (x y level depth : V) =>
-    bvBoth (Id x y)
-  (Ne k1 k0 -> Related x y level)
-  (forall (uDepth1 : V), BVEqCheck V k0 uDepth1 (Related x y level) (forall (uX3 : V), (Ne uX3 k0 ->
-    Force x uX3) -> BVEqCheck V k0 uX3 (Related x y level) (forall (uY5 : V), (Ne uY5 k0 -> Force y
-    uY5) -> BVEqCheck V k0 uY5 (Related x y level) (BVArms (Id uX3 uY5) (Ne k1 k0 -> Related x y
-    level) (BVEqRanks V k0 k1 k5 m less Delta Related uX3 uY5 level (Related x y level))))))
-  (fun (h0 : Id x y) =>
-    fun (nz : Ne k1 k0) =>
-  byRelId x y level h0)
-  (fun (n0 : Ne x y) =>
-    fun (uDepth1 : V) =>
-  bvEqGuard V k0 (Id uDepth1 k0) (Related x y level)
-  (forall (uX3 : V), (Ne uX3 k0 -> Force x uX3) -> BVEqCheck V k0 uX3 (Related x y level) (forall
-    (uY5 : V), (Ne uY5 k0 -> Force y uY5) -> BVEqCheck V k0 uY5 (Related x y level) (BVArms (Id uX3
-    uY5) (Ne k1 k0 -> Related x y level) (BVEqRanks V k0 k1 k5 m less Delta Related uX3 uY5 level (Related x y level)))))
-  (fun (n2 : Ne uDepth1 k0) =>
-    fun (uX3 : V) (c3 : Ne uX3 k0 -> Force x uX3) =>
-  bvEqGuard V k0 (Id uX3 k0) (Related x y level)
-  (forall (uY5 : V), (Ne uY5 k0 -> Force y uY5) -> BVEqCheck V k0 uY5 (Related x y level) (BVArms
-    (Id uX3 uY5) (Ne k1 k0 -> Related x y level) (BVEqRanks V k0 k1 k5 m less Delta Related uX3 uY5 level (Related x y level))))
-  (fun (n4 : Ne uX3 k0) =>
-    fun (uY5 : V) (c5 : Ne uY5 k0 -> Force y uY5) =>
-  bvEqGuard V k0 (Id uY5 k0) (Related x y level)
-  (BVArms (Id uX3 uY5) (Ne k1 k0 -> Related x y level) (BVEqRanks V k0 k1 k5 m less Delta Related uX3 uY5 level (Related x y level)))
-  (fun (n6 : Ne uY5 k0) =>
-    bvBoth (Id uX3 uY5)
-  (Ne k1 k0 -> Related x y level)
-  (BVEqRanks V k0 k1 k5 m less Delta Related uX3 uY5 level (Related x y level))
-  (fun (h7 : Id uX3 uY5) =>
-    fun (nz : Ne k1 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (byRelId uX3 uY5 level h7))
-  (fun (n7 : Ne uX3 uY5) =>
-    fun (uP8 : V) =>
-  fun (uQ9 : V) =>
-  bvBoth (less uP8 uQ9)
-  (forall (uQ27 : V), (Ne uQ27 k0 -> Delta uY5 uQ27) -> BVEqCheck V k0 uQ27 (Related x y level)
-    (BVEqReply V k0 (Related uX3 uQ27 level) (Related x y level)))
-  (BVArms (Id uP8 k0) (forall (uOk32 : V), (Ne uOk32 k0 -> Related uX3 uY5 level) -> BVArms (Id uOk32 k0)
-    (BVArms (Id (m uX3 k0) k5) (BVEqReply V k0 (Related uX3 uY5 level) (Related x y level)) (BVEqReply V k0 (Related uY5 uX3 level) (Related x y
-    level))) (Ne k1 k0 -> Related x y level)) (BVEqDelta V k0 k1 Delta Related uX3 uY5 level uP8 uQ9 (Related x y level)))
-  (fun (h10 : less uP8 uQ9) =>
-    fun (uQ27 : V) (c27 : Ne uQ27 k0 -> Delta uY5 uQ27) =>
-  bvEqGuard V k0 (Id uQ27 k0) (Related x y level)
-  (BVEqReply V k0 (Related uX3 uQ27 level) (Related x y level))
-  (fun (n28 : Ne uQ27 k0) =>
-    fun (uOk29 : V) (c29 : Ne uOk29 k0 -> Related uX3 uQ27 level) =>
-  fun (nz : Ne uOk29 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (byRelRight uX3 uY5 level uQ27 (c27 n28) (c29
+  let R := Related x y level;
+  bvEqFastPath V k0 k1 x y R
+  (forall (left : V), (Ne left k0 -> Force x left) -> BVEqCheck V k0 left R (forall
+    (right : V), (Ne right k0 -> Force y right) -> BVEqCheck V k0 right R (BVArms (Id left
+    right) (Ne k1 k0 -> R) (BVEqRanks V k0 k1 k5 m less Delta Related left right level R))))
+    (byRelId x y level)
+    (fun (left : V) (c3 : Ne left k0 -> Force x left) =>
+  bvEqGuard V k0 (Id left k0) R
+  (forall (right : V), (Ne right k0 -> Force y right) -> BVEqCheck V k0 right R (BVArms
+    (Id left right) (Ne k1 k0 -> R) (BVEqRanks V k0 k1 k5 m less Delta Related left right level R)))
+  (fun (n4 : Ne left k0) (right : V) (c5 : Ne right k0 -> Force y right) =>
+  bvEqGuard V k0 (Id right k0) R
+  (BVArms (Id left right) (Ne k1 k0 -> R) (BVEqRanks V k0 k1 k5 m less Delta Related left right level R))
+  (fun (n6 : Ne right k0) =>
+    (fun (close : Related left right level -> R) =>
+    bvBoth (Id left right)
+  (Ne k1 k0 -> R)
+  (BVEqRanks V k0 k1 k5 m less Delta Related left right level R)
+  (fun (h7 : Id left right) (nz : Ne k1 k0) =>
+  close (byRelId left right level h7))
+  (fun (n7 : Ne left right) (p : V) (q : V) =>
+  bvBoth (less p q)
+  (forall (b : V), (Ne b k0 -> Delta right b) -> BVEqCheck V k0 b R
+    (BVEqReply V k0 (Related left b level) R))
+  (BVArms (Id p k0) (BVEqFallback V k0 k1 (Related left right level) R
+    (BVArms (Id (m left k0) k5) (BVEqReply V k0 (Related left right level) R) (BVEqReply V k0
+        (Related right left level) R))) (BVEqDelta V k0 k1 Delta Related left right level p q R))
+  (fun (h10 : less p q) (b : V) (c27 : Ne b k0 -> Delta right b) =>
+  bvEqGuard V k0 (Id b k0) R
+  (BVEqReply V k0 (Related left b level) R)
+  (fun (n28 : Ne b k0) (ok : V) (c29 : Ne ok k0 -> Related left b level) (nz : Ne ok k0) =>
+  close (byRelRight left right level b (c27 n28) (c29
     nz))))
-  (fun (n10 : BCNever (less uP8 uQ9)) =>
-    bvBoth (Id uP8 k0)
-  (forall (uOk32 : V), (Ne uOk32 k0 -> Related uX3 uY5 level) -> BVArms (Id uOk32 k0) (BVArms (Id (m uX3 k0) k5)
-    (BVEqReply V k0 (Related uX3 uY5 level) (Related x y level)) (BVEqReply V k0 (Related uY5 uX3 level) (Related x y level))) (Ne k1 k0 ->
+  (fun (n10 : BCNever (less p q)) =>
+    bvBoth (Id p k0)
+  (forall (probe : V), (Ne probe k0 -> Related left right level) -> BVArms (Id probe k0) (BVArms (Id
+      (m left k0) k5)
+    (BVEqReply V k0 (Related left right level) R) (BVEqReply V k0 (Related right left level) R)) (Ne
+        k1 k0 ->
     Related x y level))
-  (BVEqDelta V k0 k1 Delta Related uX3 uY5 level uP8 uQ9 (Related x y level))
-  (fun (h11 : Id uP8 k0) =>
-    fun (uOk32 : V) (c32 : Ne uOk32 k0 -> Related uX3 uY5 level) =>
-  bvBoth (Id uOk32 k0)
-  (BVArms (Id (m uX3 k0) k5) (BVEqReply V k0 (Related uX3 uY5 level) (Related x y level)) (BVEqReply V k0 (Related uY5 uX3 level) (Related x y
-    level)))
-  (Ne k1 k0 -> Related x y level)
-  (fun (h33 : Id uOk32 k0) =>
-    bvBoth (Id (m uX3 k0) k5)
-  (BVEqReply V k0 (Related uX3 uY5 level) (Related x y level))
-  (BVEqReply V k0 (Related uY5 uX3 level) (Related x y level))
-  (fun (h35 : Id (m uX3 k0) k5) =>
-    fun (uOk39 : V) (c39 : Ne uOk39 k0 -> Related uX3 uY5 level) =>
-  fun (nz : Ne uOk39 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (c39 nz))
-  (fun (n35 : Ne (m uX3 k0) k5) =>
-    fun (uOk36 : V) (c36 : Ne uOk36 k0 -> Related uY5 uX3 level) =>
-  fun (nz : Ne uOk36 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (byRelSym uX3 uY5 level (c36 nz))))
-  (fun (n33 : Ne uOk32 k0) =>
-    fun (nz : Ne k1 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (c32 n33)))
-  (fun (n11 : Ne uP8 k0) =>
-    bvBoth (Id uP8 uQ9)
-  (forall (uOk13 : V), (Ne uOk13 k0 -> Related uX3 uY5 level) -> BVArms (Id uOk13 k0) (forall (uP15 : V), (Ne
-    uP15 k0 -> Delta uX3 uP15) -> BVEqCheck V k0 uP15 (Related x y level) (forall (uQ17 : V), (Ne
-    uQ17 k0 -> Delta uY5 uQ17) -> BVEqCheck V k0 uQ17 (Related x y level) (BVEqReply V k0 (Related uP15 uQ17 level) (Related x y level)))) (Ne k1 k0 -> Related x y level))
-  (forall (uP22 : V), (Ne uP22 k0 -> Delta uX3 uP22) -> BVEqCheck V k0 uP22 (Related x y level)
-    (BVEqReply V k0 (Related uP22 uY5 level) (Related x y level)))
-  (fun (h12 : Id uP8 uQ9) =>
-    fun (uOk13 : V) (c13 : Ne uOk13 k0 -> Related uX3 uY5 level) =>
-  bvBoth (Id uOk13 k0)
-  (forall (uP15 : V), (Ne uP15 k0 -> Delta uX3 uP15) -> BVEqCheck V k0 uP15 (Related x y level)
-    (forall (uQ17 : V), (Ne uQ17 k0 -> Delta uY5 uQ17) -> BVEqCheck V k0 uQ17 (Related x y level)
-    (BVEqReply V k0 (Related uP15 uQ17 level) (Related x y level))))
-  (Ne k1 k0 -> Related x y level)
-  (fun (h14 : Id uOk13 k0) =>
-    fun (uP15 : V) (c15 : Ne uP15 k0 -> Delta uX3 uP15) =>
-  bvEqGuard V k0 (Id uP15 k0) (Related x y level)
-  (forall (uQ17 : V), (Ne uQ17 k0 -> Delta uY5 uQ17) -> BVEqCheck V k0 uQ17 (Related x y level)
-    (BVEqReply V k0 (Related uP15 uQ17 level) (Related x y level)))
-  (fun (n16 : Ne uP15 k0) =>
-    fun (uQ17 : V) (c17 : Ne uQ17 k0 -> Delta uY5 uQ17) =>
-  bvEqGuard V k0 (Id uQ17 k0) (Related x y level)
-  (BVEqReply V k0 (Related uP15 uQ17 level) (Related x y level))
-  (fun (n18 : Ne uQ17 k0) =>
-    fun (uOk19 : V) (c19 : Ne uOk19 k0 -> Related uP15 uQ17 level) =>
-  fun (nz : Ne uOk19 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (byRelLeft uX3 uY5 level uP15 (c15 n16)
-    (byRelRight uP15 uY5 level uQ17 (c17 n18) (c19 nz))))))
-  (fun (n14 : Ne uOk13 k0) =>
-    fun (nz : Ne k1 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (c13 n14)))
-  (fun (n12 : Ne uP8 uQ9) =>
-    fun (uP22 : V) (c22 : Ne uP22 k0 -> Delta uX3 uP22) =>
-  bvEqGuard V k0 (Id uP22 k0) (Related x y level)
-  (BVEqReply V k0 (Related uP22 uY5 level) (Related x y level))
-  (fun (n23 : Ne uP22 k0) =>
-    fun (uOk24 : V) (c24 : Ne uOk24 k0 -> Related uP22 uY5 level) =>
-  fun (nz : Ne uOk24 k0) =>
-  byRelForce x y level uX3 uY5 (c3 n4) (c5 n6) (byRelLeft uX3 uY5 level uP22 (c22 n23) (c24
-    nz)))))))))))
+  (BVEqDelta V k0 k1 Delta Related left right level p q R)
+  (fun (h11 : Id p k0) (probe : V) (c32 : Ne probe k0 -> Related left right level) =>
+  bvBoth (Id probe k0)
+  (BVArms (Id (m left k0) k5) (BVEqReply V k0 (Related left right level) R) (BVEqReply V k0 (Related
+      right left level) R))
+  (Ne k1 k0 -> R)
+  (fun (h33 : Id probe k0) =>
+    bvBoth (Id (m left k0) k5)
+  (BVEqReply V k0 (Related left right level) R)
+  (BVEqReply V k0 (Related right left level) R)
+  (fun (h35 : Id (m left k0) k5) (ok : V) (c39 : Ne ok k0 -> Related left right level) (nz : Ne ok k0) =>
+  close (c39 nz))
+  (fun (n35 : Ne (m left k0) k5) (ok : V) (c36 : Ne ok k0 -> Related right left level) (nz : Ne ok k0) =>
+  close (byRelSym left right level (c36 nz))))
+  (fun (n33 : Ne probe k0) (nz : Ne k1 k0) =>
+  close (c32 n33)))
+  (fun (n11 : Ne p k0) =>
+    bvBoth (Id p q)
+  (BVEqFallback V k0 k1 (Related left right level) R
+    (BVEqPairReply V k0 (Delta left) (Delta right) Related level R))
+  (forall (a : V), (Ne a k0 -> Delta left a) -> BVEqCheck V k0 a R
+    (BVEqReply V k0 (Related a right level) R))
+  (fun (h12 : Id p q) (test : V) (c13 : Ne test k0 -> Related left right level) =>
+  bvBoth (Id test k0)
+  (BVEqPairReply V k0 (Delta left) (Delta right) Related level R)
+  (Ne k1 k0 -> R)
+  (fun (h14 : Id test k0) =>
+    bvEqPairReply V k0 (Delta left) (Delta right) Related level R
+      (fun (p q : V) (hp : Delta left p) (hq : Delta right q) (rel : Related p q level) =>
+        close (byRelLeft left right level p hp (byRelRight p right level q hq rel))))
+  (fun (n14 : Ne test k0) (nz : Ne k1 k0) =>
+  close (c13 n14)))
+  (fun (n12 : Ne p q) (a : V) (c22 : Ne a k0 -> Delta left a) =>
+  bvEqGuard V k0 (Id a k0) R
+  (BVEqReply V k0 (Related a right level) R)
+  (fun (n23 : Ne a k0) (ok : V) (c24 : Ne ok k0 -> Related a right level) (nz : Ne ok k0) =>
+  close (byRelLeft left right level a (c22 n23) (c24
+    nz)))))))) (byRelForce x y level left right (c3 n4) (c5 n6)))))
 
 theorem bvIntroSame (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Syntax : V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop) (Convertible : V ->
+    (Syntax : V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop)
+        (Convertible : V ->
       V -> Prop)
     (byEquivalent : BVEquivalent V lit Eval Related Convertible) (byCongruent : BVCongruent V Syntax
       Convertible) :
@@ -489,24 +439,11 @@ theorem bvIntroSame (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (les
   let Id := BCIdent V;
   let Ne := BCDiff V;
   let k0 := lit bvZero;
-  fun (x y depth : V) =>
-    fun (uOk0 : V) (c0 : Ne uOk0 k0 -> Syntax x y) =>
+  fun (x y depth : V) (uOk0 : V) (c0 : Ne uOk0 k0 -> Syntax x y) =>
   bvBoth (Id uOk0 k0)
-  (forall (uA2 : V), (Ne uA2 k0 -> Eval x k0 uA2) -> BVEqCheck V k0 uA2 (Convertible x y) (forall
-    (uB4 : V), (Ne uB4 k0 -> Eval y k0 uB4) -> BVEqCheck V k0 uB4 (Convertible x y) (BVEqReply V k0 (Related uA2 uB4 k0) (Convertible x y))))
+  (BVEqPairReply V k0 (Eval x k0) (Eval y k0) Related k0 (Convertible x y))
   (Ne (lit bvOne) k0 -> Convertible x y)
   (fun (h1 : Id uOk0 k0) =>
-    fun (uA2 : V) (c2 : Ne uA2 k0 -> Eval x k0 uA2) =>
-  bvEqGuard V k0 (Id uA2 k0) (Convertible x y)
-  (forall (uB4 : V), (Ne uB4 k0 -> Eval y k0 uB4) -> BVEqCheck V k0 uB4 (Convertible x y) (BVEqReply V k0 (Related uA2 uB4 k0) (Convertible x y)))
-  (fun (n3 : Ne uA2 k0) =>
-    fun (uB4 : V) (c4 : Ne uB4 k0 -> Eval y k0 uB4) =>
-  bvEqGuard V k0 (Id uB4 k0) (Convertible x y)
-  (BVEqReply V k0 (Related uA2 uB4 k0) (Convertible x y))
-  (fun (n5 : Ne uB4 k0) =>
-    fun (uOk6 : V) (c6 : Ne uOk6 k0 -> Related uA2 uB4 k0) =>
-  fun (nz : Ne uOk6 k0) =>
-  byEquivalent x y uA2 uB4 (c2 n3) (c4 n5) (c6 nz))))
-  (fun (n1 : Ne uOk0 k0) =>
-    fun (nz : Ne (lit bvOne) k0) =>
+    bvEqPairReply V k0 (Eval x k0) (Eval y k0) Related k0 (Convertible x y) (byEquivalent x y))
+  (fun (n1 : Ne uOk0 k0) (nz : Ne (lit bvOne) k0) =>
   byCongruent x y (c0 n1))

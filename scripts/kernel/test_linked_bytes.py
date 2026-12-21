@@ -524,8 +524,18 @@ class LinkedBytes(unittest.TestCase):
         challenge = self.admitted_binder(self.proof_order('BindReplay'), [
             'ArchLaw_bhClosed', 'bhTrace', 'bhFilled', 'bhStepRule', 'ArchLaw_bhVisits',
             'ArchLaw_bhChanges', 'ArchLaw_bhWriters'])
-        challenge('bhVisits', ('BindVaultVisits', 'entries tick accepted', 'entries tick valid'))
-        challenge('bhStoredRule', ('BindVaultStorage', 'agree q held', 'agree p held'))
+        challenge('bhVisits', ('BindVaultVisits', 'provide mid kept tick saved stable',
+                               'provide mid kept tick saved valid'))
+        # The second set of stores consumes exactly the first post-state.
+        # The frame's file, clause and final nonzero word cannot be stale.
+        challenge('bhTogether', ('BindVaultMerge', 'w mid t plane next', 'w s t plane next'))
+        challenge('bhSecond', ('BindVaultSecond', 'role file table n s v t run live',
+                               'role table table n s v t run live'))
+        challenge('bhSaves', ('BindVaultSaves', 'step (lit boRightWord) soRoot soClause',
+                              'step (lit boRightWord) soRoot soGoal'))
+        challenge('bhFilled', ('BindVaultFilled', 'target outcome mt)', 'rule outcome mt)'))
+        challenge('bhEndpoint', ('BindVaultStorage', 'agree q held', 'agree p held'))
+        challenge('bhStoredRule', ('BindVaultStorage', 'empty off field', 'empty book field'))
         challenge('bhWriterRule', ('BindVaultStorage', 'less keep book end',
                                    'less keep gate end'))
         challenge('bhStepRule', ('BindVaultInduction', 'current name ref found nr',
@@ -536,6 +546,17 @@ class LinkedBytes(unittest.TestCase):
                                 'write64 v_slot1 (lit bvZero) v_d5'))
         challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
         challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
+
+    def test_writer_filename(self):
+        # A successful prefix is insufficient: the endpoint must also
+        # contain zero. Re-pin the code and its symbolic plan together.
+        challenge = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_bhFileLaw', 'bhCompareLaw', 'bhPartAdvance', 'bhMatched'])
+        challenge('bhCompareLaw', ('BindRole', 'c = load8 q', 'c = load8 p'),
+                  ('BindPathFlow', 'read8 v_q0 (lit bvZero)', 'read8 in_p (lit bvZero)'))
+        challenge('bhPartAdvance', ('BindRole', 'd = load8 p\nif c != d goto bad',
+                                     'd = load8 word\nif c != d goto bad'),
+                  ('BindPathFlow', 'read8 in_p (lit bvZero)', 'read8 in_word (lit bvZero)'))
 
     def test_report_application(self):
         # A prior finish image, or the final history instead of the
@@ -593,6 +614,7 @@ class LinkedBytes(unittest.TestCase):
                   ('BindInternLaw', 'plus v_n24 (lit bvOne)', 'plus v_n24 (lit bvZero)'),
                   ('BindInternLaw', 'plus count (lit bvOne)', 'plus count (lit bvZero)'))
         challenge('bfAlloc', ('BindLiveNode', 'tag a b old', 'tag b a old'))
+        challenge('bfStore', ('BindLiveBook', '=> f) g h j)', '=> f) g h h)'))
         challenge('bfFrames', ('BindLifeStable', 'bhLast V lit load plus sat mul table n',
                                'bhLast V lit load plus sat mul bound n'))
         challenge('bfHistory', ('BindLifeFold', 'frame suffix (I t)', 'frame suffix (I s)'))
