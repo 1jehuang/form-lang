@@ -418,3 +418,79 @@ theorem reg_add : And (TailDec (addR five six seven) (add (rvShl zero five) seve
   add_dec five six seven decide decide decide
 # bits of -1 is 4095: the Int emod wraps.
 theorem reg_bits_neg : Eq Nat (bits (negSucc zero) c12) (pred (pow2 c12)) := eq_refl (pred (pow2 c12))
+
+# (x / a) / b = x / (b * a) for positive a, b.
+theorem div_div (x a b : Nat) (pa : Lt zero a) (pb : Lt zero b) : Eq Nat (natDiv (natDiv x a) b) (natDiv x (mul b a)) :=
+  let D := natDiv x a;
+  let r := natMod x a;
+  let q := natDiv D b;
+  let s := natMod D b;
+  let hs : Lt s b := mod_lt b pb D;
+  let hr : Lt r a := mod_lt a pa x;
+  let bound : Lt (add (mul s a) r) (mul b a) :=
+    le_trans (succ (add (mul s a) r)) (mul (succ s) a) (mul b a)
+      (@eq_subst Nat (add (mul s a) a) (mul (succ s) a) (fun (z : Nat) => Le (add (mul s a) (succ r)) z)
+        (@eq_symm Nat (mul (succ s) a) (add (mul s a) a) (succ_mul s a))
+        (add_le_add_l (succ r) a (mul s a) hr))
+      (mul_le_mul_r a (succ s) b hs);
+  let hx : Eq Nat x (add (mul q (mul b a)) (add (mul s a) r)) :=
+    @eq_trans Nat x (add (mul D a) r) (add (mul q (mul b a)) (add (mul s a) r))
+      (@eq_symm Nat (add (mul D a) r) x (div_mod a x))
+      (@eq_trans Nat (add (mul D a) r) (add (mul (add (mul q b) s) a) r) (add (mul q (mul b a)) (add (mul s a) r))
+        (@eq_congr Nat Nat D (add (mul q b) s) (fun (z : Nat) => add (mul z a) r) (@eq_symm Nat (add (mul q b) s) D (div_mod b D)))
+        (@eq_trans Nat (add (mul (add (mul q b) s) a) r) (add (add (mul (mul q b) a) (mul s a)) r) (add (mul q (mul b a)) (add (mul s a) r))
+          (@eq_congr Nat Nat (mul (add (mul q b) s) a) (add (mul (mul q b) a) (mul s a)) (fun (z : Nat) => add z r) (add_mul_r a s (mul q b)))
+          (@eq_trans Nat (add (add (mul (mul q b) a) (mul s a)) r) (add (mul (mul q b) a) (add (mul s a) r)) (add (mul q (mul b a)) (add (mul s a) r))
+            (add_assoc (mul (mul q b) a) (mul s a) r)
+            (@eq_congr Nat Nat (mul (mul q b) a) (mul q (mul b a)) (fun (z : Nat) => add z (add (mul s a) r)) (re_mul_assoc q b a)))));
+  @eq_symm Nat (natDiv x (mul b a)) q
+    (@and_left (Eq Nat (natDiv x (mul b a)) q) (Eq Nat (natMod x (mul b a)) (add (mul s a) r)) (dm_unique (mul b a) q (add (mul s a) r) x bound hx))
+
+# x >>> a >>> b = x >>> (b + a).
+theorem shr_shr (x a b : Nat) : Eq Nat (natDiv (natDiv x (pow2 a)) (pow2 b)) (natDiv x (pow2 (add b a))) :=
+  @eq_subst Nat (mul (pow2 b) (pow2 a)) (pow2 (add b a)) (fun (z : Nat) => Eq Nat (natDiv (natDiv x (pow2 a)) (pow2 b)) (natDiv x z))
+    (@eq_symm Nat (pow2 (add b a)) (mul (pow2 b) (pow2 a)) (re_pow2_add b a))
+    (div_div x (pow2 a) (pow2 b) (pow2_pos a) (pow2_pos b))
+
+# Single-shift decoders, Lean's (x >>> k) % 2^w: they agree with the peeled ones.
+theorem sF3_shift (x : Nat) : Eq Nat (sF3 x) (natDiv x (pow2 c12)) := shr_shr x seven five
+theorem sRs1_shift (x : Nat) : Eq Nat (sRs1 x) (natDiv x (pow2 c15)) :=
+  @eq_trans Nat (sRs1 x) (natDiv (natDiv x (pow2 c12)) (pow2 three)) (natDiv x (pow2 c15))
+    (@eq_congr Nat Nat (sF3 x) (natDiv x (pow2 c12)) (fun (z : Nat) => natDiv z (pow2 three)) (sF3_shift x))
+    (shr_shr x c12 three)
+theorem dImm_shift (x : Nat) : Eq Nat (dImm x) (natDiv x (pow2 c20)) :=
+  @eq_trans Nat (dImm x) (natDiv (natDiv x (pow2 c15)) (pow2 five)) (natDiv x (pow2 c20))
+    (@eq_congr Nat Nat (sRs1 x) (natDiv x (pow2 c15)) (fun (z : Nat) => natDiv z (pow2 five)) (sRs1_shift x))
+    (shr_shr x c15 five)
+theorem dF7_shift (x : Nat) : Eq Nat (dF7 x) (natDiv x (pow2 c25)) :=
+  @eq_trans Nat (dF7 x) (natDiv (natDiv x (pow2 c20)) (pow2 five)) (natDiv x (pow2 c25))
+    (@eq_congr Nat Nat (dImm x) (natDiv x (pow2 c20)) (fun (z : Nat) => natDiv z (pow2 five)) (dImm_shift x))
+    (shr_shr x c20 five)
+
+# rType fields with Lean's single-shift decoders.
+theorem rtype_dec_shift (f7 rs2 rs1 f3 rd op : Nat) (h7 : Lt f7 (pow2 seven)) (h2 : Lt rs2 (pow2 five)) (h1 : Lt rs1 (pow2 five))
+    (h3 : Lt f3 (pow2 three)) (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) :
+    And (Eq Nat (natMod (natDiv (rType f7 rs2 rs1 f3 rd op) (pow2 c12)) (pow2 three)) f3)
+    (And (Eq Nat (natMod (natDiv (rType f7 rs2 rs1 f3 rd op) (pow2 c15)) (pow2 five)) rs1)
+    (And (Eq Nat (natMod (natDiv (rType f7 rs2 rs1 f3 rd op) (pow2 c20)) (pow2 five)) rs2)
+         (Eq Nat (natDiv (rType f7 rs2 rs1 f3 rd op) (pow2 c25)) f7))) :=
+  let X := rType f7 rs2 rs1 f3 rd op;
+  let A1 := add (rvShl f7 five) rs2;
+  let d := rtype_dec f7 rs2 rs1 f3 rd op h7 h2 h1 h3 hd ho;
+  let t := @and_left (TailDec X A1 rs1 f3 rd op) (And (Eq Nat (dRs2 X) rs2) (Eq Nat (dF7 X) f7)) d;
+  let u := @and_right (TailDec X A1 rs1 f3 rd op) (And (Eq Nat (dRs2 X) rs2) (Eq Nat (dF7 X) f7)) d;
+  let t1 := @and_right (Eq Nat (dOp X) op) (And (Eq Nat (dRd X) rd) (And (Eq Nat (dF3 X) f3) (And (Eq Nat (dRs1 X) rs1) (Eq Nat (dImm X) A1)))) t;
+  let t2 := @and_right (Eq Nat (dRd X) rd) (And (Eq Nat (dF3 X) f3) (And (Eq Nat (dRs1 X) rs1) (Eq Nat (dImm X) A1))) t1;
+  let t3 := @and_right (Eq Nat (dF3 X) f3) (And (Eq Nat (dRs1 X) rs1) (Eq Nat (dImm X) A1)) t2;
+  @and_intro (Eq Nat (natMod (natDiv X (pow2 c12)) (pow2 three)) f3)
+    (And (Eq Nat (natMod (natDiv X (pow2 c15)) (pow2 five)) rs1) (And (Eq Nat (natMod (natDiv X (pow2 c20)) (pow2 five)) rs2) (Eq Nat (natDiv X (pow2 c25)) f7)))
+    (@eq_subst Nat (sF3 X) (natDiv X (pow2 c12)) (fun (z : Nat) => Eq Nat (natMod z (pow2 three)) f3) (sF3_shift X)
+      (@and_left (Eq Nat (dF3 X) f3) (And (Eq Nat (dRs1 X) rs1) (Eq Nat (dImm X) A1)) t2))
+  (@and_intro (Eq Nat (natMod (natDiv X (pow2 c15)) (pow2 five)) rs1) (And (Eq Nat (natMod (natDiv X (pow2 c20)) (pow2 five)) rs2) (Eq Nat (natDiv X (pow2 c25)) f7))
+    (@eq_subst Nat (sRs1 X) (natDiv X (pow2 c15)) (fun (z : Nat) => Eq Nat (natMod z (pow2 five)) rs1) (sRs1_shift X)
+      (@and_left (Eq Nat (dRs1 X) rs1) (Eq Nat (dImm X) A1) t3))
+  (@and_intro (Eq Nat (natMod (natDiv X (pow2 c20)) (pow2 five)) rs2) (Eq Nat (natDiv X (pow2 c25)) f7)
+    (@eq_subst Nat (dImm X) (natDiv X (pow2 c20)) (fun (z : Nat) => Eq Nat (natMod z (pow2 five)) rs2) (dImm_shift X)
+      (@and_left (Eq Nat (dRs2 X) rs2) (Eq Nat (dF7 X) f7) u))
+    (@eq_subst Nat (dF7 X) (natDiv X (pow2 c25)) (fun (z : Nat) => Eq Nat z f7) (dF7_shift X)
+      (@and_right (Eq Nat (dRs2 X) rs2) (Eq Nat (dF7 X) f7) u))))
