@@ -141,8 +141,13 @@ decidable permissions, Form then [constructs a prefix](MACHINE-PROOFS.md#reachin
 to any finite visit budget or the first unavailable or denied step, without
 assuming a successful path. [Generated dispatch](MACHINE-PROOFS.md#finding-the-next-generated-statement)
 uses the current PC and live registers to find a compatible checked row or
-prove there is none in the table. This leaves assembly and device selection
-external. [Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
+prove there is none in the table. For [native services](MACHINE-PROOFS.md#native-services-during-execution),
+the installed table identifies candidates, but the platform still has to
+grant each operation. The [loaded-ELF proof](MACHINE-PROOFS.md#from-checked-declarations-to-one-loaded-execution)
+uses one image and table for the paid start and the running kernel.
+[Granted continuations](MACHINE-PROOFS.md#from-guarded-visits-to-instruction-histories-and-back)
+extend the same instruction history from the reached machine state.
+[Protected execution](MACHINE-PROOFS.md#protected-execution-from-the-loaded-entry)
 derives live code preservation from per-visit write permissions and the
 primitive hardware laws. It does not prove those conditions hold
 for every device, request or reachable state.
