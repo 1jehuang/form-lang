@@ -1,0 +1,211 @@
+import Rv64Enc
+
+# Port of FormLang/Stage2/NativeFormat.lean: the production RV64 encoders
+# (Rv64Enc, Lean's ||| as lorF) agree with plain arithmetic on disjoint bit
+# fields, so Sys (which has no OR) can assemble words with additions.
+# Lean literals are spelled as powers of two: 33554432 = 2^25, 1048576 = 2^20,
+# 32768 = 2^15, 4096 = 2^12, 128 = 2^7, 0x33 = 51, 0x13 = 19, 26 = nf26.
+# Lean's private concat is Rv64Enc lor_concat. Names carry an nf prefix.
+# Status: rType_arith, iType_arith, iType_arith_int, add_word, li_word PROVED.
+# No OPEN items, no axioms. Difference: nf_rtype_arith also assumes f7 < 2^7,
+# because Rv64Enc's | is lorF with 64 digits of fuel (rtype_val needs the
+# bound). Lean's unbounded Nat ||| does not. All production uses have f7 < 2^7.
+
+def nfP : Nat -> Nat := pow2
+def nfT : forall (a b c : Nat), Eq Nat a b -> Eq Nat b c -> Eq Nat a c := fun (a b c : Nat) (h : Eq Nat a b) (k : Eq Nat b c) => k (Eq Nat a) h
+def nfC : forall (f : Nat -> Nat) (a b : Nat), Eq Nat a b -> Eq Nat (f a) (f b) :=
+  fun (f : Nat -> Nat) (a b : Nat) (h : Eq Nat a b) => h (fun (z : Nat) => Eq Nat (f a) (f z)) (eq_refl (f a))
+def nfS : forall (a b : Nat), Eq Nat a b -> Eq Nat b a := fun (a b : Nat) (h : Eq Nat a b) => h (fun (z : Nat) => Eq Nat z a) (eq_refl a)
+
+# (x 2^a) 2^k = x 2^(a+k).
+theorem nf_ms (x a k : Nat) : Eq Nat (mul (mul x (nfP a)) (nfP k)) (mul x (nfP (add a k))) :=
+  nfT (mul (mul x (nfP a)) (nfP k)) (mul x (mul (nfP a) (nfP k))) (mul x (nfP (add a k)))
+    (re_mul_assoc x (nfP a) (nfP k)) (nfC (mul x) (mul (nfP a) (nfP k)) (nfP (add a k)) (nfS (nfP (add a k)) (mul (nfP a) (nfP k)) (re_pow2_add a k)))
+# Distribute a scaling over one addition, rewriting both summands.
+theorem nf_step (A z k A2 Z2 : Nat) (hA : Eq Nat (mul A (nfP k)) A2) (hz : Eq Nat (mul z (nfP k)) Z2) :
+    Eq Nat (mul (add A z) (nfP k)) (add A2 Z2) :=
+  nfT (mul (add A z) (nfP k)) (add (mul A (nfP k)) (mul z (nfP k))) (add A2 Z2) (add_mul_r (nfP k) z A)
+    (nfT (add (mul A (nfP k)) (mul z (nfP k))) (add A2 (mul z (nfP k))) (add A2 Z2)
+      (nfC (fun (w : Nat) => add w (mul z (nfP k))) (mul A (nfP k)) A2 hA) (nfC (add A2) (mul z (nfP k)) Z2 hz))
+
+def nfU3 : Nat -> Nat -> Nat -> Nat := fun (i rs1 f3 : Nat) => add (add (mul i (nfP (add five three))) (mul rs1 (nfP three))) f3
+def nfU4 : Nat -> Nat -> Nat -> Nat -> Nat := fun (i rs1 f3 rd : Nat) =>
+  add (add (add (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five)))) (mul f3 (nfP five))) rd
+# Flat value of the five low fields (Lean's sum, left associated).
+def nfFlat : Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (i rs1 f3 rd op : Nat) =>
+  add (add (add (add (mul i (nfP c20)) (mul rs1 (nfP c15))) (mul f3 (nfP c12))) (mul rd (nfP seven))) op
+
+theorem nf_u3 (i rs1 f3 : Nat) : Eq Nat (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfU3 i rs1 f3) :=
+  nfC (fun (w : Nat) => add w f3) (mul (add (mul i (nfP five)) rs1) (nfP three)) (add (mul i (nfP (add five three))) (mul rs1 (nfP three)))
+    (nf_step (mul i (nfP five)) rs1 three (mul i (nfP (add five three))) (mul rs1 (nfP three)) (nf_ms i five three) (eq_refl (mul rs1 (nfP three))))
+theorem nf_u4 (i rs1 f3 rd : Nat) :
+    Eq Nat (add (mul (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfP five)) rd) (nfU4 i rs1 f3 rd) :=
+  nfC (fun (w : Nat) => add w rd) (mul (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfP five))
+    (add (add (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five)))) (mul f3 (nfP five)))
+    (nfT (mul (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfP five)) (mul (nfU3 i rs1 f3) (nfP five))
+      (add (add (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five)))) (mul f3 (nfP five)))
+      (nfC (fun (w : Nat) => mul w (nfP five)) (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfU3 i rs1 f3) (nf_u3 i rs1 f3))
+      (nf_step (add (mul i (nfP (add five three))) (mul rs1 (nfP three))) f3 five
+        (add (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five)))) (mul f3 (nfP five))
+        (nf_step (mul i (nfP (add five three))) (mul rs1 (nfP three)) five (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five)))
+          (nf_ms i (add five three) five) (nf_ms rs1 three five))
+        (eq_refl (mul f3 (nfP five)))))
+# Horner value equals the flat sum.
+theorem nf_tail (i rs1 f3 rd op : Nat) : Eq Nat (hTail i rs1 f3 rd op) (nfFlat i rs1 f3 rd op) :=
+  nfC (fun (w : Nat) => add w op) (mul (add (mul (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfP five)) rd) (nfP seven))
+    (add (add (add (mul i (nfP c20)) (mul rs1 (nfP c15))) (mul f3 (nfP c12))) (mul rd (nfP seven)))
+    (nfT (mul (add (mul (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfP five)) rd) (nfP seven)) (mul (nfU4 i rs1 f3 rd) (nfP seven))
+      (add (add (add (mul i (nfP c20)) (mul rs1 (nfP c15))) (mul f3 (nfP c12))) (mul rd (nfP seven)))
+      (nfC (fun (w : Nat) => mul w (nfP seven)) (add (mul (add (mul (add (mul i (nfP five)) rs1) (nfP three)) f3) (nfP five)) rd) (nfU4 i rs1 f3 rd) (nf_u4 i rs1 f3 rd))
+      (nf_step (add (add (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five)))) (mul f3 (nfP five))) rd seven
+        (add (add (mul i (nfP c20)) (mul rs1 (nfP c15))) (mul f3 (nfP c12))) (mul rd (nfP seven))
+        (nf_step (add (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five)))) (mul f3 (nfP five)) seven
+          (add (mul i (nfP c20)) (mul rs1 (nfP c15))) (mul f3 (nfP c12))
+          (nf_step (mul i (nfP (add (add five three) five))) (mul rs1 (nfP (add three five))) seven (mul i (nfP c20)) (mul rs1 (nfP c15))
+            (nf_ms i (add (add five three) five) seven) (nf_ms rs1 (add three five) seven))
+          (nf_ms f3 five seven))
+        (eq_refl (mul rd (nfP seven)))))
+
+# rType_arith (Lean).
+def nfR : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (f7 rs2 rs1 f3 rd op : Nat) =>
+  add (add (add (add (add (mul f7 (nfP c25)) (mul rs2 (nfP c20))) (mul rs1 (nfP c15))) (mul f3 (nfP c12))) (mul rd (nfP seven))) op
+theorem nf_rtype_arith (f7 rs2 rs1 f3 rd op : Nat) (h2 : Lt rs2 (pow2 five)) (h1 : Lt rs1 (pow2 five)) (h3 : Lt f3 (pow2 three))
+    (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) (h7 : Lt f7 (pow2 seven)) :
+    Eq Nat (rType f7 rs2 rs1 f3 rd op) (nfR f7 rs2 rs1 f3 rd op) :=
+  nfT (rType f7 rs2 rs1 f3 rd op) (hTail (add (rvShl f7 five) rs2) rs1 f3 rd op) (nfR f7 rs2 rs1 f3 rd op)
+    (rtype_val f7 rs2 rs1 f3 rd op h7 h2 h1 h3 hd ho)
+    (nfT (hTail (add (rvShl f7 five) rs2) rs1 f3 rd op) (nfFlat (add (rvShl f7 five) rs2) rs1 f3 rd op) (nfR f7 rs2 rs1 f3 rd op)
+      (nf_tail (add (rvShl f7 five) rs2) rs1 f3 rd op)
+      (nfC (fun (w : Nat) => add (add (add (add w (mul rs1 (nfP c15))) (mul f3 (nfP c12))) (mul rd (nfP seven))) op)
+        (mul (add (mul f7 (nfP five)) rs2) (nfP c20)) (add (mul f7 (nfP c25)) (mul rs2 (nfP c20)))
+        (nf_step (mul f7 (nfP five)) rs2 c20 (mul f7 (nfP c25)) (mul rs2 (nfP c20)) (nf_ms f7 five c20) (eq_refl (mul rs2 (nfP c20))))))
+
+# iType_arith (Lean): the immediate is a Nat below 2^12, coerced to Int.
+theorem nf_itype_arith (i rs1 f3 rd op : Nat) (hi : Lt i (pow2 c12)) (h1 : Lt rs1 (pow2 five)) (h3 : Lt f3 (pow2 three))
+    (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) :
+    Eq Nat (iType (ofNat i) rs1 f3 rd op) (nfFlat i rs1 f3 rd op) :=
+  nfT (iType (ofNat i) rs1 f3 rd op) (iTypeN i rs1 f3 rd op) (nfFlat i rs1 f3 rd op)
+    (nfC (fun (w : Nat) => iTypeN w rs1 f3 rd op) (natMod i (pow2 c12)) i (and_right (mod_small i (pow2 c12) hi)))
+    (nfT (iTypeN i rs1 f3 rd op) (hTail i rs1 f3 rd op) (nfFlat i rs1 f3 rd op) (itype_val i rs1 f3 rd op hi h1 h3 hd ho) (nf_tail i rs1 f3 rd op))
+
+# iType_arith_int (Lean): a nonnegative Int immediate below 4096.
+def NfIT : Int -> Prop := fun (v : Int) => forall (rs1 f3 rd op : Nat), ILe (ofNat zero) v -> ILt v (ofNat (pow2 c12)) ->
+  Lt rs1 (pow2 five) -> Lt f3 (pow2 three) -> Lt rd (pow2 five) -> Lt op (pow2 seven) ->
+  Eq Nat (iType v rs1 f3 rd op) (nfFlat (toNat v) rs1 f3 rd op)
+theorem nf_itype_arith_int : forall (v : Int), NfIT v :=
+  intInd NfIT
+    (fun (n : Nat) (rs1 f3 rd op : Nat) (h0 : ILe (ofNat zero) (ofNat n)) (hi : ILt (ofNat n) (ofNat (pow2 c12)))
+      (h1 : Lt rs1 (pow2 five)) (h3 : Lt f3 (pow2 three)) (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) =>
+      nf_itype_arith n rs1 f3 rd op hi h1 h3 hd ho)
+    (fun (n : Nat) (rs1 f3 rd op : Nat) (h0 : ILe (ofNat zero) (negSucc n)) (hi : ILt (negSucc n) (ofNat (pow2 c12)))
+      (h1 : Lt rs1 (pow2 five)) (h3 : Lt f3 (pow2 three)) (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) =>
+      h0 (fun (b : Bit) => pick Prop b (forall (X : Prop), X) Truth) (fun (X : Prop) (x : X) => x) (Eq Nat (iType (negSucc n) rs1 f3 rd op) (nfFlat (toNat (negSucc n)) rs1 f3 rd op)))
+
+# ((x + y) + z) + w = ((w + z) + y) + x.
+theorem nf_rev4 (x y z w : Nat) : Eq Nat (add (add (add x y) z) w) (add (add (add w z) y) x) :=
+  nfT (add (add (add x y) z) w) (add w (add (add x y) z)) (add (add (add w z) y) x) (add_comm (add (add x y) z) w)
+  (nfT (add w (add (add x y) z)) (add w (add z (add x y))) (add (add (add w z) y) x) (nfC (add w) (add (add x y) z) (add z (add x y)) (add_comm (add x y) z))
+  (nfT (add w (add z (add x y))) (add w (add z (add y x))) (add (add (add w z) y) x)
+    (nfC (fun (q : Nat) => add w (add z q)) (add x y) (add y x) (add_comm x y))
+  (nfT (add w (add z (add y x))) (add w (add (add z y) x)) (add (add (add w z) y) x)
+    (nfC (add w) (add z (add y x)) (add (add z y) x) (nfS (add (add z y) x) (add z (add y x)) (add_assoc z y x)))
+    (nfS (add (add (add w z) y) x) (add w (add (add z y) x))
+      (nfT (add (add (add w z) y) x) (add (add w (add z y)) x) (add w (add (add z y) x))
+        (nfC (fun (q : Nat) => add q x) (add (add w z) y) (add w (add z y)) (add_assoc w z y)) (add_assoc w (add z y) x))))))
+
+def nf26 : Nat := add c20 six
+def nfO33 : Nat := add (mul three (mul two eight)) three
+def nfO13 : Nat := add (mul two eight) three
+theorem nf_reg_lt (r : Nat) (h : Le r nf26) : Lt (add five r) (pow2 five) :=
+  @eq_subst Nat (add r five) (add five r) (fun (q : Nat) => Lt q (pow2 five)) (add_comm r five) (add_le_add_r r nf26 h six)
+theorem nf_lt_rev (r : Nat) (k : Nat) : Eq Nat (mul (add r five) (nfP k)) (mul (add five r) (nfP k)) :=
+  nfC (fun (q : Nat) => mul q (nfP k)) (add r five) (add five r) (add_comm r five)
+
+# (x + y) + z = (z + y) + x.
+theorem nf_rev3 (x y z : Nat) : Eq Nat (add (add x y) z) (add (add z y) x) :=
+  nfT (add (add x y) z) (add z (add x y)) (add (add z y) x) (add_comm (add x y) z)
+  (nfT (add z (add x y)) (add z (add y x)) (add (add z y) x) (nfC (add z) (add x y) (add y x) (add_comm x y))
+    (nfS (add (add z y) x) (add z (add y x)) (add_assoc z y x)))
+
+theorem nf_lt_o33 : Lt nfO33 (pow2 seven) := decide
+theorem nf_lt_o13 : Lt nfO13 (pow2 seven) := decide
+theorem nf_lt0_5 : Lt zero (pow2 five) := decide
+theorem nf_lt0_3 : Lt zero (pow2 three) := decide
+theorem nf_lt0_7 : Lt zero (pow2 seven) := decide
+
+# Zero funct fields collapse (powers abstracted, so nothing is evaluated).
+theorem nf_zero2 (X Y Bv Av Rv op : Nat) :
+    Eq Nat (add (add (add (add (add (mul zero X) Bv) Av) (mul zero Y)) Rv) op) (add (add (add Bv Av) Rv) op) :=
+  @eq_subst Nat zero (mul zero Y)
+    (fun (q : Nat) => Eq Nat (add (add (add (add (add (mul zero X) Bv) Av) q) Rv) op) (add (add (add Bv Av) Rv) op))
+    (nfS (mul zero Y) zero (zero_mul Y))
+    (@eq_subst Nat Bv (add (mul zero X) Bv)
+      (fun (q : Nat) => Eq Nat (add (add (add (add q Av) zero) Rv) op) (add (add (add Bv Av) Rv) op))
+      (nfS (add (mul zero X) Bv) Bv
+        (@eq_subst Nat zero (mul zero X) (fun (q : Nat) => Eq Nat (add q Bv) Bv) (nfS (mul zero X) zero (zero_mul X)) (zero_add Bv)))
+      (eq_refl (add (add (add Bv Av) Rv) op)))
+theorem nf_r_zero (B A RD op : Nat) : Eq Nat (nfR zero B A zero RD op) (add (add (add (mul B (nfP c20)) (mul A (nfP c15))) (mul RD (nfP seven))) op) :=
+  nf_zero2 (nfP c25) (nfP c12) (mul B (nfP c20)) (mul A (nfP c15)) (mul RD (nfP seven)) op
+# (r + 5) and (5 + r) in all three scaled fields.
+def nfL3 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (o x y z kx ky kz : Nat) =>
+  add (add (add o (mul x (nfP kx))) (mul y (nfP ky))) (mul z (nfP kz))
+theorem nf_comm3 (o rd a b kx ky kz : Nat) :
+    Eq Nat (nfL3 o (add rd five) (add a five) (add b five) kx ky kz) (nfL3 o (add five rd) (add five a) (add five b) kx ky kz) :=
+  @eq_subst Nat (add rd five) (add five rd)
+    (fun (q : Nat) => Eq Nat (nfL3 o (add rd five) (add a five) (add b five) kx ky kz) (nfL3 o q (add five a) (add five b) kx ky kz)) (add_comm rd five)
+  (@eq_subst Nat (add a five) (add five a)
+    (fun (q : Nat) => Eq Nat (nfL3 o (add rd five) (add a five) (add b five) kx ky kz) (nfL3 o (add rd five) q (add five b) kx ky kz)) (add_comm a five)
+  (@eq_subst Nat (add b five) (add five b)
+    (fun (q : Nat) => Eq Nat (nfL3 o (add rd five) (add a five) (add b five) kx ky kz) (nfL3 o (add rd five) (add a five) q kx ky kz)) (add_comm b five)
+    (eq_refl (nfL3 o (add rd five) (add a five) (add b five) kx ky kz))))
+
+# add_word (Lean): dynamic add lowering agrees with the native backend.
+theorem nf_add_word (rd a b : Nat) (hd : Le rd nf26) (ha : Le a nf26) (hb : Le b nf26) :
+    Eq Nat (add (add (add nfO33 (mul (add rd five) (nfP seven))) (mul (add a five) (nfP c15))) (mul (add b five) (nfP c20)))
+      (addR (add five rd) (add five a) (add five b)) :=
+  nfT (nfL3 nfO33 (add rd five) (add a five) (add b five) seven c15 c20) (nfL3 nfO33 (add five rd) (add five a) (add five b) seven c15 c20)
+    (addR (add five rd) (add five a) (add five b))
+    (nf_comm3 nfO33 rd a b seven c15 c20)
+    (nfT (nfL3 nfO33 (add five rd) (add five a) (add five b) seven c15 c20)
+      (add (add (add (mul (add five b) (nfP c20)) (mul (add five a) (nfP c15))) (mul (add five rd) (nfP seven))) nfO33)
+      (addR (add five rd) (add five a) (add five b))
+      (nf_rev4 nfO33 (mul (add five rd) (nfP seven)) (mul (add five a) (nfP c15)) (mul (add five b) (nfP c20)))
+      (nfS (addR (add five rd) (add five a) (add five b)) (add (add (add (mul (add five b) (nfP c20)) (mul (add five a) (nfP c15))) (mul (add five rd) (nfP seven))) nfO33)
+        (nfT (addR (add five rd) (add five a) (add five b)) (nfR zero (add five b) (add five a) zero (add five rd) nfO33)
+          (add (add (add (mul (add five b) (nfP c20)) (mul (add five a) (nfP c15))) (mul (add five rd) (nfP seven))) nfO33)
+          (nf_rtype_arith zero (add five b) (add five a) zero (add five rd) nfO33 (nf_reg_lt b hb) (nf_reg_lt a ha) nf_lt0_3 (nf_reg_lt rd hd) nf_lt_o33 nf_lt0_7)
+          (nf_r_zero (add five b) (add five a) (add five rd) nfO33))))
+
+theorem nf_zero2b (X Y Nv Rv op : Nat) :
+    Eq Nat (add (add (add (add Nv (mul zero X)) (mul zero Y)) Rv) op) (add (add Nv Rv) op) :=
+  @eq_subst Nat zero (mul zero Y)
+    (fun (q : Nat) => Eq Nat (add (add (add (add Nv (mul zero X)) q) Rv) op) (add (add Nv Rv) op))
+    (nfS (mul zero Y) zero (zero_mul Y))
+    (@eq_subst Nat zero (mul zero X)
+      (fun (q : Nat) => Eq Nat (add (add (add (add Nv q) zero) Rv) op) (add (add Nv Rv) op))
+      (nfS (mul zero X) zero (zero_mul X))
+      (eq_refl (add (add Nv Rv) op)))
+def nfC11 : Nat := add five six
+theorem nf_p11_le : Le (pow2 nfC11) (pow2 c12) := decide
+
+# li_word (Lean): dynamic short-immediate lowering agrees with the native backend.
+theorem nf_li_word (rd n : Nat) (hd : Le rd nf26) (hn : Lt n (pow2 nfC11)) :
+    Eq Nat (add (add nfO13 (mul (add rd five) (nfP seven))) (mul n (nfP c20))) (addi (add five rd) zero (ofNat n)) :=
+  nfT (add (add nfO13 (mul (add rd five) (nfP seven))) (mul n (nfP c20))) (add (add nfO13 (mul (add five rd) (nfP seven))) (mul n (nfP c20)))
+    (addi (add five rd) zero (ofNat n))
+    (nfC (fun (q : Nat) => add (add nfO13 (mul q (nfP seven))) (mul n (nfP c20))) (add rd five) (add five rd) (add_comm rd five))
+    (nfT (add (add nfO13 (mul (add five rd) (nfP seven))) (mul n (nfP c20))) (add (add (mul n (nfP c20)) (mul (add five rd) (nfP seven))) nfO13)
+      (addi (add five rd) zero (ofNat n))
+      (nf_rev3 nfO13 (mul (add five rd) (nfP seven)) (mul n (nfP c20)))
+      (nfS (addi (add five rd) zero (ofNat n)) (add (add (mul n (nfP c20)) (mul (add five rd) (nfP seven))) nfO13)
+        (nfT (addi (add five rd) zero (ofNat n)) (nfFlat n zero zero (add five rd) nfO13) (add (add (mul n (nfP c20)) (mul (add five rd) (nfP seven))) nfO13)
+          (nf_itype_arith n zero zero (add five rd) nfO13 (le_trans (succ n) (pow2 nfC11) (pow2 c12) hn nf_p11_le) nf_lt0_5 nf_lt0_3 (nf_reg_lt rd hd) nf_lt_o13)
+          (nf_zero2b (nfP c15) (nfP c12) (mul n (nfP c20)) (mul (add five rd) (nfP seven)) nfO13))))
+
+# Instances: concrete words.
+theorem nf_ex_add : Eq Nat (addR (add five one) (add five two) (add five three))
+    (add (add (add nfO33 (mul (add one five) (nfP seven))) (mul (add two five) (nfP c15))) (mul (add three five) (nfP c20))) :=
+  nfS (add (add (add nfO33 (mul (add one five) (nfP seven))) (mul (add two five) (nfP c15))) (mul (add three five) (nfP c20)))
+    (addR (add five one) (add five two) (add five three)) (nf_add_word one two three decide decide decide)
+theorem nf_ex_li : Eq Nat (addi (add five one) zero (ofNat seven)) (add (add nfO13 (mul (add one five) (nfP seven))) (mul seven (nfP c20))) :=
+  nfS (add (add nfO13 (mul (add one five) (nfP seven))) (mul seven (nfP c20))) (addi (add five one) zero (ofNat seven)) (nf_li_word one seven decide decide)
