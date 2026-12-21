@@ -1,0 +1,69 @@
+import NativeCompiler
+import S1Handoff
+
+# Port of FormLang/Stage2/NativePass.lean: the first pass of the self-hosting
+# native compiler. Input comes from Stage1, so it ends on a whole record. The
+# table holds the address of the final ecall. Branch words are reserved here
+# and never published before pass two succeeds. Names carry an np prefix.
+# Status:
+#   ported: table, elf, payload, maxRecords, loop, dispatchRecord, pass,
+#     translate, guard.
+#   OPEN: layout (Lean `by decide` on constants near 2^24 exhausts the Form
+#     budget; needs a symbolic proof over the 2^10 unit).
+#   OPEN: compiler (needs SysCompiler.compiler and failure, which sit behind
+#     Stage2.Pipeline, owned by blossom). npCompiler takes them as parameters
+#     until that port lands.
+# Instance np_ex_loop_code checks the far-loop shape on an empty body.
+
+# table, elf, payload and maxRecords are S1Handoff's npTable, npElf,
+# npPayload and npMaxRecords (same values as the Lean constants).
+def npOUT : Nat := s1OUT
+def npIN : Nat := s1IN
+
+# loop (Lean): a far exit uses a short conditional and two jumps. `bz +2`
+# enters the exit jump, the other jump skips it. The back edge returns to
+# the conditional exactly.
+def npLoopStmt : Nat -> Stmt -> Stmt := fun (r : Nat) (s : Stmt) =>
+  sseq (sasm (icons (bz r (ofNat two)) (icons (jmp (ofNat two)) (icons (jmp (ofNat (add (ilen (compile s)) two))) inil))))
+       (sseq s (sasm (icons (jmp (negSucc (add (ilen (compile s)) two))) inil)))
+def npLoop : Nat -> Sys Unit -> Sys Unit := fun (r : Nat) (body : Sys Unit) =>
+  syBind (Prod Unit Stmt) Unit (syBlock Unit body)
+    (fun (p : Prod Unit Stmt) => syEmit (npLoopStmt r (snd Unit Stmt p)))
+
+def npDispatchRecord : Sys Unit -> Sys Unit := fun (literal : Sys Unit) =>
+  scBr three (ncBounded four nc26 (ncCanonical six literal))
+    (scThen (scLi fmNine six) (scThen (scSub eight fmNine three) (scBr eight
+      (ncBounded three seven (scThen (scLi fmNine one) (scAdd two two fmNine))) ncDispatch)))
+
+def npEcall : NcCL := ncOne (ncChunk (ncHex (cons three (cons seven nil))) neNil)
+def npPass : Sys Unit -> Sys Unit := fun (literal : Sys Unit) =>
+  scThen (scLi one npOUT) (scThen (scLi two npPayload) (scThen (scLi nc26 npTable) (scThen (scLi nTwelve zero)
+  (scThen (scLi fmNine (pred npOUT)) (scThen (scLd nTen fmNine) (scThen (scSub nTen nTen one)
+  (scThen (scLi fmNine (mul four npMaxRecords)) (scThen (scSub eight nTen fmNine) (scBr eight
+    (scThen (npLoop nTen (scThen (scSt nc26 two) (scThen (scLi fmNine one) (scThen (scAdd nc26 nc26 fmNine) (scThen ncReadRecord
+       (scThen (npDispatchRecord literal) (scThen (scLi fmNine four) (scSub nTen nTen fmNine))))))))
+     (scBr nTwelve (scThen (scSt nc26 two) (scThen (ncEmitChunks npEcall) (scThen (scLi nEleven npTable) (scSub nTen nc26 nEleven))))
+       (syEmit sskip)))
+    ncReject)))))))))
+
+def npTranslate : Sys Unit -> Sys Unit -> Sys Unit -> Sys Unit := fun (literal relocate package : Sys Unit) =>
+  scThen (scLi one (pred npIN)) (scThen (scSt one (add nTen nEleven)) (scThen (npPass literal)
+    (scBr nTwelve (scThen relocate (scBr nTwelve package (syEmit sskip))) (syEmit sskip))))
+
+# guard (Lean): invalidate a stale ELF cursor, enter translation only on success.
+def npGuard : Sys Unit -> Sys Unit := fun (body : Sys Unit) =>
+  scThen (scLi one (pred npElf)) (scThen (scLi two zero) (scThen (scSt one two)
+  (scThen (scLi one (pred npOUT)) (scThen (scLd three one)
+  (scThen (scLi eight one) (scThen (scSub eight eight three) (scBr eight body (syEmit sskip))))))))
+
+# compiler (Lean), parameterised by SysCompiler.compiler and failure (OPEN above).
+def npCompiler : Sys Unit -> Sys Unit -> Sys Unit -> Sys Unit -> Sys Unit -> Sys Unit -> Sys Unit :=
+  fun (sysCompiler sysFailure validate literal relocate package : Sys Unit) =>
+    scThen validate (scThen (scBr (add nc20 three) sysCompiler sysFailure) (npGuard (npTranslate literal relocate package)))
+
+# Instance: on an empty body the far loop is bz +2, jmp +2, jmp +2, then skip
+# and a back edge of -3, as Lean's n = 0 case.
+def npExLoop : Stmt := npLoopStmt five sskip
+theorem np_ex_loop_code : Eq Stmt npExLoop
+    (sseq (sasm (icons (bz five (ofNat two)) (icons (jmp (ofNat two)) (icons (jmp (ofNat two)) inil))))
+          (sseq sskip (sasm (icons (jmp (negSucc two)) inil)))) := eq_refl npExLoop
