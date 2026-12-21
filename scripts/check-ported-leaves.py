@@ -1328,6 +1328,41 @@ GATES = [
      # Mutant at kp_scan_len.
      '(kbcons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) kbnil)', '(kbcons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (kbcons nz kbnil))',
      'kp_scan_len'),
+    ('KDistance',
+     ['kd_xor_nz', 'kd_xor_step', 'kd_sh_xor', 'kd_tb_xor', 'kd_gen', 'kd_count_app', 'kd_len_app', 'kd_gen_len', 'kd_mismatches', 'kd_cost', 'kd_count_le', 'kd_fits', 'kd_no_wrap', 'kd_exact_distance'],
+     # Mutant at kd_xor_step.
+     '(n0 a) (fun (b : N) (s : N) => n0 (r b))', '(n0 a) (fun (b : N) (s : N) => n1 (r b))',
+     'kd_xor_step'),
+    ('KPrintRun',
+     ['kp_enter', 'kp_dbl', 'kp_wrap', 'kp_wrap_small', 'kp_lt_p32', 'kp_beq_nz', 'kp_iter', 'kp_stop', 'kp_loop', 'kp_enter2', 'kp_execute'],
+     # Mutant at kp_iter.
+     '(natSub (add pc (kpSz (kpEnc kp_call))) kc884)', '(natSub (add pc (kpSz (kpEnc kp_call))) kc57)',
+     'kp_iter'),
+    ('KPrintFile',
+     ['kp_and_i', 'kp_none_some', 'kp_some_inj', 'kp_at_app', 'kp_sz_app', 'kp_look', 'kp_region', 'kp_fetch_at', 'kp_file_step', 'kp_obind_ext', 'kp_file_run'],
+     # Mutant at kp_file_step.
+     '(add (val kpPageN) (ks_pc s)) (kpEnc op)) (kpAct m s op) (none KpSt)) (kpFetch (ks_pc s))', '(add (val kpPutsN) (ks_pc s)) (kpEnc op)) (kpAct m s op) (none KpSt)) (kpFetch (ks_pc s))',
+     'kp_file_step'),
+    ('Rv64BPos',
+     ['r6B_posG', 'r6B_pos', 'r6_ex_bpos'],
+     # Mutant at r6B_posG.
+     'r6_pow_mono a (mul r6n11 f)', 'r6_pow_mono a f',
+     'r6B_posG'),
+    ('S1ScanSafe',
+     ['s1ssI', 's1ss_pow', 's1ss_end', 's1ss_w', 's1ss_bounds', 's1ss_lw', 's1ss_u', 's1ss_t0', 's1ss_t1', 's1ss_t2', 's1ss_t3', 's1ss_rq', 's1ss_q', 's1ss_t4', 's1ss_tag', 's1ss_c6', 's1ss_ltE', 's1ssP1', 's1ssP2', 's1ssA5', 's1ssB2', 's1ssC1', 's1ss_hp', 's1ss_hn', 's1ss_front', 's1ss_ha', 's1ss_hb', 's1ss_cases', 's1ss_body', 's1ss_loop', 's1ss_pred_le', 's1ss_pred_lt', 's1ss_ok', 's1ss_step', 's1_scan_safe', 's1ss_ex_small', 's1_ex_scan_safe'],
+     # Mutant at s1ss_t0.
+     's1ssI truth (s1ssI a5 (s1ssI truth', 's1ssI truth (s1ssI b2 (s1ssI truth',
+     's1ss_t0'),
+    ('KernelAcceptBin',
+     ['kb_dm', 'kb_lit_le', 'kb_get', 'kb_little', 'kb_head', 'kb_words_step', 'kb_words', 'kb_len_step', 'kb_len', 'kb_ref_accept', 'kb_sound', 'kb_cert', 'kb_ex_le', 'kb_ex_lit'],
+     # Mutant at kb_lit_le.
+     '(fun (j : Nat) (r : Nat -> NList) (w : Nat) => cons (natMod w n256) (r (natDiv w n256))) k', '(fun (j : Nat) (r : Nat -> NList) (w : Nat) => cons (natMod w n256) (r (natMod w n256))) k',
+     'kb_lit_le'),
+    ('NatKCapstone2',
+     ['kc2_le_sub', 'clamp_lt', 'xop_code', 'xop_addr', 'xop_val', 'lookup_straight', 'lookup_cost', 'lookup_mem', 'lookup_r0', 'lookup_r2', 'lookup_r3', 'lookup_r4', 'lookup_r1', 'frz0', 'frz1', 'frzP', 'frzT', 'l2_vs', 'l2_frz', 'l2_kf', 'l2_fr', 'kfr_own', 'kfr_nf', 'kfr_nc', 'i2_k', 'i2_t', 'i2_root', 'i2_tab', 'inv2_frz', 'k2_s1m', 'k2_s1r', 'k2_s1', 'k2_s1o', 'k2_s1f', 'k2_s1c', 'k2_m4', 'k2_r4', 'k2_cur', 'k2_r1', 'k2_kw', 'k2_q', 'k2_fin', 'kcall2_step', 'k2obs_yes', 'k2obs_no', 'k2key_cons', 'k2key', 'obs2_ni', 'k2snd_cons', 'obs2_snd', 'kr2_nil', 'kr2_sys', 'kr2_kev', 'k2_run_sys', 'run_obs2', 'kernel_total2', 'purge_xlate', 'kc2_ni', 'kc2_obs', 'k2_nin', 'tick_kev2', 'k2_ne_lt', 'k2_ne_gt', 'k2_out_lo', 'k2_fi_no', 'k2_frz_no', 'k2_mid', 'k2_low', 'k2_nf_fr', 'k2_nf_cur', 'k2_own_lo', 'k2_fi_lt', 'k2_frz_own', 'k2_kfr', 'kc2_lay', 'kc2_ni_inst', 'kc2_tick'],
+     # Mutant at lookup_r3.
+     '(sseq (sasm inil) (sbasic (li kcSCR CUR)))', '(sseq (sasm inil) (sbasic (li kcSCR one)))',
+     'lookup_r3'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
