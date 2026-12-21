@@ -1,0 +1,109 @@
+import SysCodegen
+import FrontValidation
+
+# Port of FormLang/Stage2/ValidationSys.lean: the streaming front end built
+# explicitly in the high-level Sys API (not an embedded Stmt). Each word,
+# keyword, test and control block is a Sys combinator; scThen keeps block
+# grouping, so the generator emits exactly the verified fmFront machine.
+# The text and output addresses are parameters (txt, inn); Lean fixes
+# TXT = 0x80000 and IN, an instance of this. Names carry a vs prefix.
+# Lean's Code m s is SysCodegen's ScEmits m s (same generator-state equality
+# at every allocator position). The list blocks are proved by induction
+# (vs_emitwords_ok, vs_keywords_ok) and composed with sc_seq_ok/sc_branch_ok/
+# sc_loop_ok in vs_frontend_code.
+# Status: frontend_code, frontend_gen, frontend_correct, frontend_image,
+# frontend_total PROVED. No OPEN items, no axioms. Accepted-input frontend
+# only (no syntax rejection), as in Lean.
+
+def vsEmitWord : Nat -> Sys Unit := fun (v : Nat) => scThen (scLi fmNine v) (scThen (scSt two fmNine) (scAdd two two eight))
+def vsEmitWords : NList -> Sys Unit := listRec (fun (l : NList) => Sys Unit) (syEmit sskip)
+  (fun (v : Nat) (vs : NList) (r : Sys Unit) => scThen (vsEmitWord v) r)
+def vsKeyword : fsKw -> Sys Unit := fun (k : fsKw) => scThen (vsEmitWords (fsKwTmpl k)) (scThen (scLi six (fsKwK k)) (scLi seven (fsKwZ k)))
+def vsEqualTest : Nat -> Sys Unit := fun (n : Nat) =>
+  scThen (scLi fmNine n) (scThen (scSub ten three fmNine) (scThen (scSub fmNine fmNine three) (scAdd fmNine fmNine ten)))
+def vsKeywords : fmKwL -> Sys Unit := lrec fsKw (fun (l : fmKwL) => Sys Unit) (syEmit sskip)
+  (fun (k : fsKw) (ks : fmKwL) (r : Sys Unit) => scThen (vsEqualTest (fsKwCode k)) (scBr fmNine (vsKeyword k) r))
+def vsNumeral : Sys Unit :=
+  scThen (scSt two four) (scThen (scAdd two two eight) (scThen (scLi fmNine zero) (scThen (scSt two fmNine)
+    (scThen (scSub six six eight) (scBr six (scThen (scAdd two two seven) (scLi seven zero)) (syEmit sskip))))))
+def vsFlushNumber : Sys Unit := scThen (scBr five (syEmit sskip) vsNumeral) (scThen (scLi four zero) (scLi five zero))
+def vsDigit : Sys Unit :=
+  scThen (scAdd ten four four) (scThen (scAdd fmEleven ten ten) (scThen (scAdd fmEleven fmEleven fmEleven) (scThen (scAdd fmEleven fmEleven ten)
+    (scThen (scLi ten fsN48) (scThen (scSub ten three ten) (scThen (scAdd four fmEleven ten) (scLi five one)))))))
+def vsDigitTest : Sys Unit :=
+  scThen (scLi fmNine fsN48) (scThen (scSub fmNine fmNine three) (scThen (scLi ten fsN57) (scThen (scSub ten three ten) (scAdd fmNine fmNine ten))))
+def vsCharacter : Sys Unit := scThen vsDigitTest (scBr fmNine vsDigit (scThen vsFlushNumber (vsKeywords fmAllKw)))
+def vsInit : Nat -> Nat -> Sys Unit := fun (txt inn : Nat) =>
+  scThen (scLi one txt) (scThen (scLi two inn) (scThen (scLi eight one) (scThen (scLi four zero) (scThen (scLi five zero)
+    (scThen (scLi six zero) (scThen (scLi seven zero) (scLd three one)))))))
+# **The Sys front end.**
+def vsFrontend : Nat -> Nat -> Sys Unit := fun (txt inn : Nat) =>
+  scThen (vsInit txt inn) (scThen (scLoop three (scThen vsCharacter (scThen (scAdd one one eight) (scLd three one)))) vsCharacter)
+
+# ---- Code generation, compositionally.
+theorem vs_emitword_ok (v : Nat) : ScEmits (vsEmitWord v) (fmEmitW v) :=
+  sc_seq_ok (scLi fmNine v) (scThen (scSt two fmNine) (scAdd two two eight)) (fmLi fmNine v) (sseq (fmSt two fmNine) (fmAdd two two eight))
+    (sc_emit_ok (fmLi fmNine v))
+    (sc_seq_ok (scSt two fmNine) (scAdd two two eight) (fmSt two fmNine) (fmAdd two two eight) (sc_emit_ok (fmSt two fmNine)) (sc_emit_ok (fmAdd two two eight)))
+theorem vs_emitwords_ok : forall (vs : NList), ScEmits (vsEmitWords vs) (fmEmitL vs) :=
+  fsNInd (fun (vs : NList) => ScEmits (vsEmitWords vs) (fmEmitL vs)) (sc_emit_ok sskip)
+    (fun (v : Nat) (vs : NList) (ih : ScEmits (vsEmitWords vs) (fmEmitL vs)) =>
+      sc_seq_ok (vsEmitWord v) (vsEmitWords vs) (fmEmitW v) (fmEmitL vs) (vs_emitword_ok v) ih)
+theorem vs_keyword_ok (k : fsKw) : ScEmits (vsKeyword k) (fmKwCode k) :=
+  sc_seq_ok (vsEmitWords (fsKwTmpl k)) (scThen (scLi six (fsKwK k)) (scLi seven (fsKwZ k)))
+    (fmEmitL (fsKwTmpl k)) (sseq (fmLi six (fsKwK k)) (fmLi seven (fsKwZ k))) (vs_emitwords_ok (fsKwTmpl k))
+    (sc_seq_ok (scLi six (fsKwK k)) (scLi seven (fsKwZ k)) (fmLi six (fsKwK k)) (fmLi seven (fsKwZ k))
+      (sc_emit_ok (fmLi six (fsKwK k))) (sc_emit_ok (fmLi seven (fsKwZ k))))
+theorem vs_eqtest_ok (n : Nat) : ScEmits (vsEqualTest n) (fmEqTest n) := sc_of_emits (fmEqTest n)
+theorem vs_keywords_ok : forall (ks : fmKwL), ScEmits (vsKeywords ks) (fmKwChain ks) :=
+  lind fsKw (fun (ks : fmKwL) => ScEmits (vsKeywords ks) (fmKwChain ks)) (sc_emit_ok sskip)
+    (fun (k : fsKw) (ks : fmKwL) (ih : ScEmits (vsKeywords ks) (fmKwChain ks)) =>
+      sc_seq_ok (vsEqualTest (fsKwCode k)) (scBr fmNine (vsKeyword k) (vsKeywords ks)) (fmEqTest (fsKwCode k)) (sifz fmNine (fmKwCode k) (fmKwChain ks))
+        (vs_eqtest_ok (fsKwCode k)) (sc_branch_ok fmNine (vsKeyword k) (vsKeywords ks) (fmKwCode k) (fmKwChain ks) (vs_keyword_ok k) ih))
+# Straight-line blocks without lists are definitionally scOf of their Stmt.
+theorem vs_numeral_ok : ScEmits vsNumeral fmNumEmit := sc_of_emits fmNumEmit
+theorem vs_flush_ok : ScEmits vsFlushNumber fmFlush := sc_of_emits fmFlush
+theorem vs_digit_ok : ScEmits vsDigit fmDigit := sc_of_emits fmDigit
+theorem vs_digtest_ok : ScEmits vsDigitTest fmDigTest := sc_of_emits fmDigTest
+theorem vs_character_ok : ScEmits vsCharacter fmBody :=
+  sc_seq_ok vsDigitTest (scBr fmNine vsDigit (scThen vsFlushNumber (vsKeywords fmAllKw))) fmDigTest (sifz fmNine fmDigit (sseq fmFlush (fmKwChain fmAllKw)))
+    vs_digtest_ok
+    (sc_branch_ok fmNine vsDigit (scThen vsFlushNumber (vsKeywords fmAllKw)) fmDigit (sseq fmFlush (fmKwChain fmAllKw)) vs_digit_ok
+      (sc_seq_ok vsFlushNumber (vsKeywords fmAllKw) fmFlush (fmKwChain fmAllKw) vs_flush_ok (vs_keywords_ok fmAllKw)))
+theorem vs_init_ok (txt inn : Nat) : ScEmits (vsInit txt inn) (fmInit txt inn) := sc_of_emits (fmInit txt inn)
+def vsStep : Sys Unit := scThen (scAdd one one eight) (scLd three one)
+theorem vs_loop_ok : ScEmits (scThen vsCharacter vsStep) fmLoopB :=
+  sc_seq_ok vsCharacter vsStep fmBody (sseq (fmAdd one one eight) (fmLd three one)) vs_character_ok (sc_of_emits (sseq (fmAdd one one eight) (fmLd three one)))
+
+# frontend_code (Lean): full generator-state equality at every allocator position.
+theorem vs_frontend_code (txt inn : Nat) : ScEmits (vsFrontend txt inn) (fmFront txt inn) :=
+  sc_seq_ok (vsInit txt inn) (scThen (scLoop three (scThen vsCharacter vsStep)) vsCharacter) (fmInit txt inn) (sseq (swhile three fmLoopB) fmBody)
+    (vs_init_ok txt inn)
+    (sc_seq_ok (scLoop three (scThen vsCharacter vsStep)) vsCharacter (swhile three fmLoopB) fmBody
+      (sc_loop_ok three (scThen vsCharacter vsStep) fmLoopB vs_loop_ok) vs_character_ok)
+
+# frontend_gen (Lean): exact source-code equality, for every allocator base.
+theorem vs_frontend_gen (txt inn base : Nat) : Eq Stmt (syGen Unit (vsFrontend txt inn) base) (fmFront txt inn) :=
+  sc_congr (Prod Unit SyGen) Stmt (fun (p : Prod Unit SyGen) => syCode (snd Unit SyGen p)) (vsFrontend txt inn (syMk base sskip))
+    (pair Unit SyGen unit (syMk base (fmFront txt inn))) (vs_frontend_code txt inn (syMk base sskip))
+
+# frontend_correct (Lean): accepted bounded NUL-free input compiles to its serialization.
+theorem vs_frontend_correct (txt inn base : Nat) (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hz : fmNZ cs)
+    (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (syGen Unit (vsFrontend txt inn) base) st (FmOutP inn s) :=
+  @eq_symm Stmt (syGen Unit (vsFrontend txt inn) base) (fmFront txt inn) (vs_frontend_gen txt inn base)
+    (fun (p : Stmt) => Runs p st (FmOutP inn s)) (fm_front_correct txt inn cs s hp hz st hin hlen)
+
+# frontend_image (Lean): same exact ISA image as the verified machine.
+theorem vs_frontend_image (txt inn base : Nat) : Eq NList (kaAsm (compile (syGen Unit (vsFrontend txt inn) base))) (kaAsm (compile (fmFront txt inn))) :=
+  sc_congr Stmt NList (fun (p : Stmt) => kaAsm (compile p)) (syGen Unit (vsFrontend txt inn) base) (fmFront txt inn) (vs_frontend_gen txt inn base)
+
+# frontend_total (Lean): arbitrary bounded NUL-free streams terminate (no validation claim).
+theorem vs_frontend_total (txt inn base : Nat) (cs : NList) (hz : fmNZ cs)
+    (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (syGen Unit (vsFrontend txt inn) base) st (fun (z : MSt) => fmAt (smem z) inn (fsXOut (fsFin cs (fvS0 cs)))) :=
+  @eq_symm Stmt (syGen Unit (vsFrontend txt inn) base) (fmFront txt inn) (vs_frontend_gen txt inn base)
+    (fun (p : Stmt) => Runs p st (fun (z : MSt) => fmAt (smem z) inn (fsXOut (fsFin cs (fvS0 cs))))) (fv_front_total txt inn cs hz st hin hlen)
+
+# Instance: Lean's base 16 and the Stage1 layout addresses.
+theorem vs_ex_gen : Eq Stmt (syGen16 Unit (vsFrontend s1IN s1OUT)) (fmFront s1IN s1OUT) := vs_frontend_gen s1IN s1OUT sy16
