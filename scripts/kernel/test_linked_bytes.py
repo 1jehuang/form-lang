@@ -1094,6 +1094,28 @@ class LinkedBytes(unittest.TestCase):
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
+    def test_log_table(self):
+        # The length read from column two must be the one that was
+        # parsed, not a second copy of the name pointer.
+        trial = self.admitted_binder(self.proof_order('BindLabels'), [
+            'ArchFlow_bklInsert_loop', 'ArchLaw_flReadLog', 'ArchLaw_flTable'])
+        store = ('BindLabels', 'store64 entry n 8', 'store64 entry p 8')
+        trial('ArchFlow_bklInsert_loop', store)
+        trial('flChainLaw', store,
+              ('BindLabelsFlow', 'v_entry17 (lit bvEight) in_n', 'v_entry17 (lit bvEight) in_p'))
+        trial('flFresh', ('BindNoticeSaved', 'hit saved a e n', 'hit saved a e p'))
+        trial('flProgress', ('BindNoticeProgress', 'table a n i t (undo', 'table a n i s (undo'))
+        trial('flPublicLaw', ('BindNoticePublic', 'done s installed readback names',
+                              'done t installed readback names'))
+        # The paid-root rule imports both sides and joins them using
+        # the same transcript. Change only one projection at a time.
+        trial = self.admitted_binder(self.proof_order('BindRoots'), ['ArchLaw_flPhysical'])
+        trial('flLineLaw', ('BindLookupFlow', 'read8 in_p (lit bvSix)', 'read8 in_p (lit bvFive)'))
+        trial('flBoth', ('BindNoticeBoth', '(ref j) b t', '(ref j) m t'))
+        trial('flFrame', ('BindNoticeSource', 'v (after u) nz list readback', 'v (before u) nz list readback'))
+        trial('flFrame', ('BindNoticeSource', 'frames log size data bytes table n',
+                          'frames log bytes data size table n'))
+
     def test_packet_table(self):
         # A genuine code change must still be rejected after changing
         # its plan too. Neither rejection may rely on a stale digest.

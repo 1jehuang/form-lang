@@ -1,0 +1,66 @@
+import BindNoticeText
+
+# A bad exit returns zero, contradicting the observed result.
+def flFinishBad (V S : Type1) (z v : V) (s t : S) (ok : BCDiff V v z) (P : Prop)
+    (bad : bxPost V S v t s z) : P :=
+  bad P (fun (st : BCIdent S s t) (e : BCIdent V z v) =>
+    ok P (e (fun (x : V) => BCIdent V x z) (fun (D : V -> Prop) (h : D z) => h)))
+
+theorem flReadLaw : FLRead :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (loop : BPArity3 V S)
+    (ih : flReadRun V S lit plus sat less byte loop)
+    (p stop count : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (flRead V S lit plus sat less byte loop p stop count) s v t)
+    (ok : BCDiff V v (lit bvZero)) (P : Prop)
+    (k : BCIdent S s t -> BCIdent V count v -> flUntil V S lit plus sat less byte p stop s -> P) =>
+  let z := lit bvZero;
+  let nl := lit bvTen;
+  let c := byte s p z;
+  let next := fun (a : V) => plus a (lit bvOne);
+  let q := next p;
+  let bad := flBad V S lit plus sat less byte;
+  let reject := flFinishBad V S z v s t ok P;
+  let end := bxBranch V S (BCIdent V) q stop (bxReturn V S count) bad;
+  let more := bxBranch V S less q stop (loop q stop count) bad;
+  let last := fun (D : V -> Prop) => forall (a : V), BCDiff V (byte s a z) z ->
+    BCIdent V (byte s a z) nl -> BCIdent V (next a) stop -> D a;
+  let step := fun (D : V -> Prop) => forall (a : V), BCDiff V (byte s a z) z ->
+    BCDiff V (byte s a z) nl -> less (next a) stop -> D (next a) -> D a;
+  run P (fun (nul : BCIdent V c z) => reject)
+    (fun (nz : BCDiff V c z) (line : bxRun V S (bxBranch V S (BCIdent V) c nl end more) s v t) =>
+      line P
+        (fun (lf : BCIdent V c nl) (finish : bxRun V S end s v t) =>
+          finish P (fun (atStop : BCIdent V q stop) (out : bxPost V S v t s count) =>
+            out P (fun (st : BCIdent S s t) (cv : BCIdent V count v) =>
+              k st cv (fun (D : V -> Prop) (done : last D) (push : step D) => done p nz lf atStop)))
+            (fun (early : BCDiff V q stop) => reject))
+        (fun (ordinary : BCDiff V c nl) (advance : bxRun V S more s v t) =>
+          advance P (fun (inside : less q stop) (tail : bxRun V S (loop q stop count) s v t) =>
+            ih q stop count s v t tail ok P
+              (fun (st : BCIdent S s t) (cv : BCIdent V count v)
+                (rest : flUntil V S lit plus sat less byte q stop s) =>
+                k st cv (fun (D : V -> Prop) (done : last D) (push : step D) =>
+                  push p nz ordinary inside (rest D done push))))
+            (fun (outside : BCNever (less q stop)) => reject)))
+
+# Fold the loop invariant and retain the entry length guard.
+theorem flReportLaw : FLRead -> FLReport :=
+  fun (read : FLRead) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (byte : S -> V -> V -> V) (p stop count : V) (s : S) (v : V) (t : S)
+    (report : flReport V S lit plus sat less byte p stop count s v t)
+    (ok : BCDiff V v (lit bvZero)) (P : Prop)
+    (k : BCIdent S s t -> BCIdent V count v -> BCNever (less (sat stop p) (lit bvTwo)) ->
+      flUntil V S lit plus sat less byte p stop s -> P) =>
+  let inv := flReadRun V S lit plus sat less byte;
+  let base := fun (a b n : V) (w : S) (x : V) (u : S) (blocked : bxRun V S (flNone V S a b n) w x u)
+    (nz : BCDiff V x (lit bvZero)) (Q : Prop)
+    (give : BCIdent S w u -> BCIdent V n x -> flUntil V S lit plus sat less byte a b w -> Q) => blocked Q;
+  report P (fun (loop : BPArity3 V S)
+    (finite : BHFinite (BPArity3 V S) (flNone V S) (flRead V S lit plus sat less byte) loop)
+    (entry : bxRun V S (bxBranch V S less (sat stop p) (lit bvTwo)
+      (flBad V S lit plus sat less byte) (loop p stop count)) s v t) =>
+    entry P (fun (short : less (sat stop p) (lit bvTwo)) => flFinishBad V S (lit bvZero) v s t ok P)
+      (fun (room : BCNever (less (sat stop p) (lit bvTwo))) (run : bxRun V S (loop p stop count) s v t) =>
+        finite inv base (read V S lit plus sat less byte) p stop count s v t run ok P
+          (fun (st : BCIdent S s t) (cv : BCIdent V count v) => k st cv room)))

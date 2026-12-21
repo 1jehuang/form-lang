@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-180 `law` proofs, including properties of **those same definitions**.
+183 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1266,6 +1266,23 @@ checking is the load operation at that decoder's exit, not an independent
 table satisfying the same row count. `test_packet_table` changes the saved
 floor and commit base in both code and plan and challenges the induction,
 stored reference, byte count and invocation heap independently.
+
+[flReadLog](../scripts/kernel/machine/BindNoticeProof.form) follows
+`bkLabels` from bucket clearing through the stored final count. Each
+accepted line starts with `checked `, has a nonempty identifier and the
+exact ` by term` suffix and LF. The proof follows the actual hash chain
+and insertion writes. The remaining line must end exactly at the supplied
+stop; this check alone does **not** verify its report text.
+[flTable](../scripts/kernel/machine/BindNoticeWritten.form) traces each
+counted name and length to that pass and recovers the last-row cursor at
+the start of the report. It requires ordinal, word-access, slot-layout
+and bucket-address laws. [flPhysical](../scripts/kernel/machine/BindNoticeJob.form)
+uses both results and the decoder on the same paid job. Under the decoder
+memory conditions and preservation of the two name fields while checking
+the report, each row of the **final** image has a checked name and the
+reference from a commit using those same fields. `test_log_table` changes
+the length store in code and plan, the prefix offset, the installation
+and decoder heaps, and the log and proof lengths independently.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)
