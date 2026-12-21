@@ -30,7 +30,8 @@ o=['import ScrubDecode','',
 '# The three code windows checkScrub caches from resident.elf, and the fetch',
 '# that decodes them. The bytes are generated from the ELF by',
 '# scripts/kernel/gen-scrub-windows.py; the build compares them to the ELF.',
-f'# resident.elf SHA-256 {hashlib.sha256(d).hexdigest()}  size {len(d)}']
+'# The window bytes are the binding. No whole-ELF hash is recorded, so a rebuild',
+'# that changes only bytes outside these windows still matches.']
 for i,(a,k) in enumerate(W,1):
     b=rd(a,k)
     body='bsnil'
