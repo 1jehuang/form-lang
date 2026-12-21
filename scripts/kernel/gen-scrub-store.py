@@ -74,11 +74,11 @@ out = ['import ScrubGoV', 'import BulkCopyNat', '',
        '      (@eq_congr Nat Nat (val (nmul scEight b)) (mul scE8 (val b)) (add (val a)) (nmul_sound scEight b)))',
        '    (sc_lt64 (nadd a (nmul scEight b)) h)']
 
-def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None, rdx='', rda='', lay=None, regs=None):
+def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None, rdx='', rda='', lay=None, regs=None, fault=None):
     """Emit theorems tag{k} : GoV ... from start_pc until stop_pc (or through OUT when stop_pc is None)."""
     st = {f: f'({start[f]})' for f, _ in FIELDS}
     lay = list(lay or []); regs = dict(regs or {})
-    steps = []; pc = start_pc
+    steps = []; pc = start_pc; nscan = 0; hyps = []; moved = set()
     while pc != stop_pc:
         kind, ln, oA, oB, raw = decode(pc)
         nxt = dict(st); args = ''; npc = pc + ln
@@ -94,6 +94,7 @@ def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None, rdx='', 
         elif kind == 'mov':
             nxt['g'] = f'(rput {st["g"]} {oA} {oB})'; nxt['m'] = f'(mput {st["m"]} {oA})'; args = f'{oA} {oB}'; op = f'(omov {oA} {oB})'
             regs[REG[rdb(pc, 1)[0]]] = raw
+            moved.add(REG[rdb(pc, 1)[0]])
         elif kind == 'cli': nxt['ie'] = 'no'; op = 'ocli'
         elif kind == 'cld': nxt['df'] = 'no'; op = 'ocld'
         elif kind == 'zero':
@@ -102,20 +103,28 @@ def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None, rdx='', 
         elif kind == 'store':
             nxt['st'] = f'(lcons (val {oA}) {st["st"]})'; args = oA; op = f'(ostore {oA})'
         elif kind == 'copy':
-            nxt['g'] = f'(rput {st["g"]} scR0 (lowK u32 ({st["g"]} scR3)))'; nxt['m'] = f'(mput {st["m"]} scR0)'; args = 'h3'; op = 'ocopy'
+            nxt['g'] = f'(rput {st["g"]} scR0 (lowK u32 ({st["g"]} scR3)))'; nxt['m'] = f'(mput {st["m"]} scR0)'; args = 'holds_yes' if 3 in moved else 'h3'; op = 'ocopy'
         elif kind == 'out':
             args = f'{oA} holds_yes'; op = f'(oout {oA})'
         elif kind == 'stos':
             op = 'ostos'
         elif kind == 'scan':
             op = 'oscas'
+            if fault is not None and nscan == fault: kind = 'scanf'
+            nscan += 1
         k = len(steps)
         steps.append(dict(pc=pc, npc=npc, kind=kind, ln=ln, args=args, op=op, cur=st))
         if kind == 'out':
             steps[-1]['outv'] = f'(p2some {oA} (lowK u32 ({st["g"]} scR0)))'
             break
+        if kind == 'scanf':
+            g = st['g']; K = f'(val ({g} scR1))'; E = f'(add (val ({g} scR7)) (mul scE8 {K}))'
+            nxt['m'] = f'(mdel {st["m"]})'; nxt['zf'] = 'no'; nxt['pr'] = 'P'
+            steps[-1]['E'] = E
+            hyps += [f'(hn1 : Eq Nat {K} (succ (add Fz a))) ', f'(hz : FZ rd {st["st"]} {K} {E} Fz) ', f'(hb : FB rd {st["st"]} {E} Fz) ']
         names = {}
         for f, ty in FIELDS:
+            if nxt[f] == 'P': names[f] = 'P'; continue
             out.append(f'def {tag}{f}{k + 1} : {binders[1]}{ty} := {binders[2]}{nxt[f]}')
             names[f] = f'({tag}{f}{k + 1}{app})'
         if kind in ('stos', 'scan'):
@@ -127,22 +136,32 @@ def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None, rdx='', 
             out[-7 + fld] = f'def {tag}{"st" if kind == "stos" else "pr"}{k + 1} : {binders[1]}NL := {binders[2]}(vapp (scUp {E} (succ {natv(cnt - 1)})) {st["st" if kind == "stos" else "pr"]})'
             if kind == 'scan': out[-7 + 2] = f'def {tag}zf{k + 1} : {binders[1]}Bit := {binders[2]}yes'
             steps[-1]['cnt'] = cnt; steps[-1]['E'] = E; steps[-1]['Ev'] = Ev
+            if kind == 'scan' and fault is not None:
+                steps[-1]['sidx'] = len(hyps)
+                hyps.append(f'(hr{len(hyps)} : RZ rd {st["st"]} (val ({g} scR1)) {E}) ')
             regs[7] = Ev; regs[1] = 0
             if kind == 'stos': lay.insert(0, ('app', f'(scUp {E} (succ {natv(cnt - 1)}))', st['st'], Ev, cnt, E, g))
             else: steps[-1]['lay'] = list(lay); steps[-1]['stn'] = st['st']
         if kind == 'store': lay.insert(0, ('cons', f'(val {oA})', st['st']))
         st = names; pc = npc
     fin = st
+    if fault is not None:
+        rdx = rdx + ''.join(hyps)
+        rda = rda + ''.join(' ' + h[1:h.index(' :')] for h in hyps)
     F = lambda s: ' '.join(s[f] for f, _ in FIELDS)
     n = len(steps)
     if stop_pc is None:
         s = steps[-1]; c = s['cur']
         Q = f'({Qname}{app})'
-        out.append(f'def {Qname} : {binders[1]}ScS -> Prop := {binders[2]}fun (t : ScS) => SDO t {L(s["npc"])} {F(c)} {s["outv"]}')
+        if fault is not None:
+            F6 = ' '.join(c[f] for f, _ in FIELDS if f != 'pr')
+            out.append(f'def {Qname} : {binders[1]}ScS -> Prop := {binders[2]}fun (t : ScS) => SDOX t {L(s["npc"])} {F6} {s["outv"]}')
+        else:
+            out.append(f'def {Qname} : {binders[1]}ScS -> Prop := {binders[2]}fun (t : ScS) => SDO t {L(s["npc"])} {F(c)} {s["outv"]}')
         out.append(f'def {tag}fuel{n - 1} : {binders[1]}Nat := {binders[2]}(succ zero)')
         L3 = nat(s['ln'])
         out.append(f'theorem {tag}go{n - 1} (rd : ScReader) {binders[0]}{rdx}: GoV scFetchW rd ({tag}fuel{n - 1}{app}) {L(s["pc"])} {F(c)} {Q} :=\n'
-                   f'  gv_out scFetchW sw_fr rd {L(s["pc"])} {F(c)} {L3} {s["args"]} (fun (w : Bytes) => eq_refl (odsome {s["op"]} {L3})) {L(s["npc"])} (eq_refl yes)')
+                   f'  gv_out{"x" if fault is not None else ""} scFetchW sw_fr rd {L(s["pc"])} {F(c)} {L3} {s["args"]} (fun (w : Bytes) => eq_refl (odsome {s["op"]} {L3})) {L(s["npc"])} (eq_refl yes)')
         z = None
     elif chain is None:
         out.append(f'def {Qname} : {binders[1]}ScS -> Prop := {binders[2]}fun (t : ScS) => SDV t {L(stop_pc)} {F(fin)}')
@@ -161,22 +180,31 @@ def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None, rdx='', 
         L3 = nat(s['ln'])
         dec = f'(odsome {s["op"]} {L3})'
         hf = f'(fun (w : Bytes) => eq_refl {dec})'
-        nx = f'({tag}go{k + 1} rd{app}{rda})'
+        nx = f'({tag}go{k + 1} rd{app}{" P" if fault is not None else ""}{rda})'
         cpc = L(s['pc']); npc = L(s['npc'])
         hp = '(eq_refl yes)'
         if kind in ('stos', 'scan'):
             nn = natv(s['cnt'] - 1); g = c['g']
             hr = ''
-            if kind == 'scan': hr = ' ' + memproof(s, g)
+            if kind == 'scan' and fault is not None: hr = f' hr{s["sidx"]}'
+            elif kind == 'scan': hr = ' ' + memproof(s, g)
             body = (f'gv_{"stos" if kind == "stos" else "scan"} scFetchW sw_fr rd {fn} {cpc} {F(c)} {Q} {nn} {hf}\n'
                     f'    holds_yes holds_yes holds_yes (eq_refl no) (eq_refl zero) (eq_refl (succ {nn})) (sc_lt64 ({g} scR1) (eq_refl no)) (sc_ltE ({g} scR7) ({g} scR1) (eq_refl no)){hr}\n'
                     f'    {npc} {hp} {nx}')
             fuel = f'(add {fn} (succ {nn}))'
+        elif kind == 'scanf':
+            g = c['g']; K = f'(val ({g} scR1))'
+            nx = f'(fun (PR : NL) => {tag}go{k + 1} rd{app} PR{rda})'
+            body = (f'gv_scanf scFetchW sw_fr rd {fn} {cpc} {F(c)} {Q} Fz a {hf}\n'
+                    f'    holds_yes holds_yes holds_yes (eq_refl no) (eq_refl zero) hn1 (sc_lt64 ({g} scR1) (eq_refl no)) (sc_ltE ({g} scR7) ({g} scR1) (eq_refl no)) hz hb\n'
+                    f'    {npc} {hp} {nx}')
+            fuel = f'(add {fn} (succ a))'
         else:
             body = f'gv_{kind} scFetchW sw_fr rd {fn} {cpc} {F(c)} {Q} {L3} {s["args"]} {hf}\n    {npc} {hp} {nx}'
             fuel = f'(succ {fn})'
         out.append(f'def {tag}fuel{k} : {binders[1]}Nat := {binders[2]}{fuel}')
         out.append(f'theorem {tag}go{k} (rd : ScReader) {binders[0]}{rdx}: GoV scFetchW rd ({tag}fuel{k}{app}) {cpc} {F(c)} {Q} :=\n  {body}')
+    if steps: steps[-1]['hyps'] = hyps
     return fin, lay, regs, steps
 
 def memproof(s, g):
@@ -235,3 +263,43 @@ for tag, pc, eax, st in [('sa', 0x1003da, 1, 0x10), ('sb', 0x1003da, 2, 0x11), (
     out.append(f'theorem {tag}_halt (rd : ScReader) (t : ScS) (h : szQ {a5} t) : Eq ScOS (scRun scFetchW rd one t) osnone :=')
     out.append(f'  sc_stop scFetchW sw_fr rd t {L(0x11e0b0)} {cF} {L(0xf4)} (lowK u32 ({gout.replace(" G M Z D I", " " + a5)} scR0)) ohlt one (fun (w : Bytes) => eq_refl (odsome ohlt one)) h')
 Path(ROOT / 'FormLang/ScrubTail.form').write_text('\n'.join(out) + '\n')
+
+# FormLang/ScrubFault{0,1,2}.form: a nonzero read at any probe of any scan ends at OUT with 0x12.
+out = ['import ScrubStore', 'import ScrubFault', '',
+       '# Generated by scripts/kernel/gen-scrub-store.py from resident.elf. Scan j sees zero',
+       '# reads before probe Fz and a nonzero read at it. Earlier scans read zero throughout.']
+VF = (V[0] + '(Fz a : Nat) (P : NL) ', V[1] + 'Nat -> Nat -> ', V[2][:-3] + ' (Fz a : Nat) => ')
+head = out
+for j in range(3):
+    out = list(head)
+    f0 = dict(sz0); f0['_jne'] = [False] * j + [True]
+    _, _, _, fsteps = run(f'f{j}', VF, ' G M Z D I Fz a', 0x11e04f, f0, None, f'f{j}Q', rdx='(h3 : Holds (M scR3)) ', rda=' h3', lay=sslay, regs=ssregs, fault=j)
+    assert fsteps[-1]['kind'] == 'out' and fsteps[-1]['npc'] == 0x11e0b0
+    fc = fsteps[-1]['cur']
+    sf = [i for i, x in enumerate(fsteps) if x['kind'] == 'scanf'][0]
+    tailn = len(fsteps) - sf - 1
+    assert tailn == 19, tailn  # taken JNE, failure MOV, 16 more, then OUT
+    pre = sum(x.get('cnt', 1) for x in fsteps[:sf])
+    fu = f'add (add {nat(tailn)} (succ a)) (val {L(pre)})'
+    out.append(f'theorem f{j}_fuel (G : ScRegs) (M : N -> Bit) (Z D I : Bit) (Fz a : Nat) : Eq Nat (f{j}fuel0 G M Z D I Fz a) ({fu}) := eq_refl ({fu})')
+    hy = ''.join(fsteps[-1]['hyps']).replace(' G M Z D I Fz a', ' ' + A5['sa'] + ' Fz a')
+    hn = ''.join(' ' + h[1:h.index(' :')] for h in fsteps[-1]['hyps'])
+    init = f'(scPoisonR {L(1)}) mAll no yes yes lnil lnil'
+    F2 = ' '.join(f'({ssfin[f][1:-1].replace(" G M Z D I", "")} {A5["sa"]})' for f, _ in FIELDS)
+    out.append(f'theorem f{j}_scrub (rd : ScReader) (Fz a : Nat) {hy}: GoV scFetchW rd (add (f{j}fuel0 {A5["sa"]} Fz a) safuel0) {L(0x1003da)} {init} (f{j}Q {A5["sa"]} Fz a) :=')
+    out.append(f'  gv_seq scFetchW rd safuel0 (f{j}fuel0 {A5["sa"]} Fz a) {L(0x1003da)} {init} {L(0x11e04f)} {F2} (f{j}Q {A5["sa"]} Fz a) (sago0 rd) (f{j}go0 rd {A5["sa"]} Fz a lnil holds_yes{hn})')
+    sub = lambda x: x.replace(' G M Z D I Fz a', ' ' + A5['sa'] + ' Fz a')
+    out.append(f'theorem f{j}_status (Fz a : Nat) : Eq Nat (val (lowK u32 ({sub(fc["g"])} scR0))) (val {L(0x12)}) := eq_refl (val {L(0x12)})')
+    gout, mout, c = sub(fc['g']), sub(fc['m']), {k: sub(v) for k, v in fc.items()}
+    out.append(f'theorem f{j}_regs (Fz a : Nat) : Holds {regchk(0x12)} := eq_refl yes')
+    F6 = ' '.join(c[f] for f, _ in FIELDS if f != 'pr')
+    out.append(f'theorem f{j}_halt (Fz a : Nat) (rd : ScReader) (t : ScS) (h : f{j}Q {A5["sa"]} Fz a t) : Eq ScOS (scRun scFetchW rd one t) osnone :=')
+    out.append(f'  sc_stopx scFetchW sw_fr rd t {L(0x11e0b0)} {F6} {L(0xf4)} (lowK u32 ({gout} scR0)) ohlt one (fun (w : Bytes) => eq_refl (odsome ohlt one)) h')
+    if j == 0:
+        assert decode(0x11e0ae)[0] == 'out'
+        out.append('# checkScrub replaces the linked OUT opcode with HLT: the mutated window stops at once.')
+        out.append(f'def scW3M : Bytes := bsSet (val {L(0xae)}) {L(0xf4)} scW3')
+        out.append('def scFetchM : ScFetch := fun (st : Bytes) (pc : N) => scWin scB1 scX1 scW1 pc (scWin scB2 scX2 scW2 pc (scWin scB3 scX3 scW3M pc odnone))')
+        out.append(f'theorem mut_hlt (rd : ScReader) (s : ScS) (h : Eq N (sPc s) {L(0x11e0ae)}) : Eq ScOS (scRun scFetchM rd one s) osnone :=')
+        out.append(f'  sc_hlt scFetchM rd s (@eq_subst N {L(0x11e0ae)} (sPc s) (fun (p : N) => Eq ScDec (scFetchM (sSt s) p) (odsome ohlt one)) (@eq_symm N (sPc s) {L(0x11e0ae)} h) (eq_refl (odsome ohlt one)))')
+    Path(ROOT / f'FormLang/ScrubFault{j}.form').write_text('\n'.join(out) + '\n')
