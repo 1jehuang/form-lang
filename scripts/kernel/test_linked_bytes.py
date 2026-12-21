@@ -403,6 +403,15 @@ class LinkedBytes(unittest.TestCase):
             'ArchFlow_bwPrior', 'ArchFlow_bwVisit_binder', 'ArchLaw_bwSeal'])
         stale = ('BindClosed', 'if ref != p goto bad', 'if ref != ref goto bad')
         challenge('ArchFlow_bwPrior', stale)
+        # An aligned future node is inside the arena, but not yet allocated.
+        future = ('BindClosed', 'if off >= bytes goto bad', 'if low >= bytes goto bad')
+        challenge('ArchFlow_bwResident', future)
+        challenge('bwAddrLaw', future,
+                  ('BindClosedFlow', 'lt v_off3 v_bytes10', 'lt v_low5 v_bytes10'))
+        challenge('bwAddrLaw', ('BindClosed', 'if count > 8388608 goto bad',
+                                'if off > 8388608 goto bad'),
+                  ('BindClosedFlow', 'lt (lit bvProofLimit) v_count8',
+                   'lt (lit bvProofLimit) v_off3'))
         challenge('bwBackLaw', stale, ('BindClosedFlow', 'eq v_ref5 in_p', 'eq v_ref5 v_ref5'))
         challenge('bwInspect',
                   ('BindClosed', 'inner = depth + 1', 'inner = room + 1'),

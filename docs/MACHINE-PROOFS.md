@@ -1032,6 +1032,15 @@ reader invocation and trial decision for the saved name in this job.
 Checking the last declaration or type-checking an example cannot produce
 that evidence.
 
+Likewise, an aligned address inside the arena is not evidence that a
+node has been allocated. [bwResident](../scripts/kernel/machine/BindClosed.form)
+reads the live count, rejects counts above 8,388,608 **before** multiplying
+by 32, and requires the offset to be strictly below that frontier. The
+[scope proof](../scripts/kernel/machine/BindClosedRules.form) carries this
+same count test at references, declarations and inspected terms.
+`test_scope_implementation` attempts to substitute the low alignment
+bits for the offset and to test the offset instead of the count.
+
 A hash link is not proof that the selected row is one of these
 judgments. `bkLabels` writes this receipt’s actual count, and `bkLookup`
 checks the index against that count before reading a candidate row.
