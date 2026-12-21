@@ -1,0 +1,83 @@
+# Port of FormLang/Stage2/ResourceStack.lean production: parsed, validated
+# bytes give the finite layout, 64-bit serialized and image words, and a
+# checked stage-1 execution (S1Bd, stack base s1SBase) whose final state is
+# also reached by the fetched binary loaded at any base, with the output at
+# OUT, r9 = OUT + |asm| and r9 <= OUT + 4 |cs|. Same statement as Lean
+# (stage1 = s1Stage1 s1IN s1OUT, loadImg = kiOvr). The run part is generic in
+# IN (s1_prod_run). Instance: s1_ex_prod_run on fence at IN = 0. No axioms.
+import S1Build
+import S1Image
+import NatKLoad
+import NatLin
+
+def S1Bin : Stmt -> Nat -> MSt -> MSt -> Cost -> Prop := fun (p : Stmt) (b : Nat) (st z : MSt) (c : Cost) =>
+  StepsF (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p))) (ofNat zero) st (ofNat (ilen (compile p))) z c
+# Lean source_to_binary (same proof as FrontPipelineReject fp_bin).
+theorem s1_bin (p : Stmt) (b : Nat) (st z : MSt) (c : Cost) (h : Eval p st z c) : S1Bin p b st z c :=
+  stepsF_ext (fetch (compile p)) (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p)))
+    (fun (pc : Int) => @eq_symm OInstr (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p)) pc) (fetch (compile p) pc)
+      (fetchW_load (kiOvr (kaAsm (compile p)) b (smem st)) b (compile p) (ki_ovr_at (kaAsm (compile p)) b (smem st)) pc))
+    (ofNat zero) st (ofNat (ilen (compile p))) z c (compile_run h)
+
+def S1PRP : Nat -> Stmt -> MSt -> Nat -> MSt -> Cost -> Prop := fun (I : Nat) (s : Stmt) (st : MSt) (base : Nat) (y : MSt) (c : Cost) =>
+  And (S1Bd (s1SBase I s) s (s1Stage1 I s1OUT) st y) (And (S1Bin (s1Stage1 I s1OUT) base st y c)
+    (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s)))))))
+def S1PR : Nat -> Stmt -> MSt -> Nat -> Prop := fun (I : Nat) (s : Stmt) (st : MSt) (base : Nat) =>
+  Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => S1PRP I s st base y c))
+theorem s1_prod_run (I : Nat) (s : Stmt) (st : MSt) (hin : fmAt (smem st) I (fsSer s)) (base : Nat) : S1PR I s st base :=
+  stage1_checked I s st hin (S1PR I s st base)
+    (fun (y : MSt) (p : And (S1Bd (s1SBase I s) s (s1Stage1 I s1OUT) st y) (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))) =>
+    p (S1PR I s st base) (fun (bd : S1Bd (s1SBase I s) s (s1Stage1 I s1OUT) st y) (q : And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s)))))) =>
+    build_eval bd (S1PR I s st base) (fun (c : Cost) (ev : Eval (s1Stage1 I s1OUT) st y c) =>
+      @ex_intro MSt (fun (y2 : MSt) => Ex Cost (fun (c2 : Cost) => S1PRP I s st base y2 c2)) y
+        (@ex_intro Cost (fun (c2 : Cost) => S1PRP I s st base y c2) c
+          (@and_intro (S1Bd (s1SBase I s) s (s1Stage1 I s1OUT) st y) (And (S1Bin (s1Stage1 I s1OUT) base st y c)
+              (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))) bd
+            (@and_intro (S1Bin (s1Stage1 I s1OUT) base st y c) (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))
+              (s1_bin (s1Stage1 I s1OUT) base st y c ev) q))))))
+
+# production (Lean).
+def S1PRQ : NList -> Stmt -> MSt -> Nat -> MSt -> Cost -> Prop := fun (cs : NList) (s : Stmt) (st : MSt) (base : Nat) (y : MSt) (c : Cost) =>
+  And (S1PRP s1IN s st base y c) (Le (sregs y fmNine) (add s1OUT (mul four (fsLen cs))))
+def S1Prod : NList -> Stmt -> MSt -> Nat -> Prop := fun (cs : NList) (s : Stmt) (st : MSt) (base : Nat) =>
+  And (S1Layout cs s) (And (forall (w : Nat), s1NMem w (fsSer s) -> Lt w s1Word) (And (forall (w : Nat), s1NMem w (kaAsm (compile s)) -> Lt w s1Word)
+    (Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => S1PRQ cs s st base y c)))))
+# The |asm| <= 4 |cs| projection of the layout.
+theorem s1_lay_asm (cs : NList) (s : Stmt) (lay : S1Layout cs s) : Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs)) :=
+  lay (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (fun (l6 : S1Lay6 s1TXT s1IN s1OUT s1ME cs s) (w : Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word) =>
+      l6 (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (fun (a : Lt (add s1TXT (fsLen cs)) s1IN)
+          (r : And (Lt (add s1IN (fsLen (fsSer s))) (natSub s1OUT one)) (And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s))
+            (And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME))))) =>
+        r (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (fun (b : Lt (add s1IN (fsLen (fsSer s))) (natSub s1OUT one))
+            (r2 : And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s))
+              (And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME)))) =>
+          @and_left (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s))
+              (And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME))) r2)))
+
+theorem production (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hw : S1WF cs) (hlen : Le (fsLen cs) s1MaxText)
+    (st : MSt) (hin : fmAt (smem st) s1IN (fsSer s)) (base : Nat) : S1Prod cs s st base :=
+  (fun (lay : S1Layout cs s) (hpb : Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) =>
+      @and_intro (S1Layout cs s) (And (forall (w : Nat), s1NMem w (fsSer s) -> Lt w s1Word) (And (forall (w : Nat), s1NMem w (kaAsm (compile s)) -> Lt w s1Word)
+          (Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => S1PRQ cs s st base y c))))) lay
+        (@and_intro (forall (w : Nat), s1NMem w (fsSer s) -> Lt w s1Word) (And (forall (w : Nat), s1NMem w (kaAsm (compile s)) -> Lt w s1Word)
+            (Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => S1PRQ cs s st base y c))))
+          (s1_serialized_words_mem cs s hp hw)
+          (@and_intro (forall (w : Nat), s1NMem w (kaAsm (compile s)) -> Lt w s1Word) (Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => S1PRQ cs s st base y c)))
+            (s1_image_words_mem cs s hp hw hlen)
+            (s1_prod_run s1IN s st hin base (Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => S1PRQ cs s st base y c)))
+              (fun (y : MSt) (r : Ex Cost (fun (c : Cost) => S1PRP s1IN s st base y c)) =>
+              r (Ex MSt (fun (y2 : MSt) => Ex Cost (fun (c : Cost) => S1PRQ cs s st base y2 c))) (fun (c : Cost) (p : S1PRP s1IN s st base y c) =>
+                @ex_intro MSt (fun (y2 : MSt) => Ex Cost (fun (c2 : Cost) => S1PRQ cs s st base y2 c2)) y
+                  (@ex_intro Cost (fun (c2 : Cost) => S1PRQ cs s st base y c2) c
+                    (@and_intro (S1PRP s1IN s st base y c) (Le (sregs y fmNine) (add s1OUT (mul four (fsLen cs)))) p
+                      (@eq_subst Nat (add s1OUT (fsLen (kaAsm (compile s)))) (sregs y fmNine) (fun (z : Nat) => Le z (add s1OUT (mul four (fsLen cs))))
+                        (@eq_symm Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s))))
+                          (@and_right (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s)))))
+                            (@and_right (S1Bin (s1Stage1 s1IN s1OUT) base st y c) (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))
+                              (@and_right (S1Bd (s1SBase s1IN s) s (s1Stage1 s1IN s1OUT) st y) (And (S1Bin (s1Stage1 s1IN s1OUT) base st y c)
+                                (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))) p))))
+                        (add_le_add_l (fsLen (kaAsm (compile s))) (mul four (fsLen cs)) s1OUT hpb))))))))))
+  (s1_layout cs s hp hlen) (s1_lay_asm cs s (s1_layout cs s hp hlen))
+
+# Instance: the run part on fence at IN = 0, loaded at base 7.
+theorem s1_ex_prod_run : S1PR zero s1ExF s1ExSSt seven := s1_prod_run zero s1ExF s1ExSSt (s1_heap_at (fsSer s1ExF)) seven
