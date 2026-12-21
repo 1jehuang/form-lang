@@ -379,3 +379,76 @@ theorem image_layout : forall (C : IList), ImgL C :=
           (fun (hW : ILW t (nppPut m x p i) (succ x) (add p (rvLen i))) (hH : ILH t (nppPut m x p i) (succ x) (add p (rvLen i))) =>
             @and_intro (ILT (icons i t) m x p) (And (ILW (icons i t) m x p) (ILH (icons i t) m x p)) (npr_ilt_c i t m x p sep hT)
               (@and_intro (ILW (icons i t) m x p) (ILH (icons i t) m x p) (npr_ilw_c i t m x p sep hW) (npr_ilh_c i t m x p hH)))))
+
+# Lean start_length: start C C.length is the total emitted length.
+def NprSL : IList -> Prop := fun (C : IList) => Eq Nat (nprStart C (ilen C)) (nprSum C)
+theorem npr_start_len : forall (C : IList), NprSL C :=
+  ilistInd NprSL (eq_refl zero) (fun (i : Instr) (t : IList) (ih : NprSL t) =>
+    @eq_congr Nat Nat (nprStart t (ilen t)) (nprSum t) (add (rvLen i)) ih)
+# Lean RelocationReady, generic in the layout constants OUT, payload and table.
+def RelocationReady : Nat -> Nat -> Nat -> IList -> MSt -> Prop := fun (OUT payload table : Nat) (C : IList) (t : MSt) =>
+  And (fmAt (smem t) OUT (kaAsm C))
+  (And (forall (k : Nat), Le k (ilen C) -> Eq Nat (smem t (add table k)) (add payload (nprStart C k)))
+  (And (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k)))
+  (And (Eq Nat (smem t (add payload (nprStart C (ilen C)))) nprEcallW)
+  (And (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one))
+  (And (Eq Nat (sregs t nTen) (ilen C))
+  (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero)))))))
+def nprRR7 : Nat -> IList -> MSt -> Prop := fun (table : Nat) (C : IList) (t : MSt) =>
+  And (Eq Nat (sregs t nTen) (ilen C)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero))
+def nprRR4 : Nat -> Nat -> IList -> MSt -> Prop := fun (payload table : Nat) (C : IList) (t : MSt) =>
+  And (Eq Nat (smem t (add payload (nprStart C (ilen C)))) nprEcallW) (And (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one)) (nprRR7 table C t))
+theorem npr_rr (OUT payload table : Nat) (C : IList) (s t : MSt) (MI : Eq Heap (smem t) (image C (smem s) table payload))
+    (hT : ILT C (smem s) table payload) (hW : ILW C (smem s) table payload) (hH : ILH C (smem s) table payload)
+    (input : fmAt (smem s) OUT (kaAsm C)) (sep : Le (add OUT (mul four (ilen C))) table) (space : Lt (add table (ilen C)) payload)
+    (cur : Eq Nat (sregs t two) (add (add payload (nprSum C)) one)) (cnt : Eq Nat (sregs t nTen) (natSub (add table (ilen C)) table))
+    (e11 : Eq Nat (sregs t nEleven) table) (e12 : Eq Nat (sregs t nTwelve) zero) : RelocationReady OUT payload table C t :=
+  @and_intro (fmAt (smem t) OUT (kaAsm C)) (And (forall (k : Nat), Le k (ilen C) -> Eq Nat (smem t (add table k)) (add payload (nprStart C k)))
+      (And (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k))) (nprRR4 payload table C t)))
+    (fm_at_frame (kaAsm C) (smem s) (smem t) OUT input (fun (k : Nat) (hk : Lt k (add OUT (fsLen (kaAsm C)))) =>
+      @eq_trans Nat (smem t k) (image C (smem s) table payload k) (smem s k) (@eq_congr Heap Nat (smem t) (image C (smem s) table payload) (fun (h : Heap) => h k) MI)
+        (image_frame C (smem s) table payload k
+          (@or_inl (Lt k table) (Le (add table (succ (ilen C))) k) (le_trans (succ k) (add OUT (fsLen (kaAsm C))) table hk (npr_sepL C OUT table sep)))
+          (@or_inl (Lt k payload) (Le (add payload (succ (nprSum C))) k)
+            (le_trans (succ k) table payload (le_trans (succ k) (add OUT (fsLen (kaAsm C))) table hk (npr_sepL C OUT table sep))
+              (le_trans table (add table (ilen C)) payload (le_add_r table (ilen C)) (lt_le (add table (ilen C)) payload space)))))))
+    (@and_intro (forall (k : Nat), Le k (ilen C) -> Eq Nat (smem t (add table k)) (add payload (nprStart C k)))
+        (And (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k))) (nprRR4 payload table C t))
+      (fun (k : Nat) (hk : Le k (ilen C)) => @eq_trans Nat (smem t (add table k)) (image C (smem s) table payload (add table k)) (add payload (nprStart C k))
+        (@eq_congr Heap Nat (smem t) (image C (smem s) table payload) (fun (h : Heap) => h (add table k)) MI) (hT k hk))
+      (@and_intro (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k))) (nprRR4 payload table C t)
+        (fun (k : Nat) (hk : Lt k (ilen C)) => @eq_subst Heap (image C (smem s) table payload) (smem t) (fun (h : Heap) => fmAt h (add payload (nprStart C k)) (nppEmitted (nprNth C k)))
+          (@eq_symm Heap (smem t) (image C (smem s) table payload) MI) (hW k hk))
+        (@and_intro (Eq Nat (smem t (add payload (nprStart C (ilen C)))) nprEcallW) (And (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one)) (nprRR7 table C t))
+          (@eq_trans Nat (smem t (add payload (nprStart C (ilen C)))) (image C (smem s) table payload (add payload (nprStart C (ilen C)))) nprEcallW
+            (@eq_congr Heap Nat (smem t) (image C (smem s) table payload) (fun (h : Heap) => h (add payload (nprStart C (ilen C)))) MI) hH)
+          (@and_intro (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one)) (nprRR7 table C t)
+            (@eq_trans Nat (sregs t two) (add (add payload (nprSum C)) one) (add (add payload (nprStart C (ilen C))) one) cur
+              (@eq_congr Nat Nat (nprSum C) (nprStart C (ilen C)) (fun (z : Nat) => add (add payload z) one) (@eq_symm Nat (nprStart C (ilen C)) (nprSum C) (npr_start_len C))))
+            (@and_intro (Eq Nat (sregs t nTen) (ilen C)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero))
+              (@eq_trans Nat (sregs t nTen) (natSub (add table (ilen C)) table) (ilen C) cnt
+                (@eq_trans Nat (natSub (add table (ilen C)) table) (natSub (add (ilen C) table) table) (ilen C)
+                  (@eq_congr Nat Nat (add table (ilen C)) (add (ilen C) table) (fun (z : Nat) => natSub z table) (add_comm table (ilen C))) (add_sub_cancel (ilen C) table)))
+              (@and_intro (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero) e11 e12))))))
+# Lean ready: the traversal's end state is RelocationReady with the exact image.
+def nprRdy : Nat -> Nat -> Nat -> IList -> MSt -> MSt -> Prop := fun (OUT payload table : Nat) (C : IList) (s t : MSt) =>
+  And (RelocationReady OUT payload table C t) (Eq Heap (smem t) (image C (smem s) table payload))
+theorem ready (OUT payload table : Nat) (C : IList) (s v t : MSt) (input : fmAt (smem s) OUT (kaAsm C)) (sep : Le (add OUT (mul four (ilen C))) table)
+    (space : Lt (add table (ilen C)) payload) (hm : Eq Heap (smem v) (smem s)) (hp : Eq Nat (sregs v two) payload) (hx : Eq Nat (sregs v nc26) table)
+    (out : EndAt table C v t) : nprRdy OUT payload table C s t :=
+  out (nprRdy OUT payload table C s t) (fun (em : nprEndM C v t) (er : nprEndR table C v t) =>
+    er (nprRdy OUT payload table C s t) (fun (e2 : Eq Nat (sregs t two) (add (add (sregs v two) (nprSum C)) one)) (er2 : nprEnd2 table C v t) =>
+      er2 (nprRdy OUT payload table C s t) (fun (e10 : Eq Nat (sregs t nTen) (natSub (add (sregs v nc26) (ilen C)) table)) (e1112 : And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero)) =>
+        image_layout C (smem s) table payload space (nprRdy OUT payload table C s t)
+          (fun (hT : ILT C (smem s) table payload) (hR : And (ILW C (smem s) table payload) (ILH C (smem s) table payload)) =>
+            @and_intro (RelocationReady OUT payload table C t) (Eq Heap (smem t) (image C (smem s) table payload))
+              (npr_rr OUT payload table C s t
+                (@eq_trans Heap (smem t) (image C (smem v) (sregs v nc26) (sregs v two)) (image C (smem s) table payload) em (npr_img_eq C (smem v) (smem s) (sregs v nc26) table (sregs v two) payload hm hx hp))
+                hT (@and_left (ILW C (smem s) table payload) (ILH C (smem s) table payload) hR) (@and_right (ILW C (smem s) table payload) (ILH C (smem s) table payload) hR)
+                input sep space
+                (@eq_trans Nat (sregs t two) (add (add (sregs v two) (nprSum C)) one) (add (add payload (nprSum C)) one) e2
+                  (@eq_congr Nat Nat (sregs v two) payload (fun (z : Nat) => add (add z (nprSum C)) one) hp))
+                (@eq_trans Nat (sregs t nTen) (natSub (add (sregs v nc26) (ilen C)) table) (natSub (add table (ilen C)) table) e10
+                  (@eq_congr Nat Nat (sregs v nc26) table (fun (z : Nat) => natSub (add z (ilen C)) table) hx))
+                (@and_left (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero) e1112) (@and_right (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero) e1112))
+              (@eq_trans Heap (smem t) (image C (smem v) (sregs v nc26) (sregs v two)) (image C (smem s) table payload) em (npr_img_eq C (smem v) (smem s) (sregs v nc26) table (sregs v two) payload hm hx hp))))))
