@@ -1,3 +1,5 @@
+import BindWorkWindow
+import BindWorkCarry
 import BindWorkTrace
 import BindWorkCases
 import BindWorkFields
@@ -9,46 +11,101 @@ import BindWorkLevel
 import BindWorkPool
 
 # A recursive call gives the erased step and preserved invariant together.
-def dvNested (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) : (V -> DVPair V) -> DVPair V :=
-  dvUse V (dvOp V I op) op
+def dvNested (V : Type1) (I J : VRHeap V -> Prop) (op : VROp V) : (V -> DVPair V) -> DVPair V :=
+  dvUse V (dvOp V I J op) op
 
-theorem dvNestedLaw (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) :
-    forall (k : V -> DVPair V), (forall (x : V), DVBoth V I (k x)) -> DVBoth V I (dvNested V I op k) :=
-  dvUseLaw V I (dvOp V I op) op
-    (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : dvOp V I op s x t) => run)
+theorem dvNestedLaw (V : Type1) (I J : VRHeap V -> Prop) (op : VROp V) :
+    forall (k : V -> DVPair V), (forall (x : V), DVBoth V I J (k x)) -> DVBoth V I J (dvNested V I J op k) :=
+  dvUseLaw V I J (dvOp V I J op) op
+    (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : dvOp V I J op s x t) => run)
 
 # Discard accounting information only in the typing projection.
 def dvPay (V : Type1) (op : VROp V) : (V -> DVPair V) -> DVPair V := dvUse V op (vrAdmin V)
 
-theorem dvPayLaw (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) (keep : DVKeep V I op) :
-    forall (k : V -> DVPair V), (forall (x : V), DVBoth V I (k x)) -> DVBoth V I (dvPay V op k) :=
-  dvUseLaw V I op (vrAdmin V)
+theorem dvPayLaw (V : Type1) (I J : VRHeap V -> Prop) (plus : V -> V -> V) (sel : VRSel V)
+    (may watch : DVEdit V) (edit : DVSteps V sel may I) (back : DVBack V plus sel may watch J)
+    (op : VROp V) (keep : forall (K : VRHeap V -> Prop), DVStores V plus sel may watch K -> DVKeep V K op) :
+    forall (k : V -> DVPair V), (forall (x : V), DVBoth V I J (k x)) -> DVBoth V I J (dvPay V op k) :=
+  dvUseLaw V I J op (vrAdmin V)
     (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : op s x t)
-      (P : Prop) (give : vrAdmin V s x t -> (I s -> I t) -> P) =>
-        give (fun (Q : Prop) (q : Q) => q) (keep s x t run))
+      (P : Prop) (give : (J t -> vrAdmin V s x t) -> (I s -> I t) -> (J t -> J s) -> P) =>
+        dvCarry V I J plus sel may watch edit back op keep s x t run P
+          (give (fun (end : J t) (Q : Prop) (q : Q) => q)))
 
 def dvReserve (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
-    (sel : VRSel V) (may : DVEdit V) (image : VRHeap V) (tail pool tag a b : V) : (V -> DVPair V) -> DVPair V :=
-  dvUse V (dvNew V lit plus less sel may image tail pool tag a b) (vrNew V lit plus sel less image tail pool tag a b)
+    (sel : VRSel V) (may watch : DVEdit V) (image : VRHeap V) (tail pool tag a b : V) : (V -> DVPair V) -> DVPair V :=
+  dvUse V (dvNew V lit plus less sel may watch tail pool tag a b) (vrNew V lit plus sel less image tail pool tag a b)
 
-theorem dvReserveLaw (V : Type1) (I : VRHeap V -> Prop) (lit : W64 -> V) (plus : V -> V -> V)
-    (less : V -> V -> Prop) (sel : VRSel V) (may : DVEdit V) (image : VRHeap V) (tail pool : V)
-    (step : DVSteps V sel may I) (tag a b : V) :
-  forall (k : V -> DVPair V), (forall (x : V), DVBoth V I (k x)) ->
-    DVBoth V I (dvReserve V lit plus less sel may image tail pool tag a b k) :=
-  let more := dvNew V lit plus less sel may image tail pool tag a b;
+# At the exit of an allocation we only know that the three fields are
+# live. Derive their preservation along the remainder of this trial.
+theorem dvResult (V : Type1) (J : VRHeap V -> Prop) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (watch : DVEdit V) (image : VRHeap V) (tail pool : V)
+    (gaps : DVGaps V plus sel watch image J) (tag a b : V) (s : VRHeap V) (x : V) (t : VRHeap V)
+    (op : dvFresh V lit plus sel less watch tail pool tag a b s x t) (end : J t) :
+    vrNew V lit plus sel less image tail pool tag a b s x t :=
+  let z := lit bvZero;
+  let l := lit bvEight;
+  let r := lit bvSixteen;
+  let h := plus tail z;
+  let q := plus pool (s h);
+  let i := plus q z;
+  let j := plus q l;
+  let k := plus q r;
+  let post := fun (y : V) (w : VRHeap V) => bxPost V (VRHeap V) x t w y;
+  let nz := BCDiff V x z;
+  let seen := fun (off : V) => nz -> BRSWrites V plus sel (plus x off) t image;
+  let given := fun (off : V) => nz -> watch t (plus x off);
+  let transfer := fun (off : V) (has : given off) (live : nz) => gaps t end (plus x off) (has live);
+  let raw := brFRun V lit plus plus sel (vrFork V less) tail pool tag a b s post;
+  fun (P : Prop) (give : BCDiff V i j -> BCDiff V i k -> BCDiff V i h -> BCDiff V j k -> BCDiff V j h -> BCDiff V k h ->
+      raw -> seen z -> seen l -> seen r -> P) =>
+  op P (fun (ij : BCDiff V i j) (ik : BCDiff V i k) (ih : BCDiff V i h)
+      (jk : BCDiff V j k) (jh : BCDiff V j h) (kh : BCDiff V k h) (run : raw)
+      (kind : given z) (first : given l) (second : given r) =>
+    give ij ik ih jk jh kh run (transfer z kind) (transfer l first) (transfer r second))
+
+theorem dvReserveLaw (V : Type1) (I J : VRHeap V -> Prop) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (image : VRHeap V) (tail pool : V)
+    (step : DVSteps V sel may I) (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J)
+    (tag a b : V) :
+  forall (k : V -> DVPair V), (forall (x : V), DVBoth V I J (k x)) ->
+    DVBoth V I J (dvReserve V lit plus less sel may watch image tail pool tag a b k) :=
+  let more := dvNew V lit plus less sel may watch tail pool tag a b;
   let old := vrNew V lit plus sel less image tail pool tag a b;
-  let keep := dvNewLaw V lit plus less sel may image tail pool tag a b I step;
-  dvUseLaw V I more old (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : more s x t)
-      (P : Prop) (give : old s x t -> (I s -> I t) -> P) =>
-    run P (fun (ready : dvRoom V lit plus less sel may tail pool tag a b s) (ok : old s x t) =>
-      give ok (keep s x t run)))
+  let keep := dvNewLaw V lit plus less sel may watch tail pool tag a b;
+  dvUseLaw V I J more old (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : more s x t)
+      (P : Prop) (give : (J t -> old s x t) -> (I s -> I t) -> (J t -> J s) -> P) =>
+    run P (fun (ready : dvRoom V lit plus less sel may watch tail pool tag a b s)
+        (ok : dvFresh V lit plus sel less watch tail pool tag a b s x t) =>
+      dvCarry V I J plus sel may watch step back more keep s x t run P
+        (give (dvResult V J lit plus less sel watch image tail pool gaps tag a b s x t ok))))
 
 # Turn a relation on continuations into a rule for the current procedure.
-theorem dvAccept (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) (code : DVPair V)
+theorem dvAccept (V : Type1) (I J : VRHeap V -> Prop) (op : VROp V) (code : DVPair V)
     (step : forall (s : VRHeap V) (x : V) (t : VRHeap V),
-      bxRun V (VRHeap V) (code (dvRight V)) s x t -> op s x t) (proof : DVBoth V I code) :
-    DVLink V I (bxRun V (VRHeap V) (code (dvLeft V))) op :=
+      bxRun V (VRHeap V) (code (dvRight V)) s x t -> op s x t) (proof : DVBoth V I J code) :
+    DVLink V I J (bxRun V (VRHeap V) (code (dvLeft V))) op :=
   fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : bxRun V (VRHeap V) (code (dvLeft V)) s x t)
-      (P : Prop) (give : op s x t -> (I s -> I t) -> P) =>
-    proof s x t run P (fun (trace : bxRun V (VRHeap V) (code (dvRight V)) s x t) => give (step s x t trace))
+      (P : Prop) (give : (J t -> op s x t) -> (I s -> I t) -> (J t -> J s) -> P) =>
+    proof s x t run P (fun (trace : J t -> bxRun V (VRHeap V) (code (dvRight V)) s x t) =>
+      give (fun (end : J t) => step s x t (trace end)))
+
+# Reset is the first instruction of Judge. Use its forward footprint,
+# but never demand that it protect the previous trial's temporary nodes.
+theorem dvBegin (V : Type1) (I J : VRHeap V -> Prop) (op reset : VROp V)
+    (k : V -> DVPair V)
+    (step : forall (s : VRHeap V) (x : V) (t : VRHeap V),
+      bxRun V (VRHeap V) (dvPay V reset k (dvRight V)) s x t -> op s x t)
+    (keep : DVKeep V I reset) (proof : forall (y : V), DVBoth V I J (k y)) :
+  forall (s : VRHeap V) (x : V) (t : VRHeap V),
+    bxRun V (VRHeap V) (dvPay V reset k (dvLeft V)) s x t -> dvHead V I J op s x t :=
+  let H := VRHeap V;
+  fun (s : H) (x : V) (t : H) (run : bxRun V H (dvPay V reset k (dvLeft V)) s x t)
+      (P : Prop) (give : (J t -> op s x t) -> (I s -> I t) -> P) =>
+    run P (fun (y : V) (m : H) (start : reset s y m) (next : bxRun V H (k y (dvLeft V)) m x t) =>
+      proof y m x t next P (fun (tail : J t -> bxRun V H (k y (dvRight V)) m x t)
+          (carry : I m -> I t) (back : J t -> J m) =>
+        give (fun (end : J t) => step s x t (fun (Q : Prop) (use : forall (v : V) (u : H),
+            vrAdmin V s v u -> bxRun V H (k v (dvRight V)) u x t -> Q) =>
+          use y m (fun (R : Prop) (r : R) => r) (tail end)))
+          (fun (base : I s) => carry (keep s y m start base))))

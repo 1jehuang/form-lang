@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-175 `law` proofs, including properties of **those same definitions**.
+177 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1129,8 +1129,17 @@ rank and speculative comparison use the actual plans. The rank proof
 is about effects, not which operand is cheaper to reduce. [dmJudgeLaw](../scripts/kernel/machine/BindLastRetried.form)
 uses this result to build the edit path even for an unsuccessful attempt.
 The guards still require each store to miss the live counter, the nine
-slots and the currently live node fields. Liveness, selector, layout and
-read-separation conditions remain premises. `test_trial_stores` changes
+slots and the currently live node fields. A [read](../scripts/kernel/machine/BindWork.form) requires its field
+to be live when read, and successful allocation establishes three live
+fields at its own exit. A guarded store may not hit a live address and
+must preserve its membership at the next heap. [dvWindow](../scripts/kernel/machine/BindWorkWindow.form)
+derives the entire missed-write sequence by backward induction from the
+empty path at the actual output. [dvUseLaw](../scripts/kernel/machine/BindWorkCalls.form)
+connects the two directions at the returned heap, not the caller's input.
+The [reset rule](../scripts/kernel/machine/BindWorkProof.form) intentionally
+does not carry temporary liveness across trials. No read or allocation
+supplies evidence about future writes. `test_trial_lifetime` changes an
+address, store, intermediate heap, fresh field and reset endpoint. `test_trial_stores` changes
 counter operands and the rank debit in both the source and its matching
 plan. `test_trial_attachment` changes the counters, the input heap and
 the proof supplied for the checker.
@@ -1453,8 +1462,8 @@ prefix offsets and arithmetic arguments even under a fresh source pin.
 The proof quantifies over memory, system-call effects and the possible
 replies of the other frame and queue operations. The mask and separation
 conditions must hold at the specified addresses. The RAM proof
-requires a faithful address-bit view, nonoverlapping allocation fields
-and separation of live words from later writes until the trial ends.
+requires a faithful address-bit view, nonoverlapping allocation fields,
+and the local read and write guards for the current heap.
 These are address and lifetime conditions, not assumed values of
 successful reads or allocations. The [interning](../scripts/kernel/machine/BindHeapNode.form)
 and [temporary heap](../scripts/kernel/machine/BindSnapshot.form) proofs

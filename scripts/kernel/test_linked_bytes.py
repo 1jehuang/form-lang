@@ -435,7 +435,7 @@ class LinkedBytes(unittest.TestCase):
         wrong = ('BindFresh', 'left = left - 1', 'left = depth - 1')
         local('ArchFlow_bvNext', wrong)
         local('dvNextLaw', wrong, ('BindFreshFlow', 'sat v_left2 (lit bvOne)', 'sat in_depth (lit bvOne)'))
-        local('dvNewLaw', ('BindWorkPool', 'step v l b', 'step v l a'))
+        local('dvNewLaw', ('BindWorkPool', 'step v q (lit bvSixteen) b', 'step v q (lit bvSixteen) a'))
         rank = self.admitted_binder(self.proof_order('BindEquality'), [
             'ArchFlow_bvRank_loop', 'ArchLaw_dvAccount'])
         wrong = ('BindEquality', 'loop:\ndepth = call bvNext depth\nif depth == 0 goto rigid',
@@ -444,6 +444,21 @@ class LinkedBytes(unittest.TestCase):
         rank('dvRankLaw', wrong, ('BindEqualityFlow',
                                   '  use_bvNext in_depth (fun (v_depth1 : V) =>\n    eq v_depth1',
                                   '  use_bvNext in_t (fun (v_depth1 : V) =>\n    eq v_depth1'))
+
+    def test_trial_lifetime(self):
+        # A later missed write and a new field's address must refer
+        # to the very same continuation and heap, not just some image.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_dvSweep', 'ArchLaw_dvCarry', 'ArchLaw_dvWindow'])
+        trial('dvWindowBack', ('BindWorkWindow', 'step s p i x base miss', 'step s p i i base miss'))
+        trial('dvCarry', ('BindWorkCarry', 'back s', 'back t'))
+        trial('dvLoadLaw', ('BindWorkFields', 'gaps s (back exit) (plus p i)',
+                            'gaps s (back exit) (plus p p)'))
+        trial('dvUseLaw', ('BindWorkCalls', 'other (mid exit)', 'other exit'))
+        trial('dvResult', ('BindWorkProof', 'transfer r second', 'transfer l second'))
+        trial('dvBegin', ('BindWorkProof', 'use y m (fun', 'use y s (fun'))
+        trial('dvSweep', ('BindWorkAll', 'watch d quota initial reply attempt',
+                          'watch d d initial reply attempt'))
 
     def test_paid_trials(self):
         # The observed replay must use the actual trial result, including
@@ -1806,8 +1821,9 @@ if args[1] in ('--check', '--proof-frame') and args[2] == {root!r}:
             shutil.copyfile(src, Path({str(self.work)!r}) / src.name)
     change()
     if {control!r}:
+        target = {control!r} if isinstance({control!r}, str) else file
         with open({str(self.work / 'control')!r}, 'w') as out:
-            subprocess.run([form, '--check', file], stdout=out, check=True)
+            subprocess.run([form, '--check', target], stdout=out, check=True)
 os.execv(form, args)
 ''')
         proxy.chmod(0o700)
@@ -2340,7 +2356,10 @@ os.execv(form, args)
     def test_expansion_conclusion(self):
         # All three prior applications still pass. The substituted
         # implication is convertible, but not the required exact spine.
-        proxy = self.interpose(root='RecheckReceipt.form', file='BindMacroReceipt.form', control=True,
+        # The signature is in the receipt, but its final application to
+        # dvSweep is checked in the closure that imports that signature.
+        proxy = self.interpose(root='RecheckReceipt.form', file='BindMacroReceipt.form',
+                               control='BindMacroClosure.form',
                                edits=[('DTComplete -> DIActual -> DIComplete',
                                        'DTComplete -> DIActual -> ((fun (T : Prop) => T) DIComplete)')])
         self.check(KERNEL, kernel=True, compiler=proxy,
