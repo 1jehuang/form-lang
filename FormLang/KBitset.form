@@ -1,0 +1,74 @@
+import NatKInvokeGuest
+
+# Port of FormLang/Sys/KBitset.lean (guest-count half, legacy Lean): one bit
+# per guest word, a zero bit is a NOP and a one bit increments the
+# accumulator. Lean `List Bool` is KbL, `encode` is kbEnc (bytes 1/0 as N),
+# `bits.count true` is kbCount, `loadCode` is kbLoad, `engine` is kbEngine.
+# Lean's `a + bits.length < 256` is Holds (leb (succ (add a (kbLen bits))) n256).
+# PROVED, no axioms: count_span (kb_count_span), exact_count (kb_exact_count),
+# same statements. Lean `returned` (via Service.every_return) is not used by
+# the kdistance gate and stays with the legacy Lean.
+
+def KbL : Type := %type
+def kbnil : KbL := %ctor
+def kbcons : Bit -> KbL -> KbL := %ctor
+def kbsRec : forall (C : KbL -> Type), C kbnil -> (forall (h : Bit) (t : KbL), C t -> C (kbcons h t)) -> forall (l : KbL), C l := %rec
+def kbsInd : forall (C : KbL -> Prop), C kbnil -> (forall (h : Bit) (t : KbL), C t -> C (kbcons h t)) -> forall (l : KbL), C l := %rec
+def kbLen : KbL -> Nat := kbsRec (fun (l : KbL) => Nat) zero (fun (h : Bit) (t : KbL) (r : Nat) => succ r)
+def kbCount : KbL -> Nat := kbsRec (fun (l : KbL) => Nat) zero (fun (h : Bit) (t : KbL) (r : Nat) => pick Nat h (succ r) r)
+def kbEnc : KbL -> BS := kbsRec (fun (l : KbL) => BS) bsNil (fun (h : Bit) (t : KbL) (r : BS) => bsCons (pick N h (n1 nz) nz) r)
+def kbsApp (a b : KbL) : KbL := kbsRec (fun (l : KbL) => KbL) b (fun (h : Bit) (t : KbL) (r : KbL) => kbcons h r) a
+
+def kbIt : Nat -> BS -> BS := fun (i : Nat) (l : BS) => natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) i
+theorem kb_it : forall (i : Nat) (l : BS), Eq BS (bsTail (kbIt i l)) (kbIt i (bsTail l)) :=
+  natInd (fun (i : Nat) => forall (l : BS), Eq BS (bsTail (kbIt i l)) (kbIt i (bsTail l))) (fun (l : BS) => eq_refl (bsTail l))
+    (fun (i : Nat) (ih : forall (l : BS), Eq BS (bsTail (kbIt i l)) (kbIt i (bsTail l))) (l : BS) => @eq_congr BS BS (bsTail (kbIt i l)) (kbIt i (bsTail l)) bsTail (ih l))
+theorem kb_at (x : N) (xs : BS) (i : Nat) : Eq N (bsAt (bsCons x xs) (succ i)) (bsAt xs i) :=
+  @eq_congr BS N (bsTail (kbIt i (bsCons x xs))) (kbIt i xs) bsHead (kb_it i (bsCons x xs))
+theorem kb_enc_len : forall (l : KbL), Eq Nat (bsLenU (kbEnc l)) (kbLen l) :=
+  kbsInd (fun (l : KbL) => Eq Nat (bsLenU (kbEnc l)) (kbLen l)) (eq_refl zero)
+    (fun (h : Bit) (t : KbL) (ih : Eq Nat (bsLenU (kbEnc t)) (kbLen t)) => @eq_congr Nat Nat (bsLenU (kbEnc t)) (kbLen t) succ ih)
+
+def KbSpan (bits : KbL) : Prop := forall (m : Nat -> Nat) (a p : Nat), Holds (leb (succ (add a (kbLen bits))) n256) ->
+  (forall (i : Nat), Lt i (kbLen bits) -> Eq Nat (m (add p i)) (kbLoad (kbEnc bits) i)) ->
+  Eq ONat (kgInterpret m a p (kbLen bits) (kbLen bits)) (osome (add a (kbCount bits)))
+
+theorem kb_count_span : forall (bits : KbL), KbSpan bits :=
+  kbsInd KbSpan
+    (fun (m : Nat -> Nat) (a p : Nat) (fits : Holds (leb (succ a) n256)) (data : forall (i : Nat), Lt i zero -> Eq Nat (m (add p i)) (kbLoad bsNil i)) => eq_refl (osome a))
+    (fun (b : Bit) (t : KbL) (ih : KbSpan t) (m : Nat -> Nat) (a p : Nat) (fits : Holds (leb (succ (add a (succ (kbLen t)))) n256))
+        (data : forall (i : Nat), Lt i (succ (kbLen t)) -> Eq Nat (m (add p i)) (kbLoad (kbEnc (kbcons b t)) i)) =>
+      (fun (tl : forall (i : Nat), Lt i (kbLen t) -> Eq Nat (m (add (succ p) i)) (kbLoad (kbEnc t) i)) =>
+        @eq_subst Nat (kbLoad (kbEnc (kbcons b t)) zero) (m p)
+          (fun (z : Nat) => Eq ONat (obindN (kgStep a z) (fun (c : Nat) => kgInterp m (kbLen t) c (succ p) (kbLen t))) (osome (add a (kbCount (kbcons b t)))))
+          (@eq_symm Nat (m p) (kbLoad (kbEnc (kbcons b t)) zero) (data zero decide))
+          (bitInd (fun (x : Bit) => Eq ONat (obindN (kgStep a (kbLoad (kbEnc (kbcons x t)) zero)) (fun (c : Nat) => kgInterp m (kbLen t) c (succ p) (kbLen t))) (osome (add a (kbCount (kbcons x t)))))
+            (@eq_subst Nat (succ a) (natMod (add a one) n256)
+              (fun (z : Nat) => Eq ONat (kgInterp m (kbLen t) z (succ p) (kbLen t)) (osome (add a (succ (kbCount t)))))
+              (@eq_symm Nat (natMod (succ a) n256) (succ a) (kg_mod_small n256 (succ a) (bn_leb_trans (succ (succ a)) (succ (add a (succ (kbLen t)))) n256 (bn_leb_add a (kbLen t)) fits)))
+              (@eq_subst Nat (add (succ a) (kbCount t)) (add a (succ (kbCount t))) (fun (z : Nat) => Eq ONat (kgInterp m (kbLen t) (succ a) (succ p) (kbLen t)) (osome z))
+                (nat_succ_add a (kbCount t))
+                (ih m (succ a) (succ p)
+                  (@eq_subst Nat (succ (add a (kbLen t))) (add (succ a) (kbLen t)) (fun (z : Nat) => Holds (leb (succ z) n256))
+                    (@eq_symm Nat (add (succ a) (kbLen t)) (succ (add a (kbLen t))) (nat_succ_add a (kbLen t))) fits)
+                  tl)))
+            (ih m a (succ p) (bn_leb_trans (succ (add a (kbLen t))) (succ (add a (succ (kbLen t)))) n256 (leb_succ (add a (kbLen t)) (add a (kbLen t)) (leb_refl (add a (kbLen t)))) fits) tl)
+            b))
+      (fun (i : Nat) (hi : Lt i (kbLen t)) =>
+        @eq_trans Nat (m (add (succ p) i)) (m (add p (succ i))) (kbLoad (kbEnc t) i)
+          (@eq_symm Nat (m (add p (succ i))) (m (add (succ p) i)) (ki_shift m p i))
+          (@eq_trans Nat (m (add p (succ i))) (kbLoad (kbEnc (kbcons b t)) (succ i)) (kbLoad (kbEnc t) i)
+            (data (succ i) hi)
+            (@eq_congr N Nat (bsAt (kbEnc (kbcons b t)) (succ i)) (bsAt (kbEnc t) i) val (kb_at (pick N b (n1 nz) nz) (kbEnc t) i)))))
+
+theorem kb_exact_count (bits : KbL) (fits : Holds (leb (succ (kbLen bits)) n256)) :
+    Eq ONat (kbEngine nz (kbEnc bits)) (kbOut (kbCount bits)) :=
+  @eq_subst Nat (kbLen bits) (bsLenU (kbEnc bits))
+    (fun (z : Nat) => Eq ONat (obindN (kgInterpret (kbLoad (kbEnc bits)) zero zero z z) kbOut) (kbOut (kbCount bits)))
+    (@eq_symm Nat (bsLenU (kbEnc bits)) (kbLen bits) (kb_enc_len bits))
+    (@eq_subst Nat (add zero (kbCount bits)) (kbCount bits) (fun (z : Nat) => Eq ONat (obindN (kgInterpret (kbLoad (kbEnc bits)) zero zero (kbLen bits) (kbLen bits)) kbOut) (kbOut z))
+      (nat_zero_add (kbCount bits))
+      (@eq_congr ONat ONat (kgInterpret (kbLoad (kbEnc bits)) zero zero (kbLen bits) (kbLen bits)) (osome (add zero (kbCount bits))) (fun (o : ONat) => obindN o kbOut)
+        (kb_count_span bits (kbLoad (kbEnc bits)) zero zero
+          (@eq_subst Nat (kbLen bits) (add zero (kbLen bits)) (fun (z : Nat) => Holds (leb (succ z) n256)) (@eq_symm Nat (add zero (kbLen bits)) (kbLen bits) (nat_zero_add (kbLen bits))) fits)
+          (fun (i : Nat) (hi : Lt i (kbLen bits)) => @eq_congr Nat Nat (add zero i) i (kbLoad (kbEnc bits)) (nat_zero_add i)))))
