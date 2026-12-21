@@ -1043,6 +1043,26 @@ GATES = [
      # Mutant at s1_scan_cases.
      '(cons two (cons r nil)) one two hi', '(cons two (cons r nil)) one one hi',
      's1_scan_cases'),
+    ('S1Copy',
+     ['s1_gt_ne', 's1_upd_gt', 's1_upd_ne', 's1_ci_mk', 's1_veq', 's1_copy_core', 's1_ncases', 's1_copy_exit', 's1_copy_step', 's1_copy_pos', 's1_copy_spec', 's1_ex_copy'],
+     # Mutant at s1_copy_core.
+     '(@eq_congr Nat Nat (sregs st three) n pred h3)', '(@eq_congr Nat Nat (sregs st three) n succ h3)',
+     's1_copy_core'),
+    ('S1Cases',
+     ['s1_mp_mk', 's1_lt_one_add', 's1_tot_len', 's1_out_fits', 's1_at_snoc', 's1_upd_out', 's1_jmp_case', 's1_ex_jmp', 's1_seq_lf', 's1_dne', 's1_rf_at', 's1_ne_mk', 's1_ne8', 's1_ne10', 's1_emit_copy', 's1_basic_case', 's1_asm_case'],
+     # Mutant at s1_jmp_case.
+     '(sregs st fmNine) four three zero x s1Yes o)', '(sregs st fmNine) four four zero x s1Yes o)',
+     's1_jmp_case'),
+    ('S1Push',
+     ['s1_nq', 's1_pf_r3', 's1_pf_r4', 's1_pf8', 's1_pf_at', 's1_pf_mem', 's1_pf_reg', 's1_good_push2', 's1_push_k', 's1_push_last', 's1_ex_push'],
+     # Mutant at s1_pf_mem.
+     'three two (s1PR4 k st rb) x s1Yes o)', 'three three (s1PR4 k st rb) x s1Yes o)',
+     's1_pf_mem'),
+    ('S1Seq',
+     ['s1_asm_app', 's1_vi_eq', 's1_valid2', 's1_seq_wt', 's1_seq_tot', 's1_seq_bounds', 's1_seq_case', 's1_ex_seqw'],
+     # Mutant at s1_seq_case.
+     '(hR eight s1Yes) (hR fmNine s1Yes)', '(hR fmNine s1Yes) (hR eight s1Yes)',
+     's1_seq_case'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
