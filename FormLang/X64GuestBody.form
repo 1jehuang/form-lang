@@ -222,3 +222,109 @@ theorem gb_load (s : XSt) (ra r a : N) (ea : Eq N (xr s ra) a) (h : GbHit (xm s)
         (@eq_symm XR (xlate (xm s) a no) (mkXR (osn (phys (xm s) a)) (tlb (xm s)) zero (mmem (xm s))) e)
         (eq_refl (DlLd s a (phys (xm s) a) r)))))
   (@gb_trans (xm s) a h)
+
+# The paired load `ld 18 1` lowered to `leaS T GP RSI; ld R11 T`. The low
+# machine reads its CPL3 cached translation of the payload; the shifted
+# supervisor shadow reads the direct map. GbData ties the two reads for every
+# window word (Lean Data.words + translate).
+def gbR11 : N := n1 (n1 (n0 (n1 nz)))
+def gbL : XL := x2 (xleaS T GP gbR6) (xld gbR11 T)
+def gbA : XSt -> N := fun (x : XSt) => xr (leaT x gbR6) T
+def gbV : XSt -> N := fun (y : XSt) => mmem (xm y) (ldPa y gbR6)
+def GbData : (Nat -> Prop) -> X86Mem -> XSt -> Prop := fun (F : Nat -> Prop) (M : X86Mem) (x : XSt) =>
+  forall (a : Nat), Win u64 KBASE zero F a -> forall (A p : N), Eq Nat (val A) (natSub (gaddr zero a) (val KBASE)) ->
+    Eq Nat (val p) (natSub (gaddr zero a) (val KBASE)) ->
+    And (GbHit (xm x) A) (Eq Nat (val (mmem (xm x) (phys (xm x) A))) (val (M p)))
+def GbOut : Nat -> X86Mem -> Nat -> (Nat -> Prop) -> (N -> N) -> ISt -> XSt -> Prop :=
+  fun (k : Nat) (M : X86Mem) (sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (s : ISt) (x : XSt) =>
+    Ex XSt (fun (y : XSt) => And (GbSh k M x y) (Rel u64 KBASE zero sp F m0 s y))
+theorem gb_hq1 : HQ one gbR6 := eq_refl (homeO one)
+theorem gb_hq18 : HQ u18 gbR11 := eq_refl (homeO u18)
+theorem gb_set2 {k : Nat} {x y : XSt} (d vx vy w : N) (h : GbShR k x y) (hv : Eq Nat (val vy) (gbSh k d (val vx))) :
+    GbShR k (xset x d vx) (xset (xset y d w) d vy) :=
+  fun (q : N) =>
+    bitInd (fun (z : Bit) => Eq Bit (neq q d) z -> Eq Nat (val (pick N z vy (pick N z w (xr y q)))) (gbSh k q (val (pick N z vx (xr x q)))))
+      (fun (e : Eq Bit (neq q d) yes) =>
+        @eq_subst Bit (neq d gbR6) (neq q gbR6) (fun (z : Bit) => Eq Nat (val vy) (pick Nat z (add k (val vx)) (val vx)))
+          (@eq_symm Bit (neq q gbR6) (neq d gbR6) (gb_bit_ne q d e)) hv)
+      (fun (e : Eq Bit (neq q d) no) => h q)
+      (neq q d) (eq_refl (neq q d))
+theorem gb_ld_x (x : XSt) (h : GbHit (xm x) (gbA x)) : Eq XSt (execL gbL x) (DlLd (leaT x gbR6) (gbA x) (phys (xm x) (gbA x)) gbR11) :=
+  @eq_trans XSt (execL gbL x) (xexec1 (xld gbR11 T) (leaT x gbR6)) (DlLd (leaT x gbR6) (gbA x) (phys (xm x) (gbA x)) gbR11)
+    (ex_lea2 gbR6 (xld gbR11 T) x) (gb_load (leaT x gbR6) T gbR11 (gbA x) (eq_refl (gbA x)) h)
+# Address arithmetic: the low word address is the shadow address minus KBASE.
+theorem gb_addr (K r a g : Nat) (hk : Eq Nat (val KBASE) (mul u8 K)) (ea : Eq Nat a (add K r)) (eg : Eq Nat g zero) :
+    Eq Nat (add g (mul u8 r)) (natSub (gaddr zero a) (val KBASE)) :=
+  @eq_subst Nat (mul u8 K) (val KBASE) (fun (z : Nat) => Eq Nat (add g (mul u8 r)) (natSub (gaddr zero a) z)) (@eq_symm Nat (val KBASE) (mul u8 K) hk)
+  (@eq_subst Nat (add K r) a (fun (z : Nat) => Eq Nat (add g (mul u8 r)) (natSub (gaddr zero z) (mul u8 K))) (@eq_symm Nat a (add K r) ea)
+  (@eq_subst Nat zero g (fun (z : Nat) => Eq Nat (add z (mul u8 r)) (natSub (gaddr zero (add K r)) (mul u8 K))) (@eq_symm Nat g zero eg)
+    (@eq_trans Nat (add zero (mul u8 r)) (mul u8 r) (natSub (add zero (mul u8 (add K r))) (mul u8 K)) (zero_add (mul u8 r))
+      (@eq_trans Nat (mul u8 r) (natSub (add (mul u8 K) (mul u8 r)) (mul u8 K)) (natSub (add zero (mul u8 (add K r))) (mul u8 K))
+        (@eq_symm Nat (natSub (add (mul u8 K) (mul u8 r)) (mul u8 K)) (mul u8 r) (add_sub_left (mul u8 K) (mul u8 r)))
+        (@eq_congr Nat Nat (add (mul u8 K) (mul u8 r)) (add zero (mul u8 (add K r))) (fun (z : Nat) => natSub z (mul u8 K))
+          (@eq_trans Nat (add (mul u8 K) (mul u8 r)) (mul u8 (add K r)) (add zero (mul u8 (add K r)))
+            (@eq_symm Nat (mul u8 (add K r)) (add (mul u8 K) (mul u8 r)) (mul_add_r u8 K r))
+            (@eq_symm Nat (add zero (mul u8 (add K r))) (mul u8 (add K r)) (zero_add (mul u8 (add K r))))))))))
+theorem gb_aval {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {x y : XSt}
+    (hk : Eq Nat (val KBASE) (mul u8 K)) (sh : GbSh K M x y) (hR : Rel u64 KBASE zero sp F m0 s y) (gpx : Eq Nat (val (xr x GP)) zero) :
+    Eq Nat (val (gbA x)) (natSub (gaddr zero (val (iregs s one))) (val KBASE)) :=
+  @eq_trans Nat (val (gbA x)) (add (val (xr x GP)) (val (nmul N8 (xr x gbR6)))) (natSub (gaddr zero (val (iregs s one))) (val KBASE))
+    (nadd_sound (xr x GP) (nmul N8 (xr x gbR6)))
+    (@eq_subst Nat (mul u8 (val (xr x gbR6))) (val (nmul N8 (xr x gbR6))) (fun (z : Nat) => Eq Nat (add (val (xr x GP)) z) (natSub (gaddr zero (val (iregs s one))) (val KBASE)))
+      (@eq_symm Nat (val (nmul N8 (xr x gbR6))) (mul u8 (val (xr x gbR6))) (nmul_sound N8 (xr x gbR6)))
+      (gb_addr K (val (xr x gbR6)) (val (iregs s one)) (val (xr x GP)) hk
+        (@eq_trans Nat (val (iregs s one)) (val (xr y gbR6)) (add K (val (xr x gbR6)))
+          (@eq_symm Nat (val (xr y gbR6)) (val (iregs s one)) (r_reg hR one gbR6 gb_hq1)) (@gb_r K M x y sh gbR6))
+        gpx))
+def gbY3 : XSt -> XSt -> XSt := fun (x y : XSt) => xset (xset (leaT y gbR6) T (gbA x)) gbR11 (gbV y)
+def gbX2 : XSt -> XSt := fun (x : XSt) => xset (xset x T (gbA x)) gbR11 (mmem (xm x) (phys (xm x) (gbA x)))
+theorem gb_ld_sh {K : Nat} {M : X86Mem} {x y : XSt} (sh : GbSh K M x y) (vx : Eq Nat (val (gbV y)) (val (mmem (xm x) (phys (xm x) (gbA x))))) :
+    GbShR K (gbX2 x) (gbY3 x y) :=
+  @gb_set K (xset x T (gbA x)) (xset (leaT y gbR6) T (gbA x)) gbR11 (mmem (xm x) (phys (xm x) (gbA x))) (gbV y)
+    (@gb_set2 K x y T (gbA x) (gbA x) (nadd (xr y GP) (nmul N8 (xr y gbR6))) (@gb_r K M x y sh) (eq_refl (val (gbA x)))) vx
+theorem gb_dl_r (x : XSt) (q : N) : Eq N (xr (DlLd (leaT x gbR6) (gbA x) (phys (xm x) (gbA x)) gbR11) q) (xr (gbX2 x) q) :=
+  eq_refl (xr (gbX2 x) q)
+theorem gb_shr_ext {k : Nat} {x x2 y : XSt} (e : forall (q : N), Eq N (xr x q) (xr x2 q)) (h : GbShR k x y) : GbShR k x2 y :=
+  fun (q : N) => @eq_subst N (xr x q) (xr x2 q) (fun (z : N) => Eq Nat (val (xr y q)) (gbSh k q (val z))) (e q) (h q)
+theorem gb_ld_rel {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {x y : XSt} (hR : Rel u64 KBASE zero sp F m0 s y)
+    (hs : Win u64 KBASE zero F (val (iregs s one))) (vm : Eq Nat (val (gbV y)) (val (ismem s (val (iregs s one))))) :
+    Rel u64 KBASE zero sp F m0 (iexecB (ld u18 one) s) (gbY3 x y) :=
+  @rel_ival u64 KBASE zero sp F m0 s (gbY3 x y) u18 (gbV y) (ismem s (val (iregs s one)))
+    (@rel_set u64 KBASE zero sp F m0 s (xset (leaT y gbR6) T (gbA x)) u18 gbR11 (gbV y)
+      (@rel_congr u64 KBASE zero sp F m0 s (leaT y gbR6) (xset (leaT y gbR6) T (gbA x)) (@lea_rel u64 KBASE zero sp F m0 s y gbR6 hR)
+        (keepR_T (leaT y gbR6) (gbA x)) (eq_refl (mmem (xm y))) (eq_refl (cpl (xm y))))
+      gb_hq18
+      (@eq_subst Nat (val (ismem s (val (iregs s one)))) (val (gbV y)) (fun (z : Nat) => Lt z (pow2 u64))
+        (@eq_symm Nat (val (gbV y)) (val (ismem s (val (iregs s one)))) vm) (r_mword hR (val (iregs s one)) hs)))
+    vm
+def gbDl : XSt -> XSt := fun (x : XSt) => DlLd (leaT x gbR6) (gbA x) (phys (xm x) (gbA x)) gbR11
+def GbLdR : Nat -> X86Mem -> Nat -> (Nat -> Prop) -> (N -> N) -> ISt -> XSt -> Prop :=
+  fun (K : Nat) (M : X86Mem) (sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (s : ISt) (x2 : XSt) =>
+    GbOut K M sp F m0 (iexecB (ld u18 one) s) x2
+theorem gb_ld_core {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {x y : XSt}
+    (sh : GbSh K M x y) (hR : Rel u64 KBASE zero sp F m0 s y) (hs : Win u64 KBASE zero F (val (iregs s one)))
+    (vm : Eq Nat (val (gbV y)) (val (ismem s (val (iregs s one))))) (vx : Eq Nat (val (gbV y)) (val (mmem (xm x) (phys (xm x) (gbA x))))) :
+    GbLdR K M sp F m0 s (gbDl x) :=
+  fun (Q : Prop) (kq : forall (y2 : XSt), And (GbSh K M (gbDl x) y2) (Rel u64 KBASE zero sp F m0 (iexecB (ld u18 one) s) y2) -> Q) =>
+    kq (gbY3 x y) (@and_intro (GbSh K M (gbDl x) (gbY3 x y)) (Rel u64 KBASE zero sp F m0 (iexecB (ld u18 one) s) (gbY3 x y))
+      (@gb_mksh K M (gbDl x) (gbY3 x y)
+        (@gb_shr_ext K (gbX2 x) (gbDl x) (gbY3 x y) (fun (q : N) => @eq_symm N (xr (gbDl x) q) (xr (gbX2 x) q) (gb_dl_r x q)) (@gb_ld_sh K M x y sh vx))
+        (@gb_cf K M x y sh) (@gb_zf K M x y sh) (@gb_m K M x y sh) (@gb_cpl K M x y sh))
+      (@gb_ld_rel sp F m0 s x y hR hs vm))
+theorem gb_ld {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {x y : XSt}
+    (hk : Eq Nat (val KBASE) (mul u8 K)) (sh : GbSh K M x y) (hR : Rel u64 KBASE zero sp F m0 s y) (gpx : Eq Nat (val (xr x GP)) zero)
+    (hs : Win u64 KBASE zero F (val (iregs s one))) (dat : GbData F M x) :
+    And (GbLdR K M sp F m0 s (execL gbL x)) (GbFx x (execL gbL x)) :=
+  (fun (eP : Eq Nat (val (ldPa y gbR6)) (natSub (gaddr zero (val (iregs s one))) (val KBASE))) =>
+  dat (val (iregs s one)) hs (gbA x) (ldPa y gbR6) (@gb_aval K M sp F m0 s x y hk sh hR gpx) eP
+    (And (GbLdR K M sp F m0 s (execL gbL x)) (GbFx x (execL gbL x)))
+    (fun (hit : GbHit (xm x) (gbA x)) (dv : Eq Nat (val (mmem (xm x) (phys (xm x) (gbA x)))) (val (M (ldPa y gbR6)))) =>
+      @eq_subst XSt (gbDl x) (execL gbL x) (fun (z : XSt) => And (GbLdR K M sp F m0 s z) (GbFx x z))
+        (@eq_symm XSt (execL gbL x) (gbDl x) (gb_ld_x x hit))
+        (@and_intro (GbLdR K M sp F m0 s (gbDl x)) (GbFx x (gbDl x))
+          (@gb_ld_core K M sp F m0 s x y sh hR hs (r_mem hR (val (iregs s one)) hs (ldPa y gbR6) eP)
+            (@eq_trans Nat (val (gbV y)) (val (M (ldPa y gbR6))) (val (mmem (xm x) (phys (xm x) (gbA x))))
+              (@eq_congr X86Mem Nat (mmem (xm y)) M (fun (f : X86Mem) => val (f (ldPa y gbR6))) (@gb_m K M x y sh))
+              (@eq_symm Nat (val (mmem (xm x) (phys (xm x) (gbA x)))) (val (M (ldPa y gbR6))) dv)))
+          (gb_fx_refl x))))
+  (@lea_pa u64 KBASE zero sp F m0 s y one gbR6 (eq_refl KBASE) hR gb_hq1 hs)
