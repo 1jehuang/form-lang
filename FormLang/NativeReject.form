@@ -1,0 +1,290 @@
+import NativeLoop
+
+# Port of FormLang/Stage2/NativeReject.lean, part 1: failure behavior of the
+# production record loop (the actual dispatchStmt/bodyStmt of NativeRuntime) for
+# an invalid four-word record following any supported prefix. No condition on
+# the words after the invalid record.
+# accepted (Lean) is the Bit predicate nrjAcc; Invalid m p is nrjAcc = no.
+# reject_loop here assumes only base + 4 <= output cursor for the invalid record,
+# which Lean's sep (r1 + 4*r10 <= r2 with |bs| < r10) implies, so it is stronger.
+# OPEN in Form (part 2): accepted_iff, classify, translator_rejects, total.
+
+def nrjZ : Nat -> Bit := fun (n : Nat) => natRec (fun (k : Nat) => Bit) yes (fun (k : Nat) (r : Bit) => no) n
+def nrjLi : Nat -> Nat -> Nat -> Bit := fun (a b c : Nat) => andB (leb a nc26) (andB (leb b nc2047) (nrjZ c))
+def nrjL3 : Nat -> Nat -> Nat -> Bit := fun (a b c : Nat) => andB (leb a nc26) (andB (leb b nc26) (leb c nc26))
+def nrjL2 : Nat -> Nat -> Nat -> Bit := fun (a b c : Nat) => andB (leb a nc26) (andB (leb b nc26) (nrjZ c))
+def nrjFe : Nat -> Nat -> Nat -> Bit := fun (a b c : Nat) => andB (nrjZ a) (andB (nrjZ b) (nrjZ c))
+def nrjA5 : Nat -> Nat -> Nat -> Nat -> Bit := fun (k a b c : Nat) => natRec (fun (j : Nat) => Bit) (nrjFe a b c) (fun (j : Nat) (r : Bit) => no) k
+def nrjA4 : Nat -> Nat -> Nat -> Nat -> Bit := fun (k a b c : Nat) => natRec (fun (j : Nat) => Bit) (nrjL2 a b c) (fun (j : Nat) (r : Bit) => nrjA5 j a b c) k
+def nrjA3 : Nat -> Nat -> Nat -> Nat -> Bit := fun (k a b c : Nat) => natRec (fun (j : Nat) => Bit) (nrjL2 a b c) (fun (j : Nat) (r : Bit) => nrjA4 j a b c) k
+def nrjA2 : Nat -> Nat -> Nat -> Nat -> Bit := fun (k a b c : Nat) => natRec (fun (j : Nat) => Bit) (nrjL3 a b c) (fun (j : Nat) (r : Bit) => nrjA3 j a b c) k
+def nrjA1 : Nat -> Nat -> Nat -> Nat -> Bit := fun (k a b c : Nat) => natRec (fun (j : Nat) => Bit) (nrjL3 a b c) (fun (j : Nat) (r : Bit) => nrjA2 j a b c) k
+def nrjAcc : Nat -> Nat -> Nat -> Nat -> Bit := fun (op a b c : Nat) => natRec (fun (j : Nat) => Bit) (nrjLi a b c) (fun (j : Nat) (r : Bit) => nrjA1 j a b c) op
+
+# Invalid (Lean): out-of-range registers, noncanonical padding, long constants and unknown opcodes.
+def Invalid : Heap -> Nat -> Prop := fun (m : Heap) (p : Nat) => Eq Bit (nrjAcc (m p) (m (add p one)) (m (add p two)) (m (add p three))) no
+
+# Failed (Lean): memory and cursors untouched, counter cleared, failure flag set.
+def nrjF : MSt -> MSt -> Prop := fun (s0 v : MSt) => And (Eq Heap (smem v) (smem s0)) (And (Eq Nat (sregs v two) (sregs s0 two))
+  (And (Eq Nat (sregs v one) (sregs s0 one)) (And (Eq Nat (sregs v nTen) zero) (Eq Nat (sregs v nTwelve) one))))
+theorem nrj_rej (s0 t : MSt) (hp : nrPre s0 t) : nrjF s0 (brun rejectStmt t) :=
+  @and_intro (Eq Heap (smem t) (smem s0)) (And (Eq Nat (sregs t two) (sregs s0 two)) (And (Eq Nat (sregs t one) (sregs s0 one)) (And (Eq Nat zero zero) (Eq Nat one one))))
+    (nr_pre_m s0 t hp)
+  (@and_intro (Eq Nat (sregs t two) (sregs s0 two)) (And (Eq Nat (sregs t one) (sregs s0 one)) (And (Eq Nat zero zero) (Eq Nat one one)))
+    (nr_pre_r s0 t hp two (nr_keep_i two (eq_refl no) (eq_refl no) (eq_refl no)))
+  (@and_intro (Eq Nat (sregs t one) (sregs s0 one)) (And (Eq Nat zero zero) (Eq Nat one one))
+    (nr_pre_r s0 t hp one (nr_keep_i one (eq_refl no) (eq_refl no) (eq_refl no)))
+  (@and_intro (Eq Nat zero zero) (Eq Nat one one) (eq_refl zero) (eq_refl one))))
+
+# Bit and arithmetic helpers.
+theorem nrj_lebno (x L : Nat) (h : Eq Bit (leb x L) no) : Eq Nat (natSub (succ L) x) zero :=
+  sub_eq_zero x (succ L) (lt_or_le L x (Lt L x) (fun (y : Lt L x) => y) (fun (g : Le x L) => holds_no (@eq_subst Bit (leb x L) no (fun (c : Bit) => Holds c) h g) (Lt L x)))
+theorem nrj_and_r (a R : Bit) (ha : Eq Bit a yes) (h : Eq Bit (andB a R) no) : Eq Bit R no :=
+  @eq_subst Bit a yes (fun (x : Bit) => Eq Bit (andB x R) no) ha h
+theorem nrj_zyes : forall (n : Nat), Eq Bit (nrjZ n) yes -> Eq Nat n zero :=
+  natInd (fun (n : Nat) => Eq Bit (nrjZ n) yes -> Eq Nat n zero) (fun (h : Eq Bit yes yes) => eq_refl zero)
+    (fun (k : Nat) (ih : Eq Bit (nrjZ k) yes -> Eq Nat k zero) (h : Eq Bit no yes) => @no_yes_false (Eq Nat (succ k) zero) h)
+theorem nrj_zno (n : Nat) (h : Eq Bit (nrjZ n) no) : Not (Eq Nat n zero) :=
+  fun (z : Eq Nat n zero) => yes_ne_no (@eq_subst Nat n zero (fun (x : Nat) => Eq Bit (nrjZ x) no) z h) Falsity
+theorem nrj_b8 (r L : Nat) (s : MSt) (h9 : nrB fmNine r) (h : Eq Bit (leb (sregs s r) L) no) : Eq Nat (sregs (nrBs r L s) eight) zero :=
+  @eq_trans Nat (natSub (succ L) (upd (sregs s) fmNine (succ L) r)) (natSub (succ L) (sregs s r)) zero
+    (@eq_congr Nat Nat (upd (sregs s) fmNine (succ L) r) (sregs s r) (fun (x : Nat) => natSub (succ L) x) (ne_upd_ne (sregs s) fmNine (succ L) r h9))
+    (nrj_lebno (sregs s r) L h)
+
+# Control transformers: a failed check runs rejectStmt.
+theorem nrj_bnd (G : MSt -> Prop) (r L : Nat) (y : Stmt) (s : MSt) (h9 : nrB fmNine r) (R : Bit) (bad : Eq Bit (andB (leb (sregs s r) L) R) no)
+    (ok : Eq Bit R no -> G (brun y (nrBs r L s))) (fl : G (brun rejectStmt (nrBs r L s))) : G (brun (boundedStmt r L y) s) :=
+  bitInd (fun (b : Bit) => Eq Bit (leb (sregs s r) L) b -> G (brun (boundedStmt r L y) s))
+    (fun (e : Eq Bit (leb (sregs s r) L) yes) => tr_bounded G r L y s h9 e (ok (nrj_and_r (leb (sregs s r) L) R e bad)))
+    (fun (e : Eq Bit (leb (sregs s r) L) no) => tr_z G eight rejectStmt y (nrBs r L s) (nrj_b8 r L s h9 e) fl)
+    (leb (sregs s r) L) (eq_refl (leb (sregs s r) L))
+theorem nrj_bndL (G : MSt -> Prop) (r L : Nat) (y : Stmt) (s : MSt) (h9 : nrB fmNine r) (bad : Eq Bit (leb (sregs s r) L) no)
+    (fl : G (brun rejectStmt (nrBs r L s))) : G (brun (boundedStmt r L y) s) :=
+  tr_z G eight rejectStmt y (nrBs r L s) (nrj_b8 r L s h9 bad) fl
+theorem nrj_can (G : MSt -> Prop) (r : Nat) (y : Stmt) (s : MSt) (R : Bit) (bad : Eq Bit (andB (nrjZ (sregs s r)) R) no)
+    (ok : Eq Bit R no -> G (brun y s)) (fl : G (brun rejectStmt s)) : G (brun (canonicalStmt r y) s) :=
+  bitInd (fun (b : Bit) => Eq Bit (nrjZ (sregs s r)) b -> G (brun (canonicalStmt r y) s))
+    (fun (e : Eq Bit (nrjZ (sregs s r)) yes) => tr_z G r y rejectStmt s (nrj_zyes (sregs s r) e) (ok (nrj_and_r (nrjZ (sregs s r)) R e bad)))
+    (fun (e : Eq Bit (nrjZ (sregs s r)) no) => tr_nz G r y rejectStmt s (nrj_zno (sregs s r) e) fl)
+    (nrjZ (sregs s r)) (eq_refl (nrjZ (sregs s r)))
+theorem nrj_canL (G : MSt -> Prop) (r : Nat) (y : Stmt) (s : MSt) (bad : Eq Bit (nrjZ (sregs s r)) no) (fl : G (brun rejectStmt s)) : G (brun (canonicalStmt r y) s) :=
+  tr_nz G r y rejectStmt s (nrj_zno (sregs s r) bad) fl
+
+# reject_three, reject_two, reject_fence (Lean).
+theorem nrj_three (s0 s : MSt) (cs : NcCL) (hp : nrPre s0 s) (bad : Eq Bit (nrjL3 (sregs s four) (sregs s five) (sregs s six)) no) : nrjF s0 (brun (threeStmt cs) s) :=
+  nrj_bnd (nrjF s0) four nc26 (boundedStmt five nc26 (boundedStmt six nc26 (emitChunksStmt cs))) s (eq_refl no) (andB (leb (sregs s five) nc26) (leb (sregs s six) nc26)) bad
+    (fun (b5 : Eq Bit (andB (leb (sregs s five) nc26) (leb (sregs s six) nc26)) no) =>
+      nrj_bnd (nrjF s0) five nc26 (boundedStmt six nc26 (emitChunksStmt cs)) (nrBs four nc26 s) (eq_refl no) (leb (sregs s six) nc26) b5
+        (fun (b6 : Eq Bit (leb (sregs s six) nc26) no) =>
+          nrj_bndL (nrjF s0) six nc26 (emitChunksStmt cs) (nrBs five nc26 (nrBs four nc26 s)) (eq_refl no) b6
+            (nrj_rej s0 (nrBs six nc26 (nrBs five nc26 (nrBs four nc26 s)))
+              (nr_pre_bs s0 (nrBs five nc26 (nrBs four nc26 s)) six nc26 (nr_pre_bs s0 (nrBs four nc26 s) five nc26 (nr_pre_bs s0 s four nc26 hp)))))
+        (nrj_rej s0 (nrBs five nc26 (nrBs four nc26 s)) (nr_pre_bs s0 (nrBs four nc26 s) five nc26 (nr_pre_bs s0 s four nc26 hp))))
+    (nrj_rej s0 (nrBs four nc26 s) (nr_pre_bs s0 s four nc26 hp))
+theorem nrj_two (s0 s : MSt) (cs : NcCL) (L : Nat) (hp : nrPre s0 s) (bad : Eq Bit (andB (leb (sregs s four) nc26) (andB (leb (sregs s five) L) (nrjZ (sregs s six)))) no) :
+    nrjF s0 (brun (boundedStmt four nc26 (boundedStmt five L (canonicalStmt six (emitChunksStmt cs)))) s) :=
+  nrj_bnd (nrjF s0) four nc26 (boundedStmt five L (canonicalStmt six (emitChunksStmt cs))) s (eq_refl no) (andB (leb (sregs s five) L) (nrjZ (sregs s six))) bad
+    (fun (b5 : Eq Bit (andB (leb (sregs s five) L) (nrjZ (sregs s six))) no) =>
+      nrj_bnd (nrjF s0) five L (canonicalStmt six (emitChunksStmt cs)) (nrBs four nc26 s) (eq_refl no) (nrjZ (sregs s six)) b5
+        (fun (b6 : Eq Bit (nrjZ (sregs s six)) no) =>
+          nrj_canL (nrjF s0) six (emitChunksStmt cs) (nrBs five L (nrBs four nc26 s)) b6
+            (nrj_rej s0 (nrBs five L (nrBs four nc26 s)) (nr_pre_bs s0 (nrBs four nc26 s) five L (nr_pre_bs s0 s four nc26 hp))))
+        (nrj_rej s0 (nrBs five L (nrBs four nc26 s)) (nr_pre_bs s0 (nrBs four nc26 s) five L (nr_pre_bs s0 s four nc26 hp))))
+    (nrj_rej s0 (nrBs four nc26 s) (nr_pre_bs s0 s four nc26 hp))
+theorem nrj_fence (s0 s : MSt) (hp : nrPre s0 s) (bad : Eq Bit (nrjFe (sregs s four) (sregs s five) (sregs s six)) no) : nrjF s0 (brun nrFenceS s) :=
+  nrj_can (nrjF s0) four (canonicalStmt five (canonicalStmt six (emitChunksStmt ncFenceChunks))) s (andB (nrjZ (sregs s five)) (nrjZ (sregs s six))) bad
+    (fun (b5 : Eq Bit (andB (nrjZ (sregs s five)) (nrjZ (sregs s six))) no) =>
+      nrj_can (nrjF s0) five (canonicalStmt six (emitChunksStmt ncFenceChunks)) s (nrjZ (sregs s six)) b5
+        (fun (b6 : Eq Bit (nrjZ (sregs s six)) no) => nrj_canL (nrjF s0) six (emitChunksStmt ncFenceChunks) s b6 (nrj_rej s0 s hp))
+        (nrj_rej s0 s hp))
+    (nrj_rej s0 s hp)
+
+# reject_dispatch (Lean), one lemma per opcode path.
+def nrjQ : MSt -> Nat -> Prop := fun (s : MSt) (n : Nat) =>
+  Eq Nat (sregs s three) n -> Eq Bit (nrjAcc n (sregs s four) (sregs s five) (sregs s six)) no -> nrjF s (brun dispatchStmt s)
+theorem nrj_d0 (s : MSt) : nrjQ s zero :=
+  fun (h : Eq Nat (sregs s three) zero) (bad : Eq Bit (nrjLi (sregs s four) (sregs s five) (sregs s six)) no) =>
+    tr_z (nrjF s) three nrLiS nrE0S s h (nrj_two s s ncLiChunks nc2047 (nr_pre_refl s) bad)
+theorem nrj_d1 (s : MSt) : nrjQ s one :=
+  fun (h : Eq Nat (sregs s three) one) (bad : Eq Bit (nrjL3 (sregs s four) (sregs s five) (sregs s six)) no) =>
+    tr_nz (nrjF s) three nrLiS nrE0S s (nr_nz_succ (sregs s three) zero h)
+    (tr_z (nrjF s) three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s) (@eq_congr Nat Nat (sregs s three) one nrSub1 h)
+      (nrj_three s (nrE1 s) ncAddChunks (nr_pre_e1 s) bad))
+theorem nrj_d2 (s : MSt) : nrjQ s two :=
+  fun (h : Eq Nat (sregs s three) two) (bad : Eq Bit (nrjL3 (sregs s four) (sregs s five) (sregs s six)) no) =>
+    tr_nz (nrjF s) three nrLiS nrE0S s (nr_nz_succ (sregs s three) one h)
+    (tr_nz (nrjF s) three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s) (nr_nz_succ (sregs (nrE1 s) three) zero (@eq_congr Nat Nat (sregs s three) two nrSub1 h))
+    (tr_z (nrjF s) three (threeStmt ncSubChunks) (nrDec nrT3S) (nrE2 s) (@eq_congr Nat Nat (sregs s three) two (fun (x : Nat) => nrSub1 (nrSub1 x)) h)
+      (nrj_three s (nrE2 s) ncSubChunks (nr_pre_e2 s) bad)))
+theorem nrj_d3 (s : MSt) : nrjQ s three :=
+  fun (h : Eq Nat (sregs s three) three) (bad : Eq Bit (nrjL2 (sregs s four) (sregs s five) (sregs s six)) no) =>
+    nr_path3 (nrjF s) s h (nrj_two s (nrE3 s) ncLdChunks nc26 (nr_pre_e3 s) bad)
+theorem nrj_d4 (s : MSt) : nrjQ s four :=
+  fun (h : Eq Nat (sregs s three) four) (bad : Eq Bit (nrjL2 (sregs s four) (sregs s five) (sregs s six)) no) =>
+    nr_path4 (nrjF s) s h (nrj_two s (nrE4 s) ncStChunks nc26 (nr_pre_e4 s) bad)
+theorem nrj_d5 (s : MSt) : nrjQ s five :=
+  fun (h : Eq Nat (sregs s three) five) (bad : Eq Bit (nrjFe (sregs s four) (sregs s five) (sregs s six)) no) =>
+    nr_path5 (nrjF s) s h (nrj_fence s (nrE5 s) (nr_pre_d s (nrE4 s) (nr_pre_e4 s)) bad)
+theorem nrj_d6 (s : MSt) (k : Nat) : nrjQ s (succ (succ (succ (succ (succ (succ k)))))) :=
+  fun (h : Eq Nat (sregs s three) (succ (succ (succ (succ (succ (succ k))))))) (bad : Eq Bit no no) =>
+  tr_nz (nrjF s) three nrLiS nrE0S s (nr_nz_succ (sregs s three) (succ (succ (succ (succ (succ k))))) h)
+  (tr_nz (nrjF s) three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s)
+    (nr_nz_succ (sregs (nrE1 s) three) (succ (succ (succ (succ k)))) (@eq_congr Nat Nat (sregs s three) (succ (succ (succ (succ (succ (succ k)))))) nrSub1 h))
+  (tr_nz (nrjF s) three (threeStmt ncSubChunks) (nrDec nrT3S) (nrE2 s)
+    (nr_nz_succ (sregs (nrE2 s) three) (succ (succ (succ k))) (@eq_congr Nat Nat (sregs s three) (succ (succ (succ (succ (succ (succ k)))))) (fun (x : Nat) => nrSub1 (nrSub1 x)) h))
+  (tr_nz (nrjF s) three (twoStmt ncLdChunks) (nrDec nrT4S) (nrE3 s)
+    (nr_nz_succ (sregs (nrE3 s) three) (succ (succ k)) (@eq_congr Nat Nat (sregs s three) (succ (succ (succ (succ (succ (succ k)))))) (fun (x : Nat) => nrSub1 (nrSub1 (nrSub1 x))) h))
+  (tr_nz (nrjF s) three (twoStmt ncStChunks) (nrDec nrT5S) (nrE4 s)
+    (nr_nz_succ (sregs (nrE4 s) three) (succ k) (@eq_congr Nat Nat (sregs s three) (succ (succ (succ (succ (succ (succ k)))))) (fun (x : Nat) => nrSub1 (nrSub1 (nrSub1 (nrSub1 x)))) h))
+  (tr_nz (nrjF s) three nrFenceS rejectStmt (nrE5 s)
+    (nr_nz_succ (sregs (nrE5 s) three) k (@eq_congr Nat Nat (sregs s three) (succ (succ (succ (succ (succ (succ k)))))) (fun (x : Nat) => nrSub1 (nrSub1 (nrSub1 (nrSub1 (nrSub1 x))))) h))
+    (nrj_rej s (nrE5 s) (nr_pre_d s (nrE4 s) (nr_pre_e4 s))))))))
+theorem nrj_disp (s : MSt) (n : Nat) : nrjQ s n :=
+  nat_cases n (nrjQ s) (nrj_d0 s) (fun (n1 : Nat) =>
+  nat_cases n1 (fun (j : Nat) => nrjQ s (succ j)) (nrj_d1 s) (fun (n2 : Nat) =>
+  nat_cases n2 (fun (j : Nat) => nrjQ s (succ (succ j))) (nrj_d2 s) (fun (n3 : Nat) =>
+  nat_cases n3 (fun (j : Nat) => nrjQ s (succ (succ (succ j)))) (nrj_d3 s) (fun (n4 : Nat) =>
+  nat_cases n4 (fun (j : Nat) => nrjQ s (succ (succ (succ (succ j))))) (nrj_d4 s) (fun (n5 : Nat) =>
+  nat_cases n5 (fun (j : Nat) => nrjQ s (succ (succ (succ (succ (succ j)))))) (nrj_d5 s) (fun (k : Nat) => nrj_d6 s k))))))
+theorem reject_dispatch (s : MSt) (bad : Eq Bit (nrjAcc (sregs s three) (sregs s four) (sregs s five) (sregs s six)) no) : nrjF s (brun dispatchStmt s) :=
+  nrj_disp s (sregs s three) (eq_refl (sregs s three)) bad
+
+# bad_body (Lean): an invalid record at the cursor fails the body.
+theorem nrj_dec (A B C E : Prop) (x : Nat) (h : And A (And B (And C (And (Eq Nat x zero) E)))) : And A (And B (And C (And (Eq Nat (natSub x one) zero) E))) :=
+  h (And A (And B (And C (And (Eq Nat (natSub x one) zero) E)))) (fun (a : A) (r : And B (And C (And (Eq Nat x zero) E))) =>
+  r (And A (And B (And C (And (Eq Nat (natSub x one) zero) E)))) (fun (b : B) (r2 : And C (And (Eq Nat x zero) E)) =>
+  r2 (And A (And B (And C (And (Eq Nat (natSub x one) zero) E)))) (fun (c : C) (r3 : And (Eq Nat x zero) E) =>
+  r3 (And A (And B (And C (And (Eq Nat (natSub x one) zero) E)))) (fun (z : Eq Nat x zero) (e : E) =>
+    @and_intro A (And B (And C (And (Eq Nat (natSub x one) zero) E))) a
+    (@and_intro B (And C (And (Eq Nat (natSub x one) zero) E)) b
+    (@and_intro C (And (Eq Nat (natSub x one) zero) E) c
+    (@and_intro (Eq Nat (natSub x one) zero) E (@eq_congr Nat Nat x zero (fun (y : Nat) => natSub y one) z) e)))))))
+def nrjBB : MSt -> MSt -> Prop := fun (s v : MSt) => nlPost (smem s) (sregs s two) (sregs s one) one nil four v
+def nrjW : MSt -> MSt := fun (s : MSt) => brun dispatchStmt (brun readStmt s)
+theorem nrj_bb1 (s : MSt) (bad : Invalid (smem s) (sregs s one)) : nrjF (brun readStmt s) (nrjW s) := reject_dispatch (brun readStmt s) bad
+theorem nrj_bb2 (s w : MSt) (h : nrjF (brun readStmt s) w) : nrjBB s (brun decStmt w) :=
+  nrj_dec (Eq Heap (smem w) (smem s)) (Eq Nat (sregs w two) (sregs s two)) (Eq Nat (sregs w one) (add (sregs s one) four))
+    (Eq Nat (sregs w nTwelve) one) (sregs w nTen) h
+theorem bad_body (s : MSt) (bad : Invalid (smem s) (sregs s one)) : nrjBB s (brun bodyStmt s) :=
+  @eq_subst MSt (brun decStmt (nrjW s)) (brun bodyStmt s) (nrjBB s) (@eq_symm MSt (brun bodyStmt s) (brun decStmt (nrjW s)) (body_eq s))
+    (nrj_bb2 s (nrjW s) (nrj_bb1 s bad))
+
+# reject_loop (Lean): the first invalid record stops the loop after the supported prefix.
+def nrjLP : List Basic -> MSt -> MSt -> Prop := fun (bs : List Basic) (s : MSt) =>
+  nlPost (smem s) (sregs s two) (sregs s one) one (nativeWords bs) (add four (nrIL bs))
+def nrjLH : List Basic -> MSt -> Prop := fun (bs : List Basic) (s : MSt) =>
+  And (Input bs (smem s) (sregs s one)) (And (Lt (length Basic bs) (sregs s nTen))
+  (And (Le (add (add (sregs s one) (nrIL bs)) four) (sregs s two)) (Invalid (smem s) (add (sregs s one) (nrIL bs)))))
+def nrjLC : List Basic -> Prop := fun (bs : List Basic) => AllSup bs -> forall (s : MSt), nrjLH bs s -> nlRuns (swhile nTen bodyStmt) s (nrjLP bs s)
+
+theorem nrj_nz (n : Nat) (h : Lt zero n) : Not (Eq Nat n zero) :=
+  fun (z : Eq Nat n zero) => holds_no (@eq_subst Nat n zero (fun (x : Nat) => Lt zero x) z h) Falsity
+theorem nrj_lt_pred (a n : Nat) : Lt (succ a) n -> Lt a (natSub n one) :=
+  nat_cases n (fun (j : Nat) => Lt (succ a) j -> Lt a (natSub j one))
+    (fun (h : Lt (succ a) zero) => holds_no h (Lt a (natSub zero one)))
+    (fun (j : Nat) (h : Lt (succ a) (succ j)) => h)
+theorem nrj_q4 (A B C D G : Prop) (h : And A (And B (And C D))) (k : A -> B -> C -> D -> G) : G :=
+  h G (fun (a : A) (r : And B (And C D)) => r G (fun (b : B) (r2 : And C D) => r2 G (fun (c : C) (d : D) => k a b c d)))
+theorem nrj_q5 (A B C D E G : Prop) (h : And A (And B (And C (And D E)))) (k : A -> B -> C -> D -> G) : G :=
+  h G (fun (a : A) (r : And B (And C (And D E))) => nrj_q4 B C D E G r (fun (b : B) (c : C) (d : D) (e : E) => k a b c d))
+
+theorem nrj_loop_nil : nrjLC (nilL Basic) :=
+  fun (ok : Truth) (s : MSt) (h : nrjLH (nilL Basic) s) =>
+  nrj_q4 Truth (Lt zero (sregs s nTen)) (Le (add (sregs s one) four) (sregs s two)) (Invalid (smem s) (sregs s one))
+    (nlRuns (swhile nTen bodyStmt) s (nrjLP (nilL Basic) s)) h
+  (fun (hin : Truth) (more : Lt zero (sregs s nTen)) (sep : Le (add (sregs s one) four) (sregs s two)) (bad : Invalid (smem s) (sregs s one)) =>
+    nl_runs_intro (swhile nTen bodyStmt) s (brun bodyStmt s) (costAdd (costAdd (costAdd brC (bcostRun bodyStmt s)) brC) brC) (nrjLP (nilL Basic) s)
+      (@eval_w_nz nTen bodyStmt s (brun bodyStmt s) (brun bodyStmt s) (bcostRun bodyStmt s) brC (nrj_nz (sregs s nTen) more) (brun_eval bodyStmt body_branching s)
+        (@eval_w_z nTen bodyStmt (brun bodyStmt s)
+          (nrj_q5 (Eq Heap (smem (brun bodyStmt s)) (smem s)) (Eq Nat (sregs (brun bodyStmt s) two) (sregs s two)) (Eq Nat (sregs (brun bodyStmt s) one) (add (sregs s one) four))
+            (Eq Nat (sregs (brun bodyStmt s) nTen) zero) (Eq Nat (sregs (brun bodyStmt s) nTwelve) one) (Eq Nat (sregs (brun bodyStmt s) nTen) zero) (bad_body s bad)
+            (fun (a : Eq Heap (smem (brun bodyStmt s)) (smem s)) (b : Eq Nat (sregs (brun bodyStmt s) two) (sregs s two))
+                 (c : Eq Nat (sregs (brun bodyStmt s) one) (add (sregs s one) four)) (d : Eq Nat (sregs (brun bodyStmt s) nTen) zero) => d))))
+      (bad_body s bad))
+
+# Frame of the invalid record under the prefix output.
+theorem nrj_acc4 (a b c d a2 b2 c2 d2 : Nat) (ea : Eq Nat a2 a) (eb : Eq Nat b2 b) (ec : Eq Nat c2 c) (ed : Eq Nat d2 d) (h : Eq Bit (nrjAcc a b c d) no) : Eq Bit (nrjAcc a2 b2 c2 d2) no :=
+  @eq_subst Nat a a2 (fun (x : Nat) => Eq Bit (nrjAcc x b2 c2 d2) no) (@eq_symm Nat a2 a ea)
+  (@eq_subst Nat b b2 (fun (x : Nat) => Eq Bit (nrjAcc a x c2 d2) no) (@eq_symm Nat b2 b eb)
+  (@eq_subst Nat c c2 (fun (x : Nat) => Eq Bit (nrjAcc a b x d2) no) (@eq_symm Nat c2 c ec)
+  (@eq_subst Nat d d2 (fun (x : Nat) => Eq Bit (nrjAcc a b c x) no) (@eq_symm Nat d2 d ed) h)))
+theorem nrj_inv_fr (m : Heap) (p q : Nat) (ws : NList) (ha : Le (add p four) q) (bad : Invalid m p) : Invalid (writeWords m q ws) p :=
+  nrj_acc4 (m p) (m (add p one)) (m (add p two)) (m (add p three))
+    (writeWords m q ws p) (writeWords m q ws (add p one)) (writeWords m q ws (add p two)) (writeWords m q ws (add p three))
+    (writeWords_frame m q ws (add p zero) (nr_apart_fr p four q zero ws (fun (R : Prop) (f : Le (add p four) q -> R) (g : Le (add q (nrWLen ws)) p -> R) => f ha) (eq_refl yes)))
+    (writeWords_frame m q ws (add p one) (nr_apart_fr p four q one ws (fun (R : Prop) (f : Le (add p four) q -> R) (g : Le (add q (nrWLen ws)) p -> R) => f ha) (eq_refl yes)))
+    (writeWords_frame m q ws (add p two) (nr_apart_fr p four q two ws (fun (R : Prop) (f : Le (add p four) q -> R) (g : Le (add q (nrWLen ws)) p -> R) => f ha) (eq_refl yes)))
+    (writeWords_frame m q ws (add p three) (nr_apart_fr p four q three ws (fun (R : Prop) (f : Le (add p four) q -> R) (g : Le (add q (nrWLen ws)) p -> R) => f ha) (eq_refl yes)))
+    bad
+
+# The tail hypotheses at the body output v.
+theorem nrj_sepX (t : List Basic) (s : MSt) (sep : Le (add (add (sregs s one) (add four (nrIL t))) four) (sregs s two)) :
+    Le (add (add (add (sregs s one) four) (nrIL t)) four) (sregs s two) :=
+  @eq_subst Nat (add (sregs s one) (add four (nrIL t))) (add (add (sregs s one) four) (nrIL t)) (fun (z : Nat) => Le (add z four) (sregs s two))
+    (@eq_symm Nat (add (add (sregs s one) four) (nrIL t)) (add (sregs s one) (add four (nrIL t))) (add_assoc (sregs s one) four (nrIL t))) sep
+
+theorem nrj_tail (t : List Basic) (ws : NList) (s v : MSt)
+    (hmem : Eq Heap (smem v) (writeWords (smem s) (sregs s two) ws)) (hptr : Eq Nat (sregs v two) (add (sregs s two) (nrWLen ws)))
+    (hsrc : Eq Nat (sregs v one) (add (sregs s one) four)) (hleft : Eq Nat (sregs v nTen) (natSub (sregs s nTen) one))
+    (tail : Input t (smem s) (add (sregs s one) four)) (more : Lt (succ (length Basic t)) (sregs s nTen))
+    (sep : Le (add (add (sregs s one) (add four (nrIL t))) four) (sregs s two)) (bad : Invalid (smem s) (add (sregs s one) (add four (nrIL t)))) : nrjLH t v :=
+  @and_intro (Input t (smem v) (sregs v one)) (And (Lt (length Basic t) (sregs v nTen))
+    (And (Le (add (add (sregs v one) (nrIL t)) four) (sregs v two)) (Invalid (smem v) (add (sregs v one) (nrIL t)))))
+    (nl_input_tr t (writeWords (smem s) (sregs s two) ws) (smem v) (add (sregs s one) four) (sregs v one)
+      (@eq_symm Heap (smem v) (writeWords (smem s) (sregs s two) ws) hmem) (@eq_symm Nat (sregs v one) (add (sregs s one) four) hsrc)
+      (input_write t (smem s) (add (sregs s one) four) (sregs s two) ws tail
+        (fun (R : Prop) (f : Le (add (add (sregs s one) four) (nrIL t)) (sregs s two) -> R) (g : Le (add (sregs s two) (nrWLen ws)) (add (sregs s one) four) -> R) =>
+          f (le_trans (add (add (sregs s one) four) (nrIL t)) (add (add (add (sregs s one) four) (nrIL t)) four) (sregs s two)
+              (le_add_r (add (add (sregs s one) four) (nrIL t)) four) (nrj_sepX t s sep)))))
+  (@and_intro (Lt (length Basic t) (sregs v nTen)) (And (Le (add (add (sregs v one) (nrIL t)) four) (sregs v two)) (Invalid (smem v) (add (sregs v one) (nrIL t))))
+    (@eq_subst Nat (natSub (sregs s nTen) one) (sregs v nTen) (fun (z : Nat) => Lt (length Basic t) z) (@eq_symm Nat (sregs v nTen) (natSub (sregs s nTen) one) hleft)
+      (nrj_lt_pred (length Basic t) (sregs s nTen) more))
+  (@and_intro (Le (add (add (sregs v one) (nrIL t)) four) (sregs v two)) (Invalid (smem v) (add (sregs v one) (nrIL t)))
+    (@eq_subst Nat (add (sregs s one) four) (sregs v one) (fun (z : Nat) => Le (add (add z (nrIL t)) four) (sregs v two)) (@eq_symm Nat (sregs v one) (add (sregs s one) four) hsrc)
+      (@eq_subst Nat (add (sregs s two) (nrWLen ws)) (sregs v two) (fun (z : Nat) => Le (add (add (add (sregs s one) four) (nrIL t)) four) z) (@eq_symm Nat (sregs v two) (add (sregs s two) (nrWLen ws)) hptr)
+        (le_trans (add (add (add (sregs s one) four) (nrIL t)) four) (sregs s two) (add (sregs s two) (nrWLen ws)) (nrj_sepX t s sep) (le_add_r (sregs s two) (nrWLen ws)))))
+    (@eq_subst Nat (add (sregs s one) four) (sregs v one) (fun (z : Nat) => Invalid (smem v) (add z (nrIL t))) (@eq_symm Nat (sregs v one) (add (sregs s one) four) hsrc)
+      (@eq_subst Heap (writeWords (smem s) (sregs s two) ws) (smem v) (fun (z : Heap) => Invalid z (add (add (sregs s one) four) (nrIL t))) (@eq_symm Heap (smem v) (writeWords (smem s) (sregs s two) ws) hmem)
+        (nrj_inv_fr (smem s) (add (add (sregs s one) four) (nrIL t)) (sregs s two) ws (nrj_sepX t s sep)
+          (@eq_subst Nat (add (sregs s one) (add four (nrIL t))) (add (add (sregs s one) four) (nrIL t)) (fun (z : Nat) => Invalid (smem s) z)
+            (@eq_symm Nat (add (add (sregs s one) four) (nrIL t)) (add (sregs s one) (add four (nrIL t))) (add_assoc (sregs s one) four (nrIL t))) bad))))))
+# One rejecting loop step, generic over the body output v.
+theorem nrj_step (t : List Basic) (ih : nrjLC t) (okT : AllSup t) (ws : NList) (s v : MSt) (c1 : Cost) (ev : Eval bodyStmt s v c1)
+    (hmem : Eq Heap (smem v) (writeWords (smem s) (sregs s two) ws)) (hptr : Eq Nat (sregs v two) (add (sregs s two) (nrWLen ws)))
+    (hsrc : Eq Nat (sregs v one) (add (sregs s one) four)) (hleft : Eq Nat (sregs v nTen) (natSub (sregs s nTen) one))
+    (tail : Input t (smem s) (add (sregs s one) four)) (more : Lt (succ (length Basic t)) (sregs s nTen))
+    (sep : Le (add (add (sregs s one) (add four (nrIL t))) four) (sregs s two)) (bad : Invalid (smem s) (add (sregs s one) (add four (nrIL t)))) :
+    nlRuns (swhile nTen bodyStmt) s (nlPost (smem s) (sregs s two) (sregs s one) one (kaApp ws (nativeWords t)) (add four (add four (nrIL t)))) :=
+  nl_ex_elim (swhile nTen bodyStmt) v (nrjLP t v)
+    (nlRuns (swhile nTen bodyStmt) s (nlPost (smem s) (sregs s two) (sregs s one) one (kaApp ws (nativeWords t)) (add four (add four (nrIL t)))))
+    (ih okT v (nrj_tail t ws s v hmem hptr hsrc hleft tail more sep bad))
+    (fun (out : MSt) (c : Cost) (run : Eval (swhile nTen bodyStmt) v out c) (post : nrjLP t v out) =>
+      nl_runs_intro (swhile nTen bodyStmt) s out (costAdd (costAdd (costAdd brC c1) brC) c)
+        (nlPost (smem s) (sregs s two) (sregs s one) one (kaApp ws (nativeWords t)) (add four (add four (nrIL t))))
+        (@eval_w_nz nTen bodyStmt s v out c1 c (nrj_nz (sregs s nTen) (le_trans one (succ (succ (length Basic t))) (sregs s nTen) (eq_refl yes) more)) ev run)
+        (nl_post (smem s) (sregs s two) (sregs s one) one ws (nativeWords t) (add four (nrIL t)) (mst (upd (sregs v) nTwelve one) (smem v)) out
+          hmem hptr hsrc (eq_refl one) post))
+theorem nrj_loop_cons (b : Basic) (t : List Basic) (ih : nrjLC t) : nrjLC (consL Basic b t) :=
+  fun (ok : And (ncSupported (ib b)) (AllSup t)) (s : MSt) (h : nrjLH (consL Basic b t) s) =>
+  ok (nlRuns (swhile nTen bodyStmt) s (nrjLP (consL Basic b t) s)) (fun (sup : ncSupported (ib b)) (okT : AllSup t) =>
+  nrj_q4 (Input (consL Basic b t) (smem s) (sregs s one)) (Lt (succ (length Basic t)) (sregs s nTen)) (Le (add (add (sregs s one) (add four (nrIL t))) four) (sregs s two)) (Invalid (smem s) (add (sregs s one) (add four (nrIL t)))) (nlRuns (swhile nTen bodyStmt) s (nrjLP (consL Basic b t) s)) h
+  (fun (hin : Input (consL Basic b t) (smem s) (sregs s one)) (more : Lt (succ (length Basic t)) (sregs s nTen)) (sep : Le (add (add (sregs s one) (add four (nrIL t))) four) (sregs s two)) (bad : Invalid (smem s) (add (sregs s one) (add four (nrIL t)))) =>
+  hin (nlRuns (swhile nTen bodyStmt) s (nrjLP (consL Basic b t) s)) (fun (hr : HasRecord (ib b) (smem s) (sregs s one)) (tail : Input t (smem s) (add (sregs s one) four)) =>
+  nrj_q5 (Eq Heap (smem (brun bodyStmt s)) (writeWords (smem s) (sregs s two) (nlWs b))) (Eq Nat (sregs (brun bodyStmt s) two) (add (sregs s two) (nrLen (ncChunks (ib b))))) (Eq Nat (sregs (brun bodyStmt s) one) (add (sregs s one) four)) (Eq Nat (sregs (brun bodyStmt s) nTen) (natSub (sregs s nTen) one)) (Eq Nat (sregs (brun bodyStmt s) nTwelve) (sregs s nTwelve)) (nlRuns (swhile nTen bodyStmt) s (nrjLP (consL Basic b t) s)) (body_run b s sup hr)
+   (fun (hmem : Eq Heap (smem (brun bodyStmt s)) (writeWords (smem s) (sregs s two) (nlWs b))) (hptr : Eq Nat (sregs (brun bodyStmt s) two) (add (sregs s two) (nrLen (ncChunks (ib b))))) (hsrc : Eq Nat (sregs (brun bodyStmt s) one) (add (sregs s one) four)) (hleft : Eq Nat (sregs (brun bodyStmt s) nTen) (natSub (sregs s nTen) one)) =>
+     nrj_step t ih okT (nlWs b) s (brun bodyStmt s) (bcostRun bodyStmt s) (brun_eval bodyStmt body_branching s) hmem
+      (@eq_trans Nat (sregs (brun bodyStmt s) two) (add (sregs s two) (nrLen (ncChunks (ib b)))) (add (sregs s two) (nrWLen (nlWs b))) hptr
+        (@eq_congr Nat Nat (nrLen (ncChunks (ib b))) (nrWLen (nlWs b)) (fun (z : Nat) => add (sregs s two) z)
+          (@eq_symm Nat (nrWLen (nlWs b)) (nrLen (ncChunks (ib b))) (encoded_length (ncOperands (ib b)) (ncChunks (ib b))))))
+      hsrc hleft tail more sep bad))))
+theorem reject_loop (bs : List Basic) (ok : AllSup bs) (s : MSt) (h : nrjLH bs s) : nlRuns (swhile nTen bodyStmt) s (nrjLP bs s) :=
+  lind Basic nrjLC nrj_loop_nil nrj_loop_cons bs ok s h
+
+# Instances: an out-of-range add operand fails dispatch, and an unknown opcode stops the loop.
+def nrjS1 : MSt := mst (upd (upd (fun (r : Nat) => zero) three one) four (succ nc26)) (fun (a : Nat) => zero)
+theorem nrj_ex_disp : nrjF nrjS1 (brun dispatchStmt nrjS1) := reject_dispatch nrjS1 (eq_refl no)
+def nrjS0 : MSt := mst (upd (upd (fun (r : Nat) => zero) nTen one) two eight) (fun (a : Nat) => fmNine)
+theorem nrj_ex_loop : nlRuns (swhile nTen bodyStmt) nrjS0 (nrjLP (nilL Basic) nrjS0) :=
+  reject_loop (nilL Basic) truth nrjS0
+    (@and_intro Truth (And (Lt zero one) (And (Le four eight) (Eq Bit no no))) truth
+      (@and_intro (Lt zero one) (And (Le four eight) (Eq Bit no no)) (eq_refl yes) (@and_intro (Le four eight) (Eq Bit no no) (eq_refl yes) (eq_refl no))))
