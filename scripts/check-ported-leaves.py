@@ -1683,6 +1683,16 @@ GATES = [
      '(pick Bit (beq r three) yes', '(pick Bit (beq r four) yes', 'nlr_w_emit'),
     ('NativeLiteralProof', ['nlp_p63', 'nlp_yn', 'nlp_case', 'nlp_dbl_lt', 'nlp_sub_lt', 'nlp_ring_lo', 'nlp_ring_hi', 'nlp_y2', 'nlp_step_inv', 'nlp_scan_inv', 'nlp_lt_mul', 'nlp_div_gen', 'nlp_63', 'nlp_p63_split', 'nlp_scan_div', 'nlp_round_gen', 'nlp_4096', 'nlp_rounded_eq', 'nlp_ex_round'], # Mutant at nlp_round_gen.
      '(add H H)))) H) q (succ q)', '(add H H)))) H) q q', 'nlp_round_gen'),
+    ('BusImage', ['bi_code', 'bi_pte', 'bi_bg'], # Mutant at bi_code.
+     '(n0 (n1 nz)))))))))))))))))))))) (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) yes := eq', '(n0 (n1 nz)))))))))))))))))))))) (n1 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) yes := eq', 'bi_code'),
+    ('BusGo', ['bg_fire', 'bg_cpu', 'bg_io', 'ba_mov', 'ba_jmp', 'ba_cli', 'ba_cld', 'ba_zero', 'ba_store', 'bpick', 'ba_stos', 'be_page', 'be_dma', 'ba_re'], # Mutant at ba_cli.
+     'Eq ScOS (sact rd ocli len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd pc (ofU len)) r zf df no st pr p2none))', 'Eq ScOS (sact rd ocli len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd pc (ofU len)) r zf df yes st pr p2none))', 'ba_cli'),
+    ('BusVR', ['vr_bg', 'vr_xle', 'vr_sub', 'vr_win', 'vr_neq', 'vr_upd', 'vr_m0', 'vr_m1', 'vr_m2', 'vr_m3', 'vr_m4', 'vr_m5', 'vr_m6', 'vr_m7', 'vr_m8', 'vr_m9', 'vr_img', 'bv_add', 'bv_word'], # Mutant at bv_add.
+     '(fun (z : Nat) => add z (val (ofU k))) e)', '(fun (z : Nat) => add (val (ofU k)) z) e)', 'bv_add'),
+    ('BusWk', ['wk_mem_bump', 'wk_unf', 'wk_down', 'wk_miss', 'wk_leaf', 'vr_acc'], # Mutant at wk_miss.
+     'Eq X86Mem (wrMem (walkBytes va (succ l) b w u x m)) m :=', 'Eq X86Mem (wrMem (walkBytes va (succ l) b w u x m)) (baccess m b) :=', 'wk_miss'),
+    ('NativeLiteralExpand', ['nle_hh', 'nle_p_r6', 'nle_fits_pos', 'nle_fits_neg', 'nle_le_pred', 'nle_rest', 'nle_core_pp', 'nle_core_pn', 'nle_core_np', 'nle_core_nn', 'nle_core', 'nle_lin_hi', 'nle_hi32_e', 'nle_hiS_e', 'nle_hi32', 'nle_hiS', 'nle_lin_lo', 'nle_lo32_cong', 'nle_lo32_mod', 'nle_loS_mod', 'nle_lin_w', 'nle_lo32_zv', 'nle_zq_nat', 'nle_beq_nz', 'nle_zeq', 'nle_hk', 'nle_lo32_zeq', 'nle_loS_zeq', 'nle_itype', 'nle_enc_i', 'nle_enc_a', 'nle_b12', 'nle_enc_s', 'nle_enc_u', 'nle_and_yes', 'nle_fitsQ', 'nle_fits', 'nle_bits_view', 'nle_mod_view', 'nle_inb', 'nle_inb_inv', 'nle_enc_app', 'nle_opt', 'nle_div_lt', 'nle_q_pos', 'nle_le_mulK', 'nle_q_le', 'nle_sub_pred', 'nle_top_s', 'nle_top_gen', 'nle_r6p_pow2', 'nle_H_lt', 'nle_t1', 'nle_t2', 'nle_q_top', 'nle_cons2', 'nle_next_le', 'nle_next_eq', 'nle_lo_eq', 'nle_case2', 'nle_app2', 'nle_hiS_next', 'nle_case3', 'nle_expand_aux', 'nle_arg_lt', 'nle_sub_neg', 'nle_expand_eq', 'nle_r0_spec', 'nle_ex_eq', 'nle_ex_small'], # Mutant at nle_bits_view.
+     '(natSub (pred nleP) (natMod x nleP)) (natMod x nleP)', '(natSub (pred nleP) (natMod x nleP)) x', 'nle_bits_view'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
