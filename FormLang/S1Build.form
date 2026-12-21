@@ -1,0 +1,161 @@
+# Port of FormLang/Stage2/ResourceStack.lean workBounds, seedBounds, Build,
+# Build.eval, verified, before, finish, seed_inv and stage1_checked: stage 1
+# runs as plain evaluations up to the stack setup, then the initial push is
+# checked inside seedBounds and the whole work loop inside workBounds, and the
+# run ends with the output at OUT and r9 = OUT + |asm|. OUT is Lean's 2^21
+# (s1OUT). Stronger than Lean: IN is arbitrary. Lean's seed_inv is
+# s1_copy_inv (S1Spec.form) and finish is s1_ck_after_copy. Instance:
+# s1_ex_build (a Build is an evaluation). No axioms.
+import S1Loop
+import S1Spec
+
+def s1WorkB : Nat -> Stmt -> MSt -> Prop := fun (sb : Nat) (s : Stmt) => InBounds sb (add sb (mul three (s1Sz s))) (add s1OUT (fsLen (kaAsm (compile s))))
+def s1SeedB : Nat -> Stmt -> MSt -> Prop := fun (sb : Nat) (s : Stmt) => InBounds sb (add sb (mul three (s1Sz s))) sb
+def s1SPush : Stmt := s1Push zero s1R20 s1R20
+def s1SLS : Stmt := s1sq (s1li fmNine s1OUT) (s1sub s1R19 eight s1R10)
+def s1SLoop : Stmt := swhile s1R19 s1MainBody
+def BdStart : Nat -> Stmt -> S1PB -> Prop := fun (sb : Nat) (s : Stmt) (R : S1PB) =>
+  forall (x a b y z u v : MSt) (c d e f : Cost), Eval (s1li four zero) x a c -> Eval (s1add s1R10 fmNine four) a b d -> Eval (s1add eight fmNine four) b y e ->
+    Checked (s1SeedB sb s) s1SPush y z -> Eval s1SLS z u f -> Checked (s1WorkB sb s) s1SLoop u v -> R (s1SRest4 s1OUT) x v
+def BdSeq : S1PB -> Prop := fun (R : S1PB) => forall (a b : Stmt) (x y z : MSt) (c : Cost), Eval a x y c -> R b y z -> R (sseq a b) x z
+# Build (Lean), with the stack base sb as a parameter (Lean: stackBase s).
+def S1Bd : Nat -> Stmt -> S1PB := fun (sb : Nat) (s : Stmt) (t : Stmt) (x y : MSt) => forall (R : S1PB), BdStart sb s R -> BdSeq R -> R t x y
+theorem bd_start {sb : Nat} {s : Stmt} {x a b y z u v : MSt} {c d e f : Cost} (h1 : Eval (s1li four zero) x a c) (h2 : Eval (s1add s1R10 fmNine four) a b d)
+    (h3 : Eval (s1add eight fmNine four) b y e) (hp : Checked (s1SeedB sb s) s1SPush y z) (h4 : Eval s1SLS z u f) (hl : Checked (s1WorkB sb s) s1SLoop u v) :
+    S1Bd sb s (s1SRest4 s1OUT) x v :=
+  fun (R : S1PB) (st : BdStart sb s R) (sq : BdSeq R) => st x a b y z u v c d e f h1 h2 h3 hp h4 hl
+theorem bd_seq {sb : Nat} {s a b : Stmt} {x y z : MSt} {c : Cost} (e : Eval a x y c) (h : S1Bd sb s b y z) : S1Bd sb s (sseq a b) x z :=
+  fun (R : S1PB) (st : BdStart sb s R) (sq : BdSeq R) => sq a b x y z c e (h R st sq)
+
+# Build.eval (Lean).
+theorem build_eval {sb : Nat} {s t : Stmt} {x y : MSt} (h : S1Bd sb s t x y) : S1EvE t x y :=
+  h S1EvE
+    (fun (x a b y z u v : MSt) (c d e f : Cost) (h1 : Eval (s1li four zero) x a c) (h2 : Eval (s1add s1R10 fmNine four) a b d) (h3 : Eval (s1add eight fmNine four) b y e)
+        (hp : Checked (s1SeedB sb s) s1SPush y z) (h4 : Eval s1SLS z u f) (hl : Checked (s1WorkB sb s) s1SLoop u v) =>
+      checked_eval hp (S1EvE (s1SRest4 s1OUT) x v) (fun (cp : Cost) (ep : Eval s1SPush y z cp) =>
+      checked_eval hl (S1EvE (s1SRest4 s1OUT) x v) (fun (cl : Cost) (el : Eval s1SLoop u v cl) =>
+        @fm_ev_mk (s1SRest4 s1OUT) x v (costAdd (costAdd c (costAdd d (costAdd e (costAdd cp f)))) cl)
+          (eval_seq (eval_seq h1 (eval_seq h2 (eval_seq h3 (eval_seq ep h4)))) el))))
+    (fun (a b : Stmt) (x y z : MSt) (c : Cost) (e : Eval a x y c) (r : S1EvE b y z) =>
+      r (S1EvE (sseq a b) x z) (fun (c2 : Cost) (e2 : Eval b y z c2) => @fm_ev_mk (sseq a b) x z (costAdd c c2) (eval_seq e e2)))
+
+# verified and before (Lean).
+def S1Ver : Nat -> Stmt -> Stmt -> MSt -> Prop := fun (sb : Nat) (s t : Stmt) (m : MSt) =>
+  Ex MSt (fun (y : MSt) => And (S1Bd sb s t m y) (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s)))))))
+theorem s1_before {sb : Nat} {s a b : Stmt} {x : MSt} (h : Runs a x (S1Ver sb s b)) : S1Ver sb s (sseq a b) x :=
+  h (S1Ver sb s (sseq a b) x) (fun (m : MSt) (h1 : Ex Cost (fun (c : Cost) => And (Eval a x m c) (S1Ver sb s b m))) =>
+  h1 (S1Ver sb s (sseq a b) x) (fun (c : Cost) (h2 : And (Eval a x m c) (S1Ver sb s b m)) =>
+  h2 (S1Ver sb s (sseq a b) x) (fun (e : Eval a x m c) (v : S1Ver sb s b m) =>
+  v (S1Ver sb s (sseq a b) x) (fun (y : MSt) (p : And (S1Bd sb s b m y) (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))) =>
+  p (S1Ver sb s (sseq a b) x) (fun (bd : S1Bd sb s b m y) (q : And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s)))))) =>
+    @ex_intro MSt (fun (w : MSt) => And (S1Bd sb s (sseq a b) x w) (And (fmAt (smem w) s1OUT (kaAsm (compile s))) (Eq Nat (sregs w fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))) y
+      (@and_intro (S1Bd sb s (sseq a b) x y) (And (fmAt (smem y) s1OUT (kaAsm (compile s))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s)))))) (bd_seq e bd) q))))))
+
+# finish (Lean): from the seeded invariant, the checked push and the checked loop.
+theorem s1_mono_push : Holds (monotone yes s1SPush) := decide
+theorem s1_three_le (s : Stmt) : Le three (mul three (s1Sz s)) := s1_mul3_mono one (s1Sz s) (s1_sz_pos s)
+theorem s1_lo_at (a b : Nat) (e : Eq Nat a b) (lo : Le s1OUT a) : Le s1OUT b := @eq_subst Nat a b (fun (z : Nat) => Le s1OUT z) e lo
+theorem s1_work_ck (s : Stmt) (st2 v : MSt) (ck : Checked (S1LB (s1SCtx st2 s1OUT s) (add (s1Sz s) zero)) s1SLoop (fmRun (s1SC s1OUT) st2) v) : Checked (s1WorkB (sregs st2 fmNine) s) s1SLoop (fmRun (s1SC s1OUT) st2) v := ck
+theorem s1_seed_y (s : Stmt) (st2 : MSt) (lo : Le s1OUT (sregs st2 fmNine)) : s1SeedB (sregs st2 fmNine) s (fmRun s1SPre st2) :=
+                (s1_ib_mk (sregs st2 fmNine) (add (sregs st2 fmNine) (mul three (s1Sz s))) (sregs st2 fmNine) (fmRun s1SPre st2)
+                  (le_refl (sregs st2 fmNine)) (le_add_r (sregs st2 fmNine) (mul three (s1Sz s))) (s1_lo_at (sregs st2 fmNine) (sregs (fmRun s1SPre st2) s1N9) (eq_refl (sregs st2 fmNine)) lo) (le_refl (sregs st2 fmNine)))
+theorem s1_seed_z (s : Stmt) (st2 : MSt) (lo : Le s1OUT (sregs st2 fmNine)) : s1SeedB (sregs st2 fmNine) s (fmRun s1SPush (fmRun s1SPre st2)) :=
+                (s1_ib_mk (sregs st2 fmNine) (add (sregs st2 fmNine) (mul three (s1Sz s))) (sregs st2 fmNine) (fmRun s1SPush (fmRun s1SPre st2))
+                  (le_add_r (sregs st2 fmNine) three) (add_le_add_l three (mul three (s1Sz s)) (sregs st2 fmNine) (s1_three_le s)) (s1_lo_at (sregs st2 fmNine) (sregs (fmRun s1SPush (fmRun s1SPre st2)) s1N9) (eq_refl (sregs st2 fmNine)) lo) (le_refl (sregs st2 fmNine)))
+theorem s1_finish (s : Stmt) (st2 : MSt) (lo : Le s1OUT (sregs st2 fmNine))
+    (hi : S1Inv (s1SCtx st2 s1OUT s) (add (s1Sz s) zero) (fmRun (s1SC s1OUT) st2)) : S1Ver (sregs st2 fmNine) s (s1SRest4 s1OUT) st2 :=
+  @loop_checked (s1SCtx st2 s1OUT s) (add (s1Sz s) zero) (add (s1Sz s) zero) (fmRun (s1SC s1OUT) st2) (eq_refl s1OUT) hi (le_refl (s1Sz s))
+    (S1Ver (sregs st2 fmNine) s (s1SRest4 s1OUT) st2)
+    (fun (v : MSt) (p : And (Checked (S1LB (s1SCtx st2 s1OUT s) (s1Sz s)) s1SLoop (fmRun (s1SC s1OUT) st2) v)
+        (And (S1Out (s1SCtx st2 s1OUT s) v) (Eq Nat (sregs v fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))) =>
+    p (S1Ver (sregs st2 fmNine) s (s1SRest4 s1OUT) st2)
+      (fun (ck : Checked (s1WorkB (sregs st2 fmNine) s) s1SLoop (fmRun (s1SC s1OUT) st2) v)
+          (q : And (fmAt (smem v) s1OUT (kaAsm (compile s))) (Eq Nat (sregs v fmNine) (add s1OUT (fsLen (kaAsm (compile s)))))) =>
+      fm_lf s1SPush s1Yes (fmRun s1SPre st2) (S1Ver (sregs st2 fmNine) s (s1SRest4 s1OUT) st2) (fun (cp : Cost) (ep : Eval s1SPush (fmRun s1SPre st2) (fmRun s1SPush (fmRun s1SPre st2)) cp) =>
+      fm_lf s1SLS s1Yes (fmRun s1SPush (fmRun s1SPre st2)) (S1Ver (sregs st2 fmNine) s (s1SRest4 s1OUT) st2)
+        (fun (cl : Cost) (el : Eval s1SLS (fmRun s1SPush (fmRun s1SPre st2)) (fmRun (s1SC s1OUT) st2) cl) =>
+        @ex_intro MSt (fun (w : MSt) => And (S1Bd (sregs st2 fmNine) s (s1SRest4 s1OUT) st2 w) (And (fmAt (smem w) s1OUT (kaAsm (compile s))) (Eq Nat (sregs w fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))) v
+          (@and_intro (S1Bd (sregs st2 fmNine) s (s1SRest4 s1OUT) st2 v) (And (fmAt (smem v) s1OUT (kaAsm (compile s))) (Eq Nat (sregs v fmNine) (add s1OUT (fsLen (kaAsm (compile s))))))
+            (bd_start (eval_basic (li four zero) st2) (eval_basic (iadd s1R10 fmNine four) (fmRun (s1li four zero) st2))
+              (eval_basic (iadd eight fmNine four) (fmRun (s1sq (s1li four zero) (s1add s1R10 fmNine four)) st2))
+              (@and_right (Ordered yes (fmRun s1SPre st2) (fmRun s1SPush (fmRun s1SPre st2))) (S1RB s1SPush (fmRun s1SPre st2) (fmRun s1SPush (fmRun s1SPre st2)))
+                (ramp ep yes s1_mono_push) (sregs st2 fmNine) (add (sregs st2 fmNine) (mul three (s1Sz s))) (sregs st2 fmNine)
+                (s1_seed_y s st2 lo) (s1_seed_z s st2 lo))
+              el ck)
+            q)))))
+
+# r9 after the copy is Lean's stackBase s (= copyBase s + |ser s|), and OUT <= r9.
+theorem s1_sb_eq (I : Nat) (s : Stmt) (st1 : MSt) (e1 : Eq Nat (sregs st1 one) (add I (s1SL s))) (e2 : Eq Nat (sregs st1 two) (ilen (compile s))) (st2 : MSt)
+    (c9 : Eq Nat (sregs st2 fmNine) (add (s1D1 st1 s1OUT) (s1SL s))) : Eq Nat (sregs st2 fmNine) (s1StackBase I s1OUT s) :=
+  @eq_trans Nat (sregs st2 fmNine) (add (s1D1 st1 s1OUT) (s1SL s)) (s1StackBase I s1OUT s) c9
+    (@eq_trans Nat (add (add (add (sregs st1 one) s1OUT) (s1Q4 (sregs st1 two))) (s1SL s)) (add (add (add (add I (s1SL s)) s1OUT) (s1Q4 (sregs st1 two))) (s1SL s)) (s1StackBase I s1OUT s)
+      (@eq_congr Nat Nat (sregs st1 one) (add I (s1SL s)) (fun (z : Nat) => add (add (add z s1OUT) (s1Q4 (sregs st1 two))) (s1SL s)) e1)
+      (@eq_congr Nat Nat (s1Q4 (sregs st1 two)) (mul four (ilen (compile s))) (fun (z : Nat) => add (add (add (add I (s1SL s)) s1OUT) z) (s1SL s))
+        (@eq_trans Nat (s1Q4 (sregs st1 two)) (s1Q4 (ilen (compile s))) (mul four (ilen (compile s))) (@eq_congr Nat Nat (sregs st1 two) (ilen (compile s)) s1Q4 e2) (s1_q4_mul (ilen (compile s))))))
+theorem s1_sb_lo (s : Stmt) (st1 st2 : MSt) (c9 : Eq Nat (sregs st2 fmNine) (add (s1D1 st1 s1OUT) (s1SL s))) : Le s1OUT (sregs st2 fmNine) :=
+  @eq_subst Nat (add (s1D1 st1 s1OUT) (s1SL s)) (sregs st2 fmNine) (fun (z : Nat) => Le s1OUT z) (@eq_symm Nat (sregs st2 fmNine) (add (s1D1 st1 s1OUT) (s1SL s)) c9)
+    (le_trans s1OUT (s1D1 st1 s1OUT) (add (s1D1 st1 s1OUT) (s1SL s))
+      (le_trans s1OUT (add (sregs st1 one) s1OUT) (s1D1 st1 s1OUT) (le_add_l (sregs st1 one) s1OUT) (le_add_r (add (sregs st1 one) s1OUT) (s1Q4 (sregs st1 two))))
+      (le_add_r (s1D1 st1 s1OUT) (s1SL s)))
+def s1SBase : Nat -> Stmt -> Nat := fun (I : Nat) (s : Stmt) => s1StackBase I s1OUT s
+# r20 after the copy, generic in OUT so the check never unfolds 2^21.
+theorem s1_e20 (I O : Nat) (st1 st2 : MSt) (crf : S1RF (sregs (fmRun (s1SB I O) st1)) st2) : Eq Nat (sregs st2 s1R20) (s1D1 st1 O) :=
+  crf s1R20 (s1_n20 one holds_no) (s1_n20 three holds_no) (s1_n20 four holds_no) s1_n20_5 (s1_n20 fmNine holds_no)
+theorem s1_ck_after_copy (I : Nat) (s : Stmt) (st1 : MSt) (e1 : Eq Nat (sregs st1 one) (add I (s1SL s))) (e2 : Eq Nat (sregs st1 two) (ilen (compile s))) (st2 : MSt)
+    (c1 : Eq Nat (sregs st2 one) (add I (s1SL s))) (c9 : Eq Nat (sregs st2 fmNine) (add (s1D1 st1 s1OUT) (s1SL s)))
+    (cat : fmAt (smem st2) (s1D1 st1 s1OUT) (fsSer s)) (cmf : S1MF (s1D1 st1 s1OUT) (s1SL s) (smem st1) st2)
+    (crf : S1RF (sregs (fmRun (s1SB I s1OUT) st1)) st2) : S1Ver (s1SBase I s) s (s1SRest4 s1OUT) st2 :=
+  (fun (e20 : Eq Nat (sregs st2 s1R20) (s1D1 st1 s1OUT)) =>
+    @eq_subst Nat (sregs st2 fmNine) (s1SBase I s) (fun (z : Nat) => S1Ver z s (s1SRest4 s1OUT) st2) (s1_sb_eq I s st1 e1 e2 st2 c9)
+      (s1_finish s st2 (s1_sb_lo s st1 st2 c9) (s1_copy_inv s1OUT s st1 e2 st2 c9 cat e20)))
+  (s1_e20 I s1OUT st1 st2 crf)
+
+# The stage-1 prefix (li, scan, layout block, copy) threads any predicate
+# family V closed under `before`, generic in OUT so no check unfolds 2^21.
+def S1Bef : (Stmt -> MSt -> Prop) -> Prop := fun (V : Stmt -> MSt -> Prop) => forall (a b : Stmt) (x : MSt), Runs a x (V b) -> V (sseq a b) x
+def S1AC : Nat -> Nat -> Stmt -> (Stmt -> MSt -> Prop) -> Prop := fun (I O : Nat) (s : Stmt) (V : Stmt -> MSt -> Prop) =>
+  forall (st1 : MSt), Eq Nat (sregs st1 one) (add I (s1SL s)) -> Eq Nat (sregs st1 two) (ilen (compile s)) -> forall (st2 : MSt),
+    Eq Nat (sregs st2 one) (add I (s1SL s)) -> Eq Nat (sregs st2 fmNine) (add (s1D1 st1 O) (s1SL s)) -> fmAt (smem st2) (s1D1 st1 O) (fsSer s) ->
+    S1MF (s1D1 st1 O) (s1SL s) (smem st1) st2 -> S1RF (sregs (fmRun (s1SB I O) st1)) st2 -> V (s1SRest4 O) st2
+theorem s1_gen_after_scan (I O : Nat) (s : Stmt) (V : Stmt -> MSt -> Prop) (bef : S1Bef V) (hk : S1AC I O s V) (st : MSt) (hin : fmAt (smem st) I (fsSer s)) (st1 : MSt)
+    (e1 : Eq Nat (sregs st1 one) (add I (s1SL s))) (e2 : Eq Nat (sregs st1 two) (ilen (compile s))) (em : Eq Heap (smem st1) (smem st))
+    (fr : forall (r : Nat), Lt six r -> Eq Nat (sregs st1 r) (sregs (fmRun (s1li one I) st) r)) : V (s1SRest2 I O) st1 :=
+  bef (s1SB I O) (s1sq s1Copy (s1SRest4 O)) st1 (@runs_lf (s1SB I O) st1 (V (s1sq s1Copy (s1SRest4 O))) s1Yes
+    (bef s1Copy (s1SRest4 O) (fmRun (s1SB I O) st1)
+      (s1_copy_spec (fsSer s) (fmRun (s1SB I O) st1)
+        (@eq_subst Heap (smem st) (smem st1) (fun (h : Heap) => fmAt h I (fsSer s)) (@eq_symm Heap (smem st1) (smem st) em) hin)
+        (@eq_subst Nat (add I (s1SL s)) (sregs st1 one) (fun (z : Nat) => Eq Nat (natSub z I) (s1SL s)) (@eq_symm Nat (sregs st1 one) (add I (s1SL s)) e1) (s1_sub_cancel_l I (s1SL s)))
+        (@or_inr (Le (add (s1D1 st1 O) (s1SL s)) I) (Le (add I (s1SL s)) (s1D1 st1 O))
+          (@eq_subst Nat (sregs st1 one) (add I (s1SL s)) (fun (z : Nat) => Le z (s1D1 st1 O)) e1
+            (le_trans (sregs st1 one) (add (sregs st1 one) O) (s1D1 st1 O) (le_add_r (sregs st1 one) O) (le_add_r (add (sregs st1 one) O) (s1Q4 (sregs st1 two))))))
+        (V (s1SRest4 O))
+        (hk st1 e1 e2))))
+theorem s1_gen_stage1 (I O : Nat) (s : Stmt) (V : Stmt -> MSt -> Prop) (bef : S1Bef V) (hk : S1AC I O s V) (st : MSt) (hin : fmAt (smem st) I (fsSer s)) :
+    V (s1Stage1 I O) st :=
+  bef (s1li one I) (s1sq s1Scan (s1SRest2 I O)) st (@runs_lf (s1li one I) st (V (s1sq s1Scan (s1SRest2 I O))) s1Yes
+    (bef s1Scan (s1SRest2 I O) (fmRun (s1li one I) st)
+      (s1_scan_spec s (fmRun (s1li one I) st) hin (V (s1SRest2 I O)) (s1_gen_after_scan I O s V bef hk st hin))))
+
+# stage1_checked (Lean), for every IN.
+theorem stage1_checked (I : Nat) (s : Stmt) (st : MSt) (hin : fmAt (smem st) I (fsSer s)) : S1Ver (s1SBase I s) s (s1Stage1 I s1OUT) st :=
+  s1_gen_stage1 I s1OUT s (S1Ver (s1SBase I s) s) (fun (a b : Stmt) (x : MSt) (h : Runs a x (S1Ver (s1SBase I s) s b)) => @s1_before (s1SBase I s) s a b x h)
+    (s1_ck_after_copy I s) st hin
+
+# Instance: stage1_checked on fence laid out at IN = 0 (s1ExSSt from S1Spec),
+# and its Build is an evaluation of the real s1Stage1.
+def S1ShA : NList -> Prop := fun (t : NList) => forall (m : Heap) (b : Nat), fmAt (fun (x : Nat) => m (succ x)) b t -> fmAt m (succ b) t
+theorem s1_at_shift : forall (t : NList), S1ShA t :=
+  fsNInd S1ShA (fun (m : Heap) (b : Nat) (h : Truth) => h)
+    (fun (h : Nat) (t : NList) (ih : S1ShA t) (m : Heap) (b : Nat) (p : And (Eq Nat (m (succ b)) h) (fmAt (fun (x : Nat) => m (succ x)) (succ b) t)) =>
+      p (fmAt m (succ b) (cons h t)) (fun (e : Eq Nat (m (succ b)) h) (r : fmAt (fun (x : Nat) => m (succ x)) (succ b) t) =>
+        @and_intro (Eq Nat (m (succ b)) h) (fmAt m (succ (succ b)) t) e (ih m (succ b) r)))
+theorem s1_heap_at : forall (l : NList), fmAt (s1HeapL l) zero l :=
+  fsNInd (fun (l : NList) => fmAt (s1HeapL l) zero l) truth
+    (fun (h : Nat) (t : NList) (ih : fmAt (s1HeapL t) zero t) =>
+      @and_intro (Eq Nat h h) (fmAt (s1HeapL (cons h t)) one t) (eq_refl h) (s1_at_shift t (s1HeapL (cons h t)) zero ih))
+theorem s1_ex_checked : S1Ver (s1SBase zero s1ExF) s1ExF (s1Stage1 zero s1OUT) s1ExSSt := stage1_checked zero s1ExF s1ExSSt (s1_heap_at (fsSer s1ExF))
+theorem s1_ex_build : Ex MSt (fun (y : MSt) => S1EvE (s1Stage1 zero s1OUT) s1ExSSt y) :=
+  s1_ex_checked (Ex MSt (fun (y : MSt) => S1EvE (s1Stage1 zero s1OUT) s1ExSSt y))
+    (fun (y : MSt) (p : And (S1Bd (s1SBase zero s1ExF) s1ExF (s1Stage1 zero s1OUT) s1ExSSt y) (And (fmAt (smem y) s1OUT (kaAsm (compile s1ExF))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s1ExF))))))) =>
+      @ex_intro MSt (fun (z : MSt) => S1EvE (s1Stage1 zero s1OUT) s1ExSSt z) y
+        (build_eval (@and_left (S1Bd (s1SBase zero s1ExF) s1ExF (s1Stage1 zero s1OUT) s1ExSSt y) (And (fmAt (smem y) s1OUT (kaAsm (compile s1ExF))) (Eq Nat (sregs y fmNine) (add s1OUT (fsLen (kaAsm (compile s1ExF)))))) p)))
