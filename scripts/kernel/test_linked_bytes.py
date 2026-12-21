@@ -69,10 +69,10 @@ class LinkedBytes(unittest.TestCase):
         # A type-correct plan is not necessarily safe. Even on its own it
         # must support the published control-flow law for the same operands.
         self.check_mutations([
-            ('BindMainLaw', 'BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_ok40 (lit 0x0)', 'bcPublish'),
-            ('BindMainLaw', 'BindMainFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
-            ('BindMainLaw', 'BindMainFlow', 'v_ok66 : V) =>\n    ret (lit 0x1)',
-             'v_ok66 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'eq v_ok42 (lit bvZero)', 'eq v_ok40 (lit bvZero)', 'bcPublish'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'v_ok66 : V) =>\n    ret (lit bvOne)',
+             'v_ok66 : V) =>\n    ret (lit bvZero)', 'bcPublish'),
             ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
              'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
             ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
@@ -98,21 +98,21 @@ class LinkedBytes(unittest.TestCase):
             ('BindBundleLaw', 'BindGroupsFlow', 'eq in_group in_groups', 'eq in_group in_group', 'bcBundle'),
             ('BindBundleLaw', 'BindGroupsFlow', 'eq v_result45 (lit 0x0)',
              'eq v_result43 (lit 0x0)', 'bcBundle'),
-            ('BindReceiptLaw', 'BindJobsFlow', 'eq in_ok (lit 0x0)', 'eq v_size4 (lit 0x0)', 'bcReceipt'),
-            ('BindWaitLaw', 'BindJobsFlow', 'eq v_ok14 (lit 0x0)', 'eq v_ok14 v_ok14', 'bcWait'),
+            ('BindReceiptLaw', 'BindSlotFlow', 'eq in_ok (lit bvZero)', 'eq v_size4 (lit bvZero)', 'bcReceipt'),
+            ('BindWaitLaw', 'BindSlotFlow', 'eq v_ok14 (lit bvZero)', 'eq v_ok14 v_ok14', 'bcWait'),
         ])
 
     def test_frame_controls(self):
         # The flow obligations are about operands and guards, not merely
         # the presence of a call somewhere in an accepting function.
         self.check_mutations([
-            ('BindMainLaw', 'BindMainFlow', 'eq v_ok44 (lit 0x0)', 'eq v_ok42 (lit 0x0)', 'bcPublish'),
-            ('BindReceiptLaw', 'BindJobsFlow', 'eq v_ok15 (lit 0x0)', 'eq in_ok (lit 0x0)', 'bcReceipt'),
-            ('BindFrameLaw', 'BindFramesFlow', 'eq v_ok15 (lit 0x0)', 'eq v_ok13 (lit 0x0)', 'bkFrameLaw'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'eq v_ok44 (lit bvZero)', 'eq v_ok42 (lit bvZero)', 'bcPublish'),
+            ('BindReceiptLaw', 'BindSlotFlow', 'eq v_ok15 (lit bvZero)', 'eq in_ok (lit bvZero)', 'bcReceipt'),
+            ('BindFrameLaw', 'BindFramesFlow', 'eq v_ok15 (lit bvZero)', 'eq v_ok13 (lit bvZero)', 'bkFrameLaw'),
             ('BindFrameLaw', 'BindFramesFlow', 'use_bkAccept v_role0 at_bkTable',
              'use_bkAccept v_role0 at_bkBytes', 'bkFrameLaw'),
             ('BindReportLaw', 'BindRoleFlow', 'eq v_c23 v_d24', 'eq v_c23 v_c23', 'bkReportLaw'),
-            ('BindLabelLaw', 'BindLabelsFlow', 'eq v_same21 (lit 0x0)',
+            ('BindLabelLaw', 'BindLabelsFlow', 'eq v_same21 (lit bvZero)',
              'eq v_same21 v_same21', 'bkLabelLaw'),
             ('BindKeepLaw', 'BindRootsFlow', 'eq v_old3 v_ref0', 'eq v_old3 v_old3', 'bkKeepLaw'),
             ('BindNodesLaw', 'BindNodesFlow', 'eq v_x17 in_tag', 'eq v_x17 v_x17', 'bkNodeLaw'),
@@ -303,16 +303,16 @@ class LinkedBytes(unittest.TestCase):
         guard = ('BindMain', 'ok = call bstStable\nif ok == 0 goto fail',
                  'ok = call bstStable\nif sectors == 0 goto fail')
         challenge('ArchFlow_bindMain_direct', guard)
-        challenge('bcPublish', guard, ('BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+        challenge('bcPublish', guard, ('BindCommandBlockFlow', 'eq v_ok42 (lit bvZero)', 'eq v_sectors36 (lit bvZero)'))
         challenge('bcPublish',
                   ('BindMain', 'ok = call bindReview\nif ok == 0 goto fail',
                    'ok = call bindReview\nif sectors == 0 goto fail'),
-                  ('BindMainFlow', 'eq v_ok46 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+                  ('BindCommandBlockFlow', 'eq v_ok46 (lit bvZero)', 'eq v_sectors36 (lit bvZero)'))
 
         challenge('bcPublish',
                   ('BindMain', 'ok = call bgFinish\nif ok == 0 goto fail',
                    'ok = call bgFinish\nif sectors == 0 goto fail'),
-                  ('BindMainFlow', 'eq v_ok48 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+                  ('BindCommandBlockFlow', 'eq v_ok48 (lit bvZero)', 'eq v_sectors36 (lit bvZero)'))
 
         # Even a valid, unrelated theorem with the right name cannot
         # discharge the mandatory law.
@@ -335,12 +335,12 @@ class LinkedBytes(unittest.TestCase):
                   ('BindReplayFlow', 'use_bvSame v_actual11 in_ty', 'use_bvSame v_actual11 v_actual11'))
         challenge('brReplay',
                   ('BindReplay', 'table = table + 24', 'table = table + 48'),
-                  ('BindReplayFlow', 'plus in_table (lit 0x18)', 'plus in_table (lit 0x30)'))
+                  ('BindReplayFlow', 'plus in_table (lit bvStride)', 'plus in_table (lit bpDigitWord)'))
 
         challenge('vrTransferLaw',
-                  ('BindReplay', 'bvJudge decl 8192', 'bvJudge decl 8193'),
-                  ('BindReplayFlow', 'use_bvJudge in_decl (lit 0x2000)',
-                   'use_bvJudge in_decl (lit 0x2001)'))
+                  ('BindReplay', 'bvJudge decl 16384', 'bvJudge decl 16385'),
+                  ('BindReplayFlow', 'use_bvJudge in_decl (lit 0x4000)',
+                   'use_bvJudge in_decl (lit 0x4001)'))
 
     def test_joint_implementation(self):
         # The result must be the closed application of the three actual
@@ -356,11 +356,11 @@ class LinkedBytes(unittest.TestCase):
         challenge('bgShapeLaw', ('BindFinal', 'bkThm second', 'bkThm first'),
                   ('BindFinalFlow', 'use_bkThm in_second', 'use_bkThm in_first'))
         challenge('bgEndLaw', ('BindFinal', 'goal = load64 slot 32', 'goal = load64 slot 24'),
-                  ('BindFinalFlow', 'at_bgBook (lit 0x20)', 'at_bgBook (lit 0x18)'))
+                  ('BindFinalFlow', 'at_bgBook (lit bpSpaceWord)', 'at_bgBook (lit bvStride)'))
         challenge('bgRetain', ('BindFinal', 'store64 slot ref', 'store64 slot d'),
-                  ('BindFinalFlow', 'write64 v_slot1 (lit 0x0) v_ref4', 'write64 v_slot1 (lit 0x0) v_d5'))
+                  ('BindFinalFlow', 'write64 v_slot1 (lit bvZero) v_ref4', 'write64 v_slot1 (lit bvZero) v_d5'))
         challenge('bgRecord', ('BindFinal', 'bgKeep 32 name 7', 'bgKeep 24 name 7'),
-                  ('BindFinalFlow', 'use_bgKeep (lit 0x20)', 'use_bgKeep (lit 0x18)'))
+                  ('BindFinalFlow', 'use_bgKeep (lit bpSpaceWord)', 'use_bgKeep (lit bvStride)'))
         self.check_mutations([
             ('BindJoined', 'BindJoinRule', 'stable hq eq', 'stable hp ep', 'bgLinkedRule'),
             ('BindJoined', 'BindJoinRule', 'decl reply trace', 'proof reply trace', 'bgLinkedRule'),
@@ -397,12 +397,29 @@ class LinkedBytes(unittest.TestCase):
                   ('BindClosed', 'i = i + 1', 'i = n + 1'),
                   ('BindClosedFlow', 'plus in_i (lit bvOne)', 'plus in_n (lit bvOne)'))
 
+    def test_reader_application(self):
+        # Even equal-arity branches are distinct in the combined proof.
+        self.check_mutations([
+            ('BindRouting', 'BindStepTable', '=> p_bqqTerm a b c',
+             '=> p_bqqParams a b c', 'bpChosen'),
+            ('BindRouting', 'BindStepTable', 'pick p_bqqTake p_bklSame p_bqqParams p_bqqTerm',
+             'pick p_bqqTake p_bklSame p_bqqTerm p_bqqParams', 'bpSelects'),
+            ('BindRouting', 'BindAddresses', 'cur at_bqqDomains at_bqqSlots credit cell',
+             'cur at_bqqSlots at_bqqDomains credit cell', 'bpAddresses'),
+        ])
+
     def test_rebuild_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindRebuild'), [
-            'ArchFlow_bqqCheckDecl', 'ArchLaw_bqDecl', 'ArchLaw_bqRebuild', 'ArchLaw_bqFold'])
+            'ArchFlow_bqqCheckDecl', 'ArchLaw_bqBasic', 'ArchLaw_bqDecl', 'ArchLaw_bqRebuild', 'ArchLaw_bqFold'])
         challenge('bqDecl',
                   ('BindRebuild', 'if body != t goto bad', 'if body != body goto bad'),
                   ('BindRebuildFlow', 'eq v_body33 v_t35', 'eq v_body33 v_body33'))
+        challenge('bqBasic',
+                  ('BindRebuild', 'if cursor == 0 goto bad', 'if cursor == 1 goto bad'),
+                  ('BindRebuildFlow', 'eq v_cursor1 (lit bvZero)', 'eq v_cursor1 (lit bvOne)'))
+        challenge('bqFold',
+                  ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
+                  ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
 
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
@@ -426,19 +443,19 @@ class LinkedBytes(unittest.TestCase):
             'ArchFlow_bjIdle_loop', 'ArchLaw_byMachine', 'ArchLaw_byTracked'])
         wrong = ('BindJobs', 'if x == pid goto found', 'if x == x goto found')
         challenge('ArchFlow_bjLocate_again', wrong)
-        challenge('byFindLaw', wrong, ('BindJobsFlow', 'eq v_x3 in_pid', 'eq v_x3 v_x3'))
+        challenge('byFindLaw', wrong, ('BindSlotFlow', 'eq v_x3 in_pid', 'eq v_x3 v_x3'))
         challenge('bySaveLaw', ('BindJobs', 'store8 dst c', 'store8 dst 0'),
-                  ('BindJobsFlow', 'write8 in_dst (lit 0x0) v_c1', 'write8 in_dst (lit 0x0) (lit 0x0)'))
+                  ('BindSlotFlow', 'write8 in_dst (lit bvZero) v_c1', 'write8 in_dst (lit bvZero) (lit bvZero)'))
         challenge('bySendLaw', ('BindJobs', 'bjCopy field required', 'bjCopy field source'),
-                  ('BindJobsFlow', 'use_bjCopy v_field12 in_required', 'use_bjCopy v_field12 in_source'))
+                  ('BindSlotFlow', 'use_bjCopy v_field12 in_required', 'use_bjCopy v_field12 in_source'))
         challenge('byPrepareLaw', ('BindJobs', 'store64 job pid', 'store64 job 0'),
-                  ('BindJobsFlow', 'write64 in_job (lit 0x0) v_pid34', 'write64 in_job (lit 0x0) (lit 0x0)'))
+                  ('BindSlotFlow', 'write64 in_job (lit bvZero) v_pid34', 'write64 in_job (lit bvZero) (lit bvZero)'))
         challenge('byIdleOpen', ('BindJobs', 'if pid != 0 goto bad', 'if pid != pid goto bad'),
-                  ('BindJobsFlow', 'eq v_pid3 (lit 0x0)', 'eq v_pid3 v_pid3'))
+                  ('BindSlotFlow', 'eq v_pid3 (lit bvZero)', 'eq v_pid3 v_pid3'))
         self.check_mutations([
-            ('BindRetired', 'BindJobsFlow', 'use_bjReceipt v_job9 (lit 0x1)',
-             'use_bjReceipt v_pid5 (lit 0x1)', 'byReapLaw'),
-            ('BindCollected', 'BindJobsFlow', 'use_bkFrame v_src1 at_bjBuffer',
+            ('BindRetired', 'BindSlotFlow', 'use_bjReceipt v_job9 (lit bvOne)',
+             'use_bjReceipt v_pid5 (lit bvOne)', 'byReapLaw'),
+            ('BindCollected', 'BindSlotFlow', 'use_bkFrame v_src1 at_bjBuffer',
              'use_bkFrame v_path0 at_bjBuffer', 'byAckLaw'),
             ('BindIndividual', 'BindHistory', 'done (byAt V S lit rd s) a',
              'done (byAt V S lit rd t) a', 'byReceipt'),
@@ -451,18 +468,18 @@ class LinkedBytes(unittest.TestCase):
         challenge('brReview',
                   ('BindReview', 'if ok == 0 goto bad\nok = call bindDrain',
                    'if line == 0 goto bad\nok = call bindDrain'),
-                  ('BindReviewFlow', 'eq v_ok49 (lit 0x0)', 'eq at_brvHost (lit 0x0)'))
+                  ('BindReviewFlow', 'eq v_ok49 (lit bvZero)', 'eq at_brvHost (lit bvZero)'))
         challenge('brReview',
                   ('BindReview', 'if ok == 0 goto bad\nok = call bjIdle',
                    'if line == 0 goto bad\nok = call bjIdle'),
-                  ('BindReviewFlow', 'eq v_ok51 (lit 0x0)', 'eq at_brvHost (lit 0x0)'))
+                  ('BindReviewFlow', 'eq v_ok51 (lit bvZero)', 'eq at_brvHost (lit bvZero)'))
         self.check_mutations([
             ('BindReviewed', 'BindReviewFlow', 'ret v_ok53', 'ret v_ok51', 'byReviews'),
             ('BindExit', 'BindExit', 'next sectors y s x t w sectorsNZ',
              'next sectors y t x t w sectorsNZ', 'byExitRule'),
             ('BindPublication', 'BindPublication', 'checked s x t run yes P',
              'checked s x t run matched P', 'byPassing'),
-            ('BindLineStep', 'BindStaticFlow', 'in_file (lit 0x0) v_line5',
+            ('BindLineStep', 'BindSubmitFlow', 'in_file (lit 0x0) v_line5',
              'in_file (lit 0x0) in_line', 'byLineLaw'),
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])

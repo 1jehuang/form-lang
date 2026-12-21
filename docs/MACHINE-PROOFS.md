@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-110 `law` proofs, including properties of **those same definitions**.
+113 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -978,8 +978,11 @@ to decide which side of a comparison to unfold first.
 execution of the checking plans to that derivation. It carries reads,
 allocations, calls and returns through the trial's word-addressed RAM.
 [vrTransfer](../scripts/kernel/machine/BindExecution.form) covers both
-the first try and a retry with a larger comparison budget. The two
-attempts can reuse private storage. Only the persistent fields must
+the first try and a retry. They try 512 and 16,384 speculative comparison
+steps respectively before reducing both sides. A long structural match
+matters for the reader; spending too much on speculation can exhaust
+scratch on the interrupt witnesses. Both attempts have the same work
+and depth limits, use the same typing rules and can reuse private storage. Only the persistent fields must
 survive, not the intermediate terms of a failed attempt.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
@@ -992,8 +995,21 @@ scope derivation for the same index. The conclusion includes the actual
 job's source, log count, frame and ordered table. It does not follow from type-checking a sample file or
 checking the last declaration alone.
 
-The proof quantifies over word operations, memory and the possible
-replies of subordinate calls. The table and existing triples must be
+The [applied proof](../scripts/kernel/machine/BindComplete.form) supplies
+the [reader](../scripts/kernel/machine/BindReader.form) itself, not a
+contract saying a subparser got the right answer. Its 131 slots are the
+49 procedure bodies and 82 label continuations from the same architecture
+check. [Finite unfolding](../scripts/kernel/machine/BindStepTable.form)
+expands calls and jumps together. This includes file reads, the import
+walk, lexing, proposition expansion, local scope and term construction.
+The only external call of this group is `bindIO`. Lookahead uses the two
+loads of `bqqPeek`. The reader rejects a null cursor and a change to the
+declaration count during expansion. [Routing proofs](../scripts/kernel/machine/BindRouting.form)
+check all eight entry projections and the global addresses even when
+swapped operands have the same type.
+
+The proof quantifies over word operations, memory, system-call effects
+and the possible replies of the other frame and queue operations. The table and existing triples must be
 stable and the cursor and counter must be separate. The RAM proof
 requires a faithful address-bit view, nonoverlapping allocation fields
 and separation of live words from later writes until the trial ends.
