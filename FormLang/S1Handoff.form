@@ -1,0 +1,92 @@
+# Port of FormLang/Stage2/ResourcePipeline.lean handoff: text admission alone
+# gives the transport caps and the native pass record guard. NativePass
+# constants: table = 2^22, elf = table + 2^20 = 0x500000, payload =
+# elf + 5 * 2^10 = elf + 0x1400, maxRecords = 2^17 + (108 * 2^10 - 1) =
+# 0xEC000 / 4 - 1, memoryEnd = 2^24 (s1ME). Generic in the scale P >= 1, any
+# R <= P and any slack X (s1_hand); Lean instance s1_handoff. No axioms.
+import S1Layout
+import NatKGuest
+
+def npElfG : Nat -> Nat -> Nat := fun (T I : Nat) => add T I
+def npPayG : Nat -> Nat -> Nat -> Nat := fun (T I R : Nat) => add (npElfG T I) (mul R five)
+def S1Hand : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> NList -> Stmt -> Prop := fun (N O T I M R X : Nat) (cs : NList) (s : Stmt) =>
+  And (Lt zero (fsLen (fsSer s))) (And (Le (fsLen (fsSer s)) (mul five (fsLen cs))) (And (Eq Nat (natMod (fsLen (kaAsm (compile s))) four) zero)
+  (And (Le (fsLen (kaAsm (compile s))) (mul four (add N X))) (And (Le (add O (fsLen (kaAsm (compile s)))) T)
+  (And (Lt (add T (ilen (compile s))) (natSub (npElfG T I) one)) (Le (add (add (npPayG T I R) (mul eight (ilen (compile s)))) one) M))))))
+
+# 4 * k is 0 mod 4 (four = succ three in kg_mod_add).
+theorem s1_mod4 : forall (k : Nat), Eq Nat (natMod (mul four k) four) zero :=
+  natInd (fun (k : Nat) => Eq Nat (natMod (mul four k) four) zero) (eq_refl zero)
+    (fun (k : Nat) (ih : Eq Nat (natMod (mul four k) four) zero) =>
+      @eq_trans Nat (natMod (add (mul four k) four) four) (natMod (mul four k) four) zero
+        (@eq_subst Nat (add four (mul four k)) (add (mul four k) four) (fun (z : Nat) => Eq Nat (natMod z four) (natMod (mul four k) four))
+          (add_comm four (mul four k)) (kg_mod_add three (mul four k)))
+        ih)
+theorem s1_hand (P R X : Nat) (hP : Le one P) (hR : Le R P) (cs : NList) (s : Stmt) (hn : Le (fsLen cs) P) (hb : FrsPB s cs) :
+    S1Hand P (s1MP P four) (s1MP P five) (s1MP P three) (s1MP P seven) R X cs s :=
+  hb (S1Hand P (s1MP P four) (s1MP P five) (s1MP P three) (s1MP P seven) R X cs s)
+  (fun (ha : Le (frsSz s) (fsLen cs)) (bc : And (Le (ilen (compile s)) (fsLen cs)) (Le (fsLen (fsSer s)) (mul five (fsLen cs)))) =>
+  bc (S1Hand P (s1MP P four) (s1MP P five) (s1MP P three) (s1MP P seven) R X cs s)
+  (fun (hc : Le (ilen (compile s)) (fsLen cs)) (hL : Le (fsLen (fsSer s)) (mul five (fsLen cs))) =>
+  (fun (hk : Le (ilen (compile s)) P) =>
+  (fun (h4 : Le (fsLen (kaAsm (compile s))) (mul P four)) =>
+  @and_intro (Lt zero (fsLen (fsSer s))) (And (Le (fsLen (fsSer s)) (mul five (fsLen cs))) (And (Eq Nat (natMod (fsLen (kaAsm (compile s))) four) zero)
+    (And (Le (fsLen (kaAsm (compile s))) (mul four (add P X))) (And (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1MP P five))
+    (And (Lt (add (s1MP P five) (ilen (compile s))) (natSub (npElfG (s1MP P five) (s1MP P three)) one)) (Le (add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) one) (s1MP P seven)))))))
+    (s1_ser_pos1 s)
+  (@and_intro (Le (fsLen (fsSer s)) (mul five (fsLen cs))) (And (Eq Nat (natMod (fsLen (kaAsm (compile s))) four) zero)
+    (And (Le (fsLen (kaAsm (compile s))) (mul four (add P X))) (And (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1MP P five))
+    (And (Lt (add (s1MP P five) (ilen (compile s))) (natSub (npElfG (s1MP P five) (s1MP P three)) one)) (Le (add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) one) (s1MP P seven))))))
+    hL
+  (@and_intro (Eq Nat (natMod (fsLen (kaAsm (compile s))) four) zero)
+    (And (Le (fsLen (kaAsm (compile s))) (mul four (add P X))) (And (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1MP P five))
+    (And (Lt (add (s1MP P five) (ilen (compile s))) (natSub (npElfG (s1MP P five) (s1MP P three)) one)) (Le (add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) one) (s1MP P seven)))))
+    (@eq_subst Nat (mul four (ilen (compile s))) (fsLen (kaAsm (compile s))) (fun (z : Nat) => Eq Nat (natMod z four) zero)
+      (@eq_symm Nat (fsLen (kaAsm (compile s))) (mul four (ilen (compile s))) (s1_asm_len s))
+      (s1_mod4 (ilen (compile s))))
+  (@and_intro (Le (fsLen (kaAsm (compile s))) (mul four (add P X)))
+    (And (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1MP P five))
+    (And (Lt (add (s1MP P five) (ilen (compile s))) (natSub (npElfG (s1MP P five) (s1MP P three)) one)) (Le (add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) one) (s1MP P seven))))
+    (le_trans (fsLen (kaAsm (compile s))) (mul P four) (mul four (add P X)) h4
+      (@eq_subst Nat (mul (add P X) four) (mul four (add P X)) (fun (z : Nat) => Le (mul P four) z) (mul_comm (add P X) four)
+        (mul_le_mul_r four P (add P X) (le_add_r P X))))
+  (@and_intro (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1MP P five))
+    (And (Lt (add (s1MP P five) (ilen (compile s))) (natSub (npElfG (s1MP P five) (s1MP P three)) one)) (Le (add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) one) (s1MP P seven)))
+    (le_trans (add (s1MP P four) (fsLen (kaAsm (compile s)))) (add (s1MP P four) (mul P four)) (s1MP P five)
+      (add_le_add_l (fsLen (kaAsm (compile s))) (mul P four) (s1MP P four) h4)
+      (s1_le_ac (s1Ev P) (apl (s1AEm (pow2 four)) (s1AEm four)) (s1AEm (pow2 five)) (s1AEm (add w8 four)) decide))
+  (@and_intro (Lt (add (s1MP P five) (ilen (compile s))) (natSub (npElfG (s1MP P five) (s1MP P three)) one)) (Le (add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) one) (s1MP P seven))
+    (s1_le_pred (succ (add (s1MP P five) (ilen (compile s)))) (npElfG (s1MP P five) (s1MP P three))
+      (le_trans (add (add (s1MP P five) (ilen (compile s))) two) (add (add (s1MP P five) P) (add P P)) (npElfG (s1MP P five) (s1MP P three))
+        (add_le_add (add (s1MP P five) (ilen (compile s))) (add (s1MP P five) P) two (add P P) (add_le_add_l (ilen (compile s)) P (s1MP P five) hk) (add_le_add one P one P hP hP))
+        (s1_le_ac (s1Ev P) (apl (apl (s1AEm (pow2 five)) (aat zero)) (apl (aat zero) (aat zero))) (apl (s1AEm (pow2 five)) (s1AEm (pow2 three))) (s1AEm five) decide)))
+    (le_trans (add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) one)
+      (add (add (add (npElfG (s1MP P five) (s1MP P three)) (mul P five)) (mul P eight)) P) (s1MP P seven)
+      (add_le_add (add (npPayG (s1MP P five) (s1MP P three) R) (mul eight (ilen (compile s)))) (add (add (npElfG (s1MP P five) (s1MP P three)) (mul P five)) (mul P eight)) one P
+        (add_le_add (npPayG (s1MP P five) (s1MP P three) R) (add (npElfG (s1MP P five) (s1MP P three)) (mul P five)) (mul eight (ilen (compile s))) (mul P eight)
+          (add_le_add_l (mul R five) (mul P five) (npElfG (s1MP P five) (s1MP P three)) (mul_le_mul_r five R P hR))
+          (s1_mul_le eight (ilen (compile s)) P hk))
+        hP)
+      (s1_le_ac (s1Ev P) (apl (apl (apl (apl (s1AEm (pow2 five)) (s1AEm (pow2 three))) (s1AEm five)) (s1AEm eight)) (aat zero)) (s1AEm (pow2 seven))
+        (s1AEm (add w64 (add w8 two))) decide))))))))
+  (@eq_subst Nat (mul four (ilen (compile s))) (fsLen (kaAsm (compile s))) (fun (z : Nat) => Le z (mul P four))
+    (@eq_symm Nat (fsLen (kaAsm (compile s))) (mul four (ilen (compile s))) (s1_asm_len s))
+    (s1_mul_le four (ilen (compile s)) P hk)))
+  (le_trans (ilen (compile s)) (fsLen cs) P hc hn)))
+
+# Lean constants.
+def npTen : Nat := add w8 two
+def npTable : Nat := pow2 (add s1E17 five)
+def npX : Nat := natSub (mul (pow2 npTen) (add (mul w8 (add w8 five)) four)) one
+def npElf : Nat := npElfG npTable s1IN
+def npPayload : Nat := npPayG npTable s1IN (pow2 npTen)
+def npMaxRecords : Nat := add s1MaxText npX
+
+# Lean handoff.
+theorem s1_handoff (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hn : Le (fsLen cs) s1MaxText) :
+    S1Hand s1MaxText s1OUT npTable s1IN s1ME (pow2 npTen) npX cs s :=
+  @eq_subst Nat (s1MP s1Q seven) s1ME (fun (z : Nat) => S1Hand s1MaxText s1OUT npTable s1IN z (pow2 npTen) npX cs s) (s1_pk seven)
+  (@eq_subst Nat (s1MP s1Q three) s1IN (fun (z : Nat) => S1Hand s1MaxText s1OUT npTable z (s1MP s1Q seven) (pow2 npTen) npX cs s) (s1_pk three)
+  (@eq_subst Nat (s1MP s1Q five) npTable (fun (z : Nat) => S1Hand s1MaxText s1OUT z (s1MP s1Q three) (s1MP s1Q seven) (pow2 npTen) npX cs s) (s1_pk five)
+  (@eq_subst Nat (s1MP s1Q four) s1OUT (fun (z : Nat) => S1Hand s1MaxText z (s1MP s1Q five) (s1MP s1Q three) (s1MP s1Q seven) (pow2 npTen) npX cs s) (s1_pk four)
+    (s1_hand s1Q (pow2 npTen) npX (s1_one_le_pow2 s1E17) (s1_pow2_mono npTen s1E17 decide) cs s hn (frs_parse_bounds cs s hp)))))
