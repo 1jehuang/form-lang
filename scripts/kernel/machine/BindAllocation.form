@@ -42,15 +42,15 @@ def BFAdvance (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (le
   forall (P : Prop), (BFKeep V lit plus sat mul band less pool meter s t ->
     (forall (i : V), bfOffset V lit i -> BCIdent V (s (plus book i)) (t (plus book i))) -> P) -> P
 
-def bfIntern (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
-    (pool meter : V) (book : V) (pick : BSSelect V V) (m f : V -> V) : Prop :=
+def bfGuardNode (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (guard : V -> Prop) (pick : BSSelect V V) (m f : V -> V) : Prop :=
   forall (P : Prop), (forall (wrap bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 : V -> V -> (V -> (BHTRun V)) -> (BHTRun V))
     (write8 write16 write32 : V -> V -> V -> (BHTRun V) -> (BHTRun V))
     (heads tag a b : V)
     (apart : BCDiff V (plus meter (lit bvZero))
       (plus (BRISlot V lit plus mul shr heads tag a b) (lit bvZero)))
-    (space : forall (old : V), BFOutside V lit plus sat mul band less pool meter book m old -> less (m (plus meter (lit bvZero))) (lit bvProofLimit) ->
+    (space : forall (old : V), guard old -> less (m (plus meter (lit bvZero))) (lit bvProofLimit) ->
       BRIApart V (plus (plus pool (mul (m (plus meter (lit bvZero))) (lit bpSpaceWord))) (lit bvZero))
         (plus (plus pool (mul (m (plus meter (lit bvZero))) (lit bpSpaceWord))) (lit bvEight))
         (plus (plus pool (mul (m (plus meter (lit bvZero))) (lit bpSpaceWord))) (lit bvSixteen))
@@ -68,17 +68,24 @@ def bfIntern (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (les
         write8 write16 write32 (bhtWrite V plus pick)
       run (bhtStop V) heads meter pool tag a b m f v -> P) -> P
 
+def bfIntern (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (book : V) (pick : BSSelect V V) (m f : V -> V) : Prop :=
+  bfGuardNode V lit plus sat mul band less pool meter (BFOutside V lit plus sat mul band less pool meter book m) pick m f
+
 def BFAlloc : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
     (pool meter : V) (book : V) (pick : BSSelect V V) (s t : V -> V),
   BMSelect V pick -> BFRoom V lit plus mul less -> bfIntern V lit plus sat mul band less pool meter book pick s t ->
     BFAdvance V lit plus sat mul band less pool meter book s t
 
 # Individual scratch writes must not address a live node, the frontier or a result slot.
+def bfGuardEdit (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (meter : V) (guard : V -> Prop) (pick : BSSelect V V) (s t : V -> V) : Prop :=
+  forall (P : Prop), (forall (q x : V), BCDiff V (plus meter (lit bvZero)) q ->
+    (forall (a : V), guard a -> BCDiff V a q) ->
+    (forall (I : (V -> V) -> Prop), I (BRIPut V pick s q x) -> I t) -> P) -> P
+
 def bfScratch (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
     (pool meter : V) (book : V) (pick : BSSelect V V) (s t : V -> V) : Prop :=
-  forall (P : Prop), (forall (q x : V), BCDiff V (plus meter (lit bvZero)) q ->
-    (forall (a : V), BFOutside V lit plus sat mul band less pool meter book s a -> BCDiff V a q) ->
-    (forall (I : (V -> V) -> Prop), I (BRIPut V pick s q x) -> I t) -> P) -> P
+  bfGuardEdit V lit plus meter (BFOutside V lit plus sat mul band less pool meter book s) pick s t
 
 def BFScratch : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
     (pool meter : V) (book : V) (pick : BSSelect V V) (s t : V -> V),

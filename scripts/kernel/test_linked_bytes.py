@@ -706,7 +706,7 @@ class LinkedBytes(unittest.TestCase):
         # Neither the proof image nor the resumed writer may come from
         # the preceding state, even if each supplies a plausible value.
         deliver = self.admitted_binder(self.proof_order('BindFresh'), ['ArchLaw_beDelivered'])
-        deliver('beDelivered', ('BindDelivered', 'boLinked V lit (image u)', 'boLinked V lit (image t)'))
+        deliver('beDelivered', ('BindDelivered', 'bgJudged V lit (image u)', 'bgJudged V lit (image t)'))
         deliver('beDelivered', ('BindDelivered', 'n a r h written done', 'n u r h written done'))
         write = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_beWrite'])
         write('beWrite', ('BindSentBytes', 'ih (plus a n) (sat r n)', 'ih (plus a r) (sat r n)'))
@@ -774,8 +774,11 @@ class LinkedBytes(unittest.TestCase):
         challenge('boJoin', ('BindReportJoin', 'travel s x t reviewed', 'travel s x s reviewed'))
         challenge('boAccount', ('BindReportJoin', 'jobs start stop keep bits',
                                 'jobs stop stop keep bits'))
-        challenge('boJoin', ('BindReportJoin', 'book (image u) (joined',
-                             'book (image t) (joined'))
+        # Challenge the return image at the judgment and at the resume
+        # boundary. Normalizing the whole wrong application can hit fuel.
+        challenge('boJoin', ('BindReportJoin', 'typed : bgJudged V lit (image u)',
+                             'typed : bgJudged V lit (image t)'))
+        challenge('boJoin', ('BindReportJoin', 'work priced u z v ->', 'work priced t z v ->'))
         self.check_mutations([
             ('RecheckCursor', 'BindReportClosed', 'boJoin bfCurrent beDelivered',
              'boJoin bfCurrent (beDelivered Prop)', 'boReport'),
@@ -793,10 +796,25 @@ class LinkedBytes(unittest.TestCase):
         challenge('buViews', ('BindPairedCall', 'one s file log size', 'one s log file size'))
         challenge('buViews', ('BindPairedCall', '(bfParent V s) (bfParent V t) (bytes s)',
                               '(bfParent V s) (bfParent V s) (bytes s)'))
-        challenge('buUnify', ('BindUnifiedCall', 'headFree nextFree track', 'headFree headFree track'))
+        challenge('buUnify', ('BindUnifiedCall', 'headFree nextFree', 'headFree headFree'))
         self.check_mutations([
             ('BindSessionImage', 'BindSessionImage', 'memo job source table',
              'memo job file table', 'buSession')])
+
+    def test_queue_footprint(self):
+        # Even after re-pinning, neither a saved job, a byte observation
+        # nor a later ledger state can be replaced by a different one.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchLaw_duProtect', 'ArchLaw_buJoined'])
+        challenge('duNode', ('BindWatchNode', 'tag a b old s sel', 'tag b a old s sel'))
+        challenge('duEdit', ('BindWatchEdit', 'miss a q x (s a)', 'miss a q x (s q)'))
+        challenge('duHistory', ('BindWatchLedger', 's v t plane step live', 's v s plane step live'))
+        challenge('duPlane', ('BindWatchReturn', 'read (after p) (s p (BSOne V))',
+                              'read (after p) (s p (BSZero V))'))
+        challenge('duEvidence', ('BindWatchImage', 'one s file log size', 'one s log file size'))
+        challenge('duEvidence', ('BindWatchImage', '(bfParent V s) m select before P',
+                                 '(bfParent V s) after select before P'))
+        challenge('duLog', ('BindWatchTrack', 'record j n x s t', 'record j n x s s'))
 
     def test_writer_history(self):
         # The same entry, review and resumed endpoint must drive the
@@ -1005,8 +1023,9 @@ class LinkedBytes(unittest.TestCase):
                 self.assertEqual(names.split()[-2:], ['bfCurrent', 'boReport'])
                 self.assertEqual(types.split(' -> ')[-2:], ['BFLiving', 'BOReport'])
                 report = (CHECK.parent / 'BindReportClosed.form').read_text()
-                self.assertIn('theorem boReport : BOReport := boJoin bfCurrent beDelivered',
-                              report.splitlines())
+                self.assertIn('theorem boReport : BOReport :=', report.splitlines())
+                self.assertIn('take (boJoin bfCurrent beDelivered)', report)
+                self.assertIn('send bhVisits bhChanges brTable bhFlat bmDecide', report)
                 closed = (CHECK.parent / 'BindLifeCurrent.form').read_text()
                 self.assertIn('theorem bfCurrent : BFLiving := bfLiving bhVisits bhChanges bhWriters',
                               closed.splitlines())

@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-160 `law` proofs, including properties of **those same definitions**.
+161 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -930,8 +930,9 @@ observation to the state transition of the very same `bkFrame` call:
 file, log, length and nonzero reply all agree. The implicit branch
 leaves the state unchanged. The explicit branch need not: `bjWait`
 releases the slot, and the next queue operation starts in the state
-returned by the acknowledgment. The projection requires the frame to
-leave the queue's PID words and saved bytes alone. The queue test
+returned by the acknowledgment. The projection uses preservation of
+the queue's PID words and saved bytes. The concrete frame proof below
+derives this from the stores and the two memory views. The queue test
 rejects a stale reply or a payment read from the wrong state.
 
 [byPublication](../scripts/kernel/machine/BindPublication.form) starts at
@@ -1055,7 +1056,10 @@ recomputing the pins and requires declaration-specific failures.
 The Cursor review also checks the full application
 [boReport](../scripts/kernel/machine/BindReportClosed.form):
 
-    boJoin bfCurrent beDelivered : BOReport
+    boJoin bfCurrent beDelivered : BOResume
+
+`boReport : BOReport` pairs this result with the checked ledger, node,
+word-view and address-split laws used in the frame footprint proof.
 
 [Its conclusion](../scripts/kernel/machine/BindReportEnd.form) retains
 both the receipts supplied by `BYFinal` and the exact resume image.
@@ -1085,10 +1089,21 @@ It instantiates that history rule and the queue receipt together. In
 replay result, the first book update and the call to `boRemember`.
 [buViews](../scripts/kernel/machine/BindPairedCall.form) derives both
 observations from that call. Supplying a second successful frame is not
-a premise. The queue still requires separation of PID and name storage
-from the frame. The reader's protection mask and the private intervals
-before and after the book operations remain explicit. `test_single_frame`
-changes the source, log, intermediate or final state or saved operand.
+a premise. `test_single_frame` changes the source, log, intermediate
+or final state or saved operand.
+
+[duEvidence](../scripts/kernel/machine/BindWatchImage.form) starts with
+one successful [guarded call](../scripts/kernel/machine/BindWatchFrame.form),
+not an assumption that the returned state has the right PID values.
+It follows scratch edits and node interning on either side of the two
+book operations. The [ledger proof](../scripts/kernel/machine/BindWatchLedger.form)
+restricts their writes to the nine offsets. Each job address therefore
+reads back its prior word, and the returning word image uses the parent's
+original byte plane. `buJoined` uses this same guarded action for both
+the queue receipt and the writer history. This needs a disjoint layout,
+private destinations off the watched words, word-only frame writes and
+the reader's protection mask. `test_queue_footprint` re-pins changes to
+those observations, the allocation payload and the ordered states.
 
 The [Source review](../scripts/kernel/machine/RecheckSource.form) checks
 `boCompose` at `BOClause`. The [capture proof](../scripts/kernel/machine/BindOuterCheck.form)
