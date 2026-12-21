@@ -516,6 +516,18 @@ class LinkedBytes(unittest.TestCase):
         challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
         challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
 
+    def test_prior_submissions(self):
+        # The queue suffix must end at the entry of this review. The
+        # receipt is for the source at submission, not the later state.
+        challenge = self.admitted_binder(self.proof_order('BindReview'), [
+            'boCut', 'boEntry', 'ArchLaw_boQueued', 'ArchLaw_byChecks'])
+        challenge('boCut', ('BindScheduleFold', 'atSubmit u v a b c x', 'atSubmit u v a b b x'))
+        challenge('boEntry', ('BindSchedulePrior', 'pay (byAt V S lit rd s) a',
+                              'pay (byAt V S lit rd u) a'))
+        challenge('boEntry', ('BindSchedule', 'submit reap flush u stop', 'submit reap flush u u'))
+        self.check_mutations([('BindComplete', 'BindReady', 'left right paid s earn ok',
+                               'left right sent s earn ok', 'bgSelf')])
+
     def test_typed_environment(self):
         # At every global use the referring trial must see the same
         # declaration as a prior source-backed typing derivation.

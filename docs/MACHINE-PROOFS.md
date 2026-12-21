@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-129 `law` proofs, including properties of **those same definitions**.
+130 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -930,9 +930,14 @@ saved name. It is not an assertion that the child must succeed.
 status zero from the actual `bindMain` plan. It requires a nonzero comparison
 result and a successful [review](../scripts/kernel/machine/BindSupervisor.form).
 That yields receipts for all 17 review lines and any pending proof jobs
-on entry to review. For earlier submissions the general scheduling result
-above applies; the entry theorem alone does not count the submissions
-of arbitrary subordinate procedures. Premises include word equality,
+on entry to review. [boQueued](../scripts/kernel/machine/BindScheduleProof.form)
+then follows a finite schedule backwards from **that exact entry state**.
+At each cut it recovers both the jobs still held there and the source
+of any explicit submission that led to the cut. It does not require a
+second idle scan. The schedule describes the queue events supplied by
+the caller; it is not a count of the calls inside opaque subprocedures.
+`test_prior_submissions` rejects a different end state, a changed
+operand, or the source from a later snapshot. Premises include word equality,
 nonwrapping slot layout, byte and word load/store laws, disjoint buffers
 and preservation of live ticket fields by unrelated operations.
 
