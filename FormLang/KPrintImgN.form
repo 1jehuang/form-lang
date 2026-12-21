@@ -1,0 +1,45 @@
+import PList
+import KBootPagesBase
+import NatLin
+import TsoBase
+# KPrintImgN: binary-indexed image access for the krCheckN mirror (step 1 of the
+# PrintCheck.lean port). A KB list is split into even and odd positions down to
+# a fixed depth. Lookup by a binary N offset then costs one step per bit instead
+# of a unary walk. kt_get proves the lookup equals kbget at val of the offset,
+# for every image and depth, so the mirror reads exactly the bytes kbget reads.
+def KT : Type := %type
+def ktleaf : KB -> KT := %ctor
+def ktnode : Nat -> KT -> KT -> KT := %ctor
+def ktRec : forall (C : KT -> Type), (forall (l : KB), C (ktleaf l)) -> (forall (h : Nat) (e o : KT), C e -> C o -> C (ktnode h e o)) -> forall (t : KT), C t := %rec
+def ktSplit : KB -> Prod KB KB := kbRec (fun (l : KB) => Prod KB KB) (pair KB KB kbnil kbnil)
+  (fun (x : N) (t : KB) (r : Prod KB KB) => pair KB KB (kbcons x (snd KB KB r)) (fst KB KB r))
+def ktEv : KB -> KB := fun (l : KB) => fst KB KB (ktSplit l)
+def ktOd : KB -> KB := fun (l : KB) => snd KB KB (ktSplit l)
+def ktBuild : Nat -> KB -> KT := natRec (fun (d : Nat) => KB -> KT) (fun (l : KB) => ktleaf l)
+  (fun (d : Nat) (r : KB -> KT) (l : KB) => ktnode (kbget l zero) (r (ktEv l)) (r (ktOd l)))
+def ktGet : KT -> N -> Nat := ktRec (fun (t : KT) => N -> Nat) (fun (l : KB) (o : N) => kbget l (val o))
+  (fun (h : Nat) (e o : KT) (re ro : N -> Nat) (x : N) => nRec (fun (y : N) => Nat) h (fun (y : N) (z : Nat) => re y) (fun (y : N) (z : Nat) => ro y) x)
+def KtSplitP : KB -> Prop := fun (l : KB) => forall (k : Nat),
+  And (Eq Nat (kbget (ktEv l) k) (kbget l (add k k))) (Eq Nat (kbget (ktOd l) k) (kbget l (succ (add k k))))
+theorem kt_ev_cons (x : N) (t : KB) (ih : KtSplitP t) : forall (k : Nat), Eq Nat (kbget (ktEv (kbcons x t)) k) (kbget (kbcons x t) (add k k)) :=
+  natInd (fun (k : Nat) => Eq Nat (kbget (ktEv (kbcons x t)) k) (kbget (kbcons x t) (add k k))) (eq_refl (kbget (kbcons x t) zero))
+    (fun (j : Nat) (u : Eq Nat (kbget (ktEv (kbcons x t)) j) (kbget (kbcons x t) (add j j))) =>
+      @eq_trans Nat (kbget (ktOd t) j) (kbget t (succ (add j j))) (kbget t (add (succ j) j))
+        (@and_right (Eq Nat (kbget (ktEv t) j) (kbget t (add j j))) (Eq Nat (kbget (ktOd t) j) (kbget t (succ (add j j)))) (ih j))
+        (@eq_subst Nat (succ (add j j)) (add (succ j) j) (fun (z : Nat) => Eq Nat (kbget t (succ (add j j))) (kbget t z)) (@eq_symm Nat (add (succ j) j) (succ (add j j)) (succ_add j j)) (eq_refl (kbget t (succ (add j j))))))
+theorem kt_split : forall (l : KB), KtSplitP l :=
+  kbInd KtSplitP (fun (k : Nat) => @and_intro (Eq Nat zero zero) (Eq Nat zero zero) (eq_refl zero) (eq_refl zero))
+    (fun (x : N) (t : KB) (ih : KtSplitP t) (k : Nat) =>
+      @and_intro (Eq Nat (kbget (ktEv (kbcons x t)) k) (kbget (kbcons x t) (add k k))) (Eq Nat (kbget (ktEv t) k) (kbget t (add k k)))
+        (kt_ev_cons x t ih k) (@and_left (Eq Nat (kbget (ktEv t) k) (kbget t (add k k))) (Eq Nat (kbget (ktOd t) k) (kbget t (succ (add k k)))) (ih k)))
+def KtGetP : Nat -> Prop := fun (d : Nat) => forall (l : KB) (o : N), Eq Nat (ktGet (ktBuild d l) o) (kbget l (val o))
+theorem kt_get : forall (d : Nat), KtGetP d :=
+  natInd KtGetP (fun (l : KB) (o : N) => eq_refl (kbget l (val o)))
+    (fun (d : Nat) (ih : KtGetP d) (l : KB) =>
+      nInd (fun (o : N) => Eq Nat (ktGet (ktBuild (succ d) l) o) (kbget l (val o))) (eq_refl (kbget l zero))
+        (fun (y : N) (u : Eq Nat (ktGet (ktBuild (succ d) l) y) (kbget l (val y))) =>
+          @eq_trans Nat (ktGet (ktBuild d (ktEv l)) y) (kbget (ktEv l) (val y)) (kbget l (add (val y) (val y))) (ih (ktEv l) y)
+            (@and_left (Eq Nat (kbget (ktEv l) (val y)) (kbget l (add (val y) (val y)))) (Eq Nat (kbget (ktOd l) (val y)) (kbget l (succ (add (val y) (val y))))) (kt_split l (val y))))
+        (fun (y : N) (u : Eq Nat (ktGet (ktBuild (succ d) l) y) (kbget l (val y))) =>
+          @eq_trans Nat (ktGet (ktBuild d (ktOd l)) y) (kbget (ktOd l) (val y)) (kbget l (succ (add (val y) (val y)))) (ih (ktOd l) y)
+            (@and_right (Eq Nat (kbget (ktEv l) (val y)) (kbget l (add (val y) (val y)))) (Eq Nat (kbget (ktOd l) (val y)) (kbget l (succ (add (val y) (val y))))) (kt_split l (val y)))))
