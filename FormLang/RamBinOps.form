@@ -559,11 +559,51 @@ theorem rb_scan (m : Nat -> Nat) (t : RbM) (h : RbCM m t) (T C : N) (Tv Cv : Nat
           (@eq_symm NOpt (rmMis m P Tv (nmin f kl80) zero) (rbMis t (nmin f kl80) p T zero) (rb_mis m t h P Tv (nmin f kl80) zero p T ep eT))
           (rb_step m Tv (rmScan m Tv Cv s) (rbScan t T C s) ih p P f ep (rbMis t (nmin f kl80) p T zero))))
 
-def rbLookupS (t : RbM) (T C B : N) (Cap f : Nat) : BStop := pick BStop (leb kl80 f) (rbScan t T C Cap B (natSub f kl80)) bspent
+# Template words read once per lookup (rbWd), not once per cache entry:
+# rbScanW over rbWd t kl80 T is rbScan (rb_scanw), so the proofs below
+# keep the per-entry word comparison and the fuel charged at each mismatch.
+def rbWd (t : RbM) : Nat -> N -> BL := natRec (fun (k : Nat) => N -> BL) (fun (b : N) => blnil)
+  (fun (k : Nat) (r : N -> BL) (b : N) => blcons (rbGetM b t) (r (nad b tbOne)))
+def rbMisL (t : RbM) : Nat -> N -> BL -> Nat -> NOpt :=
+  natRec (fun (n : Nat) => N -> BL -> Nat -> NOpt) (fun (a : N) (L : BL) (q : Nat) => nnone)
+    (fun (n : Nat) (r : N -> BL -> Nat -> NOpt) (a : N) (L : BL) (q : Nat) =>
+      blRec (fun (x : BL) => NOpt) nnone (fun (w : N) (L2 : BL) (z : NOpt) => pick NOpt (neqC (rbGetM a t) w) (r (nad a tbOne) L2 (succ q)) (nsome q)) L)
+def RbMisLC (t : RbM) (n : Nat) : Prop :=
+  forall (m : Nat) (a b : N) (q : Nat), Le n m -> Eq NOpt (rbMisL t n a (rbWd t m b) q) (rbMis t n a b q)
+theorem rb_misl (t : RbM) : forall (n : Nat), RbMisLC t n :=
+  natInd (RbMisLC t) (fun (m : Nat) (a b : N) (q : Nat) (h : Le zero m) => eq_refl nnone)
+    (fun (n : Nat) (ih : RbMisLC t n) (m : Nat) =>
+      natInd (fun (k : Nat) => forall (a b : N) (q : Nat), Le (succ n) k -> Eq NOpt (rbMisL t (succ n) a (rbWd t k b) q) (rbMis t (succ n) a b q))
+        (fun (a b : N) (q : Nat) (h : Le (succ n) zero) => holds_no h (Eq NOpt (rbMisL t (succ n) a (rbWd t zero b) q) (rbMis t (succ n) a b q)))
+        (fun (k : Nat) (u : forall (a b : N) (q : Nat), Le (succ n) k -> Eq NOpt (rbMisL t (succ n) a (rbWd t k b) q) (rbMis t (succ n) a b q)) (a b : N) (q : Nat) (h : Le (succ n) (succ k)) =>
+          @eq_congr NOpt NOpt (rbMisL t n (nad a tbOne) (rbWd t k (nad b tbOne)) (succ q)) (rbMis t n (nad a tbOne) (nad b tbOne) (succ q))
+            (fun (o : NOpt) => pick NOpt (neqC (rbGetM a t) (rbGetM b t)) o (nsome q)) (ih k (nad a tbOne) (nad b tbOne) (succ q) h))
+        m)
+def rbScanW (t : RbM) (W : BL) (C : N) : Nat -> N -> Nat -> BStop :=
+  natRec (fun (s : Nat) => N -> Nat -> BStop)
+    (fun (p : N) (f : Nat) => pick BStop (neqC p (rbGetM C t)) (bfresh p) bbad)
+    (fun (s : Nat) (r : N -> Nat -> BStop) (p : N) (f : Nat) => pick BStop (neqC p (rbGetM C t)) (bfresh p) (rbStep r p f (rbMisL t (nmin f kl80) p W zero)))
+def RbScanWC (t : RbM) (T C : N) (s : Nat) : Prop := forall (p : N) (f : Nat), Eq BStop (rbScanW t (rbWd t kl80 T) C s p f) (rbScan t T C s p f)
+theorem rb_step_ext (r1 r2 : N -> Nat -> BStop) (e : forall (p : N) (f : Nat), Eq BStop (r1 p f) (r2 p f)) (p : N) (f : Nat) : forall (o : NOpt), Eq BStop (rbStep r1 p f o) (rbStep r2 p f o) :=
+  noInd (fun (o : NOpt) => Eq BStop (rbStep r1 p f o) (rbStep r2 p f o)) (eq_refl (pick BStop (leb kl80 f) (bhit p) bspent))
+    (fun (q : Nat) => e (nad p K80) (natSub f (succ q)))
+theorem rb_scanw (t : RbM) (T C : N) : forall (s : Nat), RbScanWC t T C s :=
+  natInd (RbScanWC t T C) (fun (p : N) (f : Nat) => eq_refl (pick BStop (neqC p (rbGetM C t)) (bfresh p) bbad))
+    (fun (s : Nat) (ih : RbScanWC t T C s) (p : N) (f : Nat) =>
+      @eq_congr BStop BStop (rbStep (rbScanW t (rbWd t kl80 T) C s) p f (rbMisL t (nmin f kl80) p (rbWd t kl80 T) zero)) (rbStep (rbScan t T C s) p f (rbMis t (nmin f kl80) p T zero))
+        (fun (x : BStop) => pick BStop (neqC p (rbGetM C t)) (bfresh p) x)
+        (@eq_trans BStop (rbStep (rbScanW t (rbWd t kl80 T) C s) p f (rbMisL t (nmin f kl80) p (rbWd t kl80 T) zero)) (rbStep (rbScan t T C s) p f (rbMisL t (nmin f kl80) p (rbWd t kl80 T) zero)) (rbStep (rbScan t T C s) p f (rbMis t (nmin f kl80) p T zero))
+          (rb_step_ext (rbScanW t (rbWd t kl80 T) C s) (rbScan t T C s) ih p f (rbMisL t (nmin f kl80) p (rbWd t kl80 T) zero))
+          (@eq_congr NOpt BStop (rbMisL t (nmin f kl80) p (rbWd t kl80 T) zero) (rbMis t (nmin f kl80) p T zero) (rbStep (rbScan t T C s) p f)
+            (rb_misl t (nmin f kl80) kl80 p T zero (nmin_le_r f kl80)))))
+def rbLookupS (t : RbM) (T C B : N) (Cap f : Nat) : BStop := pick BStop (leb kl80 f) (rbScanW t (rbWd t kl80 T) C Cap B (natSub f kl80)) bspent
 theorem rb_lookup (m : Nat -> Nat) (t : RbM) (h : RbCM m t) (T C B : N) (Tv Cv Bv Cap f : Nat) (eT : Eq Nat (val T) Tv) (eC : Eq Nat (val C) Cv) (eB : Eq Nat (val B) Bv) :
     SC (rmLookupS m Tv Cv Bv Cap f) (rbLookupS t T C B Cap f) :=
-  rb_pick_bit Stop BStop (leb kl80 f) (leb kl80 f) (eq_refl (leb kl80 f)) SC (rmScan m Tv Cv Cap Bv (natSub f kl80)) sspent (rbScan t T C Cap B (natSub f kl80)) bspent
-    (rb_scan m t h T C Tv Cv eT eC Cap B Bv (natSub f kl80) eB) (eq_refl sspent)
+  @eq_subst BStop (rbScan t T C Cap B (natSub f kl80)) (rbScanW t (rbWd t kl80 T) C Cap B (natSub f kl80))
+    (fun (x : BStop) => SC (rmLookupS m Tv Cv Bv Cap f) (pick BStop (leb kl80 f) x bspent))
+    (@eq_symm BStop (rbScanW t (rbWd t kl80 T) C Cap B (natSub f kl80)) (rbScan t T C Cap B (natSub f kl80)) (rb_scanw t T C Cap B (natSub f kl80)))
+    (rb_pick_bit Stop BStop (leb kl80 f) (leb kl80 f) (eq_refl (leb kl80 f)) SC (rmScan m Tv Cv Cap Bv (natSub f kl80)) sspent (rbScan t T C Cap B (natSub f kl80)) bspent
+      (rb_scan m t h T C Tv Cv eT eC Cap B Bv (natSub f kl80) eB) (eq_refl sspent))
 
 # ---------------------------------------------------------------------------
 # Outputs: binary memory and optional binary pointer.
