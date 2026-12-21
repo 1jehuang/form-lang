@@ -115,13 +115,12 @@ theorem reindexDispatch (V : Type1) (z k2 k8 : V) (plus : V -> V -> V)
     let load := vrLoadLaw V z plus sel image t;
     let tagR := reindexTagR V z k2 k8 plus sel image t fieldR;
     let tagW := reindexTagW V z k2 k8 plus image t fieldW;
-    let tagLaw := fun (d tag : V) => fork tag z
+    reindexPaid V z (fun (d : V) => ad t z (tagR d)) (fun (d : V) => wd t z (tagW d))
+      (fun (d : V) => load z (tagR d) (tagW d) miss (fun (tag : V) => fork tag z
       (ar t) (ae tag k2 (ar t) (ad t k8 (fieldR d tag)))
       (wr t) (we tag k2 (wr t) (wd t k8 (fieldW d tag))) (give t)
       (fork tag k2 (ar t) (ad t k8 (fieldR d tag)) (wr t) (wd t k8 (fieldW d tag)) (give t)
-        (load k8 (fieldR d tag) (fieldW d tag) miss (fieldLaw d tag)));
-    reindexPaid V z (fun (d : V) => ad t z (tagR d)) (fun (d : V) => wd t z (tagW d))
-      (fun (d : V) => load z (tagR d) (tagW d) miss (tagLaw d)) P step
+        (load k8 (fieldR d tag) (fieldW d tag) miss (fieldLaw d tag))))) P step
 
 theorem vrDoMove (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
   (image : VRHeap V) (tail pool : V)
@@ -165,42 +164,95 @@ theorem vrDoMove (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
     let rightR := cutMoveRam V lit plus less sel image tail pool runMove t shift sub;
     let rightW := cutMovePost V lit plus less sel image tail pool runMove t shift sub;
     let rightLaw := cutMoveLaw V lit plus less sel image tail pool hit miss runMove t shift sub;
-    # A variable above the cutoff is shifted or substituted.
-    let recur := fun (d : V) => runMove sub z cut z d;
-    let replaceR := fun (d : V) => ae cut z (ar sub) (tailR (recur d));
-    let replaceW := fun (d : V) => we cut z (wr sub) (tailW (recur d));
-    let lowerR := fun (d i : V) => ae i next (replaceR d) (ramVar (sat i k1));
-    let lowerW := fun (d i : V) => we i next (replaceW d) (postVar (sat i k1));
-    let changeR := fun (d i : V) => ae sub z (ramVar (plus i shift)) (lowerR d i);
-    let changeW := fun (d i : V) => we sub z (postVar (plus i shift)) (lowerW d i);
-    let varR := fun (d i : V) => al cut i (changeR d i) (ar t);
-    let varW := fun (d i : V) => wl cut i (changeW d i) (wr t);
-    let varLaw := fun (d i : V) =>
-      vrForkLaw V z less cut i (changeR d i) (ar t) (changeW d i) (wr t)
-        (fork sub z (ramVar (plus i shift)) (lowerR d i) (postVar (plus i shift)) (lowerW d i)
-          (mapVar (plus i shift))
-          (fork i next (replaceR d) (ramVar (sat i k1)) (replaceW d) (postVar (sat i k1))
-            (fork cut z (ar sub) (tailR (recur d)) (wr sub) (tailW (recur d))
-              (give sub) (vrTailLaw V z (recur d))) (mapVar (sat i k1)))) (give t);
-    # Move the left child before choosing the right child's cutoff.
-    let left := fun (d a : V) => runMove a cut shift sub d;
-    let chooseR := fun (d tag a b p : V) =>
-      ae tag k6 (rightR d tag a b p cut) (rightR d tag a b p next);
-    let chooseW := fun (d tag a b p : V) =>
-      we tag k6 (rightW d tag a b p cut) (rightW d tag a b p next);
-    let pairR := fun (d tag a b : V) => thenR (left d a) (chooseR d tag a b);
-    let pairW := fun (d tag a b : V) => thenW (left d a) (chooseW d tag a b);
-    let pairLaw := fun (d tag a b : V) =>
-      vrThenLaw V z (left d a) (chooseR d tag a b) (chooseW d tag a b)
-        (fun (p : V) => fork tag k6 (rightR d tag a b p cut) (rightR d tag a b p next)
-          (rightW d tag a b p cut) (rightW d tag a b p next)
-          (rightLaw d tag a b p cut) (rightLaw d tag a b p next));
-    let fieldR := fun (d tag a : V) => ae tag k1 (varR d a) (ad t k16 (pairR d tag a));
-    let fieldW := fun (d tag a : V) => we tag k1 (varW d a) (wd t k16 (pairW d tag a));
-    let fieldLaw := fun (d tag a : V) => fork tag k1
-      (varR d a) (ad t k16 (pairR d tag a)) (varW d a) (wd t k16 (pairW d tag a))
-      (varLaw d a) (load k16 (pairR d tag a) (pairW d tag a) miss (pairLaw d tag a));
-    reindexDispatch V z k2 k8 plus sel image miss t fieldR fieldW fieldLaw
+    # Tag one shifts or substitutes a variable. Other nodes move the left
+    # child before choosing the cutoff for the right child.
+    reindexDispatch V z k2 k8 plus sel image miss t
+      (fun (d tag a : V) => ae tag k1
+        (al cut a
+          (ae sub z
+            (ramVar (plus a shift))
+            (ae a next (ae cut z (ar sub) (tailR (runMove sub z cut z d))) (ramVar (sat a k1))))
+          (ar t))
+        (ad t k16
+          (fun (b : V) => thenR
+            (runMove a cut shift sub d)
+            (fun (p : V) => ae tag k6 (rightR d tag a b p cut) (rightR d tag a b p next)))))
+      (fun (d tag a : V) => we tag k1
+        (wl cut a
+          (we sub z
+            (postVar (plus a shift))
+            (we a next (we cut z (wr sub) (tailW (runMove sub z cut z d))) (postVar (sat a k1))))
+          (wr t))
+        (wd t k16
+          (fun (b : V) => thenW
+            (runMove a cut shift sub d)
+            (fun (p : V) => we tag k6 (rightW d tag a b p cut) (rightW d tag a b p next)))))
+      (fun (d tag a : V) => fork tag k1
+        (al cut a
+          (ae sub z
+            (ramVar (plus a shift))
+            (ae a next (ae cut z (ar sub) (tailR (runMove sub z cut z d))) (ramVar (sat a k1))))
+          (ar t))
+        (ad t k16
+          (fun (b : V) => thenR
+            (runMove a cut shift sub d)
+            (fun (p : V) => ae tag k6 (rightR d tag a b p cut) (rightR d tag a b p next))))
+        (wl cut a
+          (we sub z
+            (postVar (plus a shift))
+            (we a next (we cut z (wr sub) (tailW (runMove sub z cut z d))) (postVar (sat a k1))))
+          (wr t))
+        (wd t k16
+          (fun (b : V) => thenW
+            (runMove a cut shift sub d)
+            (fun (p : V) => we tag k6 (rightW d tag a b p cut) (rightW d tag a b p next))))
+        (vrForkLaw V z less cut a
+          (ae sub z
+            (ramVar (plus a shift))
+            (ae a next (ae cut z (ar sub) (tailR (runMove sub z cut z d))) (ramVar (sat a k1))))
+          (ar t)
+          (we sub z
+            (postVar (plus a shift))
+            (we a next (we cut z (wr sub) (tailW (runMove sub z cut z d))) (postVar (sat a k1))))
+          (wr t)
+          (fork sub z
+            (ramVar (plus a shift))
+            (ae a next (ae cut z (ar sub) (tailR (runMove sub z cut z d))) (ramVar (sat a k1)))
+            (postVar (plus a shift))
+            (we a next (we cut z (wr sub) (tailW (runMove sub z cut z d))) (postVar (sat a k1)))
+            (mapVar (plus a shift))
+            (fork a next
+              (ae cut z (ar sub) (tailR (runMove sub z cut z d)))
+              (ramVar (sat a k1))
+              (we cut z (wr sub) (tailW (runMove sub z cut z d)))
+              (postVar (sat a k1))
+              (fork cut z
+                (ar sub)
+                (tailR (runMove sub z cut z d))
+                (wr sub)
+                (tailW (runMove sub z cut z d))
+                (give sub)
+                (vrTailLaw V z (runMove sub z cut z d)))
+              (mapVar (sat a k1))))
+          (give t))
+        (load k16
+          (fun (b : V) => thenR
+            (runMove a cut shift sub d)
+            (fun (p : V) => ae tag k6 (rightR d tag a b p cut) (rightR d tag a b p next)))
+          (fun (b : V) => thenW
+            (runMove a cut shift sub d)
+            (fun (p : V) => we tag k6 (rightW d tag a b p cut) (rightW d tag a b p next))) miss
+          (fun (b : V) => vrThenLaw V z
+            (runMove a cut shift sub d)
+            (fun (p : V) => ae tag k6 (rightR d tag a b p cut) (rightR d tag a b p next))
+            (fun (p : V) => we tag k6 (rightW d tag a b p cut) (rightW d tag a b p next))
+            (fun (p : V) => fork tag k6
+              (rightR d tag a b p cut)
+              (rightR d tag a b p next)
+              (rightW d tag a b p cut)
+              (rightW d tag a b p next)
+              (rightLaw d tag a b p cut)
+              (rightLaw d tag a b p next)))))
       (runMove t cut shift sub depth) (step t cut shift sub depth)
 
 theorem vrDoLocal (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel
@@ -226,8 +278,6 @@ theorem vrDoLocal (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : 
   let ad := vrLoad V plus sel image;
   let wd := bvRead V m;
   fun (ctx i amount depth : V) =>
-    let head := fun (d a : V) => runMove a z amount z d;
-    let rest := fun (d b : V) => runLocal b (sat i k1) amount d;
     let readR := fun (off : V) (call : V -> V -> Prop) =>
       ad ctx off (fun (v : V) => tailR (call v));
     let readW := fun (off : V) (call : V -> V -> Prop) =>
@@ -235,13 +285,11 @@ theorem vrDoLocal (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : 
     let readLaw := fun (off : V) (call : V -> V -> Prop) =>
       vrLoadLaw V z plus sel image ctx off (fun (v : V) => tailR (call v))
         (fun (v : V) => tailW (call v)) miss (fun (v : V) => vrTailLaw V z (call v));
-    let lookupR := fun (d : V) => ae i k1 (readR k8 (head d)) (readR k16 (rest d));
-    let lookupW := fun (d : V) => we i k1 (readW k8 (head d)) (readW k16 (rest d));
     let fork := vrForkLaw V z (BCIdent V);
-    reindexPaid V z (fun (d : V) => ae ctx z (ar z) (lookupR d))
-      (fun (d : V) => we ctx z (wr z) (lookupW d))
-      (fun (d : V) => fork ctx z (ar z) (lookupR d) (wr z) (lookupW d) (vrReturnLaw V z z)
-        (fork i k1 (readR k8 (head d)) (readR k16 (rest d))
-          (readW k8 (head d)) (readW k16 (rest d))
-          (readLaw k8 (head d)) (readLaw k16 (rest d))))
+    reindexPaid V z (fun (d : V) => ae ctx z (ar z) (ae i k1 (readR k8 (fun (a : V) => runMove a z amount z d)) (readR k16 (fun (b : V) => runLocal b (sat i k1) amount d))))
+      (fun (d : V) => we ctx z (wr z) (we i k1 (readW k8 (fun (a : V) => runMove a z amount z d)) (readW k16 (fun (b : V) => runLocal b (sat i k1) amount d))))
+      (fun (d : V) => fork ctx z (ar z) (ae i k1 (readR k8 (fun (a : V) => runMove a z amount z d)) (readR k16 (fun (b : V) => runLocal b (sat i k1) amount d))) (wr z) (we i k1 (readW k8 (fun (a : V) => runMove a z amount z d)) (readW k16 (fun (b : V) => runLocal b (sat i k1) amount d))) (vrReturnLaw V z z)
+        (fork i k1 (readR k8 (fun (a : V) => runMove a z amount z d)) (readR k16 (fun (b : V) => runLocal b (sat i k1) amount d))
+          (readW k8 (fun (a : V) => runMove a z amount z d)) (readW k16 (fun (b : V) => runLocal b (sat i k1) amount d))
+          (readLaw k8 (fun (a : V) => runMove a z amount z d)) (readLaw k16 (fun (b : V) => runLocal b (sat i k1) amount d))))
       (runLocal ctx i amount depth) (step ctx i amount depth)

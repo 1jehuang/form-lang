@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-165 `law` proofs, including properties of **those same definitions**.
+168 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -975,14 +975,17 @@ operand, or the source from a later snapshot. Premises include word equality,
 nonwrapping slot layout, byte and word load/store laws, disjoint buffers
 and preservation of live ticket fields by unrelated operations.
 
-[bvCollected](../scripts/kernel/machine/BindJobJudgment.form) consumes
-the same receipt with the frame operation fixed to `bvInspect`. Its
-`BVJournal` component derives scope and typing at **every** declaration
-index. Its other component, `dePlans`, supplies the eight local execution
-laws used to replay the final proof calls. The publication and
-receipt proofs exceed the single-frame limit together. To connect them,
-the binder checks these applications after draining the queue. All
-must check before it can report success:
+[bvJournal](../scripts/kernel/machine/BindJobJudgment.form) consumes
+the same receipt with the frame operation fixed to `bvInspect`. It
+derives scope and typing at **every** declaration index. The Journal
+review also checks [bvCollected](../scripts/kernel/machine/BindJobCollected.form):
+`dmReader dePlans bvJournal`. This keeps the journal and adds the eight
+local execution laws, their [replay](../scripts/kernel/machine/BindLastProof.form)
+and the proofs for reading posted declarations, constructing spelling
+keys and scanning for them. The publication and receipt proofs exceed
+the single-frame limit together. To connect them, the binder checks these
+applications after draining the queue. All must check before it can report
+success:
 
     bgCompose byChecks bvCollected : BGComplete
     boCompose (bgCompose byChecks bvCollected) boReport : BOEndToEnd
@@ -1080,6 +1083,10 @@ The Cursor review also checks the full application
 
 `boReport : BOReport` pairs this result with the checked ledger, node,
 word-view and address-split laws used in the frame footprint proof.
+[duGuards](../scripts/kernel/machine/BindWatchGuards.form) supplies both
+the private-edit and recorded-event preservation arguments. The report
+also supplies the allocation, scratch and path composition proofs used
+between the review exit and formatting.
 
 [Its conclusion](../scripts/kernel/machine/BindReportEnd.form) retains
 both the receipts supplied by `BYFinal` and the exact resume image.
@@ -1091,19 +1098,31 @@ changes the history origin, image and proof applications and requires
 type errors, not just parser or resource-limit failures.
 
 [boPosition](../scripts/kernel/machine/BindPositioned.form) uses those
-same entry, review and resume states. At this specialization the finish
-call is an execution of [deLive](../scripts/kernel/machine/BindLastRun.form),
-not just a predicate on its returned image. It starts at the review exit.
-[deReplay](../scripts/kernel/machine/BindLastProof.form) composes the
-Journal laws backwards from the actual return: each successful call
-supplies its own path to the next state and is observed in the common
-returned heap. The resulting `bfBetween` from review to formatting is a
-conclusion, along with `DJChain` (including the two ordered operands of
-the final seal). Local handler contracts cover declaration projections,
-node allocation, the checker and named lookups. At this layer they,
-the book reads and the path laws are premises, not consequences of a
-successful return. `test_stateful_finish` interchanges proof operands,
-failure arguments and intermediate states after updating the pins.
+same entry, review and resume states. Its [finish execution](../scripts/kernel/machine/BindLastConcrete.form)
+starts at the review exit. [dmSupply](../scripts/kernel/machine/BindLastSupply.form)
+combines the reader, journal and report laws. [dmConcrete](../scripts/kernel/machine/BindLastActual.form)
+derives the local handler observations for [deLive](../scripts/kernel/machine/BindLastRun.form)
+from this execution. [deReplay](../scripts/kernel/machine/BindLastProof.form)
+then follows the successful calls backwards from the actual return.
+The resulting `bfBetween` from review to formatting and `DJChain` with
+the two ordered arguments of the final seal are conclusions. No complete
+handler observation or final-heap agreement is an input to `dmSupply`.
+
+In particular, the name scan reads the heap **after** the spelling nodes
+have been built. The [write proof](../scripts/kernel/machine/BindLastStable.form)
+covers the six actual insertion stores, scratch edits and arbitrary
+interleavings. It protects old live fields and book slots. A
+[trial's protection set](../scripts/kernel/machine/BindTrialWindow.form)
+uses its own declaration row and the two links from the declaration to
+its proof and partial application. It need not include allocations that
+have not happened yet. [The retry](../scripts/kernel/machine/BindLastRetried.form)
+starts on the failed short attempt's exit, not on a restored copy of its
+input. This still requires [guarded scratch writes](../scripts/kernel/machine/BindLastTrial.form)
+on both attempts, liveness at the specified reads and trials, the RAM
+trial on success, and the word, selector and non-aliasing laws.
+`test_stateful_finish` and `test_resumed_handlers` change the proof
+operands, projection, write addresses, byte source, scan heap operands,
+trial state and protection window.
 
 [bfRoute](../scripts/kernel/machine/BindFrameRoute.form)
 derives the history from the successful queue execution rather than

@@ -1,0 +1,60 @@
+import BindLastStores
+
+# Establish liveness before a trial from its own declaration and operands.
+# The later values of the two links are not trusted here.
+def dmNeeds (V : Type1) (lit : W64 -> V) (load : V -> V -> V) (live : V -> Prop)
+    (keep : V -> V -> Prop) (d : V) : Prop :=
+  let proof := load d (lit bvSixteen);
+  forall (P : Prop), (live d -> live proof -> live (load proof (lit bvEight)) ->
+    (forall (p : V), keep d p -> live p) -> P) -> P
+
+def DMScope : Prop := forall (V : Type1) (lit : W64 -> V) (load final : V -> V -> V)
+    (live : V -> Prop) (keep : V -> V -> Prop) (d : V),
+  dmNeeds V lit load live keep d ->
+  (forall (p : V), live p -> forall (i : V), VRField V lit i -> BCIdent V (load p i) (final p i)) ->
+  forall (p : V), bgScope V lit final keep d p -> live p
+
+# Even a failed short trial cannot silently change a protected word.
+def dmClean (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (sel : BSSelect V V) (book : V) (s t : V -> V) : Prop :=
+  forall (I : (V -> V) -> Prop), I s ->
+    (forall (a b : V -> V), I a -> bfScratch V lit plus sat mul band less pool meter book sel a b -> I b) -> I t
+
+def dmJudge (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+    (keep : V -> V -> Prop) (tail arena d q : V) (s : S) (v : V) (t : S) : Prop :=
+  let nz := BCDiff V v (lit bvZero);
+  forall (P : Prop), (dmClean V lit plus sat mul band less pool meter sel book (image s) (image t) ->
+    (nz -> dmNeeds V lit (vrFields V plus (image s)) (bfLive V lit plus sat mul band less pool meter (image s)) keep d) ->
+    (nz -> VRTrial V lit plus sat less sel (image t) tail arena d q (image s) v) -> P) -> P
+
+def dmPass (V S : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V) (less keep : V -> V -> Prop)
+    (path : S -> S -> Prop) (end : S) (judge : V -> V -> BXRel V S) : Prop :=
+  forall (d q : V) (s : S) (v : V) (t : S), judge d q s v t -> path t end ->
+    forall (P : Prop), (path s t -> VRPass V lit load plus sat less (bgScope V lit load keep d) d q v -> P) -> P
+
+def DMJudge : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+    (keep bits : V -> V -> Prop) (tail arena : V) (end : S),
+  (forall (p : V), BCIdent V (plus p (lit bvZero)) p) -> BMSelect V sel -> BFRoom V lit plus mul less ->
+  BSFinite V V sel bits -> BSExact V bits ->
+  let path := dmSlice V S lit plus sat mul band less pool meter sel book image;
+  DEChain S path ->
+  (forall (s : S), path s end -> forall (p : V), bfLive V lit plus sat mul band less pool meter (image s) p ->
+    forall (i : V), VRField V lit i -> BCIdent V (image s (plus p i)) (image end (plus p i))) ->
+  dmPass V S lit (vrFields V plus (image end)) plus sat less keep path end
+    (dmJudge V S lit plus sat mul band less pool meter sel book image keep tail arena)
+
+def dmTry (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (judge : V -> V -> BXRel V S) (d : V) : BXRel V S :=
+  bxRun V S (Plan_bvCheck V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (x q : V) => bxUse V S (judge x q)) d)
+
+def DMRetry : Prop := forall (V S : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less keep : V -> V -> Prop) (path : S -> S -> Prop) (end : S) (judge : V -> V -> BXRel V S),
+  DEChain S path -> dmPass V S lit load plus sat less keep path end judge ->
+  forall (d : V), deReal V S (lit bvZero) path end (dmTry V S lit plus sat less judge d)
+    (bgTrial V lit load plus sat less keep d)

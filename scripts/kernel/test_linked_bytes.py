@@ -178,7 +178,8 @@ class LinkedBytes(unittest.TestCase):
         arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
         profile = self.work / 'LinkProfile.form'
         template = profile.read_text()
-        out = self.work / 'checked.s'
+        # Several independent modules can be challenged in the same test.
+        out = self.work / (target + '.checked.s')
 
         def compile_binder(*, baseline=False):
             # The import order is deliberate. Check the positive control
@@ -399,7 +400,7 @@ class LinkedBytes(unittest.TestCase):
         challenge('bgRecord', ('BindFinal', 'bgKeep 32 name 7', 'bgKeep 24 name 7'),
                   ('BindFinalFlow', 'use_bgKeep (lit bpSpaceWord)', 'use_bgKeep (lit bvStride)'))
         self.check_mutations([
-            ('BindJoined', 'BindJoinRule', 'live hq eq', 'live hp ep', 'boBuild'),
+            ('BindJoined', 'BindJoinRule', 'live there eq', 'live here ep', 'boBuild'),
             ('BindJoined', 'BindJoinRule', 'decl reply trace', 'proof reply trace', 'boBuild'),
             ('BindJoined', 'BindJoined', 'bgJudged V lit (image t) plus sat less keep book -> P) =>',
              'bgJudged V lit (image s) plus sat less keep book -> P) =>', 'bgInvocation')])
@@ -805,7 +806,7 @@ class LinkedBytes(unittest.TestCase):
         # Even after re-pinning, neither a saved job, a byte observation
         # nor a later ledger state can be replaced by a different one.
         challenge = self.admitted_binder(self.proof_order('BindClosed'), [
-            'ArchLaw_duProtect', 'ArchLaw_buJoined'])
+            'ArchLaw_duProtect', 'ArchLaw_duGuards', 'ArchLaw_buJoined'])
         challenge('duNode', ('BindWatchNode', 'tag a b old s sel', 'tag b a old s sel'))
         challenge('duEdit', ('BindWatchEdit', 'miss a q x (s a)', 'miss a q x (s q)'))
         challenge('duHistory', ('BindWatchLedger', 's v t plane step live', 's v s plane step live'))
@@ -836,20 +837,23 @@ class LinkedBytes(unittest.TestCase):
         challenge('boCut', ('BindScheduleFold', 'atSubmit u v a b c x', 'atSubmit u v a b b x'))
         challenge('boEntry', ('BindSchedulePrior', 'pay (byAt V S lit rd s) a',
                               'pay (byAt V S lit rd u) a'))
-        challenge('boEntry', ('BindSchedule', 'submit reap flush u stop', 'submit reap flush u u'))
-        self.check_mutations([('BindComplete', 'BindReady', 'left right paid s earn ok',
+        # The same cut now also feeds the earlier, concrete entry proof.
+        challenge('dpPrepare', ('BindSchedule', 'submit reap flush u stop', 'submit reap flush u u'))
+        self.check_mutations([('BindSchedulePrior', 'BindSchedule', 'submit reap flush u stop',
+                               'submit reap flush u u', 'boEntry')])
+        self.check_mutations([('BindPublication', 'BindReady', 'left right paid s earn ok',
                                'left right (BYServed V S lit plus sat rd slots read missing frame buf) s earn ok', 'bgSelf')])
 
     def test_typed_environment(self):
         # At every global use the referring trial must see the same
         # declaration as a prior source-backed typing derivation.
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
-            'bjChoose', 'bjTransport', 'bjOne', 'ArchLaw_bjCurrent', 'ArchLaw_bvCollected'])
+            'bjChoose', 'bjTransport', 'bjOne', 'ArchLaw_bjCurrent', 'ArchLaw_bvJournal'])
         challenge('bjChoose', ('BindAncestor', 'agree d o alive', 'agree r o held'))
         challenge('bjTransport', ('BindAncestors', 'right t h (J k) v', 'right t h (J k) u'))
         challenge('bjOne', ('BindDependency', 'lift (base d b) cw', 'lift (base d a) cw'))
         challenge('bjSpan', ('BindInduction', 'rows i inside', 'rows j inside'))
-        challenge('bvCollected', ('BindJobJudgment', 'meter table n\n            (BXParsed',
+        challenge('bvJournal', ('BindJobJudgment', 'meter table n\n            (BXParsed',
                                   'meter table size\n            (BXParsed'))
 
     def test_allocation_lifetime(self):
@@ -916,7 +920,7 @@ class LinkedBytes(unittest.TestCase):
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
             'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain',
-            'ArchLaw_bvFromSource', 'ArchLaw_bvCollected'])
+            'ArchLaw_bvFromSource', 'ArchLaw_bvJournal'])
         challenge('bkFrameLaw',
                   ('BindFrames', 'bwSealed data bytes table n', 'bwSealed data bytes table role'),
                   ('BindFramesFlow', 'use_bwSealed at_bkBytes v_bytes5 at_bkTable v_n10',
@@ -935,7 +939,7 @@ class LinkedBytes(unittest.TestCase):
         # parser reply and the source that the parent saved in this slot.
         challenge('bvChain', ('BindSession', 'read file buf', 'read source buf'))
         challenge('bvFromSource', ('BindFromSource', 'use bytes n x r nz', 'use bytes n x x nz'))
-        challenge('bvCollected', ('BindJobJudgment', 'let saved := plus j (lit bySource)',
+        challenge('bvJournal', ('BindJobJudgment', 'let saved := plus j (lit bySource)',
                                   'let saved := plus j (lit byNeeds)'))
 
     def test_queue_implementation(self):
@@ -970,23 +974,51 @@ class LinkedBytes(unittest.TestCase):
             ('BindIndividual', 'BindHistory', 'done (byAt V S lit rd s) a',
              'done (byAt V S lit rd t) a', 'byReceipt'),
             ('BindJobJudgment', 'BindJobJudgment', 'data table saved log size S',
-             'data table source log size S', 'bvCollected')])
+             'data table source log size S', 'bvJournal')])
+
+    def test_resumed_handlers(self):
+        # Re-pin a different read at the same address, the failed trial's
+        # input in place of its exit, and edits to protected cells.
+        check = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchLaw_dmSupply', 'ArchLaw_dmReader', 'ArchLaw_deReplay'])
+        check('dmConcrete', ('BindLastActual', 'use ty body node check name fail error line',
+                             'use ty ty node check name fail error line'))
+        check('dmRelease', ('BindLastActual', 'forward s end walk', 'forward s s walk'))
+        check('dmMake', ('BindLastMade', '(writes (lit bvSixteen) (vrRight V lit))',
+                         '(writes (lit bvEight) (vrRight V lit))'))
+        check('dmRetry', ('BindLastRetried', 'pass d limit m b t', 'pass d limit s b t'))
+        check('dmScope', ('BindLastRetried', '(agree old ho (lit bvEight)', '(agree d ho (lit bvEight)'))
+        check('dmJudgeLaw', ('BindLastRetried', 'let scoped := scope V lit load final',
+                             'let scoped := scope V lit load load'))
+        check('dmName', ('BindLastName', 'protect (lit bvEight) (vrLeft V lit)',
+                         'protect (lit bvZero) (vrLeft V lit)'))
+        check('dmStores', ('BindLastStable', 'step s5 slot z fresh', 'step s5 slot z bump'))
+        check('dmStable', ('BindLastStable', 'a b op old', 'a a op old'))
+        check('dmByteLaw', ('BindLastPoint', 'real tag c (byte a z)', 'real tag c (byte c z)'))
+        check('dmHit', ('BindLastPoint', 'scan V lit plus sat load k count pool z r',
+                        'scan V lit plus sat load k count meter z r'))
+        self.check_mutations([
+            ('BindJoined', 'BindTrialMembers', 'deep kp', 'deep kf', 'bgSpine'),
+            ('BindJobCollected', 'BindJobCollected', 'dmReader dePlans bvJournal',
+             'dmReader bvZero bvJournal', 'bvCollected')])
 
     def test_stateful_finish(self):
         # Retain two distinct nonzero proof results. Passing either the
         # wrong argument or an earlier state must fail, even after re-pinning.
         frames = self.admitted_binder(self.proof_order('BindFrames'), [
-            'ArchLaw_dePlans', 'ArchLaw_bvCollected'])
+            'ArchLaw_dePlans', 'ArchLaw_bvJournal'])
         frames('deFinishLaw', ('BindLastFinish', 'ha f a b g', 'ha a a b g'))
-        main = self.admitted_binder(self.proof_order('BindMain'), [
-            'ArchLaw_deReplay', 'ArchLaw_boPosition'])
-        main('deReplay', ('BindLastProof', 'spec claim x y path end', 'spec claim y x path end'))
-        main('deReplay', ('BindLastProof', 'gen engine schema outcome x g path',
+        main = self.admitted_binder(self.proof_order('BindMain'), ['ArchLaw_boPosition'])
+        exports = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_deReplay'])
+        exports('deReplay', ('BindLastProof', 'spec claim x y path end', 'spec claim y x path end'))
+        exports('deReplay', ('BindLastProof', 'gen engine schema outcome x g path',
                                       'gen engine schema outcome g x path'))
-        main('deReplay', ('BindLastProof', 'shape pair more seal fail error line load',
+        exports('deReplay', ('BindLastProof', 'shape pair more seal fail error line load',
                                       'shape pair more seal fail line error load'))
-        main('boPosition', ('BindPositioned', 'resume a v b ran yes out', 'resume a v a ran yes out'))
-        main('boPosition', ('BindPositioned', 'resume t w u joined ok P', 'resume s w u joined ok P'))
+        # Check the path actually delivered to the caller, without forcing
+        # conversion to expand the entire handler interpreter on mismatch.
+        main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
+        main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
     def test_entry_endpoints(self):
         # The same sector count must reach the comparison. Substituting
@@ -996,14 +1028,14 @@ class LinkedBytes(unittest.TestCase):
         wrong = ('BindCommandBlockFlow', 'use_bindProgram in_s in_records v_count20',
                  'use_bindProgram in_s in_records v_priced26')
         main = self.admitted_binder(self.proof_order('BindMain'), [
-            'ArchFlow_bindMain_direct', 'ArchLaw_bcPublish', 'ArchLaw_dpJourney'])
+            'ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
         main('ArchFlow_bindMain_direct', bad)
         main('bcPublish', bad, wrong)
-        main('dpFold', ('BindBeforeFold', 'last work sectors q y s', 'last work priced q y s'))
-        main('dpCover', ('BindBeforeEarn', 'batch v suffix P', 'batch u suffix P'))
-        main('dpPrepare', ('BindBeforePrepared', 'batch initial route P', 'batch s route P'))
         review = self.admitted_binder(self.proof_order('BindReview'), [
-            'ArchLaw_dpCommand', 'ArchLaw_byChecks'])
+            'ArchLaw_dpCommand', 'ArchLaw_dpJourney', 'ArchLaw_byChecks'])
+        review('dpFold', ('BindBeforeFold', 'last work sectors q y s', 'last work priced q y s'))
+        review('dpCover', ('BindBeforeEarn', 'batch v suffix P', 'batch u suffix P'))
+        review('dpPrepare', ('BindBeforePrepared', 'batch initial route P', 'batch s route P'))
         review('dpExecute', wrong)
         review('dpExecute', ('BindBeforeOrder', 'bad direct initial v ni exit',
                             'bad direct opened v ni exit'))
@@ -1056,6 +1088,13 @@ class LinkedBytes(unittest.TestCase):
                 self.assertIn('import BindPackage', text)
                 self.assertEqual(names.split()[-2:], ['bgCompose', 'boCompose'])
                 self.assertEqual(types.split(' -> ')[-2:], ['BGComposition', 'BOClause'])
+            if key == 'Journal':
+                self.assertIn('import BindJobCollected', text)
+                self.assertEqual(names.split()[-1], 'bvCollected')
+                self.assertEqual(types.split(' -> ')[-1], 'BVCollected')
+                receipt = (CHECK.parent / 'BindJobCollected.form').read_text()
+                self.assertIn('theorem bvCollected : BVCollected := dmReader dePlans bvJournal',
+                              receipt.splitlines())
             if key == 'Cursor':
                 self.assertIn('import BindLifeCurrent', text)
                 self.assertIn('import BindReportClosed', text)
@@ -1083,7 +1122,7 @@ class LinkedBytes(unittest.TestCase):
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
         self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
                                       ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
-                                      ('dtParse', 'DTParse')])
+                                      ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected')])
 
     def test_all_loads(self):
         self.check_mutations([

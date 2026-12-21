@@ -1,0 +1,34 @@
+import BindLastLookup
+
+# A nonzero reply can only come from the false arm of this guard.
+theorem dmWordGuard (V S : Type1) (z : V) (path : S -> S -> Prop) (end : S)
+    (test : V -> V -> Prop) (a b : V) (body : BXCode V S) (view : BVPost V) :
+    deModel V S z path end body view ->
+    deModel V S z path end (bxBranch V S test a b (bxReturn V S z) body)
+      (bvSplit V test a b (bvGive V z) view) :=
+  fun (model : deModel V S z path end body view) (s : S) (v : V) (t : S)
+      (run : bxRun V S (bxBranch V S test a b (bxReturn V S z) body) s v t)
+      (nz : BCDiff V v z) (suffix : path t end) (P : Prop)
+      (done : path s t -> bgObserved V (bvSplit V test a b (bvGive V z) view) v -> P) =>
+    run P (fun (hit : test a b) => bxZero V S v z t nz s P)
+      (fun (miss : BCNever (test a b)) (step : bxRun V S body s v t) =>
+        model s v t step nz suffix P (fun (move : path s t) (seen : bgObserved V view v) =>
+          done move (fun (post : V -> Prop) (pv : post v) (Q : Prop)
+              (yes : test a b -> bvGive V z post -> Q)
+              (no : BCNever (test a b) -> view post -> Q) => no miss (seen post pv))))
+
+# Check for empty and oversized words before entering the byte loop.
+theorem dmWordLaw : DMBytes -> DMWord :=
+  fun (bytes : DMBytes) (V S : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+      (less : V -> V -> Prop) (node : V -> V -> V -> BXRel V S) (make : V -> V -> V -> V -> Prop)
+      (path : S -> S -> Prop) (end : S) (unit : DEUnit S path) (chain : DEChain S path)
+      (real : forall (t i j : V), deReal V S (lit bvZero) path end (node t i j) (make t i j)) (q n : V) =>
+    let z := lit bvZero;
+    let limit := lit bpOctetWord;
+    let body := dmBytes V S lit plus sat byte less node q n z;
+    let view := dgByteRun V lit plus sat byte less make q n z;
+    dmWordGuard V S z path end (BCIdent V) n z
+      (bxBranch V S less limit n (bxReturn V S z) body)
+      (bvSplit V less limit n (bvGive V z) view)
+      (dmWordGuard V S z path end less limit n body view
+        (bytes V S lit plus sat byte less node make path end unit chain real q n z))
