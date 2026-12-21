@@ -1,0 +1,434 @@
+import KPrintFlow
+# KPrintReach: port of FormLang/Backend/X64KernelPrintReach.lean.
+# Certify both directions of the caller inventory. The search proposes a
+# finite set of tagged states. Acceptance separately checks the entry,
+# closure under each actual instruction, definite assignment of every local
+# read, and a source row for every print call. Soundness covers arbitrarily
+# long prefixes, not just the search budget. Conversely no row can be
+# justified by an unreachable state: the generator only visits states
+# reachable in the effect projection. Bit equalities below are proved sound
+# (Lean's DecidableEq instances); completeness only matters for acceptance.
+# PROVED, no axioms.
+def SoundEq : forall (A : Type), (A -> A -> Bit) -> Prop := fun (A : Type) (e : A -> A -> Bit) => forall (x y : A), Holds (e x y) -> Eq A x y
+theorem kr_cong2 (A B C : Type) (f : A -> B -> C) (a a2 : A) (b b2 : B) (ea : Eq A a a2) (eb : Eq B b b2) : Eq C (f a b) (f a2 b2) :=
+  @eq_trans C (f a b) (f a2 b) (f a2 b2) (@eq_congr A C a a2 (fun (z : A) => f z b) ea) (@eq_congr B C b b2 (f a2) eb)
+theorem kr_and (a b : Bit) (h : Holds (andB a b)) : And (Holds a) (Holds b) := mp (Holds (andB a b)) (And (Holds a) (Holds b)) (holds_andB a b) h
+theorem kr_and1 (a b : Bit) (h : Holds (andB a b)) : Holds a := @and_left (Holds a) (Holds b) (kr_and a b h)
+theorem kr_and2 (a b : Bit) (h : Holds (andB a b)) : Holds b := @and_right (Holds a) (Holds b) (kr_and a b h)
+theorem kr_nat_sound : SoundEq Nat beq := fun (x y : Nat) (h : Holds (beq x y)) => beq_sound x y h
+def krOptEq : forall (A : Type), (A -> A -> Bit) -> Option A -> Option A -> Bit := fun (A : Type) (e : A -> A -> Bit) (o p : Option A) =>
+  optionRec A (fun (z : Option A) => Bit) (optionRec A (fun (z : Option A) => Bit) yes (fun (y : A) => no) p) (fun (x : A) => optionRec A (fun (z : Option A) => Bit) no (fun (y : A) => e x y) p) o
+theorem kr_opt_sound (A : Type) (e : A -> A -> Bit) (s : SoundEq A e) : SoundEq (Option A) (krOptEq A e) :=
+  optionInd A (fun (o : Option A) => forall (p : Option A), Holds (krOptEq A e o p) -> Eq (Option A) o p)
+    (optionInd A (fun (p : Option A) => Holds (krOptEq A e (none A) p) -> Eq (Option A) (none A) p)
+      (fun (h : Holds yes) => eq_refl (none A))
+      (fun (y : A) (h : Holds no) => holds_no h (Eq (Option A) (none A) (some A y))))
+    (fun (x : A) => optionInd A (fun (p : Option A) => Holds (krOptEq A e (some A x) p) -> Eq (Option A) (some A x) p)
+      (fun (h : Holds no) => holds_no h (Eq (Option A) (some A x) (none A)))
+      (fun (y : A) (h : Holds (e x y)) => @eq_congr A (Option A) x y (some A) (s x y h)))
+def krListEq : forall (A : Type), (A -> A -> Bit) -> List A -> List A -> Bit := fun (A : Type) (e : A -> A -> Bit) (l : List A) =>
+  lrec A (fun (l : List A) => List A -> Bit)
+    (fun (m : List A) => lrec A (fun (m : List A) => Bit) yes (fun (y : A) (ys : List A) (r : Bit) => no) m)
+    (fun (x : A) (xs : List A) (r : List A -> Bit) (m : List A) => lrec A (fun (m : List A) => Bit) no (fun (y : A) (ys : List A) (r2 : Bit) => andB (e x y) (r ys)) m) l
+theorem kr_list_sound (A : Type) (e : A -> A -> Bit) (s : SoundEq A e) : SoundEq (List A) (krListEq A e) :=
+  lind A (fun (l : List A) => forall (m : List A), Holds (krListEq A e l m) -> Eq (List A) l m)
+    (lind A (fun (m : List A) => Holds (krListEq A e (nilL A) m) -> Eq (List A) (nilL A) m)
+      (fun (h : Holds yes) => eq_refl (nilL A))
+      (fun (y : A) (ys : List A) (ih : Holds (krListEq A e (nilL A) ys) -> Eq (List A) (nilL A) ys) (h : Holds no) => holds_no h (Eq (List A) (nilL A) (consL A y ys))))
+    (fun (x : A) (xs : List A) (ih : forall (m : List A), Holds (krListEq A e xs m) -> Eq (List A) xs m) =>
+      lind A (fun (m : List A) => Holds (krListEq A e (consL A x xs) m) -> Eq (List A) (consL A x xs) m)
+        (fun (h : Holds no) => holds_no h (Eq (List A) (consL A x xs) (nilL A)))
+        (fun (y : A) (ys : List A) (ih2 : Holds (krListEq A e (consL A x xs) ys) -> Eq (List A) (consL A x xs) ys) (h : Holds (andB (e x y) (krListEq A e xs ys))) =>
+          kr_cong2 A (List A) (List A) (consL A) x y xs ys (s x y (kr_and1 (e x y) (krListEq A e xs ys) h)) (ih ys (kr_and2 (e x y) (krListEq A e xs ys) h))))
+def krPairEq : forall (A B : Type), (A -> A -> Bit) -> (B -> B -> Bit) -> Prod A B -> Prod A B -> Bit := fun (A B : Type) (ea : A -> A -> Bit) (eb : B -> B -> Bit) (p q : Prod A B) =>
+  andB (ea (fst A B p) (fst A B q)) (eb (snd A B p) (snd A B q))
+theorem kr_pair_sound (A B : Type) (ea : A -> A -> Bit) (eb : B -> B -> Bit) (sa : SoundEq A ea) (sb : SoundEq B eb) : SoundEq (Prod A B) (krPairEq A B ea eb) :=
+  prodInd A B (fun (p : Prod A B) => forall (q : Prod A B), Holds (krPairEq A B ea eb p q) -> Eq (Prod A B) p q)
+    (fun (a : A) (b : B) => prodInd A B (fun (q : Prod A B) => Holds (krPairEq A B ea eb (pair A B a b) q) -> Eq (Prod A B) (pair A B a b) q)
+      (fun (a2 : A) (b2 : B) (h : Holds (andB (ea a a2) (eb b b2))) =>
+        kr_cong2 A B (Prod A B) (pair A B) a a2 b b2 (sa a a2 (kr_and1 (ea a a2) (eb b b2) h)) (sb b b2 (kr_and2 (ea a a2) (eb b b2) h))))
+# Actions are compared through an injective code into Nat lists.
+def krRegN : KcReg -> Nat := kcRegRec (fun (r : KcReg) => Nat) zero (succ zero) (succ (succ zero))
+def krRegD : Nat -> KcReg := fun (n : Nat) => pick KcReg (beq n zero) kc_ax (pick KcReg (beq n (succ zero)) kc_di kc_other)
+theorem kr_reg_dc : forall (r : KcReg), Eq KcReg (krRegD (krRegN r)) r := kcRegInd (fun (r : KcReg) => Eq KcReg (krRegD (krRegN r)) r) (eq_refl kc_ax) (eq_refl kc_di) (eq_refl kc_other)
+def krL3 : Nat -> Nat -> Nat -> List Nat := fun (a b c : Nat) => consL Nat a (consL Nat b (consL Nat c (nilL Nat)))
+def krActN : KcAction -> List Nat := kcActRec (fun (a : KcAction) => List Nat)
+  (fun (r : KcReg) (k : Nat) => krL3 zero (krRegN r) k) (fun (r : KcReg) (k : Nat) => krL3 (succ (zero)) (krRegN r) k) (fun (p : Nat) => krL3 (succ (succ (zero))) zero p)
+  (fun (r : KcReg) => krL3 (succ (succ (succ (zero)))) (krRegN r) zero) (fun (d : Nat) => krL3 (succ (succ (succ (succ (zero))))) zero d) (fun (d : Nat) => krL3 (succ (succ (succ (succ (succ (zero)))))) zero d)
+  (fun (d : Nat) => krL3 (succ (succ (succ (succ (succ (succ (zero))))))) zero d) (fun (d : Nat) => krL3 (succ (succ (succ (succ (succ (succ (succ (zero)))))))) zero d) (krL3 (succ (succ (succ (succ (succ (succ (succ (succ (zero))))))))) zero zero)
+def krHd : List Nat -> Nat := lrec Nat (fun (l : List Nat) => Nat) zero (fun (x : Nat) (xs : List Nat) (r : Nat) => x)
+def krTl : List Nat -> List Nat := lrec Nat (fun (l : List Nat) => List Nat) (nilL Nat) (fun (x : Nat) (xs : List Nat) (r : List Nat) => xs)
+def krActD3 : Nat -> Nat -> Nat -> KcAction := fun (t x y : Nat) =>
+  pick KcAction (beq t zero) (kca_load (krRegD x) y) (pick KcAction (beq t (succ (zero))) (kca_save (krRegD x) y) (pick KcAction (beq t (succ (succ (zero)))) (kca_lea y)
+  (pick KcAction (beq t (succ (succ (succ (zero))))) (kca_clobber (krRegD x)) (pick KcAction (beq t (succ (succ (succ (succ (zero)))))) (kca_store y) (pick KcAction (beq t (succ (succ (succ (succ (succ (zero))))))) (kca_call y)
+  (pick KcAction (beq t (succ (succ (succ (succ (succ (succ (zero)))))))) (kca_branch y) (pick KcAction (beq t (succ (succ (succ (succ (succ (succ (succ (zero))))))))) (kca_jump y) kca_finish)))))))
+def krActD : List Nat -> KcAction := fun (l : List Nat) => krActD3 (krHd l) (krHd (krTl l)) (krHd (krTl (krTl l)))
+theorem kr_act_dc : forall (a : KcAction), Eq KcAction (krActD (krActN a)) a :=
+  kcActInd (fun (a : KcAction) => Eq KcAction (krActD (krActN a)) a)
+    (fun (r : KcReg) (k : Nat) => @eq_congr KcReg KcAction (krRegD (krRegN r)) r (fun (z : KcReg) => kca_load z k) (kr_reg_dc r))
+    (fun (r : KcReg) (k : Nat) => @eq_congr KcReg KcAction (krRegD (krRegN r)) r (fun (z : KcReg) => kca_save z k) (kr_reg_dc r))
+    (fun (p : Nat) => eq_refl (kca_lea p))
+    (fun (r : KcReg) => @eq_congr KcReg KcAction (krRegD (krRegN r)) r kca_clobber (kr_reg_dc r))
+    (fun (d : Nat) => eq_refl (kca_store d)) (fun (d : Nat) => eq_refl (kca_call d)) (fun (d : Nat) => eq_refl (kca_branch d)) (fun (d : Nat) => eq_refl (kca_jump d)) (eq_refl kca_finish)
+def krActEq : KcAction -> KcAction -> Bit := fun (a b : KcAction) => krListEq Nat beq (krActN a) (krActN b)
+theorem kr_act_sound : SoundEq KcAction krActEq := fun (a b : KcAction) (h : Holds (krActEq a b)) =>
+  @eq_trans KcAction a (krActD (krActN a)) b (@eq_symm KcAction (krActD (krActN a)) a (kr_act_dc a))
+    (@eq_trans KcAction (krActD (krActN a)) (krActD (krActN b)) b (@eq_congr (List Nat) KcAction (krActN a) (krActN b) krActD (kr_list_sound Nat beq kr_nat_sound (krActN a) (krActN b) h)) (kr_act_dc b))
+def krEvEq : (Prod Nat KcAction) -> (Prod Nat KcAction) -> Bit := krPairEq Nat KcAction beq krActEq
+theorem kr_ev_sound : SoundEq (Prod Nat KcAction) krEvEq := kr_pair_sound Nat KcAction beq krActEq kr_nat_sound kr_act_sound
+def krTrEq : (List (Prod Nat KcAction)) -> (List (Prod Nat KcAction)) -> Bit := krListEq (Prod Nat KcAction) krEvEq
+theorem kr_tr_sound : SoundEq (List (Prod Nat KcAction)) krTrEq := kr_list_sound (Prod Nat KcAction) krEvEq kr_ev_sound
+def kforiginInd : forall (C : KfOrigin -> Prop), (forall (p : Nat) (c : (List (Prod Nat KcAction))), C (kforigin p c)) -> forall (o : KfOrigin), C o := %rec
+def krOrgEq : KfOrigin -> KfOrigin -> Bit := fun (x y : KfOrigin) => andB (beq (oPtr x) (oPtr y)) (krTrEq (oChain x) (oChain y))
+theorem kr_org_sound : SoundEq KfOrigin krOrgEq :=
+  kforiginInd (fun (x : KfOrigin) => forall (y : KfOrigin), Holds (krOrgEq x y) -> Eq KfOrigin x y)
+    (fun (p : Nat) (c : (List (Prod Nat KcAction))) => kforiginInd (fun (y : KfOrigin) => Holds (krOrgEq (kforigin p c) y) -> Eq KfOrigin (kforigin p c) y)
+      (fun (p2 : Nat) (c2 : (List (Prod Nat KcAction))) (h : Holds (andB (beq p p2) (krTrEq c c2))) =>
+        kr_cong2 Nat (List (Prod Nat KcAction)) KfOrigin kforigin p p2 c c2 (beq_sound p p2 (kr_and1 (beq p p2) (krTrEq c c2) h)) (kr_tr_sound c c2 (kr_and2 (beq p p2) (krTrEq c c2) h))))
+def krTagEq : (Option KfOrigin) -> (Option KfOrigin) -> Bit := krOptEq KfOrigin krOrgEq
+theorem kr_tag_sound : SoundEq (Option KfOrigin) krTagEq := kr_opt_sound KfOrigin krOrgEq kr_org_sound
+def krSlEq : (List (Prod Nat (Option KfOrigin))) -> (List (Prod Nat (Option KfOrigin))) -> Bit := krListEq (Prod Nat (Option KfOrigin)) (krPairEq Nat (Option KfOrigin) beq krTagEq)
+theorem kr_sl_sound : SoundEq (List (Prod Nat (Option KfOrigin))) krSlEq := kr_list_sound (Prod Nat (Option KfOrigin)) (krPairEq Nat (Option KfOrigin) beq krTagEq) (kr_pair_sound Nat (Option KfOrigin) beq krTagEq kr_nat_sound kr_tag_sound)
+def kfmarksInd : forall (C : KfMarks -> Prop), (forall (ax di : (Option KfOrigin)) (sl : (List (Prod Nat (Option KfOrigin)))), C (kfmarks ax di sl)) -> forall (a : KfMarks), C a := %rec
+def krMarksEq : KfMarks -> KfMarks -> Bit := fun (a b : KfMarks) => andB (krTagEq (mAx a) (mAx b)) (andB (krTagEq (mDi a) (mDi b)) (krSlEq (mSl a) (mSl b)))
+theorem kr_marks_sound : SoundEq KfMarks krMarksEq :=
+  kfmarksInd (fun (a : KfMarks) => forall (b : KfMarks), Holds (krMarksEq a b) -> Eq KfMarks a b)
+    (fun (ax di : (Option KfOrigin)) (sl : (List (Prod Nat (Option KfOrigin)))) => kfmarksInd (fun (b : KfMarks) => Holds (krMarksEq (kfmarks ax di sl) b) -> Eq KfMarks (kfmarks ax di sl) b)
+      (fun (ax2 di2 : (Option KfOrigin)) (sl2 : (List (Prod Nat (Option KfOrigin)))) (h : Holds (andB (krTagEq ax ax2) (andB (krTagEq di di2) (krSlEq sl sl2)))) =>
+        have t : Holds (andB (krTagEq di di2) (krSlEq sl sl2)) := kr_and2 (krTagEq ax ax2) (andB (krTagEq di di2) (krSlEq sl sl2)) h;
+        @eq_trans KfMarks (kfmarks ax di sl) (kfmarks ax2 di2 sl) (kfmarks ax2 di2 sl2)
+          (kr_cong2 (Option KfOrigin) (Option KfOrigin) KfMarks (fun (u v : (Option KfOrigin)) => kfmarks u v sl) ax ax2 di di2 (kr_tag_sound ax ax2 (kr_and1 (krTagEq ax ax2) (andB (krTagEq di di2) (krSlEq sl sl2)) h)) (kr_tag_sound di di2 (kr_and1 (krTagEq di di2) (krSlEq sl sl2) t)))
+          (@eq_congr (List (Prod Nat (Option KfOrigin))) KfMarks sl sl2 (kfmarks ax2 di2) (kr_sl_sound sl sl2 (kr_and2 (krTagEq di di2) (krSlEq sl sl2) t)))))
+def KrNode : Type := %type
+def krnode : Nat -> KfMarks -> KrNode := %ctor
+def krnodeRec : forall (C : KrNode -> Type), (forall (pc : Nat) (a : KfMarks), C (krnode pc a)) -> forall (n : KrNode), C n := %rec
+def krnodeInd : forall (C : KrNode -> Prop), (forall (pc : Nat) (a : KfMarks), C (krnode pc a)) -> forall (n : KrNode), C n := %rec
+def nPc : KrNode -> Nat := krnodeRec (fun (n : KrNode) => Nat) (fun (pc : Nat) (a : KfMarks) => pc)
+def nMarks : KrNode -> KfMarks := krnodeRec (fun (n : KrNode) => KfMarks) (fun (pc : Nat) (a : KfMarks) => a)
+def krNodeEq : KrNode -> KrNode -> Bit := fun (x y : KrNode) => andB (beq (nPc x) (nPc y)) (krMarksEq (nMarks x) (nMarks y))
+theorem kr_node_sound : SoundEq KrNode krNodeEq :=
+  krnodeInd (fun (x : KrNode) => forall (y : KrNode), Holds (krNodeEq x y) -> Eq KrNode x y)
+    (fun (p : Nat) (a : KfMarks) => krnodeInd (fun (y : KrNode) => Holds (krNodeEq (krnode p a) y) -> Eq KrNode (krnode p a) y)
+      (fun (p2 : Nat) (a2 : KfMarks) (h : Holds (andB (beq p p2) (krMarksEq a a2))) =>
+        kr_cong2 Nat KfMarks KrNode krnode p p2 a a2 (beq_sound p p2 (kr_and1 (beq p p2) (krMarksEq a a2) h)) (kr_marks_sound a a2 (kr_and2 (beq p p2) (krMarksEq a a2) h))))
+def kcinsnInd : forall (C : KcInsn -> Prop), (forall (w : Nat) (a : KcAction), C (kcinsn w a)) -> forall (i : KcInsn), C i := %rec
+def krInsnEq : KcInsn -> KcInsn -> Bit := fun (i j : KcInsn) => andB (beq (kcW i) (kcW j)) (krActEq (kcAct i) (kcAct j))
+theorem kr_insn_sound : SoundEq KcInsn krInsnEq :=
+  kcinsnInd (fun (i : KcInsn) => forall (j : KcInsn), Holds (krInsnEq i j) -> Eq KcInsn i j)
+    (fun (w : Nat) (a : KcAction) => kcinsnInd (fun (j : KcInsn) => Holds (krInsnEq (kcinsn w a) j) -> Eq KcInsn (kcinsn w a) j)
+      (fun (w2 : Nat) (a2 : KcAction) (h : Holds (andB (beq w w2) (krActEq a a2))) =>
+        kr_cong2 Nat KcAction KcInsn kcinsn w w2 a a2 (beq_sound w w2 (kr_and1 (beq w w2) (krActEq a a2) h)) (kr_act_sound a a2 (kr_and2 (beq w w2) (krActEq a a2) h))))
+theorem kr_elem_mem (A : Type) (e : A -> A -> Bit) (s : SoundEq A e) (a : A) (l : List A) (h : Holds (elem A e a l)) : Mem A a l :=
+  mp (Holds (any A (e a) l)) (AnyP A (e a) l) (any_true A (e a) l) h (Mem A a l)
+    (fun (x : A) (c : And (Mem A x l) (Holds (e a x))) => @eq_subst A x a (fun (z : A) => Mem A z l) (@eq_symm A a x (s a x (@and_right (Mem A x l) (Holds (e a x)) c))) (@and_left (Mem A x l) (Holds (e a x)) c))
+theorem kr_any (A : Type) (p : A -> Bit) (l : List A) (h : Holds (any A p l)) : Ex A (fun (x : A) => And (Mem A x l) (Holds (p x))) := mp (Holds (any A p l)) (AnyP A p l) (any_true A p l) h
+theorem kr_all (A : Type) (p : A -> Bit) (l : List A) (h : Holds (all A p l)) (x : A) (m : Mem A x l) : Holds (p x) := mp (Holds (all A p l)) (AllP A p l) (all_true A p l) h x m
+theorem kr_slot_sound (b : KcBody) (k : Nat) (h : Holds (kcSlotB b k)) : KcSlot b k :=
+  have t : Holds (andB (leb k (kcDepth b)) (beq (natMod k kc8) zero)) := kr_and2 (leb kc8 k) (andB (leb k (kcDepth b)) (beq (natMod k kc8) zero)) h;
+  @and_intro (Le kc8 k) (And (Le k (kcDepth b)) (Eq Nat (natMod k kc8) zero)) (kr_and1 (leb kc8 k) (andB (leb k (kcDepth b)) (beq (natMod k kc8) zero)) h)
+    (@and_intro (Le k (kcDepth b)) (Eq Nat (natMod k kc8) zero) (kr_and1 (leb k (kcDepth b)) (beq (natMod k kc8) zero) t) (beq_sound (natMod k kc8) zero (kr_and2 (leb k (kcDepth b)) (beq (natMod k kc8) zero) t)))
+# Rows and the search.
+def KrRow : Type := %type
+def krrow : Nat -> Nat -> Nat -> List Nat -> KrRow := %ctor
+def krrowRec : forall (C : KrRow -> Type), (forall (d u p : Nat) (bs : List Nat), C (krrow d u p bs)) -> forall (r : KrRow), C r := %rec
+def rDef : KrRow -> Nat := krrowRec (fun (r : KrRow) => Nat) (fun (d u p : Nat) (bs : List Nat) => d)
+def rUse : KrRow -> Nat := krrowRec (fun (r : KrRow) => Nat) (fun (d u p : Nat) (bs : List Nat) => u)
+def rPtr : KrRow -> Nat := krrowRec (fun (r : KrRow) => Nat) (fun (d u p : Nat) (bs : List Nat) => p)
+def rBytes : KrRow -> List Nat := krrowRec (fun (r : KrRow) => List Nat) (fun (d u p : Nat) (bs : List Nat) => bs)
+def krAccepts : KB -> KrRow -> Bit := fun (img : KB) (r : KrRow) => kpAccepts img (rDef r) (rUse r) (rPtr r) (rBytes r)
+def kr4 : Nat := val (n0 (n0 (n1 nz)))
+def kr5 : Nat := val (n1 (n0 (n1 nz)))
+def kr7 : Nat := val (n1 (n1 (n1 nz)))
+def krPuts : Nat := val (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))))))))
+def krFuel : Nat := val (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))
+def krSeed : KcBody -> KrNode := fun (b : KcBody) => krnode (kcEntry b) kfMStart
+def krAfter : KrNode -> KcInsn -> Nat -> KrNode := fun (n : KrNode) (i : KcInsn) (q : Nat) => krnode q (kfMStep (nMarks n) (nPc n) (kcAct i))
+def krChildren : KB -> KrNode -> (List KrNode) := fun (img : KB) (n : KrNode) =>
+  optionRec KcInsn (fun (z : Option KcInsn) => (List KrNode)) (nilL KrNode) (fun (i : KcInsn) => map Nat KrNode (krAfter n i) (kcEdges i (nPc n))) (kcDecode img (nPc n))
+# Exhaustion never returns a partial result.
+def krWalk : KB -> Nat -> (List KrNode) -> (List KrNode) -> (Option (List KrNode)) := fun (img : KB) (fuel : Nat) =>
+  natRec (fun (f : Nat) => (List KrNode) -> (List KrNode) -> (Option (List KrNode)))
+    (fun (todo seen : (List KrNode)) => lrec KrNode (fun (t : (List KrNode)) => (Option (List KrNode))) (some (List KrNode) seen) (fun (x : KrNode) (xs : (List KrNode)) (r : (Option (List KrNode))) => none (List KrNode)) todo)
+    (fun (f : Nat) (rec : (List KrNode) -> (List KrNode) -> (Option (List KrNode))) (todo seen : (List KrNode)) => lrec KrNode (fun (t : (List KrNode)) => (Option (List KrNode))) (some (List KrNode) seen)
+      (fun (n : KrNode) (tl : (List KrNode)) (r : (Option (List KrNode))) => pick (Option (List KrNode)) (elem KrNode krNodeEq n seen) (rec tl seen) (rec (append KrNode (krChildren img n) tl) (consL KrNode n seen))) todo)
+    fuel
+def krExplore : KcBody -> KB -> (Option (List KrNode)) := fun (b : KcBody) (img : KB) => krWalk img krFuel (consL KrNode (krSeed b) (nilL KrNode)) (nilL KrNode)
+def krChainFor : KrRow -> Nat -> (List (Prod Nat KcAction)) := fun (r : KrRow) (k : Nat) =>
+  consL (Prod Nat KcAction) (pair Nat KcAction (rUse r) (kca_load kc_di k)) (consL (Prod Nat KcAction) (pair Nat KcAction (add (rDef r) kr7) (kca_save kc_ax k)) (consL (Prod Nat KcAction) (pair Nat KcAction (rDef r) (kca_lea (rPtr r))) (nilL (Prod Nat KcAction))))
+def krRange : Nat -> List Nat := natRec (fun (n : Nat) => List Nat) (nilL Nat) (fun (n : Nat) (r : List Nat) => consL Nat n r)
+def krCarries : KrNode -> KcBody -> KrRow -> Bit := fun (n : KrNode) (b : KcBody) (r : KrRow) =>
+  andB (beq (nPc n) (add (rUse r) kr4)) (any Nat (fun (k : Nat) => andB (kcSlotB b k) (krTagEq (mDi (nMarks n)) (some KfOrigin (kforigin (rPtr r) (krChainFor r k))))) (krRange (succ (kcDepth b))))
+def krPutsInsn : KcInsn := kcinsn kr5 (kca_call krPuts)
+def krPrints : KB -> KrNode -> Bit := fun (img : KB) (n : KrNode) => krOptEq KcInsn krInsnEq (kcDecode img (nPc n)) (some KcInsn krPutsInsn)
+def krAgA : KcBody -> (List KrRow) -> KrNode -> Nat -> KcAction -> Bit := fun (b : KcBody) (rows : (List KrRow)) (n : KrNode) (w : Nat) =>
+  kcActRec (fun (a : KcAction) => Bit)
+    (fun (r : KcReg) (k : Nat) => optionRec (Option KfOrigin) (fun (z : Option (Option KfOrigin)) => Bit) no (fun (t : (Option KfOrigin)) => yes) (kfLookup (mSl (nMarks n)) k))
+    (fun (r : KcReg) (k : Nat) => yes) (fun (p : Nat) => yes) (fun (r : KcReg) => yes) (fun (d : Nat) => yes)
+    (fun (d : Nat) => pick Bit (beq d krPuts) (andB (beq w kr5) (any KrRow (krCarries n b) rows)) yes)
+    (fun (d : Nat) => yes) (fun (d : Nat) => yes) yes
+def krAgrees : KcBody -> (List KrRow) -> KrNode -> KcInsn -> Bit := fun (b : KcBody) (rows : (List KrRow)) (n : KrNode) (i : KcInsn) => krAgA b rows n (kcW i) (kcAct i)
+def krStepOK : KB -> KcBody -> (List KrRow) -> (List KrNode) -> KrNode -> KcInsn -> Bit := fun (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) (n : KrNode) (i : KcInsn) =>
+  andB (krAgrees b rows n i) (all Nat (fun (q : Nat) => elem KrNode krNodeEq (krAfter n i q) ns) (kcEdges i (nPc n)))
+def krClosed : KB -> KcBody -> (List KrRow) -> (List KrNode) -> Bit := fun (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) =>
+  andB (elem KrNode krNodeEq (krSeed b) ns) (all KrNode (fun (n : KrNode) => kcOAny (kcDecode img (nPc n)) (krStepOK img b rows ns n)) ns)
+def krFilter : forall (A : Type), (A -> Bit) -> Option A -> Option A := fun (A : Type) (p : A -> Bit) (o : Option A) =>
+  optionRec A (fun (z : Option A) => Option A) (none A) (fun (x : A) => pick (Option A) (p x) (some A x) (none A)) o
+# Only the result of a complete disassembly and search can be used. The
+# same table is reused in both directions of the coverage test.
+def krTable : KcBody -> KB -> (List KrRow) -> (Option (List KrNode)) := fun (b : KcBody) (img : KB) (rows : (List KrRow)) =>
+  kcBind (List Nat) (List KrNode) (krFilter (List Nat) (kcCfg b img) (kcScan b img)) (fun (pcs : List Nat) => krFilter (List KrNode) (krClosed img b rows) (krExplore b img))
+def krSomeB : (Option (List KrNode)) -> Bit := optionRec (List KrNode) (fun (z : (Option (List KrNode))) => Bit) no (fun (x : (List KrNode)) => yes)
+def krOAnyL : (Option (List KrNode)) -> ((List KrNode) -> Bit) -> Bit := fun (o : (Option (List KrNode))) (q : (List KrNode) -> Bit) => optionRec (List KrNode) (fun (z : (Option (List KrNode))) => Bit) no q o
+def krCheck : KB -> (List KrRow) -> Bit := fun (img : KB) (rows : (List KrRow)) =>
+  andB (all KcBody (fun (b : KcBody) => krSomeB (krTable b img rows)) kcBodies)
+    (all KrRow (fun (r : KrRow) => andB (krAccepts img r) (any KcBody (fun (b : KcBody) => krOAnyL (krTable b img rows) (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)) kcBodies)) rows)
+def KrVerified : KB -> KcBody -> (List KrRow) -> (List KrNode) -> Prop := fun (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) =>
+  And (Ex (List Nat) (fun (pcs : List Nat) => KcGraph img b pcs)) (And (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns)))
+theorem kr_filter_some (A : Type) (p : A -> Bit) (x : A) : forall (o : Option A), Eq (Option A) (krFilter A p o) (some A x) -> And (Eq (Option A) o (some A x)) (Holds (p x)) :=
+  optionInd A (fun (o : Option A) => Eq (Option A) (krFilter A p o) (some A x) -> And (Eq (Option A) o (some A x)) (Holds (p x)))
+    (fun (e : Eq (Option A) (none A) (some A x)) => kc_none_some A x e (And (Eq (Option A) (none A) (some A x)) (Holds (p x))))
+    (fun (y : A) => kf_bit_split (p y) (fun (c : Bit) => Eq (Option A) (pick (Option A) c (some A y) (none A)) (some A x) -> And (Eq (Option A) (some A y) (some A x)) (Holds (p x)))
+      (fun (py : Holds (p y)) (e : Eq (Option A) (some A y) (some A x)) =>
+        @and_intro (Eq (Option A) (some A y) (some A x)) (Holds (p x)) e (@eq_subst A y x (fun (z : A) => Holds (p z)) (kc_some_inj A y x e) py))
+      (fun (py : Not (Holds (p y))) (e : Eq (Option A) (none A) (some A x)) => kc_none_some A x e (And (Eq (Option A) (some A y) (some A x)) (Holds (p x)))))
+theorem kr_verified (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) (ok : Eq (Option (List KrNode)) (krTable b img rows) (some (List KrNode) ns)) : KrVerified img b rows ns :=
+  kc_bind_some (List Nat) (List KrNode) (fun (pcs : List Nat) => krFilter (List KrNode) (krClosed img b rows) (krExplore b img)) ns (krFilter (List Nat) (kcCfg b img) (kcScan b img)) ok (KrVerified img b rows ns)
+    (fun (pcs : List Nat) (c : And (Eq (Option (List Nat)) (krFilter (List Nat) (kcCfg b img) (kcScan b img)) (some (List Nat) pcs)) (Eq (Option (List KrNode)) (krFilter (List KrNode) (krClosed img b rows) (krExplore b img)) (some (List KrNode) ns))) =>
+      c (KrVerified img b rows ns) (fun (c1 : Eq (Option (List Nat)) (krFilter (List Nat) (kcCfg b img) (kcScan b img)) (some (List Nat) pcs)) (c2 : Eq (Option (List KrNode)) (krFilter (List KrNode) (krClosed img b rows) (krExplore b img)) (some (List KrNode) ns)) =>
+        kr_filter_some (List Nat) (kcCfg b img) pcs (kcScan b img) c1 (KrVerified img b rows ns) (fun (s1 : Eq (Option (List Nat)) (kcScan b img) (some (List Nat) pcs)) (g1 : Holds (kcCfg b img pcs)) =>
+          kr_filter_some (List KrNode) (krClosed img b rows) ns (krExplore b img) c2 (KrVerified img b rows ns) (fun (s2 : Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (g2 : Holds (krClosed img b rows ns)) =>
+            @and_intro (Ex (List Nat) (fun (pcs : List Nat) => KcGraph img b pcs)) (And (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns)))
+              (@ex_intro (List Nat) (fun (q : List Nat) => KcGraph img b q) pcs (@and_intro (Eq (Option (List Nat)) (kcScan b img) (some (List Nat) pcs)) (Holds (kcCfg b img pcs)) s1 g1))
+              (@and_intro (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns)) s2 g2)))))
+theorem kr_some_ex : forall (o : (Option (List KrNode))), Holds (krSomeB o) -> Ex (List KrNode) (fun (x : (List KrNode)) => Eq (Option (List KrNode)) o (some (List KrNode) x)) :=
+  optionInd (List KrNode) (fun (o : (Option (List KrNode))) => Holds (krSomeB o) -> Ex (List KrNode) (fun (x : (List KrNode)) => Eq (Option (List KrNode)) o (some (List KrNode) x)))
+    (fun (h : Holds no) => holds_no h (Ex (List KrNode) (fun (x : (List KrNode)) => Eq (Option (List KrNode)) (none (List KrNode)) (some (List KrNode) x))))
+    (fun (y : (List KrNode)) (h : Holds yes) => @ex_intro (List KrNode) (fun (x : (List KrNode)) => Eq (Option (List KrNode)) (some (List KrNode) y) (some (List KrNode) x)) y (eq_refl (some (List KrNode) y)))
+theorem kr_oany_ex (q : (List KrNode) -> Bit) : forall (o : (Option (List KrNode))), Holds (krOAnyL o q) -> Ex (List KrNode) (fun (x : (List KrNode)) => And (Eq (Option (List KrNode)) o (some (List KrNode) x)) (Holds (q x))) :=
+  optionInd (List KrNode) (fun (o : (Option (List KrNode))) => Holds (krOAnyL o q) -> Ex (List KrNode) (fun (x : (List KrNode)) => And (Eq (Option (List KrNode)) o (some (List KrNode) x)) (Holds (q x))))
+    (fun (h : Holds no) => holds_no h (Ex (List KrNode) (fun (x : (List KrNode)) => And (Eq (Option (List KrNode)) (none (List KrNode)) (some (List KrNode) x)) (Holds (q x)))))
+    (fun (y : (List KrNode)) (h : Holds (q y)) => @ex_intro (List KrNode) (fun (x : (List KrNode)) => And (Eq (Option (List KrNode)) (some (List KrNode) y) (some (List KrNode) x)) (Holds (q x))) y (@and_intro (Eq (Option (List KrNode)) (some (List KrNode) y) (some (List KrNode) y)) (Holds (q y)) (eq_refl (some (List KrNode) y)) h))
+def KrCheck1 : KB -> (List KrRow) -> Bit := fun (img : KB) (rows : (List KrRow)) => all KcBody (fun (b : KcBody) => krSomeB (krTable b img rows)) kcBodies
+def krRowOK : KB -> (List KrRow) -> KrRow -> Bit := fun (img : KB) (rows : (List KrRow)) (r : KrRow) => andB (krAccepts img r) (any KcBody (fun (b : KcBody) => krOAnyL (krTable b img rows) (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)) kcBodies)
+theorem kr_verified_body (img : KB) (rows : (List KrRow)) (b : KcBody) (ok : Holds (krCheck img rows)) (body : Mem KcBody b kcBodies) : Ex (List KrNode) (fun (ns : (List KrNode)) => KrVerified img b rows ns) :=
+  kr_some_ex (krTable b img rows) (kr_all KcBody (fun (b : KcBody) => krSomeB (krTable b img rows)) kcBodies (kr_and1 (KrCheck1 img rows) (all KrRow (krRowOK img rows) rows) ok) b body)
+    (Ex (List KrNode) (fun (ns : (List KrNode)) => KrVerified img b rows ns))
+    (fun (ns : (List KrNode)) (e : Eq (Option (List KrNode)) (krTable b img rows) (some (List KrNode) ns)) => @ex_intro (List KrNode) (fun (x : (List KrNode)) => KrVerified img b rows x) ns (kr_verified img b rows ns e))
+def KrHit : KB -> KcBody -> (List KrRow) -> KrRow -> Prop := fun (img : KB) (b : KcBody) (rows : (List KrRow)) (r : KrRow) =>
+  Ex (List KrNode) (fun (ns : (List KrNode)) => And (KrVerified img b rows ns) (Ex KrNode (fun (n : KrNode) => And (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r))))))
+theorem kr_checked_row (img : KB) (rows : (List KrRow)) (r : KrRow) (ok : Holds (krCheck img rows)) (row : Mem KrRow r rows) :
+    And (Holds (krAccepts img r)) (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (KrHit img b rows r))) :=
+  have rk : Holds (krRowOK img rows r) := kr_all KrRow (krRowOK img rows) rows (kr_and2 (KrCheck1 img rows) (all KrRow (krRowOK img rows) rows) ok) r row;
+  @and_intro (Holds (krAccepts img r)) (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (KrHit img b rows r)))
+    (kr_and1 (krAccepts img r) (any KcBody (fun (b : KcBody) => krOAnyL (krTable b img rows) (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)) kcBodies) rk)
+    (kr_any KcBody (fun (b : KcBody) => krOAnyL (krTable b img rows) (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)) kcBodies
+      (kr_and2 (krAccepts img r) (any KcBody (fun (b : KcBody) => krOAnyL (krTable b img rows) (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)) kcBodies) rk)
+      (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (KrHit img b rows r)))
+      (fun (b : KcBody) (c : And (Mem KcBody b kcBodies) (Holds (krOAnyL (krTable b img rows) (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)))) =>
+        c (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (KrHit img b rows r)))
+          (fun (mb : Mem KcBody b kcBodies) (oa : Holds (krOAnyL (krTable b img rows) (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns))) =>
+            @ex_intro KcBody (fun (b2 : KcBody) => And (Mem KcBody b2 kcBodies) (KrHit img b2 rows r)) b
+              (@and_intro (Mem KcBody b kcBodies) (KrHit img b rows r) mb
+                (kr_oany_ex (fun (ns : (List KrNode)) => any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns) (krTable b img rows) oa (KrHit img b rows r)
+                  (fun (ns : (List KrNode)) (d : And (Eq (Option (List KrNode)) (krTable b img rows) (some (List KrNode) ns)) (Holds (any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns))) =>
+                    @ex_intro (List KrNode) (fun (x : (List KrNode)) => And (KrVerified img b rows x) (Ex KrNode (fun (n : KrNode) => And (Mem KrNode n x) (And (Holds (krPrints img n)) (Holds (krCarries n b r)))))) ns
+                      (@and_intro (KrVerified img b rows ns) (Ex KrNode (fun (n : KrNode) => And (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r)))))
+                        (kr_verified img b rows ns (@and_left (Eq (Option (List KrNode)) (krTable b img rows) (some (List KrNode) ns)) (Holds (any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)) d))
+                        (kr_any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns (@and_right (Eq (Option (List KrNode)) (krTable b img rows) (some (List KrNode) ns)) (Holds (any KrNode (fun (n : KrNode) => andB (krPrints img n) (krCarries n b r)) ns)) d)
+                          (Ex KrNode (fun (n : KrNode) => And (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r)))))
+                          (fun (n : KrNode) (f : And (Mem KrNode n ns) (Holds (andB (krPrints img n) (krCarries n b r)))) =>
+                            @ex_intro KrNode (fun (m : KrNode) => And (Mem KrNode m ns) (And (Holds (krPrints img m)) (Holds (krCarries m b r)))) n
+                              (@and_intro (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r))) (@and_left (Mem KrNode n ns) (Holds (andB (krPrints img n) (krCarries n b r))) f)
+                                (kr_and (krPrints img n) (krCarries n b r) (@and_right (Mem KrNode n ns) (Holds (andB (krPrints img n) (krCarries n b r))) f))))))))))))
+def KrAdv : KB -> KcBody -> (List KrRow) -> (List KrNode) -> KrNode -> KcInsn -> Prop := fun (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) (n : KrNode) (i : KcInsn) =>
+  And (Holds (krAgrees b rows n i)) (forall (q : Nat), Mem Nat q (kcEdges i (nPc n)) -> Mem KrNode (krAfter n i q) ns)
+theorem kr_advance (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) (n : KrNode) (i : KcInsn) (v : KrVerified img b rows ns) (member : Mem KrNode n ns) (fetch : Eq (Option KcInsn) (kcDecode img (nPc n)) (some KcInsn i)) : KrAdv img b rows ns n i :=
+  have cl : Holds (krClosed img b rows ns) := @and_right (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns)) (@and_right (Ex (List Nat) (fun (pcs : List Nat) => KcGraph img b pcs)) (And (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns))) v);
+  have good : Holds (kcOAny (kcDecode img (nPc n)) (krStepOK img b rows ns n)) := kr_all KrNode (fun (n : KrNode) => kcOAny (kcDecode img (nPc n)) (krStepOK img b rows ns n)) ns (kr_and2 (elem KrNode krNodeEq (krSeed b) ns) (all KrNode (fun (n : KrNode) => kcOAny (kcDecode img (nPc n)) (krStepOK img b rows ns n)) ns) cl) n member;
+  have st : Holds (krStepOK img b rows ns n i) := @eq_subst (Option KcInsn) (kcDecode img (nPc n)) (some KcInsn i) (fun (o : Option KcInsn) => Holds (kcOAny o (krStepOK img b rows ns n))) fetch good;
+  @and_intro (Holds (krAgrees b rows n i)) (forall (q : Nat), Mem Nat q (kcEdges i (nPc n)) -> Mem KrNode (krAfter n i q) ns)
+    (kr_and1 (krAgrees b rows n i) (all Nat (fun (q : Nat) => elem KrNode krNodeEq (krAfter n i q) ns) (kcEdges i (nPc n))) st)
+    (fun (q : Nat) (e : Mem Nat q (kcEdges i (nPc n))) => kr_elem_mem KrNode krNodeEq kr_node_sound (krAfter n i q) ns
+      (kr_all Nat (fun (q : Nat) => elem KrNode krNodeEq (krAfter n i q) ns) (kcEdges i (nPc n)) (kr_and2 (krAgrees b rows n i) (all Nat (fun (q : Nat) => elem KrNode krNodeEq (krAfter n i q) ns) (kcEdges i (nPc n))) st) q e))
+def KrSimP : (List KrNode) -> Nat -> KfLive -> (List (Prod Nat KcAction)) -> Prop := fun (ns : (List KrNode)) (pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) => Ex KfMarks (fun (a : KfMarks) => And (Mem KrNode (krnode pc a) ns) (KfSim h a s))
+# Sound for every prefix, including the state before a possibly failing load.
+theorem kr_simulate (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) (sp pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (v : KrVerified img b rows ns) (top : Le (add sp (kcDepth b)) kcStackTop)
+    (reach : KfReach img b sp pc s h) : KrSimP ns pc s h :=
+  reach (KrSimP ns)
+    (fun (ax di : Nat) => @ex_intro KfMarks (fun (a : KfMarks) => And (Mem KrNode (krnode (kcEntry b) a) ns) (KfSim (nilL (Prod Nat KcAction)) a (kfStart ax di))) kfMStart
+      (@and_intro (Mem KrNode (krSeed b) ns) (KfSim (nilL (Prod Nat KcAction)) kfMStart (kfStart ax di))
+        (kr_elem_mem KrNode krNodeEq kr_node_sound (krSeed b) ns (kr_and1 (elem KrNode krNodeEq (krSeed b) ns) (all KrNode (fun (n : KrNode) => kcOAny (kcDecode img (nPc n)) (krStepOK img b rows ns n)) ns)
+          (@and_right (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns)) (@and_right (Ex (List Nat) (fun (pcs : List Nat) => KcGraph img b pcs)) (And (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns))) v))))
+        (kf_sim_start ax di)))
+    (fun (pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (i : KcInsn) (q : Nat) (z : KfIn) (ih : KrSimP ns pc s h) (fetch : Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i)) (edge : Mem Nat q (kcEdges i pc)) =>
+      ih (KrSimP ns q (kfStep s (add sp (kcDepth b)) z (kcAct i)) (consL (Prod Nat KcAction) (pair Nat KcAction pc (kcAct i)) h))
+        (fun (a : KfMarks) (c : And (Mem KrNode (krnode pc a) ns) (KfSim h a s)) =>
+          @ex_intro KfMarks (fun (a2 : KfMarks) => And (Mem KrNode (krnode q a2) ns) (KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kcAct i)) h) a2 (kfStep s (add sp (kcDepth b)) z (kcAct i)))) (kfMStep a pc (kcAct i))
+            (@and_intro (Mem KrNode (krnode q (kfMStep a pc (kcAct i))) ns) (KfSim (consL (Prod Nat KcAction) (pair Nat KcAction pc (kcAct i)) h) (kfMStep a pc (kcAct i)) (kfStep s (add sp (kcDepth b)) z (kcAct i)))
+              (@and_right (Holds (krAgrees b rows (krnode pc a) i)) (forall (q : Nat), Mem Nat q (kcEdges i pc) -> Mem KrNode (krAfter (krnode pc a) i q) ns)
+                (kr_advance img b rows ns (krnode pc a) i v (@and_left (Mem KrNode (krnode pc a) ns) (KfSim h a s) c) fetch) q edge)
+              (kf_sim_step h a s (@and_right (Mem KrNode (krnode pc a) ns) (KfSim h a s) c) pc z (add sp (kcDepth b)) top (kcAct i)))))
+theorem kr_inside (img : KB) (b : KcBody) (pcs : List Nat) (sp pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (g : KcGraph img b pcs) (reach : KfReach img b sp pc s h) : Mem Nat pc pcs :=
+  reach (fun (pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) => Mem Nat pc pcs)
+    (fun (ax di : Nat) => kc_graph_entry img b pcs g)
+    (fun (pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (i : KcInsn) (q : Nat) (z : KfIn) (ih : Mem Nat pc pcs) (fetch : Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i)) (edge : Mem Nat q (kcEdges i pc)) =>
+      @and_right (Eq (Option Nat) (kcCallee (kcAct i)) (kcExpected pc)) (forall (q : Nat), Mem Nat q (kcEdges i pc) -> Mem Nat q pcs)
+        (@and_right (Holds (kcFits b (kcAct i))) (And (Eq (Option Nat) (kcCallee (kcAct i)) (kcExpected pc)) (forall (q : Nat), Mem Nat q (kcEdges i pc) -> Mem Nat q pcs)) (kc_graph_instruction img b pcs pc i g ih fetch)) q edge)
+theorem kr_lookup_some (sl : (List (Prod Nat (Option KfOrigin)))) (k : Nat) : forall (o : Option (Option KfOrigin)), Eq (Option (Option KfOrigin)) (kfLookup sl k) o -> Holds (optionRec (Option KfOrigin) (fun (z : Option (Option KfOrigin)) => Bit) no (fun (t : (Option KfOrigin)) => yes) o) -> Ex (Option KfOrigin) (fun (t : (Option KfOrigin)) => Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) t)) :=
+  optionInd (Option KfOrigin) (fun (o : Option (Option KfOrigin)) => Eq (Option (Option KfOrigin)) (kfLookup sl k) o -> Holds (optionRec (Option KfOrigin) (fun (z : Option (Option KfOrigin)) => Bit) no (fun (t : (Option KfOrigin)) => yes) o) -> Ex (Option KfOrigin) (fun (t : (Option KfOrigin)) => Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) t)))
+    (fun (e : Eq (Option (Option KfOrigin)) (kfLookup sl k) (none (Option KfOrigin))) (h : Holds no) => holds_no h (Ex (Option KfOrigin) (fun (t : (Option KfOrigin)) => Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) t))))
+    (fun (t : (Option KfOrigin)) (e : Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) t)) (h : Holds yes) => @ex_intro (Option KfOrigin) (fun (u : (Option KfOrigin)) => Eq (Option (Option KfOrigin)) (kfLookup sl k) (some (Option KfOrigin) u)) t e)
+def KrReady : KcBody -> KfLive -> Nat -> Prop := fun (b : KcBody) (s : KfLive) (k : Nat) => And (KcSlot b k) (Ex Nat (fun (v : Nat) => Eq (Option Nat) (lW s k) (some Nat v)))
+theorem kr_ready (img : KB) (b : KcBody) (rows : (List KrRow)) (ns : (List KrNode)) (sp pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (i : KcInsn) (v : KrVerified img b rows ns) (top : Le (add sp (kcDepth b)) kcStackTop)
+    (reach : KfReach img b sp pc s h) (fetch : Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i)) (dst : KcReg) (k : Nat) (load : Eq KcAction (kcAct i) (kca_load dst k)) : KrReady b s k :=
+  @and_left (Ex (List Nat) (fun (pcs : List Nat) => KcGraph img b pcs)) (And (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns))) v (KrReady b s k)
+    (fun (pcs : List Nat) (g : KcGraph img b pcs) =>
+      have fits : Holds (kcFits b (kcAct i)) := @and_left (Holds (kcFits b (kcAct i))) (And (Eq (Option Nat) (kcCallee (kcAct i)) (kcExpected pc)) (forall (q : Nat), Mem Nat q (kcEdges i pc) -> Mem Nat q pcs)) (kc_graph_instruction img b pcs pc i g (kr_inside img b pcs sp pc s h g reach) fetch);
+      kr_simulate img b rows ns sp pc s h v top reach (KrReady b s k)
+        (fun (a : KfMarks) (c : And (Mem KrNode (krnode pc a) ns) (KfSim h a s)) =>
+          have rd : Holds (krAgrees b rows (krnode pc a) i) := @and_left (Holds (krAgrees b rows (krnode pc a) i)) (forall (q : Nat), Mem Nat q (kcEdges i pc) -> Mem KrNode (krAfter (krnode pc a) i q) ns) (kr_advance img b rows ns (krnode pc a) i v (@and_left (Mem KrNode (krnode pc a) ns) (KfSim h a s) c) fetch);
+          have rd2 : Holds (optionRec (Option KfOrigin) (fun (z : Option (Option KfOrigin)) => Bit) no (fun (t : (Option KfOrigin)) => yes) (kfLookup (mSl a) k)) := @eq_subst KcAction (kcAct i) (kca_load dst k) (fun (u : KcAction) => Holds (krAgA b rows (krnode pc a) (kcW i) u)) load rd;
+          kr_lookup_some (mSl a) k (kfLookup (mSl a) k) (eq_refl (kfLookup (mSl a) k)) rd2 (KrReady b s k)
+            (fun (tag : (Option KfOrigin)) (atK : Eq (Option (Option KfOrigin)) (kfLookup (mSl a) k) (some (Option KfOrigin) tag)) =>
+              kf_sim_sl h a s (@and_right (Mem KrNode (krnode pc a) ns) (KfSim h a s) c) k tag atK (KrReady b s k)
+                (fun (w : Nat) (d : And (Eq (Option Nat) (lW s k) (some Nat w)) (KfWas h tag w)) =>
+                  @and_intro (KcSlot b k) (Ex Nat (fun (v : Nat) => Eq (Option Nat) (lW s k) (some Nat v)))
+                    (kr_slot_sound b k (@eq_subst KcAction (kcAct i) (kca_load dst k) (fun (u : KcAction) => Holds (kcFits b u)) load fits))
+                    (@ex_intro Nat (fun (v : Nat) => Eq (Option Nat) (lW s k) (some Nat v)) w (@and_left (Eq (Option Nat) (lW s k) (some Nat w)) (KfWas h tag w) d))))))
+# In reverse order: the very same argument slot was reloaded after it was
+# saved, and the saved value came from this particular LEA. Identical strings
+# at distinct definition PCs are not interchangeable.
+def KrDelivered : KcBody -> Nat -> KfLive -> (List (Prod Nat KcAction)) -> KrRow -> Prop := fun (b : KcBody) (pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (r : KrRow) =>
+  And (Eq Nat pc (add (rUse r) kr4)) (And (Eq Nat (lDi s) (rPtr r)) (Ex Nat (fun (k : Nat) => And (KcSlot b k) (KfSub (krChainFor r k) h))))
+def krCarK : KrNode -> KcBody -> KrRow -> Nat -> Bit := fun (n : KrNode) (b : KcBody) (r : KrRow) (k : Nat) => andB (kcSlotB b k) (krTagEq (mDi (nMarks n)) (some KfOrigin (kforigin (rPtr r) (krChainFor r k))))
+theorem kr_delivered (b : KcBody) (n : KrNode) (s : KfLive) (h : (List (Prod Nat KcAction))) (r : KrRow) (sim : KfSim h (nMarks n) s) (pass : Holds (krCarries n b r)) : KrDelivered b (nPc n) s h r :=
+  kr_any Nat (krCarK n b r) (krRange (succ (kcDepth b))) (kr_and2 (beq (nPc n) (add (rUse r) kr4)) (any Nat (krCarK n b r) (krRange (succ (kcDepth b)))) pass) (KrDelivered b (nPc n) s h r)
+    (fun (k : Nat) (c : And (Mem Nat k (krRange (succ (kcDepth b)))) (Holds (krCarK n b r k))) =>
+      have ck : Holds (krCarK n b r k) := @and_right (Mem Nat k (krRange (succ (kcDepth b)))) (Holds (krCarK n b r k)) c;
+      have tg : Eq (Option KfOrigin) (mDi (nMarks n)) (some KfOrigin (kforigin (rPtr r) (krChainFor r k))) := kr_tag_sound (mDi (nMarks n)) (some KfOrigin (kforigin (rPtr r) (krChainFor r k))) (kr_and2 (kcSlotB b k) (krTagEq (mDi (nMarks n)) (some KfOrigin (kforigin (rPtr r) (krChainFor r k)))) ck);
+      kf_sim_di h (nMarks n) s sim (kforigin (rPtr r) (krChainFor r k)) tg (KrDelivered b (nPc n) s h r)
+        (fun (val0 : Eq Nat (lDi s) (rPtr r)) (sub : KfSub (krChainFor r k) h) =>
+          @and_intro (Eq Nat (nPc n) (add (rUse r) kr4)) (And (Eq Nat (lDi s) (rPtr r)) (Ex Nat (fun (k : Nat) => And (KcSlot b k) (KfSub (krChainFor r k) h))))
+            (beq_sound (nPc n) (add (rUse r) kr4) (kr_and1 (beq (nPc n) (add (rUse r) kr4)) (any Nat (krCarK n b r) (krRange (succ (kcDepth b)))) pass))
+            (@and_intro (Eq Nat (lDi s) (rPtr r)) (Ex Nat (fun (k : Nat) => And (KcSlot b k) (KfSub (krChainFor r k) h))) val0
+              (@ex_intro Nat (fun (j : Nat) => And (KcSlot b j) (KfSub (krChainFor r j) h)) k
+                (@and_intro (KcSlot b k) (KfSub (krChainFor r k) h) (kr_slot_sound b k (kr_and1 (kcSlotB b k) (krTagEq (mDi (nMarks n)) (some KfOrigin (kforigin (rPtr r) (krChainFor r k)))) ck)) sub)))))
+def KrCallOut : KB -> KcBody -> (List KrRow) -> Nat -> KfLive -> (List (Prod Nat KcAction)) -> KcInsn -> Prop := fun (img : KB) (b : KcBody) (rows : (List KrRow)) (pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (i : KcInsn) =>
+  And (Eq Nat (kcW i) kr5) (Ex KrRow (fun (r : KrRow) => And (Mem KrRow r rows) (And (Holds (krAccepts img r)) (KrDelivered b pc s h r))))
+theorem kr_holds_eq (b : Bit) (h : Holds b) : Eq Bit b yes := h (fun (z : Bit) => Eq Bit b z) (eq_refl b)
+theorem kr_pick_yes (c : Bit) (x : Bit) (h : Holds c) (p : Holds (pick Bit c x yes)) : Holds x :=
+  @eq_subst Bit c yes (fun (z : Bit) => Holds (pick Bit z x yes)) (kr_holds_eq c h) p
+# The site, initial value and matching row are all outputs. No premise about
+# what the caller placed in DI or preserved between definition and use, or
+# about the length or cleanliness of the trace.
+theorem kr_every_call (img : KB) (rows : (List KrRow)) (b : KcBody) (sp pc : Nat) (s : KfLive) (h : (List (Prod Nat KcAction))) (i : KcInsn) (ok : Holds (krCheck img rows)) (body : Mem KcBody b kcBodies)
+    (top : Le (add sp (kcDepth b)) kcStackTop) (reach : KfReach img b sp pc s h) (fetch : Eq (Option KcInsn) (kcDecode img pc) (some KcInsn i)) (call : Eq KcAction (kcAct i) (kca_call krPuts)) :
+    KrCallOut img b rows pc s h i :=
+  kr_verified_body img rows b ok body (KrCallOut img b rows pc s h i)
+    (fun (ns : (List KrNode)) (cert : KrVerified img b rows ns) =>
+      kr_simulate img b rows ns sp pc s h cert top reach (KrCallOut img b rows pc s h i)
+        (fun (a : KfMarks) (c : And (Mem KrNode (krnode pc a) ns) (KfSim h a s)) =>
+          have rd : Holds (krAgrees b rows (krnode pc a) i) := @and_left (Holds (krAgrees b rows (krnode pc a) i)) (forall (q : Nat), Mem Nat q (kcEdges i pc) -> Mem KrNode (krAfter (krnode pc a) i q) ns) (kr_advance img b rows ns (krnode pc a) i cert (@and_left (Mem KrNode (krnode pc a) ns) (KfSim h a s) c) fetch);
+          have rd2 : Holds (pick Bit (beq krPuts krPuts) (andB (beq (kcW i) kr5) (any KrRow (krCarries (krnode pc a) b) rows)) yes) := @eq_subst KcAction (kcAct i) (kca_call krPuts) (fun (u : KcAction) => Holds (krAgA b rows (krnode pc a) (kcW i) u)) call rd;
+          have valid : Holds (andB (beq (kcW i) kr5) (any KrRow (krCarries (krnode pc a) b) rows)) := kr_pick_yes (beq krPuts krPuts) (andB (beq (kcW i) kr5) (any KrRow (krCarries (krnode pc a) b) rows)) (beq_refl krPuts) rd2;
+          kr_any KrRow (krCarries (krnode pc a) b) rows (kr_and2 (beq (kcW i) kr5) (any KrRow (krCarries (krnode pc a) b) rows) valid) (KrCallOut img b rows pc s h i)
+            (fun (r : KrRow) (d : And (Mem KrRow r rows) (Holds (krCarries (krnode pc a) b r))) =>
+              @and_intro (Eq Nat (kcW i) kr5) (Ex KrRow (fun (r : KrRow) => And (Mem KrRow r rows) (And (Holds (krAccepts img r)) (KrDelivered b pc s h r))))
+                (beq_sound (kcW i) kr5 (kr_and1 (beq (kcW i) kr5) (any KrRow (krCarries (krnode pc a) b) rows) valid))
+                (@ex_intro KrRow (fun (r2 : KrRow) => And (Mem KrRow r2 rows) (And (Holds (krAccepts img r2)) (KrDelivered b pc s h r2))) r
+                  (@and_intro (Mem KrRow r rows) (And (Holds (krAccepts img r)) (KrDelivered b pc s h r)) (@and_left (Mem KrRow r rows) (Holds (krCarries (krnode pc a) b r)) d)
+                    (@and_intro (Holds (krAccepts img r)) (KrDelivered b pc s h r)
+                      (@and_left (Holds (krAccepts img r)) (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (KrHit img b rows r))) (kr_checked_row img rows r ok (@and_left (Mem KrRow r rows) (Holds (krCarries (krnode pc a) b r)) d)))
+                      (kr_delivered b (krnode pc a) s h r (@and_right (Mem KrNode (krnode pc a) ns) (KfSim h a s) c) (@and_right (Mem KrRow r rows) (Holds (krCarries (krnode pc a) b r)) d))))))))
+# The reverse inclusion concerns the branch/ABI overapproximation, not
+# feasibility of any particular branch on a physical CPU.
+def KrRealized : KB -> KcBody -> Nat -> KrNode -> Prop := fun (img : KB) (b : KcBody) (sp : Nat) (n : KrNode) =>
+  Ex KfLive (fun (s : KfLive) => Ex (List (Prod Nat KcAction)) (fun (h : (List (Prod Nat KcAction))) => And (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s)))
+def krZ : KfIn := kfin zero zero (fun (x : Nat) => zero)
+theorem kr_realized_eq (img : KB) (b : KcBody) (sp : Nat) (x y : KrNode) (e : Eq KrNode x y) (p : KrRealized img b sp x) : KrRealized img b sp y :=
+  @eq_subst KrNode x y (KrRealized img b sp) e p
+theorem kr_children (img : KB) (b : KcBody) (sp : Nat) (n m : KrNode) (top : Le (add sp (kcDepth b)) kcStackTop) (parent : KrRealized img b sp n) :
+    forall (o : Option KcInsn), Eq (Option KcInsn) (kcDecode img (nPc n)) o -> Mem KrNode m (optionRec KcInsn (fun (z : Option KcInsn) => (List KrNode)) (nilL KrNode) (fun (i : KcInsn) => map Nat KrNode (krAfter n i) (kcEdges i (nPc n))) o) -> KrRealized img b sp m :=
+  optionInd KcInsn (fun (o : Option KcInsn) => Eq (Option KcInsn) (kcDecode img (nPc n)) o -> Mem KrNode m (optionRec KcInsn (fun (z : Option KcInsn) => (List KrNode)) (nilL KrNode) (fun (i : KcInsn) => map Nat KrNode (krAfter n i) (kcEdges i (nPc n))) o) -> KrRealized img b sp m)
+    (fun (e : Eq (Option KcInsn) (kcDecode img (nPc n)) (none KcInsn)) (mem : Mem KrNode m (nilL KrNode)) => mem_nil KrNode m (KrRealized img b sp m) mem)
+    (fun (i : KcInsn) (fetch : Eq (Option KcInsn) (kcDecode img (nPc n)) (some KcInsn i)) (mem : Mem KrNode m (map Nat KrNode (krAfter n i) (kcEdges i (nPc n)))) =>
+      mp (Mem KrNode m (map Nat KrNode (krAfter n i) (kcEdges i (nPc n)))) (MapP Nat KrNode (krAfter n i) (kcEdges i (nPc n)) m) (mem_map Nat KrNode (krAfter n i) m (kcEdges i (nPc n))) mem (KrRealized img b sp m)
+        (fun (q : Nat) (c : And (Mem Nat q (kcEdges i (nPc n))) (Eq KrNode (krAfter n i q) m)) =>
+          kr_realized_eq img b sp (krAfter n i q) m (@and_right (Mem Nat q (kcEdges i (nPc n))) (Eq KrNode (krAfter n i q) m) c)
+            (parent (KrRealized img b sp (krAfter n i q))
+              (fun (s : KfLive) (d : Ex (List (Prod Nat KcAction)) (fun (h : (List (Prod Nat KcAction))) => And (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s))) =>
+                d (KrRealized img b sp (krAfter n i q))
+                  (fun (h : (List (Prod Nat KcAction))) (f : And (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s)) =>
+                    @ex_intro KfLive (fun (s2 : KfLive) => Ex (List (Prod Nat KcAction)) (fun (h2 : (List (Prod Nat KcAction))) => And (KfReach img b sp q s2 h2) (KfSim h2 (kfMStep (nMarks n) (nPc n) (kcAct i)) s2))) (kfStep s (add sp (kcDepth b)) krZ (kcAct i))
+                      (@ex_intro (List (Prod Nat KcAction)) (fun (h2 : (List (Prod Nat KcAction))) => And (KfReach img b sp q (kfStep s (add sp (kcDepth b)) krZ (kcAct i)) h2) (KfSim h2 (kfMStep (nMarks n) (nPc n) (kcAct i)) (kfStep s (add sp (kcDepth b)) krZ (kcAct i)))) (consL (Prod Nat KcAction) (pair Nat KcAction (nPc n) (kcAct i)) h)
+                        (@and_intro (KfReach img b sp q (kfStep s (add sp (kcDepth b)) krZ (kcAct i)) (consL (Prod Nat KcAction) (pair Nat KcAction (nPc n) (kcAct i)) h)) (KfSim (consL (Prod Nat KcAction) (pair Nat KcAction (nPc n) (kcAct i)) h) (kfMStep (nMarks n) (nPc n) (kcAct i)) (kfStep s (add sp (kcDepth b)) krZ (kcAct i)))
+                          (kf_reach_next img b sp (nPc n) s h i q krZ (@and_left (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s) f) fetch (@and_left (Mem Nat q (kcEdges i (nPc n))) (Eq KrNode (krAfter n i q) m) c))
+                          (kf_sim_step h (nMarks n) s (@and_right (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s) f) (nPc n) krZ (add sp (kcDepth b)) top (kcAct i)))))))))
+def KrAllR : KB -> KcBody -> Nat -> (List KrNode) -> Prop := fun (img : KB) (b : KcBody) (sp : Nat) (l : (List KrNode)) => forall (n : KrNode), Mem KrNode n l -> KrRealized img b sp n
+def KrWalkP : KB -> KcBody -> Nat -> (List KrNode) -> Nat -> Prop := fun (img : KB) (b : KcBody) (sp : Nat) (ns : (List KrNode)) (fuel : Nat) =>
+  forall (todo seen : (List KrNode)), Eq (Option (List KrNode)) (krWalk img fuel todo seen) (some (List KrNode) ns) -> KrAllR img b sp todo -> KrAllR img b sp seen -> KrAllR img b sp ns
+theorem kr_walk_nil (img : KB) (b : KcBody) (sp : Nat) (ns seen : (List KrNode)) (done : Eq (Option (List KrNode)) (some (List KrNode) seen) (some (List KrNode) ns)) (past : KrAllR img b sp seen) : KrAllR img b sp ns :=
+  @eq_subst (List KrNode) seen ns (KrAllR img b sp) (kc_some_inj (List KrNode) seen ns done) past
+theorem kr_walk_sound (img : KB) (b : KcBody) (sp : Nat) (ns : (List KrNode)) (top : Le (add sp (kcDepth b)) kcStackTop) : forall (fuel : Nat), KrWalkP img b sp ns fuel :=
+  natInd (KrWalkP img b sp ns)
+    (lind KrNode (fun (todo : (List KrNode)) => forall (seen : (List KrNode)), Eq (Option (List KrNode)) (krWalk img zero todo seen) (some (List KrNode) ns) -> KrAllR img b sp todo -> KrAllR img b sp seen -> KrAllR img b sp ns)
+      (fun (seen : (List KrNode)) (done : Eq (Option (List KrNode)) (some (List KrNode) seen) (some (List KrNode) ns)) (queue : KrAllR img b sp (nilL KrNode)) (past : KrAllR img b sp seen) => kr_walk_nil img b sp ns seen done past)
+      (fun (x : KrNode) (xs : (List KrNode)) (ih : forall (seen : (List KrNode)), Eq (Option (List KrNode)) (krWalk img zero xs seen) (some (List KrNode) ns) -> KrAllR img b sp xs -> KrAllR img b sp seen -> KrAllR img b sp ns) (seen : (List KrNode)) (done : Eq (Option (List KrNode)) (none (List KrNode)) (some (List KrNode) ns)) =>
+        kc_none_some (List KrNode) ns done (KrAllR img b sp (consL KrNode x xs) -> KrAllR img b sp seen -> KrAllR img b sp ns)))
+    (fun (f : Nat) (ihf : KrWalkP img b sp ns f) =>
+      lind KrNode (fun (todo : (List KrNode)) => forall (seen : (List KrNode)), Eq (Option (List KrNode)) (krWalk img (succ f) todo seen) (some (List KrNode) ns) -> KrAllR img b sp todo -> KrAllR img b sp seen -> KrAllR img b sp ns)
+        (fun (seen : (List KrNode)) (done : Eq (Option (List KrNode)) (some (List KrNode) seen) (some (List KrNode) ns)) (queue : KrAllR img b sp (nilL KrNode)) (past : KrAllR img b sp seen) => kr_walk_nil img b sp ns seen done past)
+        (fun (x : KrNode) (xs : (List KrNode)) (ih : forall (seen : (List KrNode)), Eq (Option (List KrNode)) (krWalk img (succ f) xs seen) (some (List KrNode) ns) -> KrAllR img b sp xs -> KrAllR img b sp seen -> KrAllR img b sp ns) (seen : (List KrNode))
+            (done : Eq (Option (List KrNode)) (pick (Option (List KrNode)) (elem KrNode krNodeEq x seen) (krWalk img f xs seen) (krWalk img f (append KrNode (krChildren img x) xs) (consL KrNode x seen))) (some (List KrNode) ns))
+            (queue : KrAllR img b sp (consL KrNode x xs)) (past : KrAllR img b sp seen) =>
+          have now : KrRealized img b sp x := queue x (mem_head KrNode x xs);
+          have rest : KrAllR img b sp xs := fun (y : KrNode) (m : Mem KrNode y xs) => queue y (mem_tail KrNode y x xs m);
+          kf_bit_split (elem KrNode krNodeEq x seen)
+            (fun (c : Bit) => Eq (Option (List KrNode)) (pick (Option (List KrNode)) c (krWalk img f xs seen) (krWalk img f (append KrNode (krChildren img x) xs) (consL KrNode x seen))) (some (List KrNode) ns) -> KrAllR img b sp ns)
+            (fun (old : Holds (elem KrNode krNodeEq x seen)) (e : Eq (Option (List KrNode)) (krWalk img f xs seen) (some (List KrNode) ns)) => ihf xs seen e rest past)
+            (fun (fresh : Not (Holds (elem KrNode krNodeEq x seen))) (e : Eq (Option (List KrNode)) (krWalk img f (append KrNode (krChildren img x) xs) (consL KrNode x seen)) (some (List KrNode) ns)) =>
+              ihf (append KrNode (krChildren img x) xs) (consL KrNode x seen) e
+                (fun (y : KrNode) (m : Mem KrNode y (append KrNode (krChildren img x) xs)) =>
+                  mp (Mem KrNode y (append KrNode (krChildren img x) xs)) (Or (Mem KrNode y (krChildren img x)) (Mem KrNode y xs)) (mem_append KrNode y xs (krChildren img x)) m (KrRealized img b sp y)
+                    (fun (ch : Mem KrNode y (krChildren img x)) => kr_children img b sp x y top now (kcDecode img (nPc x)) (eq_refl (kcDecode img (nPc x))) ch)
+                    (fun (o : Mem KrNode y xs) => rest y o))
+                (fun (y : KrNode) (m : Or (Eq KrNode y x) (Mem KrNode y seen)) =>
+                  m (KrRealized img b sp y) (fun (e2 : Eq KrNode y x) => kr_realized_eq img b sp x y (@eq_symm KrNode y x e2) now) (fun (o : Mem KrNode y seen) => past y o)))
+            done))
+def KrRowOut : KB -> KcBody -> KrRow -> Nat -> Prop := fun (img : KB) (b : KcBody) (r : KrRow) (sp : Nat) =>
+  Ex Nat (fun (pc : Nat) => Ex KfLive (fun (s : KfLive) => Ex (List (Prod Nat KcAction)) (fun (h : (List (Prod Nat KcAction))) => And (KfReach img b sp pc s h) (And (Eq (Option KcInsn) (kcDecode img pc) (some KcInsn krPutsInsn)) (KrDelivered b pc s h r)))))
+# Every accepted row actually occurs, in addition to covering every call.
+# Use any sufficiently low SP. The explorer's fuel cannot fake this result.
+theorem kr_every_row (img : KB) (rows : (List KrRow)) (r : KrRow) (ok : Holds (krCheck img rows)) (row : Mem KrRow r rows) :
+    Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (forall (sp : Nat), Le (add sp (kcDepth b)) kcStackTop -> KrRowOut img b r sp)) :=
+  @and_right (Holds (krAccepts img r)) (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (KrHit img b rows r))) (kr_checked_row img rows r ok row)
+    (Ex KcBody (fun (b : KcBody) => And (Mem KcBody b kcBodies) (forall (sp : Nat), Le (add sp (kcDepth b)) kcStackTop -> KrRowOut img b r sp)))
+    (fun (b : KcBody) (c : And (Mem KcBody b kcBodies) (KrHit img b rows r)) =>
+      @ex_intro KcBody (fun (b2 : KcBody) => And (Mem KcBody b2 kcBodies) (forall (sp : Nat), Le (add sp (kcDepth b2)) kcStackTop -> KrRowOut img b2 r sp)) b
+        (@and_intro (Mem KcBody b kcBodies) (forall (sp : Nat), Le (add sp (kcDepth b)) kcStackTop -> KrRowOut img b r sp) (@and_left (Mem KcBody b kcBodies) (KrHit img b rows r) c)
+          (fun (sp : Nat) (top : Le (add sp (kcDepth b)) kcStackTop) =>
+            @and_right (Mem KcBody b kcBodies) (KrHit img b rows r) c (KrRowOut img b r sp)
+              (fun (ns : (List KrNode)) (d : And (KrVerified img b rows ns) (Ex KrNode (fun (n : KrNode) => And (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r)))))) =>
+                have cert : KrVerified img b rows ns := @and_left (KrVerified img b rows ns) (Ex KrNode (fun (n : KrNode) => And (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r))))) d;
+                have explored : Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns) := @and_left (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns)) (@and_right (Ex (List Nat) (fun (pcs : List Nat) => KcGraph img b pcs)) (And (Eq (Option (List KrNode)) (krExplore b img) (some (List KrNode) ns)) (Holds (krClosed img b rows ns))) cert);
+                have start : KrRealized img b sp (krSeed b) :=
+                  @ex_intro KfLive (fun (s : KfLive) => Ex (List (Prod Nat KcAction)) (fun (h : (List (Prod Nat KcAction))) => And (KfReach img b sp (kcEntry b) s h) (KfSim h kfMStart s))) (kfStart zero zero)
+                    (@ex_intro (List (Prod Nat KcAction)) (fun (h : (List (Prod Nat KcAction))) => And (KfReach img b sp (kcEntry b) (kfStart zero zero) h) (KfSim h kfMStart (kfStart zero zero))) (nilL (Prod Nat KcAction))
+                      (@and_intro (KfReach img b sp (kcEntry b) (kfStart zero zero) (nilL (Prod Nat KcAction))) (KfSim (nilL (Prod Nat KcAction)) kfMStart (kfStart zero zero)) (kf_reach_first img b sp zero zero) (kf_sim_start zero zero)));
+                have all : KrAllR img b sp ns := kr_walk_sound img b sp ns top krFuel (consL KrNode (krSeed b) (nilL KrNode)) (nilL KrNode) explored
+                  (fun (y : KrNode) (m : Or (Eq KrNode y (krSeed b)) Falsity) => m (KrRealized img b sp y) (fun (e : Eq KrNode y (krSeed b)) => kr_realized_eq img b sp (krSeed b) y (@eq_symm KrNode y (krSeed b) e) start) (fun (f : Falsity) => f (KrRealized img b sp y)))
+                  (fun (y : KrNode) (m : Mem KrNode y (nilL KrNode)) => mem_nil KrNode y (KrRealized img b sp y) m);
+                @and_right (KrVerified img b rows ns) (Ex KrNode (fun (n : KrNode) => And (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r))))) d (KrRowOut img b r sp)
+                  (fun (n : KrNode) (f : And (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r)))) =>
+                    have pr : And (Holds (krPrints img n)) (Holds (krCarries n b r)) := @and_right (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r))) f;
+                    all n (@and_left (Mem KrNode n ns) (And (Holds (krPrints img n)) (Holds (krCarries n b r))) f) (KrRowOut img b r sp)
+                      (fun (s : KfLive) (g : Ex (List (Prod Nat KcAction)) (fun (h : (List (Prod Nat KcAction))) => And (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s))) =>
+                        g (KrRowOut img b r sp) (fun (h : (List (Prod Nat KcAction))) (k : And (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s)) =>
+                          @ex_intro Nat (fun (pc : Nat) => Ex KfLive (fun (s2 : KfLive) => Ex (List (Prod Nat KcAction)) (fun (h2 : (List (Prod Nat KcAction))) => And (KfReach img b sp pc s2 h2) (And (Eq (Option KcInsn) (kcDecode img pc) (some KcInsn krPutsInsn)) (KrDelivered b pc s2 h2 r))))) (nPc n)
+                            (@ex_intro KfLive (fun (s2 : KfLive) => Ex (List (Prod Nat KcAction)) (fun (h2 : (List (Prod Nat KcAction))) => And (KfReach img b sp (nPc n) s2 h2) (And (Eq (Option KcInsn) (kcDecode img (nPc n)) (some KcInsn krPutsInsn)) (KrDelivered b (nPc n) s2 h2 r)))) s
+                              (@ex_intro (List (Prod Nat KcAction)) (fun (h2 : (List (Prod Nat KcAction))) => And (KfReach img b sp (nPc n) s h2) (And (Eq (Option KcInsn) (kcDecode img (nPc n)) (some KcInsn krPutsInsn)) (KrDelivered b (nPc n) s h2 r))) h
+                                (@and_intro (KfReach img b sp (nPc n) s h) (And (Eq (Option KcInsn) (kcDecode img (nPc n)) (some KcInsn krPutsInsn)) (KrDelivered b (nPc n) s h r))
+                                  (@and_left (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s) k)
+                                  (@and_intro (Eq (Option KcInsn) (kcDecode img (nPc n)) (some KcInsn krPutsInsn)) (KrDelivered b (nPc n) s h r)
+                                    (kr_opt_sound KcInsn krInsnEq kr_insn_sound (kcDecode img (nPc n)) (some KcInsn krPutsInsn) (@and_left (Holds (krPrints img n)) (Holds (krCarries n b r)) pr))
+                                    (kr_delivered b n s h r (@and_right (KfReach img b sp (nPc n) s h) (KfSim h (nMarks n) s) k) (@and_right (Holds (krPrints img n)) (Holds (krCarries n b r)) pr)))))))))))))
