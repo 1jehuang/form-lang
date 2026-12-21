@@ -1,0 +1,179 @@
+# Port of X64GuestLow.lean (Hit, Data, translate) part: the payload-restricted
+# window. Lean `follow` reads only the code span (KAccess.guest_prefix). Form
+# states the same restriction through the window predicate: geF t L F adds
+# every offset outside the L payload words to the excluded set F, so
+# Win (geF t L F) a holds only for payload words, and GbData over that window
+# is exactly Lean's per-read Data obligation.
+import X64GuestBody
+import X64PlacementSpan
+
+def geOff : Tenant -> Nat -> Nat := fun (t : Tenant) (j : Nat) => add (add (dataVA t) u24) (mul u8 j)
+def geAny : Nat -> (Nat -> Bit) -> Bit := natRec (fun (k : Nat) => (Nat -> Bit) -> Bit) (fun (g : Nat -> Bit) => no)
+  (fun (k : Nat) (r : (Nat -> Bit) -> Bit) (g : Nat -> Bit) => orB (r g) (g k))
+def gePay : Tenant -> Nat -> Nat -> Bit := fun (t : Tenant) (L v : Nat) => geAny L (fun (j : Nat) => beq v (geOff t j))
+def geF : Tenant -> Nat -> (Nat -> Prop) -> Nat -> Prop := fun (t : Tenant) (L : Nat) (F : Nat -> Prop) (v : Nat) =>
+  Or (F v) (Eq Bit (gePay t L v) no)
+
+theorem ge_or_s (b : Bit) : forall (a : Bit), Holds (orB a b) -> Or (Holds a) (Holds b) :=
+  bitInd (fun (a : Bit) => Holds (orB a b) -> Or (Holds a) (Holds b))
+    (fun (h : Holds yes) => @or_inl (Holds yes) (Holds b) h) (fun (h : Holds b) => @or_inr (Holds no) (Holds b) h)
+theorem ge_or_l (b : Bit) : forall (a : Bit), Holds a -> Holds (orB a b) :=
+  bitInd (fun (a : Bit) => Holds a -> Holds (orB a b)) (fun (h : Holds yes) => h) (fun (h : Holds no) => holds_no h (Holds b))
+theorem ge_or_r (b : Bit) : forall (a : Bit), Holds b -> Holds (orB a b) :=
+  bitInd (fun (a : Bit) => Holds b -> Holds (orB a b)) (fun (h : Holds b) => decide) (fun (h : Holds b) => h)
+theorem ge_lts (j L : Nat) (h : Lt j (succ L)) (G : Prop) (a : Lt j L -> G) (b : Eq Nat j L -> G) : G :=
+  lt_or_le j L G a (fun (e : Le L j) => b (le_antisymm j L h e))
+
+def GeEx : (Nat -> Bit) -> Nat -> Prop := fun (g : Nat -> Bit) (L : Nat) => Holds (geAny L g) -> Ex Nat (fun (j : Nat) => And (Lt j L) (Holds (g j)))
+theorem ge_any_ex (g : Nat -> Bit) : forall (L : Nat), GeEx g L :=
+  natInd (GeEx g) (fun (h : Holds no) => holds_no h (Ex Nat (fun (j : Nat) => And (Lt j zero) (Holds (g j)))))
+    (fun (L : Nat) (ih : GeEx g L) (h : Holds (orB (geAny L g) (g L))) =>
+      ge_or_s (g L) (geAny L g) h (Ex Nat (fun (j : Nat) => And (Lt j (succ L)) (Holds (g j))))
+        (fun (a : Holds (geAny L g)) => ih a (Ex Nat (fun (j : Nat) => And (Lt j (succ L)) (Holds (g j))))
+          (fun (j : Nat) (p : And (Lt j L) (Holds (g j))) =>
+            @ex_intro Nat (fun (i : Nat) => And (Lt i (succ L)) (Holds (g i))) j
+              (@and_intro (Lt j (succ L)) (Holds (g j)) (le_step (succ j) L (@and_left (Lt j L) (Holds (g j)) p)) (@and_right (Lt j L) (Holds (g j)) p))))
+        (fun (b : Holds (g L)) => @ex_intro Nat (fun (i : Nat) => And (Lt i (succ L)) (Holds (g i))) L
+          (@and_intro (Lt L (succ L)) (Holds (g L)) (le_refl (succ L)) b)))
+
+def GeIn : (Nat -> Bit) -> Nat -> Prop := fun (g : Nat -> Bit) (L : Nat) => forall (j : Nat), Lt j L -> Holds (g j) -> Holds (geAny L g)
+theorem ge_any_in (g : Nat -> Bit) : forall (L : Nat), GeIn g L :=
+  natInd (GeIn g) (fun (j : Nat) (h : Lt j zero) (e : Holds (g j)) => not_succ_le_zero j (Holds no) h)
+    (fun (L : Nat) (ih : GeIn g L) (j : Nat) (h : Lt j (succ L)) (e : Holds (g j)) =>
+      ge_lts j L h (Holds (orB (geAny L g) (g L)))
+        (fun (a : Lt j L) => ge_or_l (g L) (geAny L g) (ih j a e))
+        (fun (b : Eq Nat j L) => ge_or_r (g L) (geAny L g) (@eq_subst Nat j L (fun (z : Nat) => Holds (g z)) b e)))
+
+# Lean `firstWord`/`translateAt` arithmetic for the payload words, j < 256.
+theorem ge_eP : Eq Nat (val kb200000) (mul kn512 kP) :=
+  @eq_trans Nat (val kb200000) (pow2 kn21) (mul kn512 kP)
+    (@eq_symm Nat (pow2 kn21) (val kb200000) (@eq_trans Nat (pow2 kn21) (val (kp2 kn21)) (val kb200000) (@eq_symm Nat (val (kp2 kn21)) (pow2 kn21) (kp2_val kn21)) (neq_sound (kp2 kn21) kb200000 decide)))
+    (@eq_trans Nat (pow2 kn21) (pow2 (add kn9 kn12)) (mul kn512 kP) (@eq_congr Nat Nat kn21 (add kn9 kn12) pow2 (eq_refl kn21)) (pow2_add kn9 kn12))
+def geQ : Tenant -> Nat := fun (t : Tenant) => add kn512 (slot t)
+def geO : Nat -> Nat := fun (j : Nat) => add u24 (mul u8 j)
+theorem ge_va (t : Tenant) : Eq Nat (dataVA t) (add (mul (geQ t) kP) zero) :=
+  @eq_trans Nat (dataVA t) (add (mul kn512 kP) (mul (slot t) kP)) (mul (geQ t) kP)
+    (@eq_congr Nat Nat (val kb200000) (mul kn512 kP) (fun (z : Nat) => add z (mul (slot t) kP)) ge_eP)
+    (@eq_symm Nat (mul (geQ t) kP) (add (mul kn512 kP) (mul (slot t) kP)) (add_mul_r kP (slot t) kn512))
+theorem ge_vj (t : Tenant) (j : Nat) : Eq Nat (geOff t j) (add (mul (geQ t) kP) (geO j)) :=
+  @eq_trans Nat (geOff t j) (add (dataVA t) (geO j)) (add (mul (geQ t) kP) (geO j))
+    (add_assoc (dataVA t) u24 (mul u8 j))
+    (@eq_congr Nat Nat (dataVA t) (mul (geQ t) kP) (fun (z : Nat) => add z (geO j)) (ge_va t))
+theorem ge_ltk (t : Tenant) (j : Nat) (hj : Lt j (val kb256)) : Le (succ (geOff t j)) (add (add (dataVA t) u24) (val kb2048)) :=
+  pl_yb t j zero hj decide
+theorem ge_olt (t : Tenant) (j : Nat) (hj : Lt j (val kb256)) : Lt (geO j) kP :=
+  add_le_cancel_l (succ (geO j)) kP (dataVA t)
+    (rw_le (succ (geOff t j)) (add (dataVA t) kP) (add (dataVA t) (succ (geO j))) (add (dataVA t) kP)
+      (@eq_congr Nat Nat (geOff t j) (add (dataVA t) (geO j)) succ (add_assoc (dataVA t) u24 (mul u8 j))) (eq_refl (add (dataVA t) kP))
+      (le_trans (succ (geOff t j)) (add (add (dataVA t) u24) (val kb2048)) (add (dataVA t) kP) (ge_ltk t j hj) (pl_c1 t)))
+theorem ge_dm (t : Tenant) (j : Nat) (hj : Lt j (val kb256)) : And (Eq Nat (natDiv (geOff t j) kP) (geQ t)) (Eq Nat (natMod (geOff t j) kP) (geO j)) :=
+  kd_dm_unique kP (geQ t) (geO j) (geOff t j) (ge_olt t j hj) (ge_vj t j)
+theorem ge_dm0 (t : Tenant) : Eq Nat (natDiv (dataVA t) kP) (geQ t) :=
+  @and_left (Eq Nat (natDiv (dataVA t) kP) (geQ t)) (Eq Nat (natMod (dataVA t) kP) zero) (kd_dm_unique kP (geQ t) zero (dataVA t) decide (ge_va t))
+theorem ge_lowk (t : Tenant) (j : Nat) (hj : Lt j (val kb256)) : Lt (geOff t j) (val KBASE) :=
+  le_trans (succ (geOff t j)) (val kb204fc8) (val KBASE)
+    (le_trans (succ (geOff t j)) (add (add (dataVA t) u24) (val kb2048)) (val kb204fc8) (ge_ltk t j hj) (pl_c2 t))
+    (pl_le kb204fc8 KBASE decide)
+theorem ge_k12 : Eq Nat (pow2 u12) kP := @eq_congr Nat Nat u12 kn12 pow2 (eq_refl u12)
+
+# Lean `Hit`. Form's TLB is keyed by N, which admits high zero bits, so the
+# single Lean key vpn (dataVA t) is every N whose value is dataVA t / 4096.
+def GeHitF : Tenant -> XMSt -> N -> Prop := fun (t : Tenant) (m : XMSt) (f : N) =>
+  And (forall (v : N), Eq Nat (val v) (natDiv (dataVA t) kP) -> Eq ON (look (tlb m) (pcid m) v) (osn f))
+    (And (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (Eq Nat (val (fr f)) (dataPA t)))
+def GeHit : Tenant -> XMSt -> Prop := fun (t : Tenant) (m : XMSt) => And (Eq Nat (val (cpl m)) three) (Ex N (GeHitF t m))
+
+theorem ge_vpn (t : Tenant) (j : Nat) (hj : Lt j (val kb256)) (A : N) (hA : Eq Nat (val A) (geOff t j)) : Eq Nat (val (vpn A)) (natDiv (dataVA t) kP) :=
+  @eq_trans Nat (val (vpn A)) (natDiv (val A) (pow2 u12)) (natDiv (dataVA t) kP)
+    (@eq_symm Nat (natDiv (val A) (pow2 u12)) (val (shrK u12 A)) (@and_left (Eq Nat (natDiv (val A) (pow2 u12)) (val (shrK u12 A))) (Eq Nat (natMod (val A) (pow2 u12)) (val (lowK u12 A))) (dm_pow2 u12 A)))
+    (@eq_trans Nat (natDiv (val A) (pow2 u12)) (natDiv (geOff t j) (pow2 u12)) (natDiv (dataVA t) kP)
+      (@eq_congr Nat Nat (val A) (geOff t j) (fun (z : Nat) => natDiv z (pow2 u12)) hA)
+      (@eq_trans Nat (natDiv (geOff t j) (pow2 u12)) (natDiv (geOff t j) kP) (natDiv (dataVA t) kP)
+        (@eq_congr Nat Nat (pow2 u12) kP (fun (z : Nat) => natDiv (geOff t j) z) ge_k12)
+        (@eq_trans Nat (natDiv (geOff t j) kP) (geQ t) (natDiv (dataVA t) kP)
+          (@and_left (Eq Nat (natDiv (geOff t j) kP) (geQ t)) (Eq Nat (natMod (geOff t j) kP) (geO j)) (ge_dm t j hj))
+          (@eq_symm Nat (natDiv (dataVA t) kP) (geQ t) (ge_dm0 t)))))
+theorem ge_mod (t : Tenant) (j : Nat) (hj : Lt j (val kb256)) (A : N) (hA : Eq Nat (val A) (geOff t j)) : Eq Nat (val (modP u12 A)) (geO j) :=
+  @eq_trans Nat (val (modP u12 A)) (natMod (val A) (pow2 u12)) (geO j)
+    (@eq_symm Nat (natMod (val A) (pow2 u12)) (val (lowK u12 A)) (@and_right (Eq Nat (natDiv (val A) (pow2 u12)) (val (shrK u12 A))) (Eq Nat (natMod (val A) (pow2 u12)) (val (lowK u12 A))) (dm_pow2 u12 A)))
+    (@eq_trans Nat (natMod (val A) (pow2 u12)) (natMod (geOff t j) (pow2 u12)) (geO j)
+      (@eq_congr Nat Nat (val A) (geOff t j) (fun (z : Nat) => natMod z (pow2 u12)) hA)
+      (@eq_trans Nat (natMod (geOff t j) (pow2 u12)) (natMod (geOff t j) kP) (geO j)
+        (@eq_congr Nat Nat (pow2 u12) kP (fun (z : Nat) => natMod (geOff t j) z) ge_k12)
+        (@and_right (Eq Nat (natDiv (geOff t j) kP) (geQ t)) (Eq Nat (natMod (geOff t j) kP) (geO j)) (ge_dm t j hj))))
+theorem ge_xle (t : Tenant) (j : Nat) (hj : Lt j (val kb256)) (A : N) (hA : Eq Nat (val A) (geOff t j)) : Eq Bit (xle KBASE A) no :=
+  bit_cases (xle KBASE A) (Eq Bit (xle KBASE A) no)
+    (fun (e : Same (xle KBASE A) yes) => lt_irrefl (geOff t j) (Eq Bit (xle KBASE A) no)
+      (le_trans (succ (geOff t j)) (val KBASE) (geOff t j) (ge_lowk t j hj)
+        (@eq_subst Nat (val A) (geOff t j) (fun (z : Nat) => Le (val KBASE) z) hA (pl_le KBASE A e))))
+    (fun (e : Same (xle KBASE A) no) => e)
+def GeTr : XMSt -> N -> Nat -> Prop := fun (m : XMSt) (A : N) (pa : Nat) => And (GbHit m A) (Eq Nat (val (phys m A)) pa)
+# Lean `translate`: every payload word j < 256 hits the cached data page.
+theorem ge_trans (t : Tenant) (m : XMSt) (h : GeHit t m) (j : Nat) (hj : Lt j (val kb256)) (A : N) (hA : Eq Nat (val A) (geOff t j)) :
+    GeTr m A (add (dataPA t) (geO j)) :=
+  @and_right (Eq Nat (val (cpl m)) three) (Ex N (GeHitF t m)) h (GeTr m A (add (dataPA t) (geO j)))
+    (fun (f : N) (hf : GeHitF t m f) =>
+      (fun (lk : Eq ON (look (tlb m) (pcid m) (vpn A)) (osn f)) (rest : And (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (Eq Nat (val (fr f)) (dataPA t))) =>
+        @and_intro (GbHit m A) (Eq Nat (val (phys m A)) (add (dataPA t) (geO j)))
+          (@and_intro (Eq Bit (xle KBASE A) no) (Ex N (GbHitF m A)) (ge_xle t j hj A hA)
+            (@ex_intro N (GbHitF m A) f (@and_intro (Eq ON (look (tlb m) (pcid m) (vpn A)) (osn f)) (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) lk
+              (@and_left (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (Eq Nat (val (fr f)) (dataPA t)) rest))))
+          (@eq_trans Nat (val (phys m A)) (val (nadd (fr f) (modP u12 A))) (add (dataPA t) (geO j))
+            (@eq_congr N Nat (phys m A) (nadd (fr f) (modP u12 A)) val (hit_phys_f m A f lk))
+            (@eq_trans Nat (val (nadd (fr f) (modP u12 A))) (add (val (fr f)) (val (modP u12 A))) (add (dataPA t) (geO j))
+              (nadd_sound (fr f) (modP u12 A))
+              (@cong_add (val (fr f)) (dataPA t) (val (modP u12 A)) (geO j)
+                (@and_right (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (Eq Nat (val (fr f)) (dataPA t)) rest) (ge_mod t j hj A hA)))))
+        (@and_left (forall (v : N), Eq Nat (val v) (natDiv (dataVA t) kP) -> Eq ON (look (tlb m) (pcid m) v) (osn f)) (And (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (Eq Nat (val (fr f)) (dataPA t))) hf (vpn A) (ge_vpn t j hj A hA))
+        (@and_right (forall (v : N), Eq Nat (val v) (natDiv (dataVA t) kP) -> Eq ON (look (tlb m) (pcid m) v) (osn f)) (And (Eq Bit (allowed m no (wBit f) (uBit f) (pkOf f)) yes) (Eq Nat (val (fr f)) (dataPA t))) hf))
+
+theorem ge_mono (t : Tenant) (L : Nat) (F : Nat -> Prop) (a : Nat) (h : Win u64 KBASE zero (geF t L F) a) : Win u64 KBASE zero F a :=
+  @and_intro (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (F (natSub (gaddr zero a) (val KBASE)))))
+    (@and_left (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE))))) h)
+    (@and_intro (Lt (gaddr zero a) (pow2 u64)) (Not (F (natSub (gaddr zero a) (val KBASE))))
+      (@and_left (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE)))) (@and_right (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE))))) h))
+      (fun (z : F (natSub (gaddr zero a) (val KBASE))) =>
+        @and_right (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE)))) (@and_right (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE))))) h)
+          (@or_inl (F (natSub (gaddr zero a) (val KBASE))) (Eq Bit (gePay t L (natSub (gaddr zero a) (val KBASE))) no) z)))
+theorem ge_win (t : Tenant) (L : Nat) (F : Nat -> Prop) (a j : Nat) (hj : Lt j L) (hv : Eq Nat (natSub (gaddr zero a) (val KBASE)) (geOff t j))
+    (h : Win u64 KBASE zero F a) : Win u64 KBASE zero (geF t L F) a :=
+  @and_intro (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE)))))
+    (@and_left (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (F (natSub (gaddr zero a) (val KBASE))))) h)
+    (@and_intro (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE))))
+      (@and_left (Lt (gaddr zero a) (pow2 u64)) (Not (F (natSub (gaddr zero a) (val KBASE)))) (@and_right (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (F (natSub (gaddr zero a) (val KBASE))))) h))
+      (fun (o : geF t L F (natSub (gaddr zero a) (val KBASE))) =>
+        o Falsity (@and_right (Lt (gaddr zero a) (pow2 u64)) (Not (F (natSub (gaddr zero a) (val KBASE)))) (@and_right (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (F (natSub (gaddr zero a) (val KBASE))))) h))
+          (fun (e : Eq Bit (gePay t L (natSub (gaddr zero a) (val KBASE))) no) =>
+            holds_no (e Holds (ge_any_in (fun (i : Nat) => beq (natSub (gaddr zero a) (val KBASE)) (geOff t i)) L j hj
+              (beq_complete (natSub (gaddr zero a) (val KBASE)) (geOff t j) hv))))))
+
+# Lean `Data` for the payload window: the low state's cached page holds, at
+# each payload word, the value the high (image) memory M holds there.
+def GePay : Tenant -> Nat -> XSt -> (Nat -> Nat) -> Prop := fun (t : Tenant) (L : Nat) (x : XSt) (W : Nat -> Nat) =>
+  forall (j : Nat), Lt j L -> forall (p : N), Eq Nat (val p) (add (add (dataPA t) u24) (mul u8 j)) -> Eq Nat (val (mmem (xm x) p)) (W j)
+def GeImg : Tenant -> Nat -> X86Mem -> (Nat -> Nat) -> Prop := fun (t : Tenant) (L : Nat) (M : X86Mem) (W : Nat -> Nat) =>
+  forall (j : Nat), Lt j L -> forall (p : N), Eq Nat (val p) (geOff t j) -> Eq Nat (val (M p)) (W j)
+theorem ge_data (t : Tenant) (L : Nat) (hL : Le L (val kb256)) (F : Nat -> Prop) (M : X86Mem) (x : XSt) (W : Nat -> Nat)
+    (hit : GeHit t (xm x)) (pay : GePay t L x W) (img : GeImg t L M W) : GbData (geF t L F) M x :=
+  fun (a : Nat) (hw : Win u64 KBASE zero (geF t L F) a) (A p : N) (hA : Eq Nat (val A) (natSub (gaddr zero a) (val KBASE))) (hp : Eq Nat (val p) (natSub (gaddr zero a) (val KBASE))) =>
+    ge_any_ex (fun (i : Nat) => beq (natSub (gaddr zero a) (val KBASE)) (geOff t i)) L
+      (bit_cases (gePay t L (natSub (gaddr zero a) (val KBASE))) (Holds (gePay t L (natSub (gaddr zero a) (val KBASE))))
+        (fun (e : Same (gePay t L (natSub (gaddr zero a) (val KBASE))) yes) => e)
+        (fun (e : Same (gePay t L (natSub (gaddr zero a) (val KBASE))) no) =>
+          @and_right (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE)))) (@and_right (Le (val KBASE) (gaddr zero a)) (And (Lt (gaddr zero a) (pow2 u64)) (Not (geF t L F (natSub (gaddr zero a) (val KBASE))))) hw)
+            (@or_inr (F (natSub (gaddr zero a) (val KBASE))) (Eq Bit (gePay t L (natSub (gaddr zero a) (val KBASE))) no) e)
+            (Holds (gePay t L (natSub (gaddr zero a) (val KBASE))))))
+      (And (GbHit (xm x) A) (Eq Nat (val (mmem (xm x) (phys (xm x) A))) (val (M p))))
+      (fun (j : Nat) (pj : And (Lt j L) (Holds (beq (natSub (gaddr zero a) (val KBASE)) (geOff t j)))) =>
+        (fun (lt : Lt j L) (ev : Eq Nat (natSub (gaddr zero a) (val KBASE)) (geOff t j)) =>
+          (fun (tr : GeTr (xm x) A (add (dataPA t) (geO j))) =>
+            @and_intro (GbHit (xm x) A) (Eq Nat (val (mmem (xm x) (phys (xm x) A))) (val (M p)))
+              (@and_left (GbHit (xm x) A) (Eq Nat (val (phys (xm x) A)) (add (dataPA t) (geO j))) tr)
+              (@eq_trans Nat (val (mmem (xm x) (phys (xm x) A))) (W j) (val (M p))
+                (pay j lt (phys (xm x) A) (@eq_trans Nat (val (phys (xm x) A)) (add (dataPA t) (geO j)) (add (add (dataPA t) u24) (mul u8 j))
+                  (@and_right (GbHit (xm x) A) (Eq Nat (val (phys (xm x) A)) (add (dataPA t) (geO j))) tr)
+                  (@eq_symm Nat (add (add (dataPA t) u24) (mul u8 j)) (add (dataPA t) (geO j)) (add_assoc (dataPA t) u24 (mul u8 j)))))
+                (@eq_symm Nat (val (M p)) (W j) (img j lt p (@eq_trans Nat (val p) (natSub (gaddr zero a) (val KBASE)) (geOff t j) hp ev)))))
+          (ge_trans t (xm x) hit j (le_trans (succ j) L (val kb256) lt hL) A (@eq_trans Nat (val A) (natSub (gaddr zero a) (val KBASE)) (geOff t j) hA ev)))
+        (@and_left (Lt j L) (Holds (beq (natSub (gaddr zero a) (val KBASE)) (geOff t j))) pj)
+        (beq_sound (natSub (gaddr zero a) (val KBASE)) (geOff t j) (@and_right (Lt j L) (Holds (beq (natSub (gaddr zero a) (val KBASE)) (geOff t j))) pj)))
