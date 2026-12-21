@@ -1423,6 +1423,51 @@ GATES = [
      # Mutant at sact_halted.
      '  pick ScOS (scOutSome (sOut s)) osnone\n', '  pick ScOS (scOutSome (sOut s)) (ossome s)\n',
      'sact_halted'),
+    ('X64GuestFollow',
+     ['gb_code_lit', 'gb_code_ok', 'gb_low_ok', 'gb_hb', 'gb_err_ok', 'gb_cls_ld', 'gb_cls_li', 'gb_h3', 'gb_cls', 'gb_get', 'gb_fetch_ok', 'gb_tst', 'gb_dc_keep', 'gb_dkeep', 'gb_gpx', 'gb_seqL', 'gb_hb_ld', 'gb_hb_pl', 'gb_HB', 'gb_HZ', 'gb_follow'],
+     # Mutant at gb_code_lit.
+     '  (fun (rd ra : Nat) => andB (beq rd u18) (beq ra one))\n  (fun (ra rs : Nat) => no) no', '  (fun (rd ra : Nat) => andB (beq rd u18) (beq ra two))\n  (fun (ra rs : Nat) => no) no',
+     'gb_code_lit'),
+    ('KPrintMemory',
+     ['ow_in_live', 'ow_in_token', 'ow_in_read', 'ow_in_limit', 'ow_start', 'ow_stop', 'ow_mapped', 'ow_st_live', 'ow_st_token', 'ow_st_read', 'ow_st_write', 'ow_st_limit', 'ow_st_size', 'ow_aligned', 'ow_distinct', 'ow_disjoint', 'ow_intro', 'km_lt08', 'km_room', 'km_write_ok', 'km_read_ok', 'km_lt1', 'km_byte_ok', 'km_g_const', 'km_g_guard', 'km_g_pick', 'km_g_bind', 'km_acc', 'km_below_yes', 'km_b_8_8', 'km_b_32_8', 'km_b_24_8', 'km_b_24_16', 'km_case_pushBP', 'km_case_setBP', 'km_case_reserve', 'km_case_saveDI', 'km_case_saveAX', 'km_case_getPtr', 'km_case_byteAtAX', 'km_case_saveCh', 'km_case_getCh', 'km_case_argCh', 'km_case_setCX', 'km_case_zeroAX', 'km_case_cmp', 'km_case_je', 'km_case_call', 'km_case_setAL', 'km_case_out', 'km_case_clear', 'km_case_movDI', 'km_case_add', 'km_case_jmp', 'km_case_leave', 'km_case_ret', 'km_single_all'],
+     # Mutant at km_g_const.
+     '(k : KmKnown m p n t) => x', '(k : KmKnown m p n t) => e',
+     'km_g_const'),
+    ('S1WorkSafe',
+     ['s1ws_pop', 's1_pop_ok', 's1ws_jmp', 's1_jump_ok', 's1ws_p12', 's1ws_p11', 's1ws_p8', 's1ws_p9', 's1ws_pm', 's1ws_dest', 's1ws_tot', 's1ws_k', 's1ws_fin', 's1ws_popok', 's1ws_comp', 's1ws_jmpc', 's1ws_cons', 's1_active', 's1ws_exit9', 's1ws_exit', 's1ws_room', 's1ws_step', 's1ws_ind', 's1_work_safe', 's1_work_safe_at', 's1ws_ex_lo', 's1_ex_work_safe', 's1_ex_pop_ok', 's1_ex_jump_ok'],
+     # Mutant at s1ws_jmpc.
+     '(s1ws_p12 s (fun (z : Nat) => Eq Nat z one)', '(s1ws_p11 s (fun (z : Nat) => Eq Nat z one)',
+     's1ws_jmpc'),
+    ('ScrubDecode',
+     ['sd_jne', 'sd_zero', 'sd_store', 'sd_back', 'sd_xor'],
+     # Mutant at sd_jne.
+     '(ojne v) six))))', '(ojne v) five))))',
+     'sd_jne'),
+    ('ScrubRep',
+     ['sc_pick_f', 'sc_pick_y', 'stos_step', 'scas_step', 'sc_holds_eq', 'sc_xle_top', 'sc_and4', 'guard_yes', 'si_a', 'si_b', 'si_c', 'si_d', 'si_e', 'si_f', 'si_g', 'si_h', 'si_i', 'si_k', 'si_mk', 'sc_bit_no', 'sc_neq_no', 'sn_r1', 'sn_r7', 'sn_keep', 'sn_v1', 'sn_v7', 'sn_pc_mid', 'sn_pc_last', 'si_step', 'sc_le_eq', 'sc_lt_of', 'sc_r0_ne1', 'sc_r0_ne7', 'stos_ok', 'stos_loop'],
+     # Mutant at stos_loop.
+     'OsHas (scRun f rd (succ n) s) (ScFin (nadd pcx (ofU three)) s0 K E (add j (succ n)))', 'OsHas (scRun f rd (succ n) s) (ScFin (nadd pcx (ofU three)) s0 K E (add j n))',
+     'stos_loop'),
+    ('ScrubScan',
+     ['ci_a', 'ci_c', 'ci_d', 'ci_e', 'ci_f', 'ci_g', 'ci_h', 'ci_i', 'ci_k', 'ci_mk', 'cn_zf', 'cn_pcb', 'cn_pc_mid', 'cn_pc_last', 'ci_step', 'scan_ok', 'scan_read', 'scan_loop'],
+     # Mutant at scan_loop.
+     'Eq Nat (val (sR t scR1)) zero -> Eq Bit (sZf t) yes -> R) -> R', 'Eq Nat (val (sR t scR1)) zero -> Eq Bit (sZf t) no -> R) -> R',
+     'scan_loop'),
+    ('S1GuardSafe',
+     ['s1gs_u1', 's1gs_um', 's1gs_b3', 's1gs_lt', 's1gs_prep', 's1gs_cmp', 's1gs_cmp0', 's1gs_pr', 's1gs_f21', 's1gs_fin', 's1gs_run', 's1gs_post', 's1_guard_safe', 's1_ex_guard_safe'],
+     # Mutant at s1gs_post.
+     '(s1gs_f21 inn s a (@and_right', '(s1gs_f21 inn s s (@and_right',
+     's1gs_post'),
+    ('S1StageOutputSafe',
+     ['s1so_x', 's1so_k', 's1so_slack', 's1_stack_slack_b', 's1_stack_slack', 's1so_x2', 's1so_in_out', 's1so_lenw_lo', 's1so_lenw_hi', 's1so_recg', 's1so_rec', 's1so_out', 's1_stage_output_b', 's1_stage_output', 's1_ex_stage_output'],
+     # Mutant at s1so_slack.
+     '(s1AEm (add (add w64 w8) six))', '(s1AEm (add (add w64 w8) seven))',
+     's1so_slack'),
+    ('ScrubWin',
+     ['sw_stos_11e032', 'sw_stos_11e03f', 'sw_stos_11e04c', 'sw_scas_11e059', 'sw_scas_11e068', 'sw_scas_11e077'],
+     # Mutant at sw_stos_11e032.
+     'theorem sw_stos_11e032 (st : Bytes) : Eq ScDec (scFetchW st (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) (odsome ostos three)', 'theorem sw_stos_11e032 (st : Bytes) : Eq ScDec (scFetchW st (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) (odsome oscas three)',
+     'sw_stos_11e032'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
