@@ -516,6 +516,22 @@ class LinkedBytes(unittest.TestCase):
         challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
         challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
 
+    def test_report_application(self):
+        # A prior finish image, or the final history instead of the
+        # initial one, cannot justify the resumed writer's receipt.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchLaw_boJoin', 'boAccount', 'BOProvenance'])
+        challenge('boAccount', ('BindReportJoin', 'jobs start stop keep bits',
+                                'jobs stop stop keep bits'))
+        challenge('boJoin', ('BindReportJoin', 'book (image u) (joined',
+                             'book (image t) (joined'))
+        self.check_mutations([
+            ('RecheckCursor', 'BindReportClosed', 'boJoin bfCurrent beDelivered',
+             'boJoin bfCurrent (beDelivered Prop)', 'boReport'),
+            ('RecheckCursor', 'RecheckCursor', 'bfCurrent boReport',
+             'bfCurrent (boReport Prop)', 'endorsedCursor'),
+        ])
+
     def test_prior_submissions(self):
         # The queue suffix must end at the entry of this review. The
         # receipt is for the source at submission, not the later state.
@@ -565,8 +581,8 @@ class LinkedBytes(unittest.TestCase):
         self.check_mutations([
             ('RecheckCursor', 'BindLifeCurrent', 'bfLiving bhVisits bhChanges bhWriters',
              'bfLiving bhVisits BHTick bhWriters', 'bfCurrent'),
-            ('RecheckCursor', 'RecheckCursor', 'bhChanges bfLiving bfCurrent',
-             'bhChanges bfLiving (bfCurrent Prop)', 'endorsedCursor'),
+            ('RecheckCursor', 'RecheckCursor', 'bfLiving boJoin bfCurrent',
+             'bfLiving boJoin (bfCurrent Prop)', 'endorsedCursor'),
         ])
 
     def test_unsigned_machine(self):
@@ -690,13 +706,17 @@ class LinkedBytes(unittest.TestCase):
             self.assertEqual(types, params)
             if key == 'Cursor':
                 self.assertIn('import BindLifeCurrent', text)
-                self.assertEqual(names.split()[-1], 'bfCurrent')
-                self.assertEqual(types.split(' -> ')[-1], 'BFLiving')
+                self.assertIn('import BindReportClosed', text)
+                self.assertEqual(names.split()[-2:], ['bfCurrent', 'boReport'])
+                self.assertEqual(types.split(' -> ')[-2:], ['BFLiving', 'BOReport'])
+                report = (CHECK.parent / 'BindReportClosed.form').read_text()
+                self.assertIn('theorem boReport : BOReport := boJoin bfCurrent beDelivered',
+                              report.splitlines())
                 closed = (CHECK.parent / 'BindLifeCurrent.form').read_text()
                 self.assertIn('theorem bfCurrent : BFLiving := bfLiving bhVisits bhChanges bhWriters',
                               closed.splitlines())
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
-        self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving')])
+        self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport')])
 
     def test_all_loads(self):
         self.check_mutations([

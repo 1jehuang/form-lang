@@ -1,5 +1,35 @@
 import BindSearch
 
+def bhsGuard (limit bad tail : Prop) : Prop :=
+  forall (Q : Prop), (limit -> bad -> Q) -> (BCNever limit -> tail -> Q) -> Q
+
+def bhsNul (V : Type1) (lit : W64 -> V) (read : V -> V -> V) (I : V -> V -> Prop) (n : V) : Prop :=
+  forall (q : V), BCIdent V (read q (lit bvZero)) (lit bvZero) -> I q n
+
+def bhsSep (V : Type1) (lit : W64 -> V) (read : V -> V -> V) (I : V -> V -> Prop) (n : V) : Prop :=
+  let z := lit bvZero;
+  forall (q : V), BCDiff V (read q z) z -> BCIdent V (read q z) (lit bpSpaceWord) -> I q n
+
+def bhsBack (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (less : V -> V -> Prop)
+    (I : V -> V -> Prop) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  forall (q j : V), BCDiff V (read q z) z -> BCDiff V (read q z) (lit bpSpaceWord) ->
+    BCNever (less (lit bpOctetWord) (plus j o)) -> I (plus q o) (plus j o) -> I q j
+
+# A span may start at an intermediate cursor and count.
+def bhsSpan (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (less : V -> V -> Prop)
+    (p k n : V) : Prop :=
+  forall (I : V -> V -> Prop), bhsNul V lit read I n -> bhsSep V lit read I n ->
+    bhsBack V lit plus read less I -> I p k
+
+def bhsFinish (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (less : V -> V -> Prop)
+    (row : V -> Prop) (P : Prop) (p k : V) : Prop :=
+  forall (n : V), BCDiff V n (lit bvZero) -> bhsSpan V lit plus read less p k n -> row n -> P
+
+def bhsInv (V : Type1) (name : V) (post : V -> Prop) (finish : V -> V -> Prop) (P : Prop) (f : BHThree V) : Prop :=
+  forall (k p : V), f name k p post -> finish p k -> P
+
 # A stopped scan supplies the final length. Transport each observer back to the cursor.
 theorem bhLookupLaw : BHFind -> BHLookup :=
   fun (findLaw : BHFind) (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
@@ -11,14 +41,9 @@ theorem bhLookupLaw : BHFind -> BHLookup :=
   let o := lit bvOne;
   let space := lit bpSpaceWord;
   let atRow := fun (n : V) => BHLocated V lit plus sat mul less load read table (load bound z) name n ref;
-  let span := fun (p k n : V) => forall (I : V -> V -> Prop),
-    (forall (q : V), BCIdent V (read q z) z -> I q n) ->
-    (forall (q : V), BCDiff V (read q z) z -> BCIdent V (read q z) space -> I q n) ->
-    (forall (q j : V), BCDiff V (read q z) z -> BCDiff V (read q z) space ->
-      BCNever (less (lit bpOctetWord) (plus j o)) -> I (plus q o) (plus j o) -> I q j) -> I p k;
-  let finish := fun (p k : V) => forall (n : V), BCDiff V n z -> span p k n -> atRow n -> P;
+  let finish := bhsFinish V lit plus read less atRow P;
   let post := BCIdent V ref;
-  let inv := fun (f : BHThree V) => forall (k p : V), f name k p post -> finish p k -> P;
+  let inv := bhsInv V name post finish P;
   let loop := bhLoop V lit plus sat mul less load read bucket links bound table;
   let advance := bhLen V lit plus sat mul less load read bucket links bound table;
   fun (done : finish name z) => run P
@@ -34,24 +59,23 @@ theorem bhLookupLaw : BHFind -> BHLookup :=
       let next := plus k o;
       let limit := less (lit bpOctetWord) next;
       let tail := f name next (plus p o) post;
-      let check := forall (Q : Prop), (limit -> post z -> Q) -> (BCNever limit -> tail -> Q) -> Q;
-      let more := forall (Q : Prop), (BCIdent V c space -> seek k post -> Q) -> (BCDiff V c space -> check -> Q) -> Q;
-      let stop := fun (hit : seek k post) (prefix : span p k k) =>
-        findLaw V lit plus sat mul less load read bucket links bound table scan name k ref finite hit live P
-          (fun (nz : BCDiff V k z) (row : atRow k) => out k nz prefix row);
-      let nul := fun (I : V -> V -> Prop) (n : V) => forall (q : V), BCIdent V (read q z) z -> I q n;
-      let sep := fun (I : V -> V -> Prop) (n : V) => forall (q : V), BCDiff V (read q z) z -> BCIdent V (read q z) space -> I q n;
-      let back := fun (I : V -> V -> Prop) => forall (q j : V), BCDiff V (read q z) z -> BCDiff V (read q z) space ->
-        BCNever (less (lit bpOctetWord) (plus j o)) -> I (plus q o) (plus j o) -> I q j;
+      (fun (stop : seek k post -> bhsSpan V lit plus read less p k k -> P) =>
       step P
         (fun (zero : BCIdent V c z) (hit : seek k post) => stop hit
-          (fun (I : V -> V -> Prop) (a : nul I k) (b : sep I k) (d : back I) => a p zero))
-        (fun (nz : BCDiff V c z) (rest : more) => rest P
+          (fun (I : V -> V -> Prop) (a : bhsNul V lit read I k)
+              (b : bhsSep V lit read I k) (d : bhsBack V lit plus read less I) => a p zero))
+        (fun (nz : BCDiff V c z) (rest : forall (Q : Prop),
+          (BCIdent V c space -> seek k post -> Q) -> (BCDiff V c space -> bhsGuard limit (post z) tail -> Q) -> Q) => rest P
           (fun (eq : BCIdent V c space) (hit : seek k post) => stop hit
-            (fun (I : V -> V -> Prop) (a : nul I k) (b : sep I k) (d : back I) => b p nz eq))
-          (fun (ns : BCDiff V c space) (guard : check) => guard P
+            (fun (I : V -> V -> Prop) (a : bhsNul V lit read I k)
+              (b : bhsSep V lit read I k) (d : bhsBack V lit plus read less I) => b p nz eq))
+          (fun (ns : BCDiff V c space) (guard : bhsGuard limit (post z) tail) => guard P
             (fun (over : limit) (bad : post z) => live P bad)
             (fun (ok : BCNever limit) (recurs : tail) => ih next (plus p o) recurs
-              (fun (n : V) (positive : BCDiff V n z) (suffix : span (plus p o) next n) =>
-                out n positive (fun (I : V -> V -> Prop) (a : nul I n) (b : sep I n) (d : back I) =>
-                  d p k nz ns ok (suffix I a b d))))))) z name start done)
+              (fun (n : V) (positive : BCDiff V n z) (suffix : bhsSpan V lit plus read less (plus p o) next n) =>
+                out n positive (fun (I : V -> V -> Prop) (a : bhsNul V lit read I n)
+              (b : bhsSep V lit read I n) (d : bhsBack V lit plus read less I) =>
+                  d p k nz ns ok (suffix I a b d)))))))
+      (fun (hit : seek k post) (prefix : bhsSpan V lit plus read less p k k) =>
+        findLaw V lit plus sat mul less load read bucket links bound table scan name k ref finite hit live P
+          (fun (nz : BCDiff V k z) (row : atRow k) => out k nz prefix row))) z name start done)

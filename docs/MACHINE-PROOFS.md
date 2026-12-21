@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-130 `law` proofs, including properties of **those same definitions**.
+131 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1014,6 +1014,20 @@ retry through the final zero status. It assumes local call semantics;
 it does not assert that a terminal displays the text. `test_final_trace`
 changes the count, predecessor state, proof image and write cursor after
 recomputing the pins and requires declaration-specific failures.
+
+The Cursor review also checks the full application
+[boReport](../scripts/kernel/machine/BindReportClosed.form):
+
+    boJoin bfCurrent beDelivered : BOReport
+
+[Its conclusion](../scripts/kernel/machine/BindReportEnd.form) retains
+both the receipts supplied by `BYFinal` and the exact resume image.
+For every admissible history ending in that image, it identifies the
+writer and the surviving typed declaration for each of the five slots.
+The [proof](../scripts/kernel/machine/BindReportJoin.form) consumes the
+same nonzero call that let the writer run. `test_report_application`
+changes the history origin, image and proof applications and requires
+type errors, not just parser or resource-limit failures.
 
 `test_joint_conclusion` adds a definitionally equal wrapper around the
 conclusion. The individual proofs still type-check, but the binder rejects
