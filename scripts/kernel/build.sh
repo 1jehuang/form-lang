@@ -276,5 +276,8 @@ for j in 0 1 2; do ./form --check "FormLang/ScrubFault$j.form" >/dev/null; done
 # imports the run, link, clear and read proofs) checks the final memory.
 python3 -B scripts/kernel/gen-prime-text.py "$d/resident.elf" --check
 ./form --check FormLang/PrimeGP.form >/dev/null
+# PrimeMutB and PrimeMutC import PrimeMut: the three primeMutation checks.
+./form --check FormLang/PrimeMutB.form >/dev/null
+./form --check FormLang/PrimeMutC.form >/dev/null
 python3 -B scripts/kernel/test_ready.py "$d/ready.o"
 mv "$d/resident.elf" .lake/serverless/resident.elf

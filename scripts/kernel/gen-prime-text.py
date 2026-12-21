@@ -130,7 +130,9 @@ muts = [(0x1003d5, lambda M: f'(prMk {L(0x1003d5)} {M} sp ax cx dx di z)', 'sp a
         (0x11e199, lambda M: f'(prMk {L(0x11e180)} {M} sp {L(0x600000)} cx dx di z)', 'sp cx dx di : N) (z : Bit', 5),
         (0x11e1d4, lambda M: f'(prMk {L(0x11e1c0)} {M} sp ax cx dx di z)', 'sp ax cx dx di : N) (z : Bit', 6)]
 starts = {0x1003d5: 0x1003d5, 0x11e199: 0x11e180, 0x11e1d4: 0x11e1c0}
-for mpc, st, binders, nsteps in muts:
+mf_head = mf
+for mi, (mpc, st, binders, nsteps) in enumerate(muts):
+    mf = (['import PrimeMut', ''] if mi else mf_head)
     w = mpc - mpc % 8; j = words.index(w)
     mv = vals[j] ^ (256 ** (mpc % 8))
     img = lambda a, mpc=mpc: byte(a) ^ (1 if a == mpc else 0)
@@ -165,7 +167,7 @@ for mpc, st, binders, nsteps in muts:
     mf.append(f'# Flipping bit 0 of the byte at {mpc:#x} makes the {nsteps}-step run fail.')
     mf.append(f'theorem prime_mut_{tag} (m : PrMem) ({binders}) (hA : Agree m) : Eq PrOS (prun {nat(nsteps)} {S[0]}) prnone :=')
     mf.append('  ' + proof)
-outs[ROOT / 'FormLang/PrimeMut.form'] = '\n'.join(mf) + '\n'
+    outs[ROOT / f'FormLang/PrimeMut{"" if mi == 0 else "BC"[mi-1]}.form'] = '\n'.join(mf) + '\n'
 for path, text in outs.items():
     if args.check:
         if not path.exists() or path.read_text() != text: sys.exit(f'{path.name} is stale for this ELF')
