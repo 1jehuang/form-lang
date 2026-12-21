@@ -1,0 +1,250 @@
+import TsoRetry
+import TsoSpin
+
+# TsoRetry trace layer: Form port of `Ready`, `retire`, `Env`, `Trace`,
+# `projects`, `retry_safe`, `cadence`, `service_cadence` and `retry_observed`
+# from FormLang/Sys/TsoRetry.lean, over the TsoSpin projection
+# (FormLang/TsoSpin.form) and the byte decision `rtAccept` with its edge
+# theorem `rt_edges` (FormLang/TsoRetry.form). The Lean `Bytes` argument is
+# the unary byte list `l : NList` with `Holds (rtAccept base hook l)`.
+# Lean `Bool` is `Bit`, `List Bool` is `Log`.
+
+def rtEdgeRec : forall (C : RtEdge -> Type), (forall (d c : Nat) (v : Bit), C (rtMkE d c v)) -> forall (e : RtEdge), C e := %rec
+def rtDst : RtEdge -> Nat := rtEdgeRec (fun (e : RtEdge) => Nat) (fun (d c : Nat) (v : Bit) => d)
+def rtCnt : RtEdge -> Nat := rtEdgeRec (fun (e : RtEdge) => Nat) (fun (d c : Nat) (v : Bit) => c)
+def rtSvc : RtEdge -> Bit := rtEdgeRec (fun (e : RtEdge) => Bit) (fun (d c : Nat) (v : Bit) => v)
+
+# Lean `edge b first n s`.
+def rtEdge : NList -> Bit -> Nat -> St -> RtEdge := fun (l : NList) (first : Bit) (n : Nat) (s : St) =>
+  rtFlow (rtBlkA l) (rtBlkL l) (rtBlkJ l) first n (mem (hw s) X)
+theorem rt_edge_eq (base hook : Nat) (l : NList) (h : Holds (rtAccept base hook l)) (first : Bit) (n : Nat) (s : St) :
+    Eq RtEdge (rtEdge l first n s) (rtEdgeR first n (mem (hw s) X)) :=
+  rt_edges base hook l h first n (mem (hw s) X)
+
+# Register renaming for the memory projection: old, lock, zero, one.
+def rtAttempt : TOp := cmpxchg four one seven three
+
+# Lean `RtReady`: empty FIFO at retirement.
+def RtReady : Nat -> St -> Ops -> Heap -> Prop := fun (i : Nat) (s : St) (p : Ops) (r : Heap) =>
+  And (Lt i (tlength (ths (hw s)))) (And (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil))
+    (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)))))
+theorem rt_ready_mk (i : Nat) (s : St) (p : Ops) (r : Heap) (a : Lt i (tlength (ths (hw s)))) (b : Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil))
+    (c : NotHeld (spc s i)) (d : EqNat (r one) X) (e : EqNat (r seven) zero) (f : EqNat (r three) one) : RtReady i s p r :=
+  @and_intro (Lt i (tlength (ths (hw s)))) (And (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil)) (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))))) a
+    (@and_intro (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil)) (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)))) b
+      (@and_intro (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))) c
+        (@and_intro (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)) d (@and_intro (EqNat (r seven) zero) (EqNat (r three) one) e f))))
+
+# Lean `rtRetire`: hardware effect plus an observer that marks permission on
+# the branch to the success continuation.
+def rtRetire : Nat -> St -> Ops -> Heap -> RtEdge -> St := fun (i : Nat) (s : St) (p : Ops) (r : Heap) (e : RtEdge) =>
+  advance s i (mkTh p (upd r four (mem (hw s) X)) bnil) (pick Heap (beq (mem (hw s) X) zero) (upd (mem (hw s)) X one) (mem (hw s)))
+    (pick Pc (beq (rtDst e) rtK22) pheld (spc s i)) (sval s)
+
+theorem rt_dst_pc (f : Bit) (n : Nat) (q : Pc) : forall (o : Nat), Eq Pc (pick Pc (beq (rtDst (rtEdgeR f n o)) rtK22) pheld q) (pick Pc (beq o zero) pheld q) :=
+  natInd (fun (o : Nat) => Eq Pc (pick Pc (beq (rtDst (rtEdgeR f n o)) rtK22) pheld q) (pick Pc (beq o zero) pheld q)) (eq_refl pheld)
+    (fun (o : Nat) (u : Eq Pc (pick Pc (beq (rtDst (rtEdgeR f n o)) rtK22) pheld q) (pick Pc (beq o zero) pheld q)) => eq_refl q)
+
+theorem rt_retire_move (base hook : Nat) (l : NList) (h : Holds (rtAccept base hook l)) (i : Nat) (s : St) (p : Ops) (r : Heap)
+    (a : RtReady i s p r) (first : Bit) (n : Nat) : Move s (rtRetire i s p r (rtEdge l first n s)) :=
+  let m := mem (hw s);
+  let t := mkTh p (upd r four (m X)) bnil;
+  let nm := pick Heap (beq (m X) zero) (upd m X one) m;
+  have hi : Lt i (tlength (ths (hw s))) := @and_left (Lt i (tlength (ths (hw s)))) (And (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil)) (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))))) a;
+  have a1 : And (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil)) (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)))) :=
+    @and_right (Lt i (tlength (ths (hw s)))) (And (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil)) (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))))) a;
+  have th : Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil) := @and_left (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil)) (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)))) a1;
+  have a2 : And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))) := @and_right (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil)) (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)))) a1;
+  have a3 : And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)) := @and_right (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))) a2;
+  have a4 : And (EqNat (r seven) zero) (EqNat (r three) one) := @and_right (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)) a3;
+  have act : Act (nth (ths (hw s)) i) m (spc s i) (sval s) t nm (pick Pc (beq (m X) zero) pheld (spc s i)) (sval s) :=
+    @eq_symm Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil) th (fun (x : Th) => Act x m (spc s i) (sval s) t nm (pick Pc (beq (m X) zero) pheld (spc s i)) (sval s))
+      (Act_cas p r m (spc s i) (sval s) four one seven three (@and_left (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))) a2)
+        (@and_left (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one)) a3)
+        (@and_left (EqNat (r seven) zero) (EqNat (r three) one) a4) (@and_right (EqNat (r seven) zero) (EqNat (r three) one) a4));
+  have mv : Move s (advance s i t nm (pick Pc (beq (m X) zero) pheld (spc s i)) (sval s)) := Move_cpu s i t nm (pick Pc (beq (m X) zero) pheld (spc s i)) (sval s) hi act;
+  @eq_symm RtEdge (rtEdge l first n s) (rtEdgeR first n (m X)) (rt_edge_eq base hook l h first n s) (fun (e : RtEdge) => Move s (rtRetire i s p r e))
+    (@eq_symm Pc (pick Pc (beq (rtDst (rtEdgeR first n (m X))) rtK22) pheld (spc s i)) (pick Pc (beq (m X) zero) pheld (spc s i)) (rt_dst_pc first n (spc s i) (m X))
+      (fun (z : Pc) => Move s (advance s i t nm z (sval s))) mv)
+
+# Lean `RtEnv`: only other CPUs step between this CPU's attempts.
+inductive RtEnv : Nat -> St -> St -> Prop where
+  | refl (i : Nat) (s : St) : RtEnv i s s
+  | step (i : Nat) (s : St) (j : Nat) (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : St) (ne : Not (EqNat j i)) (hj : Lt j (tlength (ths (hw s))))
+      (a : Act (nth (ths (hw s)) j) (mem (hw s)) (spc s j) (sval s) t m q v) (r : RtEnv i (advance s j t m q v) u) : RtEnv i s u
+def RtEnvP : Nat -> St -> St -> Prop := fun (i : Nat) (s t : St) => And (Run s t) (Eq Pc (spc t i) (spc s i))
+theorem rt_env_project (i : Nat) (s t : St) (h : RtEnv i s t) : RtEnvP i s t :=
+  h RtEnvP (fun (i : Nat) (s : St) => @and_intro (Run s s) (Eq Pc (spc s i) (spc s i)) (Run_refl s) (eq_refl (spc s i)))
+    (fun (i : Nat) (s : St) (j : Nat) (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : St) (ne : Not (EqNat j i)) (hj : Lt j (tlength (ths (hw s))))
+        (a : Act (nth (ths (hw s)) j) (mem (hw s)) (spc s j) (sval s) t m q v) (ih : RtEnvP i (advance s j t m q v) u) =>
+      @and_intro (Run s u) (Eq Pc (spc u i) (spc s i))
+        (Run_step s (advance s j t m q v) u (Move_cpu s j t m q v hj a) (@and_left (Run (advance s j t m q v) u) (Eq Pc (spc u i) (spc (advance s j t m q v) i)) ih))
+        (@eq_trans Pc (spc u i) (spc (advance s j t m q v) i) (spc s i) (@and_right (Run (advance s j t m q v) u) (Eq Pc (spc u i) (spc (advance s j t m q v) i)) ih)
+          (sp_pick_ne Pc q (spc s i) j i ne)))
+
+# Failure log.
+def FLog : Type := %type
+def fnil : FLog := %ctor
+def fcons : Bit -> FLog -> FLog := %ctor
+def flogRec : forall (C : FLog -> Type), C fnil -> (forall (x : Bit) (t : FLog), C t -> C (fcons x t)) -> forall (l : FLog), C l := %rec
+
+# Lean `RtTrace`: finite prefixes including arbitrarily many failed attempts.
+# The final Bit says whether execution reached +22.
+inductive RtTrace : NList -> Nat -> Bit -> Nat -> St -> FLog -> Bit -> St -> Prop where
+  | stop (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) : RtTrace l i f n s fnil no s
+  | exit (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l f n s)) rtK22) :
+      RtTrace l i f n s fnil yes (rtRetire i s p r (rtEdge l f n s))
+  | retry (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (u : St) (log : FLog) (done : Bit) (t : St)
+      (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l f n s)) rtK64) (env : RtEnv i (rtRetire i s p r (rtEdge l f n s)) u)
+      (tr : RtTrace l i no (rtCnt (rtEdge l f n s)) u log done t) :
+      RtTrace l i f n s (fcons (rtSvc (rtEdge l f n s)) log) done t
+
+def ProjP : Nat -> St -> Bit -> St -> Prop := fun (i : Nat) (s : St) (done : Bit) (t : St) =>
+  And (Run s t) (Eq Pc (spc t i) (pick Pc done pheld (spc s i)))
+theorem rt_retire_pc (i : Nat) (s : St) (p : Ops) (r : Heap) (e : RtEdge) :
+    Eq Pc (spc (rtRetire i s p r e) i) (pick Pc (beq (rtDst e) rtK22) pheld (spc s i)) :=
+  sp_pick_eq Pc (pick Pc (beq (rtDst e) rtK22) pheld (spc s i)) (spc s i) i i (eqNat_refl i)
+theorem projects (base hook : Nat) (l : NList) (h : Holds (rtAccept base hook l)) (i : Nat) (f : Bit) (n : Nat) (s : St) (log : FLog) (done : Bit) (t : St)
+    (tr : RtTrace l i f n s log done t) : ProjP i s done t :=
+  tr (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (log : FLog) (done : Bit) (t : St) => Eq NList l2 l -> ProjP i s done t)
+    (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (el : Eq NList l2 l) =>
+      @and_intro (Run s s) (Eq Pc (spc s i) (spc s i)) (Run_refl s) (eq_refl (spc s i)))
+    (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l2 f n s)) rtK22) (el : Eq NList l2 l) =>
+      have el2 : Eq NList l l2 := @eq_symm NList l2 l el;
+      @and_intro (Run s (rtRetire i s p r (rtEdge l2 f n s))) (Eq Pc (spc (rtRetire i s p r (rtEdge l2 f n s)) i) pheld)
+        (Run_step s (rtRetire i s p r (rtEdge l2 f n s)) (rtRetire i s p r (rtEdge l2 f n s))
+          (el2 (fun (x : NList) => Move s (rtRetire i s p r (rtEdge x f n s))) (rt_retire_move base hook l h i s p r a f n))
+          (Run_refl (rtRetire i s p r (rtEdge l2 f n s))))
+        (@eq_trans Pc (spc (rtRetire i s p r (rtEdge l2 f n s)) i) (pick Pc (beq (rtDst (rtEdge l2 f n s)) rtK22) pheld (spc s i)) pheld
+          (rt_retire_pc i s p r (rtEdge l2 f n s))
+          (@eq_symm Nat (rtDst (rtEdge l2 f n s)) rtK22 d (fun (x : Nat) => Eq Pc (pick Pc (beq x rtK22) pheld (spc s i)) pheld) (eq_refl pheld))))
+    (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (u : St) (log : FLog) (done : Bit) (t : St)
+        (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l2 f n s)) rtK64) (env : RtEnv i (rtRetire i s p r (rtEdge l2 f n s)) u)
+        (ih : Eq NList l2 l -> ProjP i u done t) (el : Eq NList l2 l) =>
+      have el2 : Eq NList l l2 := @eq_symm NList l2 l el;
+      let w := rtRetire i s p r (rtEdge l2 f n s);
+      have ep : RtEnvP i w u := rt_env_project i w u env;
+      have pp : ProjP i u done t := ih el;
+      @and_intro (Run s t) (Eq Pc (spc t i) (pick Pc done pheld (spc s i)))
+        (Run_step s w t (el2 (fun (x : NList) => Move s (rtRetire i s p r (rtEdge x f n s))) (rt_retire_move base hook l h i s p r a f n))
+          (run_join w u t (@and_left (Run w u) (Eq Pc (spc u i) (spc w i)) ep) (@and_left (Run u t) (Eq Pc (spc t i) (pick Pc done pheld (spc u i))) pp)))
+        (@eq_trans Pc (spc t i) (pick Pc done pheld (spc u i)) (pick Pc done pheld (spc s i))
+          (@and_right (Run u t) (Eq Pc (spc t i) (pick Pc done pheld (spc u i))) pp)
+          (@eq_congr Pc Pc (spc u i) (spc s i) (fun (z : Pc) => pick Pc done pheld z)
+            (@eq_trans Pc (spc u i) (spc w i) (spc s i) (@and_right (Run w u) (Eq Pc (spc u i) (spc w i)) ep)
+              (@eq_trans Pc (spc w i) (pick Pc (beq (rtDst (rtEdge l2 f n s)) rtK22) pheld (spc s i)) (spc s i) (rt_retire_pc i s p r (rtEdge l2 f n s))
+                (@eq_symm Nat (rtDst (rtEdge l2 f n s)) rtK64 d (fun (x : Nat) => Eq Pc (pick Pc (beq x rtK22) pheld (spc s i)) (spc s i)) (eq_refl (spc s i))))))))
+    (eq_refl l)
+
+def SafeP : Nat -> St -> Bit -> St -> Prop := fun (i : Nat) (s : St) (done : Bit) (t : St) =>
+  And (Reach (hw s) (hw t)) (And (Inv t) (And (Eq Pc (spc t i) (pick Pc done pheld (spc s i)))
+    (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t)))))
+theorem retry_safe (base hook : Nat) (l : NList) (h : Holds (rtAccept base hook l)) (i : Nat) (s : St) (log : FLog) (done : Bit) (t : St)
+    (ps : PRs) (m : Heap) (pre : Run (start ps m) s) (tr : RtTrace l i yes zero s log done t) : SafeP i s done t :=
+  have pj : ProjP i s done t := projects base hook l h i yes zero s log done t tr;
+  have run : Run s t := @and_left (Run s t) (Eq Pc (spc t i) (pick Pc done pheld (spc s i))) pj;
+  have pc : Eq Pc (spc t i) (pick Pc done pheld (spc s i)) := @and_right (Run s t) (Eq Pc (spc t i) (pick Pc done pheld (spc s i))) pj;
+  have hs : Inv t := trace_inv (start ps m) t (init_inv ps m) (run_join (start ps m) s t pre run);
+  @and_intro (Reach (hw s) (hw t)) (And (Inv t) (And (Eq Pc (spc t i) (pick Pc done pheld (spc s i)))
+    (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))))) (run_reach s t run)
+    (@and_intro (Inv t) (And (Eq Pc (spc t i) (pick Pc done pheld (spc s i)))
+      (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t)))) hs
+      (@and_intro (Eq Pc (spc t i) (pick Pc done pheld (spc s i))) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))) pc
+        (fun (dn : Holds done) =>
+          have held : Eq Pc (spc t i) pheld := @eq_trans Pc (spc t i) (pick Pc done pheld (spc s i)) pheld pc (sp_pick_yes Pc pheld (spc s i) done dn);
+          @and_intro (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))
+            (fun (j : Nat) (b : Eq Pc (spc t j) pheld) => mutual_exclusion t hs i j held b) (publication t hs i held))))
+
+# Lean `cadence`: exactly one hook dispatch per 256 failed attempts,
+# including across counter wrap.
+def cadence : Nat -> FLog -> Prop := fun (n : Nat) (log : FLog) =>
+  flogRec (fun (l : FLog) => Nat -> Prop) (fun (k : Nat) => Truth)
+    (fun (x : Bit) (t : FLog) (c : Nat -> Prop) (k : Nat) => And (Eq Bit x (beq (rtWrap (succ k)) zero)) (c (rtWrap (succ k)))) log n
+def RtFail : Bit -> Nat -> Nat -> Prop := fun (f : Bit) (n o : Nat) =>
+  EqNat (rtDst (rtEdgeR f n o)) rtK64 -> And (Eq Bit (rtSvc (rtEdgeR f n o)) (beq (rtInc f n) zero)) (EqNat (rtCnt (rtEdgeR f n o)) (rtInc f n))
+theorem rt_fail (f : Bit) (n : Nat) : forall (o : Nat), RtFail f n o :=
+  natInd (RtFail f n)
+    (fun (d : EqNat rtK22 rtK64) => holds_no (d (fun (x : Nat) => Holds (beq rtK22 x)) (beq_refl rtK22))
+      (And (Eq Bit no (beq (rtInc f n) zero)) (EqNat (pick Nat f zero n) (rtInc f n))))
+    (fun (o : Nat) (u : RtFail f n o) (d : EqNat rtK64 rtK64) =>
+      @and_intro (Eq Bit (beq (rtInc f n) zero) (beq (rtInc f n) zero)) (EqNat (rtInc f n) (rtInc f n)) (eq_refl (beq (rtInc f n) zero)) (eqNat_refl (rtInc f n)))
+theorem service_cadence (base hook : Nat) (l : NList) (h : Holds (rtAccept base hook l)) (i : Nat) (f : Bit) (n : Nat) (s : St) (log : FLog) (done : Bit) (t : St)
+    (tr : RtTrace l i f n s log done t) : cadence (pick Nat f zero n) log :=
+  tr (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (log : FLog) (done : Bit) (t : St) => Eq NList l2 l -> cadence (pick Nat f zero n) log)
+    (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (el : Eq NList l2 l) => truth)
+    (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l2 f n s)) rtK22) (el : Eq NList l2 l) => truth)
+    (fun (l2 : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (u : St) (log : FLog) (done : Bit) (t : St)
+        (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l2 f n s)) rtK64) (env : RtEnv i (rtRetire i s p r (rtEdge l2 f n s)) u)
+        (ih : Eq NList l2 l -> cadence (rtCnt (rtEdge l2 f n s)) log) (el : Eq NList l2 l) =>
+      have ee : Eq RtEdge (rtEdge l2 f n s) (rtEdgeR f n (mem (hw s) X)) :=
+        @eq_symm NList l2 l el (fun (x : NList) => Eq RtEdge (rtEdge x f n s) (rtEdgeR f n (mem (hw s) X))) (rt_edge_eq base hook l h f n s);
+      @eq_symm RtEdge (rtEdge l2 f n s) (rtEdgeR f n (mem (hw s) X)) ee
+        (fun (e : RtEdge) => EqNat (rtDst e) rtK64 -> cadence (rtCnt e) log -> cadence (pick Nat f zero n) (fcons (rtSvc e) log))
+        (fun (d2 : EqNat (rtDst (rtEdgeR f n (mem (hw s) X))) rtK64) (c : cadence (rtCnt (rtEdgeR f n (mem (hw s) X))) log) =>
+          have k : And (Eq Bit (rtSvc (rtEdgeR f n (mem (hw s) X))) (beq (rtInc f n) zero)) (EqNat (rtCnt (rtEdgeR f n (mem (hw s) X))) (rtInc f n)) := rt_fail f n (mem (hw s) X) d2;
+          @and_intro (Eq Bit (rtSvc (rtEdgeR f n (mem (hw s) X))) (beq (rtInc f n) zero)) (cadence (rtInc f n) log)
+            (@and_left (Eq Bit (rtSvc (rtEdgeR f n (mem (hw s) X))) (beq (rtInc f n) zero)) (EqNat (rtCnt (rtEdgeR f n (mem (hw s) X))) (rtInc f n)) k)
+            (@and_right (Eq Bit (rtSvc (rtEdgeR f n (mem (hw s) X))) (beq (rtInc f n) zero)) (EqNat (rtCnt (rtEdgeR f n (mem (hw s) X))) (rtInc f n)) k
+              (fun (x : Nat) => cadence x log) c))
+        d (ih el))
+    (eq_refl l)
+
+# ---------------------------------------------------------------------------
+# Lean `retry_observed`, non-vacuity for every accepted build: CPU 0
+# publishes one and releases, CPU 1 fails while that release is pending, then
+# retries after both flushes.
+def raceP : Ops := ocons rtAttempt (ocons stY (ocons (basic (st one seven)) onil))
+def race : St := start (prcons raceP r0 (prcons (ocons rtAttempt (ocons rtAttempt onil)) r0 prnil)) (fun (k : Nat) => zero)
+def rc1 : St := advance race zero (mkTh (ocons stY (ocons (basic (st one seven)) onil)) (upd (regs (nth (ths (hw race)) zero)) four ((mem (hw race)) X)) bnil) (pick Heap (beq ((mem (hw race)) X) zero) (upd (mem (hw race)) X one) (mem (hw race))) (pick Pc (beq ((mem (hw race)) X) zero) pheld (spc race zero)) (sval race)
+theorem rcl1 : Lt zero (tlength (ths (hw race))) by decide
+theorem rcm1 : Move race rc1 := Move_cpu race zero (mkTh (ocons stY (ocons (basic (st one seven)) onil)) (upd (regs (nth (ths (hw race)) zero)) four ((mem (hw race)) X)) bnil) (pick Heap (beq ((mem (hw race)) X) zero) (upd (mem (hw race)) X one) (mem (hw race))) (pick Pc (beq ((mem (hw race)) X) zero) pheld (spc race zero)) (sval race) rcl1 (Act_cas (ocons stY (ocons (basic (st one seven)) onil)) (regs (nth (ths (hw race)) zero)) (mem (hw race)) (spc race zero) (sval race) four one seven three (fun (e : Eq Pc (spc race zero) pheld) => idle_nh e) (eqNat_refl X) (eqNat_refl zero) (eqNat_refl one))
+def rc2 : St := advance rc1 zero (mkTh (ocons (basic (st one seven)) onil) (regs (nth (ths (hw rc1)) zero)) (bsnoc (cbuf (hw rc1) zero) Y ((regs (nth (ths (hw rc1)) zero)) three))) (mem (hw rc1)) pheld ((regs (nth (ths (hw rc1)) zero)) three)
+theorem rcl2 : Lt zero (tlength (ths (hw rc1))) by decide
+theorem rcm2 : Move rc1 rc2 := Move_cpu rc1 zero (mkTh (ocons (basic (st one seven)) onil) (regs (nth (ths (hw rc1)) zero)) (bsnoc (cbuf (hw rc1) zero) Y ((regs (nth (ths (hw rc1)) zero)) three))) (mem (hw rc1)) pheld ((regs (nth (ths (hw rc1)) zero)) three) rcl2 (Act_write (ocons (basic (st one seven)) onil) (regs (nth (ths (hw rc1)) zero)) (mem (hw rc1)) (cbuf (hw rc1) zero) (sval rc1) two three (eqNat_refl Y))
+def rc3 : St := advance rc2 zero (mkTh onil (regs (nth (ths (hw rc2)) zero)) (bsnoc (cbuf (hw rc2) zero) X zero)) (mem (hw rc2)) pidle (sval rc2)
+theorem rcl3 : Lt zero (tlength (ths (hw rc2))) by decide
+theorem rcm3 : Move rc2 rc3 := Move_cpu rc2 zero (mkTh onil (regs (nth (ths (hw rc2)) zero)) (bsnoc (cbuf (hw rc2) zero) X zero)) (mem (hw rc2)) pidle (sval rc2) rcl3 (Act_release onil (regs (nth (ths (hw rc2)) zero)) (mem (hw rc2)) (cbuf (hw rc2) zero) pidle (sval rc2) one seven idle_nh (eqNat_refl X) (eqNat_refl zero))
+def rcP1 : Ops := ocons rtAttempt onil
+def rcE1 : RtEdge := rtEdgeR yes zero (mem (hw rc3) X)
+def rcW : St := rtRetire one rc3 rcP1 r0 rcE1
+def rcU1 : St := advance rcW zero (mkTh onil (regs (nth (ths (hw rcW)) zero)) (bcons X zero bnil)) (upd (mem (hw rcW)) Y one) (spc rcW zero) (sval rcW)
+theorem rcj1 : Lt zero (tlength (ths (hw rcW))) by decide
+def rcU2 : St := advance rcU1 zero (mkTh onil (regs (nth (ths (hw rcU1)) zero)) bnil) (upd (mem (hw rcU1)) X zero) (spc rcU1 zero) (sval rcU1)
+theorem rcj2 : Lt zero (tlength (ths (hw rcU1))) by decide
+theorem rc_ne : Not (EqNat zero one) := fun (e : EqNat zero one) => sp_one_nz (@eq_symm Nat zero one e)
+theorem rc_env : RtEnv one rcW rcU2 := (RtEnv_step one rcW zero (mkTh onil (regs (nth (ths (hw rcW)) zero)) (bcons X zero bnil)) (upd (mem (hw rcW)) Y one) (spc rcW zero) (sval rcW) rcU2 rc_ne rcj1 (Act_flush onil (regs (nth (ths (hw rcW)) zero)) (mem (hw rcW)) (bcons X zero bnil) (spc rcW zero) (sval rcW) Y one) (RtEnv_step one rcU1 zero (mkTh onil (regs (nth (ths (hw rcU1)) zero)) bnil) (upd (mem (hw rcU1)) X zero) (spc rcU1 zero) (sval rcU1) rcU2 rc_ne rcj2 (Act_flush onil (regs (nth (ths (hw rcU1)) zero)) (mem (hw rcU1)) bnil (spc rcU1 zero) (sval rcU1) X zero) (RtEnv_refl one rcU2)))
+theorem rcl4 : Lt one (tlength (ths (hw rc3))) by decide
+theorem rcl5 : Lt one (tlength (ths (hw rcU2))) by decide
+theorem rc_ready1 : RtReady one rc3 rcP1 r0 :=
+  rt_ready_mk one rc3 rcP1 r0 rcl4 (eq_refl (mkTh (ocons rtAttempt rcP1) r0 bnil)) idle_nh (eqNat_refl X) (eqNat_refl zero) (eqNat_refl one)
+def rcR2 : Heap := upd r0 four one
+theorem rc_ready2 : RtReady one rcU2 onil rcR2 :=
+  rt_ready_mk one rcU2 onil rcR2 rcl5 (eq_refl (mkTh (ocons rtAttempt onil) rcR2 bnil)) idle_nh (eqNat_refl X) (eqNat_refl zero) (eqNat_refl one)
+def rcRun : Run race rc3 := Run_step race rc1 rc3 rcm1 (Run_step rc1 rc2 rc3 rcm2 (Run_step rc2 rc3 rc3 rcm3 (Run_refl rc3)))
+def RcGoal : St -> Prop := fun (t : St) => And (Eq Pc (spc t one) pheld) (EqNat (mem (hw t) Y) one)
+def RcOk : NList -> St -> Prop := fun (l : NList) (s : St) =>
+  Ex St (fun (t : St) => And (RtTrace l one yes zero s (fcons no fnil) yes t) (RcGoal t))
+theorem retry_observed (base hook : Nat) (l : NList) (h : Holds (rtAccept base hook l)) :
+    Ex St (fun (s : St) => And (Run race s) (RcOk l s)) :=
+  let E1 := rtEdge l yes zero rc3;
+  have e1 : Eq RtEdge E1 rcE1 := rt_edge_eq base hook l h yes zero rc3;
+  let E2 := rtEdge l no (rtCnt E1) rcU2;
+  have e2 : Eq RtEdge E2 (rtEdgeR no (rtCnt E1) zero) := rt_edge_eq base hook l h no (rtCnt E1) rcU2;
+  have d2 : EqNat (rtDst E2) rtK22 := @eq_congr RtEdge Nat E2 (rtEdgeR no (rtCnt E1) zero) rtDst e2;
+  let T := rtRetire one rcU2 onil rcR2 E2;
+  have inner : RtTrace l one no (rtCnt E1) rcU2 fnil yes T := RtTrace_exit l one no (rtCnt E1) rcU2 onil rcR2 rc_ready2 d2;
+  have d1 : EqNat (rtDst E1) rtK64 := @eq_congr RtEdge Nat E1 rcE1 rtDst e1;
+  have env : RtEnv one (rtRetire one rc3 rcP1 r0 E1) rcU2 :=
+    @eq_symm RtEdge E1 rcE1 e1 (fun (e : RtEdge) => RtEnv one (rtRetire one rc3 rcP1 r0 e) rcU2) rc_env;
+  have tr0 : RtTrace l one yes zero rc3 (fcons (rtSvc E1) fnil) yes T :=
+    RtTrace_retry l one yes zero rc3 rcP1 r0 rcU2 fnil yes T rc_ready1 d1 env inner;
+  have tr : RtTrace l one yes zero rc3 (fcons no fnil) yes T :=
+    e1 (fun (e : RtEdge) => RtTrace l one yes zero rc3 (fcons (rtSvc e) fnil) yes T) tr0;
+  have held : Eq Pc (spc T one) pheld :=
+    @eq_trans Pc (spc T one) (pick Pc (beq (rtDst E2) rtK22) pheld (spc rcU2 one)) pheld (rt_retire_pc one rcU2 onil rcR2 E2)
+      (@eq_symm Nat (rtDst E2) rtK22 d2 (fun (x : Nat) => Eq Pc (pick Pc (beq x rtK22) pheld (spc rcU2 one)) pheld) (eq_refl pheld));
+  ex_intro (fun (s : St) => And (Run race s) (RcOk l s)) rc3
+    (@and_intro (Run race rc3) (RcOk l rc3) rcRun
+      (ex_intro (fun (t : St) => And (RtTrace l one yes zero rc3 (fcons no fnil) yes t) (RcGoal t)) T
+        (@and_intro (RtTrace l one yes zero rc3 (fcons no fnil) yes T) (RcGoal T) tr
+          (@and_intro (Eq Pc (spc T one) pheld) (EqNat (mem (hw T) Y) one) held (eqNat_refl one)))))
