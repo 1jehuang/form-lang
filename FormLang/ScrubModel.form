@@ -1,0 +1,141 @@
+import X64
+
+# Port of FormLang/Architecture/ServiceResidentScrubStep.lean and
+# ServiceResidentScrubRun.lean (step, run, run_add): the forward, stack-free
+# terminal projection through the first debug OUT. One REP step accounts for
+# one qword, not a hardware timing unit. Only ZF, DF and IF are tracked.
+# Stores and probes accumulate in reverse order (Bytes is a list of N).
+# Lean `Option S` is `ScOS`, `Option Nat` reads are `OHN`, Lean `Op` is `ScOp`.
+
+def ScOp : Type := %type
+def ocmp : N -> ScOp := %ctor
+def ojne : N -> ScOp := %ctor
+def ojmp : N -> ScOp := %ctor
+def omov : N -> N -> ScOp := %ctor
+def ocli : ScOp := %ctor
+def ocld : ScOp := %ctor
+def ozero : N -> ScOp := %ctor
+def ostore : N -> ScOp := %ctor
+def ostos : ScOp := %ctor
+def oscas : ScOp := %ctor
+def ocopy : ScOp := %ctor
+def oout : N -> ScOp := %ctor
+def ohlt : ScOp := %ctor
+def sopRec : forall (C : ScOp -> Type), (forall (i : N), C (ocmp i)) -> (forall (d : N), C (ojne d)) -> (forall (d : N), C (ojmp d))
+  -> (forall (q v : N), C (omov q v)) -> C ocli -> C ocld -> (forall (q : N), C (ozero q)) -> (forall (a : N), C (ostore a))
+  -> C ostos -> C oscas -> C ocopy -> (forall (p : N), C (oout p)) -> C ohlt -> forall (o : ScOp), C o := %rec
+
+# Lean `Option (Nat x Nat)` for the OUT record.
+def ScOut : Type := %type
+def p2none : ScOut := %ctor
+def p2some : N -> N -> ScOut := %ctor
+def op2Rec : forall (C : ScOut -> Type), C p2none -> (forall (p v : N), C (p2some p v)) -> forall (o : ScOut), C o := %rec
+def scOutSome : ScOut -> Bit := fun (o : ScOut) => op2Rec (fun (x : ScOut) => Bit) no (fun (p v : N) => yes) o
+
+def ScRegs : Type := N -> N
+def ScS : Type := %type
+def scMk : N -> ScRegs -> Bit -> Bit -> Bit -> Bytes -> Bytes -> ScOut -> ScS := %ctor
+def ssRec : forall (C : ScS -> Type), (forall (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut), C (scMk pc r zf df ie st pr o)) -> forall (s : ScS), C s := %rec
+def ScOS : Type := %type
+def osnone : ScOS := %ctor
+def ossome : ScS -> ScOS := %ctor
+def osRec : forall (C : ScOS -> Type), C osnone -> (forall (s : ScS), C (ossome s)) -> forall (o : ScOS), C o := %rec
+def osInd : forall (C : ScOS -> Prop), C osnone -> (forall (s : ScS), C (ossome s)) -> forall (o : ScOS), C o := %rec
+def osBind : ScOS -> (ScS -> ScOS) -> ScOS := fun (o : ScOS) (k : ScS -> ScOS) => osRec (fun (x : ScOS) => ScOS) osnone k o
+
+def sPc : ScS -> N := ssRec (fun (s : ScS) => N) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => pc)
+def sR : ScS -> ScRegs := ssRec (fun (s : ScS) => ScRegs) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => r)
+def sZf : ScS -> Bit := ssRec (fun (s : ScS) => Bit) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => zf)
+def sDf : ScS -> Bit := ssRec (fun (s : ScS) => Bit) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => df)
+def sIe : ScS -> Bit := ssRec (fun (s : ScS) => Bit) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => ie)
+def sSt : ScS -> Bytes := ssRec (fun (s : ScS) => Bytes) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => st)
+def sPr : ScS -> Bytes := ssRec (fun (s : ScS) => Bytes) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => pr)
+def sOut : ScS -> ScOut := ssRec (fun (s : ScS) => ScOut) (fun (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (o : ScOut) => o)
+
+def sstart : N -> ScRegs -> Bit -> Bit -> Bit -> ScS := fun (pc : N) (r : ScRegs) (zf df ie : Bit) => scMk pc r zf df ie bsnil bsnil p2none
+
+# ScReader: the current zero-store history (reversed) and an address.
+def ScReader : Type := Bytes -> N -> OHN
+
+def rput : ScRegs -> N -> N -> ScRegs := fun (r : ScRegs) (i v : N) (q : N) => pick N (neq q i) v (r q)
+def rindexed : ScRegs -> N -> N -> ScRegs := fun (r : ScRegs) (a n : N) => rput (rput r (n1 (n1 (n1 nz))) a) (n1 nz) n
+
+def scR0 : N := nz
+def scR1 : N := n1 nz
+def scR3 : N := n1 (n1 nz)
+def scR7 : N := n1 (n1 (n1 nz))
+def scEight : N := n0 (n0 (n0 (n1 nz)))
+
+# Field updates of a state.
+def wPc : N -> ScS -> ScS := fun (p : N) (s : ScS) => scMk p (sR s) (sZf s) (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)
+def scAdv : ScS -> Nat -> ScS := fun (s : ScS) (len : Nat) => wPc (nadd (sPc s) (ofU len)) s
+
+# REP STOSQ / REPE SCASQ, restricted to the forward non-wrapping form.
+def repGuard : ScS -> Bit := fun (s : ScS) =>
+  andB (notB (sDf s)) (andB (neq (sR s scR0) nz) (andB (notB (xle (pow2N u64) (nadd (sR s scR7) scEight))) (notB (xle (pow2N u64) (sR s scR1)))))
+def srep : ScReader -> Bit -> Nat -> ScS -> ScOS := fun (rd : ScReader) (test : Bit) (len : Nat) (s : ScS) =>
+  pick ScOS (neq (sR s scR1) nz) (ossome (scAdv s len))
+  (pick ScOS (repGuard s)
+    (pick ScOS test
+      (ohRec (fun (x : OHN) => ScOS) osnone (fun (v : N) =>
+        ossome (scMk (pick N (orB (neq (nsub (sR s scR1) (n1 nz)) nz) (notB (neq v nz))) (nadd (sPc s) (ofU len)) (sPc s))
+          (rindexed (sR s) (nadd (sR s scR7) scEight) (nsub (sR s scR1) (n1 nz))) (neq v nz) (sDf s) (sIe s) (sSt s) (bscons (sR s scR7) (sPr s)) (sOut s)))
+        (rd (sSt s) (sR s scR7)))
+      (ossome (scMk (pick N (neq (nsub (sR s scR1) (n1 nz)) nz) (nadd (sPc s) (ofU len)) (sPc s))
+          (rindexed (sR s) (nadd (sR s scR7) scEight) (nsub (sR s scR1) (n1 nz))) (sZf s) (sDf s) (sIe s) (bscons (sR s scR7) (sSt s)) (sPr s) (sOut s))))
+    osnone)
+
+def sact : ScReader -> ScOp -> Nat -> ScS -> ScOS := fun (rd : ScReader) (op : ScOp) (len : Nat) (s : ScS) =>
+  pick ScOS (scOutSome (sOut s)) osnone
+  (sopRec (fun (o : ScOp) => ScOS)
+    (fun (i : N) => ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (neq (lowK u32 (sR s scR0)) i) (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (d : N) => ossome (wPc (pick N (sZf s) (nadd (sPc s) (ofU len)) (nadd (nadd (sPc s) (ofU len)) d)) s))
+    (fun (d : N) => ossome (wPc (nadd (nadd (sPc s) (ofU len)) d) s))
+    (fun (q v : N) => ossome (scMk (nadd (sPc s) (ofU len)) (rput (sR s) q v) (sZf s) (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) (sDf s) no (sSt s) (sPr s) (sOut s)))
+    (ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) no (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (q : N) => ossome (scMk (nadd (sPc s) (ofU len)) (rput (sR s) q nz) yes (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (a : N) => ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) (sDf s) (sIe s) (bscons a (sSt s)) (sPr s) (sOut s)))
+    (srep rd no len s) (srep rd yes len s)
+    (ossome (scMk (nadd (sPc s) (ofU len)) (rput (sR s) scR0 (lowK u32 (sR s scR3))) (sZf s) (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (p : N) => ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) (sDf s) (sIe s) (sSt s) (sPr s) (p2some p (lowK u32 (sR s scR0)))))
+    osnone op)
+
+theorem sc_pick_t (A : Type) (b : Bit) (h : Holds b) (x y : A) : Eq A (pick A b x y) x :=
+  h (fun (z : Bit) => Eq A (pick A z x y) x -> Eq A (pick A b x y) x) (fun (e : Eq A (pick A b x y) x) => e) (eq_refl x)
+theorem sact_halted (rd : ScReader) (op : ScOp) (len : Nat) (s : ScS) (h : Holds (scOutSome (sOut s))) : Eq ScOS (sact rd op len s) osnone :=
+  sc_pick_t ScOS (scOutSome (sOut s)) h osnone (sopRec (fun (o : ScOp) => ScOS)
+    (fun (i : N) => ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (neq (lowK u32 (sR s scR0)) i) (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (d : N) => ossome (wPc (pick N (sZf s) (nadd (sPc s) (ofU len)) (nadd (nadd (sPc s) (ofU len)) d)) s))
+    (fun (d : N) => ossome (wPc (nadd (nadd (sPc s) (ofU len)) d) s))
+    (fun (q v : N) => ossome (scMk (nadd (sPc s) (ofU len)) (rput (sR s) q v) (sZf s) (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) (sDf s) no (sSt s) (sPr s) (sOut s)))
+    (ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) no (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (q : N) => ossome (scMk (nadd (sPc s) (ofU len)) (rput (sR s) q nz) yes (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (a : N) => ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) (sDf s) (sIe s) (bscons a (sSt s)) (sPr s) (sOut s)))
+    (srep rd no len s) (srep rd yes len s)
+    (ossome (scMk (nadd (sPc s) (ofU len)) (rput (sR s) scR0 (lowK u32 (sR s scR3))) (sZf s) (sDf s) (sIe s) (sSt s) (sPr s) (sOut s)))
+    (fun (p : N) => ossome (scMk (nadd (sPc s) (ofU len)) (sR s) (sZf s) (sDf s) (sIe s) (sSt s) (sPr s) (p2some p (lowK u32 (sR s scR0)))))
+    osnone op)
+
+# ScFetch decodes the code view selected by the store history at a pc. The
+# Lean Source/fetch pair is supplied as one function here; the ELF decoder
+# instance is ported separately.
+def ScDec : Type := %type
+def odnone : ScDec := %ctor
+def odsome : ScOp -> Nat -> ScDec := %ctor
+def odRec : forall (C : ScDec -> Type), C odnone -> (forall (o : ScOp) (n : Nat), C (odsome o n)) -> forall (d : ScDec), C d := %rec
+def ScFetch : Type := Bytes -> N -> ScDec
+
+def sstep : ScFetch -> ScReader -> ScS -> ScOS := fun (f : ScFetch) (rd : ScReader) (s : ScS) =>
+  odRec (fun (d : ScDec) => ScOS) osnone (fun (o : ScOp) (n : Nat) => sact rd o n s) (f (sSt s) (sPc s))
+def scRun : ScFetch -> ScReader -> Nat -> ScS -> ScOS := fun (f : ScFetch) (rd : ScReader) (n : Nat) =>
+  natRec (fun (k : Nat) => ScS -> ScOS) (fun (s : ScS) => ossome s) (fun (k : Nat) (r : ScS -> ScOS) (s : ScS) => osBind (sstep f rd s) r) n
+
+def RunAdd : ScFetch -> ScReader -> Nat -> Nat -> Prop := fun (f : ScFetch) (rd : ScReader) (k n : Nat) =>
+  forall (s : ScS), Eq ScOS (scRun f rd (add k n) s) (osBind (scRun f rd n s) (scRun f rd k))
+theorem srun_add (f : ScFetch) (rd : ScReader) (k : Nat) : forall (n : Nat), RunAdd f rd k n :=
+  natInd (RunAdd f rd k) (fun (s : ScS) => eq_refl (scRun f rd k s))
+    (fun (n : Nat) (ih : RunAdd f rd k n) (s : ScS) =>
+      osInd (fun (o : ScOS) => Eq ScOS (osBind o (scRun f rd (add k n))) (osBind (osBind o (scRun f rd n)) (scRun f rd k)))
+        (eq_refl osnone) (fun (t : ScS) => ih t) (sstep f rd s))
