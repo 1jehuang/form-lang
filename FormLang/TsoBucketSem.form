@@ -461,3 +461,85 @@ theorem one_step (s b cap p hi : Nat) (cfg : Config s b cap p hi) (m : BMem) (g 
     (fun (t : Nat) (hj : Ready hi p m (jDebit t)) (h : Replay s b cap p hi m g u) => one_debit s b cap p hi m g u t h)
     (fun (hj : Ready hi p m jDone) (h : Replay s b cap p hi m g u) =>
       one_mk s b cap p hi m g u jDone (mkOut m jDone zero) h (le_refl (m zero)) truth (fun (e2 : Eq Job jDone jDone) => truth))
+
+# Job lists, the pending sum and arbitrary interleavings (Execution).
+def Jobs : Type := %type
+def jsnil : Jobs := %ctor
+def jscons : Job -> Jobs -> Jobs := %ctor
+def jsRec : forall (C : Jobs -> Type), C jsnil -> (forall (h : Job) (t : Jobs), C t -> C (jscons h t)) -> forall (l : Jobs), C l := %rec
+def jsInd : forall (C : Jobs -> Prop), C jsnil -> (forall (h : Job) (t : Jobs), C t -> C (jscons h t)) -> forall (l : Jobs), C l := %rec
+def japp (l k : Jobs) : Jobs := jsRec (fun (x : Jobs) => Jobs) k (fun (h : Job) (t r : Jobs) => jscons h r) l
+def pending (l : Jobs) : Nat := jsRec (fun (x : Jobs) => Nat) zero (fun (h : Job) (t : Jobs) (r : Nat) => add r (units h)) l
+def AllReady (hi p : Nat) (m : BMem) (l : Jobs) : Prop := jsRec (fun (x : Jobs) => Prop) Truth (fun (h : Job) (t : Jobs) (r : Prop) => And (Ready hi p m h) r) l
+def MemJ (j : Job) (l : Jobs) : Prop := jsRec (fun (x : Jobs) => Prop) Falsity (fun (h : Job) (t : Jobs) (r : Prop) => Or (Eq Job j h) r) l
+def EInit (s b : Nat) (R : BMem -> Jobs -> Nat -> Prop) : Prop := forall (m : BMem), Eq Nat (m zero) b -> Eq Nat (m one) s -> R m jsnil zero
+def ERefill (hi : Nat) (R : BMem -> Jobs -> Nat -> Prop) : Prop :=
+  forall (m : BMem) (js : Jobs) (g now : Nat), R m js g -> Le now hi -> R m (jscons (jRefill now) js) g
+def ETake (R : BMem -> Jobs -> Nat -> Prop) : Prop := forall (m : BMem) (js : Jobs) (g : Nat), R m js g -> R m (jscons jTake js) g
+def EStep (f : Nat -> Nat -> BMem -> Job -> Out) (cap p : Nat) (R : BMem -> Jobs -> Nat -> Prop) : Prop :=
+  forall (m : BMem) (g : Nat) (j : Job) (left right : Jobs), R m (japp left (jscons j right)) g ->
+    R (oMem (f cap p m j)) (japp left (jscons (oNext (f cap p m j)) right)) (add g (oGrants (f cap p m j)))
+# Church encoding of Lean's inductive Execution (equivalent: instantiate R with it).
+def Execution (f : Nat -> Nat -> BMem -> Job -> Out) (s b cap p hi : Nat) (m : BMem) (js : Jobs) (g : Nat) : Prop :=
+  forall (R : BMem -> Jobs -> Nat -> Prop), EInit s b R -> ERefill hi R -> ETake R -> EStep f cap p R -> R m js g
+def BRun (s b cap p hi : Nat) (m : BMem) (js : Jobs) (g : Nat) : Prop := Execution tick s b cap p hi m js g
+theorem ex_init (f : Nat -> Nat -> BMem -> Job -> Out) (s b cap p hi : Nat) (m : BMem) (e0 : Eq Nat (m zero) b) (e1 : Eq Nat (m one) s) :
+    Execution f s b cap p hi m jsnil zero :=
+  fun (R : BMem -> Jobs -> Nat -> Prop) (i : EInit s b R) (r : ERefill hi R) (t : ETake R) (st : EStep f cap p R) => i m e0 e1
+theorem ex_refill (f : Nat -> Nat -> BMem -> Job -> Out) (s b cap p hi : Nat) (m : BMem) (js : Jobs) (g now : Nat)
+    (h : Execution f s b cap p hi m js g) (hn : Le now hi) : Execution f s b cap p hi m (jscons (jRefill now) js) g :=
+  fun (R : BMem -> Jobs -> Nat -> Prop) (i : EInit s b R) (r : ERefill hi R) (t : ETake R) (st : EStep f cap p R) => r m js g now (h R i r t st) hn
+theorem ex_take (f : Nat -> Nat -> BMem -> Job -> Out) (s b cap p hi : Nat) (m : BMem) (js : Jobs) (g : Nat)
+    (h : Execution f s b cap p hi m js g) : Execution f s b cap p hi m (jscons jTake js) g :=
+  fun (R : BMem -> Jobs -> Nat -> Prop) (i : EInit s b R) (r : ERefill hi R) (t : ETake R) (st : EStep f cap p R) => t m js g (h R i r t st)
+theorem ex_step (f : Nat -> Nat -> BMem -> Job -> Out) (s b cap p hi : Nat) (m : BMem) (g : Nat) (j : Job) (left right : Jobs)
+    (h : Execution f s b cap p hi m (japp left (jscons j right)) g) :
+    Execution f s b cap p hi (oMem (f cap p m j)) (japp left (jscons (oNext (f cap p m j)) right)) (add g (oGrants (f cap p m j))) :=
+  fun (R : BMem -> Jobs -> Nat -> Prop) (i : EInit s b R) (r : ERefill hi R) (t : ETake R) (st : EStep f cap p R) => st m g j left right (h R i r t st)
+
+# List lemmas.
+def CutP (j : Job) (r l : Jobs) : Prop := Eq Nat (pending (japp l (jscons j r))) (add (pending (japp l r)) (units j))
+theorem cut (j : Job) (r : Jobs) : forall (l : Jobs), CutP j r l :=
+  jsInd (CutP j r) (eq_refl (add (pending r) (units j)))
+    (fun (x : Job) (l : Jobs) (ih : CutP j r l) =>
+      @eq_trans Nat (add (pending (japp l (jscons j r))) (units x)) (add (add (pending (japp l r)) (units j)) (units x)) (add (add (pending (japp l r)) (units x)) (units j))
+        (@eq_congr Nat Nat (pending (japp l (jscons j r))) (add (pending (japp l r)) (units j)) (fun (y : Nat) => add y (units x)) ih)
+        (@eq_trans Nat (add (add (pending (japp l r)) (units j)) (units x)) (add (pending (japp l r)) (add (units j) (units x))) (add (add (pending (japp l r)) (units x)) (units j))
+          (add_assoc (pending (japp l r)) (units j) (units x))
+          (@eq_trans Nat (add (pending (japp l r)) (add (units j) (units x))) (add (pending (japp l r)) (add (units x) (units j))) (add (add (pending (japp l r)) (units x)) (units j))
+            (@eq_congr Nat Nat (add (units j) (units x)) (add (units x) (units j)) (add (pending (japp l r))) (add_comm (units j) (units x)))
+            (@eq_symm Nat (add (add (pending (japp l r)) (units x)) (units j)) (add (pending (japp l r)) (add (units x) (units j))) (add_assoc (pending (japp l r)) (units x) (units j))))))
+def SplitP (hi p : Nat) (m : BMem) (j : Job) (r l : Jobs) : Prop :=
+  AllReady hi p m (japp l (jscons j r)) -> And (Ready hi p m j) (AllReady hi p m (japp l r))
+theorem ar_split (hi p : Nat) (m : BMem) (j : Job) (r : Jobs) : forall (l : Jobs), SplitP hi p m j r l :=
+  jsInd (SplitP hi p m j r) (fun (h : AllReady hi p m (jscons j r)) => h)
+    (fun (x : Job) (l : Jobs) (ih : SplitP hi p m j r l) (h : And (Ready hi p m x) (AllReady hi p m (japp l (jscons j r)))) =>
+      @and_intro (Ready hi p m j) (And (Ready hi p m x) (AllReady hi p m (japp l r)))
+        (@and_left (Ready hi p m j) (AllReady hi p m (japp l r)) (ih (@and_right (Ready hi p m x) (AllReady hi p m (japp l (jscons j r))) h)))
+        (@and_intro (Ready hi p m x) (AllReady hi p m (japp l r)) (@and_left (Ready hi p m x) (AllReady hi p m (japp l (jscons j r))) h)
+          (@and_right (Ready hi p m j) (AllReady hi p m (japp l r)) (ih (@and_right (Ready hi p m x) (AllReady hi p m (japp l (jscons j r))) h)))))
+def JoinP (hi p : Nat) (m : BMem) (j : Job) (r l : Jobs) : Prop :=
+  Ready hi p m j -> AllReady hi p m (japp l r) -> AllReady hi p m (japp l (jscons j r))
+theorem ar_join (hi p : Nat) (m : BMem) (j : Job) (r : Jobs) : forall (l : Jobs), JoinP hi p m j r l :=
+  jsInd (JoinP hi p m j r) (fun (hj : Ready hi p m j) (h : AllReady hi p m r) => @and_intro (Ready hi p m j) (AllReady hi p m r) hj h)
+    (fun (x : Job) (l : Jobs) (ih : JoinP hi p m j r l) (hj : Ready hi p m j) (h : And (Ready hi p m x) (AllReady hi p m (japp l r))) =>
+      @and_intro (Ready hi p m x) (AllReady hi p m (japp l (jscons j r))) (@and_left (Ready hi p m x) (AllReady hi p m (japp l r)) h)
+        (ih hj (@and_right (Ready hi p m x) (AllReady hi p m (japp l r)) h)))
+def RdMonoP (hi p : Nat) (m m2 : BMem) (x : Job) : Prop := Ready hi p m x -> Ready hi p m2 x
+theorem lt_add_mono (now a b p : Nat) (h : Lt now (add a p)) (e : Le a b) : Lt now (add b p) :=
+  le_trans (succ now) (add a p) (add b p) h (add_le_add_r a b e p)
+theorem ready_mono (hi p : Nat) (m m2 : BMem) (e : Le (m zero) (m2 zero)) : forall (x : Job), RdMonoP hi p m m2 x :=
+  jobInd (RdMonoP hi p m m2)
+    (fun (now : Nat) (h : Le now hi) => h)
+    (fun (now l : Nat) (h : And (Le now hi) (Le l (m zero))) =>
+      @and_intro (Le now hi) (Le l (m2 zero)) (@and_left (Le now hi) (Le l (m zero)) h)
+        (le_trans l (m zero) (m2 zero) (@and_right (Le now hi) (Le l (m zero)) h) e))
+    (fun (now k : Nat) (h : Lt now (add (m zero) p)) => lt_add_mono now (m zero) (m2 zero) p h e)
+    (fun (now k t : Nat) (h : Lt now (add (m zero) p)) => lt_add_mono now (m zero) (m2 zero) p h e)
+    (fun (h : Truth) => h) (fun (t : Nat) (h : Truth) => h) (fun (h : Truth) => h)
+def ArMonoP (hi p : Nat) (m m2 : BMem) (l : Jobs) : Prop := AllReady hi p m l -> AllReady hi p m2 l
+theorem ar_mono (hi p : Nat) (m m2 : BMem) (e : Le (m zero) (m2 zero)) : forall (l : Jobs), ArMonoP hi p m m2 l :=
+  jsInd (ArMonoP hi p m m2) (fun (h : Truth) => h)
+    (fun (x : Job) (l : Jobs) (ih : ArMonoP hi p m m2 l) (h : And (Ready hi p m x) (AllReady hi p m l)) =>
+      @and_intro (Ready hi p m2 x) (AllReady hi p m2 l) (ready_mono hi p m m2 e x (@and_left (Ready hi p m x) (AllReady hi p m l) h))
+        (ih (@and_right (Ready hi p m x) (AllReady hi p m l) h)))
