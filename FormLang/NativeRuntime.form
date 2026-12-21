@@ -192,3 +192,134 @@ theorem nr_ex_safe : SafeChunks ncLdChunks :=
   (nr_sc_cons (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (ncF four seven five neNil) ncNil
     (nr_sf_cons four seven five neNil nr_ok4 nr_tt) nr_tt))
 theorem nr_ex_run : nrRun ncLdChunks nrExSt := emitChunks_run ncLdChunks nr_ex_safe nrExSt
+
+# A total evaluator for loop-free control flow, justified by brun_eval.
+def branching : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit)
+  (fun (b : Basic) => yes) (fun (s t : Stmt) (a b : Bit) => andB a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => andB a b) (fun (r : Nat) (s : Stmt) (a : Bit) => no) nilB
+def nrSel : Nat -> MSt -> MSt -> MSt := fun (n : Nat) (x y : MSt) => natRec (fun (k : Nat) => MSt) x (fun (k : Nat) (q : MSt) => y) n
+def nrSelC : Nat -> Cost -> Cost -> Cost := fun (n : Nat) (x y : Cost) => natRec (fun (k : Nat) => Cost) x (fun (k : Nat) (q : Cost) => y) n
+def brun : Stmt -> MSt -> MSt := stmtRec (fun (s : Stmt) => MSt -> MSt)
+  (fun (b : Basic) (st : MSt) => execB b st) (fun (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => rt (rs st))
+  (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => nrSel (sregs st r) (rs st) (rt st))
+  (fun (r : Nat) (s : Stmt) (rs : MSt -> MSt) (st : MSt) => st) (fun (D : IList) (st : MSt) => st)
+def bcostRun : Stmt -> MSt -> Cost := stmtRec (fun (s : Stmt) => MSt -> Cost)
+  (fun (b : Basic) (st : MSt) => bcost b) (fun (s t : Stmt) (cs ct : MSt -> Cost) (st : MSt) => costAdd (cs st) (ct (brun s st)))
+  (fun (r : Nat) (s t : Stmt) (cs ct : MSt -> Cost) (st : MSt) => nrSelC (sregs st r) (costAdd brC (cs st)) (costAdd (costAdd brC (ct st)) brC))
+  (fun (r : Nat) (s : Stmt) (cs : MSt -> Cost) (st : MSt) => c0) (fun (D : IList) (st : MSt) => c0)
+
+def nrIfP : Nat -> Stmt -> Stmt -> MSt -> Nat -> Prop := fun (r : Nat) (a b : Stmt) (st : MSt) (n : Nat) =>
+  Eq Nat (sregs st r) n -> Eval (sifz r a b) st (nrSel n (brun a st) (brun b st)) (nrSelC n (costAdd brC (bcostRun a st)) (costAdd (costAdd brC (bcostRun b st)) brC))
+theorem nr_ifz0 (r : Nat) (a b : Stmt) (st : MSt) (ea : Eval a st (brun a st) (bcostRun a st)) : nrIfP r a b st zero :=
+  fun (h : Eq Nat (sregs st r) zero) => @eval_ifz_z r a b st (brun a st) (bcostRun a st) h ea
+theorem nr_ifzS (r : Nat) (a b : Stmt) (st : MSt) (eb : Eval b st (brun b st) (bcostRun b st)) (k : Nat) : nrIfP r a b st (succ k) :=
+  fun (h : Eq Nat (sregs st r) (succ k)) => @eval_ifz_nz r a b st (brun b st) (bcostRun b st)
+    (fun (z : Eq Nat (sregs st r) zero) => succ_ne_zero k Falsity (@eq_trans Nat (succ k) (sregs st r) zero (@eq_symm Nat (sregs st r) (succ k) h) z)) eb
+theorem nr_ifz (r : Nat) (a b : Stmt) (st : MSt) (ea : Eval a st (brun a st) (bcostRun a st)) (eb : Eval b st (brun b st) (bcostRun b st)) : forall (n : Nat), nrIfP r a b st n :=
+  natInd (nrIfP r a b st) (nr_ifz0 r a b st ea) (fun (k : Nat) (ih : nrIfP r a b st k) => nr_ifzS r a b st eb k)
+def nrBE : Stmt -> Prop := fun (s : Stmt) => Eq Bit (branching s) yes -> forall (st : MSt), Eval s st (brun s st) (bcostRun s st)
+theorem nr_be_b (b : Basic) : nrBE (sbasic b) := fun (h : Eq Bit yes yes) (st : MSt) => eval_basic b st
+theorem nr_be_s (s t : Stmt) (hs : nrBE s) (ht : nrBE t) : nrBE (sseq s t) := fun (h : Eq Bit (andB (branching s) (branching t)) yes) (st : MSt) =>
+      @eval_seq s t st (brun s st) (brun t (brun s st)) (bcostRun s st) (bcostRun t (brun s st))
+        (hs (andB_left (branching s) (branching t) h) st) (ht (andB_right (branching s) (branching t) h) (brun s st))
+theorem nr_be_i (r : Nat) (s t : Stmt) (hs : nrBE s) (ht : nrBE t) : nrBE (sifz r s t) := fun (h : Eq Bit (andB (branching s) (branching t)) yes) (st : MSt) =>
+      nr_ifz r s t st (hs (andB_left (branching s) (branching t) h) st) (ht (andB_right (branching s) (branching t) h) st) (sregs st r) (eq_refl (sregs st r))
+theorem nr_be_w (r : Nat) (s : Stmt) (hs : nrBE s) : nrBE (swhile r s) := fun (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (swhile r s) st st c0) h
+theorem nr_be_a : forall (D : IList), nrBE (sasm D) := ilistInd (fun (D : IList) => nrBE (sasm D))
+      (fun (h : Eq Bit yes yes) (st : MSt) => eval_skip st)
+      (fun (x : Instr) (t : IList) (ih : nrBE (sasm t)) (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eval (sasm (icons x t)) st st c0) h)
+theorem brun_eval : forall (s : Stmt), nrBE s := stmtInd nrBE nr_be_b nr_be_s nr_be_i nr_be_w nr_be_a
+
+def nrSB : Stmt -> Prop := fun (s : Stmt) => Eq Bit (Straight s) yes -> forall (st : MSt), Eq MSt (brun s st) (srun s st)
+theorem nr_sb_b (b : Basic) : nrSB (sbasic b) := fun (h : Eq Bit yes yes) (st : MSt) => eq_refl (execB b st)
+theorem nr_sb_s (s t : Stmt) (hs : nrSB s) (ht : nrSB t) : nrSB (sseq s t) := fun (h : Eq Bit (andB (Straight s) (Straight t)) yes) (st : MSt) =>
+  @eq_trans MSt (brun t (brun s st)) (brun t (srun s st)) (srun t (srun s st))
+    (@eq_subst MSt (brun s st) (srun s st) (fun (x : MSt) => Eq MSt (brun t (brun s st)) (brun t x)) (hs (andB_left (Straight s) (Straight t) h) st) (eq_refl (brun t (brun s st))))
+    (ht (andB_right (Straight s) (Straight t) h) (srun s st))
+theorem nr_sb_i (r : Nat) (s t : Stmt) (hs : nrSB s) (ht : nrSB t) : nrSB (sifz r s t) := fun (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eq MSt (brun (sifz r s t) st) (srun (sifz r s t) st)) h
+theorem nr_sb_w (r : Nat) (s : Stmt) (hs : nrSB s) : nrSB (swhile r s) := fun (h : Eq Bit no yes) (st : MSt) => @no_yes_false (Eq MSt st st) h
+theorem nr_sb_a (D : IList) : nrSB (sasm D) := fun (h : Eq Bit (nilB D) yes) (st : MSt) => eq_refl st
+theorem straight_brun : forall (s : Stmt), nrSB s := stmtInd nrSB nr_sb_b nr_sb_s nr_sb_i nr_sb_w nr_sb_a
+
+theorem nr_and_yes (a b : Bit) (ha : Eq Bit a yes) (hb : Eq Bit b yes) : Eq Bit (andB a b) yes :=
+  @eq_subst Bit yes a (fun (x : Bit) => Eq Bit (andB x b) yes) (@eq_symm Bit a yes ha)
+    (@eq_subst Bit yes b (fun (y : Bit) => Eq Bit (andB yes y) yes) (@eq_symm Bit b yes hb) (eq_refl yes))
+def nrSBr : Stmt -> Prop := fun (s : Stmt) => Eq Bit (Straight s) yes -> Eq Bit (branching s) yes
+theorem nr_sr_b (b : Basic) : nrSBr (sbasic b) := fun (h : Eq Bit yes yes) => h
+theorem nr_sr_s (s t : Stmt) (hs : nrSBr s) (ht : nrSBr t) : nrSBr (sseq s t) := fun (h : Eq Bit (andB (Straight s) (Straight t)) yes) =>
+  nr_and_yes (branching s) (branching t) (hs (andB_left (Straight s) (Straight t) h)) (ht (andB_right (Straight s) (Straight t) h))
+theorem nr_sr_i (r : Nat) (s t : Stmt) (hs : nrSBr s) (ht : nrSBr t) : nrSBr (sifz r s t) := fun (h : Eq Bit no yes) => @no_yes_false (Eq Bit (branching (sifz r s t)) yes) h
+theorem nr_sr_w (r : Nat) (s : Stmt) (hs : nrSBr s) : nrSBr (swhile r s) := fun (h : Eq Bit no yes) => h
+theorem nr_sr_a (D : IList) : nrSBr (sasm D) := fun (h : Eq Bit (nilB D) yes) => h
+theorem straight_branching : forall (s : Stmt), nrSBr s := stmtInd nrSBr nr_sr_b nr_sr_s nr_sr_i nr_sr_w nr_sr_a
+theorem brun_chunks (cs : NcCL) (st : MSt) : Eq MSt (brun (emitChunksStmt cs) st) (srun (emitChunksStmt cs) st) :=
+  straight_brun (emitChunksStmt cs) (emitChunks_straight cs) st
+
+def rejectStmt : Stmt := sseq (sbasic (li nTwelve one)) (sbasic (li nTen zero))
+def boundedStmt : Nat -> Nat -> Stmt -> Stmt := fun (r limit : Nat) (yes0 : Stmt) =>
+  sseq (sbasic (li fmNine (succ limit))) (sseq (sbasic (isub eight fmNine r)) (sifz eight rejectStmt yes0))
+def canonicalStmt : Nat -> Stmt -> Stmt := fun (r : Nat) (yes0 : Stmt) => sifz r yes0 rejectStmt
+def threeStmt : NcCL -> Stmt := fun (cs : NcCL) => boundedStmt four nc26 (boundedStmt five nc26 (boundedStmt six nc26 (emitChunksStmt cs)))
+def twoStmt : NcCL -> Stmt := fun (cs : NcCL) => boundedStmt four nc26 (boundedStmt five nc26 (canonicalStmt six (emitChunksStmt cs)))
+def nrDec : Stmt -> Stmt := fun (k : Stmt) => sseq (sbasic (isub three three fmNine)) k
+def dispatchStmt : Stmt :=
+  sifz three (boundedStmt four nc26 (boundedStmt five nc2047 (canonicalStmt six (emitChunksStmt ncLiChunks))))
+    (sseq (sbasic (li fmNine one)) (nrDec
+     (sifz three (threeStmt ncAddChunks)
+      (nrDec (sifz three (threeStmt ncSubChunks)
+       (nrDec (sifz three (twoStmt ncLdChunks)
+        (nrDec (sifz three (twoStmt ncStChunks)
+         (nrDec (sifz three
+          (canonicalStmt four (canonicalStmt five (canonicalStmt six (emitChunksStmt ncFenceChunks)))) rejectStmt)))))))))))
+
+theorem reject_code : ScEmits ncReject rejectStmt :=
+  sc_seq_ok (ncLi nTwelve one) (ncLi nTen zero) (sbasic (li nTwelve one)) (sbasic (li nTen zero)) (sc_emit_ok (sbasic (li nTwelve one))) (sc_emit_ok (sbasic (li nTen zero)))
+theorem bounded_code (r limit : Nat) (y : Sys Unit) (s : Stmt) (h : ScEmits y s) : ScEmits (ncBounded r limit y) (boundedStmt r limit s) :=
+  sc_seq_ok (ncLi fmNine (succ limit)) (scThen (ncSub eight fmNine r) (scBr eight ncReject y)) (sbasic (li fmNine (succ limit))) (sseq (sbasic (isub eight fmNine r)) (sifz eight rejectStmt s))
+    (sc_emit_ok (sbasic (li fmNine (succ limit))))
+    (sc_seq_ok (ncSub eight fmNine r) (scBr eight ncReject y) (sbasic (isub eight fmNine r)) (sifz eight rejectStmt s) (sc_emit_ok (sbasic (isub eight fmNine r)))
+      (sc_branch_ok eight ncReject y rejectStmt s reject_code h))
+theorem canonical_code (r : Nat) (y : Sys Unit) (s : Stmt) (h : ScEmits y s) : ScEmits (ncCanonical r y) (canonicalStmt r s) :=
+  sc_branch_ok r y ncReject s rejectStmt h reject_code
+theorem three_code (cs : NcCL) : ScEmits (ncThreeRegs cs) (threeStmt cs) :=
+  bounded_code four nc26 (ncBounded five nc26 (ncBounded six nc26 (ncEmitChunks cs))) (boundedStmt five nc26 (boundedStmt six nc26 (emitChunksStmt cs)))
+    (bounded_code five nc26 (ncBounded six nc26 (ncEmitChunks cs)) (boundedStmt six nc26 (emitChunksStmt cs))
+      (bounded_code six nc26 (ncEmitChunks cs) (emitChunksStmt cs) (emitChunks_code cs)))
+theorem two_code (cs : NcCL) : ScEmits (ncTwoRegs cs) (twoStmt cs) :=
+  bounded_code four nc26 (ncBounded five nc26 (ncCanonical six (ncEmitChunks cs))) (boundedStmt five nc26 (canonicalStmt six (emitChunksStmt cs)))
+    (bounded_code five nc26 (ncCanonical six (ncEmitChunks cs)) (canonicalStmt six (emitChunksStmt cs))
+      (canonical_code six (ncEmitChunks cs) (emitChunksStmt cs) (emitChunks_code cs)))
+def ncDec : Sys Unit -> Sys Unit := fun (k : Sys Unit) => scThen (ncSub three three fmNine) k
+theorem dec_code (k : Sys Unit) (s : Stmt) (h : ScEmits k s) : ScEmits (ncDec k) (nrDec s) :=
+  sc_seq_ok (ncSub three three fmNine) k (sbasic (isub three three fmNine)) s (sc_emit_ok (sbasic (isub three three fmNine))) h
+def nrFenceY : Sys Unit := ncCanonical four (ncCanonical five (ncCanonical six (ncEmitChunks ncFenceChunks)))
+def nrFenceS : Stmt := canonicalStmt four (canonicalStmt five (canonicalStmt six (emitChunksStmt ncFenceChunks)))
+theorem fence_code : ScEmits nrFenceY nrFenceS :=
+  canonical_code four (ncCanonical five (ncCanonical six (ncEmitChunks ncFenceChunks))) (canonicalStmt five (canonicalStmt six (emitChunksStmt ncFenceChunks)))
+    (canonical_code five (ncCanonical six (ncEmitChunks ncFenceChunks)) (canonicalStmt six (emitChunksStmt ncFenceChunks))
+      (canonical_code six (ncEmitChunks ncFenceChunks) (emitChunksStmt ncFenceChunks) (emitChunks_code ncFenceChunks)))
+def nrLiY : Sys Unit := ncBounded four nc26 (ncBounded five nc2047 (ncCanonical six (ncEmitChunks ncLiChunks)))
+def nrLiS : Stmt := boundedStmt four nc26 (boundedStmt five nc2047 (canonicalStmt six (emitChunksStmt ncLiChunks)))
+theorem li_code : ScEmits nrLiY nrLiS :=
+  bounded_code four nc26 (ncBounded five nc2047 (ncCanonical six (ncEmitChunks ncLiChunks))) (boundedStmt five nc2047 (canonicalStmt six (emitChunksStmt ncLiChunks)))
+    (bounded_code five nc2047 (ncCanonical six (ncEmitChunks ncLiChunks)) (canonicalStmt six (emitChunksStmt ncLiChunks))
+      (canonical_code six (ncEmitChunks ncLiChunks) (emitChunksStmt ncLiChunks) (emitChunks_code ncLiChunks)))
+def nrT5Y : Sys Unit := scBr three nrFenceY ncReject
+def nrT5S : Stmt := sifz three nrFenceS rejectStmt
+theorem t5_code : ScEmits nrT5Y nrT5S := sc_branch_ok three nrFenceY ncReject nrFenceS rejectStmt fence_code reject_code
+def nrT4Y : Sys Unit := scBr three (ncTwoRegs ncStChunks) (ncDec nrT5Y)
+def nrT4S : Stmt := sifz three (twoStmt ncStChunks) (nrDec nrT5S)
+theorem t4_code : ScEmits nrT4Y nrT4S := sc_branch_ok three (ncTwoRegs ncStChunks) (ncDec nrT5Y) (twoStmt ncStChunks) (nrDec nrT5S) (two_code ncStChunks) (dec_code nrT5Y nrT5S t5_code)
+def nrT3Y : Sys Unit := scBr three (ncTwoRegs ncLdChunks) (ncDec nrT4Y)
+def nrT3S : Stmt := sifz three (twoStmt ncLdChunks) (nrDec nrT4S)
+theorem t3_code : ScEmits nrT3Y nrT3S := sc_branch_ok three (ncTwoRegs ncLdChunks) (ncDec nrT4Y) (twoStmt ncLdChunks) (nrDec nrT4S) (two_code ncLdChunks) (dec_code nrT4Y nrT4S t4_code)
+def nrT2Y : Sys Unit := scBr three (ncThreeRegs ncSubChunks) (ncDec nrT3Y)
+def nrT2S : Stmt := sifz three (threeStmt ncSubChunks) (nrDec nrT3S)
+theorem t2_code : ScEmits nrT2Y nrT2S := sc_branch_ok three (ncThreeRegs ncSubChunks) (ncDec nrT3Y) (threeStmt ncSubChunks) (nrDec nrT3S) (three_code ncSubChunks) (dec_code nrT3Y nrT3S t3_code)
+def nrT1Y : Sys Unit := scBr three (ncThreeRegs ncAddChunks) (ncDec nrT2Y)
+def nrT1S : Stmt := sifz three (threeStmt ncAddChunks) (nrDec nrT2S)
+theorem t1_code : ScEmits nrT1Y nrT1S := sc_branch_ok three (ncThreeRegs ncAddChunks) (ncDec nrT2Y) (threeStmt ncAddChunks) (nrDec nrT2S) (three_code ncAddChunks) (dec_code nrT2Y nrT2S t2_code)
+theorem dispatch_code : ScEmits ncDispatch dispatchStmt :=
+  sc_branch_ok three nrLiY (scThen (ncLi fmNine one) (ncDec nrT1Y)) nrLiS (sseq (sbasic (li fmNine one)) (nrDec nrT1S)) li_code
+    (sc_seq_ok (ncLi fmNine one) (ncDec nrT1Y) (sbasic (li fmNine one)) (nrDec nrT1S) (sc_emit_ok (sbasic (li fmNine one))) (dec_code nrT1Y nrT1S t1_code))
+theorem dispatch_branching : Eq Bit (branching dispatchStmt) yes := eq_refl yes
