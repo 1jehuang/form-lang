@@ -1,0 +1,74 @@
+import X64GuestBody
+import X64GuestLoad
+
+def gbIsLd : Basic -> Bit := basicRec (fun (b : Basic) => Bit)
+  (fun (rd n : Nat) => no) (fun (rd a b : Nat) => no) (fun (rd a b : Nat) => no)
+  (fun (rd ra : Nat) => andB (beq rd u18) (beq ra one)) (fun (ra rs : Nat) => no) no
+  (fun (k : SW) (rd ra : Nat) => no) (fun (k : SW) (ra rs : Nat) => no)
+def gbLow : XLR -> Bit := xlrRec (fun (r : XLR) => Bit) gbAll no
+def gbH : OHN -> (N -> Bit) -> Bit := fun (o : OHN) (g : N -> Bit) => ohRec (fun (z : OHN) => Bit) no g o
+# The lowering check mirrors lowerB's hbind structure, with the li range guard
+# dropped (the guard can only turn a lowering into an error).
+def gbChk : Basic -> Bit := basicRec (fun (b : Basic) => Bit)
+  (fun (rd n : Nat) => gbH (homeO rd) (fun (d : N) => gbAll (x1 (xmovI d (ofU n)))))
+  (fun (rd a b : Nat) => gbH (homeO rd) (fun (d : N) => gbH (homeO a) (fun (x : N) => gbH (homeO b) (fun (y : N) => gbAll (x1 (xlea d x y))))))
+  (fun (rd a b : Nat) => gbH (homeO rd) (fun (d : N) => gbH (homeO a) (fun (x : N) => gbH (homeO b) (fun (y : N) =>
+    gbAll (xlcons (xmovR T x) (xlcons (xzero U) (xlcons (xsubR T y) (xlcons (xcmovb T U) (x1 (xmovR d T))))))))))
+  (fun (rd ra : Nat) => andB (beq rd u18) (beq ra one))
+  (fun (ra rs : Nat) => no) no
+  (fun (k : SW) (rd ra : Nat) => no) (fun (k : SW) (ra rs : Nat) => no)
+def gbOkZ : Nat -> Bit := fun (r : Nat) => gbH (homeO r) gbNo
+def gbOkI : IIns -> Bit := iiRec (fun (i : IIns) => Bit) gbChk (fun (r : Nat) (d : Int) => gbOkZ r) (fun (d : Int) => yes)
+def gbAllC : IL -> Bit := ilRec (fun (l : IL) => Bit) yes (fun (i : IIns) (t : IL) (r : Bit) => andB (gbOkI i) r)
+theorem gb_code_lit : Holds (gbAllC g_ivS0) := eq_refl yes
+theorem gb_code_ok : Holds (gbAllC (trL kiG)) := @eq_subst IL g_ivS0 (trL kiG) (fun (C : IL) => Holds (gbAllC C)) (@eq_symm IL (trL kiG) g_ivS0 g_ivc) gb_code_lit
+
+# Soundness of the check.
+theorem gb_low_ok {R : XLR} {L : XL} (h : Holds (gbLow R)) (e : Eq XLR R (xlrok L)) : Holds (gbAll L) :=
+  @eq_subst XLR R (xlrok L) (fun (z : XLR) => Holds (gbLow z)) e h
+def GbHB : (N -> XLR) -> (N -> Bit) -> OHN -> Prop := fun (f : N -> XLR) (g : N -> Bit) (o : OHN) =>
+  (forall (n : N), Holds (g n) -> Holds (gbLow (f n))) -> Holds (gbH o g) -> Holds (gbLow (hbind o f))
+theorem gb_hb (f : N -> XLR) (g : N -> Bit) : forall (o : OHN), GbHB f g o :=
+  ohInd (GbHB f g)
+    (fun (k : forall (n : N), Holds (g n) -> Holds (gbLow (f n))) (h : Holds no) => holds_no h (Holds (gbLow xlrerr)))
+    (fun (n : N) (k : forall (m : N), Holds (g m) -> Holds (gbLow (f m))) (h : Holds (g n)) => k n h)
+theorem gb_err_ok (H : XLR) (L : XL) : forall (b : Bit), Eq XLR (pick XLR b xlrerr H) (xlrok L) -> Eq XLR H (xlrok L) :=
+  bitInd (fun (b : Bit) => Eq XLR (pick XLR b xlrerr H) (xlrok L) -> Eq XLR H (xlrok L))
+    (fun (e : Eq XLR xlrerr (xlrok L)) => e (fun (z : XLR) => xlrRec (fun (r : XLR) => Prop) (fun (l : XL) => Falsity) Truth z) truth (Eq XLR H (xlrok L)))
+    (fun (e : Eq XLR H (xlrok L)) => e)
+def GbPL : Basic -> Prop := fun (b : Basic) => forall (L : XL), Eq XLR (lowerB b) (xlrok L) -> Holds (gbAll L)
+def GbCls : Basic -> Prop := fun (b : Basic) => Holds (gbChk b) -> Or (Eq Basic b (ld u18 one)) (GbPL b)
+theorem gb_cls_ld (rd ra : Nat) (h : Holds (andB (beq rd u18) (beq ra one))) : Or (Eq Basic (ld rd ra) (ld u18 one)) (GbPL (ld rd ra)) :=
+      @or_inl (Eq Basic (ld rd ra) (ld u18 one)) (GbPL (ld rd ra))
+        (beq_sound ra one (gb_andr (beq rd u18) (beq ra one) h) (fun (z : Nat) => Eq Basic (ld rd ra) (ld u18 z))
+          (beq_sound rd u18 (gb_andl (beq rd u18) (beq ra one) h) (fun (z : Nat) => Eq Basic (ld rd ra) (ld z ra)) (eq_refl (ld rd ra))))
+theorem gb_cls_li (rd n : Nat) (h : Holds (gbH (homeO rd) (fun (d : N) => gbAll (x1 (xmovI d (ofU n)))))) : GbPL (li rd n) :=
+        (fun (L : XL) (e : Eq XLR (lowerB (li rd n)) (xlrok L)) =>
+          @gb_low_ok (hbind (home rd) (fun (d : N) => xlrok (x1 (xmovI d (ofU n))))) L
+            (gb_hb (fun (d : N) => xlrok (x1 (xmovI d (ofU n)))) (fun (d : N) => gbAll (x1 (xmovI d (ofU n)))) (homeO rd)
+              (fun (d : N) (hd : Holds (gbAll (x1 (xmovI d (ofU n))))) => hd) h)
+            (gb_err_ok (hbind (home rd) (fun (d : N) => xlrok (x1 (xmovI d (ofU n))))) L (xle W64 (ofU n)) e))
+def gbAddL : N -> N -> N -> XL := fun (d x y : N) => x1 (xlea d x y)
+def gbSubL : N -> N -> N -> XL := fun (d x y : N) => xlcons (xmovR T x) (xlcons (xzero U) (xlcons (xsubR T y) (xlcons (xcmovb T U) (x1 (xmovR d T)))))
+def GbH3 : (N -> N -> N -> XL) -> Nat -> Nat -> Nat -> Prop := fun (G : N -> N -> N -> XL) (rd a b : Nat) =>
+  Holds (gbH (homeO rd) (fun (d : N) => gbH (homeO a) (fun (x : N) => gbH (homeO b) (fun (y : N) => gbAll (G d x y))))) ->
+  Holds (gbLow (hbind (home rd) (fun (d : N) => hbind (home a) (fun (x : N) => hbind (home b) (fun (y : N) => xlrok (G d x y)))))) 
+theorem gb_h3 (G : N -> N -> N -> XL) (rd a b : Nat) : GbH3 G rd a b :=
+  gb_hb (fun (d : N) => hbind (home a) (fun (x : N) => hbind (home b) (fun (y : N) => xlrok (G d x y))))
+    (fun (d : N) => gbH (homeO a) (fun (x : N) => gbH (homeO b) (fun (y : N) => gbAll (G d x y)))) (homeO rd)
+    (fun (d : N) => gb_hb (fun (x : N) => hbind (home b) (fun (y : N) => xlrok (G d x y)))
+      (fun (x : N) => gbH (homeO b) (fun (y : N) => gbAll (G d x y))) (homeO a)
+      (fun (x : N) => gb_hb (fun (y : N) => xlrok (G d x y)) (fun (y : N) => gbAll (G d x y)) (homeO b)
+        (fun (y : N) (hy : Holds (gbAll (G d x y))) => hy)))
+theorem gb_cls : forall (b : Basic), GbCls b :=
+  basicInd GbCls
+    (fun (rd n : Nat) (h : Holds (gbChk (li rd n))) => @or_inr (Eq Basic (li rd n) (ld u18 one)) (GbPL (li rd n)) (gb_cls_li rd n h))
+    (fun (rd a b : Nat) (h : Holds (gbChk (iadd rd a b))) => @or_inr (Eq Basic (iadd rd a b) (ld u18 one)) (GbPL (iadd rd a b))
+      (fun (L : XL) (e : Eq XLR (lowerB (iadd rd a b)) (xlrok L)) => @gb_low_ok (lowerB (iadd rd a b)) L (gb_h3 gbAddL rd a b h) e))
+    (fun (rd a b : Nat) (h : Holds (gbChk (isub rd a b))) => @or_inr (Eq Basic (isub rd a b) (ld u18 one)) (GbPL (isub rd a b))
+      (fun (L : XL) (e : Eq XLR (lowerB (isub rd a b)) (xlrok L)) => @gb_low_ok (lowerB (isub rd a b)) L (gb_h3 gbSubL rd a b h) e))
+    (fun (rd ra : Nat) (h : Holds (gbChk (ld rd ra))) => gb_cls_ld rd ra h)
+    (fun (ra rs : Nat) (h : Holds no) => holds_no h (Or (Eq Basic (st ra rs) (ld u18 one)) (GbPL (st ra rs))))
+    (fun (h : Holds no) => holds_no h (Or (Eq Basic fence (ld u18 one)) (GbPL fence)))
+    (fun (k : SW) (rd ra : Nat) (h : Holds no) => holds_no h (Or (Eq Basic (ldw k rd ra) (ld u18 one)) (GbPL (ldw k rd ra))))
+    (fun (k : SW) (ra rs : Nat) (h : Holds no) => holds_no h (Or (Eq Basic (stw k ra rs) (ld u18 one)) (GbPL (stw k ra rs))))
