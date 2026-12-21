@@ -929,7 +929,7 @@ GATES = [
      '(fun (r : Nat) => ofU_val (R r))', '(fun (r : Nat) => ofU_val (M r))',
      'g_srel'),
     ('X64PlacementSpan',
-     ['pl_le', 'pl_cmul', 'pl_csub', 'stack', 'pl_iff2', 'pl_flo', 'pl_fhi', 'frame_bytes', 'pl_b8', 'scaled', 'pl_cancel', 'pl_shift', 'pl_j8', 'pl_yb', 'pl_c1', 'pl_c2', 'pl_c3', 'pl_sa', 'pl_ltrw', 'span_a', 'span_b0', 'span_b', 'span_c', 'span', 'payload_word', 'pl_mono_r', 'pl_lin', 'pl_get', 'read_bound', 'pl_vbound', 'memory'],
+     ['pl_le', 'pl_cmul', 'pl_csub', 'stack', 'pl_iff2', 'pl_subsub', 'pl_flo', 'pl_fhi', 'frame_bytes', 'pl_v8', 'pl_m8', 'pl_b8', 'scaled', 'pl_cancel', 'pl_shift', 'pl_j8', 'pl_yb', 'pl_c1', 'pl_c2', 'pl_c3', 'pl_sa', 'pl_ltrw', 'span_a', 'span_b0', 'span_b', 'span_c', 'span', 'payload_word', 'pl_mono_r', 'pl_lin', 'pl_get', 'read_bound', 'pl_vbound', 'memory'],
      # Mutant at pl_cmul.
      'Eq Nat (mul a b) (mul c d) :=', 'Eq Nat (mul a b) (mul d c) :=',
      'pl_cmul'),
@@ -1253,6 +1253,21 @@ GATES = [
      # Mutant at s1_compiled_words.
      '(h7 one decide)', '(h7 eight decide)',
      's1_compiled_words'),
+    ('S1Checked',
+     ['ck_basic', 'ck_seq', 'ck_ifz_z', 'ck_ifz_nz', 'ck_w_z', 'ck_w_nz', 'checked_eval', 's1_hno', 's1_andl', 's1_andr', 's1_ov_refl', 's1_upd_ov', 's1_upd_le', 's1_ne_hit', 's1_or_hit', 's1_eqn', 's1_ord_w', 's1_ord_same', 'orderedB', 's1_ov_trans', 's1_between', 's1_mid_bounds', 'combine', 'ramp', 's1_mono_pop', 's1_mono_rest', 's1_ex_ramp'],
+     # Mutant at orderedB.
+     '(andB (notB up) (beq a eight))) (s1NE d s1N9))\n  (fun (d ra', '(andB up (beq a eight))) (s1NE d s1N9))\n  (fun (d ra',
+     'orderedB'),
+    ('S1Loop',
+     ['s1_ib_mk', 's1_le_eqL', 's1_le_eqR', 's1_top_mono', 's1_head_bounds', 's1_pop_bounds', 's1_body_ck', 's1_step_cons', 's1_step_core', 's1_step_checked', 's1_exit_r9', 's1_inv_r9', 's1_loop_main', 'loop_checked', 's1_lx_inv', 's1_ex_loop'],
+     # Mutant at s1_pop_bounds.
+     'N (le_succ (length S1Item W))', 'N (le_refl (length S1Item W))',
+     's1_pop_bounds'),
+    ('KAdmissionSpec',
+     ['ka_spec'],
+     # Mutant at ka_spec.
+     '(hc : Eq BR (kaCodeB (kaImgB t b op)) (brok code))', '(hc : Eq BR (kaCodeB (kaImgB t yes op)) (brok code))',
+     'ka_spec'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
