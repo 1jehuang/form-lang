@@ -1,0 +1,89 @@
+import BusImage
+import ImgPos
+
+# Value respect: memories built from biWin windows and point updates read the
+# same byte at any two numerals with the same value, so walk and fetch proofs
+# may pin long untrimmed addresses to short canonical numerals.
+def VR : X86Mem -> Prop := fun (m : X86Mem) => forall (a c : N), Eq Nat (val a) (val c) -> Eq N (m a) (m c)
+theorem vr_bg : VR biBg := fun (a c : N) (e : Eq Nat (val a) (val c)) => eq_refl (biBg a)
+theorem vr_xle (b a c : N) (e : Eq Nat (val a) (val c)) : Eq Bit (xle b a) (xle b c) :=
+  @eq_trans Bit (xle b a) (leb (val b) (val a)) (xle b c) (xle_val b a)
+    (@eq_trans Bit (leb (val b) (val a)) (leb (val b) (val c)) (xle b c) (@eq_congr Nat Bit (val a) (val c) (fun (z : Nat) => leb (val b) z) e) (@eq_symm Bit (xle b c) (leb (val b) (val c)) (xle_val b c)))
+theorem vr_sub (a c b : N) (e : Eq Nat (val a) (val c)) : Eq Nat (val (nsub a b)) (val (nsub c b)) :=
+  @eq_trans Nat (val (nsub a b)) (natSub (val a) (val b)) (val (nsub c b)) (nsub_sound a b)
+    (@eq_trans Nat (natSub (val a) (val b)) (natSub (val c) (val b)) (val (nsub c b)) (@eq_congr Nat Nat (val a) (val c) (fun (z : Nat) => natSub z (val b)) e) (@eq_symm Nat (val (nsub c b)) (natSub (val c) (val b)) (nsub_sound c b)))
+theorem vr_win (b x : N) (w : Bytes) (m : X86Mem) (h : VR m) : VR (biWin b x w m) :=
+  fun (a c : N) (e : Eq Nat (val a) (val c)) =>
+    @eq_subst N (lowK u8 (nsub a b)) (lowK u8 (nsub c b)) (fun (z : N) => Eq N (biWin b x w m a) (pick N (andB (xle b c) (notB (xle x c))) (biHead (scDrop (val z) w)) (m c)))
+      (ip_lowk u8 (nsub a b) (nsub c b) (vr_sub a c b e))
+      (@eq_subst Bit (xle b a) (xle b c) (fun (z : Bit) => Eq N (biWin b x w m a) (pick N (andB z (notB (xle x c))) (biHead (scDrop (val (lowK u8 (nsub a b))) w)) (m c)))
+        (vr_xle b a c e)
+        (@eq_subst Bit (xle x a) (xle x c) (fun (z : Bit) => Eq N (biWin b x w m a) (pick N (andB (xle b a) (notB z)) (biHead (scDrop (val (lowK u8 (nsub a b))) w)) (m c)))
+          (vr_xle x a c e)
+          (@eq_subst N (m a) (m c) (fun (z : N) => Eq N (biWin b x w m a) (pick N (andB (xle b a) (notB (xle x a))) (biHead (scDrop (val (lowK u8 (nsub a b))) w)) z))
+            (h a c e) (eq_refl (biWin b x w m a)))))
+theorem vr_neq (a b c : N) (e : NEq a b) : Eq Bit (neq a c) (neq b c) :=
+  bit_case (neq a c) (Eq Bit (neq a c) (neq b c))
+    (fun (ha : Holds (neq a c)) =>
+      @eq_trans Bit (neq a c) yes (neq b c) ha
+        (@eq_symm Bit (neq b c) yes (neq_complete b c (@eq_trans Nat (val b) (val a) (val c) (@eq_symm Nat (val a) (val b) e) (neq_sound a c ha)))))
+    (fun (na : Same (neq a c) no) =>
+      bit_case (neq b c) (Eq Bit (neq a c) (neq b c))
+        (fun (hb : Holds (neq b c)) =>
+          holds_no (@eq_subst Bit (neq a c) no (fun (z : Bit) => Holds z) na
+            (neq_complete a c (@eq_trans Nat (val a) (val b) (val c) e (neq_sound b c hb)))) (Eq Bit (neq a c) (neq b c)))
+        (fun (nb : Same (neq b c) no) => @eq_trans Bit (neq a c) no (neq b c) na (@eq_symm Bit (neq b c) no nb)))
+theorem vr_upd (m : X86Mem) (h : VR m) (p v : N) : VR (xupd m p v) :=
+  fun (a c : N) (e : Eq Nat (val a) (val c)) =>
+    @eq_subst Bit (neq a p) (neq c p) (fun (z : Bit) => Eq N (xupd m p v a) (pick N z v (m c)))
+      (vr_neq a c p e)
+      (@eq_subst N (m a) (m c) (fun (z : N) => Eq N (xupd m p v a) (pick N (neq a p) v z)) (h a c e) (eq_refl (xupd m p v a)))
+def bvB0 : N := (n1 (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX0 : N := (n1 (n0 (n1 (n0 (n1 (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW0 : Bytes := (bscons (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons (n1 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n1 (n0 (n0 (n1 (n1 (n0 (n1 (n1 nz)))))))) (bscons (n1 nz) (bscons nz (bscons (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n1 (n0 (n0 (n1 (n1 (n0 (n1 (n1 nz)))))))) (bscons (n1 nz) (bscons nz (bscons (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n0 (n1 nz)))))) (bscons (n0 (n1 (n1 (n0 (n0 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n0 (n1 nz)))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n0 (n0 (n1 (n1 nz)))))))) bsnil))))))))))))))))))))))))))))))))))))))))))))
+theorem vr_m0 : VR biM0 := vr_win (bvB0) (bvX0) (bvW0) biBg vr_bg
+def bvB1 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX1 : N := (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW1 : Bytes := (bscons (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n0 (n0 (n0 (n1 (n1 nz)))))) (bscons (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 nz))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 nz)))))) (bscons (n0 (n0 (n0 (n1 (n0 (n1 nz)))))) (bscons (n1 (n0 (n0 (n0 (n1 nz))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 nz))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 nz)))))) (bscons (n0 (n0 (n0 (n0 (n1 (n1 nz)))))) (bscons (n1 (n0 (n0 (n0 (n1 nz))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 nz))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 nz)))))) (bscons (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons nz (bscons (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons nz (bscons (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons (n0 (n1 nz)) (bscons nz (bscons nz (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons (n0 (n0 (n1 (n1 nz)))) (bscons nz (bscons nz (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons (n1 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons (n0 (n1 (n0 (n1 (n1 nz))))) (bscons nz (bscons nz (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 nz)))))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons nz (bscons (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons nz (bscons (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz (bscons (n0 (n1 nz)) (bscons nz (bscons nz (bscons (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))) (bscons (n1 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n0 (n0 (n1 nz)))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz)))))))) (bscons nz bsnil))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+theorem vr_m1 : VR biM1 := vr_win (bvB1) (bvX1) (bvW1) biM0 vr_m0
+def bvB2 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX2 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW2 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz bsnil))))))))
+theorem vr_m2 : VR biM2 := vr_win (bvB2) (bvX2) (bvW2) biM1 vr_m1
+def bvB3 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX3 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW3 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons (n0 (n0 (n0 (n0 (n1 (n0 (n1 nz))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz bsnil))))))))
+theorem vr_m3 : VR biM3 := vr_win (bvB3) (bvX3) (bvW3) biM2 vr_m2
+def bvB4 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX4 : N := (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW4 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz bsnil))))))))
+theorem vr_m4 : VR biM4 := vr_win (bvB4) (bvX4) (bvW4) biM3 vr_m3
+def bvB5 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX5 : N := (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW5 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) bsnil))))))))
+theorem vr_m5 : VR biM5 := vr_win (bvB5) (bvX5) (bvW5) biM4 vr_m4
+def bvB6 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX6 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW6 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz bsnil))))))))
+theorem vr_m6 : VR biM6 := vr_win (bvB6) (bvX6) (bvW6) biM5 vr_m5
+def bvB7 : N := (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX7 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW7 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz bsnil))))))))
+theorem vr_m7 : VR biM7 := vr_win (bvB7) (bvX7) (bvW7) biM6 vr_m6
+def bvB8 : N := (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX8 : N := (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW8 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons nz (bscons (n1 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz bsnil))))))))
+theorem vr_m8 : VR biM8 := vr_win (bvB8) (bvX8) (bvW8) biM7 vr_m7
+def bvB9 : N := (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvX9 : N := (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))
+def bvW9 : Bytes := (bscons (n1 (n1 (n1 nz))) (bscons (n0 (n0 (n0 (n0 (n0 (n1 nz)))))) (bscons (n1 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) bsnil))))))))
+theorem vr_m9 : VR biM9 := vr_win (bvB9) (bvX9) (bvW9) biM8 vr_m8
+theorem vr_img : VR busImage := vr_m9
+
+# bword reads eight bytes only, so it respects value equality of the address.
+def bvF : (Nat -> N) -> N := fun (b : Nat -> N) => nadd (b zero) (mulP u8 (nadd (b one) (mulP u8 (nadd (b two) (mulP u8 (nadd (b three) (mulP u8 (nadd (b four) (mulP u8 (nadd (b five) (mulP u8 (nadd (b six) (mulP u8 ((b seven)))))))))))))))
+theorem bv_add (a c : N) (k : Nat) (e : Eq Nat (val a) (val c)) : Eq Nat (val (nadd a (ofU k))) (val (nadd c (ofU k))) :=
+  @eq_trans Nat (val (nadd a (ofU k))) (add (val a) (val (ofU k))) (val (nadd c (ofU k))) (nadd_sound a (ofU k))
+    (@eq_trans Nat (add (val a) (val (ofU k))) (add (val c) (val (ofU k))) (val (nadd c (ofU k))) (@eq_congr Nat Nat (val a) (val c) (fun (z : Nat) => add z (val (ofU k))) e) (@eq_symm Nat (val (nadd c (ofU k))) (add (val c) (val (ofU k))) (nadd_sound c (ofU k))))
+theorem bv_word (m : X86Mem) (h : VR m) (a c : N) (e : Eq Nat (val a) (val c)) : Eq N (bword m a) (bword m c) :=
+  (@eq_subst N (m (nadd a (ofU seven))) (m (nadd c (ofU seven))) (fun (z : N) => Eq N (bword m a) (nadd (m (nadd c (ofU zero))) (mulP u8 (nadd (m (nadd c (ofU one))) (mulP u8 (nadd (m (nadd c (ofU two))) (mulP u8 (nadd (m (nadd c (ofU three))) (mulP u8 (nadd (m (nadd c (ofU four))) (mulP u8 (nadd (m (nadd c (ofU five))) (mulP u8 (nadd (m (nadd c (ofU six))) (mulP u8 z))))))))))))))) (h (nadd a (ofU seven)) (nadd c (ofU seven)) (bv_add a c seven e)) (@eq_subst N (m (nadd a (ofU six))) (m (nadd c (ofU six))) (fun (z : N) => Eq N (bword m a) (nadd (m (nadd c (ofU zero))) (mulP u8 (nadd (m (nadd c (ofU one))) (mulP u8 (nadd (m (nadd c (ofU two))) (mulP u8 (nadd (m (nadd c (ofU three))) (mulP u8 (nadd (m (nadd c (ofU four))) (mulP u8 (nadd (m (nadd c (ofU five))) (mulP u8 (nadd z (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU six)) (nadd c (ofU six)) (bv_add a c six e)) (@eq_subst N (m (nadd a (ofU five))) (m (nadd c (ofU five))) (fun (z : N) => Eq N (bword m a) (nadd (m (nadd c (ofU zero))) (mulP u8 (nadd (m (nadd c (ofU one))) (mulP u8 (nadd (m (nadd c (ofU two))) (mulP u8 (nadd (m (nadd c (ofU three))) (mulP u8 (nadd (m (nadd c (ofU four))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU five)) (nadd c (ofU five)) (bv_add a c five e)) (@eq_subst N (m (nadd a (ofU four))) (m (nadd c (ofU four))) (fun (z : N) => Eq N (bword m a) (nadd (m (nadd c (ofU zero))) (mulP u8 (nadd (m (nadd c (ofU one))) (mulP u8 (nadd (m (nadd c (ofU two))) (mulP u8 (nadd (m (nadd c (ofU three))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU four)) (nadd c (ofU four)) (bv_add a c four e)) (@eq_subst N (m (nadd a (ofU three))) (m (nadd c (ofU three))) (fun (z : N) => Eq N (bword m a) (nadd (m (nadd c (ofU zero))) (mulP u8 (nadd (m (nadd c (ofU one))) (mulP u8 (nadd (m (nadd c (ofU two))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU three)) (nadd c (ofU three)) (bv_add a c three e)) (@eq_subst N (m (nadd a (ofU two))) (m (nadd c (ofU two))) (fun (z : N) => Eq N (bword m a) (nadd (m (nadd c (ofU zero))) (mulP u8 (nadd (m (nadd c (ofU one))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU three))) (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU two)) (nadd c (ofU two)) (bv_add a c two e)) (@eq_subst N (m (nadd a (ofU one))) (m (nadd c (ofU one))) (fun (z : N) => Eq N (bword m a) (nadd (m (nadd c (ofU zero))) (mulP u8 (nadd z (mulP u8 (nadd (m (nadd a (ofU two))) (mulP u8 (nadd (m (nadd a (ofU three))) (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU one)) (nadd c (ofU one)) (bv_add a c one e)) (@eq_subst N (m (nadd a (ofU zero))) (m (nadd c (ofU zero))) (fun (z : N) => Eq N (bword m a) (nadd z (mulP u8 (nadd (m (nadd a (ofU one))) (mulP u8 (nadd (m (nadd a (ofU two))) (mulP u8 (nadd (m (nadd a (ofU three))) (mulP u8 (nadd (m (nadd a (ofU four))) (mulP u8 (nadd (m (nadd a (ofU five))) (mulP u8 (nadd (m (nadd a (ofU six))) (mulP u8 ((m (nadd a (ofU seven))))))))))))))))))) (h (nadd a (ofU zero)) (nadd c (ofU zero)) (bv_add a c zero e)) (eq_refl (bword m a))))))))))
