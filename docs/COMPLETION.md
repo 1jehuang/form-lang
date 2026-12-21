@@ -44,6 +44,7 @@ and progress before comparing policies or optimizing an implementation.
 - [ ] M5.7 Derive service progress under stated delivery, fairness and workload bounds. Waiting one dispatch assumes another occurs.
 - [ ] M5.8 Replay shortest counterexamples against deployed components and retain regressions.
 - [ ] M5.9 Require certificates for all reachable code, indirect edges and external assumptions in the final artifact.
+- [ ] M5.10 Port the resident print check (`scripts/kernel/PrintCheck.lean`) to Form. OPEN: PrintCheck.lean stays as the legacy cross-check. The Form mirror is proved (`KPrintDecN` .. `KPrintCheckN`, `kg_check`), but checking it on the real ELF is too slow. Observed on the bootstrap checker (20-call probes, 2.5 s module load subtracted): `nadd` ~20 ms, `nsub` ~15 ms, `ktGetN` ~15 ms, `spLook` ~50 ms, `kdAt` ~30 ms, decode with forced payload ~90 ms per instruction. A linear-sweep prototype (7-byte window carried as explicit arguments over a flat byte list, function-guarded `pick`, decode table looked up by `krTable`) exhausts the checker budget after ~14 s on body0 (0xd40..0xda5, 23 instructions), the smallest of four bodies (101, 1375, 109, 1167 bytes). Lessons: plain `pick` evaluates both branches, so guard with `pick (X -> Y)`; recursors over long lists evaluate eagerly, so avoid indexing them. Unblocking needs a faster bootstrap evaluator (user question 9). The prototype is outside the tree.
 
 ## M6: Production synthesis
 
