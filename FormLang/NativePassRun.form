@@ -64,3 +64,57 @@ theorem has_record (i : Instr) (m : Heap) (p : Nat) (h : fmAt m p (kaEnc i)) : H
     (fun (r : Nat) (d : Int) (q : fmAt m p (kaEnc (bz r d))) => npr_hr4 m p six r (kaSg d) (kaMg d) q)
     (fun (d : Int) (q : fmAt m p (kaEnc (jmp d))) => npr_hr4 m p seven (kaSg d) (kaMg d) zero q)
     i h
+
+# Lean finishAt / EndAt / terminal.
+def finishAt : Nat -> Stmt := fun (table : Nat) =>
+  sifz nTwelve (sseq (sbasic (st nc26 two)) (sseq (emitChunksStmt npEcall)
+    (sseq (sbasic (li nEleven table)) (sbasic (isub nTen nc26 nEleven))))) sskip
+def EndAt : Nat -> IList -> MSt -> MSt -> Prop := fun (table : Nat) (C : IList) (s t : MSt) =>
+  And (Eq Heap (smem t) (image C (smem s) (sregs s nc26) (sregs s two)))
+  (And (Eq Nat (sregs t two) (add (add (sregs s two) (nprSum C)) one))
+  (And (Eq Nat (sregs t nTen) (natSub (add (sregs s nc26) (ilen C)) table)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero))))
+theorem npr_rse (cs : NcCL) (v : MSt) (Q : MSt -> Prop) (q : Q (srun (emitChunksStmt cs) v)) : Runs (emitChunksStmt cs) v Q :=
+  @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (emitChunksStmt cs) v st2 c) (Q st2))) (srun (emitChunksStmt cs) v)
+    (@ex_intro Cost (fun (c : Cost) => And (Eval (emitChunksStmt cs) v (srun (emitChunksStmt cs) v) c) (Q (srun (emitChunksStmt cs) v))) (scost (emitChunksStmt cs))
+      (@and_intro (Eval (emitChunksStmt cs) v (srun (emitChunksStmt cs) v) (scost (emitChunksStmt cs))) (Q (srun (emitChunksStmt cs) v))
+        (straight_eval (emitChunksStmt cs) (emitChunks_straight cs) v) q))
+def nprTV : MSt -> MSt := fun (s : MSt) => execB (st nc26 two) s
+def nprTE : MSt -> MSt := fun (s : MSt) => srun (emitChunksStmt npEcall) (nprTV s)
+def nprTU : Nat -> MSt -> MSt := fun (table : Nat) (s : MSt) => execB (isub nTen nc26 nEleven) (execB (li nEleven table) (nprTE s))
+theorem npr_ec_safe : SafeChunks npEcall := @and_intro Truth Truth truth truth
+theorem npr_ok26 : nrOk nc26 := @and_intro (Eq Bit (beq two nc26) no) (And (Eq Bit (beq seven nc26) no) (And (Eq Bit (beq eight nc26) no) (Eq Bit (beq fmNine nc26) no))) (eq_refl no)
+  (@and_intro (Eq Bit (beq seven nc26) no) (And (Eq Bit (beq eight nc26) no) (Eq Bit (beq fmNine nc26) no)) (eq_refl no) (@and_intro (Eq Bit (beq eight nc26) no) (Eq Bit (beq fmNine nc26) no) (eq_refl no) (eq_refl no)))
+theorem npr_ok12 : nrOk nTwelve := @and_intro (Eq Bit (beq two nTwelve) no) (And (Eq Bit (beq seven nTwelve) no) (And (Eq Bit (beq eight nTwelve) no) (Eq Bit (beq fmNine nTwelve) no))) (eq_refl no)
+  (@and_intro (Eq Bit (beq seven nTwelve) no) (And (Eq Bit (beq eight nTwelve) no) (Eq Bit (beq fmNine nTwelve) no)) (eq_refl no) (@and_intro (Eq Bit (beq eight nTwelve) no) (Eq Bit (beq fmNine nTwelve) no) (eq_refl no) (eq_refl no)))
+theorem npr_te_run (s : MSt) : nrRun npEcall (nprTV s) := emitChunks_run npEcall npr_ec_safe (nprTV s)
+theorem npr_t_enc (s : MSt) : Eq Heap (writeWords (smem (nprTV s)) (sregs (nprTV s) two) (ncEncoded (nprTV s) npEcall)) (image inil (smem s) (sregs s nc26) (sregs s two)) :=
+  eq_refl (image inil (smem s) (sregs s nc26) (sregs s two))
+theorem npr_t_mem (table : Nat) (s : MSt) : Eq Heap (smem (nprTU table s)) (image inil (smem s) (sregs s nc26) (sregs s two)) :=
+  @eq_trans Heap (smem (nprTE s)) (writeWords (smem (nprTV s)) (sregs (nprTV s) two) (ncEncoded (nprTV s) npEcall)) (image inil (smem s) (sregs s nc26) (sregs s two))
+    (nr_rm npEcall (nprTV s) (npr_te_run s)) (npr_t_enc s)
+theorem npr_t_two (table : Nat) (s : MSt) : Eq Nat (sregs (nprTU table s) two) (add (add (sregs s two) (nprSum inil)) one) :=
+  nr_rc npEcall (nprTV s) (npr_te_run s)
+theorem npr_t_ten (table : Nat) (s : MSt) : Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table) :=
+  @eq_congr Nat Nat (sregs (nprTE s) nc26) (sregs s nc26) (fun (x : Nat) => natSub x table) (nr_rf npEcall (nprTV s) (npr_te_run s) nc26 npr_ok26)
+theorem npr_t_12 (table : Nat) (s : MSt) (flag : Eq Nat (sregs s nTwelve) zero) : Eq Nat (sregs (nprTU table s) nTwelve) zero :=
+  @eq_trans Nat (sregs (nprTE s) nTwelve) (sregs s nTwelve) zero (nr_rf npEcall (nprTV s) (npr_te_run s) nTwelve npr_ok12) flag
+def nprFT : Nat -> Stmt := fun (table : Nat) => sseq (sbasic (li nEleven table)) (sbasic (isub nTen nc26 nEleven))
+def nprFE : Nat -> Stmt := fun (table : Nat) => sseq (emitChunksStmt npEcall) (nprFT table)
+theorem npr_t_end (table : Nat) (s : MSt) (flag : Eq Nat (sregs s nTwelve) zero) : EndAt table inil s (nprTU table s) :=
+  @and_intro (Eq Heap (smem (nprTU table s)) (image inil (smem s) (sregs s nc26) (sregs s two)))
+    (And (Eq Nat (sregs (nprTU table s) two) (add (add (sregs s two) (nprSum inil)) one)) (And (Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table)) (And (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero))))
+    (npr_t_mem table s)
+    (@and_intro (Eq Nat (sregs (nprTU table s) two) (add (add (sregs s two) (nprSum inil)) one)) (And (Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table)) (And (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero)))
+      (npr_t_two table s)
+      (@and_intro (Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table)) (And (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero))
+        (npr_t_ten table s)
+        (@and_intro (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero) (eq_refl table) (npr_t_12 table s flag))))
+theorem terminal (table : Nat) (s : MSt) (flag : Eq Nat (sregs s nTwelve) zero) : Runs (finishAt table) s (EndAt table inil s) :=
+  npp_rz nTwelve (sseq (sbasic (st nc26 two)) (nprFE table)) sskip s (EndAt table inil s) flag
+    (npp_rs (sbasic (st nc26 two)) (nprFE table) s (EndAt table inil s)
+      (npp_rb (st nc26 two) s (fun (m : MSt) => Runs (nprFE table) m (EndAt table inil s))
+        (npp_rs (emitChunksStmt npEcall) (nprFT table) (nprTV s) (EndAt table inil s)
+          (npr_rse npEcall (nprTV s) (fun (m : MSt) => Runs (nprFT table) m (EndAt table inil s))
+            (npp_rs (sbasic (li nEleven table)) (sbasic (isub nTen nc26 nEleven)) (nprTE s) (EndAt table inil s)
+              (npp_rb (li nEleven table) (nprTE s) (fun (m : MSt) => Runs (sbasic (isub nTen nc26 nEleven)) m (EndAt table inil s))
+                (npp_rb (isub nTen nc26 nEleven) (execB (li nEleven table) (nprTE s)) (EndAt table inil s) (npr_t_end table s flag))))))))
