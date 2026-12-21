@@ -1094,6 +1094,27 @@ class LinkedBytes(unittest.TestCase):
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
+    def test_packet_table(self):
+        # A genuine code change must still be rejected after changing
+        # its plan too. Neither rejection may rely on a stale digest.
+        trial = self.admitted_binder(self.proof_order('BindTape'), [
+            'ArchFlow_bkTape_loop', 'ArchLaw_ftInstalled', 'ArchLaw_ftLinked'])
+        save = ('BindTape', 'store64 frames floor', 'store64 frames top')
+        trial('ArchFlow_bkTape_loop', save)
+        trial('brEnvelope', save,
+              ('BindTapeFlow', 'write64 in_frames (lit 0x0) in_floor', 'write64 in_frames (lit 0x0) in_top'))
+        trial('brEnvelope', ('BindTape', 'call bktCommit tag base table done', 'call bktCommit tag top table done'),
+              ('BindTapeFlow', 'use_bktCommit v_tag17 in_base', 'use_bktCommit v_tag17 in_top'))
+        # Now keep the implementation fixed and change only the proof.
+        trial('ftStepLaw', ('BindPacketChoice', 'i (put s f z floor) h', 'i (put s f z top) h'))
+        trial('ftLinked', ('BindPacketLink', '(before u) v (after u) readback valid', '(after u) v (after u) readback valid'))
+        trial('ftExchange', ('BindPacketExchange', 'upgrade u size bytes n v', 'upgrade u bytes size n v'))
+        trial('ftStamped', ('BindPacketStamp', 'issue p base s m t w decl key', 'issue p base s m t w key decl'))
+        trial('ftInstall', ('BindPacketState',
+              'miss V S lit plus sat mul less get put nodes words table n m p x heap safe',
+              'miss V S lit plus sat mul less get put nodes words table n m x p heap safe'))
+        trial('ftLayer', ('BindPacketLayers', 'after nz saved', 'after nz looped'))
+
     def test_entry_services(self):
         # Lowering, group scheduling and sectors are not abstract walks.
         # Check a source-only change, then change the plan in lockstep.

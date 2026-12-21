@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-178 `law` proofs, including properties of **those same definitions**.
+180 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1249,6 +1249,23 @@ continued agreement and the separation needed by the RAM simulation.
 observed check for the ledger, not a second hypothetical success.
 `test_paid_trials` changes the heap, counters, read address, retry,
 loop arguments and final projection independently.
+
+[ftInstalled](../scripts/kernel/machine/BindPacketBuilt.form) inverts
+successful `bkTape` execution, from the count and exact byte size through
+every tag, argument, stack access and call to the last return. Its
+[walk](../scripts/kernel/machine/BindPacketWalk.form) records the actual
+stores and interning calls. Under word read/write laws, index laws,
+disjoint table columns and preservation by helpers and scratch writes,
+[ftInstall](../scripts/kernel/machine/BindPacketState.form) proves that
+every counted row still has its two name fields and its reference was
+stored by a commit **in this run**. Disjointness is required on the
+recorded footprint, not inferred just from reaching the end of the file.
+[ftLinked](../scripts/kernel/machine/BindPacketLink.form) specializes the
+paid certificate to this decoder. The image used by scope, parsing and
+checking is the load operation at that decoder's exit, not an independent
+table satisfying the same row count. `test_packet_table` changes the saved
+floor and commit base in both code and plan and challenges the induction,
+stored reference, byte count and invocation heap independently.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)

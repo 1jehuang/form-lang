@@ -1,0 +1,105 @@
+import BindPacketAction
+
+# Name the branch propositions from the continuations back to the tag.
+theorem ftStepLaw : FTLeaf -> FTCommit -> FTStep :=
+  fun (leaf : FTLeaf) (commit : FTCommit)
+    (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V) (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S)
+    (v : V) (t : S) (I : FTPoint V S) (nz : BCDiff V v (lit bvZero))
+    (advance : ftRun V S v t next I) (save : ftPushRun V S lit plus put v t push I)
+    (pop : ftPopRun V S lit plus sat mul less get put nodes words v t cut I)
+    (p table n m base top floor f d i : V) (s : S)
+    (run : bxRun V S (ftStep V S lit plus sat mul less get put nodes words terms frames loop cut push next
+      p table n m base top floor f d i) s v t) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let e := lit bvEight;
+  let k := get s p z;
+  let a := get s p e;
+  let slots := sat top floor;
+  let pair := ftCombine V S lit plus sat mul less get put nodes words I p table n m base top;
+  let nonleaf := fun (P : Prop) => BCNever (less k (lit bvThree)) -> BCNever (less e k) -> BCIdent V a z -> P;
+  let close := fun (P : Prop) => nonleaf (BCDiff V k (lit bvThree) -> P);
+  let high := fun (P : Prop) => close (BCNever (less k (lit bvSix)) -> P);
+  fun (P : Prop)
+    (atom : less k (lit bvThree) -> forall (x : V) (u : S),
+      ftValue V S lit plus sat mul less get nodes k a d table i s x u -> BCDiff V x z ->
+      I p table n m base (plus top e) floor f d i (put u top z x) -> P)
+    (opening : nonleaf (BCIdent V k (lit bvThree) -> BCDiff V slots z -> less d (lit ftFrames) ->
+      I p table n m base top top (plus f e) (plus d o) i (put s f z floor) -> P))
+    (closing : close (less k (lit bvSix) -> BCDiff V d z -> BCIdent V slots e ->
+      pair (get s (sat f e) z) (sat f e) (sat d o) i k s -> P))
+    (joining : high (BCIdent V k (lit bvSix) -> BCNever (less slots (lit bvSixteen)) ->
+      pair floor f d i k s -> P))
+    (posting : high (BCDiff V k (lit bvSix) -> BCIdent V d z -> BCIdent V slots (lit bvSixteen) -> less i n ->
+      forall (x : V) (u : S), ftPosted V S lit plus sat mul less get put nodes words k base table i s x u ->
+      BCDiff V x z -> I p table n m base base floor f d (plus i o) u -> P)) =>
+  let branch := fun (C A B : Prop) => forall (Q : Prop), (C -> A -> Q) -> (BCNever C -> B -> Q) -> Q;
+  let bad := bxPost V S v t s z;
+  let reject := bxZero V S v z t nz s P;
+  let done := fun (u : S) => bxRun V S (next p table n m base base floor f d (plus i o)) u v t;
+  let posted := fun (x : V) (u : S) => branch (BCIdent V x z) (bxPost V S v t u z) (done u);
+  let postRun := bxRun V S (ftCommit V S lit plus sat mul less get put nodes words k base table i) s;
+  let call := forall (Q : Prop), (forall (x : V) (u : S), postRun x u -> posted x u -> Q) -> Q;
+  let bound := branch (less i n) call bad;
+  let width := branch (BCIdent V slots (lit bvSixteen)) bound bad;
+  let depth := branch (BCIdent V d z) width bad;
+  let joinRun := bxRun V S (cut p table n m base top floor f d i k) s v t;
+  let enough := branch (less slots (lit bvSixteen)) bad joinRun;
+  let upper := branch (BCIdent V k (lit bvSix)) enough depth;
+  let prev := sat f e;
+  let old := get s prev z;
+  let closeRun := bxRun V S (cut p table n m base top old prev (sat d o) i k) s v t;
+  let single := branch (BCIdent V slots e) closeRun bad;
+  let lower := branch (BCIdent V d z) bad single;
+  let choose := branch (less k (lit bvSix)) lower upper;
+  let openRun := bxRun V S (next p table n m base top top (plus f e) (plus d o) i) (put s f z floor) v t;
+  let room := branch (less d (lit ftFrames)) openRun bad;
+  let used := branch (BCIdent V slots z) bad room;
+  let split := branch (BCIdent V k (lit bvThree)) used choose;
+  let arg := branch (BCIdent V a z) split bad;
+  let tag := branch (less e k) bad arg;
+  let node := bxRun V S (ftLeaf V S lit plus sat mul less get put nodes words k a d table i) s;
+  let pushed := fun (x : V) (u : S) => bxRun V S (push p table n m base top floor f d i x) u v t;
+  let read := forall (Q : Prop), (forall (x : V) (u : S), node x u -> pushed x u -> Q) -> Q;
+  run P
+    (fun (small : less k (lit bvThree)) (r : read) => r P
+      (fun (x : V) (u : S) (h : node x u) (b : pushed x u) =>
+        save p table n m base top floor f d i x u b P (fun (ok : BCDiff V x z) =>
+          atom small x u (leaf V S lit plus sat mul less get put nodes words k a d table i s x u h ok) ok)))
+    (fun (large : BCNever (less k (lit bvThree))) (r : tag) => r P
+      (fun (over : less e k) => reject)
+      (fun (valid : BCNever (less e k)) (ar : arg) => ar P
+        (fun (zero : BCIdent V a z) (sp : split) => sp P
+          (fun (three : BCIdent V k (lit bvThree)) (us : used) => us P
+            (fun (empty : BCIdent V slots z) => reject)
+            (fun (full : BCDiff V slots z) (rm : room) => rm P
+              (fun (space : less d (lit ftFrames)) (h : openRun) => opening large valid zero three full space
+                (advance p table n m base top top (plus f e) (plus d o) i (put s f z floor) h))
+              (fun (overflow : BCNever (less d (lit ftFrames))) => reject)))
+          (fun (other : BCDiff V k (lit bvThree)) (ch : choose) => ch P
+            (fun (low : less k (lit bvSix)) (lo : lower) => lo P
+              (fun (flat : BCIdent V d z) => reject)
+              (fun (deep : BCDiff V d z) (si : single) => si P
+                (fun (one : BCIdent V slots e) (h : closeRun) => closing large valid zero other low deep one
+                  (pop p table n m base top old prev (sat d o) i k s h))
+                (fun (wrong : BCDiff V slots e) => reject)))
+            (fun (big : BCNever (less k (lit bvSix))) (up : upper) => up P
+              (fun (six : BCIdent V k (lit bvSix)) (en : enough) => en P
+                (fun (few : less slots (lit bvSixteen)) => reject)
+                (fun (many : BCNever (less slots (lit bvSixteen))) (h : joinRun) => joining large valid zero other big six many
+                  (pop p table n m base top floor f d i k s h)))
+              (fun (last : BCDiff V k (lit bvSix)) (dp : depth) => dp P
+                (fun (flat : BCIdent V d z) (wi : width) => wi P
+                  (fun (two : BCIdent V slots (lit bvSixteen)) (bo : bound) => bo P
+                    (fun (inside : less i n) (c : call) => c P
+                      (fun (x : V) (u : S) (h : postRun x u) (b : posted x u) => b P
+                        (fun (fail : BCIdent V x z) => bxZero V S v z t nz u P)
+                        (fun (ok : BCDiff V x z) (endRun : done u) => posting large valid zero other big last flat two inside x u
+                          (commit V S lit plus sat mul less get put nodes words k base table i s x u h ok) ok
+                          (advance p table n m base base floor f d (plus i o) u endRun))))
+                    (fun (outside : BCNever (less i n)) => reject))
+                  (fun (wrong : BCDiff V slots (lit bvSixteen)) => reject))
+                (fun (deep : BCDiff V d z) => reject)))))
+        (fun (nonzero : BCDiff V a z) => reject)))
