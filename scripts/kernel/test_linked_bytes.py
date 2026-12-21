@@ -575,6 +575,18 @@ class LinkedBytes(unittest.TestCase):
              'bfCurrent (boReport Prop)', 'endorsedCursor'),
         ])
 
+    def test_writer_history(self):
+        # The same entry, review and resumed endpoint must drive the
+        # nine live references. Each slot edit is an actual parent edit.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchLaw_boRealRoute', 'ArchLaw_boAdmit', 'ArchLaw_boActual'])
+        challenge('bfWord', ('BindTouchedWord', 'put q x safe', 'put q p safe'))
+        challenge('bfAdmitLaw', ('BindLocalEntry', 'put counter count', 'put head count'))
+        challenge('bfRoute', ('BindFrameRoute', 'edit I prior minor', 'edit I seed minor'))
+        challenge('boDerive', ('BindTraceRoot', 's t u calls steps', 's t t calls steps'))
+        challenge('boActual', ('BindProducers', 'headFree nextFree before', 'headFree headFree before'))
+        challenge('boPosition', ('BindPositioned', 's t u origin advance', 's s u origin advance'))
+
     def test_prior_submissions(self):
         # The queue suffix must end at the entry of this review. The
         # receipt is for the source at submission, not the later state.

@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-138 `law` proofs, including properties of **those same definitions**.
+141 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1061,6 +1061,18 @@ The [proof](../scripts/kernel/machine/BindReportJoin.form) consumes the
 same nonzero call that let the writer run. `test_report_application`
 changes the history origin, image and proof applications and requires
 type errors, not just parser or resource-limit failures.
+
+[boPosition](../scripts/kernel/machine/BindPositioned.form) uses those
+same entry, review and resume states. [bfRoute](../scripts/kernel/machine/BindFrameRoute.form)
+derives the history from the successful queue execution rather than
+requiring a separate list of writers. Each explicit frame carries its
+file, log length, actual reply and memory effect. Private steps cover
+scratch stores and node allocations, not arbitrary changes to protected
+words. [boActual](../scripts/kernel/machine/BindProducers.form) applies
+this result to the parent word view. It requires a clean start, the
+preceding submission trace, disjoint queue fields, per-frame effects
+and private steps up to the resume image. `test_writer_history` changes
+store destinations, induction states and endpoints after re-pinning.
 
 The [Source review](../scripts/kernel/machine/RecheckSource.form) checks
 `boCompose` at `BOClause`. The [capture proof](../scripts/kernel/machine/BindOuterCheck.form)
