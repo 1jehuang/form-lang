@@ -6,7 +6,8 @@ out=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-kernel.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 scripts/rv64-qemu.sh "$out/rv64"
 for m in KernelAccept KernelAcceptBin KernelAcceptBinEq KernelCompiler KernelProbe; do ./form --check "FormLang/$m.form" >/dev/null; done
-lake build FormLang.Architecture.PairedImage FormLang.Architecture.Counterexample FormLang.Backend.X64DispatchPlans FormLang.Sys.KCarveX64 FormLang.Sys.KAccess FormLang.Sys.KTrace FormLang.Sys.KAdmissionX64 FormLang.Sys.KBootPages FormLang.Sys.KWake >/dev/null
+for m in ArchCounterexample NatKAccess NatKAccessReset NatKTrace NatKTraceSession NatKTraceTotal KWake X64CarveObj X64CarveRun X64CarveSysv X64CarveDecoded KAdmissionSafe KAdmissionObj KBootPagesExact; do ./form --check "FormLang/$m.form" >/dev/null; done
+lake build FormLang.Architecture.PairedImage FormLang.Backend.X64DispatchPlans >/dev/null
 python3 scripts/formrace/audit.py
 scripts/bootstrap.sh "$out/compiler"
 bash scripts/formrace/handler.sh "$out"
