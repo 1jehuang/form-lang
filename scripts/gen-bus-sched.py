@@ -1,7 +1,8 @@
 import sys,struct
 from pathlib import Path
-sys.path.insert(0,'/home/jeremy/.jcode/scratch')
-d=Path('/home/jeremy/form-lang/.lake/serverless/resident.elf').read_bytes()
+import os
+HERE=os.path.dirname(os.path.abspath(__file__))
+d=Path(HERE,'..','.lake','serverless','resident.elf').read_bytes()
 phoff=struct.unpack_from('<I',d,28)[0]; nseg=struct.unpack_from('<H',d,44)[0]
 segs=[]
 for i in range(nseg):
@@ -97,7 +98,7 @@ def walk(o,p,root,va,M,P,ME_,VR_):
     o.append(f'theorem {p}_me : ME {wt(0)} {Pc} := me_trans {wt(0)} {Mc} {Pc} (me_eq {wt(0)} {Mc} {p}_walk) {mefin}')
     return Pc, f'{p}_me', Vc
 
-exec(open('/home/jeremy/.jcode/scratch/opmodel.py').read().split('exec(src)')[1])
+exec(open(os.path.join(HERE,'opmodel.py')).read().split('exec(src)')[1])
 NAT.update({0:'zero',3:'three',1:'one',2:'two',5:'five',12:'u12n'})
 shift=int(sys.argv[1]); out=sys.argv[2]; upto=int(sys.argv[3]) if len(sys.argv)>3 else 999
 x=f'b{shift}'

@@ -1,6 +1,7 @@
 import sys
 sys.argv=['x','0','/dev/null','0']
-src=open('/home/jeremy/.jcode/scratch/gen-bus2.py').read().split("shift=int")[0]
+import os
+src=open(os.path.join(os.path.dirname(os.path.abspath(__file__)),'gen-bus-sched.py')).read().split("shift=int")[0]
 exec(src)
 def bN(b): return (b,b.bit_length())
 def shl8(x): return (x[0]<<8,x[1]+8)
