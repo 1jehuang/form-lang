@@ -966,10 +966,16 @@ last reference and the matching declaration at the required name, role
 and kind. The root and selected reference are typed in the same table.
 This assumes a complete history of the book, separation from unrelated
 writes, and alignment between its final state and the application image.
-The [word-store proof](../scripts/kernel/machine/BindVaultPlane.form)
-uses the same offset-zero addresses as the implementation.
-`test_writer_provenance` re-pins a wrong lookup, final image, second
-argument, reference store and write destination.
+[bhWriters](../scripts/kernel/machine/BindVaultWriters.form) discharges
+those history and final-read conditions for the [frame execution](../scripts/kernel/machine/BindVaultFiles.form)
+on word RAM. Each writer is an actual `bkFrame` call, with that call’s
+role, file read, log size, count, source rebuild and replay observations.
+Intervening operations may change **all other words**; they must preserve
+the five slots. The [word-store proof](../scripts/kernel/machine/BindVaultPlane.form)
+uses the same offset-zero addresses as the implementation. The final
+heap itself is the input to the application. `test_writer_provenance`
+re-pins wrong replies, pre/post states, lookups, images, arguments,
+reference stores and write destinations.
 
 The [exit proof](../scripts/kernel/machine/BindConsecutive.form) keeps
 one ordered execution, not four independent success flags.

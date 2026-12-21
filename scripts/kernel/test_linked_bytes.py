@@ -495,7 +495,11 @@ class LinkedBytes(unittest.TestCase):
         # Shape and type alone do not locate the checked producers. The
         # field must be written by a frame in this run, at the right key.
         challenge = self.admitted_binder(self.proof_order('BindReplay'), [
-            'ArchLaw_bhClosed', 'bhTrace', 'bhFilled', 'bhStepRule'])
+            'ArchLaw_bhClosed', 'bhTrace', 'bhFilled', 'bhStepRule', 'bhVisits', 'ArchLaw_bhWriters'])
+        challenge('bhVisits', ('BindVaultVisits', 'entries tick accepted', 'entries tick valid'))
+        challenge('bhStoredRule', ('BindVaultStorage', 'agree q held', 'agree p held'))
+        challenge('bhWriterRule', ('BindVaultStorage', 'less keep book end',
+                                   'less keep gate end'))
         challenge('bhStepRule', ('BindVaultInduction', 'current name ref found nr',
                                  'current root ref found nr'))
         challenge('bhClosedRule', ('BindVaultUse', 'less keep book run', 'less keep gate run'))
