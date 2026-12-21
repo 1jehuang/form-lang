@@ -7,7 +7,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from form_objects import ROOT, checked_object
 from kernel_artifacts import check_artifacts
-from reset_ref import elf_obj, reset_object
+from kernel.reset_ref import elf_obj, reset_object
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kinvoke'))
 import invoke_ref  # noqa: E402
 import re  # noqa: E402
