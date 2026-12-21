@@ -1,0 +1,63 @@
+import BindGraftScan
+
+def dgWinUse (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V)
+    (k n p old : V) (post : V -> Prop) (P : Prop) : Prop :=
+  let z := lit bvZero;
+  let hit := DGHit V lit load k;
+  forall (r : V), post r -> (BCDiff V old z -> BCIdent V old r) ->
+    (BCIdent V old z -> hit r) -> (BCIdent V old z -> DGOn V lit plus sat n p r) ->
+    DGAll V lit plus sat n p (fun (q : V) => hit q -> BCIdent V q r) -> P
+
+theorem dgWinner : DGVisit -> DGWinner :=
+  fun (visit : DGVisit) (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V)
+    (key count ptr found : V) (post : V -> Prop) (no : BCNever (post (lit bvZero)))
+    (walk : DGWalk V lit plus sat load key count ptr found post) =>
+  let z := lit bvZero;
+  let inv := fun (a b c d : V) => DGPick V lit plus sat load a b c d post;
+  walk inv (fun (k n p old : V) =>
+    let hit := DGHit V lit load k;
+    let m := sat n (lit bvOne);
+    let t := plus p (lit bpSpaceWord);
+    let all := fun (r : V) => DGAll V lit plus sat m t (fun (q : V) => hit q -> BCIdent V q r);
+    let use := dgWinUse V lit plus sat load k n p old post;
+    visit V lit plus sat load inv k n p old post no (inv k n p old)
+      # At exhaustion the postcondition rules out an empty accumulator.
+      (fun (endEq : BCIdent V n z) (ok : post old) (P : Prop) (out : use P) =>
+        out old ok (fun (nz : BCDiff V old z) (S : V -> Prop) (h : S old) => h)
+          (fun (e : BCIdent V old z) => no (hit old) (e post ok))
+          (fun (e : BCIdent V old z) => no (DGOn V lit plus sat n p old) (e post ok))
+          (fun (I : V -> V -> Prop) (base : forall (q : V), I z q)
+            (step : forall (a b : V), BCDiff V a z -> (hit b -> BCIdent V b old) ->
+              I (sat a (lit bvOne)) (plus b (lit bpSpaceWord)) -> I a b) =>
+            endEq (fun (a : V) => I a p -> I n p) (fun (h : I n p) => h) (base p)))
+      # A miss extends both trajectory proofs without changing the witness.
+      (fun (live : BCDiff V n z) (miss : BCNever (hit p)) (tail : inv k m t old)
+        (P : Prop) (out : use P) =>
+        tail P (fun (r : V) (ok : post r) (keep : BCDiff V old z -> BCIdent V old r)
+          (yes : BCIdent V old z -> hit r) (on : BCIdent V old z -> DGOn V lit plus sat m t r)
+          (unique : all r) => out r ok keep yes
+          (fun (e : BCIdent V old z) (I : V -> V -> Prop)
+            (here : forall (a b : V), BCDiff V a z -> BCIdent V b r -> I a b)
+            (skip : forall (a b : V), BCDiff V a z -> I (sat a (lit bvOne)) (plus b (lit bpSpaceWord)) -> I a b) =>
+            skip n p live (on e I here skip))
+          (fun (I : V -> V -> Prop) (base : forall (q : V), I z q)
+            (step : forall (a b : V), BCDiff V a z -> (hit b -> BCIdent V b r) ->
+              I (sat a (lit bvOne)) (plus b (lit bpSpaceWord)) -> I a b) =>
+            step n p live (miss (BCIdent V p r)) (unique I base step))))
+      # The suffix preserves the nonzero address taken here.
+      (fun (live : BCDiff V n z) (matchP : hit p) (empty : BCIdent V old z)
+        (nz : BCDiff V p z) (tail : inv k m t p) (P : Prop) (out : use P) =>
+        tail P (fun (r : V) (ok : post r) (keep : BCDiff V p z -> BCIdent V p r)
+          (yes : BCIdent V p z -> hit r) (on : BCIdent V p z -> DGOn V lit plus sat m t r)
+          (unique : all r) =>
+          let same := keep nz;
+          out r ok (fun (d : BCDiff V old z) => d (BCIdent V old r) empty)
+            (fun (e : BCIdent V old z) => same hit matchP)
+            (fun (e : BCIdent V old z) (I : V -> V -> Prop)
+              (here : forall (a b : V), BCDiff V a z -> BCIdent V b r -> I a b)
+              (skip : forall (a b : V), BCDiff V a z -> I (sat a (lit bvOne)) (plus b (lit bpSpaceWord)) -> I a b) =>
+              here n p live same)
+            (fun (I : V -> V -> Prop) (base : forall (q : V), I z q)
+              (step : forall (a b : V), BCDiff V a z -> (hit b -> BCIdent V b r) ->
+                I (sat a (lit bvOne)) (plus b (lit bpSpaceWord)) -> I a b) =>
+              step n p live (fun (h : hit p) => same) (unique I base step)))))

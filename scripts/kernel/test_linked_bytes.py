@@ -357,6 +357,26 @@ class LinkedBytes(unittest.TestCase):
                   ('BindRememberFlow', 'use_bgKeep (lit boRightWord)', 'use_bgKeep (lit boEndWord)'))
         challenge('boLinkedRule', ('BindJoinRule', 'show producer proof report', 'show producer a report'))
 
+    def test_graft_implementation(self):
+        # A shape-preserving re-pin must not rescue the wrong argument,
+        # a false hit on the lookup key, or a bypass of the last guard.
+        challenge = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchFlow_dgName', 'ArchFlow_dgName_loop', 'ArchFlow_dgName_next',
+            'ArchFlow_dgTerms', 'ArchLaw_dgLookup', 'ArchLaw_dgRoute'])
+        wrong = ('BindExports', 'bgApply f a b g', 'bgApply f a a g')
+        challenge('ArchFlow_dgTerms', wrong)
+        challenge('dgRoute', wrong,
+                  ('BindGraftFlow', 'use_bgApply v_f1 v_a4 v_b7', 'use_bgApply v_f1 v_a4 v_a4'))
+        challenge('dgVisitLaw', ('BindExports', 'if k != key goto next', 'if k != k goto next'),
+                  ('BindGraftFlow', 'eq v_k11 in_key', 'eq v_k11 v_k11'))
+        challenge('dgVisitLaw', ('BindExports', 'if found != 0 goto bad', 'if p != 0 goto bad'),
+                  ('BindGraftFlow', 'eq in_found (lit bvZero)', 'eq in_p (lit bvZero)'))
+        challenge('dgSearch', ('BindExports', 'key = call bkWord name len', 'key = call bkWord name name'),
+                  ('BindGraftFlow', 'use_bkWord in_name in_len', 'use_bkWord in_name in_name'))
+        final = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bgEndLaw'])
+        final('bgEndLaw', ('BindFinal', 'if proof != 0 goto done', 'if ok != 0 goto done'),
+              ('BindFinalFlow', 'eq v_proof10 (lit bvZero)', 'eq v_ok8 (lit bvZero)'))
+
     def test_joint_implementation(self):
         # The result must be the closed application of the three actual
         # proofs. A correct local check of the wrong term is insufficient.
@@ -2056,6 +2076,26 @@ os.execv(form, args)
                 proxy = self.interpose(root=root + '.form', file=module + '.form', edits=[(old, new)])
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
+
+    def test_grammar_conclusion(self):
+        # Every individual term checks. The final syntax application
+        # must nevertheless have the promised exact conclusion.
+        proxy = self.interpose(root='RecheckTerms.form', file='BindTermReceipt.form', control=True,
+                               edits=[('DTProject -> DDBound -> DTComplete',
+                                       'DTProject -> DDBound -> ((fun (T : Prop) => T) DTComplete)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked dtClose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_ambiguous_global(self):
+        # A second, genuinely well-typed declaration of the same name
+        # in an independent job must not silently win or lose a lookup.
+        start = 'def EndorsedHost : Prop :='
+        proxy = self.interpose(root='RecheckHost.form', file='RecheckHost.form', control=True,
+                               edits=[(start, 'def dtClose : Type := Prop\n' + start)])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked dtClose by term', (self.work / 'control').read_text().splitlines())
 
     def test_complete_conclusion(self):
         # The source elaborates and each provider checks. Only the exact

@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-152 `law` proofs, including properties of **those same definitions**.
+155 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -960,11 +960,12 @@ and preservation of live ticket fields by unrelated operations.
 the same receipt with the frame operation fixed to `bvInspect`. It derives
 scope and typing at **every** declaration index. The publication and
 receipt proofs exceed the single-frame limit together. To connect them,
-the binder builds two applications after draining the queue. Both
+the binder checks these applications after draining the queue. All
 must check before it can report success:
 
     bgCompose byChecks bvCollected : BGComplete
     boCompose (bgCompose byChecks bvCollected) boReport : BOEndToEnd
+    dtClose dtProject ddBound : DTComplete
 
 [bgCompose](../scripts/kernel/machine/BindComplete.form)
 transfers the receipt result to the saved source in each of the 17 review
@@ -1277,6 +1278,23 @@ and local bindings, left-associated application, parameter groups,
 word-literal construction and interning. The induction is universal in
 the predicate closed under the [grammar](../scripts/kernel/machine/BindTermGrammar.form).
 `test_grammar` checks wrong operands in the derivation and its assembly.
+
+The [third application](../scripts/kernel/machine/BindExports.form) closes
+this implication with `ddBound` from the Libraries review. It scans the
+permanent node pool for each of the five exact names, rather than using
+the transient table of the last frame. Repeated imports of the same
+interned declaration are one node. A different commit with the same
+name, a missing name, a wrong declaration kind or an inexact conclusion
+is fatal. [dgCurrent](../scripts/kernel/machine/BindGraftCurrent.form)
+derives the two prior judgments and the typed application on the same
+successful `bgFinish` path. [Its witnesses](../scripts/kernel/machine/BindGraftFact.form)
+include the actual proof pointer, the key's byte chain, and uniqueness
+for the search count **at that call**. It uses the static name buffers,
+field separation from intervening stores and the same allocation and
+trial conditions as the other applications. `test_graft_implementation`
+changes operands and their pinned plans together. `test_grammar_conclusion`
+supplies a definitionally equal but structurally changed implication;
+`test_ambiguous_global` introduces a second well-typed `dtClose`.
 
 The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
 for indexing, memory and I/O. Its primitives are increment, zero and

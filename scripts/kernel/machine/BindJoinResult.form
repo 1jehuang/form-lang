@@ -2,11 +2,24 @@ import BindJoinShape
 import BindOuterHeap
 import BindTrial
 import BindCalculus
+import BindGraftRead
 
-# Return is the reply of the inlined body. This is independent of which
-# observation (success, failure, or a particular result) the caller uses.
-def bgObserved (V : Type1) (r : BVPost V) (v : V) : Prop :=
-  forall (post : V -> Prop), post v -> r post
+# The five literal addresses and the byte image are fixed for the
+# entire call. They feed the three operands and the two type indices
+# of a single observed return, using the same trial and allocation
+# interpreters as both of the earlier applications.
+def dgReceipt (V : Type1) (lit : W64 -> V) (heap : V -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (proof : V) : Prop :=
+  let load := fun (q i : V) => heap (plus q i);
+  let make := BGMake V lit heap plus sat less keep;
+  let thm := bgTypeRun V lit plus load;
+  let body := bgBodyRun V lit plus load;
+  let check := VRCheck V lit load plus sat less keep;
+  let shape := fun (f a b c g : V) => bgObserved V (bgShapeRun V lit plus thm body make f a b c g);
+  let apply := fun (f a b g : V) => bgObserved V (bgApplyRun V lit plus make check f a b g);
+  forall (P : Prop), (forall (byte : V -> V -> V) (used pool fn left right clause target : V),
+    bgObserved V (dgTermsRun V lit plus (dgRead V lit heap plus sat byte less keep used pool)
+      shape apply fn left right clause target) proof -> P) -> P
 
 def bgFinishRun (V : Type1) (lit : W64 -> V) (heap : V -> V) (plus sat : V -> V -> V)
     (less : V -> V -> Prop) (keep : V -> Prop) (book : V) : BVPost V :=
@@ -19,7 +32,8 @@ def bgFinishRun (V : Type1) (lit : W64 -> V) (heap : V -> V) (plus sat : V -> V 
   let outer := fun (f a b c g : V) => bgObserved V (boShapeRun V lit plus thm body make f a b c g);
   bgEndRun V lit plus load
     (fun (f a b c g : V) => bgObserved V (bgShapeRun V lit plus thm body make f a b c g))
-    (fun (f a b g : V) => bgObserved V (boRequireRun V lit plus load apply outer book f a b g)) book
+    (fun (f a b g : V) => bgObserved V (boRequireRun V lit plus load apply outer book f a b g))
+    (dgReceipt V lit heap plus sat less keep) book
 
 # Type validity and the entire application spine must coexist in the
 # same trial image. A pair of unrelated valid premises cannot suffice.
