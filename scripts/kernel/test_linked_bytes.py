@@ -112,8 +112,8 @@ class LinkedBytes(unittest.TestCase):
             ('BindFrameLaw', 'BindFramesFlow', 'use_bkAccept v_role0 at_bkTable',
              'use_bkAccept v_role0 at_bkBytes', 'bkFrameLaw'),
             ('BindReportLaw', 'BindRoleFlow', 'eq v_c23 v_d24', 'eq v_c23 v_c23', 'bkReportLaw'),
-            ('BindLabelLaw', 'BindLabelsFlow', 'eq v_same21 (lit bvZero)',
-             'eq v_same21 v_same21', 'bkLabelLaw'),
+            ('BindLabelLaw', 'BindLabelsFlow', 'eq v_same24 (lit bvZero)',
+             'eq v_same24 v_same24', 'bkLabelLaw'),
             ('BindKeepLaw', 'BindRootsFlow', 'eq v_old3 v_ref0', 'eq v_old3 v_old3', 'bkKeepLaw'),
             ('BindNodesLaw', 'BindNodesFlow', 'eq v_x17 in_tag', 'eq v_x17 v_x17', 'bkNodeLaw'),
             ('BindTapeLaw', 'BindTapeFlow', 'lt in_depth in_arg', 'lt in_arg in_depth', 'bkTapeScope'),
@@ -475,6 +475,21 @@ class LinkedBytes(unittest.TestCase):
         deliver('beDelivered', ('BindDelivered', 'n a r h written done', 'n u r h written done'))
         write = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_beWrite'])
         write('beWrite', ('BindSentBytes', 'ih (plus a n) (sat r n)', 'ih (plus a r) (sat r n)'))
+
+    def test_current_lookup(self):
+        # Re-pin both the implementation and the derived plan. A stale
+        # index, even a matching name, is not a row of this receipt.
+        challenge = self.admitted_binder(self.proof_order('BindLabels'), [
+            'ArchFlow_bkLookup_loop', 'ArchLaw_bkLabelLaw', 'ArchLaw_bhLive'])
+        limit = ('BindLabels', 'if i >= bound goto bad', 'if n >= bound goto bad')
+        challenge('ArchFlow_bkLookup_loop', limit)
+        challenge('bkLabelLaw', limit, ('BindLabelsFlow', 'lt v_i17 v_bound19', 'lt in_n v_bound19'))
+        challenge('bhcReport', ('BindLabels', 'store64 p count', 'store64 p stop'),
+                  ('BindLabelsFlow', 'write64 at_bklBound (lit bvZero) v_count31',
+                   'write64 at_bklBound (lit bvZero) in_stop'))
+        challenge('bhSelect', ('BindSelection', 'table count layout rows i inside',
+                               'table count layout rows n inside'))
+        challenge('bhLive', ('BindCurrent', 'count p ref layout rows', 'count ref p layout rows'))
 
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [

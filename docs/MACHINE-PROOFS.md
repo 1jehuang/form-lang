@@ -1012,6 +1012,19 @@ reader invocation and trial decision for the saved name in this job.
 Checking the last declaration or type-checking an example cannot produce
 that evidence.
 
+A hash link is not proof that the selected row is one of these
+judgments. `bkLabels` writes this receipt’s actual count, and `bkLookup`
+checks the index against that count before reading a candidate row.
+[bhLive](../scripts/kernel/machine/BindCurrent.form) derives the bound
+from the store, under preservation of that field until the lookup.
+[bhSelect](../scripts/kernel/machine/BindSelection.form) follows the
+name scan and arbitrary collision chains to a matching length, bytes,
+table position and typed declaration at the returned reference. This
+requires neither a collision-free hash nor trusted initial bucket
+contents. It is a partial-correctness result, not a claim of safe
+termination on arbitrary corrupt pointers. `test_current_lookup`
+changes the count, the bound check and the row used in the proof.
+
 The [applied proof](../scripts/kernel/machine/BindComplete.form) supplies
 the [reader](../scripts/kernel/machine/BindReader.form) itself, not a
 contract saying a subparser got the right answer. Its 131 slots are the
