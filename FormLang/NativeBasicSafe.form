@@ -6,8 +6,8 @@ import FrontArith
 # and the basic native word encoder. Lean's Resource.memoryEnd (0x1000000) is
 # fslEnd = 2^24 and Lean's 0x1200 is fslLo.
 # Ported: run_ok, read_safe, double_ok/double_safe, field_ok, fields_ok,
-# emitChunk_ok/straight/safe (chunk written ncChunk b fs), emitChunks_ok.
-# OPEN: dispatch_safe (per-opcode path obligations), next commit.
+# emitChunk_ok/straight/safe (chunk written ncChunk b fs), emitChunks_ok,
+# dispatch_safe (all supported opcodes, via per-template word bounds).
 
 # brun (NativeRuntime) agrees with fmRun (FrontMachine) on every statement.
 def nbSE : Nat -> Prop := fun (n : Nat) => forall (x y : MSt), Eq MSt (nrSel n x y) (pick MSt (isZero n) x y)
@@ -242,3 +242,241 @@ theorem nb_ex_read : FslRun readStmt nbExS (brun readStmt nbExS) := read_safe nb
 def nbExZ : MSt := mst (fun (r : Nat) => zero) (fun (a : Nat) => zero)
 theorem nb_ex_field : fslOK (neFieldS three one five) nbExZ := field_ok three one five nbExZ (eq_refl no)
   (le_trans (succ (add zero (mul (add zero five) (pow2 one)))) (natPow two four) fslW decide (fa_pow_le four fsN64 decide))
+
+# ---------------------------------------------------------------------------
+# dispatch_safe arithmetic: every template word is below 2^64. Values stay
+# symbolic (pow2 bounds); concrete numerals stay small.
+def nbP : Nat := pow2 (add nc20 nTwelve)
+theorem nb_p2le (a b : Nat) (h : Le a b) : Le (pow2 a) (pow2 b) :=
+  @eq_subst Nat (add a (natSub b a)) b (fun (z : Nat) => Le (pow2 a) (pow2 z))
+    (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b h))
+    (pow2_mono a (natSub b a))
+theorem nb_mul_l (p x y : Nat) (h : Le x y) : Le (mul p x) (mul p y) :=
+  @eq_subst Nat (mul y p) (mul p y) (fun (z : Nat) => Le (mul p x) z) (x64_mul_comm y p)
+    (@eq_subst Nat (mul x p) (mul p x) (fun (z : Nat) => Le z (mul y p)) (x64_mul_comm x p) (mul_le_mul_r p x y h))
+theorem nb_term (x b sh : Nat) (hx : Le (add x b) (pow2 nTwelve)) (hs : Le sh nc20) : Le (mul (pow2 sh) (add x b)) nbP :=
+  le_trans (mul (pow2 sh) (add x b)) (mul (pow2 sh) (pow2 nTwelve)) nbP (nb_mul_l (pow2 sh) (add x b) (pow2 nTwelve) hx)
+    (@eq_subst Nat (pow2 (add sh nTwelve)) (mul (pow2 sh) (pow2 nTwelve)) (fun (z : Nat) => Le z nbP) (pow2_add sh nTwelve)
+      (nb_p2le (add sh nTwelve) (add nc20 nTwelve) (add_le_add sh nc20 nTwelve nTwelve hs (le_refl nTwelve))))
+theorem nb_pow_nat : forall (k : Nat), Eq Nat (pow2 k) (natPow two k) :=
+  natInd (fun (k : Nat) => Eq Nat (pow2 k) (natPow two k)) (eq_refl one)
+    (fun (k : Nat) (ih : Eq Nat (pow2 k) (natPow two k)) =>
+      @eq_trans Nat (add (pow2 k) (pow2 k)) (add (natPow two k) (natPow two k)) (mul (natPow two k) two)
+        (ne_add_cong (pow2 k) (natPow two k) (pow2 k) (natPow two k) ih ih)
+        (@eq_symm Nat (mul (natPow two k) two) (add (natPow two k) (natPow two k)) (fa_dbl (natPow two k))))
+theorem nb_p4_w : Le (mul nbP four) fslW :=
+  @eq_subst Nat (pow2 (add (add nc20 nTwelve) two)) (mul nbP four) (fun (z : Nat) => Le z fslW) (pow2_add (add nc20 nTwelve) two)
+    (@eq_subst Nat (pow2 fsN64) fslW (fun (z : Nat) => Le (pow2 (add (add nc20 nTwelve) two)) z) (nb_pow_nat fsN64)
+      (nb_p2le (add (add nc20 nTwelve) two) fsN64 decide))
+
+# Field values: each field (src + bias) * 2^shift with src + bias <= 2^12 and shift <= 20.
+def nbLen : NeFL -> Nat := neFLRec (fun (l : NeFL) => Nat) zero (fun (f : NeField) (t : NeFL) (r : Nat) => succ r)
+def nbFit : MSt -> NeFL -> Prop := fun (s : MSt) => neFLRec (fun (l : NeFL) => Prop) Truth
+  (fun (f : NeField) (t : NeFL) (r : Prop) => And (neFdRec (fun (x : NeField) => Prop) (fun (src shift bias : Nat) => And (Le (add (sregs s src) bias) (pow2 nTwelve)) (Le shift nc20)) f) r)
+def nbVL : MSt -> NeFL -> Prop := fun (s : MSt) (fs : NeFL) => nbFit s fs -> Le (neValue s fs) (mul nbP (nbLen fs))
+theorem nb_val (s : MSt) : forall (fs : NeFL), nbVL s fs :=
+  neFLInd (nbVL s) (fun (h : Truth) => le_refl zero)
+    (fun (f : NeField) (t : NeFL) (ih : nbVL s t) => neFdInd (fun (x : NeField) => nbVL s (neCons x t))
+      (fun (r sh b : Nat) (h : And (And (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20)) (nbFit s t)) =>
+        @eq_subst Nat (add nbP (mul nbP (nbLen t))) (mul nbP (succ (nbLen t))) (fun (z : Nat) => Le (neValue s (neCons (neFd r sh b) t)) z)
+          (add_comm nbP (mul nbP (nbLen t)))
+          (add_le_add (mul (pow2 sh) (add (sregs s r) b)) nbP (neValue s t) (mul nbP (nbLen t))
+            (nb_term (sregs s r) b sh
+              (@and_left (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20) (@and_left (And (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20)) (nbFit s t) h))
+              (@and_right (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20) (@and_left (And (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20)) (nbFit s t) h)))
+            (ih (@and_right (And (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20)) (nbFit s t) h)))) f)
+theorem nb_mul_succ (p n : Nat) : Eq Nat (add (mul p n) p) (mul p (succ n)) := eq_refl (mul p (succ n))
+theorem nb_m4 : Eq Nat (add nbP (mul nbP three)) (mul nbP four) :=
+  @eq_trans Nat (add nbP (mul nbP three)) (add (mul nbP three) nbP) (mul nbP four) (add_comm nbP (mul nbP three)) (nb_mul_succ nbP three)
+theorem nb_w1 (b V n : Nat) (hb : Lt b nbP) (hV : Le V (mul nbP n)) (hn : Le n three) : Le (add (succ b) V) (add nbP (mul nbP three)) :=
+  add_le_add (succ b) nbP V (mul nbP three) hb (le_trans V (mul nbP n) (mul nbP three) hV (nb_mul_l nbP n three hn))
+theorem nb_word (b V n : Nat) (hb : Lt b nbP) (hV : Le V (mul nbP n)) (hn : Le n three) : Lt (add b V) fslW :=
+  le_trans (succ (add b V)) (mul nbP four) fslW
+    (@eq_subst Nat (add (succ b) V) (succ (add b V)) (fun (z : Nat) => Le z (mul nbP four)) (succ_add V b)
+      (@eq_subst Nat (add nbP (mul nbP three)) (mul nbP four) (fun (z : Nat) => Le (add (succ b) V) z) nb_m4 (nb_w1 b V n hb hV hn)))
+    nb_p4_w
+
+# Hex template bases: digits below 16 give ncHex l < 2^(4 len).
+def nbDig : NList -> Bit := listRec (fun (l : NList) => Bit) yes (fun (h : Nat) (t : NList) (r : Bit) => andB (leb (succ h) nSixteen) r)
+def nbHX : NList -> Prop := fun (l : NList) => Holds (nbDig l) -> Lt (ncHex l) (pow2 (mul four (nrWLen l)))
+theorem nb_hex_step (d x : Nat) (Q : Nat) (hd : Le (succ d) nSixteen) (ih : Le (succ x) Q) : Le (succ (add d (mul nSixteen x))) (mul Q nSixteen) :=
+  @eq_subst Nat (add (succ d) (mul nSixteen x)) (succ (add d (mul nSixteen x))) (fun (z : Nat) => Le z (mul Q nSixteen)) (succ_add (mul nSixteen x) d)
+    (le_trans (add (succ d) (mul nSixteen x)) (mul nSixteen (succ x)) (mul Q nSixteen)
+      (@eq_subst Nat (add (mul nSixteen x) nSixteen) (mul nSixteen (succ x)) (fun (z : Nat) => Le (add (succ d) (mul nSixteen x)) z) (nb_mul_succ nSixteen x)
+        (@eq_subst Nat (add nSixteen (mul nSixteen x)) (add (mul nSixteen x) nSixteen) (fun (z : Nat) => Le (add (succ d) (mul nSixteen x)) z) (add_comm nSixteen (mul nSixteen x))
+          (add_le_add (succ d) nSixteen (mul nSixteen x) (mul nSixteen x) hd (le_refl (mul nSixteen x)))))
+      (@eq_subst Nat (mul nSixteen Q) (mul Q nSixteen) (fun (z : Nat) => Le (mul nSixteen (succ x)) z) (x64_mul_comm nSixteen Q) (nb_mul_l nSixteen (succ x) Q ih)))
+theorem nb_hex : forall (l : NList), nbHX l :=
+  nrListInd nbHX (fun (h : Holds yes) => le_refl one)
+    (fun (d : Nat) (t : NList) (ih : nbHX t) (h : Holds (andB (leb (succ d) nSixteen) (nbDig t))) =>
+      @eq_subst Nat (mul (pow2 (mul four (nrWLen t))) (pow2 four)) (pow2 (add (mul four (nrWLen t)) four)) (fun (z : Nat) => Le (succ (add d (mul nSixteen (ncHex t)))) z)
+        (@eq_symm Nat (pow2 (add (mul four (nrWLen t)) four)) (mul (pow2 (mul four (nrWLen t))) (pow2 four)) (pow2_add (mul four (nrWLen t)) four))
+        (nb_hex_step d (ncHex t) (pow2 (mul four (nrWLen t))) (andB_left (leb (succ d) nSixteen) (nbDig t) h) (ih (andB_right (leb (succ d) nSixteen) (nbDig t) h))))
+theorem nb_base (l : NList) (hd : Holds (nbDig l)) (hl : Le (mul four (nrWLen l)) (add nc20 nTwelve)) : Lt (ncHex l) nbP :=
+  le_trans (succ (ncHex l)) (pow2 (mul four (nrWLen l))) nbP (nb_hex l hd) (nb_p2le (mul four (nrWLen l)) (add nc20 nTwelve) hl)
+
+# Template fields read registers 4..6 with bias <= 5 and shift <= 20.
+def nbShB : NeFL -> Bit := neFLRec (fun (l : NeFL) => Bit) yes
+  (fun (f : NeField) (t : NeFL) (r : Bit) => andB (neFdRec (fun (x : NeField) => Bit) (fun (src shift bias : Nat) => andB (nrInB src) (andB (leb bias five) (leb shift nc20))) f) r)
+def nbRB : MSt -> Prop := fun (s : MSt) => forall (r : Nat), nrIn r -> Le (sregs s r) nc2047
+theorem nb_2052 : Le (add nc2047 five) (pow2 nTwelve) := decide
+def nbFT : MSt -> NeFL -> Prop := fun (s : MSt) (fs : NeFL) => Holds (nbShB fs) -> nbFit s fs
+theorem nb_fit (s : MSt) (hreg : nbRB s) : forall (fs : NeFL), nbFT s fs :=
+  neFLInd (nbFT s) (fun (h : Holds yes) => fslTrue)
+    (fun (f : NeField) (t : NeFL) (ih : nbFT s t) => neFdInd (fun (x : NeField) => nbFT s (neCons x t))
+      (fun (r sh b : Nat) (h : Holds (andB (andB (nrInB r) (andB (leb b five) (leb sh nc20))) (nbShB t))) =>
+        @and_intro (And (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20)) (nbFit s t)
+          (@and_intro (Le (add (sregs s r) b) (pow2 nTwelve)) (Le sh nc20)
+            (le_trans (add (sregs s r) b) (add nc2047 five) (pow2 nTwelve)
+              (add_le_add (sregs s r) nc2047 b five (hreg r (nr_in_of r (andB_left (nrInB r) (andB (leb b five) (leb sh nc20)) (andB_left (andB (nrInB r) (andB (leb b five) (leb sh nc20))) (nbShB t) h))))
+                (andB_left (leb b five) (leb sh nc20) (andB_right (nrInB r) (andB (leb b five) (leb sh nc20)) (andB_left (andB (nrInB r) (andB (leb b five) (leb sh nc20))) (nbShB t) h))))
+              nb_2052)
+            (andB_right (leb b five) (leb sh nc20) (andB_right (nrInB r) (andB (leb b five) (leb sh nc20)) (andB_left (andB (nrInB r) (andB (leb b five) (leb sh nc20))) (nbShB t) h))))
+          (ih (andB_right (andB (nrInB r) (andB (leb b five) (leb sh nc20))) (nbShB t) h))) f)
+theorem nb_cw (s : MSt) (hreg : nbRB s) (l : NList) (fs : NeFL) (hd : Holds (nbDig l)) (hl : Le (mul four (nrWLen l)) (add nc20 nTwelve))
+    (hsh : Holds (nbShB fs)) (hn : Le (nbLen fs) three) : Lt (add (ncHex l) (neValue s fs)) fslW :=
+  nb_word (ncHex l) (neValue s fs) (nbLen fs) (nb_base l hd hl) (nb_val s fs (nb_fit s hreg fs hsh)) hn
+theorem nb_bd_li (s : MSt) (hreg : nbRB s) : nbBelow (ncEncoded s ncLiChunks) :=
+  (@and_intro (Lt (add (ncHex (cons three (cons one nil))) (neValue s (ncF four seven five (ncF five nc20 zero neNil)))) fslW) Truth (nb_cw s hreg (cons three (cons one nil)) (ncF four seven five (ncF five nc20 zero neNil)) (eq_refl yes) decide (eq_refl yes) decide) fslTrue)
+theorem nb_bd_add (s : MSt) (hreg : nbRB s) : nbBelow (ncEncoded s ncAddChunks) :=
+  (@and_intro (Lt (add (ncHex (cons three (cons three nil))) (neValue s (ncF four seven five (ncF five nc15 five (ncF six nc20 five neNil))))) fslW) Truth (nb_cw s hreg (cons three (cons three nil)) (ncF four seven five (ncF five nc15 five (ncF six nc20 five neNil))) (eq_refl yes) decide (eq_refl yes) decide) fslTrue)
+theorem nb_bd_sub (s : MSt) (hreg : nbRB s) : nbBelow (ncEncoded s ncSubChunks) :=
+  (@and_intro (Lt (add (ncHex (cons three (cons three (cons two (cons three nil))))) (neValue s (ncF five nc15 five (ncF six nc20 five neNil)))) fslW) (nbBelow (ncEncoded s (ncCons (ncChunk (ncHex (cons three (cons three (cons zero (cons zero (cons zero (cons zero (cons zero (cons four nil))))))))) (ncF four seven five (ncF five nc15 five (ncF six nc20 five neNil)))) (ncCons (ncChunk (ncHex (cons three (cons one (cons two (cons zero (cons two (cons nFifteen (cons nFifteen (cons nFifteen nil))))))))) neNil) (ncOne (ncChunk (ncHex (cons three (cons three (cons zero (cons seven (cons zero (cons four nil))))))) (ncF four seven five (ncF four nc15 five neNil)))))))) (nb_cw s hreg (cons three (cons three (cons two (cons three nil)))) (ncF five nc15 five (ncF six nc20 five neNil)) (eq_refl yes) decide (eq_refl yes) decide)
+    (@and_intro (Lt (add (ncHex (cons three (cons three (cons zero (cons zero (cons zero (cons zero (cons zero (cons four nil))))))))) (neValue s (ncF four seven five (ncF five nc15 five (ncF six nc20 five neNil))))) fslW) (nbBelow (ncEncoded s (ncCons (ncChunk (ncHex (cons three (cons one (cons two (cons zero (cons two (cons nFifteen (cons nFifteen (cons nFifteen nil))))))))) neNil) (ncOne (ncChunk (ncHex (cons three (cons three (cons zero (cons seven (cons zero (cons four nil))))))) (ncF four seven five (ncF four nc15 five neNil))))))) (nb_cw s hreg (cons three (cons three (cons zero (cons zero (cons zero (cons zero (cons zero (cons four nil)))))))) (ncF four seven five (ncF five nc15 five (ncF six nc20 five neNil))) (eq_refl yes) decide (eq_refl yes) decide)
+    (@and_intro (Lt (add (ncHex (cons three (cons one (cons two (cons zero (cons two (cons nFifteen (cons nFifteen (cons nFifteen nil))))))))) (neValue s neNil)) fslW) (nbBelow (ncEncoded s (ncOne (ncChunk (ncHex (cons three (cons three (cons zero (cons seven (cons zero (cons four nil))))))) (ncF four seven five (ncF four nc15 five neNil)))))) (nb_cw s hreg (cons three (cons one (cons two (cons zero (cons two (cons nFifteen (cons nFifteen (cons nFifteen nil)))))))) neNil (eq_refl yes) decide (eq_refl yes) decide)
+    (@and_intro (Lt (add (ncHex (cons three (cons three (cons zero (cons seven (cons zero (cons four nil))))))) (neValue s (ncF four seven five (ncF four nc15 five neNil)))) fslW) Truth (nb_cw s hreg (cons three (cons three (cons zero (cons seven (cons zero (cons four nil)))))) (ncF four seven five (ncF four nc15 five neNil)) (eq_refl yes) decide (eq_refl yes) decide) fslTrue))))
+theorem nb_bd_ld (s : MSt) (hreg : nbRB s) : nbBelow (ncEncoded s ncLdChunks) :=
+  (@and_intro (Lt (add (ncHex (cons three (cons one (cons two (cons one (cons zero (cons three nil))))))) (neValue s (ncF five nc15 five neNil))) fslW) (nbBelow (ncEncoded s (ncCons (ncChunk (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) neNil) (ncOne (ncChunk (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (ncF four seven five neNil)))))) (nb_cw s hreg (cons three (cons one (cons two (cons one (cons zero (cons three nil)))))) (ncF five nc15 five neNil) (eq_refl yes) decide (eq_refl yes) decide)
+    (@and_intro (Lt (add (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) (neValue s neNil)) fslW) (nbBelow (ncEncoded s (ncOne (ncChunk (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (ncF four seven five neNil))))) (nb_cw s hreg (cons three (cons three (cons two (cons zero (cons two (cons three nil)))))) neNil (eq_refl yes) decide (eq_refl yes) decide)
+    (@and_intro (Lt (add (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (neValue s (ncF four seven five neNil))) fslW) Truth (nb_cw s hreg (cons three (cons zero (cons zero (cons three (cons two nil))))) (ncF four seven five neNil) (eq_refl yes) decide (eq_refl yes) decide) fslTrue)))
+theorem nb_bd_st (s : MSt) (hreg : nbRB s) : nbBelow (ncEncoded s ncStChunks) :=
+  (@and_intro (Lt (add (ncHex (cons three (cons one (cons two (cons one (cons zero (cons three nil))))))) (neValue s (ncF four nc15 five neNil))) fslW) (nbBelow (ncEncoded s (ncCons (ncChunk (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) neNil) (ncOne (ncChunk (ncHex (cons three (cons two (cons zero (cons three (cons two nil)))))) (ncF five nc20 five neNil)))))) (nb_cw s hreg (cons three (cons one (cons two (cons one (cons zero (cons three nil)))))) (ncF four nc15 five neNil) (eq_refl yes) decide (eq_refl yes) decide)
+    (@and_intro (Lt (add (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) (neValue s neNil)) fslW) (nbBelow (ncEncoded s (ncOne (ncChunk (ncHex (cons three (cons two (cons zero (cons three (cons two nil)))))) (ncF five nc20 five neNil))))) (nb_cw s hreg (cons three (cons three (cons two (cons zero (cons two (cons three nil)))))) neNil (eq_refl yes) decide (eq_refl yes) decide)
+    (@and_intro (Lt (add (ncHex (cons three (cons two (cons zero (cons three (cons two nil)))))) (neValue s (ncF five nc20 five neNil))) fslW) Truth (nb_cw s hreg (cons three (cons two (cons zero (cons three (cons two nil))))) (ncF five nc20 five neNil) (eq_refl yes) decide (eq_refl yes) decide) fslTrue)))
+theorem nb_bd_fe (s : MSt) (hreg : nbRB s) : nbBelow (ncEncoded s ncFenceChunks) :=
+  (@and_intro (Lt (add (ncHex (cons three (cons seven (cons zero (cons zero (cons zero (cons zero (cons two (cons one nil))))))))) (neValue s neNil)) fslW) Truth (nb_cw s hreg (cons three (cons seven (cons zero (cons zero (cons zero (cons zero (cons two (cons one nil)))))))) neNil (eq_refl yes) decide (eq_refl yes) decide) fslTrue)
+
+# ---------------------------------------------------------------------------
+# Selected-path obligations of the dispatcher.
+theorem ok_z (r : Nat) (a b : Stmt) (st : MSt) (h : Eq Nat (sregs st r) zero) (oa : fslOK a st) : fslOK (sifz r a b) st :=
+  @eq_subst Nat zero (sregs st r) (fun (n : Nat) => pick Prop (isZero n) (fslOK a st) (fslOK b st)) (@eq_symm Nat (sregs st r) zero h) oa
+theorem ok_nz (r : Nat) (a b : Stmt) (st : MSt) (k : Nat) (h : Eq Nat (sregs st r) (succ k)) (ob : fslOK b st) : fslOK (sifz r a b) st :=
+  @eq_subst Nat (succ k) (sregs st r) (fun (n : Nat) => pick Prop (isZero n) (fslOK a st) (fslOK b st)) (@eq_symm Nat (sregs st r) (succ k) h) ob
+theorem ok_both (r : Nat) (a b : Stmt) (st : MSt) (oa : fslOK a st) (ob : fslOK b st) : fslOK (sifz r a b) st :=
+  fa_pickP (fslOK a st) (fslOK b st) oa ob (isZero (sregs st r))
+theorem ok_rej (st : MSt) : fslOK rejectStmt st := nb_sq (sbasic (li nTwelve one)) (sbasic (li nTen zero)) st fslTrue fslTrue
+theorem ok_bounded (r L : Nat) (y : Stmt) (st : MSt) (oy : fslOK y (nrBs r L st)) : fslOK (boundedStmt r L y) st :=
+  nb_sq (sbasic (li fmNine (succ L))) (sseq (sbasic (isub eight fmNine r)) (sifz eight rejectStmt y)) st fslTrue
+    (nb_sq (sbasic (isub eight fmNine r)) (sifz eight rejectStmt y) (execB (li fmNine (succ L)) st) fslTrue
+      (ok_both eight rejectStmt y (nrBs r L st) (ok_rej (nrBs r L st)) oy))
+theorem ok_canon (r : Nat) (y : Stmt) (st : MSt) (oy : fslOK y st) : fslOK (canonicalStmt r y) st := ok_both r y rejectStmt st oy (ok_rej st)
+theorem ok_dec (k : Stmt) (st : MSt) (ok : fslOK k (nrD st)) : fslOK (nrDec k) st := nb_sq (sbasic (isub three three fmNine)) k st fslTrue ok
+
+# Leaf: the template's words are written safely from any prefix state.
+theorem nb_keep_in (r : Nat) (hi : nrIn r) : nrKeep r :=
+  hi (nrKeep r) (fun (e : Eq Nat r four) => @eq_subst Nat four r nrKeep (@eq_symm Nat r four e) nr_kp4)
+    (fun (e : Eq Nat r five) => @eq_subst Nat five r nrKeep (@eq_symm Nat r five e) nr_kp5)
+    (fun (e : Eq Nat r six) => @eq_subst Nat six r nrKeep (@eq_symm Nat r six e) nr_kp6)
+theorem nb_rb_tr (s u : MSt) (hp : nrPre s u) (hreg : nbRB s) : nbRB u :=
+  fun (r : Nat) (hi : nrIn r) => nr_le_tr s u r nc2047 (nb_keep_in r hi) hp (hreg r hi)
+def nbBD : NcCL -> Prop := fun (cs : NcCL) => forall (t : MSt), nbRB t -> nbBelow (ncEncoded t cs)
+theorem nb_leaf (s u : MSt) (cs : NcCL) (hc : Holds (nrCsB cs)) (hbd : nbBD cs) (hp : nrPre s u) (hreg : nbRB s)
+    (room : Le (add (sregs s two) (nrLen cs)) fslEnd) (base : Le fslLo (sregs s two)) : fslOK (emitChunksStmt cs) u :=
+  emitChunks_ok cs u (nr_cs_safe cs hc) (hbd u (nb_rb_tr s u hp hreg))
+    (@eq_subst Nat (sregs s two) (sregs u two) (fun (z : Nat) => Le (add z (nrLen cs)) fslEnd) (@eq_symm Nat (sregs u two) (sregs s two) (nr_pre_r s u hp two nr_kp2)) room)
+    (@eq_subst Nat (sregs s two) (sregs u two) (fun (z : Nat) => Le fslLo z) (@eq_symm Nat (sregs u two) (sregs s two) (nr_pre_r s u hp two nr_kp2)) base)
+def nbLF : NcCL -> MSt -> MSt -> Prop := fun (cs : NcCL) (s u : MSt) => forall (v : MSt), nrPre s v -> fslOK (emitChunksStmt cs) v
+theorem nb_lf (s : MSt) (cs : NcCL) (hc : Holds (nrCsB cs)) (hbd : nbBD cs) (hreg : nbRB s)
+    (room : Le (add (sregs s two) (nrLen cs)) fslEnd) (base : Le fslLo (sregs s two)) : nbLF cs s s :=
+  fun (v : MSt) (hp : nrPre s v) => nb_leaf s v cs hc hbd hp hreg room base
+theorem ok_three (s u : MSt) (cs : NcCL) (lf : nbLF cs s s) (hp : nrPre s u) : fslOK (threeStmt cs) u :=
+  ok_bounded four nc26 (boundedStmt five nc26 (boundedStmt six nc26 (emitChunksStmt cs))) u
+    (ok_bounded five nc26 (boundedStmt six nc26 (emitChunksStmt cs)) (nrBs four nc26 u)
+      (ok_bounded six nc26 (emitChunksStmt cs) (nrBs five nc26 (nrBs four nc26 u))
+        (lf (nrBs six nc26 (nrBs five nc26 (nrBs four nc26 u)))
+          (nr_pre_bs s (nrBs five nc26 (nrBs four nc26 u)) six nc26 (nr_pre_bs s (nrBs four nc26 u) five nc26 (nr_pre_bs s u four nc26 hp))))))
+theorem ok_two (s u : MSt) (cs : NcCL) (lf : nbLF cs s s) (hp : nrPre s u) : fslOK (twoStmt cs) u :=
+  ok_bounded four nc26 (boundedStmt five nc26 (canonicalStmt six (emitChunksStmt cs))) u
+    (ok_bounded five nc26 (canonicalStmt six (emitChunksStmt cs)) (nrBs four nc26 u)
+      (ok_canon six (emitChunksStmt cs) (nrBs five nc26 (nrBs four nc26 u))
+        (lf (nrBs five nc26 (nrBs four nc26 u)) (nr_pre_bs s (nrBs four nc26 u) five nc26 (nr_pre_bs s u four nc26 hp)))))
+theorem ok_li (s : MSt) (lf : nbLF ncLiChunks s s) : fslOK nrLiS s :=
+  ok_bounded four nc26 (boundedStmt five nc2047 (canonicalStmt six (emitChunksStmt ncLiChunks))) s
+    (ok_bounded five nc2047 (canonicalStmt six (emitChunksStmt ncLiChunks)) (nrBs four nc26 s)
+      (ok_canon six (emitChunksStmt ncLiChunks) (nrBs five nc2047 (nrBs four nc26 s))
+        (lf (nrBs five nc2047 (nrBs four nc26 s)) (nr_pre_bs s (nrBs four nc26 s) five nc2047 (nr_pre_bs s s four nc26 (nr_pre_refl s))))))
+theorem ok_fence (s u : MSt) (lf : nbLF ncFenceChunks s s) (hp : nrPre s u) : fslOK nrFenceS u :=
+  ok_canon four (canonicalStmt five (canonicalStmt six (emitChunksStmt ncFenceChunks))) u
+    (ok_canon five (canonicalStmt six (emitChunksStmt ncFenceChunks)) u (ok_canon six (emitChunksStmt ncFenceChunks) u (lf u hp)))
+theorem ok_path0 (s : MSt) (h : Eq Nat (sregs s three) zero) (g : fslOK nrLiS s) : fslOK dispatchStmt s :=
+  ok_z three nrLiS nrE0S s h g
+theorem ok_path1 (s : MSt) (h : Eq Nat (sregs s three) one) (g : fslOK (threeStmt ncAddChunks) (nrE1 s)) : fslOK dispatchStmt s :=
+  ok_nz three nrLiS nrE0S s zero h
+    (nb_sq (sbasic (li fmNine one)) (nrDec nrT1S) s fslTrue (ok_dec nrT1S (execB (li fmNine one) s) (ok_z three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s) (@eq_congr Nat Nat (sregs s three) one (fun (x : Nat) => (nrSub1 x)) h) g)))
+theorem ok_path2 (s : MSt) (h : Eq Nat (sregs s three) two) (g : fslOK (threeStmt ncSubChunks) (nrE2 s)) : fslOK dispatchStmt s :=
+  ok_nz three nrLiS nrE0S s one h
+    (nb_sq (sbasic (li fmNine one)) (nrDec nrT1S) s fslTrue (ok_dec nrT1S (execB (li fmNine one) s) (ok_nz three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s) zero (@eq_congr Nat Nat (sregs s three) two (fun (x : Nat) => (nrSub1 x)) h)
+    (ok_dec nrT2S (nrE1 s) (ok_z three (threeStmt ncSubChunks) (nrDec nrT3S) (nrE2 s) (@eq_congr Nat Nat (sregs s three) two (fun (x : Nat) => (nrSub1 (nrSub1 x))) h) g)))))
+theorem ok_path3 (s : MSt) (h : Eq Nat (sregs s three) three) (g : fslOK (twoStmt ncLdChunks) (nrE3 s)) : fslOK dispatchStmt s :=
+  ok_nz three nrLiS nrE0S s two h
+    (nb_sq (sbasic (li fmNine one)) (nrDec nrT1S) s fslTrue (ok_dec nrT1S (execB (li fmNine one) s) (ok_nz three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s) one (@eq_congr Nat Nat (sregs s three) three (fun (x : Nat) => (nrSub1 x)) h)
+    (ok_dec nrT2S (nrE1 s) (ok_nz three (threeStmt ncSubChunks) (nrDec nrT3S) (nrE2 s) zero (@eq_congr Nat Nat (sregs s three) three (fun (x : Nat) => (nrSub1 (nrSub1 x))) h)
+    (ok_dec nrT3S (nrE2 s) (ok_z three (twoStmt ncLdChunks) (nrDec nrT4S) (nrE3 s) (@eq_congr Nat Nat (sregs s three) three (fun (x : Nat) => (nrSub1 (nrSub1 (nrSub1 x)))) h) g)))))))
+theorem ok_path4 (s : MSt) (h : Eq Nat (sregs s three) four) (g : fslOK (twoStmt ncStChunks) (nrE4 s)) : fslOK dispatchStmt s :=
+  ok_nz three nrLiS nrE0S s three h
+    (nb_sq (sbasic (li fmNine one)) (nrDec nrT1S) s fslTrue (ok_dec nrT1S (execB (li fmNine one) s) (ok_nz three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s) two (@eq_congr Nat Nat (sregs s three) four (fun (x : Nat) => (nrSub1 x)) h)
+    (ok_dec nrT2S (nrE1 s) (ok_nz three (threeStmt ncSubChunks) (nrDec nrT3S) (nrE2 s) one (@eq_congr Nat Nat (sregs s three) four (fun (x : Nat) => (nrSub1 (nrSub1 x))) h)
+    (ok_dec nrT3S (nrE2 s) (ok_nz three (twoStmt ncLdChunks) (nrDec nrT4S) (nrE3 s) zero (@eq_congr Nat Nat (sregs s three) four (fun (x : Nat) => (nrSub1 (nrSub1 (nrSub1 x)))) h)
+    (ok_dec nrT4S (nrE3 s) (ok_z three (twoStmt ncStChunks) (nrDec nrT5S) (nrE4 s) (@eq_congr Nat Nat (sregs s three) four (fun (x : Nat) => (nrSub1 (nrSub1 (nrSub1 (nrSub1 x))))) h) g)))))))))
+theorem ok_path5 (s : MSt) (h : Eq Nat (sregs s three) five) (g : fslOK nrFenceS (nrE5 s)) : fslOK dispatchStmt s :=
+  ok_nz three nrLiS nrE0S s four h
+    (nb_sq (sbasic (li fmNine one)) (nrDec nrT1S) s fslTrue (ok_dec nrT1S (execB (li fmNine one) s) (ok_nz three (threeStmt ncAddChunks) (nrDec nrT2S) (nrE1 s) three (@eq_congr Nat Nat (sregs s three) five (fun (x : Nat) => (nrSub1 x)) h)
+    (ok_dec nrT2S (nrE1 s) (ok_nz three (threeStmt ncSubChunks) (nrDec nrT3S) (nrE2 s) two (@eq_congr Nat Nat (sregs s three) five (fun (x : Nat) => (nrSub1 (nrSub1 x))) h)
+    (ok_dec nrT3S (nrE2 s) (ok_nz three (twoStmt ncLdChunks) (nrDec nrT4S) (nrE3 s) one (@eq_congr Nat Nat (sregs s three) five (fun (x : Nat) => (nrSub1 (nrSub1 (nrSub1 x)))) h)
+    (ok_dec nrT4S (nrE3 s) (ok_nz three (twoStmt ncStChunks) (nrDec nrT5S) (nrE4 s) zero (@eq_congr Nat Nat (sregs s three) five (fun (x : Nat) => (nrSub1 (nrSub1 (nrSub1 (nrSub1 x))))) h)
+    (ok_dec nrT5S (nrE4 s) (ok_z three nrFenceS rejectStmt (nrE5 s) (@eq_congr Nat Nat (sregs s three) five (fun (x : Nat) => (nrSub1 (nrSub1 (nrSub1 (nrSub1 (nrSub1 x)))))) h) g)))))))))))
+
+# Lean dispatch_safe: the actual dispatch path runs safely given the opcode's
+# encoded operands and room for its own expansion (no scratch preconditions).
+theorem nb_26 : Le nc26 nc2047 := decide
+theorem nb_rb_i (s : MSt) (l4 : Le (sregs s four) nc2047) (l5 : Le (sregs s five) nc2047) (l6 : Le (sregs s six) nc2047) : nbRB s :=
+  fun (r : Nat) (hi : nrIn r) => hi (Le (sregs s r) nc2047)
+    (fun (e : Eq Nat r four) => @eq_subst Nat four r (fun (z : Nat) => Le (sregs s z) nc2047) (@eq_symm Nat r four e) l4)
+    (fun (e : Eq Nat r five) => @eq_subst Nat five r (fun (z : Nat) => Le (sregs s z) nc2047) (@eq_symm Nat r five e) l5)
+    (fun (e : Eq Nat r six) => @eq_subst Nat six r (fun (z : Nat) => Le (sregs s z) nc2047) (@eq_symm Nat r six e) l6)
+theorem nb_r26 (x y : Nat) (e : Eq Nat x y) (h : Le y nc26) : Le x nc2047 := nr_le_eq x y nc2047 e (le_trans y nc26 nc2047 h nb_26)
+theorem nb_r0 (x : Nat) (e : Eq Nat x zero) : Le x nc2047 := nr_le_eq x zero nc2047 e (le_zero nc2047)
+def nbDS : MSt -> Basic -> Prop := fun (s : MSt) (b : Basic) => ncSupported (ib b) -> nrReady (ib b) s ->
+  Le (add (sregs s two) (nrLen (ncChunks (ib b)))) fslEnd -> Le fslLo (sregs s two) -> fslOK dispatchStmt s
+theorem ds_li (s : MSt) (d : Nat) (n : Nat) : nbDS s (li d n) :=
+  fun (hb : And (ncLe26 d) (Lt n (succ nc2047))) (hr : nrReady (ib (li d n)) s) (room : Le (add (sregs s two) (nrLen ncLiChunks)) fslEnd) (base : Le fslLo (sregs s two)) =>
+    ok_path0 s (nr_rd3 (ib (li d n)) s hr) (ok_li s (nb_lf s ncLiChunks nr_tpl_li nb_bd_li (nb_rb_i s (nb_r26 (sregs s four) d (nr_rd4 (ib (li d n)) s hr) (@and_left (ncLe26 d) (Lt n (succ nc2047)) hb)) (nr_le_eq (sregs s five) n nc2047 (nr_rd5 (ib (li d n)) s hr) (@and_right (ncLe26 d) (Lt n (succ nc2047)) hb)) (nb_r0 (sregs s six) (nr_rd6 (ib (li d n)) s hr))) room base))
+theorem ds_iadd (s : MSt) (d : Nat) (a : Nat) (c : Nat) : nbDS s (iadd d a c) :=
+  fun (hb : And (ncLe26 d) (And (ncLe26 a) (ncLe26 c))) (hr : nrReady (ib (iadd d a c)) s) (room : Le (add (sregs s two) (nrLen ncAddChunks)) fslEnd) (base : Le fslLo (sregs s two)) =>
+    ok_path1 s (nr_rd3 (ib (iadd d a c)) s hr) (ok_three s (nrE1 s) ncAddChunks (nb_lf s ncAddChunks nr_tpl_add nb_bd_add (nb_rb_i s (nb_r26 (sregs s four) d (nr_rd4 (ib (iadd d a c)) s hr) (@and_left (ncLe26 d) (And (ncLe26 a) (ncLe26 c)) hb)) (nb_r26 (sregs s five) a (nr_rd5 (ib (iadd d a c)) s hr) (@and_left (ncLe26 a) (ncLe26 c) (@and_right (ncLe26 d) (And (ncLe26 a) (ncLe26 c)) hb))) (nb_r26 (sregs s six) c (nr_rd6 (ib (iadd d a c)) s hr) (@and_right (ncLe26 a) (ncLe26 c) (@and_right (ncLe26 d) (And (ncLe26 a) (ncLe26 c)) hb)))) room base) (nr_pre_e1 s))
+theorem ds_isub (s : MSt) (d : Nat) (a : Nat) (c : Nat) : nbDS s (isub d a c) :=
+  fun (hb : And (ncLe26 d) (And (ncLe26 a) (ncLe26 c))) (hr : nrReady (ib (isub d a c)) s) (room : Le (add (sregs s two) (nrLen ncSubChunks)) fslEnd) (base : Le fslLo (sregs s two)) =>
+    ok_path2 s (nr_rd3 (ib (isub d a c)) s hr) (ok_three s (nrE2 s) ncSubChunks (nb_lf s ncSubChunks nr_tpl_sub nb_bd_sub (nb_rb_i s (nb_r26 (sregs s four) d (nr_rd4 (ib (isub d a c)) s hr) (@and_left (ncLe26 d) (And (ncLe26 a) (ncLe26 c)) hb)) (nb_r26 (sregs s five) a (nr_rd5 (ib (isub d a c)) s hr) (@and_left (ncLe26 a) (ncLe26 c) (@and_right (ncLe26 d) (And (ncLe26 a) (ncLe26 c)) hb))) (nb_r26 (sregs s six) c (nr_rd6 (ib (isub d a c)) s hr) (@and_right (ncLe26 a) (ncLe26 c) (@and_right (ncLe26 d) (And (ncLe26 a) (ncLe26 c)) hb)))) room base) (nr_pre_e2 s))
+theorem ds_ld (s : MSt) (d : Nat) (a : Nat) : nbDS s (ld d a) :=
+  fun (hb : And (ncLe26 d) (ncLe26 a)) (hr : nrReady (ib (ld d a)) s) (room : Le (add (sregs s two) (nrLen ncLdChunks)) fslEnd) (base : Le fslLo (sregs s two)) =>
+    ok_path3 s (nr_rd3 (ib (ld d a)) s hr) (ok_two s (nrE3 s) ncLdChunks (nb_lf s ncLdChunks nr_tpl_ld nb_bd_ld (nb_rb_i s (nb_r26 (sregs s four) d (nr_rd4 (ib (ld d a)) s hr) (@and_left (ncLe26 d) (ncLe26 a) hb)) (nb_r26 (sregs s five) a (nr_rd5 (ib (ld d a)) s hr) (@and_right (ncLe26 d) (ncLe26 a) hb)) (nb_r0 (sregs s six) (nr_rd6 (ib (ld d a)) s hr))) room base) (nr_pre_e3 s))
+theorem ds_st (s : MSt) (d : Nat) (a : Nat) : nbDS s (st d a) :=
+  fun (hb : And (ncLe26 d) (ncLe26 a)) (hr : nrReady (ib (st d a)) s) (room : Le (add (sregs s two) (nrLen ncStChunks)) fslEnd) (base : Le fslLo (sregs s two)) =>
+    ok_path4 s (nr_rd3 (ib (st d a)) s hr) (ok_two s (nrE4 s) ncStChunks (nb_lf s ncStChunks nr_tpl_st nb_bd_st (nb_rb_i s (nb_r26 (sregs s four) d (nr_rd4 (ib (st d a)) s hr) (@and_left (ncLe26 d) (ncLe26 a) hb)) (nb_r26 (sregs s five) a (nr_rd5 (ib (st d a)) s hr) (@and_right (ncLe26 d) (ncLe26 a) hb)) (nb_r0 (sregs s six) (nr_rd6 (ib (st d a)) s hr))) room base) (nr_pre_e4 s))
+theorem ds_fence (s : MSt)  : nbDS s fence :=
+  fun (hb : Truth) (hr : nrReady (ib fence) s) (room : Le (add (sregs s two) (nrLen ncFenceChunks)) fslEnd) (base : Le fslLo (sregs s two)) =>
+    ok_path5 s (nr_rd3 (ib fence) s hr) (ok_fence s (nrE5 s) (nb_lf s ncFenceChunks nr_tpl_fence nb_bd_fe (nb_rb_i s (nb_r0 (sregs s four) (nr_rd4 (ib fence) s hr)) (nb_r0 (sregs s five) (nr_rd5 (ib fence) s hr)) (nb_r0 (sregs s six) (nr_rd6 (ib fence) s hr))) room base) (nr_pre_d s (nrE4 s) (nr_pre_e4 s)))
+theorem ds_ldw (s : MSt) (k : SW) (d a : Nat) : nbDS s (ldw k d a) :=
+  fun (hb : Falsity) (hr : nrReady (ib (ldw k d a)) s) (room : Le (add (sregs s two) (nrLen (ncChunks (ib (ldw k d a))))) fslEnd) (base : Le fslLo (sregs s two)) => hb (fslOK dispatchStmt s)
+theorem ds_stw (s : MSt) (k : SW) (d a : Nat) : nbDS s (stw k d a) :=
+  fun (hb : Falsity) (hr : nrReady (ib (stw k d a)) s) (room : Le (add (sregs s two) (nrLen (ncChunks (ib (stw k d a))))) fslEnd) (base : Le fslLo (sregs s two)) => hb (fslOK dispatchStmt s)
+theorem dispatch_ok (b : Basic) (hb : ncSupported (ib b)) (s : MSt) (hr : nrReady (ib b) s)
+    (room : Le (add (sregs s two) (nrLen (ncChunks (ib b)))) fslEnd) (base : Le fslLo (sregs s two)) : fslOK dispatchStmt s :=
+  basicInd (nbDS s) (ds_li s) (ds_iadd s) (ds_isub s) (ds_ld s) (ds_st s) (ds_fence s) (ds_ldw s) (ds_stw s) b hb hr room base
+theorem dispatch_safe (b : Basic) (hb : ncSupported (ib b)) (s : MSt) (hr : nrReady (ib b) s)
+    (room : Le (add (sregs s two) (nrLen (ncChunks (ib b)))) fslEnd) (base : Le fslLo (sregs s two)) : FslRun dispatchStmt s (brun dispatchStmt s) :=
+  run_ok dispatchStmt s dispatch_branching (dispatch_ok b hb s hr room base)
+# Instance: a fence dispatch from any ready state with room.
+theorem nb_ex_dispatch (s : MSt) (hr : nrReady (ib fence) s) (room : Le (add (sregs s two) (nrLen (ncChunks (ib fence)))) fslEnd)
+    (base : Le fslLo (sregs s two)) : FslRun dispatchStmt s (brun dispatchStmt s) :=
+  dispatch_safe fence fslTrue s hr room base
