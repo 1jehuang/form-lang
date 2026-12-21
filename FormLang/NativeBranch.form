@@ -1,0 +1,88 @@
+import NativeCompiler
+
+# Port of FormLang/Stage2/NativeBranch.lean: the second pass of the dynamic
+# RV64 encoder. The first pass reserves one word per branch and records
+# absolute output word addresses for every Form pc (including the final
+# ECALL), so no target address comes from the host. Lean's do-blocks are
+# monadic sequencing, ported as syThen (flat emission), while explicit
+# blocks stay scThen. Lean's compile-time Bool jump is a Bit (yes = J, no = B).
+# Names carry an nb prefix. Status: definitions only, as in Lean (proofs are
+# in NativePatchProof and successors, not yet ported). Instance nb_ex_pos.
+
+def nbD : Sys Unit -> Sys Unit -> Sys Unit := syThen Unit
+def nbPure : Sys Unit := syPure Unit unit
+def nb14 : Nat := succ nThirteen
+def nb18 : Nat := add nTen eight
+def nb19 : Nat := succ nb18
+def nb22 : Nat := add nc20 two
+def nb31 : Nat := add nc20 nEleven
+
+# position (Lean): instruction-offset bit to its B or J field bit.
+def nbPosition : Bit -> Nat -> Nat := fun (jump : Bit) (b : Nat) =>
+  pick Nat jump
+    (pick Nat (beq b nb18) nb31 (pick Nat (leb nTen b) (add b two) (pick Nat (beq b fmNine) nc20 (add b nb22))))
+    (pick Nat (beq b nTen) nb31 (pick Nat (beq b fmNine) seven (pick Nat (leb three b) (add b nb22) (add b fmNine))))
+
+# scatter (Lean): consume the residue r16 from high to low into r7.
+def nbWidth : Bit -> Nat := fun (jump : Bit) => pick Nat jump nb19 nEleven
+def nbScatter : Bit -> Sys Unit := fun (jump : Bit) =>
+  syUnroll (nbWidth jump) (fun (i : Nat) =>
+    nbD (scLi fmNine (pow2 (natSub (natSub (nbWidth jump) one) i)))
+    (nbD (scSub eight fmNine nSixteen)
+     (scBr eight
+       (nbD (scSub nSixteen nSixteen fmNine) (nbD (scLi fmNine (pow2 (nbPosition jump (natSub (natSub (nbWidth jump) one) i)))) (scAdd seven seven fmNine)))
+       nbPure)))
+
+def nbHalf : Bit -> Nat := fun (jump : Bit) => pick Nat jump (pow2 nb18) (pow2 nTen)
+def nb0x6f : Nat := ncHex (cons nFifteen (cons six nil))
+def nb0x63 : Nat := ncHex (cons three (cons six nil))
+
+# patch (Lean): r14 patch address, r15 target, r5 sign.
+def nbPatch : Bit -> Sys Unit := fun (jump : Bit) =>
+  nbD (scBr five (nbD (scSub nSixteen nc15 nb14) (scLi fmNine (pred (nbHalf jump))))
+                 (nbD (scSub nSixteen nb14 nc15) (scLi fmNine (nbHalf jump))))
+  (nbD (scSub eight nSixteen fmNine)
+   (scBr eight
+     (nbD (scBr five nbPure (nbD (scLi fmNine (mul two (nbHalf jump))) (scSub nSixteen fmNine nSixteen)))
+      (nbD (pick (Sys Unit) jump (scLi seven nb0x6f) (nbD (scLi seven nb0x63) (neField four nFifteen five)))
+       (nbD (nbScatter jump) (syStore (syArg nb14) (syArg seven)))))
+     ncReject))
+
+# targetIndex (Lean): check the magnitude before adding it to any pointer.
+def nbTargetIndex : Sys Unit :=
+  scBr five
+    (nbD (scSub eight six nTen) (scBr eight (scAdd nc15 nThirteen six) ncReject))
+    (nbD (scSub eight six nThirteen) (scBr eight (scBr six ncReject (scSub nc15 nThirteen six)) ncReject))
+
+def nbReadPair : Sys Unit :=
+  nbD (scAdd nb14 nEleven nThirteen) (nbD (scLd nb14 nb14) (nbD (scAdd nc15 nEleven nc15) (scLd nc15 nc15)))
+
+def nbResolve : Sys Unit :=
+  nbD nbTargetIndex (scBr nTwelve (nbD nbReadPair (scBr three (nbPatch no) (nbPatch yes))) nbPure)
+
+# relocate (Lean): normalise B and J to sign r5 and magnitude r6.
+def nbRelocate : Sys Unit :=
+  nbD (scLi fmNine six) (nbD (scSub three three fmNine)
+  (nbD (scBr three (ncBounded four nc26 nbPure) (ncCanonical six (nbD (scLi fmNine zero) (nbD (scAdd six five fmNine) (scAdd five four fmNine)))))
+   (scBr nTwelve (ncBounded five one nbResolve) nbPure)))
+
+# codegen (Lean): runs after the first pass accepted opcodes and built the
+# layout. r10 count, r11 table base, r2 preserved, r12 = 0 on success.
+def nbCodegen : Sys Unit :=
+  nbD (scLi one (pow2 (add nTen nEleven))) (nbD (scLi nTwelve zero) (nbD (scLi nThirteen zero)
+  (syWhileNz (syArg nTen)
+    (nbD ncReadRecord (nbD (scLi fmNine five) (nbD (scSub eight three fmNine)
+     (nbD (scBr eight nbPure (ncBounded three seven nbRelocate))
+      (nbD (scLi fmNine one) (nbD (scAdd nThirteen nThirteen fmNine) (scSub nTen nTen fmNine))))))))))
+
+# Instance: B maps bit 10 to 31, bit 9 to 7, bit 2 to 11 and J maps bit 18
+# to 31, bit 9 to 20, bit 10 to 12, bit 0 to 22.
+theorem nb_ex_pos : And (And (Eq Nat (nbPosition no nTen) nb31) (And (Eq Nat (nbPosition no fmNine) seven) (Eq Nat (nbPosition no two) nEleven)))
+    (And (And (Eq Nat (nbPosition yes nb18) nb31) (Eq Nat (nbPosition yes fmNine) nc20)) (And (Eq Nat (nbPosition yes nTen) nTwelve) (Eq Nat (nbPosition yes zero) nb22))) :=
+  fun (R : Prop) (k : And (Eq Nat nb31 nb31) (And (Eq Nat seven seven) (Eq Nat nEleven nEleven)) ->
+      And (And (Eq Nat nb31 nb31) (Eq Nat nc20 nc20)) (And (Eq Nat nTwelve nTwelve) (Eq Nat nb22 nb22)) -> R) =>
+    k (fun (Q : Prop) (j : Eq Nat nb31 nb31 -> And (Eq Nat seven seven) (Eq Nat nEleven nEleven) -> Q) =>
+         j (eq_refl nb31) (fun (Q2 : Prop) (j2 : Eq Nat seven seven -> Eq Nat nEleven nEleven -> Q2) => j2 (eq_refl seven) (eq_refl nEleven)))
+      (fun (Q : Prop) (j : And (Eq Nat nb31 nb31) (Eq Nat nc20 nc20) -> And (Eq Nat nTwelve nTwelve) (Eq Nat nb22 nb22) -> Q) =>
+         j (fun (Q2 : Prop) (j2 : Eq Nat nb31 nb31 -> Eq Nat nc20 nc20 -> Q2) => j2 (eq_refl nb31) (eq_refl nc20))
+           (fun (Q2 : Prop) (j2 : Eq Nat nTwelve nTwelve -> Eq Nat nb22 nb22 -> Q2) => j2 (eq_refl nTwelve) (eq_refl nb22)))
