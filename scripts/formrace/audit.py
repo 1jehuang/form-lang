@@ -70,7 +70,7 @@ PORTED = {
     'FormLang.Backend.X64.Dispatch.Low.execute': ('X64DispatchLowRun', 'execute', 'r15-relative addresses; footprint over dlView; frame via NEq'),
     'FormLang.Backend.X64.Dispatch.Low.competitor': ('X64DispatchPlans', 'competitor', ''),
     'FormLang.Backend.X64.Dispatch.Low.text_size': ('X64DispatchPlans', 'text_size', 'size via DPSize'),
-    S + 'KImage.execution': ('NatKImage', 'execution', 'At as recursive KAt'),
+    S + 'KImage.execution': ('NatKLoad', 'execution', 'At as recursive KAt'),
     S + 'KImage.history_iff': ('NatKImage', 'history_iff', ''),
     S + 'KImage.capstone': ('NatKImage', 'capstone', ''),
     S + 'KCarve.decoded': ('X64CarveDecoded', 'carve_decoded', 'text values = pin'),
