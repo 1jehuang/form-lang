@@ -49,3 +49,30 @@ theorem vr_step (m : X86Mem) (h : VR m) : forall (q : DReq), VRs m q :=
   bdqInd (VRs m) (fun (env : N -> DEnv) (d a : N) (n : Nat) => h)
     (fun (env : N -> DEnv) (d a : N) (n : Nat) (v : N) => bdexlInd (fun (x : DExL) => VR (dsMem (dwStep x m v)))
       (fun (ps : DAL) => vr_enc ps m v h) (fun (er : DErr) => h) (dresolve (env d) yes n a))
+# A resolved DMA write is its byte encoding; instances compute only dresolve.
+def dalOf : DExL -> DAL := dexlRec (fun (x : DExL) => DAL) (fun (ps : DAL) => ps) (fun (er : DErr) => dnil)
+theorem dw_ok (env : N -> DEnv) (d a : N) (n : Nat) (v : N) (m : X86Mem) (ps : DAL) (hr : Eq DExL (dresolve (env d) yes n a) (dokL ps)) :
+    Eq X86Mem (dsMem (dstep (dqWrite env d a n v) m)) (dencode ps m v) :=
+  @eq_subst DExL (dokL ps) (dresolve (env d) yes n a) (fun (z : DExL) => Eq X86Mem (dsMem (dwStep z m v)) (dencode ps m v))
+    (@eq_symm DExL (dresolve (env d) yes n a) (dokL ps) hr) (eq_refl (dencode ps m v))
+theorem dw_err (env : N -> DEnv) (d a : N) (n : Nat) (v : N) (m : X86Mem) (er : DErr) (hr : Eq DExL (dresolve (env d) yes n a) (derrL er)) :
+    Eq X86Mem (dsMem (dstep (dqWrite env d a n v) m)) m :=
+  @eq_subst DExL (derrL er) (dresolve (env d) yes n a) (fun (z : DExL) => Eq X86Mem (dsMem (dwStep z m v)) m)
+    (@eq_symm DExL (dresolve (env d) yes n a) (derrL er) hr) (eq_refl m)
+def errOf : DExL -> DErr := dexlRec (fun (x : DExL) => DErr) (fun (ps : DAL) => deFault dfPerm nz) (fun (er : DErr) => er)
+def dhd : DExL -> N := fun (x : DExL) => dalRec (fun (l : DAL) => N) nz (fun (p : N) (t : DAL) (r : N) => p) (dalOf x)
+theorem me_updv (m : X86Mem) (a c v : N) (e : Eq Nat (val a) (val c)) : ME (xupd m a v) (xupd m c v) :=
+  fun (p : N) => @eq_subst Bit (neq p a) (neq p c) (fun (z : Bit) => Eq N (xupd m a v p) (pick N z v (m p))) (vr_neq2 p a c e) (eq_refl (xupd m a v p))
+theorem vr_xl1 (a c b : N) (e : Eq Nat (val a) (val c)) : Eq Bit (xle a b) (xle c b) :=
+  @eq_trans Bit (xle a b) (leb (val a) (val b)) (xle c b) (xle_val a b)
+    (@eq_trans Bit (leb (val a) (val b)) (leb (val c) (val b)) (xle c b) (@eq_congr Nat Bit (val a) (val c) (fun (z : Nat) => leb z (val b)) e) (@eq_symm Bit (xle c b) (leb (val c) (val b)) (xle_val c b)))
+def bz8g : N -> N -> Bit := fun (p x : N) => andB (xle p x) (notB (xle (nadd p (n0 (n0 (n0 (n1 nz))))) x))
+theorem me_era1 (m : X86Mem) (a c : N) (e : Eq Nat (val a) (val c)) : ME (berase (bsone a) m) (berase (bsone c) m) :=
+  fun (x : N) =>
+    @eq_congr Bit N (bz8g a x) (bz8g c x) (fun (z : Bit) => pick N z nz (m x))
+      (@eq_trans Bit (bz8g a x) (andB (xle c x) (notB (xle (nadd a (n0 (n0 (n0 (n1 nz))))) x))) (bz8g c x)
+        (@eq_congr Bit Bit (xle a x) (xle c x) (fun (z : Bit) => andB z (notB (xle (nadd a (n0 (n0 (n0 (n1 nz))))) x))) (vr_xl1 a c x e))
+        (@eq_congr Bit Bit (xle (nadd a (n0 (n0 (n0 (n1 nz))))) x) (xle (nadd c (n0 (n0 (n0 (n1 nz))))) x) (fun (z : Bit) => andB (xle c x) (notB z))
+          (vr_xl1 (nadd a (n0 (n0 (n0 (n1 nz))))) (nadd c (n0 (n0 (n0 (n1 nz))))) x
+            (@eq_trans Nat (val (nadd a (n0 (n0 (n0 (n1 nz)))))) (add (val a) (val (n0 (n0 (n0 (n1 nz)))))) (val (nadd c (n0 (n0 (n0 (n1 nz)))))) (nadd_sound a (n0 (n0 (n0 (n1 nz)))))
+              (@eq_trans Nat (add (val a) (val (n0 (n0 (n0 (n1 nz)))))) (add (val c) (val (n0 (n0 (n0 (n1 nz)))))) (val (nadd c (n0 (n0 (n0 (n1 nz)))))) (@eq_congr Nat Nat (val a) (val c) (fun (z : Nat) => add z (val (n0 (n0 (n0 (n1 nz)))))) e) (@eq_symm Nat (val (nadd c (n0 (n0 (n0 (n1 nz)))))) (add (val c) (val (n0 (n0 (n0 (n1 nz)))))) (nadd_sound c (n0 (n0 (n0 (n1 nz)))))))))))
