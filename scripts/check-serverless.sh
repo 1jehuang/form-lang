@@ -5,7 +5,7 @@ set -euo pipefail
 unset FORM_ANCHOR_ROOT
 cd "$(dirname "$0")/.."
 scripts/form-kernel.sh
-lake env lean --run scripts/kwake/Check.lean
+python3 -B scripts/kwake/check.py
 lake env lean --run scripts/kguest/Test.lean
 scripts/kscrub.sh
 bash scripts/kadmission/check.sh
