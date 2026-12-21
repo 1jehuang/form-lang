@@ -1,0 +1,53 @@
+import BusVR
+import BusGo
+import X86
+
+# Page-walk memory, one level at a time. Each lemma takes the entry read as a
+# hypothesis, so instances evaluate bword once at a pinned address (bv_word)
+# and never re-run the walk.
+def wkBody : N -> N -> Nat -> (N -> Bit -> Bit -> Bit -> X86Mem -> WR) -> Bit -> Bit -> Bit -> X86Mem -> N -> N -> WR :=
+  fun (va b : N) (l : Nat) (r : N -> Bit -> Bit -> Bit -> X86Mem -> WR) (w u x : Bit) (m : X86Mem) (a e : N) =>
+    pick WR (present e)
+      (pick WR (andB (bigLvl l) (psBit e))
+        (mkWR (lsome (mkLeaf (largeFrame (succ l) va e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) a (orB x (xdBit e)) (pkOf e))) one (baccess m a))
+        (wbump (r (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m a))))
+      (mkWR lnone one m)
+theorem wk_mem_bump : forall (r : WR), Eq X86Mem (wrMem (wbump r)) (wrMem r) :=
+  wrInd (fun (r : WR) => Eq X86Mem (wrMem (wbump r)) (wrMem r)) (fun (o : OL) (c : Nat) (m : X86Mem) => eq_refl m)
+theorem wk_unf (va b : N) (l : Nat) (w u x : Bit) (m : X86Mem) (e : N) (ha : Eq N (bword m (bslot b va (succ l))) e) :
+    Eq WR (walkBytes va (succ l) b w u x m) (wkBody va b l (walkBytes va l) w u x m (bslot b va (succ l)) e) :=
+  @eq_subst N (bword m (bslot b va (succ l))) e (fun (z : N) => Eq WR (walkBytes va (succ l) b w u x m) (wkBody va b l (walkBytes va l) w u x m (bslot b va (succ l)) z)) ha
+    (eq_refl (walkBytes va (succ l) b w u x m))
+# Present table entry: descend.
+theorem wk_down (va b : N) (l : Nat) (w u x : Bit) (m : X86Mem) (e : N) (ha : Eq N (bword m (bslot b va (succ l))) e)
+    (hp : Eq Bit (present e) yes) (hb : Eq Bit (andB (bigLvl l) (psBit e)) no) :
+    Eq X86Mem (wrMem (walkBytes va (succ l) b w u x m)) (wrMem (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l))))) :=
+  @eq_trans X86Mem (wrMem (walkBytes va (succ l) b w u x m)) (wrMem (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l))))))
+    (wrMem (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l)))))
+    (@eq_congr WR X86Mem (walkBytes va (succ l) b w u x m) (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l))))) wrMem
+      (@eq_trans WR (walkBytes va (succ l) b w u x m) (wkBody va b l (walkBytes va l) w u x m (bslot b va (succ l)) e) (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l)))))
+        (wk_unf va b l w u x m e ha)
+        (@eq_trans WR (wkBody va b l (walkBytes va l) w u x m (bslot b va (succ l)) e)
+          (pick WR (andB (bigLvl l) (psBit e)) (mkWR (lsome (mkLeaf (largeFrame (succ l) va e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) (bslot b va (succ l)) (orB x (xdBit e)) (pkOf e))) one (baccess m (bslot b va (succ l))))
+            (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l))))))
+          (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l)))))
+          (bpick WR (present e) yes hp (pick WR (andB (bigLvl l) (psBit e)) (mkWR (lsome (mkLeaf (largeFrame (succ l) va e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) (bslot b va (succ l)) (orB x (xdBit e)) (pkOf e))) one (baccess m (bslot b va (succ l))))
+            (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l)))))) (mkWR lnone one m))
+          (bpick WR (andB (bigLvl l) (psBit e)) no hb (mkWR (lsome (mkLeaf (largeFrame (succ l) va e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) (bslot b va (succ l)) (orB x (xdBit e)) (pkOf e))) one (baccess m (bslot b va (succ l))))
+            (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l)))))))))
+    (wk_mem_bump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l)))))
+# Absent entry: the walk faults and leaves memory unchanged.
+theorem wk_miss (va b : N) (l : Nat) (w u x : Bit) (m : X86Mem) (e : N) (ha : Eq N (bword m (bslot b va (succ l))) e) (hp : Eq Bit (present e) no) :
+    Eq X86Mem (wrMem (walkBytes va (succ l) b w u x m)) m :=
+  @eq_congr WR X86Mem (walkBytes va (succ l) b w u x m) (mkWR lnone one m) wrMem
+    (@eq_trans WR (walkBytes va (succ l) b w u x m) (wkBody va b l (walkBytes va l) w u x m (bslot b va (succ l)) e) (mkWR lnone one m)
+      (wk_unf va b l w u x m e ha)
+      (bpick WR (present e) no hp (pick WR (andB (bigLvl l) (psBit e)) (mkWR (lsome (mkLeaf (largeFrame (succ l) va e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) (bslot b va (succ l)) (orB x (xdBit e)) (pkOf e))) one (baccess m (bslot b va (succ l))))
+            (wbump (walkBytes va l (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m (bslot b va (succ l)))))) (mkWR lnone one m)))
+# Present leaf at the last level: mark it accessed.
+theorem wk_leaf (va b : N) (w u x : Bit) (m : X86Mem) (e : N) (ha : Eq N (bword m (bslot b va zero)) e) (hp : Eq Bit (present e) yes) :
+    Eq X86Mem (wrMem (walkBytes va zero b w u x m)) (baccess m (bslot b va zero)) :=
+  @eq_subst N e (bword m (bslot b va zero)) (fun (z : N) => Eq X86Mem (wrMem (pick WR (present z) (mkWR (lsome (mkLeaf (nextBase z) (andB w (wBit z)) (andB u (uBit z)) (gBit z) (bslot b va zero) (orB x (xdBit z)) (pkOf z))) one (baccess m (bslot b va zero))) (mkWR lnone one m))) (baccess m (bslot b va zero)))
+    (@eq_symm N (bword m (bslot b va zero)) e ha)
+    (@eq_congr WR X86Mem (pick WR (present e) (mkWR (lsome (mkLeaf (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) (bslot b va zero) (orB x (xdBit e)) (pkOf e))) one (baccess m (bslot b va zero))) (mkWR lnone one m)) (mkWR (lsome (mkLeaf (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) (bslot b va zero) (orB x (xdBit e)) (pkOf e))) one (baccess m (bslot b va zero))) wrMem (bpick WR (present e) yes hp (mkWR (lsome (mkLeaf (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) (bslot b va zero) (orB x (xdBit e)) (pkOf e))) one (baccess m (bslot b va zero))) (mkWR lnone one m)))
+theorem vr_acc (m : X86Mem) (h : VR m) (a : N) : VR (baccess m a) := vr_upd m h a (setA (m a))
