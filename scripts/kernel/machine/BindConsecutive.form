@@ -1,0 +1,43 @@
+import BindAdjacent
+
+# A zero reply would give the forbidden status from the resumed state.
+def becGuard (V S : Type1) (z : V) (bad : BXCode V S) (op : BXRel V S) (next : BXCode V S) : BXCode V S :=
+  bxUse V S op (fun (x : V) => bxBranch V S (BCIdent V) x z bad next)
+
+theorem becStep (V S : Type1) (z : V) (bad : BXCode V S) (no : BCNever (BYStatus V S z bad))
+    (op : BXRel V S) (next : BXCode V S) (a v : S)
+    (run : bxRun V S (becGuard V S z bad op next) a z v) (P : Prop)
+    (k : forall (x : V) (b : S), op a x b -> BCDiff V x z -> bxRun V S next b z v -> P) : P :=
+  run P (fun (x : V) (b : S) (reply : op a x b)
+    (branch : bxRun V S (bxBranch V S (BCIdent V) x z bad next) b z v) =>
+    branch P (fun (zero : BCIdent V x z) (fail : bxRun V S bad b z v) =>
+      no P (fun (Q : Prop) (accept : forall (c d : S), bxRun V S bad c z d -> Q) => accept b v fail))
+      (k x b reply))
+
+# Transport both coordinates of the actual result reply.
+theorem becResult (V S : Type1) (z : V) (result : BXRel V S) (u v : S)
+    (run : bxRun V S (bxUse V S result (bxReturn V S)) u z v) : result u z v :=
+  run (result u z v) (fun (r : V) (d : S) (reply : result u r d) (post : bxPost V S z v d r) =>
+    post (result u z v) (fun (state : BCIdent S d v) (value : BCIdent V r z) =>
+      state (result u z) (value (fun (i : V) => result u i d) reply)))
+
+theorem beLinear : BELinear :=
+  fun (V S : Type1) (z : V) (compare review finish result : BXRel V S)
+    (suffix : BCSuffix V (BXCode V S) (BYStatus V S z) z (bxReturn V S) (bxBranch V S (BCIdent V))
+      (bxUse V S compare) (bxUse V S review) (bxUse V S finish) (bxUse V S result))
+    (P : Prop) (k : forall (q : S) (y : V) (s : S) (x : V) (t : S) (w : V) (u v : S),
+      compare q y s -> BCDiff V y z -> review s x t -> BCDiff V x z ->
+      finish t w u -> BCDiff V w z -> result u z v -> P) =>
+  suffix P (fun (bad : BXCode V S) (no : BCNever (BYStatus V S z bad))
+    (status : BYStatus V S z (becGuard V S z bad compare (becGuard V S z bad review (becGuard V S z bad finish (bxUse V S result (bxReturn V S)))))) =>
+    status P (fun (q v : S) (start : bxRun V S (becGuard V S z bad compare (becGuard V S z bad review (becGuard V S z bad finish (bxUse V S result (bxReturn V S))))) q z v) =>
+      becStep V S z bad no compare (becGuard V S z bad review (becGuard V S z bad finish (bxUse V S result (bxReturn V S)))) q v start P
+        (fun (y : V) (s : S) (ry : compare q y s) (ny : BCDiff V y z)
+          (second : bxRun V S (becGuard V S z bad review (becGuard V S z bad finish (bxUse V S result (bxReturn V S)))) s z v) =>
+        becStep V S z bad no review (becGuard V S z bad finish (bxUse V S result (bxReturn V S))) s v second P
+          (fun (x : V) (t : S) (rx : review s x t) (nx : BCDiff V x z)
+            (third : bxRun V S (becGuard V S z bad finish (bxUse V S result (bxReturn V S))) t z v) =>
+          becStep V S z bad no finish (bxUse V S result (bxReturn V S)) t v third P
+            (fun (w : V) (u : S) (rw : finish t w u) (nw : BCDiff V w z)
+              (last : bxRun V S (bxUse V S result (bxReturn V S)) u z v) =>
+              k q y s x t w u v ry ny rx nx rw nw (becResult V S z result u v last))))))

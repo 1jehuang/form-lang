@@ -957,6 +957,19 @@ the actual nodes in trial memory to the typing judgment. A log, three
 unrelated successful checks or a theorem with another conclusion cannot
 replace that application.
 
+The [exit proof](../scripts/kernel/machine/BindConsecutive.form) keeps
+one ordered execution, not four independent success flags.
+[beDelivered](../scripts/kernel/machine/BindDelivered.form) specializes
+the entry result to the final application, report formatter and write
+loop. The comparison ends where review starts; the proof application
+uses the image at its return, and the formatter starts in that same
+state. The proof retains each formatting call, including the two loads
+of the sheet and claim counts, and every short write or interrupted
+retry through the final zero status. It assumes local call semantics;
+it does not assert that a terminal displays the text. `test_final_trace`
+changes the count, predecessor state, proof image and write cursor after
+recomputing the pins and requires declaration-specific failures.
+
 `test_joint_conclusion` adds a definitionally equal wrapper around the
 conclusion. The individual proofs still type-check, but the binder rejects
 the changed signature. `test_joint_implementation` also changes the

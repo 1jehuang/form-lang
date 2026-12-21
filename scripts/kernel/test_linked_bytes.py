@@ -458,6 +458,24 @@ class LinkedBytes(unittest.TestCase):
         certify('bgCompose', ('BindComplete', 'bgPhysical memory reads general',
                               'bgPhysical memory jobs general'))
 
+    def test_final_trace(self):
+        # The main caller, not just a separately well-typed writer,
+        # supplies the cost, sheet and claim operands to the report.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchFlow_bmResult', 'ArchLaw_beLinear', 'ArchLaw_beFormat'])
+        prices = ('BindMain', 'p = call bindNumber p parts', 'p = call bindNumber p n')
+        challenge('ArchFlow_bmResult', prices)
+        challenge('beFormat', prices, ('BindMainFlow', 'use_bindNumber v_p13 v_parts8',
+                                      'use_bindNumber v_p13 v_n7'))
+        challenge('beLinear', ('BindConsecutive', 'result u v last', 'result t v last'))
+        # Neither the proof image nor the resumed writer may come from
+        # the preceding state, even if each supplies a plausible value.
+        deliver = self.admitted_binder(self.proof_order('BindFresh'), ['ArchLaw_beDelivered'])
+        deliver('beDelivered', ('BindDelivered', 'bgLinked V lit (image u)', 'bgLinked V lit (image t)'))
+        deliver('beDelivered', ('BindDelivered', 'n a r h written done', 'n u r h written done'))
+        write = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_beWrite'])
+        write('beWrite', ('BindSentBytes', 'ih (plus a n) (sat r n)', 'ih (plus a r) (sat r n)'))
+
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
             'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain',
