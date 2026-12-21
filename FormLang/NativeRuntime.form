@@ -757,3 +757,169 @@ theorem record_exec (b : Basic) (s : MSt) (hb : ncSupported (ib b)) (hi : HasRec
           (@compile_run recordStmt s (brun recordStmt s) (bcostRun recordStmt s) (brun_eval recordStmt record_branching s)))
         (record_run b s hb hi)))
 theorem nr_ex_rec_gen : Eq Stmt (syGen Unit (scThen ncReadRecord ncDispatch) zero) recordStmt := nr_emits_gen (scThen ncReadRecord ncDispatch) recordStmt record_code zero
+
+# body and codegen.
+def decStmt : Stmt := sseq (sbasic (li fmNine one)) (sbasic (isub nTen nTen fmNine))
+def bodyStmt : Stmt := sseq readStmt (sseq dispatchStmt decStmt)
+def codegenStmt : Stmt := sseq (sbasic (li nTwelve zero))
+  (sseq (swhile nTen bodyStmt) (sifz nTwelve (emitChunksStmt ncEcallChunks) sskip))
+theorem dec_ok : ScEmits (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine)) decStmt :=
+  sc_seq_ok (ncLi fmNine one) (ncSub nTen nTen fmNine) (sbasic (li fmNine one)) (sbasic (isub nTen nTen fmNine)) (sc_emit_ok (sbasic (li fmNine one))) (sc_emit_ok (sbasic (isub nTen nTen fmNine)))
+theorem body_code : ScEmits (scThen ncReadRecord (scThen ncDispatch (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine)))) bodyStmt :=
+  sc_seq_ok ncReadRecord (scThen ncDispatch (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine))) readStmt (sseq dispatchStmt decStmt) read_code
+    (sc_seq_ok ncDispatch (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine)) dispatchStmt decStmt dispatch_code dec_ok)
+theorem codegen_code : ScEmits ncCodegen codegenStmt :=
+  sc_seq_ok (ncLi nTwelve zero) (scThen (scLoop nTen (scThen ncReadRecord (scThen ncDispatch (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine))))) (scBr nTwelve (ncEmitChunks ncEcallChunks) (syEmit sskip)))
+    (sbasic (li nTwelve zero)) (sseq (swhile nTen bodyStmt) (sifz nTwelve (emitChunksStmt ncEcallChunks) sskip))
+    (sc_emit_ok (sbasic (li nTwelve zero)))
+    (sc_seq_ok (scLoop nTen (scThen ncReadRecord (scThen ncDispatch (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine))))) (scBr nTwelve (ncEmitChunks ncEcallChunks) (syEmit sskip))
+      (swhile nTen bodyStmt) (sifz nTwelve (emitChunksStmt ncEcallChunks) sskip)
+      (sc_loop_ok nTen (scThen ncReadRecord (scThen ncDispatch (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine)))) bodyStmt body_code)
+      (sc_branch_ok nTwelve (ncEmitChunks ncEcallChunks) (syEmit sskip) (emitChunksStmt ncEcallChunks) sskip (emitChunks_code ncEcallChunks) (sc_emit_ok sskip)))
+theorem body_branching : Eq Bit (branching bodyStmt) yes := eq_refl yes
+theorem nr_ex_codegen_gen : Eq Stmt (syGen Unit ncCodegen zero) codegenStmt := nr_emits_gen ncCodegen codegenStmt codegen_code zero
+theorem dec_mem (t : MSt) : Eq Heap (smem (brun decStmt t)) (smem t) := eq_refl (smem t)
+theorem dec_r1 (t : MSt) : Eq Nat (sregs (brun decStmt t) one) (sregs t one) := eq_refl (sregs t one)
+theorem dec_r2 (t : MSt) : Eq Nat (sregs (brun decStmt t) two) (sregs t two) := eq_refl (sregs t two)
+theorem dec_r12 (t : MSt) : Eq Nat (sregs (brun decStmt t) nTwelve) (sregs t nTwelve) := eq_refl (sregs t nTwelve)
+theorem dec_r10 (t : MSt) : Eq Nat (sregs (brun decStmt t) nTen) (natSub (sregs t nTen) one) := eq_refl (natSub (sregs t nTen) one)
+def nrBodyR : MSt -> NcCL -> MSt -> MSt -> Prop := fun (o : MSt) (cs : NcCL) (s out : MSt) =>
+  And (Eq Heap (smem out) (writeWords (smem s) (sregs s two) (ncEncoded o cs)))
+  (And (Eq Nat (sregs out two) (add (sregs s two) (nrLen cs)))
+  (And (Eq Nat (sregs out one) (add (sregs s one) four)) (And (Eq Nat (sregs out nTen) (natSub (sregs s nTen) one)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve)))))
+theorem nr_body_tr (o : MSt) (cs : NcCL) (s t : MSt) (h : nrOutR o s cs t) : nrBodyR o cs s (brun decStmt t) :=
+  h (nrBodyR o cs s (brun decStmt t)) (fun (hm : Eq Heap (smem t) (writeWords (smem s) (sregs s two) (ncEncoded o cs)))
+    (r : And (Eq Nat (sregs t two) (add (sregs s two) (nrLen cs))) (And (Eq Nat (sregs t one) (add (sregs s one) four)) (And (Eq Nat (sregs t nTen) (sregs s nTen)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve))))) =>
+   r (nrBodyR o cs s (brun decStmt t)) (fun (h2 : Eq Nat (sregs t two) (add (sregs s two) (nrLen cs)))
+    (r2 : And (Eq Nat (sregs t one) (add (sregs s one) four)) (And (Eq Nat (sregs t nTen) (sregs s nTen)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve)))) =>
+   r2 (nrBodyR o cs s (brun decStmt t)) (fun (h1 : Eq Nat (sregs t one) (add (sregs s one) four)) (r3 : And (Eq Nat (sregs t nTen) (sregs s nTen)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve))) =>
+   r3 (nrBodyR o cs s (brun decStmt t)) (fun (h10 : Eq Nat (sregs t nTen) (sregs s nTen)) (h12 : Eq Nat (sregs t nTwelve) (sregs s nTwelve)) =>
+    @and_intro (Eq Heap (smem t) (writeWords (smem s) (sregs s two) (ncEncoded o cs)))
+      (And (Eq Nat (sregs t two) (add (sregs s two) (nrLen cs))) (And (Eq Nat (sregs t one) (add (sregs s one) four)) (And (Eq Nat (natSub (sregs t nTen) one) (natSub (sregs s nTen) one)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve)))))
+      hm
+    (@and_intro (Eq Nat (sregs t two) (add (sregs s two) (nrLen cs))) (And (Eq Nat (sregs t one) (add (sregs s one) four)) (And (Eq Nat (natSub (sregs t nTen) one) (natSub (sregs s nTen) one)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve))))
+      h2
+    (@and_intro (Eq Nat (sregs t one) (add (sregs s one) four)) (And (Eq Nat (natSub (sregs t nTen) one) (natSub (sregs s nTen) one)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve)))
+      h1
+    (@and_intro (Eq Nat (natSub (sregs t nTen) one) (natSub (sregs s nTen) one)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve))
+      (@eq_congr Nat Nat (sregs t nTen) (sregs s nTen) (fun (z : Nat) => natSub z one) h10) h12)))))))
+# body_run (Lean): one loop iteration reads, dispatches and decrements the record counter.
+theorem nr_brun_seq (a c : Stmt) (s : MSt) : Eq MSt (brun (sseq a c) s) (brun c (brun a s)) := eq_refl (brun c (brun a s))
+theorem body_eq (s : MSt) : Eq MSt (brun bodyStmt s) (brun decStmt (brun dispatchStmt (brun readStmt s))) :=
+  @eq_trans MSt (brun bodyStmt s) (brun (sseq dispatchStmt decStmt) (brun readStmt s)) (brun decStmt (brun dispatchStmt (brun readStmt s)))
+    (nr_brun_seq readStmt (sseq dispatchStmt decStmt) s) (nr_brun_seq dispatchStmt decStmt (brun readStmt s))
+theorem body_run (b : Basic) (s : MSt) (hb : ncSupported (ib b)) (hi : HasRecord (ib b) (smem s) (sregs s one)) :
+    nrBodyR (ncOperands (ib b)) (ncChunks (ib b)) s (brun bodyStmt s) :=
+  @eq_subst MSt (brun decStmt (brun dispatchStmt (brun readStmt s))) (brun bodyStmt s) (nrBodyR (ncOperands (ib b)) (ncChunks (ib b)) s)
+    (@eq_symm MSt (brun bodyStmt s) (brun decStmt (brun dispatchStmt (brun readStmt s))) (body_eq s))
+    (nr_body_tr (ncOperands (ib b)) (ncChunks (ib b)) s (brun dispatchStmt (brun readStmt s)) (record_run b s hb hi))
+
+# writeWords frame and append lemmas.
+def nrWLen : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => succ r)
+theorem nr_ne_l (x y : Nat) (lt : Lt x y) : Eq Bit (beq y x) no :=
+  bitInd (fun (b : Bit) => Eq Bit (beq y x) b -> Eq Bit (beq y x) no)
+    (fun (e : Eq Bit (beq y x) yes) =>
+      lt_irrefl y (Eq Bit (beq y x) no)
+        (beq_sound y x (@eq_subst Bit yes (beq y x) (fun (b : Bit) => Holds b) (@eq_symm Bit (beq y x) yes e) (eq_refl yes)) (fun (z : Nat) => Lt z y -> Lt y y) (fun (q : Lt y y) => q) lt))
+    (fun (e : Eq Bit (beq y x) no) => e) (beq y x) (eq_refl (beq y x))
+theorem nr_ne_r (x y : Nat) (lt : Lt x y) : Eq Bit (beq x y) no :=
+  bitInd (fun (b : Bit) => Eq Bit (beq x y) b -> Eq Bit (beq x y) no)
+    (fun (e : Eq Bit (beq x y) yes) =>
+      lt_irrefl y (Eq Bit (beq x y) no)
+        (beq_sound x y (@eq_subst Bit yes (beq x y) (fun (b : Bit) => Holds b) (@eq_symm Bit (beq x y) yes e) (eq_refl yes)) (fun (z : Nat) => Lt z y) lt))
+    (fun (e : Eq Bit (beq x y) no) => e) (beq x y) (eq_refl (beq x y))
+def nrFr : Nat -> Nat -> Nat -> Prop := fun (a p n : Nat) => Or (Lt a p) (Le (add p n) a)
+theorem nr_upd_miss (m : Heap) (p w a : Nat) (h : Eq Bit (beq p a) no) : Eq Nat (upd m p w a) (m a) :=
+  @eq_subst Bit no (beq p a) (fun (b : Bit) => Eq Nat (pick Nat b w (m a)) (m a)) (@eq_symm Bit (beq p a) no h) (eq_refl (m a))
+theorem nr_fr_ne (a p n : Nat) (h : nrFr a p (succ n)) : Eq Bit (beq p a) no :=
+  h (Eq Bit (beq p a) no) (fun (l : Lt a p) => nr_ne_l a p l)
+    (fun (l : Le (succ (add p n)) a) => nr_ne_r p a (le_trans (succ p) (succ (add p n)) a (le_add_r p n) l))
+theorem nr_fr_step (a p n : Nat) (h : nrFr a p (succ n)) : nrFr a (succ p) n :=
+  h (nrFr a (succ p) n) (fun (l : Lt a p) => fun (R : Prop) (f : Lt a (succ p) -> R) (g : Le (add (succ p) n) a -> R) => f (le_trans (succ a) p (succ p) l (le_succ p)))
+    (fun (l : Le (succ (add p n)) a) => fun (R : Prop) (f : Lt a (succ p) -> R) (g : Le (add (succ p) n) a -> R) =>
+      g (@eq_subst Nat (succ (add p n)) (add (succ p) n) (fun (z : Nat) => Le z a) (@eq_symm Nat (add (succ p) n) (succ (add p n)) (succ_add n p)) l))
+def nrFrC : Nat -> NList -> Prop := fun (a : Nat) (ws : NList) => forall (m : Heap) (p : Nat), nrFr a p (nrWLen ws) -> Eq Nat (writeWords m p ws a) (m a)
+theorem nr_fr_cons (a w : Nat) (t : NList) (ih : nrFrC a t) : nrFrC a (cons w t) :=
+  fun (m : Heap) (p : Nat) (h : nrFr a p (succ (nrWLen t))) =>
+    @eq_trans Nat (writeWords (upd m p w) (succ p) t a) (upd m p w a) (m a) (ih (upd m p w) (succ p) (nr_fr_step a p (nrWLen t) h))
+      (nr_upd_miss m p w a (nr_fr_ne a p (nrWLen t) h))
+# writeWords_frame (Lean): addresses outside the written block keep their value.
+theorem writeWords_frame (m : Heap) (p : Nat) (ws : NList) (a : Nat) (ha : nrFr a p (nrWLen ws)) : Eq Nat (writeWords m p ws a) (m a) :=
+  npListInd (nrFrC a) (fun (m2 : Heap) (p2 : Nat) (h : nrFr a p2 zero) => eq_refl (m2 a)) (nr_fr_cons a) ws m p ha
+def nrWApC : NList -> NList -> Prop := fun (ys xs : NList) => forall (m : Heap) (p : Nat),
+  Eq Heap (writeWords m p (kaApp xs ys)) (writeWords (writeWords m p xs) (add p (nrWLen xs)) ys)
+theorem nr_wap_cons (ys : NList) (x : Nat) (t : NList) (ih : nrWApC ys t) : nrWApC ys (cons x t) :=
+  fun (m : Heap) (p : Nat) =>
+    @eq_subst Nat (add (succ p) (nrWLen t)) (succ (add p (nrWLen t)))
+      (fun (z : Nat) => Eq Heap (writeWords (upd m p x) (succ p) (kaApp t ys)) (writeWords (writeWords (upd m p x) (succ p) t) z ys))
+      (succ_add (nrWLen t) p) (ih (upd m p x) (succ p))
+# writeWords_append (Lean): writing xs ++ ys is writing xs then ys after it.
+theorem writeWords_append (m : Heap) (p : Nat) (xs ys : NList) :
+    Eq Heap (writeWords m p (kaApp xs ys)) (writeWords (writeWords m p xs) (add p (nrWLen xs)) ys) :=
+  npListInd (nrWApC ys) (fun (m2 : Heap) (p2 : Nat) => eq_refl (writeWords m2 p2 ys)) (nr_wap_cons ys) xs m p
+# encoded_length (Lean).
+def nrEncLC : MSt -> NcCL -> Prop := fun (st : MSt) (cs : NcCL) => Eq Nat (nrWLen (ncEncoded st cs)) (nrLen cs)
+theorem encoded_length (st : MSt) (cs : NcCL) : nrEncLC st cs :=
+  ncCLInd (nrEncLC st) (eq_refl zero)
+    (fun (c : NcChunk) (t : NcCL) (ih : nrEncLC st t) =>
+      @eq_trans Nat (succ (nrWLen (ncEncoded st t))) (succ (nrLen t)) (add one (nrLen t))
+        (@eq_congr Nat Nat (nrWLen (ncEncoded st t)) (nrLen t) succ ih) (add_comm (nrLen t) one)) cs
+# nativeWords, Input, Apart (Lean). nrIL bs is 4 * length bs.
+def nativeWords : List Basic -> NList := lrec Basic (fun (l : List Basic) => NList) nil
+  (fun (b : Basic) (t : List Basic) (r : NList) => kaApp (ncEncoded (ncOperands (ib b)) (ncChunks (ib b))) r)
+def nrInp : List Basic -> Heap -> Nat -> Prop := lrec Basic (fun (l : List Basic) => Heap -> Nat -> Prop) (fun (m : Heap) (p : Nat) => Truth)
+  (fun (b : Basic) (t : List Basic) (r : Heap -> Nat -> Prop) (m : Heap) (p : Nat) => And (HasRecord (ib b) m p) (r m (add p four)))
+def Input : List Basic -> Heap -> Nat -> Prop := fun (bs : List Basic) (m : Heap) (p : Nat) => nrInp bs m p
+def nrIL : List Basic -> Nat := lrec Basic (fun (l : List Basic) => Nat) zero (fun (b : Basic) (t : List Basic) (r : Nat) => add four r)
+theorem nr_il (bs : List Basic) : Eq Nat (nrIL bs) (mul four (length Basic bs)) :=
+  lind Basic (fun (l : List Basic) => Eq Nat (nrIL l) (mul four (length Basic l))) (eq_refl zero)
+    (fun (b : Basic) (t : List Basic) (ih : Eq Nat (nrIL t) (mul four (length Basic t))) =>
+      @eq_trans Nat (add four (nrIL t)) (add (nrIL t) four) (mul four (length Basic (consL Basic b t)))
+        (add_comm four (nrIL t)) (@eq_congr Nat Nat (nrIL t) (mul four (length Basic t)) (fun (z : Nat) => add z four) ih)) bs
+def Apart : Nat -> Nat -> Nat -> Nat -> Prop := fun (p n q m : Nat) => Or (Le (add p n) q) (Le (add q m) p)
+def nrMAg : Heap -> Heap -> Nat -> Nat -> Prop := fun (m m2 : Heap) (p n : Nat) => forall (k : Nat), Lt k n -> Eq Nat (m2 (add p k)) (m (add p k))
+def nrICC : Heap -> Heap -> List Basic -> Prop := fun (m m2 : Heap) (bs : List Basic) => forall (p : Nat), Input bs m p -> nrMAg m m2 p (nrIL bs) -> Input bs m2 p
+theorem nr_lt4 (k x : Nat) (h : Lt k four) : Lt k (add four x) := le_trans (succ k) four (add four x) h (le_add_r four x)
+theorem nr_hr_congr (b : Basic) (m m2 : Heap) (p x : Nat) (hr : HasRecord (ib b) m p) (he : nrMAg m m2 p (add four x)) : HasRecord (ib b) m2 p :=
+  hr (HasRecord (ib b) m2 p) (fun (h0 : Eq Nat (m p) (ncNth zero (kaEnc (ib b)))) (r : And (Eq Nat (m (add p one)) (ncNth one (kaEnc (ib b))))
+    (And (Eq Nat (m (add p two)) (ncNth two (kaEnc (ib b)))) (Eq Nat (m (add p three)) (ncNth three (kaEnc (ib b)))))) =>
+   r (HasRecord (ib b) m2 p) (fun (h1 : Eq Nat (m (add p one)) (ncNth one (kaEnc (ib b)))) (r2 : And (Eq Nat (m (add p two)) (ncNth two (kaEnc (ib b)))) (Eq Nat (m (add p three)) (ncNth three (kaEnc (ib b))))) =>
+   r2 (HasRecord (ib b) m2 p) (fun (h2 : Eq Nat (m (add p two)) (ncNth two (kaEnc (ib b)))) (h3 : Eq Nat (m (add p three)) (ncNth three (kaEnc (ib b)))) =>
+    @and_intro (Eq Nat (m2 p) (ncNth zero (kaEnc (ib b)))) (And (Eq Nat (m2 (add p one)) (ncNth one (kaEnc (ib b))))
+      (And (Eq Nat (m2 (add p two)) (ncNth two (kaEnc (ib b)))) (Eq Nat (m2 (add p three)) (ncNth three (kaEnc (ib b))))))
+      (@eq_trans Nat (m2 p) (m p) (ncNth zero (kaEnc (ib b))) (he zero (nr_lt4 zero x (eq_refl yes))) h0)
+    (@and_intro (Eq Nat (m2 (add p one)) (ncNth one (kaEnc (ib b)))) (And (Eq Nat (m2 (add p two)) (ncNth two (kaEnc (ib b)))) (Eq Nat (m2 (add p three)) (ncNth three (kaEnc (ib b)))))
+      (@eq_trans Nat (m2 (add p one)) (m (add p one)) (ncNth one (kaEnc (ib b))) (he one (nr_lt4 one x (eq_refl yes))) h1)
+    (@and_intro (Eq Nat (m2 (add p two)) (ncNth two (kaEnc (ib b)))) (Eq Nat (m2 (add p three)) (ncNth three (kaEnc (ib b))))
+      (@eq_trans Nat (m2 (add p two)) (m (add p two)) (ncNth two (kaEnc (ib b))) (he two (nr_lt4 two x (eq_refl yes))) h2)
+      (@eq_trans Nat (m2 (add p three)) (m (add p three)) (ncNth three (kaEnc (ib b))) (he three (nr_lt4 three x (eq_refl yes))) h3))))))
+theorem nr_ag_tail (m m2 : Heap) (p x : Nat) (he : nrMAg m m2 p (add four x)) : nrMAg m m2 (add p four) x :=
+  fun (k : Nat) (hk : Lt k x) =>
+    @eq_subst Nat (add p (add four k)) (add (add p four) k) (fun (z : Nat) => Eq Nat (m2 z) (m z))
+      (@eq_symm Nat (add (add p four) k) (add p (add four k)) (add_assoc p four k))
+      (he (add four k) (add_le_add_l (succ k) x four hk))
+theorem nr_icc_cons (m m2 : Heap) (b : Basic) (t : List Basic) (ih : nrICC m m2 t) : nrICC m m2 (consL Basic b t) :=
+  fun (p : Nat) (hi : And (HasRecord (ib b) m p) (nrInp t m (add p four))) (he : nrMAg m m2 p (add four (nrIL t))) =>
+    hi (Input (consL Basic b t) m2 p) (fun (hr : HasRecord (ib b) m p) (ht : nrInp t m (add p four)) =>
+      @and_intro (HasRecord (ib b) m2 p) (nrInp t m2 (add p four)) (nr_hr_congr b m m2 p (nrIL t) hr he)
+        (ih (add p four) ht (nr_ag_tail m m2 p (nrIL t) he)))
+# input_congr (Lean): Input only reads the 4 * length bs words starting at p.
+theorem input_congr (bs : List Basic) (m m2 : Heap) (p : Nat) (hi : Input bs m p) (he : nrMAg m m2 p (nrIL bs)) : Input bs m2 p :=
+  lind Basic (nrICC m m2) (fun (p2 : Nat) (h : Truth) (e : nrMAg m m2 p2 zero) => h) (nr_icc_cons m m2) bs p hi he
+theorem nr_apart_fr (p n q k : Nat) (ws : NList) (ha : Apart p n q (nrWLen ws)) (hk : Lt k n) : nrFr (add p k) q (nrWLen ws) :=
+  ha (nrFr (add p k) q (nrWLen ws))
+    (fun (h : Le (add p n) q) => fun (R : Prop) (f : Lt (add p k) q -> R) (g : Le (add q (nrWLen ws)) (add p k) -> R) =>
+      f (le_trans (succ (add p k)) (add p n) q (add_le_add_l (succ k) n p hk) h))
+    (fun (h : Le (add q (nrWLen ws)) p) => fun (R : Prop) (f : Lt (add p k) q -> R) (g : Le (add q (nrWLen ws)) (add p k) -> R) =>
+      g (le_trans (add q (nrWLen ws)) p (add p k) h (le_add_r p k)))
+# input_write (Lean): writing a block apart from the input preserves Input.
+theorem input_write (bs : List Basic) (m : Heap) (p q : Nat) (ws : NList) (hi : Input bs m p) (ha : Apart p (nrIL bs) q (nrWLen ws)) :
+    Input bs (writeWords m q ws) p :=
+  input_congr bs m (writeWords m q ws) p hi
+    (fun (k : Nat) (hk : Lt k (nrIL bs)) => writeWords_frame m q ws (add p k) (nr_apart_fr p (nrIL bs) q k ws ha hk))
+# Instances.
+theorem nr_ex_frame : Eq Nat (writeWords mem0 two (cons three (cons four nil)) zero) zero :=
+  writeWords_frame mem0 two (cons three (cons four nil)) zero (fun (R : Prop) (f : Lt zero two -> R) (g : Le four zero -> R) => f (eq_refl yes))
+theorem nr_ex_wap : Eq Heap (writeWords mem0 zero (kaApp (cons one nil) (cons two nil))) (writeWords (writeWords mem0 zero (cons one nil)) one (cons two nil)) :=
+  writeWords_append mem0 zero (cons one nil) (cons two nil)
+theorem nr_ex_enc : Eq Nat (nrWLen (ncEncoded nrExD ncEcallChunks)) one := encoded_length nrExD ncEcallChunks
