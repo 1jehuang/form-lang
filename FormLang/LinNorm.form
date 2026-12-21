@@ -9,6 +9,26 @@ import NatArith
 # denotations are equal for every environment. Only closed binary data is
 # evaluated. No axioms.
 
+# Trimmed binary arithmetic: BinNat's nadd/nmul pad with leading zeros, so
+# repeated use grows lengths (and fuel) geometrically. nt strips them.
+def ntz : N -> N := nRec (fun (x : N) => N) nz (fun (m r : N) => n0 (n0 m)) (fun (m r : N) => n0 (n1 m))
+def nt : N -> N := nRec (fun (x : N) => N) nz (fun (n r : N) => ntz r) (fun (n r : N) => n1 r)
+theorem ntz_val : forall (r : N), Eq Nat (val (ntz r)) (twice (val r)) :=
+  nInd (fun (r : N) => Eq Nat (val (ntz r)) (twice (val r))) (eq_refl zero)
+    (fun (m : N) (ih : Eq Nat (val (ntz m)) (twice (val m))) => eq_refl (val (n0 (n0 m))))
+    (fun (m : N) (ih : Eq Nat (val (ntz m)) (twice (val m))) => eq_refl (val (n0 (n1 m))))
+theorem nt_sound : forall (a : N), Eq Nat (val (nt a)) (val a) :=
+  nInd (fun (a : N) => Eq Nat (val (nt a)) (val a)) (eq_refl zero)
+    (fun (n : N) (ih : Eq Nat (val (nt n)) (val n)) =>
+      @eq_trans Nat (val (ntz (nt n))) (twice (val (nt n))) (twice (val n)) (ntz_val (nt n)) (@eq_congr Nat Nat (val (nt n)) (val n) twice ih))
+    (fun (n : N) (ih : Eq Nat (val (nt n)) (val n)) => @eq_congr Nat Nat (val (nt n)) (val n) (fun (z : Nat) => succ (twice z)) ih)
+def tadd : N -> N -> N := fun (a b : N) => nt (nadd a b)
+def tmul : N -> N -> N := fun (a b : N) => nt (nmul a b)
+theorem tadd_sound (a b : N) : Eq Nat (val (tadd a b)) (add (val a) (val b)) :=
+  @eq_trans Nat (val (nt (nadd a b))) (val (nadd a b)) (add (val a) (val b)) (nt_sound (nadd a b)) (nadd_sound a b)
+theorem tmul_sound (a b : N) : Eq Nat (val (tmul a b)) (mul (val a) (val b)) :=
+  @eq_trans Nat (val (nt (nmul a b))) (val (nmul a b)) (mul (val a) (val b)) (nt_sound (nmul a b)) (nmul_sound a b)
+
 def LE : Type := %type
 def lqv : Nat -> LE := %ctor
 def lqn : Nat -> LE := %ctor
@@ -33,8 +53,8 @@ def lqSh : (Nat -> Nat) -> Nat -> Nat := fun (env : Nat -> Nat) (j : Nat) => env
 def lvDen : LV -> (Nat -> Nat) -> Nat := lvRec (fun (l : LV) => (Nat -> Nat) -> Nat) (fun (env : Nat -> Nat) => zero)
   (fun (a : N) (t : LV) (r : (Nat -> Nat) -> Nat) (env : Nat -> Nat) => add (mul (val a) (env zero)) (r (lqSh env)))
 def lvAdd : LV -> LV -> LV := lvRec (fun (l : LV) => LV -> LV) (fun (b : LV) => b)
-  (fun (a : N) (t : LV) (r : LV -> LV) (b : LV) => lvRec (fun (l : LV) => LV) (lvcons a t) (fun (c : N) (u : LV) (q : LV) => lvcons (nadd a c) (r u)) b)
-def lvScale : N -> LV -> LV := fun (k : N) => lvRec (fun (l : LV) => LV) lvnil (fun (a : N) (t : LV) (r : LV) => lvcons (nmul k a) r)
+  (fun (a : N) (t : LV) (r : LV -> LV) (b : LV) => lvRec (fun (l : LV) => LV) (lvcons a t) (fun (c : N) (u : LV) (q : LV) => lvcons (tadd a c) (r u)) b)
+def lvScale : N -> LV -> LV := fun (k : N) => lvRec (fun (l : LV) => LV) lvnil (fun (a : N) (t : LV) (r : LV) => lvcons (tmul k a) r)
 def lqIsZ : N -> Bit := nRec (fun (x : N) => Bit) yes (fun (n : N) (r : Bit) => r) (fun (n : N) (r : Bit) => no)
 def lvIsZ : LV -> Bit := lvRec (fun (l : LV) => Bit) yes (fun (a : N) (t : LV) (r : Bit) => andB (lqIsZ a) r)
 def lvUnit : Nat -> LV := natRec (fun (i : Nat) => LV) (lvcons (n1 nz) lvnil) (fun (i : Nat) (r : LV) => lvcons nz r)
@@ -48,11 +68,11 @@ def lfRec : forall (C : LF -> Type), (forall (c : N) (v : LV), C (lf c v)) -> fo
 def lfC : LF -> N := lfRec (fun (l : LF) => N) (fun (c : N) (v : LV) => c)
 def lfV : LF -> LV := lfRec (fun (l : LF) => LV) (fun (c : N) (v : LV) => v)
 def lfDen : (Nat -> Nat) -> LF -> Nat := fun (env : Nat -> Nat) (l : LF) => add (val (lfC l)) (lvDen (lfV l) env)
-def lqToN : Nat -> N := natRec (fun (n : Nat) => N) nz (fun (n : Nat) (r : N) => nadd r (n1 nz))
-def lfScale : N -> LF -> LF := fun (k : N) (l : LF) => lf (nmul k (lfC l)) (lvScale k (lfV l))
+def lqToN : Nat -> N := natRec (fun (n : Nat) => N) nz (fun (n : Nat) (r : N) => tadd r (n1 nz))
+def lfScale : N -> LF -> LF := fun (k : N) (l : LF) => lf (tmul k (lfC l)) (lvScale k (lfV l))
 def lqNorm : LE -> LF := leRec (fun (e : LE) => LF)
   (fun (i : Nat) => lf nz (lvUnit i)) (fun (n : Nat) => lf (lqToN n) lvnil) (fun (k : Nat) => lf (shlK k (n1 nz)) lvnil)
-  (fun (a b : LE) (x y : LF) => lf (nadd (lfC x) (lfC y)) (lvAdd (lfV x) (lfV y)))
+  (fun (a b : LE) (x y : LF) => lf (tadd (lfC x) (lfC y)) (lvAdd (lfV x) (lfV y)))
   (fun (a b : LE) (x y : LF) => pick LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x))
 def lqOk : LE -> Bit := leRec (fun (e : LE) => Bit)
   (fun (i : Nat) => yes) (fun (n : Nat) => yes) (fun (k : Nat) => yes)
@@ -103,13 +123,13 @@ theorem lq_lvadd : forall (a : LV), LvA a :=
       lvInd (fun (b : LV) => forall (env : Nat -> Nat), Eq Nat (lvDen (lvAdd (lvcons x t) b) env) (add (lvDen (lvcons x t) env) (lvDen b env)))
         (fun (env : Nat -> Nat) => eq_refl (lvDen (lvcons x t) env))
         (fun (c : N) (u : LV) (ihb : forall (env : Nat -> Nat), Eq Nat (lvDen (lvAdd (lvcons x t) u) env) (add (lvDen (lvcons x t) env) (lvDen u env))) (env : Nat -> Nat) =>
-          @eq_trans Nat (add (mul (val (nadd x c)) (env zero)) (lvDen (lvAdd t u) (lqSh env)))
+          @eq_trans Nat (add (mul (val (tadd x c)) (env zero)) (lvDen (lvAdd t u) (lqSh env)))
             (add (add (mul (val x) (env zero)) (mul (val c) (env zero))) (add (lvDen t (lqSh env)) (lvDen u (lqSh env))))
             (add (add (mul (val x) (env zero)) (lvDen t (lqSh env))) (add (mul (val c) (env zero)) (lvDen u (lqSh env))))
-            (lq_cong2 (mul (val (nadd x c)) (env zero)) (add (mul (val x) (env zero)) (mul (val c) (env zero)))
+            (lq_cong2 (mul (val (tadd x c)) (env zero)) (add (mul (val x) (env zero)) (mul (val c) (env zero)))
               (lvDen (lvAdd t u) (lqSh env)) (add (lvDen t (lqSh env)) (lvDen u (lqSh env)))
-              (@eq_trans Nat (mul (val (nadd x c)) (env zero)) (mul (add (val x) (val c)) (env zero)) (add (mul (val x) (env zero)) (mul (val c) (env zero)))
-                (@eq_congr Nat Nat (val (nadd x c)) (add (val x) (val c)) (fun (z : Nat) => mul z (env zero)) (nadd_sound x c))
+              (@eq_trans Nat (mul (val (tadd x c)) (env zero)) (mul (add (val x) (val c)) (env zero)) (add (mul (val x) (env zero)) (mul (val c) (env zero)))
+                (@eq_congr Nat Nat (val (tadd x c)) (add (val x) (val c)) (fun (z : Nat) => mul z (env zero)) (tadd_sound x c))
                 (add_mul_r (env zero) (val c) (val x)))
               (ih u (lqSh env)))
             (add_swap4 (mul (val x) (env zero)) (mul (val c) (env zero)) (lvDen t (lqSh env)) (lvDen u (lqSh env)))))
@@ -119,12 +139,12 @@ def LvS : N -> LV -> Prop := fun (k : N) (a : LV) => forall (env : Nat -> Nat), 
 theorem lq_lvscale (k : N) : forall (a : LV), LvS k a :=
   lvInd (LvS k) (fun (env : Nat -> Nat) => eq_refl zero)
     (fun (x : N) (t : LV) (ih : LvS k t) (env : Nat -> Nat) =>
-      @eq_trans Nat (add (mul (val (nmul k x)) (env zero)) (lvDen (lvScale k t) (lqSh env)))
+      @eq_trans Nat (add (mul (val (tmul k x)) (env zero)) (lvDen (lvScale k t) (lqSh env)))
         (add (mul (val k) (mul (val x) (env zero))) (mul (val k) (lvDen t (lqSh env))))
         (mul (val k) (add (mul (val x) (env zero)) (lvDen t (lqSh env))))
-        (lq_cong2 (mul (val (nmul k x)) (env zero)) (mul (val k) (mul (val x) (env zero))) (lvDen (lvScale k t) (lqSh env)) (mul (val k) (lvDen t (lqSh env)))
-          (@eq_trans Nat (mul (val (nmul k x)) (env zero)) (mul (mul (val k) (val x)) (env zero)) (mul (val k) (mul (val x) (env zero)))
-            (@eq_congr Nat Nat (val (nmul k x)) (mul (val k) (val x)) (fun (z : Nat) => mul z (env zero)) (nmul_sound k x))
+        (lq_cong2 (mul (val (tmul k x)) (env zero)) (mul (val k) (mul (val x) (env zero))) (lvDen (lvScale k t) (lqSh env)) (mul (val k) (lvDen t (lqSh env)))
+          (@eq_trans Nat (mul (val (tmul k x)) (env zero)) (mul (mul (val k) (val x)) (env zero)) (mul (val k) (mul (val x) (env zero)))
+            (@eq_congr Nat Nat (val (tmul k x)) (mul (val k) (val x)) (fun (z : Nat) => mul z (env zero)) (tmul_sound k x))
             (lq_mul_assoc (val k) (val x) (env zero)))
           (ih (lqSh env)))
         (@eq_symm Nat (mul (val k) (add (mul (val x) (env zero)) (lvDen t (lqSh env)))) (add (mul (val k) (mul (val x) (env zero))) (mul (val k) (lvDen t (lqSh env))))
@@ -132,8 +152,8 @@ theorem lq_lvscale (k : N) : forall (a : LV), LvS k a :=
 
 theorem lq_lfscale (k : N) (l : LF) (env : Nat -> Nat) : Eq Nat (lfDen env (lfScale k l)) (mul (val k) (lfDen env l)) :=
   @eq_trans Nat (lfDen env (lfScale k l)) (add (mul (val k) (val (lfC l))) (mul (val k) (lvDen (lfV l) env))) (mul (val k) (lfDen env l))
-    (lq_cong2 (val (nmul k (lfC l))) (mul (val k) (val (lfC l))) (lvDen (lvScale k (lfV l)) env) (mul (val k) (lvDen (lfV l) env))
-      (nmul_sound k (lfC l)) (lq_lvscale k (lfV l) env))
+    (lq_cong2 (val (tmul k (lfC l))) (mul (val k) (val (lfC l))) (lvDen (lvScale k (lfV l)) env) (mul (val k) (lvDen (lfV l) env))
+      (tmul_sound k (lfC l)) (lq_lvscale k (lfV l) env))
     (@eq_symm Nat (mul (val k) (lfDen env l)) (add (mul (val k) (val (lfC l))) (mul (val k) (lvDen (lfV l) env))) (mul_add_r (val k) (val (lfC l)) (lvDen (lfV l) env)))
 
 # lvUnit i denotes env i.
@@ -148,7 +168,7 @@ theorem lq_unit : forall (i : Nat), LvU i :=
 theorem lq_toN : forall (n : Nat), Eq Nat (val (lqToN n)) n :=
   natInd (fun (n : Nat) => Eq Nat (val (lqToN n)) n) (eq_refl zero)
     (fun (n : Nat) (ih : Eq Nat (val (lqToN n)) n) =>
-      @eq_trans Nat (val (nadd (lqToN n) (n1 nz))) (add (val (lqToN n)) one) (succ n) (nadd_sound (lqToN n) (n1 nz))
+      @eq_trans Nat (val (tadd (lqToN n) (n1 nz))) (add (val (lqToN n)) one) (succ n) (tadd_sound (lqToN n) (n1 nz))
         (@eq_congr Nat Nat (val (lqToN n)) n succ ih))
 
 theorem lq_pow (k : Nat) : Eq Nat (val (shlK k (n1 nz))) (pow2 k) :=
@@ -173,11 +193,11 @@ theorem lq_sound : forall (e : LE), LqS e :=
         (lq_cong2 (lqDen env a) (lfDen env x) (lqDen env b) (lfDen env y)
           (iha (lq_andl (lqOk a) (lqOk b) h) env) (ihb (lq_andr (lqOk a) (lqOk b) h) env))
         (@eq_symm Nat (lfDen env (lqNorm (lqa a b))) (add (lfDen env x) (lfDen env y))
-          (@eq_trans Nat (add (val (nadd (lfC x) (lfC y))) (lvDen (lvAdd (lfV x) (lfV y)) env))
+          (@eq_trans Nat (add (val (tadd (lfC x) (lfC y))) (lvDen (lvAdd (lfV x) (lfV y)) env))
             (add (add (val (lfC x)) (val (lfC y))) (add (lvDen (lfV x) env) (lvDen (lfV y) env)))
             (add (lfDen env x) (lfDen env y))
-            (lq_cong2 (val (nadd (lfC x) (lfC y))) (add (val (lfC x)) (val (lfC y))) (lvDen (lvAdd (lfV x) (lfV y)) env) (add (lvDen (lfV x) env) (lvDen (lfV y) env))
-              (nadd_sound (lfC x) (lfC y)) (lq_lvadd (lfV x) (lfV y) env))
+            (lq_cong2 (val (tadd (lfC x) (lfC y))) (add (val (lfC x)) (val (lfC y))) (lvDen (lvAdd (lfV x) (lfV y)) env) (add (lvDen (lfV x) env) (lvDen (lfV y) env))
+              (tadd_sound (lfC x) (lfC y)) (lq_lvadd (lfV x) (lfV y) env))
             (add_swap4 (val (lfC x)) (val (lfC y)) (lvDen (lfV x) env) (lvDen (lfV y) env)))))
     (fun (a b : LE) (iha : LqS a) (ihb : LqS b)
         (h : Holds (andB (andB (lqOk a) (lqOk b)) (orB (lvIsZ (lfV (lqNorm a))) (lvIsZ (lfV (lqNorm b)))))) (env : Nat -> Nat) =>
