@@ -1,0 +1,244 @@
+import NativeRuntime
+import FrontArith
+
+# Port of FormLang/Stage2/NativeBasicSafe.lean: dynamic safety (FrontSafeLink
+# FslRun, loads/stores in [0x1200, 2^24), non-overflowing adds) of record loading
+# and the basic native word encoder. Lean's Resource.memoryEnd (0x1000000) is
+# fslEnd = 2^24 and Lean's 0x1200 is fslLo.
+# Ported: run_ok, read_safe, double_ok/double_safe, field_ok, fields_ok,
+# emitChunk_ok/straight/safe (chunk written ncChunk b fs), emitChunks_ok.
+# OPEN: dispatch_safe (per-opcode path obligations), next commit.
+
+# brun (NativeRuntime) agrees with fmRun (FrontMachine) on every statement.
+def nbSE : Nat -> Prop := fun (n : Nat) => forall (x y : MSt), Eq MSt (nrSel n x y) (pick MSt (isZero n) x y)
+theorem nb_sel : forall (n : Nat), nbSE n :=
+  natInd nbSE (fun (x y : MSt) => eq_refl x) (fun (n : Nat) (ih : nbSE n) (x y : MSt) => eq_refl y)
+def nbBF : Stmt -> Prop := fun (a : Stmt) => forall (st : MSt), Eq MSt (brun a st) (fmRun a st)
+theorem nb_brun_fm : forall (a : Stmt), nbBF a :=
+  stmtInd nbBF
+    (fun (b : Basic) (st : MSt) => eq_refl (execB b st))
+    (fun (s t : Stmt) (hs : nbBF s) (ht : nbBF t) (st : MSt) =>
+      @eq_trans MSt (brun t (brun s st)) (fmRun t (brun s st)) (fmRun t (fmRun s st)) (ht (brun s st))
+        (@eq_congr MSt MSt (brun s st) (fmRun s st) (fmRun t) (hs st)))
+    (fun (r : Nat) (s t : Stmt) (hs : nbBF s) (ht : nbBF t) (st : MSt) =>
+      @eq_trans MSt (nrSel (sregs st r) (brun s st) (brun t st)) (pick MSt (isZero (sregs st r)) (brun s st) (brun t st)) (pick MSt (isZero (sregs st r)) (fmRun s st) (fmRun t st))
+        (nb_sel (sregs st r) (brun s st) (brun t st))
+        (@eq_subst MSt (brun s st) (fmRun s st) (fun (z : MSt) => Eq MSt (pick MSt (isZero (sregs st r)) (brun s st) (brun t st)) (pick MSt (isZero (sregs st r)) z (fmRun t st))) (hs st)
+          (@eq_congr MSt MSt (brun t st) (fmRun t st) (pick MSt (isZero (sregs st r)) (brun s st)) (ht st))))
+    (fun (r : Nat) (s : Stmt) (hs : nbBF s) (st : MSt) => eq_refl st)
+    (fun (D : IList) (st : MSt) => eq_refl st)
+
+# Lean run_ok: a branching (loop-free) statement whose selected-path obligations hold runs safely to brun.
+theorem run_ok (a : Stmt) (s : MSt) (hf : Holds (branching a)) (ok : fslOK a s) : FslRun a s (brun a s) :=
+  @eq_subst MSt (fmRun a s) (brun a s) (FslRun a s) (@eq_symm MSt (brun a s) (fmRun a s) (nb_brun_fm a s)) (fsl_run_lf a hf s ok)
+
+# 2^24 < 2^64 (strict), used for the final non-overflowing add.
+theorem nb_end_lt : Lt fslEnd fslW :=
+  le_trans (succ fslEnd) (natPow two (succ (add fsN16 eight))) fslW
+    (@eq_subst Nat (add fslEnd fslEnd) (mul fslEnd two) (fun (z : Nat) => Le (succ fslEnd) z)
+      (@eq_symm Nat (mul fslEnd two) (add fslEnd fslEnd) (fa_dbl fslEnd))
+      (add_le_add_l one fslEnd fslEnd (fa_pow_le zero (add fsN16 eight) (le_zero (add fsN16 eight)))))
+    (fa_pow_le (succ (add fsN16 eight)) fsN64 decide)
+theorem nb_sq (a b : Stmt) (s : MSt) (oa : fslOK a s) (ob : fslOK b (fmRun a s)) : fslOK (sseq a b) s :=
+  @and_intro (fslOK a s) (fslOK b (fmRun a s)) oa ob
+theorem nb_ldk (r k : Nat) (base : Le fslLo r) (room : Le (add r four) fslEnd) : Lt k four -> And (Le fslLo (add r k)) (Lt (add r k) fslEnd) :=
+  fun (hk : Lt k four) => @and_intro (Le fslLo (add r k)) (Lt (add r k) fslEnd) (le_trans fslLo r (add r k) base (le_add_r r k))
+    (le_trans (succ (add r k)) (add r four) fslEnd (add_le_add_l (succ k) four r hk) room)
+theorem nb_addk (r k : Nat) (room : Le (add r four) fslEnd) : Le k four -> Lt (add r k) fslW :=
+  fun (hk : Le k four) => fa_lt_le (add r k) fslEnd fslW (le_trans (add r k) (add r four) fslEnd (add_le_add_l k four r hk) room) nb_end_lt
+
+theorem nb_ldS (s : MSt) (d : Nat) (u : MSt) (k : Nat) (e : Eq Nat (sregs u one) (add (sregs s one) k)) (base : Le fslLo (sregs s one)) (room : Le (add (sregs s one) four) fslEnd) (hk : Lt k four) : fslOK (sbasic (ld d one)) u :=
+  @eq_subst Nat (add (sregs s one) k) (sregs u one) (fun (z : Nat) => And (Le fslLo z) (Lt z fslEnd)) (@eq_symm Nat (sregs u one) (add (sregs s one) k) e) (nb_ldk (sregs s one) k base room hk)
+theorem nb_addS (s : MSt) (u : MSt) (k : Nat) (e : Eq Nat (add (sregs u one) (sregs u fmNine)) (add (sregs s one) k)) (room : Le (add (sregs s one) four) fslEnd) (hk : Le k four) : fslOK (sbasic (iadd one one fmNine)) u :=
+  @eq_subst Nat (add (sregs s one) k) (add (sregs u one) (sregs u fmNine)) (fun (z : Nat) => Lt z fslW) (@eq_symm Nat (add (sregs u one) (sregs u fmNine)) (add (sregs s one) k) e) (nb_addk (sregs s one) k room hk)
+
+# Lean read_safe: four loads at r1 .. r1+3, cursor advanced to r1+4.
+theorem nb_read_ok (s : MSt) (room : Le (add (sregs s one) four) fslEnd) (base : Le fslLo (sregs s one)) : fslOK readStmt s :=
+  (nb_sq (sbasic (li fmNine one)) (sseq (sbasic (ld three one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld four one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld five one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine))))))))) s fslTrue
+    (nb_sq (sbasic (ld three one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld four one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld five one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine)))))))) (fmRun (sbasic (li fmNine one)) s) (nb_ldS s three (fmRun (sbasic (li fmNine one)) s) zero (eq_refl (add (sregs s one) zero)) base room decide)
+    (nb_sq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld four one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld five one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine))))))) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s)) (nb_addS s (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s)) one (eq_refl (add (sregs s one) one)) room decide)
+    (nb_sq (sbasic (ld four one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld five one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine)))))) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s))) (nb_ldS s four (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s))) one (eq_refl (add (sregs s one) one)) base room decide)
+    (nb_sq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld five one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine))))) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s)))) (nb_addS s (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s)))) two (eq_refl (add (sregs s one) two)) room decide)
+    (nb_sq (sbasic (ld five one)) (sseq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine)))) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s))))) (nb_ldS s five (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s))))) two (eq_refl (add (sregs s one) two)) base room decide)
+    (nb_sq (sbasic (iadd one one fmNine)) (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine))) (fmRun (sbasic (ld five one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s)))))) (nb_addS s (fmRun (sbasic (ld five one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s)))))) three (eq_refl (add (sregs s one) three)) room decide)
+    (nb_sq (sbasic (ld six one)) (sbasic (iadd one one fmNine)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld five one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s))))))) (nb_ldS s six (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld five one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s))))))) three (eq_refl (add (sregs s one) three)) base room decide)
+    (nb_addS s (fmRun (sbasic (ld six one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld five one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld four one)) (fmRun (sbasic (iadd one one fmNine)) (fmRun (sbasic (ld three one)) (fmRun (sbasic (li fmNine one)) s)))))))) four (eq_refl (add (sregs s one) four)) room decide)))))))))
+theorem read_safe (s : MSt) (room : Le (add (sregs s one) four) fslEnd) (base : Le fslLo (sregs s one)) : FslRun readStmt s (brun readStmt s) :=
+  run_ok readStmt s (fun (P : Bit -> Prop) (p : P yes) => p) (nb_read_ok s room base)
+
+# fmRun agrees with srun on straight-line statements.
+theorem nb_srun_fm (a : Stmt) (ha : Eq Bit (Straight a) yes) (s : MSt) : Eq MSt (fmRun a s) (srun a s) :=
+  @eq_trans MSt (fmRun a s) (brun a s) (srun a s) (@eq_symm MSt (brun a s) (fmRun a s) (nb_brun_fm a s)) (straight_brun a ha s)
+theorem nb_r8 (a : Stmt) (ha : Eq Bit (Straight a) yes) (s : MSt) (r : Nat) : Eq Nat (sregs (fmRun a s) r) (sregs (srun a s) r) :=
+  @eq_congr MSt Nat (fmRun a s) (srun a s) (fun (z : MSt) => sregs z r) (nb_srun_fm a ha s)
+# An add is safe once its operands are identified.
+theorem nb_addOK (rd a c : Nat) (u : MSt) (x y : Nat) (ea : Eq Nat (sregs u a) x) (ec : Eq Nat (sregs u c) y) (h : Lt (add x y) fslW) : fslOK (sbasic (iadd rd a c)) u :=
+  @eq_subst Nat x (sregs u a) (fun (z : Nat) => Lt (add z (sregs u c)) fslW) (@eq_symm Nat (sregs u a) x ea)
+    (@eq_subst Nat y (sregs u c) (fun (z : Nat) => Lt (add x z) fslW) (@eq_symm Nat (sregs u c) y ec) h)
+theorem nb_lt_add (m : Nat) (h : Lt (add m m) fslW) : Lt m fslW := fa_lt_le m (add m m) fslW (le_add_r m m) h
+
+# Lean double_ok: doubling r8 n times never overflows when r8 * 2^n < 2^64.
+def nbDO : Nat -> Prop := fun (n : Nat) => forall (s : MSt), Lt (mul (sregs s eight) (pow2 n)) fslW -> fslOK (neDblS n) s
+theorem double_ok : forall (n : Nat), nbDO n :=
+  natInd nbDO (fun (s : MSt) (h : Lt (mul (sregs s eight) one) fslW) => fslTrue)
+    (fun (k : Nat) (ih : nbDO k) (s : MSt) (h : Lt (mul (sregs s eight) (pow2 (succ k))) fslW) =>
+      (fun (h2 : Lt (add (mul (sregs s eight) (pow2 k)) (mul (sregs s eight) (pow2 k))) fslW) =>
+        nb_sq (neDblS k) (sbasic (iadd eight eight eight)) s
+          (ih s (nb_lt_add (mul (sregs s eight) (pow2 k)) h2))
+          (nb_addOK eight eight eight (fmRun (neDblS k) s) (mul (sregs s eight) (pow2 k)) (mul (sregs s eight) (pow2 k))
+            (@eq_trans Nat (sregs (fmRun (neDblS k) s) eight) (sregs (srun (neDblS k) s) eight) (mul (sregs s eight) (pow2 k)) (nb_r8 (neDblS k) (ne_dbl_straight k) s eight) (ne_dbl_r8 k s))
+            (@eq_trans Nat (sregs (fmRun (neDblS k) s) eight) (sregs (srun (neDblS k) s) eight) (mul (sregs s eight) (pow2 k)) (nb_r8 (neDblS k) (ne_dbl_straight k) s eight) (ne_dbl_r8 k s))
+            h2))
+      (@eq_subst Nat (mul (sregs s eight) (add (pow2 k) (pow2 k))) (add (mul (sregs s eight) (pow2 k)) (mul (sregs s eight) (pow2 k))) (fun (z : Nat) => Lt z fslW)
+        (mul_add_r (sregs s eight) (pow2 k) (pow2 k)) h))
+theorem double_safe (n : Nat) (s : MSt) (h : Lt (mul (sregs s eight) (pow2 n)) fslW) : FslRun (neDblS n) s (srun (neDblS n) s) :=
+  @eq_subst MSt (brun (neDblS n) s) (srun (neDblS n) s) (FslRun (neDblS n) s) (straight_brun (neDblS n) (ne_dbl_straight n) s)
+    (run_ok (neDblS n) s (straight_branching (neDblS n) (ne_dbl_straight n)) (double_ok n s h))
+
+# Lean field_ok: one field contribution (r + b) * 2^n added into r7 without overflow.
+def nbS1 : Nat -> MSt -> MSt := fun (b : Nat) (s : MSt) => fmRun (sbasic (li eight b)) s
+def nbS2 : Nat -> Nat -> MSt -> MSt := fun (r b : Nat) (s : MSt) => fmRun (sbasic (iadd eight r eight)) (nbS1 b s)
+def nbS3 : Nat -> Nat -> Nat -> MSt -> MSt := fun (r n b : Nat) (s : MSt) => fmRun (neDblS n) (nbS2 r b s)
+theorem nb_le_mulp (v n : Nat) : Le v (mul v (pow2 n)) :=
+  @eq_subst Nat (mul (pow2 n) v) (mul v (pow2 n)) (fun (z : Nat) => Le v z) (x64_mul_comm (pow2 n) v)
+    (@eq_subst Nat (mul one v) v (fun (z : Nat) => Le z (mul (pow2 n) v)) (one_mul v) (mul_le_mul_r v one (pow2 n) (pow2_pos n)))
+theorem nb_f2 (r n b : Nat) (s : MSt) (er : Eq Nat (sregs (nbS1 b s) r) (sregs s r)) (hM : Lt (mul (add (sregs s r) b) (pow2 n)) fslW) : fslOK (sbasic (iadd eight r eight)) (nbS1 b s) :=
+  nb_addOK eight r eight (nbS1 b s) (sregs s r) b er (eq_refl b)
+    (fa_lt_le (add (sregs s r) b) (mul (add (sregs s r) b) (pow2 n)) fslW (nb_le_mulp (add (sregs s r) b) n) hM)
+theorem nb_e2 (r b : Nat) (s : MSt) (er : Eq Nat (sregs (nbS1 b s) r) (sregs s r)) : Eq Nat (sregs (nbS2 r b s) eight) (add (sregs s r) b) :=
+  @eq_trans Nat (sregs (nbS2 r b s) eight) (add (sregs (nbS1 b s) r) b) (add (sregs s r) b) (eq_refl (add (sregs (nbS1 b s) r) b))
+    (@eq_congr Nat Nat (sregs (nbS1 b s) r) (sregs s r) (fun (z : Nat) => add z b) er)
+theorem nb_f3 (r n b : Nat) (s : MSt) (er : Eq Nat (sregs (nbS1 b s) r) (sregs s r)) (hM : Lt (mul (add (sregs s r) b) (pow2 n)) fslW) : fslOK (neDblS n) (nbS2 r b s) :=
+  double_ok n (nbS2 r b s)
+    (@eq_subst Nat (add (sregs s r) b) (sregs (nbS2 r b s) eight) (fun (z : Nat) => Lt (mul z (pow2 n)) fslW) (@eq_symm Nat (sregs (nbS2 r b s) eight) (add (sregs s r) b) (nb_e2 r b s er)) hM)
+theorem nb_f7 (r n b : Nat) (s : MSt) : Eq Nat (sregs (nbS3 r n b s) seven) (sregs s seven) :=
+  @eq_trans Nat (sregs (nbS3 r n b s) seven) (sregs (srun (neDblS n) (nbS2 r b s)) seven) (sregs s seven)
+    (nb_r8 (neDblS n) (ne_dbl_straight n) (nbS2 r b s) seven) (ne_dbl_frame n (nbS2 r b s) seven (eq_refl no))
+theorem nb_f8 (r n b : Nat) (s : MSt) (er : Eq Nat (sregs (nbS1 b s) r) (sregs s r)) : Eq Nat (sregs (nbS3 r n b s) eight) (mul (add (sregs s r) b) (pow2 n)) :=
+  @eq_trans Nat (sregs (nbS3 r n b s) eight) (sregs (srun (neDblS n) (nbS2 r b s)) eight) (mul (add (sregs s r) b) (pow2 n))
+    (nb_r8 (neDblS n) (ne_dbl_straight n) (nbS2 r b s) eight)
+    (@eq_trans Nat (sregs (srun (neDblS n) (nbS2 r b s)) eight) (mul (add (sregs (nbS1 b s) r) b) (pow2 n)) (mul (add (sregs s r) b) (pow2 n))
+      (ne_dbl_r8 n (nbS2 r b s))
+      (@eq_congr Nat Nat (sregs (nbS1 b s) r) (sregs s r) (fun (z : Nat) => mul (add z b) (pow2 n)) er))
+theorem field_ok (r n b : Nat) (s : MSt) (h8 : Eq Bit (beq eight r) no)
+    (h : Lt (add (sregs s seven) (mul (add (sregs s r) b) (pow2 n))) fslW) : fslOK (neFieldS r n b) s :=
+  (fun (er : Eq Nat (sregs (nbS1 b s) r) (sregs s r))
+       (hM : Lt (mul (add (sregs s r) b) (pow2 n)) fslW) =>
+    nb_sq (sbasic (li eight b)) (sseq (sbasic (iadd eight r eight)) (sseq (neDblS n) (sbasic (iadd seven seven eight)))) s fslTrue
+      (nb_sq (sbasic (iadd eight r eight)) (sseq (neDblS n) (sbasic (iadd seven seven eight))) (nbS1 b s) (nb_f2 r n b s er hM)
+        (nb_sq (neDblS n) (sbasic (iadd seven seven eight)) (nbS2 r b s) (nb_f3 r n b s er hM)
+          (nb_addOK seven seven eight (nbS3 r n b s) (sregs s seven) (mul (add (sregs s r) b) (pow2 n)) (nb_f7 r n b s) (nb_f8 r n b s er) h))))
+    (ne_upd_ne (sregs s) eight b r h8)
+    (fa_lt_le (mul (add (sregs s r) b) (pow2 n)) (add (sregs s seven) (mul (add (sregs s r) b) (pow2 n))) fslW (le_add_l (sregs s seven) (mul (add (sregs s r) b) (pow2 n))) h)
+
+# Lean fields_ok: r7 + value < 2^64 bounds every field step.
+theorem nb_fld_lt (a v P V : Nat) (h : Lt (add a (add (mul P v) V)) fslW) : Lt (add a (mul v P)) fslW :=
+  fa_lt_le (add a (mul v P)) (add a (add (mul P v) V)) fslW
+    (add_le_add_l (mul v P) (add (mul P v) V) a
+      (@eq_subst Nat (mul P v) (mul v P) (fun (z : Nat) => Le z (add (mul P v) V)) (x64_mul_comm P v) (le_add_r (mul P v) V))) h
+def nbFO : NeFL -> Prop := fun (fs : NeFL) => forall (s : MSt), neValid fs -> Lt (add (sregs s seven) (neValue s fs)) fslW -> fslOK (neFieldsS fs) s
+theorem nb_fo_tail (r n b : Nat) (t : NeFL) (ih : nbFO t) (s : MSt) (h8 : Eq Bit (beq eight r) no) (vt : neValid t)
+    (h : Lt (add (sregs s seven) (add (mul (pow2 n) (add (sregs s r) b)) (neValue s t))) fslW) : fslOK (neFieldsS t) (fmRun (neFieldS r n b) s) :=
+  @eq_subst MSt (srun (neFieldS r n b) s) (fmRun (neFieldS r n b) s) (fslOK (neFieldsS t))
+    (@eq_symm MSt (fmRun (neFieldS r n b) s) (srun (neFieldS r n b) s) (nb_srun_fm (neFieldS r n b) (ne_field_straight r n b) s))
+    (ih (srun (neFieldS r n b) s) vt
+      (@eq_subst Nat (add (sregs s seven) (add (mul (pow2 n) (add (sregs s r) b)) (neValue s t)))
+        (add (sregs (srun (neFieldS r n b) s) seven) (neValue (srun (neFieldS r n b) s) t)) (fun (z : Nat) => Lt z fslW)
+        (@eq_symm Nat (add (sregs (srun (neFieldS r n b) s) seven) (neValue (srun (neFieldS r n b) s) t)) (add (sregs s seven) (add (mul (pow2 n) (add (sregs s r) b)) (neValue s t)))
+          (@eq_trans Nat (add (sregs (srun (neFieldS r n b) s) seven) (neValue (srun (neFieldS r n b) s) t))
+            (add (add (sregs s seven) (mul (add (sregs s r) b) (pow2 n))) (neValue s t))
+            (add (sregs s seven) (add (mul (pow2 n) (add (sregs s r) b)) (neValue s t)))
+            (ne_add_cong (sregs (srun (neFieldS r n b) s) seven) (add (sregs s seven) (mul (add (sregs s r) b) (pow2 n)))
+              (neValue (srun (neFieldS r n b) s) t) (neValue s t) (ne_field_run r n b h8 s) (ne_value_frame t r n b s vt))
+            (ne_reassoc (sregs s seven) (add (sregs s r) b) (pow2 n) (neValue s t))))
+        h))
+theorem fields_ok : forall (fs : NeFL), nbFO fs :=
+  neFLInd nbFO (fun (s : MSt) (hv : Truth) (h : Lt (add (sregs s seven) zero) fslW) => fslTrue)
+    (fun (f : NeField) (t : NeFL) (ih : nbFO t) => neFdInd (fun (x : NeField) => nbFO (neCons x t))
+      (fun (r n b : Nat) (s : MSt) (hv : And (And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (neValid t))
+          (h : Lt (add (sregs s seven) (add (mul (pow2 n) (add (sregs s r) b)) (neValue s t))) fslW) =>
+        nb_sq (neFieldS r n b) (neFieldsS t) s
+          (field_ok r n b s (@and_right (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no) (@and_left (And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (neValid t) hv))
+            (nb_fld_lt (sregs s seven) (add (sregs s r) b) (pow2 n) (neValue s t) h))
+          (nb_fo_tail r n b t ih s (@and_right (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no) (@and_left (And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (neValid t) hv))
+            (@and_right (And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (neValid t) hv) h)) f)
+
+# Lean emitChunk_ok / emitChunk_safe, for the chunk ncChunk b fs (Lean's c = (b, fs)).
+def nbWd : Nat -> NeFL -> MSt -> MSt := fun (b : Nat) (fs : NeFL) (s : MSt) => fmRun (neWordS b fs) s
+theorem nb_word_ok (b : Nat) (fs : NeFL) (s : MSt) (hv : neValid fs) (h : Lt (add b (neValue s fs)) fslW) : fslOK (neWordS b fs) s :=
+  nb_sq (sbasic (li seven b)) (neFieldsS fs) s fslTrue
+    (fields_ok fs (execB (li seven b) s) hv
+      (@eq_subst Nat (add b (neValue s fs)) (add (sregs (execB (li seven b) s) seven) (neValue (execB (li seven b) s) fs)) (fun (z : Nat) => Lt z fslW)
+        (@eq_symm Nat (add (sregs (execB (li seven b) s) seven) (neValue (execB (li seven b) s) fs)) (add b (neValue s fs))
+          (@eq_congr Nat Nat (neValue (execB (li seven b) s) fs) (neValue s fs) (fun (z : Nat) => add b z) (ne_value_upd7 s b fs hv))) h))
+theorem nb_wd2 (b : Nat) (fs : NeFL) (s : MSt) : Eq Nat (sregs (nbWd b fs s) two) (sregs s two) :=
+  @eq_trans Nat (sregs (nbWd b fs s) two) (sregs (srun (neWordS b fs) s) two) (sregs s two)
+    (nb_r8 (neWordS b fs) (ne_fields_straight fs) s two) (word_frame b fs two (eq_refl no) (eq_refl no) s)
+theorem nb_tail_ok (b : Nat) (fs : NeFL) (s : MSt) (room : Lt (sregs s two) fslEnd) (base : Le fslLo (sregs s two)) :
+    fslOK (sseq (sbasic (st two seven)) (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)))) (nbWd b fs s) :=
+  nb_sq (sbasic (st two seven)) (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine))) (nbWd b fs s)
+    (@eq_subst Nat (sregs s two) (sregs (nbWd b fs s) two) (fun (z : Nat) => And (Le fslLo z) (Lt z fslEnd))
+      (@eq_symm Nat (sregs (nbWd b fs s) two) (sregs s two) (nb_wd2 b fs s))
+      (@and_intro (Le fslLo (sregs s two)) (Lt (sregs s two) fslEnd) base room))
+    (nb_sq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)) (fmRun (sbasic (st two seven)) (nbWd b fs s)) fslTrue
+      (nb_addOK two two fmNine (fmRun (sbasic (li fmNine one)) (fmRun (sbasic (st two seven)) (nbWd b fs s))) (sregs s two) one
+        (@eq_trans Nat (sregs (fmRun (sbasic (li fmNine one)) (fmRun (sbasic (st two seven)) (nbWd b fs s))) two) (sregs (nbWd b fs s) two) (sregs s two)
+          (eq_refl (sregs (nbWd b fs s) two)) (nb_wd2 b fs s))
+        (eq_refl one)
+        (fa_lt_le (succ (sregs s two)) fslEnd fslW room nb_end_lt)))
+theorem emitChunk_ok (b : Nat) (fs : NeFL) (s : MSt) (hv : neValid fs) (h : Lt (add b (neValue s fs)) fslW)
+    (room : Lt (sregs s two) fslEnd) (base : Le fslLo (sregs s two)) : fslOK (emitChunkStmt (ncChunk b fs)) s :=
+  nb_sq (neWordS b fs) (sseq (sbasic (st two seven)) (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)))) s
+    (nb_word_ok b fs s hv h) (nb_tail_ok b fs s room base)
+theorem emitChunk_straight (b : Nat) (fs : NeFL) : Eq Bit (Straight (emitChunkStmt (ncChunk b fs))) yes :=
+  @eq_subst Bit yes (Straight (neFieldsS fs)) (fun (c : Bit) => Eq Bit (andB (andB yes c) yes) yes)
+    (@eq_symm Bit (Straight (neFieldsS fs)) yes (ne_fields_straight fs)) (eq_refl yes)
+theorem emitChunk_safe (b : Nat) (fs : NeFL) (s : MSt) (hv : neValid fs) (h : Lt (add b (neValue s fs)) fslW)
+    (room : Lt (sregs s two) fslEnd) (base : Le fslLo (sregs s two)) :
+    FslRun (emitChunkStmt (ncChunk b fs)) s (srun (emitChunkStmt (ncChunk b fs)) s) :=
+  @eq_subst MSt (brun (emitChunkStmt (ncChunk b fs)) s) (srun (emitChunkStmt (ncChunk b fs)) s) (FslRun (emitChunkStmt (ncChunk b fs)) s)
+    (straight_brun (emitChunkStmt (ncChunk b fs)) (emitChunk_straight b fs) s)
+    (run_ok (emitChunkStmt (ncChunk b fs)) s (straight_branching (emitChunkStmt (ncChunk b fs)) (emitChunk_straight b fs)) (emitChunk_ok b fs s hv h room base))
+
+# Lean emitChunks_ok. Lean's (forall w in encoded s cs, w < 2^64) is nbBelow.
+def nbBelow : NList -> Prop := listRec (fun (l : NList) => Prop) Truth (fun (h : Nat) (t : NList) (r : Prop) => And (Lt h fslW) r)
+def nbCO : NcCL -> Prop := fun (cs : NcCL) => forall (s : MSt), SafeChunks cs -> nbBelow (ncEncoded s cs) ->
+  Le (add (sregs s two) (nrLen cs)) fslEnd -> Le fslLo (sregs s two) -> fslOK (emitChunksStmt cs) s
+def nbCu : NcChunk -> MSt -> MSt := fun (c : NcChunk) (s : MSt) => srun (emitChunkStmt c) s
+theorem nb_co_room (c : NcChunk) (L : Nat) (s : MSt) (room : Le (add (sregs s two) (add one L)) fslEnd) : Le (add (sregs (nbCu c s) two) L) fslEnd :=
+  @eq_subst Nat (add (add (sregs s two) one) L) (add (sregs (nbCu c s) two) L) (fun (z : Nat) => Le z fslEnd)
+    (@eq_congr Nat Nat (add (sregs s two) one) (sregs (nbCu c s) two) (fun (z : Nat) => add z L)
+      (@eq_symm Nat (sregs (nbCu c s) two) (add (sregs s two) one) (emitChunk_cursor c s)))
+    (@eq_subst Nat (add (sregs s two) (add one L)) (add (add (sregs s two) one) L) (fun (z : Nat) => Le z fslEnd)
+      (@eq_symm Nat (add (add (sregs s two) one) L) (add (sregs s two) (add one L)) (add_assoc (sregs s two) one L)) room)
+theorem nb_co_base (c : NcChunk) (s : MSt) (base : Le fslLo (sregs s two)) : Le fslLo (sregs (nbCu c s) two) :=
+  @eq_subst Nat (add (sregs s two) one) (sregs (nbCu c s) two) (fun (z : Nat) => Le fslLo z)
+    (@eq_symm Nat (sregs (nbCu c s) two) (add (sregs s two) one) (emitChunk_cursor c s))
+    (le_trans fslLo (sregs s two) (add (sregs s two) one) base (le_add_r (sregs s two) one))
+theorem nb_co_tail (b : Nat) (fs : NeFL) (t : NcCL) (ih : nbCO t) (s : MSt) (ht : SafeChunks t) (bt : nbBelow (ncEncoded s t))
+    (room : Le (add (sregs s two) (add one (nrLen t))) fslEnd) (base : Le fslLo (sregs s two)) : fslOK (emitChunksStmt t) (fmRun (emitChunkStmt (ncChunk b fs)) s) :=
+  @eq_subst MSt (nbCu (ncChunk b fs) s) (fmRun (emitChunkStmt (ncChunk b fs)) s) (fslOK (emitChunksStmt t))
+    (@eq_symm MSt (fmRun (emitChunkStmt (ncChunk b fs)) s) (nbCu (ncChunk b fs) s) (nb_srun_fm (emitChunkStmt (ncChunk b fs)) (emitChunk_straight b fs) s))
+    (ih (nbCu (ncChunk b fs) s) ht
+      (@eq_subst NList (ncEncoded s t) (ncEncoded (nbCu (ncChunk b fs) s) t) nbBelow
+        (@eq_symm NList (ncEncoded (nbCu (ncChunk b fs) s) t) (ncEncoded s t) (encoded_frame t ht (ncChunk b fs) s)) bt)
+      (nb_co_room (ncChunk b fs) (nrLen t) s room) (nb_co_base (ncChunk b fs) s base))
+theorem nb_co_head (L : Nat) (s : MSt) (room : Le (add (sregs s two) (add one L)) fslEnd) : Lt (sregs s two) fslEnd :=
+  le_trans (succ (sregs s two)) (add (sregs s two) (add one L)) fslEnd (add_le_add_l one (add one L) (sregs s two) (le_add_r one L)) room
+theorem emitChunks_ok : forall (cs : NcCL), nbCO cs :=
+  ncCLInd nbCO (fun (s : MSt) (hs : Truth) (hb : Truth) (room : Le (add (sregs s two) zero) fslEnd) (base : Le fslLo (sregs s two)) => fslTrue)
+    (fun (c : NcChunk) (t : NcCL) (ih : nbCO t) => ncChunkInd (fun (x : NcChunk) => nbCO (ncCons x t))
+      (fun (b : Nat) (fs : NeFL) (s : MSt) (hs : And (nrSafeF fs) (SafeChunks t)) (hb : And (Lt (add b (neValue s fs)) fslW) (nbBelow (ncEncoded s t)))
+          (room : Le (add (sregs s two) (add one (nrLen t))) fslEnd) (base : Le fslLo (sregs s two)) =>
+        nb_sq (emitChunkStmt (ncChunk b fs)) (emitChunksStmt t) s
+          (emitChunk_ok b fs s (nr_valid fs (@and_left (nrSafeF fs) (SafeChunks t) hs)) (@and_left (Lt (add b (neValue s fs)) fslW) (nbBelow (ncEncoded s t)) hb)
+            (nb_co_head (nrLen t) s room) base)
+          (nb_co_tail b fs t ih s (@and_right (nrSafeF fs) (SafeChunks t) hs) (@and_right (Lt (add b (neValue s fs)) fslW) (nbBelow (ncEncoded s t)) hb) room base)) c)
+
+# Instances: record loading from 0x1200 and one field (r3 + 5) * 2 on a zero state.
+def nbExS : MSt := mst (upd (fun (r : Nat) => zero) one fslLo) (fun (a : Nat) => zero)
+theorem nb_ex_read : FslRun readStmt nbExS (brun readStmt nbExS) := read_safe nbExS
+  (le_trans (add fslLo four) (natPow two (add (mul four three) one)) fslEnd decide (fa_pow_le (add (mul four three) one) (add fsN16 eight) decide)) (le_refl fslLo)
+def nbExZ : MSt := mst (fun (r : Nat) => zero) (fun (a : Nat) => zero)
+theorem nb_ex_field : fslOK (neFieldS three one five) nbExZ := field_ok three one five nbExZ (eq_refl no)
+  (le_trans (succ (add zero (mul (add zero five) (pow2 one)))) (natPow two four) fslW decide (fa_pow_le four fsN64 decide))
