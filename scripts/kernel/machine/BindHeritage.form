@@ -1,0 +1,95 @@
+import BindBXMatch
+import BindClosedRules
+
+# The induction hypothesis for a global includes its actual address and
+# the liveness of its declaration. The table lives outside trial memory.
+def BJMarked (V : Type1) (lit : W64 -> V) (base : V -> V -> V) (live : V -> Prop)
+    (D : V -> V -> Prop) (j r : V) : Prop :=
+  forall (P : Prop), (D j r -> live (base r (lit bvSixteen)) -> P) -> P
+
+def BJBefore (V : Type1) (lit : W64 -> V) (base plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (live : V -> Prop) (table i : V) (D : V -> V -> Prop) : Prop :=
+  forall (j : V), less j i -> BJMarked V lit base live D j (bwRef V lit base plus mul table j)
+
+def BJAgreed (V : Type1) (lit : W64 -> V) (base trial : V -> V -> V) (live : V -> Prop) : Prop :=
+  forall (a o : V), live a -> VRField V lit o -> BCIdent V (trial a o) (base a o)
+
+# No conclusion about a reference rests on a name or tag alone. The
+# original declaration and all its fields agree in the referring trial.
+def BJLink (V : Type1) (lit : W64 -> V) (base trial plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (live : V -> Prop) (table i : V) (D : V -> V -> Prop) (r : V) : Prop :=
+  let d := base r (lit bvSixteen);
+  forall (P : Prop), (forall (j : V), less j i -> BCIdent V (bwRef V lit base plus mul table j) r ->
+    D j r -> live d -> BCIdent V (trial r (lit bvSixteen)) d ->
+    (forall (o : V), VRField V lit o -> BCIdent V (trial d o) (base d o)) -> P) -> P
+
+def BJChoose : Prop := forall (V : Type1) (lit : W64 -> V) (base trial plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (live : V -> Prop) (table i : V) (D : V -> V -> Prop) (r : V),
+  BJAgreed V lit base trial live -> BJBefore V lit base plus mul less live table i D ->
+  live r -> BWEarlier V lit base plus mul less r table i ->
+  BJLink V lit base trial plus mul less live table i D r
+
+# Induction over the actual term as seen by THIS typing derivation.
+def BJTerm (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V) (less : V -> V -> Prop)
+    (live linked : V -> Prop) (d p : V) : Prop :=
+  let tag := fun (t : V) => m t (lit bvZero);
+  let a := fun (t : V) => m t (lit bvEight);
+  let b := fun (t : V) => m t (lit bvSixteen);
+  forall (J : V -> V -> Prop)
+    (sort : forall (k t : V), live t -> BCIdent V (tag t) (lit bvZero) ->
+      less (a t) (lit bpSpaceWord) -> BCIdent V (b t) (lit bvZero) -> J k t)
+    (local : forall (k t : V), live t -> BCIdent V (tag t) (lit bvOne) ->
+      BCDiff V (a t) (lit bvZero) -> BCNever (less k (a t)) -> BCIdent V (b t) (lit bvZero) -> J k t)
+    (global : forall (k t : V), live t -> BCIdent V (tag t) (lit bvTwo) -> linked t -> J k t)
+    (apply : forall (k t : V), live t -> BCIdent V (tag t) (lit bvSix) ->
+      J k (a t) -> J k (b t) -> J k t)
+    (binder : forall (k t : V), live t ->
+      (forall (Q : Prop), (BCIdent V (tag t) (lit bvFour) -> Q) -> (BCIdent V (tag t) (lit bvFive) -> Q) -> Q) ->
+      J k (a t) -> J (plus k (lit bvOne)) (b t) -> J k t), J d p
+
+def BJTransport : Prop := forall (V : Type1) (lit : W64 -> V) (base trial plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter table i d p : V) (linked : V -> Prop),
+  let live := BWHeld V lit base sat mul band less pool meter;
+  BJAgreed V lit base trial live -> (forall (r : V), live r -> BWEarlier V lit base plus mul less r table i -> linked r) ->
+  BWTerm V lit base plus sat mul band less pool meter table i d p -> BJTerm V lit trial plus less live linked d p
+
+def BJAdmit (V : Type1) (lit : W64 -> V) (base plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (live : V -> Prop) (table n : V) (src : V -> V -> V -> Prop) (D : V -> V -> Prop) : Prop :=
+  forall (i r : V) (trial : V -> V -> V) (k ty witness : V),
+  let z := lit bvZero;
+  let d := base r (lit bvSixteen);
+  let linked := BJLink V lit base trial plus mul less live table i D;
+  let judgment := BJTerm V lit trial plus less live linked z;
+  less i n -> BCIdent V (bwRef V lit base plus mul table i) r -> live r -> live d ->
+  BCIdent V (trial r z) (lit bvTwo) -> BCIdent V (trial r (lit bvSixteen)) d ->
+  BVExtends V lit base live d trial -> BVNode V lit trial k ty witness d ->
+  (forall (Q : Prop), (BCIdent V k (lit bvSeven) -> Q) -> (BCIdent V k (lit bvEight) -> Q) -> Q) ->
+  src i ty witness -> judgment ty -> judgment witness -> BVValid V lit trial plus sat less d -> D i r
+
+def BJOne : Prop := forall (V : Type1) (lit : W64 -> V) (base plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter table n : V) (src : V -> V -> V -> Prop) (D : V -> V -> Prop),
+  let live := BWHeld V lit base sat mul band less pool meter;
+  BJAdmit V lit base plus sat mul less live table n src D ->
+  forall (i k ty witness : V), BJBefore V lit base plus mul less live table i D -> less i n ->
+  BWRow V lit base plus sat mul band less pool meter table i ->
+  (forall (Q : Prop), (BCIdent V k (lit bvSeven) -> Q) -> (BCIdent V k (lit bvEight) -> Q) -> Q) ->
+  src i ty witness -> BXTyped V lit base plus sat mul less live table i k ty witness ->
+  BJMarked V lit base live D i (bwRef V lit base plus mul table i)
+
+def BJLibrary (V : Type1) (lit : W64 -> V) (base plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (live : V -> Prop) (table n : V) (src : V -> V -> V -> Prop) : Prop :=
+  forall (D : V -> V -> Prop), BJAdmit V lit base plus sat mul less live table n src D ->
+  forall (i : V), less i n -> D i (bwRef V lit base plus mul table i)
+
+# Evidence is accumulated only in source order, starting with no names.
+def BJSpan : Prop := forall (V : Type1) (lit : W64 -> V) (base plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter table n : V) (src : V -> V -> V -> Prop),
+  let live := BWHeld V lit base sat mul band less pool meter;
+  BVLayout V lit plus sat mul less -> BXOrdinal V lit plus less ->
+  (forall (i : V), less i n -> BWRow V lit base plus sat mul band less pool meter table i) ->
+  (forall (I : V -> Prop),
+    (forall (i k ty witness : V), I i -> less i n ->
+      (forall (Q : Prop), (BCIdent V k (lit bvSeven) -> Q) -> (BCIdent V k (lit bvEight) -> Q) -> Q) ->
+      src i ty witness -> BXTyped V lit base plus sat mul less live table i k ty witness -> I (plus i (lit bvOne))) ->
+    I (lit bvZero) -> I n) ->
+  BJLibrary V lit base plus sat mul less live table n src

@@ -516,6 +516,18 @@ class LinkedBytes(unittest.TestCase):
         challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
         challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
 
+    def test_typed_environment(self):
+        # At every global use the referring trial must see the same
+        # declaration as a prior source-backed typing derivation.
+        challenge = self.admitted_binder(self.proof_order('BindFrames'), [
+            'bjChoose', 'bjTransport', 'bjOne', 'ArchLaw_bjCurrent', 'ArchLaw_bvCollected'])
+        challenge('bjChoose', ('BindAncestor', 'agree d o alive', 'agree r o held'))
+        challenge('bjTransport', ('BindAncestors', 'right t h (J k) v', 'right t h (J k) u'))
+        challenge('bjOne', ('BindDependency', 'lift (base d b) cw', 'lift (base d a) cw'))
+        challenge('bjSpan', ('BindInduction', 'rows i inside', 'rows j inside'))
+        challenge('bvCollected', ('BindJobJudgment', 'meter table n\n            (BXParsed',
+                                  'meter table size\n            (BXParsed'))
+
     def test_allocation_lifetime(self):
         # Check more than the address of a saved proof. It must still be
         # the same live graph with the same types after intervening jobs.

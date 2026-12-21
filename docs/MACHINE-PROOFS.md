@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-128 `law` proofs, including properties of **those same definitions**.
+129 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1051,6 +1051,17 @@ actual role and file lookup, nonempty read, unlink, trailer, successful
 reader invocation and trial decision for the saved name in this job.
 Checking the last declaration or type-checking an example cannot produce
 that evidence.
+
+[bjCurrent](../scripts/kernel/machine/BindAncestry.form) also gives a
+[closed environment](../scripts/kernel/machine/BindHeritage.form), not
+just independent judgments. The induction starts without global names.
+To use a global in either a type or a witness, the referring trial must
+see the reference from a strictly earlier row. Its declaration must still
+be live, and all three fields must agree with the checked source table.
+The induction supplies the earlier derivation at that exact reference,
+including its own dependencies. `bvCollected` applies this to the actual
+ordered parser run. `test_typed_environment` changes the field, child,
+prior index, witness and receipt count, one at a time.
 
 Likewise, an aligned address inside the arena is not evidence that a
 node has been allocated. [bwResident](../scripts/kernel/machine/BindClosed.form)
