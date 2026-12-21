@@ -1,0 +1,35 @@
+import BindRootPlans
+
+# Both rejected lengths return zero. Only the padded scan can succeed.
+theorem btReadStep : BTReadStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (pull : BPArity3 V S) (loop next : BPArity2 V S)
+    (load : BIRead V S lit plus sat less io pull)
+    (scan : BTScan V S (lit bvZero) (BTWalk V S lit plus less byte) loop)
+    (path buf : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (btReadFile V S lit plus sat less byte save io pull loop next path buf) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let post := bxPost V S v t;
+  let fail := bxReturn V S z;
+  let pad := fun (n : V) => bxWrite V S save (plus buf n) z z (loop buf (plus buf n));
+  let bound := fun (n : V) => bxBranch V S less (lit 0x20000) n fail (pad n);
+  fun (P : Prop) (done : forall (n : V) (b : S),
+    BILoad V S lit plus sat less io path buf (lit 0x20001) s n b -> BCDiff V n z ->
+    BCNever (less (lit 0x20000) n) -> BCIdent V (plus buf n) v ->
+    BCIdent S (save b (plus buf n) z z) t ->
+    BTWalk V S lit plus less byte (save b (plus buf n) z z) buf (plus buf n) -> P) =>
+  run P (fun (n : V) (b : S) (read : bxRun V S (pull path buf (lit 0x20001)) s n b)
+    (branch : bxBranch V S (BCIdent V) n z fail (bound n) b post) =>
+    branch P (fun (eq : BCIdent V n z) => bxZero V S v z t nz b P)
+      (fun (nonempty : BCDiff V n z) (check : bound n b post) =>
+        check P (fun (large : less (lit 0x20000) n) => bxZero V S v z t nz b P)
+          (fun (fits : BCNever (less (lit 0x20000) n)) (walk : pad n b post) =>
+            let stop := plus buf n;
+            let padded := save b stop z z;
+            scan buf stop padded v t walk nz P
+              (fun (seen : BTWalk V S lit plus less byte padded buf stop)
+                (endval : BCIdent V stop v) (state : BCIdent S padded t) =>
+                done n b (load path buf (lit 0x20001) s n b read nonempty)
+                  nonempty fits endval state seen))))

@@ -464,6 +464,29 @@ class LinkedBytes(unittest.TestCase):
                   ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
                   ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
 
+    def test_source_reads(self):
+        # The first open must use the submitted path. Re-pin both the code
+        # and the flow before requiring the reader proof to reject it.
+        challenge = self.admitted_binder(self.proof_order('BindLibraries'), [
+            'ArchFlow_bqqClosure', 'ArchFlow_bqqLRead', 'ArchLaw_bqClosure', 'ArchLaw_btSources'])
+        other = ('BindLibraries', 'path = name', 'path = out')
+        slot = ('BindLibrariesFlow', 'at_bqqLText (lit bvOne) in_name', 'at_bqqLText (lit bvOne) in_out')
+        challenge('ArchFlow_bqqClosure', other)
+        challenge('bqClosure', other, slot)
+        challenge('btReadStep', ('BindLibraries', 'n = call bindRead path buf 131073',
+                                 'n = call bindRead buf buf 131073'),
+                  ('BindLibrariesFlow', 'use_bindRead in_path in_buf', 'use_bindRead in_buf in_buf'))
+        challenge('btSources', ('BindSourceFiles', 'k s t a y q entry moved upper',
+                                'k s a t y q entry moved upper'))
+        prefix = ('(Plan_bqqLRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr\n'
+                  '        quotient rem rb rh rw rd wb wh ww wd\n        (bpCall3 V S ')
+        self.check_mutations([
+            ('BindRootReader', 'BindReader', prefix + 'p_bindRead)', prefix + 'p_bfRead)', 'btEmbedded'),
+            ('BindRootEntry', *slot, 'btEntryStep'),
+            ('BindComplete', 'BindComplete', '(btZero V lit plus sat mul less layout)',
+             '(btZero V lit plus plus mul less layout)', 'bgPhysical'),
+        ])
+
     def test_input_application(self):
         # Follow the same log and spool reads through the combined table.
         # A correct length alone cannot justify a different byte slice.
@@ -481,8 +504,8 @@ class LinkedBytes(unittest.TestCase):
             ('BindInputReader', 'BindReader', prefix + 'p_bfRead)', prefix + 'p_bindRead)', 'biEmbedded')])
         certify = self.admitted_binder(self.proof_order('BindTyping'), [
             'ArchFlow_bvInfer', 'ArchLaw_bgCompose'])
-        certify('bgCompose', ('BindComplete', 'bgPhysical hardware memory reads words general',
-                              'bgPhysical hardware memory jobs words general'))
+        certify('bgCompose', ('BindComplete', 'bgPhysical hardware memory reads sources words general',
+                              'bgPhysical hardware memory sources sources words general'))
 
     def test_final_trace(self):
         # The main caller, not just a separately well-typed writer,
@@ -612,7 +635,7 @@ class LinkedBytes(unittest.TestCase):
                               'pay (byAt V S lit rd u) a'))
         challenge('boEntry', ('BindSchedule', 'submit reap flush u stop', 'submit reap flush u u'))
         self.check_mutations([('BindComplete', 'BindReady', 'left right paid s earn ok',
-                               'left right sent s earn ok', 'bgSelf')])
+                               'left right (BYServed V S lit plus sat rd slots read missing frame buf) s earn ok', 'bgSelf')])
 
     def test_typed_environment(self):
         # At every global use the referring trial must see the same
@@ -640,7 +663,8 @@ class LinkedBytes(unittest.TestCase):
         challenge('bfCount', counter, plan,
                   ('BindNodesLaw', 'plus v_n24 (lit 0x1)', 'plus v_n24 (lit 0x0)'),
                   ('BindInternLaw', 'plus v_n24 (lit bvOne)', 'plus v_n24 (lit bvZero)'),
-                  ('BindInternLaw', 'plus count (lit bvOne)', 'plus count (lit bvZero)'))
+                  ('BindInternLaw', 'plus count (lit bvOne)', 'plus count (lit bvZero)'),
+                  ('BindInternLaw', 'plus n (lit bvOne)', 'plus n (lit bvZero)'))
         challenge('bfAlloc', ('BindLiveNode', 'tag a b old', 'tag b a old'))
         challenge('bfStore', ('BindLiveBook', '=> f) g h j)', '=> f) g h h)'))
         challenge('bfFrames', ('BindLifeStable', 'bhLast V lit load plus sat mul table n',

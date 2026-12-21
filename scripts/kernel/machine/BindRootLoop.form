@@ -1,0 +1,48 @@
+import BindRootPlans
+
+# Fold the tail under the same invariant as the current byte.
+theorem bttLoopWalk (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (byte : S -> V -> V -> V) (s : S) (p stop : V)
+    (ok : BTPrint V lit less (byte s p (lit bvZero)))
+    (stride : BTStride V S lit plus less byte s p stop) : BTWalk V S lit plus less byte s p stop :=
+  let n := plus p (lit bvOne);
+  fun (I : V -> Prop) (step : forall (q : V), BTPrint V lit less (byte s q (lit bvZero)) ->
+      (forall (P : Prop), (BCNever (less (plus q (lit bvOne)) stop) -> P) ->
+        (less (plus q (lit bvOne)) stop -> I (plus q (lit bvOne)) -> P) -> P) -> I q) =>
+    step p ok (fun (P : Prop) (endCase : BCNever (less n stop) -> P)
+        (more : less n stop -> I n -> P) =>
+      stride P endCase (fun (lt : less n stop) (tail : BTWalk V S lit plus less byte s n stop) =>
+        more lt (tail I step)))
+
+# Both out-of-range branches return zero.
+theorem btLoopStep : BTLoopStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (read : BPArity3 V S) (loop next : BPArity2 V S)
+    (scan : BTScan V S (lit bvZero) (BTStride V S lit plus less byte) next)
+    (p stop : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (btReadLoop V S lit plus sat less byte save io read loop next p stop) s v t)
+    (nz : BCDiff V v (lit bvZero)) (P : Prop)
+    (done : BTWalk V S lit plus less byte s p stop -> BCIdent V stop v -> BCIdent S s t -> P) =>
+  let c := byte s p (lit bvZero);
+  let lf := BCIdent V c (lit bvTen);
+  let ht := BCIdent V c (lit bpNineWord);
+  let low := less c (lit bpSpaceWord);
+  let high := less (lit 0x7e) c;
+  let range := fun (Q : Prop) => BCNever low -> BCNever high -> Q;
+  let advance := fun (ok : BTPrint V lit less c) (r : bxRun V S (next p stop) s v t) =>
+    scan p stop s v t r nz P (fun (stride : BTStride V S lit plus less byte s p stop) =>
+      done (bttLoopWalk V S lit plus less byte s p stop ok stride));
+  let reject := bxZero V S v (lit bvZero) t nz s P;
+  let upper := bxBranch V S less (lit 0x7e) c (bxReturn V S (lit bvZero)) (next p stop);
+  let lower := bxBranch V S less c (lit bpSpaceWord) (bxReturn V S (lit bvZero)) upper;
+  let tab := bxBranch V S (BCIdent V) c (lit bpNineWord) (next p stop) lower;
+  run P (fun (e : lf) => advance (fun (Q : Prop) (a : lf -> Q) (b : ht -> Q) (d : range Q) => a e))
+    (fun (notLF : BCNever lf) (r : bxRun V S tab s v t) => r P
+      (fun (e : ht) => advance (fun (Q : Prop) (a : lf -> Q) (b : ht -> Q) (d : range Q) => b e))
+      (fun (notHT : BCNever ht) (u : bxRun V S lower s v t) => u P
+        (fun (below : low) => reject)
+        (fun (lo : BCNever low) (w : bxRun V S upper s v t) => w P
+          (fun (above : high) => reject)
+          (fun (hi : BCNever high) => advance
+            (fun (Q : Prop) (a : lf -> Q) (b : ht -> Q) (d : range Q) => d lo hi)))))

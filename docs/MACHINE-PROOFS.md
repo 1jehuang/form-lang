@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-143 `law` proofs, including properties of **those same definitions**.
+144 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1224,6 +1224,21 @@ every byte in that range agrees with the file. This does not require an
 initial promise about the contents of the destination buffer. The
 intervening bookkeeping may change scratch memory. `test_input_application`
 changes the read pointer advance, dispatch, prefix and proof arguments.
+
+For a checked source, [btEmbedded](../scripts/kernel/machine/BindRootReader.form)
+projects the same 131 entries onto the library traversal and file calls.
+[btSources](../scripts/kernel/machine/BindSourceFiles.form) proves the
+initial open uses the submitted path, not a different slot selected by
+a search. It keeps the actual name check, slot lookup, three stores and
+first read. A [successful module read](../scripts/kernel/machine/BindDocuments.form)
+uses capacity 131,073, returns a length from 1 to 131,072, pads with
+zero just past the file, then checks the text through that endpoint.
+The descriptor and byte result applies at **every** finite depth,
+including reads of imports and of parents resumed after a child. The
+lexer is invoked at the closure's returned state, on the output buffer
+and the length computed from that same endpoint. `test_source_reads`
+changes the path and its compiled plan together, the buffer, the read
+entry in the larger table, and the proof's state or arithmetic arguments.
 
 The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
 for indexing, memory and I/O. Its primitives are increment, zero and
