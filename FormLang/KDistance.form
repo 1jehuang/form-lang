@@ -1,0 +1,152 @@
+import KBitset
+
+# Port of FormLang/Sys/KDistance.lean (pure half, legacy Lean): bit Hamming
+# distance for equal-length byte strings. Only the XOR bits go into the
+# request. The independent specification counts unequal positions.
+# Representation: Lean `List UInt8` is BS (bytes N), `testBit` is kdTb,
+# `^^^` is kdXor (bitwise on N), `!=` on Bool is kdNe. Lean's `Job` is the two
+# lists with hypotheses same : bsLenU xs = bsLenU ys and bound : bsLenU xs <= kd31 (= 31).
+# `(List.range 8).map f` is kdGen f eight, `(List.range 8).filter p |>.length`
+# is kdFilt p eight. `UInt8.ofNat d |>.toNat` is natMod d n256 (kbOut).
+# PROVED, no axioms, same statements: mismatches (kd_mismatches), cost
+# (kd_cost), no_wrap (kd_no_wrap), exact_distance (kd_exact_distance).
+# OPEN in Form (still legacy Lean): charged (needs the binary ServicePump
+# dispatch bridge) and returned/isolated plus X64DistanceResume (need
+# X64GuestLow.every_return and X64GuestResume, not yet ported).
+
+def kdsInd : forall (C : BS -> Prop), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+def kd31 : Nat := add (mul eight three) (succ (succ (succ (succ (succ (succ (succ zero)))))))
+def kdLow : N -> Bit := nRec (fun (x : N) => Bit) no (fun (a : N) (r : Bit) => no) (fun (a : N) (r : Bit) => yes)
+def kdShr : N -> N := nRec (fun (x : N) => N) nz (fun (a : N) (r : N) => a) (fun (a : N) (r : N) => a)
+def kdTb (x : N) (i : Nat) : Bit := kdLow (natRec (fun (k : Nat) => N) x (fun (k : Nat) (r : N) => kdShr r) i)
+def kdNe (a b : Bit) : Bit := pick Bit a (notB b) b
+def kdXor : N -> N -> N := nRec (fun (x : N) => N -> N) (fun (y : N) => y)
+  (fun (a : N) (r : N -> N) (y : N) => nRec (fun (z : N) => N) (n0 a) (fun (b : N) (s : N) => n0 (r b)) (fun (b : N) (s : N) => n1 (r b)) y)
+  (fun (a : N) (r : N -> N) (y : N) => nRec (fun (z : N) => N) (n1 a) (fun (b : N) (s : N) => n1 (r b)) (fun (b : N) (s : N) => n0 (r b)) y)
+def kdGen (f : Nat -> Bit) (n : Nat) : KbL := natRec (fun (k : Nat) => (Nat -> Bit) -> KbL) (fun (g : Nat -> Bit) => kbnil)
+  (fun (k : Nat) (r : (Nat -> Bit) -> KbL) (g : Nat -> Bit) => kbcons (g zero) (r (fun (i : Nat) => g (succ i)))) n f
+def kdFilt (f : Nat -> Bit) (n : Nat) : Nat := natRec (fun (k : Nat) => (Nat -> Bit) -> Nat) (fun (g : Nat -> Bit) => zero)
+  (fun (k : Nat) (r : (Nat -> Bit) -> Nat) (g : Nat -> Bit) => pick Nat (g zero) (succ (r (fun (i : Nat) => g (succ i)))) (r (fun (i : Nat) => g (succ i)))) n f
+def kdBits : BS -> BS -> KbL := bsRec (fun (l : BS) => BS -> KbL) (fun (ys : BS) => kbnil)
+  (fun (x : N) (t : BS) (r : BS -> KbL) (ys : BS) => bsRec (fun (l : BS) => KbL) kbnil (fun (y : N) (u : BS) (s : KbL) => kbsApp (kdGen (kdTb (kdXor x y)) eight) (r u)) ys)
+def kdDist : BS -> BS -> Nat := bsRec (fun (l : BS) => BS -> Nat) (fun (ys : BS) => zero)
+  (fun (x : N) (t : BS) (r : BS -> Nat) (ys : BS) => bsRec (fun (l : BS) => Nat) zero (fun (y : N) (u : BS) (s : Nat) => add (kdFilt (fun (i : Nat) => kdNe (kdTb x i) (kdTb y i)) eight) (r u)) ys)
+
+# testBit (x ^^^ y) i = testBit x i != testBit y i.
+theorem kd_xor_nz : forall (a : N), Eq N (kdXor a nz) a :=
+  nInd (fun (a : N) => Eq N (kdXor a nz) a) (eq_refl nz) (fun (a : N) (h : Eq N (kdXor a nz) a) => eq_refl (n0 a)) (fun (a : N) (h : Eq N (kdXor a nz) a) => eq_refl (n1 a))
+def KdX (x : N) : Prop := forall (y : N), And (Eq Bit (kdLow (kdXor x y)) (kdNe (kdLow x) (kdLow y))) (Eq N (kdShr (kdXor x y)) (kdXor (kdShr x) (kdShr y)))
+theorem kd_xor_step : forall (x : N), KdX x :=
+  nInd KdX
+    (fun (y : N) => @and_intro (Eq Bit (kdLow y) (kdLow y)) (Eq N (kdShr y) (kdShr y)) (eq_refl (kdLow y)) (eq_refl (kdShr y)))
+    (fun (a : N) (ih : KdX a) => nInd (fun (y : N) => And (Eq Bit (kdLow (kdXor (n0 a) y)) (kdNe no (kdLow y))) (Eq N (kdShr (kdXor (n0 a) y)) (kdXor a (kdShr y))))
+      (@and_intro (Eq Bit no no) (Eq N a (kdXor a nz)) (eq_refl no) (@eq_symm N (kdXor a nz) a (kd_xor_nz a)))
+      (fun (b : N) (u : And (Eq Bit (kdLow (kdXor (n0 a) b)) (kdNe no (kdLow b))) (Eq N (kdShr (kdXor (n0 a) b)) (kdXor a (kdShr b)))) =>
+        @and_intro (Eq Bit no no) (Eq N (kdXor a b) (kdXor a b)) (eq_refl no) (eq_refl (kdXor a b)))
+      (fun (b : N) (u : And (Eq Bit (kdLow (kdXor (n0 a) b)) (kdNe no (kdLow b))) (Eq N (kdShr (kdXor (n0 a) b)) (kdXor a (kdShr b)))) =>
+        @and_intro (Eq Bit yes yes) (Eq N (kdXor a b) (kdXor a b)) (eq_refl yes) (eq_refl (kdXor a b))))
+    (fun (a : N) (ih : KdX a) => nInd (fun (y : N) => And (Eq Bit (kdLow (kdXor (n1 a) y)) (kdNe yes (kdLow y))) (Eq N (kdShr (kdXor (n1 a) y)) (kdXor a (kdShr y))))
+      (@and_intro (Eq Bit yes yes) (Eq N a (kdXor a nz)) (eq_refl yes) (@eq_symm N (kdXor a nz) a (kd_xor_nz a)))
+      (fun (b : N) (u : And (Eq Bit (kdLow (kdXor (n1 a) b)) (kdNe yes (kdLow b))) (Eq N (kdShr (kdXor (n1 a) b)) (kdXor a (kdShr b)))) =>
+        @and_intro (Eq Bit yes yes) (Eq N (kdXor a b) (kdXor a b)) (eq_refl yes) (eq_refl (kdXor a b)))
+      (fun (b : N) (u : And (Eq Bit (kdLow (kdXor (n1 a) b)) (kdNe yes (kdLow b))) (Eq N (kdShr (kdXor (n1 a) b)) (kdXor a (kdShr b)))) =>
+        @and_intro (Eq Bit no no) (Eq N (kdXor a b) (kdXor a b)) (eq_refl no) (eq_refl (kdXor a b))))
+def kdSh (x : N) (i : Nat) : N := natRec (fun (k : Nat) => N) x (fun (k : Nat) (r : N) => kdShr r) i
+def KdT (i : Nat) : Prop := forall (x y : N), Eq N (kdSh (kdXor x y) i) (kdXor (kdSh x i) (kdSh y i))
+theorem kd_sh_xor : forall (i : Nat), KdT i :=
+  natInd KdT (fun (x y : N) => eq_refl (kdXor x y))
+    (fun (i : Nat) (ih : KdT i) (x y : N) =>
+      @eq_trans N (kdShr (kdSh (kdXor x y) i)) (kdShr (kdXor (kdSh x i) (kdSh y i))) (kdXor (kdShr (kdSh x i)) (kdShr (kdSh y i)))
+        (@eq_congr N N (kdSh (kdXor x y) i) (kdXor (kdSh x i) (kdSh y i)) kdShr (ih x y))
+        (@and_right (Eq Bit (kdLow (kdXor (kdSh x i) (kdSh y i))) (kdNe (kdLow (kdSh x i)) (kdLow (kdSh y i)))) (Eq N (kdShr (kdXor (kdSh x i) (kdSh y i))) (kdXor (kdShr (kdSh x i)) (kdShr (kdSh y i)))) (kd_xor_step (kdSh x i) (kdSh y i))))
+theorem kd_tb_xor (x y : N) (i : Nat) : Eq Bit (kdTb (kdXor x y) i) (kdNe (kdTb x i) (kdTb y i)) :=
+  @eq_trans Bit (kdLow (kdSh (kdXor x y) i)) (kdLow (kdXor (kdSh x i) (kdSh y i))) (kdNe (kdTb x i) (kdTb y i))
+    (@eq_congr N Bit (kdSh (kdXor x y) i) (kdXor (kdSh x i) (kdSh y i)) kdLow (kd_sh_xor i x y))
+    (@and_left (Eq Bit (kdLow (kdXor (kdSh x i) (kdSh y i))) (kdNe (kdLow (kdSh x i)) (kdLow (kdSh y i)))) (Eq N (kdShr (kdXor (kdSh x i) (kdSh y i))) (kdXor (kdShr (kdSh x i)) (kdShr (kdSh y i)))) (kd_xor_step (kdSh x i) (kdSh y i)))
+
+# count over map = length of filter, for pointwise-equal predicates.
+def KdGn (n : Nat) : Prop := forall (f g : Nat -> Bit), (forall (i : Nat), Eq Bit (f i) (g i)) -> Eq Nat (kbCount (kdGen f n)) (kdFilt g n)
+theorem kd_gen : forall (n : Nat), KdGn n :=
+  natInd KdGn (fun (f g : Nat -> Bit) (e : forall (i : Nat), Eq Bit (f i) (g i)) => eq_refl zero)
+    (fun (n : Nat) (ih : KdGn n) (f g : Nat -> Bit) (e : forall (i : Nat), Eq Bit (f i) (g i)) =>
+      @eq_subst Bit (f zero) (g zero)
+        (fun (z : Bit) => Eq Nat (pick Nat (f zero) (succ (kbCount (kdGen (fun (i : Nat) => f (succ i)) n))) (kbCount (kdGen (fun (i : Nat) => f (succ i)) n)))
+          (pick Nat z (succ (kdFilt (fun (i : Nat) => g (succ i)) n)) (kdFilt (fun (i : Nat) => g (succ i)) n)))
+        (e zero)
+        (@eq_subst Nat (kbCount (kdGen (fun (i : Nat) => f (succ i)) n)) (kdFilt (fun (i : Nat) => g (succ i)) n)
+          (fun (z : Nat) => Eq Nat (pick Nat (f zero) (succ (kbCount (kdGen (fun (i : Nat) => f (succ i)) n))) (kbCount (kdGen (fun (i : Nat) => f (succ i)) n))) (pick Nat (f zero) (succ z) z))
+          (ih (fun (i : Nat) => f (succ i)) (fun (i : Nat) => g (succ i)) (fun (i : Nat) => e (succ i)))
+          (eq_refl (pick Nat (f zero) (succ (kbCount (kdGen (fun (i : Nat) => f (succ i)) n))) (kbCount (kdGen (fun (i : Nat) => f (succ i)) n))))))
+theorem kd_count_app : forall (a b : KbL), Eq Nat (kbCount (kbsApp a b)) (add (kbCount a) (kbCount b)) :=
+  kbsInd (fun (a : KbL) => forall (b : KbL), Eq Nat (kbCount (kbsApp a b)) (add (kbCount a) (kbCount b)))
+    (fun (b : KbL) => @eq_symm Nat (add zero (kbCount b)) (kbCount b) (nat_zero_add (kbCount b)))
+    (fun (h : Bit) (t : KbL) (ih : forall (b : KbL), Eq Nat (kbCount (kbsApp t b)) (add (kbCount t) (kbCount b))) (b : KbL) =>
+      bitInd (fun (x : Bit) => Eq Nat (pick Nat x (succ (kbCount (kbsApp t b))) (kbCount (kbsApp t b))) (add (pick Nat x (succ (kbCount t)) (kbCount t)) (kbCount b)))
+        (@eq_trans Nat (succ (kbCount (kbsApp t b))) (succ (add (kbCount t) (kbCount b))) (add (succ (kbCount t)) (kbCount b))
+          (@eq_congr Nat Nat (kbCount (kbsApp t b)) (add (kbCount t) (kbCount b)) succ (ih b))
+          (@eq_symm Nat (add (succ (kbCount t)) (kbCount b)) (succ (add (kbCount t) (kbCount b))) (nat_succ_add (kbCount t) (kbCount b))))
+        (ih b) h)
+theorem kd_len_app : forall (a b : KbL), Eq Nat (kbLen (kbsApp a b)) (add (kbLen a) (kbLen b)) :=
+  kbsInd (fun (a : KbL) => forall (b : KbL), Eq Nat (kbLen (kbsApp a b)) (add (kbLen a) (kbLen b)))
+    (fun (b : KbL) => @eq_symm Nat (add zero (kbLen b)) (kbLen b) (nat_zero_add (kbLen b)))
+    (fun (h : Bit) (t : KbL) (ih : forall (b : KbL), Eq Nat (kbLen (kbsApp t b)) (add (kbLen t) (kbLen b))) (b : KbL) =>
+      @eq_trans Nat (succ (kbLen (kbsApp t b))) (succ (add (kbLen t) (kbLen b))) (add (succ (kbLen t)) (kbLen b))
+        (@eq_congr Nat Nat (kbLen (kbsApp t b)) (add (kbLen t) (kbLen b)) succ (ih b))
+        (@eq_symm Nat (add (succ (kbLen t)) (kbLen b)) (succ (add (kbLen t) (kbLen b))) (nat_succ_add (kbLen t) (kbLen b))))
+def KdGL (n : Nat) : Prop := forall (f : Nat -> Bit), Eq Nat (kbLen (kdGen f n)) n
+theorem kd_gen_len : forall (n : Nat), KdGL n :=
+  natInd KdGL (fun (f : Nat -> Bit) => eq_refl zero)
+    (fun (n : Nat) (ih : KdGL n) (f : Nat -> Bit) => @eq_congr Nat Nat (kbLen (kdGen (fun (i : Nat) => f (succ i)) n)) n succ (ih (fun (i : Nat) => f (succ i))))
+
+def KdM (xs : BS) : Prop := forall (ys : BS), Eq Nat (kbCount (kdBits xs ys)) (kdDist xs ys)
+theorem kd_mismatches : forall (xs : BS), KdM xs :=
+  kdsInd KdM (fun (ys : BS) => eq_refl zero)
+    (fun (x : N) (t : BS) (ih : KdM t) =>
+      kdsInd (fun (ys : BS) => Eq Nat (kbCount (kdBits (bsCons x t) ys)) (kdDist (bsCons x t) ys)) (eq_refl zero)
+        (fun (y : N) (u : BS) (w : Eq Nat (kbCount (kdBits (bsCons x t) u)) (kdDist (bsCons x t) u)) =>
+          @eq_trans Nat (kbCount (kbsApp (kdGen (kdTb (kdXor x y)) eight) (kdBits t u))) (add (kbCount (kdGen (kdTb (kdXor x y)) eight)) (kbCount (kdBits t u)))
+            (add (kdFilt (fun (i : Nat) => kdNe (kdTb x i) (kdTb y i)) eight) (kdDist t u))
+            (kd_count_app (kdGen (kdTb (kdXor x y)) eight) (kdBits t u))
+            (@eq_subst Nat (kbCount (kdBits t u)) (kdDist t u)
+              (fun (z : Nat) => Eq Nat (add (kbCount (kdGen (kdTb (kdXor x y)) eight)) (kbCount (kdBits t u))) (add (kdFilt (fun (i : Nat) => kdNe (kdTb x i) (kdTb y i)) eight) z))
+              (ih u)
+              (@eq_congr Nat Nat (kbCount (kdGen (kdTb (kdXor x y)) eight)) (kdFilt (fun (i : Nat) => kdNe (kdTb x i) (kdTb y i)) eight) (fun (z : Nat) => add z (kbCount (kdBits t u)))
+                (kd_gen eight (kdTb (kdXor x y)) (fun (i : Nat) => kdNe (kdTb x i) (kdTb y i)) (kd_tb_xor x y))))))
+
+def KdC (xs : BS) : Prop := forall (ys : BS), Eq Nat (bsLenU xs) (bsLenU ys) -> Eq Nat (kbLen (kdBits xs ys)) (mul eight (bsLenU xs))
+theorem kd_cost : forall (xs : BS), KdC xs :=
+  kdsInd KdC (fun (ys : BS) (e : Eq Nat zero (bsLenU ys)) => eq_refl zero)
+    (fun (x : N) (t : BS) (ih : KdC t) =>
+      kdsInd (fun (ys : BS) => Eq Nat (succ (bsLenU t)) (bsLenU ys) -> Eq Nat (kbLen (kdBits (bsCons x t) ys)) (mul eight (succ (bsLenU t))))
+        (fun (e : Eq Nat (succ (bsLenU t)) zero) => not_succ_le_zero (bsLenU t) (Eq Nat zero (mul eight (succ (bsLenU t)))) (@eq_subst Nat (succ (bsLenU t)) zero (fun (z : Nat) => Holds (leb (succ (bsLenU t)) z)) e (leb_refl (succ (bsLenU t)))))
+        (fun (y : N) (u : BS) (w : Eq Nat (succ (bsLenU t)) (bsLenU u) -> Eq Nat (kbLen (kdBits (bsCons x t) u)) (mul eight (succ (bsLenU t)))) (e : Eq Nat (succ (bsLenU t)) (succ (bsLenU u))) =>
+          @eq_trans Nat (kbLen (kbsApp (kdGen (kdTb (kdXor x y)) eight) (kdBits t u))) (add eight (mul eight (bsLenU t))) (add (mul eight (bsLenU t)) eight)
+            (@eq_trans Nat (kbLen (kbsApp (kdGen (kdTb (kdXor x y)) eight) (kdBits t u))) (add (kbLen (kdGen (kdTb (kdXor x y)) eight)) (kbLen (kdBits t u))) (add eight (mul eight (bsLenU t)))
+              (kd_len_app (kdGen (kdTb (kdXor x y)) eight) (kdBits t u))
+              (@eq_subst Nat (kbLen (kdBits t u)) (mul eight (bsLenU t)) (fun (z : Nat) => Eq Nat (add (kbLen (kdGen (kdTb (kdXor x y)) eight)) (kbLen (kdBits t u))) (add eight z))
+                (ih u (nat_succ_inj (bsLenU t) (bsLenU u) e))
+                (@eq_congr Nat Nat (kbLen (kdGen (kdTb (kdXor x y)) eight)) eight (fun (z : Nat) => add z (kbLen (kdBits t u))) (kd_gen_len eight (kdTb (kdXor x y))))))
+            (nat_add_comm eight (mul eight (bsLenU t)))))
+
+theorem kd_count_le : forall (l : KbL), Holds (leb (kbCount l) (kbLen l)) :=
+  kbsInd (fun (l : KbL) => Holds (leb (kbCount l) (kbLen l))) (leb_refl zero)
+    (fun (h : Bit) (t : KbL) (ih : Holds (leb (kbCount t) (kbLen t))) =>
+      bitInd (fun (x : Bit) => Holds (leb (pick Nat x (succ (kbCount t)) (kbCount t)) (succ (kbLen t)))) ih (leb_succ (kbCount t) (kbLen t) ih) h)
+
+theorem kd_fits (xs ys : BS) (same : Eq Nat (bsLenU xs) (bsLenU ys)) (bound : Holds (leb (bsLenU xs) kd31)) :
+    Holds (leb (succ (kbLen (kdBits xs ys))) n256) :=
+  @eq_subst Nat (mul eight (bsLenU xs)) (kbLen (kdBits xs ys)) (fun (z : Nat) => Holds (leb (succ z) n256))
+    (@eq_symm Nat (kbLen (kdBits xs ys)) (mul eight (bsLenU xs)) (kd_cost xs ys same))
+    (bn_leb_trans (succ (mul eight (bsLenU xs))) (succ (mul eight kd31)) n256
+      (ki_mul_mono eight (bsLenU xs) kd31 bound) decide)
+
+theorem kd_no_wrap (xs ys : BS) (same : Eq Nat (bsLenU xs) (bsLenU ys)) (bound : Holds (leb (bsLenU xs) kd31)) :
+    Eq Nat (natMod (kdDist xs ys) n256) (kdDist xs ys) :=
+  kg_mod_small n256 (kdDist xs ys)
+    (@eq_subst Nat (kbCount (kdBits xs ys)) (kdDist xs ys) (fun (z : Nat) => Holds (leb (succ z) n256)) (kd_mismatches xs ys)
+      (bn_leb_trans (succ (kbCount (kdBits xs ys))) (succ (kbLen (kdBits xs ys))) n256 (kd_count_le (kdBits xs ys)) (kd_fits xs ys same bound)))
+
+theorem kd_exact_distance (xs ys : BS) (same : Eq Nat (bsLenU xs) (bsLenU ys)) (bound : Holds (leb (bsLenU xs) kd31)) :
+    Eq ONat (kbEngine nz (kbEnc (kdBits xs ys))) (kbOut (kdDist xs ys)) :=
+  @eq_subst Nat (kbCount (kdBits xs ys)) (kdDist xs ys) (fun (z : Nat) => Eq ONat (kbEngine nz (kbEnc (kdBits xs ys))) (kbOut z)) (kd_mismatches xs ys)
+    (kb_exact_count (kdBits xs ys) (kd_fits xs ys same bound))

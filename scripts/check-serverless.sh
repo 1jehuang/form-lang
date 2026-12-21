@@ -19,7 +19,7 @@ log=$(mktemp "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-service.XXXXXXXX")
 trap 'rm -f -- "$log"' EXIT
 lake build FormLang.Backend.X64DistanceResume FormLang.Backend.X64Bitset \
     FormLang.Sys.KReservation FormLang.Sys.KBuffer FormLang.Backend.X64Reference >"$log" 2>&1 || { tail -100 "$log"; exit 1; }
-lake env lean scripts/kdistance/Check.lean
+python3 -B scripts/kdistance/check.py
 # KReservation is proved in Form. The lake target above stays only because
 # scripts/serverless/Audit.lean and KServiceRecovery still import the Lean module.
 ./form --check FormLang/NatKReservation.form >/dev/null
