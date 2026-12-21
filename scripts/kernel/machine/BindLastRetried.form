@@ -47,11 +47,11 @@ theorem dmJudgedSeparate : forall (V : Type1) (lit : W64 -> V) (plus : V -> V ->
               (joinFields : BCIdent V (input (plus d i)) (final d i) -> BRSWrites V plus sel (plus d i) input output -> Z) =>
             joinFields (fields d root i fi) (writes d root i fi)))
 
-theorem dmJudgeLaw : DMScope -> DMStable -> DMJudge :=
+theorem dmJudgeLaw (machine : DVEngine) (fit : DVFit machine) : DMScope -> DMStable -> DMJudge machine :=
   fun (scope : DMScope) (stable : DMStable) (V S : Type1) (lit : W64 -> V)
       (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
       (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
-      (keep bits : V -> V -> Prop) (tail arena : V) (end : S)
+      (keep bits : V -> V -> Prop) (tail arena work limit : V) (end : S)
       (zero : forall (p : V), BCIdent V (plus p (lit bvZero)) p)
       (select : BMSelect V sel) (room : BFRoom V lit plus mul less)
       (finite : BSFinite V V sel bits) (exact : BSExact V bits) =>
@@ -62,19 +62,34 @@ theorem dmJudgeLaw : DMScope -> DMStable -> DMJudge :=
       (agree : forall (r : S), path r end -> forall (p : V), alive (image r) p ->
         forall (i : V), VRField V lit i -> BCIdent V (image r (plus p i)) (final p i))
       (d q : V) (s : S) (v : V) (t : S)
-      (run : dmJudge V S lit plus sat mul band less pool meter sel book image keep tail arena d q s v t)
+      (run : dmJudge machine V S lit plus sat mul band less pool meter sel book image keep tail arena work limit d q s v t)
       (rest : path t end) (P : Prop)
       (finish : path s t -> VRPass V lit final plus sat less (bgScope V lit final keep d) d q v -> P) =>
   let nz := BCDiff V v (lit bvZero);
   let live := alive (image s);
   let load := vrFields V plus (image s);
-  run P (fun (clean : dmClean V lit plus sat mul band less pool meter sel book (image s) (image t))
-      (needs : nz -> dmNeeds V lit load live keep d)
-      (trial : nz -> VRTrial V lit plus sat less sel (image t) tail arena d q (image s) v) =>
-    let step := (fun (I : (V -> V) -> Prop) (base : I (image s))
-        (scratch : forall (a b : V -> V), I a -> bfScratch V lit plus sat mul band less pool meter book sel a b -> I b)
-        (intern : forall (a b : V -> V), I a -> bfIntern V lit plus sat mul band less pool meter book sel a b -> I b) =>
-      clean I base scratch);
+  let may := dmAdmit V lit plus sat mul band less pool meter book;
+  let trail := dmTrail V lit plus sat mul band less pool meter sel book (image s);
+  let edit := (fun (a : VRHeap V) (p x : V) (prior : trail a) (admit : may a p)
+      (I : VRHeap V -> Prop) (start : I (image s))
+      (scratch : forall (b c : VRHeap V), I b -> bfScratch V lit plus sat mul band less pool meter book sel b c -> I c)
+      (intern : forall (b c : VRHeap V), I b -> bfIntern V lit plus sat mul band less pool meter book sel b c -> I c) =>
+    let next := BRIPut V sel a p x;
+    scratch a next (prior I start scratch intern)
+      (fun (Q : Prop) (use : forall (q y : V), BCDiff V (plus meter (lit bvZero)) q ->
+          (forall (u : V), BFOutside V lit plus sat mul band less pool meter book a u -> BCDiff V u q) ->
+          (forall (J : VRHeap V -> Prop), J (BRIPut V sel a q y) -> J next) -> Q) =>
+        admit Q (fun (counter : BCDiff V (plus meter (lit bvZero)) p)
+            (cells : forall (u : V), BFOutside V lit plus sat mul band less pool meter book a u -> BCDiff V u p) =>
+          use p x counter cells (fun (J : VRHeap V -> Prop) (h : J next) => h))));
+  run P (fun (executed : machine V lit plus sat less sel (image t) tail arena work limit may d q (image s) v)
+      (needs : nz -> dmNeeds V lit load live keep d) =>
+    fit V lit plus sat less sel (image t) tail arena work limit may d q (image s) v executed trail edit P
+      (fun (trial : VRTrial V lit plus sat less sel (image t) tail arena d q (image s) v)
+          (preserved : trail (image s) -> trail (image t)) =>
+    let step := preserved (fun (I : VRHeap V -> Prop) (initial : I (image s))
+        (scratch : forall (a b : VRHeap V), I a -> bfScratch V lit plus sat mul band less pool meter book sel a b -> I b)
+        (intern : forall (a b : VRHeap V), I a -> bfIntern V lit plus sat mul band less pool meter book sel a b -> I b) => initial);
     finish step (fun (ok : nz) (Q : Prop)
         (pass : forall (pick : VRSel V) (same : V -> V -> Prop) (input output : VRHeap V) (x y : V),
           BSFinite V V pick same -> BSExact V same -> VRSeparate V lit final plus (bgScope V lit final keep d) d pick input output ->
@@ -83,7 +98,7 @@ theorem dmJudgeLaw : DMScope -> DMStable -> DMJudge :=
       let writes := stable V lit plus sat mul band less pool meter sel book (image s) (image t) zero select room step;
       let scoped := scope V lit load final live keep d (needs ok) fields;
       pass sel bits (image s) (image t) tail arena finite exact
-        (dmJudgedSeparate V lit plus sel (image s) (image t) final live keep d (needs ok) scoped fields writes) (trial ok)))
+        (dmJudgedSeparate V lit plus sel (image s) (image t) final live keep d (needs ok) scoped fields writes) trial)))
 
 theorem dmRetry : DMRetry :=
   fun (V S : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)

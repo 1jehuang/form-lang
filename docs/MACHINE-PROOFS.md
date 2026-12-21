@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-168 `law` proofs, including properties of **those same definitions**.
+173 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1117,9 +1117,21 @@ uses its own declaration row and the two links from the declaration to
 its proof and partial application. It need not include allocations that
 have not happened yet. [The retry](../scripts/kernel/machine/BindLastRetried.form)
 starts on the failed short attempt's exit, not on a restored copy of its
-input. This still requires [guarded scratch writes](../scripts/kernel/machine/BindLastTrial.form)
-on both attempts, liveness at the specified reads and trials, the RAM
-trial on success, and the word, selector and non-aliasing laws.
+input. A trial now supplies a [finite run](../scripts/kernel/machine/BindWorkTrace.form)
+with its own work, quota, pool and cursor, **not** a separate promise
+that it preserves scratch memory. [dvSweep](../scripts/kernel/machine/BindWorkAll.form)
+projects the ordinary RAM derivation and preservation of every invariant
+closed under the admitted stores from the same execution. The induction
+covers all 24 procedures, including zero results. Reset, debit, allocation,
+rank and speculative comparison use the actual plans. The rank proof
+is about effects, not which operand is cheaper to reduce. [dmJudgeLaw](../scripts/kernel/machine/BindLastRetried.form)
+uses this result to build the edit path even for an unsuccessful attempt.
+The guards still require each store to miss the live counter, the nine
+slots and the currently live node fields. Liveness, selector, layout and
+read-separation conditions remain premises. `test_trial_stores` changes
+counter operands and the rank debit in both the source and its matching
+plan. `test_trial_attachment` changes the counters, the input heap and
+the proof supplied for the checker.
 `test_stateful_finish` and `test_resumed_handlers` change the proof
 operands, projection, write addresses, byte source, scan heap operands,
 trial state and protection window.
@@ -1367,7 +1379,7 @@ changes operands and their pinned plans together. `test_grammar_conclusion`
 supplies a definitionally equal but structurally changed implication;
 `test_ambiguous_global` introduces a second well-typed `dtClose`.
 
-The [fourth application](../scripts/kernel/machine/BindMacroReceipt.form)
+The [fourth application](../scripts/kernel/machine/BindMacroClosure.form)
 uses that exact proof term and the exact `DTComplete` reference as its
 first argument and first domain, respectively. [diApplied](../scripts/kernel/machine/BindMacroApplied.form)
 instantiates the [46-entry induction](../scripts/kernel/machine/BindMacroProof.form)
@@ -1385,8 +1397,13 @@ incoming goal or the supplied proof, including with a matching changed
 plan. `test_expansion_conclusion` uses a convertible but structurally
 different implication.
 
+The Receipt review checks `diClose : DIClause` as the actual application
+`diCombine dvSweep`. The architecture requires [diCombine](../scripts/kernel/machine/BindMacroReceipt.form)
+and `dvSweep` separately. These are not interchangeable arguments.
 The [fifth application](../scripts/kernel/machine/BindExports.form) checks
-the second proof applied to `djGrammar` and the fourth proof. In the
+the second proof applied to `djGrammar` and the fourth proof. Its index
+is [one pair](../scripts/kernel/machine/BindWorkLanguage.form): the
+reader and the checker used in the final proof trials. In the
 [result](../scripts/kernel/machine/BindPackage.form), the [language](../scripts/kernel/machine/BindDialect.form)
 pairs a dispatch table with a source judgment. The disk, import tree
 and frame reader all use the same table at the same job. For a paid

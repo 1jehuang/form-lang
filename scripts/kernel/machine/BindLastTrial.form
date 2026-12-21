@@ -1,3 +1,4 @@
+import BindWorkSpec
 import BindLastStores
 
 # Establish liveness before a trial from its own declaration and operands.
@@ -14,28 +15,29 @@ def DMScope : Prop := forall (V : Type1) (lit : W64 -> V) (load final : V -> V -
   (forall (p : V), live p -> forall (i : V), VRField V lit i -> BCIdent V (load p i) (final p i)) ->
   forall (p : V), bgScope V lit final keep d p -> live p
 
-# Even a failed short trial cannot silently change a protected word.
-def dmClean (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
-    (less : V -> V -> Prop) (pool meter : V) (sel : BSSelect V V) (book : V) (s t : V -> V) : Prop :=
-  forall (I : (V -> V) -> Prop), I s ->
-    (forall (a b : V -> V), I a -> bfScratch V lit plus sat mul band less pool meter book sel a b -> I b) -> I t
+# Each executed scratch store must miss the counter, all nine slots
+# and live fields in the *current* heap. No whole-trial frame is assumed.
+def dmAdmit (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter book : V) (s : VRHeap V) (q : V) : Prop :=
+  forall (P : Prop), (BCDiff V (plus meter (lit bvZero)) q ->
+    (forall (a : V), BFOutside V lit plus sat mul band less pool meter book s a -> BCDiff V a q) -> P) -> P
 
-def dmJudge (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+def dmJudge (machine : DVEngine) (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
     (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
-    (keep : V -> V -> Prop) (tail arena d q : V) (s : S) (v : V) (t : S) : Prop :=
+    (keep : V -> V -> Prop) (tail arena work limit d q : V) (s : S) (v : V) (t : S) : Prop :=
   let nz := BCDiff V v (lit bvZero);
-  forall (P : Prop), (dmClean V lit plus sat mul band less pool meter sel book (image s) (image t) ->
-    (nz -> dmNeeds V lit (vrFields V plus (image s)) (bfLive V lit plus sat mul band less pool meter (image s)) keep d) ->
-    (nz -> VRTrial V lit plus sat less sel (image t) tail arena d q (image s) v) -> P) -> P
+  let may := dmAdmit V lit plus sat mul band less pool meter book;
+  forall (P : Prop), (machine V lit plus sat less sel (image t) tail arena work limit may d q (image s) v ->
+    (nz -> dmNeeds V lit (vrFields V plus (image s)) (bfLive V lit plus sat mul band less pool meter (image s)) keep d) -> P) -> P
 
 def dmPass (V S : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V) (less keep : V -> V -> Prop)
     (path : S -> S -> Prop) (end : S) (judge : V -> V -> BXRel V S) : Prop :=
   forall (d q : V) (s : S) (v : V) (t : S), judge d q s v t -> path t end ->
     forall (P : Prop), (path s t -> VRPass V lit load plus sat less (bgScope V lit load keep d) d q v -> P) -> P
 
-def DMJudge : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+def DMJudge (machine : DVEngine) : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
     (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
-    (keep bits : V -> V -> Prop) (tail arena : V) (end : S),
+    (keep bits : V -> V -> Prop) (tail arena work limit : V) (end : S),
   (forall (p : V), BCIdent V (plus p (lit bvZero)) p) -> BMSelect V sel -> BFRoom V lit plus mul less ->
   BSFinite V V sel bits -> BSExact V bits ->
   let path := dmSlice V S lit plus sat mul band less pool meter sel book image;
@@ -43,7 +45,7 @@ def DMJudge : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul band :
   (forall (s : S), path s end -> forall (p : V), bfLive V lit plus sat mul band less pool meter (image s) p ->
     forall (i : V), VRField V lit i -> BCIdent V (image s (plus p i)) (image end (plus p i))) ->
   dmPass V S lit (vrFields V plus (image end)) plus sat less keep path end
-    (dmJudge V S lit plus sat mul band less pool meter sel book image keep tail arena)
+    (dmJudge machine V S lit plus sat mul band less pool meter sel book image keep tail arena work limit)
 
 def dmTry (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (judge : V -> V -> BXRel V S) (d : V) : BXRel V S :=

@@ -1,0 +1,54 @@
+import BindWorkTrace
+import BindWorkCases
+import BindWorkFields
+import BindWorkStores
+import BindWorkCalls
+import BindWorkReset
+import BindWorkDebit
+import BindWorkLevel
+import BindWorkPool
+
+# A recursive call gives the erased step and preserved invariant together.
+def dvNested (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) : (V -> DVPair V) -> DVPair V :=
+  dvUse V (dvOp V I op) op
+
+theorem dvNestedLaw (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) :
+    forall (k : V -> DVPair V), (forall (x : V), DVBoth V I (k x)) -> DVBoth V I (dvNested V I op k) :=
+  dvUseLaw V I (dvOp V I op) op
+    (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : dvOp V I op s x t) => run)
+
+# Discard accounting information only in the typing projection.
+def dvPay (V : Type1) (op : VROp V) : (V -> DVPair V) -> DVPair V := dvUse V op (vrAdmin V)
+
+theorem dvPayLaw (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) (keep : DVKeep V I op) :
+    forall (k : V -> DVPair V), (forall (x : V), DVBoth V I (k x)) -> DVBoth V I (dvPay V op k) :=
+  dvUseLaw V I op (vrAdmin V)
+    (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : op s x t)
+      (P : Prop) (give : vrAdmin V s x t -> (I s -> I t) -> P) =>
+        give (fun (Q : Prop) (q : Q) => q) (keep s x t run))
+
+def dvReserve (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (image : VRHeap V) (tail pool tag a b : V) : (V -> DVPair V) -> DVPair V :=
+  dvUse V (dvNew V lit plus less sel may image tail pool tag a b) (vrNew V lit plus sel less image tail pool tag a b)
+
+theorem dvReserveLaw (V : Type1) (I : VRHeap V -> Prop) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may : DVEdit V) (image : VRHeap V) (tail pool : V)
+    (step : DVSteps V sel may I) (tag a b : V) :
+  forall (k : V -> DVPair V), (forall (x : V), DVBoth V I (k x)) ->
+    DVBoth V I (dvReserve V lit plus less sel may image tail pool tag a b k) :=
+  let more := dvNew V lit plus less sel may image tail pool tag a b;
+  let old := vrNew V lit plus sel less image tail pool tag a b;
+  let keep := dvNewLaw V lit plus less sel may image tail pool tag a b I step;
+  dvUseLaw V I more old (fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : more s x t)
+      (P : Prop) (give : old s x t -> (I s -> I t) -> P) =>
+    run P (fun (ready : dvRoom V lit plus less sel may tail pool tag a b s) (ok : old s x t) =>
+      give ok (keep s x t run)))
+
+# Turn a relation on continuations into a rule for the current procedure.
+theorem dvAccept (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) (code : DVPair V)
+    (step : forall (s : VRHeap V) (x : V) (t : VRHeap V),
+      bxRun V (VRHeap V) (code (dvRight V)) s x t -> op s x t) (proof : DVBoth V I code) :
+    DVLink V I (bxRun V (VRHeap V) (code (dvLeft V))) op :=
+  fun (s : VRHeap V) (x : V) (t : VRHeap V) (run : bxRun V (VRHeap V) (code (dvLeft V)) s x t)
+      (P : Prop) (give : op s x t -> (I s -> I t) -> P) =>
+    proof s x t run P (fun (trace : bxRun V (VRHeap V) (code (dvRight V)) s x t) => give (step s x t trace))

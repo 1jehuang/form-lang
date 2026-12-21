@@ -1,0 +1,86 @@
+import BindWorkSpec
+
+def DVKeep (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) : Prop :=
+  forall (s : VRHeap V) (x : V) (t : VRHeap V), op s x t -> I s -> I t
+
+def dvWrite (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may : DVEdit V)
+    (p i x : V) (k : VRCode V) (s : VRHeap V) (post : VRHeap V -> V -> Prop) : Prop :=
+  forall (P : Prop), (may s (plus p i) -> k (vrPut V plus sel s p i x) post -> P) -> P
+
+def dvJump (V : Type1) (f : VROp V) : VRCode V := bxUse V (VRHeap V) f (bxReturn V (VRHeap V))
+
+def dvReset (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (tail work limit q : V) : VROp V :=
+  let H := VRHeap V;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  bxRun V H (Plan_bvReset V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvWrite V plus sel may) tail work limit q)
+
+def DVReset : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (tail work limit q : V) (I : VRHeap V -> Prop),
+  DVSteps V sel may I -> DVKeep V I (dvReset V lit plus sat less sel may tail work limit q)
+
+def dvNext (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (work d : V) : VROp V :=
+  let H := VRHeap V;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  bxRun V H (Plan_bvNext V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvWrite V plus sel may) work d)
+
+def DVNext : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (work d : V) (I : VRHeap V -> Prop),
+  DVSteps V sel may I -> DVKeep V I (dvNext V lit plus sat less sel may work d)
+
+# Rank follows its own finite loop, making real depth debits.
+def dvRank (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (work a d : V) (s : VRHeap V) (x : V) (t : VRHeap V) : Prop :=
+  let H := VRHeap V;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  let next := fun (n : V) => bxUse V H (dvNext V lit plus sat less sel may work n);
+  forall (R : V -> V -> VROp V),
+    let loop := fun (p q : V) => dvJump V (R p q);
+    (forall (p q : V) (u : H) (v : V) (w : H),
+      bxRun V H (Plan_bvRank_loop V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvWrite V plus sel may) next loop p q) u v w -> R p q u v w) ->
+    bxRun V H (Plan_bvRank V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvWrite V plus sel may) next loop a d) s x t
+
+def DVRank : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (work a d : V) (I : VRHeap V -> Prop),
+  DVSteps V sel may I -> DVKeep V I (dvRank V lit plus sat less sel may work a d)
+
+# bvNew is already interpreted over four real stores. Annotate them
+# with address checks only in the allocation branch, including q = 0.
+def dvRoom (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (tail pool k a b : V) (s : VRHeap V) : Prop :=
+  let z := lit bvZero;
+  let n := s (plus tail z);
+  let q := plus pool n;
+  let put := vrPut V plus sel;
+  let u := put s q z k;
+  let v := put u q (lit bvEight) a;
+  let w := put v q (lit bvSixteen) b;
+  less n (lit bvPoolLimit) -> forall (P : Prop),
+    (may s (plus q z) -> may u (plus q (lit bvEight)) -> may v (plus q (lit bvSixteen)) ->
+      may w (plus tail z) -> P) -> P
+
+def dvNew (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (image : VRHeap V) (tail pool k a b : V)
+    (s : VRHeap V) (x : V) (t : VRHeap V) : Prop :=
+  forall (P : Prop), (dvRoom V lit plus less sel may tail pool k a b s ->
+    vrNew V lit plus sel less image tail pool k a b s x t -> P) -> P
+
+def DVNew : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (image : VRHeap V) (tail pool k a b : V) (I : VRHeap V -> Prop),
+  DVSteps V sel may I -> DVKeep V I (dvNew V lit plus less sel may image tail pool k a b)

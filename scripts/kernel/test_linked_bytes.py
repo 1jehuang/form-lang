@@ -422,6 +422,44 @@ class LinkedBytes(unittest.TestCase):
             ('BindComplete', 'BindComplete', 'count cell cur table log',
              'count cur cell table log', 'bgPhysical')])
 
+    def test_trial_stores(self):
+        # First challenge the lowered programs. Then change the programs
+        # and their plans together: the local transition proof must fail.
+        local = self.admitted_binder(self.proof_order('BindFresh'), [
+            'ArchFlow_bvReset', 'ArchFlow_bvNext', 'ArchLaw_dvResetLaw',
+            'ArchLaw_dvNextLaw', 'ArchLaw_dvNewLaw'])
+        wrong = ('BindFresh', 'store64 p quota', 'store64 p 0')
+        local('ArchFlow_bvReset', wrong)
+        local('dvResetLaw', wrong, ('BindFreshFlow', 'write64 at_bvQuota (lit bvZero) in_quota',
+                                    'write64 at_bvQuota (lit bvZero) (lit bvZero)'))
+        wrong = ('BindFresh', 'left = left - 1', 'left = depth - 1')
+        local('ArchFlow_bvNext', wrong)
+        local('dvNextLaw', wrong, ('BindFreshFlow', 'sat v_left2 (lit bvOne)', 'sat in_depth (lit bvOne)'))
+        local('dvNewLaw', ('BindWorkPool', 'step v l b', 'step v l a'))
+        rank = self.admitted_binder(self.proof_order('BindEquality'), [
+            'ArchFlow_bvRank_loop', 'ArchLaw_dvAccount'])
+        wrong = ('BindEquality', 'loop:\ndepth = call bvNext depth\nif depth == 0 goto rigid',
+                 'loop:\ndepth = call bvNext t\nif depth == 0 goto rigid')
+        rank('ArchFlow_bvRank_loop', wrong)
+        rank('dvRankLaw', wrong, ('BindEqualityFlow',
+                                  '  use_bvNext in_depth (fun (v_depth1 : V) =>\n    eq v_depth1',
+                                  '  use_bvNext in_t (fun (v_depth1 : V) =>\n    eq v_depth1'))
+
+    def test_trial_attachment(self):
+        # Both counters and the input of the retry must agree with the
+        # exact application. A grammar proof is not a machine proof.
+        calls = self.admitted_binder(self.proof_order('BindEvaluate'), ['ArchLaw_dvSweep'])
+        calls('dvDoProbe', ('BindWorkEquality', 'step limit work inX', 'step work limit inX'))
+        calls('dvFold', ('BindWorkFold', 'dvDoJudge V lit plus sat less sel image tail pool work limit',
+                         'dvDoJudge V lit plus sat less sel image tail pool limit work'))
+        pair = self.admitted_binder(self.proof_order('BindReindex'), ['ArchLaw_diCombine'])
+        pair('diCombine', ('BindMacroReceipt', '(diReader opened project) sweep',
+                           '(diReader opened project) project'))
+        final = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmSupply'])
+        final('dmJudgeLaw', ('BindLastRetried', 'tail arena work limit may d q (image s) v executed',
+                              'tail arena work limit may d q (image t) v executed'))
+        final('dmJudgeLaw', ('BindLastRetried', 'prior I start scratch intern', 'prior I start intern scratch'))
+
     def test_heap_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFresh'), [
             'ArchFlow_bvNew', 'ArchLaw_brFresh', 'ArchLaw_brStore'])
@@ -509,7 +547,7 @@ class LinkedBytes(unittest.TestCase):
                               'report target\nif ok == 0 goto bad\nreturn 1'),
              ('BindConcludeFlow', 'ret v_ok9', 'ret (lit bvOne)'))
         select = self.admitted_binder(self.proof_order('BindFinal'), [
-            'ArchLaw_bgEndLaw', 'ArchLaw_diClose'])
+            'ArchLaw_bgEndLaw'])
         select('bgEndLaw', ('BindFinal', 'djSeal ok proof', 'djSeal ok ok'),
                ('BindFinalFlow', 'use_djSeal v_ok8 v_proof10', 'use_djSeal v_ok8 v_ok8'))
         join = self.admitted_binder(self.proof_order('BindExports'), [
@@ -526,8 +564,8 @@ class LinkedBytes(unittest.TestCase):
         # A source expansion is one stateful call, not an independent
         # successful parse or a different sequence of generated terms.
         self.check_mutations([
-            ('BindMacroReceipt', 'BindMacroReceipt', 'introCase a b c d s v t run',
-             'introCase a b c d s v s run', 'diClose'),
+            ('BindMacroReceipt', 'BindMacroLanguage', 'introCase a b c d s v t run',
+             'introCase a b c d s v s run', 'diReader'),
             ('BindMacroBatches', 'BindMacroBatches', 'mark x y buf',
              'mark y x buf', 'diBatches'),
             ('BindMacroProjection', 'BindMacroProjection', 'okExpand a b c d s',
@@ -1095,6 +1133,12 @@ class LinkedBytes(unittest.TestCase):
                 receipt = (CHECK.parent / 'BindJobCollected.form').read_text()
                 self.assertIn('theorem bvCollected : BVCollected := dmReader dePlans bvJournal',
                               receipt.splitlines())
+            if key == 'Receipt':
+                self.assertIn('import BindMacroClosure', text)
+                self.assertEqual(names.split()[-1], 'diClose')
+                self.assertEqual(types.split(' -> ')[-1], 'DIClause')
+                receipt = (CHECK.parent / 'BindMacroClosure.form').read_text()
+                self.assertIn('theorem diClose : DIClause := diCombine dvSweep', receipt.splitlines())
             if key == 'Cursor':
                 self.assertIn('import BindLifeCurrent', text)
                 self.assertIn('import BindReportClosed', text)
@@ -1122,7 +1166,8 @@ class LinkedBytes(unittest.TestCase):
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
         self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
                                       ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
-                                      ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected')])
+                                      ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected'),
+                                      ('diClose', 'DIClause')])
 
     def test_all_loads(self):
         self.check_mutations([
@@ -2261,10 +2306,10 @@ os.execv(form, args)
         # the last application have the right types. Its new result,
         # however, is an implication rather than BOResult djGrammar.
         proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
-                               edits=[('DJFits guide -> BOResult guide',
-                                       'DJFits guide -> Prop -> BOResult guide'),
-                                      ('(upgrade : DJFits guide)',
-                                       '(upgrade : DJFits guide) (other : Prop)')])
+                               edits=[('DJReady guide -> BOResult guide',
+                                       'DJReady guide -> Prop -> BOResult guide'),
+                                      ('(pair : DJReady guide)',
+                                       '(pair : DJReady guide) (other : Prop)')])
         self.check(KERNEL, kernel=True, compiler=proxy,
                    error=PROOF + ' joint checker application bgCompose')
         self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
