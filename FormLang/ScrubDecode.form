@@ -1,0 +1,54 @@
+import ScrubModel
+import X64OfB
+
+# Port of FormLang/Architecture/ServiceResidentScrubDecode.lean: terminal
+# forms only. Branch operands are positive byte displacements from the next
+# instruction. Registers use hardware numbers. Lean's first-match patterns are
+# selected by the first byte, so a failed inner byte or a non-positive operand
+# is a refusal (odnone), exactly as Lean's later arms never apply.
+
+def scM : Bytes -> (N -> Bytes -> ScDec) -> ScDec := fun (l : Bytes) (k : N -> Bytes -> ScDec) =>
+  bytesRec (fun (x : Bytes) => ScDec) odnone (fun (b : N) (t : Bytes) (r : ScDec) => k b t) l
+def scIs : N -> N -> ScDec -> ScDec := fun (b v : N) (d : ScDec) => pick ScDec (neq b v) d odnone
+def scWord : N -> N -> N -> N -> N := fun (a b c d : N) => nadd a (shlK u8 (nadd b (shlK u8 (nadd c (shlK u8 d)))))
+def scPos : N -> N -> ScOp -> Nat -> ScDec := fun (v bound : N) (o : ScOp) (n : Nat) =>
+  pick ScDec (andB (notB (neq v nz)) (notB (xle bound v))) (odsome o n) odnone
+def scW4 : Bytes -> (N -> Bytes -> ScDec) -> ScDec := fun (l : Bytes) (k : N -> Bytes -> ScDec) =>
+  scM l (fun (a : N) (t1 : Bytes) => scM t1 (fun (b : N) (t2 : Bytes) => scM t2 (fun (c : N) (t3 : Bytes) => scM t3 (fun (d : N) (t4 : Bytes) => k (scWord a b c d) t4))))
+def scXor : N -> N -> Nat -> ScDec := fun (m base : N) (n : Nat) =>
+  pick ScDec (neq m (nadd (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (nadd (shlK three (lowK three m)) (lowK three m)))) (odsome (ozero (nadd base (lowK three m))) n) odnone
+
+def scDecode : Bytes -> ScDec := fun (l : Bytes) => scM l (fun (b : N) (t : Bytes) =>
+    pick ScDec (neq b (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))) (scM t (fun (b1 : N) (t1 : Bytes) => scIs b1 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n1 nz)))))))) (scM t1 (fun (i : N) (t2 : Bytes) => scPos i (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) (ocmp i) three))))
+    (pick ScDec (neq b (n1 (n1 (n1 (n1 nz))))) (scM t (fun (b1 : N) (t1 : Bytes) => scIs b1 (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) (scW4 t1 (fun (v : N) (t2 : Bytes) => scPos v (pow2N u31) (ojne v) six))))
+    (pick ScDec (neq b (n1 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (scM t (fun (i : N) (t1 : Bytes) => scPos i (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) (ojne i) two))
+    (pick ScDec (neq b (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))))) (scW4 t (fun (v : N) (t1 : Bytes) => scPos v (pow2N u31) (ojmp v) five))
+    (pick ScDec (neq b (n1 (n1 (n0 (n1 (n0 (n1 (n1 (n1 nz))))))))) (scM t (fun (i : N) (t1 : Bytes) => scPos i (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))) (ojmp i) two))
+    (pick ScDec (neq b (n1 (n0 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))) (scW4 t (fun (v : N) (t1 : Bytes) => odsome (omov (n1 nz) v) five))
+    (pick ScDec (neq b (n1 (n1 (n0 (n1 (n1 (n1 (n0 (n1 nz))))))))) (scW4 t (fun (v : N) (t1 : Bytes) => odsome (omov (n1 (n1 nz)) v) five))
+    (pick ScDec (neq b (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))))) (scW4 t (fun (v : N) (t1 : Bytes) => odsome (omov (n0 (n0 (n1 nz))) v) five))
+    (pick ScDec (neq b (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n1 nz))))))))) (scW4 t (fun (v : N) (t1 : Bytes) => odsome (omov (n1 (n1 (n1 nz))) v) five))
+    (pick ScDec (neq b (n0 (n1 (n0 (n1 (n1 (n1 (n1 (n1 nz))))))))) (odsome ocli one)
+    (pick ScDec (neq b (n0 (n0 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))) (odsome ocld one)
+    (pick ScDec (neq b (n1 (n0 (n0 (n0 (n1 (n1 nz))))))) (scM t (fun (m : N) (t1 : Bytes) => scXor m nz two))
+    (pick ScDec (neq b (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz)))))))) (scM t (fun (b1 : N) (t1 : Bytes) => scIs b1 (n1 (n0 (n0 (n0 (n1 (n1 nz)))))) (scM t1 (fun (m : N) (t2 : Bytes) => scXor m (n0 (n0 (n0 (n1 nz)))) three))))
+    (pick ScDec (neq b (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz)))))))) (scM t (fun (b1 : N) (t1 : Bytes) => scIs b1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz)))))))) (scM t1 (fun (b2 : N) (t2 : Bytes) => scIs b2 (n0 (n0 (n1 nz))) (scM t2 (fun (b3 : N) (t3 : Bytes) => scIs b3 (n1 (n0 (n1 (n0 (n0 (n1 nz)))))) (scW4 t3 (fun (v : N) (t5 : Bytes) => scM t5 (fun (z0 : N) (t6 : Bytes) => scIs z0 nz (scM t6 (fun (z1 : N) (t7 : Bytes) => scIs z1 nz (scM t7 (fun (z2 : N) (t8 : Bytes) => scIs z2 nz (scM t8 (fun (z3 : N) (t9 : Bytes) => scIs z3 nz (scPos v (pow2N u31) (ostore v) q12))))))))))))))))
+    (pick ScDec (neq b (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 nz))))))))) (scM t (fun (b1 : N) (t1 : Bytes) => scIs b1 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (scM t1 (fun (b2 : N) (t2 : Bytes) => pick ScDec (neq b2 (n1 (n1 (n0 (n1 (n0 (n1 (n0 (n1 nz))))))))) (odsome ostos three) (scIs b2 (n1 (n1 (n1 (n1 (n0 (n1 (n0 (n1 nz)))))))) (odsome oscas three))))))
+    (pick ScDec (neq b (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))))) (scM t (fun (b1 : N) (t1 : Bytes) => scIs b1 (n0 (n0 (n0 (n1 (n1 (n0 (n1 (n1 nz)))))))) (odsome ocopy two)))
+    (pick ScDec (neq b (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n1 nz))))))))) (scM t (fun (b1 : N) (t1 : Bytes) => scIs b1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n1 nz)))))))) (odsome (oout (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n1 nz))))))))) two)))
+    (pick ScDec (neq b (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n1 nz))))))))) (odsome ohlt one)
+    (odnone)))))))))))))))))))
+
+# Value equality of operations (N numerals are not canonical).
+def scOpEq : ScOp -> ScOp -> Bit := fun (x y : ScOp) => sopRec (fun (z : ScOp) => Bit)
+  (fun (i1 : N) => (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => (neq i1 i2)) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) no y)) (fun (d1 : N) => (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => (neq d1 d2)) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) no y)) (fun (d1 : N) => (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => (neq d1 d2)) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) no y)) (fun (q1 v1 : N) => (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => (andB (neq q1 q2) (neq v1 v2))) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) no y)) (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) yes no (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) no y) (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no yes (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) no y) (fun (q1 : N) => (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => (neq q1 q2)) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) no y)) (fun (a1 : N) => (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => (neq a1 a2)) no no no (fun (p2 : N) => no) no y)) (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) yes no no (fun (p2 : N) => no) no y) (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no yes no (fun (p2 : N) => no) no y) (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no no yes (fun (p2 : N) => no) no y) (fun (p1 : N) => (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => (neq p1 p2)) no y)) (sopRec (fun (z : ScOp) => Bit) (fun (i2 : N) => no) (fun (d2 : N) => no) (fun (d2 : N) => no) (fun (q2 v2 : N) => no) no no (fun (q2 : N) => no) (fun (a2 : N) => no) no no no (fun (p2 : N) => no) yes y) x
+def scDecIs : ScDec -> ScOp -> Nat -> Bit := fun (d : ScDec) (o : ScOp) (n : Nat) =>
+  odRec (fun (z : ScDec) => Bit) no (fun (j : ScOp) (m : Nat) => andB (scOpEq j o) (beq m n)) d
+def scDecNone : ScDec -> Bit := fun (d : ScDec) => odRec (fun (z : ScDec) => Bit) yes (fun (j : ScOp) (m : Nat) => no) d
+
+# The Lean examples, with an arbitrary tail.
+theorem sd_jne (t : Bytes) : Holds (scDecIs (scDecode (bscons (n1 (n1 (n1 (n1 nz)))) (bscons (n1 (n0 (n1 (n0 (n0 (n0 (n0 (n1 nz)))))))) (bscons (n0 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons (n0 (n1 nz)) (bscons nz (bscons nz t))))))) (ojne (n0 (n1 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))))))) six) := eq_refl yes
+theorem sd_zero (t : Bytes) : Holds (scDecIs (scDecode (bscons (n1 (n0 (n1 (n0 (n0 (n0 (n1 nz))))))) (bscons (n1 (n0 (n0 (n0 (n1 (n1 nz)))))) (bscons (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) t)))) (ozero (n1 (n1 (n1 (n1 nz))))) three) := eq_refl yes
+theorem sd_store (t : Bytes) : Holds (scDecIs (scDecode (bscons (n0 (n0 (n0 (n1 (n0 (n0 (n1 nz))))))) (bscons (n1 (n1 (n1 (n0 (n0 (n0 (n1 (n1 nz)))))))) (bscons (n0 (n0 (n1 nz))) (bscons (n1 (n0 (n1 (n0 (n0 (n1 nz)))))) (bscons (n0 (n0 (n0 (n1 (n0 (n1 nz)))))) (bscons (n1 (n0 (n0 (n0 (n1 nz))))) (bscons (n0 (n0 (n0 (n0 (n1 nz))))) (bscons nz (bscons nz (bscons nz (bscons nz (bscons nz t))))))))))))) (ostore (n0 (n0 (n0 (n1 (n0 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) q12) := eq_refl yes
+theorem sd_back (t : Bytes) : Holds (scDecNone (scDecode (bscons (n1 (n1 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))) (bscons (n1 (n0 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))) t)))) := eq_refl yes
+theorem sd_xor (t : Bytes) : Holds (scDecNone (scDecode (bscons (n1 (n0 (n0 (n0 (n1 (n1 nz)))))) (bscons (n1 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) t)))) := eq_refl yes
