@@ -1,0 +1,194 @@
+import NativeProof
+
+# Port of FormLang/Stage2/NativeRuntime.lean: runtime contracts for the
+# emitted native encoder, including its memory writes.
+
+def ncChunkInd : forall (C : NcChunk -> Prop), (forall (b : Nat) (fs : NeFL), C (ncChunk b fs)) -> forall (c : NcChunk), C c := %rec
+def ncCLInd : forall (C : NcCL -> Prop), C ncNil -> (forall (c : NcChunk) (t : NcCL), C t -> C (ncCons c t)) -> forall (l : NcCL), C l := %rec
+
+# writeWords (Lean): memory after sequential writes at increasing addresses.
+def nrWrite : NList -> Heap -> Nat -> Heap := listRec (fun (l : NList) => Heap -> Nat -> Heap)
+  (fun (m : Heap) (p : Nat) => m) (fun (w : Nat) (t : NList) (r : Heap -> Nat -> Heap) (m : Heap) (p : Nat) => r (upd m p w) (add p one))
+def writeWords : Heap -> Nat -> NList -> Heap := fun (m : Heap) (p : Nat) (ws : NList) => nrWrite ws m p
+def nrLen : NcCL -> Nat := ncCLRec (fun (l : NcCL) => Nat) zero (fun (c : NcChunk) (t : NcCL) (r : Nat) => add one r)
+
+# SafeChunks (Lean): operands avoid the cursor 2, scratch 7, 8 and 9.
+def nrOk : Nat -> Prop := fun (r : Nat) =>
+  And (Eq Bit (beq two r) no) (And (Eq Bit (beq seven r) no) (And (Eq Bit (beq eight r) no) (Eq Bit (beq fmNine r) no)))
+def nrSafeF : NeFL -> Prop := neFLRec (fun (l : NeFL) => Prop) Truth
+  (fun (f : NeField) (t : NeFL) (r : Prop) => And (neFdRec (fun (x : NeField) => Prop) (fun (src shift bias : Nat) => nrOk src) f) r)
+def nrSafeC : NcChunk -> Prop := ncChunkRec (fun (c : NcChunk) => Prop) (fun (b : Nat) (fs : NeFL) => nrSafeF fs)
+def SafeChunks : NcCL -> Prop := ncCLRec (fun (l : NcCL) => Prop) Truth (fun (c : NcChunk) (t : NcCL) (r : Prop) => And (nrSafeC c) r)
+def nrB : Nat -> Nat -> Prop := fun (a r : Nat) => Eq Bit (beq a r) no
+theorem nr_ok2 (r : Nat) (h : nrOk r) : nrB two r := @and_left (nrB two r) (And (nrB seven r) (And (nrB eight r) (nrB fmNine r))) h
+theorem nr_ok7 (r : Nat) (h : nrOk r) : nrB seven r := @and_left (nrB seven r) (And (nrB eight r) (nrB fmNine r)) (@and_right (nrB two r) (And (nrB seven r) (And (nrB eight r) (nrB fmNine r))) h)
+theorem nr_ok8 (r : Nat) (h : nrOk r) : nrB eight r := @and_left (nrB eight r) (nrB fmNine r) (@and_right (nrB seven r) (And (nrB eight r) (nrB fmNine r)) (@and_right (nrB two r) (And (nrB seven r) (And (nrB eight r) (nrB fmNine r))) h))
+theorem nr_ok9 (r : Nat) (h : nrOk r) : nrB fmNine r := @and_right (nrB eight r) (nrB fmNine r) (@and_right (nrB seven r) (And (nrB eight r) (nrB fmNine r)) (@and_right (nrB two r) (And (nrB seven r) (And (nrB eight r) (nrB fmNine r))) h))
+theorem safe_nil : SafeChunks ncNil := fun (X : Prop) (x : X) => x
+
+theorem nr_valid : forall (fs : NeFL), nrSafeF fs -> neValid fs :=
+  neFLInd (fun (fs : NeFL) => nrSafeF fs -> neValid fs) (fun (h : Truth) => h)
+    (fun (f : NeField) (t : NeFL) (ih : nrSafeF t -> neValid t) => neFdInd (fun (x : NeField) => nrSafeF (neCons x t) -> neValid (neCons x t))
+      (fun (r s b : Nat) (h : And (nrOk r) (nrSafeF t)) =>
+        @and_intro (And (nrB seven r) (nrB eight r)) (neValid t) (@and_intro (nrB seven r) (nrB eight r) (nr_ok7 r (@and_left (nrOk r) (nrSafeF t) h)) (nr_ok8 r (@and_left (nrOk r) (nrSafeF t) h))) (ih (@and_right (nrOk r) (nrSafeF t) h))) f)
+
+def emitChunkStmt : NcChunk -> Stmt := ncChunkRec (fun (c : NcChunk) => Stmt) (fun (b : Nat) (fs : NeFL) =>
+  sseq (neWordS b fs) (sseq (sbasic (st two seven)) (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)))))
+def emitChunksStmt : NcCL -> Stmt := ncCLRec (fun (l : NcCL) => Stmt) sskip (fun (c : NcChunk) (t : NcCL) (r : Stmt) => sseq (emitChunkStmt c) r)
+
+theorem emitChunk_code (c : NcChunk) : ScEmits (ncEmitChunk c) (emitChunkStmt c) :=
+  ncChunkInd (fun (x : NcChunk) => ScEmits (ncEmitChunk x) (emitChunkStmt x))
+    (fun (b : Nat) (fs : NeFL) => sc_seq_ok (neWord b fs) (scThen (syStore (syArg two) (syArg seven)) (scThen (ncLi fmNine one) (ncAdd two two fmNine)))
+      (neWordS b fs) (sseq (sbasic (st two seven)) (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine))))
+      (ne_word_code b fs)
+      (sc_seq_ok (syStore (syArg two) (syArg seven)) (scThen (ncLi fmNine one) (ncAdd two two fmNine)) (sbasic (st two seven)) (sseq (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)))
+        (sc_emit_ok (sbasic (st two seven)))
+        (sc_seq_ok (ncLi fmNine one) (ncAdd two two fmNine) (sbasic (li fmNine one)) (sbasic (iadd two two fmNine)) (sc_emit_ok (sbasic (li fmNine one))) (sc_emit_ok (sbasic (iadd two two fmNine)))))) c
+theorem emitChunks_code (cs : NcCL) : ScEmits (ncEmitChunks cs) (emitChunksStmt cs) :=
+  ncCLInd (fun (l : NcCL) => ScEmits (ncEmitChunks l) (emitChunksStmt l)) (sc_emit_ok sskip)
+    (fun (c : NcChunk) (t : NcCL) (ih : ScEmits (ncEmitChunks t) (emitChunksStmt t)) =>
+      sc_seq_ok (ncEmitChunk c) (ncEmitChunks t) (emitChunkStmt c) (emitChunksStmt t) (emitChunk_code c) ih) cs
+
+# Frames.
+def nrFF : NeFL -> Prop := fun (fs : NeFL) => forall (st : MSt) (r : Nat), Eq Bit (beq seven r) no -> Eq Bit (beq eight r) no ->
+  Eq Nat (sregs (srun (neFieldsS fs) st) r) (sregs st r)
+theorem fields_frame : forall (fs : NeFL), nrFF fs :=
+  neFLInd nrFF (fun (st : MSt) (r : Nat) (h7 : Eq Bit (beq seven r) no) (h8 : Eq Bit (beq eight r) no) => eq_refl (sregs st r))
+    (fun (f : NeField) (t : NeFL) (ih : nrFF t) => neFdInd (fun (x : NeField) => nrFF (neCons x t))
+      (fun (src sh b : Nat) (st : MSt) (r : Nat) (h7 : Eq Bit (beq seven r) no) (h8 : Eq Bit (beq eight r) no) =>
+        @eq_trans Nat (sregs (srun (neFieldsS t) (srun (neFieldS src sh b) st)) r) (sregs (srun (neFieldS src sh b) st) r) (sregs st r)
+          (ih (srun (neFieldS src sh b) st) r h7 h8) (ne_field_frame src sh b r h7 h8 st)) f)
+def nrFM : NeFL -> Prop := fun (fs : NeFL) => forall (st : MSt), Eq Heap (smem (srun (neFieldsS fs) st)) (smem st)
+theorem fields_mem : forall (fs : NeFL), nrFM fs :=
+  neFLInd nrFM (fun (st : MSt) => eq_refl (smem st))
+    (fun (f : NeField) (t : NeFL) (ih : nrFM t) => neFdInd (fun (x : NeField) => nrFM (neCons x t))
+      (fun (src sh b : Nat) (st : MSt) =>
+        @eq_trans Heap (smem (srun (neFieldsS t) (srun (neFieldS src sh b) st))) (smem (srun (neFieldS src sh b) st)) (smem st)
+          (ih (srun (neFieldS src sh b) st)) (ne_dbl_mem sh (neS2 src b st))) f)
+theorem word_frame (base : Nat) (fs : NeFL) (r : Nat) (h7 : Eq Bit (beq seven r) no) (h8 : Eq Bit (beq eight r) no) (st : MSt) :
+    Eq Nat (sregs (srun (neWordS base fs) st) r) (sregs st r) :=
+  @eq_trans Nat (sregs (srun (neFieldsS fs) (execB (li seven base) st)) r) (sregs (execB (li seven base) st) r) (sregs st r)
+    (fields_frame fs (execB (li seven base) st) r h7 h8) (ne_upd_ne (sregs st) seven base r h7)
+theorem word_mem (base : Nat) (fs : NeFL) (st : MSt) : Eq Heap (smem (srun (neWordS base fs) st)) (smem st) :=
+  fields_mem fs (execB (li seven base) st)
+
+def nrW : NcChunk -> MSt -> MSt := fun (c : NcChunk) (st : MSt) => ncChunkRec (fun (x : NcChunk) => MSt) (fun (b : Nat) (fs : NeFL) => srun (neWordS b fs) st) c
+def nrS2 : NcChunk -> MSt -> MSt := fun (c : NcChunk) (s0 : MSt) => execB (li fmNine one) (execB (st two seven) (nrW c s0))
+theorem nr_b29 : Eq Bit (beq two fmNine) no := eq_refl no
+theorem nr_b27 : Eq Bit (beq seven two) no := eq_refl no
+theorem nr_b28 : Eq Bit (beq eight two) no := eq_refl no
+theorem nr_b92 : Eq Bit (beq fmNine two) no := eq_refl no
+
+theorem emitChunk_frame (c : NcChunk) (r : Nat) (h : nrOk r) (st : MSt) :
+    Eq Nat (sregs (srun (emitChunkStmt c) st) r) (sregs st r) :=
+  ncChunkInd (fun (x : NcChunk) => Eq Nat (sregs (srun (emitChunkStmt x) st) r) (sregs st r))
+    (fun (b : Nat) (fs : NeFL) =>
+      @eq_trans Nat (sregs (srun (emitChunkStmt (ncChunk b fs)) st) r) (sregs (nrS2 (ncChunk b fs) st) r) (sregs st r)
+        (ne_upd_ne (sregs (nrS2 (ncChunk b fs) st)) two (add (sregs (nrS2 (ncChunk b fs) st) two) (sregs (nrS2 (ncChunk b fs) st) fmNine)) r (nr_ok2 r h))
+      (@eq_trans Nat (sregs (nrS2 (ncChunk b fs) st) r) (sregs (srun (neWordS b fs) st) r) (sregs st r)
+        (ne_upd_ne (sregs (srun (neWordS b fs) st)) fmNine one r (nr_ok9 r h))
+        (word_frame b fs r (nr_ok7 r h) (nr_ok8 r h) st))) c
+theorem emitChunk_cursor (c : NcChunk) (st : MSt) :
+    Eq Nat (sregs (srun (emitChunkStmt c) st) two) (add (sregs st two) one) :=
+  ncChunkInd (fun (x : NcChunk) => Eq Nat (sregs (srun (emitChunkStmt x) st) two) (add (sregs st two) one))
+    (fun (b : Nat) (fs : NeFL) =>
+      @eq_congr Nat Nat (sregs (srun (neWordS b fs) st) two) (sregs st two) (fun (z : Nat) => add z one)
+        (word_frame b fs two nr_b27 nr_b28 st)) c
+theorem emitChunk_mem (c : NcChunk) (hv : nrSafeC c) (st : MSt) :
+    Eq Heap (smem (srun (emitChunkStmt c) st)) (upd (smem st) (sregs st two) (ncChunkRec (fun (x : NcChunk) => Nat) (fun (b : Nat) (fs : NeFL) => add b (neValue st fs)) c)) :=
+  ncChunkInd (fun (x : NcChunk) => nrSafeC x -> Eq Heap (smem (srun (emitChunkStmt x) st)) (upd (smem st) (sregs st two) (ncChunkRec (fun (y : NcChunk) => Nat) (fun (b : Nat) (fs : NeFL) => add b (neValue st fs)) x)))
+    (fun (b : Nat) (fs : NeFL) (h : nrSafeF fs) =>
+      @eq_subst Heap (smem st) (smem (srun (neWordS b fs) st)) (fun (m : Heap) => Eq Heap (upd m (sregs (srun (neWordS b fs) st) two) (sregs (srun (neWordS b fs) st) seven)) (upd (smem st) (sregs st two) (add b (neValue st fs))))
+        (@eq_symm Heap (smem (srun (neWordS b fs) st)) (smem st) (word_mem b fs st))
+      (@eq_subst Nat (sregs st two) (sregs (srun (neWordS b fs) st) two) (fun (p : Nat) => Eq Heap (upd (smem st) p (sregs (srun (neWordS b fs) st) seven)) (upd (smem st) (sregs st two) (add b (neValue st fs))))
+        (@eq_symm Nat (sregs (srun (neWordS b fs) st) two) (sregs st two) (word_frame b fs two nr_b27 nr_b28 st))
+      (@eq_subst Nat (add b (neValue st fs)) (sregs (srun (neWordS b fs) st) seven) (fun (v : Nat) => Eq Heap (upd (smem st) (sregs st two) v) (upd (smem st) (sregs st two) (add b (neValue st fs))))
+        (@eq_symm Nat (sregs (srun (neWordS b fs) st) seven) (add b (neValue st fs)) (ne_word_run b fs (nr_valid fs h) st))
+        (eq_refl (upd (smem st) (sregs st two) (add b (neValue st fs))))))) c hv
+
+# Field values and encodings depend only on safe registers.
+def nrAgree : MSt -> MSt -> Prop := fun (s t : MSt) => forall (r : Nat), nrOk r -> Eq Nat (sregs t r) (sregs s r)
+theorem value_frame (s t : MSt) (ha : nrAgree s t) : forall (fs : NeFL), nrSafeF fs -> Eq Nat (neValue t fs) (neValue s fs) :=
+  neFLInd (fun (fs : NeFL) => nrSafeF fs -> Eq Nat (neValue t fs) (neValue s fs)) (fun (h : Truth) => eq_refl zero)
+    (fun (f : NeField) (l : NeFL) (ih : nrSafeF l -> Eq Nat (neValue t l) (neValue s l)) => neFdInd (fun (x : NeField) => nrSafeF (neCons x l) -> Eq Nat (neValue t (neCons x l)) (neValue s (neCons x l)))
+      (fun (r sh b : Nat) (h : And (nrOk r) (nrSafeF l)) =>
+        ne_add_cong (mul (pow2 sh) (add (sregs t r) b)) (mul (pow2 sh) (add (sregs s r) b)) (neValue t l) (neValue s l)
+          (@eq_congr Nat Nat (sregs t r) (sregs s r) (fun (z : Nat) => mul (pow2 sh) (add z b)) (ha r (and_left h))) (ih (and_right h))) f)
+theorem encoded_agree (s t : MSt) (ha : nrAgree s t) : forall (cs : NcCL), SafeChunks cs -> Eq NList (ncEncoded t cs) (ncEncoded s cs) :=
+  ncCLInd (fun (cs : NcCL) => SafeChunks cs -> Eq NList (ncEncoded t cs) (ncEncoded s cs)) (fun (h : Truth) => eq_refl nil)
+    (fun (c : NcChunk) (l : NcCL) (ih : SafeChunks l -> Eq NList (ncEncoded t l) (ncEncoded s l)) => ncChunkInd (fun (x : NcChunk) => SafeChunks (ncCons x l) -> Eq NList (ncEncoded t (ncCons x l)) (ncEncoded s (ncCons x l)))
+      (fun (b : Nat) (fs : NeFL) (h : And (nrSafeF fs) (SafeChunks l)) =>
+        @eq_subst Nat (neValue s fs) (neValue t fs) (fun (v : Nat) => Eq NList (cons (add b v) (ncEncoded t l)) (ncEncoded s (ncCons (ncChunk b fs) l)))
+          (@eq_symm Nat (neValue t fs) (neValue s fs) (value_frame s t ha fs (and_left h)))
+          (@eq_congr NList NList (ncEncoded t l) (ncEncoded s l) (fun (z : NList) => cons (add b (neValue s fs)) z) (ih (and_right h)))) c)
+theorem encoded_frame (cs : NcCL) (hs : SafeChunks cs) (c : NcChunk) (st : MSt) :
+    Eq NList (ncEncoded (srun (emitChunkStmt c) st) cs) (ncEncoded st cs) :=
+  encoded_agree st (srun (emitChunkStmt c) st) (fun (r : Nat) (h : nrOk r) => emitChunk_frame c r h st) cs hs
+
+# emitChunks_run (Lean): general output contract over every chunk list and state.
+def nrRun : NcCL -> MSt -> Prop := fun (cs : NcCL) (st : MSt) =>
+  And (Eq Heap (smem (srun (emitChunksStmt cs) st)) (writeWords (smem st) (sregs st two) (ncEncoded st cs)))
+    (And (Eq Nat (sregs (srun (emitChunksStmt cs) st) two) (add (sregs st two) (nrLen cs)))
+      (forall (r : Nat), nrOk r -> Eq Nat (sregs (srun (emitChunksStmt cs) st) r) (sregs st r)))
+def nrRM : NcCL -> MSt -> Prop := fun (cs : NcCL) (st : MSt) => Eq Heap (smem (srun (emitChunksStmt cs) st)) (writeWords (smem st) (sregs st two) (ncEncoded st cs))
+def nrRC : NcCL -> MSt -> Prop := fun (cs : NcCL) (st : MSt) => Eq Nat (sregs (srun (emitChunksStmt cs) st) two) (add (sregs st two) (nrLen cs))
+def nrRF : NcCL -> MSt -> Prop := fun (cs : NcCL) (st : MSt) => forall (r : Nat), nrOk r -> Eq Nat (sregs (srun (emitChunksStmt cs) st) r) (sregs st r)
+theorem nr_rm (cs : NcCL) (st : MSt) (h : nrRun cs st) : nrRM cs st := @and_left (nrRM cs st) (And (nrRC cs st) (nrRF cs st)) h
+theorem nr_rc (cs : NcCL) (st : MSt) (h : nrRun cs st) : nrRC cs st := @and_left (nrRC cs st) (nrRF cs st) (@and_right (nrRM cs st) (And (nrRC cs st) (nrRF cs st)) h)
+theorem nr_rf (cs : NcCL) (st : MSt) (h : nrRun cs st) : nrRF cs st := @and_right (nrRC cs st) (nrRF cs st) (@and_right (nrRM cs st) (And (nrRC cs st) (nrRF cs st)) h)
+def nrRunP : NcCL -> Prop := fun (cs : NcCL) => SafeChunks cs -> forall (st : MSt), nrRun cs st
+theorem nr_step_mem (c : NcChunk) (t : NcCL) (hc : nrSafeC c) (ht : SafeChunks t) (st : MSt) (hh : nrRM t (srun (emitChunkStmt c) st)) : nrRM (ncCons c t) st :=
+  @eq_trans Heap (smem (srun (emitChunksStmt t) (srun (emitChunkStmt c) st))) (writeWords (smem (srun (emitChunkStmt c) st)) (sregs (srun (emitChunkStmt c) st) two) (ncEncoded (srun (emitChunkStmt c) st) t)) (writeWords (smem st) (sregs st two) (ncEncoded st (ncCons c t)))
+    hh
+    (@eq_subst NList (ncEncoded st t) (ncEncoded (srun (emitChunkStmt c) st) t) (fun (l : NList) => Eq Heap (writeWords (smem (srun (emitChunkStmt c) st)) (sregs (srun (emitChunkStmt c) st) two) l) (writeWords (smem st) (sregs st two) (ncEncoded st (ncCons c t))))
+      (@eq_symm NList (ncEncoded (srun (emitChunkStmt c) st) t) (ncEncoded st t) (encoded_frame t ht c st))
+    (@eq_subst Nat (add (sregs st two) one) (sregs (srun (emitChunkStmt c) st) two) (fun (p : Nat) => Eq Heap (writeWords (smem (srun (emitChunkStmt c) st)) p (ncEncoded st t)) (writeWords (smem st) (sregs st two) (ncEncoded st (ncCons c t))))
+      (@eq_symm Nat (sregs (srun (emitChunkStmt c) st) two) (add (sregs st two) one) (emitChunk_cursor c st))
+    (@eq_congr Heap Heap (smem (srun (emitChunkStmt c) st)) (upd (smem st) (sregs st two) (ncChunkRec (fun (x : NcChunk) => Nat) (fun (b : Nat) (fs : NeFL) => add b (neValue st fs)) c))
+      (fun (m : Heap) => writeWords m (add (sregs st two) one) (ncEncoded st t)) (emitChunk_mem c hc st))))
+theorem nr_step_cur (c : NcChunk) (t : NcCL) (st : MSt) (hh : nrRC t (srun (emitChunkStmt c) st)) : nrRC (ncCons c t) st :=
+  @eq_trans Nat (sregs (srun (emitChunksStmt t) (srun (emitChunkStmt c) st)) two) (add (sregs (srun (emitChunkStmt c) st) two) (nrLen t)) (add (sregs st two) (add one (nrLen t)))
+    hh
+    (@eq_trans Nat (add (sregs (srun (emitChunkStmt c) st) two) (nrLen t)) (add (add (sregs st two) one) (nrLen t)) (add (sregs st two) (add one (nrLen t)))
+      (@eq_congr Nat Nat (sregs (srun (emitChunkStmt c) st) two) (add (sregs st two) one) (fun (z : Nat) => add z (nrLen t)) (emitChunk_cursor c st))
+      (add_assoc (sregs st two) one (nrLen t)))
+theorem nr_step_fr (c : NcChunk) (t : NcCL) (st : MSt) (hh : nrRF t (srun (emitChunkStmt c) st)) : nrRF (ncCons c t) st :=
+  fun (r : Nat) (hr : nrOk r) => @eq_trans Nat (sregs (srun (emitChunksStmt t) (srun (emitChunkStmt c) st)) r) (sregs (srun (emitChunkStmt c) st) r) (sregs st r) (hh r hr) (emitChunk_frame c r hr st)
+theorem emitChunks_run : forall (cs : NcCL), nrRunP cs :=
+  ncCLInd nrRunP
+    (fun (h : Truth) (st : MSt) => @and_intro (nrRM ncNil st) (And (nrRC ncNil st) (nrRF ncNil st)) (eq_refl (smem st)) (@and_intro (nrRC ncNil st) (nrRF ncNil st) (eq_refl (sregs st two)) (fun (r : Nat) (hr : nrOk r) => eq_refl (sregs st r))))
+    (fun (c : NcChunk) (t : NcCL) (ih : nrRunP t) (hs : And (nrSafeC c) (SafeChunks t)) (st : MSt) =>
+      @and_intro (nrRM (ncCons c t) st) (And (nrRC (ncCons c t) st) (nrRF (ncCons c t) st))
+        (nr_step_mem c t (@and_left (nrSafeC c) (SafeChunks t) hs) (@and_right (nrSafeC c) (SafeChunks t) hs) st (nr_rm t (srun (emitChunkStmt c) st) (ih (@and_right (nrSafeC c) (SafeChunks t) hs) (srun (emitChunkStmt c) st))))
+        (@and_intro (nrRC (ncCons c t) st) (nrRF (ncCons c t) st)
+          (nr_step_cur c t st (nr_rc t (srun (emitChunkStmt c) st) (ih (@and_right (nrSafeC c) (SafeChunks t) hs) (srun (emitChunkStmt c) st))))
+          (nr_step_fr c t st (nr_rf t (srun (emitChunkStmt c) st) (ih (@and_right (nrSafeC c) (SafeChunks t) hs) (srun (emitChunkStmt c) st))))))
+
+def nrCS : NcCL -> Prop := fun (cs : NcCL) => Eq Bit (Straight (emitChunksStmt cs)) yes
+theorem emitChunks_straight : forall (cs : NcCL), nrCS cs :=
+  ncCLInd nrCS (eq_refl yes)
+    (fun (c : NcChunk) (t : NcCL) (ih : nrCS t) => ncChunkInd (fun (x : NcChunk) => nrCS (ncCons x t))
+      (fun (b : Nat) (fs : NeFL) =>
+        @eq_subst Bit yes (Straight (neFieldsS fs)) (fun (u : Bit) => Eq Bit (andB (andB (andB yes u) (andB yes (andB yes yes))) (Straight (emitChunksStmt t))) yes)
+          (@eq_symm Bit (Straight (neFieldsS fs)) yes (ne_fields_straight fs))
+          (@eq_subst Bit yes (Straight (emitChunksStmt t)) (fun (u : Bit) => Eq Bit (andB (andB (andB yes yes) (andB yes (andB yes yes))) u) yes)
+            (@eq_symm Bit (Straight (emitChunksStmt t)) yes ih) (eq_refl yes))) c)
+
+# Instance: the ld template on a concrete operand state writes its three words.
+def nrExSt : MSt := mst (upd (upd (upd (fun (r : Nat) => zero) two c20) four one) five two) (fun (a : Nat) => zero)
+theorem nr_ok_i (r : Nat) (h2 : nrB two r) (h7 : nrB seven r) (h8 : nrB eight r) (h9 : nrB fmNine r) : nrOk r :=
+  @and_intro (nrB two r) (And (nrB seven r) (And (nrB eight r) (nrB fmNine r))) h2
+    (@and_intro (nrB seven r) (And (nrB eight r) (nrB fmNine r)) h7 (@and_intro (nrB eight r) (nrB fmNine r) h8 h9))
+theorem nr_tt : Truth := fun (X : Prop) (x : X) => x
+theorem nr_sf_cons (r sh b : Nat) (t : NeFL) (h : nrOk r) (ht : nrSafeF t) : nrSafeF (ncF r sh b t) := @and_intro (nrOk r) (nrSafeF t) h ht
+theorem nr_sc_cons (b : Nat) (fs : NeFL) (t : NcCL) (h : nrSafeF fs) (ht : SafeChunks t) : SafeChunks (ncCons (ncChunk b fs) t) := @and_intro (nrSafeF fs) (SafeChunks t) h ht
+theorem nr_ok4 : nrOk four := nr_ok_i four (eq_refl no) (eq_refl no) (eq_refl no) (eq_refl no)
+theorem nr_ok5 : nrOk five := nr_ok_i five (eq_refl no) (eq_refl no) (eq_refl no) (eq_refl no)
+theorem nr_ex_safe : SafeChunks ncLdChunks :=
+  nr_sc_cons (ncHex (cons three (cons one (cons two (cons one (cons zero (cons three nil))))))) (ncF five nc15 five neNil) (ncCons (ncChunk (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) neNil) (ncOne (ncChunk (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (ncF four seven five neNil))))
+    (nr_sf_cons five nc15 five neNil nr_ok5 nr_tt)
+  (nr_sc_cons (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) neNil (ncOne (ncChunk (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (ncF four seven five neNil)))
+    nr_tt
+  (nr_sc_cons (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (ncF four seven five neNil) ncNil
+    (nr_sf_cons four seven five neNil nr_ok4 nr_tt) nr_tt))
+theorem nr_ex_run : nrRun ncLdChunks nrExSt := emitChunks_run ncLdChunks nr_ex_safe nrExSt
