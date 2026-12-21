@@ -524,7 +524,7 @@ GATES = [
      '(Eq Cost c hitCost)', '(Eq Cost c missCost)',
      'kl_carve_total'),
     ('X64GuestLoad',
-     ['lt_le_lt', 'gl_bound', 'GLOut', 'guest_loaded', 'GROut', 'guest_refines', 'gR8', 'gR9', 'gR8_val', 'gR9_val', 'gl_r8', 'gl_r9', 'GROut8', 'gr_r89', 'guest_refines_r89'],
+     ['lt_le_lt', 'gl_bound', 'guest_loaded', 'guest_refines', 'gR8_val', 'gR9_val', 'gl_r8', 'gl_r9', 'gr_r89', 'guest_refines_r89'],
      # Register 8 is changed to 9.
      'def gR8 : N := (n0 (n0 (n0 (n1 nz))))', 'def gR8 : N := (n1 (n0 (n0 (n1 nz))))',
      'gR8_val'),
@@ -539,20 +539,20 @@ GATES = [
      'bp_nne bpS13 bpR decide', 'bp_nne bpS13 bpS13 decide',
      'bp_outside'),
     ('ArchPairedImage',
-     ['pi_callBytes', 'pi_interruptBytes', 'pi_idtSetup', 'pi_gateWriter', 'pi_idtr', 'pi_zeroHigh', 'pi_lgdt', 'pi_taskSetup', 'pi_taskDesc', 'pi_firstJob', 'pi_resumeSetup', 'pi_restoreBytes', 'Block', 'pi_fixed', 'pi_blocks', 'pi_Extract', 'pi_matchB', 'pi_matchesBlock', 'pi_initialWord', 'pi_bpOne', 'pi_bpCheck', 'pi_one', 'pi_ones', 'pi_init_of', 'pi_initialized', 'pi_accept', 'pi_all_mem', 'pi_match_sound', 'pi_linked', 'pi_accept_pages', 'pi_accept_pair', 'pi_m0', 'pi_ms', 'pi_dispatch_site', 'pi_interrupt_site', 'pi_site_ends', 'pi_match_inst', 'pi_initialization', 'pi_confinement', 'pi_pin_token_yes', 'pi_pin_token_no', 'pi_pin_jobcr3', 'pi_pin_roots', 'pi_pin_page'],
-     # An extra byte is prepended to the call bytes.
-     'def pi_callBytes : KB := ', 'def pi_callBytes : KB := kbcons nz ',
-     'pi_site_ends'),
+     ['pi_one', 'pi_ones', 'pi_init_of', 'pi_initialized', 'pi_linked', 'pi_accept_pages', 'pi_accept_pair', 'pi_dispatch_site', 'pi_interrupt_site', 'pi_site_ends', 'pi_match_inst', 'pi_initialization', 'pi_confinement', 'pi_pin_token_yes', 'pi_pin_token_no', 'pi_pin_jobcr3', 'pi_pin_roots', 'pi_pin_page'],
+     # Mutant at pi_dispatch_site.
+     'def pi_blocks : List Block := pi_fixed', 'def pi_blocks : List Block := nilL Block',
+     'pi_dispatch_site'),
     ('ArchLoaderCoh',
      ['ValKeyed', 'ld_mem', 'ld_keyed', 'ld_coh', 'ld_mem_coh', 'ld_inst', 'ld_inst_keyed', 'ld_le', 'ld_pa0', 'ld_place', 'ld_place_coh', 'BootLoaded', 'boot_coh', 'BootImage', 'boot_image_coh', 'boot_image_inst'],
      # The loaded memory is keyed by the wrong function.
      'h) (ld_keyed img)', 'h) (ld_keyed ofU)',
      'ld_mem_coh'),
     ('ArchPairedGen',
-     ['pg_kb', 'pg_br', 'pg_tenant', 'pg_account', 'pg_blk', 'pg_reset', 'pg_dispatch', 'pg_invoke', 'pg_acc', 'pg_accs', 'pg_tr', 'pg_ti', 'pg_generated', 'pg_accept', 'pg_accept_base', 'pg_linked', 'pg_dispatch_linked', 'pg_invoke_linked', 'pg_reset_linked', 'pg_acc0_linked', 'pg_reset_size', 'pg_reset_off', 'pg_dispatch_off'],
-     # The reset text is claimed one byte shorter (gates X64ResetBytesData via its importer).
-     'resetBytes)) rbN100 := eq_refl rbN100', 'resetBytes)) rbN99 := eq_refl rbN99',
-     'pg_reset_size'),
+     ['pg_accept_base', 'pg_linked', 'pg_dispatch_linked', 'pg_invoke_linked', 'pg_reset_linked', 'pg_acc0_linked', 'pg_match', 'pg_inA', 'pg_dispatch_match', 'pg_invoke_match', 'pg_reset_match', 'pg_acc_mem', 'pg_acc_match', 'pg_dispatch_site', 'pg_linked_all', 'pg_reset_size', 'pg_reset_off', 'pg_dispatch_off'],
+     # Mutant at pg_dispatch_off.
+     'theorem pg_dispatch_off : Eq Nat (pp_offset rdispatch) (val ppx1640)', 'theorem pg_dispatch_off : Eq Nat (pp_offset rdispatch) (val ppx1cb0)',
+     'pg_dispatch_off'),
     ('X64Receipt',
      ['roundtrip', 'read_field', 'read_line', 'emit_eq', 'rc_gen', 'interrupt_eq', 'exit_line', 'paired', 'terminal'],
      # A receipt digit constant is off by one.
@@ -1468,6 +1468,91 @@ GATES = [
      # Mutant at sw_stos_11e032.
      'theorem sw_stos_11e032 (st : Bytes) : Eq ScDec (scFetchW st (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) (odsome ostos three)', 'theorem sw_stos_11e032 (st : Bytes) : Eq ScDec (scFetchW st (n0 (n1 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz)))))))))))))))))))))) (odsome oscas three)',
      'sw_stos_11e032'),
+    ('ArchPairedBlock',
+     ['pi_all_mem', 'pi_match_sound', 'pi_m0', 'pi_ms', 'pb_reg', 'pb_regBR', 'pb_inst'],
+     # Mutant at pi_match_sound.
+     'andB (notB (beq (kbsize bytes) zero)) (andB (leb', 'andB yes (andB (leb',
+     'pi_match_sound'),
+    ('ArchPairedAbi',
+     ['pe_inst'],
+     # Mutant at pe_inst.
+     'pe_enc (fnCode (trL C) nz)', 'pe_enc (fnCode (trL C) (n1 nz))',
+     'pe_inst'),
+    ('ArchPairedEmit',
+     ['pe_emit_d', 'pe_emit_i', 'pe_emit_r', 'pe_emit_a', 'pe_inst_a'],
+     # Mutant at pe_emit_d.
+     'pe_emitF pe_emitI pe_emitF', 'pe_emitI pe_emitI pe_emitF',
+     'pe_emit_d'),
+    ('ArchPairedRegD',
+     ['pr_natD', 'pr_exactD', 'pr_regD'],
+     # Mutant at pr_exactD.
+     'theorem pr_exactD : Eq BR (pe_emitF (compile bd_dispatch))', 'theorem pr_exactD : Eq BR (pe_emitI (compile bd_dispatch))',
+     'pr_exactD'),
+    ('ArchPairedRegR',
+     ['pr_natR', 'pr_exactR', 'pr_regR'],
+     # Mutant at pr_exactR.
+     'theorem pr_exactR : Eq BR (pe_emitF (compile scrub))', 'theorem pr_exactR : Eq BR (pe_emitI (compile scrub))',
+     'pr_exactR'),
+    ('KPrintMemoryUse',
+     ['kmu_bind_some', 'kmu_bind_assoc', 'kmu_chain', 'kmu_step_act', 'km_every_attempt', 'km_installed_safe', 'kmu_rev_cons', 'kmu_rds', 'kmu_res_reads', 'kmu_post', 'km_safe_replacement'],
+     # Mutant at kmu_bind_some.
+     '(eq_refl (none KpSt)) (fun (t : KpSt) => eq_refl (some KpSt t)) o', '(eq_refl (none KpSt)) (fun (t : KpSt) => eq_refl (none KpSt)) o',
+     'kmu_bind_some'),
+    ('KPrintMemoryProbe',
+     ['kmu_lt5', 'kmu_fa', 'kmu_fb', 'kmu_fc', 'kmu_att_intro', 'km_first_attempt', 'km_first_none', 'km_first_probe', 'kmu_lt01', 'kmu_init', 'kmu_vb', 'kmu_not_valid', 'km_invalid_first', 'kmu_sv', 'kmu_re_s', 'kmu_s_top', 'kmu_al1', 'kmu_alN', 'kmu_al2', 'kmu_al3', 'kmu_8', 'kmu_s_al', 'kmu_1_2', 'km_grant_exists'],
+     # Mutant at kmu_8.
+     'theorem kmu_8 : Eq Nat (pow2 kc3) kc8 := eq_refl kc8', 'theorem kmu_8 : Eq Nat (pow2 kc3) kc8 := eq_refl kc3',
+     'kmu_8'),
+    ('SysCodegen',
+     ['sc_emit_ok', 'sc_block_ok', 'sc_bind_ok', 'sc_seq_ok', 'sc_branch_ok', 'sc_loop_ok', 'sc_of_emits', 'sc_codegen_emits', 'sc_codegen_run', 'sc_codegen_gen', 'sc_codegen_spec', 'sc_codegen_image', 'sc_codegen_fixpoint', 'sc_ex_gen'],
+     # Mutant at sc_codegen_emits.
+     '(scLi four seven)', '(scLi four six)',
+     'sc_codegen_emits'),
+    ('X64GuestWin',
+     ['gw_le', 'gw_cmul', 'gw_j8', 'gw_yb', 'gw_c1', 'gw_c2', 'ge_or_s', 'ge_or_l', 'ge_or_r', 'ge_lts', 'ge_any_ex', 'ge_any_in', 'ge_eP', 'ge_va', 'ge_vj', 'ge_ltk', 'ge_olt', 'ge_dm', 'ge_dm0', 'ge_lowk', 'ge_k12', 'ge_vpn', 'ge_mod', 'ge_xle', 'ge_trans', 'ge_mono', 'ge_win', 'ge_data'],
+     # Mutant at ge_data.
+     'Eq Nat (val p) (add (add (dataPA t) u24) (mul u8 j)) -> Eq Nat (val (mmem (xm x) p)) (W j)', 'Eq Nat (val p) (add (add (dataPA t) u16) (mul u8 j)) -> Eq Nat (val (mmem (xm x) p)) (W j)',
+     'ge_data'),
+    ('X64GuestRun',
+     ['ge_rel', 'gr_body'],
+     # Mutant at gr_body.
+     '(hL : Le (kiLen q) (val kb256))', '(hL : Lt (val kb256) (kiLen q))',
+     'gr_body'),
+    ('ArchPairedRegI',
+     ['pr_encI', 'pr_lowI', 'pr_exactI', 'pr_regI'],
+     # Mutant at pr_regI.
+     'invokeBytes off b pr_exactI h', 'invokeBytes b off pr_exactI h',
+     'pr_regI'),
+    ('ArchPairedRegA',
+     ['pr_exactA', 'pr_regA'],
+     # Mutant at pr_regA.
+     '(pr_exactA t b op) h', '(pr_exactA t b op) img',
+     'pr_regA'),
+    ('NativeEncoding',
+     ['ne_upd_ne', 'ne_add_cong', 'ne_dbl_code', 'ne_dbl_r8', 'ne_dbl_frame', 'ne_dbl_mem', 'ne_dbl_straight', 'ne_field_code', 'ne_field_run', 'ne_field_frame', 'ne_field_straight', 'ne_pack_code', 'ne_pack_gen', 'ne_pack_run', 'ne_pack_straight', 'ne_pack_exec', 'ne_fields_code', 'ne_value_frame', 'ne_reassoc', 'ne_fields_run', 'ne_fields_straight', 'ne_word_code', 'ne_word_gen', 'ne_value_upd7', 'ne_word_run', 'ne_word_exec', 'ne_ex_word', 'ne_ex_word_run'],
+     # Mutant at ne_dbl_code.
+     '=> sseq r (sbasic (iadd eight eight eight))', '=> sseq r (sbasic (iadd eight eight seven))',
+     'ne_dbl_code'),
+    ('KPrintCaller',
+     ['kc_bd_first', 'kc_bd_next', 'kc_some_inj', 'kc_none_some', 'kc_pick_or', 'kc_bind_some', 'kc_guard_some', 'kc_nil_mem', 'kc_scanned', 'kc_nat_dec', 'kc_graph_entry', 'kc_graph_boundary', 'kc_obeq', 'kc_graph_instruction'],
+     # Mutant at kc_bd_next.
+     '=> st q i (h P p0 st) d w0 ws', '=> st q i (h P p0 st) d w0 w0',
+     'kc_bd_next'),
+    ('NativeCompiler',
+     ['nc_ex_operands', 'nc_ex_chunks'],
+     # Mutant at nc_ex_operands.
+     'five (ncNth two (kaEnc i))', 'five (ncNth three (kaEnc i))',
+     'nc_ex_operands'),
+    ('NativeLiteral',
+     ['nl_ex_digit_code', 'nl_ex_digit_run'],
+     # Mutant at nl_ex_digit_code.
+     '(nlImm eight nc4095) (scSub six eight six)', '(nlImm eight nc4095) (scSub six six eight)',
+     'nl_ex_digit_code'),
+    ('NativeBranch',
+     ['nb_ex_pos'],
+     # Mutant at nb_ex_pos.
+     '(pick Nat (beq b fmNine) seven', '(pick Nat (beq b fmNine) eight',
+     'nb_ex_pos'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
