@@ -1,0 +1,542 @@
+import LinNorm
+import NatArith
+import NativeFormat
+import Rv64Li
+import Rv64Lower
+
+# Port of the expand half of FormLang/Stage2/NativeLiteralProof.lean: the
+# runtime field arithmetic `expand` of the register literal algorithm agrees
+# with production `li` (Rv64Lower liW), including instruction order and the
+# suppression of zero low additions. Names carry an nle prefix.
+# Ported: view, low, top, next, addLow, expand, encI/encU/encLow (nle_enc_*),
+# fits_eq (nle_fits), bound (Rv64Li Bn), expand_aux, expand_eq.
+# Stronger form: expand is generic in the rounding R and nle_expand_eq holds
+# for every R with R x = (x + 2048) / 4096 on x < 2^63 (NleRS). Lean's
+# rounded is nlpRounded, whose spec is NativeLiteralProof nlp_rounded_eq.
+# OPEN: the one-file instantiation R := nlpRounded. The union import closure
+# of NativeLiteralProof and Rv64Lower exceeds the 1 MiB limit, and the two
+# spellings of 2^63, 2048 and 4096 need small bridge lemmas.
+
+# Lean view: a sign flag and a distance from 0 (positive) or -1 (negative).
+def nleView : Bit -> Nat -> Int := fun (neg : Bit) (x : Nat) => pick Int neg (negSucc x) (ofNat x)
+def nleP : Nat := pow2 c12
+def nleH : Nat := r6p r6n11
+theorem nle_hh : Eq Nat (add nleH nleH) nleP := eq_refl nleP
+theorem nle_p_r6 : Eq Nat (r6p r6n12) nleP := eq_refl nleP
+theorem nle_fits_pos (x : Nat) : Eq Bit (r6fits (ofNat x) r6n12) (leb (succ x) nleH) := eq_refl (leb (succ x) nleH)
+theorem nle_fits_neg (x : Nat) : Eq Bit (r6fits (negSucc x) r6n12) (andB (leb (succ (add zero x)) nleH) yes) := eq_refl (andB (leb (succ (add zero x)) nleH) yes)
+
+# ---------------------------------------------------------------------------
+# The rounded quotient as an Int, generic in K = H + H (nothing big unfolds).
+def nleNextG : Nat -> Nat -> Bit -> Nat -> Nat := fun (K H : Nat) (neg : Bit) (x : Nat) =>
+  pick Nat neg (pred (natDiv (add x H) K)) (natDiv (add x H) K)
+def NleE : Nat -> Nat -> Int -> Int -> Nat -> Prop := fun (K H : Nat) (h v : Int) (w : Nat) =>
+  Eq Nat (add (add (mul (ipp h) K) (imm v)) w) (add (add (mul (imm h) K) (ipp v)) H)
+theorem nle_le_pred (K w : Nat) (pos : Lt zero K) (hw : Lt w K) : Le w (pred K) :=
+  @eq_subst Nat K (succ (pred K)) (fun (z : Nat) => Le (succ w) z) (@eq_symm Nat (succ (pred K)) K (succ_pred K pos)) hw
+theorem nle_rest (K w : Nat) (pos : Lt zero K) (hw : Lt w K) : Eq Nat (add (natSub (pred K) w) (succ w)) K :=
+  @eq_trans Nat (succ (add (natSub (pred K) w) w)) (succ (pred K)) K
+    (@eq_congr Nat Nat (add (natSub (pred K) w) w) (pred K) succ (sub_add_le w (pred K) (nle_le_pred K w pos hw))) (succ_pred K pos)
+theorem nle_core_pp (K H x q w : Nat) (hw : Lt w K)
+    (E : Eq Nat (add (add (mul q K) zero) w) (add (add (mul zero K) x) H)) : Eq Nat q (natDiv (add x H) K) :=
+  @eq_symm Nat (natDiv (add x H) K) q
+    (@and_left (Eq Nat (natDiv (add x H) K) q) (Eq Nat (natMod (add x H) K) w)
+      (dm_unique K q w (add x H) hw
+        (@eq_symm Nat (add (mul q K) w) (add x H)
+          (@eq_trans Nat (add (mul q K) w) (add (add (mul zero K) x) H) (add x H) E
+            (@eq_congr Nat Nat (add (mul zero K) x) x (fun (z : Nat) => add z H)
+              (@eq_trans Nat (add (mul zero K) x) (add zero x) x (@eq_congr Nat Nat (mul zero K) zero (fun (z : Nat) => add z x) (zero_mul K)) (zero_add x)))))))
+theorem nle_core_pn (K H x j w : Nat) (hw : Lt w K) (X : Prop)
+    (E : Eq Nat (add (add (mul zero K) zero) w) (add (add (mul (succ j) K) x) H)) : X :=
+  lt_irrefl w X
+    (le_trans (succ w) K w hw
+      (rw_le K (add (add (add (mul j K) K) x) H) K w (eq_refl K)
+        (@eq_trans Nat (add (add (add (mul j K) K) x) H) (add (add (mul (succ j) K) x) H) w
+          (@eq_congr Nat Nat (add (mul j K) K) (mul (succ j) K) (fun (z : Nat) => add (add z x) H) (@eq_symm Nat (mul (succ j) K) (add (mul j K) K) (succ_mul j K)))
+          (@eq_symm Nat w (add (add (mul (succ j) K) x) H)
+            (@eq_trans Nat w (add (add (mul zero K) zero) w) (add (add (mul (succ j) K) x) H)
+              (@eq_symm Nat (add (add (mul zero K) zero) w) w
+                (@eq_trans Nat (add (add (mul zero K) zero) w) (add zero w) w (@eq_congr Nat Nat (mul zero K) zero (fun (z : Nat) => add z w) (zero_mul K)) (zero_add w)))
+              E)))
+        (le_trans K (add (mul j K) K) (add (add (add (mul j K) K) x) H) (le_add_l (mul j K) K)
+          (le_trans (add (mul j K) K) (add (add (mul j K) K) x) (add (add (add (mul j K) K) x) H) (le_add_r (add (mul j K) K) x) (le_add_r (add (add (mul j K) K) x) H)))))
+theorem nle_core_np (K H x q w : Nat) (hx : Le H x) (X : Prop)
+    (E : Eq Nat (add (add (mul q K) (succ x)) w) (add (add (mul zero K) zero) H)) : X :=
+  lt_irrefl x X
+    (le_trans (succ x) H x
+      (rw_le (succ x) (add (add (mul q K) (succ x)) w) (succ x) H (eq_refl (succ x))
+        (@eq_trans Nat (add (add (mul q K) (succ x)) w) (add (add (mul zero K) zero) H) H E
+          (@eq_trans Nat (add (add (mul zero K) zero) H) (add zero H) H (@eq_congr Nat Nat (mul zero K) zero (fun (z : Nat) => add z H) (zero_mul K)) (zero_add H)))
+        (le_trans (succ x) (add (mul q K) (succ x)) (add (add (mul q K) (succ x)) w) (le_add_l (mul q K) (succ x)) (le_add_r (add (mul q K) (succ x)) w)))
+      hx)
+theorem nle_core_nn (K H x j w : Nat) (pos : Lt zero K) (eK : Eq Nat K (add H H)) (hw : Lt w K)
+    (E : Eq Nat (add (add (mul zero K) (succ x)) w) (add (add (mul (succ j) K) zero) H)) : Eq Nat j (pred (natDiv (add x H) K)) :=
+  have e1 : Eq Nat (add (succ x) w) (add (mul (succ j) K) H) :=
+    @eq_trans Nat (add (succ x) w) (add (add (mul zero K) (succ x)) w) (add (mul (succ j) K) H)
+      (@eq_congr Nat Nat (succ x) (add (mul zero K) (succ x)) (fun (z : Nat) => add z w)
+        (@eq_symm Nat (add (mul zero K) (succ x)) (succ x)
+          (@eq_trans Nat (add (mul zero K) (succ x)) (add zero (succ x)) (succ x) (@eq_congr Nat Nat (mul zero K) zero (fun (z : Nat) => add z (succ x)) (zero_mul K)) (zero_add (succ x)))))
+      E;
+  have e2 : Eq Nat (add (add x H) (succ w)) (add (add (mul (succ j) K) (natSub (pred K) w)) (succ w)) :=
+    @eq_trans Nat (add (add x H) (succ w)) (add (add (succ x) w) H) (add (add (mul (succ j) K) (natSub (pred K) w)) (succ w))
+      (ac_eq (lcons x (lcons H (lcons w (lcons one lnil)))) (apl (apl (aat zero) (aat one)) (apl (aat two) (aat three)))
+        (apl (apl (apl (aat zero) (aat three)) (aat two)) (aat one)) decide)
+      (@eq_trans Nat (add (add (succ x) w) H) (add (add (mul (succ j) K) H) H) (add (add (mul (succ j) K) (natSub (pred K) w)) (succ w))
+        (@eq_congr Nat Nat (add (succ x) w) (add (mul (succ j) K) H) (fun (z : Nat) => add z H) e1)
+        (@eq_trans Nat (add (add (mul (succ j) K) H) H) (add (mul (succ j) K) K) (add (add (mul (succ j) K) (natSub (pred K) w)) (succ w))
+          (@eq_trans Nat (add (add (mul (succ j) K) H) H) (add (mul (succ j) K) (add H H)) (add (mul (succ j) K) K)
+            (add_assoc (mul (succ j) K) H H) (@eq_congr Nat Nat (add H H) K (add (mul (succ j) K)) (@eq_symm Nat K (add H H) eK)))
+          (@eq_trans Nat (add (mul (succ j) K) K) (add (mul (succ j) K) (add (natSub (pred K) w) (succ w))) (add (add (mul (succ j) K) (natSub (pred K) w)) (succ w))
+            (@eq_congr Nat Nat K (add (natSub (pred K) w) (succ w)) (add (mul (succ j) K)) (@eq_symm Nat (add (natSub (pred K) w) (succ w)) K (nle_rest K w pos hw)))
+            (@eq_symm Nat (add (add (mul (succ j) K) (natSub (pred K) w)) (succ w)) (add (mul (succ j) K) (add (natSub (pred K) w) (succ w)))
+              (add_assoc (mul (succ j) K) (natSub (pred K) w) (succ w))))));
+  @eq_congr Nat Nat (succ j) (natDiv (add x H) K) pred
+    (@eq_symm Nat (natDiv (add x H) K) (succ j)
+      (@and_left (Eq Nat (natDiv (add x H) K) (succ j)) (Eq Nat (natMod (add x H) K) (natSub (pred K) w))
+        (dm_unique K (succ j) (natSub (pred K) w) (add x H)
+          (le_trans (succ (natSub (pred K) w)) (succ (pred K)) K (sub_le w (pred K))
+            (@eq_subst Nat K (succ (pred K)) (fun (z : Nat) => Le z K) (@eq_symm Nat (succ (pred K)) K (succ_pred K pos)) (le_refl K)))
+          (add_cancel_r (add x H) (add (mul (succ j) K) (natSub (pred K) w)) (succ w) e2))))
+def NleCore : Nat -> Nat -> Nat -> Bit -> Prop := fun (K H x : Nat) (neg : Bit) =>
+  forall (h : Int) (w : Nat), Lt w K -> NleE K H h (nleView neg x) w -> Eq Int h (nleView neg (nleNextG K H neg x))
+theorem nle_core (K H x : Nat) (pos : Lt zero K) (eK : Eq Nat K (add H H)) (hx : Le H x) : forall (neg : Bit), NleCore K H x neg :=
+  bitInd (NleCore K H x)
+    (intInd (fun (h : Int) => forall (w : Nat), Lt w K -> NleE K H h (negSucc x) w -> Eq Int h (negSucc (pred (natDiv (add x H) K))))
+      (fun (q w : Nat) (hw : Lt w K) (E : NleE K H (ofNat q) (negSucc x) w) => nle_core_np K H x q w hx (Eq Int (ofNat q) (negSucc (pred (natDiv (add x H) K)))) E)
+      (fun (j w : Nat) (hw : Lt w K) (E : NleE K H (negSucc j) (negSucc x) w) =>
+        @eq_congr Nat Int j (pred (natDiv (add x H) K)) negSucc (nle_core_nn K H x j w pos eK hw E)))
+    (intInd (fun (h : Int) => forall (w : Nat), Lt w K -> NleE K H h (ofNat x) w -> Eq Int h (ofNat (natDiv (add x H) K)))
+      (fun (q w : Nat) (hw : Lt w K) (E : NleE K H (ofNat q) (ofNat x) w) => @eq_congr Nat Int q (natDiv (add x H) K) ofNat (nle_core_pp K H x q w hw E))
+      (fun (j w : Nat) (hw : Lt w K) (E : NleE K H (negSucc j) (ofNat x) w) => nle_core_pn K H x j w hw (Eq Int (negSucc j) (ofNat (natDiv (add x H) K))) E))
+theorem nle_lin_hi (a b c d w mv pv H : Nat) (D : Eq Nat (add a d) (add (add c w) b)) (Z : Eq Nat (add a (add mv zero)) (add b (add pv H))) :
+    Eq Nat (add (add c mv) w) (add (add d pv) H) :=
+  add_cancel_r (add (add c mv) w) (add (add d pv) H) a
+    (@eq_trans Nat (add (add (add c mv) w) a) (add (add c w) (add a (add mv zero))) (add (add (add d pv) H) a)
+      (ac_eq (lcons a (lcons b (lcons c (lcons d (lcons w (lcons mv (lcons pv (lcons H lnil))))))))
+        (apl (apl (apl (aat two) (aat five)) (aat four)) (aat zero)) (apl (apl (aat two) (aat four)) (apl (aat zero) (aat five))) decide)
+      (@eq_trans Nat (add (add c w) (add a (add mv zero))) (add (add c w) (add b (add pv H))) (add (add (add d pv) H) a)
+        (@eq_congr Nat Nat (add a (add mv zero)) (add b (add pv H)) (add (add c w)) Z)
+        (@eq_trans Nat (add (add c w) (add b (add pv H))) (add (add (add c w) b) (add pv H)) (add (add (add d pv) H) a)
+          (ac_eq (lcons a (lcons b (lcons c (lcons d (lcons w (lcons mv (lcons pv (lcons H lnil))))))))
+            (apl (apl (aat two) (aat four)) (apl (aat one) (apl (aat six) (aat seven)))) (apl (apl (apl (aat two) (aat four)) (aat one)) (apl (aat six) (aat seven))) decide)
+          (@eq_trans Nat (add (add (add c w) b) (add pv H)) (add (add a d) (add pv H)) (add (add (add d pv) H) a)
+            (@eq_congr Nat Nat (add (add c w) b) (add a d) (fun (z : Nat) => add z (add pv H)) (@eq_symm Nat (add a d) (add (add c w) b) D))
+            (ac_eq (lcons a (lcons b (lcons c (lcons d (lcons w (lcons mv (lcons pv (lcons H lnil))))))))
+              (apl (apl (aat zero) (aat three)) (apl (aat six) (aat seven))) (apl (apl (apl (aat three) (aat six)) (aat seven)) (aat zero)) decide)))))
+def nleV32 : Int -> Int := fun (v : Int) => zadd v r6k11
+theorem nle_hi32_e (v : Int) : NleE r6K r6H (r6hi32 v) v (riMod (nleV32 v) r6K) :=
+  nle_lin_hi (ipp (nleV32 v)) (imm (nleV32 v)) (mul (ipp (r6hi32 v)) r6K) (mul (imm (r6hi32 v)) r6K) (riMod (nleV32 v) r6K) (imm v) (ipp v) r6H
+    (ri_dm r6K r6K_pos (nleV32 v)) (zv_sub (add (ipp v) r6H) (add (imm v) zero))
+theorem nle_hiS_e (v : Int) : NleE r6K r6H (r6hiS v) v (r6w v) :=
+  @eq_trans Nat (add (add (mul (ipp (r6hiS v)) r6K) (imm v)) (r6w v)) (add (add (mul (imm (r6hiS v)) r6K) (ipp v)) r6H2)
+    (add (add (mul (imm (r6hiS v)) r6K) (ipp v)) r6H)
+    (hi_eq v) (@eq_congr Nat Nat r6H2 r6H (add (add (mul (imm (r6hiS v)) r6K) (ipp v))) (zero_add r6H))
+theorem nle_hi32 (neg : Bit) (x : Nat) (hx : Le r6H x) : Eq Int (r6hi32 (nleView neg x)) (nleView neg (nleNextG r6K r6H neg x)) :=
+  nle_core r6K r6H x r6K_pos r6KH hx neg (r6hi32 (nleView neg x)) (riMod (nleV32 (nleView neg x)) r6K)
+    (ri_mod_lt r6K r6K_pos (nleV32 (nleView neg x))) (nle_hi32_e (nleView neg x))
+theorem nle_hiS (neg : Bit) (x : Nat) (hx : Le r6H x) : Eq Int (r6hiS (nleView neg x)) (nleView neg (nleNextG r6K r6H neg x)) :=
+  nle_core r6K r6H x r6K_pos r6KH hx neg (r6hiS (nleView neg x)) (r6w (nleView neg x))
+    (ri_mod_lt r6K r6K_pos (r6z1 (nleView neg x))) (nle_hiS_e (nleView neg x))
+
+# ---------------------------------------------------------------------------
+# Both low parts are congruent to v modulo 4096 and equal w - 2048.
+theorem nle_lin_lo (a b pv mv pP mP c d : Nat) (Zl : Eq Nat (add a (add mv pP)) (add b (add pv mP))) (Zp : Eq Nat (add pP (add zero d)) (add mP c)) :
+    Eq Nat (add (add a mv) c) (add (add b pv) d) :=
+  add_cancel_r (add (add a mv) c) (add (add b pv) d) pP
+    (@eq_trans Nat (add (add (add a mv) c) pP) (add (add a (add mv pP)) c) (add (add (add b pv) d) pP)
+      (ac_eq (lcons a (lcons b (lcons pv (lcons mv (lcons pP (lcons mP (lcons c (lcons d lnil))))))))
+        (apl (apl (apl (aat zero) (aat three)) (aat six)) (aat four)) (apl (apl (aat zero) (apl (aat three) (aat four))) (aat six)) decide)
+      (@eq_trans Nat (add (add a (add mv pP)) c) (add (add b (add pv mP)) c) (add (add (add b pv) d) pP)
+        (@eq_congr Nat Nat (add a (add mv pP)) (add b (add pv mP)) (fun (z : Nat) => add z c) Zl)
+        (@eq_trans Nat (add (add b (add pv mP)) c) (add (add b pv) (add mP c)) (add (add (add b pv) d) pP)
+          (ac_eq (lcons a (lcons b (lcons pv (lcons mv (lcons pP (lcons mP (lcons c (lcons d lnil))))))))
+            (apl (apl (aat one) (apl (aat two) (aat five))) (aat six)) (apl (apl (aat one) (aat two)) (apl (aat five) (aat six))) decide)
+          (@eq_trans Nat (add (add b pv) (add mP c)) (add (add b pv) (add pP (add zero d))) (add (add (add b pv) d) pP)
+            (@eq_congr Nat Nat (add mP c) (add pP (add zero d)) (add (add b pv)) (@eq_symm Nat (add pP (add zero d)) (add mP c) Zp))
+            (@eq_trans Nat (add (add b pv) (add pP (add zero d))) (add (add b pv) (add pP d)) (add (add (add b pv) d) pP)
+              (@eq_congr Nat Nat (add zero d) d (fun (z : Nat) => add (add b pv) (add pP z)) (zero_add d))
+              (ac_eq (lcons a (lcons b (lcons pv (lcons mv (lcons pP (lcons mP (lcons c (lcons d lnil))))))))
+                (apl (apl (aat one) (aat two)) (apl (aat four) (aat seven))) (apl (apl (apl (aat one) (aat two)) (aat seven)) (aat four)) decide))))))
+theorem nle_lo32_cong (v : Int) : ZCP r6K (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp v) (imm v) :=
+  zcp_intro r6K (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp v) (imm v) (ipp (r6hi32 v)) (imm (r6hi32 v))
+    (nle_lin_lo (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp v) (imm v) (ipp (r6P v)) (imm (r6P v)) (mul (ipp (r6hi32 v)) r6K) (mul (imm (r6hi32 v)) r6K)
+      (lo32_zv v) (zv_sub (mul (ipp (r6hi32 v)) r6K) (add zero (mul (imm (r6hi32 v)) r6K))))
+theorem nle_lo32_mod (v : Int) : Eq Nat (riMod (r6lo32 v) r6K) (riMod v r6K) := zcp_mod r6K r6K_pos (r6lo32 v) v (nle_lo32_cong v)
+theorem nle_loS_mod (v : Int) : Eq Nat (riMod (r6loS v) r6K) (riMod v r6K) := zcp_mod r6K r6K_pos (r6loS v) v (lo_cong v)
+theorem nle_lin_w (a b pv mv pP mP c d r H : Nat) (Zl : Eq Nat (add a (add mv pP)) (add b (add pv mP))) (Zp : Eq Nat (add pP (add zero d)) (add mP c))
+    (E : Eq Nat (add (add c mv) r) (add (add d pv) H)) : Eq Nat (add a H) (add b r) :=
+  add_cancel_r (add a H) (add b r) (add (add mv pP) d)
+    (@eq_trans Nat (add (add a H) (add (add mv pP) d)) (add (add (add a (add mv pP)) H) d) (add (add b r) (add (add mv pP) d)) (ac_eq (lcons a (lcons H (lcons mv (lcons pP (lcons d lnil))))) (apl (apl (aat zero) (aat one)) (apl (apl (aat two) (aat three)) (aat four))) (apl (apl (apl (aat zero) (apl (aat two) (aat three))) (aat one)) (aat four)) decide) (@eq_trans Nat (add (add (add a (add mv pP)) H) d) (add (add (add b (add pv mP)) H) d) (add (add b r) (add (add mv pP) d)) (@eq_congr Nat Nat (add a (add mv pP)) (add b (add pv mP)) (fun (zz : Nat) => (add (add zz H) d)) Zl) (@eq_trans Nat (add (add (add b (add pv mP)) H) d) (add (add b mP) (add (add d pv) H)) (add (add b r) (add (add mv pP) d)) (ac_eq (lcons b (lcons pv (lcons mP (lcons H (lcons d lnil))))) (apl (apl (apl (aat zero) (apl (aat one) (aat two))) (aat three)) (aat four)) (apl (apl (aat zero) (aat two)) (apl (apl (aat four) (aat one)) (aat three))) decide) (@eq_trans Nat (add (add b mP) (add (add d pv) H)) (add (add b mP) (add (add c mv) r)) (add (add b r) (add (add mv pP) d)) (@eq_congr Nat Nat (add (add d pv) H) (add (add c mv) r) (fun (zz : Nat) => (add (add b mP) zz)) (@eq_symm Nat (add (add c mv) r) (add (add d pv) H) E)) (@eq_trans Nat (add (add b mP) (add (add c mv) r)) (add (add (add b r) mv) (add mP c)) (add (add b r) (add (add mv pP) d)) (ac_eq (lcons b (lcons mP (lcons c (lcons mv (lcons r lnil))))) (apl (apl (aat zero) (aat one)) (apl (apl (aat two) (aat three)) (aat four))) (apl (apl (apl (aat zero) (aat four)) (aat three)) (apl (aat one) (aat two))) decide) (@eq_trans Nat (add (add (add b r) mv) (add mP c)) (add (add (add b r) mv) (add pP (add zero d))) (add (add b r) (add (add mv pP) d)) (@eq_congr Nat Nat (add mP c) (add pP (add zero d)) (fun (zz : Nat) => (add (add (add b r) mv) zz)) (@eq_symm Nat (add pP (add zero d)) (add mP c) Zp)) (@eq_trans Nat (add (add (add b r) mv) (add pP (add zero d))) (add (add (add b r) mv) (add pP d)) (add (add b r) (add (add mv pP) d)) (@eq_congr Nat Nat (add zero d) d (fun (zz : Nat) => (add (add (add b r) mv) (add pP zz))) (zero_add d)) (ac_eq (lcons b (lcons r (lcons mv (lcons pP (lcons d lnil))))) (apl (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat three) (aat four))) (apl (apl (aat zero) (aat one)) (apl (apl (aat two) (aat three)) (aat four))) decide))))))))
+theorem nle_lo32_zv (v : Int) : ZV (r6lo32 v) (riMod (nleV32 v) r6K) r6H :=
+  nle_lin_w (ipp (r6lo32 v)) (imm (r6lo32 v)) (ipp v) (imm v) (ipp (r6P v)) (imm (r6P v)) (mul (ipp (r6hi32 v)) r6K) (mul (imm (r6hi32 v)) r6K)
+    (riMod (nleV32 v) r6K) r6H (lo32_zv v) (zv_sub (mul (ipp (r6hi32 v)) r6K) (add zero (mul (imm (r6hi32 v)) r6K))) (nle_hi32_e v)
+theorem nle_zq_nat (n : Nat) : Eq Bit (zeqb (ofNat n) (ofNat zero)) (beq n zero) :=
+  nat_cases n (fun (k : Nat) => Eq Bit (zeqb (ofNat k) (ofNat zero)) (beq k zero)) (eq_refl yes) (fun (k : Nat) => eq_refl no)
+theorem nle_beq_nz : forall (x : Nat), Not (Eq Nat x zero) -> Eq Bit (beq x zero) no :=
+  natInd (fun (x : Nat) => Not (Eq Nat x zero) -> Eq Bit (beq x zero) no)
+    (fun (h : Not (Eq Nat zero zero)) => h (eq_refl zero) (Eq Bit yes no))
+    (fun (k : Nat) (u : Not (Eq Nat k zero) -> Eq Bit (beq k zero) no) (h : Not (Eq Nat (succ k) zero)) => eq_refl no)
+def NleZ : Nat -> Nat -> Nat -> Int -> Prop := fun (K H w : Nat) (y : Int) => ZV y w H -> Eq Bit (zeqb y (ofNat zero)) (beq (riMod y K) zero)
+theorem nle_zeq (K H w : Nat) (hw : Lt w K) (hHK : Le H (pred K)) : forall (y : Int), NleZ K H w y :=
+  intInd (NleZ K H w)
+    (fun (n : Nat) (z : Eq Nat (add n H) (add zero w)) =>
+      have hn : Lt n K := le_trans (succ n) (succ w) K
+        (rw_le n (add n H) n w (eq_refl n) (@eq_trans Nat (add n H) (add zero w) w z (zero_add w)) (le_add_r n H)) hw;
+      @eq_subst Nat n (natMod n K) (fun (m : Nat) => Eq Bit (zeqb (ofNat n) (ofNat zero)) (beq m zero))
+        (@eq_symm Nat (natMod n K) n (@and_right (Eq Nat (natDiv n K) zero) (Eq Nat (natMod n K) n) (mod_small n K hn))) (nle_zq_nat n))
+    (fun (n : Nat) (z : Eq Nat (add zero H) (add (succ n) w)) =>
+      have hn : Le (succ n) H := rw_le (succ n) (add (succ n) w) (succ n) H (eq_refl (succ n))
+        (@eq_trans Nat (add (succ n) w) (add zero H) H (@eq_symm Nat (add zero H) (add (succ n) w) z) (zero_add H)) (le_add_r (succ n) w);
+      have hnK : Le (succ n) (pred K) := le_trans (succ n) H (pred K) hn hHK;
+      have hk : Lt n K := le_trans (succ n) (pred K) K hnK (sub_le one K);
+      @eq_subst Nat n (natMod n K) (fun (m : Nat) => Eq Bit no (beq (natSub (pred K) m) zero))
+        (@eq_symm Nat (natMod n K) n (@and_right (Eq Nat (natDiv n K) zero) (Eq Nat (natMod n K) n) (mod_small n K hk)))
+        (@eq_symm Bit (beq (natSub (pred K) n) zero) no
+          (nle_beq_nz (natSub (pred K) n) (fun (e : Eq Nat (natSub (pred K) n) zero) =>
+            lt_irrefl n Falsity
+              (rw_le (succ n) (pred K) (succ n) n (eq_refl (succ n))
+                (@eq_trans Nat (pred K) (add (natSub (pred K) n) n) n
+                  (@eq_symm Nat (add (natSub (pred K) n) n) (pred K) (sub_add_le n (pred K) (lt_le n (pred K) hnK)))
+                  (@eq_trans Nat (add (natSub (pred K) n) n) (add zero n) n (@eq_congr Nat Nat (natSub (pred K) n) zero (fun (q : Nat) => add q n) e) (zero_add n)))
+                hnK)))))
+theorem nle_hk : Le r6H (pred r6K) := decide
+theorem nle_lo32_zeq (v : Int) : Eq Bit (zeqb (r6lo32 v) (ofNat zero)) (beq (riMod v r6K) zero) :=
+  @eq_subst Nat (riMod (r6lo32 v) r6K) (riMod v r6K) (fun (m : Nat) => Eq Bit (zeqb (r6lo32 v) (ofNat zero)) (beq m zero)) (nle_lo32_mod v)
+    (nle_zeq r6K r6H (riMod (nleV32 v) r6K) (ri_mod_lt r6K r6K_pos (nleV32 v)) nle_hk (r6lo32 v) (nle_lo32_zv v))
+theorem nle_loS_zeq (v : Int) : Eq Bit (zeqb (r6loS v) (ofNat zero)) (beq (riMod v r6K) zero) :=
+  @eq_subst Nat (riMod (r6loS v) r6K) (riMod v r6K) (fun (m : Nat) => Eq Bit (zeqb (r6loS v) (ofNat zero)) (beq m zero)) (nle_loS_mod v)
+    (nle_zeq r6K r6H (r6w v) (ri_mod_lt r6K r6K_pos (r6z1 v)) nle_hk (r6loS v)
+      (@eq_subst Nat r6H2 r6H (fun (m : Nat) => ZV (r6loS v) (r6w v) m) (zero_add r6H) (lo_zv v)))
+
+# ---------------------------------------------------------------------------
+# Instruction words as Lean's flat sums (0x13 = o19, 0x1b = o27, 0x37 = o55,
+# 0xc01013 = nleOS).
+def nleOS : Nat := add (add o19 (pow2 c12)) (mul c12 (pow2 c20))
+def nleI : Nat -> Nat -> Nat := fun (d i : Nat) => add (add o19 (mul d (pow2 seven))) (mul i (pow2 c20))
+def nleU : Nat -> Nat -> Nat := fun (d t : Nat) => add (add o55 (mul d (pow2 seven))) (mul t (pow2 c12))
+def nleA : Nat -> Nat -> Nat -> Nat := fun (d op i : Nat) => add (add (add op (mul d (pow2 seven))) (mul d (pow2 c15))) (mul i (pow2 c20))
+def nleS : Nat -> Nat := fun (d : Nat) => add (add nleOS (mul d (pow2 seven))) (mul d (pow2 c15))
+def nleEnv : Nat -> Nat -> Nat -> Nat := fun (x y : Nat) (i : Nat) => natRec (fun (j : Nat) => Nat) x (fun (j r : Nat) => y) i
+def nleFlatL : LE -> LE -> LE -> LE -> LE -> LE := fun (I RS1 F3 RD OP : LE) =>
+  lqa (lqa (lqa (lqa (lqm I (lqp c20)) (lqm RS1 (lqp c15))) (lqm F3 (lqp c12))) (lqm RD (lqp seven))) OP
+theorem nle_itype (i rs1 f3 rd op : Nat) (hi : Lt i (pow2 c12)) (h1 : Lt rs1 (pow2 five)) (h3 : Lt f3 (pow2 three)) (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) :
+    Eq Nat (iTypeN i rs1 f3 rd op) (nfFlat i rs1 f3 rd op) :=
+  @eq_trans Nat (iTypeN i rs1 f3 rd op) (hTail i rs1 f3 rd op) (nfFlat i rs1 f3 rd op)
+    (itype_val i rs1 f3 rd op hi h1 h3 hd ho) (nf_tail i rs1 f3 rd op)
+theorem nle_enc_i (d : Nat) (v : Int) (hd : Lt d (pow2 five)) : Eq Nat (addi d zero v) (nleI d (bits v c12)) :=
+  @eq_trans Nat (addi d zero v) (nfFlat (bits v c12) zero zero d o19) (nleI d (bits v c12))
+    (nle_itype (bits v c12) zero zero d o19 (bits_lt c12 v) decide decide hd decide)
+    (lq_decide (nleFlatL (lqv zero) (lqn zero) (lqn zero) (lqv one) (lqn o19))
+      (lqa (lqa (lqn o19) (lqm (lqv one) (lqp seven))) (lqm (lqv zero) (lqp c20))) decide (nleEnv (bits v c12) d))
+theorem nle_enc_a (d op : Nat) (v : Int) (hd : Lt d (pow2 five)) (ho : Lt op (pow2 seven)) : Eq Nat (iType v d zero d op) (nleA d op (bits v c12)) :=
+  @eq_trans Nat (iType v d zero d op) (nfFlat (bits v c12) d zero d op) (nleA d op (bits v c12))
+    (nle_itype (bits v c12) d zero d op (bits_lt c12 v) hd decide hd ho)
+    (lq_decide (nleFlatL (lqv zero) (lqv one) (lqn zero) (lqv one) (lqv two))
+      (lqa (lqa (lqa (lqv two) (lqm (lqv one) (lqp seven))) (lqm (lqv one) (lqp c15))) (lqm (lqv zero) (lqp c20))) decide
+      (fun (j : Nat) => natRec (fun (q : Nat) => Nat) (bits v c12) (fun (q r : Nat) => nleEnv d op q) j))
+theorem nle_b12 : Eq Nat (bits (ofNat r6n12) c12) c12 :=
+  @and_right (Eq Nat (natDiv c12 (pow2 c12)) zero) (Eq Nat (natMod c12 (pow2 c12)) c12) (mod_small c12 (pow2 c12) decide)
+theorem nle_enc_s (d : Nat) (hd : Lt d (pow2 five)) : Eq Nat (slli d d r6n12) (nleS d) :=
+  @eq_trans Nat (slli d d r6n12) (nfFlat c12 d one d o19) (nleS d)
+    (@eq_subst Nat c12 (bits (ofNat r6n12) c12) (fun (b : Nat) => Eq Nat (iTypeN b d one d o19) (nfFlat c12 d one d o19))
+      (@eq_symm Nat (bits (ofNat r6n12) c12) c12 nle_b12) (nle_itype c12 d one d o19 decide hd decide hd decide))
+    (lq_decide (nleFlatL (lqn c12) (lqv one) (lqn one) (lqv one) (lqn o19))
+      (lqa (lqa (lqa (lqa (lqn o19) (lqp c12)) (lqm (lqn c12) (lqp c20))) (lqm (lqv one) (lqp seven))) (lqm (lqv one) (lqp c15))) decide (nleEnv zero d))
+theorem nle_enc_u (d : Nat) (v : Int) (hd : Lt d (pow2 five)) : Eq Nat (lui d v) (nleU d (bits v c20)) :=
+  let t := bits v c20;
+  let A := add (rvShl t five) d;
+  @eq_trans Nat (lui d v) (rvOr (rvShl A seven) o55) (nleU d t)
+    (@eq_congr Nat Nat (rvOr (rvShl t c12) (rvShl d seven)) (rvShl A seven) (fun (z : Nat) => rvOr z o55)
+      (lor_stage c52 five seven t d (lt_pow_up t c20 c32 (bits_lt c20 v)) hd))
+    (@eq_trans Nat (rvOr (rvShl A seven) o55) (add (rvShl A seven) o55) (nleU d t)
+      (lor_concat c57 A (lt_pow_up A c25 c32 (concat_lt c20 five t d (bits_lt c20 v) hd)) seven o55 decide)
+      (lq_decide (lqa (lqm (lqa (lqm (lqv zero) (lqp five)) (lqv one)) (lqp seven)) (lqn o55))
+        (lqa (lqa (lqn o55) (lqm (lqv one) (lqp seven))) (lqm (lqv zero) (lqp c12))) decide (nleEnv t d)))
+
+# ---------------------------------------------------------------------------
+# fits on a view (Lean fits_eq), generic in the bound P = 2^(w-1).
+theorem nle_and_yes : forall (b : Bit), Eq Bit (andB b yes) b := bitInd (fun (b : Bit) => Eq Bit (andB b yes) b) (eq_refl yes) (eq_refl no)
+def NleFQ : Nat -> Nat -> Nat -> Bit -> Prop := fun (P Q x : Nat) (neg : Bit) =>
+  Eq Bit (andB (ileb (subNN zero P) (nleView neg x)) (r6ltb (nleView neg x) (ofNat P))) (leb (succ x) P)
+theorem nle_fitsQ (Q x : Nat) : forall (neg : Bit), NleFQ (succ Q) Q x neg :=
+  bitInd (NleFQ (succ Q) Q x)
+    (@eq_trans Bit (andB (leb (add zero x) (add zero Q)) yes) (leb (add zero x) (add zero Q)) (leb x Q)
+      (nle_and_yes (leb (add zero x) (add zero Q)))
+      (@eq_subst Nat x (add zero x) (fun (a : Nat) => Eq Bit (leb a (add zero Q)) (leb x Q)) (@eq_symm Nat (add zero x) x (zero_add x))
+        (@eq_subst Nat Q (add zero Q) (fun (b : Nat) => Eq Bit (leb x b) (leb x Q)) (@eq_symm Nat (add zero Q) Q (zero_add Q)) (eq_refl (leb x Q)))))
+    (eq_refl (leb (succ x) (succ Q)))
+theorem nle_fits (w x : Nat) (neg : Bit) : Eq Bit (r6fits (nleView neg x) w) (leb (succ x) (r6p (pred w))) :=
+  @eq_subst Nat (succ (pred (r6p (pred w)))) (r6p (pred w)) (fun (P : Nat) => NleFQ P (pred P) x neg)
+    (succ_pred (r6p (pred w)) (r6p_pos (pred w))) (nle_fitsQ (pred (r6p (pred w))) x neg)
+
+# ---------------------------------------------------------------------------
+# Lean low, addLow, list append and the view bounds.
+def nleLow : Bit -> Nat -> Nat := fun (neg : Bit) (x : Nat) => pick Nat neg (natSub (pred nleP) (natMod x nleP)) (natMod x nleP)
+def nleAddLow : Nat -> Nat -> Nat -> NList := fun (d op lo : Nat) => pick NList (beq lo zero) nil (cons (nleA d op lo) nil)
+def nleApp : NList -> NList -> NList := fun (a b : NList) => listRec (fun (l : NList) => NList) b (fun (h : Nat) (t : NList) (r : NList) => cons h r) a
+theorem nle_bits_view (x : Nat) : forall (neg : Bit), Eq Nat (bits (nleView neg x) c12) (nleLow neg x) :=
+  bitInd (fun (neg : Bit) => Eq Nat (bits (nleView neg x) c12) (nleLow neg x)) (eq_refl (nleLow yes x)) (eq_refl (nleLow no x))
+theorem nle_mod_view (x : Nat) : forall (neg : Bit), Eq Nat (riMod (nleView neg x) r6K) (nleLow neg x) :=
+  bitInd (fun (neg : Bit) => Eq Nat (riMod (nleView neg x) r6K) (nleLow neg x)) (eq_refl (nleLow yes x)) (eq_refl (nleLow no x))
+theorem nle_inb (B x : Nat) (h : Lt x B) : forall (neg : Bit), InB B (nleView neg x) :=
+  bitInd (fun (neg : Bit) => InB B (nleView neg x))
+    (@and_intro (Le (succ x) B) (Lt zero B) h (le_trans one (succ x) B holds_yes h))
+    (@and_intro (Le zero B) (Lt x B) (le_zero B) h)
+theorem nle_inb_inv (B x : Nat) : forall (neg : Bit), InB B (nleView neg x) -> Lt x B :=
+  bitInd (fun (neg : Bit) => InB B (nleView neg x) -> Lt x B)
+    (fun (h : InB B (negSucc x)) => @and_left (Le (succ x) B) (Lt zero B) h)
+    (fun (h : InB B (ofNat x)) => @and_right (Le zero B) (Lt x B) h)
+theorem nle_enc_app (B : R6L) : forall (A : R6L), Eq NList (riEncodeL (r6app A B)) (nleApp (riEncodeL A) (riEncodeL B)) :=
+  r6lInd (fun (A : R6L) => Eq NList (riEncodeL (r6app A B)) (nleApp (riEncodeL A) (riEncodeL B))) (eq_refl (riEncodeL B))
+    (fun (i : RI) (t : R6L) (ih : Eq NList (riEncodeL (r6app t B)) (nleApp (riEncodeL t) (riEncodeL B))) =>
+      @eq_congr NList NList (riEncodeL (r6app t B)) (nleApp (riEncodeL t) (riEncodeL B)) (cons (riEncode i)) ih)
+def NleOptG : Nat -> Nat -> Nat -> (Int -> RI) -> Int -> Bit -> Prop := fun (d op L : Nat) (F : Int -> RI) (lo : Int) (c : Bit) =>
+  Eq NList (riEncodeL (pick R6L c r6nil (r61 (F lo)))) (pick NList c nil (cons (nleA d op L) nil))
+theorem nle_opt (d op L : Nat) (F : Int -> RI) (hF : forall (z : Int), Eq Nat (riEncode (F z)) (iType z d zero d op))
+    (hd : Lt d (pow2 five)) (ho : Lt op (pow2 seven)) (lo : Int) (hz : Eq Bit (zeqb lo (ofNat zero)) (beq L zero)) (hm : Eq Nat (bits lo c12) L) :
+    Eq NList (riEncodeL (pick R6L (zeqb lo (ofNat zero)) r6nil (r61 (F lo)))) (nleAddLow d op L) :=
+  @eq_subst Bit (beq L zero) (zeqb lo (ofNat zero)) (fun (c : Bit) => Eq NList (riEncodeL (pick R6L c r6nil (r61 (F lo)))) (nleAddLow d op L))
+    (@eq_symm Bit (zeqb lo (ofNat zero)) (beq L zero) hz)
+    (bit_split (beq L zero) (NleOptG d op L F lo) (fun (y : Holds (beq L zero)) => eq_refl nil)
+      (fun (n : Same (beq L zero) no) =>
+        @eq_congr Nat NList (riEncode (F lo)) (nleA d op L) (fun (w : Nat) => cons w nil)
+          (@eq_trans Nat (riEncode (F lo)) (iType lo d zero d op) (nleA d op L) (hF lo)
+            (@eq_trans Nat (iType lo d zero d op) (nleA d op (bits lo c12)) (nleA d op L) (nle_enc_a d op lo hd ho)
+              (@eq_congr Nat Nat (bits lo c12) L (nleA d op) hm)))))
+
+# ---------------------------------------------------------------------------
+# Bounds on the rounded quotient q = (x + H) / K, generic in K = H + H.
+theorem nle_div_lt (K P y : Nat) (h : Lt y (mul P K)) : Lt (natDiv y K) P :=
+  lt_or_le (natDiv y K) P (Lt (natDiv y K) P) (fun (l : Lt (natDiv y K) P) => l)
+    (fun (l : Le P (natDiv y K)) =>
+      lt_irrefl y (Lt (natDiv y K) P)
+        (le_trans (succ y) (mul P K) y h
+          (le_trans (mul P K) (mul (natDiv y K) K) y (mul_le_mul_r K P (natDiv y K) l) (div_mul_le y K))))
+theorem nle_q_pos (K H x : Nat) (pos : Lt zero K) (eK : Eq Nat K (add H H)) (hx : Le H x) : Le one (natDiv (add x H) K) :=
+  le_div K pos one (add x H)
+    (@eq_subst Nat K (mul one K) (fun (z : Nat) => Le z (add x H)) (@eq_symm Nat (mul one K) K (one_mul K))
+      (@eq_subst Nat (add H H) K (fun (z : Nat) => Le z (add x H)) (@eq_symm Nat K (add H H) eK) (add_le_add_r H x hx H)))
+theorem nle_le_mulK (x K : Nat) (pos : Lt zero K) : Le x (mul x K) :=
+  @eq_subst Nat (succ (pred K)) K (fun (z : Nat) => Le x (mul x z)) (succ_pred K pos) (le_add_l (mul x (pred K)) x)
+theorem nle_q_le (K H x : Nat) (pos : Lt zero K) (eK : Eq Nat K (add H H)) (hH : Lt zero H) (hx : Le H x) : Le (natDiv (add x H) K) x :=
+  lt_or_le x (natDiv (add x H) K) (Le (natDiv (add x H) K) x)
+    (fun (l : Lt x (natDiv (add x H) K)) =>
+      have A : Le (add (mul x K) K) (add x H) :=
+        @eq_subst Nat (mul (succ x) K) (add (mul x K) K) (fun (z : Nat) => Le z (add x H)) (succ_mul x K)
+          (le_trans (mul (succ x) K) (mul (natDiv (add x H) K) K) (add x H) (mul_le_mul_r K (succ x) (natDiv (add x H) K) l) (div_mul_le (add x H) K));
+      have B : Le K H := add_le_cancel_l K H x (le_trans (add x K) (add (mul x K) K) (add x H) (add_le_add_r x (mul x K) (nle_le_mulK x K pos) K) A);
+      lt_irrefl H (Le (natDiv (add x H) K) x)
+        (le_trans (succ H) (add H H) H (lt_add_pos H H hH) (@eq_subst Nat K (add H H) (fun (z : Nat) => Le z H) eK B)))
+    (fun (l : Le (natDiv (add x H) K) x) => l)
+theorem nle_sub_pred (P : Nat) : forall (n : Nat), Eq Nat (natSub (pred P) n) (pred (natSub P n)) :=
+  natInd (fun (n : Nat) => Eq Nat (natSub (pred P) n) (pred (natSub P n))) (eq_refl (pred P))
+    (fun (n : Nat) (ih : Eq Nat (natSub (pred P) n) (pred (natSub P n))) => @eq_congr Nat Nat (natSub (pred P) n) (pred (natSub P n)) pred ih)
+theorem nle_top_s (P p : Nat) (hq : Lt (succ p) P) : Eq Nat (natSub (pred P) (natMod p P)) (natSub P (succ p)) :=
+  @eq_subst Nat p (natMod p P) (fun (m : Nat) => Eq Nat (natSub (pred P) m) (pred (natSub P p)))
+    (@eq_symm Nat (natMod p P) p (@and_right (Eq Nat (natDiv p P) zero) (Eq Nat (natMod p P) p) (mod_small p P (le_trans (succ p) (succ (succ p)) P (le_succ (succ p)) hq))))
+    (nle_sub_pred P p)
+def NleTop : Nat -> Nat -> Bit -> Prop := fun (P q : Nat) (neg : Bit) =>
+  Eq Nat (riMod (nleView neg (pick Nat neg (pred q) q)) P) (pick Nat neg (natSub P q) q)
+theorem nle_top_gen (P q : Nat) (h1 : Le one q) (hq : Lt q P) : forall (neg : Bit), NleTop P q neg :=
+  bitInd (NleTop P q)
+    (@eq_subst Nat (succ (pred q)) q (fun (z : Nat) => Eq Nat (natSub (pred P) (natMod (pred z) P)) (natSub P z))
+      (succ_pred q h1)
+      (nle_top_s P (pred q) (@eq_subst Nat q (succ (pred q)) (fun (z : Nat) => Lt z P) (@eq_symm Nat (succ (pred q)) q (succ_pred q h1)) hq)))
+    (@and_right (Eq Nat (natDiv q P) zero) (Eq Nat (natMod q P) q) (mod_small q P hq))
+theorem nle_r6p_pow2 : forall (e : Nat), Eq Nat (r6p e) (pow2 e) :=
+  natInd (fun (e : Nat) => Eq Nat (r6p e) (pow2 e)) (eq_refl one)
+    (fun (e : Nat) (ih : Eq Nat (r6p e) (pow2 e)) =>
+      @eq_trans Nat (mul (r6p e) two) (add (r6p e) (r6p e)) (twice (pow2 e)) (r6_dbl (r6p e))
+        (@eq_congr Nat Nat (r6p e) (pow2 e) twice ih))
+theorem nle_H_lt : Lt r6H (pow2 (pred r6n32)) :=
+  @eq_subst Nat (r6p (pred r6n32)) (pow2 (pred r6n32)) (fun (z : Nat) => Lt r6H z) (nle_r6p_pow2 (pred r6n32))
+    (r6_lt_pow r6H r6n12 (pred r6n32)
+      (@eq_subst Nat (add r6H r6H) (mul r6H two) (fun (z : Nat) => Lt r6H z) (@eq_symm Nat (mul r6H two) (add r6H r6H) (r6_dbl r6H))
+        (lt_add_pos r6H r6H (r6p_pos r6n11)))
+      decide)
+theorem nle_t1 (x : Nat) (hx : Lt x r6h31) : Lt (add x r6H) (add (pow2 (pred r6n32)) (pow2 (pred r6n32))) :=
+  add_le_add x (pow2 (pred r6n32)) (succ r6H) (pow2 (pred r6n32))
+    (lt_le x (pow2 (pred r6n32)) (@eq_subst Nat r6h31 (pow2 (pred r6n32)) (fun (z : Nat) => Lt x z) (nle_r6p_pow2 (pred r6n32)) hx))
+    nle_H_lt
+theorem nle_t2 : Eq Nat (add (pow2 (pred r6n32)) (pow2 (pred r6n32))) (mul (pow2 c20) r6K) :=
+  @eq_trans Nat (pow2 (succ (pred r6n32))) (pow2 (add c20 r6n12)) (mul (pow2 c20) r6K)
+    (@eq_congr Nat Nat (succ (pred r6n32)) (add c20 r6n12) pow2 (eq_refl (add c20 r6n12)))
+    (@eq_trans Nat (pow2 (add c20 r6n12)) (mul (pow2 c20) (pow2 r6n12)) (mul (pow2 c20) r6K) (re_pow2_add c20 r6n12)
+      (@eq_congr Nat Nat (pow2 r6n12) r6K (mul (pow2 c20)) (@eq_symm Nat r6K (pow2 r6n12) (nle_r6p_pow2 r6n12))))
+theorem nle_q_top (x : Nat) (hx : Lt x r6h31) : Lt (natDiv (add x r6H) r6K) (pow2 c20) :=
+  nle_div_lt r6K (pow2 c20) (add x r6H)
+    (@eq_subst Nat (add (pow2 (pred r6n32)) (pow2 (pred r6n32))) (mul (pow2 c20) r6K) (fun (z : Nat) => Lt (add x r6H) z) nle_t2 (nle_t1 x hx))
+
+# ---------------------------------------------------------------------------
+# Lean top, next and expand. R is the runtime rounding (Lean `rounded`); the
+# theorems assume only its specification R x = (x + 2048) / 4096 for x < 2^63
+# (NativeLiteralProof nlp_rounded_eq proves it for nlpRounded).
+def nleM : Nat := r6p r6n63
+def NleRS : (Nat -> Nat) -> Prop := fun (R : Nat -> Nat) => forall (y : Nat), Lt y nleM -> Eq Nat (R y) (natDiv (add y r6H) r6K)
+def nleTop : (Nat -> Nat) -> Bit -> Nat -> Nat := fun (R : Nat -> Nat) (neg : Bit) (x : Nat) => pick Nat neg (natSub (pow2 c20) (R x)) (R x)
+def nleNext : (Nat -> Nat) -> Bit -> Nat -> Nat := fun (R : Nat -> Nat) (neg : Bit) (x : Nat) => pick Nat neg (pred (R x)) (R x)
+def nleExpand : (Nat -> Nat) -> Nat -> Bit -> Nat -> Nat -> NList := fun (R : Nat -> Nat) (d : Nat) (neg : Bit) =>
+  natRec (fun (k : Nat) => Nat -> NList) (fun (x : Nat) => nil)
+    (fun (k : Nat) (r : Nat -> NList) (x : Nat) =>
+      pick NList (leb (succ x) (r6p (pred r6n12))) (cons (nleI d (nleLow neg x)) nil)
+        (pick NList (leb (succ x) (r6p (pred r6n32))) (cons (nleU d (nleTop R neg x)) (nleAddLow d o27 (nleLow neg x)))
+          (nleApp (r (nleNext R neg x)) (cons (nleS d) (nleAddLow d o19 (nleLow neg x))))))
+theorem nle_cons2 (a b : Nat) (s t : NList) (e : Eq Nat a b) (f : Eq NList s t) : Eq NList (cons a s) (cons b t) :=
+  @eq_subst Nat a b (fun (z : Nat) => Eq NList (cons a s) (cons z t)) e (@eq_congr NList NList s t (cons a) f)
+theorem nle_next_le (q : Nat) : forall (neg : Bit), Le (pick Nat neg (pred q) q) q :=
+  bitInd (fun (neg : Bit) => Le (pick Nat neg (pred q) q) q)
+    (nat_cases q (fun (z : Nat) => Le (pred z) z) (le_refl zero) (fun (k : Nat) => le_succ k)) (le_refl q)
+theorem nle_next_eq (R : Nat -> Nat) (hR : NleRS R) (neg : Bit) (x : Nat) (hM : Lt x nleM) :
+    Eq Nat (nleNextG r6K r6H neg x) (nleNext R neg x) :=
+  @eq_congr Nat Nat (natDiv (add x r6H) r6K) (R x) (fun (r : Nat) => pick Nat neg (pred r) r) (@eq_symm Nat (R x) (natDiv (add x r6H) r6K) (hR x hM))
+theorem nle_lo_eq (neg : Bit) (x : Nat) (lo : Int) (hz : Eq Bit (zeqb lo (ofNat zero)) (beq (riMod (nleView neg x) r6K) zero))
+    (hm : Eq Nat (riMod lo r6K) (riMod (nleView neg x) r6K)) :
+    And (Eq Bit (zeqb lo (ofNat zero)) (beq (nleLow neg x) zero)) (Eq Nat (bits lo c12) (nleLow neg x)) :=
+  @and_intro (Eq Bit (zeqb lo (ofNat zero)) (beq (nleLow neg x) zero)) (Eq Nat (bits lo c12) (nleLow neg x))
+    (@eq_trans Bit (zeqb lo (ofNat zero)) (beq (riMod (nleView neg x) r6K) zero) (beq (nleLow neg x) zero) hz
+      (@eq_congr Nat Bit (riMod (nleView neg x) r6K) (nleLow neg x) (fun (m : Nat) => beq m zero) (nle_mod_view x neg)))
+    (@eq_trans Nat (riMod lo r6K) (riMod (nleView neg x) r6K) (nleLow neg x) hm (nle_mod_view x neg))
+theorem nle_case2 (R : Nat -> Nat) (hR : NleRS R) (d : Nat) (hd : Lt d (pow2 five)) (neg : Bit) (x : Nat)
+    (hH : Le r6H x) (hm : Lt x r6h31) (hM : Lt x nleM) :
+    Eq NList (riEncodeL (r6cons (rlui d (r6hi32 (nleView neg x))) (r6opt d (r6lo32 (nleView neg x)))))
+      (cons (nleU d (nleTop R neg x)) (nleAddLow d o27 (nleLow neg x))) :=
+  let v := nleView neg x;
+  let q := natDiv (add x r6H) r6K;
+  let LP := nle_lo_eq neg x (r6lo32 v) (nle_lo32_zeq v) (nle_lo32_mod v);
+  nle_cons2 (lui d (r6hi32 v)) (nleU d (nleTop R neg x)) (riEncodeL (r6opt d (r6lo32 v))) (nleAddLow d o27 (nleLow neg x))
+    (@eq_trans Nat (lui d (r6hi32 v)) (nleU d (bits (r6hi32 v) c20)) (nleU d (nleTop R neg x)) (nle_enc_u d (r6hi32 v) hd)
+      (@eq_congr Nat Nat (bits (r6hi32 v) c20) (nleTop R neg x) (nleU d)
+        (@eq_trans Nat (bits (r6hi32 v) c20) (bits (nleView neg (nleNextG r6K r6H neg x)) c20) (nleTop R neg x)
+          (@eq_congr Int Nat (r6hi32 v) (nleView neg (nleNextG r6K r6H neg x)) (fun (z : Int) => bits z c20) (nle_hi32 neg x hH))
+          (@eq_trans Nat (bits (nleView neg (nleNextG r6K r6H neg x)) c20) (pick Nat neg (natSub (pow2 c20) q) q) (nleTop R neg x)
+            (nle_top_gen (pow2 c20) q (nle_q_pos r6K r6H x r6K_pos r6KH hH) (nle_q_top x hm) neg)
+            (@eq_congr Nat Nat q (R x) (fun (r : Nat) => pick Nat neg (natSub (pow2 c20) r) r) (@eq_symm Nat (R x) q (hR x hM)))))))
+    (nle_opt d o27 (nleLow neg x) (fun (z : Int) => raddiw d d z) (fun (z : Int) => eq_refl (iType z d zero d o27)) hd decide (r6lo32 v)
+      (@and_left (Eq Bit (zeqb (r6lo32 v) (ofNat zero)) (beq (nleLow neg x) zero)) (Eq Nat (bits (r6lo32 v) c12) (nleLow neg x)) LP)
+      (@and_right (Eq Bit (zeqb (r6lo32 v) (ofNat zero)) (beq (nleLow neg x) zero)) (Eq Nat (bits (r6lo32 v) c12) (nleLow neg x)) LP))
+theorem nle_app2 (a b s t : NList) (e : Eq NList a b) (f : Eq NList s t) : Eq NList (nleApp a s) (nleApp b t) :=
+  @eq_subst NList a b (fun (z : NList) => Eq NList (nleApp a s) (nleApp z t)) e (@eq_congr NList NList s t (nleApp a) f)
+theorem nle_hiS_next (R : Nat -> Nat) (hR : NleRS R) (neg : Bit) (x : Nat) (hH : Le r6H x) (hM : Lt x nleM) :
+    Eq Int (r6hiS (nleView neg x)) (nleView neg (nleNext R neg x)) :=
+  @eq_trans Int (r6hiS (nleView neg x)) (nleView neg (nleNextG r6K r6H neg x)) (nleView neg (nleNext R neg x)) (nle_hiS neg x hH)
+    (@eq_congr Nat Int (nleNextG r6K r6H neg x) (nleNext R neg x) (nleView neg) (nle_next_eq R hR neg x hM))
+theorem nle_case3 (R : Nat -> Nat) (hR : NleRS R) (d : Nat) (hd : Lt d (pow2 five)) (neg : Bit) (x : Nat)
+    (hH : Le r6H x) (hM : Lt x nleM) (fuel j : Nat)
+    (ih : Eq NList (riEncodeL (liS d fuel (nleView neg (nleNext R neg x)))) (nleExpand R d neg (succ j) (nleNext R neg x))) :
+    Eq NList (riEncodeL (r6app (liS d fuel (r6hiS (nleView neg x))) (r6cons (rslli d d r6n12) (r6optA d (r6loS (nleView neg x))))))
+      (nleApp (nleExpand R d neg (succ j) (nleNext R neg x)) (cons (nleS d) (nleAddLow d o19 (nleLow neg x)))) :=
+  let v := nleView neg x;
+  let T := r6cons (rslli d d r6n12) (r6optA d (r6loS v));
+  let LP := nle_lo_eq neg x (r6loS v) (nle_loS_zeq v) (nle_loS_mod v);
+  @eq_trans NList (riEncodeL (r6app (liS d fuel (r6hiS v)) T)) (nleApp (riEncodeL (liS d fuel (r6hiS v))) (riEncodeL T))
+    (nleApp (nleExpand R d neg (succ j) (nleNext R neg x)) (cons (nleS d) (nleAddLow d o19 (nleLow neg x))))
+    (nle_enc_app T (liS d fuel (r6hiS v)))
+    (nle_app2 (riEncodeL (liS d fuel (r6hiS v))) (nleExpand R d neg (succ j) (nleNext R neg x)) (riEncodeL T) (cons (nleS d) (nleAddLow d o19 (nleLow neg x)))
+      (@eq_trans NList (riEncodeL (liS d fuel (r6hiS v))) (riEncodeL (liS d fuel (nleView neg (nleNext R neg x)))) (nleExpand R d neg (succ j) (nleNext R neg x))
+        (@eq_congr Int NList (r6hiS v) (nleView neg (nleNext R neg x)) (fun (z : Int) => riEncodeL (liS d fuel z)) (nle_hiS_next R hR neg x hH hM)) ih)
+      (nle_cons2 (slli d d r6n12) (nleS d) (riEncodeL (r6optA d (r6loS v))) (nleAddLow d o19 (nleLow neg x)) (nle_enc_s d hd)
+        (nle_opt d o19 (nleLow neg x) (fun (z : Int) => raddi d d z) (fun (z : Int) => eq_refl (iType z d zero d o19)) hd decide (r6loS v)
+          (@and_left (Eq Bit (zeqb (r6loS v) (ofNat zero)) (beq (nleLow neg x) zero)) (Eq Nat (bits (r6loS v) c12) (nleLow neg x)) LP)
+          (@and_right (Eq Bit (zeqb (r6loS v) (ofNat zero)) (beq (nleLow neg x) zero)) (Eq Nat (bits (r6loS v) c12) (nleLow neg x)) LP))))
+
+# ---------------------------------------------------------------------------
+# Lean expand_aux: k < fuel, x < B k and x < 2^63 give
+# (liS d fuel (view neg x)).map encode = expand d neg (k+1) x.
+def NleMot : (Nat -> Nat) -> Nat -> Bit -> Nat -> Prop := fun (R : Nat -> Nat) (d : Nat) (neg : Bit) (fuel : Nat) =>
+  forall (k x : Nat), Lt k fuel -> Lt x (Bn k) -> Lt x nleM -> Eq NList (riEncodeL (liS d fuel (nleView neg x))) (nleExpand R d neg (succ k) x)
+theorem nle_expand_aux (R : Nat -> Nat) (hR : NleRS R) (d : Nat) (hd : Lt d (pow2 five)) (neg : Bit) : forall (fuel : Nat), NleMot R d neg fuel :=
+  natInd (NleMot R d neg)
+    (fun (k x : Nat) (hk : Lt k zero) (hb : Lt x (Bn k)) (hM : Lt x nleM) =>
+      no_not_holds (leb (succ k) zero) (fun (P : Bit -> Prop) (p : P (leb (succ k) zero)) => p) hk
+        (Eq NList (riEncodeL (liS d zero (nleView neg x))) (nleExpand R d neg (succ k) x)))
+    (fun (fuel : Nat) (ih : NleMot R d neg fuel) (k x : Nat) (hk : Lt k (succ fuel)) (hb : Lt x (Bn k)) (hM : Lt x nleM) =>
+      let v := nleView neg x;
+      let L := nleLow neg x;
+      let N := nleNext R neg x;
+      let c1 := leb (succ x) (r6p (pred r6n12));
+      let c2 := leb (succ x) (r6p (pred r6n32));
+      let A1 := cons (nleI d L) nil;
+      let A2 := cons (nleU d (nleTop R neg x)) (nleAddLow d o27 L);
+      let TL := cons (nleS d) (nleAddLow d o19 L);
+      let A3 := nleApp (nleExpand R d neg k N) TL;
+      let F2 := (fun (u : Bit) => r6cons (rlui d (r6hi32 v)) (r6opt d (r6lo32 v)));
+      let F3 := (fun (u : Bit) => r6app (liS d fuel (r6hiS v)) (r6cons (rslli d d r6n12) (r6optA d (r6loS v))));
+      @eq_subst Bit c1 (r6fits v r6n12) (fun (b : Bit) => Eq NList (riEncodeL (r6liPick d (liS d fuel) v b)) (pick NList c1 A1 (pick NList c2 A2 A3)))
+        (@eq_symm Bit (r6fits v r6n12) c1 (nle_fits r6n12 x neg))
+        (bit_split c1 (fun (c : Bit) => Eq NList (riEncodeL (r6liPick d (liS d fuel) v c)) (pick NList c A1 (pick NList c2 A2 A3)))
+          (fun (y1 : Holds c1) =>
+            nle_cons2 (addi d zero v) (nleI d L) nil nil
+              (@eq_trans Nat (addi d zero v) (nleI d (bits v c12)) (nleI d L) (nle_enc_i d v hd) (@eq_congr Nat Nat (bits v c12) L (nleI d) (nle_bits_view x neg)))
+              (eq_refl nil))
+          (fun (n1 : Same c1 no) =>
+            have hH : Le r6H x := lt_or_le x (r6p (pred r6n12)) (Le r6H x) (fun (l : Lt x (r6p (pred r6n12))) => no_not_holds c1 n1 l (Le r6H x)) (fun (l : Le r6H x) => l);
+            @eq_subst Bit c2 (r6fits v r6n32) (fun (b : Bit) => Eq NList (riEncodeL (pick (Bit -> R6L) b F2 F3 yes)) (pick NList c2 A2 A3))
+              (@eq_symm Bit (r6fits v r6n32) c2 (nle_fits r6n32 x neg))
+              (bit_split c2 (fun (c : Bit) => Eq NList (riEncodeL (pick (Bit -> R6L) c F2 F3 yes)) (pick NList c A2 A3))
+                (fun (y2 : Holds c2) => nle_case2 R hR d hd neg x hH y2 hM)
+                (fun (n2 : Same c2 no) =>
+                  nat_cases k
+                    (fun (g : Nat) => Lt g (succ fuel) -> Lt x (Bn g) -> Eq NList (riEncodeL (F3 yes)) (nleApp (nleExpand R d neg g N) TL))
+                    (fun (hf0 : Lt zero (succ fuel)) (hb0 : Lt x (Bn zero)) => no_not_holds c2 n2 hb0 (Eq NList (riEncodeL (F3 yes)) (nleApp (nleExpand R d neg zero N) TL)))
+                    (fun (j : Nat) (hg : Lt (succ j) (succ fuel)) (hbg : Lt x (Bn (succ j))) =>
+                      have hbN : Lt N (Bn j) := nle_inb_inv (Bn j) N neg
+                        (@eq_subst Int (r6hiS v) (nleView neg N) (fun (z : Int) => InB (Bn j) z) (nle_hiS_next R hR neg x hH hM)
+                          (hiS_bound j v (nle_inb (Bn (succ j)) x hbg neg)));
+                      have hMN : Lt N nleM := le_trans (succ N) (succ x) nleM
+                        (le_trans N (R x) x (nle_next_le (R x) neg)
+                          (@eq_subst Nat (natDiv (add x r6H) r6K) (R x) (fun (z : Nat) => Le z x) (@eq_symm Nat (R x) (natDiv (add x r6H) r6K) (hR x hM))
+                            (nle_q_le r6K r6H x r6K_pos r6KH (r6p_pos r6n11) hH)))
+                        hM;
+                      nle_case3 R hR d hd neg x hH hM fuel j (ih j N hg hbN hMN))
+                    hk hb)))))
+
+# ---------------------------------------------------------------------------
+# Lean expand_eq: the sign flag decide (2^63 <= n) and distance
+# (if n < 2^63 then n else 2^64 - 1 - n), with four levels, give production li.
+def nleNeg : Nat -> Bit := fun (n : Nat) => pick Bit (leb (succ n) nleM) no yes
+def nleArg : Nat -> Nat := fun (n : Nat) => pick Nat (leb (succ n) nleM) n (natSub (pred r6W) n)
+theorem nle_arg_lt (n : Nat) (hn : Lt n r6W) (hM : Le nleM n) : Lt (natSub (pred r6W) n) nleM :=
+  let a := natSub (pred r6W) n;
+  have hW : Lt zero r6W := r6p_pos r6n64;
+  have e : Eq Nat (add a n) (pred r6W) := sub_add_le n (pred r6W) (nle_le_pred r6W n hW hn);
+  lt_or_le a nleM (Lt a nleM) (fun (l : Lt a nleM) => l)
+    (fun (l : Le nleM a) =>
+      lt_irrefl (pred r6W) (Lt a nleM)
+        (le_trans (succ (pred r6W)) r6W (pred r6W)
+          (@eq_subst Nat r6W (succ (pred r6W)) (fun (z : Nat) => Le z r6W) (@eq_symm Nat (succ (pred r6W)) r6W (succ_pred r6W hW)) (le_refl r6W))
+          (@eq_subst Nat (add a n) (pred r6W) (fun (z : Nat) => Le r6W z) e
+            (@eq_subst Nat (add nleM nleM) r6W (fun (z : Nat) => Le z (add a n)) (@eq_symm Nat r6W (add nleM nleM) r6W_dbl)
+              (add_le_add nleM a nleM n l hM)))))
+theorem nle_sub_neg (n : Nat) (hn : Lt n r6W) : Eq Int (subNN n r6W) (negSucc (natSub (pred r6W) n)) :=
+  @eq_subst Nat (pred (natSub r6W n)) (natSub (pred r6W) n) (fun (z : Nat) => Eq Int (subNN n r6W) (negSucc z))
+    (@eq_symm Nat (natSub (pred r6W) n) (pred (natSub r6W n)) (nle_sub_pred r6W n))
+    (bit_split (leb r6W n) (fun (c : Bit) => Eq Int (pick Int c (ofNat (natSub n r6W)) (negSucc (pred (natSub r6W n)))) (negSucc (pred (natSub r6W n))))
+      (fun (y : Holds (leb r6W n)) => lt_irrefl n (Eq Int (ofNat (natSub n r6W)) (negSucc (pred (natSub r6W n)))) (le_trans (succ n) r6W n hn y))
+      (fun (u : Same (leb r6W n) no) => eq_refl (negSucc (pred (natSub r6W n)))))
+def NleEq : (Nat -> Nat) -> Nat -> Nat -> Bit -> Prop := fun (R : Nat -> Nat) (d n : Nat) (c : Bit) =>
+  Eq NList (nleExpand R d (pick Bit c no yes) four (pick Nat c n (natSub (pred r6W) n))) (riEncodeL (liS d r6n12 (pick Int c (ofNat n) (subNN n r6W))))
+theorem nle_expand_eq (R : Nat -> Nat) (hR : NleRS R) (rd n : Nat) (hd : Le rd nf26) (hn : Lt n r6W) :
+    Eq NList (nleExpand R (add five rd) (nleNeg n) four (nleArg n)) (liW (add five rd) n) :=
+  let d := add five rd;
+  let hd5 := nf_reg_lt rd hd;
+  bit_split (leb (succ n) nleM) (NleEq R d n)
+    (fun (y : Lt n nleM) =>
+      @eq_symm NList (riEncodeL (liS d r6n12 (ofNat n))) (nleExpand R d no four n)
+        (nle_expand_aux R hR d hd5 no r6n12 three n decide (le_trans (succ n) nleM (Bn three) y bn3_ge) y))
+    (fun (u : Same (leb (succ n) nleM) no) =>
+      have hM : Le nleM n := lt_or_le n nleM (Le nleM n) (fun (l : Lt n nleM) => no_not_holds (leb (succ n) nleM) u l (Le nleM n)) (fun (l : Le nleM n) => l);
+      have ha : Lt (natSub (pred r6W) n) nleM := nle_arg_lt n hn hM;
+      @eq_subst Int (negSucc (natSub (pred r6W) n)) (subNN n r6W)
+        (fun (z : Int) => Eq NList (nleExpand R d yes four (natSub (pred r6W) n)) (riEncodeL (liS d r6n12 z)))
+        (@eq_symm Int (subNN n r6W) (negSucc (natSub (pred r6W) n)) (nle_sub_neg n hn))
+        (@eq_symm NList (riEncodeL (liS d r6n12 (negSucc (natSub (pred r6W) n)))) (nleExpand R d yes four (natSub (pred r6W) n))
+          (nle_expand_aux R hR d hd5 yes r6n12 three (natSub (pred r6W) n) decide
+            (le_trans (succ (natSub (pred r6W) n)) nleM (Bn three) ha bn3_ge) ha)))
+
+# ---------------------------------------------------------------------------
+# Instances: the specification rounding, li of 7 into x5, and the small branch.
+def nleR0 : Nat -> Nat := fun (y : Nat) => natDiv (add y r6H) r6K
+theorem nle_r0_spec : NleRS nleR0 := fun (y : Nat) (h : Lt y nleM) => eq_refl (natDiv (add y r6H) r6K)
+theorem nle_ex_eq : Eq NList (nleExpand nleR0 (add five zero) (nleNeg seven) four (nleArg seven)) (liW (add five zero) seven) :=
+  nle_expand_eq nleR0 nle_r0_spec zero seven (le_zero nf26) (r6_lt_pow seven three r6n64 decide decide)
+theorem nle_ex_small : Eq NList (nleExpand nleR0 five no four seven) (cons (nleI five (nleLow no seven)) nil) := eq_refl (cons (nleI five (nleLow no seven)) nil)
