@@ -1,0 +1,117 @@
+import BusWalk
+
+# Port of Hardware/ServiceDma step and MemoryAccess check/resolve/load/store
+# (FormLang/Hardware/ServiceDma.lean, FormLang/MemoryAccess.lean) with binary
+# addresses, so requests near 0xfffff evaluate. RAM is BusWalk's byte memory.
+# A request carries only its effective translation (the Lean Effective's
+# Prop fields constrain the environment and have no computational content).
+# Lean check order: virtual bounds, unmapped, permission, physical bounds,
+# then region. A store resolves the entire range first, so a fault writes
+# nothing.
+
+def DFault : Type := %type
+def dfVirt : DFault := %ctor
+def dfUnmapped : DFault := %ctor
+def dfPerm : DFault := %ctor
+def dfPhys : DFault := %ctor
+def DErr : Type := %type
+def deFault : DFault -> N -> DErr := %ctor
+def deDevice : N -> DErr := %ctor
+
+def DMap : Type := %type
+def dmMk : N -> Bit -> Bit -> Bit -> DMap := %ctor
+def dmRec : forall (C : DMap -> Type), (forall (p : N) (r w isRam : Bit), C (dmMk p r w isRam)) -> forall (x : DMap), C x := %rec
+def ODM : Type := %type
+def odmNone : ODM := %ctor
+def odmSome : DMap -> ODM := %ctor
+def odmRec : forall (C : ODM -> Type), C odmNone -> (forall (m : DMap), C (odmSome m)) -> forall (x : ODM), C x := %rec
+def DEnv : Type := %type
+def deMk : N -> N -> (N -> ODM) -> DEnv := %ctor
+def deRec : forall (C : DEnv -> Type), (forall (v p : N) (t : N -> ODM), C (deMk v p t)) -> forall (x : DEnv), C x := %rec
+
+def DExN : Type := %type
+def dokN : N -> DExN := %ctor
+def derrN : DErr -> DExN := %ctor
+def dexnRec : forall (C : DExN -> Type), (forall (x : N), C (dokN x)) -> (forall (e : DErr), C (derrN e)) -> forall (x : DExN), C x := %rec
+def DAL : Type := %type
+def dnil : DAL := %ctor
+def dcons : N -> DAL -> DAL := %ctor
+def dalRec : forall (C : DAL -> Type), C dnil -> (forall (p : N) (t : DAL), C t -> C (dcons p t)) -> forall (l : DAL), C l := %rec
+def DExL : Type := %type
+def dokL : DAL -> DExL := %ctor
+def derrL : DErr -> DExL := %ctor
+def dexlRec : forall (C : DExL -> Type), (forall (x : DAL), C (dokL x)) -> (forall (e : DErr), C (derrL e)) -> forall (x : DExL), C x := %rec
+
+# wr = yes for a write access.
+def dcheck : DEnv -> Bit -> N -> DExN := fun (e : DEnv) (wr : Bit) (a : N) =>
+  deRec (fun (x : DEnv) => DExN) (fun (vl pl : N) (t : N -> ODM) =>
+    pick DExN (xle vl a) (derrN (deFault dfVirt a))
+      (odmRec (fun (x : ODM) => DExN) (derrN (deFault dfUnmapped a))
+        (fun (m : DMap) => dmRec (fun (x : DMap) => DExN) (fun (p : N) (r w isRam : Bit) =>
+          pick DExN (notB (pick Bit wr w r)) (derrN (deFault dfPerm a))
+            (pick DExN (xle pl p) (derrN (deFault dfPhys a))
+              (pick DExN isRam (dokN p) (derrN (deDevice a))))) m)
+        (t a))) e
+
+def dresolve : DEnv -> Bit -> Nat -> N -> DExL := fun (e : DEnv) (wr : Bit) =>
+  natRec (fun (x : Nat) => N -> DExL) (fun (a : N) => dokL dnil)
+    (fun (n : Nat) (r : N -> DExL) (a : N) =>
+      dexnRec (fun (x : DExN) => DExL)
+        (fun (p : N) => dexlRec (fun (x : DExL) => DExL) (fun (ps : DAL) => dokL (dcons p ps)) (fun (er : DErr) => derrL er) (r (nadd a (n1 nz))))
+        (fun (er : DErr) => derrL er) (dcheck e wr a))
+
+def ddecode : X86Mem -> DAL -> N := fun (m : X86Mem) =>
+  dalRec (fun (x : DAL) => N) nz (fun (p : N) (t : DAL) (r : N) => nadd (lowK u8 (m p)) (shlK u8 r))
+def dencode : DAL -> X86Mem -> N -> X86Mem :=
+  dalRec (fun (x : DAL) => X86Mem -> N -> X86Mem) (fun (m : X86Mem) (v : N) => m)
+    (fun (p : N) (t : DAL) (r : X86Mem -> N -> X86Mem) (m : X86Mem) (v : N) => r (xupd m p (lowK u8 v)) (shrK u8 v))
+
+def DRes : Type := %type
+def drOk : N -> DRes := %ctor
+def drErr : DErr -> DRes := %ctor
+def DReply : Type := %type
+def dyRead : DRes -> DReply := %ctor
+def dyWritten : DReply := %ctor
+def dyWFault : DErr -> DReply := %ctor
+def dresRec : forall (C : DRes -> Type), (forall (v : N), C (drOk v)) -> (forall (e : DErr), C (drErr e)) -> forall (x : DRes), C x := %rec
+def dyRec : forall (C : DReply -> Type), (forall (r : DRes), C (dyRead r)) -> C dyWritten -> (forall (e : DErr), C (dyWFault e)) -> forall (x : DReply), C x := %rec
+def dRec0 : DReply -> N := dyRec (fun (x : DReply) => N) (dresRec (fun (x : DRes) => N) (fun (v : N) => v) (fun (e : DErr) => nz)) nz (fun (e : DErr) => nz)
+
+def DReq : Type := %type
+def dqRead : (N -> DEnv) -> N -> N -> Nat -> DReq := %ctor
+def dqWrite : (N -> DEnv) -> N -> N -> Nat -> N -> DReq := %ctor
+def dqRec : forall (C : DReq -> Type), (forall (env : N -> DEnv) (d a : N) (n : Nat), C (dqRead env d a n)) ->
+  (forall (env : N -> DEnv) (d a : N) (n : Nat) (v : N), C (dqWrite env d a n v)) -> forall (x : DReq), C x := %rec
+
+def DStep : Type := %type
+def dsMk : X86Mem -> DReply -> DStep := %ctor
+def dsRec : forall (C : DStep -> Type), (forall (m : X86Mem) (y : DReply), C (dsMk m y)) -> forall (x : DStep), C x := %rec
+def dsMem : DStep -> X86Mem := dsRec (fun (x : DStep) => X86Mem) (fun (m : X86Mem) (y : DReply) => m)
+def dsReply : DStep -> DReply := dsRec (fun (x : DStep) => DReply) (fun (m : X86Mem) (y : DReply) => y)
+
+def dstep : DReq -> X86Mem -> DStep := fun (q : DReq) (m : X86Mem) =>
+  dqRec (fun (x : DReq) => DStep)
+    (fun (env : N -> DEnv) (d a : N) (n : Nat) =>
+      dsMk m (dyRead (dexlRec (fun (x : DExL) => DRes) (fun (ps : DAL) => drOk (ddecode m ps)) (fun (er : DErr) => drErr er) (dresolve (env d) no n a))))
+    (fun (env : N -> DEnv) (d a : N) (n : Nat) (v : N) =>
+      dexlRec (fun (x : DExL) => DStep) (fun (ps : DAL) => dsMk (dencode ps m v) dyWritten) (fun (er : DErr) => dsMk m (dyWFault er)) (dresolve (env d) yes n a))
+    q
+
+# ServiceResidentDma's edge device: 2 virtual bytes at physical 0xfffff,
+# byte 0 readable and writable, byte 1 neither, physical limit 0x100001.
+def dF5 : N := n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))))))))))))))
+def dLim : N := n1 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))))
+def dEdge : DEnv := deMk (n0 (n1 nz)) dLim (fun (a : N) => odmSome ((fun (z : Bit) => dmMk (nadd dF5 a) z z yes) (neq a nz)))
+def dDevice : N -> DEnv := fun (d : N) => dEdge
+
+def dRam0 : X86Mem := fun (a : N) => nz
+def dW1 : DStep := dstep (dqWrite dDevice nz nz one (n0 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) dRam0
+theorem dma_write_ok : Eq DReply (dsReply dW1) dyWritten := eq_refl dyWritten
+def dyVal : DReply -> N := fun (y : DReply) => dRec0 y
+theorem dma_write_byte : Eq Nat (val (dsMem dW1 dF5)) (val (n0 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) := eq_refl (val (n0 (n1 (n0 (n1 (n1 (n0 (n1 nz))))))))
+theorem dma_cross_fault : Eq DReply (dsReply (dstep (dqWrite dDevice nz nz two nz) (dsMem dW1))) (dyWFault (deFault dfPerm (n1 nz))) :=
+  eq_refl (dyWFault (deFault dfPerm (n1 nz)))
+theorem dma_cross_none : Eq Nat (val (dsMem (dstep (dqWrite dDevice nz nz two nz) (dsMem dW1)) dF5)) (val (n0 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) := eq_refl (val (n0 (n1 (n0 (n1 (n1 (n0 (n1 nz))))))))
+theorem dma_read_back : Eq Nat (val (dyVal (dsReply (dstep (dqRead dDevice nz nz one) (dsMem dW1))))) (val (n0 (n1 (n0 (n1 (n1 (n0 (n1 nz)))))))) := eq_refl (val (n0 (n1 (n0 (n1 (n1 (n0 (n1 nz))))))))
+theorem dma_read_denied : Eq DReply (dsReply (dstep (dqRead dDevice nz (n1 nz) one) (dsMem dW1))) (dyRead (drErr (deFault dfPerm (n1 nz)))) :=
+  eq_refl (dyRead (drErr (deFault dfPerm (n1 nz))))
