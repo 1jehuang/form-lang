@@ -112,7 +112,7 @@ class LinkedBytes(unittest.TestCase):
             ('BindFrameLaw', 'BindFramesFlow', 'use_bkAccept v_role0 at_bkTable',
              'use_bkAccept v_role0 at_bkBytes', 'bkFrameLaw'),
             ('BindReportLaw', 'BindRoleFlow', 'eq v_c23 v_d24', 'eq v_c23 v_c23', 'bkReportLaw'),
-            ('BindLabelLaw', 'BindLabelsFlow', 'eq v_same24 (lit bvZero)',
+            ('BindLabelLaw', 'BindLookupFlow', 'eq v_same24 (lit bvZero)',
              'eq v_same24 v_same24', 'bkLabelLaw'),
             ('BindKeepLaw', 'BindRootsFlow', 'eq v_old3 v_ref0', 'eq v_old3 v_old3', 'bkKeepLaw'),
             ('BindNodesLaw', 'BindNodesFlow', 'eq v_x17 in_tag', 'eq v_x17 v_x17', 'bkNodeLaw'),
@@ -265,14 +265,14 @@ class LinkedBytes(unittest.TestCase):
             'ArchLaw_bkTheoremLaw', 'ArchLaw_bkDefinitionLaw'])
         challenge('bzStampCommit',
                   ('BindExports', 'if tag != kind goto bad', 'if tag != tag goto bad'),
-                  ('BindExportsFlow', 'eq v_tag4 in_kind', 'eq v_tag4 v_tag4'))
+                  ('BindPostedFlow', 'eq v_tag4 in_kind', 'eq v_tag4 v_tag4'))
         challenge('bkTheoremLaw',
                   ('BindExports', 'ty = load64 decl 8', 'ty = load64 decl 16'),
-                  ('BindExportsFlow', 'read64 v_decl0 (lit bvEight) (fun (v_ty2',
+                  ('BindPostedFlow', 'read64 v_decl0 (lit bvEight) (fun (v_ty2',
                    'read64 v_decl0 (lit bvSixteen) (fun (v_ty2'))
         challenge('bkDefinitionLaw',
                   ('BindExports', 'body = load64 decl 16', 'body = load64 decl 8'),
-                  ('BindExportsFlow', 'read64 v_decl0 (lit bvSixteen) (fun (v_body2',
+                  ('BindPostedFlow', 'read64 v_decl0 (lit bvSixteen) (fun (v_body2',
                    'read64 v_decl0 (lit bvEight) (fun (v_body2'))
 
     def test_consumer_implementation(self):
@@ -699,7 +699,7 @@ class LinkedBytes(unittest.TestCase):
             'ArchFlow_bmResult', 'ArchLaw_beLinear', 'ArchLaw_beFormat', 'ArchLaw_boPosition'])
         prices = ('BindMain', 'p = call bindNumber p parts', 'p = call bindNumber p n')
         challenge('ArchFlow_bmResult', prices)
-        challenge('beFormat', prices, ('BindMainFlow', 'use_bindNumber v_p13 v_parts8',
+        challenge('beFormat', prices, ('BindPrintFlow', 'use_bindNumber v_p13 v_parts8',
                                       'use_bindNumber v_p13 v_n7'))
         challenge('boPosition', ('BindPositioned', '=> get u a z', '=> get u a a'))
         challenge('beLinear', ('BindConsecutive', 'result u v last', 'result t v last'))
@@ -718,9 +718,9 @@ class LinkedBytes(unittest.TestCase):
             'ArchFlow_bkLookup_loop', 'ArchLaw_bkLabelLaw', 'ArchLaw_bhLive'])
         limit = ('BindLabels', 'if i >= bound goto bad', 'if n >= bound goto bad')
         challenge('ArchFlow_bkLookup_loop', limit)
-        challenge('bkLabelLaw', limit, ('BindLabelsFlow', 'lt v_i17 v_bound19', 'lt in_n v_bound19'))
+        challenge('bkLabelLaw', limit, ('BindLookupFlow', 'lt v_i17 v_bound19', 'lt in_n v_bound19'))
         challenge('bhcReport', ('BindLabels', 'store64 p count', 'store64 p stop'),
-                  ('BindLabelsFlow', 'write64 at_bklBound (lit bvZero) v_count31',
+                  ('BindLookupFlow', 'write64 at_bklBound (lit bvZero) v_count31',
                    'write64 at_bklBound (lit bvZero) in_stop'))
         challenge('bhSelect', ('BindSelection', 'table count layout rows i inside',
                                'table count layout rows n inside'))
@@ -789,7 +789,7 @@ class LinkedBytes(unittest.TestCase):
     def test_single_frame(self):
         # No second success observation: the stored fields and the source
         # replay are projections of one measured frame and the same job.
-        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+        challenge = self.admitted_binder(self.proof_order('BindClosed'), [
             'ArchLaw_buViews', 'ArchLaw_buJoined'])
         challenge('buStow', ('BindStowImage', 'request book i p k', 'request book i p p'))
         challenge('buObserve', ('BindEventImage', 'read mid t) run', 'read s t) run'))
@@ -804,7 +804,7 @@ class LinkedBytes(unittest.TestCase):
     def test_queue_footprint(self):
         # Even after re-pinning, neither a saved job, a byte observation
         # nor a later ledger state can be replaced by a different one.
-        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+        challenge = self.admitted_binder(self.proof_order('BindClosed'), [
             'ArchLaw_duProtect', 'ArchLaw_buJoined'])
         challenge('duNode', ('BindWatchNode', 'tag a b old s sel', 'tag b a old s sel'))
         challenge('duEdit', ('BindWatchEdit', 'miss a q x (s a)', 'miss a q x (s q)'))
@@ -971,6 +971,22 @@ class LinkedBytes(unittest.TestCase):
              'done (byAt V S lit rd t) a', 'byReceipt'),
             ('BindJobJudgment', 'BindJobJudgment', 'data table saved log size S',
              'data table source log size S', 'bvCollected')])
+
+    def test_stateful_finish(self):
+        # Retain two distinct nonzero proof results. Passing either the
+        # wrong argument or an earlier state must fail, even after re-pinning.
+        frames = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_dePlans', 'ArchLaw_bvCollected'])
+        frames('deFinishLaw', ('BindLastFinish', 'ha f a b g', 'ha a a b g'))
+        main = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchLaw_deReplay', 'ArchLaw_boPosition'])
+        main('deReplay', ('BindLastProof', 'spec claim x y path end', 'spec claim y x path end'))
+        main('deReplay', ('BindLastProof', 'gen engine schema outcome x g path',
+                                      'gen engine schema outcome g x path'))
+        main('deReplay', ('BindLastProof', 'shape pair more seal fail error line load',
+                                      'shape pair more seal fail line error load'))
+        main('boPosition', ('BindPositioned', 'resume a v b ran yes out', 'resume a v a ran yes out'))
+        main('boPosition', ('BindPositioned', 'resume t w u joined ok P', 'resume s w u joined ok P'))
 
     def test_entry_endpoints(self):
         # The same sector count must reach the comparison. Substituting
