@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-177 `law` proofs, including properties of **those same definitions**.
+178 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -966,8 +966,22 @@ review's batch guarantee then supplies the jobs held at program entry
 and a walk in which every eligible explicit submission has a receipt
 for its source at submission time. Private edits must preserve the queue
 and the protected heap. The [local contracts](../scripts/kernel/machine/BindBeforeIntent.form)
-are premises on service executions, not a count of the submissions made
-inside each opaque handler. `test_entry_endpoints` changes the actual
+are the interface between the outer command and its callees.
+
+[dqReady](../scripts/kernel/machine/BindWalkReady.form) specializes
+this same journey to the finite execution of lowering, proof groups and
+sector checks. [dqBoard](../scripts/kernel/machine/BindWalkBoard.form)
+recovers these three service contracts by simultaneous induction on the
+calls and jumps of the actual bodies. It uses the same submit and drain
+operations for the dynamic groups, joint proof and fixed catalog; the
+catalog uses the bounded line copier and its actual file-name buffer.
+It does not postulate an arbitrary queue walk for these procedures.
+The non-queue services and local edits must still preserve the protected
+state and queue, and the argument is conditional on successful runs,
+not termination or a claim that a fixed number of jobs is submitted.
+`test_entry_services` changes a submission in both code and plan, the
+drain guard, group, sector and joint operands, and the heap at review.
+`test_entry_endpoints` changes the actual
 program count, the argument and review states, the comparison operand,
 the point where a ticket is charged and the command's return state.
 `test_prior_submissions` rejects a different end state, a changed

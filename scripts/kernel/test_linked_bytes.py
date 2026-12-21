@@ -1094,6 +1094,28 @@ class LinkedBytes(unittest.TestCase):
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
+    def test_entry_services(self):
+        # Lowering, group scheduling and sectors are not abstract walks.
+        # Check a source-only change, then change the plan in lockstep.
+        trial = self.admitted_binder(self.proof_order('BindLower'), [
+            'ArchFlow_blrJob', 'ArchFlow_bindLower_next', 'ArchLaw_dqReady'])
+        source = ('BindLower', 'call bindSubmit source out 0', 'call bindSubmit source source 0')
+        trial('ArchFlow_blrJob', source)
+        trial('dqRelayStep', source,
+              ('BindLowerFlow', 'use_bindSubmit in_source v_out6', 'use_bindSubmit in_source in_source'))
+        # The existing outer lower theorem sees this change first.
+        trial('bcLower',
+              ('BindLower', 'ok = call bindDrain\nif ok != 1', 'ok = call bindDrain\nif ok != 0'),
+              ('BindLowerFlow', 'eq v_ok32 (lit 0x1)', 'eq v_ok32 (lit 0x0)'))
+        trial('dqIssueStep', ('BindGroupsFlow', 'use_bindSubmit in_file (lit 0x0) in_base',
+                              'use_bindSubmit in_file (lit 0x0) in_file'))
+        trial('dqBatchStep', ('BindGroupsFlow', 'eq v_result41 (lit 0x0)', 'eq v_result41 (lit 0x1)'))
+        trial('dqJointStep', ('BindJoinFlow', 'use_bindSubmit at_buFull', 'use_bindSubmit at_buRun'))
+        trial('dqSectorsStep', ('BindWalkSector', 'hn count (lit bvOne)', 'hn count (lit bvZero)'))
+        trial('dqBoard', ('BindWalkBoard', 'send name (lit bvZero) m', 'send name (lit bvZero) name'))
+        trial('dqReady', ('BindWalkReady', 'ready rd slots submit reap', 'ready get slots submit reap'))
+        trial('dqReady', ('BindWalkReady', 'priced q y s plus flush safe', 'priced q y initial plus flush safe'))
+
     def test_entry_endpoints(self):
         # The same sector count must reach the comparison. Substituting
         # the earlier price for the row count is a legal word operation.

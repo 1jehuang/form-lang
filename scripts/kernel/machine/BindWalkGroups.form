@@ -1,0 +1,74 @@
+import BindRouteGroupsSpec
+import BindRouteCuts
+
+def dqWalkGroupsWord1 : W64 := 0x1
+def dqWalkGroupsWord16 : W64 := 0x10
+def dqWalkGroupsWord2 : W64 := 0x2
+def dqWalkGroupsWord10000 : W64 := 0x2710
+def dqWalkGroupsWord40 : W64 := 0x28
+def dqWalkGroupsWord3 : W64 := 0x3
+def dqWalkGroupsWord48 : W64 := 0x30
+def dqWalkGroupsWord8 : W64 := 0x8
+
+# Follow both serial checks before the two guarded service calls.
+theorem dqGroupsStep : DQGroupsStep :=
+  fun (V S : Type1) (lit : W64 -> V)
+    (plus sat div : V -> V -> V) (less : V -> V -> Prop)
+    (rd get : S -> V -> V -> V) (wr put : S -> V -> V -> V -> S) (quiet : S -> S -> Prop)
+    (use_bqLast : DQCall1 V S)
+    (use_bnsFirst : DQCall0 V S)
+    (use_bphSubmit : DQCall1 V S)
+    (use_bqCheck : DQCall4 V S)
+    (use_bindDrain : DQCall0 V S)
+    (use_bstStable : DQCall0 V S)
+    (use_bindStatic : DQCall0 V S)
+    (use_bindJoin : DQCall2 V S)
+    (to_next : DQBlock7 V S)
+    (to_limit : DQBlock9 V S)
+    (to_submit : DQBlock8 V S)
+    (to_more : DQBlock8 V S) (edge : S -> S -> Prop)
+    (link : dqLink S quiet edge)
+    (first : dqCall0 V S (lit bvZero) edge use_bnsFirst)
+    (submit : dqCall1 V S (lit bvZero) edge use_bphSubmit)
+    (next : dqOk7 V S (lit bvZero) edge to_next) (ctx src : V) =>
+  let z := lit bvZero;
+  let one := lit dqWalkGroupsWord1;
+  let stop := bxReturn V S z;
+  let done := dqEnd V S z edge z;
+  let eq := bxBranch V S (BCIdent V);
+  let lt := bxBranch V S less;
+  let read := bxRead V S get src;
+  let last := fun (x : V) => bxUse V S (dqPrivate V S quiet (use_bqLast x));
+  let groups := fun (p t : V) => plus (div (plus p one) (lit dqWalkGroupsWord2))
+    (div (plus (sat t p) (lit dqWalkGroupsWord2)) (lit dqWalkGroupsWord3));
+  let jump := fun (p t : V) => to_next ctx src p t (groups p t) one z;
+  let send := fun (p t : V) => bxUse V S (use_bphSubmit one)
+    (fun (x : V) => eq x z stop (jump p t));
+  let start := fun (p t : V) => bxUse V S use_bnsFirst
+    (fun (x : V) => eq x z stop (send p t));
+  let totalCheck := fun (p t b n : V) => eq b n (start p t) stop;
+  let totalRead := fun (p t b : V) => read (lit dqWalkGroupsWord40) (totalCheck p t b);
+  let totalLast := fun (p t : V) => last t (totalRead p t);
+  let paidCheck := fun (p t a n : V) => eq a n (totalLast p t) stop;
+  let paidRead := fun (p t a : V) => read (lit dqWalkGroupsWord16) (paidCheck p t a);
+  let paidLast := fun (p t : V) => last p (paidRead p t);
+  let entry := fun (p t : V) => eq p z stop (lt p t (lt t (lit dqWalkGroupsWord10000) (paidLast p t) stop) stop);
+  let load := dqRead V S z edge get src;
+  let fork := dqFork V S z edge;
+  let privateCall := dqQuiet V S z edge quiet link;
+  load (lit dqWalkGroupsWord8) (fun (p : V) => read (lit dqWalkGroupsWord48) (entry p)) (fun (p : V) =>
+    load (lit dqWalkGroupsWord48) (entry p) (fun (t : V) =>
+      fork (BCIdent V) p z stop (lt p t (lt t (lit dqWalkGroupsWord10000) (paidLast p t) stop) stop) done
+        (fork less p t (lt t (lit dqWalkGroupsWord10000) (paidLast p t) stop) stop
+          (fork less t (lit dqWalkGroupsWord10000) (paidLast p t) stop
+            (privateCall (use_bqLast p) (paidRead p t) (fun (a : V) =>
+              load (lit dqWalkGroupsWord16) (paidCheck p t a) (fun (m : V) =>
+                fork (BCIdent V) a m (totalLast p t) stop
+                  (privateCall (use_bqLast t) (totalRead p t) (fun (b : V) =>
+                    load (lit dqWalkGroupsWord40) (totalCheck p t b) (fun (n : V) =>
+                      fork (BCIdent V) b n (start p t) stop
+                        (dqCheck V S z edge use_bnsFirst first (fun (x : V) => send p t)
+                          (fun (x : V) (hx : BCDiff V x z) =>
+                            dqCheck V S z edge (use_bphSubmit one) (submit one)
+                              (fun (y : V) => jump p t) (fun (y : V) (hy : BCDiff V y z) =>
+                                next ctx src p t (groups p t) one z))) done))) done))) done) done)))
