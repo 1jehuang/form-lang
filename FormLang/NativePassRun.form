@@ -118,3 +118,39 @@ theorem terminal (table : Nat) (s : MSt) (flag : Eq Nat (sregs s nTwelve) zero) 
             (npp_rs (sbasic (li nEleven table)) (sbasic (isub nTen nc26 nEleven)) (nprTE s) (EndAt table inil s)
               (npp_rb (li nEleven table) (nprTE s) (fun (m : MSt) => Runs (sbasic (isub nTen nc26 nEleven)) m (EndAt table inil s))
                 (npp_rb (isub nTen nc26 nEleven) (execB (li nEleven table) (nprTE s)) (EndAt table inil s) (npr_t_end table s flag))))))))
+
+# Lean assemble_length / encode_length and At_append (split direction).
+def nprEL : Instr -> Prop := fun (i : Instr) => Eq Nat (fsLen (kaEnc i)) four
+theorem npr_enc_len (i : Instr) : nprEL i :=
+  instrInd nprEL
+    (basicInd (fun (b : Basic) => nprEL (ib b)) (fun (rd n : Nat) => eq_refl four) (fun (rd a b : Nat) => eq_refl four) (fun (rd a b : Nat) => eq_refl four)
+      (fun (rd a : Nat) => eq_refl four) (fun (a r : Nat) => eq_refl four) (eq_refl four) (fun (k : SW) (rd a : Nat) => eq_refl four) (fun (k : SW) (a r : Nat) => eq_refl four))
+    (fun (r : Nat) (d : Int) => eq_refl four) (fun (d : Int) => eq_refl four) i
+def nprAL : IList -> Prop := fun (C : IList) => Eq Nat (fsLen (kaAsm C)) (mul four (ilen C))
+theorem assemble_length : forall (C : IList), nprAL C :=
+  ilistInd nprAL (eq_refl zero) (fun (i : Instr) (t : IList) (ih : nprAL t) =>
+    @eq_trans Nat (fsLen (kaApp (kaEnc i) (kaAsm t))) (add (fsLen (kaEnc i)) (fsLen (kaAsm t))) (mul four (succ (ilen t))) (fm_len_app (kaEnc i) (kaAsm t))
+      (@eq_trans Nat (add (fsLen (kaEnc i)) (fsLen (kaAsm t))) (add four (mul four (ilen t))) (mul four (succ (ilen t)))
+        (add_eq2 (fsLen (kaEnc i)) four (fsLen (kaAsm t)) (mul four (ilen t)) (npr_enc_len i) ih) (add_comm four (mul four (ilen t)))))
+def FmAtSpl : NList -> Prop := fun (xs : NList) => forall (m : Nat -> Nat) (a : Nat) (ys : NList), fmAt m a (kaApp xs ys) -> And (fmAt m a xs) (fmAt m (add a (fsLen xs)) ys)
+theorem fm_at_split : forall (xs : NList), FmAtSpl xs :=
+  fsNInd FmAtSpl (fun (m : Nat -> Nat) (a : Nat) (ys : NList) (h : fmAt m a ys) => @and_intro Truth (fmAt m a ys) truth h)
+    (fun (x : Nat) (t : NList) (ih : FmAtSpl t) (m : Nat -> Nat) (a : Nat) (ys : NList) (h : And (Eq Nat (m a) x) (fmAt m (succ a) (kaApp t ys))) =>
+      h (And (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys)) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) (kaApp t ys)) =>
+        ih m (succ a) ys h2 (And (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys)) (fun (l : fmAt m (succ a) t) (r : fmAt m (add (succ a) (fsLen t)) ys) =>
+          @and_intro (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys) (@and_intro (Eq Nat (m a) x) (fmAt m (succ a) t) h1 l)
+            (fm_at_shift m (add (succ a) (fsLen t)) (add a (succ (fsLen t))) ys (succ_add (fsLen t) a) r))))
+# Runs for while loops.
+theorem npr_rwz (r : Nat) (b : Stmt) (s : MSt) (Q : MSt -> Prop) (hz : Eq Nat (sregs s r) zero) (q : Q s) : Runs (swhile r b) s Q :=
+  @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) s st2 c) (Q st2))) s
+    (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) s s c) (Q s)) brC (@and_intro (Eval (swhile r b) s s brC) (Q s) (@eval_w_z r b s hz) q))
+theorem npr_rwnz (r : Nat) (b : Stmt) (s : MSt) (Q : MSt -> Prop) (hz : Not (Eq Nat (sregs s r) zero)) (h : Runs b s (fun (v : MSt) => Runs (swhile r b) v Q)) : Runs (swhile r b) s Q :=
+  h (Runs (swhile r b) s Q) (fun (v : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval b s v c) (Runs (swhile r b) v Q))) =>
+    x (Runs (swhile r b) s Q) (fun (c1 : Cost) (y : And (Eval b s v c1) (Runs (swhile r b) v Q)) =>
+      y (Runs (swhile r b) s Q) (fun (e1 : Eval b s v c1) (rw : Runs (swhile r b) v Q) =>
+        rw (Runs (swhile r b) s Q) (fun (t : MSt) (x2 : Ex Cost (fun (c : Cost) => And (Eval (swhile r b) v t c) (Q t))) =>
+          x2 (Runs (swhile r b) s Q) (fun (c2 : Cost) (y2 : And (Eval (swhile r b) v t c2) (Q t)) =>
+            y2 (Runs (swhile r b) s Q) (fun (e2 : Eval (swhile r b) v t c2) (q : Q t) =>
+              @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) s st2 c) (Q st2))) t
+                (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) s t c) (Q t)) (costAdd (costAdd (costAdd brC c1) brC) c2)
+                  (@and_intro (Eval (swhile r b) s t (costAdd (costAdd (costAdd brC c1) brC) c2)) (Q t) (@eval_w_nz r b s v t c1 c2 hz e1 e2) q))))))))
