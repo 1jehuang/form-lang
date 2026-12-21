@@ -743,11 +743,16 @@ GATES = [
      # The source register reads one, not zero.
      'theorem rs_e7 (j : Tenant) (x : XSt) (h : RCallJ j x) : Eq Nat (rsR x zero)', 'theorem rs_e7 (j : Tenant) (x : XSt) (h : RCallJ j x) : Eq Nat (rsR x one)',
      'rs_e7'),
-    ('NatKImage',
-     ['ki_w4', 'ki_de_sw', 'ki_de_int', 'ki_de', 'ki_cong4', 'ki_w4at', 'ki_addr', 'ki_fw_load', 'fetchW_load', 'stepsF_ext', 'execution', 'ki_lt_irr', 'ki_beq_self', 'ki_ne', 'ki_low', 'ki_ovr_at', 'ki_valid', 'history_iff', 'capstone'],
+    ('NatKLoad',
+     ['ki_w4', 'ki_de_sw', 'ki_de_int', 'ki_de', 'ki_cong4', 'ki_w4at', 'ki_addr', 'ki_fw_load', 'fetchW_load', 'stepsF_ext', 'execution', 'ki_lt_irr', 'ki_beq_self', 'ki_ne', 'ki_low', 'ki_ovr_at', 'ki_valid'],
      # Record stride 4 becomes 3.
      '(kiDec m (add b (mul four k)))', '(kiDec m (add b (mul three k)))',
      'ki_fw_load'),
+    ('NatKImage',
+     ['history_iff', 'capstone'],
+     # and_intro builds R = L where KiCap needs L = R.
+     '@and_intro (Eq (List KOb) L R) (Eq (List Cost) (map KOb Cost (snd Nat Cost) L)', '@and_intro (Eq (List KOb) R L) (Eq (List Cost) (map KOb Cost (snd Nat Cost) L)',
+     'capstone'),
     ('X64DispatchDecoded',
      ['disp_decoded'],
      # The decoded bytes are empty.
@@ -1213,6 +1218,41 @@ GATES = [
      # Mutant at s1_after_copy.
      'def S1Fin : Nat -> Stmt -> MSt -> Prop := fun (OUT : Nat) (s : Stmt) (m : MSt) => fmAt (smem m) OUT (kaAsm (compile s))', 'def S1Fin : Nat -> Stmt -> MSt -> Prop := fun (OUT : Nat) (s : Stmt) (m : MSt) => fmAt (smem m) (succ OUT) (kaAsm (compile s))',
      's1_after_copy'),
+    ('S1Cursors',
+     ['s1_mul3_mono', 's1_sz_pos', 's1_wt_pos', 's1_work_length', 's1_cursors', 's1_ex_cursors'],
+     # Mutant at s1_wt_pos.
+     'theorem s1_wt_pos : forall (it : S1Item), Le one (s1Wt it) :=\n  s1ItemInd (fun (it : S1Item) => Le one (s1Wt it)) (fun (a : Nat) (s : Stmt) => s1_sz_pos s) (fun (a b : Nat) => le_refl one)', 'theorem s1_wt_pos : forall (it : S1Item), Le two (s1Wt it) :=\n  s1ItemInd (fun (it : S1Item) => Le two (s1Wt it)) (fun (a : Nat) (s : Stmt) => s1_sz_pos s) (fun (a b : Nat) => le_refl two)',
+     's1_wt_pos'),
+    ('S1ResCur',
+     ['s1_ser_pos1', 's1_pending', 's1_lt_mono5', 's1_scan_cursors', 's1_lt_add', 's1_cur_at', 's1_cc5', 's1_copy_cursors', 's1_ex_pending', 's1_ex_lt_add', 's1_pow2_up', 's1_pow2_mono', 's1_lean_bounds', 's1_scan_cursors_lean'],
+     # Mutant at s1_scan_cursors.
+     '(s1_lt_mono5 E W (sregs st three) one l3E decide hw)', '(s1_lt_mono5 E W (sregs st three) six l3E decide hw)',
+     's1_scan_cursors'),
+    ('FrontSpanGuard',
+     ['fg_cmp', 'fg_guard_spec', 'fg_guard_accept', 'fg_ne_of', 'fg_ne_len', 'fg_ne_app', 'fg_guard_reject_ne', 'fg_guard_reject_suffix', 'fg_checked_accept', 'fg_ext_mk', 'fg_tmpl_ne', 'fg_token_extends', 'fg_tokens_extend', 'fg_tne_of', 'fg_stream', 'fg_end_split', 'fg_reject_tail', 'fg_checked_reject_suffix', 'fg_ex_guard'],
+     'def fgCompare : Stmt := sseq (sbasic (isub fgR23 one fgR21))',
+     'def fgCompare : Stmt := sseq (sbasic (isub fgR23 two fgR21))',
+     'fg_guard_spec'),
+    ('S1Layout',
+     ['s1_pow2_add', 's1_le_ac', 's1_q4_mul', 's1_mul_le', 's1_asm_len', 's1_lay6', 's1_pk', 's1_one_le_pow2', 's1_lay6_lean', 's1_scale_fits', 's1_layout', 's1_ex_layout_arith'],
+     # Mutant at s1_scale_fits.
+     '(s1_pow2_mono (succ (add s1E17 (add w8 five))) w64 decide)', '(s1_pow2_mono (succ (add s1E17 (add w8 five))) w16 decide)',
+     's1_scale_fits'),
+    ('S1Words',
+     ['s1_tru', 's1_small', 's1_ws_app', 's1_ws_zeros', 's1_ws1', 's1_ws2', 's1_ws_tmpl', 's1_ws_pick', 's1_stream_cons', 's1_streamed_words', 's1_ws_mem', 's1_serialized_words_b', 's1_serialized_words', 's1_serialized_words_mem', 's1_bytes_of_mem', 's1_fits_of_parse', 's1_ex_words', 's1_ex_stream'],
+     # Mutant at s1_ws_tmpl.
+     '(s1_ws2 W hW zero four decide decide)', '(s1_ws2 W hW zero three decide decide)',
+     's1_ws_tmpl'),
+    ('FrontPipeline',
+     ['fp_main_exit', 'fp_j_exit', 'fp_main_loop', 'fp_after_copy', 'fp_after_scan', 'fp_stage1_with_length', 'fp_ne', 'fp_at_upd', 'fp_upd_same', 'fp_load_at', 'fp_record', 'fp_pipeline_with_length', 'fp_reject_suffix', 'fp_pipeline_correct', 'fp_bin', 'fp_runs_bin', 'fp_prefix_agreement', 'fp_reject_trailing', 'fp_ex_trailing'],
+     # Mutant at fp_record.
+     'def fpRecordLen : Nat -> Stmt := fun (lenw : Nat) => sseq (sbasic (li five lenw)) (sbasic (st five fmNine))', 'def fpRecordLen : Nat -> Stmt := fun (lenw : Nat) => sseq (sbasic (li five lenw)) (sbasic (st five five))',
+     'fp_record'),
+    ('S1Image',
+     ['s1_s7_s5', 's1_ws_split', 's1_wsa', 's1_len_l', 's1_len_r', 's1_off1', 's1_compiled_words', 's1_small7', 's1_off_lean', 's1_image_words', 's1_image_words_mem', 's1_ex_image'],
+     # Mutant at s1_compiled_words.
+     '(h7 one decide)', '(h7 eight decide)',
+     's1_compiled_words'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
