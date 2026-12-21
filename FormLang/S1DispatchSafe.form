@@ -1,0 +1,196 @@
+# Port of FormLang/Stage2/DispatchSafe.lean (cSeq_safe, cComp_safe): one
+# serialized compilation task on the Stage 1 worklist runs under the
+# structural safety semantics FslRun given the source, output and stack
+# bounds. Block obligations are generic in W and E (instantiated at fslW and
+# fslEnd). The output bound is stated as 4 * ilen (compile p), which Lean
+# rewrites its assemble length to (assemble_length) before use.
+# Instances: s1_ex_cseq_safe and s1_ex_ccomp_safe. No axioms.
+import S1ControlSafe
+
+# cSeq_safe (Lean).
+def s1dsP0 : Stmt := s1sq (s1li five one) (s1add one s1R11 five)
+def s1dsR : Stmt := s1sq (s1Push zero one one) (s1sq (s1li five one) (s1sq (s1add s1R14 s1R11 five) (s1Push zero s1R14 s1R14)))
+theorem s1ds_seq_split : Eq Stmt s1CSeq (s1sq s1dsP0 (s1sq s1Scan s1dsR)) := eq_refl s1CSeq
+theorem s1ds_p0 (W E : Nat) (hw : Lt (add E five) W) (x : MSt) (h : Le (add (sregs x s1R11) one) E) : fslOKg W E s1dsP0 x :=
+  s1ssI truth (s1ss_lw W E hw (add (sregs x s1R11) one) h)
+theorem s1ds_rest (W E : Nat) (hw : Lt (add E five) W) (x : MSt) (lo8 : Le fslLo (sregs x eight)) (h8 : Le (add (sregs x eight) six) E)
+    (h11 : Le (add (sregs x s1R11) one) E) : fslOKg W E s1dsR x :=
+  s1ssI (s1ct_push W E hw zero one one x lo8 (s1ct_le E (sregs x eight) three six decide h8))
+  (s1ssI truth (s1ssI (s1ss_lw W E hw (add (sregs x s1R11) one) h11)
+    (s1ct_push W E hw zero s1R14 s1R14 (fmRun (s1sq (s1li five one) (s1add s1R14 s1R11 five)) (fmRun (s1Push zero one one) x)) (s1ct_lo (sregs x eight) three lo8) h8)))
+theorem s1ds_p1 (x : MSt) (P : Nat -> Prop) (h : P (add (sregs x s1R11) one)) : P (sregs (fmRun s1dsP0 x) one) :=
+  @eq_subst Nat (add (sregs x s1R11) one) (sregs (fmRun s1dsP0 x) one) P (eq_refl (add (sregs x s1R11) one)) h
+theorem s1ds_p8 (x : MSt) (P : Nat -> Prop) (h : P (sregs x eight)) : P (sregs (fmRun s1dsP0 x) eight) := @eq_subst Nat (sregs x eight) (sregs (fmRun s1dsP0 x) eight) P (eq_refl (sregs x eight)) h
+theorem s1ds_p11 (x : MSt) (P : Nat -> Prop) (h : P (sregs x s1R11)) : P (sregs (fmRun s1dsP0 x) s1R11) := @eq_subst Nat (sregs x s1R11) (sregs (fmRun s1dsP0 x) s1R11) P (eq_refl (sregs x s1R11)) h
+theorem s1ds_pm (x : MSt) (P : Heap -> Prop) (h : P (smem x)) : P (smem (fmRun s1dsP0 x)) := @eq_subst Heap (smem x) (smem (fmRun s1dsP0 x)) P (eq_refl (smem x)) h
+theorem s1ds_room (E p : Nat) (A B : NList) (K : Le (add p (succ (fsLen (kaApp A B)))) E) : Le (add (add p one) (fsLen A)) E :=
+  le_trans (add (add p one) (fsLen A)) (add (add p one) (fsLen (kaApp A B))) E
+    (add_le_add_l (fsLen A) (fsLen (kaApp A B)) (add p one) (@eq_subst Nat (add (fsLen A) (fsLen B)) (fsLen (kaApp A B)) (fun (z : Nat) => Le (fsLen A) z) (@eq_symm Nat (fsLen (kaApp A B)) (add (fsLen A) (fsLen B)) (fm_len_app A B)) (le_add_r (fsLen A) (fsLen B))))
+    (s1cs_sh E p (fsLen (kaApp A B)) K)
+theorem s1_cseq_safe (a b : Stmt) (x : MSt) (input : fmAt (smem x) (sregs x s1R11) (fsSer (sseq a b)))
+    (room : Le (add (sregs x s1R11) (fsLen (fsSer (sseq a b)))) fslEnd) (stack : Le (add (sregs x eight) fmNine) fslEnd)
+    (size : Le (ilen (compile (sseq a b))) fslEnd) (srcBase : Le fslLo (sregs x s1R11)) (spBase : Le fslLo (sregs x eight)) :
+    Ex MSt (fun (t : MSt) => FslRun s1CSeq x t) :=
+  (fun (h11 : Le (add (sregs x s1R11) one) fslEnd) (sa : Le (ilen (compile a)) fslEnd)
+       (spl : And (fmAt (smem x) (succ (sregs x s1R11)) (fsSer a)) (fmAt (smem x) (add (succ (sregs x s1R11)) (fsLen (fsSer a))) (fsSer b))) =>
+  (s1_scan_safe a (fmRun s1dsP0 x)
+     (s1ds_pm x (fun (m : Heap) => fmAt m (sregs (fmRun s1dsP0 x) one) (fsSer a)) (s1ds_p1 x (fun (z : Nat) => fmAt (smem x) z (fsSer a))
+       (@and_left (fmAt (smem x) (succ (sregs x s1R11)) (fsSer a)) (fmAt (smem x) (add (succ (sregs x s1R11)) (fsLen (fsSer a))) (fsSer b)) spl)))
+     (s1ds_p1 x (fun (z : Nat) => Le (add z (fsLen (fsSer a))) fslEnd) (s1ds_room fslEnd (sregs x s1R11) (fsSer a) (fsSer b) room))
+     sa
+     (s1ds_p1 x (fun (z : Nat) => Le fslLo z) (s1ct_lo (sregs x s1R11) one srcBase)))
+    (Ex MSt (fun (t : MSt) => FslRun s1CSeq x t))
+    (fun (u : MSt) (sc : And (FslRun s1Scan (fmRun s1dsP0 x) u) (S1SSPost (fmRun s1dsP0 x) a u)) =>
+      (fun (post : S1SSPost (fmRun s1dsP0 x) a u) =>
+      @ex_intro MSt (fun (t : MSt) => FslRun s1CSeq x t) (fmRun s1dsR u)
+        (@fsl_seq s1dsP0 (s1sq s1Scan s1dsR) x (fmRun s1dsP0 x) (fmRun s1dsR u)
+          (fsl_run_lf s1dsP0 s1Yes x (s1ds_p0 fslW fslEnd s1ss_bounds x h11))
+          (@fsl_seq s1Scan s1dsR (fmRun s1dsP0 x) u (fmRun s1dsR u) (@and_left (FslRun s1Scan (fmRun s1dsP0 x) u) (S1SSPost (fmRun s1dsP0 x) a u) sc)
+            (fsl_run_lf s1dsR s1Yes u (s1ds_rest fslW fslEnd s1ss_bounds u
+              (s1ct_keep (fmRun s1dsP0 x) u a post eight decide (fun (z : Nat) => Le fslLo z) (s1ds_p8 x (fun (z : Nat) => Le fslLo z) spBase))
+              (s1ct_keep (fmRun s1dsP0 x) u a post eight decide (fun (z : Nat) => Le (add z six) fslEnd) (s1ds_p8 x (fun (z : Nat) => Le (add z six) fslEnd) (s1ct_le fslEnd (sregs x eight) six fmNine decide stack)))
+              (s1ct_keep (fmRun s1dsP0 x) u a post s1R11 decide (fun (z : Nat) => Le (add z one) fslEnd) (s1ds_p11 x (fun (z : Nat) => Le (add z one) fslEnd) h11)))))))
+      (@and_right (FslRun s1Scan (fmRun s1dsP0 x) u) (S1SSPost (fmRun s1dsP0 x) a u) sc)))
+  (s1cs_m fslEnd (sregs x s1R11) one (succ (fsLen (kaApp (fsSer a) (fsSer b)))) (le_add_l (fsLen (kaApp (fsSer a) (fsSer b))) one) room)
+  (le_trans (ilen (compile a)) (add (ilen (compile a)) (ilen (compile b))) fslEnd (le_add_r (ilen (compile a)) (ilen (compile b)))
+    (@eq_subst Nat (ilen (compile (sseq a b))) (add (ilen (compile a)) (ilen (compile b))) (fun (z : Nat) => Le z fslEnd) (ilen_app (compile b) (compile a)) size))
+  (s1ct_ats (fsSer a) (smem x) (succ (sregs x s1R11)) (fsSer b)
+    (@and_right (Eq Nat (smem x (sregs x s1R11)) one) (fmAt (smem x) (succ (sregs x s1R11)) (kaApp (fsSer a) (fsSer b))) input))
+
+# cComp_safe (Lean). The tag load and countdown touch only registers 4 and 5.
+def s1dsT6 : Stmt := sifz four s1CWhile s1CAsm
+def s1dsT4 : Stmt := sifz four s1CIfz (s1sq (s1sub four four five) s1dsT6)
+def s1dsT2 : Stmt := sifz four s1CSeq (s1sq (s1sub four four five) s1dsT4)
+def s1dsT0 : Stmt := sifz four s1CBasic (s1sq (s1li five one) (s1sq (s1sub four four five) s1dsT2))
+theorem s1ds_comp_split : Eq Stmt s1CComp (s1sq (s1ld four s1R11) s1dsT0) := eq_refl s1CComp
+def s1dsU : MSt -> MSt := fun (x : MSt) => fmRun (s1ld four s1R11) x
+def s1dsV : MSt -> MSt := fun (x : MSt) => fmRun (s1sub four four five) (fmRun (s1li five one) (s1dsU x))
+def s1dsW : MSt -> MSt := fun (x : MSt) => fmRun (s1sub four four five) (s1dsV x)
+def s1dsY : MSt -> MSt := fun (x : MSt) => fmRun (s1sub four four five) (s1dsW x)
+def s1dsTag : MSt -> Nat := fun (x : MSt) => smem x (sregs x s1R11)
+theorem s1ds_nz (n : Nat) (st : MSt) (e : Eq Nat (sregs st four) (succ n)) : Not (Eq Nat (sregs st four) zero) :=
+  fun (h : Eq Nat (sregs st four) zero) => nat_succ_ne_zero n (@eq_trans Nat (succ n) (sregs st four) zero (@eq_symm Nat (sregs st four) (succ n) e) h)
+theorem s1ds_tu (x : MSt) (k : Nat) (e : Eq Nat (s1dsTag x) k) : Eq Nat (sregs (s1dsU x) four) k := e
+theorem s1ds_tv (x : MSt) (k : Nat) (e : Eq Nat (s1dsTag x) k) : Eq Nat (sregs (s1dsV x) four) (natSub k one) :=
+  @eq_congr Nat Nat (s1dsTag x) k (fun (z : Nat) => natSub z one) e
+theorem s1ds_tw (x : MSt) (k : Nat) (e : Eq Nat (s1dsTag x) k) : Eq Nat (sregs (s1dsW x) four) (natSub (natSub k one) one) :=
+  @eq_congr Nat Nat (s1dsTag x) k (fun (z : Nat) => natSub (natSub z one) one) e
+theorem s1ds_ty (x : MSt) (k : Nat) (e : Eq Nat (s1dsTag x) k) : Eq Nat (sregs (s1dsY x) four) (natSub (natSub (natSub k one) one) one) :=
+  @eq_congr Nat Nat (s1dsTag x) k (fun (z : Nat) => natSub (natSub (natSub z one) one) one) e
+# Entering each case from the loaded state.
+theorem s1ds_e0 (x t : MSt) (hld : And (Le fslLo (sregs x s1R11)) (Lt (sregs x s1R11) fslEnd)) (h : FslRun s1dsT0 (s1dsU x) t) : FslRun s1CComp x t :=
+  @fsl_seq (s1ld four s1R11) s1dsT0 x (s1dsU x) t (fsl_basic (ld four s1R11) x hld) h
+theorem s1ds_e1 (x t : MSt) (nz : Not (Eq Nat (sregs (s1dsU x) four) zero)) (h : FslRun s1dsT2 (s1dsV x) t) : FslRun s1dsT0 (s1dsU x) t :=
+  @fsl_ifz_nz four s1CBasic (s1sq (s1li five one) (s1sq (s1sub four four five) s1dsT2)) (s1dsU x) t nz
+    (@fsl_seq (s1li five one) (s1sq (s1sub four four five) s1dsT2) (s1dsU x) (fmRun (s1li five one) (s1dsU x)) t (fsl_basic (li five one) (s1dsU x) truth)
+      (@fsl_seq (s1sub four four five) s1dsT2 (fmRun (s1li five one) (s1dsU x)) (s1dsV x) t (fsl_basic (isub four four five) (fmRun (s1li five one) (s1dsU x)) truth) h))
+theorem s1ds_e2 (x t : MSt) (nz : Not (Eq Nat (sregs (s1dsV x) four) zero)) (h : FslRun s1dsT4 (s1dsW x) t) : FslRun s1dsT2 (s1dsV x) t :=
+  @fsl_ifz_nz four s1CSeq (s1sq (s1sub four four five) s1dsT4) (s1dsV x) t nz
+    (@fsl_seq (s1sub four four five) s1dsT4 (s1dsV x) (s1dsW x) t (fsl_basic (isub four four five) (s1dsV x) truth) h)
+theorem s1ds_e3 (x t : MSt) (nz : Not (Eq Nat (sregs (s1dsW x) four) zero)) (h : FslRun s1dsT6 (s1dsY x) t) : FslRun s1dsT4 (s1dsW x) t :=
+  @fsl_ifz_nz four s1CIfz (s1sq (s1sub four four five) s1dsT6) (s1dsW x) t nz
+    (@fsl_seq (s1sub four four five) s1dsT6 (s1dsW x) (s1dsY x) t (fsl_basic (isub four four five) (s1dsW x) truth) h)
+# Registers 11, 9, 8 and memory are unchanged by the tag load and countdown.
+theorem s1ds_kU11 (x : MSt) (P : Nat -> Prop) (h : P (sregs x s1R11)) : P (sregs (s1dsU x) s1R11) := @eq_subst Nat (sregs x s1R11) (sregs (s1dsU x) s1R11) P (eq_refl (sregs x s1R11)) h
+theorem s1ds_kU9 (x : MSt) (P : Nat -> Prop) (h : P (sregs x fmNine)) : P (sregs (s1dsU x) fmNine) := @eq_subst Nat (sregs x fmNine) (sregs (s1dsU x) fmNine) P (eq_refl (sregs x fmNine)) h
+theorem s1ds_kU8 (x : MSt) (P : Nat -> Prop) (h : P (sregs x eight)) : P (sregs (s1dsU x) eight) := @eq_subst Nat (sregs x eight) (sregs (s1dsU x) eight) P (eq_refl (sregs x eight)) h
+theorem s1ds_kUm (x : MSt) (P : Heap -> Prop) (h : P (smem x)) : P (smem (s1dsU x)) := @eq_subst Heap (smem x) (smem (s1dsU x)) P (eq_refl (smem x)) h
+theorem s1ds_kV11 (x : MSt) (P : Nat -> Prop) (h : P (sregs x s1R11)) : P (sregs (s1dsV x) s1R11) := @eq_subst Nat (sregs x s1R11) (sregs (s1dsV x) s1R11) P (eq_refl (sregs x s1R11)) h
+theorem s1ds_kV9 (x : MSt) (P : Nat -> Prop) (h : P (sregs x fmNine)) : P (sregs (s1dsV x) fmNine) := @eq_subst Nat (sregs x fmNine) (sregs (s1dsV x) fmNine) P (eq_refl (sregs x fmNine)) h
+theorem s1ds_kV8 (x : MSt) (P : Nat -> Prop) (h : P (sregs x eight)) : P (sregs (s1dsV x) eight) := @eq_subst Nat (sregs x eight) (sregs (s1dsV x) eight) P (eq_refl (sregs x eight)) h
+theorem s1ds_kVm (x : MSt) (P : Heap -> Prop) (h : P (smem x)) : P (smem (s1dsV x)) := @eq_subst Heap (smem x) (smem (s1dsV x)) P (eq_refl (smem x)) h
+theorem s1ds_kW11 (x : MSt) (P : Nat -> Prop) (h : P (sregs x s1R11)) : P (sregs (s1dsW x) s1R11) := @eq_subst Nat (sregs x s1R11) (sregs (s1dsW x) s1R11) P (eq_refl (sregs x s1R11)) h
+theorem s1ds_kW9 (x : MSt) (P : Nat -> Prop) (h : P (sregs x fmNine)) : P (sregs (s1dsW x) fmNine) := @eq_subst Nat (sregs x fmNine) (sregs (s1dsW x) fmNine) P (eq_refl (sregs x fmNine)) h
+theorem s1ds_kW8 (x : MSt) (P : Nat -> Prop) (h : P (sregs x eight)) : P (sregs (s1dsW x) eight) := @eq_subst Nat (sregs x eight) (sregs (s1dsW x) eight) P (eq_refl (sregs x eight)) h
+theorem s1ds_kWm (x : MSt) (P : Heap -> Prop) (h : P (smem x)) : P (smem (s1dsW x)) := @eq_subst Heap (smem x) (smem (s1dsW x)) P (eq_refl (smem x)) h
+theorem s1ds_kY11 (x : MSt) (P : Nat -> Prop) (h : P (sregs x s1R11)) : P (sregs (s1dsY x) s1R11) := @eq_subst Nat (sregs x s1R11) (sregs (s1dsY x) s1R11) P (eq_refl (sregs x s1R11)) h
+theorem s1ds_kY9 (x : MSt) (P : Nat -> Prop) (h : P (sregs x fmNine)) : P (sregs (s1dsY x) fmNine) := @eq_subst Nat (sregs x fmNine) (sregs (s1dsY x) fmNine) P (eq_refl (sregs x fmNine)) h
+theorem s1ds_kY8 (x : MSt) (P : Nat -> Prop) (h : P (sregs x eight)) : P (sregs (s1dsY x) eight) := @eq_subst Nat (sregs x eight) (sregs (s1dsY x) eight) P (eq_refl (sregs x eight)) h
+theorem s1ds_kYm (x : MSt) (P : Heap -> Prop) (h : P (smem x)) : P (smem (s1dsY x)) := @eq_subst Heap (smem x) (smem (s1dsY x)) P (eq_refl (smem x)) h
+def S1DSQ : Stmt -> Prop := fun (p : Stmt) => forall (x : MSt), fmAt (smem x) (sregs x s1R11) (fsSer p) ->
+  Le (add (sregs x s1R11) (fsLen (fsSer p))) fslEnd -> Le (add (sregs x fmNine) (mul four (ilen (compile p)))) fslEnd ->
+  Le (add (sregs x eight) fmNine) fslEnd -> Le fslLo (sregs x s1R11) -> Le fslLo (sregs x fmNine) -> Le fslLo (sregs x eight) ->
+  Ex MSt (fun (t : MSt) => FslRun s1CComp x t)
+theorem s1ds_size (r n : Nat) (out : Le (add r (mul four n)) fslEnd) : Le n fslEnd :=
+  le_trans n (mul four n) fslEnd (le_mul_succ three n) (le_trans (mul four n) (add r (mul four n)) fslEnd (le_add_l r (mul four n)) out)
+theorem s1ds_emit (r n k : Nat) (e : Eq Nat n (succ k)) (out : Le (add r (mul four n)) fslEnd) : Le (add r four) fslEnd :=
+  s1ct_le fslEnd r four (mul four (succ k)) (le_add_l (mul four k) four) (@eq_subst Nat n (succ k) (fun (z : Nat) => Le (add r (mul four z)) fslEnd) e out)
+theorem s1ds_ld (x : MSt) (L : Nat) (room : Le (add (sregs x s1R11) (succ L)) fslEnd) (lo : Le fslLo (sregs x s1R11)) : And (Le fslLo (sregs x s1R11)) (Lt (sregs x s1R11) fslEnd) :=
+  @and_intro (Le fslLo (sregs x s1R11)) (Lt (sregs x s1R11) fslEnd) lo (s1cs_lt fslEnd (sregs x s1R11) L room)
+theorem s1ds_cb (b : Basic) : S1DSQ (sbasic b) :=
+  fun (x : MSt) (input : fmAt (smem x) (sregs x s1R11) (fsSer (sbasic b))) (room : Le (add (sregs x s1R11) (fsLen (fsSer (sbasic b)))) fslEnd)
+      (out : Le (add (sregs x fmNine) (mul four (ilen (compile (sbasic b))))) fslEnd) (stack : Le (add (sregs x eight) fmNine) fslEnd)
+      (srcBase : Le fslLo (sregs x s1R11)) (dstBase : Le fslLo (sregs x fmNine)) (spBase : Le fslLo (sregs x eight)) =>
+    s1_cbasic_safe b (s1dsU x) (s1ds_kUm x (fun (m : Heap) => fmAt m (sregs (s1dsU x) s1R11) (fsSer (sbasic b))) (s1ds_kU11 x (fun (z : Nat) => fmAt (smem x) z (fsSer (sbasic b))) input)) (s1ds_kU11 x (fun (z : Nat) => Le (add z (fsLen (fsSer (sbasic b)))) fslEnd) room) (s1ds_kU9 x (fun (z : Nat) => Le (add z (mul four (ilen (compile (sbasic b))))) fslEnd) out) (s1ds_kU11 x (fun (z : Nat) => Le fslLo z) srcBase) (s1ds_kU9 x (fun (z : Nat) => Le fslLo z) dstBase) (Ex MSt (fun (t : MSt) => FslRun s1CComp x t))
+      (fun (t : MSt) (r : FslRun s1CBasic (s1dsU x) t) => @ex_intro MSt (fun (t2 : MSt) => FslRun s1CComp x t2) t
+        (s1ds_e0 x t (s1ds_ld x (fsLen (kaEnc (ib b))) room srcBase)
+          (@fsl_ifz_z four s1CBasic (s1sq (s1li five one) (s1sq (s1sub four four five) s1dsT2)) (s1dsU x) t
+            (@and_left (Eq Nat (smem x (sregs x s1R11)) zero) (fmAt (smem x) (succ (sregs x s1R11)) (kaEnc (ib b))) input) r)))
+theorem s1ds_cs (a c : Stmt) (ha : S1DSQ a) (hc : S1DSQ c) : S1DSQ (sseq a c) :=
+  fun (x : MSt) (input : fmAt (smem x) (sregs x s1R11) (fsSer (sseq a c))) (room : Le (add (sregs x s1R11) (fsLen (fsSer (sseq a c)))) fslEnd)
+      (out : Le (add (sregs x fmNine) (mul four (ilen (compile (sseq a c))))) fslEnd) (stack : Le (add (sregs x eight) fmNine) fslEnd)
+      (srcBase : Le fslLo (sregs x s1R11)) (dstBase : Le fslLo (sregs x fmNine)) (spBase : Le fslLo (sregs x eight)) =>
+    (fun (tg : Eq Nat (s1dsTag x) one) =>
+    s1_cseq_safe a c (s1dsV x) (s1ds_kVm x (fun (m : Heap) => fmAt m (sregs (s1dsV x) s1R11) (fsSer (sseq a c))) (s1ds_kV11 x (fun (z : Nat) => fmAt (smem x) z (fsSer (sseq a c))) input)) (s1ds_kV11 x (fun (z : Nat) => Le (add z (fsLen (fsSer (sseq a c)))) fslEnd) room) (s1ds_kV8 x (fun (z : Nat) => Le (add z fmNine) fslEnd) stack) (s1ds_size (sregs x fmNine) (ilen (compile (sseq a c))) out) (s1ds_kV11 x (fun (z : Nat) => Le fslLo z) srcBase) (s1ds_kV8 x (fun (z : Nat) => Le fslLo z) spBase) (Ex MSt (fun (t : MSt) => FslRun s1CComp x t))
+      (fun (t : MSt) (r : FslRun s1CSeq (s1dsV x) t) => @ex_intro MSt (fun (t2 : MSt) => FslRun s1CComp x t2) t
+        (s1ds_e0 x t (s1ds_ld x (fsLen (kaApp (fsSer a) (fsSer c))) room srcBase)
+          (s1ds_e1 x t (s1ds_nz zero (s1dsU x) (s1ds_tu x one tg))
+            (@fsl_ifz_z four s1CSeq (s1sq (s1sub four four five) s1dsT4) (s1dsV x) t (s1ds_tv x one tg) r)))))
+    (@and_left (Eq Nat (smem x (sregs x s1R11)) one) (fmAt (smem x) (succ (sregs x s1R11)) (kaApp (fsSer a) (fsSer c))) input)
+theorem s1ds_ci (r : Nat) (a c : Stmt) (ha : S1DSQ a) (hc : S1DSQ c) : S1DSQ (sifz r a c) :=
+  fun (x : MSt) (input : fmAt (smem x) (sregs x s1R11) (fsSer (sifz r a c))) (room : Le (add (sregs x s1R11) (fsLen (fsSer (sifz r a c)))) fslEnd)
+      (out : Le (add (sregs x fmNine) (mul four (ilen (compile (sifz r a c))))) fslEnd) (stack : Le (add (sregs x eight) fmNine) fslEnd)
+      (srcBase : Le fslLo (sregs x s1R11)) (dstBase : Le fslLo (sregs x fmNine)) (spBase : Le fslLo (sregs x eight)) =>
+    (fun (tg : Eq Nat (s1dsTag x) two) =>
+    s1_cifz_safe r a c (s1dsW x) (s1ds_kWm x (fun (m : Heap) => fmAt m (sregs (s1dsW x) s1R11) (fsSer (sifz r a c))) (s1ds_kW11 x (fun (z : Nat) => fmAt (smem x) z (fsSer (sifz r a c))) input)) (s1ds_kW11 x (fun (z : Nat) => Le (add z (fsLen (fsSer (sifz r a c)))) fslEnd) room)
+      (s1ds_kW9 x (fun (z : Nat) => Le (add z four) fslEnd) (s1ds_emit (sregs x fmNine) (ilen (compile (sifz r a c))) (succ (add (ilen (compile a)) (ilen (compile c))))
+        (@eq_trans Nat (ilen (compile (sifz r a c))) (add (add (ilen (compile c)) two) (ilen (compile a))) (add (ilen (compile a)) (add (ilen (compile c)) two))
+          (s1ct_ilen r a c) (add_comm (add (ilen (compile c)) two) (ilen (compile a)))) out))
+      (s1ds_kW8 x (fun (z : Nat) => Le (add z fmNine) fslEnd) stack) (s1ds_size (sregs x fmNine) (ilen (compile (sifz r a c))) out) (s1ds_kW11 x (fun (z : Nat) => Le fslLo z) srcBase) (s1ds_kW9 x (fun (z : Nat) => Le fslLo z) dstBase) (s1ds_kW8 x (fun (z : Nat) => Le fslLo z) spBase) (Ex MSt (fun (t : MSt) => FslRun s1CComp x t))
+      (fun (t : MSt) (rr : FslRun s1CIfz (s1dsW x) t) => @ex_intro MSt (fun (t2 : MSt) => FslRun s1CComp x t2) t
+        (s1ds_e0 x t (s1ds_ld x (succ (fsLen (kaApp (fsSer a) (fsSer c)))) room srcBase)
+          (s1ds_e1 x t (s1ds_nz one (s1dsU x) (s1ds_tu x two tg))
+            (s1ds_e2 x t (s1ds_nz zero (s1dsV x) (s1ds_tv x two tg))
+              (@fsl_ifz_z four s1CIfz (s1sq (s1sub four four five) s1dsT6) (s1dsW x) t (s1ds_tw x two tg) rr))))))
+    (@and_left (Eq Nat (smem x (sregs x s1R11)) two) (fmAt (smem x) (succ (sregs x s1R11)) (cons r (kaApp (fsSer a) (fsSer c)))) input)
+theorem s1ds_cw (r : Nat) (a : Stmt) (ha : S1DSQ a) : S1DSQ (swhile r a) :=
+  fun (x : MSt) (input : fmAt (smem x) (sregs x s1R11) (fsSer (swhile r a))) (room : Le (add (sregs x s1R11) (fsLen (fsSer (swhile r a)))) fslEnd)
+      (out : Le (add (sregs x fmNine) (mul four (ilen (compile (swhile r a))))) fslEnd) (stack : Le (add (sregs x eight) fmNine) fslEnd)
+      (srcBase : Le fslLo (sregs x s1R11)) (dstBase : Le fslLo (sregs x fmNine)) (spBase : Le fslLo (sregs x eight)) =>
+    (fun (tg : Eq Nat (s1dsTag x) three) =>
+    s1_cwhile_safe r a (s1dsY x) (s1ds_kYm x (fun (m : Heap) => fmAt m (sregs (s1dsY x) s1R11) (fsSer (swhile r a))) (s1ds_kY11 x (fun (z : Nat) => fmAt (smem x) z (fsSer (swhile r a))) input)) (s1ds_kY11 x (fun (z : Nat) => Le (add z (fsLen (fsSer (swhile r a)))) fslEnd) room)
+      (s1ds_kY9 x (fun (z : Nat) => Le (add z four) fslEnd) (s1ds_emit (sregs x fmNine) (ilen (compile (swhile r a))) (succ (ilen (compile a))) (s1ct_wlen r a) out))
+      (s1ds_kY8 x (fun (z : Nat) => Le (add z fmNine) fslEnd) stack) (s1ds_size (sregs x fmNine) (ilen (compile (swhile r a))) out) (s1ds_kY11 x (fun (z : Nat) => Le fslLo z) srcBase) (s1ds_kY9 x (fun (z : Nat) => Le fslLo z) dstBase) (s1ds_kY8 x (fun (z : Nat) => Le fslLo z) spBase) (Ex MSt (fun (t : MSt) => FslRun s1CComp x t))
+      (fun (t : MSt) (rr : FslRun s1CWhile (s1dsY x) t) => @ex_intro MSt (fun (t2 : MSt) => FslRun s1CComp x t2) t
+        (s1ds_e0 x t (s1ds_ld x (succ (fsLen (fsSer a))) room srcBase)
+          (s1ds_e1 x t (s1ds_nz two (s1dsU x) (s1ds_tu x three tg))
+            (s1ds_e2 x t (s1ds_nz one (s1dsV x) (s1ds_tv x three tg))
+              (s1ds_e3 x t (s1ds_nz zero (s1dsW x) (s1ds_tw x three tg))
+                (@fsl_ifz_z four s1CWhile s1CAsm (s1dsY x) t (s1ds_ty x three tg) rr)))))))
+    (@and_left (Eq Nat (smem x (sregs x s1R11)) three) (fmAt (smem x) (succ (sregs x s1R11)) (cons r (fsSer a))) input)
+theorem s1ds_ca (D : IList) : S1DSQ (sasm D) :=
+  fun (x : MSt) (input : fmAt (smem x) (sregs x s1R11) (fsSer (sasm D))) (room : Le (add (sregs x s1R11) (fsLen (fsSer (sasm D)))) fslEnd)
+      (out : Le (add (sregs x fmNine) (mul four (ilen (compile (sasm D))))) fslEnd) (stack : Le (add (sregs x eight) fmNine) fslEnd)
+      (srcBase : Le fslLo (sregs x s1R11)) (dstBase : Le fslLo (sregs x fmNine)) (spBase : Le fslLo (sregs x eight)) =>
+    (fun (tg : Eq Nat (s1dsTag x) four) =>
+    s1_casm_safe D (s1dsY x) (s1ds_kYm x (fun (m : Heap) => fmAt m (sregs (s1dsY x) s1R11) (fsSer (sasm D))) (s1ds_kY11 x (fun (z : Nat) => fmAt (smem x) z (fsSer (sasm D))) input)) (s1ds_kY11 x (fun (z : Nat) => Le (add z (fsLen (fsSer (sasm D)))) fslEnd) room) (s1ds_kY9 x (fun (z : Nat) => Le (add z (mul four (ilen (compile (sasm D))))) fslEnd) out) (s1ds_kY11 x (fun (z : Nat) => Le fslLo z) srcBase) (s1ds_kY9 x (fun (z : Nat) => Le fslLo z) dstBase) (Ex MSt (fun (t : MSt) => FslRun s1CComp x t))
+      (fun (t : MSt) (rr : FslRun s1CAsm (s1dsY x) t) => @ex_intro MSt (fun (t2 : MSt) => FslRun s1CComp x t2) t
+        (s1ds_e0 x t (s1ds_ld x (fsLen (cons (ilen D) (kaAsm D))) room srcBase)
+          (s1ds_e1 x t (s1ds_nz three (s1dsU x) (s1ds_tu x four tg))
+            (s1ds_e2 x t (s1ds_nz two (s1dsV x) (s1ds_tv x four tg))
+              (s1ds_e3 x t (s1ds_nz one (s1dsW x) (s1ds_tw x four tg))
+                (@fsl_ifz_nz four s1CWhile s1CAsm (s1dsY x) t (s1ds_nz zero (s1dsY x) (s1ds_ty x four tg)) rr)))))))
+    (@and_left (Eq Nat (smem x (sregs x s1R11)) four) (fmAt (smem x) (succ (sregs x s1R11)) (cons (ilen D) (kaAsm D))) input)
+theorem s1_ccomp_safe : forall (p : Stmt), S1DSQ p := stmtInd S1DSQ s1ds_cb s1ds_cs s1ds_ci s1ds_cw s1ds_ca
+
+# Instances at concrete states (the S1ControlSafe example layout).
+def s1dsExS : Stmt := sseq (sbasic s1csExB) (sbasic s1csExB)
+theorem s1_ex_cseq_safe : Ex MSt (fun (t : MSt) => FslRun s1CSeq (s1ctExSt s1dsExS) t) :=
+  s1_cseq_safe (sbasic s1csExB) (sbasic s1csExB) (s1ctExSt s1dsExS) (fm_atb (smem (s1ctExSt s1dsExS)) (fsSer s1dsExS) fslLo decide)
+    (s1ss_ex_small (add fslLo (fsLen (fsSer s1dsExS))) decide) (s1ss_ex_small (add (add fslLo (add (add ten ten) (add ten ten))) fmNine) decide)
+    (s1ss_ex_small (ilen (compile s1dsExS)) decide) (le_refl fslLo) (le_add_r fslLo (add (add ten ten) (add ten ten)))
+theorem s1_ex_ccomp_safe : Ex MSt (fun (t : MSt) => FslRun s1CComp (s1ctExSt s1ctExI) t) :=
+  s1_ccomp_safe s1ctExI (s1ctExSt s1ctExI) (fm_atb (smem (s1ctExSt s1ctExI)) (fsSer s1ctExI) fslLo decide)
+    (s1ss_ex_small (add fslLo (fsLen (fsSer s1ctExI))) decide) (s1ss_ex_small (add (add fslLo (add ten ten)) (mul four (ilen (compile s1ctExI)))) decide)
+    (s1ss_ex_small (add (add fslLo (add (add ten ten) (add ten ten))) fmNine) decide)
+    (le_refl fslLo) (le_add_r fslLo (add ten ten)) (le_add_r fslLo (add (add ten ten) (add ten ten)))
