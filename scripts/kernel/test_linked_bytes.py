@@ -484,6 +484,51 @@ class LinkedBytes(unittest.TestCase):
                   ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
                   ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
 
+    def test_expansion(self):
+        # A source expansion is one stateful call, not an independent
+        # successful parse or a different sequence of generated terms.
+        self.check_mutations([
+            ('BindMacroReceipt', 'BindMacroReceipt', 'introCase a b c d s v t run',
+             'introCase a b c d s v s run', 'diClose'),
+            ('BindMacroBatches', 'BindMacroBatches', 'mark x y buf',
+             'mark y x buf', 'diBatches'),
+            ('BindMacroProjection', 'BindMacroProjection', 'okExpand a b c d s',
+             'okExpand b a c d s', 'diFold'),
+            ('BindMacroProof', 'BindMacroProof', 'diEmitArgStep diEmitRuleStep',
+             'diEmitRuleStep diEmitArgStep', 'diProject'),
+            ('BindMacroRows', 'BindMacroRows', 'hn d stop family owner base row b total',
+             'hn d stop family owner base row b b', 'diFieldsNamesStep'),
+            ('BindMacroConstructorBody', 'BindMacroConstructorBody', 'okApply row top c m',
+             'okApply row top row m', 'diEmitRuleStep'),
+            ('BindMacroInput', 'BindMacroInput', 'scan stop out limit q family n s v t jump',
+             'scan stop limit out q family n s v t jump', 'diExpandNextStep'),
+            ('BindMacroIntro', 'BindMacroIntro', 'put s base (lit bvStride) a',
+             'put s base (lit bvStride) p', 'diParseIndexStep'),
+            ('BindMacroDepth', 'BindMacroDepth', 'hn p stop family owner flag d a k m v t r',
+             'hn p stop family owner flag a d k m v t r', 'diTermLoopStep'),
+            ('BindMacroConstructor', 'BindMacroConstructor', 'hr family stop base p next owner m',
+             'hr family stop base p owner next m', 'diParseUniqueStep'),
+            ('BindGraftLine', 'BindGraftLine', 'earlier g result last',
+             'earlier c result last', 'dgLine'),
+        ])
+
+    def test_expansion_implementation(self):
+        emit = self.admitted_binder(self.proof_order('BindFoldText'), [
+            'ArchFlow_bqqIEmit_rule', 'ArchLaw_diProject', 'ArchLaw_diApplied'])
+        change = ('BindFoldText', 'call bqqIApply row top c', 'call bqqIApply row top row')
+        emit('ArchFlow_bqqIEmit_rule', change)
+        emit('diEmitRuleStep', change,
+             ('BindFoldTextFlow', 'use_bqqIApply v_row46 in_top in_c',
+              'use_bqqIApply v_row46 in_top v_row46'))
+        join = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchFlow_dgMacros', 'ArchLaw_dgRoute', 'ArchLaw_dkRoute'])
+        join('dgRoute', ('BindExports', 'dgMacros proof g', 'dgMacros proof c'),
+             ('BindGraftFlow', 'use_dgMacros v_proof17 v_g13', 'use_dgMacros v_proof17 v_c10'))
+        join('dkRoute', ('BindExports', 'bgApply f earlier b g', 'bgApply f prior b g'),
+             ('BindGraftFlow', 'use_bgApply v_f1 in_earlier v_b4', 'use_bgApply v_f1 in_prior v_b4'))
+        join('dkRoute', ('BindExports', 'boShape f prior b c', 'boShape f earlier b c'),
+             ('BindGraftFlow', 'use_boShape v_f1 in_prior v_b4', 'use_boShape v_f1 in_earlier v_b4'))
+
     def test_grammar(self):
         # Every term subcall must belong to this run, with the actual
         # operands and returned state. Require the named type error.
@@ -2076,6 +2121,16 @@ os.execv(form, args)
                 proxy = self.interpose(root=root + '.form', file=module + '.form', edits=[(old, new)])
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
+
+    def test_expansion_conclusion(self):
+        # All three prior applications still pass. The substituted
+        # implication is convertible, but not the required exact spine.
+        proxy = self.interpose(root='RecheckReceipt.form', file='BindMacroReceipt.form', control=True,
+                               edits=[('DTComplete -> DIActual -> DIComplete',
+                                       'DTComplete -> DIActual -> ((fun (T : Prop) => T) DIComplete)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked diClose by term', (self.work / 'control').read_text().splitlines())
 
     def test_grammar_conclusion(self):
         # Every individual term checks. The final syntax application

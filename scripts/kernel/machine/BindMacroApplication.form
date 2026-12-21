@@ -1,0 +1,53 @@
+import BindMacroBody
+
+# Start with empty counters on either entry path.
+theorem diTermStep : DITermStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (base : V)
+      (eqp : BPArity2 V S) (scope : BPArity4 V S) (loop next : BPArity8 V S)
+      (done : BPArity4 V S) (r : DIArm8 V S) (ih : DIYes8 V S (lit bvZero) loop r)
+      (p stop family owner flag : V) (s : S) (v : V) (t : S)
+      (run : bxRun V S (diTermCell V S lit plus base eqp scope loop next done p stop family owner flag) s v t)
+      (nz : BCDiff V v (lit bvZero)) =>
+    let z := lit bvZero;
+    let q := plus p (lit bvStride);
+    let arm := fun (x : V) => r x stop family owner flag z z z s v t;
+    let path := fun (x : V) => bxRun V S (loop x stop family owner flag z z z) s v t;
+    fun (P : Prop) (yes : BCIdent V flag z -> arm p -> P) (no : BCDiff V flag z -> arm q -> P) =>
+      run P (fun (e : BCIdent V flag z) (h : path p) => yes e (ih p stop family owner flag z z z s v t h nz))
+        (fun (d : BCDiff V flag z) (h : path q) => no d (ih q stop family owner flag z z z s v t h nz))
+
+theorem diTermNextStep : DITermNextStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (base : V)
+      (eqp : BPArity2 V S) (scope : BPArity4 V S) (loop next : BPArity8 V S)
+      (done : BPArity4 V S) (r : DIArm8 V S) (ih : DIYes8 V S (lit bvZero) loop r)
+      (p stop family owner flag depth args k : V) =>
+    ih (plus p (lit bvStride)) stop family owner flag depth args k
+
+# A nonzero reply rules out each failed guard.
+theorem diTermDoneStep : DITermDoneStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V) (base : V)
+      (eqp : BPArity2 V S) (scope : BPArity4 V S) (loop next : BPArity8 V S)
+      (done : BPArity4 V S) (p flag depth args : V) (s : S) (v : V) (t : S)
+      (run : bxRun V S (diTermDoneCell V S lit plus get base eqp scope loop next done p flag depth args) s v t)
+      (nz : BCDiff V v (lit bvZero)) =>
+    let z := lit bvZero;
+    let ok := DIBack V S s p v t;
+    let bad := DIBack V S s z v t;
+    let ar := BCIdent V args (get s base (lit bvStride));
+    let plain := BCIdent V flag z;
+    let empty := BCIdent V args z;
+    let balanced := BCIdent V depth z;
+    let finish := DIIf plain ok (DIHas ar ok);
+    let check := DIIf plain ok (DIIf ar ok bad);
+    fun (P : Prop) (accept : balanced -> DIHas (BCNever empty) finish -> P) =>
+      let reject := diStop V S z v s t P nz;
+      run P (fun (b : balanced) (h : DIIf empty bad check) =>
+        h P (fun (e : empty) => reject) (fun (a : BCNever empty) (c : check) =>
+          let emit := fun (f : finish) => accept b (fun (Q : Prop) (k : BCNever empty -> finish -> Q) => k a f);
+          c P (fun (e : plain) (o : ok) => emit (fun (Q : Prop) (y : plain -> ok -> Q)
+              (n : BCNever plain -> DIHas ar ok -> Q) => y e o))
+            (fun (d : BCNever plain) (m : DIIf ar ok bad) =>
+              m P (fun (e : ar) (o : ok) => emit (fun (Q : Prop) (y : plain -> ok -> Q)
+                (n : BCNever plain -> DIHas ar ok -> Q) => n d (fun (R : Prop) (k : ar -> ok -> R) => k e o)))
+                (fun (wrong : BCNever ar) => reject))))
+        (fun (unbalanced : BCNever balanced) => reject)

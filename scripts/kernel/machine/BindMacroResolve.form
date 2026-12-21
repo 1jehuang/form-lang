@@ -1,0 +1,87 @@
+import BindMacroScopes
+
+theorem diScopeStep : DIScopeStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+    (base names : V) (eq : BPArity2 V S) (loop : BPArity7 V S) (write : BPArity4 V S)
+    (r : DIArm7 V S) (step : DIYes7 V S (lit bvZero) loop r)
+    (p owner mode flag : V) (s : S) =>
+    step p owner mode flag base names (get s base (lit bvSixteen)) s
+
+theorem diScopeWriteStep : DIScopeWriteStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (put : S -> V -> V -> V -> S)
+    (base names : V) (eq : BPArity2 V S) (loop : BPArity7 V S) (write : BPArity4 V S)
+    (p owner flag slot : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (diScopeWriteCell V S lit plus put base names eq loop write p owner flag slot) s v t)
+    (nz : BCDiff V v (lit bvZero)) => run
+
+# Transport both arms without deciding the guard.
+def diResolveFork (g a b c d : Prop) (left : a -> c) (right : b -> d)
+    (run : DIIf g a b) : DIIf g c d :=
+  fun (P : Prop) (yes : g -> c -> P) (no : BCNever g -> d -> P) =>
+    run P (fun (h : g) (x : a) => yes h (left x))
+      (fun (h : BCNever g) (x : b) => no h (right x))
+
+theorem diScopeLoopStep : DIScopeLoopStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+    (put : S -> V -> V -> V -> S) (state names : V) (eq : BPArity2 V S)
+    (loop : BPArity7 V S) (write : BPArity4 V S) (w : DIArm4 V S) (e : DIArm2 V S) (r : DIArm7 V S)
+    (save : DIYes4 V S (lit bvZero) write w) (compare : DIAny2 V S eq e)
+    (again : DIYes7 V S (lit bvZero) loop r) (p owner mode flag base slot top : V)
+    (s : S) (v : V) (t : S) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let bind := BCIdent V mode one;
+    let fresh := put s base (lit bvSixteen) (plus top (lit bvStride));
+    let store := fun (u : S) (x : V) => bxRun V S (write p x flag slot) u v t;
+    let saved := fun (u : S) (x : V) => w p x flag slot u v t;
+    let q := get s slot z;
+    let next := plus slot (lit bvStride);
+    let scan := fun (u : S) => bxRun V S (loop p owner mode flag base next top) u v t;
+    let scanned := fun (u : S) => r p owner mode flag base next top u v t;
+    let old := fun (u : S) => get u slot (lit bvEight);
+    let free := fun (u : S) => BCIdent V (old u) z;
+    let own := fun (u : S) => BCIdent V (old u) owner;
+    let clear := fun (u : S) => BCIdent V (get u slot (lit bvSixteen)) z;
+    let ok := fun (u : S) => DIBack V S u one v t;
+    let bad := fun (u : S) => DIBack V S u z v t;
+    let replace := fun (u : S) => DIIf (free u) (bad u) (DIIf (own u) (bad u) (store u owner));
+    let lookup := fun (u : S) => DIIf (free u) (ok u)
+      (DIIf (own u) (DIIf (clear u) (ok u) (bad u)) (bad u));
+    let replaced := fun (u : S) => DIHas (BCNever (free u)) (DIHas (BCNever (own u)) (saved u owner));
+    let found := fun (u : S) => DIIf (free u) (ok u) (DIHas (own u) (DIHas (clear u) (ok u)));
+    let before := fun (x : V) (u : S) => DIIf (BCIdent V x one) (DIIf bind (replace u) (lookup u)) (scan u);
+    let after := fun (x : V) (u : S) => DIIf (BCIdent V x one) (DIIf bind (replaced u) (found u)) (scanned u);
+    fun (run : bxRun V S (diScopeLoopCell V S lit plus get put state names eq loop write
+      p owner mode flag base slot top) s v t) (nz : BCDiff V v z) =>
+    let commit := fun (u : S) (x : V) (h : store u x) => save p x flag slot u v t h nz;
+    let stop := fun (u : S) (P : Prop) => diStop V S z v u t P nz;
+    let rebinding := fun (u : S) (h : replace u) (P : Prop)
+      (k : BCNever (free u) -> DIHas (BCNever (own u)) (saved u owner) -> P) =>
+      h P (fun (a : free u) => stop u P)
+        (fun (a : BCNever (free u)) (b : DIIf (own u) (bad u) (store u owner)) =>
+          k a (fun (Q : Prop) (j : BCNever (own u) -> saved u owner -> Q) =>
+            b Q (fun (c : own u) => stop u Q)
+              (fun (c : BCNever (own u)) (d : store u owner) => j c (commit u owner d))));
+    let reading := fun (u : S) =>
+      diResolveFork (free u) (ok u) (DIIf (own u) (DIIf (clear u) (ok u) (bad u)) (bad u))
+        (ok u) (DIHas (own u) (DIHas (clear u) (ok u))) (fun (h : ok u) => h)
+        (fun (h : DIIf (own u) (DIIf (clear u) (ok u) (bad u)) (bad u))
+          (P : Prop) (k : own u -> DIHas (clear u) (ok u) -> P) =>
+          h P (fun (a : own u) (b : DIIf (clear u) (ok u) (bad u)) =>
+            k a (fun (Q : Prop) (j : clear u -> ok u -> Q) =>
+              b Q j (fun (c : BCNever (clear u)) => stop u Q)))
+            (fun (a : BCNever (own u)) => stop u P));
+    # Keep the comparison result and its output state even on a miss.
+    diResolveFork (BCIdent V slot top)
+      (DIIf bind (store fresh owner) (store fresh z)) (DIThen V S s (bxRun V S (eq p q)) before)
+      (DIIf bind (saved fresh owner) (saved fresh z)) (DIThen V S s (e p q) after)
+      (diResolveFork bind (store fresh owner) (store fresh z) (saved fresh owner) (saved fresh z)
+        (commit fresh owner) (commit fresh z))
+      (fun (h : DIThen V S s (bxRun V S (eq p q)) before) (P : Prop)
+        (k : forall (x : V) (u : S), e p q s x u -> after x u -> P) =>
+        h P (fun (x : V) (u : S) (a : bxRun V S (eq p q) s x u) (b : before x u) =>
+          k x u (compare p q s x u a)
+            (diResolveFork (BCIdent V x one) (DIIf bind (replace u) (lookup u)) (scan u)
+              (DIIf bind (replaced u) (found u)) (scanned u)
+              (diResolveFork bind (replace u) (lookup u) (replaced u) (found u) (rebinding u) (reading u))
+              (fun (c : scan u) => again p owner mode flag base next top u v t c nz) b))) run

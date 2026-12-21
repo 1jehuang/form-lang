@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-155 `law` proofs, including properties of **those same definitions**.
+159 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -966,6 +966,7 @@ must check before it can report success:
     bgCompose byChecks bvCollected : BGComplete
     boCompose (bgCompose byChecks bvCollected) boReport : BOEndToEnd
     dtClose dtProject ddBound : DTComplete
+    diClose (dtClose dtProject ddBound) diApplied : DIComplete
 
 [bgCompose](../scripts/kernel/machine/BindComplete.form)
 transfers the receipt result to the saved source in each of the 17 review
@@ -1075,7 +1076,7 @@ preceding submission trace, disjoint queue fields, per-frame effects
 and private steps up to the resume image. `test_writer_history` changes
 store destinations, induction states and endpoints after re-pinning.
 
-The last application also includes [buJoined](../scripts/kernel/machine/BindUnifiedCall.form).
+The second application also includes [buJoined](../scripts/kernel/machine/BindUnifiedCall.form).
 It instantiates that history rule and the queue receipt together. In
 [buShot](../scripts/kernel/machine/BindSharedCall.form) one measured
 `bkFrame` uses the source reader, the count read from this table, the
@@ -1286,7 +1287,7 @@ the transient table of the last frame. Repeated imports of the same
 interned declaration are one node. A different commit with the same
 name, a missing name, a wrong declaration kind or an inexact conclusion
 is fatal. [dgCurrent](../scripts/kernel/machine/BindGraftCurrent.form)
-derives the two prior judgments and the typed application on the same
+derives the two prior judgments and both reader applications on the same
 successful `bgFinish` path. [Its witnesses](../scripts/kernel/machine/BindGraftFact.form)
 include the actual proof pointer, the key's byte chain, and uniqueness
 for the search count **at that call**. It uses the static name buffers,
@@ -1295,6 +1296,24 @@ trial conditions as the other applications. `test_graft_implementation`
 changes operands and their pinned plans together. `test_grammar_conclusion`
 supplies a definitionally equal but structurally changed implication;
 `test_ambiguous_global` introduces a second well-typed `dtClose`.
+
+The [fourth application](../scripts/kernel/machine/BindMacroReceipt.form)
+uses that exact proof term and the exact `DTComplete` reference as its
+first argument and first domain, respectively. [diApplied](../scripts/kernel/machine/BindMacroApplied.form)
+instantiates the [46-entry induction](../scripts/kernel/machine/BindMacroProof.form)
+on the real reader table. It does not assume a successful expansion or
+a correct external expander. [The grammar](../scripts/kernel/machine/BindMacroGrammar.form)
+records the input guards, comparison and scope results, recursive field
+checks, constructor order, and the output calls for the definitions and
+proofs. It keeps zero returns wherever a caller can observe them.
+[diBatches](../scripts/kernel/machine/BindMacroBatches.form) retains the
+raw call, its two states and returned pointer, and adds this derivation
+before lexing the resulting bytes. The row checks still refer to that
+same batch. `test_expansion` mutates the proof operands;
+`test_expansion_implementation` changes a constructor argument, the
+incoming goal or the supplied proof, including with a matching changed
+plan. `test_expansion_conclusion` uses a convertible but structurally
+different final implication.
 
 The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
 for indexing, memory and I/O. Its primitives are increment, zero and

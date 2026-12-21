@@ -1,0 +1,60 @@
+import BindMacroBuffer
+
+# Transform both parts of a call trace at the actual reply and state.
+def diRangeCall (V S : Type1) (s : S) (a b : BXRel V S) (f g : V -> S -> Prop)
+    (first : forall (x : V) (u : S), a s x u -> b s x u)
+    (rest : forall (x : V) (u : S), f x u -> g x u)
+    (run : DIThen V S s a f) : DIThen V S s b g :=
+  fun (P : Prop) (k : forall (x : V) (u : S), b s x u -> g x u -> P) =>
+    run P (fun (x : V) (u : S) (h : a s x u) (j : f x u) => k x u (first x u h) (rest x u j))
+
+def diRangePut (V S : Type1) (put : BPArity2 V S) (r : DIArm2 V S) (h : DIAny2 V S put r)
+    (a n : V) (s : S) (v : V) (t : S) :
+    DIThen V S s (bxRun V S (put a n)) (fun (x : V) (u : S) => DIBack V S u x v t) ->
+    DIThen V S s (r a n) (fun (x : V) (u : S) => DIBack V S u x v t) :=
+  let back := fun (x : V) (u : S) => DIBack V S u x v t;
+  diRangeCall V S s (bxRun V S (put a n)) (r a n) back back (h a n s)
+    (fun (x : V) (u : S) (e : back x u) => e)
+
+theorem diWordStep : DIWordStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+      (put : BPArity2 V S) (r : DIArm2 V S) (h : DIAny2 V S put r) (p : V) (s : S) =>
+    diRangePut V S put r h (get s p (lit bvEight)) (get s p (lit bvSixteen)) s
+
+theorem diLetterStep : DILetterStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (save : S -> V -> V -> V -> S)
+      (base : V) (put : BPArity2 V S) (r : DIArm2 V S) (h : DIAny2 V S put r) (c : V) (s : S) =>
+    let addr := plus base (lit 0x40);
+    diRangePut V S put r h addr (lit bvOne) (save s addr (lit bvZero) c)
+
+theorem diSpanStep : DISpanStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (letter word : BPArity1 V S)
+      (loop : BPArity2 V S) (r : DIArm2 V S) (h : DIAny2 V S loop r) => h
+
+# Preserve the immediate exit, including a zero reply from the word call.
+def diRangeBranch (G A B C : Prop) (step : B -> C) (run : DIIf G A B) : DIIf G A C :=
+  fun (P : Prop) (yes : G -> A -> P) (no : BCNever G -> C -> P) =>
+    run P yes (fun (n : BCNever G) (b : B) => no n (step b))
+
+theorem diSpanLoopStep : DISpanLoopStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (letter word : BPArity1 V S)
+      (loop : BPArity2 V S) (l w : DIArm1 V S) (r : DIArm2 V S)
+      (hl : DIAny1 V S letter l) (hw : DIAny1 V S word w) (hr : DIAny2 V S loop r)
+      (p stop : V) (s : S) (v : V) (t : S) =>
+    let space := lit bpSpaceWord;
+    let next := plus p (lit bvStride);
+    let z := lit bvZero;
+    let tail := fun (a : BXRel V S) (x : V) (u : S) =>
+      DIIf (BCIdent V x z) (DIBack V S u z v t) (a u v t);
+    let before := tail (bxRun V S (loop next stop));
+    let after := tail (r next stop);
+    let read := bxRun V S (word p);
+    let write := bxRun V S (letter space);
+    let f := fun (y : V) (u : S) => DIThen V S u read before;
+    let g := fun (y : V) (u : S) => DIThen V S u (w p) after;
+    diRangeBranch (BCIdent V p stop) (DIBack V S s (lit bvOne) v t)
+      (DIThen V S s write f) (DIThen V S s (l space) g)
+      (diRangeCall V S s write (l space) f g (hl space s) (fun (y : V) (u : S) =>
+        diRangeCall V S u read (w p) before after (hw p u) (fun (x : V) (q : S) =>
+          diRangeBranch (BCIdent V x z) (DIBack V S q z v t)
+            (bxRun V S (loop next stop) q v t) (r next stop q v t) (hr next stop q v t))))

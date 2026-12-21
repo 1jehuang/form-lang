@@ -1,0 +1,103 @@
+import BindMacroBody
+
+# Transport both guarded continuations without deciding the guard.
+theorem diDepthFork (G A B C D : Prop) (left : A -> C) (right : B -> D)
+    (run : DIIf G A B) : DIIf G C D :=
+  fun (P : Prop) (yes : G -> C -> P) (no : BCNever G -> D -> P) =>
+    run P (fun (h : G) (a : A) => yes h (left a))
+      (fun (h : BCNever G) (b : B) => no h (right b))
+
+theorem diTermLoopStep : DITermLoopStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (at : V) (eq : BPArity2 V S) (scope : BPArity4 V S)
+    (loop next : BPArity8 V S) (done : BPArity4 V S) (rd : DIArm4 V S) (rn : DIArm8 V S)
+    (re : DIArm2 V S) (rs : DIArm4 V S)
+    (hd : DIYes4 V S (lit bvZero) done rd) (hn : DIYes8 V S (lit bvZero) next rn)
+    (he : DIAny2 V S eq re) (hs : DIYes4 V S (lit bvZero) scope rs)
+    (p stop family owner flag depth args prev : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (diTermLoopCell V S lit plus sat less get at eq scope loop next done
+      p stop family owner flag depth args prev) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let k := get s p z;
+  let same := BCIdent V;
+  let more := plus args one;
+  let up := plus depth one;
+  let down := sat depth one;
+  # Nonzero output rules out a failing post in every state.
+  (fun (fail : S -> Prop) (reject : forall (m : S) (P : Prop), fail m -> P) =>
+  let keep := fun (G A B : Prop) (m : S) (f : A -> B) (r : DIIf G A (fail m))
+      (P : Prop) (yes : G -> B -> P) =>
+    r P (fun (g : G) (a : A) => yes g (f a))
+      (fun (g : BCNever G) => reject m P);
+  # Share the next-step relations across all depth and count branches.
+  (fun (n N : V -> V -> S -> Prop)
+       (advance : forall (d a : V) (m : S), n d a m -> N d a m) =>
+  let count := fun (G : Prop) (d : V) (m : S) => DIIf G (n d more m) (n d args m);
+  let Count := fun (G : Prop) (d : V) (m : S) => DIIf G (N d more m) (N d args m);
+  let counted := fun (G : Prop) (d : V) (m : S) =>
+    diDepthFork G (n d more m) (n d args m) (N d more m) (N d args m)
+      (advance d more m) (advance d args m);
+  let flat := same depth z;
+  let tail := count flat depth;
+  let Tail := Count flat depth;
+  # Scope starts in the comparison's output state.
+  let sc := bxRun V S (scope p owner z z);
+  let Sc := rs p owner z z;
+  let test := fun (y : V) (w : S) => DIIf (same y z) (fail w) (tail w);
+  let check := fun (u : S) => DIThen V S u sc test;
+  let Check := fun (u : S) => DIWant V S z u Sc (fun (y : V) => Tail);
+  let scoped := fun (u : S) (r : check u) (P : Prop)
+      (ok : forall (y : V) (w : S), Sc u y w -> BCDiff V y z -> Tail w -> P) =>
+    r P (fun (y : V) (w : S) (a : sc u y w) (b : test y w) =>
+      b P (fun (g : same y z) => reject w P)
+        (fun (h : BCDiff V y z) (c : tail w) => ok y w (hs p owner z z u y w a h) h
+          (counted flat depth w c)));
+  let cmp := bxRun V S (eq p family);
+  let Cmp := re p family;
+  let after := fun (x : V) (u : S) => DIIf (same x z) (check u) (fail u);
+  let After := fun (x : V) (u : S) => DIHas (same x z) (Check u);
+  let call := DIThen V S s cmp after;
+  let Call := DIThen V S s Cmp After;
+  let compared := fun (r : call) (P : Prop)
+      (ok : forall (x : V) (u : S), Cmp s x u -> After x u -> P) =>
+    r P (fun (x : V) (u : S) (a : cmp s x u) (b : after x u) =>
+      ok x u (he p family s x u a) (keep (same x z) (check u) (Check u) u (scoped u) b));
+  let name := DIIf (same k one) call (fail s);
+  let Name := DIHas (same k one) Call;
+  let bound := less depth (lit bpSpaceWord);
+  let first := same up one;
+  let push := DIIf bound (count first up s) (fail s);
+  let Push := DIHas bound (Count first up s);
+  let opening := same k (lit bpOpenWord);
+  let item := DIIf opening push name;
+  let Item := DIIf opening Push Name;
+  # An immediate close would return zero.
+  let empty := same prev (lit bpOpenWord);
+  let pop := DIIf empty (fail s) (n down args s);
+  let Pop := DIHas (BCNever empty) (N down args s);
+  let popped := fun (r : pop) (P : Prop) (ok : BCNever empty -> N down args s -> P) =>
+    r P (fun (g : empty) => reject s P)
+      (fun (g : BCNever empty) (a : n down args s) => ok g (advance down args s a));
+  let end := bxRun V S (done p flag depth args) s v t;
+  let End := rd p flag depth args s v t;
+  let finish := fun (a : end) => hd p flag depth args s v t a nz;
+  let close := DIIf flat end pop;
+  let Close := DIIf flat End Pop;
+  let closing := same k (lit bpCloseWord);
+  let token := DIIf closing close item;
+  let Token := DIIf closing Close Item;
+  let pipe := same k (lit bpPipeWord);
+  diDepthFork (same p stop) end (DIIf pipe end token) End (DIIf pipe End Token) finish
+    (diDepthFork pipe end token End Token finish
+      (diDepthFork closing close item Close Item
+        (diDepthFork flat end pop End Pop finish popped)
+        (diDepthFork opening push name Push Name
+          (keep bound (count first up s) (Count first up s) s (counted first up s))
+          (keep (same k one) call Call s compared)))))
+    (fun (d a : V) (m : S) => bxRun V S (next p stop family owner flag d a k) m v t)
+    (fun (d a : V) (m : S) => rn p stop family owner flag d a k m v t)
+    (fun (d a : V) (m : S) (r : bxRun V S (next p stop family owner flag d a k) m v t) =>
+      hn p stop family owner flag d a k m v t r nz))
+    (fun (m : S) => bxPost V S v t m z)
+    (fun (m : S) (P : Prop) => diStop V S z v m t P nz) run
