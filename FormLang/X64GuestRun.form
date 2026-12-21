@@ -1,0 +1,92 @@
+# Port of X64GuestLow.lean `follow` and the body half of `measured`. PROVED,
+# no axioms. The high run comes from guest_loaded over the payload-restricted
+# window geF t L F, and gb_follow replays it on the low (unshifted) machine x
+# whose payload words are read through the cached data translation (ge_data).
+# Lean reads Data only through KAccess.guest_prefix. Form states the same
+# restriction by running the source SRun over geF, which excludes every
+# offset outside the L payload words (ge_win keeps the payload in the window).
+# ge_rel moves the entry Rel to the smaller window when the frame snapshot m0
+# is the high memory itself, as in Lean `env p x` (m0 := p.m.mem).
+import X64GuestFollow
+import X64GuestWin
+import X64GuestLoad
+
+theorem ge_rel {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {y : XSt} (t : Tenant) (L : Nat)
+    (h : Rel u64 KBASE zero sp F m0 s y) (hm : forall (p : N), Eq Nat (val (mmem (xm y) p)) (val (m0 p))) :
+    Rel u64 KBASE zero sp (geF t L F) m0 s y :=
+  h (Rel u64 KBASE zero sp (geF t L F) m0 s y)
+    (fun (a : FGp zero y) (b : FSp sp y) (c : FReg s y) (d : FWord u64 s) (e : FMem u64 KBASE zero F s y) (f : FMword u64 KBASE zero F s) (g : FFrame F m0 y) (k : Sup y) =>
+      @mkRel u64 KBASE zero sp (geF t L F) m0 s y a b c d
+        (fun (w : Nat) (hw : Win u64 KBASE zero (geF t L F) w) => e w (ge_mono t L F w hw))
+        (fun (w : Nat) (hw : Win u64 KBASE zero (geF t L F) w) => f w (ge_mono t L F w hw))
+        (fun (p : N) (hp : geF t L F (val p)) => hm p) k)
+
+def GrOut : Nat -> Req -> Nat -> (Nat -> Prop) -> (N -> N) -> MSt -> ISt -> XSt -> XSt -> Prop :=
+  fun (K : Nat) (q : Req) (sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (s : MSt) (s0 : ISt) (y x : XSt) => forall (R : Prop),
+    (forall (t : MSt) (c : Cost) (n : Nat) (yh : XSt) (s2 : ISt) (x2 : XSt) (k2 : Nat),
+      Steps kiG (ofNat zero) s (ofNat (ilen kiG)) t c -> SRel t s2 ->
+      SRun (trL kiG) u64 KBASE zero F (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c n -> KgContract s t c ->
+      XSteps guestProgram (ofNat zero) y (ofNat (xstart (trL kiG) (illen (trL kiG)))) yh n -> Rel u64 KBASE zero sp F m0 s2 yh ->
+      Eq OXI (fetchX guestProgram (ofNat (xstart (trL kiG) (illen (trL kiG))))) (oxsome xret) ->
+      (forall (h : N), HQ four h -> Eq Nat (val (xr yh h)) (sregs t four)) ->
+      (forall (h : N), HQ five h -> Eq Nat (val (xr yh h)) (sregs t five)) ->
+      Eq ONat (kiRcpt t) (onv (engine (Req_input q) (Req_code q))) ->
+      (forall (a : Nat), Win u64 KBASE zero F a -> forall (pp : N), Eq Nat (val pp) (natSub (gaddr zero a) (val KBASE)) ->
+        Eq Nat (val (mmem (xm yh) pp)) (val (mmem (xm y) pp))) ->
+      Le n (add (mul gn95 (kiLen q)) gn60) ->
+      Eq Int (ofNat (illen (trL kiG))) (ofNat k2) -> Le k2 (illen (trL kiG)) ->
+      XSteps guestProgram (ofNat (xstart (trL kiG) zero)) x (ofNat (xstart (trL kiG) k2)) x2 n ->
+      GbI K (mmem (xm y)) sp F m0 x s2 x2 -> R) -> R
+
+# The low body x runs the same instruction count n as the high run from y,
+# ends at the same exit index k2, keeps GbFx x x2 (context and memory), and
+# stays shifted against a high state related to the final IR state s2.
+theorem gr_body {sp : Nat} {F : Nat -> Prop} (K : Nat) (hk : Eq Nat (val KBASE) (mul u8 K)) (t : Tenant)
+    (q : Req) (p : Nat) (s : MSt) (s0 : ISt) (h0 : SRel s s0) (loaded : Loaded q p s) (hL : Le (kiLen q) (val kb256))
+    (hpos : forall (j : Nat), Lt j (kiLen q) -> Eq Nat (natSub (gaddr zero (add p j)) (val KBASE)) (geOff t j))
+    (span : forall (j : Nat), Lt j (kiLen q) -> Win u64 KBASE zero F (add p j))
+    (x y : XSt) (sh : GbSh K (mmem (xm y)) x y) (rel : Rel u64 KBASE zero sp F (mmem (xm y)) s0 y)
+    (W : Nat -> Nat) (hit : GeHit t (xm x)) (pay : GePay t (kiLen q) x W) (img : GeImg t (kiLen q) (mmem (xm y)) W) :
+    GrOut K q sp (geF t (kiLen q) F) (mmem (xm y)) s s0 y x :=
+  fun (R : Prop) (k : forall (tt : MSt) (c : Cost) (n : Nat) (yh : XSt) (s2 : ISt) (x2 : XSt) (k2 : Nat),
+      Steps kiG (ofNat zero) s (ofNat (ilen kiG)) tt c -> SRel tt s2 ->
+      SRun (trL kiG) u64 KBASE zero (geF t (kiLen q) F) (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c n -> KgContract s tt c ->
+      XSteps guestProgram (ofNat zero) y (ofNat (xstart (trL kiG) (illen (trL kiG)))) yh n -> Rel u64 KBASE zero sp (geF t (kiLen q) F) (mmem (xm y)) s2 yh ->
+      Eq OXI (fetchX guestProgram (ofNat (xstart (trL kiG) (illen (trL kiG))))) (oxsome xret) ->
+      (forall (h : N), HQ four h -> Eq Nat (val (xr yh h)) (sregs tt four)) ->
+      (forall (h : N), HQ five h -> Eq Nat (val (xr yh h)) (sregs tt five)) ->
+      Eq ONat (kiRcpt tt) (onv (engine (Req_input q) (Req_code q))) ->
+      (forall (a : Nat), Win u64 KBASE zero (geF t (kiLen q) F) a -> forall (pp : N), Eq Nat (val pp) (natSub (gaddr zero a) (val KBASE)) ->
+        Eq Nat (val (mmem (xm yh) pp)) (val (mmem (xm y) pp))) ->
+      Le n (add (mul gn95 (kiLen q)) gn60) ->
+      Eq Int (ofNat (illen (trL kiG))) (ofNat k2) -> Le k2 (illen (trL kiG)) ->
+      XSteps guestProgram (ofNat (xstart (trL kiG) zero)) x (ofNat (xstart (trL kiG) k2)) x2 n ->
+      GbI K (mmem (xm y)) sp (geF t (kiLen q) F) (mmem (xm y)) x s2 x2 -> R) =>
+  @guest_loaded zero sp (geF t (kiLen q) F) (mmem (xm y)) q p s s0 h0 y loaded
+    (fun (j : Nat) (hj : Lt j (kiLen q)) => ge_win t (kiLen q) F (add p j) j hj (hpos j hj) (span j hj))
+    (@ge_rel sp F (mmem (xm y)) s0 y t (kiLen q) rel (fun (pp : N) => eq_refl (val (mmem (xm y) pp))))
+    R (fun (tt : MSt) (c : Cost) (n : Nat) (yh : XSt) (s2 : ISt)
+        (st : Steps kiG (ofNat zero) s (ofNat (ilen kiG)) tt c) (hr : SRel tt s2)
+        (run : SRun (trL kiG) u64 KBASE zero (geF t (kiLen q) F) (ofNat zero) s0 (ofNat (illen (trL kiG))) s2 c n) (post : KgContract s tt c)
+        (xs : XSteps guestProgram (ofNat zero) y (ofNat (xstart (trL kiG) (illen (trL kiG)))) yh n)
+        (rr : Rel u64 KBASE zero sp (geF t (kiLen q) F) (mmem (xm y)) s2 yh)
+        (stop : Eq OXI (fetchX guestProgram (ofNat (xstart (trL kiG) (illen (trL kiG))))) (oxsome xret))
+        (h4 : forall (h : N), HQ four h -> Eq Nat (val (xr yh h)) (sregs tt four))
+        (h5 : forall (h : N), HQ five h -> Eq Nat (val (xr yh h)) (sregs tt five))
+        (g1 : Eq ONat (kiRcpt tt) (onv (engine (Req_input q) (Req_code q))))
+        (wm : forall (a : Nat), Win u64 KBASE zero (geF t (kiLen q) F) a -> forall (pp : N), Eq Nat (val pp) (natSub (gaddr zero a) (val KBASE)) ->
+          Eq Nat (val (mmem (xm yh) pp)) (val (mmem (xm y) pp)))
+        (bd : Le n (add (mul gn95 (kiLen q)) gn60)) =>
+      @gb_follow K (mmem (xm y)) sp (geF t (kiLen q) F) (mmem (xm y)) x hk
+        (ge_data t (kiLen q) hL F (mmem (xm y)) x W hit pay img)
+        (x1 xret) guestProgram guest_lower (ofNat zero) (ofNat (illen (trL kiG))) s0 s2 c n run
+        x zero (eq_refl (ofNat zero)) (le_zero (illen (trL kiG)))
+        (@and_intro (GbOut K (mmem (xm y)) sp (geF t (kiLen q) F) (mmem (xm y)) s0 x) (GbFx x x)
+          (ex_intro (fun (z : XSt) => And (GbSh K (mmem (xm y)) x z) (Rel u64 KBASE zero sp (geF t (kiLen q) F) (mmem (xm y)) s0 z)) y
+            (@and_intro (GbSh K (mmem (xm y)) x y) (Rel u64 KBASE zero sp (geF t (kiLen q) F) (mmem (xm y)) s0 y) sh
+              (@ge_rel sp F (mmem (xm y)) s0 y t (kiLen q) rel (fun (pp : N) => eq_refl (val (mmem (xm y) pp))))))
+          (gb_fx_refl x))
+        R (fun (x2 : XSt) (k2 : Nat) (e : Eq Int (ofNat (illen (trL kiG))) (ofNat k2)) (hl : Le k2 (illen (trL kiG)))
+            (xs2 : XSteps guestProgram (ofNat (xstart (trL kiG) zero)) x (ofNat (xstart (trL kiG) k2)) x2 n)
+            (gi : GbI K (mmem (xm y)) sp (geF t (kiLen q) F) (mmem (xm y)) x s2 x2) =>
+          k tt c n yh s2 x2 k2 st hr run post xs rr stop h4 h5 g1 wm bd e hl xs2 gi))
