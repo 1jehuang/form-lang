@@ -1,0 +1,95 @@
+import ScrubSym
+import ImgPos
+
+# Value-level pc descriptions. A GoV obligation holds for every real pc with
+# the described value, so the described pc can stay a canonical numeral even
+# though the model computes pcs by untrimmed nadd.
+def FR : ScFetch -> Prop := fun (f : ScFetch) => forall (w : Bytes) (p q : N), Eq Nat (val p) (val q) -> Eq ScDec (f w p) (f w q)
+def GoV : ScFetch -> ScReader -> Nat -> N -> ScRegs -> (N -> Bit) -> Bit -> Bit -> Bit -> NL -> NL -> (ScS -> Prop) -> Prop := fun (f : ScFetch) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) =>
+  forall (p0 : N), Eq Nat (val p0) (val pc) -> Go f rd n p0 g m zf df ie st pr p2none Q
+theorem gv_add (p0 pc d pc2 : N) (e : Eq Nat (val p0) (val pc)) (h : Holds (neq (nadd pc d) pc2)) : Eq Nat (val (nadd p0 d)) (val pc2) :=
+  @eq_trans Nat (val (nadd p0 d)) (val (nadd pc d)) (val pc2)
+    (@eq_trans Nat (val (nadd p0 d)) (add (val pc) (val d)) (val (nadd pc d))
+      (@eq_trans Nat (val (nadd p0 d)) (add (val p0) (val d)) (add (val pc) (val d)) (nadd_sound p0 d) (@eq_congr Nat Nat (val p0) (val pc) (fun (z : Nat) => add z (val d)) e))
+      (@eq_symm Nat (val (nadd pc d)) (add (val pc) (val d)) (nadd_sound pc d)))
+    (neq_sound (nadd pc d) pc2 h)
+theorem gv_add2 (p0 pc a d pc2 : N) (e : Eq Nat (val p0) (val pc)) (h : Holds (neq (nadd (nadd pc a) d) pc2)) : Eq Nat (val (nadd (nadd p0 a) d)) (val pc2) :=
+  gv_add (nadd p0 a) (nadd pc a) d pc2 (gv_add p0 pc a (nadd pc a) e (neq_complete (nadd pc a) (nadd pc a) (eq_refl (val (nadd pc a))))) h
+theorem gv_hf (f : ScFetch) (fr : FR f) (p0 pc : N) (e : Eq Nat (val p0) (val pc)) (dd : ScDec) (hf : forall (w : Bytes), Eq ScDec (f w pc) dd) : forall (w : Bytes), Eq ScDec (f w p0) dd :=
+  fun (w : Bytes) => @eq_trans ScDec (f w p0) (f w pc) dd (fr w p0 pc e) (hf w)
+theorem gv_mov (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat) (q v : N) (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome (omov q v) len))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU len)) pc2)) (k : GoV f rd n pc2 (rput g q v) (mput m q) zf df ie st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_mov f rd n p0 g m zf df ie st pr Q len q v (gv_hf f fr p0 pc e (odsome (omov q v) len) hf)
+    (k (nadd p0 (ofU len)) (gv_add p0 pc (ofU len) pc2 e hp))
+theorem gv_cli (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat)  (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome ocli len))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU len)) pc2)) (k : GoV f rd n pc2 g m zf df no st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_cli f rd n p0 g m zf df ie st pr Q len  (gv_hf f fr p0 pc e (odsome ocli len) hf)
+    (k (nadd p0 (ofU len)) (gv_add p0 pc (ofU len) pc2 e hp))
+theorem gv_cld (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat)  (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome ocld len))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU len)) pc2)) (k : GoV f rd n pc2 g m zf no ie st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_cld f rd n p0 g m zf df ie st pr Q len  (gv_hf f fr p0 pc e (odsome ocld len) hf)
+    (k (nadd p0 (ofU len)) (gv_add p0 pc (ofU len) pc2 e hp))
+theorem gv_zero (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat) (q : N) (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome (ozero q) len))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU len)) pc2)) (k : GoV f rd n pc2 (rput g q nz) (mput m q) yes df ie st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_zero f rd n p0 g m zf df ie st pr Q len q (gv_hf f fr p0 pc e (odsome (ozero q) len) hf)
+    (k (nadd p0 (ofU len)) (gv_add p0 pc (ofU len) pc2 e hp))
+theorem gv_store (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat) (a : N) (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome (ostore a) len))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU len)) pc2)) (k : GoV f rd n pc2 g m zf df ie (lcons (val a) st) pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_store f rd n p0 g m zf df ie st pr Q len a (gv_hf f fr p0 pc e (odsome (ostore a) len) hf)
+    (k (nadd p0 (ofU len)) (gv_add p0 pc (ofU len) pc2 e hp))
+theorem gv_jmp (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat) (dd : N) (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome (ojmp dd) len))
+    (pc2 : N) (hp : Holds (neq (nadd (nadd pc (ofU len)) dd) pc2)) (k : GoV f rd n pc2 g m zf df ie st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_jmp f rd n p0 g m zf df ie st pr Q len dd (gv_hf f fr p0 pc e (odsome (ojmp dd) len) hf)
+    (k (nadd (nadd p0 (ofU len)) dd) (gv_add2 p0 pc (ofU len) dd pc2 e hp))
+theorem gv_jne_y (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat) (dd : N) (hz : Eq Bit zf yes) (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome (ojne dd) len))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU len)) pc2)) (k : GoV f rd n pc2 g m zf df ie st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_jne_y f rd n p0 g m zf df ie st pr Q len dd hz (gv_hf f fr p0 pc e (odsome (ojne dd) len) hf)
+    (k (nadd p0 (ofU len)) (gv_add p0 pc (ofU len) pc2 e hp))
+theorem gv_jne_n (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat) (dd : N) (hz : Eq Bit zf no) (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome (ojne dd) len))
+    (pc2 : N) (hp : Holds (neq (nadd (nadd pc (ofU len)) dd) pc2)) (k : GoV f rd n pc2 g m zf df ie st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_jne_n f rd n p0 g m zf df ie st pr Q len dd hz (gv_hf f fr p0 pc e (odsome (ojne dd) len) hf)
+    (k (nadd (nadd p0 (ofU len)) dd) (gv_add2 p0 pc (ofU len) dd pc2 e hp))
+theorem gv_cmp (f : ScFetch) (fr : FR f) (rd : ScReader) (n : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (len : Nat) (i : N) (h0 : Holds (m scR0)) (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome (ocmp i) len))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU len)) pc2)) (k : GoV f rd n pc2 g m (neq (lowK u32 (g scR0)) i) df ie st pr Q) : GoV f rd (succ n) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_cmp f rd n p0 g m zf df ie st pr Q len i h0 (gv_hf f fr p0 pc e (odsome (ocmp i) len) hf)
+    (k (nadd p0 (ofU len)) (gv_add p0 pc (ofU len) pc2 e hp))
+theorem gv_stos (f : ScFetch) (fr : FR f) (rd : ScReader) (k : Nat) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) (Q : ScS -> Prop) (nn : Nat)
+    (hf : forall (w : Bytes), Eq ScDec (f w pc) (odsome ostos three))
+    (m0 : Holds (m scR0)) (m1 : Holds (m scR1)) (m7 : Holds (m scR7))
+    (hd : Eq Bit df no) (z0 : Eq Nat (val (g scR0)) zero) (n1 : Eq Nat (val (g scR1)) (succ nn))
+    (HK : Lt (val (g scR1)) (pow2 u64)) (HE : Lt (add (val (g scR7)) (mul scE8 (val (g scR1)))) (pow2 u64))
+    (pc2 : N) (hp : Holds (neq (nadd pc (ofU three)) pc2))
+    (c : GoV f rd k pc2 g (mdel m) zf df ie (vapp (scUp (add (val (g scR7)) (mul scE8 (val (g scR1)))) (succ nn)) st) pr Q) :
+    GoV f rd (add k (succ nn)) pc g m zf df ie st pr Q :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) => go_stos f rd k p0 g m zf df ie st pr Q nn (gv_hf f fr p0 pc e (odsome ostos three) hf) m0 m1 m7 hd z0 n1 HK HE
+    (c (nadd p0 (ofU three)) (gv_add p0 pc (ofU three) pc2 e hp))
+# The windowed fetch depends on the pc only through its value.
+theorem sw_win_resp (b x : N) (w : Bytes) (p q : N) (d : ScDec) (e : Eq Nat (val p) (val q)) : Eq ScDec (scWin b x w p d) (scWin b x w q d) :=
+  @eq_subst Bit (xle b p) (xle b q) (fun (z : Bit) => Eq ScDec (scWin b x w p d) (pick ScDec (andB z (notB (xle x q))) (scDecode (scDrop (val (lowK u8 (nsub q b))) w)) d))
+    (@eq_trans Bit (xle b p) (leb (val b) (val q)) (xle b q)
+      (@eq_trans Bit (xle b p) (leb (val b) (val p)) (leb (val b) (val q)) (xle_val b p) (@eq_congr Nat Bit (val p) (val q) (leb (val b)) e))
+      (@eq_symm Bit (xle b q) (leb (val b) (val q)) (xle_val b q)))
+  (@eq_subst Bit (xle x p) (xle x q) (fun (z : Bit) => Eq ScDec (scWin b x w p d) (pick ScDec (andB (xle b p) (notB z)) (scDecode (scDrop (val (lowK u8 (nsub q b))) w)) d))
+    (@eq_trans Bit (xle x p) (leb (val x) (val q)) (xle x q)
+      (@eq_trans Bit (xle x p) (leb (val x) (val p)) (leb (val x) (val q)) (xle_val x p) (@eq_congr Nat Bit (val p) (val q) (leb (val x)) e))
+      (@eq_symm Bit (xle x q) (leb (val x) (val q)) (xle_val x q)))
+  (@eq_subst N (lowK u8 (nsub p b)) (lowK u8 (nsub q b)) (fun (z : N) => Eq ScDec (scWin b x w p d) (pick ScDec (andB (xle b p) (notB (xle x p))) (scDecode (scDrop (val z) w)) d))
+    (ip_lowk u8 (nsub p b) (nsub q b)
+      (@eq_trans Nat (val (nsub p b)) (natSub (val q) (val b)) (val (nsub q b))
+        (@eq_trans Nat (val (nsub p b)) (natSub (val p) (val b)) (natSub (val q) (val b)) (nsub_sound p b) (@eq_congr Nat Nat (val p) (val q) (fun (z : Nat) => natSub z (val b)) e))
+        (@eq_symm Nat (val (nsub q b)) (natSub (val q) (val b)) (nsub_sound q b))))
+    (eq_refl (scWin b x w p d))))
+theorem sw_resp (w : Bytes) (p q : N) (e : Eq Nat (val p) (val q)) : Eq ScDec (scFetchW w p) (scFetchW w q) :=
+  @eq_subst ScDec (scWin scB3 scX3 scW3 p odnone) (scWin scB3 scX3 scW3 q odnone) (fun (z3 : ScDec) => Eq ScDec (scFetchW w p) (scWin scB1 scX1 scW1 q (scWin scB2 scX2 scW2 q z3)))
+    (sw_win_resp scB3 scX3 scW3 p q odnone e)
+  (@eq_subst ScDec (scWin scB2 scX2 scW2 p (scWin scB3 scX3 scW3 p odnone)) (scWin scB2 scX2 scW2 q (scWin scB3 scX3 scW3 p odnone)) (fun (z2 : ScDec) => Eq ScDec (scFetchW w p) (scWin scB1 scX1 scW1 q z2))
+    (sw_win_resp scB2 scX2 scW2 p q (scWin scB3 scX3 scW3 p odnone) e)
+  (sw_win_resp scB1 scX1 scW1 p q (scWin scB2 scX2 scW2 p (scWin scB3 scX3 scW3 p odnone)) e))
+theorem sw_fr : FR scFetchW := sw_resp
+# A value-level final description and the empty run.
+def SDV : ScS -> N -> ScRegs -> (N -> Bit) -> Bit -> Bit -> Bit -> NL -> NL -> Prop := fun (t : ScS) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) =>
+  forall (R : Prop), (forall (p0 : N), Eq Nat (val p0) (val pc) -> SD t p0 g m zf df ie st pr p2none -> R) -> R
+theorem gv_done (f : ScFetch) (rd : ScReader) (pc : N) (g : ScRegs) (m : N -> Bit) (zf df ie : Bit) (st pr : NL) :
+    GoV f rd zero pc g m zf df ie st pr (fun (t : ScS) => SDV t pc g m zf df ie st pr) :=
+  fun (p0 : N) (e : Eq Nat (val p0) (val pc)) (s : ScS) (d : SD s p0 g m zf df ie st pr p2none) (R : Prop) (k : forall (t : ScS), Eq ScOS (ossome s) (ossome t) -> SDV t pc g m zf df ie st pr -> R) =>
+    k s (eq_refl (ossome s)) (fun (R2 : Prop) (h : forall (p1 : N), Eq Nat (val p1) (val pc) -> SD s p1 g m zf df ie st pr p2none -> R2) => h p0 e d)
