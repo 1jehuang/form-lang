@@ -662,3 +662,98 @@ theorem nr_ex_ready : nrReady ncExI nrExD :=
     (@and_intro (nrRd ncExI nrExD one) (And (nrRd ncExI nrExD two) (nrRd ncExI nrExD three)) (eq_refl one)
       (@and_intro (nrRd ncExI nrExD two) (nrRd ncExI nrExD three) (eq_refl two) (eq_refl three)))
 theorem nr_ex_dispatch : nrDO (iadd one two three) nrExD := dispatch_run (iadd one two three) nrExD nr_ex_sup nr_ex_ready
+
+# readRecord, record and its compiled execution.
+def readStmt : Stmt :=
+  sseq (sbasic (li fmNine one))
+    (sseq (sbasic (ld three one)) (sseq (sbasic (iadd one one fmNine))
+     (sseq (sbasic (ld four one)) (sseq (sbasic (iadd one one fmNine))
+      (sseq (sbasic (ld five one)) (sseq (sbasic (iadd one one fmNine))
+       (sseq (sbasic (ld six one)) (sbasic (iadd one one fmNine)))))))))
+def nrA1 : Stmt := sbasic (iadd one one fmNine)
+def nrA1Y : Sys Unit := ncAdd one one fmNine
+theorem nr_a1 : ScEmits nrA1Y nrA1 := sc_emit_ok nrA1
+theorem nr_ldc (r : Nat) (y : Sys Unit) (s : Stmt) (h : ScEmits y s) : ScEmits (scThen (scLd r one) (scThen nrA1Y y)) (sseq (sbasic (ld r one)) (sseq nrA1 s)) :=
+  sc_seq_ok (scLd r one) (scThen nrA1Y y) (sbasic (ld r one)) (sseq nrA1 s) (sc_emit_ok (sbasic (ld r one))) (sc_seq_ok nrA1Y y nrA1 s nr_a1 h)
+theorem read_code : ScEmits ncReadRecord readStmt :=
+  sc_seq_ok (ncLi fmNine one) (scThen (scLd three one) (scThen nrA1Y (scThen (scLd four one) (scThen nrA1Y (scThen (scLd five one) (scThen nrA1Y (scThen (scLd six one) nrA1Y)))))))
+    (sbasic (li fmNine one)) (sseq (sbasic (ld three one)) (sseq nrA1 (sseq (sbasic (ld four one)) (sseq nrA1 (sseq (sbasic (ld five one)) (sseq nrA1 (sseq (sbasic (ld six one)) nrA1)))))))
+    (sc_emit_ok (sbasic (li fmNine one)))
+    (nr_ldc three (scThen (scLd four one) (scThen nrA1Y (scThen (scLd five one) (scThen nrA1Y (scThen (scLd six one) nrA1Y))))) (sseq (sbasic (ld four one)) (sseq nrA1 (sseq (sbasic (ld five one)) (sseq nrA1 (sseq (sbasic (ld six one)) nrA1)))))
+    (nr_ldc four (scThen (scLd five one) (scThen nrA1Y (scThen (scLd six one) nrA1Y))) (sseq (sbasic (ld five one)) (sseq nrA1 (sseq (sbasic (ld six one)) nrA1)))
+    (nr_ldc five (scThen (scLd six one) nrA1Y) (sseq (sbasic (ld six one)) nrA1)
+      (sc_seq_ok (scLd six one) nrA1Y (sbasic (ld six one)) nrA1 (sc_emit_ok (sbasic (ld six one))) nr_a1))))
+def HasRecord : Instr -> Heap -> Nat -> Prop := fun (i : Instr) (m : Heap) (p : Nat) =>
+  And (Eq Nat (m p) (ncNth zero (kaEnc i))) (And (Eq Nat (m (add p one)) (ncNth one (kaEnc i)))
+  (And (Eq Nat (m (add p two)) (ncNth two (kaEnc i))) (Eq Nat (m (add p three)) (ncNth three (kaEnc i)))))
+# read_run (Lean): the record lands in r3..r6; memory, r2, r10 and r12 are unchanged and r1 advances by 4.
+def nrReadOut : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s out : MSt) =>
+  And (nrReady i out) (And (Eq Heap (smem out) (smem s)) (And (Eq Nat (sregs out one) (add (sregs s one) four))
+  (And (Eq Nat (sregs out two) (sregs s two)) (And (Eq Nat (sregs out nTen) (sregs s nTen)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve))))))
+theorem read_run (i : Instr) (s : MSt) (h : HasRecord i (smem s) (sregs s one)) : nrReadOut i s (brun readStmt s) :=
+  @and_intro (nrReady i (brun readStmt s)) (And (Eq Heap (smem s) (smem s)) (And (Eq Nat (add (sregs s one) four) (add (sregs s one) four))
+    (And (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s nTen) (sregs s nTen)) (Eq Nat (sregs s nTwelve) (sregs s nTwelve)))))) h
+  (@and_intro (Eq Heap (smem s) (smem s)) (And (Eq Nat (add (sregs s one) four) (add (sregs s one) four))
+    (And (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s nTen) (sregs s nTen)) (Eq Nat (sregs s nTwelve) (sregs s nTwelve))))) (eq_refl (smem s))
+  (@and_intro (Eq Nat (add (sregs s one) four) (add (sregs s one) four)) (And (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s nTen) (sregs s nTen)) (Eq Nat (sregs s nTwelve) (sregs s nTwelve)))) (eq_refl (add (sregs s one) four))
+  (@and_intro (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s nTen) (sregs s nTen)) (Eq Nat (sregs s nTwelve) (sregs s nTwelve))) (eq_refl (sregs s two))
+  (@and_intro (Eq Nat (sregs s nTen) (sregs s nTen)) (Eq Nat (sregs s nTwelve) (sregs s nTwelve)) (eq_refl (sregs s nTen)) (eq_refl (sregs s nTwelve))))))
+def recordStmt : Stmt := sseq readStmt dispatchStmt
+theorem record_code : ScEmits (scThen ncReadRecord ncDispatch) recordStmt := sc_seq_ok ncReadRecord ncDispatch readStmt dispatchStmt read_code dispatch_code
+theorem record_branching : Eq Bit (branching recordStmt) yes := eq_refl yes
+# record_run (Lean): read then dispatch, for every supported operand tuple and state.
+def nrOutR : MSt -> MSt -> NcCL -> MSt -> Prop := fun (o s : MSt) (cs : NcCL) (out : MSt) =>
+  And (Eq Heap (smem out) (writeWords (smem s) (sregs s two) (ncEncoded o cs)))
+  (And (Eq Nat (sregs out two) (add (sregs s two) (nrLen cs)))
+  (And (Eq Nat (sregs out one) (add (sregs s one) four)) (And (Eq Nat (sregs out nTen) (sregs s nTen)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve)))))
+def nrRecOut : Basic -> MSt -> MSt -> Prop := fun (b : Basic) (s out : MSt) => nrOutR (ncOperands (ib b)) s (ncChunks (ib b)) out
+def nrRdP : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s out : MSt) => And (Eq Heap (smem out) (smem s)) (And (Eq Nat (sregs out one) (add (sregs s one) four))
+  (And (Eq Nat (sregs out two) (sregs s two)) (And (Eq Nat (sregs out nTen) (sregs s nTen)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve)))))
+theorem nr_ro_rest (i : Instr) (s out : MSt) (h : nrReadOut i s out) : nrRdP i s out := @and_right (nrReady i out) (nrRdP i s out) h
+theorem nr_ro_ready (i : Instr) (s out : MSt) (h : nrReadOut i s out) : nrReady i out := @and_left (nrReady i out) (nrRdP i s out) h
+theorem nr_out_tr (o s t : MSt) (cs : NcCL) (out : MSt)
+    (em : Eq Heap (smem t) (smem s)) (e1 : Eq Nat (sregs t one) (add (sregs s one) four)) (e2 : Eq Nat (sregs t two) (sregs s two))
+    (e10 : Eq Nat (sregs t nTen) (sregs s nTen)) (e12 : Eq Nat (sregs t nTwelve) (sregs s nTwelve)) (h : nrOut o t cs out) : nrOutR o s cs out :=
+  h (nrOutR o s cs out) (fun (hm : Eq Heap (smem out) (writeWords (smem t) (sregs t two) (ncEncoded o cs)))
+    (r : And (Eq Nat (sregs out two) (add (sregs t two) (nrLen cs))) (And (Eq Nat (sregs out one) (sregs t one)) (And (Eq Nat (sregs out nTen) (sregs t nTen)) (Eq Nat (sregs out nTwelve) (sregs t nTwelve))))) =>
+   r (nrOutR o s cs out) (fun (h2 : Eq Nat (sregs out two) (add (sregs t two) (nrLen cs)))
+    (r2 : And (Eq Nat (sregs out one) (sregs t one)) (And (Eq Nat (sregs out nTen) (sregs t nTen)) (Eq Nat (sregs out nTwelve) (sregs t nTwelve)))) =>
+   r2 (nrOutR o s cs out) (fun (h1 : Eq Nat (sregs out one) (sregs t one)) (r3 : And (Eq Nat (sregs out nTen) (sregs t nTen)) (Eq Nat (sregs out nTwelve) (sregs t nTwelve))) =>
+   r3 (nrOutR o s cs out) (fun (h10 : Eq Nat (sregs out nTen) (sregs t nTen)) (h12 : Eq Nat (sregs out nTwelve) (sregs t nTwelve)) =>
+    @and_intro (Eq Heap (smem out) (writeWords (smem s) (sregs s two) (ncEncoded o cs)))
+      (And (Eq Nat (sregs out two) (add (sregs s two) (nrLen cs))) (And (Eq Nat (sregs out one) (add (sregs s one) four)) (And (Eq Nat (sregs out nTen) (sregs s nTen)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve)))))
+      (@eq_trans Heap (smem out) (writeWords (smem t) (sregs t two) (ncEncoded o cs)) (writeWords (smem s) (sregs s two) (ncEncoded o cs)) hm
+        (nr_w3 (smem t) (smem s) (sregs t two) (sregs s two) (ncEncoded o cs) (ncEncoded o cs) em e2 (eq_refl (ncEncoded o cs))))
+    (@and_intro (Eq Nat (sregs out two) (add (sregs s two) (nrLen cs))) (And (Eq Nat (sregs out one) (add (sregs s one) four)) (And (Eq Nat (sregs out nTen) (sregs s nTen)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve))))
+      (@eq_trans Nat (sregs out two) (add (sregs t two) (nrLen cs)) (add (sregs s two) (nrLen cs)) h2 (@eq_congr Nat Nat (sregs t two) (sregs s two) (fun (z : Nat) => add z (nrLen cs)) e2))
+    (@and_intro (Eq Nat (sregs out one) (add (sregs s one) four)) (And (Eq Nat (sregs out nTen) (sregs s nTen)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve)))
+      (@eq_trans Nat (sregs out one) (sregs t one) (add (sregs s one) four) h1 e1)
+    (@and_intro (Eq Nat (sregs out nTen) (sregs s nTen)) (Eq Nat (sregs out nTwelve) (sregs s nTwelve))
+      (@eq_trans Nat (sregs out nTen) (sregs t nTen) (sregs s nTen) h10 e10) (@eq_trans Nat (sregs out nTwelve) (sregs t nTwelve) (sregs s nTwelve) h12 e12))))))))
+theorem nr_rec_tr (b : Basic) (s t : MSt) (hr : nrRdP (ib b) s t) (h : nrDO b t) : nrRecOut b s (brun dispatchStmt t) :=
+  hr (nrRecOut b s (brun dispatchStmt t)) (fun (em : Eq Heap (smem t) (smem s)) (r : And (Eq Nat (sregs t one) (add (sregs s one) four))
+    (And (Eq Nat (sregs t two) (sregs s two)) (And (Eq Nat (sregs t nTen) (sregs s nTen)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve))))) =>
+   r (nrRecOut b s (brun dispatchStmt t)) (fun (e1 : Eq Nat (sregs t one) (add (sregs s one) four)) (r2 : And (Eq Nat (sregs t two) (sregs s two)) (And (Eq Nat (sregs t nTen) (sregs s nTen)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve)))) =>
+   r2 (nrRecOut b s (brun dispatchStmt t)) (fun (e2 : Eq Nat (sregs t two) (sregs s two)) (r3 : And (Eq Nat (sregs t nTen) (sregs s nTen)) (Eq Nat (sregs t nTwelve) (sregs s nTwelve))) =>
+   r3 (nrRecOut b s (brun dispatchStmt t)) (fun (e10 : Eq Nat (sregs t nTen) (sregs s nTen)) (e12 : Eq Nat (sregs t nTwelve) (sregs s nTwelve)) =>
+    nr_out_tr (ncOperands (ib b)) s t (ncChunks (ib b)) (brun dispatchStmt t) em e1 e2 e10 e12 h))))
+theorem record_run (b : Basic) (s : MSt) (hb : ncSupported (ib b)) (hi : HasRecord (ib b) (smem s) (sregs s one)) : nrRecOut b s (brun recordStmt s) :=
+  nr_rec_tr b s (brun readStmt s) (nr_ro_rest (ib b) s (brun readStmt s) (read_run (ib b) s hi))
+    (dispatch_run b (brun readStmt s) hb (nr_ro_ready (ib b) s (brun readStmt s) (read_run (ib b) s hi)))
+theorem nr_emits_gen (m : Sys Unit) (s : Stmt) (h : ScEmits m s) (base : Nat) : Eq Stmt (syGen Unit m base) s :=
+  sc_congr (Prod Unit SyGen) Stmt (fun (p : Prod Unit SyGen) => syCode (snd Unit SyGen p)) (m (syMk base sskip)) (pair Unit SyGen unit (syMk base s)) (h (syMk base sskip))
+def nrRecImg : Nat -> IList := fun (base : Nat) => compile (syGen Unit (scThen ncReadRecord ncDispatch) base)
+def nrRecEx : Basic -> MSt -> Nat -> MSt -> Prop := fun (b : Basic) (s : MSt) (base : Nat) (out : MSt) =>
+  Ex Cost (fun (c : Cost) => And (Steps (nrRecImg base) (ofNat zero) s (ofNat (ilen (nrRecImg base))) out c) (nrRecOut b s out))
+# record_exec (Lean): the generated machine code of readRecord;dispatch runs to its end with that effect.
+theorem record_exec (b : Basic) (s : MSt) (hb : ncSupported (ib b)) (hi : HasRecord (ib b) (smem s) (sregs s one)) (base : Nat) :
+    Ex MSt (nrRecEx b s base) :=
+  @ex_intro MSt (nrRecEx b s base) (brun recordStmt s)
+    (@ex_intro Cost (fun (c : Cost) => And (Steps (nrRecImg base) (ofNat zero) s (ofNat (ilen (nrRecImg base))) (brun recordStmt s) c) (nrRecOut b s (brun recordStmt s))) (bcostRun recordStmt s)
+      (@and_intro (Steps (nrRecImg base) (ofNat zero) s (ofNat (ilen (nrRecImg base))) (brun recordStmt s) (bcostRun recordStmt s)) (nrRecOut b s (brun recordStmt s))
+        (@eq_subst Stmt recordStmt (syGen Unit (scThen ncReadRecord ncDispatch) base)
+          (fun (p : Stmt) => Steps (compile p) (ofNat zero) s (ofNat (ilen (compile p))) (brun recordStmt s) (bcostRun recordStmt s))
+          (@eq_symm Stmt (syGen Unit (scThen ncReadRecord ncDispatch) base) recordStmt (nr_emits_gen (scThen ncReadRecord ncDispatch) recordStmt record_code base))
+          (@compile_run recordStmt s (brun recordStmt s) (bcostRun recordStmt s) (brun_eval recordStmt record_branching s)))
+        (record_run b s hb hi)))
+theorem nr_ex_rec_gen : Eq Stmt (syGen Unit (scThen ncReadRecord ncDispatch) zero) recordStmt := nr_emits_gen (scThen ncReadRecord ncDispatch) recordStmt record_code zero
