@@ -1,0 +1,51 @@
+import BusMe
+
+# DMA and erase steps preserve ME and value respect.
+def bdalInd : forall (C : DAL -> Prop), C dnil -> (forall (p : N) (t : DAL), C t -> C (dcons p t)) -> forall (l : DAL), C l := %rec
+def bdexlInd : forall (C : DExL -> Prop), (forall (x : DAL), C (dokL x)) -> (forall (e : DErr), C (derrL e)) -> forall (x : DExL), C x := %rec
+def bdqInd : forall (C : DReq -> Prop), (forall (env : N -> DEnv) (d a : N) (n : Nat), C (dqRead env d a n)) ->
+  (forall (env : N -> DEnv) (d a : N) (n : Nat) (v : N), C (dqWrite env d a n v)) -> forall (x : DReq), C x := %rec
+theorem vr_z8 (m : X86Mem) (h : VR m) (a : N) : VR (bzero8 m a) :=
+  fun (p c : N) (e : Eq Nat (val p) (val c)) =>
+    @eq_subst Bit (xle a p) (xle a c) (fun (z : Bit) => Eq N (bzero8 m a p) (pick N (andB z (notB (xle (nadd a (n0 (n0 (n0 (n1 nz))))) c))) nz (m c))) (vr_xle a p c e)
+    (@eq_subst Bit (xle (nadd a (n0 (n0 (n0 (n1 nz))))) p) (xle (nadd a (n0 (n0 (n0 (n1 nz))))) c) (fun (z : Bit) => Eq N (bzero8 m a p) (pick N (andB (xle a p) (notB z)) nz (m c))) (vr_xle (nadd a (n0 (n0 (n0 (n1 nz))))) p c e)
+    (@eq_subst N (m p) (m c) (fun (z : N) => Eq N (bzero8 m a p) (pick N (andB (xle a p) (notB (xle (nadd a (n0 (n0 (n0 (n1 nz))))) p))) nz z)) (h p c e) (eq_refl (bzero8 m a p))))
+def VRr : Bytes -> Prop := fun (xs : Bytes) => forall (m : X86Mem), VR m -> VR (berase xs m)
+theorem vr_erase : forall (xs : Bytes), VRr xs :=
+  bytesInd VRr (fun (m : X86Mem) (h : VR m) => h) (fun (b : N) (t : Bytes) (ih : VRr t) (m : X86Mem) (h : VR m) => ih (bzero8 m b) (vr_z8 m h b))
+def MEe : DAL -> Prop := fun (ps : DAL) => forall (m k : X86Mem) (v : N), ME m k -> ME (dencode ps m v) (dencode ps k v)
+theorem me_enc : forall (ps : DAL), MEe ps :=
+  bdalInd MEe (fun (m k : X86Mem) (v : N) (h : ME m k) => h)
+    (fun (p : N) (t : DAL) (ih : MEe t) (m k : X86Mem) (v : N) (h : ME m k) => ih (xupd m p (lowK u8 v)) (xupd k p (lowK u8 v)) (shrK u8 v) (me_upd m k h p (lowK u8 v)))
+def VRe : DAL -> Prop := fun (ps : DAL) => forall (m : X86Mem) (v : N), VR m -> VR (dencode ps m v)
+theorem vr_enc : forall (ps : DAL), VRe ps :=
+  bdalInd VRe (fun (m : X86Mem) (v : N) (h : VR m) => h)
+    (fun (p : N) (t : DAL) (ih : VRe t) (m : X86Mem) (v : N) (h : VR m) => ih (xupd m p (lowK u8 v)) (shrK u8 v) (vr_upd m h p (lowK u8 v)))
+def MEd : X86Mem -> X86Mem -> DAL -> Prop := fun (m k : X86Mem) (ps : DAL) => Eq N (ddecode m ps) (ddecode k ps)
+theorem me_dec (m k : X86Mem) (h : ME m k) : forall (ps : DAL), MEd m k ps :=
+  bdalInd (MEd m k) (eq_refl nz)
+    (fun (p : N) (t : DAL) (ih : MEd m k t) =>
+      @eq_subst N (m p) (k p) (fun (z : N) => Eq N (ddecode m (dcons p t)) (nadd (lowK u8 z) (shlK u8 (ddecode k t)))) (h p)
+        (@eq_subst N (ddecode m t) (ddecode k t) (fun (z : N) => Eq N (ddecode m (dcons p t)) (nadd (lowK u8 (m p)) (shlK u8 z))) ih (eq_refl (ddecode m (dcons p t)))))
+def dwStep : DExL -> X86Mem -> N -> DStep := fun (x : DExL) (m : X86Mem) (v : N) =>
+  dexlRec (fun (x : DExL) => DStep) (fun (ps : DAL) => dsMk (dencode ps m v) dyWritten) (fun (er : DErr) => dsMk m (dyWFault er)) x
+def drRes : DExL -> X86Mem -> DRes := fun (x : DExL) (m : X86Mem) =>
+  dexlRec (fun (x : DExL) => DRes) (fun (ps : DAL) => drOk (ddecode m ps)) (fun (er : DErr) => drErr er) x
+theorem me_wy (m k : X86Mem) (v : N) : forall (x : DExL), Eq DReply (dsReply (dwStep x m v)) (dsReply (dwStep x k v)) :=
+  bdexlInd (fun (x : DExL) => Eq DReply (dsReply (dwStep x m v)) (dsReply (dwStep x k v))) (fun (ps : DAL) => eq_refl dyWritten) (fun (er : DErr) => eq_refl (dyWFault er))
+theorem me_rd (m k : X86Mem) (h : ME m k) : forall (x : DExL), Eq DRes (drRes x m) (drRes x k) :=
+  bdexlInd (fun (x : DExL) => Eq DRes (drRes x m) (drRes x k)) (fun (ps : DAL) => @eq_congr N DRes (ddecode m ps) (ddecode k ps) drOk (me_dec m k h ps)) (fun (er : DErr) => eq_refl (drErr er))
+def MEs : X86Mem -> X86Mem -> DReq -> Prop := fun (m k : X86Mem) (q : DReq) => ME (dsMem (dstep q m)) (dsMem (dstep q k))
+def MEy : X86Mem -> X86Mem -> DReq -> Prop := fun (m k : X86Mem) (q : DReq) => Eq DReply (dsReply (dstep q m)) (dsReply (dstep q k))
+theorem me_step (m k : X86Mem) (h : ME m k) : forall (q : DReq), MEs m k q :=
+  bdqInd (MEs m k) (fun (env : N -> DEnv) (d a : N) (n : Nat) => h)
+    (fun (env : N -> DEnv) (d a : N) (n : Nat) (v : N) => bdexlInd (fun (x : DExL) => ME (dsMem (dwStep x m v)) (dsMem (dwStep x k v)))
+      (fun (ps : DAL) => me_enc ps m k v h) (fun (er : DErr) => h) (dresolve (env d) yes n a))
+theorem me_reply (m k : X86Mem) (h : ME m k) : forall (q : DReq), MEy m k q :=
+  bdqInd (MEy m k) (fun (env : N -> DEnv) (d a : N) (n : Nat) => @eq_congr DRes DReply (drRes (dresolve (env d) no n a) m) (drRes (dresolve (env d) no n a) k) dyRead (me_rd m k h (dresolve (env d) no n a)))
+    (fun (env : N -> DEnv) (d a : N) (n : Nat) (v : N) => me_wy m k v (dresolve (env d) yes n a))
+def VRs : X86Mem -> DReq -> Prop := fun (m : X86Mem) (q : DReq) => VR (dsMem (dstep q m))
+theorem vr_step (m : X86Mem) (h : VR m) : forall (q : DReq), VRs m q :=
+  bdqInd (VRs m) (fun (env : N -> DEnv) (d a : N) (n : Nat) => h)
+    (fun (env : N -> DEnv) (d a : N) (n : Nat) (v : N) => bdexlInd (fun (x : DExL) => VR (dsMem (dwStep x m v)))
+      (fun (ps : DAL) => vr_enc ps m v h) (fun (er : DErr) => h) (dresolve (env d) yes n a))
