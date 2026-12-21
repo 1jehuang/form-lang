@@ -1593,9 +1593,9 @@ GATES = [
      '(val (n0 (n1 (n0 (n0 (n1 nz)))))) := eq_refl', '(val (n1 (n1 (n0 (n0 (n1 nz)))))) := eq_refl', 'f1_status'),
     ('Rv64Imm', ['andM_mod', 'shr_step', 'fld', 'horner_step', 'top_bit', 'congr4', 'taildec_shift', 'sdec_shift', 'itype_dec_shift', 'stype_dec_shift', 'btype_dec_shift', 'bimm_rec', 'bimm_even', 'btype_imm', 'btype_int_imm', 'jtype_dec_shift', 'jimm_rec', 'jimm_even', 'jtype_imm', 'jtype_int_imm', 'reg_bimm', 'reg_jimm', 'shl_dist', 'flat_step', 'btype_val', 'bacc_flat', 'btype_word', 'btype_arith', 'jtype_val', 'jacc_flat', 'jtype_word', 'jtype_arith'], # Mutant at bimm_rec.
      '(mul (add (mul X (pow2 one)) Q) (pow2 six)) Y) (pow2 four)) P', '(mul (add (mul X (pow2 one)) Q) (pow2 five)) Y) (pow2 four)) P', 'bimm_rec'),
-    ('KPrintDecN', ['kd_vadd', 'kd_vmul', 'kd_vsub', 'kd_vle32', 'kd_p2', 'kd_lt', 'kd_half2', 'kd_half_s', 'kd_half_all', 'kd_h', 'kd_32', 'kd_h256', 'kd_hl32', 'kd_l32', 'kd_pr', 'kd_g', 'kd_none', 'kd_some', 'kd_map', 'kd_po', 'kd_po2', 'kd_sn', 'kd_rel', 'kd_below', 'kd_slot', 'kd_t29', 'kd_t28', 'kd_t27', 'kd_t26', 'kd_t25', 'kd_t24', 'kd_t23', 'kd_t22', 'kd_t21', 'kd_t20', 'kd_t19', 'kd_t18', 'kd_t17', 'kd_t16', 'kd_t15', 'kd_t14', 'kd_t13', 'kd_t12', 'kd_t11', 'kd_t10', 'kd_t9', 'kd_t8', 'kd_t7', 'kd_t6', 'kd_t5', 'kd_t4', 'kd_t3', 'kd_t2', 'kd_t1', 'kd_t0', 'kd_parse'], # Mutant at kd_lt.
+    ('KPrintDecN', ['kd_vadd', 'kd_vmul', 'kd_vsub', 'kdq_mt', 'kdq_m256', 'kdq_vs8', 'kd_vle32', 'kd_p2', 'kd_lt', 'kd_half2', 'kd_half_s', 'kd_half_all', 'kd_h', 'kd_32', 'kd_h256', 'kd_hl32', 'kd_l32', 'kd_pr', 'kd_g', 'kd_none', 'kd_some', 'kd_map', 'kd_po', 'kd_po2', 'kd_sn', 'kd_rel', 'kd_below', 'kd_slot', 'kd_t29', 'kd_t28', 'kd_t27', 'kd_t26', 'kd_t25', 'kd_t24', 'kd_t23', 'kd_t22', 'kd_t21', 'kd_t20', 'kd_t19', 'kd_t18', 'kd_t17', 'kd_t16', 'kd_t15', 'kd_t14', 'kd_t13', 'kd_t12', 'kd_t11', 'kd_t10', 'kd_t9', 'kd_t8', 'kd_t7', 'kd_t6', 'kd_t5', 'kd_t4', 'kd_t3', 'kd_t2', 'kd_t1', 'kd_t0', 'kd_parse'], # Mutant at kd_lt.
      'kdOne x one ea (eq_refl one)', 'kdOne x one ea (eq_refl zero)', 'kd_lt'),
-    ('KPrintDecE', ['sp_has', 'kd_nat', 'kd_at', 'kd_hv_eq', 'kd_bt_eq', 'kd_par', 'kd_cong', 'kd_decode'], # Mutant at kd_nat.
+    ('KPrintDecE', ['sp_has', 'kd_nat', 'kd_at', 'kd_hv_eq', 'kd_bt_eq', 'kd_par', 'kd_cong', 'kd_bx', 'kd_decode'], # Mutant at kd_nat.
      'ih (eq_refl one))', 'ih (eq_refl zero))', 'kd_nat'),
     ('KPrintAccN', ['ka_imp', 'ka_and', 'ka_bl', 'kn_eq', 'ka_rd', 'ka_at', 'ka_mod8', 'ka_c0', 'ka_c1', 'ka_c2', 'ka_c3', 'ka_c4', 'ka_c5', 'ka_c6', 'ka_c7', 'ka_c8', 'ka_c9', 'ka_c10', 'ka_c11', 'ka_c12', 'ka_c13', 'ka_c14', 'ka_c15', 'ka_c16', 'ka_c17', 'ka_c18', 'ka_argok'], # Mutant at ka_bl.
      '=> ih y))', '=> ih x))', 'ka_bl'),
@@ -1617,7 +1617,7 @@ GATES = [
      '(kg_seed b f ef) (kg_walk', '(kg_seed b f (eq_refl (val f))) (kg_walk', 'kg_explore'),
     ('KPrintClosedN', ['kg_rng', 'kg_chain', 'kg_use', 'kg_mdi', 'kg_carries', 'kg_osome', 'kg_lk', 'kg_ag', 'kg_agi', 'kg_stepok', 'kg_noi', 'kg_node', 'kg_closed'], # Mutant at kg_closed.
      '(kg_seed b f ef)', '(kg_seed b f (eq_refl (val f)))', 'kg_closed'),
-    ('LinNorm', ['lq_add0', 'lq_mul_assoc', 'lq_cong2', 'lq_mcong2', 'lq_andl', 'lq_andr', 'lq_isz', 'lq_lvz', 'lq_lvadd', 'lq_lvscale', 'lq_lfscale', 'lq_unit', 'lq_toN', 'lq_pow', 'lq_const', 'lq_sound', 'lq_lveq', 'lq_decide', 'lq_ex', 'lq_ex_nonlin'], # Mutant at lq_ex.
+    ('LinNorm', ['ntz_val', 'nt_sound', 'tadd_sound', 'tmul_sound', 'lq_add0', 'lq_mul_assoc', 'lq_cong2', 'lq_mcong2', 'lq_andl', 'lq_andr', 'lq_isz', 'lq_lvz', 'lq_lvadd', 'lq_lvscale', 'lq_lfscale', 'lq_unit', 'lq_toN', 'lq_pow', 'lq_const', 'lq_sound', 'lq_lveq', 'lq_decide', 'lq_ex', 'lq_ex_nonlin'], # Mutant at lq_ex.
      '(lqm (lqn five) (lqp seven))', '(lqm (lqn four) (lqp seven))', 'lq_ex'),
     ('KPrintCheckN', ['kg_bodies', 'kg_filt', 'kg_tblv', 'kg_table', 'kg_any_imp', 'kg_puts', 'kg_prints_o', 'kg_prints_d', 'kg_prints', 'kg_some1', 'kg_pc', 'kg_hit1', 'kg_rowc', 'kg_check'], # Mutant at kg_table.
      '(eq_refl (val (tS t))) l s1 g1', '(eq_refl (val (tF t))) l s1 g1', 'kg_table'),
