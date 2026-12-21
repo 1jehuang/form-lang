@@ -1,0 +1,51 @@
+import Rv64Low
+
+# Definitions of lowerZeroB/lowerZeroFrom/usesZeroTemp/lowerProgram (from Rv64Zero),
+# split out so clients avoid the Rv64Run closure.
+
+def rzN27 : Nat := succ r6n26
+
+def ZR : Type := %type
+def zrok : Bit -> R6L -> ZR := %ctor
+def zrerr : ZR := %ctor
+def zrRec : forall (C : ZR -> Type), (forall (k : Bit) (l : R6L), C (zrok k l)) -> C zrerr -> forall (z : ZR), C z := %rec
+def zrInd : forall (C : ZR -> Prop), (forall (k : Bit) (l : R6L), C (zrok k l)) -> C zrerr -> forall (z : ZR), C z := %rec
+def zrK : ZR -> Bit := zrRec (fun (z : ZR) => Bit) (fun (k : Bit) (l : R6L) => k) no
+def zrL : ZR -> R6L := zrRec (fun (z : ZR) => R6L) (fun (k : Bit) (l : R6L) => l) r6nil
+def zrIsOk : ZR -> Prop := zrRec (fun (z : ZR) => Prop) (fun (k : Bit) (l : R6L) => Truth) Falsity
+
+def rzLift : Bit -> RLR -> ZR := fun (k : Bit) => rlrRec (fun (r : RLR) => ZR) (fun (l : R6L) => zrok k l) zrerr
+def rzNb : RNR -> (Nat -> ZR) -> ZR := fun (o : RNR) (f : Nat -> ZR) => rnrRec (fun (x : RNR) => ZR) f zrerr o
+def rzGp : Bit -> Nat -> (Nat -> RI) -> ZR := fun (k : Bit) (r : Nat) (f : Nat -> RI) =>
+  pick ZR k (rzNb (r6reg r) (fun (q : Nat) => zrok k (r61 (f q)))) zrerr
+def rzFLd : Nat -> RI := fun (d : Nat) => rld d r6GP
+def rzFSt : Nat -> RI := fun (q : Nat) => rsd q r6GP
+
+# lowerZeroB.
+def rzB : Bit -> Basic -> ZR := fun (k : Bit) (b : Basic) => basicRec (fun (x : Basic) => ZR)
+  (fun (rd n : Nat) => pick ZR (andB (beq rd rzN27) (isZero n)) (zrok yes r6nil) (rzLift k (lowerB (li rd n))))
+  (fun (rd a c : Nat) => rzLift k (lowerB (iadd rd a c)))
+  (fun (rd a c : Nat) => rzLift k (lowerB (isub rd a c)))
+  (fun (rd ra : Nat) => pick ZR (beq ra rzN27) (rzGp k rd rzFLd) (rzLift k (lowerB (ld rd ra))))
+  (fun (ra rs : Nat) => pick ZR (beq ra rzN27) (rzGp k rs rzFSt) (rzLift k (lowerB (st ra rs))))
+  (rzLift k (lowerB fence))
+  (fun (w : SW) (rd ra : Nat) => rzLift k (lowerB (ldw w rd ra)))
+  (fun (w : SW) (ra rs : Nat) => rzLift k (lowerB (stw w ra rs)))
+  b
+
+# lowerZeroFrom.
+def rzStep : ZR -> (Bit -> RLR) -> RLR := fun (z : ZR) (r : Bit -> RLR) =>
+  zrRec (fun (x : ZR) => RLR) (fun (k1 : Bit) (ch : R6L) => r6lbind (r k1) (fun (q : R6L) => rlok (r6app ch q))) rlerr z
+def rzFromF : IList -> Bit -> RLR := ilistRec (fun (l : IList) => Bit -> RLR) (fun (k : Bit) => rlok (r61 recall))
+  (fun (x : Instr) (t : IList) (r : Bit -> RLR) (k : Bit) =>
+    instrRec (fun (i : Instr) => RLR) (fun (b : Basic) => rzStep (rzB k b) r) (fun (q : Nat) (d : Int) => rlerr) (fun (d : Int) => rlerr) x)
+def lowerZeroFrom : Bit -> IList -> RLR := fun (k : Bit) (l : IList) => rzFromF l k
+
+# usesZeroTemp and lowerProgram.
+def rzIsZ : Instr -> Bit := instrRec (fun (i : Instr) => Bit)
+  (fun (b : Basic) => basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => andB (beq rd rzN27) (isZero n))
+    (fun (rd a c : Nat) => no) (fun (rd a c : Nat) => no) (fun (rd ra : Nat) => no) (fun (ra rs : Nat) => no) no
+    (fun (w : SW) (rd ra : Nat) => no) (fun (w : SW) (ra rs : Nat) => no) b)
+  (fun (q : Nat) (d : Int) => no) (fun (d : Int) => no)
+def usesZeroTemp : IList -> Bit := ilistRec (fun (l : IList) => Bit) no (fun (x : Instr) (t : IList) (r : Bit) => orB (rzIsZ x) r)
+def lowerProgram : IList -> RLR := fun (C : IList) => pick RLR (usesZeroTemp C) (lowerZeroFrom no C) (lowerA C)
