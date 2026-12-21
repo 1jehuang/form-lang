@@ -1,0 +1,93 @@
+import BindAllocation
+
+# The final slot store preserves the preceding meter store.
+theorem bfCount : BFCount :=
+  fun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> (BHTRun V)) -> (BHTRun V))
+    (write8 write16 write32 : V -> V -> V -> (BHTRun V) -> (BHTRun V))
+    (heads used pool : V)
+    (tag a b : V) (m : V -> V) (pick : V -> V -> V -> V -> V)
+    (same : forall (q x y : V), BCIdent V (pick q q x y) x)
+    (other : forall (q d x y : V), BCDiff V q d -> BCIdent V (pick q d x y) y)
+    (apart : BCDiff V (plus used (lit bvZero))
+      (plus (BRISlot V lit plus mul shr heads tag a b) (lit bvZero)))
+    (run : BRIScan V (BHTRun V)) (f : V -> V) (v : V)
+    (finite : forall (I : BRIScan V (BHTRun V) -> Prop), I (bhtStop V) ->
+      (forall (t : BRIScan V (BHTRun V)), I t -> I (BRIStep V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick) heads used pool t)) -> I run)
+    (nz : BCDiff V v (lit bvZero)) =>
+    let z := lit bvZero;
+    let meter := plus used z;
+    let count := m meter;
+    let bump := plus count (lit bvOne);
+    let slot := BRISlot V lit plus mul shr heads tag a b;
+    let dest := plus slot z;
+    let fresh := plus pool (mul count (lit bpSpaceWord));
+    let post := fun (s : V -> V) (x : V) => BFGrows V lit plus less count (s meter);
+    let P := post f v;
+    let inv := fun (t : BRIScan V (BHTRun V)) => forall (q head : V), t tag a b slot q head m f v -> P;
+    let ok := fun (r : BHTRun V) => r m f v;
+    let read64 := bhtRead V plus;
+    let write64 := bhtWrite V plus pick;
+    let ret := bhtRet V;
+    let eq := bhtIf V (BCIdent V);
+    let lt := bhtIf V less;
+    let enter := fun (x : V) => run tag a b slot x x;
+    fun (start : ok (read64 slot z enter)) =>
+    finite inv (fun (q head : V) (h : forall (U : Prop), U) => h P)
+      (fun (t : BRIScan V (BHTRun V)) (ih : inv t) (q head : V) =>
+        let advance := fun (link : V) => t tag a b slot link head;
+        let miss := read64 q (lit bvStride) advance;
+        let skip := fun (h : ok miss) => ih (m (plus q (lit bvStride))) head h;
+        let testT := fun (x : V) => eq x tag (ret q) miss;
+        let testB := fun (x : V) => eq x b (read64 q z testT) miss;
+        let testA := fun (x : V) => eq x a (read64 q (lit bvSixteen) testB) miss;
+        let alloc := fun (v_n24 : V) =>
+      lt v_n24 (lit bvProofLimit)
+        (let v_x26 := mul v_n24 (lit bpSpaceWord);
+        let v_p28 := plus pool v_x26;
+        write64 v_p28 (lit bvZero) tag
+          (write64 v_p28 (lit bvEight) a
+            (write64 v_p28 (lit bvSixteen) b
+              (write64 v_p28 (lit bvStride) head
+                (let v_n33 := plus v_n24 (lit bvOne);
+                write64 used (lit bvZero) v_n33
+                  (write64 slot (lit bvZero) v_p28
+                    (ret v_p28)))))))
+        (ret (lit bvZero));
+        let r6 := ret fresh;
+        let r5 := write64 slot z fresh r6;
+        let r4 := write64 used z (plus count (lit bvOne)) r5;
+        let r3 := write64 fresh (lit bvStride) head r4;
+        let r2 := write64 fresh (lit bvSixteen) b r3;
+        let r1 := write64 fresh (lit bvEight) a r2;
+        let r0 := write64 fresh z tag r1;
+        let put := BRIPut V pick;
+        let s1 := put m (plus fresh z) tag;
+        let s2 := put s1 (plus fresh (lit bvEight)) a;
+        let s3 := put s2 (plus fresh (lit bvSixteen)) b;
+        let s4 := put s3 (plus fresh (lit bvStride)) head;
+        let s5 := put s4 meter bump;
+        let s6 := put s5 dest fresh;
+        let back := fun (x : V) => BCIdent V x (s6 meter);
+        let prev := other meter dest fresh (s5 meter) apart back (brIRefl V (s6 meter));
+        let edge := same meter bump (s4 meter) back prev;
+        fun (h : ok (eq q z (read64 used z alloc) (read64 q (lit bvEight) testA))) =>
+        h P (fun (ended : BCIdent V q z) (launch : ok (read64 used z alloc)) => launch P
+          (fun (room : less count (lit bvProofLimit)) (finished : ok r0) => finished post
+            (fun (Q : Prop) (hit : BCIdent V count (s6 meter) -> Q)
+              (grow : less count (lit bvProofLimit) -> BCIdent V bump (s6 meter) -> Q) => grow room edge))
+          (fun (full : BCNever (less count (lit bvProofLimit))) (failed : ok (ret z)) =>
+            nz P (failed (fun (s : V -> V) (x : V) => BCIdent V x z) (brIRefl V z))))
+          (fun (nonempty : BCDiff V q z) (ha : ok (read64 q (lit bvEight) testA)) => ha P
+            (fun (ea : BCIdent V (m (plus q (lit bvEight))) a) (hb : ok (read64 q (lit bvSixteen) testB)) => hb P
+              (fun (eb : BCIdent V (m (plus q (lit bvSixteen))) b) (ht : ok (read64 q z testT)) => ht P
+                (fun (et : BCIdent V (m (plus q z)) tag) (finished : ok (ret q)) => finished post
+                  (fun (Q : Prop) (hit : BCIdent V count count -> Q)
+                    (grow : less count (lit bvProofLimit) -> BCIdent V bump count -> Q) => hit (brIRefl V count)))
+                (fun (dt : BCDiff V (m (plus q z)) tag) => skip))
+              (fun (db : BCDiff V (m (plus q (lit bvSixteen))) b) => skip))
+            (fun (da : BCDiff V (m (plus q (lit bvEight))) a) => skip)))
+      (m dest) (m dest) start

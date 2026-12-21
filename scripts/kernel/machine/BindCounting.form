@@ -28,6 +28,44 @@ def bhcClears (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S)
     (report : V -> V -> V -> BXRel V S) (bound stop n : V) (t : S) (log size table : V) (clear : BHClear V S) : Prop :=
   forall (p limit : V) (s : S), clear log size table p limit s (bxPost V S n t) -> BHInstalled V S lit put report bound stop n t
 
+def bhcCapacity : W64 := 0x4000
+def bhcExtent : W64 := 0x40000
+def bhcPrefix : W64 := 0x63656863
+def bhcMiddle : W64 := 0x656b
+def bhcSuffix : W64 := 0x64
+
+# Eliminate a branch when either path establishes the same goal.
+def bhcFork (P A B : Prop) : Prop :=
+  forall (Q : Prop), (P -> A -> Q) -> (BCNever P -> B -> Q) -> Q
+
+def bhcJoin (G P A B : Prop) (yes : A -> G) (no : B -> G) (h : bhcFork P A B) : G :=
+  h G (fun (y : P) => yes) (fun (n : BCNever P) => no)
+
+# Keep the guard chain independent of the name and report continuations.
+def bhcGuards (G short prefix middle suffix room space full R Z N : Prop)
+    (finish : R -> G) (reject : Z -> G) (resume : N -> G) :
+    bhcFork short R (bhcFork prefix (bhcFork middle (bhcFork suffix
+      (bhcFork room Z (bhcFork space (bhcFork full Z N) Z)) R) R) R) -> G :=
+  let capacity := bhcFork full Z N;
+  let spaced := bhcFork space capacity Z;
+  let enough := bhcFork room Z spaced;
+  let last := bhcFork suffix enough R;
+  let mid := bhcFork middle last R;
+  bhcJoin G short R (bhcFork prefix mid R) finish
+    (bhcJoin G prefix mid R
+      (bhcJoin G middle last R
+        (bhcJoin G suffix enough R
+          (bhcJoin G room Z spaced reject
+            (bhcJoin G space capacity Z (bhcJoin G full Z N reject resume) reject)) finish) finish) finish)
+
+# A call supplies its result and updated state to the continuation.
+def bhcCall (V S : Type1) (rel : V -> S -> Prop) (cont : V -> S -> Prop) : Prop :=
+  forall (Q : Prop), (forall (v : V) (m : S), rel v m -> cont v m -> Q) -> Q
+
+def bhcResume (V S : Type1) (G : Prop) (rel cont : V -> S -> Prop)
+    (pass : forall (v : V) (m : S), cont v m -> G) (h : bhcCall V S rel cont) : G :=
+  h G (fun (v : V) (m : S) (r : rel v m) => pass v m)
+
 # Work backward from insertion. Each guard either continues, reports or returns zero.
 theorem bhcLineStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (rb rh rw : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
@@ -40,69 +78,26 @@ theorem bhcLineStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (les
   let goal := BHInstalled V S lit put report bound stop n t;
   let reject := bhcZero V S (lit bvZero) n t nz goal;
   let finish := bhcReport V S lit plus sat less rb rh rw put name insert report heads bound stop n t p c s;
-  let testInserted := fun (len k : V) (u : S) => forall (Q : Prop), (BCIdent V k (lit bvZero) -> (bxPost V S n t u (lit bvZero)) -> Q) ->
-    (BCNever (BCIdent V k (lit bvZero)) -> (next table (plus (plus (plus p (lit bvEight)) len) (lit bpNineWord)) stop k u (bxPost V S n t)) -> Q) -> Q;
-  let passInserted := fun (len k : V) (u : S) (h : testInserted len k u) =>
-    h goal
-      (fun (yes : BCIdent V k (lit bvZero)) => reject u)
-      (fun (no : BCNever (BCIdent V k (lit bvZero))) => ih table (plus (plus (plus p (lit bvEight)) len) (lit bpNineWord)) k u);
-  let testInsert := fun (len : V) (m : S) => forall (Q : Prop), (forall (k : V) (u : S), insert table c (plus p (lit bvEight)) len m k u -> testInserted len k u -> Q) -> Q;
-  let passInsert := fun (len : V) (m : S) (h : testInsert len m) =>
-    h goal (fun (k : V) (u : S) (reply : insert table c (plus p (lit bvEight)) len m k u) =>
-      passInserted len k u);
-  let testNamed := fun (len : V) (m : S) => forall (Q : Prop), (BCIdent V len (lit bvZero) -> (bxPost V S n t m (lit bvZero)) -> Q) ->
-    (BCNever (BCIdent V len (lit bvZero)) -> (testInsert len m) -> Q) -> Q;
-  let passNamed := fun (len : V) (m : S) (h : testNamed len m) =>
-    h goal
-      (fun (yes : BCIdent V len (lit bvZero)) => reject m)
-      (fun (no : BCNever (BCIdent V len (lit bvZero))) => passInsert len m);
-  let testName := forall (Q : Prop), (forall (len : V) (m : S), name (plus p (lit bvEight)) stop s len m -> testNamed len m -> Q) -> Q;
-  let passName := fun (h : testName) =>
-    h goal (fun (len : V) (m : S) (reply : name (plus p (lit bvEight)) stop s len m) =>
-      passNamed len m);
-  let testCapacity := forall (Q : Prop), (BCIdent V c (lit 0x4000) -> (bxPost V S n t s (lit bvZero)) -> Q) ->
-    (BCNever (BCIdent V c (lit 0x4000)) -> (testName) -> Q) -> Q;
-  let passCapacity := fun (h : testCapacity) =>
-    h goal
-      (fun (yes : BCIdent V c (lit 0x4000)) => reject s)
-      (fun (no : BCNever (BCIdent V c (lit 0x4000))) => passName);
-  let testSpace := forall (Q : Prop), (BCIdent V (rb s p (lit bvSeven)) (lit bpSpaceWord) -> (testCapacity) -> Q) ->
-    (BCNever (BCIdent V (rb s p (lit bvSeven)) (lit bpSpaceWord)) -> (bxPost V S n t s (lit bvZero)) -> Q) -> Q;
-  let passSpace := fun (h : testSpace) =>
-    h goal
-      (fun (yes : BCIdent V (rb s p (lit bvSeven)) (lit bpSpaceWord)) => passCapacity)
-      (fun (no : BCNever (BCIdent V (rb s p (lit bvSeven)) (lit bpSpaceWord))) => reject s);
-  let testRoom := forall (Q : Prop), (less (sat stop p) (lit bvEight) -> (bxPost V S n t s (lit bvZero)) -> Q) ->
-    (BCNever (less (sat stop p) (lit bvEight)) -> (testSpace) -> Q) -> Q;
-  let passRoom := fun (h : testRoom) =>
-    h goal
-      (fun (yes : less (sat stop p) (lit bvEight)) => reject s)
-      (fun (no : BCNever (less (sat stop p) (lit bvEight))) => passSpace);
-  let testSuffix := forall (Q : Prop), (BCIdent V (rb s p (lit bvSix)) (lit 0x64) -> (testRoom) -> Q) ->
-    (BCNever (BCIdent V (rb s p (lit bvSix)) (lit 0x64)) -> (bhReport V S lit plus sat less rb rh rw put name insert report heads bound p stop c s (bxPost V S n t)) -> Q) -> Q;
-  let passSuffix := fun (h : testSuffix) =>
-    h goal
-      (fun (yes : BCIdent V (rb s p (lit bvSix)) (lit 0x64)) => passRoom)
-      (fun (no : BCNever (BCIdent V (rb s p (lit bvSix)) (lit 0x64))) => finish);
-  let testMiddle := forall (Q : Prop), (BCIdent V (rh s p (lit bvFour)) (lit 0x656b) -> (testSuffix) -> Q) ->
-    (BCNever (BCIdent V (rh s p (lit bvFour)) (lit 0x656b)) -> (bhReport V S lit plus sat less rb rh rw put name insert report heads bound p stop c s (bxPost V S n t)) -> Q) -> Q;
-  let passMiddle := fun (h : testMiddle) =>
-    h goal
-      (fun (yes : BCIdent V (rh s p (lit bvFour)) (lit 0x656b)) => passSuffix)
-      (fun (no : BCNever (BCIdent V (rh s p (lit bvFour)) (lit 0x656b))) => finish);
-  let testPrefix := forall (Q : Prop), (BCIdent V (rw s p (lit bvZero)) (lit 0x63656863) -> (testMiddle) -> Q) ->
-    (BCNever (BCIdent V (rw s p (lit bvZero)) (lit 0x63656863)) -> (bhReport V S lit plus sat less rb rh rw put name insert report heads bound p stop c s (bxPost V S n t)) -> Q) -> Q;
-  let passPrefix := fun (h : testPrefix) =>
-    h goal
-      (fun (yes : BCIdent V (rw s p (lit bvZero)) (lit 0x63656863)) => passMiddle)
-      (fun (no : BCNever (BCIdent V (rw s p (lit bvZero)) (lit 0x63656863))) => finish);
-  let testStart := forall (Q : Prop), (less (sat stop p) (lit bvSeven) -> (bhReport V S lit plus sat less rb rh rw put name insert report heads bound p stop c s (bxPost V S n t)) -> Q) ->
-    (BCNever (less (sat stop p) (lit bvSeven)) -> (testPrefix) -> Q) -> Q;
-  let passStart := fun (h : testStart) =>
-    h goal
-      (fun (yes : less (sat stop p) (lit bvSeven)) => finish)
-      (fun (no : BCNever (less (sat stop p) (lit bvSeven))) => passPrefix);
-  passStart
+  let zero := lit bvZero;
+  let start := plus p (lit bvEight);
+  let fail := fun (m : S) => bxPost V S n t m zero;
+  let advance := fun (len : V) => plus (plus start len) (lit bpNineWord);
+  let step := fun (len k : V) (u : S) => next table (advance len) stop k u (bxPost V S n t);
+  let inserted := fun (len k : V) (u : S) => bhcFork (BCIdent V k zero) (fail u) (step len k u);
+  let call := fun (len : V) (m : S) => bhcCall V S (insert table c start len m) (inserted len);
+  let named := fun (len : V) (m : S) => bhcFork (BCIdent V len zero) (fail m) (call len m);
+  bhcGuards goal (less (sat stop p) (lit bvSeven))
+    (BCIdent V (rw s p zero) (lit bhcPrefix))
+    (BCIdent V (rh s p (lit bvFour)) (lit bhcMiddle))
+    (BCIdent V (rb s p (lit bvSix)) (lit bhcSuffix))
+    (less (sat stop p) (lit bvEight))
+    (BCIdent V (rb s p (lit bvSeven)) (lit bpSpaceWord)) (BCIdent V c (lit bhcCapacity))
+    (bhReport V S lit plus sat less rb rh rw put name insert report heads bound p stop c s (bxPost V S n t))
+    (fail s) (bhcCall V S (name start stop s) named) finish (reject s)
+    (bhcResume V S goal (name start stop s) named (fun (len : V) (m : S) =>
+      bhcJoin goal (BCIdent V len zero) (fail m) (call len m) (reject m)
+        (bhcResume V S goal (insert table c start len m) (inserted len) (fun (k : V) (u : S) =>
+          bhcJoin goal (BCIdent V k zero) (fail u) (step len k u) (reject u) (ih table (advance len) k u)))))
 
 theorem bhcClearStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (rb rh rw : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
@@ -132,4 +127,4 @@ theorem bhCount : BHCount :=
         (fl (bhcLines V S lit put report bound (plus log size) n t)
           (fun (a p c : V) (w : S) (blocked : forall (Q : Prop), Q) => blocked (BHInstalled V S lit put report bound (plus log size) n t))
           (bhcLineStep V S lit plus sat less rb rh rw put name insert report heads bound (plus log size) n t nz)))
-      heads (plus heads (lit 0x40000)) s)
+      heads (plus heads (lit bhcExtent)) s)

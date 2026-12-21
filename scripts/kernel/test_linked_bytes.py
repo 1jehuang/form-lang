@@ -118,7 +118,7 @@ class LinkedBytes(unittest.TestCase):
             ('BindNodesLaw', 'BindNodesFlow', 'eq v_x17 in_tag', 'eq v_x17 v_x17', 'bkNodeLaw'),
             ('BindTapeLaw', 'BindTapeFlow', 'lt in_depth in_arg', 'lt in_arg in_depth', 'bkTapeScope'),
             ('BindTapeLaw', 'BindTapeFlow', 'eq in_done in_n', 'eq in_done in_done', 'bkTapeEnd'),
-            ('BindExportLaw', 'BindExportsFlow', 'eq v_test4 (lit 0x0)\n              (lt',
+            ('BindExportLaw', 'BindExportsFlow', 'eq v_test4 (lit bvZero)\n              (lt',
              'eq v_test4 v_test4\n              (lt', 'bkExportLaw'),
             ('BindArgumentLaw', 'BindArgumentsFlow', 'eq v_ok9 (lit 0x0)',
              'eq v_ok7 (lit 0x0)', 'bkArgumentLaw'),
@@ -259,7 +259,7 @@ class LinkedBytes(unittest.TestCase):
                   ('BindLeafLaw', 'sat count (sat i depth)', 'sat count depth'))
 
     def test_export_implementation(self):
-        order = ('BindExports', 'BindExportLaw', 'BindStampLaw', 'BindExportsFlow', 'BindPass', 'Words')
+        order = self.proof_order('BindExports')
         challenge = self.admitted_binder(order, [
             'ArchFlow_bkCommit', 'ArchFlow_bkThm', 'ArchFlow_bkDef',
             'ArchLaw_bkTheoremLaw', 'ArchLaw_bkDefinitionLaw'])
@@ -268,18 +268,15 @@ class LinkedBytes(unittest.TestCase):
                   ('BindExportsFlow', 'eq v_tag4 in_kind', 'eq v_tag4 v_tag4'))
         challenge('bkTheoremLaw',
                   ('BindExports', 'ty = load64 decl 8', 'ty = load64 decl 16'),
-                  ('BindExportsFlow', 'read64 v_decl0 (lit 0x8) (fun (v_ty2',
-                   'read64 v_decl0 (lit 0x10) (fun (v_ty2'))
+                  ('BindExportsFlow', 'read64 v_decl0 (lit bvEight) (fun (v_ty2',
+                   'read64 v_decl0 (lit bvSixteen) (fun (v_ty2'))
         challenge('bkDefinitionLaw',
                   ('BindExports', 'body = load64 decl 16', 'body = load64 decl 8'),
-                  ('BindExportsFlow', 'read64 v_decl0 (lit 0x10) (fun (v_body2',
-                   'read64 v_decl0 (lit 0x8) (fun (v_body2'))
+                  ('BindExportsFlow', 'read64 v_decl0 (lit bvSixteen) (fun (v_body2',
+                   'read64 v_decl0 (lit bvEight) (fun (v_body2'))
 
     def test_consumer_implementation(self):
-        order = ('BindSpine', 'BindSpineLaw', 'BindPairLaw', 'BindHeadLaw', 'BindConsumerLaw',
-                 'BindSpineFlow', 'BindPass', 'BindApplyLaw', 'BindStampLaw', 'BindCall', 'Words',
-                 'BindDomainFlow', 'BindExportsFlow', 'BindTelescopeLaw', 'BindSubstLaw',
-                 'BindPath', 'BindDebt', 'BindCells', 'BindWalkLaw', 'BindLeafLaw')
+        order = self.proof_order('BindSpine')
         challenge = self.admitted_binder(order, [
             'ArchFlow_bksBinders_loop', 'ArchFlow_bksHead_loop', 'ArchFlow_bkSpine',
             'ArchLaw_bkSpineLaw', 'ArchLaw_bkSpineEntryLaw', 'ArchLaw_bkPairsLaw',
@@ -504,7 +501,8 @@ class LinkedBytes(unittest.TestCase):
         # Shape and type alone do not locate the checked producers. The
         # field must be written by a frame in this run, at the right key.
         challenge = self.admitted_binder(self.proof_order('BindReplay'), [
-            'ArchLaw_bhClosed', 'bhTrace', 'bhFilled', 'bhStepRule', 'bhVisits', 'ArchLaw_bhWriters'])
+            'ArchLaw_bhClosed', 'bhTrace', 'bhFilled', 'bhStepRule', 'ArchLaw_bhVisits',
+            'ArchLaw_bhChanges', 'ArchLaw_bhWriters'])
         challenge('bhVisits', ('BindVaultVisits', 'entries tick accepted', 'entries tick valid'))
         challenge('bhStoredRule', ('BindVaultStorage', 'agree q held', 'agree p held'))
         challenge('bhWriterRule', ('BindVaultStorage', 'less keep book end',
@@ -517,6 +515,35 @@ class LinkedBytes(unittest.TestCase):
                                 'write64 v_slot1 (lit bvZero) v_d5'))
         challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
         challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
+
+    def test_allocation_lifetime(self):
+        # Check more than the address of a saved proof. It must still be
+        # the same live graph with the same types after intervening jobs.
+        challenge = self.admitted_binder(self.proof_order('BindNodes'), [
+            'ArchLaw_bfLiving', 'bfCount', 'bfAlloc', 'bfFrames', 'bfHistory',
+            'bfJudgment', 'bfRecordLaw'])
+        counter = ('BindNodes', 'n = n + 1', 'n = n + 0')
+        plan = ('BindNodesFlow', 'plus v_n24 (lit bvOne)', 'plus v_n24 (lit bvZero)')
+        challenge('bkNodeLaw', counter, plan)
+        # Even when the local hit and field proofs track a non-advancing
+        # allocator, the separate growth theorem must reject the store.
+        challenge('bfCount', counter, plan,
+                  ('BindNodesLaw', 'plus v_n24 (lit 0x1)', 'plus v_n24 (lit 0x0)'),
+                  ('BindInternLaw', 'plus v_n24 (lit bvOne)', 'plus v_n24 (lit bvZero)'),
+                  ('BindInternLaw', 'plus count (lit bvOne)', 'plus count (lit bvZero)'))
+        challenge('bfAlloc', ('BindLiveNode', 'tag a b old', 'tag b a old'))
+        challenge('bfFrames', ('BindLifeStable', 'bhLast V lit load plus sat mul table n',
+                               'bhLast V lit load plus sat mul bound n'))
+        challenge('bfHistory', ('BindLifeFold', 'frame suffix (I t)', 'frame suffix (I s)'))
+        challenge('bfJudgment', ('BindLiveType', 'same d i hd hi', 'same d d hd hi'))
+        challenge('bfRecordLaw', ('BindLifeRetention', 'name ref graph sealed row',
+                                  'name root graph sealed row'))
+        self.check_mutations([
+            ('RecheckCursor', 'BindLifeCurrent', 'bfLiving bhVisits bhChanges bhWriters',
+             'bfLiving bhVisits BHTick bhWriters', 'bfCurrent'),
+            ('RecheckCursor', 'RecheckCursor', 'bhChanges bfLiving bfCurrent',
+             'bhChanges bfLiving (bfCurrent Prop)', 'endorsedCursor'),
+        ])
 
     def test_unsigned_machine(self):
         # Saturating subtraction only yields the running prefix for a
@@ -637,8 +664,15 @@ class LinkedBytes(unittest.TestCase):
                 rf'theorem endorsed{key} : Endorsed{key} := fun \(P : Prop\) '
                 rf'\(send : (.*?) -> P\) => send (.*)$', text).groups()
             self.assertEqual(types, params)
+            if key == 'Cursor':
+                self.assertIn('import BindLifeCurrent', text)
+                self.assertEqual(names.split()[-1], 'bfCurrent')
+                self.assertEqual(types.split(' -> ')[-1], 'BFLiving')
+                closed = (CHECK.parent / 'BindLifeCurrent.form').read_text()
+                self.assertIn('theorem bfCurrent : BFLiving := bfLiving bhVisits bhChanges bhWriters',
+                              closed.splitlines())
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
-        self.assertCountEqual(found, expected)
+        self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving')])
 
     def test_all_loads(self):
         self.check_mutations([

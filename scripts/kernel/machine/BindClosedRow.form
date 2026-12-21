@@ -1,5 +1,27 @@
 import BindClosedStep
 
+def bwRowApply (V : Type1) (a b : V -> Prop) : Prop :=
+  forall (Q : Prop), (forall (v : V), a v -> b v -> Q) -> Q
+
+def bwRowFork (a b c : Prop) : Prop :=
+  forall (Q : Prop), (a -> b -> Q) -> (BCNever a -> c -> Q) -> Q
+
+def bwRowGuard (V : Type1) (z r v : V) (next : Prop) : Prop :=
+  bwRowFork (BCIdent V v z) (BCIdent V r z) next
+
+def bwRowFinish (V : Type1) (z r v : V) : Prop :=
+  bwRowGuard V z r v (forall (Q : Prop), (forall (slot : V), BCIdent V r v -> Q) -> Q)
+
+# Pass the remaining fuel to the body.
+def bwRowFirst (V : Type1) (z r : V) (body : V -> V -> Prop) (f : V) : Prop :=
+  bwRowGuard V z r f (bwRowApply V (body f) (bwRowFinish V z r))
+
+def bwRowFields (V : Type1) (z r : V) (ty : V -> Prop) (body : V -> V -> Prop) : Prop :=
+  bwRowApply V ty (bwRowFirst V z r body)
+
+def bwRowSelect (seven eight fields fail : Prop) : Prop :=
+  bwRowFork seven fields (bwRowFork eight fields fail)
+
 # Both declaration kinds visit the type before the body at depth zero.
 theorem bwEntryStep : BWEntryStep :=
   fun (addr : BWAddr) (seen : BWSeen) (V : Type1) (lit : W64 -> V)
@@ -20,14 +42,14 @@ theorem bwEntryStep : BWEntryStep :=
   let trace := fun (x f : V) => BWTrace V lit m plus sat mul band less pool meter x table i z f (lit bvCapacity);
   let resident := fun (x : V) => bwWitness V (bwAddr V lit m plus sat mul band less pool meter x);
   let fail := BCIdent V r z;
-  let split := fun (a b c : Prop) => forall (Q : Prop), (a -> b -> Q) -> (BCNever a -> c -> Q) -> Q;
-  let call := fun (a b : V -> Prop) => forall (Q : Prop), (forall (v : V), a v -> b v -> Q) -> Q;
-  let guard := fun (v : V) (next : Prop) => split (BCIdent V v z) fail next;
-  let finish := fun (v : V) => guard v (forall (Q : Prop), (forall (slot : V), BCIdent V r v -> Q) -> Q);
-  let first := fun (f : V) => guard f (call (trace body f) finish);
-  let fields := call (trace ty fuel) first;
+  let split := bwRowFork;
+  let call := bwRowApply V;
+  let guard := bwRowGuard V z r;
+  let finish := bwRowFinish V z r;
+  let first := bwRowFirst V z r (trace body);
+  let fields := bwRowFields V z r (trace ty fuel) (trace body);
   let other := split eight fields fail;
-  let select := split seven fields other;
+  let select := bwRowSelect seven eight fields fail;
   let checkDecl := fun (v : V) => guard v select;
   let readDecl := call (resident decl) checkDecl;
   let tagged := split tag readDecl fail;

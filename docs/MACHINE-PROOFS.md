@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-115 `law` proofs, including properties of **those same definitions**.
+128 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -976,6 +976,26 @@ uses the same offset-zero addresses as the implementation. The final
 heap itself is the input to the application. `test_writer_provenance`
 re-pins wrong replies, pre/post states, lookups, images, arguments,
 reference stores and write destinations.
+
+A slot can keep its address even if the object it names has changed.
+[bfCurrent](../scripts/kernel/machine/BindLifeCurrent.form) proves the
+stronger result for [histories](../scripts/kernel/machine/BindLifeRun.form)
+that track the allocator as well as the five slots. It applies the
+lifetime rule to the actual visit, update and writer proofs. The profile
+requires the rule and all three inputs; the mandatory [Cursor review](../scripts/kernel/machine/RecheckCursor.form)
+also checks and replays the application at `BFLiving`.
+
+Each successful intern either preserves the live count or advances it
+by one below the cap. Across allocation, disjoint scratch writes and
+frame exports, the [induction](../scripts/kernel/machine/BindLifeFold.form)
+preserves the three fields of every previously live node. Both the
+writer's root and its selected declaration are still live and typed at
+the final application. The trial that derived typing keeps its original
+live set; it need not account for future allocations. This uses address
+separation, bounded frontier arithmetic and a complete execution history,
+not a premise about future **contents**. `test_allocation_lifetime`
+changes the increment in the implementation, plan and local field proofs
+together. The separate count proof still rejects it.
 
 The [exit proof](../scripts/kernel/machine/BindConsecutive.form) keeps
 one ordered execution, not four independent success flags.
