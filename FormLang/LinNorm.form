@@ -23,13 +23,36 @@ theorem nt_sound : forall (a : N), Eq Nat (val (nt a)) (val a) :=
       @eq_trans Nat (val (ntz (nt n))) (twice (val (nt n))) (twice (val n)) (ntz_val (nt n)) (@eq_congr Nat Nat (val (nt n)) (val n) twice ih))
     (fun (n : N) (ih : Eq Nat (val (nt n)) (val n)) => @eq_congr Nat Nat (val (nt n)) (val n) (fun (z : Nat) => succ (twice z)) ih)
 def tadd : N -> N -> N := fun (a b : N) => nt (nadd a b)
-# Fuel of nmul is the length of its second argument; put the (small) scale there.
-def tmul : N -> N -> N := fun (a b : N) => nt (nmul b a)
+# mulT is BinNat's mulF with trimmed partial sums, so lengths stay minimal.
+def mulT : Nat -> N -> N -> N := natRec (fun (k : Nat) => N -> N -> N) (fun (a b : N) => nz)
+  (fun (k : Nat) (r : N -> N -> N) (a b : N) => (fun (t : N) => pick N (low b) (tadd a t) t) (r (n0 a) (shr b)))
+# Fuel is the length of the second argument; put the (small) scale there.
+def tmul : N -> N -> N := fun (a b : N) => mulT (nlen a) b a
 theorem tadd_sound (a b : N) : Eq Nat (val (tadd a b)) (add (val a) (val b)) :=
   @eq_trans Nat (val (nt (nadd a b))) (val (nadd a b)) (add (val a) (val b)) (nt_sound (nadd a b)) (nadd_sound a b)
+theorem pick_tadd_sound (va vt : Nat) (a t : N) (ea : Eq Nat (val a) va) (et : Eq Nat (val t) vt) :
+    forall (b : Bit), Eq Nat (val (pick N b (tadd a t) t)) (add (pick Nat b va zero) vt) :=
+  bitInd (fun (b : Bit) => Eq Nat (val (pick N b (tadd a t) t)) (add (pick Nat b va zero) vt))
+    (@eq_trans Nat (val (tadd a t)) (add (val a) (val t)) (add va vt) (tadd_sound a t)
+      (@eq_subst Nat va (val a) (fun (z : Nat) => Eq Nat (add z (val t)) (add va vt)) (@eq_symm Nat (val a) va ea)
+        (@eq_congr Nat Nat (val t) vt (add va) et)))
+    (@eq_trans Nat (val t) vt (add zero vt) et (@eq_symm Nat (add zero vt) vt (nat_zero_add vt)))
+def MulT : Nat -> Prop := fun (k : Nat) => forall (a b : N), Holds (leb (nlen b) k) -> Eq Nat (val (mulT k a b)) (mul (val a) (val b))
+theorem mulT_sound : forall (k : Nat), MulT k :=
+  natInd MulT
+    (fun (a b : N) (hb : Holds (leb (nlen b) zero)) =>
+      @eq_subst Nat zero (val b) (fun (z : Nat) => Eq Nat zero (mul (val a) z)) (@eq_symm Nat (val b) zero (len0 b hb)) (eq_refl zero))
+    (fun (k : Nat) (ih : MulT k) (a b : N) (hb : Holds (leb (nlen b) (succ k))) =>
+      @eq_trans Nat (val (mulT (succ k) a b)) (add (pick Nat (low b) (val a) zero) (mul (twice (val a)) (val (shr b)))) (mul (val a) (val b))
+        (pick_tadd_sound (val a) (mul (twice (val a)) (val (shr b))) a (mulT k (n0 a) (shr b)) (eq_refl (val a))
+          (ih (n0 a) (shr b) (len_shr b k hb)) (low b))
+        (@eq_subst Nat (add (bval (low b)) (twice (val (shr b)))) (val b)
+          (fun (z : Nat) => Eq Nat (add (pick Nat (low b) (val a) zero) (mul (twice (val a)) (val (shr b)))) (mul (val a) z))
+          (@eq_symm Nat (val b) (add (bval (low b)) (twice (val (shr b)))) (val_split b))
+          (@eq_symm Nat (mul (val a) (add (bval (low b)) (twice (val (shr b))))) (add (pick Nat (low b) (val a) zero) (mul (twice (val a)) (val (shr b))))
+            (mul_split (val a) (low b) (val (shr b))))))
 theorem tmul_sound (a b : N) : Eq Nat (val (tmul a b)) (mul (val a) (val b)) :=
-  @eq_trans Nat (val (nt (nmul b a))) (mul (val b) (val a)) (mul (val a) (val b))
-    (@eq_trans Nat (val (nt (nmul b a))) (val (nmul b a)) (mul (val b) (val a)) (nt_sound (nmul b a)) (nmul_sound b a)) (mul_comm (val a) (val b))
+  @eq_trans Nat (val (mulT (nlen a) b a)) (mul (val b) (val a)) (mul (val a) (val b)) (mulT_sound (nlen a) b a (leb_refl (nlen a))) (mul_comm (val a) (val b))
 
 def LE : Type := %type
 def lqv : Nat -> LE := %ctor
