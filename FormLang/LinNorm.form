@@ -1,0 +1,241 @@
+import NatArith
+
+# Reflective linear normalizer for Nat equalities with large constant
+# coefficients (bit-field words). Lean proves such goals with `omega` on GMP
+# numerals; Form's unary Nat cannot evaluate 2^30. An expression LE (vars,
+# small unary literals, powers of two, +, and * with at least one side
+# constant) normalizes to a linear form with binary (BinNat N) coefficients.
+# lq_decide: if both sides are admissible and their normal forms agree, the
+# denotations are equal for every environment. Only closed binary data is
+# evaluated. No axioms.
+
+def LE : Type := %type
+def lqv : Nat -> LE := %ctor
+def lqn : Nat -> LE := %ctor
+def lqp : Nat -> LE := %ctor
+def lqa : LE -> LE -> LE := %ctor
+def lqm : LE -> LE -> LE := %ctor
+def leRec : forall (C : LE -> Type), (forall (i : Nat), C (lqv i)) -> (forall (n : Nat), C (lqn n)) -> (forall (k : Nat), C (lqp k)) ->
+  (forall (a b : LE), C a -> C b -> C (lqa a b)) -> (forall (a b : LE), C a -> C b -> C (lqm a b)) -> forall (e : LE), C e := %rec
+def leInd : forall (C : LE -> Prop), (forall (i : Nat), C (lqv i)) -> (forall (n : Nat), C (lqn n)) -> (forall (k : Nat), C (lqp k)) ->
+  (forall (a b : LE), C a -> C b -> C (lqa a b)) -> (forall (a b : LE), C a -> C b -> C (lqm a b)) -> forall (e : LE), C e := %rec
+
+def lqDen : (Nat -> Nat) -> LE -> Nat := fun (env : Nat -> Nat) => leRec (fun (e : LE) => Nat)
+  env (fun (n : Nat) => n) (fun (k : Nat) => pow2 k) (fun (a b : LE) (x y : Nat) => add x y) (fun (a b : LE) (x y : Nat) => mul x y)
+
+# Coefficient lists: entry i multiplies env i.
+def LV : Type := %type
+def lvnil : LV := %ctor
+def lvcons : N -> LV -> LV := %ctor
+def lvRec : forall (C : LV -> Type), C lvnil -> (forall (a : N) (t : LV), C t -> C (lvcons a t)) -> forall (l : LV), C l := %rec
+def lvInd : forall (C : LV -> Prop), C lvnil -> (forall (a : N) (t : LV), C t -> C (lvcons a t)) -> forall (l : LV), C l := %rec
+def lqSh : (Nat -> Nat) -> Nat -> Nat := fun (env : Nat -> Nat) (j : Nat) => env (succ j)
+def lvDen : LV -> (Nat -> Nat) -> Nat := lvRec (fun (l : LV) => (Nat -> Nat) -> Nat) (fun (env : Nat -> Nat) => zero)
+  (fun (a : N) (t : LV) (r : (Nat -> Nat) -> Nat) (env : Nat -> Nat) => add (mul (val a) (env zero)) (r (lqSh env)))
+def lvAdd : LV -> LV -> LV := lvRec (fun (l : LV) => LV -> LV) (fun (b : LV) => b)
+  (fun (a : N) (t : LV) (r : LV -> LV) (b : LV) => lvRec (fun (l : LV) => LV) (lvcons a t) (fun (c : N) (u : LV) (q : LV) => lvcons (nadd a c) (r u)) b)
+def lvScale : N -> LV -> LV := fun (k : N) => lvRec (fun (l : LV) => LV) lvnil (fun (a : N) (t : LV) (r : LV) => lvcons (nmul k a) r)
+def lqIsZ : N -> Bit := nRec (fun (x : N) => Bit) yes (fun (n : N) (r : Bit) => r) (fun (n : N) (r : Bit) => no)
+def lvIsZ : LV -> Bit := lvRec (fun (l : LV) => Bit) yes (fun (a : N) (t : LV) (r : Bit) => andB (lqIsZ a) r)
+def lvUnit : Nat -> LV := natRec (fun (i : Nat) => LV) (lvcons (n1 nz) lvnil) (fun (i : Nat) (r : LV) => lvcons nz r)
+def lvEq : LV -> LV -> Bit := lvRec (fun (l : LV) => LV -> Bit) lvIsZ
+  (fun (a : N) (t : LV) (r : LV -> Bit) (b : LV) => lvRec (fun (l : LV) => Bit) (andB (lqIsZ a) (lvIsZ t)) (fun (c : N) (u : LV) (q : Bit) => andB (neq a c) (r u)) b)
+
+# Linear forms: constant plus coefficient list.
+def LF : Type := %type
+def lf : N -> LV -> LF := %ctor
+def lfRec : forall (C : LF -> Type), (forall (c : N) (v : LV), C (lf c v)) -> forall (l : LF), C l := %rec
+def lfC : LF -> N := lfRec (fun (l : LF) => N) (fun (c : N) (v : LV) => c)
+def lfV : LF -> LV := lfRec (fun (l : LF) => LV) (fun (c : N) (v : LV) => v)
+def lfDen : (Nat -> Nat) -> LF -> Nat := fun (env : Nat -> Nat) (l : LF) => add (val (lfC l)) (lvDen (lfV l) env)
+def lqToN : Nat -> N := natRec (fun (n : Nat) => N) nz (fun (n : Nat) (r : N) => nadd r (n1 nz))
+def lfScale : N -> LF -> LF := fun (k : N) (l : LF) => lf (nmul k (lfC l)) (lvScale k (lfV l))
+def lqNorm : LE -> LF := leRec (fun (e : LE) => LF)
+  (fun (i : Nat) => lf nz (lvUnit i)) (fun (n : Nat) => lf (lqToN n) lvnil) (fun (k : Nat) => lf (shlK k (n1 nz)) lvnil)
+  (fun (a b : LE) (x y : LF) => lf (nadd (lfC x) (lfC y)) (lvAdd (lfV x) (lfV y)))
+  (fun (a b : LE) (x y : LF) => pick LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x))
+def lqOk : LE -> Bit := leRec (fun (e : LE) => Bit)
+  (fun (i : Nat) => yes) (fun (n : Nat) => yes) (fun (k : Nat) => yes)
+  (fun (a b : LE) (x y : Bit) => andB x y)
+  (fun (a b : LE) (x y : Bit) => andB (andB x y) (orB (lvIsZ (lfV (lqNorm a))) (lvIsZ (lfV (lqNorm b)))))
+def lqCheck : LE -> LE -> Bit := fun (a b : LE) =>
+  andB (andB (lqOk a) (lqOk b)) (andB (neq (lfC (lqNorm a)) (lfC (lqNorm b))) (lvEq (lfV (lqNorm a)) (lfV (lqNorm b))))
+
+# ---------------------------------------------------------------------------
+# Arithmetic helpers.
+theorem lq_add0 (n : Nat) : Eq Nat (add n zero) n := eq_refl n
+theorem lq_mul_assoc (a b : Nat) : forall (c : Nat), Eq Nat (mul (mul a b) c) (mul a (mul b c)) :=
+  natInd (fun (c : Nat) => Eq Nat (mul (mul a b) c) (mul a (mul b c))) (eq_refl zero)
+    (fun (c : Nat) (ih : Eq Nat (mul (mul a b) c) (mul a (mul b c))) =>
+      @eq_trans Nat (add (mul (mul a b) c) (mul a b)) (add (mul a (mul b c)) (mul a b)) (mul a (add (mul b c) b))
+        (@eq_congr Nat Nat (mul (mul a b) c) (mul a (mul b c)) (fun (z : Nat) => add z (mul a b)) ih)
+        (@eq_symm Nat (mul a (add (mul b c) b)) (add (mul a (mul b c)) (mul a b)) (mul_add_r a (mul b c) b)))
+theorem lq_cong2 (a b c d : Nat) (x : Eq Nat a b) (y : Eq Nat c d) : Eq Nat (add a c) (add b d) := add_eq2 a b c d x y
+theorem lq_mcong2 (a b c d : Nat) (x : Eq Nat a b) (y : Eq Nat c d) : Eq Nat (mul a c) (mul b d) :=
+  @eq_subst Nat c d (fun (z : Nat) => Eq Nat (mul a c) (mul b z)) y (@eq_congr Nat Nat a b (fun (z : Nat) => mul z c) x)
+theorem lq_andl (a b : Bit) (h : Holds (andB a b)) : Holds a := land_l a b h
+theorem lq_andr (a b : Bit) (h : Holds (andB a b)) : Holds b := land_r a b h
+
+theorem lq_isz : forall (n : N), Holds (lqIsZ n) -> Eq Nat (val n) zero :=
+  nInd (fun (n : N) => Holds (lqIsZ n) -> Eq Nat (val n) zero)
+    (fun (h : Holds yes) => eq_refl zero)
+    (fun (n : N) (ih : Holds (lqIsZ n) -> Eq Nat (val n) zero) (h : Holds (lqIsZ n)) =>
+      @eq_congr Nat Nat (val n) zero twice (ih h))
+    (fun (n : N) (ih : Holds (lqIsZ n) -> Eq Nat (val n) zero) (h : Holds no) => holds_no h (Eq Nat (val (n1 n)) zero))
+
+def LvZ : LV -> Prop := fun (l : LV) => Holds (lvIsZ l) -> forall (env : Nat -> Nat), Eq Nat (lvDen l env) zero
+theorem lq_lvz : forall (l : LV), LvZ l :=
+  lvInd LvZ (fun (h : Holds yes) (env : Nat -> Nat) => eq_refl zero)
+    (fun (a : N) (t : LV) (ih : LvZ t) (h : Holds (andB (lqIsZ a) (lvIsZ t))) (env : Nat -> Nat) =>
+      @eq_trans Nat (add (mul (val a) (env zero)) (lvDen t (lqSh env))) (add zero zero) zero
+        (lq_cong2 (mul (val a) (env zero)) zero (lvDen t (lqSh env)) zero
+          (@eq_trans Nat (mul (val a) (env zero)) (mul zero (env zero)) zero
+            (@eq_congr Nat Nat (val a) zero (fun (z : Nat) => mul z (env zero)) (lq_isz a (lq_andl (lqIsZ a) (lvIsZ t) h))) (zero_mul (env zero)))
+          (ih (lq_andr (lqIsZ a) (lvIsZ t) h) (lqSh env)))
+        (eq_refl zero))
+
+# lvAdd is sound.
+def LvA : LV -> Prop := fun (a : LV) => forall (b : LV) (env : Nat -> Nat), Eq Nat (lvDen (lvAdd a b) env) (add (lvDen a env) (lvDen b env))
+theorem lq_lvadd : forall (a : LV), LvA a :=
+  lvInd LvA
+    (fun (b : LV) (env : Nat -> Nat) => @eq_symm Nat (add zero (lvDen b env)) (lvDen b env) (zero_add (lvDen b env)))
+    (fun (x : N) (t : LV) (ih : LvA t) =>
+      lvInd (fun (b : LV) => forall (env : Nat -> Nat), Eq Nat (lvDen (lvAdd (lvcons x t) b) env) (add (lvDen (lvcons x t) env) (lvDen b env)))
+        (fun (env : Nat -> Nat) => eq_refl (lvDen (lvcons x t) env))
+        (fun (c : N) (u : LV) (ihb : forall (env : Nat -> Nat), Eq Nat (lvDen (lvAdd (lvcons x t) u) env) (add (lvDen (lvcons x t) env) (lvDen u env))) (env : Nat -> Nat) =>
+          @eq_trans Nat (add (mul (val (nadd x c)) (env zero)) (lvDen (lvAdd t u) (lqSh env)))
+            (add (add (mul (val x) (env zero)) (mul (val c) (env zero))) (add (lvDen t (lqSh env)) (lvDen u (lqSh env))))
+            (add (add (mul (val x) (env zero)) (lvDen t (lqSh env))) (add (mul (val c) (env zero)) (lvDen u (lqSh env))))
+            (lq_cong2 (mul (val (nadd x c)) (env zero)) (add (mul (val x) (env zero)) (mul (val c) (env zero)))
+              (lvDen (lvAdd t u) (lqSh env)) (add (lvDen t (lqSh env)) (lvDen u (lqSh env)))
+              (@eq_trans Nat (mul (val (nadd x c)) (env zero)) (mul (add (val x) (val c)) (env zero)) (add (mul (val x) (env zero)) (mul (val c) (env zero)))
+                (@eq_congr Nat Nat (val (nadd x c)) (add (val x) (val c)) (fun (z : Nat) => mul z (env zero)) (nadd_sound x c))
+                (add_mul_r (env zero) (val c) (val x)))
+              (ih u (lqSh env)))
+            (add_swap4 (mul (val x) (env zero)) (mul (val c) (env zero)) (lvDen t (lqSh env)) (lvDen u (lqSh env)))))
+
+# lvScale is sound.
+def LvS : N -> LV -> Prop := fun (k : N) (a : LV) => forall (env : Nat -> Nat), Eq Nat (lvDen (lvScale k a) env) (mul (val k) (lvDen a env))
+theorem lq_lvscale (k : N) : forall (a : LV), LvS k a :=
+  lvInd (LvS k) (fun (env : Nat -> Nat) => eq_refl zero)
+    (fun (x : N) (t : LV) (ih : LvS k t) (env : Nat -> Nat) =>
+      @eq_trans Nat (add (mul (val (nmul k x)) (env zero)) (lvDen (lvScale k t) (lqSh env)))
+        (add (mul (val k) (mul (val x) (env zero))) (mul (val k) (lvDen t (lqSh env))))
+        (mul (val k) (add (mul (val x) (env zero)) (lvDen t (lqSh env))))
+        (lq_cong2 (mul (val (nmul k x)) (env zero)) (mul (val k) (mul (val x) (env zero))) (lvDen (lvScale k t) (lqSh env)) (mul (val k) (lvDen t (lqSh env)))
+          (@eq_trans Nat (mul (val (nmul k x)) (env zero)) (mul (mul (val k) (val x)) (env zero)) (mul (val k) (mul (val x) (env zero)))
+            (@eq_congr Nat Nat (val (nmul k x)) (mul (val k) (val x)) (fun (z : Nat) => mul z (env zero)) (nmul_sound k x))
+            (lq_mul_assoc (val k) (val x) (env zero)))
+          (ih (lqSh env)))
+        (@eq_symm Nat (mul (val k) (add (mul (val x) (env zero)) (lvDen t (lqSh env)))) (add (mul (val k) (mul (val x) (env zero))) (mul (val k) (lvDen t (lqSh env))))
+          (mul_add_r (val k) (mul (val x) (env zero)) (lvDen t (lqSh env)))))
+
+theorem lq_lfscale (k : N) (l : LF) (env : Nat -> Nat) : Eq Nat (lfDen env (lfScale k l)) (mul (val k) (lfDen env l)) :=
+  @eq_trans Nat (lfDen env (lfScale k l)) (add (mul (val k) (val (lfC l))) (mul (val k) (lvDen (lfV l) env))) (mul (val k) (lfDen env l))
+    (lq_cong2 (val (nmul k (lfC l))) (mul (val k) (val (lfC l))) (lvDen (lvScale k (lfV l)) env) (mul (val k) (lvDen (lfV l) env))
+      (nmul_sound k (lfC l)) (lq_lvscale k (lfV l) env))
+    (@eq_symm Nat (mul (val k) (lfDen env l)) (add (mul (val k) (val (lfC l))) (mul (val k) (lvDen (lfV l) env))) (mul_add_r (val k) (val (lfC l)) (lvDen (lfV l) env)))
+
+# lvUnit i denotes env i.
+def LvU : Nat -> Prop := fun (i : Nat) => forall (env : Nat -> Nat), Eq Nat (lvDen (lvUnit i) env) (env i)
+theorem lq_unit : forall (i : Nat), LvU i :=
+  natInd LvU (fun (env : Nat -> Nat) => @eq_trans Nat (add (mul one (env zero)) zero) (mul one (env zero)) (env zero) (eq_refl (mul one (env zero))) (one_mul (env zero)))
+    (fun (i : Nat) (ih : LvU i) (env : Nat -> Nat) =>
+      @eq_trans Nat (add (mul zero (env zero)) (lvDen (lvUnit i) (lqSh env))) (add zero (env (succ i))) (env (succ i))
+        (lq_cong2 (mul zero (env zero)) zero (lvDen (lvUnit i) (lqSh env)) (env (succ i)) (zero_mul (env zero)) (ih (lqSh env)))
+        (zero_add (env (succ i))))
+
+theorem lq_toN : forall (n : Nat), Eq Nat (val (lqToN n)) n :=
+  natInd (fun (n : Nat) => Eq Nat (val (lqToN n)) n) (eq_refl zero)
+    (fun (n : Nat) (ih : Eq Nat (val (lqToN n)) n) =>
+      @eq_trans Nat (val (nadd (lqToN n) (n1 nz))) (add (val (lqToN n)) one) (succ n) (nadd_sound (lqToN n) (n1 nz))
+        (@eq_congr Nat Nat (val (lqToN n)) n succ ih))
+
+theorem lq_pow (k : Nat) : Eq Nat (val (shlK k (n1 nz))) (pow2 k) :=
+  @eq_trans Nat (val (shlK k (n1 nz))) (mul (pow2 k) one) (pow2 k) (shlK_sound k (n1 nz)) (mul_one (pow2 k))
+
+# A form with zero coefficients denotes its constant.
+theorem lq_const (l : LF) (h : Holds (lvIsZ (lfV l))) (env : Nat -> Nat) : Eq Nat (lfDen env l) (val (lfC l)) :=
+  @eq_congr Nat Nat (lvDen (lfV l) env) zero (add (val (lfC l))) (lq_lvz (lfV l) h env)
+
+# Soundness of normalization.
+def LqS : LE -> Prop := fun (e : LE) => Holds (lqOk e) -> forall (env : Nat -> Nat), Eq Nat (lqDen env e) (lfDen env (lqNorm e))
+theorem lq_sound : forall (e : LE), LqS e :=
+  leInd LqS
+    (fun (i : Nat) (h : Holds yes) (env : Nat -> Nat) =>
+      @eq_symm Nat (add zero (lvDen (lvUnit i) env)) (env i)
+        (@eq_trans Nat (add zero (lvDen (lvUnit i) env)) (lvDen (lvUnit i) env) (env i) (zero_add (lvDen (lvUnit i) env)) (lq_unit i env)))
+    (fun (n : Nat) (h : Holds yes) (env : Nat -> Nat) => @eq_symm Nat (val (lqToN n)) n (lq_toN n))
+    (fun (k : Nat) (h : Holds yes) (env : Nat -> Nat) => @eq_symm Nat (val (shlK k (n1 nz))) (pow2 k) (lq_pow k))
+    (fun (a b : LE) (iha : LqS a) (ihb : LqS b) (h : Holds (andB (lqOk a) (lqOk b))) (env : Nat -> Nat) =>
+      let x := lqNorm a; let y := lqNorm b;
+      @eq_trans Nat (add (lqDen env a) (lqDen env b)) (add (lfDen env x) (lfDen env y)) (lfDen env (lqNorm (lqa a b)))
+        (lq_cong2 (lqDen env a) (lfDen env x) (lqDen env b) (lfDen env y)
+          (iha (lq_andl (lqOk a) (lqOk b) h) env) (ihb (lq_andr (lqOk a) (lqOk b) h) env))
+        (@eq_symm Nat (lfDen env (lqNorm (lqa a b))) (add (lfDen env x) (lfDen env y))
+          (@eq_trans Nat (add (val (nadd (lfC x) (lfC y))) (lvDen (lvAdd (lfV x) (lfV y)) env))
+            (add (add (val (lfC x)) (val (lfC y))) (add (lvDen (lfV x) env) (lvDen (lfV y) env)))
+            (add (lfDen env x) (lfDen env y))
+            (lq_cong2 (val (nadd (lfC x) (lfC y))) (add (val (lfC x)) (val (lfC y))) (lvDen (lvAdd (lfV x) (lfV y)) env) (add (lvDen (lfV x) env) (lvDen (lfV y) env))
+              (nadd_sound (lfC x) (lfC y)) (lq_lvadd (lfV x) (lfV y) env))
+            (add_swap4 (val (lfC x)) (val (lfC y)) (lvDen (lfV x) env) (lvDen (lfV y) env)))))
+    (fun (a b : LE) (iha : LqS a) (ihb : LqS b)
+        (h : Holds (andB (andB (lqOk a) (lqOk b)) (orB (lvIsZ (lfV (lqNorm a))) (lvIsZ (lfV (lqNorm b)))))) (env : Nat -> Nat) =>
+      let x := lqNorm a; let y := lqNorm b;
+      let hab := lq_andl (andB (lqOk a) (lqOk b)) (orB (lvIsZ (lfV x)) (lvIsZ (lfV y))) h;
+      let hor := lq_andr (andB (lqOk a) (lqOk b)) (orB (lvIsZ (lfV x)) (lvIsZ (lfV y))) h;
+      let ea := iha (lq_andl (lqOk a) (lqOk b) hab) env;
+      let eb := ihb (lq_andr (lqOk a) (lqOk b) hab) env;
+      @eq_trans Nat (mul (lqDen env a) (lqDen env b)) (mul (lfDen env x) (lfDen env y)) (lfDen env (lqNorm (lqm a b)))
+        (lq_mcong2 (lqDen env a) (lfDen env x) (lqDen env b) (lfDen env y) ea eb)
+        (bit_cases (lvIsZ (lfV x)) (Eq Nat (mul (lfDen env x) (lfDen env y)) (lfDen env (pick LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x))))
+          (fun (zx : Same (lvIsZ (lfV x)) yes) =>
+            @eq_subst LF (lfScale (lfC x) y) (pick LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x))
+              (fun (q : LF) => Eq Nat (mul (lfDen env x) (lfDen env y)) (lfDen env q))
+              (@eq_symm LF (pick LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x)) (lfScale (lfC x) y) (pick_t LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x) zx))
+              (@eq_trans Nat (mul (lfDen env x) (lfDen env y)) (mul (val (lfC x)) (lfDen env y)) (lfDen env (lfScale (lfC x) y))
+                (@eq_congr Nat Nat (lfDen env x) (val (lfC x)) (fun (z : Nat) => mul z (lfDen env y)) (lq_const x zx env))
+                (@eq_symm Nat (lfDen env (lfScale (lfC x) y)) (mul (val (lfC x)) (lfDen env y)) (lq_lfscale (lfC x) y env))))
+          (fun (zx : Same (lvIsZ (lfV x)) no) =>
+            let zy := @eq_subst Bit (lvIsZ (lfV x)) no (fun (q : Bit) => Holds (orB q (lvIsZ (lfV y)))) zx hor;
+            @eq_subst LF (lfScale (lfC y) x) (pick LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x))
+              (fun (q : LF) => Eq Nat (mul (lfDen env x) (lfDen env y)) (lfDen env q))
+              (@eq_symm LF (pick LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x)) (lfScale (lfC y) x) (pick_f LF (lvIsZ (lfV x)) (lfScale (lfC x) y) (lfScale (lfC y) x) zx))
+              (@eq_trans Nat (mul (lfDen env x) (lfDen env y)) (mul (lfDen env x) (val (lfC y))) (lfDen env (lfScale (lfC y) x))
+                (@eq_congr Nat Nat (lfDen env y) (val (lfC y)) (mul (lfDen env x)) (lq_const y zy env))
+                (@eq_trans Nat (mul (lfDen env x) (val (lfC y))) (mul (val (lfC y)) (lfDen env x)) (lfDen env (lfScale (lfC y) x))
+                  (mul_comm (val (lfC y)) (lfDen env x))
+                  (@eq_symm Nat (lfDen env (lfScale (lfC y) x)) (mul (val (lfC y)) (lfDen env x)) (lq_lfscale (lfC y) x env)))))))
+
+# Equal normal forms denote equal values.
+def LvE : LV -> Prop := fun (a : LV) => forall (b : LV), Holds (lvEq a b) -> forall (env : Nat -> Nat), Eq Nat (lvDen a env) (lvDen b env)
+theorem lq_lveq : forall (a : LV), LvE a :=
+  lvInd LvE
+    (fun (b : LV) (h : Holds (lvIsZ b)) (env : Nat -> Nat) => @eq_symm Nat (lvDen b env) zero (lq_lvz b h env))
+    (fun (x : N) (t : LV) (ih : LvE t) =>
+      lvInd (fun (b : LV) => Holds (lvEq (lvcons x t) b) -> forall (env : Nat -> Nat), Eq Nat (lvDen (lvcons x t) env) (lvDen b env))
+        (fun (h : Holds (andB (lqIsZ x) (lvIsZ t))) (env : Nat -> Nat) => lq_lvz (lvcons x t) h env)
+        (fun (c : N) (u : LV) (ihb : Holds (lvEq (lvcons x t) u) -> forall (env : Nat -> Nat), Eq Nat (lvDen (lvcons x t) env) (lvDen u env))
+            (h : Holds (andB (neq x c) (lvEq t u))) (env : Nat -> Nat) =>
+          lq_cong2 (mul (val x) (env zero)) (mul (val c) (env zero)) (lvDen t (lqSh env)) (lvDen u (lqSh env))
+            (@eq_congr Nat Nat (val x) (val c) (fun (z : Nat) => mul z (env zero)) (neq_sound x c (lq_andl (neq x c) (lvEq t u) h)))
+            (ih u (lq_andr (neq x c) (lvEq t u) h) (lqSh env))))
+
+theorem lq_decide (a b : LE) (h : Holds (lqCheck a b)) (env : Nat -> Nat) : Eq Nat (lqDen env a) (lqDen env b) :=
+  let hok := lq_andl (andB (lqOk a) (lqOk b)) (andB (neq (lfC (lqNorm a)) (lfC (lqNorm b))) (lvEq (lfV (lqNorm a)) (lfV (lqNorm b)))) h;
+  let heq := lq_andr (andB (lqOk a) (lqOk b)) (andB (neq (lfC (lqNorm a)) (lfC (lqNorm b))) (lvEq (lfV (lqNorm a)) (lfV (lqNorm b)))) h;
+  @eq_trans Nat (lqDen env a) (lfDen env (lqNorm a)) (lqDen env b) (lq_sound a (lq_andl (lqOk a) (lqOk b) hok) env)
+    (@eq_trans Nat (lfDen env (lqNorm a)) (lfDen env (lqNorm b)) (lqDen env b)
+      (lq_cong2 (val (lfC (lqNorm a))) (val (lfC (lqNorm b))) (lvDen (lfV (lqNorm a)) env) (lvDen (lfV (lqNorm b)) env)
+        (neq_sound (lfC (lqNorm a)) (lfC (lqNorm b)) (lq_andl (neq (lfC (lqNorm a)) (lfC (lqNorm b))) (lvEq (lfV (lqNorm a)) (lfV (lqNorm b))) heq))
+        (lq_lveq (lfV (lqNorm a)) (lfV (lqNorm b)) (lq_andr (neq (lfC (lqNorm a)) (lfC (lqNorm b))) (lvEq (lfV (lqNorm a)) (lfV (lqNorm b))) heq) env))
+      (@eq_symm Nat (lqDen env b) (lfDen env (lqNorm b)) (lq_sound b (lq_andr (lqOk a) (lqOk b) hok) env)))
+
+# Instances. 2^30 + (x+5)*2^7 = 5*2^7 + 2^7*x + 2^30, without evaluating 2^30.
+def lq30 : Nat := mul three (add five five)
+def lqExL : LE := lqa (lqp lq30) (lqm (lqa (lqv zero) (lqn five)) (lqp seven))
+def lqExR : LE := lqa (lqa (lqm (lqn five) (lqp seven)) (lqm (lqp seven) (lqv zero))) (lqp lq30)
+theorem lq_ex (x : Nat) : Eq Nat (add (pow2 lq30) (mul (add x five) (pow2 seven))) (add (add (mul five (pow2 seven)) (mul (pow2 seven) x)) (pow2 lq30)) :=
+  lq_decide lqExL lqExR decide (fun (i : Nat) => x)
+# Rejection: a product of two variables is not admissible.
+theorem lq_ex_nonlin : Eq Bit (lqOk (lqm (lqv zero) (lqv one))) no := eq_refl no
