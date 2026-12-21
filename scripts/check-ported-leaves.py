@@ -1363,6 +1363,31 @@ GATES = [
      # Mutant at lookup_r3.
      '(sseq (sasm inil) (sbasic (li kcSCR CUR)))', '(sseq (sasm inil) (sbasic (li kcSCR one)))',
      'lookup_r3'),
+    ('S1CopySafe',
+     ['s1cs_lt', 's1cs_sh', 's1cs_lt_f', 's1cs_body', 's1cs_run', 's1cs_r3', 's1cs_lo', 's1cs_nz', 's1cs_wrap', 's1cs_succ', 's1_copy_safe_k', 's1_copy_safe', 's1cs_seq', 's1cs_enc', 's1cs_pb', 's1_cbasic_safe_e', 's1_cbasic_safe', 's1cs_m', 's1cs_qe', 's1cs_pa', 's1cs_m4', 's1cs_sh2', 's1cs_ka', 's1_casm_safe_e', 's1_casm_safe', 's1_ex_copy_safe', 's1_ex_cbasic_safe'],
+     # Mutant at s1cs_body.
+     's1ssI (s1ssI lo1 lt1) (s1ssI (s1ssI lo9 lt9)', 's1ssI (s1ssI lo9 lt9) (s1ssI (s1ssI lo1 lt1)',
+     's1cs_body'),
+    ('KPrintSafe',
+     ['suf_refl', 'suf_cons', 'suf_trans', 'suf_mem', 'sr_some', 'sr_none', 'sr_guard', 'sr_pick', 'sr_bind', 'kp_act_suf', 'kp_step_suf', 'kp_bind_some', 'kp_run_suf', 'kp_split', 'kp_rds_mem', 'kp_observed', 'kp_res_reads', 'kp_prefix_safe'],
+     # Mutant at kp_prefix_safe.
+     'Mem Nat a (ks_reads u) -> And (Le di a)', 'Mem Nat a (ks_reads u) -> And (Le (succ di) a)',
+     'kp_prefix_safe'),
+    ('X64GuestBody',
+     ['gb_mksh', 'gb_fx_refl', 'gb_fx_trans', 'gb_notb', 'gb_andl', 'gb_andr', 'gb_beqb', 'gb_bit_ne', 'gb_set', 'gb_sh_no', 'gb_vno', 'gb_r', 'gb_cf', 'gb_zf', 'gb_m', 'gb_cpl', 'gb_cs', 'gb_lea_v', 'gb_wsub_p', 'gb_wsub', 'gb_xle', 'gb_pick', 'gb_movr_v', 'gb_absurd', 'gb_commute', 'gb_block', 'gb_trans', 'gb_load', 'gb_hq1', 'gb_hq18', 'gb_set2', 'gb_ld_x', 'gb_addr', 'gb_aval', 'gb_ld_sh', 'gb_dl_r', 'gb_shr_ext', 'gb_ld_rel', 'gb_ld_core', 'gb_ld'],
+     # Mutant at gb_block.
+     '(fun (p : Holds yes) (x y : XSt) (h : GbSh k M x y) => @and_intro (GbSh k M x y) (GbFx x x) h (gb_fx_refl x))', '(fun (p : Holds yes) (x y : XSt) (h : GbSh k M x y) => @and_intro (GbSh k M x y) (GbFx x x) h (gb_fx_refl y))',
+     'gb_block'),
+    ('S1StageSafe',
+     ['s1si_det', 's1si_le', 's1si_lo', 's1si_seed', 's1_seed_safe', 's1si_prep', 's1si_r1', 's1si_h3', 's1si_copy', 's1si_cspec', 's1_scratch', 's1si_d1', 's1si_cb', 's1si_sb', 's1si_cbe', 's1si_size', 's1si_lo9', 's1si_seedb', 's1si_tail', 's1si_mid', 's1si_pre', 's1si_post', 's1si_r0', 's1si_in0', 's1si_lo0', 's1si_safe', 'stage1_safe', 's1_ex_seed_safe', 's1si_at_off', 's1si_l6', 's1si_me', 's1si_ex_end', 's1si_ex_lo', 's1_ex_scratch'],
+     # Mutant at s1si_seed.
+     '(s1si_le E (sregs x fmNine) three decide h))\n       (s1ss_lw', '(s1si_le E (sregs x fmNine) two decide h))\n       (s1ss_lw',
+     's1si_seed'),
+    ('KPrintCost',
+     ['kq_pk_inj', 'kq_dist', 'kq_dec', 'kq_yes_no', 'kq_beq_ne', 'kq_not_mem', 'kq_ne_succ_add', 'kq_ne_lt', 'kq_short_cons', 'kq_short', 'kq_take_len', 'kq_must', 'kq_len_app', 'kq_ne_succ', 'kq_long', 'kq_one_more', 'kq_drop_lt', 'kq_mem_pos', 'kq_keep', 'kq_count', 'kp_lower', 'kq_head', 'kq_depends', 'kq_exact', 'kq_room', 'kq_reference'],
+     # Mutant at kp_lower.
+     '(room : Lt (succ (add p (kpLen xs))) (pow2 kc64)) : Le (succ (kpLen xs)) (length Nat (reads m))', '(room : Lt (succ (add p (kpLen xs))) (pow2 kc64)) : Le (succ (succ (kpLen xs))) (length Nat (reads m))',
+     'kp_lower'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
