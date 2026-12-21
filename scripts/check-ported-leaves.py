@@ -1615,6 +1615,12 @@ GATES = [
      '(eq_refl kc8)) el))))', '(eq_refl kc8)) es))))', 'kg_above'),
     ('KPrintWalkN', ['kg_l64', 'kg_mstep', 'kg_after', 'kg_mm', 'kg_mapp', 'kg_kidv', 'kg_kids', 'kg_some_map', 'kg_elemn', 'kg_wn', 'kg_wcons', 'kg_t1', 'kg_t3', 'kg_wc2', 'kg_walk', 'kg_seed', 'kg_dec', 'kg_explore'], # Mutant at kg_explore.
      '(kg_seed b f ef) (kg_walk', '(kg_seed b f (eq_refl (val f))) (kg_walk', 'kg_explore'),
+    ('KPrintClosedN', ['kg_rng', 'kg_chain', 'kg_use', 'kg_mdi', 'kg_carries', 'kg_osome', 'kg_lk', 'kg_ag', 'kg_agi', 'kg_stepok', 'kg_noi', 'kg_node', 'kg_closed'], # Mutant at kg_closed.
+     '(kg_seed b f ef)', '(kg_seed b f (eq_refl (val f)))', 'kg_closed'),
+    ('LinNorm', ['lq_add0', 'lq_mul_assoc', 'lq_cong2', 'lq_mcong2', 'lq_andl', 'lq_andr', 'lq_isz', 'lq_lvz', 'lq_lvadd', 'lq_lvscale', 'lq_lfscale', 'lq_unit', 'lq_toN', 'lq_pow', 'lq_const', 'lq_sound', 'lq_lveq', 'lq_decide', 'lq_ex', 'lq_ex_nonlin'], # Mutant at lq_ex.
+     '(lqm (lqn five) (lqp seven))', '(lqm (lqn four) (lqp seven))', 'lq_ex'),
+    ('KPrintCheckN', ['kg_bodies', 'kg_filt', 'kg_tblv', 'kg_table', 'kg_any_imp', 'kg_puts', 'kg_prints_o', 'kg_prints_d', 'kg_prints', 'kg_some1', 'kg_pc', 'kg_hit1', 'kg_rowc', 'kg_check'], # Mutant at kg_table.
+     '(eq_refl (val (tS t))) l s1 g1', '(eq_refl (val (tF t))) l s1 g1', 'kg_table'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
