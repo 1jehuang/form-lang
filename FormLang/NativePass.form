@@ -8,8 +8,9 @@ import S1Handoff
 # Status:
 #   ported: table, elf, payload, maxRecords, loop, dispatchRecord, pass,
 #     translate, guard.
-#   OPEN: layout (Lean `by decide` on constants near 2^24 exhausts the Form
-#     budget; needs a symbolic proof over the 2^10 unit).
+#   PROVED: layout (np_layout, the Lean statement). The proof is symbolic over
+#     the unit u = 2^10 (npl_layout is generic in u and the constants) and uses
+#     decide only on coefficients up to 2^12. The top bound 2^24 is 4 * table.
 #   OPEN: compiler (needs SysCompiler.compiler and failure, which sit behind
 #     Stage2.Pipeline, owned by blossom). npCompiler takes them as parameters
 #     until that port lands.
@@ -67,3 +68,76 @@ def npExLoop : Stmt := npLoopStmt five sskip
 theorem np_ex_loop_code : Eq Stmt npExLoop
     (sseq (sasm (icons (bz five (ofNat two)) (icons (jmp (ofNat two)) (icons (jmp (ofNat two)) inil))))
           (sseq sskip (sasm (icons (jmp (negSucc two)) inil)))) := eq_refl npExLoop
+
+# layout (Lean): symbolic over the unit u = 2^10. Every constant is u times
+# a small coefficient (pow2_add), so the claims reduce to linear facts in an
+# abstract u plus decide on coefficients below 2^15, never on the ~2^24
+# constants themselves.
+def npC108 : Nat := add (mul w8 (add w8 five)) four
+def npCM : Nat := add (pow2 seven) npC108
+def npMLin : Nat -> Nat -> Nat := fun (u X : Nat) => add X (natSub (mul u npC108) one)
+theorem npl_cg2 (a b c d : Nat) (e1 : Eq Nat a c) (e2 : Eq Nat b d) : Eq Nat (add a b) (add c d) :=
+  @eq_subst Nat b d (fun (z : Nat) => Eq Nat (add a b) (add c z)) e2 (@eq_subst Nat a c (fun (z : Nat) => Eq Nat (add a b) (add z b)) e1 (eq_refl (add a b)))
+theorem npl_dist (u a : Nat) : forall (b : Nat), Eq Nat (add (mul u a) (mul u b)) (mul u (add a b)) :=
+  natInd (fun (b : Nat) => Eq Nat (add (mul u a) (mul u b)) (mul u (add a b))) (eq_refl (mul u a))
+    (fun (b : Nat) (ih : Eq Nat (add (mul u a) (mul u b)) (mul u (add a b))) =>
+      @eq_trans Nat (add (mul u a) (add (mul u b) u)) (add (add (mul u a) (mul u b)) u) (add (mul u (add a b)) u)
+        (@eq_symm Nat (add (add (mul u a) (mul u b)) u) (add (mul u a) (add (mul u b) u)) (add_assoc (mul u a) (mul u b) u))
+        (npl_cg2 (add (mul u a) (mul u b)) u (mul u (add a b)) u ih (eq_refl u)))
+theorem npl_add2 (x y c d u : Nat) (hx : Le x (mul u c)) (hy : Le y (mul u d)) : Le (add x y) (mul u (add c d)) :=
+  rw_le (add x y) (add (mul u c) (mul u d)) (add x y) (mul u (add c d)) (eq_refl (add x y)) (npl_dist u c d) (add_le_add x (mul u c) y (mul u d) hx hy)
+theorem npl_fin (x c b u : Nat) (hx : Le x (mul u c)) (h : Le c b) : Le x (mul u b) :=
+  le_trans x (mul u c) (mul u b) hx (mul_mono_l u c b h)
+theorem npl_lo (d u : Nat) (hu : Le one u) : Le d (mul u d) :=
+  rw_le (mul d one) (mul d u) d (mul u d) (zero_add d) (x64_mul_comm d u) (mul_mono_l d one u hu)
+theorem npl_le_sub (d c x : Nat) (h : Le (add d c) x) : Le d (natSub x c) :=
+  add_le_cancel_r d (natSub x c) c (@eq_subst Nat x (add (natSub x c) c) (fun (z : Nat) => Le (add d c) z) (@eq_symm Nat (add (natSub x c) c) x (sub_add_le c x (le_trans c (add d c) x (le_add_l d c) h))) h)
+theorem npl_m (u X : Nat) (eX : Eq Nat X (mul u (pow2 seven))) : Le (npMLin u X) (mul u npCM) :=
+  npl_add2 X (natSub (mul u npC108) one) (pow2 seven) npC108 u (le_of_eq X (mul u (pow2 seven)) eX) (sub_le one (mul u npC108))
+theorem npl_km (k u X : Nat) (eX : Eq Nat X (mul u (pow2 seven))) : Le (mul k (npMLin u X)) (mul u (mul k npCM)) :=
+  rw_le (mul k (npMLin u X)) (mul k (mul u npCM)) (mul k (npMLin u X)) (mul u (mul k npCM)) (eq_refl (mul k (npMLin u X)))
+    (@eq_trans Nat (mul k (mul u npCM)) (mul (mul k u) npCM) (mul u (mul k npCM))
+      (@eq_symm Nat (mul (mul k u) npCM) (mul k (mul u npCM)) (mul_assoc k u npCM))
+      (@eq_trans Nat (mul (mul k u) npCM) (mul (mul u k) npCM) (mul u (mul k npCM))
+        (@eq_subst Nat (mul k u) (mul u k) (fun (z : Nat) => Eq Nat (mul (mul k u) npCM) (mul z npCM)) (x64_mul_comm k u) (eq_refl (mul (mul k u) npCM)))
+        (mul_assoc u k npCM)))
+    (mul_mono_l k (npMLin u X) (mul u npCM) (npl_m u X eX))
+# The three layout claims for any unit u >= 1 and constants that are u times
+# their coefficients (2^11 OUT, 2^12 table, 2^10 IN, 2^7 maxText); top = 4 table.
+def NplLayout : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (u O T I X Top : Nat) =>
+  And (Le (add O (mul four (npMLin u X))) T)
+  (And (Lt (add T (npMLin u X)) (natSub (add T I) one))
+       (Le (add (add (add (add T I) (mul u five)) (mul eight (npMLin u X))) one) Top))
+theorem npl_layout (u O T I X Top : Nat) (hu : Le one u) (eO : Eq Nat O (mul u (pow2 (succ npTen)))) (eT : Eq Nat T (mul u (pow2 (succ (succ npTen)))))
+    (eI : Eq Nat I (mul u (pow2 npTen))) (eX : Eq Nat X (mul u (pow2 seven))) (eTop : Eq Nat Top (mul T four)) : NplLayout u O T I X Top :=
+  and_intro
+    (rw_le (add O (mul four (npMLin u X))) (mul u (pow2 (succ (succ npTen)))) (add O (mul four (npMLin u X))) T (eq_refl (add O (mul four (npMLin u X)))) (@eq_symm Nat T (mul u (pow2 (succ (succ npTen)))) eT)
+      (npl_fin (add O (mul four (npMLin u X))) (add (pow2 (succ npTen)) (mul four npCM)) (pow2 (succ (succ npTen))) u
+        (npl_add2 O (mul four (npMLin u X)) (pow2 (succ npTen)) (mul four npCM) u (le_of_eq O (mul u (pow2 (succ npTen))) eO) (npl_km four u X eX)) decide))
+    (and_intro
+      (npl_le_sub (succ (add T (npMLin u X))) one (add T I)
+        (rw_le (add (add T (npMLin u X)) two) (mul u (add (pow2 (succ (succ npTen))) (pow2 npTen))) (add (add T (npMLin u X)) two) (add T I) (eq_refl (add (add T (npMLin u X)) two))
+          (@eq_symm Nat (add T I) (mul u (add (pow2 (succ (succ npTen))) (pow2 npTen))) (@eq_trans Nat (add T I) (add (mul u (pow2 (succ (succ npTen)))) (mul u (pow2 npTen))) (mul u (add (pow2 (succ (succ npTen))) (pow2 npTen))) (npl_cg2 T I (mul u (pow2 (succ (succ npTen)))) (mul u (pow2 npTen)) eT eI) (npl_dist u (pow2 (succ (succ npTen))) (pow2 npTen))))
+          (npl_fin (add (add T (npMLin u X)) two) (add (add (pow2 (succ (succ npTen))) npCM) two) (add (pow2 (succ (succ npTen))) (pow2 npTen)) u
+            (npl_add2 (add T (npMLin u X)) two (add (pow2 (succ (succ npTen))) npCM) two u (npl_add2 T (npMLin u X) (pow2 (succ (succ npTen))) npCM u (le_of_eq T (mul u (pow2 (succ (succ npTen)))) eT) (npl_m u X eX)) (npl_lo two u hu)) decide)))
+      (rw_le (add (add (add (add T I) (mul u five)) (mul eight (npMLin u X))) one) (add (add (add T T) T) T) (add (add (add (add T I) (mul u five)) (mul eight (npMLin u X))) one) Top (eq_refl (add (add (add (add T I) (mul u five)) (mul eight (npMLin u X))) one))
+        (@eq_symm Nat Top (add (add (add T T) T) T) (@eq_trans Nat Top (mul T four) (add (add (add T T) T) T) eTop
+          (@eq_subst Nat (add zero T) T (fun (z : Nat) => Eq Nat (mul T four) (add (add (add z T) T) T)) (zero_add T) (eq_refl (mul T four)))))
+        (le_trans (add (add (add (add T I) (mul u five)) (mul eight (npMLin u X))) one) (add (add T T) T) (add (add (add T T) T) T)
+          (rw_le (add (add (add T I) (mul u five)) (add (mul eight (npMLin u X)) one)) (add (add T T) T) (add (add (add (add T I) (mul u five)) (mul eight (npMLin u X))) one) (add (add T T) T)
+            (@eq_symm Nat (add (add (add (add T I) (mul u five)) (mul eight (npMLin u X))) one) (add (add (add T I) (mul u five)) (add (mul eight (npMLin u X)) one)) (add_assoc (add (add T I) (mul u five)) (mul eight (npMLin u X)) one)) (eq_refl (add (add T T) T))
+            (add_le_add (add (add T I) (mul u five)) (add T T) (add (mul eight (npMLin u X)) one) T
+              (rw_le (add T (add I (mul u five))) (add T T) (add (add T I) (mul u five)) (add T T) (@eq_symm Nat (add (add T I) (mul u five)) (add T (add I (mul u five))) (add_assoc T I (mul u five))) (eq_refl (add T T))
+                (add_le_add_l (add I (mul u five)) T T
+                  (rw_le (add I (mul u five)) (mul u (pow2 (succ (succ npTen)))) (add I (mul u five)) T (eq_refl (add I (mul u five))) (@eq_symm Nat T (mul u (pow2 (succ (succ npTen)))) eT)
+                    (npl_fin (add I (mul u five)) (add (pow2 npTen) five) (pow2 (succ (succ npTen))) u (npl_add2 I (mul u five) (pow2 npTen) five u (le_of_eq I (mul u (pow2 npTen)) eI) (le_refl (mul u five))) decide))))
+              (rw_le (add (mul eight (npMLin u X)) one) (mul u (pow2 (succ (succ npTen)))) (add (mul eight (npMLin u X)) one) T (eq_refl (add (mul eight (npMLin u X)) one)) (@eq_symm Nat T (mul u (pow2 (succ (succ npTen)))) eT)
+                (npl_fin (add (mul eight (npMLin u X)) one) (add (mul eight npCM) one) (pow2 (succ (succ npTen))) u (npl_add2 (mul eight (npMLin u X)) one (mul eight npCM) one u (npl_km eight u X eX) (npl_lo one u hu)) decide))))
+          (le_add_r (add (add T T) T) T))))
+# layout (Lean), on the actual constants: OUT + 4 maxRecords <= table,
+# table + maxRecords < elf - 1, payload + 8 maxRecords + 1 <= 2^24.
+theorem layout : NplLayout (pow2 npTen) npOUT npTable s1IN s1MaxText (pow2 (add s1E17 seven)) :=
+  npl_layout (pow2 npTen) npOUT npTable s1IN s1MaxText (pow2 (add s1E17 seven)) decide
+    (pow2_add npTen (succ npTen)) (pow2_add npTen (succ (succ npTen))) (pow2_add npTen npTen) (pow2_add npTen seven) (pow2_add (add s1E17 five) two)
+theorem np_layout : And (Le (add npOUT (mul four npMaxRecords)) npTable)
+    (And (Lt (add npTable npMaxRecords) (natSub npElf one)) (Le (add (add npPayload (mul eight npMaxRecords)) one) (pow2 (add s1E17 seven)))) := layout
