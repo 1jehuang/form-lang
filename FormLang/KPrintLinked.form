@@ -1,0 +1,96 @@
+import KPrintSafe
+import KPrintCost
+# KPrintLinked: port of Contract and linked from
+# FormLang/Backend/X64KernelPrintCost.lean. For an admitted image, one full
+# invocation of the linked kPuts bytes returns to the caller with the stack,
+# frame and return value restored, writes exactly the debugcon records of the
+# literal, performs len + 1 reads, which no rival can undercut, and every
+# prefix of the run reads only observed literal bytes. PROVED, no axioms.
+theorem kl_app_nil : forall (l : List Nat), Eq (List Nat) (append Nat l (nilL Nat)) l :=
+  lind Nat (fun (l : List Nat) => Eq (List Nat) (append Nat l (nilL Nat)) l) (eq_refl (nilL Nat))
+    (fun (x : Nat) (xs : List Nat) (ih : Eq (List Nat) (append Nat xs (nilL Nat)) xs) => @eq_congr (List Nat) (List Nat) (append Nat xs (nilL Nat)) xs (consL Nat x) ih)
+def RevF : List Nat -> Prop := fun (l : List Nat) => forall (m0 a : List Nat), Eq (List Nat) (foldl Nat (List Nat) (revOnto Nat) (append Nat m0 a) l) (append Nat (foldl Nat (List Nat) (revOnto Nat) m0 l) a)
+theorem kl_rev_f : forall (l : List Nat), RevF l :=
+  lind Nat (fun (l : List Nat) => RevF l) (fun (m0 a : List Nat) => eq_refl (append Nat m0 a))
+    (fun (x : Nat) (xs : List Nat) (ih : RevF xs) (m0 a : List Nat) => ih (consL Nat x m0) a)
+def RevP : List Nat -> Prop := fun (xs : List Nat) => forall (acc : List Nat), Eq (List Nat) (reverse Nat (kpPkt xs acc)) (append Nat (reverse Nat acc) (kpPackets xs))
+theorem kl_rev_pkt : forall (xs : List Nat), RevP xs :=
+  lind Nat (fun (xs : List Nat) => RevP xs)
+    (fun (acc : List Nat) => @eq_symm (List Nat) (append Nat (reverse Nat acc) (nilL Nat)) (reverse Nat acc) (kl_app_nil (reverse Nat acc)))
+    (fun (b : Nat) (t : List Nat) (ih : RevP t) (acc : List Nat) =>
+      @eq_trans (List Nat) (reverse Nat (kpPkt t (consL Nat b (consL Nat zero (consL Nat kc1 (consL Nat kc3 acc))))))
+        (append Nat (append Nat (reverse Nat acc) (kpPacket b)) (kpPackets t)) (append Nat (reverse Nat acc) (kpPackets (consL Nat b t)))
+        (@eq_subst (List Nat) (foldl Nat (List Nat) (revOnto Nat) (kpPacket b) acc) (append Nat (reverse Nat acc) (kpPacket b))
+          (fun (z : List Nat) => Eq (List Nat) (reverse Nat (kpPkt t (consL Nat b (consL Nat zero (consL Nat kc1 (consL Nat kc3 acc)))))) (append Nat z (kpPackets t)))
+          (kl_rev_f acc (nilL Nat) (kpPacket b))
+          (ih (consL Nat b (consL Nat zero (consL Nat kc1 (consL Nat kc3 acc))))))
+        (append_assoc Nat (kpPacket b) (kpPackets t) (reverse Nat acc)))
+def RdsLenP : List Nat -> Prop := fun (xs : List Nat) => forall (p : Nat) (acc : List Nat), Eq Nat (length Nat (kpRds xs p acc)) (succ (add (length Nat acc) (kpLen xs)))
+theorem kl_rds_len : forall (xs : List Nat), RdsLenP xs :=
+  lind Nat (fun (xs : List Nat) => RdsLenP xs) (fun (p : Nat) (acc : List Nat) => eq_refl (succ (length Nat acc)))
+    (fun (b : Nat) (t : List Nat) (ih : RdsLenP t) (p : Nat) (acc : List Nat) =>
+      @eq_trans Nat (length Nat (kpRds t (succ p) (consL Nat p acc))) (succ (add (succ (length Nat acc)) (kpLen t))) (succ (succ (add (length Nat acc) (kpLen t))))
+        (ih (succ p) (consL Nat p acc)) (@eq_congr Nat Nat (add (succ (length Nat acc)) (kpLen t)) (succ (add (length Nat acc) (kpLen t))) succ (succ_add (kpLen t) (length Nat acc))))
+def klCost : List Nat -> Nat := fun (xs : List Nat) => add (mul kc23 (kpLen xs)) kc14
+def klStart : Nat -> Nat -> Nat -> Nat -> Bit -> Nat -> Option Nat -> Option Nat -> Option Nat -> Option Nat -> KpSt :=
+  fun (bp ax cx di : Nat) (zf : Bit) (back : Nat) (saved ptr ch link : Option Nat) => kpst kpPuts kc32 bp ax cx di zf back saved ptr ch link (nilL Nat) (nilL Nat)
+def KlPost : KpMem -> Nat -> Nat -> Nat -> List Nat -> KpSt -> Prop := fun (m : KpMem) (back bp di : Nat) (xs : List Nat) (t : KpSt) =>
+  And (Eq Nat (ks_pc t) back) (And (Eq Nat (ks_sp t) kc40) (And (Eq Nat (ks_bp t) bp) (And (Eq Nat (ks_ax t) zero)
+    (And (Eq (List Nat) (reverse Nat (ks_port t)) (kpPackets xs)) (And (Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs)))
+      (forall (rr pp : KpMem -> List Nat), KpRival di rr pp -> Le (length Nat (ks_reads t)) (length Nat (rr m))))))))
+def KpContract : KB -> KpMem -> Nat -> Nat -> Nat -> Nat -> Bit -> Nat -> Option Nat -> Option Nat -> Option Nat -> Option Nat -> List Nat -> Prop :=
+  fun (b : KB) (m : KpMem) (bp ax cx di : Nat) (zf : Bit) (back : Nat) (saved ptr ch link : Option Nat) (xs : List Nat) =>
+    And (Ex KpSt (fun (t : KpSt) => And (Eq (Option KpSt) (kpFileRun b m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)) (KlPost m back bp di xs t)))
+      (forall (j : Nat), Le j (klCost xs) -> Ex KpSt (fun (u : KpSt) => And (Eq (Option KpSt) (kpFileRun b m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)) (KpSafeR m di xs u)))
+theorem kl_post (m : KpMem) (back bp di : Nat) (xs : List Nat) (t : KpSt) (hl : KpLit m xs di) (room : Lt (succ (add di (kpLen xs))) (pow2 kc64))
+    (h : KpRes t back bp di xs (nilL Nat) (nilL Nat)) : KlPost m back bp di xs t :=
+  h (KlPost m back bp di xs t) (fun (h0 : Eq Nat (ks_pc t) back) (r0 : And (Eq Nat (ks_sp t) kc40) (And (Eq Nat (ks_bp t) bp) (And (Eq Nat (ks_ax t) zero) (And (Eq (List Nat) (ks_reads t) (kpRds xs di (nilL Nat))) (Eq (List Nat) (ks_port t) (kpPkt xs (nilL Nat))))))) =>
+  r0 (KlPost m back bp di xs t) (fun (h1 : Eq Nat (ks_sp t) kc40) (r1 : And (Eq Nat (ks_bp t) bp) (And (Eq Nat (ks_ax t) zero) (And (Eq (List Nat) (ks_reads t) (kpRds xs di (nilL Nat))) (Eq (List Nat) (ks_port t) (kpPkt xs (nilL Nat)))))) =>
+  r1 (KlPost m back bp di xs t) (fun (h2 : Eq Nat (ks_bp t) bp) (r2 : And (Eq Nat (ks_ax t) zero) (And (Eq (List Nat) (ks_reads t) (kpRds xs di (nilL Nat))) (Eq (List Nat) (ks_port t) (kpPkt xs (nilL Nat))))) =>
+  r2 (KlPost m back bp di xs t) (fun (h3 : Eq Nat (ks_ax t) zero) (r3 : And (Eq (List Nat) (ks_reads t) (kpRds xs di (nilL Nat))) (Eq (List Nat) (ks_port t) (kpPkt xs (nilL Nat)))) =>
+  r3 (KlPost m back bp di xs t) (fun (h4 : Eq (List Nat) (ks_reads t) (kpRds xs di (nilL Nat))) (h5 : Eq (List Nat) (ks_port t) (kpPkt xs (nilL Nat))) =>
+    have len : Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs)) :=
+      @eq_trans Nat (length Nat (ks_reads t)) (length Nat (kpRds xs di (nilL Nat))) (succ (kpLen xs)) (@eq_congr (List Nat) Nat (ks_reads t) (kpRds xs di (nilL Nat)) (length Nat) h4)
+        (@eq_trans Nat (length Nat (kpRds xs di (nilL Nat))) (succ (add zero (kpLen xs))) (succ (kpLen xs)) (kl_rds_len xs di (nilL Nat)) (@eq_congr Nat Nat (add zero (kpLen xs)) (kpLen xs) succ (zero_add (kpLen xs))));
+    @and_intro (Eq Nat (ks_pc t) back) (And (Eq Nat (ks_sp t) kc40) (And (Eq Nat (ks_bp t) bp) (And (Eq Nat (ks_ax t) zero)
+      (And (Eq (List Nat) (reverse Nat (ks_port t)) (kpPackets xs)) (And (Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs)))
+        (forall (rr pp : KpMem -> List Nat), KpRival di rr pp -> Le (length Nat (ks_reads t)) (length Nat (rr m)))))))) h0
+    (@and_intro (Eq Nat (ks_sp t) kc40) (And (Eq Nat (ks_bp t) bp) (And (Eq Nat (ks_ax t) zero)
+      (And (Eq (List Nat) (reverse Nat (ks_port t)) (kpPackets xs)) (And (Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs)))
+        (forall (rr pp : KpMem -> List Nat), KpRival di rr pp -> Le (length Nat (ks_reads t)) (length Nat (rr m))))))) h1
+    (@and_intro (Eq Nat (ks_bp t) bp) (And (Eq Nat (ks_ax t) zero)
+      (And (Eq (List Nat) (reverse Nat (ks_port t)) (kpPackets xs)) (And (Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs)))
+        (forall (rr pp : KpMem -> List Nat), KpRival di rr pp -> Le (length Nat (ks_reads t)) (length Nat (rr m)))))) h2
+    (@and_intro (Eq Nat (ks_ax t) zero)
+      (And (Eq (List Nat) (reverse Nat (ks_port t)) (kpPackets xs)) (And (Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs)))
+        (forall (rr pp : KpMem -> List Nat), KpRival di rr pp -> Le (length Nat (ks_reads t)) (length Nat (rr m))))) h3
+    (@and_intro (Eq (List Nat) (reverse Nat (ks_port t)) (kpPackets xs)) (And (Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs)))
+        (forall (rr pp : KpMem -> List Nat), KpRival di rr pp -> Le (length Nat (ks_reads t)) (length Nat (rr m))))
+      (@eq_trans (List Nat) (reverse Nat (ks_port t)) (reverse Nat (kpPkt xs (nilL Nat))) (kpPackets xs) (@eq_congr (List Nat) (List Nat) (ks_port t) (kpPkt xs (nilL Nat)) (reverse Nat) h5) (kl_rev_pkt xs (nilL Nat)))
+      (@and_intro (Eq Nat (length Nat (ks_reads t)) (succ (kpLen xs))) (forall (rr pp : KpMem -> List Nat), KpRival di rr pp -> Le (length Nat (ks_reads t)) (length Nat (rr m))) len
+        (fun (rr pp : KpMem -> List Nat) (hr : KpRival di rr pp) =>
+          @eq_subst Nat (succ (kpLen xs)) (length Nat (ks_reads t)) (fun (z : Nat) => Le z (length Nat (rr m))) (@eq_symm Nat (length Nat (ks_reads t)) (succ (kpLen xs)) len) (kp_lower di rr pp hr m xs hl room))))))))))))
+theorem kp_linked (b : KB) (ha : Holds (kpAdmit b)) (m : KpMem) (bp ax cx di : Nat) (zf : Bit) (back : Nat) (saved ptr ch link : Option Nat) (xs : List Nat)
+    (room : Lt (succ (add di (kpLen xs))) (pow2 kc64)) (hl : KpLit m xs di) : KpContract b m bp ax cx di zf back saved ptr ch link xs :=
+  have hb : Lt (add di (kpLen xs)) (pow2 kc64) := le_trans (succ (add di (kpLen xs))) (succ (succ (add di (kpLen xs)))) (pow2 kc64) (le_succ (succ (add di (kpLen xs)))) room;
+  @and_intro (Ex KpSt (fun (t : KpSt) => And (Eq (Option KpSt) (kpFileRun b m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)) (KlPost m back bp di xs t)))
+    (forall (j : Nat), Le j (klCost xs) -> Ex KpSt (fun (u : KpSt) => And (Eq (Option KpSt) (kpFileRun b m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)) (KpSafeR m di xs u)))
+    (kp_execute m xs (klStart bp ax cx di zf back saved ptr ch link) hb hl
+      (Ex KpSt (fun (t : KpSt) => And (Eq (Option KpSt) (kpFileRun b m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)) (KlPost m back bp di xs t)))
+      (fun (t : KpSt) (ht : And (Eq (Option KpSt) (kpRun m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)) (KpRes t back bp di xs (nilL Nat) (nilL Nat))) (R : Prop)
+          (k : forall (x : KpSt), And (Eq (Option KpSt) (kpFileRun b m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt x)) (KlPost m back bp di xs x) -> R) =>
+        k t (@and_intro (Eq (Option KpSt) (kpFileRun b m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)) (KlPost m back bp di xs t)
+          (@eq_trans (Option KpSt) (kpFileRun b m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (kpRun m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)
+            (kp_file_run b ha m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link))
+            (@and_left (Eq (Option KpSt) (kpRun m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)) (KpRes t back bp di xs (nilL Nat) (nilL Nat)) ht))
+          (kl_post m back bp di xs t hl room (@and_right (Eq (Option KpSt) (kpRun m (klCost xs) (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt t)) (KpRes t back bp di xs (nilL Nat) (nilL Nat)) ht)))))
+    (fun (j : Nat) (le : Le j (klCost xs)) =>
+      kp_prefix_safe m xs bp ax cx di zf back saved ptr ch link (nilL Nat) hb hl j le
+        (Ex KpSt (fun (u : KpSt) => And (Eq (Option KpSt) (kpFileRun b m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)) (KpSafeR m di xs u)))
+        (fun (u : KpSt) (hu : And (Eq (Option KpSt) (kpRun m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)) (KpSafeR m di xs u)) (R : Prop)
+            (k : forall (x : KpSt), And (Eq (Option KpSt) (kpFileRun b m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt x)) (KpSafeR m di xs x) -> R) =>
+          k u (@and_intro (Eq (Option KpSt) (kpFileRun b m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)) (KpSafeR m di xs u)
+            (@eq_trans (Option KpSt) (kpFileRun b m j (klStart bp ax cx di zf back saved ptr ch link)) (kpRun m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)
+              (kp_file_run b ha m j (klStart bp ax cx di zf back saved ptr ch link))
+              (@and_left (Eq (Option KpSt) (kpRun m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)) (KpSafeR m di xs u) hu))
+            (@and_right (Eq (Option KpSt) (kpRun m j (klStart bp ax cx di zf back saved ptr ch link)) (some KpSt u)) (KpSafeR m di xs u) hu))))
