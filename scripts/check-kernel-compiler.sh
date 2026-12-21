@@ -31,7 +31,7 @@ for root in ('KernelCompiler', 'KernelAccept'):
                  'split unused declarations out of the shared closure '
                  '(see FrontPipelineReject, FrontSpanGuardReject) instead of raising the cap')
 PY
-for m in KernelAccept KernelCompiler; do
+for m in KernelAccept KernelAcceptBin KernelCompiler; do
   out=$(./form --check "FormLang/$m.form" 2>&1) || { printf '%s\n' "$out" >&2; echo "FormLang/$m.form rejected" >&2; exit 1; }
 done
 scripts/bootstrap.sh "$d/compiler"

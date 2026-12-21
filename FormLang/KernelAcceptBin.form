@@ -1,0 +1,124 @@
+# Byte-level evaluator for the kernel-compiler byte gate (port of the
+# runtime check in scripts/KernelCompilerGate.lean). kcAcceptBytes decodes
+# 8-byte little-endian words in unary Nat, which cannot be evaluated on a
+# flipped high byte (2^56). kbAcceptBytes instead compares the input bytes
+# with the reference image re-encoded byte by byte (kbRef), so every number
+# it touches is a reference word or a byte. kb_sound proves it implies the
+# unary kcAcceptBytes, hence the kc_of_bytes certificate. No axioms.
+import KernelAccept
+import KBootArith
+
+# `kbLE k w`: k low bytes of w, then the remaining quotient as the last entry.
+def kbLE : Nat -> Nat -> NList := fun (k : Nat) => natRec (fun (j : Nat) => Nat -> NList) (fun (w : Nat) => cons w nil)
+  (fun (j : Nat) (r : Nat -> NList) (w : Nat) => cons (natMod w n256) (r (natDiv w n256))) k
+def kbRef : NList -> NList := listRec (fun (l : NList) => NList) nil (fun (h : Nat) (t : NList) (r : NList) => kaApp (kbLE seven h) r)
+def kbAcceptBytes : Nat -> Nat -> Nat -> NList -> Bit := fun (KF PO VS : Nat) (b : NList) => fsNlEq b (kbRef (kcAsm KF PO VS))
+
+def kbLit : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => add h (mul n256 r))
+theorem kb_dm (x : Nat) : Eq Nat (add (natMod x n256) (mul n256 (natDiv x n256))) x :=
+  @eq_trans Nat (add (natMod x n256) (mul n256 (natDiv x n256))) (add (mul (natDiv x n256) n256) (natMod x n256)) x
+    (@eq_trans Nat (add (natMod x n256) (mul n256 (natDiv x n256))) (add (mul n256 (natDiv x n256)) (natMod x n256)) (add (mul (natDiv x n256) n256) (natMod x n256))
+      (add_comm (natMod x n256) (mul n256 (natDiv x n256)))
+      (@eq_congr Nat Nat (mul n256 (natDiv x n256)) (mul (natDiv x n256) n256) (fun (z : Nat) => add z (natMod x n256))
+        (@eq_symm Nat (mul (natDiv x n256) n256) (mul n256 (natDiv x n256)) (kd_mul_comm n256 (natDiv x n256)))))
+    (kd_div_mod n256 x)
+def KbLitP : Nat -> Prop := fun (k : Nat) => forall (w : Nat), Eq Nat (kbLit (kbLE k w)) w
+theorem kb_lit_le : forall (k : Nat), KbLitP k :=
+  natInd KbLitP (fun (w : Nat) => eq_refl w)
+    (fun (k : Nat) (ih : KbLitP k) (w : Nat) =>
+      @eq_trans Nat (add (natMod w n256) (mul n256 (kbLit (kbLE k (natDiv w n256))))) (add (natMod w n256) (mul n256 (natDiv w n256))) w
+        (@eq_congr Nat Nat (kbLit (kbLE k (natDiv w n256))) (natDiv w n256) (fun (z : Nat) => add (natMod w n256) (mul n256 z)) (ih (natDiv w n256)))
+        (kb_dm w))
+
+# Reading through a prefix P shifts the index by its length.
+def KbGetP : NList -> NList -> Prop := fun (Q P : NList) => forall (j : Nat), Eq Nat (kcGet (kaApp P Q) (add j (fsLen P))) (kcGet Q j)
+theorem kb_get (Q : NList) : forall (P : NList), KbGetP Q P :=
+  fsNInd (KbGetP Q) (fun (j : Nat) => eq_refl (kcGet Q j)) (fun (h : Nat) (t : NList) (ih : KbGetP Q t) (j : Nat) => ih j)
+def KbLtP : NList -> NList -> Nat -> Prop := fun (P Q : NList) (n : Nat) => forall (j : Nat), Eq Nat (kcLittle (kaApp P Q) (add j (fsLen P)) n) (kcLittle Q j n)
+theorem kb_little (P Q : NList) : forall (n : Nat), KbLtP P Q n :=
+  natInd (KbLtP P Q) (fun (j : Nat) => eq_refl zero)
+    (fun (n : Nat) (ih : KbLtP P Q n) (j : Nat) =>
+      @eq_trans Nat (add (kcGet (kaApp P Q) (add j (fsLen P))) (mul n256 (kcLittle (kaApp P Q) (succ (add j (fsLen P))) n)))
+        (add (kcGet Q j) (mul n256 (kcLittle (kaApp P Q) (succ (add j (fsLen P))) n)))
+        (add (kcGet Q j) (mul n256 (kcLittle Q (succ j) n)))
+        (@eq_congr Nat Nat (kcGet (kaApp P Q) (add j (fsLen P))) (kcGet Q j) (fun (z : Nat) => add z (mul n256 (kcLittle (kaApp P Q) (succ (add j (fsLen P))) n))) (kb_get Q P j))
+        (@eq_congr Nat Nat (kcLittle (kaApp P Q) (succ (add j (fsLen P))) n) (kcLittle Q (succ j) n) (fun (z : Nat) => add (kcGet Q j) (mul n256 z))
+          (@eq_trans Nat (kcLittle (kaApp P Q) (succ (add j (fsLen P))) n) (kcLittle (kaApp P Q) (add (succ j) (fsLen P)) n) (kcLittle Q (succ j) n)
+            (@eq_congr Nat Nat (succ (add j (fsLen P))) (add (succ j) (fsLen P)) (fun (z : Nat) => kcLittle (kaApp P Q) z n) (@eq_symm Nat (add (succ j) (fsLen P)) (succ (add j (fsLen P))) (succ_add (fsLen P) j)))
+            (ih (succ j)))))
+theorem kb_head (w : Nat) (R : NList) : Eq Nat (kcLittle (kaApp (kbLE seven w) R) zero eight) w := kb_lit_le seven w
+
+def kbB : NList -> Nat -> NList -> NList := fun (P : NList) (w : Nat) (t : NList) => kaApp P (kaApp (kbLE seven w) (kbRef t))
+def kbA2 : NList -> Nat -> NList -> NList := fun (P : NList) (w : Nat) (t : NList) => kaApp (kaApp P (kbLE seven w)) (kbRef t)
+def KbWP : NList -> Prop := fun (ws : NList) => forall (P : NList), Eq NList (kcWords (kaApp P (kbRef ws)) (fsLen ws) (fsLen P)) ws
+theorem kb_words_step (w : Nat) (t : NList) (ih : KbWP t) (P : NList) :
+    Eq NList (kcWords (kaApp P (kbRef (cons w t))) (fsLen (cons w t)) (fsLen P)) (cons w t) :=
+  have hH : Eq Nat (kcLittle (kbB P w t) (fsLen P) eight) w :=
+    @eq_trans Nat (kcLittle (kbB P w t) (fsLen P) eight) (kcLittle (kbB P w t) (add zero (fsLen P)) eight) w
+      (@eq_congr Nat Nat (fsLen P) (add zero (fsLen P)) (fun (z : Nat) => kcLittle (kbB P w t) z eight) (@eq_symm Nat (add zero (fsLen P)) (fsLen P) (zero_add (fsLen P))))
+      (@eq_trans Nat (kcLittle (kbB P w t) (add zero (fsLen P)) eight) (kcLittle (kaApp (kbLE seven w) (kbRef t)) zero eight) w
+        (kb_little P (kaApp (kbLE seven w) (kbRef t)) eight zero) (kb_head w (kbRef t)));
+  have hT : Eq NList (kcWords (kbB P w t) (fsLen t) (add (fsLen P) eight)) t :=
+    @eq_trans NList (kcWords (kbB P w t) (fsLen t) (add (fsLen P) eight)) (kcWords (kbA2 P w t) (fsLen t) (add (fsLen P) eight)) t
+      (@eq_congr NList NList (kbB P w t) (kbA2 P w t) (fun (z : NList) => kcWords z (fsLen t) (add (fsLen P) eight)) (@eq_symm NList (kbA2 P w t) (kbB P w t) (fs_app_assoc (kbLE seven w) (kbRef t) P)))
+      (@eq_trans NList (kcWords (kbA2 P w t) (fsLen t) (add (fsLen P) eight)) (kcWords (kbA2 P w t) (fsLen t) (fsLen (kaApp P (kbLE seven w)))) t
+        (@eq_congr Nat NList (add (fsLen P) eight) (fsLen (kaApp P (kbLE seven w))) (fun (z : Nat) => kcWords (kbA2 P w t) (fsLen t) z) (@eq_symm Nat (fsLen (kaApp P (kbLE seven w))) (add (fsLen P) eight) (fm_len_app P (kbLE seven w))))
+        (ih (kaApp P (kbLE seven w))));
+  @eq_trans NList (cons (kcLittle (kbB P w t) (fsLen P) eight) (kcWords (kbB P w t) (fsLen t) (add (fsLen P) eight))) (cons w (kcWords (kbB P w t) (fsLen t) (add (fsLen P) eight))) (cons w t)
+    (@eq_congr Nat NList (kcLittle (kbB P w t) (fsLen P) eight) w (fun (z : Nat) => cons z (kcWords (kbB P w t) (fsLen t) (add (fsLen P) eight))) hH)
+    (@eq_congr NList NList (kcWords (kbB P w t) (fsLen t) (add (fsLen P) eight)) t (cons w) hT)
+theorem kb_words : forall (ws : NList), KbWP ws :=
+  fsNInd KbWP (fun (P : NList) => eq_refl nil) kb_words_step
+
+# Length of kbRef ws is 8 * |ws|: eight division steps from a multiple of 8.
+def kbSt : Nat -> Nat := fun (z : Nat) => pick Nat (beq (succ z) eight) zero (succ z)
+def kbDs : Nat -> Nat -> Nat := fun (z d : Nat) => pick Nat (beq (succ z) eight) (succ d) d
+def kbM8 : Nat -> Nat := fun (z : Nat) => kbSt (kbSt (kbSt (kbSt (kbSt (kbSt (kbSt (kbSt z)))))))
+def kbD8 : Nat -> Nat -> Nat := fun (m d : Nat) =>
+  kbDs (kbSt (kbSt (kbSt (kbSt (kbSt (kbSt (kbSt m)))))))
+  (kbDs (kbSt (kbSt (kbSt (kbSt (kbSt (kbSt m))))))
+  (kbDs (kbSt (kbSt (kbSt (kbSt (kbSt m)))))
+  (kbDs (kbSt (kbSt (kbSt (kbSt m))))
+  (kbDs (kbSt (kbSt (kbSt m)))
+  (kbDs (kbSt (kbSt m))
+  (kbDs (kbSt m)
+  (kbDs m d)))))))
+def KbLenP : NList -> Prop := fun (ws : NList) =>
+  And (Eq Nat (natMod (fsLen (kbRef ws)) eight) zero) (Eq Nat (natDiv (fsLen (kbRef ws)) eight) (fsLen ws))
+theorem kb_len_step (w : Nat) (t : NList) (ih : KbLenP t) : KbLenP (cons w t) :=
+  @and_intro (Eq Nat (kbM8 (natMod (fsLen (kbRef t)) eight)) zero) (Eq Nat (kbD8 (natMod (fsLen (kbRef t)) eight) (natDiv (fsLen (kbRef t)) eight)) (succ (fsLen t)))
+    (@eq_subst Nat zero (natMod (fsLen (kbRef t)) eight) (fun (z : Nat) => Eq Nat (kbM8 z) zero)
+      (@eq_symm Nat (natMod (fsLen (kbRef t)) eight) zero (@and_left (Eq Nat (natMod (fsLen (kbRef t)) eight) zero) (Eq Nat (natDiv (fsLen (kbRef t)) eight) (fsLen t)) ih))
+      (eq_refl zero))
+    (@eq_subst Nat zero (natMod (fsLen (kbRef t)) eight) (fun (z : Nat) => Eq Nat (kbD8 z (natDiv (fsLen (kbRef t)) eight)) (succ (fsLen t)))
+      (@eq_symm Nat (natMod (fsLen (kbRef t)) eight) zero (@and_left (Eq Nat (natMod (fsLen (kbRef t)) eight) zero) (Eq Nat (natDiv (fsLen (kbRef t)) eight) (fsLen t)) ih))
+      (@eq_congr Nat Nat (natDiv (fsLen (kbRef t)) eight) (fsLen t) succ (@and_right (Eq Nat (natMod (fsLen (kbRef t)) eight) zero) (Eq Nat (natDiv (fsLen (kbRef t)) eight) (fsLen t)) ih)))
+theorem kb_len : forall (ws : NList), KbLenP ws :=
+  fsNInd KbLenP (@and_intro (Eq Nat zero zero) (Eq Nat zero zero) (eq_refl zero) (eq_refl zero)) kb_len_step
+
+# The re-encoded reference passes the unary byte gate.
+theorem kb_ref_accept (KF PO VS : Nat) : Holds (kcAcceptBytes KF PO VS (kbRef (kcAsm KF PO VS))) :=
+  have R : NList := kcAsm KF PO VS;
+  have lm : KbLenP R := kb_len R;
+  have ew : Eq NList (kcWords (kbRef R) (natDiv (fsLen (kbRef R)) eight) zero) R :=
+    @eq_trans NList (kcWords (kbRef R) (natDiv (fsLen (kbRef R)) eight) zero) (kcWords (kbRef R) (fsLen R) zero) R
+      (@eq_congr Nat NList (natDiv (fsLen (kbRef R)) eight) (fsLen R) (fun (z : Nat) => kcWords (kbRef R) z zero)
+        (@and_right (Eq Nat (natMod (fsLen (kbRef R)) eight) zero) (Eq Nat (natDiv (fsLen (kbRef R)) eight) (fsLen R)) lm))
+      (kb_words R nil);
+  kc_and_i (beq (natMod (fsLen (kbRef R)) eight) zero) (fsNlEq (kcWords (kbRef R) (natDiv (fsLen (kbRef R)) eight) zero) R)
+    (@eq_subst Nat zero (natMod (fsLen (kbRef R)) eight) (fun (z : Nat) => Holds (beq z zero))
+      (@eq_symm Nat (natMod (fsLen (kbRef R)) eight) zero (@and_left (Eq Nat (natMod (fsLen (kbRef R)) eight) zero) (Eq Nat (natDiv (fsLen (kbRef R)) eight) (fsLen R)) lm))
+      holds_yes)
+    (@eq_subst NList R (kcWords (kbRef R) (natDiv (fsLen (kbRef R)) eight) zero) (fun (z : NList) => Holds (fsNlEq z R))
+      (@eq_symm NList (kcWords (kbRef R) (natDiv (fsLen (kbRef R)) eight) zero) R ew) (kc_nleq_refl R))
+
+# Soundness: the byte evaluator implies the unary gate and its certificate.
+theorem kb_sound (KF PO VS : Nat) (b : NList) (ok : Holds (kbAcceptBytes KF PO VS b)) : Holds (kcAcceptBytes KF PO VS b) :=
+  @eq_subst NList (kbRef (kcAsm KF PO VS)) b (fun (z : NList) => Holds (kcAcceptBytes KF PO VS z))
+    (@eq_symm NList b (kbRef (kcAsm KF PO VS)) (fs_nleq_sound b (kbRef (kcAsm KF PO VS)) ok)) (kb_ref_accept KF PO VS)
+theorem kb_cert (KF PO VS : Nat) (b : NList) (ok : Holds (kbAcceptBytes KF PO VS b)) : Valid (kiOvr (kcDecoded b) kiOUT mem0) (kcall2 KF PO VS) :=
+  kc_of_bytes KF PO VS b (kb_sound KF PO VS b ok)
+
+# Concrete instances: 513 re-encodes as bytes 1, 2 and reads back.
+theorem kb_ex_le : Eq NList (kbLE one (add one (mul n256 two))) (cons one (cons two nil)) := eq_refl (cons one (cons two nil))
+theorem kb_ex_lit : Eq Nat (kbLit (kbLE seven (add one (mul n256 two)))) (add one (mul n256 two)) := kb_lit_le seven (add one (mul n256 two))

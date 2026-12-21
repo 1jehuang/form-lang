@@ -209,7 +209,8 @@ boot exercises a byte allocator and dispatcher, not this same workload.
 The [translating handler](../scripts/formrace/handler.form) is a separate Form ISA
 check. `scripts/check-kernel-compiler.sh` compares `./form` output with both
 self-hosted frontends and checks it against the
-[Lean handler](../FormLang/Architecture/KernelCompiler.lean).
+[Form handler proof](../FormLang/KernelCompiler.form) and the
+[byte gate](../FormLang/KernelAcceptBin.form).
 
 [Score](../scripts/formrace/score.py) measures warm checks including startup, not
 authoring. Lean lines at `4d4c2892` (reference statement / spec and proof support):

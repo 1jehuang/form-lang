@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 d=${1:?missing work directory}
 src=scripts/formrace/handler.form
-gate=(lake env lean --run scripts/KernelCompilerGate.lean)
+gate=(python3 -B scripts/kernel_compiler_gate.py)
 sha256sum --check --status bootstrap/form.sha256
 # The raw guest frontends predate module comments. Check this projection
 # against the independently defined statement, then compare both compilers
@@ -12,7 +12,7 @@ sha256sum --check --status bootstrap/form.sha256
 sed '/^#/d' "$src" > "$d/handler.txt"
 "${gate[@]}" source "$d/handler.txt"
 # Only the raw guest projection lacks a proof section. Require its exact
-# Lean-checked ISA before using it as the specification for the host build.
+# Form-checked ISA before using it as the specification for the host build.
 scripts/compile-image.sh --unverified "$d/handler.txt" "$d/guest.bin" "$d/compiler/native3.elf"
 "${gate[@]}" check "$d/guest.bin"
 python3 -B - "$src" "$d" <<'PY'
