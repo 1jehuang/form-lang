@@ -1,0 +1,228 @@
+import NativeLiteralDivide
+import NativeLiteralExpandDef
+
+# Port of FormLang/Stage2/NativeLiteralStack.lean: the pending-digit stack of
+# the literal program and the run of one push (`divide >>> save`). Names carry
+# an nls prefix.
+# Ported: save (nlsSave), Wrote (NlsWrote), Wrote.trans (nls_wrote_trans),
+# slot (nlsSlot), Stack (NlsStack), Ready (NlsReady), save_run (nls_save_run),
+# push_run (nls_push_run).
+# Lean `code : Sys.gen emit = start body` is NativeLiteralRuntime nlr_gen
+# (syGen Unit nlEmit base = nlEmitS) plus nls_code (nlPushS = divide >>> save).
+# Lean digit/large/save/baseCase/pop are emitted blocks already defined in
+# NativeLiteralRuntime (nlDigitS, nlLargeS, nlPushS, nlBaseCaseS).
+# Lean `next neg x` and `low neg x` are NativeLiteralExpandDef nleNextG and
+# nleLowG at K = 4096, H = 2048 (nl4096, nc2048), the spelling of
+# NativeLiteralProof. Lean `decide (regs 3 != 0) = neg` is stated as
+# isZero (regs 3) = (if neg then no else yes).
+
+# Lean save, as it occurs inside nlPushS after the divide block.
+def nlsD : Stmt := sseq (sbasic (li eight nc4095)) (sbasic (isub six eight six))
+def nlsPos : Stmt := sseq (sbasic (li five zero)) (sbasic (iadd five five nc13))
+def nlsNeg : Stmt := sbasic (isub five nc13 fmNine)
+def nlsRestG : Stmt -> Stmt := fun (L : Stmt) => sseq (sseq (sbasic (li nc20 zero)) (sbasic (iadd nc20 nc20 nc19))) (sseq (sseq (sbasic (li nc19 zero)) (sbasic (iadd nc19 nc19 nc18)))
+  (sseq (sseq (sbasic (li nc18 zero)) (sbasic (iadd nc18 nc18 six))) (sseq (sbasic (li fmNine one)) (sseq (sbasic (iadd nc18 nc18 fmNine))
+  (sseq (sifz three nlsPos nlsNeg) L)))))
+def nlsSave : Stmt := sseq (sifz three sskip nlsD) (nlsRestG nlLargeS)
+
+# Lean Wrote: only the output span is written.
+def NlsWrote : MSt -> NList -> MSt -> Prop := fun (s : MSt) (ws : NList) (t : MSt) =>
+  And (Eq Heap (smem t) (writeWords (smem s) (sregs s two) ws)) (Eq Nat (sregs t two) (add (sregs s two) (nrWLen ws)))
+theorem nls_wlen_app (ys : NList) : forall (xs : NList), Eq Nat (nrWLen (kaApp xs ys)) (add (nrWLen xs) (nrWLen ys)) :=
+  nrListInd (fun (xs : NList) => Eq Nat (nrWLen (kaApp xs ys)) (add (nrWLen xs) (nrWLen ys)))
+    (@eq_symm Nat (add zero (nrWLen ys)) (nrWLen ys) (nat_zero_add (nrWLen ys)))
+    (fun (h : Nat) (t : NList) (ih : Eq Nat (nrWLen (kaApp t ys)) (add (nrWLen t) (nrWLen ys))) =>
+      @eq_trans Nat (succ (nrWLen (kaApp t ys))) (succ (add (nrWLen t) (nrWLen ys))) (add (succ (nrWLen t)) (nrWLen ys))
+        (@eq_congr Nat Nat (nrWLen (kaApp t ys)) (add (nrWLen t) (nrWLen ys)) succ ih)
+        (@eq_symm Nat (add (succ (nrWLen t)) (nrWLen ys)) (succ (add (nrWLen t) (nrWLen ys))) (succ_add (nrWLen ys) (nrWLen t))))
+theorem nls_wrote_trans (s t u : MSt) (xs ys : NList) (a : NlsWrote s xs t) (b : NlsWrote t ys u) : NlsWrote s (kaApp xs ys) u :=
+  a (NlsWrote s (kaApp xs ys) u) (fun (am : Eq Heap (smem t) (writeWords (smem s) (sregs s two) xs)) (ap : Eq Nat (sregs t two) (add (sregs s two) (nrWLen xs))) =>
+  b (NlsWrote s (kaApp xs ys) u) (fun (bm : Eq Heap (smem u) (writeWords (smem t) (sregs t two) ys)) (bp : Eq Nat (sregs u two) (add (sregs t two) (nrWLen ys))) =>
+  @and_intro (Eq Heap (smem u) (writeWords (smem s) (sregs s two) (kaApp xs ys))) (Eq Nat (sregs u two) (add (sregs s two) (nrWLen (kaApp xs ys))))
+    (@eq_trans Heap (smem u) (writeWords (writeWords (smem s) (sregs s two) xs) (add (sregs s two) (nrWLen xs)) ys) (writeWords (smem s) (sregs s two) (kaApp xs ys))
+      (@eq_subst Nat (sregs t two) (add (sregs s two) (nrWLen xs)) (fun (p : Nat) => Eq Heap (smem u) (writeWords (writeWords (smem s) (sregs s two) xs) p ys)) ap
+        (@eq_subst Heap (smem t) (writeWords (smem s) (sregs s two) xs) (fun (m : Heap) => Eq Heap (smem u) (writeWords m (sregs t two) ys)) am bm))
+      (@eq_symm Heap (writeWords (smem s) (sregs s two) (kaApp xs ys)) (writeWords (writeWords (smem s) (sregs s two) xs) (add (sregs s two) (nrWLen xs)) ys) (writeWords_append (smem s) (sregs s two) xs ys)))
+    (@eq_trans Nat (sregs u two) (add (add (sregs s two) (nrWLen xs)) (nrWLen ys)) (add (sregs s two) (nrWLen (kaApp xs ys)))
+      (@eq_subst Nat (sregs t two) (add (sregs s two) (nrWLen xs)) (fun (p : Nat) => Eq Nat (sregs u two) (add p (nrWLen ys))) ap bp)
+      (@eq_trans Nat (add (add (sregs s two) (nrWLen xs)) (nrWLen ys)) (add (sregs s two) (add (nrWLen xs) (nrWLen ys))) (add (sregs s two) (nrWLen (kaApp xs ys)))
+        (add_assoc (sregs s two) (nrWLen xs) (nrWLen ys))
+        (@eq_congr Nat Nat (add (nrWLen xs) (nrWLen ys)) (nrWLen (kaApp xs ys)) (fun (z : Nat) => add (sregs s two) z) (@eq_symm Nat (nrWLen (kaApp xs ys)) (add (nrWLen xs) (nrWLen ys)) (nls_wlen_app ys xs)))))))
+
+# Lean slot, Stack and Ready.
+def nlsSlot : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => succ h)
+def nlsTl : NList -> NList := listRec (fun (l : NList) => NList) nil (fun (h : Nat) (t : NList) (r : NList) => t)
+def NlsStack : Nat -> NList -> MSt -> Prop := fun (d : Nat) (xs : NList) (s : MSt) =>
+  And (Eq Nat (add five (sregs s four)) d) (And (Eq Nat (sregs s nc18) (nlsSlot xs)) (And (Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs)))
+    (And (Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (Le (nrWLen xs) three))))
+def NlsReady : Nat -> Bit -> Nat -> NList -> MSt -> Prop := fun (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) =>
+  And (NlsStack d xs s) (And (Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (And (Eq Nat (sregs s five) x) (Eq Nat (sregs s nc17) (natSub x nl2p31m))))
+
+# Assembling Wrote/Ready from register facts about the final state.
+theorem nls_mk (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s u : MSt) (L N : Nat) (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (sg : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (room : Lt (nrWLen xs) three)
+    (hm : Eq Heap (smem u) (smem s)) (h2 : Eq Nat (sregs u two) (sregs s two)) (h3 : Eq Nat (sregs u three) (sregs s three)) (h4 : Eq Nat (sregs u four) (sregs s four))
+    (h18 : Eq Nat (sregs u nc18) (succ L)) (h19 : Eq Nat (sregs u nc19) (sregs s nc18)) (h20 : Eq Nat (sregs u nc20) (sregs s nc19))
+    (h5 : Eq Nat (sregs u five) N) (h17 : Eq Nat (sregs u nc17) (natSub N nl2p31m)) :
+    And (NlsWrote s nil u) (NlsReady d neg N (cons L xs) u) :=
+  @and_intro (NlsWrote s nil u) (NlsReady d neg N (cons L xs) u)
+    (@and_intro (Eq Heap (smem u) (writeWords (smem s) (sregs s two) nil)) (Eq Nat (sregs u two) (add (sregs s two) (nrWLen nil))) hm h2)
+    (@and_intro (NlsStack d (cons L xs) u) (And (Eq Bit (isZero (sregs u three)) (pick Bit neg no yes)) (And (Eq Nat (sregs u five) N) (Eq Nat (sregs u nc17) (natSub N nl2p31m))))
+      (@and_intro (Eq Nat (add five (sregs u four)) d) (And (Eq Nat (sregs u nc18) (nlsSlot (cons L xs))) (And (Eq Nat (sregs u nc19) (nlsSlot (nlsTl (cons L xs))))
+          (And (Eq Nat (sregs u nc20) (nlsSlot (nlsTl (nlsTl (cons L xs))))) (Le (nrWLen (cons L xs)) three))))
+        (@eq_trans Nat (add five (sregs u four)) (add five (sregs s four)) d (@eq_congr Nat Nat (sregs u four) (sregs s four) (fun (z : Nat) => add five z) h4) rd)
+        (@and_intro (Eq Nat (sregs u nc18) (nlsSlot (cons L xs))) (And (Eq Nat (sregs u nc19) (nlsSlot (nlsTl (cons L xs))))
+            (And (Eq Nat (sregs u nc20) (nlsSlot (nlsTl (nlsTl (cons L xs))))) (Le (nrWLen (cons L xs)) three))) h18
+          (@and_intro (Eq Nat (sregs u nc19) (nlsSlot xs)) (And (Eq Nat (sregs u nc20) (nlsSlot (nlsTl xs))) (Le (nrWLen (cons L xs)) three))
+            (@eq_trans Nat (sregs u nc19) (sregs s nc18) (nlsSlot xs) h19 ra)
+            (@and_intro (Eq Nat (sregs u nc20) (nlsSlot (nlsTl xs))) (Le (nrWLen (cons L xs)) three)
+              (@eq_trans Nat (sregs u nc20) (sregs s nc19) (nlsSlot (nlsTl xs)) h20 rb) room))))
+      (@and_intro (Eq Bit (isZero (sregs u three)) (pick Bit neg no yes)) (And (Eq Nat (sregs u five) N) (Eq Nat (sregs u nc17) (natSub N nl2p31m)))
+        (@eq_trans Bit (isZero (sregs u three)) (isZero (sregs s three)) (pick Bit neg no yes) (@eq_congr Nat Bit (sregs u three) (sregs s three) isZero h3) sg)
+        (@and_intro (Eq Nat (sregs u five) N) (Eq Nat (sregs u nc17) (natSub N nl2p31m)) h5 h17)))
+
+# The two branch states of save.
+def nlsMid : MSt -> MSt := fun (w : MSt) => execB (iadd nc18 nc18 fmNine) (execB (li fmNine one) (execB (iadd nc18 nc18 six) (execB (li nc18 zero)
+  (execB (iadd nc19 nc19 nc18) (execB (li nc19 zero) (execB (iadd nc20 nc20 nc19) (execB (li nc20 zero) w)))))))
+def nlsUP : MSt -> MSt := fun (t : MSt) => fmRun nlLargeS (fmRun nlsPos (nlsMid t))
+def nlsUN : MSt -> MSt := fun (t : MSt) => fmRun nlLargeS (fmRun nlsNeg (nlsMid (fmRun nlsD t)))
+theorem nls_rest_eq (L : Stmt) (w : MSt) : Eq MSt (fmRun (nlsRestG L) w) (fmRun L (pick MSt (isZero (sregs w three)) (fmRun nlsPos (nlsMid w)) (fmRun nlsNeg (nlsMid w)))) :=
+  eq_refl (fmRun (nlsRestG L) w)
+theorem nls_rest_z (L : Stmt) (w : MSt) (z : Bit) (hz : Eq Bit (isZero (sregs w three)) z) : Eq MSt (fmRun (nlsRestG L) w) (fmRun L (pick MSt z (fmRun nlsPos (nlsMid w)) (fmRun nlsNeg (nlsMid w)))) :=
+  @eq_subst Bit (isZero (sregs w three)) z (fun (y : Bit) => Eq MSt (fmRun (nlsRestG L) w) (fmRun L (pick MSt y (fmRun nlsPos (nlsMid w)) (fmRun nlsNeg (nlsMid w))))) hz (nls_rest_eq L w)
+theorem nls_save_z (t : MSt) (z : Bit) (hz : Eq Bit (isZero (sregs t three)) z) : Eq MSt (fmRun nlsSave t) (fmRun (nlsRestG nlLargeS) (pick MSt z (fmRun sskip t) (fmRun nlsD t))) :=
+  @eq_subst Bit (isZero (sregs t three)) z (fun (y : Bit) => Eq MSt (fmRun nlsSave t) (fmRun (nlsRestG nlLargeS) (pick MSt y (fmRun sskip t) (fmRun nlsD t)))) hz (eq_refl (fmRun nlsSave t))
+theorem nls_save_p (t : MSt) (hz : Eq Bit (isZero (sregs t three)) yes) : Eq MSt (fmRun nlsSave t) (nlsUP t) :=
+  @eq_trans MSt (fmRun nlsSave t) (fmRun (nlsRestG nlLargeS) t) (nlsUP t) (nls_save_z t yes hz) (nls_rest_z nlLargeS t yes hz)
+theorem nls_save_n (t : MSt) (hz : Eq Bit (isZero (sregs t three)) no) : Eq MSt (fmRun nlsSave t) (nlsUN t) :=
+  @eq_trans MSt (fmRun nlsSave t) (fmRun (nlsRestG nlLargeS) (fmRun nlsD t)) (nlsUN t) (nls_save_z t no hz) (nls_rest_z nlLargeS (fmRun nlsD t) no hz)
+
+# Register reads of the branch states (closed eq_refl lemmas).
+# The large tail with its constant generalized, so nl2p31m is never unfolded.
+theorem nls_lg_nc18 (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) nc18) (sregs w nc18) := eq_refl (sregs w nc18)
+theorem nls_lg_nc19 (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) nc19) (sregs w nc19) := eq_refl (sregs w nc19)
+theorem nls_lg_nc20 (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) nc20) (sregs w nc20) := eq_refl (sregs w nc20)
+theorem nls_lg_five (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) five) (sregs w five) := eq_refl (sregs w five)
+theorem nls_lg_nc17 (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) nc17) (natSub (sregs w five) c) := eq_refl (natSub (sregs w five) c)
+theorem nls_pi18 (t : MSt) : Eq Nat (sregs (fmRun nlsPos (nlsMid t)) nc18) (succ (add zero (sregs t six))) := eq_refl (succ (add zero (sregs t six)))
+theorem nls_p18 (t : MSt) : Eq Nat (sregs (nlsUP t) nc18) (succ (add zero (sregs t six))) := @eq_trans Nat (sregs (nlsUP t) nc18) (sregs (fmRun nlsPos (nlsMid t)) nc18) (succ (add zero (sregs t six))) (nls_lg_nc18 nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pi18 t)
+theorem nls_pi19 (t : MSt) : Eq Nat (sregs (fmRun nlsPos (nlsMid t)) nc19) (add zero (sregs t nc18)) := eq_refl (add zero (sregs t nc18))
+theorem nls_p19 (t : MSt) : Eq Nat (sregs (nlsUP t) nc19) (add zero (sregs t nc18)) := @eq_trans Nat (sregs (nlsUP t) nc19) (sregs (fmRun nlsPos (nlsMid t)) nc19) (add zero (sregs t nc18)) (nls_lg_nc19 nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pi19 t)
+theorem nls_pi20 (t : MSt) : Eq Nat (sregs (fmRun nlsPos (nlsMid t)) nc20) (add zero (sregs t nc19)) := eq_refl (add zero (sregs t nc19))
+theorem nls_p20 (t : MSt) : Eq Nat (sregs (nlsUP t) nc20) (add zero (sregs t nc19)) := @eq_trans Nat (sregs (nlsUP t) nc20) (sregs (fmRun nlsPos (nlsMid t)) nc20) (add zero (sregs t nc19)) (nls_lg_nc20 nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pi20 t)
+theorem nls_pi5 (t : MSt) : Eq Nat (sregs (fmRun nlsPos (nlsMid t)) five) (add zero (sregs t nc13)) := eq_refl (add zero (sregs t nc13))
+theorem nls_p5 (t : MSt) : Eq Nat (sregs (nlsUP t) five) (add zero (sregs t nc13)) := @eq_trans Nat (sregs (nlsUP t) five) (sregs (fmRun nlsPos (nlsMid t)) five) (add zero (sregs t nc13)) (nls_lg_five nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pi5 t)
+theorem nls_p17 (t : MSt) : Eq Nat (sregs (nlsUP t) nc17) (natSub (add zero (sregs t nc13)) nl2p31m) := @eq_trans Nat (sregs (nlsUP t) nc17) (natSub (sregs (fmRun nlsPos (nlsMid t)) five) nl2p31m) (natSub (add zero (sregs t nc13)) nl2p31m) (nls_lg_nc17 nl2p31m (fmRun nlsPos (nlsMid t))) (@eq_congr Nat Nat (sregs (fmRun nlsPos (nlsMid t)) five) (add zero (sregs t nc13)) (fun (z : Nat) => natSub z nl2p31m) (nls_pi5 t))
+theorem nls_ni18 (t : MSt) : Eq Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) nc18) (succ (add zero (natSub nc4095 (sregs t six)))) := eq_refl (succ (add zero (natSub nc4095 (sregs t six))))
+theorem nls_n18 (t : MSt) : Eq Nat (sregs (nlsUN t) nc18) (succ (add zero (natSub nc4095 (sregs t six)))) := @eq_trans Nat (sregs (nlsUN t) nc18) (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) nc18) (succ (add zero (natSub nc4095 (sregs t six)))) (nls_lg_nc18 nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_ni18 t)
+theorem nls_ni19 (t : MSt) : Eq Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) nc19) (add zero (sregs t nc18)) := eq_refl (add zero (sregs t nc18))
+theorem nls_n19 (t : MSt) : Eq Nat (sregs (nlsUN t) nc19) (add zero (sregs t nc18)) := @eq_trans Nat (sregs (nlsUN t) nc19) (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) nc19) (add zero (sregs t nc18)) (nls_lg_nc19 nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_ni19 t)
+theorem nls_ni20 (t : MSt) : Eq Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) nc20) (add zero (sregs t nc19)) := eq_refl (add zero (sregs t nc19))
+theorem nls_n20 (t : MSt) : Eq Nat (sregs (nlsUN t) nc20) (add zero (sregs t nc19)) := @eq_trans Nat (sregs (nlsUN t) nc20) (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) nc20) (add zero (sregs t nc19)) (nls_lg_nc20 nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_ni20 t)
+theorem nls_ni5 (t : MSt) : Eq Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) five) (natSub (sregs t nc13) one) := eq_refl (natSub (sregs t nc13) one)
+theorem nls_n5 (t : MSt) : Eq Nat (sregs (nlsUN t) five) (natSub (sregs t nc13) one) := @eq_trans Nat (sregs (nlsUN t) five) (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) five) (natSub (sregs t nc13) one) (nls_lg_five nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_ni5 t)
+theorem nls_n17 (t : MSt) : Eq Nat (sregs (nlsUN t) nc17) (natSub (natSub (sregs t nc13) one) nl2p31m) := @eq_trans Nat (sregs (nlsUN t) nc17) (natSub (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) five) nl2p31m) (natSub (natSub (sregs t nc13) one) nl2p31m) (nls_lg_nc17 nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (@eq_congr Nat Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) five) (natSub (sregs t nc13) one) (fun (z : Nat) => natSub z nl2p31m) (nls_ni5 t))
+theorem nls_lg_m (c : Nat) (w : MSt) : Eq Heap (smem (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w)) (smem w) := eq_refl (smem w)
+theorem nls_lg_two (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) two) (sregs w two) := eq_refl (sregs w two)
+theorem nls_lg_three (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) three) (sregs w three) := eq_refl (sregs w three)
+theorem nls_lg_four (c : Nat) (w : MSt) : Eq Nat (sregs (fmRun (sseq (sbasic (li eight c)) (sbasic (isub nc17 five eight))) w) four) (sregs w four) := eq_refl (sregs w four)
+theorem nls_pim (t : MSt) : Eq Heap (smem (fmRun nlsPos (nlsMid t))) (smem t) := eq_refl (smem t)
+theorem nls_pm (t : MSt) : Eq Heap (smem (nlsUP t)) (smem t) := @eq_trans Heap (smem (nlsUP t)) (smem (fmRun nlsPos (nlsMid t))) (smem t) (nls_lg_m nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pim t)
+theorem nls_pitwo (t : MSt) : Eq Nat (sregs (fmRun nlsPos (nlsMid t)) two) (sregs t two) := eq_refl (sregs t two)
+theorem nls_ptwo (t : MSt) : Eq Nat (sregs (nlsUP t) two) (sregs t two) := @eq_trans Nat (sregs (nlsUP t) two) (sregs (fmRun nlsPos (nlsMid t)) two) (sregs t two) (nls_lg_two nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pitwo t)
+theorem nls_pithree (t : MSt) : Eq Nat (sregs (fmRun nlsPos (nlsMid t)) three) (sregs t three) := eq_refl (sregs t three)
+theorem nls_pthree (t : MSt) : Eq Nat (sregs (nlsUP t) three) (sregs t three) := @eq_trans Nat (sregs (nlsUP t) three) (sregs (fmRun nlsPos (nlsMid t)) three) (sregs t three) (nls_lg_three nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pithree t)
+theorem nls_pifour (t : MSt) : Eq Nat (sregs (fmRun nlsPos (nlsMid t)) four) (sregs t four) := eq_refl (sregs t four)
+theorem nls_pfour (t : MSt) : Eq Nat (sregs (nlsUP t) four) (sregs t four) := @eq_trans Nat (sregs (nlsUP t) four) (sregs (fmRun nlsPos (nlsMid t)) four) (sregs t four) (nls_lg_four nl2p31m (fmRun nlsPos (nlsMid t))) (nls_pifour t)
+theorem nls_nim (t : MSt) : Eq Heap (smem (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (smem t) := eq_refl (smem t)
+theorem nls_nm (t : MSt) : Eq Heap (smem (nlsUN t)) (smem t) := @eq_trans Heap (smem (nlsUN t)) (smem (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (smem t) (nls_lg_m nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_nim t)
+theorem nls_nitwo (t : MSt) : Eq Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) two) (sregs t two) := eq_refl (sregs t two)
+theorem nls_ntwo (t : MSt) : Eq Nat (sregs (nlsUN t) two) (sregs t two) := @eq_trans Nat (sregs (nlsUN t) two) (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) two) (sregs t two) (nls_lg_two nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_nitwo t)
+theorem nls_nithree (t : MSt) : Eq Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) three) (sregs t three) := eq_refl (sregs t three)
+theorem nls_nthree (t : MSt) : Eq Nat (sregs (nlsUN t) three) (sregs t three) := @eq_trans Nat (sregs (nlsUN t) three) (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) three) (sregs t three) (nls_lg_three nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_nithree t)
+theorem nls_nifour (t : MSt) : Eq Nat (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) four) (sregs t four) := eq_refl (sregs t four)
+theorem nls_nfour (t : MSt) : Eq Nat (sregs (nlsUN t) four) (sregs t four) := @eq_trans Nat (sregs (nlsUN t) four) (sregs (fmRun nlsNeg (nlsMid (fmRun nlsD t))) four) (sregs t four) (nls_lg_four nl2p31m (fmRun nlsNeg (nlsMid (fmRun nlsD t)))) (nls_nifour t)
+theorem nls_4095 : Eq Nat nc4095 (pred nl4096) := eq_refl nc4095
+
+# Divide results and the stack and sign fields, as hypotheses.
+theorem nls_res_elim (s t : MSt) (div : NldRes s t) (G : Prop) (k : ((Eq Heap (smem t) (smem s)) -> (Eq Nat (sregs t two) (sregs s two)) -> (Eq Nat (sregs t three) (sregs s three)) -> (Eq Nat (sregs t four) (sregs s four)) -> (Eq Nat (sregs t five) (sregs s five)) -> (Eq Nat (sregs t nc18) (sregs s nc18)) -> (Eq Nat (sregs t nc19) (sregs s nc19)) -> (Eq Nat (sregs t nc20) (sregs s nc20)) -> (Eq Nat (sregs t nc13) (nlpRounded (sregs s five))) -> (Eq Nat (sregs t six) (natMod (sregs s five) nl4096)) -> G)) : G :=
+  div G (fun (lv : NldLive s t) (rest : And (Eq Nat (sregs t nc13) (nlpRounded (sregs s five))) (Eq Nat (sregs t six) (natMod (sregs s five) nl4096))) => rest G (fun (e13 : (Eq Nat (sregs t nc13) (nlpRounded (sregs s five)))) (e6 : (Eq Nat (sregs t six) (natMod (sregs s five) nl4096))) => lv G (fun (hm : (Eq Heap (smem t) (smem s))) (q_hm : (And (Eq Nat (sregs t two) (sregs s two)) (And (Eq Nat (sregs t three) (sregs s three)) (And (Eq Nat (sregs t four) (sregs s four)) (And (Eq Nat (sregs t five) (sregs s five)) (And (Eq Nat (sregs t nc18) (sregs s nc18)) (And (Eq Nat (sregs t nc19) (sregs s nc19)) (Eq Nat (sregs t nc20) (sregs s nc20))))))))) => q_hm G (fun (htwo : (Eq Nat (sregs t two) (sregs s two))) (q_htwo : (And (Eq Nat (sregs t three) (sregs s three)) (And (Eq Nat (sregs t four) (sregs s four)) (And (Eq Nat (sregs t five) (sregs s five)) (And (Eq Nat (sregs t nc18) (sregs s nc18)) (And (Eq Nat (sregs t nc19) (sregs s nc19)) (Eq Nat (sregs t nc20) (sregs s nc20)))))))) => q_htwo G (fun (hthree : (Eq Nat (sregs t three) (sregs s three))) (q_hthree : (And (Eq Nat (sregs t four) (sregs s four)) (And (Eq Nat (sregs t five) (sregs s five)) (And (Eq Nat (sregs t nc18) (sregs s nc18)) (And (Eq Nat (sregs t nc19) (sregs s nc19)) (Eq Nat (sregs t nc20) (sregs s nc20))))))) => q_hthree G (fun (hfour : (Eq Nat (sregs t four) (sregs s four))) (q_hfour : (And (Eq Nat (sregs t five) (sregs s five)) (And (Eq Nat (sregs t nc18) (sregs s nc18)) (And (Eq Nat (sregs t nc19) (sregs s nc19)) (Eq Nat (sregs t nc20) (sregs s nc20)))))) => q_hfour G (fun (hfive : (Eq Nat (sregs t five) (sregs s five))) (q_hfive : (And (Eq Nat (sregs t nc18) (sregs s nc18)) (And (Eq Nat (sregs t nc19) (sregs s nc19)) (Eq Nat (sregs t nc20) (sregs s nc20))))) => q_hfive G (fun (hnc18 : (Eq Nat (sregs t nc18) (sregs s nc18))) (q_hnc18 : (And (Eq Nat (sregs t nc19) (sregs s nc19)) (Eq Nat (sregs t nc20) (sregs s nc20)))) => q_hnc18 G (fun (hnc19 : (Eq Nat (sregs t nc19) (sregs s nc19))) (hnc20 : (Eq Nat (sregs t nc20) (sregs s nc20))) => k hm htwo hthree hfour hfive hnc18 hnc19 hnc20 e13 e6)))))))))
+theorem nls_ready_elim (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) (G : Prop) (k : ((Eq Nat (add five (sregs s four)) d) -> (Eq Nat (sregs s nc18) (nlsSlot xs)) -> (Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) -> (Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) -> (Le (nrWLen xs) three) -> (Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) -> (Eq Nat (sregs s five) x) -> (Eq Nat (sregs s nc17) (natSub x nl2p31m)) -> G)) : G :=
+  st G (fun (sk : NlsStack d xs s) (rr : (And (Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (And (Eq Nat (sregs s five) x) (Eq Nat (sregs s nc17) (natSub x nl2p31m))))) => sk G (fun (rd : (Eq Nat (add five (sregs s four)) d)) (q_rd : (And (Eq Nat (sregs s nc18) (nlsSlot xs)) (And (Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (And (Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (Le (nrWLen xs) three))))) => q_rd G (fun (ra : (Eq Nat (sregs s nc18) (nlsSlot xs))) (q_ra : (And (Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (And (Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (Le (nrWLen xs) three)))) => q_ra G (fun (rb : (Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs)))) (q_rb : (And (Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (Le (nrWLen xs) three))) => q_rb G (fun (rc : (Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs))))) (rl : (Le (nrWLen xs) three)) => rr G (fun (sg : (Eq Bit (isZero (sregs s three)) (pick Bit neg no yes))) (q_sg : (And (Eq Nat (sregs s five) x) (Eq Nat (sregs s nc17) (natSub x nl2p31m)))) => q_sg G (fun (inp : (Eq Nat (sregs s five) x)) (tst : (Eq Nat (sregs s nc17) (natSub x nl2p31m))) => k rd ra rb rc rl sg inp tst)))))))
+theorem nls_za (a b : Nat) (e : Eq Nat a b) : Eq Nat (add zero a) b := @eq_trans Nat (add zero a) a b (nat_zero_add a) e
+
+# Lean save_run, positive and negative halves.
+theorem nls_save_pos (d x : Nat) (xs : NList) (s t : MSt) (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (sg : Eq Bit (isZero (sregs s three)) (pick Bit no no yes)) (room : Lt (nrWLen xs) three) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h3 : Eq Nat (sregs t three) (sregs s three)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (e13 : Eq Nat (sregs t nc13) (natDiv (add x nc2048) nl4096)) (e6 : Eq Nat (sregs t six) (natMod x nl4096)) :
+    And (NlsWrote s nil (nlsUP t)) (NlsReady d no (nleNextG nl4096 nc2048 no x) (cons (nleLowG nl4096 no x) xs) (nlsUP t)) :=
+  nls_mk d no x xs s (nlsUP t) (nleLowG nl4096 no x) (nleNextG nl4096 nc2048 no x) rd ra rb sg room (@eq_trans Heap (smem (nlsUP t)) (smem t) (smem s) (nls_pm t) hm) (@eq_trans Nat (sregs (nlsUP t) two) (sregs t two) (sregs s two) (nls_ptwo t) h2) (@eq_trans Nat (sregs (nlsUP t) three) (sregs t three) (sregs s three) (nls_pthree t) h3) (@eq_trans Nat (sregs (nlsUP t) four) (sregs t four) (sregs s four) (nls_pfour t) h4)
+    (@eq_trans Nat (sregs (nlsUP t) nc18) (succ (add zero (sregs t six))) (succ (natMod x nl4096)) (nls_p18 t)
+      (@eq_congr Nat Nat (add zero (sregs t six)) (natMod x nl4096) succ (nls_za (sregs t six) (natMod x nl4096) e6)))
+    (@eq_trans Nat (sregs (nlsUP t) nc19) (add zero (sregs t nc18)) (sregs s nc18) (nls_p19 t) (nls_za (sregs t nc18) (sregs s nc18) h18))
+    (@eq_trans Nat (sregs (nlsUP t) nc20) (add zero (sregs t nc19)) (sregs s nc19) (nls_p20 t) (nls_za (sregs t nc19) (sregs s nc19) h19))
+    (@eq_trans Nat (sregs (nlsUP t) five) (add zero (sregs t nc13)) (natDiv (add x nc2048) nl4096) (nls_p5 t) (nls_za (sregs t nc13) (natDiv (add x nc2048) nl4096) e13))
+    (@eq_trans Nat (sregs (nlsUP t) nc17) (natSub (add zero (sregs t nc13)) nl2p31m) (natSub (natDiv (add x nc2048) nl4096) nl2p31m) (nls_p17 t)
+      (@eq_congr Nat Nat (add zero (sregs t nc13)) (natDiv (add x nc2048) nl4096) (fun (z : Nat) => natSub z nl2p31m) (nls_za (sregs t nc13) (natDiv (add x nc2048) nl4096) e13)))
+theorem nls_save_neg (d x : Nat) (xs : NList) (s t : MSt) (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (sg : Eq Bit (isZero (sregs s three)) (pick Bit yes no yes)) (room : Lt (nrWLen xs) three) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h3 : Eq Nat (sregs t three) (sregs s three)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (e13 : Eq Nat (sregs t nc13) (natDiv (add x nc2048) nl4096)) (e6 : Eq Nat (sregs t six) (natMod x nl4096)) :
+    And (NlsWrote s nil (nlsUN t)) (NlsReady d yes (nleNextG nl4096 nc2048 yes x) (cons (nleLowG nl4096 yes x) xs) (nlsUN t)) :=
+  nls_mk d yes x xs s (nlsUN t) (nleLowG nl4096 yes x) (nleNextG nl4096 nc2048 yes x) rd ra rb sg room (@eq_trans Heap (smem (nlsUN t)) (smem t) (smem s) (nls_nm t) hm) (@eq_trans Nat (sregs (nlsUN t) two) (sregs t two) (sregs s two) (nls_ntwo t) h2) (@eq_trans Nat (sregs (nlsUN t) three) (sregs t three) (sregs s three) (nls_nthree t) h3) (@eq_trans Nat (sregs (nlsUN t) four) (sregs t four) (sregs s four) (nls_nfour t) h4)
+    (@eq_trans Nat (sregs (nlsUN t) nc18) (succ (add zero (natSub nc4095 (sregs t six)))) (succ (natSub (pred nl4096) (natMod x nl4096))) (nls_n18 t)
+      (@eq_congr Nat Nat (add zero (natSub nc4095 (sregs t six))) (natSub (pred nl4096) (natMod x nl4096)) succ
+        (nls_za (natSub nc4095 (sregs t six)) (natSub (pred nl4096) (natMod x nl4096))
+          (@eq_trans Nat (natSub nc4095 (sregs t six)) (natSub (pred nl4096) (sregs t six)) (natSub (pred nl4096) (natMod x nl4096))
+            (@eq_congr Nat Nat nc4095 (pred nl4096) (fun (z : Nat) => natSub z (sregs t six)) nls_4095)
+            (@eq_congr Nat Nat (sregs t six) (natMod x nl4096) (fun (z : Nat) => natSub (pred nl4096) z) e6)))))
+    (@eq_trans Nat (sregs (nlsUN t) nc19) (add zero (sregs t nc18)) (sregs s nc18) (nls_n19 t) (nls_za (sregs t nc18) (sregs s nc18) h18))
+    (@eq_trans Nat (sregs (nlsUN t) nc20) (add zero (sregs t nc19)) (sregs s nc19) (nls_n20 t) (nls_za (sregs t nc19) (sregs s nc19) h19))
+    (@eq_trans Nat (sregs (nlsUN t) five) (natSub (sregs t nc13) one) (pred (natDiv (add x nc2048) nl4096)) (nls_n5 t)
+      (@eq_congr Nat Nat (sregs t nc13) (natDiv (add x nc2048) nl4096) (fun (z : Nat) => natSub z one) e13))
+    (@eq_trans Nat (sregs (nlsUN t) nc17) (natSub (natSub (sregs t nc13) one) nl2p31m) (natSub (pred (natDiv (add x nc2048) nl4096)) nl2p31m) (nls_n17 t)
+      (@eq_congr Nat Nat (sregs t nc13) (natDiv (add x nc2048) nl4096) (fun (z : Nat) => natSub (natSub z one) nl2p31m) e13))
+
+# Lean save_run.
+def NlsSaveOk : Nat -> Nat -> NList -> MSt -> MSt -> Bit -> Prop := fun (d x : Nat) (xs : NList) (s t : MSt) (neg : Bit) =>
+  Eq Bit (isZero (sregs s three)) (pick Bit neg no yes) -> And (NlsWrote s nil (fmRun nlsSave t)) (NlsReady d neg (nleNextG nl4096 nc2048 neg x) (cons (nleLowG nl4096 neg x) xs) (fmRun nlsSave t))
+theorem nls_save_case (d x : Nat) (xs : NList) (s t : MSt) (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (room : Lt (nrWLen xs) three) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h3 : Eq Nat (sregs t three) (sregs s three)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (e13 : Eq Nat (sregs t nc13) (natDiv (add x nc2048) nl4096)) (e6 : Eq Nat (sregs t six) (natMod x nl4096)) : forall (neg : Bit), NlsSaveOk d x xs s t neg :=
+  bitInd (NlsSaveOk d x xs s t)
+    (fun (sg : Eq Bit (isZero (sregs s three)) (pick Bit yes no yes)) =>
+      @eq_subst MSt (nlsUN t) (fmRun nlsSave t) (fun (u : MSt) => And (NlsWrote s nil u) (NlsReady d yes (nleNextG nl4096 nc2048 yes x) (cons (nleLowG nl4096 yes x) xs) u))
+        (@eq_symm MSt (fmRun nlsSave t) (nlsUN t) (nls_save_n t (@eq_trans Bit (isZero (sregs t three)) (isZero (sregs s three)) no (@eq_congr Nat Bit (sregs t three) (sregs s three) isZero h3) sg)))
+        (nls_save_neg d x xs s t rd ra rb sg room hm h2 h3 h4 h18 h19 e13 e6))
+    (fun (sg : Eq Bit (isZero (sregs s three)) (pick Bit no no yes)) =>
+      @eq_subst MSt (nlsUP t) (fmRun nlsSave t) (fun (u : MSt) => And (NlsWrote s nil u) (NlsReady d no (nleNextG nl4096 nc2048 no x) (cons (nleLowG nl4096 no x) xs) u))
+        (@eq_symm MSt (fmRun nlsSave t) (nlsUP t) (nls_save_p t (@eq_trans Bit (isZero (sregs t three)) (isZero (sregs s three)) yes (@eq_congr Nat Bit (sregs t three) (sregs s three) isZero h3) sg)))
+        (nls_save_pos d x xs s t rd ra rb sg room hm h2 h3 h4 h18 h19 e13 e6))
+
+theorem nls_save_run (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s t : MSt) (st : NlsReady d neg x xs s) (room : Lt (nrWLen xs) three) (hx : Lt x nlP63) (div : NldRes s t) :
+    And (NlsWrote s nil (fmRun nlsSave t)) (NlsReady d neg (nleNextG nl4096 nc2048 neg x) (cons (nleLowG nl4096 neg x) xs) (fmRun nlsSave t)) :=
+  nls_ready_elim d neg x xs s st (And (NlsWrote s nil (fmRun nlsSave t)) (NlsReady d neg (nleNextG nl4096 nc2048 neg x) (cons (nleLowG nl4096 neg x) xs) (fmRun nlsSave t))) (fun (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (rc : Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (rl : Le (nrWLen xs) three) (sg : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (inp : Eq Nat (sregs s five) x) (tst : Eq Nat (sregs s nc17) (natSub x nl2p31m)) =>
+    nls_res_elim s t div (And (NlsWrote s nil (fmRun nlsSave t)) (NlsReady d neg (nleNextG nl4096 nc2048 neg x) (cons (nleLowG nl4096 neg x) xs) (fmRun nlsSave t))) (fun (hm : (Eq Heap (smem t) (smem s))) (h2 : Eq Nat (sregs t two) (sregs s two)) (h3 : Eq Nat (sregs t three) (sregs s three)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h5 : Eq Nat (sregs t five) (sregs s five)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (h20 : Eq Nat (sregs t nc20) (sregs s nc20)) (e13 : Eq Nat (sregs t nc13) (nlpRounded (sregs s five))) (e6 : Eq Nat (sregs t six) (natMod (sregs s five) nl4096)) =>
+      nls_save_case d x xs s t rd ra rb room hm h2 h3 h4 h18 h19
+        (@eq_trans Nat (sregs t nc13) (nlpRounded x) (natDiv (add x nc2048) nl4096)
+          (@eq_trans Nat (sregs t nc13) (nlpRounded (sregs s five)) (nlpRounded x) e13 (@eq_congr Nat Nat (sregs s five) x nlpRounded inp)) (nlp_rounded_eq x hx))
+        (@eq_trans Nat (sregs t six) (natMod (sregs s five) nl4096) (natMod x nl4096) e6 (@eq_congr Nat Nat (sregs s five) x (fun (z : Nat) => natMod z nl4096) inp))
+        neg sg))
+
+# Lean push_run: the emitted push block (nlPushS = divide >>> save).
+def NlsPushPost : Nat -> Bit -> Nat -> NList -> MSt -> MSt -> Prop := fun (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s u : MSt) =>
+  And (NlsWrote s nil u) (NlsReady d neg (nleNextG nl4096 nc2048 neg x) (cons (nleLowG nl4096 neg x) xs) u)
+theorem nls_push_run (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) (room : Lt (nrWLen xs) three) (hx : Lt x nlP63) :
+    Runs (sseq nlDivideS nlsSave) s (NlsPushPost d neg x xs s) :=
+  @runs_seq nlDivideS nlsSave s (NlsPushPost d neg x xs s) (NldRes s)
+    (nld_divide_run s (nls_ready_elim d neg x xs s st (Lt (sregs s five) nlP63) (fun (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (rc : Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (rl : Le (nrWLen xs) three) (sg : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (inp : Eq Nat (sregs s five) x) (tst : Eq Nat (sregs s nc17) (natSub x nl2p31m)) =>
+      @eq_subst Nat x (sregs s five) (fun (z : Nat) => Lt z nlP63) (@eq_symm Nat (sregs s five) x inp) hx)))
+    (fun (t : MSt) (div : NldRes s t) => @runs_lf nlsSave t (NlsPushPost d neg x xs s) (eq_refl yes) (nls_save_run d neg x xs s t st room hx div))
+
+# Instance: an empty stack at zero input (positive), with output word count 0.
+def nlsS0 : MSt := mst mem0 mem0
+theorem nls_sub0 : forall (n : Nat), Eq Nat (natSub zero n) zero :=
+  natInd (fun (n : Nat) => Eq Nat (natSub zero n) zero) (eq_refl zero) (fun (n : Nat) (ih : Eq Nat (natSub zero n) zero) => @eq_congr Nat Nat (natSub zero n) zero pred ih)
+theorem nls_ex_ready : NlsReady five no zero nil nlsS0 := @and_intro (NlsStack five nil nlsS0) (And (Eq Bit (isZero (sregs nlsS0 three)) yes) (And (Eq Nat (sregs nlsS0 five) zero) (Eq Nat (sregs nlsS0 nc17) (natSub zero nl2p31m))))
+  (@and_intro (Eq Nat (add five zero) five) (And (Eq Nat zero zero) (And (Eq Nat zero zero) (And (Eq Nat zero zero) (Le zero three)))) (eq_refl five)
+    (@and_intro (Eq Nat zero zero) (And (Eq Nat zero zero) (And (Eq Nat zero zero) (Le zero three))) (eq_refl zero)
+      (@and_intro (Eq Nat zero zero) (And (Eq Nat zero zero) (Le zero three)) (eq_refl zero) (@and_intro (Eq Nat zero zero) (Le zero three) (eq_refl zero) (eq_refl yes)))))
+  (@and_intro (Eq Bit yes yes) (And (Eq Nat zero zero) (Eq Nat zero (natSub zero nl2p31m))) (eq_refl yes)
+    (@and_intro (Eq Nat zero zero) (Eq Nat zero (natSub zero nl2p31m)) (eq_refl zero) (@eq_symm Nat (natSub zero nl2p31m) zero (nls_sub0 nl2p31m))))
+theorem nls_ex_push : Runs (sseq nlDivideS nlsSave) nlsS0 (NlsPushPost five no zero nil nlsS0) :=
+  nls_push_run five no zero nil nlsS0 nls_ex_ready (eq_refl yes) (eq_refl yes)
+
+# The save block is exactly the tail of the production push block.
+theorem nls_code : Eq Stmt nlPushS (sseq nlDivideS nlsSave) := eq_refl nlPushS
