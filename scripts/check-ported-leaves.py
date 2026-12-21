@@ -1083,6 +1083,136 @@ GATES = [
      # Mutant at s1_ifz_case.
      '(@eq_trans Nat (sregs st2 s1R15) (sregs st1 two) (ilen (compile s)) (hR2 s1R15 s1Yes) h2)', '(@eq_trans Nat (sregs st2 s1R15) (sregs st1 one) (ilen (compile s)) (hR2 s1R15 s1Yes) h2)',
      's1_ifz_case'),
+    ('KPagesProbes',
+     ['pb_rf', 'pb_wf', 'pb_fw', 'pb_perm', 'pb_pf', 'pb_idx', 'pb_mod', 'pb_p', 'pb_lift', 'pb_t2', 'pb_t1', 'pb_wa', 'pb_ent', 'pb_one', 'pb_pte', 'pb_nxv', 'pb_va', 'pb_dk', 'pb_last', 'pb_jr', 'pb_cr', 'pb_t', 'kp_probes'],
+     # Mutant at kp_probes.
+     'def pc4 : N := n0 (n0 (n1 nz))', 'def pc4 : N := n1 (n0 (n1 nz))',
+     'kp_probes'),
+    ('S1Comp',
+     ['s1_runs_iz', 's1_runs_inz', 's1_nz', 's1_tagc', 's1_cc_basic', 's1_cc_seq', 's1_cc_ifz', 's1_cc_while', 's1_cc_asm', 's1_comp_case', 's1_ex_tag'],
+     # Mutant at s1_cc_asm.
+     's1_nz (natSub (s1Tag st) one) two (', 's1_nz (natSub (s1Tag st) one) one (',
+     's1_cc_asm'),
+    ('TsoVerusPlan',
+     ['vp_put_eq', 'vp_put_ne', 'vp_release', 'vp_acquire', 'vp_preserve', 'vp_trace_inv_all', 'vp_trace_inv', 'vp_early_release_wrong', 'vp_snoc_nonnil', 'vp_pick_same', 'vp_proj_snoc', 'vp_same', 'vp_left_held', 'vp_right', 'vp_cas_case', 'vp_key', 'vp_flush_case', 'vp_local_refine', 'vp_proj_cong', 'vp_view_advance', 'vp_participating', 'vp_step_out', 'vp_refine', 'vp_initial', 'vp_post', 'vp0_inv', 'vp_verified'],
+     # Mutant at vp_preserve.
+     '(fun (i : Nat) => mkV no (vpPut (vpc s) i pwindow))', '(fun (i : Nat) => mkV no (vpPut (vpc s) i pidle))',
+     'vp_preserve'),
+    ('TsoLinked',
+     ['lk_certificate', 'lk_done_nil', 'lk_observed'],
+     # Mutant at lk_certificate.
+     '=>\n  And (Reach (hw (start ps m)) (hw t)) (And (cadence zero log)', '=>\n  And (Reach (hw (start ps m)) (hw t)) (And (cadence one log)',
+     'lk_certificate'),
+    ('TsoVerusTransfer',
+     ['transfer', 'transfer_unit'],
+     # Mutant at transfer.
+     'ih (sim ts m i hi t n hl k', 'ih (sim ts m i hi t n hl ok',
+     'transfer'),
+    ('S1Main',
+     ['s1_inv_mk', 's1_sub_cancel_l', 's1_valid_tl', 's1_valid_hd', 's1_post_sub', 's1_pop_r8', 's1_pop_good', 's1_pop_regs', 's1_mi_comp', 's1_mi_jmp', 's1_main_core', 's1_main_step', 's1_main_exit', 's1_j_step', 's1_j_nz', 's1_j_exit', 's1_main_loop', 's1_ex_inv0'],
+     # Mutant at s1_mi_comp.
+     'def s1MT : Stmt := s1sq (sifz s1R12 s1CComp s1CJmp) (s1sub s1R19 eight s1R10)', 'def s1MT : Stmt := s1sq (sifz s1R12 s1CComp s1CJmp) (s1sub s1R19 eight s1R11)',
+     's1_mi_comp'),
+    ('X64InvokeDecoded',
+     ['dc_lt_succ', 'dc_all_sound', 'dc_decis', 'dc_sound', 'dc_and', 'bpos_zero', 'bpos_succ', 'bp_next', 'dc_at_of', 'dc_all_step', 'dc_of', 'dv_j', 'dec_movI_v'],
+     # Mutant at bpos_succ.
+     '(add_assoc (xblen i) (bpos t j) (xblen (xlnth t j))))))', '(add_assoc (bpos t j) (xblen i) (xblen (xlnth t j))))))',
+     'bpos_succ'),
+    ('X64InvokeDecodedAll',
+     ['da0', 'da1', 'da2', 'da3', 'da4', 'da5', 'da6', 'da7', 'da8', 'da9', 'da10', 'da11', 'da12', 'da13', 'da14', 'da15', 'da16', 'da17', 'da18', 'da19', 'da20', 'da21', 'da22', 'da23', 'da24', 'da25', 'da26', 'da27', 'da28', 'da29', 'da30', 'da31', 'da32', 'da33', 'da34', 'da35', 'da36', 'da37', 'da38', 'da39', 'da40', 'da41', 'da42', 'da43', 'da44', 'da45', 'da46', 'da47', 'da48', 'da49', 'da50', 'da51', 'da52', 'da53', 'da54', 'da55', 'da56', 'da57', 'da58', 'da59', 'da60', 'da61', 'da62', 'da63', 'da64', 'da65', 'da66', 'da67', 'da68', 'da69', 'da70', 'da71', 'da72', 'da73', 'da74', 'da75', 'da76', 'da77', 'da78', 'da79', 'da80', 'da81', 'da82', 'da83', 'da84', 'dlen', 'decoded_r', 'decoded'],
+     # Mutant at dlen.
+     '(eq_refl q370)', '(eq_refl q369)',
+     'dlen'),
+    ('X64InvokeDec0',
+     ['dd0', 'dk0', 'dd1', 'dk1', 'dd2', 'dk2', 'dd3', 'dk3', 'dd4', 'dk4', 'dd5', 'dk5'],
+     # Mutant at dk0.
+     '(eq_refl ivY0) ', '(eq_refl ivY1) ',
+     'dk0'),
+    ('X64InvokeDec1',
+     ['dd6', 'dk6', 'dd7', 'dk7', 'de8', 'dd8', 'dk8', 'dd9', 'dk9', 'dd10', 'dk10', 'dd11', 'dk11'],
+     # Mutant at dk6.
+     '(eq_refl ivY6) ', '(eq_refl ivY7) ',
+     'dk6'),
+    ('X64InvokeDec2',
+     ['dd12', 'dk12', 'db13', 'dd13', 'dk13', 'dd14', 'dk14', 'db15', 'dd15', 'dk15', 'dd16', 'dk16', 'dd17', 'dk17'],
+     # Mutant at dk12.
+     '(eq_refl ivY12) ', '(eq_refl ivY13) ',
+     'dk12'),
+    ('X64InvokeDec3',
+     ['dd18', 'dk18', 'dd19', 'dk19', 'dd20', 'dk20', 'dd21', 'dk21', 'dd22', 'dk22', 'dd23', 'dk23'],
+     # Mutant at dk18.
+     '(eq_refl ivY18) ', '(eq_refl ivY19) ',
+     'dk18'),
+    ('X64InvokeDec4',
+     ['dd24', 'dk24', 'dd25', 'dk25', 'dd26', 'dk26', 'dd27', 'dk27', 'dd28', 'dk28', 'dd29', 'dk29'],
+     # Mutant at dk24.
+     '(eq_refl ivY24) ', '(eq_refl ivY25) ',
+     'dk24'),
+    ('X64InvokeDec5',
+     ['db30', 'dd30', 'dk30', 'dd31', 'dk31', 'dd32', 'dk32', 'dd33', 'dk33', 'dd34', 'dk34', 'dd35', 'dk35'],
+     # Mutant at dk30.
+     '(eq_refl ivY30) ', '(eq_refl ivY31) ',
+     'dk30'),
+    ('X64InvokeDec6',
+     ['dd36', 'dk36', 'db37', 'dd37', 'dk37', 'dd38', 'dk38', 'dd39', 'dk39', 'dd40', 'dk40', 'dd41', 'dk41'],
+     # Mutant at dk36.
+     '(eq_refl ivY36) ', '(eq_refl ivY37) ',
+     'dk36'),
+    ('X64InvokeDec7',
+     ['dd42', 'dk42', 'dd43', 'dk43', 'db44', 'dd44', 'dk44', 'dd45', 'dk45', 'dd46', 'dk46', 'dd47', 'dk47'],
+     # Mutant at dk42.
+     '(eq_refl ivY42) ', '(eq_refl ivY43) ',
+     'dk42'),
+    ('X64InvokeDec8',
+     ['db48', 'dd48', 'dk48', 'dd49', 'dk49', 'db50', 'dd50', 'dk50', 'dd51', 'dk51', 'dd52', 'dk52', 'dd53', 'dk53'],
+     # Mutant at dk48.
+     '(eq_refl ivY48) ', '(eq_refl ivY49) ',
+     'dk48'),
+    ('X64InvokeDec9',
+     ['dd54', 'dk54', 'dd55', 'dk55', 'db56', 'dd56', 'dk56', 'de57', 'dd57', 'dk57', 'db58', 'dd58', 'dk58', 'dd59', 'dk59'],
+     # Mutant at dk54.
+     '(eq_refl ivY54) ', '(eq_refl ivY55) ',
+     'dk54'),
+    ('X64InvokeDec10',
+     ['dd60', 'dk60', 'dd61', 'dk61', 'dd62', 'dk62', 'dd63', 'dk63', 'dd64', 'dk64', 'db65', 'dd65', 'dk65'],
+     # Mutant at dk60.
+     '(eq_refl ivY60) ', '(eq_refl ivY61) ',
+     'dk60'),
+    ('X64InvokeDec11',
+     ['dd66', 'dk66', 'db67', 'dd67', 'dk67', 'dd68', 'dk68', 'db69', 'dd69', 'dk69', 'db70', 'dd70', 'dk70', 'dd71', 'dk71'],
+     # Mutant at dk66.
+     '(eq_refl ivY66) ', '(eq_refl ivY67) ',
+     'dk66'),
+    ('X64InvokeDec12',
+     ['dd72', 'dk72', 'dd73', 'dk73', 'db74', 'dd74', 'dk74', 'dd75', 'dk75', 'dd76', 'dk76', 'dd77', 'dk77'],
+     # Mutant at dk72.
+     '(eq_refl ivY72) ', '(eq_refl ivY73) ',
+     'dk72'),
+    ('X64InvokeDec13',
+     ['dd78', 'dk78', 'dd79', 'dk79', 'dd80', 'dk80', 'dd81', 'dk81', 'dd82', 'dk82', 'dd83', 'dk83'],
+     # Mutant at dk78.
+     '(eq_refl ivY78) ', '(eq_refl ivY79) ',
+     'dk78'),
+    ('X64PairedLinked',
+     ['linked_sizes', 'linked_offsets', 'pl_snd', 'linked'],
+     # Mutant at pl_snd.
+     '(fun (p : P) (q : Q) => q)', '(fun (p : P) (q : Q) => p)',
+     'pl_snd'),
+    ('X64InvokeDecPos',
+     ['dp0', 'dl0', 'dp1', 'dl1', 'dp2', 'dl2', 'dp3', 'dl3', 'dp4', 'dl4', 'dp5', 'dl5', 'dp6', 'dl6', 'dp7', 'dl7', 'dp8', 'dl8', 'dp9', 'dl9', 'dp10', 'dl10', 'dp11', 'dl11', 'dp12', 'dl12', 'dp13', 'dl13', 'dp14', 'dl14', 'dp15', 'dl15', 'dp16', 'dl16', 'dp17', 'dl17', 'dp18', 'dl18', 'dp19', 'dl19', 'dp20', 'dl20', 'dp21', 'dl21', 'dp22', 'dl22', 'dp23', 'dl23', 'dp24', 'dl24', 'dp25', 'dl25', 'dp26', 'dl26', 'dp27', 'dl27', 'dp28', 'dl28', 'dp29', 'dl29', 'dp30', 'dl30', 'dp31', 'dl31', 'dp32', 'dl32', 'dp33', 'dl33', 'dp34', 'dl34', 'dp35', 'dl35', 'dp36', 'dl36', 'dp37', 'dl37', 'dp38', 'dl38', 'dp39', 'dl39', 'dp40', 'dl40', 'dp41', 'dl41', 'dp42', 'dl42', 'dp43', 'dl43', 'dp44', 'dl44', 'dp45', 'dl45', 'dp46', 'dl46', 'dp47', 'dl47', 'dp48', 'dl48', 'dp49', 'dl49', 'dp50', 'dl50', 'dp51', 'dl51', 'dp52', 'dl52', 'dp53', 'dl53', 'dp54', 'dl54', 'dp55', 'dl55', 'dp56', 'dl56', 'dp57', 'dl57', 'dp58', 'dl58', 'dp59', 'dl59', 'dp60', 'dl60', 'dp61', 'dl61', 'dp62', 'dl62', 'dp63', 'dl63', 'dp64', 'dl64', 'dp65', 'dl65', 'dp66', 'dl66', 'dp67', 'dl67', 'dp68', 'dl68', 'dp69', 'dl69', 'dp70', 'dl70', 'dp71', 'dl71', 'dp72', 'dl72', 'dp73', 'dl73', 'dp74', 'dl74', 'dp75', 'dl75', 'dp76', 'dl76', 'dp77', 'dl77', 'dp78', 'dl78', 'dp79', 'dl79', 'dp80', 'dl80', 'dp81', 'dl81', 'dp82', 'dl82', 'dp83', 'dl83', 'dp84'],
+     # Mutant at dp84.
+     'dp83 bl83', 'dp82 bl83',
+     'dp84'),
+    ('FrontValidation',
+     ['fv_fence_suffix', 'fv_reject_fence_suffix', 'fv_rd1_short', 'fv_nums_short', 'fv_reject_short_asm', 'fv_malformed_codes', 'fv_malformed_rejected', 'fv_malformed_stream', 'fv_ex_short', 'fv_ex_fence', 'fv_rep_end', 'fv_exit', 'fv_front_total_with_end', 'fv_runs_mono', 'fv_front_total', 'fv_at_pre', 'fv_malformed_compiles'],
+     # Mutant at fv_reject_short_asm.
+     'fv_nums_short k ts fsBA2 hshort', 'fv_nums_short k ts fsBA1 hshort',
+     'fv_reject_short_asm'),
+    ('S1Spec',
+     ['s1_ex_split', 's1_n20', 's1_n20_5', 's1_n20_6', 's1_n20_8', 's1_sc_good', 's1_sc_valid', 's1_sc_inv', 's1_after_copy', 's1_after_scan', 's1_stage1_spec', 's1_stage1_compiler', 's1_ex_stage1'],
+     # Mutant at s1_after_copy.
+     'def S1Fin : Nat -> Stmt -> MSt -> Prop := fun (OUT : Nat) (s : Stmt) (m : MSt) => fmAt (smem m) OUT (kaAsm (compile s))', 'def S1Fin : Nat -> Stmt -> MSt -> Prop := fun (OUT : Nat) (s : Stmt) (m : MSt) => fmAt (smem m) (succ OUT) (kaAsm (compile s))',
+     's1_after_copy'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
