@@ -29,7 +29,7 @@ def main(src):
     with tempfile.TemporaryDirectory(dir=HERE) as d:
         path = Path(d) / 'candidate.elf'
         run(path, 'baseline', original)
-        # Exercise the checker (Form filters + compiled formcheck) independently. The public envelope pin
+        # Exercise the Form checks and filters independently. The public envelope pin
         # would otherwise mask every executable and token mutation here.
         for off in (0x135e, 0x1367, 0x1376, 0x137c, 0x1380, 0x1382,
                     0x1015, 0x1059, 0x1061, 0x106b, 0x1072, 0x1078, 0x107c,
@@ -46,7 +46,7 @@ def main(src):
             mutant[off] ^= 1
             result = subprocess.run([sys.executable, HERE / 'check_noenv.py', '/dev/stdin'],
                                     input=mutant, cwd=HERE.parents[1], capture_output=True)
-            # The Form receipt-span check (check.py) runs before formcheck and may reject first.
+            # The envelope and generated-block span checks run before the receipt-span check.
             if result.returncode != 1 or not any(m in result.stderr for m in (
                     b'FAIL: paired dispatcher initialization or executable bytes',
                     b'FAIL: invalid paired reporting slice')):
@@ -57,7 +57,7 @@ def main(src):
             patched[off:off+2072] = bytes(range(256))*8 + bytes(24)
         run(path, 'both inputs changed', patched)
         # An accepting --service-wire job (tb is the sentinel 0,1,1,2), so the
-        # Form KPagesService filter runs end to end and must agree with legacy.
+        # Form KPagesService filter runs end to end.
         job = bytearray(original)
         job[0x8000:0x8818] = struct.pack('<259Q', 7, 2, 2, 1, 1, *[0]*254)
         job[0x12000:0x12818] = struct.pack('<259Q', 0, 1, 1, 2, *[0]*255)
@@ -65,7 +65,7 @@ def main(src):
         r = subprocess.run([sys.executable, HERE / 'check.py', '--service-wire', path], capture_output=True)
         if r.returncode or not r.stdout:
             raise RuntimeError(f'service-wire job: {r.returncode} {r.stderr!r}')
-        print(f'service-wire job: accepted, {len(r.stdout)} bytes, Form = legacy')
+        print(f'service-wire job: accepted, {len(r.stdout)} bytes')
         for name, off, word in [
             ('A data aliases B', 0x7008, NX | 0x111007),
             ('B stack aliases A', 0x11020, NX | 0x108007),

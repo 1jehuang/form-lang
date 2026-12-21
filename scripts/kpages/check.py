@@ -45,7 +45,7 @@ def closure_text(root):
         if name in seen:
             continue
         seen.add(name)
-        text = (ROOT / 'FormLang' / f'{name}.form').read_text(encoding='ascii')
+        text = (ROOT / 'FormLang' / f'{name}.form').read_text(encoding='utf-8')
         parts.append(text)
         todo += re.findall(r'^import (\S+)$', text, re.M)
     return '\n'.join(parts)
@@ -98,6 +98,74 @@ def probes_proof_checks():
 PINNED_PROOF = pinned_proof_checks  # replaced only by the test entry check_noenv.py
 PROBES_PROOF = probes_proof_checks  # likewise
 PROBES = ROOT / 'FormLang' / 'KPagesProbes.form'
+GEN = ROOT / 'FormLang' / 'KPagesGenSpans.form'
+
+
+def generated_spans():
+    """kgL of FormLang/KPagesGenSpans.form as [(offset, bytes)], or None. kg_pg_accept must
+    check; the spans are read with `form --eval` from the same declaration (trusted glue)."""
+    if not proof_checks('KPagesGenSpans', 'kg_pg_accept'):
+        return None
+    out = subprocess.run(['./form', '--eval', 'FormLang/KPagesGenSpans.form', 'kgL'], cwd=ROOT,
+                         capture_output=True, text=True)
+    if out.returncode:
+        return None
+    toks = re.findall(r'[()]|[A-Za-z0-9_]+', out.stdout)
+    pos = 0
+
+    def take(t):
+        nonlocal pos
+        if pos >= len(toks) or toks[pos] != t:
+            raise ValueError(f'kgL: expected {t}')
+        pos += 1
+
+    def num():
+        # (n0 x) | (n1 x) | nz, least significant digit outermost
+        nonlocal pos
+        digits = []
+        while toks[pos] == '(':
+            pos += 1
+            d = toks[pos]
+            if d not in ('n0', 'n1'):
+                raise ValueError('kgL: numeral')
+            digits.append(d == 'n1')
+            pos += 1
+        take('nz')
+        for _ in digits:
+            take(')')
+        # Encoder bytes may carry leading n0 digits (8-bit terms); only val matters (ksM).
+        return sum(1 << i for i, b in enumerate(digits) if b)
+
+    spans = []
+    try:
+        while toks[pos:pos + 7] == ['(', 'consL', '(', 'Prod', 'N', 'KB', ')']:
+            pos += 7
+            for t in ('(', 'pair', 'N', 'KB'):
+                take(t)
+            off, data, depth = num(), bytearray(), 0
+            while toks[pos:pos + 2] == ['(', 'kbcons']:
+                pos += 2
+                v = num()
+                if v > 255:
+                    raise ValueError('kgL: byte')
+                data.append(v)
+                depth += 1
+            take('kbnil')
+            for _ in range(depth + 1):
+                take(')')
+            spans.append((off, bytes(data)))
+        for t in ('(', 'nilL', '(', 'Prod', 'N', 'KB', ')', ')'):
+            take(t)
+        for _ in spans:
+            take(')')
+        if pos != len(toks):
+            raise ValueError('kgL: trailing output')
+    except (ValueError, IndexError):
+        return None
+    return spans
+
+
+GEN_SPANS = generated_spans  # replaced only by the test entry check_noenv.py
 
 
 def check_pinned(image):
@@ -162,6 +230,16 @@ def check_env(image):
         sys.exit('FAIL: invalid user shim, output stores or exit interrupt')
 
 
+def check_generated(image):
+    """The generated blocks of PairedImage.accept (dispatch at 0x1640 and the eight other
+    PairedProcedures roles) hold of IMAGE: kg_pg_accept in FormLang/KPagesGenSpans.form."""
+    spans = GEN_SPANS()
+    if spans is None or len(spans) != 9:
+        sys.exit('FAIL: generated span list')
+    if any(not data or image[off:off + len(data)] != data for off, data in spans):
+        sys.exit('FAIL: paired dispatcher initialization or executable bytes')
+
+
 def check_probes():
     """The walk probes of the retired Check.lean hold: kp_probes (FormLang/KPagesProbes.form)
     proves them for every image with KBootPagesExact.accept, which check_pinned established."""
@@ -209,21 +287,17 @@ def main(skip_envelope=False):
     if not skip_envelope and hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
     check_env(image)
+    check_generated(image)
     check_probes()
     check_receipt(image)
     flag = ('--service-wire' if args.service_wire else '--wire' if args.wire else
             '--predict' if args.predict else None)
-    # Legacy cross-check, still required: Form pi_accept omits the nine generated
-    # PairedProcedures blocks and the 0x1640 dispatch function (OPEN in ArchPairedImage.form).
-    legacy = subprocess.run([ROOT / '.lake/build/bin/formcheck'] + ([flag] if flag else []),
-                            cwd=ROOT, input=image, capture_output=True)
-    if flag is None or legacy.returncode:
-        sys.stdout.buffer.write(legacy.stdout)
-        sys.stderr.buffer.write(legacy.stderr)
-        return legacy.returncode
+    if flag is None:
+        print('PASS: both job CR3s and 4096 paging entries, tokens and nine linked functions')
+        return 0
     out = run_filter(FILTERS[flag], image)
-    if out is None or out != legacy.stdout:
-        sys.exit(f'FAIL: Form {flag} filter disagrees with legacy checker')
+    if out is None:
+        return 1
     sys.stdout.buffer.write(out)
     return 0
 
