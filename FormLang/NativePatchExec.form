@@ -93,3 +93,54 @@ theorem step_run (j : Bit) (x k : Nat) (c : Stmt) (s : MSt) (rem : Eq Nat (sregs
       (@eq_trans Nat (sregs (brun c s) nSixteen) (natMod x (pow2 (succ k))) (natMod x (mul P two)) rem
         (@eq_congr Nat Nat (pow2 (succ k)) (mul P two) (natMod x) (@eq_symm Nat (mul P two) (pow2 (succ k)) (npr_p2 k))))
       D)
+
+# tailStmt (Lean): bit n-1 first, then the lower bits.
+def npT : Bit -> Nat -> Stmt -> Stmt := fun (j : Bit) =>
+  natRec (fun (n : Nat) => Stmt -> Stmt) (fun (c : Stmt) => c) (fun (n : Nat) (r : Stmt -> Stmt) (c : Stmt) => r (npBodyG (pow2 n) (npW j n) c))
+def NpScC : Bit -> Nat -> Nat -> MSt -> MSt -> Prop := fun (j : Bit) (x n : Nat) (u t : MSt) =>
+  And (Eq Nat (sregs t seven) (add (sregs u seven) (npRouted j x n))) (And (Eq Heap (smem t) (smem u)) (NpFr u t))
+# scatter_run (Lean).
+theorem scatter_run (j : Bit) (x : Nat) : forall (n : Nat) (c : Stmt) (s : MSt), Eq Nat (sregs (brun c s) nSixteen) (natMod x (pow2 n)) ->
+    NpScC j x n (brun c s) (brun (npT j n c) s) :=
+  natInd (fun (n : Nat) => forall (c : Stmt) (s : MSt), Eq Nat (sregs (brun c s) nSixteen) (natMod x (pow2 n)) -> NpScC j x n (brun c s) (brun (npT j n c) s))
+    (fun (c : Stmt) (s : MSt) (rem : Eq Nat (sregs (brun c s) nSixteen) (natMod x (pow2 zero))) =>
+      @and_intro (Eq Nat (sregs (brun c s) seven) (add (sregs (brun c s) seven) zero)) (And (Eq Heap (smem (brun c s)) (smem (brun c s))) (NpFr (brun c s) (brun c s)))
+        (eq_refl (sregs (brun c s) seven)) (@and_intro (Eq Heap (smem (brun c s)) (smem (brun c s))) (NpFr (brun c s) (brun c s)) (eq_refl (smem (brun c s))) (npx_fr_refl (brun c s))))
+    (fun (n : Nat) (ih : forall (c : Stmt) (s : MSt), Eq Nat (sregs (brun c s) nSixteen) (natMod x (pow2 n)) -> NpScC j x n (brun c s) (brun (npT j n c) s))
+         (c : Stmt) (s : MSt) (rem : Eq Nat (sregs (brun c s) nSixteen) (natMod x (pow2 (succ n)))) =>
+      let u := brun c s;
+      let c1 := npBodyG (pow2 n) (npW j n) c;
+      let t1 := brun c1 s;
+      let t := brun (npT j n c1) s;
+      let b := natMod (natDiv x (pow2 n)) two;
+      let R := npRouted j x n;
+      let A := step_run j x n c s rem;
+      let A2 := @and_right (Eq Nat (sregs t1 nSixteen) (natMod x (pow2 n))) (And (Eq Nat (sregs t1 seven) (add (sregs u seven) (mul b (npW j n)))) (And (Eq Heap (smem t1) (smem u)) (NpFr u t1))) A;
+      let a7 := @and_left (Eq Nat (sregs t1 seven) (add (sregs u seven) (mul b (npW j n)))) (And (Eq Heap (smem t1) (smem u)) (NpFr u t1)) A2;
+      let A3 := @and_right (Eq Nat (sregs t1 seven) (add (sregs u seven) (mul b (npW j n)))) (And (Eq Heap (smem t1) (smem u)) (NpFr u t1)) A2;
+      let B := ih c1 s (@and_left (Eq Nat (sregs t1 nSixteen) (natMod x (pow2 n))) (And (Eq Nat (sregs t1 seven) (add (sregs u seven) (mul b (npW j n)))) (And (Eq Heap (smem t1) (smem u)) (NpFr u t1))) A);
+      let B2 := @and_right (Eq Nat (sregs t seven) (add (sregs t1 seven) R)) (And (Eq Heap (smem t) (smem t1)) (NpFr t1 t)) B;
+      @and_intro (Eq Nat (sregs t seven) (add (sregs u seven) (add (mul b (npW j n)) R))) (And (Eq Heap (smem t) (smem u)) (NpFr u t))
+        (@eq_trans Nat (sregs t seven) (add (sregs t1 seven) R) (add (sregs u seven) (add (mul b (npW j n)) R))
+          (@and_left (Eq Nat (sregs t seven) (add (sregs t1 seven) R)) (And (Eq Heap (smem t) (smem t1)) (NpFr t1 t)) B)
+          (@eq_trans Nat (add (sregs t1 seven) R) (add (add (sregs u seven) (mul b (npW j n))) R) (add (sregs u seven) (add (mul b (npW j n)) R))
+            (@eq_congr Nat Nat (sregs t1 seven) (add (sregs u seven) (mul b (npW j n))) (fun (z : Nat) => add z R) a7)
+            (add_assoc (sregs u seven) (mul b (npW j n)) R)))
+        (@and_intro (Eq Heap (smem t) (smem u)) (NpFr u t)
+          (@eq_trans Heap (smem t) (smem t1) (smem u) (@and_left (Eq Heap (smem t) (smem t1)) (NpFr t1 t) B2) (@and_left (Eq Heap (smem t1) (smem u)) (NpFr u t1) A3))
+          (npx_fr_trans u t1 t (@and_right (Eq Heap (smem t1) (smem u)) (NpFr u t1) A3) (@and_right (Eq Heap (smem t) (smem t1)) (NpFr t1 t) B2))))
+
+# The generated unrolled scatter is the tail statement.
+theorem npx_ut (j : Bit) : forall (m n : Nat) (c : Stmt), Eq Stmt (npT j (add n m) c) (npT j n (npU j (add n m) m c)) :=
+  natInd (fun (m : Nat) => forall (n : Nat) (c : Stmt), Eq Stmt (npT j (add n m) c) (npT j n (npU j (add n m) m c)))
+    (fun (n : Nat) (c : Stmt) => eq_refl (npT j n c))
+    (fun (m : Nat) (ih : forall (n : Nat) (c : Stmt), Eq Stmt (npT j (add n m) c) (npT j n (npU j (add n m) m c))) (n : Nat) (c : Stmt) =>
+      let w := succ (add n m);
+      let X := npU j w m c;
+      let ih2 : Eq Stmt (npT j w c) (npT j (succ n) X) :=
+        @eq_subst Nat (add (succ n) m) w (fun (W : Nat) => Eq Stmt (npT j W c) (npT j (succ n) (npU j W m c))) (succ_add m n) (ih (succ n) c);
+      @eq_trans Stmt (npT j w c) (npT j (succ n) X) (npT j n (npBody j w m X)) ih2
+        (@eq_congr Nat Stmt n (natSub (add n m) m) (fun (k : Nat) => npT j n (npBodyG (pow2 k) (npW j k) X))
+          (@eq_symm Nat (natSub (add n m) m) n (add_sub_cancel n m))))
+theorem npx_u_t (j : Bit) (w : Nat) (c : Stmt) : Eq Stmt (npT j w c) (npU j w w c) :=
+  @eq_subst Nat (add zero w) w (fun (W : Nat) => Eq Stmt (npT j W c) (npU j W w c)) (zero_add w) (npx_ut j w zero c)
