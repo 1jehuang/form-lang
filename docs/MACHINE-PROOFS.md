@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-136 `law` proofs, including properties of **those same definitions**.
+137 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -925,6 +925,14 @@ on a full queue, PID lookup, status, copying and reuse of a released slot.
 The [receipt](../scripts/kernel/machine/BindJobEvidence.form) requires the
 log read and marker check **and** a nonzero frame result using the same
 saved name. It is not an assertion that the child must succeed.
+[buActual](../scripts/kernel/machine/BindRealAck.form) connects that
+observation to the state transition of the very same `bkFrame` call:
+file, log, length and nonzero reply all agree. The implicit branch
+leaves the state unchanged. The explicit branch need not: `bjWait`
+releases the slot, and the next queue operation starts in the state
+returned by the acknowledgment. The projection requires the frame to
+leave the queue's PID words and saved bytes alone. The queue test
+rejects a stale reply or a payment read from the wrong state.
 
 [byPublication](../scripts/kernel/machine/BindPublication.form) starts at
 status zero from the actual `bindMain` plan. It requires a nonzero comparison

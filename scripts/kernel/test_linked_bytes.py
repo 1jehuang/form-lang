@@ -687,8 +687,11 @@ class LinkedBytes(unittest.TestCase):
         # A correctly counted batch is not evidence that a particular
         # source was checked. Re-pin the implementation AND its plan.
         challenge = self.admitted_binder(self.proof_order('BindJobs'), [
-            'ArchFlow_bjIdle_loop', 'ArchLaw_byMachine', 'ArchLaw_byTracked'])
+            'ArchFlow_bjIdle_loop', 'ArchLaw_byMachine', 'ArchLaw_byTracked',
+            'ArchLaw_buActual'])
         wrong = ('BindJobs', 'if x == pid goto found', 'if x == x goto found')
+        challenge('buAckLaw', ('BindAfterCall', 'used n x size seen actual good', 'used n m size seen actual good'))
+        challenge('byCollect', ('BindChosen', 'serve j released job', 'serve j s job'))
         challenge('ArchFlow_bjLocate_again', wrong)
         challenge('byFindLaw', wrong, ('BindSlotFlow', 'eq v_x3 in_pid', 'eq v_x3 v_x3'))
         challenge('bySaveLaw', ('BindJobs', 'store8 dst c', 'store8 dst 0'),
