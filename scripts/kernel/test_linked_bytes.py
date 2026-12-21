@@ -563,6 +563,7 @@ class LinkedBytes(unittest.TestCase):
         # initial one, cannot justify the resumed writer's receipt.
         challenge = self.admitted_binder(self.proof_order('BindMain'), [
             'ArchLaw_boJoin', 'boAccount', 'BOProvenance'])
+        challenge('boJoin', ('BindReportJoin', 'travel s x t reviewed', 'travel s x s reviewed'))
         challenge('boAccount', ('BindReportJoin', 'jobs start stop keep bits',
                                 'jobs stop stop keep bits'))
         challenge('boJoin', ('BindReportJoin', 'book (image u) (joined',
@@ -688,8 +689,13 @@ class LinkedBytes(unittest.TestCase):
         # source was checked. Re-pin the implementation AND its plan.
         challenge = self.admitted_binder(self.proof_order('BindJobs'), [
             'ArchFlow_bjIdle_loop', 'ArchLaw_byMachine', 'ArchLaw_byTracked',
-            'ArchLaw_buActual'])
+            'ArchLaw_buActual', 'ArchLaw_buForward'])
         wrong = ('BindJobs', 'if x == pid goto found', 'if x == x goto found')
+        challenge('buReceive', ('BindAccessStep', 'visit j n x s t', 'visit j n n s t'))
+        challenge('buDrain', ('BindDrainHeap', 'keep u x w', 'keep u x t'))
+        challenge('buDispatch', ('BindDispatchHeap', 'slot j job (wr y b z z) pid',
+                                'slot j job (wr y b z z) n'))
+        challenge('buPass', ('BindReviewHeap', '(one Memory)', '(one Files)'))
         challenge('buAckLaw', ('BindAfterCall', 'used n x size seen actual good', 'used n m size seen actual good'))
         challenge('byCollect', ('BindChosen', 'serve j released job', 'serve j s job'))
         challenge('ArchFlow_bjLocate_again', wrong)

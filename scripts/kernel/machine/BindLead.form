@@ -1,0 +1,36 @@
+import BindActions
+import BindJourney
+
+# A preceding route starts with the invariant. It may contain jobs,
+# drains and waits in any order. Silent steps must preserve it; no
+# queue primitive or frame success is a hypothesis of preservation.
+def BULead (V S : Type1) (z : V) (submit : V -> V -> V -> BXRel V S)
+    (reap flush : BXRel V S) (I : S -> Prop) (stop : S) : Prop :=
+  forall (K : S -> Prop), (forall (s : S), I s -> K s) ->
+    (forall (s : S) (x : V) (t : S), K s -> reap s x t -> BCDiff V x z -> K t) ->
+    (forall (s : S) (x : V) (t : S), K s -> flush s x t -> BCDiff V x z -> K t) ->
+    (forall (a b c : V) (s : S) (x : V) (t : S), K s -> submit a b c s x t -> BCDiff V x z -> K t) ->
+    (forall (s t : S), K s -> (I s -> I t) -> K t) -> K stop
+
+# Only three classes of word writes: active count, counter, and PID
+# of a slot in the actual table. The byte plane is separate. Frame
+# effects retain the exact operands and the successful observation.
+def BUAllow (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (put wr : S -> V -> V -> V -> S) (slots head counter buf : V)
+    (frame : V -> V -> V -> BYObs V S) (effect submit : V -> V -> V -> BXRel V S)
+    (reap flush : BXRel V S) : BUAccess S :=
+  fun (I : S -> Prop) (entry : S) =>
+    let z := lit bvZero;
+    forall (P : Prop), (BUSlot V S lit plus sat I put slots -> BUPut V S z I put head ->
+      BUPut V S z I put counter -> BUByte V S z I wr -> BUVisit V S lit plus sat I slots buf frame effect ->
+      BULead V S z submit reap flush I entry -> P) -> P
+
+theorem buLead (V S : Type1) (z : V) (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S)
+    (I : S -> Prop) (entry : S) (one : BUOne V S z I reap) (all : BUOne V S z I flush)
+    (send : BUThree V S z I submit) (prefix : BULead V S z submit reap flush I entry) : I entry :=
+  prefix I (fun (s : S) (h : I s) => h)
+    (fun (s : S) (x : V) (t : S) (h : I s) (r : reap s x t) (ok : BCDiff V x z) => one s x t r ok h)
+    (fun (s : S) (x : V) (t : S) (h : I s) (r : flush s x t) (ok : BCDiff V x z) => all s x t r ok h)
+    (fun (a b c : V) (s : S) (x : V) (t : S) (h : I s) (r : submit a b c s x t) (ok : BCDiff V x z) =>
+      send a b c s x t r ok h)
+    (fun (s t : S) (h : I s) (silent : I s -> I t) => silent h)
