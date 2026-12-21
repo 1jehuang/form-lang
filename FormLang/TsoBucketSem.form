@@ -41,6 +41,9 @@ def jDone : Job := %ctor
 def jobRec : forall (C : Job -> Type), (forall (now : Nat), C (jRefill now)) -> (forall (now l : Nat), C (jClaim now l)) ->
   (forall (now k : Nat), C (jLoad now k)) -> (forall (now k t : Nat), C (jCredit now k t)) -> C jTake ->
   (forall (t : Nat), C (jDebit t)) -> C jDone -> forall (j : Job), C j := %rec
+def jobInd : forall (C : Job -> Prop), (forall (now : Nat), C (jRefill now)) -> (forall (now l : Nat), C (jClaim now l)) ->
+  (forall (now k : Nat), C (jLoad now k)) -> (forall (now k t : Nat), C (jCredit now k t)) -> C jTake ->
+  (forall (t : Nat), C (jDebit t)) -> C jDone -> forall (j : Job), C j := %rec
 
 def Out : Type := %type
 def mkOut : BMem -> Job -> Nat -> Out := %ctor
@@ -298,3 +301,85 @@ theorem rp_cas (s b cap p hi : Nat) (m : BMem) (g u G U a e v : Nat) (h : Replay
 theorem hex (s b cap p hi : Nat) (d : Cfg) (g u z n : Nat) (h : History s b cap p hi d g u z n) : HEx s b cap p hi d g u :=
   ex_intro (fun (z : Nat) => Ex Nat (fun (n : Nat) => History s b cap p hi d g u z n)) z
     (ex_intro (fun (n : Nat) => History s b cap p hi d g u z n) n h)
+
+# Ledger of in-flight credit units, readiness and the return floor.
+def units (j : Job) : Nat := jobRec (fun (x : Job) => Nat) (fun (now : Nat) => zero) (fun (now l : Nat) => zero)
+  (fun (now k : Nat) => k) (fun (now k t : Nat) => k) zero (fun (t : Nat) => zero) zero j
+def Ready (hi p : Nat) (m : BMem) (j : Job) : Prop := jobRec (fun (x : Job) => Prop) (fun (now : Nat) => Le now hi)
+  (fun (now l : Nat) => And (Le now hi) (Le l (m zero))) (fun (now k : Nat) => Lt now (add (m zero) p))
+  (fun (now k t : Nat) => Lt now (add (m zero) p)) Truth (fun (t : Nat) => Truth) Truth j
+def Floor (p : Nat) (m : BMem) (j : Job) : Prop := jobRec (fun (x : Job) => Prop) (fun (now : Nat) => Lt now (add (m zero) p))
+  (fun (now l : Nat) => Lt now (add (m zero) p)) (fun (now k : Nat) => Lt now (add (m zero) p))
+  (fun (now k t : Nat) => Lt now (add (m zero) p)) Truth (fun (t : Nat) => Truth) Truth j
+def isD (j : Job) : Prop := jobRec (fun (x : Job) => Prop) (fun (now : Nat) => Falsity) (fun (now l : Nat) => Falsity)
+  (fun (now k : Nat) => Falsity) (fun (now k t : Nat) => Falsity) Falsity (fun (t : Nat) => Falsity) Truth j
+theorem nd (x : Job) (e : Eq Job x jDone) : isD x := @eq_subst Job jDone x isD (@eq_symm Job x jDone e) truth
+def OneP : Nat -> Nat -> Nat -> Nat -> Nat -> BMem -> Nat -> Nat -> Job -> Out -> Prop :=
+  fun (s b cap p hi : Nat) (m : BMem) (g u : Nat) (j : Job) (o : Out) =>
+    And (Replay s b cap p hi (oMem o) (add g (oGrants o)) (add u (units (oNext o))))
+      (And (Le (m zero) (oMem o zero)) (And (Ready hi p (oMem o) (oNext o)) (Eq Job (oNext o) jDone -> Floor p (oMem o) j)))
+theorem one_mk (s b cap p hi : Nat) (m : BMem) (g u : Nat) (j : Job) (o : Out)
+    (h1 : Replay s b cap p hi (oMem o) (add g (oGrants o)) (add u (units (oNext o)))) (h2 : Le (m zero) (oMem o zero))
+    (h3 : Ready hi p (oMem o) (oNext o)) (h4 : Eq Job (oNext o) jDone -> Floor p (oMem o) j) : OneP s b cap p hi m g u j o :=
+  @and_intro (Replay s b cap p hi (oMem o) (add g (oGrants o)) (add u (units (oNext o))))
+    (And (Le (m zero) (oMem o zero)) (And (Ready hi p (oMem o) (oNext o)) (Eq Job (oNext o) jDone -> Floor p (oMem o) j))) h1
+    (@and_intro (Le (m zero) (oMem o zero)) (And (Ready hi p (oMem o) (oNext o)) (Eq Job (oNext o) jDone -> Floor p (oMem o) j)) h2
+      (@and_intro (Ready hi p (oMem o) (oNext o)) (Eq Job (oNext o) jDone -> Floor p (oMem o) j) h3 h4))
+theorem same_no : forall (b : Bit), (Holds b -> Falsity) -> Same b no :=
+  bitInd (fun (b : Bit) => (Holds b -> Falsity) -> Same b no)
+    (fun (h : Holds yes -> Falsity) => h holds_yes (Same yes no)) (fun (h : Holds no -> Falsity) (P : Bit -> Prop) (x : P no) => x)
+theorem lk0 (m : BMem) (v : Nat) : forall (b : Bit), Eq Nat (pick BMem b (upd m one v) m zero) (m zero) :=
+  bitInd (fun (b : Bit) => Eq Nat (pick BMem b (upd m one v) m zero) (m zero)) (eq_refl (m zero)) (eq_refl (m zero))
+theorem out2 (X Y : BMem) (J1 J2 : Job) (g : Nat) : forall (b : Bit),
+    Eq Out (mkOut (pick BMem b X Y) (pick Job b J1 J2) g) (pick Out b (mkOut X J1 g) (mkOut Y J2 g)) :=
+  bitInd (fun (b : Bit) => Eq Out (mkOut (pick BMem b X Y) (pick Job b J1 J2) g) (pick Out b (mkOut X J1 g) (mkOut Y J2 g)))
+    (eq_refl (mkOut X J1 g)) (eq_refl (mkOut Y J2 g))
+# OneP is transported along an equation of outputs.
+theorem one_tr (s b cap p hi : Nat) (m : BMem) (g u : Nat) (j : Job) (o o2 : Out) (e : Eq Out o o2) (h : OneP s b cap p hi m g u j o) :
+    OneP s b cap p hi m g u j o2 := @eq_subst Out o o2 (fun (x : Out) => OneP s b cap p hi m g u j x) e h
+def kOf (now l p : Nat) : Nat := mint l now p
+def vOf (now l p : Nat) : Nat := add l (mul (mint l now p) p)
+theorem cl_hit (s b cap p hi : Nat) (m : BMem) (g u now l : Nat) (hp : Lt zero p) (e : Holds (beq (m zero) l))
+    (hh : Replay s b cap p hi (upd m zero (vOf now l p)) g (add u (kOf now l p))) :
+    OneP s b cap p hi m g u (jClaim now l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) :=
+  one_mk s b cap p hi m g u (jClaim now l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) hh
+    (rw_le l (vOf now l p) (m zero) (vOf now l p) (@eq_symm Nat (m zero) l (beq_sound (m zero) l e)) (eq_refl (vOf now l p)) (le_add_r l (mul (mint l now p) p)))
+    (refill_floor p l now hp)
+    (fun (e2 : Eq Job (jLoad now (kOf now l p)) jDone) => nd (jLoad now (kOf now l p)) e2 (Floor p (upd m zero (vOf now l p)) (jClaim now l)))
+theorem cl_miss (s b cap p hi : Nat) (m : BMem) (g u now l : Nat) (hn : Le now hi) (hh : Replay s b cap p hi m g u) :
+    OneP s b cap p hi m g u (jClaim now l) (mkOut m (jClaim now (m zero)) zero) :=
+  one_mk s b cap p hi m g u (jClaim now l) (mkOut m (jClaim now (m zero)) zero) hh (le_refl (m zero))
+    (@and_intro (Le now hi) (Le (m zero) (m zero)) hn (le_refl (m zero)))
+    (fun (e2 : Eq Job (jClaim now (m zero)) jDone) => nd (jClaim now (m zero)) e2 (Floor p m (jClaim now l)))
+theorem cl_low (now l p m0 : Nat) (hl : Le l m0) (n1 : Holds (leb p (natSub now l)) -> Falsity) : Lt now (add m0 p) :=
+  (fun (hlt : Lt (natSub now l) p) =>
+    rw_le (succ now) (add p m0) (succ now) (add m0 p) (eq_refl (succ now)) (add_comm p m0)
+      (le_trans (succ now) (add (succ (natSub now l)) l) (add p m0)
+        (rw_le (succ now) (succ (add (natSub now l) l)) (succ now) (add (succ (natSub now l)) l) (eq_refl (succ now))
+          (@eq_symm Nat (add (succ (natSub now l)) l) (succ (add (natSub now l) l)) (succ_add l (natSub now l))) (le_sub_add now l))
+        (add_le_add (succ (natSub now l)) p l m0 hlt hl)))
+  (lt_or_le (natSub now l) p (Lt (natSub now l) p) (fun (g : Lt (natSub now l) p) => g) (fun (g : Le p (natSub now l)) => n1 g (Lt (natSub now l) p)))
+theorem cl_hk (now l p : Nat) (hp : Lt zero p) (he : Holds (leb p (natSub now l))) : Lt zero (kOf now l p) :=
+  le_div p one (natSub now l) hp (rw_le p (natSub now l) (mul one p) (natSub now l) (@eq_symm Nat (mul one p) p (one_mul p)) (eq_refl (natSub now l)) he)
+theorem cl_rp (s b cap p hi : Nat) (m : BMem) (g u now l : Nat) (hn : Le now hi) (hk : Lt zero (kOf now l p)) (h : Replay s b cap p hi m g u) :
+    Replay s b cap p hi (locked m zero l (vOf now l p)) g (add u (pick Nat (beq (m zero) l) (kOf now l p) zero)) :=
+  rp_cas s b cap p hi m g u g (add u (pick Nat (beq (m zero) l) (kOf now l p) zero)) zero l (vOf now l p) h
+    (fun (c d : Cfg) (z n : Nat) (hc : History s b cap p hi c g u z n) (cas : Cas c d zero l (vOf now l p) (m zero)) =>
+      hex s b cap p hi d g (add u (pick Nat (beq (m zero) l) (kOf now l p) zero)) z (add n (pick Nat (beq (m zero) l) (kOf now l p) zero)) (h_claim s b cap p hi c d g u z n l now (kOf now l p) (m zero) hc hn (eq_refl (kOf now l p)) hk cas))
+theorem cl_ca (s b cap p hi : Nat) (m : BMem) (g u now l : Nat) (hp : Lt zero p) (hj : Ready hi p m (jClaim now l))
+    (hh : Replay s b cap p hi (locked m zero l (vOf now l p)) g (add u (pick Nat (beq (m zero) l) (kOf now l p) zero))) : OneP s b cap p hi m g u (jClaim now l) (claimA m now l p) :=
+    one_tr s b cap p hi m g u (jClaim now l) (pick Out (beq (m zero) l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero)) (claimA m now l p) (@eq_symm Out (claimA m now l p) (pick Out (beq (m zero) l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero)) (out2 (upd m zero (vOf now l p)) m (jLoad now (kOf now l p)) (jClaim now (m zero)) zero (beq (m zero) l)))
+      (by_bit (OneP s b cap p hi m g u (jClaim now l) (pick Out (beq (m zero) l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero))) (beq (m zero) l)
+        (fun (e : Holds (beq (m zero) l)) => one_tr s b cap p hi m g u (jClaim now l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (pick Out (beq (m zero) l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero)) (@eq_symm Out (pick Out (beq (m zero) l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero)) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (pick_yes (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero) (beq (m zero) l) e))
+          (cl_hit s b cap p hi m g u now l hp e (e (fun (c : Bit) => Replay s b cap p hi (pick BMem c (upd m zero (vOf now l p)) m) g (add u (pick Nat c (kOf now l p) zero))) hh)))
+        (fun (ne : Holds (beq (m zero) l) -> Falsity) => one_tr s b cap p hi m g u (jClaim now l) (mkOut m (jClaim now (m zero)) zero) (pick Out (beq (m zero) l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero)) (@eq_symm Out (pick Out (beq (m zero) l) (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero)) (mkOut m (jClaim now (m zero)) zero) (pk_no (mkOut (upd m zero (vOf now l p)) (jLoad now (kOf now l p)) zero) (mkOut m (jClaim now (m zero)) zero) (beq (m zero) l) ne))
+          (cl_miss s b cap p hi m g u now l (@and_left (Le now hi) (Le l (m zero)) hj) (same_no (beq (m zero) l) ne (fun (c : Bit) => Replay s b cap p hi (pick BMem c (upd m zero (vOf now l p)) m) g (add u (pick Nat c (kOf now l p) zero))) hh))))
+theorem one_claim (s b cap p hi : Nat) (m : BMem) (g u now l : Nat) (hp : Lt zero p) (hw : Lt now W) (hj : Ready hi p m (jClaim now l))
+    (h : Replay s b cap p hi m g u) : OneP s b cap p hi m g u (jClaim now l) (tick cap p m (jClaim now l)) :=
+  one_tr s b cap p hi m g u (jClaim now l) (claimSpec m now l p) (tick cap p m (jClaim now l)) (@eq_symm Out (tick cap p m (jClaim now l)) (claimSpec m now l p) (claim_loop cap p m now l hp hw))
+    (by_bit (OneP s b cap p hi m g u (jClaim now l) (claimSpec m now l p)) (leb p (natSub now l))
+      (fun (he : Holds (leb p (natSub now l))) => one_tr s b cap p hi m g u (jClaim now l) (claimA m now l p) (claimSpec m now l p) (@eq_symm Out (claimSpec m now l p) (claimA m now l p) (pick_yes (claimA m now l p) (mkOut m jDone zero) (leb p (natSub now l)) he))
+        (cl_ca s b cap p hi m g u now l hp hj (cl_rp s b cap p hi m g u now l (@and_left (Le now hi) (Le l (m zero)) hj) (cl_hk now l p hp he) h)))
+      (fun (n1 : Holds (leb p (natSub now l)) -> Falsity) => one_tr s b cap p hi m g u (jClaim now l) (mkOut m jDone zero) (claimSpec m now l p) (@eq_symm Out (claimSpec m now l p) (mkOut m jDone zero) (pk_no (claimA m now l p) (mkOut m jDone zero) (leb p (natSub now l)) n1))
+        (one_mk s b cap p hi m g u (jClaim now l) (mkOut m jDone zero) h (le_refl (m zero)) truth
+          (fun (e2 : Eq Job jDone jDone) => cl_low now l p (m zero) (@and_right (Le now hi) (Le l (m zero)) hj) n1))))
