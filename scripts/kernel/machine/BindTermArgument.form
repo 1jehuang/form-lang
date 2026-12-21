@@ -1,0 +1,52 @@
+import BindTermApplications
+
+# A successful operand seeds the loop or extends its nonempty accumulator.
+theorem dtOperandStep : DTOperandStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shl shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (byte : S -> V -> V -> V) (remain : V -> V -> V)
+    (cur slots credit done next table heads nh used pool : V) (R : V -> V -> V -> BXRel V S)
+    (peek : BPArity0 V S) (atom : BPArity4 V S) (node : BPArity3 V S)
+    (loop : BPArity4 V S) (arg : BPArity5 V S)
+    (ha : DTAtomRun V S lit plus sat mul band shl shr less get put byte remain
+      cur slots credit done next table heads nh used pool R atom)
+    (hn : DNNodeRun V S lit plus mul shr less get put nh used pool node)
+    (hl : DTApplyRun V S lit plus sat mul band shl shr less get put byte remain
+      cur slots credit done next table heads nh used pool R loop)
+    (d k fuel f tag : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let six := lit bvSix;
+  let eq := BCIdent V;
+  let nz := fun (q : V) => BCDiff V q z;
+  let run := bxRun V S;
+  let step := loop d k fuel;
+  let test := bxBranch V S eq;
+  let fail := bxReturn V S z;
+  let finish := fun (x : V) => test x z fail (step x);
+  let extend := fun (a : V) => bpCall3 V S node six f a finish;
+  let choose := fun (a : V) => test f z (step a) (extend a);
+  let body := dtOperandCell V S lit plus sat mul band shl shr less get put byte remain
+    cur slots credit done next table heads nh used pool R peek atom node loop arg;
+  let parsed := DTAtom V S lit plus sat mul band shl shr less get put byte remain
+    cur slots credit done next table heads nh used pool R tag d k fuel;
+  let app := DNNode V S lit plus mul shr less get put nh used pool six f;
+  let rest := DTApply V S lit plus sat mul band shl shr less get put byte remain
+    cur slots credit done next table heads nh used pool R d k fuel;
+  fun (h : run (body d k fuel f tag) s v t) (ok : nz v) (P : Prop)
+    (seed : forall (a : V) (w : S), parsed s a w -> nz a -> eq f z -> rest a w v t -> P)
+    (join : forall (a : V) (w : S) (x : V) (b : S), parsed s a w -> nz a -> nz f ->
+      app a w x b -> nz x -> rest x b v t -> P) =>
+  let reject := fun (q : V) (u : S) (e : eq q z) => bxZero V S v z t ok u P;
+  h P (fun (a : V) (w : S) (hread : run (atom tag d k fuel) s a w)
+    (hcheck : run (test a z fail (choose a)) w v t) =>
+    hcheck P (reject a w) (fun (na : nz a) (hbranch : run (choose a) w v t) =>
+      let pa := ha tag d k fuel s a w hread na;
+      hbranch P
+        (fun (empty : eq f z) (tail : run (step a) w v t) =>
+          seed a w pa na empty (hl d k fuel a w v t tail ok))
+        (fun (nf : nz f) (build : run (extend a) w v t) =>
+          build P (fun (x : V) (b : S) (made : run (node six f a) w x b)
+            (guard : run (finish x) b v t) =>
+            guard P (reject x b) (fun (nx : nz x) (tail : run (step x) b v t) =>
+              join a w x b pa na nf (hn six f a w x b made nx) nx
+                (hl d k fuel x b v t tail ok))))))

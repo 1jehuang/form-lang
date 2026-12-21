@@ -1,0 +1,77 @@
+import BindWordClose
+
+# Fold the selected domain into either binding case.
+theorem dlLevelsStep : DLLevelsStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (h u p : V) (alloc : BPArity3 V S) (loop : BPArity2 V S) (bind : BPArity3 V S)
+    (nodes : DNNodeRun V S lit plus mul shr less get put h u p alloc)
+    (levels : DLLevelRun V S lit plus sat mul shr less get put h u p bind)
+    (body i : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let pi := lit bvFour;
+  let lam := lit bvFive;
+  let nz := fun (q : V) => BCDiff V q z;
+  let node := DNNode V S lit plus mul shr less get put h u p;
+  let dom := DLDomain V S lit plus sat mul shr less get put h u p;
+  let chain := DLLevels V S lit plus sat mul shr less get put h u p;
+  let goal := chain body i s v t;
+  let run := fun (r : BXCode V S) (b : S) => bxRun V S r b v t;
+  let cell := dlLevelsCell V S lit plus sat mul shr less get put h u p alloc loop bind;
+  fun (exec : run (cell body i) s) (ok : nz v) =>
+  # Each successful allocation rules out the zero return.
+  let guard := fun (tag l r : V) (k : V -> BXCode V S) =>
+    bpCall3 V S alloc tag l r (fun (x : V) =>
+      bxBranch V S (BCIdent V) x z (bxReturn V S z) (k x));
+  let j := plus i o;
+  let l := plus i (lit bvTwo);
+  let end := bind body i;
+  let high := less (lit bvSix) i;
+  let direct := fun (a : V) (r : S) (P : Prop) => node o i z s a r -> nz a -> high -> P;
+  let selector := fun (a : V) (r : S) (P : Prop) =>
+    forall (x y w d : V) (b c e f : S), node o i z s x b -> nz x -> BCNever high ->
+      node o j z b y c -> nz y -> node o l z c w e -> nz w ->
+      node pi y w e d f -> nz d -> node pi x d f a r -> nz a -> P;
+  let choose := fun (x : V) =>
+    bxBranch V S less (lit bvSix) i (end x)
+      (guard o j z (fun (y : V) => guard o l z
+        (fun (w : V) => guard pi y w (fun (d : V) => guard pi x d end))));
+  # Share the domain fold and the guarded allocation rule.
+  (fun (finish : forall (a : V) (r : S), dom i s a r -> run (end a) r -> goal)
+    (take : forall (tag l r : V) (k : V -> BXCode V S) (q : S),
+      (forall (x : V) (b : S), node tag l r q x b -> nz x -> run (k x) b -> goal) ->
+      run (guard tag l r k) q -> goal) =>
+  take o i z choose s (fun (x : V) (b : S) (hx : node o i z s x b) (nx : nz x)
+    (branch : run (choose x) b) => branch goal
+    (fun (hi : high) => finish x b (fun (P : Prop) (one : direct x b P)
+      (two : selector x b P) => one hx nx hi))
+    (fun (lo : BCNever high) =>
+      take o j z (fun (y : V) => guard o l z (fun (w : V) => guard pi y w (fun (d : V) => guard pi x d end))) b
+        (fun (y : V) (c : S) (hy : node o j z b y c) (ny : nz y) =>
+      take o l z (fun (w : V) => guard pi y w (fun (d : V) => guard pi x d end)) c
+        (fun (w : V) (e : S) (hw : node o l z c w e) (nw : nz w) =>
+      take pi y w (fun (d : V) => guard pi x d end) e (fun (d : V) (f : S) (hd : node pi y w e d f) (nd : nz d) =>
+      take pi x d end f (fun (a : V) (r : S) (ha : node pi x d f a r) (na : nz a) =>
+        finish a r (fun (P : Prop) (one : direct a r P) (two : selector a r P) =>
+          two x y w d b c e f hx nx lo hy ny hw nw hd nd ha na))))))) exec)
+    (fun (a : V) (r : S) (domain : dom i s a r) (call : run (bind body i a) r)
+    (D : V -> V -> S -> Prop)
+    (last : forall (x j : V) (q : S) (c y b : V) (w m k : S),
+      dom j q c w -> node lam c x w y m -> nz y -> BCIdent V (sat j o) z ->
+      node z o z m b k -> nz b -> node lam b y k v t -> D x j q)
+    (step : forall (x j : V) (q : S) (c y : V) (w m : S),
+      dom j q c w -> node lam c x w y m -> nz y -> nz (sat j o) ->
+      D y (sat j o) m -> D x j q) =>
+    levels body i a r v t call ok (D body i s)
+      (fun (y b : V) (m k : S) => last body i s a y b r m k domain)
+      (fun (y : V) (m : S) (n : node lam a body r y m) (ny : nz y)
+        (next : nz (sat i o)) (tail : chain y (sat i o) m v t) =>
+        step body i s a y r m domain n ny next (tail D last step)))
+    (fun (tag l r : V) (k : V -> BXCode V S) (q : S)
+    (go : forall (x : V) (b : S), node tag l r q x b -> nz x -> run (k x) b -> goal)
+    (ev : run (guard tag l r k) q) =>
+    ev goal (fun (x : V) (b : S) (made : bxRun V S (alloc tag l r) q x b)
+      (test : run (bxBranch V S (BCIdent V) x z (bxReturn V S z) (k x)) b) =>
+      test goal (fun (zero : BCIdent V x z) => bxZero V S v z t ok b goal)
+        (fun (nx : nz x) => go x b (nodes tag l r q x b made nx) nx)))

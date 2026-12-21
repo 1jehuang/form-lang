@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-150 `law` proofs, including properties of **those same definitions**.
+152 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1262,6 +1262,21 @@ or an assumption that every input parses. `test_source_walk` and
 `test_lexical_application` change implementation and plan together.
 `test_receipt_states` and `test_bound_input` change intermediate states,
 operands and the proof used to connect the receipt.
+
+The [Terms review](../scripts/kernel/machine/RecheckTerms.form) checks
+`dtClose dtProject : DDBound -> DTComplete`. [dtProject](../scripts/kernel/machine/BindTermProof.form)
+proves the simultaneous induction over the 41 term-reader entries.
+[dtEmbedded](../scripts/kernel/machine/BindTermReader.form) selects their
+actual bodies from the 131-entry table. [dtClose](../scripts/kernel/machine/BindTermReceipt.form)
+uses the very same ordered trace as `ddBound`. It replaces the token,
+name comparison, parameter, term and wrapping calls in every row,
+including expanded rows. Each replacement preserves the operands,
+returned word and both memory states. The term cases include nearest
+binder lookup, the earlier-global guard, lifting under binders, alias
+and local bindings, left-associated application, parameter groups,
+word-literal construction and interning. The induction is universal in
+the predicate closed under the [grammar](../scripts/kernel/machine/BindTermGrammar.form).
+`test_grammar` checks wrong operands in the derivation and its assembly.
 
 The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
 for indexing, memory and I/O. Its primitives are increment, zero and

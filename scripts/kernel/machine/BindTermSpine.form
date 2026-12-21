@@ -1,0 +1,95 @@
+import BindTermApplications
+
+theorem dtApplyStep : DTApplyStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shl shr : V -> V ->
+    V) (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (byte : S -> V
+    -> V -> V) (remain : V -> V -> V) (at_bqqCursor at_bqqSlots at_bqqCredit at_bqqDone at_bklNext
+    at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool : V) (R : V -> V -> V -> BXRel V S)
+    (p_bqqPeek : BPArity0 V S) (p_bqqAtom : BPArity4 V S) (p_bkNode : BPArity3 V S) (p_bqqApp_loop :
+    BPArity4 V S) (p_bqqApp_atom : BPArity5 V S)
+    (peekRun : DNPeekRun V S lit plus get at_bqqCursor p_bqqPeek)
+    (operand : DTOperandRun V S lit plus sat mul band shl shr less get put byte remain at_bqqCursor at_bqqSlots
+    at_bqqCredit at_bqqDone at_bklNext at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool R
+    p_bqqApp_atom)
+    (depth stack fuel f : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S ((dtApplyCell V S lit plus sat mul band shl shr less get put byte remain at_bqqCursor at_bqqSlots
+    at_bqqCredit at_bqqDone at_bklNext at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool R
+    p_bqqPeek p_bqqAtom p_bkNode p_bqqApp_loop p_bqqApp_atom) depth stack fuel f) s v t)
+    (nonzero : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let nz := fun (q : V) => BCDiff V q z;
+  let peek := DNPeek V S lit plus get at_bqqCursor;
+  let atom := DTAtom V S lit plus sat mul band shl shr less get put byte remain at_bqqCursor
+    at_bqqSlots at_bqqCredit at_bqqDone at_bklNext at_bkTable at_bklHeads at_bknHeads at_bknUsed
+    at_bknPool R;
+  let first := DTFirst V lit less;
+  let app := DNNode V S lit plus mul shr less get put at_bknHeads at_bknUsed at_bknPool (lit bvSix);
+  fun (D : V -> S -> Prop)
+    (stop : forall (g : V) (u : S) (tag : V) (m : S), peek u tag m -> BCNever (first tag) ->
+      nz g -> bxPost V S v t m g -> D g u)
+    (seed : forall (g : V) (u : S) (tag : V) (m : S) (a : V) (w : S), peek u tag m -> first tag ->
+      atom tag depth stack fuel m a w -> nz a -> BCIdent V g z -> D a w -> D g u)
+    (extend : forall (g : V) (u : S) (tag : V) (m : S) (a : V) (w : S) (x : V) (b : S),
+      peek u tag m -> first tag -> atom tag depth stack fuel m a w -> nz a -> nz g ->
+      app g a w x b -> nz x -> D x b -> D g u)
+  =>
+  let next := DTApply V S lit plus sat mul band shl shr less get put byte remain at_bqqCursor
+    at_bqqSlots at_bqqCredit at_bqqDone at_bklNext at_bkTable at_bklHeads at_bknHeads at_bknUsed
+    at_bknPool R depth stack fuel;
+  let goal := D f s;
+  run goal (fun (tag : V) (m : S) (read : bxRun V S p_bqqPeek s tag m) =>
+    let seen := peekRun s tag m read;
+    let arg := bxRun V S (p_bqqApp_atom depth stack fuel f tag) m v t;
+    let done := bxPost V S v t m f;
+    let ident := BCIdent V tag (lit bvOne);
+    let par := BCIdent V tag (lit bpOpenWord);
+    let word := BCIdent V tag (lit bpFourteenWord);
+    let low := less tag (lit bvEight);
+    let high := less (lit bpTwelveWord) tag;
+    let choice := fun (p a b : Prop) => forall (Q : Prop), (p -> a -> Q) -> (BCNever p -> b -> Q) -> Q;
+    let upper := choice high done arg;
+    let lower := choice low done upper;
+    let literal := choice word arg lower;
+    let opening := choice par arg literal;
+    # Fold the remaining spine into the same three continuations.
+    let consume := fun (start : first tag) (call : arg) =>
+      operand depth stack fuel f tag m v t call nonzero goal
+        (fun (a : V) (w : S) (at : atom tag depth stack fuel m a w) (na : nz a)
+          (empty : BCIdent V f z) (tail : next a w v t) =>
+          seed f s tag m a w seen start at na empty (tail D stop seed extend))
+        (fun (a : V) (w : S) (x : V) (b : S) (at : atom tag depth stack fuel m a w)
+          (na : nz a) (nf : nz f) (node : app f a w x b) (nx : nz x) (tail : next x b v t) =>
+          extend f s tag m a w x b seen start at na nf node nx (tail D stop seed extend));
+    let accept := fun (Q : Prop) => BCNever low -> BCNever high -> Q;
+    fun (test : choice ident arg opening) => test goal
+      (fun (e : ident) => consume (fun (Q : Prop) (i : ident -> Q) (o : par -> Q) (l : word -> Q) (r : accept Q) => i e))
+      (fun (ni : BCNever ident) (op : opening) => op goal
+        (fun (e : par) => consume (fun (Q : Prop) (i : ident -> Q) (o : par -> Q) (l : word -> Q) (r : accept Q) => o e))
+        (fun (no : BCNever par) (litTest : literal) => litTest goal
+          (fun (e : word) => consume (fun (Q : Prop) (i : ident -> Q) (o : par -> Q) (l : word -> Q) (r : accept Q) => l e))
+          (fun (nw : BCNever word) (lo : lower) =>
+            # Returning f transfers the nonzero result back to f.
+            let finish := fun (outside : forall (Q : Prop), accept Q) (post : done) =>
+              stop f s tag m seen
+                (fun (Q : Prop) (start : first tag) => start Q (ni Q) (no Q) (nw Q) (outside Q))
+                (post (nz f) (fun (st : BCIdent S m t) (eq : BCIdent V f v) =>
+                  fun (Q : Prop) (zero : BCIdent V f z) => nonzero Q
+                    (eq (fun (y : V) => BCIdent V y z) zero))) post;
+            lo goal
+              (fun (lt : low) => finish (fun (Q : Prop) (a : BCNever low) (b : BCNever high) => a Q lt))
+              (fun (nl : BCNever low) (hi : upper) => hi goal
+                (fun (gt : high) => finish (fun (Q : Prop) (a : BCNever low) (b : BCNever high) => b Q gt))
+                (fun (nh : BCNever high) => consume (fun (Q : Prop) (i : ident -> Q) (o : par -> Q)
+                  (l : word -> Q) (r : accept Q) => r nl nh)))))))
+
+theorem dtAppStep : DTAppStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shl shr : V -> V ->
+    V) (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (byte : S -> V
+    -> V -> V) (remain : V -> V -> V) (at_bqqCursor at_bqqSlots at_bqqCredit at_bqqDone at_bklNext
+    at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool : V) (R : V -> V -> V -> BXRel V S)
+    (p_bqqPeek : BPArity0 V S) (p_bqqAtom : BPArity4 V S) (p_bkNode : BPArity3 V S) (p_bqqApp_loop :
+    BPArity4 V S) (p_bqqApp_atom : BPArity5 V S)
+    (loop : DTApplyRun V S lit plus sat mul band shl shr less get put byte remain at_bqqCursor at_bqqSlots
+    at_bqqCredit at_bqqDone at_bklNext at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool R
+    p_bqqApp_loop)
+    (depth stack fuel : V) => loop depth stack fuel (lit bvZero)

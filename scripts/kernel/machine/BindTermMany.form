@@ -1,0 +1,85 @@
+import BindTermParameters
+
+# The first name is mandatory.
+theorem dtGroupStep : DTGroupStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (cur dom slots credit heads used pool : V) (R : V -> V -> V -> BXRel V S)
+    (take : BPArity1 V S) (termOp : BPArity3 V S) (lift bind names : BPArity4 V S)
+    (loop : BPArity6 V S) (read : DNTakeRun V S lit plus get put cur take)
+    (more : DTNamesRun V S lit plus sat mul shr less get put cur dom slots credit heads used pool R names)
+    (d k fuel : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dtGroupCell V S lit plus sat mul shr less get put cur dom slots credit heads used pool R
+      take termOp lift bind names loop d k fuel) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let hit := DTHit V S lit plus get put cur;
+  let out := fun (op : BXCode V S) (u : S) => bxRun V S op u v t;
+  let guard := fun (x : V) (u : S) (A : Prop) => forall (Q : Prop),
+    (BCIdent V x z -> bxPost V S v t u z -> Q) -> (BCDiff V x z -> A -> Q) -> Q;
+  let bad := fun (x : V) (u : S) (Q : Prop) (e : BCIdent V x z) => bxZero V S v z t nz u Q;
+  let rest := DTNames V S lit plus sat mul shr less get put cur dom slots credit heads used pool R d k fuel;
+  fun (P : Prop) (pack : forall (p : V) (u : S), hit one s p u -> rest p u v t -> P) =>
+  run P (fun (p : V) (u : S) (r : bxRun V S (take one) s p u)
+    (g : guard p u (out (names d k fuel p) u)) =>
+    g P (bad p u P) (fun (ok : BCDiff V p z) (h : out (names d k fuel p) u) =>
+      pack p u (fun (Q : Prop) (f : DNTake V S lit plus get put cur one s p u ->
+        BCDiff V p z -> Q) => f (read one s p u r) ok) (more d k fuel p u v t h nz)))
+
+# A miss starts the shared domain. Only a hit advances the name recursion.
+theorem dtNamesStep : DTNamesStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (cur dom slots credit heads used pool : V) (R : V -> V -> V -> BXRel V S)
+    (take : BPArity1 V S) (termOp : BPArity3 V S) (lift bind names : BPArity4 V S)
+    (loop : BPArity6 V S) (read : DNTakeRun V S lit plus get put cur take)
+    (parse : DTTermRun V S lit R termOp)
+    (more : DTNamesRun V S lit plus sat mul shr less get put cur dom slots credit heads used pool R names)
+    (raise : DTRaisedRun V S lit plus sat mul shr less get put dom slots credit heads used pool loop)
+    (d k fuel first : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dtNamesCell V S lit plus sat mul shr less get put cur dom slots credit heads used pool R
+      take termOp lift bind names loop d k fuel first) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let hit := DTHit V S lit plus get put cur;
+  let out := fun (op : BXCode V S) (u : S) => bxRun V S op u v t;
+  let guard := fun (x : V) (u : S) (A : Prop) => forall (Q : Prop),
+    (BCIdent V x z -> bxPost V S v t u z -> Q) -> (BCDiff V x z -> A -> Q) -> Q;
+  let bad := fun (x : V) (u : S) (Q : Prop) (e : BCIdent V x z) => bxZero V S v z t nz u Q;
+  let col := lit bvColon;
+  let end := lit bpCloseWord;
+  let token := DNTake V S lit plus get put cur;
+  let found := fun (kind : V) (u : S) (x : V) (w : S) (r : bxRun V S (take kind) u x w)
+    (ok : BCDiff V x z) (Q : Prop) (f : token kind u x w -> BCDiff V x z -> Q) =>
+    f (read kind u x w r) ok;
+  let call := fun (op : BXCode V S) (u : S) (next : V -> S -> Prop) => forall (Q : Prop),
+    (forall (x : V) (w : S), bxRun V S op u x w -> guard x w (next x w) -> Q) -> Q;
+  let finish := fun (p x y : V) => out (loop d k first p x z);
+  let close := fun (p x : V) (c : S) => call (take end) c (finish p x);
+  let domain := fun (p : V) (b : S) => call (termOp d k fuel) b (close p);
+  let colon := fun (a : S) => call (take col) a domain;
+  let again := out (names d k fuel first);
+  let raised := DTRaised V S lit plus sat mul shr less get put dom slots credit heads used pool d k first;
+  fun (D : S -> Prop)
+    (step : forall (u : S) (p : V) (m : S), hit one u p m -> D m -> D u)
+    (done : forall (u a b c w : S) (p x y : V), DTMiss V S lit plus get put cur one u a ->
+      hit col a p b -> R d k fuel b x c -> BCDiff V x z -> hit end c y w ->
+      raised p x z w v t -> D u) =>
+  let P := D s;
+  run P (fun (q : V) (a : S) (r : bxRun V S (take one) s q a)
+    (split : forall (Q : Prop), (BCIdent V q z -> colon a -> Q) ->
+      (BCDiff V q z -> again a -> Q) -> Q) =>
+    split P (fun (miss : BCIdent V q z) (h : colon a) =>
+      h P (fun (p : V) (b : S) (rp : bxRun V S (take col) a p b) (gp : guard p b (domain p b)) =>
+      gp P (bad p b P) (fun (np : BCDiff V p z) (j : domain p b) =>
+      j P (fun (x : V) (c : S) (rx : bxRun V S (termOp d k fuel) b x c) (gx : guard x c (close p x c)) =>
+      gx P (bad x c P) (fun (nx : BCDiff V x z) (l : close p x c) =>
+      l P (fun (y : V) (w : S) (ry : bxRun V S (take end) c y w) (gy : guard y w (finish p x y w)) =>
+      gy P (bad y w P) (fun (ny : BCDiff V y z) (tail : finish p x y w) =>
+        done s a b c w p x y
+          (fun (Q : Prop) (f : forall (i : V), token one s i a -> BCIdent V i z -> Q) =>
+            f q (read one s q a r) miss)
+          (found col a p b rp np) (parse d k fuel b x c rx nx) nx (found end c y w ry ny)
+          (raise d k first p x z w v t tail nz))))))))
+    (fun (ok : BCDiff V q z) (h : again a) =>
+      step s q a (found one s q a r ok) (more d k fuel first a v t h nz D step done)))

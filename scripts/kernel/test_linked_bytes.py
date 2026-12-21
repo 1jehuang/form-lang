@@ -464,6 +464,27 @@ class LinkedBytes(unittest.TestCase):
                   ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
                   ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
 
+    def test_grammar(self):
+        # Every term subcall must belong to this run, with the actual
+        # operands and returned state. Require the named type error.
+        self.check_mutations([
+            ('BindTermProof', 'BindTermProof', 'dlTreeStep dlCloseStep',
+             'dlTreeStep dlLevelStep', 'dtProject'),
+            ('BindTermReceipt', 'BindTermReceipt', 'okParams okTerm okWrap opened',
+             'okTerm okParams okWrap opened', 'dtClose'),
+            ('BindReadScan', 'BindReadScan', 'ih tag a b slot head head s',
+             'ih tag b a slot head head s', 'dnNodeStep'),
+            ('BindReadNearest', 'BindReadNearest', 'shift (item w) z (gap w)',
+             'shift (item w) z z', 'dsNearestStep'),
+            ('BindTermGiven', 'BindTermGiven', 'make (lit bvSix) fn value w',
+             'make (lit bvSix) fn body w', 'dtLocalStep'),
+            ('BindWordBranches', 'BindWordBranches', 'trees high m2', 'trees low m2', 'dlTreeStep'),
+            ('BindTermScope', 'BindTermScope', 'hw tag stack', 'hw tag depth', 'dtLambdaStep'),
+            ('BindTermArgument', 'BindTermArgument', 'hn six f a w', 'hn six a f w', 'dtOperandStep'),
+            ('BindTermInputs', 'BindTermInputs', 'okWrap a b c d s v t run',
+             'okWrap a c b d s v t run', 'dtInputs'),
+        ])
+
     def test_bound_input(self):
         # Preserve the endpoints of the file call, both lexers, and the
         # declarations (including the closure tag of a definition body).
@@ -893,9 +914,16 @@ class LinkedBytes(unittest.TestCase):
                 self.assertEqual(types.split(' -> ')[-1], 'DDBound')
                 bound = (CHECK.parent / 'BindRecognized.form').read_text()
                 self.assertIn('theorem ddBound : DDBound := ddConnect ddSerial', bound.splitlines())
+            if key == 'Terms':
+                self.assertIn('import BindTermChecked', text)
+                self.assertEqual(names.split()[-3:], ['dtProject', 'dtClose', 'dtParse'])
+                self.assertEqual(types.split(' -> ')[-3:], ['DTProject', 'DTClause', 'DTParse'])
+                grammar = (CHECK.parent / 'BindTermChecked.form').read_text()
+                self.assertIn('theorem dtParse : DTParse := dtClose dtProject', grammar.splitlines())
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
         self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
-                                      ('boCompose', 'BOClause'), ('ddBound', 'DDBound')])
+                                      ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
+                                      ('dtParse', 'DTParse')])
 
     def test_all_loads(self):
         self.check_mutations([

@@ -1,0 +1,50 @@
+import BindTermLambdas
+
+# A successful return excludes every zero exit in the lambda plan.
+theorem dtLambdaStep : DTLambdaStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (cur dom slots credit heads used pool : V) (R : V -> V -> V -> BXRel V S)
+    (pparams : BPArity3 V S) (ptake : BPArity1 V S) (pterm : BPArity3 V S) (pwrap : BPArity4 V S)
+    (hp : DTParamsRun V S lit plus sat mul shr less get put cur dom slots credit heads used pool R pparams)
+    (hk : DNTakeRun V S lit plus get put cur ptake) (hr : DTTermRun V S lit R pterm)
+    (hw : DNWrapRun V S lit plus sat mul shr less get put dom heads used pool pwrap)
+    (tag delim depth stack fuel : V) (s : S) (v : V) (t : S)
+    (prun : bxRun V S (dtLambdaCell V S lit plus sat mul shr less get put cur dom slots credit
+      heads used pool R pparams ptake pterm pwrap tag delim depth stack fuel) s v t)
+    (nv : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let nz := fun (x : V) => BCDiff V x z;
+  let top := fun (n : V) => sat n (lit bvOne);
+  let level := fun (n : V) => plus depth (sat (top n) stack);
+  let post := bxPost V S v t;
+  let pguard := fun (x y : V) => bxBranch V S (BCIdent V) x y (bxReturn V S z);
+  let finish := fun (n body : V) => bpCall4 V S pwrap tag stack (top n) body (bxReturn V S);
+  let pparse := fun (n : V) => bpCall3 V S pterm (level n) (top n) fuel
+    (fun (body : V) => pguard body z (finish n body));
+  let consume := fun (n : V) => bpCall1 V S ptake delim (fun (ok : V) => pguard ok z (pparse n));
+  let extend := fun (n : V) => pguard (top n) stack (consume n);
+  fun (P : Prop) (k : forall (n ok body : V) (a b c : S),
+    DTParams V S lit plus sat mul shr less get put cur dom slots credit heads used pool R depth stack fuel s n a ->
+    nz n -> BCDiff V (top n) stack -> DTHit V S lit plus get put cur delim a ok b ->
+    R (level n) (top n) fuel b body c -> nz body ->
+    DNWrap V S lit plus sat mul shr less get put dom heads used pool tag stack (top n) body c v t -> P) =>
+  let reject := fun (x y : V) (u : S) (eq : BCIdent V x y) => bxZero V S v z t nv u P;
+  prun P (fun (n : V) (a : S) (rp : bxRun V S (pparams depth stack fuel) s n a)
+    (gn : pguard n z (extend n) a post) =>
+  gn P (reject n z a) (fun (nn : nz n) (ge : extend n a post) =>
+  ge P (reject (top n) stack a) (fun (ne : BCDiff V (top n) stack) (rk : consume n a post) =>
+  rk P (fun (ok : V) (b : S) (rt : bxRun V S (ptake delim) a ok b) (go : pguard ok z (pparse n) b post) =>
+  go P (reject ok z b) (fun (no : nz ok) (rr : pparse n b post) =>
+  rr P (fun (body : V) (c : S) (rb : bxRun V S (pterm (level n) (top n) fuel) b body c)
+    (gb : pguard body z (finish n body) c post) =>
+  gb P (reject body z c) (fun (nb : nz body) (rw : finish n body c post) =>
+  let wrapped := bxRun V S (pwrap tag stack (top n) body) c;
+  rw P (fun (x : V) (u : S) (rx : wrapped x u) (returned : post u x) =>
+  returned P (fun (es : BCIdent S u t) (ev : BCIdent V x v) =>
+    k n ok body a b c (hp depth stack fuel s n a rp nn) nn ne
+      (fun (Q : Prop) (hit : DNTake V S lit plus get put cur delim a ok b -> nz ok -> Q) =>
+        hit (hk delim a ok b rt) no)
+      (hr (level n) (top n) fuel b body c rb nb) nb
+      (hw tag stack (top n) body c v t
+        (es (wrapped v) (ev (fun (y : V) => wrapped y u) rx)) nv))))))))))

@@ -1,0 +1,93 @@
+import BindWordTree
+import BindTailCalls
+
+# A zero reply returns immediately. A nonzero reply continues at its own state.
+def dlCutGuard (V S : Type1) (v : V) (t : S) (z q : V) (u : S) (next : Prop) : Prop :=
+  forall (P : Prop), (BCIdent V q z -> bxPost V S v t u z -> P) ->
+    (BCDiff V q z -> next -> P) -> P
+
+def dlCutStep (V S : Type1) (v : V) (t : S) (z : V) (op : BXCode V S)
+    (u : S) (k : V -> S -> Prop) : Prop :=
+  forall (P : Prop), (forall (q : V) (w : S), bxRun V S op u q w ->
+    dlCutGuard V S v t z q w (k q w) -> P) -> P
+
+def dlCutTail (V S : Type1) (v : V) (t : S) (op : BXCode V S) (u : S) : Prop :=
+  bxRun V S (bxUse V S (bxRun V S op) (bxReturn V S)) u v t
+
+# Interpret both recursive replies in the same tree algebra.
+theorem dlTreeStep : DLTreeStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (at_bknHeads
+    at_bknUsed at_bknPool : V) (p_bkNode : BPArity3 V S) (p_bqlTree : BPArity4 V S)
+    (nodes : DNNodeRun V S lit plus mul shr less get put at_bknHeads at_bknUsed at_bknPool p_bkNode)
+    (trees : DLTreeRun V S lit plus sat mul band shr less get put at_bknHeads at_bknUsed at_bknPool p_bqlTree)
+    (value mask half index : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dlTreeCell V S lit plus sat mul band shr less get put at_bknHeads at_bknUsed
+      at_bknPool p_bkNode p_bqlTree value mask half index) s v t) (success : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let app := lit bvSix;
+  let node := DNNode V S lit plus mul shr less get put at_bknHeads at_bknUsed at_bknPool;
+  let nz := fun (q : V) => BCDiff V q z;
+  fun (D : V -> V -> V -> V -> BXRel V S)
+    (leaf : forall (x m h i : V) (u : S) (y : V) (w : S),
+      BCIdent V x z -> node o o z u y w -> D x m h i u y w)
+    (full : forall (x m h i : V) (u : S) (y : V) (w : S),
+      nz x -> BCIdent V x m -> node o (lit bvTwo) z u y w -> D x m h i u y w)
+    (fork : forall (x m h i : V) (u : S) (y : V) (w : S)
+        (sel lo pair hi : V) (a b c e : S),
+      nz x -> BCDiff V x m ->
+      node o i z u sel a -> nz sel ->
+      D (band x (shr m h)) (shr m h) (shr h o) (sat i o) a lo b -> nz lo ->
+      node app sel lo b pair c -> nz pair ->
+      D (shr x h) (shr m h) (shr h o) (sat i o) c hi e -> nz hi ->
+      node app pair hi e y w -> D x m h i u y w) =>
+  let goal := D value mask half index s v t;
+  let m2 := shr mask half;
+  let h2 := shr half o;
+  let i2 := sat index o;
+  let low := band value m2;
+  let high := shr value half;
+  let rel := bxRun V S;
+  let tail := dlCutTail V S v t;
+  let finish := fun (p q : V) => tail (p_bkNode app p q);
+  let guard := dlCutGuard V S v t z;
+  let step := dlCutStep V S v t z;
+  let right := fun (p : V) (u : S) => step (p_bqlTree high m2 h2 i2) u (finish p);
+  let join := fun (q r : V) (u : S) => step (p_bkNode app q r) u right;
+  let left := fun (q : V) (u : S) => step (p_bqlTree low m2 h2 i2) u (join q);
+  let split := step (p_bkNode o index z) s left;
+  let constant := fun (q : V) => tail (p_bkNode o q z) s;
+  run goal
+    (fun (zero : BCIdent V value z) (r : constant o) =>
+      leaf value mask half index s v t zero
+        (nodes o o z s v t (dnTail V S (p_bkNode o o z) s v t r) success))
+    (fun (nonzero : nz value) (rest : forall (P : Prop),
+        (BCIdent V value mask -> constant (lit bvTwo) -> P) -> (BCDiff V value mask -> split -> P) -> P) =>
+      rest goal
+        (fun (same : BCIdent V value mask) (r : constant (lit bvTwo)) =>
+          full value mask half index s v t nonzero same
+            (nodes o (lit bvTwo) z s v t (dnTail V S (p_bkNode o (lit bvTwo) z) s v t r) success))
+        (fun (diff : BCDiff V value mask) (start : split) =>
+          start goal (fun (sel : V) (a : S) (rsel : rel (p_bkNode o index z) s sel a)
+              (gsel : guard sel a (left sel a)) =>
+          gsel goal (fun (eq : BCIdent V sel z) => bxZero V S v z t success a goal)
+            (fun (nsel : nz sel) (aftersel : left sel a) =>
+          aftersel goal (fun (lo : V) (b : S) (rlo : rel (p_bqlTree low m2 h2 i2) a lo b)
+              (glo : guard lo b (join sel lo b)) =>
+          glo goal (fun (eq : BCIdent V lo z) => bxZero V S v z t success b goal)
+            (fun (nlo : nz lo) (afterlo : join sel lo b) =>
+          afterlo goal (fun (pair : V) (c : S) (rpair : rel (p_bkNode app sel lo) b pair c)
+              (gpair : guard pair c (right pair c)) =>
+          gpair goal (fun (eq : BCIdent V pair z) => bxZero V S v z t success c goal)
+            (fun (npair : nz pair) (afterpair : right pair c) =>
+          afterpair goal (fun (hi : V) (e : S) (rhi : rel (p_bqlTree high m2 h2 i2) c hi e)
+              (ghi : guard hi e (finish pair hi e)) =>
+          ghi goal (fun (eq : BCIdent V hi z) => bxZero V S v z t success e goal)
+            (fun (nhi : nz hi) (afterhi : finish pair hi e) =>
+          fork value mask half index s v t sel lo pair hi a b c e nonzero diff
+            (nodes o index z s sel a rsel nsel) nsel
+            (trees low m2 h2 i2 a lo b rlo nlo D leaf full fork) nlo
+            (nodes app sel lo b pair c rpair npair) npair
+            (trees high m2 h2 i2 c hi e rhi nhi D leaf full fork) nhi
+            (nodes app pair hi e v t (dnTail V S (p_bkNode app pair hi) e v t afterhi) success)))))))))))
