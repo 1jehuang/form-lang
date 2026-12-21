@@ -1,0 +1,39 @@
+import NativePassSel
+import FrontMachine
+
+# Port of FormLang/Stage2/NativePassProof.lean, part 2: exact memory image,
+# its frame and layout, the terminal entry, traversal and the pass run.
+# Generic in the layout constants (Lean finishAt/wrapAt are generic too).
+# Lean At/assemble on records are fmAt/kaAsm. Lean (C.map rvLen).sum is nprSum C.
+
+def nprSum : IList -> Nat := ilistRec (fun (l : IList) => Nat) zero (fun (i : Instr) (t : IList) (r : Nat) => add (rvLen i) r)
+def nprEcallW : Nat := ncHex (cons three (cons seven nil))
+# Lean image: exact memory transformation, including terminal table entry and ECALL.
+def image : IList -> Heap -> Nat -> Nat -> Heap := ilistRec (fun (l : IList) => Heap -> Nat -> Nat -> Heap)
+  (fun (m : Heap) (x p : Nat) => upd (upd m x p) p nprEcallW)
+  (fun (i : Instr) (t : IList) (r : Heap -> Nat -> Nat -> Heap) (m : Heap) (x p : Nat) => r (nppPut m x p i) (succ x) (add p (rvLen i)))
+
+# Lean image_frame. a < x or x + |C| < a is nrFr a x (succ |C|); likewise for p.
+def nprIF : IList -> Prop := fun (C : IList) => forall (m : Heap) (x p a : Nat),
+  nrFr a x (succ (ilen C)) -> nrFr a p (succ (nprSum C)) -> Eq Nat (image C m x p a) (m a)
+theorem npr_fr_p (a p r S : Nat) (h : nrFr a p (succ (add r S))) : nrFr a (add p r) (succ S) :=
+  h (nrFr a (add p r) (succ S))
+    (fun (l : Lt a p) => @or_inl (Lt a (add p r)) (Le (add (add p r) (succ S)) a) (le_trans (succ a) p (add p r) l (le_add_r p r)))
+    (fun (g : Le (add p (succ (add r S))) a) => @or_inr (Lt a (add p r)) (Le (add (add p r) (succ S)) a)
+      (rw_le (succ (add p (add r S))) a (succ (add (add p r) S)) a
+        (@eq_congr Nat Nat (add p (add r S)) (add (add p r) S) succ (@eq_symm Nat (add (add p r) S) (add p (add r S)) (add_assoc p r S))) (eq_refl a) g))
+theorem npr_fr_w (a p r S W : Nat) (hw : Le W r) (h : nrFr a p (succ (add r S))) : nrFr a p W :=
+  h (nrFr a p W) (fun (l : Lt a p) => @or_inl (Lt a p) (Le (add p W) a) l)
+    (fun (g : Le (add p (succ (add r S))) a) => @or_inr (Lt a p) (Le (add p W) a)
+      (le_trans (add p W) (add p (succ (add r S))) a (add_le_add_l W (succ (add r S)) p (le_step W (add r S) (le_trans W r (add r S) hw (le_add_r r S)))) g))
+theorem npr_if_nil : nprIF inil :=
+  fun (m : Heap) (x p a : Nat) (hx : nrFr a x (succ zero)) (hp : nrFr a p (succ zero)) =>
+    @eq_trans Nat (upd (upd m x p) p nprEcallW a) (upd m x p a) (m a) (nr_upd_miss (upd m x p) p nprEcallW a (nr_fr_ne a p zero hp)) (nr_upd_miss m x p a (nr_fr_ne a x zero hx))
+theorem npr_if_cons (i : Instr) (t : IList) (ih : nprIF t) : nprIF (icons i t) :=
+  fun (m : Heap) (x p a : Nat) (hx : nrFr a x (succ (succ (ilen t)))) (hp : nrFr a p (succ (add (rvLen i) (nprSum t)))) =>
+    @eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) a) (nppPut m x p i a) (m a)
+      (ih (nppPut m x p i) (succ x) (add p (rvLen i)) a (nr_fr_step a x (succ (ilen t)) hx) (npr_fr_p a p (rvLen i) (nprSum t) hp))
+      (@eq_trans Nat (writeWords (upd m x p) p (nppEmitted i) a) (upd m x p a) (m a)
+        (writeWords_frame (upd m x p) p (nppEmitted i) a (npr_fr_w a p (rvLen i) (nprSum t) (nrWLen (nppEmitted i)) (emitted_le i) hp))
+        (nr_upd_miss m x p a (nr_fr_ne a x (succ (ilen t)) hx)))
+theorem image_frame : forall (C : IList), nprIF C := ilistInd nprIF npr_if_nil npr_if_cons
