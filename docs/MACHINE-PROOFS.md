@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-131 `law` proofs, including properties of **those same definitions**.
+135 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -945,22 +945,37 @@ and preservation of live ticket fields by unrelated operations.
 the same receipt with the frame operation fixed to `bvInspect`. It derives
 scope and typing at **every** declaration index. The publication and
 receipt proofs exceed the single-frame limit together. To connect them,
-the binder constructs and checks one more theorem after draining the
-queue, before reporting success:
+the binder builds two applications after draining the queue. Both
+must check before it can report success:
 
     bgCompose byChecks bvCollected : BGComplete
+    boCompose (bgCompose byChecks bvCollected) boReport : BOEndToEnd
 
 [bgCompose](../scripts/kernel/machine/BindComplete.form)
 transfers the receipt result to the saved source in each of the 17 review
 lines and to earlier explicit jobs under the scheduling conditions above.
-The [application gate](../scripts/kernel/machine/BindFinal.form) retains
-exact, once-only references from three checked frames. It requires the
-ordered domains of `BGComposition` to be the types of the two producers,
-the conclusion to be `BGComplete`, and `bvCheck` to accept the constructed
-application. [bgLinked](../scripts/kernel/machine/BindJoined.form) connects
-the actual nodes in trial memory to the typing judgment. A log, three
-unrelated successful checks or a theorem with another conclusion cannot
-replace that application.
+The [first application](../scripts/kernel/machine/BindFinal.form) uses
+references from the Gate, Journal and Source reviews. It checks the two
+domains of `BGComposition` in order and the conclusion `BGComplete`.
+`bgApply` now returns the actual checked term, **not** the truth value
+of `bvCheck`. The [second application](../scripts/kernel/machine/BindConclude.form)
+uses that term as its first argument. The second argument is `boReport`
+from the Cursor review. The binder checks the exact second signature
+`BGComplete -> BOReport -> BOEndToEnd`, then constructs and checks the
+application. Neither a nonzero status nor independently checked proofs
+of different statements can replace either argument.
+
+[boLinked](../scripts/kernel/machine/BindJoined.form) proves the
+[two derivations](../scripts/kernel/machine/BindJoinResult.form) about
+the actual constructed nodes, with the **same proof address** passed
+from the first inference into the second. Both spines remain observable
+in trials that preserve the live fields. [boCompose](../scripts/kernel/machine/BindPackage.form)
+keeps the general theorem and specializes it to the
+[publication path](../scripts/kernel/machine/BindPosition.form).
+[boPosition](../scripts/kernel/machine/BindPositioned.form) uses the
+same parent word view at offset zero, unsigned order, execution and
+receipts. The review, inference and resumed writer cannot select
+independent success runs.
 
 [bhClosed](../scripts/kernel/machine/BindVaultClosed.form) also derives
 where **each of the five words came from**: the two arguments, function,
@@ -1029,11 +1044,20 @@ same nonzero call that let the writer run. `test_report_application`
 changes the history origin, image and proof applications and requires
 type errors, not just parser or resource-limit failures.
 
-`test_joint_conclusion` adds a definitionally equal wrapper around the
-conclusion. The individual proofs still type-check, but the binder rejects
-the changed signature. `test_joint_implementation` also changes the
-implementation and its corresponding plan together and requires rejection
-by the enclosing Form laws.
+The [Source review](../scripts/kernel/machine/RecheckSource.form) checks
+`boCompose` at `BOClause`. The [capture proof](../scripts/kernel/machine/BindOuterCheck.form)
+follows the branch for the exact Cursor filename or the Source role,
+checks the corresponding last reference and orders the four additional
+saves (report, function, signature and conclusion). The first five slots
+are the subject of the lifetime induction above.
+
+`test_joint_conclusion` and `test_complete_conclusion` each add a
+definitionally equal wrapper around a conclusion. The individual proofs
+still type-check, but the binder rejects the changed signature.
+`test_joint_implementation` and `test_complete_application` also change
+the implementation and its corresponding plan together. They require
+rejection by the enclosing Form laws, including when the first check
+returns its success flag instead of the proof.
 
 ### From a frame to typed source declarations
 

@@ -1,4 +1,5 @@
 import BindJoinShape
+import BindOuterHeap
 import BindTrial
 import BindCalculus
 
@@ -14,9 +15,11 @@ def bgFinishRun (V : Type1) (lit : W64 -> V) (heap : V -> V) (plus sat : V -> V 
   let thm := bgTypeRun V lit plus load;
   let body := bgBodyRun V lit plus load;
   let check := VRCheck V lit load plus sat less keep;
+  let apply := fun (f a b g : V) => bgObserved V (bgApplyRun V lit plus make check f a b g);
+  let outer := fun (f a b c g : V) => bgObserved V (boShapeRun V lit plus thm body make f a b c g);
   bgEndRun V lit plus load
     (fun (f a b c g : V) => bgObserved V (bgShapeRun V lit plus thm body make f a b c g))
-    (fun (f a b g : V) => bgObserved V (bgApplyRun V lit plus make check f a b g)) book
+    (fun (f a b g : V) => bgObserved V (boRequireRun V lit plus load apply outer book f a b g)) book
 
 # Type validity and the entire application spine must coexist in the
 # same trial image. A pair of unrelated valid premises cannot suffice.
@@ -37,3 +40,45 @@ def BGLinked : Prop := forall (V : Type1) (lit : W64 -> V) (heap : V -> V) (plus
   let g := load book (lit bgGoalWord);
   bgFinishRun V lit heap plus sat less keep book (fun (v : V) => BCDiff V v (lit bvZero)) ->
     BGTyped V lit load plus sat less keep f a b c g
+
+# One inferred declaration. Its three nodes are readable both in its
+# own trial and in every trial preserving the same live locations.
+def BOPiece (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (f a b goal proof : V) : Prop :=
+  forall (P : Prop), (forall (part decl : V) (m : V -> V -> V),
+    BVExtends V lit load keep decl m -> BVValid V lit m plus sat less decl ->
+    (forall (d : V) (u : V -> V -> V), BVExtends V lit load keep d u -> forall (Q : Prop),
+      (BVNode V lit u (lit bvSix) f a part -> BVNode V lit u (lit bvSix) part b proof ->
+        BVNode V lit u (lit bvEight) goal proof decl -> Q) -> Q) -> P) -> P
+
+def BOBuild : Prop := forall (V : Type1) (lit : W64 -> V) (heap : V -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (f a b g proof : V),
+  let load := fun (q i : V) => heap (plus q i);
+  let make := BGMake V lit heap plus sat less keep;
+  let check := VRCheck V lit load plus sat less keep;
+  bgObserved V (bgApplyRun V lit plus make check f a b g) proof -> BCDiff V proof (lit bvZero) ->
+    BOPiece V lit load plus sat less keep f a b g proof
+
+# The very same first result is the argument of the second inference.
+# The first conclusion, and not just some proposition, is its domain.
+def BOPair (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (book : V) : Prop :=
+  let a := load book (lit bvZero);
+  let b := load book (lit bvEight);
+  let f := load book (lit bvSixteen);
+  let c := load book (lit bgClauseWord);
+  let g := load book (lit bgGoalWord);
+  let report := load book (lit bpOpenWord);
+  let producer := load book (lit bpDigitWord);
+  let clause := load book (lit boRightWord);
+  let target := load book (lit boEndWord);
+  forall (P : Prop), (forall (proof result : V),
+    BGMarked V lit load f a b c g -> BOMarked V lit load producer g report clause target ->
+    BOPiece V lit load plus sat less keep f a b g proof ->
+    BOPiece V lit load plus sat less keep producer proof report target result -> P) -> P
+
+def BOLinked : Prop := forall (V : Type1) (lit : W64 -> V) (heap : V -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (book : V),
+  let load := fun (q i : V) => heap (plus q i);
+  bgFinishRun V lit heap plus sat less keep book (fun (v : V) => BCDiff V v (lit bvZero)) ->
+    BOPair V lit load plus sat less keep book

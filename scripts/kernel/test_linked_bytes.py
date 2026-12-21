@@ -336,8 +336,26 @@ class LinkedBytes(unittest.TestCase):
 
         challenge('vrTransferLaw',
                   ('BindReplay', 'bvJudge decl 16384', 'bvJudge decl 16385'),
-                  ('BindReplayFlow', 'use_bvJudge in_decl (lit 0x4000)',
+                  ('BindReplayFlow', 'use_bvJudge in_decl (lit bvRetryLimit)',
                    'use_bvJudge in_decl (lit 0x4001)'))
+
+    def test_complete_application(self):
+        # Re-pin the implementation alone, and then the implementation
+        # and its plan together. The second check must use the first
+        # proof as an operand, not a flag or another accepted theorem.
+        challenge = self.admitted_binder(self.proof_order('BindConclude'), [
+            'ArchFlow_boRemember', 'ArchFlow_boRequire', 'ArchFlow_boShape',
+            'ArchLaw_boStored', 'ArchLaw_boLinked'])
+        wrong = ('BindConclude', 'bgApply producer proof report target',
+                 'bgApply producer report report target')
+        challenge('ArchFlow_boRequire', wrong)
+        challenge('boRequireLaw', wrong, ('BindConcludeFlow', 'use_bgApply v_producer4 v_proof0',
+                                          'use_bgApply v_producer4 v_report3'))
+        challenge('boShapeLaw', ('BindConclude', 'bkNode 4 prior right', 'bkNode 4 report right'),
+                  ('BindConcludeFlow', 'use_bkNode (lit bvFour) in_prior', 'use_bkNode (lit bvFour) in_report'))
+        challenge('boStartLaw', ('BindConclude', 'bgKeep 56 name 7', 'bgKeep 64 name 7'),
+                  ('BindRememberFlow', 'use_bgKeep (lit boRightWord)', 'use_bgKeep (lit boEndWord)'))
+        challenge('boLinkedRule', ('BindJoinRule', 'show producer proof report', 'show producer a report'))
 
     def test_joint_implementation(self):
         # The result must be the closed application of the three actual
@@ -345,11 +363,13 @@ class LinkedBytes(unittest.TestCase):
         challenge = self.admitted_binder(self.proof_order('BindFinal'), [
             'ArchFlow_bgShape', 'ArchFlow_bgApply', 'ArchFlow_bgFinish',
             'ArchLaw_bgRecord', 'ArchLaw_bgRetain', 'ArchLaw_bgApplyLaw',
-            'ArchLaw_bgShapeLaw', 'ArchLaw_bgEndLaw'])
+            'ArchLaw_bgShapeLaw', 'ArchLaw_bgEndLaw', 'ArchLaw_boYield'])
         wrong = ('BindFinal', 'bkNode 6 partial second', 'bkNode 6 partial first')
         challenge('ArchFlow_bgApply', wrong)
-        challenge('bgApplyLaw', wrong,
+        challenge('boYield', wrong,
                   ('BindFinalFlow', 'v_partial0 in_second', 'v_partial0 in_first'))
+        challenge('boYield', ('BindFinal', 'return proof', 'return ok'),
+                  ('BindFinalFlow', 'ret v_proof2', 'ret v_ok6'))
         challenge('bgShapeLaw', ('BindFinal', 'bkThm second', 'bkThm first'),
                   ('BindFinalFlow', 'use_bkThm in_second', 'use_bkThm in_first'))
         challenge('bgEndLaw', ('BindFinal', 'goal = load64 slot 32', 'goal = load64 slot 24'),
@@ -359,8 +379,8 @@ class LinkedBytes(unittest.TestCase):
         challenge('bgRecord', ('BindFinal', 'bgKeep 32 name 7', 'bgKeep 24 name 7'),
                   ('BindFinalFlow', 'use_bgKeep (lit bpSpaceWord)', 'use_bgKeep (lit bvStride)'))
         self.check_mutations([
-            ('BindJoined', 'BindJoinRule', 'stable hq eq', 'stable hp ep', 'bgLinkedRule'),
-            ('BindJoined', 'BindJoinRule', 'decl reply trace', 'proof reply trace', 'bgLinkedRule'),
+            ('BindJoined', 'BindJoinRule', 'live hq eq', 'live hp ep', 'boBuild'),
+            ('BindJoined', 'BindJoinRule', 'decl reply trace', 'proof reply trace', 'boBuild'),
             ('BindJoined', 'BindJoined', 'V lit (image t) plus sat less keep book\n      (run',
              'V lit (image s) plus sat less keep book\n      (run', 'bgInvocation')])
 
@@ -468,16 +488,17 @@ class LinkedBytes(unittest.TestCase):
         # The main caller, not just a separately well-typed writer,
         # supplies the cost, sheet and claim operands to the report.
         challenge = self.admitted_binder(self.proof_order('BindMain'), [
-            'ArchFlow_bmResult', 'ArchLaw_beLinear', 'ArchLaw_beFormat'])
+            'ArchFlow_bmResult', 'ArchLaw_beLinear', 'ArchLaw_beFormat', 'ArchLaw_boPosition'])
         prices = ('BindMain', 'p = call bindNumber p parts', 'p = call bindNumber p n')
         challenge('ArchFlow_bmResult', prices)
         challenge('beFormat', prices, ('BindMainFlow', 'use_bindNumber v_p13 v_parts8',
                                       'use_bindNumber v_p13 v_n7'))
+        challenge('boPosition', ('BindPositioned', '=> get u a z', '=> get u a a'))
         challenge('beLinear', ('BindConsecutive', 'result u v last', 'result t v last'))
         # Neither the proof image nor the resumed writer may come from
         # the preceding state, even if each supplies a plausible value.
         deliver = self.admitted_binder(self.proof_order('BindFresh'), ['ArchLaw_beDelivered'])
-        deliver('beDelivered', ('BindDelivered', 'bgLinked V lit (image u)', 'bgLinked V lit (image t)'))
+        deliver('beDelivered', ('BindDelivered', 'boLinked V lit (image u)', 'boLinked V lit (image t)'))
         deliver('beDelivered', ('BindDelivered', 'n a r h written done', 'n u r h written done'))
         write = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_beWrite'])
         write('beWrite', ('BindSentBytes', 'ih (plus a n) (sat r n)', 'ih (plus a r) (sat r n)'))
@@ -626,6 +647,9 @@ class LinkedBytes(unittest.TestCase):
         challenge('bkFrameLaw',
                   ('BindFrames', 'bqqRebuild source table n', 'bqqRebuild log table n'),
                   ('BindFramesFlow', 'use_bqqRebuild in_source', 'use_bqqRebuild in_log'))
+        challenge('bkFrameLaw',
+                  ('BindFrames', 'boRemember role source table n', 'boRemember role log table n'),
+                  ('BindFramesFlow', 'use_boRemember v_role0 in_source', 'use_boRemember v_role0 in_log'))
         challenge('brReplay',
                   ('BindFrames', 'bvReplay table n', 'bvReplay table role'),
                   ('BindFramesFlow', 'use_bvReplay in_table in_n', 'use_bvReplay in_table in_role'))
@@ -680,8 +704,8 @@ class LinkedBytes(unittest.TestCase):
              'next sectors priced q yy t xx t ww u v sectorsNZ', 'byExitRule'),
             ('BindPublication', 'BindPublication', 'checked s x t run yes P',
              'checked s x t run matched P', 'byPassing'),
-            ('BindLineStep', 'BindSubmitFlow', 'in_file (lit 0x0) v_line5',
-             'in_file (lit 0x0) in_line', 'byLineLaw'),
+            ('BindLineStep', 'BindSubmitFlow', 'in_file (lit bvZero) v_line5',
+             'in_file (lit bvZero) in_line', 'byLineLaw'),
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])
 
@@ -704,6 +728,10 @@ class LinkedBytes(unittest.TestCase):
                 rf'theorem endorsed{key} : Endorsed{key} := fun \(P : Prop\) '
                 rf'\(send : (.*?) -> P\) => send (.*)$', text).groups()
             self.assertEqual(types, params)
+            if key == 'Source':
+                self.assertIn('import BindPackage', text)
+                self.assertEqual(names.split()[-2:], ['bgCompose', 'boCompose'])
+                self.assertEqual(types.split(' -> ')[-2:], ['BGComposition', 'BOClause'])
             if key == 'Cursor':
                 self.assertIn('import BindLifeCurrent', text)
                 self.assertIn('import BindReportClosed', text)
@@ -716,7 +744,8 @@ class LinkedBytes(unittest.TestCase):
                 self.assertIn('theorem bfCurrent : BFLiving := bfLiving bhVisits bhChanges bhWriters',
                               closed.splitlines())
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
-        self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport')])
+        self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
+                                      ('boCompose', 'BOClause')])
 
     def test_all_loads(self):
         self.check_mutations([
@@ -1849,6 +1878,16 @@ os.execv(form, args)
                 proxy = self.interpose(root=root + '.form', file=module + '.form', edits=[(old, new)])
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
+
+    def test_complete_conclusion(self):
+        # The source elaborates and each provider checks. Only the exact
+        # outer statement of the composed proof is wrong.
+        proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
+                               edits=[('BGComplete -> BOReport -> BOEndToEnd',
+                                       'BGComplete -> BOReport -> ((fun (T : Prop) => T) BOEndToEnd)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
 
     def test_joint_conclusion(self):
         # A transparent alias preserves type checking. It does not preserve

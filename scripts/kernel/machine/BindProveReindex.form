@@ -4,6 +4,77 @@ import BindCalculus
 # Each rule below is applied at a successful return of the actual plan.
 # A callee supplies evidence only after excluding its zero reply.
 
+# Both child plans use the same rebuild test, with different right cuts.
+def BVMoveRightAt (V : Type1) (lit : W64 -> V) (m : V -> V -> V)
+    (t left : V) (child result : V -> Prop) : Prop :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let zero := lit bvZero;
+  forall (right : V), (Ne right zero -> child right) ->
+    BVArms (Id right zero) (Ne zero zero -> result zero)
+      (BVArms (Id left (m t (lit bvEight)))
+        (BVArms (Id right (m t (lit bvSixteen))) (Ne t zero -> result t)
+          (forall (x : V), (Ne x zero -> BVNode V lit m (m t zero) left right x) -> Ne x zero -> result x))
+        (forall (x : V), (Ne x zero -> BVNode V lit m (m t zero) left right x) -> Ne x zero -> result x))
+
+theorem bvMoveRightAtProof (V : Type1) (lit : W64 -> V) (m : V -> V -> V)
+    (t left : V) (child result : V -> Prop)
+    (build : forall (right x : V), child right -> BVNode V lit m (m t (lit bvZero)) left right x -> result x) :
+    BVMoveRightAt V lit m t left child result :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let zero := lit bvZero;
+  fun (right : V) (call : Ne right zero -> child right) =>
+    let Fresh := forall (x : V), (Ne x zero -> BVNode V lit m (m t zero) left right x) -> Ne x zero -> result x;
+    bvBoth (Id right zero) (Ne zero zero -> result zero)
+      (BVArms (Id left (m t (lit bvEight)))
+        (BVArms (Id right (m t (lit bvSixteen))) (Ne t zero -> result t) Fresh) Fresh)
+      (fun (failed : Id right zero) => bvFail V zero (result zero))
+      (fun (ok : Ne right zero) =>
+        let fresh := fun (x : V) (node : Ne x zero -> BVNode V lit m (m t zero) left right x)
+            (nz : Ne x zero) => build right x (call ok) (node nz);
+        bvBoth (Id left (m t (lit bvEight)))
+          (BVArms (Id right (m t (lit bvSixteen))) (Ne t zero -> result t) Fresh) Fresh
+          (fun (l : Id left (m t (lit bvEight))) =>
+            bvBoth (Id right (m t (lit bvSixteen))) (Ne t zero -> result t) Fresh
+              (fun (r : Id right (m t (lit bvSixteen))) (nz : Ne t zero) =>
+                build right t (call ok) (bvPair V lit m t left right l r))
+              (fun (changed : Ne right (m t (lit bvSixteen))) => fresh))
+          (fun (changed : Ne left (m t (lit bvEight))) => fresh))
+
+# The variable plan distinguishes lifting, substitution and dropping.
+def BVMoveVariableAt (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (Reindex : V -> V -> V -> V -> V -> Prop) (t pCut shift pSub : V) : Prop :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let Cell := BVNode V lit m;
+  let k0 := lit bvZero;
+  let k1 := lit bvOne;
+  let k8 := lit bvEight;
+  BVArms (less pCut (m t k8)) (BVArms (Id pSub k0) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (plus (m t k8)
+    shift) k0 x33) -> Ne x33 k0 -> Reindex t pCut shift pSub x33) (BVArms (Id (m t k8) (plus pCut k1)) (BVArms
+    (Id pCut k0) (Ne pSub k0 -> Reindex t pCut shift pSub pSub) (forall (x37 : V), (Ne x37 k0 -> Reindex pSub k0
+    pCut k0 x37) -> Ne x37 k0 -> Reindex t pCut shift pSub x37)) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (sat
+    (m t k8) k1) k0 x33) -> Ne x33 k0 -> Reindex t pCut shift pSub x33))) (Ne t k0 -> Reindex t pCut shift pSub
+    t)
+
+# Applications keep the cut. Binders raise it for the right child.
+def BVMoveChildrenAt (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V)
+    (Reindex : V -> V -> V -> V -> V -> Prop) (t cut shift sub left : V) : Prop :=
+  let Right := BVMoveRightAt V lit m t left;
+  let Result := Reindex t cut shift sub;
+  let child := m t (lit bvSixteen);
+  BVArms (BCIdent V (m t (lit bvZero)) (lit bvSix))
+    (Right (Reindex child cut shift sub) Result)
+    (Right (Reindex child (plus cut (lit bvOne)) shift sub) Result)
+
+def BVMoveLeftAt (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V)
+    (Reindex : V -> V -> V -> V -> V -> Prop) (t cut shift sub : V) : Prop :=
+  let zero := lit bvZero;
+  forall (left : V), (BCDiff V left zero -> Reindex (m t (lit bvEight)) cut shift sub left) ->
+    BVArms (BCIdent V left zero) (BCDiff V zero zero -> Reindex t cut shift sub zero)
+      (BVMoveChildrenAt V lit m plus Reindex t cut shift sub left)
+
 theorem bvIntroMove (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Reindex : V -> V -> V -> V -> V -> Prop)
     (bySortRigid : BVSortRigid V lit m Reindex) (byGlobalRigid : BVGlobalRigid V lit m Reindex) (byIndexLift :
@@ -23,91 +94,33 @@ theorem bvIntroMove (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (les
   let k8 := lit bvEight;
   let k16 := lit bvSixteen;
   fun (t pCut shift pSub depth : V) =>
-    fun (uDepth0 : V) =>
+  let Result := Reindex t pCut shift pSub;
+  let Variable := BVMoveVariableAt V lit m plus sat less Reindex t pCut shift pSub;
+  fun (uDepth0 : V) =>
   bvBoth (Id uDepth0 k0)
   (Ne k0 k0 -> Reindex t pCut shift pSub k0)
   (BVArms (Id (m t k0) k0) (Ne t k0 -> Reindex t pCut shift pSub t) (BVArms (Id (m t k0) k2) (Ne t k0 -> Reindex
-    t pCut shift pSub t) (BVArms (Id (m t k0) k1) (BVArms (less pCut (m t k8)) (BVArms (Id pSub k0) (forall (x33
-    : V), (Ne x33 k0 -> Cell k1 (plus (m t k8) shift) k0 x33) -> Ne x33 k0 -> Reindex t pCut shift pSub x33)
-    (BVArms (Id (m t k8) (plus pCut k1)) (BVArms (Id pCut k0) (Ne pSub k0 -> Reindex t pCut shift pSub pSub)
-    (forall (x37 : V), (Ne x37 k0 -> Reindex pSub k0 pCut k0 x37) -> Ne x37 k0 -> Reindex t pCut shift pSub
-    x37)) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (sat (m t k8) k1) k0 x33) -> Ne x33 k0 -> Reindex t pCut
-    shift pSub x33))) (Ne t k0 -> Reindex t pCut shift pSub t)) (forall (uP8 : V), (Ne uP8 k0 -> Reindex (m t
-    k8) pCut shift pSub uP8) -> BVArms (Id uP8 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id (m t
-    k0) k6) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) pCut shift pSub uQ16) -> BVArms (Id uQ16 k0)
-    (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t k16)) (Ne t k0 ->
-    Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 ->
-    Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 ->
-    Reindex t pCut shift pSub x21))) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) (plus pCut k1) shift
-    pSub uQ16) -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8))
-    (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell
-    (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 -> Cell
-    (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21))))))))
+    t pCut shift pSub t) (BVArms (Id (m t k0) k1) Variable (BVMoveLeftAt V lit m plus Reindex t pCut shift pSub))))
   (fun (h1 : Id uDepth0 k0) =>
     bvFail V k0 (Reindex t pCut shift pSub k0))
   (fun (n1 : Ne uDepth0 k0) =>
     bvBoth (Id (m t k0) k0)
   (Ne t k0 -> Reindex t pCut shift pSub t)
-  (BVArms (Id (m t k0) k2) (Ne t k0 -> Reindex t pCut shift pSub t) (BVArms (Id (m t k0) k1) (BVArms (less pCut
-    (m t k8)) (BVArms (Id pSub k0) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (plus (m t k8) shift) k0 x33) -> Ne
-    x33 k0 -> Reindex t pCut shift pSub x33) (BVArms (Id (m t k8) (plus pCut k1)) (BVArms (Id pCut k0) (Ne pSub
-    k0 -> Reindex t pCut shift pSub pSub) (forall (x37 : V), (Ne x37 k0 -> Reindex pSub k0 pCut k0 x37) -> Ne
-    x37 k0 -> Reindex t pCut shift pSub x37)) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (sat (m t k8) k1) k0 x33)
-    -> Ne x33 k0 -> Reindex t pCut shift pSub x33))) (Ne t k0 -> Reindex t pCut shift pSub t)) (forall (uP8 :
-    V), (Ne uP8 k0 -> Reindex (m t k8) pCut shift pSub uP8) -> BVArms (Id uP8 k0) (Ne k0 k0 -> Reindex t pCut
-    shift pSub k0) (BVArms (Id (m t k0) k6) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) pCut shift pSub
-    uQ16) -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms
-    (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0)
-    uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0)
-    uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21))) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m
-    t k16) (plus pCut k1) shift pSub uQ16) -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0)
-    (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21
-    : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21
-    : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)))))))
+  (BVArms (Id (m t k0) k2) (Ne t k0 -> Reindex t pCut shift pSub t) (BVArms (Id (m t k0) k1) Variable (BVMoveLeftAt V lit m plus Reindex t pCut shift pSub)))
   (fun (h3 : Id (m t k0) k0) =>
     fun (nz : Ne t k0) =>
   bySortRigid t pCut shift pSub h3)
   (fun (n3 : Ne (m t k0) k0) =>
     bvBoth (Id (m t k0) k2)
   (Ne t k0 -> Reindex t pCut shift pSub t)
-  (BVArms (Id (m t k0) k1) (BVArms (less pCut (m t k8)) (BVArms (Id pSub k0) (forall (x33 : V), (Ne x33 k0 ->
-    Cell k1 (plus (m t k8) shift) k0 x33) -> Ne x33 k0 -> Reindex t pCut shift pSub x33) (BVArms (Id (m t k8)
-    (plus pCut k1)) (BVArms (Id pCut k0) (Ne pSub k0 -> Reindex t pCut shift pSub pSub) (forall (x37 : V), (Ne
-    x37 k0 -> Reindex pSub k0 pCut k0 x37) -> Ne x37 k0 -> Reindex t pCut shift pSub x37)) (forall (x33 : V),
-    (Ne x33 k0 -> Cell k1 (sat (m t k8) k1) k0 x33) -> Ne x33 k0 -> Reindex t pCut shift pSub x33))) (Ne t k0 ->
-    Reindex t pCut shift pSub t)) (forall (uP8 : V), (Ne uP8 k0 -> Reindex (m t k8) pCut shift pSub uP8) ->
-    BVArms (Id uP8 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id (m t k0) k6) (forall (uQ16 : V),
-    (Ne uQ16 k0 -> Reindex (m t k16) pCut shift pSub uQ16) -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut
-    shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub
-    t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub
-    x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub
-    x21))) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) (plus pCut k1) shift pSub uQ16) -> BVArms (Id
-    uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t k16))
-    (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne
-    x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne
-    x21 k0 -> Reindex t pCut shift pSub x21))))))
+  (BVArms (Id (m t k0) k1) Variable (BVMoveLeftAt V lit m plus Reindex t pCut shift pSub))
   (fun (h4 : Id (m t k0) k2) =>
     fun (nz : Ne t k0) =>
   byGlobalRigid t pCut shift pSub h4)
   (fun (n4 : Ne (m t k0) k2) =>
     bvBoth (Id (m t k0) k1)
-  (BVArms (less pCut (m t k8)) (BVArms (Id pSub k0) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (plus (m t k8)
-    shift) k0 x33) -> Ne x33 k0 -> Reindex t pCut shift pSub x33) (BVArms (Id (m t k8) (plus pCut k1)) (BVArms
-    (Id pCut k0) (Ne pSub k0 -> Reindex t pCut shift pSub pSub) (forall (x37 : V), (Ne x37 k0 -> Reindex pSub k0
-    pCut k0 x37) -> Ne x37 k0 -> Reindex t pCut shift pSub x37)) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (sat
-    (m t k8) k1) k0 x33) -> Ne x33 k0 -> Reindex t pCut shift pSub x33))) (Ne t k0 -> Reindex t pCut shift pSub
-    t))
-  (forall (uP8 : V), (Ne uP8 k0 -> Reindex (m t k8) pCut shift pSub uP8) ->
-    BVArms (Id uP8 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id (m t k0) k6) (forall (uQ16 : V),
-      (Ne uQ16 k0 -> Reindex (m t k16) pCut shift pSub uQ16) -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut
-      shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub
-      t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub
-      x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift
-      pSub x21))) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) (plus pCut k1) shift pSub uQ16) -> BVArms
-      (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t
-      k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16
-      x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8
-      uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)))))
+  Variable
+  (BVMoveLeftAt V lit m plus Reindex t pCut shift pSub)
   (fun (h6 : Id (m t k0) k1) =>
     bvBoth (less pCut (m t k8))
   (BVArms (Id pSub k0) (forall (x33 : V), (Ne x33 k0 -> Cell k1 (plus (m t k8) shift) k0 x33) -> Ne x33 k0 ->
@@ -157,95 +170,19 @@ theorem bvIntroMove (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (les
     fun (uP8 : V) (c8 : Ne uP8 k0 -> Reindex (m t k8) pCut shift pSub uP8) =>
   bvBoth (Id uP8 k0)
   (Ne k0 k0 -> Reindex t pCut shift pSub k0)
-  (BVArms (Id (m t k0) k6) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) pCut shift pSub uQ16) -> BVArms
-    (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t
-    k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21)
-    -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21)
-    -> Ne x21 k0 -> Reindex t pCut shift pSub x21))) (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) (plus
-    pCut k1) shift pSub uQ16) -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8
-    (m t k8)) (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0
-    -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0
-    -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21))))
+  (BVMoveChildrenAt V lit m plus Reindex t pCut shift pSub uP8)
   (fun (h9 : Id uP8 k0) =>
     bvFail V k0 (Reindex t pCut shift pSub k0))
   (fun (n9 : Ne uP8 k0) =>
+    let Right := fun (cut : V) => BVMoveRightAt V lit m t uP8 (Reindex (m t k16) cut shift pSub) Result;
     bvBoth (Id (m t k0) k6)
-  (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) pCut shift pSub uQ16)
-    -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16
-      (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8
-      uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0)
-      uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)))
-  (forall (uQ16 : V), (Ne uQ16 k0 -> Reindex (m t k16) (plus pCut k1)
-    shift pSub uQ16) -> BVArms (Id uQ16 k0) (Ne k0 k0 -> Reindex t pCut shift pSub k0) (BVArms (Id uP8 (m t k8))
-      (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell
-      (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 : V), (Ne x21 k0 ->
-      Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)))
+  (Right pCut) (Right (plus pCut k1))
   (fun (h10 : Id (m t k0) k6) =>
-    fun (uQ16 : V) (c16 : Ne uQ16 k0 -> Reindex (m t k16) pCut shift pSub
-      uQ16) =>
-  bvBoth (Id uQ16 k0)
-  (Ne k0 k0 -> Reindex t pCut shift pSub k0)
-  (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 :
-    V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 :
-    V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21))
-  (fun (h17 : Id uQ16 k0) =>
-    bvFail V k0 (Reindex t pCut shift pSub k0))
-  (fun (n17 : Ne uQ16 k0) =>
-    bvBoth (Id uP8 (m t k8))
-  (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m
-    t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21))
-  (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) ->
-    Ne x21 k0 -> Reindex t pCut shift pSub x21)
-  (fun (h18 : Id uP8 (m t k8)) =>
-    bvBoth (Id uQ16 (m t k16))
-  (Ne t k0 -> Reindex t pCut shift pSub t)
-  (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) ->
-    Ne x21 k0 -> Reindex t pCut shift pSub x21)
-  (fun (h19 : Id uQ16 (m t k16)) =>
-    fun (nz : Ne t k0) =>
-  byMapApp t pCut shift pSub uP8 uQ16 t h10 (c8 n9) (c16 n17) (bvPair V lit m t uP8 uQ16
-    h18 h19))
-  (fun (n19 : Ne uQ16 (m t k16)) =>
-    fun (x21 : V) (c21 : Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) =>
-  fun (nz : Ne x21 k0) =>
-  byMapApp t pCut shift pSub uP8 uQ16 x21 h10 (c8 n9) (c16 n17) (c21 nz)))
-  (fun (n18 : Ne uP8 (m t k8)) =>
-    fun (x21 : V) (c21 : Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) =>
-  fun (nz : Ne x21 k0) =>
-  byMapApp t pCut shift pSub uP8 uQ16 x21 h10 (c8 n9) (c16 n17) (c21 nz))))
+    bvMoveRightAtProof V lit m t uP8 (Reindex (m t k16) pCut shift pSub) Result
+      (fun (right x : V) => byMapApp t pCut shift pSub uP8 right x h10 (c8 n9)))
   (fun (n10 : Ne (m t k0) k6) =>
-    fun (uQ16 : V) (c16 : Ne uQ16 k0 -> Reindex (m t k16) (plus pCut k1)
-      shift pSub uQ16) =>
-  bvBoth (Id uQ16 k0)
-  (Ne k0 k0 -> Reindex t pCut shift pSub k0)
-  (BVArms (Id uP8 (m t k8)) (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 :
-    V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21)) (forall (x21 :
-    V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21))
-  (fun (h17 : Id uQ16 k0) =>
-    bvFail V k0 (Reindex t pCut shift pSub k0))
-  (fun (n17 : Ne uQ16 k0) =>
-    bvBoth (Id uP8 (m t k8))
-  (BVArms (Id uQ16 (m t k16)) (Ne t k0 -> Reindex t pCut shift pSub t) (forall (x21 : V), (Ne x21 k0 -> Cell (m
-    t k0) uP8 uQ16 x21) -> Ne x21 k0 -> Reindex t pCut shift pSub x21))
-  (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) ->
-    Ne x21 k0 -> Reindex t pCut shift pSub x21)
-  (fun (h18 : Id uP8 (m t k8)) =>
-    bvBoth (Id uQ16 (m t k16))
-  (Ne t k0 -> Reindex t pCut shift pSub t)
-  (forall (x21 : V), (Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) ->
-    Ne x21 k0 -> Reindex t pCut shift pSub x21)
-  (fun (h19 : Id uQ16 (m t k16)) =>
-    fun (nz : Ne t k0) =>
-  byMapBinder t pCut shift pSub uP8 uQ16 t n3 n6 n4 n10 (c8 n9) (c16 n17) (bvPair V lit m t
-    uP8 uQ16 h18 h19))
-  (fun (n19 : Ne uQ16 (m t k16)) =>
-    fun (x21 : V) (c21 : Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) =>
-  fun (nz : Ne x21 k0) =>
-  byMapBinder t pCut shift pSub uP8 uQ16 x21 n3 n6 n4 n10 (c8 n9) (c16 n17) (c21 nz)))
-  (fun (n18 : Ne uP8 (m t k8)) =>
-    fun (x21 : V) (c21 : Ne x21 k0 -> Cell (m t k0) uP8 uQ16 x21) =>
-  fun (nz : Ne x21 k0) =>
-  byMapBinder t pCut shift pSub uP8 uQ16 x21 n3 n6 n4 n10 (c8 n9) (c16 n17) (c21 nz)))))))))
+    bvMoveRightAtProof V lit m t uP8 (Reindex (m t k16) (plus pCut k1) shift pSub) Result
+      (fun (right x : V) => byMapBinder t pCut shift pSub uP8 right x n3 n6 n4 n10 (c8 n9))))))))
 
 theorem bvIntroLocal (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Reindex : V -> V -> V -> V -> V -> Prop) (Lookup : V -> V -> V -> V -> Prop)

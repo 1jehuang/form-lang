@@ -17,6 +17,7 @@ def BKFrame : Prop :=
     (use_bwSealed : V -> V -> V -> V -> (V -> R) -> R)
     (use_bqqRebuild : V -> V -> V -> (V -> R) -> R)
     (use_bkAccept : V -> V -> V -> (V -> R) -> R)
+    (use_boRemember : V -> V -> V -> V -> (V -> R) -> R)
     (at_bkBytes at_bkTable : V)
     (in_source in_log in_size : V)
     (ok : R -> Prop) (cases : BCCase V R ok eq)
@@ -38,8 +39,10 @@ def BKFrame : Prop :=
     (bqqRebuild : forall (i j k : V), BCReply V R ok (use_bqqRebuild i j k) (Rebuild i j k))
     (Accept : V -> V -> V -> V -> Prop)
     (bkAccept : forall (i j k : V), BCReply V R ok (use_bkAccept i j k) (Accept i j k))
+    (Retain : V -> V -> V -> V -> V -> Prop)
+    (remember : forall (i j k l : V), BCReply V R ok (use_boRemember i j k l) (Retain i j k l))
     (zero : BCNever (ok (ret (lit bvZero)))) (P : Prop)
-    (full : forall (role path bytes rc n t u r a : V),
+    (full : forall (role path bytes rc n t u r a kept : V),
       Role in_source role -> BCDiff V role (lit bvZero) ->
       Path in_source path -> BCDiff V path (lit bvZero) ->
       Read path at_bkBytes (lit bvProofBuffer) bytes -> BCDiff V bytes (lit bvZero) ->
@@ -49,8 +52,8 @@ def BKFrame : Prop :=
       Tape at_bkBytes bytes at_bkTable n u -> BCDiff V u (lit bvZero) ->
       Rebuild in_source at_bkTable n r -> BCDiff V r (lit bvZero) ->
       Accept role at_bkTable n a -> BCDiff V a (lit bvZero) ->
-      ok (ret a) -> P),
-  ok (Plan_bkFrame V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkRole use_bkPath use_bindRead use_bindIO use_bkLabels use_bkTrailer use_bwSealed use_bqqRebuild use_bkAccept at_bkBytes at_bkTable in_source in_log in_size) -> P
+      Retain role in_source at_bkTable n kept -> BCDiff V kept (lit bvZero) -> ok (ret a) -> P),
+  ok (Plan_bkFrame V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bkRole use_bkPath use_bindRead use_bindIO use_bkLabels use_bkTrailer use_bwSealed use_bqqRebuild use_bkAccept use_boRemember at_bkBytes at_bkTable in_source in_log in_size) -> P
 
 theorem bkFrameLaw : BKFrame :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -67,6 +70,7 @@ theorem bkFrameLaw : BKFrame :=
     (use_bwSealed : V -> V -> V -> V -> (V -> R) -> R)
     (use_bqqRebuild : V -> V -> V -> (V -> R) -> R)
     (use_bkAccept : V -> V -> V -> (V -> R) -> R)
+    (use_boRemember : V -> V -> V -> V -> (V -> R) -> R)
     (at_bkBytes at_bkTable : V)
     (in_source in_log in_size : V)
     (ok : R -> Prop) (cases : BCCase V R ok eq)
@@ -88,8 +92,10 @@ theorem bkFrameLaw : BKFrame :=
     (bqqRebuild : forall (i j k : V), BCReply V R ok (use_bqqRebuild i j k) (Rebuild i j k))
     (Accept : V -> V -> V -> V -> Prop)
     (bkAccept : forall (i j k : V), BCReply V R ok (use_bkAccept i j k) (Accept i j k))
+    (Retain : V -> V -> V -> V -> V -> Prop)
+    (remember : forall (i j k l : V), BCReply V R ok (use_boRemember i j k l) (Retain i j k l))
     (zero : BCNever (ok (ret (lit bvZero)))) (P : Prop)
-    (full : forall (role path bytes rc n t u r a : V),
+    (full : forall (role path bytes rc n t u r a kept : V),
       Role in_source role -> BCDiff V role (lit bvZero) ->
       Path in_source path -> BCDiff V path (lit bvZero) ->
       Read path at_bkBytes (lit bvProofBuffer) bytes -> BCDiff V bytes (lit bvZero) ->
@@ -99,9 +105,11 @@ theorem bkFrameLaw : BKFrame :=
       Tape at_bkBytes bytes at_bkTable n u -> BCDiff V u (lit bvZero) ->
       Rebuild in_source at_bkTable n r -> BCDiff V r (lit bvZero) ->
       Accept role at_bkTable n a -> BCDiff V a (lit bvZero) ->
-      ok (ret a) -> P) =>
+      Retain role in_source at_bkTable n kept -> BCDiff V kept (lit bvZero) -> ok (ret a) -> P) =>
   let z := lit bvZero;
   let bad := ret z;
+  let close := fun (role n a : V) => eq a z bad (use_boRemember role in_source at_bkTable n
+    (fun (kept : V) => eq kept z bad (ret a)));
   bcGuard V R ok eq z cases bad zero (use_bkRole in_source) (Role in_source) (bkRole in_source)
     (fun (role : V) => use_bkPath in_source
         (fun (path : V) => eq path z bad (use_bindRead path at_bkBytes (lit bvProofBuffer)
@@ -110,7 +118,7 @@ theorem bkFrameLaw : BKFrame :=
               (fun (n : V) => eq n z bad (use_bkTrailer in_source path bytes at_bkTable n (plus in_log in_size)
                 (fun (t : V) => eq t z bad (use_bwSealed at_bkBytes bytes at_bkTable n
                   (fun (u : V) => eq u z bad (use_bqqRebuild in_source at_bkTable n
-                    (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))))))))) bad)))))) P (fun (role : V) (h0 : Role in_source role) (d0 : BCDiff V role z) =>
+                    (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))))))))) bad)))))) P (fun (role : V) (h0 : Role in_source role) (d0 : BCDiff V role z) =>
   bcGuard V R ok eq z cases bad zero (use_bkPath in_source) (Path in_source) (bkPath in_source)
     (fun (path : V) => use_bindRead path at_bkBytes (lit bvProofBuffer)
         (fun (bytes : V) => eq bytes z bad (use_bindIO (lit bvUnlink) path z z
@@ -118,40 +126,43 @@ theorem bkFrameLaw : BKFrame :=
             (fun (n : V) => eq n z bad (use_bkTrailer in_source path bytes at_bkTable n (plus in_log in_size)
               (fun (t : V) => eq t z bad (use_bwSealed at_bkBytes bytes at_bkTable n
                 (fun (u : V) => eq u z bad (use_bqqRebuild in_source at_bkTable n
-                  (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))))))))) bad)))) P (fun (path : V) (h1 : Path in_source path) (d1 : BCDiff V path z) =>
+                  (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))))))))) bad)))) P (fun (path : V) (h1 : Path in_source path) (d1 : BCDiff V path z) =>
   bcGuard V R ok eq z cases bad zero (use_bindRead path at_bkBytes (lit bvProofBuffer)) (Read path at_bkBytes (lit bvProofBuffer)) (bkRead path at_bkBytes (lit bvProofBuffer))
     (fun (bytes : V) => use_bindIO (lit bvUnlink) path (lit bvZero) (lit bvZero)
         (fun (rc : V) => eq rc z (use_bkLabels in_log in_size at_bkTable
           (fun (n : V) => eq n z bad (use_bkTrailer in_source path bytes at_bkTable n (plus in_log in_size)
             (fun (t : V) => eq t z bad (use_bwSealed at_bkBytes bytes at_bkTable n
               (fun (u : V) => eq u z bad (use_bqqRebuild in_source at_bkTable n
-                (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))))))))) bad)) P (fun (bytes : V) (h2 : Read path at_bkBytes (lit bvProofBuffer) bytes) (d2 : BCDiff V bytes z) =>
+                (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))))))))) bad)) P (fun (bytes : V) (h2 : Read path at_bkBytes (lit bvProofBuffer) bytes) (d2 : BCDiff V bytes z) =>
   bkUnlink (lit bvUnlink) path (lit bvZero) (lit bvZero)
         (fun (rc : V) => eq rc z (use_bkLabels in_log in_size at_bkTable
           (fun (n : V) => eq n z bad (use_bkTrailer in_source path bytes at_bkTable n (plus in_log in_size)
             (fun (t : V) => eq t z bad (use_bwSealed at_bkBytes bytes at_bkTable n
               (fun (u : V) => eq u z bad (use_bqqRebuild in_source at_bkTable n
-                (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))))))))) bad) P (fun (rc : V) (h3 : Unlink (lit bvUnlink) path (lit bvZero) (lit bvZero) rc) =>
+                (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))))))))) bad) P (fun (rc : V) (h3 : Unlink (lit bvUnlink) path (lit bvZero) (lit bvZero) rc) =>
     cases rc z (use_bkLabels in_log in_size at_bkTable
         (fun (n : V) => eq n z bad (use_bkTrailer in_source path bytes at_bkTable n (plus in_log in_size)
           (fun (t : V) => eq t z bad (use_bwSealed at_bkBytes bytes at_bkTable n
             (fun (u : V) => eq u z bad (use_bqqRebuild in_source at_bkTable n
-              (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))))))))) bad P (fun (d3 : BCIdent V rc z) =>
+              (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))))))))) bad P (fun (d3 : BCIdent V rc z) =>
   bcGuard V R ok eq z cases bad zero (use_bkLabels in_log in_size at_bkTable) (Count in_log in_size at_bkTable) (bkCount in_log in_size at_bkTable)
     (fun (n : V) => use_bkTrailer in_source path bytes at_bkTable n (plus in_log in_size)
         (fun (t : V) => eq t z bad (use_bwSealed at_bkBytes bytes at_bkTable n
           (fun (u : V) => eq u z bad (use_bqqRebuild in_source at_bkTable n
-            (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))))))) P (fun (n : V) (h4 : Count in_log in_size at_bkTable n) (d4 : BCDiff V n z) =>
+            (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))))))) P (fun (n : V) (h4 : Count in_log in_size at_bkTable n) (d4 : BCDiff V n z) =>
   bcGuard V R ok eq z cases bad zero (use_bkTrailer in_source path bytes at_bkTable n (plus in_log in_size)) (Trailer in_source path bytes at_bkTable n (plus in_log in_size)) (bkTrailer in_source path bytes at_bkTable n (plus in_log in_size))
     (fun (t : V) => use_bwSealed at_bkBytes bytes at_bkTable n
         (fun (u : V) => eq u z bad (use_bqqRebuild in_source at_bkTable n
-          (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))))) P (fun (t : V) (h5 : Trailer in_source path bytes at_bkTable n (plus in_log in_size) t) (d5 : BCDiff V t z) =>
+          (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))))) P (fun (t : V) (h5 : Trailer in_source path bytes at_bkTable n (plus in_log in_size) t) (d5 : BCDiff V t z) =>
   bcGuard V R ok eq z cases bad zero (use_bwSealed at_bkBytes bytes at_bkTable n) (Tape at_bkBytes bytes at_bkTable n) (bkTape at_bkBytes bytes at_bkTable n)
     (fun (u : V) => use_bqqRebuild in_source at_bkTable n
-        (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n ret))) P (fun (u : V) (h6 : Tape at_bkBytes bytes at_bkTable n u) (d6 : BCDiff V u z) =>
+        (fun (r : V) => eq r z bad (use_bkAccept role at_bkTable n (close role n)))) P (fun (u : V) (h6 : Tape at_bkBytes bytes at_bkTable n u) (d6 : BCDiff V u z) =>
   bcGuard V R ok eq z cases bad zero (use_bqqRebuild in_source at_bkTable n) (Rebuild in_source at_bkTable n) (bqqRebuild in_source at_bkTable n)
-    (fun (r : V) => use_bkAccept role at_bkTable n ret) P (fun (r : V) (hr : Rebuild in_source at_bkTable n r) (dr : BCDiff V r z) =>
-  bkAccept role at_bkTable n ret P (fun (a : V) (h7 : Accept role at_bkTable n a) =>
-  fun (accepted : ok (ret a)) =>
-    full role path bytes rc n t u r a h0 d0 h1 d1 h2 d2 h3 d3 h4 d4 h5 d5 h6 d6 hr dr h7
-        (fun (Q : Prop) (same : BCIdent V a z) => zero Q (same (fun (x : V) => ok (ret x)) accepted)) accepted)))))) (fun (different : BCDiff V rc z) => zero P)))))
+    (fun (r : V) => use_bkAccept role at_bkTable n (close role n)) P (fun (r : V) (hr : Rebuild in_source at_bkTable n r) (dr : BCDiff V r z) =>
+  bcGuard V R ok eq z cases bad zero (use_bkAccept role at_bkTable n) (Accept role at_bkTable n) (bkAccept role at_bkTable n)
+    (fun (a : V) => use_boRemember role in_source at_bkTable n (fun (kept : V) => eq kept z bad (ret a))) P
+    (fun (a : V) (h7 : Accept role at_bkTable n a) (d7 : BCDiff V a z) =>
+  bcGuard V R ok eq z cases bad zero (use_boRemember role in_source at_bkTable n) (Retain role in_source at_bkTable n)
+    (remember role in_source at_bkTable n) (fun (kept : V) => ret a) P
+    (fun (kept : V) (h8 : Retain role in_source at_bkTable n kept) (d8 : BCDiff V kept z) =>
+    full role path bytes rc n t u r a kept h0 d0 h1 d1 h2 d2 h3 d3 h4 d4 h5 d5 h6 d6 hr dr h7 d7 h8 d8))))))) (fun (different : BCDiff V rc z) => zero P)))))
