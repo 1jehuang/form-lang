@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-141 `law` proofs, including properties of **those same definitions**.
+143 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1073,6 +1073,18 @@ this result to the parent word view. It requires a clean start, the
 preceding submission trace, disjoint queue fields, per-frame effects
 and private steps up to the resume image. `test_writer_history` changes
 store destinations, induction states and endpoints after re-pinning.
+
+The last application also includes [buJoined](../scripts/kernel/machine/BindUnifiedCall.form).
+It instantiates that history rule and the queue receipt together. In
+[buShot](../scripts/kernel/machine/BindSharedCall.form) one measured
+`bkFrame` uses the source reader, the count read from this table, the
+replay result, the first book update and the call to `boRemember`.
+[buViews](../scripts/kernel/machine/BindPairedCall.form) derives both
+observations from that call. Supplying a second successful frame is not
+a premise. The queue still requires separation of PID and name storage
+from the frame. The reader's protection mask and the private intervals
+before and after the book operations remain explicit. `test_single_frame`
+changes the source, log, intermediate or final state or saved operand.
 
 The [Source review](../scripts/kernel/machine/RecheckSource.form) checks
 `boCompose` at `BOClause`. The [capture proof](../scripts/kernel/machine/BindOuterCheck.form)

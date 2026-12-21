@@ -575,6 +575,21 @@ class LinkedBytes(unittest.TestCase):
              'bfCurrent (boReport Prop)', 'endorsedCursor'),
         ])
 
+    def test_single_frame(self):
+        # No second success observation: the stored fields and the source
+        # replay are projections of one measured frame and the same job.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchLaw_buViews', 'ArchLaw_buJoined'])
+        challenge('buStow', ('BindStowImage', 'request book i p k', 'request book i p p'))
+        challenge('buObserve', ('BindEventImage', 'read mid t) run', 'read s t) run'))
+        challenge('buViews', ('BindPairedCall', 'one s file log size', 'one s log file size'))
+        challenge('buViews', ('BindPairedCall', '(bfParent V s) (bfParent V t) (bytes s)',
+                              '(bfParent V s) (bfParent V s) (bytes s)'))
+        challenge('buUnify', ('BindUnifiedCall', 'headFree nextFree track', 'headFree headFree track'))
+        self.check_mutations([
+            ('BindSessionImage', 'BindSessionImage', 'memo job source table',
+             'memo job file table', 'buSession')])
+
     def test_writer_history(self):
         # The same entry, review and resumed endpoint must drive the
         # nine live references. Each slot edit is an actual parent edit.
