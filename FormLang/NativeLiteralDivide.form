@@ -1,0 +1,330 @@
+import NativeLiteralRuntime
+import NativeLiteralProof
+
+# Port of FormLang/Stage2/NativeLiteralDivide.lean: register refinement of the
+# bit scan and rounded division by 4096 performed by the production `divide`
+# block (`nlDivideS`, which NativeLiteralRuntime proves is exactly what
+# `nlDivide` emits). The scan arithmetic is NativeLiteralProof `nlpScan`.
+# Names carry an nld prefix.
+
+# The loop body and the finishing block, as they occur inside nlDivideS.
+def nldX : Stmt := sseq (sbasic (isub nc14 nc14 nc16)) (sbasic (iadd nc13 nc13 fmNine))
+def nldPost : Stmt := sseq (sbasic (iadd nc14 nc14 nc14)) (sbasic (isub nc15 nc15 fmNine))
+def nldScan : Stmt := sseq (sbasic (iadd nc13 nc13 nc13)) (sseq (sbasic (isub eight nc16 nc14)) (sseq (sifz eight nldX sskip) nldPost))
+def nldFinish : Stmt := sseq (sseq (sbasic (li eight zero)) (sbasic (iadd eight eight nc13))) (sseq (neDblS nTwelve) (sseq (sbasic (isub six five eight))
+  (sseq (sbasic (li eight nc2048)) (sseq (sbasic (isub eight eight six)) (sifz eight (sbasic (iadd nc13 nc13 fmNine)) sskip)))))
+def nldInit : Stmt -> Stmt := fun (rest : Stmt) => sseq (sbasic (li nc13 zero)) (sseq (sseq (sbasic (li nc14 zero)) (sbasic (iadd nc14 nc14 five)))
+  (sseq (sbasic (li nc15 nc51)) (sseq (sbasic (li nc16 nl2p62)) (sseq (sbasic (li fmNine one)) rest))))
+
+# Lean `Live`: the registers crossing a division.
+def NldLive : MSt -> MSt -> Prop := fun (s t : MSt) =>
+  And (Eq Heap (smem t) (smem s)) (And (Eq Nat (sregs t two) (sregs s two)) (And (Eq Nat (sregs t three) (sregs s three))
+    (And (Eq Nat (sregs t four) (sregs s four)) (And (Eq Nat (sregs t five) (sregs s five))
+      (And (Eq Nat (sregs t nc18) (sregs s nc18)) (And (Eq Nat (sregs t nc19) (sregs s nc19)) (Eq Nat (sregs t nc20) (sregs s nc20))))))))
+
+# Lean `Inv` (without the count, which the loop measure carries).
+def nldSc : MSt -> Nat -> NP := fun (s : MSt) (k : Nat) => nlpScan (sregs s five) k
+def NldInv : MSt -> Nat -> MSt -> Prop := fun (s : MSt) (k : Nat) (t : MSt) => forall (G : Prop),
+  (NldLive s t -> Eq Nat (sregs t fmNine) one -> Eq Nat (sregs t nc16) nl2p62 ->
+    Eq Nat (sregs t nc13) (nlpQ (nldSc s k)) -> Eq Nat (sregs t nc14) (nlpR (nldSc s k)) -> G) -> G
+theorem nld_inv_mk (s : MSt) (k : Nat) (t : MSt) (lv : NldLive s t) (e9 : Eq Nat (sregs t fmNine) one) (e16 : Eq Nat (sregs t nc16) nl2p62)
+    (eq : Eq Nat (sregs t nc13) (nlpQ (nldSc s k))) (er : Eq Nat (sregs t nc14) (nlpR (nldSc s k))) : NldInv s k t :=
+  fun (G : Prop) (f : NldLive s t -> Eq Nat (sregs t fmNine) one -> Eq Nat (sregs t nc16) nl2p62 ->
+    Eq Nat (sregs t nc13) (nlpQ (nldSc s k)) -> Eq Nat (sregs t nc14) (nlpR (nldSc s k)) -> G) => f lv e9 e16 eq er
+
+# One scan step, both branches of the conditional subtraction.
+def nldT1 : MSt -> MSt := fun (t : MSt) => execB (isub eight nc16 nc14) (execB (iadd nc13 nc13 nc13) t)
+theorem nld_pick (p : NP) (b : Bit) (e : Eq Bit (leb nl2p62 (nlpR p)) b) :
+    Eq NP (nlpStep p) (pick NP b (pair Nat Nat (succ (add (nlpQ p) (nlpQ p))) (add (natSub (nlpR p) nl2p62) (natSub (nlpR p) nl2p62)))
+      (pair Nat Nat (add (nlpQ p) (nlpQ p)) (add (nlpR p) (nlpR p)))) :=
+  @eq_congr Bit NP (leb nl2p62 (nlpR p)) b (fun (z : Bit) => pick NP z (pair Nat Nat (succ (add (nlpQ p) (nlpQ p))) (add (natSub (nlpR p) nl2p62) (natSub (nlpR p) nl2p62)))
+      (pair Nat Nat (add (nlpQ p) (nlpQ p)) (add (nlpR p) (nlpR p)))) e
+theorem nld_lb (a r P R : Nat) (b : Bit) (e : Eq Bit (isZero (natSub a r)) b) (ea : Eq Nat a P) (er : Eq Nat r R) : Eq Bit (leb P R) b :=
+  @eq_subst Nat a P (fun (z : Nat) => Eq Bit (leb z R) b) ea
+    (@eq_subst Nat r R (fun (z : Nat) => Eq Bit (leb a z) b) er
+      (@eq_trans Bit (leb a r) (isZero (natSub a r)) b (@eq_symm Bit (isZero (natSub a r)) (leb a r) (fm_isz_sub a r)) e))
+
+theorem nld_sc_succ (s : MSt) (k : Nat) : Eq NP (nldSc s (succ k)) (nlpStep (nldSc s k)) := eq_refl (nldSc s (succ k))
+theorem nld_pk (s : MSt) (k : Nat) (b : Bit) (e : Eq Bit (leb nl2p62 (nlpR (nldSc s k))) b) :
+    Eq NP (nldSc s (succ k)) (pick NP b (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)))
+      (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))) :=
+  @eq_trans NP (nldSc s (succ k)) (nlpStep (nldSc s k)) (pick NP b (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)))
+      (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))) (nld_sc_succ s k) (nld_pick (nldSc s k) b e)
+theorem nld_snd (a b : Nat) (x : NP) : Eq Nat (nlpR (pick NP yes (pair Nat Nat a b) x)) b := eq_refl b
+def NldOut : MSt -> Nat -> MSt -> MSt -> Prop := fun (s : MSt) (k : Nat) (t u : MSt) =>
+  And (NldInv s (succ k) u) (Eq Nat (sregs u nc15) (natSub (sregs t nc15) one))
+theorem nld_fst (a b : Nat) (x : NP) : Eq Nat (nlpQ (pick NP yes (pair Nat Nat a b) x)) a := eq_refl a
+theorem nld_qn (x : NP) (y : NP) : Eq Nat (nlpQ (pick NP no x y)) (nlpQ y) := eq_refl (nlpQ y)
+theorem nld_rn (x : NP) (y : NP) : Eq Nat (nlpR (pick NP no x y)) (nlpR y) := eq_refl (nlpR y)
+theorem nld_yq (s : MSt) (k : Nat) (hb : Eq Bit (leb nl2p62 (nlpR (nldSc s k))) yes) : Eq Nat (nlpQ (nldSc s (succ k))) (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) :=
+  (@eq_trans Nat (nlpQ (nldSc s (succ k))) (nlpQ (pick NP yes (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k)))))) (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (@eq_congr NP Nat (nldSc s (succ k)) (pick NP yes (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))) nlpQ (nld_pk s k yes hb)) (nld_fst (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))))
+theorem nld_yr (s : MSt) (k : Nat) (hb : Eq Bit (leb nl2p62 (nlpR (nldSc s k))) yes) : Eq Nat (nlpR (nldSc s (succ k))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)) :=
+  (@eq_trans Nat (nlpR (nldSc s (succ k))) (nlpR (pick NP yes (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k)))))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)) (@eq_congr NP Nat (nldSc s (succ k)) (pick NP yes (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))) nlpR (nld_pk s k yes hb)) (nld_snd (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))))
+theorem nld_nq (s : MSt) (k : Nat) (hb : Eq Bit (leb nl2p62 (nlpR (nldSc s k))) no) : Eq Nat (nlpQ (nldSc s (succ k))) (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) :=
+  (@eq_trans Nat (nlpQ (nldSc s (succ k))) (nlpQ (pick NP no (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k)))))) (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (@eq_congr NP Nat (nldSc s (succ k)) (pick NP no (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))) nlpQ (nld_pk s k no hb)) (nld_qn (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))))
+theorem nld_nr (s : MSt) (k : Nat) (hb : Eq Bit (leb nl2p62 (nlpR (nldSc s k))) no) : Eq Nat (nlpR (nldSc s (succ k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))) :=
+  (@eq_trans Nat (nlpR (nldSc s (succ k))) (nlpR (pick NP no (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k)))))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))) (@eq_congr NP Nat (nldSc s (succ k)) (pick NP no (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))) nlpR (nld_pk s k no hb)) (nld_rn (pair Nat Nat (succ (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k)))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62))) (pair Nat Nat (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))))))
+theorem nld_out (s : MSt) (k : Nat) (t u : MSt) (lv : NldLive s u) (e9 : Eq Nat (sregs u fmNine) one) (e16 : Eq Nat (sregs u nc16) nl2p62)
+    (eq : Eq Nat (sregs u nc13) (nlpQ (nldSc s (succ k)))) (er : Eq Nat (sregs u nc14) (nlpR (nldSc s (succ k)))) (e15 : Eq Nat (sregs u nc15) (natSub (sregs t nc15) one)) : NldOut s k t u :=
+  @and_intro (NldInv s (succ k) u) (Eq Nat (sregs u nc15) (natSub (sregs t nc15) one)) (nld_inv_mk s (succ k) u lv e9 e16 eq er) e15
+theorem nld_ync13 (t : MSt) : Eq Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc13) (add (add (sregs t nc13) (sregs t nc13)) (sregs t fmNine)) := eq_refl (add (add (sregs t nc13) (sregs t nc13)) (sregs t fmNine))
+theorem nld_ync14 (t : MSt) : Eq Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc14) (add (natSub (sregs t nc14) (sregs t nc16)) (natSub (sregs t nc14) (sregs t nc16))) := eq_refl (add (natSub (sregs t nc14) (sregs t nc16)) (natSub (sregs t nc14) (sregs t nc16)))
+theorem nld_ync15 (t : MSt) : Eq Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc15) (natSub (sregs t nc15) (sregs t fmNine)) := eq_refl (natSub (sregs t nc15) (sregs t fmNine))
+theorem nld_ync16 (t : MSt) : Eq Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc16) (sregs t nc16) := eq_refl (sregs t nc16)
+theorem nld_yfmNine (t : MSt) : Eq Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) fmNine) (sregs t fmNine) := eq_refl (sregs t fmNine)
+theorem nld_ylv (s t : MSt) (lv : NldLive s t) : NldLive s (fmRun nldPost (fmRun nldX (nldT1 t))) := lv
+theorem nld_yes (s : MSt) (k : Nat) (t : MSt) (h : NldInv s k t) (e : Eq Bit (isZero (natSub (sregs t nc16) (sregs t nc14))) yes) :
+    NldOut s k t (fmRun nldPost (fmRun nldX (nldT1 t))) :=
+  h (NldOut s k t (fmRun nldPost (fmRun nldX (nldT1 t))))
+    (fun (lv : NldLive s t) (e9 : Eq Nat (sregs t fmNine) one) (e16 : Eq Nat (sregs t nc16) nl2p62)
+         (eq : Eq Nat (sregs t nc13) (nlpQ (nldSc s k))) (er : Eq Nat (sregs t nc14) (nlpR (nldSc s k))) =>
+      nld_out s k t (fmRun nldPost (fmRun nldX (nldT1 t))) (nld_ylv s t lv)
+        (@eq_trans Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) fmNine) (sregs t fmNine) one (nld_yfmNine t) e9)
+        (@eq_trans Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc16) (sregs t nc16) nl2p62 (nld_ync16 t) e16)
+        (@eq_trans Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc13) (add (add (sregs t nc13) (sregs t nc13)) (sregs t fmNine)) (nlpQ (nldSc s (succ k))) (nld_ync13 t) (@eq_trans Nat (add (add (sregs t nc13) (sregs t nc13)) (sregs t fmNine)) (add (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) one) (nlpQ (nldSc s (succ k))) (@eq_trans Nat (add (add (sregs t nc13) (sregs t nc13)) (sregs t fmNine)) (add (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (sregs t fmNine)) (add (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) one) (@eq_congr Nat Nat (sregs t nc13) (nlpQ (nldSc s k)) (fun (z : Nat) => add (add z z) (sregs t fmNine)) eq) (@eq_congr Nat Nat (sregs t fmNine) one (fun (z : Nat) => add (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) z) e9)) (@eq_symm Nat (nlpQ (nldSc s (succ k))) (add (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) one) (nld_yq s k (nld_lb (sregs t nc16) (sregs t nc14) nl2p62 (nlpR (nldSc s k)) yes e e16 er)))))
+        (@eq_trans Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc14) (add (natSub (sregs t nc14) (sregs t nc16)) (natSub (sregs t nc14) (sregs t nc16))) (nlpR (nldSc s (succ k))) (nld_ync14 t) (@eq_trans Nat (add (natSub (sregs t nc14) (sregs t nc16)) (natSub (sregs t nc14) (sregs t nc16))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)) (nlpR (nldSc s (succ k))) (@eq_trans Nat (add (natSub (sregs t nc14) (sregs t nc16)) (natSub (sregs t nc14) (sregs t nc16))) (add (natSub (nlpR (nldSc s k)) (sregs t nc16)) (natSub (nlpR (nldSc s k)) (sregs t nc16))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)) (@eq_congr Nat Nat (sregs t nc14) (nlpR (nldSc s k)) (fun (z : Nat) => add (natSub z (sregs t nc16)) (natSub z (sregs t nc16))) er) (@eq_congr Nat Nat (sregs t nc16) nl2p62 (fun (z : Nat) => add (natSub (nlpR (nldSc s k)) z) (natSub (nlpR (nldSc s k)) z)) e16)) (@eq_symm Nat (nlpR (nldSc s (succ k))) (add (natSub (nlpR (nldSc s k)) nl2p62) (natSub (nlpR (nldSc s k)) nl2p62)) (nld_yr s k (nld_lb (sregs t nc16) (sregs t nc14) nl2p62 (nlpR (nldSc s k)) yes e e16 er)))))
+        (@eq_trans Nat (sregs (fmRun nldPost (fmRun nldX (nldT1 t))) nc15) (natSub (sregs t nc15) (sregs t fmNine)) (natSub (sregs t nc15) one) (nld_ync15 t) (@eq_congr Nat Nat (sregs t fmNine) one (fun (z : Nat) => natSub (sregs t nc15) z) e9)))
+theorem nld_nnc13 (t : MSt) : Eq Nat (sregs (fmRun nldPost (nldT1 t)) nc13) (add (sregs t nc13) (sregs t nc13)) := eq_refl (add (sregs t nc13) (sregs t nc13))
+theorem nld_nnc14 (t : MSt) : Eq Nat (sregs (fmRun nldPost (nldT1 t)) nc14) (add (sregs t nc14) (sregs t nc14)) := eq_refl (add (sregs t nc14) (sregs t nc14))
+theorem nld_nnc15 (t : MSt) : Eq Nat (sregs (fmRun nldPost (nldT1 t)) nc15) (natSub (sregs t nc15) (sregs t fmNine)) := eq_refl (natSub (sregs t nc15) (sregs t fmNine))
+theorem nld_nnc16 (t : MSt) : Eq Nat (sregs (fmRun nldPost (nldT1 t)) nc16) (sregs t nc16) := eq_refl (sregs t nc16)
+theorem nld_nfmNine (t : MSt) : Eq Nat (sregs (fmRun nldPost (nldT1 t)) fmNine) (sregs t fmNine) := eq_refl (sregs t fmNine)
+theorem nld_nlv (s t : MSt) (lv : NldLive s t) : NldLive s (fmRun nldPost (nldT1 t)) := lv
+theorem nld_no (s : MSt) (k : Nat) (t : MSt) (h : NldInv s k t) (e : Eq Bit (isZero (natSub (sregs t nc16) (sregs t nc14))) no) :
+    NldOut s k t (fmRun nldPost (nldT1 t)) :=
+  h (NldOut s k t (fmRun nldPost (nldT1 t)))
+    (fun (lv : NldLive s t) (e9 : Eq Nat (sregs t fmNine) one) (e16 : Eq Nat (sregs t nc16) nl2p62)
+         (eq : Eq Nat (sregs t nc13) (nlpQ (nldSc s k))) (er : Eq Nat (sregs t nc14) (nlpR (nldSc s k))) =>
+      nld_out s k t (fmRun nldPost (nldT1 t)) (nld_nlv s t lv)
+        (@eq_trans Nat (sregs (fmRun nldPost (nldT1 t)) fmNine) (sregs t fmNine) one (nld_nfmNine t) e9)
+        (@eq_trans Nat (sregs (fmRun nldPost (nldT1 t)) nc16) (sregs t nc16) nl2p62 (nld_nnc16 t) e16)
+        (@eq_trans Nat (sregs (fmRun nldPost (nldT1 t)) nc13) (add (sregs t nc13) (sregs t nc13)) (nlpQ (nldSc s (succ k))) (nld_nnc13 t) (@eq_trans Nat (add (sregs t nc13) (sregs t nc13)) (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (nlpQ (nldSc s (succ k))) (@eq_congr Nat Nat (sregs t nc13) (nlpQ (nldSc s k)) (fun (z : Nat) => add z z) eq) (@eq_symm Nat (nlpQ (nldSc s (succ k))) (add (nlpQ (nldSc s k)) (nlpQ (nldSc s k))) (nld_nq s k (nld_lb (sregs t nc16) (sregs t nc14) nl2p62 (nlpR (nldSc s k)) no e e16 er)))))
+        (@eq_trans Nat (sregs (fmRun nldPost (nldT1 t)) nc14) (add (sregs t nc14) (sregs t nc14)) (nlpR (nldSc s (succ k))) (nld_nnc14 t) (@eq_trans Nat (add (sregs t nc14) (sregs t nc14)) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))) (nlpR (nldSc s (succ k))) (@eq_congr Nat Nat (sregs t nc14) (nlpR (nldSc s k)) (fun (z : Nat) => add z z) er) (@eq_symm Nat (nlpR (nldSc s (succ k))) (add (nlpR (nldSc s k)) (nlpR (nldSc s k))) (nld_nr s k (nld_lb (sregs t nc16) (sregs t nc14) nl2p62 (nlpR (nldSc s k)) no e e16 er)))))
+        (@eq_trans Nat (sregs (fmRun nldPost (nldT1 t)) nc15) (natSub (sregs t nc15) (sregs t fmNine)) (natSub (sregs t nc15) one) (nld_nnc15 t) (@eq_congr Nat Nat (sregs t fmNine) one (fun (z : Nat) => natSub (sregs t nc15) z) e9)))
+theorem nld_r8 (t : MSt) : Eq Bit (isZero (sregs (nldT1 t) eight)) (isZero (natSub (sregs t nc16) (sregs t nc14))) := eq_refl (isZero (natSub (sregs t nc16) (sregs t nc14)))
+theorem nld_scan_eq (t : MSt) : Eq MSt (fmRun nldScan t) (fmRun nldPost (pick MSt (isZero (sregs (nldT1 t) eight)) (fmRun nldX (nldT1 t)) (fmRun sskip (nldT1 t)))) := eq_refl (fmRun nldScan t)
+# Lean `step`.
+theorem nld_step (s : MSt) (k : Nat) (t : MSt) (h : NldInv s k t) : NldOut s k t (fmRun nldScan t) :=
+  @eq_subst MSt (fmRun nldPost (pick MSt (isZero (sregs (nldT1 t) eight)) (fmRun nldX (nldT1 t)) (fmRun sskip (nldT1 t)))) (fmRun nldScan t) (fun (w : MSt) => NldOut s k t w)
+    (@eq_symm MSt (fmRun nldScan t) (fmRun nldPost (pick MSt (isZero (sregs (nldT1 t) eight)) (fmRun nldX (nldT1 t)) (fmRun sskip (nldT1 t)))) (nld_scan_eq t))
+  (bitInd (fun (z : Bit) => Eq Bit (isZero (sregs (nldT1 t) eight)) z -> NldOut s k t (fmRun nldPost (pick MSt z (fmRun nldX (nldT1 t)) (fmRun sskip (nldT1 t)))))
+    (fun (e : Eq Bit (isZero (sregs (nldT1 t) eight)) yes) => nld_yes s k t h (@eq_trans Bit (isZero (natSub (sregs t nc16) (sregs t nc14))) (isZero (sregs (nldT1 t) eight)) yes (@eq_symm Bit (isZero (sregs (nldT1 t) eight)) (isZero (natSub (sregs t nc16) (sregs t nc14))) (nld_r8 t)) e))
+    (fun (e : Eq Bit (isZero (sregs (nldT1 t) eight)) no) => nld_no s k t h (@eq_trans Bit (isZero (natSub (sregs t nc16) (sregs t nc14))) (isZero (sregs (nldT1 t) eight)) no (@eq_symm Bit (isZero (sregs (nldT1 t) eight)) (isZero (natSub (sregs t nc16) (sregs t nc14))) (nld_r8 t)) e))
+    (isZero (sregs (nldT1 t) eight)) (eq_refl (isZero (sregs (nldT1 t) eight))))
+
+# The scan loop: Lean `scan_run`. The invariant carries the count r15 + k = 51.
+def NldI : MSt -> Nat -> MSt -> Prop := fun (s : MSt) (n : Nat) (t : MSt) =>
+  Ex Nat (fun (k : Nat) => And (Eq Nat (add n k) nc51) (And (Eq Nat (sregs t nc15) n) (NldInv s k t)))
+theorem nld_i_mk (s : MSt) (n k : Nat) (t : MSt) (e : Eq Nat (add n k) nc51) (c : Eq Nat (sregs t nc15) n) (h : NldInv s k t) : NldI s n t :=
+  @ex_intro Nat (fun (k2 : Nat) => And (Eq Nat (add n k2) nc51) (And (Eq Nat (sregs t nc15) n) (NldInv s k2 t))) k
+    (@and_intro (Eq Nat (add n k) nc51) (And (Eq Nat (sregs t nc15) n) (NldInv s k t)) e (@and_intro (Eq Nat (sregs t nc15) n) (NldInv s k t) c h))
+theorem nld_exit (s : MSt) (n : Nat) (t : MSt) (hi : NldI s n t) (z : Eq Nat (sregs t nc15) zero) : NldInv s nc51 t :=
+  hi (NldInv s nc51 t) (fun (k : Nat) (a : And (Eq Nat (add n k) nc51) (And (Eq Nat (sregs t nc15) n) (NldInv s k t))) =>
+    a (NldInv s nc51 t) (fun (e : Eq Nat (add n k) nc51) (b : And (Eq Nat (sregs t nc15) n) (NldInv s k t)) =>
+      b (NldInv s nc51 t) (fun (c : Eq Nat (sregs t nc15) n) (h : NldInv s k t) =>
+        @eq_subst Nat k nc51 (fun (w : Nat) => NldInv s w t)
+          (@eq_trans Nat k (add zero k) nc51 (@eq_symm Nat (add zero k) k (zero_add k))
+            (@eq_subst Nat n zero (fun (w : Nat) => Eq Nat (add w k) nc51) (@eq_trans Nat n (sregs t nc15) zero (@eq_symm Nat (sregs t nc15) n c) z) e)) h)))
+theorem nld_nz (s : MSt) (n : Nat) (t : MSt) (hi : NldI s n t) (nz : Not (Eq Nat (sregs t nc15) zero)) : Not (Eq Nat n zero) :=
+  fun (e0 : Eq Nat n zero) => hi Falsity (fun (k : Nat) (a : And (Eq Nat (add n k) nc51) (And (Eq Nat (sregs t nc15) n) (NldInv s k t))) =>
+    a Falsity (fun (e : Eq Nat (add n k) nc51) (b : And (Eq Nat (sregs t nc15) n) (NldInv s k t)) =>
+      b Falsity (fun (c : Eq Nat (sregs t nc15) n) (h : NldInv s k t) => nz (@eq_trans Nat (sregs t nc15) n zero c e0))))
+theorem nld_scan_lf : Holds (fmLF nldScan) := eq_refl yes
+theorem nld_body (s : MSt) (m : Nat) (t : MSt) (hi : NldI s (succ m) t) : Runs nldScan t (NldI s m) :=
+  hi (Runs nldScan t (NldI s m)) (fun (k : Nat) (a : And (Eq Nat (add (succ m) k) nc51) (And (Eq Nat (sregs t nc15) (succ m)) (NldInv s k t))) =>
+    a (Runs nldScan t (NldI s m)) (fun (e : Eq Nat (add (succ m) k) nc51) (b : And (Eq Nat (sregs t nc15) (succ m)) (NldInv s k t)) =>
+      b (Runs nldScan t (NldI s m)) (fun (c : Eq Nat (sregs t nc15) (succ m)) (h : NldInv s k t) =>
+        nld_step s k t h (Runs nldScan t (NldI s m)) (fun (i2 : NldInv s (succ k) (fmRun nldScan t)) (c2 : Eq Nat (sregs (fmRun nldScan t) nc15) (natSub (sregs t nc15) one)) =>
+          @runs_lf nldScan t (NldI s m) nld_scan_lf
+            (nld_i_mk s m (succ k) (fmRun nldScan t) (@eq_trans Nat (add m (succ k)) (add (succ m) k) nc51 (@eq_symm Nat (add (succ m) k) (add m (succ k)) (fm_succ_add m k)) e)
+              (@eq_trans Nat (sregs (fmRun nldScan t) nc15) (natSub (sregs t nc15) one) m c2
+                (@eq_congr Nat Nat (sregs t nc15) (succ m) (fun (w : Nat) => natSub w one) c)) i2)))))
+theorem nld_hs (s : MSt) : forall (n : Nat) (t : MSt), NldI s n t -> Not (Eq Nat (sregs t nc15) zero) -> Runs nldScan t (NldI s (pred n)) :=
+  natInd (fun (n : Nat) => forall (t : MSt), NldI s n t -> Not (Eq Nat (sregs t nc15) zero) -> Runs nldScan t (NldI s (pred n)))
+    (fun (t : MSt) (hi : NldI s zero t) (nz : Not (Eq Nat (sregs t nc15) zero)) => nld_nz s zero t hi nz (eq_refl zero) (Runs nldScan t (NldI s zero)))
+    (fun (m : Nat) (ih : forall (t : MSt), NldI s m t -> Not (Eq Nat (sregs t nc15) zero) -> Runs nldScan t (NldI s (pred m)))
+         (t : MSt) (hi : NldI s (succ m) t) (nz : Not (Eq Nat (sregs t nc15) zero)) => nld_body s m t hi)
+theorem nld_scan_run (s : MSt) (n : Nat) (t : MSt) (hi : NldI s n t) : Runs (swhile nc15 nldScan) t (NldInv s nc51) :=
+  @runs_loop nc15 nldScan (NldI s) (NldInv s nc51) (nld_exit s) (nld_hs s) (nld_nz s) n t hi
+
+# Doubling r8 (neDblS) under fmRun: r8 is scaled, every other register and
+# memory are untouched.
+theorem nld_dbl8 (n : Nat) : forall (st : MSt), Eq Nat (sregs (fmRun (neDblS n) st) eight) (mul (sregs st eight) (pow2 n)) :=
+  natInd (fun (k : Nat) => forall (st : MSt), Eq Nat (sregs (fmRun (neDblS k) st) eight) (mul (sregs st eight) (pow2 k)))
+    (fun (st : MSt) => @eq_symm Nat (mul (sregs st eight) one) (sregs st eight) (mul_one (sregs st eight)))
+    (fun (k : Nat) (ih : forall (st : MSt), Eq Nat (sregs (fmRun (neDblS k) st) eight) (mul (sregs st eight) (pow2 k))) (st : MSt) =>
+      @eq_subst Nat (mul (sregs st eight) (pow2 k)) (sregs (fmRun (neDblS k) st) eight)
+        (fun (z : Nat) => Eq Nat (add z z) (mul (sregs st eight) (add (pow2 k) (pow2 k))))
+        (@eq_symm Nat (sregs (fmRun (neDblS k) st) eight) (mul (sregs st eight) (pow2 k)) (ih st))
+        (@eq_symm Nat (mul (sregs st eight) (add (pow2 k) (pow2 k))) (add (mul (sregs st eight) (pow2 k)) (mul (sregs st eight) (pow2 k)))
+          (mul_add_r (sregs st eight) (pow2 k) (pow2 k)))) n
+theorem nld_dblf (r : Nat) (h : Same (beq eight r) no) (n : Nat) : forall (st : MSt), Eq Nat (sregs (fmRun (neDblS n) st) r) (sregs st r) :=
+  natInd (fun (k : Nat) => forall (st : MSt), Eq Nat (sregs (fmRun (neDblS k) st) r) (sregs st r))
+    (fun (st : MSt) => eq_refl (sregs st r))
+    (fun (k : Nat) (ih : forall (st : MSt), Eq Nat (sregs (fmRun (neDblS k) st) r) (sregs st r)) (st : MSt) =>
+      @eq_trans Nat (pick Nat (beq eight r) (add (sregs (fmRun (neDblS k) st) eight) (sregs (fmRun (neDblS k) st) eight)) (sregs (fmRun (neDblS k) st) r))
+        (sregs (fmRun (neDblS k) st) r) (sregs st r)
+        (pick_f Nat (beq eight r) (add (sregs (fmRun (neDblS k) st) eight) (sregs (fmRun (neDblS k) st) eight)) (sregs (fmRun (neDblS k) st) r) h) (ih st)) n
+theorem nld_dblm (n : Nat) : forall (st : MSt), Eq Heap (smem (fmRun (neDblS n) st)) (smem st) :=
+  natInd (fun (k : Nat) => forall (st : MSt), Eq Heap (smem (fmRun (neDblS k) st)) (smem st))
+    (fun (st : MSt) => eq_refl (smem st))
+    (fun (k : Nat) (ih : forall (st : MSt), Eq Heap (smem (fmRun (neDblS k) st)) (smem st)) (st : MSt) => ih st) n
+theorem nld_ftr (s u : MSt) (n r : Nat) (h : Same (beq eight r) no) (e : Eq Nat (sregs u r) (sregs s r)) : Eq Nat (sregs (fmRun (neDblS n) u) r) (sregs s r) :=
+  @eq_trans Nat (sregs (fmRun (neDblS n) u) r) (sregs u r) (sregs s r) (nld_dblf r h n u) e
+theorem nld_live_dbl (s u : MSt) (n : Nat) (lv : NldLive s u) : NldLive s (fmRun (neDblS n) u) :=
+  lv (NldLive s (fmRun (neDblS n) u)) (fun (m : Eq Heap (smem u) (smem s)) (l2 : And (Eq Nat (sregs u two) (sregs s two)) (And (Eq Nat (sregs u three) (sregs s three))
+    (And (Eq Nat (sregs u four) (sregs s four)) (And (Eq Nat (sregs u five) (sregs s five))
+      (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20)))))))) =>
+  l2 (NldLive s (fmRun (neDblS n) u)) (fun (p2 : Eq Nat (sregs u two) (sregs s two)) (l3 : And (Eq Nat (sregs u three) (sregs s three))
+    (And (Eq Nat (sregs u four) (sregs s four)) (And (Eq Nat (sregs u five) (sregs s five))
+      (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20))))))) =>
+  l3 (NldLive s (fmRun (neDblS n) u)) (fun (p3 : Eq Nat (sregs u three) (sregs s three)) (l4 : And (Eq Nat (sregs u four) (sregs s four)) (And (Eq Nat (sregs u five) (sregs s five))
+      (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20)))))) =>
+  l4 (NldLive s (fmRun (neDblS n) u)) (fun (p4 : Eq Nat (sregs u four) (sregs s four)) (l5 : And (Eq Nat (sregs u five) (sregs s five))
+      (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20))))) =>
+  l5 (NldLive s (fmRun (neDblS n) u)) (fun (p5 : Eq Nat (sregs u five) (sregs s five))
+      (l6 : And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20)))) =>
+  l6 (NldLive s (fmRun (neDblS n) u)) (fun (p18 : Eq Nat (sregs u nc18) (sregs s nc18)) (l7 : And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20))) =>
+  l7 (NldLive s (fmRun (neDblS n) u)) (fun (p19 : Eq Nat (sregs u nc19) (sregs s nc19)) (p20 : Eq Nat (sregs u nc20) (sregs s nc20)) =>
+    @and_intro (Eq Heap (smem (fmRun (neDblS n) u)) (smem s)) (And (Eq Nat (sregs (fmRun (neDblS n) u) two) (sregs s two)) (And (Eq Nat (sregs (fmRun (neDblS n) u) three) (sregs s three))
+      (And (Eq Nat (sregs (fmRun (neDblS n) u) four) (sregs s four)) (And (Eq Nat (sregs (fmRun (neDblS n) u) five) (sregs s five))
+        (And (Eq Nat (sregs (fmRun (neDblS n) u) nc18) (sregs s nc18)) (And (Eq Nat (sregs (fmRun (neDblS n) u) nc19) (sregs s nc19)) (Eq Nat (sregs (fmRun (neDblS n) u) nc20) (sregs s nc20))))))))
+      (@eq_trans Heap (smem (fmRun (neDblS n) u)) (smem u) (smem s) (nld_dblm n u) m)
+    (@and_intro (Eq Nat (sregs (fmRun (neDblS n) u) two) (sregs s two)) (And (Eq Nat (sregs (fmRun (neDblS n) u) three) (sregs s three))
+      (And (Eq Nat (sregs (fmRun (neDblS n) u) four) (sregs s four)) (And (Eq Nat (sregs (fmRun (neDblS n) u) five) (sregs s five))
+        (And (Eq Nat (sregs (fmRun (neDblS n) u) nc18) (sregs s nc18)) (And (Eq Nat (sregs (fmRun (neDblS n) u) nc19) (sregs s nc19)) (Eq Nat (sregs (fmRun (neDblS n) u) nc20) (sregs s nc20)))))))
+      (nld_ftr s u n two (eq_refl no) p2)
+    (@and_intro (Eq Nat (sregs (fmRun (neDblS n) u) three) (sregs s three))
+      (And (Eq Nat (sregs (fmRun (neDblS n) u) four) (sregs s four)) (And (Eq Nat (sregs (fmRun (neDblS n) u) five) (sregs s five))
+        (And (Eq Nat (sregs (fmRun (neDblS n) u) nc18) (sregs s nc18)) (And (Eq Nat (sregs (fmRun (neDblS n) u) nc19) (sregs s nc19)) (Eq Nat (sregs (fmRun (neDblS n) u) nc20) (sregs s nc20))))))
+      (nld_ftr s u n three (eq_refl no) p3)
+    (@and_intro (Eq Nat (sregs (fmRun (neDblS n) u) four) (sregs s four)) (And (Eq Nat (sregs (fmRun (neDblS n) u) five) (sregs s five))
+        (And (Eq Nat (sregs (fmRun (neDblS n) u) nc18) (sregs s nc18)) (And (Eq Nat (sregs (fmRun (neDblS n) u) nc19) (sregs s nc19)) (Eq Nat (sregs (fmRun (neDblS n) u) nc20) (sregs s nc20)))))
+      (nld_ftr s u n four (eq_refl no) p4)
+    (@and_intro (Eq Nat (sregs (fmRun (neDblS n) u) five) (sregs s five))
+        (And (Eq Nat (sregs (fmRun (neDblS n) u) nc18) (sregs s nc18)) (And (Eq Nat (sregs (fmRun (neDblS n) u) nc19) (sregs s nc19)) (Eq Nat (sregs (fmRun (neDblS n) u) nc20) (sregs s nc20))))
+      (nld_ftr s u n five (eq_refl no) p5)
+    (@and_intro (Eq Nat (sregs (fmRun (neDblS n) u) nc18) (sregs s nc18)) (And (Eq Nat (sregs (fmRun (neDblS n) u) nc19) (sregs s nc19)) (Eq Nat (sregs (fmRun (neDblS n) u) nc20) (sregs s nc20)))
+      (nld_ftr s u n nc18 (eq_refl no) p18)
+    (@and_intro (Eq Nat (sregs (fmRun (neDblS n) u) nc19) (sregs s nc19)) (Eq Nat (sregs (fmRun (neDblS n) u) nc20) (sregs s nc20))
+      (nld_ftr s u n nc19 (eq_refl no) p19) (nld_ftr s u n nc20 (eq_refl no) p20))))))))))))))
+
+# Rounding comparison flip: the emitted test (2048 <= r6) versus Lean `rounded`.
+theorem nld_flip (a b q : Nat) : Eq Nat (pick Nat (leb a b) (succ q) q) (pick Nat (leb (succ b) a) q (succ q)) :=
+  nlp_case a b (fun (z : Bit) => Eq Nat (pick Nat z (succ q) q) (pick Nat (leb (succ b) a) q (succ q)))
+    (fun (h : Le a b) => nlp_case (succ b) a (fun (z : Bit) => Eq Nat (succ q) (pick Nat z q (succ q)))
+      (fun (h2 : Le (succ b) a) => lt_irrefl b (Eq Nat (succ q) q) (le_trans (succ b) a b h2 h))
+      (fun (h2 : Lt a (succ b)) => eq_refl (succ q)))
+    (fun (h : Lt b a) => @eq_symm Nat (pick Nat (leb (succ b) a) q (succ q)) q
+      (@eq_congr Bit Nat (leb (succ b) a) yes (fun (z : Bit) => pick Nat z q (succ q)) h))
+
+# The finishing block: Lean `finish_run`.
+def NldRes : MSt -> MSt -> Prop := fun (s u : MSt) =>
+  And (NldLive s u) (And (Eq Nat (sregs u nc13) (nlpRounded (sregs s five))) (Eq Nat (sregs u six) (natMod (sregs s five) nl4096)))
+def nldF0 : Stmt := sseq (sbasic (li eight zero)) (sbasic (iadd eight eight nc13))
+def nldRest : Stmt := sseq (sbasic (isub six five eight)) (sseq (sbasic (li eight nc2048)) (sseq (sbasic (isub eight eight six)) (sifz eight (sbasic (iadd nc13 nc13 fmNine)) sskip)))
+def nldYR : MSt -> MSt := fun (m : MSt) => execB (isub eight eight six) (execB (li eight nc2048) (execB (isub six five eight) m))
+def nldR6 : MSt -> Nat := fun (m : MSt) => natSub (sregs m five) (sregs m eight)
+def NldRR : MSt -> MSt -> Nat -> MSt -> Prop := fun (s m : MSt) (q : Nat) (u : MSt) =>
+  And (NldLive s u) (And (Eq Nat (sregs u nc13) (pick Nat (leb nc2048 (nldR6 m)) (succ q) q)) (Eq Nat (sregs u six) (nldR6 m)))
+theorem nld_rest_eq (m : MSt) : Eq MSt (fmRun nldRest m) (pick MSt (isZero (sregs (nldYR m) eight)) (execB (iadd nc13 nc13 fmNine) (nldYR m)) (fmRun sskip (nldYR m))) :=
+  eq_refl (fmRun nldRest m)
+theorem nld_rest_res (s m : MSt) (q : Nat) (lv : NldLive s m) (e9 : Eq Nat (sregs m fmNine) one) (e13 : Eq Nat (sregs m nc13) q) : NldRR s m q (fmRun nldRest m) :=
+  @eq_subst MSt (pick MSt (isZero (sregs (nldYR m) eight)) (execB (iadd nc13 nc13 fmNine) (nldYR m)) (fmRun sskip (nldYR m))) (fmRun nldRest m) (NldRR s m q)
+    (@eq_symm MSt (fmRun nldRest m) (pick MSt (isZero (sregs (nldYR m) eight)) (execB (iadd nc13 nc13 fmNine) (nldYR m)) (fmRun sskip (nldYR m))) (nld_rest_eq m))
+  (bitInd (fun (z : Bit) => Eq Bit (isZero (sregs (nldYR m) eight)) z -> NldRR s m q (pick MSt z (execB (iadd nc13 nc13 fmNine) (nldYR m)) (fmRun sskip (nldYR m))))
+    (fun (e : Eq Bit (isZero (sregs (nldYR m) eight)) yes) =>
+      @and_intro (NldLive s (execB (iadd nc13 nc13 fmNine) (nldYR m))) (And (Eq Nat (sregs (execB (iadd nc13 nc13 fmNine) (nldYR m)) nc13) (pick Nat (leb nc2048 (nldR6 m)) (succ q) q)) (Eq Nat (sregs (execB (iadd nc13 nc13 fmNine) (nldYR m)) six) (nldR6 m)))
+        lv
+        (@and_intro (Eq Nat (sregs (execB (iadd nc13 nc13 fmNine) (nldYR m)) nc13) (pick Nat (leb nc2048 (nldR6 m)) (succ q) q)) (Eq Nat (sregs (execB (iadd nc13 nc13 fmNine) (nldYR m)) six) (nldR6 m))
+          (@eq_trans Nat (add (sregs m nc13) (sregs m fmNine)) (succ q) (pick Nat (leb nc2048 (nldR6 m)) (succ q) q)
+            (@eq_trans Nat (add (sregs m nc13) (sregs m fmNine)) (add q (sregs m fmNine)) (add q one)
+              (@eq_congr Nat Nat (sregs m nc13) q (fun (w : Nat) => add w (sregs m fmNine)) e13)
+              (@eq_congr Nat Nat (sregs m fmNine) one (fun (w : Nat) => add q w) e9))
+            (@eq_symm Nat (pick Nat (leb nc2048 (nldR6 m)) (succ q) q) (succ q)
+              (@eq_congr Bit Nat (leb nc2048 (nldR6 m)) yes (fun (w : Bit) => pick Nat w (succ q) q)
+                (@eq_trans Bit (leb nc2048 (nldR6 m)) (isZero (natSub nc2048 (nldR6 m))) yes (@eq_symm Bit (isZero (natSub nc2048 (nldR6 m))) (leb nc2048 (nldR6 m)) (fm_isz_sub nc2048 (nldR6 m))) e))))
+          (eq_refl (nldR6 m))))
+    (fun (e : Eq Bit (isZero (sregs (nldYR m) eight)) no) =>
+      @and_intro (NldLive s (nldYR m)) (And (Eq Nat (sregs (nldYR m) nc13) (pick Nat (leb nc2048 (nldR6 m)) (succ q) q)) (Eq Nat (sregs (nldYR m) six) (nldR6 m)))
+        lv
+        (@and_intro (Eq Nat (sregs (nldYR m) nc13) (pick Nat (leb nc2048 (nldR6 m)) (succ q) q)) (Eq Nat (sregs (nldYR m) six) (nldR6 m))
+          (@eq_trans Nat (sregs m nc13) q (pick Nat (leb nc2048 (nldR6 m)) (succ q) q) e13
+            (@eq_symm Nat (pick Nat (leb nc2048 (nldR6 m)) (succ q) q) q
+              (@eq_congr Bit Nat (leb nc2048 (nldR6 m)) no (fun (w : Bit) => pick Nat w (succ q) q)
+                (@eq_trans Bit (leb nc2048 (nldR6 m)) (isZero (natSub nc2048 (nldR6 m))) no (@eq_symm Bit (isZero (natSub nc2048 (nldR6 m))) (leb nc2048 (nldR6 m)) (fm_isz_sub nc2048 (nldR6 m))) e))))
+          (eq_refl (nldR6 m))))
+    (isZero (sregs (nldYR m) eight)) (eq_refl (isZero (sregs (nldYR m) eight))))
+
+theorem nld_lv5 (s u : MSt) (lv : NldLive s u) : Eq Nat (sregs u five) (sregs s five) :=
+  (@and_left (Eq Nat (sregs u five) (sregs s five)) (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20)))) (@and_right (Eq Nat (sregs u four) (sregs s four)) (And (Eq Nat (sregs u five) (sregs s five)) (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20))))) (@and_right (Eq Nat (sregs u three) (sregs s three)) (And (Eq Nat (sregs u four) (sregs s four)) (And (Eq Nat (sregs u five) (sregs s five)) (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20)))))) (@and_right (Eq Nat (sregs u two) (sregs s two)) (And (Eq Nat (sregs u three) (sregs s three)) (And (Eq Nat (sregs u four) (sregs s four)) (And (Eq Nat (sregs u five) (sregs s five)) (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20))))))) (@and_right (Eq Heap (smem u) (smem s)) (And (Eq Nat (sregs u two) (sregs s two)) (And (Eq Nat (sregs u three) (sregs s three)) (And (Eq Nat (sregs u four) (sregs s four)) (And (Eq Nat (sregs u five) (sregs s five)) (And (Eq Nat (sregs u nc18) (sregs s nc18)) (And (Eq Nat (sregs u nc19) (sregs s nc19)) (Eq Nat (sregs u nc20) (sregs s nc20)))))))) lv)))))
+theorem nld_fin_run (t : MSt) : Eq MSt (fmRun nldFinish t) (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) := eq_refl (fmRun nldFinish t)
+theorem nld_m8 (s t : MSt) (eq : Eq Nat (sregs t nc13) (nlpQ (nldSc s nc51))) : Eq Nat (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) eight) (mul (nlpQ (nldSc s nc51)) nl4096) :=
+  @eq_trans Nat (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) eight) (mul (add zero (sregs t nc13)) (pow2 nTwelve)) (mul (nlpQ (nldSc s nc51)) nl4096) (nld_dbl8 nTwelve (fmRun nldF0 t))
+    (@eq_congr Nat Nat (add zero (sregs t nc13)) (nlpQ (nldSc s nc51)) (fun (w : Nat) => mul w nl4096) (@eq_trans Nat (add zero (sregs t nc13)) (sregs t nc13) (nlpQ (nldSc s nc51)) (zero_add (sregs t nc13)) eq))
+theorem nld_er (s t : MSt) (lv : NldLive s t) (eq : Eq Nat (sregs t nc13) (nlpQ (nldSc s nc51))) : Eq Nat (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t))) (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096)) :=
+  @eq_trans Nat (natSub (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) five) (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) eight)) (natSub (sregs s five) (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) eight)) (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096))
+    (@eq_congr Nat Nat (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) five) (sregs s five) (fun (w : Nat) => natSub w (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) eight)) (nld_ftr s (fmRun nldF0 t) nTwelve five (eq_refl no) (nld_lv5 s t lv)))
+    (@eq_congr Nat Nat (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) eight) (mul (nlpQ (nldSc s nc51)) nl4096) (fun (w : Nat) => natSub (sregs s five) w) (nld_m8 s t eq))
+theorem nld_mod (x : Nat) : Eq Nat (natSub x (mul (natDiv x nl4096) nl4096)) (natMod x nl4096) :=
+  le_sub_of_add (natMod x nl4096) x (mul (natDiv x nl4096) nl4096)
+    (@eq_trans Nat (add (natMod x nl4096) (mul (natDiv x nl4096) nl4096)) (add (mul (natDiv x nl4096) nl4096) (natMod x nl4096)) x
+      (add_comm (natMod x nl4096) (mul (natDiv x nl4096) nl4096)) (div_mod nl4096 x))
+theorem nld_finish_run (s t : MSt) (h : NldInv s nc51 t) (hx : Lt (sregs s five) nlP63) : Runs nldFinish t (NldRes s) :=
+  h (Runs nldFinish t (NldRes s)) (fun (lv : NldLive s t) (e9 : Eq Nat (sregs t fmNine) one) (e16 : Eq Nat (sregs t nc16) nl2p62)
+      (eq : Eq Nat (sregs t nc13) (nlpQ (nldSc s nc51))) (er : Eq Nat (sregs t nc14) (nlpR (nldSc s nc51))) =>
+    @runs_lf nldFinish t (NldRes s) (eq_refl yes)
+      (@eq_subst MSt (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) (fmRun nldFinish t) (NldRes s) (@eq_symm MSt (fmRun nldFinish t) (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) (nld_fin_run t))
+        (nld_rest_res s (fmRun (neDblS nTwelve) (fmRun nldF0 t)) (nlpQ (nldSc s nc51)) (nld_live_dbl s (fmRun nldF0 t) nTwelve lv)
+          (@eq_trans Nat (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) fmNine) (sregs t fmNine) one (nld_dblf fmNine (eq_refl no) nTwelve (fmRun nldF0 t)) e9)
+          (@eq_trans Nat (sregs (fmRun (neDblS nTwelve) (fmRun nldF0 t)) nc13) (sregs t nc13) (nlpQ (nldSc s nc51)) (nld_dblf nc13 (eq_refl no) nTwelve (fmRun nldF0 t)) eq)
+          (NldRes s (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) (fun (rl : NldLive s (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) (rr : And (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) nc13) (pick Nat (leb nc2048 (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) (succ (nlpQ (nldSc s nc51))) (nlpQ (nldSc s nc51)))) (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) six) (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t))))) =>
+            @and_intro (NldLive s (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) (And (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) nc13) (nlpRounded (sregs s five))) (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) six) (natMod (sregs s five) nl4096))) rl
+              (@and_intro (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) nc13) (nlpRounded (sregs s five))) (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) six) (natMod (sregs s five) nl4096))
+                (@eq_trans Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) nc13) (pick Nat (leb nc2048 (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096))) (succ (nlpQ (nldSc s nc51))) (nlpQ (nldSc s nc51))) (nlpRounded (sregs s five))
+                  (@eq_trans Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) nc13) (pick Nat (leb nc2048 (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) (succ (nlpQ (nldSc s nc51))) (nlpQ (nldSc s nc51))) (pick Nat (leb nc2048 (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096))) (succ (nlpQ (nldSc s nc51))) (nlpQ (nldSc s nc51)))
+                    (@and_left (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) nc13) (pick Nat (leb nc2048 (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) (succ (nlpQ (nldSc s nc51))) (nlpQ (nldSc s nc51)))) (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) six) (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) rr)
+                    (@eq_congr Nat Nat (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t))) (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096)) (fun (w : Nat) => pick Nat (leb nc2048 w) (succ (nlpQ (nldSc s nc51))) (nlpQ (nldSc s nc51))) (nld_er s t lv eq)))
+                  (nld_flip nc2048 (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096)) (nlpQ (nldSc s nc51))))
+                (@eq_trans Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) six) (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096)) (natMod (sregs s five) nl4096)
+                  (@eq_trans Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) six) (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t))) (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096))
+                    (@and_right (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) nc13) (pick Nat (leb nc2048 (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) (succ (nlpQ (nldSc s nc51))) (nlpQ (nldSc s nc51)))) (Eq Nat (sregs (fmRun nldRest (fmRun (neDblS nTwelve) (fmRun nldF0 t))) six) (nldR6 (fmRun (neDblS nTwelve) (fmRun nldF0 t)))) rr)
+                    (nld_er s t lv eq))
+                  (@eq_trans Nat (natSub (sregs s five) (mul (nlpQ (nldSc s nc51)) nl4096)) (natSub (sregs s five) (mul (natDiv (sregs s five) nl4096) nl4096)) (natMod (sregs s five) nl4096)
+                    (@eq_congr Nat Nat (nlpQ (nldSc s nc51)) (natDiv (sregs s five) nl4096) (fun (w : Nat) => natSub (sregs s five) (mul w nl4096)) (nlp_scan_div (sregs s five) hx))
+                    (nld_mod (sregs s five)))))))))
+
+theorem nld_live_refl (s : MSt) : NldLive s s := @and_intro (Eq Heap (smem s) (smem s)) (And (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s three) (sregs s three)) (And (Eq Nat (sregs s four) (sregs s four)) (And (Eq Nat (sregs s five) (sregs s five)) (And (Eq Nat (sregs s nc18) (sregs s nc18)) (And (Eq Nat (sregs s nc19) (sregs s nc19)) (Eq Nat (sregs s nc20) (sregs s nc20)))))))) (eq_refl (smem s)) (@and_intro (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s three) (sregs s three)) (And (Eq Nat (sregs s four) (sregs s four)) (And (Eq Nat (sregs s five) (sregs s five)) (And (Eq Nat (sregs s nc18) (sregs s nc18)) (And (Eq Nat (sregs s nc19) (sregs s nc19)) (Eq Nat (sregs s nc20) (sregs s nc20))))))) (eq_refl (sregs s two)) (@and_intro (Eq Nat (sregs s three) (sregs s three)) (And (Eq Nat (sregs s four) (sregs s four)) (And (Eq Nat (sregs s five) (sregs s five)) (And (Eq Nat (sregs s nc18) (sregs s nc18)) (And (Eq Nat (sregs s nc19) (sregs s nc19)) (Eq Nat (sregs s nc20) (sregs s nc20)))))) (eq_refl (sregs s three)) (@and_intro (Eq Nat (sregs s four) (sregs s four)) (And (Eq Nat (sregs s five) (sregs s five)) (And (Eq Nat (sregs s nc18) (sregs s nc18)) (And (Eq Nat (sregs s nc19) (sregs s nc19)) (Eq Nat (sregs s nc20) (sregs s nc20))))) (eq_refl (sregs s four)) (@and_intro (Eq Nat (sregs s five) (sregs s five)) (And (Eq Nat (sregs s nc18) (sregs s nc18)) (And (Eq Nat (sregs s nc19) (sregs s nc19)) (Eq Nat (sregs s nc20) (sregs s nc20)))) (eq_refl (sregs s five)) (@and_intro (Eq Nat (sregs s nc18) (sregs s nc18)) (And (Eq Nat (sregs s nc19) (sregs s nc19)) (Eq Nat (sregs s nc20) (sregs s nc20))) (eq_refl (sregs s nc18)) (@and_intro (Eq Nat (sregs s nc19) (sregs s nc19)) (Eq Nat (sregs s nc20) (sregs s nc20)) (eq_refl (sregs s nc19)) (eq_refl (sregs s nc20))))))))
+theorem nld_pre {A B : Stmt} {st : MSt} {Q : MSt -> Prop} (h : Holds (fmLF A)) (r : Runs B (fmRun A st) Q) : Runs (sseq A B) st Q :=
+  @runs_seq A B st Q (fun (m : MSt) => Eq MSt (fmRun A st) m) (@runs_lf A st (fun (m : MSt) => Eq MSt (fmRun A st) m) h (eq_refl (fmRun A st)))
+    (fun (m : MSt) (e : Eq MSt (fmRun A st) m) => @eq_subst MSt (fmRun A st) m (fun (w : MSt) => Runs B w Q) e r)
+def nldS0g : Nat -> MSt -> MSt := fun (v : Nat) (s : MSt) => (fmRun (sbasic (li fmNine one)) (fmRun (sbasic (li nc16 v)) (fmRun (sbasic (li nc15 nc51)) (fmRun (sseq (sbasic (li nc14 zero)) (sbasic (iadd nc14 nc14 five))) (fmRun (sbasic (li nc13 zero)) s)))))
+def nldS0 : MSt -> MSt := nldS0g nl2p62
+theorem nld_live_s0 (v : Nat) (s : MSt) : NldLive s (nldS0g v s) := nld_live_refl s
+theorem nld_s0_16 (v : Nat) (s : MSt) : Eq Nat (sregs (nldS0g v s) nc16) v := eq_refl v
+theorem nld_sc0q (s : MSt) : Eq Nat (nlpQ (nldSc s zero)) zero := eq_refl zero
+theorem nld_sc0r (s : MSt) : Eq Nat (nlpR (nldSc s zero)) (sregs s five) := eq_refl (sregs s five)
+theorem nld_init_g (v : Nat) (hv : Eq Nat v nl2p62) (s : MSt) : NldI s nc51 (nldS0g v s) :=
+  nld_i_mk s nc51 zero (nldS0g v s) (eq_refl nc51) (eq_refl nc51)
+    (nld_inv_mk s zero (nldS0g v s) (nld_live_s0 v s) (eq_refl one) (@eq_trans Nat (sregs (nldS0g v s) nc16) v nl2p62 (nld_s0_16 v s) hv) (@eq_trans Nat (sregs (nldS0g v s) nc13) zero (nlpQ (nldSc s zero)) (eq_refl zero) (@eq_symm Nat (nlpQ (nldSc s zero)) zero (nld_sc0q s)))
+      (@eq_trans Nat (sregs (nldS0g v s) nc14) (sregs s five) (nlpR (nldSc s zero)) (zero_add (sregs s five)) (@eq_symm Nat (nlpR (nldSc s zero)) (sregs s five) (nld_sc0r s))))
+theorem nld_init (s : MSt) : NldI s nc51 (nldS0 s) := nld_init_g nl2p62 (eq_refl nl2p62) s
+
+# Lean `divide_run`: the emitted divide block computes the rounded quotient
+# into r13 and the remainder into r6, preserving the live registers.
+theorem nld_divide_run (s : MSt) (hx : Lt (sregs s five) nlP63) : Runs nlDivideS s (NldRes s) :=
+  @nld_pre (sbasic (li nc13 zero)) (sseq (sseq (sbasic (li nc14 zero)) (sbasic (iadd nc14 nc14 five))) (sseq (sbasic (li nc15 nc51)) (sseq (sbasic (li nc16 nl2p62)) (sseq (sbasic (li fmNine one)) (sseq (swhile nc15 nldScan) nldFinish))))) s (NldRes s) (eq_refl yes)
+  (@nld_pre (sseq (sbasic (li nc14 zero)) (sbasic (iadd nc14 nc14 five))) (sseq (sbasic (li nc15 nc51)) (sseq (sbasic (li nc16 nl2p62)) (sseq (sbasic (li fmNine one)) (sseq (swhile nc15 nldScan) nldFinish)))) (fmRun (sbasic (li nc13 zero)) s) (NldRes s) (eq_refl yes)
+  (@nld_pre (sbasic (li nc15 nc51)) (sseq (sbasic (li nc16 nl2p62)) (sseq (sbasic (li fmNine one)) (sseq (swhile nc15 nldScan) nldFinish))) (fmRun (sseq (sbasic (li nc14 zero)) (sbasic (iadd nc14 nc14 five))) (fmRun (sbasic (li nc13 zero)) s)) (NldRes s) (eq_refl yes)
+  (@nld_pre (sbasic (li nc16 nl2p62)) (sseq (sbasic (li fmNine one)) (sseq (swhile nc15 nldScan) nldFinish)) (fmRun (sbasic (li nc15 nc51)) (fmRun (sseq (sbasic (li nc14 zero)) (sbasic (iadd nc14 nc14 five))) (fmRun (sbasic (li nc13 zero)) s))) (NldRes s) (eq_refl yes)
+  (@nld_pre (sbasic (li fmNine one)) (sseq (swhile nc15 nldScan) nldFinish) (fmRun (sbasic (li nc16 nl2p62)) (fmRun (sbasic (li nc15 nc51)) (fmRun (sseq (sbasic (li nc14 zero)) (sbasic (iadd nc14 nc14 five))) (fmRun (sbasic (li nc13 zero)) s)))) (NldRes s) (eq_refl yes)
+  (@runs_seq (swhile nc15 nldScan) nldFinish (nldS0 s) (NldRes s) (NldInv s nc51) (nld_scan_run s nc51 (nldS0 s) (nld_init s))
+    (fun (m : MSt) (i : NldInv s nc51 m) => nld_finish_run s m i hx))))))
+
+# Instances: zero input (quotient 0, remainder 0) and the bound witness.
+theorem nld_ex_run (s : MSt) (h0 : Eq Nat (sregs s five) zero) : Runs nlDivideS s (NldRes s) :=
+  nld_divide_run s (@eq_subst Nat zero (sregs s five) (fun (w : Nat) => Lt w nlP63) (@eq_symm Nat (sregs s five) zero h0) (eq_refl yes))
+theorem nld_ex_zero : Runs nlDivideS (mst mem0 mem0) (NldRes (mst mem0 mem0)) := nld_ex_run (mst mem0 mem0) (eq_refl zero)
+
+# The blocks above are exactly the production divide statement.
+theorem nld_code : Eq Stmt nlDivideS (nldInit (sseq (swhile nc15 nldScan) nldFinish)) := eq_refl nlDivideS
