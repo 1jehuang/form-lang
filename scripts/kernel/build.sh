@@ -279,5 +279,8 @@ python3 -B scripts/kernel/gen-prime-text.py "$d/resident.elf" --check
 # PrimeMutB and PrimeMutC import PrimeMut: the three primeMutation checks.
 ./form --check FormLang/PrimeMutB.form >/dev/null
 ./form --check FormLang/PrimeMutC.form >/dev/null
+# checkBus in Form: the RAM image the bus run reads is this ELF's bytes.
+python3 -B scripts/kernel/gen-bus-image.py "$d/resident.elf" --check
+./form --check FormLang/BusImage.form >/dev/null
 python3 -B scripts/kernel/test_ready.py "$d/ready.o"
 mv "$d/resident.elf" .lake/serverless/resident.elf
