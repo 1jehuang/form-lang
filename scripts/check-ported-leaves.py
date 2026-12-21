@@ -1553,8 +1553,8 @@ GATES = [
      # Mutant at nb_ex_pos.
      '(pick Nat (beq b fmNine) seven', '(pick Nat (beq b fmNine) eight',
      'nb_ex_pos'),
-    ('NativePass', ['np_ex_loop_code'], # Mutant at np_ex_loop_code.
-     '(bz r (ofNat two))', '(bz r (ofNat three))', 'np_ex_loop_code'),
+    ('NativePass', ['np_ex_loop_code', 'npl_cg2', 'npl_dist', 'npl_add2', 'npl_fin', 'npl_lo', 'npl_le_sub', 'npl_m', 'npl_km', 'npl_layout', 'np_layout_inst', 'np_layout'], # Mutant at npl_layout.
+     '  (And (Lt (add T (npMLin u X)) (natSub (add T I) one))', '  (And (Lt (add T (npMLin u X)) (natSub T one))', 'npl_layout'),
     ('KPrintFlow', ['kf_reach_first', 'kf_reach_next', 'kf_sub_cons', 'kf_sub_cons2', 'kf_sub_nil', 'kf_sim', 'kf_sim_ax', 'kf_sim_di', 'kf_sim_sl', 'kf_unknown', 'kf_was_later', 'kf_was_copy', 'kf_sim_start', 'kf_slots_later', 'kf_sim_later', 'kf_sim_set', 'kf_sim_read', 'kf_sim_get', 'kf_bit_split', 'kf_lookup_filter', 'kf_lookup_replace', 'kf_lookup_forget', 'kf_save_slots', 'kf_sim_saveL', 'kf_sim_aboveL', 'kf_map_none', 'kf_forget_ok', 'kf_ow_keep', 'kf_sim_storeL', 'kf_sim_stepL', 'kf_sim_step'], # Mutant at kf_sim_read.
      '(kf_sim_ax h a s p) (kf_sim_di h a s p) (kf_unknown h n)', '(kf_sim_di h a s p) (kf_sim_ax h a s p) (kf_unknown h n)', 'kf_sim_read'),
     ('KPrintReach', ['kr_cong2', 'kr_and', 'kr_and1', 'kr_and2', 'kr_nat_sound', 'kr_opt_sound', 'kr_list_sound', 'kr_pair_sound', 'kr_reg_dc', 'kr_act_dc', 'kr_act_sound', 'kr_ev_sound', 'kr_tr_sound', 'kr_org_sound', 'kr_tag_sound', 'kr_sl_sound', 'kr_marks_sound', 'kr_node_sound', 'kr_insn_sound', 'kr_elem_mem', 'kr_any', 'kr_all', 'kr_slot_sound', 'kr_filter_some', 'kr_verified', 'kr_some_ex', 'kr_oany_ex', 'kr_verified_body', 'kr_checked_row', 'kr_advance', 'kr_simulate', 'kr_inside', 'kr_lookup_some', 'kr_ready', 'kr_delivered', 'kr_holds_eq', 'kr_pick_yes', 'kr_every_call', 'kr_realized_eq', 'kr_children', 'kr_walk_nil', 'kr_walk_sound', 'kr_every_row'], # Mutant at kr_reg_dc.
@@ -1583,6 +1583,18 @@ GATES = [
      '(eq_refl kr5) zero no)', '(eq_refl kr4) zero no)', 'kfr_row_safe'),
     ('Rv64Boot', ['rb_ex_zeros', 'rb_ex_len'], # Mutant at rb_ex_len.
      'def rbStrMepc : NList := (cons (rbX (cons rbH2 (cons rbH0 nil))) ', 'def rbStrMepc : NList := (', 'rb_ex_len'),
+    ('NativeElf', ['ne_uart_ix', 'ne_ex_split', 'ne_ex_drop'], # Mutant at ne_ex_split.
+     '(succ (fst Nat Nat p)))', '(fst Nat Nat p))', 'ne_ex_split'),
+    ('KPrintImgN', ['kt_ev_cons', 'kt_split', 'kt_get'], # Mutant at kt_ev_cons.
+     '(succ_add j j)', '(succ_add j zero)', 'kt_ev_cons'),
+    ('KPrintBinLe', ['kb_rc_pp', 'kb_rc_px', 'kb_rc_pc', 'kb_rc_sa', 'kb_rc_tt', 'kb_rc_t2s', 'kb_rc_t23', 'kb_rc_t2', 'kb_rc_t3', 'kb_rc_ts', 'kb_rc_t5', 'kb_rc_z', 'kb_rc_ee', 'kb_rc_eo', 'kb_rc_oe', 'kb_rc_lc', 'kb_leb'], # Mutant at kb_leb.
+     '(kb_rc_lc a b yes))', '(kb_rc_lc a b no))', 'kb_leb'),
+    ('ScrubFault1', ['f1go25', 'f1go24', 'f1go23', 'f1go22', 'f1go21', 'f1go20', 'f1go19', 'f1go18', 'f1go17', 'f1go16', 'f1go15', 'f1go14', 'f1go13', 'f1go12', 'f1go11', 'f1go10', 'f1go9', 'f1go8', 'f1go7', 'f1go6', 'f1go5', 'f1go4', 'f1go3', 'f1go2', 'f1go1', 'f1go0', 'f1_fuel', 'f1_scrub', 'f1_status', 'f1_regs', 'f1_halt'], # Mutant at f1_status.
+     '(val (n0 (n1 (n0 (n0 (n1 nz)))))) := eq_refl', '(val (n1 (n1 (n0 (n0 (n1 nz)))))) := eq_refl', 'f1_status'),
+    ('Rv64Imm', ['andM_mod', 'shr_step', 'fld', 'horner_step', 'top_bit', 'congr4', 'taildec_shift', 'sdec_shift', 'itype_dec_shift', 'stype_dec_shift', 'btype_dec_shift', 'bimm_rec', 'bimm_even', 'btype_imm', 'btype_int_imm', 'jtype_dec_shift', 'jimm_rec', 'jimm_even', 'jtype_imm', 'jtype_int_imm', 'reg_bimm', 'reg_jimm', 'shl_dist', 'flat_step', 'btype_val', 'bacc_flat', 'btype_word', 'btype_arith', 'jtype_val', 'jacc_flat', 'jtype_word', 'jtype_arith'], # Mutant at bimm_rec.
+     '(mul (add (mul X (pow2 one)) Q) (pow2 six)) Y) (pow2 four)) P', '(mul (add (mul X (pow2 one)) Q) (pow2 five)) Y) (pow2 four)) P', 'bimm_rec'),
+    ('KPrintDecN', ['kd_vadd', 'kd_vmul', 'kd_vsub', 'kd_vle32', 'kd_p2', 'kd_lt', 'kd_half2', 'kd_half_s', 'kd_half_all', 'kd_h', 'kd_32', 'kd_h256', 'kd_hl32', 'kd_l32', 'kd_pr', 'kd_g', 'kd_none', 'kd_some', 'kd_map', 'kd_po', 'kd_po2', 'kd_sn', 'kd_rel', 'kd_below', 'kd_slot', 'kd_t29', 'kd_t28', 'kd_t27', 'kd_t26', 'kd_t25', 'kd_t24', 'kd_t23', 'kd_t22', 'kd_t21', 'kd_t20', 'kd_t19', 'kd_t18', 'kd_t17', 'kd_t16', 'kd_t15', 'kd_t14', 'kd_t13', 'kd_t12', 'kd_t11', 'kd_t10', 'kd_t9', 'kd_t8', 'kd_t7', 'kd_t6', 'kd_t5', 'kd_t4', 'kd_t3', 'kd_t2', 'kd_t1', 'kd_t0', 'kd_parse'], # Mutant at kd_lt.
+     'kdOne x one ea (eq_refl one)', 'kdOne x one ea (eq_refl zero)', 'kd_lt'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
