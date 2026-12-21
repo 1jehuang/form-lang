@@ -1,0 +1,140 @@
+# Port of FormLang/Stage2/ResourcePipeline.lean pipeline_checked: from the
+# terminated text in RAM, the checked frontend (generated frontend then span
+# guard, r23 = 0, ser s at IN), the checked stage-1 build (S1Bd) and the record
+# store, run from the fetched binary of the whole pipeline loaded at any base,
+# publish the image at OUT and LENW = OUT + |asm| <= OUT + 4 |cs| with
+# (LENW - OUT) % 4 = 0. Same statement as Lean (pipeline = fpPipeline TXT IN
+# OUT (OUT - 1), loadImg = kiOvr); existentials regrouped. The run is generic
+# in txt, inn and any lenw < OUT (s1_pc_runs); instance s1_ex_pc_runs on
+# fsEx1. No axioms.
+import S1Production
+import S1Handoff
+import FrontPipeline
+
+def s1CF : Nat -> Nat -> Stmt := fun (txt inn : Nat) => sseq (fmFront txt inn) (fgGuard inn)
+def S1PCB : Nat -> Nat -> Nat -> Stmt -> MSt -> MSt -> MSt -> Cost -> Cost -> MSt -> Prop :=
+  fun (txt inn lenw : Nat) (s : Stmt) (st mid y : MSt) (cf cl : Cost) (out : MSt) =>
+  And (Eval (s1CF txt inn) st mid cf) (And (FgAcc inn s mid) (And (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y)
+    (And (Eval (fpRecordLen lenw) y out cl) (FpAcc s1OUT lenw s out))))
+def S1PCQ : Nat -> Nat -> Nat -> Stmt -> MSt -> MSt -> Prop := fun (txt inn lenw : Nat) (s : Stmt) (st out : MSt) =>
+  Ex MSt (fun (mid : MSt) => Ex MSt (fun (y : MSt) => Ex Cost (fun (cf : Cost) => Ex Cost (fun (cl : Cost) => S1PCB txt inn lenw s st mid y cf cl out))))
+
+def S1RK : Stmt -> MSt -> (MSt -> Prop) -> MSt -> Prop := fun (a : Stmt) (st : MSt) (Q : MSt -> Prop) (m : MSt) => Ex Cost (fun (c : Cost) => And (Eval a st m c) (Q m))
+theorem s1_rk {a : Stmt} {st : MSt} {Q : MSt -> Prop} (h : Runs a st Q) : Runs a st (S1RK a st Q) :=
+  h (Runs a st (S1RK a st Q)) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval a st m c) (Q m))) =>
+    x (Runs a st (S1RK a st Q)) (fun (c : Cost) (y : And (Eval a st m c) (Q m)) =>
+      @ex_intro MSt (fun (m2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval a st m2 c2) (S1RK a st Q m2))) m
+        (@ex_intro Cost (fun (c2 : Cost) => And (Eval a st m c2) (S1RK a st Q m)) c
+          (@and_intro (Eval a st m c) (S1RK a st Q m) (@and_left (Eval a st m c) (Q m) y) x))))
+
+def S1F2 : Nat -> Stmt -> MSt -> MSt -> Prop := fun (inn : Nat) (s : Stmt) (mid y : MSt) => And (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (S1FinL s1OUT s y)
+# After the checked frontend accepts: stage 1 then the record store.
+theorem s1_pc_tail (txt inn lenw : Nat) (hlw : Lt lenw s1OUT) (s : Stmt) (st mid : MSt) (cf : Cost) (eA : Eval (s1CF txt inn) st mid cf) (acc : FgAcc inn s mid) :
+    Runs (sseq (s1Stage1 inn s1OUT) (fpRecordLen lenw)) mid (S1PCQ txt inn lenw s st) :=
+  @runs_seq (s1Stage1 inn s1OUT) (fpRecordLen lenw) mid (S1PCQ txt inn lenw s st) (S1F2 inn s mid)
+    (stage1_checked inn s mid (@and_right (Eq Nat (sregs mid fgR23) zero) (fmAt (smem mid) inn (fsSer s)) acc) (Runs (s1Stage1 inn s1OUT) mid (S1F2 inn s mid))
+      (fun (y : MSt) (p : And (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (S1FinL s1OUT s y)) =>
+        build_eval (@and_left (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (S1FinL s1OUT s y) p) (Runs (s1Stage1 inn s1OUT) mid (S1F2 inn s mid))
+          (fun (c1 : Cost) (e1 : Eval (s1Stage1 inn s1OUT) mid y c1) =>
+            @ex_intro MSt (fun (y2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (s1Stage1 inn s1OUT) mid y2 c2) (S1F2 inn s mid y2))) y
+              (@ex_intro Cost (fun (c2 : Cost) => And (Eval (s1Stage1 inn s1OUT) mid y c2) (S1F2 inn s mid y)) c1
+                (@and_intro (Eval (s1Stage1 inn s1OUT) mid y c1) (S1F2 inn s mid y) e1 p)))))
+    (fun (y : MSt) (p : S1F2 inn s mid y) =>
+      fm_lf (fpRecordLen lenw) s1Yes y (Runs (fpRecordLen lenw) y (S1PCQ txt inn lenw s st))
+        (fun (cl : Cost) (el : Eval (fpRecordLen lenw) y (fmRun (fpRecordLen lenw) y) cl) =>
+          @ex_intro MSt (fun (o : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval (fpRecordLen lenw) y o c2) (S1PCQ txt inn lenw s st o))) (fmRun (fpRecordLen lenw) y)
+            (@ex_intro Cost (fun (c2 : Cost) => And (Eval (fpRecordLen lenw) y (fmRun (fpRecordLen lenw) y) c2) (S1PCQ txt inn lenw s st (fmRun (fpRecordLen lenw) y))) cl
+              (@and_intro (Eval (fpRecordLen lenw) y (fmRun (fpRecordLen lenw) y) cl) (S1PCQ txt inn lenw s st (fmRun (fpRecordLen lenw) y)) el
+                (@ex_intro MSt (fun (m2 : MSt) => Ex MSt (fun (y2 : MSt) => Ex Cost (fun (cf2 : Cost) => Ex Cost (fun (cl2 : Cost) => S1PCB txt inn lenw s st m2 y2 cf2 cl2 (fmRun (fpRecordLen lenw) y))))) mid
+                (@ex_intro MSt (fun (y2 : MSt) => Ex Cost (fun (cf2 : Cost) => Ex Cost (fun (cl2 : Cost) => S1PCB txt inn lenw s st mid y2 cf2 cl2 (fmRun (fpRecordLen lenw) y)))) y
+                (@ex_intro Cost (fun (cf2 : Cost) => Ex Cost (fun (cl2 : Cost) => S1PCB txt inn lenw s st mid y cf2 cl2 (fmRun (fpRecordLen lenw) y))) cf
+                (@ex_intro Cost (fun (cl2 : Cost) => S1PCB txt inn lenw s st mid y cf cl2 (fmRun (fpRecordLen lenw) y)) cl
+                  (@and_intro (Eval (s1CF txt inn) st mid cf) (And (FgAcc inn s mid) (And (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y)
+                      (And (Eval (fpRecordLen lenw) y (fmRun (fpRecordLen lenw) y) cl) (FpAcc s1OUT lenw s (fmRun (fpRecordLen lenw) y))))) eA
+                  (@and_intro (FgAcc inn s mid) (And (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y)
+                      (And (Eval (fpRecordLen lenw) y (fmRun (fpRecordLen lenw) y) cl) (FpAcc s1OUT lenw s (fmRun (fpRecordLen lenw) y)))) acc
+                  (@and_intro (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y)
+                      (And (Eval (fpRecordLen lenw) y (fmRun (fpRecordLen lenw) y) cl) (FpAcc s1OUT lenw s (fmRun (fpRecordLen lenw) y)))
+                    (@and_left (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (S1FinL s1OUT s y) p)
+                  (@and_intro (Eval (fpRecordLen lenw) y (fmRun (fpRecordLen lenw) y) cl) (FpAcc s1OUT lenw s (fmRun (fpRecordLen lenw) y)) el
+                    (fp_record s1OUT lenw hlw s y (@and_right (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (S1FinL s1OUT s y) p))))))))))))))
+
+theorem s1_pc_runs (txt inn lenw : Nat) (hlw : Lt lenw s1OUT) (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hz : fmNZ cs)
+    (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (fpPipeline txt inn s1OUT lenw) st (S1PCQ txt inn lenw s st) :=
+  @runs_seq (s1CF txt inn) (sifz fgR23 (sseq (s1Stage1 inn s1OUT) (fpRecordLen lenw)) (fpFailure lenw)) st (S1PCQ txt inn lenw s st) (S1RK (s1CF txt inn) st (FgAcc inn s))
+    (s1_rk (fg_checked_accept txt inn cs s hp hz st hin hlen))
+    (fun (mid : MSt) (m : S1RK (s1CF txt inn) st (FgAcc inn s) mid) =>
+      m (Runs (sifz fgR23 (sseq (s1Stage1 inn s1OUT) (fpRecordLen lenw)) (fpFailure lenw)) mid (S1PCQ txt inn lenw s st))
+        (fun (cf : Cost) (y : And (Eval (s1CF txt inn) st mid cf) (FgAcc inn s mid)) =>
+          @s1_runs_iz fgR23 (sseq (s1Stage1 inn s1OUT) (fpRecordLen lenw)) (fpFailure lenw) mid (S1PCQ txt inn lenw s st)
+            (@and_left (Eq Nat (sregs mid fgR23) zero) (fmAt (smem mid) inn (fsSer s)) (@and_right (Eval (s1CF txt inn) st mid cf) (FgAcc inn s mid) y))
+            (s1_pc_tail txt inn lenw hlw s st mid cf (@and_left (Eval (s1CF txt inn) st mid cf) (FgAcc inn s mid) y) (@and_right (Eval (s1CF txt inn) st mid cf) (FgAcc inn s mid) y))))
+
+theorem s1_pcq_acc (txt inn lenw : Nat) (s : Stmt) (st out : MSt) (q : S1PCQ txt inn lenw s st out) : FpAcc s1OUT lenw s out :=
+  q (FpAcc s1OUT lenw s out) (fun (mid : MSt) (q1 : Ex MSt (fun (y : MSt) => Ex Cost (fun (cf : Cost) => Ex Cost (fun (cl : Cost) => S1PCB txt inn lenw s st mid y cf cl out)))) =>
+  q1 (FpAcc s1OUT lenw s out) (fun (y : MSt) (q2 : Ex Cost (fun (cf : Cost) => Ex Cost (fun (cl : Cost) => S1PCB txt inn lenw s st mid y cf cl out))) =>
+  q2 (FpAcc s1OUT lenw s out) (fun (cf : Cost) (q3 : Ex Cost (fun (cl : Cost) => S1PCB txt inn lenw s st mid y cf cl out)) =>
+  q3 (FpAcc s1OUT lenw s out) (fun (cl : Cost) (b : S1PCB txt inn lenw s st mid y cf cl out) =>
+    @and_right (Eval (fpRecordLen lenw) y out cl) (FpAcc s1OUT lenw s out)
+    (@and_right (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (And (Eval (fpRecordLen lenw) y out cl) (FpAcc s1OUT lenw s out))
+    (@and_right (FgAcc inn s mid) (And (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (And (Eval (fpRecordLen lenw) y out cl) (FpAcc s1OUT lenw s out)))
+    (@and_right (Eval (s1CF txt inn) st mid cf) (And (FgAcc inn s mid) (And (S1Bd (s1SBase inn s) s (s1Stage1 inn s1OUT) mid y) (And (Eval (fpRecordLen lenw) y out cl) (FpAcc s1OUT lenw s out)))) b)))))))
+
+# Lean pipeline_checked.
+def s1LENW : Nat := natSub s1OUT one
+def s1Pipe : Stmt := fpPipeline s1TXT s1IN s1OUT s1LENW
+def S1PCO : NList -> Stmt -> MSt -> Nat -> MSt -> Cost -> Prop := fun (cs : NList) (s : Stmt) (st : MSt) (base : Nat) (out : MSt) (cost : Cost) =>
+  And (S1Bin s1Pipe base st out cost) (And (S1PCQ s1TXT s1IN s1LENW s st out)
+    (And (Le (smem out s1LENW) (add s1OUT (mul four (fsLen cs)))) (Eq Nat (natMod (natSub (smem out s1LENW) s1OUT) four) zero)))
+def S1PC : NList -> Stmt -> MSt -> Nat -> Prop := fun (cs : NList) (s : Stmt) (st : MSt) (base : Nat) =>
+  And (S1Layout cs s) (And (forall (w : Nat), s1NMem w (kaAsm (compile s)) -> Lt w s1Word)
+    (Ex MSt (fun (out : MSt) => Ex Cost (fun (cost : Cost) => S1PCO cs s st base out cost))))
+theorem s1_lenw_lt : Lt s1LENW s1OUT :=
+  @eq_subst Nat (add (natSub s1OUT one) one) s1OUT (fun (z : Nat) => Le (succ s1LENW) z) (sub_add_le one s1OUT (s1_one_le_pow2 (add s1E17 four))) (le_refl (succ s1LENW))
+theorem s1_lenw_mod (s : Stmt) (out : MSt) (e : Eq Nat (smem out s1LENW) (add s1OUT (fsLen (kaAsm (compile s))))) : Eq Nat (natMod (natSub (smem out s1LENW) s1OUT) four) zero :=
+  @eq_subst Nat (add s1OUT (fsLen (kaAsm (compile s)))) (smem out s1LENW) (fun (z : Nat) => Eq Nat (natMod (natSub z s1OUT) four) zero)
+    (@eq_symm Nat (smem out s1LENW) (add s1OUT (fsLen (kaAsm (compile s)))) e)
+    (@eq_subst Nat (add (fsLen (kaAsm (compile s))) s1OUT) (add s1OUT (fsLen (kaAsm (compile s)))) (fun (z : Nat) => Eq Nat (natMod (natSub z s1OUT) four) zero)
+      (add_comm (fsLen (kaAsm (compile s))) s1OUT)
+      (@eq_subst Nat (fsLen (kaAsm (compile s))) (natSub (add (fsLen (kaAsm (compile s))) s1OUT) s1OUT) (fun (z : Nat) => Eq Nat (natMod z four) zero)
+        (@eq_symm Nat (natSub (add (fsLen (kaAsm (compile s))) s1OUT) s1OUT) (fsLen (kaAsm (compile s))) (add_sub_cancel (fsLen (kaAsm (compile s))) s1OUT))
+        (@eq_subst Nat (mul four (ilen (compile s))) (fsLen (kaAsm (compile s))) (fun (z : Nat) => Eq Nat (natMod z four) zero)
+          (@eq_symm Nat (fsLen (kaAsm (compile s))) (mul four (ilen (compile s))) (s1_asm_len s)) (s1_mod4 (ilen (compile s))))))
+theorem pipeline_checked (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hw : S1WF cs) (hlen : Le (fsLen cs) s1MaxText) (hz : fmNZ cs)
+    (st : MSt) (hin : fmAt (smem st) s1TXT (fmTxt cs)) (base : Nat) : S1PC cs s st base :=
+  (fun (lay : S1Layout cs s) =>
+  @and_intro (S1Layout cs s) (And (forall (w : Nat), s1NMem w (kaAsm (compile s)) -> Lt w s1Word)
+    (Ex MSt (fun (out : MSt) => Ex Cost (fun (cost : Cost) => S1PCO cs s st base out cost)))) lay
+  (@and_intro (forall (w : Nat), s1NMem w (kaAsm (compile s)) -> Lt w s1Word) (Ex MSt (fun (out : MSt) => Ex Cost (fun (cost : Cost) => S1PCO cs s st base out cost)))
+    (s1_image_words_mem cs s hp hw hlen)
+    (s1_pc_runs s1TXT s1IN s1LENW s1_lenw_lt cs s hp hz st hin
+      (@and_left (Lt (add s1TXT (fsLen cs)) s1IN) (And (Lt (add s1IN (fsLen (fsSer s))) (natSub s1OUT one)) (And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s))
+        (And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME)))))
+        (@and_left (S1Lay6 s1TXT s1IN s1OUT s1ME cs s) (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word) lay))
+      (Ex MSt (fun (out : MSt) => Ex Cost (fun (cost : Cost) => S1PCO cs s st base out cost)))
+      (fun (out : MSt) (r : Ex Cost (fun (c : Cost) => And (Eval s1Pipe st out c) (S1PCQ s1TXT s1IN s1LENW s st out))) =>
+        r (Ex MSt (fun (o2 : MSt) => Ex Cost (fun (cost : Cost) => S1PCO cs s st base o2 cost)))
+          (fun (c : Cost) (p : And (Eval s1Pipe st out c) (S1PCQ s1TXT s1IN s1LENW s st out)) =>
+            (fun (q : S1PCQ s1TXT s1IN s1LENW s st out) (e : Eq Nat (smem out s1LENW) (add s1OUT (fsLen (kaAsm (compile s))))) =>
+            @ex_intro MSt (fun (o2 : MSt) => Ex Cost (fun (cost : Cost) => S1PCO cs s st base o2 cost)) out
+              (@ex_intro Cost (fun (cost : Cost) => S1PCO cs s st base out cost) c
+                (@and_intro (S1Bin s1Pipe base st out c) (And (S1PCQ s1TXT s1IN s1LENW s st out)
+                    (And (Le (smem out s1LENW) (add s1OUT (mul four (fsLen cs)))) (Eq Nat (natMod (natSub (smem out s1LENW) s1OUT) four) zero)))
+                  (s1_bin s1Pipe base st out c (@and_left (Eval s1Pipe st out c) (S1PCQ s1TXT s1IN s1LENW s st out) p))
+                (@and_intro (S1PCQ s1TXT s1IN s1LENW s st out) (And (Le (smem out s1LENW) (add s1OUT (mul four (fsLen cs)))) (Eq Nat (natMod (natSub (smem out s1LENW) s1OUT) four) zero)) q
+                (@and_intro (Le (smem out s1LENW) (add s1OUT (mul four (fsLen cs)))) (Eq Nat (natMod (natSub (smem out s1LENW) s1OUT) four) zero)
+                  (@eq_subst Nat (add s1OUT (fsLen (kaAsm (compile s)))) (smem out s1LENW) (fun (z : Nat) => Le z (add s1OUT (mul four (fsLen cs))))
+                    (@eq_symm Nat (smem out s1LENW) (add s1OUT (fsLen (kaAsm (compile s)))) e)
+                    (add_le_add_l (fsLen (kaAsm (compile s))) (mul four (fsLen cs)) s1OUT (s1_lay_asm cs s lay)))
+                  (s1_lenw_mod s out e))))))
+            (@and_right (Eval s1Pipe st out c) (S1PCQ s1TXT s1IN s1LENW s st out) p)
+            (@and_right (fmAt (smem out) s1OUT (kaAsm (compile s))) (Eq Nat (smem out s1LENW) (add s1OUT (fsLen (kaAsm (compile s)))))
+              (s1_pcq_acc s1TXT s1IN s1LENW s st out (@and_right (Eval s1Pipe st out c) (S1PCQ s1TXT s1IN s1LENW s st out) p))))))))
+  (s1_layout cs s hp hlen)
+
+# Instance: the run part on fsEx1 at txt = 0, inn = |fsEx1| + 1, lenw = 0.
+def s1ExPCSt : MSt := mst (fun (r : Nat) => zero) (s1HeapL (fmTxt fsEx1))
+theorem s1_ex_pc_runs : Runs (fpPipeline zero (succ (fsLen fsEx1)) s1OUT zero) s1ExPCSt (S1PCQ zero (succ (fsLen fsEx1)) zero (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) s1ExPCSt) :=
+  s1_pc_runs zero (succ (fsLen fsEx1)) zero (s1_one_le_pow2 (add s1E17 four)) fsEx1 (sseq (sbasic (li one five)) (swhile one (sbasic (isub one one two)))) fs_ex1 (fm_nzb fsEx1 fmYes)
+    s1ExPCSt (s1_heap_at (fmTxt fsEx1)) (le_refl (succ (fsLen fsEx1)))
