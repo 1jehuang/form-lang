@@ -1,0 +1,233 @@
+# Port of FormLang/Stage2/Pipeline.lean: the checked text-to-word compiler.
+# stage1_with_length keeps register 9 = OUT + image length (Lean
+# loop_with_length) by re-running the S1Spec chain with a stronger exit.
+# Generalized over TXT, IN and OUT addresses. No axioms.
+import FrontSpanGuard
+import S1Spec
+import NatKLoad
+
+# Loop exit retaining register 9 (Lean loop_with_length).
+def S1OutL : S1Ctx -> MSt -> Prop := fun (c : S1Ctx) (st : MSt) => And (fmAt (smem st) (cOUT c) (cTot c)) (Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen (cTot c))))
+def FpMX : S1Ctx -> MSt -> S1W -> Prop := fun (c : S1Ctx) (st : MSt) (W : S1W) => forall (d : NList),
+  S1Good c W d st -> Eq NList (kaApp d (s1OutW W)) (cTot c) -> Eq Nat (sregs st s1R19) (mul three (length S1Item W)) -> Eq Nat (sregs st s1R19) zero -> S1OutL c st
+theorem fp_main_exit (c : S1Ctx) (st : MSt) : forall (W : S1W), FpMX c st W :=
+  lind S1Item (FpMX c st)
+    (fun (d : NList) (hg : S1Good c (nilL S1Item) d st) (he : Eq NList (kaApp d nil) (cTot c)) (e19 : Eq Nat (sregs st s1R19) zero) (z : Eq Nat (sregs st s1R19) zero) =>
+      hg (S1OutL c st)
+        (fun (g10 : Eq Nat (sregs st s1R10) (cSB c)) (g8 : Eq Nat (sregs st eight) (add (cSB c) zero))
+          (gs : fmAt (smem st) (cSB c) nil) (gM : forall (x : Nat), Le (cBb c) x -> Lt x (cSB c) -> Eq Nat (smem st x) (cM c x))
+          (g9 : Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen d))) (go : fmAt (smem st) (cOUT c) d) (gt : Le (add (cOUT c) (fsLen (cTot c))) (cBb c))
+          (gB : Le (cBb c) (cSB c)) (gd : Le (fsLen d) (fsLen (cTot c))) =>
+        @eq_subst NList d (cTot c) (fun (z2 : NList) => And (fmAt (smem st) (cOUT c) z2) (Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen z2))))
+          (@eq_trans NList d (kaApp d nil) (cTot c) (@eq_symm NList (kaApp d nil) d (fs_app_nil d)) he)
+          (@and_intro (fmAt (smem st) (cOUT c) d) (Eq Nat (sregs st fmNine) (add (cOUT c) (fsLen d))) go g9)))
+    (fun (it : S1Item) (W : S1W) (ih : FpMX c st W) (d : NList) (hg : S1Good c (consL S1Item it W) d st) (he : Eq NList (kaApp d (s1OutW (consL S1Item it W))) (cTot c))
+        (e19 : Eq Nat (sregs st s1R19) (mul three (length S1Item (consL S1Item it W)))) (z : Eq Nat (sregs st s1R19) zero) =>
+      succ_ne_zero (succ (succ (mul three (length S1Item W)))) (S1OutL c st)
+        (@eq_trans Nat (mul three (length S1Item (consL S1Item it W))) (sregs st s1R19) zero (@eq_symm Nat (sregs st s1R19) (mul three (length S1Item (consL S1Item it W))) e19) z))
+theorem fp_j_exit {c : S1Ctx} (n : Nat) (st : MSt) (j : S1J c n st) (z : Eq Nat (sregs st s1R19) zero) : S1OutL c st :=
+  j (S1OutL c st) (fun (m : Nat) (p : And (Le m n) (S1Inv c m st)) =>
+  p (S1OutL c st) (fun (hle : Le m n) (hi : S1Inv c m st) =>
+  hi (S1OutL c st) (fun (W : S1W) (ex : Ex NList (fun (d : NList) => forall (R : Prop), S1InvK c m st W d R -> R)) =>
+  ex (S1OutL c st) (fun (d : NList) (k : forall (R : Prop), S1InvK c m st W d R -> R) =>
+  k (S1OutL c st) (fun (hw : Eq Nat (s1WtW W) m) (hg : S1Good c W d st) (hv : S1Valid c W) (he : Eq NList (kaApp d (s1OutW W)) (cTot c))
+      (e19 : Eq Nat (sregs st s1R19) (mul three (length S1Item W))) => fp_main_exit c st W d hg he e19 z)))))
+theorem fp_main_loop {c : S1Ctx} {n : Nat} {st : MSt} (hi : S1Inv c n st) : Runs (swhile s1R19 s1MainBody) st (S1OutL c) :=
+  @runs_loop s1R19 s1MainBody (S1J c) (S1OutL c) (fun (k : Nat) (s : MSt) (j : S1J c k s) (z : Eq Nat (sregs s s1R19) zero) => fp_j_exit k s j z)
+    (fun (k : Nat) (s : MSt) (j : S1J c k s) (nz : Not (Eq Nat (sregs s s1R19) zero)) => s1_j_step k s j nz)
+    (fun (k : Nat) (s : MSt) (j : S1J c k s) (nz : Not (Eq Nat (sregs s s1R19) zero)) => s1_j_nz k s j nz)
+    n st (@ex_intro Nat (fun (m : Nat) => And (Le m n) (S1Inv c m st)) n (@and_intro (Le n n) (S1Inv c n st) (le_refl n) hi))
+
+def S1FinL : Nat -> Stmt -> MSt -> Prop := fun (OUT : Nat) (s : Stmt) (m : MSt) => And (fmAt (smem m) OUT (kaAsm (compile s))) (Eq Nat (sregs m fmNine) (add OUT (fsLen (kaAsm (compile s)))))
+
+# stage1_with_length (Lean), for every IN and OUT.
+theorem fp_after_copy (IN OUT : Nat) (s : Stmt) (st1 : MSt) (e2 : Eq Nat (sregs st1 two) (ilen (compile s))) (st2 : MSt)
+    (c1 : Eq Nat (sregs st2 one) (add IN (s1SL s))) (c9 : Eq Nat (sregs st2 fmNine) (add (s1D1 st1 OUT) (s1SL s)))
+    (cat : fmAt (smem st2) (s1D1 st1 OUT) (fsSer s)) (cmf : S1MF (s1D1 st1 OUT) (s1SL s) (smem st1) st2)
+    (crf : S1RF (sregs (fmRun (s1SB IN OUT) st1)) st2) : Runs (s1SRest4 OUT) st2 (S1FinL OUT s) :=
+  (fun (e20 : Eq Nat (sregs st2 s1R20) (s1D1 st1 OUT)) =>
+  @s1_seq_lf (s1SC OUT) (swhile s1R19 s1MainBody) st2 (S1FinL OUT s) s1Yes
+    (@fp_main_loop (s1SCtx st2 OUT s) (add (s1Sz s) zero) (fmRun (s1SC OUT) st2)
+      (s1_sc_inv OUT s st2
+        (@eq_subst Nat (s1D1 st1 OUT) (sregs st2 s1R20) (fun (z : Nat) => Le z (sregs st2 fmNine)) (@eq_symm Nat (sregs st2 s1R20) (s1D1 st1 OUT) e20)
+          (@eq_subst Nat (add (s1D1 st1 OUT) (s1SL s)) (sregs st2 fmNine) (fun (z : Nat) => Le (s1D1 st1 OUT) z) (@eq_symm Nat (sregs st2 fmNine) (add (s1D1 st1 OUT) (s1SL s)) c9)
+            (le_add_r (s1D1 st1 OUT) (s1SL s))))
+        (@eq_subst Nat (s1D1 st1 OUT) (sregs st2 s1R20) (fun (z : Nat) => Le (add OUT (fsLen (kaAsm (compile s)))) z) (@eq_symm Nat (sregs st2 s1R20) (s1D1 st1 OUT) e20)
+          (@eq_subst Nat (s1Q4 (sregs st1 two)) (fsLen (kaAsm (compile s))) (fun (z : Nat) => Le (add OUT z) (s1D1 st1 OUT))
+            (@eq_symm Nat (fsLen (kaAsm (compile s))) (s1Q4 (sregs st1 two))
+              (@eq_trans Nat (fsLen (kaAsm (compile s))) (s1Q4 (ilen (compile s))) (s1Q4 (sregs st1 two))
+                (@eq_trans Nat (fsLen (kaAsm (compile s))) (fsRep4 (ilen (compile s))) (s1Q4 (ilen (compile s))) (fs_len_asm (compile s)) (s1_rep4 (ilen (compile s))))
+                (@eq_congr Nat Nat (ilen (compile s)) (sregs st1 two) s1Q4 (@eq_symm Nat (sregs st1 two) (ilen (compile s)) e2))))
+            (add_le_add_r OUT (add (sregs st1 one) OUT) (le_add_l (sregs st1 one) OUT) (s1Q4 (sregs st1 two)))))
+        (@eq_subst Nat (s1D1 st1 OUT) (sregs st2 s1R20)
+          (fun (z : Nat) => And (fmAt (smem st2) z (fsSer s)) (And (Le z z) (Le (add z (s1SL s)) (sregs st2 fmNine))))
+          (@eq_symm Nat (sregs st2 s1R20) (s1D1 st1 OUT) e20)
+          (@and_intro (fmAt (smem st2) (s1D1 st1 OUT) (fsSer s)) (And (Le (s1D1 st1 OUT) (s1D1 st1 OUT)) (Le (add (s1D1 st1 OUT) (s1SL s)) (sregs st2 fmNine))) cat
+            (@and_intro (Le (s1D1 st1 OUT) (s1D1 st1 OUT)) (Le (add (s1D1 st1 OUT) (s1SL s)) (sregs st2 fmNine)) (le_refl (s1D1 st1 OUT))
+              (@eq_subst Nat (add (s1D1 st1 OUT) (s1SL s)) (sregs st2 fmNine) (fun (z : Nat) => Le (add (s1D1 st1 OUT) (s1SL s)) z)
+                (@eq_symm Nat (sregs st2 fmNine) (add (s1D1 st1 OUT) (s1SL s)) c9) (le_refl (add (s1D1 st1 OUT) (s1SL s))))))))))
+  (crf s1R20 (s1_n20 one holds_no) (s1_n20 three holds_no) (s1_n20 four holds_no) s1_n20_5 (s1_n20 fmNine holds_no))
+
+theorem fp_after_scan (IN OUT : Nat) (s : Stmt) (st : MSt) (hin : fmAt (smem st) IN (fsSer s)) (st1 : MSt)
+    (e1 : Eq Nat (sregs st1 one) (add IN (s1SL s))) (e2 : Eq Nat (sregs st1 two) (ilen (compile s))) (em : Eq Heap (smem st1) (smem st))
+    (fr : forall (r : Nat), Lt six r -> Eq Nat (sregs st1 r) (sregs (fmRun (s1li one IN) st) r)) : Runs (s1SRest2 IN OUT) st1 (S1FinL OUT s) :=
+  @s1_seq_lf (s1SB IN OUT) (s1sq s1Copy (s1SRest4 OUT)) st1 (S1FinL OUT s) s1Yes
+    (@runs_seq s1Copy (s1SRest4 OUT) (fmRun (s1SB IN OUT) st1) (S1FinL OUT s) (fun (m : MSt) => Runs (s1SRest4 OUT) m (S1FinL OUT s))
+      (s1_copy_spec (fsSer s) (fmRun (s1SB IN OUT) st1)
+        (@eq_subst Heap (smem st) (smem st1) (fun (h : Heap) => fmAt h IN (fsSer s)) (@eq_symm Heap (smem st1) (smem st) em) hin)
+        (@eq_subst Nat (add IN (s1SL s)) (sregs st1 one) (fun (z : Nat) => Eq Nat (natSub z IN) (s1SL s)) (@eq_symm Nat (sregs st1 one) (add IN (s1SL s)) e1) (s1_sub_cancel_l IN (s1SL s)))
+        (@or_inr (Le (add (s1D1 st1 OUT) (s1SL s)) IN) (Le (add IN (s1SL s)) (s1D1 st1 OUT))
+          (@eq_subst Nat (sregs st1 one) (add IN (s1SL s)) (fun (z : Nat) => Le z (s1D1 st1 OUT)) e1
+            (le_trans (sregs st1 one) (add (sregs st1 one) OUT) (s1D1 st1 OUT) (le_add_r (sregs st1 one) OUT) (le_add_r (add (sregs st1 one) OUT) (s1Q4 (sregs st1 two))))))
+        (fun (m : MSt) => Runs (s1SRest4 OUT) m (S1FinL OUT s))
+        (fp_after_copy IN OUT s st1 e2))
+      (fun (m : MSt) (h : Runs (s1SRest4 OUT) m (S1FinL OUT s)) => h))
+
+theorem fp_stage1_with_length (IN OUT : Nat) (s : Stmt) (st : MSt) (hin : fmAt (smem st) IN (fsSer s)) : Runs (s1Stage1 IN OUT) st (S1FinL OUT s) :=
+  @s1_seq_lf (s1li one IN) (s1sq s1Scan (s1SRest2 IN OUT)) st (S1FinL OUT s) s1Yes
+    (@runs_seq s1Scan (s1SRest2 IN OUT) (fmRun (s1li one IN) st) (S1FinL OUT s) (fun (m : MSt) => Runs (s1SRest2 IN OUT) m (S1FinL OUT s))
+      (s1_scan_spec s (fmRun (s1li one IN) st) hin (fun (m : MSt) => Runs (s1SRest2 IN OUT) m (S1FinL OUT s)) (fp_after_scan IN OUT s st hin))
+      (fun (m : MSt) (h : Runs (s1SRest2 IN OUT) m (S1FinL OUT s)) => h))
+
+# Memory helpers: a store below a block keeps it; Lean load_at pointwise.
+theorem fp_ne (w a : Nat) (lt : Lt w a) : Eq Bit (beq w a) no :=
+  bitInd (fun (b : Bit) => Eq Bit (beq w a) b -> Eq Bit (beq w a) no)
+    (fun (e : Eq Bit (beq w a) yes) =>
+      have hb : Holds (beq w a) := @eq_subst Bit yes (beq w a) (fun (b : Bit) => Holds b) (@eq_symm Bit (beq w a) yes e) s1Yes;
+      have cc : Lt w w := beq_sound w a hb (fun (x : Nat) => Lt w x -> Lt w w) (fun (z : Lt w w) => z) lt;
+      holds_no (@eq_subst Bit (leb (succ w) w) no (fun (b : Bit) => Holds b) (ki_lt_irr w) cc) (Eq Bit (beq w a) no))
+    (fun (e : Eq Bit (beq w a) no) => e)
+    (beq w a) (eq_refl (beq w a))
+def FpFr : NList -> Prop := fun (xs : NList) => forall (m : Nat -> Nat) (w v a : Nat), Lt w a -> fmAt m a xs -> fmAt (upd m w v) a xs
+theorem fp_at_upd : forall (xs : NList), FpFr xs :=
+  kiListInd FpFr
+    (fun (m : Nat -> Nat) (w v a : Nat) (lt : Lt w a) (h : fmAt m a nil) => truth)
+    (fun (h : Nat) (t : NList) (ih : FpFr t) (m : Nat -> Nat) (w v a : Nat) (lt : Lt w a) (hat : fmAt m a (cons h t)) =>
+      @and_intro (Eq Nat (upd m w v a) h) (fmAt (upd m w v) (succ a) t)
+        (@eq_trans Nat (upd m w v a) (m a) h (@eq_congr Bit Nat (beq w a) no (fun (b : Bit) => pick Nat b v (m a)) (fp_ne w a lt))
+          (@and_left (Eq Nat (m a) h) (fmAt m (succ a) t) hat))
+        (ih m w v (succ a) (leb_succ (succ w) a lt) (@and_right (Eq Nat (m a) h) (fmAt m (succ a) t) hat)))
+def FpLA : NList -> Prop := fun (xs : NList) => forall (b : Nat) (m : Nat -> Nat) (a : Nat), KAt m b xs -> Eq Nat (kiOvr xs b m a) (m a)
+theorem fp_upd_same (m : Nat -> Nat) (b h a : Nat) (hb0 : Eq Nat (m b) h) : Eq Nat (upd m b h a) (m a) :=
+  bitInd (fun (x : Bit) => Eq Bit (beq b a) x -> Eq Nat (pick Nat (beq b a) h (m a)) (m a))
+    (fun (e : Eq Bit (beq b a) yes) =>
+      beq_sound b a (@eq_subst Bit yes (beq b a) (fun (x : Bit) => Holds x) (@eq_symm Bit (beq b a) yes e) s1Yes)
+        (fun (x : Nat) => Eq Nat (pick Nat (beq b a) h (m a)) (m x))
+        (@eq_trans Nat (pick Nat (beq b a) h (m a)) h (m b) (@eq_congr Bit Nat (beq b a) yes (fun (x : Bit) => pick Nat x h (m a)) e) (@eq_symm Nat (m b) h hb0)))
+    (fun (e : Eq Bit (beq b a) no) => @eq_congr Bit Nat (beq b a) no (fun (x : Bit) => pick Nat x h (m a)) e)
+    (beq b a) (eq_refl (beq b a))
+# Lean `load_at`: loading words already present leaves memory unchanged
+# (Lean funext equality, here pointwise at every address).
+theorem fp_load_at : forall (xs : NList), FpLA xs :=
+  kiListInd FpLA
+    (fun (b : Nat) (m : Nat -> Nat) (a : Nat) (k : KAt m b nil) => eq_refl (m a))
+    (fun (h : Nat) (t : NList) (ih : FpLA t) (b : Nat) (m : Nat -> Nat) (a : Nat) (k : KAt m b (cons h t)) =>
+      @eq_trans Nat (kiOvr t (succ b) (upd m b h) a) (upd m b h a) (m a)
+        (ih (succ b) (upd m b h) a (fp_at_upd t m b h (succ b) (leb_refl (succ b)) (@and_right (Eq Nat (m b) h) (KAt m (succ b) t) k)))
+        (fp_upd_same m b h a (@and_left (Eq Nat (m b) h) (KAt m (succ b) t) k)))
+
+# Lean pipeline, generalized: text at txt, stage-1 input at inn, image at
+# out, end pointer word lenw (Lean LENW = OUT - 1; here any lenw < out).
+def fpRecordLen : Nat -> Stmt := fun (lenw : Nat) => sseq (sbasic (li five lenw)) (sbasic (st five fmNine))
+def fpFailure : Nat -> Stmt := fun (lenw : Nat) => sseq (sbasic (li five lenw)) (sseq (sbasic (li fmNine zero)) (sbasic (st five fmNine)))
+def fpPipeline : Nat -> Nat -> Nat -> Nat -> Stmt := fun (txt inn out lenw : Nat) =>
+  sseq (sseq (fmFront txt inn) (fgGuard inn)) (sifz fgR23 (sseq (s1Stage1 inn out) (fpRecordLen lenw)) (fpFailure lenw))
+def FpAcc : Nat -> Nat -> Stmt -> MSt -> Prop := fun (out lenw : Nat) (s : Stmt) (z : MSt) =>
+  And (fmAt (smem z) out (kaAsm (compile s))) (Eq Nat (smem z lenw) (add out (fsLen (kaAsm (compile s)))))
+def FpRej : Nat -> MSt -> Prop := fun (lenw : Nat) (z : MSt) => Eq Nat (smem z lenw) zero
+
+theorem fp_record (out lenw : Nat) (hlw : Lt lenw out) (s : Stmt) (z : MSt) (h : S1FinL out s z) : FpAcc out lenw s (fmRun (fpRecordLen lenw) z) :=
+  @and_intro (fmAt (upd (smem z) lenw (sregs z fmNine)) out (kaAsm (compile s))) (Eq Nat (upd (smem z) lenw (sregs z fmNine) lenw) (add out (fsLen (kaAsm (compile s)))))
+    (fp_at_upd (kaAsm (compile s)) (smem z) lenw (sregs z fmNine) out hlw (@and_left (fmAt (smem z) out (kaAsm (compile s))) (Eq Nat (sregs z fmNine) (add out (fsLen (kaAsm (compile s))))) h))
+    (@eq_trans Nat (upd (smem z) lenw (sregs z fmNine) lenw) (sregs z fmNine) (add out (fsLen (kaAsm (compile s))))
+      (fm_upd_hit (smem z) lenw (sregs z fmNine)) (@and_right (fmAt (smem z) out (kaAsm (compile s))) (Eq Nat (sregs z fmNine) (add out (fsLen (kaAsm (compile s))))) h))
+
+# Lean pipeline_with_length.
+theorem fp_pipeline_with_length (txt inn out lenw : Nat) (hlw : Lt lenw out) (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hz : fmNZ cs)
+    (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (fpPipeline txt inn out lenw) st (FpAcc out lenw s) :=
+  @runs_seq (sseq (fmFront txt inn) (fgGuard inn)) (sifz fgR23 (sseq (s1Stage1 inn out) (fpRecordLen lenw)) (fpFailure lenw)) st (FpAcc out lenw s) (FgAcc inn s)
+    (fg_checked_accept txt inn cs s hp hz st hin hlen)
+    (fun (mid : MSt) (a : FgAcc inn s mid) =>
+      @s1_runs_iz fgR23 (sseq (s1Stage1 inn out) (fpRecordLen lenw)) (fpFailure lenw) mid (FpAcc out lenw s)
+        (@and_left (Eq Nat (sregs mid fgR23) zero) (fmAt (smem mid) inn (fsSer s)) a)
+        (@runs_seq (s1Stage1 inn out) (fpRecordLen lenw) mid (FpAcc out lenw s) (S1FinL out s)
+          (fp_stage1_with_length inn out s mid (@and_right (Eq Nat (sregs mid fgR23) zero) (fmAt (smem mid) inn (fsSer s)) a))
+          (fun (z : MSt) (h : S1FinL out s z) => @runs_lf (fpRecordLen lenw) z (FpAcc out lenw s) s1Yes (fp_record out lenw hlw s z h))))
+
+# Lean pipeline_reject_suffix.
+theorem fp_reject_suffix (txt inn out lenw : Nat) (cs : NList) (s : Stmt) (rest : fsTL)
+    (hp : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s rest))) (hne : Not (Eq fsTL rest fsTnil))
+    (hz : fmNZ cs) (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (fpPipeline txt inn out lenw) st (FpRej lenw) :=
+  @runs_seq (sseq (fmFront txt inn) (fgGuard inn)) (sifz fgR23 (sseq (s1Stage1 inn out) (fpRecordLen lenw)) (fpFailure lenw)) st (FpRej lenw) FgNZ
+    (fg_checked_reject_suffix txt inn cs s rest hp hne hz st hin hlen)
+    (fun (mid : MSt) (nz : FgNZ mid) =>
+      @s1_runs_inz fgR23 (sseq (s1Stage1 inn out) (fpRecordLen lenw)) (fpFailure lenw) mid (FpRej lenw) nz
+        (@runs_lf (fpFailure lenw) mid (FpRej lenw) s1Yes (fm_upd_hit (smem mid) lenw zero)))
+
+# Lean pipeline_correct: frontend then stage 1 writes the image at out.
+def fpImg : Stmt -> NList := fun (s : Stmt) => kaAsm (compile s)
+theorem fp_pipeline_correct (txt inn out : Nat) (cs : NList) (s : Stmt) (hparse : Eq fsOS (fsParse cs) (some Stmt s)) (hz : fmNZ cs) (st : MSt)
+    (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (sseq (fmFront txt inn) (s1Stage1 inn out)) st (fun (z : MSt) => fmAt (smem z) out (fpImg s)) :=
+  fm_front_then_compile txt inn out fpImg (s1Stage1 inn out) (fun (s2 : Stmt) (st2 : MSt) (h : fmAt (smem st2) inn (fsSer s2)) => s1_stage1_spec inn out s2 st2 h)
+    cs s hparse hz st hin hlen
+
+# Source run to fetched binary run, with the image loaded over the start memory
+# at any base (Lean source_to_binary with loadImg as kiOvr).
+def FpBin : Stmt -> Nat -> MSt -> MSt -> Cost -> Prop := fun (p : Stmt) (b : Nat) (st z : MSt) (c : Cost) =>
+  StepsF (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p))) (ofNat zero) st (ofNat (ilen (compile p))) z c
+theorem fp_bin (p : Stmt) (b : Nat) (st z : MSt) (c : Cost) (h : Eval p st z c) : FpBin p b st z c :=
+  stepsF_ext (fetch (compile p)) (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p)))
+    (fun (pc : Int) => @eq_symm OInstr (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p)) pc) (fetch (compile p) pc)
+      (fetchW_load (kiOvr (kaAsm (compile p)) b (smem st)) b (compile p) (ki_ovr_at (kaAsm (compile p)) b (smem st)) pc))
+    (ofNat zero) st (ofNat (ilen (compile p))) z c (compile_run h)
+def FpBR : Stmt -> Nat -> MSt -> (MSt -> Prop) -> Prop := fun (p : Stmt) (b : Nat) (st : MSt) (Q : MSt -> Prop) =>
+  Ex MSt (fun (z : MSt) => Ex Cost (fun (c : Cost) => And (FpBin p b st z c) (Q z)))
+theorem fp_runs_bin (p : Stmt) (b : Nat) (st : MSt) (Q R : MSt -> Prop) (h : Runs p st Q) (f : forall (z : MSt), Q z -> R z) : FpBR p b st R :=
+  h (FpBR p b st R) (fun (z : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval p st z c) (Q z))) =>
+    x (FpBR p b st R) (fun (c : Cost) (y : And (Eval p st z c) (Q z)) =>
+      @ex_intro MSt (fun (z2 : MSt) => Ex Cost (fun (c2 : Cost) => And (FpBin p b st z2 c2) (R z2))) z
+        (@ex_intro Cost (fun (c2 : Cost) => And (FpBin p b st z c2) (R z)) c
+          (@and_intro (FpBin p b st z c) (R z) (fp_bin p b st z c (@and_left (Eval p st z c) (Q z) y)) (f z (@and_right (Eval p st z c) (Q z) y))))))
+
+# Lean pipeline_prefix_agreement: the match on parse cs.
+def FpRes : Nat -> Nat -> NList -> MSt -> Prop := fun (out lenw : Nat) (cs : NList) (z : MSt) =>
+  optionRec Stmt (fun (o : fsOS) => Prop) (FpRej lenw z) (fun (p : Stmt) => FpAcc out lenw p z) (fsParse cs)
+def FpAgR : Nat -> Nat -> Nat -> Nat -> NList -> Stmt -> MSt -> fsTL -> Prop := fun (txt inn out lenw : Nat) (cs : NList) (s : Stmt) (st : MSt) (rest : fsTL) =>
+  Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s rest)) ->
+  FpBR (fpPipeline txt inn out lenw) out st (FpRes out lenw cs)
+theorem fp_prefix_agreement (txt inn out lenw : Nat) (hlw : Lt lenw out) (cs : NList) (s : Stmt) (rest : fsTL)
+    (hp : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s rest)))
+    (hz : fmNZ cs) (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    FpBR (fpPipeline txt inn out lenw) out st (FpRes out lenw cs) :=
+  lind fsTok (FpAgR txt inn out lenw cs s st)
+    (fun (h : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s fsTnil))) =>
+      have hs : Eq fsOS (fsParse cs) (some Stmt s) := @eq_congr fsOPR fsOS (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s fsTnil)) fsParseK h;
+      fp_runs_bin (fpPipeline txt inn out lenw) out st (FpAcc out lenw s) (FpRes out lenw cs)
+        (fp_pipeline_with_length txt inn out lenw hlw cs s hs hz st hin hlen)
+        (fun (z : MSt) (a : FpAcc out lenw s z) =>
+          @eq_subst fsOS (some Stmt s) (fsParse cs) (fun (o : fsOS) => optionRec Stmt (fun (o2 : fsOS) => Prop) (FpRej lenw z) (fun (p : Stmt) => FpAcc out lenw p z) o)
+            (@eq_symm fsOS (fsParse cs) (some Stmt s) hs) a))
+    (fun (t : fsTok) (ts : fsTL) (ih : FpAgR txt inn out lenw cs s st ts) (h : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s (consL fsTok t ts)))) =>
+      have hs : Eq fsOS (fsParse cs) (none Stmt) := @eq_congr fsOPR fsOS (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s (consL fsTok t ts))) fsParseK h;
+      fp_runs_bin (fpPipeline txt inn out lenw) out st (FpRej lenw) (FpRes out lenw cs)
+        (fp_reject_suffix txt inn out lenw cs s (consL fsTok t ts) h
+          (fun (e : Eq fsTL (consL fsTok t ts) fsTnil) => holds_no (e (fun (l : fsTL) => Holds (fgTNE l)) s1Yes)) hz st hin hlen)
+        (fun (z : MSt) (r : FpRej lenw z) =>
+          @eq_subst fsOS (none Stmt) (fsParse cs) (fun (o : fsOS) => optionRec Stmt (fun (o2 : fsOS) => Prop) (FpRej lenw z) (fun (p : Stmt) => FpAcc out lenw p z) o)
+            (@eq_symm fsOS (fsParse cs) (none Stmt) hs) r))
+    rest hp
+
+# Lean pipeline_reject_trailing: `F F` clears the end pointer.
+def fpFF : fsTL := consL fsTok (fsTkw fsKF) fsTnil
+theorem fp_reject_trailing (txt inn out lenw : Nat) (st : MSt) (hin : fmAt (smem st) txt (fmTxt fvMalformed)) (hlen : Lt (add txt (fsLen fvMalformed)) inn) :
+    Runs (fpPipeline txt inn out lenw) st (FpRej lenw) :=
+  fp_reject_suffix txt inn out lenw fvMalformed (sbasic fence) fpFF (eq_refl (some fsPR (pair Stmt fsTL (sbasic fence) fpFF)))
+    (fun (e : Eq fsTL fpFF fsTnil) => holds_no (e (fun (l : fsTL) => Holds (fgTNE l)) s1Yes)) (fm_nzb fvMalformed s1Yes) st hin hlen
+
+# Instance: `F F` at text address 0 on a concrete state clears word 0.
+def fpExSt : MSt := mst (fun (r : Nat) => zero) (fmNth (fmTxt fvMalformed))
+theorem fp_ex_trailing : Runs (fpPipeline zero fsN64 fsN16 zero) fpExSt (FpRej zero) :=
+  fp_reject_trailing zero fsN64 fsN16 zero fpExSt (fm_atb (smem fpExSt) (fmTxt fvMalformed) zero s1Yes) s1Yes
