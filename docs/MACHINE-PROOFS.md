@@ -991,9 +991,13 @@ joins this to the [source traversal](../scripts/kernel/machine/BindOrdered.form)
 At each index the exact wrapped type and witness observed by the parser
 are the fields of the declaration for which the checker derived typing.
 [bwSeal](../scripts/kernel/machine/BindClosedLaw.form) supplies the
-scope derivation for the same index. The conclusion includes the actual
-job's source, log count, frame and ordered table. It does not follow from type-checking a sample file or
-checking the last declaration alone.
+scope derivation for the same index. The public [certificate](../scripts/kernel/machine/BindCertificate.form)
+keeps that pointwise result and the induction over the whole table. Its
+[session](../scripts/kernel/machine/BindSession.form) also retains the
+actual role and file lookup, nonempty read, unlink, trailer, successful
+reader invocation and trial decision for the saved name in this job.
+Checking the last declaration or type-checking an example cannot produce
+that evidence.
 
 The [applied proof](../scripts/kernel/machine/BindComplete.form) supplies
 the [reader](../scripts/kernel/machine/BindReader.form) itself, not a
@@ -1017,6 +1021,15 @@ assembles a word from eight low-to-high lanes. A store writes those eight
 lanes. The proof derives the count after a store and after a separate
 cursor update. The read-only mask protects the table references, declaration
 pointers and three declaration fields, not specified answers to reads.
+[Mixed-store induction](../scripts/kernel/machine/BindOctetFold.form)
+relates the queue projections to a single byte store. For nonoverlapping
+word and byte regions, the projections agree after every finite sequence
+of word and octet writes. After writes to authorized destinations only,
+[all three widths](../scripts/kernel/machine/BindOctetProof.form) of
+reader load agree with ordinary RAM, including the low four bytes of a
+32-bit load. These results use the same operations as the checked
+instance. They do not assert that an arbitrary host memory map satisfies
+the layout requirements.
 `test_memory_instance` changes the operands, recomputes the source
 pin and requires the corresponding Form declaration to fail.
 

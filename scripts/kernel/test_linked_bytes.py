@@ -377,6 +377,9 @@ class LinkedBytes(unittest.TestCase):
         challenge('bmQueue', ('BindPlanes', 'q x (s q (BSZero V))', 'q p (s q (BSZero V))'))
         challenge('bmImmutable', ('BindProtection', 'let field := lit bvSixteen;', 'let field := lit bvZero;'))
         challenge('bmReal', ('BindRealized', 'choose s cur z x cell z', 'choose s cell z x cur z'))
+        challenge('bmPlain', ('BindByteBus', '(at bvTwo) (at bvThree)', '(at bvTwo) (at bvTwo)'))
+        challenge('bmByteStep', ('BindByteBus', 'q (split x (lit bvZero))', 'q (split a (lit bvZero))'))
+        challenge('bmProjection', ('BindOctetView', 'bmByteEdit V plus sel r p o x', 'bmByteEdit V plus sel r o p x'))
         self.check_mutations([
             ('BindComplete', 'BindComplete', 'count cell cur table log',
              'count cur cell table log', 'bgPhysical')])
@@ -449,6 +452,13 @@ class LinkedBytes(unittest.TestCase):
         challenge('brReplay',
                   ('BindFrames', 'bvReplay table n', 'bvReplay table role'),
                   ('BindFramesFlow', 'use_bvReplay in_table in_n', 'use_bvReplay in_table in_role'))
+
+        # The receipt must preserve the spool filename, the successful
+        # parser reply and the source that the parent saved in this slot.
+        challenge('bvChain', ('BindSession', 'read file buf', 'read source buf'))
+        challenge('bvFromSource', ('BindFromSource', 'use bytes n x r nz', 'use bytes n x x nz'))
+        challenge('bvCollected', ('BindJobJudgment', 'let saved := plus j (lit bySource)',
+                                  'let saved := plus j (lit byNeeds)'))
 
     def test_queue_implementation(self):
         # A correctly counted batch is not evidence that a particular
