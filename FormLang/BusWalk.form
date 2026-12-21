@@ -1,0 +1,37 @@
+import X86Core
+
+# Port of BootByteWalk.walkBytes (FormLang/Architecture/BootByteWalk.lean):
+# a page walk over byte-addressed RAM. Entries are little-endian qwords at
+# b + 8*idx and the accessed bit is set in the entry's low byte (mark setA).
+# Lean's UInt8.ofNat truncation is the identity here because setA adds 32
+# only when bit 5 is clear, so a byte stays below 256.
+
+def bword : X86Mem -> N -> N := fun (m : X86Mem) (a : N) =>
+  (fun (b : Nat -> N) =>
+    nadd (b zero) (mulP u8 (nadd (b one) (mulP u8 (nadd (b two) (mulP u8 (nadd (b three) (mulP u8
+      (nadd (b four) (mulP u8 (nadd (b five) (mulP u8 (nadd (b six) (mulP u8 (b seven)))))))))))))))
+  (fun (i : Nat) => m (nadd a (ofU i)))
+def baccess : X86Mem -> N -> X86Mem := fun (m : X86Mem) (a : N) => xupd m a (setA (m a))
+def bslot : N -> N -> Nat -> N := fun (b va : N) (l : Nat) => nadd b (mulP three (idx va l))
+
+def walkBytes : N -> Nat -> N -> Bit -> Bit -> Bit -> X86Mem -> WR := fun (va : N) =>
+  natRec (fun (l : Nat) => N -> Bit -> Bit -> Bit -> X86Mem -> WR)
+    (fun (b : N) (w u x : Bit) (m : X86Mem) => (fun (a : N) => (fun (e : N) =>
+      pick WR (present e)
+        (mkWR (lsome (mkLeaf (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) a (orB x (xdBit e)) (pkOf e))) one (baccess m a))
+        (mkWR lnone one m)) (bword m a)) (bslot b va zero))
+    (fun (l : Nat) (r : N -> Bit -> Bit -> Bit -> X86Mem -> WR) (b : N) (w u x : Bit) (m : X86Mem) => (fun (a : N) => (fun (e : N) =>
+      pick WR (present e)
+        (pick WR (andB (bigLvl l) (psBit e))
+          (mkWR (lsome (mkLeaf (largeFrame (succ l) va e) (andB w (wBit e)) (andB u (uBit e)) (gBit e) a (orB x (xdBit e)) (pkOf e))) one (baccess m a))
+          (wbump (r (nextBase e) (andB w (wBit e)) (andB u (uBit e)) (orB x (xdBit e)) (baccess m a))))
+        (mkWR lnone one m)) (bword m a)) (bslot b va (succ l)))
+
+# Regression: a single present 4 KiB leaf entry at 0x1000 (byte 0 = 0x03, PT
+# level) yields frame 0, W, accessed byte 0x23 and walk length 1.
+def zw1m : X86Mem := fun (a : N) => pick N (neq a (pow2N u12)) (n1 (n1 nz)) nz
+def wrMem : WR -> X86Mem := wrRec (fun (r : WR) => X86Mem) (fun (o : OL) (c : Nat) (m : X86Mem) => m)
+def wrLen : WR -> Nat := wrRec (fun (r : WR) => Nat) (fun (o : OL) (c : Nat) (m : X86Mem) => c)
+theorem bus_walk_mark : Eq N (wrMem (walkBytes nz zero (pow2N u12) yes yes no zw1m) (pow2N u12)) (nadd (n1 (n1 nz)) (pow2N five)) :=
+  eq_refl (nadd (n1 (n1 nz)) (pow2N five))
+theorem bus_walk_len : Eq Nat (wrLen (walkBytes nz zero (pow2N u12) yes yes no zw1m)) one := eq_refl one
