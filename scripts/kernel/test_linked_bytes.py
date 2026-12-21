@@ -71,8 +71,8 @@ class LinkedBytes(unittest.TestCase):
         self.check_mutations([
             ('BindMainLaw', 'BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_ok40 (lit 0x0)', 'bcPublish'),
             ('BindMainLaw', 'BindMainFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
-            ('BindMainLaw', 'BindMainFlow', 'v_ok62 : V) =>\n    ret (lit 0x1)',
-             'v_ok62 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
+            ('BindMainLaw', 'BindMainFlow', 'v_ok64 : V) =>\n    ret (lit 0x1)',
+             'v_ok64 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
             ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
              'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
             ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
@@ -143,6 +143,30 @@ class LinkedBytes(unittest.TestCase):
              'mul in_groups (lit 0x1)', 'bkLaunchLaw'),
         ])
 
+    @staticmethod
+    def proof_order(root):
+        # The v2 pin discovers imports one frontier at a time. Rescan
+        # resolved parents in import order, including diamond imports
+        # once only. Only the disposable tests may recalculate this pin.
+        order = [root]
+        while True:
+            known, seen = set(order), set()
+
+            def visit(stem):
+                if stem in seen:
+                    return
+                seen.add(stem)
+                if stem not in known:
+                    order.append(stem)
+                    return
+                text = (CHECK.parent / (stem + '.form')).read_text()
+                for name in re.findall(r'^import (\w+)$', text, re.M):
+                    visit(name)
+
+            visit(root)
+            if len(order) == len(known):
+                return order
+
     def admitted_binder(self, order, receipts):
         # Change just the implementation, then the implementation AND
         # plan. Acknowledge each new hash in this disposable fixture only:
@@ -207,12 +231,11 @@ class LinkedBytes(unittest.TestCase):
         return challenge
 
     def test_domain_implementation(self):
-        order = ('BindDomain', 'BindLeafLaw', 'BindApplyLaw', 'BindWalkLaw',
-                 'BindSubstLaw', 'BindTelescopeLaw', 'BindDomainFlow', 'BindPass',
-                 'BindPath', 'Words', 'BindDebt', 'BindCells')
+        order = self.proof_order('BindDomain')
         challenge = self.admitted_binder(order, [
             'ArchFlow_bkApply_loop', 'ArchLaw_bkLeafLaw', 'ArchLaw_bkApplyLaw',
-            'ArchLaw_bkWalkLaw', 'ArchLaw_bkSubstLaw', 'ArchLaw_bkTelescopeLaw'])
+            'ArchLaw_bkWalkLaw', 'ArchLaw_bkSubstLaw', 'ArchLaw_bkTelescopeLaw',
+            'ArchLaw_brMemory', 'ArchLaw_brSelector'])
 
         # Check against the proof's body instead of its declared type.
         body = ('BindDomain', 'actual = load64 commit 8', 'actual = load64 commit 16')
@@ -281,6 +304,10 @@ class LinkedBytes(unittest.TestCase):
                  'ok = call bstStable\nif sectors == 0 goto fail')
         challenge('ArchFlow_bindMain_direct', guard)
         challenge('bcPublish', guard, ('BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+        challenge('bcPublish',
+                  ('BindMain', 'ok = call bindReview\nif ok == 0 goto fail',
+                   'ok = call bindReview\nif sectors == 0 goto fail'),
+                  ('BindMainFlow', 'eq v_ok46 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
 
         # Even a valid, unrelated theorem with the right name cannot
         # discharge the mandatory law.
@@ -289,6 +316,68 @@ class LinkedBytes(unittest.TestCase):
         challenge('ArchLaw_bcPublish',
                   ('BindMainLaw', 'theorem bcPublish : BCPublish :=' + old,
                    'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n'))
+
+    def test_replay_implementation(self):
+        challenge = self.admitted_binder(self.proof_order('BindReplay'), [
+            'ArchFlow_bvJudge_witness', 'ArchLaw_bvSound', 'ArchLaw_bvAccept', 'ArchLaw_bvLocate'])
+        # A checker that compares the inferred type to itself is not a
+        # checker of the requested statement. Re-pin the code AND plan.
+        wrong = ('BindReplay', 'bvSame actual ty 8192', 'bvSame actual actual 8192')
+        challenge('ArchFlow_bvJudge_witness', wrong)
+        challenge('bvIntroJudge', wrong,
+                  ('BindReplayFlow', 'use_bvSame v_actual11 in_ty', 'use_bvSame v_actual11 v_actual11'))
+        challenge('brReplay',
+                  ('BindReplay', 'table = table + 24', 'table = table + 48'),
+                  ('BindReplayFlow', 'plus in_table (lit 0x18)', 'plus in_table (lit 0x30)'))
+
+    def test_rebuild_implementation(self):
+        challenge = self.admitted_binder(self.proof_order('BindRebuild'), [
+            'ArchFlow_bqqCheckDecl', 'ArchLaw_bqDecl', 'ArchLaw_bqRebuild', 'ArchLaw_bqFold'])
+        challenge('bqDecl',
+                  ('BindRebuild', 'if body != t goto bad', 'if body != body goto bad'),
+                  ('BindRebuildFlow', 'eq v_body33 v_t35', 'eq v_body33 v_body33'))
+
+    def test_frame_implementation(self):
+        challenge = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain', 'ArchLaw_bvFromSource'])
+        challenge('bkFrameLaw',
+                  ('BindFrames', 'bqqRebuild source table n', 'bqqRebuild log table n'),
+                  ('BindFramesFlow', 'use_bqqRebuild in_source', 'use_bqqRebuild in_log'))
+        challenge('brReplay',
+                  ('BindFrames', 'bvReplay table n', 'bvReplay table role'),
+                  ('BindFramesFlow', 'use_bvReplay in_table in_n', 'use_bvReplay in_table in_role'))
+
+    def test_review_implementation(self):
+        challenge = self.admitted_binder(self.proof_order('BindReview'), ['ArchLaw_brReview'])
+        challenge('brReview',
+                  ('BindReview', 'if ok == 0 goto bad\nok = call bindDrain',
+                   'if line == 0 goto bad\nok = call bindDrain'),
+                  ('BindReviewFlow', 'eq v_ok49 (lit 0x0)', 'eq at_brvHost (lit 0x0)'))
+        self.check_mutations([
+            ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
+             'use_bnsSubmit at_brvJournal', 'brReview')])
+
+    def test_review_coverage(self):
+        # Replay every required architecture law at its exact type. Check
+        # both the submitted jobs and the propositions they ascribe.
+        profile = (CHECK.parent / 'LinkProfile.form').read_text()
+        expected = re.findall(r'^law (\w+) : (\w+)$', profile, re.M)
+        self.assertEqual(len(expected), profile.count('\nlaw '))
+        submission = (CHECK.parent / 'BindReview.form').read_text()
+        groups = re.findall(r'^string brv(\w+) "Recheck\1.form endorsed\1"$', submission, re.M)
+        self.assertEqual(groups, re.findall(r'^line = addr brv(\w+)$', submission, re.M))
+        self.assertEqual(len(set(groups)), len(groups))
+        found = []
+        for key in groups:
+            root = CHECK.parent / f'Recheck{key}.form'
+            text = ' '.join(re.sub(r'#.*', '', root.read_text()).split())
+            types, params, names = re.search(
+                rf'def Endorsed{key} : Prop := forall \(P : Prop\), \((.*?) -> P\) -> P '
+                rf'theorem endorsed{key} : Endorsed{key} := fun \(P : Prop\) '
+                rf'\(send : (.*?) -> P\) => send (.*)$', text).groups()
+            self.assertEqual(types, params)
+            found.extend(zip(names.split(), types.split(' -> '), strict=True))
+        self.assertCountEqual(found, expected)
 
     def test_all_loads(self):
         self.check_mutations([
@@ -829,7 +918,7 @@ class LinkedBytes(unittest.TestCase):
         return script
 
     def interpose(self, *, lowering=False, root='', file='', edits=(), control=False, snapshot=False,
-                  provider=False, wrong_kind=False):
+                  provider=False, wrong_kind=False, false_success=False):
         """Supply a fault between two *real* Form invocations, for refusal tests only.
 
         In lowering tests give the checker the genuine pin-matching compiler
@@ -867,6 +956,22 @@ if {lowering!r} and args[1:3] == ['--assembly', '--architecture'] and Path(args[
         change()
         sys.exit(0)
 if args[1] == '--proof-frame' and args[2] == {root!r}:
+    if {false_success!r}:
+        # Keep the name, report, action tags, byte lengths, de Bruijn
+        # scope, source and frame mutually consistent, but claim Type : Type.
+        # This job has no importers. No concurrent compiler relies on it.
+        src, frame = Path(args[2]), Path(args[3])
+        prefix = src.read_bytes() + b'\\ndef ReplayProbe : Type := '
+        src.write_bytes(prefix + b'Prop\\n')
+        log = subprocess.check_output(args)
+        assert b'checked ReplayProbe by term\\n' in log
+        blob = frame.read_bytes()
+        pair = lambda tag, x: tag.to_bytes(8, 'little') + x.to_bytes(8, 'little')
+        assert blob[-48:] == pair(0, 1) + pair(0, 0) + pair(7, 0)
+        frame.write_bytes(blob[:-32] + pair(0, 1) + pair(7, 0))
+        src.write_bytes(prefix + b'Type\\n')
+        sys.stdout.buffer.write(log)
+        sys.exit(0)
     if {provider!r}:
         other = Path({str(self.work)!r})
         shutil.copyfile(args[2], other / args[2])
@@ -1406,17 +1511,24 @@ os.execv(form, args)
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
 
+    def test_false_success(self):
+        # The old marker-only path for auxiliary jobs would not see the
+        # type error. Require a proof refusal, not the later source recheck.
+        proxy = self.interpose(root='Measured.form', false_success=True)
+        log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF + ' Measured.form')
+        self.assertIn('checked ReplayProbe by term', log)
+
     def test_cross_frame_definition(self):
         # Same Grant3 source, same 'give3 : BLStart' and checked markers,
         # but this invocation alone sees a different meaning of BLStart.
         # No staged inputs are edited, even temporarily. Both invocations
-        # genuinely type-check. Only linking the actual frames can reject it.
+        # genuinely type-check. Now the original source closure disagrees
+        # with the returned frame before even reaching the cross-frame join.
         (self.work / 'LiveStarted.form').write_text(
             'def BLStart : Prop := forall (P : Prop), P -> P\n'
             'theorem blStarted : BLStart := fun (P : Prop) (p : P) => p\n')
         proxy = self.interpose(root='Grant3.form', provider=True)
-        self.check(KERNEL, kernel=True, compiler=proxy,
-                   error='inconsistent checked proof frames: installedExecution')
+        self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF + ' Grant3.form')
         self.assertIn('checked give3 by term', (self.work / 'control').read_text().splitlines())
         self.assertIn('theorem give3 : BLStart := blStarted', (self.work / 'Grant3.form').read_text())
 

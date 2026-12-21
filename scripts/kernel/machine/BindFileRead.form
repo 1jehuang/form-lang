@@ -1,0 +1,198 @@
+import BindNumbers
+import BindFilesFlow
+import BindPass
+
+# Least closure of the blocked cursor under one actual plan step.
+def BRRdFinite (A : Type1) (step : A -> A) (base run : A) : Prop :=
+  forall (I : A -> Prop), I base -> (forall (a : A), I a -> I (step a)) -> I run
+
+# T ranges over every backward invariant. Only EOF seeds it.
+theorem brRdLoop (V S R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (event : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (call : forall (s : S) (op a b c : V) (k : V -> R) (P : Prop),
+      (forall (n : V) (t : S), event s op a b c n t -> ok t (k n) -> P) -> ok s (io op a b c k) -> P)
+    (K : V -> R) (zero : forall (s : S), BCNever (ok s (K (lit bvZero))))
+    (base run : (V -> V -> V -> V -> R))
+    (block : forall (f p c r : V) (s : S), BCNever (ok s (base f p c r)))
+    (finite : BRRdFinite (V -> V -> V -> V -> R) (Plan_bfRead_next V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) base run)
+    (T : V -> V -> V -> V -> S -> Prop)
+    (retry : forall (f p c r n : V) (s t : S), event s (lit bvZero) f p r n t ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> T f p c r t -> T f p c r s)
+    (chunk : forall (f p c r n : V) (s t : S), event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> less n r ->
+      T f (plus p n) c (sat r n) t -> T f p c r s)
+    (eof : forall (f p c r n : V) (s t : S), event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCIdent V n (lit bvZero) ->
+      BCDiff V (sat c r) (lit bvZero) -> ok t (K (sat c r)) -> T f p c r s)
+    (fd ptr cap : V) (start : S) :
+    ok start (Plan_bfRead V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run fd ptr cap) -> T fd ptr cap cap start :=
+  let I := fun (a : (V -> V -> V -> V -> R)) => forall (f p c r : V) (s : S), ok s (a f p c r) -> T f p c r s;
+  finite I (fun (f p c r : V) (s : S) => block f p c r s (T f p c r s))
+    (fun (a : (V -> V -> V -> V -> R)) (ih : I a) (f p c r : V) (s : S) =>
+      let z := lit bvZero;
+      let e := lit 0xfffffffffffffffc;
+      let more := fun (n : V) => a f (plus p n) c (sat r n);
+      let check := fun (n : V) => lt n r (more n) (K z);
+      let done := fun (n : V) => eq n z (K (sat c r)) (check n);
+      let P := T f p c r s;
+      call s z f p r (fun (n : V) => eq n e (a f p c r) (done n)) P
+        (fun (n : V) (t : S) (ev : event s z f p r n t) =>
+          cases t n e (a f p c r) (done n) P
+            (fun (h : BCIdent V n e) (yes : ok t (a f p c r)) => retry f p c r n s t ev h (ih f p c r t yes))
+            (fun (ne : BCDiff V n e) => cases t n z (K (sat c r)) (check n) P
+              (fun (h : BCIdent V n z) (yes : ok t (K (sat c r))) =>
+                eof f p c r n s t ev ne h (fun (Q : Prop) (same : BCIdent V (sat c r) z) =>
+                  zero t Q (same (fun (x : V) => ok t (K x)) yes)) yes)
+              (fun (nz : BCDiff V n z) => order t n r (more n) (K z) P
+                (fun (small : less n r) (yes : ok t (more n)) =>
+                  chunk f p c r n s t ev ne nz small (ih f (plus p n) c (sat r n) t yes))
+                (fun (big : BCNever (less n r)) => zero t P))))) fd ptr cap cap start
+
+# The read call expands at its actual continuation. The terminal rule
+# links EOF to close and to the observed return value and final state.
+def BRRead : Prop :=
+  forall (V S R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (event : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (call : forall (s : S) (op a b c : V) (k : V -> R) (P : Prop),
+      (forall (n : V) (t : S), event s op a b c n t -> ok t (k n) -> P) -> ok s (io op a b c k) -> P)
+    (ret : V -> R) (answer : V) (finish : S)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (value : forall (s : S) (x : V), ok s (ret x) -> BCIdent V x answer)
+    (endState : forall (s : S) (x : V), ok s (ret x) -> BCIdent S s finish)
+    (base : (V -> V -> V -> V -> R)) (run : (V -> R) -> (V -> V -> V -> V -> R))
+    (block : forall (f p c r : V) (s : S), BCNever (ok s (base f p c r)))
+    (finite : forall (K : V -> R), BRRdFinite (V -> V -> V -> V -> R) (Plan_bfRead_next V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) base (run K))
+    (read : V -> V -> V -> (V -> R) -> R)
+    (inlineRead : forall (f p c : V) (K : V -> R) (s : S), ok s (read f p c K) ->
+      ok s (Plan_bfRead V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io (run K) f p c))
+    (stop again : (V -> V -> V -> R))
+    (halt : forall (m p c : V) (s : S), BCNever (ok s (stop m p c)))
+    (opens : BRRdFinite (V -> V -> V -> R) (Plan_bindRead_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io read) stop again)
+    (T : V -> V -> V -> V -> S -> Prop)
+    (retry : forall (f p c r n : V) (s t : S), event s (lit bvZero) f p r n t ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> T f p c r t -> T f p c r s)
+    (chunk : forall (f p c r n : V) (s t : S), event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> less n r ->
+      T f (plus p n) c (sat r n) t -> T f p c r s)
+    (closed : forall (f p c r n b : V) (s t u : S), event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCIdent V n (lit bvZero) ->
+      BCDiff V (sat c r) (lit bvZero) -> event t (lit 0x3) f (lit bvZero) (lit bvZero) b u ->
+      BCIdent V b (lit bvZero) -> BCIdent V (sat c r) answer -> BCIdent S u finish -> T f p c r s)
+    (U : V -> V -> V -> S -> Prop)
+    (repeatOpen : forall (m p c f : V) (s t : S), event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t ->
+      BCIdent V f (lit 0xfffffffffffffffc) -> U m p c t -> U m p c s)
+    (opened : forall (m p c f : V) (s t : S), event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t ->
+      BCDiff V f (lit 0xfffffffffffffffc) -> BCNever (less (lit 0x7fffffff) f) -> T f p c c t -> U m p c s)
+    (name ptr cap : V) (start : S),
+    ok start (Plan_bindRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io read again name ptr cap) -> U name ptr cap start
+
+theorem brRead : BRRead :=
+  fun (V S R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (event : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (call : forall (s : S) (op a b c : V) (k : V -> R) (P : Prop),
+      (forall (n : V) (t : S), event s op a b c n t -> ok t (k n) -> P) -> ok s (io op a b c k) -> P)
+    (ret : V -> R) (answer : V) (finish : S)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (value : forall (s : S) (x : V), ok s (ret x) -> BCIdent V x answer)
+    (endState : forall (s : S) (x : V), ok s (ret x) -> BCIdent S s finish)
+    (base : (V -> V -> V -> V -> R)) (run : (V -> R) -> (V -> V -> V -> V -> R))
+    (block : forall (f p c r : V) (s : S), BCNever (ok s (base f p c r)))
+    (finite : forall (K : V -> R), BRRdFinite (V -> V -> V -> V -> R) (Plan_bfRead_next V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) base (run K))
+    (read : V -> V -> V -> (V -> R) -> R)
+    (inlineRead : forall (f p c : V) (K : V -> R) (s : S), ok s (read f p c K) ->
+      ok s (Plan_bfRead V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io (run K) f p c))
+    (stop again : (V -> V -> V -> R))
+    (halt : forall (m p c : V) (s : S), BCNever (ok s (stop m p c)))
+    (opens : BRRdFinite (V -> V -> V -> R) (Plan_bindRead_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io read) stop again)
+    (T : V -> V -> V -> V -> S -> Prop)
+    (retry : forall (f p c r n : V) (s t : S), event s (lit bvZero) f p r n t ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> T f p c r t -> T f p c r s)
+    (chunk : forall (f p c r n : V) (s t : S), event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> less n r ->
+      T f (plus p n) c (sat r n) t -> T f p c r s)
+    (closed : forall (f p c r n b : V) (s t u : S), event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCIdent V n (lit bvZero) ->
+      BCDiff V (sat c r) (lit bvZero) -> event t (lit 0x3) f (lit bvZero) (lit bvZero) b u ->
+      BCIdent V b (lit bvZero) -> BCIdent V (sat c r) answer -> BCIdent S u finish -> T f p c r s)
+    (U : V -> V -> V -> S -> Prop)
+    (repeatOpen : forall (m p c f : V) (s t : S), event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t ->
+      BCIdent V f (lit 0xfffffffffffffffc) -> U m p c t -> U m p c s)
+    (opened : forall (m p c f : V) (s t : S), event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t ->
+      BCDiff V f (lit 0xfffffffffffffffc) -> BCNever (less (lit 0x7fffffff) f) -> T f p c c t -> U m p c s)
+    (name ptr cap : V) (start : S) =>
+  let z := lit bvZero;
+  let e := lit 0xfffffffffffffffc;
+  let limit := lit 0x7fffffff;
+  let flags := lit 0x20800;
+  let close := fun (f x : V) => io (lit 0x3) f z z (fun (b : V) => eq b z (ret x) (ret z));
+  let closeLaw := fun (f x : V) (s : S) (P : Prop)
+      (use : forall (b : V) (u : S), event s (lit 0x3) f z z b u -> BCIdent V b z -> ok u (ret x) -> P) =>
+    call s (lit 0x3) f z z (fun (b : V) => eq b z (ret x) (ret z)) P
+      (fun (b : V) (u : S) (ev : event s (lit 0x3) f z z b u) =>
+        cases u b z (ret x) (ret z) P (use b u ev) (fun (bad : BCDiff V b z) => zero u P));
+  let I := fun (a : (V -> V -> V -> R)) => forall (m p c : V) (s : S), ok s (a m p c) -> U m p c s;
+  opens I (fun (m p c : V) (s : S) => halt m p c s (U m p c s))
+    (fun (a : (V -> V -> V -> R)) (ih : I a) (m p c : V) (s : S) =>
+      let P := U m p c s;
+      let body := fun (f : V) => read f p c (close f);
+      let valid := fun (f : V) => lt limit f (ret z) (body f);
+      call s (lit bvTwo) m flags z (fun (f : V) => eq f e (a m p c) (valid f)) P
+        (fun (f : V) (t : S) (ev : event s (lit bvTwo) m flags z f t) =>
+          cases t f e (a m p c) (valid f) P
+            (fun (h : BCIdent V f e) (yes : ok t (a m p c)) => repeatOpen m p c f s t ev h (ih m p c t yes))
+            (fun (ne : BCDiff V f e) => order t limit f (ret z) (body f) P
+              (fun (bad : less limit f) => zero t P)
+              (fun (good : BCNever (less limit f)) (yes : ok t (body f)) =>
+                let J := fun (g q d r : V) (w : S) => BCIdent V f g -> T g q d r w;
+                opened m p c f s t ev ne good
+                  (brRdLoop V S R lit eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io ok less event cases order call (close f)
+                    (fun (w : S) (Q : Prop) => closeLaw f z w Q
+                      (fun (b : V) (u : S) (h : event w (lit 0x3) f z z b u) (hz : BCIdent V b z) => zero u Q))
+                    base (run (close f)) block (finite (close f)) J
+                    (fun (g q d r n : V) (w v : S) (h : event w z g q r n v) (he : BCIdent V n e)
+                      (tail : J g q d r v) (same : BCIdent V f g) => retry g q d r n w v h he (tail same))
+                    (fun (g q d r n : V) (w v : S) (h : event w z g q r n v) (hn : BCDiff V n e)
+                      (nz : BCDiff V n z) (small : less n r) (tail : J g (plus q n) d (sat r n) v)
+                      (same : BCIdent V f g) => chunk g q d r n w v h hn nz small (tail same))
+                    (fun (g q d r n : V) (w v : S) (h : event w z g q r n v) (hn : BCDiff V n e)
+                      (hz : BCIdent V n z) (nz : BCDiff V (sat d r) z) (acc : ok v (close f (sat d r)))
+                      (same : BCIdent V f g) => closeLaw f (sat d r) v (T g q d r w)
+                        (fun (b : V) (u : S) (hc : event v (lit 0x3) f z z b u) (hb : BCIdent V b z)
+                          (res : ok u (ret (sat d r))) => closed g q d r n b w v u h hn hz nz
+                            (same (fun (x : V) => event v (lit 0x3) x z z b u) hc) hb
+                            (value u (sat d r) res) (endState u (sat d r) res)) acc)
+                    f p c t (inlineRead f p c (close f) t yes) (fun (D : V -> Prop) (h : D f) => h)))))) name ptr cap start

@@ -1,0 +1,107 @@
+import BindNumbers
+import BindPass
+import BindJobsFlow
+
+def BRDrainFinite (V R : Type1) (next : (V -> V -> R) -> V -> V -> R)
+    (empty run : V -> V -> R) : Prop :=
+  forall (I : (V -> V -> R) -> Prop), I empty ->
+    (forall (f : V -> V -> R), I f -> I (next f)) -> I run
+
+# Fold the state and accumulator path backwards from the zero read.
+def BRDrain : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reap : (V -> R) -> R)
+    (head : V) (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V)
+    (less : V -> V -> Prop) (reply : S -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (returns : forall (s : S) (x : V), ok s (ret x) -> BCDiff V x (lit bvZero))
+    (reads : forall (s : S) (a i : V) (k : V -> R), ok s (read64 a i k) -> ok s (k (load s a i)))
+    (calls : forall (s : S) (k : V -> R) (P : Prop),
+      (forall (x : V) (t : S), reply s x t -> ok t (k x) -> P) -> ok s (reap k) -> P)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (left : forall (x y : V), BCIdent V x (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (right : forall (x y : V), BCIdent V y (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (empty run : V -> V -> R)
+    (blocked : forall (s : S) (a x : V), BCNever (ok s (empty a x)))
+    (finite : BRDrainFinite V R (fun (f : V -> V -> R) =>
+      Plan_bindDrain_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 reap f head) empty run)
+    (path : S -> V -> Prop)
+    (exit : forall (s : S) (r : V), BCIdent V (load s head (lit bvZero)) (lit bvZero) ->
+      BCDiff V r (lit bvZero) -> path s r)
+    (step : forall (s : S) (r x : V) (t : S), reply s x t ->
+      BCDiff V (load s head (lit bvZero)) (lit bvZero) -> BCDiff V x (lit bvZero) ->
+      less (load t head (lit bvZero)) (load s head (lit bvZero)) ->
+      path t (band r x) -> path s r)
+    (start : S),
+  ok start (Plan_bindDrain V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 reap run head) -> path start (lit bvOne)
+
+theorem brDrain : BRDrain :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (reap : (V -> R) -> R)
+    (head : V) (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V)
+    (less : V -> V -> Prop) (reply : S -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (returns : forall (s : S) (x : V), ok s (ret x) -> BCDiff V x (lit bvZero))
+    (reads : forall (s : S) (a i : V) (k : V -> R), ok s (read64 a i k) -> ok s (k (load s a i)))
+    (calls : forall (s : S) (k : V -> R) (P : Prop),
+      (forall (x : V) (t : S), reply s x t -> ok t (k x) -> P) -> ok s (reap k) -> P)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (left : forall (x y : V), BCIdent V x (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (right : forall (x y : V), BCIdent V y (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (empty run : V -> V -> R)
+    (blocked : forall (s : S) (a x : V), BCNever (ok s (empty a x)))
+    (finite : BRDrainFinite V R (fun (f : V -> V -> R) =>
+      Plan_bindDrain_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 reap f head) empty run)
+    (path : S -> V -> Prop)
+    (exit : forall (s : S) (r : V), BCIdent V (load s head (lit bvZero)) (lit bvZero) ->
+      BCDiff V r (lit bvZero) -> path s r)
+    (step : forall (s : S) (r x : V) (t : S), reply s x t ->
+      BCDiff V (load s head (lit bvZero)) (lit bvZero) -> BCDiff V x (lit bvZero) ->
+      less (load t head (lit bvZero)) (load s head (lit bvZero)) ->
+      path t (band r x) -> path s r)
+    (start : S) =>
+    let z := lit bvZero;
+    let count := fun (s : S) => load s head z;
+    # A successful suffix also certifies its incoming accumulator.
+    let good := fun (s : S) (r : V) => forall (P : Prop),
+      (BCDiff V r z -> path s r -> P) -> P;
+    let inv := fun (f : V -> V -> R) => forall (s : S) (r : V), ok s (f head r) -> good s r;
+    let done := finite inv
+      (fun (s : S) (r : V) => blocked s head r (good s r))
+      (fun (f : V -> V -> R) (ih : inv f) (s : S) (r : V) =>
+        let test := fun (n x m : V) => lt m n (f head (band r x)) (ret z);
+        let cont := fun (n x : V) => read64 head z (test n x);
+        let body := fun (n : V) => eq n z (ret r) (reap (cont n));
+        let n := count s;
+        let goal := good s r;
+        fun (h : ok s (read64 head z body)) =>
+          cases s n z (ret r) (reap (cont n)) goal
+            (fun (e : BCIdent V n z) (a : ok s (ret r)) (P : Prop)
+                (k : BCDiff V r z -> path s r -> P) =>
+              k (returns s r a) (exit s r e (returns s r a)))
+            (fun (ne : BCDiff V n z) => calls s (cont n) goal
+              (fun (x : V) (t : S) (rel : reply s x t) (a : ok t (cont n x)) =>
+                let u := band r x;
+                order t (count t) n (f head u) (ret z) goal
+                  (fun (dec : less (count t) n) (b : ok t (f head u)) =>
+                    ih t u b goal (fun (nz : BCDiff V u z) (tail : path t u)
+                        (P : Prop) (k : BCDiff V r z -> path s r -> P) =>
+                      k (fun (Q : Prop) (e : BCIdent V r z) => nz Q (left r x e))
+                        (step s r x t rel ne
+                          (fun (Q : Prop) (e : BCIdent V x z) => nz Q (right r x e)) dec tail)))
+                  (fun (bad : BCNever (less (count t) n)) (b : ok t (ret z)) =>
+                    returns t z b goal (fun (A : V -> Prop) (p : A z) => p))
+                  (reads t head z (test n x) a)))
+            (reads s head z body h));
+    fun (h : ok start (run head (lit bvOne))) =>
+      done start (lit bvOne) h (path start (lit bvOne))
+        (fun (nz : BCDiff V (lit bvOne) z) (p : path start (lit bvOne)) => p)

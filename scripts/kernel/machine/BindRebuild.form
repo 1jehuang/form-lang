@@ -1,0 +1,145 @@
+import BindRebuildLaw
+import BindSourceLaw
+import BindFoldLaw
+import BindBasicLaw
+system implements LinkProfile
+
+space bqqSources 4194304
+space bqqTokens 25165824
+space bqqExpanded 1048576
+space bqqFoldTokens 6291456
+
+# Both terms must come from the same name and declaration slot. A name
+# becomes visible only once its type and witness have both matched.
+proc bqqCheckDecl table n kind
+local cell i row off tok p len ok ref d k top ty body t
+cell = addr bqqDone
+i = load64 cell
+if i >= n goto bad
+off = i * 24
+row = table + off
+tok = call bqqTake 1
+if tok == 0 goto bad
+p = load64 tok 8
+len = load64 tok 16
+ok = call bklSame p len row
+if ok == 0 goto bad
+ref = load64 row 16
+if ref == 0 goto bad
+d = load64 ref 16
+k = load64 d
+if k != kind goto bad
+p = addr bqqCredit
+store64 p 8388608
+top = call bqqParams 0 0 4096
+if top == 0 goto bad
+top = top - 1
+ok = call bqqTake 58
+if ok == 0 goto bad
+ty = call bqqTerm top top 4096
+if ty == 0 goto bad
+ty = call bqqWrap 4 0 top ty
+if ty == 0 goto bad
+t = load64 d 8
+if ty != t goto bad
+ok = call bqqTake 61
+if ok == 0 goto bad
+body = call bqqTerm top top 4096
+if body == 0 goto bad
+body = call bqqWrap 5 0 top body
+if body == 0 goto bad
+t = load64 d 16
+if body != t goto bad
+i = i + 1
+store64 cell i
+return 1
+bad:
+return 0
+end
+
+proc bqqBasic table n
+local tok ok
+tok = call bqqTake 2
+if tok != 0 goto define
+tok = call bqqTake 3
+if tok == 0 goto bad
+ok = call bqqCheckDecl table n 8
+return ok
+define:
+ok = call bqqCheckDecl table n 7
+return ok
+bad:
+return 0
+end
+
+# Check an indexed proposition through its explicit Church expansion,
+# not an extra term action or an opaque constructor.
+proc bqqFold table n
+local slot first stop kind text limit p size tokens ok
+slot = addr bqqCursor
+first = load64 slot
+stop = first
+scan:
+stop = stop + 24
+kind = load64 stop
+if kind == 0 goto expand
+if kind == 2 goto expand
+if kind == 3 goto expand
+if kind != 13 goto scan
+expand:
+text = addr bqqExpanded
+limit = text + 1048576
+p = call bqqInduct first stop text limit
+if p <= text goto bad
+if p > limit goto bad
+size = p - text
+tokens = addr bqqFoldTokens
+limit = tokens + 6291456
+p = call bqqLex text size tokens limit
+if p <= tokens goto bad
+store64 slot tokens
+loop:
+ok = call bqqBasic table n
+if ok == 0 goto bad
+kind = call bqqPeek
+if kind != 0 goto loop
+store64 slot stop
+return 1
+bad:
+return 0
+end
+
+proc bqqRebuild source table n
+local text limit p size tokens cell count kind ok
+text = addr bqqSources
+limit = text + 4194304
+p = call bqqClosure source text limit
+if p <= text goto bad
+if p > limit goto bad
+size = p - text
+tokens = addr bqqTokens
+limit = tokens + 25165824
+p = call bqqLex text size tokens limit
+if p <= tokens goto bad
+cell = addr bqqCursor
+store64 cell tokens
+cell = addr bqqDone
+store64 cell 0
+loop:
+kind = call bqqPeek
+if kind == 0 goto finish
+if kind == 13 goto fold
+ok = call bqqBasic table n
+if ok == 0 goto bad
+goto loop
+fold:
+ok = call bqqFold table n
+if ok == 0 goto bad
+goto loop
+finish:
+count = load64 cell
+if count != n goto bad
+return 1
+bad:
+return 0
+end

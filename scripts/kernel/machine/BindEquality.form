@@ -1,0 +1,213 @@
+import BindEqualityFlow
+system implements LinkProfile
+
+proc bvDomain f depth
+local t a env v
+t = load64 f 8
+a = load64 t 8
+env = load64 f 16
+v = call bvEval a env depth
+return v
+end
+
+proc bvCompareFun x y level depth
+local a b ok var
+a = call bvDomain x depth
+if a == 0 goto bad
+b = call bvDomain y depth
+if b == 0 goto bad
+ok = call bvAgree a b level depth
+if ok == 0 goto bad
+var = call bvNew 11 level 0
+if var == 0 goto bad
+a = call bvEnter x var depth
+if a == 0 goto bad
+b = call bvEnter y var depth
+if b == 0 goto bad
+level = level + 1
+ok = call bvAgree a b level depth
+return ok
+bad:
+return 0
+end
+
+proc bvEta f g level depth
+local a b var k ok
+k = load64 f
+if k != 5 goto bad
+k = load64 g
+if k == 5 goto bad
+if k == 4 goto bad
+if k == 0 goto bad
+var = call bvNew 11 level 0
+if var == 0 goto bad
+a = call bvEnter f var depth
+if a == 0 goto bad
+b = call bvInvoke g var depth
+if b == 0 goto bad
+level = level + 1
+ok = call bvAgree a b level depth
+return ok
+bad:
+return 0
+end
+
+# The order of unfolding is a heuristic only. Two heads at different
+# addresses do not compare equal just because their ranks are equal.
+proc bvRank t depth
+local k p
+loop:
+depth = call bvNext depth
+if depth == 0 goto rigid
+k = load64 t
+if k == 6 goto app
+if k != 2 goto rigid
+p = load64 t 16
+k = load64 p
+if k != 7 goto rigid
+return t
+app:
+t = load64 t 8
+goto loop
+rigid:
+return 0
+end
+
+proc bvUnfold t depth
+local k p a b u
+depth = call bvNext depth
+if depth == 0 goto bad
+k = load64 t
+if k == 2 goto head
+if k != 6 goto bad
+a = load64 t 8
+b = load64 t 16
+p = call bvUnfold a depth
+if p == 0 goto bad
+u = call bvInvoke p b depth
+return u
+head:
+p = load64 t 16
+k = load64 p
+if k != 7 goto bad
+b = load64 p 16
+u = call bvEval b 0 depth
+return u
+bad:
+return 0
+end
+
+proc bvMatch x y level depth
+local k j a b ok
+if x == y goto hit
+depth = call bvNext depth
+if depth == 0 goto bad
+k = load64 x
+j = load64 y
+if k != j goto bad
+if k == 2 goto bad
+if k == 4 goto binder
+if k == 5 goto binder
+a = load64 x 8
+b = load64 y 8
+if k != 6 goto leaf
+ok = call bvMatch a b level depth
+if ok == 0 goto bad
+a = load64 x 16
+b = load64 y 16
+ok = call bvAgree a b level depth
+return ok
+binder:
+ok = call bvCompareFun x y level depth
+return ok
+leaf:
+if a != b goto bad
+hit:
+return 1
+bad:
+return 0
+end
+
+proc bvProbe x y level depth
+local p v ok rest quota
+quota = addr bvQuota
+quota = load64 quota
+p = addr bvWork
+v = load64 p
+if v <= quota goto run
+v = v - quota
+store64 p quota
+ok = call bvMatch x y level depth
+rest = load64 p
+v = v + rest
+store64 p v
+return ok
+run:
+ok = call bvMatch x y level depth
+return ok
+end
+
+proc bvAgree x y level depth
+local p q k ok
+if x == y goto hit
+depth = call bvNext depth
+if depth == 0 goto bad
+x = call bvForce x depth
+if x == 0 goto bad
+y = call bvForce y depth
+if y == 0 goto bad
+if x == y goto hit
+p = call bvRank x depth
+q = call bvRank y depth
+if p < q goto right
+if p == 0 goto rigid
+if p != q goto left
+ok = call bvProbe x y level depth
+if ok != 0 goto hit
+p = call bvUnfold x depth
+if p == 0 goto bad
+q = call bvUnfold y depth
+if q == 0 goto bad
+ok = call bvAgree p q level depth
+return ok
+left:
+p = call bvUnfold x depth
+if p == 0 goto bad
+ok = call bvAgree p y level depth
+return ok
+right:
+q = call bvUnfold y depth
+if q == 0 goto bad
+ok = call bvAgree x q level depth
+return ok
+rigid:
+ok = call bvMatch x y level depth
+if ok != 0 goto hit
+k = load64 x
+if k == 5 goto straight
+ok = call bvEta y x level depth
+return ok
+straight:
+ok = call bvEta x y level depth
+return ok
+hit:
+return 1
+bad:
+return 0
+end
+
+proc bvSame x y depth
+local a b ok
+ok = call bvExact x y depth
+if ok != 0 goto hit
+a = call bvEval x 0 depth
+if a == 0 goto bad
+b = call bvEval y 0 depth
+if b == 0 goto bad
+ok = call bvAgree a b 0 depth
+return ok
+hit:
+return 1
+bad:
+return 0
+end

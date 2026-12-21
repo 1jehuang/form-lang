@@ -1,0 +1,85 @@
+import BindNumbers
+import BindCells
+
+# Each aligned effective address selects one whole word.
+def BRLoad (V : Type1) (plus : V -> V -> V) (ram : V -> V) (ptr off value : V) : Prop :=
+  BCIdent V (ram (plus ptr off)) value
+
+def BRPut (V : Type1) (plus : V -> V -> V) (choose : V -> V -> V -> V -> V)
+    (ram : V -> V) (ptr off value addr : V) : V :=
+  choose (plus ptr off) addr value (ram addr)
+
+def BRSame (V : Type1) (choose : V -> V -> V -> V -> V) : Prop :=
+  forall (p x y : V), BCIdent V (choose p p x y) x
+
+def BROther (V : Type1) (choose : V -> V -> V -> V -> V) : Prop :=
+  forall (p q x y : V), BCDiff V p q -> BCIdent V (choose p q x y) y
+
+# Arithmetic must separate the new fields from all live older fields.
+def BRFrames (V : Type1) (lit : W64 -> V) (sat plus : V -> V -> V)
+    (base : V) (below : V -> V -> Prop) (t : V) : Prop :=
+  forall (i k z : V), below i t -> BCDiff V i base -> BZSlot V lit k -> BZSlot V lit z ->
+    BCDiff V (plus t k) (plus (sat i (lit bvStride)) z)
+
+def BRMemory : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (sat plus : V -> V -> V) (choose : V -> V -> V -> V -> V)
+    (base : V) (below : V -> V -> Prop) (t : V),
+    BRSame V choose -> BROther V choose ->
+    BCDiff V (plus t (lit bvEight)) (plus t (lit bvZero)) ->
+    BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvZero)) ->
+    BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvEight)) ->
+    BRFrames V lit sat plus base below t ->
+    BZWriteAt V (V -> V) lit sat (BRLoad V plus) base (BRPut V plus choose) below t
+
+theorem brMemory : BRMemory :=
+  fun (V : Type1) (lit : W64 -> V) (sat plus : V -> V -> V) (choose : V -> V -> V -> V -> V)
+    (base : V) (below : V -> V -> Prop) (t : V) (hit : BRSame V choose) (miss : BROther V choose)
+    (d80 : BCDiff V (plus t (lit bvEight)) (plus t (lit bvZero)))
+    (d160 : BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvZero)))
+    (d168 : BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvEight)))
+    (frames : BRFrames V lit sat plus base below t) =>
+    let load := BRLoad V plus;
+    let put := BRPut V plus choose;
+    let written := fun (k : V) (s : V -> V) (x u : V) (rd : load (put s t k x) t k u) =>
+      rd (fun (v : V) => BCIdent V v x) (hit (plus t k) x (s (plus t k)));
+    let keep := fun (k p z : V) (apart : BCDiff V (plus t k) (plus p z))
+      (s : V -> V) (x u : V) (rd : load (put s t k x) p z u) =>
+      miss (plus t k) (plus p z) x (s (plus p z)) apart (fun (v : V) => BCIdent V v u) rd;
+    fun (P : Prop) (give : BZWritten V (V -> V) load put t (lit bvZero) ->
+      BZWritten V (V -> V) load put t (lit bvEight) -> BZWritten V (V -> V) load put t (lit bvSixteen) ->
+      BZEarlier V (V -> V) load put t (lit bvEight) (lit bvZero) ->
+      BZEarlier V (V -> V) load put t (lit bvSixteen) (lit bvZero) ->
+      BZEarlier V (V -> V) load put t (lit bvSixteen) (lit bvEight) ->
+      BZOlder V (V -> V) lit sat load base put below t -> P) =>
+      give (written (lit bvZero)) (written (lit bvEight)) (written (lit bvSixteen))
+        (keep (lit bvEight) t (lit bvZero) d80) (keep (lit bvSixteen) t (lit bvZero) d160)
+        (keep (lit bvSixteen) t (lit bvEight) d168)
+        (fun (s : V -> V) (x i k z u : V) (lt : below i t) (live : BCDiff V i base)
+          (sk : BZSlot V lit k) (sz : BZSlot V lit z) =>
+          keep k (sat i (lit bvStride)) z (frames i k z lt live sk sz) s x u)
+
+
+theorem brPushed (V : Type1) (lit : W64 -> V) (sat plus : V -> V -> V) (choose : V -> V -> V -> V -> V)
+    (base : V) (below : V -> V -> Prop) (t : V) (hit : BRSame V choose) (miss : BROther V choose)
+    (d80 : BCDiff V (plus t (lit bvEight)) (plus t (lit bvZero)))
+    (d160 : BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvZero)))
+    (d168 : BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvEight)))
+    (frames : BRFrames V lit sat plus base below t)
+    (s : V -> V) (after a b h : V) :
+    BCDiff V after base -> BCIdent V t (sat after (lit bvStride)) ->
+    BZCell V (V -> V) lit sat (BRLoad V plus) base (BKPending V (V -> V) lit (BRPut V plus choose) s t a b h) after a b h :=
+  bzPushed V (V -> V) lit sat (BRLoad V plus) base (BRPut V plus choose) below s t after a b h
+    (brMemory V lit sat plus choose base below t hit miss d80 d160 d168 frames)
+
+
+theorem brPreserved (V : Type1) (lit : W64 -> V) (sat plus : V -> V -> V) (choose : V -> V -> V -> V -> V)
+    (base : V) (below : V -> V -> Prop) (t : V) (hit : BRSame V choose) (miss : BROther V choose)
+    (d80 : BCDiff V (plus t (lit bvEight)) (plus t (lit bvZero)))
+    (d160 : BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvZero)))
+    (d168 : BCDiff V (plus t (lit bvSixteen)) (plus t (lit bvEight)))
+    (frames : BRFrames V lit sat plus base below t)
+    (s : V -> V) (a b h : V) :
+    forall (i u v d : V), BZCell V (V -> V) lit sat (BRLoad V plus) base s i u v d -> below i t ->
+    BZCell V (V -> V) lit sat (BRLoad V plus) base (BKPending V (V -> V) lit (BRPut V plus choose) s t a b h) i u v d :=
+  bzPreserved V (V -> V) lit sat (BRLoad V plus) base (BRPut V plus choose) below s t a b h
+    (brMemory V lit sat plus choose base below t hit miss d80 d160 d168 frames)

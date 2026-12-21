@@ -1,0 +1,245 @@
+import BindNumbers
+import BindPass
+import BindRebuildFlow
+
+# Calls may change state. Record the actual field reads at the two
+# comparison points, not snapshots of an assumed immutable table.
+def BQDecl : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqqTake : V -> (V -> R) -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (use_bqqParams : V -> V -> V -> (V -> R) -> R)
+    (use_bqqTerm : V -> V -> V -> (V -> R) -> R)
+    (use_bqqWrap : V -> V -> V -> V -> (V -> R) -> R)
+    (at_bqqDone at_bqqCredit : V)
+    (in_table in_n in_kind : V)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (TakeReply : S -> V -> V -> S -> Prop)
+    (onTake : forall (s : S) (a : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), TakeReply s a v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqTake a k) -> Q)
+    (SameReply : S -> V -> V -> V -> V -> S -> Prop)
+    (onSame : forall (s : S) (a b c : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), SameReply s a b c v t -> ok t (k v) -> Q) ->
+      ok s (use_bklSame a b c k) -> Q)
+    (ParamsReply : S -> V -> V -> V -> V -> S -> Prop)
+    (onParams : forall (s : S) (a b c : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), ParamsReply s a b c v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqParams a b c k) -> Q)
+    (TermReply : S -> V -> V -> V -> V -> S -> Prop)
+    (onTerm : forall (s : S) (a b c : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), TermReply s a b c v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqTerm a b c k) -> Q)
+    (WrapReply : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (onWrap : forall (s : S) (a b c d : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), WrapReply s a b c d v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqWrap a b c d k) -> Q)
+    (start : S) (P : Prop)
+    (finish : forall (idx tok ptr size matched ref decl kind encoded colon ty wPi piField equals body wLam lamField : V)
+      (named found parsed typed tyEnd piEnd defined bodyEnd lamEnd : S),
+      load start at_bqqDone (lit bvZero) idx ->
+      less idx in_n ->
+      TakeReply start (lit bvOne) tok named ->
+      BCDiff V tok (lit bvZero) ->
+      load named tok (lit bvEight) ptr ->
+      load named tok (lit bvSixteen) size ->
+      SameReply named ptr size (plus in_table (mul idx (lit bvStride))) matched found ->
+      BCDiff V matched (lit bvZero) ->
+      load found (plus in_table (mul idx (lit bvStride))) (lit bvSixteen) ref ->
+      BCDiff V ref (lit bvZero) ->
+      load found ref (lit bvSixteen) decl ->
+      load found decl (lit bvZero) kind ->
+      BCIdent V kind in_kind ->
+      ParamsReply (put found at_bqqCredit (lit bvZero) (lit 0x800000)) (lit bvZero) (lit bvZero) (lit bvFuel) encoded parsed ->
+      BCDiff V encoded (lit bvZero) ->
+      TakeReply parsed (lit 0x3a) colon typed ->
+      BCDiff V colon (lit bvZero) ->
+      TermReply typed (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) ty tyEnd ->
+      BCDiff V ty (lit bvZero) ->
+      WrapReply tyEnd (lit bvFour) (lit bvZero) (sat encoded (lit bvOne)) ty wPi piEnd ->
+      BCDiff V wPi (lit bvZero) ->
+      load piEnd decl (lit bvEight) piField ->
+      BCIdent V wPi piField ->
+      TakeReply piEnd (lit 0x3d) equals defined ->
+      BCDiff V equals (lit bvZero) ->
+      TermReply defined (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) body bodyEnd ->
+      BCDiff V body (lit bvZero) ->
+      WrapReply bodyEnd (lit bvFive) (lit bvZero) (sat encoded (lit bvOne)) body wLam lamEnd ->
+      BCDiff V wLam (lit bvZero) ->
+      load lamEnd decl (lit bvSixteen) lamField ->
+      BCIdent V wLam lamField ->
+      ok (put lamEnd at_bqqDone (lit bvZero) (plus idx (lit bvOne))) (ret (lit bvOne)) -> P),
+  ok start (Plan_bqqCheckDecl V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqqTake use_bklSame use_bqqParams use_bqqTerm use_bqqWrap at_bqqDone at_bqqCredit in_table in_n in_kind) -> P
+
+# Name each remaining continuation, working backwards from success.
+theorem bqDecl : BQDecl :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqqTake : V -> (V -> R) -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (use_bqqParams : V -> V -> V -> (V -> R) -> R)
+    (use_bqqTerm : V -> V -> V -> (V -> R) -> R)
+    (use_bqqWrap : V -> V -> V -> V -> (V -> R) -> R)
+    (at_bqqDone at_bqqCredit : V)
+    (in_table in_n in_kind : V)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (TakeReply : S -> V -> V -> S -> Prop)
+    (onTake : forall (s : S) (a : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), TakeReply s a v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqTake a k) -> Q)
+    (SameReply : S -> V -> V -> V -> V -> S -> Prop)
+    (onSame : forall (s : S) (a b c : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), SameReply s a b c v t -> ok t (k v) -> Q) ->
+      ok s (use_bklSame a b c k) -> Q)
+    (ParamsReply : S -> V -> V -> V -> V -> S -> Prop)
+    (onParams : forall (s : S) (a b c : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), ParamsReply s a b c v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqParams a b c k) -> Q)
+    (TermReply : S -> V -> V -> V -> V -> S -> Prop)
+    (onTerm : forall (s : S) (a b c : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), TermReply s a b c v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqTerm a b c k) -> Q)
+    (WrapReply : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (onWrap : forall (s : S) (a b c d : V) (k : V -> R) (Q : Prop),
+      (forall (v : V) (t : S), WrapReply s a b c d v t -> ok t (k v) -> Q) ->
+      ok s (use_bqqWrap a b c d k) -> Q)
+    (start : S) (P : Prop)
+    (finish : forall (idx tok ptr size matched ref decl kind encoded colon ty wPi piField equals body wLam lamField : V)
+      (named found parsed typed tyEnd piEnd defined bodyEnd lamEnd : S),
+      load start at_bqqDone (lit bvZero) idx ->
+      less idx in_n ->
+      TakeReply start (lit bvOne) tok named ->
+      BCDiff V tok (lit bvZero) ->
+      load named tok (lit bvEight) ptr ->
+      load named tok (lit bvSixteen) size ->
+      SameReply named ptr size (plus in_table (mul idx (lit bvStride))) matched found ->
+      BCDiff V matched (lit bvZero) ->
+      load found (plus in_table (mul idx (lit bvStride))) (lit bvSixteen) ref ->
+      BCDiff V ref (lit bvZero) ->
+      load found ref (lit bvSixteen) decl ->
+      load found decl (lit bvZero) kind ->
+      BCIdent V kind in_kind ->
+      ParamsReply (put found at_bqqCredit (lit bvZero) (lit 0x800000)) (lit bvZero) (lit bvZero) (lit bvFuel) encoded parsed ->
+      BCDiff V encoded (lit bvZero) ->
+      TakeReply parsed (lit 0x3a) colon typed ->
+      BCDiff V colon (lit bvZero) ->
+      TermReply typed (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) ty tyEnd ->
+      BCDiff V ty (lit bvZero) ->
+      WrapReply tyEnd (lit bvFour) (lit bvZero) (sat encoded (lit bvOne)) ty wPi piEnd ->
+      BCDiff V wPi (lit bvZero) ->
+      load piEnd decl (lit bvEight) piField ->
+      BCIdent V wPi piField ->
+      TakeReply piEnd (lit 0x3d) equals defined ->
+      BCDiff V equals (lit bvZero) ->
+      TermReply defined (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) body bodyEnd ->
+      BCDiff V body (lit bvZero) ->
+      WrapReply bodyEnd (lit bvFive) (lit bvZero) (sat encoded (lit bvOne)) body wLam lamEnd ->
+      BCDiff V wLam (lit bvZero) ->
+      load lamEnd decl (lit bvSixteen) lamField ->
+      BCIdent V wLam lamField ->
+      ok (put lamEnd at_bqqDone (lit bvZero) (plus idx (lit bvOne))) (ret (lit bvOne)) -> P) =>
+  let rest32 := (fun (idx : V) => write64 at_bqqDone (lit bvZero) (plus idx (lit bvOne)) (ret (lit bvOne)));
+  let rest31 := (fun (idx wLam lamField : V) => eq wLam lamField (rest32 idx) (ret (lit bvZero)));
+  let rest30 := (fun (idx decl wLam : V) => read64 decl (lit bvSixteen) (fun (lamField : V) => rest31 idx wLam lamField));
+  let rest29 := (fun (idx decl wLam : V) => eq wLam (lit bvZero) (ret (lit bvZero)) (rest30 idx decl wLam));
+  let rest28 := (fun (idx decl encoded body : V) => use_bqqWrap (lit bvFive) (lit bvZero) (sat encoded (lit bvOne)) body (fun (wLam : V) => rest29 idx decl wLam));
+  let rest27 := (fun (idx decl encoded body : V) => eq body (lit bvZero) (ret (lit bvZero)) (rest28 idx decl encoded body));
+  let rest26 := (fun (idx decl encoded : V) => use_bqqTerm (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) (fun (body : V) => rest27 idx decl encoded body));
+  let rest25 := (fun (idx decl encoded equals : V) => eq equals (lit bvZero) (ret (lit bvZero)) (rest26 idx decl encoded));
+  let rest24 := (fun (idx decl encoded : V) => use_bqqTake (lit 0x3d) (fun (equals : V) => rest25 idx decl encoded equals));
+  let rest23 := (fun (idx decl encoded wPi piField : V) => eq wPi piField (rest24 idx decl encoded) (ret (lit bvZero)));
+  let rest22 := (fun (idx decl encoded wPi : V) => read64 decl (lit bvEight) (fun (piField : V) => rest23 idx decl encoded wPi piField));
+  let rest21 := (fun (idx decl encoded wPi : V) => eq wPi (lit bvZero) (ret (lit bvZero)) (rest22 idx decl encoded wPi));
+  let rest20 := (fun (idx decl encoded ty : V) => use_bqqWrap (lit bvFour) (lit bvZero) (sat encoded (lit bvOne)) ty (fun (wPi : V) => rest21 idx decl encoded wPi));
+  let rest19 := (fun (idx decl encoded ty : V) => eq ty (lit bvZero) (ret (lit bvZero)) (rest20 idx decl encoded ty));
+  let rest18 := (fun (idx decl encoded : V) => use_bqqTerm (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) (fun (ty : V) => rest19 idx decl encoded ty));
+  let rest17 := (fun (idx decl encoded colon : V) => eq colon (lit bvZero) (ret (lit bvZero)) (rest18 idx decl encoded));
+  let rest16 := (fun (idx decl encoded : V) => use_bqqTake (lit 0x3a) (fun (colon : V) => rest17 idx decl encoded colon));
+  let rest15 := (fun (idx decl encoded : V) => eq encoded (lit bvZero) (ret (lit bvZero)) (rest16 idx decl encoded));
+  let rest14 := (fun (idx decl : V) => use_bqqParams (lit bvZero) (lit bvZero) (lit bvFuel) (fun (encoded : V) => rest15 idx decl encoded));
+  let rest13 := (fun (idx decl : V) => write64 at_bqqCredit (lit bvZero) (lit 0x800000) (rest14 idx decl));
+  let rest12 := (fun (idx decl kind : V) => eq kind in_kind (rest13 idx decl) (ret (lit bvZero)));
+  let rest11 := (fun (idx decl : V) => read64 decl (lit bvZero) (fun (kind : V) => rest12 idx decl kind));
+  let rest10 := (fun (idx ref : V) => read64 ref (lit bvSixteen) (fun (decl : V) => rest11 idx decl));
+  let rest9 := (fun (idx ref : V) => eq ref (lit bvZero) (ret (lit bvZero)) (rest10 idx ref));
+  let rest8 := (fun (idx : V) => read64 (plus in_table (mul idx (lit bvStride))) (lit bvSixteen) (fun (ref : V) => rest9 idx ref));
+  let rest7 := (fun (idx matched : V) => eq matched (lit bvZero) (ret (lit bvZero)) (rest8 idx));
+  let rest6 := (fun (idx ptr size : V) => use_bklSame ptr size (plus in_table (mul idx (lit bvStride))) (fun (matched : V) => rest7 idx matched));
+  let rest5 := (fun (idx tok ptr : V) => read64 tok (lit bvSixteen) (fun (size : V) => rest6 idx ptr size));
+  let rest4 := (fun (idx tok : V) => read64 tok (lit bvEight) (fun (ptr : V) => rest5 idx tok ptr));
+  let rest3 := (fun (idx tok : V) => eq tok (lit bvZero) (ret (lit bvZero)) (rest4 idx tok));
+  let rest2 := (fun (idx : V) => use_bqqTake (lit bvOne) (fun (tok : V) => rest3 idx tok));
+  let rest1 := (fun (idx : V) => lt idx in_n (rest2 idx) (ret (lit bvZero)));
+  reads start at_bqqDone (lit bvZero) (fun (idx : V) => rest1 idx) P
+    (fun (idx : V) (readidx : load start at_bqqDone (lit bvZero) idx) =>
+  order start idx in_n (rest2 idx) (ret (lit bvZero)) P (fun (bound : less idx in_n) =>
+  onTake start (lit bvOne) (fun (tok : V) => rest3 idx tok) P
+    (fun (tok : V) (named : S) (gottok : TakeReply start (lit bvOne) tok named) =>
+  cases named tok (lit bvZero) (ret (lit bvZero)) (rest4 idx tok) P (fun (deny : BCIdent V tok (lit bvZero)) => zero named P) (fun (nonzerotok : BCDiff V tok (lit bvZero)) =>
+  reads named tok (lit bvEight) (fun (ptr : V) => rest5 idx tok ptr) P
+    (fun (ptr : V) (readptr : load named tok (lit bvEight) ptr) =>
+  reads named tok (lit bvSixteen) (fun (size : V) => rest6 idx ptr size) P
+    (fun (size : V) (readsize : load named tok (lit bvSixteen) size) =>
+  onSame named ptr size (plus in_table (mul idx (lit bvStride))) (fun (matched : V) => rest7 idx matched) P
+    (fun (matched : V) (found : S) (gotmatched : SameReply named ptr size (plus in_table (mul idx (lit bvStride))) matched found) =>
+  cases found matched (lit bvZero) (ret (lit bvZero)) (rest8 idx) P (fun (deny : BCIdent V matched (lit bvZero)) => zero found P) (fun (nonzeromatched : BCDiff V matched (lit bvZero)) =>
+  reads found (plus in_table (mul idx (lit bvStride))) (lit bvSixteen) (fun (ref : V) => rest9 idx ref) P
+    (fun (ref : V) (readref : load found (plus in_table (mul idx (lit bvStride))) (lit bvSixteen) ref) =>
+  cases found ref (lit bvZero) (ret (lit bvZero)) (rest10 idx ref) P (fun (deny : BCIdent V ref (lit bvZero)) => zero found P) (fun (nonzeroref : BCDiff V ref (lit bvZero)) =>
+  reads found ref (lit bvSixteen) (fun (decl : V) => rest11 idx decl) P
+    (fun (decl : V) (readdecl : load found ref (lit bvSixteen) decl) =>
+  reads found decl (lit bvZero) (fun (kind : V) => rest12 idx decl kind) P
+    (fun (kind : V) (readkind : load found decl (lit bvZero) kind) =>
+  cases found kind in_kind (rest13 idx decl) (ret (lit bvZero)) P (fun (tag : BCIdent V kind in_kind) =>
+  fun (run : ok found (write64 at_bqqCredit (lit bvZero) (lit 0x800000) (rest14 idx decl))) =>
+    (
+  onParams (put found at_bqqCredit (lit bvZero) (lit 0x800000)) (lit bvZero) (lit bvZero) (lit bvFuel) (fun (encoded : V) => rest15 idx decl encoded) P
+    (fun (encoded : V) (parsed : S) (gotencoded : ParamsReply (put found at_bqqCredit (lit bvZero) (lit 0x800000)) (lit bvZero) (lit bvZero) (lit bvFuel) encoded parsed) =>
+  cases parsed encoded (lit bvZero) (ret (lit bvZero)) (rest16 idx decl encoded) P (fun (deny : BCIdent V encoded (lit bvZero)) => zero parsed P) (fun (nonzeroencoded : BCDiff V encoded (lit bvZero)) =>
+  onTake parsed (lit 0x3a) (fun (colon : V) => rest17 idx decl encoded colon) P
+    (fun (colon : V) (typed : S) (gotcolon : TakeReply parsed (lit 0x3a) colon typed) =>
+  cases typed colon (lit bvZero) (ret (lit bvZero)) (rest18 idx decl encoded) P (fun (deny : BCIdent V colon (lit bvZero)) => zero typed P) (fun (nonzerocolon : BCDiff V colon (lit bvZero)) =>
+  onTerm typed (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) (fun (ty : V) => rest19 idx decl encoded ty) P
+    (fun (ty : V) (tyEnd : S) (gotty : TermReply typed (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) ty tyEnd) =>
+  cases tyEnd ty (lit bvZero) (ret (lit bvZero)) (rest20 idx decl encoded ty) P (fun (deny : BCIdent V ty (lit bvZero)) => zero tyEnd P) (fun (nonzeroty : BCDiff V ty (lit bvZero)) =>
+  onWrap tyEnd (lit bvFour) (lit bvZero) (sat encoded (lit bvOne)) ty (fun (wPi : V) => rest21 idx decl encoded wPi) P
+    (fun (wPi : V) (piEnd : S) (gotpi : WrapReply tyEnd (lit bvFour) (lit bvZero) (sat encoded (lit bvOne)) ty wPi piEnd) =>
+  cases piEnd wPi (lit bvZero) (ret (lit bvZero)) (rest22 idx decl encoded wPi) P (fun (deny : BCIdent V wPi (lit bvZero)) => zero piEnd P) (fun (nonzeropi : BCDiff V wPi (lit bvZero)) =>
+  reads piEnd decl (lit bvEight) (fun (piField : V) => rest23 idx decl encoded wPi piField) P
+    (fun (piField : V) (readpiField : load piEnd decl (lit bvEight) piField) =>
+  cases piEnd wPi piField (rest24 idx decl encoded) (ret (lit bvZero)) P (fun (piMatch : BCIdent V wPi piField) =>
+  onTake piEnd (lit 0x3d) (fun (equals : V) => rest25 idx decl encoded equals) P
+    (fun (equals : V) (defined : S) (gotequals : TakeReply piEnd (lit 0x3d) equals defined) =>
+  cases defined equals (lit bvZero) (ret (lit bvZero)) (rest26 idx decl encoded) P (fun (deny : BCIdent V equals (lit bvZero)) => zero defined P) (fun (nonzeroequals : BCDiff V equals (lit bvZero)) =>
+  onTerm defined (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) (fun (body : V) => rest27 idx decl encoded body) P
+    (fun (body : V) (bodyEnd : S) (gotbody : TermReply defined (sat encoded (lit bvOne)) (sat encoded (lit bvOne)) (lit bvFuel) body bodyEnd) =>
+  cases bodyEnd body (lit bvZero) (ret (lit bvZero)) (rest28 idx decl encoded body) P (fun (deny : BCIdent V body (lit bvZero)) => zero bodyEnd P) (fun (nonzerobody : BCDiff V body (lit bvZero)) =>
+  onWrap bodyEnd (lit bvFive) (lit bvZero) (sat encoded (lit bvOne)) body (fun (wLam : V) => rest29 idx decl wLam) P
+    (fun (wLam : V) (lamEnd : S) (gotlam : WrapReply bodyEnd (lit bvFive) (lit bvZero) (sat encoded (lit bvOne)) body wLam lamEnd) =>
+  cases lamEnd wLam (lit bvZero) (ret (lit bvZero)) (rest30 idx decl wLam) P (fun (deny : BCIdent V wLam (lit bvZero)) => zero lamEnd P) (fun (nonzerolam : BCDiff V wLam (lit bvZero)) =>
+  reads lamEnd decl (lit bvSixteen) (fun (lamField : V) => rest31 idx wLam lamField) P
+    (fun (lamField : V) (readlamField : load lamEnd decl (lit bvSixteen) lamField) =>
+  cases lamEnd wLam lamField (rest32 idx) (ret (lit bvZero)) P (fun (lamMatch : BCIdent V wLam lamField) =>
+  fun (run : ok lamEnd (write64 at_bqqDone (lit bvZero) (plus idx (lit bvOne)) (ret (lit bvOne)))) =>
+    (
+  finish idx tok ptr size matched ref decl kind encoded colon ty wPi piField equals body wLam lamField named found parsed typed tyEnd piEnd defined bodyEnd lamEnd readidx bound gottok nonzerotok readptr readsize gotmatched nonzeromatched readref nonzeroref readdecl readkind tag gotencoded nonzeroencoded gotcolon nonzerocolon gotty nonzeroty gotpi nonzeropi readpiField piMatch gotequals nonzeroequals gotbody nonzerobody gotlam nonzerolam readlamField lamMatch) (stores lamEnd at_bqqDone (lit bvZero) (plus idx (lit bvOne)) (ret (lit bvOne)) run)) (fun (deny : BCDiff V wLam lamField) => zero lamEnd P))))))))) (fun (deny : BCDiff V wPi piField) => zero piEnd P))))))))))) (stores found at_bqqCredit (lit bvZero) (lit 0x800000) (rest14 idx decl) run)) (fun (deny : BCDiff V kind in_kind) => zero found P)))))))))))) (fun (deny : BCNever (less idx in_n)) => zero start P))

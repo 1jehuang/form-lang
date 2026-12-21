@@ -1,0 +1,788 @@
+import BindNumbers
+import BindPass
+import BindLibrariesFlow
+
+# Finite simultaneous label expansions start with no accepting jumps.
+# Each live predicate is a consumer invariant. Edges expose the guards
+# and actual loads, and carry stores into the successor state.
+
+# Copy only identifier bytes. A dot requires sentinel mode and literal .form plus NUL.
+def BQImportName : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load8 load64 : S -> V -> V -> V -> Prop) (put8 put64 : S -> V -> V -> V -> S)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (reads8 : forall (s : S) (a i : V), BCReply V R (ok s) (read8 a i) (load8 s a i))
+    (stores8 : forall (s : S) (a i x : V) (r : R), ok s (write8 a i x r) -> ok (put8 s a i x) r)
+    (reads64 : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load64 s a i))
+    (stores64 : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put64 s a i x) r)
+    (path : V) (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (P : Prop)
+    (liveloop : S -> V -> V -> V -> V -> Prop)
+    (livetake : S -> V -> V -> V -> V -> V -> Prop)
+    (livesuffix : S -> V -> V -> Prop)
+    (loopEdge1 : forall (s : S) (p stop q n : V),
+      liveloop s p stop q n -> BCIdent V p stop -> livesuffix s q n)
+    (loopEdge2 : forall (s : S) (p stop q n c4 c25 c27 c29 c31 c33 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCIdent V c4 (lit 0x2e) -> BCIdent V
+        stop (lit bvZero) -> load8 s p (lit bvOne) c25 -> BCIdent V c25 (lit 0x66) -> load8 s p (lit bvTwo) c27 -> BCIdent
+        V c27 (lit 0x6f) -> load8 s p (lit 0x3) c29 -> BCIdent V c29 (lit 0x72) -> load8 s p (lit bvFour) c31 ->
+        BCIdent V c31 (lit 0x6d) -> load8 s p (lit bvFive) c33 -> BCIdent V c33 (lit bvZero) -> livesuffix s q n)
+    (loopEdge3 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCIdent V c4 (lit 0x5f) -> livetake s p stop q n c4)
+    (loopEdge4 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCDiff V c4 (lit 0x5f) -> BCNever (less c4 (lit 0x30)) -> less (lit 0x39) c4 -> BCNever (less
+        c4 (lit 0x41)) -> less (lit 0x5a) c4 -> BCNever (less c4 (lit 0x61)) -> BCNever (less (lit 0x7a) c4) ->
+        livetake s p stop q n c4)
+    (loopEdge5 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCDiff V c4 (lit 0x5f) -> BCNever (less c4 (lit 0x30)) -> less (lit 0x39) c4 -> BCNever (less
+        c4 (lit 0x41)) -> BCNever (less (lit 0x5a) c4) -> livetake s p stop q n c4)
+    (loopEdge6 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCDiff V c4 (lit 0x5f) -> BCNever (less c4 (lit 0x30)) -> BCNever (less (lit 0x39) c4) ->
+        BCDiff V n (lit bvZero) -> livetake s p stop q n c4)
+    (takeEdge1 : forall (s : S) (p stop q n c : V),
+      livetake s p stop q n c -> liveloop (put8 s q (lit bvZero) c) (plus p (lit bvOne)) stop (plus q (lit bvOne)) (plus n
+        (lit bvOne)))
+    (suffixEdge1 : forall (s : S) (q n : V),
+      livesuffix s q n -> BCDiff V n (lit bvZero) -> ok (put64 s q (lit bvZero) (lit 0x6d726f662e)) (ret (lit bvOne)) -> P)
+    (emptyloop : V -> V -> V -> V -> R) (emptytake : V -> V -> V -> V -> V -> R) (emptysuffix : V -> V -> R)
+    (runloop : V -> V -> V -> V -> R) (runtake : V -> V -> V -> V -> V -> R) (runsuffix : V -> V -> R)
+    (blockedloop : forall (s : S) (p stop q n : V), BCNever (ok s (emptyloop p stop q n)))
+    (blockedtake : forall (s : S) (p stop q n c : V), BCNever (ok s (emptytake p stop q n c)))
+    (blockedsuffix : forall (s : S) (q n : V), BCNever (ok s (emptysuffix q n)))
+    (finite : forall (F : (V -> V -> V -> V -> R) -> (V -> V -> V -> V -> V -> R) -> (V -> V -> R) -> Prop),
+      F emptyloop emptytake emptysuffix ->
+      (forall (oldloop : V -> V -> V -> V -> R) (oldtake : V -> V -> V -> V -> V -> R) (oldsuffix : V -> V -> R), F
+        oldloop oldtake oldsuffix ->
+        F (Plan_bqqLName_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 oldloop oldtake oldsuffix path)
+          (Plan_bqqLName_take V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+            read64 write8 write16 write32 write64 oldloop oldtake oldsuffix path)
+          (Plan_bqqLName_suffix V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldloop oldtake oldsuffix path)) ->
+      F runloop runtake runsuffix)
+    (s : S) (p stop : V) (initial : liveloop s p stop path (lit bvZero)),
+    ok s (Plan_bqqLName V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 runloop runtake runsuffix path p stop) -> P
+
+theorem bqImportName : BQImportName :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load8 load64 : S -> V -> V -> V -> Prop) (put8 put64 : S -> V -> V -> V -> S)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (reads8 : forall (s : S) (a i : V), BCReply V R (ok s) (read8 a i) (load8 s a i))
+    (stores8 : forall (s : S) (a i x : V) (r : R), ok s (write8 a i x r) -> ok (put8 s a i x) r)
+    (reads64 : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load64 s a i))
+    (stores64 : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put64 s a i x) r)
+    (path : V) (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (P : Prop)
+    (liveloop : S -> V -> V -> V -> V -> Prop)
+    (livetake : S -> V -> V -> V -> V -> V -> Prop)
+    (livesuffix : S -> V -> V -> Prop)
+    (loopEdge1 : forall (s : S) (p stop q n : V),
+      liveloop s p stop q n -> BCIdent V p stop -> livesuffix s q n)
+    (loopEdge2 : forall (s : S) (p stop q n c4 c25 c27 c29 c31 c33 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCIdent V c4 (lit 0x2e) -> BCIdent V
+        stop (lit bvZero) -> load8 s p (lit bvOne) c25 -> BCIdent V c25 (lit 0x66) -> load8 s p (lit bvTwo) c27 -> BCIdent
+        V c27 (lit 0x6f) -> load8 s p (lit 0x3) c29 -> BCIdent V c29 (lit 0x72) -> load8 s p (lit bvFour) c31 ->
+        BCIdent V c31 (lit 0x6d) -> load8 s p (lit bvFive) c33 -> BCIdent V c33 (lit bvZero) -> livesuffix s q n)
+    (loopEdge3 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCIdent V c4 (lit 0x5f) -> livetake s p stop q n c4)
+    (loopEdge4 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCDiff V c4 (lit 0x5f) -> BCNever (less c4 (lit 0x30)) -> less (lit 0x39) c4 -> BCNever (less
+        c4 (lit 0x41)) -> less (lit 0x5a) c4 -> BCNever (less c4 (lit 0x61)) -> BCNever (less (lit 0x7a) c4) ->
+        livetake s p stop q n c4)
+    (loopEdge5 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCDiff V c4 (lit 0x5f) -> BCNever (less c4 (lit 0x30)) -> less (lit 0x39) c4 -> BCNever (less
+        c4 (lit 0x41)) -> BCNever (less (lit 0x5a) c4) -> livetake s p stop q n c4)
+    (loopEdge6 : forall (s : S) (p stop q n c4 : V),
+      liveloop s p stop q n -> BCDiff V p stop -> load8 s p (lit bvZero) c4 -> BCDiff V c4 (lit 0x2e) -> BCDiff V n
+        (lit 0xfa) -> BCDiff V c4 (lit 0x5f) -> BCNever (less c4 (lit 0x30)) -> BCNever (less (lit 0x39) c4) ->
+        BCDiff V n (lit bvZero) -> livetake s p stop q n c4)
+    (takeEdge1 : forall (s : S) (p stop q n c : V),
+      livetake s p stop q n c -> liveloop (put8 s q (lit bvZero) c) (plus p (lit bvOne)) stop (plus q (lit bvOne)) (plus n
+        (lit bvOne)))
+    (suffixEdge1 : forall (s : S) (q n : V),
+      livesuffix s q n -> BCDiff V n (lit bvZero) -> ok (put64 s q (lit bvZero) (lit 0x6d726f662e)) (ret (lit bvOne)) -> P)
+    (emptyloop : V -> V -> V -> V -> R) (emptytake : V -> V -> V -> V -> V -> R) (emptysuffix : V -> V -> R)
+    (runloop : V -> V -> V -> V -> R) (runtake : V -> V -> V -> V -> V -> R) (runsuffix : V -> V -> R)
+    (blockedloop : forall (s : S) (p stop q n : V), BCNever (ok s (emptyloop p stop q n)))
+    (blockedtake : forall (s : S) (p stop q n c : V), BCNever (ok s (emptytake p stop q n c)))
+    (blockedsuffix : forall (s : S) (q n : V), BCNever (ok s (emptysuffix q n)))
+    (finite : forall (F : (V -> V -> V -> V -> R) -> (V -> V -> V -> V -> V -> R) -> (V -> V -> R) -> Prop),
+      F emptyloop emptytake emptysuffix ->
+      (forall (oldloop : V -> V -> V -> V -> R) (oldtake : V -> V -> V -> V -> V -> R) (oldsuffix : V -> V -> R), F
+        oldloop oldtake oldsuffix ->
+        F (Plan_bqqLName_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 oldloop oldtake oldsuffix path)
+          (Plan_bqqLName_take V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+            read64 write8 write16 write32 write64 oldloop oldtake oldsuffix path)
+          (Plan_bqqLName_suffix V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldloop oldtake oldsuffix path)) ->
+      F runloop runtake runsuffix)
+    (s : S) (p stop : V) (initial : liveloop s p stop path (lit bvZero)) =>
+  finite (fun (oldloop : V -> V -> V -> V -> R) (oldtake : V -> V -> V -> V -> V -> R) (oldsuffix : V -> V -> R) =>
+      (forall (Q : Prop), ((forall (s : S) (p stop q n : V), liveloop s p stop q n -> ok s (oldloop p stop q n) ->
+        P) ->
+      (forall (s : S) (p stop q n c : V), livetake s p stop q n c -> ok s (oldtake p stop q n c) -> P) ->
+      (forall (s : S) (q n : V), livesuffix s q n -> ok s (oldsuffix q n) -> P) -> Q) -> Q))
+    (fun (Q : Prop) (use : (forall (s : S) (p stop q n : V), liveloop s p stop q n -> ok s (emptyloop p stop q n) ->
+      P) -> (forall (s : S) (p stop q n c : V), livetake s p stop q n c -> ok s (emptytake p stop q n c) -> P) ->
+      (forall (s : S) (q n : V), livesuffix s q n -> ok s (emptysuffix q n) -> P) -> Q) => use
+    (fun (s : S) (p stop q n : V) (start : liveloop s p stop q n) =>
+      blockedloop s p stop q n P)
+    (fun (s : S) (p stop q n c : V) (start : livetake s p stop q n c) =>
+      blockedtake s p stop q n c P)
+    (fun (s : S) (q n : V) (start : livesuffix s q n) =>
+      blockedsuffix s q n P))
+    (fun (oldloop : V -> V -> V -> V -> R) (oldtake : V -> V -> V -> V -> V -> R) (oldsuffix : V -> V -> R) (prev :
+      (forall (Q : Prop), ((forall (s : S) (p stop q n : V), liveloop s p stop q n -> ok s (oldloop p stop q n) ->
+      P) ->
+      (forall (s : S) (p stop q n c : V), livetake s p stop q n c -> ok s (oldtake p stop q n c) -> P) ->
+      (forall (s : S) (q n : V), livesuffix s q n -> ok s (oldsuffix q n) -> P) -> Q) -> Q)) =>
+      prev (forall (Q : Prop), ((forall (s : S) (p stop q n : V), liveloop s p stop q n -> ok s ((Plan_bqqLName_loop
+        V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16
+        write32 write64 oldloop oldtake oldsuffix path) p stop q n) -> P) ->
+      (forall (s : S) (p stop q n c : V), livetake s p stop q n c -> ok s ((Plan_bqqLName_take V R lit ret eq lt
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        oldloop oldtake oldsuffix path) p stop q n c) -> P) ->
+      (forall (s : S) (q n : V), livesuffix s q n -> ok s ((Plan_bqqLName_suffix V R lit ret eq lt plus sat wrap mul
+        band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 oldloop oldtake
+        oldsuffix path) q n) -> P) -> Q) -> Q)
+      (fun (ihloop : (forall (s : S) (p stop q n : V), liveloop s p stop q n -> ok s (oldloop p stop q n) -> P))
+      (ihtake : (forall (s : S) (p stop q n c : V), livetake s p stop q n c -> ok s (oldtake p stop q n c) -> P))
+      (ihsuffix : (forall (s : S) (q n : V), livesuffix s q n -> ok s (oldsuffix q n) -> P)) (Q : Prop)
+        (use : (forall (s : S) (p stop q n : V), liveloop s p stop q n -> ok s ((Plan_bqqLName_loop V R lit ret eq
+          lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32
+          write64 oldloop oldtake oldsuffix path) p stop q n) -> P) -> (forall (s : S) (p stop q n c : V), livetake
+          s p stop q n c -> ok s ((Plan_bqqLName_take V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot
+          rem read8 read16 read32 read64 write8 write16 write32 write64 oldloop oldtake oldsuffix path) p stop q n
+          c) -> P) -> (forall (s : S) (q n : V), livesuffix s q n -> ok s ((Plan_bqqLName_suffix V R lit ret eq lt
+          plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          oldloop oldtake oldsuffix path) q n) -> P) -> Q) => use
+    (fun (s : S) (p stop q n : V) (start : liveloop s p stop q n) =>
+      cases s p stop (oldsuffix q n) (read8 p (lit bvZero) (fun (c4 : V) => eq c4 (lit 0x2e) (eq stop (lit bvZero) (read8
+        p (lit bvOne) (fun (c25 : V) => eq c25 (lit 0x66) (read8 p (lit bvTwo) (fun (c27 : V) => eq c27 (lit 0x6f)
+        (read8 p (lit 0x3) (fun (c29 : V) => eq c29 (lit 0x72) (read8 p (lit bvFour) (fun (c31 : V) => eq c31 (lit
+        0x6d) (read8 p (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret (lit
+        bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero))) (eq n (lit 0xfa) (ret (lit
+        bvZero)) (eq c4 (lit 0x5f) (oldtake p stop q n c4) (lt c4 (lit 0x30) (ret (lit bvZero)) (lt (lit 0x39) c4 (lt c4
+        (lit 0x41) (ret (lit bvZero)) (lt (lit 0x5a) c4 (lt c4 (lit 0x61) (ret (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit
+        bvZero)) (oldtake p stop q n c4))) (oldtake p stop q n c4))) (eq n (lit bvZero) (ret (lit bvZero)) (oldtake p stop q
+        n c4)))))))) P
+        (fun (g0 : BCIdent V p stop) =>
+          ihsuffix s q n (loopEdge1 s p stop q n start g0))
+        (fun (g0 : BCDiff V p stop) =>
+          reads8 s p (lit bvZero) (fun (c4 : V) => eq c4 (lit 0x2e) (eq stop (lit bvZero) (read8 p (lit bvOne) (fun (c25 :
+            V) => eq c25 (lit 0x66) (read8 p (lit bvTwo) (fun (c27 : V) => eq c27 (lit 0x6f) (read8 p (lit 0x3) (fun
+            (c29 : V) => eq c29 (lit 0x72) (read8 p (lit bvFour) (fun (c31 : V) => eq c31 (lit 0x6d) (read8 p (lit bvFive)
+            (fun (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero))))
+            (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero))) (eq n (lit 0xfa) (ret (lit bvZero)) (eq c4 (lit 0x5f)
+            (oldtake p stop q n c4) (lt c4 (lit 0x30) (ret (lit bvZero)) (lt (lit 0x39) c4 (lt c4 (lit 0x41) (ret (lit
+            bvZero)) (lt (lit 0x5a) c4 (lt c4 (lit 0x61) (ret (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p
+            stop q n c4))) (oldtake p stop q n c4))) (eq n (lit bvZero) (ret (lit bvZero)) (oldtake p stop q n c4))))))) P
+          (fun (c4 : V) (g1 : load8 s p (lit bvZero) c4) =>
+            cases s c4 (lit 0x2e) (eq stop (lit bvZero) (read8 p (lit bvOne) (fun (c25 : V) => eq c25 (lit 0x66) (read8 p
+              (lit bvTwo) (fun (c27 : V) => eq c27 (lit 0x6f) (read8 p (lit 0x3) (fun (c29 : V) => eq c29 (lit 0x72)
+              (read8 p (lit bvFour) (fun (c31 : V) => eq c31 (lit 0x6d) (read8 p (lit bvFive) (fun (c33 : V) => eq c33
+              (lit bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret
+              (lit bvZero)))) (ret (lit bvZero))) (eq n (lit 0xfa) (ret (lit bvZero)) (eq c4 (lit 0x5f) (oldtake p stop q n
+              c4) (lt c4 (lit 0x30) (ret (lit bvZero)) (lt (lit 0x39) c4 (lt c4 (lit 0x41) (ret (lit bvZero)) (lt (lit
+              0x5a) c4 (lt c4 (lit 0x61) (ret (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p stop q n c4)))
+              (oldtake p stop q n c4))) (eq n (lit bvZero) (ret (lit bvZero)) (oldtake p stop q n c4)))))) P
+            (fun (g2 : BCIdent V c4 (lit 0x2e)) =>
+              cases s stop (lit bvZero) (read8 p (lit bvOne) (fun (c25 : V) => eq c25 (lit 0x66) (read8 p (lit bvTwo) (fun
+                (c27 : V) => eq c27 (lit 0x6f) (read8 p (lit 0x3) (fun (c29 : V) => eq c29 (lit 0x72) (read8 p (lit
+                bvFour) (fun (c31 : V) => eq c31 (lit 0x6d) (read8 p (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero)
+                (oldsuffix q n) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit
+                bvZero)))) (ret (lit bvZero)) P
+              (fun (g3 : BCIdent V stop (lit bvZero)) =>
+                reads8 s p (lit bvOne) (fun (c25 : V) => eq c25 (lit 0x66) (read8 p (lit bvTwo) (fun (c27 : V) => eq c27
+                  (lit 0x6f) (read8 p (lit 0x3) (fun (c29 : V) => eq c29 (lit 0x72) (read8 p (lit bvFour) (fun (c31 :
+                  V) => eq c31 (lit 0x6d) (read8 p (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n) (ret
+                  (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero))) P
+                (fun (c25 : V) (g4 : load8 s p (lit bvOne) c25) =>
+                  cases s c25 (lit 0x66) (read8 p (lit bvTwo) (fun (c27 : V) => eq c27 (lit 0x6f) (read8 p (lit 0x3)
+                    (fun (c29 : V) => eq c29 (lit 0x72) (read8 p (lit bvFour) (fun (c31 : V) => eq c31 (lit 0x6d)
+                    (read8 p (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret
+                    (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)) P
+                  (fun (g5 : BCIdent V c25 (lit 0x66)) =>
+                    reads8 s p (lit bvTwo) (fun (c27 : V) => eq c27 (lit 0x6f) (read8 p (lit 0x3) (fun (c29 : V) => eq
+                      c29 (lit 0x72) (read8 p (lit bvFour) (fun (c31 : V) => eq c31 (lit 0x6d) (read8 p (lit bvFive) (fun
+                      (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit
+                      bvZero)))) (ret (lit bvZero))) P
+                    (fun (c27 : V) (g6 : load8 s p (lit bvTwo) c27) =>
+                      cases s c27 (lit 0x6f) (read8 p (lit 0x3) (fun (c29 : V) => eq c29 (lit 0x72) (read8 p (lit
+                        bvFour) (fun (c31 : V) => eq c31 (lit 0x6d) (read8 p (lit bvFive) (fun (c33 : V) => eq c33 (lit
+                        bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero)) P
+                      (fun (g7 : BCIdent V c27 (lit 0x6f)) =>
+                        reads8 s p (lit 0x3) (fun (c29 : V) => eq c29 (lit 0x72) (read8 p (lit bvFour) (fun (c31 : V)
+                          => eq c31 (lit 0x6d) (read8 p (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n)
+                          (ret (lit bvZero)))) (ret (lit bvZero)))) (ret (lit bvZero))) P
+                        (fun (c29 : V) (g8 : load8 s p (lit 0x3) c29) =>
+                          cases s c29 (lit 0x72) (read8 p (lit bvFour) (fun (c31 : V) => eq c31 (lit 0x6d) (read8 p
+                            (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret (lit
+                            bvZero)))) (ret (lit bvZero)) P
+                          (fun (g9 : BCIdent V c29 (lit 0x72)) =>
+                            reads8 s p (lit bvFour) (fun (c31 : V) => eq c31 (lit 0x6d) (read8 p (lit bvFive) (fun (c33 :
+                              V) => eq c33 (lit bvZero) (oldsuffix q n) (ret (lit bvZero)))) (ret (lit bvZero))) P
+                            (fun (c31 : V) (g10 : load8 s p (lit bvFour) c31) =>
+                              cases s c31 (lit 0x6d) (read8 p (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero)
+                                (oldsuffix q n) (ret (lit bvZero)))) (ret (lit bvZero)) P
+                              (fun (g11 : BCIdent V c31 (lit 0x6d)) =>
+                                reads8 s p (lit bvFive) (fun (c33 : V) => eq c33 (lit bvZero) (oldsuffix q n) (ret (lit
+                                  bvZero))) P
+                                (fun (c33 : V) (g12 : load8 s p (lit bvFive) c33) =>
+                                  cases s c33 (lit bvZero) (oldsuffix q n) (ret (lit bvZero)) P
+                                  (fun (g13 : BCIdent V c33 (lit bvZero)) =>
+                                    ihsuffix s q n (loopEdge2 s p stop q n c4 c25 c27 c29 c31 c33 start g0 g1 g2 g3
+                                      g4 g5 g6 g7 g8 g9 g10 g11 g12 g13))
+                                  (fun (g13 : BCDiff V c33 (lit bvZero)) =>
+                                    zero s P)))
+                              (fun (g11 : BCDiff V c31 (lit 0x6d)) =>
+                                zero s P)))
+                          (fun (g9 : BCDiff V c29 (lit 0x72)) =>
+                            zero s P)))
+                      (fun (g7 : BCDiff V c27 (lit 0x6f)) =>
+                        zero s P)))
+                  (fun (g5 : BCDiff V c25 (lit 0x66)) =>
+                    zero s P)))
+              (fun (g3 : BCDiff V stop (lit bvZero)) =>
+                zero s P))
+            (fun (g2 : BCDiff V c4 (lit 0x2e)) =>
+              cases s n (lit 0xfa) (ret (lit bvZero)) (eq c4 (lit 0x5f) (oldtake p stop q n c4) (lt c4 (lit 0x30) (ret
+                (lit bvZero)) (lt (lit 0x39) c4 (lt c4 (lit 0x41) (ret (lit bvZero)) (lt (lit 0x5a) c4 (lt c4 (lit 0x61)
+                (ret (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p stop q n c4))) (oldtake p stop q n
+                c4))) (eq n (lit bvZero) (ret (lit bvZero)) (oldtake p stop q n c4))))) P
+              (fun (g3 : BCIdent V n (lit 0xfa)) =>
+                zero s P)
+              (fun (g3 : BCDiff V n (lit 0xfa)) =>
+                cases s c4 (lit 0x5f) (oldtake p stop q n c4) (lt c4 (lit 0x30) (ret (lit bvZero)) (lt (lit 0x39) c4
+                  (lt c4 (lit 0x41) (ret (lit bvZero)) (lt (lit 0x5a) c4 (lt c4 (lit 0x61) (ret (lit bvZero)) (lt (lit
+                  0x7a) c4 (ret (lit bvZero)) (oldtake p stop q n c4))) (oldtake p stop q n c4))) (eq n (lit bvZero) (ret
+                  (lit bvZero)) (oldtake p stop q n c4)))) P
+                (fun (g4 : BCIdent V c4 (lit 0x5f)) =>
+                  ihtake s p stop q n c4 (loopEdge3 s p stop q n c4 start g0 g1 g2 g3 g4))
+                (fun (g4 : BCDiff V c4 (lit 0x5f)) =>
+                  order s c4 (lit 0x30) (ret (lit bvZero)) (lt (lit 0x39) c4 (lt c4 (lit 0x41) (ret (lit bvZero)) (lt (lit
+                    0x5a) c4 (lt c4 (lit 0x61) (ret (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p stop q n
+                    c4))) (oldtake p stop q n c4))) (eq n (lit bvZero) (ret (lit bvZero)) (oldtake p stop q n c4))) P
+                  (fun (g5 : less c4 (lit 0x30)) =>
+                    zero s P)
+                  (fun (g5 : BCNever (less c4 (lit 0x30))) =>
+                    order s (lit 0x39) c4 (lt c4 (lit 0x41) (ret (lit bvZero)) (lt (lit 0x5a) c4 (lt c4 (lit 0x61) (ret
+                      (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p stop q n c4))) (oldtake p stop q n
+                      c4))) (eq n (lit bvZero) (ret (lit bvZero)) (oldtake p stop q n c4)) P
+                    (fun (g6 : less (lit 0x39) c4) =>
+                      order s c4 (lit 0x41) (ret (lit bvZero)) (lt (lit 0x5a) c4 (lt c4 (lit 0x61) (ret (lit bvZero)) (lt
+                        (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p stop q n c4))) (oldtake p stop q n c4)) P
+                      (fun (g7 : less c4 (lit 0x41)) =>
+                        zero s P)
+                      (fun (g7 : BCNever (less c4 (lit 0x41))) =>
+                        order s (lit 0x5a) c4 (lt c4 (lit 0x61) (ret (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit bvZero))
+                          (oldtake p stop q n c4))) (oldtake p stop q n c4) P
+                        (fun (g8 : less (lit 0x5a) c4) =>
+                          order s c4 (lit 0x61) (ret (lit bvZero)) (lt (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p stop q
+                            n c4)) P
+                          (fun (g9 : less c4 (lit 0x61)) =>
+                            zero s P)
+                          (fun (g9 : BCNever (less c4 (lit 0x61))) =>
+                            order s (lit 0x7a) c4 (ret (lit bvZero)) (oldtake p stop q n c4) P
+                            (fun (g10 : less (lit 0x7a) c4) =>
+                              zero s P)
+                            (fun (g10 : BCNever (less (lit 0x7a) c4)) =>
+                              ihtake s p stop q n c4 (loopEdge4 s p stop q n c4 start g0 g1 g2 g3 g4 g5 g6 g7 g8 g9
+                                g10))))
+                        (fun (g8 : BCNever (less (lit 0x5a) c4)) =>
+                          ihtake s p stop q n c4 (loopEdge5 s p stop q n c4 start g0 g1 g2 g3 g4 g5 g6 g7 g8))))
+                    (fun (g6 : BCNever (less (lit 0x39) c4)) =>
+                      cases s n (lit bvZero) (ret (lit bvZero)) (oldtake p stop q n c4) P
+                      (fun (g7 : BCIdent V n (lit bvZero)) =>
+                        zero s P)
+                      (fun (g7 : BCDiff V n (lit bvZero)) =>
+                        ihtake s p stop q n c4 (loopEdge6 s p stop q n c4 start g0 g1 g2 g3 g4 g5 g6 g7))))))))))
+    (fun (s : S) (p stop q n c : V) (start : livetake s p stop q n c) =>
+      fun (hit : ok s (write8 q (lit bvZero) c (oldloop (plus p (lit bvOne)) stop (plus q (lit bvOne)) (plus n (lit
+        bvOne))))) =>
+        ihloop (put8 s q (lit bvZero) c) (plus p (lit bvOne)) stop (plus q (lit bvOne)) (plus n (lit bvOne)) (takeEdge1 s p
+          stop q n c start) (stores8 s q (lit bvZero) c (oldloop (plus p (lit bvOne)) stop (plus q (lit bvOne)) (plus n
+          (lit bvOne))) hit))
+    (fun (s : S) (q n : V) (start : livesuffix s q n) =>
+      cases s n (lit bvZero) (ret (lit bvZero)) (write64 q (lit bvZero) (lit 0x6d726f662e) (ret (lit bvOne))) P
+        (fun (g0 : BCIdent V n (lit bvZero)) =>
+          zero s P)
+        (fun (g0 : BCDiff V n (lit bvZero)) =>
+          fun (hit : ok s (write64 q (lit bvZero) (lit 0x6d726f662e) (ret (lit bvOne)))) =>
+          suffixEdge1 s q n start g0 (stores64 s q (lit bvZero) (lit 0x6d726f662e) (ret (lit bvOne)) hit)))))
+    (ok s (Plan_bqqLName V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 runloop runtake runsuffix path p stop) -> P)
+    (fun (ihloop : (forall (s : S) (p stop q n : V), liveloop s p stop q n -> ok s (runloop p stop q n) -> P))
+      (ihtake : (forall (s : S) (p stop q n c : V), livetake s p stop q n c -> ok s (runtake p stop q n c) -> P))
+      (ihsuffix : (forall (s : S) (q n : V), livesuffix s q n -> ok s (runsuffix q n) -> P)) => ihloop s p stop path
+        (lit bvZero) initial)
+
+# Stop at the bound or immediately after the first LF.
+def BQImportEnd : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load8 load64 : S -> V -> V -> V -> Prop) (put8 put64 : S -> V -> V -> V -> S)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (reads8 : forall (s : S) (a i : V), BCReply V R (ok s) (read8 a i) (load8 s a i))
+    (stores8 : forall (s : S) (a i x : V) (r : R), ok s (write8 a i x r) -> ok (put8 s a i x) r)
+    (reads64 : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load64 s a i))
+    (stores64 : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put64 s a i x) r)
+    (P : Prop)
+    (liveloop : S -> V -> V -> Prop)
+    (loopEdge1 : forall (s : S) (p stop : V),
+      liveloop s p stop -> BCIdent V p stop -> ok s (ret p) -> P)
+    (loopEdge2 : forall (s : S) (p stop c2 : V),
+      liveloop s p stop -> BCDiff V p stop -> load8 s p (lit bvZero) c2 -> BCIdent V c2 (lit 0xa) -> ok s (ret (plus p
+        (lit bvOne))) -> P)
+    (loopEdge3 : forall (s : S) (p stop c2 : V),
+      liveloop s p stop -> BCDiff V p stop -> load8 s p (lit bvZero) c2 -> BCDiff V c2 (lit 0xa) -> liveloop s (plus p
+        (lit bvOne)) stop)
+    (emptyloop : V -> V -> R)
+    (runloop : V -> V -> R)
+    (blockedloop : forall (s : S) (p stop : V), BCNever (ok s (emptyloop p stop)))
+    (finite : forall (F : (V -> V -> R) -> Prop),
+      F emptyloop ->
+      (forall (oldloop : V -> V -> R), F oldloop ->
+        F (Plan_bqqLEnd_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 oldloop)) ->
+      F runloop)
+    (s : S) (p stop : V) (initial : liveloop s p stop),
+    ok s (Plan_bqqLEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
+      write8 write16 write32 write64 runloop p stop) -> P
+
+theorem bqImportEnd : BQImportEnd :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load8 load64 : S -> V -> V -> V -> Prop) (put8 put64 : S -> V -> V -> V -> S)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (reads8 : forall (s : S) (a i : V), BCReply V R (ok s) (read8 a i) (load8 s a i))
+    (stores8 : forall (s : S) (a i x : V) (r : R), ok s (write8 a i x r) -> ok (put8 s a i x) r)
+    (reads64 : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load64 s a i))
+    (stores64 : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put64 s a i x) r)
+    (P : Prop)
+    (liveloop : S -> V -> V -> Prop)
+    (loopEdge1 : forall (s : S) (p stop : V),
+      liveloop s p stop -> BCIdent V p stop -> ok s (ret p) -> P)
+    (loopEdge2 : forall (s : S) (p stop c2 : V),
+      liveloop s p stop -> BCDiff V p stop -> load8 s p (lit bvZero) c2 -> BCIdent V c2 (lit 0xa) -> ok s (ret (plus p
+        (lit bvOne))) -> P)
+    (loopEdge3 : forall (s : S) (p stop c2 : V),
+      liveloop s p stop -> BCDiff V p stop -> load8 s p (lit bvZero) c2 -> BCDiff V c2 (lit 0xa) -> liveloop s (plus p
+        (lit bvOne)) stop)
+    (emptyloop : V -> V -> R)
+    (runloop : V -> V -> R)
+    (blockedloop : forall (s : S) (p stop : V), BCNever (ok s (emptyloop p stop)))
+    (finite : forall (F : (V -> V -> R) -> Prop),
+      F emptyloop ->
+      (forall (oldloop : V -> V -> R), F oldloop ->
+        F (Plan_bqqLEnd_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 oldloop)) ->
+      F runloop)
+    (s : S) (p stop : V) (initial : liveloop s p stop) =>
+  finite (fun (oldloop : V -> V -> R) =>
+      (forall (Q : Prop), ((forall (s : S) (p stop : V), liveloop s p stop -> ok s (oldloop p stop) -> P) -> Q) ->
+        Q))
+    (fun (Q : Prop) (use : (forall (s : S) (p stop : V), liveloop s p stop -> ok s (emptyloop p stop) -> P) -> Q) =>
+      use
+    (fun (s : S) (p stop : V) (start : liveloop s p stop) =>
+      blockedloop s p stop P))
+    (fun (oldloop : V -> V -> R) (prev : (forall (Q : Prop), ((forall (s : S) (p stop : V), liveloop s p stop -> ok
+      s (oldloop p stop) -> P) -> Q) -> Q)) =>
+      prev (forall (Q : Prop), ((forall (s : S) (p stop : V), liveloop s p stop -> ok s ((Plan_bqqLEnd_loop V R lit
+        ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32
+        write64 oldloop) p stop) -> P) -> Q) -> Q)
+      (fun (ihloop : (forall (s : S) (p stop : V), liveloop s p stop -> ok s (oldloop p stop) -> P)) (Q : Prop)
+        (use : (forall (s : S) (p stop : V), liveloop s p stop -> ok s ((Plan_bqqLEnd_loop V R lit ret eq lt plus
+          sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          oldloop) p stop) -> P) -> Q) => use
+    (fun (s : S) (p stop : V) (start : liveloop s p stop) =>
+      cases s p stop (ret p) (read8 p (lit bvZero) (fun (c2 : V) => eq c2 (lit 0xa) (ret (plus p (lit bvOne))) (oldloop
+        (plus p (lit bvOne)) stop))) P
+        (fun (g0 : BCIdent V p stop) =>
+          loopEdge1 s p stop start g0)
+        (fun (g0 : BCDiff V p stop) =>
+          reads8 s p (lit bvZero) (fun (c2 : V) => eq c2 (lit 0xa) (ret (plus p (lit bvOne))) (oldloop (plus p (lit bvOne))
+            stop)) P
+          (fun (c2 : V) (g1 : load8 s p (lit bvZero) c2) =>
+            cases s c2 (lit 0xa) (ret (plus p (lit bvOne))) (oldloop (plus p (lit bvOne)) stop) P
+            (fun (g2 : BCIdent V c2 (lit 0xa)) =>
+              loopEdge2 s p stop c2 start g0 g1 g2)
+            (fun (g2 : BCDiff V c2 (lit 0xa)) =>
+              ihloop s (plus p (lit bvOne)) stop (loopEdge3 s p stop c2 start g0 g1 g2)))))))
+    (ok s (Plan_bqqLEnd V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 runloop p stop) -> P)
+    (fun (ihloop : (forall (s : S) (p stop : V), liveloop s p stop -> ok s (runloop p stop) -> P)) => ihloop s p
+      stop initial)
+
+# Skip blank and comment lines. Match seven bytes at column zero, including space.
+# A readable eighth byte for the masked word load remains a caller obligation.
+def BQImport : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load8 load64 : S -> V -> V -> V -> Prop) (put8 put64 : S -> V -> V -> V -> S)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (reads8 : forall (s : S) (a i : V), BCReply V R (ok s) (read8 a i) (load8 s a i))
+    (stores8 : forall (s : S) (a i x : V) (r : R), ok s (write8 a i x r) -> ok (put8 s a i x) r)
+    (reads64 : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load64 s a i))
+    (stores64 : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put64 s a i x) r)
+    (P : Prop)
+    (liveline : S -> V -> V -> Prop)
+    (livespace : S -> V -> V -> V -> Prop)
+    (livemore : S -> V -> V -> V -> Prop)
+    (livecomment : S -> V -> V -> Prop)
+    (livenext : S -> V -> V -> Prop)
+    (lineEdge1 : forall (s : S) (p stop : V),
+      liveline s p stop -> livespace s p stop p)
+    (spaceEdge1 : forall (s : S) (p stop q : V),
+      livespace s p stop q -> BCIdent V q stop -> ok s (ret stop) -> P)
+    (spaceEdge2 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCIdent V c4 (lit 0xa) -> livenext s stop
+        q)
+    (spaceEdge3 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCIdent V c4
+        (lit 0x23) -> livecomment s stop q)
+    (spaceEdge4 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCIdent V c4 (lit 0x20) -> livemore s p stop q)
+    (spaceEdge5 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCIdent V c4 (lit 0x9) -> livemore s p stop q)
+    (spaceEdge6 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCIdent V p q -> less (sat stop p) (lit 0x7) ->
+        ok s (ret stop) -> P)
+    (spaceEdge7 : forall (s : S) (p stop q c4 word24 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCIdent V p q -> BCNever (less (sat stop p) (lit
+        0x7)) -> load64 s p (lit bvZero) word24 -> BCIdent V (band word24 (lit 0xffffffffffffff)) (lit
+        0x2074726f706d69) -> ok s (ret p) -> P)
+    (spaceEdge8 : forall (s : S) (p stop q c4 word24 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCIdent V p q -> BCNever (less (sat stop p) (lit
+        0x7)) -> load64 s p (lit bvZero) word24 -> BCDiff V (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69)
+        -> ok s (ret stop) -> P)
+    (spaceEdge9 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCDiff V p q -> ok s (ret stop) -> P)
+    (moreEdge1 : forall (s : S) (p stop q : V),
+      livemore s p stop q -> livespace s p stop (plus q (lit bvOne)))
+    (commentEdge1 : forall (s : S) (stop q : V),
+      livecomment s stop q -> BCIdent V (plus q (lit bvOne)) stop -> ok s (ret stop) -> P)
+    (commentEdge2 : forall (s : S) (stop q c15 : V),
+      livecomment s stop q -> BCDiff V (plus q (lit bvOne)) stop -> load8 s (plus q (lit bvOne)) (lit bvZero) c15 ->
+        BCIdent V c15 (lit 0xa) -> livenext s stop (plus q (lit bvOne)))
+    (commentEdge3 : forall (s : S) (stop q c15 : V),
+      livecomment s stop q -> BCDiff V (plus q (lit bvOne)) stop -> load8 s (plus q (lit bvOne)) (lit bvZero) c15 -> BCDiff
+        V c15 (lit 0xa) -> livecomment s stop (plus q (lit bvOne)))
+    (nextEdge1 : forall (s : S) (stop q : V),
+      livenext s stop q -> liveline s (plus q (lit bvOne)) stop)
+    (emptyline : V -> V -> R) (emptyspace : V -> V -> V -> R) (emptymore : V -> V -> V -> R) (emptycomment : V -> V
+      -> R) (emptynext : V -> V -> R)
+    (runline : V -> V -> R) (runspace : V -> V -> V -> R) (runmore : V -> V -> V -> R) (runcomment : V -> V -> R)
+      (runnext : V -> V -> R)
+    (blockedline : forall (s : S) (p stop : V), BCNever (ok s (emptyline p stop)))
+    (blockedspace : forall (s : S) (p stop q : V), BCNever (ok s (emptyspace p stop q)))
+    (blockedmore : forall (s : S) (p stop q : V), BCNever (ok s (emptymore p stop q)))
+    (blockedcomment : forall (s : S) (stop q : V), BCNever (ok s (emptycomment stop q)))
+    (blockednext : forall (s : S) (stop q : V), BCNever (ok s (emptynext stop q)))
+    (finite : forall (F : (V -> V -> R) -> (V -> V -> V -> R) -> (V -> V -> V -> R) -> (V -> V -> R) -> (V -> V ->
+      R) -> Prop),
+      F emptyline emptyspace emptymore emptycomment emptynext ->
+      (forall (oldline : V -> V -> R) (oldspace : V -> V -> V -> R) (oldmore : V -> V -> V -> R) (oldcomment : V ->
+        V -> R) (oldnext : V -> V -> R), F oldline oldspace oldmore oldcomment oldnext ->
+        F (Plan_bqqLImport_line V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+          read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_space V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_more V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_comment V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)) ->
+      F runline runspace runmore runcomment runnext)
+    (s : S) (p stop : V) (initial : liveline s p stop),
+    ok s (Plan_bqqLImport V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 runline runspace runmore runcomment runnext p stop) -> P
+
+theorem bqImport : BQImport :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load8 load64 : S -> V -> V -> V -> Prop) (put8 put64 : S -> V -> V -> V -> S)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (reads8 : forall (s : S) (a i : V), BCReply V R (ok s) (read8 a i) (load8 s a i))
+    (stores8 : forall (s : S) (a i x : V) (r : R), ok s (write8 a i x r) -> ok (put8 s a i x) r)
+    (reads64 : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load64 s a i))
+    (stores64 : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put64 s a i x) r)
+    (P : Prop)
+    (liveline : S -> V -> V -> Prop)
+    (livespace : S -> V -> V -> V -> Prop)
+    (livemore : S -> V -> V -> V -> Prop)
+    (livecomment : S -> V -> V -> Prop)
+    (livenext : S -> V -> V -> Prop)
+    (lineEdge1 : forall (s : S) (p stop : V),
+      liveline s p stop -> livespace s p stop p)
+    (spaceEdge1 : forall (s : S) (p stop q : V),
+      livespace s p stop q -> BCIdent V q stop -> ok s (ret stop) -> P)
+    (spaceEdge2 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCIdent V c4 (lit 0xa) -> livenext s stop
+        q)
+    (spaceEdge3 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCIdent V c4
+        (lit 0x23) -> livecomment s stop q)
+    (spaceEdge4 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCIdent V c4 (lit 0x20) -> livemore s p stop q)
+    (spaceEdge5 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCIdent V c4 (lit 0x9) -> livemore s p stop q)
+    (spaceEdge6 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCIdent V p q -> less (sat stop p) (lit 0x7) ->
+        ok s (ret stop) -> P)
+    (spaceEdge7 : forall (s : S) (p stop q c4 word24 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCIdent V p q -> BCNever (less (sat stop p) (lit
+        0x7)) -> load64 s p (lit bvZero) word24 -> BCIdent V (band word24 (lit 0xffffffffffffff)) (lit
+        0x2074726f706d69) -> ok s (ret p) -> P)
+    (spaceEdge8 : forall (s : S) (p stop q c4 word24 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCIdent V p q -> BCNever (less (sat stop p) (lit
+        0x7)) -> load64 s p (lit bvZero) word24 -> BCDiff V (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69)
+        -> ok s (ret stop) -> P)
+    (spaceEdge9 : forall (s : S) (p stop q c4 : V),
+      livespace s p stop q -> BCDiff V q stop -> load8 s q (lit bvZero) c4 -> BCDiff V c4 (lit 0xa) -> BCDiff V c4 (lit
+        0x23) -> BCDiff V c4 (lit 0x20) -> BCDiff V c4 (lit 0x9) -> BCDiff V p q -> ok s (ret stop) -> P)
+    (moreEdge1 : forall (s : S) (p stop q : V),
+      livemore s p stop q -> livespace s p stop (plus q (lit bvOne)))
+    (commentEdge1 : forall (s : S) (stop q : V),
+      livecomment s stop q -> BCIdent V (plus q (lit bvOne)) stop -> ok s (ret stop) -> P)
+    (commentEdge2 : forall (s : S) (stop q c15 : V),
+      livecomment s stop q -> BCDiff V (plus q (lit bvOne)) stop -> load8 s (plus q (lit bvOne)) (lit bvZero) c15 ->
+        BCIdent V c15 (lit 0xa) -> livenext s stop (plus q (lit bvOne)))
+    (commentEdge3 : forall (s : S) (stop q c15 : V),
+      livecomment s stop q -> BCDiff V (plus q (lit bvOne)) stop -> load8 s (plus q (lit bvOne)) (lit bvZero) c15 -> BCDiff
+        V c15 (lit 0xa) -> livecomment s stop (plus q (lit bvOne)))
+    (nextEdge1 : forall (s : S) (stop q : V),
+      livenext s stop q -> liveline s (plus q (lit bvOne)) stop)
+    (emptyline : V -> V -> R) (emptyspace : V -> V -> V -> R) (emptymore : V -> V -> V -> R) (emptycomment : V -> V
+      -> R) (emptynext : V -> V -> R)
+    (runline : V -> V -> R) (runspace : V -> V -> V -> R) (runmore : V -> V -> V -> R) (runcomment : V -> V -> R)
+      (runnext : V -> V -> R)
+    (blockedline : forall (s : S) (p stop : V), BCNever (ok s (emptyline p stop)))
+    (blockedspace : forall (s : S) (p stop q : V), BCNever (ok s (emptyspace p stop q)))
+    (blockedmore : forall (s : S) (p stop q : V), BCNever (ok s (emptymore p stop q)))
+    (blockedcomment : forall (s : S) (stop q : V), BCNever (ok s (emptycomment stop q)))
+    (blockednext : forall (s : S) (stop q : V), BCNever (ok s (emptynext stop q)))
+    (finite : forall (F : (V -> V -> R) -> (V -> V -> V -> R) -> (V -> V -> V -> R) -> (V -> V -> R) -> (V -> V ->
+      R) -> Prop),
+      F emptyline emptyspace emptymore emptycomment emptynext ->
+      (forall (oldline : V -> V -> R) (oldspace : V -> V -> V -> R) (oldmore : V -> V -> V -> R) (oldcomment : V ->
+        V -> R) (oldnext : V -> V -> R), F oldline oldspace oldmore oldcomment oldnext ->
+        F (Plan_bqqLImport_line V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+          read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_space V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_more V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_comment V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          (Plan_bqqLImport_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+            read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)) ->
+      F runline runspace runmore runcomment runnext)
+    (s : S) (p stop : V) (initial : liveline s p stop) =>
+  finite (fun (oldline : V -> V -> R) (oldspace : V -> V -> V -> R) (oldmore : V -> V -> V -> R) (oldcomment : V ->
+    V -> R) (oldnext : V -> V -> R) =>
+      (forall (Q : Prop), ((forall (s : S) (p stop : V), liveline s p stop -> ok s (oldline p stop) -> P) ->
+      (forall (s : S) (p stop q : V), livespace s p stop q -> ok s (oldspace p stop q) -> P) ->
+      (forall (s : S) (p stop q : V), livemore s p stop q -> ok s (oldmore p stop q) -> P) ->
+      (forall (s : S) (stop q : V), livecomment s stop q -> ok s (oldcomment stop q) -> P) ->
+      (forall (s : S) (stop q : V), livenext s stop q -> ok s (oldnext stop q) -> P) -> Q) -> Q))
+    (fun (Q : Prop) (use : (forall (s : S) (p stop : V), liveline s p stop -> ok s (emptyline p stop) -> P) ->
+      (forall (s : S) (p stop q : V), livespace s p stop q -> ok s (emptyspace p stop q) -> P) -> (forall (s : S) (p
+      stop q : V), livemore s p stop q -> ok s (emptymore p stop q) -> P) -> (forall (s : S) (stop q : V),
+      livecomment s stop q -> ok s (emptycomment stop q) -> P) -> (forall (s : S) (stop q : V), livenext s stop q ->
+      ok s (emptynext stop q) -> P) -> Q) => use
+    (fun (s : S) (p stop : V) (start : liveline s p stop) =>
+      blockedline s p stop P)
+    (fun (s : S) (p stop q : V) (start : livespace s p stop q) =>
+      blockedspace s p stop q P)
+    (fun (s : S) (p stop q : V) (start : livemore s p stop q) =>
+      blockedmore s p stop q P)
+    (fun (s : S) (stop q : V) (start : livecomment s stop q) =>
+      blockedcomment s stop q P)
+    (fun (s : S) (stop q : V) (start : livenext s stop q) =>
+      blockednext s stop q P))
+    (fun (oldline : V -> V -> R) (oldspace : V -> V -> V -> R) (oldmore : V -> V -> V -> R) (oldcomment : V -> V ->
+      R) (oldnext : V -> V -> R) (prev : (forall (Q : Prop), ((forall (s : S) (p stop : V), liveline s p stop -> ok
+      s (oldline p stop) -> P) ->
+      (forall (s : S) (p stop q : V), livespace s p stop q -> ok s (oldspace p stop q) -> P) ->
+      (forall (s : S) (p stop q : V), livemore s p stop q -> ok s (oldmore p stop q) -> P) ->
+      (forall (s : S) (stop q : V), livecomment s stop q -> ok s (oldcomment stop q) -> P) ->
+      (forall (s : S) (stop q : V), livenext s stop q -> ok s (oldnext stop q) -> P) -> Q) -> Q)) =>
+      prev (forall (Q : Prop), ((forall (s : S) (p stop : V), liveline s p stop -> ok s ((Plan_bqqLImport_line V R
+        lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16
+        write32 write64 oldline oldspace oldmore oldcomment oldnext) p stop) -> P) ->
+      (forall (s : S) (p stop q : V), livespace s p stop q -> ok s ((Plan_bqqLImport_space V R lit ret eq lt plus
+        sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        oldline oldspace oldmore oldcomment oldnext) p stop q) -> P) ->
+      (forall (s : S) (p stop q : V), livemore s p stop q -> ok s ((Plan_bqqLImport_more V R lit ret eq lt plus sat
+        wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 oldline
+        oldspace oldmore oldcomment oldnext) p stop q) -> P) ->
+      (forall (s : S) (stop q : V), livecomment s stop q -> ok s ((Plan_bqqLImport_comment V R lit ret eq lt plus
+        sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        oldline oldspace oldmore oldcomment oldnext) stop q) -> P) ->
+      (forall (s : S) (stop q : V), livenext s stop q -> ok s ((Plan_bqqLImport_next V R lit ret eq lt plus sat wrap
+        mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 oldline
+        oldspace oldmore oldcomment oldnext) stop q) -> P) -> Q) -> Q)
+      (fun (ihline : (forall (s : S) (p stop : V), liveline s p stop -> ok s (oldline p stop) -> P))
+      (ihspace : (forall (s : S) (p stop q : V), livespace s p stop q -> ok s (oldspace p stop q) -> P))
+      (ihmore : (forall (s : S) (p stop q : V), livemore s p stop q -> ok s (oldmore p stop q) -> P))
+      (ihcomment : (forall (s : S) (stop q : V), livecomment s stop q -> ok s (oldcomment stop q) -> P))
+      (ihnext : (forall (s : S) (stop q : V), livenext s stop q -> ok s (oldnext stop q) -> P)) (Q : Prop)
+        (use : (forall (s : S) (p stop : V), liveline s p stop -> ok s ((Plan_bqqLImport_line V R lit ret eq lt plus
+          sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+          oldline oldspace oldmore oldcomment oldnext) p stop) -> P) -> (forall (s : S) (p stop q : V), livespace s
+          p stop q -> ok s ((Plan_bqqLImport_space V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot
+          rem read8 read16 read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext)
+          p stop q) -> P) -> (forall (s : S) (p stop q : V), livemore s p stop q -> ok s ((Plan_bqqLImport_more V R
+          lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16
+          write32 write64 oldline oldspace oldmore oldcomment oldnext) p stop q) -> P) -> (forall (s : S) (stop q :
+          V), livecomment s stop q -> ok s ((Plan_bqqLImport_comment V R lit ret eq lt plus sat wrap mul band bor
+          bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 oldline oldspace oldmore
+          oldcomment oldnext) stop q) -> P) -> (forall (s : S) (stop q : V), livenext s stop q -> ok s
+          ((Plan_bqqLImport_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+          read32 read64 write8 write16 write32 write64 oldline oldspace oldmore oldcomment oldnext) stop q) -> P) ->
+          Q) => use
+    (fun (s : S) (p stop : V) (start : liveline s p stop) =>
+      ihspace s p stop p (lineEdge1 s p stop start))
+    (fun (s : S) (p stop q : V) (start : livespace s p stop q) =>
+      cases s q stop (ret stop) (read8 q (lit bvZero) (fun (c4 : V) => eq c4 (lit 0xa) (oldnext stop q) (eq c4 (lit
+        0x23) (oldcomment stop q) (eq c4 (lit 0x20) (oldmore p stop q) (eq c4 (lit 0x9) (oldmore p stop q) (eq p q
+        (lt (sat stop p) (lit 0x7) (ret stop) (read64 p (lit bvZero) (fun (word24 : V) => eq (band word24 (lit
+        0xffffffffffffff)) (lit 0x2074726f706d69) (ret p) (ret stop)))) (ret stop))))))) P
+        (fun (g0 : BCIdent V q stop) =>
+          spaceEdge1 s p stop q start g0)
+        (fun (g0 : BCDiff V q stop) =>
+          reads8 s q (lit bvZero) (fun (c4 : V) => eq c4 (lit 0xa) (oldnext stop q) (eq c4 (lit 0x23) (oldcomment stop
+            q) (eq c4 (lit 0x20) (oldmore p stop q) (eq c4 (lit 0x9) (oldmore p stop q) (eq p q (lt (sat stop p)
+            (lit 0x7) (ret stop) (read64 p (lit bvZero) (fun (word24 : V) => eq (band word24 (lit 0xffffffffffffff))
+            (lit 0x2074726f706d69) (ret p) (ret stop)))) (ret stop)))))) P
+          (fun (c4 : V) (g1 : load8 s q (lit bvZero) c4) =>
+            cases s c4 (lit 0xa) (oldnext stop q) (eq c4 (lit 0x23) (oldcomment stop q) (eq c4 (lit 0x20) (oldmore p
+              stop q) (eq c4 (lit 0x9) (oldmore p stop q) (eq p q (lt (sat stop p) (lit 0x7) (ret stop) (read64 p
+              (lit bvZero) (fun (word24 : V) => eq (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69) (ret p)
+              (ret stop)))) (ret stop))))) P
+            (fun (g2 : BCIdent V c4 (lit 0xa)) =>
+              ihnext s stop q (spaceEdge2 s p stop q c4 start g0 g1 g2))
+            (fun (g2 : BCDiff V c4 (lit 0xa)) =>
+              cases s c4 (lit 0x23) (oldcomment stop q) (eq c4 (lit 0x20) (oldmore p stop q) (eq c4 (lit 0x9)
+                (oldmore p stop q) (eq p q (lt (sat stop p) (lit 0x7) (ret stop) (read64 p (lit bvZero) (fun (word24 :
+                V) => eq (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69) (ret p) (ret stop)))) (ret
+                stop)))) P
+              (fun (g3 : BCIdent V c4 (lit 0x23)) =>
+                ihcomment s stop q (spaceEdge3 s p stop q c4 start g0 g1 g2 g3))
+              (fun (g3 : BCDiff V c4 (lit 0x23)) =>
+                cases s c4 (lit 0x20) (oldmore p stop q) (eq c4 (lit 0x9) (oldmore p stop q) (eq p q (lt (sat stop
+                  p) (lit 0x7) (ret stop) (read64 p (lit bvZero) (fun (word24 : V) => eq (band word24 (lit
+                  0xffffffffffffff)) (lit 0x2074726f706d69) (ret p) (ret stop)))) (ret stop))) P
+                (fun (g4 : BCIdent V c4 (lit 0x20)) =>
+                  ihmore s p stop q (spaceEdge4 s p stop q c4 start g0 g1 g2 g3 g4))
+                (fun (g4 : BCDiff V c4 (lit 0x20)) =>
+                  cases s c4 (lit 0x9) (oldmore p stop q) (eq p q (lt (sat stop p) (lit 0x7) (ret stop) (read64 p
+                    (lit bvZero) (fun (word24 : V) => eq (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69)
+                    (ret p) (ret stop)))) (ret stop)) P
+                  (fun (g5 : BCIdent V c4 (lit 0x9)) =>
+                    ihmore s p stop q (spaceEdge5 s p stop q c4 start g0 g1 g2 g3 g4 g5))
+                  (fun (g5 : BCDiff V c4 (lit 0x9)) =>
+                    cases s p q (lt (sat stop p) (lit 0x7) (ret stop) (read64 p (lit bvZero) (fun (word24 : V) => eq
+                      (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69) (ret p) (ret stop)))) (ret stop) P
+                    (fun (g6 : BCIdent V p q) =>
+                      order s (sat stop p) (lit 0x7) (ret stop) (read64 p (lit bvZero) (fun (word24 : V) => eq (band
+                        word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69) (ret p) (ret stop))) P
+                      (fun (g7 : less (sat stop p) (lit 0x7)) =>
+                        spaceEdge6 s p stop q c4 start g0 g1 g2 g3 g4 g5 g6 g7)
+                      (fun (g7 : BCNever (less (sat stop p) (lit 0x7))) =>
+                        reads64 s p (lit bvZero) (fun (word24 : V) => eq (band word24 (lit 0xffffffffffffff)) (lit
+                          0x2074726f706d69) (ret p) (ret stop)) P
+                        (fun (word24 : V) (g8 : load64 s p (lit bvZero) word24) =>
+                          cases s (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69) (ret p) (ret stop) P
+                          (fun (g9 : BCIdent V (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69)) =>
+                            spaceEdge7 s p stop q c4 word24 start g0 g1 g2 g3 g4 g5 g6 g7 g8 g9)
+                          (fun (g9 : BCDiff V (band word24 (lit 0xffffffffffffff)) (lit 0x2074726f706d69)) =>
+                            spaceEdge8 s p stop q c4 word24 start g0 g1 g2 g3 g4 g5 g6 g7 g8 g9))))
+                    (fun (g6 : BCDiff V p q) =>
+                      spaceEdge9 s p stop q c4 start g0 g1 g2 g3 g4 g5 g6))))))))
+    (fun (s : S) (p stop q : V) (start : livemore s p stop q) =>
+      ihspace s p stop (plus q (lit bvOne)) (moreEdge1 s p stop q start))
+    (fun (s : S) (stop q : V) (start : livecomment s stop q) =>
+      cases s (plus q (lit bvOne)) stop (ret stop) (read8 (plus q (lit bvOne)) (lit bvZero) (fun (c15 : V) => eq c15 (lit
+        0xa) (oldnext stop (plus q (lit bvOne))) (oldcomment stop (plus q (lit bvOne))))) P
+        (fun (g0 : BCIdent V (plus q (lit bvOne)) stop) =>
+          commentEdge1 s stop q start g0)
+        (fun (g0 : BCDiff V (plus q (lit bvOne)) stop) =>
+          reads8 s (plus q (lit bvOne)) (lit bvZero) (fun (c15 : V) => eq c15 (lit 0xa) (oldnext stop (plus q (lit bvOne)))
+            (oldcomment stop (plus q (lit bvOne)))) P
+          (fun (c15 : V) (g1 : load8 s (plus q (lit bvOne)) (lit bvZero) c15) =>
+            cases s c15 (lit 0xa) (oldnext stop (plus q (lit bvOne))) (oldcomment stop (plus q (lit bvOne))) P
+            (fun (g2 : BCIdent V c15 (lit 0xa)) =>
+              ihnext s stop (plus q (lit bvOne)) (commentEdge2 s stop q c15 start g0 g1 g2))
+            (fun (g2 : BCDiff V c15 (lit 0xa)) =>
+              ihcomment s stop (plus q (lit bvOne)) (commentEdge3 s stop q c15 start g0 g1 g2)))))
+    (fun (s : S) (stop q : V) (start : livenext s stop q) =>
+      ihline s (plus q (lit bvOne)) stop (nextEdge1 s stop q start))))
+    (ok s (Plan_bqqLImport V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+      read64 write8 write16 write32 write64 runline runspace runmore runcomment runnext p stop) -> P)
+    (fun (ihline : (forall (s : S) (p stop : V), liveline s p stop -> ok s (runline p stop) -> P))
+      (ihspace : (forall (s : S) (p stop q : V), livespace s p stop q -> ok s (runspace p stop q) -> P))
+      (ihmore : (forall (s : S) (p stop q : V), livemore s p stop q -> ok s (runmore p stop q) -> P))
+      (ihcomment : (forall (s : S) (stop q : V), livecomment s stop q -> ok s (runcomment stop q) -> P))
+      (ihnext : (forall (s : S) (stop q : V), livenext s stop q -> ok s (runnext stop q) -> P)) => ihline s p stop
+        initial)

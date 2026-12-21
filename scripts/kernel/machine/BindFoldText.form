@@ -1,0 +1,604 @@
+import BindInductLaw
+system implements LinkProfile
+
+string bqqISForall "forall "
+string bqqISOpen "("
+string bqqISColon " :"
+string bqqISMotive " __fk_P"
+string bqqISClose ") "
+string bqqISComma ","
+string bqqISPredicate "(__fk_P :"
+string bqqISProduct "), "
+string bqqISHandler "__fk_k"
+string bqqISType " : "
+string bqqISArrow "-> "
+string bqqISBody "=> __fk_k"
+string bqqISPass " __fk_k"
+string bqqISDef "def "
+string bqqISBinder " (__fk_i"
+string bqqISProp " : Prop := forall "
+string bqqISIndex " __fk_i"
+string bqqISTheorem "theorem "
+string bqqISLambda " := fun "
+
+# State: cursor, limit, names end, arity, rows end, expanded token bytes,
+# where token, cases end, letter scratch. At most one row and one new
+# name per input token. Caller supplies disjoint tokens, text and output.
+# Serial scratch. Names carry a scope and a recursive evidence flag.
+space bqqIState 80
+space bqqINames 196608
+space bqqIRows 262144
+space bqqICases 416
+
+proc bqqIEqual a b
+local n m x y
+n = load64 a 16
+m = load64 b 16
+if n != m goto bad
+a = load64 a 8
+b = load64 b 8
+loop:
+if n == 0 goto yes
+x = load8 a
+y = load8 b
+if x != y goto bad
+a = a + 1
+b = b + 1
+n = n - 1
+goto loop
+yes:
+return 1
+bad:
+return 0
+end
+
+# The lexer supplies identifier bytes. Reserve the generated namespace.
+proc bqqIName p
+local n a c
+n = load64 p 16
+if n == 0 goto bad
+if n > 63 goto bad
+a = load64 p 8
+c = load8 a
+if c < 58 goto bad
+if n < 5 goto ok
+c = load32 a
+if c != 0x6b665f5f goto ok
+c = load8 a 4
+if c == 95 goto bad
+ok:
+return 1
+bad:
+return 0
+end
+
+# Free names cannot become locals in another handler. A local may be
+# rebound in a later case but never read across case boundaries.
+proc bqqIScope p owner bind rec
+local s t top q old flag same
+s = addr bqqIState
+t = addr bqqINames
+top = load64 s 16
+loop:
+if t == top goto fresh
+q = load64 t
+same = call bqqIEqual p q
+if same == 1 goto found
+t = t + 24
+goto loop
+found:
+old = load64 t 8
+if bind == 1 goto localName
+if old == 0 goto ok
+if old != owner goto bad
+flag = load64 t 16
+if flag != 0 goto bad
+goto ok
+localName:
+if old == 0 goto bad
+if old == owner goto bad
+goto write
+fresh:
+top = top + 24
+store64 s top 16
+if bind == 1 goto write
+owner = 0
+write:
+store64 t p
+store64 t owner 8
+store64 t rec 16
+ok:
+return 1
+bad:
+return 0
+end
+
+# Scan an application up to the enclosing close, bar or exclusive end.
+proc bqqITerm p stop family owner rec
+local depth args k prev same s arity
+depth = 0
+args = 0
+prev = 0
+if rec == 0 goto loop
+p = p + 24
+loop:
+if p == stop goto done
+k = load64 p
+if k == 124 goto done
+if k == 41 goto close
+if k == 40 goto open
+if k != 1 goto bad
+same = call bqqIEqual p family
+if same != 0 goto bad
+same = call bqqIScope p owner 0 0
+if same == 0 goto bad
+if depth != 0 goto next
+args = args + 1
+goto next
+open:
+if depth >= 32 goto bad
+depth = depth + 1
+if depth != 1 goto next
+args = args + 1
+goto next
+close:
+if depth == 0 goto done
+if prev == 40 goto bad
+depth = depth - 1
+next:
+prev = k
+p = p + 24
+goto loop
+done:
+if depth != 0 goto bad
+if args == 0 goto bad
+if rec == 0 goto ok
+s = addr bqqIState
+arity = load64 s 24
+if args != arity goto bad
+ok:
+return p
+bad:
+return 0
+end
+
+# Each named field has its own row, even for a shared domain.
+# The result row has a null name. Count tokens after group expansion.
+proc bqqIFields p stop family owner
+local s row b d q k rec ok n total
+s = addr bqqIState
+row = load64 s 32
+total = load64 s 40
+field:
+if p == stop goto bad
+k = load64 p
+if k == 58 goto result
+if k != 40 goto bad
+b = p + 24
+p = b
+names:
+if p == stop goto bad
+k = load64 p
+if k == 58 goto domain
+if k != 1 goto bad
+ok = call bqqIEqual family p
+if ok != 0 goto bad
+p = p + 24
+goto names
+domain:
+if b == p goto bad
+d = p + 24
+if d == stop goto bad
+rec = call bqqIEqual family d
+q = call bqqITerm d stop family owner rec
+if q == 0 goto bad
+if q == stop goto bad
+k = load64 q
+if k != 41 goto bad
+n = q - d
+n = n + 72
+member:
+ok = call bqqIScope b owner 1 rec
+if ok == 0 goto bad
+store64 row b
+store64 row d 8
+store64 row q 16
+store64 row rec 24
+row = row + 32
+b = b + 24
+if b == p goto advance
+total = total + n
+if total > 196608 goto bad
+goto member
+advance:
+p = q + 24
+goto field
+result:
+d = p + 24
+if d == stop goto bad
+ok = call bqqIEqual family d
+if ok == 0 goto bad
+q = call bqqITerm d stop family owner 1
+if q == 0 goto bad
+store64 row 0
+store64 row d 8
+store64 row q 16
+store64 row 1 24
+row = row + 32
+store64 s row 32
+store64 s total 40
+return q
+bad:
+return 0
+end
+
+proc bqqIParse family stop
+local s p k q t a ok count old name row
+s = addr bqqIState
+p = family + 48
+a = 0
+index:
+if p == stop goto bad
+k = load64 p
+if k == 8 goto prop
+if k != 1 goto bad
+if a >= 26 goto bad
+ok = call bqqIEqual p family
+if ok != 0 goto bad
+ok = call bqqIScope p 0 0 0
+if ok == 0 goto bad
+a = a + 1
+p = p + 24
+if p == stop goto bad
+k = load64 p
+if k != 45 goto bad
+p = p + 24
+goto index
+prop:
+if a == 0 goto bad
+store64 s a 24
+p = p + 24
+if p == stop goto bad
+# 'where' is an ordinary identifier outside this position.
+k = load64 p
+if k != 1 goto bad
+k = load64 p 16
+if k != 5 goto bad
+q = load64 p 8
+k = load32 q
+if k != 0x72656877 goto bad
+k = load8 q 4
+if k != 101 goto bad
+store64 s p 48
+p = p + 24
+t = addr bqqICases
+count = 0
+rule:
+if count >= 26 goto bad
+if p == stop goto bad
+k = load64 p
+if k != 124 goto bad
+name = p + 24
+if name == stop goto bad
+k = load64 name
+if k != 1 goto bad
+ok = call bqqIEqual name family
+if ok != 0 goto bad
+q = addr bqqICases
+unique:
+if q == t goto fields
+old = load64 q
+ok = call bqqIEqual old name
+if ok != 0 goto bad
+q = q + 16
+goto unique
+fields:
+row = load64 s 32
+store64 t name
+store64 t row 8
+t = t + 16
+count = count + 1
+p = name + 24
+p = call bqqIFields p stop family count
+if p == 0 goto bad
+if p != stop goto rule
+store64 s t 56
+return 1
+bad:
+return 0
+end
+
+# Output overflow sticks until the enclosing expansion returns zero.
+proc bqqIPut a n
+local s p limit left c
+s = addr bqqIState
+p = load64 s
+if p == 0 goto bad
+limit = load64 s 8
+left = limit - p
+if left < n goto bad
+loop:
+if n == 0 goto done
+c = load8 a
+store8 p c
+p = p + 1
+a = a + 1
+n = n - 1
+goto loop
+done:
+store64 s p
+return p
+bad:
+store64 s 0
+return 0
+end
+
+proc bqqIWord p
+local a n r
+a = load64 p 8
+n = load64 p 16
+r = call bqqIPut a n
+return r
+end
+
+proc bqqILetter c
+local a r
+a = addr bqqIState
+a = a + 64
+store8 a c
+r = call bqqIPut a 1
+return r
+end
+
+proc bqqISpan p stop
+local r
+loop:
+if p == stop goto done
+r = call bqqILetter 32
+r = call bqqIWord p
+if r == 0 goto bad
+p = p + 24
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+# In handlers replace only recursive heads by the motive.
+proc bqqITelescope row handler
+local name d q rec r a
+name = load64 row
+if handler == 0 goto loop
+if name == 0 goto loop
+a = addr bqqISForall
+r = call bqqIPut a 7
+loop:
+d = load64 row 8
+q = load64 row 16
+rec = load64 row 24
+if name != 0 goto named
+if handler == 1 goto term
+goto colon
+named:
+a = addr bqqISOpen
+r = call bqqIPut a 1
+r = call bqqIWord name
+colon:
+a = addr bqqISColon
+r = call bqqIPut a 2
+term:
+if handler == 0 goto span
+if rec == 0 goto span
+a = addr bqqISMotive
+r = call bqqIPut a 7
+d = d + 24
+span:
+r = call bqqISpan d q
+if r == 0 goto bad
+if name == 0 goto done
+a = addr bqqISClose
+r = call bqqIPut a 2
+row = row + 32
+name = load64 row
+if name != 0 goto loop
+if handler == 0 goto loop
+a = addr bqqISComma
+r = call bqqIPut a 1
+goto loop
+done:
+return 1
+bad:
+return 0
+end
+
+proc bqqIHandlers family top lambda
+local a p q t row c r s
+s = addr bqqIState
+a = addr bqqISPredicate
+r = call bqqIPut a 9
+p = family + 48
+q = load64 s 48
+r = call bqqISpan p q
+if lambda == 1 goto funEnd
+a = addr bqqISProduct
+r = call bqqIPut a 3
+goto begin
+funEnd:
+a = addr bqqISClose
+r = call bqqIPut a 2
+begin:
+t = addr bqqICases
+c = 97
+loop:
+a = addr bqqISOpen
+r = call bqqIPut a 1
+if lambda == 0 goto field
+a = addr bqqISHandler
+r = call bqqIPut a 6
+r = call bqqILetter c
+a = addr bqqISType
+r = call bqqIPut a 3
+field:
+row = load64 t 8
+r = call bqqITelescope row 1
+if r == 0 goto bad
+a = addr bqqISClose
+r = call bqqIPut a 2
+if lambda == 1 goto next
+a = addr bqqISArrow
+r = call bqqIPut a 3
+next:
+c = c + 1
+t = t + 16
+if t != top goto loop
+return 1
+bad:
+return 0
+end
+
+proc bqqIApply row top c
+local a t name rec r k
+a = addr bqqISBody
+r = call bqqIPut a 9
+r = call bqqILetter c
+loop:
+name = load64 row
+if name == 0 goto done
+rec = load64 row 24
+r = call bqqILetter 32
+if rec == 1 goto fold
+r = call bqqIWord name
+goto next
+fold:
+a = addr bqqISOpen
+r = call bqqIPut a 1
+r = call bqqIWord name
+a = addr bqqISMotive
+r = call bqqIPut a 7
+t = addr bqqICases
+k = 97
+pass:
+a = addr bqqISPass
+r = call bqqIPut a 7
+r = call bqqILetter k
+k = k + 1
+t = t + 16
+if t != top goto pass
+r = call bqqILetter 41
+next:
+if r == 0 goto bad
+row = row + 32
+goto loop
+done:
+return r
+bad:
+return 0
+end
+
+proc bqqIEmit family
+local s top p q t a r c name row
+s = addr bqqIState
+top = load64 s 56
+q = load64 s 48
+q = q - 24
+a = addr bqqISDef
+r = call bqqIPut a 4
+r = call bqqIWord family
+p = family + 48
+c = 97
+index:
+a = addr bqqISBinder
+r = call bqqIPut a 8
+r = call bqqILetter c
+a = addr bqqISType
+r = call bqqIPut a 3
+r = call bqqIWord p
+r = call bqqILetter 41
+p = p + 48
+c = c + 1
+if p != q goto index
+a = addr bqqISProp
+r = call bqqIPut a 18
+r = call bqqIHandlers family top 0
+if r == 0 goto bad
+a = addr bqqISMotive
+r = call bqqIPut a 7
+p = family + 48
+c = 97
+arg:
+a = addr bqqISIndex
+r = call bqqIPut a 7
+r = call bqqILetter c
+p = p + 48
+c = c + 1
+if p != q goto arg
+t = addr bqqICases
+c = 97
+rule:
+r = call bqqILetter 10
+a = addr bqqISTheorem
+r = call bqqIPut a 8
+r = call bqqIWord family
+r = call bqqILetter 95
+name = load64 t
+r = call bqqIWord name
+r = call bqqILetter 32
+row = load64 t 8
+r = call bqqITelescope row 0
+if r == 0 goto bad
+a = addr bqqISLambda
+r = call bqqIPut a 8
+r = call bqqIHandlers family top 1
+if r == 0 goto bad
+r = call bqqIApply row top c
+if r == 0 goto bad
+c = c + 1
+t = t + 16
+if t != top goto rule
+return r
+bad:
+return 0
+end
+
+proc bqqInduct start stop out limit
+local s p family k n r
+if start >= stop goto bad
+if out >= limit goto bad
+if out == 0 goto bad
+n = stop - start
+if n < 240 goto bad
+if n > 196608 goto bad
+r = n % 24
+if r != 0 goto bad
+k = load64 start
+if k != 13 goto bad
+family = start + 24
+k = load64 family
+if k != 1 goto bad
+k = load64 start 48
+if k != 58 goto bad
+p = family
+scan:
+k = load64 p
+if k != 1 goto next
+r = call bqqIName p
+if r == 0 goto bad
+next:
+p = p + 24
+if p != stop goto scan
+s = addr bqqIState
+store64 s out
+store64 s limit 8
+p = addr bqqINames
+store64 s p 16
+p = addr bqqIRows
+store64 s p 32
+store64 s n 40
+r = call bqqIParse family stop
+if r == 0 goto bad
+r = call bqqIEmit family
+return r
+bad:
+return 0
+end

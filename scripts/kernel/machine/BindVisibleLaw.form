@@ -1,0 +1,130 @@
+import BindNumbers
+import BindPass
+import BindScopesFlow
+
+# Full comparison means equal lengths and equal bytes at every offset.
+def BQVName (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (word : V -> V -> V -> Prop) (byte : V -> V) (less : V -> V -> Prop)
+    (p n item : V) : Prop :=
+  forall (P : Prop), (forall (q : V), word item (lit bvEight) n -> word item (lit bvZero) q ->
+    (forall (j : V), less j n -> BCIdent V (byte (plus p j)) (byte (plus q j))) -> P) -> P
+
+def BQVLoop (V R : Type1) : Type1 := V -> V -> V -> V -> V -> R
+
+def BQVStop (V R : Type1) (lit : W64 -> V) (ret : V -> R) : BQVLoop V R :=
+  fun (a b c d e : V) => ret (lit bvZero)
+
+# Each unfolding includes the actual next-label address calculation.
+def BQVStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bklBucket : V -> V -> (V -> R) -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (base links table : V) (loop : BQVLoop V R) : BQVLoop V R :=
+  Plan_bqqSGlobal_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklBucket use_bklSame loop
+    (Plan_bqqSGlobal_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklBucket use_bklSame loop
+      (BQVStop V R lit ret) base links table) base links table
+
+# Reach is arbitrary. Its constructors record the bucket and every skip.
+def BQVisible : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bklBucket : V -> V -> (V -> R) -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (base links table : V)
+    (p n : V) (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (word : V -> V -> V -> Prop) (byte : V -> V) (less : V -> V -> Prop)
+    (bucket : V -> V -> V -> Prop) (same : V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (word a b))
+    (slots : forall (a b : V), BCReply V R ok (use_bklBucket a b) (bucket a b))
+    (compare : forall (a b c : V), BCReply V R ok (use_bklSame a b c) (same a b c))
+    (yes : forall (a b c m : V), same a b c m -> BCDiff V m (lit bvZero) -> BQVName V lit plus word byte less a b c)
+    (no : forall (a b c m : V), same a b c m -> BCIdent V m (lit bvZero) -> BCNever (BQVName V lit plus word byte less a b c))
+    (order : forall (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok a -> Q) -> (BCNever (less x y) -> ok b -> Q) -> ok (lt x y a b) -> Q)
+    (zero : BCNever (ok (ret (lit bvZero))))
+    (empty run : BQVLoop V R)
+    (blocked : forall (a b c d e : V), BCNever (ok (empty a b c d e)))
+    (finite : forall (I : BQVLoop V R -> Prop), I empty ->
+      (forall (f : BQVLoop V R), I f -> I (BQVStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklBucket use_bklSame base links table f)) -> I run)
+    (Reach : V -> V -> Prop) (P : Prop)
+    (start : forall (d c : V), word base (lit bvZero) d -> bucket p n c -> Reach d c)
+    (future : forall (d c i : V), Reach d c -> word c (lit bvZero) i -> BCDiff V i (lit bvZero) ->
+      BCNever (less (sat i (lit bvOne)) d) -> Reach d (plus links (mul (sat i (lit bvOne)) (lit bvEight))))
+    (miss : forall (d c i m : V), Reach d c -> word c (lit bvZero) i -> BCDiff V i (lit bvZero) ->
+      less (sat i (lit bvOne)) d -> same p n (plus table (mul (sat i (lit bvOne)) (lit bvStride))) m -> BCIdent V m (lit bvZero) ->
+      BCNever (BQVName V lit plus word byte less p n (plus table (mul (sat i (lit bvOne)) (lit bvStride)))) -> Reach d (plus links (mul (sat i (lit bvOne)) (lit bvEight))))
+    (hit : forall (d c i m ref : V), Reach d c -> word c (lit bvZero) i -> BCDiff V i (lit bvZero) ->
+      less (sat i (lit bvOne)) d -> same p n (plus table (mul (sat i (lit bvOne)) (lit bvStride))) m -> BCDiff V m (lit bvZero) ->
+      BQVName V lit plus word byte less p n (plus table (mul (sat i (lit bvOne)) (lit bvStride))) -> word (plus table (mul (sat i (lit bvOne)) (lit bvStride))) (lit bvSixteen) ref ->
+      BCDiff V ref (lit bvZero) -> ok (ret ref) -> P),
+  ok (Plan_bqqSGlobal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklBucket use_bklSame run (BQVStop V R lit ret) base links table p n) -> P
+
+theorem bqVisible : BQVisible :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bklBucket : V -> V -> (V -> R) -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (base links table : V)
+    (p n : V) (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (word : V -> V -> V -> Prop) (byte : V -> V) (less : V -> V -> Prop)
+    (bucket : V -> V -> V -> Prop) (same : V -> V -> V -> V -> Prop)
+    (reads : forall (a b : V), BCReply V R ok (read64 a b) (word a b))
+    (slots : forall (a b : V), BCReply V R ok (use_bklBucket a b) (bucket a b))
+    (compare : forall (a b c : V), BCReply V R ok (use_bklSame a b c) (same a b c))
+    (yes : forall (a b c m : V), same a b c m -> BCDiff V m (lit bvZero) -> BQVName V lit plus word byte less a b c)
+    (no : forall (a b c m : V), same a b c m -> BCIdent V m (lit bvZero) -> BCNever (BQVName V lit plus word byte less a b c))
+    (order : forall (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok a -> Q) -> (BCNever (less x y) -> ok b -> Q) -> ok (lt x y a b) -> Q)
+    (zero : BCNever (ok (ret (lit bvZero))))
+    (empty run : BQVLoop V R)
+    (blocked : forall (a b c d e : V), BCNever (ok (empty a b c d e)))
+    (finite : forall (I : BQVLoop V R -> Prop), I empty ->
+      (forall (f : BQVLoop V R), I f -> I (BQVStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklBucket use_bklSame base links table f)) -> I run)
+    (Reach : V -> V -> Prop) (P : Prop)
+    (start : forall (d c : V), word base (lit bvZero) d -> bucket p n c -> Reach d c)
+    (future : forall (d c i : V), Reach d c -> word c (lit bvZero) i -> BCDiff V i (lit bvZero) ->
+      BCNever (less (sat i (lit bvOne)) d) -> Reach d (plus links (mul (sat i (lit bvOne)) (lit bvEight))))
+    (miss : forall (d c i m : V), Reach d c -> word c (lit bvZero) i -> BCDiff V i (lit bvZero) ->
+      less (sat i (lit bvOne)) d -> same p n (plus table (mul (sat i (lit bvOne)) (lit bvStride))) m -> BCIdent V m (lit bvZero) ->
+      BCNever (BQVName V lit plus word byte less p n (plus table (mul (sat i (lit bvOne)) (lit bvStride)))) -> Reach d (plus links (mul (sat i (lit bvOne)) (lit bvEight))))
+    (hit : forall (d c i m ref : V), Reach d c -> word c (lit bvZero) i -> BCDiff V i (lit bvZero) ->
+      less (sat i (lit bvOne)) d -> same p n (plus table (mul (sat i (lit bvOne)) (lit bvStride))) m -> BCDiff V m (lit bvZero) ->
+      BQVName V lit plus word byte less p n (plus table (mul (sat i (lit bvOne)) (lit bvStride))) -> word (plus table (mul (sat i (lit bvOne)) (lit bvStride))) (lit bvSixteen) ref ->
+      BCDiff V ref (lit bvZero) -> ok (ret ref) -> P) =>
+  let z := lit bvZero;
+  let row := fun (i : V) => sat i (lit bvOne);
+  let item := fun (i : V) => plus table (mul (row i) (lit bvStride));
+  let link := fun (i : V) => plus links (mul (row i) (lit bvEight));
+  let inv := fun (f : BQVLoop V R) => forall (d c : V), Reach d c -> ok (f p n c links d) -> P;
+  let walk := finite inv
+    (fun (d c : V) (r : Reach d c) => blocked p n c links d P)
+    (fun (f : BQVLoop V R) (ih : inv f) (d c : V) (r : Reach d c) =>
+      let skip := fun (i : V) => f p n (link i) links d;
+      let found := fun (i : V) => read64 (item i) (lit bvSixteen) (fun (v : V) => ret v);
+      let choose := fun (i m : V) => eq m z (skip i) (found i);
+      let test := fun (i : V) => use_bklSame p n (item i) (choose i);
+      bcGuard V R ok eq z cases (ret z) zero (read64 c z) (word c z) (reads c z)
+        (fun (i : V) => lt (row i) d (test i) (skip i)) P
+        (fun (i : V) (w : word c z i) (live : BCDiff V i z) =>
+          order (row i) d (test i) (skip i) P
+            (fun (seen : less (row i) d) => compare p n (item i) (choose i) P
+              (fun (m : V) (ans : same p n (item i) m) => cases m z (skip i) (found i) P
+                (fun (bad : BCIdent V m z) => ih d (link i)
+                  (miss d c i m r w live seen ans bad (no p n (item i) m ans bad)))
+                (fun (good : BCDiff V m z) => reads (item i) (lit bvSixteen) (fun (v : V) => ret v) P
+                  (fun (v : V) (load : word (item i) (lit bvSixteen) v) (out : ok (ret v)) =>
+                    hit d c i m v r w live seen ans good (yes p n (item i) m ans good) load
+                      (fun (Q : Prop) (e : BCIdent V v z) => zero Q (e (fun (x : V) => ok (ret x)) out)) out))))
+            (fun (later : BCNever (less (row i) d)) => ih d (link i) (future d c i r w live later))));
+  let begin := fun (d c : V) => run p n c links d;
+  reads base z (fun (d : V) => use_bklBucket p n (begin d)) P
+    (fun (d : V) (w : word base z d) => slots p n (begin d) P
+      (fun (c : V) (b : bucket p n c) => walk d c (start d c w b)))

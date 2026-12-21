@@ -1,0 +1,135 @@
+import BindNumbers
+import BindTapeFlow
+import BindPass
+
+# The dispatcher tests tag < 3. We cover all tags, so the reference
+# branch needs only the two exclusions, not a numeric trichotomy.
+def BSLeaf : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop) (join : V -> V -> V -> V -> Prop)
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (reads : forall (a j : V), BCReply V R ok (read64 a j) (load a j))
+    (calls : forall (t a b : V), BCReply V R ok (node t a b) (join t a b))
+    (less : V -> V -> Prop) (cases : BCCase V R ok eq)
+    (order : forall (a b : V) (u v : R) (Q : Prop),
+      (less a b -> ok u -> Q) -> (BCNever (less a b) -> ok v -> Q) -> ok (lt a b u v) -> Q)
+    (tag arg depth table done : V) (P : Prop)
+    (sortCase : BCIdent V tag (lit bvZero) -> less arg (lit 0x20) ->
+      forall (w : V), join tag arg (lit bvZero) w -> BCDiff V w (lit bvZero) -> ok (ret w) -> P)
+    (localCase : BCDiff V tag (lit bvZero) -> BCIdent V tag (lit bvOne) ->
+      BCDiff V arg (lit bvZero) -> BCNever (less depth arg) ->
+      forall (w : V), join tag arg (lit bvZero) w -> BCDiff V w (lit bvZero) -> ok (ret w) -> P)
+    (refCase : BCDiff V tag (lit bvZero) -> BCDiff V tag (lit bvOne) ->
+      BCDiff V arg (lit bvZero) -> BCNever (less done arg) ->
+      forall (w : V), load (plus table (mul (sat arg (lit bvOne)) (lit bvStride))) (lit bvSixteen) w ->
+      BCDiff V w (lit bvZero) -> ok (ret w) -> P),
+  ok (Plan_bktLeaf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node
+    (Plan_bktLeaf_make V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node (fun (a b : V) => ret (lit bvZero))) tag arg depth table done) -> P
+
+theorem bsLeaf : BSLeaf :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop) (join : V -> V -> V -> V -> Prop)
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (reads : forall (a j : V), BCReply V R ok (read64 a j) (load a j))
+    (calls : forall (t a b : V), BCReply V R ok (node t a b) (join t a b))
+    (less : V -> V -> Prop) (cases : BCCase V R ok eq)
+    (order : forall (a b : V) (u v : R) (Q : Prop),
+      (less a b -> ok u -> Q) -> (BCNever (less a b) -> ok v -> Q) -> ok (lt a b u v) -> Q)
+    (tag arg depth table done : V) (P : Prop)
+    (sortCase : BCIdent V tag (lit bvZero) -> less arg (lit 0x20) ->
+      forall (w : V), join tag arg (lit bvZero) w -> BCDiff V w (lit bvZero) -> ok (ret w) -> P)
+    (localCase : BCDiff V tag (lit bvZero) -> BCIdent V tag (lit bvOne) ->
+      BCDiff V arg (lit bvZero) -> BCNever (less depth arg) ->
+      forall (w : V), join tag arg (lit bvZero) w -> BCDiff V w (lit bvZero) -> ok (ret w) -> P)
+    (refCase : BCDiff V tag (lit bvZero) -> BCDiff V tag (lit bvOne) ->
+      BCDiff V arg (lit bvZero) -> BCNever (less done arg) ->
+      forall (w : V), load (plus table (mul (sat arg (lit bvOne)) (lit bvStride))) (lit bvSixteen) w ->
+      BCDiff V w (lit bvZero) -> ok (ret w) -> P) =>
+  let z := lit bvZero;
+  let nz := fun (w : V) (h : ok (ret w)) (Q : Prop) (same : BCIdent V w z) =>
+    closed Q (same (fun (v : V) => ok (ret v)) h);
+  let made := (Plan_bktLeaf_make V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node (fun (a b : V) => ret (lit bvZero))) tag arg;
+  let one := lit bvOne;
+  let slot := plus table (mul (sat arg one) (lit bvStride));
+  let fetch := read64 slot (lit bvSixteen) ret;
+  let bad := ret z;
+  let scoped := lt depth arg bad made;
+  let prior := lt done arg bad fetch;
+  let index := eq tag one scoped prior;
+  cases tag z (lt arg (lit 0x20) made bad) (eq arg z bad index) P
+    (fun (s : BCIdent V tag z) =>
+      order arg (lit 0x20) made bad P
+        (fun (fits : less arg (lit 0x20)) =>
+          calls tag arg z ret P (fun (w : V) (j : join tag arg z w) (h : ok (ret w)) =>
+            sortCase s fits w j (nz w h) h))
+        (fun (over : BCNever (less arg (lit 0x20))) => closed P))
+    (fun (other : BCDiff V tag z) =>
+      cases arg z bad index P (fun (zero : BCIdent V arg z) => closed P)
+        (fun (pos : BCDiff V arg z) =>
+          cases tag one scoped prior P
+            (fun (loc : BCIdent V tag one) =>
+              order depth arg bad made P (fun (over : less depth arg) => closed P)
+                (fun (fits : BCNever (less depth arg)) =>
+                  calls tag arg z ret P (fun (w : V) (j : join tag arg z w) (h : ok (ret w)) =>
+                    localCase other loc pos fits w j (nz w h) h)))
+            (fun (ref : BCDiff V tag one) =>
+              order done arg bad fetch P (fun (over : less done arg) => closed P)
+                (fun (fits : BCNever (less done arg)) =>
+                  reads slot (lit bvSixteen) ret P
+                    (fun (w : V) (r : load slot (lit bvSixteen) w) (h : ok (ret w)) =>
+                      refCase other ref pos fits w r (nz w h) h)))))
+
+def BSPair : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop) (join : V -> V -> V -> V -> Prop)
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (reads : forall (a j : V), BCReply V R ok (read64 a j) (load a j))
+    (calls : forall (t a b : V), BCReply V R ok (node t a b) (join t a b))
+    (tag p : V) (P : Prop)
+    (joined : forall (a b w : V), load p (lit bvZero) a -> load p (lit bvEight) b ->
+      join tag a b w -> BCDiff V w (lit bvZero) -> ok (ret w) -> P),
+  ok (Plan_bktPair V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node
+    tag p) -> P
+
+theorem bsPair : BSPair :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (load : V -> V -> V -> Prop) (join : V -> V -> V -> V -> Prop)
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (reads : forall (a j : V), BCReply V R ok (read64 a j) (load a j))
+    (calls : forall (t a b : V), BCReply V R ok (node t a b) (join t a b))
+    (tag p : V) (P : Prop)
+    (joined : forall (a b w : V), load p (lit bvZero) a -> load p (lit bvEight) b ->
+      join tag a b w -> BCDiff V w (lit bvZero) -> ok (ret w) -> P) =>
+  let z := lit bvZero;
+  let nz := fun (w : V) (h : ok (ret w)) (Q : Prop) (same : BCIdent V w z) =>
+    closed Q (same (fun (v : V) => ok (ret v)) h);
+  let finish := fun (a b : V) => node tag a b ret;
+  reads p z (fun (a : V) => read64 p (lit bvEight) (finish a)) P
+    (fun (a : V) (left : load p z a) =>
+      reads p (lit bvEight) (finish a) P (fun (b : V) (right : load p (lit bvEight) b) =>
+        calls tag a b ret P (fun (w : V) (j : join tag a b w) (h : ok (ret w)) =>
+          joined a b w left right j (nz w h) h)))

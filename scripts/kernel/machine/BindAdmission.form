@@ -1,0 +1,123 @@
+import BindProjection
+import BindReplayLaw
+import BindDerivation
+
+# The worker heap is reset for each declaration. Its private extension m
+# must agree with the original graph on every persistent word and the
+# declaration being checked. No common address for temporary nodes is
+# needed across two independent derivations.
+def BVExtends (V : Type1) (load : V -> V -> V) (keep : V -> Prop) (d : V)
+    (m : V -> V -> V) : Prop :=
+  forall (P : Prop), ((forall (a i : V), keep a -> BCIdent V (m a i) (load a i)) ->
+    (forall (i : V), BCIdent V (m d i) (load d i)) -> P) -> P
+
+def BVExecuted (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (d v : V) : Prop :=
+  BCDiff V v (lit bvZero) -> forall (P : Prop),
+    (forall (m : V -> V -> V), BVExtends V load keep d m ->
+      BVFinite V lit m plus sat less d v -> P) -> P
+
+# All rows, not just the last one. The rule for each successive slot
+# uses its exact declaration and a derivation in the declarative calculus.
+def BVRows (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (table count : V) : Prop :=
+  forall (D : V -> V -> Prop)
+    (done : forall (t n : V), BCIdent V n (lit bvZero) -> D t n)
+    (next : forall (t n : V) (m : V -> V -> V), BCDiff V n (lit bvZero) ->
+      BCDiff V (load t (lit bvSixteen)) (lit bvZero) ->
+      BVExtends V load keep (load (load t (lit bvSixteen)) (lit bvSixteen)) m ->
+      BVValid V lit m plus sat less (load (load t (lit bvSixteen)) (lit bvSixteen)) ->
+      D (plus t (lit bvStride)) (sat n (lit bvOne)) -> D t n), D table count
+
+# Keep the continuation of the actual replay loop, from a blocked
+# initial label. In particular there is no check or replay oracle.
+def BVScan (V : Type1) : Type1 := (V -> BVPost V) -> V -> V -> BVPost V
+
+def BVUnrolling (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (scan : BVScan V) : Prop :=
+  forall (k : V -> BVPost V) (I : (V -> V -> BVPost V) -> Prop),
+    I (fun (t n : V) => bvGive V (lit bvZero)) ->
+    (forall (f : V -> V -> BVPost V), I f ->
+      I (Plan_bvReplay_loop V (BVPost V) lit k (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvRead V load)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V)
+        (fun (d : V) => bvOccurs V (BVExecuted V lit load plus sat less keep d)) f)) -> I (scan k)
+
+def bvTable (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (scan : BVScan V) (role table n : V) : BVPost V :=
+  Plan_bkAccept V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvRead V load)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V)
+    (fun (t c : V) (k : V -> BVPost V) => Plan_bvReplay V (BVPost V) lit k (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvRead V load)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V)
+      (fun (d : V) => bvOccurs V (BVExecuted V lit load plus sat less keep d)) (scan k) t c)
+    (fun (r l : V) => bvOccurs V (ex r l)) (fun (r l : V) => bvOccurs V (rt r l)) role table n
+
+def BVDecision (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (role table n v : V) : Prop :=
+  forall (P : Prop), (forall (scan : BVScan V), BVUnrolling V lit load plus sat mul less keep scan ->
+    bvTable V lit load plus sat mul less keep ex rt scan role table n (BCIdent V v) -> P) -> P
+
+def BVAccept : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (role table n v : V), BVDecision V lit load plus sat mul less keep ex rt role table n v ->
+    BCDiff V v (lit bvZero) -> BVRows V lit load plus sat less keep table n
+
+theorem bvAccept : BVAccept :=
+  fun (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (role table n v : V) (h : BVDecision V lit load plus sat mul less keep ex rt role table n v)
+    (good : BCDiff V v (lit bvZero)) =>
+  let rows := BVRows V lit load plus sat less keep;
+  let run := BVExecuted V lit load plus sat less keep;
+  let post := BCIdent V v;
+  let z := lit bvZero;
+  let last := load (plus table (mul (sat n (lit bvOne)) (lit bvStride))) (lit bvSixteen);
+  h (rows table n) (fun (scan : BVScan V) (fin : BVUnrolling V lit load plus sat mul less keep scan) =>
+    brReplay V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvRead V load)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V)
+      (fun (d : V) => bvOccurs V (run d))
+      (fun (r l : V) => bvOccurs V (ex r l)) (fun (r l : V) => bvOccurs V (rt r l))
+      role table n (fun (r : BVPost V) => r post) (bvSplits V post) good load
+      (fun (a i : V) (k : V -> BVPost V) (p : k (load a i) post) => p)
+      run (fun (d : V) => bvWitnessed V post (run d)) less
+      (fun (x y : V) (a b : BVPost V) (P : Prop) (l : less x y -> a post -> P)
+        (r : BCNever (less x y) -> b post -> P) (p : bvSplit V less x y a b post) => p P l r)
+      ex rt (fun (r l : V) => bvWitnessed V post (ex r l))
+      (fun (r l : V) => bvWitnessed V post (rt r l)) scan fin rows
+      (fun (t c : V) (end : BCIdent V c z)
+        (D : V -> V -> Prop)
+        (done : forall (t n : V), BCIdent V n (lit bvZero) -> D t n)
+        (next : forall (t n : V) (m : V -> V -> V), BCDiff V n (lit bvZero) ->
+          BCDiff V (load t (lit bvSixteen)) (lit bvZero) ->
+          BVExtends V load keep (load (load t (lit bvSixteen)) (lit bvSixteen)) m ->
+          BVValid V lit m plus sat less (load (load t (lit bvSixteen)) (lit bvSixteen)) ->
+          D (plus t (lit bvStride)) (sat n (lit bvOne)) -> D t n) => done t c end)
+      (fun (t c x : V) (more : BCDiff V c z) (live : BCDiff V (load t (lit bvSixteen)) z)
+        (executed : run (load (load t (lit bvSixteen)) (lit bvSixteen)) x) (hit : BCDiff V x z)
+        (tail : rows (plus t (lit bvStride)) (sat c (lit bvOne)))
+        (D : V -> V -> Prop)
+        (done : forall (t n : V), BCIdent V n (lit bvZero) -> D t n)
+        (next : forall (t n : V) (m : V -> V -> V), BCDiff V n (lit bvZero) ->
+          BCDiff V (load t (lit bvSixteen)) (lit bvZero) ->
+          BVExtends V load keep (load (load t (lit bvSixteen)) (lit bvSixteen)) m ->
+          BVValid V lit m plus sat less (load (load t (lit bvSixteen)) (lit bvSixteen)) ->
+          D (plus t (lit bvStride)) (sat n (lit bvOne)) -> D t n) =>
+        let d := load (load t (lit bvSixteen)) (lit bvSixteen);
+        executed hit (D t c) (fun (m : V -> V -> V) (holds : BVExtends V load keep d m)
+            (trace : BVFinite V lit m plus sat less d x) =>
+          next t c m more live holds (bvSound V lit m plus sat less d x trace) (tail D done next)))
+      (rows table n)
+      (fun (x : V) (a : rows table n) (one : BCDiff V (lit bvOne) z) (p : BCDiff V last z)
+        (lo : less role (lit 0x259)) (sent : ex role last x) (ok : BCDiff V x z) (ret : post x) => a)
+      (fun (x : V) (a : rows table n) (one : BCDiff V (lit bvOne) z) (p : BCDiff V last z)
+        (hi : BCNever (less role (lit 0x259))) (sent : rt role last x) (ok : BCDiff V x z) (ret : post x) => a))

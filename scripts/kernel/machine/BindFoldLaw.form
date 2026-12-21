@@ -1,0 +1,221 @@
+import BindNumbers
+import BindPass
+import BindRebuildFlow
+
+# Finite iterates from a blocked jump, independently for each back edge.
+def BQFoldFinite (X : Type1) (step : X -> X) (blocked run : X) : Prop :=
+  forall (I : X -> Prop), I blocked -> (forall (f : X), I f -> I (step f)) -> I run
+
+def BQFoldScan (V R : Type1) : Type1 := V -> V -> V -> V -> V -> R
+def BQFoldLoop (V R : Type1) : Type1 := V -> V -> V -> V -> R
+
+# A handler may change state, fail or have multiple replies.
+def BQFoldReply (V R S : Type1) (ok : S -> R -> Prop) (s : S)
+    (op : (V -> R) -> R) (rel : S -> V -> Prop) : Prop :=
+  forall (k : V -> R) (P : Prop),
+    (forall (t : S) (x : V), rel t x -> ok t (k x) -> P) -> ok s (op k) -> P
+
+def BQFoldDoLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ind lex : V -> V -> V -> V -> (V -> R) -> R)
+    (basic : V -> V -> (V -> R) -> R) (peek : (V -> R) -> R)
+    (cursor buf toks : V)
+    (f : BQFoldLoop V R) : BQFoldLoop V R :=
+  Plan_bqqFold_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek
+    (fun (a b c d e : V) => ret (lit bvZero)) (fun (a b c d e : V) => ret (lit bvZero)) f cursor buf toks
+
+def BQFoldDoExpand (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ind lex : V -> V -> V -> V -> (V -> R) -> R)
+    (basic : V -> V -> (V -> R) -> R) (peek : (V -> R) -> R)
+    (cursor buf toks : V)
+    (run : BQFoldLoop V R) : BQFoldScan V R :=
+  Plan_bqqFold_expand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek
+    (fun (a b c d e : V) => ret (lit bvZero)) (fun (a b c d e : V) => ret (lit bvZero)) run cursor buf toks
+
+def BQFoldDoScan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ind lex : V -> V -> V -> V -> (V -> R) -> R)
+    (basic : V -> V -> (V -> R) -> R) (peek : (V -> R) -> R)
+    (cursor buf toks : V)
+    (run : BQFoldLoop V R) (f : BQFoldScan V R) : BQFoldScan V R :=
+  Plan_bqqFold_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek
+    f (BQFoldDoExpand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek cursor buf toks run) run cursor buf toks
+
+# Eliminate an accepting trace into arbitrary scan, block and declaration
+# invariants. Lex receives a limit but only its lower guard is tested.
+def BQFold : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ind lex : V -> V -> V -> V -> (V -> R) -> R)
+    (basic : V -> V -> (V -> R) -> R) (peek : (V -> R) -> R)
+    (cursor buf toks : V)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (expand tokenize : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (decl : S -> V -> V -> S -> V -> Prop) (look : S -> S -> V -> Prop)
+    (hi : forall (s : S) (a b c d : V), BQFoldReply V R S ok s (ind a b c d) (expand s a b c d))
+    (hl : forall (s : S) (a b c d : V), BQFoldReply V R S ok s (lex a b c d) (tokenize s a b c d))
+    (hb : forall (s : S) (a b : V), BQFoldReply V R S ok s (basic a b) (decl s a b))
+    (hp : forall (s : S), BQFoldReply V R S ok s peek (look s))
+    (empty run : BQFoldLoop V R) (none scan : BQFoldScan V R)
+    (blocked : forall (s : S) (a b c d : V), BCNever (ok s (empty a b c d)))
+    (closed : forall (s : S) (a b c d e : V), BCNever (ok s (none a b c d e)))
+    (loops : BQFoldFinite (BQFoldLoop V R) (BQFoldDoLoop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek cursor buf toks) empty run)
+    (scans : BQFoldFinite (BQFoldScan V R) (BQFoldDoScan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek cursor buf toks run) none scan)
+    (table n : V) (initial : S) (P : Prop)
+    (prefix : V -> V -> Prop) (ready : V -> V -> Prop) (checking : S -> V -> Prop)
+    (start : forall (x : V), load initial cursor (lit bvZero) x -> prefix x x)
+    (advance : forall (x y k : V), prefix x y -> load initial (plus y (lit bvStride)) (lit bvZero) k ->
+      BCDiff V k (lit bvZero) -> BCDiff V k (lit bvTwo) -> BCDiff V k (lit 0x3) -> BCDiff V k (lit 0xd) ->
+      prefix x (plus y (lit bvStride)))
+    (stop : forall (x y k : V), prefix x y -> load initial (plus y (lit bvStride)) (lit bvZero) k ->
+      (forall (Q : Prop), (BCIdent V k (lit bvZero) -> Q) -> (BCIdent V k (lit bvTwo) -> Q) ->
+        (BCIdent V k (lit 0x3) -> Q) -> (BCIdent V k (lit 0xd) -> Q) -> Q) -> ready x (plus y (lit bvStride)))
+    (switch : forall (x y p q : V) (s t : S), ready x y ->
+      expand initial x y buf (plus buf (lit 0x100000)) s p -> less buf p ->
+      BCNever (less (plus buf (lit 0x100000)) p) ->
+      tokenize s buf (sat p buf) toks (plus toks (lit 0x600000)) t q -> less toks q ->
+      checking (put t cursor (lit bvZero) toks) y)
+    (again : forall (s t u : S) (y v k : V), checking s y -> decl s table n t v ->
+      BCDiff V v (lit bvZero) -> look t u k -> BCDiff V k (lit bvZero) -> checking u y)
+    (finish : forall (s t u : S) (y v k : V), checking s y -> decl s table n t v ->
+      BCDiff V v (lit bvZero) -> look t u k -> BCIdent V k (lit bvZero) ->
+      ok (put u cursor (lit bvZero) y) (ret (lit bvOne)) -> P),
+    ok initial (Plan_bqqFold V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek
+      scan (BQFoldDoExpand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek cursor buf toks run) run cursor buf toks table n) -> P
+
+theorem bqFold : BQFold :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (ind lex : V -> V -> V -> V -> (V -> R) -> R)
+    (basic : V -> V -> (V -> R) -> R) (peek : (V -> R) -> R)
+    (cursor buf toks : V)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (expand tokenize : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (decl : S -> V -> V -> S -> V -> Prop) (look : S -> S -> V -> Prop)
+    (hi : forall (s : S) (a b c d : V), BQFoldReply V R S ok s (ind a b c d) (expand s a b c d))
+    (hl : forall (s : S) (a b c d : V), BQFoldReply V R S ok s (lex a b c d) (tokenize s a b c d))
+    (hb : forall (s : S) (a b : V), BQFoldReply V R S ok s (basic a b) (decl s a b))
+    (hp : forall (s : S), BQFoldReply V R S ok s peek (look s))
+    (empty run : BQFoldLoop V R) (none scan : BQFoldScan V R)
+    (blocked : forall (s : S) (a b c d : V), BCNever (ok s (empty a b c d)))
+    (closed : forall (s : S) (a b c d e : V), BCNever (ok s (none a b c d e)))
+    (loops : BQFoldFinite (BQFoldLoop V R) (BQFoldDoLoop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek cursor buf toks) empty run)
+    (scans : BQFoldFinite (BQFoldScan V R) (BQFoldDoScan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek cursor buf toks run) none scan)
+    (table n : V) (initial : S) (P : Prop)
+    (prefix : V -> V -> Prop) (ready : V -> V -> Prop) (checking : S -> V -> Prop)
+    (start : forall (x : V), load initial cursor (lit bvZero) x -> prefix x x)
+    (advance : forall (x y k : V), prefix x y -> load initial (plus y (lit bvStride)) (lit bvZero) k ->
+      BCDiff V k (lit bvZero) -> BCDiff V k (lit bvTwo) -> BCDiff V k (lit 0x3) -> BCDiff V k (lit 0xd) ->
+      prefix x (plus y (lit bvStride)))
+    (stop : forall (x y k : V), prefix x y -> load initial (plus y (lit bvStride)) (lit bvZero) k ->
+      (forall (Q : Prop), (BCIdent V k (lit bvZero) -> Q) -> (BCIdent V k (lit bvTwo) -> Q) ->
+        (BCIdent V k (lit 0x3) -> Q) -> (BCIdent V k (lit 0xd) -> Q) -> Q) -> ready x (plus y (lit bvStride)))
+    (switch : forall (x y p q : V) (s t : S), ready x y ->
+      expand initial x y buf (plus buf (lit 0x100000)) s p -> less buf p ->
+      BCNever (less (plus buf (lit 0x100000)) p) ->
+      tokenize s buf (sat p buf) toks (plus toks (lit 0x600000)) t q -> less toks q ->
+      checking (put t cursor (lit bvZero) toks) y)
+    (again : forall (s t u : S) (y v k : V), checking s y -> decl s table n t v ->
+      BCDiff V v (lit bvZero) -> look t u k -> BCDiff V k (lit bvZero) -> checking u y)
+    (finish : forall (s t u : S) (y v k : V), checking s y -> decl s table n t v ->
+      BCDiff V v (lit bvZero) -> look t u k -> BCIdent V k (lit bvZero) ->
+      ok (put u cursor (lit bvZero) y) (ret (lit bvOne)) -> P) =>
+    let z := lit bvZero;
+    let bad := ret z;
+    let good := ret (lit bvOne);
+    let inv := fun (f : BQFoldLoop V R) => forall (s : S) (y : V), checking s y -> ok s (f table n cursor y) -> P;
+    let done := loops inv
+      (fun (s : S) (y : V) (i : checking s y) => blocked s table n cursor y P)
+      (fun (f : BQFoldLoop V R) (ih : inv f) (s : S) (y : V) (i : checking s y) =>
+        let reset := write64 cursor z y good;
+        let more := f table n cursor y;
+        let next := fun (k : V) => eq k z reset more;
+        hb s table n (fun (v : V) => eq v z bad (peek next)) P
+          (fun (t : S) (v : V) (d : decl s table n t v) =>
+            cases t v z bad (peek next) P (fun (e : BCIdent V v z) => zero t P)
+              (fun (nz : BCDiff V v z) => hp t next P
+                (fun (u : S) (k : V) (l : look t u k) =>
+                  cases u k z reset more P
+                    (fun (e : BCIdent V k z) (r : ok u reset) =>
+                      finish s t u y v k i d nz l e (stores u cursor z y good r))
+                    (fun (e : BCDiff V k z) => ih u y (again s t u y v k i d nz l e))))));
+    let limit := plus buf (lit 0x100000);
+    let endtok := plus toks (lit 0x600000);
+    let block := BQFoldDoExpand V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 ind lex basic peek cursor buf toks run;
+    let enter := fun (x y : V) (i : ready x y) =>
+      let body := run table n cursor y;
+      let install := write64 cursor z toks body;
+      let guard := fun (q : V) => lt toks q install bad;
+      let parse := fun (p : V) => lex buf (sat p buf) toks endtok guard;
+      hi initial x y buf limit (fun (p : V) => lt buf p (lt limit p bad (parse p)) bad) P
+        (fun (s : S) (p : V) (a : expand initial x y buf limit s p) =>
+          order s buf p (lt limit p bad (parse p)) bad P
+            (fun (lo : less buf p) => order s limit p bad (parse p) P
+              (fun (over : less limit p) => zero s P)
+              (fun (upper : BCNever (less limit p)) => hl s buf (sat p buf) toks endtok guard P
+                (fun (t : S) (q : V) (b : tokenize s buf (sat p buf) toks endtok t q) =>
+                  order t toks q install bad P
+                    (fun (pos : less toks q) (r : ok t install) =>
+                      done (put t cursor z toks) y (switch x y p q s t i a lo upper b pos) (stores t cursor z toks body r))
+                    (fun (e : BCNever (less toks q)) => zero t P))))
+            (fun (e : BCNever (less buf p)) => zero s P));
+    let path := fun (f : BQFoldScan V R) => forall (x y : V), prefix x y -> ok initial (f table n cursor x y) -> P;
+    let walk := scans path
+      (fun (x y : V) (i : prefix x y) => closed initial table n cursor x y P)
+      (fun (f : BQFoldScan V R) (ih : path f) (x y : V) (i : prefix x y) =>
+        let j := plus y (lit bvStride);
+        let hit := block table n cursor x j;
+        let miss := f table n cursor x j;
+        let last := fun (k : V) => eq k (lit 0xd) hit miss;
+        let third := fun (k : V) => eq k (lit 0x3) hit (last k);
+        let second := fun (k : V) => eq k (lit bvTwo) hit (third k);
+        reads initial j z (fun (k : V) => eq k z hit (second k)) P
+          (fun (k : V) (r : load initial j z k) =>
+            cases initial k (lit bvZero) hit (second k) P
+              (fun (e : BCIdent V k (lit bvZero)) => enter x j (stop x y k i r
+                (fun (Q : Prop) (a : BCIdent V k (lit bvZero) -> Q) (b : BCIdent V k (lit bvTwo) -> Q) (c : BCIdent V k (lit 0x3) -> Q) (d : BCIdent V k (lit 0xd) -> Q) => a e)))
+              (fun (n0 : BCDiff V k (lit bvZero)) =>
+              cases initial k (lit bvTwo) hit (third k) P
+                (fun (e : BCIdent V k (lit bvTwo)) => enter x j (stop x y k i r
+                  (fun (Q : Prop) (a : BCIdent V k (lit bvZero) -> Q) (b : BCIdent V k (lit bvTwo) -> Q) (c : BCIdent V k (lit 0x3) -> Q) (d : BCIdent V k (lit 0xd) -> Q) => b e)))
+                (fun (n2 : BCDiff V k (lit bvTwo)) =>
+                cases initial k (lit 0x3) hit (last k) P
+                  (fun (e : BCIdent V k (lit 0x3)) => enter x j (stop x y k i r
+                    (fun (Q : Prop) (a : BCIdent V k (lit bvZero) -> Q) (b : BCIdent V k (lit bvTwo) -> Q) (c : BCIdent V k (lit 0x3) -> Q) (d : BCIdent V k (lit 0xd) -> Q) => c e)))
+                  (fun (n3 : BCDiff V k (lit 0x3)) =>
+                  cases initial k (lit 0xd) hit miss P
+                    (fun (e : BCIdent V k (lit 0xd)) => enter x j (stop x y k i r
+                      (fun (Q : Prop) (a : BCIdent V k (lit bvZero) -> Q) (b : BCIdent V k (lit bvTwo) -> Q) (c : BCIdent V k (lit 0x3) -> Q) (d : BCIdent V k (lit 0xd) -> Q) => d e)))
+                    (fun (nd : BCDiff V k (lit 0xd)) =>
+                      ih x j (advance x y k i r n0 n2 n3 nd)))))));
+    reads initial cursor z (fun (x : V) => scan table n cursor x x) P
+      (fun (x : V) (r : load initial cursor z x) => walk x x (start x r))

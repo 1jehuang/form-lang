@@ -1,0 +1,185 @@
+import BindNumbers
+import BindPass
+import BindSyntaxFlow
+
+# Local calls relate the incoming state, reply and outgoing state.
+def BQGroupReply (V R S : Type1) (ok : S -> R -> Prop) (op : (V -> R) -> R)
+    (rel : S -> V -> S -> Prop) : Prop :=
+  forall (s : S) (k : V -> R) (P : Prop),
+    (forall (v : V) (t : S), rel s v t -> ok t (k v) -> P) -> ok s (op k) -> P
+
+theorem bqGroupGuard (V R S : Type1) (ok : S -> R -> Prop) (eq : V -> V -> R -> R -> R)
+    (z : V) (bad : R) (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s bad)) (op : (V -> R) -> R)
+    (rel : S -> V -> S -> Prop) (call : BQGroupReply V R S ok op rel)
+    (s : S) (k : V -> R) (P : Prop)
+    (use : forall (v : V) (t : S), rel s v t -> BCDiff V v z -> ok t (k v) -> P) :
+    ok s (op (fun (v : V) => eq v z bad (k v))) -> P :=
+  call s (fun (v : V) => eq v z bad (k v)) P
+    (fun (v : V) (t : S) (h : rel s v t) => cases t v z bad (k v) P
+      (fun (e : BCIdent V v z) => zero t P) (use v t h))
+
+def BQGroupFinite (A : Type1) (step : A -> A) (empty run : A) : Prop :=
+  forall (I : A -> Prop), I empty -> (forall (r : A), I r -> I (step r)) -> I run
+
+def BQGroupNames (V R : Type1) : Type1 := V -> V -> V -> V -> R
+def BQGroupLoop (V R : Type1) : Type1 := V -> V -> V -> V -> V -> V -> R
+
+# Eliminate an accepting run into any trace invariant. Scan records all
+# name replies. Written records a committed row before the delimiter test.
+# Token layout connecting these two traversals belongs to the take handler.
+def BQGroup : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqqTake : V -> (V -> R) -> R)
+    (use_bqqTerm : V -> V -> V -> (V -> R) -> R)
+    (use_bqqLift : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqqBind : V -> V -> V -> V -> (V -> R) -> R)
+    (base : V) (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (put : S -> V -> V -> V -> S)
+    (take : V -> S -> V -> S -> Prop) (termRel : V -> V -> V -> S -> V -> S -> Prop)
+    (lift bindRel : V -> V -> V -> V -> S -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (takes : forall (x : V), BQGroupReply V R S ok (use_bqqTake x) (take x))
+    (terms : forall (d n f : V), BQGroupReply V R S ok (use_bqqTerm d n f) (termRel d n f))
+    (lifts : forall (x y i m : V), BQGroupReply V R S ok (use_bqqLift x y i m) (lift x y i m))
+    (binds : forall (d n x y : V), BQGroupReply V R S ok (use_bqqBind d n x y) (bindRel d n x y))
+    (none names : BQGroupNames V R) (stop loop : BQGroupLoop V R)
+    (blockedN : forall (s : S) (d n f x : V), BCNever (ok s (none d n f x)))
+    (blockedL : forall (s : S) (d n x c u i : V), BCNever (ok s (stop d n x c u i)))
+    (stepsL : BQGroupFinite (BQGroupLoop V R) (fun (r : BQGroupLoop V R) =>
+      Plan_bqqGroup_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bqqTake use_bqqTerm use_bqqLift use_bqqBind none r base) stop loop)
+    (stepsN : BQGroupFinite (BQGroupNames V R) (fun (r : BQGroupNames V R) =>
+      Plan_bqqGroup_names V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bqqTake use_bqqTerm use_bqqLift use_bqqBind r loop base) none names)
+    (entry : S) (depth stack fuel : V) (P : Prop)
+    (scan : S -> V -> Prop) (row written : S -> V -> V -> V -> V -> V -> V -> Prop)
+    (first : forall (x : V) (s : S), take (lit bvOne) entry x s -> BCDiff V x (lit bvZero) -> scan s x)
+    (more : forall (s : S) (x y : V) (t : S), scan s x -> take (lit bvOne) s y t ->
+      BCDiff V y (lit bvZero) -> scan t x)
+    (beginRows : forall (s t a b w : S) (x y c u h : V), scan s x ->
+      take (lit bvOne) s y t -> BCIdent V y (lit bvZero) -> take (lit 0x3a) t c a -> BCDiff V c (lit bvZero) ->
+      termRel depth stack fuel a u b -> BCDiff V u (lit bvZero) -> take (lit 0x29) b h w -> BCDiff V h (lit bvZero) ->
+      row w depth stack x c u (lit bvZero))
+    (advance : forall (s t w : S) (d n x c u i v h : V), row s d n x c u i -> less n (lit bvCapacity) ->
+      lift u (lit bvZero) i (lit bvCapacity) s v t -> BCDiff V v (lit bvZero) ->
+      bindRel d n x (lit bvZero) t h w -> BCDiff V h (lit bvZero) ->
+      written (put w (plus base (mul n (lit bvEight))) (lit bvZero) v)
+        (plus d (lit bvOne)) (plus n (lit bvOne)) (plus x (lit bvStride)) c u (plus i (lit bvOne)))
+    (again : forall (s : S) (d n x c u i : V), written s d n x c u i -> BCDiff V x c -> row s d n x c u i)
+    (finish : forall (s : S) (d n x c u i : V), written s d n x c u i -> BCIdent V x c -> ok s (ret n) -> P),
+    ok entry (Plan_bqqGroup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bqqTake use_bqqTerm use_bqqLift use_bqqBind names loop base depth stack fuel) -> P
+
+theorem bqGroup : BQGroup :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqqTake : V -> (V -> R) -> R)
+    (use_bqqTerm : V -> V -> V -> (V -> R) -> R)
+    (use_bqqLift : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqqBind : V -> V -> V -> V -> (V -> R) -> R)
+    (base : V) (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (put : S -> V -> V -> V -> S)
+    (take : V -> S -> V -> S -> Prop) (termRel : V -> V -> V -> S -> V -> S -> Prop)
+    (lift bindRel : V -> V -> V -> V -> S -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (takes : forall (x : V), BQGroupReply V R S ok (use_bqqTake x) (take x))
+    (terms : forall (d n f : V), BQGroupReply V R S ok (use_bqqTerm d n f) (termRel d n f))
+    (lifts : forall (x y i m : V), BQGroupReply V R S ok (use_bqqLift x y i m) (lift x y i m))
+    (binds : forall (d n x y : V), BQGroupReply V R S ok (use_bqqBind d n x y) (bindRel d n x y))
+    (none names : BQGroupNames V R) (stop loop : BQGroupLoop V R)
+    (blockedN : forall (s : S) (d n f x : V), BCNever (ok s (none d n f x)))
+    (blockedL : forall (s : S) (d n x c u i : V), BCNever (ok s (stop d n x c u i)))
+    (stepsL : BQGroupFinite (BQGroupLoop V R) (fun (r : BQGroupLoop V R) =>
+      Plan_bqqGroup_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bqqTake use_bqqTerm use_bqqLift use_bqqBind none r base) stop loop)
+    (stepsN : BQGroupFinite (BQGroupNames V R) (fun (r : BQGroupNames V R) =>
+      Plan_bqqGroup_names V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      use_bqqTake use_bqqTerm use_bqqLift use_bqqBind r loop base) none names)
+    (entry : S) (depth stack fuel : V) (P : Prop)
+    (scan : S -> V -> Prop) (row written : S -> V -> V -> V -> V -> V -> V -> Prop)
+    (first : forall (x : V) (s : S), take (lit bvOne) entry x s -> BCDiff V x (lit bvZero) -> scan s x)
+    (more : forall (s : S) (x y : V) (t : S), scan s x -> take (lit bvOne) s y t ->
+      BCDiff V y (lit bvZero) -> scan t x)
+    (beginRows : forall (s t a b w : S) (x y c u h : V), scan s x ->
+      take (lit bvOne) s y t -> BCIdent V y (lit bvZero) -> take (lit 0x3a) t c a -> BCDiff V c (lit bvZero) ->
+      termRel depth stack fuel a u b -> BCDiff V u (lit bvZero) -> take (lit 0x29) b h w -> BCDiff V h (lit bvZero) ->
+      row w depth stack x c u (lit bvZero))
+    (advance : forall (s t w : S) (d n x c u i v h : V), row s d n x c u i -> less n (lit bvCapacity) ->
+      lift u (lit bvZero) i (lit bvCapacity) s v t -> BCDiff V v (lit bvZero) ->
+      bindRel d n x (lit bvZero) t h w -> BCDiff V h (lit bvZero) ->
+      written (put w (plus base (mul n (lit bvEight))) (lit bvZero) v)
+        (plus d (lit bvOne)) (plus n (lit bvOne)) (plus x (lit bvStride)) c u (plus i (lit bvOne)))
+    (again : forall (s : S) (d n x c u i : V), written s d n x c u i -> BCDiff V x c -> row s d n x c u i)
+    (finish : forall (s : S) (d n x c u i : V), written s d n x c u i -> BCIdent V x c -> ok s (ret n) -> P) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let limit := lit bvCapacity;
+    let bad := ret z;
+    let guard := bqGroupGuard V R S ok eq z bad cases zero;
+    let rows := stepsL (fun (r : BQGroupLoop V R) => forall (s : S) (d n x c u i : V),
+      row s d n x c u i -> ok s (r d n x c u i) -> P)
+      (fun (s : S) (d n x c u i : V) (inv : row s d n x c u i) => blockedL s d n x c u i P)
+      (fun (r : BQGroupLoop V R) (ih : forall (s : S) (d n x c u i : V),
+          row s d n x c u i -> ok s (r d n x c u i) -> P)
+          (s : S) (d n x c u i : V) (inv : row s d n x c u i) =>
+        let addr := plus base (mul n (lit bvEight));
+        let dn := plus d one;
+        let nn := plus n one;
+        let xn := plus x (lit bvStride);
+        let j := plus i one;
+        let next := r dn nn xn c u j;
+        let endRow := eq xn c (ret nn) next;
+        let store := fun (v : V) => write64 addr z v endRow;
+        let install := fun (v : V) => use_bqqBind d n x z (fun (h : V) => eq h z bad (store v));
+        order s n limit (use_bqqLift u z i limit (fun (v : V) => eq v z bad (install v))) bad P
+          (fun (bound : less n limit) =>
+            guard (use_bqqLift u z i limit) (lift u z i limit) (lifts u z i limit) s install P
+              (fun (v : V) (t : S) (lv : lift u z i limit s v t) (nz : BCDiff V v z) =>
+                guard (use_bqqBind d n x z) (bindRel d n x z) (binds d n x z) t (fun (h : V) => store v) P
+                  (fun (h : V) (w : S) (bh : bindRel d n x z t h w) (yes : BCDiff V h z) (acc : ok w (store v)) =>
+                    let post := put w addr z v;
+                    let done := advance s t w d n x c u i v h inv bound lv nz bh yes;
+                    cases post xn c (ret nn) next P (finish post dn nn xn c u j done)
+                      (fun (ne : BCDiff V xn c) => ih post dn nn xn c u j (again post dn nn xn c u j done ne))
+                      (stores w addr z v endRow acc))))
+          (fun (no : BCNever (less n limit)) => zero s P));
+    let parsed := stepsN (fun (r : BQGroupNames V R) => forall (s : S) (x : V),
+      scan s x -> ok s (r depth stack fuel x) -> P)
+      (fun (s : S) (x : V) (inv : scan s x) => blockedN s depth stack fuel x P)
+      (fun (r : BQGroupNames V R) (ih : forall (s : S) (x : V), scan s x -> ok s (r depth stack fuel x) -> P)
+          (s : S) (x : V) (inv : scan s x) =>
+        let colon := lit 0x3a;
+        let close := lit 0x29;
+        let parse := use_bqqTerm depth stack fuel;
+        let start := fun (c u : V) => loop depth stack x c u z;
+        let ending := fun (c u : V) => use_bqqTake close (fun (h : V) => eq h z bad (start c u));
+        let domain := fun (c : V) => parse (fun (u : V) => eq u z bad (ending c u));
+        let rest := use_bqqTake colon (fun (c : V) => eq c z bad (domain c));
+        let next := r depth stack fuel x;
+        takes one s (fun (y : V) => eq y z rest next) P
+          (fun (y : V) (t : S) (ty : take one s y t) => cases t y z rest next P
+            (fun (miss : BCIdent V y z) => guard (use_bqqTake colon) (take colon) (takes colon) t domain P
+              (fun (c : V) (a : S) (tc : take colon t c a) (nc : BCDiff V c z) =>
+                guard parse (termRel depth stack fuel) (terms depth stack fuel) a (ending c) P
+                  (fun (u : V) (b : S) (tu : termRel depth stack fuel a u b) (nu : BCDiff V u z) =>
+                    guard (use_bqqTake close) (take close) (takes close) b (fun (h : V) => start c u) P
+                      (fun (h : V) (w : S) (th : take close b h w) (nh : BCDiff V h z) =>
+                        rows w depth stack x c u z (beginRows s t a b w x y c u h inv ty miss tc nc tu nu th nh)))))
+            (fun (hit : BCDiff V y z) => ih t x (more s x y t inv ty hit))));
+    guard (use_bqqTake one) (take one) (takes one) entry (names depth stack fuel) P
+      (fun (x : V) (s : S) (tx : take one entry x s) (nx : BCDiff V x z) => parsed s x (first x s tx nx))

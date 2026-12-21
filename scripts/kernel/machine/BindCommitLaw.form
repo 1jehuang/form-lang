@@ -1,0 +1,257 @@
+import BindNumbers
+import BindTapeFlow
+import BindNodesFlow
+import BindPass
+
+# A successful node reply identifies the entire triple.
+def BRCReply (V : Type1) (z : V) (triple : V -> V -> V -> V -> Prop)
+    (t a b p : V) : Prop := BCDiff V p z -> triple p t a b
+
+# Fold the finite chain in source order. Only the final node reaches k.
+def BRCChain (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (byte : V -> V -> V -> Prop) (triple : V -> V -> V -> V -> Prop)
+    (s n a w : V) : Prop :=
+  forall (F : V -> V -> V -> Prop)
+    (step : forall (x m p c q : V), byte x (lit bvZero) c -> BCDiff V q (lit bvZero) ->
+      triple q (lit 0x9) p c ->
+      (forall (P : Prop), (BCIdent V (sat m (lit bvOne)) (lit bvZero) -> BCIdent V q w -> P) ->
+        (BCDiff V (sat m (lit bvOne)) (lit bvZero) -> F (plus x (lit bvOne)) (sat m (lit bvOne)) q -> P) -> P) ->
+      F x m p), F s n a
+
+def BRWord : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> R) (src len : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (le : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R) (P : Prop), (ok a -> P) ->
+      (le y x -> ok b -> P) -> ok (lt x y a b) -> P)
+    (byte : V -> V -> V -> Prop) (triple : V -> V -> V -> V -> Prop)
+    (bytes : forall (x i : V), BCReply V R ok (read8 x i) (byte x i))
+    (nodes : forall (t a b : V), BCReply V R ok (node t a b) (BRCReply V (lit bvZero) triple t a b))
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (unroll : forall (I : V -> V -> V -> Prop),
+      (forall (x m p : V), ok (Plan_bkWord_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop x m p) ->
+        (forall (q : V), BCDiff V (sat m (lit bvOne)) (lit bvZero) -> ok (loop (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I x m p) ->
+      forall (x m p : V), ok (loop x m p) -> I x m p)
+    (Goal : Prop) (use : BCDiff V len (lit bvZero) -> le len (lit 0xff) -> forall (w : V),
+      BCDiff V w (lit bvZero) -> BRCChain V lit plus sat byte triple src len (lit bvZero) w -> ok (ret w) -> Goal),
+    ok (Plan_bkWord V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop src len) -> Goal
+
+theorem brWord : BRWord :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (loop : V -> V -> V -> R) (src len : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (le : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R) (P : Prop), (ok a -> P) ->
+      (le y x -> ok b -> P) -> ok (lt x y a b) -> P)
+    (byte : V -> V -> V -> Prop) (triple : V -> V -> V -> V -> Prop)
+    (bytes : forall (x i : V), BCReply V R ok (read8 x i) (byte x i))
+    (nodes : forall (t a b : V), BCReply V R ok (node t a b) (BRCReply V (lit bvZero) triple t a b))
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (unroll : forall (I : V -> V -> V -> Prop),
+      (forall (x m p : V), ok (Plan_bkWord_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop x m p) ->
+        (forall (q : V), BCDiff V (sat m (lit bvOne)) (lit bvZero) -> ok (loop (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I x m p) ->
+      forall (x m p : V), ok (loop x m p) -> I x m p)
+    (Goal : Prop) (use : BCDiff V len (lit bvZero) -> le len (lit 0xff) -> forall (w : V),
+      BCDiff V w (lit bvZero) -> BRCChain V lit plus sat byte triple src len (lit bvZero) w -> ok (ret w) -> Goal) =>
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let bad := ret z;
+  let I := fun (x m p : V) => forall (P : Prop),
+    (forall (w : V), BCDiff V w z -> BRCChain V lit plus sat byte triple x m p w -> ok (ret w) -> P) -> P;
+  let walk := unroll I (fun (x m p : V)
+    (run : ok (Plan_bkWord_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop x m p))
+    (ih : forall (q : V), BCDiff V (sat m (lit bvOne)) (lit bvZero) -> ok (loop (plus x one) (sat m one) q) -> I (plus x one) (sat m one) q) =>
+    let y := plus x one;
+    let n := sat m one;
+    let next := fun (q : V) => eq n z (ret q) (loop y n q);
+    let ask := fun (c : V) => node (lit 0x9) p c (fun (q : V) => eq q z bad (next q));
+    bytes x z ask (I x m p) (fun (c : V) (got : byte x z c) =>
+      bcGuard V R ok eq z cases bad closed (node (lit 0x9) p c)
+        (BRCReply V z triple (lit 0x9) p c) (nodes (lit 0x9) p c) next (I x m p)
+        (fun (q : V) (reply : BRCReply V z triple (lit 0x9) p c q) (nz : BCDiff V q z) =>
+          cases n z (ret q) (loop y n q) (I x m p)
+            (fun (end : BCIdent V n z) (hit : ok (ret q)) (P : Prop)
+              (give : forall (w : V), BCDiff V w z -> BRCChain V lit plus sat byte triple x m p w -> ok (ret w) -> P) =>
+              give q nz (fun (F : V -> V -> V -> Prop)
+    (step : forall (x m p c r : V), byte x (lit bvZero) c -> BCDiff V r (lit bvZero) ->
+      triple r (lit 0x9) p c ->
+      (forall (P : Prop), (BCIdent V (sat m (lit bvOne)) (lit bvZero) -> BCIdent V r q -> P) ->
+        (BCDiff V (sat m (lit bvOne)) (lit bvZero) -> F (plus x (lit bvOne)) (sat m (lit bvOne)) r -> P) -> P) ->
+      F x m p) =>
+                step x m p c q got nz (reply nz) (fun (T : Prop)
+                  (last : BCIdent V n z -> BCIdent V q q -> T)
+                  (more : BCDiff V n z -> F y n q -> T) =>
+                  last end (fun (S : V -> Prop) (h : S q) => h))) hit)
+            (fun (cont : BCDiff V n z) (runNext : ok (loop y n q)) (P : Prop)
+              (give : forall (w : V), BCDiff V w z -> BRCChain V lit plus sat byte triple x m p w -> ok (ret w) -> P) =>
+              ih q cont runNext P (fun (w : V) (nw : BCDiff V w z)
+                (tail : BRCChain V lit plus sat byte triple y n q w) (hit : ok (ret w)) =>
+                give w nw (fun (F : V -> V -> V -> Prop)
+    (step : forall (x m p c q : V), byte x (lit bvZero) c -> BCDiff V q (lit bvZero) ->
+      triple q (lit 0x9) p c ->
+      (forall (P : Prop), (BCIdent V (sat m (lit bvOne)) (lit bvZero) -> BCIdent V q w -> P) ->
+        (BCDiff V (sat m (lit bvOne)) (lit bvZero) -> F (plus x (lit bvOne)) (sat m (lit bvOne)) q -> P) -> P) ->
+      F x m p) =>
+                  step x m p c q got nz (reply nz) (fun (T : Prop)
+                    (last : BCIdent V n z -> BCIdent V q w -> T)
+                    (more : BCDiff V n z -> F y n q -> T) => more cont (tail F step))) hit)))) run);
+  cases len z bad (lt (lit 0xff) len bad (loop src len z)) Goal
+    (fun (empty : BCIdent V len z) => closed Goal)
+    (fun (nz : BCDiff V len z) => order (lit 0xff) len bad (loop src len z) Goal (closed Goal)
+      (fun (small : le len (lit 0xff)) (run : ok (loop src len z)) =>
+        walk src len z run Goal (use nz small)))
+
+# ok observes accepted executions before the table write. after observes
+# the residual computation in the updated store. Calls inline their plans
+# with the caller continuation as return, not a presumed success summary.
+def BRCommit : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (pair word : V -> V -> (V -> R) -> R)
+    (loop : (V -> R) -> V -> V -> V -> R)
+    (tag base table done : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (le : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R) (P : Prop), (ok a -> P) ->
+      (le y x -> ok b -> P) -> ok (lt x y a b) -> P)
+    (byte : V -> V -> V -> Prop) (triple : V -> V -> V -> V -> Prop)
+    (bytes : forall (x i : V), BCReply V R ok (read8 x i) (byte x i))
+    (nodes : forall (t a b : V), BCReply V R ok (node t a b) (BRCReply V (lit bvZero) triple t a b))
+    (load : V -> V -> V -> Prop)
+    (reads : forall (x i : V), BCReply V R ok (read64 x i) (load x i))
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (linkPair : forall (t p : V) (k : V -> R), ok (pair t p k) ->
+      ok (Plan_bktPair V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node t p))
+    (linkWord : forall (s n : V) (k : V -> R), ok (word s n k) ->
+      ok (Plan_bkWord V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node (loop k) s n))
+    (unroll : forall (k : V -> R), forall (I : V -> V -> V -> Prop),
+      (forall (x m p : V), ok (Plan_bkWord_loop V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node (loop k) x m p) ->
+        (forall (q : V), BCDiff V (sat m (lit bvOne)) (lit bvZero) -> ok ((loop k) (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I x m p) ->
+      forall (x m p : V), ok ((loop k) x m p) -> I x m p)
+    (S : Type1) (before : S) (put : S -> V -> V -> V -> S)
+    (after : S -> R -> Prop) (stored : S -> V -> V -> V -> Prop)
+    (writes : forall (x i v : V) (r : R), ok (write64 x i v r) -> after (put before x i v) r)
+    (lookup : forall (x i v : V), stored (put before x i v) x i v)
+    (P : Prop) (use : forall (ty body d src len w ref : V),
+      load base (lit bvZero) ty -> load base (lit bvEight) body ->
+      BCDiff V d (lit bvZero) -> triple d tag ty body ->
+      load (plus table (mul done (lit bvStride))) (lit bvZero) src -> load (plus table (mul done (lit bvStride))) (lit bvEight) len ->
+      BCDiff V len (lit bvZero) -> le len (lit 0xff) -> BCDiff V w (lit bvZero) ->
+      BRCChain V lit plus sat byte triple src len (lit bvZero) w ->
+      BCDiff V ref (lit bvZero) -> triple ref (lit bvTwo) w d ->
+      stored (put before (plus (plus table (mul done (lit bvStride))) (lit bvSixteen)) (lit bvZero) ref)
+        (plus (plus table (mul done (lit bvStride))) (lit bvSixteen)) (lit bvZero) ref ->
+      after (put before (plus (plus table (mul done (lit bvStride))) (lit bvSixteen)) (lit bvZero) ref) (ret (lit bvOne)) -> P),
+    ok (Plan_bktCommit V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 pair word node tag base table done) -> P
+
+theorem brCommit : BRCommit :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (pair word : V -> V -> (V -> R) -> R)
+    (loop : (V -> R) -> V -> V -> V -> R)
+    (tag base table done : V)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (le : V -> V -> Prop)
+    (order : forall (x y : V) (a b : R) (P : Prop), (ok a -> P) ->
+      (le y x -> ok b -> P) -> ok (lt x y a b) -> P)
+    (byte : V -> V -> V -> Prop) (triple : V -> V -> V -> V -> Prop)
+    (bytes : forall (x i : V), BCReply V R ok (read8 x i) (byte x i))
+    (nodes : forall (t a b : V), BCReply V R ok (node t a b) (BRCReply V (lit bvZero) triple t a b))
+    (load : V -> V -> V -> Prop)
+    (reads : forall (x i : V), BCReply V R ok (read64 x i) (load x i))
+    (closed : BCNever (ok (ret (lit bvZero))))
+    (linkPair : forall (t p : V) (k : V -> R), ok (pair t p k) ->
+      ok (Plan_bktPair V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node t p))
+    (linkWord : forall (s n : V) (k : V -> R), ok (word s n k) ->
+      ok (Plan_bkWord V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node (loop k) s n))
+    (unroll : forall (k : V -> R), forall (I : V -> V -> V -> Prop),
+      (forall (x m p : V), ok (Plan_bkWord_loop V R lit k eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 node (loop k) x m p) ->
+        (forall (q : V), BCDiff V (sat m (lit bvOne)) (lit bvZero) -> ok ((loop k) (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I (plus x (lit bvOne)) (sat m (lit bvOne)) q) -> I x m p) ->
+      forall (x m p : V), ok ((loop k) x m p) -> I x m p)
+    (S : Type1) (before : S) (put : S -> V -> V -> V -> S)
+    (after : S -> R -> Prop) (stored : S -> V -> V -> V -> Prop)
+    (writes : forall (x i v : V) (r : R), ok (write64 x i v r) -> after (put before x i v) r)
+    (lookup : forall (x i v : V), stored (put before x i v) x i v)
+    (P : Prop) (use : forall (ty body d src len w ref : V),
+      load base (lit bvZero) ty -> load base (lit bvEight) body ->
+      BCDiff V d (lit bvZero) -> triple d tag ty body ->
+      load (plus table (mul done (lit bvStride))) (lit bvZero) src -> load (plus table (mul done (lit bvStride))) (lit bvEight) len ->
+      BCDiff V len (lit bvZero) -> le len (lit 0xff) -> BCDiff V w (lit bvZero) ->
+      BRCChain V lit plus sat byte triple src len (lit bvZero) w ->
+      BCDiff V ref (lit bvZero) -> triple ref (lit bvTwo) w d ->
+      stored (put before (plus (plus table (mul done (lit bvStride))) (lit bvSixteen)) (lit bvZero) ref)
+        (plus (plus table (mul done (lit bvStride))) (lit bvSixteen)) (lit bvZero) ref ->
+      after (put before (plus (plus table (mul done (lit bvStride))) (lit bvSixteen)) (lit bvZero) ref) (ret (lit bvOne)) -> P) =>
+  let z := lit bvZero;
+  let eight := lit bvEight;
+  let two := lit bvTwo;
+  let bad := ret z;
+  let good := ret (lit bvOne);
+  let row := (plus table (mul done (lit bvStride)));
+  let slot := plus row (lit bvSixteen);
+  let save := fun (ref : V) => write64 slot z ref good;
+  let make := fun (d w : V) => node two w d (fun (ref : V) => eq ref z bad (save ref));
+  let named := fun (d w : V) => eq w z bad (make d w);
+  let encode := fun (d s n : V) => word s n (named d);
+  let size := fun (d s : V) => read64 row eight (encode d s);
+  let start := fun (d : V) => read64 row z (size d);
+  let install := fun (d : V) => eq d z bad (start d);
+  let build := fun (ty body : V) => node tag ty body install;
+  fun (run : ok (pair tag base install)) =>
+  reads base z (fun (ty : V) => read64 base eight (build ty)) P
+    (fun (ty : V) (ht : load base z ty) => reads base eight (build ty) P
+      (fun (body : V) (hb : load base eight body) =>
+        bcGuard V R ok eq z cases bad closed (node tag ty body)
+          (BRCReply V z triple tag ty body) (nodes tag ty body) start P
+          (fun (d : V) (hd : BRCReply V z triple tag ty body d) (nd : BCDiff V d z) =>
+            reads row z (size d) P (fun (src : V) (hs : load row z src) =>
+              reads row eight (encode d src) P (fun (len : V) (hl : load row eight len)
+                (call : ok (word src len (named d))) =>
+                let fail := fun (T : Prop) => cases z z bad (make d z) T
+                  (fun (same : BCIdent V z z) => closed T)
+                  (fun (diff : BCDiff V z z) => diff (ok (make d z) -> T)
+                    (fun (F : V -> Prop) (h : F z) => h));
+                brWord V R lit (named d) eq lt plus sat wrap mul band bor bxor shl shr
+                  quot rem read8 read16 read32 read64 write8 write16 write32 write64
+                  node (loop (named d)) src len ok cases le order byte triple bytes nodes fail
+                  (unroll (named d)) P (fun (nl : BCDiff V len z) (small : le len (lit 0xff))
+                    (w : V) (nw : BCDiff V w z) (path : BRCChain V lit plus sat byte triple src len z w) =>
+                    cases w z bad (make d w) P (fun (same : BCIdent V w z) => closed P)
+                      (fun (diff : BCDiff V w z) =>
+                        bcGuard V R ok eq z cases bad closed (node two w d)
+                          (BRCReply V z triple two w d) (nodes two w d) save P
+                          (fun (ref : V) (hr : BRCReply V z triple two w d ref)
+                            (nr : BCDiff V ref z) (wrote : ok (save ref)) =>
+                            use ty body d src len w ref ht hb nd (hd nd) hs hl nl small nw path
+                              nr (hr nr) (lookup slot z ref) (writes slot z ref good wrote))))
+                  (linkWord src len (named d) call)))))) (linkPair tag base install run)

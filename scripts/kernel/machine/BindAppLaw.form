@@ -1,0 +1,350 @@
+import BindNumbers
+import BindPass
+import BindSyntaxFlow
+
+# Replies carry the state after the call. No determinism or progress is needed.
+def BQAppReply (V R S : Type1) (ok : S -> R -> Prop) (s : S)
+    (op : (V -> R) -> R) (reply : S -> V -> Prop) : Prop :=
+  forall (k : V -> R) (P : Prop),
+    (forall (t : S) (v : V), reply t v -> ok t (k v) -> P) -> ok s (op k) -> P
+
+# The default branch is unrestricted here. The application loop bounds it to 8..12.
+def BQAppPath (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (Take : S -> V -> S -> V -> Prop)
+    (Read Literal : S -> V -> V -> S -> V -> Prop)
+    (Node Lookup Term : S -> V -> V -> V -> S -> V -> Prop)
+    (s : S) (x d b f : V) (u : S) (v : V) : Prop :=
+  forall (Q : Prop),
+    (forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCIdent V x (lit bvOne) -> Lookup t p d b u v -> Q) ->
+    (forall (t w : S) (p c : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCIdent V x (lit 0x28) -> Term t d b f w v ->
+      BCDiff V v (lit bvZero) -> Take w (lit 0x29) u c -> BCDiff V c (lit bvZero) -> Q) ->
+    (forall (t i j : S) (p a n : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCIdent V x (lit 0xe) ->
+      Read t p (lit bvEight) i a -> Read i p (lit bvSixteen) j n -> Literal j a n u v -> Q) ->
+    (forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      Node t (lit bvZero) (sat x (lit bvEight)) (lit bvZero) u v -> Q) -> Q
+
+def BQAppAtom : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (consume : V -> (V -> R) -> R)
+    (literal : V -> V -> (V -> R) -> R)
+    (node lookup parseInner : V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (Take : S -> V -> S -> V -> Prop)
+    (Read Literal : S -> V -> V -> S -> V -> Prop)
+    (Node Lookup Term : S -> V -> V -> V -> S -> V -> Prop)
+    (reads : forall (s : S) (p o : V), BQAppReply V R S ok s (read64 p o) (Read s p o))
+    (literals : forall (s : S) (a n : V), BQAppReply V R S ok s (literal a n) (Literal s a n))
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (takes : forall (s : S) (x : V), BQAppReply V R S ok s (consume x) (Take s x))
+    (nodes : forall (s : S) (x y w : V), BQAppReply V R S ok s (node x y w) (Node s x y w))
+    (lookups : forall (s : S) (x y w : V), BQAppReply V R S ok s (lookup x y w) (Lookup s x y w))
+    (terms : forall (s : S) (x y w : V), BQAppReply V R S ok s (parseInner x y w) (Term s x y w))
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (s : S) (x d b f : V) (P : Prop)
+    (done : forall (u : S) (v : V), BQAppPath V S lit sat Take Read Literal Node Lookup Term s x d b f u v -> ok u (ret v) -> P),
+    ok s (Plan_bqqAtom V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 consume node literal lookup parseInner x d b f) -> P
+
+theorem bqAppAtom : BQAppAtom :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (consume : V -> (V -> R) -> R)
+    (literal : V -> V -> (V -> R) -> R)
+    (node lookup parseInner : V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (Take : S -> V -> S -> V -> Prop)
+    (Read Literal : S -> V -> V -> S -> V -> Prop)
+    (Node Lookup Term : S -> V -> V -> V -> S -> V -> Prop)
+    (reads : forall (s : S) (p o : V), BQAppReply V R S ok s (read64 p o) (Read s p o))
+    (literals : forall (s : S) (a n : V), BQAppReply V R S ok s (literal a n) (Literal s a n))
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (takes : forall (s : S) (x : V), BQAppReply V R S ok s (consume x) (Take s x))
+    (nodes : forall (s : S) (x y w : V), BQAppReply V R S ok s (node x y w) (Node s x y w))
+    (lookups : forall (s : S) (x y w : V), BQAppReply V R S ok s (lookup x y w) (Lookup s x y w))
+    (terms : forall (s : S) (x y w : V), BQAppReply V R S ok s (parseInner x y w) (Term s x y w))
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (s : S) (x d b f : V) (P : Prop)
+    (done : forall (u : S) (v : V), BQAppPath V S lit sat Take Read Literal Node Lookup Term s x d b f u v -> ok u (ret v) -> P) =>
+    let z := lit bvZero;
+    let close := fun (v : V) => consume (lit 0x29) (fun (c : V) => eq c z (ret z) (ret v));
+    let inner := fun (v : V) => eq v z (ret z) (close v);
+    let group := parseInner d b f inner;
+    let sort := node z (sat x (lit bvEight)) z (fun (v : V) => ret v);
+    let length := fun (p a : V) => read64 p (lit bvSixteen) (fun (n : V) => literal a n (fun (v : V) => ret v));
+    let word := fun (p : V) => read64 p (lit bvEight) (length p);
+    let dispatch := fun (p : V) => eq x (lit 0xe) (word p) sort;
+    let other := fun (p : V) => eq x (lit 0x28) group (dispatch p);
+    let var := fun (p : V) => lookup p d b (fun (v : V) => ret v);
+    let choose := fun (p : V) => eq x (lit bvOne) (var p) (other p);
+    takes s x (fun (p : V) => eq p z (ret z) (choose p)) P
+      (fun (t : S) (p : V) (hp : Take s x t p) =>
+        cases t p z (ret z) (choose p) P (fun (h : BCIdent V p z) => zero t P)
+        (fun (nz : BCDiff V p z) => cases t x (lit bvOne) (var p) (other p) P
+          (fun (id : BCIdent V x (lit bvOne)) => lookups t p d b (fun (v : V) => ret v) P
+            (fun (u : S) (v : V) (hv : Lookup t p d b u v) => done u v
+              (fun (Q : Prop) (idCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCIdent V x (lit bvOne) -> Lookup t p d b u v -> Q) (parenCase : forall (t w : S) (p c : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCIdent V x (lit 0x28) -> Term t d b f w v ->
+      BCDiff V v (lit bvZero) -> Take w (lit 0x29) u c -> BCDiff V c (lit bvZero) -> Q)
+      (wordCase : forall (t i j : S) (p a n : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCIdent V x (lit 0xe) ->
+      Read t p (lit bvEight) i a -> Read i p (lit bvSixteen) j n -> Literal j a n u v -> Q)
+      (sortCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      Node t (lit bvZero) (sat x (lit bvEight)) (lit bvZero) u v -> Q) => idCase t p hp nz id hv)))
+          (fun (ni : BCDiff V x (lit bvOne)) => cases t x (lit 0x28) group (dispatch p) P
+            (fun (op : BCIdent V x (lit 0x28)) => terms t d b f inner P
+              (fun (w : S) (v : V) (hv : Term t d b f w v) =>
+                cases w v z (ret z) (close v) P (fun (h : BCIdent V v z) => zero w P)
+                (fun (nv : BCDiff V v z) => takes w (lit 0x29) (fun (c : V) => eq c z (ret z) (ret v)) P
+                  (fun (u : S) (c : V) (hc : Take w (lit 0x29) u c) =>
+                    cases u c z (ret z) (ret v) P (fun (h : BCIdent V c z) => zero u P)
+                    (fun (nc : BCDiff V c z) => done u v
+                      (fun (Q : Prop) (idCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCIdent V x (lit bvOne) -> Lookup t p d b u v -> Q) (parenCase : forall (t w : S) (p c : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCIdent V x (lit 0x28) -> Term t d b f w v ->
+      BCDiff V v (lit bvZero) -> Take w (lit 0x29) u c -> BCDiff V c (lit bvZero) -> Q)
+      (wordCase : forall (t i j : S) (p a n : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCIdent V x (lit 0xe) ->
+      Read t p (lit bvEight) i a -> Read i p (lit bvSixteen) j n -> Literal j a n u v -> Q)
+      (sortCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      Node t (lit bvZero) (sat x (lit bvEight)) (lit bvZero) u v -> Q) => parenCase t w p c hp nz ni op hv nv hc nc))))))
+            (fun (no : BCDiff V x (lit 0x28)) => cases t x (lit 0xe) (word p) sort P
+              (fun (tag : BCIdent V x (lit 0xe)) => reads t p (lit bvEight) (length p) P
+                (fun (i : S) (a : V) (ha : Read t p (lit bvEight) i a) =>
+                  reads i p (lit bvSixteen) (fun (n : V) => literal a n (fun (v : V) => ret v)) P
+                  (fun (j : S) (n : V) (hn : Read i p (lit bvSixteen) j n) =>
+                    literals j a n (fun (v : V) => ret v) P
+                    (fun (u : S) (v : V) (hv : Literal j a n u v) => done u v
+                      (fun (Q : Prop) (idCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCIdent V x (lit bvOne) -> Lookup t p d b u v -> Q) (parenCase : forall (t w : S) (p c : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCIdent V x (lit 0x28) -> Term t d b f w v ->
+      BCDiff V v (lit bvZero) -> Take w (lit 0x29) u c -> BCDiff V c (lit bvZero) -> Q)
+      (wordCase : forall (t i j : S) (p a n : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCIdent V x (lit 0xe) ->
+      Read t p (lit bvEight) i a -> Read i p (lit bvSixteen) j n -> Literal j a n u v -> Q)
+      (sortCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      Node t (lit bvZero) (sat x (lit bvEight)) (lit bvZero) u v -> Q) => wordCase t i j p a n hp nz ni no tag ha hn hv)))))
+              (fun (nw : BCDiff V x (lit 0xe)) => nodes t z (sat x (lit bvEight)) z (fun (v : V) => ret v) P
+              (fun (u : S) (v : V) (hv : Node t z (sat x (lit bvEight)) z u v) => done u v
+                (fun (Q : Prop) (idCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCIdent V x (lit bvOne) -> Lookup t p d b u v -> Q) (parenCase : forall (t w : S) (p c : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCIdent V x (lit 0x28) -> Term t d b f w v ->
+      BCDiff V v (lit bvZero) -> Take w (lit 0x29) u c -> BCDiff V c (lit bvZero) -> Q)
+      (wordCase : forall (t i j : S) (p a n : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCIdent V x (lit 0xe) ->
+      Read t p (lit bvEight) i a -> Read i p (lit bvSixteen) j n -> Literal j a n u v -> Q)
+      (sortCase : forall (t : S) (p : V), Take s x t p -> BCDiff V p (lit bvZero) ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      Node t (lit bvZero) (sat x (lit bvEight)) (lit bvZero) u v -> Q) => sortCase t p hp nz ni no nw hv)))))))
+
+# Each expansion follows a peek and, on an atom tag, one argument block.
+def BQAppLoop (V R : Type1) : Type1 := V -> V -> V -> V -> R
+
+def BQAppNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (peek : (V -> R) -> R)
+    (atom : V -> V -> V -> V -> (V -> R) -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (again : BQAppLoop V R) : BQAppLoop V R :=
+  Plan_bqqApp_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 peek atom node again
+    (Plan_bqqApp_atom V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 peek atom node again
+      (fun (a b c d e : V) => ret (lit bvZero)))
+
+def BQAppFinite (X : Type1) (next : X -> X) (empty run : X) : Prop :=
+  forall (I : X -> Prop), I empty -> (forall (r : X), I r -> I (next r)) -> I run
+
+def BQAppTag (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (x : V) : Prop :=
+  forall (Q : Prop), (BCIdent V x (lit bvOne) -> Q) ->
+    (BCIdent V x (lit 0x28) -> Q) -> (BCIdent V x (lit 0xe) -> Q) ->
+    (BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      BCNever (less x (lit bvEight)) -> BCNever (less (lit 0xc) x) -> Q) -> Q
+
+# A cursor is either exactly the initial state and zero, or a nonempty fold.
+def BQAppCursor (V S : Type1) (z : V) (start : S) (chain : S -> V -> Prop)
+    (s : S) (h : V) : Prop :=
+  forall (I : S -> V -> Prop), I start z ->
+    (forall (t : S) (v : V), chain t v -> BCDiff V v z -> I t v) -> I s h
+
+def BQAppFold : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (consume : V -> (V -> R) -> R)
+    (literal : V -> V -> (V -> R) -> R)
+    (node lookup parseInner : V -> V -> V -> (V -> R) -> R)
+    (peek : (V -> R) -> R)
+    (atom : V -> V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (Take : S -> V -> S -> V -> Prop)
+    (Read Literal : S -> V -> V -> S -> V -> Prop)
+    (Node Lookup Term : S -> V -> V -> V -> S -> V -> Prop)
+    (reads : forall (s : S) (p o : V), BQAppReply V R S ok s (read64 p o) (Read s p o))
+    (literals : forall (s : S) (a n : V), BQAppReply V R S ok s (literal a n) (Literal s a n))
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (takes : forall (s : S) (x : V), BQAppReply V R S ok s (consume x) (Take s x))
+    (nodes : forall (s : S) (x y w : V), BQAppReply V R S ok s (node x y w) (Node s x y w))
+    (lookups : forall (s : S) (x y w : V), BQAppReply V R S ok s (lookup x y w) (Lookup s x y w))
+    (terms : forall (s : S) (x y w : V), BQAppReply V R S ok s (parseInner x y w) (Term s x y w))
+    (less : V -> V -> Prop) (Peek : S -> S -> V -> Prop)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (peeks : forall (s : S), BQAppReply V R S ok s peek (Peek s))
+    (inline : forall (s : S) (x d b f : V) (k : V -> R), ok s (atom x d b f k) ->
+      ok s (Plan_bqqAtom V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 consume node literal lookup parseInner x d b f))
+    (start : S) (d b f : V) (P : Prop) (chain : S -> V -> Prop)
+    (first : forall (t u : S) (x v : V), Peek start t x -> BQAppTag V lit less x ->
+      BQAppPath V S lit sat Take Read Literal Node Lookup Term t x d b f u v -> BCDiff V v (lit bvZero) -> chain u v)
+    (append : forall (s t u w : S) (h x v y : V), chain s h -> BCDiff V h (lit bvZero) ->
+      Peek s t x -> BQAppTag V lit less x -> BQAppPath V S lit sat Take Read Literal Node Lookup Term t x d b f u v ->
+      BCDiff V v (lit bvZero) -> Node u (lit bvSix) h v w y -> BCDiff V y (lit bvZero) -> chain w y)
+    (finish : forall (s t : S) (h x : V), chain s h -> BCDiff V h (lit bvZero) -> Peek s t x ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      (forall (Q : Prop), (less x (lit bvEight) -> Q) ->
+        (BCNever (less x (lit bvEight)) -> less (lit 0xc) x -> Q) -> Q) -> ok t (ret h) -> P)
+    (empty run : BQAppLoop V R)
+    (blocked : forall (s : S) (a i j h : V), BCNever (ok s (empty a i j h)))
+    (finite : BQAppFinite (BQAppLoop V R) (BQAppNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 peek atom node) empty run),
+    ok start (Plan_bqqApp V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 peek atom node run (fun (a i j h x : V) => ret (lit bvZero)) d b f) -> P
+
+theorem bqAppFold : BQAppFold :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (consume : V -> (V -> R) -> R)
+    (literal : V -> V -> (V -> R) -> R)
+    (node lookup parseInner : V -> V -> V -> (V -> R) -> R)
+    (peek : (V -> R) -> R)
+    (atom : V -> V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (Take : S -> V -> S -> V -> Prop)
+    (Read Literal : S -> V -> V -> S -> V -> Prop)
+    (Node Lookup Term : S -> V -> V -> V -> S -> V -> Prop)
+    (reads : forall (s : S) (p o : V), BQAppReply V R S ok s (read64 p o) (Read s p o))
+    (literals : forall (s : S) (a n : V), BQAppReply V R S ok s (literal a n) (Literal s a n))
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (takes : forall (s : S) (x : V), BQAppReply V R S ok s (consume x) (Take s x))
+    (nodes : forall (s : S) (x y w : V), BQAppReply V R S ok s (node x y w) (Node s x y w))
+    (lookups : forall (s : S) (x y w : V), BQAppReply V R S ok s (lookup x y w) (Lookup s x y w))
+    (terms : forall (s : S) (x y w : V), BQAppReply V R S ok s (parseInner x y w) (Term s x y w))
+    (less : V -> V -> Prop) (Peek : S -> S -> V -> Prop)
+    (order : forall (s : S) (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok s a -> Q) -> (BCNever (less x y) -> ok s b -> Q) -> ok s (lt x y a b) -> Q)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (peeks : forall (s : S), BQAppReply V R S ok s peek (Peek s))
+    (inline : forall (s : S) (x d b f : V) (k : V -> R), ok s (atom x d b f k) ->
+      ok s (Plan_bqqAtom V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 consume node literal lookup parseInner x d b f))
+    (start : S) (d b f : V) (P : Prop) (chain : S -> V -> Prop)
+    (first : forall (t u : S) (x v : V), Peek start t x -> BQAppTag V lit less x ->
+      BQAppPath V S lit sat Take Read Literal Node Lookup Term t x d b f u v -> BCDiff V v (lit bvZero) -> chain u v)
+    (append : forall (s t u w : S) (h x v y : V), chain s h -> BCDiff V h (lit bvZero) ->
+      Peek s t x -> BQAppTag V lit less x -> BQAppPath V S lit sat Take Read Literal Node Lookup Term t x d b f u v ->
+      BCDiff V v (lit bvZero) -> Node u (lit bvSix) h v w y -> BCDiff V y (lit bvZero) -> chain w y)
+    (finish : forall (s t : S) (h x : V), chain s h -> BCDiff V h (lit bvZero) -> Peek s t x ->
+      BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+      (forall (Q : Prop), (less x (lit bvEight) -> Q) ->
+        (BCNever (less x (lit bvEight)) -> less (lit 0xc) x -> Q) -> Q) -> ok t (ret h) -> P)
+    (empty run : BQAppLoop V R)
+    (blocked : forall (s : S) (a i j h : V), BCNever (ok s (empty a i j h)))
+    (finite : BQAppFinite (BQAppLoop V R) (BQAppNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 peek atom node) empty run) =>
+    let z := lit bvZero;
+    let refl := fun (F : V -> Prop) (hz : F z) => hz;
+    let cursor := BQAppCursor V S z start chain;
+    let goal := fun (r : BQAppLoop V R) => forall (s : S) (h : V), cursor s h -> ok s (r d b f h) -> P;
+    let base := fun (s : S) (h : V) (i : cursor s h) => blocked s d b f h P;
+    let step := fun (r : BQAppLoop V R) (ih : goal r) (s : S) (h : V) (i : cursor s h) =>
+      let nonempty := i (fun (w : S) (y : V) => BCDiff V y z -> chain w y)
+        (fun (nz : BCDiff V z z) => nz (chain start z) refl)
+        (fun (w : S) (y : V) (c : chain w y) (ny n : BCDiff V y z) => c);
+      let initial := i (fun (w : S) (y : V) => BCIdent V y z -> forall (t : S) (x : V), Peek w t x -> Peek start t x)
+        (fun (e : BCIdent V z z) (t : S) (x : V) (p : Peek start t x) => p)
+        (fun (w : S) (y : V) (c : chain w y) (ny : BCDiff V y z) (e : BCIdent V y z) =>
+          ny (forall (t : S) (x : V), Peek w t x -> Peek start t x) e);
+      let resume := fun (y : V) => eq y z (ret z) (r d b f y);
+      let attach := fun (v : V) => node (lit bvSix) h v resume;
+      let combine := fun (v : V) => eq h z (r d b f v) (attach v);
+      let k := fun (v : V) => eq v z (ret z) (combine v);
+      let reject := fun (w : S) => cases w z z (ret z) (combine z) (forall (Q : Prop), Q)
+        (fun (e : BCIdent V z z) => zero w (forall (Q : Prop), Q))
+        (fun (n : BCDiff V z z) => n (ok w (combine z) -> forall (Q : Prop), Q) refl);
+      let bad := fun (w : S) (Q : Prop) (a : ok w (k z)) => reject w a Q;
+      let readArg := fun (x : V) => atom x d b f k;
+      let high := fun (x : V) => lt (lit 0xc) x (ret h) (readArg x);
+      let low := fun (x : V) => lt x (lit bvEight) (ret h) (high x);
+      let word := fun (x : V) => eq x (lit 0xe) (readArg x) (low x);
+      let group := fun (x : V) => eq x (lit 0x28) (readArg x) (word x);
+      peeks s (fun (x : V) => eq x (lit bvOne) (readArg x) (group x)) P
+        (fun (t : S) (x : V) (p : Peek s t x) =>
+          let advance := fun (g : BQAppTag V lit less x) (accepted : ok t (readArg x)) =>
+            bqAppAtom V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+              consume literal node lookup parseInner S ok Take Read Literal Node Lookup Term reads literals cases takes nodes lookups terms bad t x d b f P
+              (fun (u : S) (v : V) (a : BQAppPath V S lit sat Take Read Literal Node Lookup Term t x d b f u v) =>
+                cases u v z (ret z) (combine v) P (fun (e : BCIdent V v z) => zero u P)
+                (fun (nv : BCDiff V v z) => cases u h z (r d b f v) (attach v) P
+                  (fun (e : BCIdent V h z) => ih u v
+                    (fun (I : S -> V -> Prop) (init : I start z)
+                      (more : forall (w : S) (y : V), chain w y -> BCDiff V y z -> I w y) =>
+                      more u v (first t u x v (initial e t x p) g a nv) nv))
+                  (fun (nh : BCDiff V h z) => nodes u (lit bvSix) h v resume P
+                    (fun (w : S) (y : V) (n : Node u (lit bvSix) h v w y) =>
+                      cases w y z (ret z) (r d b f y) P (fun (e : BCIdent V y z) => zero w P)
+                      (fun (ny : BCDiff V y z) => ih w y
+                        (fun (I : S -> V -> Prop) (init : I start z)
+                      (more : forall (w : S) (y : V), chain w y -> BCDiff V y z -> I w y) =>
+                      more w y (append s t u w h x v y (nonempty nh) nh p g a nv n ny) ny))))))
+              (inline t x d b f k accepted);
+          cases t x (lit bvOne) (readArg x) (group x) P
+            (fun (e : BCIdent V x (lit bvOne)) => advance (fun (Q : Prop) (one : BCIdent V x (lit bvOne) -> Q)
+                (openTag : BCIdent V x (lit 0x28) -> Q) (wordTag : BCIdent V x (lit 0xe) -> Q)
+                (level : BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+                  BCNever (less x (lit bvEight)) -> BCNever (less (lit 0xc) x) -> Q) => one e))
+            (fun (ni : BCDiff V x (lit bvOne)) => cases t x (lit 0x28) (readArg x) (word x) P
+              (fun (e : BCIdent V x (lit 0x28)) => advance (fun (Q : Prop) (one : BCIdent V x (lit bvOne) -> Q)
+                (openTag : BCIdent V x (lit 0x28) -> Q) (wordTag : BCIdent V x (lit 0xe) -> Q)
+                (level : BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+                  BCNever (less x (lit bvEight)) -> BCNever (less (lit 0xc) x) -> Q) => openTag e))
+              (fun (no : BCDiff V x (lit 0x28)) => cases t x (lit 0xe) (readArg x) (low x) P
+                (fun (e : BCIdent V x (lit 0xe)) => advance (fun (Q : Prop) (one : BCIdent V x (lit bvOne) -> Q)
+                (openTag : BCIdent V x (lit 0x28) -> Q) (wordTag : BCIdent V x (lit 0xe) -> Q)
+                (level : BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+                  BCNever (less x (lit bvEight)) -> BCNever (less (lit 0xc) x) -> Q) => wordTag e))
+                (fun (nw : BCDiff V x (lit 0xe)) =>
+                let stop := fun (outside : forall (Q : Prop), (less x (lit bvEight) -> Q) ->
+              (BCNever (less x (lit bvEight)) -> less (lit 0xc) x -> Q) -> Q) (a : ok t (ret h)) =>
+                  let nh := fun (Q : Prop) (e : BCIdent V h z) => zero t Q (e (fun (v : V) => ok t (ret v)) a);
+                  finish s t h x (nonempty nh) nh p ni no nw outside a;
+                order t x (lit bvEight) (ret h) (high x) P
+                  (fun (l : less x (lit bvEight)) => stop (fun (Q : Prop) (left : less x (lit bvEight) -> Q)
+                    (right : BCNever (less x (lit bvEight)) -> less (lit 0xc) x -> Q) => left l))
+                  (fun (nl : BCNever (less x (lit bvEight))) => order t (lit 0xc) x (ret h) (readArg x) P
+                    (fun (u : less (lit 0xc) x) => stop (fun (Q : Prop) (left : less x (lit bvEight) -> Q)
+                      (right : BCNever (less x (lit bvEight)) -> less (lit 0xc) x -> Q) => right nl u))
+                    (fun (nu : BCNever (less (lit 0xc) x)) => advance (fun (Q : Prop) (one : BCIdent V x (lit bvOne) -> Q)
+                (openTag : BCIdent V x (lit 0x28) -> Q) (wordTag : BCIdent V x (lit 0xe) -> Q)
+                (level : BCDiff V x (lit bvOne) -> BCDiff V x (lit 0x28) -> BCDiff V x (lit 0xe) ->
+                  BCNever (less x (lit bvEight)) -> BCNever (less (lit 0xc) x) -> Q) => level ni no nw nl nu)))))));
+    finite goal base step start z
+      (fun (I : S -> V -> Prop) (init : I start z)
+        (more : forall (w : S) (y : V), chain w y -> BCDiff V y z -> I w y) => init)
+
+def BQApp : Prop := forall (P : Prop), (BQAppAtom -> BQAppFold -> P) -> P
+
+theorem bqApp : BQApp :=
+  fun (P : Prop) (both : BQAppAtom -> BQAppFold -> P) => both bqAppAtom bqAppFold

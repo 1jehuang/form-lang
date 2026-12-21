@@ -1,0 +1,170 @@
+import BindNumbers
+import BindPass
+import BindSyntaxFlow
+
+# A finite label expansion starts at an unreachable jump.
+def BQWrapFinite (X : Type1) (step : X -> X) (empty run : X) : Prop :=
+  forall (I : X -> Prop), I empty -> (forall (g : X), I g -> I (step g)) -> I run
+
+# Calls can change parser or arena state. Only the immediate reply is constrained.
+def BQWrapCall (V R S : Type1) (ok : S -> R -> Prop) (s : S)
+    (op : (V -> R) -> R) (rel : S -> V -> Prop) : Prop :=
+  forall (k : V -> R) (P : Prop),
+    (forall (u : S) (x : V), rel u x -> ok u (k x) -> P) -> ok s (op k) -> P
+
+def BQWrapGroupsNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (take : V -> (V -> R) -> R) (group : V -> V -> V -> (V -> R) -> R) (jump : (V -> V -> V -> R)) : (V -> V -> V -> R) :=
+  Plan_bqqParams_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 take group jump
+
+# Group replies are absolute heights. The final result is biased by one.
+def BQWrapGroups : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (take : V -> (V -> R) -> R) (group : V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (taken : S -> V -> S -> V -> Prop)
+    (parsed : S -> V -> V -> V -> S -> V -> Prop)
+    (scan : forall (s : S) (c : V), BQWrapCall V R S ok s (take c) (taken s c))
+    (parse : forall (s : S) (d h f : V), BQWrapCall V R S ok s (group d h f) (parsed s d h f))
+    (fuel : V) (P : Prop) (valid : S -> V -> V -> Prop)
+    (advance : forall (s u w : S) (d h p n : V), valid s d h ->
+      taken s (lit 0x28) u p -> BCDiff V p (lit bvZero) -> parsed u d h fuel w n ->
+      BCDiff V n (lit bvZero) -> valid w (plus d (sat n h)) n)
+    (finish : forall (s u : S) (d h p : V), valid s d h -> taken s (lit 0x28) u p ->
+      BCIdent V p (lit bvZero) -> ok u (ret (plus h (lit bvOne))) -> P)
+    (empty run : (V -> V -> V -> R))
+    (blocked : forall (s : S) (d h fuel : V), BCNever (ok s (empty d h fuel)))
+    (finite : BQWrapFinite (V -> V -> V -> R) (BQWrapGroupsNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 take group) empty run)
+    (origin : S) (depth stack : V) (begin : valid origin depth stack),
+    ok origin (Plan_bqqParams V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 take group run depth stack fuel) -> P
+
+theorem bqWrapParams : BQWrapGroups :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (take : V -> (V -> R) -> R) (group : V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (taken : S -> V -> S -> V -> Prop)
+    (parsed : S -> V -> V -> V -> S -> V -> Prop)
+    (scan : forall (s : S) (c : V), BQWrapCall V R S ok s (take c) (taken s c))
+    (parse : forall (s : S) (d h f : V), BQWrapCall V R S ok s (group d h f) (parsed s d h f))
+    (fuel : V) (P : Prop) (valid : S -> V -> V -> Prop)
+    (advance : forall (s u w : S) (d h p n : V), valid s d h ->
+      taken s (lit 0x28) u p -> BCDiff V p (lit bvZero) -> parsed u d h fuel w n ->
+      BCDiff V n (lit bvZero) -> valid w (plus d (sat n h)) n)
+    (finish : forall (s u : S) (d h p : V), valid s d h -> taken s (lit 0x28) u p ->
+      BCIdent V p (lit bvZero) -> ok u (ret (plus h (lit bvOne))) -> P)
+    (empty run : (V -> V -> V -> R))
+    (blocked : forall (s : S) (d h fuel : V), BCNever (ok s (empty d h fuel)))
+    (finite : BQWrapFinite (V -> V -> V -> R) (BQWrapGroupsNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 take group) empty run)
+    (origin : S) (depth stack : V) (begin : valid origin depth stack) =>
+    let z := lit bvZero;
+    let invariant := fun (g : (V -> V -> V -> R)) => forall (s : S) (d h : V),
+      valid s d h -> ok s (g d h fuel) -> P;
+    let result := finite invariant
+      (fun (s : S) (d h : V) (i : valid s d h) => blocked s d h fuel P)
+      (fun (g : (V -> V -> V -> R)) (ih : invariant g) (s : S) (d h : V) (i : valid s d h) =>
+        let stop := ret (plus h (lit bvOne));
+        let next := fun (n : V) => g (plus d (sat n h)) n fuel;
+        let k := fun (n : V) => eq n z (ret z) (next n);
+        scan s (lit 0x28) (fun (p : V) => eq p z stop (group d h fuel k)) P
+          (fun (u : S) (p : V) (a : taken s (lit 0x28) u p) =>
+            cases u p z stop (group d h fuel k) P (finish s u d h p i a)
+              (fun (yes : BCDiff V p z) => parse u d h fuel k P
+                (fun (w : S) (n : V) (b : parsed u d h fuel w n) =>
+                  cases w n z (ret z) (next n) P
+                    (fun (bad : BCIdent V n z) => zero w P)
+                    (fun (good : BCDiff V n z) => ih w (plus d (sat n h)) n
+                      (advance s u w d h p n i a yes b good))))));
+    result origin depth stack begin
+
+def BQWrapFoldNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (domains : V) (jump : (V -> V -> V -> V -> R)) : (V -> V -> V -> V -> R) :=
+  Plan_bqqWrap_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node jump domains
+
+# Descending slots feed the left child, with the old term on the right.
+def BQWrapFold : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (domains : V)
+    (S : Type1) (ok : S -> R -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (load : S -> V -> V -> V -> Prop) (built : S -> V -> V -> V -> S -> V -> Prop)
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (make : forall (s : S) (a b c : V), BQWrapCall V R S ok s (node a b c) (built s a b c))
+    (tag low : V) (P : Prop) (valid : S -> V -> V -> Prop)
+    (advance : forall (s u : S) (h t d n : V), valid s h t -> BCDiff V low h ->
+      load s (plus domains (mul (sat h (lit bvOne)) (lit bvEight))) (lit bvZero) d ->
+      built s tag d t u n -> BCDiff V n (lit bvZero) -> valid u (sat h (lit bvOne)) n)
+    (finish : forall (s : S) (h t : V), valid s h t -> BCIdent V low h -> ok s (ret t) -> P)
+    (empty run : (V -> V -> V -> V -> R))
+    (blocked : forall (s : S) (tag low h t : V), BCNever (ok s (empty tag low h t)))
+    (finite : BQWrapFinite (V -> V -> V -> V -> R) (BQWrapFoldNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node domains) empty run)
+    (origin : S) (high body : V) (begin : valid origin high body),
+    ok origin (Plan_bqqWrap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node run domains tag low high body) -> P
+
+theorem bqWrapWrap : BQWrapFold :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (domains : V)
+    (S : Type1) (ok : S -> R -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (load : S -> V -> V -> V -> Prop) (built : S -> V -> V -> V -> S -> V -> Prop)
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (make : forall (s : S) (a b c : V), BQWrapCall V R S ok s (node a b c) (built s a b c))
+    (tag low : V) (P : Prop) (valid : S -> V -> V -> Prop)
+    (advance : forall (s u : S) (h t d n : V), valid s h t -> BCDiff V low h ->
+      load s (plus domains (mul (sat h (lit bvOne)) (lit bvEight))) (lit bvZero) d ->
+      built s tag d t u n -> BCDiff V n (lit bvZero) -> valid u (sat h (lit bvOne)) n)
+    (finish : forall (s : S) (h t : V), valid s h t -> BCIdent V low h -> ok s (ret t) -> P)
+    (empty run : (V -> V -> V -> V -> R))
+    (blocked : forall (s : S) (tag low h t : V), BCNever (ok s (empty tag low h t)))
+    (finite : BQWrapFinite (V -> V -> V -> V -> R) (BQWrapFoldNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node domains) empty run)
+    (origin : S) (high body : V) (begin : valid origin high body) =>
+    let z := lit bvZero;
+    let invariant := fun (g : (V -> V -> V -> V -> R)) => forall (s : S) (h t : V),
+      valid s h t -> ok s (g tag low h t) -> P;
+    let result := finite invariant
+      (fun (s : S) (h t : V) (i : valid s h t) => blocked s tag low h t P)
+      (fun (g : (V -> V -> V -> V -> R)) (ih : invariant g) (s : S) (h t : V) (i : valid s h t) =>
+        let prev := sat h (lit bvOne);
+        let addr := plus domains (mul prev (lit bvEight));
+        let k := fun (n : V) => eq n z (ret z) (g tag low prev n);
+        let visit := fun (d : V) => node tag d t k;
+        cases s low h (ret t) (read64 addr z visit) P (finish s h t i)
+          (fun (more : BCDiff V low h) => reads s addr z visit P
+            (fun (d : V) (a : load s addr z d) => make s tag d t k P
+              (fun (u : S) (n : V) (b : built s tag d t u n) =>
+                cases u n z (ret z) (g tag low prev n) P
+                  (fun (bad : BCIdent V n z) => zero u P)
+                  (fun (good : BCDiff V n z) => ih u prev n
+                    (advance s u h t d n i more a b good))))));
+    result origin high body begin
+
+def BQWrap : Prop := forall (P : Prop), (BQWrapGroups -> BQWrapFold -> P) -> P
+
+theorem bqWrap : BQWrap :=
+  fun (P : Prop) (both : BQWrapGroups -> BQWrapFold -> P) => both bqWrapParams bqWrapWrap

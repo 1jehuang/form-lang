@@ -1,0 +1,426 @@
+import BindNumbers
+import BindPass
+import BindSyntaxFlow
+
+# Accepting paths thread arbitrary state through every reply. Term consumes
+# one fuel unit before dispatch. Lambda receives that residual fuel and
+# extends depth by the decoded parameter stack difference, not by one.
+# Neither straight-line plan uses a memory primitive or a jump label.
+def BQTerm : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (callTake : V -> (V -> R) -> R)
+    (stepTake : S -> V -> S -> V -> Prop)
+    (lawTake : forall (s : S) (a : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepTake s a t x -> ok t (k x) -> P) ->
+      ok s (callTake a k) -> P)
+    (callApp : V -> V -> V -> (V -> R) -> R)
+    (stepApp : S -> V -> V -> V -> S -> V -> Prop)
+    (lawApp : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepApp s a b c t x -> ok t (k x) -> P) ->
+      ok s (callApp a b c k) -> P)
+    (callBind : V -> V -> V -> V -> (V -> R) -> R)
+    (stepBind : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (lawBind : forall (s : S) (a b c d : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepBind s a b c d t x -> ok t (k x) -> P) ->
+      ok s (callBind a b c d k) -> P)
+    (callTerm : V -> V -> V -> (V -> R) -> R)
+    (stepTerm : S -> V -> V -> V -> S -> V -> Prop)
+    (lawTerm : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepTerm s a b c t x -> ok t (k x) -> P) ->
+      ok s (callTerm a b c k) -> P)
+    (callNode : V -> V -> V -> (V -> R) -> R)
+    (stepNode : S -> V -> V -> V -> S -> V -> Prop)
+    (lawNode : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepNode s a b c t x -> ok t (k x) -> P) ->
+      ok s (callNode a b c k) -> P)
+    (callAlias : V -> V -> V -> (V -> R) -> R)
+    (stepAlias : S -> V -> V -> V -> S -> V -> Prop)
+    (lawAlias : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepAlias s a b c t x -> ok t (k x) -> P) ->
+      ok s (callAlias a b c k) -> P)
+    (callLambda : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stepLambda : S -> V -> V -> V -> V -> V -> S -> V -> Prop)
+    (lawLambda : forall (s : S) (a b c d e : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepLambda s a b c d e t x -> ok t (k x) -> P) ->
+      ok s (callLambda a b c d e k) -> P)
+    (callParams : V -> V -> V -> (V -> R) -> R)
+    (stepParams : S -> V -> V -> V -> S -> V -> Prop)
+    (lawParams : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepParams s a b c t x -> ok t (k x) -> P) ->
+      ok s (callParams a b c k) -> P)
+    (callWrap : V -> V -> V -> V -> (V -> R) -> R)
+    (stepWrap : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (lawWrap : forall (s : S) (a b c d : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepWrap s a b c d t x -> ok t (k x) -> P) ->
+      ok s (callWrap a b c d k) -> P)
+    (Q : Prop) (both :
+    (forall (initial : S) (d u f : V) (P : Prop)
+      (onLhs : forall (sisLet sisPi sisLam slhs sdash : S) (isLet isPi isLam lhs dash : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCIdent V isLam (lit bvZero) ->
+        stepApp sisLam d u (sat f (lit bvOne)) slhs lhs ->
+        BCDiff V lhs (lit bvZero) ->
+        stepTake slhs (lit 0x2d) sdash dash ->
+        BCIdent V dash (lit bvZero) ->
+        ok sdash (ret lhs) ->
+        P)
+      (onNode : forall (sisLet sisPi sisLam slhs sdash sbound srhs snode : S) (isLet isPi isLam lhs dash bound rhs node : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCIdent V isLam (lit bvZero) ->
+        stepApp sisLam d u (sat f (lit bvOne)) slhs lhs ->
+        BCDiff V lhs (lit bvZero) ->
+        stepTake slhs (lit 0x2d) sdash dash ->
+        BCDiff V dash (lit bvZero) ->
+        stepBind sdash d u (lit bvZero) (lit bvZero) sbound bound ->
+        BCDiff V bound (lit bvZero) ->
+        stepTerm sbound (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) srhs rhs ->
+        BCDiff V rhs (lit bvZero) ->
+        stepNode srhs (lit bvFour) lhs rhs snode node ->
+        ok snode (ret node) ->
+        P)
+      (onLam : forall (sisLet sisPi sisLam slam : S) (isLet isPi isLam lam : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCDiff V isLam (lit bvZero) ->
+        stepLambda sisLam (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) slam lam ->
+        ok slam (ret lam) ->
+        P)
+      (onPi : forall (sisLet sisPi spi : S) (isLet isPi pi : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCDiff V isPi (lit bvZero) ->
+        stepLambda sisPi (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) spi pi ->
+        ok spi (ret pi) ->
+        P)
+      (onAlias : forall (sisLet salias : S) (isLet alias : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCDiff V isLet (lit bvZero) ->
+        stepAlias sisLet d u (sat f (lit bvOne)) salias alias ->
+        ok salias (ret alias) ->
+        P),
+      ok initial (Plan_bqqTerm V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        callTake callApp callBind callTerm callNode callAlias callLambda d u f) -> P) ->
+    (forall (initial : S) (tag delim d u f : V) (P : Prop)
+      (onWrapped : forall (sp staken sbody swrapped : S) (p taken body wrapped : V),
+        stepParams initial d u f sp p ->
+        BCDiff V p (lit bvZero) ->
+        BCDiff V (sat p (lit bvOne)) u ->
+        stepTake sp delim staken taken ->
+        BCDiff V taken (lit bvZero) ->
+        stepTerm staken (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f sbody body ->
+        BCDiff V body (lit bvZero) ->
+        stepWrap sbody tag u (sat p (lit bvOne)) body swrapped wrapped ->
+        ok swrapped (ret wrapped) ->
+        P),
+      ok initial (Plan_bqqLambda V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        callParams callTake callTerm callWrap tag delim d u f) -> P) -> Q), Q
+
+theorem bqTerm : BQTerm :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (S : Type1) (ok : S -> R -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (callTake : V -> (V -> R) -> R)
+    (stepTake : S -> V -> S -> V -> Prop)
+    (lawTake : forall (s : S) (a : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepTake s a t x -> ok t (k x) -> P) ->
+      ok s (callTake a k) -> P)
+    (callApp : V -> V -> V -> (V -> R) -> R)
+    (stepApp : S -> V -> V -> V -> S -> V -> Prop)
+    (lawApp : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepApp s a b c t x -> ok t (k x) -> P) ->
+      ok s (callApp a b c k) -> P)
+    (callBind : V -> V -> V -> V -> (V -> R) -> R)
+    (stepBind : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (lawBind : forall (s : S) (a b c d : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepBind s a b c d t x -> ok t (k x) -> P) ->
+      ok s (callBind a b c d k) -> P)
+    (callTerm : V -> V -> V -> (V -> R) -> R)
+    (stepTerm : S -> V -> V -> V -> S -> V -> Prop)
+    (lawTerm : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepTerm s a b c t x -> ok t (k x) -> P) ->
+      ok s (callTerm a b c k) -> P)
+    (callNode : V -> V -> V -> (V -> R) -> R)
+    (stepNode : S -> V -> V -> V -> S -> V -> Prop)
+    (lawNode : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepNode s a b c t x -> ok t (k x) -> P) ->
+      ok s (callNode a b c k) -> P)
+    (callAlias : V -> V -> V -> (V -> R) -> R)
+    (stepAlias : S -> V -> V -> V -> S -> V -> Prop)
+    (lawAlias : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepAlias s a b c t x -> ok t (k x) -> P) ->
+      ok s (callAlias a b c k) -> P)
+    (callLambda : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (stepLambda : S -> V -> V -> V -> V -> V -> S -> V -> Prop)
+    (lawLambda : forall (s : S) (a b c d e : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepLambda s a b c d e t x -> ok t (k x) -> P) ->
+      ok s (callLambda a b c d e k) -> P)
+    (callParams : V -> V -> V -> (V -> R) -> R)
+    (stepParams : S -> V -> V -> V -> S -> V -> Prop)
+    (lawParams : forall (s : S) (a b c : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepParams s a b c t x -> ok t (k x) -> P) ->
+      ok s (callParams a b c k) -> P)
+    (callWrap : V -> V -> V -> V -> (V -> R) -> R)
+    (stepWrap : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (lawWrap : forall (s : S) (a b c d : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (x : V), stepWrap s a b c d t x -> ok t (k x) -> P) ->
+      ok s (callWrap a b c d k) -> P)
+    (Q : Prop) (both :
+    (forall (initial : S) (d u f : V) (P : Prop)
+      (onLhs : forall (sisLet sisPi sisLam slhs sdash : S) (isLet isPi isLam lhs dash : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCIdent V isLam (lit bvZero) ->
+        stepApp sisLam d u (sat f (lit bvOne)) slhs lhs ->
+        BCDiff V lhs (lit bvZero) ->
+        stepTake slhs (lit 0x2d) sdash dash ->
+        BCIdent V dash (lit bvZero) ->
+        ok sdash (ret lhs) ->
+        P)
+      (onNode : forall (sisLet sisPi sisLam slhs sdash sbound srhs snode : S) (isLet isPi isLam lhs dash bound rhs node : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCIdent V isLam (lit bvZero) ->
+        stepApp sisLam d u (sat f (lit bvOne)) slhs lhs ->
+        BCDiff V lhs (lit bvZero) ->
+        stepTake slhs (lit 0x2d) sdash dash ->
+        BCDiff V dash (lit bvZero) ->
+        stepBind sdash d u (lit bvZero) (lit bvZero) sbound bound ->
+        BCDiff V bound (lit bvZero) ->
+        stepTerm sbound (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) srhs rhs ->
+        BCDiff V rhs (lit bvZero) ->
+        stepNode srhs (lit bvFour) lhs rhs snode node ->
+        ok snode (ret node) ->
+        P)
+      (onLam : forall (sisLet sisPi sisLam slam : S) (isLet isPi isLam lam : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCDiff V isLam (lit bvZero) ->
+        stepLambda sisLam (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) slam lam ->
+        ok slam (ret lam) ->
+        P)
+      (onPi : forall (sisLet sisPi spi : S) (isLet isPi pi : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCDiff V isPi (lit bvZero) ->
+        stepLambda sisPi (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) spi pi ->
+        ok spi (ret pi) ->
+        P)
+      (onAlias : forall (sisLet salias : S) (isLet alias : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCDiff V isLet (lit bvZero) ->
+        stepAlias sisLet d u (sat f (lit bvOne)) salias alias ->
+        ok salias (ret alias) ->
+        P),
+      ok initial (Plan_bqqTerm V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        callTake callApp callBind callTerm callNode callAlias callLambda d u f) -> P) ->
+    (forall (initial : S) (tag delim d u f : V) (P : Prop)
+      (onWrapped : forall (sp staken sbody swrapped : S) (p taken body wrapped : V),
+        stepParams initial d u f sp p ->
+        BCDiff V p (lit bvZero) ->
+        BCDiff V (sat p (lit bvOne)) u ->
+        stepTake sp delim staken taken ->
+        BCDiff V taken (lit bvZero) ->
+        stepTerm staken (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f sbody body ->
+        BCDiff V body (lit bvZero) ->
+        stepWrap sbody tag u (sat p (lit bvOne)) body swrapped wrapped ->
+        ok swrapped (ret wrapped) ->
+        P),
+      ok initial (Plan_bqqLambda V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64
+        callParams callTake callTerm callWrap tag delim d u f) -> P) -> Q) =>
+    both
+    (fun (initial : S) (d u f : V) (P : Prop)
+      (onLhs : forall (sisLet sisPi sisLam slhs sdash : S) (isLet isPi isLam lhs dash : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCIdent V isLam (lit bvZero) ->
+        stepApp sisLam d u (sat f (lit bvOne)) slhs lhs ->
+        BCDiff V lhs (lit bvZero) ->
+        stepTake slhs (lit 0x2d) sdash dash ->
+        BCIdent V dash (lit bvZero) ->
+        ok sdash (ret lhs) ->
+        P)
+      (onNode : forall (sisLet sisPi sisLam slhs sdash sbound srhs snode : S) (isLet isPi isLam lhs dash bound rhs node : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCIdent V isLam (lit bvZero) ->
+        stepApp sisLam d u (sat f (lit bvOne)) slhs lhs ->
+        BCDiff V lhs (lit bvZero) ->
+        stepTake slhs (lit 0x2d) sdash dash ->
+        BCDiff V dash (lit bvZero) ->
+        stepBind sdash d u (lit bvZero) (lit bvZero) sbound bound ->
+        BCDiff V bound (lit bvZero) ->
+        stepTerm sbound (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) srhs rhs ->
+        BCDiff V rhs (lit bvZero) ->
+        stepNode srhs (lit bvFour) lhs rhs snode node ->
+        ok snode (ret node) ->
+        P)
+      (onLam : forall (sisLet sisPi sisLam slam : S) (isLet isPi isLam lam : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCIdent V isPi (lit bvZero) ->
+        stepTake sisPi (lit bvSix) sisLam isLam ->
+        BCDiff V isLam (lit bvZero) ->
+        stepLambda sisLam (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) slam lam ->
+        ok slam (ret lam) ->
+        P)
+      (onPi : forall (sisLet sisPi spi : S) (isLet isPi pi : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCIdent V isLet (lit bvZero) ->
+        stepTake sisLet (lit bvFive) sisPi isPi ->
+        BCDiff V isPi (lit bvZero) ->
+        stepLambda sisPi (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) spi pi ->
+        ok spi (ret pi) ->
+        P)
+      (onAlias : forall (sisLet salias : S) (isLet alias : V),
+        BCDiff V f (lit bvZero) ->
+        stepTake initial (lit 0x7) sisLet isLet ->
+        BCDiff V isLet (lit bvZero) ->
+        stepAlias sisLet d u (sat f (lit bvOne)) salias alias ->
+        ok salias (ret alias) ->
+        P) =>
+      (cases initial f (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x7) (fun (isLet : V) => (eq isLet (lit bvZero) (callTake (lit bvFive) (fun (isPi : V) => (eq isPi (lit bvZero) (callTake (lit bvSix) (fun (isLam : V) => (eq isLam (lit bvZero) (callApp d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))))))) (callLambda (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam)))))) (callLambda (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) (fun (pi : V) => (ret pi)))))) (callAlias d u (sat f (lit bvOne)) (fun (alias : V) => (ret alias)))))) P
+        (fun (g0 : BCIdent V f (lit bvZero)) =>
+          (zero initial P))
+        (fun (g0 : BCDiff V f (lit bvZero)) =>
+          (lawTake initial (lit 0x7) (fun (isLet : V) => (eq isLet (lit bvZero) (callTake (lit bvFive) (fun (isPi : V) => (eq isPi (lit bvZero) (callTake (lit bvSix) (fun (isLam : V) => (eq isLam (lit bvZero) (callApp d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))))))) (callLambda (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam)))))) (callLambda (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) (fun (pi : V) => (ret pi)))))) (callAlias d u (sat f (lit bvOne)) (fun (alias : V) => (ret alias))))) P
+          (fun (sisLet : S) (isLet : V) (hisLet : stepTake initial (lit 0x7) sisLet isLet) =>
+            (cases sisLet isLet (lit bvZero) (callTake (lit bvFive) (fun (isPi : V) => (eq isPi (lit bvZero) (callTake (lit bvSix) (fun (isLam : V) => (eq isLam (lit bvZero) (callApp d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))))))) (callLambda (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam)))))) (callLambda (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) (fun (pi : V) => (ret pi)))))) (callAlias d u (sat f (lit bvOne)) (fun (alias : V) => (ret alias))) P
+            (fun (g4 : BCIdent V isLet (lit bvZero)) =>
+              (lawTake sisLet (lit bvFive) (fun (isPi : V) => (eq isPi (lit bvZero) (callTake (lit bvSix) (fun (isLam : V) => (eq isLam (lit bvZero) (callApp d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))))))) (callLambda (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam)))))) (callLambda (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) (fun (pi : V) => (ret pi))))) P
+              (fun (sisPi : S) (isPi : V) (hisPi : stepTake sisLet (lit bvFive) sisPi isPi) =>
+                (cases sisPi isPi (lit bvZero) (callTake (lit bvSix) (fun (isLam : V) => (eq isLam (lit bvZero) (callApp d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))))))) (callLambda (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam)))))) (callLambda (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) (fun (pi : V) => (ret pi))) P
+                (fun (g8 : BCIdent V isPi (lit bvZero)) =>
+                  (lawTake sisPi (lit bvSix) (fun (isLam : V) => (eq isLam (lit bvZero) (callApp d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))))))) (callLambda (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam))))) P
+                  (fun (sisLam : S) (isLam : V) (hisLam : stepTake sisPi (lit bvSix) sisLam isLam) =>
+                    (cases sisLam isLam (lit bvZero) (callApp d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))))))) (callLambda (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam))) P
+                    (fun (g12 : BCIdent V isLam (lit bvZero)) =>
+                      (lawApp sisLam d u (sat f (lit bvOne)) (fun (lhs : V) => (eq lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node)))))))))))))) P
+                      (fun (slhs : S) (lhs : V) (hlhs : stepApp sisLam d u (sat f (lit bvOne)) slhs lhs) =>
+                        (cases slhs lhs (lit bvZero) (ret (lit bvZero)) (callTake (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node)))))))))))) P
+                        (fun (g16 : BCIdent V lhs (lit bvZero)) =>
+                          (zero slhs P))
+                        (fun (g16 : BCDiff V lhs (lit bvZero)) =>
+                          (lawTake slhs (lit 0x2d) (fun (dash : V) => (eq dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))))) P
+                          (fun (sdash : S) (dash : V) (hdash : stepTake slhs (lit 0x2d) sdash dash) =>
+                            (cases sdash dash (lit bvZero) (ret lhs) (callBind d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))))))) P
+                            (fun (g20 : BCIdent V dash (lit bvZero)) =>
+                              (onLhs sisLet sisPi sisLam slhs sdash isLet isPi isLam lhs dash g0 hisLet g4 hisPi g8 hisLam g12 hlhs g16 hdash g20))
+                            (fun (g20 : BCDiff V dash (lit bvZero)) =>
+                              (lawBind sdash d u (lit bvZero) (lit bvZero) (fun (bound : V) => (eq bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node)))))))) P
+                              (fun (sbound : S) (bound : V) (hbound : stepBind sdash d u (lit bvZero) (lit bvZero) sbound bound) =>
+                                (cases sbound bound (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node)))))) P
+                                (fun (g24 : BCIdent V bound (lit bvZero)) =>
+                                  (zero sbound P))
+                                (fun (g24 : BCDiff V bound (lit bvZero)) =>
+                                  (lawTerm sbound (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) (fun (rhs : V) => (eq rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))))) P
+                                  (fun (srhs : S) (rhs : V) (hrhs : stepTerm sbound (plus d (lit bvOne)) (plus u (lit bvOne)) (sat f (lit bvOne)) srhs rhs) =>
+                                    (cases srhs rhs (lit bvZero) (ret (lit bvZero)) (callNode (lit bvFour) lhs rhs (fun (node : V) => (ret node))) P
+                                    (fun (g28 : BCIdent V rhs (lit bvZero)) =>
+                                      (zero srhs P))
+                                    (fun (g28 : BCDiff V rhs (lit bvZero)) =>
+                                      (lawNode srhs (lit bvFour) lhs rhs (fun (node : V) => (ret node)) P
+                                      (fun (snode : S) (node : V) (hnode : stepNode srhs (lit bvFour) lhs rhs snode node) =>
+                                        (onNode sisLet sisPi sisLam slhs sdash sbound srhs snode isLet isPi isLam lhs dash bound rhs node g0 hisLet g4 hisPi g8 hisLam g12 hlhs g16 hdash g20 hbound g24 hrhs g28 hnode))))))))))))))))))))
+                    (fun (g12 : BCDiff V isLam (lit bvZero)) =>
+                      (lawLambda sisLam (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) (fun (lam : V) => (ret lam)) P
+                      (fun (slam : S) (lam : V) (hlam : stepLambda sisLam (lit bvFive) (lit 0x3e) d u (sat f (lit bvOne)) slam lam) =>
+                        (onLam sisLet sisPi sisLam slam isLet isPi isLam lam g0 hisLet g4 hisPi g8 hisLam g12 hlam))))))))
+                (fun (g8 : BCDiff V isPi (lit bvZero)) =>
+                  (lawLambda sisPi (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) (fun (pi : V) => (ret pi)) P
+                  (fun (spi : S) (pi : V) (hpi : stepLambda sisPi (lit bvFour) (lit 0x2c) d u (sat f (lit bvOne)) spi pi) =>
+                    (onPi sisLet sisPi spi isLet isPi pi g0 hisLet g4 hisPi g8 hpi))))))))
+            (fun (g4 : BCDiff V isLet (lit bvZero)) =>
+              (lawAlias sisLet d u (sat f (lit bvOne)) (fun (alias : V) => (ret alias)) P
+              (fun (salias : S) (alias : V) (halias : stepAlias sisLet d u (sat f (lit bvOne)) salias alias) =>
+                (onAlias sisLet salias isLet alias g0 hisLet g4 halias))))))))))
+    (fun (initial : S) (tag delim d u f : V) (P : Prop)
+      (onWrapped : forall (sp staken sbody swrapped : S) (p taken body wrapped : V),
+        stepParams initial d u f sp p ->
+        BCDiff V p (lit bvZero) ->
+        BCDiff V (sat p (lit bvOne)) u ->
+        stepTake sp delim staken taken ->
+        BCDiff V taken (lit bvZero) ->
+        stepTerm staken (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f sbody body ->
+        BCDiff V body (lit bvZero) ->
+        stepWrap sbody tag u (sat p (lit bvOne)) body swrapped wrapped ->
+        ok swrapped (ret wrapped) ->
+        P) =>
+      (lawParams initial d u f (fun (p : V) => (eq p (lit bvZero) (ret (lit bvZero)) (eq (sat p (lit bvOne)) u (ret (lit bvZero)) (callTake delim (fun (taken : V) => (eq taken (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f (fun (body : V) => (eq body (lit bvZero) (ret (lit bvZero)) (callWrap tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped)))))))))))) P
+        (fun (sp : S) (p : V) (hp : stepParams initial d u f sp p) =>
+          (cases sp p (lit bvZero) (ret (lit bvZero)) (eq (sat p (lit bvOne)) u (ret (lit bvZero)) (callTake delim (fun (taken : V) => (eq taken (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f (fun (body : V) => (eq body (lit bvZero) (ret (lit bvZero)) (callWrap tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped)))))))))) P
+          (fun (g2 : BCIdent V p (lit bvZero)) =>
+            (zero sp P))
+          (fun (g2 : BCDiff V p (lit bvZero)) =>
+            (cases sp (sat p (lit bvOne)) u (ret (lit bvZero)) (callTake delim (fun (taken : V) => (eq taken (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f (fun (body : V) => (eq body (lit bvZero) (ret (lit bvZero)) (callWrap tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped))))))))) P
+            (fun (g4 : BCIdent V (sat p (lit bvOne)) u) =>
+              (zero sp P))
+            (fun (g4 : BCDiff V (sat p (lit bvOne)) u) =>
+              (lawTake sp delim (fun (taken : V) => (eq taken (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f (fun (body : V) => (eq body (lit bvZero) (ret (lit bvZero)) (callWrap tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped)))))))) P
+              (fun (staken : S) (taken : V) (htaken : stepTake sp delim staken taken) =>
+                (cases staken taken (lit bvZero) (ret (lit bvZero)) (callTerm (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f (fun (body : V) => (eq body (lit bvZero) (ret (lit bvZero)) (callWrap tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped)))))) P
+                (fun (g8 : BCIdent V taken (lit bvZero)) =>
+                  (zero staken P))
+                (fun (g8 : BCDiff V taken (lit bvZero)) =>
+                  (lawTerm staken (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f (fun (body : V) => (eq body (lit bvZero) (ret (lit bvZero)) (callWrap tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped))))) P
+                  (fun (sbody : S) (body : V) (hbody : stepTerm staken (plus d (sat (sat p (lit bvOne)) u)) (sat p (lit bvOne)) f sbody body) =>
+                    (cases sbody body (lit bvZero) (ret (lit bvZero)) (callWrap tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped))) P
+                    (fun (g12 : BCIdent V body (lit bvZero)) =>
+                      (zero sbody P))
+                    (fun (g12 : BCDiff V body (lit bvZero)) =>
+                      (lawWrap sbody tag u (sat p (lit bvOne)) body (fun (wrapped : V) => (ret wrapped)) P
+                      (fun (swrapped : S) (wrapped : V) (hwrapped : stepWrap sbody tag u (sat p (lit bvOne)) body swrapped wrapped) =>
+                        (onWrapped sp staken sbody swrapped p taken body wrapped hp g2 g4 htaken g8 hbody g12 hwrapped))))))))))))))))))

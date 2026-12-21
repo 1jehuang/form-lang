@@ -1,0 +1,150 @@
+import BindNumbers
+import BindLiteralFlow
+import BindPass
+
+# A bind always jumps back to the previous unfolding or returns.
+def BQWrapBitsNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (loop : V -> V -> R) : V -> V -> R :=
+  Plan_bqlWrap_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop
+    (Plan_bqlWrap_bind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop (fun (x y z : V) => ret (lit bvZero)))
+
+# Each successful allocation records its own state transition.
+def BQWrapBitsNode (V S : Type1) (z : V) (edge : S -> V -> V -> V -> S -> V -> Prop)
+    (s : S) (tag x y : V) (t : S) (v : V) : Prop :=
+  forall (P : Prop), (edge s tag x y t v -> BCDiff V v z -> P) -> P
+
+# Above six the variable itself is the domain. Otherwise build two Pis.
+def BQWrapBitsDomain (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (good : S -> V -> V -> V -> S -> V -> Prop)
+    (s : S) (i : V) (t : S) (d : V) : Prop :=
+  forall (Q : S -> V -> Prop),
+    (forall (u : S) (a : V), good s (lit bvOne) i (lit bvZero) u a -> less (lit bvSix) i -> Q u a) ->
+    (forall (u v w r f : S) (a b c p y : V), good s (lit bvOne) i (lit bvZero) u a ->
+      BCNever (less (lit bvSix) i) ->
+      good u (lit bvOne) (plus i (lit bvOne)) (lit bvZero) v b ->
+      good v (lit bvOne) (plus i (lit bvTwo)) (lit bvZero) w c ->
+      good w (lit bvFour) b c r p -> good r (lit bvFour) a p f y -> Q f y) -> Q t d
+
+# Induction from the input body at level eight to the final outer lambda.
+def BQWrapBits : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (edge : S -> V -> V -> V -> S -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (call : forall (s : S) (tag x y : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (v : V), edge s tag x y t v -> ok t (k v) -> P) -> ok s (node tag x y k) -> P)
+    (out : V) (nz : BCDiff V out (lit bvZero))
+    (returns : forall (s : S) (x : V), ok s (ret x) -> BCIdent V out x)
+    (empty run : V -> V -> R)
+    (blocked : forall (s : S) (x i : V), BCNever (ok s (empty x i)))
+    (finite : forall (F : (V -> V -> R) -> Prop), F empty ->
+      (forall (loop : V -> V -> R), F loop -> F (BQWrapBitsNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop)) -> F run)
+    (initial : S) (body : V) (P : Prop) (inv : S -> V -> V -> Prop)
+    (start : BCDiff V body (lit bvZero) -> inv initial body (lit bvEight))
+    (step : forall (s t u : S) (x i d y : V), inv s x i ->
+      BQWrapBitsDomain V S lit plus less (BQWrapBitsNode V S (lit bvZero) edge) s i t d ->
+      BQWrapBitsNode V S (lit bvZero) edge t (lit bvFive) d x u y -> inv u y (sat i (lit bvOne)))
+    (finish : forall (u v w : S) (y j a result : V), inv u y j -> BCIdent V j (lit bvZero) ->
+      BQWrapBitsNode V S (lit bvZero) edge u (lit bvZero) (lit bvOne) (lit bvZero) v a ->
+      edge v (lit bvFive) a y w result -> BCIdent V out result -> P),
+    ok initial (Plan_bqlWrap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node run (fun (x y z : V) => ret (lit bvZero)) body) -> P
+
+theorem bqWrapBits : BQWrapBits :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (edge : S -> V -> V -> V -> S -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (call : forall (s : S) (tag x y : V) (k : V -> R) (P : Prop),
+      (forall (t : S) (v : V), edge s tag x y t v -> ok t (k v) -> P) -> ok s (node tag x y k) -> P)
+    (out : V) (nz : BCDiff V out (lit bvZero))
+    (returns : forall (s : S) (x : V), ok s (ret x) -> BCIdent V out x)
+    (empty run : V -> V -> R)
+    (blocked : forall (s : S) (x i : V), BCNever (ok s (empty x i)))
+    (finite : forall (F : (V -> V -> R) -> Prop), F empty ->
+      (forall (loop : V -> V -> R), F loop -> F (BQWrapBitsNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop)) -> F run)
+    (initial : S) (body : V) (P : Prop) (inv : S -> V -> V -> Prop)
+    (start : BCDiff V body (lit bvZero) -> inv initial body (lit bvEight))
+    (step : forall (s t u : S) (x i d y : V), inv s x i ->
+      BQWrapBitsDomain V S lit plus less (BQWrapBitsNode V S (lit bvZero) edge) s i t d ->
+      BQWrapBitsNode V S (lit bvZero) edge t (lit bvFive) d x u y -> inv u y (sat i (lit bvOne)))
+    (finish : forall (u v w : S) (y j a result : V), inv u y j -> BCIdent V j (lit bvZero) ->
+      BQWrapBitsNode V S (lit bvZero) edge u (lit bvZero) (lit bvOne) (lit bvZero) v a ->
+      edge v (lit bvFive) a y w result -> BCIdent V out result -> P) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let lam := lit bvFive;
+    let piTag := lit bvFour;
+    let bad := ret z;
+    let good := BQWrapBitsNode V S z edge;
+    let reject := fun (s : S) (h : ok s bad) => nz P (returns s z h);
+    let guard := fun (s : S) (tag x y : V) (k : V -> R)
+        (use : forall (t : S) (v : V), good s tag x y t v -> ok t (k v) -> P) =>
+      call s tag x y (fun (v : V) => eq v z bad (k v)) P
+        (fun (t : S) (v : V) (e : edge s tag x y t v) =>
+          cases t v z bad (k v) P (fun (h : BCIdent V v z) => reject t)
+            (fun (n : BCDiff V v z) => use t v
+              (fun (A : Prop) (f : edge s tag x y t v -> BCDiff V v z -> A) => f e n)));
+    let safe := fun (loop : V -> V -> R) => forall (s : S) (x i : V), inv s x i -> ok s (loop x i) -> P;
+    let done := finite safe
+      (fun (s : S) (x i : V) (h : inv s x i) => blocked s x i P)
+      (fun (loop : V -> V -> R) (ih : safe loop) (s : S) (x i : V) (h : inv s x i) =>
+        let bind := Plan_bqlWrap_bind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node loop (fun (l m n : V) => bad) x i;
+        let j := sat i one;
+        let outer := fun (y a : V) => node lam a y ret;
+        let close := fun (y : V) => node z one z (fun (a : V) => eq a z bad (outer y a));
+        let applyBind := fun (t : S) (d : V) (dom : BQWrapBitsDomain V S lit plus less good s i t d) =>
+          guard t lam d x (fun (y : V) => eq j z (close y) (loop y j))
+            (fun (u : S) (y : V) (gy : good t lam d x u y) =>
+              let next := step s t u x i d y h dom gy;
+              cases u j z (close y) (loop y j) P
+                (fun (endLevel : BCIdent V j z) => guard u z one z (outer y)
+                  (fun (v : S) (a : V) (ga : good u z one z v a) =>
+                    call v lam a y ret P (fun (w : S) (result : V) (e : edge v lam a y w result)
+                      (r : ok w (ret result)) => finish u v w y j a result next endLevel ga e (returns w result r))))
+                (fun (more : BCDiff V j z) => ih u y j next));
+        let second := plus i one;
+        let third := plus i (lit bvTwo);
+        let right := fun (a p : V) => node piTag a p (fun (y : V) => eq y z bad (bind y));
+        let pair := fun (a b c : V) => node piTag b c (fun (p : V) => eq p z bad (right a p));
+        let last := fun (a b : V) => node one third z (fun (c : V) => eq c z bad (pair a b c));
+        let extend := fun (a : V) => node one second z (fun (b : V) => eq b z bad (last a b));
+        guard s one i z (fun (a : V) => lt (lit bvSix) i (bind a) (extend a))
+          (fun (u : S) (a : V) (ga : good s one i z u a) =>
+            order u (lit bvSix) i (bind a) (extend a) P
+              (fun (above : less (lit bvSix) i) => applyBind u a
+                (fun (Q : S -> V -> Prop) (high : forall (u : S) (a : V), good s (lit bvOne) i (lit bvZero) u a -> less (lit bvSix) i -> Q u a) (low : forall (u v w r f : S) (a b c p y : V), good s (lit bvOne) i (lit bvZero) u a ->
+      BCNever (less (lit bvSix) i) ->
+      good u (lit bvOne) (plus i (lit bvOne)) (lit bvZero) v b ->
+      good v (lit bvOne) (plus i (lit bvTwo)) (lit bvZero) w c ->
+      good w (lit bvFour) b c r p -> good r (lit bvFour) a p f y -> Q f y) => high u a ga above))
+              (fun (below : BCNever (less (lit bvSix) i)) => guard u one second z (last a)
+                (fun (v : S) (b : V) (gb : good u one second z v b) => guard v one third z (pair a b)
+                  (fun (w : S) (c : V) (gc : good v one third z w c) => guard w piTag b c (right a)
+                    (fun (r : S) (p : V) (gp : good w piTag b c r p) => guard r piTag a p bind
+                      (fun (f : S) (y : V) (gy : good r piTag a p f y) => applyBind f y
+                        (fun (Q : S -> V -> Prop) (high : forall (u : S) (a : V), good s (lit bvOne) i (lit bvZero) u a -> less (lit bvSix) i -> Q u a) (low : forall (u v w r f : S) (a b c p y : V), good s (lit bvOne) i (lit bvZero) u a ->
+      BCNever (less (lit bvSix) i) ->
+      good u (lit bvOne) (plus i (lit bvOne)) (lit bvZero) v b ->
+      good v (lit bvOne) (plus i (lit bvTwo)) (lit bvZero) w c ->
+      good w (lit bvFour) b c r p -> good r (lit bvFour) a p f y -> Q f y) =>
+                          low u v w r f a b c p y ga below gb gc gp gy))))))));
+    cases initial body z bad (run body (lit bvEight)) P
+      (fun (h : BCIdent V body z) => reject initial)
+      (fun (n : BCDiff V body z) => done initial body (lit bvEight) (start n))

@@ -1,0 +1,171 @@
+import BindNumbers
+import BindFileWrite
+
+def idOut (V : Type1) (x : V) : BCIdent V x x := fun (S : V -> Prop) (v : S x) => v
+
+def revOut (V : Type1) (x y : V) (e : BCIdent V x y) : BCIdent V y x :=
+  e (fun (z : V) => BCIdent V z x) (idOut V x)
+
+# Exclusive creation starts empty. Live records both EOF and descriptor offset.
+# File observations are indexed by history. Source memory stays fixed.
+def BROutput : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (le : V -> V -> Prop) (bound : BRWrBound V R ok lt le)
+    (reply : V -> V -> V -> V -> V -> Prop)
+    (calls : forall (i x y z : V), BCReply V R ok (io i x y z) (reply i x y z))
+    (keep : V -> V -> V -> (V -> R) -> R) (kept : V -> V -> V -> V -> Prop)
+    (keeps : forall (x p s : V), BCReply V R ok (keep x p s) (kept x p s))
+    (base run : (V -> R) -> BRWrCursor V R)
+    (blocked : forall (k : V -> R) (d p s : V), BCNever (ok (base k d p s)))
+    (writes : forall (k : V -> R), BRWrFinite (BRWrCursor V R)
+      (Plan_bindWrite_next V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) (base k) (run k))
+    (stop start : BRWrCursor V R)
+    (closed : forall (x p s : V), BCNever (ok (stop x p s)))
+    (opens : BRWrFinite (BRWrCursor V R)
+      (Plan_bindFile_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 keep io (BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run)) stop start)
+    (H : Type1) (before : H) (fresh : V -> H -> Prop)
+    (live : V -> V -> H -> V -> Prop) (sealed : V -> H -> V -> Prop)
+    (file : H -> V -> V) (mem : V -> V) (inside : V -> V -> Prop)
+    (safe : V -> V -> Prop)
+    (empty : forall (i : V), BCNever (inside i (lit bvZero)))
+    (left : forall (i : V), BCIdent V (plus (lit bvZero) i) i)
+    (unit : forall (i : V), BCIdent V (plus i (lit bvZero)) i)
+    (assoc : forall (u o n : V), BCIdent V (plus (plus u o) n) (plus u (plus o n)))
+    (rest : forall (o t n : V), le n t -> BCIdent V (plus (plus o n) (sat t n)) (plus o t))
+    (split : forall (o n i : V) (Q : Prop), inside i (plus o n) ->
+      (inside i o -> Q) -> (forall (j : V), inside j n -> BCIdent V (plus o j) i -> Q) -> Q)
+    (create : forall (x d : V) (Q : Prop), fresh x before ->
+      reply (lit bvTwo) x (lit 0x200c1) (lit 0x180) d -> BCDiff V d (lit 0xfffffffffffffffc) ->
+      le d (lit 0x7fffffff) -> (forall (h : H), live x d h (lit bvZero) -> Q) -> Q)
+    (interrupt : forall (x d hptr t n o : V) (h : H) (Q : Prop), live x d h o ->
+      reply (lit bvOne) d hptr t n -> BCIdent V n (lit 0xfffffffffffffffc) ->
+      (forall (g : H), live x d g o -> (forall (i : V), inside i o -> BCIdent V (file g i) (file h i)) -> Q) -> Q)
+    (append : forall (x d p t n o : V) (h : H) (Q : Prop), live x d h o -> safe p t ->
+      reply (lit bvOne) d p t n -> BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> le n t ->
+      (forall (g : H), live x d g (plus o n) ->
+        (forall (i : V), inside i o -> BCIdent V (file g i) (file h i)) ->
+        (forall (j : V), inside j n -> BCIdent V (file g (plus o j)) (mem (plus p j))) -> Q) -> Q)
+    (tailSafe : forall (p t n : V), safe p t -> le n t -> safe (plus p n) (sat t n))
+    (finish : forall (x d o c : V) (h : H), live x d h o ->
+      reply (lit 0x3) d (lit bvZero) (lit bvZero) c -> BCIdent V c (lit bvZero) -> sealed x h o)
+    (x u total : V) (newPath : fresh x before) (source : safe u total)
+    (P : Prop) (use : forall (h : H), sealed x h total ->
+      (forall (i : V), inside i total -> BCIdent V (file h i) (mem (plus u i))) -> P),
+  ok (Plan_bindFile V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 keep io (BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run) start x u total) -> P
+
+theorem brOutput : BROutput :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (le : V -> V -> Prop) (bound : BRWrBound V R ok lt le)
+    (reply : V -> V -> V -> V -> V -> Prop)
+    (calls : forall (i x y z : V), BCReply V R ok (io i x y z) (reply i x y z))
+    (keep : V -> V -> V -> (V -> R) -> R) (kept : V -> V -> V -> V -> Prop)
+    (keeps : forall (x p s : V), BCReply V R ok (keep x p s) (kept x p s))
+    (base run : (V -> R) -> BRWrCursor V R)
+    (blocked : forall (k : V -> R) (d p s : V), BCNever (ok (base k d p s)))
+    (writes : forall (k : V -> R), BRWrFinite (BRWrCursor V R)
+      (Plan_bindWrite_next V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) (base k) (run k))
+    (stop start : BRWrCursor V R)
+    (closed : forall (x p s : V), BCNever (ok (stop x p s)))
+    (opens : BRWrFinite (BRWrCursor V R)
+      (Plan_bindFile_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 keep io (BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run)) stop start)
+    (H : Type1) (before : H) (fresh : V -> H -> Prop)
+    (live : V -> V -> H -> V -> Prop) (sealed : V -> H -> V -> Prop)
+    (file : H -> V -> V) (mem : V -> V) (inside : V -> V -> Prop)
+    (safe : V -> V -> Prop)
+    (empty : forall (i : V), BCNever (inside i (lit bvZero)))
+    (left : forall (i : V), BCIdent V (plus (lit bvZero) i) i)
+    (unit : forall (i : V), BCIdent V (plus i (lit bvZero)) i)
+    (assoc : forall (u o n : V), BCIdent V (plus (plus u o) n) (plus u (plus o n)))
+    (rest : forall (o t n : V), le n t -> BCIdent V (plus (plus o n) (sat t n)) (plus o t))
+    (split : forall (o n i : V) (Q : Prop), inside i (plus o n) ->
+      (inside i o -> Q) -> (forall (j : V), inside j n -> BCIdent V (plus o j) i -> Q) -> Q)
+    (create : forall (x d : V) (Q : Prop), fresh x before ->
+      reply (lit bvTwo) x (lit 0x200c1) (lit 0x180) d -> BCDiff V d (lit 0xfffffffffffffffc) ->
+      le d (lit 0x7fffffff) -> (forall (h : H), live x d h (lit bvZero) -> Q) -> Q)
+    (interrupt : forall (x d hptr t n o : V) (h : H) (Q : Prop), live x d h o ->
+      reply (lit bvOne) d hptr t n -> BCIdent V n (lit 0xfffffffffffffffc) ->
+      (forall (g : H), live x d g o -> (forall (i : V), inside i o -> BCIdent V (file g i) (file h i)) -> Q) -> Q)
+    (append : forall (x d p t n o : V) (h : H) (Q : Prop), live x d h o -> safe p t ->
+      reply (lit bvOne) d p t n -> BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> le n t ->
+      (forall (g : H), live x d g (plus o n) ->
+        (forall (i : V), inside i o -> BCIdent V (file g i) (file h i)) ->
+        (forall (j : V), inside j n -> BCIdent V (file g (plus o j)) (mem (plus p j))) -> Q) -> Q)
+    (tailSafe : forall (p t n : V), safe p t -> le n t -> safe (plus p n) (sat t n))
+    (finish : forall (x d o c : V) (h : H), live x d h o ->
+      reply (lit 0x3) d (lit bvZero) (lit bvZero) c -> BCIdent V c (lit bvZero) -> sealed x h o)
+    (x u total : V) (newPath : fresh x before) (source : safe u total)
+    (P : Prop) (use : forall (h : H), sealed x h total ->
+      (forall (i : V), inside i total -> BCIdent V (file h i) (mem (plus u i))) -> P) =>
+  brWrite V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io ok cases zero le bound reply calls keep kept keeps base run blocked writes stop start closed opens
+    (fun (d p t : V) => forall (o : V) (h : H), live x d h o -> safe p t ->
+      BCIdent V p (plus u o) -> BCIdent V (plus o t) total ->
+      (forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) -> P)
+    (fun (y p t : V) => BCIdent V y x -> BCIdent V p u -> BCIdent V t total -> P)
+    (fun (d p t c : V) (endT : BCIdent V t (lit bvZero)) (ans : reply (lit 0x3) d (lit bvZero) (lit bvZero) c)
+      (zc : BCIdent V c (lit bvZero)) (yes : ok (ret (lit bvOne))) (o : V) (h : H)
+      (fd : live x d h o) (buf : safe p t) (ptr : BCIdent V p (plus u o)) (sum : BCIdent V (plus o t) total)
+      (prefix : forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) =>
+      revOut V o total (unit o (fun (k : V) => BCIdent V k total)
+        (endT (fun (r : V) => BCIdent V (plus o r) total) sum))
+        (fun (k : V) => sealed x h k -> (forall (i : V), inside i k -> BCIdent V (file h i) (mem (plus u i))) -> P)
+        (use h) (finish x d o c h fd ans zc) prefix)
+    (fun (d p t n : V) (more : BCDiff V t (lit bvZero)) (ans : reply (lit bvOne) d p t n)
+      (intr : BCIdent V n (lit 0xfffffffffffffffc)) (ih : (fun (d p t : V) => forall (o : V) (h : H), live x d h o -> safe p t ->
+      BCIdent V p (plus u o) -> BCIdent V (plus o t) total ->
+      (forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) -> P) d p t) (o : V) (h : H) (fd : live x d h o)
+      (buf : safe p t) (ptr : BCIdent V p (plus u o)) (sum : BCIdent V (plus o t) total)
+      (prefix : forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) =>
+      interrupt x d p t n o h P fd ans intr
+        (fun (g : H) (same : live x d g o) (old : forall (i : V), inside i o -> BCIdent V (file g i) (file h i)) =>
+          ih o g same buf ptr sum (fun (i : V) (prior : inside i o) (S : V -> Prop) (v : S (file g i)) =>
+            prefix i prior S (old i prior S v))))
+    (fun (d p t n : V) (more : BCDiff V t (lit bvZero)) (ans : reply (lit bvOne) d p t n)
+      (normal : BCDiff V n (lit 0xfffffffffffffffc)) (pos : BCDiff V n (lit bvZero)) (fits : le n t)
+      (ih : (fun (d p t : V) => forall (o : V) (h : H), live x d h o -> safe p t ->
+      BCIdent V p (plus u o) -> BCIdent V (plus o t) total ->
+      (forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) -> P) d (plus p n) (sat t n)) (o : V) (h : H) (fd : live x d h o) (buf : safe p t)
+      (ptr : BCIdent V p (plus u o)) (sum : BCIdent V (plus o t) total)
+      (prefix : forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) =>
+      append x d p t n o h P fd buf ans normal pos fits
+        (fun (g : H) (next : live x d g (plus o n))
+          (old : forall (i : V), inside i o -> BCIdent V (file g i) (file h i))
+          (chunk : forall (j : V), inside j n -> BCIdent V (file g (plus o j)) (mem (plus p j))) =>
+          ih (plus o n) g next (tailSafe p t n buf fits)
+            (fun (S : V -> Prop) (v : S (plus p n)) => assoc u o n S (ptr (fun (q : V) => S (plus q n)) v))
+            (fun (S : V -> Prop) (v : S (plus (plus o n) (sat t n))) => sum S (rest o t n fits S v))
+            (fun (i : V) (at : inside i (plus o n)) => split o n i (BCIdent V (file g i) (mem (plus u i))) at
+              (fun (prior : inside i o) (S : V -> Prop) (v : S (file g i)) => prefix i prior S (old i prior S v))
+              (fun (j : V) (part : inside j n) (index : BCIdent V (plus o j) i) =>
+                index (fun (k : V) => BCIdent V (file g k) (mem (plus u k)))
+                  (fun (S : V -> Prop) (v : S (file g (plus o j))) =>
+                    assoc u o j (fun (q : V) => S (mem q))
+                      (ptr (fun (q : V) => S (mem (plus q j))) (chunk j part S v)))))))
+    (fun (y p t d : V) (ans : reply (lit bvTwo) y (lit 0x200c1) (lit 0x180) d)
+      (intr : BCIdent V d (lit 0xfffffffffffffffc)) (ih : (fun (y p t : V) => BCIdent V y x -> BCIdent V p u -> BCIdent V t total -> P) y p t) => ih)
+    (fun (y p t d : V) (ans : reply (lit bvTwo) y (lit 0x200c1) (lit 0x180) d)
+      (normal : BCDiff V d (lit 0xfffffffffffffffc)) (fits : le d (lit 0x7fffffff)) (ih : (fun (d p t : V) => forall (o : V) (h : H), live x d h o -> safe p t ->
+      BCIdent V p (plus u o) -> BCIdent V (plus o t) total ->
+      (forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) -> P) d p t)
+      (path : BCIdent V y x) (begin : BCIdent V p u) (size : BCIdent V t total) =>
+      create x d P newPath (path (fun (a : V) => reply (lit bvTwo) a (lit 0x200c1) (lit 0x180) d) ans) normal fits
+        (fun (h : H) (fd : live x d h (lit bvZero)) =>
+          size (fun (r : V) => (fun (d p t : V) => forall (o : V) (h : H), live x d h o -> safe p t ->
+      BCIdent V p (plus u o) -> BCIdent V (plus o t) total ->
+      (forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) -> P) d u r) (begin (fun (q : V) => (fun (d p t : V) => forall (o : V) (h : H), live x d h o -> safe p t ->
+      BCIdent V p (plus u o) -> BCIdent V (plus o t) total ->
+      (forall (i : V), inside i o -> BCIdent V (file h i) (mem (plus u i))) -> P) d q t) ih)
+            (lit bvZero) h fd source (revOut V (plus u (lit bvZero)) u (unit u)) (left total)
+            (fun (i : V) => empty i (BCIdent V (file h i) (mem (plus u i))))))
+    x u total P (fun (v : V) (ans : kept x u total v) (nz : BCDiff V v (lit bvZero)) (ih : (fun (y p t : V) => BCIdent V y x -> BCIdent V p u -> BCIdent V t total -> P) x u total) =>
+      ih (idOut V x) (idOut V u) (idOut V total))

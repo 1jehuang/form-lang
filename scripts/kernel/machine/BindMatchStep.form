@@ -1,0 +1,49 @@
+import BindBXMatch
+import BindLocate
+
+# Two observations of the same word agree.
+theorem bxSameWord (V : Type1) (a b c : V) (ab : BCIdent V a b)
+    (ac : BCIdent V a c) : BCIdent V b c :=
+  ab (fun (x : V) => BCIdent V x c) ac
+
+theorem bxMatchLaw : BXMatch :=
+  fun (V S : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (get : S -> V -> V -> V) (table n : V)
+    (layout : BVLayout V lit plus sat mul less)
+    (rows : BVRows V lit load plus sat less keep table n)
+    (fixed : BXFixed V S lit load plus mul less get table n)
+    (i k ty value : V) (bound : less i n)
+    (fields : BXFields V S lit plus mul get table i k ty value) =>
+  let off := lit bvSixteen;
+  let addr := plus table (mul i (lit bvStride));
+  let ref := load addr off;
+  let decl := bvAt V lit load plus mul table i;
+  fun (P : Prop) (finish : forall (m : V -> V -> V), BVExtends V load keep decl m ->
+    BVNode V lit m k ty value decl -> BVValid V lit m plus sat less decl -> P) =>
+  bvLocate V lit load plus sat mul less keep table n layout rows i bound P
+    (fun (m : V -> V -> V) (ext : BVExtends V load keep decl m)
+      (valid : BVValid V lit m plus sat less decl) =>
+    finish m ext (fun (Q : Prop) (node : BCIdent V (m decl (lit bvZero)) k ->
+      BCIdent V (m decl (lit bvEight)) ty -> BCIdent V (m decl off) value -> Q) =>
+    ext Q (fun (persistent : forall (a o : V), keep a -> BCIdent V (m a o) (load a o))
+      (same : forall (o : V), BCIdent V (m decl o) (load decl o)) =>
+    # Each field may have been read in a different state.
+    let read := fun (t : S) (o v : V) (seen : BCIdent V (get t decl o) v) =>
+      fixed i bound t (BCIdent V (m decl o) v)
+        (fun (row : BCIdent V (get t addr off) ref) (ptr : BCIdent V (get t ref off) decl)
+          (words : forall (j : V), BCIdent V (get t decl j) (load decl j)) =>
+          fun (R : V -> Prop) (start : R (m decl o)) =>
+          bxSameWord V (get t decl o) (load decl o) v (words o) seen R (same o R start));
+    fields Q (fun (s u w : S) (r d : V) (rr : BCIdent V (get s addr off) r)
+      (dd : BCIdent V (get s r off) d) (tag : BCIdent V (get s d (lit bvZero)) k)
+      (typ : BCIdent V (get u d (lit bvEight)) ty) (body : BCIdent V (get w d off) value) =>
+    fixed i bound s Q (fun (row : BCIdent V (get s addr off) ref)
+      (ptr : BCIdent V (get s ref off) decl)
+      (words : forall (j : V), BCIdent V (get s decl j) (load decl j)) =>
+      let atRef := bxSameWord V (get s addr off) r ref rr row
+        (fun (x : V) => BCIdent V (get s x off) d) dd;
+      let move := fun (t : S) (o v : V) => bxSameWord V (get s ref off) d decl atRef ptr
+        (fun (x : V) => BCIdent V (get t x o) v);
+      node (read s (lit bvZero) k (move s (lit bvZero) k tag))
+        (read u (lit bvEight) ty (move u (lit bvEight) ty typ))
+        (read w off value (move w off value body)))))) valid)

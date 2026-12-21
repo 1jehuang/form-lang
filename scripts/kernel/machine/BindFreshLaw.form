@@ -1,0 +1,172 @@
+import BindNumbers
+import BindFreshFlow
+
+# A computation establishes a postcondition on reply and flat word RAM.
+def BRFR (V : Type1) : Type1 := (V -> V) -> (V -> (V -> V) -> Prop) -> Prop
+def brFRet (V : Type1) (x : V) : BRFR V :=
+  fun (m : V -> V) (k : V -> (V -> V) -> Prop) => k x m
+def brFRead (V : Type1) (add : V -> V -> V) (p d : V) (f : V -> BRFR V) : BRFR V :=
+  fun (m : V -> V) => f (m (add p d)) m
+def brFWrite (V : Type1) (add : V -> V -> V) (sel : V -> V -> V -> V -> V)
+    (p d x : V) (r : BRFR V) : BRFR V :=
+  fun (m : V -> V) => r (fun (i : V) => sel i (add p d) x (m i))
+
+def BRFE (V : Type1) (x y : V) : Prop := forall (P : V -> Prop), P x -> P y
+def BRFApart (V : Type1) (s : V -> V -> V -> V -> V) (i j : V) : Prop :=
+  forall (x y : V), BRFE V (s i j x y) y
+
+def brFRun (V : Type1) (lit : W64 -> V) (add mul : V -> V -> V)
+    (s : V -> V -> V -> V -> V) (lt : V -> V -> BRFR V -> BRFR V -> BRFR V)
+    (tail pool tag a b : V) : BRFR V :=
+  let rd := brFRead V add;
+  let wr := brFWrite V add s;
+  Plan_bvNew V (BRFR V) lit (brFRet V) lt lt add add add mul add add add add add
+    rd rd rd rd rd rd wr wr wr wr tail pool tag a b
+# Control is specified independently of the allocator and its handlers.
+def BRFBranch (V : Type1) (less : V -> V -> Prop)
+    (lt : V -> V -> BRFR V -> BRFR V -> BRFR V) : Prop :=
+  forall (x y : V) (t e : BRFR V) (m : V -> V) (k : V -> (V -> V) -> Prop),
+    (less x y -> t m k) -> ((less x y -> (forall (Z : Prop), Z)) -> e m k) -> lt x y t e m k
+
+# Feed the resulting RAM into another call. Instantiate old with each
+# earlier field address and chain its equality, provided separation holds again.
+def BRFresh : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (add mul : V -> V -> V)
+    (s : V -> V -> V -> V -> V) (less : V -> V -> Prop)
+    (lt : V -> V -> BRFR V -> BRFR V -> BRFR V)
+    (branch : BRFBranch V less lt) (tail pool tag a b : V) (m : V -> V),
+  let h := add tail (lit bvZero);
+  let n := m h;
+  let room := less n (lit 0xc000000);
+  let zero := lit bvZero;
+  let q := add pool n;
+  let u := add q zero;
+  let v := add q (lit bvEight);
+  let w := add q (lit bvSixteen);
+  let next := add n (lit bvStride);
+  forall (old : V)
+    (same : forall (i x y : V), BRFE V (s i i x y) x)
+    (offuv : BRFApart V s u v)
+    (offuw : BRFApart V s u w)
+    (offuh : BRFApart V s u h)
+    (offvw : BRFApart V s v w)
+    (offvh : BRFApart V s v h)
+    (offwh : BRFApart V s w h)
+    (offoldu : BRFApart V s old u)
+    (offoldv : BRFApart V s old v)
+    (offoldw : BRFApart V s old w)
+    (offoldh : BRFApart V s old h),
+  brFRun V lit add mul s lt tail pool tag a b m
+    (fun (reply : V) (out : V -> V) =>
+      (BRFE V reply zero -> (forall (Z : Prop), Z)) ->
+      forall (Z : Prop), (room -> BRFE V reply q ->
+        BRFE V (out u) tag ->
+        BRFE V (out v) a ->
+        BRFE V (out w) b ->
+        BRFE V (out h) next ->
+        BRFE V (out old) (m old) -> Z) -> Z)
+
+theorem brFresh : BRFresh :=
+  fun (V : Type1) (lit : W64 -> V) (add mul : V -> V -> V)
+    (s : V -> V -> V -> V -> V) (less : V -> V -> Prop)
+    (lt : V -> V -> BRFR V -> BRFR V -> BRFR V)
+    (branch : BRFBranch V less lt) (tail pool tag a b : V) (m : V -> V) =>
+  let h := add tail (lit bvZero);
+  let n := m h;
+  let room := less n (lit 0xc000000);
+  let zero := lit bvZero;
+  let q := add pool n;
+  let u := add q zero;
+  let v := add q (lit bvEight);
+  let w := add q (lit bvSixteen);
+  let next := add n (lit bvStride);
+  fun (old : V)
+    (same : forall (i x y : V), BRFE V (s i i x y) x)
+    (offuv : BRFApart V s u v)
+    (offuw : BRFApart V s u w)
+    (offuh : BRFApart V s u h)
+    (offvw : BRFApart V s v w)
+    (offvh : BRFApart V s v h)
+    (offwh : BRFApart V s w h)
+    (offoldu : BRFApart V s old u)
+    (offoldv : BRFApart V s old v)
+    (offoldw : BRFApart V s old w)
+    (offoldh : BRFApart V s old h) =>
+  let k := fun (reply : V) (out : V -> V) =>
+      (BRFE V reply zero -> (forall (Z : Prop), Z)) ->
+      forall (Z : Prop), (room -> BRFE V reply q ->
+        BRFE V (out u) tag ->
+        BRFE V (out v) a ->
+        BRFE V (out w) b ->
+        BRFE V (out h) next ->
+        BRFE V (out old) (m old) -> Z) -> Z;
+  let good := (brFWrite V add s q zero tag
+      (brFWrite V add s q (lit bvEight) a
+      (brFWrite V add s q (lit bvSixteen) b
+      (brFWrite V add s tail zero next
+      (brFRet V q)))));
+  branch n (lit 0xc000000) good (brFRet V zero) m k
+    (fun (ok : room) (nz : BRFE V q zero -> (forall (Z : Prop), Z)) (Z : Prop)
+        (give : room -> BRFE V q q ->
+          BRFE V (s u h next (s u w b (s u v a (s u u tag (m u))))) tag ->
+          BRFE V (s v h next (s v w b (s v v a (s v u tag (m v))))) a ->
+          BRFE V (s w h next (s w w b (s w v a (s w u tag (m w))))) b ->
+          BRFE V (s h h next (s h w b (s h v a (s h u tag (m h))))) next ->
+          BRFE V (s old h next (s old w b (s old v a (s old u tag (m old))))) (m old) ->
+          Z) =>
+      give ok (fun (P : V -> Prop) (p : P q) => p)
+        (fun (P : V -> Prop) (p : P (s u h next (s u w b (s u v a (s u u tag (m u)))))) =>
+          (same u tag (m u) P (offuv a (s u u tag (m u)) P (offuw b (s u v a (s u u tag (m u))) P (offuh next (s u w b (s u v a (s u u tag (m u)))) P p)))))
+        (fun (P : V -> Prop) (p : P (s v h next (s v w b (s v v a (s v u tag (m v)))))) =>
+          (same v a (s v u tag (m v)) P (offvw b (s v v a (s v u tag (m v))) P (offvh next (s v w b (s v v a (s v u tag (m v)))) P p))))
+        (fun (P : V -> Prop) (p : P (s w h next (s w w b (s w v a (s w u tag (m w)))))) =>
+          (same w b (s w v a (s w u tag (m w))) P (offwh next (s w w b (s w v a (s w u tag (m w)))) P p)))
+        (fun (P : V -> Prop) (p : P (s h h next (s h w b (s h v a (s h u tag (m h)))))) =>
+          (same h next (s h w b (s h v a (s h u tag (m h)))) P p))
+        (fun (P : V -> Prop) (p : P (s old h next (s old w b (s old v a (s old u tag (m old)))))) =>
+          (offoldu tag (m old) P (offoldv a (s old u tag (m old)) P (offoldw b (s old v a (s old u tag (m old))) P (offoldh next (s old w b (s old v a (s old u tag (m old)))) P p)))))
+    )
+    (fun (no : room -> (forall (Z : Prop), Z)) (nz : BRFE V zero zero -> (forall (Z : Prop), Z)) =>
+      nz (fun (P : V -> Prop) (p : P zero) => p)
+        (k zero m) nz)
+
+def BRFFull : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (add mul : V -> V -> V)
+    (s : V -> V -> V -> V -> V) (less : V -> V -> Prop)
+    (lt : V -> V -> BRFR V -> BRFR V -> BRFR V)
+    (branch : BRFBranch V less lt) (tail pool tag a b : V) (m : V -> V),
+  let h := add tail (lit bvZero);
+  let n := m h;
+  let room := less n (lit 0xc000000);
+  let zero := lit bvZero;
+  forall (full : room -> (forall (Z : Prop), Z)),
+  brFRun V lit add mul s lt tail pool tag a b m
+    (fun (reply : V) (out : V -> V) => BRFE V reply zero)
+
+theorem brFFull : BRFFull :=
+  fun (V : Type1) (lit : W64 -> V) (add mul : V -> V -> V)
+    (s : V -> V -> V -> V -> V) (less : V -> V -> Prop)
+    (lt : V -> V -> BRFR V -> BRFR V -> BRFR V)
+    (branch : BRFBranch V less lt) (tail pool tag a b : V) (m : V -> V) =>
+  let h := add tail (lit bvZero);
+  let n := m h;
+  let room := less n (lit 0xc000000);
+  let zero := lit bvZero;
+  let q := add pool n;
+  let next := add n (lit bvStride);
+  fun (full : room -> (forall (Z : Prop), Z)) =>
+  let k := fun (reply : V) (out : V -> V) => BRFE V reply zero;
+  let good := (brFWrite V add s q zero tag
+      (brFWrite V add s q (lit bvEight) a
+      (brFWrite V add s q (lit bvSixteen) b
+      (brFWrite V add s tail zero next
+      (brFRet V q)))));
+  branch n (lit 0xc000000) good (brFRet V zero) m k
+    (fun (ok : room) => full ok (good m k))
+    (fun (no : room -> (forall (Z : Prop), Z)) => fun (P : V -> Prop) (p : P zero) => p)
+
+# Combine the first field fact with the next call's frame fact.
+theorem brFKeep (V : Type1) (first second : V -> V) (i value : V)
+    (field : BRFE V (first i) value) (frame : BRFE V (second i) (first i)) :
+    BRFE V (second i) value :=
+  fun (P : V -> Prop) (p : P (second i)) => field P (frame P p)

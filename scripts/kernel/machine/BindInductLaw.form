@@ -1,0 +1,181 @@
+import BindNumbers
+import BindPass
+import BindFoldTextFlow
+
+# A scan unfolds through next before taking another scan step.
+def BQInductStep (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (name emit : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R)
+    (st names rows : V) (scan : V -> V -> V -> V -> V -> V -> R) :
+    V -> V -> V -> V -> V -> V -> R :=
+  Plan_bqqInduct_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 name parse emit scan
+    (Plan_bqqInduct_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 name parse emit scan scan st names rows) st names rows
+
+def BQInductCall (V R S : Type1) (ok : S -> R -> Prop) (s : S)
+    (op : (V -> R) -> R) (reply : S -> V -> Prop) : Prop :=
+  forall (k : V -> R) (P : Prop), (forall (u : S) (v : V), reply u v -> ok u (k v) -> P) -> ok s (op k) -> P
+
+# The arbitrary invariant records the ordered prefix. Each name call can change state.
+def BQInduct : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (name emit : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R)
+    (st names rows : V)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load : S -> V -> V -> V -> Prop) (modulo : V -> V -> V -> Prop) (put : S -> V -> V -> V -> S)
+    (named emitted : S -> V -> S -> V -> Prop) (parsed : S -> V -> V -> S -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S) (v : V), ok s (ret v) -> BCDiff V v (lit bvZero))
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (reads : forall (s : S) (x i : V), BCReply V R (ok s) (read64 x i) (load s x i))
+    (mods : forall (s : S) (x i : V), BCReply V R (ok s) (rem x i) (modulo x i))
+    (stores : forall (s : S) (x i v : V) (r : R), ok s (write64 x i v r) -> ok (put s x i v) r)
+    (nm : forall (s : S) (x : V), BQInductCall V R S ok s (name x) (named s x))
+    (pa : forall (s : S) (x y : V), BQInductCall V R S ok s (parse x y) (parsed s x y))
+    (em : forall (s : S) (x : V), BQInductCall V R S ok s (emit x) (emitted s x))
+    (empty run : V -> V -> V -> V -> V -> V -> R)
+    (blocked : forall (s : S) (a b c d e f : V), BCNever (ok s (empty a b c d e f)))
+    (finite : forall (I : (V -> V -> V -> V -> V -> V -> R) -> Prop), I empty ->
+      (forall (scan : V -> V -> V -> V -> V -> V -> R), I scan -> I (BQInductStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 name emit parse st names rows scan)) -> I run)
+    (s : S) (start stop out limit : V) (P : Prop) (valid ready : S -> V -> Prop)
+    (begin : forall (r a b c : V), less start stop -> less out limit -> BCDiff V out (lit bvZero) ->
+      BCNever (less (sat stop start) (lit 0xf0)) -> BCNever (less (lit 0x30000) (sat stop start)) ->
+      modulo (sat stop start) (lit bvStride) r -> BCIdent V r (lit bvZero) ->
+      load s start (lit bvZero) a -> BCIdent V a (lit 0xd) ->
+      load s (plus start (lit bvStride)) (lit bvZero) b -> BCIdent V b (lit bvOne) ->
+      load s start (lit 0x30) c -> BCIdent V c (lit 0x3a) -> valid s (plus start (lit bvStride)))
+    (skip : forall (w : S) (p k : V), valid w p -> load w p (lit bvZero) k -> BCDiff V k (lit bvOne) -> ready w p)
+    (accept : forall (w u : S) (p k v : V), valid w p -> load w p (lit bvZero) k -> BCIdent V k (lit bvOne) ->
+      named w p u v -> BCDiff V v (lit bvZero) -> ready u p)
+    (advance : forall (u : S) (p : V), ready u p -> BCDiff V (plus p (lit bvStride)) stop -> valid u (plus p (lit bvStride)))
+    (finish : forall (u h j : S) (p v y : V), ready u p -> BCIdent V (plus p (lit bvStride)) stop ->
+      parsed (put (put (put (put (put u st (lit bvZero) out) st (lit bvEight) limit) st (lit bvSixteen) names) st (lit 0x20) rows) st (lit 0x28) (sat stop start)) (plus start (lit bvStride)) stop h v ->
+      BCDiff V v (lit bvZero) -> emitted h (plus start (lit bvStride)) j y -> BCDiff V y (lit bvZero) -> ok j (ret y) -> P),
+    ok s (Plan_bqqInduct V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 name parse emit run run st names rows start stop out limit) -> P
+
+theorem bqInduct : BQInduct :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (name emit : V -> (V -> R) -> R) (parse : V -> V -> (V -> R) -> R)
+    (st names rows : V)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load : S -> V -> V -> V -> Prop) (modulo : V -> V -> V -> Prop) (put : S -> V -> V -> V -> S)
+    (named emitted : S -> V -> S -> V -> Prop) (parsed : S -> V -> V -> S -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S) (v : V), ok s (ret v) -> BCDiff V v (lit bvZero))
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (reads : forall (s : S) (x i : V), BCReply V R (ok s) (read64 x i) (load s x i))
+    (mods : forall (s : S) (x i : V), BCReply V R (ok s) (rem x i) (modulo x i))
+    (stores : forall (s : S) (x i v : V) (r : R), ok s (write64 x i v r) -> ok (put s x i v) r)
+    (nm : forall (s : S) (x : V), BQInductCall V R S ok s (name x) (named s x))
+    (pa : forall (s : S) (x y : V), BQInductCall V R S ok s (parse x y) (parsed s x y))
+    (em : forall (s : S) (x : V), BQInductCall V R S ok s (emit x) (emitted s x))
+    (empty run : V -> V -> V -> V -> V -> V -> R)
+    (blocked : forall (s : S) (a b c d e f : V), BCNever (ok s (empty a b c d e f)))
+    (finite : forall (I : (V -> V -> V -> V -> V -> V -> R) -> Prop), I empty ->
+      (forall (scan : V -> V -> V -> V -> V -> V -> R), I scan -> I (BQInductStep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 name emit parse st names rows scan)) -> I run)
+    (s : S) (start stop out limit : V) (P : Prop) (valid ready : S -> V -> Prop)
+    (begin : forall (r a b c : V), less start stop -> less out limit -> BCDiff V out (lit bvZero) ->
+      BCNever (less (sat stop start) (lit 0xf0)) -> BCNever (less (lit 0x30000) (sat stop start)) ->
+      modulo (sat stop start) (lit bvStride) r -> BCIdent V r (lit bvZero) ->
+      load s start (lit bvZero) a -> BCIdent V a (lit 0xd) ->
+      load s (plus start (lit bvStride)) (lit bvZero) b -> BCIdent V b (lit bvOne) ->
+      load s start (lit 0x30) c -> BCIdent V c (lit 0x3a) -> valid s (plus start (lit bvStride)))
+    (skip : forall (w : S) (p k : V), valid w p -> load w p (lit bvZero) k -> BCDiff V k (lit bvOne) -> ready w p)
+    (accept : forall (w u : S) (p k v : V), valid w p -> load w p (lit bvZero) k -> BCIdent V k (lit bvOne) ->
+      named w p u v -> BCDiff V v (lit bvZero) -> ready u p)
+    (advance : forall (u : S) (p : V), ready u p -> BCDiff V (plus p (lit bvStride)) stop -> valid u (plus p (lit bvStride)))
+    (finish : forall (u h j : S) (p v y : V), ready u p -> BCIdent V (plus p (lit bvStride)) stop ->
+      parsed (put (put (put (put (put u st (lit bvZero) out) st (lit bvEight) limit) st (lit bvSixteen) names) st (lit 0x20) rows) st (lit 0x28) (sat stop start)) (plus start (lit bvStride)) stop h v ->
+      BCDiff V v (lit bvZero) -> emitted h (plus start (lit bvStride)) j y -> BCDiff V y (lit bvZero) -> ok j (ret y) -> P) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let stride := lit bvStride;
+    let family := plus start stride;
+    let n := sat stop start;
+    let bad := ret z;
+    let fail := fun (w : S) (q : ok w bad) => zero w z q P (fun (T : V -> Prop) (x : T z) => x);
+    let inv := fun (scan : V -> V -> V -> V -> V -> V -> R) => forall (w : S) (p : V), valid w p -> ok w (scan stop out limit p family n) -> P;
+    let done := finite inv
+      (fun (w : S) (p : V) (i : valid w p) => blocked w stop out limit p family n P)
+      (fun (scan : V -> V -> V -> V -> V -> V -> R) (ih : inv scan) (w : S) (p : V) (i : valid w p) =>
+        let q := plus p stride;
+        let more := scan stop out limit q family n;
+        let send := emit family (fun (y : V) => ret y);
+        let check := fun (v : V) => eq v z bad send;
+        let r5 := parse family stop check;
+        let r4 := write64 st (lit 0x28) n r5;
+        let r3 := write64 st (lit 0x20) rows r4;
+        let r2 := write64 st (lit bvSixteen) names r3;
+        let r1 := write64 st (lit bvEight) limit r2;
+        let r0 := write64 st (lit bvZero) out r1;
+        let next := eq q stop r0 more;
+        let go := fun (u : S) (a : ready u p) =>
+          cases u q stop r0 more P (fun (endp : BCIdent V q stop) (r : ok u r0) =>
+            let s1 := put u st (lit bvZero) out;
+            let h1 := stores u st (lit bvZero) out r1 r;
+            let s2 := put s1 st (lit bvEight) limit;
+            let h2 := stores s1 st (lit bvEight) limit r2 h1;
+            let s3 := put s2 st (lit bvSixteen) names;
+            let h3 := stores s2 st (lit bvSixteen) names r3 h2;
+            let s4 := put s3 st (lit 0x20) rows;
+            let h4 := stores s3 st (lit 0x20) rows r4 h3;
+            let s5 := put s4 st (lit 0x28) n;
+            let h5 := stores s4 st (lit 0x28) n r5 h4;
+            pa s5 family stop check P (fun (h : S) (v : V) (pr : parsed s5 family stop h v) =>
+              cases h v z bad send P (fun (e : BCIdent V v z) => fail h)
+                (fun (nz : BCDiff V v z) => em h family (fun (y : V) => ret y) P
+                  (fun (j : S) (y : V) (er : emitted h family j y) (outcome : ok j (ret y)) =>
+                    finish u h j p v y a endp pr nz er (zero j y outcome) outcome))) h5)
+            (fun (ne : BCDiff V q stop) => ih u q (advance u p a ne));
+        let test := fun (v : V) => eq v z bad next;
+        reads w p z (fun (k : V) => eq k one (name p test) next) P (fun (k : V) (l : load w p z k) =>
+          cases w k one (name p test) next P
+            (fun (e : BCIdent V k one) => nm w p test P (fun (u : S) (v : V) (nr : named w p u v) =>
+              cases u v z bad next P (fun (f : BCIdent V v z) => fail u)
+                (fun (nz : BCDiff V v z) => go u (accept w u p k v i l e nr nz))))
+            (fun (ne : BCDiff V k one) => go w (skip w p k i l ne))));
+    let entry := run stop out limit family family n;
+    let kc := fun (c : V) => eq c (lit 0x3a) entry bad;
+    let rc := read64 start (lit 0x30) kc;
+    let kb := fun (b : V) => eq b one rc bad;
+    let rb := read64 family z kb;
+    let ka := fun (a : V) => eq a (lit 0xd) rb bad;
+    let ra := read64 start z ka;
+    let kr := fun (r : V) => eq r z ra bad;
+    let aligned := rem n stride kr;
+    let upper := lt (lit 0x30000) n bad aligned;
+    let lower := lt n (lit 0xf0) bad upper;
+    let target := eq out z bad lower;
+    order s start stop (lt out limit target bad) bad P (fun (i : less start stop) =>
+      order s out limit target bad P (fun (j : less out limit) =>
+        cases s out z bad lower P (fun (e : BCIdent V out z) => fail s) (fun (k : BCDiff V out z) =>
+          order s n (lit 0xf0) bad upper P (fun (e : less n (lit 0xf0)) => fail s)
+            (fun (l : BCNever (less n (lit 0xf0))) =>
+            order s (lit 0x30000) n bad aligned P (fun (e : less (lit 0x30000) n) => fail s)
+              (fun (m : BCNever (less (lit 0x30000) n)) =>
+              mods s n stride kr P (fun (r : V) (mr : modulo n stride r) =>
+                cases s r z ra bad P (fun (er : BCIdent V r z) =>
+                reads s start z ka P (fun (a : V) (la : load s start z a) =>
+                  cases s a (lit 0xd) rb bad P (fun (ea : BCIdent V a (lit 0xd)) =>
+                  reads s family z kb P (fun (b : V) (lb : load s family z b) =>
+                    cases s b one rc bad P (fun (eb : BCIdent V b one) =>
+                    reads s start (lit 0x30) kc P (fun (c : V) (lc : load s start (lit 0x30) c) =>
+                      cases s c (lit 0x3a) entry bad P (fun (ec : BCIdent V c (lit 0x3a)) =>
+                        done s family (begin r a b c i j k l m mr er la ea lb eb lc ec))
+                        (fun (e : BCDiff V c (lit 0x3a)) => fail s)))
+                      (fun (e : BCDiff V b one) => fail s)))
+                    (fun (e : BCDiff V a (lit 0xd)) => fail s)))
+                  (fun (e : BCDiff V r z) => fail s))))))
+        (fun (e : BCNever (less out limit)) => fail s))
+      (fun (e : BCNever (less start stop)) => fail s)

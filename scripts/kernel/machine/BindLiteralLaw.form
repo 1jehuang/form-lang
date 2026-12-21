@@ -1,0 +1,138 @@
+import BindNumbers
+import BindPass
+import BindLiteralFlow
+
+# Inline the decimal join. Only the back edge consumes another unfolding.
+def BQLiteralLoop (V R : Type1) : Type1 := V -> V -> V -> R
+
+def BQLiteralNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqlTree : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqlWrap : V -> (V -> R) -> R)
+    (loop : BQLiteralLoop V R) : BQLiteralLoop V R :=
+  Plan_bqqLiteral_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqlTree use_bqlWrap loop
+    (Plan_bqqLiteral_decimal V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqlTree use_bqlWrap loop (fun (p n d v : V) => ret (lit bvZero)))
+
+def BQLiteralFinite (X : Type1) (step : X -> X) (empty run : X) : Prop :=
+  forall (I : X -> Prop), I empty -> (forall (f : X), I f -> I (step f)) -> I run
+
+# The invariant tracks the next byte, remaining length and accumulated word.
+def BQLiteral : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqlTree : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqlWrap : V -> (V -> R) -> R)
+    (ok : R -> Prop) (less : V -> V -> Prop) (load : V -> V -> V -> Prop)
+    (root : V -> V -> V -> V -> V -> Prop) (wrapped : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (order : forall (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok a -> Q) -> (BCNever (less x y) -> ok b -> Q) -> ok (lt x y a b) -> Q)
+    (reads : forall (x i : V), BCReply V R ok (read8 x i) (load x i))
+    (tree : forall (x m h i : V), BCReply V R ok (use_bqlTree x m h i) (root x m h i))
+    (pack : forall (x : V), BCReply V R ok (use_bqlWrap x) (wrapped x))
+    (p n : V) (P : Prop) (scan : V -> V -> V -> Prop)
+    (start : forall (a b : V), BCNever (less n (lit 0x3)) -> BCNever (less (lit 0x12) n) ->
+      load p (lit bvZero) a -> BCIdent V a (lit 0x30) -> load p (lit bvOne) b -> BCIdent V b (lit 0x78) ->
+      scan (plus p (lit bvTwo)) (sat n (lit bvTwo)) (lit bvZero))
+    (digit : forall (x k v d : V), scan x k v -> load x (lit bvZero) d ->
+      BCNever (less d (lit 0x30)) -> BCNever (less (lit 0x39) d) ->
+      scan (plus x (lit bvOne)) (sat k (lit bvOne)) (plus (shl v (lit bvFour)) (sat d (lit 0x30))))
+    (letter : forall (x k v d : V), scan x k v -> load x (lit bvZero) d ->
+      BCNever (less d (lit 0x30)) -> less (lit 0x39) d -> BCNever (less d (lit 0x61)) ->
+      BCNever (less (lit 0x66) d) -> scan (plus x (lit bvOne)) (sat k (lit bvOne))
+        (plus (shl v (lit bvFour)) (sat (sat d (lit 0x27)) (lit 0x30))))
+    (finish : forall (x k v t u : V), scan x k v -> BCIdent V k (lit bvZero) ->
+      root v (lit 0xffffffffffffffff) (lit 0x20) (lit bvEight) t -> wrapped t u -> ok (ret u) -> P)
+    (empty run : BQLiteralLoop V R)
+    (blocked : forall (x k v : V), BCNever (ok (empty x k v)))
+    (finite : BQLiteralFinite (BQLiteralLoop V R) (BQLiteralNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqlTree use_bqlWrap) empty run),
+  ok (Plan_bqqLiteral V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqlTree use_bqlWrap run (fun (x k d v : V) => ret (lit bvZero)) p n) -> P
+
+theorem bqLiteral : BQLiteral :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqlTree : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqlWrap : V -> (V -> R) -> R)
+    (ok : R -> Prop) (less : V -> V -> Prop) (load : V -> V -> V -> Prop)
+    (root : V -> V -> V -> V -> V -> Prop) (wrapped : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (order : forall (x y : V) (a b : R) (Q : Prop),
+      (less x y -> ok a -> Q) -> (BCNever (less x y) -> ok b -> Q) -> ok (lt x y a b) -> Q)
+    (reads : forall (x i : V), BCReply V R ok (read8 x i) (load x i))
+    (tree : forall (x m h i : V), BCReply V R ok (use_bqlTree x m h i) (root x m h i))
+    (pack : forall (x : V), BCReply V R ok (use_bqlWrap x) (wrapped x))
+    (p n : V) (P : Prop) (scan : V -> V -> V -> Prop)
+    (start : forall (a b : V), BCNever (less n (lit 0x3)) -> BCNever (less (lit 0x12) n) ->
+      load p (lit bvZero) a -> BCIdent V a (lit 0x30) -> load p (lit bvOne) b -> BCIdent V b (lit 0x78) ->
+      scan (plus p (lit bvTwo)) (sat n (lit bvTwo)) (lit bvZero))
+    (digit : forall (x k v d : V), scan x k v -> load x (lit bvZero) d ->
+      BCNever (less d (lit 0x30)) -> BCNever (less (lit 0x39) d) ->
+      scan (plus x (lit bvOne)) (sat k (lit bvOne)) (plus (shl v (lit bvFour)) (sat d (lit 0x30))))
+    (letter : forall (x k v d : V), scan x k v -> load x (lit bvZero) d ->
+      BCNever (less d (lit 0x30)) -> less (lit 0x39) d -> BCNever (less d (lit 0x61)) ->
+      BCNever (less (lit 0x66) d) -> scan (plus x (lit bvOne)) (sat k (lit bvOne))
+        (plus (shl v (lit bvFour)) (sat (sat d (lit 0x27)) (lit 0x30))))
+    (finish : forall (x k v t u : V), scan x k v -> BCIdent V k (lit bvZero) ->
+      root v (lit 0xffffffffffffffff) (lit 0x20) (lit bvEight) t -> wrapped t u -> ok (ret u) -> P)
+    (empty run : BQLiteralLoop V R)
+    (blocked : forall (x k v : V), BCNever (ok (empty x k v)))
+    (finite : BQLiteralFinite (BQLiteralLoop V R) (BQLiteralNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqlTree use_bqlWrap) empty run) =>
+    let z := lit bvZero;
+    let bad := ret z;
+    let mask := lit 0xffffffffffffffff;
+    let safe := fun (f : BQLiteralLoop V R) => forall (x k v : V), scan x k v -> ok (f x k v) -> P;
+    let step := fun (f : BQLiteralLoop V R) (ih : safe f) (x k v : V) (inv : scan x k v) =>
+      let nx := plus x (lit bvOne);
+      let nk := sat k (lit bvOne);
+      let join := fun (d : V) =>
+        let w := plus (shl v (lit bvFour)) (sat d (lit 0x30));
+        eq nk z (use_bqlTree w mask (lit 0x20) (lit bvEight) (fun (t : V) => use_bqlWrap t (fun (u : V) => ret u))) (f nx nk w);
+      let advance := fun (d : V) =>
+        let w := plus (shl v (lit bvFour)) (sat d (lit 0x30));
+        fun (next : scan nx nk w) =>
+          let cont := fun (t : V) => use_bqlWrap t (fun (u : V) => ret u);
+          cases nk z (use_bqlTree w mask (lit 0x20) (lit bvEight) cont) (f nx nk w) P
+            (fun (endmark : BCIdent V nk z) => tree w mask (lit 0x20) (lit bvEight) cont P
+              (fun (t : V) (r : root w mask (lit 0x20) (lit bvEight) t) => pack t (fun (u : V) => ret u) P
+                (fun (u : V) => finish nx nk w t u next endmark r)))
+            (fun (more : BCDiff V nk z) => ih nx nk w next);
+      let upper := fun (d : V) => lt (lit 0x66) d bad (join (sat d (lit 0x27)));
+      let alpha := fun (d : V) => lt d (lit 0x61) bad (upper d);
+      let choose := fun (d : V) => lt (lit 0x39) d (alpha d) (join d);
+      reads x z (fun (d : V) => lt d (lit 0x30) bad (choose d)) P
+        (fun (d : V) (got : load x z d) => order d (lit 0x30) bad (choose d) P
+          (fun (low : less d (lit 0x30)) => zero P)
+          (fun (lo : BCNever (less d (lit 0x30))) => order (lit 0x39) d (alpha d) (join d) P
+            (fun (above : less (lit 0x39) d) => order d (lit 0x61) bad (upper d) P
+              (fun (gap : less d (lit 0x61)) => zero P)
+              (fun (lower : BCNever (less d (lit 0x61))) => order (lit 0x66) d bad (join (sat d (lit 0x27))) P
+                (fun (high : less (lit 0x66) d) => zero P)
+                (fun (hi : BCNever (less (lit 0x66) d)) => advance (sat d (lit 0x27))
+                  (letter x k v d inv got lo above lower hi))))
+            (fun (hi : BCNever (less (lit 0x39) d)) => advance d (digit x k v d inv got lo hi))));
+    let done := finite safe (fun (x k v : V) (inv : scan x k v) => blocked x k v P) step;
+    let body := run (plus p (lit bvTwo)) (sat n (lit bvTwo)) z;
+    let second := fun (b : V) => eq b (lit 0x78) body bad;
+    let tail := read8 p (lit bvOne) second;
+    let first := fun (a : V) => eq a (lit 0x30) tail bad;
+    let prefix := read8 p z first;
+    order n (lit 0x3) bad (lt (lit 0x12) n bad prefix) P
+      (fun (short : less n (lit 0x3)) => zero P)
+      (fun (lo : BCNever (less n (lit 0x3))) => order (lit 0x12) n bad prefix P
+        (fun (long : less (lit 0x12) n) => zero P)
+        (fun (hi : BCNever (less (lit 0x12) n)) => reads p z first P
+          (fun (a : V) (r : load p z a) => cases a (lit 0x30) tail bad P
+            (fun (e : BCIdent V a (lit 0x30)) => reads p (lit bvOne) second P
+              (fun (b : V) (q : load p (lit bvOne) b) => cases b (lit 0x78) body bad P
+                (fun (g : BCIdent V b (lit 0x78)) => done (plus p (lit bvTwo)) (sat n (lit bvTwo)) z
+                  (start a b lo hi r e q g))
+                (fun (no : BCDiff V b (lit 0x78)) => zero P)))
+            (fun (no : BCDiff V a (lit 0x30)) => zero P))))

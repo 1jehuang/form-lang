@@ -1,0 +1,272 @@
+import BindNumbers
+import BindPass
+import BindScopesFlow
+
+# Finite approximations start blocked. Each new call can fail or expose
+# one real frame whose children use the previous approximation.
+def BQLFinite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (credit : V)
+    (ok : V -> R -> Prop) (calls : (V -> V -> V -> V -> (V -> R) -> R)) : Prop :=
+  forall (I : (V -> V -> V -> V -> (V -> R) -> R) -> Prop), I (fun (i j k l : V) (knt : V -> R) => ret (lit bvZero)) ->
+    (forall (rec next : (V -> V -> V -> V -> (V -> R) -> R)), I rec ->
+      (forall (o x d a f : V), BCReply V R (ok o) (next x d a f)
+        (fun (y : V) => BCDiff V y (lit bvZero) -> ok y (Plan_bqqLift V R lit ret eq lt plus sat wrap mul band bor
+          bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 rec node
+          (Plan_bqqLift_right V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+          read32 read64 write8 write16 write32 write64 rec node (fun (i j k l m n : V) => ret (lit bvZero)) credit)
+          credit x d a f))) -> I next) -> I calls
+
+# M input cut amount output ranges over every closed lift predicate.
+# The graph snapshot includes freshly allocated nodes. At the credit address get may admit every balance.
+def BQLift : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (credit : V)
+    (ok : V -> R -> Prop)
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (triple : V -> V -> V -> V -> Prop)
+    (cells : forall (y t u v : V), triple y t u v -> forall (P : Prop),
+      (get y (lit bvZero) t -> get y (lit bvEight) u -> get y (lit bvSixteen) v -> P) -> P)
+    (cases : forall (o : V), BCCase V R (ok o) eq)
+    (cmp : forall (o i j : V) (r q : R) (P : Prop), (less i j -> ok o r -> P) ->
+      (BCNever (less i j) -> ok o q -> P) -> ok o (lt i j r q) -> P)
+    (bad : forall (o : V), BCNever (ok o (ret (lit bvZero))))
+    (done : forall (o y : V), ok o (ret y) -> BCIdent V y o)
+    (reads : forall (o x i : V), BCReply V R (ok o) (read64 x i) (get x i))
+    (spend : forall (o n : V), BCDiff V n (lit bvZero) -> forall (r : R),
+      ok o (write64 credit (lit bvZero) (sat n (lit bvOne)) r) -> ok o r)
+    (alloc : forall (o t u v : V), BCReply V R (ok o) (node t u v)
+      (fun (y : V) => BCDiff V y (lit bvZero) -> triple y t u v))
+    (M : V -> V -> V -> V -> Prop)
+    (zero : forall (x d a : V), BCIdent V a (lit bvZero) -> M x d a x)
+    (literal : forall (x d a t : V), get x (lit bvZero) t -> BCIdent V t (lit bvZero) -> M x d a x)
+    (global : forall (x d a t : V), get x (lit bvZero) t -> BCIdent V t (lit bvTwo) -> M x d a x)
+    (local : forall (x d a t i : V), get x (lit bvZero) t -> BCIdent V t (lit bvOne) -> get x (lit bvEight) i ->
+      BCNever (less d i) -> M x d a x)
+    (free : forall (x d a t i y : V), get x (lit bvZero) t -> BCIdent V t (lit bvOne) -> get x (lit bvEight) i ->
+      less d i -> get y (lit bvZero) (lit bvOne) -> get y (lit bvEight) (plus i a) -> get y (lit bvSixteen) (lit bvZero) -> M x d a y)
+    (app : forall (x d a t i j u v y : V), get x (lit bvZero) t ->
+      BCNever (less t (lit bvFour)) -> BCNever (less (lit bvSix) t) -> BCIdent V t (lit bvSix) ->
+      get x (lit bvEight) i -> get x (lit bvSixteen) j -> M i d a u -> M j d a v ->
+      get y (lit bvZero) t -> get y (lit bvEight) u -> get y (lit bvSixteen) v -> M x d a y)
+    (binder : forall (x d a t i j u v y : V), get x (lit bvZero) t ->
+      BCNever (less t (lit bvFour)) -> BCNever (less (lit bvSix) t) -> BCDiff V t (lit bvSix) ->
+      get x (lit bvEight) i -> get x (lit bvSixteen) j -> M i d a u -> M j (plus d (lit bvOne)) a v ->
+      get y (lit bvZero) t -> get y (lit bvEight) u -> get y (lit bvSixteen) v -> M x d a y)
+    (calls : (V -> V -> V -> V -> (V -> R) -> R)) (finite : BQLFinite V R lit ret eq lt plus sat wrap mul band bor
+      bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node credit ok calls),
+  forall (o x d a f : V), BCReply V R (ok o) (calls x d a f) (fun (y : V) => BCDiff V y (lit bvZero) -> M x d a y)
+
+theorem bqLift : BQLift :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R) (credit : V)
+    (ok : V -> R -> Prop)
+    (less : V -> V -> Prop) (get : V -> V -> V -> Prop)
+    (triple : V -> V -> V -> V -> Prop)
+    (cells : forall (y t u v : V), triple y t u v -> forall (P : Prop),
+      (get y (lit bvZero) t -> get y (lit bvEight) u -> get y (lit bvSixteen) v -> P) -> P)
+    (cases : forall (o : V), BCCase V R (ok o) eq)
+    (cmp : forall (o i j : V) (r q : R) (P : Prop), (less i j -> ok o r -> P) ->
+      (BCNever (less i j) -> ok o q -> P) -> ok o (lt i j r q) -> P)
+    (bad : forall (o : V), BCNever (ok o (ret (lit bvZero))))
+    (done : forall (o y : V), ok o (ret y) -> BCIdent V y o)
+    (reads : forall (o x i : V), BCReply V R (ok o) (read64 x i) (get x i))
+    (spend : forall (o n : V), BCDiff V n (lit bvZero) -> forall (r : R),
+      ok o (write64 credit (lit bvZero) (sat n (lit bvOne)) r) -> ok o r)
+    (alloc : forall (o t u v : V), BCReply V R (ok o) (node t u v)
+      (fun (y : V) => BCDiff V y (lit bvZero) -> triple y t u v))
+    (M : V -> V -> V -> V -> Prop)
+    (zero : forall (x d a : V), BCIdent V a (lit bvZero) -> M x d a x)
+    (literal : forall (x d a t : V), get x (lit bvZero) t -> BCIdent V t (lit bvZero) -> M x d a x)
+    (global : forall (x d a t : V), get x (lit bvZero) t -> BCIdent V t (lit bvTwo) -> M x d a x)
+    (local : forall (x d a t i : V), get x (lit bvZero) t -> BCIdent V t (lit bvOne) -> get x (lit bvEight) i ->
+      BCNever (less d i) -> M x d a x)
+    (free : forall (x d a t i y : V), get x (lit bvZero) t -> BCIdent V t (lit bvOne) -> get x (lit bvEight) i ->
+      less d i -> get y (lit bvZero) (lit bvOne) -> get y (lit bvEight) (plus i a) -> get y (lit bvSixteen) (lit bvZero) -> M x d a y)
+    (app : forall (x d a t i j u v y : V), get x (lit bvZero) t ->
+      BCNever (less t (lit bvFour)) -> BCNever (less (lit bvSix) t) -> BCIdent V t (lit bvSix) ->
+      get x (lit bvEight) i -> get x (lit bvSixteen) j -> M i d a u -> M j d a v ->
+      get y (lit bvZero) t -> get y (lit bvEight) u -> get y (lit bvSixteen) v -> M x d a y)
+    (binder : forall (x d a t i j u v y : V), get x (lit bvZero) t ->
+      BCNever (less t (lit bvFour)) -> BCNever (less (lit bvSix) t) -> BCDiff V t (lit bvSix) ->
+      get x (lit bvEight) i -> get x (lit bvSixteen) j -> M i d a u -> M j (plus d (lit bvOne)) a v ->
+      get y (lit bvZero) t -> get y (lit bvEight) u -> get y (lit bvSixteen) v -> M x d a y)
+    (calls : (V -> V -> V -> V -> (V -> R) -> R)) (finite : BQLFinite V R lit ret eq lt plus sat wrap mul band bor
+      bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node credit ok calls) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let six := lit bvSix;
+    let w := lit bvEight;
+    let last := lit bvSixteen;
+    let I := fun (calls : (V -> V -> V -> V -> (V -> R) -> R)) => forall (o x d a f : V), BCReply V R (ok o) (calls
+      x d a f) (fun (y : V) => BCDiff V y (lit bvZero) -> M x d a y);
+    finite I
+      (fun (o x d a f : V) (k : V -> R) (P : Prop) (use : forall (y : V),
+        (BCDiff V y z -> M x d a y) -> ok o (k y) -> P) => bad o P)
+      (fun (rec next : (V -> V -> V -> V -> (V -> R) -> R)) (ih : I rec)
+        (frame :
+      (forall (o x d a f : V), BCReply V R (ok o) (next x d a f)
+        (fun (y : V) => BCDiff V y (lit bvZero) -> ok y (Plan_bqqLift V R lit ret eq lt plus sat wrap mul band bor
+          bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 rec node
+          (Plan_bqqLift_right V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+          read32 read64 write8 write16 write32 write64 rec node (fun (i j k l m n : V) => ret (lit bvZero)) credit)
+          credit x d a f))))
+        (out x d a f : V) (k : V -> R) (P : Prop) (use : forall (y : V),
+          (BCDiff V y z -> M x d a y) -> ok out (k y) -> P) =>
+        frame out x d a f k P (fun (o : V) (run : BCDiff V o z -> ok o (Plan_bqqLift V R lit ret eq lt plus sat
+          wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 rec
+          node (Plan_bqqLift_right V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16
+          read32 read64 write8 write16 write32 write64 rec node (fun (i j k l m n : V) => ret (lit bvZero)) credit)
+          credit x d a f)) =>
+          use o (fun (nz : BCDiff V o z) =>
+            let goal := M x d a o;
+            let finish := fun (y : V) (m : M x d a y) (r : ok o (ret y)) => done o y r (M x d a) m;
+            let fuel := sat f one;
+            (cases o x z (ret z) (eq a z (ret x) (eq f z (ret z) (read64 credit z (fun (n : V) => eq n z (ret z)
+              (write64 credit z (sat n one) (read64 x z (fun (t : V) => eq t z (ret x) (eq t (lit bvTwo) (ret x)
+              (read64 x w (fun (i : V) => eq t one (lt d i (node one (plus i a) z (fun (y : V) => ret y)) (ret x))
+              (lt t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel (fun (u : V) => eq u z (ret z) (eq t six
+              (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V)
+              => ret y))))) (read64 x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) => eq v z (ret z)
+              (node t u v (fun (y : V) => ret y)))))))))))))))))))) goal
+              (fun (null : BCIdent V x z) => bad o goal)
+              (fun (null : BCDiff V x z) => cases o a z (ret x) (eq f z (ret z) (read64 credit z (fun (n : V) => eq
+                n z (ret z) (write64 credit z (sat n one) (read64 x z (fun (t : V) => eq t z (ret x) (eq t (lit
+                bvTwo) (ret x) (read64 x w (fun (i : V) => eq t one (lt d i (node one (plus i a) z (fun (y : V) =>
+                ret y)) (ret x)) (lt t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel (fun (u : V) => eq u z
+                (ret z) (eq t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z (ret z)
+                (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus d one) a fuel
+                (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))))))))))))))))) goal
+              (fun (empty : BCIdent V a z) => finish x (zero x d a empty))
+              (fun (empty : BCDiff V a z) => cases o f z (ret z) (read64 credit z (fun (n : V) => eq n z (ret z)
+                (write64 credit z (sat n one) (read64 x z (fun (t : V) => eq t z (ret x) (eq t (lit bvTwo) (ret x)
+                (read64 x w (fun (i : V) => eq t one (lt d i (node one (plus i a) z (fun (y : V) => ret y)) (ret
+                x)) (lt t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel (fun (u : V) => eq u z (ret z) (eq t
+                six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun
+                (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) => eq v
+                z (ret z) (node t u v (fun (y : V) => ret y)))))))))))))))))) goal
+              (fun (stop : BCIdent V f z) => bad o goal)
+              (fun (stop : BCDiff V f z) => reads o credit z (fun (n : V) => eq n z (ret z) (write64 credit z (sat
+                n one) (read64 x z (fun (t : V) => eq t z (ret x) (eq t (lit bvTwo) (ret x) (read64 x w (fun (i : V)
+                => eq t one (lt d i (node one (plus i a) z (fun (y : V) => ret y)) (ret x)) (lt t (lit bvFour) (ret z)
+                (lt six t (ret z) (rec i d a fuel (fun (u : V) => eq u z (ret z) (eq t six (read64 x last (fun (j :
+                V) => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64
+                x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y
+                : V) => ret y))))))))))))))))) goal
+              (fun (n : V) (hn : get credit z n) => cases o n z (ret z) (write64 credit z (sat n one) (read64 x z
+                (fun (t : V) => eq t z (ret x) (eq t (lit bvTwo) (ret x) (read64 x w (fun (i : V) => eq t one (lt d i
+                (node one (plus i a) z (fun (y : V) => ret y)) (ret x)) (lt t (lit bvFour) (ret z) (lt six t (ret z)
+                (rec i d a fuel (fun (u : V) => eq u z (ret z) (eq t six (read64 x last (fun (j : V) => rec j d a
+                fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j :
+                V) => rec j (plus d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret
+                y)))))))))))))))) goal
+              (fun (live : BCIdent V n z) => bad o goal)
+              (fun (live : BCDiff V n z) => fun (r : ok o (write64 credit z (sat n one) (read64 x z (fun (t : V) =>
+                eq t z (ret x) (eq t (lit bvTwo) (ret x) (read64 x w (fun (i : V) => eq t one (lt d i (node one (plus
+                i a) z (fun (y : V) => ret y)) (ret x)) (lt t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel
+                (fun (u : V) => eq u z (ret z) (eq t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V)
+                => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus
+                d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))))))))))))))) =>
+                (reads o x z (fun (t : V) => eq t z (ret x) (eq t (lit bvTwo) (ret x) (read64 x w (fun (i : V) => eq
+                t one (lt d i (node one (plus i a) z (fun (y : V) => ret y)) (ret x)) (lt t (lit bvFour) (ret z) (lt
+                six t (ret z) (rec i d a fuel (fun (u : V) => eq u z (ret z) (eq t six (read64 x last (fun (j : V)
+                => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x
+                last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y :
+                V) => ret y)))))))))))))) goal
+              (fun (t : V) (ht : get x z t) => cases o t z (ret x) (eq t (lit bvTwo) (ret x) (read64 x w (fun (i : V)
+                => eq t one (lt d i (node one (plus i a) z (fun (y : V) => ret y)) (ret x)) (lt t (lit bvFour) (ret z)
+                (lt six t (ret z) (rec i d a fuel (fun (u : V) => eq u z (ret z) (eq t six (read64 x last (fun (j :
+                V) => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64
+                x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y
+                : V) => ret y))))))))))))) goal
+              (fun (litTag : BCIdent V t z) => finish x (literal x d a t ht litTag))
+              (fun (litTag : BCDiff V t z) => cases o t (lit bvTwo) (ret x) (read64 x w (fun (i : V) => eq t one (lt
+                d i (node one (plus i a) z (fun (y : V) => ret y)) (ret x)) (lt t (lit bvFour) (ret z) (lt six t (ret
+                z) (rec i d a fuel (fun (u : V) => eq u z (ret z) (eq t six (read64 x last (fun (j : V) => rec j d
+                a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j
+                : V) => rec j (plus d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret
+                y)))))))))))) goal
+              (fun (glob : BCIdent V t (lit bvTwo)) => finish x (global x d a t ht glob))
+              (fun (glob : BCDiff V t (lit bvTwo)) => reads o x w (fun (i : V) => eq t one (lt d i (node one (plus i
+                a) z (fun (y : V) => ret y)) (ret x)) (lt t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel
+                (fun (u : V) => eq u z (ret z) (eq t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V)
+                => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus
+                d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))))))))) goal
+              (fun (i : V) (hi : get x w i) => cases o t one (lt d i (node one (plus i a) z (fun (y : V) => ret y))
+                (ret x)) (lt t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel (fun (u : V) => eq u z (ret z)
+                (eq t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v
+                (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) =>
+                eq v z (ret z) (node t u v (fun (y : V) => ret y)))))))))) goal
+              (fun (var : BCIdent V t one) => cmp o d i (node one (plus i a) z (fun (y : V) => ret y)) (ret x) goal
+              (fun (outer : less d i) => alloc o one (plus i a) z (fun (y : V) => ret y) goal
+              (fun (y : V) (hy : BCDiff V y z -> triple y one (plus i a) z) => fun (r : ok o (ret y)) =>
+                cells y one (plus i a) z (hy (fun (Q : Prop) (e : BCIdent V y z) => bad o Q (e (fun (b : V) => ok o
+                  (ret b)) r))) goal
+                  (fun (hty : get y z one) (huy : get y w (plus i a)) (hvy : get y last z) =>
+                    finish y (free x d a t i y ht var hi outer hty huy hvy) r)))
+              (fun (outer : BCNever (less d i)) => finish x (local x d a t i ht var hi outer)))
+              (fun (var : BCDiff V t one) => cmp o t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel (fun (u :
+                V) => eq u z (ret z) (eq t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z
+                (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus d one) a
+                fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))))))) goal
+              (fun (lo : less t (lit bvFour)) => bad o goal)
+              (fun (lo : BCNever (less t (lit bvFour))) => cmp o six t (ret z) (rec i d a fuel (fun (u : V) => eq u z
+                (ret z) (eq t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z (ret z)
+                (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus d one) a fuel
+                (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y)))))))) goal
+              (fun (hi : less six t) => bad o goal)
+              (fun (upper : BCNever (less six t)) => ih o i d a fuel (fun (u : V) => eq u z (ret z) (eq t six
+                (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y :
+                V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) => eq v z
+                (ret z) (node t u v (fun (y : V) => ret y))))))) goal
+              (fun (u : V) (hu : BCDiff V u z -> M i d a u) => cases o u z (ret z) (eq t six (read64 x last (fun (j
+                : V) => rec j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y)))))
+                (read64 x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v
+                (fun (y : V) => ret y)))))) goal
+              (fun (nu : BCIdent V u z) => bad o goal)
+              (fun (nu : BCDiff V u z) => cases o t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V)
+                => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus
+                d one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y))))) goal
+              (fun (kind : BCIdent V t six) => reads o x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z
+                (ret z) (node t u v (fun (y : V) => ret y)))) goal
+              (fun (j : V) (hj : get x last j) => ih o j d a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun
+                (y : V) => ret y))) goal
+              (fun (v : V) (hv : BCDiff V v z -> M j d a v) => cases o v z (ret z) (node t u v (fun (y : V) => ret
+                y)) goal
+              (fun (nv : BCIdent V v z) => bad o goal)
+              (fun (nv : BCDiff V v z) => alloc o t u v (fun (y : V) => ret y) goal
+              (fun (y : V) (hy : BCDiff V y z -> triple y t u v) => fun (r : ok o (ret y)) =>
+                cells y t u v (hy (fun (Q : Prop) (e : BCIdent V y z) => bad o Q (e (fun (b : V) => ok o (ret b))
+                  r))) goal
+                  (fun (hty : get y z t) (huy : get y w u) (hvy : get y last v) =>
+                    finish y (app x d a t i j u v y ht lo upper kind hi hj (hu nu) (hv nv) hty huy hvy) r))))))
+              (fun (kind : BCDiff V t six) => reads o x last (fun (j : V) => rec j (plus d one) a fuel (fun (v : V)
+                => eq v z (ret z) (node t u v (fun (y : V) => ret y)))) goal
+              (fun (j : V) (hj : get x last j) => ih o j (plus d one) a fuel (fun (v : V) => eq v z (ret z) (node t
+                u v (fun (y : V) => ret y))) goal
+              (fun (v : V) (hv : BCDiff V v z -> M j (plus d one) a v) => cases o v z (ret z) (node t u v (fun (y :
+                V) => ret y)) goal
+              (fun (nv : BCIdent V v z) => bad o goal)
+              (fun (nv : BCDiff V v z) => alloc o t u v (fun (y : V) => ret y) goal
+              (fun (y : V) (hy : BCDiff V y z -> triple y t u v) => fun (r : ok o (ret y)) =>
+                cells y t u v (hy (fun (Q : Prop) (e : BCIdent V y z) => bad o Q (e (fun (b : V) => ok o (ret b))
+                  r))) goal
+                  (fun (hty : get y z t) (huy : get y w u) (hvy : get y last v) =>
+                    finish y (binder x d a t i j u v y ht lo upper kind hi hj (hu nu) (hv nv) hty huy hvy)
+                      r)))))))))))))))) (spend o n live (read64 x z (fun (t : V) => eq t z (ret x) (eq t (lit bvTwo)
+                      (ret x) (read64 x w (fun (i : V) => eq t one (lt d i (node one (plus i a) z (fun (y : V) =>
+                      ret y)) (ret x)) (lt t (lit bvFour) (ret z) (lt six t (ret z) (rec i d a fuel (fun (u : V) => eq
+                      u z (ret z) (eq t six (read64 x last (fun (j : V) => rec j d a fuel (fun (v : V) => eq v z
+                      (ret z) (node t u v (fun (y : V) => ret y))))) (read64 x last (fun (j : V) => rec j (plus d
+                      one) a fuel (fun (v : V) => eq v z (ret z) (node t u v (fun (y : V) => ret y)))))))))))))))
+                      r))))))) (run nz))))

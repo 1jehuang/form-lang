@@ -108,9 +108,11 @@ the [boot budget, console and instruction history](../scripts/kernel/machine/Liv
 The [proof-frame check](MACHINE-PROOFS.md#how-the-separately-checked-proofs-fit-together)
 links the actual declarations across checker invocations. A provider with
 the right name but a different definition of its claim is insufficient.
-[Form also checks](../scripts/kernel/machine/BindConsumerLaw.form) the
-binder's handling of dependent proof arguments under explicit execution
-and memory assumptions. This is not a proof of the entire checker.
+For every binder proof job, including review of its own required laws,
+the binder reconstructs the declarations from source and checks their
+types independently. [The Form proof](MACHINE-PROOFS.md#from-a-frame-to-typed-source-declarations)
+relates those declarations to typing derivations under explicit execution,
+file and memory assumptions. It does not verify the entire host compiler.
 The gate checks the generated regions of Linux tools separately.
 It also builds and checks the four [scalar resident
 objects](MACHINE-PROOFS.md#native-scalar-sysv-objects) and the matching
@@ -149,7 +151,7 @@ The host refuses changed or incomplete evidence before installing outputs.
 It rechecks both the proof library and the actual inputs used by the kernel
 binder. The source pin does not certify a candidate ELF. Neither the
 standalone guest builder nor a manual linker invocation runs this gate.
-Source and ELF interpretation, the Form checker and platform laws remain
+The bootstrap host, execution environment and platform laws remain
 [trusted](MACHINE-PROOFS.md#trust-boundary-and-regression-checks). This
 is not verification of arbitrary handwritten Linux code, all system call
 semantics, scheduling, isolation or physical hardware.

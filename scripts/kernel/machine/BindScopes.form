@@ -1,0 +1,152 @@
+import BindVisibleLaw
+import BindLiftLaw
+import BindVarLaw
+system implements LinkProfile
+
+space bqqDone 8
+space bqqCredit 8
+space bqqSlots 327680
+
+# Name slice, real depth before entry, optional alias, use bit.
+proc bqqBind depth stack token term
+local p n kind slot off
+if stack >= 8192 goto bad
+if depth > stack goto bad
+p = 0
+n = 0
+if token == 0 goto save
+kind = load64 token
+if kind != 1 goto bad
+p = load64 token 8
+n = load64 token 16
+if n == 0 goto bad
+save:
+off = stack * 40
+slot = addr bqqSlots
+slot = slot + off
+store64 slot p
+store64 slot n 8
+store64 slot depth 16
+store64 slot term 24
+store64 slot 0 32
+return 1
+bad:
+return 0
+end
+
+proc bqqUsed stack
+local off slot used
+if stack >= 8192 goto bad
+off = stack * 40
+slot = addr bqqSlots
+slot = slot + off
+used = load64 slot 32
+return used
+bad:
+return 0
+end
+
+# Only the body of a Pi or lambda binds another variable.
+proc bqqLift t cut amount fuel
+local budget left tag a b out
+if t == 0 goto bad
+if amount == 0 goto same
+if fuel == 0 goto bad
+budget = addr bqqCredit
+left = load64 budget
+if left == 0 goto bad
+left = left - 1
+store64 budget left
+tag = load64 t
+if tag == 0 goto same
+if tag == 2 goto same
+a = load64 t 8
+if tag == 1 goto variable
+if tag < 4 goto bad
+if tag > 6 goto bad
+fuel = fuel - 1
+a = call bqqLift a cut amount fuel
+if a == 0 goto bad
+if tag == 6 goto right
+cut = cut + 1
+right:
+b = load64 t 16
+b = call bqqLift b cut amount fuel
+if b == 0 goto bad
+out = call bkNode tag a b
+return out
+variable:
+if a <= cut goto same
+a = a + amount
+out = call bkNode 1 a 0
+return out
+same:
+return t
+bad:
+return 0
+end
+
+# A later declaration can precede a visible one in the same chain.
+proc bqqSGlobal p n
+local chain links done i off item same ref
+done = addr bqqDone
+done = load64 done
+chain = call bklBucket p n
+links = addr bklNext
+loop:
+i = load64 chain
+if i == 0 goto bad
+i = i - 1
+if i >= done goto next
+off = i * 24
+item = addr bkTable
+item = item + off
+same = call bklSame p n item
+if same != 0 goto hit
+next:
+off = i * 8
+chain = links + off
+goto loop
+hit:
+ref = load64 item 16
+return ref
+bad:
+return 0
+end
+
+proc bqqVar token depth stack
+local kind p n off slot same saved term out
+if stack > 8192 goto bad
+if depth > stack goto bad
+if token == 0 goto bad
+kind = load64 token
+if kind != 1 goto bad
+p = load64 token 8
+n = load64 token 16
+if n == 0 goto bad
+loop:
+if stack == 0 goto global
+stack = stack - 1
+off = stack * 40
+slot = addr bqqSlots
+slot = slot + off
+same = call bklSame p n slot
+if same == 0 goto loop
+saved = load64 slot 16
+if saved > depth goto bad
+depth = depth - saved
+term = load64 slot 24
+store64 slot 1 32
+if term != 0 goto alias
+if depth == 0 goto bad
+out = call bkNode 1 depth 0
+return out
+alias:
+out = call bqqLift term 0 depth 8192
+return out
+global:
+out = call bqqSGlobal p n
+return out
+bad:
+return 0
+end

@@ -1,0 +1,37 @@
+import BindIndexRules
+
+# Keep the index general so the tail can use its predecessor.
+theorem bvLocate : BVLocate :=
+  fun (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (table count : V)
+    (layout : BVLayout V lit plus sat mul less)
+    (rows : BVRows V lit load plus sat less keep table count) =>
+  let z := lit bvZero;
+  let pred := fun (x : V) => sat x (lit bvOne);
+  let step := fun (t : V) => plus t (lit bvStride);
+  let addr := fun (t i : V) => plus t (mul i (lit bvStride));
+  let decl := fun (a : V) => load (load a (lit bvSixteen)) (lit bvSixteen);
+  let hit := BVAt V lit load plus sat mul less keep;
+  let D := fun (t n : V) => forall (i : V), less i n -> hit t i;
+  layout (D table count) (fun (empty : forall (i : V), BCNever (less i z))
+    (base : forall (t : V), BCIdent V (addr t z) t)
+    (split : forall (i c : V), less i c -> forall (Q : Prop),
+      (BCIdent V i z -> Q) -> (BCDiff V i z -> less (pred i) (pred c) -> Q) -> Q)
+    (shift : forall (t i : V), BCDiff V i z -> BCIdent V (addr t i) (addr (step t) (pred i))) =>
+    rows D
+      (fun (t n : V) (zero : BCIdent V n z) (i : V) (bound : less i n) =>
+        empty i (hit t i) (zero (less i) bound))
+      (fun (t n : V) (m : V -> V -> V) (nz : BCDiff V n z)
+        (live : BCDiff V (load t (lit bvSixteen)) z)
+        (ext : BVExtends V load keep (decl t) m)
+        (valid : BVValid V lit m plus sat less (decl t))
+        (tail : D (step t) (pred n)) (i : V) (bound : less i n) (P : Prop) =>
+        # Transport the consumer to the row that supplies its witness.
+        let ask := fun (a : V) => forall (w : V -> V -> V),
+          BVExtends V load keep (decl a) w -> BVValid V lit w plus sat less (decl a) -> P;
+        fun (k : ask (addr t i)) =>
+        split i n bound P
+          (fun (eq : BCIdent V i z) =>
+            base t ask (eq (fun (j : V) => ask (addr t j)) k) m ext valid)
+          (fun (ne : BCDiff V i z) (smaller : less (pred i) (pred n)) =>
+            tail (pred i) smaller P (shift t i ne ask k))))

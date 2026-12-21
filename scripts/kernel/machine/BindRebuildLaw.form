@@ -1,0 +1,166 @@
+import BindNumbers
+import BindPass
+import BindRebuildFlow
+
+# Replies relate the calling state to the continuation state.
+def BQRReply (V R S : Type1) (ok : S -> R -> Prop) (s : S)
+    (op : (V -> R) -> R) (rel : S -> V -> Prop) : Prop :=
+  forall (k : V -> R) (P : Prop), (forall (t : S) (v : V), rel t v -> ok t (k v) -> P) -> ok s (op k) -> P
+
+def BQRLoop (V R : Type1) : Type1 := V -> V -> V -> R
+
+def BQRNext (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqqClosure : V -> V -> V -> (V -> R) -> R)
+    (use_bqqLex : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqqPeek : (V -> R) -> R)
+    (use_bqqBasic : V -> V -> (V -> R) -> R)
+    (use_bqqFold : V -> V -> (V -> R) -> R)
+    (src tok cur cell : V) (f : BQRLoop V R) : BQRLoop V R :=
+  Plan_bqqRebuild_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqqClosure use_bqqLex use_bqqPeek use_bqqBasic use_bqqFold f src tok cur cell
+
+def BQRFinite (X : Type1) (step : X -> X) (empty run : X) : Prop :=
+  forall (I : X -> Prop), I empty -> (forall (f : X), I f -> I (step f)) -> I run
+
+# An arbitrary invariant records the prefix of successful checks.
+def BQRVisits (V R S : Type1) (ok : S -> R -> Prop) (inv : S -> Prop)
+    (table n cell : V) (P : Prop) (f : BQRLoop V R) : Prop :=
+  forall (s : S), inv s -> ok s (f table n cell) -> P
+
+def BQRebuild : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqqClosure : V -> V -> V -> (V -> R) -> R)
+    (use_bqqLex : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqqPeek : (V -> R) -> R)
+    (use_bqqBasic : V -> V -> (V -> R) -> R)
+    (use_bqqFold : V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (closure : S -> V -> V -> V -> S -> V -> Prop)
+    (lex : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (peek : S -> S -> V -> Prop) (basic fold : S -> V -> V -> S -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (cl : forall (s : S) (x a b : V), BQRReply V R S ok s (use_bqqClosure x a b) (closure s x a b))
+    (lx : forall (s : S) (a b c d : V), BQRReply V R S ok s (use_bqqLex a b c d) (lex s a b c d))
+    (pk : forall (s : S), BQRReply V R S ok s use_bqqPeek (peek s))
+    (ba : forall (s : S) (a b : V), BQRReply V R S ok s (use_bqqBasic a b) (basic s a b))
+    (fo : forall (s : S) (a b : V), BQRReply V R S ok s (use_bqqFold a b) (fold s a b))
+    (src tok cur cell source table n : V) (initial : S) (P : Prop) (inv : S -> Prop)
+    (start : forall (s t : S) (p q : V), closure initial source src (plus src (lit 0x400000)) s p ->
+      less src p -> BCNever (less (plus src (lit 0x400000)) p) ->
+      lex s src (sat p src) tok (plus tok (lit 0x1800000)) t q -> less tok q ->
+      inv (put (put t cur (lit bvZero) tok) cell (lit bvZero) (lit bvZero)))
+    (indexed : forall (s t u : S) (k v : V), inv s -> peek s t k -> BCDiff V k (lit bvZero) ->
+      BCIdent V k (lit 0xd) -> fold t table n u v -> BCDiff V v (lit bvZero) -> inv u)
+    (declaration : forall (s t u : S) (k v : V), inv s -> peek s t k -> BCDiff V k (lit bvZero) ->
+      BCDiff V k (lit 0xd) -> basic t table n u v -> BCDiff V v (lit bvZero) -> inv u)
+    (finish : forall (s t : S) (k count : V), inv s -> peek s t k -> BCIdent V k (lit bvZero) ->
+      load t cell (lit bvZero) count -> BCIdent V count n -> ok t (ret (lit bvOne)) -> P)
+    (empty run : BQRLoop V R)
+    (blocked : forall (s : S) (a b c : V), BCNever (ok s (empty a b c)))
+    (finite : BQRFinite (BQRLoop V R) (BQRNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqqClosure use_bqqLex use_bqqPeek use_bqqBasic use_bqqFold src tok cur cell) empty run),
+    ok initial (Plan_bqqRebuild V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqqClosure use_bqqLex use_bqqPeek use_bqqBasic use_bqqFold run src tok cur cell source table n) -> P
+
+theorem bqRebuild : BQRebuild :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bqqClosure : V -> V -> V -> (V -> R) -> R)
+    (use_bqqLex : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqqPeek : (V -> R) -> R)
+    (use_bqqBasic : V -> V -> (V -> R) -> R)
+    (use_bqqFold : V -> V -> (V -> R) -> R)
+    (S : Type1) (ok : S -> R -> Prop) (load : S -> V -> V -> V -> Prop)
+    (put : S -> V -> V -> V -> S) (less : V -> V -> Prop)
+    (closure : S -> V -> V -> V -> S -> V -> Prop)
+    (lex : S -> V -> V -> V -> V -> S -> V -> Prop)
+    (peek : S -> S -> V -> Prop) (basic fold : S -> V -> V -> S -> V -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (reads : forall (s : S) (a i : V), BCReply V R (ok s) (read64 a i) (load s a i))
+    (stores : forall (s : S) (a i x : V) (r : R), ok s (write64 a i x r) -> ok (put s a i x) r)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (cl : forall (s : S) (x a b : V), BQRReply V R S ok s (use_bqqClosure x a b) (closure s x a b))
+    (lx : forall (s : S) (a b c d : V), BQRReply V R S ok s (use_bqqLex a b c d) (lex s a b c d))
+    (pk : forall (s : S), BQRReply V R S ok s use_bqqPeek (peek s))
+    (ba : forall (s : S) (a b : V), BQRReply V R S ok s (use_bqqBasic a b) (basic s a b))
+    (fo : forall (s : S) (a b : V), BQRReply V R S ok s (use_bqqFold a b) (fold s a b))
+    (src tok cur cell source table n : V) (initial : S) (P : Prop) (inv : S -> Prop)
+    (start : forall (s t : S) (p q : V), closure initial source src (plus src (lit 0x400000)) s p ->
+      less src p -> BCNever (less (plus src (lit 0x400000)) p) ->
+      lex s src (sat p src) tok (plus tok (lit 0x1800000)) t q -> less tok q ->
+      inv (put (put t cur (lit bvZero) tok) cell (lit bvZero) (lit bvZero)))
+    (indexed : forall (s t u : S) (k v : V), inv s -> peek s t k -> BCDiff V k (lit bvZero) ->
+      BCIdent V k (lit 0xd) -> fold t table n u v -> BCDiff V v (lit bvZero) -> inv u)
+    (declaration : forall (s t u : S) (k v : V), inv s -> peek s t k -> BCDiff V k (lit bvZero) ->
+      BCDiff V k (lit 0xd) -> basic t table n u v -> BCDiff V v (lit bvZero) -> inv u)
+    (finish : forall (s t : S) (k count : V), inv s -> peek s t k -> BCIdent V k (lit bvZero) ->
+      load t cell (lit bvZero) count -> BCIdent V count n -> ok t (ret (lit bvOne)) -> P)
+    (empty run : BQRLoop V R)
+    (blocked : forall (s : S) (a b c : V), BCNever (ok s (empty a b c)))
+    (finite : BQRFinite (BQRLoop V R) (BQRNext V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bqqClosure use_bqqLex use_bqqPeek use_bqqBasic use_bqqFold src tok cur cell) empty run) =>
+    let z := lit bvZero;
+    let bad := ret z;
+    let good := ret (lit bvOne);
+    let tag := lit 0xd;
+    let visits := BQRVisits V R S ok inv table n cell P;
+    let loop := finite visits
+      (fun (s : S) (i : inv s) => blocked s table n cell P)
+      (fun (f : BQRLoop V R) (ih : visits f) (s : S) (i : inv s) =>
+        let next := f table n cell;
+        let guard := fun (v : V) => eq v z bad next;
+        let countCase := fun (c : V) => eq c n good bad;
+        let endCase := read64 cell z countCase;
+        let foldCase := use_bqqFold table n guard;
+        let basicCase := use_bqqBasic table n guard;
+        let more := fun (k : V) => eq k tag foldCase basicCase;
+        pk s (fun (k : V) => eq k z endCase (more k)) P
+          (fun (t : S) (k : V) (h : peek s t k) =>
+            cases t k z endCase (more k) P
+              (fun (e : BCIdent V k z) => reads t cell z countCase P
+                (fun (c : V) (r : load t cell z c) => cases t c n good bad P
+                  (finish s t k c i h e r) (fun (d : BCDiff V c n) => zero t P)))
+              (fun (d : BCDiff V k z) => cases t k tag foldCase basicCase P
+                (fun (e : BCIdent V k tag) => fo t table n guard P
+                  (fun (u : S) (v : V) (r : fold t table n u v) => cases u v z bad next P
+                    (fun (a : BCIdent V v z) => zero u P)
+                    (fun (a : BCDiff V v z) => ih u (indexed s t u k v i h d e r a))))
+                (fun (e : BCDiff V k tag) => ba t table n guard P
+                  (fun (u : S) (v : V) (r : basic t table n u v) => cases u v z bad next P
+                    (fun (a : BCIdent V v z) => zero u P)
+                    (fun (a : BCDiff V v z) => ih u (declaration s t u k v i h d e r a)))))));
+    let limit := plus src (lit 0x400000);
+    let bound := plus tok (lit 0x1800000);
+    let jump := run table n cell;
+    let reset := write64 cell z z jump;
+    let init := write64 cur z tok reset;
+    let tokens := fun (q : V) => lt tok q init bad;
+    let scan := fun (p : V) => use_bqqLex src (sat p src) tok bound tokens;
+    cl initial source src limit (fun (p : V) => lt src p (lt limit p bad (scan p)) bad) P
+      (fun (s : S) (p : V) (c : closure initial source src limit s p) =>
+        order s src p (lt limit p bad (scan p)) bad P
+          (fun (lo : less src p) => order s limit p bad (scan p) P
+            (fun (x : less limit p) => zero s P)
+            (fun (hi : BCNever (less limit p)) => lx s src (sat p src) tok bound tokens P
+              (fun (t : S) (q : V) (l : lex s src (sat p src) tok bound t q) =>
+                order t tok q init bad P
+                  (fun (a : less tok q) (w : ok t init) =>
+                    let u := put t cur z tok;
+                    loop (put u cell z z) (start s t p q c lo hi l a)
+                      (stores u cell z z jump (stores t cur z tok reset w)))
+                  (fun (x : BCNever (less tok q)) => zero t P))))
+          (fun (x : BCNever (less src p)) => zero s P))

@@ -1,0 +1,160 @@
+import BindNumbers
+import BindPass
+import BindScopesFlow
+
+def BQVarLoop (V R : Type1) : Type1 := V -> V -> V -> V -> R
+
+# scan records the token and every intervening miss. Only a hit writes,
+# so all reads and comparisons use the initial state.
+def BQVar : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (use_bkNode : V -> V -> V -> (V -> R) -> R)
+    (use_bqqLift : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqqSGlobal : V -> V -> (V -> R) -> R)
+    (slots token depth stack : V) (S : Type1) (s : S) (ok : S -> R -> Prop)
+    (load : V -> V -> V -> Prop) (put : S -> V -> V -> V -> S)
+    (less : V -> V -> Prop) (same node : S -> V -> V -> V -> V -> Prop)
+    (lift : S -> V -> V -> V -> V -> V -> Prop) (global : S -> V -> V -> V -> Prop)
+    (cases : forall (w : S), BCCase V R (ok w) eq)
+    (order : forall (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (bad : forall (w : S), BCNever (ok w (ret (lit bvZero))))
+    (reads : forall (x i : V), BCReply V R (ok s) (read64 x i) (load x i))
+    (writes : forall (x i v : V) (r : R), ok s (write64 x i v r) -> ok (put s x i v) r)
+    (compare : forall (p n x : V), BCReply V R (ok s) (use_bklSame p n x) (same s p n x))
+    (make : forall (w : S) (t d x : V), BCReply V R (ok w) (use_bkNode t d x) (node w t d x))
+    (shift : forall (w : S) (t x d f : V), BCReply V R (ok w) (use_bqqLift t x d f) (lift w t x d f))
+    (lookup : forall (p n : V), BCReply V R (ok s) (use_bqqSGlobal p n) (global s p n))
+    (P : Prop) (scan : V -> V -> V -> Prop)
+    (start : forall (k p n : V), BCNever (less (lit bvCapacity) stack) -> BCNever (less stack depth) ->
+      BCDiff V token (lit bvZero) -> load token (lit bvZero) k -> BCIdent V k (lit bvOne) ->
+      load token (lit bvEight) p -> load token (lit bvSixteen) n -> BCDiff V n (lit bvZero) -> scan stack p n)
+    (skip : forall (j p n m : V), scan j p n -> BCDiff V j (lit bvZero) ->
+      same s p n (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) m -> BCIdent V m (lit bvZero) ->
+      scan (sat j (lit bvOne)) p n)
+    (exhaust : forall (j p n v : V), scan j p n -> BCIdent V j (lit bvZero) ->
+      global s p n v -> ok s (ret v) -> P)
+    (hit : forall (j p n m saved body v : V),
+      scan j p n -> BCDiff V j (lit bvZero) -> same s p n (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) m -> BCDiff V m (lit bvZero) ->
+      load (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit bvSixteen) saved -> BCNever (less depth saved) -> load (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit bvStride) body ->
+      (forall (Q : Prop),
+        (BCIdent V body (lit bvZero) -> BCDiff V (sat depth saved) (lit bvZero) -> node (put s (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit 0x20) (lit bvOne)) (lit bvOne) (sat depth saved) (lit bvZero) v -> Q) ->
+        (BCDiff V body (lit bvZero) -> lift (put s (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit 0x20) (lit bvOne)) body (lit bvZero) (sat depth saved) (lit bvCapacity) v -> Q) -> Q) -> ok (put s (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit 0x20) (lit bvOne)) (ret v) -> P)
+    (empty run : BQVarLoop V R)
+    (blocked : forall (j p n : V), BCNever (ok s (empty depth j p n)))
+    (finite : forall (I : BQVarLoop V R -> Prop), I empty ->
+      (forall (next : BQVarLoop V R), I next -> I (Plan_bqqVar_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklSame use_bkNode use_bqqLift use_bqqSGlobal next slots)) -> I run),
+    ok s (Plan_bqqVar V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklSame use_bkNode use_bqqLift use_bqqSGlobal run slots token depth stack) -> P
+
+theorem bqVar : BQVar :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bklSame : V -> V -> V -> (V -> R) -> R)
+    (use_bkNode : V -> V -> V -> (V -> R) -> R)
+    (use_bqqLift : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bqqSGlobal : V -> V -> (V -> R) -> R)
+    (slots token depth stack : V) (S : Type1) (s : S) (ok : S -> R -> Prop)
+    (load : V -> V -> V -> Prop) (put : S -> V -> V -> V -> S)
+    (less : V -> V -> Prop) (same node : S -> V -> V -> V -> V -> Prop)
+    (lift : S -> V -> V -> V -> V -> V -> Prop) (global : S -> V -> V -> V -> Prop)
+    (cases : forall (w : S), BCCase V R (ok w) eq)
+    (order : forall (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (bad : forall (w : S), BCNever (ok w (ret (lit bvZero))))
+    (reads : forall (x i : V), BCReply V R (ok s) (read64 x i) (load x i))
+    (writes : forall (x i v : V) (r : R), ok s (write64 x i v r) -> ok (put s x i v) r)
+    (compare : forall (p n x : V), BCReply V R (ok s) (use_bklSame p n x) (same s p n x))
+    (make : forall (w : S) (t d x : V), BCReply V R (ok w) (use_bkNode t d x) (node w t d x))
+    (shift : forall (w : S) (t x d f : V), BCReply V R (ok w) (use_bqqLift t x d f) (lift w t x d f))
+    (lookup : forall (p n : V), BCReply V R (ok s) (use_bqqSGlobal p n) (global s p n))
+    (P : Prop) (scan : V -> V -> V -> Prop)
+    (start : forall (k p n : V), BCNever (less (lit bvCapacity) stack) -> BCNever (less stack depth) ->
+      BCDiff V token (lit bvZero) -> load token (lit bvZero) k -> BCIdent V k (lit bvOne) ->
+      load token (lit bvEight) p -> load token (lit bvSixteen) n -> BCDiff V n (lit bvZero) -> scan stack p n)
+    (skip : forall (j p n m : V), scan j p n -> BCDiff V j (lit bvZero) ->
+      same s p n (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) m -> BCIdent V m (lit bvZero) ->
+      scan (sat j (lit bvOne)) p n)
+    (exhaust : forall (j p n v : V), scan j p n -> BCIdent V j (lit bvZero) ->
+      global s p n v -> ok s (ret v) -> P)
+    (hit : forall (j p n m saved body v : V),
+      scan j p n -> BCDiff V j (lit bvZero) -> same s p n (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) m -> BCDiff V m (lit bvZero) ->
+      load (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit bvSixteen) saved -> BCNever (less depth saved) -> load (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit bvStride) body ->
+      (forall (Q : Prop),
+        (BCIdent V body (lit bvZero) -> BCDiff V (sat depth saved) (lit bvZero) -> node (put s (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit 0x20) (lit bvOne)) (lit bvOne) (sat depth saved) (lit bvZero) v -> Q) ->
+        (BCDiff V body (lit bvZero) -> lift (put s (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit 0x20) (lit bvOne)) body (lit bvZero) (sat depth saved) (lit bvCapacity) v -> Q) -> Q) -> ok (put s (plus slots (mul (sat j (lit bvOne)) (lit 0x28))) (lit 0x20) (lit bvOne)) (ret v) -> P)
+    (empty run : BQVarLoop V R)
+    (blocked : forall (j p n : V), BCNever (ok s (empty depth j p n)))
+    (finite : forall (I : BQVarLoop V R -> Prop), I empty ->
+      (forall (next : BQVarLoop V R), I next -> I (Plan_bqqVar_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bklSame use_bkNode use_bqqLift use_bqqSGlobal next slots)) -> I run) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let lim := lit bvCapacity;
+    let fail := ret z;
+    let I := fun (loop : BQVarLoop V R) => forall (j p n : V), scan j p n -> ok s (loop depth j p n) -> P;
+    let done := finite I
+      (fun (j p n : V) (path : scan j p n) => blocked j p n P)
+      (fun (next : BQVarLoop V R) (ih : I next) (j p n : V) (path : scan j p n) =>
+        let i := sat j one;
+        let x := plus slots (mul i (lit 0x28));
+        let w := put s x (lit 0x20) one;
+        let index := fun (d : V) => use_bkNode one d z ret;
+        let alias := fun (t d : V) => use_bqqLift t z d lim ret;
+        let branch := fun (d t : V) => eq t z (eq d z fail (index d)) (alias t d);
+        let mark := fun (d t : V) => write64 x (lit 0x20) one (branch d t);
+        let bodys := fun (d : V) => read64 x (lit bvStride) (mark d);
+        let guard := fun (b : V) => lt depth b fail (bodys (sat depth b));
+        let found := read64 x (lit bvSixteen) guard;
+        let miss := next depth i p n;
+        let decide := fun (m : V) => eq m z miss found;
+        cases s j z (use_bqqSGlobal p n ret) (use_bklSame p n x decide) P
+          (fun (end : BCIdent V j z) => lookup p n ret P (fun (v : V) => exhaust j p n v path end))
+          (fun (more : BCDiff V j z) => compare p n x decide P
+            (fun (m : V) (answer : same s p n x m) => cases s m z miss found P
+              (fun (no : BCIdent V m z) => ih i p n (skip j p n m path more answer no))
+              (fun (yes : BCDiff V m z) => reads x (lit bvSixteen) guard P
+                (fun (b : V) (saved : load x (lit bvSixteen) b) =>
+                  let d := sat depth b;
+                  order depth b fail (bodys d) P
+                    (fun (high : less depth b) => bad s P)
+                    (fun (safe : BCNever (less depth b)) => reads x (lit bvStride) (mark d) P
+                      (fun (t : V) (body : load x (lit bvStride) t) (accepted : ok s (mark d t)) =>
+                        let finish := fun (v : V) => hit j p n m b t v path more answer yes saved safe body;
+                        cases w t z (eq d z fail (index d)) (alias t d) P
+                          (fun (plain : BCIdent V t z) => cases w d z fail (index d) P
+                            (fun (zero : BCIdent V d z) => bad w P)
+                            (fun (nz : BCDiff V d z) => make w one d z ret P
+                              (fun (v : V) (a : node w one d z v) => finish v
+                                (fun (Q : Prop) (left : BCIdent V t z -> BCDiff V d z -> node w one d z v -> Q)
+                                  (right : BCDiff V t z -> lift w t z d lim v -> Q) => left plain nz a))))
+                          (fun (nz : BCDiff V t z) => shift w t z d lim ret P
+                            (fun (v : V) (a : lift w t z d lim v) => finish v
+                              (fun (Q : Prop) (left : BCIdent V t z -> BCDiff V d z -> node w one d z v -> Q)
+                                (right : BCDiff V t z -> lift w t z d lim v -> Q) => right nz a)))
+                          (writes x (lit 0x20) one (branch d t) accepted))))))));
+    let count := fun (p n : V) => eq n z fail (run depth stack p n);
+    let name := fun (p : V) => read64 token (lit bvSixteen) (count p);
+    let good := read64 token (lit bvEight) name;
+    let kind := fun (k : V) => eq k one good fail;
+    let inspect := read64 token z kind;
+    let live := eq token z fail inspect;
+    order lim stack fail (lt stack depth fail live) P
+      (fun (h : less lim stack) => bad s P)
+      (fun (bound : BCNever (less lim stack)) => order stack depth fail live P
+        (fun (h : less stack depth) => bad s P)
+        (fun (fit : BCNever (less stack depth)) => cases s token z fail inspect P
+          (fun (h : BCIdent V token z) => bad s P)
+          (fun (ptr : BCDiff V token z) => reads token z kind P
+            (fun (k : V) (tag : load token z k) => cases s k one good fail P
+              (fun (id : BCIdent V k one) => reads token (lit bvEight) name P
+                (fun (p : V) (text : load token (lit bvEight) p) => reads token (lit bvSixteen) (count p) P
+                  (fun (n : V) (size : load token (lit bvSixteen) n) => cases s n z fail (run depth stack p n) P
+                    (fun (h : BCIdent V n z) => bad s P)
+                    (fun (nz : BCDiff V n z) => done stack p n (start k p n bound fit ptr tag id text size nz)))))
+              (fun (h : BCDiff V k one) => bad s P)))))

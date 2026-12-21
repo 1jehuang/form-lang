@@ -1,0 +1,95 @@
+import BindTypingFlow
+system implements LinkProfile
+
+proc bvSort term ctx depth
+local ty u
+ty = call bvInfer term ctx depth
+if ty == 0 goto bad
+u = call bvExpose ty 0 depth
+return u
+bad:
+return 0
+end
+
+# impredicative Prop, otherwise the larger of the two sort levels.
+proc bvProduct domain range
+local u v
+v = load64 range 8
+if v == 0 goto right
+u = load64 domain 8
+if u > v goto left
+right:
+return range
+left:
+return domain
+end
+
+proc bvBinder tag a b ctx depth
+local left env right v
+left = call bvSort a ctx depth
+if left == 0 goto bad
+env = call bvNew 3 a ctx
+if env == 0 goto bad
+if tag == 4 goto pi
+if tag != 5 goto bad
+right = call bvInfer b env depth
+if right == 0 goto bad
+v = call bvNew 4 a right
+return v
+pi:
+right = call bvSort b env depth
+if right == 0 goto bad
+v = call bvProduct left right
+return v
+bad:
+return 0
+end
+
+proc bvApply f arg ctx depth
+local ty pi domain actual body ok v
+ty = call bvInfer f ctx depth
+if ty == 0 goto bad
+pi = call bvExpose ty 4 depth
+if pi == 0 goto bad
+domain = load64 pi 8
+actual = call bvInfer arg ctx depth
+if actual == 0 goto bad
+ok = call bvSame actual domain depth
+if ok == 0 goto bad
+body = load64 pi 16
+v = call bvMove body 0 0 arg depth
+return v
+bad:
+return 0
+end
+
+# All global references in a tape name earlier declarations only.
+proc bvInfer t ctx depth
+local tag a b ty
+depth = call bvNext depth
+if depth == 0 goto bad
+tag = load64 t
+a = load64 t 8
+if tag == 0 goto sort
+if tag == 1 goto var
+b = load64 t 16
+if tag == 2 goto global
+if tag == 6 goto app
+ty = call bvBinder tag a b ctx depth
+return ty
+sort:
+a = a + 1
+ty = call bvNew 0 a 0
+return ty
+var:
+ty = call bvLocal ctx a a depth
+return ty
+global:
+ty = load64 b 8
+return ty
+app:
+ty = call bvApply a b ctx depth
+return ty
+bad:
+return 0
+end

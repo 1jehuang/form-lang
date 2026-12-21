@@ -1,0 +1,218 @@
+import BindNumbers
+import BindFilesFlow
+import BindPass
+
+# Induction over finite unfoldings of the supplied plan.
+def BRWrCursor (V R : Type1) : Type1 := V -> V -> V -> R
+
+def BRWrFinite (X : Type1) (step : X -> X) (base run : X) : Prop :=
+  forall (I : X -> Prop), I base -> (forall (f : X), I f -> I (step f)) -> I run
+
+# Only the false unsigned branch can lead to success here.
+def BRWrBound (V R : Type1) (ok : R -> Prop) (lt : V -> V -> R -> R -> R)
+    (le : V -> V -> Prop) : Prop :=
+  forall (x y : V) (a b : R) (P : Prop), BCNever (ok a) ->
+    (le y x -> ok b -> P) -> ok (lt x y a b) -> P
+
+# W folds the ordered suffix. A retry consumes a reply but no bytes.
+def BRWrLoop : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (le : V -> V -> Prop) (bound : BRWrBound V R ok lt le)
+    (reply : V -> V -> V -> V -> V -> Prop)
+    (calls : forall (i x y z : V), BCReply V R ok (io i x y z) (reply i x y z))
+    (base run : BRWrCursor V R)
+    (blocked : forall (d p s : V), BCNever (ok (base d p s)))
+    (finite : BRWrFinite (BRWrCursor V R) (Plan_bindWrite_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) base run)
+    (d : V) (W : V -> V -> Prop)
+    (done : forall (p s : V), BCIdent V s (lit bvZero) -> ok (ret (lit bvOne)) -> W p s)
+    (retry : forall (p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> W p s -> W p s)
+    (advance : forall (p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> le n s ->
+      W (plus p n) (sat s n) -> W p s),
+  forall (p s : V), ok (Plan_bindWrite V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run d p s) -> W p s
+
+theorem brWrLoop : BRWrLoop :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (le : V -> V -> Prop) (bound : BRWrBound V R ok lt le)
+    (reply : V -> V -> V -> V -> V -> Prop)
+    (calls : forall (i x y z : V), BCReply V R ok (io i x y z) (reply i x y z))
+    (base run : BRWrCursor V R)
+    (blocked : forall (d p s : V), BCNever (ok (base d p s)))
+    (finite : BRWrFinite (BRWrCursor V R) (Plan_bindWrite_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) base run)
+    (d : V) (W : V -> V -> Prop)
+    (done : forall (p s : V), BCIdent V s (lit bvZero) -> ok (ret (lit bvOne)) -> W p s)
+    (retry : forall (p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> W p s -> W p s)
+    (advance : forall (p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> le n s ->
+      W (plus p n) (sat s n) -> W p s) =>
+  finite (fun (f : BRWrCursor V R) => forall (p s : V), ok (f d p s) -> W p s)
+    (fun (p s : V) => blocked d p s (W p s))
+    (fun (f : BRWrCursor V R) (ih : forall (p s : V), ok (f d p s) -> W p s) (p s : V) =>
+      cases s (lit bvZero) (ret (lit bvOne)) (io (lit bvOne) d p s (fun (n : V) =>
+        eq n (lit 0xfffffffffffffffc) (f d p s) (eq n (lit bvZero) (ret (lit bvZero)) (lt s n (ret (lit bvZero)) (f d (plus p n) (sat s n))))))
+        (W p s) (done p s) (fun (more : BCDiff V s (lit bvZero)) =>
+        calls (lit bvOne) d p s (fun (n : V) =>
+        eq n (lit 0xfffffffffffffffc) (f d p s) (eq n (lit bvZero) (ret (lit bvZero)) (lt s n (ret (lit bvZero)) (f d (plus p n) (sat s n))))) (W p s)
+          (fun (n : V) (ans : reply (lit bvOne) d p s n) =>
+            cases n (lit 0xfffffffffffffffc) (f d p s) (eq n (lit bvZero) (ret (lit bvZero)) (lt s n (ret (lit bvZero)) (f d (plus p n) (sat s n)))) (W p s)
+              (fun (same : BCIdent V n (lit 0xfffffffffffffffc)) (h : ok (f d p s)) =>
+                retry p s n more ans same (ih p s h))
+              (fun (other : BCDiff V n (lit 0xfffffffffffffffc)) =>
+                cases n (lit bvZero) (ret (lit bvZero)) (lt s n (ret (lit bvZero)) (f d (plus p n) (sat s n))) (W p s)
+                  (fun (same : BCIdent V n (lit bvZero)) => zero (W p s))
+                  (fun (pos : BCDiff V n (lit bvZero)) =>
+                    bound s n (ret (lit bvZero)) (f d (plus p n) (sat s n)) (W p s) zero
+                      (fun (fits : le n s) (h : ok (f d (plus p n) (sat s n))) =>
+                        advance p s n more ans other pos fits (ih (plus p n) (sat s n) h)))))))
+
+# The write return is passed to the real close continuation, even on failure.
+def BRWrClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq : V -> V -> R -> R -> R) (io : V -> V -> V -> V -> (V -> R) -> R)
+    (d v : V) : R :=
+  io (lit 0x3) d (lit bvZero) (lit bvZero) (fun (c : V) =>
+    eq c (lit bvZero) (ret v) (ret (lit bvZero)))
+
+theorem brWrClose (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (le : V -> V -> Prop) (bound : BRWrBound V R ok lt le)
+    (reply : V -> V -> V -> V -> V -> Prop)
+    (calls : forall (i x y z : V), BCReply V R ok (io i x y z) (reply i x y z))
+    (d v : V) (P : Prop)
+    (use : forall (c : V), reply (lit 0x3) d (lit bvZero) (lit bvZero) c -> BCIdent V c (lit bvZero) -> ok (ret v) -> P) :
+    ok ((BRWrClose V R lit ret eq io d) v) -> P :=
+  calls (lit 0x3) d (lit bvZero) (lit bvZero)
+    (fun (c : V) => eq c (lit bvZero) (ret v) (ret (lit bvZero))) P
+    (fun (c : V) (ans : reply (lit 0x3) d (lit bvZero) (lit bvZero) c) =>
+      cases c (lit bvZero) (ret v) (ret (lit bvZero)) P (use c ans)
+        (fun (other : BCDiff V c (lit bvZero)) => zero P))
+
+def BRWrSend (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (run : (V -> R) -> BRWrCursor V R) (d p s : V) (k : V -> R) : R :=
+  Plan_bindWrite V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io (run k) d p s
+
+# W describes writes through close. F includes all open attempts.
+# Both folds are universal and neither assumes a successful syscall.
+def BRWrite : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (le : V -> V -> Prop) (bound : BRWrBound V R ok lt le)
+    (reply : V -> V -> V -> V -> V -> Prop)
+    (calls : forall (i x y z : V), BCReply V R ok (io i x y z) (reply i x y z))
+    (keep : V -> V -> V -> (V -> R) -> R) (kept : V -> V -> V -> V -> Prop)
+    (keeps : forall (x p s : V), BCReply V R ok (keep x p s) (kept x p s))
+    (base run : (V -> R) -> BRWrCursor V R)
+    (blocked : forall (k : V -> R) (d p s : V), BCNever (ok (base k d p s)))
+    (writes : forall (k : V -> R), BRWrFinite (BRWrCursor V R)
+      (Plan_bindWrite_next V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) (base k) (run k))
+    (stop start : BRWrCursor V R)
+    (closed : forall (x p s : V), BCNever (ok (stop x p s)))
+    (opens : BRWrFinite (BRWrCursor V R)
+      (Plan_bindFile_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 keep io (BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run)) stop start)
+    (W F : V -> V -> V -> Prop)
+    (done : forall (d p s c : V), BCIdent V s (lit bvZero) -> reply (lit 0x3) d (lit bvZero) (lit bvZero) c ->
+      BCIdent V c (lit bvZero) -> ok (ret (lit bvOne)) -> W d p s)
+    (retry : forall (d p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> W d p s -> W d p s)
+    (advance : forall (d p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> le n s ->
+      W d (plus p n) (sat s n) -> W d p s)
+    (again : forall (x p s d : V), reply (lit bvTwo) x (lit 0x200c1) (lit 0x180) d ->
+      BCIdent V d (lit 0xfffffffffffffffc) -> F x p s -> F x p s)
+    (opened : forall (x p s d : V), reply (lit bvTwo) x (lit 0x200c1) (lit 0x180) d ->
+      BCDiff V d (lit 0xfffffffffffffffc) -> le d (lit 0x7fffffff) -> W d p s -> F x p s)
+    (x p s : V) (P : Prop)
+    (stage : forall (v : V), kept x p s v -> BCDiff V v (lit bvZero) -> F x p s -> P),
+  ok (Plan_bindFile V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 keep io (BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run) start x p s) -> P
+
+theorem brWrite : BRWrite :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
+    (le : V -> V -> Prop) (bound : BRWrBound V R ok lt le)
+    (reply : V -> V -> V -> V -> V -> Prop)
+    (calls : forall (i x y z : V), BCReply V R ok (io i x y z) (reply i x y z))
+    (keep : V -> V -> V -> (V -> R) -> R) (kept : V -> V -> V -> V -> Prop)
+    (keeps : forall (x p s : V), BCReply V R ok (keep x p s) (kept x p s))
+    (base run : (V -> R) -> BRWrCursor V R)
+    (blocked : forall (k : V -> R) (d p s : V), BCNever (ok (base k d p s)))
+    (writes : forall (k : V -> R), BRWrFinite (BRWrCursor V R)
+      (Plan_bindWrite_next V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) (base k) (run k))
+    (stop start : BRWrCursor V R)
+    (closed : forall (x p s : V), BCNever (ok (stop x p s)))
+    (opens : BRWrFinite (BRWrCursor V R)
+      (Plan_bindFile_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 keep io (BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run)) stop start)
+    (W F : V -> V -> V -> Prop)
+    (done : forall (d p s c : V), BCIdent V s (lit bvZero) -> reply (lit 0x3) d (lit bvZero) (lit bvZero) c ->
+      BCIdent V c (lit bvZero) -> ok (ret (lit bvOne)) -> W d p s)
+    (retry : forall (d p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> W d p s -> W d p s)
+    (advance : forall (d p s n : V), BCDiff V s (lit bvZero) -> reply (lit bvOne) d p s n ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> le n s ->
+      W d (plus p n) (sat s n) -> W d p s)
+    (again : forall (x p s d : V), reply (lit bvTwo) x (lit 0x200c1) (lit 0x180) d ->
+      BCIdent V d (lit 0xfffffffffffffffc) -> F x p s -> F x p s)
+    (opened : forall (x p s d : V), reply (lit bvTwo) x (lit 0x200c1) (lit 0x180) d ->
+      BCDiff V d (lit 0xfffffffffffffffc) -> le d (lit 0x7fffffff) -> W d p s -> F x p s)
+    (x p s : V) (P : Prop)
+    (stage : forall (v : V), kept x p s v -> BCDiff V v (lit bvZero) -> F x p s -> P) =>
+  bcGuard V R ok eq (lit bvZero) cases (ret (lit bvZero)) zero (keep x p s) (kept x p s)
+    (keeps x p s) (fun (v : V) => start x p s) P
+    (fun (v : V) (ans : kept x p s v) (nz : BCDiff V v (lit bvZero)) (h : ok (start x p s)) =>
+      stage v ans nz (opens
+        (fun (f : BRWrCursor V R) => ok (f x p s) -> F x p s)
+        (closed x p s (F x p s))
+        (fun (f : BRWrCursor V R) (ih : ok (f x p s) -> F x p s) =>
+          calls (lit bvTwo) x (lit 0x200c1) (lit 0x180) (fun (d : V) => eq d (lit 0xfffffffffffffffc) (f x p s)
+            (lt (lit 0x7fffffff) d (ret (lit bvZero))
+              ((BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run) d p s (BRWrClose V R lit ret eq io d)))) (F x p s)
+            (fun (d : V) (fd : reply (lit bvTwo) x (lit 0x200c1) (lit 0x180) d) =>
+              cases d (lit 0xfffffffffffffffc) (f x p s) (lt (lit 0x7fffffff) d (ret (lit bvZero))
+              ((BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run) d p s (BRWrClose V R lit ret eq io d))) (F x p s)
+                (fun (same : BCIdent V d (lit 0xfffffffffffffffc)) (prev : ok (f x p s)) =>
+                  again x p s d fd same (ih prev))
+                (fun (other : BCDiff V d (lit 0xfffffffffffffffc)) =>
+                  bound (lit 0x7fffffff) d (ret (lit bvZero))
+                    ((BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run) d p s (BRWrClose V R lit ret eq io d)) (F x p s) zero
+                    (fun (fits : le d (lit 0x7fffffff)) (sent : ok ((BRWrSend V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io run) d p s (BRWrClose V R lit ret eq io d))) =>
+                      opened x p s d fd other fits
+                        (brWrLoop V R lit (BRWrClose V R lit ret eq io d) eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io ok cases
+                          (fun (Q : Prop) =>
+                            brWrClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io ok cases zero le bound reply calls d (lit bvZero) Q
+                              (fun (c : V) (r : reply (lit 0x3) d (lit bvZero) (lit bvZero) c) (z : BCIdent V c (lit bvZero)) => zero Q))
+                          le bound reply calls (base (BRWrClose V R lit ret eq io d)) (run (BRWrClose V R lit ret eq io d))
+                          (blocked (BRWrClose V R lit ret eq io d)) (writes (BRWrClose V R lit ret eq io d)) d (W d)
+                          (fun (q t : V) (empty : BCIdent V t (lit bvZero)) =>
+                            brWrClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 io ok cases zero le bound reply calls d (lit bvOne) (W d q t)
+                              (fun (c : V) => done d q t c empty))
+                          (retry d) (advance d) p s sent))))) h))

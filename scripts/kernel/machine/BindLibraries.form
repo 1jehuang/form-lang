@@ -1,0 +1,247 @@
+import BindLibraryLaw
+import BindImportLaw
+system implements LinkProfile
+
+# Stable staged files. Each slot holds parent, resume offset, done and path.
+space bqqLSlots 589824
+space bqqLPath 264
+space bqqLText 131080
+
+proc bqqLName p stop
+local q n c
+q = addr bqqLPath
+n = 0
+loop:
+if p == stop goto suffix
+c = load8 p
+if c == 46 goto root
+if n == 250 goto bad
+if c == 95 goto take
+if c < 48 goto bad
+if c <= 57 goto digit
+if c < 65 goto bad
+if c <= 90 goto take
+if c < 97 goto bad
+if c > 122 goto bad
+goto take
+digit:
+if n == 0 goto bad
+take:
+store8 q c
+q = q + 1
+p = p + 1
+n = n + 1
+goto loop
+root:
+if stop != 0 goto bad
+c = load8 p 1
+if c != 102 goto bad
+c = load8 p 2
+if c != 111 goto bad
+c = load8 p 3
+if c != 114 goto bad
+c = load8 p 4
+if c != 109 goto bad
+c = load8 p 5
+if c != 0 goto bad
+suffix:
+if n == 0 goto bad
+store64 q 0x6d726f662e
+return 1
+bad:
+return 0
+end
+
+proc bqqLFind free
+local slot p q a b endp
+slot = addr bqqLSlots
+endp = slot + 589824
+loop:
+if slot == free goto fresh
+p = slot + 24
+q = addr bqqLPath
+same:
+a = load8 p
+b = load8 q
+if a != b goto next
+if a == 0 goto found
+p = p + 1
+q = q + 1
+goto same
+next:
+slot = slot + 288
+goto loop
+fresh:
+if slot == endp goto bad
+p = slot + 24
+q = addr bqqLPath
+copy:
+a = load8 q
+store8 p a
+p = p + 1
+q = q + 1
+if a != 0 goto copy
+found:
+return slot
+bad:
+return 0
+end
+
+proc bqqLRead slot buf
+local path n p stop c
+path = slot + 24
+n = call bindRead path buf 131073
+if n == 0 goto bad
+if n > 131072 goto bad
+stop = buf + n
+# Pad the seven-byte import prefix for the masked word load.
+store8 stop 0
+p = buf
+loop:
+c = load8 p
+if c == 10 goto next
+if c == 9 goto next
+if c < 32 goto bad
+if c > 126 goto bad
+next:
+p = p + 1
+if p < stop goto loop
+return stop
+bad:
+return 0
+end
+
+# Return the next directive, or stop at the first body line.
+proc bqqLImport p stop
+local q c left word
+line:
+q = p
+space:
+if q == stop goto done
+c = load8 q
+if c == 10 goto next
+if c == 35 goto comment
+if c == 32 goto more
+if c != 9 goto check
+more:
+q = q + 1
+goto space
+comment:
+q = q + 1
+if q == stop goto done
+c = load8 q
+if c != 10 goto comment
+next:
+p = q + 1
+goto line
+check:
+if p != q goto done
+left = stop - p
+if left < 7 goto done
+word = load64 p
+word = word & 0xffffffffffffff
+if word != 0x2074726f706d69 goto done
+return p
+done:
+return stop
+end
+
+proc bqqLEnd p stop
+local c
+loop:
+if p == stop goto done
+c = load8 p
+p = p + 1
+if c != 10 goto loop
+done:
+return p
+end
+
+# Replay the header to preserve all non-directive bytes, including comments.
+proc bqqLEmit p stop out limit
+local q c
+scan:
+q = call bqqLImport p stop
+copy:
+if p == q goto skip
+if out == limit goto bad
+c = load8 p
+store8 out c
+p = p + 1
+out = out + 1
+goto copy
+skip:
+if q == stop goto done
+p = call bqqLEnd q stop
+goto scan
+done:
+return out
+bad:
+return 0
+end
+
+# Explicit DFS stack via parent links. Only completed slots may be reused.
+proc bqqClosure name out limit
+local ok free slot parent buf stop offset p q edge last c child done first
+if out == 0 goto bad
+if out > limit goto bad
+ok = call bqqLName name 0
+if ok == 0 goto bad
+buf = addr bqqLText
+free = addr bqqLSlots
+slot = call bqqLFind free
+parent = 0
+first = 1
+push:
+store64 slot parent
+store64 slot 0 8
+store64 slot 0 16
+free = free + 288
+read:
+stop = call bqqLRead slot buf
+if stop == 0 goto bad
+offset = load64 slot 8
+p = buf + offset
+if p > stop goto bad
+scan:
+q = call bqqLImport p stop
+if q == stop goto emit
+edge = q + 7
+p = call bqqLEnd edge stop
+last = p
+if last == edge goto bad
+last = last - 1
+c = load8 last
+if c == 10 goto parse
+last = p
+parse:
+ok = call bqqLName edge last
+if ok == 0 goto bad
+child = call bqqLFind free
+if child == 0 goto bad
+if child == free goto descend
+done = load64 child 16
+if done == 0 goto bad
+goto scan
+descend:
+offset = p - buf
+store64 slot offset 8
+parent = slot
+slot = child
+goto push
+emit:
+if first != 0 goto body
+if out == limit goto bad
+store8 out 10
+out = out + 1
+body:
+first = 0
+out = call bqqLEmit buf stop out limit
+if out == 0 goto bad
+store64 slot 1 16
+slot = load64 slot
+if slot != 0 goto read
+return out
+bad:
+return 0
+end

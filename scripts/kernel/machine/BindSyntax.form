@@ -1,0 +1,271 @@
+import BindAppLaw
+import BindGroupLaw
+import BindWrapLaw
+import BindTermLaw
+import BindLocalLaw
+import BindBasicLaw
+system implements LinkProfile
+
+# Read back explicit source into the term graph. Token cursors always
+# point into a complete tape with a zero sentinel. A failed parse never
+# retries at a different position or publishes a partial declaration.
+space bqqCursor 8
+space bqqDomains 65536
+
+proc bqqPeek
+local p k
+p = addr bqqCursor
+p = load64 p
+k = load64 p
+return k
+end
+
+proc bqqTake kind
+local slot p k q
+slot = addr bqqCursor
+p = load64 slot
+k = load64 p
+if k == 0 goto bad
+if k != kind goto bad
+q = p + 24
+store64 slot q
+return p
+bad:
+return 0
+end
+
+# All names in one group share the same *outer* domain. Extend its
+# free variables when the domain moves below the preceding binders.
+proc bqqGroup depth stack fuel
+local first tok colon domain raised i off cell ok
+first = call bqqTake 1
+if first == 0 goto bad
+names:
+tok = call bqqTake 1
+if tok != 0 goto names
+colon = call bqqTake 58
+if colon == 0 goto bad
+domain = call bqqTerm depth stack fuel
+if domain == 0 goto bad
+ok = call bqqTake 41
+if ok == 0 goto bad
+i = 0
+loop:
+if stack >= 8192 goto bad
+raised = call bqqLift domain 0 i 8192
+if raised == 0 goto bad
+ok = call bqqBind depth stack first 0
+if ok == 0 goto bad
+off = stack * 8
+cell = addr bqqDomains
+cell = cell + off
+store64 cell raised
+first = first + 24
+stack = stack + 1
+depth = depth + 1
+i = i + 1
+if first != colon goto loop
+return stack
+bad:
+return 0
+end
+
+# Return one past the stack height so the empty list is unambiguous.
+proc bqqParams depth stack fuel
+local p n diff
+loop:
+p = call bqqTake 40
+if p == 0 goto done
+n = call bqqGroup depth stack fuel
+if n == 0 goto bad
+diff = n - stack
+depth = depth + diff
+stack = n
+goto loop
+done:
+n = stack + 1
+return n
+bad:
+return 0
+end
+
+proc bqqWrap tag low high t
+local off slot d
+loop:
+if low == high goto done
+high = high - 1
+off = high * 8
+slot = addr bqqDomains
+slot = slot + off
+d = load64 slot
+t = call bkNode tag d t
+if t == 0 goto bad
+goto loop
+done:
+return t
+bad:
+return 0
+end
+
+proc bqqAtom kind depth stack fuel
+local p n t ok text
+p = call bqqTake kind
+if p == 0 goto bad
+if kind == 1 goto identifier
+if kind == 40 goto group
+if kind == 14 goto word
+n = kind - 8
+t = call bkNode 0 n 0
+return t
+word:
+text = load64 p 8
+n = load64 p 16
+t = call bqqLiteral text n
+return t
+identifier:
+t = call bqqVar p depth stack
+return t
+group:
+t = call bqqTerm depth stack fuel
+if t == 0 goto bad
+ok = call bqqTake 41
+if ok == 0 goto bad
+return t
+bad:
+return 0
+end
+
+proc bqqApp depth stack fuel
+local f tag arg
+f = 0
+loop:
+tag = call bqqPeek
+if tag == 1 goto atom
+if tag == 40 goto atom
+if tag == 14 goto atom
+if tag < 8 goto done
+if tag > 12 goto done
+atom:
+arg = call bqqAtom tag depth stack fuel
+if arg == 0 goto bad
+if f == 0 goto first
+f = call bkNode 6 f arg
+if f == 0 goto bad
+goto loop
+first:
+f = arg
+goto loop
+done:
+return f
+bad:
+return 0
+end
+
+# A type annotation is evidence, never skipped. Open a lambda for
+# the body, lift the local value past it on use, then apply to the
+# value parsed in the outer scope.
+proc bqqLocal tok depth stack fuel
+local ty ok t n d body fn out
+ty = call bqqTerm depth stack fuel
+if ty == 0 goto bad
+ok = call bqqTake 61
+if ok == 0 goto bad
+t = call bqqTerm depth stack fuel
+if t == 0 goto bad
+ok = call bqqTake 59
+if ok == 0 goto bad
+ok = call bqqBind depth stack tok t
+if ok == 0 goto bad
+n = stack + 1
+d = depth + 1
+body = call bqqTerm d n fuel
+if body == 0 goto bad
+fn = call bkNode 5 ty body
+if fn == 0 goto bad
+out = call bkNode 6 fn t
+return out
+bad:
+return 0
+end
+
+proc bqqAlias depth stack fuel
+local tok ok t n body
+tok = call bqqTake 1
+if tok == 0 goto bad
+ok = call bqqTake 58
+if ok != 0 goto typed
+ok = call bqqTake 61
+if ok == 0 goto bad
+t = call bqqTerm depth stack fuel
+if t == 0 goto bad
+ok = call bqqTake 59
+if ok == 0 goto bad
+ok = call bqqBind depth stack tok t
+if ok == 0 goto bad
+n = stack + 1
+body = call bqqTerm depth n fuel
+if body == 0 goto bad
+ok = call bqqUsed stack
+if ok == 0 goto bad
+return body
+typed:
+body = call bqqLocal tok depth stack fuel
+return body
+bad:
+return 0
+end
+
+proc bqqLambda tag delim depth stack fuel
+local top diff ok body t
+top = call bqqParams depth stack fuel
+if top == 0 goto bad
+top = top - 1
+if top == stack goto bad
+ok = call bqqTake delim
+if ok == 0 goto bad
+diff = top - stack
+depth = depth + diff
+body = call bqqTerm depth top fuel
+if body == 0 goto bad
+t = call bqqWrap tag stack top body
+return t
+bad:
+return 0
+end
+
+proc bqqTerm depth stack fuel
+local tok t a b ok
+if fuel == 0 goto bad
+fuel = fuel - 1
+tok = call bqqTake 7
+if tok != 0 goto alias
+tok = call bqqTake 5
+if tok != 0 goto product
+tok = call bqqTake 6
+if tok != 0 goto lambda
+a = call bqqApp depth stack fuel
+if a == 0 goto bad
+tok = call bqqTake 45
+if tok == 0 goto simple
+ok = call bqqBind depth stack 0 0
+if ok == 0 goto bad
+depth = depth + 1
+stack = stack + 1
+b = call bqqTerm depth stack fuel
+if b == 0 goto bad
+t = call bkNode 4 a b
+return t
+simple:
+return a
+alias:
+t = call bqqAlias depth stack fuel
+return t
+product:
+t = call bqqLambda 4 44 depth stack fuel
+return t
+lambda:
+t = call bqqLambda 5 62 depth stack fuel
+return t
+bad:
+return 0
+end

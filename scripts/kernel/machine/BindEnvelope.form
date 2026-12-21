@@ -1,0 +1,606 @@
+import BindNumbers
+import BindTapeFlow
+import BindPass
+
+# Simultaneous finite approximants. No jump can succeed at stage zero.
+def BREFinite (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bktCommit : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktPair : V -> V -> (V -> R) -> R)
+    (terms floors : V)
+    (aLoop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (aPair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (aPush : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (aNext : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R) : Prop :=
+  forall (I : (V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R) -> (V -> V -> V -> V -> V -> V -> V -> V -> V ->
+          V -> V -> R) -> (V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R) -> (V -> V -> V -> V -> V -> V
+          -> V -> V -> V -> V -> R) -> Prop),
+    I (fun (p t n c b u f r d j : V) => ret (lit bvZero))
+      (fun (p t n c b u f r d j tag : V) => ret (lit bvZero))
+      (fun (p t n c b u f r d j node : V) => ret (lit bvZero))
+      (fun (p t n c b u f r d j : V) => ret (lit bvZero)) ->
+    (forall (loop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (push : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R), I loop pair push next -> I
+      (Plan_bkTape_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair
+        loop pair push next terms floors)
+      (Plan_bkTape_pair V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair
+        loop pair push next terms floors)
+      (Plan_bkTape_push V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair
+        loop pair push next terms floors)
+      (Plan_bkTape_next V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair
+        loop pair push next terms floors)) ->
+    I aLoop aPair aPush aNext
+
+# A backwards fold over the four label traces. State order is cursor,
+# table, target, remaining, base, top, floor, frames, depth, completed.
+# Calls may change memory. Only successful continuations are inspected.
+# Instantiate less and arithmetic with unsigned word operations for numeric bounds.
+# The countdown uses saturating subtraction, not wrapping subtraction.
+def BREnvelope : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bktCommit : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktPair : V -> V -> (V -> R) -> R)
+    (terms floors : V)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load : S -> V -> V -> V -> Prop) (put : S -> V -> V -> V -> S)
+    (closed : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (reads : forall (s : S) (p i : V), BCReply V R (ok s) (read64 p i) (load s p i))
+    (writes : forall (s : S) (p i x : V) (a : R), ok s (write64 p i x a) -> ok (put s p i x) a)
+    (Leaf : S -> V -> V -> V -> V -> V -> V -> S -> Prop)
+    (callLeaf : forall (s : S) (x0 x1 x2 x3 x4 : V) (k : V -> R) (P : Prop),
+      (forall (v : V) (w : S), Leaf s x0 x1 x2 x3 x4 v w -> ok w (k v) -> P) ->
+      ok s (use_bktLeaf x0 x1 x2 x3 x4 k) -> P)
+    (Pair : S -> V -> V -> V -> S -> Prop)
+    (callPair : forall (s : S) (x0 x1 : V) (k : V -> R) (P : Prop),
+      (forall (v : V) (w : S), Pair s x0 x1 v w -> ok w (k v) -> P) ->
+      ok s (use_bktPair x0 x1 k) -> P)
+    (Commit : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (callCommit : forall (s : S) (x0 x1 x2 x3 : V) (k : V -> R) (P : Prop),
+      (forall (v : V) (w : S), Commit s x0 x1 x2 x3 v w -> ok w (k v) -> P) ->
+      ok s (use_bktCommit x0 x1 x2 x3 k) -> P)
+    (Goal : S -> V -> V -> V -> V -> Prop)
+    (LoopT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (PairT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (PushT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (NextT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (leafStep : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : less tag (lit 0x3)) (node : V) (w : S)
+      (h41 : Leaf s tag arg d t j node w),
+      PushT w p t n c b u f r d j node ->
+      LoopT s p t n c b u f r d j)
+    (enter : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCIdent V tag (lit 0x3))
+      (h53 : BCDiff V (sat u f) (lit bvZero))
+      (h57 : less d (lit bvCapacity)),
+      NextT (put s r (lit bvZero) f) p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j ->
+      LoopT s p t n c b u f r d j)
+    (close : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCDiff V tag (lit 0x3))
+      (h53 : less tag (lit bvSix))
+      (h57 : BCDiff V d (lit bvZero))
+      (h61 : BCIdent V (sat u f) (lit bvEight)) (old : V)
+      (h65 : load s (sat r (lit bvEight)) (lit bvZero) old),
+      PairT s p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag ->
+      LoopT s p t n c b u f r d j)
+    (applyStep : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCDiff V tag (lit 0x3))
+      (h53 : BCNever (less tag (lit bvSix)))
+      (h57 : BCIdent V tag (lit bvSix))
+      (h61 : BCNever (less (sat u f) (lit bvSixteen))),
+      PairT s p t n c b u f r d j tag ->
+      LoopT s p t n c b u f r d j)
+    (commitStep : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCDiff V tag (lit 0x3))
+      (h53 : BCNever (less tag (lit bvSix)))
+      (h57 : BCDiff V tag (lit bvSix))
+      (h61 : BCIdent V d (lit bvZero))
+      (h65 : BCIdent V (sat u f) (lit bvSixteen))
+      (h69 : less j n) (status : V) (w : S)
+      (h73 : Commit s tag b t j status w)
+      (h86 : BCDiff V status (lit bvZero)),
+      NextT w p t n c b b f r d (plus j (lit bvOne)) ->
+      LoopT s p t n c b u f r d j)
+    (paired : forall (s : S) (p t n c b u f r d j tag : V) (node : V) (w : S)
+      (h25 : Pair s tag (sat u (lit bvSixteen)) node w),
+      PushT w p t n c b (sat u (lit bvSixteen)) f r d j node ->
+      PairT s p t n c b u f r d j tag)
+    (pushed : forall (s : S) (p t n c b u f r d j node : V)
+      (h26 : BCDiff V node (lit bvZero)),
+      NextT (put s u (lit bvZero) node) p t n c b (plus u (lit bvEight)) f r d j ->
+      PushT s p t n c b u f r d j node)
+    (finish : forall (s : S) (p t n c b u f r d j : V)
+      (h21 : BCIdent V (sat c (lit bvOne)) (lit bvZero))
+      (h25 : BCIdent V d (lit bvZero))
+      (h29 : BCIdent V u b)
+      (h33 : BCIdent V j n),
+      ok s (ret (lit bvOne)) ->
+      NextT s p t n c b u f r d j)
+    (advance : forall (s : S) (p t n c b u f r d j : V)
+      (h21 : BCDiff V (sat c (lit bvOne)) (lit bvZero)),
+      LoopT s (plus p (lit bvSixteen)) t n (sat c (lit bvOne)) b u f r d j ->
+      NextT s p t n c b u f r d j)
+    (startTape : forall (s : S) (data size t n : V)
+      (h15 : BCDiff V n (lit bvZero))
+      (h19 : BCNever (less (lit 0x4000) n))
+      (h23 : BCNever (less size (lit bvEight))) (count : V)
+      (h27 : load s data (lit bvZero) count)
+      (h37 : BCDiff V count (lit bvZero))
+      (h41 : BCNever (less (lit 0x80000) count))
+      (h45 : BCIdent V (plus (mul count (lit bvSixteen)) (lit bvEight)) size),
+      LoopT s (plus data (lit bvEight)) t n count terms terms terms floors (lit bvZero) (lit bvZero) ->
+      Goal s data size t n)
+    (loop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (push : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (finite : BREFinite V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair terms floors loop pair push
+          next),
+    forall (s : S) (data size t n : V), ok s (Plan_bkTape V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair
+        loop pair push next terms floors data size t n) -> Goal s data size t n
+
+theorem brEnvelope : BREnvelope :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (use_bktCommit : V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktLeaf : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (use_bktPair : V -> V -> (V -> R) -> R)
+    (terms floors : V)
+    (S : Type1) (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (load : S -> V -> V -> V -> Prop) (put : S -> V -> V -> V -> S)
+    (closed : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (reads : forall (s : S) (p i : V), BCReply V R (ok s) (read64 p i) (load s p i))
+    (writes : forall (s : S) (p i x : V) (a : R), ok s (write64 p i x a) -> ok (put s p i x) a)
+    (Leaf : S -> V -> V -> V -> V -> V -> V -> S -> Prop)
+    (callLeaf : forall (s : S) (x0 x1 x2 x3 x4 : V) (k : V -> R) (P : Prop),
+      (forall (v : V) (w : S), Leaf s x0 x1 x2 x3 x4 v w -> ok w (k v) -> P) ->
+      ok s (use_bktLeaf x0 x1 x2 x3 x4 k) -> P)
+    (Pair : S -> V -> V -> V -> S -> Prop)
+    (callPair : forall (s : S) (x0 x1 : V) (k : V -> R) (P : Prop),
+      (forall (v : V) (w : S), Pair s x0 x1 v w -> ok w (k v) -> P) ->
+      ok s (use_bktPair x0 x1 k) -> P)
+    (Commit : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (callCommit : forall (s : S) (x0 x1 x2 x3 : V) (k : V -> R) (P : Prop),
+      (forall (v : V) (w : S), Commit s x0 x1 x2 x3 v w -> ok w (k v) -> P) ->
+      ok s (use_bktCommit x0 x1 x2 x3 k) -> P)
+    (Goal : S -> V -> V -> V -> V -> Prop)
+    (LoopT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (PairT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (PushT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (NextT : S -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> Prop)
+    (leafStep : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : less tag (lit 0x3)) (node : V) (w : S)
+      (h41 : Leaf s tag arg d t j node w),
+      PushT w p t n c b u f r d j node ->
+      LoopT s p t n c b u f r d j)
+    (enter : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCIdent V tag (lit 0x3))
+      (h53 : BCDiff V (sat u f) (lit bvZero))
+      (h57 : less d (lit bvCapacity)),
+      NextT (put s r (lit bvZero) f) p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j ->
+      LoopT s p t n c b u f r d j)
+    (close : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCDiff V tag (lit 0x3))
+      (h53 : less tag (lit bvSix))
+      (h57 : BCDiff V d (lit bvZero))
+      (h61 : BCIdent V (sat u f) (lit bvEight)) (old : V)
+      (h65 : load s (sat r (lit bvEight)) (lit bvZero) old),
+      PairT s p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag ->
+      LoopT s p t n c b u f r d j)
+    (applyStep : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCDiff V tag (lit 0x3))
+      (h53 : BCNever (less tag (lit bvSix)))
+      (h57 : BCIdent V tag (lit bvSix))
+      (h61 : BCNever (less (sat u f) (lit bvSixteen))),
+      PairT s p t n c b u f r d j tag ->
+      LoopT s p t n c b u f r d j)
+    (commitStep : forall (s : S) (p t n c b u f r d j : V) (tag : V)
+      (h21 : load s p (lit bvZero) tag) (arg : V)
+      (h29 : load s p (lit bvEight) arg)
+      (h37 : BCNever (less tag (lit 0x3)))
+      (h41 : BCNever (less (lit bvEight) tag))
+      (h45 : BCIdent V arg (lit bvZero))
+      (h49 : BCDiff V tag (lit 0x3))
+      (h53 : BCNever (less tag (lit bvSix)))
+      (h57 : BCDiff V tag (lit bvSix))
+      (h61 : BCIdent V d (lit bvZero))
+      (h65 : BCIdent V (sat u f) (lit bvSixteen))
+      (h69 : less j n) (status : V) (w : S)
+      (h73 : Commit s tag b t j status w)
+      (h86 : BCDiff V status (lit bvZero)),
+      NextT w p t n c b b f r d (plus j (lit bvOne)) ->
+      LoopT s p t n c b u f r d j)
+    (paired : forall (s : S) (p t n c b u f r d j tag : V) (node : V) (w : S)
+      (h25 : Pair s tag (sat u (lit bvSixteen)) node w),
+      PushT w p t n c b (sat u (lit bvSixteen)) f r d j node ->
+      PairT s p t n c b u f r d j tag)
+    (pushed : forall (s : S) (p t n c b u f r d j node : V)
+      (h26 : BCDiff V node (lit bvZero)),
+      NextT (put s u (lit bvZero) node) p t n c b (plus u (lit bvEight)) f r d j ->
+      PushT s p t n c b u f r d j node)
+    (finish : forall (s : S) (p t n c b u f r d j : V)
+      (h21 : BCIdent V (sat c (lit bvOne)) (lit bvZero))
+      (h25 : BCIdent V d (lit bvZero))
+      (h29 : BCIdent V u b)
+      (h33 : BCIdent V j n),
+      ok s (ret (lit bvOne)) ->
+      NextT s p t n c b u f r d j)
+    (advance : forall (s : S) (p t n c b u f r d j : V)
+      (h21 : BCDiff V (sat c (lit bvOne)) (lit bvZero)),
+      LoopT s (plus p (lit bvSixteen)) t n (sat c (lit bvOne)) b u f r d j ->
+      NextT s p t n c b u f r d j)
+    (startTape : forall (s : S) (data size t n : V)
+      (h15 : BCDiff V n (lit bvZero))
+      (h19 : BCNever (less (lit 0x4000) n))
+      (h23 : BCNever (less size (lit bvEight))) (count : V)
+      (h27 : load s data (lit bvZero) count)
+      (h37 : BCDiff V count (lit bvZero))
+      (h41 : BCNever (less (lit 0x80000) count))
+      (h45 : BCIdent V (plus (mul count (lit bvSixteen)) (lit bvEight)) size),
+      LoopT s (plus data (lit bvEight)) t n count terms terms terms floors (lit bvZero) (lit bvZero) ->
+      Goal s data size t n)
+    (loop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (push : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (finite : BREFinite V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32
+          read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair terms floors loop pair push
+          next) =>
+  let invariant := (fun (loop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (push : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R) => forall (Z : Prop), ((forall (s : S) (p t n c b u
+          f r d j : V), ok s (loop p t n c b u f r d j) -> LoopT s p t n c b u f r d j) ->
+      (forall (s : S) (p t n c b u f r d j tag : V), ok s (pair p t n c b u f r d j tag) -> PairT s p t n c b u f r
+          d j tag) ->
+      (forall (s : S) (p t n c b u f r d j node : V), ok s (push p t n c b u f r d j node) -> PushT s p t n c b u f
+          r d j node) ->
+      (forall (s : S) (p t n c b u f r d j : V), ok s (next p t n c b u f r d j) -> NextT s p t n c b u f r d j) ->
+          Z) -> Z);
+  finite invariant
+    (fun (Z : Prop) (take : (forall (s : S) (p t n c b u f r d j : V), ok s (ret (lit bvZero)) -> LoopT s p t n c b u f
+          r d j) ->
+      (forall (s : S) (p t n c b u f r d j tag : V), ok s (ret (lit bvZero)) -> PairT s p t n c b u f r d j tag) ->
+      (forall (s : S) (p t n c b u f r d j node : V), ok s (ret (lit bvZero)) -> PushT s p t n c b u f r d j node) ->
+      (forall (s : S) (p t n c b u f r d j : V), ok s (ret (lit bvZero)) -> NextT s p t n c b u f r d j) -> Z) => take
+      (fun (s : S) (p t n c b u f r d j : V) => closed s (LoopT s p t n c b u f r d j))
+      (fun (s : S) (p t n c b u f r d j tag : V) => closed s (PairT s p t n c b u f r d j tag))
+      (fun (s : S) (p t n c b u f r d j node : V) => closed s (PushT s p t n c b u f r d j node))
+      (fun (s : S) (p t n c b u f r d j : V) => closed s (NextT s p t n c b u f r d j)))
+    (fun (loop : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (pair : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (push : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (next : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R) (ih : invariant loop pair push next) (Z : Prop)
+          (take : (forall (s : S) (p t n c b u f r d j : V), ok s (Plan_bkTape_loop V R lit ret eq lt plus sat wrap
+          mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bktCommit
+          use_bktLeaf use_bktPair
+        loop pair push next terms floors p t n c b u f r d j) -> LoopT s p t n c b u f r d j) ->
+      (forall (s : S) (p t n c b u f r d j tag : V), ok s (Plan_bkTape_pair V R lit ret eq lt plus sat wrap mul band
+          bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bktCommit
+          use_bktLeaf use_bktPair
+        loop pair push next terms floors p t n c b u f r d j tag) -> PairT s p t n c b u f r d j tag) ->
+      (forall (s : S) (p t n c b u f r d j node : V), ok s (Plan_bkTape_push V R lit ret eq lt plus sat wrap mul
+          band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bktCommit
+          use_bktLeaf use_bktPair
+        loop pair push next terms floors p t n c b u f r d j node) -> PushT s p t n c b u f r d j node) ->
+      (forall (s : S) (p t n c b u f r d j : V), ok s (Plan_bkTape_next V R lit ret eq lt plus sat wrap mul band bor
+          bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf
+          use_bktPair
+        loop pair push next terms floors p t n c b u f r d j) -> NextT s p t n c b u f r d j) -> Z) => ih Z (fun
+          (ihloop : (forall (s : S) (p t n c b u f r d j : V), ok s (loop p t n c b u f r d j) -> LoopT s p t n c b
+          u f r d j))
+      (ihpair : (forall (s : S) (p t n c b u f r d j tag : V), ok s (pair p t n c b u f r d j tag) -> PairT s p t n
+          c b u f r d j tag))
+      (ihpush : (forall (s : S) (p t n c b u f r d j node : V), ok s (push p t n c b u f r d j node) -> PushT s p t
+          n c b u f r d j node))
+      (ihnext : (forall (s : S) (p t n c b u f r d j : V), ok s (next p t n c b u f r d j) -> NextT s p t n c b u f
+          r d j)) => take
+      (fun (s : S) (p t n c b u f r d j : V) =>
+      reads s p (lit bvZero) (fun (tag : V) => read64 p (lit bvEight) (fun (arg : V) => lt tag (lit 0x3) (use_bktLeaf tag
+          arg d t j (fun (node : V) => push p t n c b u f r d j node)) (lt (lit bvEight) tag (ret (lit bvZero)) (eq arg
+          (lit bvZero) (eq tag (lit 0x3) (eq (sat u f) (lit bvZero) (ret (lit bvZero)) (lt d (lit bvCapacity) (write64 r (lit
+          bvZero) f (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j)) (ret (lit bvZero)))) (lt tag (lit bvSix)
+          (eq d (lit bvZero) (ret (lit bvZero)) (eq (sat u f) (lit bvEight) (read64 (sat r (lit bvEight)) (lit bvZero) (fun (old : V)
+          => pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag)) (ret (lit bvZero)))) (eq tag (lit bvSix)
+          (lt (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d j tag)) (eq d (lit bvZero) (eq (sat u f)
+          (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status (lit bvZero) (ret (lit bvZero)) (next
+          p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero))) (ret (lit bvZero)))))) (ret (lit
+          bvZero)))))) (LoopT s p t n c b u f r d j)
+        (fun (tag : V) (h21 : load s p (lit bvZero) tag) =>
+        reads s p (lit bvEight) (fun (arg : V) => lt tag (lit 0x3) (use_bktLeaf tag arg d t j (fun (node : V) => push p
+          t n c b u f r d j node)) (lt (lit bvEight) tag (ret (lit bvZero)) (eq arg (lit bvZero) (eq tag (lit 0x3) (eq (sat u
+          f) (lit bvZero) (ret (lit bvZero)) (lt d (lit bvCapacity) (write64 r (lit bvZero) f (next p t n c b u u (plus r (lit
+          bvEight)) (plus d (lit bvOne)) j)) (ret (lit bvZero)))) (lt tag (lit bvSix) (eq d (lit bvZero) (ret (lit bvZero)) (eq (sat
+          u f) (lit bvEight) (read64 (sat r (lit bvEight)) (lit bvZero) (fun (old : V) => pair p t n c b u old (sat r (lit
+          bvEight)) (sat d (lit bvOne)) j tag)) (ret (lit bvZero)))) (eq tag (lit bvSix) (lt (sat u f) (lit bvSixteen) (ret (lit
+          bvZero)) (pair p t n c b u f r d j tag)) (eq d (lit bvZero) (eq (sat u f) (lit bvSixteen) (lt j n (use_bktCommit tag
+          b t j (fun (status : V) => eq status (lit bvZero) (ret (lit bvZero)) (next p t n c b b f r d (plus j (lit
+          bvOne))))) (ret (lit bvZero))) (ret (lit bvZero))) (ret (lit bvZero)))))) (ret (lit bvZero))))) (LoopT s p t n c b u f r
+          d j)
+        (fun (arg : V) (h29 : load s p (lit bvEight) arg) =>
+        order s tag (lit 0x3) (use_bktLeaf tag arg d t j (fun (node : V) => push p t n c b u f r d j node)) (lt (lit
+          bvEight) tag (ret (lit bvZero)) (eq arg (lit bvZero) (eq tag (lit 0x3) (eq (sat u f) (lit bvZero) (ret (lit bvZero)) (lt d
+          (lit bvCapacity) (write64 r (lit bvZero) f (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j)) (ret
+          (lit bvZero)))) (lt tag (lit bvSix) (eq d (lit bvZero) (ret (lit bvZero)) (eq (sat u f) (lit bvEight) (read64 (sat r (lit
+          bvEight)) (lit bvZero) (fun (old : V) => pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag)) (ret
+          (lit bvZero)))) (eq tag (lit bvSix) (lt (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d j tag))
+          (eq d (lit bvZero) (eq (sat u f) (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status
+          (lit bvZero) (ret (lit bvZero)) (next p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero)))
+          (ret (lit bvZero)))))) (ret (lit bvZero)))) (LoopT s p t n c b u f r d j)
+        (fun (h37 : less tag (lit 0x3)) =>
+        callLeaf s tag arg d t j (fun (node : V) => push p t n c b u f r d j node) (LoopT s p t n c b u f r d j)
+        (fun (node : V) (w : S) (h41 : Leaf s tag arg d t j node w) =>
+        fun (edge : ok w (push p t n c b u f r d j node)) =>
+        leafStep s p t n c b u f r d j tag h21 arg h29 h37 node w h41 (ihpush w p t n c b u f r d j node edge)))
+        (fun (h37 : BCNever (less tag (lit 0x3))) =>
+        order s (lit bvEight) tag (ret (lit bvZero)) (eq arg (lit bvZero) (eq tag (lit 0x3) (eq (sat u f) (lit bvZero) (ret (lit
+          bvZero)) (lt d (lit bvCapacity) (write64 r (lit bvZero) f (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne))
+          j)) (ret (lit bvZero)))) (lt tag (lit bvSix) (eq d (lit bvZero) (ret (lit bvZero)) (eq (sat u f) (lit bvEight) (read64
+          (sat r (lit bvEight)) (lit bvZero) (fun (old : V) => pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j
+          tag)) (ret (lit bvZero)))) (eq tag (lit bvSix) (lt (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d
+          j tag)) (eq d (lit bvZero) (eq (sat u f) (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq
+          status (lit bvZero) (ret (lit bvZero)) (next p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit
+          bvZero))) (ret (lit bvZero)))))) (ret (lit bvZero))) (LoopT s p t n c b u f r d j)
+        (fun (h41 : less (lit bvEight) tag) =>
+        closed s (LoopT s p t n c b u f r d j))
+        (fun (h41 : BCNever (less (lit bvEight) tag)) =>
+        cases s arg (lit bvZero) (eq tag (lit 0x3) (eq (sat u f) (lit bvZero) (ret (lit bvZero)) (lt d (lit bvCapacity) (write64
+          r (lit bvZero) f (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j)) (ret (lit bvZero)))) (lt tag (lit
+          bvSix) (eq d (lit bvZero) (ret (lit bvZero)) (eq (sat u f) (lit bvEight) (read64 (sat r (lit bvEight)) (lit bvZero) (fun (old
+          : V) => pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag)) (ret (lit bvZero)))) (eq tag (lit
+          bvSix) (lt (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d j tag)) (eq d (lit bvZero) (eq (sat u
+          f) (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status (lit bvZero) (ret (lit bvZero))
+          (next p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero))) (ret (lit bvZero)))))) (ret
+          (lit bvZero)) (LoopT s p t n c b u f r d j)
+        (fun (h45 : BCIdent V arg (lit bvZero)) =>
+        cases s tag (lit 0x3) (eq (sat u f) (lit bvZero) (ret (lit bvZero)) (lt d (lit bvCapacity) (write64 r (lit bvZero) f
+          (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j)) (ret (lit bvZero)))) (lt tag (lit bvSix) (eq d
+          (lit bvZero) (ret (lit bvZero)) (eq (sat u f) (lit bvEight) (read64 (sat r (lit bvEight)) (lit bvZero) (fun (old : V) =>
+          pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag)) (ret (lit bvZero)))) (eq tag (lit bvSix) (lt
+          (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d j tag)) (eq d (lit bvZero) (eq (sat u f) (lit
+          bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status (lit bvZero) (ret (lit bvZero)) (next p t
+          n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero))) (ret (lit bvZero))))) (LoopT s p t n c
+          b u f r d j)
+        (fun (h49 : BCIdent V tag (lit 0x3)) =>
+        cases s (sat u f) (lit bvZero) (ret (lit bvZero)) (lt d (lit bvCapacity) (write64 r (lit bvZero) f (next p t n c b u u
+          (plus r (lit bvEight)) (plus d (lit bvOne)) j)) (ret (lit bvZero))) (LoopT s p t n c b u f r d j)
+        (fun (h53 : BCIdent V (sat u f) (lit bvZero)) =>
+        closed s (LoopT s p t n c b u f r d j))
+        (fun (h53 : BCDiff V (sat u f) (lit bvZero)) =>
+        order s d (lit bvCapacity) (write64 r (lit bvZero) f (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j))
+          (ret (lit bvZero)) (LoopT s p t n c b u f r d j)
+        (fun (h57 : less d (lit bvCapacity)) =>
+        fun (hw : ok s (write64 r (lit bvZero) f (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j))) => (fun
+          (edge : ok (put s r (lit bvZero) f) (next p t n c b u u (plus r (lit bvEight)) (plus d (lit bvOne)) j)) =>
+        enter s p t n c b u f r d j tag h21 arg h29 h37 h41 h45 h49 h53 h57 (ihnext (put s r (lit bvZero) f) p t n c b
+          u u (plus r (lit bvEight)) (plus d (lit bvOne)) j edge)) (writes s r (lit bvZero) f (next p t n c b u u (plus r
+          (lit bvEight)) (plus d (lit bvOne)) j) hw))
+        (fun (h57 : BCNever (less d (lit bvCapacity))) =>
+        closed s (LoopT s p t n c b u f r d j))))
+        (fun (h49 : BCDiff V tag (lit 0x3)) =>
+        order s tag (lit bvSix) (eq d (lit bvZero) (ret (lit bvZero)) (eq (sat u f) (lit bvEight) (read64 (sat r (lit bvEight)) (lit
+          bvZero) (fun (old : V) => pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag)) (ret (lit bvZero))))
+          (eq tag (lit bvSix) (lt (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d j tag)) (eq d (lit bvZero)
+          (eq (sat u f) (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status (lit bvZero) (ret
+          (lit bvZero)) (next p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero))) (ret (lit
+          bvZero)))) (LoopT s p t n c b u f r d j)
+        (fun (h53 : less tag (lit bvSix)) =>
+        cases s d (lit bvZero) (ret (lit bvZero)) (eq (sat u f) (lit bvEight) (read64 (sat r (lit bvEight)) (lit bvZero) (fun (old :
+          V) => pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag)) (ret (lit bvZero))) (LoopT s p t n c b
+          u f r d j)
+        (fun (h57 : BCIdent V d (lit bvZero)) =>
+        closed s (LoopT s p t n c b u f r d j))
+        (fun (h57 : BCDiff V d (lit bvZero)) =>
+        cases s (sat u f) (lit bvEight) (read64 (sat r (lit bvEight)) (lit bvZero) (fun (old : V) => pair p t n c b u old (sat
+          r (lit bvEight)) (sat d (lit bvOne)) j tag)) (ret (lit bvZero)) (LoopT s p t n c b u f r d j)
+        (fun (h61 : BCIdent V (sat u f) (lit bvEight)) =>
+        reads s (sat r (lit bvEight)) (lit bvZero) (fun (old : V) => pair p t n c b u old (sat r (lit bvEight)) (sat d (lit
+          bvOne)) j tag) (LoopT s p t n c b u f r d j)
+        (fun (old : V) (h65 : load s (sat r (lit bvEight)) (lit bvZero) old) =>
+        fun (edge : ok s (pair p t n c b u old (sat r (lit bvEight)) (sat d (lit bvOne)) j tag)) =>
+        close s p t n c b u f r d j tag h21 arg h29 h37 h41 h45 h49 h53 h57 h61 old h65 (ihpair s p t n c b u old
+          (sat r (lit bvEight)) (sat d (lit bvOne)) j tag edge)))
+        (fun (h61 : BCDiff V (sat u f) (lit bvEight)) =>
+        closed s (LoopT s p t n c b u f r d j))))
+        (fun (h53 : BCNever (less tag (lit bvSix))) =>
+        cases s tag (lit bvSix) (lt (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d j tag)) (eq d (lit
+          bvZero) (eq (sat u f) (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status (lit bvZero)
+          (ret (lit bvZero)) (next p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero))) (ret (lit
+          bvZero))) (LoopT s p t n c b u f r d j)
+        (fun (h57 : BCIdent V tag (lit bvSix)) =>
+        order s (sat u f) (lit bvSixteen) (ret (lit bvZero)) (pair p t n c b u f r d j tag) (LoopT s p t n c b u f r d j)
+        (fun (h61 : less (sat u f) (lit bvSixteen)) =>
+        closed s (LoopT s p t n c b u f r d j))
+        (fun (h61 : BCNever (less (sat u f) (lit bvSixteen))) =>
+        fun (edge : ok s (pair p t n c b u f r d j tag)) =>
+        applyStep s p t n c b u f r d j tag h21 arg h29 h37 h41 h45 h49 h53 h57 h61 (ihpair s p t n c b u f r d j
+          tag edge)))
+        (fun (h57 : BCDiff V tag (lit bvSix)) =>
+        cases s d (lit bvZero) (eq (sat u f) (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status
+          (lit bvZero) (ret (lit bvZero)) (next p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero)))
+          (ret (lit bvZero)) (LoopT s p t n c b u f r d j)
+        (fun (h61 : BCIdent V d (lit bvZero)) =>
+        cases s (sat u f) (lit bvSixteen) (lt j n (use_bktCommit tag b t j (fun (status : V) => eq status (lit bvZero) (ret
+          (lit bvZero)) (next p t n c b b f r d (plus j (lit bvOne))))) (ret (lit bvZero))) (ret (lit bvZero)) (LoopT s p t n c
+          b u f r d j)
+        (fun (h65 : BCIdent V (sat u f) (lit bvSixteen)) =>
+        order s j n (use_bktCommit tag b t j (fun (status : V) => eq status (lit bvZero) (ret (lit bvZero)) (next p t n c
+          b b f r d (plus j (lit bvOne))))) (ret (lit bvZero)) (LoopT s p t n c b u f r d j)
+        (fun (h69 : less j n) =>
+        callCommit s tag b t j (fun (status : V) => eq status (lit bvZero) (ret (lit bvZero)) (next p t n c b b f r d
+          (plus j (lit bvOne)))) (LoopT s p t n c b u f r d j)
+        (fun (status : V) (w : S) (h73 : Commit s tag b t j status w) =>
+        cases w status (lit bvZero) (ret (lit bvZero)) (next p t n c b b f r d (plus j (lit bvOne))) (LoopT s p t n c b u f
+          r d j)
+        (fun (h86 : BCIdent V status (lit bvZero)) =>
+        closed w (LoopT s p t n c b u f r d j))
+        (fun (h86 : BCDiff V status (lit bvZero)) =>
+        fun (edge : ok w (next p t n c b b f r d (plus j (lit bvOne)))) =>
+        commitStep s p t n c b u f r d j tag h21 arg h29 h37 h41 h45 h49 h53 h57 h61 h65 h69 status w h73 h86
+          (ihnext w p t n c b b f r d (plus j (lit bvOne)) edge))))
+        (fun (h69 : BCNever (less j n)) =>
+        closed s (LoopT s p t n c b u f r d j)))
+        (fun (h65 : BCDiff V (sat u f) (lit bvSixteen)) =>
+        closed s (LoopT s p t n c b u f r d j)))
+        (fun (h61 : BCDiff V d (lit bvZero)) =>
+        closed s (LoopT s p t n c b u f r d j))))))
+        (fun (h45 : BCDiff V arg (lit bvZero)) =>
+        closed s (LoopT s p t n c b u f r d j)))))))
+      (fun (s : S) (p t n c b u f r d j tag : V) =>
+      callPair s tag (sat u (lit bvSixteen)) (fun (node : V) => push p t n c b (sat u (lit bvSixteen)) f r d j node) (PairT s
+          p t n c b u f r d j tag)
+        (fun (node : V) (w : S) (h25 : Pair s tag (sat u (lit bvSixteen)) node w) =>
+        fun (edge : ok w (push p t n c b (sat u (lit bvSixteen)) f r d j node)) =>
+        paired s p t n c b u f r d j tag node w h25 (ihpush w p t n c b (sat u (lit bvSixteen)) f r d j node edge)))
+      (fun (s : S) (p t n c b u f r d j node : V) =>
+      cases s node (lit bvZero) (ret (lit bvZero)) (write64 u (lit bvZero) node (next p t n c b (plus u (lit bvEight)) f r d j))
+          (PushT s p t n c b u f r d j node)
+        (fun (h26 : BCIdent V node (lit bvZero)) =>
+        closed s (PushT s p t n c b u f r d j node))
+        (fun (h26 : BCDiff V node (lit bvZero)) =>
+        fun (hw : ok s (write64 u (lit bvZero) node (next p t n c b (plus u (lit bvEight)) f r d j))) => (fun (edge : ok
+          (put s u (lit bvZero) node) (next p t n c b (plus u (lit bvEight)) f r d j)) =>
+        pushed s p t n c b u f r d j node h26 (ihnext (put s u (lit bvZero) node) p t n c b (plus u (lit bvEight)) f r d j
+          edge)) (writes s u (lit bvZero) node (next p t n c b (plus u (lit bvEight)) f r d j) hw)))
+      (fun (s : S) (p t n c b u f r d j : V) =>
+      cases s (sat c (lit bvOne)) (lit bvZero) (eq d (lit bvZero) (eq u b (eq j n (ret (lit bvOne)) (ret (lit bvZero))) (ret (lit
+          bvZero))) (ret (lit bvZero))) (loop (plus p (lit bvSixteen)) t n (sat c (lit bvOne)) b u f r d j) (NextT s p t n c b u
+          f r d j)
+        (fun (h21 : BCIdent V (sat c (lit bvOne)) (lit bvZero)) =>
+        cases s d (lit bvZero) (eq u b (eq j n (ret (lit bvOne)) (ret (lit bvZero))) (ret (lit bvZero))) (ret (lit bvZero)) (NextT
+          s p t n c b u f r d j)
+        (fun (h25 : BCIdent V d (lit bvZero)) =>
+        cases s u b (eq j n (ret (lit bvOne)) (ret (lit bvZero))) (ret (lit bvZero)) (NextT s p t n c b u f r d j)
+        (fun (h29 : BCIdent V u b) =>
+        cases s j n (ret (lit bvOne)) (ret (lit bvZero)) (NextT s p t n c b u f r d j)
+        (fun (h33 : BCIdent V j n) =>
+        finish s p t n c b u f r d j h21 h25 h29 h33)
+        (fun (h33 : BCDiff V j n) =>
+        closed s (NextT s p t n c b u f r d j)))
+        (fun (h29 : BCDiff V u b) =>
+        closed s (NextT s p t n c b u f r d j)))
+        (fun (h25 : BCDiff V d (lit bvZero)) =>
+        closed s (NextT s p t n c b u f r d j)))
+        (fun (h21 : BCDiff V (sat c (lit bvOne)) (lit bvZero)) =>
+        fun (edge : ok s (loop (plus p (lit bvSixteen)) t n (sat c (lit bvOne)) b u f r d j)) =>
+        advance s p t n c b u f r d j h21 (ihloop s (plus p (lit bvSixteen)) t n (sat c (lit bvOne)) b u f r d j edge)))))
+    (forall (s : S) (data size t n : V), ok s (Plan_bkTape V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+          quot rem read8 read16 read32 read64 write8 write16 write32 write64 use_bktCommit use_bktLeaf use_bktPair
+        loop pair push next terms floors data size t n) -> Goal s data size t n)
+    (fun (ihloop : (forall (s : S) (p t n c b u f r d j : V), ok s (loop p t n c b u f r d j) -> LoopT s p t n c b u
+          f r d j))
+      (ihpair : (forall (s : S) (p t n c b u f r d j tag : V), ok s (pair p t n c b u f r d j tag) -> PairT s p t n
+          c b u f r d j tag))
+      (ihpush : (forall (s : S) (p t n c b u f r d j node : V), ok s (push p t n c b u f r d j node) -> PushT s p t
+          n c b u f r d j node))
+      (ihnext : (forall (s : S) (p t n c b u f r d j : V), ok s (next p t n c b u f r d j) -> NextT s p t n c b u f
+          r d j)) => (fun (s : S) (data size t n : V) =>
+      cases s n (lit bvZero) (ret (lit bvZero)) (lt (lit 0x4000) n (ret (lit bvZero)) (lt size (lit bvEight) (ret (lit bvZero))
+          (read64 data (lit bvZero) (fun (count : V) => eq count (lit bvZero) (ret (lit bvZero)) (lt (lit 0x80000) count (ret
+          (lit bvZero)) (eq (plus (mul count (lit bvSixteen)) (lit bvEight)) size (loop (plus data (lit bvEight)) t n count terms
+          terms terms floors (lit bvZero) (lit bvZero)) (ret (lit bvZero)))))))) (Goal s data size t n)
+        (fun (h15 : BCIdent V n (lit bvZero)) =>
+        closed s (Goal s data size t n))
+        (fun (h15 : BCDiff V n (lit bvZero)) =>
+        order s (lit 0x4000) n (ret (lit bvZero)) (lt size (lit bvEight) (ret (lit bvZero)) (read64 data (lit bvZero) (fun (count
+          : V) => eq count (lit bvZero) (ret (lit bvZero)) (lt (lit 0x80000) count (ret (lit bvZero)) (eq (plus (mul count
+          (lit bvSixteen)) (lit bvEight)) size (loop (plus data (lit bvEight)) t n count terms terms terms floors (lit bvZero) (lit
+          bvZero)) (ret (lit bvZero))))))) (Goal s data size t n)
+        (fun (h19 : less (lit 0x4000) n) =>
+        closed s (Goal s data size t n))
+        (fun (h19 : BCNever (less (lit 0x4000) n)) =>
+        order s size (lit bvEight) (ret (lit bvZero)) (read64 data (lit bvZero) (fun (count : V) => eq count (lit bvZero) (ret
+          (lit bvZero)) (lt (lit 0x80000) count (ret (lit bvZero)) (eq (plus (mul count (lit bvSixteen)) (lit bvEight)) size (loop
+          (plus data (lit bvEight)) t n count terms terms terms floors (lit bvZero) (lit bvZero)) (ret (lit bvZero)))))) (Goal s
+          data size t n)
+        (fun (h23 : less size (lit bvEight)) =>
+        closed s (Goal s data size t n))
+        (fun (h23 : BCNever (less size (lit bvEight))) =>
+        reads s data (lit bvZero) (fun (count : V) => eq count (lit bvZero) (ret (lit bvZero)) (lt (lit 0x80000) count (ret
+          (lit bvZero)) (eq (plus (mul count (lit bvSixteen)) (lit bvEight)) size (loop (plus data (lit bvEight)) t n count terms
+          terms terms floors (lit bvZero) (lit bvZero)) (ret (lit bvZero))))) (Goal s data size t n)
+        (fun (count : V) (h27 : load s data (lit bvZero) count) =>
+        cases s count (lit bvZero) (ret (lit bvZero)) (lt (lit 0x80000) count (ret (lit bvZero)) (eq (plus (mul count (lit
+          bvSixteen)) (lit bvEight)) size (loop (plus data (lit bvEight)) t n count terms terms terms floors (lit bvZero) (lit bvZero))
+          (ret (lit bvZero)))) (Goal s data size t n)
+        (fun (h37 : BCIdent V count (lit bvZero)) =>
+        closed s (Goal s data size t n))
+        (fun (h37 : BCDiff V count (lit bvZero)) =>
+        order s (lit 0x80000) count (ret (lit bvZero)) (eq (plus (mul count (lit bvSixteen)) (lit bvEight)) size (loop (plus
+          data (lit bvEight)) t n count terms terms terms floors (lit bvZero) (lit bvZero)) (ret (lit bvZero))) (Goal s data size
+          t n)
+        (fun (h41 : less (lit 0x80000) count) =>
+        closed s (Goal s data size t n))
+        (fun (h41 : BCNever (less (lit 0x80000) count)) =>
+        cases s (plus (mul count (lit bvSixteen)) (lit bvEight)) size (loop (plus data (lit bvEight)) t n count terms terms terms
+          floors (lit bvZero) (lit bvZero)) (ret (lit bvZero)) (Goal s data size t n)
+        (fun (h45 : BCIdent V (plus (mul count (lit bvSixteen)) (lit bvEight)) size) =>
+        fun (edge : ok s (loop (plus data (lit bvEight)) t n count terms terms terms floors (lit bvZero) (lit bvZero))) =>
+        startTape s data size t n h15 h19 h23 count h27 h37 h41 h45 (ihloop s (plus data (lit bvEight)) t n count terms
+          terms terms floors (lit bvZero) (lit bvZero) edge))
+        (fun (h45 : BCDiff V (plus (mul count (lit bvSixteen)) (lit bvEight)) size) =>
+        closed s (Goal s data size t n))))))))))

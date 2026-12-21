@@ -1,0 +1,195 @@
+import BindNumbers
+import BindFileRead
+
+def BRInput : Prop :=
+  forall (V S R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (event : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (call : forall (s : S) (op a b c : V) (k : V -> R) (P : Prop),
+      (forall (n : V) (t : S), event s op a b c n t -> ok t (k n) -> P) -> ok s (io op a b c k) -> P)
+    (ret : V -> R) (answer : V) (finish : S)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (value : forall (s : S) (x : V), ok s (ret x) -> BCIdent V x answer)
+    (endState : forall (s : S) (x : V), ok s (ret x) -> BCIdent S s finish)
+    (base : (V -> V -> V -> V -> R)) (run : (V -> R) -> (V -> V -> V -> V -> R))
+    (block : forall (f p c r : V) (s : S), BCNever (ok s (base f p c r)))
+    (finite : forall (K : V -> R), BRRdFinite (V -> V -> V -> V -> R) (Plan_bfRead_next V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) base (run K))
+    (read : V -> V -> V -> (V -> R) -> R)
+    (inlineRead : forall (f p c : V) (K : V -> R) (s : S), ok s (read f p c K) ->
+      ok s (Plan_bfRead V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io (run K) f p c))
+    (stop again : (V -> V -> V -> R))
+    (halt : forall (m p c : V) (s : S), BCNever (ok s (stop m p c)))
+    (opens : BRRdFinite (V -> V -> V -> R) (Plan_bindRead_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io read) stop again)
+    (mem : S -> V -> V) (file : V -> V) (size : V)
+    (path : S -> V -> Prop) (live : S -> V -> V -> Prop)
+    (region : V -> V -> Prop)
+    # Opening the named file starts at offset zero. Interrupts retain the path.
+    (interrupt : forall (s t : S) (m f : V), path s m ->
+      event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t -> BCIdent V f (lit 0xfffffffffffffffc) -> path t m)
+    (acquire : forall (s t : S) (m f : V), path s m ->
+      event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t -> BCDiff V f (lit 0xfffffffffffffffc) ->
+      BCNever (less (lit 0x7fffffff) f) -> live t f (lit bvZero))
+    (resume : forall (s t : S) (f p r n d : V), live s f d -> event s (lit bvZero) f p r n t ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> forall (P : Prop),
+      (live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> P) -> P)
+    # A short positive read copies only its own chunk and advances the descriptor.
+    (transfer : forall (s t : S) (f p r n d : V), live s f d -> event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> less n r -> forall (P : Prop),
+      (live t f (plus d n) -> (forall (a : V), less a p -> BCIdent V (mem s a) (mem t a)) ->
+       (forall (j : V), less j n -> BCIdent V (file (plus d j)) (mem t (plus p j))) -> P) -> P)
+    (empty : forall (s t : S) (f p r n d : V), live s f d -> less (lit bvZero) r -> event s (lit bvZero) f p r n t ->
+      BCIdent V n (lit bvZero) -> forall (P : Prop),
+      (BCIdent V d size -> live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> P) -> P)
+    (release : forall (s t : S) (f b d : V), live s f d -> event s (lit 0x3) f (lit bvZero) (lit bvZero) b t ->
+      BCIdent V b (lit bvZero) -> forall (a : V), BCIdent V (mem s a) (mem t a))
+    # Arithmetic within a nonwrapping destination region.
+    (initial : forall (q c : V), region q c -> forall (P : Prop),
+      (less (lit bvZero) c -> BCIdent V (sat c c) (lit bvZero) -> BCIdent V q (plus q (lit bvZero)) -> P) -> P)
+    (bottom : forall (i : V), BCNever (less i (lit bvZero)))
+    (advance : forall (q c p r d n : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> forall (P : Prop), (less (lit bvZero) (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
+      BCIdent V (plus p n) (plus q (plus d n)) -> P) -> P)
+    (split : forall (q c p r d n i : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> less i (plus d n) -> forall (P : Prop),
+      (less i d -> less (plus q i) p -> P) ->
+      (forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> P) -> P)
+    (name ptr cap : V) (start : S) (named : path start name) (space : region ptr cap)
+    (success : ok start (Plan_bindRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io read again name ptr cap))
+    (P : Prop) (accept : BCIdent V answer size ->
+      (forall (i : V), less i size -> BCIdent V (file i) (mem finish (plus ptr i))) -> P), P
+
+theorem brInput : BRInput :=
+  fun (V S R : Type1) (lit : W64 -> V) (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (io : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : S -> R -> Prop) (less : V -> V -> Prop)
+    (event : S -> V -> V -> V -> V -> V -> S -> Prop)
+    (cases : forall (s : S), BCCase V R (ok s) eq)
+    (order : forall (s : S) (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok s a -> P) -> (BCNever (less x y) -> ok s b -> P) -> ok s (lt x y a b) -> P)
+    (call : forall (s : S) (op a b c : V) (k : V -> R) (P : Prop),
+      (forall (n : V) (t : S), event s op a b c n t -> ok t (k n) -> P) -> ok s (io op a b c k) -> P)
+    (ret : V -> R) (answer : V) (finish : S)
+    (zero : forall (s : S), BCNever (ok s (ret (lit bvZero))))
+    (value : forall (s : S) (x : V), ok s (ret x) -> BCIdent V x answer)
+    (endState : forall (s : S) (x : V), ok s (ret x) -> BCIdent S s finish)
+    (base : (V -> V -> V -> V -> R)) (run : (V -> R) -> (V -> V -> V -> V -> R))
+    (block : forall (f p c r : V) (s : S), BCNever (ok s (base f p c r)))
+    (finite : forall (K : V -> R), BRRdFinite (V -> V -> V -> V -> R) (Plan_bfRead_next V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io) base (run K))
+    (read : V -> V -> V -> (V -> R) -> R)
+    (inlineRead : forall (f p c : V) (K : V -> R) (s : S), ok s (read f p c K) ->
+      ok s (Plan_bfRead V R lit K eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io (run K) f p c))
+    (stop again : (V -> V -> V -> R))
+    (halt : forall (m p c : V) (s : S), BCNever (ok s (stop m p c)))
+    (opens : BRRdFinite (V -> V -> V -> R) (Plan_bindRead_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io read) stop again)
+    (mem : S -> V -> V) (file : V -> V) (size : V)
+    (path : S -> V -> Prop) (live : S -> V -> V -> Prop)
+    (region : V -> V -> Prop)
+    # Opening the named file starts at offset zero. Interrupts retain the path.
+    (interrupt : forall (s t : S) (m f : V), path s m ->
+      event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t -> BCIdent V f (lit 0xfffffffffffffffc) -> path t m)
+    (acquire : forall (s t : S) (m f : V), path s m ->
+      event s (lit bvTwo) m (lit 0x20800) (lit bvZero) f t -> BCDiff V f (lit 0xfffffffffffffffc) ->
+      BCNever (less (lit 0x7fffffff) f) -> live t f (lit bvZero))
+    (resume : forall (s t : S) (f p r n d : V), live s f d -> event s (lit bvZero) f p r n t ->
+      BCIdent V n (lit 0xfffffffffffffffc) -> forall (P : Prop),
+      (live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> P) -> P)
+    # A short positive read copies only its own chunk and advances the descriptor.
+    (transfer : forall (s t : S) (f p r n d : V), live s f d -> event s (lit bvZero) f p r n t ->
+      BCDiff V n (lit 0xfffffffffffffffc) -> BCDiff V n (lit bvZero) -> less n r -> forall (P : Prop),
+      (live t f (plus d n) -> (forall (a : V), less a p -> BCIdent V (mem s a) (mem t a)) ->
+       (forall (j : V), less j n -> BCIdent V (file (plus d j)) (mem t (plus p j))) -> P) -> P)
+    (empty : forall (s t : S) (f p r n d : V), live s f d -> less (lit bvZero) r -> event s (lit bvZero) f p r n t ->
+      BCIdent V n (lit bvZero) -> forall (P : Prop),
+      (BCIdent V d size -> live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> P) -> P)
+    (release : forall (s t : S) (f b d : V), live s f d -> event s (lit 0x3) f (lit bvZero) (lit bvZero) b t ->
+      BCIdent V b (lit bvZero) -> forall (a : V), BCIdent V (mem s a) (mem t a))
+    # Arithmetic within a nonwrapping destination region.
+    (initial : forall (q c : V), region q c -> forall (P : Prop),
+      (less (lit bvZero) c -> BCIdent V (sat c c) (lit bvZero) -> BCIdent V q (plus q (lit bvZero)) -> P) -> P)
+    (bottom : forall (i : V), BCNever (less i (lit bvZero)))
+    (advance : forall (q c p r d n : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> forall (P : Prop), (less (lit bvZero) (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
+      BCIdent V (plus p n) (plus q (plus d n)) -> P) -> P)
+    (split : forall (q c p r d n i : V), region q c -> BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> less i (plus d n) -> forall (P : Prop),
+      (less i d -> less (plus q i) p -> P) ->
+      (forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> P) -> P)
+    (name ptr cap : V) (start : S) (named : path start name) (space : region ptr cap)
+    (success : ok start (Plan_bindRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 io read again name ptr cap))
+    (P : Prop) (accept : BCIdent V answer size ->
+      (forall (i : V), less i size -> BCIdent V (file i) (mem finish (plus ptr i))) -> P) =>
+  let z := lit bvZero;
+  let e := lit 0xfffffffffffffffc;
+  let prefix := fun (s : S) (q d : V) => forall (i : V), less i d -> BCIdent V (file i) (mem s (plus q i));
+  let goal := fun (q : V) => (BCIdent V answer size -> prefix finish q size -> P) -> P;
+  let T := fun (f p c r : V) (s : S) => forall (q d : V), region q c -> less z r ->
+    BCIdent V (sat c r) d -> BCIdent V p (plus q d) -> live s f d -> prefix s q d -> goal q;
+  let U := fun (m q c : V) (s : S) => path s m -> region q c -> goal q;
+  brRead V S R lit eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 io ok less event cases order call
+    ret answer finish zero value endState base run block finite read inlineRead stop again halt opens T
+    (fun (f p c r n : V) (s t : S) (ev : event s z f p r n t) (h : BCIdent V n e) (tail : T f p c r t)
+      (q d : V) (reg : region q c) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s q d) =>
+      resume s t f p r n d fd ev h (goal q)
+        (fun (next : live t f d) (same : forall (a : V), BCIdent V (mem s a) (mem t a)) =>
+          tail q d reg pos count at next (fun (i : V) (lo : less i d) =>
+            same (plus q i) (BCIdent V (file i)) (old i lo))))
+    (fun (f p c r n : V) (s t : S) (ev : event s z f p r n t) (ne : BCDiff V n e) (nz : BCDiff V n z)
+      (small : less n r) (tail : T f (plus p n) c (sat r n) t)
+      (q d : V) (reg : region q c) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s q d) =>
+      transfer s t f p r n d fd ev ne nz small (goal q)
+        (fun (next : live t f (plus d n)) (keep : forall (a : V), less a p -> BCIdent V (mem s a) (mem t a))
+          (copy : forall (j : V), less j n -> BCIdent V (file (plus d j)) (mem t (plus p j))) =>
+          advance q c p r d n reg count at small (goal q)
+            (fun (positive : less z (sat r n)) (total : BCIdent V (sat c (sat r n)) (plus d n))
+              (cursor : BCIdent V (plus p n) (plus q (plus d n))) =>
+              tail q (plus d n) reg positive total cursor next
+                (fun (i : V) (lo : less i (plus d n)) =>
+                  split q c p r d n i reg count at small lo (BCIdent V (file i) (mem t (plus q i)))
+                    (fun (prior : less i d) (before : less (plus q i) p) =>
+                      keep (plus q i) before (BCIdent V (file i)) (old i prior))
+                    (fun (j : V) (inside : less j n) (src : BCIdent V (plus d j) i) (dst : BCIdent V (plus p j) (plus q i)) =>
+                      src (fun (x : V) => BCIdent V (file x) (mem t (plus q i)))
+                        (dst (fun (a : V) => BCIdent V (file (plus d j)) (mem t a)) (copy j inside)))))))
+    (fun (f p c r n b : V) (s t u : S) (ev : event s z f p r n t) (ne : BCDiff V n e) (hz : BCIdent V n z)
+      (nz : BCDiff V (sat c r) z) (cl : event t (lit 0x3) f z z b u) (hb : BCIdent V b z)
+      (ans : BCIdent V (sat c r) answer) (last : BCIdent S u finish)
+      (q d : V) (reg : region q c) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s q d) =>
+      empty s t f p r n d fd pos ev hz (goal q)
+        (fun (len : BCIdent V d size) (next : live t f d) (same : forall (a : V), BCIdent V (mem s a) (mem t a))
+          (give : BCIdent V answer size -> prefix finish q size -> P) =>
+          give (ans (fun (x : V) => BCIdent V x size) (len (BCIdent V (sat c r)) count))
+            (last (fun (w : S) => prefix w q size) (len (prefix u q)
+              (fun (i : V) (lo : less i d) => release t u f b d next cl hb (plus q i) (BCIdent V (file i))
+                (same (plus q i) (BCIdent V (file i)) (old i lo)))))))
+    U
+    (fun (m q c f : V) (s t : S) (ev : event s (lit bvTwo) m (lit 0x20800) z f t)
+      (h : BCIdent V f e) (tail : U m q c t) (pathOk : path s m) => tail (interrupt s t m f pathOk ev h))
+    (fun (m q c f : V) (s t : S) (ev : event s (lit bvTwo) m (lit 0x20800) z f t)
+      (ne : BCDiff V f e) (valid : BCNever (less (lit 0x7fffffff) f)) (tail : T f q c c t)
+      (pathOk : path s m) (reg : region q c) => initial q c reg (goal q)
+        (fun (pos : less z c) (count : BCIdent V (sat c c) z) (at : BCIdent V q (plus q z)) =>
+          tail q z reg pos count at (acquire s t m f pathOk ev ne valid)
+            (fun (i : V) => bottom i (BCIdent V (file i) (mem t (plus q i))))))
+    name ptr cap start success named space accept

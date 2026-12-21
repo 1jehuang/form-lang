@@ -1,0 +1,114 @@
+import BindInternLaw
+import BindLogic
+
+# A run relates initial RAM to final RAM and a reply. Returning
+# transports any observation of the pair without changing either.
+def BHTRun (V : Type1) : Type1 := (V -> V) -> (V -> V) -> V -> Prop
+
+def bhtRet (V : Type1) (q : V) (s f : V -> V) (v : V) : Prop :=
+  forall (F : (V -> V) -> V -> Prop), F s q -> F f v
+
+def bhtRead (V : Type1) (plus : V -> V -> V) (q i : V)
+    (k : V -> BHTRun V) (s : V -> V) : (V -> V) -> V -> Prop :=
+  k (s (plus q i)) s
+
+def bhtWrite (V : Type1) (plus : V -> V -> V) (pick : V -> V -> V -> V -> V)
+    (q i x : V) (r : BHTRun V) (s : V -> V) : (V -> V) -> V -> Prop :=
+  r (BRIPut V pick s (plus q i) x)
+
+def bhtIf (V : Type1) (test : V -> V -> Prop) (x y : V) (l r : BHTRun V)
+    (s f : V -> V) (v : V) : Prop :=
+  forall (P : Prop), (test x y -> l s f v -> P) -> (BCNever (test x y) -> r s f v -> P) -> P
+
+# Exhausting the finite collision scan yields no transition.
+def bhtStop (V : Type1) (tag a b slot q head : V) (s f : V -> V) (v : V) : Prop :=
+  forall (P : Prop), P
+
+# Unused instruction handlers are arbitrary. Layout separation is
+# needed only at the next allocation and the chosen framed address.
+def BRTable : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> (BHTRun V)) -> (BHTRun V))
+    (write8 write16 write32 : V -> V -> V -> (BHTRun V) -> (BHTRun V))
+    (heads used pool : V)
+    (tag a b old : V) (m : V -> V) (pick : V -> V -> V -> V -> V)
+    (same : forall (q x y : V), BCIdent V (pick q q x y) x)
+    (other : forall (q d x y : V), BCDiff V q d -> BCIdent V (pick q d x y) y)
+    (space : less (m (plus used (lit bvZero))) (lit 0x800000) ->
+      BRIApart V (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvZero))
+        (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvEight))
+        (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvSixteen))
+        (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvStride))
+        (plus used (lit bvZero))
+        (plus (BRISlot V lit plus mul shr heads tag a b) (lit bvZero)) old)
+    (run : BRIScan V (BHTRun V)) (f : V -> V) (v : V)
+    (finite : forall (I : BRIScan V (BHTRun V) -> Prop), I (bhtStop V) ->
+      (forall (t : BRIScan V (BHTRun V)), I t -> I (BRIStep V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick) heads used pool t)) -> I run)
+    (nz : BCDiff V v (lit bvZero))
+    (P : Prop) (use : BVNode V lit (fun (q i : V) => f (plus q i)) tag a b v ->
+      BCIdent V (f old) (m old) -> P),
+    Plan_bkNode V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick)
+      run (bhtStop V) heads used pool tag a b m f v -> P
+
+theorem brTable : BRTable :=
+  fun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> (BHTRun V)) -> (BHTRun V))
+    (write8 write16 write32 : V -> V -> V -> (BHTRun V) -> (BHTRun V))
+    (heads used pool : V)
+    (tag a b old : V) (m : V -> V) (pick : V -> V -> V -> V -> V)
+    (same : forall (q x y : V), BCIdent V (pick q q x y) x)
+    (other : forall (q d x y : V), BCDiff V q d -> BCIdent V (pick q d x y) y)
+    (space : less (m (plus used (lit bvZero))) (lit 0x800000) ->
+      BRIApart V (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvZero))
+        (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvEight))
+        (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvSixteen))
+        (plus (plus pool (mul (m (plus used (lit bvZero))) (lit 0x20))) (lit bvStride))
+        (plus used (lit bvZero))
+        (plus (BRISlot V lit plus mul shr heads tag a b) (lit bvZero)) old)
+    (run : BRIScan V (BHTRun V)) (f : V -> V) (v : V)
+    (finite : forall (I : BRIScan V (BHTRun V) -> Prop), I (bhtStop V) ->
+      (forall (t : BRIScan V (BHTRun V)), I t -> I (BRIStep V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick) heads used pool t)) -> I run)
+    (nz : BCDiff V v (lit bvZero))
+    (P : Prop) (use : BVNode V lit (fun (q i : V) => f (plus q i)) tag a b v ->
+      BCIdent V (f old) (m old) -> P) =>
+    let ok := fun (s : V -> V) (r : BHTRun V) => r s f v;
+    let post := fun (s : V -> V) (q : V) => forall (Q : Prop),
+      (BVNode V lit (fun (p i : V) => s (plus p i)) tag a b q ->
+        BCIdent V (s old) (m old) -> Q) -> Q;
+    brIntern V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick)
+      heads used pool tag a b old m pick same other ok less
+      (fun (x y : V) (l r : BHTRun V) (Q : Prop)
+        (yes : BCIdent V x y -> ok m l -> Q) (no : BCDiff V x y -> ok m r -> Q)
+        (h : ok m (bhtIf V (BCIdent V) x y l r)) => h Q yes no)
+      (fun (x y : V) (l r : BHTRun V) (Q : Prop)
+        (yes : less x y -> ok m l -> Q) (no : ok m r -> Q)
+        (h : ok m (bhtIf V less x y l r)) => h Q yes (fun (d : BCNever (less x y)) => no))
+      (fun (q i : V) (k : V -> BHTRun V) (h : ok m (bhtRead V plus q i k)) => h)
+      (fun (s : V -> V) (q i x : V) (r : BHTRun V)
+        (h : ok s (bhtWrite V plus pick q i x r)) => h)
+      space (bhtStop V) run
+      (fun (q head : V) (Q : Prop) (h : forall (U : Prop), U) => h Q)
+      finite P
+      (fun (Q : Prop) (h : ok m (bhtRet V (lit bvZero))) =>
+        nz Q (h (fun (s : V -> V) (q : V) => BCIdent V q (lit bvZero)) (bvId V (lit bvZero))))
+      (fun (s : V -> V) (q : V)
+        (et : BCIdent V (s (plus q (lit bvZero))) tag)
+        (ea : BCIdent V (s (plus q (lit bvEight))) a)
+        (eb : BCIdent V (s (plus q (lit bvSixteen))) b)
+        (frame : BCIdent V (s old) (m old)) (h : ok s (bhtRet V q)) =>
+        h post (fun (Q : Prop)
+          (join : BVNode V lit (fun (p i : V) => s (plus p i)) tag a b q ->
+            BCIdent V (s old) (m old) -> Q) =>
+          join (fun (U : Prop) (node : BCIdent V (s (plus q (lit bvZero))) tag ->
+            BCIdent V (s (plus q (lit bvEight))) a -> BCIdent V (s (plus q (lit bvSixteen))) b -> U) =>
+            node et ea eb) frame) P use)

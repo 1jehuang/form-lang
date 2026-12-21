@@ -1,0 +1,343 @@
+import BindNumbers
+import BindPass
+import BindLabelsFlow
+
+# Positive semantics. Reads substitute stable values. Missing replies and
+# failed operations need no witnesses. Unused effects have no accepting path.
+def BRNCase (Y N A B : Prop) : Prop :=
+  forall (P : Prop), (Y -> A -> P) -> (N -> B -> P) -> P
+
+def BRNEq (V : Type1) (x y : V) : Prop -> Prop -> Prop :=
+  BRNCase (BCIdent V x y) (BCDiff V x y)
+
+def BRNLt (V : Type1) (less : V -> V -> Prop) (x y : V) : Prop -> Prop -> Prop :=
+  BRNCase (less x y) (BCNever (less x y))
+
+def BRNRead (V : Type1) (get : V -> V -> V) (p i : V) (k : V -> V -> Prop) : V -> Prop := k (get p i)
+def BRNFail (V : Type1) (p i : V) (k : V -> V -> Prop) (v : V) : Prop := forall (P : Prop), P
+def BRNStore (V : Type1) (p i v : V) (k : V -> Prop) (w : V) : Prop := forall (P : Prop), P
+def BRNRet (V : Type1) (z r x : V) : Prop :=
+  forall (P : Prop), (BCDiff V x z -> BCIdent V x r -> P) -> P
+
+theorem brNZero (V : Type1) (z r : V) (P : Prop) (h : BRNRet V z r z) : P :=
+  h P (fun (d : BCDiff V z z) (e : BCIdent V z r) => d P (fun (S : V -> Prop) (a : S z) => a))
+
+# Lift propositions pointwise to a Type1 result carrier.
+def BRNTest (V : Type1) (test : V -> V -> Prop -> Prop -> Prop)
+    (x y : V) (a b : V -> Prop) (v : V) : Prop := test x y (a v) (b v)
+def BRNReturn (V : Type1) (z r x v : V) : Prop := BRNRet V z r x
+def BRNLoop (V : Type1) (F : V -> V -> V -> Prop) (x y z v : V) : Prop := F x y z
+
+# Church induction on finite loop unfoldings. Inline the acyclic more edge.
+def BRNNameStep (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (F : V -> V -> V -> Prop) (x y z : V) : Prop :=
+  Plan_bklName_loop V (V -> Prop) lit (BRNReturn V (lit bvZero) r)
+    (BRNTest V (BRNEq V)) (BRNTest V (BRNLt V less))
+    plus sat plus plus plus plus plus plus plus
+    (BRNFail V) (BRNFail V) (BRNRead V get8) (BRNFail V) (BRNFail V) (BRNRead V get64)
+    (BRNStore V) (BRNStore V) (BRNStore V) (BRNStore V) (BRNLoop V F)
+    (Plan_bklName_more V (V -> Prop) lit (BRNReturn V (lit bvZero) r)
+    (BRNTest V (BRNEq V)) (BRNTest V (BRNLt V less))
+    plus sat plus plus plus plus plus plus plus
+    (BRNFail V) (BRNFail V) (BRNRead V get8) (BRNFail V) (BRNFail V) (BRNRead V get64)
+    (BRNStore V) (BRNStore V) (BRNStore V) (BRNStore V) (BRNLoop V F) (BRNLoop V F)) x y z r
+
+def BRNNameRun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (start stop : V) : Prop :=
+  forall (F : V -> V -> V -> Prop),
+    (forall (x y z : V), BRNNameStep V lit less plus sat get8 get64 r F x y z -> F x y z) ->
+  Plan_bklName V (V -> Prop) lit (BRNReturn V (lit bvZero) r)
+    (BRNTest V (BRNEq V)) (BRNTest V (BRNLt V less))
+    plus sat plus plus plus plus plus plus plus
+    (BRNFail V) (BRNFail V) (BRNRead V get8) (BRNFail V) (BRNFail V) (BRNRead V get64)
+    (BRNStore V) (BRNStore V) (BRNStore V) (BRNStore V) (BRNLoop V F)
+    (Plan_bklName_more V (V -> Prop) lit (BRNReturn V (lit bvZero) r)
+    (BRNTest V (BRNEq V)) (BRNTest V (BRNLt V less))
+    plus sat plus plus plus plus plus plus plus
+    (BRNFail V) (BRNFail V) (BRNRead V get8) (BRNFail V) (BRNFail V) (BRNRead V get64)
+    (BRNStore V) (BRNStore V) (BRNStore V) (BRNStore V) (BRNLoop V F) (BRNLoop V F)) start stop r
+
+# Church induction on finite loop unfoldings. Inline the acyclic more edge.
+def BRNSameStep (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (F : V -> V -> V -> Prop) (x y z : V) : Prop :=
+  Plan_bklSame_loop V (V -> Prop) lit (BRNReturn V (lit bvZero) r)
+    (BRNTest V (BRNEq V)) (BRNTest V (BRNLt V less))
+    plus sat plus plus plus plus plus plus plus
+    (BRNFail V) (BRNFail V) (BRNRead V get8) (BRNFail V) (BRNFail V) (BRNRead V get64)
+    (BRNStore V) (BRNStore V) (BRNStore V) (BRNStore V) (BRNLoop V F) x y z r
+
+def BRNSameRun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (start n entry : V) : Prop :=
+  forall (F : V -> V -> V -> Prop),
+    (forall (x y z : V), BRNSameStep V lit less plus sat get8 get64 r F x y z -> F x y z) ->
+  Plan_bklSame V (V -> Prop) lit (BRNReturn V (lit bvZero) r)
+    (BRNTest V (BRNEq V)) (BRNTest V (BRNLt V less))
+    plus sat plus plus plus plus plus plus plus
+    (BRNFail V) (BRNFail V) (BRNRead V get8) (BRNFail V) (BRNFail V) (BRNRead V get64)
+    (BRNStore V) (BRNStore V) (BRNStore V) (BRNStore V) (BRNLoop V F) start n entry r
+
+# Four paths to more, including the first-digit exclusion.
+def BRNChar (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (n c : V) : Prop :=
+  forall (P : Prop),
+    (BCIdent V c (lit 0x5f) -> P) ->
+    (BCNever (less c (lit 0x30)) -> BCNever (less (lit 0x39) c) -> BCDiff V n (lit bvZero) -> P) ->
+    (BCNever (less c (lit 0x41)) -> BCNever (less (lit 0x5a) c) -> P) ->
+    (BCNever (less c (lit 0x61)) -> BCNever (less (lit 0x7a) c) -> P) -> P
+
+def BRName : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (start stop : V)
+    (base : BCNever (less (lit 0xff) (lit bvZero)))
+    (inc : forall (n : V), BCNever (less (lit 0xff) n) -> BCDiff V n (lit 0xff) -> BCNever (less (lit 0xff) (plus n (lit bvOne))))
+    (T : V -> V -> V -> Prop)
+    (finish : forall (stop p n : V), BCNever (less (sat stop p) (lit 0x9)) ->
+      BCIdent V (get8 p (lit bvZero)) (lit 0x20) ->
+      BCIdent V (get64 p (lit bvZero)) (lit 0x6d72657420796220) ->
+      BCIdent V (get8 p (lit bvEight)) (lit 0xa) -> BCDiff V n (lit bvZero) -> BCIdent V n r ->
+      BCNever (less (lit 0xff) n) -> T stop p n)
+    (consume : forall (stop p n : V), BCNever (less (sat stop p) (lit 0x9)) ->
+      BCDiff V n (lit 0xff) -> BRNChar V lit less n (get8 p (lit bvZero)) ->
+      T stop (plus p (lit bvOne)) (plus n (lit bvOne)) -> T stop p n),
+    BRNNameRun V lit less plus sat get8 get64 r start stop -> T stop start (lit bvZero)
+
+theorem brName : BRName :=
+  fun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (start stop : V)
+    (base : BCNever (less (lit 0xff) (lit bvZero)))
+    (inc : forall (n : V), BCNever (less (lit 0xff) n) -> BCDiff V n (lit 0xff) -> BCNever (less (lit 0xff) (plus n (lit bvOne))))
+    (T : V -> V -> V -> Prop)
+    (finish : forall (stop p n : V), BCNever (less (sat stop p) (lit 0x9)) ->
+      BCIdent V (get8 p (lit bvZero)) (lit 0x20) ->
+      BCIdent V (get64 p (lit bvZero)) (lit 0x6d72657420796220) ->
+      BCIdent V (get8 p (lit bvEight)) (lit 0xa) -> BCDiff V n (lit bvZero) -> BCIdent V n r ->
+      BCNever (less (lit 0xff) n) -> T stop p n)
+    (consume : forall (stop p n : V), BCNever (less (sat stop p) (lit 0x9)) ->
+      BCDiff V n (lit 0xff) -> BRNChar V lit less n (get8 p (lit bvZero)) ->
+      T stop (plus p (lit bvOne)) (plus n (lit bvOne)) -> T stop p n) =>
+    fun (run : BRNNameRun V lit less plus sat get8 get64 r start stop) =>
+    run (fun (stop p n : V) => BCNever (less (lit 0xff) n) -> T stop p n)
+    (fun (stop p n : V) (h : BRNNameStep V lit less plus sat get8 get64 r (fun (stop p n : V) => BCNever (less (lit 0xff) n) -> T stop p n) stop p n) (small : BCNever (less (lit 0xff) n)) =>
+    h (T stop p n)
+    (fun (yesh : less (sat stop p) (lit 0x9)) => brNZero V (lit bvZero) r (T stop p n))
+    (fun (noh : BCNever (less (sat stop p) (lit 0x9))) => fun (s : BRNCase (BCIdent V (get8 p (lit bvZero)) (lit 0x20)) (BCDiff V (get8 p (lit bvZero)) (lit 0x20))
+      (BRNCase (BCIdent V (get64 p (lit bvZero)) (lit 0x6d72657420796220)) (BCDiff V (get64 p (lit bvZero)) (lit 0x6d72657420796220))
+      (BRNCase (BCIdent V (get8 p (lit bvEight)) (lit 0xa)) (BCDiff V (get8 p (lit bvEight)) (lit 0xa))
+      (BRNRet V (lit bvZero) r n)
+      (BRNRet V (lit bvZero) r (lit bvZero)))
+      (BRNRet V (lit bvZero) r (lit bvZero)))
+      (BRNCase (BCIdent V n (lit 0xff)) (BCDiff V n (lit 0xff))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (BCIdent V (get8 p (lit bvZero)) (lit 0x5f)) (BCDiff V (get8 p (lit bvZero)) (lit 0x5f))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x30)) (BCNever (less (get8 p (lit bvZero)) (lit 0x30)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x39) (get8 p (lit bvZero))) (BCNever (less (lit 0x39) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x41)) (BCNever (less (get8 p (lit bvZero)) (lit 0x41)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x5a) (get8 p (lit bvZero))) (BCNever (less (lit 0x5a) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BRNCase (BCIdent V n (lit bvZero)) (BCDiff V n (lit bvZero))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))))))))) =>
+    s (T stop p n)
+    (fun (yess : BCIdent V (get8 p (lit bvZero)) (lit 0x20)) => fun (w : BRNCase (BCIdent V (get64 p (lit bvZero)) (lit 0x6d72657420796220)) (BCDiff V (get64 p (lit bvZero)) (lit 0x6d72657420796220))
+      (BRNCase (BCIdent V (get8 p (lit bvEight)) (lit 0xa)) (BCDiff V (get8 p (lit bvEight)) (lit 0xa))
+      (BRNRet V (lit bvZero) r n)
+      (BRNRet V (lit bvZero) r (lit bvZero)))
+      (BRNRet V (lit bvZero) r (lit bvZero))) =>
+    w (T stop p n)
+    (fun (yesw : BCIdent V (get64 p (lit bvZero)) (lit 0x6d72657420796220)) => fun (l : BRNCase (BCIdent V (get8 p (lit bvEight)) (lit 0xa)) (BCDiff V (get8 p (lit bvEight)) (lit 0xa))
+      (BRNRet V (lit bvZero) r n)
+      (BRNRet V (lit bvZero) r (lit bvZero))) =>
+    l (T stop p n)
+    (fun (yesl : BCIdent V (get8 p (lit bvEight)) (lit 0xa)) => fun (ret : BRNRet V (lit bvZero) r n) => ret (T stop p n) (fun (nz : BCDiff V n (lit bvZero)) (id : BCIdent V n r) => finish stop p n noh yess yesw yesl nz id small))
+    (fun (nol : BCDiff V (get8 p (lit bvEight)) (lit 0xa)) => brNZero V (lit bvZero) r (T stop p n)))
+    (fun (now : BCDiff V (get64 p (lit bvZero)) (lit 0x6d72657420796220)) => brNZero V (lit bvZero) r (T stop p n)))
+    (fun (nos : BCDiff V (get8 p (lit bvZero)) (lit 0x20)) => fun (f : BRNCase (BCIdent V n (lit 0xff)) (BCDiff V n (lit 0xff))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (BCIdent V (get8 p (lit bvZero)) (lit 0x5f)) (BCDiff V (get8 p (lit bvZero)) (lit 0x5f))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x30)) (BCNever (less (get8 p (lit bvZero)) (lit 0x30)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x39) (get8 p (lit bvZero))) (BCNever (less (lit 0x39) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x41)) (BCNever (less (get8 p (lit bvZero)) (lit 0x41)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x5a) (get8 p (lit bvZero))) (BCNever (less (lit 0x5a) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BRNCase (BCIdent V n (lit bvZero)) (BCDiff V n (lit bvZero))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))))) =>
+    f (T stop p n)
+    (fun (yesf : BCIdent V n (lit 0xff)) => brNZero V (lit bvZero) r (T stop p n))
+    (fun (nof : BCDiff V n (lit 0xff)) => fun (u : BRNCase (BCIdent V (get8 p (lit bvZero)) (lit 0x5f)) (BCDiff V (get8 p (lit bvZero)) (lit 0x5f))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x30)) (BCNever (less (get8 p (lit bvZero)) (lit 0x30)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x39) (get8 p (lit bvZero))) (BCNever (less (lit 0x39) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x41)) (BCNever (less (get8 p (lit bvZero)) (lit 0x41)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x5a) (get8 p (lit bvZero))) (BCNever (less (lit 0x5a) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BRNCase (BCIdent V n (lit bvZero)) (BCDiff V n (lit bvZero))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))))))) =>
+    u (T stop p n)
+    (fun (yesu : BCIdent V (get8 p (lit bvZero)) (lit 0x5f)) => fun (tail : BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))) =>
+      consume stop p n noh nof
+        (fun (P : Prop) (us : BCIdent V (get8 p (lit bvZero)) (lit 0x5f) -> P)
+          (dg : BCNever (less (get8 p (lit bvZero)) (lit 0x30)) -> BCNever (less (lit 0x39) (get8 p (lit bvZero))) -> BCDiff V n (lit bvZero) -> P)
+          (up : BCNever (less (get8 p (lit bvZero)) (lit 0x41)) -> BCNever (less (lit 0x5a) (get8 p (lit bvZero))) -> P)
+          (lo : BCNever (less (get8 p (lit bvZero)) (lit 0x61)) -> BCNever (less (lit 0x7a) (get8 p (lit bvZero))) -> P) => us yesu)
+        (tail (inc n small nof)))
+    (fun (nou : BCDiff V (get8 p (lit bvZero)) (lit 0x5f)) => fun (d1 : BRNCase (less (get8 p (lit bvZero)) (lit 0x30)) (BCNever (less (get8 p (lit bvZero)) (lit 0x30)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x39) (get8 p (lit bvZero))) (BCNever (less (lit 0x39) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x41)) (BCNever (less (get8 p (lit bvZero)) (lit 0x41)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x5a) (get8 p (lit bvZero))) (BCNever (less (lit 0x5a) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BRNCase (BCIdent V n (lit bvZero)) (BCDiff V n (lit bvZero))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))) =>
+    d1 (T stop p n)
+    (fun (yesd1 : less (get8 p (lit bvZero)) (lit 0x30)) => brNZero V (lit bvZero) r (T stop p n))
+    (fun (nod1 : BCNever (less (get8 p (lit bvZero)) (lit 0x30))) => fun (d2 : BRNCase (less (lit 0x39) (get8 p (lit bvZero))) (BCNever (less (lit 0x39) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x41)) (BCNever (less (get8 p (lit bvZero)) (lit 0x41)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x5a) (get8 p (lit bvZero))) (BCNever (less (lit 0x5a) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BRNCase (BCIdent V n (lit bvZero)) (BCDiff V n (lit bvZero))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))))) =>
+    d2 (T stop p n)
+    (fun (yesd2 : less (lit 0x39) (get8 p (lit bvZero))) => fun (b1 : BRNCase (less (get8 p (lit bvZero)) (lit 0x41)) (BCNever (less (get8 p (lit bvZero)) (lit 0x41)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x5a) (get8 p (lit bvZero))) (BCNever (less (lit 0x5a) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))))) =>
+    b1 (T stop p n)
+    (fun (yesb1 : less (get8 p (lit bvZero)) (lit 0x41)) => brNZero V (lit bvZero) r (T stop p n))
+    (fun (nob1 : BCNever (less (get8 p (lit bvZero)) (lit 0x41))) => fun (b2 : BRNCase (less (lit 0x5a) (get8 p (lit bvZero))) (BCNever (less (lit 0x5a) (get8 p (lit bvZero))))
+      (BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))) =>
+    b2 (T stop p n)
+    (fun (yesb2 : less (lit 0x5a) (get8 p (lit bvZero))) => fun (a1 : BRNCase (less (get8 p (lit bvZero)) (lit 0x61)) (BCNever (less (get8 p (lit bvZero)) (lit 0x61)))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))))) =>
+    a1 (T stop p n)
+    (fun (yesa1 : less (get8 p (lit bvZero)) (lit 0x61)) => brNZero V (lit bvZero) r (T stop p n))
+    (fun (noa1 : BCNever (less (get8 p (lit bvZero)) (lit 0x61))) => fun (a2 : BRNCase (less (lit 0x7a) (get8 p (lit bvZero))) (BCNever (less (lit 0x7a) (get8 p (lit bvZero))))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))) =>
+    a2 (T stop p n)
+    (fun (yesa2 : less (lit 0x7a) (get8 p (lit bvZero))) => brNZero V (lit bvZero) r (T stop p n))
+    (fun (noa2 : BCNever (less (lit 0x7a) (get8 p (lit bvZero)))) => fun (tail : BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))) =>
+      consume stop p n noh nof
+        (fun (P : Prop) (us : BCIdent V (get8 p (lit bvZero)) (lit 0x5f) -> P)
+          (dg : BCNever (less (get8 p (lit bvZero)) (lit 0x30)) -> BCNever (less (lit 0x39) (get8 p (lit bvZero))) -> BCDiff V n (lit bvZero) -> P)
+          (up : BCNever (less (get8 p (lit bvZero)) (lit 0x41)) -> BCNever (less (lit 0x5a) (get8 p (lit bvZero))) -> P)
+          (lo : BCNever (less (get8 p (lit bvZero)) (lit 0x61)) -> BCNever (less (lit 0x7a) (get8 p (lit bvZero))) -> P) => lo noa1 noa2)
+        (tail (inc n small nof)))))
+    (fun (nob2 : BCNever (less (lit 0x5a) (get8 p (lit bvZero)))) => fun (tail : BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))) =>
+      consume stop p n noh nof
+        (fun (P : Prop) (us : BCIdent V (get8 p (lit bvZero)) (lit 0x5f) -> P)
+          (dg : BCNever (less (get8 p (lit bvZero)) (lit 0x30)) -> BCNever (less (lit 0x39) (get8 p (lit bvZero))) -> BCDiff V n (lit bvZero) -> P)
+          (up : BCNever (less (get8 p (lit bvZero)) (lit 0x41)) -> BCNever (less (lit 0x5a) (get8 p (lit bvZero))) -> P)
+          (lo : BCNever (less (get8 p (lit bvZero)) (lit 0x61)) -> BCNever (less (lit 0x7a) (get8 p (lit bvZero))) -> P) => up nob1 nob2)
+        (tail (inc n small nof)))))
+    (fun (nod2 : BCNever (less (lit 0x39) (get8 p (lit bvZero)))) => fun (d3 : BRNCase (BCIdent V n (lit bvZero)) (BCDiff V n (lit bvZero))
+      (BRNRet V (lit bvZero) r (lit bvZero))
+      (BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne)))) =>
+    d3 (T stop p n)
+    (fun (yesd3 : BCIdent V n (lit bvZero)) => brNZero V (lit bvZero) r (T stop p n))
+    (fun (nod3 : BCDiff V n (lit bvZero)) => fun (tail : BCNever (less (lit 0xff) (plus n (lit bvOne))) -> T stop (plus p (lit bvOne)) (plus n (lit bvOne))) =>
+      consume stop p n noh nof
+        (fun (P : Prop) (us : BCIdent V (get8 p (lit bvZero)) (lit 0x5f) -> P)
+          (dg : BCNever (less (get8 p (lit bvZero)) (lit 0x30)) -> BCNever (less (lit 0x39) (get8 p (lit bvZero))) -> BCDiff V n (lit bvZero) -> P)
+          (up : BCNever (less (get8 p (lit bvZero)) (lit 0x41)) -> BCNever (less (lit 0x5a) (get8 p (lit bvZero))) -> P)
+          (lo : BCNever (less (get8 p (lit bvZero)) (lit 0x61)) -> BCNever (less (lit 0x7a) (get8 p (lit bvZero))) -> P) => dg nod1 nod2 nod3)
+        (tail (inc n small nof)))))))))) base
+
+# T folds pairs of equal bytes. The loop compares before decrementing,
+# so even length zero reads one pair. Split zero explicitly to discard it.
+def BRMatches : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (start n entry : V)
+    (split : forall (m : V) (P : Prop), (BCIdent V m (lit bvZero) -> P) -> (BCDiff V m (lit bvZero) -> P) -> P)
+    (T : V -> V -> V -> Prop)
+    (empty : forall (p m q : V), BCIdent V m (lit bvZero) -> T p m q)
+    (pair : forall (p m q : V), BCDiff V m (lit bvZero) ->
+      BCIdent V (get8 p (lit bvZero)) (get8 q (lit bvZero)) ->
+      T (plus p (lit bvOne)) (sat m (lit bvOne)) (plus q (lit bvOne)) -> T p m q)
+    (P : Prop)
+    (use : BCIdent V (get64 entry (lit bvEight)) n -> T start n (get64 entry (lit bvZero)) -> P),
+    BRNSameRun V lit less plus sat get8 get64 r start n entry -> P
+
+theorem brMatches : BRMatches :=
+  fun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat get8 get64 : V -> V -> V) (r : V)
+    (start n entry : V)
+    (split : forall (m : V) (P : Prop), (BCIdent V m (lit bvZero) -> P) -> (BCDiff V m (lit bvZero) -> P) -> P)
+    (T : V -> V -> V -> Prop)
+    (empty : forall (p m q : V), BCIdent V m (lit bvZero) -> T p m q)
+    (pair : forall (p m q : V), BCDiff V m (lit bvZero) ->
+      BCIdent V (get8 p (lit bvZero)) (get8 q (lit bvZero)) ->
+      T (plus p (lit bvOne)) (sat m (lit bvOne)) (plus q (lit bvOne)) -> T p m q)
+    (P : Prop)
+    (use : BCIdent V (get64 entry (lit bvEight)) n -> T start n (get64 entry (lit bvZero)) -> P) =>
+    fun (run : BRNSameRun V lit less plus sat get8 get64 r start n entry) =>
+    run T (fun (p m q : V) (h : BRNSameStep V lit less plus sat get8 get64 r T p m q) =>
+      h (T p m q)
+        (fun (same : BCIdent V (get8 p (lit bvZero)) (get8 q (lit bvZero)))
+          (rest : BRNEq V (sat m (lit bvOne)) (lit bvZero) (BRNRet V (lit bvZero) r (lit bvOne)) (T (plus p (lit bvOne)) (sat m (lit bvOne)) (plus q (lit bvOne)))) =>
+          split m (T p m q) (empty p m q)
+            (fun (nz : BCDiff V m (lit bvZero)) => pair p m q nz same
+              (rest (T (plus p (lit bvOne)) (sat m (lit bvOne)) (plus q (lit bvOne)))
+                (fun (done : BCIdent V (sat m (lit bvOne)) (lit bvZero)) (ret : BRNRet V (lit bvZero) r (lit bvOne)) =>
+                  empty (plus p (lit bvOne)) (sat m (lit bvOne)) (plus q (lit bvOne)) done)
+                (fun (more : BCDiff V (sat m (lit bvOne)) (lit bvZero)) (ih : T (plus p (lit bvOne)) (sat m (lit bvOne)) (plus q (lit bvOne))) => ih))))
+        (fun (bad : BCDiff V (get8 p (lit bvZero)) (get8 q (lit bvZero))) =>
+          brNZero V (lit bvZero) r (T p m q)))
+      P use (fun (bad : BCDiff V (get64 entry (lit bvEight)) n) => brNZero V (lit bvZero) r P)

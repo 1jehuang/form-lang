@@ -1,0 +1,80 @@
+import BindNumbers
+
+# Relational execution of the source reader. Each continuation sees
+# the state produced by the preceding call. A witness of execution
+# specifies both endpoints and the reply; no functional or total
+# behavior is assumed of any subordinate procedure.
+def BXCode (V S : Type1) : Type1 := S -> (S -> V -> Prop) -> Prop
+def BXRel (V S : Type1) : Type1 := S -> V -> S -> Prop
+
+def bxReturn (V S : Type1) (x : V) (s : S) (post : S -> V -> Prop) : Prop := post s x
+
+def bxUse (V S : Type1) (op : BXRel V S) (k : V -> BXCode V S)
+    (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (forall (v : V) (t : S), op s v t -> k v t post -> P) -> P
+
+def bxBranch (V S : Type1) (test : V -> V -> Prop) (x y : V) (a b : BXCode V S)
+    (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (test x y -> a s post -> P) -> (BCNever (test x y) -> b s post -> P) -> P
+
+def bxRead (V S : Type1) (get : S -> V -> V -> V) (a i : V) (k : V -> BXCode V S)
+    (s : S) : (S -> V -> Prop) -> Prop := k (get s a i) s
+
+def bxWrite (V S : Type1) (put : S -> V -> V -> V -> S) (a i x : V) (r : BXCode V S)
+    (s : S) : (S -> V -> Prop) -> Prop := r (put s a i x)
+
+def bxBlock (V S : Type1) (s : S) (post : S -> V -> Prop) : Prop := forall (P : Prop), P
+
+def bxOff (V S : Type1) (a i : V) (k : V -> BXCode V S) : BXCode V S := bxBlock V S
+
+def bxOffStore (V S : Type1) (a i x : V) (r : BXCode V S) : BXCode V S := bxBlock V S
+
+def bxPost (V S : Type1) (v : V) (t s : S) (x : V) : Prop :=
+  forall (P : Prop), (BCIdent S s t -> BCIdent V x v -> P) -> P
+
+def bxRun (V S : Type1) (body : BXCode V S) (s : S) (v : V) (t : S) : Prop :=
+  body s (bxPost V S v t)
+
+def bxOk (V S : Type1) (post : S -> V -> Prop) (s : S) (r : BXCode V S) : Prop := r s post
+
+def bxField (V S : Type1) (get : S -> V -> V -> V) (s : S) (a i v : V) : Prop :=
+  BCIdent V (get s a i) v
+
+theorem bxCases (V S : Type1) (post : S -> V -> Prop) (s : S) :
+    BCCase V (BXCode V S) (bxOk V S post s) (bxBranch V S (BCIdent V)) :=
+  fun (x y : V) (a b : BXCode V S) (Q : Prop)
+    (yes : BCIdent V x y -> a s post -> Q) (no : BCDiff V x y -> b s post -> Q)
+    (h : bxBranch V S (BCIdent V) x y a b s post) => h Q yes no
+
+theorem bxZero (V S : Type1) (v z : V) (t : S) (nz : BCDiff V v z) (s : S) :
+    BCNever (bxPost V S v t s z) :=
+  fun (P : Prop) (h : bxPost V S v t s z) => h P
+    (fun (e : BCIdent S s t) (f : BCIdent V z v) =>
+      nz P (f (fun (x : V) => BCIdent V x z) (fun (C : V -> Prop) (c : C z) => c)))
+
+theorem bxReads (V S : Type1) (post : S -> V -> Prop) (get : S -> V -> V -> V)
+    (s : S) (a i : V) : BCReply V (BXCode V S) (bxOk V S post s)
+      (bxRead V S get a i) (bxField V S get s a i) :=
+  fun (k : V -> BXCode V S) (Q : Prop)
+    (use : forall (x : V), bxField V S get s a i x -> k x s post -> Q) =>
+      use (get s a i) (fun (C : V -> Prop) (c : C (get s a i)) => c)
+
+theorem bxStores (V S : Type1) (post : S -> V -> Prop) (put : S -> V -> V -> V -> S)
+    (s : S) (a i x : V) (r : BXCode V S) :
+    bxWrite V S put a i x r s post -> r (put s a i x) post :=
+  fun (h : r (put s a i x) post) => h
+
+theorem bxOrder (V S : Type1) (post : S -> V -> Prop) (less : V -> V -> Prop)
+    (s : S) (a b : V) (x y : BXCode V S) (P : Prop)
+    (left : less a b -> x s post -> P) (right : BCNever (less a b) -> y s post -> P)
+    (h : bxBranch V S less a b x y s post) : P := h P left right
+
+theorem bxStep (V S : Type1) (post : S -> V -> Prop) (op : BXRel V S)
+    (s : S) (k : V -> BXCode V S) (Q : Prop)
+    (use : forall (t : S) (v : V), op s v t -> k v t post -> Q)
+    (h : bxUse V S op k s post) : Q := h Q (fun (v : V) (t : S) => use t v)
+
+theorem bxTrace (V S : Type1) (post : S -> V -> Prop) (op : BXRel V S)
+    (s : S) (k : V -> BXCode V S) (Q : Prop)
+    (use : forall (v : V) (t : S), op s v t -> k v t post -> Q)
+    (h : bxUse V S op k s post) : Q := h Q use

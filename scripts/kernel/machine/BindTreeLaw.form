@@ -1,0 +1,131 @@
+import BindNumbers
+import BindPass
+import BindLiteralFlow
+
+def BQTreeCall (V R : Type1) : Type1 := V -> V -> V -> V -> (V -> R) -> R
+
+# Each nested return resumes its own caller.
+def BQTreeStep (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (sub : BQTreeCall V R) (x m h i : V) (k : V -> R) : R :=
+  Plan_bqlTree V R lit k eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node sub x m h i
+
+# A failed intermediate call can still resume with zero.
+def BQTreeResult (V : Type1) (z : V) (T : V -> Prop) (v : V) : Prop :=
+  BCDiff V v z -> T v
+
+def BQTreeInv (V R : Type1) (ok : R -> Prop) (z : V)
+    (T : V -> V -> V -> V -> V -> Prop) (run : BQTreeCall V R) : Prop :=
+  forall (x m h i : V), BCReply V R ok (run x m h i) (BQTreeResult V z (T x m h i))
+
+
+def BQTree : Prop := forall (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (N : V -> V -> V -> V -> Prop)
+    (reply : forall (a b c : V), BCReply V R ok (node a b c) (N a b c))
+    (T : V -> V -> V -> V -> V -> Prop)
+    (clear : forall (x m h i v : V), BCIdent V x (lit bvZero) ->
+      N (lit bvOne) (lit bvOne) (lit bvZero) v -> BCDiff V v (lit bvZero) -> T x m h i v)
+    (setbit : forall (x m h i v : V), BCDiff V x (lit bvZero) -> BCIdent V x m ->
+      N (lit bvOne) (lit bvTwo) (lit bvZero) v -> BCDiff V v (lit bvZero) -> T x m h i v)
+    (branch : forall (x m h i sel lo left hi v : V),
+      BCDiff V x (lit bvZero) -> BCDiff V x m ->
+      N (lit bvOne) i (lit bvZero) sel -> BCDiff V sel (lit bvZero) ->
+      T (band x (shr m h)) (shr m h) (shr h (lit bvOne)) (sat i (lit bvOne)) lo -> BCDiff V lo (lit bvZero) ->
+      N (lit bvSix) sel lo left -> BCDiff V left (lit bvZero) ->
+      T (shr x h) (shr m h) (shr h (lit bvOne)) (sat i (lit bvOne)) hi -> BCDiff V hi (lit bvZero) ->
+      N (lit bvSix) left hi v -> BCDiff V v (lit bvZero) -> T x m h i v)
+    (empty run : BQTreeCall V R)
+    (blocked : forall (x m h i : V) (k : V -> R), BCNever (ok (empty x m h i k)))
+    (finite : forall (I : BQTreeCall V R -> Prop), I empty ->
+      (forall (sub : BQTreeCall V R), I sub -> I (BQTreeStep V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node sub)) -> I run)
+    (x0 m0 h0 i0 : V) (ret : V -> R) (P0 : Prop)
+    (accept : forall (v : V), BCDiff V v (lit bvZero) -> T x0 m0 h0 i0 v -> ok (ret v) -> P0)
+    (reject : forall (v : V), BCIdent V v (lit bvZero) -> BCNever (ok (ret v))),
+  ok (run x0 m0 h0 i0 ret) -> P0
+
+theorem bqTree : BQTree :=
+  fun (V R : Type1) (lit : W64 -> V)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (node : V -> V -> V -> (V -> R) -> R)
+    (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (N : V -> V -> V -> V -> Prop)
+    (reply : forall (a b c : V), BCReply V R ok (node a b c) (N a b c))
+    (T : V -> V -> V -> V -> V -> Prop)
+    (clear : forall (x m h i v : V), BCIdent V x (lit bvZero) ->
+      N (lit bvOne) (lit bvOne) (lit bvZero) v -> BCDiff V v (lit bvZero) -> T x m h i v)
+    (setbit : forall (x m h i v : V), BCDiff V x (lit bvZero) -> BCIdent V x m ->
+      N (lit bvOne) (lit bvTwo) (lit bvZero) v -> BCDiff V v (lit bvZero) -> T x m h i v)
+    (branch : forall (x m h i sel lo left hi v : V),
+      BCDiff V x (lit bvZero) -> BCDiff V x m ->
+      N (lit bvOne) i (lit bvZero) sel -> BCDiff V sel (lit bvZero) ->
+      T (band x (shr m h)) (shr m h) (shr h (lit bvOne)) (sat i (lit bvOne)) lo -> BCDiff V lo (lit bvZero) ->
+      N (lit bvSix) sel lo left -> BCDiff V left (lit bvZero) ->
+      T (shr x h) (shr m h) (shr h (lit bvOne)) (sat i (lit bvOne)) hi -> BCDiff V hi (lit bvZero) ->
+      N (lit bvSix) left hi v -> BCDiff V v (lit bvZero) -> T x m h i v)
+    (empty run : BQTreeCall V R)
+    (blocked : forall (x m h i : V) (k : V -> R), BCNever (ok (empty x m h i k)))
+    (finite : forall (I : BQTreeCall V R -> Prop), I empty ->
+      (forall (sub : BQTreeCall V R), I sub -> I (BQTreeStep V R lit eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 node sub)) -> I run)
+    (x0 m0 h0 i0 : V) (ret : V -> R) (P0 : Prop)
+    (accept : forall (v : V), BCDiff V v (lit bvZero) -> T x0 m0 h0 i0 v -> ok (ret v) -> P0)
+    (reject : forall (v : V), BCIdent V v (lit bvZero) -> BCNever (ok (ret v))) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let app := lit bvSix;
+    let inv := BQTreeInv V R ok z T;
+    let done := finite inv
+      (fun (x m h i : V) (k : V -> R) (P : Prop)
+        (use : forall (v : V), BQTreeResult V z (T x m h i) v -> ok (k v) -> P) => blocked x m h i k P)
+      (fun (sub : BQTreeCall V R) (ih : inv sub) (x m h i : V) (k : V -> R) (P : Prop)
+        (use : forall (v : V), BQTreeResult V z (T x m h i) v -> ok (k v) -> P) =>
+        let goal := T x m h i;
+        let finish := fun (v : V) (t : BCDiff V v z -> goal v) => use v t;
+        let fail := use z (fun (d : BCDiff V z z) =>
+          d (goal z) (fun (S : V -> Prop) (u : S z) => u));
+        let mask := shr m h;
+        let half := shr h one;
+        let index := sat i one;
+        let low := band x mask;
+        let high := shr x h;
+        let last := fun (left hi : V) => node app left hi k;
+        let right := fun (left : V) => sub high mask half index (fun (hi : V) => eq hi z (k z) (last left hi));
+        let pair := fun (sel lo : V) => node app sel lo (fun (left : V) => eq left z (k z) (right left));
+        let first := fun (sel : V) => sub low mask half index (fun (lo : V) => eq lo z (k z) (pair sel lo));
+        let split := node one i z (fun (sel : V) => eq sel z (k z) (first sel));
+        let guard := fun (v : V) (r : R) => cases v z (k z) r P (fun (e : BCIdent V v z) => fail);
+        cases x z (node one one z k) (eq x m (node one (lit bvTwo) z k) split) P
+          (fun (e : BCIdent V x z) => reply one one z k P
+            (fun (v : V) (n : N one one z v) => finish v (clear x m h i v e n)))
+          (fun (nz : BCDiff V x z) => cases x m (node one (lit bvTwo) z k) split P
+            (fun (e : BCIdent V x m) => reply one (lit bvTwo) z k P
+              (fun (v : V) (n : N one (lit bvTwo) z v) => finish v (setbit x m h i v nz e n)))
+            (fun (nm : BCDiff V x m) => reply one i z (fun (sel : V) => eq sel z (k z) (first sel)) P
+              (fun (sel : V) (ns : N one i z sel) => guard sel (first sel) (fun (ds : BCDiff V sel z) =>
+                ih low mask half index (fun (lo : V) => eq lo z (k z) (pair sel lo)) P
+                (fun (lo : V) (rl : BQTreeResult V z (T low mask half index) lo) =>
+                  guard lo (pair sel lo) (fun (dl : BCDiff V lo z) (okl : ok (pair sel lo)) =>
+                    let tl := rl dl;
+                      reply app sel lo (fun (left : V) => eq left z (k z) (right left)) P
+                      (fun (left : V) (na : N app sel lo left) => guard left (right left) (fun (da : BCDiff V left z) =>
+                        ih high mask half index (fun (hi : V) => eq hi z (k z) (last left hi)) P
+                        (fun (hi : V) (rh : BQTreeResult V z (T high mask half index) hi) =>
+                          guard hi (last left hi) (fun (dh : BCDiff V hi z) (okh : ok (last left hi)) =>
+                            let th := rh dh;
+                              reply app left hi k P (fun (v : V) (n : N app left hi v) =>
+                                finish v (branch x m h i sel lo left hi v nz nm ns ds tl dl na da th dh n)) okh)))) okl)))))));
+    done x0 m0 h0 i0 ret P0 (fun (v : V) (r : BQTreeResult V z (T x0 m0 h0 i0) v) (a : ok (ret v)) =>
+      let d := fun (Q : Prop) (e : BCIdent V v z) => reject v e Q a;
+      accept v d (r d) a)
