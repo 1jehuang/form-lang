@@ -1,0 +1,142 @@
+# Port of FormLang/Stage2/Resource.lean Layout / layout: every parsed text of
+# at most maxText = 2^17 bytes fits the production layout (TXT = 2^19,
+# IN = 2^20, OUT = 2^21, memoryEnd = 2^24, scaling base 2^30, words 2^64).
+# Same seven fields as Lean. Arithmetic: the constants are 2^17 multiples
+# (s1_pow2_add) and linear facts close by ac_eq (s1_le_ac); nothing unfolds
+# a large power. Instance: s1_ex_layout_arith at P = 1. No axioms.
+import S1ResCur
+import FrontResource
+import X64Word
+
+def s1E17 : Nat := add w16 one
+def s1MaxText : Nat := pow2 s1E17
+def s1TXT : Nat := pow2 (add s1E17 two)
+def s1IN : Nat := pow2 (add s1E17 three)
+def s1OUT : Nat := pow2 (add s1E17 four)
+def s1ME : Nat := pow2 (add s1E17 seven)
+def s1Scale : Nat := pow2 (add s1E17 (add w8 five))
+
+theorem s1_pow2_add (i : Nat) : forall (k : Nat), Eq Nat (pow2 (add i k)) (mul (pow2 i) (pow2 k)) :=
+  natInd (fun (k : Nat) => Eq Nat (pow2 (add i k)) (mul (pow2 i) (pow2 k))) (@eq_symm Nat (add zero (pow2 i)) (pow2 i) (zero_add (pow2 i)))
+    (fun (k : Nat) (ih : Eq Nat (pow2 (add i k)) (mul (pow2 i) (pow2 k))) =>
+      @eq_trans Nat (twice (pow2 (add i k))) (twice (mul (pow2 i) (pow2 k))) (mul (pow2 i) (twice (pow2 k)))
+        (@eq_congr Nat Nat (pow2 (add i k)) (mul (pow2 i) (pow2 k)) twice ih)
+        (@eq_symm Nat (mul (pow2 i) (add (pow2 k) (pow2 k))) (add (mul (pow2 i) (pow2 k)) (mul (pow2 i) (pow2 k))) (mul_add_r (pow2 i) (pow2 k) (pow2 k))))
+
+def s1AEm : Nat -> AE := natRec (fun (k : Nat) => AE) ae0 (fun (k : Nat) (r : AE) => apl r (aat zero))
+theorem s1_le_ac (env : NL) (e1 e2 er : AE) (h : Holds (cntEq env (cnt (apl e1 er)) (cnt e2))) : Le (den env e1) (den env e2) :=
+  @eq_subst Nat (den env (apl e1 er)) (den env e2) (fun (z : Nat) => Le (den env e1) z) (ac_eq env (apl e1 er) e2 h) (le_add_r (den env e1) (den env er))
+theorem s1_q4_mul (n : Nat) : Eq Nat (s1Q4 n) (mul four n) :=
+  @eq_trans Nat (s1Q4 n) (mul n four) (mul four n)
+    (ac_eq (lcons n lnil) (apl (apl (aat zero) (aat zero)) (apl (aat zero) (aat zero))) (s1AEm four) decide) (mul_comm n four)
+theorem s1_mul_le (k a b : Nat) (h : Le a b) : Le (mul k a) (mul b k) :=
+  @eq_subst Nat (mul a k) (mul k a) (fun (z : Nat) => Le z (mul b k)) (mul_comm a k) (mul_le_mul_r k a b h)
+
+# Layout (Lean), for constants T I O M of the text, input, output and memory end.
+def s1CopyBase : Nat -> Nat -> Stmt -> Nat := fun (I O : Nat) (s : Stmt) => add (add (add I (fsLen (fsSer s))) O) (mul four (ilen (compile s)))
+def s1StackBase : Nat -> Nat -> Stmt -> Nat := fun (I O : Nat) (s : Stmt) => add (s1CopyBase I O s) (fsLen (fsSer s))
+def s1StackEnd : Nat -> Nat -> Stmt -> Nat := fun (I O : Nat) (s : Stmt) => add (s1StackBase I O s) (mul three (s1Sz s))
+def S1Lay6 : Nat -> Nat -> Nat -> Nat -> NList -> Stmt -> Prop := fun (T I O M : Nat) (cs : NList) (s : Stmt) =>
+  And (Lt (add T (fsLen cs)) I) (And (Lt (add I (fsLen (fsSer s))) (natSub O one))
+  (And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add O (fsLen (kaAsm (compile s)))) (s1CopyBase I O s))
+  (And (Eq Nat (add (s1CopyBase I O s) (fsLen (fsSer s))) (s1StackBase I O s)) (Le (s1StackEnd I O s) M)))))
+def S1Layout : NList -> Stmt -> Prop := fun (cs : NList) (s : Stmt) =>
+  And (S1Lay6 s1TXT s1IN s1OUT s1ME cs s) (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word)
+
+def s1MP : Nat -> Nat -> Nat := fun (P k : Nat) => mul P (pow2 k)
+def s1Ev : Nat -> NL := fun (P : Nat) => lcons P lnil
+theorem s1_asm_len (s : Stmt) : Eq Nat (fsLen (kaAsm (compile s))) (mul four (ilen (compile s))) :=
+  @eq_trans Nat (fsLen (kaAsm (compile s))) (s1Q4 (ilen (compile s))) (mul four (ilen (compile s)))
+    (@eq_trans Nat (fsLen (kaAsm (compile s))) (fsRep4 (ilen (compile s))) (s1Q4 (ilen (compile s))) (fs_len_asm (compile s)) (s1_rep4 (ilen (compile s)))) (s1_q4_mul (ilen (compile s)))
+
+# The six linear fields at T = 4P, I = 8P, O = 16P, M = 128P for any P >= 1.
+theorem s1_lay6 (P : Nat) (cs : NList) (s : Stmt) (hP : Le one P) (hn : Le (fsLen cs) P) (hb : FrsPB s cs) :
+    S1Lay6 (s1MP P two) (s1MP P three) (s1MP P four) (s1MP P seven) cs s :=
+  hb (S1Lay6 (s1MP P two) (s1MP P three) (s1MP P four) (s1MP P seven) cs s)
+  (fun (ha : Le (frsSz s) (fsLen cs)) (bc : And (Le (ilen (compile s)) (fsLen cs)) (Le (fsLen (fsSer s)) (mul five (fsLen cs)))) =>
+  bc (S1Lay6 (s1MP P two) (s1MP P three) (s1MP P four) (s1MP P seven) cs s)
+  (fun (hc : Le (ilen (compile s)) (fsLen cs)) (hL0 : Le (fsLen (fsSer s)) (mul five (fsLen cs))) =>
+  (fun (hL : Le (fsLen (fsSer s)) (mul P five)) (h2 : Le two (add P P)) =>
+  @and_intro (Lt (add (s1MP P two) (fsLen cs)) (s1MP P three)) (And (Lt (add (s1MP P three) (fsLen (fsSer s))) (natSub (s1MP P four) one))
+    (And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1CopyBase (s1MP P three) (s1MP P four) s))
+    (And (Eq Nat (add (s1CopyBase (s1MP P three) (s1MP P four) s) (fsLen (fsSer s))) (s1StackBase (s1MP P three) (s1MP P four) s)) (Le (s1StackEnd (s1MP P three) (s1MP P four) s) (s1MP P seven))))))
+    (le_trans (add (s1MP P two) (succ (fsLen cs))) (add (s1MP P two) (add P P)) (s1MP P three)
+      (add_le_add_l (succ (fsLen cs)) (add P P) (s1MP P two) (add_le_add (fsLen cs) P one P hn hP))
+      (s1_le_ac (s1Ev P) (apl (s1AEm (pow2 two)) (apl (aat zero) (aat zero))) (s1AEm (pow2 three)) (s1AEm two) decide))
+  (@and_intro (Lt (add (s1MP P three) (fsLen (fsSer s))) (natSub (s1MP P four) one))
+    (And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1CopyBase (s1MP P three) (s1MP P four) s))
+    (And (Eq Nat (add (s1CopyBase (s1MP P three) (s1MP P four) s) (fsLen (fsSer s))) (s1StackBase (s1MP P three) (s1MP P four) s)) (Le (s1StackEnd (s1MP P three) (s1MP P four) s) (s1MP P seven)))))
+    (s1_le_pred (succ (add (s1MP P three) (fsLen (fsSer s)))) (s1MP P four)
+      (le_trans (add (add (s1MP P three) (fsLen (fsSer s))) two) (add (add (s1MP P three) (mul P five)) (add P P)) (s1MP P four)
+        (add_le_add (add (s1MP P three) (fsLen (fsSer s))) (add (s1MP P three) (mul P five)) two (add P P)
+          (add_le_add_l (fsLen (fsSer s)) (mul P five) (s1MP P three) hL) h2)
+        (s1_le_ac (s1Ev P) (apl (apl (s1AEm (pow2 three)) (s1AEm five)) (apl (aat zero) (aat zero))) (s1AEm (pow2 four)) (aat zero) decide)))
+  (@and_intro (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs)))
+    (And (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1CopyBase (s1MP P three) (s1MP P four) s))
+    (And (Eq Nat (add (s1CopyBase (s1MP P three) (s1MP P four) s) (fsLen (fsSer s))) (s1StackBase (s1MP P three) (s1MP P four) s)) (Le (s1StackEnd (s1MP P three) (s1MP P four) s) (s1MP P seven))))
+    (@eq_subst Nat (mul four (ilen (compile s))) (fsLen (kaAsm (compile s))) (fun (z : Nat) => Le z (mul four (fsLen cs)))
+      (@eq_symm Nat (fsLen (kaAsm (compile s))) (mul four (ilen (compile s))) (s1_asm_len s))
+      (@eq_subst Nat (mul (fsLen cs) four) (mul four (fsLen cs)) (fun (z : Nat) => Le (mul four (ilen (compile s))) z) (mul_comm (fsLen cs) four)
+        (s1_mul_le four (ilen (compile s)) (fsLen cs) hc)))
+  (@and_intro (Le (add (s1MP P four) (fsLen (kaAsm (compile s)))) (s1CopyBase (s1MP P three) (s1MP P four) s))
+    (And (Eq Nat (add (s1CopyBase (s1MP P three) (s1MP P four) s) (fsLen (fsSer s))) (s1StackBase (s1MP P three) (s1MP P four) s)) (Le (s1StackEnd (s1MP P three) (s1MP P four) s) (s1MP P seven)))
+    (@eq_subst Nat (mul four (ilen (compile s))) (fsLen (kaAsm (compile s))) (fun (z : Nat) => Le (add (s1MP P four) z) (s1CopyBase (s1MP P three) (s1MP P four) s))
+      (@eq_symm Nat (fsLen (kaAsm (compile s))) (mul four (ilen (compile s))) (s1_asm_len s))
+      (add_le_add_r (s1MP P four) (add (add (s1MP P three) (fsLen (fsSer s))) (s1MP P four)) (le_add_l (add (s1MP P three) (fsLen (fsSer s))) (s1MP P four)) (mul four (ilen (compile s)))))
+  (@and_intro (Eq Nat (add (s1CopyBase (s1MP P three) (s1MP P four) s) (fsLen (fsSer s))) (s1StackBase (s1MP P three) (s1MP P four) s)) (Le (s1StackEnd (s1MP P three) (s1MP P four) s) (s1MP P seven))
+    (eq_refl (s1StackBase (s1MP P three) (s1MP P four) s))
+    (le_trans (s1StackEnd (s1MP P three) (s1MP P four) s)
+      (add (add (add (add (add (s1MP P three) (mul P five)) (s1MP P four)) (mul P four)) (mul P five)) (mul P three)) (s1MP P seven)
+      (add_le_add (s1StackBase (s1MP P three) (s1MP P four) s) (add (add (add (add (s1MP P three) (mul P five)) (s1MP P four)) (mul P four)) (mul P five))
+          (mul three (s1Sz s)) (mul P three)
+        (add_le_add (s1CopyBase (s1MP P three) (s1MP P four) s) (add (add (add (s1MP P three) (mul P five)) (s1MP P four)) (mul P four)) (fsLen (fsSer s)) (mul P five)
+          (add_le_add (add (add (s1MP P three) (fsLen (fsSer s))) (s1MP P four)) (add (add (s1MP P three) (mul P five)) (s1MP P four)) (mul four (ilen (compile s))) (mul P four)
+            (add_le_add_r (add (s1MP P three) (fsLen (fsSer s))) (add (s1MP P three) (mul P five)) (add_le_add_l (fsLen (fsSer s)) (mul P five) (s1MP P three) hL) (s1MP P four))
+            (s1_mul_le four (ilen (compile s)) P (le_trans (ilen (compile s)) (fsLen cs) P hc hn)))
+          hL)
+        (s1_mul_le three (s1Sz s) P (le_trans (s1Sz s) (fsLen cs) P ha hn)))
+      (s1_le_ac (s1Ev P) (apl (apl (apl (apl (apl (s1AEm (pow2 three)) (s1AEm five)) (s1AEm (pow2 four))) (s1AEm four)) (s1AEm five)) (s1AEm three))
+        (s1AEm (pow2 seven)) (s1AEm (add (add w64 w16) seven)) decide)))))))
+  (le_trans (fsLen (fsSer s)) (mul (fsLen cs) five) (mul P five)
+    (@eq_subst Nat (mul five (fsLen cs)) (mul (fsLen cs) five) (fun (z : Nat) => Le (fsLen (fsSer s)) z) (mul_comm five (fsLen cs)) hL0)
+    (mul_le_mul_r five (fsLen cs) P hn))
+  (add_le_add one P one P hP hP)))
+
+def s1Q : Nat := pow2 s1E17
+theorem s1_pk (k : Nat) : Eq Nat (s1MP s1Q k) (pow2 (add s1E17 k)) := @eq_symm Nat (pow2 (add s1E17 k)) (s1MP s1Q k) (s1_pow2_add s1E17 k)
+theorem s1_one_le_pow2 (k : Nat) : Le one (pow2 k) := s1_pow2_mono zero k (le_zero k)
+theorem s1_lay6_lean (cs : NList) (s : Stmt) (hn : Le (fsLen cs) s1MaxText) (hb : FrsPB s cs) : S1Lay6 s1TXT s1IN s1OUT s1ME cs s :=
+  @eq_subst Nat (s1MP s1Q seven) s1ME (fun (z : Nat) => S1Lay6 s1TXT s1IN s1OUT z cs s) (s1_pk seven)
+  (@eq_subst Nat (s1MP s1Q four) s1OUT (fun (z : Nat) => S1Lay6 s1TXT s1IN z (s1MP s1Q seven) cs s) (s1_pk four)
+  (@eq_subst Nat (s1MP s1Q three) s1IN (fun (z : Nat) => S1Lay6 s1TXT z (s1MP s1Q four) (s1MP s1Q seven) cs s) (s1_pk three)
+  (@eq_subst Nat (s1MP s1Q two) s1TXT (fun (z : Nat) => S1Lay6 z (s1MP s1Q three) (s1MP s1Q four) (s1MP s1Q seven) cs s) (s1_pk two)
+    (s1_lay6 s1Q cs s (s1_one_le_pow2 s1E17) hn hb))))
+# 8 * stackEnd <= 2^27 and 2^27 < 2^30, so scale + 8 * stackEnd < 2^31 <= 2^64.
+theorem s1_scale_fits (X : Nat) (h : Le X s1ME) : Lt (add s1Scale (mul eight X)) s1Word :=
+  le_trans (succ (add s1Scale (mul eight X))) (twice s1Scale) s1Word
+    (add_le_add_l (succ (mul eight X)) s1Scale s1Scale
+      (le_trans (succ (mul eight X)) (twice (pow2 (add (add s1E17 seven) three))) s1Scale
+        (add_le_add (mul eight X) (pow2 (add (add s1E17 seven) three)) one (pow2 (add (add s1E17 seven) three))
+          (@eq_subst Nat (mul s1ME (pow2 three)) (pow2 (add (add s1E17 seven) three)) (fun (z : Nat) => Le (mul eight X) z)
+            (@eq_symm Nat (pow2 (add (add s1E17 seven) three)) (mul s1ME (pow2 three)) (s1_pow2_add (add s1E17 seven) three))
+            (s1_mul_le eight X s1ME h))
+          (s1_one_le_pow2 (add (add s1E17 seven) three)))
+        (s1_pow2_mono (succ (add (add s1E17 seven) three)) (add s1E17 (add w8 five)) decide)))
+    (s1_pow2_mono (succ (add s1E17 (add w8 five))) w64 decide)
+theorem s1_layout (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hn : Le (fsLen cs) s1MaxText) : S1Layout cs s :=
+  (fun (l6 : S1Lay6 s1TXT s1IN s1OUT s1ME cs s) =>
+    @and_intro (S1Lay6 s1TXT s1IN s1OUT s1ME cs s) (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word) l6
+      (l6 (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word)
+        (fun (a : Lt (add s1TXT (fsLen cs)) s1IN) (r : And (Lt (add s1IN (fsLen (fsSer s))) (natSub s1OUT one))
+          (And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s))
+          (And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME))))) =>
+        r (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word) (fun (b : Lt (add s1IN (fsLen (fsSer s))) (natSub s1OUT one)) (r2 : And (Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (And (Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s))
+          (And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME)))) =>
+        r2 (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word) (fun (c : Le (fsLen (kaAsm (compile s))) (mul four (fsLen cs))) (r3 : And (Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s))
+          (And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME))) =>
+        r3 (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word) (fun (d : Le (add s1OUT (fsLen (kaAsm (compile s)))) (s1CopyBase s1IN s1OUT s)) (r4 : And (Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (Le (s1StackEnd s1IN s1OUT s) s1ME)) =>
+        r4 (Lt (add s1Scale (mul eight (s1StackEnd s1IN s1OUT s))) s1Word) (fun (e : Eq Nat (add (s1CopyBase s1IN s1OUT s) (fsLen (fsSer s))) (s1StackBase s1IN s1OUT s)) (f : Le (s1StackEnd s1IN s1OUT s) s1ME) =>
+          s1_scale_fits (s1StackEnd s1IN s1OUT s) f)))))))
+  (s1_lay6_lean cs s hn (frs_parse_bounds cs s hp))
+# Instance: the linear layout at P = 1 for the parsed one-byte-budget program.
+theorem s1_ex_layout_arith : Le (add (add (add (add (add (s1MP one three) (mul one five)) (s1MP one four)) (mul one four)) (mul one five)) (mul one three)) (s1MP one seven) := decide
