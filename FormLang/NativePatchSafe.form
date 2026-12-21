@@ -1,0 +1,39 @@
+# Port of the safety half of FormLang/Stage2/NativePatchProof.lean onto the
+# FrontSafeLink dynamic-safety predicate fslOK / FslRun (the Form port of
+# SafeLink): start_safe, scatter_safe, accept_safe, patch_ok, patch_safe.
+# Lean's OK/lrun are fslOK/fmRun, Run is FslRun, 0x1200 is fslLo and
+# Resource.memoryEnd is fslEnd. Powers 2^31, 2^64 are never evaluated.
+import NativePatchDef
+import NativeBasicSafe
+
+def npsPick : forall (b : Bit) (P Q : Prop), P -> Q -> pick Prop b P Q :=
+  fun (b : Bit) (P Q : Prop) => bitInd (fun (c : Bit) => P -> Q -> pick Prop c P Q) (fun (p : P) (q : Q) => p) (fun (p : P) (q : Q) => q) b
+theorem nps_pick_le (A B : MSt) (r K : Nat) (ha : Le (sregs A r) K) (hb : Le (sregs B r) K) : forall (b : Bit), Le (sregs (pick MSt b A B) r) K :=
+  bitInd (fun (b : Bit) => Le (sregs (pick MSt b A B) r) K) ha hb
+theorem nps_pick_eq (A B : MSt) (r K : Nat) (ha : Eq Nat (sregs A r) K) (hb : Eq Nat (sregs B r) K) : forall (b : Bit), Eq Nat (sregs (pick MSt b A B) r) K :=
+  bitInd (fun (b : Bit) => Eq Nat (sregs (pick MSt b A B) r) K) ha hb
+
+# ---------------------------------------------------------------------------
+# One scatter step.
+def npsB : Nat -> Nat -> Stmt -> Stmt := fun (v p : Nat) (c : Stmt) =>
+  sseq (sseq (sseq c (sbasic (li fmNine v))) (sbasic (isub eight fmNine nSixteen))) (sifz eight (sseq (sseq (sbasic (isub nSixteen nSixteen fmNine)) (sbasic (li fmNine p))) (sbasic (iadd seven seven fmNine))) sskip)
+def npsY : Nat -> MSt -> MSt := fun (v : Nat) (x : MSt) => execB (isub eight fmNine nSixteen) (execB (li fmNine v) x)
+def npsP : Bit -> Nat -> Nat -> Nat := fun (j : Bit) (w m : Nat) => pow2 (nbPosition j (natSub (natSub w one) m))
+def npsV : Nat -> Nat -> Nat := fun (w m : Nat) => pow2 (natSub (natSub w one) m)
+theorem nps_b_ok (W E v p : Nat) (c : Stmt) (u : MSt) (okc : fslOKg W E c u)
+    (room : Lt (add (sregs (fmRun c u) seven) p) W) : fslOKg W E (npsB v p c) u :=
+  @and_intro (And (And (fslOKg W E c u) Truth) Truth) (pick Prop (isZero (sregs (npsY v (fmRun c u)) eight)) (And (And Truth Truth) (Lt (add (sregs (fmRun c u) seven) p) W)) Truth)
+    (@and_intro (And (fslOKg W E c u) Truth) Truth (@and_intro (fslOKg W E c u) Truth okc fslTrue) fslTrue)
+    (npsPick (isZero (sregs (npsY v (fmRun c u)) eight)) (And (And Truth Truth) (Lt (add (sregs (fmRun c u) seven) p) W)) Truth
+      (@and_intro (And Truth Truth) (Lt (add (sregs (fmRun c u) seven) p) W) (@and_intro Truth Truth fslTrue fslTrue) room) fslTrue)
+theorem nps_body_ok (j : Bit) (w m : Nat) (c : Stmt) (u : MSt) (okc : fslOK c u)
+    (room : Lt (add (sregs (fmRun c u) seven) (npsP j w m)) fslW) : fslOK (npBody j w m c) u :=
+  nps_b_ok fslW fslEnd (npsV w m) (npsP j w m) c u okc room
+theorem nps_body_r7 (j : Bit) (w m : Nat) (c : Stmt) (u : MSt) : Le (sregs (fmRun (npBody j w m c) u) seven) (add (sregs (fmRun c u) seven) (npsP j w m)) :=
+  nps_pick_le (fmRun (npBlk j w m) (npsY (npsV w m) (fmRun c u))) (npsY (npsV w m) (fmRun c u)) seven (add (sregs (fmRun c u) seven) (npsP j w m))
+    (le_refl (add (sregs (fmRun c u) seven) (npsP j w m))) (le_add_r (sregs (fmRun c u) seven) (npsP j w m))
+    (isZero (sregs (npsY (npsV w m) (fmRun c u)) eight))
+theorem nps_body_r14 (j : Bit) (w m : Nat) (c : Stmt) (u : MSt) : Eq Nat (sregs (fmRun (npBody j w m c) u) nb14) (sregs (fmRun c u) nb14) :=
+  nps_pick_eq (fmRun (npBlk j w m) (npsY (npsV w m) (fmRun c u))) (npsY (npsV w m) (fmRun c u)) nb14 (sregs (fmRun c u) nb14)
+    (eq_refl (sregs (fmRun c u) nb14)) (eq_refl (sregs (fmRun c u) nb14))
+    (isZero (sregs (npsY (npsV w m) (fmRun c u)) eight))
