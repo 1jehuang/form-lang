@@ -1,0 +1,170 @@
+import X64Proof
+
+# Generic ISA-to-x86 run simulation over an abstract state invariant I.
+# Port scaffolding for X64GuestLow.lean `one`/`follow`: X64Proof.sim fixes the
+# invariant to Rel, the guest needs the shifted invariant (GbSh then Rel). The
+# proof below is X64Proof.sim with Rel abstracted to I. The two invariant
+# obligations are a basic-block step (HB) and a branch test (HZ). PROVED, no
+# axioms.
+def GsHB : IL -> Nat -> N -> Nat -> (Nat -> Prop) -> (ISt -> XSt -> Prop) -> Prop :=
+  fun (C : IL) (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (I : ISt -> XSt -> Prop) =>
+    forall (k : Nat) (bb : Basic) (s : ISt) (t : XSt) (b : XL), Eq OII (ilget C k) (oiisome (ibas bb)) -> Eq XLR (lowerB bb) (xlrok b) ->
+      SafeB wb kb gp F bb s -> I s t -> And (AllSeq b) (I (iexecB bb s) (execL b t))
+def GsHZ : IL -> (ISt -> XSt -> Prop) -> Prop := fun (C : IL) (I : ISt -> XSt -> Prop) =>
+  forall (k r : Nat) (d : Int) (q : N) (s : ISt) (t : XSt), Eq OII (ilget C k) (oiisome (ibz r d)) -> HQ r q -> I s t ->
+    And (I s (tst t q)) (Eq Bit (neq (xr t q) nz) (neq (iregs s r) nz))
+def GsOut : (ISt -> XSt -> Prop) -> IL -> XL -> Int -> ISt -> Nat -> Nat -> XSt -> Prop :=
+  fun (I : ISt -> XSt -> Prop) (C : IL) (P : XL) (pc2 : Int) (s2 : ISt) (n k : Nat) (t : XSt) => forall (X : Prop),
+    (forall (t2 : XSt) (k2 : Nat), Eq Int pc2 (ofNat k2) -> Le k2 (illen C) -> XSteps P (ofNat (xstart C k)) t (ofNat (xstart C k2)) t2 n -> I s2 t2 -> X) -> X
+def GsM : (ISt -> XSt -> Prop) -> IL -> XL -> IRel :=
+  fun (I : ISt -> XSt -> Prop) (C : IL) (P : XL) (pc : Int) (s : ISt) (pc2 : Int) (s2 : ISt) (n : Nat) =>
+    forall (t : XSt) (k : Nat), Eq Int pc (ofNat k) -> Le k (illen C) -> I s t -> GsOut I C P pc2 s2 n k t
+theorem gs_pre {I : ISt -> XSt -> Prop} {C : IL} {P : XL} {pc2 : Int} {s2 : ISt} {n m k j : Nat} {t t1 : XSt}
+    (r1 : XSteps P (ofNat (xstart C k)) t (ofNat (xstart C j)) t1 m) (h : GsOut I C P pc2 s2 n j t1) : GsOut I C P pc2 s2 (add m n) k t :=
+  fun (X : Prop) (kk : forall (t2 : XSt) (k2 : Nat), Eq Int pc2 (ofNat k2) -> Le k2 (illen C) -> XSteps P (ofNat (xstart C k)) t (ofNat (xstart C k2)) t2 (add m n) -> I s2 t2 -> X) =>
+    h X (fun (t2 : XSt) (k2 : Nat) (e : Eq Int pc2 (ofNat k2)) (hl : Le k2 (illen C)) (r2 : XSteps P (ofNat (xstart C j)) t1 (ofNat (xstart C k2)) t2 n) (R2 : I s2 t2) =>
+      kk t2 k2 e hl (@xs_trans P (ofNat (xstart C k)) (ofNat (xstart C j)) (ofNat (xstart C k2)) t t1 t2 m n r1 r2) R2)
+
+# Case basic.
+theorem gs_cb {I : ISt -> XSt -> Prop} (C : IL) (P pre post b : XL) (k : Nat) (s : ISt) (t : XSt) (pc2 : Int) (s2 : ISt) (n : Nat) (bb : Basic)
+    (hf : Eq OII (ilget C k) (oiisome (ibas bb))) (hb : Eq XLR (lowerI C k (ibas bb)) (xlrok b)) (hP : Eq XL P (xlapp pre (xlapp b post)))
+    (hpre : Eq Nat (xllen pre) (xstart C k)) (ih : GsM I C P (ofNat (succ k)) (iexecB bb s) pc2 s2 n)
+    (st : And (AllSeq b) (I (iexecB bb s) (execL b t))) : GsOut I C P pc2 s2 (add (xLen (ibas bb)) n) k t :=
+  @gs_pre I C P pc2 s2 n (xLen (ibas bb)) k (succ k) t (execL b t)
+    (cb_steps C k (ibas bb) P pre b post t hf hb hP hpre (@and_left (AllSeq b) (I (iexecB bb s) (execL b t)) st))
+    (ih (execL b t) (succ k) (eq_refl (ofNat (succ k))) (@lt_les k (illen C) (ilget_lt C k (ibas bb) hf)) (@and_right (AllSeq b) (I (iexecB bb s) (execL b t)) st))
+
+# Case jmp.
+theorem gs_cj {I : ISt -> XSt -> Prop} {C : IL} {P pre post b : XL} {k : Nat} {s : ISt} {t : XSt} {pc2 : Int} {s2 : ISt} {n : Nat} (d : Int)
+    (hb : Eq XLR (lowerI C k (ijmp d)) (xlrok b)) (hP : Eq XL P (xlapp pre (xlapp b post)))
+    (hpre : Eq Nat (xllen pre) (xstart C k)) (hR : I s t)
+    (ih : GsM I C P (intAdd (ofNat k) d) s pc2 s2 n) : GsOut I C P pc2 s2 (add one n) k t :=
+  @lowerI_jmp C k d b hb (GsOut I C P pc2 s2 (add one n) k t)
+    (fun (o : Int) (ho : Eq IR (tgt C k d) (irok o)) (e : Eq XL b (x1 (xjmp o))) =>
+      @tgt_ok C k d o ho (GsOut I C P pc2 s2 (add one n) k t)
+        (fun (m : Nat) (ev : Eq Int (intAdd (ofNat k) d) (ofNat m)) (hl : Le m (illen C)) (eo : Eq Int o (subNatNat (xstart C m) (xstart C k))) =>
+          @gs_pre I C P pc2 s2 n one k m t t
+            (@xs_cast P (xllen pre) (xstart C k) (xstart C m) (xstart C m) t t one one hpre (eq_refl (xstart C m)) (eq_refl one)
+              (@xs_one P (ofNat (xllen pre)) (ofNat (xstart C m)) t (xjmp o)
+                (fetch_P zero (hp_sub e hP))
+                (@eq_congr Int OI (intAdd (ofNat (xllen pre)) o) (ofNat (xstart C m)) oisome
+                  (@eq_subst Nat (xstart C k) (xllen pre) (fun (z : Nat) => Eq Int (intAdd (ofNat z) o) (ofNat (xstart C m))) (@eq_symm Nat (xllen pre) (xstart C k) hpre)
+                    (@eq_subst Int (subNatNat (xstart C m) (xstart C k)) o (fun (w : Int) => Eq Int (intAdd (ofNat (xstart C k)) w) (ofNat (xstart C m)))
+                      (@eq_symm Int o (subNatNat (xstart C m) (xstart C k)) eo) (jmp_arith (xstart C k) (xstart C m)))))))
+            (ih t m ev hl hR)))
+
+# Case bz: `test q` then `jz (o - 1)`.
+def GsBZ : (ISt -> XSt -> Prop) -> IL -> XL -> XL -> Nat -> Int -> Int -> N -> ISt -> XSt -> Int -> ISt -> Nat -> Bit -> Prop :=
+  fun (I : ISt -> XSt -> Prop) (C : IL) (P pre : XL) (k : Nat) (d o : Int) (q : N) (s : ISt) (t : XSt) (pc2 : Int) (s2 : ISt) (n : Nat) (z : Bit) =>
+    Eq Bit (neq (xr t q) nz) z -> GsM I C P (pick Int z (intAdd (ofNat k) d) (intAdd (ofNat k) ione)) s pc2 s2 n ->
+    Eq OXI (fetchX P (ofNat (succ (xllen pre)))) (oxsome (xjz (intAdd o (negSucc zero)))) ->
+    XSteps P (ofNat (xstart C k)) t (ofNat (succ (xllen pre))) (tst t q) one ->
+    GsOut I C P pc2 s2 (add two n) k t
+theorem gs_bzc {I : ISt -> XSt -> Prop} {C : IL} {P pre : XL} {k : Nat} {d o : Int} {q : N} {s : ISt} {t : XSt} {pc2 : Int} {s2 : ISt} {n : Nat}
+    (hpre : Eq Nat (xllen pre) (xstart C k)) (hT : I s (tst t q)) (hk : Lt k (illen C)) (hst : Eq Nat (xstart C (succ k)) (add (xstart C k) two))
+    (m : Nat) (ev : Eq Int (intAdd (ofNat k) d) (ofNat m)) (hl : Le m (illen C)) (eo : Eq Int o (subNatNat (xstart C m) (xstart C k))) :
+    forall (z : Bit), GsBZ I C P pre k d o q s t pc2 s2 n z :=
+  bitInd (GsBZ I C P pre k d o q s t pc2 s2 n)
+    (fun (hz : Eq Bit (neq (xr t q) nz) yes) (ih : GsM I C P (intAdd (ofNat k) d) s pc2 s2 n)
+         (hf2 : Eq OXI (fetchX P (ofNat (succ (xllen pre)))) (oxsome (xjz (intAdd o (negSucc zero)))))
+         (s1 : XSteps P (ofNat (xstart C k)) t (ofNat (succ (xllen pre))) (tst t q) one) =>
+      @gs_pre I C P pc2 s2 n two k m t (tst t q)
+        (@xs_trans P (ofNat (xstart C k)) (ofNat (succ (xllen pre))) (ofNat (xstart C m)) t (tst t q) (tst t q) one one s1
+          (@xs_one P (ofNat (succ (xllen pre))) (ofNat (xstart C m)) (tst t q) (xjz (intAdd o (negSucc zero))) hf2
+            (@eq_subst Bit yes (neq (xr t q) nz) (fun (w : Bit) => Eq OI (oisome (intAdd (ofNat (succ (xllen pre))) (pick Int w (intAdd o (negSucc zero)) ione))) (oisome (ofNat (xstart C m))))
+              (@eq_symm Bit (neq (xr t q) nz) yes hz)
+              (@eq_congr Int OI (intAdd (ofNat (succ (xllen pre))) (intAdd o (negSucc zero))) (ofNat (xstart C m)) oisome
+                (@eq_subst Nat (xstart C k) (xllen pre) (fun (y : Nat) => Eq Int (intAdd (ofNat (succ y)) (intAdd o (negSucc zero))) (ofNat (xstart C m))) (@eq_symm Nat (xllen pre) (xstart C k) hpre)
+                  (@eq_subst Int (subNatNat (xstart C m) (xstart C k)) o (fun (w : Int) => Eq Int (intAdd (ofNat (succ (xstart C k))) (intAdd w (negSucc zero))) (ofNat (xstart C m)))
+                    (@eq_symm Int o (subNatNat (xstart C m) (xstart C k)) eo) (jz_arith (xstart C k) (xstart C m))))))))
+        (ih (tst t q) m ev hl hT))
+    (fun (hz : Eq Bit (neq (xr t q) nz) no) (ih : GsM I C P (ofNat (succ k)) s pc2 s2 n)
+         (hf2 : Eq OXI (fetchX P (ofNat (succ (xllen pre)))) (oxsome (xjz (intAdd o (negSucc zero)))))
+         (s1 : XSteps P (ofNat (xstart C k)) t (ofNat (succ (xllen pre))) (tst t q) one) =>
+      @gs_pre I C P pc2 s2 n two k (succ k) t (tst t q)
+        (@xs_cast P (xstart C k) (xstart C k) (succ (succ (xllen pre))) (xstart C (succ k)) t (tst t q) two two
+          (eq_refl (xstart C k))
+          (@eq_symm Nat (xstart C (succ k)) (succ (succ (xllen pre)))
+            (@eq_trans Nat (xstart C (succ k)) (add (xstart C k) two) (succ (succ (xllen pre))) hst
+              (@eq_congr Nat Nat (xstart C k) (xllen pre) (fun (y : Nat) => add y two) (@eq_symm Nat (xllen pre) (xstart C k) hpre))))
+          (eq_refl two)
+          (@xs_trans P (ofNat (xstart C k)) (ofNat (succ (xllen pre))) (ofNat (succ (succ (xllen pre)))) t (tst t q) (tst t q) one one s1
+            (@xs_one P (ofNat (succ (xllen pre))) (ofNat (succ (succ (xllen pre)))) (tst t q) (xjz (intAdd o (negSucc zero))) hf2
+              (@eq_subst Bit no (neq (xr t q) nz) (fun (w : Bit) => Eq OI (oisome (intAdd (ofNat (succ (xllen pre))) (pick Int w (intAdd o (negSucc zero)) ione))) (oisome (ofNat (succ (succ (xllen pre))))))
+                (@eq_symm Bit (neq (xr t q) nz) no hz) (eq_refl (oisome (ofNat (succ (succ (xllen pre))))))))))
+        (ih (tst t q) (succ k) (eq_refl (ofNat (succ k))) hk hT))
+
+theorem gs_cz {I : ISt -> XSt -> Prop} {C : IL} {P pre post b : XL} {k : Nat} {s : ISt} {t : XSt} {pc2 : Int} {s2 : ISt} {n : Nat} (r : Nat) (d : Int) (hZ : GsHZ C I)
+    (hf : Eq OII (ilget C k) (oiisome (ibz r d))) (hb : Eq XLR (lowerI C k (ibz r d)) (xlrok b)) (hP : Eq XL P (xlapp pre (xlapp b post)))
+    (hpre : Eq Nat (xllen pre) (xstart C k)) (hR : I s t)
+    (ih : GsM I C P (pick Int (neq (iregs s r) nz) (intAdd (ofNat k) d) (intAdd (ofNat k) ione)) s pc2 s2 n) : GsOut I C P pc2 s2 (add two n) k t :=
+  @lowerI_bz C k r d b hb (GsOut I C P pc2 s2 (add two n) k t)
+    (fun (q : N) (o : Int) (hq : HQ r q) (ho : Eq IR (tgt C k d) (irok o)) (e : Eq XL b (bzSeq q o)) =>
+      (fun (zt : And (I s (tst t q)) (Eq Bit (neq (xr t q) nz) (neq (iregs s r) nz))) =>
+      @tgt_ok C k d o ho (GsOut I C P pc2 s2 (add two n) k t)
+        (fun (m : Nat) (ev : Eq Int (intAdd (ofNat k) d) (ofNat m)) (hl : Le m (illen C)) (eo : Eq Int o (subNatNat (xstart C m) (xstart C k))) =>
+          @gs_bzc I C P pre k d o q s t pc2 s2 n hpre (@and_left (I s (tst t q)) (Eq Bit (neq (xr t q) nz) (neq (iregs s r) nz)) zt)
+            (ilget_lt C k (ibz r d) hf) (start_succ C k (ibz r d) hf) m ev hl eo
+            (neq (iregs s r) nz) (@and_right (I s (tst t q)) (Eq Bit (neq (xr t q) nz) (neq (iregs s r) nz)) zt)
+            ih (fetch_P one (hp_sub e hP))
+            (@xs_cast P (xllen pre) (xstart C k) (succ (xllen pre)) (succ (xllen pre)) t (tst t q) one one hpre (eq_refl (succ (xllen pre))) (eq_refl one)
+              (@xs_one P (ofNat (xllen pre)) (ofNat (succ (xllen pre))) t (xtest q) (fetch_P zero (hp_sub e hP))
+                (next_seq (ofNat (xllen pre)) t (xtest q) (fun (Q : Bit -> Prop) (y : Q yes) => y))))))
+      (hZ k r d q s t hf hq hR))
+
+def GsK : Nat -> N -> Nat -> (Nat -> Prop) -> (ISt -> XSt -> Prop) -> IL -> XL -> Nat -> ISt -> XSt -> Int -> ISt -> Nat -> IIns -> Prop :=
+  fun (wb : Nat) (kb : N) (gp : Nat) (F : Nat -> Prop) (I : ISt -> XSt -> Prop) (C : IL) (P : XL) (k : Nat) (s : ISt) (t : XSt) (pc2 : Int) (s2 : ISt) (n : Nat) (i : IIns) =>
+    Eq OII (ilget C k) (oiisome i) -> SafeI wb kb gp F i s -> GsM I C P (ipcN i (ofNat k) s) (isN i s) pc2 s2 n ->
+    Slot C k i (xstart C k) P -> GsOut I C P pc2 s2 (add (xLen i) n) k t
+theorem gs_k {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {I : ISt -> XSt -> Prop} (C : IL) (hB : GsHB C wb kb gp F I) (hZ : GsHZ C I)
+    (P : XL) (k : Nat) (s : ISt) (t : XSt) (pc2 : Int) (s2 : ISt) (n : Nat) (hR : I s t) : forall (i : IIns), GsK wb kb gp F I C P k s t pc2 s2 n i :=
+  iiInd (GsK wb kb gp F I C P k s t pc2 s2 n)
+    (fun (bb : Basic) (hf : Eq OII (ilget C k) (oiisome (ibas bb))) (hs : SafeB wb kb gp F bb s) (ih : GsM I C P (ofNat (succ k)) (iexecB bb s) pc2 s2 n)
+         (sl : Slot C k (ibas bb) (xstart C k) P) =>
+      @slot_elim C k (ibas bb) (xstart C k) P sl (GsOut I C P pc2 s2 (add (xLen (ibas bb)) n) k t)
+        (fun (b pre post : XL) (sk : SlotK C k (ibas bb) (xstart C k) P b pre post) =>
+          (fun (hb : Eq XLR (lowerI C k (ibas bb)) (xlrok b)) =>
+          @gs_cb I C P pre post b k s t pc2 s2 n bb hf hb
+            (@and_left (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k)) (@and_right (Eq XLR (lowerI C k (ibas bb)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk))
+            (@and_right (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k)) (@and_right (Eq XLR (lowerI C k (ibas bb)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk))
+            ih (hB k bb s t b hf (@hb_bas C k bb b hb) hs hR))
+          (@and_left (Eq XLR (lowerI C k (ibas bb)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk)))
+    (fun (r : Nat) (d : Int) (hf : Eq OII (ilget C k) (oiisome (ibz r d))) (hs : Truth)
+         (ih : GsM I C P (pick Int (neq (iregs s r) nz) (intAdd (ofNat k) d) (intAdd (ofNat k) ione)) s pc2 s2 n)
+         (sl : Slot C k (ibz r d) (xstart C k) P) =>
+      @slot_elim C k (ibz r d) (xstart C k) P sl (GsOut I C P pc2 s2 (add two n) k t)
+        (fun (b pre post : XL) (sk : SlotK C k (ibz r d) (xstart C k) P b pre post) =>
+          @gs_cz I C P pre post b k s t pc2 s2 n r d hZ hf
+            (@and_left (Eq XLR (lowerI C k (ibz r d)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk)
+            (@and_left (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k)) (@and_right (Eq XLR (lowerI C k (ibz r d)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk))
+            (@and_right (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k)) (@and_right (Eq XLR (lowerI C k (ibz r d)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk))
+            hR ih))
+    (fun (d : Int) (hf : Eq OII (ilget C k) (oiisome (ijmp d))) (hs : Truth) (ih : GsM I C P (intAdd (ofNat k) d) s pc2 s2 n)
+         (sl : Slot C k (ijmp d) (xstart C k) P) =>
+      @slot_elim C k (ijmp d) (xstart C k) P sl (GsOut I C P pc2 s2 (add one n) k t)
+        (fun (b pre post : XL) (sk : SlotK C k (ijmp d) (xstart C k) P b pre post) =>
+          @gs_cj I C P pre post b k s t pc2 s2 n d
+            (@and_left (Eq XLR (lowerI C k (ijmp d)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk)
+            (@and_left (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k)) (@and_right (Eq XLR (lowerI C k (ijmp d)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk))
+            (@and_right (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k)) (@and_right (Eq XLR (lowerI C k (ijmp d)) (xlrok b)) (And (Eq XL P (xlapp pre (xlapp b post))) (Eq Nat (xllen pre) (xstart C k))) sk))
+            hR ih))
+
+# **gs_sim**: X64Proof.sim with Rel abstracted to any invariant I closed under
+# the basic-block (GsHB) and branch-test (GsHZ) steps of C.
+theorem gs_sim {wb : Nat} {kb : N} {gp : Nat} {F : Nat -> Prop} {I : ISt -> XSt -> Prop} (C : IL) (hB : GsHB C wb kb gp F I) (hZ : GsHZ C I)
+    (tail P : XL) (hP : Eq XLR (lowerA C tail) (xlrok P)) (pc pc2 : Int) (s s2 : ISt) (cs : Cost) (n : Nat)
+    (h : SRun C wb kb gp F pc s pc2 s2 cs n) : GsM I C P pc s pc2 s2 n :=
+  h (fun (a0 : Int) (x0 : ISt) (b0 : Int) (x2 : ISt) (c0 : Cost) (n1 : Nat) => GsM I C P a0 x0 b0 x2 n1)
+    (fun (pc0 : Int) (s0 : ISt) (t : XSt) (k : Nat) (e : Eq Int pc0 (ofNat k)) (hl : Le k (illen C)) (hR : I s0 t) (X : Prop)
+         (kk : forall (t2 : XSt) (k2 : Nat), Eq Int pc0 (ofNat k2) -> Le k2 (illen C) -> XSteps P (ofNat (xstart C k)) t (ofNat (xstart C k2)) t2 zero -> I s0 t2 -> X) =>
+      kk t k e hl (xs_refl P (ofNat (xstart C k)) t) hR)
+    (fun (pc0 : Int) (s0 : ISt) (i : IIns) (pc3 : Int) (s3 : ISt) (c0 : Cost) (n0 : Nat) (hf : Eq OII (ifetch C pc0) (oiisome i)) (hs : SafeI wb kb gp F i s0)
+         (ih : GsM I C P (ipcN i pc0 s0) (isN i s0) pc3 s3 n0) (t : XSt) (k : Nat) (e : Eq Int pc0 (ofNat k)) (hl : Le k (illen C)) (hR : I s0 t) =>
+      @eq_subst Int (ofNat k) pc0
+        (fun (z : Int) => Eq OII (ifetch C z) (oiisome i) -> GsM I C P (ipcN i z s0) (isN i s0) pc3 s3 n0 -> GsOut I C P pc3 s3 (add (xLen i) n0) k t)
+        (@eq_symm Int pc0 (ofNat k) e)
+        (fun (hf2 : Eq OII (ilget C k) (oiisome i)) (ih2 : GsM I C P (ipcN i (ofNat k) s0) (isN i s0) pc3 s3 n0) =>
+          @gs_k wb kb gp F I C hB hZ P k s0 t pc3 s3 n0 hR i hf2 hs ih2
+            (@eq_subst Nat (add zero k) k (fun (z : Nat) => Slot C z i (xstart C k) P) (nat_zero_add k)
+              (@and_left (LayA C C zero P) (LayB tail C P) (lowerFrom_layout C tail C zero P hP) k i hf2)))
+        hf ih)
