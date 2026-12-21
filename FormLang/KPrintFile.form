@@ -1,0 +1,137 @@
+import KPrintRun
+# KPrintFile: port of the file-backed executor of
+# FormLang/Backend/X64KernelPrint.lean (lookup_bytes, fetch_bytes, fetch_at,
+# fileStep, fileRun, fileStep_eq, fileRun_eq).
+#   kpFileStep b: like kpStep, but every step also checks that the bytes of
+#     the fetched instruction sit at file offset 4096 + pc of the image b.
+#   kp_fetch_at: on an admitted image, every successful fetch is backed by
+#     exactly those bytes (Lean fetch_at).
+#   kp_file_run: on an admitted image the file-backed run equals kpRun for
+#     every step count and state (Lean fileRun_eq).
+# PROVED, no axioms.
+def kpFileStep : KB -> KpMem -> KpSt -> Option KpSt := fun (b : KB) (m : KpMem) (s : KpSt) =>
+  optionRec KpOp (fun (x : Option KpOp) => Option KpSt) (none KpSt)
+    (fun (op : KpOp) => pick (Option KpSt) (kpMatch b (add (val kpPageN) (ks_pc s)) (kpEnc op)) (kpAct m s op) (none KpSt)) (kpFetch (ks_pc s))
+def kpFileRun : KB -> KpMem -> Nat -> KpSt -> Option KpSt := fun (b : KB) (m : KpMem) (n : Nat) => natRec (fun (k : Nat) => KpSt -> Option KpSt) (fun (s : KpSt) => some KpSt s)
+  (fun (k : Nat) (r : KpSt -> Option KpSt) (s : KpSt) => kobind KpSt (kpFileStep b m s) r) n
+
+theorem kp_and_i (x y : Bit) (hx : Holds x) (hy : Holds y) : Holds (andB x y) :=
+  @eq_subst Bit yes x (fun (z : Bit) => Holds (andB z y)) (@eq_symm Bit x yes hx) hy
+theorem kp_none_some {A : Type} (x : A) (X : Prop) (h : Eq (Option A) (none A) (some A x)) : X :=
+  h (fun (o : Option A) => optionRec A (fun (u : Option A) => Prop) (Eq Nat zero zero) (fun (y : A) => X) o) (eq_refl zero)
+theorem kp_some_inj {A : Type} (x y : A) (h : Eq (Option A) (some A x) (some A y)) : Eq A x y :=
+  @eq_congr (Option A) A (some A x) (some A y) (fun (o : Option A) => optionRec A (fun (u : Option A) => A) x (fun (z : A) => z) o) h
+
+def KpAtAppP : KB -> KB -> Prop := fun (b a : KB) => forall (c : KB) (off : Nat), Holds (kpAt b (kpApp a c) off) ->
+  And (Holds (kpAt b a off)) (Holds (kpAt b c (add off (kpSz a))))
+theorem kp_at_app (b : KB) : forall (a : KB), KpAtAppP b a :=
+  kbInd (fun (a : KB) => KpAtAppP b a)
+    (fun (c : KB) (off : Nat) (h : Holds (kpAt b c off)) => @and_intro (Holds yes) (Holds (kpAt b c off)) (eq_refl yes) h)
+    (fun (x : N) (t : KB) (ih : KpAtAppP b t) (c : KB) (off : Nat) (h : Holds (kpAt b (kpApp (kbcons x t) c) off)) =>
+      have g : Holds (beq (kbget b off) (val (lowK eight x))) := kand_l (kpAt b (kpApp t c) (succ off)) (beq (kbget b off) (val (lowK eight x))) h;
+      have r : And (Holds (kpAt b t (succ off))) (Holds (kpAt b c (add (succ off) (kpSz t)))) := ih c (succ off) (kand_r (kpAt b (kpApp t c) (succ off)) (beq (kbget b off) (val (lowK eight x))) h);
+      @and_intro (Holds (kpAt b (kbcons x t) off)) (Holds (kpAt b c (add off (kpSz (kbcons x t)))))
+        (kp_and_i (beq (kbget b off) (val (lowK eight x))) (kpAt b t (succ off)) g (@and_left (Holds (kpAt b t (succ off))) (Holds (kpAt b c (add (succ off) (kpSz t)))) r))
+        (@eq_subst Nat (add (succ off) (kpSz t)) (succ (add off (kpSz t))) (fun (z : Nat) => Holds (kpAt b c z)) (succ_add (kpSz t) off)
+          (@and_right (Holds (kpAt b t (succ off))) (Holds (kpAt b c (add (succ off) (kpSz t)))) r)))
+theorem kp_sz_app (c : KB) : forall (a : KB), Eq Nat (kpSz (kpApp a c)) (add (kpSz c) (kpSz a)) :=
+  kbInd (fun (a : KB) => Eq Nat (kpSz (kpApp a c)) (add (kpSz c) (kpSz a))) (eq_refl (kpSz c))
+    (fun (x : N) (t : KB) (ih : Eq Nat (kpSz (kpApp t c)) (add (kpSz c) (kpSz t))) => @eq_congr Nat Nat (kpSz (kpApp t c)) (add (kpSz c) (kpSz t)) succ ih)
+
+def KpLookG : KB -> List KpOp -> Nat -> KpOp -> Nat -> Prop := fun (b : KB) (code : List KpOp) (off : Nat) (op : KpOp) (n : Nat) =>
+  And (Holds (kpAt b (kpEnc op) (add off n))) (Le (add n (kpSz (kpEnc op))) (kpSz (kpFlat code)))
+def KpLookP : KB -> List KpOp -> Prop := fun (b : KB) (code : List KpOp) => forall (off n : Nat) (op : KpOp),
+  Holds (kpAt b (kpFlat code) off) -> Eq (Option KpOp) (kpLookup code n) (some KpOp op) -> KpLookG b code off op n
+theorem kp_look (b : KB) : forall (code : List KpOp), KpLookP b code :=
+  lind KpOp (fun (code : List KpOp) => KpLookP b code)
+    (fun (off n : Nat) (op : KpOp) (h : Holds (kpAt b kbnil off)) (h2 : Eq (Option KpOp) (none KpOp) (some KpOp op)) => kp_none_some op (KpLookG b (nilL KpOp) off op n) h2)
+    (fun (i : KpOp) (is : List KpOp) (ih : KpLookP b is) (off n : Nat) (op : KpOp) (h : Holds (kpAt b (kpApp (kpEnc i) (kpFlat is)) off)) =>
+      have sp : And (Holds (kpAt b (kpEnc i) off)) (Holds (kpAt b (kpFlat is) (add off (kpSz (kpEnc i))))) := kp_at_app b (kpEnc i) (kpFlat is) off h;
+      have he : Holds (kpAt b (kpEnc i) off) := @and_left (Holds (kpAt b (kpEnc i) off)) (Holds (kpAt b (kpFlat is) (add off (kpSz (kpEnc i))))) sp;
+      have hF : Holds (kpAt b (kpFlat is) (add off (kpSz (kpEnc i)))) := @and_right (Holds (kpAt b (kpEnc i) off)) (Holds (kpAt b (kpFlat is) (add off (kpSz (kpEnc i))))) sp;
+      have szE : Eq Nat (add (kpSz (kpFlat is)) (kpSz (kpEnc i))) (kpSz (kpApp (kpEnc i) (kpFlat is))) := @eq_symm Nat (kpSz (kpApp (kpEnc i) (kpFlat is))) (add (kpSz (kpFlat is)) (kpSz (kpEnc i))) (kp_sz_app (kpFlat is) (kpEnc i));
+      natInd (fun (n : Nat) => Eq (Option KpOp) (kpLookup (consL KpOp i is) n) (some KpOp op) -> KpLookG b (consL KpOp i is) off op n)
+        (fun (h2 : Eq (Option KpOp) (some KpOp i) (some KpOp op)) =>
+          @eq_subst KpOp i op (fun (z : KpOp) => KpLookG b (consL KpOp i is) off z zero) (kp_some_inj i op h2)
+            (@and_intro (Holds (kpAt b (kpEnc i) off)) (Le (add zero (kpSz (kpEnc i))) (kpSz (kpApp (kpEnc i) (kpFlat is)))) he
+              (@eq_subst Nat (add (kpSz (kpFlat is)) (kpSz (kpEnc i))) (kpSz (kpApp (kpEnc i) (kpFlat is))) (fun (z : Nat) => Le (add zero (kpSz (kpEnc i))) z) szE
+                (add_le_add_r zero (kpSz (kpFlat is)) (le_zero (kpSz (kpFlat is))) (kpSz (kpEnc i))))))
+        (fun (k : Nat) (u : Eq (Option KpOp) (kpLookup (consL KpOp i is) k) (some KpOp op) -> KpLookG b (consL KpOp i is) off op k) =>
+          bit_split (leb (kpSz (kpEnc i)) (succ k))
+            (fun (z : Bit) => Eq (Option KpOp) (pick (Option KpOp) z (kpLookup is (natSub (succ k) (kpSz (kpEnc i)))) (none KpOp)) (some KpOp op) -> KpLookG b (consL KpOp i is) off op (succ k))
+            (fun (hy : Le (kpSz (kpEnc i)) (succ k)) (h3 : Eq (Option KpOp) (kpLookup is (natSub (succ k) (kpSz (kpEnc i)))) (some KpOp op)) =>
+              have q : KpLookG b is (add off (kpSz (kpEnc i))) op (natSub (succ k) (kpSz (kpEnc i))) := ih (add off (kpSz (kpEnc i))) (natSub (succ k) (kpSz (kpEnc i))) op hF h3;
+              have ra : Eq Nat (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i))) (succ k) := sub_add_le (kpSz (kpEnc i)) (succ k) hy;
+              have eqA : Eq Nat (add (add off (kpSz (kpEnc i))) (natSub (succ k) (kpSz (kpEnc i)))) (add off (succ k)) :=
+                @eq_trans Nat (add (add off (kpSz (kpEnc i))) (natSub (succ k) (kpSz (kpEnc i)))) (add off (add (kpSz (kpEnc i)) (natSub (succ k) (kpSz (kpEnc i))))) (add off (succ k))
+                  (add_assoc off (kpSz (kpEnc i)) (natSub (succ k) (kpSz (kpEnc i))))
+                  (@eq_congr Nat Nat (add (kpSz (kpEnc i)) (natSub (succ k) (kpSz (kpEnc i)))) (succ k) (add off)
+                    (@eq_trans Nat (add (kpSz (kpEnc i)) (natSub (succ k) (kpSz (kpEnc i)))) (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i))) (succ k)
+                      (add_comm (kpSz (kpEnc i)) (natSub (succ k) (kpSz (kpEnc i)))) ra));
+              have eqB : Eq Nat (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (kpSz (kpEnc i))) (add (succ k) (kpSz (kpEnc op))) :=
+                @eq_trans Nat (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (kpSz (kpEnc i))) (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (add (succ k) (kpSz (kpEnc op)))
+                  (@eq_trans Nat (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (kpSz (kpEnc i))) (add (natSub (succ k) (kpSz (kpEnc i))) (add (kpSz (kpEnc op)) (kpSz (kpEnc i)))) (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i))) (kpSz (kpEnc op)))
+                    (add_assoc (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op)) (kpSz (kpEnc i)))
+                    (@eq_trans Nat (add (natSub (succ k) (kpSz (kpEnc i))) (add (kpSz (kpEnc op)) (kpSz (kpEnc i)))) (add (natSub (succ k) (kpSz (kpEnc i))) (add (kpSz (kpEnc i)) (kpSz (kpEnc op)))) (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i))) (kpSz (kpEnc op)))
+                      (@eq_congr Nat Nat (add (kpSz (kpEnc op)) (kpSz (kpEnc i))) (add (kpSz (kpEnc i)) (kpSz (kpEnc op))) (add (natSub (succ k) (kpSz (kpEnc i)))) (add_comm (kpSz (kpEnc op)) (kpSz (kpEnc i))))
+                      (@eq_symm Nat (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (add (natSub (succ k) (kpSz (kpEnc i))) (add (kpSz (kpEnc i)) (kpSz (kpEnc op)))) (add_assoc (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i)) (kpSz (kpEnc op))))))
+                  (@eq_congr Nat Nat (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc i))) (succ k) (fun (z : Nat) => add z (kpSz (kpEnc op))) ra);
+              @and_intro (Holds (kpAt b (kpEnc op) (add off (succ k)))) (Le (add (succ k) (kpSz (kpEnc op))) (kpSz (kpApp (kpEnc i) (kpFlat is))))
+                (@eq_subst Nat (add (add off (kpSz (kpEnc i))) (natSub (succ k) (kpSz (kpEnc i)))) (add off (succ k)) (fun (z : Nat) => Holds (kpAt b (kpEnc op) z)) eqA
+                  (@and_left (Holds (kpAt b (kpEnc op) (add (add off (kpSz (kpEnc i))) (natSub (succ k) (kpSz (kpEnc i)))))) (Le (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (kpSz (kpFlat is))) q))
+                (@eq_subst Nat (add (kpSz (kpFlat is)) (kpSz (kpEnc i))) (kpSz (kpApp (kpEnc i) (kpFlat is))) (fun (z : Nat) => Le (add (succ k) (kpSz (kpEnc op))) z) szE
+                  (@eq_subst Nat (add (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (kpSz (kpEnc i))) (add (succ k) (kpSz (kpEnc op))) (fun (z : Nat) => Le z (add (kpSz (kpFlat is)) (kpSz (kpEnc i)))) eqB
+                    (add_le_add_r (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (kpSz (kpFlat is))
+                      (@and_right (Holds (kpAt b (kpEnc op) (add (add off (kpSz (kpEnc i))) (natSub (succ k) (kpSz (kpEnc i)))))) (Le (add (natSub (succ k) (kpSz (kpEnc i))) (kpSz (kpEnc op))) (kpSz (kpFlat is))) q) (kpSz (kpEnc i))))))
+            (fun (hn : Same (leb (kpSz (kpEnc i)) (succ k)) no) (h3 : Eq (Option KpOp) (none KpOp) (some KpOp op)) => kp_none_some op (KpLookG b (consL KpOp i is) off op (succ k)) h3))
+        n)
+theorem kp_region (b : KB) (start : Nat) (code : List KpOp) (hm : Holds (kpMatch b (add (val kpPageN) start) (kpFlat code))) (pc : Nat) (op : KpOp)
+    (hle : Le start pc) (h : Eq (Option KpOp) (kpLookup code (natSub pc start)) (some KpOp op)) : Holds (kpMatch b (add (val kpPageN) pc) (kpEnc op)) :=
+  have hl : Le (add (add (val kpPageN) start) (kpSz (kpFlat code))) (kpSz b) := kand_l (kpAt b (kpFlat code) (add (val kpPageN) start)) (leb (add (add (val kpPageN) start) (kpSz (kpFlat code))) (kpSz b)) hm;
+  have ha : Holds (kpAt b (kpFlat code) (add (val kpPageN) start)) := kand_r (kpAt b (kpFlat code) (add (val kpPageN) start)) (leb (add (add (val kpPageN) start) (kpSz (kpFlat code))) (kpSz b)) hm;
+  have q : KpLookG b code (add (val kpPageN) start) op (natSub pc start) := kp_look b code (add (val kpPageN) start) (natSub pc start) op ha h;
+  have eqA : Eq Nat (add (add (val kpPageN) start) (natSub pc start)) (add (val kpPageN) pc) :=
+    @eq_trans Nat (add (add (val kpPageN) start) (natSub pc start)) (add (val kpPageN) (add start (natSub pc start))) (add (val kpPageN) pc)
+      (add_assoc (val kpPageN) start (natSub pc start))
+      (@eq_congr Nat Nat (add start (natSub pc start)) pc (add (val kpPageN))
+        (@eq_trans Nat (add start (natSub pc start)) (add (natSub pc start) start) pc (add_comm start (natSub pc start)) (sub_add_le start pc hle)));
+  have l1 : Le (add (add (val kpPageN) start) (add (natSub pc start) (kpSz (kpEnc op)))) (kpSz b) :=
+    le_trans (add (add (val kpPageN) start) (add (natSub pc start) (kpSz (kpEnc op)))) (add (add (val kpPageN) start) (kpSz (kpFlat code))) (kpSz b)
+      (add_le_add_l (add (natSub pc start) (kpSz (kpEnc op))) (kpSz (kpFlat code)) (add (val kpPageN) start)
+        (@and_right (Holds (kpAt b (kpEnc op) (add (add (val kpPageN) start) (natSub pc start)))) (Le (add (natSub pc start) (kpSz (kpEnc op))) (kpSz (kpFlat code))) q)) hl;
+  have l2 : Le (add (add (add (val kpPageN) start) (natSub pc start)) (kpSz (kpEnc op))) (kpSz b) :=
+    @eq_subst Nat (add (add (val kpPageN) start) (add (natSub pc start) (kpSz (kpEnc op)))) (add (add (add (val kpPageN) start) (natSub pc start)) (kpSz (kpEnc op))) (fun (z : Nat) => Le z (kpSz b))
+      (@eq_symm Nat (add (add (add (val kpPageN) start) (natSub pc start)) (kpSz (kpEnc op))) (add (add (val kpPageN) start) (add (natSub pc start) (kpSz (kpEnc op)))) (add_assoc (add (val kpPageN) start) (natSub pc start) (kpSz (kpEnc op)))) l1;
+  kp_and_i (leb (add (add (val kpPageN) pc) (kpSz (kpEnc op))) (kpSz b)) (kpAt b (kpEnc op) (add (val kpPageN) pc))
+    (@eq_subst Nat (add (add (val kpPageN) start) (natSub pc start)) (add (val kpPageN) pc) (fun (z : Nat) => Le (add z (kpSz (kpEnc op))) (kpSz b)) eqA l2)
+    (@eq_subst Nat (add (add (val kpPageN) start) (natSub pc start)) (add (val kpPageN) pc) (fun (z : Nat) => Holds (kpAt b (kpEnc op) z)) eqA
+      (@and_left (Holds (kpAt b (kpEnc op) (add (add (val kpPageN) start) (natSub pc start)))) (Le (add (natSub pc start) (kpSz (kpEnc op))) (kpSz (kpFlat code))) q))
+theorem kp_fetch_at (b : KB) (ha : Holds (kpAdmit b)) (pc : Nat) (op : KpOp) (h : Eq (Option KpOp) (kpFetch pc) (some KpOp op)) : Holds (kpMatch b (add (val kpPageN) pc) (kpEnc op)) :=
+  bit_split (leb kpPuts pc)
+    (fun (z : Bit) => Eq (Option KpOp) (pick (Option KpOp) z (kpLookup kpScan (natSub pc kpPuts)) (pick (Option KpOp) (leb kpPutByte pc) (kpLookup kpEmit (natSub pc kpPutByte)) (none KpOp))) (some KpOp op) -> Holds (kpMatch b (add (val kpPageN) pc) (kpEnc op)))
+    (fun (hy : Le kpPuts pc) (h3 : Eq (Option KpOp) (kpLookup kpScan (natSub pc kpPuts)) (some KpOp op)) =>
+      kp_region b kpPuts kpScan (kand_l (kpMatch b kpPutByteOff kpEmitB) (kpMatch b kpPutsOff kpScanB) ha) pc op hy h3)
+    (fun (hn : Same (leb kpPuts pc) no) =>
+      bit_split (leb kpPutByte pc)
+        (fun (z : Bit) => Eq (Option KpOp) (pick (Option KpOp) z (kpLookup kpEmit (natSub pc kpPutByte)) (none KpOp)) (some KpOp op) -> Holds (kpMatch b (add (val kpPageN) pc) (kpEnc op)))
+        (fun (hy : Le kpPutByte pc) (h3 : Eq (Option KpOp) (kpLookup kpEmit (natSub pc kpPutByte)) (some KpOp op)) =>
+          kp_region b kpPutByte kpEmit (kand_r (kpMatch b kpPutByteOff kpEmitB) (kpMatch b kpPutsOff kpScanB) ha) pc op hy h3)
+        (fun (hn2 : Same (leb kpPutByte pc) no) (h3 : Eq (Option KpOp) (none KpOp) (some KpOp op)) => kp_none_some op (Holds (kpMatch b (add (val kpPageN) pc) (kpEnc op))) h3))
+    h
+theorem kp_file_step (b : KB) (ha : Holds (kpAdmit b)) (m : KpMem) (s : KpSt) : Eq (Option KpSt) (kpFileStep b m s) (kpStep m s) :=
+  optionInd KpOp (fun (o : Option KpOp) => Eq (Option KpOp) (kpFetch (ks_pc s)) o ->
+      Eq (Option KpSt) (optionRec KpOp (fun (x : Option KpOp) => Option KpSt) (none KpSt) (fun (op : KpOp) => pick (Option KpSt) (kpMatch b (add (val kpPageN) (ks_pc s)) (kpEnc op)) (kpAct m s op) (none KpSt)) o)
+        (optionRec KpOp (fun (x : Option KpOp) => Option KpSt) (none KpSt) (kpAct m s) o))
+    (fun (e : Eq (Option KpOp) (kpFetch (ks_pc s)) (none KpOp)) => eq_refl (none KpSt))
+    (fun (op : KpOp) (e : Eq (Option KpOp) (kpFetch (ks_pc s)) (some KpOp op)) =>
+      @eq_symm Bit (kpMatch b (add (val kpPageN) (ks_pc s)) (kpEnc op)) yes (kp_fetch_at b ha (ks_pc s) op e)
+        (fun (z : Bit) => Eq (Option KpSt) (pick (Option KpSt) z (kpAct m s op) (none KpSt)) (kpAct m s op)) (eq_refl (kpAct m s op)))
+    (kpFetch (ks_pc s)) (eq_refl (kpFetch (ks_pc s)))
+theorem kp_obind_ext (o : Option KpSt) (f g : KpSt -> Option KpSt) (h : forall (t : KpSt), Eq (Option KpSt) (f t) (g t)) : Eq (Option KpSt) (kobind KpSt o f) (kobind KpSt o g) :=
+  optionInd KpSt (fun (o : Option KpSt) => Eq (Option KpSt) (kobind KpSt o f) (kobind KpSt o g)) (eq_refl (none KpSt)) h o
+theorem kp_file_run (b : KB) (ha : Holds (kpAdmit b)) (m : KpMem) : forall (n : Nat) (s : KpSt), Eq (Option KpSt) (kpFileRun b m n s) (kpRun m n s) :=
+  natInd (fun (n : Nat) => forall (s : KpSt), Eq (Option KpSt) (kpFileRun b m n s) (kpRun m n s)) (fun (s : KpSt) => eq_refl (some KpSt s))
+    (fun (n : Nat) (ih : forall (s : KpSt), Eq (Option KpSt) (kpFileRun b m n s) (kpRun m n s)) (s : KpSt) =>
+      @eq_trans (Option KpSt) (kobind KpSt (kpFileStep b m s) (kpFileRun b m n)) (kobind KpSt (kpStep m s) (kpFileRun b m n)) (kobind KpSt (kpStep m s) (kpRun m n))
+        (@eq_congr (Option KpSt) (Option KpSt) (kpFileStep b m s) (kpStep m s) (fun (o : Option KpSt) => kobind KpSt o (kpFileRun b m n)) (kp_file_step b ha m s))
+        (kp_obind_ext (kpStep m s) (kpFileRun b m n) (kpRun m n) ih))
