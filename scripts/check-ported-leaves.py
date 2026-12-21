@@ -469,7 +469,7 @@ GATES = [
      'def rqU : Table := klTParam kp3', 'def rqU : Table := klTParam kp0',
      'rq_chk'),
     ('KAdmissionEmit',
-     ['kaApp', 'kaW4', 'kaSW', 'kaSg', 'kaMg', 'kaEncB', 'kaEnc', 'kaAsm', 'WE', 'wk', 'wp1', 'wp2', 'wp3', 'wp4', 'wp5', 'wp6', 'wp7', 'weRec', 'weInd', 'WEL', 'wnil', 'wcons', 'welRec', 'welInd', 'evU', 'mapU', 'kaInc', 'kaBin', 'BL', 'blnil', 'blcons', 'blRec', 'blVal', 'evB', 'mapB', 'val_inc', 'val_bin', 'val_pl', 'ev_val', 'map_val', 'kaC0', 'kaC1', 'kaC2', 'kaC3', 'kaC4', 'kaC5', 'kaC6', 'kaC7', 'kaC8', 'kaC9', 'kaC10', 'kaC11', 'kaC12', 'kaC13', 'kaC14', 'kaC15', 'kaC16', 'kaC17', 'kaC18', 'kaC19', 'kaC20', 'kaC21', 'kaC22', 'kaC23', 'kaC24', 'kaC25', 'kaC26', 'kaC27', 'kaC28', 'kaC29', 'kaC30', 'kaC31', 'kaC32', 'kaC33', 'kaC34', 'kaC35', 'kaC36', 'kaC37', 'kaC38', 'kaC39', 'kaC40', 'kaC41', 'kaC42', 'kaC43', 'kaC44', 'kaC45', 'kaC46', 'kaC47', 'kaC48', 'kaC49', 'kaC50', 'kaC51', 'kaC52', 'kaC53', 'kaC54', 'kaC55', 'kaC56', 'kaC57', 'kaC58', 'kaC59', 'kaC60', 'kaC61', 'kaC62', 'kaC63', 'kaC64', 'kaC65', 'kaC66', 'kaC67', 'kaC68', 'kaC69', 'kaC70', 'kaC71', 'kaC72', 'kaWes0_11', 'kaWes0_10', 'kaWes0_9', 'kaWes0_8', 'kaWes0_7', 'kaWes0_6', 'kaWes0_5', 'kaWes0_4', 'kaWes0_3', 'kaWes0_2', 'kaWes0_1', 'kaWes0_0', 'kaWes1_11', 'kaWes1_10', 'kaWes1_9', 'kaWes1_8', 'kaWes1_7', 'kaWes1_6', 'kaWes1_5', 'kaWes1_4', 'kaWes1_3', 'kaWes1_2', 'kaWes1_1', 'kaWes1_0', 'kaWes2_11', 'kaWes2_10', 'kaWes2_9', 'kaWes2_8', 'kaWes2_7', 'kaWes2_6', 'kaWes2_5', 'kaWes2_4', 'kaWes2_3', 'kaWes2_2', 'kaWes2_1', 'kaWes2_0', 'kaWes', 'kaGen', 'kaimg_g', 'kaimg_t', 'kaOneN', 'kaTwoN', 'kaFourN', 'kaSevenN', 'kaTTN', 'kaRKN', 'kaM1N', 'recN', 'rowN', 'slotN', 'peerN', 'kaImgB', 'v_tt', 'kval_pow2N', 'v_add', 'v_mul', 'v_rk', 'v_m1', 'v_rec', 'v_row', 'v_pick', 'v_slot', 'v_peer', 'mapU_cong', 'kaEmit_sound'],
+     ['val_inc', 'val_bin', 'val_pl', 'ev_val', 'map_val', 'kaimg_g', 'kaimg_t', 'v_tt', 'kval_pow2N', 'v_add', 'v_mul', 'v_rk', 'v_m1', 'v_rec', 'v_row', 'v_pick', 'v_slot', 'v_peer', 'mapU_cong', 'kaEmit_sound'],
      # One emitted word is changed.
      'def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC60)', 'def kaWes0_0 : WEL := (wcons (wk kaC0) (wcons (wk kaC17) (wcons (wk kaC17)',
      'kaimg_g'),
@@ -1208,13 +1208,8 @@ GATES = [
      # Mutant at dp84.
      'dp83 bl83', 'dp82 bl83',
      'dp84'),
-    ('FrontValidation',
-     ['fv_fence_suffix', 'fv_reject_fence_suffix', 'fv_rd1_short', 'fv_nums_short', 'fv_reject_short_asm', 'fv_malformed_codes', 'fv_malformed_rejected', 'fv_malformed_stream', 'fv_ex_short', 'fv_ex_fence', 'fv_rep_end', 'fv_exit', 'fv_front_total_with_end', 'fv_runs_mono', 'fv_front_total', 'fv_at_pre', 'fv_malformed_compiles'],
-     # Mutant at fv_reject_short_asm.
-     'fv_nums_short k ts fsBA2 hshort', 'fv_nums_short k ts fsBA1 hshort',
-     'fv_reject_short_asm'),
     ('S1Spec',
-     ['s1_ex_split', 's1_n20', 's1_n20_5', 's1_n20_6', 's1_n20_8', 's1_sc_good', 's1_sc_valid', 's1_sc_inv', 's1_after_copy', 's1_after_scan', 's1_stage1_spec', 's1_stage1_compiler', 's1_ex_stage1'],
+     ['s1_ex_split', 's1_n20', 's1_n20_5', 's1_n20_6', 's1_n20_8', 's1_sc_good', 's1_sc_valid', 's1_sc_inv', 's1_copy_inv', 's1_after_copy', 's1_after_scan', 's1_stage1_spec', 's1_stage1_compiler', 's1_ex_stage1'],
      # Mutant at s1_after_copy.
      'def S1Fin : Nat -> Stmt -> MSt -> Prop := fun (OUT : Nat) (s : Stmt) (m : MSt) => fmAt (smem m) OUT (kaAsm (compile s))', 'def S1Fin : Nat -> Stmt -> MSt -> Prop := fun (OUT : Nat) (s : Stmt) (m : MSt) => fmAt (smem m) (succ OUT) (kaAsm (compile s))',
      's1_after_copy'),
@@ -1229,7 +1224,7 @@ GATES = [
      '(s1_lt_mono5 E W (sregs st three) one l3E decide hw)', '(s1_lt_mono5 E W (sregs st three) six l3E decide hw)',
      's1_scan_cursors'),
     ('FrontSpanGuard',
-     ['fg_cmp', 'fg_guard_spec', 'fg_guard_accept', 'fg_ne_of', 'fg_ne_len', 'fg_ne_app', 'fg_guard_reject_ne', 'fg_guard_reject_suffix', 'fg_checked_accept', 'fg_ext_mk', 'fg_tmpl_ne', 'fg_token_extends', 'fg_tokens_extend', 'fg_tne_of', 'fg_stream', 'fg_end_split', 'fg_reject_tail', 'fg_checked_reject_suffix', 'fg_ex_guard'],
+     ['fg_cmp', 'fg_guard_spec', 'fg_guard_accept', 'fg_checked_accept', 'fg_ex_guard'],
      'def fgCompare : Stmt := sseq (sbasic (isub fgR23 one fgR21))',
      'def fgCompare : Stmt := sseq (sbasic (isub fgR23 two fgR21))',
      'fg_guard_spec'),
@@ -1244,7 +1239,7 @@ GATES = [
      '(s1_ws2 W hW zero four decide decide)', '(s1_ws2 W hW zero three decide decide)',
      's1_ws_tmpl'),
     ('FrontPipeline',
-     ['fp_main_exit', 'fp_j_exit', 'fp_main_loop', 'fp_after_copy', 'fp_after_scan', 'fp_stage1_with_length', 'fp_ne', 'fp_at_upd', 'fp_upd_same', 'fp_load_at', 'fp_record', 'fp_pipeline_with_length', 'fp_reject_suffix', 'fp_pipeline_correct', 'fp_bin', 'fp_runs_bin', 'fp_prefix_agreement', 'fp_reject_trailing', 'fp_ex_trailing'],
+     ['fp_main_exit', 'fp_j_exit', 'fp_main_loop', 'fp_after_copy', 'fp_after_scan', 'fp_stage1_with_length', 'fp_ne', 'fp_at_upd', 'fp_upd_same', 'fp_load_at', 'fp_record', 'fp_pipeline_with_length', 'fp_compile_handler'],
      # Mutant at fp_record.
      'def fpRecordLen : Nat -> Stmt := fun (lenw : Nat) => sseq (sbasic (li five lenw)) (sbasic (st five fmNine))', 'def fpRecordLen : Nat -> Stmt := fun (lenw : Nat) => sseq (sbasic (li five lenw)) (sbasic (st five five))',
      'fp_record'),
@@ -1268,6 +1263,71 @@ GATES = [
      # Mutant at ka_spec.
      '(hc : Eq BR (kaCodeB (kaImgB t b op)) (brok code))', '(hc : Eq BR (kaCodeB (kaImgB t yes op)) (brok code))',
      'ka_spec'),
+    ('KAsm',
+     ['ka_asm_fence'],
+     # Mutant at ka_asm_fence.
+     '  (kaW4 five zero zero zero)', '  (kaW4 six zero zero zero)',
+     'ka_asm_fence'),
+    ('FrontLoadEq',
+     ['fp_load_at_eq', 'fp_load_eq_ex'],
+     # Mutant at fp_load_at_eq.
+     '(kiOvr xs b m) m (fun (a : Nat) => fp_load_at xs b m a h)', '(kiOvr xs b m) mem0 (fun (a : Nat) => fp_load_at xs b m a h)',
+     'fp_load_at_eq'),
+    ('FrontSpanGuardReject',
+     ['fg_ne_of', 'fg_ne_len', 'fg_ne_app', 'fg_guard_reject_ne', 'fg_guard_reject_suffix', 'fg_ext_mk', 'fg_tmpl_ne', 'fg_token_extends', 'fg_tokens_extend', 'fg_tne_of', 'fg_stream', 'fg_end_split', 'fg_reject_tail', 'fg_checked_reject_suffix', 'fg_ex_tne'],
+     # Mutant at fg_tokens_extend.
+     '(fun (t : fsTok) (r : fsTL) (u : Bit) => yes)', '(fun (t : fsTok) (r : fsTL) (u : Bit) => no)',
+     'fg_tokens_extend'),
+    ('FrontValidationParse',
+     ['fv_fence_suffix', 'fv_reject_fence_suffix', 'fv_rd1_short', 'fv_nums_short', 'fv_reject_short_asm', 'fv_malformed_codes', 'fv_malformed_rejected', 'fv_malformed_stream', 'fv_ex_short', 'fv_ex_fence', 'fv_malformed_compiles'],
+     # Mutant at fv_reject_short_asm.
+     'fv_nums_short k ts fsBA2 hshort', 'fv_nums_short k ts fsBA1 hshort',
+     'fv_reject_short_asm'),
+    ('FrontValidation',
+     ['fv_rep_end', 'fv_exit', 'fv_front_total_with_end', 'fv_runs_mono', 'fv_front_total', 'fv_at_pre', 'fv_ex_at_pre'],
+     # Mutant at fv_ex_at_pre.
+     'theorem fv_ex_at_pre : FvAP nil := fv_at_pre nil', 'theorem fv_ex_at_pre : FvAP nil := fv_at_pre (cons zero nil)',
+     'fv_ex_at_pre'),
+    ('FrontPipelineReject',
+     ['fp_reject_suffix', 'fp_pipeline_correct', 'fp_bin', 'fp_runs_bin', 'fp_prefix_agreement', 'fp_reject_trailing', 'fp_ex_trailing'],
+     # Mutant at fp_reject_trailing.
+     'def fpFF : fsTL := consL fsTok (fsTkw fsKF) fsTnil', 'def fpFF : fsTL := fsTnil',
+     'fp_reject_trailing'),
+    ('KernelAccept',
+     ['kc_and_i', 'kc_and_e', 'kc_nleq_refl', 'accept_iff', 'kc_of_words', 'kc_of_bytes', 'sameBytes', 'kc_ex_little', 'kc_ex_reject'],
+     # Mutant at accept_iff.
+     '(words : NList) => fsNlEq words (kaAsm', '(words : NList) => fsNlEq (kaAsm (compile (kcall2 KF PO VS))) (kaAsm',
+     'accept_iff'),
+    ('KernelCompiler',
+     ['build', 'isolation', 'kc_iso', 'kc_body', 'kc_goal', 'source_to_isolation', 'kc_ex_goal'],
+     # Mutant at build.
+     'fp_compile_handler txt inn lenw hlw compiler valid source (kcall2 KF PO VS) parsed', 'fp_compile_handler txt inn lenw hlw compiler valid source (kcall2 KF VS PO) parsed',
+     'build'),
+    ('S1Build',
+     ['bd_start', 'bd_seq', 'build_eval', 's1_before', 's1_mono_push', 's1_three_le', 's1_lo_at', 's1_work_ck', 's1_seed_y', 's1_seed_z', 's1_finish', 's1_sb_eq', 's1_sb_lo', 's1_e20', 's1_ck_after_copy', 's1_gen_after_scan', 's1_gen_stage1', 'stage1_checked', 's1_at_shift', 's1_heap_at', 's1_ex_checked', 's1_ex_build'],
+     # Mutant at s1_seed_z.
+     '(le_add_r (sregs st2 fmNine) three)', '(le_add_r (sregs st2 fmNine) four)',
+     's1_seed_z'),
+    ('S1Production',
+     ['s1_bin', 's1_prod_run', 's1_lay_asm', 'production', 's1_ex_prod_run'],
+     # Mutant at s1_bin.
+     '(ki_ovr_at (kaAsm (compile p)) b (smem st))', '(ki_ovr_at (kaAsm (compile p)) zero (smem st))',
+     's1_bin'),
+    ('S1Handoff',
+     ['s1_mod4', 's1_hand', 's1_handoff'],
+     # Mutant at s1_hand.
+     '(s1AEm (add w64 (add w8 two)))', '(s1AEm (add w64 (add w8 three)))',
+     's1_hand'),
+    ('S1PipeChecked',
+     ['s1_rk', 's1_pc_tail', 's1_pc_runs', 's1_pcq_acc', 's1_lenw_lt', 's1_lenw_mod', 'pipeline_checked', 's1_ex_pc_runs'],
+     # Mutant at s1_lenw_mod.
+     '(s1_mod4 (ilen (compile s)))', '(s1_mod4 (fsLen (fsSer s)))',
+     's1_lenw_mod'),
+    ('KPrintCore',
+     ['kp_at_sound', 'kp_match_sound', 'kp_admit_sound', 'kp_puts_window', 'kp_putbyte_window', 'kp_scan_len', 'kp_emit_len'],
+     # Mutant at kp_scan_len.
+     '(kbcons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) kbnil)', '(kbcons (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 nz)))))))) (kbcons nz kbnil))',
+     'kp_scan_len'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
