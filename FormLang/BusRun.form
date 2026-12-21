@@ -1,0 +1,89 @@
+import BusDma
+import ScrubDecode
+
+# Port of FormLang/Architecture/ServiceResidentBus{Act,Run}.lean: one
+# byte-addressed RAM shared by the scrub CPU, checked device requests and
+# resident page walks. A pulse is one CPU step (at most one REP iteration),
+# one whole request, or one complete walk (even on fault). Fetch and the
+# faithful probe read the current RAM. A step commits only its own stores
+# (delta), never replaying the store log. Page events carry the walk root
+# (Lean jobCR3 resident t) explicitly.
+
+def bblock : X86Mem -> N -> Nat -> Bytes := fun (m : X86Mem) =>
+  fun (pc : N) (k : Nat) => natRec (fun (x : Nat) => N -> Bytes) (fun (a : N) => bsnil)
+    (fun (j : Nat) (r : N -> Bytes) (a : N) => bscons (m a) (r (nadd a (n1 nz)))) k pc
+def u12n : Nat := add six six
+def bfetch : X86Mem -> N -> ScDec := fun (m : X86Mem) (pc : N) => scDecode (bblock m pc u12n)
+
+# Lean Wipe store: zero the qword at p.
+def bzero8 : X86Mem -> N -> X86Mem := fun (m : X86Mem) (p : N) (x : N) =>
+  pick N (andB (xle p x) (notB (xle (nadd p (n0 (n0 (n0 (n1 nz))))) x))) nz (m x)
+def berase : Bytes -> X86Mem -> X86Mem := fun (xs : Bytes) =>
+  bytesRec (fun (l : Bytes) => X86Mem -> X86Mem) (fun (m : X86Mem) => m)
+    (fun (p : N) (t : Bytes) (r : X86Mem -> X86Mem) (m : X86Mem) => r (bzero8 m p)) xs
+def bdelta : ScOp -> ScS -> Bytes := fun (op : ScOp) (s : ScS) =>
+  sopRec (fun (o : ScOp) => Bytes)
+    (fun (i : N) => bsnil) (fun (d : N) => bsnil) (fun (d : N) => bsnil) (fun (q v : N) => bsnil) bsnil bsnil (fun (q : N) => bsnil)
+    (fun (a : N) => bsone a)
+    (pick Bytes (neq (sR s scR1) nz) bsnil (bsone (sR s scR7)))
+    bsnil bsnil (fun (p : N) => bsnil) bsnil op
+
+def faithfulRd : X86Mem -> ScReader := fun (m : X86Mem) (st : Bytes) (a : N) => hosome (bword m a)
+
+def BusF : Type := %type
+def bfnone : BusF := %ctor
+def bfsome : ScS -> X86Mem -> BusF := %ctor
+def bfRec : forall (C : BusF -> Type), C bfnone -> (forall (s : ScS) (m : X86Mem), C (bfsome s m)) -> forall (x : BusF), C x := %rec
+def bfire : ScS -> X86Mem -> BusF := fun (s : ScS) (m : X86Mem) =>
+  odRec (fun (d : ScDec) => BusF) bfnone
+    (fun (op : ScOp) (len : Nat) => osRec (fun (o : ScOS) => BusF) bfnone (fun (u : ScS) => bfsome u (berase (bdelta op s) m)) (sact (faithfulRd m) op len s))
+    (bfetch m (sPc s))
+
+def BEv : Type := %type
+def bePage : N -> N -> BEv := %ctor
+def beDma : DReq -> BEv := %ctor
+def bevRec : forall (C : BEv -> Type), (forall (root va : N), C (bePage root va)) -> (forall (q : DReq), C (beDma q)) -> forall (x : BEv), C x := %rec
+def Pulse : Type := %type
+def pcpu : Pulse := %ctor
+def pio : BEv -> Pulse := %ctor
+def pulseRec : forall (C : Pulse -> Type), C pcpu -> (forall (e : BEv), C (pio e)) -> forall (x : Pulse), C x := %rec
+def PLs : Type := %type
+def pqnil : PLs := %ctor
+def pqcons : Pulse -> PLs -> PLs := %ctor
+def pqRec : forall (C : PLs -> Type), C pqnil -> (forall (p : Pulse) (t : PLs), C t -> C (pqcons p t)) -> forall (l : PLs), C l := %rec
+def RLs : Type := %type
+def rlnil : RLs := %ctor
+def rlcons : DReply -> RLs -> RLs := %ctor
+def rqRec : forall (C : RLs -> Type), C rlnil -> (forall (y : DReply) (t : RLs), C t -> C (rlcons y t)) -> forall (l : RLs), C l := %rec
+
+# One event on RAM: the post-walk RAM (A marks even on fault), or a request.
+def BusEv : Type := %type
+def evMk : X86Mem -> RLs -> BusEv := %ctor
+def evRec : forall (C : BusEv -> Type), (forall (m : X86Mem) (rs : RLs), C (evMk m rs)) -> forall (x : BusEv), C x := %rec
+def bevent : BEv -> X86Mem -> BusEv := fun (e : BEv) (m : X86Mem) =>
+  bevRec (fun (x : BEv) => BusEv)
+    (fun (root va : N) => evMk (wrMem (walkBytes va three root yes yes no m)) rlnil)
+    (fun (q : DReq) => evMk (dsMem (dstep q m)) (rlcons (dsReply (dstep q m)) rlnil)) e
+
+def BusR : Type := %type
+def busNone : BusR := %ctor
+def busSome : ScS -> X86Mem -> RLs -> BusR := %ctor
+def busRec : forall (C : BusR -> Type), C busNone -> (forall (s : ScS) (m : X86Mem) (rs : RLs), C (busSome s m rs)) -> forall (x : BusR), C x := %rec
+def rlapp : RLs -> RLs -> RLs := fun (a b : RLs) => rqRec (fun (l : RLs) => RLs) b (fun (y : DReply) (t : RLs) (r : RLs) => rlcons y r) a
+def brPre : RLs -> BusR -> BusR := fun (pre : RLs) =>
+  busRec (fun (x : BusR) => BusR) busNone (fun (s : ScS) (m : X86Mem) (rs : RLs) => busSome s m (rlapp pre rs))
+
+def brun : PLs -> ScS -> X86Mem -> BusR := fun (q : PLs) =>
+  pqRec (fun (l : PLs) => ScS -> X86Mem -> BusR) (fun (s : ScS) (m : X86Mem) => busSome s m rlnil)
+    (fun (p : Pulse) (t : PLs) (r : ScS -> X86Mem -> BusR) (s : ScS) (m : X86Mem) =>
+      pulseRec (fun (x : Pulse) => BusR)
+        (bfRec (fun (x : BusF) => BusR) busNone (fun (u : ScS) (n : X86Mem) => r u n) (bfire s m))
+        (fun (e : BEv) => evRec (fun (x : BusEv) => BusR) (fun (n : X86Mem) (rs : RLs) => brPre rs (r s n)) (bevent e m)) p)
+    q
+
+# Regression: an empty schedule returns the state, and a DMA write pulse
+# before a CPU-free end records its reply.
+def zbs : ScS := sstart nz (fun (q : N) => nz) no no no
+def brReplies : BusR -> RLs := busRec (fun (x : BusR) => RLs) rlnil (fun (s : ScS) (m : X86Mem) (rs : RLs) => rs)
+theorem bus_run_io : Eq RLs (brReplies (brun (pqcons (pio (beDma (dqWrite dDevice nz nz one nz))) pqnil) zbs dRam0)) (rlcons dyWritten rlnil) :=
+  eq_refl (rlcons dyWritten rlnil)
