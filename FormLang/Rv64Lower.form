@@ -1,0 +1,161 @@
+import Rv64Enc
+import Rv64Low
+
+# Port of the bit-level half of FormLang/Backend/Rv64.lean that Rv64Low
+# leaves out: the remaining field encoders (addiw, slli, lui, sub, sltu, and,
+# ld, sd, bType, jType, ecall, sfence.vma) on Rv64Enc's Nat encoders, and
+# RInstr.encode over Rv64Low's RI. lowerB, liS and the register homes are
+# Rv64Low's; this file composes them with the encoding.
+
+# Small constants.
+def c9 : Nat := succ eight
+def rc11 : Nat := add five six
+def c26 : Nat := add c20 six
+def o3 : Nat := three
+def o19 : Nat := add (mul two eight) three
+def o27 : Nat := add o19 eight
+def o35 : Nat := add (mul four eight) three
+def o51 : Nat := add (mul three (mul two eight)) three
+def o55 : Nat := add o51 four
+def o99 : Nat := add (mul three (mul four eight)) three
+def o111 : Nat := add (mul seven (mul two eight)) (succ zero)
+def o115 : Nat := add o111 four
+def f32 : Nat := pow2 five
+
+# Remaining field encoders (Lean Rv64.lean).
+def rvShr : Nat -> Nat -> Nat := fun (x k : Nat) => natDiv x (pow2 k)
+def andM : Nat -> Nat -> Nat := fun (x k : Nat) => landF rvFuel x (mask k)
+def addiw : Nat -> Nat -> Int -> Nat := fun (rd rs : Nat) (i : Int) => iType i rs zero rd o27
+def slli : Nat -> Nat -> Nat -> Nat := fun (rd rs sh : Nat) => iType (ofNat sh) rs one rd o19
+def lui : Nat -> Int -> Nat := fun (rd : Nat) (i : Int) => rvOr (rvOr (rvShl (bits i c20) c12) (rvShl rd seven)) o55
+def subR : Nat -> Nat -> Nat -> Nat := fun (rd a b : Nat) => rType f32 b a zero rd o51
+def sltu : Nat -> Nat -> Nat -> Nat := fun (rd a b : Nat) => rType zero b a three rd o51
+def andR : Nat -> Nat -> Nat -> Nat := fun (rd a b : Nat) => rType zero b a seven rd o51
+def ldR : Nat -> Nat -> Nat := fun (rd rs : Nat) => iType (ofNat zero) rs three rd o3
+def sdR : Nat -> Nat -> Nat := fun (rs2 rs1 : Nat) => sType (ofNat zero) rs2 rs1 three o35
+def bType : Int -> Nat -> Nat -> Nat -> Nat := fun (imm : Int) (rs2 rs1 f3 : Nat) =>
+  let i := bits imm (succ c12);
+  rvOr (rvOr (rvOr (rvOr (rvOr (rvOr (rvOr (rvShl (andM (rvShr i c12) one) (add c26 five)) (rvShl (andM (rvShr i five) six) c25))
+    (rvShl rs2 c20)) (rvShl rs1 c15)) (rvShl f3 c12)) (rvShl (andM (rvShr i one) four) eight)) (rvShl (andM (rvShr i rc11) one) seven)) o99
+def jType : Int -> Nat -> Nat := fun (imm : Int) (rd : Nat) =>
+  let i := bits imm (succ c20);
+  rvOr (rvOr (rvOr (rvOr (rvOr (rvShl (andM (rvShr i c20) one) (add c26 five)) (rvShl (andM (rvShr i one) (add five five)) (succ c20)))
+    (rvShl (andM (rvShr i rc11) one) c20)) (rvShl (andM (rvShr i c12) eight) c12)) (rvShl rd seven)) o111
+def ecallW : Nat := o115
+# 0x12000073 = 9 <<< 25 + 0x73.
+def sfenceW : Nat := add (rvShl c9 c25) o115
+
+
+# RInstr.encode; branch and jump offsets are instructions, encoded in bytes (4 *).
+def riEncode : RI -> Nat := riRec (fun (x : RI) => Nat)
+  (fun (rd rs : Nat) (i : Int) => addi rd rs i) (fun (rd rs : Nat) (i : Int) => addiw rd rs i)
+  (fun (rd : Nat) (i : Int) => lui rd i) (fun (rd rs sh : Nat) => slli rd rs sh)
+  (fun (rd a b : Nat) => addR rd a b) (fun (rd a b : Nat) => subR rd a b)
+  (fun (rd a b : Nat) => sltu rd a b) (fun (rd a b : Nat) => andR rd a b)
+  (fun (rd rs : Nat) => ldR rd rs) (fun (rs2 rs1 : Nat) => sdR rs2 rs1) sfenceW
+  (fun (a b : Nat) (o : Int) => bType (zmul (ofNat four) o) b a zero) (fun (o : Int) => jType (zmul (ofNat four) o) zero) ecallW
+
+def riEncodeL : R6L -> NList := r6lRec (fun (l : R6L) => NList) nil (fun (i : RI) (t : R6L) (r : NList) => cons (riEncode i) r)
+
+# Decode of the derived encoders (fields read back with Rv64Enc's decoders).
+theorem addiw_dec (rd rs : Nat) (i : Int) (hd : Lt rd (pow2 five)) (hs : Lt rs (pow2 five)) :
+    TailDec (addiw rd rs i) (bits i c12) rs zero rd o27 :=
+  itype_int_dec i rs zero rd o27 hs (pow2_pos three) hd decide
+theorem slli_dec (rd rs sh : Nat) (hd : Lt rd (pow2 five)) (hs : Lt rs (pow2 five)) :
+    TailDec (slli rd rs sh) (bits (ofNat sh) c12) rs one rd o19 :=
+  itype_int_dec (ofNat sh) rs one rd o19 hs decide hd decide
+theorem ld_dec (rd rs : Nat) (hd : Lt rd (pow2 five)) (hs : Lt rs (pow2 five)) :
+    TailDec (ldR rd rs) (bits (ofNat zero) c12) rs three rd o3 :=
+  itype_int_dec (ofNat zero) rs three rd o3 hs decide hd decide
+theorem sd_dec (rs2 rs1 : Nat) (h2 : Lt rs2 (pow2 five)) (h1 : Lt rs1 (pow2 five)) :
+    SDec (sdR rs2 rs1) (bits (ofNat zero) c12) rs2 rs1 three o35 :=
+  stype_int_dec (ofNat zero) rs2 rs1 three o35 h2 h1 decide decide
+
+def RDec : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (x f7 rs2 rs1 f3 rd op : Nat) =>
+  And (TailDec x (add (rvShl f7 five) rs2) rs1 f3 rd op) (And (Eq Nat (dRs2 x) rs2) (Eq Nat (dF7 x) f7))
+theorem sub_dec (rd a b : Nat) (hd : Lt rd (pow2 five)) (ha : Lt a (pow2 five)) (hb : Lt b (pow2 five)) :
+    RDec (subR rd a b) f32 b a zero rd o51 :=
+  rtype_dec f32 b a zero rd o51 decide hb ha (pow2_pos three) hd decide
+theorem sltu_dec (rd a b : Nat) (hd : Lt rd (pow2 five)) (ha : Lt a (pow2 five)) (hb : Lt b (pow2 five)) :
+    RDec (sltu rd a b) zero b a three rd o51 :=
+  rtype_dec zero b a three rd o51 (pow2_pos seven) hb ha decide hd decide
+theorem and_dec (rd a b : Nat) (hd : Lt rd (pow2 five)) (ha : Lt a (pow2 five)) (hb : Lt b (pow2 five)) :
+    RDec (andR rd a b) zero b a seven rd o51 :=
+  rtype_dec zero b a seven rd o51 (pow2_pos seven) hb ha decide hd decide
+
+# lui: value ((bits i 20 <<< 5) + rd) <<< 7 + 0x37; the immediate, rd and opcode decode.
+theorem lui_val (rd : Nat) (i : Int) (hd : Lt rd (pow2 five)) :
+    Eq Nat (lui rd i) (add (rvShl (add (rvShl (bits i c20) five) rd) seven) o55) :=
+  let b := bits i c20;
+  let hb := bits_lt c20 i;
+  let A := add (rvShl b five) rd;
+  @eq_trans Nat (lui rd i) (rvOr (rvShl A seven) o55) (add (rvShl A seven) o55)
+    (@eq_congr Nat Nat (rvOr (rvShl b c12) (rvShl rd seven)) (rvShl A seven) (fun (z : Nat) => rvOr z o55)
+      (lor_stage c52 five seven b rd (lt_pow_up b c20 c32 hb) hd))
+    (lor_concat c57 A (lt_pow_up A c25 c32 (concat_lt c20 five b rd hb hd)) seven o55 decide)
+theorem lui_dec (rd : Nat) (i : Int) (hd : Lt rd (pow2 five)) :
+    And (Eq Nat (dOp (lui rd i)) o55) (And (Eq Nat (dRd (lui rd i)) rd) (Eq Nat (sF3 (lui rd i)) (bits i c20))) :=
+  let b := bits i c20;
+  let A := add (rvShl b five) rd;
+  let H := add (rvShl A seven) o55;
+  let p := peel seven A o55 decide;
+  let q := peel five b rd hd;
+  let g : Eq Nat (sRd H) A := @and_left (Eq Nat (natDiv H (pow2 seven)) A) (Eq Nat (natMod H (pow2 seven)) o55) p;
+  @eq_subst Nat H (lui rd i) (fun (x : Nat) => And (Eq Nat (dOp x) o55) (And (Eq Nat (dRd x) rd) (Eq Nat (sF3 x) b)))
+    (@eq_symm Nat (lui rd i) H (lui_val rd i hd))
+    (@and_intro (Eq Nat (dOp H) o55) (And (Eq Nat (dRd H) rd) (Eq Nat (sF3 H) b))
+      (@and_right (Eq Nat (natDiv H (pow2 seven)) A) (Eq Nat (natMod H (pow2 seven)) o55) p)
+      (@and_intro (Eq Nat (dRd H) rd) (Eq Nat (sF3 H) b)
+        (@eq_trans Nat (dRd H) (natMod A (pow2 five)) rd (@eq_congr Nat Nat (sRd H) A (fun (z : Nat) => natMod z (pow2 five)) g)
+          (@and_right (Eq Nat (natDiv A (pow2 five)) b) (Eq Nat (natMod A (pow2 five)) rd) q))
+        (@eq_trans Nat (sF3 H) (natDiv A (pow2 five)) b (@eq_congr Nat Nat (sRd H) A (fun (z : Nat) => natDiv z (pow2 five)) g)
+          (@and_left (Eq Nat (natDiv A (pow2 five)) b) (Eq Nat (natMod A (pow2 five)) rd) q))))
+
+# sfence.vma opcode field.
+def c18 : Nat := add rc11 seven
+theorem sfence_op : Eq Nat (dOp sfenceW) o115 :=
+  @and_right (Eq Nat (natDiv sfenceW (pow2 seven)) (rvShl c9 c18)) (Eq Nat (natMod sfenceW (pow2 seven)) o115)
+    (@eq_subst Nat (add (rvShl (rvShl c9 c18) seven) o115) sfenceW
+      (fun (x : Nat) => And (Eq Nat (natDiv x (pow2 seven)) (rvShl c9 c18)) (Eq Nat (natMod x (pow2 seven)) o115))
+      (@eq_congr Nat Nat (rvShl (rvShl c9 c18) seven) (rvShl c9 c25) (fun (z : Nat) => add z o115)
+        (@eq_trans Nat (mul (mul c9 (pow2 c18)) (pow2 seven)) (mul c9 (mul (pow2 c18) (pow2 seven))) (mul c9 (pow2 c25))
+          (re_mul_assoc c9 (pow2 c18) (pow2 seven))
+          (@eq_congr Nat Nat (mul (pow2 c18) (pow2 seven)) (pow2 (add c18 seven)) (mul c9)
+            (@eq_symm Nat (pow2 (add c18 seven)) (mul (pow2 c18) (pow2 seven)) (re_pow2_add c18 seven)))))
+      (peel seven (rvShl c9 c18) o115 decide))
+
+# End to end: Rv64Low's lowering of add x1,x2,x3 encodes to an R-type word
+# whose fields decode to the RV64 homes x6, x7, x8 and opcode 0x33.
+theorem reg_encode_lower_add : And (Eq RLR (lowerB (iadd one two three)) (rlok (r61 (radd six seven eight))))
+    (RDec (riEncode (radd six seven eight)) zero eight seven zero six o51) :=
+  @and_intro (Eq RLR (lowerB (iadd one two three)) (rlok (r61 (radd six seven eight)))) (RDec (riEncode (radd six seven eight)) zero eight seven zero six o51)
+    (eq_refl (lowerB (iadd one two three)))
+    (add_dec six seven eight decide decide decide)
+theorem reg_encode_ld : TailDec (riEncode (rld five four)) (bits (ofNat zero) c12) four three five o3 := ld_dec five four decide decide
+
+# Further Lean Rv64 encoders used by boot code.
+def beqW : Nat -> Nat -> Int -> Nat := fun (a b : Nat) (o : Int) => bType o b a zero
+def bneW : Nat -> Nat -> Int -> Nat := fun (a b : Nat) (o : Int) => bType o b a one
+def jal : Nat -> Int -> Nat := fun (rd : Nat) (o : Int) => jType o rd
+def swR : Nat -> Nat -> Int -> Nat := fun (rs2 rs1 : Nat) (o : Int) => sType o rs2 rs1 two o35
+def sbR : Nat -> Nat -> Int -> Nat := fun (rs2 rs1 : Nat) (o : Int) => sType o rs2 rs1 zero o35
+def sdO : Nat -> Nat -> Int -> Nat := fun (rs2 rs1 : Nat) (o : Int) => sType o rs2 rs1 three o35
+def ldO : Nat -> Nat -> Int -> Nat := fun (rd rs : Nat) (o : Int) => iType o rs three rd o3
+def lbuR : Nat -> Nat -> Int -> Nat := fun (rd rs : Nat) (o : Int) => iType o rs four rd o3
+def divu : Nat -> Nat -> Nat -> Nat := fun (rd a b : Nat) => rType one b a five rd o51
+def remu : Nat -> Nat -> Nat -> Nat := fun (rd a b : Nat) => rType one b a seven rd o51
+def csrrw : Nat -> Nat -> Nat -> Nat := fun (rd csr rs : Nat) => iType (ofNat csr) rs one rd o115
+def csrrs : Nat -> Nat -> Nat -> Nat := fun (rd csr rs : Nat) => iType (ofNat csr) rs two rd o115
+def csrrc : Nat -> Nat -> Nat -> Nat := fun (rd csr rs : Nat) => iType (ofNat csr) rs three rd o115
+def csrw : Nat -> Nat -> Nat := fun (csr rs : Nat) => csrrw zero csr rs
+def csrr : Nat -> Nat -> Nat := fun (rd csr : Nat) => csrrs rd csr zero
+# li rd n = (liS rd 12 (toS64 n)).map encode.
+def liW : Nat -> Nat -> NList := fun (rd n : Nat) => riEncodeL (liS rd r6n12 (r6toS64 n))
+theorem reg_liW : Eq NList (liW six five) (riEncodeL (r61 (raddi six zero (ofNat five)))) :=
+  @eq_congr R6L NList (liS six r6n12 (r6toS64 five)) (r61 (raddi six zero (ofNat five))) riEncodeL
+    (@eq_subst Int (ofNat five) (r6toS64 five) (fun (z : Int) => Eq R6L (liS six r6n12 z) (r61 (raddi six zero (ofNat five))))
+      (eq_refl (ofNat five)) r6_ex_liS)
+theorem divu_dec (rd a b : Nat) (hd : Lt rd (pow2 five)) (ha : Lt a (pow2 five)) (hb : Lt b (pow2 five)) :
+    RDec (divu rd a b) one b a five rd o51 := rtype_dec one b a five rd o51 decide hb ha decide hd decide
+theorem remu_dec (rd a b : Nat) (hd : Lt rd (pow2 five)) (ha : Lt a (pow2 five)) (hb : Lt b (pow2 five)) :
+    RDec (remu rd a b) one b a seven rd o51 := rtype_dec one b a seven rd o51 decide hb ha decide hd decide
