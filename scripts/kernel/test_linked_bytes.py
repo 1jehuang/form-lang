@@ -71,8 +71,8 @@ class LinkedBytes(unittest.TestCase):
         self.check_mutations([
             ('BindMainLaw', 'BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_ok40 (lit 0x0)', 'bcPublish'),
             ('BindMainLaw', 'BindMainFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
-            ('BindMainLaw', 'BindMainFlow', 'v_ok64 : V) =>\n    ret (lit 0x1)',
-             'v_ok64 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
+            ('BindMainLaw', 'BindMainFlow', 'v_ok66 : V) =>\n    ret (lit 0x1)',
+             'v_ok66 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
             ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
              'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
             ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
@@ -298,7 +298,7 @@ class LinkedBytes(unittest.TestCase):
                   ('BindSpineLaw', 'lit 0x16', 'lit 0x15'))
 
     def test_binder_implementation(self):
-        order = ('BindMain', 'BindMainLaw', 'BindMainFlow', 'BindPass', 'Words')
+        order = self.proof_order('BindMain')
         challenge = self.admitted_binder(order, ['ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
         guard = ('BindMain', 'ok = call bstStable\nif ok == 0 goto fail',
                  'ok = call bstStable\nif sectors == 0 goto fail')
@@ -308,6 +308,11 @@ class LinkedBytes(unittest.TestCase):
                   ('BindMain', 'ok = call bindReview\nif ok == 0 goto fail',
                    'ok = call bindReview\nif sectors == 0 goto fail'),
                   ('BindMainFlow', 'eq v_ok46 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+
+        challenge('bcPublish',
+                  ('BindMain', 'ok = call bgFinish\nif ok == 0 goto fail',
+                   'ok = call bgFinish\nif sectors == 0 goto fail'),
+                  ('BindMainFlow', 'eq v_ok48 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
 
         # Even a valid, unrelated theorem with the right name cannot
         # discharge the mandatory law.
@@ -320,7 +325,8 @@ class LinkedBytes(unittest.TestCase):
     def test_replay_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindReplay'), [
             'ArchFlow_bvJudge_witness', 'ArchLaw_bvSound', 'ArchLaw_bvAccept', 'ArchLaw_bvLocate',
-            'ArchLaw_vrTransfer', 'ArchLaw_vrSim', 'ArchLaw_vrAllocation'])
+            'ArchLaw_vrTransfer', 'ArchLaw_vrSim', 'ArchLaw_vrAllocation',
+            'ArchLaw_bgLinked', 'ArchLaw_bgInvocation'])
         # A checker that compares the inferred type to itself is not a
         # checker of the requested statement. Re-pin the code AND plan.
         wrong = ('BindReplay', 'bvSame actual ty 8192', 'bvSame actual actual 8192')
@@ -335,6 +341,31 @@ class LinkedBytes(unittest.TestCase):
                   ('BindReplay', 'bvJudge decl 8192', 'bvJudge decl 8193'),
                   ('BindReplayFlow', 'use_bvJudge in_decl (lit 0x2000)',
                    'use_bvJudge in_decl (lit 0x2001)'))
+
+    def test_joint_implementation(self):
+        # The result must be the closed application of the three actual
+        # proofs. A correct local check of the wrong term is insufficient.
+        challenge = self.admitted_binder(self.proof_order('BindFinal'), [
+            'ArchFlow_bgShape', 'ArchFlow_bgApply', 'ArchFlow_bgFinish', 'ArchLaw_bgCompose',
+            'ArchLaw_bgRecord', 'ArchLaw_bgRetain', 'ArchLaw_bgApplyLaw',
+            'ArchLaw_bgShapeLaw', 'ArchLaw_bgEndLaw'])
+        wrong = ('BindFinal', 'bkNode 6 partial second', 'bkNode 6 partial first')
+        challenge('ArchFlow_bgApply', wrong)
+        challenge('bgApplyLaw', wrong,
+                  ('BindFinalFlow', 'v_partial0 in_second', 'v_partial0 in_first'))
+        challenge('bgShapeLaw', ('BindFinal', 'bkThm second', 'bkThm first'),
+                  ('BindFinalFlow', 'use_bkThm in_second', 'use_bkThm in_first'))
+        challenge('bgEndLaw', ('BindFinal', 'goal = load64 slot 32', 'goal = load64 slot 24'),
+                  ('BindFinalFlow', 'at_bgBook (lit 0x20)', 'at_bgBook (lit 0x18)'))
+        challenge('bgRetain', ('BindFinal', 'store64 slot ref', 'store64 slot d'),
+                  ('BindFinalFlow', 'write64 v_slot1 (lit 0x0) v_ref4', 'write64 v_slot1 (lit 0x0) v_d5'))
+        challenge('bgRecord', ('BindFinal', 'bgKeep 32 name 7', 'bgKeep 24 name 7'),
+                  ('BindFinalFlow', 'use_bgKeep (lit 0x20)', 'use_bgKeep (lit 0x18)'))
+        self.check_mutations([
+            ('BindJoined', 'BindJoinRule', 'stable hq eq', 'stable hp ep', 'bgLinkedRule'),
+            ('BindJoined', 'BindJoinRule', 'decl reply trace', 'proof reply trace', 'bgLinkedRule'),
+            ('BindJoined', 'BindJoined', 'V lit (image t) plus sat less keep book\n      (run',
+             'V lit (image s) plus sat less keep book\n      (run', 'bgInvocation')])
 
     def test_heap_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFresh'), [
@@ -416,7 +447,7 @@ class LinkedBytes(unittest.TestCase):
 
     def test_review_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindReview'), [
-            'ArchLaw_brReview', 'ArchLaw_byReviewed', 'ArchLaw_byPublication'])
+            'ArchLaw_brReview', 'ArchLaw_byReviewed', 'ArchLaw_byPublication', 'ArchLaw_byChecks'])
         challenge('brReview',
                   ('BindReview', 'if ok == 0 goto bad\nok = call bindDrain',
                    'if line == 0 goto bad\nok = call bindDrain'),
@@ -427,8 +458,8 @@ class LinkedBytes(unittest.TestCase):
                   ('BindReviewFlow', 'eq v_ok51 (lit 0x0)', 'eq at_brvHost (lit 0x0)'))
         self.check_mutations([
             ('BindReviewed', 'BindReviewFlow', 'ret v_ok53', 'ret v_ok51', 'byReviews'),
-            ('BindExit', 'BindExit', 'next sectors y s x t sectorsNZ',
-             'next sectors y t x t sectorsNZ', 'byExitRule'),
+            ('BindExit', 'BindExit', 'next sectors y s x t w sectorsNZ',
+             'next sectors y t x t w sectorsNZ', 'byExitRule'),
             ('BindPublication', 'BindPublication', 'checked s x t run yes P',
              'checked s x t run matched P', 'byPassing'),
             ('BindLineStep', 'BindStaticFlow', 'in_file (lit 0x0) v_line5',
@@ -1589,6 +1620,17 @@ os.execv(form, args)
                 proxy = self.interpose(root=root + '.form', file=module + '.form', edits=[(old, new)])
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
+
+    def test_joint_conclusion(self):
+        # A transparent alias preserves type checking. It does not preserve
+        # the promised *exact* implication. No stale pin or failed compiler
+        # check should account for this refusal at the application itself.
+        proxy = self.interpose(root='RecheckSource.form', file='BindComplete.form', control=True,
+                               edits=[('BYChecks -> BVCollected -> BGComplete',
+                                       'BYChecks -> BVCollected -> ((fun (T : Prop) => T) BGComplete)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked bgCompose by term', (self.work / 'control').read_text().splitlines())
 
     def test_false_success(self):
         # The old marker-only path for auxiliary jobs would not see the

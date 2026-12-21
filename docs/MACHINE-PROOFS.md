@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-101 `law` proofs, including properties of **those same definitions**.
+110 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -836,6 +836,7 @@ is the one passed to both proof passes and program construction. The
 completed row count must match, the sector check must use the number
 returned by that construction. Stability, the cross-frame check and
 [review of the binder's laws](../scripts/kernel/machine/BindReview.form)
+and [application of the checked producers](../scripts/kernel/machine/BindFinal.form)
 must all succeed before the result can be reported.
 The proof factors the direct label once before supplying the actual failure
 continuations, to avoid repeatedly expanding the whole reporting path.
@@ -935,12 +936,32 @@ of arbitrary subordinate procedures. Premises include word equality,
 nonwrapping slot layout, byte and word load/store laws, disjoint buffers
 and preservation of live ticket fields by unrelated operations.
 
-[Place the frame check at the receipt](../scripts/kernel/machine/BindJobJudgment.form)
-by instantiating the frame operation with `bvInspect`. `bvCollected` then
-uses that same receipt to derive scope and typing at **every** declaration
-index. Both the status proof and this elimination rule are mandatory:
-they are separate Form roots because the combined term frame exceeds
-the single-frame limit.
+[bvCollected](../scripts/kernel/machine/BindJobJudgment.form) consumes
+the same receipt with the frame operation fixed to `bvInspect`. It derives
+scope and typing at **every** declaration index. The publication and
+receipt proofs exceed the single-frame limit together. To connect them,
+the binder constructs and checks one more theorem after draining the
+queue, before reporting success:
+
+    bgCompose byChecks bvCollected : BGComplete
+
+[bgCompose](../scripts/kernel/machine/BindComplete.form)
+transfers the receipt result to the saved source in each of the 17 review
+lines and to earlier explicit jobs under the scheduling conditions above.
+The [application gate](../scripts/kernel/machine/BindFinal.form) retains
+exact, once-only references from three checked frames. It requires the
+ordered domains of `BGComposition` to be the types of the two producers,
+the conclusion to be `BGComplete`, and `bvCheck` to accept the constructed
+application. [bgLinked](../scripts/kernel/machine/BindJoined.form) connects
+the actual nodes in trial memory to the typing judgment. A log, three
+unrelated successful checks or a theorem with another conclusion cannot
+replace that application.
+
+`test_joint_conclusion` adds a definitionally equal wrapper around the
+conclusion. The individual proofs still type-check, but the binder rejects
+the changed signature. `test_joint_implementation` also changes the
+implementation and its corresponding plan together and requires rejection
+by the enclosing Form laws.
 
 ### From a frame to typed source declarations
 
