@@ -272,5 +272,9 @@ python3 -B scripts/kernel/gen-scrub-windows.py "$d/resident.elf" --check
 ./form --check FormLang/ScrubTail.form >/dev/null
 # checkFaults: a nonzero read at any probe of each scan ends at OUT with 0x12.
 for j in 0 1 2; do ./form --check "FormLang/ScrubFault$j.form" >/dev/null; done
+# checkPrime in Form: the code words are this ELF's bytes, and PrimeGP (which
+# imports the run, link, clear and read proofs) checks the final memory.
+python3 -B scripts/kernel/gen-prime-text.py "$d/resident.elf" --check
+./form --check FormLang/PrimeGP.form >/dev/null
 python3 -B scripts/kernel/test_ready.py "$d/ready.o"
 mv "$d/resident.elf" .lake/serverless/resident.elf
