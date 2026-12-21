@@ -1,0 +1,36 @@
+import BindProtection
+
+# Each locked lane selects the image for every scratch state.
+theorem bmReads : BMGroup -> BMReads :=
+  fun (group : BMGroup) (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+      (join : BMJoin V) (image : V -> V) (bank : V -> BSBit V) (s : V -> V) (a o : V)
+      (mask : bmMask V lit plus bank (plus a o) (BSZero V)) =>
+    let pos := fun (i : V) => plus (plus a o) i;
+    group V lit join (fun (i : V) => bmView V image bank s (pos i))
+      (fun (i : V) => image (pos i))
+      (fun (i : V) (lane : BMLane V lit i) (S : V -> Prop)
+          (h : S (bmView V image bank s (pos i))) =>
+        mask i lane (fun (b : BSBit V) => S (b (image (pos i)) (s (pos i)))) h)
+
+# Follow the two protected references before reading declaration fields.
+theorem bmImmutable : BMReads -> BMImmutable :=
+  fun (reads : BMReads) (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V)
+      (less : V -> V -> Prop) (join : BMJoin V) (image : V -> V) (bank : V -> BSBit V)
+      (table n : V)
+      (frozen : BMFrozen V lit (bmWide V lit plus join image) plus mul less bank table n)
+      (i : V) (bound : less i n) (s : V -> V) (P : Prop) =>
+    let load := bmWide V lit plus join image;
+    let get := bmReadAt V lit plus join image bank s;
+    let locked := fun (p o : V) => bmMask V lit plus bank (plus p o) (BSZero V);
+    let agree := fun (p o : V) => BCIdent V (get p o) (load p o);
+    let read := reads V lit plus join image bank s;
+    let field := lit bvSixteen;
+    let rec := plus table (mul i (lit bvStride));
+    let ref := load rec field;
+    let addr := load ref field;
+    fun (k : agree rec field -> agree ref field ->
+        (forall (o : V), VRField V lit o -> agree addr o) -> P) =>
+      frozen i bound P (fun (r : locked rec field) (d : locked ref field)
+          (fields : forall (o : V), VRField V lit o -> locked addr o) =>
+        k (read rec field r) (read ref field d)
+          (fun (o : V) (f : VRField V lit o) => read addr o (fields o f)))

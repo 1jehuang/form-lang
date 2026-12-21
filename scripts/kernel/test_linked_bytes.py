@@ -367,6 +367,20 @@ class LinkedBytes(unittest.TestCase):
             ('BindJoined', 'BindJoined', 'V lit (image t) plus sat less keep book\n      (run',
              'V lit (image s) plus sat less keep book\n      (run', 'bgInvocation')])
 
+    def test_memory_instance(self):
+        # Recompute the dependency pin. The actual byte and word operations
+        # must still implement the reader and the disjoint queue views.
+        challenge = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_bmReal', 'ArchLaw_byChecks'])
+        challenge('bmPoint', ('BindOctets', 'q (f i) x', 'q (f p) x'))
+        challenge('bmWrites', ('BindByteBus', 's (plus a o) (split x)', 's (plus a a) (split x)'))
+        challenge('bmQueue', ('BindPlanes', 'q x (s q (BSZero V))', 'q p (s q (BSZero V))'))
+        challenge('bmImmutable', ('BindProtection', 'let field := lit bvSixteen;', 'let field := lit bvZero;'))
+        challenge('bmReal', ('BindRealized', 'choose s cur z x cell z', 'choose s cell z x cur z'))
+        self.check_mutations([
+            ('BindComplete', 'BindComplete', 'count cell cur table log',
+             'count cur cell table log', 'bgPhysical')])
+
     def test_heap_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFresh'), [
             'ArchFlow_bvNew', 'ArchLaw_brFresh', 'ArchLaw_brStore'])

@@ -1,0 +1,61 @@
+import BindOctets
+
+# Test opposite projections on arguments ordered to produce z then o.
+def bmdCase (V : Type1) (a b : BSBit V) : Prop :=
+  forall (P : Prop), (BCIdent (BSBit V) a b -> P) -> (BCDiff (BSBit V) a b -> P) -> P
+
+theorem bmdSame (V : Type1) (a : BSBit V) : bmdCase V a a :=
+  fun (P : Prop) (yes : BCIdent (BSBit V) a a -> P) (no : BCDiff (BSBit V) a a -> P) =>
+    yes (bsRefl (BSBit V) a)
+
+theorem bmdApart (V : Type1) (a b : BSBit V) (x y : V)
+    (d : BCDiff V (a x y) (b x y)) : bmdCase V a b :=
+  fun (P : Prop) (yes : BCIdent (BSBit V) a b -> P) (no : BCDiff (BSBit V) a b -> P) =>
+    no (fun (Q : Prop) (e : BCIdent (BSBit V) a b) =>
+      d Q (e (fun (c : BSBit V) => BCIdent V (a x y) (c x y)) (bsRefl V (a x y))))
+
+theorem bmdBit (V : Type1) (z o : V) (d : BCDiff V z o) (a b : BSBit V)
+    (va : BSView V a) (vb : BSView V b) : bmdCase V a b :=
+  va (fun (c : BSBit V) => bmdCase V c b)
+    (vb (bmdCase V (BSZero V)) (bmdSame V (BSZero V))
+      (bmdApart V (BSZero V) (BSOne V) z o d))
+    (vb (bmdCase V (BSOne V)) (bmdApart V (BSOne V) (BSZero V) o z d)
+      (bmdSame V (BSOne V)))
+
+# Decide agreement without assuming exactness of any suffix.
+def bmdTest (V : Type1) (r : V -> V -> Prop) : Prop :=
+  forall (x y : V) (P : Prop), (r x y -> P) -> (BCNever (r x y) -> P) -> P
+
+theorem bmdFold (V : Type1) (sel : BSSelect V V) (r : V -> V -> Prop)
+    (bits : BSFinite V V sel r) (z o : V) (d : BCDiff V z o) : bmdTest V r :=
+  bits (fun (s : BSSelect V V) (u : V -> V -> Prop) => bmdTest V u)
+    (fun (x y : V) (P : Prop) (yes : BSAll V x y -> P) (no : BCNever (BSAll V x y) -> P) =>
+      yes (fun (Q : Prop) (h : Q) => h))
+    (fun (b : V -> BSBit V) (t : BSSelect V V) (u : V -> V -> Prop)
+      (view : forall (a : V), BSView V (b a)) (ih : bmdTest V u)
+      (x y : V) (P : Prop) (yes : BSMore V V b u x y -> P) (no : BCNever (BSMore V V b u x y) -> P) =>
+      bmdBit V z o d (b x) (b y) (view x) (view y) P
+        (fun (e : BCIdent (BSBit V) (b x) (b y)) => ih x y P
+          (fun (h : u x y) => yes (fun (Q : Prop)
+            (k : BCIdent (BSBit V) (b x) (b y) -> u x y -> Q) => k e h))
+          (fun (miss : BCNever (u x y)) => no (fun (Q : Prop) (h : BSMore V V b u x y) =>
+            h Q (fun (head : BCIdent (BSBit V) (b x) (b y)) => miss Q))))
+        (fun (bad : BCDiff (BSBit V) (b x) (b y)) => no
+          (fun (Q : Prop) (h : BSMore V V b u x y) =>
+            h Q (fun (head : BCIdent (BSBit V) (b x) (b y)) (tail : u x y) => bad Q head))))
+
+theorem bmdRefl (V : Type1) (sel : BSSelect V V) (r : V -> V -> Prop)
+    (bits : BSFinite V V sel r) (x : V) : r x x :=
+  bits (fun (s : BSSelect V V) (u : V -> V -> Prop) => u x x)
+    (fun (Q : Prop) (h : Q) => h)
+    (fun (b : V -> BSBit V) (t : BSSelect V V) (u : V -> V -> Prop)
+      (view : forall (a : V), BSView V (b a)) (ih : u x x) (Q : Prop)
+      (k : BCIdent (BSBit V) (b x) (b x) -> u x x -> Q) => k (bsRefl (BSBit V) (b x)) ih)
+
+theorem bmDecide : BMDecide :=
+  fun (V : Type1) (sel : BSSelect V V) (r : V -> V -> Prop)
+    (bits : BSFinite V V sel r) (exact : BSExact V r) (z o : V) (d : BCDiff V z o)
+    (x y : V) (P : Prop) (yes : BCIdent V x y -> P) (no : BCDiff V x y -> P) =>
+    bmdFold V sel r bits z o d x y P (fun (h : r x y) => yes (exact x y h))
+      (fun (miss : BCNever (r x y)) => no (fun (Q : Prop) (e : BCIdent V x y) =>
+        miss Q (e (r x) (bmdRefl V sel r bits x))))

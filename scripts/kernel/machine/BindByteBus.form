@@ -1,0 +1,55 @@
+import BindOctets
+
+# Immutable receipt bytes and writable scratch share a byte address
+# space. The protection function selects a bank, not a word value.
+def bmView (V : Type1) (image : V -> V) (bank : V -> BSBit V) (s : V -> V) (p : V) : V :=
+  bank p (image p) (s p)
+
+def bmMask (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (bank : V -> BSBit V) (a : V) (b : BSBit V) : Prop :=
+  forall (i : V), BMLane V lit i -> BCIdent (BSBit V) (bank (plus a i)) b
+
+def BMSeparate (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (a b : V) : Prop :=
+  forall (i j : V), BMLane V lit i -> BMLane V lit j -> BCDiff V (plus a i) (plus b j)
+
+def bmWide (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (s : V -> V) (a o : V) : V :=
+  bmGroup V lit join (fun (i : V) => s (plus (plus a o) i))
+
+def bmReadAt (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (image : V -> V) (bank : V -> BSBit V) (s : V -> V) : V -> V -> V :=
+  bmWide V lit plus join (bmView V image bank s)
+
+def bmWriteAt (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (split : V -> V -> V)
+    (sel : BSSelect V V) (s : V -> V) (a o x : V) : V -> V :=
+  bmBlast V lit plus sel s (plus a o) (split x)
+
+def bmOctet (V : Type1) (plus : V -> V -> V) (image : V -> V) (bank : V -> BSBit V)
+    (s : V -> V) (a o : V) : V := bmView V image bank s (plus a o)
+
+def bmShort (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (image : V -> V) (bank : V -> BSBit V) (s : V -> V) (a o : V) : V :=
+  let at := fun (i : W64) => bmView V image bank s (plus (plus a o) (lit i));
+  let z := lit bvZero;
+  join (at bvZero) (at bvOne) (at bvTwo) (at bvThree) z z z z
+
+def bmWriteOne (V : Type1) (lit : W64 -> V) (plus split : V -> V -> V) (sel : BSSelect V V)
+    (s : V -> V) (a o x q : V) : V := sel (plus a o) q (split x (lit bvZero)) (s q)
+
+def BMReads : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (image : V -> V) (bank : V -> BSBit V) (s : V -> V) (a o : V),
+  bmMask V lit plus bank (plus a o) (BSZero V) ->
+  BCIdent V (bmReadAt V lit plus join image bank s a o) (bmWide V lit plus join image a o)
+
+def BMWrites : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (split : V -> V -> V) (sel : BSSelect V V) (image : V -> V) (bank : V -> BSBit V),
+  BMCodec V lit join split -> BMAdd V plus -> BMSplit V -> BMSelect V sel ->
+  forall (s : V -> V) (a o x : V), bmMask V lit plus bank (plus a o) (BSOne V) ->
+  BCIdent V x (bmReadAt V lit plus join image bank (bmWriteAt V lit plus split sel s a o x) a o)
+
+def BMSpare : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (split : V -> V -> V) (sel : BSSelect V V) (image : V -> V) (bank : V -> BSBit V),
+  BMSelect V sel -> forall (s : V -> V) (a o x b j : V),
+  BMSeparate V lit plus (plus a o) (plus b j) ->
+  BCIdent V (bmReadAt V lit plus join image bank s b j)
+    (bmReadAt V lit plus join image bank (bmWriteAt V lit plus split sel s a o x) b j)

@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-113 `law` proofs, including properties of **those same definitions**.
+114 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1008,9 +1008,22 @@ declaration count during expansion. [Routing proofs](../scripts/kernel/machine/B
 check all eight entry projections and the global addresses even when
 swapped operands have the same type.
 
+The checked conclusion includes both the general theorem and a
+[byte-addressed instance](../scripts/kernel/machine/BindComplete.form).
+[bmReal](../scripts/kernel/machine/BindRealized.form) supplies equality
+from a finite exact bit view, the queue word and byte projections, and
+the reader's load/store laws. The [reader](../scripts/kernel/machine/BindByteBus.form)
+assembles a word from eight low-to-high lanes. A store writes those eight
+lanes. The proof derives the count after a store and after a separate
+cursor update. The read-only mask protects the table references, declaration
+pointers and three declaration fields, not specified answers to reads.
+`test_memory_instance` changes the operands, recomputes the source
+pin and requires the corresponding Form declaration to fail.
+
 The proof quantifies over word operations, memory, system-call effects
-and the possible replies of the other frame and queue operations. The table and existing triples must be
-stable and the cursor and counter must be separate. The RAM proof
+and the possible replies of the other frame and queue operations. The
+encoding must round-trip, offsets must be cancellable, and the mask and
+separation conditions must hold at the specified addresses. The RAM proof
 requires a faithful address-bit view, nonoverlapping allocation fields
 and separation of live words from later writes until the trial ends.
 These are address and lifetime conditions, not assumed values of
