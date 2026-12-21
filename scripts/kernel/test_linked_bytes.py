@@ -355,7 +355,7 @@ class LinkedBytes(unittest.TestCase):
                   ('BindConcludeFlow', 'use_bkNode (lit bvFour) in_prior', 'use_bkNode (lit bvFour) in_report'))
         challenge('boStartLaw', ('BindConclude', 'bgKeep 56 name 7', 'bgKeep 64 name 7'),
                   ('BindRememberFlow', 'use_bgKeep (lit boRightWord)', 'use_bgKeep (lit boEndWord)'))
-        challenge('boLinkedRule', ('BindJoinRule', 'show producer proof report', 'show producer a report'))
+        challenge('djLinkedRule', ('BindJoinRule', 'show producer proof report', 'show producer a report'))
 
     def test_graft_implementation(self):
         # A shape-preserving re-pin must not rescue the wrong argument,
@@ -375,7 +375,7 @@ class LinkedBytes(unittest.TestCase):
                   ('BindGraftFlow', 'use_bkWord in_name in_len', 'use_bkWord in_name in_name'))
         final = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bgEndLaw'])
         final('bgEndLaw', ('BindFinal', 'if proof != 0 goto done', 'if ok != 0 goto done'),
-              ('BindFinalFlow', 'eq v_proof10 (lit bvZero)', 'eq v_ok8 (lit bvZero)'))
+              ('BindFinalFlow', 'eq v_proof12 (lit bvZero)', 'eq v_ok8 (lit bvZero)'))
 
     def test_joint_implementation(self):
         # The result must be the closed application of the three actual
@@ -401,8 +401,8 @@ class LinkedBytes(unittest.TestCase):
         self.check_mutations([
             ('BindJoined', 'BindJoinRule', 'live hq eq', 'live hp ep', 'boBuild'),
             ('BindJoined', 'BindJoinRule', 'decl reply trace', 'proof reply trace', 'boBuild'),
-            ('BindJoined', 'BindJoined', 'V lit (image t) plus sat less keep book\n      (run',
-             'V lit (image s) plus sat less keep book\n      (run', 'bgInvocation')])
+            ('BindJoined', 'BindJoined', 'bgJudged V lit (image t) plus sat less keep book -> P) =>',
+             'bgJudged V lit (image s) plus sat less keep book -> P) =>', 'bgInvocation')])
 
     def test_memory_instance(self):
         # Recompute the dependency pin. The actual byte and word operations
@@ -483,6 +483,43 @@ class LinkedBytes(unittest.TestCase):
         challenge('bqFold',
                   ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
                   ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
+
+    def test_grammar_index(self):
+        # Strengthen the receipt at its own address, count and source.
+        # Neither another proof nor another successful job can supply it.
+        self.check_mutations([
+            ('BindCertificate', 'BindCertificate', 'extend u n (plus j (lit bySource)) paid',
+             'extend u size (plus j (lit bySource)) paid', 'bgDeliver'),
+            ('BindCertificate', 'BindCertificate', 'extend u n (plus j (lit bySource)) paid',
+             'extend u n j paid', 'bgDeliver'),
+            ('BindGeneral', 'BindGeneral', 'valid u (btZero V lit plus sat mul less layout)',
+             'valid u (btZero V lit sat plus mul less layout)', 'bgOnJob'),
+            ('BindGraftEnd', 'BindGraftEnd', 'keep result grammar final t nf',
+             'keep proof grammar final t nf', 'dgFinish'),
+            ('BindGraftTrial', 'BindGraftTrial', 'keep publication f grammar target result checked',
+             'keep publication g grammar target result checked', 'djLine'),
+        ])
+
+    def test_joint_language(self):
+        # The second proof must survive boRequire, the fourth must reach
+        # djSeal, and its language argument must also index the goal.
+        give = self.admitted_binder(self.proof_order('BindConclude'), ['ArchLaw_boLinked'])
+        give('boRequireLaw', ('BindConclude', 'report target\nif ok == 0 goto bad\nreturn ok',
+                              'report target\nif ok == 0 goto bad\nreturn 1'),
+             ('BindConcludeFlow', 'ret v_ok9', 'ret (lit bvOne)'))
+        select = self.admitted_binder(self.proof_order('BindFinal'), [
+            'ArchLaw_bgEndLaw', 'ArchLaw_diClose'])
+        select('bgEndLaw', ('BindFinal', 'djSeal ok proof', 'djSeal ok ok'),
+               ('BindFinalFlow', 'use_djSeal v_ok8 v_proof10', 'use_djSeal v_ok8 v_ok8'))
+        join = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchFlow_djSeal', 'ArchLaw_djRoute'])
+        wrong = ('BindExports', 'bgApply publication spec grammar goal',
+                 'bgApply publication spec publication goal')
+        join('ArchFlow_djSeal', wrong)
+        join('djRoute', wrong, ('BindGraftFlow', 'v_spec1 in_grammar v_goal6',
+                                'v_spec1 in_publication v_goal6'))
+        join('djRoute', ('BindExports', 'bkNode 6 claim spec', 'bkNode 6 claim claim'),
+             ('BindGraftFlow', 'v_claim4 v_spec1', 'v_claim4 v_claim4'))
 
     def test_expansion(self):
         # A source expansion is one stateful call, not an independent
@@ -632,7 +669,7 @@ class LinkedBytes(unittest.TestCase):
             ('BindRootReader', 'BindReader', prefix + 'p_bindRead)', prefix + 'p_bfRead)', 'btEmbedded'),
             ('BindRootEntry', *slot, 'btEntryStep'),
             ('BindComplete', 'BindComplete', '(btZero V lit plus sat mul less layout)',
-             '(btZero V lit plus plus mul less layout)', 'bgPhysical'),
+             '(btZero V lit plus plus mul less layout)', 'djProcess'),
         ])
 
     def test_input_application(self):
@@ -2121,6 +2158,19 @@ os.execv(form, args)
                 proxy = self.interpose(root=root + '.form', file=module + '.form', edits=[(old, new)])
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
+
+    def test_publication_specialization(self):
+        # The first four checks still succeed. Even the arguments of
+        # the last application have the right types. Its new result,
+        # however, is an implication rather than BOResult djGrammar.
+        proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
+                               edits=[('DJFits guide -> BOResult guide',
+                                       'DJFits guide -> Prop -> BOResult guide'),
+                                      ('(upgrade : DJFits guide)',
+                                       '(upgrade : DJFits guide) (other : Prop)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
 
     def test_expansion_conclusion(self):
         # All three prior applications still pass. The substituted

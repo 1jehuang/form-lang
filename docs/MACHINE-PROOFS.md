@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-159 `law` proofs, including properties of **those same definitions**.
+160 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -967,6 +967,8 @@ must check before it can report success:
     boCompose (bgCompose byChecks bvCollected) boReport : BOEndToEnd
     dtClose dtProject ddBound : DTComplete
     diClose (dtClose dtProject ddBound) diApplied : DIComplete
+    boCompose (bgCompose byChecks bvCollected) boReport djGrammar
+      (diClose (dtClose dtProject ddBound) diApplied) : BOResult djGrammar
 
 [bgCompose](../scripts/kernel/machine/BindComplete.form)
 transfers the receipt result to the saved source in each of the 17 review
@@ -1287,8 +1289,8 @@ the transient table of the last frame. Repeated imports of the same
 interned declaration are one node. A different commit with the same
 name, a missing name, a wrong declaration kind or an inexact conclusion
 is fatal. [dgCurrent](../scripts/kernel/machine/BindGraftCurrent.form)
-derives the two prior judgments and both reader applications on the same
-successful `bgFinish` path. [Its witnesses](../scripts/kernel/machine/BindGraftFact.form)
+derives the two prior judgments, both reader applications and their
+specialization on the same successful `bgFinish` path. [Its witnesses](../scripts/kernel/machine/BindGraftFact.form)
 include the actual proof pointer, the key's byte chain, and uniqueness
 for the search count **at that call**. It uses the static name buffers,
 field separation from intervening stores and the same allocation and
@@ -1313,7 +1315,23 @@ same batch. `test_expansion` mutates the proof operands;
 `test_expansion_implementation` changes a constructor argument, the
 incoming goal or the supplied proof, including with a matching changed
 plan. `test_expansion_conclusion` uses a convertible but structurally
-different final implication.
+different implication.
+
+The [fifth application](../scripts/kernel/machine/BindExports.form) checks
+the second proof applied to `djGrammar` and the fourth proof. In the
+[result](../scripts/kernel/machine/BindPackage.form), the [language](../scripts/kernel/machine/BindDialect.form)
+pairs a dispatch table with a source judgment. The disk, import tree
+and frame reader all use the same table at the same job. For a paid
+source, [bgDeliver](../scripts/kernel/machine/BindCertificate.form)
+supplies the grammar derivation at **that** count and source address
+from the same `BXRecord` used for scope and typing. This does not
+require the environment to provide a parse. [djLine](../scripts/kernel/machine/BindGraftTrial.form)
+checks the application witness and the identical language reference in
+the goal. `test_grammar_index` and `test_joint_language` change the
+count, source, proof operands or goal index. `test_publication_specialization`
+adds an extra implication to the result of the otherwise well-typed
+provider. The four earlier applications suffice to check the arguments,
+but not the result; the fifth must reject it.
 
 The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
 for indexing, memory and I/O. Its primitives are increment, zero and
