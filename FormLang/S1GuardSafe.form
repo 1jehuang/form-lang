@@ -1,0 +1,76 @@
+# Port of FormLang/Stage2/GuardSafe.lean, theorem guard_safe: the runtime span
+# guard fgGuard (FrontSpanGuard, the port of SpanGuard) runs safely under the
+# FrontSafeLink memory model, reports r23 = 0 and leaves memory unchanged.
+# Generalization: Lean fixes the input at IN; here `inn` is any address with
+# fslLo <= inn (Lean's IN = s1IN instance: s1_ex_guard_safe).
+# OPEN (not ported, need NativeBootstrap seedCode/serialized_safe in Form):
+# branchPC, stagePC, then_at, pipeline_at, guard_at, branch_at, stage1_at,
+# enter_stage, stage1_entered. No axioms.
+import FrontSpanGuard
+import S1StageSafe
+
+def s1gsU : Nat -> MSt -> MSt := fun (inn : Nat) (s : MSt) => execB (li one inn) (execB (iadd fgR21 two fgR22) (execB (li fgR22 zero) s))
+def S1GSG : Nat -> MSt -> MSt -> Prop := fun (inn : Nat) (s t : MSt) =>
+  And (FslRun (fgGuard inn) s t) (And (Eq Nat (sregs t fgR23) zero) (Eq Heap (smem t) (smem s)))
+def s1gsC : MSt -> MSt := fun (a : MSt) => execB (iadd fgR23 fgR23 fgR24) (execB (isub fgR24 fgR21 one) (execB (isub fgR23 one fgR21) a))
+theorem s1gs_u1 (inn : Nat) (s : MSt) (P : Nat -> Prop) (h : P inn) : P (sregs (s1gsU inn s) one) := @eq_subst Nat inn (sregs (s1gsU inn s) one) P (eq_refl inn) h
+theorem s1gs_um (inn : Nat) (s : MSt) (P : Heap -> Prop) (h : P (smem s)) : P (smem (s1gsU inn s)) := @eq_subst Heap (smem s) (smem (s1gsU inn s)) P (eq_refl (smem s)) h
+def s1gs3 : Basic -> Basic -> Basic -> Stmt := fun (x y z : Basic) => sseq (sbasic x) (sseq (sbasic y) (sbasic z))
+theorem s1gs_b3 (x y z : Basic) (s : MSt) (hx : fslSafeB fslEnd x s) (hy : fslSafeB fslEnd y (execB x s)) (hz : fslSafeB fslEnd z (execB y (execB x s))) :
+    FslRun (s1gs3 x y z) s (execB z (execB y (execB x s))) :=
+  @fsl_seq (sbasic x) (sseq (sbasic y) (sbasic z)) s (execB x s) (execB z (execB y (execB x s))) (fsl_basic x s hx)
+    (@fsl_seq (sbasic y) (sbasic z) (execB x s) (execB y (execB x s)) (execB z (execB y (execB x s))) (fsl_basic y (execB x s) hy) (fsl_basic z (execB y (execB x s)) hz))
+theorem s1gs_lt (x : Nat) (h : Le x fslEnd) : Lt x fslW :=
+  le_trans (add x one) (add fslEnd five) fslW (le_trans (add x one) (add fslEnd one) (add fslEnd five) (add_le_add_r x fslEnd h one) (add_le_add_l one five fslEnd decide)) (lt_le (add fslEnd five) fslW s1ss_bounds)
+theorem s1gs_prep (inn : Nat) (s : MSt) (h : Lt (add (sregs s two) zero) fslW) : FslRun (fgPrepare inn) s (s1gsU inn s) :=
+  s1gs_b3 (li fgR22 zero) (iadd fgR21 two fgR22) (li one inn) s truth
+    (@eq_subst Nat zero (sregs (execB (li fgR22 zero) s) fgR22) (fun (z : Nat) => Lt (add (sregs (execB (li fgR22 zero) s) two) z) fslW) (eq_refl zero)
+      (@eq_subst Nat (sregs s two) (sregs (execB (li fgR22 zero) s) two) (fun (z : Nat) => Lt (add z zero) fslW) (eq_refl (sregs s two)) h)) truth
+def s1gsC2 : MSt -> MSt := fun (a : MSt) => execB (isub fgR24 fgR21 one) (execB (isub fgR23 one fgR21) a)
+theorem s1gs_cmp (a : MSt) (h : Lt (add (natSub (sregs a one) (sregs a fgR21)) (natSub (sregs a fgR21) (sregs a one))) fslW) : FslRun fgCompare a (s1gsC a) :=
+  s1gs_b3 (isub fgR23 one fgR21) (isub fgR24 fgR21 one) (iadd fgR23 fgR23 fgR24) a truth truth
+    (@eq_subst Nat (natSub (sregs a fgR21) (sregs a one)) (sregs (s1gsC2 a) fgR24) (fun (z : Nat) => Lt (add (sregs (s1gsC2 a) fgR23) z) fslW) (eq_refl (natSub (sregs a fgR21) (sregs a one)))
+      (@eq_subst Nat (natSub (sregs a one) (sregs a fgR21)) (sregs (s1gsC2 a) fgR23) (fun (z : Nat) => Lt (add z (natSub (sregs a fgR21) (sregs a one))) fslW) (eq_refl (natSub (sregs a one) (sregs a fgR21))) h))
+theorem s1gs_cmp0 (a : MSt) (k : Nat) (e1 : Eq Nat (sregs a one) k) (e21 : Eq Nat (sregs a fgR21) k) : Lt (add (natSub (sregs a one) (sregs a fgR21)) (natSub (sregs a fgR21) (sregs a one))) fslW :=
+  @eq_subst Nat zero (add (natSub (sregs a one) (sregs a fgR21)) (natSub (sregs a fgR21) (sregs a one))) (fun (z : Nat) => Lt z fslW)
+    (@eq_symm Nat (add (natSub (sregs a one) (sregs a fgR21)) (natSub (sregs a fgR21) (sregs a one))) zero (fg_cmp k zero (sregs a one) (sregs a fgR21) e1 e21))
+    (s1gs_lt zero (le_zero fslEnd))
+theorem s1gs_pr (inn : Nat) (p : Stmt) (s : MSt) (cursor : Eq Nat (sregs s two) (add inn (fsLen (fsSer p)))) (room : Le (add inn (fsLen (fsSer p))) fslEnd) : FslRun (fgPrepare inn) s (s1gsU inn s) :=
+  s1gs_prep inn s (s1gs_lt (sregs s two) (@eq_subst Nat (add inn (fsLen (fsSer p))) (sregs s two) (fun (z : Nat) => Le z fslEnd) (@eq_symm Nat (sregs s two) (add inn (fsLen (fsSer p))) cursor) room))
+theorem s1gs_f21 (inn : Nat) (s a : MSt) (f : forall (r : Nat), Lt six r -> Eq Nat (sregs a r) (sregs (s1gsU inn s) r)) : Eq Nat (sregs a fgR21) (sregs s two) := f fgR21 decide
+theorem s1gs_fin (inn : Nat) (p : Stmt) (s : MSt) (input : fmAt (smem s) inn (fsSer p)) (cursor : Eq Nat (sregs s two) (add inn (fsLen (fsSer p)))) (a : MSt) (hrun : FslRun (fgGuard inn) s (s1gsC a)) : Ex MSt (fun (t : MSt) => S1GSG inn s t) :=
+        @ex_intro MSt (fun (t : MSt) => S1GSG inn s t) (s1gsC a)
+          (@and_intro (FslRun (fgGuard inn) s (s1gsC a)) (And (Eq Nat (sregs (s1gsC a) fgR23) zero) (Eq Heap (smem (s1gsC a)) (smem s))) hrun
+            (s1si_det (fgGuard inn) s (s1gsC a) (fun (z : MSt) => And (Eq Nat (sregs z fgR23) zero) (Eq Heap (smem z) (smem s))) hrun
+              (fg_guard_accept inn p s input cursor)))
+theorem s1gs_run (inn : Nat) (s a : MSt) (x : FslRun s1Scan (s1gsU inn s) a) (y : FslRun fgCompare a (s1gsC a)) (pr : FslRun (fgPrepare inn) s (s1gsU inn s)) : FslRun (fgGuard inn) s (s1gsC a) :=
+      (@fsl_seq (fgPrepare inn) (sseq s1Scan fgCompare) s (s1gsU inn s) (s1gsC a) pr
+        (@fsl_seq s1Scan fgCompare (s1gsU inn s) a (s1gsC a) x y))
+def S1GSS : Nat -> MSt -> Stmt -> MSt -> Prop := fun (inn : Nat) (s : MSt) (p : Stmt) (a : MSt) => S1SSPost (s1gsU inn s) p a
+theorem s1gs_post (inn : Nat) (p : Stmt) (s a : MSt) (cursor : Eq Nat (sregs s two) (add inn (fsLen (fsSer p)))) (q : S1GSS inn s p a) :
+    Lt (add (natSub (sregs a one) (sregs a fgR21)) (natSub (sregs a fgR21) (sregs a one))) fslW :=
+  q (Lt (add (natSub (sregs a one) (sregs a fgR21)) (natSub (sregs a fgR21) (sregs a one))) fslW)
+    (fun (e1 : Eq Nat (sregs a one) (add (sregs (s1gsU inn s) one) (fsLen (fsSer p))))
+         (r : And (Eq Nat (sregs a two) (ilen (compile p))) (And (Eq Heap (smem a) (smem (s1gsU inn s))) (forall (r : Nat), Lt six r -> Eq Nat (sregs a r) (sregs (s1gsU inn s) r)))) =>
+      s1gs_cmp0 a (add inn (fsLen (fsSer p))) e1
+        (@eq_trans Nat (sregs a fgR21) (sregs s two) (add inn (fsLen (fsSer p)))
+          (s1gs_f21 inn s a (@and_right (Eq Heap (smem a) (smem (s1gsU inn s))) (forall (r : Nat), Lt six r -> Eq Nat (sregs a r) (sregs (s1gsU inn s) r))
+            (@and_right (Eq Nat (sregs a two) (ilen (compile p))) (And (Eq Heap (smem a) (smem (s1gsU inn s))) (forall (r : Nat), Lt six r -> Eq Nat (sregs a r) (sregs (s1gsU inn s) r))) r)))
+          cursor))
+theorem s1_guard_safe (inn : Nat) (p : Stmt) (s : MSt) (input : fmAt (smem s) inn (fsSer p))
+    (cursor : Eq Nat (sregs s two) (add inn (fsLen (fsSer p)))) (room : Le (add inn (fsLen (fsSer p))) fslEnd)
+    (size : Le (ilen (compile p)) fslEnd) (lo : Le fslLo inn) : Ex MSt (fun (t : MSt) => S1GSG inn s t) :=
+  s1_scan_safe p (s1gsU inn s)
+    (s1gs_u1 inn s (fun (z : Nat) => fmAt (smem (s1gsU inn s)) z (fsSer p)) (s1gs_um inn s (fun (m : Heap) => fmAt m inn (fsSer p)) input))
+    (s1gs_u1 inn s (fun (z : Nat) => Le (add z (fsLen (fsSer p))) fslEnd) room) size (s1gs_u1 inn s (fun (z : Nat) => Le fslLo z) lo)
+    (Ex MSt (fun (t : MSt) => S1GSG inn s t))
+    (fun (a : MSt) (sa : And (FslRun s1Scan (s1gsU inn s) a) (S1SSPost (s1gsU inn s) p a)) =>
+      s1gs_fin inn p s input cursor a
+        (s1gs_run inn s a (@and_left (FslRun s1Scan (s1gsU inn s) a) (S1SSPost (s1gsU inn s) p a) sa)
+          (s1gs_cmp a (s1gs_post inn p s a cursor (@and_right (FslRun s1Scan (s1gsU inn s) a) (S1SSPost (s1gsU inn s) p a) sa)))
+          (s1gs_pr inn p s cursor room)))
+# Lean's statement: guard_safe at IN = s1IN.
+theorem s1_ex_guard_safe (p : Stmt) (s : MSt) (input : fmAt (smem s) s1IN (fsSer p))
+    (cursor : Eq Nat (sregs s two) (add s1IN (fsLen (fsSer p)))) (room : Le (add s1IN (fsLen (fsSer p))) fslEnd)
+    (size : Le (ilen (compile p)) fslEnd) : Ex MSt (fun (t : MSt) => S1GSG s1IN s t) :=
+  s1_guard_safe s1IN p s input cursor room size s1si_ex_lo
