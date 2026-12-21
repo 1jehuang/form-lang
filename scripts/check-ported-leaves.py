@@ -1585,7 +1585,7 @@ GATES = [
      'def rbStrMepc : NList := (cons (rbX (cons rbH2 (cons rbH0 nil))) ', 'def rbStrMepc : NList := (', 'rb_ex_len'),
     ('NativeElf', ['ne_uart_ix', 'ne_ex_split', 'ne_ex_drop'], # Mutant at ne_ex_split.
      '(succ (fst Nat Nat p)))', '(fst Nat Nat p))', 'ne_ex_split'),
-    ('KPrintImgN', ['kt_ev_cons', 'kt_split', 'kt_get'], # Mutant at kt_ev_cons.
+    ('KPrintImgN', ['kb_getn', 'kt_ev_cons', 'kt_split', 'kt_get'], # Mutant at kt_ev_cons.
      '(succ_add j j)', '(succ_add j zero)', 'kt_ev_cons'),
     ('KPrintBinLe', ['kb_rc_pp', 'kb_rc_px', 'kb_rc_pc', 'kb_rc_sa', 'kb_rc_tt', 'kb_rc_t2s', 'kb_rc_t23', 'kb_rc_t2', 'kb_rc_t3', 'kb_rc_ts', 'kb_rc_t5', 'kb_rc_z', 'kb_rc_ee', 'kb_rc_eo', 'kb_rc_oe', 'kb_rc_lc', 'kb_leb'], # Mutant at kb_leb.
      '(kb_rc_lc a b yes))', '(kb_rc_lc a b no))', 'kb_leb'),
@@ -1595,6 +1595,18 @@ GATES = [
      '(mul (add (mul X (pow2 one)) Q) (pow2 six)) Y) (pow2 four)) P', '(mul (add (mul X (pow2 one)) Q) (pow2 five)) Y) (pow2 four)) P', 'bimm_rec'),
     ('KPrintDecN', ['kd_vadd', 'kd_vmul', 'kd_vsub', 'kd_vle32', 'kd_p2', 'kd_lt', 'kd_half2', 'kd_half_s', 'kd_half_all', 'kd_h', 'kd_32', 'kd_h256', 'kd_hl32', 'kd_l32', 'kd_pr', 'kd_g', 'kd_none', 'kd_some', 'kd_map', 'kd_po', 'kd_po2', 'kd_sn', 'kd_rel', 'kd_below', 'kd_slot', 'kd_t29', 'kd_t28', 'kd_t27', 'kd_t26', 'kd_t25', 'kd_t24', 'kd_t23', 'kd_t22', 'kd_t21', 'kd_t20', 'kd_t19', 'kd_t18', 'kd_t17', 'kd_t16', 'kd_t15', 'kd_t14', 'kd_t13', 'kd_t12', 'kd_t11', 'kd_t10', 'kd_t9', 'kd_t8', 'kd_t7', 'kd_t6', 'kd_t5', 'kd_t4', 'kd_t3', 'kd_t2', 'kd_t1', 'kd_t0', 'kd_parse'], # Mutant at kd_lt.
      'kdOne x one ea (eq_refl one)', 'kdOne x one ea (eq_refl zero)', 'kd_lt'),
+    ('KPrintDecE', ['sp_has', 'kd_nat', 'kd_at', 'kd_hv_eq', 'kd_bt_eq', 'kd_par', 'kd_cong', 'kd_decode'], # Mutant at kd_nat.
+     'ih (eq_refl one))', 'ih (eq_refl zero))', 'kd_nat'),
+    ('KPrintAccN', ['ka_imp', 'ka_and', 'ka_bl', 'kn_eq', 'ka_rd', 'ka_at', 'ka_mod8', 'ka_c0', 'ka_c1', 'ka_c2', 'ka_c3', 'ka_c4', 'ka_c5', 'ka_c6', 'ka_c7', 'ka_c8', 'ka_c9', 'ka_c10', 'ka_c11', 'ka_c12', 'ka_c13', 'ka_c14', 'ka_c15', 'ka_c16', 'ka_c17', 'ka_c18', 'ka_argok'], # Mutant at ka_bl.
+     '=> ih y))', '=> ih x))', 'ka_bl'),
+    ('KPrintAccR', ['ka_hand', 'ka_and_eq', 'ka_atc', 'ka_match', 'ka_admit', 'ka_off', 'ka_some', 'ka_data', 'ka_nz', 'ka_litg', 'ka_lit', 'ka_len', 'ka_rest', 'ka_accepts'], # Mutant at ka_litg.
+     '(eq_refl one)) (ih (nadd p kdOne) h4)', '(eq_refl zero)) (ih (nadd p kdOne) h4)', 'ka_litg'),
+    ('KPrintScanN', ['ks_none', 'ks_nil', 'ks_pick', 'ks_pick2', 'ks_cons', 'ks_step', 'ks_body', 'ks_scan'], # Mutant at ks_step.
+     '(kd_nat w);', '(eq_refl w);', 'ks_step'),
+    ('Rv64Zero', ['rz_ne27', 'rz_ne27r', 'rz_keep', 'rz_andl', 'rz_andr', 'rz_isz', 'rz_lift_inv', 'rz_err', 'rz_nb_inv', 'rz_lb_inv', 'rz_step_inv', 'rz_fb', 'rz_rc', 'rz_wk1', 'rz_wk2', 'rz_wkeep', 'rz_relLi2x', 'rz_relLi', 'rz_init0', 'rz_init', 'rz_ld0', 'rz_st0', 'rz_gp', 'rz_simB', 'rz_drop0', 'rz_drop_len', 'rz_drop_get', 'rz_instr', 'rz_layout', 'rz_len', 'lowerProgram_zero_correct', 'lowerProgram_ordinary_correct', 'rz_ex_uses', 'rz_ex_uninit', 'rz_ex_branch', 'rz_ex_initB', 'rz_ex_init'], # Mutant at rz_ex_uses.
+     '(fun (b : Basic) => basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => andB (beq rd rzN27) (isZero n))', '(fun (b : Basic) => basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => andB (beq rd rzN27) no)', 'rz_ex_uses'),
+    ('Rv64BranchWord', ['bw_pred_lt', 'bw_sub_pred', 'bw_sub_add2', 'bw_mod_mul', 'bw_zsub_nat', 'bw_zmul4_pos', 'bw_zmul4_neg', 'bw_pow2_k4', 'bw_off_fwd', 'bw_off_bwd', 'bw_off_bits', 'bz_word', 'bw_pow2_le_succ', 'jmp_word'], # Mutant at bw_off_bits.
+     'theorem bw_off_bits (k t pc : Nat) (hb : Le pc (add t (pow2 k))) :\n    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two))', 'theorem bw_off_bits (k t pc : Nat) (hb : Le pc (add t (pow2 k))) :\n    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k three))', 'bw_off_bits'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
