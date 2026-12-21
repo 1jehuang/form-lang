@@ -1,0 +1,56 @@
+# Block-level image matching shared by ArchPairedImage, ArchPairedGen and the
+# per-role ArchPairedReg* files. Split out of ArchPairedImage (same
+# declarations) so the per-role registered proofs fit the 1 MiB closure cap.
+# Lean `b.extract off (off+n) = bytes` is pi_Extract (in bounds, every byte agrees).
+import KBootPagesExact
+import X64
+import PList
+def Block : Type := Prod Nat KB
+def pi_Extract : KB -> Nat -> KB -> Prop := fun (b : KB) (off : Nat) (bytes : KB) =>
+  And (Le (add off (kbsize bytes)) (kbsize b)) (forall (k : Nat), Lt k (kbsize bytes) -> Eq Nat (kbget b (add off k)) (kbget bytes k))
+def pi_matchB : KB -> Nat -> KB -> Bit := fun (b : KB) (off : Nat) (bytes : KB) =>
+  andB (notB (beq (kbsize bytes) zero)) (andB (leb (add off (kbsize bytes)) (kbsize b)) (allR (kbsize bytes) (fun (k : Nat) => beq (kbget b (add off k)) (kbget bytes k))))
+def pi_matchesBlock : KB -> Block -> Bit := fun (b : KB) (e : Block) => pi_matchB b (fst Nat KB e) (snd Nat KB e)
+theorem pi_all_mem (b : KB) : forall (l : List Block), Holds (all Block (pi_matchesBlock b) l) -> forall (e : Block), Mem Block e l -> Holds (pi_matchesBlock b e) :=
+  lind Block (fun (l : List Block) => Holds (all Block (pi_matchesBlock b) l) -> forall (e : Block), Mem Block e l -> Holds (pi_matchesBlock b e))
+    (fun (h : Holds yes) (e : Block) (m : Falsity) => m (Holds (pi_matchesBlock b e)))
+    (fun (x : Block) (xs : List Block) (ih : Holds (all Block (pi_matchesBlock b) xs) -> forall (e : Block), Mem Block e xs -> Holds (pi_matchesBlock b e))
+        (h : Holds (andB (pi_matchesBlock b x) (all Block (pi_matchesBlock b) xs))) (e : Block) (m : Or (Eq Block e x) (Mem Block e xs)) =>
+      m (Holds (pi_matchesBlock b e))
+        (fun (q : Eq Block e x) => @eq_subst Block x e (fun (z : Block) => Holds (pi_matchesBlock b z)) (@eq_symm Block e x q) (kand_l (all Block (pi_matchesBlock b) xs) (pi_matchesBlock b x) h))
+        (fun (q : Mem Block e xs) => ih (kand_r (all Block (pi_matchesBlock b) xs) (pi_matchesBlock b x) h) e q))
+
+theorem pi_match_sound (b : KB) (off : Nat) (bytes : KB) (h : Holds (pi_matchB b off bytes)) : And (Not (Eq Nat (kbsize bytes) zero)) (pi_Extract b off bytes) :=
+  have r : Holds (andB (leb (add off (kbsize bytes)) (kbsize b)) (allR (kbsize bytes) (fun (k : Nat) => beq (kbget b (add off k)) (kbget bytes k)))) :=
+    kand_r (andB (leb (add off (kbsize bytes)) (kbsize b)) (allR (kbsize bytes) (fun (k : Nat) => beq (kbget b (add off k)) (kbget bytes k)))) (notB (beq (kbsize bytes) zero)) h;
+  @and_intro (Not (Eq Nat (kbsize bytes) zero)) (pi_Extract b off bytes)
+    (fun (z : Eq Nat (kbsize bytes) zero) => bit_no_not (notB (beq (kbsize bytes) zero))
+      (@eq_subst Bit yes (beq (kbsize bytes) zero) (fun (y : Bit) => Same (notB y) no) (@eq_symm Bit (beq (kbsize bytes) zero) yes (beq_complete (kbsize bytes) zero z)) kno_same)
+      (kand_l (andB (leb (add off (kbsize bytes)) (kbsize b)) (allR (kbsize bytes) (fun (k : Nat) => beq (kbget b (add off k)) (kbget bytes k)))) (notB (beq (kbsize bytes) zero)) h) Falsity)
+    (@and_intro (Le (add off (kbsize bytes)) (kbsize b)) (forall (k : Nat), Lt k (kbsize bytes) -> Eq Nat (kbget b (add off k)) (kbget bytes k))
+      (kand_l (allR (kbsize bytes) (fun (k : Nat) => beq (kbget b (add off k)) (kbget bytes k))) (leb (add off (kbsize bytes)) (kbsize b)) r)
+      (fun (k : Nat) (l : Lt k (kbsize bytes)) => beq_sound (kbget b (add off k)) (kbget bytes k)
+        (allR_sound (fun (j : Nat) => beq (kbget b (add off j)) (kbget bytes j)) (kbsize bytes) (kand_r (allR (kbsize bytes) (fun (k : Nat) => beq (kbget b (add off k)) (kbget bytes k))) (leb (add off (kbsize bytes)) (kbsize b)) r) k l)))
+theorem pi_m0 (x : Block) (l : List Block) : Mem Block x (consL Block x l) := fun (R : Prop) (f : Eq Block x x -> R) (g : Mem Block x l -> R) => f (eq_refl x)
+theorem pi_ms (x y : Block) (l : List Block) (m : Mem Block x l) : Mem Block x (consL Block y l) := fun (R : Prop) (f : Eq Block x y -> R) (g : Mem Block x l -> R) => g m
+def pg_kb : Bytes -> KB := bytesRec (fun (l : Bytes) => KB) kbnil (fun (x : N) (t : Bytes) (r : KB) => kbcons x r)
+def pg_br : BR -> KB := brRec (fun (r : BR) => KB) pg_kb kbnil
+def pb_brInd : forall (C : BR -> Prop), (forall (l : Bytes), C (brok l)) -> C brerr -> forall (r : BR), C r := %rec
+
+# Lean PairedImage.registered, byte conjunct for one role: the emitted text e
+# is ok, nonempty and is exactly the image slice at off.
+def pb_Reg : BR -> Nat -> KB -> Prop := fun (e : BR) (off : Nat) (b : KB) =>
+  Ex Bytes (fun (text : Bytes) => And (Eq BR e (brok text)) (And (Not (Eq Nat (kbsize (pg_kb text)) zero)) (pi_Extract b off (pg_kb text))))
+theorem pb_reg (e : BR) (T : Bytes) (off : Nat) (b : KB) (he : Eq BR e (brok T)) (h : Holds (pi_matchB b off (pg_kb T))) : pb_Reg e off b :=
+  @ex_intro Bytes (fun (text : Bytes) => And (Eq BR e (brok text)) (And (Not (Eq Nat (kbsize (pg_kb text)) zero)) (pi_Extract b off (pg_kb text)))) T
+    (@and_intro (Eq BR e (brok T)) (And (Not (Eq Nat (kbsize (pg_kb T)) zero)) (pi_Extract b off (pg_kb T))) he (pi_match_sound b off (pg_kb T) h))
+# A block computed as a BR: the error case maps to the empty block, which
+# pi_matchB rejects, so only the ok case remains.
+theorem pb_regBR (e : BR) (off : Nat) (b : KB) : forall (X : BR), (forall (code : Bytes), Eq BR X (brok code) -> Eq BR e (brok code)) -> Holds (pi_matchB b off (pg_br X)) -> pb_Reg e off b :=
+  pb_brInd (fun (X : BR) => (forall (code : Bytes), Eq BR X (brok code) -> Eq BR e (brok code)) -> Holds (pi_matchB b off (pg_br X)) -> pb_Reg e off b)
+    (fun (l : Bytes) (he : forall (code : Bytes), Eq BR (brok l) (brok code) -> Eq BR e (brok code)) (h : Holds (pi_matchB b off (pg_kb l))) => pb_reg e l off b (he l (eq_refl (brok l))) h)
+    (fun (he : forall (code : Bytes), Eq BR brerr (brok code) -> Eq BR e (brok code)) (h : Holds (pi_matchB b off kbnil)) =>
+      @and_left (Not (Eq Nat (kbsize kbnil) zero)) (pi_Extract b off kbnil) (pi_match_sound b off kbnil h) (eq_refl zero) (pb_Reg e off b))
+# Concrete instance: a one-byte block matches the image consisting of it.
+def pb_one : Bytes := bscons (n1 nz) bsnil
+theorem pb_inst : pb_Reg (brok pb_one) zero (pg_kb pb_one) := pb_reg (brok pb_one) pb_one zero (pg_kb pb_one) (eq_refl (brok pb_one)) (eq_refl yes)

@@ -100,7 +100,8 @@ PORTED = {
     A + 'BootPair.compatible': ('ArchBootPair', 'bp_compatible', ''),
     A + 'BootPair.no_resurrection': ('ArchBootPair', 'bp_no_resurrection', 'step hypothesis as BpStepH'),
     A + 'BootPair.decision': ('ArchBootPair', 'bp_decision', 'packed as BpDec'),
-    A + 'PairedImage.linked': ('ArchPairedImage', 'pi_linked', 'source bytes total in Form (no Except)'),
+    A + 'PairedImage.linked': ('ArchPairedGen', 'pg_linked_all', 'source bytes total in Form (no Except); generated ++ fixed membership as Or'),
+    A + 'PairedImage.initialization': ('ArchPairedImage', 'pi_initialization', 'hypothesis pi_accept, implied by pg_accept'),
     A + 'PairedImage.confinement': ('KBootPagesExact', 'linked_no_cross', 'identical statement'),
 }
 
@@ -123,7 +124,6 @@ OPEN = {
         'Sample.initial_safe')},
     A + 'BootPair.tenant': 'no Form port (Observer instance)',
     A + 'BootPair.initialized': 'no Form port',
-    A + 'PairedImage.initialization': 'no Form port',
     **{'FormLang.Backend.X64.Dispatch.' + n: 'no Form port of X64Dispatch(Low/Plans)' for n in (
         'Low.paired',)},
     S + 'KCarve.carve_srun': 'no Form port of KCarveX64',
