@@ -1,0 +1,62 @@
+import BindTry
+import BindWorkSpec
+import BindTrial
+
+# The protected region comprises the live nodes, table cells and
+# reference fields used by replay. No word values are prescribed.
+def drSafe (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (zone : V -> Prop)
+    (s : VRHeap V) (a : V) : Prop :=
+  forall (p i : V), zone p -> VRField V lit i -> BCDiff V (plus p i) a
+
+def drSame (V : Type1) (lit : W64 -> V) (load plus : V -> V -> V) (zone : V -> Prop)
+    (s : VRHeap V) : Prop :=
+  forall (p i : V), zone p -> VRField V lit i -> BCIdent V (s (plus p i)) (load p i)
+
+def drWrites (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (zone : V -> Prop) (sel : VRSel V)
+    (start s : VRHeap V) : Prop :=
+  forall (p i : V), zone p -> VRField V lit i -> BRSWrites V plus sel (plus p i) start s
+
+def DRAppend : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (zone : V -> Prop) (sel : VRSel V) (start : VRHeap V),
+  (forall (p : V), BCIdent V (plus p (lit bvZero)) p) ->
+  DVSteps V sel (drSafe V lit plus zone) (drWrites V lit plus zone sel start)
+
+def DRRestore : Prop := forall (V : Type1) (lit : W64 -> V) (load plus : V -> V -> V)
+    (zone keep : V -> Prop) (sel : VRSel V) (s t : VRHeap V) (d : V),
+  BRSMiss V sel -> (forall (p : V), keep p -> zone p) -> zone d ->
+  drSame V lit load plus zone s -> drWrites V lit plus zone sel s t -> forall (P : Prop),
+  (drSame V lit load plus zone t -> VRSeparate V lit load plus keep d sel s t -> P) -> P
+
+# Each lookup supplies its guard at the instant of the lookup. In
+# particular, there is no second copy of the input heap at a retry.
+def drJudge (machine : DVEngine) (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (zone : V -> Prop) (sel : VRSel V) (tail pool work limit d q : V)
+    (s : VRHeap V) (x : V) (t : VRHeap V) : Prop :=
+  machine V lit plus sat less sel t tail pool work limit (drSafe V lit plus zone) d q s x
+
+def DRPass (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep zone : V -> Prop) (judge : V -> V -> BXRel V (VRHeap V)) : Prop :=
+  let good := drSame V lit load plus zone;
+  forall (d q : V) (s : VRHeap V) (x : V) (t : VRHeap V), zone d -> good s -> judge d q s x t ->
+  forall (P : Prop), (good t -> VRPass V lit load plus sat less keep d q x -> P) -> P
+
+def DRProject (machine : DVEngine) : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep zone : V -> Prop) (sel : VRSel V) (bits : V -> V -> Prop) (tail pool work limit : V),
+  (forall (p : V), BCIdent V (plus p (lit bvZero)) p) -> (forall (p : V), keep p -> zone p) ->
+  BSFinite V V sel bits -> BSExact V bits ->
+  DRPass V lit load plus sat less keep zone (drJudge machine V lit plus sat less zone sel tail pool work limit)
+
+def drChecked (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (zone : V -> Prop) (judge : V -> V -> BXRel V (VRHeap V)) (d : V) (s : VRHeap V) (x : V) (t : VRHeap V) : Prop :=
+  forall (P : Prop), (zone d -> dmTry V (VRHeap V) lit plus sat less judge d s x t -> P) -> P
+
+def DRValid (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep zone : V -> Prop) (test : V -> BXRel V (VRHeap V)) : Prop :=
+  let good := drSame V lit load plus zone;
+  forall (d : V) (s : VRHeap V) (x : V) (t : VRHeap V), good s -> test d s x t ->
+  forall (P : Prop), (good t -> VRCheck V lit load plus sat less keep d x -> P) -> P
+
+def DRRetry : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep zone : V -> Prop) (judge : V -> V -> BXRel V (VRHeap V)),
+  DRPass V lit load plus sat less keep zone judge ->
+  DRValid V lit load plus sat less keep zone (drChecked V lit plus sat less zone judge)

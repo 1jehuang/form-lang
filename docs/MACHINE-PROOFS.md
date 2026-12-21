@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-173 `law` proofs, including properties of **those same definitions**.
+175 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -965,7 +965,7 @@ heap history and backward queue route from the same endpoints. The
 review's batch guarantee then supplies the jobs held at program entry
 and a walk in which every eligible explicit submission has a receipt
 for its source at submission time. Private edits must preserve the queue
-and the protected heap. The [local contracts](../scripts/kernel/machine/BindBeforeFold.form)
+and the protected heap. The [local contracts](../scripts/kernel/machine/BindBeforeIntent.form)
 are premises on service executions, not a count of the submissions made
 inside each opaque handler. `test_entry_endpoints` changes the actual
 program count, the argument and review states, the comparison operand,
@@ -979,7 +979,8 @@ and preservation of live ticket fields by unrelated operations.
 the same receipt with the frame operation fixed to `bvInspect`. It
 derives scope and typing at **every** declaration index. The Journal
 review also checks [bvCollected](../scripts/kernel/machine/BindJobCollected.form):
-`dmReader dePlans bvJournal`. This keeps the journal and adds the eight
+`dmReader dePlans bvJournal drAccess`. This keeps the journal and its
+concrete trial projection and adds the eight
 local execution laws, their [replay](../scripts/kernel/machine/BindLastProof.form)
 and the proofs for reading posted declarations, constructing spelling
 keys and scanning for them. The publication and receipt proofs exceed
@@ -1086,7 +1087,8 @@ word-view and address-split laws used in the frame footprint proof.
 [duGuards](../scripts/kernel/machine/BindWatchGuards.form) supplies both
 the private-edit and recorded-event preservation arguments. The report
 also supplies the allocation, scratch and path composition proofs used
-between the review exit and formatting.
+between the review exit and formatting. [The report operand](../scripts/kernel/machine/BindLedgerEnd.form)
+carries the stability and trail proofs for those edits to the final application.
 
 [Its conclusion](../scripts/kernel/machine/BindReportEnd.form) retains
 both the receipts supplied by `BYFinal` and the exact resume image.
@@ -1210,6 +1212,20 @@ matters for the reader; spending too much on speculation can exhaust
 scratch on the interrupt witnesses. Both attempts have the same work
 and depth limits, use the same typing rules and can reuse private storage. Only the persistent fields must
 survive, not the intermediate terms of a failed attempt.
+
+For an ordinary paid proof job, [drAccess](../scripts/kernel/machine/BindRowProof.form)
+uses the same checker as the final applications. [The replay loop](../scripts/kernel/machine/BindRowScan.form)
+loads both the table reference and its declaration from the current heap.
+[The retry](../scripts/kernel/machine/BindRowRetry.form) uses the exit heap
+of the failed short attempt. The next row starts at the exit of the
+previous check. The proof requires the initial protected words to agree
+with the submitted frame and each scratch write to miss the protected
+addresses. [drRestore](../scripts/kernel/machine/BindRowSaved.form) derives
+continued agreement and the separation needed by the RAM simulation.
+[drWeaken](../scripts/kernel/machine/BindRowLift.form) projects this same
+observed check for the ledger, not a second hypothetical success.
+`test_paid_trials` changes the heap, counters, read address, retry,
+loop arguments and final projection independently.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)
@@ -1403,7 +1419,7 @@ and `dvSweep` separately. These are not interchangeable arguments.
 The [fifth application](../scripts/kernel/machine/BindExports.form) checks
 the second proof applied to `djGrammar` and the fourth proof. Its index
 is [one pair](../scripts/kernel/machine/BindWorkLanguage.form): the
-reader and the checker used in the final proof trials. In the
+reader and the checker used for paid jobs and final proof trials. In the
 [result](../scripts/kernel/machine/BindPackage.form), the [language](../scripts/kernel/machine/BindDialect.form)
 pairs a dispatch table with a source judgment. The disk, import tree
 and frame reader all use the same table at the same job. For a paid

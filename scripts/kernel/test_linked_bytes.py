@@ -445,6 +445,27 @@ class LinkedBytes(unittest.TestCase):
                                   '  use_bvNext in_depth (fun (v_depth1 : V) =>\n    eq v_depth1',
                                   '  use_bvNext in_t (fun (v_depth1 : V) =>\n    eq v_depth1'))
 
+    def test_paid_trials(self):
+        # The observed replay must use the actual trial result, including
+        # its updated scratch heap after a failed short attempt.
+        rows = self.admitted_binder(self.proof_order('BindRole'), ['ArchLaw_drAccess'])
+        rows('drProject', ('BindRowTrial', 'sel t tail pool work limit (drSafe',
+                           'sel s tail pool work limit (drSafe'))
+        rows('drProject', ('BindRowTrial', 'sel t tail pool work limit (drSafe',
+                           'sel t tail pool work work (drSafe'))
+        rows('drStepRead', ('BindRowScan', '(s (plus p i))', '(s (plus p p))'))
+        rows('drRetry', ('BindRowRetry', 'pass d limit m b u', 'pass d limit s b u'))
+        rows('drAppend', ('BindRowAppend', 'step s q (lit bvZero) x', 'step s q (lit bvZero) p'))
+        rows('drStep', ('BindRowStep', '(a take p m) (give z)', '(a take p n) (give z)'))
+        rows('drLoops', ('BindRowLoop', 'sat mul less keep zone test a b valid',
+                         'sat mul less zone zone test a b valid'))
+        rows('drResult', ('BindRowDecision', 'ex rt test scan b role table n',
+                          'ex rt test scan b role table role'))
+        rows('drAccess', ('BindRowProof', '(drWeaken machine result)', '(drWeaken machine protect)'))
+        self.check_mutations([
+            ('BindPackage', 'BindPackage', '(djMachine guide) project (djReader guide)',
+             '(djMachine guide) forget (djReader guide)', 'boCompose')])
+
     def test_trial_attachment(self):
         # Both counters and the input of the retry must agree with the
         # exact application. A grammar proof is not a machine proof.
@@ -1018,7 +1039,7 @@ class LinkedBytes(unittest.TestCase):
         # Re-pin a different read at the same address, the failed trial's
         # input in place of its exit, and edits to protected cells.
         check = self.admitted_binder(self.proof_order('BindExports'), [
-            'ArchLaw_dmSupply', 'ArchLaw_dmReader', 'ArchLaw_deReplay'])
+            'ArchLaw_dmSupply', 'ArchLaw_dmReader', 'ArchLaw_deReplay', 'ArchLaw_dmTrailLaw'])
         check('dmConcrete', ('BindLastActual', 'use ty body node check name fail error line',
                              'use ty ty node check name fail error line'))
         check('dmRelease', ('BindLastActual', 'forward s end walk', 'forward s s walk'))
@@ -1131,7 +1152,7 @@ class LinkedBytes(unittest.TestCase):
                 self.assertEqual(names.split()[-1], 'bvCollected')
                 self.assertEqual(types.split(' -> ')[-1], 'BVCollected')
                 receipt = (CHECK.parent / 'BindJobCollected.form').read_text()
-                self.assertIn('theorem bvCollected : BVCollected := dmReader dePlans bvJournal',
+                self.assertIn('theorem bvCollected : BVCollected := dmReader dePlans bvJournal drAccess',
                               receipt.splitlines())
             if key == 'Receipt':
                 self.assertIn('import BindMacroClosure', text)
@@ -1148,6 +1169,8 @@ class LinkedBytes(unittest.TestCase):
                 self.assertIn('theorem boReport : BOReport :=', report.splitlines())
                 self.assertIn('take (boJoin bfCurrent beDelivered)', report)
                 self.assertIn('send bhVisits bhChanges brTable bhFlat bmDecide', report)
+                self.assertIn('dmStable dmStores dmSmall alloc scratch', report)
+                self.assertIn('bfChain stable dmTrailLaw', report)
                 closed = (CHECK.parent / 'BindLifeCurrent.form').read_text()
                 self.assertIn('theorem bfCurrent : BFLiving := bfLiving bhVisits bhChanges bhWriters',
                               closed.splitlines())

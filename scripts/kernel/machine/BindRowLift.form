@@ -1,0 +1,63 @@
+import BindRowFrame
+
+# Transport the decision result without changing the replies of any
+# other handler. Even the error exits are included in the projection.
+def drContinue (V : Type1) (z : V) (rel : V -> Prop) (k : V -> BVPost V) : BVPost V :=
+  bvOccurs V rel (fun (v : V) => bvSplit V (BCIdent V) v z (bvGive V z) (k v))
+
+theorem drPush (V : Type1) (z : V) (post a b : V -> Prop) (k l : V -> BVPost V)
+    (up : forall (v : V), a v -> b v) (next : forall (v : V), k v post -> l v post)
+    (run : drContinue V z a k post) : drContinue V z b l post :=
+  fun (P : Prop) (take : forall (v : V), b v -> bvSplit V (BCIdent V) v z (bvGive V z) (l v) post -> P) =>
+  run P (fun (v : V) (r : a v) (split : bvSplit V (BCIdent V) v z (bvGive V z) (k v) post) =>
+    take v (up v r) (fun (Q : Prop) (dead : BCIdent V v z -> post z -> Q) (go : BCDiff V v z -> l v post -> Q) =>
+      split Q dead (fun (nz : BCDiff V v z) (path : k v post) => go nz (next v path))))
+
+def drClean (V : Type1) (z : V) (unlink : V -> Prop) (k : BVPost V) : BVPost V :=
+  bvOccurs V unlink (fun (v : V) => bvSplit V (BCIdent V) v z k (bvGive V z))
+
+theorem drRemoved (V : Type1) (z : V) (post rel : V -> Prop) (k l : BVPost V) (next : k post -> l post)
+    (run : drClean V z rel k post) : drClean V z rel l post :=
+  fun (P : Prop) (take : forall (v : V), rel v -> bvSplit V (BCIdent V) v z l (bvGive V z) post -> P) =>
+  run P (fun (v : V) (r : rel v) (split : bvSplit V (BCIdent V) v z k (bvGive V z) post) =>
+    take v r (fun (Q : Prop) (go : BCIdent V v z -> l post -> Q) (dead : BCDiff V v z -> post z -> Q) =>
+      split Q (fun (zero : BCIdent V v z) (path : k post) => go zero (next path)) dead))
+
+theorem drWeaken (machine : DVEngine) (apply : DRResult machine) : DRWeaken machine :=
+  fun (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (retain : V -> V -> V -> V -> V -> Prop)
+    (role path : V -> V -> Prop) (read count rebuild : V -> V -> V -> V -> Prop)
+    (unlink tape : V -> V -> V -> V -> V -> Prop)
+    (trailer : V -> V -> V -> V -> V -> V -> V -> Prop)
+    (buf table source log size : V) (post : V -> Prop) =>
+  let z := lit bvZero;
+  let op := V -> V -> V -> V -> Prop;
+  let inRun := DRDecision machine V lit load plus sat mul less keep ex rt;
+  let outRun := BVDecision V lit load plus sat mul less keep ex rt;
+  let next := drContinue V z;
+  let send := fun (rel : V -> Prop) (a b : V -> BVPost V) =>
+    drPush V z post rel rel a b (fun (v : V) (r : rel v) => r);
+  let release := fun (r n v : V) => next (retain r source table n) (fun (j : V) => bvGive V v);
+  let verdict := fun (d : op) (r n x : V) => next (d r table n) (release r n);
+  let rebuildAt := fun (d : op) (r n y : V) => next (rebuild source table n) (verdict d r n);
+  let graph := fun (d : op) (r bytes n h : V) => next (tape buf bytes table n) (rebuildAt d r n);
+  let line := fun (d : op) (r file bytes n : V) =>
+    next (trailer source file bytes table n (plus log size)) (graph d r bytes n);
+  let cleared := fun (d : op) (r file bytes : V) =>
+    next (count log size table) (line d r file bytes);
+  let got := fun (d : op) (r file bytes : V) =>
+    drClean V z (unlink (lit bvUnlink) file z z) (cleared d r file bytes);
+  let pathAt := fun (d : op) (r file : V) => next (read file buf (lit bvProofBuffer)) (got d r file);
+  let assigned := fun (d : op) (r : V) => next (path source) (pathAt d r);
+  send (role source) (assigned inRun) (assigned outRun) (fun (r : V) =>
+    send (path source) (pathAt inRun r) (pathAt outRun r) (fun (file : V) =>
+    send (read file buf (lit bvProofBuffer)) (got inRun r file) (got outRun r file) (fun (bytes : V) =>
+    drRemoved V z post (unlink (lit bvUnlink) file z z) (cleared inRun r file bytes) (cleared outRun r file bytes)
+    (send (count log size table) (line inRun r file bytes) (line outRun r file bytes) (fun (n : V) =>
+    send (trailer source file bytes table n (plus log size)) (graph inRun r bytes n) (graph outRun r bytes n) (fun (h : V) =>
+    send (tape buf bytes table n) (rebuildAt inRun r n) (rebuildAt outRun r n) (fun (y : V) =>
+    send (rebuild source table n) (verdict inRun r n) (verdict outRun r n) (fun (x : V) =>
+    drPush V z post (inRun r table n) (outRun r table n) (release r n) (release r n)
+      (apply V lit load plus sat mul less keep ex rt r table n)
+      (fun (v : V) (once : release r n v post) => once)))))))))
