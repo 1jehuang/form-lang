@@ -1750,6 +1750,15 @@ GATES = [
     ('NativeLiteralExpandRounded', ['nlr_k', 'nlr_h', 'nlr_63', 'nlr_m', 'nlr_rs', 'expand_eq'],
      # Mutant at expand_eq.
      'theorem expand_eq (rd n : Nat) (hd : Le rd nf26) (hn : Lt n r6W) :', 'theorem expand_eq (rd n : Nat) (hd : Le nf26 rd) (hn : Lt n r6W) :', 'expand_eq'),
+    ('NativePassLink', ['np_loop_ok', 'np_pass_emits', 'generated', 'linked', 'far', 'pass_runs_far', 'npf_sep', 'npf_space', 'npf_code', 'pass_run'],
+     # Mutant at np_loop_ok.
+     'fun (g : SyGen) => sc_bind_ok a sa ha (fun (p : Prod Unit Stmt) => syEmit (npLoopStmt r', 'fun (g : SyGen) => sc_bind_ok a sa ha (fun (p : Prod Unit Stmt) => syEmit (npLoopStmt (succ r)', 'np_loop_ok'),
+    ('S1LayoutDef', ['s1_def_ex'],
+     # Mutant at s1_def_ex.
+     'theorem s1_def_ex : Eq Nat s1E17 (succ w16) :=', 'theorem s1_def_ex : Eq Nat s1E17 w16 :=', 's1_def_ex'),
+    ('S1HandoffDef', ['np_def_ex'],
+     # Mutant at np_def_ex.
+     'theorem np_def_ex : Eq Nat npElf (add npTable s1IN) :=', 'theorem np_def_ex : Eq Nat npElf (add npTable) :=', 'np_def_ex'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
