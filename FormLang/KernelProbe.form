@@ -1,0 +1,113 @@
+# Port of scripts/formrace/Handler.lean, as theorems instead of a runtime
+# probe. Lean ran the handler bytes on 36 translated calls (tenant 0/1,
+# permitted or not, address 0/15/10000, ld/st/call) and checked the exact
+# cost kcost2, RES = 77 for a permitted load (else 0) and the target word 42
+# after a permitted store (else 77). Here:
+#   kp_all   all 36 calls satisfy kpGood, by computing the source evaluator
+#            exec (sound by exec_sound) on kcall2 1024 128 16;
+#   kp_run   if kbAcceptBytes holds for bytes b, every such call has an
+#            Execute run of the image decoded from b (fetchW from the loaded
+#            words, NatKLoad.execution) ending at |compile handler| with that
+#            cost and state, and by kp_det every run to the end agrees.
+# So the gate only has to check the bytes (kernel_compiler_gate.py check).
+# kp_all is 36 finite concrete runs, so it is computation (about 2.5 s).
+# Lean's 100-instruction fuel is a test bound only. Lean ->
+# Form: Kernel.rec is rec, Kernel.CUR is CUR, arm is karm, RES is scRES,
+# opCode is scOpCode. No axioms.
+import KernelAcceptBin
+
+def kpCEq : Cost -> Cost -> Bit := fun (x y : Cost) => costRec (fun (c : Cost) => Bit)
+  (fun (i l s b f : Nat) => costRec (fun (c : Cost) => Bit)
+    (fun (i2 l2 s2 b2 f2 : Nat) => andB (beq i i2) (andB (beq l l2) (andB (beq s s2) (andB (beq b b2) (beq f f2))))) y) x
+theorem kp_ceq : forall (x y : Cost), Holds (kpCEq x y) -> Eq Cost x y :=
+  costInd (fun (x : Cost) => forall (y : Cost), Holds (kpCEq x y) -> Eq Cost x y) (fun (i l s b f : Nat) =>
+    costInd (fun (y : Cost) => Holds (kpCEq (mk i l s b f) y) -> Eq Cost (mk i l s b f) y) (fun (i2 l2 s2 b2 f2 : Nat)
+      (h : Holds (andB (beq i i2) (andB (beq l l2) (andB (beq s s2) (andB (beq b b2) (beq f f2)))))) =>
+      have h1 : And (Holds (beq i i2)) (Holds (andB (beq l l2) (andB (beq s s2) (andB (beq b b2) (beq f f2))))) := kc_and_e (beq i i2) (andB (beq l l2) (andB (beq s s2) (andB (beq b b2) (beq f f2)))) h;
+      have h2 : And (Holds (beq l l2)) (Holds (andB (beq s s2) (andB (beq b b2) (beq f f2)))) := kc_and_e (beq l l2) (andB (beq s s2) (andB (beq b b2) (beq f f2))) (@and_right (Holds (beq i i2)) (Holds (andB (beq l l2) (andB (beq s s2) (andB (beq b b2) (beq f f2))))) h1);
+      have h3 : And (Holds (beq s s2)) (Holds (andB (beq b b2) (beq f f2))) := kc_and_e (beq s s2) (andB (beq b b2) (beq f f2)) (@and_right (Holds (beq l l2)) (Holds (andB (beq s s2) (andB (beq b b2) (beq f f2)))) h2);
+      have h4 : And (Holds (beq b b2)) (Holds (beq f f2)) := kc_and_e (beq b b2) (beq f f2) (@and_right (Holds (beq s s2)) (Holds (andB (beq b b2) (beq f f2))) h3);
+      beq_sound i i2 (@and_left (Holds (beq i i2)) (Holds (andB (beq l l2) (andB (beq s s2) (andB (beq b b2) (beq f f2))))) h1) (fun (z : Nat) => Eq Cost (mk i l s b f) (mk z l2 s2 b2 f2))
+        (beq_sound l l2 (@and_left (Holds (beq l l2)) (Holds (andB (beq s s2) (andB (beq b b2) (beq f f2)))) h2) (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i z s2 b2 f2))
+          (beq_sound s s2 (@and_left (Holds (beq s s2)) (Holds (andB (beq b b2) (beq f f2))) h3) (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l z b2 f2))
+            (beq_sound b b2 (@and_left (Holds (beq b b2)) (Holds (beq f f2)) h4) (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l s z f2))
+              (beq_sound f f2 (@and_right (Holds (beq b b2)) (Holds (beq f f2)) h4) (fun (z : Nat) => Eq Cost (mk i l s b f) (mk i l s b z))
+                (eq_refl (mk i l s b f))))))))
+
+def kpN16 : Nat := mul four four
+def kpN128 : Nat := mul kpN16 eight
+def kpKF : Nat := mul (mul kpN16 kpN16) four
+def kpN77 : Nat := add (mul kpN16 four) (add ten three)
+def kpN42 : Nat := add (mul ten four) two
+def kpN10000 : Nat := mul (mul ten ten) (mul ten ten)
+def kpH : Stmt := kcall2 kpKF kpN128 kpN16
+
+# Lean's probe memory for tenant u: tenant record, bounds, root slot, a page
+# table whose entries 0 and 15 map to target, and target word 77.
+def kpOwn : Nat -> Nat := fun (u : Nat) => add (mul kpN128 kpN16) (mul u kpN16)
+def kpTarget : Nat -> Bit -> Nat := fun (u : Nat) (ok : Bit) => pick Nat ok (kpOwn u) (kpOwn (natSub one u))
+def kpTable : Nat -> Nat := fun (u : Nat) => add (mul kpN128 four) (mul kpN16 u)
+def kpMem : Nat -> Bit -> Heap := fun (u : Nat) (ok : Bit) =>
+  upd (upd (upd (upd (upd (upd (upd (fun (x : Nat) => zero) CUR (rec u)) (rec u) (kpOwn u)) (add (rec u) one) (add (kpOwn u) kpN16))
+    (add (rec u) kpN128) (kpTable u)) (kpTable u) (kpTarget u ok)) (add (kpTable u) (add ten five)) (kpTarget u ok)) (kpTarget u ok) kpN77
+def kpSt : Nat -> Bit -> TsOp -> MSt := fun (u : Nat) (ok : Bit) (o : TsOp) => karm o (mst (fun (x : Nat) => zero) (kpMem u ok))
+def kpGood : Nat -> Bit -> TsOp -> MSt -> Cost -> Bit := fun (u : Nat) (ok : Bit) (o : TsOp) (s : MSt) (c : Cost) =>
+  andB (kpCEq c (kcost2 o ok)) (andB (beq (sregs s scRES) (pick Nat (andB ok (notB (beq (scOpCode o) one))) kpN77 zero))
+    (beq (smem s (kpTarget u ok)) (pick Nat (andB ok (beq (scOpCode o) one)) kpN42 kpN77)))
+def kpChk : Nat -> Bit -> TsOp -> ORes -> Bit := fun (u : Nat) (ok : Bit) (o : TsOp) =>
+  oresRec (fun (r : ORes) => Bit) no (fun (s : MSt) (c : Cost) => kpGood u ok o s c)
+def kpCase : Nat -> Bit -> TsOp -> Bit := fun (u : Nat) (ok : Bit) (o : TsOp) => kpChk u ok o (exec kpN128 kpH (kpSt u ok o))
+def kpOps : Nat -> Bit -> Nat -> Bit := fun (u : Nat) (ok : Bit) (a : Nat) =>
+  andB (kpCase u ok (tsLd a)) (andB (kpCase u ok (tsSt a kpN42)) (kpCase u ok (tsCall a)))
+def kpAddrs : Nat -> Bit -> Bit := fun (u : Nat) (ok : Bit) =>
+  andB (kpOps u ok zero) (andB (kpOps u ok (add ten five)) (kpOps u ok kpN10000))
+def kpAll : Bit := andB (andB (kpAddrs zero yes) (kpAddrs zero no)) (andB (kpAddrs one yes) (kpAddrs one no))
+
+# All 36 translated calls of Lean's probe.
+theorem kp_all : Holds kpAll := holds_yes
+
+# All 36 translated calls of Lean's probe.
+
+def KpOut : (Nat -> Nat) -> Nat -> Bit -> TsOp -> Prop := fun (code : Nat -> Nat) (u : Nat) (ok : Bit) (o : TsOp) =>
+  Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => And (Execute code kpH (kpSt u ok o) y c) (Holds (kpGood u ok o y c))))
+def KpChkP : Nat -> Bit -> TsOp -> ORes -> Prop := fun (u : Nat) (ok : Bit) (o : TsOp) (r : ORes) =>
+  Holds (kpChk u ok o r) -> Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => And (Eq ORes r (xsome y c)) (Holds (kpGood u ok o y c))))
+theorem kp_chk (u : Nat) (ok : Bit) (o : TsOp) : forall (r : ORes), KpChkP u ok o r :=
+  oresInd (KpChkP u ok o) (fun (h : Holds no) => holds_no h (Ex MSt (fun (y : MSt) => Ex Cost (fun (c : Cost) => And (Eq ORes xnone (xsome y c)) (Holds (kpGood u ok o y c))))))
+    (fun (s : MSt) (c : Cost) (h : Holds (kpGood u ok o s c)) =>
+      @ex_intro MSt (fun (y : MSt) => Ex Cost (fun (c2 : Cost) => And (Eq ORes (xsome s c) (xsome y c2)) (Holds (kpGood u ok o y c2)))) s
+        (@ex_intro Cost (fun (c2 : Cost) => And (Eq ORes (xsome s c) (xsome s c2)) (Holds (kpGood u ok o s c2))) c
+          (@and_intro (Eq ORes (xsome s c) (xsome s c)) (Holds (kpGood u ok o s c)) (eq_refl (xsome s c)) h)))
+
+# A passing call has a run of any valid image with Lean's observations.
+theorem kp_valid (code : Nat -> Nat) (valid : Valid code kpH) (u : Nat) (ok : Bit) (o : TsOp) (h : Holds (kpCase u ok o)) : KpOut code u ok o :=
+  kp_chk u ok o (exec kpN128 kpH (kpSt u ok o)) h (KpOut code u ok o) (fun (y : MSt) (hy : Ex Cost (fun (c : Cost) => And (Eq ORes (exec kpN128 kpH (kpSt u ok o)) (xsome y c)) (Holds (kpGood u ok o y c)))) =>
+    hy (KpOut code u ok o) (fun (c : Cost) (hc : And (Eq ORes (exec kpN128 kpH (kpSt u ok o)) (xsome y c)) (Holds (kpGood u ok o y c))) =>
+      @ex_intro MSt (fun (y2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Execute code kpH (kpSt u ok o) y2 c2) (Holds (kpGood u ok o y2 c2)))) y
+        (@ex_intro Cost (fun (c2 : Cost) => And (Execute code kpH (kpSt u ok o) y c2) (Holds (kpGood u ok o y c2))) c
+          (@and_intro (Execute code kpH (kpSt u ok o) y c) (Holds (kpGood u ok o y c))
+            (@and_right (Execute code kpH (kpSt u ok o) y c -> Steps (compile kpH) (ofNat zero) (kpSt u ok o) (ofNat (ilen (compile kpH))) y c)
+              (Steps (compile kpH) (ofNat zero) (kpSt u ok o) (ofNat (ilen (compile kpH))) y c -> Execute code kpH (kpSt u ok o) y c)
+              (execution code kpH (kpSt u ok o) y c valid)
+              (compile_run (exec_sound kpN128 kpH (kpSt u ok o) y c (@and_left (Eq ORes (exec kpN128 kpH (kpSt u ok o)) (xsome y c)) (Holds (kpGood u ok o y c)) hc))))
+            (@and_right (Eq ORes (exec kpN128 kpH (kpSt u ok o)) (xsome y c)) (Holds (kpGood u ok o y c)) hc)))))
+
+# Bytes accepted by the gate: the image decoded from them runs each call.
+theorem kp_run (b : NList) (ok : Holds (kbAcceptBytes kpKF kpN128 kpN16 b)) (u : Nat) (p : Bit) (o : TsOp) (h : Holds (kpCase u p o)) :
+    KpOut (kiOvr (kcDecoded b) kiOUT mem0) u p o :=
+  kp_valid (kiOvr (kcDecoded b) kiOUT mem0) (kb_cert kpKF kpN128 kpN16 b ok) u p o h
+
+# Runs of a valid image to the end are deterministic: same state and cost.
+theorem kp_det (code : Nat -> Nat) (valid : Valid code kpH) (x y1 y2 : MSt) (c1 c2 : Cost) (h1 : Execute code kpH x y1 c1) (h2 : Execute code kpH x y2 c2) :
+    And (Eq MSt y1 y2) (Eq Cost c1 c2) :=
+  @steps_det (compile kpH) (ofNat zero) (ofNat (ilen (compile kpH))) x y1 y2 c1 c2 (fetch_end (compile kpH))
+    (@and_left (Execute code kpH x y1 c1 -> Steps (compile kpH) (ofNat zero) x (ofNat (ilen (compile kpH))) y1 c1)
+      (Steps (compile kpH) (ofNat zero) x (ofNat (ilen (compile kpH))) y1 c1 -> Execute code kpH x y1 c1) (execution code kpH x y1 c1 valid) h1)
+    (@and_left (Execute code kpH x y2 c2 -> Steps (compile kpH) (ofNat zero) x (ofNat (ilen (compile kpH))) y2 c2)
+      (Steps (compile kpH) (ofNat zero) x (ofNat (ilen (compile kpH))) y2 c2 -> Execute code kpH x y2 c2) (execution code kpH x y2 c2 valid) h2)
+
+# Concrete instances: fieldwise cost comparison, one permitted load, and the
+# denied run of the same load fails the permitted observations.
+theorem kp_ex_ceq : Eq Bit (kpCEq (mk one two zero zero zero) (mk one two zero zero one)) no := eq_refl no
+theorem kp_ex_case : Holds (kpCase zero yes (tsLd (add ten five))) := holds_yes
+theorem kp_ex_reject : Eq Bit (kpChk zero yes (tsLd zero) (exec kpN128 kpH (kpSt zero no (tsLd zero)))) no := eq_refl no
