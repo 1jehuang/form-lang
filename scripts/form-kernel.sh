@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 out=$(mktemp -d "${JCODE_SCRATCH_DIR:-${TMPDIR:-/tmp}}/form-kernel.XXXXXXXX")
 trap 'rm -rf -- "$out"' EXIT
 scripts/rv64-qemu.sh "$out/rv64"
-for m in KernelAccept KernelAcceptBin KernelCompiler; do ./form --check "FormLang/$m.form" >/dev/null; done
+for m in KernelAccept KernelAcceptBin KernelAcceptBinEq KernelCompiler; do ./form --check "FormLang/$m.form" >/dev/null; done
 lake build FormLang.Architecture.PairedImage FormLang.Architecture.Counterexample FormLang.Backend.X64DispatchPlans FormLang.Sys.KCarveX64 FormLang.Sys.KAccess FormLang.Sys.KTrace FormLang.Sys.KAdmissionX64 FormLang.Sys.KBootPages FormLang.Sys.KWake >/dev/null
 python3 scripts/formrace/audit.py
 scripts/bootstrap.sh "$out/compiler"
