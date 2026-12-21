@@ -1,5 +1,6 @@
 import X64GuestBody
 import X64GuestLoad
+import X64GuestSim
 
 def gbIsLd : Basic -> Bit := basicRec (fun (b : Basic) => Bit)
   (fun (rd n : Nat) => no) (fun (rd a b : Nat) => no) (fun (rd a b : Nat) => no)
@@ -83,3 +84,130 @@ theorem gb_get : forall (C : IL), GbGet C :=
         (fun (m : Nat) (u : forall (i : IIns), Eq OII (ilget (ilcons x t) m) (oiisome i) -> Holds (gbOkI i)) (i : IIns) (e : Eq OII (ilget t m) (oiisome i)) =>
           ih (gb_andr (gbOkI x) (gbAllC t) h) m i e))
 theorem gb_fetch_ok (n : Nat) (i : IIns) (e : Eq OII (ilget (trL kiG) n) (oiisome i)) : Holds (gbOkI i) := gb_get (trL kiG) gb_code_ok n i e
+
+# Branch test on both sides of the shift.
+theorem gb_tst {k : Nat} {M : X86Mem} {x y : XSt} (h : GbSh k M x y) (q : N) (hq : Eq Bit (neq q gbR6) no) :
+    And (GbSh k M (tst x q) (tst y q)) (GbFx x (tst x q)) :=
+  @and_intro (GbSh k M (tst x q) (tst y q)) (GbFx x (tst x q))
+    (@gb_mksh k M (tst x q) (tst y q) (@gb_r k M x y h) (eq_refl no)
+      (neq_bit (xr y q) (xr x q) nz (@gb_vno k x y (@gb_r k M x y h) q hq)) (@gb_m k M x y h) (@gb_cpl k M x y h))
+    (gb_fx_refl x)
+
+# The payload data facts depend only on the Stable fields and machine memory.
+def GbDC : Tlb -> N -> N -> Bit -> Bit -> N -> X86Mem -> X86Mem -> N -> N -> Prop :=
+  fun (tl : Tlb) (c3 cl : N) (sm a : Bit) (pk : N) (mm M : X86Mem) (A p : N) =>
+    And (And (Eq Bit (xle KBASE A) no) (Ex N (fun (f : N) => And (Eq ON (look tl (modP u12 c3) (vpn A)) (osn f)) (Eq Bit (allowedP cl sm a pk no (wBit f) (uBit f) (pkOf f)) yes))))
+      (Eq Nat (val (mm (nadd (fr (ogetD (look tl (modP u12 c3) (vpn A)) nz)) (modP u12 A)))) (val (M p)))
+theorem gb_dc_keep {x v : XSt} (M : X86Mem) (A p : N) (st : Stable x v) (em : Eq X86Mem (mmem (xm v)) (mmem (xm x)))
+    (h : GbDC (tlb (xm x)) (cr3 (xm x)) (cpl (xm x)) (smap (xm x)) (ac (xm x)) (pkru (xm x)) (mmem (xm x)) M A p) :
+    GbDC (tlb (xm v)) (cr3 (xm v)) (cpl (xm v)) (smap (xm v)) (ac (xm v)) (pkru (xm v)) (mmem (xm v)) M A p :=
+  stable_e st (GbDC (tlb (xm v)) (cr3 (xm v)) (cpl (xm v)) (smap (xm v)) (ac (xm v)) (pkru (xm v)) (mmem (xm v)) M A p)
+    (fun (e1 : Eq Tlb (tlb (xm v)) (tlb (xm x))) (e2 : Eq N (cr3 (xm v)) (cr3 (xm x))) (e3 : Eq N (cpl (xm v)) (cpl (xm x)))
+         (e4 : Eq Bit (smap (xm v)) (smap (xm x))) (e5 : Eq Bit (ac (xm v)) (ac (xm x))) (e6 : Eq N (pkru (xm v)) (pkru (xm x))) =>
+    @eq_subst Tlb (tlb (xm x)) (tlb (xm v)) (fun (z : Tlb) => GbDC z (cr3 (xm v)) (cpl (xm v)) (smap (xm v)) (ac (xm v)) (pkru (xm v)) (mmem (xm v)) M A p) (@eq_symm Tlb (tlb (xm v)) (tlb (xm x)) e1)
+    (@eq_subst N (cr3 (xm x)) (cr3 (xm v)) (fun (z : N) => GbDC (tlb (xm x)) z (cpl (xm v)) (smap (xm v)) (ac (xm v)) (pkru (xm v)) (mmem (xm v)) M A p) (@eq_symm N (cr3 (xm v)) (cr3 (xm x)) e2)
+    (@eq_subst N (cpl (xm x)) (cpl (xm v)) (fun (z : N) => GbDC (tlb (xm x)) (cr3 (xm x)) z (smap (xm v)) (ac (xm v)) (pkru (xm v)) (mmem (xm v)) M A p) (@eq_symm N (cpl (xm v)) (cpl (xm x)) e3)
+    (@eq_subst Bit (smap (xm x)) (smap (xm v)) (fun (z : Bit) => GbDC (tlb (xm x)) (cr3 (xm x)) (cpl (xm x)) z (ac (xm v)) (pkru (xm v)) (mmem (xm v)) M A p) (@eq_symm Bit (smap (xm v)) (smap (xm x)) e4)
+    (@eq_subst Bit (ac (xm x)) (ac (xm v)) (fun (z : Bit) => GbDC (tlb (xm x)) (cr3 (xm x)) (cpl (xm x)) (smap (xm x)) z (pkru (xm v)) (mmem (xm v)) M A p) (@eq_symm Bit (ac (xm v)) (ac (xm x)) e5)
+    (@eq_subst N (pkru (xm x)) (pkru (xm v)) (fun (z : N) => GbDC (tlb (xm x)) (cr3 (xm x)) (cpl (xm x)) (smap (xm x)) (ac (xm x)) z (mmem (xm v)) M A p) (@eq_symm N (pkru (xm v)) (pkru (xm x)) e6)
+    (@eq_subst X86Mem (mmem (xm x)) (mmem (xm v)) (fun (z : X86Mem) => GbDC (tlb (xm x)) (cr3 (xm x)) (cpl (xm x)) (smap (xm x)) (ac (xm x)) (pkru (xm x)) z M A p) (@eq_symm X86Mem (mmem (xm v)) (mmem (xm x)) em)
+      h)))))))
+theorem gb_dkeep {F : Nat -> Prop} {M : X86Mem} {x v : XSt} (dat : GbData F M x) (fx : GbFx x v) : GbData F M v :=
+  fun (a : Nat) (hw : Win u64 KBASE zero F a) (A p : N) (eA : Eq Nat (val A) (natSub (gaddr zero a) (val KBASE))) (ep : Eq Nat (val p) (natSub (gaddr zero a) (val KBASE))) =>
+    @gb_dc_keep x v M A p (@and_left (Stable x v) (Eq X86Mem (mmem (xm v)) (mmem (xm x))) fx) (@and_right (Stable x v) (Eq X86Mem (mmem (xm v)) (mmem (xm x))) fx)
+      (dat a hw A p eA ep)
+
+# The guest invariant: a shifted shadow y related to the ISA state by Rel, and
+# the Stable fields and machine memory of the entry state x0 kept.
+def GbI : Nat -> X86Mem -> Nat -> (Nat -> Prop) -> (N -> N) -> XSt -> ISt -> XSt -> Prop :=
+  fun (K : Nat) (M : X86Mem) (sp : Nat) (F : Nat -> Prop) (m0 : N -> N) (x0 : XSt) (s : ISt) (x : XSt) =>
+    And (GbOut K M sp F m0 s x) (GbFx x0 x)
+theorem gb_gpx {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {s : ISt} {x y : XSt} (sh : GbSh K M x y) (hR : Rel u64 KBASE zero sp F m0 s y) :
+    Eq Nat (val (xr x GP)) zero :=
+  @eq_trans Nat (val (xr x GP)) (val (xr y GP)) zero
+    (@eq_symm Nat (val (xr y GP)) (val (xr x GP)) (@gb_vno K x y (@gb_r K M x y sh) GP (eq_refl no))) (@r_gp u64 KBASE zero sp F m0 s y hR)
+theorem gb_seqL : AllSeq gbL := @and_intro (Holds (seqI (xleaS T GP gbR6))) (And (Holds (seqI (xld gbR11 T))) Truth) decide
+  (@and_intro (Holds (seqI (xld gbR11 T))) Truth decide truth)
+def gbGet : XLR -> XL := xlrRec (fun (r : XLR) => XL) (fun (l : XL) => l) gbL
+theorem gb_hb_ld {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {x0 : XSt}
+    (hk : Eq Nat (val KBASE) (mul u8 K)) (dat : GbData F M x0) (s : ISt) (x : XSt)
+    (hs : Win u64 KBASE zero F (val (iregs s one))) (hI : GbI K M sp F m0 x0 s x) :
+    And (AllSeq gbL) (GbI K M sp F m0 x0 (iexecB (ld u18 one) s) (execL gbL x)) :=
+  @and_intro (AllSeq gbL) (GbI K M sp F m0 x0 (iexecB (ld u18 one) s) (execL gbL x)) gb_seqL
+    (@and_left (GbOut K M sp F m0 s x) (GbFx x0 x) hI (GbI K M sp F m0 x0 (iexecB (ld u18 one) s) (execL gbL x))
+      (fun (y : XSt) (hy : And (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y)) =>
+        (fun (sh : GbSh K M x y) (hR : Rel u64 KBASE zero sp F m0 s y) (fx : GbFx x0 x) =>
+          (fun (st : And (GbLdR K M sp F m0 s (execL gbL x)) (GbFx x (execL gbL x))) =>
+            @and_intro (GbOut K M sp F m0 (iexecB (ld u18 one) s) (execL gbL x)) (GbFx x0 (execL gbL x))
+              (@and_left (GbLdR K M sp F m0 s (execL gbL x)) (GbFx x (execL gbL x)) st)
+              (@gb_fx_trans x0 x (execL gbL x) fx (@and_right (GbLdR K M sp F m0 s (execL gbL x)) (GbFx x (execL gbL x)) st)))
+          (@gb_ld K M sp F m0 s x y hk sh hR (@gb_gpx K M sp F m0 s x y sh hR) hs (@gb_dkeep F M x0 x dat fx)))
+        (@and_left (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y) hy) (@and_right (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y) hy)
+        (@and_right (GbOut K M sp F m0 s x) (GbFx x0 x) hI)))
+theorem gb_hb_pl {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {x0 : XSt}
+    (hk : Eq Nat (val KBASE) (mul u8 K)) (bb : Basic) (s : ISt) (x : XSt) (b : XL) (hb : Eq XLR (lowerB bb) (xlrok b))
+    (hall : Holds (gbAll b)) (hs : SafeB u64 KBASE zero F bb s) (hI : GbI K M sp F m0 x0 s x) :
+    And (AllSeq b) (GbI K M sp F m0 x0 (iexecB bb s) (execL b x)) :=
+  @and_left (GbOut K M sp F m0 s x) (GbFx x0 x) hI (And (AllSeq b) (GbI K M sp F m0 x0 (iexecB bb s) (execL b x)))
+    (fun (y : XSt) (hy : And (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y)) =>
+      (fun (sh : GbSh K M x y) (hR : Rel u64 KBASE zero sp F m0 s y) (fx : GbFx x0 x) =>
+        (fun (sb : SimB u64 KBASE zero sp F m0 bb s y b) (bk : And (GbSh K M (execL b x) (execL b y)) (GbFx x (execL b x))) =>
+          @and_intro (AllSeq b) (GbI K M sp F m0 x0 (iexecB bb s) (execL b x))
+            (@and_right (Rel u64 KBASE zero sp F m0 (iexecB bb s) (execL b y)) (AllSeq b) sb)
+            (@and_intro (GbOut K M sp F m0 (iexecB bb s) (execL b x)) (GbFx x0 (execL b x))
+              (ex_intro (fun (y2 : XSt) => And (GbSh K M (execL b x) y2) (Rel u64 KBASE zero sp F m0 (iexecB bb s) y2)) (execL b y)
+                (@and_intro (GbSh K M (execL b x) (execL b y)) (Rel u64 KBASE zero sp F m0 (iexecB bb s) (execL b y))
+                  (@and_left (GbSh K M (execL b x) (execL b y)) (GbFx x (execL b x)) bk)
+                  (@and_left (Rel u64 KBASE zero sp F m0 (iexecB bb s) (execL b y)) (AllSeq b) sb)))
+              (@gb_fx_trans x0 x (execL b x) fx (@and_right (GbSh K M (execL b x) (execL b y)) (GbFx x (execL b x)) bk))))
+          (@sim_basic u64 KBASE zero sp F m0 W64 K (eq_refl KBASE) hk (eq_refl u64) (eq_refl W64) k_hW bb s y b hb hR hs)
+          (gb_block K M b hall x y sh))
+        (@and_left (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y) hy) (@and_right (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y) hy)
+        (@and_right (GbOut K M sp F m0 s x) (GbFx x0 x) hI))
+theorem gb_HB {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {x0 : XSt}
+    (hk : Eq Nat (val KBASE) (mul u8 K)) (dat : GbData F M x0) : GsHB (trL kiG) u64 KBASE zero F (GbI K M sp F m0 x0) :=
+  fun (k : Nat) (bb : Basic) (s : ISt) (x : XSt) (b : XL) (hf : Eq OII (ilget (trL kiG) k) (oiisome (ibas bb))) (hb : Eq XLR (lowerB bb) (xlrok b))
+      (hs : SafeB u64 KBASE zero F bb s) (hI : GbI K M sp F m0 x0 s x) =>
+    gb_cls bb (gb_fetch_ok k (ibas bb) hf) (And (AllSeq b) (GbI K M sp F m0 x0 (iexecB bb s) (execL b x)))
+      (fun (e : Eq Basic bb (ld u18 one)) =>
+        @eq_subst Basic (ld u18 one) bb
+          (fun (z : Basic) => Eq XLR (lowerB z) (xlrok b) -> SafeB u64 KBASE zero F z s -> And (AllSeq b) (GbI K M sp F m0 x0 (iexecB z s) (execL b x)))
+          (@eq_symm Basic bb (ld u18 one) e)
+          (fun (hb2 : Eq XLR (lowerB (ld u18 one)) (xlrok b)) (hs2 : Win u64 KBASE zero F (val (iregs s one))) =>
+            @eq_subst XL gbL b (fun (w : XL) => And (AllSeq w) (GbI K M sp F m0 x0 (iexecB (ld u18 one) s) (execL w x)))
+              (@eq_congr XLR XL (lowerB (ld u18 one)) (xlrok b) gbGet hb2)
+              (@gb_hb_ld K M sp F m0 x0 hk dat s x hs2 hI))
+          hb hs)
+      (fun (pl : GbPL bb) => @gb_hb_pl K M sp F m0 x0 hk bb s x b hb (pl b hb) hs hI)
+theorem gb_HZ {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {x0 : XSt} : GsHZ (trL kiG) (GbI K M sp F m0 x0) :=
+  fun (k r : Nat) (d : Int) (q : N) (s : ISt) (x : XSt) (hf : Eq OII (ilget (trL kiG) k) (oiisome (ibz r d))) (hq : HQ r q) (hI : GbI K M sp F m0 x0 s x) =>
+    (fun (hq6 : Eq Bit (neq q gbR6) no) =>
+    @and_left (GbOut K M sp F m0 s x) (GbFx x0 x) hI (And (GbI K M sp F m0 x0 s (tst x q)) (Eq Bit (neq (xr x q) nz) (neq (iregs s r) nz)))
+      (fun (y : XSt) (hy : And (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y)) =>
+        (fun (sh : GbSh K M x y) (hR : Rel u64 KBASE zero sp F m0 s y) (fx : GbFx x0 x) =>
+          (fun (tt : And (GbSh K M (tst x q) (tst y q)) (GbFx x (tst x q))) =>
+            @and_intro (GbI K M sp F m0 x0 s (tst x q)) (Eq Bit (neq (xr x q) nz) (neq (iregs s r) nz))
+              (@and_intro (GbOut K M sp F m0 s (tst x q)) (GbFx x0 (tst x q))
+                (ex_intro (fun (y2 : XSt) => And (GbSh K M (tst x q) y2) (Rel u64 KBASE zero sp F m0 s y2)) (tst y q)
+                  (@and_intro (GbSh K M (tst x q) (tst y q)) (Rel u64 KBASE zero sp F m0 s (tst y q))
+                    (@and_left (GbSh K M (tst x q) (tst y q)) (GbFx x (tst x q)) tt)
+                    (@tst_rel u64 KBASE zero sp F m0 s y q hR)))
+                (@gb_fx_trans x0 x (tst x q) fx (@and_right (GbSh K M (tst x q) (tst y q)) (GbFx x (tst x q)) tt)))
+              (@eq_trans Bit (neq (xr x q) nz) (neq (xr y q) nz) (neq (iregs s r) nz)
+                (neq_bit (xr x q) (xr y q) nz (@eq_symm Nat (val (xr y q)) (val (xr x q)) (@gb_vno K x y (@gb_r K M x y sh) q hq6)))
+                (neq_bit (xr y q) (iregs s r) nz (@r_reg u64 KBASE zero sp F m0 s y hR r q hq))))
+          (@gb_tst K M x y sh q hq6))
+        (@and_left (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y) hy) (@and_right (GbSh K M x y) (Rel u64 KBASE zero sp F m0 s y) hy)
+        (@and_right (GbOut K M sp F m0 s x) (GbFx x0 x) hI)))
+    (gb_notb (neq q gbR6) (@eq_subst OHN (homeO r) (hosome q) (fun (o : OHN) => Holds (gbH o gbNo)) hq (gb_fetch_ok k (ibz r d) hf)))
+
+# **gb_follow** (Lean X64GuestLow `one` + `follow`). Restatement: Lean's
+# `∃ y, XSteps .. ∧ Rel E s' (rise mem y) ∧ fixed y = fixed x` is GsM over GbI
+# (a shifted shadow in Rel, Stable fields and machine memory of x0 kept). Lean
+# derives the read span from `Loaded`/`Steps`; here GbData covers every word of
+# the window F, discharged where F is fixed to the payload.
+theorem gb_follow {K : Nat} {M : X86Mem} {sp : Nat} {F : Nat -> Prop} {m0 : N -> N} {x0 : XSt}
+    (hk : Eq Nat (val KBASE) (mul u8 K)) (dat : GbData F M x0) (tail P : XL) (hP : Eq XLR (lowerA (trL kiG) tail) (xlrok P))
+    (pc pc2 : Int) (s s2 : ISt) (cs : Cost) (n : Nat) (h : SRun (trL kiG) u64 KBASE zero F pc s pc2 s2 cs n) :
+    GsM (GbI K M sp F m0 x0) (trL kiG) P pc s pc2 s2 n :=
+  @gs_sim u64 KBASE zero F (GbI K M sp F m0 x0) (trL kiG) (@gb_HB K M sp F m0 x0 hk dat) (@gb_HZ K M sp F m0 x0) tail P hP pc pc2 s s2 cs n h
