@@ -265,5 +265,8 @@ echo 'PASS: selected scrub, guest and ready witnesses ported to independently ch
   objcopy -O elf32-i386 kernel resident.elf
 )
 lake env lean --run scripts/kernel/Check.lean "$d/resident.elf"
+# checkScrub in Form: the proved code windows must be this ELF's bytes.
+python3 -B scripts/kernel/gen-scrub-windows.py "$d/resident.elf" --check
+./form --check FormLang/ScrubWin.form >/dev/null
 python3 -B scripts/kernel/test_ready.py "$d/ready.o"
 mv "$d/resident.elf" .lake/serverless/resident.elf
