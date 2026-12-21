@@ -1,0 +1,184 @@
+import NativeLiteral
+import LinNorm
+
+# Port of FormLang/Stage2/NativeLiteralProof.lean: arithmetic correspondence
+# of the register algorithm in NativeLiteral (nlEmit) with the production
+# backend. Not a theorem about Sys execution. Names carry an nlp prefix.
+# Ported: scan, scan_inv, scan_div, rounded, rounded_eq.
+# OPEN (not yet ported): view, low/top/next, addLow, runtime field
+# arithmetic, expand_eq.
+
+def nlP63 : Nat := add nl2p62 nl2p62
+theorem nlp_p63 : Eq Nat nlP63 (pow2 (succ nc62)) := eq_refl nlP63
+def nl4096 : Nat := pow2 nTwelve
+def NP : Type := Prod Nat Nat
+def nlpQ : NP -> Nat := fst Nat Nat
+def nlpR : NP -> Nat := snd Nat Nat
+
+# Case split on a comparison bit.
+theorem nlp_yn (X : Prop) (e : Eq Bit yes no) : X := yes_ne_no (fun (P : Bit -> Prop) (p : P yes) => @eq_subst Bit yes no P e p) X
+theorem nlp_case (a b : Nat) (G : Bit -> Prop) (hy : Le a b -> G yes) (hn : Lt b a -> G no) : G (leb a b) :=
+  bitInd (fun (z : Bit) => Eq Bit (leb a b) z -> G z)
+    (fun (e : Eq Bit (leb a b) yes) => hy e)
+    (fun (e : Eq Bit (leb a b) no) => lt_or_le b a (G no) hn
+      (fun (h : Le a b) => nlp_yn (G no) (@eq_trans Bit yes (leb a b) no (@eq_symm Bit (leb a b) yes h) e)))
+    (leb a b) (eq_refl (leb a b))
+
+# r13 and r14 after k iterations of long division (Lean scan).
+def nlpStep : NP -> NP := fun (p : NP) =>
+  pick NP (leb nl2p62 (nlpR p)) (pair Nat Nat (succ (add (nlpQ p) (nlpQ p))) (add (natSub (nlpR p) nl2p62) (natSub (nlpR p) nl2p62)))
+    (pair Nat Nat (add (nlpQ p) (nlpQ p)) (add (nlpR p) (nlpR p)))
+def nlpScan : Nat -> Nat -> NP := fun (x : Nat) => natRec (fun (k : Nat) => NP) (pair Nat Nat zero x) (fun (k : Nat) (p : NP) => nlpStep p)
+def NlpInv : Nat -> NP -> Prop := fun (Y : Nat) (p : NP) => And (Eq Nat (add (mul nlP63 (nlpQ p)) (nlpR p)) Y) (Lt (nlpR p) nlP63)
+
+theorem nlp_dbl_lt (t P : Nat) (h : Lt t P) : Lt (add t t) (add P P) :=
+  le_trans (succ (add t t)) (add (succ t) (succ t)) (add P P)
+    (@eq_subst Nat (succ (succ (add t t))) (add (succ t) (succ t)) (fun (z : Nat) => Le (succ (add t t)) z)
+      (@eq_symm Nat (add (succ t) (succ t)) (succ (succ (add t t))) (@eq_congr Nat Nat (add (succ t) t) (succ (add t t)) succ (succ_add t t)))
+      (le_succ (succ (add t t))))
+    (add_le_add (succ t) P (succ t) P h h)
+theorem nlp_sub_lt (r : Nat) (hl : Le nl2p62 r) (hr : Lt r nlP63) : Lt (natSub r nl2p62) nl2p62 :=
+  add_le_cancel_r (succ (natSub r nl2p62)) nl2p62 nl2p62
+    (@eq_subst Nat (succ (add (natSub r nl2p62) nl2p62)) (add (succ (natSub r nl2p62)) nl2p62) (fun (z : Nat) => Le z (add nl2p62 nl2p62))
+      (@eq_symm Nat (add (succ (natSub r nl2p62)) nl2p62) (succ (add (natSub r nl2p62) nl2p62)) (succ_add nl2p62 (natSub r nl2p62)))
+      (@eq_subst Nat r (add (natSub r nl2p62) nl2p62) (fun (z : Nat) => Le (succ z) (add nl2p62 nl2p62))
+        (@eq_symm Nat (add (natSub r nl2p62) nl2p62) r (sub_add_le nl2p62 r hl)) hr))
+
+# Ring steps, generic in the power P (2^62) so nothing large is evaluated.
+theorem nlp_ring_lo (P q r : Nat) :
+    Eq Nat (add (mul (add P P) (add q q)) (add r r)) (add (add (mul (add P P) q) r) (add (mul (add P P) q) r)) :=
+  @eq_trans Nat (add (mul (add P P) (add q q)) (add r r)) (add (add (mul (add P P) q) (mul (add P P) q)) (add r r))
+    (add (add (mul (add P P) q) r) (add (mul (add P P) q) r))
+    (@eq_congr Nat Nat (mul (add P P) (add q q)) (add (mul (add P P) q) (mul (add P P) q)) (fun (z : Nat) => add z (add r r)) (mul_add_r (add P P) q q))
+    (ac_eq (lcons (mul (add P P) q) (lcons r lnil)) (apl (apl (aat zero) (aat zero)) (apl (aat one) (aat one)))
+      (apl (apl (aat zero) (aat one)) (apl (aat zero) (aat one))) decide)
+theorem nlp_ring_hi (P q t : Nat) :
+    Eq Nat (add (mul (add P P) (succ (add q q))) (add t t)) (add (add (mul (add P P) q) (add t P)) (add (mul (add P P) q) (add t P))) :=
+  @eq_trans Nat (add (mul (add P P) (succ (add q q))) (add t t)) (add (add (add (mul (add P P) q) (mul (add P P) q)) (add P P)) (add t t))
+    (add (add (mul (add P P) q) (add t P)) (add (mul (add P P) q) (add t P)))
+    (@eq_congr Nat Nat (mul (add P P) (add q q)) (add (mul (add P P) q) (mul (add P P) q)) (fun (z : Nat) => add (add z (add P P)) (add t t)) (mul_add_r (add P P) q q))
+    (ac_eq (lcons (mul (add P P) q) (lcons t (lcons P lnil))) (apl (apl (apl (aat zero) (aat zero)) (apl (aat two) (aat two))) (apl (aat one) (aat one)))
+      (apl (apl (aat zero) (apl (aat one) (aat two))) (apl (aat zero) (apl (aat one) (aat two)))) decide)
+theorem nlp_y2 (x k : Nat) : Eq Nat (mul x (pow2 (succ k))) (add (mul x (pow2 k)) (mul x (pow2 k))) := mul_add_r x (pow2 k) (pow2 k)
+theorem nlp_step_inv (Y : Nat) (p : NP) (h : NlpInv Y p) : NlpInv (add Y Y) (nlpStep p) :=
+  nlp_case nl2p62 (nlpR p)
+    (fun (b : Bit) => NlpInv (add Y Y) (pick NP b (pair Nat Nat (succ (add (nlpQ p) (nlpQ p))) (add (natSub (nlpR p) nl2p62) (natSub (nlpR p) nl2p62)))
+      (pair Nat Nat (add (nlpQ p) (nlpQ p)) (add (nlpR p) (nlpR p)))))
+    (fun (hl : Le nl2p62 (nlpR p)) =>
+      @and_intro (Eq Nat (add (mul nlP63 (succ (add (nlpQ p) (nlpQ p)))) (add (natSub (nlpR p) nl2p62) (natSub (nlpR p) nl2p62))) (add Y Y))
+        (Lt (add (natSub (nlpR p) nl2p62) (natSub (nlpR p) nl2p62)) nlP63)
+        (@eq_trans Nat (add (mul nlP63 (succ (add (nlpQ p) (nlpQ p)))) (add (natSub (nlpR p) nl2p62) (natSub (nlpR p) nl2p62)))
+          (add (add (mul nlP63 (nlpQ p)) (add (natSub (nlpR p) nl2p62) nl2p62)) (add (mul nlP63 (nlpQ p)) (add (natSub (nlpR p) nl2p62) nl2p62))) (add Y Y)
+          (nlp_ring_hi nl2p62 (nlpQ p) (natSub (nlpR p) nl2p62))
+          (@eq_subst Nat (nlpR p) (add (natSub (nlpR p) nl2p62) nl2p62) (fun (z : Nat) => Eq Nat (add (add (mul nlP63 (nlpQ p)) z) (add (mul nlP63 (nlpQ p)) z)) (add Y Y))
+            (@eq_symm Nat (add (natSub (nlpR p) nl2p62) nl2p62) (nlpR p) (sub_add_le nl2p62 (nlpR p) hl))
+            (@eq_subst Nat Y (add (mul nlP63 (nlpQ p)) (nlpR p)) (fun (z : Nat) => Eq Nat (add z z) (add Y Y))
+              (@eq_symm Nat (add (mul nlP63 (nlpQ p)) (nlpR p)) Y (@and_left (Eq Nat (add (mul nlP63 (nlpQ p)) (nlpR p)) Y) (Lt (nlpR p) nlP63) h)) (eq_refl (add Y Y)))))
+        (nlp_dbl_lt (natSub (nlpR p) nl2p62) nl2p62 (nlp_sub_lt (nlpR p) hl (@and_right (Eq Nat (add (mul nlP63 (nlpQ p)) (nlpR p)) Y) (Lt (nlpR p) nlP63) h))))
+    (fun (hr : Lt (nlpR p) nl2p62) =>
+      @and_intro (Eq Nat (add (mul nlP63 (add (nlpQ p) (nlpQ p))) (add (nlpR p) (nlpR p))) (add Y Y)) (Lt (add (nlpR p) (nlpR p)) nlP63)
+        (@eq_trans Nat (add (mul nlP63 (add (nlpQ p) (nlpQ p))) (add (nlpR p) (nlpR p))) (add (add (mul nlP63 (nlpQ p)) (nlpR p)) (add (mul nlP63 (nlpQ p)) (nlpR p))) (add Y Y)
+          (nlp_ring_lo nl2p62 (nlpQ p) (nlpR p))
+          (@eq_subst Nat Y (add (mul nlP63 (nlpQ p)) (nlpR p)) (fun (z : Nat) => Eq Nat (add z z) (add Y Y))
+            (@eq_symm Nat (add (mul nlP63 (nlpQ p)) (nlpR p)) Y (@and_left (Eq Nat (add (mul nlP63 (nlpQ p)) (nlpR p)) Y) (Lt (nlpR p) nlP63) h)) (eq_refl (add Y Y))))
+        (nlp_dbl_lt (nlpR p) nl2p62 hr))
+
+# Lean scan_inv.
+theorem nlp_scan_inv (x : Nat) (hx : Lt x nlP63) : forall (k : Nat), NlpInv (mul x (pow2 k)) (nlpScan x k) :=
+  natInd (fun (k : Nat) => NlpInv (mul x (pow2 k)) (nlpScan x k))
+    (@and_intro (Eq Nat (add zero x) (mul x one)) (Lt x nlP63) (eq_refl (add zero x)) hx)
+    (fun (k : Nat) (ih : NlpInv (mul x (pow2 k)) (nlpScan x k)) =>
+      @eq_subst Nat (add (mul x (pow2 k)) (mul x (pow2 k))) (mul x (pow2 (succ k))) (fun (z : Nat) => NlpInv z (nlpScan x (succ k)))
+        (@eq_symm Nat (mul x (pow2 (succ k))) (add (mul x (pow2 k)) (mul x (pow2 k))) (nlp_y2 x k))
+        (nlp_step_inv (mul x (pow2 k)) (nlpScan x k) ih))
+
+# Division recovered from the invariant, generic in A = 2^12, B = 2^51.
+theorem nlp_lt_mul (A B b : Nat) (hb : Lt b A) (pB : Lt zero B) : Lt (mul b B) (mul A B) :=
+  le_trans (succ (mul b B)) (mul (succ b) B) (mul A B)
+    (@eq_subst Nat (add (mul B b) B) (mul (succ b) B) (fun (z : Nat) => Le (succ (mul b B)) z)
+      (x64_mul_comm B (succ b))
+      (@eq_subst Nat (mul b B) (mul B b) (fun (z : Nat) => Le (succ (mul b B)) (add z B)) (x64_mul_comm b B) (add_le_add_l one B (mul b B) pB)))
+    (mul_le_mul_r B (succ b) A hb)
+theorem nlp_div_gen (A B x q r : Nat) (pA : Lt zero A) (pB : Lt zero B) (e : Eq Nat (add (mul (mul A B) q) r) (mul x B)) (hr : Lt r (mul A B)) :
+    Eq Nat q (natDiv x A) :=
+  have ex : Eq Nat (mul x B) (add (mul (natDiv x A) (mul A B)) (mul (natMod x A) B)) :=
+    @eq_trans Nat (mul x B) (mul (add (mul (natDiv x A) A) (natMod x A)) B) (add (mul (natDiv x A) (mul A B)) (mul (natMod x A) B))
+      (@eq_congr Nat Nat x (add (mul (natDiv x A) A) (natMod x A)) (fun (z : Nat) => mul z B) (@eq_symm Nat (add (mul (natDiv x A) A) (natMod x A)) x (div_mod A x)))
+      (@eq_trans Nat (mul (add (mul (natDiv x A) A) (natMod x A)) B) (add (mul (mul (natDiv x A) A) B) (mul (natMod x A) B)) (add (mul (natDiv x A) (mul A B)) (mul (natMod x A) B))
+        (add_mul_r B (natMod x A) (mul (natDiv x A) A))
+        (@eq_congr Nat Nat (mul (mul (natDiv x A) A) B) (mul (natDiv x A) (mul A B)) (fun (z : Nat) => add z (mul (natMod x A) B)) (lq_mul_assoc (natDiv x A) A B)));
+  have eq : Eq Nat (mul x B) (add (mul q (mul A B)) r) :=
+    @eq_trans Nat (mul x B) (add (mul (mul A B) q) r) (add (mul q (mul A B)) r) (@eq_symm Nat (add (mul (mul A B) q) r) (mul x B) e)
+      (@eq_congr Nat Nat (mul (mul A B) q) (mul q (mul A B)) (fun (z : Nat) => add z r) (x64_mul_comm (mul A B) q));
+  @eq_trans Nat q (natDiv (mul x B) (mul A B)) (natDiv x A)
+    (@eq_symm Nat (natDiv (mul x B) (mul A B)) q (@and_left (Eq Nat (natDiv (mul x B) (mul A B)) q) (Eq Nat (natMod (mul x B) (mul A B)) r) (dm_unique (mul A B) q r (mul x B) hr eq)))
+    (@and_left (Eq Nat (natDiv (mul x B) (mul A B)) (natDiv x A)) (Eq Nat (natMod (mul x B) (mul A B)) (mul (natMod x A) B))
+      (dm_unique (mul A B) (natDiv x A) (mul (natMod x A) B) (mul x B) (nlp_lt_mul A B (natMod x A) (mod_lt A pA x) pB) ex))
+theorem nlp_63 : Eq Nat (add nTwelve nc51) (succ nc62) := eq_refl (succ nc62)
+theorem nlp_p63_split : Eq Nat nlP63 (mul nl4096 (pow2 nc51)) :=
+  @eq_trans Nat nlP63 (pow2 (add nTwelve nc51)) (mul nl4096 (pow2 nc51))
+    (@eq_trans Nat nlP63 (pow2 (succ nc62)) (pow2 (add nTwelve nc51)) nlp_p63 (@eq_congr Nat Nat (succ nc62) (add nTwelve nc51) pow2 (@eq_symm Nat (add nTwelve nc51) (succ nc62) nlp_63)))
+    (pow2_add nTwelve nc51)
+# Lean scan_div.
+theorem nlp_scan_div (x : Nat) (hx : Lt x nlP63) : Eq Nat (nlpQ (nlpScan x nc51)) (natDiv x nl4096) :=
+  nlp_div_gen nl4096 (pow2 nc51) x (nlpQ (nlpScan x nc51)) (nlpR (nlpScan x nc51)) (pow2_pos nTwelve) (pow2_pos nc51)
+    (@eq_subst Nat nlP63 (mul nl4096 (pow2 nc51)) (fun (z : Nat) => Eq Nat (add (mul z (nlpQ (nlpScan x nc51))) (nlpR (nlpScan x nc51))) (mul x (pow2 nc51))) nlp_p63_split
+      (@and_left (Eq Nat (add (mul nlP63 (nlpQ (nlpScan x nc51))) (nlpR (nlpScan x nc51))) (mul x (pow2 nc51))) (Lt (nlpR (nlpScan x nc51)) nlP63) (nlp_scan_inv x hx nc51)))
+    (@eq_subst Nat nlP63 (mul nl4096 (pow2 nc51)) (fun (z : Nat) => Lt (nlpR (nlpScan x nc51)) z) nlp_p63_split
+      (@and_right (Eq Nat (add (mul nlP63 (nlpQ (nlpScan x nc51))) (nlpR (nlpScan x nc51))) (mul x (pow2 nc51))) (Lt (nlpR (nlpScan x nc51)) nlP63) (nlp_scan_inv x hx nc51)))
+
+# Lean rounded: the quotient, plus one when the remainder reaches 2048.
+def nlpRounded : Nat -> Nat := fun (x : Nat) =>
+  pick Nat (leb (succ (natSub x (mul (nlpQ (nlpScan x nc51)) nl4096))) nc2048) (nlpQ (nlpScan x nc51)) (succ (nlpQ (nlpScan x nc51)))
+def nlpRG : Nat -> Nat -> Nat -> Nat := fun (H x q : Nat) => pick Nat (leb (succ (natSub x (mul q (add H H)))) H) q (succ q)
+theorem nlp_round_gen (H x : Nat) (pA : Lt zero (add H H)) : Eq Nat (nlpRG H x (natDiv x (add H H))) (natDiv (add x H) (add H H)) :=
+  have dm : Eq Nat (add (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H))) x := div_mod (add H H) x;
+  have sb : Eq Nat (natSub x (mul (natDiv x (add H H)) (add H H))) (natMod x (add H H)) :=
+    @eq_subst Nat (add (natMod x (add H H)) (mul (natDiv x (add H H)) (add H H))) x (fun (z : Nat) => Eq Nat (natSub z (mul (natDiv x (add H H)) (add H H))) (natMod x (add H H)))
+      (@eq_trans Nat (add (natMod x (add H H)) (mul (natDiv x (add H H)) (add H H))) (add (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H))) x
+        (add_comm (natMod x (add H H)) (mul (natDiv x (add H H)) (add H H))) dm)
+      (add_sub_cancel (natMod x (add H H)) (mul (natDiv x (add H H)) (add H H)));
+  @eq_subst Nat (natMod x (add H H)) (natSub x (mul (natDiv x (add H H)) (add H H)))
+    (fun (z : Nat) => Eq Nat (pick Nat (leb (succ z) H) (natDiv x (add H H)) (succ (natDiv x (add H H)))) (natDiv (add x H) (add H H)))
+    (@eq_symm Nat (natSub x (mul (natDiv x (add H H)) (add H H))) (natMod x (add H H)) sb)
+    (nlp_case (succ (natMod x (add H H))) H (fun (c : Bit) => Eq Nat (pick Nat c (natDiv x (add H H)) (succ (natDiv x (add H H)))) (natDiv (add x H) (add H H)))
+      (fun (hl : Lt (natMod x (add H H)) H) =>
+        @eq_symm Nat (natDiv (add x H) (add H H)) (natDiv x (add H H))
+          (@and_left (Eq Nat (natDiv (add x H) (add H H)) (natDiv x (add H H))) (Eq Nat (natMod (add x H) (add H H)) (add (natMod x (add H H)) H))
+            (dm_unique (add H H) (natDiv x (add H H)) (add (natMod x (add H H)) H) (add x H)
+              (@eq_subst Nat (add (succ (natMod x (add H H))) H) (succ (add (natMod x (add H H)) H)) (fun (z : Nat) => Le z (add H H)) (succ_add H (natMod x (add H H))) (add_le_add (succ (natMod x (add H H))) H H H hl (le_refl H)))
+              (@eq_trans Nat (add x H) (add (add (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H))) H) (add (mul (natDiv x (add H H)) (add H H)) (add (natMod x (add H H)) H))
+                (@eq_congr Nat Nat x (add (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H))) (fun (z : Nat) => add z H) (@eq_symm Nat (add (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H))) x dm))
+                (add_assoc (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H)) H)))))
+      (fun (hg : Lt H (succ (natMod x (add H H)))) =>
+        have hb : Le H (natMod x (add H H)) := hg;
+        have eb : Eq Nat (add (natSub (natMod x (add H H)) H) H) (natMod x (add H H)) := sub_add_le H (natMod x (add H H)) hb;
+        @eq_symm Nat (natDiv (add x H) (add H H)) (succ (natDiv x (add H H)))
+          (@and_left (Eq Nat (natDiv (add x H) (add H H)) (succ (natDiv x (add H H)))) (Eq Nat (natMod (add x H) (add H H)) (natSub (natMod x (add H H)) H))
+            (dm_unique (add H H) (succ (natDiv x (add H H))) (natSub (natMod x (add H H)) H) (add x H)
+              (le_trans (succ (natSub (natMod x (add H H)) H)) (succ (natMod x (add H H))) (add H H)
+                (add_le_add (natSub (natMod x (add H H)) H) (natMod x (add H H)) one one (sub_le H (natMod x (add H H))) (le_refl one))
+                (mod_lt (add H H) pA x))
+              (@eq_trans Nat (add x H) (add (add (mul (natDiv x (add H H)) (add H H)) (add (natSub (natMod x (add H H)) H) H)) H)
+                (add (mul (succ (natDiv x (add H H))) (add H H)) (natSub (natMod x (add H H)) H))
+                (@eq_congr Nat Nat x (add (mul (natDiv x (add H H)) (add H H)) (add (natSub (natMod x (add H H)) H) H)) (fun (z : Nat) => add z H)
+                  (@eq_trans Nat x (add (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H))) (add (mul (natDiv x (add H H)) (add H H)) (add (natSub (natMod x (add H H)) H) H))
+                    (@eq_symm Nat (add (mul (natDiv x (add H H)) (add H H)) (natMod x (add H H))) x dm)
+                    (@eq_congr Nat Nat (natMod x (add H H)) (add (natSub (natMod x (add H H)) H) H) (add (mul (natDiv x (add H H)) (add H H))) (@eq_symm Nat (add (natSub (natMod x (add H H)) H) H) (natMod x (add H H)) eb))))
+                (@eq_trans Nat (add (add (mul (natDiv x (add H H)) (add H H)) (add (natSub (natMod x (add H H)) H) H)) H)
+                  (add (add (mul (natDiv x (add H H)) (add H H)) (add H H)) (natSub (natMod x (add H H)) H))
+                  (add (mul (succ (natDiv x (add H H))) (add H H)) (natSub (natMod x (add H H)) H))
+                  (ac_eq (lcons (mul (natDiv x (add H H)) (add H H)) (lcons (natSub (natMod x (add H H)) H) (lcons H lnil)))
+                    (apl (apl (aat zero) (apl (aat one) (aat two))) (aat two)) (apl (apl (aat zero) (apl (aat two) (aat two))) (aat one)) decide)
+                  (@eq_congr Nat Nat (add (mul (natDiv x (add H H)) (add H H)) (add H H)) (mul (succ (natDiv x (add H H))) (add H H)) (fun (z : Nat) => add z (natSub (natMod x (add H H)) H))
+                    (@eq_symm Nat (mul (succ (natDiv x (add H H))) (add H H)) (add (mul (natDiv x (add H H)) (add H H)) (add H H)) (succ_mul (natDiv x (add H H)) (add H H))))))))))
+theorem nlp_4096 : Eq Nat nl4096 (add nc2048 nc2048) := eq_refl nl4096
+# Lean rounded_eq.
+theorem nlp_rounded_eq (x : Nat) (hx : Lt x nlP63) : Eq Nat (nlpRounded x) (natDiv (add x nc2048) nl4096) :=
+  @eq_subst Nat (natDiv x nl4096) (nlpQ (nlpScan x nc51)) (fun (q : Nat) => Eq Nat (pick Nat (leb (succ (natSub x (mul q nl4096))) nc2048) q (succ q)) (natDiv (add x nc2048) nl4096))
+    (@eq_symm Nat (nlpQ (nlpScan x nc51)) (natDiv x nl4096) (nlp_scan_div x hx))
+    (@eq_subst Nat (add nc2048 nc2048) nl4096 (fun (A : Nat) => Eq Nat (pick Nat (leb (succ (natSub x (mul (natDiv x A) A))) nc2048) (natDiv x A) (succ (natDiv x A))) (natDiv (add x nc2048) A))
+      (@eq_symm Nat nl4096 (add nc2048 nc2048) nlp_4096) (nlp_round_gen nc2048 x (pow2_pos nTwelve)))
+# Instance: rounding the zero word.
+theorem nlp_ex_round : Eq Nat (nlpRounded zero) (natDiv (add zero nc2048) nl4096) :=
+  nlp_rounded_eq zero (@eq_subst Nat (pow2 (succ nc62)) nlP63 (fun (z : Nat) => Lt zero z) (@eq_symm Nat nlP63 (pow2 (succ nc62)) nlp_p63) (pow2_pos (succ nc62)))
