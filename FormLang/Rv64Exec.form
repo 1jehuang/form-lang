@@ -1,0 +1,245 @@
+import Rv64Zero
+import Rv64Lower
+import NatKLoad
+
+# Port of FormLang/Backend/Rv64.lean namespace Reloc (layout, lookup, resolve,
+# target, emit, emit_eq, program, program_eq, words) and of
+# FormLang/Backend/Rv64Execution.lean (ReachableSafe, SRun.of_fetched,
+# Reloc.words_correct, Reloc.fetched_correct).
+# Restatements: Lean's `Array Nat` table is an NList read by rxGet (RNR result);
+# `Except String (List Nat)` is RXW; `k <= C.length` is Le; the bound
+# `t > count` is `natSub t count` nonzero (as in r6tgt); Lean `loadImg mem base
+# (assemble C)` is `kiOvr (kaAsm C) base mem`; existentials are CPS
+# eliminators (RXOut, RXFOut); `if usesZeroTemp C then a else b` is pick.
+# Lean `funext` in `target` is pointwise, transported through lowerUsing by rx_using.
+
+def rxMap : (Nat -> Nat) -> NList -> NList := fun (f : Nat -> Nat) => listRec (fun (l : NList) => NList) nil (fun (h : Nat) (t : NList) (r : NList) => cons (f h) r)
+def rxGet : NList -> Nat -> RNR := listRec (fun (l : NList) => Nat -> RNR) (fun (k : Nat) => rnerr)
+  (fun (h : Nat) (t : NList) (r : Nat -> RNR) (k : Nat) => natRec (fun (x : Nat) => RNR) (rnok h) (fun (j : Nat) (u : RNR) => r j) k)
+def rxOMap : (Nat -> Nat) -> RNR -> RNR := fun (f : Nat -> Nat) => rnrRec (fun (x : RNR) => RNR) (fun (n : Nat) => rnok (f n)) rnerr
+
+# Reloc.layout: prefix widths 0, w0, w0+w1, ... including the one-past-end entry.
+def rxLayout : IList -> NList := ilistRec (fun (l : IList) => NList) (cons zero nil)
+  (fun (i : Instr) (t : IList) (r : NList) => cons zero (rxMap (add (rvLen i)) r))
+
+def RxMG : (Nat -> Nat) -> NList -> Prop := fun (f : Nat -> Nat) (l : NList) => forall (k : Nat), Eq RNR (rxGet (rxMap f l) k) (rxOMap f (rxGet l k))
+theorem rx_map_get (f : Nat -> Nat) : forall (l : NList), RxMG f l :=
+  kiListInd (RxMG f) (fun (k : Nat) => eq_refl rnerr)
+    (fun (h : Nat) (t : NList) (ih : RxMG f t) =>
+      natInd (fun (k : Nat) => Eq RNR (rxGet (rxMap f (cons h t)) k) (rxOMap f (rxGet (cons h t) k))) (eq_refl (rnok (f h)))
+        (fun (j : Nat) (u : Eq RNR (rxGet (rxMap f (cons h t)) j) (rxOMap f (rxGet (cons h t) j))) => ih j))
+
+def RxLk : IList -> Prop := fun (C : IList) => forall (k : Nat), Le k (ilen C) -> Eq RNR (rxGet (rxLayout C) k) (rnok (r6start C k))
+theorem rx_lookup : forall (C : IList), RxLk C :=
+  ilistInd RxLk
+    (natInd (fun (k : Nat) => Le k zero -> Eq RNR (rxGet (rxLayout inil) k) (rnok (r6start inil k)))
+      (fun (h : Le zero zero) => eq_refl (rnok zero))
+      (fun (j : Nat) (u : Le j zero -> Eq RNR (rxGet (rxLayout inil) j) (rnok (r6start inil j))) (h : Le (succ j) zero) =>
+        not_succ_le_zero j (Eq RNR (rxGet (rxLayout inil) (succ j)) (rnok (r6start inil (succ j)))) h))
+    (fun (i : Instr) (t : IList) (ih : RxLk t) =>
+      natInd (fun (k : Nat) => Le k (ilen (icons i t)) -> Eq RNR (rxGet (rxLayout (icons i t)) k) (rnok (r6start (icons i t) k)))
+        (fun (h : Le zero (ilen (icons i t))) => eq_refl (rnok zero))
+        (fun (j : Nat) (u : Le j (ilen (icons i t)) -> Eq RNR (rxGet (rxLayout (icons i t)) j) (rnok (r6start (icons i t) j))) (h : Le (succ j) (succ (ilen t))) =>
+          @eq_trans RNR (rxGet (rxMap (add (rvLen i)) (rxLayout t)) j) (rxOMap (add (rvLen i)) (rxGet (rxLayout t) j)) (rnok (add (rvLen i) (r6start t j)))
+            (rx_map_get (add (rvLen i)) (rxLayout t) j)
+            (@eq_congr RNR RNR (rxGet (rxLayout t) j) (rnok (r6start t j)) (rxOMap (add (rvLen i))) (ih j h))))
+
+# Reloc.resolve: the count is captured once; a missing entry is an error.
+def rxM : RNR -> RNR -> RIR := fun (o1 o2 : RNR) =>
+  rnrRec (fun (x : RNR) => RIR) (fun (dst : Nat) => rnrRec (fun (y : RNR) => RIR) (fun (src : Nat) => riok (subNatNat dst src)) rierr o2) rierr o1
+def rxRes : NList -> Nat -> Nat -> Int -> RIR := fun (tab : NList) (count pc : Nat) (d : Int) =>
+  pick RIR (orB (notB (nonneg (intAdd (ofNat pc) d))) (notB (isZero (natSub (toNat (intAdd (ofNat pc) d)) count))))
+    rierr (rxM (rxGet tab (toNat (intAdd (ofNat pc) d))) (rxGet tab pc))
+
+def RxPk : Bit -> Bit -> Prop := fun (a z : Bit) => forall (A B : RIR), (Holds z -> Eq RIR A B) ->
+  Eq RIR (pick RIR (orB a (notB z)) rierr A) (pick RIR (orB a (notB z)) rierr B)
+theorem rx_pick : forall (a z : Bit), RxPk a z :=
+  bitInd (fun (a : Bit) => forall (z : Bit), RxPk a z)
+    (fun (z : Bit) (A B : RIR) (h : Holds z -> Eq RIR A B) => eq_refl rierr)
+    (bitInd (RxPk no)
+      (fun (A B : RIR) (h : Holds yes -> Eq RIR A B) => h (fun (P : Bit -> Prop) (x : P yes) => x))
+      (fun (A B : RIR) (h : Holds no -> Eq RIR A B) => eq_refl rierr))
+
+theorem rx_le_of_sub (k l : Nat) (h : Holds (isZero (natSub k l))) : Le k l :=
+  @eq_subst Nat (add (natSub k l) l) l (fun (z : Nat) => Le k z)
+    (@eq_trans Nat (add (natSub k l) l) (add zero l) l
+      (@eq_congr Nat Nat (natSub k l) zero (fun (z : Nat) => add z l) (rz_isz (natSub k l) h)) (zero_add l))
+    (le_sub_add k l)
+
+# Reloc.target (pointwise).
+theorem rx_target (C : IList) (pc : Nat) (hp : Le pc (ilen C)) (d : Int) : Eq RIR (rxRes (rxLayout C) (ilen C) pc d) (r6tgt C pc d) :=
+  rx_pick (notB (nonneg (intAdd (ofNat pc) d))) (isZero (natSub (toNat (intAdd (ofNat pc) d)) (ilen C)))
+    (rxM (rxGet (rxLayout C) (toNat (intAdd (ofNat pc) d))) (rxGet (rxLayout C) pc))
+    (riok (subNatNat (r6start C (toNat (intAdd (ofNat pc) d))) (r6start C pc)))
+    (fun (hz : Holds (isZero (natSub (toNat (intAdd (ofNat pc) d)) (ilen C)))) =>
+      @eq_subst RNR (rnok (r6start C pc)) (rxGet (rxLayout C) pc)
+        (fun (o : RNR) => Eq RIR (rxM (rxGet (rxLayout C) (toNat (intAdd (ofNat pc) d))) o) (riok (subNatNat (r6start C (toNat (intAdd (ofNat pc) d))) (r6start C pc))))
+        (@eq_symm RNR (rxGet (rxLayout C) pc) (rnok (r6start C pc)) (rx_lookup C pc hp))
+        (@eq_subst RNR (rnok (r6start C (toNat (intAdd (ofNat pc) d)))) (rxGet (rxLayout C) (toNat (intAdd (ofNat pc) d)))
+          (fun (o : RNR) => Eq RIR (rxM o (rnok (r6start C pc))) (riok (subNatNat (r6start C (toNat (intAdd (ofNat pc) d))) (r6start C pc))))
+          (@eq_symm RNR (rxGet (rxLayout C) (toNat (intAdd (ofNat pc) d))) (rnok (r6start C (toNat (intAdd (ofNat pc) d))))
+            (rx_lookup C (toNat (intAdd (ofNat pc) d)) (rx_le_of_sub (toNat (intAdd (ofNat pc) d)) (ilen C) hz)))
+          (eq_refl (riok (subNatNat (r6start C (toNat (intAdd (ofNat pc) d))) (r6start C pc))))))
+
+# lowerUsing only consults its resolver pointwise.
+theorem rx_using (f g : Int -> RIR) (e : forall (d : Int), Eq RIR (f d) (g d)) : forall (i : Instr), Eq RLR (lowerUsing f i) (lowerUsing g i) :=
+  instrInd (fun (i : Instr) => Eq RLR (lowerUsing f i) (lowerUsing g i))
+    (fun (b : Basic) => eq_refl (lowerB b))
+    (fun (r : Nat) (d : Int) => @eq_congr RIR RLR (f d) (g d) (fun (o : RIR) => r6ibind o (fun (o : Int) =>
+      pick RLR (notB (r6fits (zmul (ofNat four) o) r6n13)) rlerr (r6nbind (r6reg r) (fun (q : Nat) => rlok (r61 (rbeq q zero o)))))) (e d))
+    (fun (d : Int) => @eq_congr RIR RLR (f d) (g d) (fun (o : RIR) => r6ibind o (fun (o : Int) =>
+      pick RLR (notB (r6fits (zmul (ofNat four) o) r6n21)) rlerr (rlok (r61 (rj o))))) (e d))
+
+# Reloc.emit.
+def rxEmitF : NList -> Nat -> IList -> Nat -> RLR := fun (tab : NList) (count : Nat) => ilistRec (fun (l : IList) => Nat -> RLR)
+  (fun (k : Nat) => rlok (r61 recall))
+  (fun (i : Instr) (rest : IList) (r : Nat -> RLR) (k : Nat) =>
+    r6lbind (lowerUsing (rxRes tab count k) i) (fun (b : R6L) => r6lbind (r (succ k)) (fun (q : R6L) => rlok (r6app b q))))
+def rxEmit : NList -> Nat -> Nat -> IList -> RLR := fun (tab : NList) (count k : Nat) (l : IList) => rxEmitF tab count l k
+
+def RxEE : IList -> IList -> Prop := fun (C xs : IList) => forall (pc : Nat), Le (add pc (ilen xs)) (ilen C) ->
+  Eq RLR (rxEmit (rxLayout C) (ilen C) pc xs) (lowerFrom C pc xs)
+theorem rx_emit_eq (C : IList) : forall (xs : IList), RxEE C xs :=
+  ilistInd (RxEE C) (fun (pc : Nat) (b : Le pc (ilen C)) => eq_refl (rlok (r61 recall)))
+    (fun (i : Instr) (t : IList) (ih : RxEE C t) (pc : Nat) (b : Le (add pc (succ (ilen t))) (ilen C)) =>
+      let e1 := rx_using (rxRes (rxLayout C) (ilen C) pc) (r6tgt C pc)
+        (rx_target C pc (le_trans pc (add pc (succ (ilen t))) (ilen C) (le_add_r pc (succ (ilen t))) b)) i;
+      let e2 := ih (succ pc) (@eq_subst Nat (add pc (succ (ilen t))) (add (succ pc) (ilen t)) (fun (z : Nat) => Le z (ilen C))
+        (@eq_symm Nat (add (succ pc) (ilen t)) (succ (add pc (ilen t))) (succ_add (ilen t) pc)) b);
+      @eq_subst RLR (rxEmit (rxLayout C) (ilen C) (succ pc) t) (lowerFrom C (succ pc) t)
+        (fun (y : RLR) => Eq RLR (r6lbind (lowerUsing (rxRes (rxLayout C) (ilen C) pc) i) (fun (b : R6L) => r6lbind (rxEmit (rxLayout C) (ilen C) (succ pc) t) (fun (q : R6L) => rlok (r6app b q))))
+          (r6lbind (lowerI C pc i) (fun (b : R6L) => r6lbind y (fun (q : R6L) => rlok (r6app b q))))) e2
+        (@eq_congr RLR RLR (lowerUsing (rxRes (rxLayout C) (ilen C) pc) i) (lowerI C pc i)
+          (fun (x : RLR) => r6lbind x (fun (b : R6L) => r6lbind (rxEmit (rxLayout C) (ilen C) (succ pc) t) (fun (q : R6L) => rlok (r6app b q)))) e1))
+
+# Reloc.program and program_eq.
+def rxProgram : IList -> RLR := fun (C : IList) => pick RLR (usesZeroTemp C) (lowerZeroFrom no C) (rxEmit (rxLayout C) (ilen C) zero C)
+theorem rx_program_eq (C : IList) : Eq RLR (rxProgram C) (lowerProgram C) :=
+  @eq_congr RLR RLR (rxEmit (rxLayout C) (ilen C) zero C) (lowerA C) (fun (y : RLR) => pick RLR (usesZeroTemp C) (lowerZeroFrom no C) y)
+    (rx_emit_eq C C zero (le_of_eq (add zero (ilen C)) (ilen C) (zero_add (ilen C))))
+
+# Reloc.words: Except String (List Nat) as RXW.
+def RXW : Type := %type
+def rxwok : NList -> RXW := %ctor
+def rxwerr : RXW := %ctor
+def rxwRec : forall (C : RXW -> Type), (forall (l : NList), C (rxwok l)) -> C rxwerr -> forall (w : RXW), C w := %rec
+def rxwV : RXW -> NList := rxwRec (fun (w : RXW) => NList) (fun (l : NList) => l) nil
+def rxwIsOk : RXW -> Prop := rxwRec (fun (w : RXW) => Prop) (fun (l : NList) => Truth) Falsity
+def rxWordsOf : RLR -> RXW := rlrRec (fun (r : RLR) => RXW) (fun (P : R6L) => rxwok (riEncodeL P)) rxwerr
+def rxWords : IList -> RXW := fun (C : IList) => rxWordsOf (rxProgram C)
+def rxNLen : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => succ r)
+
+theorem rx_enc_len : forall (P : R6L), Eq Nat (rxNLen (riEncodeL P)) (r6len P) :=
+  r6lInd (fun (P : R6L) => Eq Nat (rxNLen (riEncodeL P)) (r6len P)) (eq_refl zero)
+    (fun (i : RI) (t : R6L) (ih : Eq Nat (rxNLen (riEncodeL t)) (r6len t)) => @eq_congr Nat Nat (rxNLen (riEncodeL t)) (r6len t) succ ih)
+
+def RxWI : NList -> RLR -> Prop := fun (ws : NList) (y : RLR) => forall (X : Prop), (forall (P : R6L), Eq RLR y (rlok P) -> Eq NList ws (riEncodeL P) -> X) -> X
+theorem rx_words_inv (ws : NList) : forall (y : RLR), Eq RXW (rxWordsOf y) (rxwok ws) -> RxWI ws y :=
+  rlrInd (fun (y : RLR) => Eq RXW (rxWordsOf y) (rxwok ws) -> RxWI ws y)
+    (fun (P : R6L) (h : Eq RXW (rxwok (riEncodeL P)) (rxwok ws)) (X : Prop) (k : forall (Q : R6L), Eq RLR (rlok P) (rlok Q) -> Eq NList ws (riEncodeL Q) -> X) =>
+      k P (eq_refl (rlok P)) (@eq_symm NList (riEncodeL P) ws (@eq_congr RXW NList (rxwok (riEncodeL P)) (rxwok ws) rxwV h)))
+    (fun (h : Eq RXW rxwerr (rxwok ws)) (X : Prop) (k : forall (Q : R6L), Eq RLR rlerr (rlok Q) -> Eq NList ws (riEncodeL Q) -> X) =>
+      @eq_subst RXW (rxwok ws) rxwerr rxwIsOk (@eq_symm RXW rxwerr (rxwok ws) h) truth X)
+
+# Lean `RSteps ... (if usesZeroTemp C then ws.length - 1 else n)` and the rest of the words_correct conjunction.
+def RXG : Nat -> Nat -> IList -> R6L -> MSt -> Cost -> RSt -> MSt -> Nat -> Nat -> Prop :=
+  fun (gp N : Nat) (C : IList) (P : R6L) (s : MSt) (cs : Cost) (t : RSt) (s2 : MSt) (n m : Nat) => forall (X : Prop),
+    (Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs -> forall (t2 : RSt), RSteps P (ofNat zero) t (ofNat m) t2 (pick Nat (usesZeroTemp C) m n) ->
+      Rel gp N s2 t2 -> Eq ORI (fetchR P (ofNat m)) (orSome recall) -> X) -> X
+def RXOut : Nat -> Nat -> IList -> NList -> MSt -> Cost -> RSt -> MSt -> Nat -> Prop :=
+  fun (gp N : Nat) (C : IList) (ws : NList) (s : MSt) (cs : Cost) (t : RSt) (s2 : MSt) (n : Nat) => forall (X : Prop),
+    (forall (P : R6L), Eq RLR (rxProgram C) (rlok P) -> Eq NList ws (riEncodeL P) -> RXG gp N C P s cs t s2 n (natSub (rxNLen ws) one) -> X) -> X
+
+theorem rx_core (gp N : Nat) (C : IList) (P : R6L) (hl : Eq RLR (lowerProgram C) (rlok P))
+    (s s2 : MSt) (cs : Cost) (n : Nat) (run : R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n) (t : RSt) (hr : Rel gp N s t) :
+    RXG gp N C P s cs t s2 n (natSub (r6len P) one) :=
+  fun (X : Prop) (kk : Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs -> forall (t2 : RSt),
+      RSteps P (ofNat zero) t (ofNat (natSub (r6len P) one)) t2 (pick Nat (usesZeroTemp C) (natSub (r6len P) one) n) ->
+      Rel gp N s2 t2 -> Eq ORI (fetchR P (ofNat (natSub (r6len P) one))) (orSome recall) -> X) =>
+  bit_cases (usesZeroTemp C) X
+    (fun (hz : Same (usesZeroTemp C) yes) =>
+      lowerProgram_zero_correct gp N C P hz hl s s2 cs n run t hr X
+        (fun (hs : Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs) (t2 : RSt) (rs : RSteps P (ofNat zero) t (ofNat (natSub (r6len P) one)) t2 (natSub (r6len P) one))
+            (rel : Rel gp N s2 t2) (fe : Eq ORI (fetchR P (ofNat (natSub (r6len P) one))) (orSome recall)) =>
+          kk hs t2 (@eq_subst Nat (natSub (r6len P) one) (pick Nat (usesZeroTemp C) (natSub (r6len P) one) n)
+              (fun (z : Nat) => RSteps P (ofNat zero) t (ofNat (natSub (r6len P) one)) t2 z)
+              (@eq_symm Nat (pick Nat (usesZeroTemp C) (natSub (r6len P) one) n) (natSub (r6len P) one) (pick_t Nat (usesZeroTemp C) (natSub (r6len P) one) n hz)) rs)
+            rel fe))
+    (fun (hz : Same (usesZeroTemp C) no) =>
+      let ha := @eq_trans RLR (lowerA C) (lowerProgram C) (rlok P)
+        (@eq_symm RLR (lowerProgram C) (lowerA C) (pick_f RLR (usesZeroTemp C) (lowerZeroFrom no C) (lowerA C) hz)) hl;
+      (r6lowerFrom_layout C C zero P ha) X (fun (l1 : Lay1 C C zero P) (l2 : Lay2 C P) =>
+        l2 X (fun (pre : R6L) (pp : And (Eq R6L P (r6app pre (r61 recall))) (Eq Nat (r6len pre) (r6sum C))) =>
+          pp X (fun (eB : Eq R6L P (r6app pre (r61 recall))) (eL : Eq Nat (r6len pre) (r6sum C)) =>
+            let es := @eq_trans Nat (r6start C (ilen C)) (r6sum C) (natSub (r6len P) one) (r6start_len C)
+              (@eq_symm Nat (natSub (r6len P) one) (r6sum C) (@eq_trans Nat (natSub (r6len P) one) (r6len pre) (r6sum C) (rz_len P pre eB) eL));
+            lowerProgram_ordinary_correct gp N C P hz hl s s2 cs n run t hr X
+              (fun (hs : Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs) (t2 : RSt) (rs : RSteps P (ofNat zero) t (ofNat (r6start C (ilen C))) t2 n)
+                  (rel : Rel gp N s2 t2) (fe : Eq ORI (fetchR P (ofNat (r6start C (ilen C)))) (orSome recall)) =>
+                kk hs t2
+                  (@eq_subst Nat n (pick Nat (usesZeroTemp C) (natSub (r6len P) one) n)
+                    (fun (z : Nat) => RSteps P (ofNat zero) t (ofNat (natSub (r6len P) one)) t2 z)
+                    (@eq_symm Nat (pick Nat (usesZeroTemp C) (natSub (r6len P) one) n) n (pick_f Nat (usesZeroTemp C) (natSub (r6len P) one) n hz))
+                    (@eq_subst Nat (r6start C (ilen C)) (natSub (r6len P) one) (fun (z : Nat) => RSteps P (ofNat zero) t (ofNat z) t2 n) es rs))
+                  rel
+                  (@eq_subst Nat (r6start C (ilen C)) (natSub (r6len P) one) (fun (z : Nat) => Eq ORI (fetchR P (ofNat z)) (orSome recall)) es fe))))))
+
+# Reloc.words_correct.
+theorem rx_words_correct (gp N : Nat) (C : IList) (ws : NList) (hw : Eq RXW (rxWords C) (rxwok ws))
+    (s s2 : MSt) (cs : Cost) (n : Nat) (run : R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n) (t : RSt) (hr : Rel gp N s t) :
+    RXOut gp N C ws s cs t s2 n :=
+  fun (X : Prop) (kk : forall (P : R6L), Eq RLR (rxProgram C) (rlok P) -> Eq NList ws (riEncodeL P) -> RXG gp N C P s cs t s2 n (natSub (rxNLen ws) one) -> X) =>
+    rx_words_inv ws (rxProgram C) hw X (fun (P : R6L) (hp : Eq RLR (rxProgram C) (rlok P)) (he : Eq NList ws (riEncodeL P)) =>
+      let hl := @eq_trans RLR (lowerProgram C) (rxProgram C) (rlok P) (@eq_symm RLR (rxProgram C) (lowerProgram C) (rx_program_eq C)) hp;
+      let elen := @eq_symm Nat (natSub (rxNLen ws) one) (natSub (r6len P) one)
+        (@eq_trans Nat (natSub (rxNLen ws) one) (natSub (rxNLen (riEncodeL P)) one) (natSub (r6len P) one)
+          (@eq_congr NList Nat ws (riEncodeL P) (fun (w : NList) => natSub (rxNLen w) one) he)
+          (@eq_congr Nat Nat (rxNLen (riEncodeL P)) (r6len P) (fun (z : Nat) => natSub z one) (rx_enc_len P)));
+      kk P hp he (@eq_subst Nat (natSub (r6len P) one) (natSub (rxNLen ws) one) (RXG gp N C P s cs t s2 n) elen
+        (rx_core gp N C P hl s s2 cs n run t hr)))
+
+# ReachableSafe and SRun.of_fetched.
+def ReachableSafe : IList -> Nat -> Int -> MSt -> Prop := fun (C : IList) (N : Nat) (a : Int) (s : MSt) =>
+  forall (pc : Int) (u : MSt) (c : Cost) (i : Instr), Steps C a s pc u c -> Eq OInstr (fetch C pc) (isome i) -> Safe N i u
+def rxImg : (Nat -> Nat) -> Nat -> IList -> Nat -> Nat := fun (mem : Nat -> Nat) (base : Nat) (C : IList) => kiOvr (kaAsm C) base mem
+def RxOF : IList -> Nat -> Int -> MSt -> Int -> MSt -> Cost -> Prop := fun (C : IList) (N : Nat) (a : Int) (s : MSt) (b : Int) (u : MSt) (c : Cost) =>
+  ReachableSafe C N a s -> Ex Nat (fun (n : Nat) => R6SRun C N a s b u c n)
+theorem rx_srun_of_fetched (C : IList) (N : Nat) (mem : Nat -> Nat) (base : Nat) (a : Int) (s : MSt) (b : Int) (u : MSt) (c : Cost)
+    (run : StepsF (fetchW (rxImg mem base C) base (ilen C)) a s b u c) : RxOF C N a s b u c :=
+  run (RxOF C N)
+    (fun (pc : Int) (s0 : MSt) (sf : ReachableSafe C N pc s0) (R : Prop) (k : forall (n : Nat), R6SRun C N pc s0 pc s0 c0 n -> R) => k zero (r6srun_refl C N pc s0))
+    (fun (pc : Int) (s0 : MSt) (i : Instr) (pc2 : Int) (s2 : MSt) (c2 : Cost) (hf : Eq OInstr (fetchW (rxImg mem base C) base (ilen C) pc) (isome i))
+        (ih : RxOF C N (stepPc i pc s0) (stepSt i s0) pc2 s2 c2) (sf : ReachableSafe C N pc s0)
+        (R : Prop) (k : forall (n : Nat), R6SRun C N pc s0 pc2 s2 (costAdd (stepC i) c2) n -> R) =>
+      let hf2 := @eq_trans OInstr (fetch C pc) (fetchW (rxImg mem base C) base (ilen C) pc) (isome i)
+        (@eq_symm OInstr (fetchW (rxImg mem base C) base (ilen C) pc) (fetch C pc) (fetchW_load (rxImg mem base C) base C (ki_ovr_at (kaAsm C) base mem) pc)) hf;
+      ih (fun (q : Int) (v : MSt) (c3 : Cost) (j : Instr) (h : Steps C (stepPc i pc s0) (stepSt i s0) q v c3) (hj : Eq OInstr (fetch C q) (isome j)) =>
+            sf q v (costAdd (stepC i) c3) j (steps_step C pc s0 i q v c3 hf2 h) hj)
+        R (fun (n : Nat) (tail : R6SRun C N (stepPc i pc s0) (stepSt i s0) pc2 s2 c2 n) =>
+          k (add (rvLen i) n) (r6srun_step C N pc s0 i pc2 s2 c2 n hf2 (sf pc s0 c0 i (steps_refl C pc s0) hf2) tail)))
+
+# Reloc.fetched_correct: from a loaded Form program to native execution, no assumed count.
+def RXFOut : Nat -> Nat -> IList -> NList -> MSt -> Cost -> RSt -> MSt -> Prop :=
+  fun (gp N : Nat) (C : IList) (ws : NList) (s : MSt) (cs : Cost) (t : RSt) (s2 : MSt) => forall (X : Prop),
+    (forall (n : Nat), R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n -> RXOut gp N C ws s cs t s2 n -> X) -> X
+theorem rx_fetched_correct (gp N : Nat) (C : IList) (ws : NList) (hw : Eq RXW (rxWords C) (rxwok ws)) (mem : Nat -> Nat) (base : Nat)
+    (s s2 : MSt) (cs : Cost) (run : StepsF (fetchW (rxImg mem base C) base (ilen C)) (ofNat zero) s (ofNat (ilen C)) s2 cs)
+    (safe : ReachableSafe C N (ofNat zero) s) (t : RSt) (hr : Rel gp N s t) : RXFOut gp N C ws s cs t s2 :=
+  fun (X : Prop) (kk : forall (n : Nat), R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n -> RXOut gp N C ws s cs t s2 n -> X) =>
+    rx_srun_of_fetched C N mem base (ofNat zero) s (ofNat (ilen C)) s2 cs run safe X
+      (fun (n : Nat) (counted : R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n) => kk n counted (rx_words_correct gp N C ws hw s s2 cs n counted t hr))
+
+# ---------------------------------------------------------------------------
+# Instances.
+def rxC2 : IList := icons (jmp (ofNat one)) (icons (jmp (negSucc zero)) inil)
+theorem rx_ex_l0 : Eq NList (rxLayout inil) (cons zero nil) := eq_refl (cons zero nil)
+theorem rx_ex_l1 : Eq NList (rxLayout rxC2) (cons zero (cons one (cons two nil))) := eq_refl (cons zero (cons one (cons two nil)))
+def rxT2 : NList := cons zero (cons one (cons two nil))
+theorem rx_ex_g3 : Eq RNR (rxGet rxT2 two) (rnok two) := eq_refl (rnok two)
+theorem rx_ex_lookup : Eq RNR (rxGet (rxLayout rxC2) two) (rnok two) :=
+  @eq_trans RNR (rxGet (rxLayout rxC2) two) (rxGet rxT2 two) (rnok two) (@eq_congr NList RNR (rxLayout rxC2) rxT2 (fun (l : NList) => rxGet l two) rx_ex_l1) rx_ex_g3
+theorem rx_ex_res : Eq RIR (rxRes rxT2 two one (negSucc zero)) (riok (negSucc zero)) := eq_refl (riok (negSucc zero))
+theorem rx_ex_out : Eq RIR (rxRes rxT2 two one (ofNat two)) rierr := eq_refl rierr
+theorem rx_ex_back : Eq RIR (rxRes (rxLayout rxC2) two one (negSucc zero)) (r6tgt rxC2 one (negSucc zero)) := rx_target rxC2 one decide (negSucc zero)
+theorem rx_ex_prog : Eq RLR (rxProgram rxC2) (lowerProgram rxC2) := rx_program_eq rxC2
+theorem rx_ex_bad : Eq RXW (rxWords (icons (jmp (ofNat five)) inil)) rxwerr := eq_refl rxwerr
