@@ -269,6 +269,6 @@ lake env lean --run scripts/kernel/Check.lean "$d/resident.elf"
 python3 -B scripts/kernel/gen-scrub-windows.py "$d/resident.elf" --check
 ./form --check FormLang/ScrubWin.form >/dev/null
 # The three store paths decode those windows, so they are rechecked here.
-./form --check FormLang/ScrubStore.form >/dev/null
+./form --check FormLang/ScrubTail.form >/dev/null
 python3 -B scripts/kernel/test_ready.py "$d/ready.o"
 mv "$d/resident.elf" .lake/serverless/resident.elf

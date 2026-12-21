@@ -50,6 +50,12 @@ def decode(a):
     if b0 == 0x31: return 'zero', 2, show(eadd([], [(by[1] >> i) & 1 for i in range(3)])), None, by[1] & 7
     if b0 == 0x48 and by[1] == 0xc7: return 'store', 12, show(eword(by[4:8])), None, word(by[4:8])
     if b0 == 0xf3 and by[2] == 0xab: return 'stos', 3, None, None, None
+    if b0 == 0xf3 and by[2] == 0xaf: return 'scan', 3, None, None, None
+    if b0 == 0x75: return 'jne', 2, show(canon(by[1])), None, by[1]
+    if b0 == 0xeb: return 'jmp', 2, show(canon(by[1])), None, by[1]
+    if b0 == 0x45 and by[1] == 0x31: return 'zero', 3, show(eadd([0, 0, 0, 1], [(by[2] >> i) & 1 for i in range(3)])), None, 8 + (by[2] & 7)
+    if b0 == 0x89 and by[1] == 0xd8: return 'copy', 2, None, None, None
+    if b0 == 0xe7: return 'out', 2, show(canon(by[1])), None, by[1]
     raise SystemExit(f'unexpected opcode at {a:#x}')
 
 FIELDS = [('g', 'ScRegs'), ('m', 'N -> Bit'), ('zf', 'Bit'), ('df', 'Bit'), ('ie', 'Bit'), ('st', 'NL'), ('pr', 'NL')]
@@ -68,9 +74,10 @@ out = ['import ScrubGoV', 'import BulkCopyNat', '',
        '      (@eq_congr Nat Nat (val (nmul scEight b)) (mul scE8 (val b)) (add (val a)) (nmul_sound scEight b)))',
        '    (sc_lt64 (nadd a (nmul scEight b)) h)']
 
-def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None):
-    """Emit theorems tag{k} : GoV ... from start_pc until stop_pc."""
+def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None, rdx='', rda='', lay=None, regs=None):
+    """Emit theorems tag{k} : GoV ... from start_pc until stop_pc (or through OUT when stop_pc is None)."""
     st = {f: f'({start[f]})' for f, _ in FIELDS}
+    lay = list(lay or []); regs = dict(regs or {})
     steps = []; pc = start_pc
     while pc != stop_pc:
         kind, ln, oA, oB, raw = decode(pc)
@@ -86,70 +93,145 @@ def run(tag, binders, app, start_pc, start, stop_pc, Qname, chain=None):
             npc = (pc + ln + raw) & 0xffffffff if raw < 2**31 else None; args = oA; op = f'(ojmp {oA})'
         elif kind == 'mov':
             nxt['g'] = f'(rput {st["g"]} {oA} {oB})'; nxt['m'] = f'(mput {st["m"]} {oA})'; args = f'{oA} {oB}'; op = f'(omov {oA} {oB})'
+            regs[REG[rdb(pc, 1)[0]]] = raw
         elif kind == 'cli': nxt['ie'] = 'no'; op = 'ocli'
         elif kind == 'cld': nxt['df'] = 'no'; op = 'ocld'
         elif kind == 'zero':
             nxt['g'] = f'(rput {st["g"]} {oA} nz)'; nxt['m'] = f'(mput {st["m"]} {oA})'; nxt['zf'] = 'yes'; args = oA; op = f'(ozero {oA})'
+            regs[raw] = 0
         elif kind == 'store':
             nxt['st'] = f'(lcons (val {oA}) {st["st"]})'; args = oA; op = f'(ostore {oA})'
+        elif kind == 'copy':
+            nxt['g'] = f'(rput {st["g"]} scR0 (lowK u32 ({st["g"]} scR3)))'; nxt['m'] = f'(mput {st["m"]} scR0)'; args = 'h3'; op = 'ocopy'
+        elif kind == 'out':
+            args = f'{oA} holds_yes'; op = f'(oout {oA})'
         elif kind == 'stos':
             op = 'ostos'
+        elif kind == 'scan':
+            op = 'oscas'
         k = len(steps)
         steps.append(dict(pc=pc, npc=npc, kind=kind, ln=ln, args=args, op=op, cur=st))
+        if kind == 'out':
+            steps[-1]['outv'] = f'(p2some {oA} (lowK u32 ({st["g"]} scR0)))'
+            break
         names = {}
         for f, ty in FIELDS:
-            out.append(f'def {tag}{f}{k + 1} : {binders[1]}{ty} := {binders[2]}{nxt[f] if kind != "stos" else nxt[f]}')
+            out.append(f'def {tag}{f}{k + 1} : {binders[1]}{ty} := {binders[2]}{nxt[f]}')
             names[f] = f'({tag}{f}{k + 1}{app})'
-        if kind == 'stos':
+        if kind in ('stos', 'scan'):
             g = st['g']
-            cnt = word(rdb(pc - 5 + 1, 4))
+            cnt = regs[1]; Ev = regs[7] + 8 * cnt
             E = f'(add (val ({g} scR7)) (mul scE8 (val ({g} scR1))))'
             out[-7 + 1] = f'def {tag}m{k + 1} : {binders[1]}N -> Bit := {binders[2]}(mdel {st["m"]})'
-            out[-7 + 5] = f'def {tag}st{k + 1} : {binders[1]}NL := {binders[2]}(vapp (scUp {E} (succ {natv(cnt - 1)})) {st["st"]})'
-            steps[-1]['cnt'] = cnt
+            fld = 5 if kind == 'stos' else 6
+            out[-7 + fld] = f'def {tag}{"st" if kind == "stos" else "pr"}{k + 1} : {binders[1]}NL := {binders[2]}(vapp (scUp {E} (succ {natv(cnt - 1)})) {st["st" if kind == "stos" else "pr"]})'
+            if kind == 'scan': out[-7 + 2] = f'def {tag}zf{k + 1} : {binders[1]}Bit := {binders[2]}yes'
+            steps[-1]['cnt'] = cnt; steps[-1]['E'] = E; steps[-1]['Ev'] = Ev
+            regs[7] = Ev; regs[1] = 0
+            if kind == 'stos': lay.insert(0, ('app', f'(scUp {E} (succ {natv(cnt - 1)}))', st['st'], Ev, cnt, E, g))
+            else: steps[-1]['lay'] = list(lay); steps[-1]['stn'] = st['st']
+        if kind == 'store': lay.insert(0, ('cons', f'(val {oA})', st['st']))
         st = names; pc = npc
     fin = st
     F = lambda s: ' '.join(s[f] for f, _ in FIELDS)
     n = len(steps)
-    if chain is None:
+    if stop_pc is None:
+        s = steps[-1]; c = s['cur']
+        Q = f'({Qname}{app})'
+        out.append(f'def {Qname} : {binders[1]}ScS -> Prop := {binders[2]}fun (t : ScS) => SDO t {L(s["npc"])} {F(c)} {s["outv"]}')
+        out.append(f'def {tag}fuel{n - 1} : {binders[1]}Nat := {binders[2]}(succ zero)')
+        L3 = nat(s['ln'])
+        out.append(f'theorem {tag}go{n - 1} (rd : ScReader) {binders[0]}{rdx}: GoV scFetchW rd ({tag}fuel{n - 1}{app}) {L(s["pc"])} {F(c)} {Q} :=\n'
+                   f'  gv_out scFetchW sw_fr rd {L(s["pc"])} {F(c)} {L3} {s["args"]} (fun (w : Bytes) => eq_refl (odsome {s["op"]} {L3})) {L(s["npc"])} (eq_refl yes)')
+        z = None
+    elif chain is None:
         out.append(f'def {Qname} : {binders[1]}ScS -> Prop := {binders[2]}fun (t : ScS) => SDV t {L(stop_pc)} {F(fin)}')
         Q = f'({Qname}{app})'
-        out.append(f'theorem {tag}go{n} (rd : ScReader) {binders[0]}: GoV scFetchW rd zero {L(stop_pc)} {F(fin)} {Q} := gv_done scFetchW rd {L(stop_pc)} {F(fin)}')
+        out.append(f'theorem {tag}go{n} (rd : ScReader) {binders[0]}{rdx}: GoV scFetchW rd zero {L(stop_pc)} {F(fin)} {Q} := gv_done scFetchW rd {L(stop_pc)} {F(fin)}')
         z = 'zero'
     else:
         a5 = ' '.join(fin[f] for f in ['g', 'm', 'zf', 'df', 'ie'])
         Q = f'({chain}Q {a5})'
         z = f'({chain}fuel0 {a5})'
         out.append(f'theorem {tag}go{n} (rd : ScReader) {binders[0]}: GoV scFetchW rd {z} {L(stop_pc)} {F(fin)} {Q} := {chain}go0 rd {a5}')
-    for k in range(n - 1, -1, -1):
+    for k in range(n - 1 if stop_pc is None else n, 0, -1):
+        k -= 1
         s = steps[k]; c = s['cur']; kind = s['kind']
         fn = z if k == n - 1 else f'({tag}fuel{k + 1}{app})'
         L3 = nat(s['ln'])
         dec = f'(odsome {s["op"]} {L3})'
         hf = f'(fun (w : Bytes) => eq_refl {dec})'
-        nx = f'({tag}go{k + 1} rd{app})'
+        nx = f'({tag}go{k + 1} rd{app}{rda})'
         cpc = L(s['pc']); npc = L(s['npc'])
-        if kind == 'jmp' or kind == 'jne_n':
-            hp = f'(eq_refl yes)'
-        else: hp = '(eq_refl yes)'
-        if kind == 'stos':
-            nn = natv(s['cnt'] - 1)
-            body = (f'gv_stos scFetchW sw_fr rd {fn} {cpc} {F(c)} {Q} {nn} {hf}\n'
-                    f'    holds_yes holds_yes holds_yes (eq_refl no) (eq_refl zero) (eq_refl (succ {nn})) (sc_lt64 ({c["g"]} scR1) (eq_refl no)) (sc_ltE ({c["g"]} scR7) ({c["g"]} scR1) (eq_refl no))\n'
+        hp = '(eq_refl yes)'
+        if kind in ('stos', 'scan'):
+            nn = natv(s['cnt'] - 1); g = c['g']
+            hr = ''
+            if kind == 'scan': hr = ' ' + memproof(s, g)
+            body = (f'gv_{"stos" if kind == "stos" else "scan"} scFetchW sw_fr rd {fn} {cpc} {F(c)} {Q} {nn} {hf}\n'
+                    f'    holds_yes holds_yes holds_yes (eq_refl no) (eq_refl zero) (eq_refl (succ {nn})) (sc_lt64 ({g} scR1) (eq_refl no)) (sc_ltE ({g} scR7) ({g} scR1) (eq_refl no)){hr}\n'
                     f'    {npc} {hp} {nx}')
             fuel = f'(add {fn} (succ {nn}))'
         else:
             body = f'gv_{kind} scFetchW sw_fr rd {fn} {cpc} {F(c)} {Q} {L3} {s["args"]} {hf}\n    {npc} {hp} {nx}'
             fuel = f'(succ {fn})'
         out.append(f'def {tag}fuel{k} : {binders[1]}Nat := {binders[2]}{fuel}')
-        out.append(f'theorem {tag}go{k} (rd : ScReader) {binders[0]}: GoV scFetchW rd ({tag}fuel{k}{app}) {cpc} {F(c)} {Q} :=\n  {body}')
+        out.append(f'theorem {tag}go{k} (rd : ScReader) {binders[0]}{rdx}: GoV scFetchW rd ({tag}fuel{k}{app}) {cpc} {F(c)} {Q} :=\n  {body}')
+    return fin, lay, regs, steps
+
+def memproof(s, g):
+    """RZ proof: every scanned address lies in the matching STOS layer of the store history."""
+    E = s['E']; K = f'(val ({g} scR1))'; ST = s['stn']
+    idx = [i for i, l in enumerate(s['lay']) if l[0] == 'app' and l[3] == s['Ev'] and l[4] == s['cnt']]
+    assert len(idx) == 1, 'scan region was not stored exactly once'
+    i = idx[0]; _, up, tail, _, cnt, Es, gs = s['lay'][i]
+    m = f'(mem_app_l (val q) {tail} {up} (scup_mem (succ {natv(cnt - 1)}) {Es} q mm (@eq_trans Nat (add (val q) (mul scE8 (succ mm))) {E} {Es} h1 (e_cong ({g} scR7) ({g} scR1) ({gs} scR7) ({gs} scR1) (eq_refl ({gs} scR7)) (eq_refl ({gs} scR1)))) h2))'
+    for l in reversed(s['lay'][:i]):
+        if l[0] == 'app': m = f'(mem_app_r (val q) {l[2]} {m} {l[1]})'
+        else: m = f'(mem_cons_r (val q) {l[1]} {l[2]} {m})'
+    return (f'(fun (b : Bytes) (eb : Eq NL (vmap b) {ST}) (q : N) (mm : Nat) (h1 : Eq Nat (add (val q) (mul scE8 (succ mm))) {E}) (h2 : Lt mm {K}) =>\n'
+            f'      hr b q (@eq_subst NL {ST} (vmap b) (fun (l : NL) => NMemL (val q) l) (@eq_symm NL (vmap b) {ST} eb)\n        {m}))')
 
 V = ('(G : ScRegs) (M : N -> Bit) (Z D I : Bit) ', 'ScRegs -> (N -> Bit) -> Bit -> Bit -> Bit -> ', 'fun (G : ScRegs) (M : N -> Bit) (Z D I : Bit) => ')
 out.append('# The shared store tail from 0x11e000, for any registers and flags.')
-run('ss', V, ' G M Z D I', 0x11e000, dict(g='G', m='M', zf='Z', df='D', ie='I', st='lnil', pr='lnil', _jne=[]), 0x11e04f, 'ssQ')
+ssfin, sslay, ssregs, _ = run('ss', V, ' G M Z D I', 0x11e000, dict(g='G', m='M', zf='Z', df='D', ie='I', st='lnil', pr='lnil', _jne=[]), 0x11e04f, 'ssQ')
 C = ('', '', '')
+A5 = {}
 out.append('# The three checkScrub entries: (pc, eax, fuel) = (0x1003da,1,10257), (0x1003da,2,10256), (0x100629,1,10254).')
 for tag, pc, eax, jn, fu in [('sa', 0x1003da, 1, [False], 10257), ('sb', 0x1003da, 2, [True], 10256), ('sc', 0x100629, 1, [], 10254)]:
-    run(tag, C, '', pc, dict(g=f'scPoisonR {L(eax)}', m='mAll', zf='yes' if eax != 1 else 'no', df='yes', ie='yes', st='lnil', pr='lnil', _jne=jn), 0x11e000, None, chain='ss')
+    fin, _, _, _ = run(tag, C, '', pc, dict(g=f'scPoisonR {L(eax)}', m='mAll', zf='yes' if eax != 1 else 'no', df='yes', ie='yes', st='lnil', pr='lnil', _jne=jn), 0x11e000, None, chain='ss')
     out.append(f'theorem {tag}_fuel : Eq Nat {tag}fuel0 (val {L(fu)}) := eq_refl (val {L(fu)})')
+    A5[tag] = ' '.join(fin[f] for f in ['g', 'm', 'zf', 'df', 'ie'])
 Path(TARGET).write_text('\n'.join(out) + '\n')
+
+# FormLang/ScrubTail.form: the scan path from 0x11e04f through OUT, then the three entries end to end.
+out = ['import ScrubStore', '',
+       '# Generated by scripts/kernel/gen-scrub-store.py from resident.elf. Every reader that',
+       '# returns zero at each stored address passes the three scans and reaches OUT.']
+sz0 = {f: ssfin[f][1:-1] for f, _ in FIELDS}
+sz0['pr'] = 'lnil'; sz0['_jne'] = [False, False, False]
+_, _, _, zsteps = run('sz', V, ' G M Z D I', 0x11e04f, sz0, None, 'szQ', rdx='(hr : RS rd) (h3 : Holds (M scR3)) ', rda=' hr h3', lay=sslay, regs=ssregs)
+assert len(zsteps) and zsteps[-1]['kind'] == 'out' and zsteps[-1]['npc'] == 0x11e0b0
+gout = zsteps[-1]['cur']['g']; mout = zsteps[-1]['cur']['m']; c = zsteps[-1]['cur']
+out.append('theorem sz_fuel (G : ScRegs) (M : N -> Bit) (Z D I : Bit) : Eq Nat (szfuel0 G M Z D I) (val ' + L(10267) + ') := eq_refl (val ' + L(10267) + ')')
+out.append('# The terminal description: OUT ran, flags, and all sixteen registers (0 = status, 4 = stack).')
+def regchk(st):
+    terms = [f'(andB ({mout} {L(q)}) (neq ({gout} {L(q)}) {L(st if q == 0 else 0x11b020 if q == 4 else 0)}))' for q in range(16)]
+    t = 'yes'
+    for x in reversed(terms): t = f'(andB {x} {t})'
+    return f'(andB {c["zf"]} (andB (notB {c["df"]}) (andB (notB {c["ie"]}) {t})))'
+ssF = ' '.join(f'({ssfin[f][1:-1]})' for f, _ in FIELDS)
+for tag, pc, eax, st in [('sa', 0x1003da, 1, 0x10), ('sb', 0x1003da, 2, 0x11), ('sc', 0x100629, 1, 0x11)]:
+    a5 = A5[tag]
+    init = f'(scPoisonR {L(eax)}) mAll {"yes" if eax != 1 else "no"} yes yes lnil lnil'
+    F2 = ' '.join(f'({ssfin[f][1:-1].replace(" G M Z D I", "")} {a5})' for f, _ in FIELDS)
+    out.append(f'theorem {tag}_scrub (rd : ScReader) (hr : RS rd) : GoV scFetchW rd (add (szfuel0 {a5}) {tag}fuel0) {L(pc)} {init} (szQ {a5}) :=')
+    out.append(f'  gv_seq scFetchW rd {tag}fuel0 (szfuel0 {a5}) {L(pc)} {init} {L(0x11e04f)} {F2} (szQ {a5}) ({tag}go0 rd) (szgo0 rd {a5} hr holds_yes)')
+    out.append(f'theorem {tag}_total : Eq Nat (add (szfuel0 {a5}) {tag}fuel0) (val {L(10267 + {"sa": 10257, "sb": 10256, "sc": 10254}[tag])}) := eq_refl (val {L(10267 + {"sa": 10257, "sb": 10256, "sc": 10254}[tag])})')
+    rc = regchk(st).replace(' G M Z D I', ' ' + a5)
+    out.append(f'theorem {tag}_status : Eq Nat (val (lowK u32 ({gout.replace(" G M Z D I", " " + a5)} scR0))) (val {L(st)}) := eq_refl (val {L(st)})')
+    out.append(f'theorem {tag}_regs : Holds {rc} := eq_refl yes')
+    cF = ' '.join(c[f] for f, _ in FIELDS).replace(' G M Z D I', ' ' + a5)
+    out.append(f'theorem {tag}_halt (rd : ScReader) (t : ScS) (h : szQ {a5} t) : Eq ScOS (scRun scFetchW rd one t) osnone :=')
+    out.append(f'  sc_stop scFetchW sw_fr rd t {L(0x11e0b0)} {cF} {L(0xf4)} (lowK u32 ({gout.replace(" G M Z D I", " " + a5)} scR0)) ohlt one (fun (w : Bytes) => eq_refl (odsome ohlt one)) h')
+Path(ROOT / 'FormLang/ScrubTail.form').write_text('\n'.join(out) + '\n')
