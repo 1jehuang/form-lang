@@ -1,0 +1,66 @@
+# Port of FormLang/Architecture/KernelCompiler.lean: end-to-end,
+# source-to-image isolation for the translating Form handler. The compiler
+# fetches from a supplied image, the handler fetches from that compiler's
+# output, and no trusted reassembly is inserted between the runs.
+# Lean `Handler KF PO VS` (an image with `Valid image (kcall2 KF PO VS)`) is
+# rendered by its field: `∃ artifact, artifact.image = t.mem` becomes
+# `Valid (smem t) (kcall2 KF PO VS)`. `assemble` is kaAsm, `parse` fsParse,
+# `loadImg (fun _ => 0) OUT` is `kiOvr _ kiOUT mem0`. Byte arrays are NLists
+# (entries need not be below 256). Addresses TXT, IN, LENW are parameters
+# (txt, inn, lenw) with `lenw < kiOUT`, as in FrontPipeline. No axioms.
+import FrontPipeline
+import NatKImage
+# kcAsm as in KernelAccept.form (kept local so the closure stays below 1 MiB).
+def kcAsm : Nat -> Nat -> Nat -> NList := fun (KF PO VS : Nat) => kaAsm (compile (kcall2 KF PO VS))
+
+# build: the complete source compiler must execute to produce the handler.
+theorem build (KF PO VS txt inn lenw : Nat) (hlw : Lt lenw kiOUT) (compiler : Nat -> Nat) (valid : Valid compiler (fpPipeline txt inn kiOUT lenw))
+    (source : NList) (parsed : Eq fsOS (fsParse source) (some Stmt (kcall2 KF PO VS))) (nz : fmNZ source) (s : MSt)
+    (input : fmAt (smem s) txt (fmTxt source)) (size : Lt (add txt (fsLen source)) inn) :
+    FpHandler compiler (fpPipeline txt inn kiOUT lenw) lenw (kcall2 KF PO VS) s :=
+  fp_compile_handler txt inn lenw hlw compiler valid source (kcall2 KF PO VS) parsed nz s input size
+
+# isolation: every history uses the supplied artifact for each syscall.
+theorem isolation (code : Nat -> Nat) (N KF PO VS P : Nat) (pt own : Nat -> Nat) (u : Nat) (artifact : Valid code (kcall2 KF PO VS)) (layout : Layout2 N KF PO VS pt own)
+    (xs : List KEv) (s : MSt) (L R : List KOb) (users : KUsers N xs) (inv : Inv2 N PO VS pt own (smem s) s)
+    (full : History code N KF PO VS pt own u xs s L) (solo : History code N KF PO VS pt own u (kPg u xs) s R) : KiCap VS pt own u P xs s L R :=
+  capstone code N KF PO VS P pt own u artifact layout xs s L R users inv full solo
+
+# source_to_isolation: source compilation, actual output fetch,
+# noninterference and exact observations in one statement.
+def KcIso : (Nat -> Nat) -> Nat -> Nat -> Nat -> Prop := fun (code : Nat -> Nat) (KF PO VS : Nat) =>
+  forall (N : Nat) (pt own : Nat -> Nat), Layout2 N KF PO VS pt own -> forall (P u : Nat) (xs : List KEv) (st : MSt) (L R : List KOb),
+    KUsers N xs -> Inv2 N PO VS pt own (smem st) st -> History code N KF PO VS pt own u xs st L -> History code N KF PO VS pt own u (kPg u xs) st R -> KiCap VS pt own u P xs st L R
+def KcBody : (Nat -> Nat) -> Stmt -> Nat -> Nat -> Nat -> Nat -> MSt -> MSt -> Cost -> Prop := fun (compiler : Nat -> Nat) (Q : Stmt) (KF PO VS lenw : Nat) (s t : MSt) (c : Cost) =>
+  And (Execute compiler Q s t c) (And (Valid (smem t) (kcall2 KF PO VS)) (And (Eq Nat (smem t lenw) (add kiOUT (fsLen (kcAsm KF PO VS)))) (KcIso (smem t) KF PO VS)))
+def KcGoal : (Nat -> Nat) -> Stmt -> Nat -> Nat -> Nat -> Nat -> MSt -> Prop := fun (compiler : Nat -> Nat) (Q : Stmt) (KF PO VS lenw : Nat) (s : MSt) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => KcBody compiler Q KF PO VS lenw s t c))
+def KcPre : (Nat -> Nat) -> Stmt -> Nat -> Nat -> Nat -> Nat -> MSt -> MSt -> Cost -> Prop := fun (compiler : Nat -> Nat) (Q : Stmt) (KF PO VS lenw : Nat) (s t : MSt) (c : Cost) =>
+  And (Execute compiler Q s t c) (And (Valid (smem t) (kcall2 KF PO VS)) (Eq Nat (smem t lenw) (add kiOUT (fsLen (kcAsm KF PO VS)))))
+theorem kc_iso (code : Nat -> Nat) (KF PO VS : Nat) (img : Valid code (kcall2 KF PO VS)) : KcIso code KF PO VS :=
+  fun (N : Nat) (pt own : Nat -> Nat) (layout : Layout2 N KF PO VS pt own) (P u : Nat) (xs : List KEv) (st : MSt) (L R : List KOb)
+     (users : KUsers N xs) (inv : Inv2 N PO VS pt own (smem st) st) (full : History code N KF PO VS pt own u xs st L) (solo : History code N KF PO VS pt own u (kPg u xs) st R) =>
+    capstone code N KF PO VS P pt own u img layout xs st L R users inv full solo
+def KcV : (Nat -> Nat) -> Nat -> Nat -> Nat -> Nat -> Prop := fun (m : Nat -> Nat) (KF PO VS lenw : Nat) => Eq Nat (m lenw) (add kiOUT (fsLen (kcAsm KF PO VS)))
+theorem kc_body (compiler : Nat -> Nat) (Q : Stmt) (KF PO VS lenw : Nat) (s t : MSt) (c : Cost) (y : KcPre compiler Q KF PO VS lenw s t c) : KcBody compiler Q KF PO VS lenw s t c :=
+  have v : And (Valid (smem t) (kcall2 KF PO VS)) (KcV (smem t) KF PO VS lenw) := @and_right (Execute compiler Q s t c) (And (Valid (smem t) (kcall2 KF PO VS)) (KcV (smem t) KF PO VS lenw)) y;
+  have img : Valid (smem t) (kcall2 KF PO VS) := @and_left (Valid (smem t) (kcall2 KF PO VS)) (KcV (smem t) KF PO VS lenw) v;
+  @and_intro (Execute compiler Q s t c) (And (Valid (smem t) (kcall2 KF PO VS)) (And (KcV (smem t) KF PO VS lenw) (KcIso (smem t) KF PO VS)))
+    (@and_left (Execute compiler Q s t c) (And (Valid (smem t) (kcall2 KF PO VS)) (KcV (smem t) KF PO VS lenw)) y)
+    (@and_intro (Valid (smem t) (kcall2 KF PO VS)) (And (KcV (smem t) KF PO VS lenw) (KcIso (smem t) KF PO VS)) img
+      (@and_intro (KcV (smem t) KF PO VS lenw) (KcIso (smem t) KF PO VS) (@and_right (Valid (smem t) (kcall2 KF PO VS)) (KcV (smem t) KF PO VS lenw) v) (kc_iso (smem t) KF PO VS img)))
+theorem kc_goal (compiler : Nat -> Nat) (Q : Stmt) (KF PO VS lenw : Nat) (s : MSt) (x : Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => KcPre compiler Q KF PO VS lenw s t c))) :
+    KcGoal compiler Q KF PO VS lenw s :=
+  x (KcGoal compiler Q KF PO VS lenw s) (fun (t : MSt) (x2 : Ex Cost (fun (c : Cost) => KcPre compiler Q KF PO VS lenw s t c)) =>
+    x2 (KcGoal compiler Q KF PO VS lenw s) (fun (c : Cost) (y : KcPre compiler Q KF PO VS lenw s t c) =>
+      @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) => KcBody compiler Q KF PO VS lenw s t2 c2)) t
+        (@ex_intro Cost (fun (c2 : Cost) => KcBody compiler Q KF PO VS lenw s t c2) c (kc_body compiler Q KF PO VS lenw s t c y))))
+theorem source_to_isolation (KF PO VS txt inn lenw : Nat) (hlw : Lt lenw kiOUT) (compiler : Nat -> Nat) (valid : Valid compiler (fpPipeline txt inn kiOUT lenw))
+    (source : NList) (parsed : Eq fsOS (fsParse source) (some Stmt (kcall2 KF PO VS))) (nz : fmNZ source) (s : MSt)
+    (input : fmAt (smem s) txt (fmTxt source)) (size : Lt (add txt (fsLen source)) inn) :
+    KcGoal compiler (fpPipeline txt inn kiOUT lenw) KF PO VS lenw s :=
+  kc_goal compiler (fpPipeline txt inn kiOUT lenw) KF PO VS lenw s (build KF PO VS txt inn lenw hlw compiler valid source parsed nz s input size)
+
+# Concrete instance: the isolation goal at the trivial layout parameters is a proposition.
+def kcExGoal : Prop := KcIso mem0 zero zero zero
+theorem kc_ex_goal : Eq Prop kcExGoal (KcIso mem0 zero zero zero) := eq_refl kcExGoal

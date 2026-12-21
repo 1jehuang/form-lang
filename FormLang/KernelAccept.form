@@ -1,0 +1,66 @@
+# Port of the acceptance half of FormLang/Architecture/KernelCompiler.lean
+# (accept_iff, ofWords, little, decoded, acceptBytes, ofBytes, sameBytes).
+# Lean `Handler KF PO VS` (an image with `Valid image (kcall2 KF PO VS)`) is
+# rendered by its field: `∃ artifact, artifact.image = t.mem` becomes
+# `Valid (smem t) (kcall2 KF PO VS)`. `assemble` is kaAsm, `parse` fsParse,
+# `loadImg (fun _ => 0) OUT` is `kiOvr _ kiOUT mem0`. Byte arrays are NLists
+# (entries need not be below 256). Addresses TXT, IN, LENW are parameters
+# (txt, inn, lenw) with `lenw < kiOUT`, as in FrontPipeline. No axioms.
+import NatKImage
+import FrontSyntax
+import FrontMachine
+import NatDivMod
+
+# Acceptance is independent of how the image was generated.
+def kcAccept : Nat -> Nat -> Nat -> NList -> Bit := fun (KF PO VS : Nat) (words : NList) => fsNlEq words (kaAsm (compile (kcall2 KF PO VS)))
+def KcNR : NList -> Prop := fun (a : NList) => Holds (fsNlEq a a)
+theorem kc_and_i : forall (a b : Bit), Holds a -> Holds b -> Holds (andB a b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds a -> Holds b -> Holds (andB a b))
+    (fun (b : Bit) (ha : Holds yes) (hb : Holds b) => hb)
+    (fun (b : Bit) (ha : Holds no) (hb : Holds b) => holds_no ha (Holds (andB no b)))
+theorem kc_and_e : forall (a b : Bit), Holds (andB a b) -> And (Holds a) (Holds b) :=
+  bitInd (fun (a : Bit) => forall (b : Bit), Holds (andB a b) -> And (Holds a) (Holds b))
+    (fun (b : Bit) (h : Holds b) => @and_intro (Holds yes) (Holds b) holds_yes h)
+    (fun (b : Bit) (h : Holds no) => holds_no h (And (Holds no) (Holds b)))
+theorem kc_nleq_refl : forall (a : NList), KcNR a :=
+  fsNInd KcNR holds_yes (fun (h : Nat) (t : NList) (ih : KcNR t) => kc_and_i (beq h h) (fsNlEq t t) (fm_beq_refl h) ih)
+def kcAsm : Nat -> Nat -> Nat -> NList := fun (KF PO VS : Nat) => kaAsm (compile (kcall2 KF PO VS))
+theorem accept_iff (KF PO VS : Nat) (words : NList) : Iff (Holds (kcAccept KF PO VS words)) (Eq NList words (kcAsm KF PO VS)) :=
+  @and_intro (Holds (kcAccept KF PO VS words) -> Eq NList words (kcAsm KF PO VS)) (Eq NList words (kcAsm KF PO VS) -> Holds (kcAccept KF PO VS words))
+    (fs_nleq_sound words (kcAsm KF PO VS))
+    (fun (e : Eq NList words (kcAsm KF PO VS)) => @eq_subst NList (kcAsm KF PO VS) words (fun (z : NList) => Holds (fsNlEq z (kcAsm KF PO VS)))
+      (@eq_symm NList words (kcAsm KF PO VS) e) (kc_nleq_refl (kcAsm KF PO VS)))
+
+# ofWords: an untrusted producer's accepted word image is a checked handler.
+theorem kc_of_words (KF PO VS : Nat) (words : NList) (ok : Holds (kcAccept KF PO VS words)) : Valid (kiOvr words kiOUT mem0) (kcall2 KF PO VS) :=
+  @eq_subst NList (kcAsm KF PO VS) words (fun (z : NList) => Valid (kiOvr z kiOUT mem0) (kcall2 KF PO VS))
+    (@eq_symm NList words (kcAsm KF PO VS) (@and_left (Holds (kcAccept KF PO VS words) -> Eq NList words (kcAsm KF PO VS)) (Eq NList words (kcAsm KF PO VS) -> Holds (kcAccept KF PO VS words)) (accept_iff KF PO VS words) ok))
+    (ki_valid (kcall2 KF PO VS))
+
+# Little-endian image words; trailing bytes are rejected by kcAcceptBytes.
+def kcGet : NList -> Nat -> Nat := listRec (fun (l : NList) => Nat -> Nat) (fun (i : Nat) => zero)
+  (fun (h : Nat) (t : NList) (r : Nat -> Nat) (i : Nat) => natRec (fun (j : Nat) => Nat) h (fun (j : Nat) (u : Nat) => r j) i)
+def kcLittle : NList -> Nat -> Nat -> Nat := fun (b : NList) (off n : Nat) =>
+  natRec (fun (k : Nat) => Nat -> Nat) (fun (o : Nat) => zero) (fun (k : Nat) (r : Nat -> Nat) (o : Nat) => add (kcGet b o) (mul n256 (r (succ o)))) n off
+def kcWords : NList -> Nat -> Nat -> NList := fun (b : NList) (k : Nat) =>
+  natRec (fun (j : Nat) => Nat -> NList) (fun (o : Nat) => nil) (fun (j : Nat) (r : Nat -> NList) (o : Nat) => cons (kcLittle b o eight) (r (add o eight))) k
+# Lean (range (size/8)).map (i => little b (8*i) 8).
+def kcDecoded : NList -> NList := fun (b : NList) => kcWords b (natDiv (fsLen b) eight) zero
+def kcAcceptBytes : Nat -> Nat -> Nat -> NList -> Bit := fun (KF PO VS : Nat) (b : NList) =>
+  andB (beq (natMod (fsLen b) eight) zero) (kcAccept KF PO VS (kcDecoded b))
+theorem kc_of_bytes (KF PO VS : Nat) (b : NList) (ok : Holds (kcAcceptBytes KF PO VS b)) : Valid (kiOvr (kcDecoded b) kiOUT mem0) (kcall2 KF PO VS) :=
+  kc_of_words KF PO VS (kcDecoded b) (@and_right (Holds (beq (natMod (fsLen b) eight) zero)) (Holds (kcAccept KF PO VS (kcDecoded b))) (kc_and_e (beq (natMod (fsLen b) eight) zero) (kcAccept KF PO VS (kcDecoded b)) ok))
+theorem sameBytes (KF PO VS : Nat) (b : NList) (ok : Holds (kcAcceptBytes KF PO VS b)) :
+    And (Eq Nat (natMod (fsLen b) eight) zero) (Eq NList (kcDecoded b) (kcAsm KF PO VS)) :=
+  have hs : And (Holds (beq (natMod (fsLen b) eight) zero)) (Holds (kcAccept KF PO VS (kcDecoded b))) := kc_and_e (beq (natMod (fsLen b) eight) zero) (kcAccept KF PO VS (kcDecoded b)) ok;
+  @and_intro (Eq Nat (natMod (fsLen b) eight) zero) (Eq NList (kcDecoded b) (kcAsm KF PO VS))
+    (beq_sound (natMod (fsLen b) eight) zero (@and_left (Holds (beq (natMod (fsLen b) eight) zero)) (Holds (kcAccept KF PO VS (kcDecoded b))) hs)
+      (fun (z : Nat) => Eq Nat (natMod (fsLen b) eight) z) (eq_refl (natMod (fsLen b) eight)))
+    (@and_left (Holds (kcAccept KF PO VS (kcDecoded b)) -> Eq NList (kcDecoded b) (kcAsm KF PO VS)) (Eq NList (kcDecoded b) (kcAsm KF PO VS) -> Holds (kcAccept KF PO VS (kcDecoded b)))
+      (accept_iff KF PO VS (kcDecoded b)) (@and_right (Holds (beq (natMod (fsLen b) eight) zero)) (Holds (kcAccept KF PO VS (kcDecoded b))) hs))
+
+# Concrete instances: two little-endian bytes decode to 513, and a
+# misaligned byte image is rejected before any comparison.
+def kcExB : NList := cons one (cons two nil)
+theorem kc_ex_little : Eq Nat (kcLittle kcExB zero two) (add one (mul n256 two)) := eq_refl (add one (mul n256 two))
+theorem kc_ex_reject : Eq Bit (kcAcceptBytes zero zero zero (cons one nil)) no := eq_refl no

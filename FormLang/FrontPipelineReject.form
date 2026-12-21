@@ -1,0 +1,82 @@
+# Rejection, binary-run and prefix-agreement parts of Stage2/Pipeline.lean,
+# split from FrontPipeline.form to keep the kernel-compiler closure small.
+import FrontPipeline
+import FrontSpanGuardReject
+import FrontValidationParse
+
+# Lean pipeline_reject_suffix.
+theorem fp_reject_suffix (txt inn out lenw : Nat) (cs : NList) (s : Stmt) (rest : fsTL)
+    (hp : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s rest))) (hne : Not (Eq fsTL rest fsTnil))
+    (hz : fmNZ cs) (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (fpPipeline txt inn out lenw) st (FpRej lenw) :=
+  @runs_seq (sseq (fmFront txt inn) (fgGuard inn)) (sifz fgR23 (sseq (s1Stage1 inn out) (fpRecordLen lenw)) (fpFailure lenw)) st (FpRej lenw) FgNZ
+    (fg_checked_reject_suffix txt inn cs s rest hp hne hz st hin hlen)
+    (fun (mid : MSt) (nz : FgNZ mid) =>
+      @s1_runs_inz fgR23 (sseq (s1Stage1 inn out) (fpRecordLen lenw)) (fpFailure lenw) mid (FpRej lenw) nz
+        (@runs_lf (fpFailure lenw) mid (FpRej lenw) s1Yes (fm_upd_hit (smem mid) lenw zero)))
+
+# Lean pipeline_correct: frontend then stage 1 writes the image at out.
+def fpImg : Stmt -> NList := fun (s : Stmt) => kaAsm (compile s)
+theorem fp_pipeline_correct (txt inn out : Nat) (cs : NList) (s : Stmt) (hparse : Eq fsOS (fsParse cs) (some Stmt s)) (hz : fmNZ cs) (st : MSt)
+    (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    Runs (sseq (fmFront txt inn) (s1Stage1 inn out)) st (fun (z : MSt) => fmAt (smem z) out (fpImg s)) :=
+  fm_front_then_compile txt inn out fpImg (s1Stage1 inn out) (fun (s2 : Stmt) (st2 : MSt) (h : fmAt (smem st2) inn (fsSer s2)) => s1_stage1_spec inn out s2 st2 h)
+    cs s hparse hz st hin hlen
+
+# Source run to fetched binary run, with the image loaded over the start memory
+# at any base (Lean source_to_binary with loadImg as kiOvr).
+def FpBin : Stmt -> Nat -> MSt -> MSt -> Cost -> Prop := fun (p : Stmt) (b : Nat) (st z : MSt) (c : Cost) =>
+  StepsF (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p))) (ofNat zero) st (ofNat (ilen (compile p))) z c
+theorem fp_bin (p : Stmt) (b : Nat) (st z : MSt) (c : Cost) (h : Eval p st z c) : FpBin p b st z c :=
+  stepsF_ext (fetch (compile p)) (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p)))
+    (fun (pc : Int) => @eq_symm OInstr (fetchW (kiOvr (kaAsm (compile p)) b (smem st)) b (ilen (compile p)) pc) (fetch (compile p) pc)
+      (fetchW_load (kiOvr (kaAsm (compile p)) b (smem st)) b (compile p) (ki_ovr_at (kaAsm (compile p)) b (smem st)) pc))
+    (ofNat zero) st (ofNat (ilen (compile p))) z c (compile_run h)
+def FpBR : Stmt -> Nat -> MSt -> (MSt -> Prop) -> Prop := fun (p : Stmt) (b : Nat) (st : MSt) (Q : MSt -> Prop) =>
+  Ex MSt (fun (z : MSt) => Ex Cost (fun (c : Cost) => And (FpBin p b st z c) (Q z)))
+theorem fp_runs_bin (p : Stmt) (b : Nat) (st : MSt) (Q R : MSt -> Prop) (h : Runs p st Q) (f : forall (z : MSt), Q z -> R z) : FpBR p b st R :=
+  h (FpBR p b st R) (fun (z : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval p st z c) (Q z))) =>
+    x (FpBR p b st R) (fun (c : Cost) (y : And (Eval p st z c) (Q z)) =>
+      @ex_intro MSt (fun (z2 : MSt) => Ex Cost (fun (c2 : Cost) => And (FpBin p b st z2 c2) (R z2))) z
+        (@ex_intro Cost (fun (c2 : Cost) => And (FpBin p b st z c2) (R z)) c
+          (@and_intro (FpBin p b st z c) (R z) (fp_bin p b st z c (@and_left (Eval p st z c) (Q z) y)) (f z (@and_right (Eval p st z c) (Q z) y))))))
+
+# Lean pipeline_prefix_agreement: the match on parse cs.
+def FpRes : Nat -> Nat -> NList -> MSt -> Prop := fun (out lenw : Nat) (cs : NList) (z : MSt) =>
+  optionRec Stmt (fun (o : fsOS) => Prop) (FpRej lenw z) (fun (p : Stmt) => FpAcc out lenw p z) (fsParse cs)
+def FpAgR : Nat -> Nat -> Nat -> Nat -> NList -> Stmt -> MSt -> fsTL -> Prop := fun (txt inn out lenw : Nat) (cs : NList) (s : Stmt) (st : MSt) (rest : fsTL) =>
+  Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s rest)) ->
+  FpBR (fpPipeline txt inn out lenw) out st (FpRes out lenw cs)
+theorem fp_prefix_agreement (txt inn out lenw : Nat) (hlw : Lt lenw out) (cs : NList) (s : Stmt) (rest : fsTL)
+    (hp : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s rest)))
+    (hz : fmNZ cs) (st : MSt) (hin : fmAt (smem st) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) :
+    FpBR (fpPipeline txt inn out lenw) out st (FpRes out lenw cs) :=
+  lind fsTok (FpAgR txt inn out lenw cs s st)
+    (fun (h : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s fsTnil))) =>
+      have hs : Eq fsOS (fsParse cs) (some Stmt s) := @eq_congr fsOPR fsOS (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s fsTnil)) fsParseK h;
+      fp_runs_bin (fpPipeline txt inn out lenw) out st (FpAcc out lenw s) (FpRes out lenw cs)
+        (fp_pipeline_with_length txt inn out lenw hlw cs s hs hz st hin hlen)
+        (fun (z : MSt) (a : FpAcc out lenw s z) =>
+          @eq_subst fsOS (some Stmt s) (fsParse cs) (fun (o : fsOS) => optionRec Stmt (fun (o2 : fsOS) => Prop) (FpRej lenw z) (fun (p : Stmt) => FpAcc out lenw p z) o)
+            (@eq_symm fsOS (fsParse cs) (some Stmt s) hs) a))
+    (fun (t : fsTok) (ts : fsTL) (ih : FpAgR txt inn out lenw cs s st ts) (h : Eq fsOPR (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s (consL fsTok t ts)))) =>
+      have hs : Eq fsOS (fsParse cs) (none Stmt) := @eq_congr fsOPR fsOS (fsParseN (length fsTok (fsLex cs)) (fsLex cs)) (some fsPR (pair Stmt fsTL s (consL fsTok t ts))) fsParseK h;
+      fp_runs_bin (fpPipeline txt inn out lenw) out st (FpRej lenw) (FpRes out lenw cs)
+        (fp_reject_suffix txt inn out lenw cs s (consL fsTok t ts) h
+          (fun (e : Eq fsTL (consL fsTok t ts) fsTnil) => holds_no (e (fun (l : fsTL) => Holds (fgTNE l)) s1Yes)) hz st hin hlen)
+        (fun (z : MSt) (r : FpRej lenw z) =>
+          @eq_subst fsOS (none Stmt) (fsParse cs) (fun (o : fsOS) => optionRec Stmt (fun (o2 : fsOS) => Prop) (FpRej lenw z) (fun (p : Stmt) => FpAcc out lenw p z) o)
+            (@eq_symm fsOS (fsParse cs) (none Stmt) hs) r))
+    rest hp
+
+# Lean pipeline_reject_trailing: `F F` clears the end pointer.
+def fpFF : fsTL := consL fsTok (fsTkw fsKF) fsTnil
+theorem fp_reject_trailing (txt inn out lenw : Nat) (st : MSt) (hin : fmAt (smem st) txt (fmTxt fvMalformed)) (hlen : Lt (add txt (fsLen fvMalformed)) inn) :
+    Runs (fpPipeline txt inn out lenw) st (FpRej lenw) :=
+  fp_reject_suffix txt inn out lenw fvMalformed (sbasic fence) fpFF (eq_refl (some fsPR (pair Stmt fsTL (sbasic fence) fpFF)))
+    (fun (e : Eq fsTL fpFF fsTnil) => holds_no (e (fun (l : fsTL) => Holds (fgTNE l)) s1Yes)) (fm_nzb fvMalformed s1Yes) st hin hlen
+
+# Instance: `F F` at text address 0 on a concrete state clears word 0.
+def fpExSt : MSt := mst (fun (r : Nat) => zero) (fmNth (fmTxt fvMalformed))
+theorem fp_ex_trailing : Runs (fpPipeline zero fsN64 fsN16 zero) fpExSt (FpRej zero) :=
+  fp_reject_trailing zero fsN64 fsN16 zero fpExSt (fm_atb (smem fpExSt) (fmTxt fvMalformed) zero s1Yes) s1Yes
