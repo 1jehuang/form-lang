@@ -1720,6 +1720,15 @@ GATES = [
      'le_add_l (mul P nc2047) P', 'le_add_l (mul P nc2048) P', 'nlrn_mul_ge'),
     ('NativePatchRoute', ['npr_split', 'npr_div1', 'npr_mul4_div', 'npr_p4', 'npr_scale', 'npr_4x2', 'npr_small', 'npr_lt_succ', 'npr_chk', 'npr_ring', 'npr_seg_step', 'npr_seg0', 'segment', 'npr_ex_routed', 'npr_bperm', 'npr_jperm', 'npr_p2', 'npr_dbl', 'npr_route4', 'b_route', 'j_route'], # Mutant at npr_ex_routed.
      'theorem npr_ex_routed : Eq Nat (npRouted no five two) (pow2 fmNine)', 'theorem npr_ex_routed : Eq Nat (npRouted no five two) (pow2 eight)', 'npr_ex_routed'),
+    ('NativePatchProof', ['npq_start_eq', 'npq_st_yes', 'npq_c99', 'npq_c15', 'npq_n7', 'npq_nm', 'npq_nf', 'npq_ns', 'npq_st_no', 'npq_st', 'npq_chk_h', 'npq_neg_h', 'npq_iff', 'npq_tl', 'npq_pz', 'npq_pn', 'npq_pz2', 'npq_pn2', 'npq_prepZ', 'npq_prepH', 'prepared', 'npq_e18', 'npq_e10', 'npq_rg_y', 'npq_rg_n', 'range_iff', 'npq_rem_k', 'npq_rem', 'npq_rt_y', 'npq_rt_n', 'routed_eq', 'npq_ne7', 'npq_ne8', 'npq_ne9', 'npq_ne16', 'npq_f14', 'npq_upd3', 'npq_s16', 'npq_sR', 'npq_s7', 'npq_sm', 'npq_sf', 'npq_c7', 'npq_cm', 'npq_cf', 'npq_t4', 'npq_tm', 'npq_tf', 'npq_fin7', 'npq_finm', 'npq_finf', 'npq_st_fin', 'npq_fin', 'npq_acc', 'patch_run', 'npq_selm', 'npq_um', 'npq_rej', 'patch_reject', 'npq_br_u', 'npq_br_st', 'patch_branching', 'npq_out', 'npq_exec_p', 'patch_exec'],
+     # Mutant at npq_ne7.
+     'theorem npq_ne7 : Not (Eq Nat nb14 seven)', 'theorem npq_ne7 : Not (Eq Nat seven seven)', 'npq_ne7'),
+    ('NativeLiteralFits', ['nle_and_yes', 'nle_fitsQ', 'nle_fits', 'nle_r6p_pow2'],
+     # Mutant at nle_and_yes.
+     '(eq_refl yes) (eq_refl no)', '(eq_refl yes) (eq_refl yes)', 'nle_and_yes'),
+    ('NativePatchExec', ['npx_fr_refl', 'npx_fr_trans', 'npx_bne', 'npx_fr_u', 'npx_a7', 'npx_a8', 'npx_a9', 'npx_a16', 'npx_fr_s2', 'npx_c0', 'npx_c1', 'npx_step_b', 'step_run', 'scatter_run', 'npx_ut', 'npx_u_t'],
+     # Mutant at npx_fr_refl.
+     'theorem npx_fr_refl (s : MSt) : NpFr s s :=', 'theorem npx_fr_refl (s t : MSt) : NpFr s t :=', 'npx_fr_refl'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
