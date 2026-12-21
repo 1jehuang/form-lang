@@ -1,0 +1,273 @@
+# Port of FormLang/Stage2/ScanSafe.lean (scanBody_ok, scan_loop, scan_safe):
+# the Stage 1 prefix scanner s1Scan runs under the structural safety
+# semantics FslRun (Lean SafeLink `Run`) and returns both cursors, preserving
+# memory and registers above 6. Lean's memoryEnd = 2^24 is fslEnd, its 2^64 is
+# fslW and its 0x1200 base is fslLo. Instance: s1_ex_scan_safe. No axioms.
+import S1ResCur
+import FrontSafeLink
+import FrontMachineCorrect
+
+theorem s1ssI {A B : Prop} (a : A) (b : B) : And A B := fun (R : Prop) (k : A -> B -> R) => k a b
+
+theorem s1ss_pow : forall (n : Nat), Eq Nat (natPow two n) (pow2 n) :=
+  natInd (fun (n : Nat) => Eq Nat (natPow two n) (pow2 n)) (eq_refl one)
+    (fun (n : Nat) (ih : Eq Nat (natPow two n) (pow2 n)) =>
+      @eq_trans Nat (add (add zero (natPow two n)) (natPow two n)) (add (natPow two n) (natPow two n)) (add (pow2 n) (pow2 n))
+        (@eq_congr Nat Nat (add zero (natPow two n)) (natPow two n) (fun (z : Nat) => add z (natPow two n)) (zero_add (natPow two n)))
+        (@eq_congr Nat Nat (natPow two n) (pow2 n) (fun (z : Nat) => add z z) ih))
+theorem s1ss_end : Eq Nat fslEnd s1MemEnd :=
+  @eq_trans Nat fslEnd (pow2 (add fsN16 eight)) s1MemEnd (s1ss_pow (add fsN16 eight))
+    (@eq_congr Nat Nat (add fsN16 eight) (add w16 w8) pow2 (eq_refl (add w16 w8)))
+theorem s1ss_w : Eq Nat fslW s1Word :=
+  @eq_trans Nat fslW (pow2 fsN64) s1Word (s1ss_pow fsN64) (@eq_congr Nat Nat fsN64 w64 pow2 (eq_refl w64))
+theorem s1ss_bounds : Lt (add fslEnd five) fslW :=
+  @eq_subst Nat s1MemEnd fslEnd (fun (z : Nat) => Lt (add z five) fslW) (@eq_symm Nat fslEnd s1MemEnd s1ss_end)
+    (@eq_subst Nat s1Word fslW (fun (z : Nat) => Lt (add s1MemEnd five) z) (@eq_symm Nat fslW s1Word s1ss_w) s1_lean_bounds)
+
+theorem s1ss_lw (W E : Nat) (hw : Lt (add E five) W) (x : Nat) (h : Le x E) : Lt x W := s1_lt_mono5 E W x zero h (le_zero five) hw
+theorem s1ss_u (W : Nat) (x a b : Nat) (h : Le a b) (c : Le (add x b) W) : Le (add x a) W := le_trans (add x a) (add x b) W (add_le_add_l a b x h) c
+
+# ---- scanBody_ok, one lemma per tag (the state after the tag load).
+def s1ssS : MSt -> Nat -> MSt := fun (st : MSt) (t : Nat) => mst (upd (sregs st) four t) (smem st)
+theorem s1ss_t0 (W E : Nat) (hw : Lt (add E five) W) (st : MSt) (a5 : Lt (add (sregs st one) five) W) (b2 : Lt (add (sregs st two) two) W) :
+    fslOKg W E (s1Snd s1ScanBody) (s1ssS st zero) :=
+  s1ssI truth (s1ssI a5 (s1ssI truth (s1ssI (s1ss_u W (sregs st two) two three decide b2) truth)))
+theorem s1ss_t1 (W E : Nat) (hw : Lt (add E five) W) (st : MSt) (a5 : Lt (add (sregs st one) five) W) (c1 : Lt (add (sregs st three) one) W) :
+    fslOKg W E (s1Snd s1ScanBody) (s1ssS st one) :=
+  s1ssI truth (s1ssI truth (s1ssI (s1ss_u W (sregs st one) two six decide a5) c1))
+theorem s1ss_t2 (W E : Nat) (hw : Lt (add E five) W) (st : MSt) (a5 : Lt (add (sregs st one) five) W) (b2 : Lt (add (sregs st two) two) W) (c1 : Lt (add (sregs st three) one) W) :
+    fslOKg W E (s1Snd s1ScanBody) (s1ssS st two) :=
+  s1ssI truth (s1ssI truth (s1ssI truth
+    (s1ssI truth (s1ssI (s1ss_u W (sregs st one) three six decide a5) (s1ssI b2 (s1ssI truth c1))))))
+theorem s1ss_t3 (W E : Nat) (hw : Lt (add E five) W) (st : MSt) (a5 : Lt (add (sregs st one) five) W) (b2 : Lt (add (sregs st two) two) W) :
+    fslOKg W E (s1Snd s1ScanBody) (s1ssS st three) :=
+  s1ssI truth (s1ssI truth (s1ssI truth (s1ssI truth
+    (s1ssI truth (s1ssI (s1ss_u W (sregs st one) three six decide a5) b2)))))
+def s1ssL : MSt -> Nat := fun (st : MSt) => smem st (succ (sregs st one))
+theorem s1ss_rq (E : Nat) (st : MSt) (HA : Le (add (sregs st one) (succ (succ (s1Q4 (s1ssL st))))) E) : Le (add (sregs st one) (s1Q4 (s1ssL st))) E :=
+  le_trans (add (sregs st one) (s1Q4 (s1ssL st))) (add (sregs st one) (succ (succ (s1Q4 (s1ssL st))))) E
+    (add_le_add_l (s1Q4 (s1ssL st)) (succ (succ (s1Q4 (s1ssL st)))) (sregs st one) (le_add_r (s1Q4 (s1ssL st)) two)) HA
+theorem s1ss_q (E : Nat) (st : MSt) (HA : Le (add (sregs st one) (succ (succ (s1Q4 (s1ssL st))))) E) : Le (s1Q4 (s1ssL st)) E :=
+  le_trans (s1Q4 (s1ssL st)) (add (sregs st one) (s1Q4 (s1ssL st))) E (le_add_l (sregs st one) (s1Q4 (s1ssL st))) (s1ss_rq E st HA)
+theorem s1ss_t4 (W E : Nat) (hw : Lt (add E five) W) (st : MSt) (hlo : Le fslLo (sregs st one)) (a5 : Lt (add (sregs st one) five) W)
+    (HA : Le (add (sregs st one) (succ (succ (s1Q4 (s1ssL st))))) E) (HB : Le (add (sregs st two) (s1ssL st)) E) :
+    fslOKg W E (s1Snd s1ScanBody) (s1ssS st four) :=
+  s1ssI truth (s1ssI truth (s1ssI truth (s1ssI truth
+    (s1ssI (s1ss_u W (sregs st one) two six decide a5)
+    (s1ssI (s1ssI (le_trans fslLo (sregs st one) (succ (sregs st one)) hlo (le_succ (sregs st one)))
+                  (le_trans (add (sregs st one) two) (add (sregs st one) (succ (succ (s1Q4 (s1ssL st))))) E
+                    (add_le_add_l two (succ (succ (s1Q4 (s1ssL st)))) (sregs st one) (le_add_l (s1Q4 (s1ssL st)) two)) HA))
+    (s1ssI (s1ss_lw W E hw (add (sregs st two) (s1ssL st)) HB)
+    (s1ssI (s1ss_lw W E hw (add (s1ssL st) (s1ssL st)) (le_trans (add (s1ssL st) (s1ssL st)) (s1Q4 (s1ssL st)) E
+              (le_add_r (add (s1ssL st) (s1ssL st)) (add (s1ssL st) (s1ssL st))) (s1ss_q E st HA)))
+    (s1ssI (s1ss_lw W E hw (s1Q4 (s1ssL st)) (s1ss_q E st HA))
+    (s1ssI (s1ss_lw W E hw (add (sregs st one) (s1Q4 (s1ssL st))) (s1ss_rq E st HA))
+    (s1ssI truth
+    (s1ssI (s1_lt_mono5 E W (add (sregs st one) (s1Q4 (s1ssL st))) two (s1ss_rq E st HA) decide hw)
+    (s1ssI truth truth))))))))))))
+
+theorem s1ss_tag (W E : Nat) (st : MSt) (t : Nat) (h0 : Eq Nat (smem st (sregs st one)) t)
+    (ld : And (Le fslLo (sregs st one)) (Lt (sregs st one) E)) (k : fslOKg W E (s1Snd s1ScanBody) (s1ssS st t)) : fslOKg W E s1ScanBody st :=
+  s1ssI ld (@eq_subst Nat t (smem st (sregs st one)) (fun (z : Nat) => fslOKg W E (s1Snd s1ScanBody) (s1ssS st z)) (@eq_symm Nat (smem st (sregs st one)) t h0) k)
+def S1SC6 : Nat -> MSt -> Prop := fun (W : Nat) (st : MSt) =>
+  And (Lt (add (sregs st one) five) W) (And (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W))
+theorem s1ss_c6 (W pe ne k : Nat) (st : MSt) (c : S1ScanCur W pe ne k st) : S1SC6 W st :=
+  c (S1SC6 W st) (fun (e : Eq Nat (add (sregs st one) k) pe) (x : And (Le (sregs st two) ne) (And (Le (sregs st three) k)
+      (And (Lt (add (sregs st one) five) W) (And (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W))))) =>
+    x (S1SC6 W st) (fun (a : Le (sregs st two) ne) (y : And (Le (sregs st three) k) (And (Lt (add (sregs st one) five) W) (And (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W)))) =>
+      y (S1SC6 W st) (fun (b : Le (sregs st three) k) (z : S1SC6 W st) => z)))
+theorem s1ss_ltE (E pe k r1 : Nat) (e : Eq Nat (add r1 k) pe) (pos : Le one k) (hp : Le pe E) : Lt r1 E :=
+  le_trans (succ r1) (add r1 k) E (add_le_add_l one k r1 pos) (le_trans (add r1 k) pe E (le_of_eq (add r1 k) pe e) hp)
+theorem s1ssP1 {A B : Prop} (h : And A B) : A := h A (fun (a : A) (b : B) => a)
+theorem s1ssP2 {A B : Prop} (h : And A B) : B := h B (fun (a : A) (b : B) => b)
+theorem s1ssA5 (W : Nat) (st : MSt) (c : S1SC6 W st) : Lt (add (sregs st one) five) W :=
+  @s1ssP1 (Lt (add (sregs st one) five) W) (And (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W)) c
+theorem s1ssB2 (W : Nat) (st : MSt) (c : S1SC6 W st) : Lt (add (sregs st two) two) W :=
+  @s1ssP1 (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W) (@s1ssP2 (Lt (add (sregs st one) five) W) (And (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W)) c)
+theorem s1ssC1 (W : Nat) (st : MSt) (c : S1SC6 W st) : Lt (add (sregs st three) one) W :=
+  @s1ssP2 (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W) (@s1ssP2 (Lt (add (sregs st one) five) W) (And (Lt (add (sregs st two) two) W) (Lt (add (sregs st three) one) W)) c)
+theorem s1ss_hp {pe ne : Nat} {m0 R0 : Heap} {st : MSt} {ts : List Stmt} (hi : S1SIT pe ne m0 R0 st ts) : Eq Nat (add (sregs st one) (fsLen (s1SerL ts))) pe :=
+  hi (Eq Nat (add (sregs st one) (fsLen (s1SerL ts))) pe) (fun (ha : fmAt (smem st) (sregs st one) (s1SerL ts)) (hC : Eq Nat (sregs st three) (length Stmt ts))
+    (hp : Eq Nat (add (sregs st one) (fsLen (s1SerL ts))) pe) (hn : Eq Nat (add (sregs st two) (s1OutL ts)) ne) (hm : Eq Heap (smem st) m0)
+    (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) => hp)
+theorem s1ss_hn {pe ne : Nat} {m0 R0 : Heap} {st : MSt} {ts : List Stmt} (hi : S1SIT pe ne m0 R0 st ts) : Eq Nat (add (sregs st two) (s1OutL ts)) ne :=
+  hi (Eq Nat (add (sregs st two) (s1OutL ts)) ne) (fun (ha : fmAt (smem st) (sregs st one) (s1SerL ts)) (hC : Eq Nat (sregs st three) (length Stmt ts))
+    (hp : Eq Nat (add (sregs st one) (fsLen (s1SerL ts))) pe) (hn : Eq Nat (add (sregs st two) (s1OutL ts)) ne) (hm : Eq Heap (smem st) m0)
+    (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) => hn)
+theorem s1ss_front (W E : Nat) (hw : Lt (add E five) W) (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (s : Stmt) (rest : List Stmt)
+    (hi : S1SIT pe ne m0 R0 st (consL Stmt s rest)) (hpE : Le pe E) (hnE : Le ne E) (hlo : Le fslLo (sregs st one))
+    (t : Nat) (h0 : Eq Nat (smem st (sregs st one)) t) (k : S1SC6 W st -> fslOKg W E (s1Snd s1ScanBody) (s1ssS st t)) : fslOKg W E s1ScanBody st :=
+  s1ss_tag W E st t h0
+    (s1ssI hlo (s1ss_ltE E pe (fsLen (s1SerL (consL Stmt s rest))) (sregs st one) (s1ss_hp hi) (s1_ser_pos s (s1SerL rest)) hpE))
+    (k (s1ss_c6 W pe ne (fsLen (s1SerL (consL Stmt s rest))) st (s1_scan_cursors E W hi hpE hnE hw)))
+theorem s1ss_ha (E pe ne : Nat) (m0 R0 : Heap) (st : MSt) (D : IList) (rest : List Stmt) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sasm D) rest)) (hpE : Le pe E)
+    (hL : Eq Nat (smem st (succ (sregs st one))) (ilen D)) : Le (add (sregs st one) (succ (succ (s1Q4 (s1ssL st))))) E :=
+  @eq_subst Nat (fsLen (kaAsm D)) (s1Q4 (s1ssL st)) (fun (z : Nat) => Le (add (sregs st one) (succ (succ z))) E)
+    (@eq_trans Nat (fsLen (kaAsm D)) (fsRep4 (ilen D)) (s1Q4 (s1ssL st)) (fs_len_asm D)
+      (@eq_trans Nat (fsRep4 (ilen D)) (s1Q4 (ilen D)) (s1Q4 (s1ssL st)) (s1_rep4 (ilen D))
+        (@eq_congr Nat Nat (ilen D) (s1ssL st) s1Q4 (@eq_symm Nat (s1ssL st) (ilen D) hL))))
+    (le_trans (add (sregs st one) (fsLen (fsSer (sasm D)))) (add (sregs st one) (add (fsLen (fsSer (sasm D))) (fsLen (s1SerL rest)))) E
+      (add_le_add_l (fsLen (fsSer (sasm D))) (add (fsLen (fsSer (sasm D))) (fsLen (s1SerL rest))) (sregs st one) (le_add_r (fsLen (fsSer (sasm D))) (fsLen (s1SerL rest))))
+      (@eq_subst Nat (fsLen (kaApp (fsSer (sasm D)) (s1SerL rest))) (add (fsLen (fsSer (sasm D))) (fsLen (s1SerL rest))) (fun (z : Nat) => Le (add (sregs st one) z) E)
+        (fm_len_app (fsSer (sasm D)) (s1SerL rest))
+        (le_trans (add (sregs st one) (fsLen (s1SerL (consL Stmt (sasm D) rest)))) pe E (le_of_eq (add (sregs st one) (fsLen (s1SerL (consL Stmt (sasm D) rest)))) pe (s1ss_hp hi)) hpE)))
+theorem s1ss_hb (E pe ne : Nat) (m0 R0 : Heap) (st : MSt) (D : IList) (rest : List Stmt) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sasm D) rest)) (hnE : Le ne E)
+    (hL : Eq Nat (smem st (succ (sregs st one))) (ilen D)) : Le (add (sregs st two) (s1ssL st)) E :=
+  @eq_subst Nat (ilen D) (s1ssL st) (fun (z : Nat) => Le (add (sregs st two) z) E) (@eq_symm Nat (s1ssL st) (ilen D) hL)
+    (le_trans (add (sregs st two) (ilen D)) (add (add (sregs st two) (ilen D)) (s1OutL rest)) E (le_add_r (add (sregs st two) (ilen D)) (s1OutL rest))
+      (le_trans (add (add (sregs st two) (ilen D)) (s1OutL rest)) ne E
+        (le_of_eq (add (add (sregs st two) (ilen D)) (s1OutL rest)) ne
+          (@eq_trans Nat (add (add (sregs st two) (ilen D)) (s1OutL rest)) (add (sregs st two) (add (ilen D) (s1OutL rest))) ne
+            (add_assoc (sregs st two) (ilen D) (s1OutL rest)) (s1ss_hn hi))) hnE))
+def S1SSC : Nat -> Nat -> Nat -> Nat -> Heap -> Heap -> MSt -> List Stmt -> Stmt -> Prop := fun (W E pe ne : Nat) (m0 R0 : Heap) (st : MSt) (rest : List Stmt) (s : Stmt) =>
+  S1SIT pe ne m0 R0 st (consL Stmt s rest) -> fslOKg W E s1ScanBody st
+theorem s1ss_cases (W E : Nat) (hw : Lt (add E five) W) (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (rest : List Stmt)
+    (hpE : Le pe E) (hnE : Le ne E) (hlo : Le fslLo (sregs st one)) : forall (s : Stmt), S1SSC W E pe ne m0 R0 st rest s :=
+  stmtInd (S1SSC W E pe ne m0 R0 st rest)
+    (fun (b : Basic) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sbasic b) rest)) =>
+      s1ss_front W E hw pe ne m0 R0 st (sbasic b) rest hi hpE hnE hlo zero
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) zero) (fun (a : Eq Nat (smem st (sregs st one)) zero) (u : fmAt (smem st) (succ (sregs st one)) (kaApp (kaEnc (ib b)) (s1SerL rest))) => a))
+        (fun (c : S1SC6 W st) => s1ss_t0 W E hw st (s1ssA5 W st c) (s1ssB2 W st c)))
+    (fun (a d : Stmt) (ha : S1SSC W E pe ne m0 R0 st rest a) (hd : S1SSC W E pe ne m0 R0 st rest d) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sseq a d) rest)) =>
+      s1ss_front W E hw pe ne m0 R0 st (sseq a d) rest hi hpE hnE hlo one
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) one) (fun (x : Eq Nat (smem st (sregs st one)) one) (u : fmAt (smem st) (succ (sregs st one)) (kaApp (kaApp (fsSer a) (fsSer d)) (s1SerL rest))) => x))
+        (fun (c : S1SC6 W st) => s1ss_t1 W E hw st (s1ssA5 W st c) (s1ssC1 W st c)))
+    (fun (r : Nat) (a d : Stmt) (ha : S1SSC W E pe ne m0 R0 st rest a) (hd : S1SSC W E pe ne m0 R0 st rest d) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sifz r a d) rest)) =>
+      s1ss_front W E hw pe ne m0 R0 st (sifz r a d) rest hi hpE hnE hlo two
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) two) (fun (x : Eq Nat (smem st (sregs st one)) two) (u : fmAt (smem st) (succ (sregs st one)) (cons r (kaApp (kaApp (fsSer a) (fsSer d)) (s1SerL rest)))) => x))
+        (fun (c : S1SC6 W st) => s1ss_t2 W E hw st (s1ssA5 W st c) (s1ssB2 W st c) (s1ssC1 W st c)))
+    (fun (r : Nat) (a : Stmt) (ha : S1SSC W E pe ne m0 R0 st rest a) (hi : S1SIT pe ne m0 R0 st (consL Stmt (swhile r a) rest)) =>
+      s1ss_front W E hw pe ne m0 R0 st (swhile r a) rest hi hpE hnE hlo three
+        (s1_si_at hi (Eq Nat (smem st (sregs st one)) three) (fun (x : Eq Nat (smem st (sregs st one)) three) (u : fmAt (smem st) (succ (sregs st one)) (cons r (kaApp (fsSer a) (s1SerL rest)))) => x))
+        (fun (c : S1SC6 W st) => s1ss_t3 W E hw st (s1ssA5 W st c) (s1ssB2 W st c)))
+    (fun (D : IList) (hi : S1SIT pe ne m0 R0 st (consL Stmt (sasm D) rest)) =>
+      s1_si_at hi (fslOKg W E s1ScanBody st)
+        (fun (x : Eq Nat (smem st (sregs st one)) four) (u : fmAt (smem st) (succ (sregs st one)) (cons (ilen D) (kaApp (kaAsm D) (s1SerL rest)))) =>
+          u (fslOKg W E s1ScanBody st)
+            (fun (hL : Eq Nat (smem st (succ (sregs st one))) (ilen D)) (w : fmAt (smem st) (succ (succ (sregs st one))) (kaApp (kaAsm D) (s1SerL rest))) =>
+              s1ss_front W E hw pe ne m0 R0 st (sasm D) rest hi hpE hnE hlo four x
+                (fun (c : S1SC6 W st) => s1ss_t4 W E hw st hlo (s1ssA5 W st c) (s1ss_ha E pe ne m0 R0 st D rest hi hpE hL) (s1ss_hb E pe ne m0 R0 st D rest hi hnE hL)))))
+# scanBody_ok (Lean), for any bounds E + 5 < W.
+theorem s1ss_body (W E : Nat) (hw : Lt (add E five) W) (pe ne : Nat) (m0 R0 : Heap) (st : MSt) (hpE : Le pe E) (hnE : Le ne E)
+    (hlo : Le fslLo (sregs st one)) (nz : Not (Eq Nat (sregs st three) zero)) : forall (ts : List Stmt), S1SIT pe ne m0 R0 st ts -> fslOKg W E s1ScanBody st :=
+  lind Stmt (fun (ts : List Stmt) => S1SIT pe ne m0 R0 st ts -> fslOKg W E s1ScanBody st)
+    (fun (hi : S1SIT pe ne m0 R0 st (nilL Stmt)) => hi (fslOKg W E s1ScanBody st)
+      (fun (ha : Truth) (hC : Eq Nat (sregs st three) zero) (hp : Eq Nat (sregs st one) pe) (hn : Eq Nat (sregs st two) ne) (hm : Eq Heap (smem st) m0)
+        (hR : forall (r : Nat), Lt six r -> Eq Nat (sregs st r) (R0 r)) => nz hC (fslOKg W E s1ScanBody st)))
+    (fun (s : Stmt) (rest : List Stmt) (ih : S1SIT pe ne m0 R0 st rest -> fslOKg W E s1ScanBody st) =>
+      s1ss_cases W E hw pe ne m0 R0 st rest hpE hnE hlo s)
+
+# ---- scan_loop: an existential FslRun loop rule with a postcondition.
+def S1SSQ : Nat -> Stmt -> MSt -> (MSt -> Prop) -> Prop := fun (r : Nat) (a : Stmt) (s : MSt) (Q : MSt -> Prop) =>
+  Ex MSt (fun (t : MSt) => And (FslRun (swhile r a) s t) (Q t))
+def S1SSLB : Nat -> Stmt -> (Nat -> MSt -> Prop) -> (MSt -> Prop) -> Nat -> Prop := fun (r : Nat) (a : Stmt) (I : Nat -> MSt -> Prop) (Q : MSt -> Prop) (k : Nat) =>
+  forall (n : Nat), Lt n k -> forall (s : MSt), I n s -> S1SSQ r a s Q
+theorem s1ss_loop {r : Nat} {a : Stmt} (I : Nat -> MSt -> Prop) (Q : MSt -> Prop)
+    (hexit : forall (n : Nat) (s : MSt), I n s -> Eq Nat (sregs s r) zero -> Q s)
+    (hstep : forall (n : Nat) (s : MSt), I n s -> Not (Eq Nat (sregs s r) zero) ->
+      Ex MSt (fun (u : MSt) => Ex Nat (fun (m : Nat) => And (FslRun a s u) (And (Lt m n) (I m u))))) :
+    forall (n : Nat) (s : MSt), I n s -> S1SSQ r a s Q :=
+  fun (n : Nat) => natInd (S1SSLB r a I Q)
+    (fun (n0 : Nat) (lt : Lt n0 zero) (s : MSt) (hi : I n0 s) => holds_no lt (S1SSQ r a s Q))
+    (fun (k : Nat) (ih : S1SSLB r a I Q k) (n0 : Nat) (lt : Lt n0 (succ k)) (s : MSt) (hi : I n0 s) =>
+      zero_or_nz (sregs s r) (S1SSQ r a s Q)
+        (fun (hz : Eq Nat (sregs s r) zero) =>
+          @ex_intro MSt (fun (t : MSt) => And (FslRun (swhile r a) s t) (Q t)) s (s1ssI (@fsl_w_z r a s hz) (hexit n0 s hi hz)))
+        (fun (hz : Not (Eq Nat (sregs s r) zero)) =>
+          hstep n0 s hi hz (S1SSQ r a s Q)
+            (fun (u : MSt) (e1 : Ex Nat (fun (m : Nat) => And (FslRun a s u) (And (Lt m n0) (I m u)))) =>
+              e1 (S1SSQ r a s Q)
+                (fun (m : Nat) (p : And (FslRun a s u) (And (Lt m n0) (I m u))) =>
+                  p (S1SSQ r a s Q)
+                    (fun (body : FslRun a s u) (q : And (Lt m n0) (I m u)) =>
+                      q (S1SSQ r a s Q)
+                        (fun (mlt : Lt m n0) (hu : I m u) =>
+                          ih m (le_trans (succ m) n0 k mlt lt) u hu (S1SSQ r a s Q)
+                            (fun (t : MSt) (ht : And (FslRun (swhile r a) u t) (Q t)) =>
+                              ht (S1SSQ r a s Q) (fun (run : FslRun (swhile r a) u t) (qt : Q t) =>
+                                @ex_intro MSt (fun (t2 : MSt) => And (FslRun (swhile r a) s t2) (Q t2)) t
+                                  (s1ssI (@fsl_w_nz r a s u t hz body run) qt)))))))))
+    (succ n) n (le_refl n)
+
+theorem s1ss_pred_le : forall (n : Nat), Le (pred n) n :=
+  natInd (fun (n : Nat) => Le (pred n) n) (le_refl zero) (fun (k : Nat) (ih : Le (pred k) k) => le_succ k)
+theorem s1ss_pred_lt : forall (n : Nat), Not (Eq Nat n zero) -> Lt (pred n) n :=
+  natInd (fun (n : Nat) => Not (Eq Nat n zero) -> Lt (pred n) n) (fun (h : Not (Eq Nat zero zero)) => h (eq_refl zero) (Lt zero zero))
+    (fun (k : Nat) (ih : Not (Eq Nat k zero) -> Lt (pred k) k) (h : Not (Eq Nat (succ k) zero)) => le_refl (succ k))
+
+def S1SSJ : Nat -> Nat -> Heap -> Heap -> Nat -> MSt -> Prop := fun (pe ne : Nat) (m0 R0 : Heap) (n : Nat) (s : MSt) =>
+  And (Le (add fslLo n) pe) (S1LI pe ne m0 R0 n s)
+theorem s1ss_ok (pe ne : Nat) (m0 R0 : Heap) (n : Nat) (s : MSt) (hpE : Le pe fslEnd) (hnE : Le ne fslEnd)
+    (hb : Le (add fslLo n) pe) (hi : S1LI pe ne m0 R0 n s) (nz : Not (Eq Nat (sregs s three) zero)) : fslOK s1ScanBody s :=
+  hi (fslOK s1ScanBody s) (fun (ts : List Stmt) (p : And (Le (fsLen (s1SerL ts)) n) (S1SIT pe ne m0 R0 s ts)) =>
+    p (fslOK s1ScanBody s) (fun (hle : Le (fsLen (s1SerL ts)) n) (hsi : S1SIT pe ne m0 R0 s ts) =>
+      s1ss_body fslW fslEnd s1ss_bounds pe ne m0 R0 s hpE hnE
+        (add_le_cancel_r fslLo (sregs s one) (fsLen (s1SerL ts))
+          (le_trans (add fslLo (fsLen (s1SerL ts))) (add fslLo n) (add (sregs s one) (fsLen (s1SerL ts))) (add_le_add_l (fsLen (s1SerL ts)) n fslLo hle)
+            (le_trans (add fslLo n) pe (add (sregs s one) (fsLen (s1SerL ts))) hb
+              (le_of_eq pe (add (sregs s one) (fsLen (s1SerL ts))) (@eq_symm Nat (add (sregs s one) (fsLen (s1SerL ts))) pe (s1ss_hp hsi))))))
+        nz ts hsi))
+def S1SSStep : Nat -> MSt -> (Nat -> MSt -> Prop) -> Prop := fun (n : Nat) (s : MSt) (I : Nat -> MSt -> Prop) =>
+  Ex MSt (fun (u : MSt) => Ex Nat (fun (m : Nat) => And (FslRun s1ScanBody s u) (And (Lt m n) (I m u))))
+theorem s1ss_step (pe ne : Nat) (m0 R0 : Heap) (hpE : Le pe fslEnd) (hnE : Le ne fslEnd) (n : Nat) (s : MSt)
+    (hj : S1SSJ pe ne m0 R0 n s) (nz : Not (Eq Nat (sregs s three) zero)) : S1SSStep n s (S1SSJ pe ne m0 R0) :=
+  hj (S1SSStep n s (S1SSJ pe ne m0 R0)) (fun (hb : Le (add fslLo n) pe) (hi : S1LI pe ne m0 R0 n s) =>
+    s1_loop_step pe ne m0 R0 n s hi nz (S1SSStep n s (S1SSJ pe ne m0 R0))
+      (fun (u : MSt) (e : Ex Cost (fun (c : Cost) => And (Eval s1ScanBody s u c) (S1LI pe ne m0 R0 (pred n) u))) =>
+        e (S1SSStep n s (S1SSJ pe ne m0 R0)) (fun (c : Cost) (q : And (Eval s1ScanBody s u c) (S1LI pe ne m0 R0 (pred n) u)) =>
+          q (S1SSStep n s (S1SSJ pe ne m0 R0)) (fun (ev : Eval s1ScanBody s u c) (hu : S1LI pe ne m0 R0 (pred n) u) =>
+            fm_lf s1ScanBody s1Yes s (S1SSStep n s (S1SSJ pe ne m0 R0)) (fun (c2 : Cost) (ev2 : Eval s1ScanBody s (fmRun s1ScanBody s) c2) =>
+              @ex_intro MSt (fun (u2 : MSt) => Ex Nat (fun (m : Nat) => And (FslRun s1ScanBody s u2) (And (Lt m n) (S1SSJ pe ne m0 R0 m u2)))) (fmRun s1ScanBody s)
+                (@ex_intro Nat (fun (m : Nat) => And (FslRun s1ScanBody s (fmRun s1ScanBody s)) (And (Lt m n) (S1SSJ pe ne m0 R0 m (fmRun s1ScanBody s)))) (pred n)
+                  (@s1ssI (FslRun s1ScanBody s (fmRun s1ScanBody s)) (And (Lt (pred n) n) (S1SSJ pe ne m0 R0 (pred n) (fmRun s1ScanBody s))) (fsl_run_lf s1ScanBody s1Yes s (s1ss_ok pe ne m0 R0 n s hpE hnE hb hi nz))
+                    (s1ssI (s1ss_pred_lt n (s1_loop_pos pe ne m0 R0 n s hi nz))
+                      (s1ssI (le_trans (add fslLo (pred n)) (add fslLo n) pe (add_le_add_l (pred n) n fslLo (s1ss_pred_le n)) hb)
+                        (@eq_subst MSt u (fmRun s1ScanBody s) (fun (z : MSt) => S1LI pe ne m0 R0 (pred n) z)
+                          (@s1ssP1 (Eq MSt u (fmRun s1ScanBody s)) (Eq Cost c c2) (@eval_det s1ScanBody s u (fmRun s1ScanBody s) c c2 ev ev2)) hu))))))))))
+
+# scan_safe (Lean, same statement under FslRun).
+def S1SSPost : MSt -> Stmt -> MSt -> Prop := fun (st : MSt) (p : Stmt) (t : MSt) =>
+  And (Eq Nat (sregs t one) (add (sregs st one) (fsLen (fsSer p)))) (And (Eq Nat (sregs t two) (ilen (compile p)))
+    (And (Eq Heap (smem t) (smem st)) (forall (r : Nat), Lt six r -> Eq Nat (sregs t r) (sregs st r))))
+theorem s1_scan_safe (p : Stmt) (st : MSt) (input : fmAt (smem st) (sregs st one) (fsSer p))
+    (room : Le (add (sregs st one) (fsLen (fsSer p))) fslEnd) (size : Le (ilen (compile p)) fslEnd) (base : Le fslLo (sregs st one)) :
+    Ex MSt (fun (t : MSt) => And (FslRun s1Scan st t) (S1SSPost st p t)) :=
+  @s1ss_loop three s1ScanBody (S1SSJ (add (sregs st one) (fsLen (fsSer p))) (ilen (compile p)) (smem st) (sregs st)) (S1SSPost st p)
+    (fun (n : Nat) (s : MSt) (hj : S1SSJ (add (sregs st one) (fsLen (fsSer p))) (ilen (compile p)) (smem st) (sregs st) n s) (z : Eq Nat (sregs s three) zero) =>
+      s1_loop_exit p st (S1SSPost st p)
+        (fun (st2 : MSt) (e1 : Eq Nat (sregs st2 one) (add (sregs st one) (fsLen (fsSer p)))) (e2 : Eq Nat (sregs st2 two) (ilen (compile p)))
+          (em : Eq Heap (smem st2) (smem st)) (ef : forall (r : Nat), Lt six r -> Eq Nat (sregs st2 r) (sregs st r)) => s1ssI e1 (s1ssI e2 (s1ssI em ef)))
+        n s (@s1ssP2 (Le (add fslLo n) (add (sregs st one) (fsLen (fsSer p)))) (S1LI (add (sregs st one) (fsLen (fsSer p))) (ilen (compile p)) (smem st) (sregs st) n s) hj) z)
+    (s1ss_step (add (sregs st one) (fsLen (fsSer p))) (ilen (compile p)) (smem st) (sregs st) room size)
+    (fsLen (s1SerL (consL Stmt p (nilL Stmt)))) (s1St2 st)
+    (s1ssI
+      (@eq_subst Nat (add (fsLen (fsSer p)) zero) (fsLen (s1SerL (consL Stmt p (nilL Stmt))))
+        (fun (z : Nat) => Le (add fslLo z) (add (sregs st one) (fsLen (fsSer p))))
+        (@eq_symm Nat (fsLen (kaApp (fsSer p) nil)) (add (fsLen (fsSer p)) zero) (fm_len_app (fsSer p) nil))
+        (add_le_add_r fslLo (sregs st one) base (fsLen (fsSer p))))
+      (@ex_intro (List Stmt) (fun (l : List Stmt) => And (Le (fsLen (s1SerL l)) (fsLen (s1SerL (consL Stmt p (nilL Stmt))))) (S1SIT (add (sregs st one) (fsLen (fsSer p))) (ilen (compile p)) (smem st) (sregs st) (s1St2 st) l))
+        (consL Stmt p (nilL Stmt))
+        (s1ssI (le_refl (fsLen (s1SerL (consL Stmt p (nilL Stmt)))))
+          (@s1_si_mk (add (sregs st one) (fsLen (fsSer p))) (ilen (compile p)) (smem st) (sregs st) (s1St2 st) (consL Stmt p (nilL Stmt))
+            (fm_at_app (fsSer p) (smem st) (sregs st one) nil input truth)
+            (eq_refl one)
+            (@eq_congr Nat Nat (fsLen (kaApp (fsSer p) nil)) (fsLen (fsSer p)) (add (sregs st one)) (fm_len_app (fsSer p) nil))
+            (zero_add (ilen (compile p)))
+            (eq_refl (smem st))
+            (s1_gt6 (fun (r : Nat) => Eq Nat (sregs (s1St2 st) r) (sregs st r)) (fun (j : Nat) => eq_refl (sregs st (add j seven))))))))
+    (Ex MSt (fun (t : MSt) => And (FslRun s1Scan st t) (S1SSPost st p t)))
+    (fun (t : MSt) (ht : And (FslRun (swhile three s1ScanBody) (s1St2 st) t) (S1SSPost st p t)) =>
+      ht (Ex MSt (fun (t2 : MSt) => And (FslRun s1Scan st t2) (S1SSPost st p t2)))
+        (fun (run : FslRun (swhile three s1ScanBody) (s1St2 st) t) (post : S1SSPost st p t) =>
+          @ex_intro MSt (fun (t2 : MSt) => And (FslRun s1Scan st t2) (S1SSPost st p t2)) t
+            (s1ssI (@fsl_seq (s1li three one) (sseq (s1li two zero) (swhile three s1ScanBody)) st (s1St1 st) t (fsl_basic (li three one) st truth)
+              (@fsl_seq (s1li two zero) (swhile three s1ScanBody) (s1St1 st) (s1St2 st) t (fsl_basic (li two zero) (s1St1 st) truth) run)) post)))
+
+# Instance s1_ex_scan_safe: s1ExS loaded at Lean's 0x1200 base.
+def s1ssExSt : MSt := mst (upd (fun (r : Nat) => zero) one fslLo) (fun (x : Nat) => s1ExLoad (fsSer s1ExS) (natSub x fslLo))
+theorem s1ss_ex_small (x : Nat) (h : Le x (pow2 (succ fsN16))) : Le x fslEnd :=
+  @eq_subst Nat s1MemEnd fslEnd (fun (z : Nat) => Le x z) (@eq_symm Nat fslEnd s1MemEnd s1ss_end)
+    (le_trans x (pow2 (succ fsN16)) s1MemEnd h (s1_pow2_mono (succ fsN16) (add w16 w8) decide))
+theorem s1_ex_scan_safe : Ex MSt (fun (t : MSt) => And (FslRun s1Scan s1ssExSt t) (S1SSPost s1ssExSt s1ExS t)) :=
+  s1_scan_safe s1ExS s1ssExSt (fm_atb (smem s1ssExSt) (fsSer s1ExS) fslLo decide)
+    (s1ss_ex_small (add fslLo (fsLen (fsSer s1ExS))) decide) (s1ss_ex_small (ilen (compile s1ExS)) decide) (le_refl fslLo)
