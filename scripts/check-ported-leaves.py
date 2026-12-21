@@ -1633,6 +1633,52 @@ GATES = [
      '(eq_refl (rxwok (cons (riEncode recall) nil))) (eq_refl (cons (riEncode recall) nil))', '(eq_refl (rxwok (cons (riEncode recall) nil))) (eq_refl (cons (riEncode recall) (cons zero nil)))', 'rt_ex'),
     ('NativeBasicSafe', ['nb_sel', 'nb_brun_fm', 'run_ok', 'nb_end_lt', 'nb_sq', 'nb_ldk', 'nb_addk', 'nb_ldS', 'nb_addS', 'nb_read_ok', 'read_safe', 'nb_srun_fm', 'nb_r8', 'nb_addOK', 'nb_lt_add', 'double_ok', 'double_safe', 'nb_le_mulp', 'nb_f2', 'nb_e2', 'nb_f3', 'nb_f7', 'nb_f8', 'field_ok', 'nb_fld_lt', 'nb_fo_tail', 'fields_ok', 'nb_word_ok', 'nb_wd2', 'nb_tail_ok', 'emitChunk_ok', 'emitChunk_straight', 'emitChunk_safe', 'nb_co_room', 'nb_co_base', 'nb_co_tail', 'nb_co_head', 'emitChunks_ok', 'nb_ex_read', 'nb_ex_field'], # Mutant at nb_ex_field.
      'field_ok three one five nbExZ (eq_refl no)', 'field_ok eight one five nbExZ (eq_refl no)', 'nb_ex_field'),
+    ('PrimeArith', ['tw_succ', 'par_tw', 'half_tw', 'half_tw1', 'par_tw1', 'pb_par', 'pb_half', 'cons_bit', 'cons_rest', 'pnz_val', 'pcv', 'val_pcan', 'zero_pcan', 'pcan_eta', 'pcan_cons', 'inj_step', 'pcan_inj', 'below_none', 'below_tw', 'below_add', 'below_up', 'below_le', 'lowK_small', 'wrap1', 'lowK_wrap', 'val_pow2N', 'padd_val', 'psub_val', 'a_bound', 'b16', 'b8', 'store2', 'b32', 'a_bound6', 'store32', 'store8'], # Mutant at store8.
+     ' N (pcan (psub (padd a (n0 (n0 (n0 (n1 nz)))) u64) ', ' N (pcan (psub (padd a (n1 (n0 (n0 (n1 nz)))) u64) ', 'store8'),
+    ('PrimeClear', ['clr_pass', 'cpass_eq', 'zg_pass', 'clr_walk', 'andB_in', 'cw_cat'], # Mutant at zg_pass.
+     'it (offB (pcan (padd a (n0 (n0 (n0 (n1 nz)))) u64))', 'it (offB (pcan (padd a (n1 (n0 (n0 (n1 nz)))) u64))', 'zg_pass'),
+    ('PrimeClearEnd', ['o2_fin', 'cpass_fin', 'clr_all'], # Mutant at cpass_fin.
+     'ff0 cx dx di z)) (prMk (n1 (n1 (n0 (n1 (n1 (n0 (n0 ', 'ff0 cx dx di z)) (prMk (n0 (n1 (n0 (n1 (n1 (n0 (n0 ', 'cpass_fin'),
+    ('PrimeLink', ['lnk_pass', 'lnk_post', 'lchain', 'off32', 'lpost_eq', 'lg_pass', 'lnk_walk', 'lw_15', 'la_15', 'ld_15', 'la_14', 'lc_15', 'lnk_15', 'lnk_all'], # Mutant at lnk_15.
+     'eq_subst N (lkA kL nz) (n1 (n1 (n1 (n1 nz)))) (fun ', 'eq_subst N (lkA kL nz) (n0 (n1 (n1 (n1 nz)))) (fun ', 'lnk_15'),
+    ('PrimeRun', ['push_off', 'eag', 'pr_entry', 'entry_eq', 'pr_cursor', 'cursor_eq', 'pr_greet', 'greet_eq', 'pr_stop', 'pjoin', 'pjoin_eq', 'nD_val', 'nF_val', 'prime_runs'], # Mutant at pr_stop.
+     'prun (succ zero) (prMk (n0 (n1 (n0 (n0 (n0 (n1 (n1 ', 'prun (succ zero) (prMk (n1 (n1 (n0 (n0 (n0 (n1 (n1 ', 'pr_stop'),
+    ('PrimeRead', ['ne_self', 'miss', 'miss_up', 'skip', 'hit', 'shift', 'v_nx', 'v_p8', 'pm2_skip', 'zg_len', 'clr_below', 'ar', 'clr_above', 'lkm_skip', 'lnk_read', 'tw_below', 'lb3', 'lt_trans', 'lo21', 'v_4k', 'p_end', 'v_end', 'sent', 'miss_lo', 'p_lo', 'v_lo', 'sent_5ffff8', 'sent_601000', 'sent_11b010', 'sent_11b020'], # Mutant at p_lo.
+     'orem p_lo : Eq N (padd (n0 (n0 (n0 (n1 (n1 (n1 (n1 ', 'orem p_lo : Eq N (padd (n1 (n0 (n0 (n1 (n1 (n1 (n1 ', 'p_lo'),
+    ('PrimeGPa', ['neq_off', 'keepv', 'pm2_keep', 'pm2_h0', 'pm2_h8', 'ch_0', 'cj_0', 'cj_1', 'cj_ss', 'clr_hit', 'v_oI', 'v_gpo', 'v_gp', 'v_at', 'e_ff0', 'r_ff0', 'v_ff0', 'gp_lo', 'gp_510', 'gp_511', 'gp_clear', 'lkm_bit', 'v_lnD', 'lnk_off'], # Mutant at lkm_bit.
+     't N (neq b (pcan (psub (padd d (n0 (n0 (n0 (n0 (n0 (n1 nz)))))) u64', 't N (neq b (pcan (psub (padd d (n1 (n0 (n0 (n0 (n0 (n1 nz)))))) u64', 'lkm_bit'),
+    ('PrimeGPb', ['lk_flat', 'e_d0', 'e_d15', 'e_kc'], # Mutant at e_kc.
+     ' N (pcan (nadd q600000 (n0 (n0 (n0 (n0 (n0 (n1 (n1 ', ' N (pcan (nadd q600000 (n1 (n0 (n0 (n0 (n0 (n1 (n1 ', 'e_kc'),
+    ('PrimeGPd', ['vg_eq'], # Mutant at vg_eq.
+     'q_congr N N (lkF kL nz (n0 (n0 (n0 (n1 (n1 (n0 (n0 ', 'q_congr N N (lkF kL nz (n1 (n0 (n0 (n1 (n1 (n0 (n0 ', 'vg_eq'),
+    ('PrimeMut', ['pstep_bad', 'mag1003d5', 'pm1003d5_1003d5', 'prime_mut_1003d5'], # Mutant at pm1003d5_1003d5.
+     ') : Eq PrDec (pfetch m (n1 (n0 (n1 (n0 (n1 (n0 (n1 ', ') : Eq PrDec (pfetch m (n0 (n0 (n1 (n0 (n1 (n0 (n1 ', 'pm1003d5_1003d5'),
+    ('PrimeMutB', ['mag11e199', 'pm11e199_11e180', 'pm11e199_11e187', 'pm11e199_11e18b', 'pm11e199_11e193', 'pm11e199_11e199', 'prime_mut_11e199'], # Mutant at prime_mut_11e199.
+     ' : Eq PrOS (prun (succ (succ (succ (succ (succ zero))))) (prMk (n0 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 ', ' : Eq PrOS (prun (succ (succ (succ (succ (succ zero))))) (prMk (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 ', 'prime_mut_11e199'),
+    ('PrimeMutC', ['mag11e1d4', 'pm11e1d4_11e1c0', 'pm11e1d4_11e1c3', 'pm11e1d4_11e1c7', 'pm11e1d4_11e1c9', 'pm11e1d4_11e1cc', 'pm11e1d4_11e1d4', 'prime_mut_11e1d4'], # Mutant at prime_mut_11e1d4.
+     ' (z : Bit) (hA : Agree m) : Eq PrOS (prun (succ (succ (succ (succ (succ (succ zero)))))) (prMk (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))))))))))', ' (z : Bit) (hA : Agree m) : Eq PrOS (prun (succ (succ (succ (succ (succ (succ zero)))))) (prMk (n1 (n0 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n0 (n0 (n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n0 (n1 nz))))))))))))))', 'prime_mut_11e1d4'),
+    ('PrimeFetchA', ['pf_1003d5', 'pf_11e160', 'pf_11e165', 'pf_11e16a', 'pf_11e175'], # Mutant at pf_11e175.
+     ') : Eq PrDec (pfetch m (n1 (n0 (n1 (n0 (n1 (n1 (n1 ', ') : Eq PrDec (pfetch m (n0 (n0 (n1 (n0 (n1 (n1 (n1 ', 'pf_11e175'),
+    ('PrimeFetchB', ['pf_11e180', 'pf_11e187', 'pf_11e18b', 'pf_11e193', 'pf_11e199'], # Mutant at pf_11e199.
+     ') : Eq PrDec (pfetch m (n1 (n0 (n0 (n1 (n1 (n0 (n0 ', ') : Eq PrDec (pfetch m (n0 (n0 (n0 (n1 (n1 (n0 (n0 ', 'pf_11e199'),
+    ('PrimeFetchC', ['pf_11e19b', 'pf_11e1a7', 'pf_11e1ac', 'pf_11e1ae', 'pf_11e1b5'], # Mutant at pf_11e1b5.
+     ') : Eq PrDec (pfetch m (n1 (n0 (n1 (n0 (n1 (n1 (n0 ', ') : Eq PrDec (pfetch m (n0 (n0 (n1 (n0 (n1 (n1 (n0 ', 'pf_11e1b5'),
+    ('PrimeFetchD', ['pf_11e1c0', 'pf_11e1c3', 'pf_11e1c7', 'pf_11e1c9', 'pf_11e1cc'], # Mutant at pf_11e1cc.
+     ') : Eq PrDec (pfetch m (n0 (n0 (n1 (n1 (n0 (n0 (n1 ', ') : Eq PrDec (pfetch m (n1 (n0 (n1 (n1 (n0 (n0 (n1 ', 'pf_11e1cc'),
+    ('PrimeFetchE', ['pf_11e1d4', 'pf_11e1d8', 'pf_11e1db', 'pf_11e1dd'], # Mutant at pf_11e1dd.
+     ') : Eq PrDec (pfetch m (n1 (n0 (n1 (n1 (n1 (n0 (n1 ', ') : Eq PrDec (pfetch m (n0 (n0 (n1 (n1 (n1 (n0 (n1 ', 'pf_11e1dd'),
+    ('PrimeModel', ['prun_add'], # Mutant at prun_add.
+     '(k : Nat) : forall (n : Nat), PRunAdd k n', '(k : Nat) : forall (n : Nat), PRunAdd (succ k) n', 'prun_add'),
+    ('PrimeStep', ['pstep_ok', 'pstep_at', 'prun_step', 'andB_l', 'andB_r', 'notB_yes'], # Mutant at notB_yes.
+     '(h : Eq Bit (notB a) yes) : Eq Bit a no', '(h : Eq Bit (notB a) yes) : Eq Bit a yes', 'notB_yes'),
+    ('PrimeClearW', ['cw_0', 'ak_0', 'cw_1', 'ak_1', 'cw_2', 'ak_2', 'cw_3', 'ak_3', 'cw_4', 'ak_4', 'cw_5', 'ak_5', 'cw_6', 'ak_6', 'cw_7', 'ak_7', 'cwt_6', 'cwt_5', 'cwt_4', 'cwt_3', 'cwt_2', 'cwt_1', 'cwt_0', 'cw_all', 'ak_cat', 'akt_6', 'akt_5', 'akt_4', 'akt_3', 'akt_2', 'akt_1', 'akt_0', 'ak_all'], # Mutant at ak_all.
+     'theorem ak_all : Eq N (aK k255 q600000) q600ff0', 'theorem ak_all : Eq N (aK k255 q600000) q600000', 'ak_all'),
+    ('PrimeGPe', ['gp_table', 'no_holds', 'cb', 'r8_t8', 'v_gp8', 'gp_lt', 'gp_cleared'], # Mutant at gp_cleared.
+     'gp_clear m w (val x) hb)', 'gp_clear m w (val x) hx)', 'gp_cleared'),
+    ('PrimeGPc', ['read_top'], # Mutant at read_top.
+     '(add XQ (val o))) : Eq N (pread', '(add XQ (val o))) : Eq Nat (pread', 'read_top'),
+    ('PrimeGP', ['gp_final', 'sp_word'], # Mutant at sp_word.
+     'theorem sp_word (m : PrMem) : Eq N (pread', 'theorem sp_word (m : PrMem) : Eq Nat (pread', 'sp_word'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
