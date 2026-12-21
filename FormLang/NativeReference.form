@@ -1,0 +1,92 @@
+import NativeProof
+import Rv64ZeroDef
+import NativeRuntime
+
+# Port of FormLang/Stage2/NativeLoop.lean `lowered` and `reference`: the normal
+# RV64 lowerer (lowerProgram, i.e. Lean `lower` before the encode map) emits
+# exactly the runtime encoder's words followed by ECALL (0x73), for every
+# supported straight-line input. Lean's `lower C = .ok ws` is stated as a
+# Church-encoded existence of the lowered RV64 list P with
+# lowerProgram C = rlok P and riEncodeL P = ws.
+# OPEN: Lean `fetched` and `translator_fetched` (they need Rv64Run/Rv64Exec and
+# NativeLoop together, whose union closure exceeds the 1 MiB import cap).
+
+def nrfIl : List Basic -> IList := lrec Basic (fun (l : List Basic) => IList) inil (fun (b : Basic) (l : List Basic) (r : IList) => icons (ib b) r)
+def nrfTail : List Basic -> NList := fun (bs : List Basic) => kaApp (nativeWords bs) (cons (riEncode recall) nil)
+
+def nrfOut : RLR -> NList -> Prop := fun (r : RLR) (ws : NList) => forall (X : Prop),
+  (forall (P : R6L), Eq RLR r (rlok P) -> Eq NList (riEncodeL P) ws -> X) -> X
+theorem nrf_intro (r : RLR) (ws : NList) (P : R6L) (h1 : Eq RLR r (rlok P)) (h2 : Eq NList (riEncodeL P) ws) : nrfOut r ws :=
+  fun (X : Prop) (k : forall (Q : R6L), Eq RLR r (rlok Q) -> Eq NList (riEncodeL Q) ws -> X) => k P h1 h2
+
+theorem nrf_app (b : R6L) : forall (a : R6L), Eq NList (riEncodeL (r6app a b)) (kaApp (riEncodeL a) (riEncodeL b)) :=
+  r6lInd (fun (a : R6L) => Eq NList (riEncodeL (r6app a b)) (kaApp (riEncodeL a) (riEncodeL b))) (eq_refl (riEncodeL b))
+    (fun (i : RI) (t : R6L) (ih : Eq NList (riEncodeL (r6app t b)) (kaApp (riEncodeL t) (riEncodeL b))) =>
+      @eq_congr NList NList (riEncodeL (r6app t b)) (kaApp (riEncodeL t) (riEncodeL b)) (cons (riEncode i)) ih)
+
+theorem nrf_kassoc (c b : NList) : forall (a : NList), Eq NList (kaApp (kaApp a b) c) (kaApp a (kaApp b c)) :=
+  npListInd (fun (a : NList) => Eq NList (kaApp (kaApp a b) c) (kaApp a (kaApp b c))) (eq_refl (kaApp b c))
+    (fun (h : Nat) (t : NList) (ih : Eq NList (kaApp (kaApp t b) c) (kaApp t (kaApp b c))) =>
+      @eq_congr NList NList (kaApp (kaApp t b) c) (kaApp t (kaApp b c)) (cons h) ih)
+
+# One step: lowering b then the rest.
+theorem nrf_step (b : Basic) (bs : List Basic) (C : IList) (pc : Nat) (hb : npTC b)
+    (ih : nrfOut (lowerFrom C (succ pc) (nrfIl bs)) (nrfTail bs)) :
+    nrfOut (lowerFrom C pc (nrfIl (consL Basic b bs))) (nrfTail (consL Basic b bs)) :=
+  hb (nrfOut (lowerFrom C pc (nrfIl (consL Basic b bs))) (nrfTail (consL Basic b bs)))
+    (fun (xs : R6L) (e1 : Eq RLR (lowerB b) (rlok xs)) (w1 : Eq NList (riEncodeL xs) (npEnc b (ncChunks (ib b)))) =>
+      ih (nrfOut (lowerFrom C pc (nrfIl (consL Basic b bs))) (nrfTail (consL Basic b bs)))
+        (fun (ys : R6L) (e2 : Eq RLR (lowerFrom C (succ pc) (nrfIl bs)) (rlok ys)) (w2 : Eq NList (riEncodeL ys) (nrfTail bs)) =>
+          nrf_intro (lowerFrom C pc (nrfIl (consL Basic b bs))) (nrfTail (consL Basic b bs)) (r6app xs ys)
+            (@eq_subst RLR (rlok xs) (lowerB b) (fun (z : RLR) => Eq RLR (r6lbind z (fun (u : R6L) => r6lbind (lowerFrom C (succ pc) (nrfIl bs)) (fun (q : R6L) => rlok (r6app u q)))) (rlok (r6app xs ys)))
+              (@eq_symm RLR (lowerB b) (rlok xs) e1)
+              (@eq_subst RLR (rlok ys) (lowerFrom C (succ pc) (nrfIl bs)) (fun (z : RLR) => Eq RLR (r6lbind z (fun (q : R6L) => rlok (r6app xs q))) (rlok (r6app xs ys)))
+                (@eq_symm RLR (lowerFrom C (succ pc) (nrfIl bs)) (rlok ys) e2) (eq_refl (rlok (r6app xs ys)))))
+            (@eq_trans NList (riEncodeL (r6app xs ys)) (kaApp (riEncodeL xs) (riEncodeL ys)) (nrfTail (consL Basic b bs))
+              (nrf_app ys xs)
+              (@eq_trans NList (kaApp (riEncodeL xs) (riEncodeL ys)) (kaApp (npEnc b (ncChunks (ib b))) (nrfTail bs)) (nrfTail (consL Basic b bs))
+                (@eq_subst NList (riEncodeL xs) (npEnc b (ncChunks (ib b))) (fun (z : NList) => Eq NList (kaApp (riEncodeL xs) (riEncodeL ys)) (kaApp z (nrfTail bs))) w1
+                  (@eq_congr NList NList (riEncodeL ys) (nrfTail bs) (kaApp (riEncodeL xs)) w2))
+                (@eq_symm NList (kaApp (kaApp (npEnc b (ncChunks (ib b))) (nativeWords bs)) (cons (riEncode recall) nil)) (kaApp (npEnc b (ncChunks (ib b))) (nrfTail bs)) (nrf_kassoc (cons (riEncode recall) nil) (nativeWords bs) (npEnc b (ncChunks (ib b)))))))))
+
+# Lean `lowered`.
+theorem lowered (C : IList) : forall (bs : List Basic), AllSup bs -> forall (pc : Nat), nrfOut (lowerFrom C pc (nrfIl bs)) (nrfTail bs) :=
+  lind Basic (fun (bs : List Basic) => AllSup bs -> forall (pc : Nat), nrfOut (lowerFrom C pc (nrfIl bs)) (nrfTail bs))
+    (fun (h : AllSup (nilL Basic)) (pc : Nat) => nrf_intro (lowerFrom C pc inil) (nrfTail (nilL Basic)) (r61 recall) (eq_refl (rlok (r61 recall))) (eq_refl (cons (riEncode recall) nil)))
+    (fun (b : Basic) (t : List Basic) (ih : AllSup t -> forall (pc : Nat), nrfOut (lowerFrom C pc (nrfIl t)) (nrfTail t)) (h : And (ncSupported (ib b)) (AllSup t)) (pc : Nat) =>
+      nrf_step b t C pc (template_correct b (and_left h)) (ih (and_right h) (succ pc)))
+
+# No supported record uses the zero temporary register.
+theorem nrf_ne27 (rd : Nat) (h : Le rd r6n26) : Same (beq rd rzN27) no :=
+  bit_split (beq rd rzN27) (fun (c : Bit) => Same c no)
+    (fun (hy : Holds (beq rd rzN27)) =>
+      lt_irrefl r6n26 (Same yes no) (@eq_subst Nat rd rzN27 (fun (z : Nat) => Le z r6n26) (beq_sound rd rzN27 hy) h))
+    (fun (hn : Same (beq rd rzN27) no) (P : Bit -> Prop) (p : P no) => p)
+theorem nrf_nz (b : Basic) : ncSupported (ib b) -> Same (rzIsZ (ib b)) no :=
+  basicInd (fun (b : Basic) => ncSupported (ib b) -> Same (rzIsZ (ib b)) no)
+    (fun (d n : Nat) (h : And (ncLe26 d) (Lt n (succ nc2047))) =>
+      @eq_subst Bit no (beq d rzN27) (fun (z : Bit) => Same (andB z (isZero n)) no) (@eq_symm Bit (beq d rzN27) no (nrf_ne27 d (and_left h))) (fun (P : Bit -> Prop) (p : P no) => p))
+    (fun (d a c : Nat) (h : ncSupported (ib (iadd d a c))) (P : Bit -> Prop) (p : P no) => p)
+    (fun (d a c : Nat) (h : ncSupported (ib (isub d a c))) (P : Bit -> Prop) (p : P no) => p)
+    (fun (d a : Nat) (h : ncSupported (ib (ld d a))) (P : Bit -> Prop) (p : P no) => p)
+    (fun (d a : Nat) (h : ncSupported (ib (st d a))) (P : Bit -> Prop) (p : P no) => p)
+    (fun (h : ncSupported (ib fence)) (P : Bit -> Prop) (p : P no) => p)
+    (fun (w : SW) (d a : Nat) (h : ncSupported (ib (ldw w d a))) (P : Bit -> Prop) (p : P no) => p)
+    (fun (w : SW) (d a : Nat) (h : ncSupported (ib (stw w d a))) (P : Bit -> Prop) (p : P no) => p) b
+theorem nrf_nouse : forall (bs : List Basic), AllSup bs -> Same (usesZeroTemp (nrfIl bs)) no :=
+  lind Basic (fun (bs : List Basic) => AllSup bs -> Same (usesZeroTemp (nrfIl bs)) no)
+    (fun (h : AllSup (nilL Basic)) (P : Bit -> Prop) (p : P no) => p)
+    (fun (b : Basic) (t : List Basic) (ih : AllSup t -> Same (usesZeroTemp (nrfIl t)) no) (h : And (ncSupported (ib b)) (AllSup t)) =>
+      @eq_subst Bit no (rzIsZ (ib b)) (fun (z : Bit) => Same (orB z (usesZeroTemp (nrfIl t))) no) (@eq_symm Bit (rzIsZ (ib b)) no (nrf_nz b (and_left h)))
+        (ih (and_right h)))
+
+# Lean `reference`.
+theorem reference (bs : List Basic) (ok : AllSup bs) : nrfOut (lowerProgram (nrfIl bs)) (nrfTail bs) :=
+  @eq_subst Bit no (usesZeroTemp (nrfIl bs)) (fun (z : Bit) => nrfOut (pick RLR z (lowerZeroFrom no (nrfIl bs)) (lowerA (nrfIl bs))) (nrfTail bs))
+    (@eq_symm Bit (usesZeroTemp (nrfIl bs)) no (nrf_nouse bs ok)) (lowered (nrfIl bs) bs ok zero)
+
+# Instances.
+def nrfEx : List Basic := consL Basic (isub one two three) (consL Basic fence (nilL Basic))
+theorem nrf_ex : nrfOut (lowerProgram (nrfIl nrfEx)) (nrfTail nrfEx) :=
+  reference nrfEx (and_intro (and_intro decide (and_intro decide decide)) (and_intro truth truth))
+theorem nrf_ex_nil : nrfOut (lowerProgram (nrfIl (nilL Basic))) (nrfTail (nilL Basic)) := reference (nilL Basic) truth
