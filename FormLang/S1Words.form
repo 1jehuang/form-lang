@@ -1,0 +1,99 @@
+# Port of FormLang/Stage2/Resource.lean streamed_words, serialized_words and
+# fits_of_parse. WordsFit is Lean's membership form over the lexed tokens.
+# The token-transducer argument is generic in the bound W (any W above the
+# template constants <= 5) so the checker never evaluates 2^64; Lean's bound
+# is the instance W = s1Word = 2^64 (s1_small). Conclusions in list-recursive
+# and in Lean's membership form. No axioms.
+import S1Layout
+
+def s1WsB : Nat -> NList -> Prop := fun (W : Nat) => listRec (fun (l : NList) => Prop) Truth (fun (h : Nat) (t : NList) (r : Prop) => And (Lt h W) r)
+def s1Ws : NList -> Prop := s1WsB s1Word
+def s1NMem : Nat -> NList -> Prop := fun (w : Nat) => listRec (fun (l : NList) => Prop) Falsity (fun (h : Nat) (t : NList) (r : Prop) => Or (Eq Nat w h) r)
+def S1TFB : Nat -> fsTL -> Prop := fun (W : Nat) (ts : fsTL) => forall (n : Nat), Mem fsTok (fsTnum n) ts -> Lt n W
+def S1WF : NList -> Prop := fun (cs : NList) => S1TFB s1Word (fsLex cs)
+def S1Sm : Nat -> Prop := fun (W : Nat) => forall (c : Nat), Le c five -> Lt c W
+theorem s1_tru : Truth := fun (X : Prop) (x : X) => x
+
+theorem s1_small : S1Sm s1Word := fun (c : Nat) (h : Le c five) =>
+  le_trans (succ c) (pow2 three) s1Word (le_trans (succ c) six (pow2 three) h decide) (s1_pow2_mono three w64 decide)
+def S1WA : Nat -> NList -> Prop := fun (W : Nat) (a : NList) => forall (b : NList), s1WsB W a -> s1WsB W b -> s1WsB W (kaApp a b)
+theorem s1_ws_app (W : Nat) : forall (a : NList), S1WA W a :=
+  fsNInd (S1WA W) (fun (b : NList) (x : s1WsB W nil) (y : s1WsB W b) => y)
+    (fun (h : Nat) (t : NList) (ih : S1WA W t) (b : NList) (x : And (Lt h W) (s1WsB W t)) (y : s1WsB W b) =>
+      x (s1WsB W (kaApp (cons h t) b)) (fun (p : Lt h W) (q : s1WsB W t) => @and_intro (Lt h W) (s1WsB W (kaApp t b)) p (ih b q y)))
+theorem s1_ws_zeros (W : Nat) (hW : S1Sm W) : forall (z : Nat), s1WsB W (fsZeros z) :=
+  natInd (fun (z : Nat) => s1WsB W (fsZeros z)) s1_tru
+    (fun (z : Nat) (ih : s1WsB W (fsZeros z)) => @and_intro (Lt zero W) (s1WsB W (fsZeros z)) (hW zero (le_zero five)) ih)
+theorem s1_ws1 (W : Nat) (hW : S1Sm W) (a : Nat) (h : Le a five) : s1WsB W (cons a nil) := @and_intro (Lt a W) Truth (hW a h) s1_tru
+theorem s1_ws2 (W : Nat) (hW : S1Sm W) (a b : Nat) (ha : Le a five) (hb : Le b five) : s1WsB W (cons a (cons b nil)) :=
+  @and_intro (Lt a W) (s1WsB W (cons b nil)) (hW a ha) (s1_ws1 W hW b hb)
+theorem s1_ws_tmpl (W : Nat) (hW : S1Sm W) : forall (k : fsKw), s1WsB W (fsKwTmpl k) :=
+  fsKwInd (fun (k : fsKw) => s1WsB W (fsKwTmpl k)) (s1_ws1 W hW one decide) (s1_ws1 W hW two decide) (s1_ws1 W hW three decide) (s1_ws1 W hW four decide)
+    (s1_ws2 W hW zero zero decide decide) (s1_ws2 W hW zero one decide decide) (s1_ws2 W hW zero two decide decide) (s1_ws2 W hW zero three decide decide) (s1_ws2 W hW zero four decide decide)
+    (@and_intro (Lt zero W) (s1WsB W (cons five (cons zero (cons zero (cons zero nil))))) (hW zero decide)
+      (@and_intro (Lt five W) (s1WsB W (cons zero (cons zero (cons zero nil)))) (hW five decide)
+        (@and_intro (Lt zero W) (s1WsB W (cons zero (cons zero nil))) (hW zero decide) (s1_ws2 W hW zero zero decide decide))))
+
+def S1XW : Nat -> fsX -> Prop := fun (W : Nat) (x : fsX) => s1WsB W (fsXOut x)
+theorem s1_ws_pick (P : fsX -> Prop) (x y : fsX) (hx : P x) (hy : P y) : forall (b : Bit), P (pick fsX b x y) :=
+  bitInd (fun (b : Bit) => P (pick fsX b x y)) hx hy
+def S1HT : Nat -> fsTok -> Prop := fun (W : Nat) (u : fsTok) => forall (n : Nat), Eq fsTok (fsTnum n) u -> Lt n W
+
+# The transducer state is generalized as fsMkX K Z o (fsX has only a Type
+# eliminator), and the numeral pick is split by bitInd.
+def S1SW : Nat -> fsTL -> Prop := fun (W : Nat) (ts : fsTL) => forall (K Z : Nat) (o : NList), s1WsB W o -> S1TFB W ts -> S1XW W (fsTokRun ts (fsMkX K Z o))
+def S1SC : Nat -> fsTL -> fsTok -> Prop := fun (W : Nat) (ts : fsTL) (t : fsTok) => forall (K Z : Nat) (o : NList), s1WsB W o -> S1HT W t -> S1TFB W ts -> S1XW W (fsTokRun ts (fsTokStep (fsMkX K Z o) t))
+theorem s1_stream_cons (W : Nat) (hW : S1Sm W) (ts : fsTL) (ih : S1SW W ts) : forall (t : fsTok), S1SC W ts t :=
+  fsTokInd (S1SC W ts)
+    (fun (k : fsKw) (K Z : Nat) (o : NList) (ho : s1WsB W o) (h : S1HT W (fsTkw k)) (hs : S1TFB W ts) =>
+      ih (fsKwK k) (fsKwZ k) (kaApp o (fsKwTmpl k)) (s1_ws_app W o (fsKwTmpl k) ho (s1_ws_tmpl W hW k)) hs)
+    (fun (v : Nat) (K Z : Nat) (o : NList) (ho : s1WsB W o) (h : S1HT W (fsTnum v)) (hs : S1TFB W ts) =>
+      bitInd (fun (b : Bit) => S1XW W (fsTokRun ts (pick fsX b (fsMkX zero zero (kaApp o (cons v (fsZeros Z)))) (fsMkX (pred K) Z (kaApp o (cons v nil))))))
+        (ih zero zero (kaApp o (cons v (fsZeros Z))) (s1_ws_app W o (cons v (fsZeros Z)) ho (@and_intro (Lt v W) (s1WsB W (fsZeros Z)) (h v (eq_refl (fsTnum v))) (s1_ws_zeros W hW Z))) hs)
+        (ih (pred K) Z (kaApp o (cons v nil)) (s1_ws_app W o (cons v nil) ho (@and_intro (Lt v W) Truth (h v (eq_refl (fsTnum v))) s1_tru)) hs)
+        (isZero (pred K)))
+theorem s1_streamed_words (W : Nat) (hW : S1Sm W) : forall (ts : fsTL), S1SW W ts :=
+  lind fsTok (S1SW W) (fun (K Z : Nat) (o : NList) (ho : s1WsB W o) (h : S1TFB W fsTnil) => ho)
+    (fun (t : fsTok) (ts : fsTL) (ih : S1SW W ts) (K Z : Nat) (o : NList) (ho : s1WsB W o) (h : S1TFB W (fsTcons t ts)) =>
+      s1_stream_cons W hW ts ih t K Z o ho (fun (n : Nat) (e : Eq fsTok (fsTnum n) t) => h n (@or_inl (Eq fsTok (fsTnum n) t) (Mem fsTok (fsTnum n) ts) e))
+        (fun (n : Nat) (m : Mem fsTok (fsTnum n) ts) => h n (@or_inr (Eq fsTok (fsTnum n) t) (Mem fsTok (fsTnum n) ts) m)))
+
+theorem s1_ws_mem (W : Nat) : forall (l : NList), s1WsB W l -> forall (w : Nat), s1NMem w l -> Lt w W :=
+  fsNInd (fun (l : NList) => s1WsB W l -> forall (w : Nat), s1NMem w l -> Lt w W)
+    (fun (u : Truth) (w : Nat) (m : Falsity) => m (Lt w W))
+    (fun (h : Nat) (t : NList) (ih : s1WsB W t -> forall (w : Nat), s1NMem w t -> Lt w W) (x : And (Lt h W) (s1WsB W t)) (w : Nat) (m : Or (Eq Nat w h) (s1NMem w t)) =>
+      x (Lt w W) (fun (p : Lt h W) (q : s1WsB W t) =>
+        m (Lt w W) (fun (e : Eq Nat w h) => @eq_subst Nat h w (fun (z : Nat) => Lt z W) (@eq_symm Nat w h e) p) (fun (r : s1NMem w t) => ih q w r)))
+
+theorem s1_serialized_words_b (W : Nat) (hW : S1Sm W) (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hw : S1TFB W (fsLex cs)) : s1WsB W (fsSer s) :=
+  @eq_subst fsX (fsTokRun (fsLex cs) (fsX0 nil)) (fsX0 (fsSer s)) (S1XW W)
+    (@eq_trans fsX (fsTokRun (fsLex cs) (fsX0 nil)) (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))) (fsX0 (fsSer s))
+      (@eq_symm fsX (fsFin cs (pair fsON fsX (none Nat) (fsX0 nil))) (fsTokRun (fsLex cs) (fsX0 nil)) (fs_fin_lex cs (none Nat) (fsX0 nil)))
+      (fs_fin_lex_parse cs s hp))
+    (s1_streamed_words W hW (fsLex cs) zero zero nil s1_tru hw)
+theorem s1_serialized_words (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hw : S1WF cs) : s1Ws (fsSer s) :=
+  s1_serialized_words_b s1Word s1_small cs s hp hw
+# Lean's statement shape: forall w in ser s, w < 2^64.
+theorem s1_serialized_words_mem (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hw : S1WF cs) :
+    forall (w : Nat), s1NMem w (fsSer s) -> Lt w s1Word := s1_ws_mem s1Word (fsSer s) (s1_serialized_words cs s hp hw)
+
+# fits (Lean Bool conjunction, as a Prop): length, byte range, serialized words.
+def s1Byte : Nat -> Prop := fun (c : Nat) => And (Lt zero c) (Lt c (pow2 w8))
+def s1Bytes : NList -> Prop := listRec (fun (l : NList) => Prop) Truth (fun (h : Nat) (t : NList) (r : Prop) => And (s1Byte h) r)
+def S1Fits : NList -> Stmt -> Prop := fun (cs : NList) (s : Stmt) => And (Le (fsLen cs) s1MaxText) (And (s1Bytes cs) (s1Ws (fsSer s)))
+def S1BM : NList -> Prop := fun (l : NList) => (forall (c : Nat), s1NMem c l -> s1Byte c) -> s1Bytes l
+theorem s1_bytes_of_mem : forall (l : NList), S1BM l :=
+  fsNInd S1BM (fun (h : forall (c : Nat), s1NMem c nil -> s1Byte c) => s1_tru)
+    (fun (h : Nat) (t : NList) (ih : S1BM t) (b : forall (c : Nat), s1NMem c (cons h t) -> s1Byte c) =>
+      @and_intro (s1Byte h) (s1Bytes t) (b h (@or_inl (Eq Nat h h) (s1NMem h t) (eq_refl h)))
+        (ih (fun (c : Nat) (m : s1NMem c t) => b c (@or_inr (Eq Nat c h) (s1NMem c t) m))))
+theorem s1_fits_of_parse (cs : NList) (s : Stmt) (hp : Eq fsOS (fsParse cs) (some Stmt s)) (hw : S1WF cs) (hlen : Le (fsLen cs) s1MaxText)
+    (bytes : forall (c : Nat), s1NMem c cs -> s1Byte c) : S1Fits cs s :=
+  @and_intro (Le (fsLen cs) s1MaxText) (And (s1Bytes cs) (s1Ws (fsSer s))) hlen
+    (@and_intro (s1Bytes cs) (s1Ws (fsSer s)) (s1_bytes_of_mem cs bytes) (s1_serialized_words cs s hp hw))
+
+# Instances: a keyword template plus padding is in range at 2^64, and an
+# empty stream from a template state.
+theorem s1_ex_words : s1Ws (kaApp (fsKwTmpl fsKF) (fsZeros three)) := s1_ws_app s1Word (fsKwTmpl fsKF) (fsZeros three) (s1_ws_tmpl s1Word s1_small fsKF) (s1_ws_zeros s1Word s1_small three)
+theorem s1_ex_stream : S1XW s1Word (fsTokRun fsTnil (fsMkX zero zero (fsKwTmpl fsKA))) :=
+  s1_streamed_words s1Word s1_small fsTnil zero zero (fsKwTmpl fsKA) (s1_ws_tmpl s1Word s1_small fsKA) (fun (n : Nat) (m : Mem fsTok (fsTnum n) fsTnil) => m (Lt n s1Word))
