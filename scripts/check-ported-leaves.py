@@ -1063,6 +1063,26 @@ GATES = [
      # Mutant at s1_seq_case.
      '(hR eight s1Yes) (hR fmNine s1Yes)', '(hR fmNine s1Yes) (hR eight s1Yes)',
      's1_seq_case'),
+    ('S1While',
+     ['s1_m4_at', 's1_m4_out', 's1_tot3', 's1_valid_cj', 's1_wh_wt', 's1_wh_vi', 's1_fits', 's1_while_case', 's1_ex_br'],
+     # Mutant at s1_while_case.
+     '(s1_wh_wt (s1Sz s) (s1WtW W))', '(s1_wh_wt (s1WtW W) (s1Sz s))',
+     's1_while_case'),
+    ('TsoSpin',
+     ['idle_nh', 'window_nh', 'sp_bit_dec', 'sp_nat_dec', 'sp_pick_yes', 'sp_pick_no', 'sp_pick_eq', 'sp_pick_ne', 'sp_nsym', 'sp_one_nz', 'sp_cons_nil', 'sp_snoc_cons', 'sp_snoc_nil', 'sp_data_snoc', 'sp_rb_pick', 'sp_rb_aux', 'sp_forward', 'sp_rb_snoc', 'sp_read_snocX', 'sp_read_snocY', 'act_tstep', 'quiet_nh', 'quiet_nil', 'quiet_mk', 'busy_rd', 'busy_or', 'busy_mk', 'bor_held', 'bor_pend', 'sp_bor_data', 'sp_bor_nil', 'free_acquire', 'failed_cas_noop', 'bs_left', 'bs_right', 'sp_flush_busy', 'busy_step', 'sp_nth_set_eq', 'sp_nth_set_ne', 'maintain', 'step_inv', 'trace_inv', 'move_step', 'run_reach', 'run_join', 'sp_start_nil', 'init_inv', 'owner', 'owner_held', 'mutual_exclusion', 'publication', 'spinlock_plan', 'sp_one_owner', 'sp_rest_owner', 'sp_pending_nq', 'word_iff', 'pending_excludes', 'chkSplit', 'split_cas_two_winners', 'sound_stale', 'chkEarly', 'early_unlock_stale', 'sp_rel_act', 'sp_flush_act', 'release_pending', 'release_frees', 'wl1', 'wm1', 'wl2', 'wm2', 'wl3', 'wm3', 'wl4', 'wm4', 'wl5', 'wm5', 'wl6', 'wm6', 'wl7', 'wm7', 'wl8', 'wm8', 'wl9', 'wm9', 'wl10', 'wm10', 'wl11', 'wm11', 'window_observed'],
+     # Mutant at publication.
+     'theorem publication (s : St) (hs : Inv s) (i : Nat) (a : Eq Pc (spc s i) pheld) : EqNat (readB (cbuf (hw s) i) (mem (hw s)) Y) (sval s) :=', 'theorem publication (s : St) (hs : Inv s) (i : Nat) (a : Eq Pc (spc s i) pheld) : EqNat (readB (cbuf (hw s) i) (mem (hw s)) X) (sval s) :=',
+     'publication'),
+    ('TsoRetryTrace',
+     ['rt_edge_eq', 'rt_ready_mk', 'rt_dst_pc', 'rt_retire_move', 'rt_env_project', 'rt_retire_pc', 'projects', 'retry_safe', 'rt_fail', 'service_cadence', 'rcl1', 'rcm1', 'rcl2', 'rcm2', 'rcl3', 'rcm3', 'rcj1', 'rcj2', 'rc_ne', 'rc_env', 'rcl4', 'rcl5', 'rc_ready1', 'rc_ready2', 'retry_observed'],
+     # Mutant at service_cadence.
+     'And (Eq Bit x (beq (rtWrap (succ k)) zero))', 'And (Eq Bit x (beq (rtWrap k) zero))',
+     'service_cadence'),
+    ('S1Ifz',
+     ['s1_valid_c1', 's1_ifz_wt', 's1_tot4', 's1_ifz_bounds', 's1_ifz_tail', 's1_ifz_case', 's1_ex_ifzw'],
+     # Mutant at s1_ifz_case.
+     '(@eq_trans Nat (sregs st2 s1R15) (sregs st1 two) (ilen (compile s)) (hR2 s1R15 s1Yes) h2)', '(@eq_trans Nat (sregs st2 s1R15) (sregs st1 one) (ilen (compile s)) (hR2 s1R15 s1Yes) h2)',
+     's1_ifz_case'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
