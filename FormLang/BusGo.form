@@ -18,3 +18,42 @@ theorem bg_cpu (t : PLs) (s : ScS) (m : X86Mem) (u : ScS) (n : X86Mem) (Q : BusR
 theorem bg_io (t : PLs) (s : ScS) (m : X86Mem) (e : BEv) (n : X86Mem) (rs : RLs) (Q : BusR -> Prop) (h : Eq BusEv (bevent e m) (evMk n rs)) (k : Q (brPre rs (brun t s n))) : Q (brun (pqcons (pio e) t) s m) :=
   @eq_subst BusEv (evMk n rs) (bevent e m) (fun (x : BusEv) => Q (evRec (fun (y : BusEv) => BusR) (fun (n2 : X86Mem) (rs2 : RLs) => brPre rs2 (brun t s n2)) x))
     (@eq_symm BusEv (bevent e m) (evMk n rs) h) k
+
+# Concrete-free action facts: each holds for a symbolic state, so instances
+# never evaluate the other sact branches (which read RAM through rdi).
+theorem ba_mov (rd : ScReader) (q v : N) (len : Nat) (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) :
+    Eq ScOS (sact rd (omov q v) len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd pc (ofU len)) (rput r q v) zf df ie st pr p2none)) :=
+  eq_refl (ossome (scMk (nadd pc (ofU len)) (rput r q v) zf df ie st pr p2none))
+theorem ba_jmp (rd : ScReader) (d : N) (len : Nat) (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) :
+    Eq ScOS (sact rd (ojmp d) len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd (nadd pc (ofU len)) d) r zf df ie st pr p2none)) :=
+  eq_refl (ossome (scMk (nadd (nadd pc (ofU len)) d) r zf df ie st pr p2none))
+theorem ba_cli (rd : ScReader) (len : Nat) (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) :
+    Eq ScOS (sact rd ocli len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd pc (ofU len)) r zf df no st pr p2none)) :=
+  eq_refl (ossome (scMk (nadd pc (ofU len)) r zf df no st pr p2none))
+theorem ba_cld (rd : ScReader) (len : Nat) (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) :
+    Eq ScOS (sact rd ocld len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd pc (ofU len)) r zf no ie st pr p2none)) :=
+  eq_refl (ossome (scMk (nadd pc (ofU len)) r zf no ie st pr p2none))
+theorem ba_zero (rd : ScReader) (q : N) (len : Nat) (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) :
+    Eq ScOS (sact rd (ozero q) len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd pc (ofU len)) (rput r q nz) yes df ie st pr p2none)) :=
+  eq_refl (ossome (scMk (nadd pc (ofU len)) (rput r q nz) yes df ie st pr p2none))
+theorem ba_store (rd : ScReader) (a : N) (len : Nat) (pc : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) :
+    Eq ScOS (sact rd (ostore a) len (scMk pc r zf df ie st pr p2none)) (ossome (scMk (nadd pc (ofU len)) r zf df ie (bscons a st) pr p2none)) :=
+  eq_refl (ossome (scMk (nadd pc (ofU len)) r zf df ie (bscons a st) pr p2none))
+# One REP STOS iteration when RCX is nonzero and the guard holds.
+theorem bpick (A : Type) (c b : Bit) (h : Eq Bit c b) (x y : A) : Eq A (pick A c x y) (pick A b x y) :=
+  @eq_subst Bit b c (fun (z : Bit) => Eq A (pick A z x y) (pick A b x y)) (@eq_symm Bit c b h) (eq_refl (pick A b x y))
+theorem ba_stos (rd : ScReader) (len : Nat) (s : ScS) (h0 : Eq Bit (scOutSome (sOut s)) no) (h1 : Eq Bit (neq (sR s scR1) nz) no) (h2 : Eq Bit (repGuard s) yes) :
+    Eq ScOS (sact rd ostos len s) (ossome (stosNext len s)) :=
+  @eq_trans ScOS (sact rd ostos len s) (srep rd no len s) (ossome (stosNext len s))
+    (bpick ScOS (scOutSome (sOut s)) no h0 osnone (srep rd no len s))
+    (@eq_trans ScOS (srep rd no len s) (pick ScOS (repGuard s) (pick ScOS no (scasRes rd len s) (ossome (stosNext len s))) osnone) (ossome (stosNext len s))
+      (bpick ScOS (neq (sR s scR1) nz) no h1 (ossome (scAdv s len)) (pick ScOS (repGuard s) (pick ScOS no (scasRes rd len s) (ossome (stosNext len s))) osnone))
+      (bpick ScOS (repGuard s) yes h2 (pick ScOS no (scasRes rd len s) (ossome (stosNext len s))) osnone))
+theorem be_page (r v : N) (m : X86Mem) : Eq BusEv (bevent (bePage r v) m) (evMk (wrMem (walkBytes v three r yes yes no m)) rlnil) :=
+  eq_refl (evMk (wrMem (walkBytes v three r yes yes no m)) rlnil)
+theorem be_dma (q : DReq) (m : X86Mem) : Eq BusEv (bevent (beDma q) m) (evMk (dsMem (dstep q m)) (rlcons (dsReply (dstep q m)) rlnil)) :=
+  eq_refl (evMk (dsMem (dstep q m)) (rlcons (dsReply (dstep q m)) rlnil))
+# Replace the computed program counter by its normal form.
+theorem ba_re (a : ScOS) (pc pc2 : N) (r : ScRegs) (zf df ie : Bit) (st pr : Bytes) (h : Eq ScOS a (ossome (scMk pc r zf df ie st pr p2none))) (hp : Eq N pc pc2) :
+    Eq ScOS a (ossome (scMk pc2 r zf df ie st pr p2none)) :=
+  eq_subst (fun (p : N) => Eq ScOS a (ossome (scMk p r zf df ie st pr p2none))) hp h
