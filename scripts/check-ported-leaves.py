@@ -1388,6 +1388,41 @@ GATES = [
      # Mutant at kp_lower.
      '(room : Lt (succ (add p (kpLen xs))) (pow2 kc64)) : Le (succ (kpLen xs)) (length Nat (reads m))', '(room : Lt (succ (add p (kpLen xs))) (pow2 kc64)) : Le (succ (succ (kpLen xs))) (length Nat (reads m))',
      'kp_lower'),
+    ('KPrintLinked',
+     ['kl_app_nil', 'kl_rev_f', 'kl_rev_pkt', 'kl_rds_len', 'kl_post', 'kp_linked'],
+     # Mutant at kp_linked.
+     '(kp_file_run b ha m j (klStart bp ax cx di zf back saved ptr ch link))', '(kp_file_run b ha m (succ j) (klStart bp ax cx di zf back saved ptr ch link))',
+     'kp_linked'),
+    ('KernelAcceptBinEq',
+     ['kb_u', 'kb_le_lit_step', 'kb_le_lit', 'kb_lit_little', 'kb_off', 'kb_words_shift', 'kb_take', 'kb_all_app', 'kb_chunk', 'kb_chunks', 'kb_complete', 'kb_equiv', 'kb_ex_all', 'kb_ex_chunk'],
+     # Mutant at kb_le_lit_step.
+     '(fun (h : Nat) (t : NList) (r : Bit) => andB (leb (succ h) n256) r)', '(fun (h : Nat) (t : NList) (r : Bit) => andB (leb h n256) r)',
+     'kb_le_lit_step'),
+    ('KernelProbe',
+     ['kp_ceq', 'kp_all', 'kp_chk', 'kp_valid', 'kp_run', 'kp_det', 'kp_ex_ceq', 'kp_ex_case', 'kp_ex_reject'],
+     # Mutant at kp_all.
+     '(pick Nat (andB ok (notB (beq (scOpCode o) one))) kpN77 zero)', '(pick Nat (andB ok (notB (beq (scOpCode o) one))) kpN42 zero)',
+     'kp_all'),
+    ('S1ControlSafe',
+     ['s1ct_lo', 's1ct_le', 's1ct_push', 's1_push_ok', 's1ct_emit', 's1ct_hdr', 's1ct_br', 's1ct_while_split', 's1ct_wrest', 's1ct_ifz_split', 's1ct_irest', 's1ct_save', 's1ct_first', 's1ct_wlen', 's1ct_keep', 's1ct_r2', 's1ct_h8', 's1ct_h9', 's1_cwhile_safe', 's1ct_ats', 's1ct_ilen', 's1ct_r1', 's1ct_mem', 's1ct_h1', 's1ct_hm', 's1ct_v1', 's1ct_v8', 's1ct_v9', 's1ct_v15', 's1ct_vm', 's1ct_ifz2', 's1ct_room', 's1_cifz_safe', 's1_ex_push_ok', 's1_ex_cwhile_safe', 's1_ex_cifz_safe'],
+     # Mutant at s1_cwhile_safe.
+     '(s1ct_h8 x (fun (z : Nat) => Le fslLo z) spBase))\n              (s1ct_keep (fmRun s1Hdr x) t a post eight', '(s1ct_h8 x (fun (z : Nat) => Le fslLo z) dstBase))\n              (s1ct_keep (fmRun s1Hdr x) t a post eight',
+     's1_cwhile_safe'),
+    ('KPrintSites',
+     ['ks_opt_eq', 'ks_nz', 'ks_below', 'ks_end_lt', 'ks_room', 'ks_literal', 'kp_checked'],
+     # Mutant at ks_literal.
+     '(maps p hlo hi)', '(maps p hlo (le_succ p))',
+     'ks_literal'),
+    ('S1DispatchSafe',
+     ['s1ds_seq_split', 's1ds_p0', 's1ds_rest', 's1ds_p1', 's1ds_p8', 's1ds_p11', 's1ds_pm', 's1ds_room', 's1_cseq_safe', 's1ds_comp_split', 's1ds_nz', 's1ds_tu', 's1ds_tv', 's1ds_tw', 's1ds_ty', 's1ds_e0', 's1ds_e1', 's1ds_e2', 's1ds_e3', 's1ds_kU11', 's1ds_kU9', 's1ds_kU8', 's1ds_kUm', 's1ds_kV11', 's1ds_kV9', 's1ds_kV8', 's1ds_kVm', 's1ds_kW11', 's1ds_kW9', 's1ds_kW8', 's1ds_kWm', 's1ds_kY11', 's1ds_kY9', 's1ds_kY8', 's1ds_kYm', 's1ds_size', 's1ds_emit', 's1ds_ld', 's1ds_cb', 's1ds_cs', 's1ds_ci', 's1ds_cw', 's1ds_ca', 's1_ccomp_safe', 's1_ex_cseq_safe', 's1_ex_ccomp_safe'],
+     # Mutant at s1ds_ca.
+     '(s1ds_nz one (s1dsW x) (s1ds_tw x four tg))', '(s1ds_nz two (s1dsW x) (s1ds_tw x four tg))',
+     's1ds_ca'),
+    ('ScrubModel',
+     ['sc_pick_t', 'sact_halted', 'srun_add'],
+     # Mutant at sact_halted.
+     '  pick ScOS (scOutSome (sOut s)) osnone\n', '  pick ScOS (scOutSome (sOut s)) (ossome s)\n',
+     'sact_halted'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
