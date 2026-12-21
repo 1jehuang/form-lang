@@ -80,14 +80,24 @@ def pinned_bytes():
     return k['kb18000'], out
 
 
-def pinned_proof_checks():
-    """kp_accept checks in Form. Production runs this on every call."""
-    out = subprocess.run(['./form', '--check', 'FormLang/KPagesPinned.form'], cwd=ROOT,
+def proof_checks(module, theorem):
+    """THEOREM in MODULE checks in Form. Production runs this on every call."""
+    out = subprocess.run(['./form', '--check', f'FormLang/{module}.form'], cwd=ROOT,
                          capture_output=True, text=True)
-    return not out.returncode and 'checked kp_accept by term' in out.stdout
+    return not out.returncode and f'checked {theorem} by term' in out.stdout
+
+
+def pinned_proof_checks():
+    return proof_checks('KPagesPinned', 'kp_accept')
+
+
+def probes_proof_checks():
+    return proof_checks('KPagesProbes', 'kp_probes')
 
 
 PINNED_PROOF = pinned_proof_checks  # replaced only by the test entry check_noenv.py
+PROBES_PROOF = probes_proof_checks  # likewise
+PROBES = ROOT / 'FormLang' / 'KPagesProbes.form'
 
 
 def check_pinned(image):
@@ -152,6 +162,13 @@ def check_env(image):
         sys.exit('FAIL: invalid user shim, output stores or exit interrupt')
 
 
+def check_probes():
+    """The walk probes of the retired Check.lean hold: kp_probes (FormLang/KPagesProbes.form)
+    proves them for every image with KBootPagesExact.accept, which check_pinned established."""
+    if not PROBES_PROOF():
+        sys.exit('FAIL: walk probes')
+
+
 # kpOff t 4 0 for ta and tb: the input page that PairedService.predict reads (259 words).
 INPUTS = ((0x8000, 0x8818), (0x12000, 0x12818))
 
@@ -192,9 +209,12 @@ def main(skip_envelope=False):
     if not skip_envelope and hashlib.sha256(pinned).hexdigest() != ENVELOPES[len(image)]:
         sys.exit('FAIL: unrecognized ELF envelope')
     check_env(image)
+    check_probes()
     check_receipt(image)
     flag = ('--service-wire' if args.service_wire else '--wire' if args.wire else
             '--predict' if args.predict else None)
+    # Legacy cross-check, still required: Form pi_accept omits the nine generated
+    # PairedProcedures blocks and the 0x1640 dispatch function (OPEN in ArchPairedImage.form).
     legacy = subprocess.run([ROOT / '.lake/build/bin/formcheck'] + ([flag] if flag else []),
                             cwd=ROOT, input=image, capture_output=True)
     if flag is None or legacy.returncode:
@@ -202,8 +222,6 @@ def main(skip_envelope=False):
         sys.stderr.buffer.write(legacy.stderr)
         return legacy.returncode
     out = run_filter(FILTERS[flag], image)
-    # Legacy cross-check (PairedImage, Placement, Shim/Exit and ticks are now also checked in
-    # Form by check_env): formcheck must accept and agree byte for byte.
     if out is None or out != legacy.stdout:
         sys.exit(f'FAIL: Form {flag} filter disagrees with legacy checker')
     sys.stdout.buffer.write(out)

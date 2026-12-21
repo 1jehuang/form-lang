@@ -1,0 +1,196 @@
+import KBootPagesExact
+
+# Port of `probes` in scripts/kpages/Check.lean (non-vacuity walks), strengthened from a Bool
+# evaluated on one image to a theorem: for every image b with KBootPagesExact.accept b (which
+# KPagesPinned.kp_accept derives from KpPinned) and both tenants, with
+# data = (root t + 4)*4096 and va = 0x200000 + slot t*4096,
+#   Walk b (jobCR3 b t / 4096) fetch 0x200000 0x200000, read va data, write va data and
+#   write 0x204fff (data + 8191).
+# Large Nat facts go through N (dm_mod, dm_div, dm2) so only small values are decided. No axioms.
+
+def kb204fff : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n0 (n0 (n0 (n0 (n1 nz))))))))))))))))))))))
+def kb1fff : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz)))))))))))))
+def kbfff : N := (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 (n1 nz))))))))))))
+
+def Probes : KB -> Tenant -> Prop := fun (b : KB) (t : Tenant) =>
+  And (Walk b (natDiv (jobCR3 b t) kP) afetch (val kb200000) (val kb200000))
+  (And (Walk b (natDiv (jobCR3 b t) kP) aread (add (val kb200000) (mul (slot t) kP)) (mul (add (kroot t) four) kP))
+  (And (Walk b (natDiv (jobCR3 b t) kP) awrite (add (val kb200000) (mul (slot t) kP)) (mul (add (kroot t) four) kP))
+       (Walk b (natDiv (jobCR3 b t) kP) awrite (val kb204fff) (add (mul (add (kroot t) four) kP) (val kb1fff)))))
+
+def accessRec : forall (C : Access -> Type), C aread -> C awrite -> C afetch -> forall (a : Access), C a := %rec
+def pbIsF : Access -> Bit := accessRec (fun (a : Access) => Bit) no no yes
+theorem pb_rf (e : Eq Access aread afetch) (X : Prop) : X := kno X (eq_subst (fun (z : Access) => Holds (pbIsF z)) (eq_symm e) holds_yes)
+theorem pb_wf (e : Eq Access awrite afetch) (X : Prop) : X := kno X (eq_subst (fun (z : Access) => Holds (pbIsF z)) (eq_symm e) holds_yes)
+theorem pb_fw (e : Eq Access afetch awrite) (X : Prop) : X := kno X (eq_subst (fun (z : Access) => Holds (pbIsF z)) e holds_yes)
+
+def B0 : N -> Prop := fun (X : N) => Holds (beq (val (lowK one X)) one)
+def B1 : N -> Prop := fun (X : N) => Holds (beq (val (lowK one (shrK one X))) one)
+def B2 : N -> Prop := fun (X : N) => Holds (beq (val (lowK one (shrK two X))) one)
+def BF : N -> Prop := fun (X : N) => Holds (beq (val (shrK kn63 X)) zero)
+def DP : N -> Nat -> Prop := fun (X : N) (r : Nat) => Holds (beq (val (lowK kn40 (shrK kn12 X))) r)
+def DI : N -> Nat -> Nat -> Prop := fun (V : N) (s i : Nat) => Holds (beq (val (lowK kn9 (shrK s V))) i)
+def DM : N -> Nat -> Prop := fun (V : N) (o : Nat) => Holds (beq (val (lowK kn12 V)) o)
+
+theorem pb_perm (k : Access) (X : N) (h0 : B0 X) (h2 : B2 X) (hw : Eq Access k awrite -> B1 X) (hf : Eq Access k afetch -> BF X) : permit k (val X) :=
+  @and_intro (Eq Nat (natMod (val X) (pow2 one)) one) (And (Eq Nat (natMod (natDiv (val X) (pow2 two)) (pow2 one)) one)
+      (And (Eq Access k awrite -> Eq Nat (natMod (natDiv (val X) (pow2 one)) (pow2 one)) one) (Eq Access k afetch -> Eq Nat (natDiv (val X) (pow2 kn63)) zero)))
+    (@eq_trans Nat (natMod (val X) (pow2 one)) (val (lowK one X)) one (dm_mod one X) (beq_sound (val (lowK one X)) one h0))
+    (@and_intro (Eq Nat (natMod (natDiv (val X) (pow2 two)) (pow2 one)) one)
+        (And (Eq Access k awrite -> Eq Nat (natMod (natDiv (val X) (pow2 one)) (pow2 one)) one) (Eq Access k afetch -> Eq Nat (natDiv (val X) (pow2 kn63)) zero))
+      (@eq_trans Nat (natMod (natDiv (val X) (pow2 two)) (pow2 one)) (val (lowK one (shrK two X))) one (dm2 two one X) (beq_sound (val (lowK one (shrK two X))) one h2))
+      (@and_intro (Eq Access k awrite -> Eq Nat (natMod (natDiv (val X) (pow2 one)) (pow2 one)) one) (Eq Access k afetch -> Eq Nat (natDiv (val X) (pow2 kn63)) zero)
+        (fun (hk : Eq Access k awrite) => @eq_trans Nat (natMod (natDiv (val X) (pow2 one)) (pow2 one)) (val (lowK one (shrK one X))) one (dm2 one one X) (beq_sound (val (lowK one (shrK one X))) one (hw hk)))
+        (fun (hk : Eq Access k afetch) => @eq_trans Nat (natDiv (val X) (pow2 kn63)) (val (shrK kn63 X)) zero (dm_div kn63 X) (beq_sound (val (shrK kn63 X)) zero (hf hk)))))
+theorem pb_pf (X : N) (r : Nat) (d : DP X r) : Eq Nat (pfn (val X)) r := pfn_lit (val X) X (eq_refl (val X)) r d
+theorem pb_idx (V : N) (s i : Nat) (d : DI V s i) : Eq Nat (index (val V) s) i :=
+  @eq_trans Nat (index (val V) s) (val (lowK kn9 (shrK s V))) i (dm2 s kn9 V) (beq_sound (val (lowK kn9 (shrK s V))) i d)
+theorem pb_mod (V : N) (o : Nat) (d : DM V o) : Eq Nat (natMod (val V) kP) o := @eq_trans Nat (natMod (val V) kP) (val (lowK kn12 V)) o (dm_mod kn12 V) (beq_sound (val (lowK kn12 V)) o d)
+theorem pb_p (E V : N) (A o p : Nat) (hf : Eq Nat (pfn (val E)) A) (ho : Eq Nat (natMod (val V) kP) o) (hp : Eq Nat p (add (mul A kP) o)) :
+    Eq Nat p (add (mul (pfn (val E)) kP) (natMod (val V) kP)) :=
+  @eq_subst Nat o (natMod (val V) kP) (fun (z : Nat) => Eq Nat p (add (mul (pfn (val E)) kP) z)) (@eq_symm Nat (natMod (val V) kP) o ho)
+    (@eq_subst Nat A (pfn (val E)) (fun (z : Nat) => Eq Nat p (add (mul z kP) o)) (@eq_symm Nat (pfn (val E)) A hf) hp)
+theorem pb_lift (F : Nat -> Prop) (x y : Nat) (h : Eq Nat x y) (f : F y) : F x := @eq_subst Nat y x F (@eq_symm Nat x y h) f
+
+theorem pb_t2 (b : KB) (k : Access) (v p : Nat) (D : N) (rD : Nat) (pD : permit k (val D)) (fD : Eq Nat (pfn (val D)) rD)
+    (t3 : T3c k v p (entry b rD (index v kn12))) : T2c b k v p (val D) :=
+  @and_intro (permit k (val D)) (Or (And (big (val D)) (Eq Nat p (add (mul (natDiv (pfn (val D)) kn512) (pow2 kn21)) (natMod v (pow2 kn21))))) (T3c k v p (entry b (pfn (val D)) (index v kn12)))) pD (@or_inr (And (big (val D)) (Eq Nat p (add (mul (natDiv (pfn (val D)) kn512) (pow2 kn21)) (natMod v (pow2 kn21))))) (T3c k v p (entry b (pfn (val D)) (index v kn12)))
+    (@eq_subst Nat rD (pfn (val D)) (fun (z : Nat) => T3c k v p (entry b z (index v kn12))) (@eq_symm Nat (pfn (val D)) rD fD) t3))
+theorem pb_t1 (b : KB) (k : Access) (v p : Nat) (C : N) (rC : Nat) (pC : permit k (val C)) (fC : Eq Nat (pfn (val C)) rC)
+    (t2 : T2c b k v p (entry b rC (index v kn21))) : T1c b k v p (val C) :=
+  @and_intro (permit k (val C)) (Or (And (big (val C)) (Eq Nat p (add (mul (natDiv (pfn (val C)) (pow2 kn18)) (pow2 kn30)) (natMod v (pow2 kn30))))) (T2c b k v p (entry b (pfn (val C)) (index v kn21)))) pC (@or_inr (And (big (val C)) (Eq Nat p (add (mul (natDiv (pfn (val C)) (pow2 kn18)) (pow2 kn30)) (natMod v (pow2 kn30))))) (T2c b k v p (entry b (pfn (val C)) (index v kn21)))
+    (@eq_subst Nat rC (pfn (val C)) (fun (z : Nat) => T2c b k v p (entry b z (index v kn21))) (@eq_symm Nat (pfn (val C)) rC fC) t2))
+theorem pb_wa (b : KB) (k : Access) (v p : Nat) (A : N) (rA : Nat) (pA : permit k (val A)) (fA : Eq Nat (pfn (val A)) rA)
+    (t1 : T1c b k v p (entry b rA (index v kn30))) : WalkA b k v p (val A) :=
+  @and_intro (permit k (val A)) (T1c b k v p (entry b (pfn (val A)) (index v kn30))) pA (@eq_subst Nat rA (pfn (val A)) (fun (z : Nat) => T1c b k v p (entry b z (index v kn30))) (@eq_symm Nat (pfn (val A)) rA fA) t1)
+
+theorem pb_ent (b : KB) (h : Holds (check b)) (t : Tenant) (l : Nat) (hl : Lt l four) (V : N) (s i : Nat) (hi : Lt i kn512)
+    (d : DI V s i) (X : N) (x : Eq Nat (expected t l i) (val X)) : Eq Nat (entry b (add (kroot t) l) (index (val V) s)) (val X) :=
+  @eq_trans Nat (entry b (add (kroot t) l) (index (val V) s)) (entry b (add (kroot t) l) i) (val X)
+    (@eq_congr Nat Nat (index (val V) s) i (entry b (add (kroot t) l)) (pb_idx V s i d))
+    (@eq_trans Nat (entry b (add (kroot t) l) i) (expected t l i) (val X) (checked b h t l hl i hi) x)
+
+theorem pb_one (b : KB) (h : Holds (check b)) (t : Tenant) (k : Access) (V : N) (p i3 : Nat) (hi3 : Lt i3 kn512) (A C D E : N)
+    (d39 : DI V kn39 zero) (d30 : DI V kn30 zero) (d21 : DI V kn21 one) (d12 : DI V kn12 i3)
+    (xA : Eq Nat (expected t zero zero) (val A)) (xC : Eq Nat (expected t one zero) (val C)) (xD : Eq Nat (expected t two one) (val D)) (xE : Eq Nat (expected t three i3) (val E))
+    (pA : permit k (val A)) (pC : permit k (val C)) (pD : permit k (val D)) (pE : permit k (val E))
+    (fA : Eq Nat (pfn (val A)) (add (kroot t) one)) (fC : Eq Nat (pfn (val C)) (add (kroot t) two)) (fD : Eq Nat (pfn (val D)) (add (kroot t) three))
+    (hp : Eq Nat p (add (mul (pfn (val E)) kP) (natMod (val V) kP))) : Walk b (kroot t) k (val V) p :=
+  pb_lift (WalkA b k (val V) p) (entry b (kroot t) (index (val V) kn39)) (val A) (pb_ent b h t zero decide V kn39 zero decide d39 A xA)
+    (pb_wa b k (val V) p A (add (kroot t) one) pA fA
+      (pb_lift (T1c b k (val V) p) (entry b (add (kroot t) one) (index (val V) kn30)) (val C) (pb_ent b h t one decide V kn30 zero decide d30 C xC)
+        (pb_t1 b k (val V) p C (add (kroot t) two) pC fC
+          (pb_lift (T2c b k (val V) p) (entry b (add (kroot t) two) (index (val V) kn21)) (val D) (pb_ent b h t two decide V kn21 one decide d21 D xD)
+            (pb_t2 b k (val V) p D (add (kroot t) three) pD fD
+              (pb_lift (T3c k (val V) p) (entry b (add (kroot t) three) (index (val V) kn12)) (val E) (pb_ent b h t three decide V kn12 i3 hi3 d12 E xE)
+                (@and_intro (permit k (val E)) (Eq Nat p (add (mul (pfn (val E)) kP) (natMod (val V) kP))) pE hp)))))))
+
+def pbR : Tenant -> N := tenantRec (fun (x : Tenant) => N) kb259 kb269
+def pbPte : Tenant -> N -> N := fun (t : Tenant) (c : N) => nadd (nmul (nadd (pbR t) c) (kp2 kn12)) (n1 (n1 (n1 nz)))
+def pbE : Tenant -> N -> N := fun (t : Tenant) (c : N) => nadd (kp2 kn63) (pbPte t c)
+def pbV : N -> N := fun (S : N) => nadd kb200000 (nmul S (kp2 kn12))
+def pc1 : N := n1 nz
+def pc2 : N := n0 (n1 nz)
+def pc3 : N := n1 (n1 nz)
+def pc4 : N := n0 (n0 (n1 nz))
+def pc5 : N := n1 (n0 (n1 nz))
+
+theorem pb_pte (t : Tenant) (c : N) (cn : Nat) (hc : Eq Nat (val c) cn) : Eq Nat (val (pbPte t c)) (add (mul (add (kroot t) cn) kP) seven) :=
+  @eq_trans Nat (val (pbPte t c)) (add (val (nmul (nadd (pbR t) c) (kp2 kn12))) seven) (add (mul (add (kroot t) cn) kP) seven)
+    (nadd_sound (nmul (nadd (pbR t) c) (kp2 kn12)) (n1 (n1 (n1 nz))))
+    (@eq_congr Nat Nat (val (nmul (nadd (pbR t) c) (kp2 kn12))) (mul (add (kroot t) cn) kP) (fun (z : Nat) => add z seven)
+      (@eq_trans Nat (val (nmul (nadd (pbR t) c) (kp2 kn12))) (mul (val (nadd (pbR t) c)) (val (kp2 kn12))) (mul (add (kroot t) cn) kP)
+        (nmul_sound (nadd (pbR t) c) (kp2 kn12))
+        (@eq_trans Nat (mul (val (nadd (pbR t) c)) (val (kp2 kn12))) (mul (add (kroot t) cn) (val (kp2 kn12))) (mul (add (kroot t) cn) kP)
+          (@eq_congr Nat Nat (val (nadd (pbR t) c)) (add (kroot t) cn) (fun (z : Nat) => mul z (val (kp2 kn12)))
+            (@eq_trans Nat (val (nadd (pbR t) c)) (add (kroot t) (val c)) (add (kroot t) cn) (nadd_sound (pbR t) c) (@eq_congr Nat Nat (val c) cn (fun (z : Nat) => add (kroot t) z) hc)))
+          (@eq_congr Nat Nat (val (kp2 kn12)) kP (fun (z : Nat) => mul (add (kroot t) cn) z) (kp2_val kn12)))))
+theorem pb_nxv (t : Tenant) (c : N) (cn : Nat) (hc : Eq Nat (val c) cn) : Eq Nat (val (pbE t c)) (add (pow2 kn63) (add (mul (add (kroot t) cn) kP) seven)) :=
+  @eq_trans Nat (val (pbE t c)) (add (val (kp2 kn63)) (val (pbPte t c))) (add (pow2 kn63) (add (mul (add (kroot t) cn) kP) seven)) (nadd_sound (kp2 kn63) (pbPte t c))
+    (@eq_trans Nat (add (val (kp2 kn63)) (val (pbPte t c))) (add (pow2 kn63) (val (pbPte t c))) (add (pow2 kn63) (add (mul (add (kroot t) cn) kP) seven))
+      (@eq_congr Nat Nat (val (kp2 kn63)) (pow2 kn63) (fun (z : Nat) => add z (val (pbPte t c))) (kp2_val kn63))
+      (@eq_congr Nat Nat (val (pbPte t c)) (add (mul (add (kroot t) cn) kP) seven) (fun (z : Nat) => add (pow2 kn63) z) (pb_pte t c cn hc)))
+theorem pb_va (t : Tenant) (S : N) (hs : Eq Nat (slot t) (val S)) : Eq Nat (add (val kb200000) (mul (slot t) kP)) (val (pbV S)) :=
+  @eq_symm Nat (val (pbV S)) (add (val kb200000) (mul (slot t) kP))
+    (@eq_trans Nat (val (pbV S)) (add (val kb200000) (val (nmul S (kp2 kn12)))) (add (val kb200000) (mul (slot t) kP)) (nadd_sound kb200000 (nmul S (kp2 kn12)))
+      (@eq_congr Nat Nat (val (nmul S (kp2 kn12))) (mul (slot t) kP) (fun (z : Nat) => add (val kb200000) z)
+        (@eq_trans Nat (val (nmul S (kp2 kn12))) (mul (val S) (val (kp2 kn12))) (mul (slot t) kP) (nmul_sound S (kp2 kn12))
+          (@eq_trans Nat (mul (val S) (val (kp2 kn12))) (mul (slot t) (val (kp2 kn12))) (mul (slot t) kP)
+            (@eq_congr Nat Nat (val S) (slot t) (fun (z : Nat) => mul z (val (kp2 kn12))) (@eq_symm Nat (slot t) (val S) hs))
+            (@eq_congr Nat Nat (val (kp2 kn12)) kP (fun (z : Nat) => mul (slot t) z) (kp2_val kn12))))))
+theorem pb_dk : Eq Nat (val kb1fff) (add kP (val kbfff)) :=
+  @eq_trans Nat (val kb1fff) (val (nadd (kp2 kn12) kbfff)) (add kP (val kbfff)) (neq_sound kb1fff (nadd (kp2 kn12) kbfff) decide)
+    (@eq_trans Nat (val (nadd (kp2 kn12) kbfff)) (add (val (kp2 kn12)) (val kbfff)) (add kP (val kbfff)) (nadd_sound (kp2 kn12) kbfff)
+      (@eq_congr Nat Nat (val (kp2 kn12)) kP (fun (z : Nat) => add z (val kbfff)) (kp2_val kn12)))
+theorem pb_last (R : Nat) (dk : Eq Nat (val kb1fff) (add kP (val kbfff))) :
+    Eq Nat (add (mul (add R four) kP) (val kb1fff)) (add (mul (add R five) kP) (val kbfff)) :=
+  @eq_trans Nat (add (mul (add R four) kP) (val kb1fff)) (add (mul (add R four) kP) (add kP (val kbfff))) (add (mul (add R five) kP) (val kbfff))
+    (@eq_congr Nat Nat (val kb1fff) (add kP (val kbfff)) (fun (z : Nat) => add (mul (add R four) kP) z) dk)
+    (@eq_trans Nat (add (mul (add R four) kP) (add kP (val kbfff))) (add (add (mul (add R four) kP) kP) (val kbfff)) (add (mul (add R five) kP) (val kbfff))
+      (@eq_symm Nat (add (add (mul (add R four) kP) kP) (val kbfff)) (add (mul (add R four) kP) (add kP (val kbfff))) (add_assoc (mul (add R four) kP) kP (val kbfff)))
+      (@eq_congr Nat Nat (add (mul (add R four) kP) kP) (mul (add R five) kP) (fun (z : Nat) => add z (val kbfff))
+        (@eq_symm Nat (mul (add R five) kP) (add (mul (add R four) kP) kP) (succ_mul (add R four) kP))))
+theorem pb_jr (b : KB) (h : Holds (accept b)) (t : Tenant) : Eq Nat (natDiv (jobCR3 b t) kP) (kroot t) :=
+  @eq_trans Nat (natDiv (jobCR3 b t) kP) (natDiv (mul (kroot t) kP) kP) (kroot t)
+    (@eq_congr Nat Nat (jobCR3 b t) (mul (kroot t) kP) (fun (z : Nat) => natDiv z kP)
+      (beq_sound (jobCR3 b t) (mul (kroot t) kP) (allT_sound (fun (t : Tenant) => beq (jobCR3 b t) (mul (kroot t) kP)) (kand_r (allT (fun (t : Tenant) => beq (jobCR3 b t) (mul (kroot t) kP))) (check b) h) t)))
+    (kd_mul_div_self kP (kroot t) (kd_pow2_pos kn12))
+theorem pb_cr (b : KB) (h : Holds (accept b)) (t : Tenant) (k : Access) (v p : Nat) (w : Walk b (kroot t) k v p) : Walk b (natDiv (jobCR3 b t) kP) k v p :=
+  pb_lift (fun (z : Nat) => Walk b z k v p) (natDiv (jobCR3 b t) kP) (kroot t) (pb_jr b h t) w
+
+theorem pb_t (b : KB) (h : Holds (accept b)) (t : Tenant) (S : N) (hs : Eq Nat (slot t) (val S)) (hsl : Lt (slot t) kn512)
+    (a0 : B0 (pbPte t pc1)) (a1 : B1 (pbPte t pc1)) (a2 : B2 (pbPte t pc1)) (af : BF (pbPte t pc1)) (fa : DP (pbPte t pc1) (add (kroot t) one))
+    (q0 : B0 (pbPte t pc2)) (q1 : B1 (pbPte t pc2)) (q2 : B2 (pbPte t pc2)) (qf : BF (pbPte t pc2)) (fc : DP (pbPte t pc2) (add (kroot t) two))
+    (r0 : B0 (pbPte t pc3)) (r1 : B1 (pbPte t pc3)) (r2 : B2 (pbPte t pc3)) (rf : BF (pbPte t pc3)) (fd : DP (pbPte t pc3) (add (kroot t) three))
+    (i39 : DI (pbV S) kn39 zero) (i30 : DI (pbV S) kn30 zero) (i21 : DI (pbV S) kn21 one) (i12 : DI (pbV S) kn12 (slot t)) (m1 : DM (pbV S) zero)
+    (u0 : B0 (pbE t pc4)) (u1 : B1 (pbE t pc4)) (u2 : B2 (pbE t pc4)) (fu : DP (pbE t pc4) (add (kroot t) four))
+    (w0 : B0 (pbE t pc5)) (w1 : B1 (pbE t pc5)) (w2 : B2 (pbE t pc5)) (fw : DP (pbE t pc5) (add (kroot t) five))
+    (x4 : Eq Nat (expected t three (slot t)) (val (pbE t pc4))) (x5 : Eq Nat (expected t three four) (val (pbE t pc5))) : Probes b t :=
+  let ck := kand_l (allT (fun (t : Tenant) => beq (jobCR3 b t) (mul (kroot t) kP))) (check b) h;
+  let xA := @eq_symm Nat (val (pbPte t pc1)) (add (mul (add (kroot t) one) kP) seven) (pb_pte t pc1 one (eq_refl one));
+  let xC := @eq_symm Nat (val (pbPte t pc2)) (add (mul (add (kroot t) two) kP) seven) (pb_pte t pc2 two (eq_refl two));
+  let xD := @eq_symm Nat (val (pbPte t pc3)) (add (mul (add (kroot t) three) kP) seven) (pb_pte t pc3 three (eq_refl three));
+  let pA := fun (k : Access) => pb_perm k (pbPte t pc1) a0 a2 (fun (e : Eq Access k awrite) => a1) (fun (e : Eq Access k afetch) => af);
+  let pC := fun (k : Access) => pb_perm k (pbPte t pc2) q0 q2 (fun (e : Eq Access k awrite) => q1) (fun (e : Eq Access k afetch) => qf);
+  let pD := fun (k : Access) => pb_perm k (pbPte t pc3) r0 r2 (fun (e : Eq Access k awrite) => r1) (fun (e : Eq Access k afetch) => rf);
+  let fA := pb_pf (pbPte t pc1) (add (kroot t) one) fa;
+  let fC := pb_pf (pbPte t pc2) (add (kroot t) two) fc;
+  let fD := pb_pf (pbPte t pc3) (add (kroot t) three) fd;
+  let va := pb_va t S hs;
+  let hp1 := pb_p (pbE t pc4) (pbV S) (add (kroot t) four) zero (mul (add (kroot t) four) kP) (pb_pf (pbE t pc4) (add (kroot t) four) fu) (pb_mod (pbV S) zero m1) (eq_refl (mul (add (kroot t) four) kP));
+  and_intro
+    (pb_cr b h t afetch (val kb200000) (val kb200000)
+      (pb_one b ck t afetch kb200000 (val kb200000) zero decide (pbPte t pc1) (pbPte t pc2) (pbPte t pc3) kb200005 decide decide decide decide
+        xA xC xD (eq_refl (val kb200005)) (pA afetch) (pC afetch) (pD afetch)
+        (pb_perm afetch kb200005 decide decide (fun (e : Eq Access afetch awrite) => pb_fw e (B1 kb200005)) (fun (e : Eq Access afetch afetch) => decide))
+        fA fC fD (pb_p kb200005 kb200000 (val kb512) zero (val kb200000) (pb_pf kb200005 (val kb512) decide) (pb_mod kb200000 zero decide) (eq_symm kc_lo))))
+  (and_intro
+    (pb_cr b h t aread (add (val kb200000) (mul (slot t) kP)) (mul (add (kroot t) four) kP)
+      (pb_lift (fun (z : Nat) => Walk b (kroot t) aread z (mul (add (kroot t) four) kP)) (add (val kb200000) (mul (slot t) kP)) (val (pbV S)) va
+        (pb_one b ck t aread (pbV S) (mul (add (kroot t) four) kP) (slot t) hsl (pbPte t pc1) (pbPte t pc2) (pbPte t pc3) (pbE t pc4) i39 i30 i21 i12
+          xA xC xD x4 (pA aread) (pC aread) (pD aread)
+          (pb_perm aread (pbE t pc4) u0 u2 (fun (e : Eq Access aread awrite) => u1) (fun (e : Eq Access aread afetch) => pb_rf e (BF (pbE t pc4))))
+          fA fC fD hp1)))
+  (and_intro
+    (pb_cr b h t awrite (add (val kb200000) (mul (slot t) kP)) (mul (add (kroot t) four) kP)
+      (pb_lift (fun (z : Nat) => Walk b (kroot t) awrite z (mul (add (kroot t) four) kP)) (add (val kb200000) (mul (slot t) kP)) (val (pbV S)) va
+        (pb_one b ck t awrite (pbV S) (mul (add (kroot t) four) kP) (slot t) hsl (pbPte t pc1) (pbPte t pc2) (pbPte t pc3) (pbE t pc4) i39 i30 i21 i12
+          xA xC xD x4 (pA awrite) (pC awrite) (pD awrite)
+          (pb_perm awrite (pbE t pc4) u0 u2 (fun (e : Eq Access awrite awrite) => u1) (fun (e : Eq Access awrite afetch) => pb_wf e (BF (pbE t pc4))))
+          fA fC fD hp1)))
+    (pb_cr b h t awrite (val kb204fff) (add (mul (add (kroot t) four) kP) (val kb1fff))
+      (pb_one b ck t awrite kb204fff (add (mul (add (kroot t) four) kP) (val kb1fff)) four decide (pbPte t pc1) (pbPte t pc2) (pbPte t pc3) (pbE t pc5) decide decide decide decide
+        xA xC xD x5 (pA awrite) (pC awrite) (pD awrite)
+        (pb_perm awrite (pbE t pc5) w0 w2 (fun (e : Eq Access awrite awrite) => w1) (fun (e : Eq Access awrite afetch) => pb_wf e (BF (pbE t pc5))))
+        fA fC fD
+        (pb_p (pbE t pc5) kb204fff (add (kroot t) five) (val kbfff) (add (mul (add (kroot t) four) kP) (val kb1fff)) (pb_pf (pbE t pc5) (add (kroot t) five) fw)
+          (pb_mod kb204fff (val kbfff) decide) (pb_last (kroot t) pb_dk))))))
+
+theorem kp_probes (b : KB) (h : Holds (accept b)) : forall (t : Tenant), Probes b t :=
+  tenantInd (Probes b)
+    (pb_t b h ta (n1 nz) (eq_refl one) decide decide decide decide decide decide decide decide decide decide decide decide decide decide decide decide
+      decide decide decide decide decide decide decide decide decide decide decide decide decide
+      (@eq_symm Nat (val (pbE ta pc4)) (add (pow2 kn63) (add (mul (add (kroot ta) four) kP) seven)) (pb_nxv ta pc4 four (eq_refl four))) (@eq_symm Nat (val (pbE ta pc5)) (add (pow2 kn63) (add (mul (add (kroot ta) five) kP) seven)) (pb_nxv ta pc5 five (eq_refl five))))
+    (pb_t b h tb (n0 (n1 nz)) (eq_refl two) decide decide decide decide decide decide decide decide decide decide decide decide decide decide decide decide
+      decide decide decide decide decide decide decide decide decide decide decide decide decide
+      (@eq_symm Nat (val (pbE tb pc4)) (add (pow2 kn63) (add (mul (add (kroot tb) four) kP) seven)) (pb_nxv tb pc4 four (eq_refl four))) (@eq_symm Nat (val (pbE tb pc5)) (add (pow2 kn63) (add (mul (add (kroot tb) five) kP) seven)) (pb_nxv tb pc5 five (eq_refl five))))
