@@ -1,0 +1,133 @@
+import NativeEncoding
+
+# Port of FormLang/Stage2/NativeCompiler.lean: dynamic Form-word to native
+# RV64 translation in Sys. The input is the assembled image (four words per
+# instruction, kaEnc), not source syntax. ABI: r1 input cursor, r2 output
+# cursor, r10 record count, r12 = 0 on success and 1 on rejected input.
+# Supported: register homes 0..26, short constants 0..2047, add, truncated
+# sub, doubleword ld/st and fence. Branch relocation and 64-bit constants are
+# not claimed here (as in Lean). Lean's Chunk (Nat x List Field) is NcChunk.
+# Hex words are written with ncHex over little-endian nibble lists.
+# Status: definitions only, as in Lean (no theorems there). Instance
+# nc_ex_operands and nc_ex_chunks check one add record.
+
+def nTen : Nat := succ fmNine
+def nEleven : Nat := succ nTen
+def nTwelve : Nat := succ nEleven
+def nThirteen : Nat := succ nTwelve
+def nFifteen : Nat := succ (succ nThirteen)
+def nSixteen : Nat := succ nFifteen
+def nc20 : Nat := add nTen nTen
+def nc26 : Nat := add nc20 six
+def ncHex : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => add h (mul nSixteen r))
+
+def ncF : Nat -> Nat -> Nat -> NeFL -> NeFL := fun (src shift bias : Nat) (t : NeFL) => neCons (neFd src shift bias) t
+def NcChunk : Type := %type
+def ncChunk : Nat -> NeFL -> NcChunk := %ctor
+def ncChunkRec : forall (C : NcChunk -> Type), (forall (b : Nat) (fs : NeFL), C (ncChunk b fs)) -> forall (c : NcChunk), C c := %rec
+def NcCL : Type := %type
+def ncNil : NcCL := %ctor
+def ncCons : NcChunk -> NcCL -> NcCL := %ctor
+def ncCLRec : forall (C : NcCL -> Type), C ncNil -> (forall (c : NcChunk) (t : NcCL), C t -> C (ncCons c t)) -> forall (l : NcCL), C l := %rec
+def ncOne : NcChunk -> NcCL := fun (c : NcChunk) => ncCons c ncNil
+
+def nc15 : Nat := nFifteen
+def ncAddChunks : NcCL := ncOne (ncChunk (ncHex (cons three (cons three nil))) (ncF four seven five (ncF five nc15 five (ncF six nc20 five neNil))))
+def ncLiChunks : NcCL := ncOne (ncChunk (ncHex (cons three (cons one nil))) (ncF four seven five (ncF five nc20 zero neNil)))
+def ncSubChunks : NcCL :=
+  ncCons (ncChunk (ncHex (cons three (cons three (cons two (cons three nil))))) (ncF five nc15 five (ncF six nc20 five neNil)))
+  (ncCons (ncChunk (ncHex (cons three (cons three (cons zero (cons zero (cons zero (cons zero (cons zero (cons four nil))))))))) (ncF four seven five (ncF five nc15 five (ncF six nc20 five neNil))))
+  (ncCons (ncChunk (ncHex (cons three (cons one (cons two (cons zero (cons two (cons nFifteen (cons nFifteen (cons nFifteen nil))))))))) neNil)
+  (ncOne (ncChunk (ncHex (cons three (cons three (cons zero (cons seven (cons zero (cons four nil))))))) (ncF four seven five (ncF four nc15 five neNil))))))
+def ncLdChunks : NcCL :=
+  ncCons (ncChunk (ncHex (cons three (cons one (cons two (cons one (cons zero (cons three nil))))))) (ncF five nc15 five neNil))
+  (ncCons (ncChunk (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) neNil)
+  (ncOne (ncChunk (ncHex (cons three (cons zero (cons zero (cons three (cons two nil)))))) (ncF four seven five neNil))))
+def ncStChunks : NcCL :=
+  ncCons (ncChunk (ncHex (cons three (cons one (cons two (cons one (cons zero (cons three nil))))))) (ncF four nc15 five neNil))
+  (ncCons (ncChunk (ncHex (cons three (cons three (cons two (cons zero (cons two (cons three nil))))))) neNil)
+  (ncOne (ncChunk (ncHex (cons three (cons two (cons zero (cons three (cons two nil)))))) (ncF five nc20 five neNil))))
+def ncFenceChunks : NcCL := ncOne (ncChunk (ncHex (cons three (cons seven (cons zero (cons zero (cons zero (cons zero (cons two (cons one nil))))))))) neNil)
+def ncEcallChunks : NcCL := ncOne (ncChunk (ncHex (cons three (cons seven nil))) neNil)
+
+# encoded (Lean): the native words described by runtime operands in st.
+def ncEncoded : MSt -> NcCL -> NList := fun (st : MSt) => ncCLRec (fun (l : NcCL) => NList) nil
+  (fun (c : NcChunk) (t : NcCL) (r : NList) => cons (ncChunkRec (fun (x : NcChunk) => Nat) (fun (b : Nat) (fs : NeFL) => add b (neValue st fs)) c) r)
+
+def ncLi : Nat -> Nat -> Sys Unit := scLi
+def ncAdd : Nat -> Nat -> Nat -> Sys Unit := scAdd
+def ncSub : Nat -> Nat -> Nat -> Sys Unit := scSub
+
+# emitChunk (Lean): build one word in r7, store it at r2, advance r2.
+def ncEmitChunk : NcChunk -> Sys Unit := ncChunkRec (fun (c : NcChunk) => Sys Unit) (fun (b : Nat) (fs : NeFL) =>
+  scThen (neWord b fs) (scThen (syStore (syArg two) (syArg seven)) (scThen (ncLi fmNine one) (ncAdd two two fmNine))))
+def ncEmitChunks : NcCL -> Sys Unit := ncCLRec (fun (l : NcCL) => Sys Unit) (syEmit sskip)
+  (fun (c : NcChunk) (t : NcCL) (r : Sys Unit) => scThen (ncEmitChunk c) r)
+
+def ncReject : Sys Unit := scThen (ncLi nTwelve one) (ncLi nTen zero)
+# bounded (Lean): accept precisely register[r] <= limit (truncated subtraction).
+def ncBounded : Nat -> Nat -> Sys Unit -> Sys Unit := fun (r limit : Nat) (ok : Sys Unit) =>
+  scThen (ncLi fmNine (succ limit)) (scThen (ncSub eight fmNine r) (scBr eight ncReject ok))
+def ncCanonical : Nat -> Sys Unit -> Sys Unit := fun (r : Nat) (ok : Sys Unit) => scBr r ok ncReject
+def ncThreeRegs : NcCL -> Sys Unit := fun (cs : NcCL) => ncBounded four nc26 (ncBounded five nc26 (ncBounded six nc26 (ncEmitChunks cs)))
+def ncTwoRegs : NcCL -> Sys Unit := fun (cs : NcCL) => ncBounded four nc26 (ncBounded five nc26 (ncCanonical six (ncEmitChunks cs)))
+def nc2047 : Nat := ncHex (cons nFifteen (cons nFifteen (cons seven nil)))
+
+# dispatch (Lean): branch on the opcode read from the serialized input.
+def ncDispatch : Sys Unit :=
+  scBr three (ncBounded four nc26 (ncBounded five nc2047 (ncCanonical six (ncEmitChunks ncLiChunks))))
+    (scThen (ncLi fmNine one) (scThen (ncSub three three fmNine)
+     (scBr three (ncThreeRegs ncAddChunks)
+      (scThen (ncSub three three fmNine) (scBr three (ncThreeRegs ncSubChunks)
+       (scThen (ncSub three three fmNine) (scBr three (ncTwoRegs ncLdChunks)
+        (scThen (ncSub three three fmNine) (scBr three (ncTwoRegs ncStChunks)
+         (scThen (ncSub three three fmNine) (scBr three
+          (ncCanonical four (ncCanonical five (ncCanonical six (ncEmitChunks ncFenceChunks)))) ncReject)))))))))))
+
+# readRecord (Lean): read a complete four-word record into r3..r6.
+def ncReadRecord : Sys Unit :=
+  scThen (ncLi fmNine one) (scThen (scLd three one) (scThen (ncAdd one one fmNine)
+  (scThen (scLd four one) (scThen (ncAdd one one fmNine) (scThen (scLd five one) (scThen (ncAdd one one fmNine)
+  (scThen (scLd six one) (ncAdd one one fmNine))))))))
+
+# codegen (Lean): translate a counted image, ending with the halting ecall on success.
+def ncCodegen : Sys Unit :=
+  scThen (ncLi nTwelve zero)
+  (scThen (syWhileNz (syArg nTen) (scThen ncReadRecord (scThen ncDispatch (scThen (ncLi fmNine one) (ncSub nTen nTen fmNine)))))
+   (scBr nTwelve (ncEmitChunks ncEcallChunks) (syEmit sskip)))
+
+# Supported (Lean): the admission predicate for one source instruction.
+def ncLe26 : Nat -> Prop := fun (r : Nat) => Le r nc26
+def ncSupported : Instr -> Prop := instrRec (fun (i : Instr) => Prop)
+  (basicRec (fun (b : Basic) => Prop)
+    (fun (d n : Nat) => And (ncLe26 d) (Lt n (succ nc2047)))
+    (fun (d a b : Nat) => And (ncLe26 d) (And (ncLe26 a) (ncLe26 b)))
+    (fun (d a b : Nat) => And (ncLe26 d) (And (ncLe26 a) (ncLe26 b)))
+    (fun (d a : Nat) => And (ncLe26 d) (ncLe26 a))
+    (fun (d a : Nat) => And (ncLe26 d) (ncLe26 a))
+    Truth
+    (fun (k : SW) (d a : Nat) => Falsity)
+    (fun (k : SW) (d a : Nat) => Falsity))
+  (fun (r : Nat) (d : Int) => Falsity) (fun (d : Int) => Falsity)
+
+# chunks (Lean): instruction-to-template selection, the specification side.
+def ncChunks : Instr -> NcCL := instrRec (fun (i : Instr) => NcCL)
+  (basicRec (fun (b : Basic) => NcCL)
+    (fun (d n : Nat) => ncLiChunks) (fun (d a b : Nat) => ncAddChunks) (fun (d a b : Nat) => ncSubChunks)
+    (fun (d a : Nat) => ncLdChunks) (fun (d a : Nat) => ncStChunks) ncFenceChunks
+    (fun (k : SW) (d a : Nat) => ncNil) (fun (k : SW) (d a : Nat) => ncNil))
+  (fun (r : Nat) (d : Int) => ncNil) (fun (d : Int) => ncNil)
+
+# operands (Lean): registers 4, 5, 6 hold words 1, 2, 3 of the record.
+def ncNth : Nat -> NList -> Nat := fun (k : Nat) (l : NList) => listRec (fun (x : NList) => Nat -> Nat) (fun (j : Nat) => zero)
+  (fun (h : Nat) (t : NList) (r : Nat -> Nat) (j : Nat) => natRec (fun (y : Nat) => Nat) h (fun (y z : Nat) => r y) j) l k
+def ncOperands : Instr -> MSt := fun (i : Instr) =>
+  mst (upd (upd (upd (fun (r : Nat) => zero) six (ncNth three (kaEnc i))) five (ncNth two (kaEnc i))) four (ncNth one (kaEnc i))) (fun (a : Nat) => zero)
+
+# Instance: add r1 r2 r3 is supported, selects the add template, and the
+# template's runtime operands are the record's words (4,5,6) = (1,2,3).
+def ncExI : Instr := ib (iadd one two three)
+theorem nc_ex_operands : And (Eq Nat (sregs (ncOperands ncExI) four) one) (And (Eq Nat (sregs (ncOperands ncExI) five) two) (Eq Nat (sregs (ncOperands ncExI) six) three)) :=
+  fun (R : Prop) (k : Eq Nat one one -> And (Eq Nat two two) (Eq Nat three three) -> R) =>
+    k (eq_refl one) (fun (Q : Prop) (j : Eq Nat two two -> Eq Nat three three -> Q) => j (eq_refl two) (eq_refl three))
+theorem nc_ex_chunks : Eq NcCL (ncChunks ncExI) ncAddChunks := eq_refl ncAddChunks
