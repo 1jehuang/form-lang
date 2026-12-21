@@ -1,0 +1,29 @@
+import Rv64Exec
+
+# Port of FormLang/Backend/Rv64ExecutionTranslator.lean `execute_published`:
+# after publication, an independently initialized target runs the exact output
+# words. Lean's `At mem base ws` is generalized to an arbitrary publication
+# predicate Pub on the word list (stronger: it holds for every such predicate,
+# including `At mem base`).
+# OPEN: `translator_accepted` (kernel decide over the 583-word compiled
+# translator; Form has no SelfHost `translator` Stmt yet and the evaluation is
+# beyond the checker budget) and `translator_native` (needs translator_accepted
+# and NativeLoop `translator_fetched`, itself OPEN on the 1 MiB closure cap).
+
+def RtPub : (NList -> Prop) -> Nat -> Nat -> IList -> NList -> MSt -> Cost -> RSt -> MSt -> Nat -> Prop :=
+  fun (Pub : NList -> Prop) (gp N : Nat) (C : IList) (ws : NList) (s : MSt) (cs : Cost) (t : RSt) (s2 : MSt) (n : Nat) => forall (X : Prop),
+    (forall (P : R6L), Eq RLR (rxProgram C) (rlok P) -> Pub (riEncodeL P) -> RXG gp N C P s cs t s2 n (natSub (rxNLen ws) one) -> X) -> X
+
+theorem execute_published (Pub : NList -> Prop) (gp N : Nat) (C : IList) (ws : NList) (hw : Eq RXW (rxWords C) (rxwok ws)) (published : Pub ws)
+    (s s2 : MSt) (cs : Cost) (n : Nat) (run : R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n) (t : RSt) (hr : Rel gp N s t) :
+    RtPub Pub gp N C ws s cs t s2 n :=
+  fun (X : Prop) (kk : forall (P : R6L), Eq RLR (rxProgram C) (rlok P) -> Pub (riEncodeL P) -> RXG gp N C P s cs t s2 n (natSub (rxNLen ws) one) -> X) =>
+    rx_words_correct gp N C ws hw s s2 cs n run t hr X
+      (fun (P : R6L) (hp : Eq RLR (rxProgram C) (rlok P)) (he : Eq NList ws (riEncodeL P)) (g : RXG gp N C P s cs t s2 n (natSub (rxNLen ws) one)) =>
+        kk P hp (@eq_subst NList ws (riEncodeL P) Pub he published) g)
+
+# Instance: the empty program publishes [ecall]; any run of it is carried over.
+def rtPub0 : NList -> Prop := fun (w : NList) => Eq NList w (cons (riEncode recall) nil)
+theorem rt_ex (gp N : Nat) (s s2 : MSt) (cs : Cost) (n : Nat) (run : R6SRun inil N (ofNat zero) s (ofNat (ilen inil)) s2 cs n) (t : RSt) (hr : Rel gp N s t) :
+    RtPub rtPub0 gp N inil (cons (riEncode recall) nil) s cs t s2 n :=
+  execute_published rtPub0 gp N inil (cons (riEncode recall) nil) (eq_refl (rxwok (cons (riEncode recall) nil))) (eq_refl (cons (riEncode recall) nil)) s s2 cs n run t hr
