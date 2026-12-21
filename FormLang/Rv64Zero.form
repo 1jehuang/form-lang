@@ -1,0 +1,432 @@
+import Rv64Run
+
+# Port of FormLang/Backend/Rv64.lean lowerZeroB, lowerZeroFrom, usesZeroTemp,
+# lowerProgram and of FormLang/Backend/Rv64ZeroProof.lean (keep27, init27,
+# gpLoad, gpStore, simZeroB, zeroLayout, lowerProgram_zero_correct,
+# lowerProgram_ordinary_correct).
+# Restatements: Lean's `Bool x List RInstr` result is ZR (zrok known chunk);
+# existentials are CPS eliminators (ZOut, RZCOut); `List.drop` of the code is
+# rzDrop; Lean's `P.length - 1` is natSub (r6len P) one.
+# NON-PORT: Lean `lower` (encode map) lives with the encoder.
+
+def rzN27 : Nat := succ r6n26
+
+def ZR : Type := %type
+def zrok : Bit -> R6L -> ZR := %ctor
+def zrerr : ZR := %ctor
+def zrRec : forall (C : ZR -> Type), (forall (k : Bit) (l : R6L), C (zrok k l)) -> C zrerr -> forall (z : ZR), C z := %rec
+def zrInd : forall (C : ZR -> Prop), (forall (k : Bit) (l : R6L), C (zrok k l)) -> C zrerr -> forall (z : ZR), C z := %rec
+def zrK : ZR -> Bit := zrRec (fun (z : ZR) => Bit) (fun (k : Bit) (l : R6L) => k) no
+def zrL : ZR -> R6L := zrRec (fun (z : ZR) => R6L) (fun (k : Bit) (l : R6L) => l) r6nil
+def zrIsOk : ZR -> Prop := zrRec (fun (z : ZR) => Prop) (fun (k : Bit) (l : R6L) => Truth) Falsity
+
+def rzLift : Bit -> RLR -> ZR := fun (k : Bit) => rlrRec (fun (r : RLR) => ZR) (fun (l : R6L) => zrok k l) zrerr
+def rzNb : RNR -> (Nat -> ZR) -> ZR := fun (o : RNR) (f : Nat -> ZR) => rnrRec (fun (x : RNR) => ZR) f zrerr o
+def rzGp : Bit -> Nat -> (Nat -> RI) -> ZR := fun (k : Bit) (r : Nat) (f : Nat -> RI) =>
+  pick ZR k (rzNb (r6reg r) (fun (q : Nat) => zrok k (r61 (f q)))) zrerr
+def rzFLd : Nat -> RI := fun (d : Nat) => rld d r6GP
+def rzFSt : Nat -> RI := fun (q : Nat) => rsd q r6GP
+
+# lowerZeroB.
+def rzB : Bit -> Basic -> ZR := fun (k : Bit) (b : Basic) => basicRec (fun (x : Basic) => ZR)
+  (fun (rd n : Nat) => pick ZR (andB (beq rd rzN27) (isZero n)) (zrok yes r6nil) (rzLift k (lowerB (li rd n))))
+  (fun (rd a c : Nat) => rzLift k (lowerB (iadd rd a c)))
+  (fun (rd a c : Nat) => rzLift k (lowerB (isub rd a c)))
+  (fun (rd ra : Nat) => pick ZR (beq ra rzN27) (rzGp k rd rzFLd) (rzLift k (lowerB (ld rd ra))))
+  (fun (ra rs : Nat) => pick ZR (beq ra rzN27) (rzGp k rs rzFSt) (rzLift k (lowerB (st ra rs))))
+  (rzLift k (lowerB fence))
+  (fun (w : SW) (rd ra : Nat) => rzLift k (lowerB (ldw w rd ra)))
+  (fun (w : SW) (ra rs : Nat) => rzLift k (lowerB (stw w ra rs)))
+  b
+
+# lowerZeroFrom.
+def rzStep : ZR -> (Bit -> RLR) -> RLR := fun (z : ZR) (r : Bit -> RLR) =>
+  zrRec (fun (x : ZR) => RLR) (fun (k1 : Bit) (ch : R6L) => r6lbind (r k1) (fun (q : R6L) => rlok (r6app ch q))) rlerr z
+def rzFromF : IList -> Bit -> RLR := ilistRec (fun (l : IList) => Bit -> RLR) (fun (k : Bit) => rlok (r61 recall))
+  (fun (x : Instr) (t : IList) (r : Bit -> RLR) (k : Bit) =>
+    instrRec (fun (i : Instr) => RLR) (fun (b : Basic) => rzStep (rzB k b) r) (fun (q : Nat) (d : Int) => rlerr) (fun (d : Int) => rlerr) x)
+def lowerZeroFrom : Bit -> IList -> RLR := fun (k : Bit) (l : IList) => rzFromF l k
+
+# usesZeroTemp and lowerProgram.
+def rzIsZ : Instr -> Bit := instrRec (fun (i : Instr) => Bit)
+  (fun (b : Basic) => basicRec (fun (x : Basic) => Bit) (fun (rd n : Nat) => andB (beq rd rzN27) (isZero n))
+    (fun (rd a c : Nat) => no) (fun (rd a c : Nat) => no) (fun (rd ra : Nat) => no) (fun (ra rs : Nat) => no) no
+    (fun (w : SW) (rd ra : Nat) => no) (fun (w : SW) (ra rs : Nat) => no) b)
+  (fun (q : Nat) (d : Int) => no) (fun (d : Int) => no)
+def usesZeroTemp : IList -> Bit := ilistRec (fun (l : IList) => Bit) no (fun (x : Instr) (t : IList) (r : Bit) => orB (rzIsZ x) r)
+def lowerProgram : IList -> RLR := fun (C : IList) => pick RLR (usesZeroTemp C) (lowerZeroFrom no C) (lowerA C)
+
+# ---------------------------------------------------------------------------
+# Small facts.
+theorem rz_ne27 (rd : Nat) (h : Le rd r6n26) : Same (beq rd rzN27) no :=
+  bit_split (beq rd rzN27) (fun (c : Bit) => Same c no)
+    (fun (hy : Holds (beq rd rzN27)) =>
+      lt_irrefl r6n26 (Same yes no) (@eq_subst Nat rd rzN27 (fun (z : Nat) => Le z r6n26) (beq_sound rd rzN27 hy) h))
+    (fun (hn : Same (beq rd rzN27) no) (P : Bit -> Prop) (p : P no) => p)
+theorem rz_ne27r (r : Nat) (h : Le r r6n26) : Same (beq rzN27 r) no :=
+  @eq_trans Bit (beq rzN27 r) (beq r rzN27) no (r6beq_symm rzN27 r) (rz_ne27 r h)
+theorem rz_keep (m : Nat -> Nat) (rd v : Nat) (h : Le rd r6n26) : Eq Nat (upd m rd v rzN27) (m rzN27) :=
+  upd_miss_b m rd v rzN27 (rz_ne27 rd h)
+theorem rz_andl (a b : Bit) : Holds (andB a b) -> Holds a :=
+  bit_split a (fun (x : Bit) => Holds (andB x b) -> Holds x) (fun (hy : Holds a) (h : Holds (andB yes b)) => decide)
+    (fun (hn : Same a no) (h : Holds no) => holds_no h (Holds no))
+theorem rz_andr (a b : Bit) : Holds (andB a b) -> Holds b :=
+  bit_split a (fun (x : Bit) => Holds (andB x b) -> Holds b) (fun (hy : Holds a) (h : Holds b) => h)
+    (fun (hn : Same a no) (h : Holds no) => holds_no h (Holds b))
+theorem rz_isz : forall (n : Nat), Holds (isZero n) -> Eq Nat n zero :=
+  natInd (fun (n : Nat) => Holds (isZero n) -> Eq Nat n zero) (fun (h : Holds yes) => eq_refl zero)
+    (fun (m : Nat) (ih : Holds (isZero m) -> Eq Nat m zero) (h : Holds no) => holds_no h (Eq Nat (succ m) zero))
+
+# Result inversions.
+theorem rz_lift_inv (k : Bit) : forall (r : RLR) (k1 : Bit) (L : R6L), Eq ZR (rzLift k r) (zrok k1 L) -> And (Eq Bit k1 k) (Eq RLR r (rlok L)) :=
+  rlrInd (fun (r : RLR) => forall (k1 : Bit) (L : R6L), Eq ZR (rzLift k r) (zrok k1 L) -> And (Eq Bit k1 k) (Eq RLR r (rlok L)))
+    (fun (l : R6L) (k1 : Bit) (L : R6L) (e : Eq ZR (zrok k l) (zrok k1 L)) =>
+      @and_intro (Eq Bit k1 k) (Eq RLR (rlok l) (rlok L)) (@eq_symm Bit k k1 (@eq_congr ZR Bit (zrok k l) (zrok k1 L) zrK e))
+        (@eq_congr ZR RLR (zrok k l) (zrok k1 L) (fun (z : ZR) => rlok (zrL z)) e))
+    (fun (k1 : Bit) (L : R6L) (e : Eq ZR zrerr (zrok k1 L)) =>
+      @eq_subst ZR (zrok k1 L) zrerr zrIsOk (@eq_symm ZR zrerr (zrok k1 L) e) truth (And (Eq Bit k1 k) (Eq RLR rlerr (rlok L))))
+theorem rz_err (k1 : Bit) (L : R6L) (X : Prop) (e : Eq ZR zrerr (zrok k1 L)) : X :=
+  @eq_subst ZR (zrok k1 L) zrerr zrIsOk (@eq_symm ZR zrerr (zrok k1 L) e) truth X
+def RzNbG : Nat -> (Nat -> ZR) -> Bit -> R6L -> Bit -> Prop := fun (r : Nat) (K : Nat -> ZR) (k1 : Bit) (L : R6L) (b : Bit) =>
+  Eq ZR (rzNb (pick RNR b (rnok (add five r)) rnerr) K) (zrok k1 L) -> And (Holds b) (Eq ZR (K (add five r)) (zrok k1 L))
+theorem rz_nb_inv (r : Nat) (K : Nat -> ZR) (k1 : Bit) (L : R6L) (h : Eq ZR (rzNb (r6reg r) K) (zrok k1 L)) :
+    And (Le r r6n26) (Eq ZR (K (add five r)) (zrok k1 L)) :=
+  bit_split (leb r r6n26) (RzNbG r K k1 L)
+    (fun (hy : Holds (leb r r6n26)) (e : Eq ZR (K (add five r)) (zrok k1 L)) => @and_intro (Holds yes) (Eq ZR (K (add five r)) (zrok k1 L)) holds_yes e)
+    (fun (hn : Same (leb r r6n26) no) (e : Eq ZR zrerr (zrok k1 L)) => rz_err k1 L (And (Holds no) (Eq ZR (K (add five r)) (zrok k1 L))) e)
+    h
+theorem rz_lb_inv (ch P : R6L) : forall (y : RLR), Eq RLR (r6lbind y (fun (q : R6L) => rlok (r6app ch q))) (rlok P) ->
+    forall (X : Prop), (forall (Q : R6L), Eq RLR y (rlok Q) -> Eq R6L P (r6app ch Q) -> X) -> X :=
+  rlrInd (fun (y : RLR) => Eq RLR (r6lbind y (fun (q : R6L) => rlok (r6app ch q))) (rlok P) ->
+      forall (X : Prop), (forall (Q : R6L), Eq RLR y (rlok Q) -> Eq R6L P (r6app ch Q) -> X) -> X)
+    (fun (Q : R6L) (e : Eq RLR (rlok (r6app ch Q)) (rlok P)) (X : Prop) (kk : forall (Q2 : R6L), Eq RLR (rlok Q) (rlok Q2) -> Eq R6L P (r6app ch Q2) -> X) =>
+      kk Q (eq_refl (rlok Q)) (r6_ok_inj P (r6app ch Q) (@eq_symm RLR (rlok (r6app ch Q)) (rlok P) e)))
+    (fun (e : Eq RLR rlerr (rlok P)) (X : Prop) (kk : forall (Q2 : R6L), Eq RLR rlerr (rlok Q2) -> Eq R6L P (r6app ch Q2) -> X) => r6_err_ok P X e)
+theorem rz_step_inv (r : Bit -> RLR) (P : R6L) : forall (z : ZR), Eq RLR (rzStep z r) (rlok P) ->
+    forall (X : Prop), (forall (k1 : Bit) (ch Q : R6L), Eq ZR z (zrok k1 ch) -> Eq RLR (r k1) (rlok Q) -> Eq R6L P (r6app ch Q) -> X) -> X :=
+  zrInd (fun (z : ZR) => Eq RLR (rzStep z r) (rlok P) ->
+      forall (X : Prop), (forall (k1 : Bit) (ch Q : R6L), Eq ZR z (zrok k1 ch) -> Eq RLR (r k1) (rlok Q) -> Eq R6L P (r6app ch Q) -> X) -> X)
+    (fun (k1 : Bit) (ch : R6L) (e : Eq RLR (r6lbind (r k1) (fun (q : R6L) => rlok (r6app ch q))) (rlok P)) (X : Prop)
+         (kk : forall (k2 : Bit) (ch2 Q : R6L), Eq ZR (zrok k1 ch) (zrok k2 ch2) -> Eq RLR (r k2) (rlok Q) -> Eq R6L P (r6app ch2 Q) -> X) =>
+      rz_lb_inv ch P (r k1) e X (fun (Q : R6L) (eQ : Eq RLR (r k1) (rlok Q)) (eP : Eq R6L P (r6app ch Q)) => kk k1 ch Q (eq_refl (zrok k1 ch)) eQ eP))
+    (fun (e : Eq RLR rlerr (rlok P)) (X : Prop)
+         (kk : forall (k2 : Bit) (ch2 Q : R6L), Eq ZR zrerr (zrok k2 ch2) -> Eq RLR (r k2) (rlok Q) -> Eq R6L P (r6app ch2 Q) -> X) => r6_err_ok P X e)
+
+# ---------------------------------------------------------------------------
+# simZeroB.
+def SZOut : Nat -> Nat -> Basic -> MSt -> RSt -> Bit -> R6L -> Prop := fun (gp N : Nat) (b : Basic) (s : MSt) (t : RSt) (k1 : Bit) (L : R6L) =>
+  And (Rel gp N (execB b s) (execL L t)) (And (Holds k1 -> Eq Nat (sregs (execB b s) rzN27) zero) (AllSeq L))
+def SZM : Nat -> Nat -> MSt -> RSt -> Bit -> Basic -> Prop := fun (gp N : Nat) (s : MSt) (t : RSt) (k : Bit) (b : Basic) =>
+  forall (k1 : Bit) (L : R6L), Eq ZR (rzB k b) (zrok k1 L) -> Safe N (ib b) s -> SZOut gp N b s t k1 L
+
+# Ordinary chunk (Lean's `bind_ok` branch with keep27).
+theorem rz_fb (gp N : Nat) (k k1 : Bit) (b : Basic) (L : R6L) (s : MSt) (t : RSt)
+    (h : Eq ZR (rzLift k (lowerB b)) (zrok k1 L)) (hR : Rel gp N s t) (hz : Holds k -> Eq Nat (sregs s rzN27) zero) (hs : Safe N (ib b) s)
+    (keep : Eq RLR (lowerB b) (rlok L) -> Eq Nat (sregs (execB b s) rzN27) (sregs s rzN27)) : SZOut gp N b s t k1 L :=
+  rz_lift_inv k (lowerB b) k1 L h (SZOut gp N b s t k1 L) (fun (ek : Eq Bit k1 k) (eL : Eq RLR (lowerB b) (rlok L)) =>
+    sim_basic gp N b L s t eL hR hs (SZOut gp N b s t k1 L) (fun (R1 : Rel gp N (execB b s) (execL L t)) (A1 : AllSeq L) =>
+      @and_intro (Rel gp N (execB b s) (execL L t)) (And (Holds k1 -> Eq Nat (sregs (execB b s) rzN27) zero) (AllSeq L)) R1
+        (@and_intro (Holds k1 -> Eq Nat (sregs (execB b s) rzN27) zero) (AllSeq L)
+          (fun (hk : Holds k1) => @eq_trans Nat (sregs (execB b s) rzN27) (sregs s rzN27) zero (keep eL) (hz (@eq_subst Bit k1 k Holds ek hk)))
+          A1)))
+
+# Rel transport along state equalities (keeps conversion at MSt/RSt).
+theorem rz_rc (gp N : Nat) (s1 s2 : MSt) (t1 t2 : RSt) (e1 : Eq MSt s1 s2) (e2 : Eq RSt t1 t2) (h : Rel gp N s1 t1) : Rel gp N s2 t2 :=
+  @eq_subst RSt t1 t2 (Rel gp N s2) e2 (@eq_subst MSt s1 s2 (fun (z : MSt) => Rel gp N z t1) e1 h)
+
+# init27.
+theorem rz_wk1 (m : Nat -> Nat) (v r : Nat) (hr : Le r r6n26) (h : Lt (m r) r6W) : Lt (upd m rzN27 v r) r6W :=
+  bit_split (beq rzN27 r) (fun (c : Bit) => Lt (pick Nat c v (m r)) r6W)
+    (fun (hy : Holds (beq rzN27 r)) => holds_no (rz_ne27r r hr Holds hy) (Lt v r6W))
+    (fun (hn : Same (beq rzN27 r) no) => h)
+theorem rz_wk2 (s : MSt) (v : Nat) (h : RelWord s) : RelWord (mst (upd (sregs s) rzN27 v) (smem s)) :=
+  fun (r : Nat) (hr : Le r r6n26) => rz_wk1 (sregs s) v r hr (h r hr)
+theorem rz_wkeep (s : MSt) (v : Nat) (h : RelWord s) : RelWord (execB (li rzN27 v) s) := rz_wk2 s v h
+theorem rz_relLi2x (gp N v : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) : Rel gp N (mst (upd (sregs s) rzN27 v) (smem s)) t :=
+  rel_mk gp N (mst (upd (sregs s) rzN27 v) (smem s)) t (rel_gpx gp N s t hR)
+    (fun (r : Nat) (hr : Le r r6n26) =>
+      @eq_trans Nat (rsx t (add five r)) (sregs s r) (upd (sregs s) rzN27 v r) (rel_reg gp N s t hR r hr)
+        (@eq_symm Nat (upd (sregs s) rzN27 v r) (sregs s r) (upd_miss_b (sregs s) rzN27 v r (rz_ne27r r hr))))
+    (rz_wk2 s v (rel_word gp N s t hR)) (rel_mem gp N s t hR) (rel_mword gp N s t hR) (rel_room gp N s t hR)
+theorem rz_relLi (gp N v : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) : Rel gp N (execB (li rzN27 v) s) (execL r6nil t) :=
+  rz_relLi2x gp N v s t hR
+theorem rz_init0 (gp N : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) : SZOut gp N (li rzN27 zero) s t yes r6nil :=
+  @and_intro (Rel gp N (execB (li rzN27 zero) s) (execL r6nil t)) (And (Holds yes -> Eq Nat (sregs (execB (li rzN27 zero) s) rzN27) zero) (AllSeq r6nil))
+    (rz_relLi gp N zero s t hR)
+    (@and_intro (Holds yes -> Eq Nat (sregs (execB (li rzN27 zero) s) rzN27) zero) (AllSeq r6nil)
+      (fun (hk : Holds yes) => upd_hit_b (sregs s) rzN27 zero rzN27 (beq_refl rzN27)) r6tt)
+theorem rz_init (gp N rd n : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (erd : Eq Nat rd rzN27) (en : Eq Nat n zero) :
+    SZOut gp N (li rd n) s t yes r6nil :=
+  @eq_subst Nat rzN27 rd (fun (z : Nat) => SZOut gp N (li z n) s t yes r6nil) (@eq_symm Nat rd rzN27 erd)
+    (@eq_subst Nat zero n (fun (z : Nat) => SZOut gp N (li rzN27 z) s t yes r6nil) (@eq_symm Nat n zero en) (rz_init0 gp N s t hR))
+
+# gpLoad.
+theorem rz_ld0 (gp N rd : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (hr : Le rd r6n26) (hz : Eq Nat (sregs s rzN27) zero)
+    (hs : Lt (sregs s rzN27) N) : SZOut gp N (ld rd rzN27) s t yes (r61 (rzFLd (add five rd))) :=
+  let V := smem s zero;
+  let D := add five rd;
+  have h0 : Lt zero N := @eq_subst Nat (sregs s rzN27) zero (fun (z : Nat) => Lt z N) hz hs;
+  have eA : Eq Nat (smem s (sregs s rzN27)) V := @eq_congr Nat Nat (sregs s rzN27) zero (smem s) hz;
+  have eB : Eq Nat (rsm t (rsrd t three)) V :=
+    @eq_trans Nat (rsm t (rsrd t three)) (rsm t gp) V
+      (@eq_congr Nat Nat (rsrd t three) gp (rsm t) (@eq_trans Nat (rsrd t three) (rsx t three) gp (rd_nz t three r6nz3) (rel_gpx gp N s t hR)))
+      (rel_mem gp N s t hR zero h0);
+  have R0 : Rel gp N (msetR s rd V) (rsset t D V) := rel_set gp N s t hR rd V hr (rel_mword gp N s t hR zero h0);
+  have R1 : Rel gp N (msetR s rd (smem s (sregs s rzN27))) (rsset t D (rsm t (rsrd t three))) :=
+    @eq_subst Nat V (smem s (sregs s rzN27)) (fun (z : Nat) => Rel gp N (msetR s rd z) (rsset t D (rsm t (rsrd t three))))
+      (@eq_symm Nat (smem s (sregs s rzN27)) V eA)
+      (@eq_subst Nat V (rsm t (rsrd t three)) (fun (z : Nat) => Rel gp N (msetR s rd V) (rsset t D z))
+        (@eq_symm Nat (rsm t (rsrd t three)) V eB) R0);
+  @and_intro (Rel gp N (execB (ld rd rzN27) s) (execL (r61 (rzFLd D)) t))
+    (And (Holds yes -> Eq Nat (sregs (execB (ld rd rzN27) s) rzN27) zero) (AllSeq (r61 (rzFLd D))))
+    (rz_rc gp N (msetR s rd (smem s (sregs s rzN27))) (execB (ld rd rzN27) s) (rsset t D (rsm t (rsrd t three))) (execL (r61 (rzFLd D)) t)
+      (eq_refl (execB (ld rd rzN27) s)) (eq_refl (execL (r61 (rzFLd D)) t)) R1)
+    (@and_intro (Holds yes -> Eq Nat (sregs (execB (ld rd rzN27) s) rzN27) zero) (AllSeq (r61 (rzFLd D)))
+      (fun (hk : Holds yes) => @eq_trans Nat (upd (sregs s) rd (smem s (sregs s rzN27)) rzN27) (sregs s rzN27) zero
+        (rz_keep (sregs s) rd (smem s (sregs s rzN27)) hr) hz)
+      (allseq_one (rzFLd D) decide))
+
+# gpStore.
+theorem rz_st0 (gp N rs : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (hb : Le rs r6n26) (hz : Eq Nat (sregs s rzN27) zero) :
+    SZOut gp N (st rzN27 rs) s t yes (r61 (rzFSt (add five rs))) :=
+  let V := sregs s rs;
+  let S := add five rs;
+  have R0 : Rel gp N (mst (sregs s) (upd (smem s) zero V)) (rst (rsx t) (upd (rsm t) gp V)) :=
+    rel_mk gp N (mst (sregs s) (upd (smem s) zero V)) (rst (rsx t) (upd (rsm t) gp V)) (rel_gpx gp N s t hR) (rel_reg gp N s t hR) (rel_word gp N s t hR)
+      (fun (a0 : Nat) (h0 : Lt a0 N) =>
+        @eq_subst Bit (beq zero a0) (beq gp (add gp (mul eight a0)))
+          (fun (c : Bit) => Eq Nat (pick Nat c V (rsm t (add gp (mul eight a0)))) (pick Nat (beq zero a0) V (smem s a0)))
+          (@eq_symm Bit (beq gp (add gp (mul eight a0))) (beq zero a0) (beq_off gp zero a0))
+          (bit_split (beq zero a0) (fun (c : Bit) => Eq Nat (pick Nat c V (rsm t (add gp (mul eight a0)))) (pick Nat c V (smem s a0)))
+            (fun (h : Holds (beq zero a0)) => eq_refl V) (fun (h : Same (beq zero a0) no) => rel_mem gp N s t hR a0 h0)))
+      (fun (a0 : Nat) (h0 : Lt a0 N) =>
+        bit_split (beq zero a0) (fun (c : Bit) => Lt (pick Nat c V (smem s a0)) r6W)
+          (fun (h : Holds (beq zero a0)) => rel_word gp N s t hR rs hb) (fun (h : Same (beq zero a0) no) => rel_mword gp N s t hR a0 h0))
+      (rel_room gp N s t hR);
+  have eG : Eq Nat (rsrd t three) gp := @eq_trans Nat (rsrd t three) (rsx t three) gp (rd_nz t three r6nz3) (rel_gpx gp N s t hR);
+  have eV : Eq Nat (rsrd t S) V := rel_rd gp N s t hR rs hb;
+  have R1 : Rel gp N (mst (sregs s) (upd (smem s) (sregs s rzN27) V)) (rst (rsx t) (upd (rsm t) (rsrd t three) (rsrd t S))) :=
+    @eq_subst Nat zero (sregs s rzN27) (fun (z : Nat) => Rel gp N (mst (sregs s) (upd (smem s) z V)) (rst (rsx t) (upd (rsm t) (rsrd t three) (rsrd t S))))
+      (@eq_symm Nat (sregs s rzN27) zero hz)
+      (@eq_subst Nat gp (rsrd t three) (fun (z : Nat) => Rel gp N (mst (sregs s) (upd (smem s) zero V)) (rst (rsx t) (upd (rsm t) z (rsrd t S))))
+        (@eq_symm Nat (rsrd t three) gp eG)
+        (@eq_subst Nat V (rsrd t S) (fun (z : Nat) => Rel gp N (mst (sregs s) (upd (smem s) zero V)) (rst (rsx t) (upd (rsm t) gp z)))
+          (@eq_symm Nat (rsrd t S) V eV) R0));
+  @and_intro (Rel gp N (execB (st rzN27 rs) s) (execL (r61 (rzFSt S)) t))
+    (And (Holds yes -> Eq Nat (sregs (execB (st rzN27 rs) s) rzN27) zero) (AllSeq (r61 (rzFSt S))))
+    (rz_rc gp N (mst (sregs s) (upd (smem s) (sregs s rzN27) V)) (execB (st rzN27 rs) s) (rst (rsx t) (upd (rsm t) (rsrd t three) (rsrd t S))) (execL (r61 (rzFSt S)) t)
+      (eq_refl (execB (st rzN27 rs) s)) (eq_refl (execL (r61 (rzFSt S)) t)) R1)
+    (@and_intro (Holds yes -> Eq Nat (sregs (execB (st rzN27 rs) s) rzN27) zero) (AllSeq (r61 (rzFSt S))) (fun (hk : Holds yes) => hz) (allseq_one (rzFSt S) decide))
+
+# The zero-address branches of ld and st.
+def RzGpG : Nat -> Nat -> Basic -> MSt -> RSt -> Nat -> (Nat -> RI) -> Bit -> R6L -> Bit -> Prop :=
+  fun (gp N : Nat) (b : Basic) (s : MSt) (t : RSt) (r : Nat) (f : Nat -> RI) (k1 : Bit) (L : R6L) (c : Bit) =>
+    (Holds c -> Eq Nat (sregs s rzN27) zero) -> Eq ZR (pick ZR c (rzNb (r6reg r) (fun (q : Nat) => zrok c (r61 (f q)))) zrerr) (zrok k1 L) ->
+    SZOut gp N b s t k1 L
+theorem rz_gp (gp N : Nat) (b : Basic) (s : MSt) (t : RSt) (r : Nat) (f : Nat -> RI) (k k1 : Bit) (L : R6L)
+    (hz : Holds k -> Eq Nat (sregs s rzN27) zero) (h : Eq ZR (rzGp k r f) (zrok k1 L))
+    (base : Le r r6n26 -> Eq Nat (sregs s rzN27) zero -> SZOut gp N b s t yes (r61 (f (add five r)))) : SZOut gp N b s t k1 L :=
+  bit_split k (RzGpG gp N b s t r f k1 L)
+    (fun (hy : Holds k) (hz1 : Holds yes -> Eq Nat (sregs s rzN27) zero) (e : Eq ZR (rzNb (r6reg r) (fun (q : Nat) => zrok yes (r61 (f q)))) (zrok k1 L)) =>
+      rz_nb_inv r (fun (q : Nat) => zrok yes (r61 (f q))) k1 L e (SZOut gp N b s t k1 L)
+        (fun (hr : Le r r6n26) (e2 : Eq ZR (zrok yes (r61 (f (add five r)))) (zrok k1 L)) =>
+          @eq_subst ZR (zrok yes (r61 (f (add five r)))) (zrok k1 L) (fun (z : ZR) => SZOut gp N b s t (zrK z) (zrL z)) e2 (base hr (hz1 decide))))
+    (fun (hn : Same k no) (hz1 : Holds no -> Eq Nat (sregs s rzN27) zero) (e : Eq ZR zrerr (zrok k1 L)) => rz_err k1 L (SZOut gp N b s t k1 L) e)
+    hz h
+
+theorem rz_simB (gp N : Nat) (s : MSt) (t : RSt) (hR : Rel gp N s t) (k : Bit) (hz : Holds k -> Eq Nat (sregs s rzN27) zero) :
+    forall (b : Basic), SZM gp N s t k b :=
+  basicInd (SZM gp N s t k)
+    (fun (rd n : Nat) (k1 : Bit) (L : R6L) (h : Eq ZR (pick ZR (andB (beq rd rzN27) (isZero n)) (zrok yes r6nil) (rzLift k (lowerB (li rd n)))) (zrok k1 L)) (hs : Truth) =>
+      bit_split (andB (beq rd rzN27) (isZero n))
+        (fun (c : Bit) => Eq ZR (pick ZR c (zrok yes r6nil) (rzLift k (lowerB (li rd n)))) (zrok k1 L) -> SZOut gp N (li rd n) s t k1 L)
+        (fun (hy : Holds (andB (beq rd rzN27) (isZero n))) (e : Eq ZR (zrok yes r6nil) (zrok k1 L)) =>
+          @eq_subst ZR (zrok yes r6nil) (zrok k1 L) (fun (z : ZR) => SZOut gp N (li rd n) s t (zrK z) (zrL z)) e
+            (rz_init gp N rd n s t hR (beq_sound rd rzN27 (rz_andl (beq rd rzN27) (isZero n) hy)) (rz_isz n (rz_andr (beq rd rzN27) (isZero n) hy))))
+        (fun (hn : Same (andB (beq rd rzN27) (isZero n)) no) (e : Eq ZR (rzLift k (lowerB (li rd n))) (zrok k1 L)) =>
+          rz_fb gp N k k1 (li rd n) L s t e hR hz hs
+            (fun (eL : Eq RLR (lowerB (li rd n)) (rlok L)) => rz_keep (sregs s) rd n (and_left (lowerB_li rd n L eL))))
+        h)
+    (fun (rd a c : Nat) (k1 : Bit) (L : R6L) (h : Eq ZR (rzLift k (lowerB (iadd rd a c))) (zrok k1 L)) (hs : Lt (add (sregs s a) (sregs s c)) r6W) =>
+      rz_fb gp N k k1 (iadd rd a c) L s t h hR hz hs
+        (fun (eL : Eq RLR (lowerB (iadd rd a c)) (rlok L)) => rz_keep (sregs s) rd (add (sregs s a) (sregs s c)) (lowerB_add rd a c L eL (Le rd r6n26) (fun (p : Le rd r6n26) (q : And (Le a r6n26) (And (Le c r6n26) (Eq R6L L (r6FAdd (add five rd) (add five a) (add five c))))) => p))))
+    (fun (rd a c : Nat) (k1 : Bit) (L : R6L) (h : Eq ZR (rzLift k (lowerB (isub rd a c))) (zrok k1 L)) (hs : Truth) =>
+      rz_fb gp N k k1 (isub rd a c) L s t h hR hz hs
+        (fun (eL : Eq RLR (lowerB (isub rd a c)) (rlok L)) => rz_keep (sregs s) rd (natSub (sregs s a) (sregs s c)) (lowerB_sub rd a c L eL (Le rd r6n26) (fun (p : Le rd r6n26) (q : And (Le a r6n26) (And (Le c r6n26) (Eq R6L L (r6FSub (add five rd) (add five a) (add five c))))) => p))))
+    (fun (rd ra : Nat) (k1 : Bit) (L : R6L) (h : Eq ZR (pick ZR (beq ra rzN27) (rzGp k rd rzFLd) (rzLift k (lowerB (ld rd ra)))) (zrok k1 L)) (hs : Lt (sregs s ra) N) =>
+      bit_split (beq ra rzN27)
+        (fun (c : Bit) => Eq ZR (pick ZR c (rzGp k rd rzFLd) (rzLift k (lowerB (ld rd ra)))) (zrok k1 L) -> SZOut gp N (ld rd ra) s t k1 L)
+        (fun (hy : Holds (beq ra rzN27)) (e : Eq ZR (rzGp k rd rzFLd) (zrok k1 L)) =>
+          rz_gp gp N (ld rd ra) s t rd rzFLd k k1 L hz e
+            (fun (hr : Le rd r6n26) (hz0 : Eq Nat (sregs s rzN27) zero) =>
+              @eq_subst Nat rzN27 ra (fun (z : Nat) => Lt (sregs s z) N -> SZOut gp N (ld rd z) s t yes (r61 (rzFLd (add five rd))))
+                (@eq_symm Nat ra rzN27 (beq_sound ra rzN27 hy)) (rz_ld0 gp N rd s t hR hr hz0) hs))
+        (fun (hn : Same (beq ra rzN27) no) (e : Eq ZR (rzLift k (lowerB (ld rd ra))) (zrok k1 L)) =>
+          rz_fb gp N k k1 (ld rd ra) L s t e hR hz hs
+            (fun (eL : Eq RLR (lowerB (ld rd ra)) (rlok L)) => rz_keep (sregs s) rd (smem s (sregs s ra)) (lowerB_ld rd ra L eL (Le rd r6n26) (fun (p : Le ra r6n26) (q : And (Le rd r6n26) (Eq R6L L (r6FLd (add five ra) (add five rd)))) => @and_left (Le rd r6n26) (Eq R6L L (r6FLd (add five ra) (add five rd))) q))))
+        h)
+    (fun (ra rs : Nat) (k1 : Bit) (L : R6L) (h : Eq ZR (pick ZR (beq ra rzN27) (rzGp k rs rzFSt) (rzLift k (lowerB (st ra rs)))) (zrok k1 L)) (hs : Lt (sregs s ra) N) =>
+      bit_split (beq ra rzN27)
+        (fun (c : Bit) => Eq ZR (pick ZR c (rzGp k rs rzFSt) (rzLift k (lowerB (st ra rs)))) (zrok k1 L) -> SZOut gp N (st ra rs) s t k1 L)
+        (fun (hy : Holds (beq ra rzN27)) (e : Eq ZR (rzGp k rs rzFSt) (zrok k1 L)) =>
+          rz_gp gp N (st ra rs) s t rs rzFSt k k1 L hz e
+            (fun (hb : Le rs r6n26) (hz0 : Eq Nat (sregs s rzN27) zero) =>
+              @eq_subst Nat rzN27 ra (fun (z : Nat) => SZOut gp N (st z rs) s t yes (r61 (rzFSt (add five rs))))
+                (@eq_symm Nat ra rzN27 (beq_sound ra rzN27 hy)) (rz_st0 gp N rs s t hR hb hz0)))
+        (fun (hn : Same (beq ra rzN27) no) (e : Eq ZR (rzLift k (lowerB (st ra rs))) (zrok k1 L)) =>
+          rz_fb gp N k k1 (st ra rs) L s t e hR hz hs
+            (fun (eL : Eq RLR (lowerB (st ra rs)) (rlok L)) => eq_refl (sregs s rzN27)))
+        h)
+    (fun (k1 : Bit) (L : R6L) (h : Eq ZR (rzLift k (lowerB fence)) (zrok k1 L)) (hs : Truth) =>
+      rz_fb gp N k k1 fence L s t h hR hz hs (fun (eL : Eq RLR (lowerB fence) (rlok L)) => eq_refl (sregs s rzN27)))
+    (fun (w : SW) (rd ra : Nat) (k1 : Bit) (L : R6L) (h : Eq ZR (rzLift k (lowerB (ldw w rd ra))) (zrok k1 L)) (hs : Truth) =>
+      rz_fb gp N k k1 (ldw w rd ra) L s t h hR hz hs
+        (fun (eL : Eq RLR (lowerB (ldw w rd ra)) (rlok L)) => lowerB_ldw w rd ra L (Eq Nat (sregs (execB (ldw w rd ra) s) rzN27) (sregs s rzN27)) eL))
+    (fun (w : SW) (ra rs : Nat) (k1 : Bit) (L : R6L) (h : Eq ZR (rzLift k (lowerB (stw w ra rs))) (zrok k1 L)) (hs : Truth) =>
+      rz_fb gp N k k1 (stw w ra rs) L s t h hR hz hs
+        (fun (eL : Eq RLR (lowerB (stw w ra rs)) (rlok L)) => eq_refl (sregs s rzN27)))
+
+# ---------------------------------------------------------------------------
+# Code suffixes.
+def rzDrop : Nat -> IList -> IList := fun (j : Nat) (C : IList) => ilistRec (fun (l : IList) => Nat -> IList) (fun (m : Nat) => inil)
+  (fun (x : Instr) (t : IList) (r : Nat -> IList) (m : Nat) => natRec (fun (y : Nat) => IList) (icons x t) (fun (y : Nat) (u : IList) => r y) m) C j
+theorem rz_drop0 : forall (C : IList), Eq IList (rzDrop zero C) C :=
+  ilistInd (fun (C : IList) => Eq IList (rzDrop zero C) C) (eq_refl inil)
+    (fun (x : Instr) (t : IList) (ih : Eq IList (rzDrop zero t) t) => eq_refl (icons x t))
+theorem rz_drop_len : forall (C : IList), Eq IList (rzDrop (ilen C) C) inil :=
+  ilistInd (fun (C : IList) => Eq IList (rzDrop (ilen C) C) inil) (eq_refl inil)
+    (fun (x : Instr) (t : IList) (ih : Eq IList (rzDrop (ilen t) t) inil) => ih)
+def RzDG : IList -> Prop := fun (C : IList) => forall (j : Nat) (i : Instr), Eq OInstr (iget C j) (isome i) -> Eq IList (rzDrop j C) (icons i (rzDrop (succ j) C))
+theorem rz_drop_get : forall (C : IList), RzDG C :=
+  ilistInd RzDG (fun (j : Nat) (i : Instr) (e : Eq OInstr inone (isome i)) => none_ne_some e (Eq IList inil (icons i inil)))
+    (fun (x : Instr) (t : IList) (ih : RzDG t) (j : Nat) =>
+      natInd (fun (m : Nat) => forall (i : Instr), Eq OInstr (iget (icons x t) m) (isome i) -> Eq IList (rzDrop m (icons x t)) (icons i (rzDrop (succ m) (icons x t))))
+        (fun (i : Instr) (e : Eq OInstr (isome x) (isome i)) =>
+          @eq_subst Instr x i (fun (z : Instr) => Eq IList (icons x t) (icons z (rzDrop zero t))) (some_inj e)
+            (@eq_congr IList IList t (rzDrop zero t) (icons x) (@eq_symm IList (rzDrop zero t) t (rz_drop0 t))))
+        (fun (m : Nat) (u : forall (i : Instr), Eq OInstr (iget (icons x t) m) (isome i) -> Eq IList (rzDrop m (icons x t)) (icons i (rzDrop (succ m) (icons x t))))
+             (i : Instr) (e : Eq OInstr (iget t m) (isome i)) => ih m i e)
+        j)
+
+# ---------------------------------------------------------------------------
+# zeroLayout.
+def ZOut : Nat -> Nat -> R6L -> MSt -> RSt -> Prop := fun (gp N : Nat) (P : R6L) (s2 : MSt) (t : RSt) =>
+  forall (X : Prop), (forall (body : R6L), Eq R6L P (r6app body (r61 recall)) -> Rel gp N s2 (execL body t) -> AllSeq body -> X) -> X
+def ZMot : Nat -> Nat -> IList -> Int -> MSt -> Int -> MSt -> Cost -> Nat -> Prop :=
+  fun (gp N : Nat) (C : IList) (pc : Int) (s : MSt) (pc2 : Int) (s2 : MSt) (c : Cost) (n : Nat) =>
+    forall (j : Nat) (k : Bit) (P : R6L) (t : RSt), Eq Int pc (ofNat j) -> Eq Int pc2 (ofNat (ilen C)) ->
+      Eq RLR (lowerZeroFrom k (rzDrop j C)) (rlok P) -> Rel gp N s t -> (Holds k -> Eq Nat (sregs s rzN27) zero) -> ZOut gp N P s2 t
+def ZIM : Nat -> Nat -> IList -> MSt -> Int -> MSt -> Cost -> Nat -> Nat -> Bit -> R6L -> RSt -> Instr -> Prop :=
+  fun (gp N : Nat) (C : IList) (s0 : MSt) (pc3 : Int) (s3 : MSt) (c1 : Cost) (n0 j : Nat) (k : Bit) (P : R6L) (t : RSt) (i : Instr) =>
+    Eq RLR (lowerZeroFrom k (icons i (rzDrop (succ j) C))) (rlok P) -> Safe N i s0 -> ZMot gp N C (stepPc i (ofNat j) s0) (stepSt i s0) pc3 s3 c1 n0 ->
+    Eq Int pc3 (ofNat (ilen C)) -> Rel gp N s0 t -> (Holds k -> Eq Nat (sregs s0 rzN27) zero) -> ZOut gp N P s3 t
+theorem rz_instr (gp N : Nat) (C : IList) (s0 : MSt) (pc3 : Int) (s3 : MSt) (c1 : Cost) (n0 j : Nat) (k : Bit) (P : R6L) (t : RSt) :
+    forall (i : Instr), ZIM gp N C s0 pc3 s3 c1 n0 j k P t i :=
+  instrInd (ZIM gp N C s0 pc3 s3 c1 n0 j k P t)
+    (fun (bb : Basic) (hP : Eq RLR (rzStep (rzB k bb) (rzFromF (rzDrop (succ j) C))) (rlok P)) (hs : Safe N (ib bb) s0)
+         (ih : ZMot gp N C (ofNat (succ j)) (execB bb s0) pc3 s3 c1 n0) (e2 : Eq Int pc3 (ofNat (ilen C))) (hR : Rel gp N s0 t)
+         (hz : Holds k -> Eq Nat (sregs s0 rzN27) zero) (X : Prop)
+         (kk : forall (body : R6L), Eq R6L P (r6app body (r61 recall)) -> Rel gp N s3 (execL body t) -> AllSeq body -> X) =>
+      rz_step_inv (rzFromF (rzDrop (succ j) C)) P (rzB k bb) hP X
+        (fun (k1 : Bit) (ch Q : R6L) (ez : Eq ZR (rzB k bb) (zrok k1 ch)) (eQ : Eq RLR (rzFromF (rzDrop (succ j) C) k1) (rlok Q)) (eP : Eq R6L P (r6app ch Q)) =>
+          rz_simB gp N s0 t hR k hz bb k1 ch ez hs X
+            (fun (R1 : Rel gp N (execB bb s0) (execL ch t)) (h2 : And (Holds k1 -> Eq Nat (sregs (execB bb s0) rzN27) zero) (AllSeq ch)) =>
+              h2 X (fun (hk1 : Holds k1 -> Eq Nat (sregs (execB bb s0) rzN27) zero) (A1 : AllSeq ch) =>
+                ih (succ j) k1 Q (execL ch t) (eq_refl (ofNat (succ j))) e2 eQ R1 hk1 X
+                  (fun (body : R6L) (eB : Eq R6L Q (r6app body (r61 recall))) (RB : Rel gp N s3 (execL body (execL ch t))) (AB : AllSeq body) =>
+                    kk (r6app ch body)
+                      (@eq_trans R6L P (r6app ch Q) (r6app (r6app ch body) (r61 recall)) eP
+                        (@eq_trans R6L (r6app ch Q) (r6app ch (r6app body (r61 recall))) (r6app (r6app ch body) (r61 recall))
+                          (@eq_congr R6L R6L Q (r6app body (r61 recall)) (r6app ch) eB)
+                          (@eq_symm R6L (r6app (r6app ch body) (r61 recall)) (r6app ch (r6app body (r61 recall))) (r6app_assoc body (r61 recall) ch))))
+                      (@eq_subst RSt (execL body (execL ch t)) (execL (r6app ch body) t) (Rel gp N s3)
+                        (@eq_symm RSt (execL (r6app ch body) t) (execL body (execL ch t)) (execL_append ch body t)) RB)
+                      (allseq_app body AB ch A1))))))
+    (fun (r : Nat) (d : Int) (hP : Eq RLR rlerr (rlok P)) => r6_err_ok P (Safe N (bz r d) s0 -> ZMot gp N C (stepPc (bz r d) (ofNat j) s0) s0 pc3 s3 c1 n0 ->
+        Eq Int pc3 (ofNat (ilen C)) -> Rel gp N s0 t -> (Holds k -> Eq Nat (sregs s0 rzN27) zero) -> ZOut gp N P s3 t) hP)
+    (fun (d : Int) (hP : Eq RLR rlerr (rlok P)) => r6_err_ok P (Safe N (jmp d) s0 -> ZMot gp N C (stepPc (jmp d) (ofNat j) s0) s0 pc3 s3 c1 n0 ->
+        Eq Int pc3 (ofNat (ilen C)) -> Rel gp N s0 t -> (Holds k -> Eq Nat (sregs s0 rzN27) zero) -> ZOut gp N P s3 t) hP)
+
+theorem rz_layout (gp N : Nat) (C : IList) (pc : Int) (s : MSt) (pc2 : Int) (s2 : MSt) (cs : Cost) (n : Nat)
+    (h : R6SRun C N pc s pc2 s2 cs n) : ZMot gp N C pc s pc2 s2 cs n :=
+  h (ZMot gp N C)
+    (fun (pc0 : Int) (s0 : MSt) (j : Nat) (k : Bit) (P : R6L) (t : RSt) (e1 : Eq Int pc0 (ofNat j)) (e2 : Eq Int pc0 (ofNat (ilen C)))
+         (hP : Eq RLR (lowerZeroFrom k (rzDrop j C)) (rlok P)) (hR : Rel gp N s0 t) (hz : Holds k -> Eq Nat (sregs s0 rzN27) zero) (X : Prop)
+         (kk : forall (body : R6L), Eq R6L P (r6app body (r61 recall)) -> Rel gp N s0 (execL body t) -> AllSeq body -> X) =>
+      let ej := r6ofnat_inj j (ilen C) (@eq_trans Int (ofNat j) pc0 (ofNat (ilen C)) (@eq_symm Int pc0 (ofNat j) e1) e2);
+      let hd := @eq_trans IList (rzDrop j C) (rzDrop (ilen C) C) inil (@eq_congr Nat IList j (ilen C) (fun (z : Nat) => rzDrop z C) ej) (rz_drop_len C);
+      let hP2 := @eq_subst IList (rzDrop j C) inil (fun (l : IList) => Eq RLR (lowerZeroFrom k l) (rlok P)) hd hP;
+      kk r6nil (r6_ok_inj P (r61 recall) (@eq_symm RLR (rlok (r61 recall)) (rlok P) hP2)) hR r6tt)
+    (fun (pc0 : Int) (s0 : MSt) (i : Instr) (pc3 : Int) (s3 : MSt) (c1 : Cost) (n0 : Nat) (hf : Eq OInstr (fetch C pc0) (isome i)) (hs : Safe N i s0)
+         (ih : ZMot gp N C (stepPc i pc0 s0) (stepSt i s0) pc3 s3 c1 n0) (j : Nat) (k : Bit) (P : R6L) (t : RSt) (e1 : Eq Int pc0 (ofNat j))
+         (e2 : Eq Int pc3 (ofNat (ilen C))) (hP : Eq RLR (lowerZeroFrom k (rzDrop j C)) (rlok P)) (hR : Rel gp N s0 t) (hz : Holds k -> Eq Nat (sregs s0 rzN27) zero) =>
+      @eq_subst Int (ofNat j) pc0
+        (fun (z : Int) => Eq OInstr (fetch C z) (isome i) -> ZMot gp N C (stepPc i z s0) (stepSt i s0) pc3 s3 c1 n0 -> ZOut gp N P s3 t)
+        (@eq_symm Int pc0 (ofNat j) e1)
+        (fun (hf2 : Eq OInstr (iget C j) (isome i)) (ih2 : ZMot gp N C (stepPc i (ofNat j) s0) (stepSt i s0) pc3 s3 c1 n0) =>
+          rz_instr gp N C s0 pc3 s3 c1 n0 j k P t i
+            (@eq_subst IList (rzDrop j C) (icons i (rzDrop (succ j) C)) (fun (l : IList) => Eq RLR (lowerZeroFrom k l) (rlok P)) (rz_drop_get C j i hf2) hP)
+            hs ih2 e2 hR hz)
+        hf ih)
+
+# ---------------------------------------------------------------------------
+# lowerProgram_zero_correct and lowerProgram_ordinary_correct.
+def RZCOut : Nat -> Nat -> IList -> R6L -> MSt -> Cost -> RSt -> MSt -> Prop :=
+  fun (gp N : Nat) (C : IList) (P : R6L) (s : MSt) (cs : Cost) (t : RSt) (s2 : MSt) => forall (X : Prop),
+    (Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs -> forall (t2 : RSt),
+      RSteps P (ofNat zero) t (ofNat (natSub (r6len P) one)) t2 (natSub (r6len P) one) -> Rel gp N s2 t2 ->
+      Eq ORI (fetchR P (ofNat (natSub (r6len P) one))) (orSome recall) -> X) -> X
+theorem rz_len (P body : R6L) (eB : Eq R6L P (r6app body (r61 recall))) : Eq Nat (natSub (r6len P) one) (r6len body) :=
+  @eq_trans Nat (natSub (r6len P) one) (natSub (add one (r6len body)) one) (r6len body)
+    (@eq_congr Nat Nat (r6len P) (add one (r6len body)) (fun (z : Nat) => natSub z one)
+      (@eq_trans Nat (r6len P) (r6len (r6app body (r61 recall))) (add one (r6len body)) (@eq_congr R6L Nat P (r6app body (r61 recall)) r6len eB)
+        (r6len_app (r61 recall) body)))
+    (@eq_congr Nat Nat (add one (r6len body)) (succ (r6len body)) (fun (z : Nat) => natSub z one) (add_comm one (r6len body)))
+theorem lowerProgram_zero_correct (gp N : Nat) (C : IList) (P : R6L) (hz : Eq Bit (usesZeroTemp C) yes) (hp : Eq RLR (lowerProgram C) (rlok P))
+    (s s2 : MSt) (cs : Cost) (n : Nat) (run : R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n) (t : RSt) (hr : Rel gp N s t) :
+    RZCOut gp N C P s cs t s2 :=
+  fun (X : Prop) (kk : Steps C (ofNat zero) s (ofNat (ilen C)) s2 cs -> forall (t2 : RSt),
+      RSteps P (ofNat zero) t (ofNat (natSub (r6len P) one)) t2 (natSub (r6len P) one) -> Rel gp N s2 t2 ->
+      Eq ORI (fetchR P (ofNat (natSub (r6len P) one))) (orSome recall) -> X) =>
+    let hp2 := @eq_trans RLR (lowerZeroFrom no C) (lowerProgram C) (rlok P)
+      (@eq_symm RLR (lowerProgram C) (lowerZeroFrom no C) (pick_t RLR (usesZeroTemp C) (lowerZeroFrom no C) (lowerA C) hz)) hp;
+    let hp3 := @eq_subst IList C (rzDrop zero C) (fun (l : IList) => Eq RLR (lowerZeroFrom no l) (rlok P)) (@eq_symm IList (rzDrop zero C) C (rz_drop0 C)) hp2;
+    rz_layout gp N C (ofNat zero) s (ofNat (ilen C)) s2 cs n run zero no P t (eq_refl (ofNat zero)) (eq_refl (ofNat (ilen C))) hp3 hr
+      (fun (h : Holds no) => holds_no h (Eq Nat (sregs s rzN27) zero)) X
+      (fun (body : R6L) (eB : Eq R6L P (r6app body (r61 recall))) (RB : Rel gp N s2 (execL body t)) (AB : AllSeq body) =>
+        let L := r6len body;
+        let eL := rz_len P body eB;
+        let rs0 := @eq_subst Nat (add zero L) L (fun (z : Nat) => RSteps (r6app body (r61 recall)) (ofNat zero) t (ofNat z) (execL body t) L)
+          (zero_add L) (run_seq (r61 recall) body r6nil t AB);
+        let rs1 := @eq_subst R6L (r6app body (r61 recall)) P (fun (Q : R6L) => RSteps Q (ofNat zero) t (ofNat L) (execL body t) L)
+          (@eq_symm R6L P (r6app body (r61 recall)) eB) rs0;
+        let fe1 := @eq_subst R6L (r6app body (r61 recall)) P (fun (Q : R6L) => Eq ORI (fetchR Q (ofNat L)) (orSome recall))
+          (@eq_symm R6L P (r6app body (r61 recall)) eB) (fetchR_mid body r6nil recall);
+        kk (r6srun_toSteps C N (ofNat zero) (ofNat (ilen C)) s s2 cs n run) (execL body t)
+          (@eq_subst Nat L (natSub (r6len P) one) (fun (z : Nat) => RSteps P (ofNat zero) t (ofNat z) (execL body t) z)
+            (@eq_symm Nat (natSub (r6len P) one) L eL) rs1)
+          RB
+          (@eq_subst Nat L (natSub (r6len P) one) (fun (z : Nat) => Eq ORI (fetchR P (ofNat z)) (orSome recall))
+            (@eq_symm Nat (natSub (r6len P) one) L eL) fe1))
+theorem lowerProgram_ordinary_correct (gp N : Nat) (C : IList) (P : R6L) (hz : Eq Bit (usesZeroTemp C) no) (hp : Eq RLR (lowerProgram C) (rlok P))
+    (s s2 : MSt) (cs : Cost) (n : Nat) (run : R6SRun C N (ofNat zero) s (ofNat (ilen C)) s2 cs n) (t : RSt) (hr : Rel gp N s t) :
+    R6CCOut gp N C P s cs t s2 n :=
+  r6lowerA_correct gp N C P
+    (@eq_trans RLR (lowerA C) (lowerProgram C) (rlok P)
+      (@eq_symm RLR (lowerProgram C) (lowerA C) (pick_f RLR (usesZeroTemp C) (lowerZeroFrom no C) (lowerA C) hz)) hp)
+    s s2 cs n run t hr
+
+# ---------------------------------------------------------------------------
+# Instances.
+def rzExC : IList := icons (ib (li rzN27 zero)) (icons (ib (ld one rzN27)) (icons (ib (st rzN27 one)) inil))
+theorem rz_ex_uses : Eq Bit (usesZeroTemp rzExC) yes := eq_refl yes
+# Uninitialised zero temporary and a branch are both rejected.
+theorem rz_ex_uninit : Eq RLR (lowerZeroFrom no (icons (ib (ld one rzN27)) inil)) rlerr := eq_refl rlerr
+theorem rz_ex_branch : Eq RLR (lowerZeroFrom yes (icons (jmp (ofNat zero)) inil)) rlerr := eq_refl rlerr
+# init27 chunk is empty and marks x27 known (symbolic: pick is strict, so the
+# ordinary li branch is not evaluated).
+theorem rz_ex_initB : Eq ZR (rzB no (li rzN27 zero)) (zrok yes r6nil) :=
+  pick_t ZR (andB (beq rzN27 rzN27) (isZero zero)) (zrok yes r6nil) (rzLift no (lowerB (li rzN27 zero))) (beq_refl rzN27)
+theorem rz_ex_init : SZOut zero zero (li rzN27 zero) r6s0 r6tz yes r6nil :=
+  rz_simB zero zero r6s0 r6tz r6_ex_rel0 no (fun (h : Holds no) => holds_no h (Eq Nat (sregs r6s0 rzN27) zero)) (li rzN27 zero) yes r6nil
+    rz_ex_initB r6tt
