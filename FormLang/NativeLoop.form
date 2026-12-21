@@ -1,0 +1,176 @@
+import NativeRuntime
+
+# Port of FormLang/Stage2/NativeLoop.lean: whole execution of the runtime RV64
+# encoder for supported straight-line Form ISA inputs. Addresses and lengths are
+# Form words. The output span includes the final ECALL. This is not a native ELF
+# loader theorem.
+
+# Every record of the input list is supported.
+def AllSup : List Basic -> Prop := lrec Basic (fun (l : List Basic) => Prop) Truth
+  (fun (b : Basic) (t : List Basic) (r : Prop) => And (ncSupported (ib b)) r)
+
+theorem wlen_app (ys : NList) : forall (xs : NList), Eq Nat (nrWLen (kaApp xs ys)) (add (nrWLen xs) (nrWLen ys)) :=
+  nrListInd (fun (xs : NList) => Eq Nat (nrWLen (kaApp xs ys)) (add (nrWLen xs) (nrWLen ys)))
+    (@eq_symm Nat (add zero (nrWLen ys)) (nrWLen ys) (nat_zero_add (nrWLen ys)))
+    (fun (h : Nat) (t : NList) (ih : Eq Nat (nrWLen (kaApp t ys)) (add (nrWLen t) (nrWLen ys))) =>
+      @eq_trans Nat (succ (nrWLen (kaApp t ys))) (succ (add (nrWLen t) (nrWLen ys))) (add (succ (nrWLen t)) (nrWLen ys))
+        (@eq_congr Nat Nat (nrWLen (kaApp t ys)) (add (nrWLen t) (nrWLen ys)) succ ih)
+        (@eq_symm Nat (add (succ (nrWLen t)) (nrWLen ys)) (succ (add (nrWLen t) (nrWLen ys))) (succ_add (nrWLen ys) (nrWLen t))))
+
+# traverse (Lean): the record loop.
+def nlTrP : List Basic -> MSt -> MSt -> Prop := fun (bs : List Basic) (s out : MSt) =>
+  And (Eq Heap (smem out) (writeWords (smem s) (sregs s two) (nativeWords bs)))
+  (And (Eq Nat (sregs out two) (add (sregs s two) (nrWLen (nativeWords bs))))
+  (And (Eq Nat (sregs out one) (add (sregs s one) (nrIL bs))) (And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) (sregs s nTwelve)))))
+def nlRuns : Stmt -> MSt -> (MSt -> Prop) -> Prop := fun (p : Stmt) (s : MSt) (Q : MSt -> Prop) =>
+  Ex MSt (fun (out : MSt) => Ex Cost (fun (c : Cost) => And (Eval p s out c) (Q out)))
+theorem nl_runs_intro (p : Stmt) (s out : MSt) (c : Cost) (Q : MSt -> Prop) (e : Eval p s out c) (q : Q out) : nlRuns p s Q :=
+  @ex_intro MSt (fun (o : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval p s o c2) (Q o))) out
+    (@ex_intro Cost (fun (c2 : Cost) => And (Eval p s out c2) (Q out)) c (@and_intro (Eval p s out c) (Q out) e q))
+def nlTrH : List Basic -> MSt -> Prop := fun (bs : List Basic) (s : MSt) =>
+  And (Input bs (smem s) (sregs s one)) (And (Eq Nat (sregs s nTen) (length Basic bs))
+    (Apart (sregs s one) (nrIL bs) (sregs s two) (nrWLen (nativeWords bs))))
+def nlTrC : List Basic -> Prop := fun (bs : List Basic) => AllSup bs -> forall (s : MSt), nlTrH bs s -> nlRuns (swhile nTen bodyStmt) s (nlTrP bs s)
+
+theorem nl_tr_nil : nlTrC (nilL Basic) :=
+  fun (ok : Truth) (s : MSt) (h : nlTrH (nilL Basic) s) =>
+    nl_runs_intro (swhile nTen bodyStmt) s s brC (nlTrP (nilL Basic) s)
+      (@eval_w_z nTen bodyStmt s (@and_left (Eq Nat (sregs s nTen) zero) (Apart (sregs s one) zero (sregs s two) zero)
+        (@and_right (Input (nilL Basic) (smem s) (sregs s one)) (And (Eq Nat (sregs s nTen) zero) (Apart (sregs s one) zero (sregs s two) zero)) h)))
+      (@and_intro (Eq Heap (smem s) (smem s)) (And (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s one) (sregs s one)) (And (Eq Nat (sregs s nTen) zero) (Eq Nat (sregs s nTwelve) (sregs s nTwelve)))))
+        (eq_refl (smem s))
+      (@and_intro (Eq Nat (sregs s two) (sregs s two)) (And (Eq Nat (sregs s one) (sregs s one)) (And (Eq Nat (sregs s nTen) zero) (Eq Nat (sregs s nTwelve) (sregs s nTwelve))))
+        (eq_refl (sregs s two))
+      (@and_intro (Eq Nat (sregs s one) (sregs s one)) (And (Eq Nat (sregs s nTen) zero) (Eq Nat (sregs s nTwelve) (sregs s nTwelve)))
+        (eq_refl (sregs s one))
+      (@and_intro (Eq Nat (sregs s nTen) zero) (Eq Nat (sregs s nTwelve) (sregs s nTwelve))
+        (@and_left (Eq Nat (sregs s nTen) zero) (Apart (sregs s one) zero (sregs s two) zero)
+          (@and_right (Input (nilL Basic) (smem s) (sregs s one)) (And (Eq Nat (sregs s nTen) zero) (Apart (sregs s one) zero (sregs s two) zero)) h))
+        (eq_refl (sregs s nTwelve))))))
+
+# Apart bookkeeping for one loop step.
+theorem nl_ap_tail (r1 r2 il lw lr : Nat) (ha : Apart r1 (add four il) r2 (add lw lr)) : Apart (add r1 four) il r2 lw :=
+  ha (Apart (add r1 four) il r2 lw)
+    (fun (h : Le (add r1 (add four il)) r2) => fun (R : Prop) (f : Le (add (add r1 four) il) r2 -> R) (g : Le (add r2 lw) (add r1 four) -> R) =>
+      f (@eq_subst Nat (add r1 (add four il)) (add (add r1 four) il) (fun (z : Nat) => Le z r2) (@eq_symm Nat (add (add r1 four) il) (add r1 (add four il)) (add_assoc r1 four il)) h))
+    (fun (h : Le (add r2 (add lw lr)) r1) => fun (R : Prop) (f : Le (add (add r1 four) il) r2 -> R) (g : Le (add r2 lw) (add r1 four) -> R) =>
+      g (le_trans (add r2 lw) r1 (add r1 four)
+          (le_trans (add r2 lw) (add r2 (add lw lr)) r1
+            (@eq_subst Nat (add (add r2 lw) lr) (add r2 (add lw lr)) (fun (z : Nat) => Le (add r2 lw) z) (add_assoc r2 lw lr) (le_add_r (add r2 lw) lr)) h)
+          (le_add_r r1 four)))
+theorem nl_ap_sep (r1 r2 il lw lr : Nat) (ha : Apart r1 (add four il) r2 (add lw lr)) : Apart (add r1 four) il (add r2 lw) lr :=
+  ha (Apart (add r1 four) il (add r2 lw) lr)
+    (fun (h : Le (add r1 (add four il)) r2) => fun (R : Prop) (f : Le (add (add r1 four) il) (add r2 lw) -> R) (g : Le (add (add r2 lw) lr) (add r1 four) -> R) =>
+      f (le_trans (add (add r1 four) il) r2 (add r2 lw)
+          (@eq_subst Nat (add r1 (add four il)) (add (add r1 four) il) (fun (z : Nat) => Le z r2) (@eq_symm Nat (add (add r1 four) il) (add r1 (add four il)) (add_assoc r1 four il)) h)
+          (le_add_r r2 lw)))
+    (fun (h : Le (add r2 (add lw lr)) r1) => fun (R : Prop) (f : Le (add (add r1 four) il) (add r2 lw) -> R) (g : Le (add (add r2 lw) lr) (add r1 four) -> R) =>
+      g (le_trans (add (add r2 lw) lr) r1 (add r1 four)
+          (@eq_subst Nat (add r2 (add lw lr)) (add (add r2 lw) lr) (fun (z : Nat) => Le z r1) (@eq_symm Nat (add (add r2 lw) lr) (add r2 (add lw lr)) (add_assoc r2 lw lr)) h)
+          (le_add_r r1 four)))
+
+# The post-condition of the cons step, from the tail post-condition at the body output v.
+def nlPost : Heap -> Nat -> Nat -> Nat -> NList -> Nat -> MSt -> Prop := fun (m : Heap) (r2 r1 r12 : Nat) (W : NList) (il : Nat) (out : MSt) =>
+  And (Eq Heap (smem out) (writeWords m r2 W))
+  (And (Eq Nat (sregs out two) (add r2 (nrWLen W)))
+  (And (Eq Nat (sregs out one) (add r1 il)) (And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) r12))))
+theorem nl_post (m : Heap) (r2 r1 r12 : Nat) (ws rs : NList) (il : Nat) (v out : MSt)
+    (hmem : Eq Heap (smem v) (writeWords m r2 ws)) (hptr : Eq Nat (sregs v two) (add r2 (nrWLen ws)))
+    (hsrc : Eq Nat (sregs v one) (add r1 four)) (hst : Eq Nat (sregs v nTwelve) r12)
+    (p : nlPost (smem v) (sregs v two) (sregs v one) (sregs v nTwelve) rs il out) : nlPost m r2 r1 r12 (kaApp ws rs) (add four il) out :=
+  p (nlPost m r2 r1 r12 (kaApp ws rs) (add four il) out)
+   (fun (pm : Eq Heap (smem out) (writeWords (smem v) (sregs v two) rs))
+    (q : And (Eq Nat (sregs out two) (add (sregs v two) (nrWLen rs))) (And (Eq Nat (sregs out one) (add (sregs v one) il)) (And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) (sregs v nTwelve))))) =>
+   q (nlPost m r2 r1 r12 (kaApp ws rs) (add four il) out)
+   (fun (pp : Eq Nat (sregs out two) (add (sregs v two) (nrWLen rs))) (q2 : And (Eq Nat (sregs out one) (add (sregs v one) il)) (And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) (sregs v nTwelve)))) =>
+   q2 (nlPost m r2 r1 r12 (kaApp ws rs) (add four il) out)
+   (fun (ps : Eq Nat (sregs out one) (add (sregs v one) il)) (q3 : And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) (sregs v nTwelve))) =>
+   q3 (nlPost m r2 r1 r12 (kaApp ws rs) (add four il) out)
+   (fun (pz : Eq Nat (sregs out nTen) zero) (pt : Eq Nat (sregs out nTwelve) (sregs v nTwelve)) =>
+    @and_intro (Eq Heap (smem out) (writeWords m r2 (kaApp ws rs)))
+      (And (Eq Nat (sregs out two) (add r2 (nrWLen (kaApp ws rs)))) (And (Eq Nat (sregs out one) (add r1 (add four il))) (And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) r12))))
+      (@eq_trans Heap (smem out) (writeWords (smem v) (sregs v two) rs) (writeWords m r2 (kaApp ws rs)) pm
+        (@eq_trans Heap (writeWords (smem v) (sregs v two) rs) (writeWords (writeWords m r2 ws) (add r2 (nrWLen ws)) rs) (writeWords m r2 (kaApp ws rs))
+          (nr_w3 (smem v) (writeWords m r2 ws) (sregs v two) (add r2 (nrWLen ws)) rs rs hmem hptr (eq_refl rs))
+          (@eq_symm Heap (writeWords m r2 (kaApp ws rs)) (writeWords (writeWords m r2 ws) (add r2 (nrWLen ws)) rs) (writeWords_append m r2 ws rs))))
+    (@and_intro (Eq Nat (sregs out two) (add r2 (nrWLen (kaApp ws rs)))) (And (Eq Nat (sregs out one) (add r1 (add four il))) (And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) r12)))
+      (@eq_trans Nat (sregs out two) (add (add r2 (nrWLen ws)) (nrWLen rs)) (add r2 (nrWLen (kaApp ws rs)))
+        (@eq_trans Nat (sregs out two) (add (sregs v two) (nrWLen rs)) (add (add r2 (nrWLen ws)) (nrWLen rs)) pp
+          (@eq_congr Nat Nat (sregs v two) (add r2 (nrWLen ws)) (fun (z : Nat) => add z (nrWLen rs)) hptr))
+        (@eq_trans Nat (add (add r2 (nrWLen ws)) (nrWLen rs)) (add r2 (add (nrWLen ws) (nrWLen rs))) (add r2 (nrWLen (kaApp ws rs)))
+          (add_assoc r2 (nrWLen ws) (nrWLen rs))
+          (@eq_congr Nat Nat (add (nrWLen ws) (nrWLen rs)) (nrWLen (kaApp ws rs)) (fun (z : Nat) => add r2 z) (@eq_symm Nat (nrWLen (kaApp ws rs)) (add (nrWLen ws) (nrWLen rs)) (wlen_app rs ws)))))
+    (@and_intro (Eq Nat (sregs out one) (add r1 (add four il))) (And (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) r12))
+      (@eq_trans Nat (sregs out one) (add (add r1 four) il) (add r1 (add four il))
+        (@eq_trans Nat (sregs out one) (add (sregs v one) il) (add (add r1 four) il) ps (@eq_congr Nat Nat (sregs v one) (add r1 four) (fun (z : Nat) => add z il) hsrc))
+        (add_assoc r1 four il))
+    (@and_intro (Eq Nat (sregs out nTen) zero) (Eq Nat (sregs out nTwelve) r12) pz
+      (@eq_trans Nat (sregs out nTwelve) (sregs v nTwelve) r12 pt hst))))))))
+
+theorem nl_input_tr (t : List Basic) (m m2 : Heap) (p p2 : Nat) (em : Eq Heap m m2) (ep : Eq Nat p p2) (h : Input t m p) : Input t m2 p2 :=
+  @eq_subst Nat p p2 (fun (z : Nat) => Input t m2 z) ep (@eq_subst Heap m m2 (fun (z : Heap) => Input t z p) em h)
+theorem nl_apart_tr (a b c d a2 c2 : Nat) (ea : Eq Nat a a2) (ec : Eq Nat c c2) (h : Apart a b c d) : Apart a2 b c2 d :=
+  @eq_subst Nat c c2 (fun (z : Nat) => Apart a2 b z d) ec (@eq_subst Nat a a2 (fun (z : Nat) => Apart z b c d) ea h)
+theorem nl_ex_elim (p : Stmt) (s : MSt) (Q : MSt -> Prop) (G : Prop) (h : nlRuns p s Q) (k : forall (out : MSt) (c : Cost), Eval p s out c -> Q out -> G) : G :=
+  h G (fun (out : MSt) (e : Ex Cost (fun (c : Cost) => And (Eval p s out c) (Q out))) =>
+    e G (fun (c : Cost) (a : And (Eval p s out c) (Q out)) => k out c (@and_left (Eval p s out c) (Q out) a) (@and_right (Eval p s out c) (Q out) a)))
+
+# One loop step, generic over the body output v.
+theorem nl_step (t : List Basic) (ih : nlTrC t) (okT : AllSup t) (ws : NList) (s v : MSt) (c1 : Cost) (ev : Eval bodyStmt s v c1)
+    (hmem : Eq Heap (smem v) (writeWords (smem s) (sregs s two) ws)) (hptr : Eq Nat (sregs v two) (add (sregs s two) (nrWLen ws)))
+    (hsrc : Eq Nat (sregs v one) (add (sregs s one) four)) (hleft : Eq Nat (sregs v nTen) (natSub (sregs s nTen) one))
+    (hst : Eq Nat (sregs v nTwelve) (sregs s nTwelve)) (tail : Input t (smem s) (add (sregs s one) four))
+    (hc : Eq Nat (sregs s nTen) (succ (length Basic t)))
+    (ha : Apart (sregs s one) (add four (nrIL t)) (sregs s two) (add (nrWLen ws) (nrWLen (nativeWords t)))) :
+    nlRuns (swhile nTen bodyStmt) s (nlPost (smem s) (sregs s two) (sregs s one) (sregs s nTwelve) (kaApp ws (nativeWords t)) (add four (nrIL t))) :=
+  nl_ex_elim (swhile nTen bodyStmt) v (nlTrP t v)
+    (nlRuns (swhile nTen bodyStmt) s (nlPost (smem s) (sregs s two) (sregs s one) (sregs s nTwelve) (kaApp ws (nativeWords t)) (add four (nrIL t))))
+    (ih okT v
+      (@and_intro (Input t (smem v) (sregs v one)) (And (Eq Nat (sregs v nTen) (length Basic t)) (Apart (sregs v one) (nrIL t) (sregs v two) (nrWLen (nativeWords t))))
+        (nl_input_tr t (writeWords (smem s) (sregs s two) ws) (smem v) (add (sregs s one) four) (sregs v one)
+          (@eq_symm Heap (smem v) (writeWords (smem s) (sregs s two) ws) hmem) (@eq_symm Nat (sregs v one) (add (sregs s one) four) hsrc)
+          (input_write t (smem s) (add (sregs s one) four) (sregs s two) ws tail (nl_ap_tail (sregs s one) (sregs s two) (nrIL t) (nrWLen ws) (nrWLen (nativeWords t)) ha)))
+      (@and_intro (Eq Nat (sregs v nTen) (length Basic t)) (Apart (sregs v one) (nrIL t) (sregs v two) (nrWLen (nativeWords t)))
+        (@eq_trans Nat (sregs v nTen) (natSub (sregs s nTen) one) (length Basic t) hleft
+          (@eq_congr Nat Nat (sregs s nTen) (succ (length Basic t)) (fun (z : Nat) => natSub z one) hc))
+        (nl_apart_tr (add (sregs s one) four) (nrIL t) (add (sregs s two) (nrWLen ws)) (nrWLen (nativeWords t)) (sregs v one) (sregs v two)
+          (@eq_symm Nat (sregs v one) (add (sregs s one) four) hsrc) (@eq_symm Nat (sregs v two) (add (sregs s two) (nrWLen ws)) hptr)
+          (nl_ap_sep (sregs s one) (sregs s two) (nrIL t) (nrWLen ws) (nrWLen (nativeWords t)) ha)))))
+    (fun (out : MSt) (c : Cost) (run : Eval (swhile nTen bodyStmt) v out c) (post : nlTrP t v out) =>
+      nl_runs_intro (swhile nTen bodyStmt) s out (costAdd (costAdd (costAdd brC c1) brC) c)
+        (nlPost (smem s) (sregs s two) (sregs s one) (sregs s nTwelve) (kaApp ws (nativeWords t)) (add four (nrIL t)))
+        (@eval_w_nz nTen bodyStmt s v out c1 c
+          (fun (z : Eq Nat (sregs s nTen) zero) => succ_ne_zero (length Basic t) Falsity (@eq_trans Nat (succ (length Basic t)) (sregs s nTen) zero (@eq_symm Nat (sregs s nTen) (succ (length Basic t)) hc) z))
+          ev run)
+        (nl_post (smem s) (sregs s two) (sregs s one) (sregs s nTwelve) ws (nativeWords t) (nrIL t) v out hmem hptr hsrc hst post))
+
+def nlWs : Basic -> NList := fun (b : Basic) => ncEncoded (ncOperands (ib b)) (ncChunks (ib b))
+theorem nl_tr_cons (b : Basic) (t : List Basic) (ih : nlTrC t) : nlTrC (consL Basic b t) :=
+  fun (ok : And (ncSupported (ib b)) (AllSup t)) (s : MSt) (h : nlTrH (consL Basic b t) s) =>
+  ok (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s)) (fun (sup : ncSupported (ib b)) (okT : AllSup t) =>
+  h (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s)) (fun (hin : Input (consL Basic b t) (smem s) (sregs s one))
+    (r : And (Eq Nat (sregs s nTen) (succ (length Basic t))) (Apart (sregs s one) (add four (nrIL t)) (sregs s two) (nrWLen (kaApp (nlWs b) (nativeWords t))))) =>
+  hin (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s)) (fun (hr : HasRecord (ib b) (smem s) (sregs s one)) (tail : Input t (smem s) (add (sregs s one) four)) =>
+  r (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s)) (fun (hc : Eq Nat (sregs s nTen) (succ (length Basic t)))
+    (ha : Apart (sregs s one) (add four (nrIL t)) (sregs s two) (nrWLen (kaApp (nlWs b) (nativeWords t)))) =>
+  body_run b s sup hr (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s))
+   (fun (hmem : Eq Heap (smem (brun bodyStmt s)) (writeWords (smem s) (sregs s two) (nlWs b)))
+    (q : And (Eq Nat (sregs (brun bodyStmt s) two) (add (sregs s two) (nrLen (ncChunks (ib b)))))
+      (And (Eq Nat (sregs (brun bodyStmt s) one) (add (sregs s one) four)) (And (Eq Nat (sregs (brun bodyStmt s) nTen) (natSub (sregs s nTen) one)) (Eq Nat (sregs (brun bodyStmt s) nTwelve) (sregs s nTwelve))))) =>
+   q (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s))
+   (fun (hptr : Eq Nat (sregs (brun bodyStmt s) two) (add (sregs s two) (nrLen (ncChunks (ib b)))))
+    (q2 : And (Eq Nat (sregs (brun bodyStmt s) one) (add (sregs s one) four)) (And (Eq Nat (sregs (brun bodyStmt s) nTen) (natSub (sregs s nTen) one)) (Eq Nat (sregs (brun bodyStmt s) nTwelve) (sregs s nTwelve)))) =>
+   q2 (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s))
+   (fun (hsrc : Eq Nat (sregs (brun bodyStmt s) one) (add (sregs s one) four))
+    (q3 : And (Eq Nat (sregs (brun bodyStmt s) nTen) (natSub (sregs s nTen) one)) (Eq Nat (sregs (brun bodyStmt s) nTwelve) (sregs s nTwelve))) =>
+   q3 (nlRuns (swhile nTen bodyStmt) s (nlTrP (consL Basic b t) s))
+   (fun (hleft : Eq Nat (sregs (brun bodyStmt s) nTen) (natSub (sregs s nTen) one)) (hst : Eq Nat (sregs (brun bodyStmt s) nTwelve) (sregs s nTwelve)) =>
+    nl_step t ih okT (nlWs b) s (brun bodyStmt s) (bcostRun bodyStmt s) (brun_eval bodyStmt body_branching s) hmem
+      (@eq_trans Nat (sregs (brun bodyStmt s) two) (add (sregs s two) (nrLen (ncChunks (ib b)))) (add (sregs s two) (nrWLen (nlWs b))) hptr
+        (@eq_congr Nat Nat (nrLen (ncChunks (ib b))) (nrWLen (nlWs b)) (fun (z : Nat) => add (sregs s two) z)
+          (@eq_symm Nat (nrWLen (nlWs b)) (nrLen (ncChunks (ib b))) (encoded_length (ncOperands (ib b)) (ncChunks (ib b))))))
+      hsrc hleft hst tail hc
+      (@eq_subst Nat (nrWLen (kaApp (nlWs b) (nativeWords t))) (add (nrWLen (nlWs b)) (nrWLen (nativeWords t)))
+        (fun (z : Nat) => Apart (sregs s one) (add four (nrIL t)) (sregs s two) z) (wlen_app (nativeWords t) (nlWs b)) ha)))))))))
+theorem traverse (bs : List Basic) (ok : AllSup bs) (s : MSt) (h : nlTrH bs s) : nlRuns (swhile nTen bodyStmt) s (nlTrP bs s) :=
+  lind Basic nlTrC nl_tr_nil nl_tr_cons bs ok s h
