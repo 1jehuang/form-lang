@@ -235,6 +235,11 @@ and type inference, not just a status code or a list of theorem names.
    reads the scoped term actions. Local variables must be in scope and
    global references must resolve to earlier, completed declarations.
    A frame with unknown actions or an unfinished term is rejected.
+   [BindClosed](../scripts/kernel/machine/BindClosed.form) then walks
+   the actual in-memory type and body of **each** declaration. It checks
+   positive binder indices against their depth and verifies global
+   references by pointer equality against a *strictly earlier* table
+   entry. Hints can be stale; they cannot establish scope.
 2. [BindRebuild](../scripts/kernel/machine/BindRebuild.form) independently
    reads the [import closure](../scripts/kernel/machine/BindLibraries.form).
    It lexes the source, resolves variables in scope, expands the supported
@@ -820,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-92 `law` proofs, including properties of **those same definitions**.
+96 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -911,19 +916,31 @@ recursive calls, not just successful examples. It treats a zero reply as
 failure, not as evidence. It needs no correctness law for the rank used
 to decide which side of a comparison to unfold first.
 
+[vrSim](../scripts/kernel/machine/BindSimulation.form) relates stateful
+execution of the checking plans to that derivation. It carries reads,
+allocations, calls and returns through the trial's word-addressed RAM.
+[vrTransfer](../scripts/kernel/machine/BindExecution.form) covers both
+the first try and a retry with a larger comparison budget. The two
+attempts can reuse private storage. Only the persistent fields must
+survive, not the intermediate terms of a failed attempt.
+
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)
 joins this to the [source traversal](../scripts/kernel/machine/BindOrdered.form).
 At each index the exact wrapped type and witness observed by the parser
 are the fields of the declaration for which the checker derived typing.
-The conclusion includes the actual job's source, log count, frame and
-ordered table. It does not follow from type-checking a sample file or
+[bwSeal](../scripts/kernel/machine/BindClosedLaw.form) supplies the
+scope derivation for the same index. The conclusion includes the actual
+job's source, log count, frame and ordered table. It does not follow from type-checking a sample file or
 checking the last declaration alone.
 
 The proof quantifies over word operations, memory and the possible
 replies of subordinate calls. The table and existing triples must be
-stable and the cursor and counter must be separate. The checker's
-private allocations may differ between declarations. The [interning](../scripts/kernel/machine/BindHeapNode.form)
+stable and the cursor and counter must be separate. The RAM proof
+requires a faithful address-bit view, nonoverlapping allocation fields
+and separation of live words from later writes until the trial ends.
+These are address and lifetime conditions, not assumed values of
+successful reads or allocations. The [interning](../scripts/kernel/machine/BindHeapNode.form)
 and [temporary heap](../scripts/kernel/machine/BindSnapshot.form) proofs
 give field preservation for separate addresses. The [input](../scripts/kernel/machine/BindReadResult.form)
 and [output](../scripts/kernel/machine/BindOutputLaw.form) proofs give

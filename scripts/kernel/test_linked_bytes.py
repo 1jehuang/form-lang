@@ -319,7 +319,8 @@ class LinkedBytes(unittest.TestCase):
 
     def test_replay_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindReplay'), [
-            'ArchFlow_bvJudge_witness', 'ArchLaw_bvSound', 'ArchLaw_bvAccept', 'ArchLaw_bvLocate'])
+            'ArchFlow_bvJudge_witness', 'ArchLaw_bvSound', 'ArchLaw_bvAccept', 'ArchLaw_bvLocate',
+            'ArchLaw_vrTransfer', 'ArchLaw_vrSim', 'ArchLaw_vrAllocation'])
         # A checker that compares the inferred type to itself is not a
         # checker of the requested statement. Re-pin the code AND plan.
         wrong = ('BindReplay', 'bvSame actual ty 8192', 'bvSame actual actual 8192')
@@ -329,6 +330,41 @@ class LinkedBytes(unittest.TestCase):
         challenge('brReplay',
                   ('BindReplay', 'table = table + 24', 'table = table + 48'),
                   ('BindReplayFlow', 'plus in_table (lit 0x18)', 'plus in_table (lit 0x30)'))
+
+        challenge('vrTransferLaw',
+                  ('BindReplay', 'bvJudge decl 8192', 'bvJudge decl 8193'),
+                  ('BindReplayFlow', 'use_bvJudge in_decl (lit 0x2000)',
+                   'use_bvJudge in_decl (lit 0x2001)'))
+
+    def test_heap_implementation(self):
+        challenge = self.admitted_binder(self.proof_order('BindFresh'), [
+            'ArchFlow_bvNew', 'ArchLaw_brFresh', 'ArchLaw_brStore'])
+        wrong = ('BindFresh', 'store64 q b 16', 'store64 q a 16')
+        challenge('ArchFlow_bvNew', wrong)
+        challenge('brFresh', wrong,
+                  ('BindFreshFlow', 'write64 v_q4 (lit bvSixteen) in_b',
+                   'write64 v_q4 (lit bvSixteen) in_a'))
+        self.check_mutations([
+            ('BindExecution', 'BindFlatRAM', 'k (s (add p i)) s post',
+             'k (s (add p p)) s post', 'vrLoadLaw')])
+
+    def test_scope_implementation(self):
+        # Reuse of an arbitrary stale hint must not produce a forward
+        # reference. Check depth, both fields, and the table walk too.
+        challenge = self.admitted_binder(self.proof_order('BindClosed'), [
+            'ArchFlow_bwPrior', 'ArchFlow_bwVisit_binder', 'ArchLaw_bwSeal'])
+        stale = ('BindClosed', 'if ref != p goto bad', 'if ref != ref goto bad')
+        challenge('ArchFlow_bwPrior', stale)
+        challenge('bwBackLaw', stale, ('BindClosedFlow', 'eq v_ref5 in_p', 'eq v_ref5 v_ref5'))
+        challenge('bwInspect',
+                  ('BindClosed', 'inner = depth + 1', 'inner = room + 1'),
+                  ('BindClosedFlow', 'plus in_depth (lit bvOne)', 'plus in_room (lit bvOne)'))
+        challenge('bwEntryStep',
+                  ('BindClosed', 'bwVisit body table i', 'bwVisit ty table i'),
+                  ('BindClosedFlow', 'use_bwVisit v_body15', 'use_bwVisit v_ty14'))
+        challenge('bwLoopStep',
+                  ('BindClosed', 'i = i + 1', 'i = n + 1'),
+                  ('BindClosedFlow', 'plus in_i (lit bvOne)', 'plus in_n (lit bvOne)'))
 
     def test_rebuild_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindRebuild'), [
@@ -340,6 +376,10 @@ class LinkedBytes(unittest.TestCase):
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
             'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain', 'ArchLaw_bvFromSource'])
+        challenge('bkFrameLaw',
+                  ('BindFrames', 'bwSealed data bytes table n', 'bwSealed data bytes table role'),
+                  ('BindFramesFlow', 'use_bwSealed at_bkBytes v_bytes5 at_bkTable v_n10',
+                   'use_bwSealed at_bkBytes v_bytes5 at_bkTable v_role0'))
         challenge('bkFrameLaw',
                   ('BindFrames', 'bqqRebuild source table n', 'bqqRebuild log table n'),
                   ('BindFramesFlow', 'use_bqqRebuild in_source', 'use_bqqRebuild in_log'))

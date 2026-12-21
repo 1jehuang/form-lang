@@ -1,0 +1,44 @@
+import BindClosedStep
+
+# Only the aligned, in-range branch can return nonzero.
+theorem bwAddrLaw : BWAddr :=
+  fun (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool p r : V)
+    (run : bwWitness V (bwAddr V lit m plus sat mul band less pool p) r)
+    (nz : BCDiff V r (lit bvZero)) (P : Prop)
+    (accept : BCDiff V p (lit bvZero) -> BCNever (less p pool) ->
+      less (sat p pool) (lit 0x10000000) -> BCIdent V (band (sat p pool) (lit 0x1f)) (lit bvZero) -> P) =>
+    let failure := BCIdent V r (lit bvZero);
+    let success := BCIdent V r (lit bvOne);
+    let aligned := BCIdent V (band (sat p pool) (lit 0x1f)) (lit bvZero);
+    let inside := less (sat p pool) (lit 0x10000000);
+    let alignment := forall (Q : Prop), (aligned -> success -> Q) -> (BCNever aligned -> failure -> Q) -> Q;
+    let upper := forall (Q : Prop), (inside -> alignment -> Q) -> (BCNever inside -> failure -> Q) -> Q;
+    let lower := forall (Q : Prop), (less p pool -> failure -> Q) -> (BCNever (less p pool) -> upper -> Q) -> Q;
+    run P (fun (null : BCIdent V p (lit bvZero)) => nz P)
+      (fun (nonnull : BCDiff V p (lit bvZero)) (lo : lower) => lo P
+        (fun (below : less p pool) => nz P)
+        (fun (base : BCNever (less p pool)) (hi : upper) => hi P
+          (fun (bound : inside) (low : alignment) => low P
+            (fun (a : aligned) (ok : success) => accept nonnull base bound a)
+            (fun (bad : BCNever aligned) => nz P))
+          (fun (outside : BCNever inside) => nz P)))
+
+# Neither the slot nor its contents need to be trusted.
+theorem bwBackLaw : BWBack :=
+  fun (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool p table i r : V)
+    (run : bwWitness V (bwBack V lit m plus sat mul band less pool p table i) r)
+    (nz : BCDiff V r (lit bvZero)) (P : Prop)
+    (accept : forall (j : V), less j i -> BCIdent V (bwRef V lit m plus mul table j) p -> P) =>
+    let failure := BCIdent V r (lit bvZero);
+    let success := BCIdent V r (lit bvOne);
+    let same := fun (j : V) => BCIdent V (bwRef V lit m plus mul table j) p;
+    let matchRow := fun (j : V) => forall (Q : Prop), (same j -> success -> Q) -> (BCNever (same j) -> failure -> Q) -> Q;
+    let guard := fun (j : V) => forall (Q : Prop), (less j i -> matchRow j -> Q) -> (BCNever (less j i) -> failure -> Q) -> Q;
+    run P (fun (slot : V) (read : forall (Q : Prop), (forall (j : V), guard j -> Q) -> Q) =>
+      read P (fun (j : V) (g : guard j) => g P
+        (fun (prior : less j i) (row : matchRow j) => row P
+          (fun (equal : same j) (ok : success) => accept j prior equal)
+          (fun (different : BCNever (same j)) => nz P))
+        (fun (late : BCNever (less j i)) => nz P)))
