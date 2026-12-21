@@ -1,0 +1,90 @@
+import TsoVerusPlan
+import TsoRetryTrace
+
+# TsoLinked: Form port of FormLang/Sys/TsoLinked.lean. Linked retry paths to
+# the Verus lock trace: one theorem for the checked BIOS prefix, including
+# paths that stop after any number of failures. `rtAccept` checks the exact
+# branch and call layout. `RtTrace` inherits the assumptions on the service
+# hook and competing CPUs in TsoRetry. The Verus plan uses the same total-map
+# contract as spin_projection.rs. No foreign theorem import or assumption of
+# eventual acquisition. Lean `certificate`/`observed` are `lk_certificate`/
+# `lk_observed` (global names).
+
+def LkCert : PRs -> Heap -> Nat -> FLog -> Bit -> St -> Prop := fun (ps : PRs) (m : Heap) (i : Nat) (log : FLog) (done : Bit) (t : St) =>
+  And (Reach (hw (start ps m)) (hw t)) (And (cadence zero log)
+    (And (Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))))
+      (And (vpInv (vpView t)) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j)
+        (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))))))
+
+theorem lk_certificate (base hook : Nat) (l : NList) (accepted : Holds (rtAccept base hook l)) (i : Nat) (s : St) (log : FLog) (done : Bit) (t : St)
+    (ps : PRs) (m : Heap) (prefixRun : Run (start ps m) s) (path : RtTrace l i yes zero s log done t) : LkCert ps m i log done t :=
+  have all : Run (start ps m) t := run_join (start ps m) s t prefixRun
+    (@and_left (Run s t) (Eq Pc (spc t i) (pick Pc done pheld (spc s i))) (projects base hook l accepted i yes zero s log done t path));
+  have sc : Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))) :=
+    vp_initial ps m (fun (y : VSt) => Ex VpL (fun (xs : VpL) => And (vpValid y xs) (Eq VSt (vpRun y xs) (vpView t))))
+      (vp_refine (start ps m) t all (init_inv ps m));
+  have safe : SafeP i s done t := retry_safe base hook l accepted i s log done t ps m prefixRun path;
+  have last : Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t)) :=
+    @and_right (Eq Pc (spc t i) (pick Pc done pheld (spc s i))) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t)))
+      (@and_right (Inv t) (And (Eq Pc (spc t i) (pick Pc done pheld (spc s i))) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))))
+        (@and_right (Reach (hw s) (hw t)) (And (Inv t) (And (Eq Pc (spc t i) (pick Pc done pheld (spc s i))) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))))) safe));
+  @and_intro (Reach (hw (start ps m)) (hw t)) (And (cadence zero log) (And (Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))))
+      (And (vpInv (vpView t)) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))))))
+    (run_reach (start ps m) t all)
+    (@and_intro (cadence zero log) (And (Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))))
+        (And (vpInv (vpView t)) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t)))))
+      (service_cadence base hook l accepted i yes zero s log done t path)
+      (@and_intro (Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))))
+          (And (vpInv (vpView t)) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t))))
+        sc
+        (@and_intro (vpInv (vpView t)) (Holds done -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat i j) (EqNat (readB (cbuf (hw t) i) (mem (hw t)) Y) (sval t)))
+          (vp_verified ps m t all) last)))
+
+# A finished path leaves CPU i with an empty FIFO (Lean's inner induction).
+theorem lk_done_nil (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (log : FLog) (done : Bit) (t : St)
+    (path : RtTrace l i f n s log done t) : Holds done -> Eq Buf (cbuf (hw t) i) bnil :=
+  path (fun (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (log : FLog) (done : Bit) (t : St) => Holds done -> Eq Buf (cbuf (hw t) i) bnil)
+    (fun (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (dn : Holds no) => holds_no dn (Eq Buf (cbuf (hw s) i) bnil))
+    (fun (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l f n s)) rtK22) (dn : Holds yes) =>
+      @eq_congr Th Buf (nth (tset (ths (hw s)) i (mkTh p (upd r four (mem (hw s) X)) bnil)) i) (mkTh p (upd r four (mem (hw s) X)) bnil) buf (sp_nth_set_eq (ths (hw s)) i (mkTh p (upd r four (mem (hw s) X)) bnil)
+        (@and_left (Lt i (tlength (ths (hw s)))) (And (Eq Th (nth (ths (hw s)) i) (mkTh (ocons rtAttempt p) r bnil))
+          (And (NotHeld (spc s i)) (And (EqNat (r one) X) (And (EqNat (r seven) zero) (EqNat (r three) one))))) a)))
+    (fun (l : NList) (i : Nat) (f : Bit) (n : Nat) (s : St) (p : Ops) (r : Heap) (u : St) (log : FLog) (done : Bit) (t : St)
+        (a : RtReady i s p r) (d : EqNat (rtDst (rtEdge l f n s)) rtK64) (env : RtEnv i (rtRetire i s p r (rtEdge l f n s)) u)
+        (ih : Holds done -> Eq Buf (cbuf (hw t) i) bnil) => ih)
+
+# Lean `observed`: nonvacuous instance for every accepted image. CPU 1 loses
+# a CAS, then wins and reads the value published by CPU 0.
+def LkObs : NList -> St -> St -> Prop := fun (l : NList) (s t : St) =>
+  And (Run race s) (And (RtTrace l one yes zero s (fcons no fnil) yes t)
+    (And (vpInv (vpView t)) (And (Eq Pc (spc t one) pheld) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) one))))
+theorem lk_observed (base hook : Nat) (l : NList) (accepted : Holds (rtAccept base hook l)) :
+    Ex St (fun (s : St) => Ex St (fun (t : St) => LkObs l s t)) :=
+  retry_observed base hook l accepted (Ex St (fun (s : St) => Ex St (fun (t : St) => LkObs l s t)))
+    (fun (s : St) (o : And (Run race s) (RcOk l s)) =>
+      @and_right (Run race s) (RcOk l s) o (Ex St (fun (s : St) => Ex St (fun (t : St) => LkObs l s t)))
+        (fun (t : St) (q : And (RtTrace l one yes zero s (fcons no fnil) yes t) (RcGoal t)) =>
+          have p : Run race s := @and_left (Run race s) (RcOk l s) o;
+          have r : RtTrace l one yes zero s (fcons no fnil) yes t := @and_left (RtTrace l one yes zero s (fcons no fnil) yes t) (RcGoal t) q;
+          have g : RcGoal t := @and_right (RtTrace l one yes zero s (fcons no fnil) yes t) (RcGoal t) q;
+          have cert : LkCert (prcons raceP r0 (prcons (ocons rtAttempt (ocons rtAttempt onil)) r0 prnil)) (fun (k : Nat) => zero) one (fcons no fnil) yes t :=
+            lk_certificate base hook l accepted one s (fcons no fnil) yes t (prcons raceP r0 (prcons (ocons rtAttempt (ocons rtAttempt onil)) r0 prnil)) (fun (k : Nat) => zero) p r;
+          have iv : vpInv (vpView t) := cert (vpInv (vpView t))
+            (fun (a : Reach (hw race) (hw t)) (b : And (cadence zero (fcons no fnil)) (And (Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))))
+                (And (vpInv (vpView t)) (Holds yes -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat one j) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) (sval t)))))) =>
+              b (vpInv (vpView t)) (fun (c : cadence zero (fcons no fnil)) (d : And (Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))))
+                  (And (vpInv (vpView t)) (Holds yes -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat one j) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) (sval t))))) =>
+                @and_left (vpInv (vpView t)) (Holds yes -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat one j) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) (sval t)))
+                  (@and_right (Ex VpL (fun (xs : VpL) => And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))))
+                    (And (vpInv (vpView t)) (Holds yes -> And (forall (j : Nat), Eq Pc (spc t j) pheld -> EqNat one j) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) (sval t)))) d)));
+          have rd : EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) one :=
+            @eq_symm Buf (cbuf (hw t) one) bnil (lk_done_nil l one yes zero s (fcons no fnil) yes t r decide)
+              (fun (b : Buf) => EqNat (readB b (mem (hw t)) Y) one) (@and_right (Eq Pc (spc t one) pheld) (EqNat (mem (hw t) Y) one) g);
+          ex_intro (fun (s2 : St) => Ex St (fun (t2 : St) => LkObs l s2 t2)) s
+            (ex_intro (fun (t2 : St) => LkObs l s t2) t
+              (@and_intro (Run race s) (And (RtTrace l one yes zero s (fcons no fnil) yes t)
+                  (And (vpInv (vpView t)) (And (Eq Pc (spc t one) pheld) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) one)))) p
+                (@and_intro (RtTrace l one yes zero s (fcons no fnil) yes t) (And (vpInv (vpView t)) (And (Eq Pc (spc t one) pheld) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) one))) r
+                  (@and_intro (vpInv (vpView t)) (And (Eq Pc (spc t one) pheld) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) one)) iv
+                    (@and_intro (Eq Pc (spc t one) pheld) (EqNat (readB (cbuf (hw t) one) (mem (hw t)) Y) one)
+                      (@and_left (Eq Pc (spc t one) pheld) (EqNat (mem (hw t) Y) one) g) rd)))))))

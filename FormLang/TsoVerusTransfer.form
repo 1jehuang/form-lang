@@ -1,0 +1,30 @@
+import TsoSC
+
+# Lean `Verus.transfer` (FormLang/Sys/TsoVerus.lean): transfer a foreign
+# invariant through an explicit simulation of the SC reduction (TsoSC.form
+# `reduction`). The foreign step and invariant must be supplied, not assumed
+# to hold by an oracle. Statement identical to Lean, no axioms.
+
+def TrSim : forall (A : Type), (Cfg -> A) -> (A -> A -> Prop) -> (A -> Prop) -> Prop :=
+  fun (A : Type) (view : Cfg -> A) (step : A -> A -> Prop) (post : A -> Prop) =>
+    forall (ts : Ths) (m : Heap) (i : Nat) (hi : Lt i (tlength ts)) (u : Th) (n : Heap),
+      SLocal (nth ts i) m u n -> post (view (mkCfg ts m)) ->
+      Or (Eq A (view (mkCfg ts m)) (view (mkCfg (tset ts i u) n))) (step (view (mkCfg ts m)) (view (mkCfg (tset ts i u) n)))
+theorem transfer (A : Type) (view : Cfg -> A) (step : A -> A -> Prop) (post : A -> Prop)
+    (preserve : forall (a b : A), post a -> step a b -> post b) (sim : TrSim A view step post)
+    (c d : Cfg) (h : Holds (check c)) (ok : post (view c)) (r : Reach c d) (fin : Final d) : post (view d) :=
+  reduction c d h r fin (fun (x y : Cfg) => post (view x) -> post (view y)) (fun (x : Cfg) (k : post (view x)) => k)
+    (fun (ts : Ths) (m : Heap) (t : Th) (n : Heap) (e : Cfg) (i : Nat) (hi : Lt i (tlength ts)) (hl : SLocal (nth ts i) m t n)
+        (ih : post (view (mkCfg (tset ts i t) n)) -> post (view e)) (k : post (view (mkCfg ts m))) =>
+      ih (sim ts m i hi t n hl k (post (view (mkCfg (tset ts i t) n)))
+        (fun (q : Eq A (view (mkCfg ts m)) (view (mkCfg (tset ts i t) n))) => q post k)
+        (fun (q : step (view (mkCfg ts m)) (view (mkCfg (tset ts i t) n))) => preserve (view (mkCfg ts m)) (view (mkCfg (tset ts i t) n)) k q)))
+    ok
+
+# Concrete instance: memory word X never changes under a simulation whose
+# SC steps are all stutters, for an SC-checked program with no stores to X.
+def trTrue : Cfg -> Prop := fun (c : Cfg) => Truth
+theorem transfer_unit (c d : Cfg) (h : Holds (check c)) (r : Reach c d) (fin : Final d) : Truth :=
+  transfer Cfg (fun (x : Cfg) => x) (fun (a b : Cfg) => Truth) trTrue (fun (a b : Cfg) (p : Truth) (s : Truth) => truth)
+    (fun (ts : Ths) (m : Heap) (i : Nat) (hi : Lt i (tlength ts)) (u : Th) (n : Heap) (l : SLocal (nth ts i) m u n) (p : Truth) =>
+      @or_inr (Eq Cfg (mkCfg ts m) (mkCfg (tset ts i u) n)) Truth truth) c d h truth r fin

@@ -1,0 +1,356 @@
+import TsoSpin
+import Ext
+
+# TsoVerusPlan: Form port of the `SpinPlan` namespace of
+# FormLang/Sys/TsoVerus.lean (refine, initial, post, trace_inv, verified,
+# early_release_wrong). `Verus.transfer` is in TsoVerusTransfer.form since
+# TsoSC and TsoSpin both define Act/Inv/Run/cbuf. `refine` follows the actual
+# protocol-filtered TSO execution relation of TsoSpin, including the window
+# after enqueue but before unlock is visible. The Verus domain is all natural
+# CPU ids with unused indices idle. Representation: Lean `St` is `VSt`
+# (mkV word pc) with word a Bit, `Event` is `VpEv`, `List Event` is `VpL`,
+# `if i = j` is `pick _ (beq i j)`, `decide (m X ≠ 0)` is
+# `notB (beq (m X) zero)`, `b.isEmpty` is `isNilB b`. Lean uses funext, so
+# the theorems that rewrite whole pc maps use Ext.form `funext` (derived from
+# Quot.sound) and are listed in scripts/form-axiom-allow.tsv.
+
+def VSt : Type := %type
+def mkV : Bit -> (Nat -> Pc) -> VSt := %ctor
+def vstRec : forall (C : VSt -> Type), (forall (w : Bit) (p : Nat -> Pc), C (mkV w p)) -> forall (s : VSt), C s := %rec
+def vstInd : forall (C : VSt -> Prop), (forall (w : Bit) (p : Nat -> Pc), C (mkV w p)) -> forall (s : VSt), C s := %rec
+def vword : VSt -> Bit := vstRec (fun (s : VSt) => Bit) (fun (w : Bit) (p : Nat -> Pc) => w)
+def vpc : VSt -> Nat -> Pc := vstRec (fun (s : VSt) => Nat -> Pc) (fun (w : Bit) (p : Nat -> Pc) => p)
+
+def VpEv : Type := %type
+def vpcas : Nat -> Bit -> VpEv := %ctor
+def vpdrop : Nat -> VpEv := %ctor
+def vpunlock : Nat -> VpEv := %ctor
+def vpEvRec : forall (C : VpEv -> Type), (forall (i : Nat) (sp : Bit), C (vpcas i sp)) -> (forall (i : Nat), C (vpdrop i)) -> (forall (i : Nat), C (vpunlock i)) -> forall (e : VpEv), C e := %rec
+def vpEvInd : forall (C : VpEv -> Prop), (forall (i : Nat) (sp : Bit), C (vpcas i sp)) -> (forall (i : Nat), C (vpdrop i)) -> (forall (i : Nat), C (vpunlock i)) -> forall (e : VpEv), C e := %rec
+
+def vpEnabled : VSt -> VpEv -> Prop := fun (s : VSt) =>
+  vpEvRec (fun (e : VpEv) => Prop) (fun (i : Nat) (sp : Bit) => NotHeld (vpc s i))
+    (fun (i : Nat) => Eq Pc (vpc s i) pheld) (fun (i : Nat) => Eq Pc (vpc s i) pheld)
+def vpPut : (Nat -> Pc) -> Nat -> Pc -> Nat -> Pc := fun (pc : Nat -> Pc) (i : Nat) (q : Pc) (j : Nat) => pick Pc (beq i j) q (pc j)
+def vpNext : VSt -> VpEv -> VSt := fun (s : VSt) =>
+  vpEvRec (fun (e : VpEv) => VSt)
+    (fun (i : Nat) (sp : Bit) => pick VSt (andB (notB (vword s)) (notB sp)) (mkV yes (vpPut (vpc s) i pheld)) s)
+    (fun (i : Nat) => mkV no (vpPut (vpc s) i pidle)) (fun (i : Nat) => mkV no (vpPut (vpc s) i pwindow))
+
+def VpL : Type := %type
+def vpnil : VpL := %ctor
+def vpcons : VpEv -> VpL -> VpL := %ctor
+def vpLRec : forall (C : VpL -> Type), C vpnil -> (forall (x : VpEv) (t : VpL), C t -> C (vpcons x t)) -> forall (l : VpL), C l := %rec
+def vpLInd : forall (C : VpL -> Prop), C vpnil -> (forall (x : VpEv) (t : VpL), C t -> C (vpcons x t)) -> forall (l : VpL), C l := %rec
+def vpValid : VSt -> VpL -> Prop := fun (s : VSt) (l : VpL) =>
+  vpLRec (fun (l : VpL) => VSt -> Prop) (fun (s : VSt) => Truth)
+    (fun (x : VpEv) (t : VpL) (r : VSt -> Prop) (s : VSt) => And (vpEnabled s x) (r (vpNext s x))) l s
+def vpRun : VSt -> VpL -> VSt := fun (s : VSt) (l : VpL) =>
+  vpLRec (fun (l : VpL) => VSt -> VSt) (fun (s : VSt) => s)
+    (fun (x : VpEv) (t : VpL) (r : VSt -> VSt) (s : VSt) => r (vpNext s x)) l s
+
+def vpInv : VSt -> Prop := fun (s : VSt) =>
+  And (forall (i j : Nat), Eq Pc (vpc s i) pheld -> Eq Pc (vpc s j) pheld -> EqNat i j)
+    (Iff (Eq Bit (vword s) yes) (Ex Nat (fun (i : Nat) => Eq Pc (vpc s i) pheld)))
+
+def vpProject : Pc -> Buf -> Pc := fun (q : Pc) (b : Buf) => pick Pc (isNilB b) q pheld
+def vpNz : Heap -> Bit := fun (m : Heap) => notB (beq (m X) zero)
+def vpView : St -> VSt := fun (s : St) =>
+  mkV (vpNz (mem (hw s))) (fun (i : Nat) => vpProject (spc s i) (cbuf (hw s) i))
+
+# ---------------------------------------------------------------------------
+# The Verus transition laws preserve the lock invariant (Lean `preserve`).
+theorem vp_put_eq (p : Nat -> Pc) (i : Nat) (q : Pc) : Eq Pc (vpPut p i q i) q := sp_pick_eq Pc q (p i) i i (eqNat_refl i)
+theorem vp_put_ne (p : Nat -> Pc) (i j : Nat) (q : Pc) (n : Not (EqNat i j)) : Eq Pc (vpPut p i q j) (p j) := sp_pick_ne Pc q (p j) i j n
+def VpRelInv : Bit -> (Nat -> Pc) -> Prop := fun (w : Bit) (p : Nat -> Pc) => vpInv (mkV w p)
+theorem vp_release (w : Bit) (p : Nat -> Pc) (h : vpInv (mkV w p)) (i : Nat) (he : Eq Pc (p i) pheld) (q : Pc) (ne : NotHeld q) :
+    vpInv (mkV no (vpPut p i q)) :=
+  fun (R : Prop) (k : (forall (a b : Nat), Eq Pc (vpPut p i q a) pheld -> Eq Pc (vpPut p i q b) pheld -> EqNat a b) ->
+        Iff (Eq Bit no yes) (Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i q j) pheld)) -> R) =>
+    (fun (none : forall (j : Nat), Not (Eq Pc (vpPut p i q j) pheld)) =>
+      k (fun (a b : Nat) (ha : Eq Pc (vpPut p i q a) pheld) (hb : Eq Pc (vpPut p i q b) pheld) => none a ha (EqNat a b))
+        (@and_intro (Eq Bit no yes -> Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i q j) pheld)) (Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i q j) pheld) -> Eq Bit no yes)
+          (fun (e : Eq Bit no yes) => holds_no e (Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i q j) pheld)))
+          (fun (x : Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i q j) pheld)) => x (Eq Bit no yes) (fun (j : Nat) (hj : Eq Pc (vpPut p i q j) pheld) => none j hj (Eq Bit no yes)))))
+    (fun (j : Nat) => sp_nat_dec i j (Not (Eq Pc (vpPut p i q j) pheld))
+      (fun (e : EqNat i j) => e (fun (x : Nat) => Not (Eq Pc (vpPut p i q x) pheld))
+        (fun (a : Eq Pc (vpPut p i q i) pheld) => ne (@eq_trans Pc q (vpPut p i q i) pheld (@eq_symm Pc (vpPut p i q i) q (vp_put_eq p i q)) a)))
+      (fun (n : Not (EqNat i j)) (a : Eq Pc (vpPut p i q j) pheld) =>
+        n (@and_left (forall (a b : Nat), Eq Pc (p a) pheld -> Eq Pc (p b) pheld -> EqNat a b) (Iff (Eq Bit w yes) (Ex Nat (fun (j : Nat) => Eq Pc (p j) pheld))) h
+          i j he (@eq_trans Pc (p j) (vpPut p i q j) pheld (@eq_symm Pc (vpPut p i q j) (p j) (vp_put_ne p i j q n)) a))))
+
+theorem vp_acquire (p : Nat -> Pc) (h : vpInv (mkV no p)) (i : Nat) : vpInv (mkV yes (vpPut p i pheld)) :=
+  (fun (absent : forall (j : Nat), Not (Eq Pc (p j) pheld)) =>
+    (fun (owned : forall (a : Nat), Eq Pc (vpPut p i pheld a) pheld -> EqNat i a) =>
+      @and_intro (forall (a b : Nat), Eq Pc (vpPut p i pheld a) pheld -> Eq Pc (vpPut p i pheld b) pheld -> EqNat a b)
+        (Iff (Eq Bit yes yes) (Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i pheld j) pheld)))
+        (fun (a b : Nat) (ha : Eq Pc (vpPut p i pheld a) pheld) (hb : Eq Pc (vpPut p i pheld b) pheld) =>
+          @eq_trans Nat a i b (@eq_symm Nat i a (owned a ha)) (owned b hb))
+        (@and_intro (Eq Bit yes yes -> Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i pheld j) pheld)) (Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i pheld j) pheld) -> Eq Bit yes yes)
+          (fun (e : Eq Bit yes yes) => ex_intro (fun (j : Nat) => Eq Pc (vpPut p i pheld j) pheld) i (vp_put_eq p i pheld))
+          (fun (x : Ex Nat (fun (j : Nat) => Eq Pc (vpPut p i pheld j) pheld)) => eq_refl yes)))
+    (fun (a : Nat) (ha : Eq Pc (vpPut p i pheld a) pheld) => sp_nat_dec i a (EqNat i a) (fun (e : EqNat i a) => e)
+      (fun (n : Not (EqNat i a)) => absent a (@eq_trans Pc (p a) (vpPut p i pheld a) pheld (@eq_symm Pc (vpPut p i pheld a) (p a) (vp_put_ne p i a pheld n)) ha) (EqNat i a))))
+  (fun (j : Nat) (a : Eq Pc (p j) pheld) =>
+    holds_no (@and_right (Eq Bit no yes -> Ex Nat (fun (j : Nat) => Eq Pc (p j) pheld)) (Ex Nat (fun (j : Nat) => Eq Pc (p j) pheld) -> Eq Bit no yes)
+      (@and_right (forall (a b : Nat), Eq Pc (p a) pheld -> Eq Pc (p b) pheld -> EqNat a b) (Iff (Eq Bit no yes) (Ex Nat (fun (j : Nat) => Eq Pc (p j) pheld))) h)
+      (ex_intro (fun (j : Nat) => Eq Pc (p j) pheld) j a)))
+
+def VpPres : VSt -> Prop := fun (s : VSt) => vpInv s -> forall (x : VpEv), vpEnabled s x -> vpInv (vpNext s x)
+theorem vp_preserve : forall (s : VSt), VpPres s :=
+  vstInd VpPres (fun (w : Bit) (p : Nat -> Pc) (h : vpInv (mkV w p)) =>
+    vpEvInd (fun (x : VpEv) => vpEnabled (mkV w p) x -> vpInv (vpNext (mkV w p) x))
+      (fun (i : Nat) (sp : Bit) (e : NotHeld (p i)) =>
+        bitInd (fun (w2 : Bit) => vpInv (mkV w2 p) -> vpInv (vpNext (mkV w2 p) (vpcas i sp)))
+          (fun (h2 : vpInv (mkV yes p)) => h2)
+          (fun (h2 : vpInv (mkV no p)) => bitInd (fun (s2 : Bit) => vpInv (vpNext (mkV no p) (vpcas i s2)))
+            h2 (vp_acquire p h2 i) sp)
+          w h)
+      (fun (i : Nat) (e : Eq Pc (p i) pheld) => vp_release w p h i e pidle idle_nh)
+      (fun (i : Nat) (e : Eq Pc (p i) pheld) => vp_release w p h i e pwindow window_nh))
+
+def VpTr : VpL -> Prop := fun (xs : VpL) => forall (s : VSt), vpInv s -> vpValid s xs -> vpInv (vpRun s xs)
+theorem vp_trace_inv_all : forall (xs : VpL), VpTr xs :=
+  vpLInd VpTr (fun (s : VSt) (h : vpInv s) (ok : Truth) => h)
+    (fun (x : VpEv) (t : VpL) (ih : VpTr t) (s : VSt) (h : vpInv s) (ok : And (vpEnabled s x) (vpValid (vpNext s x) t)) =>
+      ih (vpNext s x) (vp_preserve s h x (@and_left (vpEnabled s x) (vpValid (vpNext s x) t) ok)) (@and_right (vpEnabled s x) (vpValid (vpNext s x) t) ok))
+# Lean `SpinPlan.trace_inv`.
+theorem vp_trace_inv (s : VSt) (xs : VpL) (h : vpInv s) (ok : vpValid s xs) : vpInv (vpRun s xs) := vp_trace_inv_all xs s h ok
+
+# Lean `early_release_wrong`: projecting release at enqueue instead of flush
+# violates word ownership.
+theorem vp_early_release_wrong : Not (vpInv (mkV yes (fun (j : Nat) => pidle))) :=
+  fun (h : vpInv (mkV yes (fun (j : Nat) => pidle))) =>
+    @and_left (Eq Bit yes yes -> Ex Nat (fun (i : Nat) => Eq Pc pidle pheld)) (Ex Nat (fun (i : Nat) => Eq Pc pidle pheld) -> Eq Bit yes yes)
+      (@and_right (forall (i j : Nat), Eq Pc pidle pheld -> Eq Pc pidle pheld -> EqNat i j) (Iff (Eq Bit yes yes) (Ex Nat (fun (i : Nat) => Eq Pc pidle pheld))) h)
+      (eq_refl yes) Falsity (fun (i : Nat) (e : Eq Pc pidle pheld) => idle_nh e)
+
+# ---------------------------------------------------------------------------
+# Refinement of the protocol-filtered TSO run into a valid Verus trace.
+theorem vp_snoc_nonnil : forall (b : Buf) (a v : Nat), Eq Bit (isNilB (bsnoc b a v)) no :=
+  bufInd (fun (b : Buf) => forall (a v : Nat), Eq Bit (isNilB (bsnoc b a v)) no) (fun (a v : Nat) => eq_refl no)
+    (fun (x y : Nat) (t : Buf) (ih : forall (a v : Nat), Eq Bit (isNilB (bsnoc t a v)) no) (a v : Nat) => eq_refl no)
+theorem vp_pick_same (x : Pc) : forall (c : Bit), Eq Pc (pick Pc c x x) x :=
+  bitInd (fun (c : Bit) => Eq Pc (pick Pc c x x) x) (eq_refl x) (eq_refl x)
+theorem vp_proj_snoc (q : Pc) (b : Buf) (a v : Nat) : Eq Pc (vpProject q (bsnoc b a v)) pheld :=
+  @eq_symm Bit (isNilB (bsnoc b a v)) no (vp_snoc_nonnil b a v) (fun (c : Bit) => Eq Pc (pick Pc c q pheld) pheld) (eq_refl pheld)
+# Lean `same`: putting the current value back is the identity map.
+theorem vp_same (p : Nat -> Pc) (i : Nat) (x : Pc) (h : Eq Pc (p i) x) : Eq (Nat -> Pc) (vpPut p i x) p :=
+  funext Nat (fun (j : Nat) => Pc) (vpPut p i x) p (fun (j : Nat) => sp_nat_dec i j (Eq Pc (vpPut p i x j) (p j))
+    (fun (e : EqNat i j) => e (fun (k : Nat) => Eq Pc (vpPut p i x k) (p k))
+      (@eq_trans Pc (vpPut p i x i) x (p i) (vp_put_eq p i x) (@eq_symm Pc (p i) x h)))
+    (fun (n : Not (EqNat i j)) => vp_put_ne p i j x n))
+
+def VpOut : VSt -> VSt -> Prop := fun (s d : VSt) =>
+  Or (Eq VSt d s) (Ex VpEv (fun (x : VpEv) => And (vpEnabled s x) (Eq VSt d (vpNext s x))))
+theorem vp_left_held (w : Bit) (pc : Nat -> Pc) (i : Nat) (r : Pc) (hp : Eq Pc (pc i) pheld) (hr : Eq Pc r pheld) :
+    VpOut (mkV w pc) (mkV w (vpPut pc i r)) :=
+  @or_inl (Eq VSt (mkV w (vpPut pc i r)) (mkV w pc)) (Ex VpEv (fun (x : VpEv) => And (vpEnabled (mkV w pc) x) (Eq VSt (mkV w (vpPut pc i r)) (vpNext (mkV w pc) x))))
+    (@eq_symm Pc r pheld hr (fun (y : Pc) => Eq VSt (mkV w (vpPut pc i y)) (mkV w pc))
+      (@eq_congr (Nat -> Pc) VSt (vpPut pc i pheld) pc (mkV w) (vp_same pc i pheld hp)))
+theorem vp_right (s d : VSt) (x : VpEv) (en : vpEnabled s x) (e : Eq VSt d (vpNext s x)) : VpOut s d :=
+  @or_inr (Eq VSt d s) (Ex VpEv (fun (x : VpEv) => And (vpEnabled s x) (Eq VSt d (vpNext s x))))
+    (ex_intro (fun (x : VpEv) => And (vpEnabled s x) (Eq VSt d (vpNext s x))) x (@and_intro (vpEnabled s x) (Eq VSt d (vpNext s x)) en e))
+
+# Lean `local_refine`, generalised over the abstract pc map like Lean's `s`.
+def VpLR : Th -> Heap -> Pc -> Nat -> Th -> Heap -> Pc -> Nat -> Prop :=
+  fun (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) =>
+    forall (i : Nat) (pc : Nat -> Pc), Or (Quiet q (buf t)) (Busy q (buf t) m v) -> Eq Pc (pc i) (vpProject q (buf t)) ->
+      VpOut (mkV (vpNz m) pc) (mkV (vpNz n) (vpPut pc i (vpProject z (buf u))))
+
+theorem vp_cas_case (m : Heap) (pc : Nat -> Pc) (i : Nat) (q : Pc) (hq : NotHeld q) (hp : Eq Pc (pc i) q) :
+    forall (c : Bit), Eq Bit (beq (m X) zero) c ->
+      VpOut (mkV (notB c) pc) (mkV (vpNz (pick Heap c (upd m X one) m)) (vpPut pc i (pick Pc c pheld q))) :=
+  bitInd (fun (c : Bit) => Eq Bit (beq (m X) zero) c -> VpOut (mkV (notB c) pc) (mkV (vpNz (pick Heap c (upd m X one) m)) (vpPut pc i (pick Pc c pheld q))))
+    (fun (hc : Eq Bit (beq (m X) zero) yes) =>
+      vp_right (mkV no pc) (mkV yes (vpPut pc i pheld)) (vpcas i no)
+        (fun (e : Eq Pc (pc i) pheld) => hq (@eq_trans Pc q (pc i) pheld (@eq_symm Pc (pc i) q hp) e)) (eq_refl (mkV yes (vpPut pc i pheld))))
+    (fun (hc : Eq Bit (beq (m X) zero) no) =>
+      @eq_symm Bit (beq (m X) zero) no hc (fun (b : Bit) => VpOut (mkV yes pc) (mkV (notB b) (vpPut pc i q)))
+        (@or_inl (Eq VSt (mkV yes (vpPut pc i q)) (mkV yes pc)) (Ex VpEv (fun (x : VpEv) => And (vpEnabled (mkV yes pc) x) (Eq VSt (mkV yes (vpPut pc i q)) (vpNext (mkV yes pc) x))))
+          (@eq_congr (Nat -> Pc) VSt (vpPut pc i q) pc (mkV yes) (vp_same pc i q hp))))
+
+# The flush case: data flushes keep the view, the unlock flush is drop/unlock.
+def VpKey : Nat -> Nat -> Buf -> Pc -> Prop := fun (a w : Nat) (b : Buf) (q : Pc) =>
+  Or (And (EqNat a Y) (Eq Pc (vpProject q b) pheld)) (And (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))))
+theorem vp_key (a w : Nat) (b : Buf) (q : Pc) (m : Heap) (v : Nat) (good : Or (Quiet q (bcons a w b)) (Busy q (bcons a w b) m v)) : VpKey a w b q :=
+  good (VpKey a w b q)
+    (fun (g : Quiet q (bcons a w b)) => sp_cons_nil a w b (@eq_symm Buf (bcons a w b) bnil (quiet_nil q (bcons a w b) g)) (VpKey a w b q))
+    (fun (g : Busy q (bcons a w b) m v) => busy_or q (bcons a w b) m v g (VpKey a w b q)
+      (fun (o : And (Eq Pc q pheld) (Data (bcons a w b))) =>
+        @or_inl (And (EqNat a Y) (Eq Pc (vpProject q b) pheld)) (And (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))))
+          (@and_intro (EqNat a Y) (Eq Pc (vpProject q b) pheld) (@and_left (EqNat a Y) (Data b) (@and_right (Eq Pc q pheld) (Data (bcons a w b)) o))
+            (@eq_symm Pc q pheld (@and_left (Eq Pc q pheld) (Data (bcons a w b)) o) (fun (y : Pc) => Eq Pc (vpProject y b) pheld) (vp_pick_same pheld (isNilB b)))))
+      (fun (o : And (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero))))) =>
+        @and_right (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)))) o (VpKey a w b q)
+          (fun (l : Buf) (dl : And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero))) =>
+            bufInd (fun (l : Buf) => Data l -> Eq Buf (bcons a w b) (bsnoc l X zero) -> VpKey a w b q)
+              (fun (d : Truth) (e : Eq Buf (bcons a w b) (bcons X zero bnil)) =>
+                @or_inr (And (EqNat a Y) (Eq Pc (vpProject q b) pheld)) (And (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))))
+                  (@and_intro (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))) (@eq_congr Buf Nat (bcons a w b) (bcons X zero bnil) bhdA e)
+                    (@and_intro (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q)) (@eq_congr Buf Nat (bcons a w b) (bcons X zero bnil) bhdV e)
+                      (@and_intro (Eq Buf b bnil) (NotHeld q) (@eq_congr Buf Buf (bcons a w b) (bcons X zero bnil) btl e)
+                        (@and_left (NotHeld q) (Ex Buf (fun (l : Buf) => And (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)))) o)))))
+              (fun (x y : Nat) (t : Buf) (ih : Data t -> Eq Buf (bcons a w b) (bsnoc t X zero) -> VpKey a w b q)
+                  (d : And (EqNat x Y) (Data t)) (e : Eq Buf (bcons a w b) (bcons x y (bsnoc t X zero))) =>
+                @or_inl (And (EqNat a Y) (Eq Pc (vpProject q b) pheld)) (And (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))))
+                  (@and_intro (EqNat a Y) (Eq Pc (vpProject q b) pheld)
+                    (@eq_trans Nat a x Y (@eq_congr Buf Nat (bcons a w b) (bcons x y (bsnoc t X zero)) bhdA e) (@and_left (EqNat x Y) (Data t) d))
+                    (@eq_symm Buf b (bsnoc t X zero) (@eq_congr Buf Buf (bcons a w b) (bcons x y (bsnoc t X zero)) btl e)
+                      (fun (bb : Buf) => Eq Pc (vpProject q bb) pheld) (vp_proj_snoc q t X zero))))
+              l (@and_left (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)) dl) (@and_right (Data l) (Eq Buf (bcons a w b) (bsnoc l X zero)) dl))))
+
+theorem vp_flush_case (m : Heap) (pc : Nat -> Pc) (i : Nat) (q : Pc) (a w : Nat) (b : Buf) (hp : Eq Pc (pc i) pheld) (k : VpKey a w b q) :
+    VpOut (mkV (vpNz m) pc) (mkV (vpNz (upd m a w)) (vpPut pc i (vpProject q b))) :=
+  k (VpOut (mkV (vpNz m) pc) (mkV (vpNz (upd m a w)) (vpPut pc i (vpProject q b))))
+    (fun (o : And (EqNat a Y) (Eq Pc (vpProject q b) pheld)) =>
+      @eq_symm Nat a Y (@and_left (EqNat a Y) (Eq Pc (vpProject q b) pheld) o)
+        (fun (x : Nat) => VpOut (mkV (vpNz m) pc) (mkV (vpNz (upd m x w)) (vpPut pc i (vpProject q b))))
+        (vp_left_held (vpNz m) pc i (vpProject q b) hp (@and_right (EqNat a Y) (Eq Pc (vpProject q b) pheld) o)))
+    (fun (o : And (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q)))) =>
+      (fun (o2 : And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))) =>
+        (fun (o3 : And (Eq Buf b bnil) (NotHeld q)) =>
+          @eq_symm Nat a X (@and_left (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))) o)
+            (fun (x : Nat) => VpOut (mkV (vpNz m) pc) (mkV (vpNz (upd m x w)) (vpPut pc i (vpProject q b))))
+            (@eq_symm Nat w zero (@and_left (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q)) o2)
+              (fun (x : Nat) => VpOut (mkV (vpNz m) pc) (mkV (vpNz (upd m X x)) (vpPut pc i (vpProject q b))))
+              (@eq_symm Buf b bnil (@and_left (Eq Buf b bnil) (NotHeld q) o3)
+                (fun (x : Buf) => VpOut (mkV (vpNz m) pc) (mkV (vpNz (upd m X zero)) (vpPut pc i (vpProject q x))))
+                (pcInd (fun (y : Pc) => NotHeld y -> VpOut (mkV (vpNz m) pc) (mkV no (vpPut pc i y)))
+                  (fun (nh : NotHeld pidle) => vp_right (mkV (vpNz m) pc) (mkV no (vpPut pc i pidle)) (vpdrop i) hp (eq_refl (mkV no (vpPut pc i pidle))))
+                  (fun (nh : NotHeld pheld) => nh (eq_refl pheld) (VpOut (mkV (vpNz m) pc) (mkV no (vpPut pc i pheld))))
+                  (fun (nh : NotHeld pwindow) => vp_right (mkV (vpNz m) pc) (mkV no (vpPut pc i pwindow)) (vpunlock i) hp (eq_refl (mkV no (vpPut pc i pwindow))))
+                  q (@and_right (Eq Buf b bnil) (NotHeld q) o3)))))
+          (@and_right (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q)) o2))
+        (@and_right (EqNat a X) (And (EqNat w zero) (And (Eq Buf b bnil) (NotHeld q))) o))
+
+theorem vp_local_refine (t : Th) (m : Heap) (q : Pc) (v : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) (h : Act t m q v u n z w) : VpLR t m q v u n z w :=
+  h VpLR
+    (fun (p : Ops) (r : Heap) (m : Heap) (q : Pc) (v : Nat) (d : Nat) (a : Nat) (e : Nat) (n : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (he : EqNat (r e) zero) (hn : EqNat (r n) one)
+        (i : Nat) (pc : Nat -> Pc) (good : Or (Quiet q bnil) (Busy q bnil m v)) (hp : Eq Pc (pc i) q) =>
+      vp_cas_case m pc i q hq hp (beq (m X) zero) (eq_refl (beq (m X) zero)))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (s : Nat)
+        (hq : NotHeld q) (ha : EqNat (r a) X) (hs : EqNat (r s) zero)
+        (i : Nat) (pc : Nat -> Pc) (good : Or (Quiet pheld b) (Busy pheld b m v)) (hp : Eq Pc (pc i) (vpProject pheld b)) =>
+      vp_left_held (vpNz m) pc i (vpProject q (bsnoc b X zero)) (@eq_trans Pc (pc i) (vpProject pheld b) pheld hp (vp_pick_same pheld (isNilB b))) (vp_proj_snoc q b X zero))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (s : Nat) (ha : EqNat (r a) Y)
+        (i : Nat) (pc : Nat -> Pc) (good : Or (Quiet pheld b) (Busy pheld b m v)) (hp : Eq Pc (pc i) (vpProject pheld b)) =>
+      vp_left_held (vpNz m) pc i (vpProject pheld (bsnoc b Y (r s))) (@eq_trans Pc (pc i) (vpProject pheld b) pheld hp (vp_pick_same pheld (isNilB b))) (vp_proj_snoc pheld b Y (r s)))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (v : Nat) (a : Nat) (d : Nat) (ha : EqNat (r a) Y)
+        (i : Nat) (pc : Nat -> Pc) (good : Or (Quiet pheld b) (Busy pheld b m v)) (hp : Eq Pc (pc i) (vpProject pheld b)) =>
+      vp_left_held (vpNz m) pc i (vpProject pheld b) (@eq_trans Pc (pc i) (vpProject pheld b) pheld hp (vp_pick_same pheld (isNilB b))) (vp_pick_same pheld (isNilB b)))
+    (fun (p : Ops) (r : Heap) (m : Heap) (b : Buf) (q : Pc) (v : Nat) (a : Nat) (w : Nat)
+        (i : Nat) (pc : Nat -> Pc) (good : Or (Quiet q (bcons a w b)) (Busy q (bcons a w b) m v)) (hp : Eq Pc (pc i) pheld) =>
+      vp_flush_case m pc i q a w b hp (vp_key a w b q m v good))
+
+theorem vp_proj_cong (q1 q2 : Pc) (t1 t2 : Th) (e1 : Eq Pc q1 q2) (e2 : Eq Th t1 t2) : Eq Pc (vpProject q1 (buf t1)) (vpProject q2 (buf t2)) :=
+  e2 (fun (t : Th) => Eq Pc (vpProject q1 (buf t1)) (vpProject q2 (buf t)))
+    (e1 (fun (q : Pc) => Eq Pc (vpProject q1 (buf t1)) (vpProject q (buf t1))) (eq_refl (vpProject q1 (buf t1))))
+def VpVA : St -> Nat -> Th -> Pc -> Nat -> Prop := fun (s : St) (i : Nat) (u : Th) (z : Pc) (j : Nat) =>
+  Eq Pc (vpProject (pick Pc (beq i j) z (spc s j)) (buf (nth (tset (ths (hw s)) i u) j)))
+    (pick Pc (beq i j) (vpProject z (buf u)) (vpProject (spc s j) (cbuf (hw s) j)))
+# Lean `view_advance`.
+theorem vp_view_advance (s : St) (i : Nat) (hi : Lt i (tlength (ths (hw s)))) (u : Th) (n : Heap) (z : Pc) (w : Nat) :
+    Eq VSt (vpView (advance s i u n z w)) (mkV (vpNz n) (vpPut (vpc (vpView s)) i (vpProject z (buf u)))) :=
+  @eq_congr (Nat -> Pc) VSt (fun (j : Nat) => vpProject (pick Pc (beq i j) z (spc s j)) (buf (nth (tset (ths (hw s)) i u) j)))
+    (vpPut (vpc (vpView s)) i (vpProject z (buf u))) (mkV (vpNz n))
+    (funext Nat (fun (j : Nat) => Pc) (fun (j : Nat) => vpProject (pick Pc (beq i j) z (spc s j)) (buf (nth (tset (ths (hw s)) i u) j)))
+      (vpPut (vpc (vpView s)) i (vpProject z (buf u)))
+      (fun (j : Nat) => sp_nat_dec i j (VpVA s i u z j)
+        (fun (e : EqNat i j) => e (VpVA s i u z)
+          (@eq_trans Pc (vpProject (pick Pc (beq i i) z (spc s i)) (buf (nth (tset (ths (hw s)) i u) i))) (vpProject z (buf u))
+              (pick Pc (beq i i) (vpProject z (buf u)) (vpProject (spc s i) (cbuf (hw s) i)))
+            (vp_proj_cong (pick Pc (beq i i) z (spc s i)) z (nth (tset (ths (hw s)) i u) i) u (sp_pick_eq Pc z (spc s i) i i (eqNat_refl i)) (sp_nth_set_eq (ths (hw s)) i u hi))
+            (@eq_symm Pc (pick Pc (beq i i) (vpProject z (buf u)) (vpProject (spc s i) (cbuf (hw s) i))) (vpProject z (buf u))
+              (sp_pick_eq Pc (vpProject z (buf u)) (vpProject (spc s i) (cbuf (hw s) i)) i i (eqNat_refl i)))))
+        (fun (ne : Not (EqNat i j)) =>
+          @eq_trans Pc (vpProject (pick Pc (beq i j) z (spc s j)) (buf (nth (tset (ths (hw s)) i u) j))) (vpProject (spc s j) (cbuf (hw s) j))
+              (pick Pc (beq i j) (vpProject z (buf u)) (vpProject (spc s j) (cbuf (hw s) j)))
+            (vp_proj_cong (pick Pc (beq i j) z (spc s j)) (spc s j) (nth (tset (ths (hw s)) i u) j) (nth (ths (hw s)) j) (sp_pick_ne Pc z (spc s j) i j ne) (sp_nth_set_ne (ths (hw s)) i j u ne))
+            (@eq_symm Pc (pick Pc (beq i j) (vpProject z (buf u)) (vpProject (spc s j) (cbuf (hw s) j))) (vpProject (spc s j) (cbuf (hw s) j))
+              (sp_pick_ne Pc (vpProject z (buf u)) (vpProject (spc s j) (cbuf (hw s) j)) i j ne)))))
+
+def VpPart : St -> Nat -> Prop := fun (s : St) (i : Nat) =>
+  Or (Quiet (spc s i) (cbuf (hw s) i)) (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s))
+# Lean `participating`.
+theorem vp_participating (s : St) (h : Inv s) (i : Nat) : VpPart s i :=
+  h (VpPart s i)
+    (fun (a : And (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i)))) =>
+      @or_inl (Quiet (spc s i) (cbuf (hw s) i)) (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s))
+        (@and_right (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))
+          (@and_right (EqNat (mem (hw s) X) zero) (And (EqNat (mem (hw s) Y) (sval s)) (forall (i : Nat), Quiet (spc s i) (cbuf (hw s) i))) a) i))
+    (fun (b : And (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s))
+        (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))))) =>
+      @and_right (EqNat (mem (hw s) X) one) (Ex Nat (fun (k : Nat) => And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s))
+        (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)))) b (VpPart s i)
+        (fun (k : Nat) (hk : And (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j))) =>
+          sp_nat_dec k i (VpPart s i)
+            (fun (e : EqNat k i) => e (VpPart s)
+              (@or_inr (Quiet (spc s k) (cbuf (hw s) k)) (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s))
+                (@and_left (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)) hk)))
+            (fun (ne : Not (EqNat k i)) => @or_inl (Quiet (spc s i) (cbuf (hw s) i)) (Busy (spc s i) (cbuf (hw s) i) (mem (hw s)) (sval s))
+              (@and_right (Busy (spc s k) (cbuf (hw s) k) (mem (hw s)) (sval s)) (forall (j : Nat), Not (EqNat k j) -> Quiet (spc s j) (cbuf (hw s) j)) hk i ne))))
+
+theorem vp_step_out (s t : St) (a : Move s t) (k : Inv s) : VpOut (vpView s) (vpView t) :=
+  a (fun (s t : St) => Inv s -> VpOut (vpView s) (vpView t))
+    (fun (s : St) (i : Nat) (u : Th) (n : Heap) (z : Pc) (w : Nat) (hi : Lt i (tlength (ths (hw s))))
+        (act : Act (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) u n z w) (k : Inv s) =>
+      @eq_symm VSt (vpView (advance s i u n z w)) (mkV (vpNz n) (vpPut (vpc (vpView s)) i (vpProject z (buf u)))) (vp_view_advance s i hi u n z w)
+        (fun (x : VSt) => VpOut (vpView s) x)
+        (vp_local_refine (nth (ths (hw s)) i) (mem (hw s)) (spc s i) (sval s) u n z w act i (vpc (vpView s)) (vp_participating s k i)
+          (eq_refl (vpProject (spc s i) (cbuf (hw s) i)))))
+    k
+
+def VpRef : VSt -> St -> Prop := fun (x : VSt) (t : St) => Ex VpL (fun (xs : VpL) => And (vpValid x xs) (Eq VSt (vpRun x xs) (vpView t)))
+# Lean `SpinPlan.refine`.
+theorem vp_refine (s t : St) (h : Run s t) (hs : Inv s) :
+    Ex VpL (fun (xs : VpL) => And (vpValid (vpView s) xs) (Eq VSt (vpRun (vpView s) xs) (vpView t))) :=
+  h (fun (s t : St) => Inv s -> VpRef (vpView s) t)
+    (fun (s : St) (k : Inv s) => ex_intro (fun (xs : VpL) => And (vpValid (vpView s) xs) (Eq VSt (vpRun (vpView s) xs) (vpView s))) vpnil
+      (@and_intro Truth (Eq VSt (vpView s) (vpView s)) truth (eq_refl (vpView s))))
+    (fun (s t u : St) (a : Move s t) (ih : Inv t -> VpRef (vpView t) u) (k : Inv s) =>
+      ih (step_inv s t k a) (VpRef (vpView s) u)
+        (fun (xs : VpL) (hx : And (vpValid (vpView t) xs) (Eq VSt (vpRun (vpView t) xs) (vpView u))) =>
+          vp_step_out s t a k (VpRef (vpView s) u)
+            (fun (e : Eq VSt (vpView t) (vpView s)) => e (fun (y : VSt) => VpRef y u)
+              (ex_intro (fun (xs : VpL) => And (vpValid (vpView t) xs) (Eq VSt (vpRun (vpView t) xs) (vpView u))) xs hx))
+            (fun (ex : Ex VpEv (fun (x : VpEv) => And (vpEnabled (vpView s) x) (Eq VSt (vpView t) (vpNext (vpView s) x)))) =>
+              ex (VpRef (vpView s) u) (fun (x : VpEv) (hxx : And (vpEnabled (vpView s) x) (Eq VSt (vpView t) (vpNext (vpView s) x))) =>
+                (fun (pn : And (vpValid (vpNext (vpView s) x) xs) (Eq VSt (vpRun (vpNext (vpView s) x) xs) (vpView u))) =>
+                  ex_intro (fun (ys : VpL) => And (vpValid (vpView s) ys) (Eq VSt (vpRun (vpView s) ys) (vpView u))) (vpcons x xs)
+                    (@and_intro (vpValid (vpView s) (vpcons x xs)) (Eq VSt (vpRun (vpView s) (vpcons x xs)) (vpView u))
+                      (@and_intro (vpEnabled (vpView s) x) (vpValid (vpNext (vpView s) x) xs)
+                        (@and_left (vpEnabled (vpView s) x) (Eq VSt (vpView t) (vpNext (vpView s) x)) hxx)
+                        (@and_left (vpValid (vpNext (vpView s) x) xs) (Eq VSt (vpRun (vpNext (vpView s) x) xs) (vpView u)) pn))
+                      (@and_right (vpValid (vpNext (vpView s) x) xs) (Eq VSt (vpRun (vpNext (vpView s) x) xs) (vpView u)) pn)))
+                (@and_right (vpEnabled (vpView s) x) (Eq VSt (vpView t) (vpNext (vpView s) x)) hxx
+                  (fun (y : VSt) => And (vpValid y xs) (Eq VSt (vpRun y xs) (vpView u))) hx)))))
+    hs
+
+def vp0 : VSt := mkV no (fun (j : Nat) => pidle)
+# Lean `initial`.
+theorem vp_initial (ps : PRs) (m : Heap) : Eq VSt (vpView (start ps m)) (mkV no (fun (j : Nat) => pidle)) :=
+  @eq_congr (Nat -> Pc) VSt (fun (j : Nat) => vpProject pidle (buf (nth (prThs ps) j))) (fun (j : Nat) => pidle) (mkV no)
+    (funext Nat (fun (j : Nat) => Pc) (fun (j : Nat) => vpProject pidle (buf (nth (prThs ps) j))) (fun (j : Nat) => pidle)
+      (fun (j : Nat) => @eq_symm Buf (buf (nth (prThs ps) j)) bnil (sp_start_nil ps j) (fun (b : Buf) => Eq Pc (vpProject pidle b) pidle) (eq_refl pidle)))
+
+# Lean `post`: any property of every valid trace from the idle state holds of
+# the projected TSO state.
+theorem vp_post (ps : PRs) (m : Heap) (t : St) (h : Run (start ps m) t) (P : VSt -> Prop)
+    (sc : forall (xs : VpL), vpValid (mkV no (fun (j : Nat) => pidle)) xs -> P (vpRun (mkV no (fun (j : Nat) => pidle)) xs)) : P (vpView t) :=
+  vp_refine (start ps m) t h (init_inv ps m) (P (vpView t))
+    (fun (xs : VpL) (hx : And (vpValid (vpView (start ps m)) xs) (Eq VSt (vpRun (vpView (start ps m)) xs) (vpView t))) =>
+      (fun (h0 : And (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t))) =>
+        @and_right (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t)) h0 P (sc xs (@and_left (vpValid vp0 xs) (Eq VSt (vpRun vp0 xs) (vpView t)) h0)))
+      (vp_initial ps m (fun (y : VSt) => And (vpValid y xs) (Eq VSt (vpRun y xs) (vpView t))) hx))
+
+theorem vp0_inv : vpInv vp0 :=
+  @and_intro (forall (i j : Nat), Eq Pc pidle pheld -> Eq Pc pidle pheld -> EqNat i j) (Iff (Eq Bit no yes) (Ex Nat (fun (i : Nat) => Eq Pc pidle pheld)))
+    (fun (i j : Nat) (a : Eq Pc pidle pheld) (b : Eq Pc pidle pheld) => idle_nh a (EqNat i j))
+    (@and_intro (Eq Bit no yes -> Ex Nat (fun (i : Nat) => Eq Pc pidle pheld)) (Ex Nat (fun (i : Nat) => Eq Pc pidle pheld) -> Eq Bit no yes)
+      (fun (e : Eq Bit no yes) => holds_no e (Ex Nat (fun (i : Nat) => Eq Pc pidle pheld)))
+      (fun (x : Ex Nat (fun (i : Nat) => Eq Pc pidle pheld)) => x (Eq Bit no yes) (fun (i : Nat) (e : Eq Pc pidle pheld) => idle_nh e (Eq Bit no yes))))
+# Lean `SpinPlan.verified`.
+theorem vp_verified (ps : PRs) (m : Heap) (t : St) (h : Run (start ps m) t) : vpInv (vpView t) :=
+  vp_post ps m t h vpInv (fun (xs : VpL) (ok : vpValid vp0 xs) => vp_trace_inv vp0 xs vp0_inv ok)
