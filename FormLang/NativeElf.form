@@ -1,0 +1,91 @@
+import Rv64Boot
+import SysCodegen
+
+# Port of FormLang/Stage2/NativeElf.lean: build the bootable ELF around a
+# generated RV64 payload as a Sys program (one 32-bit word per cell).
+# Definitions only, as in Lean. literals keeps Lean's halving split; it
+# recurses on fuel (= length, always enough) and passes list suffixes
+# instead of indexing, so ws[start]! never needs a default.
+
+def neBase : Nat := (rbX (cons rbH5 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH0 nil)))))))
+def neK1000 : Nat := (rbX (cons rbH1 (cons rbH0 (cons rbH0 (cons rbH0 nil)))))
+def neK800 : Nat := (rbX (cons rbH8 (cons rbH0 (cons rbH0 nil))))
+def neK200 : Nat := (rbX (cons rbH2 (cons rbH0 (cons rbH0 nil))))
+def neMax : Nat := (rbX (cons rbH3 (cons rbH11 (cons rbH0 (cons rbH0 (cons rbH0 nil))))))
+def neElf0 : Nat := (rbX (cons rbH4 (cons rbH6 (cons rbH4 (cons rbH12 (cons rbH4 (cons rbH5 (cons rbH7 (cons rbH15 nil)))))))))
+def neElf1 : Nat := (rbX (cons rbH1 (cons rbH0 (cons rbH1 (cons rbH0 (cons rbH2 nil))))))
+def neElf4 : Nat := (rbX (cons rbH15 (cons rbH3 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH2 nil)))))))
+def neElf13 : Nat := (rbX (cons rbH3 (cons rbH8 (cons rbH0 (cons rbH0 (cons rbH4 (cons rbH0 nil)))))))
+def neElf14 : Nat := (rbX (cons rbH4 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH1 nil)))))))
+def neK1024 : Nat := (rbX (cons rbH4 (cons rbH0 (cons rbH0 nil))))
+def neK512 : Nat := (rbX (cons rbH2 (cons rbH0 (cons rbH0 nil))))
+def neK2M : Nat := (rbX (cons rbH2 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH0 nil)))))))
+def neK512K : Nat := (rbX (cons rbH8 (cons rbH0 (cons rbH0 (cons rbH0 (cons rbH0 nil))))))
+def neK64 : Nat := (rbX (cons rbH4 (cons rbH0 nil)))
+def neK13 : Nat := rbH13
+def neK14 : Nat := rbH14
+def neK16 : Nat := (rbX (cons rbH1 (cons rbH0 nil)))
+def neK17 : Nat := (rbX (cons rbH1 (cons rbH1 nil)))
+def neK18 : Nat := (rbX (cons rbH1 (cons rbH2 nil)))
+def neK20 : Nat := (rbX (cons rbH1 (cons rbH4 nil)))
+def neK22 : Nat := (rbX (cons rbH1 (cons rbH6 nil)))
+def neK24 : Nat := (rbX (cons rbH1 (cons rbH8 nil)))
+def neK26 : Nat := (rbX (cons rbH1 (cons rbH10 nil)))
+def neK28 : Nat := (rbX (cons rbH1 (cons rbH12 nil)))
+def neSegment : Nat := add neBase neK200
+def nePayload : Nat := add neSegment (rbX (cons rbH1 (cons rbH0 (cons rbH0 (cons rbH0 nil)))))
+def nePut : Nat -> Nat -> Sys Unit := fun (p v : Nat) => scThen (scLi three p) (scThen (scLi four v) (scSt three four))
+def neFill : Nat -> Nat -> Nat -> Nat -> Nat -> Sys Unit := fun (p n stride v delta : Nat) =>
+  scThen (scLi three p) (scThen (scLi four v) (scThen (scLi five n) (scThen (scLi six stride) (scThen (scLi seven delta)
+  (scLoop five (scThen (scSt three four) (scThen (scAdd three three six) (scThen (scAdd four four seven) (scSub five five rbH9)))))))))
+# (floor (n/2), ceil (n/2)).
+def neSplit : Nat -> Prod Nat Nat := natRec (fun (n : Nat) => Prod Nat Nat) (pair Nat Nat zero zero)
+  (fun (n : Nat) (p : Prod Nat Nat) => pair Nat Nat (snd Nat Nat p) (succ (fst Nat Nat p)))
+def neHd : NList -> Nat := listRec (fun (l : NList) => Nat) zero (fun (h : Nat) (t : NList) (r : Nat) => h)
+def neDrop : Nat -> NList -> NList := natRec (fun (n : Nat) => NList -> NList) (fun (l : NList) => l)
+  (fun (n : Nat) (r : NList -> NList) (l : NList) => r (listRec (fun (l : NList) => NList) nil (fun (h : Nat) (t : NList) (q : NList) => t) l))
+def neSkip : Sys Unit := syEmit sskip
+def neLit1 : NList -> Sys Unit := fun (ws : NList) => scThen (scLi four (neHd ws)) (scThen (scSt three four) (scAdd three three rbH9))
+def neLitsF : Nat -> NList -> Nat -> Sys Unit := natRec (fun (f : Nat) => NList -> Nat -> Sys Unit)
+  (fun (ws : NList) (n : Nat) => neSkip)
+  (fun (f : Nat) (r : NList -> Nat -> Sys Unit) (ws : NList) =>
+    natRec (fun (n : Nat) => Sys Unit) neSkip (fun (m : Nat) (q : Sys Unit) =>
+      natRec (fun (k : Nat) => Sys Unit) (neLit1 ws) (fun (j : Nat) (q2 : Sys Unit) =>
+        scThen (r ws (fst Nat Nat (neSplit (succ (succ j))))) (r (neDrop (fst Nat Nat (neSplit (succ (succ j)))) ws) (snd Nat Nat (neSplit (succ (succ j)))))) m))
+def neLits : NList -> Sys Unit := fun (ws : NList) => neLitsF (rbLen ws) ws (rbLen ws)
+def neStub : Nat -> NList -> Sys Unit := fun (a : Nat) (ws : NList) => scThen (scLi three a) (neLits ws)
+def neHeader : Sys Unit :=
+  scThen (nePut neBase neElf0) (scThen (nePut (add neBase one) neElf1)
+  (scThen (nePut (add neBase four) neElf4) (scThen (nePut (add neBase five) one) (scThen (nePut (add neBase six) rbRAM)
+  (scThen (nePut (add neBase eight) neK64) (scThen (nePut (add neBase neK13) neElf13) (scThen (nePut (add neBase neK14) neElf14)
+  (scThen (nePut (add neBase neK16) one) (scThen (nePut (add neBase neK17) seven) (scThen (nePut (add neBase neK18) neK1000)
+  (scThen (nePut (add neBase neK20) rbRAM) (scThen (nePut (add neBase neK22) rbRAM) (scThen (nePut (add neBase neK28) neK1000)
+  (scThen (scLi three neSegment) (scThen (scSub four two three) (scThen (scAdd four four four) (scThen (scAdd four four four)
+  (scThen (scLi three (add neBase neK24)) (scThen (scSt three four) (scThen (scLi three (add neBase neK26)) (scSt three four)))))))))))))))))))))
+def neRoot : Nat := add neSegment neK1024
+def neL1 : Nat := add neRoot neK1024
+def neL0 : Nat := add neL1 neK1024
+# Sys.Mmio.UART.base * 8 / 4096 (see ne_uart_ix).
+def neUartIx : Nat := eight
+def neTables : Sys Unit :=
+  scThen (nePut (add neRoot two) (pteTable rbL1)) (scThen (nePut (add neRoot four) (pteLeafRWX rbRAM))
+  (scThen (nePut neL1 (pteTable rbL0))
+  (scThen (neFill (add neL1 two) (natSub rbMEGAS one) two (pteLeafRW (add rbBIG_PA neK2M)) neK512K)
+  (scThen (neFill neL0 neK512 two (pteLeafRW rbDATA_PA) neK1024)
+  (nePut (add neL0 (mul two neUartIx)) (pteLeafRW rbUART_PA))))))
+def neConstruct : Sys Unit :=
+  scThen (neFill neBase (natSub nePayload neBase) one zero zero) (scThen neHeader
+  (scThen (neStub neSegment (rbBootStub (add rbRAM neK800)))
+  (scThen (neStub (add neSegment neK200) rbHandler) (scThen neTables
+  (scThen (scLi three (natSub neBase one)) (scSt three two))))))
+# r2 is the exclusive payload end. Publish only a nonempty in-bounds image.
+def nePackage : Sys Unit :=
+  scThen (nePut (natSub neBase one) zero) (scThen (scLi rbH9 one)
+  (scThen (scLi three (add nePayload one)) (scThen (scSub four three two)
+  (scThen (scLi three (add nePayload neMax)) (scThen (scSub five two three) (scThen (scAdd four four five)
+  (scBr four neConstruct neSkip)))))))
+
+# UART.base * 8 / 4096 = UART.base / 512 = 8.
+theorem ne_uart_ix : Eq Nat (mul neUartIx (rbX (cons rbH2 (cons rbH0 (cons rbH0 nil))))) rbUartBase := eq_refl rbUartBase
+theorem ne_ex_split : Eq (Prod Nat Nat) (neSplit five) (pair Nat Nat two three) := eq_refl (pair Nat Nat two three)
+theorem ne_ex_drop : Eq NList (neDrop two (cons one (cons two (cons three nil)))) (cons three nil) := eq_refl (cons three nil)
