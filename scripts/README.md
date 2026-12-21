@@ -43,7 +43,8 @@ lake env lean scripts/kdistance/Check.lean
 **Pages.** [The unpatched template](../config/service-platform-v1.json) is 105,836
 bytes, SHA-256 `583088f231ac1b479f028ffdd746107b2d4659f4fc031f17b7311d5be1ae2ccc`.
 [check.py](kpages/check.py) pins a masked copy of the ELF and passes the original to
-[Lean](kpages/Check.lean). Neither half suffices. Reject nonzero status, check after
+the Form checks ([KPagesEnvAccept](../FormLang/KPagesEnvAccept.form),
+[KPagesGenSpans](../FormLang/KPagesGenSpans.form)). Neither half suffices. Reject nonzero status, check after
 patching, use only that immutable snapshot. For new builds independently review
 `readelf -lW`, `nm -n`, boot/resume and offsets. Never learn pins from candidate bytes.
 
