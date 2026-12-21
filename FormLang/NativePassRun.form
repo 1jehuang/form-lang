@@ -291,3 +291,91 @@ theorem traverse (spec : LiteralSpec) (table : Nat) (C : IList) (ok : nprAll C) 
     (sep : Le (add (sregs s one) (mul four (ilen C))) (sregs s nc26)) (space : Lt (add (sregs s nc26) (ilen C)) (sregs s two)) :
     Runs (sseq (swhile nTen body) (finishAt table)) s (EndAt table C s) :=
   npp_rs (swhile nTen body) (finishAt table) s (EndAt table C s) (npr_trav spec table C s ok input count flag sep space)
+
+# Lean At_frame (ranged) and written.
+def NprFr2 : NList -> Prop := fun (xs : NList) => forall (m m2 : Nat -> Nat) (a : Nat), fmAt m a xs ->
+  (forall (k : Nat), Le a k -> Lt k (add a (fsLen xs)) -> Eq Nat (m2 k) (m k)) -> fmAt m2 a xs
+theorem npr_at_frame : forall (xs : NList), NprFr2 xs :=
+  fsNInd NprFr2 (fun (m m2 : Nat -> Nat) (a : Nat) (h : Truth) (f : forall (k : Nat), Le a k -> Lt k a -> Eq Nat (m2 k) (m k)) => h)
+    (fun (x : Nat) (t : NList) (ih : NprFr2 t) (m m2 : Nat -> Nat) (a : Nat) (h : And (Eq Nat (m a) x) (fmAt m (succ a) t))
+        (f : forall (k : Nat), Le a k -> Lt k (add a (succ (fsLen t))) -> Eq Nat (m2 k) (m k)) =>
+      h (fmAt m2 a (cons x t)) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) t) =>
+        @and_intro (Eq Nat (m2 a) x) (fmAt m2 (succ a) t)
+          (@eq_trans Nat (m2 a) (m a) x (f a (le_refl a) (fm_lt_add_succ a (fsLen t))) h1)
+          (ih m m2 (succ a) h2 (fun (k : Nat) (lo : Le (succ a) k) (hk : Lt k (add (succ a) (fsLen t))) =>
+            f k (lt_le a k lo) (@eq_subst Nat (add (succ a) (fsLen t)) (add a (succ (fsLen t))) (fun (z : Nat) => Lt k z) (fm_succ_add a (fsLen t)) hk)))))
+def NprWr : NList -> Prop := fun (ws : NList) => forall (m : Heap) (p : Nat), fmAt (writeWords m p ws) p ws
+theorem written : forall (ws : NList), NprWr ws :=
+  fsNInd NprWr (fun (m : Heap) (p : Nat) => truth)
+    (fun (w : Nat) (t : NList) (ih : NprWr t) (m : Heap) (p : Nat) =>
+      @and_intro (Eq Nat (writeWords (upd m p w) (succ p) t p) w) (fmAt (writeWords (upd m p w) (succ p) t) (succ p) t)
+        (@eq_trans Nat (writeWords (upd m p w) (succ p) t p) (upd m p w p) w
+          (writeWords_frame (upd m p w) (succ p) t p (@or_inl (Lt p (succ p)) (Le (add (succ p) (nrWLen t)) p) (le_refl (succ p))))
+          (pick_t Nat (beq p p) w (m p) (fm_beq_refl p)))
+        (ih (upd m p w) (succ p)))
+# Lean start C k (offset of record k) and C[k] (default unused below the length).
+def nprStart : IList -> Nat -> Nat := ilistRec (fun (l : IList) => Nat -> Nat) (fun (k : Nat) => zero)
+  (fun (i : Instr) (t : IList) (r : Nat -> Nat) (k : Nat) => natRec (fun (j : Nat) => Nat) zero (fun (j : Nat) (q : Nat) => add (rvLen i) (r j)) k)
+def nprNth : IList -> Nat -> Instr := ilistRec (fun (l : IList) => Nat -> Instr) (fun (k : Nat) => ib (li zero zero))
+  (fun (i : Instr) (t : IList) (r : Nat -> Instr) (k : Nat) => natRec (fun (j : Nat) => Instr) i (fun (j : Nat) (q : Instr) => r j) k)
+# Lean image_layout.
+def ILT : IList -> Heap -> Nat -> Nat -> Prop := fun (C : IList) (m : Heap) (x p : Nat) => forall (k : Nat), Le k (ilen C) -> Eq Nat (image C m x p (add x k)) (add p (nprStart C k))
+def ILW : IList -> Heap -> Nat -> Nat -> Prop := fun (C : IList) (m : Heap) (x p : Nat) => forall (k : Nat), Lt k (ilen C) -> fmAt (image C m x p) (add p (nprStart C k)) (nppEmitted (nprNth C k))
+def ILH : IList -> Heap -> Nat -> Nat -> Prop := fun (C : IList) (m : Heap) (x p : Nat) => Eq Nat (image C m x p (add p (nprStart C (ilen C)))) nprEcallW
+def ImgL : IList -> Prop := fun (C : IList) => forall (m : Heap) (x p : Nat), Lt (add x (ilen C)) p -> And (ILT C m x p) (And (ILW C m x p) (ILH C m x p))
+theorem npr_il_nil : ImgL inil :=
+  fun (m : Heap) (x p : Nat) (sep : Lt x p) =>
+    @and_intro (ILT inil m x p) (And (ILW inil m x p) (ILH inil m x p))
+      (fun (k : Nat) => nat_cases k (fun (j : Nat) => Le j zero -> Eq Nat (image inil m x p (add x j)) (add p (nprStart inil j)))
+        (fun (hk : Le zero zero) => @eq_trans Nat (upd (upd m x p) p nprEcallW x) (upd m x p x) p
+          (nr_upd_miss (upd m x p) p nprEcallW x (nr_fr_ne x p zero (@or_inl (Lt x p) (Le (add p one) x) sep)))
+          (pick_t Nat (beq x x) p (m x) (fm_beq_refl x)))
+        (fun (j : Nat) (hk : Le (succ j) zero) => not_succ_le_zero j (Eq Nat (image inil m x p (add x (succ j))) (add p (nprStart inil (succ j)))) hk))
+      (@and_intro (ILW inil m x p) (ILH inil m x p)
+        (fun (k : Nat) (hk : Lt k zero) => not_succ_le_zero k (fmAt (image inil m x p) (add p (nprStart inil k)) (nppEmitted (nprNth inil k))) hk)
+        (pick_t Nat (beq p p) nprEcallW (upd m x p p) (fm_beq_refl p)))
+theorem npr_sepA (x n p : Nat) (sep : Lt (add x (succ n)) p) : Lt (add (succ x) n) p :=
+  rw_le (succ (add x (succ n))) p (succ (add (succ x) n)) p (@eq_congr Nat Nat (succ (add x n)) (add (succ x) n) succ (@eq_symm Nat (add (succ x) n) (succ (add x n)) (succ_add n x))) (eq_refl p) sep
+theorem npr_put_x (i : Instr) (m : Heap) (x p : Nat) (h : Lt x p) : Eq Nat (nppPut m x p i x) p :=
+  @eq_trans Nat (nppPut m x p i x) (upd m x p x) p
+    (writeWords_frame (upd m x p) p (nppEmitted i) x (@or_inl (Lt x p) (Le (add p (nrWLen (nppEmitted i))) x) h))
+    (pick_t Nat (beq x x) p (m x) (fm_beq_refl x))
+theorem npr_ilt_c (i : Instr) (t : IList) (m : Heap) (x p : Nat) (sep : Lt (add x (succ (ilen t))) p)
+    (ih : ILT t (nppPut m x p i) (succ x) (add p (rvLen i))) : ILT (icons i t) m x p :=
+  fun (k : Nat) => nat_cases k (fun (j : Nat) => Le j (succ (ilen t)) -> Eq Nat (image (icons i t) m x p (add x j)) (add p (nprStart (icons i t) j)))
+    (fun (hk : Le zero (succ (ilen t))) =>
+      @eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) x) (nppPut m x p i x) p
+        (image_frame t (nppPut m x p i) (succ x) (add p (rvLen i)) x
+          (@or_inl (Lt x (succ x)) (Le (add (succ x) (succ (ilen t))) x) (le_refl (succ x)))
+          (@or_inl (Lt x (add p (rvLen i))) (Le (add (add p (rvLen i)) (succ (nprSum t))) x) (le_trans (succ x) p (add p (rvLen i)) (npr_xp x (ilen t) p sep) (le_add_r p (rvLen i)))))
+        (npr_put_x i m x p (npr_xp x (ilen t) p sep)))
+    (fun (j : Nat) (hk : Le (succ j) (succ (ilen t))) =>
+      @eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) (add x (succ j))) (image t (nppPut m x p i) (succ x) (add p (rvLen i)) (add (succ x) j)) (add p (add (rvLen i) (nprStart t j)))
+        (@eq_congr Nat Nat (add x (succ j)) (add (succ x) j) (image t (nppPut m x p i) (succ x) (add p (rvLen i))) (@eq_symm Nat (add (succ x) j) (succ (add x j)) (succ_add j x)))
+        (@eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) (add (succ x) j)) (add (add p (rvLen i)) (nprStart t j)) (add p (add (rvLen i) (nprStart t j)))
+          (ih j (add_le_cancel_r j (ilen t) one hk)) (add_assoc p (rvLen i) (nprStart t j))))
+theorem npr_ilw_c (i : Instr) (t : IList) (m : Heap) (x p : Nat) (sep : Lt (add x (succ (ilen t))) p)
+    (ih : ILW t (nppPut m x p i) (succ x) (add p (rvLen i))) : ILW (icons i t) m x p :=
+  fun (k : Nat) => nat_cases k (fun (j : Nat) => Lt j (succ (ilen t)) -> fmAt (image (icons i t) m x p) (add p (nprStart (icons i t) j)) (nppEmitted (nprNth (icons i t) j)))
+    (fun (hk : Lt zero (succ (ilen t))) =>
+      npr_at_frame (nppEmitted i) (nppPut m x p i) (image t (nppPut m x p i) (succ x) (add p (rvLen i))) p (written (nppEmitted i) (upd m x p) p)
+        (fun (a : Nat) (lo : Le p a) (hi : Lt a (add p (fsLen (nppEmitted i)))) =>
+          image_frame t (nppPut m x p i) (succ x) (add p (rvLen i)) a
+            (@or_inr (Lt a (succ x)) (Le (add (succ x) (succ (ilen t))) a) (le_trans (succ (add (succ x) (ilen t))) p a (npr_sepA x (ilen t) p sep) lo))
+            (@or_inl (Lt a (add p (rvLen i))) (Le (add (add p (rvLen i)) (succ (nprSum t))) a)
+              (le_trans (succ a) (add p (fsLen (nppEmitted i))) (add p (rvLen i)) hi (add_le_add_l (fsLen (nppEmitted i)) (rvLen i) p (emitted_le i))))))
+    (fun (j : Nat) (hk : Lt (succ j) (succ (ilen t))) =>
+      fm_at_shift (image t (nppPut m x p i) (succ x) (add p (rvLen i))) (add (add p (rvLen i)) (nprStart t j)) (add p (add (rvLen i) (nprStart t j))) (nppEmitted (nprNth t j))
+        (add_assoc p (rvLen i) (nprStart t j)) (ih j (add_le_cancel_r (succ j) (ilen t) one hk)))
+theorem npr_ilh_c (i : Instr) (t : IList) (m : Heap) (x p : Nat) (ih : ILH t (nppPut m x p i) (succ x) (add p (rvLen i))) : ILH (icons i t) m x p :=
+  @eq_subst Nat (add (add p (rvLen i)) (nprStart t (ilen t))) (add p (add (rvLen i) (nprStart t (ilen t))))
+    (fun (z : Nat) => Eq Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) z) nprEcallW) (add_assoc p (rvLen i) (nprStart t (ilen t))) ih
+theorem image_layout : forall (C : IList), ImgL C :=
+  ilistInd ImgL npr_il_nil (fun (i : Instr) (t : IList) (ih : ImgL t) (m : Heap) (x p : Nat) (sep : Lt (add x (succ (ilen t))) p) =>
+    ih (nppPut m x p i) (succ x) (add p (rvLen i)) (le_trans (succ (add (succ x) (ilen t))) p (add p (rvLen i)) (npr_sepA x (ilen t) p sep) (le_add_r p (rvLen i)))
+      (And (ILT (icons i t) m x p) (And (ILW (icons i t) m x p) (ILH (icons i t) m x p)))
+      (fun (hT : ILT t (nppPut m x p i) (succ x) (add p (rvLen i))) (hR : And (ILW t (nppPut m x p i) (succ x) (add p (rvLen i))) (ILH t (nppPut m x p i) (succ x) (add p (rvLen i)))) =>
+        hR (And (ILT (icons i t) m x p) (And (ILW (icons i t) m x p) (ILH (icons i t) m x p)))
+          (fun (hW : ILW t (nppPut m x p i) (succ x) (add p (rvLen i))) (hH : ILH t (nppPut m x p i) (succ x) (add p (rvLen i))) =>
+            @and_intro (ILT (icons i t) m x p) (And (ILW (icons i t) m x p) (ILH (icons i t) m x p)) (npr_ilt_c i t m x p sep hT)
+              (@and_intro (ILW (icons i t) m x p) (ILH (icons i t) m x p) (npr_ilw_c i t m x p sep hW) (npr_ilh_c i t m x p hH)))))
