@@ -1,0 +1,187 @@
+import Rv64Imm
+
+# Port of NativeBranchFormat bz_word / jmp_word: the biased natural branch
+# displacement 4 * ((target + K - pc) % K) is the B / J immediate field of
+# the RInstr encoding of the Int offset target - pc. Symbolic NatArith proof;
+# nothing about 2^11, 2^13, 2^19 or 2^21 is evaluated.
+
+def bw_c18 : Nat := add c12 six
+def bw_c19 : Nat := succ bw_c18
+
+theorem bw_pred_lt (x K : Nat) (pK : Lt zero K) (h : Le x K) : Lt (pred x) K :=
+  nat_cases x (fun (z : Nat) => Le z K -> Lt (pred z) K) (fun (hz : Le zero K) => pK) (fun (j : Nat) (hj : Le (succ j) K) => hj) h
+
+theorem bw_sub_pred (A : Nat) : forall (b : Nat), Eq Nat (natSub (pred A) b) (pred (natSub A b)) :=
+  natInd (fun (b : Nat) => Eq Nat (natSub (pred A) b) (pred (natSub A b))) (eq_refl (pred A))
+    (fun (b : Nat) (ih : Eq Nat (natSub (pred A) b) (pred (natSub A b))) => @eq_congr Nat Nat (natSub (pred A) b) (pred (natSub A b)) pred ih)
+
+theorem bw_sub_add2 (x a : Nat) : forall (b : Nat), Eq Nat (natSub x (add a b)) (natSub (natSub x a) b) :=
+  natInd (fun (b : Nat) => Eq Nat (natSub x (add a b)) (natSub (natSub x a) b)) (eq_refl (natSub x a))
+    (fun (b : Nat) (ih : Eq Nat (natSub x (add a b)) (natSub (natSub x a) b)) => @eq_congr Nat Nat (natSub x (add a b)) (natSub (natSub x a) b) pred ih)
+
+# (d * c) % (K * c) = (d % K) * c.
+theorem bw_mod_mul (d K c : Nat) (pK : Lt zero K) (pc : Lt zero c) : Eq Nat (natMod (mul d c) (mul K c)) (mul (natMod d K) c) :=
+  let q := natDiv d K;
+  let s := natMod d K;
+  let hs : Lt s K := mod_lt K pK d;
+  let a1 : Le (succ (mul s c)) (mul (succ s) c) :=
+    @eq_subst Nat (add (mul s c) c) (mul (succ s) c) (fun (z : Nat) => Le (succ (mul s c)) z)
+      (@eq_symm Nat (mul (succ s) c) (add (mul s c) c) (succ_mul s c)) (add_le_add_l one c (mul s c) pc);
+  let bound : Lt (mul s c) (mul K c) := le_trans (succ (mul s c)) (mul (succ s) c) (mul K c) a1 (mul_le_mul_r c (succ s) K hs);
+  let hx : Eq Nat (mul d c) (add (mul q (mul K c)) (mul s c)) :=
+    @eq_trans Nat (mul d c) (mul (add (mul q K) s) c) (add (mul q (mul K c)) (mul s c))
+      (@eq_congr Nat Nat d (add (mul q K) s) (fun (z : Nat) => mul z c) (@eq_symm Nat (add (mul q K) s) d (div_mod K d)))
+      (@eq_trans Nat (mul (add (mul q K) s) c) (add (mul (mul q K) c) (mul s c)) (add (mul q (mul K c)) (mul s c))
+        (add_mul_r c s (mul q K))
+        (@eq_congr Nat Nat (mul (mul q K) c) (mul q (mul K c)) (fun (z : Nat) => add z (mul s c)) (re_mul_assoc q K c)));
+  @and_right (Eq Nat (natDiv (mul d c) (mul K c)) q) (Eq Nat (natMod (mul d c) (mul K c)) (mul s c)) (dm_unique (mul K c) q (mul s c) (mul d c) bound hx)
+
+# Int helpers: the encoder's 4 * o and the coerced difference.
+theorem bw_zsub_nat (t pc : Nat) : Eq Int (zsub (ofNat t) (ofNat pc)) (subNN t pc) :=
+  @eq_subst Nat (add zero pc) pc (fun (z : Nat) => Eq Int (subNN t (add zero pc)) (subNN t z)) (zero_add pc) (eq_refl (subNN t (add zero pc)))
+theorem bw_zmul4_pos (d : Nat) : Eq Int (zmul (ofNat four) (ofNat d)) (ofNat (mul four d)) :=
+  @eq_subst Nat zero (mul zero d) (fun (z : Nat) => Eq Int (subNN (add (mul four d) (mul zero zero)) (add (mul four zero) z)) (ofNat (mul four d)))
+    (@eq_symm Nat (mul zero d) zero (zero_mul d)) (eq_refl (ofNat (mul four d)))
+theorem bw_zmul4_neg (m : Nat) : Eq Int (zmul (ofNat four) (negSucc m)) (negSucc (pred (mul four (succ m)))) :=
+  @eq_subst Nat zero (mul zero m) (fun (z : Nat) => Eq Int (subNN (add zero z) (mul four (succ m))) (negSucc (pred (mul four (succ m)))))
+    (@eq_symm Nat (mul zero m) zero (zero_mul m)) (eq_refl (negSucc (pred (mul four (succ m)))))
+
+# pow2 (k + 2) = 2^k * 4.
+theorem bw_pow2_k4 (k : Nat) : Eq Nat (pow2 (add k two)) (mul (pow2 k) four) := re_pow2_add k two
+
+# Forward (or zero) displacement.
+theorem bw_off_fwd (k t pc : Nat) (hle : Le pc t) :
+    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) :=
+  let K := pow2 k;
+  let pK : Lt zero K := pow2_pos k;
+  let d := natSub t pc;
+  let ho : Eq Int (zsub (ofNat t) (ofNat pc)) (ofNat d) :=
+    @eq_trans Int (zsub (ofNat t) (ofNat pc)) (subNN t pc) (ofNat d) (bw_zsub_nat t pc)
+      (pick_t Int (leb pc t) (ofNat (natSub t pc)) (negSucc (pred (natSub pc t))) hle);
+  let r1 : Eq Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (natMod (mul four d) (pow2 (add k two))) :=
+    @eq_trans Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (bits (zmul (ofNat four) (ofNat d)) (add k two)) (natMod (mul four d) (pow2 (add k two)))
+      (@eq_congr Int Nat (zsub (ofNat t) (ofNat pc)) (ofNat d) (fun (o : Int) => bits (zmul (ofNat four) o) (add k two)) ho)
+      (@eq_congr Int Nat (zmul (ofNat four) (ofNat d)) (ofNat (mul four d)) (fun (o : Int) => bits o (add k two)) (bw_zmul4_pos d));
+  let r2 : Eq Nat (natMod (mul four d) (pow2 (add k two))) (mul (natMod d K) four) :=
+    @eq_subst Nat (mul d four) (mul four d) (fun (z : Nat) => Eq Nat (natMod z (pow2 (add k two))) (mul (natMod d K) four))
+      (@eq_symm Nat (mul four d) (mul d four) (mul_comm d four))
+      (@eq_subst Nat (mul K four) (pow2 (add k two)) (fun (z : Nat) => Eq Nat (natMod (mul d four) z) (mul (natMod d K) four))
+        (@eq_symm Nat (pow2 (add k two)) (mul K four) (bw_pow2_k4 k)) (bw_mod_mul d K four pK decide));
+  let sa : Eq Nat (add (add d K) pc) (add t K) :=
+    @eq_trans Nat (add (add d K) pc) (add d (add K pc)) (add t K) (add_assoc d K pc)
+      (@eq_trans Nat (add d (add K pc)) (add d (add pc K)) (add t K)
+        (@eq_congr Nat Nat (add K pc) (add pc K) (fun (z : Nat) => add d z) (add_comm K pc))
+        (@eq_trans Nat (add d (add pc K)) (add (add d pc) K) (add t K)
+          (@eq_symm Nat (add (add d pc) K) (add d (add pc K)) (add_assoc d pc K))
+          (@eq_congr Nat Nat (add d pc) t (fun (z : Nat) => add z K) (sub_add_le pc t hle))));
+  let l1 : Eq Nat (natSub (add t K) pc) (add d K) := le_sub_of_add (add d K) (add t K) pc sa;
+  let l2 : Eq Nat (mul four (natMod (natSub (add t K) pc) K)) (mul (natMod d K) four) :=
+    @eq_trans Nat (mul four (natMod (natSub (add t K) pc) K)) (mul four (natMod d K)) (mul (natMod d K) four)
+      (@eq_trans Nat (mul four (natMod (natSub (add t K) pc) K)) (mul four (natMod (add d K) K)) (mul four (natMod d K))
+        (@eq_congr Nat Nat (natSub (add t K) pc) (add d K) (fun (z : Nat) => mul four (natMod z K)) l1)
+        (@eq_congr Nat Nat (natMod (add d K) K) (natMod d K) (fun (z : Nat) => mul four z) (add_self_mod K d pK)))
+      (mul_comm (natMod d K) four);
+  @eq_trans Nat (mul four (natMod (natSub (add t K) pc) K)) (mul (natMod d K) four) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two))
+    l2 (@eq_symm Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (mul (natMod d K) four)
+      (@eq_trans Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (natMod (mul four d) (pow2 (add k two))) (mul (natMod d K) four) r1 r2))
+
+# Backward displacement of at most K.
+theorem bw_off_bwd (k t pc : Nat) (hlt : Lt t pc) (hb : Le pc (add t (pow2 k))) :
+    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) :=
+  let K := pow2 k;
+  let P := pow2 (add k two);
+  let pK : Lt zero K := pow2_pos k;
+  let pP : Lt zero P := pow2_pos (add k two);
+  let e := natSub pc t;
+  let pe : Lt zero e := sub_pos t pc hlt;
+  let m := pred e;
+  let hme : Eq Nat (succ m) e := succ_pred e pe;
+  let hn : Same (leb pc t) no := bit_cases (leb pc t) (Same (leb pc t) no)
+    (fun (hy : Same (leb pc t) yes) => not_lt_le t pc hlt hy (Same (leb pc t) no)) (fun (h0 : Same (leb pc t) no) => h0);
+  let ho : Eq Int (zsub (ofNat t) (ofNat pc)) (negSucc m) :=
+    @eq_trans Int (zsub (ofNat t) (ofNat pc)) (subNN t pc) (negSucc m) (bw_zsub_nat t pc)
+      (pick_f Int (leb pc t) (ofNat (natSub t pc)) (negSucc (pred (natSub pc t))) hn);
+  let y := mul four (succ m);
+  let heK : Le e K := sub_le_iff pc t K (@eq_subst Nat (add t K) (add K t) (fun (z : Nat) => Le pc z) (add_comm t K) hb);
+  let hmK : Le (succ m) K := @eq_subst Nat e (succ m) (fun (z : Nat) => Le z K) (@eq_symm Nat (succ m) e hme) heK;
+  let hy : Le y P := rw_le (mul (succ m) four) (mul K four) y P (mul_comm four (succ m))
+    (@eq_symm Nat P (mul K four) (bw_pow2_k4 k)) (mul_le_mul_r four (succ m) K hmK);
+  let ms : Eq Nat (natMod (pred y) P) (pred y) :=
+    @and_right (Eq Nat (natDiv (pred y) P) zero) (Eq Nat (natMod (pred y) P) (pred y)) (mod_small (pred y) P (bw_pred_lt y P pP hy));
+  let r1 : Eq Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (natSub (pred P) (natMod (pred y) P)) :=
+    @eq_trans Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (bits (zmul (ofNat four) (negSucc m)) (add k two)) (natSub (pred P) (natMod (pred y) P))
+      (@eq_congr Int Nat (zsub (ofNat t) (ofNat pc)) (negSucc m) (fun (o : Int) => bits (zmul (ofNat four) o) (add k two)) ho)
+      (@eq_congr Int Nat (zmul (ofNat four) (negSucc m)) (negSucc (pred y)) (fun (o : Int) => bits o (add k two)) (bw_zmul4_neg m));
+  let r2 : Eq Nat (natSub (pred P) (natMod (pred y) P)) (natSub P y) :=
+    @eq_trans Nat (natSub (pred P) (natMod (pred y) P)) (natSub (pred P) (pred y)) (natSub P y)
+      (@eq_congr Nat Nat (natMod (pred y) P) (pred y) (fun (z : Nat) => natSub (pred P) z) ms) (bw_sub_pred P (pred y));
+  let pc_eq : Eq Nat (add t e) pc := @eq_trans Nat (add t e) (add e t) pc (add_comm t e) (sub_add_le t pc (lt_le t pc hlt));
+  let l1 : Eq Nat (natSub (add t K) pc) (natSub K (succ m)) :=
+    @eq_trans Nat (natSub (add t K) pc) (natSub (add t K) (add t e)) (natSub K (succ m))
+      (@eq_congr Nat Nat pc (add t e) (fun (z : Nat) => natSub (add t K) z) (@eq_symm Nat (add t e) pc pc_eq))
+      (@eq_trans Nat (natSub (add t K) (add t e)) (natSub (natSub (add t K) t) e) (natSub K (succ m)) (bw_sub_add2 (add t K) t e)
+        (@eq_trans Nat (natSub (natSub (add t K) t) e) (natSub K e) (natSub K (succ m))
+          (@eq_congr Nat Nat (natSub (add t K) t) K (fun (z : Nat) => natSub z e)
+            (@eq_trans Nat (natSub (add t K) t) (natSub (add K t) t) K (@eq_congr Nat Nat (add t K) (add K t) (fun (z : Nat) => natSub z t) (add_comm t K)) (add_sub_cancel K t)))
+          (@eq_congr Nat Nat e (succ m) (fun (z : Nat) => natSub K z) (@eq_symm Nat (succ m) e hme))));
+  let ks : Eq Nat (natMod (natSub K (succ m)) K) (natSub K (succ m)) :=
+    @and_right (Eq Nat (natDiv (natSub K (succ m)) K) zero) (Eq Nat (natMod (natSub K (succ m)) K) (natSub K (succ m)))
+      (mod_small (natSub K (succ m)) K (bw_pred_lt (natSub K m) K pK (sub_le m K)));
+  let l2 : Eq Nat (mul four (natMod (natSub (add t K) pc) K)) (mul four (natSub K (succ m))) :=
+    @eq_trans Nat (mul four (natMod (natSub (add t K) pc) K)) (mul four (natMod (natSub K (succ m)) K)) (mul four (natSub K (succ m)))
+      (@eq_congr Nat Nat (natSub (add t K) pc) (natSub K (succ m)) (fun (z : Nat) => mul four (natMod z K)) l1)
+      (@eq_congr Nat Nat (natMod (natSub K (succ m)) K) (natSub K (succ m)) (fun (z : Nat) => mul four z) ks);
+  let l3 : Eq Nat (mul four (natSub K (succ m))) (natSub P y) :=
+    @eq_trans Nat (mul four (natSub K (succ m))) (mul (natSub K (succ m)) four) (natSub P y) (mul_comm (natSub K (succ m)) four)
+      (@eq_trans Nat (mul (natSub K (succ m)) four) (natSub (mul K four) (mul (succ m) four)) (natSub P y)
+        (@eq_symm Nat (natSub (mul K four) (mul (succ m) four)) (mul (natSub K (succ m)) four) (sub_mul four K (succ m) hmK))
+        (@eq_subst Nat (mul K four) P (fun (z : Nat) => Eq Nat (natSub (mul K four) (mul (succ m) four)) (natSub z y))
+          (@eq_symm Nat P (mul K four) (bw_pow2_k4 k))
+          (@eq_congr Nat Nat (mul (succ m) four) y (fun (z : Nat) => natSub (mul K four) z) (@eq_symm Nat y (mul (succ m) four) (mul_comm (succ m) four)))));
+  @eq_trans Nat (mul four (natMod (natSub (add t K) pc) K)) (natSub P y) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two))
+    (@eq_trans Nat (mul four (natMod (natSub (add t K) pc) K)) (mul four (natSub K (succ m))) (natSub P y) l2 l3)
+    (@eq_symm Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (natSub P y)
+      (@eq_trans Nat (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) (natSub (pred P) (natMod (pred y) P)) (natSub P y) r1 r2))
+
+# The biased displacement is the (k+2)-bit two's-complement field of 4 * (t - pc), for pc <= t + 2^k.
+theorem bw_off_bits (k t pc : Nat) (hb : Le pc (add t (pow2 k))) :
+    Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)) :=
+  lt_or_le t pc (Eq Nat (mul four (natMod (natSub (add t (pow2 k)) pc) (pow2 k))) (bits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) (add k two)))
+    (fun (hlt : Lt t pc) => bw_off_bwd k t pc hlt hb) (fun (hle : Le pc t) => bw_off_fwd k t pc hle)
+
+# Lean bz_word: hr : r <= 26, hb : pc <= target + 1024.
+theorem bz_word (pc target r : Nat) (hr : Le r c26) (hb : Le pc (add target (pow2 (add five five)))) :
+    Eq Nat (bWord (mul four (natMod (natSub (add target (pow2 rc11)) pc) (pow2 rc11))) zero (add five r) zero)
+      (riEncode (rbeq (add five r) zero (zsub (ofNat target) (ofNat pc)))) :=
+  let hb2 : Le pc (add target (pow2 rc11)) :=
+    le_trans pc (add target (pow2 (add five five))) (add target (pow2 rc11)) hb
+      (add_le_add_l (pow2 (add five five)) (pow2 rc11) target (le_add_r (pow2 (add five five)) (pow2 (add five five))));
+  let h1 : Lt (add five r) (pow2 five) :=
+    le_trans (succ (add five r)) (add five (succ c26)) (pow2 five) (add_le_add_l (succ r) (succ c26) five hr) decide;
+  let imm := zmul (ofNat four) (zsub (ofNat target) (ofNat pc));
+  @eq_trans Nat (bWord (mul four (natMod (natSub (add target (pow2 rc11)) pc) (pow2 rc11))) zero (add five r) zero)
+    (bWord (bits imm (succ c12)) zero (add five r) zero) (bType imm zero (add five r) zero)
+    (@eq_congr Nat Nat (mul four (natMod (natSub (add target (pow2 rc11)) pc) (pow2 rc11))) (bits imm (succ c12))
+      (fun (z : Nat) => bWord z zero (add five r) zero)
+      (@eq_subst Nat (add rc11 two) (succ c12) (fun (w : Nat) => Eq Nat (mul four (natMod (natSub (add target (pow2 rc11)) pc) (pow2 rc11))) (bits imm w))
+        (eq_refl (succ c12)) (bw_off_bits rc11 target pc hb2)))
+    (@eq_symm Nat (bType imm zero (add five r) zero) (bWord (bits imm (succ c12)) zero (add five r) zero)
+      (btype_arith imm zero (add five r) zero decide h1 decide))
+
+theorem bw_pow2_le_succ (n : Nat) : Le (pow2 n) (pow2 (succ n)) := le_add_r (pow2 n) (pow2 n)
+
+# Lean jmp_word: hb : pc <= target + 262144.
+theorem jmp_word (pc target : Nat) (hb : Le pc (add target (pow2 bw_c18))) :
+    Eq Nat (jWord (mul four (natMod (natSub (add target (pow2 bw_c19)) pc) (pow2 bw_c19))) zero)
+      (riEncode (rj (zsub (ofNat target) (ofNat pc)))) :=
+  let hb2 : Le pc (add target (pow2 bw_c19)) :=
+    le_trans pc (add target (pow2 bw_c18)) (add target (pow2 bw_c19)) hb
+      (add_le_add_l (pow2 bw_c18) (pow2 bw_c19) target (bw_pow2_le_succ bw_c18));
+  let imm := zmul (ofNat four) (zsub (ofNat target) (ofNat pc));
+  @eq_trans Nat (jWord (mul four (natMod (natSub (add target (pow2 bw_c19)) pc) (pow2 bw_c19))) zero)
+    (jWord (bits imm (succ c20)) zero) (jType imm zero)
+    (@eq_congr Nat Nat (mul four (natMod (natSub (add target (pow2 bw_c19)) pc) (pow2 bw_c19))) (bits imm (succ c20))
+      (fun (z : Nat) => jWord z zero)
+      (@eq_subst Nat (add bw_c19 two) (succ c20) (fun (w : Nat) => Eq Nat (mul four (natMod (natSub (add target (pow2 bw_c19)) pc) (pow2 bw_c19))) (bits imm w))
+        (eq_refl (succ c20)) (bw_off_bits bw_c19 target pc hb2)))
+    (@eq_symm Nat (jType imm zero) (jWord (bits imm (succ c20)) zero) (jtype_arith imm zero decide))
