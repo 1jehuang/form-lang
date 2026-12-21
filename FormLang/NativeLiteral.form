@@ -1,0 +1,62 @@
+import NativeCompiler
+
+# Port of FormLang/Stage2/NativeLiteral.lean: variable-length RV64 literals in
+# Sys. A sign flag and the distance from 0 (positive) or -1 (negative) keep the
+# value within 63 bits, including INT64_MIN. Three pending digits live in
+# registers r18..r20, with no scratch-memory contract. Names carry an nl prefix.
+# Status: definitions only, as in Lean (its proofs live in NativeLiteralProof
+# and successors, not yet ported). Instances nl_ex_digit_code and
+# nl_ex_digit_run check the digit step.
+
+def nlImm : Nat -> Nat -> Sys Unit := scLi
+def nlSkip : Sys Unit := syEmit sskip
+def nlCopy : Nat -> Nat -> Sys Unit := fun (d a : Nat) => scThen (nlImm d zero) (scAdd d d a)
+def nc13 : Nat := nThirteen
+def nc14 : Nat := succ nc13
+def nc16 : Nat := nSixteen
+def nc17 : Nat := succ nc16
+def nc18 : Nat := succ nc17
+def nc19 : Nat := succ nc18
+def nc51 : Nat := add (mul five nTen) one
+def nc4095 : Nat := ncHex (cons nFifteen (cons nFifteen (cons nFifteen nil)))
+def nc2048 : Nat := succ nc2047
+
+def nc62 : Nat := add nc51 nEleven
+def nl2p62 : Nat := pow2 nc62
+def nl2p31m : Nat := pred (pow2 (add nc20 nEleven))
+def nl2p20 : Nat := pow2 nc20
+def nl2p63m : Nat := pred (pow2 (succ nc62))
+def nl2p64m : Nat := pred (pow2 (succ (succ nc62)))
+def nl0x37 : Nat := ncHex (cons seven (cons three nil))
+def nl0x1b : Nat := ncHex (cons nEleven (cons one nil))
+def nl0x13 : Nat := ncHex (cons three (cons one nil))
+def nl0xc01013 : Nat := ncHex (cons three (cons one (cons zero (cons one (cons zero (cons nTwelve nil))))))
+
+# divide (Lean): the high 51 bits of r5 into r13, one bit at a time (bit 62
+# cleared before doubling, so no wraparound), the low digit recovered in r6.
+def nlDivide : Sys Unit :=
+  (scThen (nlImm nc13 zero) (scThen (nlCopy nc14 five) (scThen (nlImm nc15 nc51) (scThen (nlImm nc16 nl2p62) (scThen (nlImm fmNine one) (scThen (scLoop nc15 (scThen (scAdd nc13 nc13 nc13) (scThen (scSub eight nc16 nc14) (scThen (scBr eight (scThen (scSub nc14 nc14 nc16) (scAdd nc13 nc13 fmNine)) nlSkip) (scThen (scAdd nc14 nc14 nc14) (scSub nc15 nc15 fmNine)))))) (scThen (nlCopy eight nc13) (scThen (neDbl nTwelve) (scThen (scSub six five eight) (scThen (nlImm eight nc2048) (scThen (scSub eight eight six) (scBr eight (scAdd nc13 nc13 fmNine) nlSkip))))))))))))
+
+# digit (Lean): r3 nonzero for negative words, complement to the 12-bit field.
+def nlDigit : Sys Unit := (scBr three nlSkip (scThen (nlImm eight nc4095) (scSub six eight six)))
+def nlLarge : Sys Unit := (scThen (nlImm eight nl2p31m) (scSub nc17 five eight))
+def nlPush : Sys Unit :=
+  (scThen nlDivide (scThen nlDigit (scThen (nlCopy nc20 nc19) (scThen (nlCopy nc19 nc18) (scThen (nlCopy nc18 six) (scThen (nlImm fmNine one) (scThen (scAdd nc18 nc18 fmNine) (scThen (scBr three (nlCopy five nc13) (scSub five nc13 fmNine)) nlLarge))))))))
+def nlLowAdd : Nat -> Sys Unit := fun (op : Nat) =>
+  (scBr six nlSkip (ncEmitChunk (ncChunk op (ncF four seven five (ncF four nc15 five (ncF six nc20 zero neNil))))))
+def nlBaseCase : Sys Unit :=
+  (scThen (nlImm eight nc2048) (scThen (scSub eight eight five) (scBr eight (scThen nlDivide (scThen nlDigit (scThen (scBr three nlSkip (scThen (nlImm eight nl2p20) (scSub nc13 eight nc13))) (scThen (ncEmitChunk (ncChunk nl0x37 (ncF four seven five (ncF nc13 nTwelve zero neNil)))) (nlLowAdd nl0x1b))))) (scThen (nlCopy six five) (scThen nlDigit (ncEmitChunk (ncChunk nl0x13 (ncF four seven five (ncF six nc20 zero neNil)))))))))
+
+# emit (Lean): materialise r5 in the native home of Form register r4.
+# Requires r4 <= 26, r5 < 2^64 and room at r2. Advances r2, clobbers only
+# r3, r5..r9 and r13..r20. Pending digits are stored plus one (zero ends the stack).
+def nlEmit : Sys Unit :=
+  (scThen (nlImm eight nl2p63m) (scThen (scSub three five eight) (scThen (scBr three nlSkip (scThen (nlImm eight nl2p64m) (scSub five eight five))) (scThen (nlImm nc18 zero) (scThen (nlImm nc19 zero) (scThen (nlImm nc20 zero) (scThen nlLarge (scThen (scLoop nc17 nlPush) (scThen nlBaseCase (scLoop nc18 (scThen (ncEmitChunk (ncChunk nl0xc01013 (ncF four seven five (ncF four nc15 five neNil)))) (scThen (scSub six nc18 fmNine) (scThen (nlLowAdd nl0x13) (scThen (nlCopy nc18 nc19) (scThen (nlCopy nc19 nc20) (nlImm nc20 zero))))))))))))))))
+
+# Instance: the generated digit step is exactly the Lean block, and on a
+# positive word (r3 = 0) it leaves the digit r6 = 5 unchanged.
+def nlDigitS : Stmt := sifz three sskip (sseq (sbasic (li eight nc4095)) (sbasic (isub six eight six)))
+theorem nl_ex_digit_code : Eq Stmt (syGen16 Unit nlDigit) nlDigitS := eq_refl nlDigitS
+def nlExSt : MSt := mst (upd (fun (r : Nat) => zero) six five) (fun (a : Nat) => zero)
+def nlExR6 : Bit := oresRec (fun (o : ORes) => Bit) no (fun (t : MSt) (c : Cost) => beq (sregs t six) five) (exec five nlDigitS nlExSt)
+theorem nl_ex_digit_run : Holds nlExR6 := s1Yes
