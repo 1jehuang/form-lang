@@ -237,3 +237,23 @@ theorem fp_reject_trailing (txt inn out lenw : Nat) (st : MSt) (hin : fmAt (smem
 def fpExSt : MSt := mst (fun (r : Nat) => zero) (fmNth (fmTxt fvMalformed))
 theorem fp_ex_trailing : Runs (fpPipeline zero fsN64 fsN16 zero) fpExSt (FpRej zero) :=
   fp_reject_trailing zero fsN64 fsN16 zero fpExSt (fm_atb (smem fpExSt) (fmTxt fvMalformed) zero s1Yes) s1Yes
+
+# Lean KImage.compile_handler, for every parsed program p (Lean: kcall2):
+# the compiler image, executed from its fetched words, writes a valid image
+# of p at kiOUT and the end pointer.
+def FpHandler : (Nat -> Nat) -> Stmt -> Nat -> Stmt -> MSt -> Prop := fun (compiler : Nat -> Nat) (P : Stmt) (lenw : Nat) (p : Stmt) (s : MSt) =>
+  Ex MSt (fun (t : MSt) => Ex Cost (fun (c : Cost) => And (Execute compiler P s t c) (And (Valid (smem t) p) (Eq Nat (smem t lenw) (add kiOUT (fsLen (kaAsm (compile p))))))))
+theorem fp_compile_handler (txt inn lenw : Nat) (hlw : Lt lenw kiOUT) (compiler : Nat -> Nat) (ok : Valid compiler (fpPipeline txt inn kiOUT lenw))
+    (cs : NList) (p : Stmt) (parsed : Eq fsOS (fsParse cs) (some Stmt p)) (hz : fmNZ cs) (s : MSt)
+    (hin : fmAt (smem s) txt (fmTxt cs)) (hlen : Lt (add txt (fsLen cs)) inn) : FpHandler compiler (fpPipeline txt inn kiOUT lenw) lenw p s :=
+  fp_pipeline_with_length txt inn kiOUT lenw hlw cs p parsed hz s hin hlen (FpHandler compiler (fpPipeline txt inn kiOUT lenw) lenw p s)
+    (fun (t : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval (fpPipeline txt inn kiOUT lenw) s t c) (FpAcc kiOUT lenw p t))) =>
+      x (FpHandler compiler (fpPipeline txt inn kiOUT lenw) lenw p s) (fun (c : Cost) (y : And (Eval (fpPipeline txt inn kiOUT lenw) s t c) (FpAcc kiOUT lenw p t)) =>
+        @ex_intro MSt (fun (t2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Execute compiler (fpPipeline txt inn kiOUT lenw) s t2 c2) (And (Valid (smem t2) p) (Eq Nat (smem t2 lenw) (add kiOUT (fsLen (kaAsm (compile p)))))))) t
+          (@ex_intro Cost (fun (c2 : Cost) => And (Execute compiler (fpPipeline txt inn kiOUT lenw) s t c2) (And (Valid (smem t) p) (Eq Nat (smem t lenw) (add kiOUT (fsLen (kaAsm (compile p))))))) c
+            (@and_intro (Execute compiler (fpPipeline txt inn kiOUT lenw) s t c) (And (Valid (smem t) p) (Eq Nat (smem t lenw) (add kiOUT (fsLen (kaAsm (compile p))))))
+              (@and_right (Execute compiler (fpPipeline txt inn kiOUT lenw) s t c -> Steps (compile (fpPipeline txt inn kiOUT lenw)) (ofNat zero) s (ofNat (ilen (compile (fpPipeline txt inn kiOUT lenw)))) t c)
+                (Steps (compile (fpPipeline txt inn kiOUT lenw)) (ofNat zero) s (ofNat (ilen (compile (fpPipeline txt inn kiOUT lenw)))) t c -> Execute compiler (fpPipeline txt inn kiOUT lenw) s t c)
+                (execution compiler (fpPipeline txt inn kiOUT lenw) s t c ok)
+                (compile_run (@and_left (Eval (fpPipeline txt inn kiOUT lenw) s t c) (FpAcc kiOUT lenw p t) y)))
+              (@and_right (Eval (fpPipeline txt inn kiOUT lenw) s t c) (FpAcc kiOUT lenw p t) y)))))
