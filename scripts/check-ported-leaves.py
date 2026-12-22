@@ -2029,6 +2029,21 @@ GATES = [
      # butterfly P4b mutant.
      '(slDecode (slDrop deSlotB bs))\n\ndef DC1', '(slDecode (slDrop slotLen bs))\n\ndef DC1',
      'de_back'),
+    ('MailNVal',
+     ['nv_nsucc'],
+     # butterfly P4b mutant.
+     'nv_force (fun (x : N) => nadd x k1)', 'nv_force (fun (x : N) => nadd x nz)',
+     'nv_nsucc'),
+    ('MailWireVal',
+     ['wv_df'],
+     # butterfly P4b mutant.
+     '(nv_nle s s2 k256 k256 es (veq_refl k256))', '(nv_nle s s2 k256 k255 es (veq_refl k256))',
+     'wv_df'),
+    ('MailEngineVal',
+     ['ev_gstep'],
+     # butterfly P4b mutant.
+     '(ONSome (byteOf (nadd a k1))) (pick spON (neq o sp_k2)', '(ONSome (byteOf (nadd a k255))) (pick spON (neq o sp_k2)',
+     'ev_gstep'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
