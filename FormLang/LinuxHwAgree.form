@@ -1,0 +1,68 @@
+import LinuxHwHome
+
+# Register-allocated backend, step 2: coherence between the ISA bank and
+# the hardware register file. h maps an ISA register to its home number
+# (16 = rbp bank); H is the hardware register file. Agree says every
+# hardware home holds exactly the ISA value. Writes through a home keep
+# Agree when the map is injective (the validator's seen-table check).
+def HwHome : (Count -> Count) -> Count -> Count -> Prop :=
+  fun (h : Count -> Count) (r : Count) (k : Count) =>
+    Both (EqN (h r) k) (Both (HwReg k) (Both (IsCount r) (IsCount k)))
+def HwInj : (Count -> Count) -> Prop := fun (h : Count -> Count) =>
+  forall (r : Count) (q : Count) (k : Count) (j : Count),
+    HwHome h r k -> HwHome h q j -> EqN k j -> EqN r q
+def HwAgree : (Count -> Count) -> MSt -> Regs -> Prop :=
+  fun (h : Count -> Count) (s : MSt) (H : Regs) =>
+    forall (r : Count) (k : Count), HwHome h r k -> RvSame (H k) (regs s r)
+
+theorem hw_home_eq : forall (h : Count -> Count) (r : Count) (k : Count), HwHome h r k -> EqN (h r) k
+  by term fun (h : Count -> Count) (r : Count) (k : Count) (e : HwHome h r k) =>
+    both_left (EqN (h r) k) (Both (HwReg k) (Both (IsCount r) (IsCount k))) e
+theorem hw_home_rc : forall (h : Count -> Count) (r : Count) (k : Count), HwHome h r k -> IsCount r
+  by term fun (h : Count -> Count) (r : Count) (k : Count) (e : HwHome h r k) =>
+    both_left (IsCount r) (IsCount k) (both_right (HwReg k) (Both (IsCount r) (IsCount k))
+      (both_right (EqN (h r) k) (Both (HwReg k) (Both (IsCount r) (IsCount k))) e))
+theorem hw_home_kc : forall (h : Count -> Count) (r : Count) (k : Count), HwHome h r k -> IsCount k
+  by term fun (h : Count -> Count) (r : Count) (k : Count) (e : HwHome h r k) =>
+    both_right (IsCount r) (IsCount k) (both_right (HwReg k) (Both (IsCount r) (IsCount k))
+      (both_right (EqN (h r) k) (Both (HwReg k) (Both (IsCount r) (IsCount k))) e))
+
+# Writing v to ISA register r and to its home k preserves coherence.
+theorem hw_agree_write : forall (h : Count -> Count) (s : MSt) (H : Regs) (r : Count) (k : Count) (v : Word),
+    HwAgree h s H -> HwInj h -> HwHome h r k ->
+    HwAgree h (setReg s r v) (updW H (EqN k) v)
+  by term fun (h : Count -> Count) (s : MSt) (H : Regs) (r : Count) (k : Count) (v : Word)
+    (ag : HwAgree h s H) (inj : HwInj h) (hr : HwHome h r k) (q : Count) (j : Count) (hq : HwHome h q j) =>
+    rv_eq_cases k j (hw_home_kc h r k hr) (hw_home_kc h q j hq)
+      (RvSame (updW H (EqN k) v j) (updW (regs s) (EqN r) v q))
+      (fun (e : EqN k j) =>
+        rv_same_trans (updW H (EqN k) v j) v (updW (regs s) (EqN r) v q)
+          (rv_same_rev v (updW H (EqN k) v j) (rv_hit H (EqN k) v j e))
+          (rv_hit (regs s) (EqN r) v q (inj r q k j hr hq e)))
+      (fun (ne : EqN k j -> VoidP) =>
+        rv_same_trans (updW H (EqN k) v j) (H j) (updW (regs s) (EqN r) v q)
+          (rv_same_rev (H j) (updW H (EqN k) v j) (rv_miss H (EqN k) v j ne))
+          (rv_same_trans (H j) (regs s q) (updW (regs s) (EqN r) v q)
+            (ag q j hq)
+            (rv_miss (regs s) (EqN r) v q
+              (fun (rq : EqN r q) =>
+                ne (nat_trans k (h r) j (nat_symm (h r) k (hw_home_eq h r k hr))
+                  (nat_trans (h r) (h q) j (nat_congr h r q rq) (hw_home_eq h q j hq)))))))
+
+# A bank write (r has no hardware home) leaves every hardware home intact.
+def HwBanked : (Count -> Count) -> Count -> Prop := fun (h : Count -> Count) (r : Count) =>
+  forall (k : Count), HwHome h r k -> VoidP
+theorem hw_agree_bank : forall (h : Count -> Count) (s : MSt) (H : Regs) (r : Count) (v : Word),
+    HwAgree h s H -> HwBanked h r -> HwAgree h (setReg s r v) H
+  by term fun (h : Count -> Count) (s : MSt) (H : Regs) (r : Count) (v : Word)
+    (ag : HwAgree h s H) (nb : HwBanked h r) (q : Count) (j : Count) (hq : HwHome h q j) =>
+    rv_same_trans (H j) (regs s q) (updW (regs s) (EqN r) v q)
+      (ag q j hq)
+      (rv_miss (regs s) (EqN r) v q
+        (fun (rq : EqN r q) =>
+          nb j (nat_symm r q rq (fun (x : Count) => HwHome h x j) hq)))
+
+# Memory writes touch neither registers nor homes.
+theorem hw_agree_mem : forall (h : Count -> Count) (s : MSt) (H : Regs) (a : Word) (v : Word),
+    HwAgree h s H -> HwAgree h (setMem s a v) H
+  by term fun (h : Count -> Count) (s : MSt) (H : Regs) (a : Word) (v : Word) (ag : HwAgree h s H) => ag
