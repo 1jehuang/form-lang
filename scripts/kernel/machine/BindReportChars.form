@@ -1,0 +1,37 @@
+import BindReportWrites
+
+# A terminator returns the current pointer. Otherwise prepend exactly one store.
+theorem frCopyLaw : FRFlat -> FRByte -> FRSum -> FRCopy :=
+  fun (flat : FRFlat) (single : FRByte) (join : FRSum)
+    (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (f : BPArity2 V S)
+    (ih : frCopyRun V S lit plus byte put f) (out src : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (frTextNext V S lit plus byte put f out src) s v t) =>
+  let z := lit bvZero;
+  let next := fun (p : V) => plus p (lit bvOne);
+  let c := byte s src z;
+  let m := put s out z c;
+  let copy := frCopy V S lit plus byte put;
+  let effect := frEffect V S lit put;
+  let base := fun (D : V -> V -> S -> FRMarks V S -> Prop) =>
+    forall (p q : V) (u : S), BCIdent V (byte u q z) z -> bxPost V S v t u p -> D p q u (frZero V S);
+  let step := fun (D : V -> V -> S -> FRMarks V S -> Prop) =>
+    forall (p q : V) (u : S) (a : FRMarks V S),
+      let x := byte u q z;
+      BCDiff V x z -> D (next p) (next q) (put u p z x) a -> D p q u (frSeq V S (frOne V S u p x) a);
+  fun (P : Prop) (done : forall (a : FRMarks V S), copy out src s v t a -> effect s t a -> P) =>
+  run P
+    (fun (eq : BCIdent V c z) (post : bxPost V S v t s out) =>
+      done (frZero V S)
+        (fun (D : V -> V -> S -> FRMarks V S -> Prop) (stop : base D) (more : step D) =>
+          stop out src s eq post)
+        (flat V S lit put s t (post (BCIdent S s t)
+          (fun (same : BCIdent S s t) (ptr : BCIdent V out v) => same))))
+    (fun (ne : BCDiff V c z) (tail : bxRun V S (f (next out) (next src)) m v t) =>
+      ih (next out) (next src) m v t tail P
+        (fun (a : FRMarks V S) (rest : copy (next out) (next src) m v t a) (writes : effect m t a) =>
+          done (frSeq V S (frOne V S s out c) a)
+            (fun (D : V -> V -> S -> FRMarks V S -> Prop) (stop : base D) (more : step D) =>
+              more out src s a ne (rest D stop more))
+            (join V S lit put s m t (frOne V S s out c) a
+              (single V S lit put s out c m (fun (I : S -> Prop) (h : I m) => h)) writes)))

@@ -1,0 +1,75 @@
+import BindReportWrites
+
+def frDigit (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (p n : V) : BXRel V S :=
+  bxRun V S (Plan_bgDigit V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S put) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) p n)
+
+def frLast (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (f : BPArity2 V S) : BPArity2 V S :=
+  Plan_bindNumber_last V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bpModulo V S lit div) (bpModulo V S lit rem) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S put) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (a b : V) => bxUse V S (bxRun V S (f a b)))
+    (fun (a b : V) => bxUse V S (frDigit V S lit plus put a b)) (frEmpty V S)
+
+def frNumberStep (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (f : BPArity2 V S) : BPArity2 V S :=
+  Plan_bindNumber V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bpModulo V S lit div) (bpModulo V S lit rem) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S put) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (a b : V) => bxUse V S (bxRun V S (f a b)))
+    (fun (a b : V) => bxUse V S (frDigit V S lit plus put a b)) (frLast V S lit plus put div rem f)
+
+def frNumber (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (out n : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (f : BPArity2 V S),
+    BHFinite (BPArity2 V S) (frEmpty V S) (frNumberStep V S lit plus put div rem) f ->
+    bxRun V S (f out n) s v t -> P) -> P
+
+def frAscii (V : Type1) (lit : W64 -> V) (plus rem : V -> V -> V) (n : V) : V :=
+  plus (rem n (lit bvTen)) (lit 0x30)
+
+def frWritten (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (p c : V) (s : S) (v : V) (t : S) : Prop :=
+  bxPost V S v t (put s p (lit bvZero) c) (plus p (lit bvOne))
+
+def FRDigit : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (p n : V) (s : S) (v : V) (t : S),
+  frDigit V S lit plus put p n s v t -> frWritten V S lit plus put p (plus n (lit 0x30)) s v t
+
+def FRLast : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (f : BPArity2 V S) (p n : V) (s : S) (v : V) (t : S),
+  bxRun V S (frLast V S lit plus put div rem f p n) s v t ->
+  frWritten V S lit plus put p (frAscii V lit plus rem n) s v t
+
+# Quotient digits precede the final digit. Zero still prints one byte.
+def frDigits (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (out n : V) (s : S) (v : V) (t : S) (f : FRMarks V S) : Prop :=
+  let z := lit bvZero;
+  let ten := lit bvTen;
+  let c := frAscii V lit plus rem;
+  forall (D : V -> V -> S -> V -> S -> FRMarks V S -> Prop),
+    (forall (p x : V) (m : S) (r : V) (u : S), BCDiff V ten z -> BCIdent V (div x ten) z ->
+      frWritten V S lit plus put p (c x) m r u -> D p x m r u (frOne V S m p (c x))) ->
+    (forall (p x : V) (m : S) (q : V) (b : S) (r : V) (u : S) (a : FRMarks V S),
+      BCDiff V ten z -> BCDiff V (div x ten) z -> D p (div x ten) m q b a ->
+      frWritten V S lit plus put q (c x) b r u -> D p x m r u (frSeq V S a (frOne V S b q (c x)))) ->
+    D out n s v t f
+
+def frDigitRun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (f : BPArity2 V S) : Prop :=
+  forall (out n : V) (s : S) (v : V) (t : S), bxRun V S (f out n) s v t ->
+    frResult V S lit put s t (frDigits V S lit plus put div rem out n s v t)
+
+def FRDecimal : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (f : BPArity2 V S), frDigitRun V S lit plus put div rem f ->
+  frDigitRun V S lit plus put div rem (frNumberStep V S lit plus put div rem f)
+
+def FRNumber : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (div rem : V -> V -> V) (out n : V) (s : S) (v : V) (t : S),
+  frNumber V S lit plus put div rem out n s v t -> frResult V S lit put s t (frDigits V S lit plus put div rem out n s v t)

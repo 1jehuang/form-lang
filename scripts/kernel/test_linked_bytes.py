@@ -1094,6 +1094,40 @@ class LinkedBytes(unittest.TestCase):
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
+    def test_trailer_session(self):
+        # Bind the two reads of the last row to the actual writer,
+        # including its byte footprint and the length used to print.
+        trial = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchFlow_bkReport', 'ArchLaw_frReads'])
+        lf = ('BindRole', 'store8 p 10', 'store8 p 9')
+        trial('ArchFlow_bkReport', lf)
+        trial('frBodyLaw', lf, ('BindRoleFlow', 'write8 v_p16 (lit 0x0) (lit 0xa)',
+                                'write8 v_p16 (lit 0x0) (lit 0x9)'))
+        trial('frBodyLaw', ('BindRole', 'call bindNumber p bytes', 'call bindNumber p stop'),
+              ('BindRoleFlow', 'use_bindNumber v_p13 in_bytes', 'use_bindNumber v_p13 in_stop'))
+        trial('frTrailerLaw', ('BindFramesFlow', 'v_row2 (lit bvEight) (fun (v_len4',
+                               'v_row2 (lit bvZero) (fun (v_len4'))
+        trial('frLastLaw', ('BindReportDigit', 'digit V S lit plus put p (rem n ten)',
+                            'digit V S lit plus put p (rem p ten)'))
+        trial('frCompareLaw', ('BindReportChecked', '=> base p q eq endEq',
+                               '=> base q p eq endEq'))
+        trial('frField', ('BindReportField', '=> stay s p x (plus q o)',
+                          '=> stay s q x (plus q o)'))
+        trial('frStay', ('BindReportStay', 'r e p x m bus right',
+                         'r z p x m bus right'))
+        # Reaching a different session with a valid return is not enough.
+        trial = self.admitted_binder(self.proof_order('BindText'), ['ArchLaw_frPhysical'])
+        trial('frAcross', ('BindReportAcross', 'table n (plus log size) m v b ran',
+                           'table n (plus log size) b v b ran'))
+        trial('frReceipt', ('BindReportReceipt', 'file bytes table n log size (start',
+                            'file size table n log bytes (start'))
+        trial('frReceipt', ('BindReportReceipt', '(counted u) x (before u) (after u))',
+                            '(counted u) x (after u) (after u))'))
+        trial('frExchange', ('BindReportExchange', 'file bytes x counted',
+                             'file n x counted'))
+        trial('frSession', ('BindReportSession', 'upgrade file t trail checked',
+                            'upgrade source t trail checked'))
+
     def test_log_table(self):
         # The length read from column two must be the one that was
         # parsed, not a second copy of the name pointer.
@@ -1223,6 +1257,13 @@ class LinkedBytes(unittest.TestCase):
                 rf'theorem endorsed{key} : Endorsed{key} := fun \(P : Prop\) '
                 rf'\(send : (.*?) -> P\) => send (.*)$', text).groups()
             self.assertEqual(types, params)
+            if key == 'Labels':
+                self.assertIn('import BindReportComplete', text)
+                self.assertEqual(names.split()[-1], 'frPhysicalJob')
+                self.assertEqual(types.split(' -> ')[-1], 'FRPhysical')
+                closed = (CHECK.parent / 'BindReportComplete.form').read_text()
+                self.assertIn('theorem frPhysicalJob : FRPhysical := frPhysical flPhysical',
+                              closed.splitlines())
             if key == 'Source':
                 self.assertIn('import BindPackage', text)
                 self.assertEqual(names.split()[-2:], ['bgCompose', 'boCompose'])
@@ -1270,7 +1311,7 @@ class LinkedBytes(unittest.TestCase):
         self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
                                       ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
                                       ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected'),
-                                      ('diClose', 'DIClause')])
+                                      ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical')])
 
     def test_all_loads(self):
         self.check_mutations([

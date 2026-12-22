@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-183 `law` proofs, including properties of **those same definitions**.
+185 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1283,6 +1283,24 @@ the report, each row of the **final** image has a checked name and the
 reference from a commit using those same fields. `test_log_table` changes
 the length store in code and plan, the prefix offset, the installation
 and decoder heaps, and the log and proof lengths independently.
+
+[frReads](../scripts/kernel/machine/BindReportBound.form) follows both
+last-row loads and `bkReport`. It checks role selection, copying the
+source and separator, rebuilding and comparing the file name, printing
+the actual length in decimal, appending the rest of the line and LF,
+and comparing the bytes through the exact end of the log. It records
+all printer stores, including the temporary NUL, in order. Under the
+eight-byte word view and local byte-store law, excluding each such
+store from the two name columns implies the preservation required by
+`flPhysical`. This is a condition on destinations, not an assumption
+that the entire printer preserves the table.
+
+[frPhysicalJob](../scripts/kernel/machine/BindReportComplete.form),
+checked in `RecheckLabels`, applies `frPhysical` to `flPhysical`.
+Its report, decoder and paid session share the source, path, file
+lengths, final log cursor and table. `test_trailer_session` alters
+line construction in both code and plan, the final cursor, compared
+bytes, word lanes and intermediate heaps, and swaps session operands.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)

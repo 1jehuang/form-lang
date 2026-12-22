@@ -1,0 +1,40 @@
+import BindReportCompare
+
+# The final read closes the slice. Earlier reads prepend a matching pair.
+theorem frCompareLaw : FRCompare :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (byte : S -> V -> V -> V)
+      (f : BPArity3 V S) (ih : frMatching V S lit plus byte f)
+      (p stop q : V) (s : S) (v : V) (t : S)
+      (run : bxRun V S (frCompare V S lit plus byte f p stop q) s v t)
+      (nz : BCDiff V v (lit bvZero)) (P : Prop)
+      (done : frSlice V S lit plus byte p stop q s -> bxPost V S v t s (lit bvOne) -> P) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let next := fun (x : V) => plus x one;
+    let same := fun (x y : V) => BCIdent V (byte s y z) (byte s x z);
+    let last := fun (D : V -> V -> Prop) => forall (x y : V), same x y -> BCIdent V (next x) stop -> D x y;
+    let more := fun (D : V -> V -> Prop) => forall (x y : V), same x y -> BCDiff V (next x) stop -> D (next x) (next y) -> D x y;
+    run P
+      (fun (eq : same p q) (branch : bxRun V S (bxBranch V S (BCIdent V) (next p) stop
+          (bxReturn V S one) (f (next p) stop (next q))) s v t) =>
+        branch P
+          (fun (endEq : BCIdent V (next p) stop) (post : bxPost V S v t s one) =>
+            done (fun (D : V -> V -> Prop) (base : last D) (step : more D) => base p q eq endEq) post)
+          (fun (cont : BCDiff V (next p) stop) (tailRun : bxRun V S (f (next p) stop (next q)) s v t) =>
+            ih (next p) stop (next q) s v t tailRun nz P
+              (fun (tailSlice : frSlice V S lit plus byte (next p) stop (next q) s) (post : bxPost V S v t s one) =>
+                done (fun (D : V -> V -> Prop) (base : last D) (step : more D) =>
+                  step p q eq cont (tailSlice D base step)) post)))
+      (fun (diff : BCDiff V (byte s q z) (byte s p z)) (post : bxPost V S v t s z) =>
+        post P (fun (state : BCIdent S s t) (zero : BCIdent V z v) =>
+          nz P (zero (fun (x : V) => BCIdent V x z) (fun (A : V -> Prop) (a : A z) => a))))
+
+# A blocked initial loop has no run.
+theorem frMatch : FRCompare -> FRMatch :=
+  fun (law : FRCompare) (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (byte : S -> V -> V -> V)
+      (f : BPArity3 V S) (finite : BHFinite (BPArity3 V S) (frNoMatch V S) (frCompare V S lit plus byte) f) =>
+    finite (frMatching V S lit plus byte)
+      (fun (p stop q : V) (s : S) (v : V) (t : S) (run : bxRun V S (frNoMatch V S p stop q) s v t)
+          (nz : BCDiff V v (lit bvZero)) (P : Prop)
+          (done : frSlice V S lit plus byte p stop q s -> bxPost V S v t s (lit bvOne) -> P) => run P)
+      (law V S lit plus byte)
