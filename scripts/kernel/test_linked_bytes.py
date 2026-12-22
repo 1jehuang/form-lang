@@ -316,9 +316,15 @@ class LinkedBytes(unittest.TestCase):
         # discharge the mandatory law.
         law = (self.work / 'BindMainLaw.form').read_text()
         _, old = law.split('theorem bcPublish : BCPublish :=')
+        other = 'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n'
+        start = 'theorem bcPublish : BCPublish :='
+        # The exit proof now calls the publication theorem directly.
+        challenge('byExitRule', ('BindMainLaw', start + old, other))
+        # Supply that caller with a separate copy of the original proof.
+        # The profile must still check bcPublish itself at the exact type.
         challenge('ArchLaw_bcPublish',
-                  ('BindMainLaw', 'theorem bcPublish : BCPublish :=' + old,
-                   'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n'))
+                  ('BindMainLaw', start + old, other + '\ntheorem savedPublish : BCPublish :=' + old),
+                  ('BindExit', 'bcPublish V (BXCode V S)', 'savedPublish V (BXCode V S)'))
 
     def test_replay_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindReplay'), [
@@ -460,6 +466,45 @@ class LinkedBytes(unittest.TestCase):
         trial('dvSweep', ('BindWorkAll', 'watch d quota initial reply attempt',
                           'watch d d initial reply attempt'))
 
+    def test_trial_address(self):
+        # Replay must use the finite, exact selector and zero offset of
+        # this board. Rows and retries may not pick another bit relation.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), ['ArchLaw_fyBoard', 'ArchLaw_fySweep'])
+        trial('fyDistinct', ('BindTrialDistinct', 'out cancel diff zero',
+              'out cancel diff rise'))
+        trial('fySelect', ('BindTrialWired', 'BSFinite V V s rel) bits',
+              'BSFinite V V s rel) exact'))
+        trial('fyBus', ('BindTrialMatched', 'pick isolated finite exact zero',
+              'pick isolated exact finite zero'))
+        trial('fyPrepare', ('BindTrialPrepared', 'give (bdEqual V lit bit) finite exact zero',
+              'give less finite exact zero'))
+        trial('fyPrepare', ('BindTrialPrepared', 'finish split watch codec',
+              'finish split may codec'))
+        trial('fySweep', ('BindTrialSupply', 'give bits finite exact zero',
+              'give less finite exact zero'))
+        trial('fySweep', ('BindTrialSupply', 'initial reply join low board',
+              'image reply join low board'))
+
+        rows = self.admitted_binder(self.proof_order('BindRole'), ['ArchLaw_drAccess'])
+        rows('drProject', ('BindRowProject', 'append V lit plus zone sel s zero',
+              'append V lit plus zone sel t zero'))
+        rows('drProject', ('BindRowProject', 'brSelector V V sel bits finite exact',
+              'brSelector V V sel less finite exact'))
+        rows('drProject', ('BindRowProject', 'give sel bits s t tail pool finite exact',
+              'give sel bits s t tail pool exact finite'))
+        rows('drResult', ('BindRowDecision', 'zone join low sel tail pool work limit inside',
+              'zone join low sel tail work pool limit inside'))
+
+        final = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmSupply', 'ArchLaw_fzLower'])
+        final('fzLower', ('BindTrialObserved', 'done bits finite exact zero',
+              'done less finite exact zero'))
+        final('dmJudgeLaw', ('BindLastRetried', 'brSelector V V sel bits finite exact',
+              'brSelector V V sel keep finite exact'))
+        final('dmJudgeLaw', ('BindLastRetried', 'pass sel bits (image s) (image t)',
+              'pass sel bits (image t) (image s)'))
+        final('dmConcrete', ('BindLastActual', 'tail arena work limit end room chain cells',
+              'tail work arena limit end room chain cells'))
+
     def test_trial_wiring(self):
         # Derive the collision-free eight-lane board, cold start and
         # carried trials; distinguish bad terms from stale input pins.
@@ -483,8 +528,8 @@ class LinkedBytes(unittest.TestCase):
               'initial tail pool work limit may watch d quota initial reply;'))
         trial('fyBoard', ('BindTrialSocket', 'bdHardware bmDecide brSelector',
               'bdHardware bmDecide bmDecide'))
-        trial('fySweep', ('BindTrialSupply', 'initial reply join low run)',
-              'image reply join low run)'))
+        trial('fySweep', ('BindTrialSupply', 'initial reply join low run P',
+              'image reply join low run P'))
         trial('fyBoot', ('BindTrialSupply', 'fyCold fyBoard fxBoardLaw',
               'fyCold fyBoard fyBoard'))
 
@@ -516,6 +561,64 @@ class LinkedBytes(unittest.TestCase):
         trial('fxNewLaw', ('BindTrialActions', 'less n (lit bvPoolLimit) -> fgScale',
               'less n h -> fgScale'))
 
+    def test_trial_selector(self):
+        # Use the byte board for reset, then check the same selector
+        # in all recursive calls (the flat reference uses an explicit pair).
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgBegin', 'ArchLaw_fxAccount', 'ArchLaw_fxSweep',
+            'ArchLaw_fyBoot', 'ArchLaw_fySweep', 'ArchLaw_dvSweep'])
+        trial('fxAccount', ('BindWorkAll', 'away p q x y different',
+              'away p q y x different'))
+        trial('fxAccount', ('BindWorkAll', 's reply attempt hit miss I J',
+              's reply attempt miss hit I J'))
+        trial('dvFold', ('BindWorkFold', 'back gaps hit miss opJudge',
+              'back gaps miss hit opJudge'))
+        trial('dvDoJudge', ('BindWorkReplay', 'sel may ready hit miss tail',
+              'sel may ready miss hit tail'))
+        trial('fgOpenLaw', ('BindScratchOpen', '(image t) hit miss init proof',
+              '(image t) miss hit init proof'))
+        trial('fxSweep', ('BindTrialSweep', 'attempt select start I edit',
+              'attempt apart start I edit'))
+        trial('fyCold', ('BindTrialCold', 'start reply attempt select',
+              'start reply attempt isolated'))
+        trial('dvSweep', ('BindWorkAll', 'watch d quota initial reply attempt select',
+              'watch d quota initial reply attempt edit'))
+
+    def test_trial_word_laws(self):
+        # Reset carries the board selector laws through the entire attempt.
+        # Allocation recovers arithmetic only after the capacity check.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgAllocation', 'ArchLaw_fgPaid', 'ArchLaw_fxMore', 'ArchLaw_fxAccount'])
+        trial('fgArithmetic', ('BindScratchNumbers', 'sums V z inc plus reach',
+              'sums V e inc plus reach'))
+        trial('fgArithmetic', ('BindScratchNumbers', 'order V z inc reach',
+              'order V w inc reach'))
+        trial('fgArithmetic', ('BindScratchNumbers',
+              'hit miss strict trans zero assoc cancel',
+              'hit miss strict trans zero assoc assoc'))
+        trial('fgOpenLaw', ('BindScratchOpen', 'pack endGood hit miss now',
+              'pack endGood miss hit now'))
+        trial('fgFund', ('BindScratchFund', 'may watch h pool a;',
+              'may watch h pool p;'))
+        trial('fgFund', ('BindScratchFund', 'k valid hit miss fresh',
+              'k valid miss hit fresh'))
+        trial('fgFund', ('BindScratchFund', 'k miss paid limit',
+              'k hit paid limit'))
+        trial('fgDebit', ('BindScratchPayDebit', 'h pool slot s outside apart bound',
+              'h pool slot next outside apart bound'))
+        trial('fgGrants', ('BindScratchGrants', 'room -> fgWords',
+              'less q (lit bvPoolLimit) -> fgWords'))
+        trial('fgEnd', ('BindScratchExit', 'sites V lit plus less sel pool n words',
+              'sites V lit plus less sel pool r words'))
+        trial('fxNewLaw', ('BindTrialNew', 'sel hit miss (scale fits)',
+              'sel miss hit (scale fits)'))
+        trial('fxNewLaw', ('BindTrialNew', 'advance V lit plus less sel tail pool k a b src r dst',
+              'advance V lit plus less sel tail pool k b a src r dst'))
+        trial('fxNewLaw', ('BindTrialNew', 'sel may watch h pool (src h) (words fits)',
+              'sel may watch h pool (dst h) (words fits)'))
+        trial('dvBegin', ('BindWorkProof', 'fgLive V S bus lit plus less sel ptr',
+              'fgLive V S bus lit plus less sel (lit bvZero)'))
+
     def test_cursor_history(self):
         # Begin from the actual reset, not an assumed aligned cursor.
         # Challenge successful and exhausted allocation separately.
@@ -527,8 +630,8 @@ class LinkedBytes(unittest.TestCase):
               'miss h (plus work z) dw q'))
         trial('fgZero', ('BindScratchZero', 'miss h (plus limit z) dl q',
               'miss h (plus limit z) dl budget'))
-        trial('fgOpenLaw', ('BindScratchOpen', '(image s) x (image t) init proof',
-              '(image s) x (image s) init proof'))
+        trial('fgOpenLaw', ('BindScratchOpen', '(image s) x (image t) hit miss init proof',
+              '(image s) x (image s) hit miss init proof'))
         trial('fgFund', ('BindScratchFund', 'miss h a diff x',
               'miss h a diff i'))
         trial('fgPowerLaw', ('BindScratchPower', 'sel may watch tail pool write',
@@ -1462,6 +1565,37 @@ class LinkedBytes(unittest.TestCase):
         trial('fuBill', ('BindUniversePayment', 'nonempty (row i) (all i)',
               'nonempty (row n) (all n)'))
 
+    def test_annotation_path(self):
+        # Formation must supply one starting type and a path of common
+        # Steps to the very same tag-zero sort, even on a definition.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), [
+            'ArchLaw_fsRules', 'ArchLaw_fsTrace', 'ArchLaw_fsFixedLaw'])
+        trial('fsStops', ('BindCommonStop', 'extend t u edge', 'extend t v edge'))
+        trial('fsStops', ('BindCommonStop', 'here t k tag', 'here t t tag'))
+        trial('fsRecord', ('BindCommonRecord', 'use u (form t', 'use v (form t'))
+        trial('fsErase', ('BindCommonErase', 'sort b e y sy', 'sort b c y sy'))
+        trial('fsErase', ('BindCommonErase', 'head y (lit bvFour) p hp',
+              'head y (lit bvFour) d hp'))
+        trial('fsDecorate', ('BindCommonDecorate', 'erase V lit m plus w k',
+              'erase V lit m sat w k'))
+        trial('fsTieShift', ('BindCommonTieShift', 'ee t c n s u h', 'ee t c c s u h'))
+        trial('fsTieSubstitute', ('BindCommonTieSubstitute', 'rb t c n s x y u',
+              'rb t c n s y x u'))
+        trial('fsTieExpose', ('BindCommonTieExpose', 'sb t u i j y', 'sb t t i j y'))
+        trial('fsTieTyping', ('BindCommonTieTyping', 'apply t c f x y p d v',
+              'apply t c f f y p d v'))
+        trial('fsProject', ('BindCommonProject', 'w R S b r6 r7 r8 r9',
+              'w R S b r6 r7 r9 r8'))
+        trial('fsProject', ('BindCommonPath', 'S x y', 'S y x'))
+        trial('fsInvert', ('BindCommonInvert', 'x y move', 'y x move'))
+        trial('fsInvert', ('BindCommonInvert', 'use a tag kind', 'use s tag kind'))
+        trial('fsCopy', ('BindCommonDetail', 'typed ty z v', 'typed ty z u'))
+        trial('fsUniform', ('BindCommonUniform', 'invert V lit m plus sat less ty s a',
+              'invert V lit m plus sat less body s a'))
+        trial('fsUniform', ('BindCommonDetail', 'm s z', 'm ty z'))
+        trial('fsUniform', ('BindCommonDetail', 'fsEdge V lit m plus sat less) v s',
+              'fsEdge V lit m plus sat less) s v'))
+
     def test_common_judgments(self):
         # Close each group of calculus rules under the same intersection.
         # Fix the two witness values before choosing a target interpretation.
@@ -1497,8 +1631,8 @@ class LinkedBytes(unittest.TestCase):
               'done (infer w valid) (form w valid)'))
         trial('fsCopy', ('BindCommonDetail', 'typed body z u -> conv u ty',
               'typed body z u -> conv ty u'))
-        trial('fsUniform', ('BindCommonUniform', 'give s u (copy',
-              'give u s (copy'))
+        trial('fsUniform', ('BindCommonUniform', 'give s u v (copy',
+              'give u s v (copy'))
         trial('fsUniform', ('BindCommonUniform', 'copy V lit m plus sat less ty body',
               'copy V lit m plus sat less body ty'))
         trial('fsFixedLaw', ('BindCommonProof', 'fsUniform fsModel fsCopy',
@@ -1523,6 +1657,40 @@ class LinkedBytes(unittest.TestCase):
               'fwAll uniform V S lit (image u) sat plus mul band'))
         trial('bgCompose', ('BindComplete', 'bgGeneral grants journal policy uniform',
               'bgGeneral grants journal uniform policy'))
+
+    def test_written_dependencies(self):
+        # Preserve the token but rebuild the sort and conversion evidence
+        # in the very trial used for the recursive scope judgment.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fwAll', 'ArchLaw_bgCompose'])
+        trial('fwRestore', ('BindWrittenRestore', 'token a b c ->',
+              'token a b b ->'))
+        trial('fwResume', ('BindWrittenResume', 'lit base d k ty body token',
+              'lit base r k ty body token'))
+        trial('fwResume', ('BindWrittenResume', 'realized V lit trial plus',
+              'realized V lit m plus'))
+        trial('fwResume', ('BindWrittenResume', 'uniform V lit trial plus',
+              'uniform V lit base plus'))
+        trial('fwDescend', ('BindWrittenDescend', 'each i bound',
+              'each n bound'))
+        trial('fwDescend', ('BindWrittenDescend', 'trial k ty witness ext node',
+              'trial k ty ty ext node'))
+        trial('fwDescend', ('BindWrittenDescend', '(token i) r trial',
+              '(token i) r base'))
+        trial('fwDescend', ('BindWrittenDescend', 'source jt jw valid',
+              'source jw jt valid'))
+        trial('fwDescend', ('BindWrittenDescend', 'trial plus less live linked z',
+              'base plus less live linked z'))
+        trial('fwDescend', ('BindWrittenSource', 'trial plus mul less live table i D',
+              'trial plus mul less live table n D'))
+        trial('fwDescend', ('BindWrittenSource', 'trial plus sat less (token i) k ty witness',
+              'base plus sat less (token i) k ty witness'))
+        trial('fwDescend', ('BindWrittenSource', 'BVNode V lit base k ty witness d',
+              'BVNode V lit base k ty witness r'))
+        trial('fwRows', ('BindWrittenRows', 'src token library each',
+              'src token library library'))
+        trial('bgDeliver', ('BindCertificate', 'table n rows subject library',
+              'table n rows subject subject'))
 
     def test_written_typing(self):
         # Keep one slot, its written body, and the actual checking trial.
@@ -1940,6 +2108,24 @@ class LinkedBytes(unittest.TestCase):
              'in_file (lit bvZero) in_line', 'byLineLaw'),
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])
+
+    def test_binder_trust_boundary(self):
+        # A fresh profile pin can authenticate an expanded trust list. Check
+        # the allowed exception independently, on the modules actually linked.
+        profile = (CHECK.parent / 'LinkProfile.form').read_bytes()
+        arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
+        pin, *linked = arch.split()
+        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest())
+        rows = [line.split() for line in profile.decode().splitlines()]
+        self.assertEqual(linked, [row[1] for row in rows if row[:1] == ['module']])
+        self.assertEqual([row for row in rows if row[:1] == ['trust']],
+                         [['trust', 'bindIO', '4']])
+        raw = []
+        for stem in linked:
+            unit = (CHECK.parent / (stem + '.form')).read_text()
+            if re.search(r'^[ \t]*machine\b', unit, re.M):
+                raw.append(stem)
+        self.assertEqual(raw, ['BindHost'])
 
     def test_review_coverage(self):
         # Replay every required architecture law at its exact type. Check

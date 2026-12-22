@@ -36,6 +36,9 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/BindCommonGate.form
 ./form --check scripts/kernel/machine/BindJobCollected.form
 ./form --check scripts/kernel/machine/BindWrittenProof.form
+./form --check scripts/kernel/machine/BindTrialSupply.form
+./form --check scripts/kernel/machine/BindRowProof.form
+./form --check scripts/kernel/machine/BindLastSupply.form
 ./form --check scripts/kernel/machine/BindComplete.form
 ./form --check scripts/kernel/machine/BindPackage.form
 ./form --check scripts/kernel/machine/BindFrameInstalled.form
@@ -831,16 +834,22 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-254 `law` proofs, including properties of **those same definitions**.
+257 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
-The key result is conditional **soundness of acceptance**. For a paid
-source in a successful execution satisfying the contracts below, each
+The key result is conditional **soundness of acceptance**. A “paid” source
+is an explicit proof job with a [receipt](../scripts/kernel/machine/BindJobEvidence.form)
+for its saved name: the log check and the frame check both succeeded.
+The [scheduling proof](../scripts/kernel/machine/BindScheduleProof.form)
+derives receipts from the publication run; the log is not a typing oracle.
+For every such [certified job](../scripts/kernel/machine/BindInvoice.form)
+in a successful execution satisfying the contracts below, each
 written body has the declared type in empty context under the stated
-calculus and final conversion rule. The proof fixes the row, its trial
-and the intermediate sort and type. It does not assume a successful
-compiler report is a derivation. This is neither a termination result
-nor an unconditional verification of the host that runs the checker.
+calculus and final conversion rule. Each earlier reference is tied to its
+source token. The proof fixes the intermediate types and the path to the
+sort in the checking trial. A compiler success message is not a derivation.
+This is neither a termination result nor an unconditional verification of
+the host that runs the checker.
 See the [trust boundary](#trust-boundary-and-regression-checks).
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -915,7 +924,9 @@ The regression `test_binder_implementation` deliberately acknowledges
 new hashes in a private copy. Ignoring the last stability result fails the
 implementation-to-plan proof. Changing the plan as well fails `bcPublish`.
 Replacing that theorem with a true but irrelevant theorem of the same
-name fails the required law. The domain and consumer tests also change
+name now fails at the caller, `byExitRule`. Even when the caller gets a
+renamed copy of the original proof, the profile still rejects the wrong
+`bcPublish` at `ArchLaw_bcPublish`. The domain and consumer tests also change
 the procedure, plan **and local proof** together. Using a proof body as
 its type, saving the wrong depth, selecting the wrong argument or accepting
 21 grants instead of 22 still fails an enclosing theorem. Each failure
@@ -1198,28 +1209,41 @@ both induction steps, the bound, the stride and the actual header read.
 
 [fgBegin](../scripts/kernel/machine/BindTrialControl.form) starts with
 an ordinary port. The three writes in the [actual reset](../scripts/kernel/machine/BindScratchZero.form)
-establish the zero cursor, using selector hit and miss laws, no index
-below zero and separation of the work and quota cells from the header.
+establish the zero cursor given a least unsigned word and separation of
+the work and quota cells from the header. The reset does **not** ask for
+its own selector laws. [fxAccount](../scripts/kernel/machine/BindWorkAll.form)
+gets both laws from the byte board and passes them to the reset proof.
 The [refined invariant](../scripts/kernel/machine/BindScratchState.form)
+retains them through calls. It
 adds a grid position and a bound on every earlier offset without changing
 any load, store or address. [fgProgress](../scripts/kernel/machine/BindScratchProgress.form)
 advances it from the actual header write or keeps it on exhaustion.
 [fgFund](../scripts/kernel/machine/BindScratchFund.form) preserves it
-across a work debit. Calls pass it to their continuations, including
-when the result is zero. No prior trial needs to promise the initial
-cursor. `test_cursor_history` changes the reset, header, stride, saved
+across a work debit. Each continuation receives the invariant even when
+the call returns zero. No prior trial must promise the initial cursor. `test_cursor_history` changes the reset, header, stride, saved
 bound and intermediate states under new pins.
+
+On a successful capacity comparison, [fgAllocation](../scripts/kernel/machine/BindScratchProof.form)
+uses the [same scale](../scripts/kernel/machine/BindScratchNumbers.form)
+as the slot bound. It recovers strictness, transitivity, right zero,
+associativity and cancellation, and takes the selector laws from the
+invariant. Neither allocation nor a meter debit needs a fresh proof of
+those laws. The exhausted branch needs no such comparison facts.
+`test_trial_selector` and `test_trial_word_laws` challenge both byte
+entry points, the recursive fold, the arithmetic and the stored operands.
 
 The [production trial](../scripts/kernel/machine/BindTrialTarget.form)
 reads the eight addressed bytes and joins them, rather than reading its
-ghost word map. Stores update both representations. A trial starts with agreement at legal addresses. Under the byte codec, selector, address and disjoint-lane
+ghost word map. Stores update both representations. A trial starts with
+agreement at legal addresses. Under the byte codec, selector, address and disjoint-lane
 laws, [fxThrough](../scripts/kernel/machine/BindTrialThrough.form) proves that
 agreement survives each store. [fxAccount](../scripts/kernel/machine/BindWorkAll.form)
 proves it at the exit by simultaneous induction over the paired
 [checking plans](../scripts/kernel/machine/BindWorkTrace.form). Each call's output
 is its continuation's input. The byte arrays, local address checks and
 finite run remain inputs; the final agreement and the projected run are
-not. `dvSweep` specializes the same proof to a flat word bus. `test_trial_bytes`
+not. The flat reference `dvSweep` still takes an explicit word selector
+contract. `test_trial_bytes`
 changes read lanes, stored values, intermediate heaps, a recursive jump,
 the quota and the final instantiation after updating the input pins.
 
@@ -1236,6 +1260,18 @@ addresses on entry. This is conditional on the supplied interpretation
 of the operations and on a finite, guarded attempt, not a proof that
 every machine instruction satisfies those preconditions. `test_trial_wiring`
 changes the digit, lane, wire, startup and continuation proofs.
+
+[fySweep](../scripts/kernel/machine/BindTrialSupply.form) returns the
+finite bit relation, its exactness proof and `p + 0 = p` with the
+[projected trial](../scripts/kernel/machine/BindWorkSpec.form). The bit
+relation is the one used to wire the selector. [Row replay](../scripts/kernel/machine/BindRowProject.form)
+uses the zero law for its write history and the same bits for both the
+missed reads and the accepted declaration. [The final application](../scripts/kernel/machine/BindLastRetried.form)
+gets these facts from the observed attempt, including on retry. Neither
+caller supplies a separate bit model for the checker. Ordinary heap
+operations **outside** the trial still require word selection and the
+zero-offset law. `test_trial_address` swaps bit relations, offsets,
+application arguments and heap endpoints under new pins.
 
 [fgPaid](../scripts/kernel/machine/BindScratchPrice.form) now derives
 protection at the work-meter store in both the recursive debit and the
@@ -1353,13 +1389,21 @@ pair each time. [fsModel](../scripts/kernel/machine/BindCommonProof.form)
 proves that the pointwise [intersection](../scripts/kernel/machine/BindCommonCore.form)
 of all closed families of the 17 judgments satisfies all 57 rules.
 [fsUniform](../scripts/kernel/machine/BindCommonUniform.form) applies the
-inversion once in this family. It yields **one** sort `s` and inferred
-type `u` for the fixed trial, annotation and body. For every closed
-interpretation, the annotation has sort `s`, the body has type `u` and
-`u` converts to the annotation. The declaration rule and the theorem's
-level restriction use the same `s`. This is an existence result, not
-uniqueness of inferred types. `test_common_judgments` challenges every
-rule group, the witness order and the application to the paid row.
+inversion once in this family. It fixes **three** witnesses in the same
+trial: a sort `s`, the body's inferred type `u` and the annotation's
+inferred type `v`. Every closed interpretation admits the same judgments:
+the annotation has sort `s` and type `v`, the body has type `u`, and `u`
+converts to the annotation. The origin and the theorem's level restriction
+use that same `s`. This proves existence, not uniqueness of inferred types.
+`test_common_judgments` challenges all eleven rule groups and the witnesses.
+
+[Inverting formation](../scripts/kernel/machine/BindCommonInvert.form)
+also gives a finite, possibly empty [reduction path](../scripts/kernel/machine/BindCommonPath.form)
+from `v` to `s`. The head tag read at `s` is zero. [Edge projection](../scripts/kernel/machine/BindCommonProject.form)
+justifies every step using only nine reindexing rules and three rules
+for reduction (unfolding, beta and reduction on the left). No typing
+oracle or checker success is a premise of an edge. `test_annotation_path`
+changes the inferred type, head, context and reduction operands.
 
 [fwAll](../scripts/kernel/machine/BindWrittenProof.form) supplies a
 [receipt for every bounded source index](../scripts/kernel/machine/BindWrittenSource.form),
@@ -1380,6 +1424,16 @@ with the original definition or theorem evidence. Conversion closure is
 a condition on this last interpretation, not a new input to the checker.
 `test_written_typing` changes both the proof terms and their conclusions,
 including the slot at which the payment is issued.
+
+The same receipt supplies [induction over earlier references](../scripts/kernel/machine/BindWrittenDescend.form).
+At each step, the source token, scope checks, typing judgments and
+reduction path refer to the declaration in the step's **own** trial.
+[Transport](../scripts/kernel/machine/BindWrittenRestore.form) recovers the
+original fields via the live reference. [Replay](../scripts/kernel/machine/BindWrittenResume.form)
+then derives the typing evidence from that trial's checked declaration;
+it does not identify two runs merely because they agree on the source
+fields. `test_written_dependencies` changes the reference, node, trial,
+source and earlier-row arguments.
 
 [The universe interpretation](../scripts/kernel/machine/BindUniverseProof.form)
 checks a consequence of those rules independently of the checker’s search.
@@ -1951,6 +2005,11 @@ binder checks actual terms, including its own law applications, before
 publication. This does **not** bootstrap trust from nothing. The
 seed that compiles and checks the binder, extraction of continuation
 plans, machine-code generation and host tools are still trust roots.
+The profile has one external trust entry, `trust bindIO 4`.
+[BindHost](../scripts/kernel/machine/BindHost.form) supplies the handwritten
+`_start` and syscall wrapper. `test_binder_trust_boundary` checks the trust
+list and that no other linked binder module contains `machine` directives.
+It does not prove those instructions correct.
 The theorems are conditional on the stated execution, memory and
 file contracts; they do not prove every handler implements its contract
 on Linux, or prove consistency of the calculus. This is not a proof of
