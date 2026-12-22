@@ -133,6 +133,21 @@ def main():
         r = subprocess.run([binary, '--unverified', '--check', src], cwd=work,
                            capture_output=True, timeout=900)
         assert not r.stdout.endswith(b'Z'), '--unverified used the cache'
+
+        # A hit replays reports above the 131072-byte log call limit in
+        # chunks (regression: such hits exited 125 with no output).
+        big = os.path.join(lib, 'CacheBigReport.form')
+        with open(big, 'w') as f:
+            f.write('import ' + ROOT_FILE[:-5] + '\n')
+            for i in range(830):
+                f.write(f'def b{i:04d}' + 'x' * 115 + ' : Prop := Truth\n')
+        bwork = os.path.join(tmp, 'big')
+        os.mkdir(bwork)
+        rc, bcold, err, _ = run(binary, bwork, big)
+        assert rc == 0 and len(bcold) > 131072, (rc, len(bcold))
+        assert len(entries(bwork)) == 1, 'big report not stored'
+        rc, bwarm, err, _ = run(binary, bwork, big)
+        assert rc == 0 and bwarm == bcold, ('big hit', rc, len(bwarm))
         print('form cache: all checks passed')
     finally:
         shutil.rmtree(tmp)
