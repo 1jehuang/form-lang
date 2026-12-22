@@ -86,6 +86,48 @@ def HMinusBank : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (
     RvWrap w c w1 m -> rvMask w v m n -> ResultW g n ->
     R xs s H g (EqN m) q t T ev ->
     R (x48 (x2b (x45 (lByte a (x48 (x19 (xd2 (x48 (xf7 (xd2 (x48 (x21 (xd0 xs))))))))))))) s H ax dx q t T ev
+# Literals. Short hardware literals use mov r32,imm32 (b8+lo, REX 41 for
+# r8..r15), which zero-extends, so v < 2^32. Bank literals use
+# mov qword [rbp+d],imm32 (48 c7 45 d), which sign-extends, so v < 2^31.
+# Wide literals pad with single nops (90) until the imm64 is aligned, then
+# movabs into the home (49 b8+lo) or into rax (48 b8) followed by a store.
+def hLim32 : Count := timesI (timesI (timesI l16 l16) (timesI l16 l16)) (timesI (timesI l16 l16) (timesI l16 l16))
+def hLim31 : Count := timesI (timesI (timesI l16 l16) (timesI l16 l16)) (timesI (timesI l16 l16) (timesI l16 w8))
+def hB8 : Count -> LBytes -> LBytes := fun (lo : Count) => lByte (addN (timesI rv11 l16) (addN w8 lo))
+def x41 : LBytes -> LBytes := lByte (addN (timesI w4 l16) w1)
+def HImmLo : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo zeroN -> RvWithin hLim32 v ->
+    R xs (setReg s r (EqN v)) (updW H (EqN k) (EqN v)) ax dx q t T ev ->
+    R (hB8 lo (lField w4 v zeroN xs)) s H ax dx q t T ev
+def HImmHi : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo w1 -> RvWithin hLim32 v ->
+    R xs (setReg s r (EqN v)) (updW H (EqN k) (EqN v)) ax dx q t T ev ->
+    R (x41 (hB8 lo (lField w4 v zeroN xs))) s H ax dx q t T ev
+def HImmBank : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (a : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwBanked h r -> LHome r a -> RvWithin hLim31 v ->
+    R xs (setReg s r (EqN v)) H ax dx q t T ev ->
+    R (x48 (xc7 (x45 (lByte a (lField w4 v zeroN xs))))) s H ax dx q t T ev
+def HNop : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    R xs s H ax dx q t T ev -> R (x90 xs) s H ax dx q t T ev
+def HWideHw : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b -> RvWithin w v ->
+    R xs (setReg s r (EqN v)) (updW H (EqN k) (EqN v)) ax dx q t T ev ->
+    R (hRexB b (hB8 lo (lField w8 v zeroN xs))) s H ax dx q t T ev
+def HWideA : Count -> HPath -> Prop := fun (w : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (v : Count) (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    RvWithin w v -> R xs s H (EqN v) dx q t T ev ->
+    R (x48 (xb8 (lField w8 v zeroN xs))) s H ax dx q t T ev
+def HLit : Count -> (Count -> Count) -> HPath -> Prop := fun (w : Count) (h : Count -> Count) (R : HPath) =>
+  Both (Both (HImmLo h R) (HImmHi h R)) (Both (Both (HImmBank h R) (HNop R)) (Both (HWideHw w h R) (HWideA w R)))
 # Variable-length placement: an instruction's bytes end exactly where the
 # next begins, so a finished encoding falls through to nx with the state
 # reached; no padding is executed.
@@ -97,4 +139,4 @@ def HRun : Count -> (Count -> Count) -> Count -> LBytes -> MSt -> Regs -> Count 
   forall (ax : Word) (dx : Word) (R : HPath),
     HReadA h R -> HReadD h R -> HSave h R ->
     HBankA h R -> HBankD h R -> HBankSave h R ->
-    HPlus w h R -> HMinus w h R -> HPlusBank w h R -> HMinusBank w h R -> HEnd nx R -> R bs s H ax dx q t T ev
+    HPlus w h R -> HMinus w h R -> HPlusBank w h R -> HMinusBank w h R -> HLit w h R -> HEnd nx R -> R bs s H ax dx q t T ev
