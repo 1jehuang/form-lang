@@ -165,3 +165,33 @@ theorem tof_intro : forall (base : Count) (s : MSt) (o : Count) (l : BFL), CodeF
   by term fun (base : Count) (s : MSt) (o : Count) (l : BFL) (c : CodeF s l (addN base o)) (Z : Prop)
     (k : forall (l2 : BFL), LEqB (bOf l2) (bOf l) -> CodeF s l2 (addN base o) -> Z) =>
     k l (fun (Q : LBytes -> Prop) (q : Q (bOf l)) => q) c
+# Compare transfer: cells p+i of s1 (i < k) reappear at p+i+d in s2, so a
+# little-endian reading at p in s1 is one at p+d in s2.
+def CellsTo : MSt -> MSt -> Count -> Count -> Count -> Prop := fun (s1 : MSt) (s2 : MSt) (q : Count) (j : Count) (d : Count) =>
+  forall (i : Count) (c : Count), IsCount i -> LtN i j -> mem s1 (addN i q) c -> mem s2 (addN (addN i q) d) c
+def MapM : MSt -> MSt -> Count -> Count -> Count -> Prop := fun (s1 : MSt) (s2 : MSt) (q : Count) (j : Count) (v : Count) =>
+  Both (IsCount j) (forall (d : Count), CellsTo s1 s2 q j d -> MemLE s2 (addN q d) j v)
+theorem cells_tail : forall (s1 : MSt) (s2 : MSt) (q : Count) (j : Count) (d : Count), CellsTo s1 s2 q (succN j) d -> CellsTo s1 s2 (succN q) j d
+  by term fun (s1 : MSt) (s2 : MSt) (q : Count) (j : Count) (d : Count) (h : CellsTo s1 s2 q (succN j) d)
+    (i : Count) (c : Count) (hi : IsCount i) (li : LtN i j) (m : mem s1 (addN i (succN q)) c) =>
+    nat_symm (addN i (succN q)) (addN (succN i) q) (nat_trans (addN i (succN q)) (succN (addN i q)) (addN (succN i) q) (nat_add_succ i q hi) (nat_symm (addN (succN i) q) (succN (addN i q)) (nat_succ_add i q)))
+      (fun (x : Count) => mem s2 (addN x d) c)
+      (h (succN i) c (is_succ i hi) (nat_succ_le_succ (succN i) j li)
+        (nat_trans (addN i (succN q)) (succN (addN i q)) (addN (succN i) q) (nat_add_succ i q hi) (nat_symm (addN (succN i) q) (succN (addN i q)) (nat_succ_add i q))
+          (fun (x : Count) => mem s1 x c) m))
+theorem memle_map : forall (s1 : MSt) (s2 : MSt) (p : Count) (k : Count) (f : Count) (d : Count),
+    MemLE s1 p k f -> CellsTo s1 s2 p k d -> MemLE s2 (addN p d) k f
+  by term fun (s1 : MSt) (s2 : MSt) (p : Count) (k : Count) (f : Count) (d : Count) (m : MemLE s1 p k f) (h : CellsTo s1 s2 p k d) =>
+    both_right (IsCount k) (forall (d2 : Count), CellsTo s1 s2 p k d2 -> MemLE s2 (addN p d2) k f)
+      (m (MapM s1 s2)
+        (fun (q : Count) => both_intro (IsCount zeroN) (forall (d2 : Count), CellsTo s1 s2 q zeroN d2 -> MemLE s2 (addN q d2) zeroN zeroN) is_zero
+          (fun (d2 : Count) (h2 : CellsTo s1 s2 q zeroN d2) => memle_nil s2 (addN q d2)))
+        (fun (q : Count) (j : Count) (v : Count) (c : Count) (ih : MapM s1 s2 (succN q) j v) (hc : mem s1 q c) (lt : LtN c l256) =>
+          both_intro (IsCount (succN j)) (forall (d2 : Count), CellsTo s1 s2 q (succN j) d2 -> MemLE s2 (addN q d2) (succN j) (addN c (lD8 v)))
+            (is_succ j (both_left (IsCount j) (forall (d2 : Count), CellsTo s1 s2 (succN q) j d2 -> MemLE s2 (addN (succN q) d2) j v) ih))
+            (fun (d2 : Count) (h2 : CellsTo s1 s2 q (succN j) d2) =>
+              memle_cons s2 (addN q d2) j v c
+                (both_right (IsCount j) (forall (d3 : Count), CellsTo s1 s2 (succN q) j d3 -> MemLE s2 (addN (succN q) d3) j v) ih d2 (cells_tail s1 s2 q j d2 h2))
+                (h2 zeroN c is_zero (nat_succ_le_succ zeroN j (nat_zero_le j (both_left (IsCount j) (forall (d3 : Count), CellsTo s1 s2 (succN q) j d3 -> MemLE s2 (addN (succN q) d3) j v) ih))) hc)
+                lt)))
+      d h
