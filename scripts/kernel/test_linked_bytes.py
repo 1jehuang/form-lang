@@ -1185,6 +1185,31 @@ class LinkedBytes(unittest.TestCase):
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
 
+    def test_spool_entry(self):
+        # The role probe and file-name interpreter must start on the
+        # incoming heap. The read must use the resulting image and the
+        # same file that is unlinked before label scanning.
+        trial = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_fhValidated', 'ArchLaw_fhWrittenLaw'])
+        trial('fqMake', ('BindRole', 'call bqqLName source 0', 'call bqqLName source source'),
+              ('BindRoleFlow', 'use_bqqLName in_source (lit 0x0)', 'use_bqqLName in_source in_source'))
+        trial('fhLayers', ('BindSpoolDepth', 'a b d hb hd',
+              'a b d hb ha'))
+        trial('fhSpell', ('BindSpoolSpelling', 'loop p stop s v t',
+              'loop stop stop s v t'))
+        trial('fhPath', ('BindSpoolWritten', 's a m name valid',
+              's a t name valid'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fjInstall'])
+        trial('fjInstall', ('BindFrameInstall', 'op u file data cap (made u)',
+              'op u file data cap (initial u)'))
+        trial('fjInstall', ('BindFrameInstall', '(copied u) rc (start u)',
+              '(copied u) rc (counted u)'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('bgDeliver', ('BindCertificate', '(locate u (plus j (lit bySource)))',
+              '(locate u (plus j (lit bvEight)))'))
+        trial('frSession', ('BindReportSession', 'locate file found named',
+              'locate file found kind'))
+
     def test_report_window(self):
         # A declared scratch array cannot justify an unchecked cursor.
         # Keep implementation, flow and profile in sync for each challenge.
@@ -1427,7 +1452,7 @@ class LinkedBytes(unittest.TestCase):
                                  ['FRPhysical', 'FMPhysical', 'FNPhysical', 'FJDevice'])
                 self.assertIn('import BindFrameInstalled', text)
                 device = (CHECK.parent / 'BindFrameInstalled.form').read_text()
-                self.assertIn('theorem fjInstalled : FJDevice := fjInstall faSealLaw (faSize flReadLog foCount) fnPhysicalJob', device.splitlines())
+                self.assertIn('theorem fjInstalled : FJDevice := fjInstall faSealLaw (faSize flReadLog foCount) fnPhysicalJob fhWrittenLaw', device.splitlines())
                 physical = (CHECK.parent / 'BindByteComplete.form').read_text()
                 self.assertIn('theorem fmPhysicalJob : FMPhysical := fmPhysical frPhysicalJob',
                               physical.splitlines())

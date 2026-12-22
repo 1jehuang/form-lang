@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-213 `law` proofs, including properties of **those same definitions**.
+215 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1404,6 +1404,18 @@ from this instance, not the requirements on memory placement, arithmetic,
 file input or which handler traces occurred. `test_format_specialization`
 supplies a well-typed variant that still meets the fifth result but
 returns an extra implication on the sixth. Publication must reject it.
+
+The frame device now selects the initial role and name path too.
+[fhValidated](../scripts/kernel/machine/BindSpoolProof.form) unfolds
+the name scanner at `at_bqqLPath` for every admitted finite depth.
+`fhWrittenLaw` joins that validation to the bounded writes including the
+actual intermediate heap. [fjInstall](../scripts/kernel/machine/BindFrameInstall.form)
+provides the resulting `FHPoint` to `frSession`, which applies it at the
+same source slot, file and nonzero result. In this instance the input
+reader starts on the **post-path** image, and the unlink goes from the
+**post-read** image to the actual label input. There is no assertion that
+filesystem operations succeed. `test_spool_entry` changes the name call
+with its flow, the scan depth, heap endpoints and the session operands.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)
