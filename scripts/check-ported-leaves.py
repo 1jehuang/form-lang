@@ -2004,6 +2004,31 @@ GATES = [
      # butterfly P4b mutant.
      'def miImage1 : BS := (bsCons (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))', 'def miImage1 : BS := (bsCons (n1 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))',
      'mi_image1'),
+    ('MailForce',
+     ['mf_put'],
+     # butterfly P4b mutant.
+     'pick Dev i (dev (Dev_words d) (Dev_a d) v) (dev (Dev_words d) v (Dev_b d))', 'pick Dev i (dev (Dev_words d) v (Dev_b d)) (dev (Dev_words d) (Dev_a d) v)',
+     'mf_put'),
+    ('ValBytes',
+     ['vb_lit'],
+     # butterfly P4b mutant.
+     'def vbLE : N := n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 (n0 (n0 (n1 (n1 (n1 (n1 nz)))))))))))))', 'def vbLE : N := n0 (n0 (n1 (n1 (n1 (n1 (n0 (n0 (n1 (n0 (n0 (n1 (n0 (n1 (n1 (n1 nz)))))))))))))))',
+     'vb_lit'),
+    ('MailWordDecode',
+     ['mw_L8'],
+     # butterfly P4b mutant.
+     'words a1 a2 a3 a4 a5 a6 a7 (eqN t k1)', 'words a1 a2 a3 a4 a5 a6 a7 (eqN t nz)',
+     'mw_L8'),
+    ('MailSlotDecode',
+     ['sl_cand_disp'],
+     # butterfly P4b mutant.
+     '(pick OS (eqN g slK2) (osSome (sPending overflow))', '(pick OS (eqN g slK3) (osSome (sPending overflow))',
+     'sl_cand_disp'),
+    ('MailDeviceDecode',
+     ['de_back'],
+     # butterfly P4b mutant.
+     '(slDecode (slDrop deSlotB bs))\n\ndef DC1', '(slDecode (slDrop slotLen bs))\n\ndef DC1',
+     'de_back'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
