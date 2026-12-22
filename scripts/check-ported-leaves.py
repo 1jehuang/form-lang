@@ -2084,6 +2084,16 @@ GATES = [
      # butterfly P4b mutant.
      '=> pick WFL (neq x qn) ih (pick', '=> pick WFL no ih (pick',
      'qin_sound'),
+    ('ValT58C',
+     ['tab58_g'],
+     # butterfly row-58 table base mutant.
+     '(tab64 K w a b j k2 B2 an ra rb sv t2)', '(tab64 K w a b j k2 B1 an ra rb sv t2)',
+     'tab58_g'),
+    ('ValGeT',
+     ['gb58_sound'],
+     # butterfly gb58 neq order mutant.
+     '(neq_sound j tqP hq (fun (z : Nat) => Rep z o) ro)', '(neq_sound tqP j hq (fun (z : Nat) => Rep z o) ro)',
+     'gb58_sound'),
     ('ValGe',
      ['trGB_sound'],
      # butterfly P4b mutant.
