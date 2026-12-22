@@ -464,9 +464,9 @@ class LinkedBytes(unittest.TestCase):
         # The observed replay must use the actual trial result, including
         # its updated scratch heap after a failed short attempt.
         rows = self.admitted_binder(self.proof_order('BindRole'), ['ArchLaw_drAccess'])
-        rows('drProject', ('BindRowTrial', 'sel t tail pool work limit (drSafe',
+        rows('drProject', ('BindRowRun', 'sel t tail pool work limit (drSafe',
                            'sel s tail pool work limit (drSafe'))
-        rows('drProject', ('BindRowTrial', 'sel t tail pool work limit (drSafe',
+        rows('drProject', ('BindRowRun', 'sel t tail pool work limit (drSafe',
                            'sel t tail pool work work (drSafe'))
         rows('drStepRead', ('BindRowScan', '(s (plus p i))', '(s (plus p p))'))
         rows('drRetry', ('BindRowRetry', 'pass d limit m b u', 'pass d limit s b u'))
@@ -1184,6 +1184,45 @@ class LinkedBytes(unittest.TestCase):
                  '            remain heads links bound (nodes u) (words u)\n'
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
+
+    def test_body_typing(self):
+        # The checked body inhabits a type convertible to the submitted
+        # annotation. All judgments use one closed interpretation in the
+        # trial that saw those exact payload fields.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fvExpose', 'ArchLaw_ffFocusLaw', 'ArchLaw_bgCompose'])
+        trial('fvForce', ('BindVerdictOrigin', 'V x (lit bvEight)) tag',
+              'V x (lit bvEight)) seven'))
+        trial('fvDefinition', ('BindVerdictDef', 'accept s u hs hu',
+              'accept u u hs hu'))
+        trial('fvTheorem', ('BindVerdictProp', 'onThm tag hp',
+              'onThm tag tag'))
+        trial('fvFields', ('BindVerdictFields', 'judge k x b',
+              'judge k x a'))
+        trial('fvExpose', ('BindVerdictProof', 'k ty body d node',
+              'k body ty d node'))
+        trial('fvExpose', ('BindVerdictProof', 'valid Convertible SortOf HasType rules',
+              'valid Convertible HasType SortOf rules'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'k ty value d node valid',
+              'k ty ty d node valid'))
+        trial('fvDefinition', ('BindVerdict', 'typeOf body z u',
+              'typeOf ty z u'))
+        trial('fvDefinition', ('BindVerdict', 'conv u ty',
+              'conv u body'))
+        trial('fvDefinition', ('BindVerdict', 'm s e) z) -> P',
+              'm u e) z) -> P'))
+        trial = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_bjCurrent', 'ArchLaw_bvJournal'])
+        trial('bjOne', ('BindDependency', 'k ty witness d node valid',
+              'k witness witness d node valid'))
+        trial = self.admitted_binder(self.proof_order('BindReplay'), [
+            'ArchLaw_bvSound', 'boBuild', 'boFirst'])
+        trial('boBuild', ('BindJoinRule', 'g proof decl stable root ed',
+              'g part decl stable root ed'))
+        trial('boFirst', ('BindFirstBody', 'root valid typed',
+              'root valid valid'))
+        trial('bvSound', ('BindCalculus', 'claim Convertible SortOf HasType',
+              'claim Convertible SortOf SortOf'))
 
     def test_paid_subject(self):
         # The exact lexical tag and trial image must belong to the row

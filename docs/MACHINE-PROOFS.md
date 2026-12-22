@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-225 `law` proofs, including properties of **those same definitions**.
+226 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1227,6 +1227,22 @@ yields a derivation in that calculus. The induction covers mutually
 recursive calls, not just successful examples. It treats a zero reply as
 failure, not as evidence. It needs no correctness law for the rank used
 to decide which side of a comparison to unfold first.
+
+[The declaration inversion](../scripts/kernel/machine/BindVerdictProof.form)
+instantiates that validity judgment with the actual payload fields, not a
+checker success predicate. For every simultaneous interpretation closed
+under the 57 non-declaration rules, [fvChecked](../scripts/kernel/machine/BindVerdict.form)
+gives a sort of the written type, a type of the written body in empty
+context, and conversion of that type to the annotation. These witnesses
+share the trial image. The last rule is either a definition (tag 7) or
+a theorem (tag 8 with the sort level equal to zero). With distinct
+interpretations of 7 and 8 a theorem therefore needs a proposition, not
+just a well-formed annotation. The proof supplies this conclusion in
+[the induction over dependencies](../scripts/kernel/machine/BindDependency.form),
+at the [selected row](../scripts/kernel/machine/BindFinalChosen.form) and in
+[each composed proof](../scripts/kernel/machine/BindJoinRule.form).
+`test_body_typing` changes the body, sort, conversion, declaration rule
+and trial operands and requires the corresponding type error.
 
 [vrSim](../scripts/kernel/machine/BindSimulation.form) relates stateful
 execution of the checking plans to that derivation. It carries reads,
