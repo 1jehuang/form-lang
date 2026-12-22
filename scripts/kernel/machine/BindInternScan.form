@@ -20,27 +20,30 @@ theorem fnScan : FNScan :=
     (skip : forall (x : V), BCDiff V x z -> BCNever (matches x) -> P (get s x (lit bvStride)) -> P x) =>
   let post := bxPost V S v t;
   let branch := fun (q yes no : Prop) => forall (R : Prop), (q -> yes -> R) -> (BCNever q -> no -> R) -> R;
-  let empty := fun (zero : BCIdent V p z) (r : branch room (post patched fresh) (post s z)) =>
-    r (P p) (fun (ok : room) (out : post patched fresh) => out (P p) (add p zero ok))
-      (fun (stop : BCNever room) (out : post s z) => out (P p) (full p zero stop));
-  let A := BCIdent V (get s p (lit bvEight)) a;
-  let B := BCIdent V (get s p (lit bvSixteen)) b;
-  let K := BCIdent V (get s p z) k;
   let link := get s p (lit bvStride);
-  let tail := bxRun V S (f k a b slot link head) s v t;
-  let tagCase := branch K (post s p) tail;
-  let secondCase := branch B tagCase tail;
-  let occupied := fun (nz : BCDiff V p z) (r : branch A secondCase tail) =>
-    let advance := fun (miss : BCNever (matches p)) (next : tail) =>
-      skip p nz miss (ih k a b slot link head s v t next P add full hit skip);
-    let checkTag := fun (ha : A) (hb : B) (tag : tagCase) =>
-      tag (P p) (fun (hk : K) (out : post s p) =>
-        out (P p) (hit p nz (fun (R : Prop) (use : A -> B -> K -> R) => use ha hb hk)))
-        (fun (bad : BCNever K) => advance (fun (R : Prop) (m : matches p) =>
-          m R (fun (x : A) (y : B) (w : K) => bad R w)));
-    let checkSecond := fun (ha : A) (second : secondCase) =>
-      second (P p) (checkTag ha) (fun (bad : BCNever B) => advance (fun (R : Prop) (m : matches p) =>
-        m R (fun (x : A) (y : B) (w : K) => bad R y)));
-    r (P p) checkSecond (fun (bad : BCNever A) => advance (fun (R : Prop) (m : matches p) =>
-      m R (fun (x : A) (y : B) (w : K) => bad R x)));
-  run (P p) empty occupied
+  run (P p)
+    (fun (zero : BCIdent V p z) (r : branch room (post patched fresh) (post s z)) =>
+      r (P p) (fun (ok : room) (out : post patched fresh) => out (P p) (add p zero ok))
+        (fun (stop : BCNever room) (out : post s z) => out (P p) (full p zero stop)))
+    # Factor the three comparisons over arbitrary propositions.
+    ((fun (A B K found tail goal live : Prop) =>
+      let triple := forall (R : Prop), (A -> B -> K -> R) -> R;
+      fun (accept : live -> triple -> found -> goal)
+        (advance : live -> BCNever triple -> tail -> goal)
+        (nz : live) (first : branch A (branch B (branch K found tail) tail) tail) =>
+      first goal (fun (ha : A) (second : branch B (branch K found tail) tail) =>
+        second goal (fun (hb : B) (tag : branch K found tail) =>
+          tag goal (fun (hk : K) => accept nz (fun (R : Prop) (use : A -> B -> K -> R) => use ha hb hk))
+            (fun (bad : BCNever K) => advance nz (fun (R : Prop) (m : triple) =>
+              m R (fun (x : A) (y : B) (w : K) => bad R w))))
+          (fun (bad : BCNever B) => advance nz (fun (R : Prop) (m : triple) =>
+            m R (fun (x : A) (y : B) (w : K) => bad R y))))
+        (fun (bad : BCNever A) => advance nz (fun (R : Prop) (m : triple) =>
+          m R (fun (x : A) (y : B) (w : K) => bad R x))))
+      (BCIdent V (get s p (lit bvEight)) a) (BCIdent V (get s p (lit bvSixteen)) b)
+      (BCIdent V (get s p z) k) (post s p) (bxRun V S (f k a b slot link head) s v t)
+      (P p) (BCDiff V p z)
+      (fun (nz : BCDiff V p z) (m : matches p) (out : post s p) => out (P p) (hit p nz m))
+      (fun (nz : BCDiff V p z) (miss : BCNever (matches p))
+        (next : bxRun V S (f k a b slot link head) s v t) =>
+        skip p nz miss (ih k a b slot link head s v t next P add full hit skip)))

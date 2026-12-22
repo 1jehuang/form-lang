@@ -419,8 +419,8 @@ class LinkedBytes(unittest.TestCase):
         challenge('bmByteStep', ('BindByteBus', 'q (split x (lit bvZero))', 'q (split a (lit bvZero))'))
         challenge('bmProjection', ('BindOctetView', 'bmByteEdit V plus sel r p o x', 'bmByteEdit V plus sel r o p x'))
         self.check_mutations([
-            ('BindComplete', 'BindComplete', 'count cell cur table log',
-             'count cur cell table log', 'bgPhysical')])
+            ('BindComplete', 'BindComplete', 'active cell cur table log',
+             'active cur cell table log', 'bgPhysical')])
 
     def test_trial_stores(self):
         # First challenge the lowered programs. Then change the programs
@@ -1025,6 +1025,8 @@ class LinkedBytes(unittest.TestCase):
         # parser reply and the source that the parent saved in this slot.
         challenge('bvChain', ('BindSession', 'read file buf', 'read source buf'))
         challenge('bvFromSource', ('BindFromSource', 'use bytes n x r nz', 'use bytes n x x nz'))
+        challenge('bvFromSource', ('BindFromSource',
+            'join entries nz scope', 'join entries nz (bwIndexed V lit load plus sat mul band less meter pool table n layout ord closed)'))
         challenge('bvJournal', ('BindJobJudgment', 'let saved := plus j (lit bySource)',
                                   'let saved := plus j (lit byNeeds)'))
 
@@ -1105,6 +1107,24 @@ class LinkedBytes(unittest.TestCase):
         # conversion to expand the entire handler interpreter on mismatch.
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
+
+    def test_arena_protection(self):
+        # Mutate checked arithmetic, the field being protected, and the
+        # log/count match, without changing the type of any operation.
+        trial = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_faIndex', 'ArchLaw_faFreeze', 'ArchLaw_faSealLaw'])
+        trial('faReturn', ('BindArenaReturn',
+            'an b (sat p b)', 'an b (sat b p)'))
+        trial('faCut', ('BindArenaCut',
+            'old w x prefix', 'old n x prefix'))
+        trial('faGet', ('BindArenaAddress',
+            'first total base p above', 'first total p p above'))
+        trial('faLive', ('BindArenaLive',
+            'field (fits s) sz se sh', 'field (fits s) sz se se'))
+        trial('faFrozen', ('BindArenaFreeze',
+            'protect ref href h', 'protect addr href h'))
+        trial('faSealLaw', ('BindArenaProof',
+            '(nodes u) (slots u) (limit u log size', '(nodes u) (slots u) (limit u table size'))
 
     def test_frame_layout(self):
         # Check actual address order, slot selection, the count read from the
@@ -1337,7 +1357,7 @@ class LinkedBytes(unittest.TestCase):
                                  ['FRPhysical', 'FMPhysical', 'FNPhysical', 'FJDevice'])
                 self.assertIn('import BindFrameInstalled', text)
                 device = (CHECK.parent / 'BindFrameInstalled.form').read_text()
-                self.assertIn('theorem fjInstalled : FJDevice := fjInstall fnPhysicalJob', device.splitlines())
+                self.assertIn('theorem fjInstalled : FJDevice := fjInstall faSealLaw (faSize flReadLog foCount) fnPhysicalJob', device.splitlines())
                 physical = (CHECK.parent / 'BindByteComplete.form').read_text()
                 self.assertIn('theorem fmPhysicalJob : FMPhysical := fmPhysical frPhysicalJob',
                               physical.splitlines())

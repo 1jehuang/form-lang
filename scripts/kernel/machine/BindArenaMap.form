@@ -1,0 +1,36 @@
+import BindArenaMath
+import BindProtection
+import BindClosedRules
+import BindRangeFields
+
+# Only contiguous byte blocks are marked. There are no references to
+# the table's contents or to any load of a declaration in this policy.
+def faBlocks (V : Type1) (plus mul : V -> V -> V) (lt : V -> V -> Prop) (bank : V -> BSBit V) (base width count : V) : Prop :=
+  forall (i k : V), lt i count -> lt k width -> BCIdent (BSBit V) (bank (plus (foAt V plus mul base width i) k)) (BSZero V)
+
+def FALane : Prop := forall (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (lt : V -> V -> Prop)
+    (bank : V -> BSBit V) (base width count : V),
+  foAssoc V plus -> faBlocks V plus mul lt bank base width count ->
+    forall (i o : V), lt i count -> foSized V lit plus lt width o ->
+      bmMask V lit plus bank (plus (foAt V plus mul base width i) o) (BSZero V)
+
+def faFind (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  let w := lit bpSpaceWord;
+  forall (base n p : V), BCNever (lt p base) -> lt (sat p base) (mul n w) ->
+    BCIdent V (band (sat p base) (lit bfAlignmentMask)) (lit bvZero) ->
+      forall (P : Prop), (forall (i : V), lt i n -> BCIdent V (foAt V plus mul base w i) p -> P) -> P
+
+def FALive : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat mul band : V -> V -> V) (lt : V -> V -> Prop)
+    (bank : V -> BSBit V) (pool meter : V),
+  foAssoc V plus -> foParts V lit plus lt -> faFind V lit plus sat mul band lt ->
+  faBlocks V plus mul lt bank pool (lit bpSpaceWord) (load meter (lit bvZero)) ->
+  forall (p : V), BWHeld V lit load sat mul band lt pool meter p ->
+    forall (o : V), VRField V lit o -> bmMask V lit plus bank (plus p o) (BSZero V)
+
+def FAFrozen : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat mul band : V -> V -> V) (lt : V -> V -> Prop)
+    (bank : V -> BSBit V) (pool meter table n : V),
+  foAssoc V plus -> foParts V lit plus lt -> faFind V lit plus sat mul band lt ->
+  faBlocks V plus mul lt bank pool (lit bpSpaceWord) (load meter (lit bvZero)) ->
+  faBlocks V plus mul lt bank table (lit bvStride) (lit bvRetryLimit) -> foLe V lt n (lit bvRetryLimit) ->
+  (forall (i : V), lt i n -> BWRow V lit load plus sat mul band lt pool meter table i) ->
+    BMFrozen V lit load plus mul lt bank table n

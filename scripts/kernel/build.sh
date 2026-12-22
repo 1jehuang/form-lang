@@ -30,7 +30,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 246d0dca8d27c8331ee6608bab5162a4979f7ee1f0643d8cc1e7b1a3bf82db9c ]] || {
+  [[ ${evidence%% *} == 3ad48232e7c157c8cb61a7544056e60bde91411cf6b70c08881d9420a27071c4 ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
 )

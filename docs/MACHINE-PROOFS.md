@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-196 `law` proofs, including properties of **those same definitions**.
+199 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1359,7 +1359,8 @@ uses the actual fifth proof as its function, not a flag or a fresh
 lookup. Its two arguments are the [frame implementation](../scripts/kernel/machine/BindFrameDevice.form)
 and [fjInstalled](../scripts/kernel/machine/BindFrameInstalled.form),
 whose type is `FJReady fjDevice`. [fjInstall](../scripts/kernel/machine/BindFrameInstall.form)
-obtains that proof from `fnPhysicalJob`. The two indices of the result
+combines `fnPhysicalJob` with the log count and arena protection proofs.
+The two indices of the result
 are the **same references** passed to the fifth and sixth calls as
 the language and format. [The execution proof](../scripts/kernel/machine/BindLastSeal.form)
 follows the five lookups, three constructed nodes and two applications
@@ -1451,6 +1452,19 @@ assembles a word from eight low-to-high lanes. A store writes those eight
 lanes. The proof derives the count after a store and after a separate
 cursor update. The read-only mask protects the table references, declaration
 pointers and three declaration fields, not specified answers to reads.
+In the physical frame instance the [bank proof](../scripts/kernel/machine/BindArenaProof.form)
+derives those protected addresses rather than asking for protection of
+any pointer that an unverified table might contain. It takes the count
+bound from the successful label scan and the held references from
+`bwSeal` on that very table. [Address recovery](../scripts/kernel/machine/BindArenaAddress.form)
+uses subtraction, the block width and the alignment test to recover
+a bounded index. [The field proof](../scripts/kernel/machine/BindArenaFreeze.form)
+then covers all eight lanes of each required word. The device requires
+the bank to cover table capacity and allocated blocks up to the actual
+meter, with the stated word arithmetic and mask laws. The general
+instance still allows a direct protection proof. `test_arena_protection`
+alters the inverse arithmetic, fields and log witness under fresh pins.
+
 [Mixed-store induction](../scripts/kernel/machine/BindOctetFold.form)
 relates the queue projections to a single byte store. For nonoverlapping
 word and byte regions, the projections agree after every finite sequence
