@@ -488,6 +488,28 @@ class LinkedBytes(unittest.TestCase):
         trial('fyBoot', ('BindTrialSupply', 'fyCold fyBoard fxBoardLaw',
               'fyCold fyBoard fyBoard'))
 
+    def test_meter_scope(self):
+        # A debit may not consume the allocator cursor or invalidate
+        # a saved field. Use both the ordinary and the probe store.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgPaid', 'ArchLaw_fxCharge', 'ArchLaw_fxAccount'])
+        trial('fgPrivate', ('BindScratchPayPrivate', 'apart i (bound i live)',
+              'apart i (bound h live)'))
+        trial('fgStable', ('BindScratchPayStable', 'miss h (plus p i)',
+              'miss h (plus p x)'))
+        trial('fgDebit', ('BindScratchPayDebit', 's p i x miss skip',
+              's p i i miss skip'))
+        trial('fxLocalLaw', ('BindTrialStore', 'tail pool h p i x meter',
+              'tail pool h p i i meter'))
+        trial('dvStoreLaw', ('BindWorkStores', 'tail pool m p i x rate',
+              'tail pool m i p x rate'))
+        trial('fxNextLaw', ('BindTrialNext', 'stores lit less tail pool work z',
+              'stores lit less pool tail work z'))
+        trial('fxRankLaw', ('BindTrialRank', 'ready tail pool work q',
+              'ready tail tail work q'))
+        trial('dvDoProbe', ('BindWorkEquality', 'edit back lit less tail pool work',
+              'edit back lit less tail work work'))
+
     def test_scratch_window(self):
         # Old-prefix safety and the three exit reads are derived facts.
         # No post-state, or list of approved writes, is supplied here.
@@ -532,8 +554,8 @@ class LinkedBytes(unittest.TestCase):
               'stores s (plus p i) i good legal'))
         trial('fxResetLaw', ('BindTrialReset', 'step limit z q a b',
               'step limit z n a b'))
-        trial('fxNextLaw', ('BindTrialNext', 'stores work z (sat n one)',
-              'stores work z (sat d one)'))
+        trial('fxNextLaw', ('BindTrialNext', 'stores lit less tail pool work z (sat n one)',
+              'stores lit less tail pool work z (sat d one)'))
         trial('fxRankLaw', ('BindTrialRank', 'jump (Rword a d) s x t',
               'jump (Rword d a) s x t'))
         trial('fxAllocLaw', ('BindTrialSlot', 'q (lit bvSixteen) b lt rt',

@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-246 `law` proofs, including properties of **those same definitions**.
+247 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1188,7 +1188,17 @@ of the operations and on a finite, guarded attempt, not a proof that
 every machine instruction satisfies those preconditions. `test_trial_wiring`
 changes the digit, lane, wire, startup and continuation proofs.
 
-The guards still require each store to miss the live counter, the nine
+[fgPaid](../scripts/kernel/machine/BindScratchPrice.form) now derives
+protection at the work-meter store in both the recursive debit and the
+direct probe. A [placement condition](../scripts/kernel/machine/BindScratchMeter.form)
+requires a writable meter outside the cursor, scratch region and saved
+fields, and the current cursor must be within capacity. With the selector
+miss law this proves the cursor is unchanged, so saved and temporary
+fields remain readable. The guard mentions neither the stored value nor
+the post-state. `test_meter_scope` changes the range, cursor, paid address,
+value and corresponding rule applications under fresh pins.
+
+Stores still need authorization to miss the persistent counter, the nine
 slots and the currently live node fields. A [read](../scripts/kernel/machine/BindWork.form) requires its field
 to be live when read, and successful allocation establishes three live
 fields at its own exit. A guarded store may not hit a live address and

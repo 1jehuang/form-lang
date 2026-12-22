@@ -1,4 +1,4 @@
-import BindScratchBase
+import BindScratchMeter
 import BindTrialPort
 
 # The physical interpreter checks each address before the access. Its
@@ -17,9 +17,10 @@ def fxWrite (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V
     may (fxImage V S bus s) (plus p i) -> k (fxStore V S bus s (plus p i) x) post -> P) -> P
 
 def fxLocal (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (lit : W64 -> V) (less : V -> V -> Prop) (tail pool : V)
     (p i x : V) (k : BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
   forall (P : Prop), (fxLegal V S bus (plus p i) ->
-    dvPermitted V plus sel may watch (fxImage V S bus s) p i x -> k (fxStore V S bus s (plus p i) x) post -> P) -> P
+    fgCharge V lit plus less sel may watch tail pool (fxImage V S bus s) (plus p i) -> k (fxStore V S bus s (plus p i) x) post -> P) -> P
 
 def fxLoad (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (watch : DVEdit V)
     (p i : V) (k : V -> BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
@@ -39,32 +40,32 @@ def fxReset (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V
     stop stop stop (fxWrite V S bus plus sel may) tail work limit q)
 
 def fxNext (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (sel : VRSel V) (may watch : DVEdit V) (work d : V) : BXRel V S :=
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool work d : V) : BXRel V S :=
   let H := S;
   let off := bxOff V H;
   let stop := bxOffStore V H;
   bxRun V H (Plan_bvNext V (BXCode V S) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
     plus sat plus plus plus plus plus plus plus
     off off off off off (fxPeek V S bus plus)
-    stop stop stop (fxLocal V S bus plus sel may watch) work d)
+    stop stop stop (fxLocal V S bus plus sel may watch lit less tail pool) work d)
 
 def fxRank (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (sel : VRSel V) (may watch : DVEdit V) (work a d : V) (s : S) (x : V) (t : S) : Prop :=
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool work a d : V) (s : S) (x : V) (t : S) : Prop :=
   let H := S;
   let off := bxOff V H;
   let stop := bxOffStore V H;
-  let next := fun (n : V) => bxUse V H (fxNext V S bus lit plus sat less sel may watch work n);
+  let next := fun (n : V) => bxUse V H (fxNext V S bus lit plus sat less sel may watch tail pool work n);
   forall (R : V -> V -> BXRel V S),
     let loop := fun (p q : V) => fxJump V S bus (R p q);
     (forall (p q : V) (u : H) (v : V) (w : H),
       bxRun V H (Plan_bvRank_loop V (BXCode V S) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
     plus sat plus plus plus plus plus plus plus
     off off off off off (fxPeek V S bus plus)
-    stop stop stop (fxLocal V S bus plus sel may watch) next loop p q) u v w -> R p q u v w) ->
+    stop stop stop (fxLocal V S bus plus sel may watch lit less tail pool) next loop p q) u v w -> R p q u v w) ->
     bxRun V H (Plan_bvRank V (BXCode V S) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
     plus sat plus plus plus plus plus plus plus
     off off off off off (fxPeek V S bus plus)
-    stop stop stop (fxLocal V S bus plus sel may watch) next loop a d) s x t
+    stop stop stop (fxLocal V S bus plus sel may watch lit less tail pool) next loop a d) s x t
 
 def fxAlloc (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (add : V -> V -> V)
     (less : V -> V -> Prop) (tail pool tag a b : V) : BXRel V S :=
