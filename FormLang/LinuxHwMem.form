@@ -1,0 +1,92 @@
+import LinuxHwLit
+
+# Register-allocated backend, step 6: memory with the fused bounds check.
+# Index and value operands sit in an x86 register c = 8b+lo, either rax
+# (c = 0, loaded from the bank first) or a hardware home. The guard is
+# cmp c,r14 ; jae trap (REX 4c+b, 39, f0+lo, 0f 83 rel32). In bounds it
+# falls through; out of bounds it exits at tq with event 2, tq given by
+# the rel32 field relative to the field end fe, which sits lLength xs bytes
+# before the instruction end nx. Accesses are mov [r15+c*8] with REX
+# 49 + 4*(dst/src high) + 2*(index high), ModRM 04+8*lo, SIB c7+8*lo.
+# Host-port stores (ishost) are not modelled here: OPEN.
+def hByte : Count -> Count -> LBytes -> LBytes := fun (base : Count) (k : Count) => lByte (addN base k)
+def c76 : Count := addN (timesI w4 l16) rv12
+def c240 : Count := timesI rv15 l16
+def c73 : Count := addN (timesI w4 l16) w9
+def c199 : Count := addN (timesI rv12 l16) w7
+def x83 : LBytes -> LBytes := lByte (addN (timesI w8 l16) w3)
+def hGuard : Count -> Count -> Count -> Count -> LBytes -> LBytes := fun (b : Count) (lo : Count) (u : Count) (v : Count) (xs : LBytes) =>
+  hByte c76 b (x39 (hByte c240 lo (x0f (x83 (lField w4 u v xs)))))
+def hAcc : (LBytes -> LBytes) -> Count -> Count -> Count -> Count -> LBytes -> LBytes :=
+  fun (op : LBytes -> LBytes) (yb : Count) (ylo : Count) (cb : Count) (clo : Count) (xs : LBytes) =>
+  hByte c73 (addN (timesI yb w4) (timesI cb w2)) (op (hByte w4 (timesI ylo w8) (hByte c199 (timesI clo w8) xs)))
+# XAt ax H c g: x86 register c holds g (rax is ax, otherwise the file).
+def XAt : Word -> Regs -> Count -> Word -> Prop := fun (ax : Word) (H : Regs) (c : Count) (g : Word) =>
+  forall (Z : Prop), (EqN c zeroN -> RvSame g ax -> Z) -> (HwReg c -> RvSame g (H c) -> Z) -> Z
+def XAtD : Word -> Regs -> Count -> Word -> Prop := fun (dx : Word) (H : Regs) (c : Count) (g : Word) =>
+  forall (Z : Prop), (EqN c w2 -> RvSame g dx -> Z) -> (HwReg c -> RvSame g (H c) -> Z) -> Z
+theorem xat_rax : forall (ax : Word) (H : Regs), XAt ax H zeroN ax
+  by term fun (ax : Word) (H : Regs) (Z : Prop) (a : EqN zeroN zeroN -> RvSame ax ax -> Z) (b : HwReg zeroN -> RvSame ax (H zeroN) -> Z) =>
+    a (nat_refl zeroN) (rv_same_refl ax)
+theorem xat_hw : forall (ax : Word) (H : Regs) (k : Count), HwReg k -> XAt ax H k (H k)
+  by term fun (ax : Word) (H : Regs) (k : Count) (hk : HwReg k) (Z : Prop) (a : EqN k zeroN -> RvSame (H k) ax -> Z) (b : HwReg k -> RvSame (H k) (H k) -> Z) =>
+    b hk (rv_same_refl (H k))
+theorem xatd_rdx : forall (dx : Word) (H : Regs), XAtD dx H w2 dx
+  by term fun (dx : Word) (H : Regs) (Z : Prop) (a : EqN w2 w2 -> RvSame dx dx -> Z) (b : HwReg w2 -> RvSame dx (H w2) -> Z) =>
+    a (nat_refl w2) (rv_same_refl dx)
+theorem xatd_hw : forall (dx : Word) (H : Regs) (k : Count), HwReg k -> XAtD dx H k (H k)
+  by term fun (dx : Word) (H : Regs) (k : Count) (hk : HwReg k) (Z : Prop) (a : EqN k w2 -> RvSame (H k) dx -> Z) (b : HwReg k -> RvSame (H k) (H k) -> Z) =>
+    b hk (rv_same_refl (H k))
+
+def HGuard : Count -> HPath -> Prop := fun (lim : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (c : Count) (lo : Count) (b : Count) (g : Word) (x : Count) (u : Count) (v : Count)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwSplit c lo b -> XAt ax H c g -> ResultW g x -> LtN x lim ->
+    R xs s H ax dx q t T ev -> R (hGuard b lo u v xs) s H ax dx q t T ev
+def HTrap : Count -> Count -> HPath -> Prop := fun (nx : Count) (lim : Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (c : Count) (lo : Count) (b : Count) (g : Word) (x : Count) (u : Count) (v : Count)
+    (fe : Count) (tq : Count) (xs : LBytes),
+    HwSplit c lo b -> XAt ax H c g -> ResultW g x -> LeN lim x ->
+    EqN (addN fe (lLength xs)) nx -> EqN (addN fe u) (addN tq v) ->
+    R (hGuard b lo u v xs) s H ax dx tq s H w2
+# Loads into rax (y = 0) or into the home k of r (both the ISA register and k).
+def HLoadA : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (c : Count) (clo : Count) (cb : Count) (g : Word) (o : Word)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwSplit c clo cb -> XAt ax H c g -> RvSame o (bindW g (mem s)) ->
+    R xs s H o dx q t T ev -> R (hAcc x8b zeroN zeroN cb clo xs) s H ax dx q t T ev
+def HLoadH : (Count -> Count) -> HPath -> Prop := fun (h : Count -> Count) (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (r : Count) (k : Count) (lo : Count) (b : Count) (c : Count) (clo : Count) (cb : Count) (g : Word) (o : Word)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwHome h r k -> HwSplit k lo b -> HwSplit c clo cb -> XAt ax H c g -> RvSame o (bindW g (mem s)) ->
+    R xs (setReg s r o) (updW H (EqN k) o) ax dx q t T ev ->
+    R (hAcc x8b b lo cb clo xs) s H ax dx q t T ev
+# Stores of rdx (y = 2) or a hardware home, indexed by c.
+def HStore : HPath -> Prop := fun (R : HPath) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (y : Count) (ylo : Count) (yb : Count) (c : Count) (clo : Count) (cb : Count) (g : Word) (e : Word) (g2 : Word) (e2 : Word)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwSplit y ylo yb -> XAtD dx H y e -> HwSplit c clo cb -> XAt ax H c g -> RvSame g2 g -> RvSame e2 e ->
+    R xs (setMem s g2 e2) H ax dx q t T ev -> R (hAcc x89 yb ylo cb clo xs) s H ax dx q t T ev
+def HMem : Count -> (Count -> Count) -> Count -> HPath -> Prop := fun (nx : Count) (h : Count -> Count) (lim : Count) (R : HPath) =>
+  Both (Both (HGuard lim R) (HTrap nx lim R)) (Both (HLoadA R) (Both (HLoadH h R) (HStore R)))
+def HRunM : Count -> (Count -> Count) -> Count -> Count -> LBytes -> MSt -> Regs -> Count -> MSt -> Regs -> Count -> Prop :=
+  fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (bs : LBytes) (s : MSt) (H : Regs) (q : Count) (t : MSt) (T : Regs) (ev : Count) =>
+  forall (ax : Word) (dx : Word) (R : HPath),
+    HReadA h R -> HReadD h R -> HSave h R ->
+    HBankA h R -> HBankD h R -> HBankSave h R ->
+    HPlus w h R -> HMinus w h R -> HPlusBank w h R -> HMinusBank w h R -> HLit w h R -> HMem nx h lim R -> HEnd nx R -> R bs s H ax dx q t T ev
+theorem hrun_lift : forall (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (bs : LBytes) (s : MSt) (H : Regs) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HRun w h nx bs s H q t T ev -> HRunM w h lim nx bs s H q t T ev
+  by term fun (w : Count) (h : Count -> Count) (lim : Count) (nx : Count) (bs : LBytes) (s : MSt) (H : Regs) (q : Count) (t : MSt) (T : Regs) (ev : Count)
+    (run : HRun w h nx bs s H q t T ev) (ax : Word) (dx : Word) (R : HPath)
+    (a1 : HReadA h R) (a2 : HReadD h R) (a3 : HSave h R) (a4 : HBankA h R) (a5 : HBankD h R) (a6 : HBankSave h R)
+    (a7 : HPlus w h R) (a8 : HMinus w h R) (a9 : HPlusBank w h R) (a10 : HMinusBank w h R) (a11 : HLit w h R) (am : HMem nx h lim R) (ae : HEnd nx R) =>
+    run ax dx R a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 ae
+
+theorem bind_same : forall (u : Word) (v : Word) (f : Count -> Word), RvSame u v -> RvSame (bindW u f) (bindW v f)
+  by term fun (u : Word) (v : Word) (f : Count -> Word) (e : RvSame u v) (n : Count) =>
+    both_intro (bindW u f n -> bindW v f n) (bindW v f n -> bindW u f n)
+      (fun (b : bindW u f n) (Z : Prop) (k : forall (m : Count), v m -> f m n -> Z) =>
+        b Z (fun (m : Count) (um : u m) (fm : f m n) => k m (both_left (u m -> v m) (v m -> u m) (e m) um) fm))
+      (fun (b : bindW v f n) (Z : Prop) (k : forall (m : Count), u m -> f m n -> Z) =>
+        b Z (fun (m : Count) (vm : v m) (fm : f m n) => k m (both_right (u m -> v m) (v m -> u m) (e m) vm) fm))
