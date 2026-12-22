@@ -1,30 +1,39 @@
 import ValCombo
 import zzTr
+import ValLT
 # Assertion domain for the trie table: a native triple of constant,
-# relational and memory facts, satisfied with the natural-state invariant.
+# relational, memory and load facts, satisfied with the natural-state invariant.
 # Transfer per native kind and entailment, both proved sound.
 def CA : Type := %type
-def caMk : AL -> QL -> ML -> CA := %ctor
-def caRec : forall (C : CA -> Type), (forall (a : AL) (q : QL) (m : ML), C (caMk a q m)) -> forall (c : CA), C c := %rec
-def caRecT2 : forall (C : CA -> Type2), (forall (a : AL) (q : QL) (m : ML), C (caMk a q m)) -> forall (c : CA), C c := %rec
-def caInd : forall (C : CA -> Prop), (forall (a : AL) (q : QL) (m : ML), C (caMk a q m)) -> forall (c : CA), C c := %rec
-def caSat : CA -> MSt -> Prop := caRecT2 (fun (c : CA) => MSt -> Prop) (fun (a : AL) (q : QL) (m : ML) (s : MSt) => CS a q m s)
-def caNil : CA := caMk alNil qlNil mlNil
+def caMk : AL -> QL -> ML -> LL -> CA := %ctor
+def caRec : forall (C : CA -> Type), (forall (a : AL) (q : QL) (m : ML) (l : LL), C (caMk a q m l)) -> forall (c : CA), C c := %rec
+def caRecT2 : forall (C : CA -> Type2), (forall (a : AL) (q : QL) (m : ML) (l : LL), C (caMk a q m l)) -> forall (c : CA), C c := %rec
+def caInd : forall (C : CA -> Prop), (forall (a : AL) (q : QL) (m : ML) (l : LL), C (caMk a q m l)) -> forall (c : CA), C c := %rec
+def caSat : CA -> MSt -> Prop := caRecT2 (fun (c : CA) => MSt -> Prop) (fun (a : AL) (q : QL) (m : ML) (l : LL) (s : MSt) => Both (CS a q m s) (LSat l s))
+def caNil : CA := caMk alNil qlNil mlNil llNil
 def trC : K -> N -> N -> N -> CA -> CA := fun (k : K) (x : N) (y : N) (z : N) =>
-  caRec (fun (c : CA) => CA) (fun (a : AL) (q : QL) (m : ML) =>
-    kRec (fun (r : K) => CA) (caMk (setE x y a) (rdrop x q) (mdrop x m)) (caMk (addE x y z a) (addQ x y z a q) (mdrop x m))
+  caRec (fun (c : CA) => CA) (fun (a : AL) (q : QL) (m : ML) (l : LL) =>
+    kRec (fun (r : K) => LL -> CA) (caMk (setE x y a) (rdrop x q) (mdrop x m)) (caMk (addE x y z a) (addQ x y z a q) (mdrop x m))
       (caMk (drop x a) (rdrop x q) (mdrop x m)) (caMk (drop x a) (rdrop x q) (mdrop x m)) (caMk a q (stQ x y a m))
-      (caMk a q m) (caMk a q m) (caMk a q m) (caMk a q m) k)
+      (caMk a q m) (caMk a q m) (caMk a q m) (caMk a q m) k (trL k x y z q l))
 def TrC : CA -> MSt -> Count -> N -> N -> N -> K -> Prop := fun (c : CA) (s : MSt) (d : Count) (x : N) (y : N) (z : N) (k : K) =>
   caSat (trC k x y z c) (nextI (stepI (insK k x y z LE LO) s d))
 def TrCM : MSt -> Count -> N -> N -> N -> K -> CA -> Prop := fun (s : MSt) (d : Count) (x : N) (y : N) (z : N) (k : K) (c : CA) =>
   caSat c s -> TrC c s d x y z k
 theorem trC_sound : forall (k : K) (x : N) (y : N) (z : N) (c : CA) (s : MSt) (d : Count), caSat c s -> TrC c s d x y z k
   by term fun (k : K) (x : N) (y : N) (z : N) (c : CA) (s : MSt) (d : Count) =>
-    caInd (TrCM s d x y z k) (fun (a : AL) (q : QL) (m : ML) (h : CS a q m s) =>
-      kInd (TrC (caMk a q m) s d x y z)
-        (li_cs x y a q m s h) (add_cs x y z a q m s h) (sub_cs x y z a q m s h) (ld_cs x y a q m s h)
-        (st_cs x y a q m s h) h h h (fence_cs a q m s h) k) c
+    caInd (TrCM s d x y z k) (fun (a : AL) (q : QL) (m : ML) (l : LL) (h2 : Both (CS a q m s) (LSat l s)) =>
+      (fun (h : CS a q m s) (lt : forall (k2 : K), TrL q l s d x y z k2) =>
+        kInd (TrC (caMk a q m l) s d x y z)
+          (both_intro (CS (setE x y a) (rdrop x q) (mdrop x m) (execB (li (cntN x) (cntN y)) s)) (TrL q l s d x y z kLi) (li_cs x y a q m s h) (lt kLi))
+          (both_intro (CS (addE x y z a) (addQ x y z a q) (mdrop x m) (execB (addI (cntN x) (cntN y) (cntN z)) s)) (TrL q l s d x y z kAdd) (add_cs x y z a q m s h) (lt kAdd))
+          (both_intro (CS (drop x a) (rdrop x q) (mdrop x m) (execB (subI (cntN x) (cntN y) (cntN z)) s)) (TrL q l s d x y z kSub) (sub_cs x y z a q m s h) (lt kSub))
+          (both_intro (CS (drop x a) (rdrop x q) (mdrop x m) (execB (ld (cntN x) (cntN y)) s)) (TrL q l s d x y z kLd) (ld_cs x y a q m s h) (lt kLd))
+          (both_intro (CS a q (stQ x y a m) (execB (st (cntN x) (cntN y)) s)) (TrL q l s d x y z kSt) (st_cs x y a q m s h) (lt kSt))
+          h2 h2 h2
+          (both_intro (CS a q m (execB fence s)) (TrL q l s d x y z kBad) (fence_cs a q m s h) (lt kBad)) k)
+        (both_left (CS a q m s) (LSat l s) h2)
+        (fun (k2 : K) => trL_sound k2 x y z q l s d (cs2 a q m s (both_left (CS a q m s) (LSat l s) h2)) (both_right (CS a q m s) (LSat l s) h2))) c
 # Entailment: constants by ent, relations and memory facts by exact membership.
 def qHas : N -> N -> N -> QL -> Bit := fun (r : N) (q : N) (c : N) => qlRec (fun (e : QL) => Bit) no
   (fun (r2 : N) (q2 : N) (c2 : N) (t : QL) (ih : Bit) => pick Bit (andB (neq r r2) (andB (neq q q2) (neq c c2))) yes ih)
@@ -35,8 +44,8 @@ def qEnt : QL -> QL -> Bit := fun (src : QL) => qlRec (fun (e : QL) => Bit) yes
 def mEnt : ML -> ML -> Bit := fun (src : ML) => mlRec (fun (e : ML) => Bit) yes
   (fun (q : N) (c : N) (k : N) (t : ML) (ih : Bit) => andB (mHas q c k src) ih)
 def entC : CA -> CA -> Bit := fun (src : CA) (tgt : CA) =>
-  caRec (fun (c : CA) => Bit) (fun (a : AL) (q : QL) (m : ML) =>
-    caRec (fun (c : CA) => Bit) (fun (a2 : AL) (q2 : QL) (m2 : ML) => andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) tgt) src
+  caRec (fun (c : CA) => Bit) (fun (a : AL) (q : QL) (m : ML) (l : LL) =>
+    caRec (fun (c : CA) => Bit) (fun (a2 : AL) (q2 : QL) (m2 : ML) (l2 : LL) => andB (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (lEnt l l2)) tgt) src
 theorem eqT : forall (x : N) (y : N), Holds (neq x y) -> forall (P : Count -> Prop), P (cntN y) -> P (cntN x)
   by term fun (x : N) (y : N) (h : Holds (neq x y)) (P : Count -> Prop) =>
     brep_eq x y (cntN x) (cntN y) (brep_cnt x) (brep_cnt y) h (fun (c : Count) => P c -> P (cntN x)) (fun (p : P (cntN x)) => p)
@@ -92,10 +101,15 @@ theorem mEnt_sound : forall (src : ML) (tgt : ML), MEntM src tgt
         (ih s h (e_r (mHas q c k src) (mEnt src t) y)))
 def EntCM : CA -> CA -> Prop := fun (src : CA) (tgt : CA) => forall (s : MSt), caSat src s -> Holds (entC src tgt) -> caSat tgt s
 theorem entC_sound : forall (src : CA) (tgt : CA), EntCM src tgt
-  by term caInd (fun (src : CA) => forall (tgt : CA), EntCM src tgt) (fun (a : AL) (q : QL) (m : ML) =>
-    caInd (EntCM (caMk a q m)) (fun (a2 : AL) (q2 : QL) (m2 : ML) (s : MSt) (h : CS a q m s)
-      (y : Holds (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2)))) =>
-      cs_intro a2 q2 m2 s (cs0 a q m s h)
-        (ent_sound a a2 s (cs1 a q m s h) (e_l (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y))
-        (qEnt_sound q q2 s (cs2 a q m s h) (e_l (qEnt q q2) (mEnt m m2) (e_r (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y)))
-        (mEnt_sound m m2 s (cs3 a q m s h) (e_r (qEnt q q2) (mEnt m m2) (e_r (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y)))))
+  by term caInd (fun (src : CA) => forall (tgt : CA), EntCM src tgt) (fun (a : AL) (q : QL) (m : ML) (l : LL) =>
+    caInd (EntCM (caMk a q m l)) (fun (a2 : AL) (q2 : QL) (m2 : ML) (l2 : LL) (s : MSt) (h2 : Both (CS a q m s) (LSat l s))
+      (y2 : Holds (andB (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (lEnt l l2))) =>
+      (fun (h : CS a q m s) (y : Holds (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2)))) =>
+        both_intro (CS a2 q2 m2 s) (LSat l2 s)
+          (cs_intro a2 q2 m2 s (cs0 a q m s h)
+            (ent_sound a a2 s (cs1 a q m s h) (e_l (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y))
+            (qEnt_sound q q2 s (cs2 a q m s h) (e_l (qEnt q q2) (mEnt m m2) (e_r (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y)))
+            (mEnt_sound m m2 s (cs3 a q m s h) (e_r (qEnt q q2) (mEnt m m2) (e_r (ent a a2) (andB (qEnt q q2) (mEnt m m2)) y))))
+          (lEnt_sound l l2 s (both_right (CS a q m s) (LSat l s) h2) (e_r (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (lEnt l l2) y2)))
+        (both_left (CS a q m s) (LSat l s) h2)
+        (e_l (andB (ent a a2) (andB (qEnt q q2) (mEnt m m2))) (lEnt l l2) y2)))
