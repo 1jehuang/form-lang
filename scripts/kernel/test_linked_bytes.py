@@ -1181,7 +1181,7 @@ class LinkedBytes(unittest.TestCase):
               'log size) (counted u) x (before u) (after u)\n            names',
               'log size) (counted u) x (after u) (after u)\n            names'))
         proof = ('(byte u) (half u) (word u) (store u)\n'
-                 '      remain heads links bound (nodes u) (words u)\n'
+                 '            remain heads links bound (nodes u) (words u)\n'
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
 
@@ -1214,8 +1214,10 @@ class LinkedBytes(unittest.TestCase):
                             'file size table n log bytes (start'))
         trial('frReceipt', ('BindReportReceipt', '(counted u) x (before u) (after u))',
                             '(counted u) x (after u) (after u))'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_frExchange'])
         trial('frExchange', ('BindReportExchange', 'file bytes x counted',
                              'file n x counted'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
         trial('frSession', ('BindReportSession', 'upgrade file t trail checked',
                             'upgrade source t trail checked'))
 
@@ -1240,6 +1242,20 @@ class LinkedBytes(unittest.TestCase):
         trial('flFrame', ('BindNoticeSource', 'v (after u) nz list readback', 'v (before u) nz list readback'))
         trial('flFrame', ('BindNoticeSource', 'frames log size data bytes table n',
                           'frames log bytes data size table n'))
+
+    def test_observation_transfer(self):
+        # Re-pin the observer and both uses. Substituting a different
+        # nonzero, operator, source, or buffer must not carry a receipt.
+        trial = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_fjResolve', 'ArchLaw_fjInstall'])
+        trial('fjResolve', ('BindFrameResolve', 'n v trailer hn hv', 'n v trailer hv hn'))
+        trial('fjInstall', ('BindFrameInstall', 'fjResolve ftExchange frExchange V Q lit plus count',
+                            'fjResolve ftExchange frExchange V Q lit sat count'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('bgDeliver', ('BindCertificate', '(upgrade (plus j (lit bySource))) session',
+                            '(upgrade (plus j (lit bvEight))) session'))
+        trial('bgDeliver', ('BindCertificate', 'advance u data table log size bytes n v positive counted',
+                            'advance u data table log bytes size n v positive counted'))
 
     def test_packet_limits(self):
         # Bad bounds fit the same source language and same plan types.
@@ -1283,12 +1299,13 @@ class LinkedBytes(unittest.TestCase):
         # Now keep the implementation fixed and change only the proof.
         trial('ftStepLaw', ('BindPacketChoice', 'i (put s f z floor) h', 'i (put s f z top) h'))
         trial('ftLinked', ('BindPacketLink', '(before u) v (after u) readback valid', '(after u) v (after u) readback valid'))
-        trial('ftExchange', ('BindPacketExchange', 'upgrade u size bytes n v', 'upgrade u bytes size n v'))
         trial('ftStamped', ('BindPacketStamp', 'issue p base s m t w decl key', 'issue p base s m t w key decl'))
         trial('ftInstall', ('BindPacketState',
               'miss V S lit plus sat mul less get put nodes words table n m p x heap safe',
               'miss V S lit plus sat mul less get put nodes words table n m x p heap safe'))
         trial('ftLayer', ('BindPacketLayers', 'after nz saved', 'after nz looped'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_ftExchange'])
+        trial('ftExchange', ('BindPacketExchange', 'upgrade u size bytes n v', 'upgrade u bytes size n v'))
 
     def test_entry_services(self):
         # Lowering, group scheduling and sectors are not abstract walks.

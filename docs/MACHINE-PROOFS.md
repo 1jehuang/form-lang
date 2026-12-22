@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-202 `law` proofs, including properties of **those same definitions**.
+205 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1379,10 +1379,16 @@ in the final routine, through their actual intermediate states.
 
 `FJResult` keeps `BOIssued` for arbitrary operations **and** specializes
 publication to the physical label, tape and trailer routines. The latter
-use the same byte images and node pool. [FJMove](../scripts/kernel/machine/BindFrameFormat.form)
-transfers the paid judgment to the paired names, decoded commits and
-trailer effects at the original receipt, source and job. It does not
-choose a new execution. This removes the three arbitrary operations
+use the same byte images and node pool. [The observer](../scripts/kernel/machine/BindFrameClaim.form)
+allows a joint label/tape update at one successful observation and a
+report update with that count at its exact log end. [fjResolve](../scripts/kernel/machine/BindFrameResolve.form)
+specializes it to [FJAt](../scripts/kernel/machine/BindFramePoint.form):
+for **each** such pair, it returns the name fields, commits and a map
+on successful trailers for that same length. [bgDeliver](../scripts/kernel/machine/BindCertificate.form)
+uses it at the actual paid job. [frSession](../scripts/kernel/machine/BindReportSession.form)
+uses that map on the report in the checked session at the original
+source and path, without a new execution. `test_observation_transfer`
+changes the nonzero argument, arithmetic operation, source and size. This removes the three arbitrary operations
 from this instance, not the requirements on memory placement, arithmetic,
 file input or which handler traces occurred. `test_format_specialization`
 supplies a well-typed variant that still meets the fifth result but
