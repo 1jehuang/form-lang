@@ -1146,6 +1146,20 @@ rank and speculative comparison use the actual plans. The rank proof
 is about effects, not which operand is cheaper to reduce. [dmJudgeLaw](../scripts/kernel/machine/BindLastRetried.form)
 uses this result to build the edit path even for an unsuccessful attempt.
 
+The allocator no longer takes four write permissions, six pairwise
+inequalities and three promised live reads at its exit. A
+[window](../scripts/kernel/machine/BindScratchBase.form) separates saved
+addresses from the header and pool. It also protects every offset below
+the **current** cursor. Given that window and numeric room on the taken
+branch, [fgGrants](../scripts/kernel/machine/BindScratchGrants.form)
+proves permission for offsets 0, 8 and 16 in order, then for the header
+update. The three stores leave the header unchanged; moving the header
+retains the old prefix. [fgEnd](../scripts/kernel/machine/BindScratchExit.form)
+uses the actual header write and the returned pointer to prove the new
+fields are live on nonzero return. The exhausted branch requires neither
+room nor separation of hypothetical fields. `test_scratch_window` mutates
+the offsets, header, preserved prefix, intermediate heaps and return.
+
 The [production trial](../scripts/kernel/machine/BindTrialTarget.form)
 reads the eight addressed bytes and joins them, rather than reading its
 ghost word map. Stores update both representations. A trial starts with agreement at legal addresses. Under the byte codec, selector, address and disjoint-lane

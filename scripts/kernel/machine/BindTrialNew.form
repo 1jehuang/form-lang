@@ -1,8 +1,9 @@
-import BindTrialLinks
+import BindScratchLaw
 
-# Project only the allocation. All guards already refer to the heap images.
-theorem fxNewLaw : FXAlloc -> FXNew :=
-  fun (alloc : FXAlloc) (V S : Type1) (bus : FXPort V S) (lit : W64 -> V)
+# The failure arm doesn't allocate or need space. On success the four
+# permissions, field separation and exit reads come from the same cursor.
+theorem fxNewLaw : FGGrants -> FGHead -> FGEnd -> FXAlloc -> FXNew :=
+  fun (grants : FGGrants) (distinct : FGHead) (finish : FGEnd) (alloc : FXAlloc) (V S : Type1) (bus : FXPort V S) (lit : W64 -> V)
     (plus : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V)
     (ready : FXReady V S bus sel) (tail pool k a b : V) (s : S) (r : V) (t : S)
     (run : fxNew V S bus lit plus less sel may watch tail pool k a b s r t)
@@ -21,15 +22,20 @@ theorem fxNewLaw : FXAlloc -> FXNew :=
   let nz := BCDiff V r (lit bvZero);
   let seen := fun (i : W64) => nz -> watch dst (plus r (lit i));
   let word := fxWordAlloc V lit plus less sel tail pool k a b src r dst;
-  run P (fun (room : roomType) (fresh : fxFresh V S bus lit plus sel less watch tail pool k a b s r t) =>
-    fresh P (fun (uv : BCDiff V u v) (uw : BCDiff V u w) (uh : BCDiff V u h)
-      (vw : BCDiff V v w) (vh : BCDiff V v h) (wh : BCDiff V w h)
-      (step : fxAlloc V S bus lit plus less tail pool k a b s r t)
-      (tag : seen bvZero) (left : seen bvEight) (right : seen bvSixteen) =>
-      alloc V S bus lit plus less sel ready tail pool k a b s r t step good P
-        (fun (valid : fxGood V S bus t) (projected : word) =>
-          done valid (fun (Q : Prop) (pack : roomType -> freshType -> Q) =>
-            pack room (fun (R : Prop) (join : BCDiff V u v -> BCDiff V u w -> BCDiff V u h ->
-              BCDiff V v w -> BCDiff V v h -> BCDiff V w h -> word ->
-              seen bvZero -> seen bvEight -> seen bvSixteen -> R) =>
-              join uv uw uh vw vh wh projected tag left right)))))
+  let room := less (src h) (lit bvPoolLimit);
+  let visible := fun (i : W64) => watch dst (plus r (lit i));
+  run P (fun (words : fgWords V lit plus less sel) (layout : fgWindow V lit plus less may watch h pool)
+    (safe : room -> fgStretch V lit plus less (src h))
+    (step : fxAlloc V S bus lit plus less tail pool k a b s r t) =>
+  alloc V S bus lit plus less sel ready tail pool k a b s r t step good P
+    (fun (valid : fxGood V S bus t) (projected : word) =>
+    let end := finish V lit plus less sel may watch tail pool k a b src r dst words layout safe projected;
+    done valid (fun (Q : Prop) (pack : roomType -> freshType -> Q) =>
+    pack (grants V lit plus less sel may watch tail pool k a b src words layout safe)
+      (fun (R : Prop) (join : (room -> vrGap V u v w h) -> word ->
+        seen bvZero -> seen bvEight -> seen bvSixteen -> R) =>
+      join (fun (fits : room) => distinct V lit plus less sel may watch h pool (src h) words layout (safe fits))
+        projected
+        (fun (live : nz) => end live (visible bvZero) (fun (x : visible bvZero) (y : visible bvEight) (z : visible bvSixteen) => x))
+        (fun (live : nz) => end live (visible bvEight) (fun (x : visible bvZero) (y : visible bvEight) (z : visible bvSixteen) => y))
+        (fun (live : nz) => end live (visible bvSixteen) (fun (x : visible bvZero) (y : visible bvEight) (z : visible bvSixteen) => z))))))

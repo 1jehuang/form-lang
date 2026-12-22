@@ -488,6 +488,27 @@ class LinkedBytes(unittest.TestCase):
         trial('fyBoot', ('BindTrialSupply', 'fyCold fyBoard fxBoardLaw',
               'fyCold fyBoard fyBoard'))
 
+    def test_scratch_window(self):
+        # Old-prefix safety and the three exit reads are derived facts.
+        # No post-state, or list of approved writes, is supplied here.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), ['ArchLaw_fxMore'])
+        trial('fgSites', ('BindScratchSites', 'assoc pool n s',
+              'assoc pool n e'))
+        trial('fgHead', ('BindScratchHeader', 'gap w win sw',
+              'gap v win sw'))
+        trial('fgCarry', ('BindScratchMove', 'unpack s a old',
+              'unpack t a old'))
+        trial('fgProtect', ('BindScratchProtect', 'cancel pool j i',
+              'cancel pool i j'))
+        trial('fgStore', ('BindScratchStore', 'miss h u',
+              'miss p u'))
+        trial('fgTick', ('BindScratchTick', 'off i (bound i',
+              'off n (bound i'))
+        trial('fgGrants', ('BindScratchGrants', 'field d b v words',
+              'field d a v words'))
+        trial('fgEnd', ('BindScratchExit', 'hit h next (w h)',
+              'hit h n (w h)'))
+
     def test_trial_bytes(self):
         # Project stores, missed reads, calls, work debits and fresh
         # allocations from the same runs. Re-signing a different word or
@@ -517,8 +538,8 @@ class LinkedBytes(unittest.TestCase):
               'jump (Rword d a) s x t'))
         trial('fxAllocLaw', ('BindTrialSlot', 'q (lit bvSixteen) b lt rt',
               'q (lit bvSixteen) a lt rt'))
-        trial('fxNewLaw', ('BindTrialNew', 'join uv uw uh vw vh wh projected tag left right',
-              'join uv uw uh vw vh wh projected tag right left'))
+        trial('fxNewLaw', ('BindTrialNew', 'words layout safe projected',
+              'words layout safe step'))
         trial('fxAccount', ('BindWorkAll', 'ready t tail pool work limit may watch d quota s reply attempt',
               'ready t tail pool work limit may watch d d s reply attempt'))
         trial('fxSweep', ('BindTrialSweep', 'ready image tail pool work limit may watch d quota initial reply',
