@@ -1,0 +1,41 @@
+import ValBnd
+# Table facts for the validator's global tables (bit tables at 8000000,
+# unpacked bytes, rel32 queue). TabP f B n s: cells B + i for i < n hold f i.
+# A store at B + n of f n extends the table to n + 1; a store at C + v with
+# v < K keeps it when [C, C + K) misses [B, B + n).
+def TabP : (Count -> Count) -> Count -> Count -> MSt -> Prop := fun (f : Count -> Count) (B : Count) (n : Count) (s : MSt) =>
+  forall (i : Count), IsCount i -> LtN i n -> ResultW (mem s (addN B i)) (f i)
+theorem tab_ext : forall (f : Count -> Count) (B : Count) (n : Count) (s : MSt) (ra : Count) (rs : Count) (A : Count),
+    IsCount B -> IsCount n -> TabP f B n s -> ResultW (regs s ra) A -> EqN (addN B n) A -> ResultW (regs s rs) (f n) ->
+    TabP f B (succN n) (execB (st ra rs) s)
+  by term fun (f : Count -> Count) (B : Count) (n : Count) (s : MSt) (ra : Count) (rs : Count) (A : Count)
+    (hB : IsCount B) (hn : IsCount n) (t : TabP f B n s) (hA : ResultW (regs s ra) A) (e : EqN (addN B n) A) (hv : ResultW (regs s rs) (f n))
+    (i : Count) (hi : IsCount i) (lt : LtN i (succN n)) =>
+    nat_le_cases i n (nat_le_of_succ_le_succ i n hi hn lt) (ResultW (mem (execB (st ra rs) s) (addN B i)) (f i))
+      (fun (ein : EqN i n) =>
+        mem_same s (regs s ra) (regs s rs) (addN B i) (f i)
+          (nat_symm i n ein (fun (z : Count) => regs s ra (addN B z))
+            (nat_symm (addN B n) A e (fun (z : Count) => regs s ra z) (both_left (regs s ra A) (forall (z : Count), regs s ra z -> EqN A z) hA)))
+          (nat_symm i n ein (fun (z : Count) => ResultW (regs s rs) (f z)) hv))
+      (fun (l2 : LtN i n) =>
+        st_above s ra rs A (addN B i) (f i) A (is_add B i hB hi) hA (nat_le_refl A)
+          (e (fun (z : Count) => LtN (addN B i) z) (nat_add_succ B i hB (fun (z : Count) => LeN z (addN B n)) (nat_add_le_add_left (succN i) n B hB l2)))
+          (t i hi l2))
+# Store at C + v, v < K, below the table (C + K <= B) or above it (B + n <= C).
+theorem tab_keep_hi : forall (f : Count -> Count) (B : Count) (n : Count) (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (K : Count) (A : Count),
+    IsCount B -> IsCount C -> IsCount K -> TabP f B n s -> ResultW (regs s ra) A -> EqN (addN C v) A -> LtN v K -> LeN (addN C K) B ->
+    TabP f B n (execB (st ra rs) s)
+  by term fun (f : Count -> Count) (B : Count) (n : Count) (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (K : Count) (A : Count)
+    (hB : IsCount B) (hC : IsCount C) (hK : IsCount K) (t : TabP f B n s) (hA : ResultW (regs s ra) A) (e : EqN (addN C v) A) (lv : LtN v K) (le : LeN (addN C K) B)
+    (i : Count) (hi : IsCount i) (lt : LtN i n) =>
+    st_off_hi s ra rs C v K A (addN B i) (f i) hC hK hA e lv (nat_le_trans (addN C K) B (addN B i) le (nat_le_add_right B i hB hi)) (t i hi lt)
+theorem tab_keep_lo : forall (f : Count -> Count) (B : Count) (n : Count) (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (A : Count),
+    IsCount B -> IsCount C -> IsCount v -> TabP f B n s -> ResultW (regs s ra) A -> EqN (addN C v) A -> LeN (addN B n) C ->
+    TabP f B n (execB (st ra rs) s)
+  by term fun (f : Count -> Count) (B : Count) (n : Count) (s : MSt) (ra : Count) (rs : Count) (C : Count) (v : Count) (A : Count)
+    (hB : IsCount B) (hC : IsCount C) (hv : IsCount v) (t : TabP f B n s) (hA : ResultW (regs s ra) A) (e : EqN (addN C v) A) (le : LeN (addN B n) C)
+    (i : Count) (hi : IsCount i) (lt : LtN i n) =>
+    st_off_lo s ra rs C v A (addN B i) (f i) hC hv (is_add B i hB hi) hA e
+      (nat_le_trans (succN (addN B i)) (addN B n) C
+        (nat_add_succ B i hB (fun (z : Count) => LeN z (addN B n)) (nat_add_le_add_left (succN i) n B hB lt)) le)
+      (t i hi lt)
