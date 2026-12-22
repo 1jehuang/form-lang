@@ -42,6 +42,8 @@ CASES = (
      b'dsDecTick (i d : Nat) : Nat := succ i', b'dsDecTick (i d : Nat) : Nat := i'),
     ('DiagramExtraction', 'DiagramExtraction', 'dex_range',
      b'go (dPut i xs)', b'go (dPut (succ i) xs)'),
+    ('DiagramExtraction', 'DiagramExtraction', 'dex_member',
+     b': Bit := elem Nat beq i xs', b': Bit := elem Nat beq (succ i) xs'),
     ('DiagramRetryFloor', 'DiagramRetryFloor', 'drf_lex',
      b'dPut dn99 (dPut zero', b'dPut dn100 (dPut zero'),
     ('DiagramBuildRivals', 'DiagramBuildRivals', 'dbrBoundary',

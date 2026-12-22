@@ -18,7 +18,7 @@ PROOFS = {
     'Offset': 'dgr_offset_mul dgr_band_mul dgr_one_row_mul',
     'Extraction': 'filter_sound d_filter_preserved d_price_work d_pair_optimal dgr_one_row_mul '
                   'ds_dec_step ds_dec_unique ds_dec_divmod ds_dec_run ds_dec_writer ds_dec_length '
-                  'ds_dec_cost ds_dec_optimal dex_append_nil d_fast_range dex_get_bound',
+                  'ds_dec_cost ds_dec_optimal dex_append_nil d_fast_range dex_get_bound dex_member',
     'CheckTests': 'dcv_test_tags_touch dcv_test_crossing dcv_test_shared',
     'LegibilityTests': 'dsm_test_split dbw_past_near dst_test_short_fork dcw_test_tangent '
                        'djv_test_plus djv_test_duplicate',
