@@ -1,0 +1,53 @@
+import BindFenceCopy
+
+# A terminator returns the current pointer. Otherwise prepend exactly one store.
+theorem fqCopyLaw : FRFlat -> FRByte -> FRSum -> FQCopy :=
+  fun (flat : FRFlat) (single : FRByte) (join : FRSum)
+    (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (lt : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (f : BPArity4 V S)
+    (ih : fqTextRun V S lit plus lt byte put f) (out src low high : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (fqNext V S lit plus lt byte put f out src low high) s v t) (valid : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let inside := fqInside V lt low high;
+  let marks := fqMarks V S lt low high;
+  let next := fun (p : V) => plus p (lit bvOne);
+  let c := byte s src z;
+  let m := put s out z c;
+  let copy := frCopy V S lit plus byte put;
+  let effect := frEffect V S lit put;
+  let base := fun (D : V -> V -> S -> FRMarks V S -> Prop) =>
+    forall (p q : V) (u : S), BCIdent V (byte u q z) z -> bxPost V S v t u p -> D p q u (frZero V S);
+  let step := fun (D : V -> V -> S -> FRMarks V S -> Prop) =>
+    forall (p q : V) (u : S) (a : FRMarks V S),
+      let x := byte u q z;
+      BCDiff V x z -> D (next p) (next q) (put u p z x) a -> D p q u (frSeq V S (frOne V S u p x) a);
+  fun (P : Prop) (done : forall (a : FRMarks V S), copy out src s v t a -> effect s t a -> marks a -> inside v -> P) =>
+  let bad := fqBad V S z v t valid P s;
+  let body := bxRun V S (bxBranch V S (BCIdent V) c z (bxReturn V S out)
+    (bxWrite V S put out z c (f (next out) (next src) low high))) s v t;
+  run P
+    (fun (below : lt out low) => bad)
+    (fun (lo : BCNever (lt out low)) (upper : forall (Q : Prop),
+      (lt out high -> body -> Q) -> (BCNever (lt out high) -> bxPost V S v t s z -> Q) -> Q) =>
+    upper P
+    (fun (hi : lt out high) (read : body) =>
+    let here := fun (Q : Prop) (give : BCNever (lt out low) -> lt out high -> Q) => give lo hi;
+    read P
+    (fun (eq : BCIdent V c z) (post : bxPost V S v t s out) =>
+      done (frZero V S)
+        (fun (D : V -> V -> S -> FRMarks V S -> Prop) (stop : base D) (more : step D) =>
+          stop out src s eq post)
+        (flat V S lit put s t (post (BCIdent S s t)
+          (fun (same : BCIdent S s t) (ptr : BCIdent V out v) => same)))
+        (fqZero V S lt low high)
+        (post (inside v) (fun (same : BCIdent S s t) (ptr : BCIdent V out v) => ptr inside here)))
+    (fun (ne : BCDiff V c z) (tail : bxRun V S (f (next out) (next src) low high) m v t) =>
+      ih (next out) (next src) low high m v t tail valid P
+        (fun (a : FRMarks V S) (rest : copy (next out) (next src) m v t a) (writes : effect m t a) (safe : marks a) (end : inside v) =>
+          done (frSeq V S (frOne V S s out c) a)
+            (fun (D : V -> V -> S -> FRMarks V S -> Prop) (stop : base D) (more : step D) =>
+              more out src s a ne (rest D stop more))
+            (join V S lit put s m t (frOne V S s out c) a
+              (single V S lit put s out c m (fun (I : S -> Prop) (h : I m) => h)) writes)
+            (fqSum V S lt low high (frOne V S s out c) a (fqOne V S lt low high s out c here) safe) end)))
+    (fun (outside : BCNever (lt out high)) => bad))

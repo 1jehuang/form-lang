@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-205 `law` proofs, including properties of **those same definitions**.
+213 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1303,11 +1303,22 @@ last-row loads and `bkReport`. It checks role selection, copying the
 source and separator, rebuilding and comparing the file name, printing
 the actual length in decimal, appending the rest of the line and LF,
 and comparing the bytes through the exact end of the log. It records
-all printer stores, including the temporary NUL, in order. Under the
-eight-byte word view and local byte-store law, excluding each such
-store from the two name columns implies the preservation required by
-`flPhysical`. This is a condition on destinations, not an assumption
-that the entire printer preserves the table.
+all printer stores, including the temporary NUL, in order.
+
+[The writers](../scripts/kernel/machine/BindRole.form) check both ends
+of the scratch array before copying a byte or printing a digit. The
+copy also checks the cursor it returns for the NUL or final LF. The
+[proof](../scripts/kernel/machine/BindReportProof.form) follows the
+recursive decimal return and each checked advance. `bkPath` uses 264
+bytes. `bkReport` rebuilds the path in its own 616-byte line. On success,
+[fqTrace](../scripts/kernel/machine/BindFenceTrace.form) yields bounds
+for every store in that report. [fqEquip](../scripts/kernel/machine/BindFenceLayout.form)
+uses one gap between this line and the table, in either order. Under
+the eight-byte word view and local byte-store law this supplies the
+preservation required by `flPhysical`. It no longer needs a separate
+promise about each store. `test_report_window` widens both arrays' limits,
+changes guard operands and moves the NUL in both code and plan. It also
+substitutes a different buffer in the proof of disjointness.
 
 [frPhysicalJob](../scripts/kernel/machine/BindReportComplete.form),
 checked in `RecheckLabels`, applies `frPhysical` to `flPhysical`.
@@ -1358,9 +1369,9 @@ addition and multiplication. It covers both orders of two rows, and
 compares the eight byte lanes of each field even within a single row.
 [foLimit](../scripts/kernel/machine/BindRangeJobs.form) gets the live
 count bound from the counted log in this same job. The stronger
-[projection](../scripts/kernel/machine/BindRangeResult.form) still needs
+[projection](../scripts/kernel/machine/BindFenceLimit.form) still needs
 literal and shift/remainder bounds, allocated regions and the placement
-of report bytes and the two stack arrays outside the table. It does
+of the line and the two stack arrays outside the table. It does
 not assert that arbitrary heap layouts meet those conditions.
 `test_frame_layout` changes indices, addresses and intermediate images
 independently after updating the corresponding hashes.

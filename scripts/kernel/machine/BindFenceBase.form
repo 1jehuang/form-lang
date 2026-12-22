@@ -1,0 +1,40 @@
+import BindReportDecimal
+
+# The last byte is available to the caller, not one past the end.
+def fqInside (V : Type1) (lt : V -> V -> Prop) (low high p : V) : Prop :=
+  forall (P : Prop), (BCNever (lt p low) -> lt p high -> P) -> P
+
+# A footprint may be used at every predicate covering the interval.
+def fqMarks (V S : Type1) (lt : V -> V -> Prop) (low high : V) (f : FRMarks V S) : Prop :=
+  forall (Z : S -> V -> V -> Prop),
+    (forall (s : S) (p x : V), fqInside V lt low high p -> Z s p x) -> f Z
+
+def fqResult (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s t : S)
+    (lt : V -> V -> Prop) (low high : V) (R : FRMarks V S -> Prop) : Prop :=
+  forall (P : Prop), (forall (f : FRMarks V S), R f -> frEffect V S lit put s t f -> fqMarks V S lt low high f -> P) -> P
+
+def fqCursor (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s t : S)
+    (lt : V -> V -> Prop) (low high v : V) (R : FRMarks V S -> Prop) : Prop :=
+  forall (P : Prop), (forall (f : FRMarks V S), R f -> frEffect V S lit put s t f ->
+    fqMarks V S lt low high f -> fqInside V lt low high v -> P) -> P
+
+def fqEmpty (V S : Type1) (p n low high : V) : BXCode V S := bxBlock V S
+
+theorem fqZero (V S : Type1) (lt : V -> V -> Prop) (low high : V) : fqMarks V S lt low high (frZero V S) :=
+  fun (Z : S -> V -> V -> Prop) (ok : forall (s : S) (p x : V), fqInside V lt low high p -> Z s p x)
+    (P : Prop) (e : P) => e
+
+theorem fqOne (V S : Type1) (lt : V -> V -> Prop) (low high : V) (s : S) (p x : V)
+    (range : fqInside V lt low high p) : fqMarks V S lt low high (frOne V S s p x) :=
+  fun (Z : S -> V -> V -> Prop) (ok : forall (m : S) (q y : V), fqInside V lt low high q -> Z m q y) => ok s p x range
+
+theorem fqSum (V S : Type1) (lt : V -> V -> Prop) (low high : V) (a b : FRMarks V S)
+    (left : fqMarks V S lt low high a) (right : fqMarks V S lt low high b) : fqMarks V S lt low high (frSeq V S a b) :=
+  fun (Z : S -> V -> V -> Prop) (ok : forall (s : S) (p x : V), fqInside V lt low high p -> Z s p x)
+    (P : Prop) (give : a Z -> b Z -> P) => give (left Z ok) (right Z ok)
+
+theorem fqBad (V S : Type1) (z v : V) (t : S) (valid : BCDiff V v z) (P : Prop) (s : S)
+    (failed : bxPost V S v t s z) : P :=
+  failed P (fun (state : BCIdent S s t) (e : BCIdent V z v) =>
+    e (fun (i : V) => BCDiff V i z -> P)
+      (fun (no : BCDiff V z z) => no P (fun (B : V -> Prop) (b : B z) => b)) valid)

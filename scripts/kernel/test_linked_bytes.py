@@ -111,7 +111,7 @@ class LinkedBytes(unittest.TestCase):
             ('BindFrameLaw', 'BindFramesFlow', 'eq v_ok15 (lit bvZero)', 'eq v_ok13 (lit bvZero)', 'bkFrameLaw'),
             ('BindFrameLaw', 'BindFramesFlow', 'use_bkAccept v_role0 at_bkTable',
              'use_bkAccept v_role0 at_bkBytes', 'bkFrameLaw'),
-            ('BindReportLaw', 'BindRoleFlow', 'eq v_c23 v_d24', 'eq v_c23 v_c23', 'bkReportLaw'),
+            ('BindReportLaw', 'BindRoleFlow', 'eq v_c30 v_d31', 'eq v_c30 v_c30', 'bkReportLaw'),
             ('BindLabelLaw', 'BindLookupFlow', 'eq v_same24 (lit bvZero)',
              'eq v_same24 v_same24', 'bkLabelLaw'),
             ('BindKeepLaw', 'BindRootsFlow', 'eq v_old3 v_ref0', 'eq v_old3 v_old3', 'bkKeepLaw'),
@@ -1185,6 +1185,30 @@ class LinkedBytes(unittest.TestCase):
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
 
+    def test_report_window(self):
+        # A declared scratch array cannot justify an unchecked cursor.
+        # Keep implementation, flow and profile in sync for each challenge.
+        trial = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_fqTextReady', 'ArchLaw_fqNumReady', 'ArchLaw_fqFileReady', 'ArchLaw_fqPathReady'])
+        widen = ('BindRole', 'limit = line + 616', 'limit = line + 617')
+        trial('ArchFlow_bkReport', widen)
+        trial('frBodyLaw', widen, ('BindRoleFlow', 'v_limit6 := plus at_bkrLine (lit 0x268)',
+                                    'v_limit6 := plus at_bkrLine (lit 0x269)'))
+        trial('fqMake', ('BindRole', 'limit = out + 264', 'limit = out + 265'),
+              ('BindRoleFlow', 'v_limit3 := plus at_bkrPath (lit 0x108)',
+               'v_limit3 := plus at_bkrPath (lit 0x109)'))
+        trial('frAppendLaw', ('BindRole', 'store8 p 0', 'store8 out 0'),
+              ('BindRoleFlow', 'write8 v_p3 (lit 0x0) (lit 0x0)', 'write8 in_out (lit 0x0) (lit 0x0)'))
+        trial('fqCopyLaw', ('BindRole', 'out >= high goto bad\nc = load8 src', 'out >= src goto bad\nc = load8 src'),
+              ('BindRoleFlow', 'lt in_out in_high\n      (read8 in_src', 'lt in_out in_src\n      (read8 in_src'))
+        trial('fqLastLaw', ('BindRole', 'out >= high goto bad\ndigit = n', 'out >= n goto bad\ndigit = n'),
+              ('BindRoleFlow', 'lt in_out in_high\n      (rem in_n', 'lt in_out in_n\n      (rem in_n'))
+        trial('fqLastLaw', ('BindFenceLast', 'digit V S lit plus put p (rem n ten)',
+                            'digit V S lit plus put p (rem p ten)'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fqEquipLaw', 'ArchLaw_fqTrace'])
+        trial('fqZone', ('BindFenceBounds', 'give line end apart', 'give p end apart'))
+        trial('fqEquip', ('BindFenceLayout', 'table line g', 'table terms g'))
+
     def test_trailer_session(self):
         # Bind the two reads of the last row to the actual writer,
         # including its byte footprint and the length used to print.
@@ -1192,20 +1216,21 @@ class LinkedBytes(unittest.TestCase):
             'ArchFlow_bkReport', 'ArchLaw_frReads'])
         lf = ('BindRole', 'store8 p 10', 'store8 p 9')
         trial('ArchFlow_bkReport', lf)
-        trial('frBodyLaw', lf, ('BindRoleFlow', 'write8 v_p16 (lit 0x0) (lit 0xa)',
-                                'write8 v_p16 (lit 0x0) (lit 0x9)'))
-        trial('frBodyLaw', ('BindRole', 'call bindNumber p bytes', 'call bindNumber p stop'),
-              ('BindRoleFlow', 'use_bindNumber v_p13 in_bytes', 'use_bindNumber v_p13 in_stop'))
+        trial('frBodyLaw', lf, ('BindRoleFlow', 'write8 v_p22 (lit 0x0) (lit 0xa)',
+                                'write8 v_p22 (lit 0x0) (lit 0x9)'))
+        trial('frBodyLaw', ('BindRole', 'call bkrNumber p bytes', 'call bkrNumber p stop'),
+              ('BindRoleFlow', 'use_bkrNumber v_p17 in_bytes', 'use_bkrNumber v_p17 in_stop'))
         trial('frTrailerLaw', ('BindFramesFlow', 'v_row2 (lit bvEight) (fun (v_len4',
                                'v_row2 (lit bvZero) (fun (v_len4'))
-        trial('frLastLaw', ('BindReportDigit', 'digit V S lit plus put p (rem n ten)',
-                            'digit V S lit plus put p (rem p ten)'))
         trial('frCompareLaw', ('BindReportChecked', '=> base p q eq endEq',
                                '=> base q p eq endEq'))
         trial('frField', ('BindReportField', '=> stay s p x (plus q o)',
                           '=> stay s q x (plus q o)'))
         trial('frStay', ('BindReportStay', 'r e p x m bus right',
                          'r z p x m bus right'))
+        trial = self.admitted_binder(self.proof_order('BindText'), ['ArchLaw_frPlainText', 'ArchLaw_frPlainNumber'])
+        trial('frLastLaw', ('BindReportDigit', 'digit V S lit plus put p (rem n ten)',
+                            'digit V S lit plus put p (rem p ten)'))
         # Reaching a different session with a valid return is not enough.
         trial = self.admitted_binder(self.proof_order('BindText'), ['ArchLaw_frPhysical'])
         trial('frAcross', ('BindReportAcross', 'table n (plus log size) m v b ran',
@@ -1408,7 +1433,7 @@ class LinkedBytes(unittest.TestCase):
                               physical.splitlines())
                 self.assertIn('import BindInternComplete', text)
                 heap = (CHECK.parent / 'BindInternComplete.form').read_text()
-                self.assertIn('theorem fnPhysicalJob : FNPhysical := fnPhysical foCollectLaw foLimit fmPhysicalJob fnHelpers '
+                self.assertIn('theorem fnPhysicalJob : FNPhysical := fnPhysical fqEquipLaw fqTrace foCollectLaw foLimit fmPhysicalJob fnHelpers '
                               '(fmNotice (bmWrites bmPoint bmGroupLaw) (bmSpare bmAway bmGroupLaw))',
                               ' '.join(heap.split()))
                 closed = (CHECK.parent / 'BindReportComplete.form').read_text()

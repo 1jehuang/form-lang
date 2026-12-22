@@ -1,4 +1,8 @@
 import BindReportCompare
+import BindFenceCopy
+import BindFenceDecimal
+
+def fqLineBytes : W64 := 0x268
 
 def frQuery (V S : Type1) (read : S -> V -> Prop) (k : V -> BXCode V S)
     (s : S) (post : S -> V -> Prop) : Prop :=
@@ -13,10 +17,10 @@ def frRepeat (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -
     (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
     (bxWrite V S put) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
     (fun (x : V) => frQuery V S (fun (s : S) => classify s x))
-    (fun (a b : V) => bxUse V S (frText V S lit plus byte put a b))
-    (fun (a b : V) => bxUse V S (frAppend V S lit plus byte put bin a b))
+    (fun (a b l h : V) => bxUse V S (fqText V S lit plus less byte put a b l h))
+    (fun (a b l h : V) => bxUse V S (fqAppend V S lit plus less byte put bin a b l h))
     (fun (x y : V) => frQuery V S (fun (s : S) => bhCompare V lit plus (byte s) x y))
-    (fun (a b : V) => bxUse V S (frNumber V S lit plus put div rem a b)) loop line arrow open close
+    (fun (a b l h : V) => bxUse V S (fqNumber V S lit plus less put div rem a b l h)) loop line arrow open close
 
 def frBody (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
@@ -27,10 +31,10 @@ def frBody (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> 
     (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
     (bxWrite V S put) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
     (fun (x : V) => frQuery V S (fun (s : S) => classify s x))
-    (fun (a b : V) => bxUse V S (frText V S lit plus byte put a b))
-    (fun (a b : V) => bxUse V S (frAppend V S lit plus byte put bin a b))
+    (fun (a b l h : V) => bxUse V S (fqText V S lit plus less byte put a b l h))
+    (fun (a b l h : V) => bxUse V S (fqAppend V S lit plus less byte put bin a b l h))
     (fun (x y : V) => frQuery V S (fun (s : S) => bhCompare V lit plus (byte s) x y))
-    (fun (a b : V) => bxUse V S (frNumber V S lit plus put div rem a b)) loop line arrow open close source path bytes ptr stop
+    (fun (a b l h : V) => bxUse V S (fqNumber V S lit plus less put div rem a b l h)) loop line arrow open close source path bytes ptr stop
 
 def frReport (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
@@ -42,16 +46,21 @@ def frReport (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -
 
 # The continuation after the comparison of the two paths. It is
 # definitionally the tail of the production plan, not a separate run.
-def frPrint (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+def frPrint (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
     (line open close : V)
     (f : BPArity3 V S) (out bytes ptr stop : V) : BXCode V S :=
-  bxUse V S (frText V S lit plus byte put out open) (fun (a : V) =>
-    bxUse V S (frNumber V S lit plus put div rem a bytes) (fun (b : V) =>
-      bxUse V S (frText V S lit plus byte put b close) (fun (c : V) =>
+  let high := plus line (lit fqLineBytes);
+  let fail := bxReturn V S (lit bvZero);
+  let eq := bxBranch V S (BCIdent V);
+  bxUse V S (fqText V S lit plus less byte put out open line high) (fun (a : V) =>
+    eq a (lit bvZero) fail (
+    bxUse V S (fqNumber V S lit plus less put div rem a bytes line high) (fun (b : V) =>
+      eq b (lit bvZero) fail (
+      bxUse V S (fqText V S lit plus less byte put b close line high) (fun (c : V) =>
+        eq c (lit bvZero) fail (
         bxWrite V S put c (lit bvZero) (lit bvTen)
-          (bxBranch V S (BCIdent V) (sat (plus c (lit bvOne)) line) (sat stop ptr)
-            (f ptr stop line) (bxReturn V S (lit bvZero))))))
+          (eq (sat (plus c (lit bvOne)) line) (sat stop ptr) (f ptr stop line) fail)))))))
 
 def frFilled (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
     (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
@@ -66,12 +75,12 @@ def frFilled (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
       frSlice V S lit plus byte ptr stop line end -> bxPost V S v t end (lit bvOne) ->
       D (frSeq V S x (frSeq V S y (frSeq V S z (frOne V S w c (lit bvTen)))))) -> D g
 
-def FRFilled : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+def FRFilled : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
     (line open close : V)
     (f : BPArity3 V S) (out bytes ptr stop : V) (s : S) (v : V) (t : S),
-  frMatching V S lit plus byte f -> bxRun V S (frPrint V S lit plus sat byte put div rem line open close f out bytes ptr stop) s v t ->
-  BCDiff V v (lit bvZero) -> frResult V S lit put s t (frFilled V S lit plus sat byte put div rem line open close out bytes ptr stop s v t)
+  frMatching V S lit plus byte f -> bxRun V S (frPrint V S lit plus sat less byte put div rem line open close f out bytes ptr stop) s v t ->
+  BCDiff V v (lit bvZero) -> fqResult V S lit put s t less line (plus line (lit fqLineBytes)) (frFilled V S lit plus sat byte put div rem line open close out bytes ptr stop s v t)
 
 def frDetailed (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
@@ -84,6 +93,7 @@ def frDetailed (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V
       frCopy V S lit plus byte put line source s p m x -> frCopy V S lit plus byte put p arrow m q u y ->
       frSuffix V S lit plus byte put bin q source u r w z -> BHFile V lit plus (byte w) path q ->
       frFilled V S lit plus sat byte put div rem line open close r bytes ptr stop w v t h ->
+      fqMarks V S less line (plus line (lit fqLineBytes)) (frSeq V S x (frSeq V S y (frSeq V S z h))) ->
       D (frSeq V S x (frSeq V S y (frSeq V S z h)))) -> D g
 
 def FRBody : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
@@ -99,3 +109,10 @@ def FRReport : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V 
     (source path bytes ptr stop : V) (s : S) (v : V) (t : S),
   frReport V S lit plus sat less byte put div rem classify bin line arrow open close source path bytes ptr stop s v t -> BCDiff V v (lit bvZero) ->
   frResult V S lit put s t (frDetailed V S lit plus sat less byte put div rem classify bin line arrow open close source path bytes ptr stop s v t)
+
+def FQTrace : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
+    (classify : S -> V -> V -> Prop) (bin line arrow open close : V)
+    (source path bytes ptr stop : V) (s : S) (v : V) (t : S) (g : FRMarks V S),
+  frDetailed V S lit plus sat less byte put div rem classify bin line arrow open close source path bytes ptr stop s v t g ->
+  fqMarks V S less line (plus line (lit fqLineBytes)) g

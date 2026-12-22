@@ -1,37 +1,50 @@
 import BindReportRun
 
 # Keep the three replies and their intermediate stores in call order.
-theorem frFill : FRText -> FRNumber -> FRByte -> FRSum -> FRFilled :=
-  fun (text : FRText) (number : FRNumber) (single : FRByte) (join : FRSum)
-    (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+theorem frFill : FQText -> FQNumber -> FRByte -> FRSum -> FRFilled :=
+  fun (text : FQText) (number : FQNumber) (single : FRByte) (join : FRSum)
+    (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
     (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (div rem : V -> V -> V)
     (line open close : V) (f : BPArity3 V S) (out bytes ptr stop : V) (s : S) (v : V) (t : S)
     (matching : frMatching V S lit plus byte f)
-    (run : bxRun V S (frPrint V S lit plus sat byte put div rem line open close f out bytes ptr stop) s v t)
+    (run : bxRun V S (frPrint V S lit plus sat less byte put div rem line open close f out bytes ptr stop) s v t)
     (nz : BCDiff V v (lit bvZero)) (P : Prop)
-    (done : forall (g : FRMarks V S), frFilled V S lit plus sat byte put div rem line open close out bytes ptr stop s v t g -> frEffect V S lit put s t g -> P) =>
+    (done : forall (g : FRMarks V S), frFilled V S lit plus sat byte put div rem line open close out bytes ptr stop s v t g -> frEffect V S lit put s t g -> fqMarks V S less line (plus line (lit fqLineBytes)) g -> P) =>
+  let high := plus line (lit fqLineBytes);
+  let marks := fqMarks V S less line high;
+  let inside := fqInside V less line high;
+  let sum := fqSum V S less line high;
+  let zero := lit bvZero;
+  let guard := fun (i : V) => bxBranch V S (BCIdent V) i zero (bxReturn V S zero);
+  let bad := fun (i : V) (r : S) (e : BCIdent V i zero) => fqBad V S zero v t nz P r;
+  let copy := fun (i j : V) => fqText V S lit plus less byte put i j line high;
+  let decimal := fun (i : V) => fqNumber V S lit plus less put div rem i bytes line high;
   let eq := fun (c : V) => BCIdent V (sat (plus c (lit bvOne)) line) (sat stop ptr);
   let end := fun (w : S) (c : V) => put w c (lit bvZero) (lit bvTen);
   let branch := fun (c : V) => bxBranch V S (BCIdent V) (sat (plus c (lit bvOne)) line) (sat stop ptr)
     (f ptr stop line) (bxReturn V S (lit bvZero));
-  let last := fun (b : V) => bxUse V S (frText V S lit plus byte put b close)
-    (fun (c : V) => bxWrite V S put c (lit bvZero) (lit bvTen) (branch c));
-  run P (fun (a : V) (m : S) (first : frText V S lit plus byte put out open s a m)
-    (more : bxRun V S (bxUse V S (frNumber V S lit plus put div rem a bytes) last) m v t) =>
-  more P (fun (b : V) (u : S) (num : frNumber V S lit plus put div rem a bytes m b u)
-    (rest : bxRun V S (last b) u v t) =>
-  rest P (fun (c : V) (w : S) (final : frText V S lit plus byte put b close u c w)
-    (test : bxRun V S (branch c) (end w c) v t) =>
+  let store := fun (c : V) => bxWrite V S put c zero (lit bvTen) (branch c);
+  let last := fun (b : V) => bxUse V S (copy b close) (fun (c : V) => guard c (store c));
+  let mid := fun (a : V) => bxUse V S (decimal a) (fun (b : V) => guard b (last b));
+  run P (fun (a : V) (m : S) (first : copy out open s a m)
+    (ga : bxRun V S (guard a (mid a)) m v t) =>
+  ga P (bad a m) (fun (na : BCDiff V a zero) (more : bxRun V S (mid a) m v t) =>
+  more P (fun (b : V) (u : S) (num : decimal a m b u)
+    (gb : bxRun V S (guard b (last b)) u v t) =>
+  gb P (bad b u) (fun (nb : BCDiff V b zero) (rest : bxRun V S (last b) u v t) =>
+  rest P (fun (c : V) (w : S) (final : copy b close u c w)
+    (gc : bxRun V S (guard c (store c)) w v t) =>
+  gc P (bad c w) (fun (nc : BCDiff V c zero) (test : bxRun V S (store c) w v t) =>
   test P (fun (same : eq c) (loop : bxRun V S (f ptr stop line) (end w c) v t) =>
   matching ptr stop line (end w c) v t loop nz P (fun (slice : frSlice V S lit plus byte ptr stop line (end w c))
     (post : bxPost V S v t (end w c) (lit bvOne)) =>
   post P (fun (state : BCIdent S (end w c) t) (reply : BCIdent V (lit bvOne) v) =>
-  text V S lit plus byte put out open s a m first P (fun (x : FRMarks V S)
-    (left : frCopy V S lit plus byte put out open s a m x) (ex : frEffect V S lit put s m x) =>
-  number V S lit plus put div rem a bytes m b u num P (fun (y : FRMarks V S)
-    (digits : frDigits V S lit plus put div rem a bytes m b u y) (ey : frEffect V S lit put m u y) =>
-  text V S lit plus byte put b close u c w final P (fun (z : FRMarks V S)
-    (right : frCopy V S lit plus byte put b close u c w z) (ez : frEffect V S lit put u w z) =>
+  text V S lit plus less byte put out open line high s a m first na P (fun (x : FRMarks V S)
+    (left : frCopy V S lit plus byte put out open s a m x) (ex : frEffect V S lit put s m x) (mx : marks x) (ina : inside a) =>
+  number V S lit plus less put div rem a bytes line high m b u num nb P (fun (y : FRMarks V S)
+    (digits : frDigits V S lit plus put div rem a bytes m b u y) (ey : frEffect V S lit put m u y) (my : marks y) =>
+  text V S lit plus less byte put b close line high u c w final nc P (fun (z : FRMarks V S)
+    (right : frCopy V S lit plus byte put b close u c w z) (ez : frEffect V S lit put u w z) (mz : marks z) (inc : inside c) =>
   let lf := frOne V S w c (lit bvTen);
   let tail := frSeq V S z lf;
   let body := frSeq V S y tail;
@@ -45,8 +58,7 @@ theorem frFill : FRText -> FRNumber -> FRByte -> FRSum -> FRFilled :=
       pack a b c m u w x y z left digits right same slice post)
     (join V S lit put s m t x body ex
       (join V S lit put m u t y tail ey
-        (join V S lit put u w t z lf ez (single V S lit put w c (lit bvTen) t state))))))))))
-    (fun (different : BCNever (eq c)) (zero : bxPost V S v t (end w c) (lit bvZero)) =>
-      zero P (fun (store : BCIdent S (end w c) t) (back : BCIdent V (lit bvZero) v) =>
-        nz P (back (fun (d : V) => BCIdent V d (lit bvZero))
-          (fun (R : V -> Prop) (h : R (lit bvZero)) => h)))))))
+        (join V S lit put u w t z lf ez (single V S lit put w c (lit bvTen) t state))))
+    # The closing copy leaves its cursor available for LF.
+    (sum x body mx (sum y tail my (sum z lf mz (fqOne V S less line high w c (lit bvTen) inc))))))))))
+    (fun (different : BCNever (eq c)) => fqBad V S zero v t nz P (end w c))))))))
