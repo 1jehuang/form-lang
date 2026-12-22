@@ -72,12 +72,14 @@ def dvZ0Read (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> 
 
 # Share the right plan and its law across both cutoff choices.
 
-theorem dvDoMove (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
-  (ready : FXReady V S bus sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+theorem dvDoMove (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
     (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opMove : V -> V -> V -> V -> V -> VROp V) (step : VRStepMove V lit plus sat less
   sel image tail pool opMove) :
-    DVStepMove V S bus lit plus sat less sel tail pool work limit may watch (fun (a b c d e : V) => dvOp V S bus I J
-      (opMove a b c d e)) :=
+  (let bus := fgMarked V S raw lit plus less tail;
+    DVStepMove V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c d e : V) => dvOp V S bus I J
+      (opMove a b c d e))) :=
+  let bus := fgMarked V S raw lit plus less tail;
   fun (inT inCut inShift inSub inDepth : V) =>
     dvAccept V S bus I J (opMove inT inCut inShift inSub inDepth)
     (dvPay V S ((fxNext V S bus lit plus sat less sel may watch tail pool work) inDepth)
@@ -90,7 +92,7 @@ theorem dvDoMove (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V
     (dvPayLaw V S bus I J plus sel may watch edit back
        ((fxNext V S bus lit plus sat less sel may watch tail pool work) inDepth)
        (dvNext V lit plus sat less sel may watch work inDepth)
-       (fxCharge V S bus lit plus sat less sel may watch ready tail pool work inDepth)
+       (fxCharge V S bus lit plus sat less sel may watch tail pool work inDepth (fgAccess V S raw lit plus less sel may watch tail pool ready))
        ((dvNextLaw V lit plus sat less sel may watch work) inDepth)
        (fun (u0 : V) =>
           (dvFork V S (BCIdent V)) u0 (lit bvZero) ((dvReturn V S) (lit bvZero))
@@ -104,7 +106,7 @@ theorem dvDoMove (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V
              u0)
           ((dvReturnLaw V S bus I J) (lit bvZero))
           ((dvLoadLaw V S bus I J plus sel image watch
-                (ready (FXReads V S bus) (fun (r : FXReads V S bus) (w : FXStores V S bus sel) => r)) gaps)
+                (fgFetch V S raw lit plus less sel tail ready) gaps)
              inT (lit bvZero)
              (fun (u2 : V) =>
                 (dvFork V S (BCIdent V)) u2 (lit bvZero) ((dvReturn V S) inT)
@@ -128,7 +130,7 @@ theorem dvDoMove (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V
                          u0 u2))
                    ((dvReturnLaw V S bus I J) inT)
                    ((dvLoadLaw V S bus I J plus sel image watch
-                         (ready (FXReads V S bus) (fun (r : FXReads V S bus) (w : FXStores V S bus sel) => r))
+                         (fgFetch V S raw lit plus less sel tail ready)
                          gaps)
                       inT (lit bvEight)
                       (fun (u5 : V) =>
@@ -161,7 +163,7 @@ theorem dvDoMove (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V
                                         (opMove inSub (lit bvZero) inCut (lit bvZero) u0) (dvReturn V S)))
                                   ((dvReserve V S bus lit plus less sel may watch image tail pool)
                                      (lit bvOne) (sat u5 (lit bvOne)) (lit bvZero) (dvReturn V S)))
-                               ((dvReserveLaw V S bus I J lit plus less sel may watch image tail pool
+                               ((dvReserveLaw V S raw I J lit plus less sel may watch image tail pool
                                      ready edit back gaps)
                                   (lit bvOne) (plus u5 inShift) (lit bvZero) (dvReturn V S)
                                   (dvReturnLaw V S bus I J))
@@ -179,14 +181,13 @@ theorem dvDoMove (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V
                                      ((dvNestedLaw V S bus I J)
                                         (opMove inSub (lit bvZero) inCut (lit bvZero) u0) (dvReturn V S)
                                         (dvReturnLaw V S bus I J)))
-                                  ((dvReserveLaw V S bus I J lit plus less sel may watch image tail pool
+                                  ((dvReserveLaw V S raw I J lit plus less sel may watch image tail pool
                                         ready edit back gaps)
                                      (lit bvOne) (sat u5 (lit bvOne)) (lit bvZero) (dvReturn V S)
                                      (dvReturnLaw V S bus I J))))
                             ((dvReturnLaw V S bus I J) inT))
                          ((dvLoadLaw V S bus I J plus sel image watch
-                               (ready (FXReads V S bus)
-                                  (fun (r : FXReads V S bus) (w : FXStores V S bus sel) => r))
+                               (fgFetch V S raw lit plus less sel tail ready)
                                gaps)
                             inT (lit bvSixteen)
                             ((dvZ0Children V S bus lit plus less sel image tail pool may watch I J opMove
@@ -240,18 +241,20 @@ theorem dvDoMove (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V
                                            (safe)))
                                      ((dvReserve V S bus lit plus less sel may watch image tail pool) inTag
                                         inP u16 (dvReturn V S))
-                                     ((dvReserveLaw V S bus I J lit plus less sel may watch image tail
+                                     ((dvReserveLaw V S raw I J lit plus less sel may watch image tail
                                            pool ready edit back gaps)
                                         inTag inP u16 (dvReturn V S) (dvReturnLaw V S bus I J)))))))))))))
 
 # Pass the branch law before linking the concrete local step.
 
-theorem dvDoLocal (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
-  (ready : FXReady V S bus sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+theorem dvDoLocal (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
     (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opLocal : V -> V -> V -> V -> VROp V) (opMove : V -> V -> V -> V -> V -> VROp V)
   (step : VRStepLocal V lit plus sat less sel image tail pool opLocal opMove) :
-    DVStepLocal V S bus lit plus sat less sel tail pool work limit may watch (fun (a b c d : V) => dvOp V S bus I J
-      (opLocal a b c d)) (fun (a b c d e : V) => dvOp V S bus I J (opMove a b c d e)) :=
+  (let bus := fgMarked V S raw lit plus less tail;
+    DVStepLocal V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c d : V) => dvOp V S bus I J
+      (opLocal a b c d)) (fun (a b c d e : V) => dvOp V S bus I J (opMove a b c d e))) :=
+  let bus := fgMarked V S raw lit plus less tail;
   fun (inCtx inI inAmount inDepth : V) =>
     (fun (branch : V -> DVPair V S) (valid : forall (d : V), DVBoth V S bus I J (branch d)) =>
        (fun
@@ -272,7 +275,7 @@ theorem dvDoLocal (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : 
           (dvPayLaw V S bus I J plus sel may watch edit back
              ((fxNext V S bus lit plus sat less sel may watch tail pool work) inDepth)
              (dvNext V lit plus sat less sel may watch work inDepth)
-             (fxCharge V S bus lit plus sat less sel may watch ready tail pool work inDepth)
+             (fxCharge V S bus lit plus sat less sel may watch tail pool work inDepth (fgAccess V S raw lit plus less sel may watch tail pool ready))
              ((dvNextLaw V lit plus sat less sel may watch work) inDepth)
              (fun (u0 : V) =>
                 ((dvFork V S (BCIdent V)) u0 (lit bvZero) ((dvReturn V S) (lit bvZero))
@@ -300,7 +303,7 @@ theorem dvDoLocal (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : 
              (fun (u4 : V) =>
                 (dvNested V S bus I J) (opLocal u4 (sat inI (lit bvOne)) inAmount u0) (dvReturn V S)))
           ((dvLoadLaw V S bus I J plus sel image watch
-                (ready (FXReads V S bus) (fun (r : FXReads V S bus) (w : FXStores V S bus sel) => r)) gaps)
+                (fgFetch V S raw lit plus less sel tail ready) gaps)
              inCtx (lit bvEight)
              (fun (u9 : V) =>
                 (dvNested V S bus I J) (opMove u9 (lit bvZero) inAmount (lit bvZero) u0) (dvReturn V S))
@@ -308,7 +311,7 @@ theorem dvDoLocal (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : 
                 (dvNestedLaw V S bus I J) (opMove u9 (lit bvZero) inAmount (lit bvZero) u0) (dvReturn V S)
                 (dvReturnLaw V S bus I J)))
           ((dvLoadLaw V S bus I J plus sel image watch
-                (ready (FXReads V S bus) (fun (r : FXReads V S bus) (w : FXStores V S bus sel) => r)) gaps)
+                (fgFetch V S raw lit plus less sel tail ready) gaps)
              inCtx (lit bvSixteen)
              (fun (u4 : V) =>
                 (dvNested V S bus I J) (opLocal u4 (sat inI (lit bvOne)) inAmount u0) (dvReturn V S))

@@ -33,6 +33,12 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/BindMainLaw.form
 ./form --check scripts/kernel/machine/BindPortalLaw.form
 ./form --check scripts/kernel/machine/BindConsumerLaw.form
+./form --check scripts/kernel/machine/BindCommonGate.form
+./form --check scripts/kernel/machine/BindJobCollected.form
+./form --check scripts/kernel/machine/BindWrittenProof.form
+./form --check scripts/kernel/machine/BindComplete.form
+./form --check scripts/kernel/machine/BindPackage.form
+./form --check scripts/kernel/machine/BindFrameInstalled.form
 ./form --check scripts/kernel/machine/RawProofs.form
 ./form --check scripts/kernel/machine/GateLaws.form
 ./form --check scripts/kernel/machine/KernelRun.form
@@ -825,8 +831,17 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-249 `law` proofs, including properties of **those same definitions**.
+254 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
+
+The key result is conditional **soundness of acceptance**. For a paid
+source in a successful execution satisfying the contracts below, each
+written body has the declared type in empty context under the stated
+calculus and final conversion rule. The proof fixes the row, its trial
+and the intermediate sort and type. It does not assume a successful
+compiler report is a derivation. This is neither a termination result
+nor an unconditional verification of the host that runs the checker.
+See the [trust boundary](#trust-boundary-and-regression-checks).
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
 at `Plan_bindMain`, reconnecting its five labels, including the three
@@ -1013,7 +1028,12 @@ success:
       (diClose (dtClose dtProject ddBound) diApplied) fjDevice fjInstalled
       : FJResult djGrammar fjDevice
 
-[bgCompose](../scripts/kernel/machine/BindComplete.form)
+The Gate review checks [byChecks](../scripts/kernel/machine/BindCommonGate.form)
+as the closed application `byBundle fsFixedLaw : BYChecks`. The profile
+checks the [gate constructor](../scripts/kernel/machine/BindPublication.form)
+and the [uniform witness proof](../scripts/kernel/machine/BindCommonProof.form)
+separately. The first application above consumes their result, not a
+new hypothesis of uniformity. [bgCompose](../scripts/kernel/machine/BindComplete.form)
 transfers the receipt result to the saved source in each of the 17 review
 lines and to earlier explicit jobs under the scheduling conditions above.
 The [first application](../scripts/kernel/machine/BindFinal.form) uses
@@ -1164,8 +1184,9 @@ the offsets, header, preserved prefix, intermediate heaps and return.
 the slot bound rather than taking individual comparisons of the cursor,
 its field offsets and the next cursor as inputs. On the taken branch
 [fgScale](../scripts/kernel/machine/BindScratchScale.form) requires the
-current offset and the capacity to be reachable from zero by whole
-24-byte strides. Given the unsigned successor and addition laws,
+**capacity** to be reachable from zero by whole 24-byte strides. The
+proof derives reachability of the **cursor** from its history. Given
+the unsigned successor and addition laws,
 literal order, and one nonwrap margin at the outer limit,
 [fgFit](../scripts/kernel/machine/BindScratchFit.form) uses induction
 on both grid positions to exclude a reachable point strictly inside
@@ -1174,6 +1195,20 @@ then puts the next cursor at or below the limit and proves strict order
 at offsets 0, 8, 16 and 24. Alignment is essential: a byte below the
 limit need not start a complete slot. `test_scratch_capacity` changes
 both induction steps, the bound, the stride and the actual header read.
+
+[fgBegin](../scripts/kernel/machine/BindTrialControl.form) starts with
+an ordinary port. The three writes in the [actual reset](../scripts/kernel/machine/BindScratchZero.form)
+establish the zero cursor, using selector hit and miss laws, no index
+below zero and separation of the work and quota cells from the header.
+The [refined invariant](../scripts/kernel/machine/BindScratchState.form)
+adds a grid position and a bound on every earlier offset without changing
+any load, store or address. [fgProgress](../scripts/kernel/machine/BindScratchProgress.form)
+advances it from the actual header write or keeps it on exhaustion.
+[fgFund](../scripts/kernel/machine/BindScratchFund.form) preserves it
+across a work debit. Calls pass it to their continuations, including
+when the result is zero. No prior trial needs to promise the initial
+cursor. `test_cursor_history` changes the reset, header, stride, saved
+bound and intermediate states under new pins.
 
 The [production trial](../scripts/kernel/machine/BindTrialTarget.form)
 reads the eight addressed bytes and joins them, rather than reading its
@@ -1205,9 +1240,10 @@ changes the digit, lane, wire, startup and continuation proofs.
 [fgPaid](../scripts/kernel/machine/BindScratchPrice.form) now derives
 protection at the work-meter store in both the recursive debit and the
 direct probe. A [placement condition](../scripts/kernel/machine/BindScratchMeter.form)
-requires a writable meter outside the cursor, scratch region and saved
-fields, and the current cursor must be within capacity. With the selector
-miss law this proves the cursor is unchanged, so saved and temporary
+requires a writable meter outside the header, scratch region and saved
+fields. The bound on earlier offsets comes from the invariant above,
+not a further meter premise. The selector miss law keeps the header
+unchanged, so saved and temporary
 fields remain readable. The guard mentions neither the stored value nor
 the post-state. `test_meter_scope` changes the range, cursor, paid address,
 value and corresponding rule applications under fresh pins.
@@ -1310,6 +1346,20 @@ at the [selected row](../scripts/kernel/machine/BindFinalChosen.form) and in
 [each composed proof](../scripts/kernel/machine/BindJoinRule.form).
 `test_body_typing` changes the body, sort, conversion, declaration rule
 and trial operands and requires the corresponding type error.
+
+There is a quantifier distinction: `fvChecked` by itself gives a pair
+of witnesses **for each** interpretation. It need not choose the same
+pair each time. [fsModel](../scripts/kernel/machine/BindCommonProof.form)
+proves that the pointwise [intersection](../scripts/kernel/machine/BindCommonCore.form)
+of all closed families of the 17 judgments satisfies all 57 rules.
+[fsUniform](../scripts/kernel/machine/BindCommonUniform.form) applies the
+inversion once in this family. It yields **one** sort `s` and inferred
+type `u` for the fixed trial, annotation and body. For every closed
+interpretation, the annotation has sort `s`, the body has type `u` and
+`u` converts to the annotation. The declaration rule and the theorem's
+level restriction use the same `s`. This is an existence result, not
+uniqueness of inferred types. `test_common_judgments` challenges every
+rule group, the witness order and the application to the paid row.
 
 [fwAll](../scripts/kernel/machine/BindWrittenProof.form) supplies a
 [receipt for every bounded source index](../scripts/kernel/machine/BindWrittenSource.form),
@@ -1928,6 +1978,9 @@ library change during checking. `test_cross_frame_definition` gives only
 `test_false_success` changes the source and its matching, well-scoped
 frame to assert `Type : Type` while returning a real success log. It must
 fail at the proof job, before the later file stability check.
+`test_gate_operand` gives `byChecks` a definitionally equal but structurally
+different type. The term still checks. The closed application must reject
+that type before publication, not merely notice a file change later.
 The tests also compare the six pages with an independent traversal of the
 original definitions. These are tests of the gate, not additional proof
 premises or generators used in production.

@@ -409,7 +409,7 @@ class LinkedBytes(unittest.TestCase):
         # Recompute the dependency pin. The actual byte and word operations
         # must still implement the reader and the disjoint queue views.
         challenge = self.admitted_binder(self.proof_order('BindReview'), [
-            'ArchLaw_bmReal', 'ArchLaw_byChecks'])
+            'ArchLaw_bmReal', 'ArchLaw_byBundle'])
         challenge('bmPoint', ('BindOctets', 'q (f i) x', 'q (f p) x'))
         challenge('bmWrites', ('BindByteBus', 's (plus a o) (split x)', 's (plus a a) (split x)'))
         challenge('bmQueue', ('BindPlanes', 'q x (s q (BSZero V))', 'q p (s q (BSZero V))'))
@@ -511,10 +511,40 @@ class LinkedBytes(unittest.TestCase):
               'd outer fin cap here'))
         trial('fxNewLaw', ('BindTrialNew', 'amount V lit plus less (src h)',
               'amount V lit plus less h'))
-        trial('fgBound', ('BindScratchScale', 'grid cap -> grid n',
-              'grid n -> grid n'))
-        trial('fxNewLaw', ('BindTrialActions', 'fgScale V lit plus less n',
-              'fgScale V lit plus less h'))
+        trial('fgBound', ('BindScratchScale', 'grid cap -> P',
+              'grid z -> P'))
+        trial('fxNewLaw', ('BindTrialActions', 'less n (lit bvPoolLimit) -> fgScale',
+              'less n h -> fgScale'))
+
+    def test_cursor_history(self):
+        # Begin from the actual reset, not an assumed aligned cursor.
+        # Challenge successful and exhausted allocation separately.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgBegin', 'ArchLaw_fgAccess', 'ArchLaw_fxMore', 'ArchLaw_fxAccount'])
+        trial('fgZero', ('BindScratchZero', 'hit h z (m h)',
+              'hit h q (m h)'))
+        trial('fgZero', ('BindScratchZero', 'miss h (plus work z) dw budget',
+              'miss h (plus work z) dw q'))
+        trial('fgZero', ('BindScratchZero', 'miss h (plus limit z) dl q',
+              'miss h (plus limit z) dl budget'))
+        trial('fgOpenLaw', ('BindScratchOpen', '(image s) x (image t) init proof',
+              '(image s) x (image s) init proof'))
+        trial('fgFund', ('BindScratchFund', 'miss h a diff x',
+              'miss h a diff i'))
+        trial('fgPowerLaw', ('BindScratchPower', 'sel may watch tail pool write',
+              'sel may watch tail tail write'))
+        trial('fgProgress', ('BindScratchProgress', 'step n fits (p I base step)',
+              'step z fits (p I base step)'))
+        trial('fgProgress', ('BindScratchProgress', 'hit h next (w h)',
+              'hit h n (w h)'))
+        trial('fgProgress', ('BindScratchProgress', 'done (goal t) (fun (heap : BCIdent H s t)',
+              'done (goal s) (fun (heap : BCIdent H s t)'))
+        trial('fxNewLaw', ('BindTrialNew', 'src r dst words current',
+              'src r src words current'))
+        trial('dvReserveLaw', ('BindWorkProof', 'ready tail pool tag a b;',
+              'ready pool tail tag a b;'))
+        trial('dvBegin', ('BindWorkProof', 'link s y m first start',
+              'link s y t first start'))
 
     def test_meter_scope(self):
         # A debit may not consume the allocator cursor or invalidate
@@ -531,12 +561,12 @@ class LinkedBytes(unittest.TestCase):
               'tail pool h p i i meter'))
         trial('dvStoreLaw', ('BindWorkStores', 'tail pool m p i x rate',
               'tail pool m i p x rate'))
-        trial('fxNextLaw', ('BindTrialNext', 'stores lit less tail pool work z',
-              'stores lit less pool tail work z'))
-        trial('fxRankLaw', ('BindTrialRank', 'ready tail pool work q',
-              'ready tail tail work q'))
-        trial('dvDoProbe', ('BindWorkEquality', 'edit back lit less tail pool work',
-              'edit back lit less tail work work'))
+        trial('fxNextLaw', ('BindTrialNext', 'lit less tail pool stores work z',
+              'lit less pool tail stores work z'))
+        trial('fxRankLaw', ('BindTrialRank', 'tail pool work q ready',
+              'tail tail work q ready'))
+        trial('dvDoProbe', ('BindWorkEquality', 'edit back lit less tail pool (fgSpend',
+              'edit back lit less tail work (fgSpend'))
 
     def test_scratch_window(self):
         # Old-prefix safety and the three exit reads are derived facts.
@@ -582,8 +612,8 @@ class LinkedBytes(unittest.TestCase):
               'stores s (plus p i) i good legal'))
         trial('fxResetLaw', ('BindTrialReset', 'step limit z q a b',
               'step limit z n a b'))
-        trial('fxNextLaw', ('BindTrialNext', 'stores lit less tail pool work z (sat n one)',
-              'stores lit less tail pool work z (sat d one)'))
+        trial('fxNextLaw', ('BindTrialNext', 'tail pool stores work z (sat n one)',
+              'tail pool stores work z (sat d one)'))
         trial('fxRankLaw', ('BindTrialRank', 'jump (Rword a d) s x t',
               'jump (Rword d a) s x t'))
         trial('fxAllocLaw', ('BindTrialSlot', 'q (lit bvSixteen) b lt rt',
@@ -986,11 +1016,11 @@ class LinkedBytes(unittest.TestCase):
         challenge('bhFilled', ('BindVaultFilled', 'target outcome mt)', 'rule outcome mt)'))
         challenge('bhEndpoint', ('BindVaultStorage', 'agree q held', 'agree p held'))
         challenge('bhStoredRule', ('BindVaultStorage', 'empty off field', 'empty book field'))
-        challenge('bhWriterRule', ('BindVaultStorage', 'less keep book end',
-                                   'less keep gate end'))
+        challenge('bhWriterRule', ('BindVaultStorage', 'check book ticket',
+                                   'check gate ticket'))
         challenge('bhStepRule', ('BindVaultInduction', 'current name ref found nr',
                                  'current root ref found nr'))
-        challenge('bhClosedRule', ('BindVaultUse', 'less keep book run', 'less keep gate run'))
+        challenge('bhClosedRule', ('BindVaultUse', 'check book ticket', 'check gate ticket'))
         challenge('bhFilled', ('BindVaultFilled', 'second b mb)', 'first a ma)'))
         challenge('bhSaveLaw', ('BindFinalFlow', 'write64 v_slot1 (lit bvZero) v_ref4',
                                 'write64 v_slot1 (lit bvZero) v_d5'))
@@ -1074,7 +1104,7 @@ class LinkedBytes(unittest.TestCase):
         # The queue suffix must end at the entry of this review. The
         # receipt is for the source at submission, not the later state.
         challenge = self.admitted_binder(self.proof_order('BindReview'), [
-            'boCut', 'boEntry', 'ArchLaw_boQueued', 'ArchLaw_byChecks'])
+            'boCut', 'boEntry', 'ArchLaw_boQueued', 'ArchLaw_byBundle'])
         challenge('boCut', ('BindScheduleFold', 'atSubmit u v a b c x', 'atSubmit u v a b b x'))
         challenge('boEntry', ('BindSchedulePrior', 'pay (byAt V S lit rd s) a',
                               'pay (byAt V S lit rd u) a'))
@@ -1432,6 +1462,68 @@ class LinkedBytes(unittest.TestCase):
         trial('fuBill', ('BindUniversePayment', 'nonempty (row i) (all i)',
               'nonempty (row n) (all n)'))
 
+    def test_common_judgments(self):
+        # Close each group of calculus rules under the same intersection.
+        # Fix the two witness values before choosing a target interpretation.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), [
+            'ArchLaw_fsModel', 'ArchLaw_fsFixedLaw'])
+        trial('fsLiftShift', ('BindCommonShift', 'e t c n s u p q r x y',
+              'e t c c s u p q r x y'))
+        trial('fsLiftSubstitute', ('BindCommonSubstitute', 't c n s x y u p (a w h)',
+              't c n s y x u p (a w h)'))
+        trial('fsLiftExpose', ('BindCommonExpose', 't k u v (s w h)',
+              't k v v (s w h)'))
+        trial('fsLiftSyntaxRules', ('BindCommonSyntaxRules', 'g x y eq (ev w h)',
+              'g x x eq (ev w h)'))
+        trial('fsLiftEffect', ('BindCommonEffect', 'f x v p q)',
+              'f f v p q)'))
+        trial('fsLiftEvaluate', ('BindCommonEvaluate', 'a t e f x v p',
+              'a t e x f v p'))
+        trial('fsLiftReduce', ('BindCommonReduce', 't p u ha (hb w h)',
+              't t u ha (hb w h)'))
+        trial('fsLiftCompare', ('BindCommonCompare', 'ra x y l a b',
+              'ra x y l b a'))
+        trial('fsLiftConvert', ('BindCommonConvert', 'rf x y a b (i w h)',
+              'rf x y b a (i w h)'))
+        trial('fsLiftFormation', ('BindCommonFormation', 't c u v (a w h)',
+              't c v v (a w h)'))
+        trial('fsLiftTyping', ('BindCommonTyping', 't c f x y p d v q0',
+              't c x f y p d v q0'))
+        trial('fsShow', ('BindCommonView', 'fromMaximumLeft fromMaximumRight',
+              'fromMaximumRight fromMaximumLeft'))
+        trial('fsJoin', ('BindCommonJoin', 'joinTyping V lit m plus sat less',
+              'joinTyping V lit m sat plus less'))
+        trial('fsCopy', ('BindCommonCopy', 'done (form w valid) (infer w valid)',
+              'done (infer w valid) (form w valid)'))
+        trial('fsCopy', ('BindCommonDetail', 'typed body z u -> conv u ty',
+              'typed body z u -> conv ty u'))
+        trial('fsUniform', ('BindCommonUniform', 'give s u (copy',
+              'give u s (copy'))
+        trial('fsUniform', ('BindCommonUniform', 'copy V lit m plus sat less ty body',
+              'copy V lit m plus sat less body ty'))
+        trial('fsFixedLaw', ('BindCommonProof', 'fsUniform fsModel fsCopy',
+              'fsUniform fsModel fsModel'))
+        # The first closed operand of bgCompose supplies the uniform proof.
+        trial = self.admitted_binder(self.proof_order('BindReview'), ['ArchLaw_byBundle'])
+        trial('byBundle', ('BindPublication', 'dpJourney uniform',
+              'dpJourney (fun (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) => '
+              'uniform V lit m sat plus)'))
+        self.check_mutations([
+            ('BindCommonGate', 'BindCommonGate', 'byBundle fsFixedLaw',
+             'byBundle fsModel', 'byChecks'),
+        ])
+        # Consume that very proof in the paid job, on the written operands.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fwAll', 'ArchLaw_bgCompose'])
+        trial('fwRows', ('BindWrittenRows', 'uniform V lit m plus sat less k ty body',
+              'uniform V lit m plus sat less k body ty'))
+        trial('fwRows', ('BindWrittenSource', 'fsFixed V lit m plus sat less k ty body',
+              'fsFixed V lit m plus sat less k ty ty'))
+        trial('bgDeliver', ('BindCertificate', 'fwAll uniform V S lit (image u) plus sat mul band',
+              'fwAll uniform V S lit (image u) sat plus mul band'))
+        trial('bgCompose', ('BindComplete', 'bgGeneral grants journal policy uniform',
+              'bgGeneral grants journal uniform policy'))
+
     def test_written_typing(self):
         # Keep one slot, its written body, and the actual checking trial.
         # Other trials have to retain this same reference and payload.
@@ -1449,8 +1541,8 @@ class LinkedBytes(unittest.TestCase):
               'subjects n bound'))
         trial('fwRows', ('BindWrittenRows', 'load d k ty body (view',
               'load r k ty body (view'))
-        trial('fwRows', ('BindWrittenRows', 'less k ty body checked',
-              'less k body ty checked'))
+        trial('fwRows', ('BindWrittenRows', 'realize V lit m plus sat less k ty body checked',
+              'realize V lit m plus sat less k body ty checked'))
         trial('fwRows', ('BindWrittenSource', '(load d (lit bvEight)) (load d (lit bvSixteen))',
               '(load d (lit bvEight)) (load d (lit bvEight))'))
         trial('fwRealize', ('BindWritten', 'typed body z ty ->',
@@ -1816,7 +1908,7 @@ class LinkedBytes(unittest.TestCase):
         main('ArchFlow_bindMain_direct', bad)
         main('bcPublish', bad, wrong)
         review = self.admitted_binder(self.proof_order('BindReview'), [
-            'ArchLaw_dpCommand', 'ArchLaw_dpJourney', 'ArchLaw_byChecks'])
+            'ArchLaw_dpCommand', 'ArchLaw_dpJourney', 'ArchLaw_byBundle'])
         review('dpFold', ('BindBeforeFold', 'last work sectors q y s', 'last work priced q y s'))
         review('dpCover', ('BindBeforeEarn', 'batch v suffix P', 'batch u suffix P'))
         review('dpPrepare', ('BindBeforePrepared', 'batch initial route P', 'batch s route P'))
@@ -1829,7 +1921,7 @@ class LinkedBytes(unittest.TestCase):
 
     def test_review_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindReview'), [
-            'ArchLaw_brReview', 'ArchLaw_byReviewed', 'ArchLaw_byPublication', 'ArchLaw_byChecks'])
+            'ArchLaw_brReview', 'ArchLaw_byReviewed', 'ArchLaw_byPublication', 'ArchLaw_byBundle'])
         challenge('brReview',
                   ('BindReview', 'if ok == 0 goto bad\nok = call bindDrain',
                    'if line == 0 goto bad\nok = call bindDrain'),
@@ -1893,6 +1985,13 @@ class LinkedBytes(unittest.TestCase):
                 self.assertIn('import BindPackage', text)
                 self.assertEqual(names.split()[-2:], ['bgCompose', 'boCompose'])
                 self.assertEqual(types.split(' -> ')[-2:], ['BGComposition', 'BOClause'])
+            if key == 'Gate':
+                self.assertIn('import BindCommonGate', text)
+                self.assertEqual(names.split()[-1], 'byChecks')
+                self.assertEqual(types.split(' -> ')[-1], 'BYChecks')
+                gate = (CHECK.parent / 'BindCommonGate.form').read_text()
+                self.assertIn('theorem byChecks : BYChecks := byBundle fsFixedLaw',
+                              gate.splitlines())
             if key == 'Journal':
                 self.assertIn('import BindJobCollected', text)
                 self.assertEqual(names.split()[-1], 'bvCollected')
@@ -1936,6 +2035,7 @@ class LinkedBytes(unittest.TestCase):
         self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
                                       ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
                                       ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected'),
+                                      ('byChecks', 'BYChecks'),
                                       ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical'),
                                       ('fmPhysicalJob', 'FMPhysical'),
                                       ('fnPhysicalJob', 'FNPhysical'), ('fjInstalled', 'FJDevice')])
@@ -3140,6 +3240,16 @@ os.execv(form, args)
         self.check(KERNEL, kernel=True, compiler=proxy,
                    error=PROOF + ' joint checker application bgCompose')
         self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_gate_operand(self):
+        # Keep the gate and its application independently well typed.
+        # The actual first operand, not just the result, must be exact.
+        proxy = self.interpose(root='RecheckGate.form', file='BindCommonGate.form', control=True,
+                               edits=[('byChecks : BYChecks :=',
+                                       'byChecks : ((fun (T : Prop) => T) BYChecks) :=')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked byChecks by term', (self.work / 'control').read_text().splitlines())
 
     def test_joint_conclusion(self):
         # A transparent alias preserves type checking. It does not preserve
