@@ -1241,6 +1241,34 @@ class LinkedBytes(unittest.TestCase):
         trial('flFrame', ('BindNoticeSource', 'frames log size data bytes table n',
                           'frames log bytes data size table n'))
 
+    def test_packet_limits(self):
+        # Bad bounds fit the same source language and same plan types.
+        # Re-pin BOTH representations, including the widened last slot.
+        tape = self.admitted_binder(self.proof_order('BindTape'), [
+            'ArchFlow_bkTape_push', 'ArchLaw_brEnvelope', 'ArchLaw_ftInstalled'])
+        push = ('BindTape', 'high = low + 4194296', 'high = low + 4194304')
+        tape('ArchFlow_bkTape_push', push)
+        tape('brEnvelope', push,
+             ('BindTapeFlow', 'v_high73 := plus at_bktTerms (lit 0x3ffff8)',
+              'v_high73 := plus at_bktTerms (lit 0x400000)'))
+        tape('brEnvelope',
+             ('BindTape', 'high = low + 4194288', 'high = low + 4194296'),
+             ('BindTapeFlow', 'v_high66 := plus at_bktTerms (lit 0x3ffff0)',
+              'v_high66 := plus at_bktTerms (lit 0x3ffff8)'))
+        tape('brEnvelope',
+             ('BindTape', 'high = low + 65528\nif frames > high goto bad\nstore64 frames floor',
+              'high = low + 65536\nif frames > high goto bad\nstore64 frames floor'),
+             ('BindTapeFlow', 'v_high42 := plus at_bktFloors (lit 0xfff8)',
+              'v_high42 := plus at_bktFloors (lit 0x10000)'))
+        tape('ftPathLaw', ('BindPacketWalk', 'write i u slot x', 'write i u top x'))
+
+        stack = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_feLanes', 'ArchLaw_feWrites', 'ArchLaw_feTrail', 'ArchLaw_foCollectLaw'])
+        stack('feWindowLaw', ('BindStackOrder', 'tr q w reg p pq k kw', 'tr q w reg q pq k kw'))
+        stack('feTrail', ('BindStackAll', 'safe p guard', 'safe x guard'))
+        stack('foCollect', ('BindRangeCollect',
+              'table terms frames prim numbers layout', 'table frames terms prim numbers layout'))
+
     def test_packet_table(self):
         # A genuine code change must still be rejected after changing
         # its plan too. Neither rejection may rely on a stale digest.

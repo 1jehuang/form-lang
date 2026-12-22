@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-199 `law` proofs, including properties of **those same definitions**.
+202 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1263,6 +1263,17 @@ disjoint table columns and preservation by helpers and scratch writes,
 every counted row still has its two name fields and its reference was
 stored by a commit **in this run**. Disjointness is required on the
 recorded footprint, not inferred just from reaching the end of the file.
+The actual [tape routine](../scripts/kernel/machine/BindTape.form) checks
+both ends of a floor access and the last legal start for a term push or
+two-word pair load. [The store proof](../scripts/kernel/machine/BindStackAll.form)
+retains the two array bases through the entire walk. On the physical
+path, [feWrites](../scripts/kernel/machine/BindStackBoard.form) now needs
+one interval disjoint from the table and room at its last word per
+stack. It proves that all eight lanes of **every recorded store** are
+inside the corresponding interval, even when the previous floor came
+from memory. `test_packet_limits` widens each bound in both the routine
+and its plan and also changes individual guards and witnesses.
+
 [ftLinked](../scripts/kernel/machine/BindPacketLink.form) specializes the
 paid certificate to this decoder. The image used by scope, parsing and
 checking is the load operation at that decoder's exit, not an independent
@@ -1349,7 +1360,7 @@ compares the eight byte lanes of each field even within a single row.
 count bound from the counted log in this same job. The stronger
 [projection](../scripts/kernel/machine/BindRangeResult.form) still needs
 literal and shift/remainder bounds, allocated regions and the placement
-of report bytes and decoder scratch words outside the table. It does
+of report bytes and the two stack arrays outside the table. It does
 not assert that arbitrary heap layouts meet those conditions.
 `test_frame_layout` changes indices, addresses and intermediate images
 independently after updating the corresponding hashes.
