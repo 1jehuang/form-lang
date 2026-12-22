@@ -1269,6 +1269,41 @@ class LinkedBytes(unittest.TestCase):
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
 
+    def test_universe_model(self):
+        # This proof consumes the actual admission judgment and publication
+        # receipt. Even a re-pinned calculus allowing a self-typed sort must
+        # fail model construction, independently of executable test inputs.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), [
+            'ArchLaw_fuModel', 'ArchLaw_fuTyped', 'ArchLaw_fuEntry', 'ArchLaw_fuPayment'])
+        trial('fuAtomicSortNode', ('BindCalculus', '(plus (m t (lit bvEight)) (lit bvOne)) k0 v',
+              '(m t (lit bvEight)) k0 v'))
+        trial('fuFormationRules', ('BindUniverseModel', '(plus (fuLevel V lit m x) (lit bvOne))',
+              '(fuLevel V lit m x)'))
+        trial('fuAtomicSortNode', ('BindUniverseAtomic', 'give head level',
+              'give head tail'))
+        trial('fuCompareRules', ('BindUniverseCompare', 'V lit m x y u v)',
+              'V lit m x y u u)'))
+        trial('fuClose', ('BindUniverseAlgebra', 'h44 h45 h46',
+              'h44 h46 h45'))
+        trial('fuLevelsLaw', ('BindUniverseLevels', '(ok result head)',
+              '(ok head result)'))
+        trial('fuLevelsLaw', ('BindUniverseLevels', '(prop thm d78)',
+              '(prop thm d10)'))
+        trial('fuAdvanceLaw', ('BindUniverseAdvance', '(step i z)',
+              '(step z z)'))
+        trial('fuStrictLaw', ('BindUniverseStrict', '(different (level body))',
+              '(different (level ty))'))
+        trial('fuRebase', ('BindUniverseRebase', 'row x ty body',
+              'row x ty ty'))
+        trial('fuAdmit', ('BindUniverseEntry', 'get witness digits b',
+              'get ty digits b'))
+        trial('fuBill', ('BindUniverseReceipt', 'row (sat n (lit bvOne))',
+              'row n'))
+        trial('fuBill', ('BindUniversePayment', 'takeAll info all',
+              'takeAll info (fun (k : V) (hk : less k n) => all n hk)'))
+        trial('fuBill', ('BindUniversePayment', 'nonempty (row i) (all i)',
+              'nonempty (row n) (all n)'))
+
     def test_body_typing(self):
         # The checked body inhabits a type convertible to the submitted
         # annotation. All judgments use one closed interpretation in the

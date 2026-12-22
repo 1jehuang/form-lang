@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-239 `law` proofs, including properties of **those same definitions**.
+243 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1271,6 +1271,31 @@ at the [selected row](../scripts/kernel/machine/BindFinalChosen.form) and in
 [each composed proof](../scripts/kernel/machine/BindJoinRule.form).
 `test_body_typing` changes the body, sort, conversion, declaration rule
 and trial operands and requires the corresponding type error.
+
+[The universe interpretation](../scripts/kernel/machine/BindUniverseProof.form)
+checks a consequence of those rules independently of the checker’s search.
+[fuModel](../scripts/kernel/machine/BindUniverseAlgebra.form) supplies one
+simultaneous model of **all 57** rules. A sort cannot take a reduction
+step, forcing or evaluating a sort preserves it, and conversion between
+two sorts preserves their levels. Typing or forming a sort gives a sort at
+the successor level. [fuTyped](../scripts/kernel/machine/BindUniverseLevels.form)
+uses this model on the witnesses from the submitted declaration itself.
+It does not presume that adding one never wraps.
+
+[fuEntry](../scripts/kernel/machine/BindUniverseEntry.form) uses the scoped
+term bound (levels below 32) and unsigned successor equations. It pulls
+the consequences through the preserving trial to **the original row**.
+If the written annotation is a sort, the declaration cannot have theorem
+tag 8. If the body is also a sort, the written level must be exactly one
+above the body’s level and cannot equal it. This rules out `Type : Type`
+even for distinct nodes with the same level. [fuPayment](../scripts/kernel/machine/BindUniversePayment.form)
+strengthens `BGCertified` inside the same payment, preserving its old
+evidence and giving these conclusions for every row and for `n - 1`.
+The instance requires `BNPrimitive`, its unsigned order, and the literal
+distinctions and comparison in `fuDigits`. The model is deliberately
+unconstrained on many non-sort terms. This is not a consistency theorem.
+`test_universe_model` changes the sort rule itself, its interpretation,
+conversion, the trial fields and the paid index with fresh pins.
 
 [vrSim](../scripts/kernel/machine/BindSimulation.form) relates stateful
 execution of the checking plans to that derivation. It carries reads,
