@@ -1699,6 +1699,8 @@ class LinkedBytes(unittest.TestCase):
             'ArchLaw_fwAll', 'ArchLaw_bgCompose'])
         trial('fwRealize', ('BindWrittenMeaning', 'convert body u ty witness',
               'convert ty u ty witness'))
+        trial('fwRealize', ('BindWrittenMeaning', 'convert body u ty witness eq',
+              'convert body u body witness eq'))
         trial('fwIndex', ('BindWrittenName', 'bvSym V val body eb',
               'bvSym V val ty eb'))
         trial('fwOther', ('BindWrittenShared', 'keep r h refLive',
@@ -1719,6 +1721,12 @@ class LinkedBytes(unittest.TestCase):
               'cur table v rows subject'))
         trial('bgDeliver', ('BindInvoice', 'cell credit cur table n ->',
               'cell credit cur table v ->'))
+        # Even with the right number of rows, the token cursor and the
+        # declaration table cannot be replaced by the source or tape base.
+        trial('bgDeliver', ('BindCertificate', 'cell credit cur table n rows subject library',
+              'cell credit src table n rows subject library'))
+        trial('bgDeliver', ('BindInvoice', 'cell credit cur table n ->',
+              'cell credit cur data n ->'))
 
     def test_body_typing(self):
         # The checked body inhabits a type convertible to the submitted
