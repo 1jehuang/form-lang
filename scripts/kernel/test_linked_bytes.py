@@ -488,6 +488,34 @@ class LinkedBytes(unittest.TestCase):
         trial('fyBoot', ('BindTrialSupply', 'fyCold fyBoard fxBoardLaw',
               'fyCold fyBoard fyBoard'))
 
+    def test_scratch_capacity(self):
+        # The stride, outer capacity, and starting cursor must be for
+        # the very same allocation. The failure arm needs no next slot.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgCapacity', 'ArchLaw_fxMore', 'ArchLaw_fxAccount'])
+        trial('fgWeak', ('BindScratchWeak', 'climb a b ab below',
+              'climb a a ab below'))
+        trial('fgBack', ('BindScratchBack', 'climb b a ba below',
+              'climb a a ba below'))
+        trial('fgFit', ('BindScratchFit', 'lower v u hv h',
+              'lower v v hv h'))
+        trial('fgClimbLaw', ('BindScratchClimb', 'atY x xy w step',
+              'atY x xy x step'))
+        trial('fgInner', ('BindScratchInner', 'oe h eh hw',
+              'oe e eh hw'))
+        trial('fgWhole', ('BindScratchWhole', 'cap limit n at below',
+              'cap limit w at below'))
+        trial('fgWhole', ('BindScratchWhole', 'w (inc w) small larger',
+              'w (inc w) larger larger'))
+        trial('fgBound', ('BindScratchBound', 'd outer fin n here',
+              'd outer fin cap here'))
+        trial('fxNewLaw', ('BindTrialNew', 'amount V lit plus less (src h)',
+              'amount V lit plus less h'))
+        trial('fgBound', ('BindScratchScale', 'grid cap -> grid n',
+              'grid n -> grid n'))
+        trial('fxNewLaw', ('BindTrialActions', 'fgScale V lit plus less n',
+              'fgScale V lit plus less h'))
+
     def test_meter_scope(self):
         # A debit may not consume the allocator cursor or invalidate
         # a saved field. Use both the ordinary and the probe store.
@@ -1403,6 +1431,34 @@ class LinkedBytes(unittest.TestCase):
               'takeAll info (fun (k : V) (hk : less k n) => all n hk)'))
         trial('fuBill', ('BindUniversePayment', 'nonempty (row i) (all i)',
               'nonempty (row n) (all n)'))
+
+    def test_written_typing(self):
+        # Keep one slot, its written body, and the actual checking trial.
+        # Other trials have to retain this same reference and payload.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fwAll', 'ArchLaw_bgCompose'])
+        trial('fwRealize', ('BindWrittenMeaning', 'convert body u ty witness',
+              'convert ty u ty witness'))
+        trial('fwIndex', ('BindWrittenName', 'bvSym V val body eb',
+              'bvSym V val ty eb'))
+        trial('fwOther', ('BindWrittenShared', 'keep r h refLive',
+              'keep r e refLive'))
+        trial('fwOther', ('BindWrittenShared', 'keep d h declLive',
+              'keep d e declLive'))
+        trial('fwRows', ('BindWrittenRows', 'subjects i bound',
+              'subjects n bound'))
+        trial('fwRows', ('BindWrittenRows', 'load d k ty body (view',
+              'load r k ty body (view'))
+        trial('fwRows', ('BindWrittenRows', 'less k ty body checked',
+              'less k body ty checked'))
+        trial('fwRows', ('BindWrittenSource', '(load d (lit bvEight)) (load d (lit bvSixteen))',
+              '(load d (lit bvEight)) (load d (lit bvEight))'))
+        trial('fwRealize', ('BindWritten', 'typed body z ty ->',
+              'typed body z body ->'))
+        trial('bgDeliver', ('BindCertificate', 'cur table n rows subject',
+              'cur table v rows subject'))
+        trial('bgDeliver', ('BindInvoice', 'cell credit cur table n ->',
+              'cell credit cur table v ->'))
 
     def test_body_typing(self):
         # The checked body inhabits a type convertible to the submitted

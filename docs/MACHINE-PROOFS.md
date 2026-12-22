@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-247 `law` proofs, including properties of **those same definitions**.
+249 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1151,8 +1151,7 @@ The allocator no longer takes four write permissions, six pairwise
 inequalities and three promised live reads at its exit. A
 [window](../scripts/kernel/machine/BindScratchBase.form) separates saved
 addresses from the header and pool. It also protects every offset below
-the **current** cursor. Given that window and numeric room on the taken
-branch, [fgGrants](../scripts/kernel/machine/BindScratchGrants.form)
+the **current** cursor. With that window and the derived slot bound, [fgGrants](../scripts/kernel/machine/BindScratchGrants.form)
 proves permission for offsets 0, 8 and 16 in order, then for the header
 update. The three stores leave the header unchanged; moving the header
 retains the old prefix. [fgEnd](../scripts/kernel/machine/BindScratchExit.form)
@@ -1160,6 +1159,21 @@ uses the actual header write and the returned pointer to prove the new
 fields are live on nonzero return. The exhausted branch requires neither
 room nor separation of hypothetical fields. `test_scratch_window` mutates
 the offsets, header, preserved prefix, intermediate heaps and return.
+
+[fgCapacity](../scripts/kernel/machine/BindScratchProof.form) proves
+the slot bound rather than taking individual comparisons of the cursor,
+its field offsets and the next cursor as inputs. On the taken branch
+[fgScale](../scripts/kernel/machine/BindScratchScale.form) requires the
+current offset and the capacity to be reachable from zero by whole
+24-byte strides. Given the unsigned successor and addition laws,
+literal order, and one nonwrap margin at the outer limit,
+[fgFit](../scripts/kernel/machine/BindScratchFit.form) uses induction
+on both grid positions to exclude a reachable point strictly inside
+a stride. [fgWhole](../scripts/kernel/machine/BindScratchWhole.form)
+then puts the next cursor at or below the limit and proves strict order
+at offsets 0, 8, 16 and 24. Alignment is essential: a byte below the
+limit need not start a complete slot. `test_scratch_capacity` changes
+both induction steps, the bound, the stride and the actual header read.
 
 The [production trial](../scripts/kernel/machine/BindTrialTarget.form)
 reads the eight addressed bytes and joins them, rather than reading its
@@ -1296,6 +1310,26 @@ at the [selected row](../scripts/kernel/machine/BindFinalChosen.form) and in
 [each composed proof](../scripts/kernel/machine/BindJoinRule.form).
 `test_body_typing` changes the body, sort, conversion, declaration rule
 and trial operands and requires the corresponding type error.
+
+[fwAll](../scripts/kernel/machine/BindWrittenProof.form) supplies a
+[receipt for every bounded source index](../scripts/kernel/machine/BindWrittenSource.form),
+not just the last one. [bgDeliver](../scripts/kernel/machine/BindCertificate.form)
+uses the scoped rows and token walks of its own paid job. The receipt
+reads the declaration through the original table reference. The tag,
+annotation and body at offsets 0, 8 and 16 index both the source walk
+and the typing judgment. A different preserving trial, even one checking
+a different declaration, must still read this reference, its target and
+all three fields. This uses liveness of both nodes, not just preservation
+of the other trial's own result.
+
+The receipt includes the inferred type and conversion judgment in the
+checking trial. In every interpretation closed under the calculus and
+final conversion, [fwMeaning](../scripts/kernel/machine/BindWritten.form)
+therefore gives the submitted body the written type in empty context,
+with the original definition or theorem evidence. Conversion closure is
+a condition on this last interpretation, not a new input to the checker.
+`test_written_typing` changes both the proof terms and their conclusions,
+including the slot at which the payment is issued.
 
 [The universe interpretation](../scripts/kernel/machine/BindUniverseProof.form)
 checks a consequence of those rules independently of the checker’s search.
