@@ -1962,7 +1962,7 @@ GATES = [
     ('ValDiv8',
      ['div8v'],
      # butterfly P4b mutant.
-     '(fun (q : Nat) (r : Nat) => add r v8n)', '(fun (q : Nat) (r : Nat) => add r (succ zero))',
+     'k (succ q) zero holds_yes', 'k q zero holds_yes',
      'div8v'),
     ('ValTabD',
      ['TSel'],
@@ -1984,6 +1984,11 @@ GATES = [
      # butterfly P4b mutant.
      '(bpW x z a w2 w) w2))) c0', '(bpW z x a w2 w) w2))) c0',
      'bpC_sound'),
+    ('ValLoopS',
+     ['stTW_sound'],
+     # butterfly tabst mutant: store extend.
+     '  pick WFL (extQ x y w tbv bv jv ddv) (wTab tbv bv jv k1 u)', '  pick WFL (extQ x y w tbv bv jv ddv) (wTab tbv bv jv (n0 k1) u)',
+     'stTW_sound'),
     ('MailWordImage',
      ['wi_encode_length'],
      # butterfly P4b mutant.
@@ -2079,6 +2084,11 @@ GATES = [
      # butterfly P4b mutant.
      '=> pick WFL (neq x qn) ih (pick', '=> pick WFL no ih (pick',
      'qin_sound'),
+    ('ValGe',
+     ['trGB_sound'],
+     # butterfly P4b mutant.
+     'pick GB (vleq (nadd b n) (geOf x g))', 'pick GB (vleq b (geOf x g))',
+     'trGB_sound'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
