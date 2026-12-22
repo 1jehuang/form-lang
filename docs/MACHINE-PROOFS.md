@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-191 `law` proofs, including properties of **those same definitions**.
+193 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1008,6 +1008,9 @@ success:
     diClose (dtClose dtProject ddBound) diApplied : DIComplete
     boCompose (bgCompose byChecks bvCollected) boReport djGrammar
       (diClose (dtClose dtProject ddBound) diApplied) : BOResult djGrammar
+    boCompose (bgCompose byChecks bvCollected) boReport djGrammar
+      (diClose (dtClose dtProject ddBound) diApplied) fjDevice fjInstalled
+      : FJResult djGrammar fjDevice
 
 [bgCompose](../scripts/kernel/machine/BindComplete.form)
 transfers the receipt result to the saved source in each of the 17 review
@@ -1334,6 +1337,28 @@ of these possible write addresses from the three protected fields of
 each row. This does not by itself prove placement, bucket completeness,
 uniqueness or termination. `test_frame_interner` changes the collision
 link, bucket, payload, byte, intermediate state, span, pool or endpoint.
+
+The [sixth application](../scripts/kernel/machine/BindExports.form)
+uses the actual fifth proof as its function, not a flag or a fresh
+lookup. Its two arguments are the [frame implementation](../scripts/kernel/machine/BindFrameDevice.form)
+and [fjInstalled](../scripts/kernel/machine/BindFrameInstalled.form),
+whose type is `FJReady fjDevice`. [fjInstall](../scripts/kernel/machine/BindFrameInstall.form)
+obtains that proof from `fnPhysicalJob`. The two indices of the result
+are the **same references** passed to the fifth and sixth calls as
+the language and format. [The execution proof](../scripts/kernel/machine/BindLastSeal.form)
+follows the five lookups, three constructed nodes and two applications
+in the final routine, through their actual intermediate states.
+
+`FJResult` keeps `BOIssued` for arbitrary operations **and** specializes
+publication to the physical label, tape and trailer routines. The latter
+use the same byte images and node pool. [FJMove](../scripts/kernel/machine/BindFrameFormat.form)
+transfers the paid judgment to the paired names, decoded commits and
+trailer effects at the original receipt, source and job. It does not
+choose a new execution. This removes the three arbitrary operations
+from this instance, not the requirements on memory placement, arithmetic,
+file input or which handler traces occurred. `test_format_specialization`
+supplies a well-typed variant that still meets the fifth result but
+returns an extra implication on the sixth. Publication must reject it.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)

@@ -571,8 +571,12 @@ class LinkedBytes(unittest.TestCase):
              'valid u (btZero V lit sat plus mul less layout)', 'bgOnJob'),
             ('BindGraftEnd', 'BindGraftEnd', 'keep result grammar final t nf',
              'keep proof grammar final t nf', 'dgFinish'),
-            ('BindGraftTrial', 'BindGraftTrial', 'keep publication f grammar target result checked',
-             'keep publication g grammar target result checked', 'djLine'),
+            ('BindGraftTrial', 'BindGraftTrial', 'piece publication f grammar target prior first',
+             'piece publication g grammar target prior first', 'djLine'),
+            ('BindGraftTrial', 'BindGraftTrial', 'piece prior h i goal result checked',
+             'piece prior i i goal result checked', 'djLine'),
+            ('BindFrameInstall', 'BindFrameInstall', 'zero codec addLaw splitLaw selectLaw',
+             'zero codec addLaw splitLaw splitLaw', 'fjInstall'),
         ])
 
     def test_joint_language(self):
@@ -595,6 +599,14 @@ class LinkedBytes(unittest.TestCase):
                                 'v_spec1 in_publication v_goal6'))
         join('djRoute', ('BindExports', 'bkNode 6 claim spec', 'bkNode 6 claim claim'),
              ('BindGraftFlow', 'v_claim4 v_spec1', 'v_claim4 v_claim4'))
+
+        wrong = ('BindExports', 'bgApply proof port device target',
+                 'bgApply proof port port target')
+        join('ArchFlow_djSeal', wrong)
+        join('djRoute', wrong, ('BindGraftFlow', 'v_port11 v_device14 v_target21',
+                                'v_port11 v_port11 v_target21'))
+        join('djRoute', ('BindExports', 'bkNode 6 partial port', 'bkNode 6 partial spec'),
+             ('BindGraftFlow', 'v_partial19 v_port11', 'v_partial19 v_spec1'))
 
     def test_expansion(self):
         # A source expansion is one stateful call, not an independent
@@ -1084,7 +1096,7 @@ class LinkedBytes(unittest.TestCase):
         frames('deFinishLaw', ('BindLastFinish', 'ha f a b g', 'ha a a b g'))
         main = self.admitted_binder(self.proof_order('BindMain'), ['ArchLaw_boPosition'])
         exports = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_deReplay'])
-        exports('deReplay', ('BindLastProof', 'spec claim x y path end', 'spec claim y x path end'))
+        exports('deReplay', ('BindLastProof', 'conclusion x y path end', 'conclusion y x path end'))
         exports('deReplay', ('BindLastProof', 'gen engine schema outcome x g path',
                                       'gen engine schema outcome g x path'))
         exports('deReplay', ('BindLastProof', 'shape pair more seal fail error line load',
@@ -1301,8 +1313,13 @@ class LinkedBytes(unittest.TestCase):
             if key == 'Labels':
                 self.assertIn('import BindReportComplete', text)
                 self.assertIn('import BindByteComplete', text)
-                self.assertEqual(names.split()[-3:], ['frPhysicalJob', 'fmPhysicalJob', 'fnPhysicalJob'])
-                self.assertEqual(types.split(' -> ')[-3:], ['FRPhysical', 'FMPhysical', 'FNPhysical'])
+                self.assertEqual(names.split()[-4:],
+                                 ['frPhysicalJob', 'fmPhysicalJob', 'fnPhysicalJob', 'fjInstalled'])
+                self.assertEqual(types.split(' -> ')[-4:],
+                                 ['FRPhysical', 'FMPhysical', 'FNPhysical', 'FJDevice'])
+                self.assertIn('import BindFrameInstalled', text)
+                device = (CHECK.parent / 'BindFrameInstalled.form').read_text()
+                self.assertIn('theorem fjInstalled : FJDevice := fjInstall fnPhysicalJob', device.splitlines())
                 physical = (CHECK.parent / 'BindByteComplete.form').read_text()
                 self.assertIn('theorem fmPhysicalJob : FMPhysical := fmPhysical frPhysicalJob',
                               physical.splitlines())
@@ -1363,7 +1380,7 @@ class LinkedBytes(unittest.TestCase):
                                       ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected'),
                                       ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical'),
                                       ('fmPhysicalJob', 'FMPhysical'),
-                                      ('fnPhysicalJob', 'FNPhysical')])
+                                      ('fnPhysicalJob', 'FNPhysical'), ('fjInstalled', 'FJDevice')])
 
     def test_all_loads(self):
         self.check_mutations([
@@ -2498,9 +2515,21 @@ os.execv(form, args)
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
 
+    def test_format_specialization(self):
+        # This variant checks on its own and through the first five calls.
+        # The sixth produces an implication, not FJResult djGrammar fjDevice.
+        proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
+                               edits=[('FJReady format -> FJResult guide format',
+                                       'FJReady format -> Prop -> FJResult guide format'),
+                                      ('(transport : FJReady format)',
+                                       '(transport : FJReady format) (other : Prop)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
+
     def test_publication_specialization(self):
         # The first four checks still succeed. Even the arguments of
-        # the last application have the right types. Its new result,
+        # the fifth application have the right types. Its new result,
         # however, is an implication rather than BOResult djGrammar.
         proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
                                edits=[('DJReady guide -> BOResult guide',
