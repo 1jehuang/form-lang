@@ -3,8 +3,7 @@ import ValLe
 # Bound facts for the store-range side conditions. The validator writes
 # "if y < x" as t = x - y; bz t (truncated subtraction). On the fall edge
 # t is nonzero, so a Sub fact d = x - y yields y < x for the current values.
-def LtV : MSt -> Count -> Count -> Prop := fun (s : MSt) (Y : Count) (X : Count) =>
-  forall (b : Count) (c : Count), ResultW (regs s X) b -> ResultW (regs s Y) c -> LtN c b
+# LtV (y < x) is the window-fact kind wLt from ValWF.
 def PosQ : Count -> Count -> Prop := fun (b : Count) (n : Count) =>
   Both (IsCount n) ((EqN n zeroN -> VoidP) -> LtN b (addN b n))
 theorem pos_lt : forall (b : Count) (n : Count), IsCount b -> IsCount n -> PosQ b n
@@ -53,3 +52,28 @@ theorem st_above : forall (s : MSt) (ra : Count) (rs : Count) (H : Count) (k : C
           (both_right (regs s ra A) (forall (z : Count), regs s ra z -> EqN A z) hA k p (fun (z : Count) => LtN k z)
             (nat_le_trans (succN k) H A lt le))))
       m
+# A fall-through bz on r turns every Sub r x y into Lt y x.
+def wnzg : N -> WFL -> WFL -> WFL := fun (r : N) (base : WFL) => wfRec (fun (w : WFL) => WFL) base
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WFL) => ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => pick WFL (neq r d) (wLt y x ih) ih)
+  (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (x : N) (y : N) (t : WFL) (ih : WFL) => ih)
+  (fun (y : N) (x : N) (t : WFL) (ih : WFL) => ih)
+theorem nzg_sound : forall (r : N) (base : WFL) (s : MSt), AllNat s -> NZReg (cntN r) s -> WSat base s -> forall (t : WFL), WSat t s -> WSat (wnzg r base t) s
+  by term fun (r : N) (base : WFL) (s : MSt) (an : AllNat s) (nz : NZReg (cntN r) s) (hb : WSat base s) =>
+    wfInd (fun (t : WFL) => WSat t s -> WSat (wnzg r base t) s) (fun (h : Truth) => hb)
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r base t) s) (h : Both (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) => ih (both_right (WinV s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))
+    (fun (c1 : N) (c2 : N) (p : N) (j : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r base t) s) (h : Both (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s)) => ih (both_right (CelP s (cntN c1) (cntN c2) (cntN p) (cntN j)) (WSat t s) h))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r base t) s) (h : Both (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s)) =>
+      bit_cases (fun (zb : Bit) => WSat (pick WFL zb (wLt y x (wnzg r base t)) (wnzg r base t)) s) (neq r d)
+        (fun (e : Holds (neq r d)) => both_intro (LtV s (cntN y) (cntN x)) (WSat (wnzg r base t) s)
+          (fall_lt s r x y an (eqTL r d e (fun (D : Count) => SubV s D (cntN x) (cntN y)) (both_left (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)) nz)
+          (ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+        (fun (ne : Holds (neq r d) -> Falsity) => ih (both_right (SubV s (cntN d) (cntN x) (cntN y)) (WSat t s) h)))
+    (fun (d : N) (x : N) (y : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r base t) s) (h : Both (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s)) => ih (both_right (DifP s (cntN d) (cntN x) (cntN y)) (WSat t s) h))
+    (fun (x : N) (y : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r base t) s) (h : Both (EqP s (cntN x) (cntN y)) (WSat t s)) => ih (both_right (EqP s (cntN x) (cntN y)) (WSat t s) h))
+    (fun (y : N) (x : N) (t : WFL) (ih : WSat t s -> WSat (wnzg r base t) s) (h : Both (LtV s (cntN y) (cntN x)) (WSat t s)) => ih (both_right (LtV s (cntN y) (cntN x)) (WSat t s) h))
+def nzW : N -> WFL -> WFL := fun (r : N) (w : WFL) => wnzg r w w
+theorem nzW_sound : forall (r : N) (w : WFL) (s : MSt), AllNat s -> NZReg (cntN r) s -> WSat w s -> WSat (nzW r w) s
+  by term fun (r : N) (w : WFL) (s : MSt) (an : AllNat s) (nz : NZReg (cntN r) s) (h : WSat w s) => nzg_sound r w s an nz h w h
