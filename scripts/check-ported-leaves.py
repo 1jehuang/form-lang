@@ -1899,21 +1899,46 @@ GATES = [
      # butterfly P4b mutant.
      '(pick ML (neq c nz) ih (mlCons q c k ih)) ih)', '(mlCons q c k ih) ih)',
      'keepA_sound'),
+    ('ValWin',
+     ['win_bump'],
+     # butterfly P4b mutant.
+     'h p v hp0 hv0 n hn0 i ci l hi', 'h p v hp0 hv0 n hn0 i ci lt hi',
+     'win_bump'),
     ('ValCombo',
-     ['add_cs'],
+     ['addRx_sound'],
      # butterfly P4b mutant.
-     '(fun (k : N) => addR d x k q) (look y a)', '(fun (k : N) => addR d x k q) (look x a)',
-     'add_cs'),
+     '(cc k) (res_count b x s an hx0)', '(cc k) (res_count a x s an hx0)',
+     'addRx_sound'),
+    ('ValEq',
+     ['veq_diff'],
+     # butterfly P4b mutant.
+     '(veq_le b a ha (veq_zero_sub b a v sv ev))', '(veq_le b a hb (veq_zero_sub b a v sv ev))',
+     'veq_diff'),
+    ('ValLd',
+     ['cell_win'],
+     # butterfly P4b mutant.
+     '(nat_add_comm P (cntN c1) hP (cc c1)', '(nat_add_comm P (cntN c2) hP (cc c2)',
+     'cell_win'),
+    ('ValLL',
+     ['ldrop_sound'],
+     # butterfly P4b mutant.
+     '(ld1_keep e w d b c s nd nb', '(ld1_keep e w d b c s nd nd',
+     'ldrop_sound'),
+    ('ValLT',
+     ['trL_sound'],
+     # butterfly P4b mutant.
+     '(lstore_sound (regs s (cntN x)) (regs s (cntN y))', '(lstore_sound (regs s (cntN y)) (regs s (cntN x))',
+     'trL_sound'),
     ('ValDom',
-     ['qHas_sound'],
+     ['entC_sound'],
      # butterfly P4b mutant.
-     'qlRec (fun (e : QL) => Bit) no', 'qlRec (fun (e : QL) => Bit) yes',
-     'qHas_sound'),
+     '(lEnt_sound l l2 s', '(lEnt_sound l2 l s',
+     'entC_sound'),
     ('ValTrie',
-     ['rowsT_ok'],
+     ['zC_sound'],
      # butterfly P4b mutant.
-     '(ih u (nadd j k1) (addN o w1)', '(ih u j (addN o w1)',
-     'rowsT_ok'),
+     '(LSat l s) h2)) (both_left', '(LSat l s) h2)) (both_right',
+     'zC_sound'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
