@@ -1185,6 +1185,72 @@ class LinkedBytes(unittest.TestCase):
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
 
+    def test_paid_subject(self):
+        # The exact lexical tag and trial image must belong to the row
+        # dispatched by this job, not to a second parse or a log size.
+        trial = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_bvFromSource', 'ArchLaw_bvJournal'])
+        trial('dxCount', ('BindOrdered', 'ask s u p slot tag idx body',
+              'ask s s p slot tag idx body'))
+        trial('dxCount', ('BindOrdered', 'ask s u p slot tag idx body',
+              'ask s u i slot tag idx body'))
+        trial('bxRecorded', ('BindFromSource', 'give k ty value tag operands proof lexed',
+              'give k ty value tag operands proof operands'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_ffLast', 'ArchLaw_ffView', 'ArchLaw_ffFocusLaw', 'ArchLaw_bgCompose'])
+        trial('ffLast', ('BindFinalNumber', '(zero i)',
+              '(zero z)'))
+        trial('ffView', ('BindFinalFields', 'ty) left',
+              'ty) right'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'library D admit i bound',
+              'library D admit n bound'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'rows i bound',
+              'rows n bound'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'd m k ty value ext node',
+              'd m k value ty ext node'))
+        trial('bgDeliver', ('BindCertificate', 'offer n positive',
+              'offer size nonempty'))
+        trial('bgPhysical', ('BindComplete', 'ffLast V lit inc plus sat mul basis',
+              'ffLast V lit inc plus sat plus basis'))
+        trial('bgDeliver', ('BindInvoice', 'cur table n) -> P',
+              'cur table r) -> P'))
+
+    def test_paid_dispatch(self):
+        # The observed decision must yield the dispatch of this role,
+        # table and actual last reference, with the same result.
+        trial = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_fpChoose', 'ArchLaw_bvJournal'])
+        trial('fpPick', ('BindChoiceSelect', 'role table n v trial',
+              'role table n n trial'))
+        trial('buSession', ('BindSessionImage', 'via job a decided',
+              'via job saved decided'))
+        trial('bvJournal', ('BindJobJudgment', '(ex u) (rt u) job table n reply',
+              '(ex u) (ex u) job table n reply'))
+        trial = self.admitted_binder(self.proof_order('BindRoots'), [
+            'ArchFlow_bkRoots', 'ArchLaw_fpLinked'])
+        trial('fpExportLaw', ('BindChoiceExports', 'provePairs one m v t x live',
+              'provePairs width m v t x live'))
+        trial('fpRootsLaw', ('BindChoiceRoots', 'consume final audited physical goal last',
+              'consume final audited installed goal last'))
+        trial('fpPairLaw', ('BindChoicePairs', '(batch g) j v t r',
+              '(batch g) i v t r'))
+        trial('fpWire', ('BindChoiceLink', 'give (start ex rt)',
+              'give (start rt ex)'))
+        trial('fpExportLaw', ('BindPostedFlow', 'to_pairs in_last (lit bvOne)',
+              'to_pairs in_last in_role'))
+        trial('fpPairLaw', ('BindPostedFlow', 'eq v_ref15 in_last',
+              'eq v_ref15 v_ref13'))
+        trial('fpRootsLaw', ('BindRoots', 'bkgTake p root last', 'bkgTake p root p'),
+              ('BindRootsFlow', 'use_bkgTake at_bkgPaid at_bkgLinked in_last',
+               'use_bkgTake at_bkgPaid at_bkgLinked at_bkgPaid'))
+        trial('fpRootsLaw', ('BindRoots', 'bkgConsumer p root fn result last',
+              'bkgConsumer p root root result last'),
+              ('BindRootsFlow', 'in_p in_root in_fn in_result in_last (fun',
+               'in_p in_root in_root in_result in_last (fun'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fjInstall'])
+        trial('fjInstall', ('BindFrameInstall', 'link V (V -> V) Q lit plus',
+              'link V (V -> V) V lit plus'))
+
     def test_paid_log(self):
         # Do not substitute a different log for the frame's own job.
         trial = self.admitted_binder(self.proof_order('BindFiles'), [
@@ -1388,7 +1454,7 @@ class LinkedBytes(unittest.TestCase):
         save = ('BindTape', 'store64 frames floor', 'store64 frames top')
         trial('ArchFlow_bkTape_loop', save)
         trial('brEnvelope', save,
-              ('BindTapeFlow', 'write64 in_frames (lit 0x0) in_floor', 'write64 in_frames (lit 0x0) in_top'))
+              ('BindTapeFlow', 'write64 in_frames (lit bvZero) in_floor', 'write64 in_frames (lit bvZero) in_top'))
         trial('brEnvelope', ('BindTape', 'call bktCommit tag base table done', 'call bktCommit tag top table done'),
               ('BindTapeFlow', 'use_bktCommit v_tag17 in_base', 'use_bktCommit v_tag17 in_top'))
         # Now keep the implementation fixed and change only the proof.
@@ -1497,7 +1563,7 @@ class LinkedBytes(unittest.TestCase):
                                  ['FRPhysical', 'FMPhysical', 'FNPhysical', 'FJDevice'])
                 self.assertIn('import BindFrameInstalled', text)
                 device = (CHECK.parent / 'BindFrameInstalled.form').read_text()
-                self.assertIn('theorem fjInstalled : FJDevice := fjInstall faSealLaw (faSize flReadLog foCount) fnPhysicalJob fhWrittenLaw', device.splitlines())
+                self.assertIn('theorem fjInstalled : FJDevice := fjInstall faSealLaw (faSize flReadLog foCount) fnPhysicalJob fhWrittenLaw fpLinked', device.splitlines())
                 physical = (CHECK.parent / 'BindByteComplete.form').read_text()
                 self.assertIn('theorem fmPhysicalJob : FMPhysical := fmPhysical frPhysicalJob',
                               physical.splitlines())

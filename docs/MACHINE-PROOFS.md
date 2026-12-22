@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-220 `law` proofs, including properties of **those same definitions**.
+225 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1252,6 +1252,39 @@ continued agreement and the separation needed by the RAM simulation.
 observed check for the ledger, not a second hypothetical success.
 `test_paid_trials` changes the heap, counters, read address, retry,
 loop arguments and final projection independently.
+
+[fpChoose](../scripts/kernel/machine/BindChoiceProof.form) retains that
+same trial, the role comparison at 601, and the actual nonzero reply of
+`bkExports` or `bkRoots` on the reference at `table + 24*(n-1) + 16`.
+The [receipt](../scripts/kernel/machine/BindChoiceReceipt.form) travels
+with the job through the file and report upgrades. The concrete format
+`fjDevice` now instantiates both branches with the corresponding linked
+plans instead of accepting free dispatch results. [fpLinked](../scripts/kernel/machine/BindChoiceReady.form)
+proves the six producer alternatives (including the extra first group
+for grant 22 and the final-reference check outside group one), and the
+shared check followed by the paid, final or live consumer calls. It
+retains the selected operands, replies and intermediate states. The
+individual slot, bundle and lookup services here are local operations,
+not a claim that they all succeed. `test_paid_dispatch` changes the
+reply, group, destination, role or state; the paid and final mutations
+also change the implementation and the matching plan together.
+
+[ffToken](../scripts/kernel/machine/BindSubject.form) keeps the definition
+or theorem token and the saved cursor together with its very own body
+execution, row and declaration kind. The ordered fold and its pointwise
+projection now agree on that kind as well as the type and witness. For a
+nonempty paid frame [ffLast](../scripts/kernel/machine/BindFinalNumber.form)
+derives `n - 1 < n` from the unsigned word equations. The physical
+instance uses [ffNow](../scripts/kernel/machine/BindFinalIndex.form), the
+identity, so the result requires no additional index premise. At that
+exact reference [ffFocusLaw](../scripts/kernel/machine/BindFinalChosen.form)
+returns scope, the earlier-declaration induction, the tagged source
+body and the typing derivation. [ffView](../scripts/kernel/machine/BindFinalFields.form)
+recovers the kind, type and witness in the original image from the
+preserving trial. This [paid result](../scripts/kernel/machine/BindInvoice.form)
+is about the submitted declaration; it does not assert that every last
+declaration is a theorem. `test_paid_subject` changes the cursor, body
+endpoint, bound, selected row, trial fields and job independently.
 
 [ftInstalled](../scripts/kernel/machine/BindPacketBuilt.form) inverts
 successful `bkTape` execution, from the count and exact byte size through
