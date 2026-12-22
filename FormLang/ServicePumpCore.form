@@ -51,7 +51,10 @@ def bsRec : forall (C : BS -> Type), C bsNil -> (forall (h : N) (t : BS), C t ->
 def fBS : forall (R : Type), BS -> (BS -> R) -> R := fun (R : Type) (l : BS) =>
   bsRec (fun (z : BS) => (BS -> R) -> R) (fun (k : BS -> R) => k bsNil)
     (fun (h : N) (t : BS) (r : (BS -> R) -> R) (k : BS -> R) => fN R h (fun (x : N) => r (fun (u : BS) => k (bsCons x u)))) l
-def bsLen : BS -> N := bsRec (fun (l : BS) => N) nz (fun (h : N) (t : BS) (r : N) => nsucc r)
+# bsLen counts with the canonical increment bsInc (no leading-zero growth),
+# so lengths stay ~log n bits. bsInc_val (KServiceWire) gives val (bsInc x) = succ (val x).
+def bsInc : N -> N := nRec (fun (x : N) => N) (n1 nz) (fun (x r : N) => n1 x) (fun (x r : N) => n0 r)
+def bsLen : BS -> N := bsRec (fun (l : BS) => N) nz (fun (h : N) (t : BS) (r : N) => bsInc r)
 def bsLenU : BS -> Nat := bsRec (fun (l : BS) => Nat) zero (fun (h : N) (t : BS) (r : Nat) => succ r)
 def bsTail : BS -> BS := bsRec (fun (l : BS) => BS) bsNil (fun (h : N) (t r : BS) => t)
 def bsHead : BS -> N := bsRec (fun (l : BS) => N) nz (fun (h : N) (t : BS) (r : N) => h)
@@ -88,8 +91,13 @@ def interpret : (Nat -> N) -> N -> Nat -> Nat -> Nat -> spON := fun (m : Nat -> 
   natRec (fun (x : Nat) => N -> Nat -> Nat -> spON) (fun (a : N) (p g : Nat) => ONSome a)
     (fun (k : Nat) (r : N -> Nat -> Nat -> spON) (a : N) (p g : Nat) =>
       pick spON (isZero g) ONNone (onBind (gstep a (m p)) (fun (b : N) => fN spON b (fun (c : N) => r c (succ p) (pred g))))) n a p gas
+# interpL walks the code list once. KServiceEta.engine_interp proves engine
+# equal to Lean's form, interpret (bsAt code) arg 0 code.length code.length,
+# which re-reads code[p] and counts in unary (quadratic under --filter).
+def interpL : BS -> N -> spON := bsRec (fun (l : BS) => N -> spON) (fun (a : N) => ONSome a)
+  (fun (h : N) (t : BS) (r : N -> spON) (a : N) => onBind (gstep a h) (fun (b : N) => fN spON b (fun (c : N) => r c)))
 def engine : N -> BS -> spON := fun (arg : N) (bytes : BS) => fBS spON bytes (fun (code : BS) =>
-  onBind (interpret (bsAt code) arg zero (bsLenU code) (bsLenU code)) (fun (v : N) => ONSome (byteOf v)))
+  onBind (interpL code arg) (fun (v : N) => ONSome (byteOf v)))
 
 # ---------------------------------------------------------------------------
 # KService.
