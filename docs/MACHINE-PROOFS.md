@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-243 `law` proofs, including properties of **those same definitions**.
+244 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -993,8 +993,9 @@ and preservation of live ticket fields by unrelated operations.
 the same receipt with the frame operation fixed to `bvInspect`. It
 derives scope and typing at **every** declaration index. The Journal
 review also checks [bvCollected](../scripts/kernel/machine/BindJobCollected.form):
-`dmReader dePlans bvJournal drAccess`. This keeps the journal and its
-concrete trial projection and adds the eight
+`dmReader dePlans bvJournal drAccess fuEntry`. This keeps the journal,
+its concrete trial projection and the closed universe-admission proof
+together. It also adds the eight
 local execution laws, their [replay](../scripts/kernel/machine/BindLastProof.form)
 and the proofs for reading posted declarations, constructing spelling
 keys and scanning for them. The publication and receipt proofs exceed
@@ -1305,11 +1306,24 @@ above the body’s level and cannot equal it. This rules out `Type : Type`
 even for distinct nodes with the same level. [fuPayment](../scripts/kernel/machine/BindUniversePayment.form)
 strengthens `BGCertified` inside the same payment, preserving its old
 evidence and giving these conclusions for every row and for `n - 1`.
-The instance requires `BNPrimitive`, its unsigned order, and the literal
-distinctions and comparison in `fuDigits`. The model is deliberately
+The closed `fuEntry` proof travels through `bvCollected` and `bgCompose`
+to [bgDeliver](../scripts/kernel/machine/BindCertificate.form). It is not
+an assumption on the provider. Its [fuAll](../scripts/kernel/machine/BindUniverseSubject.form)
+field uses that job's library, table, count and heap. `fuPayment` takes
+its rows from this field. The general result uses `BNPrimitive` and the
+literal distinctions and comparison in `fuDigits`.
+
+[fuPhysical](../scripts/kernel/machine/BindUniverseProof.form) instead
+requires that equal interpreted literals have equal canonical `wPack`
+readbacks. [fuDecode](../scripts/kernel/machine/BindUniverseBits.form)
+inspects the actual low bits of 0 through 8 and 10, and derives
+`0 < 3` by unsigned induction. The specialization occurs before any
+source, table or job is chosen. This does not assume that arbitrary
+higher-order inhabitants of `W64` are canonical. The model is deliberately
 unconstrained on many non-sort terms. This is not a consistency theorem.
-`test_universe_model` changes the sort rule itself, its interpretation,
-conversion, the trial fields and the paid index with fresh pins.
+`test_universe_model` and `test_universe_binding` change the sort rule,
+its interpretation, native bit selection, trial fields, paid index and
+journal wiring with fresh pins.
 
 [vrSim](../scripts/kernel/machine/BindSimulation.form) relates stateful
 execution of the checking plans to that derivation. It carries reads,

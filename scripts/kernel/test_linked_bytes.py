@@ -1290,6 +1290,32 @@ class LinkedBytes(unittest.TestCase):
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
 
+    def test_universe_binding(self):
+        # Reject the wrong native bit, the proof for another field or
+        # an unrelated provider at the actual journal and payment.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), ['ArchLaw_fuPhysical'])
+        trial('fuDecode', ('BindUniverseBits', 'spot fuBitOne bvZero bvTwo',
+              'spot fuBitZero bvZero bvTwo'))
+        trial('fuDecode', ('BindUniverseBits', 'same bvSeven bvEight equal',
+              'same bvEight bvSeven equal'))
+        trial('fuAbove', ('BindUniverseBits', 'step i (prior I start step) nz',
+              'step z (prior I start step) nz'))
+        trial('fuReceipt', ('BindUniversePacked', 'decode V lit inc plus sat mul laws tags',
+              'decode V lit inc plus sat sat laws tags'))
+        trial('fuBill', ('BindUniversePayment', 'let all := checked digits',
+              'let all := checked laws'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('bgDeliver', ('BindCertificate', 'policy V lit (image u) plus sat mul less',
+              'policy V lit (image u) plus mul sat less'))
+        trial('bgCompose', ('BindComplete', 'bgGeneral grants journal policy',
+              'bgGeneral grants journal hit'))
+        trial = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmReader'])
+        trial('dmReader', ('BindLastReader', '(dmHit dmScan) policy',
+              '(dmHit dmScan) steps'))
+        self.check_mutations([
+            ('BindJobCollected', 'BindJobCollected', 'bvJournal drAccess fuEntry',
+             'bvJournal drAccess fuTyped', 'bvCollected')])
+
     def test_universe_model(self):
         # This proof consumes the actual admission judgment and publication
         # receipt. Even a re-pinned calculus allowing a self-typed sort must
@@ -1763,7 +1789,7 @@ class LinkedBytes(unittest.TestCase):
                 self.assertEqual(names.split()[-1], 'bvCollected')
                 self.assertEqual(types.split(' -> ')[-1], 'BVCollected')
                 receipt = (CHECK.parent / 'BindJobCollected.form').read_text()
-                self.assertIn('theorem bvCollected : BVCollected := dmReader dePlans bvJournal drAccess',
+                self.assertIn('theorem bvCollected : BVCollected := dmReader dePlans bvJournal drAccess fuEntry',
                               receipt.splitlines())
             if key == 'Receipt':
                 self.assertIn('import BindMacroClosure', text)
