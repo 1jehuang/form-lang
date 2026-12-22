@@ -1984,6 +1984,26 @@ GATES = [
      # butterfly P4b mutant.
      '(bpW x z a w2 w) w2))) c0', '(bpW z x a w2 w) w2))) c0',
      'bpC_sound'),
+    ('MailWordImage',
+     ['wi_encode_length'],
+     # butterfly P4b mutant.
+     '(wiPut eight (bitNat (Words_turn w)) bsNil)', '(wiPut seven (bitNat (Words_turn w)) bsNil)',
+     'wi_encode_length'),
+    ('MailSlotLayout',
+     ['sl_encode_length'],
+     # butterfly P4b mutant.
+     '(slFit slotCap (slPayload s))))', '(slFit (add slotCap slThree) (slPayload s))))',
+     'sl_encode_length'),
+    ('MailDeviceImage',
+     ['de_drop_words'],
+     # butterfly P4b mutant.
+     'bsApp (wiEncode (Dev_words d)) (bsApp (slEncode (Dev_a d)) (slEncode (Dev_b d)))', 'bsApp (wiEncode (Dev_words d)) (bsApp (slEncode (Dev_b d)) (slEncode (Dev_a d)))',
+     'de_drop_words'),
+    ('MailImageWitness',
+     ['mi_image1'],
+     # butterfly P4b mutant.
+     'def miImage1 : BS := (bsCons (n0 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))', 'def miImage1 : BS := (bsCons (n1 (n0 (n0 (n0 (n0 (n0 (n1 (n1 nz))))))))',
+     'mi_image1'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
