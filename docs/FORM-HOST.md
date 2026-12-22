@@ -290,6 +290,10 @@ It checks the running host against `bootstrap/form.sha256` and all of
 `form2` before executing it with an empty environment. `form3` must match
 too. After backend or module changes use `--rebuild` without a reference
 until successive hosts agree. The first may still use old code or slots.
+`--rebuild OUT` also publishes `OUT.isa`: the exact module bundle
+(`id`, word count, ISA words, ending with id 0 and the resource cells) that
+the Linux backend translated. [check-linux-pin.py](../scripts/check-linux-pin.py)
+compares module 17 in that file with the rows pinned by `@image`.
 
 When updating a reviewed, independently reproduced `form`, maintainers
 write `sha256sum form > bootstrap/form.sha256` from the checkout root.

@@ -20,4 +20,9 @@ with tempfile.TemporaryDirectory() as d:
     assert r.returncode != 0 and 'pin rejected' in r.stderr, r.stderr
     # Regenerated pins accept the edited source.
     assert subprocess.run(GATE + [str(mut)], capture_output=True).returncode == 0
-print('check-linux-pin: stale pin rejected, regenerated pin accepted')
+    # The shipped host's module 17 rows must equal the pinned rows: pin the
+    # edited source against the real host and expect a row mismatch.
+    r = subprocess.run(GATE + ['--host', str(ROOT / 'form'), str(mut)], capture_output=True, text=True)
+    assert r.returncode != 0 and 'shipped module 17 rows differ' in r.stderr, r.stderr
+assert subprocess.run(GATE + ['--host', str(ROOT / 'form'), str(linux)], capture_output=True).returncode == 0
+print('check-linux-pin: stale pin and shipped-row mismatch rejected, real pins accepted')

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Pin the Form ISA image of a backend source with @image.
 
-usage: check-linux-pin.py [--pins-from LINUX.form] LINUX.form [WORKDIR]
+usage: check-linux-pin.py [--pins-from LINUX.form] [--host FORM] LINUX.form [WORKDIR]
 
 Compiles LINUX.form (declaration-free, as rebuild does) with --unverified,
 splits its rows into imported literal chunks, appends the pin theorem
   forall (P : ImageFold -> Prop), P expected -> P @image
 to the same source text and compiles that root WITH proof checking. The
 build fails unless the pin is accepted and both builds emit identical rows.
+With --host, the gate also runs FORM --rebuild, requires the rebuilt host
+to equal FORM byte for byte (so it is the shipped host) and requires module
+17 in the published OUT.isa bundle to equal the pinned rows.
 Pins are regenerated on every run, so a stale pin cannot be committed.
 --pins-from takes the rows from another source (rejection tests only).
 """
@@ -40,10 +43,24 @@ def compile_(src, out, verified):
     return r.returncode, (r.stdout + r.stderr).strip()
 
 
+def bundle_module(path, mid):
+    d = Path(path).read_bytes()
+    w = struct.unpack(f'<{len(d) // 8}Q', d)
+    i = 0
+    while i + 1 < len(w) and w[i]:
+        if w[i] == mid:
+            return struct.pack(f'<{w[i + 1]}Q', *w[i + 2:i + 2 + w[i + 1]])
+        i += 2 + w[i + 1]
+    return None
+
+
 def main(argv):
-    pins_from = None
-    if len(argv) > 1 and argv[1] == '--pins-from':
-        pins_from = Path(argv[2]).resolve()
+    pins_from = host = None
+    while len(argv) > 2 and argv[1] in ('--pins-from', '--host'):
+        if argv[1] == '--pins-from':
+            pins_from = Path(argv[2]).resolve()
+        else:
+            host = Path(argv[2]).resolve()
         argv = argv[:1] + argv[3:]
     if len(argv) not in (2, 3):
         sys.exit(__doc__)
@@ -84,7 +101,18 @@ def main(argv):
             sys.exit(f'check-linux-pin: pin rejected for {linux.name}: {msg.splitlines()[-1]}')
         if pins_from is None and (work / 'root.bin').read_bytes() != data:
             sys.exit('check-linux-pin: pinned build emits different rows')
-        print(f'linux pin: {len(rows)} rows in {len(chunks)} chunks pinned to {linux.name}')
+        shipped = ''
+        if host is not None:
+            r = subprocess.run([str(host), '--rebuild', str(work / 'host')], capture_output=True,
+                               text=True, cwd=ROOT)
+            if r.returncode:
+                sys.exit(f'check-linux-pin: rebuild failed: {(r.stdout + r.stderr).strip()}')
+            if (work / 'host').read_bytes() != host.read_bytes():
+                sys.exit(f'check-linux-pin: {host} is not its own rebuild')
+            if bundle_module(work / 'host.isa', 17) != data:
+                sys.exit('check-linux-pin: shipped module 17 rows differ from the pinned rows')
+            shipped = f', equal to module 17 of the shipped {host.name}'
+        print(f'linux pin: {len(rows)} rows in {len(chunks)} chunks pinned to {linux.name}{shipped}')
     finally:
         if len(argv) != 3:
             shutil.rmtree(work)
