@@ -2074,6 +2074,11 @@ GATES = [
      # butterfly P4b mutant.
      '(fun (i : Bit) (x : Input) => Holds (slOk (sPending x))) (fun (i : Bit) (n : N) => Truth) Truth ev', '(fun (i : Bit) (x : Input) => Truth) (fun (i : Bit) (n : N) => Truth) Truth ev',
      'dh_act_fit'),
+    ('ValQL',
+     ['qin_sound'],
+     # butterfly P4b mutant.
+     '=> pick WFL (neq x qn) ih (pick', '=> pick WFL no ih (pick',
+     'qin_sound'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
