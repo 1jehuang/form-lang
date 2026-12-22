@@ -1,5 +1,5 @@
 import DiagramCheck
-import DiagramInk
+import DiagramFused
 import DiagramLex
 
 # A flowchart is read along its declared axis. A missing arrowhead or two
@@ -52,9 +52,43 @@ def dCharge (g : DGraph) (p : DPlan) (shared : Nat) : DText -> DText :=
   dKeepCost (fun (xs : DText) => dPut shared
     (dKeepCost (dKeepCost (fun (ys : DText) => dPut (dShort g p)
       (dKeepCost (dPut (dUnpadded p)) ys))) xs))
-def dPrice (g : DGraph) (p : DPlan) : DText := dPut (dAgainst g p) (dCharge g p (dcsFast p) (dScore p))
+
+# Eliminate each result once. The cached tracks and the pair traversal
+# are both shared by the overlap count, shared length and crossing count.
+def dpfPack (g : DGraph) (p : DPlan) : dpfTotals -> DText :=
+  prodRec dpfEvents dqsCounter (fun (r : dpfTotals) => DText)
+    (fun (events : dpfEvents) (walks : dqsCounter) => prodRec dqsCounter Nat (fun (e : dpfEvents) => DText)
+      (fun (counts : dqsCounter) (ink : Nat) =>
+        dCharge g p ink (dqsVector (add (dWidth p) (dHeight p)) counts walks)) events)
+def dPrice (g : DGraph) (p : DPlan) : DText :=
+  dPut (dAgainst g p) (dpfPack g p (dpfAccumulate (dqsTracks (dWires p))))
+
+# The entire previous quote, not just its ordering, on arbitrary plans.
+theorem d_price_previous (g : DGraph) (p : DPlan) :
+    Eq DText (dPrice g p) (dPut (dAgainst g p) (dCharge g p (dcsFast p) (dScore p))) :=
+  let ws := dqsTracks (dWires p);
+  let fused := fun (r : dpfTotals) => dPut (dAgainst g p) (dpfPack g p r);
+  let split := fun (r : dqsTotals) => dPut (dAgainst g p)
+    (dCharge g p (dcsFast p) (dqsPack (add (dWidth p) (dHeight p)) r));
+  @eq_trans DText (dPrice g p) (split (dqsSeparate ws)) (split (dqsAccumulate ws))
+    (@eq_congr dpfTotals DText (dpfAccumulate ws) (dpfSeparate ws) fused (dpf_fusion ws))
+    (@eq_congr dqsTotals DText (dqsSeparate ws) (dqsAccumulate ws) split
+      (@eq_symm dqsTotals (dqsAccumulate ws) (dqsSeparate ws) (dqs_fusion ws)))
+
+# In particular the non-strict comparison, including the tie branch,
+# returns exactly the same bit in either argument order.
+theorem d_price_compare_previous (g : DGraph) (p q : DPlan) :
+    Eq Bit (dLex (dPrice g p) (dPrice g q))
+      (dLex (dPut (dAgainst g p) (dCharge g p (dcsFast p) (dScore p)))
+            (dPut (dAgainst g q) (dCharge g q (dcsFast q) (dScore q)))) :=
+  let a := dPut (dAgainst g p) (dCharge g p (dcsFast p) (dScore p));
+  d_price_previous g q (fun (b : DText) => Eq Bit (dLex (dPrice g p) (dPrice g q)) (dLex a b))
+    (@eq_congr DText Bit (dPrice g p) a (fun (x : DText) => dLex x (dPrice g q)) (d_price_previous g p))
+
 theorem d_price_exact (g : DGraph) (p : DPlan) : Eq DText (dPrice g p) (dObjective g p) :=
   let quote := fun (n : Nat) (cost : DText) => dPut (dAgainst g p) (dCharge g p n cost);
-  @eq_trans DText (dPrice g p) (quote (dSharedUnits p) (dScore p)) (dObjective g p)
-    (@eq_congr Nat DText (dcsFast p) (dSharedUnits p) (fun (n : Nat) => quote n (dScore p)) (d_ink_exact p))
-    (@eq_congr DText DText (dScore p) (dMeasurements p) (quote (dSharedUnits p)) (d_score_exact p))
+  let old := quote (dcsFast p) (dScore p);
+  @eq_trans DText (dPrice g p) old (dObjective g p) (d_price_previous g p)
+    (@eq_trans DText old (quote (dSharedUnits p) (dScore p)) (dObjective g p)
+      (@eq_congr Nat DText (dcsFast p) (dSharedUnits p) (fun (n : Nat) => quote n (dScore p)) (d_ink_exact p))
+      (@eq_congr DText DText (dScore p) (dMeasurements p) (quote (dSharedUnits p)) (d_score_exact p)))

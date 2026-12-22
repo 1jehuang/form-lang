@@ -1,0 +1,144 @@
+import DiagramInk
+
+# Price and work accounting use this same traversal. Each wire visits just
+# the suffix after it, and each such pair visits the full leg product.
+# The independent per-wire walk retains turns and all Manhattan lengths.
+def dpfFold (X A : Type) (step : X -> A -> A) (xs : List X) (start : A) : A :=
+  lrec X (fun (l : List X) => A) start (fun (x : X) (l : List X) (r : A) => step x r) xs
+def dpfCompare (A : Type) (event : dqsLeg -> dqsLeg -> A -> A) (a b : dqsTrack) : A -> A :=
+  dpfFold dqsLeg A (fun (s : dqsLeg) => dpfFold dqsLeg A (event s) b) a
+def dpfRow (A : Type) (event : dqsLeg -> dqsLeg -> A -> A) (w : dqsTrack) (later : List dqsTrack) : A -> A :=
+  dpfFold dqsTrack A (dpfCompare A event w) later
+def dpfStep (A : Type) (event : dqsLeg -> dqsLeg -> A -> A) (w : dqsTrack) (later : List dqsTrack) :
+    Prod A dqsCounter -> Prod A dqsCounter :=
+  prodRec A dqsCounter (fun (r : Prod A dqsCounter) => Prod A dqsCounter)
+    (fun (events : A) (walks : dqsCounter) => pair A dqsCounter
+      (dpfRow A event w later events) (dqsWalk w walks))
+def dpfScan (A : Type) (event : dqsLeg -> dqsLeg -> A -> A) (start : A) : List dqsTrack -> Prod A dqsCounter :=
+  lrec dqsTrack (fun (ws : List dqsTrack) => Prod A dqsCounter)
+    (pair A dqsCounter start (dqsBoth zero zero)) (dpfStep A event)
+
+# Keep both event counts and the shared length in one streaming state.
+# A miss returns the accumulator itself, without unpacking or rebuilding it.
+def dpfEvents : Type := Prod dqsCounter Nat
+def dpfBundle : dqsCounter -> Nat -> dpfEvents := pair dqsCounter Nat
+def dpfZero : dpfEvents := dpfBundle (dqsBoth zero zero) zero
+def dpfAction : Type := dpfEvents -> dpfEvents
+def dpfIdle (r : dpfEvents) : dpfEvents := r
+def dpfAdd (count : dqsAction) (extent : Nat) : dpfAction :=
+  prodRec dqsCounter Nat (fun (r : dpfEvents) => dpfEvents)
+    (fun (c : dqsCounter) (n : Nat) => dpfBundle (count c) (add n extent))
+
+# Test parallel runs once. Only a hit pays for intersecting the endpoints,
+# and that very branch increments the overlap count as well as the ink.
+def dpfShare (overlap : Bit) (extent : Unit -> Nat) : dpfAction :=
+  pick dpfAction overlap (fun (r : dpfEvents) => dpfAdd (dqsInc one zero) (extent unit) r) dpfIdle
+def dpfParallel : dqsRun -> dqsRun -> dpfAction :=
+  dqsRunRec (fun (s : dqsRun) => dqsRun -> dpfAction) (fun (k a b : Nat) (f : Bit) =>
+    dqsRunRec (fun (t : dqsRun) => dpfAction) (fun (l c d : Nat) (g : Bit) =>
+      dpfShare (andB (beq k l) (andB (dqsLt a d) (dqsLt c b)))
+        (fun (u : Unit) => natSub (nmin b d) (natMax a c))))
+def dpfCross (proper : Bit) : dpfAction :=
+  pick dpfAction proper (dpfAdd (dqsInc zero one) zero) dpfIdle
+def dpfTransverse (h v : dqsRun) : dpfAction := dpfCross (dqsProper h v)
+def dpfSkip (n : Nat) : dpfAction := dpfIdle
+def dpfEvent : dqsLeg -> dqsLeg -> dpfAction :=
+  dqsLegRec (fun (s : dqsLeg) => dqsLeg -> dpfAction)
+    (fun (h : dqsRun) => dqsLegRec (fun (t : dqsLeg) => dpfAction)
+      (dpfParallel h) (dpfTransverse h) dpfSkip)
+    (fun (v : dqsRun) => dqsLegRec (fun (t : dqsLeg) => dpfAction)
+      (fun (h : dqsRun) => dpfTransverse h v) (dpfParallel v) dpfSkip)
+    (fun (n : Nat) (t : dqsLeg) => dpfIdle)
+
+def dpfTotals : Type := Prod dpfEvents dqsCounter
+def dpfAccumulate : List dqsTrack -> dpfTotals := dpfScan dpfEvents dpfEvent dpfZero
+
+# Simulation for arbitrary incoming totals. The first projection runs the
+# old event action, the second adds the old extent. No run invariant is
+# needed, even low <= high: the predicates agree on every constructor.
+def dpfExact (f : dpfAction) (g : dqsAction) (extent : Nat) : Prop :=
+  forall (c : dqsCounter) (n : Nat), Eq dpfEvents (f (dpfBundle c n)) (dpfBundle (g c) (add n extent))
+theorem dpf_add (g : dqsAction) (i : Nat) : dpfExact (dpfAdd g i) g i :=
+  fun (c : dqsCounter) (n : Nat) => eq_refl (dpfBundle (g c) (add n i))
+theorem dpf_idle : dpfExact dpfIdle (dqsInc zero zero) zero :=
+  prodInd Nat Nat (fun (c : dqsCounter) => forall (n : Nat),
+    Eq dpfEvents (dpfBundle c n) (dpfBundle (dqsInc zero zero c) n))
+    (fun (x y n : Nat) => eq_refl (dpfBundle (dqsBoth x y) n))
+theorem dpf_share (extent : Unit -> Nat) : forall (b : Bit),
+    dpfExact (dpfShare b extent) (dqsInc (dqsIndicator b) zero)
+      (pick (Unit -> Nat) b extent (fun (u : Unit) => zero) unit) :=
+  bitInd (fun (b : Bit) => dpfExact (dpfShare b extent) (dqsInc (dqsIndicator b) zero)
+    (pick (Unit -> Nat) b extent (fun (u : Unit) => zero) unit))
+    (dpf_add (dqsInc one zero) (extent unit)) dpf_idle
+theorem dpf_cross : forall (b : Bit), dpfExact (dpfCross b) (dqsInc zero (dqsIndicator b)) zero :=
+  bitInd (fun (b : Bit) => dpfExact (dpfCross b) (dqsInc zero (dqsIndicator b)) zero)
+    (dpf_add (dqsInc zero one) zero) dpf_idle
+
+def dqsRunInd : forall (C : dqsRun -> Prop),
+  (forall (k a b : Nat) (f : Bit), C (dqsRunOf k a b f)) -> forall (r : dqsRun), C r := %rec
+def dqsLegInd : forall (C : dqsLeg -> Prop),
+  (forall (h : dqsRun), C (dqsH h)) -> (forall (v : dqsRun), C (dqsV v)) ->
+  (forall (n : Nat), C (dqsOther n)) -> forall (s : dqsLeg), C s := %rec
+def dpfParallelLaw (s t : dqsRun) : Prop :=
+  dpfExact (dpfParallel s t) (dqsParallel s t) (dcsExtent s t)
+theorem dpf_parallel : forall (s t : dqsRun), dpfParallelLaw s t :=
+  dqsRunInd (fun (s : dqsRun) => forall (t : dqsRun), dpfParallelLaw s t)
+    (fun (k a b : Nat) (f : Bit) => dqsRunInd (dpfParallelLaw (dqsRunOf k a b f))
+      (fun (l c d : Nat) (g : Bit) => dpf_share (fun (u : Unit) => natSub (nmin b d) (natMax a c))
+        (dqsShared (dqsRunOf k a b f) (dqsRunOf l c d g))))
+def dpfEventLaw (s t : dqsLeg) : Prop := dpfExact (dpfEvent s t) (dqsEvent s t) (dcsExtentOf s t)
+theorem dpf_event : forall (s t : dqsLeg), dpfEventLaw s t :=
+  dqsLegInd (fun (s : dqsLeg) => forall (t : dqsLeg), dpfEventLaw s t)
+    (fun (h : dqsRun) => dqsLegInd (dpfEventLaw (dqsH h))
+      (dpf_parallel h) (fun (v : dqsRun) => dpf_cross (dqsProper h v)) (fun (n : Nat) => dpf_idle))
+    (fun (v : dqsRun) => dqsLegInd (dpfEventLaw (dqsV v))
+      (fun (h : dqsRun) => dpf_cross (dqsProper h v)) (dpf_parallel v) (fun (n : Nat) => dpf_idle))
+    (fun (n : Nat) (t : dqsLeg) => dpf_idle)
+
+# Lift the event simulation through all three nested folds. Adding the
+# tail's extent first matches the right-recursive dqsSum exactly.
+theorem dpf_after {f g : dpfAction} {u v : dqsAction} {i j : Nat}
+    (hf : dpfExact f u i) (hg : dpfExact g v j) :
+    dpfExact (fun (r : dpfEvents) => f (g r)) (fun (c : dqsCounter) => u (v c)) (add j i) :=
+  fun (c : dqsCounter) (n : Nat) =>
+    let tail := dpfBundle (v c) (add n j);
+    @eq_symm dpfEvents (g (dpfBundle c n)) tail (hg c n)
+      (fun (r : dpfEvents) => Eq dpfEvents (f r) (dpfBundle (u (v c)) (add n (add j i))))
+      (add_assoc n j i (fun (m : Nat) => Eq dpfEvents (f tail) (dpfBundle (u (v c)) m))
+        (hf (v c) (add n j)))
+theorem dpf_fold (X : Type) (f : X -> dpfAction) (g : X -> dqsAction) (extent : X -> Nat)
+    (step : forall (x : X), dpfExact (f x) (g x) (extent x)) : forall (xs : List X),
+    dpfExact (dpfFold X dpfEvents f xs) (dqsFold X g xs) (dqsSum X extent xs) :=
+  let P := fun (xs : List X) => dpfExact (dpfFold X dpfEvents f xs) (dqsFold X g xs) (dqsSum X extent xs);
+  lind X P (fun (c : dqsCounter) (n : Nat) => eq_refl (dpfBundle c n))
+    (fun (x : X) (xs : List X) (ih : P xs) =>
+      @dpf_after (f x) (dpfFold X dpfEvents f xs) (g x) (dqsFold X g xs)
+        (extent x) (dqsSum X extent xs) (step x) ih)
+theorem dpf_compare (a b : dqsTrack) :
+    dpfExact (dpfCompare dpfEvents dpfEvent a b) (dqsCompare a b) (dcsPairs a b) :=
+  dpf_fold dqsLeg (fun (s : dqsLeg) => dpfFold dqsLeg dpfEvents (dpfEvent s) b)
+    (fun (s : dqsLeg) => dqsFold dqsLeg (dqsEvent s) b)
+    (fun (s : dqsLeg) => dqsSum dqsLeg (dcsExtentOf s) b)
+    (fun (s : dqsLeg) => dpf_fold dqsLeg (dpfEvent s) (dqsEvent s) (dcsExtentOf s) (dpf_event s) b) a
+theorem dpf_row (w : dqsTrack) (ws : List dqsTrack) :
+    dpfExact (dpfRow dpfEvents dpfEvent w ws) (dqsFold dqsTrack (dqsCompare w) ws)
+      (dqsSum dqsTrack (dcsPairs w) ws) :=
+  dpf_fold dqsTrack (dpfCompare dpfEvents dpfEvent w) (dqsCompare w) (dcsPairs w) (dpf_compare w) ws
+
+# This split is a proof target only. The executable scan never projects
+# either the cached wires or the recursively computed totals twice.
+def dpfSeparate (ws : List dqsTrack) : dpfTotals :=
+  pair dpfEvents dqsCounter (dpfBundle (dqsInteractions ws (dqsBoth zero zero)) (dcsTotal ws))
+    (dqsFold dqsTrack dqsWalk ws (dqsBoth zero zero))
+theorem dpf_fusion : forall (ws : List dqsTrack), Eq dpfTotals (dpfAccumulate ws) (dpfSeparate ws) :=
+  let P := fun (ws : List dqsTrack) => Eq dpfTotals (dpfAccumulate ws) (dpfSeparate ws);
+  lind dqsTrack P (eq_refl (dpfSeparate (nilL dqsTrack)))
+    (fun (w : dqsTrack) (ws : List dqsTrack) (ih : P ws) =>
+      let all := consL dqsTrack w ws;
+      let c := dqsInteractions ws (dqsBoth zero zero);
+      let walks := dqsFold dqsTrack dqsWalk all (dqsBoth zero zero);
+      @eq_symm dpfTotals (dpfAccumulate ws) (dpfSeparate ws) ih
+        (fun (r : dpfTotals) => Eq dpfTotals (dpfStep dpfEvents dpfEvent w ws r) (dpfSeparate all))
+        (@eq_congr dpfEvents dpfTotals (dpfRow dpfEvents dpfEvent w ws (dpfBundle c (dcsTotal ws)))
+          (dpfBundle (dqsInteractions all (dqsBoth zero zero)) (dcsTotal all))
+          (fun (r : dpfEvents) => pair dpfEvents dqsCounter r walks) (dpf_row w ws c (dcsTotal ws))))
