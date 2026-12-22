@@ -54,6 +54,8 @@ run_gate m1 bash -c '
     python3 scripts/test-cold-virt.py --controls
     python3 scripts/check-lean-free.py
     python3 scripts/check-lean-frozen.py
+    python3 scripts/check-linux-rows.py
+    python3 scripts/test-linux-rows.py
     scripts/bootstrap.sh --check-reference "$1/bootstrap"
     scripts/check-native-compiler.sh "$1/native"
 ' _ "$report"
