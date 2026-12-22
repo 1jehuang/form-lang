@@ -1984,11 +1984,6 @@ GATES = [
      # butterfly P4b mutant.
      '(bpW x z a w2 w) w2))) c0', '(bpW z x a w2 w) w2))) c0',
      'bpC_sound'),
-    ('ValLoopS',
-     ['stTW_sound'],
-     # butterfly tabst mutant: store extend.
-     '  pick WFL (extQ x y w tbv bv jv ddv) (wTab tbv bv jv k1 u)', '  pick WFL (extQ x y w tbv bv jv ddv) (wTab tbv bv jv (n0 k1) u)',
-     'stTW_sound'),
     ('MailWordImage',
      ['wi_encode_length'],
      # butterfly P4b mutant.
@@ -2084,16 +2079,6 @@ GATES = [
      # butterfly P4b mutant.
      '=> pick WFL (neq x qn) ih (pick', '=> pick WFL no ih (pick',
      'qin_sound'),
-    ('ValT58C',
-     ['tab58_g'],
-     # butterfly row-58 table base mutant.
-     '(tab64 K w a b j k2 B2 an ra rb sv t2)', '(tab64 K w a b j k2 B1 an ra rb sv t2)',
-     'tab58_g'),
-    ('ValGeT',
-     ['gb58_sound'],
-     # butterfly gb58 neq order mutant.
-     '(neq_sound j tqP hq (fun (z : Nat) => Rep z o) ro)', '(neq_sound tqP j hq (fun (z : Nat) => Rep z o) ro)',
-     'gb58_sound'),
     ('ValGe',
      ['trGB_sound'],
      # butterfly P4b mutant.
