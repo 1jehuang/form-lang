@@ -1094,6 +1094,24 @@ class LinkedBytes(unittest.TestCase):
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
+    def test_frame_memory(self):
+        # Different starting addresses do not imply disjoint words.
+        # The concrete BMSeparate proof covers every pair of lanes.
+        trial = self.admitted_binder(self.proof_order('BindReceipts'), [
+            'ArchLaw_fmBus', 'ArchLaw_fmPhysical'])
+        trial('fmNotice', ('BindByteArea', 'BMSeparate V lit plus write read', 'BCDiff V read write'))
+        trial('bmWrites', ('BindByteBus', 's (plus a o) (split x)', 's (plus a o) (split o)'))
+        trial('fmNotice', ('BindByteNames', 'select s p i x q o', 'select s p i x q i'))
+        trial('fmPacket', ('BindBytePacket', 'let addr := plus q o', 'let addr := plus q q'))
+        trial('fmReport', ('BindByteReport', 'payload := split x', 'payload := split p'))
+        trial('fmPhysical', ('BindByteJob',
+              'log size) (counted u) x (before u) (after u)\n            names',
+              'log size) (counted u) x (after u) (after u)\n            names'))
+        proof = ('(byte u) (half u) (word u) (store u)\n'
+                 '      remain heads links bound (nodes u) (words u)\n'
+                 '            (edits u)')
+        trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
+
     def test_trailer_session(self):
         # Bind the two reads of the last row to the actual writer,
         # including its byte footprint and the length used to print.
@@ -1259,8 +1277,12 @@ class LinkedBytes(unittest.TestCase):
             self.assertEqual(types, params)
             if key == 'Labels':
                 self.assertIn('import BindReportComplete', text)
-                self.assertEqual(names.split()[-1], 'frPhysicalJob')
-                self.assertEqual(types.split(' -> ')[-1], 'FRPhysical')
+                self.assertIn('import BindByteComplete', text)
+                self.assertEqual(names.split()[-2:], ['frPhysicalJob', 'fmPhysicalJob'])
+                self.assertEqual(types.split(' -> ')[-2:], ['FRPhysical', 'FMPhysical'])
+                physical = (CHECK.parent / 'BindByteComplete.form').read_text()
+                self.assertIn('theorem fmPhysicalJob : FMPhysical := fmPhysical frPhysicalJob',
+                              physical.splitlines())
                 closed = (CHECK.parent / 'BindReportComplete.form').read_text()
                 self.assertIn('theorem frPhysicalJob : FRPhysical := frPhysical flPhysical',
                               closed.splitlines())
@@ -1311,7 +1333,8 @@ class LinkedBytes(unittest.TestCase):
         self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
                                       ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
                                       ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected'),
-                                      ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical')])
+                                      ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical'),
+                                      ('fmPhysicalJob', 'FMPhysical')])
 
     def test_all_loads(self):
         self.check_mutations([

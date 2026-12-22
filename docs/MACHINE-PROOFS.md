@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-185 `law` proofs, including properties of **those same definitions**.
+187 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1301,6 +1301,22 @@ Its report, decoder and paid session share the source, path, file
 lengths, final log cursor and table. `test_trailer_session` alters
 line construction in both code and plan, the final cursor, compared
 bytes, word lanes and intermediate heaps, and swaps session operands.
+
+[fmPhysicalJob](../scripts/kernel/machine/BindByteComplete.form)
+instantiates that session with one byte array per endpoint. It uses
+zero-extended two- and four-byte reads, eight-lane loads and stores,
+and the low byte for the printer. The table supplied to replay is
+read from the resulting array. [fmBus](../scripts/kernel/machine/BindByteModels.form)
+derives all three local memory laws. A word starting at `p + 1` can
+overlap a word starting at `p`, so [separation](../scripts/kernel/machine/BindByteArea.form)
+requires disjoint byte lanes, not just unequal starting addresses.
+[fmPacket](../scripts/kernel/machine/BindBytePacket.form) normalizes
+`(base + offset) + 0` at the array index rather than assuming that
+different address expressions give equal reads. This uses the codec,
+address cancellation and zero laws, equality cases, and the selector
+law. The footprint, placement, range and interning conditions remain.
+`test_frame_memory` exercises overlapping-base reasoning, word payload,
+read address, width, printer byte and heap mutations under fresh pins.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)
