@@ -1,0 +1,121 @@
+import TsoBase
+import Native
+import BinNatLeaf
+import NatArithLeaf
+import NatLin
+import X64Isa
+import NatIntLeaf
+import NatDivMod
+import RvInt
+# Declarations of Rv64Mod used by the first-pass proof (pass_correct), split
+# out so its import closure stays small. Rv64Mod re-exports them.
+theorem r6mc (a b : Nat) : Eq Nat (mul a b) (mul b a) := mul_comm b a
+theorem r6mal (d a : Nat) : forall (b : Nat), Eq Nat (mul d (add a b)) (add (mul d a) (mul d b)) :=
+  natInd (fun (b : Nat) => Eq Nat (mul d (add a b)) (add (mul d a) (mul d b))) (eq_refl (mul d a))
+    (fun (b : Nat) (ih : Eq Nat (mul d (add a b)) (add (mul d a) (mul d b))) =>
+      @eq_trans Nat (add (mul d (add a b)) d) (add (add (mul d a) (mul d b)) d) (add (mul d a) (add (mul d b) d))
+        (@eq_congr Nat Nat (mul d (add a b)) (add (mul d a) (mul d b)) (fun (z : Nat) => add z d) ih)
+        (add_assoc (mul d a) (mul d b) d))
+theorem r6assoc (a b : Nat) : forall (c : Nat), Eq Nat (mul (mul a b) c) (mul a (mul b c)) :=
+  natInd (fun (c : Nat) => Eq Nat (mul (mul a b) c) (mul a (mul b c))) (eq_refl zero)
+    (fun (c : Nat) (ih : Eq Nat (mul (mul a b) c) (mul a (mul b c))) =>
+      @eq_trans Nat (add (mul (mul a b) c) (mul a b)) (add (mul a (mul b c)) (mul a b)) (mul a (add (mul b c) b))
+        (@eq_congr Nat Nat (mul (mul a b) c) (mul a (mul b c)) (fun (z : Nat) => add z (mul a b)) ih)
+        (@eq_symm Nat (mul a (add (mul b c) b)) (add (mul a (mul b c)) (mul a b)) (r6mal a (mul b c) b)))
+theorem r6one_mul (d : Nat) : Eq Nat (mul one d) d := @eq_trans Nat (mul one d) (mul d one) d (r6mc one d) (zero_add d)
+theorem r6canc (X Y K A B : Nat) (h1 : Eq Nat (add X K) A) (e : Eq Nat A B) (h2 : Eq Nat B (add Y K)) : Eq Nat X Y :=
+  add_cancel_r X Y K (@eq_trans Nat (add X K) A (add Y K) h1 (@eq_trans Nat A B (add Y K) e h2))
+theorem r6lt_cancel (k a b : Nat) (h : Lt (mul a k) (mul b k)) : Lt a b :=
+  lt_or_le a b (Lt a b) (fun (x : Lt a b) => x)
+    (fun (y : Le b a) => lt_irrefl (mul a k) (Lt a b) (le_trans (succ (mul a k)) (mul b k) (mul a k) h (mul_le_mul_r k b a y)))
+
+# ---------------------------------------------------------------------------
+# Values and congruence.
+def ZV : Int -> Nat -> Nat -> Prop := fun (x : Int) (p m : Nat) => Eq Nat (add (ipp x) m) (add (imm x) p)
+def ZCP : Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (d p1 m1 p2 m2 : Nat) =>
+  Ex Nat (fun (P : Nat) => Ex Nat (fun (M : Nat) => Eq Nat (add (add p1 m2) (mul P d)) (add (add m1 p2) (mul M d))))
+def ZCPE : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (d p1 m1 p2 m2 P M : Nat) => Eq Nat (add (add p1 m2) (mul P d)) (add (add m1 p2) (mul M d))
+theorem zcp_intro (d p1 m1 p2 m2 P M : Nat) (e : ZCPE d p1 m1 p2 m2 P M) : ZCP d p1 m1 p2 m2 :=
+  ex_intro (fun (P2 : Nat) => Ex Nat (fun (M2 : Nat) => ZCPE d p1 m1 p2 m2 P2 M2)) P (ex_intro (fun (M2 : Nat) => ZCPE d p1 m1 p2 m2 P M2) M e)
+theorem zcp_elim (G : Prop) (d p1 m1 p2 m2 : Nat) (h : ZCP d p1 m1 p2 m2) (k : forall (P M : Nat), ZCPE d p1 m1 p2 m2 P M -> G) : G :=
+  h G (fun (P : Nat) (hP : Ex Nat (fun (M : Nat) => ZCPE d p1 m1 p2 m2 P M)) => hP G (fun (M : Nat) (e : ZCPE d p1 m1 p2 m2 P M) => k P M e))
+theorem zcp_of_eq (d p1 m1 p2 m2 : Nat) (e : Eq Nat (add p1 m2) (add m1 p2)) : ZCP d p1 m1 p2 m2 :=
+  zcp_intro d p1 m1 p2 m2 zero zero
+    (@eq_subst Nat zero (mul zero d) (fun (z : Nat) => Eq Nat (add (add p1 m2) z) (add (add m1 p2) z)) (@eq_symm Nat (mul zero d) zero (zero_mul d)) e)
+theorem zcp_refl (d p m : Nat) : ZCP d p m p m := zcp_of_eq d p m p m (add_comm p m)
+def r6l10 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> NL := fun (a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 : Nat) =>
+  lcons a0 (lcons a1 (lcons a2 (lcons a3 (lcons a4 (lcons a5 (lcons a6 (lcons a7 (lcons a8 (lcons a9 lnil)))))))))
+def nine : Nat := succ eight
+theorem zcp_trans (d p1 m1 p2 m2 p3 m3 : Nat) (h1 : ZCP d p1 m1 p2 m2) (h2 : ZCP d p2 m2 p3 m3) : ZCP d p1 m1 p3 m3 :=
+  zcp_elim (ZCP d p1 m1 p3 m3) d p1 m1 p2 m2 h1 (fun (P M : Nat) (e1 : ZCPE d p1 m1 p2 m2 P M) =>
+    zcp_elim (ZCP d p1 m1 p3 m3) d p2 m2 p3 m3 h2 (fun (P2 M2 : Nat) (e2 : ZCPE d p2 m2 p3 m3 P2 M2) =>
+      zcp_intro d p1 m1 p3 m3 (add P P2) (add M M2)
+        (@eq_trans Nat (add (add p1 m3) (mul (add P P2) d)) (add (add p1 m3) (add (mul P d) (mul P2 d))) (add (add m1 p3) (mul (add M M2) d))
+          (@eq_congr Nat Nat (mul (add P P2) d) (add (mul P d) (mul P2 d)) (add (add p1 m3)) (add_mul_r d P2 P))
+          (@eq_trans Nat (add (add p1 m3) (add (mul P d) (mul P2 d))) (add (add m1 p3) (add (mul M d) (mul M2 d))) (add (add m1 p3) (mul (add M M2) d))
+            (r6canc (add (add p1 m3) (add (mul P d) (mul P2 d))) (add (add m1 p3) (add (mul M d) (mul M2 d))) (add m2 p2)
+              (add (add (add p1 m2) (mul P d)) (add (add p2 m3) (mul P2 d))) (add (add (add m1 p2) (mul M d)) (add (add m2 p3) (mul M2 d)))
+              (ac_eq (r6l10 p1 m2 (mul P d) p2 m3 (mul P2 d) m1 (mul M d) p3 (mul M2 d))
+                (apl (apl (apl (aat zero) (aat four)) (apl (aat two) (aat five))) (apl (aat one) (aat three)))
+                (apl (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat three) (aat four)) (aat five))) decide)
+              (add_eq2 (add (add p1 m2) (mul P d)) (add (add m1 p2) (mul M d)) (add (add p2 m3) (mul P2 d)) (add (add m2 p3) (mul M2 d)) e1 e2)
+              (ac_eq (r6l10 p1 m2 (mul P d) p2 m3 (mul P2 d) m1 (mul M d) p3 (mul M2 d))
+                (apl (apl (apl (aat six) (aat three)) (aat seven)) (apl (apl (aat one) (aat eight)) (aat nine)))
+                (apl (apl (apl (aat six) (aat eight)) (apl (aat seven) (aat nine))) (apl (aat one) (aat three))) decide))
+            (@eq_symm Nat (add (add m1 p3) (mul (add M M2) d)) (add (add m1 p3) (add (mul M d) (mul M2 d)))
+              (@eq_congr Nat Nat (mul (add M M2) d) (add (mul M d) (mul M2 d)) (add (add m1 p3)) (add_mul_r d M2 M)))))))
+theorem zcp_add (d p1 m1 p2 m2 q1 n1 q2 n2 : Nat) (h1 : ZCP d p1 m1 p2 m2) (h2 : ZCP d q1 n1 q2 n2) : ZCP d (add p1 q1) (add m1 n1) (add p2 q2) (add m2 n2) :=
+  zcp_elim (ZCP d (add p1 q1) (add m1 n1) (add p2 q2) (add m2 n2)) d p1 m1 p2 m2 h1 (fun (P M : Nat) (e1 : ZCPE d p1 m1 p2 m2 P M) =>
+    zcp_elim (ZCP d (add p1 q1) (add m1 n1) (add p2 q2) (add m2 n2)) d q1 n1 q2 n2 h2 (fun (P2 M2 : Nat) (e2 : ZCPE d q1 n1 q2 n2 P2 M2) =>
+      zcp_intro d (add p1 q1) (add m1 n1) (add p2 q2) (add m2 n2) (add P P2) (add M M2)
+        (@eq_trans Nat (add (add (add p1 q1) (add m2 n2)) (mul (add P P2) d)) (add (add (add p1 q1) (add m2 n2)) (add (mul P d) (mul P2 d))) (add (add (add m1 n1) (add p2 q2)) (mul (add M M2) d))
+          (@eq_congr Nat Nat (mul (add P P2) d) (add (mul P d) (mul P2 d)) (add (add (add p1 q1) (add m2 n2))) (add_mul_r d P2 P))
+          (@eq_trans Nat (add (add (add p1 q1) (add m2 n2)) (add (mul P d) (mul P2 d))) (add (add (add m1 n1) (add p2 q2)) (add (mul M d) (mul M2 d))) (add (add (add m1 n1) (add p2 q2)) (mul (add M M2) d))
+            (r6canc (add (add (add p1 q1) (add m2 n2)) (add (mul P d) (mul P2 d))) (add (add (add m1 n1) (add p2 q2)) (add (mul M d) (mul M2 d))) zero
+              (add (add (add p1 m2) (mul P d)) (add (add q1 n2) (mul P2 d))) (add (add (add m1 p2) (mul M d)) (add (add n1 q2) (mul M2 d)))
+              (ac_eq (r6l10 p1 m2 (mul P d) q1 n2 (mul P2 d) m1 (mul M d) p2 (mul M2 d))
+                (apl (apl (apl (aat zero) (aat three)) (apl (aat one) (aat four))) (apl (aat two) (aat five)))
+                (apl (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat three) (aat four)) (aat five))) decide)
+              (add_eq2 (add (add p1 m2) (mul P d)) (add (add m1 p2) (mul M d)) (add (add q1 n2) (mul P2 d)) (add (add n1 q2) (mul M2 d)) e1 e2)
+              (ac_eq (lcons m1 (lcons p2 (lcons (mul M d) (lcons n1 (lcons q2 (lcons (mul M2 d) lnil))))))
+                (apl (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat three) (aat four)) (aat five)))
+                (apl (apl (apl (aat zero) (aat three)) (apl (aat one) (aat four))) (apl (aat two) (aat five))) decide))
+            (@eq_symm Nat (add (add (add m1 n1) (add p2 q2)) (mul (add M M2) d)) (add (add (add m1 n1) (add p2 q2)) (add (mul M d) (mul M2 d)))
+              (@eq_congr Nat Nat (mul (add M M2) d) (add (mul M d) (mul M2 d)) (add (add (add m1 n1) (add p2 q2))) (add_mul_r d M2 M)))))))
+
+# Values of the Int operations.
+theorem zv_sub (m n : Nat) : ZV (subNN m n) m n := pm_sub m n
+theorem zv_zcp (d : Nat) (x : Int) (p m : Nat) (h : ZV x p m) : ZCP d (ipp x) (imm x) p m := zcp_of_eq d (ipp x) (imm x) p m h
+
+# Congruent Ints have equal riMod.
+theorem zcp_mod (d : Nat) (pos : Lt zero d) (a b : Int) (h : ZCP d (ipp a) (imm a) (ipp b) (imm b)) : Eq Nat (riMod a d) (riMod b d) :=
+  zcp_elim (Eq Nat (riMod a d) (riMod b d)) d (ipp a) (imm a) (ipp b) (imm b) h (fun (P M : Nat) (e : ZCPE d (ipp a) (imm a) (ipp b) (imm b) P M) =>
+    ri_mod_char d pos a (add P (imm (riDiv b d))) (add M (ipp (riDiv b d))) (riMod b d) (ri_mod_lt d pos b)
+      (@eq_trans Nat (add (ipp a) (mul (add P (imm (riDiv b d))) d)) (add (ipp a) (add (mul P d) (mul (imm (riDiv b d)) d)))
+          (add (add (mul (add M (ipp (riDiv b d))) d) (riMod b d)) (imm a))
+        (@eq_congr Nat Nat (mul (add P (imm (riDiv b d))) d) (add (mul P d) (mul (imm (riDiv b d)) d)) (add (ipp a)) (add_mul_r d (imm (riDiv b d)) P))
+        (@eq_trans Nat (add (ipp a) (add (mul P d) (mul (imm (riDiv b d)) d))) (add (add (add (mul M d) (mul (ipp (riDiv b d)) d)) (riMod b d)) (imm a))
+            (add (add (mul (add M (ipp (riDiv b d))) d) (riMod b d)) (imm a))
+          (r6canc (add (ipp a) (add (mul P d) (mul (imm (riDiv b d)) d))) (add (add (add (mul M d) (mul (ipp (riDiv b d)) d)) (riMod b d)) (imm a)) (add (imm b) (ipp b))
+            (add (add (add (ipp a) (imm b)) (mul P d)) (add (ipp b) (mul (imm (riDiv b d)) d)))
+            (add (add (add (imm a) (ipp b)) (mul M d)) (add (add (mul (ipp (riDiv b d)) d) (riMod b d)) (imm b)))
+            (ac_eq (r6l10 (ipp a) (imm b) (mul P d) (ipp b) (mul (imm (riDiv b d)) d) (imm a) (mul M d) (mul (ipp (riDiv b d)) d) (riMod b d) zero)
+              (apl (apl (aat zero) (apl (aat two) (aat four))) (apl (aat one) (aat three)))
+              (apl (apl (apl (aat zero) (aat one)) (aat two)) (apl (aat three) (aat four))) decide)
+            (add_eq2 (add (add (ipp a) (imm b)) (mul P d)) (add (add (imm a) (ipp b)) (mul M d))
+              (add (ipp b) (mul (imm (riDiv b d)) d)) (add (add (mul (ipp (riDiv b d)) d) (riMod b d)) (imm b)) e (ri_dm d pos b))
+            (ac_eq (r6l10 (ipp a) (imm b) (mul P d) (ipp b) (mul (imm (riDiv b d)) d) (imm a) (mul M d) (mul (ipp (riDiv b d)) d) (riMod b d) zero)
+              (apl (apl (apl (aat five) (aat three)) (aat six)) (apl (apl (aat seven) (aat eight)) (aat one)))
+              (apl (apl (apl (apl (aat six) (aat seven)) (aat eight)) (aat five)) (apl (aat one) (aat three))) decide))
+          (@eq_congr Nat Nat (add (mul M d) (mul (ipp (riDiv b d)) d)) (mul (add M (ipp (riDiv b d))) d) (fun (z : Nat) => add (add z (riMod b d)) (imm a))
+            (@eq_symm Nat (mul (add M (ipp (riDiv b d))) d) (add (mul M d) (mul (ipp (riDiv b d)) d)) (add_mul_r d (ipp (riDiv b d)) M))))))
+# x % d is congruent to x.
+theorem zcp_mod_of (d : Nat) (pos : Lt zero d) (x : Int) : ZCP d (riMod x d) zero (ipp x) (imm x) :=
+  zcp_intro d (riMod x d) zero (ipp x) (imm x) (ipp (riDiv x d)) (imm (riDiv x d))
+    (r6canc (add (add (riMod x d) (imm x)) (mul (ipp (riDiv x d)) d)) (add (add zero (ipp x)) (mul (imm (riDiv x d)) d)) zero
+      (add (add (mul (ipp (riDiv x d)) d) (riMod x d)) (imm x)) (add (ipp x) (mul (imm (riDiv x d)) d))
+      (ac_eq (lcons (riMod x d) (lcons (imm x) (lcons (mul (ipp (riDiv x d)) d) lnil)))
+        (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat two) (aat zero)) (aat one)) decide)
+      (@eq_symm Nat (add (ipp x) (mul (imm (riDiv x d)) d)) (add (add (mul (ipp (riDiv x d)) d) (riMod x d)) (imm x)) (ri_dm d pos x))
+      (ac_eq (lcons (ipp x) (lcons (mul (imm (riDiv x d)) d) lnil))
+        (apl (aat zero) (aat one)) (apl (apl ae0 (aat zero)) (aat one)) decide))

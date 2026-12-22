@@ -1,0 +1,41 @@
+import IsaCost
+import SysIsaLeaf
+import TsoBase
+import Native
+import BinNatLeaf
+import NatCompiler
+# Declarations of NatExec used by the first-pass proof (pass_correct), split
+# out so its import closure stays small. NatExec re-exports them.
+
+# The empty statement.
+
+# ---------------------------------------------------------------------------
+# Interpreter results.
+def ORes : Type := %type
+def xnone : ORes := %ctor
+def xsome : MSt -> Cost -> ORes := %ctor
+def oresRec : forall (C : ORes -> Type), C xnone -> (forall (s : MSt) (c : Cost), C (xsome s c)) -> forall (o : ORes), C o := %rec
+
+def obind : ORes -> (MSt -> Cost -> ORes) -> ORes := fun (o : ORes) (k : MSt -> Cost -> ORes) =>
+  oresRec (fun (x : ORes) => ORes) xnone k o
+def omapC : (Cost -> Cost) -> ORes -> ORes := fun (g : Cost -> Cost) (o : ORes) =>
+  oresRec (fun (x : ORes) => ORes) xnone (fun (s : MSt) (c : Cost) => xsome s (g c)) o
+
+theorem zero_or_nz : forall (x : Nat), Or (Eq Nat x zero) (Not (Eq Nat x zero)) :=
+  natInd (fun (x : Nat) => Or (Eq Nat x zero) (Not (Eq Nat x zero))) (@or_inl (Eq Nat zero zero) (Not (Eq Nat zero zero)) (eq_refl zero))
+    (fun (n : Nat) (ih : Or (Eq Nat n zero) (Not (Eq Nat n zero))) => @or_inr (Eq Nat (succ n) zero) (Not (Eq Nat (succ n) zero)) (nat_succ_ne_zero n))
+
+# ---------------------------------------------------------------------------
+# Fuel-bounded interpreter. Each recursive call consumes one unit of fuel.
+def execStep : (Stmt -> MSt -> ORes) -> Stmt -> MSt -> ORes := fun (E : Stmt -> MSt -> ORes) =>
+  stmtRec (fun (x : Stmt) => MSt -> ORes)
+    (fun (b : Basic) (st : MSt) => xsome (execB b st) (bcost b))
+    (fun (s t : Stmt) (rs rt : MSt -> ORes) (st : MSt) => obind (E s st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => costAdd c1 c2) (E t st1)))
+    (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> ORes) (st : MSt) =>
+      pick ORes (beq (sregs st r) zero) (omapC (fun (c : Cost) => costAdd brC c) (E s st)) (omapC (fun (c : Cost) => costAdd (costAdd brC c) brC) (E t st)))
+    (fun (r : Nat) (s : Stmt) (rs : MSt -> ORes) (st : MSt) =>
+      pick ORes (beq (sregs st r) zero) (xsome st brC)
+        (obind (E s st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => costAdd (costAdd (costAdd brC c1) brC) c2) (E (swhile r s) st1))))
+    (fun (D : IList) (st : MSt) => ilistRec (fun (l : IList) => ORes) (xsome st c0) (fun (x : Instr) (t : IList) (o : ORes) => xnone) D)
+def exec : Nat -> Stmt -> MSt -> ORes := natRec (fun (f : Nat) => Stmt -> MSt -> ORes)
+  (fun (s : Stmt) (st : MSt) => xnone) (fun (f : Nat) (E : Stmt -> MSt -> ORes) => execStep E)
