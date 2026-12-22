@@ -1937,8 +1937,18 @@ GATES = [
     ('ValTrie',
      ['zC_sound'],
      # butterfly P4b mutant.
-     '(LSat l s) h2)) (both_left', '(LSat l s) h2)) (both_right',
+     'q m l (zW r w))', 'q m l w)',
      'zC_sound'),
+    ('ValWF',
+     ['dg_sound'],
+     # butterfly P4b mutant.
+     '(wDif x x2 y ih)', '(wDif x y x2 ih)',
+     'dg_sound'),
+    ('ValLe',
+     ['leF_sound'],
+     # butterfly P4b mutant.
+     'r (shr a) (shr b) (maj (low a) (notB (low b)) c))', 'r (shr a) (shr b) (maj (low a) (low b) c))',
+     'leF_sound'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
