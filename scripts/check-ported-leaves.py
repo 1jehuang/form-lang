@@ -1939,16 +1939,51 @@ GATES = [
      # butterfly P4b mutant.
      'q m l (zW r w))', 'q m l w)',
      'zC_sound'),
-    ('ValWF',
-     ['dg_sound'],
-     # butterfly P4b mutant.
-     '(wDif x x2 y ih)', '(wDif x y x2 ih)',
-     'dg_sound'),
     ('ValLe',
      ['leF_sound'],
      # butterfly P4b mutant.
      'r (shr a) (shr b) (maj (low a) (notB (low b)) c))', 'r (shr a) (shr b) (maj (low a) (low b) c))',
      'leF_sound'),
+    ('ValBnd',
+     ['nzg_sound'],
+     # butterfly P4b mutant.
+     '(fun (k : N) => wLt y k ih) (look x a)) ih)', '(fun (k : N) => wLt x k ih) (look x a)) ih)',
+     'nzg_sound'),
+    ('ValTab',
+     ['id21'],
+     # butterfly P4b mutant.
+     'e (fun (c : Count) => NonzeroN (predN c)) (fun (v : VoidP) => v) X', 'e (fun (c : Count) => NonzeroN c) (fun (v : VoidP) => v) X',
+     'id21'),
+    ('ValBits',
+     ['bits_st1'],
+     # butterfly P4b mutant.
+     '(hv : ResultW (regs s rs) k) =>', '(hv : ResultW (regs s rs) y) =>',
+     'bits_st1'),
+    ('ValDiv8',
+     ['div8v'],
+     # butterfly P4b mutant.
+     '(fun (q : Nat) (r : Nat) => add r v8n)', '(fun (q : Nat) (r : Nat) => add r (succ zero))',
+     'div8v'),
+    ('ValTabD',
+     ['TSel'],
+     # butterfly P4b mutant.
+     'def TSel : Count -> Count -> Count -> Prop :=', 'def TSel : Count -> Count -> Count -> Bit :=',
+     'TSel'),
+    ('ValWF',
+     ['tab_keep'],
+     # butterfly P4b mutant.
+     '  forall (n : Count), ResultW (regs s J) n -> TabP (TSel T) B (addN n D) s', '  forall (n : Count), ResultW (regs s B) n -> TabP (TSel T) B (addN n D) s',
+     'tab_keep'),
+    ('ValLoop',
+     ['bit_nz'],
+     # butterfly P4b mutant.
+     '(bsel3_out J X Y K (h J X Y K hj hx hy hk)) (hn Y hy))', '(bsel3_out J X Y K (h J X Y K hj hx hy hk)) (hn X hx))',
+     'bit_nz'),
+    ('ValLoopC',
+     ['bpC_sound'],
+     # butterfly P4b mutant.
+     '(bpW x z a w2 w) w2))) c0', '(bpW z x a w2 w) w2))) c0',
+     'bpC_sound'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
