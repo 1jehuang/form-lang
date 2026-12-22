@@ -1,5 +1,6 @@
 import zzPar
 import ValDom
+import ValBnd
 # Assertion table (combined domain CA of ValDom) as a depth-11 binary trie keyed by the bits of the row
 # index: every lookup is 11 low/shr steps on a literal, so the check is
 # linear in rows (list drops and running counters are not shared by the
@@ -90,6 +91,14 @@ theorem zero_res : forall (r : N) (s : MSt), AllNat s -> ZeroReg (cntN r) s -> R
       (fun (n : Count) (hn : IsCount n) (rv : ResultW (regs s (cntN r)) n) =>
         both_right (regs s (cntN r) n) (forall (x : Count), regs s (cntN r) x -> EqN n x) rv zeroN z (fun (m : Count) => ResultW (regs s (cntN r)) m) rv)
 def zC : N -> CA -> CA := fun (r : N) => caRec (fun (c : CA) => CA) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) => caMk (alCons r nz a) q m l (zW r w))
+def nzC : N -> CA -> CA := fun (r : N) => caRec (fun (c : CA) => CA) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) => caMk a q m l (nzW r w))
+def NZCM : N -> MSt -> CA -> Prop := fun (r : N) (s : MSt) (c : CA) => caSat c s -> NZReg (cntN r) s -> caSat (nzC r c) s
+theorem nzC_sound : forall (r : N) (c : CA) (s : MSt), caSat c s -> NZReg (cntN r) s -> caSat (nzC r c) s
+  by term fun (r : N) (c : CA) (s : MSt) => caInd (NZCM r s) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) (h2 : Both (CS a q m s) (XS l w s)) (z : NZReg (cntN r) s) =>
+    (fun (h : CS a q m s) (hx : XS l w s) => both_intro (CS a q m s) (XS l (nzW r w) s) h
+      (both_intro (LSat l s) (WSat (nzW r w) s) (both_left (LSat l s) (WSat w s) hx)
+        (nzW_sound r w s (cs0 a q m s h) z (both_right (LSat l s) (WSat w s) hx))))
+      (both_left (CS a q m s) (XS l w s) h2) (both_right (CS a q m s) (XS l w s) h2)) c
 def ZCM : N -> MSt -> CA -> Prop := fun (r : N) (s : MSt) (c : CA) => caSat c s -> ZeroReg (cntN r) s -> caSat (zC r c) s
 theorem zC_sound : forall (r : N) (c : CA) (s : MSt), caSat c s -> ZeroReg (cntN r) s -> caSat (zC r c) s
   by term fun (r : N) (c : CA) (s : MSt) => caInd (ZCM r s) (fun (a : AL) (q : QL) (m : ML) (l : LL) (w : WFL) (h2 : Both (CS a q m s) (XS l w s)) (z : ZeroReg (cntN r) s) =>
@@ -103,16 +112,16 @@ theorem zC_sound : forall (r : N) (c : CA) (s : MSt), caSat c s -> ZeroReg (cntN
 def BzT : TTr -> N -> N -> N -> N -> MSt -> Count -> Count -> Prop := fun (T : TTr) (j : N) (a : N) (b : N) (c : N) (s : MSt) (p : Count) (d : Count) =>
   IsCount (startI (stepI (insK kBz a b c LE LO) s d)) -> EqN (addN p (startI (stepI (insK kBz a b c LE LO) s d))) (cntN j) -> TB T (addN p (startI (stepI (insK kBz a b c LE LO) s d))) s ->
     TB T (addN p (endI (stepI (insK kBz a b c LE LO) s d))) (nextI (stepI (insK kBz a b c LE LO) s d))
-theorem nodeT_kBz : forall (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (andB (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (getT T j) (getT T (nadd j k1)))) -> NodeT T (cntN j) (insK kBz a b c LE LO)
-  by term fun (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (andB (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (getT T j) (getT T (nadd j k1)))))
+theorem nodeT_kBz : forall (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (andB (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (nzC a (getT T j)) (getT T (nadd j k1)))) -> NodeT T (cntN j) (insK kBz a b c LE LO)
+  by term fun (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (andB (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (nzC a (getT T j)) (getT T (nadd j k1)))))
     (p : Count) (s : MSt) (d : Count) (hp : IsCount p) (dd : Decided (guardI (insK kBz a b c LE LO) s) d) =>
     dd (BzT T j a b c s p)
       (fun (z : guardI (insK kBz a b c LE LO) s) (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (q : TB T (addN p zeroN) s) =>
         tb_tgt T j p c (cntN c) s (rep_pc j p hp e) (brep_cnt c)
-          (entC_sound (zC a (getT T j)) (getT T (nadd j c)) s (zC_sound a (getT T j) s (q j (rep_at j (addN p zeroN) e)) z) (e_l (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (getT T j) (getT T (nadd j k1))) g)))
+          (entC_sound (zC a (getT T j)) (getT T (nadd j c)) s (zC_sound a (getT T j) s (q j (rep_at j (addN p zeroN) e)) z) (e_l (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (nzC a (getT T j)) (getT T (nadd j k1))) g)))
       (fun (z : guardI (insK kBz a b c LE LO) s -> VoidP) (hs : IsCount zeroN) (e : EqN (addN p zeroN) (cntN j)) (q : TB T (addN p zeroN) s) =>
         tb_tgt T j p k1 w1 s (rep_pc j p hp e) w1_rep
-          (entC_sound (getT T j) (getT T (nadd j k1)) s (q j (rep_at j (addN p zeroN) e)) (e_r (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (getT T j) (getT T (nadd j k1))) g)))
+          (entC_sound (nzC a (getT T j)) (getT T (nadd j k1)) s (nzC_sound a (getT T j) s (q j (rep_at j (addN p zeroN) e)) z) (e_r (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (nzC a (getT T j)) (getT T (nadd j k1))) g)))
 def bkTr : TTr -> N -> N -> N -> Bit := fun (T : TTr) (j : N) (h : N) (b : N) => (andB (notB (neq b nz)) (andB (neq (nadd h b) j) (entC (getT T j) (getT T h))))
 theorem nodeT_kBack : forall (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N), Holds (bkTr T j h b) -> NodeT T (cntN j) (insK kBack a b c LE LO)
   by term fun (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N) (g : Holds (andB (notB (neq b nz)) (andB (neq (nadd h b) j) (entC (getT T j) (getT T h)))))
@@ -124,7 +133,7 @@ theorem nodeT_kBack : forall (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N), 
         (nat_trans_u (add (val h) (val b)) (val (nadd h b)) (val j) (val_nadd h b) (neq_sound (nadd h b) j (e_l (neq (nadd h b) j) (entC (getT T j) (getT T h)) (e_r (notB (neq b nz)) (andB (neq (nadd h b) j) (entC (getT T j) (getT T h))) g)))) e)
 def chkR : TTr -> N -> N -> K -> N -> N -> N -> Bit := fun (T : TTr) (j : N) (h : N) (k : K) (a : N) (b : N) (c : N) =>
   kRec (fun (q : K) => Bit) (fwdT T j kLi a b c) (fwdT T j kAdd a b c) (fwdT T j kSub a b c) (fwdT T j kLd a b c) (fwdT T j kSt a b c)
-    (andB (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (getT T j) (getT T (nadd j k1))))
+    (andB (entC (zC a (getT T j)) (getT T (nadd j c))) (entC (nzC a (getT T j)) (getT T (nadd j k1))))
     (entC (getT T j) (getT T (nadd j b))) (bkTr T j h b) (fwdT T j kBad a b c) k
 def NTM : TTr -> N -> N -> N -> N -> N -> K -> Prop := fun (T : TTr) (j : N) (h : N) (a : N) (b : N) (c : N) (k : K) =>
   Holds (chkR T j h k a b c) -> NodeT T (cntN j) (insK k a b c LE LO)
