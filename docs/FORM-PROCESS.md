@@ -48,6 +48,15 @@ This links the constants only, not the emitter's control flow. The 93
 literals in [linux-rows-unmodelled.txt](../scripts/linux-rows-unmodelled.txt)
 have no Form row and stay OPEN.
 
+**OPEN: register-allocating backend (P4b).** The faster x86 backend and its
+validator are still in scratch, not in `bootstrap/`. Done in Form: per-row
+contracts ([LinuxHwRow](../FormLang/LinuxHwRow.form)), the invariant scheme
+([IsaInv](../FormLang/IsaInv.form)), and binary names for Counts
+([BinCount](../FormLang/BinCount.form)). Still open: the validator Code term
+tied to the pinned rows by SameW, the validator's loop invariants, and the
+switch commit. Until all of these are in, production uses the current
+backend.
+
 ## File publication and reboot
 
 [Module 20](../bootstrap/files.form) uses host cells 50000–50004 for mode,
