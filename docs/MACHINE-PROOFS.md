@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-187 `law` proofs, including properties of **those same definitions**.
+191 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1317,6 +1317,23 @@ address cancellation and zero laws, equality cases, and the selector
 law. The footprint, placement, range and interning conditions remain.
 `test_frame_memory` exercises overlapping-base reasoning, word payload,
 read address, width, printer byte and heap mutations under fresh pins.
+
+[fnPhysicalJob](../scripts/kernel/machine/BindInternComplete.form)
+uses the same node pool and usage word as the replayed live references.
+In all three observations the decoder calls the actual finite
+[bkNode](../scripts/kernel/machine/BindInternPlan.form) and
+[bkWord](../scripts/kernel/machine/BindInternWord.form) plans. The slot
+is computed from the triple; a hit requires matching both operands and
+the tag. A miss follows the stored chain, fails on exhaustion, or writes
+four node words, the counter and the selected bucket, in order. Word
+construction threads the heap through every byte, including its last
+call on failure. [fnReady](../scripts/kernel/machine/BindInternRow.form)
+therefore replaces the table effect assumed of arbitrary callbacks by
+[fnLayout](../scripts/kernel/machine/BindInternLayout.form), separation
+of these possible write addresses from the three protected fields of
+each row. This does not by itself prove placement, bucket completeness,
+uniqueness or termination. `test_frame_interner` changes the collision
+link, bucket, payload, byte, intermediate state, span, pool or endpoint.
 
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)

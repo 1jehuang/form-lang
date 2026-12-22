@@ -1094,6 +1094,29 @@ class LinkedBytes(unittest.TestCase):
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
+    def test_frame_interner(self):
+        # Follow the real collision link, publication slot and each name
+        # byte. The second positive control uses the full job interface.
+        trial = self.admitted_binder(self.proof_order('BindNodes'), [
+            'ArchLaw_fnNodes', 'ArchLaw_fnWords', 'ArchLaw_fnHelpers'])
+        trial('fnScan', ('BindInternScan',
+              'let link := get s p (lit bvStride)', 'let link := get s p (lit bvEight)'))
+        trial('fnEnter', ('BindInternStart',
+              'index := fnSlot V lit plus mul shr heads', 'index := fnSlot V lit plus mul shr pool'))
+        trial('fnStores', ('BindInternStores',
+              'step s5 slot z d hs', 'step s5 slot z head hs'))
+        trial('fnLetter', ('BindInternLetter',
+              '(byte u a z)', '(byte u b z)'))
+        trial('fnWordKeep', ('BindInternAcross',
+              'table rows u m t (step', 'table rows u u t (step'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fnPhysical'])
+        trial('fnReady', ('BindInternRow',
+              'sat byte table n heap safe', 'sat byte table stop heap safe'))
+        trial('fnPhysical', ('BindInternJob',
+              'links bound shr buckets meter pool (bmWriteOne', 'links bound shr buckets pool meter (bmWriteOne'))
+        trial('fnPhysical', ('BindInternJob',
+              '(counted u) x (before u) (after u)\n          (bus', '(counted u) x (after u) (after u)\n          (bus'))
+
     def test_frame_memory(self):
         # Different starting addresses do not imply disjoint words.
         # The concrete BMSeparate proof covers every pair of lanes.
@@ -1278,11 +1301,16 @@ class LinkedBytes(unittest.TestCase):
             if key == 'Labels':
                 self.assertIn('import BindReportComplete', text)
                 self.assertIn('import BindByteComplete', text)
-                self.assertEqual(names.split()[-2:], ['frPhysicalJob', 'fmPhysicalJob'])
-                self.assertEqual(types.split(' -> ')[-2:], ['FRPhysical', 'FMPhysical'])
+                self.assertEqual(names.split()[-3:], ['frPhysicalJob', 'fmPhysicalJob', 'fnPhysicalJob'])
+                self.assertEqual(types.split(' -> ')[-3:], ['FRPhysical', 'FMPhysical', 'FNPhysical'])
                 physical = (CHECK.parent / 'BindByteComplete.form').read_text()
                 self.assertIn('theorem fmPhysicalJob : FMPhysical := fmPhysical frPhysicalJob',
                               physical.splitlines())
+                self.assertIn('import BindInternComplete', text)
+                heap = (CHECK.parent / 'BindInternComplete.form').read_text()
+                self.assertIn('theorem fnPhysicalJob : FNPhysical := fnPhysical fmPhysicalJob fnHelpers '
+                              '(fmNotice (bmWrites bmPoint bmGroupLaw) (bmSpare bmAway bmGroupLaw))',
+                              ' '.join(heap.split()))
                 closed = (CHECK.parent / 'BindReportComplete.form').read_text()
                 self.assertIn('theorem frPhysicalJob : FRPhysical := frPhysical flPhysical',
                               closed.splitlines())
@@ -1334,7 +1362,8 @@ class LinkedBytes(unittest.TestCase):
                                       ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
                                       ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected'),
                                       ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical'),
-                                      ('fmPhysicalJob', 'FMPhysical')])
+                                      ('fmPhysicalJob', 'FMPhysical'),
+                                      ('fnPhysicalJob', 'FNPhysical')])
 
     def test_all_loads(self):
         self.check_mutations([

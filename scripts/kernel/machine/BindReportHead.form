@@ -1,5 +1,7 @@
 import BindReportRun
 
+def frHeadLimit : W64 := 0x800008
+
 # A nonzero reply excludes every early return.
 theorem frBodyLaw : FRText -> FRAppend -> BHFileEq -> FRFilled -> FRSum -> FRBody :=
   fun (text : FRText) (append : FRAppend) (file : BHFileEq) (filled : FRFilled) (sum : FRSum)
@@ -13,9 +15,6 @@ theorem frBodyLaw : FRText -> FRAppend -> BHFileEq -> FRFilled -> FRSum -> FRBod
     (done : forall (g : FRMarks V S), frDetailed V S lit plus sat less byte put div rem classify bin line arrow open close source path bytes ptr stop s v t g -> frEffect V S lit put s t g -> P) =>
   let zero := lit bvZero;
   let post := bxPost V S v t;
-  let reject := fun (a : S) (h : post a zero) => h P
-    (fun (e : BCIdent S a t) (j : BCIdent V zero v) =>
-      nz P (j (fun (i : V) => BCIdent V i zero) (fun (C : V -> Prop) (c : C zero) => c)));
   let fail := bxReturn V S zero;
   let guard := bxBranch V S (BCIdent V);
   let print := fun (r : V) => frPrint V S lit plus sat byte put div rem line open close f r bytes ptr stop;
@@ -23,25 +22,39 @@ theorem frBodyLaw : FRText -> FRAppend -> BHFileEq -> FRFilled -> FRSum -> FRBod
   let compare := fun (q r : V) => frQuery V S (fun (a : S) => bhCompare V lit plus (byte a) path q) (check r);
   let suffix := fun (q : V) => bxUse V S (frAppend V S lit plus byte put bin q source) (compare q);
   let copy := frText V S lit plus byte put;
-  let second := fun (p : V) => bxUse V S (copy p arrow) suffix;
-  let first := bxUse V S (copy line source) second;
+  # Keep the remaining plan abstract through the entry guards.
+  (fun (reject : forall (a : S), post a zero -> P) (next : V -> BXCode V S) =>
+  let first := bxUse V S (copy line source) next;
   let roleGuard := fun (role : V) => guard role zero fail first;
   let query := frQuery V S (fun (a : S) => classify a source) roleGuard;
   let range := bxBranch V S less ptr stop query fail;
-  let upper := bxBranch V S less (lit 0x800008) bytes fail range;
-  run P (fun (bad : less bytes (lit bvOne)) => reject s)
-  (fun (lo : BCNever (less bytes (lit bvOne))) (a : upper s post) =>
-  a P (fun (bad : less (lit 0x800008) bytes) => reject s)
-  (fun (hi : BCNever (less (lit 0x800008) bytes)) (b : range s post) =>
+  (fun (entry : bxBranch V S less bytes (lit bvOne) fail (bxBranch V S less (lit frHeadLimit) bytes fail range) s post)
+    (finish : BCNever (less bytes (lit bvOne)) -> BCNever (less (lit frHeadLimit) bytes) ->
+      less ptr stop -> forall (role : V), classify s source role -> BCDiff V role zero ->
+      forall (p : V) (m : S), copy line source s p m -> next p m post -> P) =>
+  entry P (fun (bad : less bytes (lit bvOne)) => reject s)
+  (fun (lo : BCNever (less bytes (lit bvOne))) (a : (bxBranch V S less (lit frHeadLimit) bytes fail range) s post) =>
+  a P (fun (bad : less (lit frHeadLimit) bytes) => reject s)
+  (fun (hi : BCNever (less (lit frHeadLimit) bytes)) (b : range s post) =>
   b P (fun (lt : less ptr stop) (c : query s post) =>
   c P (fun (role : V) (cl : classify s source role) (d : roleGuard role s post) =>
   d P (fun (bad : BCIdent V role zero) => reject s)
   (fun (valid : BCDiff V role zero) (e : first s post) =>
-  e P (fun (p : V) (m : S) (cp : copy line source s p m) (i : second p m post) =>
+  e P (fun (p : V) (m : S) (cp : copy line source s p m) (i : next p m post) => finish lo hi lt role cl valid p m cp i))))
+    (fun (bad : BCNever (less ptr stop)) => reject s)))))
+  (fun (a : S) (h : post a zero) => h P
+    (fun (e : BCIdent S a t) (j : BCIdent V zero v) =>
+      nz P (j (fun (i : V) => BCIdent V i zero) (fun (C : V -> Prop) (c : C zero) => c))))
+  (fun (p : V) => bxUse V S (copy p arrow) suffix) run
+  (fun (lo : BCNever (less bytes (lit bvOne))) (hi : BCNever (less (lit frHeadLimit) bytes))
+    (lt : less ptr stop) (role : V) (cl : classify s source role) (valid : BCDiff V role zero)
+    (p : V) (m : S) (cp : copy line source s p m) (i : bxUse V S (copy p arrow) suffix m post) =>
   i P (fun (q : V) (u : S) (cq : copy p arrow m q u) (j : suffix q u post) =>
   j P (fun (r : V) (w : S) (cr : frAppend V S lit plus byte put bin q source u r w) (k : compare q r w post) =>
   k P (fun (ok : V) (eq : bhCompare V lit plus (byte w) path q ok) (l : check r ok w post) =>
-  l P (fun (bad : BCIdent V ok zero) => reject w)
+  l P (fun (bad : BCIdent V ok zero) => (fun (a : S) (h : post a zero) => h P
+    (fun (e : BCIdent S a t) (j : BCIdent V zero v) =>
+      nz P (j (fun (i : V) => BCIdent V i zero) (fun (C : V -> Prop) (c : C zero) => c)))) w)
   (fun (same : BCDiff V ok zero) (tail : print r w post) =>
   let effect := frEffect V S lit put;
   let seq := frSeq V S;
@@ -57,7 +70,7 @@ theorem frBodyLaw : FRText -> FRAppend -> BHFileEq -> FRFilled -> FRSum -> FRBod
   done (seq x (seq y (seq z h)))
     (fun (D : FRMarks V S -> Prop) (give :
     forall (role p q r : V) (m u w : S) (x y z h : FRMarks V S),
-      BCNever (less bytes (lit bvOne)) -> BCNever (less (lit 0x800008) bytes) ->
+      BCNever (less bytes (lit bvOne)) -> BCNever (less (lit frHeadLimit) bytes) ->
       less ptr stop -> classify s source role -> BCDiff V role (lit bvZero) ->
       frCopy V S lit plus byte put line source s p m x -> frCopy V S lit plus byte put p arrow m q u y ->
       frSuffix V S lit plus byte put bin q source u r w z -> BHFile V lit plus (byte w) path q ->
@@ -65,5 +78,4 @@ theorem frBodyLaw : FRText -> FRAppend -> BHFileEq -> FRFilled -> FRSum -> FRBod
       D (frSeq V S x (frSeq V S y (frSeq V S z h)))) =>
       give role p q r m u w x y z h lo hi lt cl valid cx cy cz (file V lit plus (byte w) path q ok eq same) ch)
     (sum V S lit put s m t x (seq y (seq z h)) ex
-      (sum V S lit put m u t y (seq z h) ey (sum V S lit put u w t z h ez eh)))))))))))))))
-    (fun (bad : BCNever (less ptr stop)) => reject s)))
+      (sum V S lit put m u t y (seq z h) ey (sum V S lit put u w t z h ez eh))))))))))))
