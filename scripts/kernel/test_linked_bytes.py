@@ -479,12 +479,12 @@ class LinkedBytes(unittest.TestCase):
               'fyAligned V lit inc))'))
         trial('fyCold', ('BindTrialCold', 'inc low bit join split sel laws pins',
               'inc inc bit join split sel laws pins'))
-        trial('fyPrepare', ('BindTrialPrepared', 'legal before after watch',
-              'legal before before watch'))
+        trial('fyPrepare', ('BindTrialPrepared', 'image tail pool work limit may watch d quota initial reply;',
+              'initial tail pool work limit may watch d quota initial reply;'))
         trial('fyBoard', ('BindTrialSocket', 'bdHardware bmDecide brSelector',
               'bdHardware bmDecide bmDecide'))
-        trial('fySweep', ('BindTrialSupply', 'initial reply run)',
-              'image reply run)'))
+        trial('fySweep', ('BindTrialSupply', 'initial reply join low run)',
+              'image reply join low run)'))
         trial('fyBoot', ('BindTrialSupply', 'fyCold fyBoard fxBoardLaw',
               'fyCold fyBoard fyBoard'))
 
@@ -521,25 +521,41 @@ class LinkedBytes(unittest.TestCase):
               'join uv uw uh vw vh wh projected tag right left'))
         trial('fxAccount', ('BindWorkAll', 'ready t tail pool work limit may watch d quota s reply attempt',
               'ready t tail pool work limit may watch d d s reply attempt'))
-        trial('fxSweep', ('BindTrialSweep', 'ready t tail pool work limit may watch d quota s reply',
-              'ready t tail pool limit work may watch d quota s reply'))
-        trial('fxSweep', ('BindTrialSweep', 'initial before;',
-              'initial after;'))
+        trial('fxSweep', ('BindTrialSweep', 'ready image tail pool work limit may watch d quota initial reply',
+              'ready image tail pool limit work may watch d quota initial reply'))
+        trial('fxSweep', ('BindTrialSweep', 'ready image tail pool work limit may watch d quota initial reply',
+              'ready image tail pool work limit may watch d quota image reply'))
 
     def test_paid_trials(self):
         # The observed replay must use the actual trial result, including
         # its updated scratch heap after a failed short attempt.
-        rows = self.admitted_binder(self.proof_order('BindRole'), ['ArchLaw_drAccess'])
+        rows = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_drAccess', 'ArchLaw_fzFirst', 'ArchLaw_fzCell'])
         rows('drProject', ('BindRowRun', 'sel t tail pool work limit (drSafe',
                            'sel s tail pool work limit (drSafe'))
         rows('drProject', ('BindRowRun', 'sel t tail pool work limit (drSafe',
                            'sel t tail pool work work (drSafe'))
-        rows('drStepRead', ('BindRowScan', '(s (plus p i))', '(s (plus p p))'))
+        rows('drStepRead', ('BindRowScan', '(fxRam V s) (plus p i)',
+              '(fxRam V s) (plus p p)'))
+        rows('drStepRead', ('BindRowScan', '(fxRam V s) (plus p i)',
+              '(fxLine V s) (plus p i)'))
+        rows('fzFirst', ('BindRowBegin', 'before p i)))',
+              'before p p)))'))
+        rows('fzCell', ('BindRowCell', 'clean (plus p i) aligned',
+              'clean (plus p p) aligned'))
+        rows('drProject', ('BindRowProject', 'pack exit stable',
+              'pack entry stable'))
+        rows('drLast', ('BindRowLast', 'fxRam V s) (plus p i);',
+              'fxRam V s) (plus p z);'))
+        rows('drStepRead', ('BindRowStep', 'cell V lit load plus zone join low s p i ok',
+              'cell V lit load plus zone join low s p p ok'))
+        rows('drResult', ('BindRowDecision', 'first V lit load plus zone join low before image',
+              'first V lit load plus zone join low (fxLine V s) image'))
         rows('drRetry', ('BindRowRetry', 'pass d limit m b u', 'pass d limit s b u'))
         rows('drAppend', ('BindRowAppend', 'step s q (lit bvZero) x', 'step s q (lit bvZero) p'))
         rows('drStep', ('BindRowStep', '(a take p m) (give z)', '(a take p n) (give z)'))
-        rows('drLoops', ('BindRowLoop', 'sat mul less keep zone test a b valid',
-                         'sat mul less zone zone test a b valid'))
+        rows('drLoops', ('BindRowLoop', 'sat mul less keep zone join low test a b valid',
+                         'sat mul less zone zone join low test a b valid'))
         rows('drResult', ('BindRowDecision', 'ex rt test scan b role table n',
                           'ex rt test scan b role table role'))
         rows('drAccess', ('BindRowProof', '(drWeaken machine result)', '(drWeaken machine protect)'))
@@ -557,7 +573,9 @@ class LinkedBytes(unittest.TestCase):
         pair = self.admitted_binder(self.proof_order('BindReindex'), ['ArchLaw_diCombine'])
         pair('diCombine', ('BindMacroReceipt', '(diReader opened project) sweep',
                            '(diReader opened project) project'))
-        final = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmSupply'])
+        final = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmSupply', 'ArchLaw_fzLower'])
+        final('fzLower', ('BindTrialObserved', 'fit V lit plus sat less sel (fxPair V image after)',
+              'fit V lit plus sat less sel (fxPair V image before)'))
         final('dmJudgeLaw', ('BindLastRetried', 'tail arena work limit may d q (image s) v executed',
                               'tail arena work limit may d q (image t) v executed'))
         final('dmJudgeLaw', ('BindLastRetried', 'prior I start scratch intern', 'prior I start intern scratch'))

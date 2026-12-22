@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-236 `law` proofs, including properties of **those same definitions**.
+239 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1148,8 +1148,7 @@ uses this result to build the edit path even for an unsuccessful attempt.
 
 The [production trial](../scripts/kernel/machine/BindTrialTarget.form)
 reads the eight addressed bytes and joins them, rather than reading its
-ghost word map. Stores update both representations. The initial map agrees
-at legal addresses. Under the byte codec, selector, address and disjoint-lane
+ghost word map. Stores update both representations. A trial starts with agreement at legal addresses. Under the byte codec, selector, address and disjoint-lane
 laws, [fxThrough](../scripts/kernel/machine/BindTrialThrough.form) proves that
 agreement survives each store. [fxAccount](../scripts/kernel/machine/BindWorkAll.form)
 proves it at the exit by simultaneous induction over the paired
@@ -1289,14 +1288,21 @@ uses the same checker as the final applications. [The replay loop](../scripts/ke
 loads both the table reference and its declaration from the current heap.
 [The retry](../scripts/kernel/machine/BindRowRetry.form) uses the exit heap
 of the failed short attempt. The next row starts at the exit of the
-previous check. The proof requires the initial protected words to agree
-with the submitted frame and each scratch write to miss the protected
+previous check. Both steps pass **the same byte array and word map**
+from the preceding return. The projection and low-bit operation are
+fixed throughout a walk. The initial loader is the eight-byte view of
+the supplied input. [fzFirst](../scripts/kernel/machine/BindRowBegin.form)
+constructs the initial word map from those bytes; agreement is not a
+second input. [fzCell](../scripts/kernel/machine/BindRowCell.form)
+transports an actual aligned read from the current byte array, not
+a ghost-map lookup. Every scratch write must miss the protected
 addresses. [drRestore](../scripts/kernel/machine/BindRowSaved.form) derives
 continued agreement and the separation needed by the RAM simulation.
 [drWeaken](../scripts/kernel/machine/BindRowLift.form) projects this same
 observed check for the ledger, not a second hypothetical success.
 `test_paid_trials` changes the heap, counters, read address, retry,
-loop arguments and final projection independently.
+loop arguments and final projection independently. It also substitutes
+the ghost map for RAM and reuses the incoming agreement at the exit.
 
 [fpChoose](../scripts/kernel/machine/BindChoiceProof.form) retains that
 same trial, the role comparison at 601, and the actual nonzero reply of
