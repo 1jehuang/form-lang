@@ -51,22 +51,23 @@ have no Form row and stay OPEN.
 **OPEN: register-allocating backend (P4b).** The faster x86 backend and its
 validator are still in scratch, not in `bootstrap/`. Done in Form: per-row
 contracts ([LinuxHwRow](../FormLang/LinuxHwRow.form)), the invariant scheme
-([IsaInv](../FormLang/IsaInv.form)), and binary names for Counts
-([BinCount](../FormLang/BinCount.form)). Still open: the validator Code term
-tied to the pinned rows by SameW, the validator's loop invariants, and the
-switch commit. Until all of these are in, production uses the current
-backend.
+([IsaInv](../FormLang/IsaInv.form)), exact-value frame rules
+([IsaVal](../FormLang/IsaVal.form)) and binary names for Counts
+([BinCount](../FormLang/BinCount.form)).
 
-Measured on the pilot image (4324 rows): the validator is rows
-2411-4283 (1873 rows). Its compact generated link
-([VLink](../FormLang/VLink.form) `vC`/`vO` chain) is 477 KB and checks in
-0.8 s. The link to the whole image does not fit the 1 MiB import-closure cap:
-the image rows alone are 492 KB as a pin fold, and the full chain is 2.1 MB.
-A window over `@image` that keeps only the validator rows cannot be
-written. Choosing which rows to keep needs elimination from Count or Nat into
-`RowSuffix` (Type3), and Form's eliminators only reach small types (probed).
-Open options: compile the validator as its own module with its own `@image`,
-or a user decision on the cap or cross-root composition.
+The validator is compiled as its own module (19) with its own `@image`, so
+the 1 MiB cap applies to it alone. Measured on the scratch build (1933
+rows): the generated link root states `forall P, P g0 -> P @image` for a
+per-row `ImageFold` chain `g0` and proves `SameW (imageWords g0) (assemble c0)`
+with [VLink](../FormLang/VLink.form) `dv_same`. It is accepted without
+`--unverified` in 1.4 s, with an 878 KB import closure. Changing one
+image row, one instruction or the source is rejected. Even back-edge
+distances need a per-row cast with an opaque motive. Without it the field
+conversion exhausts the budget.
+
+Still open: the validator's loop invariants and the proof that acceptance
+gives the byte half of `HRow` for every row, then the switch commit. Until
+these are in, production uses the current backend.
 
 ## File publication and reboot
 
