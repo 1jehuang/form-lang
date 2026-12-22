@@ -124,7 +124,8 @@ ties. This is a ranked result, not a global drawing optimum.
   query every event. This does not rule out geometric shortcuts that exploit
   correlations between legs.
 - [Extraction](../FormLang/DiagramExtraction.form) checks unconditional
-  replacements for range construction, membership and decimal output.
+  replacements for range construction, membership, [first-match node
+  lookup](../FormLang/DiagramIntern.form) and decimal output.
   The [decimal loop](../FormLang/DiagramDecimalFast.form) writes one digit
   per required byte, including the single zero. These counts are not
   evaluator steps, wall-clock bounds or a proof of the native compiler.
