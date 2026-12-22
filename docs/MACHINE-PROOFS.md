@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-215 `law` proofs, including properties of **those same definitions**.
+220 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1527,6 +1527,28 @@ every byte in that range agrees with the file. This does not require an
 initial promise about the contents of the destination buffer. The
 intervening bookkeeping may change scratch memory. `test_input_application`
 changes the read pointer advance, dispatch, prefix and proof arguments.
+
+[fhServicesLaw](../scripts/kernel/machine/BindSpoolCharges.form)
+also specializes that implication **inside** the paid result. In addition
+to the universal disk theorem, the continuation receives the result of
+[fhLoaded](../scripts/kernel/machine/BindSpoolLoad.form) on the original
+invocation at the same job. [fhAt](../scripts/kernel/machine/BindSpoolSelectors.form)
+fixes both endpoints, after constructing the path and before unlink.
+`frSession` applies the result to the actual nonzero frame size, path,
+data pointer and capacity. The certified session then contains `BIResult`,
+including `BILoad` and its conditional byte, length and close conclusion,
+not an unrelated successful read. `test_paid_input` changes both heaps,
+the destination, capacity, size and the final evidence selection.
+
+The paired result additionally supplies both file conclusions at once.
+[fhJournalLaw](../scripts/kernel/machine/BindSpoolLog.form) uses the same
+reader table as the frame, for every pair of log endpoints. The queue
+premise still observes an actual `biLog`. At payment `bgDeliver` applies
+the byte theorem to the name at slot +8, log buffer, `byLogCap` and
+nonzero length of that job. Thus the log and the frame guarantees occur
+in the same receipt, with different legitimate I/O endpoints. Neither
+one supplies a typing judgment. `test_paid_log` substitutes other
+endpoints, capacity, name offset or result evidence.
 
 For a checked source, [btEmbedded](../scripts/kernel/machine/BindRootReader.form)
 projects the same 131 entries onto the library traversal and file calls.

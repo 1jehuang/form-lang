@@ -1,0 +1,59 @@
+import BindBothReads
+import BindSpoolPoint
+
+# The successful file result includes the exact open/read/close trace
+# and the byte and length contract under the primitive I/O semantics.
+def fhCalled (V S Q : Type1) (step : Q -> BPTable V S -> BPTable V S) : FHAction V S Q :=
+  fun (u : Q) => BIInvoke V S (step u)
+def fhResult (V S Q : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : Q -> V -> V -> V -> V -> BXRel V S) : FHAction V S Q :=
+  fun (u : Q) => BIResult V S lit plus sat less (io u)
+
+def FHLoaded : Prop := forall (V S Q : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : Q -> V -> V -> V -> V -> BXRel V S) (step : Q -> BPTable V S -> BPTable V S) (read : FHPlan V S Q),
+    FHCarry V S Q lit read -> (forall (u : Q), BIResults V S lit plus sat less (io u) (step u)) ->
+    FHResponse V Q lit (read (fhCalled V S Q step)) (read (fhResult V S Q lit plus sat less io))
+
+# Same orientation as BYReport: the job argument follows the capacity.
+def FHLog (V Q : Type1) (lit : W64 -> V) (read got : BILog V Q) : Prop :=
+  forall (name buf cap : V) (u : Q) (len : V), read name buf cap u len ->
+    BCDiff V len (lit bvZero) -> got name buf cap u len
+
+def fhJournal (V S Q : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : Q -> V -> V -> V -> V -> BXRel V S) (start end : Q -> S)
+    (file buf cap : V) (u : Q) (len : V) : Prop :=
+  BIResult V S lit plus sat less (io u) file buf cap (start u) len (end u)
+
+def FHJournal : Prop := forall (V S Q : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : Q -> V -> V -> V -> V -> BXRel V S) (step : Q -> BPTable V S -> BPTable V S) (start end : Q -> S),
+  (forall (u : Q), BIResults V S lit plus sat less (io u) (step u)) ->
+  FHLog V Q lit (biLog V S Q step start end) (fhJournal V S Q lit plus sat less io start end)
+
+def FHPass (V Q : Type1) : Type1 := FHReply V Q -> FHReply V Q -> BILog V Q -> BILog V Q -> Prop
+
+def FHEvery (V Q : Type1) (lit : W64 -> V) (pass : FHPass V Q) : Prop :=
+  forall (take loaded : FHReply V Q) (get noted : BILog V Q),
+  FHResponse V Q lit take loaded -> FHLog V Q lit get noted -> pass take loaded get noted
+
+def FHGeneral : Prop := forall (V Q : Type1) (lit : W64 -> V) (pass : FHPass V Q),
+  FHEvery V Q lit pass -> forall (P : Prop),
+    ((forall (r : FHReply V Q) (f : BILog V Q), pass r r f f) ->
+    (forall (r loaded : FHReply V Q) (f : BILog V Q), FHResponse V Q lit r loaded -> pass r loaded f f) -> P) -> P
+
+# Retain the original all-endpoint reader family and its arbitrary-log
+# case. Also return the paid instance with both observations upgraded.
+def fhServices (V S Q : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : Q -> V -> V -> V -> V -> BXRel V S) (step : Q -> BPTable V S -> BPTable V S)
+    (pass : FHPass V Q) (read : FHPlan V S Q) (fetch : BILog V Q) : Prop :=
+  let call := read (fhCalled V S Q step);
+  let done := read (fhResult V S Q lit plus sat less io);
+  let goal := fun (next : Q -> BPTable V S -> BPTable V S) (take : BIFrame V Q) (log : BILog V Q) => pass take take log log;
+  forall (P : Prop), (BIDisk V S Q lit plus sat less io step goal call fetch -> pass call done fetch fetch ->
+    (forall (start end : Q -> S), pass call done (biLog V S Q step start end)
+      (fhJournal V S Q lit plus sat less io start end)) -> P) -> P
+
+def FHServices : Prop := forall (V S Q : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : Q -> V -> V -> V -> V -> BXRel V S) (step : Q -> BPTable V S -> BPTable V S)
+    (pass : FHPass V Q) (read : FHPlan V S Q) (fetch : BILog V Q),
+    FHCarry V S Q lit read -> (forall (u : Q), BIEmbed V S lit plus sat less (io u) (step u)) ->
+    FHEvery V Q lit pass -> fhServices V S Q lit plus sat less io step pass read fetch

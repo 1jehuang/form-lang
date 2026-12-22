@@ -1185,6 +1185,51 @@ class LinkedBytes(unittest.TestCase):
                  '            (edits u)')
         trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
 
+    def test_paid_log(self):
+        # Do not substitute a different log for the frame's own job.
+        trial = self.admitted_binder(self.proof_order('BindFiles'), [
+            'ArchLaw_fhJournalLaw', 'ArchLaw_fhGeneralLaw'])
+        trial('fhJournalLaw', ('BindSpoolLog', 'len (end u) observed nz',
+              'len (start u) observed nz'))
+        trial('fhGeneralLaw', ('BindSpoolOrdinary', 'every r loaded f f response',
+              'every r r f f response'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('fhServicesLaw', ('BindSpoolCharges', 'io step start end results',
+              'io step start start results'))
+        trial('fhServicesLaw', ('BindSpoolCharges', 'every call done (biLog V S Q step start end)',
+              'every call done (biLog V S Q step end start)'))
+        trial('bgDeliver', ('BindCertificate', 'record (plus j (lit bvEight))',
+              'record (plus j (lit bySource))'))
+        trial('bgDeliver', ('BindCertificate', 'log (lit byLogCap) u size fetched nonempty',
+              'log (lit bvProofBuffer) u size fetched nonempty'))
+        trial('bgPhysical', ('BindComplete', 'getLog noted missing record log stable',
+              'getLog getLog missing record log stable'))
+
+    def test_paid_input(self):
+        # A separately verified reader is not enough. Its returned size,
+        # actual post-read heap and byte interval belong to THIS job.
+        trial = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_fhLoaded', 'ArchLaw_fhAt'])
+        trial('fhAt', ('BindSpoolSelectors', '(copied u) reply nz',
+              '(made u) reply nz'))
+        trial('fhLoaded', ('BindSpoolLoad', 'results u file buf cap s v t',
+              'results u file buf buf s v t'))
+        trial('fhLoaded', ('BindSpoolLoad', 'results u file buf cap s v t',
+              'results u file buf cap t v s'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fjInstall'])
+        trial('fjInstall', ('BindFrameInstall', 'fhAt V (V -> V) Q lit made copied',
+              'fhAt V (V -> V) Q lit made made'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('fhServicesLaw', ('BindSpoolCharges', 'accept call done fetch',
+              'accept call call fetch'))
+        trial('frSession', ('BindReportSession', 'respond file buf (lit bvProofBuffer) bytes got nz',
+              'respond file buf (lit bvProofBuffer) size got nz'))
+        trial('frSession', ('BindReportSession', 'respond file buf (lit bvProofBuffer)',
+              'respond file table (lit bvProofBuffer)'))
+        trial('bgDeliver', ('BindCertificate', '(loaded u) (respond u) (entered u)',
+              '(read u) (respond u) (entered u)'))
+        trial('bgPhysical', ('BindComplete', 'takeFile loaded count (erase io)',
+              'takeFile takeFile count (erase io)'))
+
     def test_spool_entry(self):
         # The role probe and file-name interpreter must start on the
         # incoming heap. The read must use the resulting image and the
