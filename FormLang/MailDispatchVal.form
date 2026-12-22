@@ -1,0 +1,124 @@
+import MailEngineVal
+import MailWireVal
+
+# L3 part 2 of the KServiceDeviceImage `history` port: dispatch and
+# applyOne respect value equality, for any value-respecting guest vm.
+# PROVED, no axioms: ed_dispatch, ed_applyOne (plus forcer etas ed_resp_eta,
+# ed_ra_eta and Bit/Resp helpers).
+
+def VMEq : (N -> BS -> spON) -> (N -> BS -> spON) -> Prop := fun (vm vm2 : N -> BS -> spON) =>
+  forall (i i2 : N) (c c2 : BS), VEq i i2 -> BSEq c c2 -> ONEq (vm i c) (vm2 i2 c2)
+theorem ed_engine : VMEq engine engine := fun (i i2 : N) (c c2 : BS) (ei : VEq i i2) (ec : BSEq c c2) => ev_engine i i2 ei c c2 ec
+def RAEq : RA -> RA -> Prop := fun (r r2 : RA) => And (RespEq (RA_r r) (RA_r r2)) (AccEq (RA_a r) (RA_a r2))
+def SEq : (N -> Acc) -> (N -> Acc) -> Prop := fun (s s2 : N -> Acc) => forall (i i2 : N), VEq i i2 -> AccEq (s i) (s2 i2)
+def RBkEq : RBk -> RBk -> Prop := fun (r r2 : RBk) => And (RespEq (RBk_r r) (RBk_r r2)) (SEq (RBk_s r) (RBk_s r2))
+
+theorem ed_notB (a a2 : Bit) (e : Eq Bit a a2) : Eq Bit (notB a) (notB a2) := @eq_congr Bit Bit a a2 notB e
+theorem ed_orB (a a2 b b2 : Bit) (ea : Eq Bit a a2) (eb : Eq Bit b b2) : Eq Bit (orB a b) (orB a2 b2) :=
+  @eq_subst Bit a a2 (fun (z : Bit) => Eq Bit (orB a b) (orB z b2)) ea (@eq_congr Bit Bit b b2 (orB a) eb)
+def accInd2 : forall (C : Acc -> Prop), (forall (e f : N), C (acc e f)) -> forall (x : Acc), C x := %rec
+def respInd2 : forall (C : Resp -> Prop), C rejected -> C cancelled -> C invalid -> (forall (v : N), C (result v)) -> forall (x : Resp), C x := %rec
+def raInd : forall (C : RA -> Prop), (forall (r : Resp) (a : Acc), C (ra r a)) -> forall (x : RA), C x := %rec
+
+theorem ed_resp_eta : forall (x : Resp) (R : Type) (k : Resp -> R), Eq R (fResp R x k) (k x) :=
+  respInd2 (fun (x : Resp) => forall (R : Type) (k : Resp -> R), Eq R (fResp R x k) (k x))
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k rejected)) (fun (R : Type) (k : Resp -> R) => eq_refl (k cancelled))
+    (fun (R : Type) (k : Resp -> R) => eq_refl (k invalid))
+    (fun (v : N) (R : Type) (k : Resp -> R) => mf_n R v (fun (y : N) => k (result y)))
+theorem ed_ra_eta : forall (x : RA) (R : Type) (k : RA -> R), Eq R (fRA R x k) (k x) :=
+  raInd (fun (x : RA) => forall (R : Type) (k : RA -> R), Eq R (fRA R x k) (k x))
+    (fun (r : Resp) (a : Acc) (R : Type) (k : RA -> R) =>
+      @eq_trans R (fRA R (ra r a) k) (fAcc R a (fun (y1 : Acc) => k (ra r y1))) (k (ra r a))
+        (ed_resp_eta r R (fun (y0 : Resp) => fAcc R a (fun (y1 : Acc) => k (ra y0 y1))))
+        (wv_acc_eta a R (fun (y1 : Acc) => k (ra r y1))))
+
+def toResp : spON -> Resp := fun (o : spON) => ONRec (fun (x : spON) => Resp) invalid (fun (v : N) => result v) o
+theorem ed_toResp (o o2 : spON) (e : ONEq o o2) : RespEq (toResp o) (toResp o2) :=
+  onInd (fun (x : spON) => ONEq x o2 -> RespEq (toResp x) (toResp o2))
+    (onInd (fun (y : spON) => ONEq ONNone y -> RespEq invalid (toResp y)) (fun (t : Truth) => truth) (fun (v2 : N) (f : Falsity) => f (RespEq invalid (result v2))) o2)
+    (fun (v : N) => onInd (fun (y : spON) => ONEq (ONSome v) y -> RespEq (result v) (toResp y)) (fun (f : Falsity) => f (RespEq (result v) invalid)) (fun (v2 : N) (ev : VEq v v2) => ev) o2)
+    o e
+
+# Projections of ReqEq / AccEq.
+def RQ : Req -> Req -> Prop := fun (q q2 : Req) => VEq (Req_input q) (Req_input q2)
+theorem ed_q_owner (q q2 : Req) (e : ReqEq q q2) : VEq (Req_owner q) (Req_owner q2) := @and_left (VEq (Req_owner q) (Req_owner q2)) (And (VEq (Req_epoch q) (Req_epoch q2)) (And (VEq (Req_input q) (Req_input q2)) (And (BSEq (Req_code q) (Req_code q2)) (Eq Bit (Req_cancel q) (Req_cancel q2))))) e
+def RT1 : Req -> Req -> Prop := fun (q q2 : Req) => And (VEq (Req_epoch q) (Req_epoch q2)) (And (VEq (Req_input q) (Req_input q2)) (And (BSEq (Req_code q) (Req_code q2)) (Eq Bit (Req_cancel q) (Req_cancel q2))))
+def RT2 : Req -> Req -> Prop := fun (q q2 : Req) => And (VEq (Req_input q) (Req_input q2)) (And (BSEq (Req_code q) (Req_code q2)) (Eq Bit (Req_cancel q) (Req_cancel q2)))
+def RT3 : Req -> Req -> Prop := fun (q q2 : Req) => And (BSEq (Req_code q) (Req_code q2)) (Eq Bit (Req_cancel q) (Req_cancel q2))
+theorem ed_q1 (q q2 : Req) (e : ReqEq q q2) : RT1 q q2 := @and_right (VEq (Req_owner q) (Req_owner q2)) (RT1 q q2) e
+theorem ed_q2 (q q2 : Req) (e : ReqEq q q2) : RT2 q q2 := @and_right (VEq (Req_epoch q) (Req_epoch q2)) (RT2 q q2) (ed_q1 q q2 e)
+theorem ed_q3 (q q2 : Req) (e : ReqEq q q2) : RT3 q q2 := @and_right (VEq (Req_input q) (Req_input q2)) (RT3 q q2) (ed_q2 q q2 e)
+theorem ed_q_epoch (q q2 : Req) (e : ReqEq q q2) : VEq (Req_epoch q) (Req_epoch q2) := @and_left (VEq (Req_epoch q) (Req_epoch q2)) (RT2 q q2) (ed_q1 q q2 e)
+theorem ed_q_input (q q2 : Req) (e : ReqEq q q2) : VEq (Req_input q) (Req_input q2) := @and_left (VEq (Req_input q) (Req_input q2)) (RT3 q q2) (ed_q2 q q2 e)
+theorem ed_q_code (q q2 : Req) (e : ReqEq q q2) : BSEq (Req_code q) (Req_code q2) := @and_left (BSEq (Req_code q) (Req_code q2)) (Eq Bit (Req_cancel q) (Req_cancel q2)) (ed_q3 q q2 e)
+theorem ed_q_cancel (q q2 : Req) (e : ReqEq q q2) : Eq Bit (Req_cancel q) (Req_cancel q2) := @and_right (BSEq (Req_code q) (Req_code q2)) (Eq Bit (Req_cancel q) (Req_cancel q2)) (ed_q3 q q2 e)
+theorem ed_a_epoch (a a2 : Acc) (e : AccEq a a2) : VEq (Acc_epoch a) (Acc_epoch a2) := @and_left (VEq (Acc_epoch a) (Acc_epoch a2)) (VEq (Acc_fuel a) (Acc_fuel a2)) e
+theorem ed_a_fuel (a a2 : Acc) (e : AccEq a a2) : VEq (Acc_fuel a) (Acc_fuel a2) := @and_right (VEq (Acc_epoch a) (Acc_epoch a2)) (VEq (Acc_fuel a) (Acc_fuel a2)) e
+theorem ed_acc (e e2 f f2 : N) (he : VEq e e2) (hf : VEq f f2) : AccEq (acc e f) (acc e2 f2) := @and_intro (VEq e e2) (VEq f f2) he hf
+theorem ed_ra (r r2 : Resp) (a a2 : Acc) (hr : RespEq r r2) (ha : AccEq a a2) : RAEq (ra r a) (ra r2 a2) := @and_intro (RespEq r r2) (AccEq a a2) hr ha
+
+# dispatch, after forcing.
+def dB : (N -> BS -> spON) -> Acc -> Req -> N -> RA := fun (vm : N -> BS -> spON) (a : Acc) (q : Req) (len : N) =>
+  pick RA (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a))) (ra rejected a)
+    (pick RA (Req_cancel q) (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
+      (pick RA (orB (nlt k256 len) (nlt (Acc_fuel a) len)) (ra rejected a)
+        (ra (toResp (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) len)))))
+theorem ed_dispatch_eq (vm : N -> BS -> spON) (a : Acc) (q : Req) : Eq RA (dispatch vm a q) (dB vm a q (bsLen (Req_code q))) :=
+  @eq_trans RA (dispatch vm a q) (fReq RA q (fun (q1 : Req) => fN RA (bsLen (Req_code q1)) (dB vm a q1))) (dB vm a q (bsLen (Req_code q)))
+    (wv_acc_eta a RA (fun (a1 : Acc) => fReq RA q (fun (q1 : Req) => fN RA (bsLen (Req_code q1)) (dB vm a1 q1))))
+    (@eq_trans RA (fReq RA q (fun (q1 : Req) => fN RA (bsLen (Req_code q1)) (dB vm a q1))) (fN RA (bsLen (Req_code q)) (dB vm a q)) (dB vm a q (bsLen (Req_code q)))
+      (fReq_eta q RA (fun (q1 : Req) => fN RA (bsLen (Req_code q1)) (dB vm a q1)))
+      (mf_n RA (bsLen (Req_code q)) (dB vm a q)))
+theorem ed_dB (vm vm2 : N -> BS -> spON) (ev : VMEq vm vm2) (a a2 : Acc) (ea : AccEq a a2) (q q2 : Req) (eq : ReqEq q q2) (l l2 : N) (el : VEq l l2) : RAEq (dB vm a q l) (dB vm2 a2 q2 l2) :=
+  ev_pick RA RAEq (orB (notB (neq (Req_epoch q) (Acc_epoch a))) (nle kMax (Acc_epoch a))) (orB (notB (neq (Req_epoch q2) (Acc_epoch a2))) (nle kMax (Acc_epoch a2)))
+    (ed_orB (notB (neq (Req_epoch q) (Acc_epoch a))) (notB (neq (Req_epoch q2) (Acc_epoch a2))) (nle kMax (Acc_epoch a)) (nle kMax (Acc_epoch a2))
+      (ed_notB (neq (Req_epoch q) (Acc_epoch a)) (neq (Req_epoch q2) (Acc_epoch a2)) (nv_neq (Req_epoch q) (Req_epoch q2) (Acc_epoch a) (Acc_epoch a2) (ed_q_epoch q q2 eq) (ed_a_epoch a a2 ea)))
+      (nv_nle kMax kMax (Acc_epoch a) (Acc_epoch a2) (eq_refl (val kMax)) (ed_a_epoch a a2 ea)))
+    (ra rejected a) (ra rejected a2)
+    (pick RA (Req_cancel q) (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)))
+      (pick RA (orB (nlt k256 l) (nlt (Acc_fuel a) l)) (ra rejected a)
+        (ra (toResp (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) l)))))
+    (pick RA (Req_cancel q2) (ra cancelled (acc (nsucc (Acc_epoch a2)) (Acc_fuel a2)))
+      (pick RA (orB (nlt k256 l2) (nlt (Acc_fuel a2) l2)) (ra rejected a2)
+        (ra (toResp (vm2 (Req_input q2) (Req_code q2))) (acc (nsucc (Acc_epoch a2)) (nsubV (Acc_fuel a2) l2)))))
+    (ed_ra rejected rejected a a2 truth ea)
+    (ev_pick RA RAEq (Req_cancel q) (Req_cancel q2) (ed_q_cancel q q2 eq)
+      (ra cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a))) (ra cancelled (acc (nsucc (Acc_epoch a2)) (Acc_fuel a2)))
+      (pick RA (orB (nlt k256 l) (nlt (Acc_fuel a) l)) (ra rejected a)
+        (ra (toResp (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) l))))
+      (pick RA (orB (nlt k256 l2) (nlt (Acc_fuel a2) l2)) (ra rejected a2)
+        (ra (toResp (vm2 (Req_input q2) (Req_code q2))) (acc (nsucc (Acc_epoch a2)) (nsubV (Acc_fuel a2) l2))))
+      (ed_ra cancelled cancelled (acc (nsucc (Acc_epoch a)) (Acc_fuel a)) (acc (nsucc (Acc_epoch a2)) (Acc_fuel a2)) truth
+        (ed_acc (nsucc (Acc_epoch a)) (nsucc (Acc_epoch a2)) (Acc_fuel a) (Acc_fuel a2) (nv_nsucc (Acc_epoch a) (Acc_epoch a2) (ed_a_epoch a a2 ea)) (ed_a_fuel a a2 ea)))
+      (ev_pick RA RAEq (orB (nlt k256 l) (nlt (Acc_fuel a) l)) (orB (nlt k256 l2) (nlt (Acc_fuel a2) l2))
+        (ed_orB (nlt k256 l) (nlt k256 l2) (nlt (Acc_fuel a) l) (nlt (Acc_fuel a2) l2) (nv_nlt k256 k256 l l2 (eq_refl (val k256)) el) (nv_nlt (Acc_fuel a) (Acc_fuel a2) l l2 (ed_a_fuel a a2 ea) el))
+        (ra rejected a) (ra rejected a2)
+        (ra (toResp (vm (Req_input q) (Req_code q))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) l)))
+        (ra (toResp (vm2 (Req_input q2) (Req_code q2))) (acc (nsucc (Acc_epoch a2)) (nsubV (Acc_fuel a2) l2)))
+        (ed_ra rejected rejected a a2 truth ea)
+        (ed_ra (toResp (vm (Req_input q) (Req_code q))) (toResp (vm2 (Req_input q2) (Req_code q2))) (acc (nsucc (Acc_epoch a)) (nsubV (Acc_fuel a) l)) (acc (nsucc (Acc_epoch a2)) (nsubV (Acc_fuel a2) l2))
+          (ed_toResp (vm (Req_input q) (Req_code q)) (vm2 (Req_input q2) (Req_code q2)) (ev (Req_input q) (Req_input q2) (Req_code q) (Req_code q2) (ed_q_input q q2 eq) (ed_q_code q q2 eq)))
+          (ed_acc (nsucc (Acc_epoch a)) (nsucc (Acc_epoch a2)) (nsubV (Acc_fuel a) l) (nsubV (Acc_fuel a2) l2) (nv_nsucc (Acc_epoch a) (Acc_epoch a2) (ed_a_epoch a a2 ea)) (nv_nsubV (Acc_fuel a) (Acc_fuel a2) l l2 (ed_a_fuel a a2 ea) el)))))
+theorem ed_dispatch (vm vm2 : N -> BS -> spON) (ev : VMEq vm vm2) (a a2 : Acc) (ea : AccEq a a2) (q q2 : Req) (eq : ReqEq q q2) : RAEq (dispatch vm a q) (dispatch vm2 a2 q2) :=
+  ev_rw2 RA RAEq (dispatch vm a q) (dB vm a q (bsLen (Req_code q))) (dispatch vm2 a2 q2) (dB vm2 a2 q2 (bsLen (Req_code q2)))
+    (ed_dispatch_eq vm a q) (ed_dispatch_eq vm2 a2 q2)
+    (ed_dB vm vm2 ev a a2 ea q q2 eq (bsLen (Req_code q)) (bsLen (Req_code q2)) (wv_bsLen (Req_code q) (Req_code q2) (ed_q_code q q2 eq)))
+
+# applyOne.
+def aB : (N -> Acc) -> Req -> RA -> RBk := fun (s : N -> Acc) (q : Req) (out : RA) =>
+  rbk (RA_r out) (fun (i : N) => pick Acc (eqN i (Req_owner q)) (RA_a out) (s i))
+theorem ed_applyOne_eq (vm : N -> BS -> spON) (s : N -> Acc) (q : Req) : Eq RBk (applyOne vm s q) (aB s q (dispatch vm (s (Req_owner q)) q)) :=
+  @eq_trans RBk (applyOne vm s q) (fRA RBk (dispatch vm (s (Req_owner q)) q) (aB s q)) (aB s q (dispatch vm (s (Req_owner q)) q))
+    (fReq_eta q RBk (fun (q1 : Req) => fRA RBk (dispatch vm (s (Req_owner q1)) q1) (aB s q1)))
+    (ed_ra_eta (dispatch vm (s (Req_owner q)) q) RBk (aB s q))
+theorem ed_applyOne (vm vm2 : N -> BS -> spON) (ev : VMEq vm vm2) (s s2 : N -> Acc) (es : SEq s s2) (q q2 : Req) (eq : ReqEq q q2) : RBkEq (applyOne vm s q) (applyOne vm2 s2 q2) :=
+  ev_rw2 RBk RBkEq (applyOne vm s q) (aB s q (dispatch vm (s (Req_owner q)) q)) (applyOne vm2 s2 q2) (aB s2 q2 (dispatch vm2 (s2 (Req_owner q2)) q2))
+    (ed_applyOne_eq vm s q) (ed_applyOne_eq vm2 s2 q2)
+    ((fun (o o2 : RA) (eo : RAEq o o2) =>
+      @and_intro (RespEq (RA_r o) (RA_r o2)) (SEq (fun (i : N) => pick Acc (eqN i (Req_owner q)) (RA_a o) (s i)) (fun (i : N) => pick Acc (eqN i (Req_owner q2)) (RA_a o2) (s2 i)))
+        (@and_left (RespEq (RA_r o) (RA_r o2)) (AccEq (RA_a o) (RA_a o2)) eo)
+        (fun (i i2 : N) (ei : VEq i i2) =>
+          ev_pick Acc AccEq (eqN i (Req_owner q)) (eqN i2 (Req_owner q2)) (nv_eqN i i2 (Req_owner q) (Req_owner q2) ei (ed_q_owner q q2 eq))
+            (RA_a o) (RA_a o2) (s i) (s2 i2) (@and_right (RespEq (RA_r o) (RA_r o2)) (AccEq (RA_a o) (RA_a o2)) eo) (es i i2 ei)))
+      (dispatch vm (s (Req_owner q)) q) (dispatch vm2 (s2 (Req_owner q2)) q2)
+      (ed_dispatch vm vm2 ev (s (Req_owner q)) (s2 (Req_owner q2)) (es (Req_owner q) (Req_owner q2) (ed_q_owner q q2 eq)) q q2 eq))
