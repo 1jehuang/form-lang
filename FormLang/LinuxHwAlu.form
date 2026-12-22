@@ -147,3 +147,72 @@ theorem hw_add_agree : forall (h : Count -> Count) (s : MSt) (H : Regs) (r : Cou
     both_right (forall (R : HPath), HSave h R -> HBankSave h R -> HDst h R r pr Hf)
       (forall (s : MSt) (H : Regs) (v : Word), HwAgree h s H -> HwInj h -> HwAgree h (setReg s r v) (Hf H v)) dok
       s H (hwG s i j) ag inj
+
+# Subtraction arguments: sub rax,home (29 /r) or sub rax,[rbp+d] (2b 45 d),
+# each followed by the borrow mask sbb/not/and.
+def HArgM : Count -> (Count -> Count) -> HPath -> Count -> (LBytes -> LBytes) -> Prop :=
+  fun (w : Count) (h : Count -> Count) (R : HPath) (j : Count) (pre : LBytes -> LBytes) =>
+  forall (s : MSt) (H : Regs) (ax : Word) (dx : Word) (x : Count) (y : Count) (c : Count) (v : Count) (m : Count) (n : Count) (g : Word)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count),
+    HwAgree h s H -> ResultW ax x -> ResultW (regs s j) y -> rvLess x y c -> RvWrap w x y v ->
+    RvWrap w c w1 m -> rvMask w v m n -> ResultW g n ->
+    R xs s H g (EqN m) q t T ev -> R (pre xs) s H ax dx q t T ev
+def ArgMOK : Count -> (Count -> Count) -> Count -> (LBytes -> LBytes) -> Prop :=
+  fun (w : Count) (h : Count -> Count) (j : Count) (pre : LBytes -> LBytes) =>
+  forall (R : HPath), HMinus w h R -> HMinusBank w h R -> HArgM w h R j pre
+def hMask : LBytes -> LBytes := fun (xs : LBytes) => x48 (x19 (xd2 (x48 (xf7 (xd2 (x48 (x21 (xd0 xs))))))))
+theorem argm_hw : forall (w : Count) (h : Count -> Count) (j : Count) (k : Count) (lo : Count) (b : Count),
+    HwHome h j k -> HwSplit k lo b ->
+    ArgMOK w h j (fun (xs : LBytes) => hRexR b (x29 (hRegRm lo zeroN (hMask xs))))
+  by term fun (w : Count) (h : Count -> Count) (j : Count) (k : Count) (lo : Count) (b : Count)
+    (hj : HwHome h j k) (sp : HwSplit k lo b) (R : HPath) (doMinus : HMinus w h R) (doMinusBank : HMinusBank w h R)
+    (s : MSt) (H : Regs) (ax : Word) (dx : Word) (x : Count) (y : Count) (c : Count) (v : Count) (m : Count) (n : Count) (g : Word)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count)
+    (ag : HwAgree h s H) (rx : ResultW ax x) (ry : ResultW (regs s j) y) (lc : rvLess x y c) (dv : RvWrap w x y v)
+    (mk : RvWrap w c w1 m) (bd : rvMask w v m n) (rg : ResultW g n) (cont : R xs s H g (EqN m) q t T ev) =>
+    doMinus s H ax dx j k lo b x y c v m n g xs q t T ev hj sp rx (hw_result h s H j k y ag hj ry) lc dv mk bd rg cont
+theorem argm_bank : forall (w : Count) (h : Count -> Count) (j : Count) (a : Count),
+    HwBanked h j -> LHome j a ->
+    ArgMOK w h j (fun (xs : LBytes) => x48 (x2b (x45 (lByte a (hMask xs)))))
+  by term fun (w : Count) (h : Count -> Count) (j : Count) (a : Count)
+    (nb : HwBanked h j) (ha : LHome j a) (R : HPath) (doMinus : HMinus w h R) (doMinusBank : HMinusBank w h R)
+    (s : MSt) (H : Regs) (ax : Word) (dx : Word) (x : Count) (y : Count) (c : Count) (v : Count) (m : Count) (n : Count) (g : Word)
+    (xs : LBytes) (q : Count) (t : MSt) (T : Regs) (ev : Count)
+    (ag : HwAgree h s H) (rx : ResultW ax x) (ry : ResultW (regs s j) y) (lc : rvLess x y c) (dv : RvWrap w x y v)
+    (mk : RvWrap w c w1 m) (bd : rvMask w v m n) (rg : ResultW g n) (cont : R xs s H g (EqN m) q t T ev) =>
+    doMinusBank s H ax dx j a x y c v m n g xs q t T ev nb ha rx ry lc dv mk bd rg cont
+
+def hwS : MSt -> Count -> Count -> Word := fun (s : MSt) (i : Count) (j : Count) =>
+  bindW (regs s i) (fun (l : Count) => bindW (regs s j) (subW l))
+# sub r,i,j under any homes lands exactly on execB (subI r i j).
+theorem hw_sub : forall (w : Count) (h : Count -> Count) (nx : Count) (s : MSt) (H : Regs)
+    (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes)
+    (Hf : Regs -> Word -> Regs) (x : Count) (y : Count),
+    SrcOK h i pi -> ArgMOK w h j pj -> DstOK h r pr Hf -> HwAgree h s H ->
+    ResultW (regs s i) x -> ResultW (regs s j) y -> IsCount w -> RvWithin w x -> RvWithin w y ->
+    HRun w h nx (pi (pj (pr lNil))) s H nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN
+  by term fun (w : Count) (h : Count -> Count) (nx : Count) (s : MSt) (H : Regs)
+    (r : Count) (i : Count) (j : Count) (pi : LBytes -> LBytes) (pj : LBytes -> LBytes) (pr : LBytes -> LBytes)
+    (Hf : Regs -> Word -> Regs) (x : Count) (y : Count)
+    (so : SrcOK h i pi) (ao : ArgMOK w h j pj) (dok : DstOK h r pr Hf) (ag : HwAgree h s H)
+    (hx : ResultW (regs s i) x) (hy : ResultW (regs s j) y) (hw : IsCount w) (fx : RvWithin w x) (fy : RvWithin w y)
+    (ax : Word) (dx : Word) (R : HPath)
+    (doReadA : HReadA h R) (doReadD : HReadD h R) (doSave : HSave h R)
+    (doBankA : HBankA h R) (doBankD : HBankD h R) (doBankSave : HBankSave h R)
+    (doPlus : HPlus w h R) (doMinus : HMinus w h R) (doPlusBank : HPlusBank w h R) (doMinusBank : HMinusBank w h R)
+    (doEnd : HEnd nx R) =>
+    rv_mask_result w x y hw fx fy (R (pi (pj (pr lNil))) s H ax dx nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN)
+      (fun (cf : Count) (v : Count) (m : Count) (n : Count) (hcf : IsCount cf)
+        (borrow : rvLess x y cf) (diff : RvWrap w x y v) (mask : RvWrap w cf w1 m)
+        (band : rvMask w v m n) (value : ResultW (subW x y) n) =>
+      so R doReadA doBankA s H ax dx (pj (pr lNil)) nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN ag
+        (fun (g : Word) (e : RvSame g (regs s i)) =>
+          ao R doMinus doMinusBank s H g dx x y cf v m n (hwS s i j) (pr lNil)
+            nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN ag
+            (rv_same_result (regs s i) g x (rv_same_rev g (regs s i) e) hx) hy borrow diff mask band
+            (result_bind (regs s i) (fun (l : Count) => bindW (regs s j) (subW l)) x n hx
+              (result_bind (regs s j) (subW x) y n hy value))
+            (both_left (forall (R : HPath), HSave h R -> HBankSave h R -> HDst h R r pr Hf)
+              (forall (s : MSt) (H : Regs) (v : Word), HwAgree h s H -> HwInj h -> HwAgree h (setReg s r v) (Hf H v)) dok
+              R doSave doBankSave s H (hwS s i j) (EqN m) lNil nx (execB (subI r i j) s) (Hf H (hwS s i j)) zeroN
+              (doEnd (setReg s r (hwS s i j)) (Hf H (hwS s i j)) (hwS s i j) (EqN m)))))
