@@ -1,70 +1,83 @@
-import BindWork
-import BindFlatTrace
+import BindTrialActions
 
-# Relate the same computation with and without address checks. The left
-# side asks only for local checks. Carry I forward and J backward. The
-# right-hand RAM trace is needed only once J holds at the exit.
-def dvOp (V : Type1) (I J : VRHeap V -> Prop) (op : VROp V) (s : VRHeap V) (v : V) (t : VRHeap V) : Prop :=
-  forall (P : Prop), ((J t -> op s v t) -> (I s -> I t) -> (J t -> J s) -> P) -> P
+# The left interpretation executes the checked program on S. Its calls
+# preserve the bus representation, carry I forward and J backward. The
+# right records the word-level typing derivation, available once J holds.
+def dvOp (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (op : VROp V)
+    (s : S) (v : V) (t : S) : Prop :=
+  let m := fxImage V S bus s;
+  let n := fxImage V S bus t;
+  fxGood V S bus s -> forall (P : Prop), (fxGood V S bus t ->
+    (J n -> op m v n) -> (I m -> I n) -> (J n -> J m) -> P) -> P
 
-# The reset precedes all critical reads in Judge. Its caller does not
-# preserve temporary fields from a previous, possibly failed, attempt.
-def dvHead (V : Type1) (I J : VRHeap V -> Prop) (op : VROp V) (s : VRHeap V) (x : V) (t : VRHeap V) : Prop :=
-  forall (P : Prop), ((J t -> op s x t) -> (I s -> I t) -> P) -> P
+# Reset precedes all critical reads, so it does not have to preserve
+# temporary fields from the previous attempt.
+def dvHead (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (op : VROp V)
+    (s : S) (x : V) (t : S) : Prop :=
+  let m := fxImage V S bus s;
+  let n := fxImage V S bus t;
+  fxGood V S bus s -> forall (P : Prop), (fxGood V S bus t -> (J n -> op m x n) -> (I m -> I n) -> P) -> P
 
-def DVLink (V : Type1) (I J : VRHeap V -> Prop) (a b : VROp V) : Prop :=
-  forall (s : VRHeap V) (v : V) (t : VRHeap V), a s v t -> dvOp V I J b s v t
+def DVLink (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (a : BXRel V S) (b : VROp V) : Prop :=
+  forall (s : S) (v : V) (t : S), a s v t -> dvOp V S bus I J b s v t
 
-def DVSide (V : Type1) : Type1 := VRCode V -> VRCode V -> VRCode V
-def dvLeft (V : Type1) (x y : VRCode V) : VRCode V := x
-def dvRight (V : Type1) (x y : VRCode V) : VRCode V := y
+def DVPair (V S : Type1) : Type2 := forall (R : Type1), (BXCode V S -> VRCode V -> R) -> R
 
-def DVPair (V : Type1) : Type1 := DVSide V -> VRCode V
+def dvPair (V S : Type1) (a : BXCode V S) (b : VRCode V) : DVPair V S :=
+  fun (R : Type1) (use : BXCode V S -> VRCode V -> R) => use a b
 
-def DVBoth (V : Type1) (I J : VRHeap V -> Prop) (pair : DVPair V) : Prop :=
-  DVLink V I J (bxRun V (VRHeap V) (pair (dvLeft V))) (bxRun V (VRHeap V) (pair (dvRight V)))
+def dvLeft (V S : Type1) (pair : DVPair V S) : BXCode V S :=
+  pair (BXCode V S) (fun (a : BXCode V S) (b : VRCode V) => a)
+def dvRight (V S : Type1) (pair : DVPair V S) : VRCode V :=
+  pair (VRCode V) (fun (a : BXCode V S) (b : VRCode V) => b)
 
-def dvReturn (V : Type1) (x : V) (m : DVSide V) : VRCode V := bxReturn V (VRHeap V) x
+def DVBoth (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (pair : DVPair V S) : Prop :=
+  DVLink V S bus I J (bxRun V S (dvLeft V S pair)) (bxRun V (VRHeap V) (dvRight V S pair))
 
-def dvFork (V : Type1) (test : V -> V -> Prop) (x y : V) (a b : DVPair V) (m : DVSide V) : VRCode V :=
-  bxBranch V (VRHeap V) test x y (a m) (b m)
+def dvReturn (V S : Type1) (x : V) : DVPair V S :=
+  dvPair V S (bxReturn V S x) (bxReturn V (VRHeap V) x)
 
-def dvLoad (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (h : VRHeap V) (watch : DVEdit V)
-    (p i : V) (k : V -> DVPair V) (m : DVSide V) : VRCode V :=
-  m (dvRead V plus watch p i (fun (x : V) => k x m))
-    (vrLoad V plus sel h p i (fun (x : V) => k x m))
+def dvFork (V S : Type1) (test : V -> V -> Prop) (x y : V) (a b : DVPair V S) : DVPair V S :=
+  dvPair V S (bxBranch V S test x y (dvLeft V S a) (dvLeft V S b))
+    (bxBranch V (VRHeap V) test x y (dvRight V S a) (dvRight V S b))
 
-def dvPeek (V : Type1) (plus : V -> V -> V) (p i : V) (k : V -> DVPair V) (m : DVSide V) : VRCode V :=
-  bxRead V (VRHeap V) (vrFields V plus) p i (fun (x : V) => k x m)
+def dvLoad (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V)
+    (h : VRHeap V) (watch : DVEdit V) (p i : V) (k : V -> DVPair V S) : DVPair V S :=
+  dvPair V S (fxLoad V S bus plus watch p i (fun (x : V) => dvLeft V S (k x)))
+    (vrLoad V plus sel h p i (fun (x : V) => dvRight V S (k x)))
 
-def dvStore (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
-    (p i x : V) (k : DVPair V) (m : DVSide V) : VRCode V :=
-  m (dvLocal V plus sel may watch p i x (k m)) (bxWrite V (VRHeap V) (vrPut V plus sel) p i x (k m))
+def dvPeek (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (p i : V) (k : V -> DVPair V S) : DVPair V S :=
+  dvPair V S (fxPeek V S bus plus p i (fun (x : V) => dvLeft V S (k x)))
+    (bxRead V (VRHeap V) (vrFields V plus) p i (fun (x : V) => dvRight V S (k x)))
 
-def dvUse (V : Type1) (a b : VROp V) (k : V -> DVPair V) (m : DVSide V) : VRCode V :=
-  let call := bxUse V (VRHeap V);
-  let next := fun (x : V) => k x m;
-  m (call a next) (call b next)
+def dvStore (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (p i x : V) (k : DVPair V S) : DVPair V S :=
+  dvPair V S (fxLocal V S bus plus sel may watch p i x (dvLeft V S k))
+    (bxWrite V (VRHeap V) (vrPut V plus sel) p i x (dvRight V S k))
 
-def DVReturn : Prop := forall (V : Type1) (I J : VRHeap V -> Prop) (x : V), DVBoth V I J (dvReturn V x)
+def dvUse (V S : Type1) (a : BXRel V S) (b : VROp V) (k : V -> DVPair V S) : DVPair V S :=
+  dvPair V S (bxUse V S a (fun (x : V) => dvLeft V S (k x)))
+    (bxUse V (VRHeap V) b (fun (x : V) => dvRight V S (k x)))
 
-def DVFork : Prop := forall (V : Type1) (I J : VRHeap V -> Prop) (test : V -> V -> Prop)
-    (x y : V) (a b : DVPair V), DVBoth V I J a -> DVBoth V I J b -> DVBoth V I J (dvFork V test x y a b)
+def DVReturn : Prop := forall (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (x : V), DVBoth V S bus I J (dvReturn V S x)
 
-def DVLoad : Prop := forall (V : Type1) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
-    (sel : VRSel V) (h : VRHeap V) (watch : DVEdit V), DVGaps V plus sel watch h J ->
-    forall (p i : V) (k : V -> DVPair V),
-  (forall (x : V), DVBoth V I J (k x)) -> DVBoth V I J (dvLoad V plus sel h watch p i k)
+def DVFork : Prop := forall (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (test : V -> V -> Prop)
+    (x y : V) (a b : DVPair V S), DVBoth V S bus I J a -> DVBoth V S bus I J b -> DVBoth V S bus I J (dvFork V S test x y a b)
 
-def DVPeek : Prop := forall (V : Type1) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
-    (p i : V) (k : V -> DVPair V),
-  (forall (x : V), DVBoth V I J (k x)) -> DVBoth V I J (dvPeek V plus p i k)
+def DVLoad : Prop := forall (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
+    (sel : VRSel V) (h : VRHeap V) (watch : DVEdit V), FXReads V S bus -> DVGaps V plus sel watch h J ->
+    forall (p i : V) (k : V -> DVPair V S),
+  (forall (x : V), DVBoth V S bus I J (k x)) -> DVBoth V S bus I J (dvLoad V S bus plus sel h watch p i k)
 
-def DVStore : Prop := forall (V : Type1) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
-    (sel : VRSel V) (may watch : DVEdit V), DVSteps V sel may I -> DVBack V plus sel may watch J ->
-    forall (p i x : V) (k : DVPair V),
-      DVBoth V I J k -> DVBoth V I J (dvStore V plus sel may watch p i x k)
+def DVPeek : Prop := forall (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (plus : V -> V -> V), FXReads V S bus ->
+    forall (p i : V) (k : V -> DVPair V S),
+  (forall (x : V), DVBoth V S bus I J (k x)) -> DVBoth V S bus I J (dvPeek V S bus plus p i k)
 
-def DVUse : Prop := forall (V : Type1) (I J : VRHeap V -> Prop) (a b : VROp V),
-  DVLink V I J a b -> forall (k : V -> DVPair V),
-    (forall (x : V), DVBoth V I J (k x)) -> DVBoth V I J (dvUse V a b k)
+def DVStore : Prop := forall (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
+    (sel : VRSel V) (may watch : DVEdit V), FXStores V S bus sel -> DVSteps V sel may I -> DVBack V plus sel may watch J ->
+    forall (p i x : V) (k : DVPair V S),
+      DVBoth V S bus I J k -> DVBoth V S bus I J (dvStore V S bus plus sel may watch p i x k)
+
+def DVUse : Prop := forall (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (a : BXRel V S) (b : VROp V),
+  DVLink V S bus I J a b -> forall (k : V -> DVPair V S),
+    (forall (x : V), DVBoth V S bus I J (k x)) -> DVBoth V S bus I J (dvUse V S a b k)

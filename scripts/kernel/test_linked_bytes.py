@@ -452,13 +452,79 @@ class LinkedBytes(unittest.TestCase):
             'ArchLaw_dvSweep', 'ArchLaw_dvCarry', 'ArchLaw_dvWindow'])
         trial('dvWindowBack', ('BindWorkWindow', 'step s p i x base miss', 'step s p i i base miss'))
         trial('dvCarry', ('BindWorkCarry', 'back s', 'back t'))
-        trial('dvLoadLaw', ('BindWorkFields', 'gaps s (back exit) (plus p i)',
-                            'gaps s (back exit) (plus p p)'))
+        trial('dvLoadLaw', ('BindWorkFields', 'gaps m (back exit) a seen',
+                            'gaps m (back exit) p seen'))
         trial('dvUseLaw', ('BindWorkCalls', 'other (mid exit)', 'other exit'))
         trial('dvResult', ('BindWorkProof', 'transfer r second', 'transfer l second'))
-        trial('dvBegin', ('BindWorkProof', 'use y m (fun', 'use y s (fun'))
+        trial('dvBegin', ('BindWorkProof', 'use y (w m) (fun', 'use y (w s) (fun'))
         trial('dvSweep', ('BindWorkAll', 'watch d quota initial reply attempt',
                           'watch d d initial reply attempt'))
+
+    def test_trial_wiring(self):
+        # Derive the collision-free eight-lane board, cold start and
+        # carried trials; distinguish bad terms from stale input pins.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fyBoard', 'ArchLaw_fyBoot', 'ArchLaw_fySweep'])
+        trial('fyAdvance', ('BindTrialDigit', 'step p i (fun',
+              'step p p (fun'))
+        trial('fyLane', ('BindTrialLanes', 'f h5;',
+              'f h4;'))
+        trial('fyNoAlias', ('BindTrialApart', 'cancel i p a',
+              'cancel i a p'))
+        trial('fyDistinct', ('BindTrialDistinct', 'at p hp j hj',
+              'at a ha j hj'))
+        trial('fySelect', ('BindTrialWired', '(lit bvOne) apart',
+              '(lit bvZero) apart'))
+        trial('fyBus', ('BindTrialMatched', 'fyAligned V lit low))',
+              'fyAligned V lit inc))'))
+        trial('fyCold', ('BindTrialCold', 'inc low bit join split sel laws pins',
+              'inc inc bit join split sel laws pins'))
+        trial('fyPrepare', ('BindTrialPrepared', 'legal before after watch',
+              'legal before before watch'))
+        trial('fyBoard', ('BindTrialSocket', 'bdHardware bmDecide brSelector',
+              'bdHardware bmDecide bmDecide'))
+        trial('fySweep', ('BindTrialSupply', 'initial reply run)',
+              'image reply run)'))
+        trial('fyBoot', ('BindTrialSupply', 'fyCold fyBoard fxBoardLaw',
+              'fyCold fyBoard fyBoard'))
+
+    def test_trial_bytes(self):
+        # Project stores, missed reads, calls, work debits and fresh
+        # allocations from the same runs. Re-signing a different word or
+        # byte image must fail at that proof, not at a stale digest.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fxAccount', 'ArchLaw_fxBoardLaw', 'ArchLaw_fxSweep',
+            'ArchLaw_fxStart', 'ArchLaw_fxCharge', 'ArchLaw_fxLevel', 'ArchLaw_fxMore'])
+        trial('fxHit', ('BindTrialHit', 'select b a (split x)',
+              'select b a (split a)'))
+        trial('fxMiss', ('BindTrialMiss', 'sep i j storeLane readLane',
+              'sep j i storeLane readLane'))
+        trial('fxThrough', ('BindTrialThrough', 'isolated a p la lp ne',
+              'isolated p a lp la ne'))
+        trial('fxHardware', ('BindTrialHardware', 'select isolated s a x clean ok',
+              'select isolated s a a clean ok'))
+        trial('fxPeekLaw', ('BindTrialFetch', 'read s (plus p i) good legal',
+              'read s (plus p p) good legal'))
+        trial('fxUse', ('BindTrialFetch', 'join v (fxImage V S bus u) first tail',
+              'join v (fxImage V S bus s) first tail'))
+        trial('fxSaveLaw', ('BindTrialStore', 'stores s (plus p i) x good legal',
+              'stores s (plus p i) i good legal'))
+        trial('fxResetLaw', ('BindTrialReset', 'step limit z q a b',
+              'step limit z n a b'))
+        trial('fxNextLaw', ('BindTrialNext', 'stores work z (sat n one)',
+              'stores work z (sat d one)'))
+        trial('fxRankLaw', ('BindTrialRank', 'jump (Rword a d) s x t',
+              'jump (Rword d a) s x t'))
+        trial('fxAllocLaw', ('BindTrialSlot', 'q (lit bvSixteen) b lt rt',
+              'q (lit bvSixteen) a lt rt'))
+        trial('fxNewLaw', ('BindTrialNew', 'join uv uw uh vw vh wh projected tag left right',
+              'join uv uw uh vw vh wh projected tag right left'))
+        trial('fxAccount', ('BindWorkAll', 'ready t tail pool work limit may watch d quota s reply attempt',
+              'ready t tail pool work limit may watch d d s reply attempt'))
+        trial('fxSweep', ('BindTrialSweep', 'ready t tail pool work limit may watch d quota s reply',
+              'ready t tail pool limit work may watch d quota s reply'))
+        trial('fxSweep', ('BindTrialSweep', 'initial before;',
+              'initial after;'))
 
     def test_paid_trials(self):
         # The observed replay must use the actual trial result, including
@@ -486,8 +552,8 @@ class LinkedBytes(unittest.TestCase):
         # exact application. A grammar proof is not a machine proof.
         calls = self.admitted_binder(self.proof_order('BindEvaluate'), ['ArchLaw_dvSweep'])
         calls('dvDoProbe', ('BindWorkEquality', 'step limit work inX', 'step work limit inX'))
-        calls('dvFold', ('BindWorkFold', 'dvDoJudge V lit plus sat less sel image tail pool work limit',
-                         'dvDoJudge V lit plus sat less sel image tail pool limit work'))
+        calls('dvFold', ('BindWorkFold', 'dvDoJudge V S bus lit plus sat less sel ready image tail pool work limit',
+                         'dvDoJudge V S bus lit plus sat less sel ready image tail pool limit work'))
         pair = self.admitted_binder(self.proof_order('BindReindex'), ['ArchLaw_diCombine'])
         pair('diCombine', ('BindMacroReceipt', '(diReader opened project) sweep',
                            '(diReader opened project) project'))
@@ -1630,7 +1696,7 @@ class LinkedBytes(unittest.TestCase):
                 self.assertEqual(names.split()[-1], 'diClose')
                 self.assertEqual(types.split(' -> ')[-1], 'DIClause')
                 receipt = (CHECK.parent / 'BindMacroClosure.form').read_text()
-                self.assertIn('theorem diClose : DIClause := diCombine dvSweep', receipt.splitlines())
+                self.assertIn('theorem diClose : DIClause := diCombine fySweep', receipt.splitlines())
             if key == 'Cursor':
                 self.assertIn('import BindLifeCurrent', text)
                 self.assertIn('import BindReportClosed', text)
@@ -2827,7 +2893,7 @@ os.execv(form, args)
         # All three prior applications still pass. The substituted
         # implication is convertible, but not the required exact spine.
         # The signature is in the receipt, but its final application to
-        # dvSweep is checked in the closure that imports that signature.
+        # fySweep is checked in the closure that imports that signature.
         proxy = self.interpose(root='RecheckReceipt.form', file='BindMacroReceipt.form',
                                control='BindMacroClosure.form',
                                edits=[('DTComplete -> DIActual -> DIComplete',

@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-226 `law` proofs, including properties of **those same definitions**.
+236 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1138,13 +1138,42 @@ have not happened yet. [The retry](../scripts/kernel/machine/BindLastRetried.for
 starts on the failed short attempt's exit, not on a restored copy of its
 input. A trial now supplies a [finite run](../scripts/kernel/machine/BindWorkTrace.form)
 with its own work, quota, pool and cursor, **not** a separate promise
-that it preserves scratch memory. [dvSweep](../scripts/kernel/machine/BindWorkAll.form)
+that it preserves scratch memory. [fxSweep](../scripts/kernel/machine/BindTrialSweep.form)
 projects the ordinary RAM derivation and preservation of every invariant
 closed under the admitted stores from the same execution. The induction
 covers all 24 procedures, including zero results. Reset, debit, allocation,
 rank and speculative comparison use the actual plans. The rank proof
 is about effects, not which operand is cheaper to reduce. [dmJudgeLaw](../scripts/kernel/machine/BindLastRetried.form)
 uses this result to build the edit path even for an unsuccessful attempt.
+
+The [production trial](../scripts/kernel/machine/BindTrialTarget.form)
+reads the eight addressed bytes and joins them, rather than reading its
+ghost word map. Stores update both representations. The initial map agrees
+at legal addresses. Under the byte codec, selector, address and disjoint-lane
+laws, [fxThrough](../scripts/kernel/machine/BindTrialThrough.form) proves that
+agreement survives each store. [fxAccount](../scripts/kernel/machine/BindWorkAll.form)
+proves it at the exit by simultaneous induction over the paired
+[checking plans](../scripts/kernel/machine/BindWorkTrace.form). Each call's output
+is its continuation's input. The byte arrays, local address checks and
+finite run remain inputs; the final agreement and the projected run are
+not. `dvSweep` specializes the same proof to a flat word bus. `test_trial_bytes`
+changes read lanes, stored values, intermediate heaps, a recursive jump,
+the quota and the final instantiation after updating the input pins.
+
+The production instance no longer takes disjoint lanes, a word selector
+or the byte codec on trust as independent bus laws.
+[fyBoard](../scripts/kernel/machine/BindTrialSocket.form) derives them
+from the bit wires, the successor and addition laws, and the low-three-bit
+laws for offsets zero through seven. If two lanes of aligned words were
+the same byte, the low bits would give the same offset and cancellation
+would give the same word. At cold start, [fyBoot](../scripts/kernel/machine/BindTrialSupply.form)
+uses the joined input bytes themselves to define the word view. For a
+carried word view `fySweep` instead requires agreement at the aligned
+addresses on entry. This is conditional on the supplied interpretation
+of the operations and on a finite, guarded attempt, not a proof that
+every machine instruction satisfies those preconditions. `test_trial_wiring`
+changes the digit, lane, wire, startup and continuation proofs.
+
 The guards still require each store to miss the live counter, the nine
 slots and the currently live node fields. A [read](../scripts/kernel/machine/BindWork.form) requires its field
 to be live when read, and successful allocation establishes three live
@@ -1688,8 +1717,8 @@ plan. `test_expansion_conclusion` uses a convertible but structurally
 different implication.
 
 The Receipt review checks `diClose : DIClause` as the actual application
-`diCombine dvSweep`. The architecture requires [diCombine](../scripts/kernel/machine/BindMacroReceipt.form)
-and `dvSweep` separately. These are not interchangeable arguments.
+`diCombine fySweep`. The architecture requires [diCombine](../scripts/kernel/machine/BindMacroReceipt.form)
+and `fySweep` separately. These are not interchangeable arguments.
 The [fifth application](../scripts/kernel/machine/BindExports.form) checks
 the second proof applied to `djGrammar` and the fourth proof. Its index
 is [one pair](../scripts/kernel/machine/BindWorkLanguage.form): the

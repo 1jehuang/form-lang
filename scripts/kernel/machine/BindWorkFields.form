@@ -1,19 +1,27 @@
 import BindWorkPair
 
-# Carry the exit condition back to the watched read to recover separation.
+# Transport the continuation at the legal address before recovering separation.
 theorem dvLoadLaw : DVLoad :=
-  fun (V : Type1) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
-      (sel : VRSel V) (h : VRHeap V) (watch : DVEdit V)
-      (gaps : DVGaps V plus sel watch h J) (p i : V) (k : V -> DVPair V)
-      (next : forall (x : V), DVBoth V I J (k x))
-      (s : VRHeap V) (v : V) (t : VRHeap V)
-      (run : bxRun V (VRHeap V) (dvLoad V plus sel h watch p i k (dvLeft V)) s v t)
-      (P : Prop) (finish : (J t -> bxRun V (VRHeap V) (dvLoad V plus sel h watch p i k (dvRight V)) s v t) -> (I s -> I t) -> (J t -> J s) -> P) =>
-    run P (fun (seen : watch s (plus p i))
-        (body : bxRun V (VRHeap V) (k (s (plus p i)) (dvLeft V)) s v t) =>
-      next (s (plus p i)) s v t body P
-        (fun (right : J t -> bxRun V (VRHeap V) (k (s (plus p i)) (dvRight V)) s v t)
-            (preserve : I s -> I t) (back : J t -> J s) =>
-          finish (fun (exit : J t) (Q : Prop) (use : BRSWrites V plus sel (plus p i) s h ->
-              bxRun V (VRHeap V) (k (s (plus p i)) (dvRight V)) s v t -> Q) =>
-            use (gaps s (back exit) (plus p i) seen) (right exit)) preserve back))
+  fun (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
+      (sel : VRSel V) (h : VRHeap V) (watch : DVEdit V) (reads : FXReads V S bus)
+      (gaps : DVGaps V plus sel watch h J) (p i : V) (k : V -> DVPair V S)
+      (next : forall (x : V), DVBoth V S bus I J (k x))
+      (s : S) (v : V) (t : S)
+      (run : bxRun V S (dvLeft V S (dvLoad V S bus plus sel h watch p i k)) s v t)
+      (good : fxGood V S bus s) =>
+    let a := plus p i;
+    let m := fxImage V S bus s;
+    let n := fxImage V S bus t;
+    let left := fun (x : V) => bxRun V S (dvLeft V S (k x)) s v t;
+    let right := fun (x : V) => bxRun V (VRHeap V) (dvRight V S (k x)) m v n;
+    fun (P : Prop) (finish : fxGood V S bus t ->
+        (J n -> bxRun V (VRHeap V) (dvRight V S (dvLoad V S bus plus sel h watch p i k)) m v n) ->
+        (I m -> I n) -> (J n -> J m) -> P) =>
+      run P (fun (legal : fxLegal V S bus a) (seen : watch m a)
+          (body : left (fxFetch V S bus s a)) =>
+        next (m a) s v t (reads s a good legal left body) good P
+          (fun (valid : fxGood V S bus t) (resume : J n -> right (m a))
+              (preserve : I m -> I n) (back : J n -> J m) =>
+            finish valid (fun (exit : J n) (Q : Prop)
+                (use : BRSWrites V plus sel a m h -> right (m a) -> Q) =>
+              use (gaps m (back exit) a seen) (resume exit)) preserve back))
