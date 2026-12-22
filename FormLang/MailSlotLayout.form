@@ -1,0 +1,80 @@
+import MailWordImage
+
+# Port of FormLang/Sys/KServiceSlotLayout.lean (encode half). Lean `Slot` is
+# the ServicePump `spSlot`, `UInt8 x UInt8` replies are `reply tag val`.
+# Lean's `Input.packet bs h` carries `h : bs.length <= 268`. Form
+# constructors take no proof fields, so `slOk` states that bound and
+# statements that need it take `Holds (slOk s)`, which is exactly the Lean
+# typing invariant. `slFit 268 bs` is `bs ++ replicate (268 - bs.length) 0`
+# whenever that invariant holds (sl_fit_drop), and is total otherwise, so
+# encode_length holds for every Form slot (stronger than Lean).
+# PROVED, no axioms: bounded (sl_bounded), encode_length (sl_encode_length),
+# zero_slack (sl_zero_slack). OPEN: put_zero_slack (needs a Form `written`
+# lemma through the fN/fDev forcers), decode, roundtrip, canonical, injective.
+
+def slTwelve : Nat := add eight (succ (succ (succ (succ zero))))
+def slotCap : Nat := add n256 slTwelve
+def slThree : Nat := succ (succ (succ zero))
+
+def slTag : spSlot -> N := fun (s : spSlot) => SlotRec (fun (x : spSlot) => N) nz
+  (fun (x : Input) => InputRec (fun (y : Input) => N) (n0 (n1 nz)) (fun (b : BS) => n1 nz) x)
+  (fun (p : Reply) => n1 (n1 nz)) s
+def slPayload : spSlot -> BS := fun (s : spSlot) => SlotRec (fun (x : spSlot) => BS) bsNil
+  (fun (x : Input) => inputBytes x) (fun (p : Reply) => bsCons (Reply_tag p) (bsCons (Reply_val p) bsNil)) s
+def slOk : spSlot -> Bit := fun (s : spSlot) => SlotRec (fun (x : spSlot) => Bit) yes
+  (fun (x : Input) => InputRec (fun (y : Input) => Bit) yes (fun (b : BS) => leb (bsLenU b) slotCap) x)
+  (fun (p : Reply) => yes) s
+
+def slotInd : forall (C : spSlot -> Prop), C sEmpty -> (forall (x : Input), C (sPending x)) -> (forall (p : Reply), C (sReady p)) -> forall (x : spSlot), C x := %rec
+def inputInd : forall (C : Input -> Prop), C overflow -> (forall (bytes : BS), C (packet bytes)) -> forall (x : Input), C x := %rec
+def slBsInd : forall (C : BS -> Prop), C bsNil -> (forall (h : N) (t : BS), C t -> C (bsCons h t)) -> forall (l : BS), C l := %rec
+
+theorem sl_bounded : forall (s : spSlot), Holds (slOk s) -> Holds (leb (bsLenU (slPayload s)) slotCap) :=
+  slotInd (fun (s : spSlot) => Holds (slOk s) -> Holds (leb (bsLenU (slPayload s)) slotCap))
+    (fun (ok : Holds yes) => decide)
+    (inputInd (fun (x : Input) => Holds (slOk (sPending x)) -> Holds (leb (bsLenU (slPayload (sPending x))) slotCap))
+      (fun (ok : Holds yes) => decide)
+      (fun (b : BS) (ok : Holds (leb (bsLenU b) slotCap)) => ok))
+    (fun (p : Reply) (ok : Holds yes) => decide)
+
+# First n bytes of l, zero padded to exactly n.
+def slFit : Nat -> BS -> BS := natRec (fun (k : Nat) => BS -> BS) (fun (l : BS) => bsNil)
+  (fun (k : Nat) (r : BS -> BS) (l : BS) => bsCons (bsHead l) (r (bsTail l)))
+def slRep : Nat -> BS := natRec (fun (k : Nat) => BS) bsNil (fun (k : Nat) (r : BS) => bsCons nz r)
+def slDrop : Nat -> BS -> BS := natRec (fun (k : Nat) => BS -> BS) (fun (l : BS) => l)
+  (fun (k : Nat) (r : BS -> BS) (l : BS) => r (bsTail l))
+
+# Tag, little-endian length, then 268 bytes including zero padding.
+def slEncode : spSlot -> BS := fun (s : spSlot) =>
+  bsCons (slTag s) (bsCons (byteOf (bsLen (slPayload s))) (bsCons (byteOf (shr8 (bsLen (slPayload s))))
+    (slFit slotCap (slPayload s))))
+
+def slotLen : Nat := add slotCap slThree
+theorem sl_encode_length (s : spSlot) : Eq Nat (bsLenU (slEncode s)) slotLen := eq_refl slotLen
+
+theorem sl_fit_nil : forall (n : Nat), Eq BS (slFit n bsNil) (slRep n) :=
+  natInd (fun (n : Nat) => Eq BS (slFit n bsNil) (slRep n)) (eq_refl bsNil)
+    (fun (n : Nat) (ih : Eq BS (slFit n bsNil) (slRep n)) => @eq_congr BS BS (slFit n bsNil) (slRep n) (bsCons nz) ih)
+
+def SlFitDrop (l : BS) : Prop := forall (n : Nat), Holds (leb (bsLenU l) n) ->
+  Eq BS (slDrop (bsLenU l) (slFit n l)) (slRep (natSub n (bsLenU l)))
+
+theorem sl_fit_drop : forall (l : BS), SlFitDrop l :=
+  slBsInd SlFitDrop
+    (fun (n : Nat) (ok : Holds yes) => sl_fit_nil n)
+    (fun (h : N) (t : BS) (ih : SlFitDrop t) =>
+      natInd (fun (n : Nat) => Holds (leb (bsLenU (bsCons h t)) n) ->
+          Eq BS (slDrop (bsLenU (bsCons h t)) (slFit n (bsCons h t))) (slRep (natSub n (bsLenU (bsCons h t)))))
+        (fun (bad : Holds no) => holds_no bad (Eq BS (slDrop (bsLenU (bsCons h t)) (slFit zero (bsCons h t))) (slRep (natSub zero (bsLenU (bsCons h t))))))
+        (fun (m : Nat) (u : Holds (leb (bsLenU (bsCons h t)) m) -> Eq BS (slDrop (bsLenU (bsCons h t)) (slFit m (bsCons h t))) (slRep (natSub m (bsLenU (bsCons h t)))))
+            (ok : Holds (leb (bsLenU t) m)) =>
+          @eq_trans BS (slDrop (bsLenU t) (slFit m t)) (slRep (natSub m (bsLenU t))) (slRep (natSub (succ m) (succ (bsLenU t))))
+            (ih m ok)
+            (@eq_congr Nat BS (natSub m (bsLenU t)) (natSub (succ m) (succ (bsLenU t))) slRep
+              (@eq_symm Nat (natSub (succ m) (succ (bsLenU t))) (natSub m (bsLenU t)) (sub_succ_succ m (bsLenU t))))))
+
+theorem sl_zero_slack (s : spSlot) (ok : Holds (slOk s)) :
+    Eq BS (slDrop (add slThree (bsLenU (slPayload s))) (slEncode s)) (slRep (natSub slotCap (bsLenU (slPayload s)))) :=
+  @eq_symm Nat (add slThree (bsLenU (slPayload s))) (add (bsLenU (slPayload s)) slThree) (bn_nat_add_comm slThree (bsLenU (slPayload s)))
+    (fun (z : Nat) => Eq BS (slDrop z (slEncode s)) (slRep (natSub slotCap (bsLenU (slPayload s)))))
+    (sl_fit_drop (slPayload s) slotCap (sl_bounded s ok))
