@@ -1799,6 +1799,61 @@ GATES = [
      '(npx_pick B L i) (npx_off B i)',
      '(npx_off B i) (npx_pick B L i)',
      'npx_rd'),
+    ('zzReflB',
+     ['brep_cnt'],
+     # butterfly P4b mutant.
+     'brep_n0 x (cntN x) h', 'brep_n1 x (cntN x) h',
+     'brep_cnt'),
+    ('zzAsn',
+     ['drop_sound'],
+     # butterfly P4b mutant.
+     'pick AL (neq d r) ih (alCons r k ih)', 'pick AL (neq d r) (alCons r k ih) ih',
+     'drop_sound'),
+    ('zzInv',
+     ['inv_steps'],
+     # butterfly P4b mutant.
+     'k (e (Keeps I) hi ip)', 'k (e (Keeps I) hi (k ip))',
+     'inv_steps'),
+    ('zzDec',
+     ['row_li'],
+     # butterfly P4b mutant.
+     'Holds (neq o k0) -> SameI i (ibasic (li (cntN a) (cntN b)))', 'Holds (neq o k0) -> SameI i (ibasic (li (cntN b) (cntN a)))',
+     'row_li'),
+    ('ValLink',
+     ['fok'],
+     # butterfly P4b mutant.
+     '(neq c nz) yes yes (neq c nz)', 'yes yes yes (neq c nz)',
+     'fok'),
+    ('zzEnt',
+     ['ov_is'],
+     # butterfly P4b mutant.
+     '(fun (q : OV) => Bit) no', '(fun (q : OV) => Bit) yes',
+     'ov_is'),
+    ('zzTr',
+     ['tr_sound'],
+     # butterfly P4b mutant.
+     '(drop a e) (drop a e) e', '(drop a e) e e',
+     'tr_sound'),
+    ('zzCell',
+     ['cell_cl'],
+     # butterfly P4b mutant.
+     '(ih (addN o w1))) l', '(ih o)) l',
+     'cell_cl'),
+    ('zzTab',
+     ['tgt_sound'],
+     # butterfly P4b mutant.
+     '(pick Bit (P j) (ent src e) yes) ih) U', '(pick Bit (P j) yes yes) ih) U',
+     'tgt_sound'),
+    ('zzNode',
+     ['node_row'],
+     # butterfly P4b mutant.
+     '(fwdC T j kLd a b c)', '(fwdC T j kSt a b c)',
+     'node_row'),
+    ('zzInvCL',
+     ['rows_ok'],
+     # butterfly P4b mutant.
+     '(ih (nadd j k1))) l', '(ih j)) l',
+     'rows_ok'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
