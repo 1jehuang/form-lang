@@ -1,0 +1,57 @@
+import BindRangeBase
+import BindByteArea
+import BindSharedWords
+
+# Each offset names the start of a word, not the address of every
+# byte. All endpoint tests below therefore quantify over all lanes.
+def foSized (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (lt : V -> V -> Prop) (width off : V) : Prop :=
+  forall (l : V), BMLane V lit l -> lt (plus off l) width
+
+def foBefore (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (lt : V -> V -> Prop) (x y : V) : Prop :=
+  forall (a b : V), BMLane V lit a -> BMLane V lit b -> lt (plus x a) (plus y b)
+
+def foParts (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (lt : V -> V -> Prop) : Prop :=
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let h := lit bvSixteen;
+  let r := lit bvStride;
+  let s := lit bpSpaceWord;
+  let fits := foSized V lit plus lt;
+  let prec := foBefore V lit plus lt;
+  forall (P : Prop), (fits e z -> fits r z -> fits r e -> fits r h ->
+    fits s z -> fits s e -> fits s h -> fits s r -> prec z e -> prec z h -> prec e h -> P) -> P
+
+def FOParts : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (lt : V -> V -> Prop),
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let h := lit bvSixteen;
+  let r := lit bvStride;
+  let s := lit bpSpaceWord;
+  foTrans V lt -> (forall (k : V), BCIdent V (plus z k) k) ->
+  (forall (l : V), BMLane V lit l -> lt l e) ->
+  BCIdent V (plus e e) h -> BCIdent V (plus h e) r -> BCIdent V (plus r e) s ->
+  (forall (k : V), BCIdent V (plus k z) k) ->
+  foSpan V lt plus e e -> foSpan V lt plus h e -> foSpan V lt plus r e -> foParts V lit plus lt
+
+def foWord (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (lt : V -> V -> Prop) (a b p : V) : Prop :=
+  forall (l : V), BMLane V lit l -> foInside V lt a b (plus p l)
+
+def foGap (V : Type1) (lt : V -> V -> Prop) (a b c d : V) : Prop :=
+  forall (P : Prop), (foLe V lt b c -> P) -> (foLe V lt d a -> P) -> P
+
+def FOGap : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (lt : V -> V -> Prop),
+  foStrict V lt -> forall (a b c d p q : V), foGap V lt a b c d ->
+    foWord V lit plus lt a b p -> foWord V lit plus lt c d q -> fmApart V lit plus p q
+
+def FOCell : Prop := forall (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (lt : V -> V -> Prop),
+  foAssoc V plus -> forall (base width count : V), foArray V lt plus mul base width count ->
+  let at := foAt V plus mul base width;
+  forall (i k : V), lt i count -> foSized V lit plus lt width k ->
+    foWord V lit plus lt base (at count) (plus (at i) k)
+
+def FOPair : Prop := forall (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (lt : V -> V -> Prop),
+  foAssoc V plus -> foStrict V lt -> forall (base width count : V), foArray V lt plus mul base width count ->
+  let at := foAt V plus mul base width;
+  forall (i j k m : V), lt i count -> lt j count -> foSized V lit plus lt width k -> foSized V lit plus lt width m ->
+    (forall (P : Prop), (lt i j -> P) -> (lt j i -> P) -> (BCIdent V i j -> foBefore V lit plus lt k m -> P) -> P) ->
+      fmApart V lit plus (plus (at i) k) (plus (at j) m)

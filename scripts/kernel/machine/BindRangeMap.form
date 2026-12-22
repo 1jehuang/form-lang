@@ -1,0 +1,71 @@
+import BindRangeLayout
+import BindRangeIndices
+import BindUnsignedLaw
+
+# The literal and primitive-operation obligations are independent of any
+# table contents, proof tape, or allocator reply. Counts are word counts.
+def foNumbers (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus shr remain : V -> V -> V) : Prop :=
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let h := lit bvSixteen;
+  let r := lit bvStride;
+  let lt := bnLess V z inc;
+  let room := bnRegion V z inc plus;
+  forall (P : Prop), ((forall (l : V), BMLane V lit l -> lt l e) ->
+    BCIdent V (plus e e) h -> BCIdent V (plus h e) r -> BCIdent V (plus r e) (lit bpSpaceWord) ->
+    room e e -> room h e -> room r e ->
+    (forall (x : V), lt (remain x (lit 0x8000)) (lit 0x8000)) ->
+    (forall (x : V), lt (shr x (lit bfBucketShift)) (lit 0x400000)) -> P) -> P
+
+def foFits (V : Type1) (z : V) (inc : V -> V) (plus mul : V -> V -> V) (base width count : V) : Prop :=
+  forall (i : V), bnLess V z inc i count -> bnRegion V z inc plus (foAt V plus mul base width i) width
+
+# Separation here refers only to the two outside endpoints of each
+# buffer. No address within a record is assumed to have its own word.
+def foMap (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus mul : V -> V -> V)
+    (table links bound heads pool used slots : V) : Prop :=
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let cap := lit bvRetryLimit;
+  let lt := bnLess V z inc;
+  let fits := foFits V z inc plus mul;
+  let end := foAt V plus mul;
+  let gap := foGap V lt table (end table (lit bvStride) cap);
+  let room := bnRegion V z inc plus;
+  forall (P : Prop), (fits table (lit bvStride) cap ->
+    fits links e cap -> gap links (end links e cap) ->
+    room bound e -> gap bound (plus bound e) ->
+    fits heads e (lit 0x8000) -> gap heads (end heads e (lit 0x8000)) ->
+    fits pool (lit bpSpaceWord) (lit bvProofLimit) -> gap pool (end pool (lit bpSpaceWord) (lit bvProofLimit)) ->
+    room used e -> gap used (plus used e) ->
+    fits slots e (lit 0x400000) -> gap slots (end slots e (lit 0x400000)) -> P) -> P
+
+def foConvert (V : Type1) (z : V) (inc : V -> V) (plus mul : V -> V -> V) : Prop :=
+  forall (base width count : V), foFits V z inc plus mul base width count ->
+    foArray V (bnLess V z inc) plus mul base width count
+
+def foReady (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus sat mul : V -> V -> V) : Prop :=
+  let z := lit bvZero;
+  let lt := bnLess V z inc;
+  forall (P : Prop), (foTrans V lt -> foStrict V lt -> foTotal V lt -> foAssoc V plus ->
+    flRange V lit plus sat lt -> foParts V lit plus lt ->
+    (forall (a : V), BCIdent V (plus a z) a) ->
+    (forall (a w : V), bnRegion V z inc plus a w -> foSpan V lt plus a w) ->
+    foConvert V z inc plus mul -> P) -> P
+
+def FOReady : Prop := forall (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus sat mul shr remain : V -> V -> V),
+    BNPrimitive V lit inc plus sat mul -> foNumbers V lit inc plus shr remain -> foReady V lit inc plus sat mul
+
+# Convert a slot-bearing array or a single mutable word into an interval
+# disjointness witness, independent of the values written there.
+def FOSeparate : Prop := forall (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus sat mul : V -> V -> V),
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let lt := bnLess V z inc;
+  foReady V lit inc plus sat mul -> forall (table : V),
+  let stop := foAt V plus mul table (lit bvStride) (lit bvRetryLimit);
+  let gap := foGap V lt table stop;
+  let mark := foOther V lit plus mul lt table;
+  forall (P : Prop), ((forall (p : V), bnRegion V z inc plus p e -> gap p (plus p e) -> mark (plus p z)) ->
+    (forall (a w n : V), foFits V z inc plus mul a w n -> gap a (foAt V plus mul a w n) ->
+       forall (i k : V), lt i n -> foSized V lit plus lt w k -> mark (plus (foAt V plus mul a w i) k)) -> P) -> P

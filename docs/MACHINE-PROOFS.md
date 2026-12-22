@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-193 `law` proofs, including properties of **those same definitions**.
+196 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1337,6 +1337,22 @@ of these possible write addresses from the three protected fields of
 each row. This does not by itself prove placement, bucket completeness,
 uniqueness or termination. `test_frame_interner` changes the collision
 link, bucket, payload, byte, intermediate state, span, pool or endpoint.
+
+[foBoardLaw](../scripts/kernel/machine/BindRangeBoard.form) now derives
+column, link, counter, bucket and six-store separation from a common
+[buffer map](../scripts/kernel/machine/BindRangeMap.form). The map gives
+base and end separation, plus room for each record, not disjointness of
+individual reads. The calculation uses the platform's unsigned successor,
+addition and multiplication. It covers both orders of two rows, and
+compares the eight byte lanes of each field even within a single row.
+[foLimit](../scripts/kernel/machine/BindRangeJobs.form) gets the live
+count bound from the counted log in this same job. The stronger
+[projection](../scripts/kernel/machine/BindRangeResult.form) still needs
+literal and shift/remainder bounds, allocated regions and the placement
+of report bytes and decoder scratch words outside the table. It does
+not assert that arbitrary heap layouts meet those conditions.
+`test_frame_layout` changes indices, addresses and intermediate images
+independently after updating the corresponding hashes.
 
 The [sixth application](../scripts/kernel/machine/BindExports.form)
 uses the actual fifth proof as its function, not a flag or a fresh

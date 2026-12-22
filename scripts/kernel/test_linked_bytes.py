@@ -1106,6 +1106,24 @@ class LinkedBytes(unittest.TestCase):
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
         main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
 
+    def test_frame_layout(self):
+        # Check actual address order, slot selection, the count read from the
+        # paired run, and both state joins. Repair the pins, not the terms.
+        trial = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_foBoardLaw', 'ArchLaw_foLimit', 'ArchLaw_foCollectLaw', 'ArchLaw_fnPhysical'])
+        trial('foColumns', ('BindRangeColumns',
+              'table r cap array j i', 'table r cap array i j'))
+        trial('foPool', ('BindRangePool',
+              'slots (shr mix (lit bfBucketShift))', 'slots (shr x (lit bfBucketShift))'))
+        trial('foSeen', ('BindRangeCount',
+              'table s n m notice range', 'table m n m notice range'))
+        trial('foBoardLaw', ('BindRangeBoard',
+              'single used meter meterGap', 'single bound meter meterGap'))
+        trial('foCollect', ('BindRangeCollect',
+              'table n t (lit bvZero) b foot watch', 'table n t (lit bvZero) m foot watch'))
+        trial('fnPhysical', ('BindInternJob',
+              '(before u) (after u) pair', '(counted u) (after u) pair'))
+
     def test_frame_interner(self):
         # Follow the real collision link, publication slot and each name
         # byte. The second positive control uses the full job interface.
@@ -1127,7 +1145,7 @@ class LinkedBytes(unittest.TestCase):
         trial('fnPhysical', ('BindInternJob',
               'links bound shr buckets meter pool (bmWriteOne', 'links bound shr buckets pool meter (bmWriteOne'))
         trial('fnPhysical', ('BindInternJob',
-              '(counted u) x (before u) (after u)\n          (bus', '(counted u) x (after u) (after u)\n          (bus'))
+              '(counted u) x (before u) (after u) basis', '(counted u) x (after u) (after u) basis'))
 
     def test_frame_memory(self):
         # Different starting addresses do not imply disjoint words.
@@ -1325,7 +1343,7 @@ class LinkedBytes(unittest.TestCase):
                               physical.splitlines())
                 self.assertIn('import BindInternComplete', text)
                 heap = (CHECK.parent / 'BindInternComplete.form').read_text()
-                self.assertIn('theorem fnPhysicalJob : FNPhysical := fnPhysical fmPhysicalJob fnHelpers '
+                self.assertIn('theorem fnPhysicalJob : FNPhysical := fnPhysical foCollectLaw foLimit fmPhysicalJob fnHelpers '
                               '(fmNotice (bmWrites bmPoint bmGroupLaw) (bmSpare bmAway bmGroupLaw))',
                               ' '.join(heap.split()))
                 closed = (CHECK.parent / 'BindReportComplete.form').read_text()
