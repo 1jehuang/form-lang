@@ -2054,6 +2054,26 @@ GATES = [
      # butterfly P4b mutant.
      '(nsubV (Acc_fuel a) len)', '(nsubV (Acc_fuel a) k1)',
      'ed_dispatch_eq'),
+    ('MailPollVal',
+     ['ep_pC_eq'],
+     # butterfly P4b mutant.
+     '(Cred_tenant c k1) (t nz) (t k1)) (fun (u : State) => ORSSome (rs r u))', '(Cred_tenant c k1) (t nz) (t nz)) (fun (u : State) => ORSSome (rs r u))',
+     'ep_pC_eq'),
+    ('MailTickVal',
+     ['ek_select_eq'],
+     # butterfly P4b mutant.
+     '(fun (p : RS) => sR turn p) (attempt s m turn)', '(fun (p : RS) => sR (notB turn) p) (attempt s m turn)',
+     'ek_select_eq'),
+    ('MailActVal',
+     ['dv_submit'],
+     # butterfly P4b mutant.
+     '(ODevSome (put d i (sPending x))) (fun (y : Input) => ODevNone)', '(ODevSome (put d (notB i) (sPending x))) (fun (y : Input) => ODevNone)',
+     'dv_submit'),
+    ('MailHistory',
+     ['dh_act_fit'],
+     # butterfly P4b mutant.
+     '(fun (i : Bit) (x : Input) => Holds (slOk (sPending x))) (fun (i : Bit) (n : N) => Truth) Truth ev', '(fun (i : Bit) (x : Input) => Truth) (fun (i : Bit) (n : N) => Truth) Truth ev',
+     'dh_act_fit'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
