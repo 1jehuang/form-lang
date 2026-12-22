@@ -57,6 +57,17 @@ tied to the pinned rows by SameW, the validator's loop invariants, and the
 switch commit. Until all of these are in, production uses the current
 backend.
 
+Measured on the pilot image (4324 rows): the validator is rows
+2411-4283 (1873 rows). Its compact generated link
+([VLink](../FormLang/VLink.form) `vC`/`vO` chain) is 477 KB and checks in
+0.8 s. The link to the whole image does not fit the 1 MiB import-closure cap:
+the image rows alone are 492 KB as a pin fold, and the full chain is 2.1 MB.
+A window over `@image` that keeps only the validator rows cannot be
+written. Choosing which rows to keep needs elimination from Count or Nat into
+`RowSuffix` (Type3), and Form's eliminators only reach small types (probed).
+Open options: compile the validator as its own module with its own `@image`,
+or a user decision on the cap or cross-root composition.
+
 ## File publication and reboot
 
 [Module 20](../bootstrap/files.form) uses host cells 50000–50004 for mode,
