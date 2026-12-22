@@ -1854,6 +1854,66 @@ GATES = [
      # butterfly P4b mutant.
      '(ih (nadd j k1))) l', '(ih j)) l',
      'rows_ok'),
+    ('zzSound',
+     ['wEq_sound'],
+     # butterfly P4b mutant.
+     'ih v t (fun (x : Wn) => P (wnE x)) p', 'ih v t (fun (x : Wn) => P (wnO x)) p',
+     'wEq_sound'),
+    ('zzReflN',
+     ['rAnd'],
+     # butterfly P4b mutant.
+     'rbRec (fun (x : RB) => RB) b rbF a', 'rbRec (fun (x : RB) => RB) b one1 a',
+     'rAnd'),
+    ('zzAl',
+     ['rowsA_ok'],
+     # butterfly P4b mutant.
+     '(ih u (nadd j k1) (addN o w1)', '(ih u j (addN o w1)',
+     'rowsA_ok'),
+    ('zzPar',
+     ['ph_core'],
+     # butterfly P4b mutant.
+     '(Eq Nat (succ m) (succ m)) (@eq_refl Bit yes)', '(Eq Nat (succ m) (succ m)) (@eq_refl Bit no)',
+     'ph_core'),
+    ('zzTrie',
+     ['rowsT_ok'],
+     # butterfly P4b mutant.
+     '(ih u (nadd j k1) (addN o w1)', '(ih u j (addN o w1)',
+     'rowsT_ok'),
+    ('zzRel',
+     ['addR_sound'],
+     # butterfly P4b mutant.
+     'pick QL (neq d a) (rdrop d e) (qlCons d a k (rdrop d e))', 'pick QL (neq d a) (qlCons d a k (rdrop d e)) (qlCons d a k (rdrop d e))',
+     'addR_sound'),
+    ('zzMemW',
+     ['st_memat'],
+     # butterfly P4b mutant.
+     'MSat (mlCons a nz k mlNil) (execB', 'MSat (mlCons a n1 k mlNil) (execB',
+     'st_memat'),
+    ('ValNat',
+     ['set_mem_nat'],
+     # butterfly P4b mutant.
+     '(dec_word a k ha hk) hv', '(dec_word v k hv hk) hv',
+     'set_mem_nat'),
+    ('ValMemSt',
+     ['keepA_sound'],
+     # butterfly P4b mutant.
+     '(pick ML (neq c nz) ih (mlCons q c k ih)) ih)', '(mlCons q c k ih) ih)',
+     'keepA_sound'),
+    ('ValCombo',
+     ['add_cs'],
+     # butterfly P4b mutant.
+     '(fun (k : N) => addR d x k q) (look y a)', '(fun (k : N) => addR d x k q) (look x a)',
+     'add_cs'),
+    ('ValDom',
+     ['qHas_sound'],
+     # butterfly P4b mutant.
+     'qlRec (fun (e : QL) => Bit) no', 'qlRec (fun (e : QL) => Bit) yes',
+     'qHas_sound'),
+    ('ValTrie',
+     ['rowsT_ok'],
+     # butterfly P4b mutant.
+     '(ih u (nadd j k1) (addN o w1)', '(ih u j (addN o w1)',
+     'rowsT_ok'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
