@@ -98,6 +98,37 @@ The proofs concern Form functions and byte lists. They do not verify the
 host, compiler, kernel implementation, OS I/O, font metrics, pixel appearance
 or a viewer. **Mermaid has no approved Form release specification.**
 
+### What the performance proofs count
+
+The [chat example](../examples/mermaid/chat.mmd) has 14 nodes, 17 edges
+and a cycle. Direct normalization of this input with the standalone host
+can exceed its checker budget. Instead,
+[DiagramChatSample](../FormLang/DiagramChatSample.form) checks closed
+intermediate equalities and composes them into `d_chat_filter` and
+`d_chat_checked`. The same `filterMain` maps all 505 bytes to the exact
+[7,890-byte SVG](../examples/mermaid/chat.svg). The gate independently
+quotes both files as lists of naturals. The witnesses are not imported by
+the renderer. The 13 proposals lead to seven eligibility tests and six
+price comparisons. The seventh proposal wins, including against later
+ties. This is a ranked result, not a global drawing optimum.
+
+- [Equivalence](../FormLang/DiagramEquivalence.form) proves that early
+  stem rejection and fused wire scoring preserve selection on **any**
+  proposal stream, including ties, and preserve the filter result. The
+  [grid identities](../FormLang/DiagramOffset.form) justify skipping
+  expensive pitch products with a zero multiplier.
+- [Pair work](../FormLang/DiagramPairWork.form) counts one event for each
+  pair of legs on different wire occurrences, shared across crossing,
+  overlap and length calculations. If each event is an independently
+  queryable, unknown contribution to a sum, a sufficient transcript must
+  query every event. This does not rule out geometric shortcuts that exploit
+  correlations between legs.
+- [Extraction](../FormLang/DiagramExtraction.form) checks unconditional
+  replacements for range construction, membership and decimal output.
+  The [decimal loop](../FormLang/DiagramDecimalFast.form) writes one digit
+  per required byte, including the single zero. These counts are not
+  evaluator steps, wall-clock bounds or a proof of the native compiler.
+
 ### Reproduce the renderer checks
 
 Run the [diagram gate](../scripts/check-diagram.py) from a full checkout:
@@ -112,6 +143,8 @@ commands use an empty `PATH`. To inspect individual results instead:
 
 ```sh
 ./form --check FormLang/DiagramVerified.form
+./form --check FormLang/DiagramExtraction.form
+./form --check FormLang/DiagramChatSample.form
 ./form --check FormLang/DiagramGlobalSamples.form
 ./form --check FormLang/DiagramRetrySample.form
 ./form --check FormLang/DiagramBuildSample.form
@@ -127,8 +160,9 @@ renders fresh files and compares Retry and Build byte for byte with the
 illustrations. It independently reads the XML and measures endpoints,
 clearances, labels and all nine costs. It tests damaged drawings, rejected
 programs, parallel lanes, ambiguous junctions and banks in different
-orientations. The **4,096-byte ceiling on each illustration** is a regression
-test only, not a filter limit, size optimum or release policy.
+orientations. The **4,096-byte ceiling for each small direct-filter case**
+is a regression test only, not a cap on the staged Chat example, a filter
+limit, a size optimum or release policy.
 
 The [mutation suite](../scripts/test-diagram-mutations.py) stages isolated
 copies of the real imports. Raising the Build wire floor to 335 or the

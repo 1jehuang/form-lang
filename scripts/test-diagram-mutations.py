@@ -44,6 +44,12 @@ CASES = (
      b'go (dPut i xs)', b'go (dPut (succ i) xs)'),
     ('DiagramExtraction', 'DiagramExtraction', 'dex_member',
      b': Bit := elem Nat beq i xs', b': Bit := elem Nat beq (succ i) xs'),
+    ('DiagramChatSample', 'DiagramChatBytes', 'd_chat_parse',
+     b'dn115 dn107 dn32 dn74 dn99 dn111 dn100 dn101', b'dn115 dn107 dn32 dn75 dn99 dn111 dn100 dn101'),
+    ('DiagramChatSample', 'DiagramChatBytes', 'd_chat_svg',
+     b'(dPut dn103 (dPut dn62 (dPut dn10 dEmpty)', b'(dPut dn103 (dPut dn62 (dPut dn13 dEmpty)'),
+    ('DiagramChatSample', 'DiagramChatSample', 'd_chat_replay',
+     b'dchPlan6 dn0 dn0 dchPlan6 dchPlan12 dchPlans13', b'dchPlan6 dn0 dn1 dchPlan6 dchPlan12 dchPlans13'),
     ('DiagramRetryFloor', 'DiagramRetryFloor', 'drf_lex',
      b'dPut dn99 (dPut zero', b'dPut dn100 (dPut zero'),
     ('DiagramBuildRivals', 'DiagramBuildRivals', 'dbrBoundary',
@@ -76,6 +82,43 @@ def stage(directory, module):
             stage(directory, match[1].decode())
 
 
+def witnesses(source, svg):
+    """Quote the files with just Nat and List constructors, never SVG helpers."""
+    yield 'import DiagramChatBytes'
+    yield 'def fC : Nat -> List Nat -> List Nat := consL Nat'
+    yield 'def fb0 : Nat := zero'
+    for i in range(1, 256):
+        yield f'def fb{i} : Nat := succ fb{i-1}'
+    for name, fixture in [('Source', source), ('Output', svg)]:
+        remaining = fixture.read_bytes()
+        tail = '(nilL Nat)'
+        while remaining:
+            remaining, chunk = remaining[:-64], remaining[-64:]
+            body = ''.join(f'(fC fb{b} ' for b in chunk) + tail + ')' * len(chunk)
+            tail = f'file{name}{len(remaining)}'
+            yield f'def {tail} : List Nat := {body}'
+        yield f'theorem file{name} : Eq (List Nat) dChat{name} {tail} := @eq_refl (List Nat) {tail}'
+
+
+def check_chat_files():
+    # Check that the compressed Form literals denote the external files.
+    # A change to either .mmd or .svg must fail even when no .form file moved.
+    fixtures = ROOT/'examples/mermaid'
+    with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR') or None) as tmp:
+        directory = Path(tmp)
+        stage(directory, 'DiagramChatBytes')
+        lines = witnesses(fixtures/'chat.mmd', fixtures/'chat.svg')
+        proof = directory/'ChatFiles.form'
+        proof.write_text('\n'.join(lines) + '\n', encoding='ascii')
+        result = subprocess.run([ROOT/'form', '--check', proof.name], cwd=directory, env={'PATH': ''},
+                                capture_output=True, text=True, timeout=30)
+        verdicts = set(result.stdout.splitlines())
+        if (result.returncode or result.stderr or ' axioms:' in result.stdout or
+                not {'checked fileSource by term', 'checked fileOutput by term'} <= verdicts):
+            raise SystemExit('checking chat fixture bytes: ' + result.stderr)
+        print('PASS: chat.mmd and chat.svg match the checked Form byte lists')
+
+
 def reject(directory, root, proof, *inputs):
     mode = '--filter' if inputs else '--check'
     result = subprocess.run([ROOT/'form', mode, f'{root}.form', *inputs],
@@ -88,6 +131,7 @@ def reject(directory, root, proof, *inputs):
 
 
 def main():
+    check_chat_files()
     for root, module, proof, before, after in CASES:
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR') or None) as tmp:
             directory = Path(tmp)
