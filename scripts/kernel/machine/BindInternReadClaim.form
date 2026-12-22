@@ -1,0 +1,38 @@
+import BindInternDetailLaw
+
+# Preserve the execution and transport each successful match to its final state.
+theorem fiClaim : FNNode -> FITag -> FILeft -> FIRight -> FIClaim :=
+  fun (trace : FNNode) (tag : FITag) (left : FILeft) (right : FIRight)
+    (V S : Type1) (lit : W64 -> V) (plus mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (heads used pool : V)
+    (heap : flHeap V S lit plus get put) (layout : fiLayout V lit plus mul shr less heads used pool)
+    (k a b : V) (s : S) (v : V) (t : S) =>
+  let run := fnNode V S lit plus mul shr less get put heads used pool k a b s v t;
+  let z := lit bvZero;
+  let slot := fnSlot V lit plus mul shr heads k a b;
+  let head := get s slot z;
+  let i := get s used z;
+  let fresh := fnFresh V lit plus mul pool i;
+  let patched := fnPatch V S lit plus put used k a b slot head i fresh s;
+  let matches := fnMatches V S lit get k a b;
+  let goal := matches v t;
+  let bound := less i (lit bvProofLimit);
+  let move := fun (x : V) (u : S) (st : BCIdent S u t) (out : BCIdent V x v) (m : matches x u) =>
+    st (matches v) (out (fun (p : V) => matches p u) m);
+  fun (exec : run) (P : Prop) (done : run -> (BCDiff V v z -> goal) -> P) =>
+  done exec (fun (nz : BCDiff V v z) =>
+    trace V S lit plus mul shr less get put heads used pool k a b s v t exec goal
+      (fun (path : fnPath V S lit plus mul less get put used pool k a b slot head head s v t)
+        (reply : fnResponse V S lit plus mul less get put used pool k a b slot head s v t) =>
+      reply goal
+        (fun (room : bound) (st : BCIdent S patched t) (out : BCIdent V fresh v) =>
+          let space := layout k a b i room;
+          let field := fun (off : W64) (val : V) => BCIdent V (get patched fresh (lit off)) val;
+          move fresh patched st out (fun (Q : Prop) (pack : field bvEight a -> field bvSixteen b -> field bvZero k -> Q) =>
+            pack (left V S lit plus get put used k a b slot head i fresh s heap space)
+              (right V S lit plus get put used k a b slot head i fresh s heap space)
+              (tag V S lit plus get put used k a b slot head i fresh s heap space)))
+        (fun (full : BCNever bound) (st : BCIdent S s t) (out : BCIdent V z v) =>
+          nz goal (out (fun (p : V) => BCIdent V p z) (fun (F : V -> Prop) (h : F z) => h)))
+        (fun (x : V) (live : BCDiff V x z) (hit : matches x s) (st : BCIdent S s t) (out : BCIdent V x v) =>
+          move x s st out hit)))

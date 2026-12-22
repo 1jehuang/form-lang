@@ -825,7 +825,7 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-244 `law` proofs, including properties of **those same definitions**.
+246 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
@@ -1493,9 +1493,31 @@ call on failure. [fnReady](../scripts/kernel/machine/BindInternRow.form)
 therefore replaces the table effect assumed of arbitrary callbacks by
 [fnLayout](../scripts/kernel/machine/BindInternLayout.form), separation
 of these possible write addresses from the three protected fields of
-each row. This does not by itself prove placement, bucket completeness,
-uniqueness or termination. `test_frame_interner` changes the collision
+each row. `test_frame_interner` changes the collision
 link, bucket, payload, byte, intermediate state, span, pool or endpoint.
+
+The same [installed proof](../scripts/kernel/machine/BindInternComplete.form)
+applies [fiChecked](../scripts/kernel/machine/BindInternChecked.form).
+For every successful node call with nonzero result, the three reads at
+that pointer in **that call's return heap** give its tag and both operands.
+On a hit this follows from the comparisons in the search. On insertion
+[fiDecoded](../scripts/kernel/machine/BindInternDecoded.form) follows all
+six writes, including the link, counter and bucket update after the three
+payload stores. It retains zero results too, without claiming any contents
+for address zero. [fiPlaced](../scripts/kernel/machine/BindInternPlaced.form)
+carries this evidence through the original tape with the same marks,
+including each name byte and the declaration, spelling and reference calls
+of a commit. No replacement trial or spelling is supplied.
+
+Besides the word laws and literal widths in `foNumbers`, this readback needs
+[room for three regions](../scripts/kernel/machine/BindInternRegions.form)
+and two gaps: the pool is separate from the usage word and from the
+bucket array. Lane separation inside each 32-byte record, and membership
+of the actual hash bucket, are derived. This is not a uniqueness,
+termination or bucket completeness proof. It does not assume that an
+arbitrary heap meets the placement rules or that a later unrelated write
+leaves the node alone. `test_intern_readback` changes the return heap,
+payload, cursor, link order, commit arguments, slot and placement evidence.
 
 [foBoardLaw](../scripts/kernel/machine/BindRangeBoard.form) now derives
 column, link, counter, bucket and six-store separation from a common

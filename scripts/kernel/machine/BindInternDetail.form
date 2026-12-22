@@ -1,0 +1,44 @@
+import BindInternHelp
+
+# Later writes in the same insertion are disjoint from the earlier payload.
+# Offsets below are effective addresses. Two unequal starting addresses alone
+# would not suffice for an eight-byte read.
+def fiSpace (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (used slot p : V) : Prop :=
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let h := lit bvSixteen;
+  let gap := fun (o : V) => fmApart V lit plus (plus p o);
+  let tail := fun (o : V) => forall (P : Prop), (gap o (plus p (lit bvStride)) ->
+    gap o (plus used z) -> gap o (plus slot z) -> P) -> P;
+  forall (P : Prop), (gap z (plus p e) -> gap z (plus p h) -> gap e (plus p h) ->
+    tail z -> tail e -> tail h -> P) -> P
+
+def fiLayout (V : Type1) (lit : W64 -> V) (plus mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (heads used pool : V) : Prop :=
+  forall (k a b i : V), less i (lit bvProofLimit) ->
+    fiSpace V lit plus used (fnSlot V lit plus mul shr heads k a b) (fnFresh V lit plus mul pool i)
+
+# Enrich the *same* executions: the original calls remain, even on failure.
+def fiNodes (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V) (nodes : ftNodes V S) : ftNodes V S :=
+  fun (k a b : V) (s : S) (v : V) (t : S) => forall (P : Prop),
+    (nodes k a b s v t -> (BCDiff V v (lit bvZero) -> fnMatches V S lit get k a b v t) -> P) -> P
+
+def fiWords (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (nodes : ftNodes V S) (words : ftWords V S) : ftWords V S :=
+  fun (p n : V) (s : S) (v : V) (t : S) => forall (P : Prop),
+    (words p n s v t -> fnSpelling V S lit plus sat less byte (fiNodes V S lit get nodes) p n s v t -> P) -> P
+
+def fiDetails (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (heads used pool : V)
+    (nodes : ftNodes V S) (words : ftWords V S) (terms frames table n : V) (t : S) (i : V) (s : S) (foot : FTMarks V S) : Prop :=
+  fiLayout V lit plus mul shr less heads used pool ->
+    ftTrail V S lit plus sat mul less get put (fiNodes V S lit get nodes)
+      (fiWords V S lit plus sat less get byte nodes words) terms frames table n t i s foot
+
+def FIUpgrade : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (heads used pool : V),
+  let nodes := fnNode V S lit plus mul shr less get put heads used pool;
+  let words := fnWord V S lit plus sat less byte nodes;
+  flHeap V S lit plus get put -> forall (terms frames table n : V) (t : S) (i : V) (s : S) (foot : FTMarks V S),
+    ftTrail V S lit plus sat mul less get put nodes words terms frames table n t i s foot ->
+    fiDetails V S lit plus sat mul shr less get byte put heads used pool nodes words terms frames table n t i s foot

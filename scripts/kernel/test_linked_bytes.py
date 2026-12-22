@@ -680,8 +680,8 @@ class LinkedBytes(unittest.TestCase):
              'piece publication g grammar target prior first', 'djLine'),
             ('BindGraftTrial', 'BindGraftTrial', 'piece prior h i goal result checked',
              'piece prior i i goal result checked', 'djLine'),
-            ('BindFrameInstall', 'BindFrameInstall', 'zero codec addLaw splitLaw selectLaw',
-             'zero codec addLaw splitLaw splitLaw', 'fjInstall'),
+            ('BindFrameInstall', 'BindFrameInstall', 'carry basis zero codec addLaw splitLaw selectLaw',
+             'carry basis zero codec addLaw splitLaw splitLaw', 'fjInstall'),
         ])
 
     def test_joint_language(self):
@@ -1247,7 +1247,40 @@ class LinkedBytes(unittest.TestCase):
         trial('foCollect', ('BindRangeCollect',
               'table n t (lit bvZero) b foot watch', 'table n t (lit bvZero) m foot watch'))
         trial('fnPhysical', ('BindInternJob',
-              '(before u) (after u) pair', '(counted u) (after u) pair'))
+              '            log size table n (start u) (counted u) (before u) (after u))',
+              '            log size table n (start u) (counted u) (counted u) (after u))'))
+
+    def test_intern_readback(self):
+        # Hit or miss: challenge the three post-write reads and move a
+        # witness to another exact letter, commit or tape invocation.
+        trial = self.admitted_binder(self.proof_order('BindNodes'), ['ArchLaw_fiDecoded'])
+        trial('fiTag', ('BindInternReadTag', 'read s fresh z k tag',
+              'read s fresh z a tag'))
+        trial('fiLeft', ('BindInternReadLeft', 'keep t fresh e slot z fresh',
+              'keep t fresh e slot z head'))
+        trial('fiRight', ('BindInternReadRight', 'same u fresh h b right',
+              'same u fresh h a right'))
+        trial('fiClaim', ('BindInternReadClaim', 'move x s st out hit',
+              'move v s st out hit'))
+        trial('fiLetters', ('BindInternReadLetters', 'step a d b u x m (move a d b',
+              'step a d b u x m (move p d b'))
+        trial('fiWord', ('BindInternReadWord', 'lift p n z s v t trace',
+              'lift p n p s v t trace'))
+        trial('fiPost', ('BindInternReadPost', 'word decl u ref w link',
+              'word word u ref w link'))
+        trial('fiTrail', ('BindInternReadTrail', 'dw k base table j r x u h',
+              'dw k base table i r x u h'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fiChecked'])
+        trial('fiGrid', ('BindInternZoneGrid', 'bound (bucket y)',
+              'bound (bucket x)'))
+        trial('fiExternal', ('BindInternZoneExternal', 'word heads e bins table j z',
+              'word heads e bins table i z'))
+        trial('fiWithin', ('BindInternZoneWithin', 'extend h wh rh bh',
+              'extend h wh rh be'))
+        trial('fiInstall', ('BindInternPlaced', 'numbers heads used pool layout',
+              'numbers heads pool used layout'))
+        trial('fnReady', ('BindInternRow', 'terms frames table n t (lit bvZero) b)\n    (ftClean',
+              'terms frames table n t (lit bvZero) m)\n    (ftClean'))
 
     def test_frame_interner(self):
         # Follow the real collision link, publication slot and each name
@@ -1283,12 +1316,10 @@ class LinkedBytes(unittest.TestCase):
         trial('fmPacket', ('BindBytePacket', 'let addr := plus q o', 'let addr := plus q q'))
         trial('fmReport', ('BindByteReport', 'payload := split x', 'payload := split p'))
         trial('fmPhysical', ('BindByteJob',
-              'log size) (counted u) x (before u) (after u)\n            names',
-              'log size) (counted u) x (after u) (after u)\n            names'))
-        proof = ('(byte u) (half u) (word u) (store u)\n'
-                 '            remain heads links bound (nodes u) (words u)\n'
-                 '            (edits u)')
-        trial('fmPhysical', ('BindByteJob', proof, proof.replace('(half u) (word u)', '(word u) (half u)')))
+              '(plus log size) (counted u) x (before u) (after u))',
+              '(plus log size) (counted u) x (after u) (after u))'))
+        proof = 'fmReady V (V -> V) terms frames lit plus sat mul less load byte half word store'
+        trial('fmPhysical', ('BindByteJob', proof, proof.replace('half word', 'word half')))
 
     def test_universe_binding(self):
         # Reject the wrong native bit, the proof for another field or
@@ -1433,8 +1464,8 @@ class LinkedBytes(unittest.TestCase):
               '(ex u) (ex u) job table n reply'))
         trial = self.admitted_binder(self.proof_order('BindRoots'), [
             'ArchFlow_bkRoots', 'ArchLaw_fpLinked'])
-        trial('fpExportLaw', ('BindChoiceExports', 'provePairs one m v t x live',
-              'provePairs width m v t x live'))
+        trial('fpExportLaw', ('BindChoiceExports', 'unpack one m x',
+              'unpack width m x'))
         trial('fpRootsLaw', ('BindChoiceRoots', 'consume final audited physical goal last',
               'consume final audited installed goal last'))
         trial('fpPairLaw', ('BindChoicePairs', '(batch g) j v t r',
@@ -1518,8 +1549,8 @@ class LinkedBytes(unittest.TestCase):
         trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fjInstall'])
         trial('fjInstall', ('BindFrameInstall', 'op u file data cap (made u)',
               'op u file data cap (initial u)'))
-        trial('fjInstall', ('BindFrameInstall', '(copied u) rc (start u)',
-              '(copied u) rc (counted u)'))
+        trial('fjInstall', ('BindFrameInstall', '(fjRemove V Q copied start))',
+              '(fjRemove V Q copied counted))'))
         trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
         trial('bgDeliver', ('BindCertificate', '(locate u (plus j (lit bySource)))',
               '(locate u (plus j (lit bvEight)))'))
@@ -1775,7 +1806,7 @@ class LinkedBytes(unittest.TestCase):
                 self.assertIn('import BindInternComplete', text)
                 heap = (CHECK.parent / 'BindInternComplete.form').read_text()
                 self.assertIn('theorem fnPhysicalJob : FNPhysical := fnPhysical fqEquipLaw fqTrace foCollectLaw foLimit fmPhysicalJob fnHelpers '
-                              '(fmNotice (bmWrites bmPoint bmGroupLaw) (bmSpare bmAway bmGroupLaw))',
+                              '(fmNotice (bmWrites bmPoint bmGroupLaw) (bmSpare bmAway bmGroupLaw)) fiChecked',
                               ' '.join(heap.split()))
                 closed = (CHECK.parent / 'BindReportComplete.form').read_text()
                 self.assertIn('theorem frPhysicalJob : FRPhysical := frPhysical flPhysical',
