@@ -805,7 +805,7 @@ GATES = [
      # Tenants are swapped.
      'def kqJob : Bit -> Tenant := fun (i : Bit) => pick Tenant i tb ta', 'def kqJob : Bit -> Tenant := fun (i : Bit) => pick Tenant i ta tb',
      'kq_data'),
-    ('TsoBase',
+    ('TsoLogic',
      ['and_intro', 'and_left', 'and_right', 'or_inl', 'or_inr', 'ex_intro', 'eq_refl', 'eq_symm', 'eq_trans', 'eq_congr', 'eq_subst', 'holds_yes', 'and_split', 'beq_refl', 'beq_complete'],
      # Conjunct witnesses are swapped.
      '(fun (b : Bit) (h : Holds b) => and_intro holds_yes h)', '(fun (b : Bit) (h : Holds b) => and_intro h holds_yes)',
