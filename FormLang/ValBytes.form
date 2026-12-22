@@ -247,3 +247,36 @@ theorem t_jmp_back : forall (base : Count) (s : MSt) (o : Count) (v : N) (f : Co
         (byte_cell s (addN base o) aE9 h0 (vb_lt256 aE9 b16 (nat_refl l256))) (byte_fld aE9)
         (cf_cons s b4N nz v bfNil (addN (addN base o) (cntN b1N)) f m (fld_neg b4N v f e)
           (cf_nil s (addN (addN (addN base o) (cntN b1N)) (cntN b4N)))))
+# Keep: cells at or above lo are unchanged from s1 to s2 (every validator
+# store after the unpack is below the code base), so code facts survive.
+def bfInd : forall (C : BFL -> Prop), C bfNil -> (forall (n : N) (a : N) (b : N) (t : BFL), C t -> C (bfCons n a b t)) -> forall (l : BFL), C l := %rec
+def FrameUp : MSt -> MSt -> Count -> Prop := fun (s1 : MSt) (s2 : MSt) (lo : Count) =>
+  forall (q : Count) (c : Count), LeN lo q -> mem s1 q c -> mem s2 q c
+theorem memle_keep : forall (s1 : MSt) (s2 : MSt) (lo : Count), FrameUp s1 s2 lo ->
+    forall (p : Count) (k : Count) (x : Count), LeN lo p -> MemLE s1 p k x -> MemLE s2 p k x
+  by term fun (s1 : MSt) (s2 : MSt) (lo : Count) (fr : FrameUp s1 s2 lo) (p : Count) (k : Count) (x : Count)
+    (lp : LeN lo p) (m : MemLE s1 p k x) =>
+    m (fun (q : Count) (j : Count) (v : Count) => LeN lo q -> MemLE s2 q j v)
+      (fun (q : Count) (lq : LeN lo q) => memle_nil s2 q)
+      (fun (q : Count) (j : Count) (v : Count) (c : Count) (ih : LeN lo (succN q) -> MemLE s2 (succN q) j v)
+        (mc : mem s1 q c) (lt : LtN c l256) (lq : LeN lo q) =>
+        memle_cons s2 q j v c (ih (nat_le_step lo q lq)) (fr q c lq mc) lt) lp
+def CfKeep : MSt -> MSt -> Count -> BFL -> Prop := fun (s1 : MSt) (s2 : MSt) (lo : Count) (l : BFL) =>
+  forall (p : Count), IsCount p -> LeN lo p -> CodeF s1 l p -> CodeF s2 l p
+theorem codef_keep : forall (s1 : MSt) (s2 : MSt) (lo : Count), FrameUp s1 s2 lo -> forall (l : BFL), CfKeep s1 s2 lo l
+  by term fun (s1 : MSt) (s2 : MSt) (lo : Count) (fr : FrameUp s1 s2 lo) =>
+    bfInd (CfKeep s1 s2 lo) (fun (p : Count) (ip : IsCount p) (lp : LeN lo p) (h : CodeF s1 bfNil p) => cf_nil s2 p)
+      (fun (n : N) (a : N) (b : N) (t : BFL) (ih : CfKeep s1 s2 lo t) (p : Count) (ip : IsCount p) (lp : LeN lo p)
+        (h : CodeF s1 (bfCons n a b t) p) =>
+        h (CodeF s2 (bfCons n a b t) p)
+          (fun (f : Count) (m : MemLE s1 p (cntN n) f) (o : FldOK n a b f) (r : CodeF s1 t (addN p (cntN n))) =>
+            cf_cons s2 n a b t p f (memle_keep s1 s2 lo fr p (cntN n) f lp m) o
+              (ih (addN p (cntN n)) (is_add p (cntN n) ip (brep_count n (cntN n) (brep_cnt n)))
+                (nat_le_trans lo p (addN p (cntN n)) lp (nat_le_add_right p (cntN n) ip (brep_count n (cntN n) (brep_cnt n)))) r)))
+theorem tof_keep : forall (base : Count) (s1 : MSt) (s2 : MSt) (lo : Count) (o : Count) (bs : LBytes),
+    FrameUp s1 s2 lo -> IsCount (addN base o) -> LeN lo (addN base o) -> tOfAt base s1 o bs -> tOfAt base s2 o bs
+  by term fun (base : Count) (s1 : MSt) (s2 : MSt) (lo : Count) (o : Count) (bs : LBytes)
+    (fr : FrameUp s1 s2 lo) (ip : IsCount (addN base o)) (lp : LeN lo (addN base o)) (t : tOfAt base s1 o bs) (Z : Prop)
+    (k : forall (l : BFL), LEqB (bOf l) bs -> CodeF s2 l (addN base o) -> Z) =>
+    t Z (fun (l : BFL) (e : LEqB (bOf l) bs) (c : CodeF s1 l (addN base o)) =>
+      k l e (codef_keep s1 s2 lo fr l (addN base o) ip lp c))
