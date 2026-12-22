@@ -2044,6 +2044,16 @@ GATES = [
      # butterfly P4b mutant.
      '(ONSome (byteOf (nadd a k1))) (pick spON (neq o sp_k2)', '(ONSome (byteOf (nadd a k255))) (pick spON (neq o sp_k2)',
      'ev_gstep'),
+    ('ValGrow',
+     ['ltv_add'],
+     # butterfly P4b mutant.
+     '(lt_shift v (cntN K) (cntN k) iv (cc K) (cc k) (hl v rv))', '(lt_shift v (cntN K) (cntN k) iv (cc K) (cc k) (hl c hc))',
+     'ltv_add'),
+    ('MailDispatchVal',
+     ['ed_dispatch_eq'],
+     # butterfly P4b mutant.
+     '(nsubV (Acc_fuel a) len)', '(nsubV (Acc_fuel a) k1)',
+     'ed_dispatch_eq'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.
