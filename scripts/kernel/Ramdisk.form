@@ -1,0 +1,187 @@
+import RamdiskLaw
+system implements Architecture
+
+# All names and link targets are guest strings. A link is data, never a
+# directory to walk while expanding the image. Implicit parents are allowed
+# (e.g. an archive written in depth-first order). nsDir refuses non-dirs.
+proc rdParents path
+local p c v
+p = path
+scan:
+p = p + 1
+c = load8 p
+if c == 0 goto done
+if c != 47 goto scan
+store8 p 0
+v = call nsDir path 0x41ed
+store8 p 47
+if v == 0 goto bad
+goto scan
+done:
+return 1
+bad:
+return 0
+end
+
+# Mode, namesize, filesize, relative payload offset, nlink. Do not infer
+# hard links, create devices, import set-id bits, or touch a synthetic mode.
+# Files reference immutable image bytes (capacity zero); links are copied.
+proc rdInstall path data info floor
+local mode kind size links perm node v target
+mode = load64 info
+if mode > 65535 goto bad
+size = load64 info 16
+links = load64 info 32
+if links == 0 goto bad
+v = call rdParents path
+if v == 0 goto bad
+perm = mode & 511
+kind = mode & 0xf000
+if kind == 0x4000 goto directory
+if links != 1 goto bad
+if kind == 0xa000 goto symlink
+if kind != 0x8000 goto bad
+mode = perm | 0x8000
+node = call nsAdd path mode data size 0
+return node
+symlink:
+target = info + 8192
+v = call rdLink data size target
+if v != 1 goto bad
+node = call fsLinkNode path target size
+return node
+directory:
+if size != 0 goto bad
+mode = perm | 0x4000
+node = call nsDir path mode
+if node == 0 goto bad
+v = load64 node 40
+if v <= floor goto existing
+store64 node mode 32
+existing:
+return node
+bad:
+return 0
+end
+
+# Exactly one trailer followed by zero padding. Check complete words using
+# unaligned x86-64 reads within the image, then 0..7 bytes.
+proc rdPadding p left
+local v
+scan:
+if left < 8 goto tail
+v = load64 p
+if v != 0 goto bad
+p = p + 8
+left = left - 8
+goto scan
+tail:
+if left == 0 goto done
+v = load8 p
+if v != 0 goto bad
+p = p + 1
+left = left - 1
+goto tail
+done:
+return 1
+bad:
+return 0
+end
+
+# The entry cut licenses the name span and strictly advances the cursor.
+# One descriptor and two disjoint page-size scratch buffers for the entire
+# stream. A failed or incomplete image never enters user mode.
+proc rdUnpack p left info floor
+local path bytes count seen step n src kind size at data v
+path = info + 4096
+bytes = 16777216
+count = 65536
+seen = 0
+record:
+step = call rdHeader p left info
+if step == 0 goto bad
+if step > left goto bad
+decode:
+n = load64 info 8
+src = p + 110
+kind = call rdName src n path
+if kind == 0 goto bad
+size = load64 info 16
+at = load64 info 24
+data = p + at
+p = p + step
+left = left - step
+if kind == 3 goto trailer
+if count == 0 goto bad
+count = count - 1
+if n > bytes goto bad
+bytes = bytes - n
+if kind == 2 goto root
+v = call rdInstall path data info floor
+if v == 0 goto bad
+goto record
+root:
+if seen != 0 goto bad
+if size != 0 goto bad
+v = load64 info
+v = v & 0xfffffffffffff000
+if v != 0x4000 goto bad
+seen = 1
+goto record
+trailer:
+if size != 0 goto bad
+v = call rdPadding p left
+return v
+bad:
+return 0
+end
+
+# imageInit has already bounded the envelope and the one record against
+# the start of stdin. Return 1 for a flat archive, 2 to skip the consumed
+# record, or 0 to abort. Never fall back to exposing the raw archive.
+proc rdBoot
+local state base format path data n info floor v
+state = addr archiveState
+base = load64 state
+if base == 0 goto bad
+format = call archiveFormat base
+if format == 1 goto flat
+if format != 2 goto bad
+path = call imagePath 0
+if path == 0 goto bad
+data = call imageFile path
+if data == 0 goto bad
+n = call imageSize path
+info = call kAlloc 12288
+if info == 0 goto bad
+state = addr nsState
+floor = load64 state 8
+v = call rdUnpack data n info floor
+if v != 1 goto bad
+return 2
+flat:
+return 1
+bad:
+return 0
+end
+
+# Boot argv[0] and PT_INTERP can themselves be symlinks or traverse them
+# (/bin, /lib64). Already resolved ordinary names need no second walk.
+# The slow path only walks VFS nodes, including the existing 40-hop limit.
+proc fsProgram path
+local node mode p
+if path == 0 goto bad
+node = call fsNode path
+if node == 0 goto resolve
+mode = load64 node 32
+mode = mode & 0xf000
+if mode != 0xa000 goto done
+resolve:
+p = call linkResolve path
+if p == 0 goto bad
+node = call fsNode p
+done:
+return node
+bad:
+return 0
+end

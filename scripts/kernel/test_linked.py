@@ -24,7 +24,7 @@ class SupervisorLink(unittest.TestCase):
 
     def test_inventory(self):
         p = self.program
-        self.assertEqual((len(p.starts), len(p.calls), len(p.text)), (789, 2545, 329648))
+        self.assertEqual((len(p.starts), len(p.calls), len(p.text)), (803, 2574, 334675))
         self.assertEqual(sorted(p.bounds.values()), [5, 19, 20, 24, 32, 43])
         self.assertEqual(len({d for d, _, _, _ in p.print_sites}), 10)
         shared = p.sites['kernelStart', 94]

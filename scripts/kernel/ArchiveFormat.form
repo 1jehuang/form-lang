@@ -1,0 +1,58 @@
+import Words
+import Logic
+
+def Plan_archiveFormat (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (base : V) : R :=
+  let bad := ret (lit 0x0);
+  let one := lit 0x1;
+  read64 base (lit 0x0) (fun (tag : V) => eq tag (lit 0x314942414d524f46) (ret one)
+    (eq tag (lit 0x324942414d524f46)
+      (read64 base (lit 0x10) (fun (count : V) => eq count one (ret (lit 0x2)) bad)) bad))
+
+# Parametric observer over the actual format discriminator. Under faithful
+# loads/equality, returning 2 requires both the v2 tag and singleton count.
+def ImageChoice : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (base tag count : V) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (header : forall (k : V -> R), P (k tag) -> P (read64 base (lit 0x0) k))
+    (records : forall (k : V -> R), P (k count) -> P (read64 base (lit 0x10) k))
+    (deny : P (ret (lit 0x0)))
+    (flat : E tag (lit 0x314942414d524f46) -> P (ret (lit 0x1)))
+    (image : E tag (lit 0x324942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2))),
+  P (Plan_archiveFormat V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store base)
+
+theorem ImageChoiceChecked : ImageChoice := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (base tag count : V) (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (header : forall (k : V -> R), P (k tag) -> P (read64 base (lit 0x0) k))
+    (records : forall (k : V -> R), P (k count) -> P (read64 base (lit 0x10) k))
+    (deny : P (ret (lit 0x0)))
+    (flat : E tag (lit 0x314942414d524f46) -> P (ret (lit 0x1)))
+    (image : E tag (lit 0x324942414d524f46) -> E count (lit 0x1) -> P (ret (lit 0x2))) =>
+  let old := lit 0x314942414d524f46;
+  let new := lit 0x324942414d524f46;
+  let one := lit 0x1;
+  let no := ret (lit 0x0);
+  let yes := ret (lit 0x2);
+  let select := fun (n : V) => eq n one yes no;
+  let load := read64 base (lit 0x10) select;
+  header (fun (t : V) => eq t old (ret one) (eq t new load no))
+    (branch tag old (ret one) (eq tag new load no) flat (fun (a : Not (E tag old)) =>
+      branch tag new load no (fun (b : E tag new) => records select
+        (branch count one yes no (image b) (fun (c : Not (E count one)) => deny)))
+        (fun (d : Not (E tag new)) => deny)))

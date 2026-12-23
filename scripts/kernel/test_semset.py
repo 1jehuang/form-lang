@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from proof_fixture import plan_name
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 FORM = ROOT / 'form'
@@ -160,10 +162,11 @@ class Semaphore(unittest.TestCase):
                         body.replace(before, after) + '\nend' + tail)
                     plan = (HERE / 'SemaphoreFlow.form').read_text()
                     if old:
-                        head, rest = plan.split('def P_' + proc + ' ', 1)
+                        prefix = 'def ' + plan_name(pinned, proc) + ' '
+                        head, rest = plan.split(prefix, 1)
                         body, tail = rest.split('\n\n', 1)
                         self.assertIn(old, body)
-                        plan = head + 'def P_' + proc + ' ' + body.replace(old, new) + '\n\n' + tail
+                        plan = head + prefix + body.replace(old, new) + '\n\n' + tail
                     (root / 'SemaphoreFlow.form').write_text(plan)
                     stale = check()
                     self.assertEqual(stale.returncode, 1)

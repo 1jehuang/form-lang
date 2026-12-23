@@ -100,9 +100,15 @@ class FifoInterrupt(unittest.TestCase):
                 self.assertEqual(good.returncode, 0, good.stderr)
                 verified = frame.read_bytes()
                 self.assertTrue(verified)
+                if segment == proc:
+                    head = rf'^flow {proc} (\w+)'
+                else:
+                    cut = segment.removeprefix(proc + '_')
+                    head = rf'^cut {proc} {cut} (\w+)'
+                model, = re.findall(head, pinned, re.M)
                 for path, label, old, new in (
                     (source, 'proc ' + proc + ' ', before, after),
-                    (flow, 'def P_' + segment + ' ', plan, changed),
+                    (flow, 'def ' + model + ' ', plan, changed),
                 ):
                     if old is not None:
                         prefix, marker, tail = path.read_text().partition(label)

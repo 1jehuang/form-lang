@@ -7,6 +7,8 @@ import subprocess
 import tempfile
 import unittest
 
+from proof_fixture import plan_name
+
 HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / 'form'
 KERNEL = HERE.parents[1] / '.lake/serverless/form-kernel'
@@ -181,7 +183,7 @@ class SignalWait(unittest.TestCase):
                 self.assertTrue(verified)
                 for path, label, old, new in (
                     (source, 'proc ' + proc + ' ', before, after),
-                    (flow, 'def P_' + segment + ' ', plan, changed),
+                    (flow, 'def ' + plan_name(pinned, segment) + ' ', plan, changed),
                 ):
                     if old is not None:
                         prefix, marker, tail = path.read_text().partition(label)

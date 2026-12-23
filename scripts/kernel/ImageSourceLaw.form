@@ -1,0 +1,186 @@
+import ImageSourceFlow
+
+def ImageNot (P : Prop) : Prop := P -> forall (Q : Prop), Q
+
+# S is arbitrary safety of a complete trace. Only stable state loads,
+# case analysis under the supplied equality relation and the listed
+# terminal traces are required. In particular no general store rule.
+
+def ImageSelectLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state host : V) (path marker : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (ImageNot (E x y) -> S b) -> S (eq x y a b))
+    (loadpath : forall (k : V -> R), S (k path) -> S (read64 state (lit 0x0) k))
+    (loadmarker : forall (k : V -> R), S (k marker) -> S (read64 state (lit 0x8) k))
+    (deny : S (ret (lit 0x0)))
+    (ordinary : E path (lit 0x0) -> E host (lit 0x0) -> S (write64 state (lit 0x8) (lit 0x1) (ret (lit 0x1))))
+    (image : E path (lit 0x0) -> ImageNot (E host (lit 0x0)) -> E marker (lit 0x0) -> S (write64 state (lit 0x0) host (ret (lit 0x1)))),
+  S (Plan_inputSelect V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 state host)
+
+theorem imageSelectChecked : ImageSelectLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state host : V) (path marker : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (ImageNot (E x y) -> S b) -> S (eq x y a b))
+    (loadpath : forall (k : V -> R), S (k path) -> S (read64 state (lit 0x0) k))
+    (loadmarker : forall (k : V -> R), S (k marker) -> S (read64 state (lit 0x8) k))
+    (deny : S (ret (lit 0x0)))
+    (ordinary : E path (lit 0x0) -> E host (lit 0x0) -> S (write64 state (lit 0x8) (lit 0x1) (ret (lit 0x1))))
+    (image : E path (lit 0x0) -> ImageNot (E host (lit 0x0)) -> E marker (lit 0x0) -> S (write64 state (lit 0x0) host (ret (lit 0x1)))) =>
+  let z := lit 0x0;
+  (loadpath (fun (path : V) =>
+  (eq path z
+    (eq host z
+      (write64 state (lit 0x8) (lit 0x1) (ret (lit 0x1)))
+      (read64 state (lit 0x8) (fun (marker : V) =>
+      (eq marker z
+        (write64 state z host (ret (lit 0x1)))
+        (ret z)))))
+    (ret z)))
+  (branch path z (eq host z
+      (write64 state (lit 0x8) (lit 0x1) (ret (lit 0x1)))
+      (read64 state (lit 0x8) (fun (marker : V) =>
+      (eq marker z
+        (write64 state z host (ret (lit 0x1)))
+        (ret z))))) (ret z)
+    (fun (h0 : E path z) => (branch host z (write64 state (lit 0x8) (lit 0x1) (ret (lit 0x1))) (read64 state (lit 0x8) (fun (marker : V) =>
+      (eq marker z
+        (write64 state z host (ret (lit 0x1)))
+        (ret z))))
+      (fun (h1 : E host z) => (ordinary h0 h1))
+      (fun (h1 : ImageNot (E host z)) => (loadmarker (fun (marker : V) =>
+      (eq marker z
+        (write64 state z host (ret (lit 0x1)))
+        (ret z)))
+      (branch marker z (write64 state z host (ret (lit 0x1))) (ret z)
+        (fun (h2 : E marker z) => (image h0 h1 h2))
+        (fun (h2 : ImageNot (E marker z)) => deny))))))
+    (fun (h0 : ImageNot (E path z)) => deny)))
+
+def ImageResolveLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state guest n out : V) (path marker : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (ImageNot (E x y) -> S b) -> S (eq x y a b))
+    (loadpath : forall (k : V -> R), S (k path) -> S (read64 state (lit 0x0) k))
+    (loadmarker : forall (k : V -> R), S (k marker) -> S (read64 state (lit 0x8) k))
+    (deny : S (ret (lit 0x2)))
+    (ordinary : E path (lit 0x0) -> S (ret (lit 0x0)))
+    (image : ImageNot (E path (lit 0x0)) -> E marker (lit 0x0) -> E n (lit 0x0) -> S (write64 out (lit 0x0) guest (write64 out (lit 0x8) path (ret (lit 0x1))))),
+  S (Plan_inputResolve V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 state guest n out)
+
+theorem imageResolveChecked : ImageResolveLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state guest n out : V) (path marker : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (ImageNot (E x y) -> S b) -> S (eq x y a b))
+    (loadpath : forall (k : V -> R), S (k path) -> S (read64 state (lit 0x0) k))
+    (loadmarker : forall (k : V -> R), S (k marker) -> S (read64 state (lit 0x8) k))
+    (deny : S (ret (lit 0x2)))
+    (ordinary : E path (lit 0x0) -> S (ret (lit 0x0)))
+    (image : ImageNot (E path (lit 0x0)) -> E marker (lit 0x0) -> E n (lit 0x0) -> S (write64 out (lit 0x0) guest (write64 out (lit 0x8) path (ret (lit 0x1))))) =>
+  let z := lit 0x0;
+  (loadpath (fun (path : V) =>
+  (eq path z
+    (ret z)
+    (read64 state (lit 0x8) (fun (marker : V) =>
+    (eq marker z
+      (eq n z
+        (write64 out z guest (write64 out (lit 0x8) path (ret (lit 0x1))))
+        (ret (lit 0x2)))
+      (ret (lit 0x2)))))))
+  (branch path z (ret z) (read64 state (lit 0x8) (fun (marker : V) =>
+    (eq marker z
+      (eq n z
+        (write64 out z guest (write64 out (lit 0x8) path (ret (lit 0x1))))
+        (ret (lit 0x2)))
+      (ret (lit 0x2)))))
+    (fun (h0 : E path z) => (ordinary h0))
+    (fun (h0 : ImageNot (E path z)) => (loadmarker (fun (marker : V) =>
+    (eq marker z
+      (eq n z
+        (write64 out z guest (write64 out (lit 0x8) path (ret (lit 0x1))))
+        (ret (lit 0x2)))
+      (ret (lit 0x2))))
+    (branch marker z (eq n z
+        (write64 out z guest (write64 out (lit 0x8) path (ret (lit 0x1))))
+        (ret (lit 0x2))) (ret (lit 0x2))
+      (fun (h1 : E marker z) => (branch n z (write64 out z guest (write64 out (lit 0x8) path (ret (lit 0x1)))) (ret (lit 0x2))
+        (fun (h2 : E n z) => (image h0 h1 h2))
+        (fun (h2 : ImageNot (E n z)) => deny)))
+      (fun (h1 : ImageNot (E marker z)) => deny))))))
+
+def ImageTagLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state base files : V) (path marker : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (ImageNot (E x y) -> S b) -> S (eq x y a b))
+    (loadpath : forall (k : V -> R), S (k path) -> S (read64 state (lit 0x0) k))
+    (loadmarker : forall (k : V -> R), S (k marker) -> S (read64 state (lit 0x8) k))
+    (deny : S (ret (lit 0x0)))
+    (ordinary : E path (lit 0x0) -> S (write64 base (lit 0x0) (lit 0x314942414d524f46) (ret (lit 0x1))))
+    (image : ImageNot (E path (lit 0x0)) -> E marker (lit 0x0) -> E files (lit 0x1) -> S (write64 base (lit 0x0) (lit 0x324942414d524f46) (ret (lit 0x1)))),
+  S (Plan_inputTag V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 state base files)
+
+theorem imageTagChecked : ImageTagLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (state base files : V) (path marker : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (ImageNot (E x y) -> S b) -> S (eq x y a b))
+    (loadpath : forall (k : V -> R), S (k path) -> S (read64 state (lit 0x0) k))
+    (loadmarker : forall (k : V -> R), S (k marker) -> S (read64 state (lit 0x8) k))
+    (deny : S (ret (lit 0x0)))
+    (ordinary : E path (lit 0x0) -> S (write64 base (lit 0x0) (lit 0x314942414d524f46) (ret (lit 0x1))))
+    (image : ImageNot (E path (lit 0x0)) -> E marker (lit 0x0) -> E files (lit 0x1) -> S (write64 base (lit 0x0) (lit 0x324942414d524f46) (ret (lit 0x1)))) =>
+  let z := lit 0x0;
+  (loadpath (fun (path : V) =>
+  (eq path z
+    (write64 base z (lit 0x314942414d524f46) (ret (lit 0x1)))
+    (read64 state (lit 0x8) (fun (marker : V) =>
+    (eq marker z
+      (eq files (lit 0x1)
+        (write64 base z (lit 0x324942414d524f46) (ret (lit 0x1)))
+        (ret z))
+      (ret z))))))
+  (branch path z (write64 base z (lit 0x314942414d524f46) (ret (lit 0x1))) (read64 state (lit 0x8) (fun (marker : V) =>
+    (eq marker z
+      (eq files (lit 0x1)
+        (write64 base z (lit 0x324942414d524f46) (ret (lit 0x1)))
+        (ret z))
+      (ret z))))
+    (fun (h0 : E path z) => (ordinary h0))
+    (fun (h0 : ImageNot (E path z)) => (loadmarker (fun (marker : V) =>
+    (eq marker z
+      (eq files (lit 0x1)
+        (write64 base z (lit 0x324942414d524f46) (ret (lit 0x1)))
+        (ret z))
+      (ret z)))
+    (branch marker z (eq files (lit 0x1)
+        (write64 base z (lit 0x324942414d524f46) (ret (lit 0x1)))
+        (ret z)) (ret z)
+      (fun (h1 : E marker z) => (branch files (lit 0x1) (write64 base z (lit 0x324942414d524f46) (ret (lit 0x1))) (ret z)
+        (fun (h2 : E files (lit 0x1)) => (image h0 h1 h2))
+        (fun (h2 : ImageNot (E files (lit 0x1))) => deny)))
+      (fun (h1 : ImageNot (E marker z)) => deny))))))

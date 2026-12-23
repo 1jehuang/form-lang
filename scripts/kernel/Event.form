@@ -3,6 +3,7 @@ import Frame
 
 import ProbeDepth
 import EventWaitLaw
+import EpLinkLaw
 
 system implements Architecture
 # Reusable records: kind, count or scan cursor, semaphore, watch storage,
@@ -144,7 +145,15 @@ local d kind w limit freeSlot r mask data q gen
 d = call fdEntry fd
 if d == 0 goto badfd
 kind = load64 d 24
-if kind == 8 goto invalid
+# One epoll can watch another for readability. Check a new edge using
+# record identity, not the descriptor number, so dup cannot hide a loop.
+if kind != 8 goto ordinary
+q = load64 d 8
+if q == p goto invalid
+if op != 1 goto ordinary
+r = call evNest p q
+if r != 1 goto deep
+ordinary:
 if kind == 0 goto denied
 if op < 1 goto invalid
 if op > 3 goto invalid
@@ -199,6 +208,9 @@ store64 w fd 8
 store64 w mask 16
 store64 w data 24
 return 0
+deep:
+r = 0 -% 40
+return r
 missing:
 r = 0 -% 2
 return r
@@ -240,7 +252,7 @@ d = load64 w
 if d == 0 goto next
 mask = load64 w 16
 if mask == 0 goto next
-bits = call fdReady d
+bits = call evWatch d
 bits = bits & mask
 if bits == 0 goto next
 r = mask & 0x80000000

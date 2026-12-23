@@ -26,7 +26,15 @@ The return value, flags, and side effects matter as much as routing.
   shared mappings use counted page aliases across fork. They are not a
   general Linux page cache. Some offsets, writable upgrades, resizes and
   mappings beyond EOF are refused. A page may not be writable and executable.
-* **Filesystem.** RAM files and explicit input snapshots by default. An
+  One private anonymous `mmap` can reserve up to 2 GiB of virtual address
+  space; other `mmap` requests are limited to 1 GiB. The [sparse mapping
+  tests](../scripts/kernel/test_large_maps.py) touch both ends, check
+  collision and refusal behavior and require zeroes after reuse. They run
+  in 256 MiB guests. A reservation does not raise the physical RAM limit.
+* **Filesystem.** RAM files and explicit input snapshots by default. A
+  [newc root image](RESIDENT.md#boot-a-linux-userspace-image) can replace
+  the individual file bindings. Its executable paths, interpreter and
+  symlinks resolve in the guest, without a host lookup on a miss. A separate
   explicit volume grants a bounded `/persist` subtree, not a host mount.
   Successful sync for that volume has a separate durable publication
   protocol. Hard links, socket nodes and user attributes are not a general
@@ -43,7 +51,10 @@ The return value, flags, and side effects matter as much as routing.
   is no `/proc/self/stat` with invented accounting counters.
 * **Terminals.** Unix98 pseudo-terminals support selected settings,
   canonical input and echo, raw input, window sizing, foreground process
-  groups and terminal signals. The line discipline has finite queues and
+  groups and terminal signals. With [`IUTF8`](../scripts/kernel/test_tty_utf8.py),
+  canonical erase groups UTF-8 continuation bytes with their leading byte.
+  This is not Unicode validation or display-width calculation.
+  The line discipline has finite queues and
   does not implement arbitrary baud rates, timed input or all editing
   modes. See the [interactive Bash test](../scripts/kernel/test_shellsessionapp.py).
 * **IPC and networking.** Local UNIX sockets, anonymous pipes, loopback
@@ -52,9 +63,22 @@ The return value, flags, and side effects matter as much as routing.
   destination grant. No general network namespace, external UDP or host
   sockets are exposed. Read-only interface ioctls and selected NETLINK_ROUTE
   dumps describe guest loopback (`lo`, index 1, 127.0.0.1/8), not the host
-  interfaces. Only 16 route sockets can be open at once. A shared-buffer
-  Wayland exchange or a D-Bus method call is evidence for those protocols,
-  not a desktop session.
+  interfaces. Only 16 route sockets can be open at once.
+* **Named UNIX message vectors.** A large receive buffer is capacity, not
+  the size of the next message. The kernel snapshots at most 1,024 vectors,
+  checks writable spans up to a shared 64 KiB limit per call and copies only
+  the [transferred prefix](../scripts/kernel/test_stream_prefix.py). The
+  remaining stream data can be read later. This does not raise the send or
+  packet limits. Excess vector counts and lengths with the sign bit set
+  still fail with `EMSGSIZE`.
+* **Event loops.** An epoll descriptor can watch another epoll for
+  readability. The parent checks whether the child could deliver an event;
+  it does not consume the child's events, rearm one-shots or advance edge
+  counters. This is [one hop](../scripts/kernel/test_epoll_tree.py), not
+  arbitrary nesting. An alias of the same epoll is rejected (`EINVAL`),
+  a cycle or second hop fails with `ELOOP`, and the parent cannot request
+  `EPOLLET` on its child. Disabled one-shot registrations still count
+  toward the limit until removed. Each epoll holds at most 256 watches.
 * **File I/O.** In addition to native AIO, programs can submit a bounded
   set of operations through io_uring. There are 16 ring slots, up to 64 SQ
   entries each, one combined queue mapping and a separate SQE page. Setup
@@ -137,7 +161,7 @@ examples, not an exhaustive description of every subcommand.
 | [alarmCall](../scripts/kernel/Alarm.form) | — | `36 getitimer`, `37 alarm`, `38 setitimer` | Group timers. Virtual and profiling timers count the same user samples. |
 | [timerCall](../scripts/kernel/Timer.form) | `283 timerfd_create`, `286 timerfd_settime`, `287 timerfd_gettime` | — | Monotonic timer descriptors; observed on the guest tick. |
 | [pollCall](../scripts/kernel/Poll.form) | `271 ppoll` | `7 poll`, `23 select`, `270 pselect6` | Up to 256 descriptors. select and pselect6 read the fourth argument from R10. Temporary nonempty masks are restricted. |
-| [eventCall](../scripts/kernel/Event.form) | `233 epoll_ctl`, `281 epoll_pwait`, `290 eventfd2`, `291 epoll_create1`, `441 epoll_pwait2` | `213 epoll_create`, `232 epoll_wait`, `284 eventfd` | Guest readiness, counters and temporary epoll wait masks. Timeouts use guest ticks. |
+| [eventCall](../scripts/kernel/Event.form) | `233 epoll_ctl`, `281 epoll_pwait`, `290 eventfd2`, `291 epoll_create1`, `441 epoll_pwait2` | `213 epoll_create`, `232 epoll_wait`, `284 eventfd` | Guest readiness, one level of epoll nesting, counters and temporary epoll wait masks. Timeouts use guest ticks. |
 | [localCall](../scripts/kernel/Local.form) | `44 sendto`, `45 recvfrom`, `46 sendmsg`, `47 recvmsg`, `48 shutdown`, `53 socketpair` | — | UNIX stream, datagram and sequenced-packet socketpairs; bounded message vectors. Regular-file SCM_RIGHTS on pairs and named streams. Datagram and sequenced-packet pairs can receive sender credentials. Named datagrams support credentials but not rights. |
 | [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | Abstract and pathname UNIX streams and datagrams, IPv4 TCP, guest-only loopback UDP and limited route netlink. UDP queues hold four datagrams of up to 4080 bytes per socket. |
 | [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |

@@ -94,15 +94,14 @@ class DatagramVec(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
-            for name in ('Architecture', 'Flow', 'Frame', 'NamedLaw', 'UnixRightsLaw', 'UplinkLaw', 'StreamFlow',
-                         'PacketLaw', 'PacketFlow', 'Words'):
+            for name in ('Architecture', 'Datagram', 'Frame', 'PacketLaw', 'PacketFlow', 'Words'):
                 shutil.copyfile(HERE / (name + '.form'), root / (name + '.form'))
             profile = root / 'Architecture.form'
             pinned = profile.read_text()
             frame = root / 'frame'
 
             def check():
-                return subprocess.run([FORM, '--proof-frame', 'Flow.form', frame], cwd=root,
+                return subprocess.run([FORM, '--proof-frame', 'Datagram.form', frame], cwd=root,
                                       capture_output=True, timeout=30)
 
             valid = check()
@@ -112,9 +111,9 @@ class DatagramVec(unittest.TestCase):
             for declaration, old, new, before, after in changes:
                 with self.subTest(declaration=declaration, source=old):
                     profile.write_text(pinned)
-                    code = (HERE / 'Flow.form').read_text()
+                    code = (HERE / 'Datagram.form').read_text()
                     self.assertEqual(code.count(old), 1)
-                    (root / 'Flow.form').write_text(code.replace(old, new))
+                    (root / 'Datagram.form').write_text(code.replace(old, new))
                     plan = (HERE / 'PacketFlow.form').read_text()
                     self.assertEqual(plan.count(before), 1)
                     (root / 'PacketFlow.form').write_text(plan.replace(before, after))
@@ -123,8 +122,8 @@ class DatagramVec(unittest.TestCase):
                     digest = re.fullmatch(r'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
                                           stale.stderr.decode())
                     self.assertIsNotNone(digest, stale.stderr)
-                    updated, count = re.subn(r'(?m)^module Flow [0-9a-f]{64}$',
-                                             'module Flow ' + digest[1], pinned)
+                    updated, count = re.subn(r'(?m)^module Datagram [0-9a-f]{64}$',
+                                             'module Datagram ' + digest[1], pinned)
                     self.assertEqual(count, 1)
                     profile.write_text(updated)
                     rejected = check()

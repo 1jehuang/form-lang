@@ -111,7 +111,7 @@ class UnixRights(unittest.TestCase):
     def test_repinned(self):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
-            for name in ('Architecture', 'Flow', 'NamedLaw', 'PacketFlow', 'PacketLaw',
+            for name in ('Architecture', 'Flow', 'NamedLaw',
                          'StreamFlow', 'UplinkLaw', 'UnixRightsLaw', 'Words', 'Frame'):
                 shutil.copyfile(HERE / (name + '.form'), root / (name + '.form'))
             frame = root / 'frame'

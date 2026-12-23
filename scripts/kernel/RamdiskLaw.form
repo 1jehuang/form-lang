@@ -1,0 +1,143 @@
+import RamdiskFlow
+import RamdiskInstall
+import RamdiskStream
+import Logic
+
+# Every entry to the decoder is dominated by one header admission and a
+# strictly positive extent no greater than the remaining input. Together
+# with the decode step, this gives the loop a decreasing byte budget.
+def RdProgress : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (header : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (name : V -> V -> V -> (V -> R) -> R)
+    (padding : V -> V -> (V -> R) -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p left info floor path bytes count seen : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (order : forall (x y : V) (t f : R),
+      (L x y -> P t) -> (Not (L x y) -> P f) -> P (lt x y t f))
+    (fetch : forall (k : V -> R), (forall (n : V), P (k n)) -> P (header p left info k))
+    (deny : P (ret (lit 0x0)))
+    (admit : forall (n : V), Not (E n (lit 0x0)) -> Not (L left n) ->
+      P (decode p left info floor path bytes count seen n)),
+  P (Plan_rdUnpack_record V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store
+    header install name padding record decode p left info floor path bytes count seen)
+
+theorem RdProgressChecked : RdProgress := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (header : V -> V -> V -> (V -> R) -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (name : V -> V -> V -> (V -> R) -> R)
+    (padding : V -> V -> (V -> R) -> R)
+    (record : V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (decode : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (p left info floor path bytes count seen : V)
+    (P : R -> Prop) (E L : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (order : forall (x y : V) (t f : R),
+      (L x y -> P t) -> (Not (L x y) -> P f) -> P (lt x y t f))
+    (fetch : forall (k : V -> R), (forall (n : V), P (k n)) -> P (header p left info k))
+    (deny : P (ret (lit 0x0)))
+    (admit : forall (n : V), Not (E n (lit 0x0)) -> Not (L left n) ->
+      P (decode p left info floor path bytes count seen n)) =>
+  let z := lit 0x0;
+  let bad := ret z;
+  let next := decode p left info floor path bytes count seen;
+  fetch (fun (n : V) => eq n z bad (lt left n bad (next n)))
+    (fun (n : V) => branch n z bad (lt left n bad (next n)) (fun (empty : E n z) => deny)
+      (fun (positive : Not (E n z)) => order left n bad (next n)
+        (fun (overflow : L left n) => deny) (admit n positive)))
+
+# Only a successful unpack of the same bounded record, with the current
+# namespace floor, can claim the singleton as consumed. The observers bind
+# actual call arguments; they need not guarantee that any step succeeds.
+def RdBootReceipt : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (format imageFile imagePath imageSize allocate : V -> (V -> R) -> R)
+    (unpack : V -> V -> V -> V -> (V -> R) -> R)
+    (archive namespace base kind path data n info floor status : V)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (getBase : forall (k : V -> R), P (k base) -> P (read64 archive (lit 0x0) k))
+    (version : forall (k : V -> R), P (k kind) -> P (format base k))
+    (first : forall (k : V -> R), P (k path) -> P (imagePath (lit 0x0) k))
+    (file : forall (k : V -> R), P (k data) -> P (imageFile path k))
+    (size : forall (k : V -> R), P (k n) -> P (imageSize path k))
+    (scratch : forall (k : V -> R), P (k info) -> P (allocate (lit 0x3000) k))
+    (protect : forall (k : V -> R), P (k floor) -> P (read64 namespace (lit 0x8) k))
+    (load : forall (k : V -> R), P (k status) -> P (unpack data n info floor k))
+    (deny : P (ret (lit 0x0)))
+    (flat : E kind (lit 0x1) -> P (ret (lit 0x1)))
+    (image : E kind (lit 0x2) -> Not (E path (lit 0x0)) -> Not (E data (lit 0x0)) ->
+      Not (E info (lit 0x0)) -> E status (lit 0x1) -> P (ret (lit 0x2))),
+  P (Plan_rdBoot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 store
+    format imageFile imagePath imageSize allocate unpack archive namespace)
+
+theorem RdBootReceiptChecked : RdBootReceipt := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (format imageFile imagePath imageSize allocate : V -> (V -> R) -> R)
+    (unpack : V -> V -> V -> V -> (V -> R) -> R)
+    (archive namespace base kind path data n info floor status : V)
+    (P : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (t f : R),
+      (E x y -> P t) -> (Not (E x y) -> P f) -> P (eq x y t f))
+    (getBase : forall (k : V -> R), P (k base) -> P (read64 archive (lit 0x0) k))
+    (version : forall (k : V -> R), P (k kind) -> P (format base k))
+    (first : forall (k : V -> R), P (k path) -> P (imagePath (lit 0x0) k))
+    (file : forall (k : V -> R), P (k data) -> P (imageFile path k))
+    (size : forall (k : V -> R), P (k n) -> P (imageSize path k))
+    (scratch : forall (k : V -> R), P (k info) -> P (allocate (lit 0x3000) k))
+    (protect : forall (k : V -> R), P (k floor) -> P (read64 namespace (lit 0x8) k))
+    (load : forall (k : V -> R), P (k status) -> P (unpack data n info floor k))
+    (deny : P (ret (lit 0x0)))
+    (flat : E kind (lit 0x1) -> P (ret (lit 0x1)))
+    (image : E kind (lit 0x2) -> Not (E path (lit 0x0)) -> Not (E data (lit 0x0)) ->
+      Not (E info (lit 0x0)) -> E status (lit 0x1) -> P (ret (lit 0x2))) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let no := ret z;
+  let finish := fun (s : V) => eq s one (ret two) no;
+  let atFloor := fun (d l i f : V) => unpack d l i f finish;
+  let start := fun (d l i : V) => read64 namespace (lit 0x8) (atFloor d l i);
+  let space := fun (d l i : V) => eq i z no (start d l i);
+  let bytes := fun (d l : V) => allocate (lit 0x3000) (space d l);
+  let check := fun (a d : V) => eq d z no (imageSize a (bytes d));
+  let find := fun (a : V) => eq a z no (imageFile a (check a));
+  let packed := imagePath z find;
+  let mode := fun (m : V) => eq m one (ret one) (eq m two packed no);
+  getBase (fun (b : V) => eq b z no (format b mode))
+    (branch base z no (format base mode) (fun (empty : E base z) => deny)
+    (fun (ready : Not (E base z)) => version mode
+      (branch kind one (ret one) (eq kind two packed no) flat
+      (fun (v : Not (E kind one)) => branch kind two packed no
+        (fun (single : E kind two) => first find
+          (branch path z no (imageFile path (check path)) (fun (e : E path z) => deny)
+          (fun (known : Not (E path z)) => file (check path)
+            (branch data z no (imageSize path (bytes data)) (fun (e : E data z) => deny)
+            (fun (present : Not (E data z)) => size (bytes data) (scratch (space data n)
+              (branch info z no (start data n info) (fun (e : E info z) => deny)
+              (fun (allocated : Not (E info z)) => protect (atFloor data n info) (load finish
+                (branch status one (ret two) no (image single known present allocated)
+                  (fun (failed : Not (E status one)) => deny)))))))))))
+        (fun (bad : Not (E kind two)) => deny)))))

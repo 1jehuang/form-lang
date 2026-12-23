@@ -42,7 +42,8 @@ theorem NamedIsolationChecked : NamedIsolationLaw :=
   let plain := read64 hdr (lit 0x28) (fun (x : V) => eq x z anonymous (ret z));
   device plain (control anonymous (name yes accept))
 
-# Each nonempty vector must fit the residual budget before the pointer is
+# Sends must fit the remaining budget. Receives may check a smaller span.
+# Reject oversized sends and invalid signed lengths before the pointer is
 # loaded. If its permission check fails, the only permitted leaf is EFAULT.
 # The empty-vector successor may advance the row but not the total.
 def NamedRangeLaw : Prop :=
@@ -61,8 +62,11 @@ def NamedRangeLaw : Prop :=
     (zero : forall (t f : R), P t -> P (eq (lit 0x0) (lit 0x0) t f))
     (branch : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x0) t f))
     (length : forall (k : V -> R), (forall (n : V), P (k n)) -> P (read64 row (lit 0x8) k))
-    (bound : forall (n : V) (next : R), P next -> P (lt (sat (lit 0x10000) total) n
+    (bound : forall (n : V) (t f : R), P t -> P f -> P (lt (sat (lit 0x10000) total) n t f))
+    (send : forall (next : R), P next -> P (eq access (lit 0x0)
       (ret (wrap (lit 0x0) (lit 0x5a))) next))
+    (signed : forall (n : V) (next : R), P next -> P (lt n (lit 0x8000000000000000) next
+      (ret (wrap (lit 0x0) (lit 0x5a)))))
     (base : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (read64 row (lit 0x0) k))
     (invalid : forall (ptr n : V) (k : V -> R), P (k (lit 0x0)) -> P (userOk ptr n access k)),
   P (JNI2_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
@@ -85,8 +89,11 @@ theorem NamedRangeChecked : NamedRangeLaw :=
     (zero : forall (t f : R), P t -> P (eq (lit 0x0) (lit 0x0) t f))
     (branch : forall (x : V) (t f : R), P t -> P f -> P (eq x (lit 0x0) t f))
     (length : forall (k : V -> R), (forall (n : V), P (k n)) -> P (read64 row (lit 0x8) k))
-    (bound : forall (n : V) (next : R), P next -> P (lt (sat (lit 0x10000) total) n
+    (bound : forall (n : V) (t f : R), P t -> P f -> P (lt (sat (lit 0x10000) total) n t f))
+    (send : forall (next : R), P next -> P (eq access (lit 0x0)
       (ret (wrap (lit 0x0) (lit 0x5a))) next))
+    (signed : forall (n : V) (next : R), P next -> P (lt n (lit 0x8000000000000000) next
+      (ret (wrap (lit 0x0) (lit 0x5a)))))
     (base : forall (k : V -> R), (forall (ptr : V), P (k ptr)) -> P (read64 row (lit 0x0) k))
     (invalid : forall (ptr n : V) (k : V -> R), P (k (lit 0x0)) -> P (userOk ptr n access k)) =>
   let z := lit 0x0;
@@ -95,12 +102,89 @@ theorem NamedRangeChecked : NamedRangeLaw :=
   let checked := fun (n ok : V) => eq ok z error (advance (plus total n));
   let validate := fun (n ptr : V) => userOk ptr n access (checked n);
   let load := fun (n : V) => read64 row z (validate n);
-  let limit := fun (n : V) => lt (sat (lit 0x10000) total) n (ret (wrap z (lit 0x5a))) (load n);
+  let room := sat (lit 0x10000) total;
+  let large := ret (wrap z (lit 0x5a));
+  let clip := eq room z (advance total) (load room);
+  let valid := fun (n : V) => lt n (lit 0x8000000000000000) clip large;
+  let overflow := fun (n : V) => eq access z large (valid n);
+  let limit := fun (n : V) => lt room n (overflow n) (load n);
   let stepN := fun (n : V) => eq n z (advance total) (limit n);
+  let guard := fun (n : V) => base (validate n) (fun (ptr : V) =>
+    invalid ptr n (checked n) (zero error (advance (plus total n)) fault));
+  let clipped := branch room (advance total) (load room) skip (guard room);
   branch count (ret total) (read64 row (lit 0x8) stepN) done
     (length stepN (fun (n : V) => branch n (advance total) (limit n) skip
-      (bound n (load n) (base (validate n) (fun (ptr : V) =>
-        invalid ptr n (checked n) (zero error (advance (plus total n)) fault))))))
+      (bound n (overflow n) (load n) (send (valid n) (signed n clip clipped)) (guard n))))
+
+# A nonempty valid receive row larger than the positive residual budget
+# checks exactly that remainder for write access. On success the next row
+# starts at the old total plus that remainder. No assumption for userOk
+# on the requested size, any other address, or a read-only permission.
+def NamedPrefixLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (vectors row count total n ptr : V) (P : R -> Prop)
+    (resume : P (scan (plus row (lit 0x10)) (sat count (lit 0x1))
+      (plus total (sat (lit 0x10000) total)) (lit 0x1)))
+    (more : forall (t f : R), P f -> P (eq count (lit 0x0) t f))
+    (length : forall (k : V -> R), P (k n) -> P (read64 row (lit 0x8) k))
+    (nonempty : forall (t f : R), P f -> P (eq n (lit 0x0) t f))
+    (wide : forall (t f : R), P t -> P (lt (sat (lit 0x10000) total) n t f))
+    (nonzero : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (positive : forall (t f : R), P t -> P (lt n (lit 0x8000000000000000) t f))
+    (space : forall (t f : R), P f -> P (eq (sat (lit 0x10000) total) (lit 0x0) t f))
+    (base : forall (k : V -> R), P (k ptr) -> P (read64 row (lit 0x0) k))
+    (writable : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (userOk ptr (sat (lit 0x10000) total) (lit 0x1) k)),
+  P (JNI2_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    copyBytes userOk scan vectors row count total (lit 0x1))
+
+theorem NamedPrefixChecked : NamedPrefixLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (copyBytes userOk : V -> V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> R)
+    (vectors row count total n ptr : V) (P : R -> Prop)
+    (resume : P (scan (plus row (lit 0x10)) (sat count (lit 0x1))
+      (plus total (sat (lit 0x10000) total)) (lit 0x1)))
+    (more : forall (t f : R), P f -> P (eq count (lit 0x0) t f))
+    (length : forall (k : V -> R), P (k n) -> P (read64 row (lit 0x8) k))
+    (nonempty : forall (t f : R), P f -> P (eq n (lit 0x0) t f))
+    (wide : forall (t f : R), P t -> P (lt (sat (lit 0x10000) total) n t f))
+    (nonzero : forall (t f : R), P f -> P (eq (lit 0x1) (lit 0x0) t f))
+    (positive : forall (t f : R), P t -> P (lt n (lit 0x8000000000000000) t f))
+    (space : forall (t f : R), P f -> P (eq (sat (lit 0x10000) total) (lit 0x0) t f))
+    (base : forall (k : V -> R), P (k ptr) -> P (read64 row (lit 0x0) k))
+    (writable : forall (k : V -> R), P (k (lit 0x1)) ->
+      P (userOk ptr (sat (lit 0x10000) total) (lit 0x1) k)) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let room := sat (lit 0x10000) total;
+  let large := ret (wrap z (lit 0x5a));
+  let fault := ret (wrap z (lit 0xe));
+  let next := fun (sum : V) => scan (plus row (lit 0x10)) (sat count one) sum one;
+  let check := fun (size ok : V) => eq ok z fault (next (plus total size));
+  let address := fun (size p : V) => userOk p size one (check size);
+  let span := fun (size : V) => read64 row z (address size);
+  let clip := eq room z (next total) (span room);
+  let valid := fun (size : V) => lt size (lit 0x8000000000000000) clip large;
+  let over := fun (size : V) => eq one z large (valid size);
+  let pick := fun (size : V) => lt room size (over size) (span size);
+  let step := fun (size : V) => eq size z (next total) (pick size);
+  let checked := writable (check room) (nonzero fault (next (plus total room)) resume);
+  let clipped := space (next total) (span room) (base (address room) checked);
+  more (ret total) (read64 row (lit 0x8) step) (length step
+    (nonempty (next total) (pick n) (wide (over n) (span n)
+      (nonzero large (valid n) (positive clip large clipped)))))
 
 # Once the transfer reports an error or retry (unsigned result above total),
 # no scatter or output field writes are needed to establish P. The only

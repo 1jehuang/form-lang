@@ -2168,6 +2168,28 @@ class LinkedBytes(unittest.TestCase):
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])
 
+    def test_kernel_manifest(self):
+        # The builder and the independent binder must request the same
+        # complete order. The path buffers and argc guard cover it exactly.
+        builder = (CHECK.parent.parent / 'Build.form').read_text()
+        lowerer = (CHECK.parent / 'BindLower.form').read_text()
+        expected, = re.findall(r'^string modules "([^"]+)"$', builder, re.M)
+        observed, = re.findall(r'^string blrArchitecture "([^"]+)"$', lowerer, re.M)
+        self.assertEqual(observed, expected)
+        pin, *roots = observed.split()
+        profile = (CHECK.parent.parent / 'Architecture.form').read_bytes()
+        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest())
+        self.assertEqual(roots, re.findall(r'^module (\w+) ', profile.decode(), re.M))
+        for name in ('blrSources', 'blrOutputs'):
+            self.assertIn(f'space {name} {len(roots) * 4096}\n', lowerer)
+        challenge = self.admitted_binder(self.proof_order('BindLower'),
+                                         ['ArchLaw_bcLower', 'ArchFlow_bindLower_next', 'ArchLaw_dqReady'])
+        limit = len(roots) + 2
+        short = ('BindLower', f'if argc != {limit} goto bad', f'if argc != {limit-1} goto bad')
+        challenge('ArchFlow_bindLower_next', short)
+        challenge('bcLower', short, ('BindLowerFlow', f'eq in_argc (lit {limit:#x})',
+                                    f'eq in_argc (lit {limit-1:#x})'))
+
     def test_binder_trust_boundary(self):
         # A fresh profile pin can authenticate an expanded trust list. Check
         # the allowed exception independently, on the modules actually linked.
@@ -2765,6 +2787,17 @@ class LinkedBytes(unittest.TestCase):
             ('ReturnFast', 'ReturnPop', 'b7b b05) xTrue', 'b7b b05) xFalse', 'yFast'),
             ('ReturnSlow', 'ReturnPop', 'field m sp xFalse)', 'field m sp xTrue)', 'ySlow'),
             ('ReturnPanic', 'ReturnDead', 'go (hHere W M e m bp sp', 'go (hHere W M e m bp bp', 'yPanic'),
+        ])
+
+    def test_interrupt_frame_position(self):
+        # The frame spans 22 words below the linked top of the boot stack.
+        # Reject the former top even if the downward stride is unchanged,
+        # and reject reading the next slot in place of the bottom slot.
+        self.check_mutations([
+            ('RequireVisitStorage', 'VisitPosition', 'sub b00 be0 b08 bf8',
+             'sub b00 bd0 b08 bf8', 'qFrame1'),
+            ('RequireVisitStorage', 'VisitPosition', 'add b50 bdf b00',
+             'add b50 bdf b08', 'qShifted22'),
         ])
 
     def test_trap_execution(self):

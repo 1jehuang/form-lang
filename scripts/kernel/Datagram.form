@@ -1,0 +1,161 @@
+import PacketLaw
+import Frame
+
+system implements Architecture
+# UDP and named streams share one serialized 64 KiB payload stage.
+const FLOW_CAP 65536
+
+proc udpMessages frame
+local nr fd desc hdr flags writing mask ok
+nr = load64 frame Frame_rax
+if nr == 46 goto send
+if nr != 47 goto unsupported
+writing = 0
+mask = 0x4162
+goto lookup
+send:
+writing = 1
+mask = 0x4040
+lookup:
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+desc = call fdEntry fd
+if desc == 0 goto bad
+ok = load64 desc 24
+if ok != 16 goto notSocket
+flags = load64 frame Frame_rdx
+flags = flags & 0xffffffff
+ok = flags & mask
+if ok != flags goto unsupported
+hdr = load64 frame Frame_rsi
+ok = call userOk hdr 56 0
+if ok == 0 goto fault
+if writing == 0 goto receive
+ok = load64 hdr 40
+if ok != 0 goto unsupported
+ok = call packetSend desc hdr flags
+return ok
+receive:
+ok = call userOk hdr 56 1
+if ok == 0 goto fault
+ok = call packetReceive desc hdr flags
+return ok
+bad:
+ok = 0 -% 9
+return ok
+notSocket:
+ok = 0 -% 88
+return ok
+unsupported:
+ok = 0 -% 95
+return ok
+fault:
+ok = 0 -% 14
+return ok
+end
+
+# Serialized through scatter. Neither private buffer enters userOk.
+space packetAddr 16
+proc packetSend desc hdr flags
+local name len addrbuf rc
+name = load64 hdr
+len = load32 hdr 8
+if name == 0 goto connected
+if len == 0 goto connected
+if len != 16 goto invalid
+rc = call userOk name 16 0
+if rc == 0 goto fault
+addrbuf = addr packetAddr
+call kCopy addrbuf name 16
+goto submit
+connected:
+len = 0
+submit:
+rc = call packetGather desc hdr flags len
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc packetGather desc hdr flags len
+local vec count total data addrbuf
+vec = load64 hdr 16
+count = load64 hdr 24
+total = call namedImport vec count 1
+if total > FLOW_CAP goto done
+call namedCopy count total 1
+data = addr namedStage
+addrbuf = addr packetAddr
+total = call udpStageSend desc data total flags addrbuf len
+done:
+return total
+end
+
+proc packetReceive desc hdr flags
+local name len rc
+name = load64 hdr
+len = load32 hdr 8
+if name == 0 goto absent
+if len > 0x7fffffff goto invalid
+if len <= 16 goto bounded
+len = 16
+bounded:
+if len == 0 goto submit
+rc = call userOk name len 1
+if rc == 0 goto fault
+goto submit
+absent:
+len = 0
+submit:
+rc = call packetScatter desc hdr flags name len
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+proc packetScatter desc hdr flags name len
+local vec count total data addrbuf size
+vec = load64 hdr 16
+count = load64 hdr 24
+total = call namedImport vec count 0
+if total > FLOW_CAP goto error
+data = addr namedStage
+addrbuf = addr packetAddr
+size = call udpStageRecv desc data flags addrbuf
+if size > 4080 goto done
+# namedCopy also stops at the end of the imported vector list.
+call namedCopy count size 0
+if name == 0 goto publish
+if len == 0 goto report
+call kCopy name addrbuf len
+report:
+store32 hdr 16 8
+publish:
+size = call packetResult hdr flags total size
+done:
+return size
+error:
+return total
+end
+
+proc packetResult hdr flags total size
+store64 hdr 0 40
+if size > total goto truncated
+store32 hdr 0 48
+return size
+truncated:
+store32 hdr 32 48
+flags = flags & 32
+if flags == 0 goto prefix
+return size
+prefix:
+return total
+end

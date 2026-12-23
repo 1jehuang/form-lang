@@ -439,9 +439,9 @@ def P_bootNames (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
     (directory : V -> V -> (V -> R) -> R)
     (measure : V -> (V -> R) -> R)
-    (procBoot ptyNodes : (V -> R) -> R)
+    (procBoot ptyNodes rdBoot : (V -> R) -> R)
+    (parents : V -> (V -> R) -> R)
     (jfileLoop : V -> V -> V -> R)
-    (jscan : V -> V -> V -> V -> V -> R)
     (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers : V) : R :=
   let z := lit 0x0;
   let failure := ret z;
@@ -450,7 +450,8 @@ def P_bootNames (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     directory path (lit 0x416d) (fun (node : V) => requireNode node rest);
   let device := fun (path mode : V) (rest : R) =>
     insert path mode path z z (fun (node : V) => requireNode node rest);
-  let start := write64 nsState (lit 0x28) (lit 0x1) (jfileLoop nsState nsBuffers z);
+  let start := write64 nsState (lit 0x28) (lit 0x1)
+    (rdBoot (fun (mode : V) => requireNode mode (jfileLoop nsState nsBuffers (sat mode (lit 0x1)))));
   let registered := procBoot (fun (ok : V) => requireNode ok start);
   let procDirs := systemDir nsProc (systemDir nsSelf (systemDir nsDescriptor registered));
   let terminals := ptyNodes (fun (ok : V) => requireNode ok procDirs);
@@ -469,6 +470,8 @@ def P_bootNames (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         requireNode table (write64 nsState (lit 0x10) table
           (write64 nsState (lit 0x20) (lit 0x12) bootstrap))))))
 
+# Both formats use the same checked, non-following parent traversal. Only
+# the end of the image list publishes the final read-only boundary.
 def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -482,45 +485,30 @@ def P_bootNames_fileLoop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
     (directory : V -> V -> (V -> R) -> R)
     (measure : V -> (V -> R) -> R)
-    (procBoot ptyNodes : (V -> R) -> R)
+    (procBoot ptyNodes rdBoot : (V -> R) -> R)
+    (parents : V -> (V -> R) -> R)
     (jfileLoop : V -> V -> V -> R)
-    (jscan : V -> V -> V -> V -> V -> R)
     (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers
      state buffer index : V) : R :=
-  Plan_fsInit_fileLoop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    imageData imageName imageLength allocate copyBytes insert directory measure jfileLoop jscan
-    nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath
-    nsShm nsProc nsSelf nsDescriptor nsBuffers state buffer index
-
-def P_bootNames_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
-    (eq lt : V -> V -> R -> R -> R)
-    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
-    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
-    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (imageData : V -> (V -> R) -> R)
-    (imageName : V -> (V -> R) -> R)
-    (imageLength : V -> (V -> R) -> R)
-    (allocate : V -> (V -> R) -> R)
-    (copyBytes : V -> V -> V -> (V -> R) -> R)
-    (insert : V -> V -> V -> V -> V -> (V -> R) -> R)
-    (directory : V -> V -> (V -> R) -> R)
-    (measure : V -> (V -> R) -> R)
-    (procBoot ptyNodes : (V -> R) -> R)
-    (jfileLoop : V -> V -> V -> R)
-    (jscan : V -> V -> V -> V -> V -> R)
-    (nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath nsShm nsProc nsSelf nsDescriptor nsBuffers
-     state buffer index path cursor : V) : R :=
-  Plan_fsInit_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    imageData imageName imageLength allocate copyBytes insert directory measure jfileLoop jscan
-    nsState nsRoot nsTmp nsDev fdNullPath fdRandomPath fdBlockingRandom fdZeroPath fdFullPath
-    nsShm nsProc nsSelf nsDescriptor nsBuffers state buffer index path cursor
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let fail := ret z;
+  let seal := read64 state (lit 0x8) (fun (count : V) =>
+    write64 state (lit 0x28) count (ret one));
+  imageName index (fun (path : V) =>
+    let install := imageData path (fun (payload : V) =>
+      eq payload z fail (imageLength path (fun (size : V) =>
+        insert path (lit 0x81ed) payload size z (fun (node : V) =>
+          eq node z fail (jfileLoop state buffer (plus index one))))));
+    eq path z seal (measure path (fun (length : V) =>
+      lt length (lit 0x1000)
+        (copyBytes buffer path (plus length one) (fun (ignored : V) =>
+          parents buffer (fun (ok : V) => eq ok z fail install))) fail)))
 
 # Observe the actual entry plan with successful allocation and device
 # creation. Keep every directory path, the protection store, pty call,
 # return code and transfer to image processing as arbitrary trace events.
-def BootTrace (result registration : W64) (dir : W64 -> W64 -> W64)
+def BootTrace (result registration image : W64) (dir : W64 -> W64 -> W64)
     (tty register seal : W64 -> W64) (loop fail other : W64)
     (root tmp dev shm procDir self descriptor : W64) : W64 :=
   let z := NamesZero;
@@ -540,13 +528,14 @@ def BootTrace (result registration : W64) (dir : W64 -> W64 -> W64)
     (fun (path mode : W64) (k : W64 -> W64) => dir path (k one)) unused
     (fun (k : W64 -> W64) => register (k registration))
     (fun (k : W64 -> W64) => tty (k result))
-    (fun (a b c : W64) => loop) (fun (a b c d e : W64) => other)
+    (fun (k : W64 -> W64) => k image)
+    unused (fun (a b c : W64) => loop)
     z root tmp dev one one one one one shm procDir self descriptor one
 
 def BootStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
   ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty fail)))))
-    (BootTrace NamesZero NamesOne dir tty register seal loop fail other root tmp dev shm procDir self descriptor)
+    (BootTrace NamesZero NamesOne NamesOne dir tty register seal loop fail other root tmp dev shm procDir self descriptor)
 theorem BootStopChecked : BootStopLaw := fun (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
   scopeRefl (dir root (dir tmp (dir dev (dir shm (tty fail)))))
@@ -554,7 +543,7 @@ theorem BootStopChecked : BootStopLaw := fun (dir : W64 -> W64 -> W64) (tty regi
 def BootOrderLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
   ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (seal loop))))))))))
-    (BootTrace NamesOne NamesOne dir tty register seal loop fail other root tmp dev shm procDir self descriptor)
+    (BootTrace NamesOne NamesOne NamesOne dir tty register seal loop fail other root tmp dev shm procDir self descriptor)
 theorem BootOrderChecked : BootOrderLaw := fun (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
   scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (seal loop))))))))))
@@ -562,7 +551,16 @@ theorem BootOrderChecked : BootOrderLaw := fun (dir : W64 -> W64 -> W64) (tty re
 def ProcStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64),
   ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register fail)))))))))
-    (BootTrace NamesOne NamesZero dir tty register seal loop fail other root tmp dev shm procDir self descriptor)
+    (BootTrace NamesOne NamesZero NamesOne dir tty register seal loop fail other root tmp dev shm procDir self descriptor)
 theorem ProcStopChecked : ProcStopLaw := fun (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
     (loop fail other root tmp dev shm procDir self descriptor : W64) =>
   scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register fail)))))))))
+
+# On failed import, neither a partial namespace nor a flat fallback is used.
+def ImageStopLaw : Prop := forall (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64),
+  ScopeObservation (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (seal fail))))))))))
+    (BootTrace NamesOne NamesOne NamesZero dir tty register seal loop fail other root tmp dev shm procDir self descriptor)
+theorem ImageStopChecked : ImageStopLaw := fun (dir : W64 -> W64 -> W64) (tty register seal : W64 -> W64)
+    (loop fail other root tmp dev shm procDir self descriptor : W64) =>
+  scopeRefl (dir root (dir tmp (dir dev (dir shm (tty (dir procDir (dir self (dir descriptor (register (seal fail))))))))))

@@ -1387,6 +1387,20 @@ ROLLBACK;
                           CARGO_INCREMENTAL='0', RUST_BACKTRACE='0')
         self.assertIn('GUEST RUST 385', out.splitlines())
 
+    # The service returns DONE only after receiving a tool response with
+    # the assembly, execution and exit markers. Don't accept chat text alone.
+    TOOL_JOB = '''
+/srv | {
+    read -r ready; test "$ready" = READY
+    jcode run --no-update --no-serverless --provider lmstudio -m local --tools bash --json \
+        'Compile and execute the Form probe using the supplied build command, and report the result.' </dev/null &
+    job=$!
+    read -r result || exit 71
+    test "$result" = DONE
+    wait "$job"
+}
+'''
+
     def test_jcode_tool(self):
         """Real agent and shell, deterministic two-turn provider, entirely in the VM."""
         self.args.remove('--report')
@@ -1404,19 +1418,7 @@ ROLLBACK;
                         'LANG=C', 'PATH=/usr/bin:/bin', 'LMSTUDIO_BASE_URL=http://127.0.0.1:1234/v1',
                         'LMSTUDIO_API_BASE=http://127.0.0.1:1234/v1']:
             self.args.extend(['--env', setting])
-        # The service returns DONE only after receiving a tool response with
-        # the assembly, execution and exit markers. Don't accept chat text alone.
-        script = '''
-/srv | {
-    read -r ready; test "$ready" = READY
-    jcode run --no-update --no-serverless --provider lmstudio -m local --tools bash --json \
-        'Compile and execute the Form probe using the supplied build command, and report the result.' </dev/null &
-    job=$!
-    read -r result || exit 71
-    test "$result" = DONE
-    wait "$job"
-}
-'''
+        script = self.TOOL_JOB
         probe = self.cwd / 'probe.form'
         self.data('/probe.form', probe)
         source = (machine.ROOT / 'scripts/kernel/Probe.form').read_bytes()

@@ -219,7 +219,9 @@ volume=$(mktemp -d)
 .lake/serverless/form-kernel --kvm --volume "$volume" -- /usr/bin/cat /persist/example
 ```
 
-The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. The ABI is partial and this is not a production isolation boundary.
+To run a set of programs together, [boot a Linux userspace image](docs/RESIDENT.md#boot-a-linux-userspace-image) with `--initramfs`. The [nested desktop example](docs/RESIDENT.md#run-the-nested-jstack-desktop) runs Niri, Waybar and Foot, has Jcode build and run a Form program with a local scripted provider, and compares the guest screenshot with Linux.
+
+See the [application tests and limits](docs/RESIDENT.md#what-runs-and-what-is-checked). Use trusted programs and public data only. The ABI is partial and this is not a production isolation boundary.
 
 The [Linux syscall policy](docs/LINUX-SYSCALLS.md) lists the supported x86-64 routes and important limits. The kernel checks the exact set and the refusal path. Running ordinary Linux binaries does not mean every flag, device or operating-system service is implemented. Unlisted numbers return `-ENOSYS`.
 
