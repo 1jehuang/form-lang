@@ -24,8 +24,7 @@ static long attempt(const void *ptr, unsigned long n) {
     return syscall(437, AT_FDCWD, path, ptr, n);
 }
 #define ERROR(expr, code) do { if ((expr) != -1 || errno != (code)) return __LINE__; } while (0)
-int main(int argc, char **argv) {
-    (void)argv;
+int main(void) {
     ERROR(attempt(h, 23), EINVAL);
     ERROR(attempt(h, 4097), E2BIG);
     ERROR(attempt((void *)1, 24), EFAULT);
@@ -39,15 +38,13 @@ int main(int argc, char **argv) {
     ERROR(attempt(h, 24), EINVAL);
     h[2] = 24;
     ERROR(attempt(h, 24), EINVAL);
-    if (argc > 1) {
-        h[2] = 1;
-        ERROR(attempt(h, 24), EOPNOTSUPP);
-    }
+    h[2] = 33;
+    ERROR(attempt(h, 24), EAGAIN);
     h[2] = 0; h[3] = 1;
     ERROR(attempt(h, 25), E2BIG);
     h[3] = 0; h[511] = 1UL << 56;
     ERROR(attempt(h, 4096), E2BIG);
-    h[511] = 0; h[0] = O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC;
+    h[511] = 0; h[2] = 1; h[0] = O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC;
     long fd = attempt(h, 4096);
     if (fd < 0 || fcntl(fd, F_GETFD) != FD_CLOEXEC || write(fd, "abc", 3) != 3) return __LINE__;
     ERROR(syscall(76, path, -1L), EINVAL);
@@ -56,7 +53,7 @@ int main(int argc, char **argv) {
     ERROR(syscall(452, AT_FDCWD, path, 0777, 2), EINVAL);
     if (syscall(76, path, 1L) || syscall(76, path, 2L) ||
         syscall(452, AT_FDCWD, path, 0640, 0) || close(fd)) return __LINE__;
-    h[0] = h[1] = 0; h[3] = 1;
+    h[0] = h[1] = h[2] = 0; h[3] = 1;
     fd = attempt(h, 24);
     struct stat st;
     char data[3];
@@ -93,7 +90,7 @@ class OpenHow(unittest.TestCase):
         for backend in ('--kvm', '--tcg'):
             with self.subTest(backend=backend):
                 p = self.run_tool(KERNEL, backend, '--report', '--memory', '256',
-                                  '--elf', '/probe', binary, '--', '/probe', 'strict', check=False)
+                                  '--elf', '/probe', binary, '--', '/probe', check=False)
                 self.assertEqual((p.returncode, p.stdout),
                                  (0, b'Form Kernel: x86_64\n' + output +
                                   b'\nForm Kernel: exit 0x0 \n'), p.stderr)
@@ -116,7 +113,7 @@ class OpenHow(unittest.TestCase):
         self.assertTrue(good)
         cases = [
             ('openHowCall', b'v = call userOk c d 0', b'v = call userOk c 24 0'),
-            ('openHowCall_fields', b'v = policy & 33', b'v = policy & 32'),
+            ('openHowCall_fields', b'v = policy & 32', b'v = policy & 33'),
             ('openHowCall_fields', b'if flags > 0xffffffff goto invalid', b'if flags > 0xffffffffffffffff goto invalid'),
             ('openHowCall', b'result = call fdResize node b', b'result = call fdResize node 0'),
             ('openHowCall', b'result = call fdMode 268 dir b c', b'result = call fdMode 268 dir b d'),

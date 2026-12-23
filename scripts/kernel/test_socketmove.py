@@ -87,19 +87,17 @@ class SocketMove(unittest.TestCase):
 
     def test_repinned(self):
         for name in ('Architecture', 'Names', 'BindingLaw', 'NamesFlow', 'DeviceNodesLaw', 'NamespaceBoundary', 'SocketMoveLaw',
-                     'Logic', 'Frame', 'NamespaceFlow', 'ResolveFlow', 'DirHandlesLaw', 'NamePages', 'Words'):
+                     'Exchange', 'ExchangeFlow', 'ExchangeLaw', 'RenameFlow', 'Logic', 'Frame', 'NamespaceFlow', 'ResolveFlow', 'DirHandlesLaw', 'NamePages', 'Words'):
             shutil.copy(HERE / (name + '.form'), self.root)
         frame = self.root / 'frame'
         profile = self.root / 'Architecture.form'
         pinned = profile.read_bytes()
 
         def check():
-            return subprocess.run([FORM, '--proof-frame', 'Names.form', frame], cwd=self.root,
+            return subprocess.run([FORM, '--proof-frame', module + '.form', frame], cwd=self.root,
                                   capture_output=True, timeout=30)
 
-        valid = check()
-        self.assertEqual(valid.returncode, 0, valid.stderr)
-        good = frame.read_bytes()
+        previous = None
         for source, replacement, plan, changed, law in (
             ('mode = load64 node 32', 'mode = load64 node 24',
              'read64 node (lit 0x20)', 'read64 node (lit 0x18)', 'SocketModeChecked'),
@@ -112,8 +110,15 @@ class SocketMove(unittest.TestCase):
         ):
             with self.subTest(mutation=replacement):
                 profile.write_bytes(pinned)
-                for file, old, new in [('Names.form', source, replacement),
-                                       ('NamesFlow.form', plan, changed)]:
+                module, flow = (('Names', 'NamesFlow') if law == 'SocketModeChecked'
+                                else ('Exchange', 'RenameFlow'))
+                if module != previous:
+                    valid = check()
+                    self.assertEqual(valid.returncode, 0, valid.stderr)
+                    good = frame.read_bytes()
+                    previous = module
+                for file, old, new in [(module + '.form', source, replacement),
+                                       (flow + '.form', plan, changed)]:
                     text = (HERE / file).read_text()
                     self.assertEqual(text.count(old), 1)
                     (self.root / file).write_text(text.replace(old, new))
@@ -121,8 +126,11 @@ class SocketMove(unittest.TestCase):
                 digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
                                       stale.stderr)
                 self.assertIsNotNone(digest, stale.stderr)
-                profile.write_bytes(re.sub(rb'(?m)^module Names [0-9a-f]{64}$',
-                                           b'module Names ' + digest[1], pinned))
+                self.assertEqual(stale.returncode, 1)
+                self.assertEqual(frame.read_bytes(), good)
+                prefix = b'module ' + module.encode() + b' '
+                profile.write_bytes(re.sub(rb'(?m)^' + prefix + rb'[0-9a-f]{64}$',
+                                           prefix + digest[1], pinned))
                 rejected = check()
                 self.assertEqual(rejected.returncode, 1)
                 self.assertEqual(rejected.stderr, f'declaration {law} failed type checking\n'.encode())

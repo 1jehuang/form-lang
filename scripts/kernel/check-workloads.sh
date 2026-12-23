@@ -18,10 +18,10 @@ python3 -B -Werror -m unittest -v \
 # Native Linux ABI cases, paired Form rejections, and guest comparisons.
 python3 -B -Werror -m unittest -v \
     test_abipolicy test_aioretire test_anonflags test_anonopen test_archiveapp test_attributeat test_batchmessages \
-    test_binding test_bootdevices test_cachequery test_charfiles test_clockcontrol \
+    test_binding test_bootdevices test_cachequery test_cachescope test_charfiles test_clockcontrol \
     test_clockevent test_clockorigin test_clockowner test_clonesequence test_clonethree \
     test_creds test_curlapp test_datagrams test_datagramvec test_desktopipc test_devicenodes \
-    test_dirhandles test_displayapp test_editorapp test_eventwait test_execat \
+    test_dirhandles test_displayapp test_editorapp test_eventwait test_exchange test_execat \
     test_exechandles test_execseals test_execsequence test_extendedtty test_fifo test_fifofd \
     test_fifointerrupt test_fifonames test_fifoopen test_fifopayload test_fifopoll \
     test_fifoschedule test_fileadvice test_filehandles test_filevectors test_filewatch \
@@ -35,7 +35,7 @@ python3 -B -Werror -m unittest -v \
     test_nlhandles test_nloptions test_nlreply test_nlsocket test_noatime test_noticeflagsfd \
     test_notifyapp test_openhow test_openpolicy test_packageapp test_pagealias \
     test_pagelocation test_pairdelivery test_pairoptions test_pairstamp test_pathhandle \
-    test_pathunixdata test_peer_sites test_pollmasks test_post test_postaddress \
+    test_pathmount test_pathunixdata test_peer_sites test_pollmasks test_post test_postaddress \
     test_postautobind test_postdata test_posthandles test_postmsg test_postqueue \
     test_postroute test_procapps test_procboot test_procdevice test_procemit \
     test_processdescriptor test_procfile test_procfrontend test_procguard test_prochandle \

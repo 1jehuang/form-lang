@@ -394,7 +394,7 @@ local s buf p n c q v data base first len total err slash endpart hops work prev
 s = addr nsState
 err = 14
 # Only the low slot bit and shifted scope bits. No magic links exist.
-q = which & 0xffffffffffffe1fe
+q = which & 0xffffffffffffe0fe
 if q != 0 goto bad
 q = which & 6144
 if q == 6144 goto bad
@@ -490,6 +490,9 @@ err = 18
 if q == 2048 goto bad
 if q == 4096 goto dot
 ascend:
+q = call mntEdge buf n which 0
+err = 18
+if q != 0 goto bad
 n = call nsUp buf n
 dot:
 if kind == 0 goto component
@@ -511,6 +514,10 @@ total = n + len
 if total >= 4096 goto bad
 call kCopy q first len
 n = total
+# Check before either the final no-follow return or an ordinary lookup.
+q = call mntEdge buf n which 0
+err = 18
+if q != 0 goto bad
 if slash != 0 goto lookup
 if kind != 0 goto done
 lookup:
@@ -553,7 +560,11 @@ if c != 47 goto component
 q = which & 6144
 err = 18
 if q == 2048 goto bad
-if q == 0 goto absolute
+if q != 0 goto rooted
+q = call mntEdge buf n which 1
+if q != 0 goto bad
+goto absolute
+rooted:
 n = fd
 goto component
 requireDir:
@@ -699,120 +710,6 @@ hit = call nsSocketBlocked entry dest
 return hit
 end
 
-# Rename a mutable tree atomically. Preflight every resulting name and
-# allocate the complete new string pool before publishing anything. No
-# fallible work or rescheduling after detach. Stable old path snapshots
-# remain valid for execPath and the inode itself follows any live dirfd.
-proc nsMove v dest flags
-local s old target limit d data ino err p q n len base stem x i row bytes save slot oldSlot
-x = call nsReserved dest
-err = 30
-if x != 0 goto bad
-s = addr nsState
-old = load64 v
-data = load64 v 8
-limit = load64 s 40
-target = call fsName dest
-if target == 0 goto prepare
-err = 17
-if flags != 0 goto bad
-# Two names for one file are not a replacement, even across directories.
-x = load64 v 40
-ino = load64 target 40
-if ino == x goto done
-err = 30
-if ino <= limit goto bad
-d = load64 target 8
-if data == 0 goto overDir
-err = 21
-if d == 0 goto bad
-goto prepare
-overDir:
-err = 20
-if d != 0 goto bad
-err = 39
-x = call nsEmpty dest
-if x == 0 goto bad
-prepare:
-if data == 0 goto tree
-x = call nsVolumeBlocked v dest
-err = 95
-if x != 0 goto bad
-save = call nsSave dest
-err = 12
-if save == 0 goto bad
-oldSlot = call nsSlot old
-slot = call nsSlot dest
-store64 oldSlot 1
-store64 v save
-store64 slot v
-if target == 0 goto done
-call nsRelease target
-store64 target 0
-goto done
-tree:
-x = call nsInside old dest
-err = 22
-if x != 0 goto bad
-stem = call nsLen old
-base = call nsLen dest
-save = 0
-bytes = 0
-restart:
-i = 0
-scan:
-row = call fsAt i
-if row == 0 goto phase
-i = i + 1
-p = load64 row
-if p == 0 goto scan
-x = call nsInside old p
-if x == 0 goto scan
-n = call nsLen p
-len = n - stem
-len = len + 1
-if save != 0 goto publish
-err = 30
-if i <= limit goto bad
-x = call nsVolumeBlocked row dest
-err = 95
-if x != 0 goto bad
-x = base + len
-err = 36
-if x > 4096 goto bad
-bytes = bytes + x
-goto scan
-phase:
-if save != 0 goto done
-save = call kAlloc bytes
-err = 12
-if save == 0 goto bad
-if target == 0 goto start
-slot = call nsSlot dest
-store64 slot 1
-store64 target 0
-start:
-goto restart
-publish:
-oldSlot = call nsSlot p
-store64 oldSlot 1
-call kCopy save dest base
-p = p + stem
-q = save + base
-call kCopy q p len
-# At most 65536 nodes occupy 131072 slots. Destination subtree is empty.
-slot = call nsSlot save
-store64 row save
-store64 slot row
-save = q + len
-goto scan
-done:
-return 0
-bad:
-err = 0 -% err
-return err
-end
-
 proc fsMeta frame
 local s nr a b c d flags fd src fd2 src2 mode kind path v data err n ok ino limit slot dest
 s = addr nsState
@@ -851,7 +748,7 @@ if nr != 316 goto bad
 flags = load64 frame Frame_r8
 flags = flags & 0xffffffff
 err = 22
-if flags > 1 goto bad
+if flags > 2 goto bad
 goto resolve
 unlinkat:
 c = c & 0xffffffff
@@ -884,7 +781,11 @@ if nr == 84 goto removeDir
 if nr == 87 goto unlinkFile
 dest = call nsResolve fd2 src2 1 2
 if dest == 0 goto pathError
+if flags == 2 goto exchange
 ok = call nsMove v dest flags
+return ok
+exchange:
+ok = call nsExchange v dest
 return ok
 # Kind 2 requires existing parents and never follows a final symlink.
 nod:

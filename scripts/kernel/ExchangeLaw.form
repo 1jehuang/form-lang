@@ -1,0 +1,89 @@
+import ExchangeFlow
+
+# Serialized preflight: loads and path queries see a single snapshot.
+# Comparisons, return and store remain arbitrary, exposing branch polarity,
+# error values and the entire ordered write trace to every observer P.
+def ExchangeGuardLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (inside : V -> V -> V) (reserved : V -> V) (state volume entry : V),
+    (let z := lit 0x0;
+      let name := mem entry z;
+      let denied := ret (wrap z (lit 0x1e));
+      let blocked := ret (wrap z (lit 0x5f));
+      P (lt (mem state (lit 0x28)) (mem entry (lit 0x28))
+        (eq (reserved name) z
+          (eq (inside volume name) z
+            (eq (mem entry (lit 0x8)) z blocked (ret z)) blocked) denied) denied)) ->
+    P (P_nsExchangeCheck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
+      write8 write16 write32 store
+      (fun (a b : V) (k : V -> R) => k (inside a b))
+      (fun (a : V) (k : V -> R) => k (reserved a)) state volume entry)
+
+theorem ExchangeGuardChecked : ExchangeGuardLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (inside : V -> V -> V) (reserved : V -> V) (state volume entry : V)
+    (holds : let z := lit 0x0;
+      let name := mem entry z;
+      let denied := ret (wrap z (lit 0x1e));
+      let blocked := ret (wrap z (lit 0x5f));
+      P (lt (mem state (lit 0x28)) (mem entry (lit 0x28))
+        (eq (reserved name) z
+          (eq (inside volume name) z
+            (eq (mem entry (lit 0x8)) z blocked (ret z)) blocked) denied) denied)) => holds
+
+# Lookup returns a name record. Equal identities leave even distinct alias
+# records untouched. Otherwise transpose names and inverse index bindings.
+def ExchangeSwapLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (lookup guard slot : V -> V) (entry dest : V),
+    (let z := lit 0x0;
+      let target := lookup dest;
+      let a := mem entry z;
+      let b := mem target z;
+      let publish := store entry z b (store target z a
+        (store (slot a) z target (store (slot b) z entry (ret z))));
+      P (eq target z (ret (wrap z (lit 0x2)))
+        (eq (guard entry) z
+          (eq (guard target) z
+            (eq (mem entry (lit 0x28)) (mem target (lit 0x28)) (ret z) publish)
+            (ret (guard target))) (ret (guard entry))))) ->
+    P (P_nsExchange V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
+      write8 write16 write32 store
+      (fun (a : V) (k : V -> R) => k (lookup a))
+      (fun (a : V) (k : V -> R) => k (guard a))
+      (fun (a : V) (k : V -> R) => k (slot a)) entry dest)
+
+theorem ExchangeSwapChecked : ExchangeSwapLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (lookup guard slot : V -> V) (entry dest : V)
+    (holds : let z := lit 0x0;
+      let target := lookup dest;
+      let a := mem entry z;
+      let b := mem target z;
+      let publish := store entry z b (store target z a
+        (store (slot a) z target (store (slot b) z entry (ret z))));
+      P (eq target z (ret (wrap z (lit 0x2)))
+        (eq (guard entry) z
+          (eq (guard target) z
+            (eq (mem entry (lit 0x28)) (mem target (lit 0x28)) (ret z) publish)
+            (ret (guard target))) (ret (guard entry))))) => holds

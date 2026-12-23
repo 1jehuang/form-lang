@@ -19,6 +19,7 @@ HARNESS = r'''
 typedef uintptr_t U;
 extern U nsState[], fsInit(void);
 extern U *fsAt(U), *nsAdd(char *, U, U, U, U), *fsNode(char *);
+extern U mntEdge(char *, U, U, U), nsExchange(U *, char *);
 char fdNullPath[]="/dev/null", fdRandomPath[]="/dev/urandom", linkScratch[4096];
 char fdBlockingRandom[]="/dev/random", fdZeroPath[]="/dev/zero", fdFullPath[]="/dev/full";
 static unsigned slabs, calls, fail;
@@ -32,6 +33,7 @@ void *fk_1_kAlloc(U n) {
     return calloc(1,n);
 }
 U fk_2_kStrEq(char *a,char *b) { return !strcmp(a,b); }
+void fk_2_kZero(void *dst,U n) { memset(dst,0,n); }
 void *fk_3_kCopy(void *d,void *s,U n) { return memcpy(d,s,n); }
 U fk_1_imagePath(U i) { assert(!i); return 0; }
 void fk_1_imageSize(void) { abort(); }
@@ -50,6 +52,9 @@ U fk_0_procBoot(void) {
 }
 int main(void) {
     assert(fsInit() && nsState[1]==12 && slabs==1);
+    assert(mntEdge("/proc",5,256,0) && !mntEdge("/pro",4,256,0));
+    assert(!mntEdge("/process",8,256,1) && !mntEdge("/proc",5,0,0));
+    assert(mntEdge("/proc/self",10,256,1) && !mntEdge("/proc/self",10,256,0));
     assert(fsNode("/dev/shm")[4] == 0x43ff && fsNode("/proc/self/fd")[4] == 0x416d);
     assert(fsNode(fdZeroPath)[4] == 0x21b6 && fsNode(fdFullPath)[4] == 0x21b6);
     assert(!nsAdd("/proc/self/fd/4",1,2,3,4) && !nsAdd("/dev/shm2",1,2,3,4));
@@ -80,6 +85,12 @@ int main(void) {
     for (U i=0;i<65536;i++) {
         assert(fsAt(i)==nodes[i] && nodes[i][5]==i+1 && nodes[i][6]==i+99 && !nodes[i][7]);
     }
+    // No free name records remain. Swap the first and last mutable leaves
+    // through the real index without allocating or moving either record.
+    assert(!nsExchange(nodes[12],"/n65535"));
+    assert(fsNode("/n12")==nodes[65535] && fsNode("/n65535")==nodes[12]);
+    assert(!nsExchange(nodes[12],"/n12"));
+    assert(fsNode("/n65535")==nodes[65535] && fsNode("/n12")==nodes[12]);
     assert(calls==before);
 }
 '''
@@ -100,9 +111,11 @@ class NamePages(unittest.TestCase):
                               text=True, capture_output=True, check=check)
 
     def test_boundaries(self):
-        self.form('--assembly', 'Names.form', 'names.s')
+        sources = ['Names', 'Mount', 'Exchange']
+        for unit in sources:
+            self.form('--assembly', unit + '.form', unit + '.s')
         (self.root / 'test.c').write_text(HARNESS)
-        subprocess.run(['cc', '-no-pie', 'names.s', 'test.c', '-o', 'test'],
+        subprocess.run(['cc', '-no-pie', *(unit + '.s' for unit in sources), 'test.c', '-o', 'test'],
                        cwd=self.root, check=True)
         subprocess.run([self.root / 'test'], cwd=self.root, check=True, timeout=30)
 

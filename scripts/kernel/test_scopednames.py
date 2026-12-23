@@ -108,8 +108,9 @@ class ScopedNames(unittest.TestCase):
             shutil.copyfile(path, self.cwd / path.name)
         profile = self.cwd / 'Architecture.form'
         source = self.cwd / 'Names.form'
-        flow = self.cwd / 'ResolveFlow.form'
-        pinned, code, plan = profile.read_bytes(), source.read_text(), flow.read_text()
+        plans = {self.cwd / name: (HERE / name).read_text()
+                 for name in ('ResolveFlow.form', 'NamesFlow.form')}
+        pinned, code = profile.read_bytes(), source.read_text()
         frame = self.cwd / 'frame'
 
         def check():
@@ -129,16 +130,31 @@ class ScopedNames(unittest.TestCase):
              ('band which (lit 0x400)', 'band which (lit 0x200)')),
             ('ScopeLinkRootChecked', 'n = fd\ngoto component', 'n = prev\ngoto component',
              ('(resume floor)', '(resume parent)')),
-            ('ScopeReservedChecked', '0xffffffffffffe1fe', '0x7fffffffffffe1fe',
-             ('0xffffffffffffe1fe', '0x7fffffffffffe1fe')),
+            ('ScopeEnterChecked', 'mntEdge buf n which 0\nerr = 18\nif q != 0 goto bad\nif slash',
+             'mntEdge buf n which 1\nerr = 18\nif q != 0 goto bad\nif slash',
+             ('edge buf total which z (fun', 'edge buf total which one (fun')),
+            ('ScopeExitChecked', 'ascend:\nq = call mntEdge buf n which 0',
+             'ascend:\nq = call mntEdge buf n 0 0',
+             ('let ascend := edge buf n which z', 'let ascend := edge buf n z z')),
+            ('ScopeJumpChecked', 'call mntEdge buf n which 1', 'call mntEdge buf n which 0',
+             ('edge buf parent which one', 'edge buf parent which z')),
+            ('RenameBitsChecked', 'if flags > 2 goto bad', 'if flags > 3 goto bad',
+             ('lt two flags (ret (wrap', 'lt (lit 0x3) flags (ret (wrap')),
+            ('RenameDispatchChecked', 'if flags == 2 goto exchange', 'if flags == 1 goto exchange',
+             ('eq flags (lit 0x2) (exchange', 'eq flags (lit 0x1) (exchange')),
+            ('RenameDispatchChecked', 'call nsExchange v dest', 'call nsExchange dest v',
+             ('exchange node dest (fun (result', 'exchange dest node (fun (result')),
+            ('ScopeReservedChecked', '0xffffffffffffe0fe', '0x7fffffffffffe0fe',
+             ('0xffffffffffffe0fe', '0x7fffffffffffe0fe')),
         ):
             with self.subTest(segment=segment, mutation=after):
                 profile.write_bytes(pinned)
                 self.assertEqual(code.count(before), 1)
                 source.write_text(code.replace(before, after))
                 if coordinated:
-                    self.assertEqual(plan.count(coordinated[0]), 1)
-                flow.write_text(plan.replace(*coordinated) if coordinated else plan)
+                    self.assertEqual(sum(p.count(coordinated[0]) for p in plans.values()), 1)
+                for flow, plan in plans.items():
+                    flow.write_text(plan.replace(*coordinated) if coordinated else plan)
                 stale = check()
                 self.assertEqual(stale.returncode, 1)
                 digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: '

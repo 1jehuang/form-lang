@@ -609,3 +609,69 @@ theorem MtIdentity : MtIdentityLaw :=
     let parent := write32 p (lit 0x3c) (lit 0x1) (write64 p (lit 0x48) (lit 0x40000) select);
     asked (write64 p (lit 0x28) id (write64 p (lit 0x30) (lit 0x80000001) parent))
       (fun (c : Chosen) => ids parent c (private select c (classify child root sealed ordinary)))
+
+# Read a canonical n-byte prefix, not necessarily a string. Given faithful
+# guard and load refinements, even the sixth byte requires both n > 5 and
+# a reset. A non-reset walk into /proc/self already crossed at /proc.
+def MtEdgeLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (path n which reset : V)
+    (S : R -> Prop) (prefix c sep : V)
+    (Enabled Span Stem Proc Longer Restart : Prop)
+    (flag : forall (b : R), (Enabled -> S b) -> S (eq (band which (lit 0x100)) (lit 0x0) (ret (lit 0x0)) b))
+    (size : forall (b : R), (Span -> S b) -> S (lt n (lit 0x5) (ret (lit 0x0)) b))
+    (first : forall (k : V -> R), Enabled -> Span -> S (k prefix) -> S (read32 path (lit 0x0) k))
+    (match4 : forall (a : R), (Stem -> S a) -> S (eq prefix (lit 0x6f72702f) a (ret (lit 0x0))))
+    (last : forall (k : V -> R), Span -> Stem -> S (k c) -> S (read8 path (lit 0x4) k))
+    (match5 : forall (a : R), (Proc -> S a) -> S (eq c (lit 0x63) a (ret (lit 0x0))))
+    (exact : forall (b : R), Enabled -> Span -> Stem -> Proc -> (Longer -> S b) -> S (eq n (lit 0x5) (ret (lit 0x1)) b))
+    (jump : forall (b : R), (Restart -> S b) -> S (eq reset (lit 0x0) (ret (lit 0x0)) b))
+    (tail : forall (k : V -> R), Span -> Longer -> Restart -> S (k sep) -> S (read8 path (lit 0x5) k))
+    (slash : Enabled -> Span -> Stem -> Proc -> Longer -> Restart ->
+      S (eq sep (lit 0x2f) (ret (lit 0x1)) (ret (lit 0x0)))),
+    S (P_mntEdge V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 path n which reset)
+
+theorem MtEdge : MtEdgeLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (path n which reset : V)
+    (S : R -> Prop) (prefix c sep : V)
+    (Enabled Span Stem Proc Longer Restart : Prop)
+    (flag : forall (b : R), (Enabled -> S b) -> S (eq (band which (lit 0x100)) (lit 0x0) (ret (lit 0x0)) b))
+    (size : forall (b : R), (Span -> S b) -> S (lt n (lit 0x5) (ret (lit 0x0)) b))
+    (first : forall (k : V -> R), Enabled -> Span -> S (k prefix) -> S (read32 path (lit 0x0) k))
+    (match4 : forall (a : R), (Stem -> S a) -> S (eq prefix (lit 0x6f72702f) a (ret (lit 0x0))))
+    (last : forall (k : V -> R), Span -> Stem -> S (k c) -> S (read8 path (lit 0x4) k))
+    (match5 : forall (a : R), (Proc -> S a) -> S (eq c (lit 0x63) a (ret (lit 0x0))))
+    (exact : forall (b : R), Enabled -> Span -> Stem -> Proc -> (Longer -> S b) -> S (eq n (lit 0x5) (ret (lit 0x1)) b))
+    (jump : forall (b : R), (Restart -> S b) -> S (eq reset (lit 0x0) (ret (lit 0x0)) b))
+    (tail : forall (k : V -> R), Span -> Longer -> Restart -> S (k sep) -> S (read8 path (lit 0x5) k))
+    (slash : Enabled -> Span -> Stem -> Proc -> Longer -> Restart ->
+      S (eq sep (lit 0x2f) (ret (lit 0x1)) (ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let five := lit 0x5;
+    let pass := ret z;
+    let cross := ret (lit 0x1);
+    let classify := fun (x : V) => eq x (lit 0x2f) cross pass;
+    let next := read8 path five classify;
+    let under := eq reset z pass next;
+    let hit := eq n five cross under;
+    let complete := fun (x : V) => eq x (lit 0x63) hit pass;
+    let suffix := read8 path (lit 0x4) complete;
+    let probe := fun (x : V) => eq x (lit 0x6f72702f) suffix pass;
+    let read := read32 path z probe;
+    flag (lt n five pass read) (fun (enabled : Enabled) =>
+      size read (fun (span : Span) =>
+        first probe enabled span (match4 suffix (fun (stem : Stem) =>
+          last complete span stem (match5 hit (fun (proc : Proc) =>
+            exact under enabled span stem proc (fun (longer : Longer) =>
+              jump next (fun (restart : Restart) =>
+                tail classify span longer restart (slash enabled span stem proc longer restart)))))))))

@@ -58,6 +58,20 @@ program's output stream and can expose arguments; use public inputs only.
   on-disk inode format. Synthetic `/dev` and `/proc` entries are protected;
   `/dev/shm` is a guest directory. Do not assume a complete procfs, sysfs,
   terminal driver, device model or mount namespace.
+* **Scoped lookup.** With `openat2`, `RESOLVE_NO_XDEV` rejects crossing the
+  [proc mount boundary](../scripts/kernel/test_pathmount.py) with `EXDEV`,
+  even if a later component would cross back. This includes walking up from
+  the mount root or following an absolute symlink out of that mount. Staying
+  on the same mount through a directory descriptor is allowed. The guest
+  namespace is resident, not a simulation of Linux cache eviction. With
+  [`RESOLVE_CACHED`](../scripts/kernel/test_cachescope.py), valid creation,
+  truncation and unnamed-file requests return `EAGAIN` without mutation.
+  Unknown resolve bits and combining `BENEATH` with `IN_ROOT` give `EINVAL`.
+* **Atomic exchange.** `renameat2(RENAME_EXCHANGE)` swaps two existing
+  [non-directory names](../scripts/kernel/test_exchange.py) in mutable RAM
+  without following final symlinks. Other hard links and already open
+  descriptors keep their inode. Equal identities are a no-op. Sealed names,
+  directories and `/persist` are excluded. Do not combine with `NOREPLACE`.
 * **Unnamed files.** A writable `O_TMPFILE` open in an ordinary RAM
   directory requires owner write and search permission. The new regular
   file starts with zero links, a distinct inode and the requested permission
@@ -161,11 +175,11 @@ subcommand.
 
 | Gate group | Core | Compatibility only | Scope and examples of limits |
 | --- | --- | --- | --- |
-| [fdCall](../scripts/kernel/Fd.form) | `0 read`, `1 write`, `3 close`, `8 lseek`, `16 ioctl`, `17 pread64`, `18 pwrite64`, `19 readv`, `20 writev`, `32 dup`, `72 fcntl`, `74 fsync`, `75 fdatasync`, `76 truncate`, `77 ftruncate`, `91 fchmod`, `257 openat`, `268 fchmodat`, `292 dup3`, `319 memfd_create`, `436 close_range`, `437 openat2`, `452 fchmodat2` | `2 open`, `33 dup2`, `85 creat`, `90 chmod` | Guest descriptors, memfd seals, O_TMPFILE, O_PATH and selected terminal and device ioctls. openat2 accepts BENEATH or IN_ROOT and link restrictions, but not NO_XDEV or CACHED. |
+| [fdCall](../scripts/kernel/Fd.form) | `0 read`, `1 write`, `3 close`, `8 lseek`, `16 ioctl`, `17 pread64`, `18 pwrite64`, `19 readv`, `20 writev`, `32 dup`, `72 fcntl`, `74 fsync`, `75 fdatasync`, `76 truncate`, `77 ftruncate`, `91 fchmod`, `257 openat`, `268 fchmodat`, `292 dup3`, `319 memfd_create`, `436 close_range`, `437 openat2`, `452 fchmodat2` | `2 open`, `33 dup2`, `85 creat`, `90 chmod` | Guest descriptors, memfd seals, O_TMPFILE, O_PATH and selected terminal and device ioctls. openat2 handles BENEATH or IN_ROOT, link restrictions, NO_XDEV and resident CACHED lookups. |
 | [pipeCall](../scripts/kernel/Pipe.form) | `40 sendfile`, `275 splice`, `276 tee`, `278 vmsplice`, `293 pipe2` | `22 pipe` | Bounded pipes and named FIFO rings. Copied vectors, short transfers and same-ring exclusion; no page gifting or general socket splice. |
 | [flockCall](../scripts/kernel/Locks.form) | `73 flock` | — | Locks follow the open description. |
 | [statCall](../scripts/kernel/Stat.form) | `5 fstat`, `78 getdents`, `92 chown`, `93 fchown`, `94 lchown`, `132 utime`, `217 getdents64`, `235 utimes`, `260 fchownat`, `261 futimesat`, `262 newfstatat`, `267 readlinkat`, `280 utimensat`, `332 statx`, `439 faccessat2` | `4 stat`, `6 lstat`, `21 access`, `89 readlink`, `269 faccessat` | Includes time updates, regular link counts, device identities and live regular-file /proc/self/fd targets. Ownership changes are restricted. |
-| [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `133 mknod`, `258 mkdirat`, `259 mknodat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only. Rename flags zero or no-replace. mknod can create a regular file or FIFO, not a device. |
+| [fsMeta](../scripts/kernel/Names.form) | `79 getcwd`, `80 chdir`, `81 fchdir`, `95 umask`, `133 mknod`, `258 mkdirat`, `259 mknodat`, `263 unlinkat`, `316 renameat2` | `82 rename`, `83 mkdir`, `84 rmdir`, `87 unlink`, `264 renameat` | Guest paths only. Rename flags zero, NOREPLACE or EXCHANGE (mutable RAM leaves only). mknod can create a regular file or FIFO, not a device. |
 | [links](../scripts/kernel/Links.form) | `86 link`, `188 setxattr`, `189 lsetxattr`, `190 fsetxattr`, `191 getxattr`, `192 lgetxattr`, `193 fgetxattr`, `194 listxattr`, `195 llistxattr`, `196 flistxattr`, `197 removexattr`, `198 lremovexattr`, `199 fremovexattr`, `265 linkat`, `266 symlinkat`, `463 setxattrat`, `464 getxattrat`, `465 listxattrat`, `466 removexattrat` | `88 symlink` | Guest symlinks and regular-file hard links; up to eight volatile user attributes per inode, values up to 4096 bytes. |
 | [storageCall](../scripts/kernel/Storage.form) | `137 statfs`, `138 fstatfs`, `162 sync`, `187 readahead`, `221 fadvise64`, `277 sync_file_range`, `285 fallocate`, `295 preadv`, `296 pwritev`, `306 syncfs`, `310 process_vm_readv`, `311 process_vm_writev`, `326 copy_file_range`, `327 preadv2`, `328 pwritev2`, `451 cachestat` | — | Resident file operations and advice. process_vm vectors are self-only, with up to 256 entries per vector list and an 8 KiB transfer budget. |
 | [memCall](../scripts/kernel/Memory.form) | `9 mmap`, `10 mprotect`, `11 munmap`, `25 mremap`, `26 msync`, `27 mincore`, `28 madvise`, `329 pkey_mprotect`, `462 mseal` | `12 brk` | Guest page tables and shared aliases. No writable executable mapping. pkey_mprotect supports only keys -1 and 0. Up to 32 protected intervals per mseal ledger. |

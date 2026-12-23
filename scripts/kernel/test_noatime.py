@@ -100,9 +100,9 @@ class NoAtime(unittest.TestCase):
         for new in ('0xffa4603c', '0xffa0203c'):
             with self.subTest(mask=new):
                 profile.write_bytes(original)
-                self.assertEqual(code.count(old), 1)
+                self.assertEqual(code.count('bits = flags & ' + old), 1)
                 self.assertEqual(flow.count(old), 1)
-                source.write_text(code.replace(old, new))
+                source.write_text(code.replace('bits = flags & ' + old, 'bits = flags & ' + new))
                 plan.write_text(flow.replace(old, new))
                 stale = self.run_tool(*command, check=False)
                 self.assertEqual(stale.returncode, 1)

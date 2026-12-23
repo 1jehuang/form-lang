@@ -34,10 +34,10 @@ int main(int argc, char **argv) {
     ERROR(scoped("missing", O_PATH, 0, 31), EINVAL);
     ERROR(scoped("missing", O_PATH|O_TRUNC, 0, 6), EINVAL);
     ERROR(scoped("missing", O_RDONLY, 0600, 2), EINVAL);
-    if (argc > 1) {
-        ERROR(scoped("missing", O_PATH, 0, 9), EOPNOTSUPP);
-        ERROR(scoped("missing", O_PATH, 0, 32), EOPNOTSUPP);
-    }
+    ERROR(scoped("missing", O_PATH, 0, 9), ENOENT);
+    ERROR(scoped("missing", O_CREAT, 0600, 32), EAGAIN);
+    /* Only the guest guarantees a resident negative lookup. */
+    if (argc > 1) ERROR(scoped("missing", O_PATH, 0, 32), ENOENT);
     int make = O_CREAT|O_EXCL|O_RDWR|O_CLOEXEC;
     int fd = scoped("item", make, 0600, 14);
     CHECK(fd >= 0 && fcntl(fd, F_GETFD) == FD_CLOEXEC && !close(fd));
@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
     CHECK(!symlink("item", "scope/ref"));
     ERROR(scoped("ref", O_PATH, 0, 4), ELOOP);
     ERROR(scoped("ref", O_RDONLY|O_NOFOLLOW, 0, 2), ELOOP);
-    for (int scope = 0; scope <= 22; scope += 2) {
+    for (int scope = 0; scope <= 23; ++scope) {
         const char *name = scope & 16 ? "/item" : "item";
         fd = scoped(name, O_PATH|O_CLOEXEC, 0, scope);
         CHECK(fd >= 0 && fcntl(fd, F_GETFL) == O_PATH && !close(fd));
@@ -97,14 +97,14 @@ class OpenPolicy(unittest.TestCase):
         original = profile.read_bytes()
         frame = self.cwd / 'frame'
         cases = [
-            ('Open', 'OpenHowFlow', 'HowScopeChecked', 'v = policy & 33', 'v = policy & 32',
-             'band policy (lit 0x21)', 'band policy (lit 0x20)'),
+            ('Open', 'OpenHowFlow', 'HowScopeChecked', 'v = policy & 32', 'v = policy & 33',
+             'band policy (lit 0x20)', 'band policy (lit 0x21)'),
             ('Open', 'OpenHowFlow', 'HowScopeChecked', 'if policy > 63', 'if policy > 127',
              'lt (lit 0x3f) policy', 'lt (lit 0x7f) policy'),
             ('Open', 'OpenHowFlow', 'HowScopeChecked', 'if v == 24 goto invalid', 'if v == 16 goto invalid',
              'policy (lit 0x18)) (lit 0x18) invalid', 'policy (lit 0x18)) (lit 0x10) invalid'),
             ('Open', 'OpenHowFlow', 'HowScopeChecked', 'dir b flags mode policy', 'dir b flags mode 0',
-             'openFile dir b flags mode policy', 'openFile dir b flags mode z'),
+             'openFile dir b flags mode (band policy (lit 0x1f))', 'openFile dir b flags mode z'),
             ('Open', 'OpenFlow', 'WalkScopeChecked', 'fsPath dir path scope', 'fsPath dir path 0',
              'resolve dir path (shl scope (lit 0x8))', 'resolve dir path z'),
             ('Open', 'OpenFlow', 'WalkScopeChecked', 'fsNoFollow dir path scope', 'fsNoFollow dir path 0',
