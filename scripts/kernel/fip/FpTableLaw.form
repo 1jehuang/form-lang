@@ -1,0 +1,151 @@
+import FpTableFlow
+
+# Serialized observer contract: faithful literals, unsigned comparisons and
+# arithmetic, stable 64-bit reads and trusted active pointer (null or record).
+# Contexts (4096 bytes) and buffers (1048576 bytes) are allocated, nonnull,
+# disjoint, aligned for records and pages respectively and do not wrap.
+# Lookup observer supplies the non-null fpAt postcondition. Initially unused
+# records are zero-filled and only the trusted builder can register them.
+def TableVoid : Prop := forall (A : Prop), A
+
+def TableAtSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (table id : V) (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> TableVoid) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> TableVoid) -> P y) -> P (lt a b x y)) ->
+  (P (ret (lit 0x0))) ->
+  ((same id (lit 0x0) -> TableVoid) -> (less (lit 0x8) id -> TableVoid) -> P (ret (plus table (mul (sat id (lit 0x1)) (lit 0x200))))) ->
+  P (Plan_fpAt V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 table id)
+
+theorem TableAtChecked : TableAtSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (table id : V) (same less : V -> V -> Prop) (P : R -> Prop)
+  (spliteq : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> TableVoid) -> P y) -> P (eq a b x y))
+  (splitlt : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> TableVoid) -> P y) -> P (lt a b x y))
+  (deny : P (ret (lit 0x0)))
+  (grant : (same id (lit 0x0) -> TableVoid) -> (less (lit 0x8) id -> TableVoid) -> P (ret (plus table (mul (sat id (lit 0x1)) (lit 0x200))))) =>
+    spliteq id (lit 0x0) (ret (lit 0x0)) (lt (lit 0x8) id (ret (lit 0x0)) (ret (plus table (mul (sat id (lit 0x1)) (lit 0x200))))) (fun (miss : same id (lit 0x0)) => deny) (fun (h0 : same id (lit 0x0) -> TableVoid) =>
+    splitlt (lit 0x8) id (ret (lit 0x0)) (ret (plus table (mul (sat id (lit 0x1)) (lit 0x200)))) (fun (miss : less (lit 0x8) id) => deny) (fun (h1 : less (lit 0x8) id -> TableVoid) =>
+    grant h0 h1))
+
+def TableCurrentSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (active : V) (same less : V -> V -> Prop) (seen : V -> V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> TableVoid) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (k : V -> R), (forall (v : V), seen a b v -> P (k v)) -> P (read64 a b k)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (c alive fault : V), (seen active (lit 0x0) c) -> (same c (lit 0x0) -> TableVoid) -> (seen c (lit 0x8) alive) -> (same alive (lit 0x1)) -> (seen c (lit 0x20) fault) -> (same fault (lit 0x0)) -> P (ret c)) ->
+  P (Plan_fpCurrent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 active)
+
+theorem TableCurrentChecked : TableCurrentSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (active : V) (same less : V -> V -> Prop) (seen : V -> V -> V -> Prop) (P : R -> Prop)
+  (spliteq : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> TableVoid) -> P y) -> P (eq a b x y))
+  (load : forall (a b : V) (k : V -> R), (forall (v : V), seen a b v -> P (k v)) -> P (read64 a b k))
+  (deny : P (ret (lit 0x0)))
+  (grant : forall (c alive fault : V), (seen active (lit 0x0) c) -> (same c (lit 0x0) -> TableVoid) -> (seen c (lit 0x8) alive) -> (same alive (lit 0x1)) -> (seen c (lit 0x20) fault) -> (same fault (lit 0x0)) -> P (ret c)) =>
+    load active (lit 0x0) (fun (c : V) => (eq c (lit 0x0) (ret (lit 0x0)) (read64 c (lit 0x8) (fun (alive : V) => (eq alive (lit 0x1) (read64 c (lit 0x20) (fun (fault : V) => (eq fault (lit 0x0) (ret c) (ret (lit 0x0))))) (ret (lit 0x0)))))))
+    (fun (c : V) (h0 : seen active (lit 0x0) c) =>
+    spliteq c (lit 0x0) (ret (lit 0x0)) (read64 c (lit 0x8) (fun (alive : V) => (eq alive (lit 0x1) (read64 c (lit 0x20) (fun (fault : V) => (eq fault (lit 0x0) (ret c) (ret (lit 0x0))))) (ret (lit 0x0))))) (fun (miss : same c (lit 0x0)) => deny) (fun (h1 : same c (lit 0x0) -> TableVoid) =>
+    load c (lit 0x8) (fun (alive : V) => (eq alive (lit 0x1) (read64 c (lit 0x20) (fun (fault : V) => (eq fault (lit 0x0) (ret c) (ret (lit 0x0))))) (ret (lit 0x0))))
+    (fun (alive : V) (h2 : seen c (lit 0x8) alive) =>
+    spliteq alive (lit 0x1) (read64 c (lit 0x20) (fun (fault : V) => (eq fault (lit 0x0) (ret c) (ret (lit 0x0))))) (ret (lit 0x0)) (fun (h3 : same alive (lit 0x1)) =>
+    load c (lit 0x20) (fun (fault : V) => (eq fault (lit 0x0) (ret c) (ret (lit 0x0))))
+    (fun (fault : V) (h4 : seen c (lit 0x20) fault) =>
+    spliteq fault (lit 0x0) (ret c) (ret (lit 0x0)) (fun (h5 : same fault (lit 0x0)) =>
+    grant c alive fault h0 h1 h2 h3 h4 h5) (fun (miss : same fault (lit 0x0) -> TableVoid) => deny))) (fun (miss : same alive (lit 0x1) -> TableVoid) => deny))))
+
+def TableSpawnSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (buffers id role edges io fuel retries : V) (table : V) (same less : V -> V -> Prop) (seen : V -> V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> TableVoid) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> TableVoid) -> P y) -> P (lt a b x y)) ->
+  (forall (a b : V) (k : V -> R), (forall (v : V), seen a b v -> P (k v)) -> P (read64 a b k)) ->
+  (forall (k : V -> R), (forall (c : V), (forall (Q : Prop), (same c (lit 0x0) -> TableVoid) -> ((same id (lit 0x0) -> TableVoid) -> (less (lit 0x8) id -> TableVoid) -> same c (plus table (mul (sat id (lit 0x1)) (lit 0x200))) -> Q) -> Q) -> P (k c)) -> P (at id k)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (c prior : V), (same id (lit 0x0) -> TableVoid) -> (less (lit 0x8) id -> TableVoid) -> same c (plus table (mul (sat id (lit 0x1)) (lit 0x200))) -> (same c (lit 0x0) -> TableVoid) -> (seen c (lit 0x0) prior) -> (same prior (lit 0x0)) -> (same role (lit 0x0) -> TableVoid) -> (less (lit 0xff) edges -> TableVoid) -> (less (lit 0x3) io -> TableVoid) -> (same fuel (lit 0x0) -> TableVoid) -> (less (lit 0x1000000) fuel -> TableVoid) -> (less (lit 0x3) retries -> TableVoid) -> P (write64 c (lit 0x0) id
+      (write64 c (lit 0x80) role
+      (write64 c (lit 0x38) edges
+      (write64 c (lit 0x30) io
+      (write64 c (lit 0x28) retries
+      (write64 c (lit 0x88) fuel
+      (write64 c (lit 0x18) fuel
+      (write64 c (lit 0x10) (lit 0x1)
+      (write64 c (lit 0x58) id
+      (write64 c (lit 0x40) (plus buffers (mul (sat id (lit 0x1)) (lit 0x20000)))
+      (write64 c (lit 0x60) (plus (plus buffers (mul (sat id (lit 0x1)) (lit 0x20000))) (lit 0x10000))
+      (write64 c (lit 0x8) (lit 0x1)
+      (ret (lit 0x1))))))))))))))) ->
+  P (Plan_fpSpawn V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 at buffers id role edges io fuel retries)
+
+theorem TableSpawnChecked : TableSpawnSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (at : V -> (V -> R) -> R) (buffers id role edges io fuel retries : V) (table : V) (same less : V -> V -> Prop) (seen : V -> V -> V -> Prop) (P : R -> Prop)
+  (spliteq : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> TableVoid) -> P y) -> P (eq a b x y))
+  (splitlt : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> TableVoid) -> P y) -> P (lt a b x y))
+  (load : forall (a b : V) (k : V -> R), (forall (v : V), seen a b v -> P (k v)) -> P (read64 a b k))
+  (lookup : forall (k : V -> R), (forall (c : V), (forall (Q : Prop), (same c (lit 0x0) -> TableVoid) -> ((same id (lit 0x0) -> TableVoid) -> (less (lit 0x8) id -> TableVoid) -> same c (plus table (mul (sat id (lit 0x1)) (lit 0x200))) -> Q) -> Q) -> P (k c)) -> P (at id k))
+  (deny : P (ret (lit 0x0)))
+  (grant : forall (c prior : V), (same id (lit 0x0) -> TableVoid) -> (less (lit 0x8) id -> TableVoid) -> same c (plus table (mul (sat id (lit 0x1)) (lit 0x200))) -> (same c (lit 0x0) -> TableVoid) -> (seen c (lit 0x0) prior) -> (same prior (lit 0x0)) -> (same role (lit 0x0) -> TableVoid) -> (less (lit 0xff) edges -> TableVoid) -> (less (lit 0x3) io -> TableVoid) -> (same fuel (lit 0x0) -> TableVoid) -> (less (lit 0x1000000) fuel -> TableVoid) -> (less (lit 0x3) retries -> TableVoid) -> P (write64 c (lit 0x0) id
+      (write64 c (lit 0x80) role
+      (write64 c (lit 0x38) edges
+      (write64 c (lit 0x30) io
+      (write64 c (lit 0x28) retries
+      (write64 c (lit 0x88) fuel
+      (write64 c (lit 0x18) fuel
+      (write64 c (lit 0x10) (lit 0x1)
+      (write64 c (lit 0x58) id
+      (write64 c (lit 0x40) (plus buffers (mul (sat id (lit 0x1)) (lit 0x20000)))
+      (write64 c (lit 0x60) (plus (plus buffers (mul (sat id (lit 0x1)) (lit 0x20000))) (lit 0x10000))
+      (write64 c (lit 0x8) (lit 0x1)
+      (ret (lit 0x1))))))))))))))) =>
+    let publish := fun (c : V) => (write64 c (lit 0x0) id
+      (write64 c (lit 0x80) role
+      (write64 c (lit 0x38) edges
+      (write64 c (lit 0x30) io
+      (write64 c (lit 0x28) retries
+      (write64 c (lit 0x88) fuel
+      (write64 c (lit 0x18) fuel
+      (write64 c (lit 0x10) (lit 0x1)
+      (write64 c (lit 0x58) id
+      (write64 c (lit 0x40) (plus buffers (mul (sat id (lit 0x1)) (lit 0x20000)))
+      (write64 c (lit 0x60) (plus (plus buffers (mul (sat id (lit 0x1)) (lit 0x20000))) (lit 0x10000))
+      (write64 c (lit 0x8) (lit 0x1)
+      (ret (lit 0x1))))))))))))));
+    lookup (fun (c : V) => (eq c (lit 0x0) (ret (lit 0x0)) (read64 c (lit 0x0) (fun (prior : V) => (eq prior (lit 0x0) (eq role (lit 0x0) (ret (lit 0x0)) (lt (lit 0xff) edges (ret (lit 0x0)) (lt (lit 0x3) io (ret (lit 0x0)) (eq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c))))))) (ret (lit 0x0)))))))
+    (fun (c : V) (h0 : forall (Q : Prop), (same c (lit 0x0) -> TableVoid) -> ((same id (lit 0x0) -> TableVoid) -> (less (lit 0x8) id -> TableVoid) -> same c (plus table (mul (sat id (lit 0x1)) (lit 0x200))) -> Q) -> Q) =>
+    spliteq c (lit 0x0) (ret (lit 0x0)) (read64 c (lit 0x0) (fun (prior : V) => (eq prior (lit 0x0) (eq role (lit 0x0) (ret (lit 0x0)) (lt (lit 0xff) edges (ret (lit 0x0)) (lt (lit 0x3) io (ret (lit 0x0)) (eq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c))))))) (ret (lit 0x0))))) (fun (miss : same c (lit 0x0)) => deny) (fun (h1 : same c (lit 0x0) -> TableVoid) =>
+    load c (lit 0x0) (fun (prior : V) => (eq prior (lit 0x0) (eq role (lit 0x0) (ret (lit 0x0)) (lt (lit 0xff) edges (ret (lit 0x0)) (lt (lit 0x3) io (ret (lit 0x0)) (eq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c))))))) (ret (lit 0x0))))
+    (fun (prior : V) (h2 : seen c (lit 0x0) prior) =>
+    spliteq prior (lit 0x0) (eq role (lit 0x0) (ret (lit 0x0)) (lt (lit 0xff) edges (ret (lit 0x0)) (lt (lit 0x3) io (ret (lit 0x0)) (eq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c))))))) (ret (lit 0x0)) (fun (h3 : same prior (lit 0x0)) =>
+    spliteq role (lit 0x0) (ret (lit 0x0)) (lt (lit 0xff) edges (ret (lit 0x0)) (lt (lit 0x3) io (ret (lit 0x0)) (eq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c)))))) (fun (miss : same role (lit 0x0)) => deny) (fun (h4 : same role (lit 0x0) -> TableVoid) =>
+    splitlt (lit 0xff) edges (ret (lit 0x0)) (lt (lit 0x3) io (ret (lit 0x0)) (eq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c))))) (fun (miss : less (lit 0xff) edges) => deny) (fun (h5 : less (lit 0xff) edges -> TableVoid) =>
+    splitlt (lit 0x3) io (ret (lit 0x0)) (eq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c)))) (fun (miss : less (lit 0x3) io) => deny) (fun (h6 : less (lit 0x3) io -> TableVoid) =>
+    spliteq fuel (lit 0x0) (ret (lit 0x0)) (lt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c))) (fun (miss : same fuel (lit 0x0)) => deny) (fun (h7 : same fuel (lit 0x0) -> TableVoid) =>
+    splitlt (lit 0x1000000) fuel (ret (lit 0x0)) (lt (lit 0x3) retries (ret (lit 0x0)) (publish c)) (fun (miss : less (lit 0x1000000) fuel) => deny) (fun (h8 : less (lit 0x1000000) fuel -> TableVoid) =>
+    splitlt (lit 0x3) retries (ret (lit 0x0)) (publish c) (fun (miss : less (lit 0x3) retries) => deny) (fun (h9 : less (lit 0x3) retries -> TableVoid) =>
+    h0 (P (publish c)) h1 (fun (nonzero : same id (lit 0x0) -> TableVoid) (bounded : less (lit 0x8) id -> TableVoid) (exact : same c (plus table (mul (sat id (lit 0x1)) (lit 0x200)))) => grant c prior nonzero bounded exact h1 h2 h3 h4 h5 h6 h7 h8 h9)))))))) (fun (miss : same prior (lit 0x0) -> TableVoid) => deny))))

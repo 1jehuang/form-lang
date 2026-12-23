@@ -1,0 +1,133 @@
+import FpLifeFlow
+
+# Each segment preserves any observation accepting the indicated protocol.
+# Reads after a committed write remain explicit inside the ordered suffix.
+# Branch and read rules below are hypotheses on observations, not axioms.
+def FpLifeVoid : Prop := forall (A : Prop), A
+
+def FpLifeRevoke : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (c reason : V) (P : R -> Prop),
+  (P (put c (lit 0x8) (lit 0x0) (put c (lit 0x10) (lit 0x0) (put c (lit 0x18) (lit 0x0)
+    (put c (lit 0x20) reason (put c (lit 0x48) (lit 0x0) (put c (lit 0x50) (lit 0x0)
+    (put c (lit 0x68) (lit 0x0) (put c (lit 0x70) (lit 0x0) (put c (lit 0x78) (lit 0x0)
+      (again c reason (lit 0x100)))))))))))) ->
+  P (Plan_fpRetire V R lit ret eq lt add sub wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 get w8 w16 w32 put again c reason)
+
+theorem FpLifeRevokeChecked : FpLifeRevoke :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (c reason : V) (P : R -> Prop) =>
+  fun (revoked : P (put c (lit 0x8) (lit 0x0) (put c (lit 0x10) (lit 0x0) (put c (lit 0x18) (lit 0x0)
+    (put c (lit 0x20) reason (put c (lit 0x48) (lit 0x0) (put c (lit 0x50) (lit 0x0)
+    (put c (lit 0x68) (lit 0x0) (put c (lit 0x70) (lit 0x0) (put c (lit 0x78) (lit 0x0)
+      (again c reason (lit 0x100)))))))))))) =>
+  revoked
+
+def FpLifeRestart : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (c reason offset : V) (same : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpLifeVoid) -> P y) -> P (eq a b x y)) ->
+  (forall (a d : V) (f : V -> R), (forall (v : V), P (f v)) -> P (get a d f)) ->
+  ((same offset (lit 0x200) -> FpLifeVoid) -> P (put (add c offset) (lit 0x0) (lit 0x0) (again c reason (add offset (lit 0x8))))) ->
+  (same offset (lit 0x200) -> same reason (lit 0x0) -> P (ret (lit 0x0))) ->
+  (forall (k : V), same offset (lit 0x200) -> (same reason (lit 0x0) -> FpLifeVoid) -> same k (lit 0x0) -> P (ret (lit 0x0))) ->
+  (forall (k : V), same offset (lit 0x200) -> (same reason (lit 0x0) -> FpLifeVoid) ->
+    (same k (lit 0x0) -> FpLifeVoid) -> P (put c (lit 0x28) (sub k (lit 0x1))
+      (get c (lit 0x90) (fun (n : V) => put c (lit 0x90) (add n (lit 0x1))
+        (put c (lit 0x20) (lit 0x0) (put c (lit 0x10) (lit 0x1)
+          (get c (lit 0x88) (fun (t : V) => put c (lit 0x18) t (put c (lit 0x8) (lit 0x1) (ret (lit 0x1))))))))))) ->
+  P (Plan_fpRetire_scrub V R lit ret eq lt add sub wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 get w8 w16 w32 put again c reason offset)
+
+theorem FpLifeRestartChecked : FpLifeRestart :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (again : V -> V -> V -> R) (c reason offset : V) (same : V -> V -> Prop) (P : R -> Prop) =>
+  fun (split : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpLifeVoid) -> P y) -> P (eq a b x y))
+    (fetch : forall (a d : V) (f : V -> R), (forall (v : V), P (f v)) -> P (get a d f))
+    (clear : (same offset (lit 0x200) -> FpLifeVoid) -> P (put (add c offset) (lit 0x0) (lit 0x0) (again c reason (add offset (lit 0x8)))))
+    (exit : same offset (lit 0x200) -> same reason (lit 0x0) -> P (ret (lit 0x0)))
+    (spent : forall (k : V), same offset (lit 0x200) -> (same reason (lit 0x0) -> FpLifeVoid) -> same k (lit 0x0) -> P (ret (lit 0x0)))
+    (publish : forall (k : V), same offset (lit 0x200) -> (same reason (lit 0x0) -> FpLifeVoid) ->
+    (same k (lit 0x0) -> FpLifeVoid) -> P (put c (lit 0x28) (sub k (lit 0x1))
+      (get c (lit 0x90) (fun (n : V) => put c (lit 0x90) (add n (lit 0x1))
+        (put c (lit 0x20) (lit 0x0) (put c (lit 0x10) (lit 0x1)
+          (get c (lit 0x88) (fun (t : V) => put c (lit 0x18) t (put c (lit 0x8) (lit 0x1) (ret (lit 0x1))))))))))) =>
+  let commit := fun (k : V) => put c (lit 0x28) (sub k (lit 0x1))
+    (get c (lit 0x90) (fun (n : V) => put c (lit 0x90) (add n (lit 0x1))
+      (put c (lit 0x20) (lit 0x0) (put c (lit 0x10) (lit 0x1)
+        (get c (lit 0x88) (fun (t : V) => put c (lit 0x18) t (put c (lit 0x8) (lit 0x1) (ret (lit 0x1)))))))));
+  let pay := fun (k : V) => eq k (lit 0x0) (ret (lit 0x0)) (commit k);
+  let decide := get c (lit 0x28) pay;
+  split offset (lit 0x200) (eq reason (lit 0x0) (ret (lit 0x0)) decide)
+    (put (add c offset) (lit 0x0) (lit 0x0) (again c reason (add offset (lit 0x8))))
+    (fun (done : same offset (lit 0x200)) => split reason (lit 0x0) (ret (lit 0x0)) decide (exit done)
+      (fun (bad : same reason (lit 0x0) -> FpLifeVoid) => fetch c (lit 0x28) pay
+        (fun (k : V) => split k (lit 0x0) (ret (lit 0x0)) (commit k) (spent k done bad) (publish k done bad)))) clear
+
+def FpLifeBudget : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (c : V) (same : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpLifeVoid) -> P y) -> P (eq a b x y)) ->
+  (forall (a d : V) (f : V -> R), (forall (v : V), P (f v)) -> P (get a d f)) ->
+  (forall (s : V), same s (lit 0x0) -> P (ret (lit 0x0))) ->
+  (forall (s t : V), (same s (lit 0x0) -> FpLifeVoid) -> same t (lit 0x0) -> P (ret (lit 0x2))) ->
+  (forall (s t : V), (same s (lit 0x0) -> FpLifeVoid) -> (same t (lit 0x0) -> FpLifeVoid) ->
+    P (put c (lit 0x18) (sub t (lit 0x1)) (get c (lit 0x98) (fun (n : V) => put c (lit 0x98) (add n (lit 0x1)) (ret (lit 0x1)))))) ->
+  P (Plan_fpTick V R lit ret eq lt add sub wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 get w8 w16 w32 put c)
+
+theorem FpLifeBudgetChecked : FpLifeBudget :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (c : V) (same : V -> V -> Prop) (P : R -> Prop) =>
+  fun (split : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpLifeVoid) -> P y) -> P (eq a b x y))
+    (fetch : forall (a d : V) (f : V -> R), (forall (v : V), P (f v)) -> P (get a d f))
+    (dead : forall (s : V), same s (lit 0x0) -> P (ret (lit 0x0)))
+    (empty : forall (s t : V), (same s (lit 0x0) -> FpLifeVoid) -> same t (lit 0x0) -> P (ret (lit 0x2)))
+    (charge : forall (s t : V), (same s (lit 0x0) -> FpLifeVoid) -> (same t (lit 0x0) -> FpLifeVoid) ->
+    P (put c (lit 0x18) (sub t (lit 0x1)) (get c (lit 0x98) (fun (n : V) => put c (lit 0x98) (add n (lit 0x1)) (ret (lit 0x1)))))) =>
+  let bill := fun (t : V) => put c (lit 0x18) (sub t (lit 0x1))
+    (get c (lit 0x98) (fun (n : V) => put c (lit 0x98) (add n (lit 0x1)) (ret (lit 0x1))));
+  let check := fun (t : V) => eq t (lit 0x0) (ret (lit 0x2)) (bill t);
+  let live := get c (lit 0x18) check;
+  fetch c (lit 0x8) (fun (s : V) => eq s (lit 0x0) (ret (lit 0x0)) live)
+    (fun (s : V) => split s (lit 0x0) (ret (lit 0x0)) live (dead s)
+      (fun (ok : same s (lit 0x0) -> FpLifeVoid) => fetch c (lit 0x18) check
+        (fun (t : V) => split t (lit 0x0) (ret (lit 0x2)) (bill t) (empty s t ok) (charge s t ok))))
+
+def FpLifeSticky : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (c reason : V) (same : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpLifeVoid) -> P y) -> P (eq a b x y)) ->
+  (forall (a d : V) (f : V -> R), (forall (v : V), P (f v)) -> P (get a d f)) ->
+  (forall (p : V), same p (lit 0x0) -> P (put c (lit 0x20) reason (ret (lit 0x0)))) ->
+  (forall (p : V), (same p (lit 0x0) -> FpLifeVoid) -> P (ret (lit 0x0))) ->
+  P (Plan_fpFault V R lit ret eq lt add sub wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 get w8 w16 w32 put c reason)
+
+theorem FpLifeStickyChecked : FpLifeSticky :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (add sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R) (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (c reason : V) (same : V -> V -> Prop) (P : R -> Prop) =>
+  fun (split : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpLifeVoid) -> P y) -> P (eq a b x y))
+    (fetch : forall (a d : V) (f : V -> R), (forall (v : V), P (f v)) -> P (get a d f))
+    (first : forall (p : V), same p (lit 0x0) -> P (put c (lit 0x20) reason (ret (lit 0x0))))
+    (keep : forall (p : V), (same p (lit 0x0) -> FpLifeVoid) -> P (ret (lit 0x0))) =>
+  let record := put c (lit 0x20) reason (ret (lit 0x0));
+  fetch c (lit 0x20) (fun (p : V) => eq p (lit 0x0) record (ret (lit 0x0)))
+    (fun (p : V) => split p (lit 0x0) record (ret (lit 0x0)) (first p) (keep p))

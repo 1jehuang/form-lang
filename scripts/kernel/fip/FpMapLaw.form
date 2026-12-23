@@ -1,0 +1,91 @@
+import FpMapFlow
+
+# Arbitrary effect observers, with no rule admitting other loads, stores or calls.
+# Trust current to identify the active context or zero and span(c,t,0,0)
+# to return zero or its live held base. Length is stable during traversal.
+# Trust unsigned guards, bounded nonwrapping page arithmetic, and fpByte
+# as a total pure byte map. Each step consumes exactly one remaining byte.
+
+def MapAuthorized : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (byte fault : V -> V -> (V -> R) -> R) (apply : V -> V -> V -> R)
+    (token : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let deny := fun (c : V) => fault c (lit 0x4) (fun (v : V) => ret z);
+  (forall (k : V -> R), (forall (c : V), P (k c)) ->
+      P (current (fun (c : V) => eq c z (ret z) (k c)))) ->
+  (forall (c : V) (k : V -> R), (forall (r : V), P (k r)) ->
+      P (get c (lit 0x80) (fun (r : V) => lt r (lit 0x4) (deny c)
+        (lt (lit 0x7) r (deny c) (k r))))) ->
+  (forall (c : V) (k : V -> R), (forall (p : V), P (k p)) ->
+      P (span c token z z (fun (p : V) => eq p z (deny c) (k p)))) ->
+  (forall (c r p : V), P (get c (lit 0x48) (fun (n : V) => apply r p n))) ->
+  P (Plan_fipMap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 get w8 w16 w32 put current span byte fault apply token)
+
+theorem MapAuthorizedChecked : MapAuthorized :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (byte fault : V -> V -> (V -> R) -> R) (apply : V -> V -> V -> R)
+    (token : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let deny := fun (c : V) => fault c (lit 0x4) (fun (v : V) => ret z);
+  fun (active : forall (k : V -> R), (forall (c : V), P (k c)) ->
+      P (current (fun (c : V) => eq c z (ret z) (k c))))
+    (allowed : forall (c : V) (k : V -> R), (forall (r : V), P (k r)) ->
+      P (get c (lit 0x80) (fun (r : V) => lt r (lit 0x4) (deny c)
+        (lt (lit 0x7) r (deny c) (k r)))))
+    (live : forall (c : V) (k : V -> R), (forall (p : V), P (k p)) ->
+      P (span c token z z (fun (p : V) => eq p z (deny c) (k p))))
+    (start : forall (c r p : V), P (get c (lit 0x48) (fun (n : V) => apply r p n))) =>
+  let enter := fun (c r p : V) => get c (lit 0x48) (fun (n : V) => apply r p n);
+  let check := fun (c r : V) => span c token z z (fun (p : V) => eq p z (deny c) (enter c r p));
+  active (fun (c : V) => get c (lit 0x80) (fun (r : V) =>
+    lt r (lit 0x4) (deny c) (lt (lit 0x7) r (deny c) (check c r))))
+    (fun (c : V) => allowed c (check c) (fun (r : V) => live c (enter c r) (start c r)))
+
+def MapByteStep : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (byte fault : V -> V -> (V -> R) -> R) (apply : V -> V -> V -> R)
+    (role p left : V) (P : R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  (forall (run : R), P run -> P (eq left z (ret one) run)) ->
+  (forall (k : V -> R), (forall (x : V), P (k x)) -> P (r8 p z k)) ->
+  (forall (x : V) (k : V -> R), (forall (y : V), P (k y)) -> P (byte role x k)) ->
+  (forall (y : V), P (w8 p z y (apply role (plus p one) (sat left one)))) ->
+  P (Plan_fipMap_apply V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 get w8 w16 w32 put current span byte fault apply role p left)
+
+theorem MapByteStepChecked : MapByteStep :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (span : V -> V -> V -> V -> (V -> R) -> R)
+    (byte fault : V -> V -> (V -> R) -> R) (apply : V -> V -> V -> R)
+    (role p left : V) (P : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  fun (guard : forall (run : R), P run -> P (eq left z (ret one) run))
+    (fetch : forall (k : V -> R), (forall (x : V), P (k x)) -> P (r8 p z k))
+    (transform : forall (x : V) (k : V -> R), (forall (y : V), P (k y)) -> P (byte role x k))
+    (advance : forall (y : V), P (w8 p z y (apply role (plus p one) (sat left one)))) =>
+  let store := fun (y : V) => w8 p z y (apply role (plus p one) (sat left one));
+  let map := fun (x : V) => byte role x store;
+  guard (r8 p z map) (fetch map (fun (x : V) => transform x store advance))

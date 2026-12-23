@@ -1,0 +1,73 @@
+import FpLayout
+import FpTableLaw
+system implements FipProfile
+
+# Slot zero is not a process. The pointer in fpActive is scoped to one
+# charged dispatch; no actor supplies either a caller identity or a base.
+space fpActive 8
+space fpContexts 4096
+space fpBuffers 1048576
+
+proc fpAt id
+local p off
+if id == 0 goto bad
+if id > 8 goto bad
+off = id - 1
+off = off * Record_size
+p = addr fpContexts
+p = p + off
+return p
+bad:
+return 0
+end
+
+proc fpCurrent
+local p c v
+p = addr fpActive
+c = load64 p
+if c == 0 goto bad
+v = load64 c Ctx_alive
+if v != 1 goto bad
+v = load64 c Ctx_fault
+if v != 0 goto bad
+return c
+bad:
+return 0
+end
+
+# The trusted group builder runs once, before scheduling. Commit by
+# publishing alive last. A retired slot cannot be registered again: its
+# original buffers may have moved; restart must use fpRetire instead.
+proc fpSpawn id role edges io fuel retries
+local c seen base off spare
+c = call fpAt id
+if c == 0 goto bad
+seen = load64 c Ctx_id
+if seen != 0 goto bad
+if role == 0 goto bad
+if edges > 255 goto bad
+if io > 3 goto bad
+if fuel == 0 goto bad
+if fuel > 16777216 goto bad
+if retries > 3 goto bad
+base = addr fpBuffers
+off = id - 1
+off = off * 131072
+base = base + off
+spare = base + 65536
+store64 c id Ctx_id
+store64 c role Ctx_role
+store64 c edges Ctx_edges
+store64 c io Ctx_io
+store64 c retries Ctx_retries
+store64 c fuel Ctx_limit
+store64 c fuel Ctx_fuel
+store64 c 1 Ctx_pc
+store64 c id Ctx_serial
+store64 c base Ctx_page
+store64 c spare Ctx_queue
+store64 c 1 Ctx_alive
+return 1
+bad:
+return 0
+end

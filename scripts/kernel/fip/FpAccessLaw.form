@@ -1,0 +1,189 @@
+import FpAccessFlow
+
+# Snapshot observers model serialized reads. Under faithful unsigned comparisons,
+# only guarded successes with the specified result and exact write trace
+# are admissible alongside a pure zero return. In particular the serial
+# threshold leaves room for +16 and offset fits before subtraction.
+
+def AccessFalse : Prop := forall (A : Prop), A
+
+def fpSpanLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c token offset width : V) (live len page : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y)) ->
+  (forall (k : V -> R), P (k page) -> P (read64 c (lit 0x40) k)) ->
+  (forall (k : V -> R), P (k len) -> P (read64 c (lit 0x48) k)) ->
+  (forall (k : V -> R), P (k live) -> P (read64 c (lit 0x50) k)) ->
+  (P (ret (lit 0x0))) ->
+  ((same token (lit 0x0) -> AccessFalse) -> (same token live) -> (less (lit 0x10000) len -> AccessFalse) -> (less len offset -> AccessFalse) -> (less (sat len offset) width -> AccessFalse) -> P (ret (plus page offset))) ->
+  P (Plan_fpSpan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 c token offset width)
+
+theorem fpSpanChecked : fpSpanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c token offset width : V) (live len page : V)
+    (same less : V -> V -> Prop) (P : R -> Prop)
+  (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y))
+  (splitL : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y))
+  (observepage : forall (k : V -> R), P (k page) -> P (read64 c (lit 0x40) k))
+  (observelen : forall (k : V -> R), P (k len) -> P (read64 c (lit 0x48) k))
+  (observelive : forall (k : V -> R), P (k live) -> P (read64 c (lit 0x50) k))
+  (deny : P (ret (lit 0x0)))
+  (allow : (same token (lit 0x0) -> AccessFalse) -> (same token live) -> (less (lit 0x10000) len -> AccessFalse) -> (less len offset -> AccessFalse) -> (less (sat len offset) width -> AccessFalse) -> P (ret (plus page offset)))
+  =>
+  let bad := ret (lit 0x0);
+  let stage4 := ret (plus page offset);
+  let stage3 := lt (sat len offset) width bad stage4;
+  let stage2 := lt len offset bad stage3;
+  let stage1 := lt (lit 0x10000) len bad stage2;
+  let stage0 := eq token live stage1 bad;
+  observelive (fun (live : V) =>
+    read64 c (lit 0x48) (fun (len : V) =>
+    read64 c (lit 0x40) (fun (page : V) =>
+    eq token (lit 0x0) bad (eq token live (lt (lit 0x10000) len bad (lt len offset bad (lt (sat len offset) width bad (ret (plus page offset))))) bad)))) (
+    observelen (fun (len : V) =>
+    read64 c (lit 0x40) (fun (page : V) =>
+    eq token (lit 0x0) bad (eq token live (lt (lit 0x10000) len bad (lt len offset bad (lt (sat len offset) width bad (ret (plus page offset))))) bad))) (
+    observepage (fun (page : V) =>
+    eq token (lit 0x0) bad (eq token live (lt (lit 0x10000) len bad (lt len offset bad (lt (sat len offset) width bad (ret (plus page offset))))) bad)) (
+    splitE token (lit 0x0) bad stage0
+    (fun (no0 : same token (lit 0x0)) => deny) (fun (h0 : same token (lit 0x0) -> AccessFalse) =>
+      splitE token live stage1 bad
+    (fun (h1 : same token live) =>
+      splitL (lit 0x10000) len bad stage2
+    (fun (no2 : less (lit 0x10000) len) => deny) (fun (h2 : less (lit 0x10000) len -> AccessFalse) =>
+      splitL len offset bad stage3
+    (fun (no3 : less len offset) => deny) (fun (h3 : less len offset -> AccessFalse) =>
+      splitL (sat len offset) width bad stage4
+    (fun (no4 : less (sat len offset) width) => deny) (fun (h4 : less (sat len offset) width -> AccessFalse) =>
+      allow h0 h1 h2 h3 h4)))) (fun (no1 : same token live -> AccessFalse) => deny)))))
+
+def fpSlotLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c index : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y)) ->
+  (P (ret (lit 0x0))) ->
+  ((less index (lit 0x20)) -> P (ret (plus (plus c (lit 0x100)) (mul index (lit 0x8))))) ->
+  P (Plan_fpSlot V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 c index)
+
+theorem fpSlotChecked : fpSlotLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c index : V)
+    (same less : V -> V -> Prop) (P : R -> Prop)
+  (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y))
+  (splitL : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y))
+  (deny : P (ret (lit 0x0)))
+  (allow : (less index (lit 0x20)) -> P (ret (plus (plus c (lit 0x100)) (mul index (lit 0x8)))))
+  =>
+  let bad := ret (lit 0x0);
+  let stage0 := ret (plus (plus c (lit 0x100)) (mul index (lit 0x8)));
+  splitL index (lit 0x20) stage0 bad
+    (fun (h0 : less index (lit 0x20)) =>
+      allow h0) (fun (no0 : less index (lit 0x20) -> AccessFalse) => deny)
+
+def fpGrantLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c size : V) (live serial : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y)) ->
+  (forall (k : V -> R), P (k serial) -> P (read64 c (lit 0x58) k)) ->
+  (forall (k : V -> R), P (k live) -> P (read64 c (lit 0x50) k)) ->
+  (P (ret (lit 0x0))) ->
+  ((same live (lit 0x0)) -> (less (lit 0x10000) size -> AccessFalse) -> (less serial (lit 0xfffffffffffffff0)) -> P (write64 c (lit 0x48) size (write64 c (lit 0x78) (lit 0x0) (write64 c (lit 0x50) (plus serial (lit 0x10)) (write64 c (lit 0x58) (plus serial (lit 0x10)) (ret (plus serial (lit 0x10)))))))) ->
+  P (Plan_fpGrant V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 c size)
+
+theorem fpGrantChecked : fpGrantLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c size : V) (live serial : V)
+    (same less : V -> V -> Prop) (P : R -> Prop)
+  (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y))
+  (splitL : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y))
+  (observeserial : forall (k : V -> R), P (k serial) -> P (read64 c (lit 0x58) k))
+  (observelive : forall (k : V -> R), P (k live) -> P (read64 c (lit 0x50) k))
+  (deny : P (ret (lit 0x0)))
+  (allow : (same live (lit 0x0)) -> (less (lit 0x10000) size -> AccessFalse) -> (less serial (lit 0xfffffffffffffff0)) -> P (write64 c (lit 0x48) size (write64 c (lit 0x78) (lit 0x0) (write64 c (lit 0x50) (plus serial (lit 0x10)) (write64 c (lit 0x58) (plus serial (lit 0x10)) (ret (plus serial (lit 0x10))))))))
+  =>
+  let bad := ret (lit 0x0);
+  let stage2 := write64 c (lit 0x48) size (write64 c (lit 0x78) (lit 0x0) (write64 c (lit 0x50) (plus serial (lit 0x10)) (write64 c (lit 0x58) (plus serial (lit 0x10)) (ret (plus serial (lit 0x10))))));
+  let stage1 := lt serial (lit 0xfffffffffffffff0) stage2 bad;
+  let stage0 := lt (lit 0x10000) size bad stage1;
+  observelive (fun (live : V) =>
+    read64 c (lit 0x58) (fun (serial : V) =>
+    eq live (lit 0x0) (lt (lit 0x10000) size bad (lt serial (lit 0xfffffffffffffff0) (write64 c (lit 0x48) size (write64 c (lit 0x78) (lit 0x0) (write64 c (lit 0x50) (plus serial (lit 0x10)) (write64 c (lit 0x58) (plus serial (lit 0x10)) (ret (plus serial (lit 0x10))))))) bad)) bad)) (
+    observeserial (fun (serial : V) =>
+    eq live (lit 0x0) (lt (lit 0x10000) size bad (lt serial (lit 0xfffffffffffffff0) (write64 c (lit 0x48) size (write64 c (lit 0x78) (lit 0x0) (write64 c (lit 0x50) (plus serial (lit 0x10)) (write64 c (lit 0x58) (plus serial (lit 0x10)) (ret (plus serial (lit 0x10))))))) bad)) bad) (
+    splitE live (lit 0x0) stage0 bad
+    (fun (h0 : same live (lit 0x0)) =>
+      splitL (lit 0x10000) size bad stage1
+    (fun (no1 : less (lit 0x10000) size) => deny) (fun (h1 : less (lit 0x10000) size -> AccessFalse) =>
+      splitL serial (lit 0xfffffffffffffff0) stage2 bad
+    (fun (h2 : less serial (lit 0xfffffffffffffff0)) =>
+      allow h0 h1 h2) (fun (no2 : less serial (lit 0xfffffffffffffff0) -> AccessFalse) => deny))) (fun (no0 : same live (lit 0x0) -> AccessFalse) => deny)))
+
+def fpReleaseLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c token : V) (live : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y)) ->
+  (forall (k : V -> R), P (k live) -> P (read64 c (lit 0x50) k)) ->
+  (P (ret (lit 0x0))) ->
+  ((same token (lit 0x0) -> AccessFalse) -> (same token live) -> P (write64 c (lit 0x48) (lit 0x0) (write64 c (lit 0x50) (lit 0x0) (write64 c (lit 0x78) (lit 0x0) (ret (lit 0x1)))))) ->
+  P (Plan_fpRelease V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 c token)
+
+theorem fpReleaseChecked : fpReleaseLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c token : V) (live : V)
+    (same less : V -> V -> Prop) (P : R -> Prop)
+  (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> AccessFalse) -> P y) -> P (eq a b x y))
+  (splitL : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> AccessFalse) -> P y) -> P (lt a b x y))
+  (observelive : forall (k : V -> R), P (k live) -> P (read64 c (lit 0x50) k))
+  (deny : P (ret (lit 0x0)))
+  (allow : (same token (lit 0x0) -> AccessFalse) -> (same token live) -> P (write64 c (lit 0x48) (lit 0x0) (write64 c (lit 0x50) (lit 0x0) (write64 c (lit 0x78) (lit 0x0) (ret (lit 0x1))))))
+  =>
+  let bad := ret (lit 0x0);
+  let stage1 := write64 c (lit 0x48) (lit 0x0) (write64 c (lit 0x50) (lit 0x0) (write64 c (lit 0x78) (lit 0x0) (ret (lit 0x1))));
+  let stage0 := eq token live stage1 bad;
+  observelive (fun (live : V) =>
+    eq token (lit 0x0) bad (eq token live (write64 c (lit 0x48) (lit 0x0) (write64 c (lit 0x50) (lit 0x0) (write64 c (lit 0x78) (lit 0x0) (ret (lit 0x1))))) bad)) (
+    splitE token (lit 0x0) bad stage0
+    (fun (no0 : same token (lit 0x0)) => deny) (fun (h0 : same token (lit 0x0) -> AccessFalse) =>
+      splitE token live stage1 bad
+    (fun (h1 : same token live) =>
+      allow h0 h1) (fun (no1 : same token live -> AccessFalse) => deny)))

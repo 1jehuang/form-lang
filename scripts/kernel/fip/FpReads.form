@@ -1,0 +1,114 @@
+import FpCellsFlow
+
+# CurrentResult and LookupResult include zero. Their nonzero cases certify
+# the active context and its authorized lookup respectively. For any observer
+# closed under these contracts, success needs only the specified read into ret.
+def ReadSafe (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (lookupAt : V -> (V -> R) -> R) (reason : V) (fetch : V -> V -> R) (run : R) : Prop :=
+  forall (CurrentResult Zero Nonzero : V -> Prop) (LookupResult : V -> V -> Prop) (P : R -> Prop),
+  (forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k)) ->
+  (forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (lookupAt c k)) ->
+  (forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c reason (fun (ignored : V) => ret (lit 0x0)))) ->
+  (forall (c addr : V), CurrentResult c -> Nonzero c -> LookupResult c addr -> Nonzero addr -> P (fetch c addr)) ->
+  P run
+
+theorem readSafeIntro (V R : Type1) (lit : W64 -> V) (ret : V -> R) (eq : V -> V -> R -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (lookupAt : V -> (V -> R) -> R) (reason : V) (fetch : V -> V -> R) :
+  ReadSafe V R lit ret eq current fault lookupAt reason fetch
+    (current (fun (c : V) => eq c (lit 0x0) (ret (lit 0x0))
+      (lookupAt c (fun (addr : V) => eq addr (lit 0x0)
+        (fault c reason (fun (ignored : V) => ret (lit 0x0))) (fetch c addr))))) :=
+  fun (CurrentResult Zero Nonzero : V -> Prop) (LookupResult : V -> V -> Prop) (P : R -> Prop)
+  (enter : forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k))
+  (split : forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y))
+  (stop : P (ret (lit 0x0)))
+  (lookup : forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (lookupAt c k))
+  (deny : forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c reason (fun (ignored : V) => ret (lit 0x0))))
+  (commit : forall (c addr : V), CurrentResult c -> Nonzero c -> LookupResult c addr -> Nonzero addr -> P (fetch c addr))
+  =>
+  let z := lit 0x0;
+  let bad := fun (c : V) => fault c reason (fun (ignored : V) => ret z);
+  let put := fun (c addr : V) => fetch c addr;
+  let next := fun (c addr : V) => eq addr z (bad c) (put c addr);
+  let run := fun (c : V) => lookupAt c (next c);
+  enter (fun (c : V) => eq c z (ret z) (run c))
+    (fun (c : V) (live : CurrentResult c) => split c (ret z) (run c) (fun (inactive : Zero c) => stop)
+      (fun (ok : Nonzero c) => lookup c (next c) live ok
+        (fun (a : V) (grant : LookupResult c a) => split a (bad c) (put c a)
+          (deny c live ok a grant) (commit c a live ok grant))))
+
+def FpGetMediated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> (V -> R) -> R) (index : V),
+  ReadSafe V R lit ret eq current fault (fun (c : V) => resolve c index)
+    (lit 0x5) (fun (c addr : V) => read64 addr (lit 0x0) ret)
+    (Plan_fipGet V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 current fault resolve index)
+
+theorem FpGetChecked : FpGetMediated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> (V -> R) -> R) (index : V) =>
+  readSafeIntro V R lit ret eq current fault (fun (c : V) => resolve c index)
+    (lit 0x5) (fun (c addr : V) => read64 addr (lit 0x0) ret)
+
+def FpPeekMediated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token offset : V),
+  ReadSafe V R lit ret eq current fault (fun (c : V) => resolve c token offset (lit 0x1))
+    (lit 0x4) (fun (c addr : V) => read8 addr (lit 0x0) ret)
+    (Plan_fipPeek V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 current fault resolve token offset)
+
+theorem FpPeekChecked : FpPeekMediated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token offset : V) =>
+  readSafeIntro V R lit ret eq current fault (fun (c : V) => resolve c token offset (lit 0x1))
+    (lit 0x4) (fun (c addr : V) => read8 addr (lit 0x0) ret)
+
+def FpLengthMediated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token : V),
+  ReadSafe V R lit ret eq current fault (fun (c : V) => resolve c token (lit 0x0) (lit 0x0))
+    (lit 0x4) (fun (c addr : V) => read64 c (lit 0x48) ret)
+    (Plan_fipLength V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 current fault resolve token)
+
+theorem FpLengthChecked : FpLengthMediated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token : V) =>
+  readSafeIntro V R lit ret eq current fault (fun (c : V) => resolve c token (lit 0x0) (lit 0x0))
+    (lit 0x4) (fun (c addr : V) => read64 c (lit 0x48) ret)

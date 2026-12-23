@@ -1,0 +1,97 @@
+import FpStreamFlow
+
+# One-step invariant rule. Interpret P at the current frontier p with n
+# bytes remaining. Under unsigned branch semantics, each continuing path
+# advances exactly the initialized (or accepted) prefix by 0 < k <= n.
+# The caller supplies a valid nonwrapping span and faithful write counts.
+def StreamNever : Prop := forall (A : Prop), A
+
+def StreamClearSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (p n : V)
+    (same less : V -> V -> Prop) (P E : R -> Prop)
+    (equal : forall (x y : V) (u v : R), (same x y -> P u) -> ((same x y -> StreamNever) -> P v) -> P (eq x y u v))
+    (below : forall (x y : V) (u v : R), (less x y -> P u) -> ((less x y -> StreamNever) -> P v) -> P (lt x y u v))
+    (entry : E (again p n))
+    (done : same n (lit 0x0) -> P (ret (lit 0x0)))
+    (tail : less n (lit 0x8) -> (same n (lit 0x0) -> StreamNever) ->
+      P (write8 p (lit 0x0) (lit 0x0) (again (plus p (lit 0x1)) (sat n (lit 0x1)))))
+    (bulk : (less n (lit 0x8) -> StreamNever) ->
+      P (write64 p (lit 0x0) (lit 0x0) (again (plus p (lit 0x8)) (sat n (lit 0x8)))))
+    (Q : Prop) (join : E (Plan_fpClear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 again p n) -> P (Plan_fpClear_clear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 again p n) -> Q), Q
+
+theorem StreamClearChecked : StreamClearSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (again : V -> V -> R) (p n : V)
+    (same less : V -> V -> Prop) (P E : R -> Prop)
+    (equal : forall (x y : V) (u v : R), (same x y -> P u) -> ((same x y -> StreamNever) -> P v) -> P (eq x y u v))
+    (below : forall (x y : V) (u v : R), (less x y -> P u) -> ((less x y -> StreamNever) -> P v) -> P (lt x y u v))
+    (entry : E (again p n))
+    (done : same n (lit 0x0) -> P (ret (lit 0x0)))
+    (tail : less n (lit 0x8) -> (same n (lit 0x0) -> StreamNever) ->
+      P (write8 p (lit 0x0) (lit 0x0) (again (plus p (lit 0x1)) (sat n (lit 0x1)))))
+    (bulk : (less n (lit 0x8) -> StreamNever) ->
+      P (write64 p (lit 0x0) (lit 0x0) (again (plus p (lit 0x8)) (sat n (lit 0x8)))))
+    (Q : Prop) (join : E (Plan_fpClear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 again p n) -> P (Plan_fpClear_clear V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 again p n) -> Q) =>
+  join entry (below n (lit 0x8)
+    (eq n (lit 0x0) (ret (lit 0x0))
+      (write8 p (lit 0x0) (lit 0x0) (again (plus p (lit 0x1)) (sat n (lit 0x1)))))
+    (write64 p (lit 0x0) (lit 0x0) (again (plus p (lit 0x8)) (sat n (lit 0x8))))
+    (fun (h : less n (lit 0x8)) => equal n (lit 0x0) (ret (lit 0x0))
+      (write8 p (lit 0x0) (lit 0x0) (again (plus p (lit 0x1)) (sat n (lit 0x1)))) done (tail h)) bulk)
+
+def StreamFlushSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> (V -> R) -> R)
+    (again : V -> V -> R) (p n : V)
+    (same less : V -> V -> Prop) (P E : R -> Prop)
+    (equal : forall (x y : V) (u v : R), (same x y -> P u) -> ((same x y -> StreamNever) -> P v) -> P (eq x y u v))
+    (below : forall (x y : V) (u v : R), (less x y -> P u) -> ((less x y -> StreamNever) -> P v) -> P (lt x y u v))
+    (entry : E (again p n))
+    (done : same n (lit 0x0) -> P (ret (lit 0x1)))
+    (send : (same n (lit 0x0) -> StreamNever) -> forall (f : V -> R), (forall (k : V), P (f k)) -> P (raw p n f))
+    (zero : forall (k : V), same k (lit 0x0) -> P (ret (lit 0x0)))
+    (over : forall (k : V), less n k -> P (ret (lit 0x0)))
+    (advance : forall (k : V), (same k (lit 0x0) -> StreamNever) -> (less n k -> StreamNever) -> P (again (plus p k) (sat n k)))
+    (Q : Prop) (join : E (Plan_fpFlush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw again p n) -> P (Plan_fpFlush_flush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw again p n) -> Q), Q
+
+theorem StreamFlushChecked : StreamFlushSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (raw : V -> V -> (V -> R) -> R)
+    (again : V -> V -> R) (p n : V)
+    (same less : V -> V -> Prop) (P E : R -> Prop)
+    (equal : forall (x y : V) (u v : R), (same x y -> P u) -> ((same x y -> StreamNever) -> P v) -> P (eq x y u v))
+    (below : forall (x y : V) (u v : R), (less x y -> P u) -> ((less x y -> StreamNever) -> P v) -> P (lt x y u v))
+    (entry : E (again p n))
+    (done : same n (lit 0x0) -> P (ret (lit 0x1)))
+    (send : (same n (lit 0x0) -> StreamNever) -> forall (f : V -> R), (forall (k : V), P (f k)) -> P (raw p n f))
+    (zero : forall (k : V), same k (lit 0x0) -> P (ret (lit 0x0)))
+    (over : forall (k : V), less n k -> P (ret (lit 0x0)))
+    (advance : forall (k : V), (same k (lit 0x0) -> StreamNever) -> (less n k -> StreamNever) -> P (again (plus p k) (sat n k)))
+    (Q : Prop) (join : E (Plan_fpFlush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw again p n) -> P (Plan_fpFlush_flush V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 raw again p n) -> Q) =>
+  join entry (equal n (lit 0x0) (ret (lit 0x1))
+    (raw p n (fun (k : V) => eq k (lit 0x0) (ret (lit 0x0))
+      (lt n k (ret (lit 0x0)) (again (plus p k) (sat n k))))) done
+    (fun (h : same n (lit 0x0) -> StreamNever) => send h
+      (fun (k : V) => eq k (lit 0x0) (ret (lit 0x0))
+        (lt n k (ret (lit 0x0)) (again (plus p k) (sat n k))))
+      (fun (k : V) => equal k (lit 0x0) (ret (lit 0x0))
+        (lt n k (ret (lit 0x0)) (again (plus p k) (sat n k))) (zero k)
+        (fun (nz : same k (lit 0x0) -> StreamNever) => below n k (ret (lit 0x0))
+          (again (plus p k) (sat n k)) (over k) (advance k nz)))))

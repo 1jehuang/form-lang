@@ -32,6 +32,17 @@ runs the [Form builder](../scripts/kernel/Build.form), checks the Multiboot
 entry, bounds and load permissions, and checks Form proofs for the linked
 bytes **before** installing one supervisor for both backends.
 
+The same build also admits a separate userspace ELF for
+[Form-isolated processes (FIP)](../scripts/kernel/fip/README.md).
+Up to eight restricted Form components can share one address space and
+transfer owned buffers without copying payloads between stages. Ordinary
+Linux programs stay outside that group. For example:
+
+```sh
+printf 'hello 42\n' | "$k" --file /fip "$PWD/.lake/serverless/form-fip" --stdin -- /fip upper mask
+# HELLO ##
+```
+
 To compile, link and run [a Form program](../scripts/kernel/Probe.form)
 entirely in the guest, give it the compiler, source and both tools:
 

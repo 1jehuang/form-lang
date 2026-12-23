@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Common checked linker, used by the publisher and the test-only topology.
+# The caller supplies a private staging directory with src/ and a reviewed
+# architecture digest. This step does not publish or execute the candidate.
+set -euo pipefail
+export LC_ALL=C
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../../.." && pwd)
+work=$(cd "$1" && pwd)
+profile=$2
+cd "$work/src"
+fail() { echo "FIP: $*" >&2; exit 1; }
+
+# Check a snapshot, including the evidence and exact compiler we invoke.
+# The two adapters only quote data; the propositions are checked by Form.
+cp "$root/form" "$work/form"
+cp "$here"/{admit,quote}.awk .
+mkdir -p "$work/q/machine"
+cp "$here"/../machine/{*.form,*.awk,check.sh} "$work/q/machine/"
+check_inputs() {
+    local host evidence policy
+    host=$(cd "$work" && sha256sum -- form)
+    if ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "$host") &&
+       ! cmp -s "$root/bootstrap/form.sha256" <(printf '%s\n' "${host%% *}"); then
+        fail 'missing or mismatched form digest'
+    fi
+    cmp -s "$root/form" "$work/form" || fail 'compiler changed'
+    evidence=$(cd "$work/q/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
+    [[ ${evidence%% *} == e14369ee09b40781d6bf76f5be591981d0248a1c7625deb7f229e95b452794fb ]] ||
+        fail 'missing or changed machine evidence'
+    policy=$(sha256sum -- admit.awk quote.awk FpVeneer.form FpWord.form FpAdmission.form | sha256sum)
+    [[ ${policy%% *} == 3b9ad45378569593b1b9b75ad0627a96f5a19136283a2b9d624fe46430a90028 ]] ||
+        fail 'missing or changed FIP evidence'
+    [[ $(sha256sum -- FipProfile.form) == "$profile  FipProfile.form" ]] ||
+        fail 'unexpected FIP architecture'
+}
+check_inputs
+mapfile -t modules < <(awk '$1 == "module" {print $2}' FipProfile.form)
+[[ ${modules[0]} == FpEntry && ${modules[1]} == FpTable ]] || fail 'bad module order'
+policyFiles=()
+if [[ -e StageProof.form ]]; then policyFiles=(StageProof.form); fi
+awk -f admit.awk FipProfile.form "${policyFiles[@]}" "${modules[@]/%/.form}"
+
+cp -- *.form "$work/q/"
+architecture="2:$profile ${modules[*]}"
+for name in "${modules[@]}"; do
+    # Checked lowering enforces source/import pins, local/closed effects,
+    # exact CPS flow/cut plans and the separately required laws.
+    if ! "$work/form" --assembly "$name.form" "$work/$name.s" --architecture "$architecture" >"$work/log"; then
+        cat "$work/log" >&2
+        fail "$name rejected"
+    fi
+    as --64 -o "$work/$name.o" "$work/$name.s"
+    # The legacy machine quoter expects the bare directive. Strip just
+    # the profile annotation; not one executable statement is rewritten.
+    sed 's/^system implements FipProfile$/system/' "$name.form" >"$work/q/$name.form"
+done
+(
+    cd "$work"
+    ld -z noexecstack -o form-fip "${modules[@]/%/.o}"
+    sha256sum -- form-fip >candidate.sha256
+    IFS=,
+    TMPDIR=$work bash q/machine/check.sh "$work/form" linux "$work/form-fip" "${modules[*]}" \
+        2>&1 | tee coverage
+    # Closed partition: one proposition per generated row and exactly the
+    # prefix covered by the Form veneer witness below. No other raw gap.
+    awk -v procs="$(awk '$1=="proc"{n++} END{print n}' src/FipProfile.form)" '
+      / assembly bytes$/ && NF >= 11 {
+          images++; rows=$(NF-7)
+          if ($(NF-9) != procs || $(NF-2) != 87) bad=1
+      }
+      /^Form: checked [0-9]+ linked machine propositions$/ { receipts++; linked=$3 }
+      END {exit (bad || images != 1 || receipts != 1 || !rows || linked != rows)}
+    ' coverage || fail 'incomplete linked code coverage'
+)
+# Check the trusted startup, stack pivot and two syscall veneers on the
+# very same linked bytes, including both call displacements.
+nm -n "$work/form-fip" >"$work/names"
+od -An -v -tx1 "$work/form-fip" | awk -v names="$work/names" -f quote.awk >CheckVeneer.form
+"$work/form" --check CheckVeneer.form >"$work/veneer.log"
+grep -Fxq 'checked linkedVeneer by term' "$work/veneer.log" || fail 'missing veneer evidence'
+check_inputs
+(cd "$work" && sha256sum -c candidate.sha256)

@@ -1,0 +1,280 @@
+import FpExchangeLaw
+
+# S indexes all page slots, V contains page addresses. A chart fixes all
+# other slots and exposes held and inbox as two varying arguments. Supply
+# the coordinate transposition t (involutive), and its action on the chart
+# for EVERY pair of values, independently of any particular execution.
+def FoEq (S : Type1) (a b : S) : Prop := forall (P : S -> Prop), P a -> P b
+
+def FoChart (S V : Type1) (put : V -> V -> S -> V) (t : S -> S) : Prop :=
+  forall (x y : V) (i : S), FoEq V (put y x i) (put x y (t i))
+
+def FoTrace (S V : Type1) (start finish : S -> V) : Prop :=
+  forall (I : (S -> V) -> Prop), I start ->
+  (forall (put : V -> V -> S -> V) (t : S -> S),
+    (forall (i : S), FoEq S (t (t i)) i) -> FoChart S V put t ->
+    forall (x y : V), I (put x y) -> I (put y x)) -> I finish
+
+theorem foStart (S V : Type1) (m : S -> V) : FoTrace S V m m :=
+  fun (I : (S -> V) -> Prop) (base : I m)
+    (step : forall (put : V -> V -> S -> V) (t : S -> S),
+    (forall (i : S), FoEq S (t (t i)) i) -> FoChart S V put t ->
+    forall (x y : V), I (put x y) -> I (put y x)) => base
+
+def FoInjective (S V : Type1) (m : S -> V) : Prop :=
+  forall (i j : S), FoEq V (m i) (m j) -> FoEq S i j
+
+theorem foTraceInjective (S V : Type1) (a b : S -> V) (run : FoTrace S V a b)
+    (unique : FoInjective S V a) : FoInjective S V b :=
+  run (FoInjective S V) unique
+    (fun (put : V -> V -> S -> V) (t : S -> S)
+      (inv : forall (i : S), FoEq S (t (t i)) i) (act : FoChart S V put t)
+      (x y : V) (ih : FoInjective S V (put x y)) (i j : S)
+      (h : FoEq V (put y x i) (put y x j)) =>
+      let e := act x y i (fun (v : V) => FoEq V v (put x y (t j)))
+        (act x y j (FoEq V (put y x i)) h);
+      fun (P : S -> Prop) (pi : P i) =>
+      inv j P (ih (t i) (t j) e (fun (k : S) => P (t k))
+        (inv i (fun (k : S) => P k -> P (t (t i)))
+          (fun (z : P (t (t i))) => z) pi)))
+
+# Every original page still has a slot. The witness is transported at
+# each step, not selected from an assumed finite or exhaustive pool.
+def FoHas (S V : Type1) (p : V) (m : S -> V) : Prop :=
+  forall (Q : Prop), (forall (i : S), FoEq V (m i) p -> Q) -> Q
+
+theorem foTraceRetains (S V : Type1) (a b : S -> V) (run : FoTrace S V a b)
+    (slot : S) : FoHas S V (a slot) b :=
+  run (FoHas S V (a slot))
+    (fun (Q : Prop) (k : forall (i : S), FoEq V (a i) (a slot) -> Q) =>
+      k slot (fun (P : V -> Prop) (z : P (a slot)) => z))
+    (fun (put : V -> V -> S -> V) (t : S -> S)
+      (inv : forall (i : S), FoEq S (t (t i)) i) (act : FoChart S V put t)
+      (x y : V) (ih : FoHas S V (a slot) (put x y)) (Q : Prop)
+      (k : forall (i : S), FoEq V (put y x i) (a slot) -> Q) =>
+      ih Q (fun (i : S) (e : FoEq V (put x y i) (a slot)) =>
+        k (t i) (fun (P : V -> Prop) (z : P (put y x (t i))) =>
+          e P (inv i (fun (j : S) => P (put x y j)) (act x y (t i) P z)))))
+
+# Instantiate the plan postcondition with FoTrace from the initial state
+# through the updated chart. The unchanged case is the supplied prefix.
+theorem foExtend (S V : Type1) (start : S -> V) (chart : V -> V -> S -> V)
+    (swap : S -> S) (twice : forall (i : S), FoEq S (swap (swap i)) i)
+    (action : FoChart S V chart swap) (a b : V)
+    (prefix : FoTrace S V start (chart a b)) : FoTrace S V start (chart b a) :=
+  fun (I : (S -> V) -> Prop) (base : I start)
+    (step : forall (put : V -> V -> S -> V) (t : S -> S),
+    (forall (i : S), FoEq S (t (t i)) i) -> FoChart S V put t ->
+    forall (x y : V), I (put x y) -> I (put y x)) =>
+    step chart swap twice action a b (prefix I base step)
+
+# wp r h i checks the extended trace on the final pair
+# after r starts with held h and inbox i. Interpret with the rest of the
+# chart fixed (frame). Return checks the prefix, each pointer store updates one
+# coordinate, each named metadata store is invisible. Branches follow
+# the specified comparisons. Reads use the exact entry snapshot.
+def FoMoveInvariant : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c dst token : V) (peek : V -> V -> V)
+    (same less : V -> V -> Prop)
+    (S : Type1) (start : S -> V) (chart : V -> V -> S -> V) (swap : S -> S)
+    (twice : forall (i : S), FoEq S (swap (swap i)) i)
+    (action : FoChart S V chart swap) (wp : R -> V -> V -> Prop)
+    (done : forall (v h i : V), FoTrace S V start (chart h i) -> wp (ret v) h i)
+    (choose : forall (a b : V) (x y : R) (h i : V), (same a b -> wp x h i) -> ((same a b -> FxVoid) -> wp y h i) ->
+        wp (eq a b x y) h i)
+    (held : forall (v : V) (r : R) (h i : V), wp r v i -> wp (write64 c (lit 0x40) v r) h i)
+    (inbox : forall (v : V) (r : R) (h i : V), wp r h v -> wp (write64 dst (lit 0x60) v r) h i)
+    (skipdst68 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 dst (lit 0x68) v r) h i)
+    (skipdst70 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 dst (lit 0x70) v r) h i)
+    (skipc48 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x48) v r) h i)
+    (skipc50 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x50) v r) h i)
+    (skipc78 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x78) v r) h i)
+    (skipca0 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0xa0) v r) h i)
+    (stay : FoTrace S V start (chart (peek c (lit 0x40)) (peek dst (lit 0x60)))),
+    wp (Plan_fpMove V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (b o
+        : V) (k : V -> R) => k (peek b o)) write8 write16 write32 write64 c dst token) (peek c (lit 0x40)) (peek dst
+        (lit 0x60))
+
+theorem foMovePrefix : FoMoveInvariant :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c dst token : V) (peek : V -> V -> V)
+    (same less : V -> V -> Prop)
+    (S : Type1) (start : S -> V) (chart : V -> V -> S -> V) (swap : S -> S)
+    (twice : forall (i : S), FoEq S (swap (swap i)) i)
+    (action : FoChart S V chart swap) (wp : R -> V -> V -> Prop)
+    (done : forall (v h i : V), FoTrace S V start (chart h i) -> wp (ret v) h i)
+    (choose : forall (a b : V) (x y : R) (h i : V), (same a b -> wp x h i) -> ((same a b -> FxVoid) -> wp y h i) ->
+        wp (eq a b x y) h i)
+    (held : forall (v : V) (r : R) (h i : V), wp r v i -> wp (write64 c (lit 0x40) v r) h i)
+    (inbox : forall (v : V) (r : R) (h i : V), wp r h v -> wp (write64 dst (lit 0x60) v r) h i)
+    (skipdst68 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 dst (lit 0x68) v r) h i)
+    (skipdst70 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 dst (lit 0x70) v r) h i)
+    (skipc48 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x48) v r) h i)
+    (skipc50 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x50) v r) h i)
+    (skipc78 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x78) v r) h i)
+    (skipca0 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0xa0) v r) h i)
+    (stay : FoTrace S V start (chart (peek c (lit 0x40)) (peek dst (lit 0x60)))) =>
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let live := peek c (lit 0x50);
+  let page := peek c (lit 0x40);
+  let pending := peek dst (lit 0x70);
+  let spare := peek dst (lit 0x60);
+  let size := peek c (lit 0x48);
+  let sender := peek c (lit 0x0);
+  let sent := peek c (lit 0xa0);
+  let mask := peek c (lit 0x38);
+  let id := peek dst (lit 0x0);
+  let alive := peek dst (lit 0x8);
+  let bit := band mask (shl one (sat id one));
+  let r7 := write64 c (lit 0xa0) (plus sent one) (ret one);
+  let ok7 := skipca0 (plus sent one) (ret one) spare page
+      (done one spare page
+      (foExtend S V start chart swap twice action (peek c (lit 0x40)) (peek dst (lit 0x60)) stay));
+  let r6 := write64 c (lit 0x78) zero r7;
+  let ok6 := skipc78 zero r7 spare page ok7;
+  let r5 := write64 c (lit 0x50) zero r6;
+  let ok5 := skipc50 zero r6 spare page ok6;
+  let r4 := write64 c (lit 0x48) zero r5;
+  let ok4 := skipc48 zero r5 spare page ok5;
+  let r3 := write64 dst (lit 0x70) sender r4;
+  let ok3 := skipdst70 sender r4 spare page ok4;
+  let r2 := write64 dst (lit 0x68) size r3;
+  let ok2 := skipdst68 size r3 spare page ok3;
+  let r1 := write64 dst (lit 0x60) page r2;
+  let ok1 := inbox page r2 spare spare ok2;
+  let ok0 := held spare r1 page spare ok1;
+  fpMoveChecked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 write8
+        write16 write32 write64 c dst token peek
+    same less (fun (r : R) => wp r page spare)
+    (fun (a b : V) (x y : R) => choose a b x y page spare)
+    (fun (g0 : same c dst) => done (lit 0x2) page spare stay)
+    (fun (g0 : (same c dst -> FxVoid)) (g1 : (same alive one -> FxVoid)) => done (lit 0x2) page spare stay)
+    (fun (g0 : (same c dst -> FxVoid)) (g1 : same alive one) (g2 : same token zero) => done (lit 0x2) page spare stay)
+    (fun
+      (g0 : (same c dst -> FxVoid))
+      (g1 : same alive one)
+      (g2 : (same token zero -> FxVoid))
+      (g3 : (same token live -> FxVoid)) => done (lit 0x2) page spare stay)
+    (fun
+      (g0 : (same c dst -> FxVoid))
+      (g1 : same alive one)
+      (g2 : (same token zero -> FxVoid))
+      (g3 : same token live)
+      (g4 : same bit zero) => done (lit 0x2) page spare stay)
+    (fun
+      (g0 : (same c dst -> FxVoid))
+      (g1 : same alive one)
+      (g2 : (same token zero -> FxVoid))
+      (g3 : same token live)
+      (g4 : (same bit zero -> FxVoid))
+      (g5 : (same pending zero -> FxVoid)) => done zero page spare stay)
+    (fun
+      (g0 : (same c dst -> FxVoid))
+      (g1 : same alive one)
+      (g2 : (same token zero -> FxVoid))
+      (g3 : same token live)
+      (g4 : (same bit zero -> FxVoid))
+      (g5 : same pending zero) => ok0)
+
+def FoAcceptInvariant : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c : V) (peek : V -> V -> V)
+    (same less : V -> V -> Prop)
+    (S : Type1) (start : S -> V) (chart : V -> V -> S -> V) (swap : S -> S)
+    (twice : forall (i : S), FoEq S (swap (swap i)) i)
+    (action : FoChart S V chart swap) (wp : R -> V -> V -> Prop)
+    (done : forall (v h i : V), FoTrace S V start (chart h i) -> wp (ret v) h i)
+    (choose : forall (a b : V) (x y : R) (h i : V), (same a b -> wp x h i) -> ((same a b -> FxVoid) -> wp y h i) ->
+        wp (eq a b x y) h i)
+    (compare : forall (a b : V) (x y : R) (h i : V), (less a b -> wp x h i) -> ((less a b -> FxVoid) -> wp y h i) ->
+        wp (lt a b x y) h i)
+    (held : forall (v : V) (r : R) (h i : V), wp r v i -> wp (write64 c (lit 0x40) v r) h i)
+    (inbox : forall (v : V) (r : R) (h i : V), wp r h v -> wp (write64 c (lit 0x60) v r) h i)
+    (skipc48 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x48) v r) h i)
+    (skipc78 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x78) v r) h i)
+    (skipc68 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x68) v r) h i)
+    (skipc70 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x70) v r) h i)
+    (skipc50 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x50) v r) h i)
+    (skipc58 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x58) v r) h i)
+    (stay : FoTrace S V start (chart (peek c (lit 0x40)) (peek c (lit 0x60)))),
+    wp (Plan_fpAccept V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (b
+        o : V) (k : V -> R) => k (peek b o)) write8 write16 write32 write64 c) (peek c (lit 0x40)) (peek c (lit
+        0x60))
+
+theorem foAcceptPrefix : FoAcceptInvariant :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c : V) (peek : V -> V -> V)
+    (same less : V -> V -> Prop)
+    (S : Type1) (start : S -> V) (chart : V -> V -> S -> V) (swap : S -> S)
+    (twice : forall (i : S), FoEq S (swap (swap i)) i)
+    (action : FoChart S V chart swap) (wp : R -> V -> V -> Prop)
+    (done : forall (v h i : V), FoTrace S V start (chart h i) -> wp (ret v) h i)
+    (choose : forall (a b : V) (x y : R) (h i : V), (same a b -> wp x h i) -> ((same a b -> FxVoid) -> wp y h i) ->
+        wp (eq a b x y) h i)
+    (compare : forall (a b : V) (x y : R) (h i : V), (less a b -> wp x h i) -> ((less a b -> FxVoid) -> wp y h i) ->
+        wp (lt a b x y) h i)
+    (held : forall (v : V) (r : R) (h i : V), wp r v i -> wp (write64 c (lit 0x40) v r) h i)
+    (inbox : forall (v : V) (r : R) (h i : V), wp r h v -> wp (write64 c (lit 0x60) v r) h i)
+    (skipc48 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x48) v r) h i)
+    (skipc78 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x78) v r) h i)
+    (skipc68 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x68) v r) h i)
+    (skipc70 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x70) v r) h i)
+    (skipc50 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x50) v r) h i)
+    (skipc58 : forall (v : V) (r : R) (h i : V), wp r h i -> wp (write64 c (lit 0x58) v r) h i)
+    (stay : FoTrace S V start (chart (peek c (lit 0x40)) (peek c (lit 0x60)))) =>
+  let zero := lit 0x0;
+  let live := peek c (lit 0x50);
+  let page := peek c (lit 0x40);
+  let pending := peek c (lit 0x70);
+  let spare := peek c (lit 0x60);
+  let size := peek c (lit 0x68);
+  let serial := peek c (lit 0x58);
+  let fresh := plus serial (lit 0x10);
+  let limit := lit 0xfffffffffffffff0;
+  let r7 := write64 c (lit 0x58) fresh (ret fresh);
+  let ok7 := skipc58 fresh (ret fresh) spare page
+      (done fresh spare page
+      (foExtend S V start chart swap twice action (peek c (lit 0x40)) (peek c (lit 0x60)) stay));
+  let r6 := write64 c (lit 0x50) fresh r7;
+  let ok6 := skipc50 fresh r7 spare page ok7;
+  let r5 := write64 c (lit 0x70) zero r6;
+  let ok5 := skipc70 zero r6 spare page ok6;
+  let r4 := write64 c (lit 0x68) zero r5;
+  let ok4 := skipc68 zero r5 spare page ok5;
+  let r3 := write64 c (lit 0x78) pending r4;
+  let ok3 := skipc78 pending r4 spare page ok4;
+  let r2 := write64 c (lit 0x48) size r3;
+  let ok2 := skipc48 size r3 spare page ok3;
+  let r1 := write64 c (lit 0x60) page r2;
+  let ok1 := inbox page r2 spare spare ok2;
+  let ok0 := held spare r1 page spare ok1;
+  fpAcceptChecked V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 write8
+        write16 write32 write64 c peek
+    same less (fun (r : R) => wp r page spare)
+    (fun (a b : V) (x y : R) => choose a b x y page spare)
+    (fun (a b : V) (x y : R) => compare a b x y page spare)
+    (fun (g0 : (same live zero -> FxVoid)) => done (lit 0xffffffffffffffff) page spare stay)
+    (fun (g0 : same live zero) (g1 : same pending zero) => done zero page spare stay)
+    (fun
+      (g0 : same live zero)
+      (g1 : (same pending zero -> FxVoid))
+      (g2 : (less serial limit -> FxVoid)) => done (lit 0xffffffffffffffff) page spare stay)
+    (fun (g0 : same live zero) (g1 : (same pending zero -> FxVoid)) (g2 : less serial limit) => ok0)

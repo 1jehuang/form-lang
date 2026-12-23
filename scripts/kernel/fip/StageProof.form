@@ -1,0 +1,68 @@
+import FpAdmission
+
+def Plan_runStage (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (acquire : (V -> R) -> R) (length release get : V -> (V -> R) -> R)
+    (put : V -> V -> (V -> R) -> R) (alloc : V -> (V -> R) -> R)
+    (poke : V -> V -> V -> (V -> R) -> R) (held self : (V -> R) -> R)
+    (send : V -> V -> (V -> R) -> R) (pc : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let ten := lit 0xa;
+  let transmit := held (fun (t : V) => self (fun (id : V) =>
+    send t (plus id one) (fun (ok : V) => eq ok z (ret pc)
+      (eq pc (lit 0x4) (ret z) (ret (lit 0x3))))));
+  let output := eq pc ten transmit (eq pc (lit 0x3)
+    (alloc z (fun (t : V) => ret (lit 0x4))) (eq pc (lit 0x4) transmit
+    (held (fun (t : V) => let i := sat pc (lit 0xb);
+      get (plus i two) (fun (d : V) => get one (fun (n : V) =>
+        poke t (sat (sat n i) one) d (fun (ok : V) => ret (sat pc one))))))));
+  let encode := get z (fun (n : V) =>
+    let digitShift := lit 0x10;
+    let divide := fun (v : V) => shr (mul v (lit 0xcccccccd)) (lit 0x23);
+    let hi := shl (divide (shr n digitShift)) digitShift;
+    let q := plus hi (divide (sat n (mul hi ten)));
+    let d := plus (sat n (mul q ten)) (lit 0x30);
+    get one (fun (i : V) => let j := plus i one;
+      let make := alloc (plus j one) (fun (t : V) =>
+        poke t j ten (fun (ok : V) => ret (plus j ten)));
+      put (plus i two) d (fun (a : V) => put one j (fun (b : V) =>
+        put z q (fun (c : V) => eq q z make (ret two))))));
+  eq pc one (acquire (fun (t : V) => eq t z (ret one)
+    (length t (fun (n : V) => release t (fun (ok : V) => eq n z (ret two)
+      (get z (fun (x : V) => put z (plus x n) (fun (a : V) => ret one))))))))
+    (eq pc two encode output)
+
+# Follow equality outcomes true, false, false (input pc, token nonzero,
+# length nonzero). Observe final slot, value and continuation for arbitrary
+# old count, input length and interpretation of addition.
+def StageData : Prop := forall (V : Type1) (lit : W64 -> V)
+    (pc t n x : V) (add : V -> V -> V) (P : V -> V -> V -> Prop),
+    P (lit 0x0) (add x n) (lit 0x1) ->
+    let R := Vote -> V -> V -> Prop;
+    let branch := fun (u v : V) (a b : R) (s : Vote) (i d : V) =>
+      s Prop (a no i d) (b no i d);
+    let bad := fun (s : Vote) (i d : V) => Impossible;
+    let reject := fun (u v : V) (k : V -> R) => bad;
+    let block := fun (u v w : V) (k : R) => bad;
+    let other := fun (u v : V) => pc;
+    let stop := fun (k : V -> R) => bad;
+    Plan_runStage V R lit (fun (r : V) (s : Vote) (i d : V) => P i d r) branch branch
+      add other other other other other other other other
+      reject reject reject reject reject reject block block block block
+      (fun (k : V -> R) => k t) (fun (u : V) (k : V -> R) => k n)
+      (fun (u : V) (k : V -> R) => k pc) (fun (u : V) (k : V -> R) => k x)
+      (fun (i d : V) (k : V -> R) (s : Vote) (a b : V) => k pc s i d)
+      (fun (u : V) => stop) (fun (u v w : V) => stop) stop stop reject pc yes pc pc
+
+theorem StageDataChecked : StageData :=
+  fun (V : Type1) (lit : W64 -> V) (pc t n x : V) (add : V -> V -> V)
+    (P : V -> V -> V -> Prop) (h : P (lit 0x0) (add x n) (lit 0x1)) => h
+
+theorem confined_runStage : Admitted (Plan_runStage
+    Vote Vote literal finish both both scalar scalar scalar scalar scalar scalar scalar scalar scalar
+    deny deny deny deny deny deny forbid forbid forbid forbid gate0 gate1 gate1 gate1 gate2 gate1 gate3 gate0 gate0 gate2 no) := admitted

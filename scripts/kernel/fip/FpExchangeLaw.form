@@ -1,0 +1,167 @@
+import FpExchangeFlow
+
+# Serialized pre-state: peek resolves base and byte displacement before
+# any writes. For arbitrary write/return observers and faithful branches,
+# each leaf must carry its path witnesses and exactly its stated effects.
+def FxVoid : Prop := forall (P : Prop), P
+
+def fpMoveSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c dst token : V) (peek : V -> V -> V) (same less : V -> V -> Prop) (P : R -> Prop),
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let live := peek c (lit 0x50);
+  let page := peek c (lit 0x40);
+  let pending := peek dst (lit 0x70);
+  let spare := peek dst (lit 0x60);
+  let size := peek c (lit 0x48);
+  let sender := peek c (lit 0x0);
+  let sent := peek c (lit 0xa0);
+  let mask := peek c (lit 0x38);
+  let id := peek dst (lit 0x0);
+  let alive := peek dst (lit 0x8);
+  let bit := band mask (shl one (sat id one));
+  let bad := ret (lit 0x2);
+  let grant :=
+    write64 c (lit 0x40) spare
+    (write64 dst (lit 0x60) page
+    (write64 dst (lit 0x68) size
+    (write64 dst (lit 0x70) sender
+    (write64 c (lit 0x48) zero
+    (write64 c (lit 0x50) zero
+    (write64 c (lit 0x78) zero
+    (write64 c (lit 0xa0) (plus sent one)
+    (ret one))))))));
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FxVoid) -> P y) -> P (eq a b x y)) ->
+  (same c dst -> P bad) ->
+  ((same c dst -> FxVoid) -> (same alive one -> FxVoid) -> P bad) ->
+  ((same c dst -> FxVoid) -> same alive one -> same token zero -> P bad) ->
+  ((same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> (same token live -> FxVoid) -> P bad) ->
+  ((same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> same token live -> same bit zero -> P bad) ->
+  ((same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> same token live -> (same bit zero -> FxVoid) -> (same pending zero -> FxVoid) -> P (ret zero)) ->
+  ((same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> same token live -> (same bit zero -> FxVoid) -> same pending zero -> P grant) ->
+  P (Plan_fpMove V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (b o : V) (k : V -> R) => k (peek b o)) write8 write16 write32 write64 c dst token)
+
+theorem fpMoveChecked : fpMoveSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c dst token : V) (peek : V -> V -> V) (same less : V -> V -> Prop) (P : R -> Prop) =>
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let live := peek c (lit 0x50);
+  let page := peek c (lit 0x40);
+  let pending := peek dst (lit 0x70);
+  let spare := peek dst (lit 0x60);
+  let size := peek c (lit 0x48);
+  let sender := peek c (lit 0x0);
+  let sent := peek c (lit 0xa0);
+  let mask := peek c (lit 0x38);
+  let id := peek dst (lit 0x0);
+  let alive := peek dst (lit 0x8);
+  let bit := band mask (shl one (sat id one));
+  let bad := ret (lit 0x2);
+  let grant :=
+    write64 c (lit 0x40) spare
+    (write64 dst (lit 0x60) page
+    (write64 dst (lit 0x68) size
+    (write64 dst (lit 0x70) sender
+    (write64 c (lit 0x48) zero
+    (write64 c (lit 0x50) zero
+    (write64 c (lit 0x78) zero
+    (write64 c (lit 0xa0) (plus sent one)
+    (ret one))))))));
+  fun (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FxVoid) -> P y) -> P (eq a b x y))
+    (selfDenied : same c dst -> P bad)
+    (deadDenied : (same c dst -> FxVoid) -> (same alive one -> FxVoid) -> P bad)
+    (nullDenied : (same c dst -> FxVoid) -> same alive one -> same token zero -> P bad)
+    (staleDenied : (same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> (same token live -> FxVoid) -> P bad)
+    (unauthorized : (same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> same token live -> same bit zero -> P bad)
+    (full : (same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> same token live -> (same bit zero -> FxVoid) -> (same pending zero -> FxVoid) -> P (ret zero))
+    (commit : (same c dst -> FxVoid) -> same alive one -> (same token zero -> FxVoid) -> same token live -> (same bit zero -> FxVoid) -> same pending zero -> P grant) =>
+  splitE c dst bad (eq alive one (eq token zero bad (eq token live (eq bit zero bad (eq pending zero grant (ret zero))) bad)) bad) (fun (d : same c dst) => selfDenied d) (fun (h0 : (same c dst -> FxVoid)) =>
+    splitE alive one (eq token zero bad (eq token live (eq bit zero bad (eq pending zero grant (ret zero))) bad)) bad (fun (h1 : same alive one) =>
+    splitE token zero bad (eq token live (eq bit zero bad (eq pending zero grant (ret zero))) bad) (fun (d : same token zero) => nullDenied h0 h1 d) (fun (h2 : (same token zero -> FxVoid)) =>
+    splitE token live (eq bit zero bad (eq pending zero grant (ret zero))) bad (fun (h3 : same token live) =>
+    splitE bit zero bad (eq pending zero grant (ret zero)) (fun (d : same bit zero) => unauthorized h0 h1 h2 h3 d) (fun (h4 : (same bit zero -> FxVoid)) =>
+    splitE pending zero grant (ret zero) (fun (h5 : same pending zero) =>
+    commit h0 h1 h2 h3 h4 h5) (fun (d : (same pending zero -> FxVoid)) => full h0 h1 h2 h3 h4 d))) (fun (d : (same token live -> FxVoid)) => staleDenied h0 h1 h2 d))) (fun (d : (same alive one -> FxVoid)) => deadDenied h0 d))
+
+def fpAcceptSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c : V) (peek : V -> V -> V) (same less : V -> V -> Prop) (P : R -> Prop),
+  let zero := lit 0x0;
+  let live := peek c (lit 0x50);
+  let page := peek c (lit 0x40);
+  let pending := peek c (lit 0x70);
+  let spare := peek c (lit 0x60);
+  let size := peek c (lit 0x68);
+  let serial := peek c (lit 0x58);
+  let fresh := plus serial (lit 0x10);
+  let limit := lit 0xfffffffffffffff0;
+  let bad := ret (lit 0xffffffffffffffff);
+  let grant :=
+    write64 c (lit 0x40) spare
+    (write64 c (lit 0x60) page
+    (write64 c (lit 0x48) size
+    (write64 c (lit 0x78) pending
+    (write64 c (lit 0x68) zero
+    (write64 c (lit 0x70) zero
+    (write64 c (lit 0x50) fresh
+    (write64 c (lit 0x58) fresh
+    (ret fresh))))))));
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FxVoid) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> FxVoid) -> P y) -> P (lt a b x y)) ->
+  ((same live zero -> FxVoid) -> P bad) ->
+  (same live zero -> same pending zero -> P (ret zero)) ->
+  (same live zero -> (same pending zero -> FxVoid) -> (less serial limit -> FxVoid) -> P bad) ->
+  (same live zero -> (same pending zero -> FxVoid) -> less serial limit -> P grant) ->
+  P (Plan_fpAccept V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (b o : V) (k : V -> R) => k (peek b o)) write8 write16 write32 write64 c)
+
+theorem fpAcceptChecked : fpAcceptSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (c : V) (peek : V -> V -> V) (same less : V -> V -> Prop) (P : R -> Prop) =>
+  let zero := lit 0x0;
+  let live := peek c (lit 0x50);
+  let page := peek c (lit 0x40);
+  let pending := peek c (lit 0x70);
+  let spare := peek c (lit 0x60);
+  let size := peek c (lit 0x68);
+  let serial := peek c (lit 0x58);
+  let fresh := plus serial (lit 0x10);
+  let limit := lit 0xfffffffffffffff0;
+  let bad := ret (lit 0xffffffffffffffff);
+  let grant :=
+    write64 c (lit 0x40) spare
+    (write64 c (lit 0x60) page
+    (write64 c (lit 0x48) size
+    (write64 c (lit 0x78) pending
+    (write64 c (lit 0x68) zero
+    (write64 c (lit 0x70) zero
+    (write64 c (lit 0x50) fresh
+    (write64 c (lit 0x58) fresh
+    (ret fresh))))))));
+  fun (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FxVoid) -> P y) -> P (eq a b x y))
+    (splitL : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> FxVoid) -> P y) -> P (lt a b x y))
+    (occupied : (same live zero -> FxVoid) -> P bad)
+    (empty : same live zero -> same pending zero -> P (ret zero))
+    (exhausted : same live zero -> (same pending zero -> FxVoid) -> (less serial limit -> FxVoid) -> P bad)
+    (commit : same live zero -> (same pending zero -> FxVoid) -> less serial limit -> P grant) =>
+  splitE live zero (eq pending zero (ret zero) (lt serial limit grant bad)) bad (fun (h0 : same live zero) =>
+    splitE pending zero (ret zero) (lt serial limit grant bad) (fun (d : same pending zero) => empty h0 d) (fun (h1 : (same pending zero -> FxVoid)) =>
+    splitL serial limit grant bad (fun (h2 : less serial limit) =>
+    commit h0 h1 h2) (fun (d : (less serial limit -> FxVoid)) => exhausted h0 h1 d))) (fun (d : (same live zero -> FxVoid)) => occupied d)

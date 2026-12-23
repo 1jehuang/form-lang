@@ -1,0 +1,58 @@
+import FpLayout
+import FpRunLaw
+system implements FipProfile
+
+# 0: not runnable; 1: charged turn or supervised restart; 2: failed.
+# Only this procedure can make a protected context current. The callee
+# graph has no path from an actor to the scheduler or to fpActive.
+proc fpTurn c
+local charged role pc active next reason again
+charged = call fpTick c
+if charged == 0 goto idle
+if charged != 1 goto timeout
+role = load64 c Ctx_role
+pc = load64 c Ctx_pc
+active = addr fpActive
+store64 active c
+next = call fpEnter role pc
+store64 active 0
+reason = load64 c Ctx_fault
+if reason != 0 goto stop
+if next == 0 goto stop
+store64 c next Ctx_pc
+return 1
+timeout:
+reason = 2
+stop:
+again = call fpReap c reason
+if reason == 0 goto success
+if again == 0 goto failed
+success:
+return 1
+failed:
+return 2
+idle:
+return 0
+end
+
+# Deterministic round robin. A failed actor does not cancel its neighbors.
+# A group with only empty receives eventually exhausts its finite quotas.
+proc fpSchedule
+local id c tick work failed
+failed = 0
+sweep:
+id = 1
+work = 0
+scan:
+c = call fpAt id
+tick = call fpTurn c
+if tick == 0 goto advance
+work = 1
+if tick != 2 goto advance
+failed = 1
+advance:
+id = id + 1
+if id <= 8 goto scan
+if work != 0 goto sweep
+return failed
+end

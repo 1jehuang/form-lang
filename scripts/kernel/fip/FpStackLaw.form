@@ -1,0 +1,114 @@
+import FpStackFlow
+# Serialized execution. Interpret same and less as faithful word tests.
+# Current returns the active context or zero. Stack returns its checked
+# base or zero. Clear scrubs its byte count before resuming. Pivot is opaque.
+def FpStackFalse : Prop := forall (X : Prop), X
+
+def FpStackSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pool c : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpStackFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> FpStackFalse) -> P y) -> P (lt a b x y)) ->
+  (forall (k : V -> R), (forall (i : V), P (k i)) -> P (read64 c (lit 0x0) k)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (i : V), (same i (lit 0x0) -> FpStackFalse) -> (less (lit 0x8) i -> FpStackFalse) -> P (ret (plus pool (mul (sat i (lit 0x1)) (lit 0x4000))))) ->
+  P (Plan_fpStack V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 pool c)
+
+theorem FpStackChecked : FpStackSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (pool c : V)
+    (same less : V -> V -> Prop) (P : R -> Prop)
+    (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpStackFalse) -> P y) -> P (eq a b x y))
+    (splitL : forall (a b : V) (x y : R), (less a b -> P x) -> ((less a b -> FpStackFalse) -> P y) -> P (lt a b x y))
+    (load : forall (k : V -> R), (forall (i : V), P (k i)) -> P (read64 c (lit 0x0) k))
+    (deny : P (ret (lit 0x0)))
+    (select : forall (i : V), (same i (lit 0x0) -> FpStackFalse) -> (less (lit 0x8) i -> FpStackFalse) -> P (ret (plus pool (mul (sat i (lit 0x1)) (lit 0x4000))))) =>
+  let z := lit 0x0;
+  let ok := fun (i : V) => ret (plus pool (mul (sat i (lit 0x1)) (lit 0x4000)));
+  let bounded := fun (i : V) => lt (lit 0x8) i (ret z) (ok i);
+  load (fun (i : V) => eq i z (ret z) (bounded i)) (fun (i : V) =>
+    splitE i z (ret z) (bounded i) (fun (zero : same i z) => deny)
+      (fun (nz : same i z -> FpStackFalse) => splitL (lit 0x8) i (ret z) (ok i)
+        (fun (over : less (lit 0x8) i) => deny) (select i nz)))
+
+def FpEnterSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (stack : V -> (V -> R) -> R)
+    (pivot : V -> V -> V -> (V -> R) -> R) (fault : V -> V -> (V -> R) -> R) (role pc : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpStackFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (k : V -> R), (forall (c : V), P (k c)) -> P (current k)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (c : V) (k : V -> R), (same c (lit 0x0) -> FpStackFalse) -> (forall (p : V), P (k p)) -> P (stack c k)) ->
+  (forall (c : V), (same c (lit 0x0) -> FpStackFalse) -> P (fault c (lit 0x3) (fun (u : V) => ret (lit 0x0)))) ->
+  (forall (c p : V), (same c (lit 0x0) -> FpStackFalse) -> (same p (lit 0x0) -> FpStackFalse) -> P (pivot (plus p (lit 0x4000)) role pc (fun (v : V) => ret v))) ->
+  P (Plan_fpEnter V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 current stack pivot fault role pc)
+
+theorem FpEnterChecked : FpEnterSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (stack : V -> (V -> R) -> R)
+    (pivot : V -> V -> V -> (V -> R) -> R) (fault : V -> V -> (V -> R) -> R) (role pc : V)
+    (same less : V -> V -> Prop) (P : R -> Prop)
+    (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpStackFalse) -> P y) -> P (eq a b x y))
+    (observe : forall (k : V -> R), (forall (c : V), P (k c)) -> P (current k))
+    (inactive : P (ret (lit 0x0)))
+    (lookup : forall (c : V) (k : V -> R), (same c (lit 0x0) -> FpStackFalse) -> (forall (p : V), P (k p)) -> P (stack c k))
+    (bad : forall (c : V), (same c (lit 0x0) -> FpStackFalse) -> P (fault c (lit 0x3) (fun (u : V) => ret (lit 0x0))))
+    (enter : forall (c p : V), (same c (lit 0x0) -> FpStackFalse) -> (same p (lit 0x0) -> FpStackFalse) -> P (pivot (plus p (lit 0x4000)) role pc (fun (v : V) => ret v))) =>
+  let z := lit 0x0;
+  let fail := fun (c : V) => fault c (lit 0x3) (fun (u : V) => ret z);
+  let run := fun (p : V) => pivot (plus p (lit 0x4000)) role pc (fun (v : V) => ret v);
+  let k := fun (c p : V) => eq p z (fail c) (run p);
+  observe (fun (c : V) => eq c z (ret z) (stack c (k c))) (fun (c : V) =>
+    splitE c z (ret z) (stack c (k c)) (fun (zero : same c z) => inactive)
+      (fun (active : same c z -> FpStackFalse) => lookup c (k c) active (fun (p : V) =>
+        splitE p z (fail c) (run p) (fun (missing : same p z) => bad c active) (enter c p active))))
+
+def FpReapSafe : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stack : V -> (V -> R) -> R) (clear retire : V -> V -> (V -> R) -> R) (c reason : V)
+    (same less : V -> V -> Prop) (P : R -> Prop),
+  (forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpStackFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (k : V -> R), (forall (p : V), P (k p)) -> P (stack c k)) ->
+  (P (write64 c (lit 0x28) (lit 0x0) (retire c (lit 0x3) (fun (u : V) => ret (lit 0x0))))) ->
+  (forall (p : V), (same p (lit 0x0) -> FpStackFalse) -> P (clear p (lit 0x4000) (fun (u : V) => retire c reason (fun (v : V) => ret v)))) ->
+  P (Plan_fpReap V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 stack clear retire c reason)
+
+theorem FpReapChecked : FpReapSafe :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (stack : V -> (V -> R) -> R) (clear retire : V -> V -> (V -> R) -> R) (c reason : V)
+    (same less : V -> V -> Prop) (P : R -> Prop)
+    (splitE : forall (a b : V) (x y : R), (same a b -> P x) -> ((same a b -> FpStackFalse) -> P y) -> P (eq a b x y))
+    (lookup : forall (k : V -> R), (forall (p : V), P (k p)) -> P (stack c k))
+    (invalid : P (write64 c (lit 0x28) (lit 0x0) (retire c (lit 0x3) (fun (u : V) => ret (lit 0x0)))))
+    (scrub : forall (p : V), (same p (lit 0x0) -> FpStackFalse) -> P (clear p (lit 0x4000) (fun (u : V) => retire c reason (fun (v : V) => ret v)))) =>
+  let z := lit 0x0;
+  let fail := write64 c (lit 0x28) z (retire c (lit 0x3) (fun (u : V) => ret z));
+  let done := fun (p : V) => clear p (lit 0x4000) (fun (u : V) => retire c reason (fun (v : V) => ret v));
+  lookup (fun (p : V) => eq p z fail (done p)) (fun (p : V) =>
+    splitE p z fail (done p) (fun (missing : same p z) => invalid) (scrub p))

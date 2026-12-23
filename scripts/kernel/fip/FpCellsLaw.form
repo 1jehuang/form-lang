@@ -1,0 +1,94 @@
+import FpReads
+
+# Both result predicates include the zero failure sentinel. Only a nonzero
+# current result permits lookup. Only a nonzero lookup result permits store.
+
+def FpSetMediated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> (V -> R) -> R) (index value : V)
+    (CurrentResult Zero Nonzero : V -> Prop) (LookupResult : V -> V -> Prop) (P : R -> Prop),
+  (forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k)) ->
+  (forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (resolve c index k)) ->
+  (forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c (lit 0x5) (fun (ignored : V) => ret (lit 0x0)))) ->
+  (forall (c addr : V), CurrentResult c -> Nonzero c -> LookupResult c addr -> Nonzero addr -> P (write64 addr (lit 0x0) value (ret (lit 0x1)))) ->
+  P (Plan_fipSet V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 current fault resolve index value)
+
+theorem FpSetChecked : FpSetMediated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> (V -> R) -> R) (index value : V)
+    (CurrentResult Zero Nonzero : V -> Prop) (LookupResult : V -> V -> Prop) (P : R -> Prop)
+  (enter : forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k))
+  (split : forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y))
+  (stop : P (ret (lit 0x0)))
+  (lookup : forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (resolve c index k))
+  (deny : forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c (lit 0x5) (fun (ignored : V) => ret (lit 0x0))))
+  (commit : forall (c addr : V), CurrentResult c -> Nonzero c -> LookupResult c addr -> Nonzero addr -> P (write64 addr (lit 0x0) value (ret (lit 0x1))))
+  =>
+  let z := lit 0x0;
+  let bad := fun (c : V) => fault c (lit 0x5) (fun (ignored : V) => ret z);
+  let put := fun (addr : V) => write64 addr z value (ret (lit 0x1));
+  let next := fun (c addr : V) => eq addr z (bad c) (put addr);
+  let run := fun (c : V) => resolve c index (next c);
+  enter (fun (c : V) => eq c z (ret z) (run c))
+    (fun (c : V) (live : CurrentResult c) => split c (ret z) (run c) (fun (inactive : Zero c) => stop)
+      (fun (ok : Nonzero c) => lookup c (next c) live ok
+        (fun (a : V) (grant : LookupResult c a) => split a (bad c) (put a)
+          (deny c live ok a grant) (commit c a live ok grant))))
+
+def FpPokeMediated : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token offset value : V)
+    (CurrentResult Zero Nonzero : V -> Prop) (LookupResult : V -> V -> Prop) (P : R -> Prop),
+  (forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k)) ->
+  (forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y)) ->
+  (P (ret (lit 0x0))) ->
+  (forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (resolve c token offset (lit 0x1) k)) ->
+  (forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c (lit 0x4) (fun (ignored : V) => ret (lit 0x0)))) ->
+  (forall (c addr : V), CurrentResult c -> Nonzero c -> LookupResult c addr -> Nonzero addr -> P (write8 addr (lit 0x0) value (ret (lit 0x1)))) ->
+  P (Plan_fipPoke V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 current fault resolve token offset value)
+
+theorem FpPokeChecked : FpPokeMediated :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (current : (V -> R) -> R) (fault : V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R) (token offset value : V)
+    (CurrentResult Zero Nonzero : V -> Prop) (LookupResult : V -> V -> Prop) (P : R -> Prop)
+  (enter : forall (k : V -> R), (forall (c : V), CurrentResult c -> P (k c)) -> P (current k))
+  (split : forall (a : V) (x y : R), (Zero a -> P x) -> (Nonzero a -> P y) -> P (eq a (lit 0x0) x y))
+  (stop : P (ret (lit 0x0)))
+  (lookup : forall (c : V) (k : V -> R), CurrentResult c -> Nonzero c -> (forall (a : V), LookupResult c a -> P (k a)) -> P (resolve c token offset (lit 0x1) k))
+  (deny : forall (c : V), CurrentResult c -> Nonzero c -> forall (a : V), LookupResult c a -> Zero a -> P (fault c (lit 0x4) (fun (ignored : V) => ret (lit 0x0))))
+  (commit : forall (c addr : V), CurrentResult c -> Nonzero c -> LookupResult c addr -> Nonzero addr -> P (write8 addr (lit 0x0) value (ret (lit 0x1))))
+  =>
+  let z := lit 0x0;
+  let bad := fun (c : V) => fault c (lit 0x4) (fun (ignored : V) => ret z);
+  let put := fun (addr : V) => write8 addr z value (ret (lit 0x1));
+  let next := fun (c addr : V) => eq addr z (bad c) (put addr);
+  let run := fun (c : V) => resolve c token offset (lit 0x1) (next c);
+  enter (fun (c : V) => eq c z (ret z) (run c))
+    (fun (c : V) (live : CurrentResult c) => split c (ret z) (run c) (fun (inactive : Zero c) => stop)
+      (fun (ok : Nonzero c) => lookup c (next c) live ok
+        (fun (a : V) (grant : LookupResult c a) => split a (bad c) (put a)
+          (deny c live ok a grant) (commit c a live ok grant))))

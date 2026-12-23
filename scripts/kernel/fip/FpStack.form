@@ -1,0 +1,50 @@
+import FpLayout
+import FpStackLaw
+system implements FipProfile
+
+# At most one stack active. No recursive or indirect actor calls. The
+# publisher checks the static call-depth envelope against this allocation.
+space fpStacks 131072
+
+proc fpStack c
+local id off base
+id = load64 c Ctx_id
+if id == 0 goto bad
+if id > 8 goto bad
+off = id - 1
+off = off * 16384
+base = addr fpStacks
+base = base + off
+return base
+bad:
+return 0
+end
+
+proc fpEnter role pc
+local c p next
+c = call fpCurrent
+if c == 0 goto inactive
+p = call fpStack c
+if p == 0 goto bad
+p = p + 16384
+next = call fpOnStack p role pc
+return next
+bad:
+call fpFault c 3
+inactive:
+return 0
+end
+
+proc fpReap c reason
+local base status
+base = call fpStack c
+if base == 0 goto bad
+call fpClear base 16384
+status = call fpRetire c reason
+return status
+bad:
+# Invalid IDs are not created by fpSpawn. Do not clear any other stack.
+store64 c 0 Ctx_retries
+call fpRetire c 3
+return 0
+end

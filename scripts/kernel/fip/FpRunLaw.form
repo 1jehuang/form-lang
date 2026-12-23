@@ -1,0 +1,70 @@
+import FpSweep
+
+# A bracket is consumed only by a charged dispatch. The continuation is
+# outside that bracket for *every* return value, including failed gates.
+# The post-dispatch predicate may permit saving a PC only with BOTH
+# witnesses: clear sticky fault and nonzero next PC. Trust the scheduler's
+# caller to supply a valid record and exclusive ownership of the cursor.
+def FpFalse : Prop := forall (A : Prop), A
+
+def TurnBracket : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (tick : V -> (V -> R) -> R) (dispatch retire : V -> V -> (V -> R) -> R)
+    (active c : V) (same : V -> V -> Prop) (P Bracket : R -> Prop),
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let done := fun (code : V) => retire c code (fun (again : V) =>
+    eq code z (ret one) (eq again z (ret two) (ret one)));
+  (forall (run : R), Bracket run -> P (tick c (fun (s : V) =>
+      eq s z (ret z) (eq s one run (done two))))) ->
+  (forall (k : V -> R), (forall (n : V), P (k n)) ->
+      Bracket (get c (lit 0x80) (fun (role : V) => get c (lit 0x10) (fun (pc : V) =>
+        put active z c (dispatch role pc (fun (n : V) => put active z z (k n))))))) ->
+  (forall (k : V -> R), (forall (fault : V), P (k fault)) -> P (get c (lit 0x20) k)) ->
+  (forall (a b : V) (x y : R), (same a b -> P x) ->
+      ((same a b -> FpFalse) -> P y) -> P (eq a b x y)) ->
+  (forall (reason : V), P (done reason)) ->
+  (forall (fault next : V), same fault z -> (same next z -> FpFalse) ->
+      P (put c (lit 0x10) next (ret one))) ->
+  P (Plan_fpTurn V R lit ret eq lt plus sub wrap mul band bor bxor shl shr
+    quot rem r8 r16 r32 get w8 w16 w32 put tick dispatch retire active c)
+
+theorem TurnBracketChecked : TurnBracket :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sub wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem r8 r16 r32 get : V -> V -> (V -> R) -> R)
+    (w8 w16 w32 put : V -> V -> V -> R -> R)
+    (tick : V -> (V -> R) -> R) (dispatch retire : V -> V -> (V -> R) -> R)
+    (active c : V) (same : V -> V -> Prop) (P Bracket : R -> Prop) =>
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let two := lit 0x2;
+  let done := fun (code : V) => retire c code (fun (again : V) =>
+    eq code z (ret one) (eq again z (ret two) (ret one)));
+  fun (charge : forall (run : R), Bracket run -> P (tick c (fun (s : V) =>
+      eq s z (ret z) (eq s one run (done two)))))
+    (enter : forall (k : V -> R), (forall (n : V), P (k n)) ->
+      Bracket (get c (lit 0x80) (fun (role : V) => get c (lit 0x10) (fun (pc : V) =>
+        put active z c (dispatch role pc (fun (n : V) => put active z z (k n)))))))
+    (inspect : forall (k : V -> R), (forall (fault : V), P (k fault)) -> P (get c (lit 0x20) k))
+    (split : forall (a b : V) (x y : R), (same a b -> P x) ->
+      ((same a b -> FpFalse) -> P y) -> P (eq a b x y))
+    (close : forall (reason : V), P (done reason))
+    (save : forall (fault next : V), same fault z -> (same next z -> FpFalse) ->
+      P (put c (lit 0x10) next (ret one))) =>
+  let store := fun (n : V) => put c (lit 0x10) n (ret one);
+  let result := fun (n f : V) => eq f z (eq n z (done f) (store n)) (done f);
+  let out := fun (n : V) => get c (lit 0x20) (result n);
+  let inner := get c (lit 0x80) (fun (role : V) => get c (lit 0x10) (fun (pc : V) =>
+    put active z c (dispatch role pc (fun (n : V) => put active z z (out n)))));
+  charge inner (enter out (fun (n : V) => inspect (result n) (fun (f : V) =>
+    split f z (eq n z (done f) (store n)) (done f)
+      (fun (clear : same f z) => split n z (done f) (store n)
+        (fun (exit : same n z) => close f) (save f n clear))
+      (fun (bad : same f z -> FpFalse) => close f))))

@@ -171,6 +171,9 @@ build_abi() (
   if $reference; then
     (cd "$root" && lake env lean --run scripts/MachineCode.lean kernel scripts/kernel "$d/abi/form-kernel.elf")
   fi
+  # Separate userspace ELF, not a privilege extension. Finish the FIP
+  # admission before publishing any result from this invocation.
+  bash "$src/fip/build.sh" "$d/abi"
   # Do this last. No guest bytes are run above. Form compares the .s
   # files given to as, the guest sources, the linked file and every
   # generated proof again after all its checker processes have exited.
@@ -180,7 +183,7 @@ build_abi() (
     echo 'Form Kernel: linked image or work report changed' >&2; exit 1;
   }
   # Publish only complete, linked files; use the launcher from this build.
-  for name in seal pack Build "${probes[@]}" form-kernel.work form-kernel.elf form-kernel; do
+  for name in seal pack Build "${probes[@]}" form-fip form-kernel.work form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )
