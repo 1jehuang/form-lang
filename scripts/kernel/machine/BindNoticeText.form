@@ -1,0 +1,125 @@
+import BindLabelsFlow
+import BindReadName
+import BindCount
+
+# Identifier classes at a particular cursor, excluding a first digit.
+def flLetter (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (n c : V) : Prop :=
+  forall (P : Prop), (BCIdent V c (lit bpUnderscoreWord) -> P) ->
+    (BCNever (less c (lit bpDigitWord)) -> BCNever (less (lit bpLastDigitWord) c) ->
+      BCDiff V n (lit bvZero) -> P) ->
+    (BCNever (less c (lit bpFirstUpperWord)) -> BCNever (less (lit bpLastUpperWord) c) -> P) ->
+    (BCNever (less c (lit bpFirstLowerWord)) -> BCNever (less (lit bpLastLowerWord) c) -> P) -> P
+
+# Check the space, the entire eight-byte suffix, and LF. In particular
+# zero-length names cannot yield the nonzero reply required by the reader.
+def flLetters (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (stop p n : V) (s : S) (v : V) : Prop :=
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let room := fun (a : V) => BCNever (less (sat stop a) (lit bpNineWord));
+  forall (D : V -> V -> Prop),
+    (forall (a m : V), room a -> BCIdent V (byte s a z) (lit bpSpaceWord) ->
+      BCIdent V (get s a z) (lit 0x6d72657420796220) -> BCIdent V (byte s a (lit bvEight)) (lit bvTen) ->
+      BCIdent V m v -> D a m) ->
+    (forall (a m : V), room a -> BCDiff V (byte s a z) (lit bpSpaceWord) ->
+      BCDiff V m (lit bpOctetWord) -> flLetter V lit less m (byte s a z) ->
+      D (plus a one) (plus m one) -> D a m) -> D p n
+
+def flNone (V S : Type1) (a b c : V) : BXCode V S := bxBlock V S
+
+def flMore (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (loop : BPArity3 V S) : BPArity3 V S :=
+  Plan_bklName_more V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    loop (flNone V S)
+
+def flLoop (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (loop : BPArity3 V S) : BPArity3 V S :=
+  Plan_bklName_loop V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (flNone V S) (flMore V S lit plus sat less get byte loop)
+
+def flName (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (p stop : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (loop : BPArity3 V S),
+    BHFinite (BPArity3 V S) (flNone V S) (flLoop V S lit plus sat less get byte) loop ->
+    bxRun V S (Plan_bklName V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+      loop (flNone V S) p stop) s v t -> P) -> P
+
+def flSpelling (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (stop p n : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (BCIdent S s t -> flLetters V S lit plus sat less get byte stop p n s v -> P) -> P
+
+def flNameRun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (f : BPArity3 V S) : Prop :=
+  forall (stop p n : V) (s : S) (v : V) (t : S), bxRun V S (f stop p n) s v t -> BCDiff V v (lit bvZero) ->
+    flSpelling V S lit plus sat less get byte stop p n s v t
+
+def FLLetter : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (loop : BPArity3 V S),
+  flNameRun V S lit plus sat less get byte loop -> flNameRun V S lit plus sat less get byte (flLoop V S lit plus sat less get byte loop)
+
+def FLName : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (p stop : V) (s : S) (v : V) (t : S),
+  flName V S lit plus sat less get byte p stop s v t -> BCDiff V v (lit bvZero) ->
+  flSpelling V S lit plus sat less get byte stop p (lit bvZero) s v t
+
+# Exactly one final line, with the last byte a newline and no NUL.
+def flUntil (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (p stop : V) (s : S) : Prop :=
+  let z := lit bvZero;
+  let nl := lit bvTen;
+  let next := fun (a : V) => plus a (lit bvOne);
+  forall (D : V -> Prop),
+    (forall (a : V), BCDiff V (byte s a z) z -> BCIdent V (byte s a z) nl ->
+      BCIdent V (next a) stop -> D a) ->
+    (forall (a : V), BCDiff V (byte s a z) z -> BCDiff V (byte s a z) nl ->
+      less (next a) stop -> D (next a) -> D a) -> D p
+
+def flBad (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) : BXCode V S :=
+  Plan_bklReport_bad V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (flNone V S) (bxBlock V S)
+
+def flRead (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (loop : BPArity3 V S) : BPArity3 V S :=
+  Plan_bklReport_loop V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    loop (flBad V S lit plus sat less byte)
+
+def flReport (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (p stop count : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (loop : BPArity3 V S),
+    BHFinite (BPArity3 V S) (flNone V S) (flRead V S lit plus sat less byte) loop ->
+    bxRun V S (Plan_bklReport V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+      loop (flBad V S lit plus sat less byte) p stop count) s v t -> P) -> P
+
+def flReadRun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (f : BPArity3 V S) : Prop :=
+  forall (p stop count : V) (s : S) (v : V) (t : S), bxRun V S (f p stop count) s v t -> BCDiff V v (lit bvZero) ->
+    forall (P : Prop), (BCIdent S s t -> BCIdent V count v -> flUntil V S lit plus sat less byte p stop s -> P) -> P
+
+def FLRead : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (loop : BPArity3 V S),
+  flReadRun V S lit plus sat less byte loop -> flReadRun V S lit plus sat less byte (flRead V S lit plus sat less byte loop)
+
+def FLReport : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (p stop count : V) (s : S) (v : V) (t : S),
+  flReport V S lit plus sat less byte p stop count s v t -> BCDiff V v (lit bvZero) ->
+  forall (P : Prop), (BCIdent S s t -> BCIdent V count v -> BCNever (less (sat stop p) (lit bvTwo)) ->
+    flUntil V S lit plus sat less byte p stop s -> P) -> P

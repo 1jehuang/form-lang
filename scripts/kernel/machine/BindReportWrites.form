@@ -1,0 +1,86 @@
+import BindReading
+import BindComparison
+import BindStepTable
+import BindTextFlow
+import BindDigitFlow
+import BindRoleFlow
+
+# A byte footprint keeps the address, value and heap at each store.
+# The empty and singleton traces carry their actual exit equalities.
+def FRMarks (V S : Type1) : Type1 := (S -> V -> V -> Prop) -> Prop
+def frZero (V S : Type1) (Z : S -> V -> V -> Prop) : Prop := forall (P : Prop), P -> P
+def frOne (V S : Type1) (s : S) (p x : V) (Z : S -> V -> V -> Prop) : Prop := Z s p x
+def frSeq (V S : Type1) (a b : FRMarks V S) (Z : S -> V -> V -> Prop) : Prop :=
+  forall (P : Prop), (a Z -> b Z -> P) -> P
+
+def frEffect (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s t : S) (f : FRMarks V S) : Prop :=
+  forall (E : S -> S -> FRMarks V S -> Prop),
+    (forall (m u : S), BCIdent S m u -> E m u (frZero V S)) ->
+    (forall (m : S) (p x : V) (u : S), BCIdent S (put m p (lit bvZero) x) u -> E m u (frOne V S m p x)) ->
+    (forall (m u w : S) (a b : FRMarks V S), E m u a -> E u w b -> E m w (frSeq V S a b)) -> E s t f
+
+def FRFlat : Prop := forall (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s t : S),
+  BCIdent S s t -> frEffect V S lit put s t (frZero V S)
+
+def FRByte : Prop := forall (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s : S) (p x : V) (t : S),
+  BCIdent S (put s p (lit bvZero) x) t -> frEffect V S lit put s t (frOne V S s p x)
+
+def FRSum : Prop := forall (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s m t : S) (a b : FRMarks V S),
+  frEffect V S lit put s m a -> frEffect V S lit put m t b -> frEffect V S lit put s t (frSeq V S a b)
+
+def FRTransfer : Prop := forall (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s t : S) (f : FRMarks V S),
+  frEffect V S lit put s t f -> forall (Z : S -> V -> V -> Prop) (I : S -> Prop),
+    (forall (m : S) (p x : V), Z m p x -> I m -> I (put m p (lit bvZero) x)) -> f Z -> I s -> I t
+
+def frResult (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s t : S) (R : FRMarks V S -> Prop) : Prop :=
+  forall (P : Prop), (forall (f : FRMarks V S), R f -> frEffect V S lit put s t f -> P) -> P
+
+def frEmpty (V S : Type1) (a b : V) : BXCode V S := bxBlock V S
+
+def frTextNext (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (f : BPArity2 V S) : BPArity2 V S :=
+  Plan_bindText_next V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S put) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) f
+
+def frText (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (out src : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (f : BPArity2 V S),
+    BHFinite (BPArity2 V S) (frEmpty V S) (frTextNext V S lit plus byte put) f ->
+    bxRun V S (Plan_bindText V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S put) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) f out src) s v t -> P) -> P
+
+def frCopy (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (out src : V) (s : S) (v : V) (t : S) (f : FRMarks V S) : Prop :=
+  let z := lit bvZero;
+  let next := fun (q : V) => plus q (lit bvOne);
+  forall (D : V -> V -> S -> FRMarks V S -> Prop),
+    (forall (p q : V) (m : S), BCIdent V (byte m q z) z -> bxPost V S v t m p -> D p q m (frZero V S)) ->
+    (forall (p q : V) (m : S) (a : FRMarks V S),
+      let c := byte m q z;
+      BCDiff V c z -> D (next p) (next q) (put m p z c) a ->
+      D p q m (frSeq V S (frOne V S m p c) a)) -> D out src s f
+
+def frCopyRun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (f : BPArity2 V S) : Prop :=
+  forall (out src : V) (s : S) (v : V) (t : S), bxRun V S (f out src) s v t ->
+    frResult V S lit put s t (frCopy V S lit plus byte put out src s v t)
+
+def FRCopy : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (f : BPArity2 V S),
+  frCopyRun V S lit plus byte put f -> frCopyRun V S lit plus byte put (frTextNext V S lit plus byte put f)
+
+def FRText : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (out src : V) (s : S) (v : V) (t : S),
+  frText V S lit plus byte put out src s v t -> frResult V S lit put s t (frCopy V S lit plus byte put out src s v t)
+
+def frSuffix (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (bin out src : V) (s : S) (v : V) (t : S) (f : FRMarks V S) : Prop :=
+  forall (D : FRMarks V S -> Prop),
+    (forall (p q : V) (m u : S) (a b : FRMarks V S),
+      frCopy V S lit plus byte put out src s p m a -> frCopy V S lit plus byte put p bin m q u b ->
+      bxPost V S v t (put u q (lit bvZero) (lit bvZero)) q ->
+      D (frSeq V S a (frSeq V S b (frOne V S u q (lit bvZero))))) -> D f

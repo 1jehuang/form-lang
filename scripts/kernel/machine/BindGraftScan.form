@@ -1,0 +1,69 @@
+import BindGraftFlow
+import BindProjection
+
+# The same tag and key at a scanned address, and the complete
+# decreasing-count trajectory. Only the successor uses pointer stride.
+def DGHit (V : Type1) (lit : W64 -> V) (load : V -> V -> V) (k p : V) : Prop :=
+  forall (P : Prop), (BCIdent V (load p (lit bvZero)) (lit bvTwo) ->
+    BCIdent V (load p (lit bvEight)) k -> P) -> P
+
+def DGOn (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (n p r : V) : Prop :=
+  forall (I : V -> V -> Prop),
+    (forall (m q : V), BCDiff V m (lit bvZero) -> BCIdent V q r -> I m q) ->
+    (forall (m q : V), BCDiff V m (lit bvZero) ->
+      I (sat m (lit bvOne)) (plus q (lit bpSpaceWord)) -> I m q) -> I n p
+
+def DGAll (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (n p : V) (Q : V -> Prop) : Prop :=
+  forall (I : V -> V -> Prop),
+    (forall (q : V), I (lit bvZero) q) ->
+    (forall (m q : V), BCDiff V m (lit bvZero) -> Q q ->
+      I (sat m (lit bvOne)) (plus q (lit bpSpaceWord)) -> I m q) -> I n p
+
+# Every matching address equals the returned witness. If a previous
+# winner is present it cannot be displaced; otherwise the witness is
+# a hit in this very suffix, not a synthesized or caller-supplied value.
+def DGPick (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V)
+    (k n p old : V) (post : V -> Prop) : Prop :=
+  let z := lit bvZero;
+  let hit := DGHit V lit load k;
+  forall (P : Prop), (forall (r : V), post r ->
+    (BCDiff V old z -> BCIdent V old r) ->
+    (BCIdent V old z -> hit r) -> (BCIdent V old z -> DGOn V lit plus sat n p r) ->
+    DGAll V lit plus sat n p (fun (q : V) => hit q -> BCIdent V q r) -> P) -> P
+
+# One visit includes the actual next block. Only the loop backedge
+# is abstracted, and only the least fixed point of that edge is used.
+def dgVisit (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V)
+    (I : V -> V -> V -> V -> Prop) (k n p old : V) (post : V -> Prop) : Prop :=
+  let back := fun (key count ptr found : V) (test : V -> Prop) => I key count ptr found;
+  let off := bvOff V;
+  let store := bvNoStore V;
+  let pos := fun (a b : V) => bvOccurs V (fun (v : V) => BCIdent V v v);
+  let eq := bvSplit V (BCIdent V);
+  let next := Plan_dgName_next V (BVPost V) lit (bvGive V) eq eq
+    plus sat plus plus plus plus plus plus plus off off off off off (bvRead V load)
+    store store store store pos back back k k;
+  Plan_dgName_loop V (BVPost V) lit (bvGive V) eq eq
+    plus sat plus plus plus plus plus plus plus off off off off off (bvRead V load)
+    store store store store pos back next k k k n p old post
+
+def DGWalk (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V)
+    (k n p old : V) (post : V -> Prop) : Prop :=
+  forall (I : V -> V -> V -> V -> Prop),
+    (forall (a b c d : V), dgVisit V lit plus sat load I a b c d post -> I a b c d) -> I k n p old
+
+def DGVisit : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V)
+    (I : V -> V -> V -> V -> Prop) (k n p old : V) (post : V -> Prop)
+    (no : BCNever (post (lit bvZero))),
+  let z := lit bvZero;
+  let next := I k (sat n (lit bvOne)) (plus p (lit bpSpaceWord));
+  let hit := DGHit V lit load k p;
+  forall (P : Prop) (done : BCIdent V n z -> post old -> P)
+    (miss : BCDiff V n z -> BCNever hit -> next old -> P)
+    (take : BCDiff V n z -> hit -> BCIdent V old z -> BCDiff V p z -> next p -> P),
+    dgVisit V lit plus sat load I k n p old post -> P
+
+def DGWinner : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V)
+    (k n p old : V) (post : V -> Prop), BCNever (post (lit bvZero)) ->
+    DGWalk V lit plus sat load k n p old post -> DGPick V lit plus sat load k n p old post

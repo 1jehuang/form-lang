@@ -12,16 +12,19 @@ def BKLabel : Prop :=
     (to_len : V -> V -> V -> R)
     (to_find : V -> V -> R)
     (to_loop : V -> V -> V -> V -> R)
-    (at_bklNext at_bkTable : V)
+    (at_bklNext at_bklBound at_bkTable : V)
     (in_name in_n in_chain in_links : V)
     (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (less : V -> V -> Prop) (limits : forall (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok a -> P) -> (ok b -> P) -> ok (lt x y a b) -> P)
     (Word : V -> V -> V -> Prop) (Same : V -> V -> V -> V -> Prop)
     (reads : forall (a b : V), BCReply V R ok (read64 a b) (Word a b))
     (compare : forall (a b c : V), BCReply V R ok (use_bklSame a b c) (Same a b c))
     (zero : BCNever (ok (ret (lit 0x0))))
     (next : forall (a b c d : V), BCNever (ok (to_loop a b c d))) (P : Prop)
-    (hit : (forall (i m ref : V),
+    (hit : (forall (i last m ref : V),
       Word in_chain (lit 0x0) i -> BCDiff V i (lit 0x0) ->
+      Word at_bklBound (lit 0x0) last -> less (sat i (lit 0x1)) last ->
       Same in_name in_n (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) m ->
       BCDiff V m (lit 0x0) ->
       Word (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) (lit 0x10) ref ->
@@ -29,7 +32,7 @@ def BKLabel : Prop :=
   ok (Plan_bkLookup_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64
     write8 write16 write32 write64 use_bklBucket
     use_bklSame
-    to_len to_find to_loop at_bklNext at_bkTable in_name in_n in_chain in_links) -> P
+    to_len to_find to_loop at_bklNext at_bklBound at_bkTable in_name in_n in_chain in_links) -> P
 
 theorem bkLabelLaw : BKLabel :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -42,16 +45,19 @@ theorem bkLabelLaw : BKLabel :=
     (to_len : V -> V -> V -> R)
     (to_find : V -> V -> R)
     (to_loop : V -> V -> V -> V -> R)
-    (at_bklNext at_bkTable : V)
+    (at_bklNext at_bklBound at_bkTable : V)
     (in_name in_n in_chain in_links : V)
     (ok : R -> Prop) (cases : BCCase V R ok eq)
+    (less : V -> V -> Prop) (limits : forall (x y : V) (a b : R) (P : Prop),
+      (less x y -> ok a -> P) -> (ok b -> P) -> ok (lt x y a b) -> P)
     (Word : V -> V -> V -> Prop) (Same : V -> V -> V -> V -> Prop)
     (reads : forall (a b : V), BCReply V R ok (read64 a b) (Word a b))
     (compare : forall (a b c : V), BCReply V R ok (use_bklSame a b c) (Same a b c))
     (zero : BCNever (ok (ret (lit 0x0))))
     (next : forall (a b c d : V), BCNever (ok (to_loop a b c d))) (P : Prop)
-    (hit : (forall (i m ref : V),
+    (hit : (forall (i last m ref : V),
       Word in_chain (lit 0x0) i -> BCDiff V i (lit 0x0) ->
+      Word at_bklBound (lit 0x0) last -> less (sat i (lit 0x1)) last ->
       Same in_name in_n (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) m ->
       BCDiff V m (lit 0x0) ->
       Word (plus at_bkTable (mul (sat i (lit 0x1)) (lit 0x18))) (lit 0x10) ref ->
@@ -63,13 +69,19 @@ theorem bkLabelLaw : BKLabel :=
   let miss := fun (i : V) => to_loop in_name in_n (link i) in_links;
   let found := fun (i : V) => read64 (item i) (lit 0x10) ret;
   let test := fun (i : V) => use_bklSame in_name in_n (item i);
+  let probe := fun (i : V) => test i (fun (m : V) => eq m z (miss i) (found i));
+  let limit := fun (i last : V) => lt (row i) last (probe i) (ret z);
   bcGuard V R ok eq z cases (ret z) zero
     (read64 in_chain z) (Word in_chain z) (reads in_chain z)
-    (fun (i : V) => test i (fun (m : V) => eq m z (miss i) (found i))) P
+    (fun (i : V) => read64 at_bklBound z (limit i)) P
     (fun (i : V) (index : Word in_chain z i) (live : BCDiff V i z) =>
-      bcGuard V R ok eq z cases (miss i) (next in_name in_n (link i) in_links)
-        (test i) (Same in_name in_n (item i)) (compare in_name in_n (item i))
-        (fun (m : V) => found i) P
-        (fun (m : V) (answer : Same in_name in_n (item i) m) (matchOk : BCDiff V m z) =>
-          reads (item i) (lit 0x10) ret P
-            (fun (ref : V) => hit i m ref index live answer matchOk)))
+      reads at_bklBound z (limit i) P (fun (last : V) (count : Word at_bklBound z last) =>
+      limits (row i) last (probe i) (ret z) P
+        (fun (inside : less (row i) last) =>
+          bcGuard V R ok eq z cases (miss i) (next in_name in_n (link i) in_links)
+            (test i) (Same in_name in_n (item i)) (compare in_name in_n (item i))
+            (fun (m : V) => found i) P
+            (fun (m : V) (answer : Same in_name in_n (item i) m) (matchOk : BCDiff V m z) =>
+              reads (item i) (lit 0x10) ret P
+                (fun (ref : V) => hit i last m ref index live count inside answer matchOk)))
+        (zero P)))

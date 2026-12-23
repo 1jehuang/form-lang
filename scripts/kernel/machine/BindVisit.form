@@ -1,59 +1,34 @@
-import BindReading
+import BindOpenSource
+import BindStateWalk
 import BindRebuildLaw
 
-# The checker job records a concrete invocation, not a Boolean saying
-# that the source was acceptable. Labels are the finite unfoldings of
-# the two actual back edges, starting with a blocked continuation.
-def bxRebuild (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
-    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
-    (closure : V -> V -> V -> BXRel V S) (lex : V -> V -> V -> V -> BXRel V S)
-    (peek : BXRel V S) (basic fold : V -> V -> BXRel V S) (src tok cur cell : V) (source table n v : V) : Prop :=
-  let next := BQRNext V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
-    plus sat plus mul plus plus plus plus plus
-    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
-    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
-    (fun (x y z : V) => bxUse V S (closure x y z))
-    (fun (a b c d : V) => bxUse V S (lex a b c d)) (bxUse V S peek)
-    (fun (a b : V) => bxUse V S (basic a b)) (fun (a b : V) => bxUse V S (fold a b)) src tok cur cell;
-  forall (P : Prop), (forall (s t : S) (f : BQRLoop V (BXCode V S)),
-    BQRFinite (BQRLoop V (BXCode V S)) next (fun (a b c : V) => bxBlock V S) f ->
-    bxRun V S (Plan_bqqRebuild V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
-    plus sat plus mul plus plus plus plus plus
-    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
-    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
-    (fun (x y z : V) => bxUse V S (closure x y z))
-    (fun (a b c d : V) => bxUse V S (lex a b c d)) (bxUse V S peek)
-    (fun (a b : V) => bxUse V S (basic a b)) (fun (a b : V) => bxUse V S (fold a b))
-      f src tok cur cell source table n) s v t -> P) -> P
-
-# The counter changes only at the reset and exactly once per declaration.
-# These local frame conditions apply also within an indexed expansion.
-def BXCounter (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V)
-    (put : S -> V -> V -> V -> S) (cur cell : V) (peek : BXRel V S) : Prop :=
-  let count := fun (s : S) => get s cell (lit bvZero);
-  forall (P : Prop), ((forall (s : S) (x : V), BCIdent V x (count (put s cell (lit bvZero) x))) ->
-    (forall (s : S) (x : V), BCIdent V (count s) (count (put s cur (lit bvZero) x))) ->
-    (forall (s t : S) (k : V), peek s k t -> BCIdent V (count s) (count t)) -> P) -> P
-
-def BXOpened (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
-    (less : V -> V -> Prop) (closure : V -> V -> V -> BXRel V S) (lex : V -> V -> V -> V -> BXRel V S)
-    (src tok source : V) : Prop :=
-  forall (P : Prop), (forall (s t u : S) (p q : V), closure source src (plus src (lit 0x400000)) s p t ->
-    less src p -> BCNever (less (plus src (lit 0x400000)) p) ->
-    lex src (sat p src) tok (plus tok (lit 0x1800000)) t q u -> less tok q -> P) -> P
-
-theorem bxWitness (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+def BXWitness : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
     (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
     (closure : V -> V -> V -> BXRel V S) (lex : V -> V -> V -> V -> BXRel V S)
     (peek : BXRel V S) (basic fold : V -> V -> BXRel V S) (src tok cur cell : V) (source table n v : V)
+    (one batch : S -> S -> Prop),
+  (forall (a b : S) (r : V), basic table n a r b -> BCDiff V r (lit bvZero) -> one a b) ->
+  (forall (a b : S) (r : V), fold table n a r b -> BCDiff V r (lit bvZero) -> batch a b) ->
+  bxRebuild V S lit plus sat mul less get put closure lex peek basic fold src tok cur cell source table n v ->
+  BCDiff V v (lit bvZero) -> DXWalk V S lit plus sat less get put closure lex peek src tok cur cell source n one batch
+
+# Keep the lexer exit and both endpoints of every peek.
+theorem bxWitness : BXWitness :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (closure : V -> V -> V -> BXRel V S) (lex : V -> V -> V -> V -> BXRel V S)
+    (peek : BXRel V S) (basic fold : V -> V -> BXRel V S) (src tok cur cell : V) (source table n v : V)
+    (one batch : S -> S -> Prop)
+    (single : forall (a b : S) (r : V), basic table n a r b -> BCDiff V r (lit bvZero) -> one a b)
+    (grouped : forall (a b : S) (r : V), fold table n a r b -> BCDiff V r (lit bvZero) -> batch a b)
     (run : bxRebuild V S lit plus sat mul less get put closure lex peek basic fold src tok cur cell source table n v) (nz : BCDiff V v (lit bvZero))
     (I : S -> Prop)
-    (start : forall (s : S), BXOpened V S lit plus sat less closure lex src tok source ->
-      I (put (put s cur (lit bvZero) tok) cell (lit bvZero) (lit bvZero)))
-    (onPeek : forall (s t : S) (k : V), I s -> peek s k t -> I t)
-    (onBasic : forall (s t : S) (x : V), I s -> basic table n s x t -> BCDiff V x (lit bvZero) -> I t)
-    (onFold : forall (s t : S) (x : V), I s -> fold table n s x t -> BCDiff V x (lit bvZero) -> I t)
-    (P : Prop) (endOf : forall (s : S), I s -> bxField V S get s cell (lit bvZero) n -> P) : P :=
+    (start : forall (s t a : S) (p q : V), closure source src (plus src (lit bvSourceLimit)) s p t ->
+      less src p -> BCNever (less (plus src (lit bvSourceLimit)) p) ->
+      lex src (sat p src) tok (plus tok (lit bvLexLimit)) t q a -> less tok q -> I (put (put a cur (lit bvZero) tok) cell (lit bvZero) (lit bvZero)))
+    (onBasic : forall (s t u : S) (k : V), I s -> peek s k t -> BCDiff V k (lit bvZero) -> BCDiff V k (lit bvThirteen) -> one t u -> I u)
+    (onFold : forall (s t u : S) (k : V), I s -> peek s k t -> BCDiff V k (lit bvZero) -> BCIdent V k (lit bvThirteen) -> batch t u -> I u)
+    (P : Prop) (endOf : forall (s t : S) (k : V), I s -> peek s k t -> BCIdent V k (lit bvZero) -> bxField V S get t cell (lit bvZero) n -> P) =>
   run P (fun (initial target : S) (f : BQRLoop V (BXCode V S)) =>
     let post := bxPost V S v target;
     let loop := BQRLoop V (BXCode V S);
@@ -86,21 +61,16 @@ theorem bxWitness (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
       (fun (s : S) (a b : V) => bxStep V S post (basic a b) s)
       (fun (s : S) (a b : V) => bxStep V S post (fold a b) s)
       src tok cur cell source table n initial P I
-      (fun (s t : S) (p q : V) (files : closure source src (plus src (lit 0x400000)) initial p s)
-        (present : less src p) (room : BCNever (less (plus src (lit 0x400000)) p))
-        (tokens : lex src (sat p src) tok (plus tok (lit 0x1800000)) s q t) (any : less tok q) =>
-          start t (fun (Q : Prop) (take : forall (i j k : S) (x y : V),
-            closure source src (plus src (lit 0x400000)) i x j -> less src x ->
-            BCNever (less (plus src (lit 0x400000)) x) ->
-            lex src (sat x src) tok (plus tok (lit 0x1800000)) j y k -> less tok y -> Q) =>
-              take initial s t p q files present room tokens any))
+      (start initial)
       (fun (s t u : S) (k x : V) (h : I s) (seen : peek s k t) (a : BCDiff V k (lit bvZero))
-        (b : BCIdent V k (lit 0xd)) => onFold t u x (onPeek s t k h seen))
+        (b : BCIdent V k (lit bvThirteen)) => fun (step : fold table n t x u) (ok : BCDiff V x (lit bvZero)) =>
+          onFold s t u k h seen a b (grouped t u x step ok))
       (fun (s t u : S) (k x : V) (h : I s) (seen : peek s k t) (a : BCDiff V k (lit bvZero))
-        (b : BCDiff V k (lit 0xd)) => onBasic t u x (onPeek s t k h seen))
+        (b : BCDiff V k (lit bvThirteen)) => fun (step : basic table n t x u) (ok : BCDiff V x (lit bvZero)) =>
+          onBasic s t u k h seen a b (single t u x step ok))
       (fun (s t : S) (k x : V) (h : I s) (seen : peek s k t) (a : BCIdent V k (lit bvZero))
         (pos : bxField V S get t cell (lit bvZero) x) (last : BCIdent V x n)
-        (out : post t (lit bvOne)) => endOf t (onPeek s t k h seen)
+        (out : post t (lit bvOne)) => endOf s t k h seen a
           (last (bxField V S get t cell (lit bvZero)) pos))
       (fun (a b c : V) => bxBlock V S) f
       (fun (s : S) (a b c : V) (Q : Prop) (h : forall (T : Prop), T) => h Q) finite)

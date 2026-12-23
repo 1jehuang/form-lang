@@ -1,0 +1,108 @@
+import BindTrialLinks
+
+def rankChargeField (V S : Type1) (lit : W64 -> V)
+    (read : V -> V -> (V -> BXCode V S) -> BXCode V S) (p b : V) : BXCode V S :=
+  read b (lit bvZero) (fun (k : V) => bxBranch V S (BCIdent V) k (lit bvSeven) (bxReturn V S p) (bxReturn V S (lit bvZero)))
+
+def rankChargeChild (V S : Type1) (lit : W64 -> V)
+    (read : V -> V -> (V -> BXCode V S) -> BXCode V S) (p : V) : BXCode V S :=
+  read p (lit bvSixteen) (rankChargeField V S lit read p)
+
+def rankChargeOther (V S : Type1) (lit : W64 -> V)
+    (read : V -> V -> (V -> BXCode V S) -> BXCode V S) (p k : V) : BXCode V S :=
+  bxBranch V S (BCIdent V) k (lit bvTwo) (rankChargeChild V S lit read p) (bxReturn V S (lit bvZero))
+
+def rankChargeRecur (V S : Type1) (lit : W64 -> V)
+    (read : V -> V -> (V -> BXCode V S) -> BXCode V S)
+    (call : V -> V -> BXCode V S) (p n : V) : BXCode V S :=
+  read p (lit bvEight) (fun (b : V) => call b n)
+
+def rankChargeTag (V S : Type1) (lit : W64 -> V)
+    (read : V -> V -> (V -> BXCode V S) -> BXCode V S)
+    (call : V -> V -> BXCode V S) (p n k : V) : BXCode V S :=
+  bxBranch V S (BCIdent V) k (lit bvSix) (rankChargeRecur V S lit read call p n) (rankChargeOther V S lit read p k)
+
+def rankChargeLoad (V S : Type1) (lit : W64 -> V)
+    (read : V -> V -> (V -> BXCode V S) -> BXCode V S)
+    (call : V -> V -> BXCode V S) (p n : V) : BXCode V S :=
+  read p (lit bvZero) (rankChargeTag V S lit read call p n)
+
+def rankChargeDepth (V S : Type1) (lit : W64 -> V)
+    (read : V -> V -> (V -> BXCode V S) -> BXCode V S)
+    (call : V -> V -> BXCode V S) (p n : V) : BXCode V S :=
+  bxBranch V S (BCIdent V) n (lit bvZero) (bxReturn V S (lit bvZero)) (rankChargeLoad V S lit read call p n)
+
+# Lift each recursive call before projecting its result.
+theorem fxRankLaw : FXRet -> FXTest -> FXPeek -> FXUse -> FXNext -> FXRank :=
+  fun (ret : FXRet) (test : FXTest) (peek : FXPeek) (use : FXUse) (next : FXNext)
+    (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V)
+    (tail pool work a d : V) (ready : fgPower V S bus lit plus less sel may watch tail pool) =>
+  let H := VRHeap V;
+  let good := fxGood V S bus;
+  let image := fxImage V S bus;
+  let reads := ready (FXReads V S bus) (fun (r : FXReads V S bus) (w : fgFunded V S bus lit plus less sel may watch tail pool) => r);
+  let z := lit bvZero;
+  let rp := bxReturn V S;
+  let rw := bxReturn V H;
+  let ep := bxBranch V S (BCIdent V);
+  let ew := bxBranch V H (BCIdent V);
+  let pp := fxPeek V S bus plus;
+  let pw := bxRead V H (vrFields V plus);
+  let np := fxNext V S bus lit plus sat less sel may watch tail pool work;
+  let nw := dvNext V lit plus sat less sel may watch work;
+  let jump := fun (f : VROp V) =>
+    use V S bus (fxLift V S bus f) f
+      (fun (s : S) (x : V) (t : S) (h : fxLift V S bus f s x t) => h) rp rw (ret V S bus);
+  fun (s : S) (x : V) (t : S) (run : fxRank V S bus lit plus sat less sel may watch tail pool work a d s x t)
+    (gs : good s) (P : Prop)
+    (k : good t -> dvRank V lit plus sat less sel may watch work a d (image s) x (image t) -> P) =>
+    let all := fun (p q : V) (u : H) (v : V) (w : H) => good s;
+    let loop := fun (R : V -> V -> VROp V) (p q : V) => bxRun V H
+      (bxUse V H (nw q) (rankChargeDepth V H lit pw (fun (b n : V) => dvJump V (R b n)) p));
+    let entry := fun (R : V -> V -> VROp V) => bxRun V H (dvJump V (R a d)) (image s) x (image t);
+    # Share the projection between preservation and refinement.
+    (fun (project : forall (R : V -> V -> VROp V),
+      (forall (p q : V) (u : H) (v : V) (w : H), loop R p q u v w -> R p q u v w) ->
+      fxLift V S bus (bxRun V H (dvJump V (R a d))) s x t) =>
+    project all (fun (p q : V) (u : H) (v : V) (w : H) (h : loop all p q u v w) => gs)
+      gs P (fun (gt : good t) (e : entry all) => k gt
+        (fun (R : V -> V -> VROp V)
+          (close : forall (p q : V) (u : H) (v : V) (w : H), loop R p q u v w -> R p q u v w) =>
+          project R close gs (entry R) (fun (g : good t) (b : entry R) => b))))
+    (fun (Rword : V -> V -> VROp V) =>
+    let jp := fun (p q : V) => fxJump V S bus (fxLift V S bus (Rword p q));
+    let jw := fun (p q : V) => dvJump V (Rword p q);
+    let bodyP := fun (p q : V) => bxRun V S (bxUse V S (np q) (rankChargeDepth V S lit pp jp p));
+    let bodyW := loop Rword;
+    fun (close : forall (p q : V) (u : H) (v : V) (w : H), bodyW p q u v w -> Rword p q u v w) =>
+      jump (Rword a d) s x t (run (fun (p q : V) => fxLift V S bus (Rword p q))
+        (fun (p q : V) (u : S) (v : V) (w : S) (h : bodyP p q u v w) (gu : good u)
+          (P : Prop) (k : good w -> Rword p q (image u) v (image w) -> P) =>
+          use V S bus (np q) (nw q)
+            (next V S bus lit plus sat less sel may watch tail pool work q ready)
+            (rankChargeDepth V S lit pp jp p) (rankChargeDepth V H lit pw jw p)
+            (fun (n : V) => test V S bus (BCIdent V) n z
+              (rp z) (rankChargeLoad V S lit pp jp p n)
+              (rw z) (rankChargeLoad V H lit pw jw p n) (ret V S bus z)
+              (peek V S bus plus reads p z
+                (rankChargeTag V S lit pp jp p n) (rankChargeTag V H lit pw jw p n)
+                (fun (tag : V) => test V S bus (BCIdent V) tag (lit bvSix)
+                  (rankChargeRecur V S lit pp jp p n) (rankChargeOther V S lit pp p tag)
+                  (rankChargeRecur V H lit pw jw p n) (rankChargeOther V H lit pw p tag)
+                  (peek V S bus plus reads p (lit bvEight)
+                    (fun (b : V) => jp b n) (fun (b : V) => jw b n)
+                    (fun (b : V) => jump (Rword b n)))
+                  (test V S bus (BCIdent V) tag (lit bvTwo)
+                    (rankChargeChild V S lit pp p) (rp z)
+                    (rankChargeChild V H lit pw p) (rw z)
+                    (peek V S bus plus reads p (lit bvSixteen)
+                      (rankChargeField V S lit pp p) (rankChargeField V H lit pw p)
+                      (fun (b : V) => peek V S bus plus reads b z
+                        (fun (i : V) => ep i (lit bvSeven) (rp p) (rp z))
+                        (fun (i : V) => ew i (lit bvSeven) (rw p) (rw z))
+                        (fun (i : V) => test V S bus (BCIdent V) i (lit bvSeven)
+                          (rp p) (rp z) (rw p) (rw z) (ret V S bus p) (ret V S bus z))))
+                    (ret V S bus z)))))
+            u v w h gu P (fun (gw : good w) (b : bodyW p q (image u) v (image w)) =>
+              k gw (close p q (image u) v (image w) b)))))

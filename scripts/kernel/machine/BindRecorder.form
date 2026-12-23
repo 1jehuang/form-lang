@@ -1,0 +1,93 @@
+import BindFinalFlow
+import BindPass
+
+# Each accepting branch supplies its lookup guard and all successful keeps.
+def BGRecord : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (keep : V -> V -> V -> (V -> R) -> R)
+    (source compose clause goal gate checks journal collected role last : V)
+    (ok : R -> Prop) (refs : V -> V -> Prop) (kept : V -> V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit bvZero))))
+    (find : forall (n : V), BCReply V R ok (lookup n) (refs n))
+    (save : forall (i n t : V), BCReply V R ok (keep i n t) (kept i n t))
+    (P : Prop)
+    (first : forall (x v : V), BCDiff V last (lit bvZero) -> BCIdent V role (lit bpGateRoleWord) ->
+      refs gate x -> BCIdent V x last -> kept (lit bvZero) checks (lit bvEight) v -> BCDiff V v (lit bvZero) -> P)
+    (second : forall (x v : V), BCDiff V last (lit bvZero) -> BCIdent V role (lit bpJournalRoleWord) ->
+      refs journal x -> BCIdent V x last -> kept (lit bvEight) collected (lit bvEight) v -> BCDiff V v (lit bvZero) -> P)
+    (third : forall (x a b v : V), BCDiff V last (lit bvZero) -> BCIdent V role (lit bpSourceRoleWord) ->
+      refs source x -> BCIdent V x last ->
+      kept (lit bvSixteen) compose (lit bvEight) a -> BCDiff V a (lit bvZero) ->
+      kept (lit bvStride) clause (lit bvSeven) b -> BCDiff V b (lit bvZero) ->
+      kept (lit bpSpaceWord) goal (lit bvSeven) v -> BCDiff V v (lit bvZero) -> P),
+    ok (Plan_bgRecord V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 lookup keep
+      source compose clause goal gate checks journal collected role last) -> P
+
+theorem bgRecord : BGRecord :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (keep : V -> V -> V -> (V -> R) -> R)
+    (source compose clause goal gate checks journal collected role last : V)
+    (ok : R -> Prop) (refs : V -> V -> Prop) (kept : V -> V -> V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit bvZero))))
+    (find : forall (n : V), BCReply V R ok (lookup n) (refs n))
+    (save : forall (i n t : V), BCReply V R ok (keep i n t) (kept i n t))
+    (P : Prop)
+    (first : forall (x v : V), BCDiff V last (lit bvZero) -> BCIdent V role (lit bpGateRoleWord) ->
+      refs gate x -> BCIdent V x last -> kept (lit bvZero) checks (lit bvEight) v -> BCDiff V v (lit bvZero) -> P)
+    (second : forall (x v : V), BCDiff V last (lit bvZero) -> BCIdent V role (lit bpJournalRoleWord) ->
+      refs journal x -> BCIdent V x last -> kept (lit bvEight) collected (lit bvEight) v -> BCDiff V v (lit bvZero) -> P)
+    (third : forall (x a b v : V), BCDiff V last (lit bvZero) -> BCIdent V role (lit bpSourceRoleWord) ->
+      refs source x -> BCIdent V x last ->
+      kept (lit bvSixteen) compose (lit bvEight) a -> BCDiff V a (lit bvZero) ->
+      kept (lit bvStride) clause (lit bvSeven) b -> BCDiff V b (lit bvZero) ->
+      kept (lit bpSpaceWord) goal (lit bvSeven) v -> BCDiff V v (lit bvZero) -> P) =>
+  let z := lit bvZero;
+  let bad := ret z;
+  let eight := lit bvEight;
+  let seven := lit bvSeven;
+  let finish := fun (i n t : V) (use : forall (v : V), kept i n t v -> BCDiff V v z -> P) =>
+    save i n t ret P (fun (v : V) (h : kept i n t v) (pass : ok (ret v)) =>
+      use v h (fun (Q : Prop) (same : BCIdent V v z) => closed Q (same (fun (w : V) => ok (ret w)) pass)));
+  let guard := fun (n : V) (r : R) => lookup n (fun (x : V) => eq x last r bad);
+  let matchRoot := fun (n : V) (r : R)
+      (use : forall (x : V), refs n x -> BCIdent V x last -> ok r -> P) =>
+    find n (fun (x : V) => eq x last r bad) P (fun (x : V) (h : refs n x) =>
+      cases x last r bad P (use x h) (fun (miss : BCDiff V x last) => closed P));
+  let endGoal := keep (lit bpSpaceWord) goal seven ret;
+  let endClause := keep (lit bvStride) clause seven (fun (b : V) => eq b z bad endGoal);
+  let body := keep (lit bvSixteen) compose eight (fun (a : V) => eq a z bad endClause);
+  let tail := eq role (lit bpSourceRoleWord) (guard source body) bad;
+  let mid := eq role (lit bpJournalRoleWord) (guard journal (keep eight collected eight ret)) tail;
+  let start := eq role (lit bpGateRoleWord) (guard gate (keep z checks eight ret)) mid;
+  cases last z bad start P (fun (zero : BCIdent V last z) => closed P)
+    (fun (nz : BCDiff V last z) =>
+    cases role (lit bpGateRoleWord) (guard gate (keep z checks eight ret)) mid P
+      (fun (r : BCIdent V role (lit bpGateRoleWord)) => matchRoot gate (keep z checks eight ret)
+        (fun (x : V) (h : refs gate x) (e : BCIdent V x last) =>
+          finish z checks eight (fun (v : V) => first x v nz r h e)))
+      (fun (d : BCDiff V role (lit bpGateRoleWord)) =>
+    cases role (lit bpJournalRoleWord) (guard journal (keep eight collected eight ret)) tail P
+      (fun (r : BCIdent V role (lit bpJournalRoleWord)) => matchRoot journal (keep eight collected eight ret)
+        (fun (x : V) (h : refs journal x) (e : BCIdent V x last) =>
+          finish eight collected eight (fun (v : V) => second x v nz r h e)))
+      (fun (f : BCDiff V role (lit bpJournalRoleWord)) =>
+    cases role (lit bpSourceRoleWord) (guard source body) bad P
+      (fun (r : BCIdent V role (lit bpSourceRoleWord)) => matchRoot source body
+        (fun (x : V) (h : refs source x) (e : BCIdent V x last) =>
+          bcGuard V R ok eq z cases bad closed (keep (lit bvSixteen) compose eight)
+            (kept (lit bvSixteen) compose eight) (save (lit bvSixteen) compose eight) (fun (a : V) => endClause) P
+            (fun (a : V) (ha : kept (lit bvSixteen) compose eight a) (da : BCDiff V a z) =>
+          bcGuard V R ok eq z cases bad closed (keep (lit bvStride) clause seven)
+            (kept (lit bvStride) clause seven) (save (lit bvStride) clause seven) (fun (b : V) => endGoal) P
+            (fun (b : V) (hb : kept (lit bvStride) clause seven b) (db : BCDiff V b z) =>
+          finish (lit bpSpaceWord) goal seven (fun (v : V) => third x a b v nz r h e ha da hb db)))))
+      (fun (miss : BCDiff V role (lit bpSourceRoleWord)) => closed P))))

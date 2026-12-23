@@ -1,0 +1,53 @@
+import BindQueueFootprint
+
+# Follow the counter, log terminator, PID and active count stores in order.
+theorem byIssued : BYIssued :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (less : V -> V -> Prop) (text number : V -> V -> BYObs V S) (io : V -> V -> V -> V -> BYObs V S)
+    (slots counter prefix head n j : V) (s t : S)
+    (lens : BYLens V S lit get rd put wr) (hc : BYClear V lit plus sat slots head)
+    (cc : BYClear V lit plus sat slots counter) (log : BYLog V S lit plus sat text number slots prefix)
+    (job : BYJob V lit plus sat slots j)
+    (ticket : BYTicket V S lit plus less get put wr text number io counter prefix head n j s t)
+    (P : Prop) =>
+  let z := lit bvZero;
+  let valid := BYJob V lit plus sat slots;
+  let count := plus (get s counter z) (lit bvOne);
+  let active := plus n (lit bvOne);
+  let u := byCounted V S lit plus get put counter s;
+  fun (done : BCDiff V (get t j z) z ->
+    (forall (k : V), valid k -> BCDiff V j k -> BCIdent V (get t k z) (get s k z)) ->
+    (forall (k : V), valid k -> BYQuiet V S lit plus sat rd k s t) -> P) =>
+  lens P (fun (bytes : BYByteLens V S lit rd wr)
+    (hit : forall (r : S) (p v : V), BCIdent V (get (put r p z v) p z) v)
+    (miss : forall (r : S) (p v q : V), BCDiff V p q -> BCIdent V (get (put r p z v) q z) (get r q z))
+    (keep : forall (r : S) (p v q : V), BCIdent V (rd (put r p z v) q z) (rd r q z))
+    (word : forall (r : S) (p v q : V), BCIdent V (get (wr r p z v) q z) (get r q z)) =>
+  let see := byAt V S lit rd;
+  bytes P (fun (same : forall (r : S) (d v : V), BCIdent V (see (wr r d z v) d) v)
+    (other : forall (r : S) (d v x : V), BCDiff V d x -> BCIdent V (see (wr r d z v) x) (see r x)) =>
+  ticket P (fun (a b pid : V) (pre : text (plus j (lit bvEight)) prefix u a)
+    (num : number a count u b) (fork : io (lit byFork) z z z (wr u b z z) pid)
+    (ok : BCDiff V pid (lit byEintr)) (live : BCDiff V pid z) (bound : BCNever (less (lit byLimit) pid))
+    (finish : BCIdent S (byStarted V S lit plus put j pid head n (wr u b z z)) t) =>
+  let w := wr u b z z;
+  let h := put w j z pid;
+  done
+    (finish (fun (r : S) => BCDiff V (get r j z) z)
+      (fun (Q : Prop) (zero : BCIdent V (get (put h head z active) j z) z) =>
+        live Q (hit w j pid (fun (v : V) => BCIdent V v z)
+          (miss h head active j (hc j job) (fun (v : V) => BCIdent V v z) zero))))
+    (fun (k : V) (vk : valid k) (diff : BCDiff V j k) =>
+      finish (fun (r : S) => BCIdent V (get r k z) (get s k z))
+        (fun (F : V -> Prop) (start : F (get (put h head z active) k z)) =>
+          miss s counter count k (cc k vk) F (word u b z k F
+            (miss w j pid k diff F (miss h head active k (hc k vk) F start)))))
+    (fun (k : V) (vk : valid k) (x : V) (field : BYField V lit plus sat k x) =>
+      let away := fun (Q : Prop) (eq : BCIdent V b x) =>
+        eq (fun (y : V) => BCNever (BYField V lit plus sat k y))
+          (log j job u count a b pre num k vk) Q field;
+      finish (fun (r : S) => BCIdent V (rd r x z) (rd s x z))
+        (fun (F : V -> Prop) (start : F (rd (put h head z active) x z)) =>
+          keep s counter count x F (other u b z x away F
+            (keep w j pid x F (keep h head active x F start))))))))

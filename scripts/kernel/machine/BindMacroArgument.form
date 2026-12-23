@@ -1,0 +1,78 @@
+import BindMacroTelescope
+
+# Transport both branches without deciding the guard.
+theorem diArgFork (G A B C D : Prop) (left : A -> C) (right : B -> D)
+    (run : DIIf G A B) : DIIf G C D :=
+  fun (P : Prop) (yes : G -> C -> P) (no : BCNever G -> D -> P) =>
+    run P (fun (g : G) (a : A) => yes g (left a))
+      (fun (g : BCNever G) (b : B) => no g (right b))
+
+# A put threads its state even when its reply is zero.
+theorem diArgPut (V S : Type1) (p : BPArity2 V S) (r : DIArm2 V S) (ok : DIAny2 V S p r)
+    (a b : V) (A B : S -> Prop) (step : forall (u : S), A u -> B u) (s : S)
+    (run : DIThen V S s (bxRun V S (p a b)) (fun (x : V) => A)) :
+    DIThen V S s (r a b) (fun (x : V) => B) :=
+  fun (P : Prop) (k : forall (x : V) (u : S), r a b s x u -> B u -> P) =>
+    run P (fun (x : V) (u : S) (h : bxRun V S (p a b) s x u) (rest : A u) =>
+      k x u (ok a b s x u h) (step u rest))
+
+theorem diTelescopeTermStep : DITelescopeTermStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (motive all open colon close comma : V) (put : BPArity2 V S) (word : BPArity1 V S)
+    (span : BPArity2 V S) (loop : BPArity3 V S) (pc pt : BPArity6 V S) (ps : BPArity5 V S)
+    (rs : DIArm5 V S) (rp : DIArm2 V S) (hs : DIYes5 V S (lit bvZero) ps rs)
+    (hp : DIAny2 V S put rp) (row handler name d q flag : V) (s : S) (v : V) (t : S) =>
+    let z := lit bvZero;
+    let raw := fun (i : V) (u : S) => bxRun V S (ps row handler name i q) u v t;
+    let trace := fun (i : V) (u : S) => rs row handler name i q u v t;
+    let j := plus d (lit bvStride);
+    let n := lit bvSeven;
+    let A := DIThen V S s (bxRun V S (put motive n)) (fun (x : V) => raw j);
+    let B := DIThen V S s (rp motive n) (fun (x : V) => trace j);
+    let G := BCIdent V handler z;
+    let H := BCIdent V flag z;
+    fun (run : DIIf G (raw d s) (DIIf H (raw d s) A)) (nz : BCDiff V v z) =>
+      let step := fun (i : V) (u : S) (h : raw i u) => hs row handler name i q u v t h nz;
+      diArgFork G (raw d s) (DIIf H (raw d s) A) (trace d s) (DIIf H (trace d s) B)
+        (step d s) (diArgFork H (raw d s) A (trace d s) B (step d s)
+          (diArgPut V S put rp hp motive n (raw j) (trace j) (step j) s)) run
+
+# Read the next binder from the state after the close, before any comma.
+theorem diTelescopeSpanStep : DITelescopeSpanStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+    (close comma all open colon motive : V) (put : BPArity2 V S) (word : BPArity1 V S)
+    (span : BPArity2 V S) (loop : BPArity3 V S) (pc pt : BPArity6 V S) (ps : BPArity5 V S)
+    (rs rp : DIArm2 V S) (rl : DIArm3 V S) (hs : DIAny2 V S span rs) (hp : DIAny2 V S put rp)
+    (hl : DIYes3 V S (lit bvZero) loop rl) (row handler name d q : V) (s : S) (v : V) (t : S) =>
+    let z := lit bvZero;
+    let one := lit bvOne;
+    let two := lit bvTwo;
+    let next := plus row (lit bpSpaceWord);
+    let binder := fun (w : S) => get w next z;
+    let raw := fun (w u : S) => bxRun V S (loop next handler (binder w)) u v t;
+    let trace := fun (w u : S) => rl next handler (binder w) u v t;
+    let A := fun (w : S) => DIThen V S w (bxRun V S (put comma one)) (fun (x : V) => raw w);
+    let B := fun (w : S) => DIThen V S w (rp comma one) (fun (x : V) => trace w);
+    let G := BCIdent V handler z;
+    let H := fun (w : S) => BCIdent V (binder w) z;
+    let C := fun (w : S) => DIIf (H w) (DIIf G (raw w w) (A w)) (raw w w);
+    let D := fun (w : S) => DIIf (H w) (DIIf G (trace w w) (B w)) (trace w w);
+    let E := fun (u : S) => DIThen V S u (bxRun V S (put close two)) (fun (x : V) => C);
+    let F := fun (u : S) => DIThen V S u (rp close two) (fun (x : V) => D);
+    let J := BCIdent V name z;
+    let back := fun (u : S) => DIBack V S u one v t;
+    let rest := fun (u : S) => DIIf J (back u) (E u);
+    let tail := fun (x : V) (u : S) => DIIf (BCIdent V x z) (bxPost V S v t u z) (rest u);
+    fun (run : DIThen V S s (bxRun V S (span d q)) tail) (nz : BCDiff V v z) =>
+      let step := fun (w u : S) (h : raw w u) => hl next handler (binder w) u v t h nz;
+      let after := fun (w : S) =>
+        diArgFork (H w) (DIIf G (raw w w) (A w)) (raw w w) (DIIf G (trace w w) (B w)) (trace w w)
+          (diArgFork G (raw w w) (A w) (trace w w) (B w) (step w w)
+            (diArgPut V S put rp hp comma one (raw w) (trace w) (step w) w)) (step w w);
+      fun (P : Prop) (k : forall (x : V) (u : S), rs d q s x u -> BCDiff V x z ->
+          DIIf J (back u) (F u) -> P) =>
+        run P (fun (x : V) (u : S) (h : bxRun V S (span d q) s x u) (r : tail x u) =>
+          r P (fun (e : BCIdent V x z) => diStop V S z v u t P nz)
+            (fun (ok : BCDiff V x z) (a : rest u) => k x u (hs d q s x u h) ok
+              (diArgFork J (back u) (E u) (back u) (F u) (fun (b : back u) => b)
+                (diArgPut V S put rp hp close two C D after u) a)))

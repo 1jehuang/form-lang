@@ -1,0 +1,82 @@
+import BindLineText
+
+# Compose byte observations without assuming equality of stores.
+def byDecodedChain (V : Type1) (x y z : V) (p : BCIdent V x y) (r : BCIdent V y z) : BCIdent V x z :=
+  fun (T : V -> Prop) (v : T x) => r T (p T v)
+
+theorem byDecoded : BYDecoded :=
+  fun (spare : BYWindowSpare) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (slots line name : V) (s : S) (q : V) (t : S) (lens : BYByteLens V S lit rd wr)
+    (region : BYRegion V lit plus sat less slots line name)
+    (run : BYFill V S lit plus less rd wr line name (lit bvZero) s q t) (P : Prop)
+    (finish : BCDiff V q (lit bvZero) ->
+      BYLiteral V lit plus less (byAt V S lit rd s) (byAt V S lit rd t) line name (lit bvZero) q -> P) =>
+  let z := lit bvZero;
+  let next := fun (a : V) => plus a (lit bvOne);
+  let see := byAt V S lit rd;
+  let span := BYWindow V lit plus less;
+  let fill := BYFill V S lit plus less rd wr;
+  let text := BYLiteral V lit plus less;
+  lens P (fun (hit : forall (w : S) (d v : V), BCIdent V (see (wr w d z v) d) v)
+    (miss : forall (w : S) (d v x : V), BCDiff V d x -> BCIdent V (see (wr w d z v) x) (see w x)) =>
+  region P (fun (ok : V -> V -> V -> Prop) (start : ok line name z)
+    (advance : forall (a d k : V), ok a d k -> less k (lit byLast) -> ok (next a) (next d) (next k))
+    (nz : forall (a d k : V), ok a d k -> BCDiff V (next a) z)
+    (apart : forall (a d k : V), ok a d k -> forall (x : V), span a k x -> BCDiff V d x)
+    (past : forall (a d k : V), ok a d k -> less k (lit byLast) -> BCNever (span (next d) (next k) d))
+    (fields : forall (a d k : V), ok a d k -> forall (j : V), BYJob V lit plus sat slots j ->
+      BCNever (BYField V lit plus sat j d)) =>
+  let agree := fun (w : S) (old : V -> V) (a k : V) =>
+    forall (x : V), span a k x -> BCIdent V (see w x) (old x);
+  let here := fun (a k : V) (I : V -> V -> Prop) (base : forall (j : V), I a j)
+    (step : forall (b j : V), less j (lit byLast) -> I (next b) (next j) -> I b j) => base k;
+  # Retain the suffix run so its stores can be framed off the head byte.
+  let inv := fun (a d k : V) (w : S) (h : V) (u : S) =>
+    ok a d k -> forall (old : V -> V), agree w old a k -> forall (R : Prop),
+      (fill a d k w h u -> BCDiff V h z -> text old (see u) a d k h -> R) -> R;
+  run inv
+    (fun (a d k : V) (w : S) (space : BCIdent V (see w a) (lit bySpace))
+      (valid : ok a d k) (old : V -> V) (same : agree w old a k) (R : Prop)
+      (give : fill a d k w (next a) (wr w d z z) -> BCDiff V (next a) z ->
+        text old (see (wr w d z z)) a d k (next a) -> R) =>
+      let u := wr w d z z;
+      give (fun (I : V -> V -> V -> S -> V -> S -> Prop) (endCase : (forall (a d k : V) (w : S), BCIdent V (rd w a z) (lit bySpace) ->
+      I a d k w (next a) (wr w d z z))) (more : (forall (a d k : V) (w : S) (h : V) (t : S), BCDiff V (rd w a z) (lit bySpace) ->
+      BCDiff V (rd w a z) z -> less k (lit byLast) ->
+      I (next a) (next d) (next k) (wr w d z (rd w a z)) h t -> I a d k w h t)) => endCase a d k w space)
+        (nz a d k valid)
+        (fun (I : V -> V -> V -> V -> Prop) (endCase : (forall (a d k : V), BCIdent V (old a) (lit bySpace) -> BCIdent V (see u d) (lit bvZero) -> I a d k (next a))) (more : (forall (a d k h : V), BCDiff V (old a) (lit bySpace) -> BCDiff V (old a) (lit bvZero) ->
+      less k (lit byLast) -> BCIdent V (see u d) (old a) -> I (next a) (next d) (next k) h -> I a d k h)) =>
+          endCase a d k (same a (here a k) (fun (v : V) => BCIdent V v (lit bySpace)) space) (hit w d z)))
+    (fun (a d k : V) (w : S) (h : V) (u : S) (letter : BCDiff V (see w a) (lit bySpace))
+      (live : BCDiff V (see w a) z) (room : less k (lit byLast))
+      (ih : inv (next a) (next d) (next k) (wr w d z (see w a)) h u)
+      (valid : ok a d k) (old : V -> V) (same : agree w old a k) (R : Prop)
+      (give : fill a d k w h u -> BCDiff V h z -> text old (see u) a d k h -> R) =>
+      let v := see w a;
+      let mid := wr w d z v;
+      let head := same a (here a k);
+      ih (advance a d k valid room) old
+        (fun (x : V) (later : span (next a) (next k) x) =>
+          let whole := fun (I : V -> V -> Prop) (base : forall (j : V), I x j)
+            (step : forall (b j : V), less j (lit byLast) -> I (next b) (next j) -> I b j) =>
+            step a k room (later I base step);
+          byDecodedChain V (see mid x) (see w x) (old x)
+            (miss w d v x (apart a d k valid x whole)) (same x whole)) R
+        (fun (tail : fill (next a) (next d) (next k) mid h u) (nonzero : BCDiff V h z)
+          (suffix : text old (see u) (next a) (next d) (next k) h) =>
+          let kept := spare V S lit plus less rd wr lens (next a) (next d) (next k) mid h u tail d (past a d k valid room);
+          give (fun (I : V -> V -> V -> S -> V -> S -> Prop) (endCase : (forall (a d k : V) (w : S), BCIdent V (rd w a z) (lit bySpace) ->
+      I a d k w (next a) (wr w d z z))) (more : (forall (a d k : V) (w : S) (h : V) (t : S), BCDiff V (rd w a z) (lit bySpace) ->
+      BCDiff V (rd w a z) z -> less k (lit byLast) ->
+      I (next a) (next d) (next k) (wr w d z (rd w a z)) h t -> I a d k w h t)) =>
+            more a d k w h u letter live room (tail I endCase more)) nonzero
+            (fun (I : V -> V -> V -> V -> Prop) (endCase : (forall (a d k : V), BCIdent V (old a) (lit bySpace) -> BCIdent V (see u d) (lit bvZero) -> I a d k (next a))) (more : (forall (a d k h : V), BCDiff V (old a) (lit bySpace) -> BCDiff V (old a) (lit bvZero) ->
+      less k (lit byLast) -> BCIdent V (see u d) (old a) -> I (next a) (next d) (next k) h -> I a d k h)) =>
+              more a d k h (head (fun (b : V) => BCDiff V b (lit bySpace)) letter)
+                (head (fun (b : V) => BCDiff V b z) live) room
+                (byDecodedChain V (see u d) (see mid d) (old a) kept
+                  (byDecodedChain V (see mid d) v (old a) (hit w d v) head)) (suffix I endCase more))))
+    start (see s) (fun (x : V) (inside : span line z x) (T : V -> Prop) (value : T (see s x)) => value)
+    P (fun (copy : fill line name z s q t) => finish)))

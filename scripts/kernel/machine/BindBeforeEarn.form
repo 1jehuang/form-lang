@@ -1,0 +1,49 @@
+import BindBeforeMoves
+
+# The suffix ends at the same exit throughout the induction.
+theorem dpCover : DPCover :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V)
+    (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S) (edit : S -> S -> Prop) (s t : S) (paid : (V -> V) -> V -> Prop)
+    (walk : dpWalk S (dpMove V S lit plus sat get rd slots submit reap flush edit (dpClear V)) s t)
+    (batch : BOBatch V S lit plus sat get rd slots paid submit reap flush t) =>
+  let z := lit bvZero;
+  let route := BORoute V S lit plus sat get rd slots submit reap flush;
+  let edge := dpMove V S lit plus sat get rd slots submit reap flush edit paid;
+  let raw := dpMove V S lit plus sat get rd slots submit reap flush edit (dpClear V);
+  walk (fun (u : S) => route u t -> dpWalk S edge s u)
+    (fun (suffix : route s t) (K : S -> Prop) (base : K s)
+      (step : forall (a b : S), K a -> edge a b -> K b) => base)
+    (fun (u v : S) (prefix : route u t -> dpWalk S edge s u) (h : raw u v)
+      (suffix : route v t) (K : S -> Prop) (base : K s)
+      (step : forall (a b : S), K a -> edge a b -> K b) =>
+      step u v (prefix (fun (I : S -> Prop) (end : I t)
+        (take : (forall (u t : S) (x : V), reap u x t -> BCDiff V x z -> I t -> I u))
+        (drain : (forall (u t : S) (x : V), flush u x t -> BCDiff V x z -> I t -> I u))
+        (send : (forall (u t : S) (a b c x : V), submit a b c u x t -> BCDiff V x z -> I t -> I u))
+        (keep : (forall (u t : S), BYUnchanged V S lit plus sat get rd slots u t -> I t -> I u)) =>
+        let tail := suffix I end take drain send keep;
+        h (I u)
+          (fun (e : edit u v) (same : BYUnchanged V S lit plus sat get rd slots u v) => keep u v same tail)
+          (fun (x : V) (op : reap u x v) (ok : BCDiff V x z) => take u v x op ok tail)
+          (fun (x : V) (op : flush u x v) (ok : BCDiff V x z) => drain u v x op ok tail)
+          (fun (a b c x : V) (op : submit a b c u x v) (ok : BCDiff V x z)
+            (free : BYInput V lit plus sat slots a -> BCDiff V c z -> dpClear V (byAt V S lit rd u) a) =>
+            send u v a b c x op ok tail)) K base step)
+        (fun (P : Prop) (change : (edit u v -> BYUnchanged V S lit plus sat get rd slots u v -> P))
+        (collect : (forall (x : V), reap u x v -> BCDiff V x z -> P))
+        (clear : (forall (x : V), flush u x v -> BCDiff V x z -> P))
+        (issue : (forall (a b c x : V), submit a b c u x v -> BCDiff V x z ->
+          (BYInput V lit plus sat slots a -> BCDiff V c z -> paid (byAt V S lit rd u) a) -> P)) =>
+          h P change collect clear
+            (fun (a b c x : V) (op : submit a b c u x v) (ok : BCDiff V x z)
+              (free : BYInput V lit plus sat slots a -> BCDiff V c z -> dpClear V (byAt V S lit rd u) a) =>
+              batch v suffix P (fun (settled : BYSettled V S lit plus sat get rd slots paid v)
+                (charge : forall (i : S) (d f g y : V), submit d f g i y v -> BCDiff V y z ->
+                  BYInput V lit plus sat slots d -> BCDiff V g z -> paid (byAt V S lit rd i) d) =>
+                issue a b c x op ok (charge u a b c x op ok)))))
+    (fun (I : S -> Prop) (end : I t)
+        (take : (forall (u t : S) (x : V), reap u x t -> BCDiff V x z -> I t -> I u))
+        (drain : (forall (u t : S) (x : V), flush u x t -> BCDiff V x z -> I t -> I u))
+        (send : (forall (u t : S) (a b c x : V), submit a b c u x t -> BCDiff V x z -> I t -> I u))
+        (keep : (forall (u t : S), BYUnchanged V S lit plus sat get rd slots u t -> I t -> I u)) => end)

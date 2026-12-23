@@ -1,0 +1,48 @@
+import BindPostPair
+
+# A postcondition about all successful runs of an actual continuation.
+# Discharge jobs in reverse order: a successful suffix covers the slot
+# just reserved, even if a different child was collected first.
+def BYWorks (V S : Type1) (z : V) (safe : S -> Prop) (code : BXCode V S) (claim : Prop) : Prop :=
+  forall (s : S) (x : V) (t : S), bxRun V S code s x t -> BCDiff V x z ->
+    forall (P : Prop), (safe s -> claim -> P) -> P
+
+def byGuarded (V S : Type1) (z : V) (call : BXRel V S) (tail : BXCode V S) : BXCode V S :=
+  bxUse V S call (fun (x : V) => bxBranch V S (BCIdent V) x z (bxReturn V S z) tail)
+
+def BYPass (V S : Type1) (z : V) (safe : S -> Prop) (call : BXRel V S) (claim : Prop) : Prop :=
+  forall (s : S) (x : V) (t : S), call s x t -> BCDiff V x z -> safe t ->
+    forall (P : Prop), (safe s -> claim -> P) -> P
+
+theorem byCarry (V S : Type1) (z : V) (safe : S -> Prop) (call : BXRel V S)
+    (code : BXCode V S) (A B : Prop) (one : BYPass V S z safe call A)
+    (rest : BYWorks V S z safe code B) : BYWorks V S z safe (byGuarded V S z call code) (BYBoth A B) :=
+  fun (s : S) (x : V) (t : S) (run : bxRun V S (byGuarded V S z call code) s x t)
+    (ok : BCDiff V x z) (P : Prop) (give : safe s -> BYBoth A B -> P) =>
+    run P (fun (y : V) (u : S) (hit : call s y u)
+      (guard : bxRun V S (bxBranch V S (BCIdent V) y z (bxReturn V S z) code) u x t) =>
+    guard P (fun (zero : BCIdent V y z) => bxZero V S x z t ok u P)
+      (fun (nz : BCDiff V y z) (step : bxRun V S code u x t) =>
+        rest u x t step ok P (fun (after : safe u) (b : B) =>
+        one s y u hit nz after P (fun (before : safe s) (a : A) =>
+          give before (fun (Q : Prop) (k : A -> B -> Q) => k a b)))))
+
+def byFinish (V S : Type1) (z : V) (flush : BXRel V S) (idle : BYObs V S) : BXCode V S :=
+  byGuarded V S z flush (bySee V S idle (bxReturn V S))
+
+theorem byEnded (V S : Type1) (z : V) (safe : S -> Prop) (flush : BXRel V S) (idle : BYObs V S)
+    (scan : forall (s : S) (v : V), idle s v -> BCDiff V v z -> safe s)
+    (drain : forall (s t : S) (v : V), flush s v t -> BCDiff V v z -> safe t -> safe s) :
+    BYWorks V S z safe (byFinish V S z flush idle) BYEnd :=
+  fun (s : S) (x : V) (t : S) (run : bxRun V S (byFinish V S z flush idle) s x t)
+    (ok : BCDiff V x z) (P : Prop) (give : safe s -> BYEnd -> P) =>
+    let tail := bySee V S idle (bxReturn V S);
+    run P (fun (y : V) (u : S) (hit : flush s y u)
+      (guard : bxRun V S (bxBranch V S (BCIdent V) y z (bxReturn V S z) tail) u x t) =>
+    guard P (fun (zero : BCIdent V y z) => bxZero V S x z t ok u P)
+      (fun (nz : BCDiff V y z) (last : bxRun V S tail u x t) =>
+        last P (fun (v : V) (checked : idle u v) (post : bxPost V S x t u v) =>
+          post P (fun (st : BCIdent S u t) (same : BCIdent V v x) =>
+            give (drain s u y hit nz (scan u v checked
+              (byOpposite V v x same (fun (w : V) => BCDiff V w z) ok)))
+              (fun (R : Prop) (r : R) => r)))))

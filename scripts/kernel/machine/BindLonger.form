@@ -1,0 +1,61 @@
+import BindSharedWords
+import BindLifetime
+
+# Only the frontier enters the live predicate.
+theorem bfMove : BFMove :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+      (pool meter : V) (s t : V -> V) (room : BFRoom V lit plus mul less) =>
+  let live := bfLive V lit plus sat mul band less pool meter;
+  let a := plus meter (lit bvZero);
+  let n := s a;
+  let y := plus n (lit bvOne);
+  fun (grow : BFGrows V lit plus less n (t a))
+      (fields : forall (p i : V), live s p -> VRField V lit i -> BCIdent V (s (plus p i)) (t (plus p i)))
+      (p : V) (h : live s p) (P : Prop)
+      (use : live t p -> (forall (i : V), VRField V lit i -> BCIdent V (s (plus p i)) (t (plus p i))) -> P) =>
+  let held := fun (v : V) => BWHeld V lit (fun (b i : V) => v) sat mul band less pool meter p;
+  use (grow (held (t a))
+    (fun (e : BCIdent V n (t a)) => e held h)
+    (fun (small : less n (lit bvProofLimit)) (e : BCIdent V y (t a)) =>
+      e held (room n small (held y)
+        (fun (cap : BCNever (less (lit bvProofLimit) y))
+            (extend : forall (k : V), less k (mul n (lit bpSpaceWord)) -> less k (mul y (lit bpSpaceWord))) =>
+          h (held y) (fun (nz : BCDiff V p (lit bvZero)) (lo : BCNever (less p pool))
+              (hi : less (sat p pool) (lit bfArenaBytes)) (aligned : BCIdent V (band (sat p pool) (lit bfAlignmentMask)) (lit bvZero))
+              (old : BCNever (less (lit bvProofLimit) n)) (inside : less (sat p pool) (mul n (lit bpSpaceWord)))
+              (Q : Prop) (give : BCDiff V p (lit bvZero) -> BCNever (less p pool) ->
+                less (sat p pool) (lit bfArenaBytes) -> BCIdent V (band (sat p pool) (lit bfAlignmentMask)) (lit bvZero) ->
+                BCNever (less (lit bvProofLimit) y) -> less (sat p pool) (mul y (lit bpSpaceWord)) -> Q) =>
+            give nz lo hi aligned cap (extend (sat p pool) inside))))))
+    (fun (i : V) => fields p i h)
+
+# Carry liveness into the second step before composing field equalities.
+theorem bfChain : BFChain :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+      (pool meter : V) (s t u : V -> V) =>
+  let live := bfLive V lit plus sat mul band less pool meter;
+  let keep := BFKeep V lit plus sat mul band less pool meter;
+  fun (first : keep s t) (second : keep t u) (p : V) (h : live s p) (P : Prop) =>
+  let same := fun (x y : V -> V) => forall (i : V), VRField V lit i -> BCIdent V (x (plus p i)) (y (plus p i));
+  fun (use : live u p -> same s u -> P) =>
+  first p h P (fun (ht : live t p) (f : same s t) =>
+    second p ht P (fun (hu : live u p) (g : same t u) =>
+      use hu (fun (i : V) (field : VRField V lit i) (S : V -> Prop) (v : S (s (plus p i))) =>
+        g i field S (f i field S v))))
+
+# Region membership covers both the meter and each live field.
+theorem bfStill : BFStill :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+      (pool meter : V) (s t : V -> V) =>
+  let live := bfLive V lit plus sat mul band less pool meter;
+  let a := plus meter (lit bvZero);
+  let region := BFRegion V lit plus sat mul band less pool meter s;
+  let refl := fun (x : V) (S : V -> Prop) (v : S x) => v;
+  let member := fun (x : V) (Q : Prop) => forall (b j : V), live s b -> VRField V lit j -> BCIdent V x (plus b j) -> Q;
+  fun (same : forall (x : V), region x -> BCIdent V (s x) (t x)) (p : V) (h : live s p) (P : Prop)
+      (use : live t p -> (forall (i : V), VRField V lit i -> BCIdent V (s (plus p i)) (t (plus p i))) -> P) =>
+  use (same a (fun (Q : Prop) (meterCase : BCIdent V a a -> Q) (cellCase : member a Q) => meterCase (refl a))
+    (fun (v : V) => BWHeld V lit (fun (b i : V) => v) sat mul band less pool meter p) h)
+    (fun (i : V) (field : VRField V lit i) =>
+      same (plus p i) (fun (Q : Prop) (meterCase : BCIdent V (plus p i) a -> Q) (cellCase : member (plus p i) Q) =>
+        cellCase p i h field (refl (plus p i))))

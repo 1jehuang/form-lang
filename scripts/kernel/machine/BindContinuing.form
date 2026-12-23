@@ -1,0 +1,43 @@
+import BindAcknowledgment
+
+# s and t are the actual incoming and returned states of bkFrame. The
+# queue view cares about PID words and the byte plane, not all words.
+def BUQuiet (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V) (s t : S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), ((forall (j : V), BYJob V lit plus sat slots j -> BCIdent V (get t j z) (get s j z)) ->
+    (forall (p : V), BCIdent V (rd t p z) (rd s p z)) -> P) -> P
+
+# Observe one call through its decision and its separate memory footprint.
+# The value and arguments of both projections must coincide.
+def buFrame (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V) (frame : V -> V -> V -> BYObs V S)
+    (effect : V -> V -> V -> BXRel V S) (file log n : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (frame file log n s v -> effect file log n s v t ->
+    BUQuiet V S lit plus sat get rd slots s t -> P) -> P
+
+def buAck (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (slots : V)
+    (read missing reject frame write : V -> V -> V -> BYObs V S) (effect : V -> V -> V -> BXRel V S)
+    (buf lacks infer refused failed : V) : V -> V -> BXRel V S :=
+  byAck V S lit plus sat less rd read missing reject (buFrame V S lit plus sat get rd slots frame effect)
+    write buf lacks infer refused failed
+
+# A nonzero receipt cannot invoke two frames, silently skip the required
+# one, or carry effects from a diagnostic into a successful continuation.
+def BUDelta (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (frame : V -> V -> V -> BYObs V S) (effect : V -> V -> V -> BXRel V S) (buf j : V) (s t : S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (BCIdent S s t -> P) ->
+    (forall (n x : V), BCDiff V n z -> frame (plus j (lit bySource)) buf n s x ->
+      effect (plus j (lit bySource)) buf n s x t -> BCDiff V x z -> P) -> P
+
+def BUAck : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (slots : V)
+    (read missing reject frame write : V -> V -> V -> BYObs V S) (effect : V -> V -> V -> BXRel V S)
+    (buf lacks infer refused failed : V) (j code : V) (s : S) (v : V) (t : S),
+  buAck V S lit plus sat less get rd slots read missing reject frame write effect buf lacks infer refused failed j code s v t ->
+  BCDiff V v (lit bvZero) -> forall (P : Prop),
+  (BUQuiet V S lit plus sat get rd slots s t -> BUDelta V S lit plus frame effect buf j s t ->
+    (BCDiff V (rd s (plus j (lit byNeeds)) (lit bvZero)) (lit bvZero) ->
+      BYReport V S lit plus read missing frame buf j s) -> P) -> P

@@ -1,0 +1,252 @@
+# Link a native system report to the supervisor and quote its work in Form.
+# Inputs: report, then global symbols and disassembly on stdin.
+function fail(s) {
+    print "check-work: " s " (" p ", line " FNR ")" > "/dev/stderr"
+    failed=1; exit 1
+}
+function addr(x) { sub(/^0+/, "", x); return "@" x }
+function dec(x) { return x ~ /^(0|[1-9][0-9]*)$/ && length(x)<=9 }
+
+function claim(f,  v,n,x,y) {
+    if (!sub(/^instructions=/,"",$3) || !sub(/^local_frame_bytes=/,"",$4) ||
+        !dec($4) || $4%16 || !sub(/^stack_bytes=/,"",$5)) fail("bad work")
+    frame[f]=$4+0; name[++priced]=f
+    if ($5!="symbolic") {
+        if (!dec($5)) fail("bad stack")
+        peak[f]=nat($5+0)
+    }
+    if (NF==6) {
+        if (!sub(/^repeat=/,"",$6) || split($6,y,/:/)!=2 || !dec(y[1]) ||
+            y[2] !~ /^(next|branch)$/ || !sub(/\*k$/,"",$3) ||
+            split($3,x,/\+/)!=2 || !dec(x[1]) || !dec(x[2])) fail("bad affine bill")
+        test[f]=y[1]+0; repeatFall[f]=y[2]=="next"
+        base[f]=nat(x[1]+0); slope[f]=nat(x[2]+0)
+    } else if (NF!=5) fail("bad work fields")
+    else if ($3!="symbolic") {
+        n=split($3,x,/\.\./)
+        if (!dec(x[1]) || n>2 || (n==2 && !dec(x[2]))) fail("bad range")
+        base[f]=nat(x[1]+0); upper[f]=nat(x[n]+0)
+    }
+}
+
+BEGIN { split("%rdi %rsi %rdx %rcx %r8 %r9",reg," ") }
+FILENAME != "-" {
+    if ($1=="external") fail("external interface")
+    if ($1=="work" || $1=="raw") {
+        p=$2
+        if (p !~ /^[A-Za-z_][A-Za-z_0-9]*$/ || p in kind) fail("invalid or duplicate procedure")
+        kind[p]=$1
+        if ($1=="raw") {
+            if (NF!=3 || $3!="unpriced") fail("bad raw")
+        } else claim(p)
+        next
+    }
+    if (!NF || (!p && $1!="row")) next
+    if ($1!="row" || kind[p]!="work" || !dec($2) || $2+0!=rows[p]+0 ||
+        !sub(/^instructions=/,"",$3) || !dec($3)) fail("invalid row")
+    r=rows[p]++; k=p SUBSEP r
+    start[k]=total[p]+0; total[p]+=$3; cost[k]=$3+0
+    i=4
+    if ($i ~ /^call=[A-Za-z_][A-Za-z_0-9]*$/) callee[k]=substr($(i++),6)
+    if ($i ~ /^next=/) {
+        v=substr($(i++),6); if (!dec(v) || v+0!=r+1) fail("bad next")
+        falls[k]=1
+    }
+    if ($i ~ /^branch=/) {
+        v=substr($(i++),8); if (!dec(v)) fail("bad branch")
+        jump[k]=v+0
+    }
+    if (i!=NF+1 || (!cost[k] && (!falls[k] || k in jump || k in callee))) fail("bad row fields")
+    next
+}
+$0=="DISASSEMBLY" { dis=1; p=""; next }
+!dis {
+    if ($3 !~ /^fk_[0-9]+_/) next
+    p=$3; sub(/^fk_[0-9]+_/,"",p); a=addr($1)
+    if ($2!="T" || !(p in kind) || p in symbol || a in entry) fail("unexpected or duplicate symbol")
+    split($3,parts,"_"); arity[p]=parts[2]+0
+    symbol[p]=a; entry[a]=p; next
+}
+$1 ~ /^[0-9a-f]+:$/ {
+    sub(/:$/,"",$1); a=addr($1)
+    if (a in entry) { p=entry[a]; seen[p]++; r=0 }
+    if (!p) next
+    if (kind[p]=="raw") {
+        if (a==symbol[p] && $2=="push" && $3=="%rbp") fail("priced prologue marked raw")
+        next
+    }
+    n=count[p]++; pc[p,n]=a
+    while (r<rows[p] && n>=start[p,r]+cost[p,r]) r++
+    if (r>=rows[p]) fail("extra instruction " a)
+    k=p SUBSEP r; op=$2; last=(n+1==start[k]+cost[k])
+    if (!r) {
+        if (cost[k]!=2+(frame[p]>0)+arity[p] || !falls[k] || k in jump || k in callee) fail("bad prologue count")
+        if (n==0 && op=="push" && $3=="%rbp") next
+        if (n==1 && op=="mov" && $3=="%rsp,%rbp") next
+        if (n==2 && frame[p] && op=="sub" && $3==sprintf("$0x%x,%%rsp",frame[p])) next
+        slot=n-1-(frame[p]>0)
+        if (slot>0 && slot<=6 && slot*8<=frame[p] && op=="mov" && $3==reg[slot] sprintf(",-0x%x(%%rbp)",slot*8)) next
+        fail("frame or argument mismatch " a)
+    }
+    if (op=="call") {
+        if (!(k in callee) || ++calls[k]!=1 || !(callee[k] in symbol) || addr($3)!=symbol[callee[k]]) fail("wrong call " a)
+        if (n-start[k]!=arity[callee[k]] || cost[k]>arity[callee[k]]+2) fail("call layout " a)
+    } else if (op ~ /^j(mp|e|ne|a|ae|b|be)$/) {
+        if (cost[k]!=(op=="jmp" ? 1 : 4)) fail("branch layout " a)
+        if (!last || !(k in jump) || (op!="jmp")!=(falls[k]+0)) fail("wrong branch " a)
+        target[k]=addr($3)
+    } else if (op=="ret") {
+        if (!last || falls[k] || k in jump || NF!=2 || prev!="leave" || cost[k]!=3) fail("wrong return " a)
+    } else if (op !~ /^(mov|movabs|movzb[lq]|movzw[lq]|lea|add|sub|imul|mul|div|and|or|xor|shl|shr|cmovb|cmp|leave|nop)$/ ||
+               (op=="leave" && (falls[k] || k in jump || n+2!=start[k]+cost[k]))) fail("unexpected " op " at " a)
+    if (last && !(k in jump) && !falls[k] && op!="ret") fail("missing return")
+    prev=op; next
+}
+END {
+    if (failed) exit 1
+    if (!priced || !dis) fail("empty closure")
+    for (p in kind) {
+        if (seen[p]!=1) fail("missing entry")
+        if (kind[p]=="raw") continue
+        if (!total[p] || count[p]!=total[p]) fail("instruction count mismatch")
+        for (r=0;r<rows[p];r++) {
+            k=p SUBSEP r
+            if (falls[k] && r+1>=rows[p]) fail("fallthrough past end")
+            if (k in callee && (!calls[k] || !falls[k] || k in jump)) fail("missing or misplaced call")
+            if (k in jump && (!(k in target) || jump[k]>=rows[p] || cost[p,jump[k]]!=0 ||
+                              target[k]!=pc[p,start[p,jump[k]]])) fail("branch target mismatch row " r)
+        }
+    }
+    print "import SystemWork"
+    print "theorem d0 : WLE 0 0 := wRefl 0"
+    for (i=1;i<=priced;i++) quote(name[i])
+}
+
+# Quote exactly the linked rows as SystemWork terms. No source-level price
+# table here. Hash-cons repeated expressions; sharing does not remove visits.
+# Bounds guessed while building a proof term are NOT acceptance conditions:
+# the final theorem types use the numbers in the actual report.
+function nat(n) {
+    if (n < 0 || n > 4096) fail("work witness exceeds supported numeral range")
+    return n
+}
+# A literal elaborates to a Church numeral. Intern large operands once.
+function num(n) {
+    if (n<=8) return n
+    if (!(n in literal)) {
+        print "def n" n " : WN := " n
+        literal[n]=1
+    }
+    return "n" n
+}
+function inc(d,  u,v) {
+    if (d in delta) return
+    if (d==1) print "theorem d1 : WLE 0 1 := wMore 0 0 d0"
+    else {
+        u=int(d/2); v=d-u; inc(u); inc(v)
+        print "theorem d" d " : WLE 0 " num(d) " := wLeSum " num(u) " " num(v) " d" u " d" v
+    }
+    delta[d]=1
+}
+function le(a,b,  d) {
+    if (a==b) return "(wRefl " num(a) ")"
+    if (a>b) fail("bad range inclusion")
+    d=nat(b-a); inc(d)
+    return "(wPad " num(d) " " num(a) " d" d ")"
+}
+function exact(n,  id,u,v) {
+    if (n in unit) return unit[n]
+    nat(n)
+    if (n>1) {
+        u=exact(int(n/2)); v=exact(n-int(n/2)); id=compose(u,v,0)
+    } else {
+        id=++nodes; lo[id]=hi[id]=n
+        print "def r" id " : WRun := wExact " n
+        print "theorem b" id " : WRange r" id " " n " " n " := " (n ? "wTick 0 wNil" : "wNil")
+    }
+    unit[n]=id; return id
+}
+function compose(a,b,fork,  key,id,l,h,op,args,proof) {
+    if (!a || !b) fail("missing work expression")
+    key=a SUBSEP b SUBSEP fork
+    if (key in expr) return expr[key]
+    id=++nodes; expr[key]=id
+    l=lo[a]+lo[b]; h=hi[a]+hi[b]
+    op="wThen"; args="r" a " r" b " " num(lo[a]) " " num(hi[a]) " " num(lo[b]) " " num(hi[b])
+    proof=" b" a " b" b
+    if (fork) {
+        op="wEither"; l=lo[a]<lo[b] ? lo[a] : lo[b]; h=hi[a]>hi[b] ? hi[a] : hi[b]
+        proof="wFork " args " " num(l) " " num(h) proof " " le(l,lo[a]) " " le(l,lo[b]) " " le(hi[a],h) " " le(hi[b],h)
+    } else proof="wJoin " args proof
+    lo[id]=nat(l); hi[id]=nat(h)
+    print "def r" id " : WRun := " op " r" a " r" b
+    print "theorem b" id " : WRange r" id " " num(l) " " num(h) " := " proof
+    return id
+}
+function visit(k,  a,b) {
+    a=exact(cost[k])
+    if (k in callee) {
+        b=path(callee[k],0)
+        a=compose(a,b,0)
+    }
+    return a
+}
+function path(f,i,  k,a,b,c) {
+    k=f SUBSEP i
+    if (k in memo) return memo[k]
+    if (active[k]++ || !(k in cost)) fail("cycle or raw call in finite bill")
+    a=visit(k)
+    if (falls[k]) b=path(f,i+1)
+    if (k in jump) {
+        c=path(f,jump[k]); b=b ? compose(b,c,1) : c
+    }
+    if (b) a=compose(a,b,0)
+    memo[k]=a; return a
+}
+# Stop *after* charging the designated test, or at return for the exit leg.
+function leg(f,i,stop,  n,k,a,b) {
+    for (n=0;n<rows[f];n++) {
+        k=f SUBSEP i; b=visit(k); a=n ? compose(a,b,0) : b
+        if (lo[a]!=hi[a]) fail("nonexact trip cost")
+        if (i==stop) return a
+        if (falls[k] && k in jump) fail("second choice in linear bill")
+        if (falls[k]) i++
+        else if (k in jump) i=jump[k]
+        else if (stop==-1) return a
+        else break
+    }
+    fail("bad repeat edge")
+}
+function linear(f,  i,k,a,b,c,side) {
+    i=test[f]; k=f SUBSEP i; side=repeatFall[f]
+    if (!falls[k] || !(k in jump)) fail("missing loop test")
+    a=leg(f,0,i); b=leg(f,(side ? i+1 : jump[k]),i); c=leg(f,(side ? jump[k] : i+1),-1)
+    print "theorem kernelBill_" f " : WLinear r" a " r" b " r" c " " base[f] " " slope[f] " :="
+    print "  wLinear r" a " r" b " r" c " " num(lo[a]) " " num(lo[b]) " " num(lo[c]) " b" a " b" b " b" c " (wSame (wAdd " num(lo[a]) " " num(lo[b]) "))"
+}
+# A stack sample is the local activation alone, or that activation plus
+# one active child's sample. Sequential calls and local back edges do not
+# accumulate frames. +16: the pushed return address and saved base pointer.
+function stack(f,  i,k,a,b) {
+    if (f in depth) return depth[f]
+    if (entered[f]++ || !(f in frame)) fail("recursive or raw stack")
+    a=exact(0)
+    for (i=0;i<rows[f];i++) {
+        k=f SUBSEP i
+        if (k in callee) {
+            b=stack(callee[k]); a=compose(a,b,1)
+        }
+    }
+    b=exact(frame[f]+16); depth[f]=compose(b,a,0); return depth[f]
+}
+function quote(f,  a) {
+    if (f in test) linear(f)
+    else if (f in base) {
+        a=path(f,0)
+        print "theorem kernelBill_" f " : WRange r" a " " base[f] " " upper[f] " := b" a
+    }
+    if (f in peak) {
+        a=stack(f)
+        print "theorem kernelStack_" f " : WRange r" a " " (frame[f]+16) " " peak[f] " := b" a
+    }
+}

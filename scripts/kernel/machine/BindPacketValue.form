@@ -1,0 +1,95 @@
+import BindReading
+import BindTapeFlow
+
+# Interpret the decoder in the stateful reader. The caller chooses the
+# memory, word operators and interning operations, never the reply of a
+# successful leaf, pair or commitment. Commands below act on this heap.
+def ftNodes (V S : Type1) : Type1 := V -> V -> V -> BXRel V S
+def ftWords (V S : Type1) : Type1 := V -> V -> BXRel V S
+
+def ftSorts : W64 := 0x20
+def ftFrames : W64 := 0x2000
+def ftRows : W64 := 0x4000
+def ftCount : W64 := 0x80000
+
+def ftMake (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) : V -> V -> BXCode V S :=
+  Plan_bktLeaf_make V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (k a b : V) => bxUse V S (nodes k a b)) (fun (a b : V) => bxBlock V S)
+
+def ftLeaf (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) :
+    V -> V -> V -> V -> V -> BXCode V S :=
+  Plan_bktLeaf V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (k a b : V) => bxUse V S (nodes k a b)) (ftMake V S lit plus sat mul less get put nodes words)
+
+def ftPair (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) : V -> V -> BXCode V S :=
+  Plan_bktPair V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (k a b : V) => bxUse V S (nodes k a b))
+
+def ftCommit (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) :
+    V -> V -> V -> V -> BXCode V S :=
+  Plan_bktCommit V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S less) plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (k a : V) => bxUse V S (bxRun V S (ftPair V S lit plus sat mul less get put nodes words k a)))
+    (fun (a b : V) => bxUse V S (words a b))
+    (fun (k a b : V) => bxUse V S (nodes k a b))
+
+# Reference reads are from this invocation's completed prefix; the
+# branch for the first two tags instead reports an actual interning call.
+def ftValue (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (nodes : ftNodes V S)
+    (k a d table i : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let make := nodes k a z s v t;
+  forall (P : Prop),
+    (BCIdent V k z -> less a (lit ftSorts) -> make -> P) ->
+    (BCDiff V k z -> BCDiff V a z -> BCIdent V k o -> BCNever (less d a) -> make -> P) ->
+    (BCDiff V k z -> BCDiff V a z -> BCDiff V k o -> BCNever (less i a) ->
+      BCIdent S s t -> BCIdent V (get s (plus table (mul (sat a o) (lit bvStride))) (lit bvSixteen)) v -> P) -> P
+
+def ftJoined (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V) (nodes : ftNodes V S)
+    (k p : V) (s : S) (v : V) (t : S) : Prop :=
+  nodes k (get s p (lit bvZero)) (get s p (lit bvEight)) s v t
+
+def ftPosted (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (k base table i : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let row := plus table (mul i (lit bvStride));
+  forall (P : Prop), (forall (decl word ref : V) (m u w : S),
+    ftJoined V S lit get nodes k base s decl m -> BCDiff V decl z ->
+    words (get m row z) (get m row (lit bvEight)) m word u -> BCDiff V word z ->
+    nodes (lit bvTwo) word decl u ref w -> BCDiff V ref z ->
+    BCIdent S (put w (plus row (lit bvSixteen)) z ref) t -> BCIdent V (lit bvOne) v -> P) -> P
+
+def FTLeaf : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (k a d table i : V) (s : S) (v : V) (t : S),
+  bxRun V S (ftLeaf V S lit plus sat mul less get put nodes words k a d table i) s v t -> BCDiff V v (lit bvZero) ->
+  ftValue V S lit plus sat mul less get nodes k a d table i s v t
+
+def FTPair : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (k p : V) (s : S) (v : V) (t : S),
+  bxRun V S (ftPair V S lit plus sat mul less get put nodes words k p) s v t ->
+  ftJoined V S lit get nodes k p s v t
+
+def FTCommit : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (k base table i : V) (s : S) (v : V) (t : S),
+  bxRun V S (ftCommit V S lit plus sat mul less get put nodes words k base table i) s v t -> BCDiff V v (lit bvZero) ->
+  ftPosted V S lit plus sat mul less get put nodes words k base table i s v t

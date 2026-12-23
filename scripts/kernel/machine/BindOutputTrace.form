@@ -1,0 +1,45 @@
+import BindFilesFlow
+import BindReading
+
+# The report uses the same write loop as the staged files, with no
+# open or close. An observed successful result determines every write,
+# the residual byte count and its successor state.
+def BEWriter (V S : Type1) : Type1 := V -> V -> V -> BXCode V S
+
+def beNext (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (go : BEWriter V S) : BEWriter V S :=
+  Plan_bindWrite_next V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (i d a n : V) => bxUse V S (io i d a n)) go
+
+def beSend (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (go : BEWriter V S) : BEWriter V S :=
+  Plan_bindWrite V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (i d a n : V) => bxUse V S (io i d a n)) go
+
+def BEOutput (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (fd ptr size : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (go : BEWriter V S),
+    (forall (I : BEWriter V S -> Prop), I (fun (d p n : V) => bxBlock V S) ->
+      (forall (r : BEWriter V S), I r -> I (beNext V S lit plus sat less io r)) -> I go) ->
+    bxRun V S (beSend V S lit plus sat less io go fd ptr size) s v t -> P) -> P
+
+def BESent (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (fd ptr size : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  forall (I : V -> V -> S -> Prop),
+    (forall (a r : V) (u : S), BCIdent V r z -> BCIdent S u t -> BCIdent V (lit bvOne) v -> I a r u) ->
+    (forall (a r n : V) (u b : S), BCDiff V r z -> io (lit bvOne) fd a r u n b -> BCIdent V n e -> I a r b -> I a r u) ->
+    (forall (a r n : V) (u b : S), BCDiff V r z -> io (lit bvOne) fd a r u n b -> BCDiff V n e -> BCDiff V n z ->
+      BCNever (less r n) -> I (plus a n) (sat r n) b -> I a r u) -> I ptr size s
+
+def BEWrite : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (fd ptr size : V) (s : S) (v : V) (t : S),
+  BEOutput V S lit plus sat less io fd ptr size s v t -> BCDiff V v (lit bvZero) ->
+  BESent V S lit plus sat less io fd ptr size s v t

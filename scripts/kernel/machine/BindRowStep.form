@@ -1,0 +1,54 @@
+import BindRowTrial
+import BindRowUnroll
+
+# Transport the continuation result at each guarded read.
+theorem drStepRead (cell : FZCell) (V : Type1) (lit : W64 -> V) (load plus : V -> V -> V) (zone : V -> Prop) (join : BMJoin V) (low : V -> V) (post : V -> Prop)
+    (p i : V) (k : V -> DRCode V) (g : V -> BVPost V)
+    (link : forall (x : V), drFollows V (fzHeld V lit load plus zone join low) post (k x) (g x)) :
+    drFollows V (fzHeld V lit load plus zone join low) post (drRead V lit plus zone join low p i k) (g (load p i)) :=
+  fun (s : FXHeap V) (ok : fzHeld V lit load plus zone join low s)
+      (run : drRead V lit plus zone join low p i k s (fun (u : FXHeap V) => post)) =>
+    run (g (load p i) post) (fun (z : zone p) (f : VRField V lit i) (aligned : fyAligned V lit low (plus p i))
+        (next : k (fxReadAt V lit plus join (fxRam V s) (plus p i)) s (fun (u : FXHeap V) => post)) =>
+      cell V lit load plus zone join low s p i ok z f aligned (fun (x : V) => g x post)
+        (link (fxReadAt V lit plus join (fxRam V s) (plus p i)) s ok next))
+
+theorem drStepCase (V : Type1) (good : FXHeap V -> Prop) (post : V -> Prop) (x y : V)
+    (l r : DRCode V) (a b : BVPost V) (hl : drFollows V good post l a) (hr : drFollows V good post r b) :
+    drFollows V good post (bxBranch V (FXHeap V) (BCIdent V) x y l r) (bvSplit V (BCIdent V) x y a b) :=
+  fun (s : FXHeap V) (ok : good s)
+      (run : bxBranch V (FXHeap V) (BCIdent V) x y l r s (fun (u : FXHeap V) => post))
+      (P : Prop) (yes : BCIdent V x y -> a post -> P) (no : BCDiff V x y -> b post -> P) =>
+    run P (fun (e : BCIdent V x y) (h : l s (fun (u : FXHeap V) => post)) => yes e (hl s ok h))
+      (fun (e : BCDiff V x y) (h : r s (fun (u : FXHeap V) => post)) => no e (hr s ok h))
+
+theorem drStep : FZCell -> DRStep :=
+  fun (cell : FZCell) (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+      (less : V -> V -> Prop) (keep zone : V -> Prop) (join : BMJoin V) (low : V -> V) (test : V -> BXRel V (FXHeap V))
+      (a : DRScan V) (b : BVScan V) (valid : DRValid V lit load plus sat less keep zone join low test)
+      (linked : DRLinked V (fzHeld V lit load plus zone join low) a b)
+      (post : V -> Prop) (take : V -> DRCode V) (give : V -> BVPost V)
+      (link : forall (x : V), drFollows V (fzHeld V lit load plus zone join low) post (take x) (give x)) (t n : V) =>
+    let good := fzHeld V lit load plus zone join low;
+    let z := lit bvZero;
+    let o := lit bvOne;
+    let i := lit bvSixteen;
+    let p := plus t (lit bvStride);
+    let m := sat n o;
+    let k := fun (x : V) => bxBranch V (FXHeap V) (BCIdent V) x z (take z) (a take p m);
+    let g := fun (x : V) => bvSplit V (BCIdent V) x z (give z) (b give p m);
+    let check := VRCheck V lit load plus sat less keep;
+    let act := fun (d : V) => bxUse V (FXHeap V) (test d) k;
+    let spec := fun (d : V) => bvOccurs V (check d) g;
+    let row := fun (r : V) => bxBranch V (FXHeap V) (BCIdent V) r z (take z) (drRead V lit plus zone join low r i act);
+    let view := fun (r : V) => bvSplit V (BCIdent V) r z (give z) (spec (load r i));
+    drStepCase V good post n z (take o) (drRead V lit plus zone join low t i row) (give o) (view (load t i)) (link o)
+      (drStepRead cell V lit load plus zone join low post t i row view (fun (r : V) =>
+        drStepCase V good post r z (take z) (drRead V lit plus zone join low r i act) (give z) (spec (load r i)) (link z)
+          (drStepRead cell V lit load plus zone join low post r i act spec (fun (d : V) (s : FXHeap V) (ok : good s)
+              (run : act d s (fun (u : FXHeap V) => post)) (P : Prop)
+              (use : forall (x : V), check d x -> g x post -> P) =>
+            run P (fun (x : V) (v : FXHeap V) (trial : test d s x v) (next : k x v (fun (u : FXHeap V) => post)) =>
+              valid d s x v ok trial P (fun (fresh : good v) (hit : check d x) =>
+                use x hit (drStepCase V good post x z (take z) (a take p m) (give z) (b give p m)
+                  (link z) (linked post take give link p m) v fresh next)))))))

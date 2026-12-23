@@ -1,0 +1,264 @@
+import BindRamGuard
+import BindFlatFork
+import BindFlatLoad
+import BindFlatStore
+
+# Paired concrete and abstract continuations for each linked entry.
+# Specialization at a node read uses vrLoadLaw, at a fresh triple
+# vrAllocation, at a recursive call the corresponding induction claim.
+
+# Apply the abstract step once at the entry to a trace.
+theorem vrEntryPaid (V : Type1) (z : V) (r : V -> VRCode V) (w : V -> BVPost V)
+    (k : VRK V z r w) (P : V -> Prop) (ok : bvPaid V z w P) :
+    forall (s : VRHeap V) (x : V) (t : VRHeap V),
+      bxRun V (VRHeap V) (vrPay V z r) s x t -> vrClaims V z P s x t :=
+  fun (s : VRHeap V) (x : V) (t : VRHeap V)
+      (trace : bxRun V (VRHeap V) (vrPay V z r) s x t) (nz : BCDiff V x z) =>
+    vrPayLaw V z r w k s x t trace nz P ok
+
+theorem vrEntryRead (V : Type1) (z : V) (add : V -> V -> V) (sel : VRSel V) (image : VRHeap V) (p i : V)
+    (miss : BRSMiss V sel) (r : V -> VRCode V) (w : V -> BVPost V)
+    (k : VRK V z r w) (P : V -> Prop) (ok : bvRead V (vrFields V add image) p i w P) :
+    forall (s : VRHeap V) (x : V) (t : VRHeap V),
+      bxRun V (VRHeap V) (vrLoad V add sel image p i r) s x t -> vrClaims V z P s x t :=
+  fun (s : VRHeap V) (x : V) (t : VRHeap V)
+      (trace : bxRun V (VRHeap V) (vrLoad V add sel image p i r) s x t) (nz : BCDiff V x z) =>
+    vrLoadLaw V z add sel image p i r w miss k s x t trace nz P ok
+
+# Pass each shared continuation together with its simulation law.
+theorem vrDoForce (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel
+  V) (image : VRHeap V) (tail pool : V)
+  (hit : VRHit V sel) (miss : BRSMiss V sel)
+  (runForce : V -> V -> V -> Prop)
+  (runEval : V -> V -> V -> V -> Prop)
+  (step : BVStepForce V lit (vrFields V plus image) plus sat less runForce runEval) :
+  VRStepForce V lit plus sat less sel image tail pool
+    (fun (p q : V) => vrClaims V (lit bvZero) (runForce p q))
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runEval p q j)) :=
+  fun (pV pDepth : V) =>
+    let z := lit bvZero;
+    let fields := vrFields V plus image;
+    let call := fun (a b : V) => runEval a b pDepth;
+    let load := vrLoad V plus sel image pV;
+    let read := bvRead V fields pV;
+    let rightR := fun (a b : V) => vrTail V z (call a b);
+    let rightW := fun (a b : V) => bvTailCall V z (call a b);
+    let leftR := fun (a : V) => load (lit bvSixteen) (rightR a);
+    let leftW := fun (a : V) => read (lit bvSixteen) (rightW a);
+    let law := vrLoadLaw V z plus sel image pV;
+    (fun (yesR : VRCode V) (yesW : BVPost V)
+         (yesLaw : VRMap V z yesR yesW) =>
+      let noR := bxReturn V (VRHeap V) pV;
+      let noW := bvRet V z pV;
+      vrEntryRead V z plus sel image pV z miss
+        (fun (tag : V) => bxBranch V (VRHeap V) (BCIdent V) tag (lit bvTen) yesR noR)
+        (fun (tag : V) => bvBranch V (BCIdent V) tag (lit bvTen) yesW noW)
+        (fun (tag : V) => vrForkLaw V z (BCIdent V) tag (lit bvTen) yesR noR yesW noW
+          yesLaw (vrReturnLaw V z pV))
+        (runForce pV pDepth))
+        (load (lit bvEight) leftR)
+        (read (lit bvEight) leftW)
+      (law (lit bvEight) leftR leftW miss (fun (a : V) =>
+          law (lit bvSixteen) (rightR a) (rightW a) miss
+            (fun (b : V) => vrTailLaw V z (call a b))))
+      (step pV pDepth)
+
+theorem vrDoGet (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (image : VRHeap V) (tail pool : V)
+  (hit : VRHit V sel) (miss : BRSMiss V sel)
+  (runGet : V -> V -> V -> V -> Prop)
+  (runForce : V -> V -> V -> Prop)
+  (step : BVStepGet V lit (vrFields V plus image) plus sat less runGet runForce) :
+  VRStepGet V lit plus sat less sel image tail pool
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runGet p q j))
+    (fun (p q : V) => vrClaims V (lit bvZero) (runForce p q)) :=
+  fun (pI pEnv pDepth : V) =>
+    let z := lit bvZero;
+    let fields := vrFields V plus image;
+    let one := lit bvOne;
+    let node := vrNew V lit plus sel less image tail pool one pI z;
+    let fresh := BVNode V lit fields one pI z;
+    let load := vrLoad V plus sel image pEnv;
+    let read := bvRead V fields pEnv;
+    let law := vrLoadLaw V z plus sel image pEnv;
+    let branch := bxBranch V (VRHeap V) (BCIdent V);
+    let split := bvBranch V (BCIdent V);
+    let fork := vrForkLaw V z (BCIdent V);
+    let defer := fun (d x : V) => runGet (sat pI one) x d;
+    let headR := fun (d x : V) => vrTail V z (runForce x d);
+    let headW := fun (d x : V) => bvTailCall V z (runForce x d);
+    let restR := fun (d x : V) => vrTail V z (defer d x);
+    let restW := fun (d x : V) => bvTailCall V z (defer d x);
+    (fun (nextR : V -> VRCode V) (nextW : V -> BVPost V)
+         (nextLaw : forall (d : V), VRMap V z (nextR d) (nextW d)) =>
+      let emptyR := bxUse V (VRHeap V) node (bxReturn V (VRHeap V));
+      let emptyW := bvTailCall V z fresh;
+      vrEntryPaid V z (fun (d : V) => branch pEnv z emptyR (nextR d))
+        (fun (d : V) => split pEnv z emptyW (nextW d))
+        (fun (d : V) => fork pEnv z emptyR (nextR d) emptyW (nextW d)
+          (vrUseLaw V z node fresh (bxReturn V (VRHeap V)) (bvRet V z)
+            (vrAllocation V lit plus sel less image tail pool one pI z hit miss) (vrReturnLaw V z))
+          (nextLaw d))
+        (runGet pI pEnv pDepth))
+      (fun (d : V) => branch pI one
+        (load (lit bvEight) (headR d)) (load (lit bvSixteen) (restR d)))
+      (fun (d : V) => split pI one
+        (read (lit bvEight) (headW d)) (read (lit bvSixteen) (restW d)))
+      (fun (d : V) => (fork pI one (load (lit bvEight) (headR d)) (load (lit bvSixteen) (restR d))
+          (read (lit bvEight) (headW d)) (read (lit bvSixteen) (restW d))
+          (law (lit bvEight) (headR d) (headW d) miss (fun (x : V) => vrTailLaw V z (runForce x d)))
+          (law (lit bvSixteen) (restR d) (restW d) miss (fun (x : V) => vrTailLaw V z (defer d x)))))
+      (step pI pEnv pDepth)
+
+theorem vrDoEnter (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel
+  V) (image : VRHeap V) (tail pool : V)
+  (hit : VRHit V sel) (miss : BRSMiss V sel)
+  (runEnter : V -> V -> V -> V -> Prop)
+  (runEval : V -> V -> V -> V -> Prop)
+  (step : BVStepEnter V lit (vrFields V plus image) plus sat less runEnter runEval) :
+  VRStepEnter V lit plus sat less sel image tail pool
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runEnter p q j))
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runEval p q j)) :=
+  fun (pF pX pDepth : V) =>
+    let z := lit bvZero;
+    let fields := vrFields V plus image;
+    let offset := lit bvSixteen;
+    let node := vrNew V lit plus sel less image tail pool (lit bvThree) pX;
+    let fresh := BVNode V lit fields (lit bvThree) pX;
+    let nextR := fun (body : V) => vrNext V z (fun (env : V) => vrTail V z (runEval body env pDepth));
+    let nextW := fun (body : V) => bvNextCode V z (fun (env : V) => bvTailCall V z (runEval body env pDepth));
+    (fun (makeR : V -> V -> VRCode V) (makeW : V -> V -> BVPost V)
+         (makeLaw : forall (e : V), VRK V z (makeR e) (makeW e)) =>
+      let load := vrLoad V plus sel image;
+      let read := bvRead V fields;
+      let law := vrLoadLaw V z plus sel image;
+      let bodyR := fun (t e : V) => load t offset (makeR e);
+      let bodyW := fun (t e : V) => read t offset (makeW e);
+      vrEntryRead V z plus sel image pF (lit bvEight) miss
+        (fun (t : V) => load pF offset (bodyR t)) (fun (t : V) => read pF offset (bodyW t))
+        (fun (t : V) => law pF offset (bodyR t) (bodyW t) miss (fun (e : V) =>
+          law t offset (makeR e) (makeW e) miss (makeLaw e)))
+        (runEnter pF pX pDepth))
+      (fun (e body : V) => bxUse V (VRHeap V) (node e) (nextR body))
+      (fun (e body : V) => bvCall V z (fresh e) (nextW body))
+      (fun (e body : V) =>
+          vrUseLaw V z (node e) (fresh e) (nextR body) (nextW body)
+            (vrAllocation V lit plus sel less image tail pool (lit bvThree) pX e hit miss)
+            (vrNextLaw V z (fun (env : V) => vrTail V z (runEval body env pDepth))
+              (fun (env : V) => bvTailCall V z (runEval body env pDepth))
+              (fun (env : V) => vrTailLaw V z (runEval body env pDepth))))
+      (step pF pX pDepth)
+
+theorem vrDoInvoke (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel
+  V) (image : VRHeap V) (tail pool : V)
+  (hit : VRHit V sel) (miss : BRSMiss V sel)
+  (runInvoke : V -> V -> V -> V -> Prop)
+  (runEnter : V -> V -> V -> V -> Prop)
+  (step : BVStepInvoke V lit (vrFields V plus image) plus sat less runInvoke runEnter) :
+  VRStepInvoke V lit plus sat less sel image tail pool
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runInvoke p q j))
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runEnter p q j)) :=
+  fun (pF pX pDepth : V) =>
+    let z := lit bvZero;
+    let fields := vrFields V plus image;
+    let call := runEnter pF pX pDepth;
+    let node := vrNew V lit plus sel less image tail pool (lit bvSix) pF pX;
+    let fresh := BVNode V lit fields (lit bvSix) pF pX;
+    let noR := bxUse V (VRHeap V) node (bxReturn V (VRHeap V));
+    let noW := bvTailCall V z fresh;
+    vrEntryRead V z plus sel image pF z miss
+      (fun (tag : V) => bxBranch V (VRHeap V) (BCIdent V) tag (lit bvFive) (vrTail V z call) noR)
+      (fun (tag : V) => bvBranch V (BCIdent V) tag (lit bvFive) (bvTailCall V z call) noW)
+      (fun (tag : V) => vrForkLaw V z (BCIdent V) tag (lit bvFive)
+        (vrTail V z call) noR (bvTailCall V z call) noW (vrTailLaw V z call)
+        (vrUseLaw V z node fresh (bxReturn V (VRHeap V)) (bvRet V z)
+          (vrAllocation V lit plus sel less image tail pool (lit bvSix) pF pX hit miss) (vrReturnLaw V z)))
+      (runInvoke pF pX pDepth) (step pF pX pDepth)
+
+def vrEvalCasesR (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (image : VRHeap V)
+    (sel : VRSel V) (less : V -> V -> Prop) (tail pool : V)
+    (runEval runInvoke : V -> V -> V -> V -> Prop) (pT pEnv x0 x2 x4 x6 : V) : VRCode V :=
+    bxBranch V (VRHeap V) (BCIdent V) x2 (lit bvTwo) (bxReturn V (VRHeap V) pT) (bxBranch V (VRHeap
+      V) (BCIdent V) x2 (lit bvSix) (vrThen V (lit bvZero) (runEval x4 pEnv x0) (fun (x15 : V) =>
+      bxUse V (VRHeap V) (vrNew V lit plus sel less image tail pool (lit bvTen) x6 pEnv) (fun (x17 :
+      V) => bxBranch V (VRHeap V) (BCIdent V) x17 (lit bvZero) (bxReturn V (VRHeap V) (lit bvZero))
+      (vrTail V (lit bvZero) (runInvoke x15 x17 x0))))) (bxUse V (VRHeap V) (vrNew V lit plus sel
+      less image tail pool x2 pT pEnv) (bxReturn V (VRHeap V))))
+
+def vrEvalCasesW (V : Type1) (lit : W64 -> V) (m : V -> V -> V)
+    (runEval runInvoke : V -> V -> V -> V -> Prop) (pT pEnv x0 x2 x4 x6 : V) : BVPost V :=
+    bvBranch V (BCIdent V) x2 (lit bvTwo) (bvRet V (lit bvZero) pT) (bvBranch V (BCIdent V) x2 (lit
+      bvSix) (bvThen V (lit bvZero) (runEval x4 pEnv x0) (fun (x15 : V) => bvCreate V lit m (lit
+      bvTen) x6 pEnv (fun (x17 : V) => bvBranch V (BCIdent V) x17 (lit bvZero) (bvRet V (lit bvZero)
+      (lit bvZero)) (bvTailCall V (lit bvZero) (runInvoke x15 x17 x0))))) (bvCreate V lit m x2 pT
+      pEnv (bvRet V (lit bvZero))))
+
+theorem vrDoEval (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (image : VRHeap V) (tail pool : V)
+  (hit : VRHit V sel) (miss : BRSMiss V sel)
+  (runEval : V -> V -> V -> V -> Prop)
+  (runGet : V -> V -> V -> V -> Prop)
+  (runInvoke : V -> V -> V -> V -> Prop)
+  (step : BVStepEval V lit (vrFields V plus image) plus sat less runEval runGet runInvoke) :
+  VRStepEval V lit plus sat less sel image tail pool
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runEval p q j))
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runGet p q j))
+    (fun (p q j : V) => vrClaims V (lit bvZero) (runInvoke p q j)) :=
+  fun (pT pEnv pDepth : V) =>
+    let z := lit bvZero;
+    let fields := vrFields V plus image;
+    let load := vrLoad V plus sel image pT;
+    let read := bvRead V fields pT;
+    let law := vrLoadLaw V z plus sel image pT;
+    let branch := bxBranch V (VRHeap V) (BCIdent V);
+    let split := bvBranch V (BCIdent V);
+    let fork := vrForkLaw V z (BCIdent V);
+    let retR := bxReturn V (VRHeap V) pT;
+    let retW := bvRet V z pT;
+    let casesR := vrEvalCasesR V lit plus image sel less tail pool runEval runInvoke pT pEnv;
+    let casesW := vrEvalCasesW V lit fields runEval runInvoke pT pEnv;
+    (fun (leftR : V -> V -> V -> VRCode V) (leftW : V -> V -> V -> BVPost V)
+         (leftLaw : forall (d tag : V), VRK V z (leftR d tag) (leftW d tag)) =>
+      let tagR := fun (d tag : V) => branch tag z retR (load (lit bvEight) (leftR d tag));
+      let tagW := fun (d tag : V) => split tag z retW (read (lit bvEight) (leftW d tag));
+      vrEntryPaid V z (fun (d : V) => load z (tagR d)) (fun (d : V) => read z (tagW d))
+        (fun (d : V) => law z (tagR d) (tagW d) miss (fun (tag : V) =>
+          fork tag z retR (load (lit bvEight) (leftR d tag)) retW (read (lit bvEight) (leftW d tag))
+            (vrReturnLaw V z pT) (law (lit bvEight) (leftR d tag) (leftW d tag) miss (leftLaw d tag))))
+        (runEval pT pEnv pDepth))
+      (fun (d tag a : V) => branch tag (lit bvOne) (vrTail V z (runGet a pEnv d))
+        (load (lit bvSixteen) (casesR d tag a)))
+      (fun (d tag a : V) => split tag (lit bvOne) (bvTailCall V z (runGet a pEnv d))
+        (read (lit bvSixteen) (casesW d tag a)))
+      (fun (d tag a : V) =>
+            let get := runGet a pEnv d;
+            fork tag (lit bvOne) (vrTail V z get) (load (lit bvSixteen) (casesR d tag a))
+              (bvTailCall V z get) (read (lit bvSixteen) (casesW d tag a)) (vrTailLaw V z get)
+              (law (lit bvSixteen) (casesR d tag a) (casesW d tag a) miss (fun (b : V) =>
+                let node := vrNew V lit plus sel less image tail pool;
+                let alloc := vrAllocation V lit plus sel less image tail pool;
+                let fresh := BVNode V lit fields;
+                let use := bxUse V (VRHeap V);
+                let invoke := fun (f x : V) => runInvoke f x d;
+                let callR := fun (f x : V) => vrTail V z (invoke f x);
+                let callW := fun (f x : V) => bvTailCall V z (invoke f x);
+                let makeR := fun (f : V) => use (node (lit bvTen) b pEnv) (vrNext V z (callR f));
+                let makeW := fun (f : V) => bvCall V z (fresh (lit bvTen) b pEnv) (bvNextCode V z (callW f));
+                let eval := runEval a pEnv d;
+                (fun (appR : VRCode V) (appW : BVPost V) (appLaw : VRMap V z appR appW) =>
+                  let otherR := use (node tag pT pEnv) (bxReturn V (VRHeap V));
+                  let otherW := bvTailCall V z (fresh tag pT pEnv);
+                  fork tag (lit bvTwo) retR (branch tag (lit bvSix) appR otherR)
+                    retW (split tag (lit bvSix) appW otherW) (vrReturnLaw V z pT)
+                    (fork tag (lit bvSix) appR otherR appW otherW
+                      appLaw
+                      (vrUseLaw V z (node tag pT pEnv) (fresh tag pT pEnv)
+                        (bxReturn V (VRHeap V)) (bvRet V z) (alloc tag pT pEnv hit miss)
+                        (vrReturnLaw V z))))
+                  (vrThen V z eval makeR) (bvThen V z eval makeW)
+                    (vrThenLaw V z eval makeR makeW (fun (f : V) =>
+                      vrUseLaw V z (node (lit bvTen) b pEnv) (fresh (lit bvTen) b pEnv)
+                        (vrNext V z (callR f)) (bvNextCode V z (callW f))
+                        (alloc (lit bvTen) b pEnv hit miss)
+                        (vrNextLaw V z (callR f) (callW f) (fun (x : V) => vrTailLaw V z (invoke f x))))))))
+      (step pT pEnv pDepth)

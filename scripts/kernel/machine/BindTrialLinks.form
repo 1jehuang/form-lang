@@ -1,0 +1,74 @@
+import BindTrialActions
+
+# Account for every intermediate representation invariant. No law takes
+# a preservation or a refinement hypothesis on an entire checking run.
+def fxLift (V S : Type1) (bus : FXPort V S) (op : VROp V) (s : S) (x : V) (t : S) : Prop :=
+  fxGood V S bus s -> forall (P : Prop), (fxGood V S bus t ->
+    op (fxImage V S bus s) x (fxImage V S bus t) -> P) -> P
+
+def FXLink (V S : Type1) (bus : FXPort V S) (a : BXRel V S) (b : VROp V) : Prop :=
+  forall (s : S) (x : V) (t : S), a s x t -> fxLift V S bus b s x t
+
+def fxSim (V S : Type1) (bus : FXPort V S) (a : BXCode V S) (b : VRCode V) : Prop :=
+  FXLink V S bus (bxRun V S a) (bxRun V (VRHeap V) b)
+
+def FXRet : Prop := forall (V S : Type1) (bus : FXPort V S) (x : V),
+  fxSim V S bus (bxReturn V S x) (bxReturn V (VRHeap V) x)
+
+def FXTest : Prop := forall (V S : Type1) (bus : FXPort V S) (test : V -> V -> Prop)
+    (x y : V) (a b : BXCode V S) (p q : VRCode V), fxSim V S bus a p -> fxSim V S bus b q ->
+  fxSim V S bus (bxBranch V S test x y a b) (bxBranch V (VRHeap V) test x y p q)
+
+def FXUse : Prop := forall (V S : Type1) (bus : FXPort V S) (f : BXRel V S) (g : VROp V),
+  FXLink V S bus f g -> forall (a : V -> BXCode V S) (b : V -> VRCode V),
+  (forall (x : V), fxSim V S bus (a x) (b x)) ->
+    fxSim V S bus (bxUse V S f a) (bxUse V (VRHeap V) g b)
+
+def FXPeek : Prop := forall (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V), FXReads V S bus ->
+  forall (p i : V) (a : V -> BXCode V S) (b : V -> VRCode V), (forall (x : V), fxSim V S bus (a x) (b x)) ->
+    fxSim V S bus (fxPeek V S bus plus p i a) (bxRead V (VRHeap V) (vrFields V plus) p i b)
+
+def FXSave : Prop := forall (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V),
+  FXStores V S bus sel -> forall (p i x : V) (a : BXCode V S) (b : VRCode V), fxSim V S bus a b ->
+    fxSim V S bus (fxSave V S bus plus p i x a) (bxWrite V (VRHeap V) (vrPut V plus sel) p i x b)
+
+def FXWrite : Prop := forall (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V)
+    (may : DVEdit V), FXStores V S bus sel -> forall (p i x : V) (a : BXCode V S) (b : VRCode V),
+  fxSim V S bus a b -> fxSim V S bus (fxWrite V S bus plus sel may p i x a) (dvWrite V plus sel may p i x b)
+
+def FXLocal : Prop := forall (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V)
+    (may watch : DVEdit V) (lit : W64 -> V) (less : V -> V -> Prop) (tail pool : V),
+  fgFunded V S bus lit plus less sel may watch tail pool -> forall (p i x : V) (a : BXCode V S) (b : VRCode V),
+  fxSim V S bus a b -> fxSim V S bus (fxLocal V S bus plus may watch lit less tail pool p i x a) (dvLocal V plus sel may watch p i x b)
+
+def FXReset : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may : DVEdit V), FXReady V S bus sel ->
+  forall (tail work limit q : V), FXLink V S bus (fxReset V S bus lit plus sat less sel may tail work limit q)
+    (dvReset V lit plus sat less sel may tail work limit q)
+
+def FXNext : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (tail pool work d : V),
+  fgPower V S bus lit plus less sel may watch tail pool ->
+  FXLink V S bus (fxNext V S bus lit plus sat less sel may watch tail pool work d)
+    (dvNext V lit plus sat less sel may watch work d)
+
+def FXRank : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (tail pool work a d : V),
+  fgPower V S bus lit plus less sel may watch tail pool ->
+  FXLink V S bus (fxRank V S bus lit plus sat less sel may watch tail pool work a d)
+    (dvRank V lit plus sat less sel may watch work a d)
+
+def fxWordAlloc (V : Type1) (lit : W64 -> V) (add : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+    (tail pool tag a b : V) (s : VRHeap V) (r : V) (t : VRHeap V) : Prop :=
+  brFRun V lit add add sel (vrFork V less) tail pool tag a b s
+    (fun (x : V) (out : VRHeap V) => bxPost V (VRHeap V) r t out x)
+
+def FXAlloc : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V), FXReady V S bus sel -> forall (tail pool k a b : V),
+  FXLink V S bus (fxAlloc V S bus lit plus less tail pool k a b) (fxWordAlloc V lit plus less sel tail pool k a b)
+
+def FXNew : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V), FXReady V S bus sel ->
+  forall (tail pool k a b : V), FXLink V S (fgMarked V S bus lit plus less sel tail)
+    (fxNew V S bus lit plus less may watch tail pool k a b)
+    (dvNew V lit plus less sel may watch tail pool k a b)

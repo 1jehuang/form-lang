@@ -1,0 +1,65 @@
+import BindQueueFields
+import BindCollection
+import BindQueueSubmit
+
+# A byte copy changes neither the PID table nor a disjoint destination.
+def BYCopyWords : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S),
+    BYLens V S lit get rd put wr -> forall (d a n : V) (s t : S),
+    BYBytes V S lit plus sat rd wr d a n s t ->
+    forall (j : V), BCIdent V (get t j (lit bvZero)) (get s j (lit bvZero))
+
+# For choosing proof mode only the first byte of the marker list is
+# needed. This does not need separation between the two strings.
+def BYMarkHead : Prop := BYSpare -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S),
+    BYLens V S lit get rd put wr -> forall (d a n : V) (s t : S),
+    BYBytes V S lit plus sat rd wr d a n s t -> BYSerial V lit plus sat d n ->
+    BCIdent V (rd t d (lit bvZero)) (rd s a (lit bvZero))
+
+def BYRegistered : Prop := BYSave -> BYSpare -> BYCString -> BYTextMove -> BYMarkHead ->
+  forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S) (slots j src out required : V) (s : S) (x : V) (u t : S),
+    BYLens V S lit get rd put wr -> BYLayout V lit plus sat slots ->
+    BYJob V lit plus sat slots j -> BYInput V lit plus sat slots src ->
+    bySave V S lit plus sat rd wr (plus j (lit bySource)) src (lit bvFuel) s x u -> BCDiff V x (lit bvZero) ->
+    BYMarked V S lit rd (bySave V S lit plus sat rd wr) (plus j (lit byNeeds)) out required
+      (wr u (plus j (lit byNeeds)) (lit bvZero) (lit bvZero)) t ->
+    BCDiff V required (lit bvZero) ->
+    BYLetter V S lit plus sat rd (byAt V S lit rd s) src j t
+
+def BYUntouched : Prop := BYSave -> BYSpare -> BYCopyWords ->
+  forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S) (slots j src out required : V) (s : S) (x : V) (u t : S),
+    BYLens V S lit get rd put wr -> BYLayout V lit plus sat slots ->
+    BYJob V lit plus sat slots j ->
+    bySave V S lit plus sat rd wr (plus j (lit bySource)) src (lit bvFuel) s x u -> BCDiff V x (lit bvZero) ->
+    BYMarked V S lit rd (bySave V S lit plus sat rd wr) (plus j (lit byNeeds)) out required
+      (wr u (plus j (lit byNeeds)) (lit bvZero) (lit bvZero)) t ->
+    forall (k : V), BYJob V lit plus sat slots k -> BCDiff V j k -> forall (P : Prop),
+    (BCIdent V (get t k (lit bvZero)) (get s k (lit bvZero)) -> BYQuiet V S lit plus sat rd k s t -> P) -> P
+
+def BYIssued : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (less : V -> V -> Prop) (text number : V -> V -> BYObs V S) (io : V -> V -> V -> V -> BYObs V S)
+    (slots counter prefix head n j : V) (s t : S),
+    BYLens V S lit get rd put wr -> BYClear V lit plus sat slots head -> BYClear V lit plus sat slots counter ->
+    BYLog V S lit plus sat text number slots prefix -> BYJob V lit plus sat slots j ->
+    BYTicket V S lit plus less get put wr text number io counter prefix head n j s t ->
+    forall (P : Prop), (BCDiff V (get t j (lit bvZero)) (lit bvZero) ->
+      (forall (k : V), BYJob V lit plus sat slots k -> BCDiff V j k ->
+        BCIdent V (get t k (lit bvZero)) (get s k (lit bvZero))) ->
+      (forall (k : V), BYJob V lit plus sat slots k -> BYQuiet V S lit plus sat rd k s t) -> P) -> P
+
+def BYReleased : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S) (slots head j : V) (s t : S),
+    BYLens V S lit get rd put wr -> BYClear V lit plus sat slots head ->
+    BCIdent S (byRelease V S lit sat get put head j s) t ->
+    forall (P : Prop), ((forall (x : V), BCIdent V (rd t x (lit bvZero)) (rd s x (lit bvZero))) ->
+      (forall (k : V), BYJob V lit plus sat slots k -> BCDiff V j k ->
+        BCIdent V (get t k (lit bvZero)) (get s k (lit bvZero))) -> P) -> P
+
+def BYStableLetter : Prop := BYTextMove -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (origin other : V -> V) (src j : V) (s t : S),
+    BYLetter V S lit plus sat rd origin src j s -> BYQuiet V S lit plus sat rd j s t ->
+    (forall (x : V), BCIdent V (other x) (origin x)) -> BYLetter V S lit plus sat rd other src j t

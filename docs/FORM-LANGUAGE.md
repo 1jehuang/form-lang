@@ -3,7 +3,7 @@
 From a trusted Linux x86-64 checkout, `./form FILE.form OUT.elf` checks
 all declarations before writing a bare-metal RV64 image. Use a fresh output
 name. `./form --check FILE.form` requires declarations and writes no binary.
-Declaration-only libraries are unchanged. In Form 0.5.0 every ordinary mode,
+Declaration-only libraries are unchanged. In Form 0.6.0 every ordinary mode,
 including checking and proof export, requires a link to executable input:
 
 * For systems, use [architecture 2](#checking-a-system-against-an-architecture)
@@ -259,6 +259,12 @@ a procedure. Every path from entry to a local read must assign it first:
 fail. So would replacing the load with `x = x + 1`. Arguments start assigned.
 
 ### Checking a system against an architecture
+
+Architecture 2 is the supported system path. [Inspect work](FORM-HOST.md#system-work)
+with `--cost`. It counts the instructions emitted for each checked statement,
+including calls. You need not put prices in the architecture. To constrain a
+particular price, add a theorem about its charged interpretation, as in
+[Composed.form](../examples/flow/composed/Composed.form).
 
 Plain `system` requires `--unverified`. To require checks, make
 `system implements Model` the first program line (literal single spaces).

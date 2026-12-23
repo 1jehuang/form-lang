@@ -1,34 +1,14 @@
+import BindSession
 import BindAdmission
 import BindFrameLaw
-
-# Inputs are the possible local transitions for this invocation. Neither
-# the compiler's log nor any of the I/O operations can supply a judgment
-# of the calculus. In particular, replace every one by an unconstrained
-# relation and the typing conclusion still follows.
-def bvFrame (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
-    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
-    (role path : V -> V -> Prop) (read count rebuild : V -> V -> V -> V -> Prop)
-    (unlink tape : V -> V -> V -> V -> V -> Prop)
-    (trailer : V -> V -> V -> V -> V -> V -> V -> Prop)
-    (buf table source log size : V) : BVPost V :=
-  Plan_bkFrame V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
-    plus sat plus mul plus plus plus plus plus
-    (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvRead V load)
-    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V)
-    (fun (x : V) => bvOccurs V (role x)) (fun (x : V) => bvOccurs V (path x))
-    (fun (x y z : V) => bvOccurs V (read x y z))
-    (fun (w x y z : V) => bvOccurs V (unlink w x y z))
-    (fun (x y z : V) => bvOccurs V (count x y z))
-    (fun (t u w x y z : V) => bvOccurs V (trailer t u w x y z))
-    (fun (w x y z : V) => bvOccurs V (tape w x y z))
-    (fun (x y z : V) => bvOccurs V (rebuild x y z))
-    (fun (x y z : V) => bvOccurs V (BVDecision V lit load plus sat mul less keep ex rt x y z))
-    buf table source log size
 
 # One table and count connect the submitted source to the exact
 # declaration judgments. A different invocation cannot discharge this.
 def BVChain : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
     (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (decision : V -> V -> V -> V -> Prop)
+    (project : forall (r t n a : V), decision r t n a -> BVDecision V lit load plus sat mul less keep ex rt r t n a)
+    (retain : V -> V -> V -> V -> V -> Prop)
     (role path : V -> V -> Prop) (read count rebuild : V -> V -> V -> V -> Prop)
     (unlink tape : V -> V -> V -> V -> V -> Prop)
     (trailer : V -> V -> V -> V -> V -> V -> V -> Prop)
@@ -37,13 +17,17 @@ def BVChain : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat mul : V
     (join : forall (bytes n u r : V), BCDiff V n (lit bvZero) ->
       count log size table n -> tape buf bytes table n u -> BCDiff V u (lit bvZero) ->
       rebuild source table n r -> BCDiff V r (lit bvZero) ->
-      BVRows V lit load plus sat less keep table n -> P),
-  bvFrame V lit load plus sat mul less keep ex rt role path read count rebuild unlink tape trailer
+      BVRows V lit load plus sat less keep table n ->
+      BVSession V lit plus decision retain role path read rebuild unlink trailer buf table source log size bytes n r -> P),
+  bvAttempt V lit load plus sat mul less decision retain role path read count rebuild unlink tape trailer
     buf table source log size (fun (x : V) => BCDiff V x (lit bvZero)) -> P
 
 theorem bvChain : BVChain :=
   fun (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
     (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (decision : V -> V -> V -> V -> Prop)
+    (project : forall (r t n a : V), decision r t n a -> BVDecision V lit load plus sat mul less keep ex rt r t n a)
+    (retain : V -> V -> V -> V -> V -> Prop)
     (role path : V -> V -> Prop) (read count rebuild : V -> V -> V -> V -> Prop)
     (unlink tape : V -> V -> V -> V -> V -> Prop)
     (trailer : V -> V -> V -> V -> V -> V -> V -> Prop)
@@ -52,10 +36,10 @@ theorem bvChain : BVChain :=
     (join : forall (bytes n u r : V), BCDiff V n (lit bvZero) ->
       count log size table n -> tape buf bytes table n u -> BCDiff V u (lit bvZero) ->
       rebuild source table n r -> BCDiff V r (lit bvZero) ->
-      BVRows V lit load plus sat less keep table n -> P) =>
+      BVRows V lit load plus sat less keep table n ->
+      BVSession V lit plus decision retain role path read rebuild unlink trailer buf table source log size bytes n r -> P) =>
   let zero := lit bvZero;
   let ok := fun (x : V) => BCDiff V x zero;
-  let decision := BVDecision V lit load plus sat mul less keep ex rt;
   let reply := bvWitnessed V ok;
   bkFrameLaw V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
     plus sat plus mul plus plus plus plus plus
@@ -69,6 +53,7 @@ theorem bvChain : BVChain :=
     (fun (w x y z : V) => bvOccurs V (tape w x y z))
     (fun (x y z : V) => bvOccurs V (rebuild x y z))
     (fun (x y z : V) => bvOccurs V (decision x y z))
+    (fun (w x y z : V) => bvOccurs V (retain w x y z))
     buf table source log size (fun (f : BVPost V) => f ok) (bvSplits V ok)
     role (fun (x : V) => reply (role x)) path (fun (x : V) => reply (path x))
     read (fun (x y z : V) => reply (read x y z))
@@ -78,16 +63,25 @@ theorem bvChain : BVChain :=
     tape (fun (w x y z : V) => reply (tape w x y z))
     rebuild (fun (x y z : V) => reply (rebuild x y z))
     decision (fun (x y z : V) => reply (decision x y z))
+    retain (fun (w x y z : V) => reply (retain w x y z))
     (fun (Q : Prop) => bvFail V zero Q) P
-    (fun (job file bytes rc n t u r a : V)
+    (fun (job file bytes rc n t u r a saved : V)
       (jobIn : role source job) (active : ok job)
       (fileIn : path source file) (present : ok file)
-      (readIn : read file buf (lit 0x800009) bytes) (positive : ok bytes)
-      (unlinkIn : unlink (lit 0x57) file zero zero rc) (removed : BCIdent V rc zero)
+      (readIn : read file buf (lit bvProofBuffer) bytes) (positive : ok bytes)
+      (unlinkIn : unlink (lit bvUnlink) file zero zero rc) (removed : BCIdent V rc zero)
       (countIn : count log size table n) (entries : ok n)
       (line : trailer source file bytes table n (plus log size) t) (complete : ok t)
       (graph : tape buf bytes table n u) (filled : ok u)
       (syntax : rebuild source table n r) (rebuilt : ok r)
-      (trace : decision job table n a) (accepted : ok a) (returned : ok a) =>
+      (trace : decision job table n a) (accepted : ok a)
+      (captured : retain job source table n saved) (stored : ok saved) (returned : ok a) =>
       join bytes n u r entries countIn graph filled syntax rebuilt
-        (bvAccept V lit load plus sat mul less keep ex rt job table n a trace accepted))
+        (bvAccept V lit load plus sat mul less keep ex rt job table n a (project job table n a trace) accepted)
+        (fun (T : Prop) (give : forall (j f c h out value : V), role source j -> ok j ->
+          path source f -> ok f -> read f buf (lit bvProofBuffer) bytes -> ok bytes ->
+          unlink (lit bvUnlink) f zero zero c -> BCIdent V c zero ->
+          trailer source f bytes table n (plus log size) h -> ok h -> rebuild source table n r -> ok r ->
+          decision j table n out -> ok out -> retain j source table n value -> ok value -> T) =>
+          give job file rc t a saved jobIn active fileIn present readIn positive unlinkIn removed
+            line complete syntax rebuilt trace accepted captured stored))

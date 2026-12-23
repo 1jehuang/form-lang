@@ -1,0 +1,67 @@
+import BindLine
+
+# The largest possible range of a name includes its terminating store.
+def BYWindow (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (p n x : V) : Prop :=
+  forall (I : V -> V -> Prop), (forall (k : V), I x k) ->
+    (forall (d k : V), less k (lit byLast) -> I (plus d (lit bvOne)) (plus k (lit bvOne)) -> I d k) -> I p n
+
+# Address conditions only. Name stores cannot wrap around or alias the
+# input line, another queue field, or a byte already copied.
+def BYRegion (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (slots line name : V) : Prop :=
+  let next := fun (x : V) => plus x (lit bvOne);
+  let span := BYWindow V lit plus less;
+  forall (P : Prop), (forall (ok : V -> V -> V -> Prop), ok line name (lit bvZero) ->
+    (forall (a d k : V), ok a d k -> less k (lit byLast) -> ok (next a) (next d) (next k)) ->
+    (forall (a d k : V), ok a d k -> BCDiff V (next a) (lit bvZero)) ->
+    (forall (a d k : V), ok a d k -> forall (x : V), span a k x -> BCDiff V d x) ->
+    (forall (a d k : V), ok a d k -> less k (lit byLast) -> BCNever (span (next d) (next k) d)) ->
+    (forall (a d k : V), ok a d k -> forall (j : V), BYJob V lit plus sat slots j ->
+      BCNever (BYField V lit plus sat j d)) -> P) -> P
+
+# A delimiter, not a caller-supplied length, determines the saved text.
+def BYLiteral (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (old saved : V -> V) (line name n q : V) : Prop :=
+  let next := fun (x : V) => plus x (lit bvOne);
+  forall (I : V -> V -> V -> V -> Prop),
+    (forall (a d k : V), BCIdent V (old a) (lit bySpace) -> BCIdent V (saved d) (lit bvZero) -> I a d k (next a)) ->
+    (forall (a d k h : V), BCDiff V (old a) (lit bySpace) -> BCDiff V (old a) (lit bvZero) ->
+      less k (lit byLast) -> BCIdent V (saved d) (old a) -> I (next a) (next d) (next k) h -> I a d k h) ->
+    I line name n q
+
+def BYWindowSpare : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S), BYByteLens V S lit rd wr ->
+    forall (line d k : V) (s : S) (q : V) (t : S), BYFill V S lit plus less rd wr line d k s q t ->
+    forall (x : V), BCNever (BYWindow V lit plus less d k x) -> BCIdent V (rd t x (lit bvZero)) (rd s x (lit bvZero))
+
+def BYDecoded : Prop := BYWindowSpare -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (slots line name : V) (s : S) (q : V) (t : S), BYByteLens V S lit rd wr ->
+    BYRegion V lit plus sat less slots line name -> BYFill V S lit plus less rd wr line name (lit bvZero) s q t ->
+    forall (P : Prop), (BCDiff V q (lit bvZero) ->
+      BYLiteral V lit plus less (byAt V S lit rd s) (byAt V S lit rd t) line name (lit bvZero) q -> P) -> P
+
+def BYLineKeeps : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (slots line name : V) (s : S) (q : V) (t : S), BYLens V S lit get rd put wr ->
+    BYRegion V lit plus sat less slots line name -> BYFill V S lit plus less rd wr line name (lit bvZero) s q t ->
+    BYUnchanged V S lit plus sat get rd slots s t
+
+def BYPaid (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (rd : S -> V -> V -> V) (done : (V -> V) -> V -> Prop) (name line : V) : Prop :=
+  forall (P : Prop), (forall (s u : S) (q : V), BCDiff V q (lit bvZero) ->
+    BYLiteral V lit plus less (byAt V S lit rd s) (byAt V S lit rd u) line name (lit bvZero) q ->
+    done (byAt V S lit rd u) name -> P) -> P
+
+def BYHandled : Prop := BYLine -> BYLineKeeps -> BYDecoded -> BYWindowSpare ->
+  forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (slots name : V) (done : (V -> V) -> V -> Prop) (submit : V -> V -> V -> BXRel V S)
+    (reap flush : BXRel V S) (idle : BYObs V S), BYLens V S lit get rd put wr ->
+    BYInput V lit plus sat slots name -> BYProtocol V S lit plus sat get rd slots done submit reap flush idle ->
+    forall (line : V) (s : S) (x : V) (t : S),
+    byLine V S lit plus sat less rd wr submit name line s x t -> BCDiff V x (lit bvZero) ->
+    BYSettled V S lit plus sat get rd slots done t -> BYRegion V lit plus sat less slots line name ->
+    forall (P : Prop), (BYSettled V S lit plus sat get rd slots done s ->
+      BYPaid V S lit plus less rd done name line -> P) -> P

@@ -1,0 +1,43 @@
+import BindByteView
+
+# Byte locations in the low-to-high encoding of a system word. A word
+# view is an application of join to exactly eight different lane reads.
+def BMLane (V : Type1) (lit : W64 -> V) (i : V) : Prop :=
+  forall (P : V -> Prop), P (lit bvZero) -> P (lit bvOne) -> P (lit bvTwo) -> P (lit bvThree) ->
+    P (lit bvFour) -> P (lit bvFive) -> P (lit bvSix) -> P (lit bvSeven) -> P i
+
+def BMCodec (V : Type1) (lit : W64 -> V) (join : BMJoin V) (split : V -> V -> V) : Prop :=
+  forall (x : V), BCIdent V x (bmGroup V lit join (split x))
+
+def BMAdd (V : Type1) (plus : V -> V -> V) : Prop :=
+  forall (p i j : V), BCIdent V (plus p i) (plus p j) -> BCIdent V i j
+
+def BMSelect (V : Type1) (sel : BSSelect V V) : Prop :=
+  forall (P : Prop),
+    ((forall (p x y : V), BCIdent V (sel p p x y) x) ->
+     (forall (p q x y : V), BCDiff V p q -> BCIdent V (sel p q x y) y) -> P) -> P
+
+def BMSplit (V : Type1) : Prop :=
+  forall (x y : V) (P : Prop), (BCIdent V x y -> P) -> (BCDiff V x y -> P) -> P
+
+def bmBlast (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (sel : BSSelect V V)
+    (s : V -> V) (p : V) (f : V -> V) (q : V) : V :=
+  let emit := fun (i x : V) => sel (plus p i) q (f i) x;
+  emit (lit bvSeven) (emit (lit bvSix) (emit (lit bvFive) (emit (lit bvFour)
+    (emit (lit bvThree) (emit (lit bvTwo) (emit (lit bvOne) (emit (lit bvZero) (s q))))))))
+
+def BMGroup : Prop := forall (V : Type1) (lit : W64 -> V) (join : BMJoin V) (f g : V -> V),
+  (forall (i : V), BMLane V lit i -> BCIdent V (f i) (g i)) ->
+  BCIdent V (bmGroup V lit join f) (bmGroup V lit join g)
+
+def BMPoint : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (sel : BSSelect V V),
+  BMAdd V plus -> BMSplit V -> BMSelect V sel -> forall (s : V -> V) (p : V) (f : V -> V) (i : V),
+  BMLane V lit i -> BCIdent V (bmBlast V lit plus sel s p f (plus p i)) (f i)
+
+def BMAway : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (sel : BSSelect V V),
+  BMSelect V sel -> forall (s : V -> V) (p : V) (f : V -> V) (q : V),
+  (forall (i : V), BMLane V lit i -> BCDiff V (plus p i) q) ->
+  BCIdent V (bmBlast V lit plus sel s p f q) (s q)
+
+def BMDecide : Prop := forall (V : Type1) (sel : BSSelect V V) (r : V -> V -> Prop),
+  BSFinite V V sel r -> BSExact V r -> forall (z o : V), BCDiff V z o -> BMSplit V

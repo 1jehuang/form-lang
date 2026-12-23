@@ -1,0 +1,89 @@
+import BindInternRun
+import BindAllocation
+
+def bacFork (C A B : Prop) : Prop :=
+  forall (Q : Prop), (C -> A -> Q) -> (BCNever C -> B -> Q) -> Q
+
+# Each failed comparison follows the same link.
+def bacCases (G E R A B T New Fail Hit Miss : Prop)
+    (make : R -> New -> G) (fail : Fail -> G) (hit : Hit -> G) (skip : Miss -> G)
+    (h : bacFork E (bacFork R New Fail) (bacFork A (bacFork B (bacFork T Hit Miss) Miss) Miss)) : G :=
+  h G (fun (e : E) (l : bacFork R New Fail) => l G make (fun (n : BCNever R) => fail))
+    (fun (n : BCNever E) (x : bacFork A (bacFork B (bacFork T Hit Miss) Miss) Miss) => x G
+      (fun (a : A) (y : bacFork B (bacFork T Hit Miss) Miss) => y G
+        (fun (b : B) (z : bacFork T Hit Miss) => z G (fun (yes : T) => hit) (fun (nt : BCNever T) => skip))
+        (fun (nb : BCNever B) => skip))
+      (fun (na : BCNever A) => skip))
+
+# Read the meter through the two final stores.
+def bacGrow (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (count meter dest fresh old : V) (pick : V -> V -> V -> V -> V)
+    (same : forall (q x y : V), BCIdent V (pick q q x y) x)
+    (other : forall (q d x y : V), BCDiff V q d -> BCIdent V (pick q d x y) y)
+    (apart : BCDiff V meter dest) (room : less count (lit bvProofLimit)) :
+    BFGrows V lit plus less count (pick meter dest fresh (pick meter meter (plus count (lit bvOne)) old)) :=
+  let bump := plus count (lit bvOne);
+  let F := BFGrows V lit plus less count;
+  let prior := pick meter meter bump old;
+  let last := pick meter dest fresh prior;
+  other meter dest fresh prior apart (fun (x : V) => F x -> F last) (fun (p : F last) => p)
+    (same meter bump old (fun (x : V) => F x -> F prior) (fun (p : F prior) => p)
+      (fun (Q : Prop) (hit : BCIdent V count bump -> Q)
+        (grow : less count (lit bvProofLimit) -> BCIdent V bump bump -> Q) => grow room (brIRefl V bump)))
+
+# The final slot store preserves the preceding meter store.
+theorem bfCount : BFCount :=
+  fun (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> (BHTRun V)) -> (BHTRun V))
+    (write8 write16 write32 : V -> V -> V -> (BHTRun V) -> (BHTRun V))
+    (heads used pool : V)
+    (tag a b : V) (m : V -> V) (pick : V -> V -> V -> V -> V)
+    (same : forall (q x y : V), BCIdent V (pick q q x y) x)
+    (other : forall (q d x y : V), BCDiff V q d -> BCIdent V (pick q d x y) y)
+    (apart : BCDiff V (plus used (lit bvZero))
+      (plus (BRISlot V lit plus mul shr heads tag a b) (lit bvZero)))
+    (run : BRIScan V (BHTRun V)) (f : V -> V) (v : V)
+    (finite : forall (I : BRIScan V (BHTRun V) -> Prop), I (bhtStop V) ->
+      (forall (t : BRIScan V (BHTRun V)), I t -> I (BRIStep V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick) heads used pool t)) -> I run)
+    (nz : BCDiff V v (lit bvZero)) =>
+    let z := lit bvZero;
+    let meter := plus used z;
+    let count := m meter;
+    let bump := plus count (lit bvOne);
+    let slot := BRISlot V lit plus mul shr heads tag a b;
+    let dest := plus slot z;
+    let fresh := plus pool (mul count (lit bpSpaceWord));
+    let post := fun (s : V -> V) (x : V) => BFGrows V lit plus less count (s meter);
+    let P := post f v;
+    let inv := fun (t : BRIScan V (BHTRun V)) => forall (q head : V), t tag a b slot q head m f v -> P;
+    let ok := fun (r : BHTRun V) => r m f v;
+    let read64 := bhtRead V plus;
+    let ret := bhtRet V;
+    let enter := fun (x : V) => run tag a b slot x x;
+    fun (start : ok (read64 slot z enter)) =>
+    finite inv (fun (q head : V) (h : forall (U : Prop), U) => h P)
+      (fun (t : BRIScan V (BHTRun V)) (ih : inv t) (q head : V) =>
+        let put := BRIPut V pick;
+        let s1 := put m (plus fresh z) tag;
+        let s2 := put s1 (plus fresh (lit bvEight)) a;
+        let s3 := put s2 (plus fresh (lit bvSixteen)) b;
+        let s4 := put s3 (plus fresh (lit bvStride)) head;
+        let s5 := put s4 meter bump;
+        let s6 := put s5 dest fresh;
+        bacCases P (BCIdent V q z) (less count (lit bvProofLimit))
+          (BCIdent V (m (plus q (lit bvEight))) a)
+          (BCIdent V (m (plus q (lit bvSixteen))) b) (BCIdent V (m (plus q z)) tag)
+          (ret fresh s6 f v) (ok (ret z)) (ok (ret q))
+          (ok (t tag a b slot (m (plus q (lit bvStride))) head))
+          (fun (room : less count (lit bvProofLimit)) (finished : ret fresh s6 f v) =>
+            finished post (bacGrow V lit plus less count meter dest fresh (s4 meter) pick same other apart room))
+          (fun (failed : ok (ret z)) =>
+            nz P (failed (fun (s : V -> V) (x : V) => BCIdent V x z) (brIRefl V z)))
+          (fun (finished : ok (ret q)) => finished post
+            (fun (Q : Prop) (hit : BCIdent V count count -> Q)
+              (grow : less count (lit bvProofLimit) -> BCIdent V bump count -> Q) => hit (brIRefl V count)))
+          (ih (m (plus q (lit bvStride))) head))
+      (m dest) (m dest) start

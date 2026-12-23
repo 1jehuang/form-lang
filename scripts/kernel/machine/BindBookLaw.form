@@ -1,0 +1,58 @@
+import BindFinalFlow
+import BindPass
+
+# The empty slot receives the reference used for commit.
+def BGRetain : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (commit : V -> V -> (V -> R) -> R)
+    (book offset name kind : V) (ok : R -> Prop)
+    (loads commits : V -> V -> V -> Prop) (refs : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit bvZero))))
+    (read : forall (s j : V), BCReply V R ok (read64 s j) (loads s j))
+    (find : forall (n : V), BCReply V R ok (lookup n) (refs n))
+    (check : forall (x t : V), BCReply V R ok (commit x t) (commits x t))
+    (store : BCWrite V R ok write64) (P : Prop)
+    (use : forall (old x v : V), loads (plus book offset) (lit bvZero) old ->
+      BCIdent V old (lit bvZero) -> refs name x -> commits x kind v -> BCDiff V v (lit bvZero) ->
+      ok (write64 (plus book offset) (lit bvZero) x (ret (lit bvOne))) -> ok (ret (lit bvOne)) -> P),
+    ok (Plan_bgKeep V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      lookup commit book offset name kind) -> P
+
+theorem bgRetain : BGRetain :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R) (commit : V -> V -> (V -> R) -> R)
+    (book offset name kind : V) (ok : R -> Prop)
+    (loads commits : V -> V -> V -> Prop) (refs : V -> V -> Prop)
+    (cases : BCCase V R ok eq) (closed : BCNever (ok (ret (lit bvZero))))
+    (read : forall (s j : V), BCReply V R ok (read64 s j) (loads s j))
+    (find : forall (n : V), BCReply V R ok (lookup n) (refs n))
+    (check : forall (x t : V), BCReply V R ok (commit x t) (commits x t))
+    (store : BCWrite V R ok write64) (P : Prop)
+    (use : forall (old x v : V), loads (plus book offset) (lit bvZero) old ->
+      BCIdent V old (lit bvZero) -> refs name x -> commits x kind v -> BCDiff V v (lit bvZero) ->
+      ok (write64 (plus book offset) (lit bvZero) x (ret (lit bvOne))) -> ok (ret (lit bvOne)) -> P) =>
+  let s := plus book offset;
+  let z := lit bvZero;
+  let bad := ret z;
+  let good := ret (lit bvOne);
+  let save := fun (x : V) => write64 s z x good;
+  let next := fun (x : V) => commit x kind (fun (v : V) => eq v z bad (save x));
+  read s z (fun (old : V) => eq old z (lookup name next) bad) P
+    (fun (old : V) (ho : loads s z old) =>
+      cases old z (lookup name next) bad P
+        (fun (empty : BCIdent V old z) => find name next P
+          (fun (x : V) (hx : refs name x) =>
+            bcGuard V R ok eq z cases bad closed (commit x kind) (commits x kind) (check x kind)
+              (fun (v : V) => save x) P
+              (fun (v : V) (hv : commits x kind v) (dv : BCDiff V v z) (w : ok (save x)) =>
+                use old x v ho empty hx hv dv w (store s z x good w))))
+        (fun (occupied : BCDiff V old z) => closed P))

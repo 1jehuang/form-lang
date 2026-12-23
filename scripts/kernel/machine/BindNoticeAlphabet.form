@@ -1,0 +1,115 @@
+import BindNoticeText
+
+def flAlphaSuffix : W64 := 0x6d72657420796220
+
+def flAlphaFork (q a b : Prop) : Prop :=
+  forall (R : Prop), (q -> a -> R) -> (BCNever q -> b -> R) -> R
+
+def flAlphaClasses (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (n c : V) (bad next : Prop) : Prop :=
+  (flAlphaFork (BCIdent V c (lit bpUnderscoreWord)) next
+    (flAlphaFork (less c (lit bpDigitWord)) bad
+    (flAlphaFork (less (lit bpLastDigitWord) c)
+    (flAlphaFork (less c (lit bpFirstUpperWord)) bad
+    (flAlphaFork (less (lit bpLastUpperWord) c)
+    (flAlphaFork (less c (lit bpFirstLowerWord)) bad
+    (flAlphaFork (less (lit bpLastLowerWord) c) bad next)) next))
+    (flAlphaFork (BCIdent V n (lit bvZero)) bad next))))
+
+# Classify the byte independently of the two loop outcomes.
+def flAlphaSelect (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (n : V) (P reject recur : Prop) (ch : V) :
+    (reject -> P) -> (flLetter V lit less n ch -> recur -> P) ->
+    flAlphaClasses V lit less n ch reject recur -> P :=
+  let z := lit bvZero;
+  let first := flAlphaFork (BCIdent V n z) reject recur;
+  let lowEnd := flAlphaFork (less (lit bpLastLowerWord) ch) reject recur;
+  let low := flAlphaFork (less ch (lit bpFirstLowerWord)) reject lowEnd;
+  let highEnd := flAlphaFork (less (lit bpLastUpperWord) ch) low recur;
+  let high := flAlphaFork (less ch (lit bpFirstUpperWord)) reject highEnd;
+  let digitEnd := flAlphaFork (less (lit bpLastDigitWord) ch) high first;
+  let digit := flAlphaFork (less ch (lit bpDigitWord)) reject digitEnd;
+  let choices := flAlphaFork (BCIdent V ch (lit bpUnderscoreWord)) recur digit;
+  let under := fun (R : Prop) => BCIdent V ch (lit bpUnderscoreWord) -> R;
+  let number := fun (R : Prop) => BCNever (less ch (lit bpDigitWord)) ->
+    BCNever (less (lit bpLastDigitWord) ch) -> BCDiff V n z -> R;
+  let upper := fun (R : Prop) => BCNever (less ch (lit bpFirstUpperWord)) ->
+    BCNever (less (lit bpLastUpperWord) ch) -> R;
+  let lower := fun (R : Prop) => BCNever (less ch (lit bpFirstLowerWord)) ->
+    BCNever (less (lit bpLastLowerWord) ch) -> R;
+  fun (deny : reject -> P) (accept : flLetter V lit less n ch -> recur -> P) (test : choices) =>
+  test P
+  (fun (u : BCIdent V ch (lit bpUnderscoreWord)) => accept
+    (fun (R : Prop) (a : under R) (b : number R) (d : upper R) (e : lower R) => a u))
+  (fun (other : BCDiff V ch (lit bpUnderscoreWord)) (digits : digit) => digits P
+    (fun (below : less ch (lit bpDigitWord)) => deny)
+    (fun (geDigit : BCNever (less ch (lit bpDigitWord))) (ds : digitEnd) => ds P
+      (fun (pastDigit : less (lit bpLastDigitWord) ch) (caps : high) => caps P
+        (fun (below : less ch (lit bpFirstUpperWord)) => deny)
+        (fun (geUpper : BCNever (less ch (lit bpFirstUpperWord))) (us : highEnd) => us P
+          (fun (pastUpper : less (lit bpLastUpperWord) ch) (letters : low) => letters P
+            (fun (below : less ch (lit bpFirstLowerWord)) => deny)
+            (fun (geLower : BCNever (less ch (lit bpFirstLowerWord))) (ls : lowEnd) => ls P
+              (fun (above : less (lit bpLastLowerWord) ch) => deny)
+              (fun (leLower : BCNever (less (lit bpLastLowerWord) ch)) => accept
+                (fun (R : Prop) (a : under R) (b : number R) (d : upper R) (e : lower R) =>
+                  e geLower leLower))))
+          (fun (leUpper : BCNever (less (lit bpLastUpperWord) ch)) => accept
+            (fun (R : Prop) (a : under R) (b : number R) (d : upper R) (e : lower R) =>
+              d geUpper leUpper))))
+      (fun (leDigit : BCNever (less (lit bpLastDigitWord) ch)) (pos : first) => pos P
+        (fun (initial : BCIdent V n z) => deny)
+        (fun (later : BCDiff V n z) => accept
+          (fun (R : Prop) (a : under R) (b : number R) (d : upper R) (e : lower R) =>
+            b geDigit leDigit later)))))
+
+# A nonzero run either finishes the suffix or consumes one identifier byte.
+theorem flLetterLaw : FLLetter :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (get byte : S -> V -> V -> V) (loop : BPArity3 V S)
+    (ih : flNameRun V S lit plus sat less get byte loop)
+    (stop p n : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (flLoop V S lit plus sat less get byte loop stop p n) s v t)
+    (nz : BCDiff V v (lit bvZero)) (P : Prop)
+    (done : BCIdent S s t -> flLetters V S lit plus sat less get byte stop p n s v -> P) =>
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let c := byte s p z;
+  let room := fun (a : V) => BCNever (less (sat stop a) (lit bpNineWord));
+  let endCase := fun (D : V -> V -> Prop) => forall (a m : V), room a ->
+    BCIdent V (byte s a z) (lit bpSpaceWord) -> BCIdent V (get s a z) (lit flAlphaSuffix) ->
+    BCIdent V (byte s a (lit bvEight)) (lit bvTen) -> BCIdent V m v -> D a m;
+  let stepCase := fun (D : V -> V -> Prop) => forall (a m : V), room a ->
+    BCDiff V (byte s a z) (lit bpSpaceWord) -> BCDiff V m (lit bpOctetWord) ->
+    flLetter V lit less m (byte s a z) -> D (plus a one) (plus m one) -> D a m;
+  let fail := fun (bad : bxPost V S v t s z) => bad P
+    (fun (st : BCIdent S s t) (zero : BCIdent V z v) => nz P
+      (zero (fun (x : V) => BCIdent V x z) (fun (A : V -> Prop) (h : A z) => h)));
+  # Name the remaining branch types from the leaves back to the first test.
+  let bad := bxPost V S v t s z;
+  let next := bxRun V S (loop stop (plus p one) (plus n one)) s v t;
+  let classes := flAlphaClasses V lit less n c bad next;
+  let count := flAlphaFork (BCIdent V n (lit bpOctetWord)) bad classes;
+  let lf := flAlphaFork (BCIdent V (byte s p (lit bvEight)) (lit bvTen)) (bxPost V S v t s n) bad;
+  let suffix := flAlphaFork (BCIdent V (get s p z) (lit flAlphaSuffix)) lf bad;
+  let space := flAlphaFork (BCIdent V c (lit bpSpaceWord)) suffix count;
+  run P (fun (short : less (sat stop p) (lit bpNineWord)) => fail)
+    (fun (fits : room p) (read : space) => read P
+      (fun (sep : BCIdent V c (lit bpSpaceWord)) (word : suffix) => word P
+        (fun (matchWord : BCIdent V (get s p z) (lit flAlphaSuffix)) (line : lf) => line P
+          (fun (nl : BCIdent V (byte s p (lit bvEight)) (lit bvTen)) (ret : bxPost V S v t s n) => ret P
+            (fun (st : BCIdent S s t) (result : BCIdent V n v) => done st
+              (fun (D : V -> V -> Prop) (end : endCase D) (step : stepCase D) =>
+                end p n fits sep matchWord nl result)))
+          (fun (wrong : BCDiff V (byte s p (lit bvEight)) (lit bvTen)) => fail))
+        (fun (wrong : BCDiff V (get s p z) (lit flAlphaSuffix)) => fail))
+      (fun (more : BCDiff V c (lit bpSpaceWord)) (size : count) => size P
+        (fun (full : BCIdent V n (lit bpOctetWord)) => fail)
+        (fun (small : BCDiff V n (lit bpOctetWord)) (check : classes) =>
+          let advance := fun (letter : flLetter V lit less n c) (tail : next) =>
+            ih stop (plus p one) (plus n one) s v t tail nz P
+              (fun (st : BCIdent S s t)
+                (rest : flLetters V S lit plus sat less get byte stop (plus p one) (plus n one) s v) =>
+                done st (fun (D : V -> V -> Prop) (end : endCase D) (step : stepCase D) =>
+                  step p n fits more small letter (rest D end step)));
+          flAlphaSelect V lit less n P bad next c fail advance check)))

@@ -1,0 +1,87 @@
+import BindLexemes
+
+# Lexical classification and the serialized token vector have a
+# common state. The reserved final record is three full zero words.
+def dcTriple (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (s : S) (out k p n : V) : S :=
+  put (put (put s out (lit bvZero) k) out (lit bvEight) p) out (lit bvSixteen) n
+
+def DCSentinel (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S) (v : V) (t s : S) (out : V) : Prop :=
+  let z := lit bvZero;
+  bxPost V S v t (dcTriple V S lit put s out z z z) out
+
+def DCWhite (V : Type1) (lit : W64 -> V) (c : V) : Prop :=
+  let is := fun (w : W64) => BCIdent V c (lit w);
+  forall (P : Prop), (is bpSpaceWord -> P) -> (is bvTen -> P) -> (is bvThirteen -> P) -> (is bpNineWord -> P) -> P
+
+def DCGraphic (V : Type1) (lit : W64 -> V) (c : V) : Prop :=
+  let no := fun (w : W64) => BCDiff V c (lit w);
+  forall (P : Prop), (no bpSpaceWord -> no bvTen -> no bvThirteen -> no bpNineWord -> no 0x23 -> P) -> P
+
+def DCPunct (V : Type1) (lit : W64 -> V) (c : V) : Prop :=
+  let is := fun (w : W64) => BCIdent V c (lit w);
+  forall (P : Prop), (is bpOpenWord -> P) -> (is bpCloseWord -> P) -> (is 0x2c -> P) ->
+    (is bpSemiWord -> P) -> (is bpPipeWord -> P) -> P
+
+def DCOrdinary (V : Type1) (lit : W64 -> V) (c : V) : Prop :=
+  let no := fun (w : W64) => BCDiff V c (lit w);
+  forall (P : Prop), (no bpOpenWord -> no bpCloseWord -> no 0x2c -> no bpSemiWord -> no bpPipeWord ->
+    no bvColon -> no bpDashWord -> no bvEquals -> P) -> P
+
+def DCAtom (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (byte get : S -> V -> V -> V) (s : S) (stop p k n : V) : Prop :=
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let two := lit bvTwo;
+  let next := plus p one;
+  let c := byte s p z;
+  let eq := BCIdent V;
+  let single := forall (P : Prop), (eq c k -> eq one n -> P) -> P;
+  let here := BCDiff V next stop;
+  let colon := eq c (lit bvColon);
+  let rhs := eq (byte s next z) (lit bvEquals);
+  let arr := eq (byte s next z) (lit bpArrowWord);
+  forall (P : Prop), (DCPunct V lit c -> single -> P) ->
+    (colon -> eq next stop -> single -> P) -> (colon -> here -> BCNever rhs -> single -> P) ->
+    (colon -> here -> rhs -> eq (lit bvEquals) k -> eq two n -> P) ->
+    (eq c (lit bpDashWord) -> here -> arr -> eq c k -> eq two n -> P) ->
+    (eq c (lit bvEquals) -> here -> arr -> eq (lit bpArrowWord) k -> eq two n -> P) ->
+    (DCOrdinary V lit c -> BCDiff V n z -> DCName V S lit plus less byte s stop n p z ->
+      DCKind V S lit plus mul less byte get s p n k -> P) -> P
+
+# Backwards induction from the sentinel. Each nontrivia step consumes
+# exactly the width of its atom, writes exactly one triple and reserves
+# at least one record after it. Comments must reach LF or the endpoint.
+def DCPlace (V S : Type1) : Type1 := V -> V -> V -> S -> Prop
+def DCPoint (V S : Type1) (p out room : V) (s : S) (I J : DCPlace V S) : Prop := I p out room s
+def DCNote (V S : Type1) (p out room : V) (s : S) (I J : DCPlace V S) : Prop := J p out room s
+
+def DCTokens (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (byte get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (stop v : V) (t : S)
+    (at : DCPlace V S -> DCPlace V S -> Prop) : Prop :=
+  let z := lit bvZero;
+  let width := lit bvStride;
+  let inc := fun (p : V) => plus p (lit bvOne);
+  let eq := BCIdent V;
+  let left := fun (p : V) => BCDiff V p stop;
+  let c := fun (s : S) (p : V) => byte s p z;
+  let done := DCSentinel V S lit put v t;
+  forall (I J : DCPlace V S),
+    (forall (p out r : V) (s : S), eq p stop -> done s out -> I p out r s) ->
+    (forall (p out r : V) (s : S), left p -> DCWhite V lit (c s p) -> I (inc p) out r s -> I p out r s) ->
+    (forall (p out r : V) (s : S), left p -> eq (c s p) (lit 0x23) -> J p out r s -> I p out r s) ->
+    (forall (p out r : V) (s : S), eq (inc p) stop -> done s out -> J p out r s) ->
+    (forall (p out r : V) (s : S), left (inc p) -> BCDiff V (c s (inc p)) z -> eq (c s (inc p)) (lit bvTen) ->
+      I (inc (inc p)) out r s -> J p out r s) ->
+    (forall (p out r : V) (s : S), left (inc p) -> BCDiff V (c s (inc p)) z -> BCDiff V (c s (inc p)) (lit bvTen) ->
+      J (inc p) out r s -> J p out r s) ->
+    (forall (p out r : V) (s : S) (k n : V), left p -> DCGraphic V lit (c s p) ->
+      BCNever (less r (lit bpDigitWord)) -> DCAtom V S lit plus mul less byte get s stop p k n ->
+      I (plus p n) (plus out width) (sat r width) (dcTriple V S lit put s out k p n) -> I p out r s) -> at I J
+
+def DCVector (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (byte get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (p n out limit : V) (s : S) (v : V) (t : S) : Prop :=
+  let stop := plus p n;
+  let room := sat limit out;
+  forall (P : Prop), (BCNever (less stop p) -> BCDiff V out (lit bvZero) -> BCNever (less limit out) ->
+    BCNever (less room (lit bvStride)) ->
+    DCTokens V S lit plus sat mul less byte get put stop v t (DCPoint V S p out room s) -> P) -> P

@@ -1,0 +1,147 @@
+import BindTrialObserved
+import BindLastTrial
+
+# Transfer the second link at the original proof address before moving that address.
+theorem dmScope : DMScope :=
+  fun (V : Type1) (lit : W64 -> V) (load final : V -> V -> V)
+      (live : V -> Prop) (keep : V -> V -> Prop) (d : V)
+      (needs : dmNeeds V lit load live keep d)
+      (agree : forall (x : V), live x -> forall (i : V), VRField V lit i -> BCIdent V (load x i) (final x i))
+      (p : V) (scope : bgScope V lit final keep d p) =>
+    let old := load d (lit bvSixteen);
+    let later := final d (lit bvSixteen);
+    needs (live p) (fun (hd : live d) (ho : live old) (hl : live (load old (lit bvEight)))
+        (saved : forall (x : V), keep d x -> live x) =>
+      let move := agree d hd (lit bvSixteen) (vrRight V lit);
+      scope (live p) (saved p)
+        (fun (self : keep p p) (eq : BCIdent V later p) => eq live (move live ho))
+        (fun (self : keep p p) (eq : BCIdent V (final later (lit bvEight)) p) =>
+          eq live (move (fun (x : V) => live (final x (lit bvEight)))
+            (agree old ho (lit bvEight) (vrLeft V lit) live hl))))
+
+# Combine final field agreement with writes up to the trial.
+theorem dmJudgedSeparate : forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (sel : VRSel V) (input output : VRHeap V) (final : V -> V -> V) (live : V -> Prop)
+    (keep : V -> V -> Prop) (d : V),
+  dmNeeds V lit (vrFields V plus input) live keep d ->
+  (forall (a : V), bgScope V lit final keep d a -> live a) ->
+  (forall (a : V), live a -> forall (i : V), VRField V lit i -> BCIdent V (input (plus a i)) (final a i)) ->
+  (forall (a : V), live a -> forall (i : V), VRField V lit i -> BRSWrites V plus sel (plus a i) input output) ->
+  VRSeparate V lit final plus (bgScope V lit final keep d) d sel input output :=
+  fun (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+      (sel : VRSel V) (input output : VRHeap V) (final : V -> V -> V) (live : V -> Prop)
+      (keep : V -> V -> Prop) (d : V) =>
+  let load := vrFields V plus input;
+  fun (needs : dmNeeds V lit load live keep d)
+      (scoped : forall (a : V), bgScope V lit final keep d a -> live a)
+      (fields : forall (a : V), live a -> forall (i : V), VRField V lit i -> BCIdent V (input (plus a i)) (final a i))
+      (writes : forall (a : V), live a -> forall (i : V), VRField V lit i -> BRSWrites V plus sel (plus a i) input output) =>
+      let root := needs (live d) (fun (hd : live d) (hp : live (load d (lit bvSixteen)))
+          (hx : live (load (load d (lit bvSixteen)) (lit bvEight)))
+          (hk : forall (p : V), keep d p -> live p) => hd);
+      (fun (R : Prop) (both : (forall (a i : V), bgScope V lit final keep d a -> VRField V lit i -> (forall (Z : Prop), (BCIdent V (input (plus a i)) (final a i) -> BRSWrites V plus sel (plus a i) input output -> Z) -> Z)) ->
+            (forall (i : V), VRField V lit i -> (forall (Z : Prop), (BCIdent V (input (plus d i)) (final d i) -> BRSWrites V plus sel (plus d i) input output -> Z) -> Z)) -> R) =>
+          both (fun (a i : V) (h : bgScope V lit final keep d a) (fi : VRField V lit i) (Z : Prop)
+              (joinFields : BCIdent V (input (plus a i)) (final a i) -> BRSWrites V plus sel (plus a i) input output -> Z) =>
+            joinFields (fields a (scoped a h) i fi) (writes a (scoped a h) i fi))
+            (fun (i : V) (fi : VRField V lit i) (Z : Prop)
+              (joinFields : BCIdent V (input (plus d i)) (final d i) -> BRSWrites V plus sel (plus d i) input output -> Z) =>
+            joinFields (fields d root i fi) (writes d root i fi)))
+
+theorem dmJudgeLaw (machine : DVEngine) (fit : DVFit machine) : DMScope -> DMStable -> DMJudge machine :=
+  fun (scope : DMScope) (stable : DMStable) (V S : Type1) (lit : W64 -> V)
+      (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+      (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+      (keep : V -> V -> Prop) (tail arena work limit : V) (end : S)
+      (room : BFRoom V lit plus mul less) =>
+  let path := dmSlice V S lit plus sat mul band less pool meter sel book image;
+  let alive := bfLive V lit plus sat mul band less pool meter;
+  let final := vrFields V plus (image end);
+  fun (chain : DEChain S path)
+      (agree : forall (r : S), path r end -> forall (p : V), alive (image r) p ->
+        forall (i : V), VRField V lit i -> BCIdent V (image r (plus p i)) (final p i))
+      (d q : V) (s : S) (v : V) (t : S)
+      (run : dmJudge machine V S lit plus sat mul band less pool meter sel book image keep tail arena work limit d q s v t)
+      (rest : path t end) (P : Prop)
+      (finish : path s t -> VRPass V lit final plus sat less (bgScope V lit final keep d) d q v -> P) =>
+  let nz := BCDiff V v (lit bvZero);
+  let live := alive (image s);
+  let load := vrFields V plus (image s);
+  let may := dmAdmit V lit plus sat mul band less pool meter book;
+  let trail := dmTrail V lit plus sat mul band less pool meter sel book (image s);
+  let edit := (fun (a : VRHeap V) (p x : V) (prior : trail a) (allowed : may a p)
+      (I : VRHeap V -> Prop) (start : I (image s))
+      (scratch : forall (b c : VRHeap V), I b -> bfScratch V lit plus sat mul band less pool meter book sel b c -> I c)
+      (intern : forall (b c : VRHeap V), I b -> bfIntern V lit plus sat mul band less pool meter book sel b c -> I c) =>
+    let next := BRIPut V sel a p x;
+    scratch a next (prior I start scratch intern)
+      (fun (Q : Prop) (use : forall (q y : V), BCDiff V (plus meter (lit bvZero)) q ->
+          (forall (u : V), BFOutside V lit plus sat mul band less pool meter book a u -> BCDiff V u q) ->
+          (forall (J : VRHeap V -> Prop), J (BRIPut V sel a q y) -> J next) -> Q) =>
+        allowed Q (fun (counter : BCDiff V (plus meter (lit bvZero)) p)
+            (cells : forall (u : V), BFOutside V lit plus sat mul band less pool meter book a u -> BCDiff V u p) =>
+          use p x counter cells (fun (J : VRHeap V -> Prop) (h : J next) => h))));
+  run P (fun (executed : fzObserved machine V lit plus sat less sel (image t) tail arena work limit may d q (image s) v)
+      (needs : nz -> dmNeeds V lit load live keep d) =>
+    fzLower machine fit V lit plus sat less sel (image t) tail arena work limit may d q (image s) v executed trail edit P
+      (fun (bits : V -> V -> Prop) (finite : BSFinite V V sel bits) (exact : BSExact V bits)
+          (zero : forall (p : V), BCIdent V (plus p (lit bvZero)) p)
+          (trial : VRTrial V lit plus sat less sel (image t) tail arena d q (image s) v)
+          (preserved : trail (image s) -> trail (image t)) =>
+    let step := preserved (fun (I : VRHeap V -> Prop) (initial : I (image s))
+        (scratch : forall (a b : VRHeap V), I a -> bfScratch V lit plus sat mul band less pool meter book sel a b -> I b)
+        (intern : forall (a b : VRHeap V), I a -> bfIntern V lit plus sat mul band less pool meter book sel a b -> I b) => initial);
+    finish step (fun (ok : nz) (Q : Prop)
+        (pass : forall (pick : VRSel V) (same : V -> V -> Prop) (input output : VRHeap V) (x y : V),
+          BSFinite V V pick same -> BSExact V same -> VRSeparate V lit final plus (bgScope V lit final keep d) d pick input output ->
+          VRTrial V lit plus sat less pick output x y d q input v -> Q) =>
+      let fields := agree s (chain s t end step rest);
+      let select := brSelector V V sel bits finite exact;
+      let writes := stable V lit plus sat mul band less pool meter sel book (image s) (image t) zero select room step;
+      let scoped := scope V lit load final live keep d (needs ok) fields;
+      pass sel bits (image s) (image t) tail arena finite exact
+        (dmJudgedSeparate V lit plus sel (image s) (image t) final live keep d (needs ok) scoped fields writes) trial)))
+
+theorem dmRetry : DMRetry :=
+  fun (V S : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+      (less keep : V -> V -> Prop) (path : S -> S -> Prop) (end : S) (judge : V -> V -> BXRel V S)
+      (chain : DEChain S path) (pass : dmPass V S lit load plus sat less keep path end judge)
+      (d : V) (s : S) (x : V) (t : S) (run : dmTry V S lit plus sat less judge d s x t)
+      (nz : BCDiff V x (lit bvZero)) (tail : path t end) (P : Prop)
+      (done : path s t -> bgTrial V lit load plus sat less keep d x -> P) =>
+  let short := lit bvShort;
+  let limit := lit bvRetryLimit;
+  let zero := lit bvZero;
+  let one := lit bvOne;
+  let post := bxPost V S x t;
+  let mark := VRPass V lit load plus sat less (bgScope V lit load keep d) d;
+  run P (fun (a : V) (m : S) (first : judge d short s a m)
+      (branch : bxBranch V S (BCIdent V) a zero (bxUse V S (judge d limit) (bxReturn V S))
+        (bxReturn V S one) m post) =>
+    branch P
+      # Recover the retry path before certifying the short trial.
+      (fun (eq : BCIdent V a zero) (retry : bxUse V S (judge d limit) (bxReturn V S) m post) =>
+        retry P (fun (b : V) (u : S) (second : judge d limit m b u) (out : post u b) =>
+          out P (fun (ut : BCIdent S u t) (bx : BCIdent V b x) =>
+            pass d limit m b t (ut (judge d limit m b) second) tail P
+              (fun (mt : path m t) (pb : mark limit b) =>
+                pass d short s a m first (chain m t end mt tail) P
+                  (fun (sm : path s m) (pa : mark short a) =>
+                    done (chain s m t sm mt)
+                      (fun (Q : Prop) (take : forall (v : V), mark short v ->
+                          bvSplit V (BCIdent V) v zero (bvOccurs V (mark limit) (bvGive V)) (bvGive V one) (BCIdent V x) -> Q) =>
+                        take a pa (fun (R : Prop)
+                            (yes : BCIdent V a zero -> bvOccurs V (mark limit) (bvGive V) (BCIdent V x) -> R)
+                            (no : BCDiff V a zero -> BCIdent V x one -> R) =>
+                          yes eq (fun (T : Prop) (pick : forall (v : V), mark limit v -> BCIdent V x v -> T) =>
+                            pick b pb (bvSym V b x bx)))))))))
+      (fun (ne : BCDiff V a zero) (out : post m one) =>
+        out P (fun (mt : BCIdent S m t) (ox : BCIdent V one x) =>
+          pass d short s a t (mt (judge d short s a) first) tail P
+            (fun (st : path s t) (pa : mark short a) =>
+              done st (fun (Q : Prop) (take : forall (v : V), mark short v ->
+                  bvSplit V (BCIdent V) v zero (bvOccurs V (mark limit) (bvGive V)) (bvGive V one) (BCIdent V x) -> Q) =>
+                take a pa (fun (R : Prop)
+                    (yes : BCIdent V a zero -> bvOccurs V (mark limit) (bvGive V) (BCIdent V x) -> R)
+                    (no : BCDiff V a zero -> BCIdent V x one -> R) =>
+                  no ne (bvSym V one x ox)))))))

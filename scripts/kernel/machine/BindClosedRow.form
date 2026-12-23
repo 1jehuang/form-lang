@@ -1,0 +1,78 @@
+import BindClosedStep
+
+def bwRowApply (V : Type1) (a b : V -> Prop) : Prop :=
+  forall (Q : Prop), (forall (v : V), a v -> b v -> Q) -> Q
+
+def bwRowFork (a b c : Prop) : Prop :=
+  forall (Q : Prop), (a -> b -> Q) -> (BCNever a -> c -> Q) -> Q
+
+def bwRowGuard (V : Type1) (z r v : V) (next : Prop) : Prop :=
+  bwRowFork (BCIdent V v z) (BCIdent V r z) next
+
+def bwRowFinish (V : Type1) (z r v : V) : Prop :=
+  bwRowGuard V z r v (forall (Q : Prop), (forall (slot : V), BCIdent V r v -> Q) -> Q)
+
+# Pass the remaining fuel to the body.
+def bwRowFirst (V : Type1) (z r : V) (body : V -> V -> Prop) (f : V) : Prop :=
+  bwRowGuard V z r f (bwRowApply V (body f) (bwRowFinish V z r))
+
+def bwRowFields (V : Type1) (z r : V) (ty : V -> Prop) (body : V -> V -> Prop) : Prop :=
+  bwRowApply V ty (bwRowFirst V z r body)
+
+def bwRowSelect (seven eight fields fail : Prop) : Prop :=
+  bwRowFork seven fields (bwRowFork eight fields fail)
+
+# Both declaration kinds visit the type before the body at depth zero.
+theorem bwEntryStep : BWEntryStep :=
+  fun (addr : BWAddr) (seen : BWSeen) (V : Type1) (lit : W64 -> V)
+    (m plus sat mul band : V -> V -> V) (less : V -> V -> Prop) (pool meter table i fuel r : V)
+    (run : bwWitness V (bwCheckRow V lit m plus sat mul band less pool meter table i fuel) r)
+    (nz : BCDiff V r (lit bvZero)) =>
+  let z := lit bvZero;
+  let ref := bwRef V lit m plus mul table i;
+  let decl := m ref (lit bvSixteen);
+  let tag := BCIdent V (m ref z) (lit bvTwo);
+  let seven := BCIdent V (m decl z) (lit bvSeven);
+  let eight := BCIdent V (m decl z) (lit bvEight);
+  let kinds := forall (Q : Prop), (seven -> Q) -> (eight -> Q) -> Q;
+  let ty := m decl (lit bvEight);
+  let body := m decl (lit bvSixteen);
+  let held := BWHeld V lit m sat mul band less pool meter;
+  let closed := BWTerm V lit m plus sat mul band less pool meter table i z;
+  let trace := fun (x f : V) => BWTrace V lit m plus sat mul band less pool meter x table i z f (lit bvCapacity);
+  let resident := fun (x : V) => bwWitness V (bwAddr V lit m plus sat mul band less pool meter x);
+  let fail := BCIdent V r z;
+  let split := bwRowFork;
+  let call := bwRowApply V;
+  let guard := bwRowGuard V z r;
+  let finish := bwRowFinish V z r;
+  let first := bwRowFirst V z r (trace body);
+  let fields := bwRowFields V z r (trace ty fuel) (trace body);
+  let other := split eight fields fail;
+  let select := bwRowSelect seven eight fields fail;
+  let checkDecl := fun (v : V) => guard v select;
+  let readDecl := call (resident decl) checkDecl;
+  let tagged := split tag readDecl fail;
+  fun (P : Prop) (emit : held ref -> tag -> held decl -> kinds -> closed ty -> closed body -> P) =>
+  let reject := fun (v : V) (eq : BCIdent V v z) => nz P;
+  let visit := seen V lit m plus sat mul band less pool meter;
+  let hold := addr V lit m plus sat mul band less pool meter;
+  run P (fun (a : V) (ha : resident ref a) (ga : guard a tagged) =>
+    ga P (reject a) (fun (na : BCDiff V a z) (test : tagged) =>
+      test P (fun (ht : tag) (rd : readDecl) =>
+        rd P (fun (b : V) (hb : resident decl b) (gb : checkDecl b) =>
+          gb P (reject b) (fun (nb : BCDiff V b z) (pick : select) =>
+            let accept := fun (kind : kinds) (both : fields) =>
+              both P (fun (f : V) (tf : trace ty fuel f) (gf : first f) =>
+                gf P (reject f) (fun (nf : BCDiff V f z) (second : call (trace body f) finish) =>
+                  second P (fun (g : V) (tg : trace body f g) (gg : finish g) =>
+                    gg P (reject g) (fun (ng : BCDiff V g z)
+                      (slotRun : forall (Q : Prop), (forall (slot : V), BCIdent V r g -> Q) -> Q) =>
+                      emit (hold ref a ha na) ht (hold decl b hb nb) kind
+                        (visit ty table i z fuel (lit bvCapacity) f tf nf)
+                        (visit body table i z f (lit bvCapacity) g tg ng)))));
+            pick P (fun (s : seven) => accept (fun (Q : Prop) (l : seven -> Q) (h : eight -> Q) => l s))
+              (fun (ns : BCNever seven) (rest : other) =>
+                rest P (fun (e : eight) => accept (fun (Q : Prop) (l : seven -> Q) (h : eight -> Q) => h e))
+                  (fun (ne : BCNever eight) => nz P)))))
+        (fun (nt : BCNever tag) => nz P)))

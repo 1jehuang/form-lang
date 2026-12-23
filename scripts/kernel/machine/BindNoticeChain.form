@@ -1,0 +1,44 @@
+import BindNoticeIndex
+
+theorem flChainLaw : FLSame -> FLChain :=
+  fun (same : FLSame) (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (remain : V -> V -> V)
+    (heads at : V) (loop : BPArity8 V S)
+    (ih : flChainRun V S lit plus sat mul get byte put remain heads loop)
+    (table count p n head links i first : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (flChain V S lit plus sat mul get byte put remain heads at loop
+      table count p n head links i first) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let prev := fun (a : V) => sat a (lit bvOne);
+  let entry := fun (a : V) => plus table (mul (prev a) (lit bvStride));
+  let slot := fun (a : V) => plus links (mul (prev a) (lit bvEight));
+  let next := fun (m : S) => get m (slot i) z;
+  let tail := fun (m : S) => bxRun V S (loop table count p n head links (next m) first) m v t;
+  let visit := flVisit V S lit plus sat mul get byte put remain heads table p n links;
+  let post := bxPost V S v t;
+  let done := post (flStore V S lit plus mul put table count p n head links first s) (plus count (lit bvOne));
+  let cmp := flSame V S lit plus sat get byte p n (entry i) s;
+  let branch := fun (x : V) (m : S) => forall (Q : Prop),
+    (BCIdent V x z -> tail m -> Q) -> (BCDiff V x z -> post m z -> Q) -> Q;
+  let step := fun (D : V -> Prop) => forall (a x : V), BCDiff V a z ->
+    DNSame V S lit plus sat get byte p n (entry a) s x s -> BCIdent V x z -> D (get s (slot a) z) -> D a;
+  fun (P : Prop) (out : visit i s -> done -> P) =>
+  run P
+    (fun (empty : BCIdent V i z) (stored : done) =>
+      out (fun (D : V -> Prop) (base : forall (a : V), BCIdent V a z -> D a) (more : step D) => base i empty) stored)
+    (fun (live : BCDiff V i z) (use : forall (Q : Prop), (forall (x : V) (m : S), cmp x m -> branch x m -> Q) -> Q) =>
+      use P (fun (x : V) (m : S) (test : cmp x m) (cases : branch x m) =>
+        same V S lit plus sat get byte p n (entry i) s x m test P
+          (fun (mem : BCIdent S s m) (result : DNSame V S lit plus sat get byte p n (entry i) s x s) =>
+            cases P
+              # Move both the link read and the recursive run back to s.
+              (fun (miss : BCIdent V x z) (rest : tail m) =>
+                ih table count p n head links (next s) first s v t
+                  (mem (fun (u : S) => tail u -> tail s) (fun (r : tail s) => r) rest) nz P
+                  (fun (seen : visit (next s) s) (stored : done) =>
+                    out (fun (D : V -> Prop) (base : forall (a : V), BCIdent V a z -> D a) (more : step D) =>
+                      more i x live result miss (seen D base more)) stored))
+              # A hit returns zero, contrary to the successful run.
+              (fun (hit : BCDiff V x z) (stop : post m z) =>
+                stop P (fun (endmem : BCIdent S m t) (zero : BCIdent V z v) =>
+                  nz P (zero (fun (a : V) => BCIdent V a z) (fun (D : V -> Prop) (d : D z) => d)))))))

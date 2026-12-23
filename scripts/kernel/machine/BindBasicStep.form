@@ -1,6 +1,16 @@
 import BindBXBasic
 import BindBasicLaw
 
+def BXBasic : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (cursor : V) (check : V -> V -> V -> BXRel V S) (table n : V)
+    (s : S) (v : V) (t : S),
+  bxBasic V S lit plus sat mul less get put cursor check table n s v t -> BCDiff V v (lit bvZero) ->
+  forall (P : Prop), (forall (p k : V),
+    bxField V S get s cursor (lit bvZero) p ->
+    DXTag V S lit get s p k ->
+    check table n k (put s cursor (lit bvZero) (plus p (lit bvStride))) v t -> P) -> P
+
 # Transport both outputs of the check to the requested result.
 theorem bxBasicResult (V S : Type1) (op : BXRel V S) (s : S) (v : V) (t : S)
     (h : bxUse V S op (bxReturn V S) s (bxPost V S v t)) : op s v t :=
@@ -8,16 +18,16 @@ theorem bxBasicResult (V S : Type1) (op : BXRel V S) (s : S) (v : V) (t : S)
     post (op s v t) (fun (e : BCIdent S u t) (d : BCIdent V x v) =>
       e (op s v) (d (fun (y : V) => op s y u) r)))
 
+# Pair each successful read with its check tag.
 theorem bxBasicLaw : BXBasic :=
   fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
     (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
     (cursor : V) (check : V -> V -> V -> BXRel V S) (table n : V)
     (s : S) (v : V) (t : S)
-    (nz : BCDiff V (get s cursor (lit bvZero)) (lit bvZero))
     (run : bxBasic V S lit plus sat mul less get put cursor check table n s v t)
     (out : BCDiff V v (lit bvZero)) (P : Prop) (use : forall (p k : V),
     bxField V S get s cursor (lit bvZero) p ->
-    (forall (Q : Prop), (BCIdent V k (lit 0x7) -> Q) -> (BCIdent V k (lit bvEight) -> Q) -> Q) ->
+    DXTag V S lit get s p k ->
     check table n k (put s cursor (lit bvZero) (plus p (lit bvStride))) v t -> P) =>
   bqBasic V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
     plus sat plus mul plus plus plus plus plus
@@ -35,37 +45,38 @@ theorem bxBasicLaw : BXBasic :=
     plus sat plus mul plus plus plus plus plus
     (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
     (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put) cursor w) s v t) => h)
-    (fun (p : V) (e : bxField V S get s cursor (lit bvZero) p) =>
-      e (fun (x : V) => BCDiff V x (lit bvZero)) nz) P
+    (fun (x y : V) (a : bxField V S get s cursor (lit bvZero) x)
+      (b : bxField V S get s cursor (lit bvZero) y) => a (fun (r : V) => BCIdent V r y) b)
+    (bxZero V S v (lit bvZero) t out s) P
     (fun (p k : V) (hp : bxField V S get s cursor (lit bvZero) p)
       (hk : bxField V S get s p (lit bvZero) k)
       (nonzero : BCDiff V k (lit bvZero)) (tag : BCIdent V k (lit bvTwo))
-      (r : bxRun V S (bxUse V S (check table n (lit 0x7)) (bxReturn V S))
+      (r : bxRun V S (bxUse V S (check table n (lit bvSeven)) (bxReturn V S))
         (put s cursor (lit bvZero) (plus p (lit bvStride))) v t) =>
-      use p (lit 0x7) hp
-        (fun (Q : Prop) (left : BCIdent V (lit 0x7) (lit 0x7) -> Q)
-          (right : BCIdent V (lit 0x7) (lit bvEight) -> Q) =>
-          left (fun (C : V -> Prop) (a : C (lit 0x7)) => a))
-        (bxBasicResult V S (check table n (lit 0x7))
+      use p (lit bvSeven) hp
+        (fun (Q : Prop) (left : BCIdent V (get s p (lit bvZero)) (lit bvTwo) -> BCIdent V (lit bvSeven) (lit bvSeven) -> Q)
+          (right : BCIdent V (get s p (lit bvZero)) (lit bvThree) -> BCIdent V (lit bvSeven) (lit bvEight) -> Q) =>
+          left (tag (BCIdent V (get s p (lit bvZero))) hk) (fun (C : V -> Prop) (a : C (lit bvSeven)) => a))
+        (bxBasicResult V S (check table n (lit bvSeven))
           (put s cursor (lit bvZero) (plus p (lit bvStride))) v t r))
     (fun (p k : V) (hp : bxField V S get s cursor (lit bvZero) p)
       (hk : bxField V S get s p (lit bvZero) k)
       (miss : BQMiss V k (lit bvZero) (lit bvTwo))
       (q j : V) (hq : bxField V S get s cursor (lit bvZero) q)
       (hj : bxField V S get s q (lit bvZero) j)
-      (again : BQMiss V j (lit bvZero) (lit 0x3)) => bxZero V S v (lit bvZero) t out s P)
+      (again : BQMiss V j (lit bvZero) (lit bvThree)) => bxZero V S v (lit bvZero) t out s P)
     (fun (p k : V) (hp : bxField V S get s cursor (lit bvZero) p)
       (hk : bxField V S get s p (lit bvZero) k)
       (miss : BQMiss V k (lit bvZero) (lit bvTwo))
       (q j : V) (hq : bxField V S get s cursor (lit bvZero) q)
       (hj : bxField V S get s q (lit bvZero) j)
-      (nonzero : BCDiff V j (lit bvZero)) (tag : BCIdent V j (lit 0x3))
+      (nonzero : BCDiff V j (lit bvZero)) (tag : BCIdent V j (lit bvThree))
       (r : bxRun V S (bxUse V S (check table n (lit bvEight)) (bxReturn V S))
         (put s cursor (lit bvZero) (plus q (lit bvStride))) v t) =>
       use q (lit bvEight) hq
-        (fun (Q : Prop) (left : BCIdent V (lit bvEight) (lit 0x7) -> Q)
-          (right : BCIdent V (lit bvEight) (lit bvEight) -> Q) =>
-          right (fun (C : V -> Prop) (a : C (lit bvEight)) => a))
+        (fun (Q : Prop) (left : BCIdent V (get s q (lit bvZero)) (lit bvTwo) -> BCIdent V (lit bvEight) (lit bvSeven) -> Q)
+          (right : BCIdent V (get s q (lit bvZero)) (lit bvThree) -> BCIdent V (lit bvEight) (lit bvEight) -> Q) =>
+          right (tag (BCIdent V (get s q (lit bvZero))) hj) (fun (C : V -> Prop) (a : C (lit bvEight)) => a))
         (bxBasicResult V S (check table n (lit bvEight))
           (put s cursor (lit bvZero) (plus q (lit bvStride))) v t r))
     run

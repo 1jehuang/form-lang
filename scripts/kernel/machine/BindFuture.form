@@ -1,0 +1,42 @@
+import BindQueueFields
+
+def BYPick (V : Type1) : Prop := forall (x y : V) (P : Prop),
+  (BCIdent V x y -> P) -> (BCDiff V x y -> P) -> P
+
+# Backward induction from the final scan. An obligation at a state can
+# be paid before that scan by any wait, not necessarily the final drain.
+# Denote the set of states in which every outstanding proof is served.
+def BYSettled (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V) (done : (V -> V) -> V -> Prop) (s : S) : Prop :=
+  forall (origin : V -> V) (src j : V), BYHeld V S lit plus sat get rd slots origin src j s -> done origin src
+
+def BYUnchanged (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V) (s t : S) : Prop :=
+  forall (j : V), BYJob V lit plus sat slots j -> forall (P : Prop),
+    (BCIdent V (get t j (lit bvZero)) (get s j (lit bvZero)) -> BYQuiet V S lit plus sat rd j s t -> P) -> P
+
+# Arbitrary successful operations after the submission of interest.
+# The final scan is required; the scalar counter alone is insufficient.
+def BYFuture (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V)
+    (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S) (idle : BYObs V S) (s : S) : Prop :=
+  let z := lit bvZero;
+  forall (I : S -> Prop),
+    (forall (u : S) (x : V), idle u x -> BCDiff V x z -> I u) ->
+    (forall (u t : S) (x : V), reap u x t -> BCDiff V x z -> I t -> I u) ->
+    (forall (u t : S) (x : V), flush u x t -> BCDiff V x z -> I t -> I u) ->
+    (forall (u t : S) (a b c x : V), submit a b c u x t -> BCDiff V x z -> I t -> I u) ->
+    (forall (u t : S), BYUnchanged V S lit plus sat get rd slots u t -> I t -> I u) -> I s
+
+def BYProtocol (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V) (done : (V -> V) -> V -> Prop)
+    (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S) (idle : BYObs V S) : Prop :=
+  let settled := BYSettled V S lit plus sat get rd slots done;
+  let z := lit bvZero;
+  forall (P : Prop),
+    ((forall (u : S) (x : V), idle u x -> BCDiff V x z -> settled u) ->
+     (forall (u t : S) (x : V), reap u x t -> BCDiff V x z -> settled t -> settled u) ->
+     (forall (u t : S) (x : V), flush u x t -> BCDiff V x z -> settled t -> settled u) ->
+     (forall (u t : S) (a b c x : V), submit a b c u x t -> BCDiff V x z -> settled t -> forall (Q : Prop),
+        (settled u -> (BYInput V lit plus sat slots a -> BCDiff V c z -> done (byAt V S lit rd u) a) -> Q) -> Q) ->
+     (forall (u t : S), BYUnchanged V S lit plus sat get rd slots u t -> settled t -> settled u) -> P) -> P

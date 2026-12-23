@@ -1,0 +1,72 @@
+import BindRootLevel
+import BindDisk
+import BindSourceFacts
+
+# Exact bytes for the actual completed descriptor, before padding;
+# exact text validation after padding. The result is parametric in
+# the file, never an assumption about a successful read.
+def BTModule (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (path buf : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (n : V) (b : S),
+    BIResult V S lit plus sat less io path buf (lit 0x20001) s n b -> BCDiff V n (lit bvZero) ->
+    BCNever (less (lit 0x20000) n) -> BCIdent V (plus buf n) v ->
+    BCIdent S (save b (plus buf n) (lit bvZero) (lit bvZero)) t ->
+    BTWalk V S lit plus less byte (save b (plus buf n) (lit bvZero) (lit bvZero)) buf (plus buf n) -> P) -> P
+
+def BTDocument (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (path buf : V) (s : S) : Prop :=
+  forall (P : Prop), (forall (v : V) (t : S), BCDiff V v (lit bvZero) -> BTModule V S lit plus sat less byte save io path buf s v t -> P) -> P
+
+def BTInitial (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (put : S -> V -> V -> V -> S) (buf slots : V)
+    (seen : BPArity2 V S -> BPArity1 V S -> Prop) (name out limit : V) (s : S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (forall (check : BPArity2 V S) (find : BPArity1 V S) (ok slot : V) (a b : S),
+    BCDiff V out z -> BCNever (less limit out) -> seen check find ->
+    bxRun V S (check name z) s ok a -> BCDiff V ok z -> bxRun V S (find slots) a slot b -> BCDiff V slot z ->
+    BTDocument V S lit plus sat less byte save io name buf (btPushed V S lit put slot z b) -> P) -> P
+
+# Descendants and resumed parents: this ranges over every level, not
+# merely the entry cell selected by a public request.
+def BTAllReads (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (grow : BTGroup V S -> BTGroup V S) : Prop :=
+  forall (f : BTGroup V S -> Prop), BTLevel V S grow f -> forall (path buf : V) (s : S) (v : V) (t : S),
+    f (btTest V S (fun (root : BPArity3 V S) (read : BPArity2 V S) => bxRun V S (read path buf) s v t)) ->
+    BCDiff V v (lit bvZero) -> BTModule V S lit plus sat less byte save io path buf s v t
+
+# Retain the projected run itself. The first read and subsequent
+# per-byte derivations therefore start with one table expansion,
+# and have the same source, output pointer and final lexer state.
+def BTArrived (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (put : S -> V -> V -> V -> S) (buf slots : V) (grow : BTGroup V S -> BTGroup V S)
+    (name out limit : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (f : BTGroup V S -> Prop), BTLevel V S grow f ->
+    f (btTest V S (fun (root : BPArity3 V S) (read : BPArity2 V S) => bxRun V S (root name out limit) s v t)) ->
+    BCDiff V v (lit bvZero) ->
+    BTInitial V S lit plus sat less byte save io put buf slots (BTOrigin V S grow) name out limit s -> P) -> P
+
+# Both the source-open result and the lexer call use the precise
+# boundaries and intermediate state of this successful BXOpened run.
+def BTOpened (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (put : S -> V -> V -> V -> S) (buf slots : V)
+    (step : BPTable V S -> BPTable V S) (grow : BTGroup V S -> BTGroup V S) : Prop :=
+  forall (src tok source : V), BXOpened V S lit plus sat less (bpRunbqqClosure V S step) (bpRunbqqLex V S step) src tok source ->
+  forall (P : Prop), (forall (s t a : S) (y q : V),
+    bpRunbqqClosure V S step source src (plus src (lit bvSourceLimit)) s y t ->
+    less src y -> BCNever (less (plus src (lit bvSourceLimit)) y) ->
+    BTArrived V S lit plus sat less byte save io put buf slots grow source src (plus src (lit bvSourceLimit)) s y t ->
+    bpRunbqqLex V S step src (sat y src) tok (plus tok (lit bvLexLimit)) t q a -> less tok q -> P) -> P
+
+def BTDocuments (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (put : S -> V -> V -> V -> S) (get : S -> V -> V -> V) (buf slots : V) (work : V) (band : V -> V -> V) (step : BPTable V S -> BPTable V S) : Prop :=
+  let grow := btExpand V S lit plus sat less byte save io put get buf slots work band;
+  forall (P : Prop), (BTAllReads V S lit plus sat less byte save io grow -> BTOpened V S lit plus sat less byte save io put buf slots step grow -> P) -> P
+
+def BTSources : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (put : S -> V -> V -> V -> S) (get : S -> V -> V -> V) (buf slots : V) (work : V) (band : V -> V -> V) (step : BPTable V S -> BPTable V S),
+  BTEmbed V S lit plus sat less byte save io put get buf slots work band step ->
+  (forall (i : V), BCNever (less i (lit bvZero))) ->
+  BTDocuments V S lit plus sat less byte save io put get buf slots work band step

@@ -1,0 +1,111 @@
+import BindPrintPlan
+
+# Share suffixes at line boundaries. Keep the load state separate from the cursor state.
+def bemClaims (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (line : V -> V -> BXRel V S) (send : V -> V -> V -> BXRel V S)
+    (buf claims : V) : V -> BXCode V S :=
+  fun (o : V) =>
+    bxUse V S (line o claims) (fun (stop : V) =>
+      bxUse V S (send (lit bvOne) buf (sat stop buf)) (fun (ok : V) =>
+      bxBranch V S (BCIdent V) ok (lit bvZero) (bxReturn V S (lit bvOne)) (bxReturn V S (lit bvZero))))
+
+def bemParts (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V) (get : S -> V -> V -> V)
+    (text number line : V -> V -> BXRel V S) (send : V -> V -> V -> BXRel V S)
+    (buf status parts claims work : V) : V -> S -> BXCode V S :=
+  fun (y : V) (d : S) =>
+    bxUse V S (line y parts) (fun (z : V) =>
+      bxUse V S (text z status) (fun (e : V) =>
+      bxUse V S (number e (get d work (lit bpOpenWord))) (fun (o : V) =>
+      bemClaims V S lit sat line send buf claims o)))
+
+def bemPrice (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V) (get : S -> V -> V -> V)
+    (text number line : V -> V -> BXRel V S) (send : V -> V -> V -> BXRel V S)
+    (buf status fees parts claims work priced : V) : V -> S -> BXCode V S :=
+  fun (r : V) (d : S) =>
+    bxUse V S (text r status) (fun (v : V) =>
+      bxUse V S (number v priced) (fun (w : V) =>
+      bxUse V S (text w fees) (fun (x : V) =>
+      bxUse V S (number x (get d work (lit bpDigitWord))) (fun (y : V) =>
+      bemParts V S lit sat get text number line send buf status parts claims work y d))))
+
+
+# Replay the calls in order. Both counts come from state d.
+theorem beFormat : BEFormat :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : S -> V -> V -> V) (used : BXRel V S) (text number line : V -> V -> BXRel V S)
+    (send : V -> V -> V -> BXRel V S) (buf status args fees parts claims work priced : V) (s t : S)
+    (nz : BCDiff V (lit bvOne) (lit bvZero))
+    (run : bxRun V S (beResult V S lit plus sat get used text number line send buf status args fees parts claims work priced)
+    s (lit bvZero) t) (P : Prop) (finish : (forall (a b : S) (n v : V),
+    BEHeader V S lit sat get used text number line buf status args fees parts claims work priced s n a ->
+    send (lit bvOne) buf n a v b -> BCDiff V v (lit bvZero) -> BCIdent S b t -> P)) =>
+  run P (fun (argc : V) (a : S) (ev0 : used s argc a)
+    (h1 : bxUse V S (text buf status) (fun (p : V) =>
+      bxUse V S (number p argc) (fun (q : V) =>
+      bxUse V S (line q args) (fun (r : V) (d : S) =>
+      bemPrice V S lit sat get text number line send buf status fees parts claims work priced r d d))) a
+      (bxPost V S (lit bvZero) t)) =>
+  h1 P (fun (p : V) (b : S) (ev1 : text buf status a p b)
+    (h2 : bxUse V S (number p argc) (fun (q : V) =>
+      bxUse V S (line q args) (fun (r : V) (d : S) =>
+      bemPrice V S lit sat get text number line send buf status fees parts claims work priced r d d)) b
+      (bxPost V S (lit bvZero) t)) =>
+  h2 P (fun (q : V) (c : S) (ev2 : number p argc b q c)
+    (h3 : bxUse V S (line q args) (fun (r : V) (d : S) =>
+      bemPrice V S lit sat get text number line send buf status fees parts claims work priced r d d) c
+      (bxPost V S (lit bvZero) t)) =>
+  h3 P (fun (r : V) (d : S) (ev3 : line q args c r d)
+    (h4 : bemPrice V S lit sat get text number line send buf status fees parts claims work priced r d d
+      (bxPost V S (lit bvZero) t)) =>
+  h4 P (fun (v : V) (f : S) (ev4 : text r status d v f)
+    (h5 : bxUse V S (number v priced) (fun (w : V) =>
+      bxUse V S (text w fees) (fun (x : V) =>
+      bxUse V S (number x (get d work (lit bpDigitWord))) (fun (y : V) =>
+      bemParts V S lit sat get text number line send buf status parts claims work y d))) f
+      (bxPost V S (lit bvZero) t)) =>
+  h5 P (fun (w : V) (g : S) (ev5 : number v priced f w g)
+    (h6 : bxUse V S (text w fees) (fun (x : V) =>
+      bxUse V S (number x (get d work (lit bpDigitWord))) (fun (y : V) =>
+      bemParts V S lit sat get text number line send buf status parts claims work y d)) g
+      (bxPost V S (lit bvZero) t)) =>
+  h6 P (fun (x : V) (h : S) (ev6 : text w fees g x h)
+    (h7 : bxUse V S (number x (get d work (lit bpDigitWord))) (fun (y : V) =>
+      bemParts V S lit sat get text number line send buf status parts claims work y d) h
+      (bxPost V S (lit bvZero) t)) =>
+  h7 P (fun (y : V) (i : S) (ev7 : number x (get d work (lit bpDigitWord)) h y i)
+    (h8 : bemParts V S lit sat get text number line send buf status parts claims work y d i
+      (bxPost V S (lit bvZero) t)) =>
+  h8 P (fun (z : V) (j : S) (ev8 : line y parts i z j)
+    (h9 : bxUse V S (text z status) (fun (e : V) =>
+      bxUse V S (number e (get d work (lit bpOpenWord))) (fun (o : V) =>
+      bemClaims V S lit sat line send buf claims o)) j
+      (bxPost V S (lit bvZero) t)) =>
+  h9 P (fun (e : V) (k : S) (ev9 : text z status j e k)
+    (h10 : bxUse V S (number e (get d work (lit bpOpenWord))) (fun (o : V) =>
+      bemClaims V S lit sat line send buf claims o) k
+      (bxPost V S (lit bvZero) t)) =>
+  h10 P (fun (o : V) (l : S) (ev10 : number e (get d work (lit bpOpenWord)) k o l)
+    (h11 : bemClaims V S lit sat line send buf claims o l
+      (bxPost V S (lit bvZero) t)) =>
+  h11 P (fun (stop : V) (m : S) (ev11 : line o claims l stop m)
+    (h12 : bxUse V S (send (lit bvOne) buf (sat stop buf)) (fun (ok : V) =>
+      bxBranch V S (BCIdent V) ok (lit bvZero) (bxReturn V S (lit bvOne)) (bxReturn V S (lit bvZero))) m
+      (bxPost V S (lit bvZero) t)) =>
+  h12 P (fun (ok : V) (u : S) (ev12 : send (lit bvOne) buf (sat stop buf) m ok u)
+    (h13 : bxBranch V S (BCIdent V) ok (lit bvZero) (bxReturn V S (lit bvOne)) (bxReturn V S (lit bvZero)) u
+      (bxPost V S (lit bvZero) t)) =>
+  h13 P
+    (fun (bad : BCIdent V ok (lit bvZero)) (fail : (bxPost V S (lit bvZero) t) u (lit bvOne)) =>
+      fail P (fun (endState : BCIdent S u t) (impossible : BCIdent V (lit bvOne) (lit bvZero)) => nz P impossible))
+    (fun (good : BCDiff V ok (lit bvZero)) (done : (bxPost V S (lit bvZero) t) u (lit bvZero)) =>
+      done P (fun (last : BCIdent S u t) (result : BCIdent V (lit bvZero) (lit bvZero)) =>
+        finish m u (sat stop buf) ok
+          (fun (Q : Prop) (pack : (forall (bepa bepb bepc bepd bepf bepg beph bepi bepj bepk bepl : S) (bepargc bepp bepq bepr bepv bepw bepx bepy bepz bepe bepo bepstop : V),
+              used s bepargc bepa -> text buf status bepa bepp bepb -> number bepp bepargc bepb bepq bepc -> line bepq args bepc bepr bepd ->
+              text bepr status bepd bepv bepf -> number bepv priced bepf bepw bepg -> text bepw fees bepg bepx beph -> number bepx (get bepd work (lit bpDigitWord)) beph bepy bepi ->
+              line bepy parts bepi bepz bepj -> text bepz status bepj bepe bepk -> number bepe (get bepd work (lit bpOpenWord)) bepk bepo bepl ->
+              line bepo claims bepl bepstop m -> BCIdent V (sat bepstop buf) (sat stop buf) -> Q)) =>
+            pack a b c d f g h i j k l argc p q r v w x y z e o stop
+              ev0 ev1 ev2 ev3 ev4 ev5 ev6 ev7 ev8 ev9 ev10 ev11
+              (fun (C : V -> Prop) (proof : C (sat stop buf)) => proof))
+          ev12 good last)))))))))))))))

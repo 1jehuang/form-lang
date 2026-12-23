@@ -23,10 +23,18 @@ See the [language guide](docs/FORM-LANGUAGE.md) for syntax and the
   the compiler. Test with the rebuilt compiler, not just the bundled `./form`.
   For a checker fix, include a valid input and a nearby invalid one. Check
   that the latter fails for the intended reason.
-- **Lean reference proofs:** Follow the [Lean setup](docs/LEAN-REFERENCE.md).
-  Once imports are built, run `scripts/check-proof.py FILE.lean` with the
-  path to each changed proof. Keep the claim intact rather than adding an
-  axiom or using `sorry`.
+- **Work reports:** Run `python3 -B scripts/test-work.py` and
+  `python3 -B scripts/kernel/test_work.py`. Exercise both a repriced body
+  and a stale claim on the same binary. Distinguish static counts from
+  timing, and a finite-path bound from termination.
+- **Kernel:** Build with `scripts/kernel/build.sh form-kernel` in this
+  checkout. It uses the pinned `./form`, not an installed compiler. See
+  [the linked checks](docs/MACHINE-PROOFS.md#linked-work-evidence).
+- **Proofs:** Use Form. The [Lean reference](docs/LEAN-REFERENCE.md) is
+  frozen; do not add or edit Lean proofs. Keep the claim intact, link it to
+  the implementation and require a meaningful failure after a mutation.
+  Run `python3 -B scripts/check-lean-frozen.py`. Keep isolated experiments
+  out of the shipped proof library and production imports.
 
 ## Open a pull request
 

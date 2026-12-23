@@ -1,0 +1,55 @@
+import BindPathFlow
+import BindProjection
+
+# Match the two strings byte by byte, including the terminators. The
+# prefix variant records the first unread position of the left string.
+def BHSection (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (p q r : V) : Prop :=
+  let z := lit bvZero;
+  let next := fun (x : V) => plus x (lit bvOne);
+  forall (I : V -> V -> Prop),
+    (forall (x y : V), BCIdent V (read y z) z -> BCIdent V r x -> I x y) ->
+    (forall (x y : V), BCDiff V (read y z) z -> BCIdent V (read y z) (read x z) ->
+      I (next x) (next y) -> I x y) -> I p q
+
+def BHFile (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (p q : V) : Prop :=
+  let z := lit bvZero;
+  let next := fun (x : V) => plus x (lit bvOne);
+  forall (I : V -> V -> Prop),
+    (forall (x y : V), BCIdent V (read y z) z -> BCIdent V (read x z) z -> I x y) ->
+    (forall (x y : V), BCDiff V (read y z) z -> BCIdent V (read y z) (read x z) ->
+      I (next x) (next y) -> I x y) -> I p q
+
+def BHProbe (V : Type1) : Type1 := V -> V -> BVPost V
+
+def bhPathStop (V : Type1) (x y : V) (post : V -> Prop) : Prop := forall (P : Prop), P
+
+def bhPathStep (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (loop : BHProbe V) : BHProbe V :=
+  Plan_bkrSkip_loop V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvRead V read) (bvOff V) (bvOff V) (bvOff V)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V) loop
+
+def bhSkip (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (p q r : V) : Prop :=
+  forall (P : Prop), (forall (loop : BHProbe V),
+    (forall (I : BHProbe V -> Prop), I (bhPathStop V) ->
+      (forall (f : BHProbe V), I f -> I (bhPathStep V lit plus read f)) -> I loop) ->
+    Plan_bkrSkip V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvRead V read) (bvOff V) (bvOff V) (bvOff V)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V) loop p q (BCIdent V r) -> P) -> P
+
+def bhCompare (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (p q v : V) : Prop :=
+  Plan_bkrEqual V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvRead V read) (bvOff V) (bvOff V) (bvOff V)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V)
+    (fun (x y : V) => bvOccurs V (bhSkip V lit plus read x y)) p q (BCIdent V v)
+
+def BHSkip : Prop := forall (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (p q r : V),
+  bhSkip V lit plus read p q r -> BCDiff V r (lit bvZero) -> BHSection V lit plus read p q r
+
+def BHMatched : Prop := forall (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (p q r : V),
+  BHSection V lit plus read p q r -> BCIdent V (read r (lit bvZero)) (lit bvZero) -> BHFile V lit plus read p q
+
+def BHFileEq : Prop := forall (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (p q v : V),
+  bhCompare V lit plus read p q v -> BCDiff V v (lit bvZero) -> BHFile V lit plus read p q

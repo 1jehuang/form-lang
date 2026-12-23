@@ -1,0 +1,61 @@
+import BindHistory
+
+theorem byRules : BYRules :=
+  fun (scan : BYIdle) (stable : BYStableLetter) (move : BYTextMove)
+    (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V) (done : (V -> V) -> V -> Prop)
+    (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S)
+    (pay : BYPay V S lit plus sat get rd slots done reap)
+    (drain : forall (s : S) (x : V) (t : S), flush s x t -> BCDiff V x (lit bvZero) ->
+      BYHonor V S lit plus sat get rd slots done s t)
+    (post : BYDeposit V S lit plus sat get rd slots done submit) =>
+  let z := lit bvZero;
+  let settled := BYSettled V S lit plus sat get rd slots done;
+  let honor := BYHonor V S lit plus sat get rd slots done;
+  let held := BYHeld V S lit plus sat get rd slots;
+  let idle := byIdle V S lit plus sat get slots;
+  let quiet := BYUnchanged V S lit plus sat get rd slots;
+  let input := BYInput V lit plus sat slots;
+  let atSrc := byAt V S lit rd;
+  # Each obligation either survives or is discharged now.
+  let back := fun (s t : S) (h : honor s t) (tail : settled t)
+    (o : V -> V) (a j : V) (old : held o a j s) =>
+    h o a j old (done o a) (tail o a j) (fun (paid : done o a) => paid);
+  fun (P : Prop) (k :
+    (forall (s : S) (x : V), idle s x -> BCDiff V x z -> settled s) ->
+    (forall (s t : S) (x : V), reap s x t -> BCDiff V x z -> settled t -> settled s) ->
+    (forall (s t : S) (x : V), flush s x t -> BCDiff V x z -> settled t -> settled s) ->
+    (forall (s t : S) (a b c x : V), submit a b c s x t -> BCDiff V x z -> settled t -> forall (Q : Prop),
+      (settled s -> (input a -> BCDiff V c z -> done (atSrc s) a) -> Q) -> Q) ->
+    (forall (s t : S), quiet s t -> settled t -> settled s) -> P) =>
+  k
+    (fun (s : S) (x : V) (obs : idle s x) (ok : BCDiff V x z)
+      (o : V -> V) (a j : V) (old : held o a j s) =>
+      old (done o a) (fun (job : BYJob V lit plus sat slots j) (busy : BCDiff V (get s j z) z)
+        (letter : BYLetter V S lit plus sat rd o a j s) =>
+        busy (done o a) (scan V S lit plus sat get slots s x obs ok j job)))
+    (fun (s t : S) (x : V) (op : reap s x t) (ok : BCDiff V x z) (tail : settled t) =>
+      pay s x t op ok (settled s) (fun (h : honor s t)
+        (same : forall (v : V), BCIdent V (rd t v z) (rd s v z)) => back s t h tail))
+    (fun (s t : S) (x : V) (op : flush s x t) (ok : BCDiff V x z) =>
+      back s t (drain s x t op ok))
+    (fun (s t : S) (a b c x : V) (op : submit a b c s x t) (ok : BCDiff V x z)
+      (tail : settled t) (Q : Prop) (next : settled s -> (input a -> BCDiff V c z -> done (atSrc s) a) -> Q) =>
+      post a b c s x t op ok Q (fun (h : honor s t)
+        (fresh : input a -> BCDiff V c z -> forall (R : Prop),
+          (forall (j : V), held (atSrc s) a j t -> R) -> R) =>
+        next (back s t h tail) (fun (valid : input a) (needed : BCDiff V c z) =>
+          fresh valid needed (done (atSrc s) a) (tail (atSrc s) a))))
+    # An untracked step preserves both the busy flag and the letter.
+    (fun (s t : S) (step : quiet s t) (tail : settled t)
+      (o : V -> V) (a j : V) (old : held o a j s) =>
+      old (done o a) (fun (job : BYJob V lit plus sat slots j) (busy : BCDiff V (get s j z) z)
+        (letter : BYLetter V S lit plus sat rd o a j s) =>
+        step j job (done o a) (fun (same : BCIdent V (get t j z) (get s j z))
+          (still : BYQuiet V S lit plus sat rd j s t) =>
+          tail o a j (fun (R : Prop) (use : BYJob V lit plus sat slots j -> BCDiff V (get t j z) z ->
+            BYLetter V S lit plus sat rd o a j t -> R) =>
+            use job (fun (A : Prop) (free : BCIdent V (get t j z) z) =>
+              busy A (same (fun (v : V) => BCIdent V v z) free))
+              (stable move V S lit plus sat rd o o a j s t letter still
+                (fun (v : V) (F : V -> Prop) (p : F (o v)) => p))))))

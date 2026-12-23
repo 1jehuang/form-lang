@@ -1,0 +1,128 @@
+"""Exercise the link gate without invoking the shared kernel build."""
+from hashlib import sha256
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+CHECK = Path(__file__).resolve().with_name('check-work.sh')
+ASM = '''
+.text
+.global _start, fk_1_bump, fk_1_count
+_start: nop
+fk_1_bump: ret
+fk_1_count:
+ push %rbp
+ mov %rsp,%rbp
+ sub $16,%rsp
+ mov %rdi,-8(%rbp)
+loop:
+ mov -8(%rbp),%rax
+ mov $10,%rcx
+ cmp %rcx,%rax
+ jae done
+ mov -8(%rbp),%rdi
+ call fk_1_bump
+ mov %rax,-8(%rbp)
+ jmp loop
+done:
+ mov -8(%rbp),%rax
+ leave
+ ret
+'''
+REPORT = '''full closure
+raw bump unpriced
+work count instructions=symbolic local_frame_bytes=16 stack_bytes=symbolic
+row 0 instructions=4 next=1
+row 1 instructions=0 next=2
+row 2 instructions=4 next=3 branch=5
+row 3 instructions=3 call=bump next=4
+row 4 instructions=1 branch=1
+row 5 instructions=0 next=6
+row 6 instructions=3
+'''
+
+
+class Work(unittest.TestCase):
+    def test_composed(self):
+        root = CHECK.parents[2]
+        example = root / 'examples/flow/composed'
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            model = (example / 'Model.form').read_bytes()
+            (work / 'Model.form').write_bytes(model)
+            source = work / 'Composed.form'
+            source.write_bytes((example / source.name).read_bytes())
+            args = ['--architecture', f'2:{sha256(model).hexdigest()} Composed', source]
+            compiler = root / 'form'
+            asm = work / 'composed.s'
+            subprocess.run([compiler, '--assembly', *args, asm], cwd=d, check=True,
+                           stdout=subprocess.PIPE)
+            text = subprocess.check_output([compiler, '--cost', *args], cwd=d, text=True)
+            # A single-module report also appends a source listing. The kernel
+            # link gate takes just the closure graph, as for a multi-module build.
+            text, marker, _ = text.partition('local instructions per visit:\n')
+            self.assertTrue(marker)
+            subprocess.run(['as', '--64', '-o', 'composed.o', asm], cwd=d, check=True)
+            subprocess.run(['ld', '-e', 'count', '-o', 'kernel', 'composed.o'], cwd=d, check=True)
+            report = work / 'report'
+
+            def check(content, valid):
+                report.write_text(content)
+                result = subprocess.run(['bash', CHECK, work / 'kernel', report], cwd=d,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+
+                return result.stderr
+
+            check(text, True)
+            # Change only the summary, keeping the linked image and every row fixed.
+            for old, new in [('11+19*k', '10+19*k'), ('11+19*k', '11+18*k'),
+                             ('stack_bytes=64', 'stack_bytes=48'),
+                             ('repeat=2:next', 'repeat=2:branch'),
+                             (' repeat=2:next', ''),
+                             ('work bump instructions=11 ', 'work bump instructions=10 '),
+                             ('stack_bytes=32', 'stack_bytes=16')]:
+                with self.subTest(old=old, new=new):
+                    self.assertEqual(text.count(old), 1)
+                    error = check(text.replace(old, new), False)
+                    if 'repeat=' not in old:
+                        self.assertRegex(error, r'declaration kernel(Bill|Stack)_\w+ failed type checking')
+
+    def test_link(self):
+        with tempfile.TemporaryDirectory() as d:
+            report = Path(d) / 'report'
+
+            def link(code):
+                subprocess.run(['as', '--64', '-o', 'fixture.o'], input=code,
+                               cwd=d, text=True, check=True)
+                subprocess.run(['ld', '-o', 'kernel', 'fixture.o'], cwd=d, check=True)
+                subprocess.run(['objcopy', '-O', 'elf32-i386', 'kernel', 'wrapped'],
+                               cwd=d, check=True)
+
+            def check(text, valid=False, image='wrapped'):
+                report.write_text(text)
+                result = subprocess.run(['bash', CHECK, image, report], cwd=d,
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+
+            link(ASM)
+            check(REPORT, True, 'kernel')
+            check(REPORT, True)
+            for old, new in [('3 call=', '4 call='), ('call=bump', 'call=count'),
+                             ('branch=1', 'branch=5'), ('branch=5', 'branch=1'),
+                             ('next=3 ', ''), ('bytes=16', 'bytes=32'),
+                             ('raw bump unpriced', ''), ('raw', 'external'),
+                             ('row 6 instructions=3', ''), ('row 5', 'row 4')]:
+                with self.subTest(old=old):
+                    check(REPORT.replace(old, new))
+            check(REPORT + REPORT.partition('\n')[2])
+            for old, new in [('jae done', 'jae loop'), ('call fk_1_bump', 'call _start'),
+                             ('leave\n ret', 'leave\n nop'), ('jmp loop', 'jmp done')]:
+                with self.subTest(old=old):
+                    link(ASM.replace(old, new))
+                    check(REPORT)
+
+
+if __name__ == '__main__':
+    unittest.main()

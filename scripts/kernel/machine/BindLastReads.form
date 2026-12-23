@@ -1,0 +1,63 @@
+import BindLastMemory
+
+# Keep both live fields and book slots relative to the initial heap.
+theorem dmHold : BFAlloc -> BFScratch -> BFChain -> DMHold :=
+  fun (alloc : BFAlloc) (scratch : BFScratch) (chain : BFChain)
+    (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (s t : V -> V)
+    (ok : BMSelect V sel) (room : BFRoom V lit plus mul less)
+    (path : bfBetween V lit plus sat mul band less pool meter sel book s t) =>
+  let live := bfLive V lit plus sat mul band less pool meter;
+  let keep := BFKeep V lit plus sat mul band less pool meter;
+  let advance := BFAdvance V lit plus sat mul band less pool meter book;
+  let slots := fun (a b : V -> V) => forall (i : V), bfOffset V lit i -> BCIdent V (a (plus book i)) (b (plus book i));
+  let same := fun (x : V) (S : V -> Prop) (h : S x) => h;
+  let extend := fun (a b : V -> V) (prefix : advance s a) (step : advance a b)
+      (P : Prop) (done : keep s b -> slots s b -> P) =>
+    prefix P (fun (ka : keep s a) (sa : slots s a) =>
+      step P (fun (kb : keep a b) (sb : slots a b) =>
+        done (chain V lit plus sat mul band less pool meter s a b ka kb)
+          (fun (i : V) (off : bfOffset V lit i) (S : V -> Prop) (h : S (s (plus book i))) =>
+            sb i off S (sa i off S h))));
+  path (advance s)
+    (fun (P : Prop) (done : keep s s -> slots s s -> P) =>
+      done (fun (p : V) (hp : live s p) (Q : Prop)
+        (k : live s p -> (forall (i : V), VRField V lit i -> BCIdent V (s (plus p i)) (s (plus p i))) -> Q) =>
+          k hp (fun (i : V) (field : VRField V lit i) => same (s (plus p i))))
+        (fun (i : V) (off : bfOffset V lit i) => same (s (plus book i))))
+    (fun (a b : V -> V) (ih : advance s a) (edit : bfMinor V lit plus sat mul band less pool meter sel book a b) =>
+      edit (advance s b) (fun (choose : BSSelect V V) (valid : BMSelect V sel -> BMSelect V choose)
+        (write : bfScratch V lit plus sat mul band less pool meter book choose a b) =>
+        extend a b ih (scratch V lit plus sat mul band less pool meter book choose a b (valid ok) write)))
+    (fun (a b : V -> V) (ih : advance s a) (node : bfIntern V lit plus sat mul band less pool meter book sel a b) =>
+      extend a b ih (alloc V lit plus sat mul band less pool meter book sel a b ok room node))
+
+# Transport each read along the corresponding heap equality.
+theorem dmView : DMHold -> DMView :=
+  fun (hold : DMHold) (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (sel : BSSelect V V) (book : V)
+    (image : S -> V -> V) (get : S -> V -> V -> V) (end : S)
+    (select : BMSelect V sel) (room : BFRoom V lit plus mul less)
+    (read : forall (s : S) (p i : V), BCIdent V (get s p i) (image s (plus p i))) =>
+  let path := dmPath V S lit plus sat mul band less pool meter sel book image;
+  let load := fun (p i : V) => image end (plus p i);
+  let advance := fun (s : S) (step : path s end) =>
+    hold V lit plus sat mul band less pool meter sel book (image s) (image end) select room step;
+  let live := fun (s : S) => bfLive V lit plus sat mul band less pool meter (image s);
+  let keep := fun (s : S) => BFKeep V lit plus sat mul band less pool meter (image s) (image end);
+  let slots := fun (s : S) => forall (i : V), bfOffset V lit i ->
+    BCIdent V (image s (plus book i)) (load book i);
+  fun (P : Prop) (next : DEBook V S lit path end get load book ->
+    (forall (s : S), path s end -> forall (p : V), live s p ->
+      forall (i : V), VRField V lit i -> BCIdent V (get s p i) (load p i)) -> P) =>
+  next
+    (fun (i : V) (slot : deSlot V lit i) (s : S) (step : path s end) =>
+      advance s step (BCIdent V (get s book i) (load book i))
+        (fun (old : keep s) (same : slots s) =>
+          same i slot (BCIdent V (get s book i)) (read s book i)))
+    (fun (s : S) (step : path s end) (p : V) (valid : live s p) (i : V) (field : VRField V lit i) =>
+      let goal := BCIdent V (get s p i) (load p i);
+      advance s step goal (fun (old : keep s) (same : slots s) =>
+        old p valid goal (fun (still : live end p)
+          (fields : forall (j : V), VRField V lit j -> BCIdent V (image s (plus p j)) (load p j)) =>
+          fields i field (BCIdent V (get s p i)) (read s p i))))

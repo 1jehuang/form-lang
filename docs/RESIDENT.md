@@ -1,6 +1,6 @@
 # Form Kernel
 
-> Form is built and proved end to end in Form. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
+> Use the native Form build and checker. Lean results and `lake` commands below are frozen legacy awaiting port ([M5](COMPLETION.md#m5-form-end-to-end-retire-lean)). Do not add Lean.
 
 ## Linux applications
 
@@ -88,9 +88,27 @@ frequency or arguments. The strict v2 profile also requires:
 * Ten universal result equations comparing the actual reflected `word`
   functions with [independent specifications](../scripts/kernel/LeafResults.form).
   For example, `ArchResult_pgPublish` checks every input, not just the
-  masked addresses used by the page safety laws. Pure `word` calls apply
+  masked addresses used by the page safety laws. The compiler generates
+  [packed word equality](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
+  independently of the project's `WSame` and `wPack`. Pure `word` calls apply
   the reflected function to the actual arguments. The equation checks the
   result, not a particular call sequence or arguments irrelevant to it.
+
+That totals **1,164 required witnesses**: 546 effect bounds, 509 flow
+comparisons, 99 laws and ten result equations. The generated packing
+definitions are not additional witnesses. The regular machine test suite
+includes the host-side architecture tests. After building, run them alone
+without KVM or QEMU:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_machine.FormArchitecture)
+```
+
+The tests change private source copies, then refresh the test hashes while
+keeping the builder's v2 requirement and module order. For example, changing
+the thread ID load from offset 8 to 16 must fail `ArchFlow_taskTid`. A wrong
+page publication specification with a reflexive proof about the implementation
+must fail `ArchResult_pgPublish` without replacing good assembly or proof bytes.
 
 [Entry](../scripts/kernel/Entry.form) contains all 23 raw interfaces and
 no regular procedures. Architecture layout laws alone do not verify their
@@ -187,12 +205,41 @@ user writes and uses local caller values and write ranges in the supervisor.
 Trap events remain external. Neither theorem establishes scheduler correctness,
 process isolation or raw hardware behavior. See [machine proofs](MACHINE-PROOFS.md).
 
-For 0.5.0 we checked all **1,153 required witnesses** with the same
+For the earlier 0.5.0 profile we checked all 1,153 then-required witnesses with the same
 `--architecture` argument on Linux and inside fresh KVM and QEMU TCG
 guests. All 41 `--proof-frame` outputs (78,410,360 bytes in link order)
 matched byte for byte, including against 0.4.0. Asking for v1 or omitting
 `Alarm` failed on all three backends without replacing the 3,041,592-byte
 `Supervisor` frame. This tests reproducibility, not the trust assumptions.
+
+### Inspect kernel work
+
+The normal host build uses the checked-in `./form` for assembly, work
+analysis **and** proof checking. It verifies `bootstrap/form.sha256`
+before and after the build. The report for that link is
+`.lake/serverless/form-kernel.work`. To reproduce it without booting a VM:
+
+```sh
+profile=$(awk -F'"' '/^string modules / {print $2}' scripts/kernel/Build.form)
+./form --cost --architecture "$profile" scripts/kernel/Entry.form > kernel.work
+cmp kernel.work .lake/serverless/form-kernel.work
+bash scripts/kernel/check-work.sh .lake/serverless/form-kernel.elf kernel.work
+grep '^work nsLen ' kernel.work
+```
+
+The `nsLen` summary is `22+12*k` instructions and 48 bytes peak stack,
+where `k` counts selections of row 4's `next` edge. `statLen` is `20+16*k`
+with its **own** count. For `vmZero` add 14 instructions to the call to
+`pgBytes`, whose control flow needs more than one count. `symbolic` is not
+a zero cost. See [how to read rows](FORM-HOST.md#system-work).
+
+On the 0.6.0 supervisor, 273 generated procedures account for 30,198
+x86-64 instructions when each static row is counted **once**. This is not
+a run. Form checks 80 fixed or interval bills, two repeat formulas and
+124 stack bounds against the [linked work graph](MACHINE-PROOFS.md#linked-work-evidence).
+The other 191 instruction summaries remain symbolic. All 23 raw interfaces
+are unpriced. None of this bounds user programs, asynchronous entries,
+I/O latency, VM exits or cycles for a kernel operation.
 
 ### Verify the linked supervisor
 

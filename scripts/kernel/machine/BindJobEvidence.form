@@ -1,0 +1,60 @@
+import BindSourceWords
+
+# One common boundary for the parent scheduler and the independent
+# replay of a proof. A job is addressed by its saved name, not by the
+# host process, an expected result, or the last pointer in a batch.
+def BYObs (V S : Type1) : Type1 := S -> V -> Prop
+
+def bySource : W64 := 0x28
+
+def byNeeds : W64 := 0x1028
+
+def byRecord : W64 := 0x21028
+
+def byLogCap : W64 := 0x100001
+
+def BYSlots (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (p n j : V) : Prop :=
+  forall (I : V -> V -> Prop),
+    (forall (m : V), I j m) ->
+    (forall (a m : V), BCDiff V (sat m (lit bvOne)) (lit bvZero) ->
+      I (plus a (lit byRecord)) (sat m (lit bvOne)) -> I a m) -> I p n
+
+# Exact C string. A proof follows the two cursors in lockstep to their
+# terminating zeros, with a strictly positive remaining copy budget.
+def BYText (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (now old : V -> V) (dst src cap : V) : Prop :=
+  forall (I : V -> V -> V -> Prop),
+    (forall (d a n : V), BCIdent V (old a) (lit bvZero) -> BCIdent V (now d) (old a) -> I d a n) ->
+    (forall (d a n : V), BCDiff V (old a) (lit bvZero) -> BCIdent V (now d) (old a) ->
+      BCDiff V (sat n (lit bvOne)) (lit bvZero) ->
+      I (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne)) -> I d a n) -> I dst src cap
+
+def byAt (V S : Type1) (lit : W64 -> V) (rd : S -> V -> V -> V) (s : S) (p : V) : V :=
+  rd s p (lit bvZero)
+
+def BYJob (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (slots : V) : V -> Prop :=
+  BYSlots V lit plus sat slots (lit bvEight)
+
+def BYLetter (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (origin : V -> V) (src job : V) (s : S) : Prop :=
+  forall (P : Prop), (BCDiff V (rd s (plus job (lit byNeeds)) (lit bvZero)) (lit bvZero) ->
+    BYText V lit plus sat (byAt V S lit rd s) origin (plus job (lit bySource)) src (lit bvFuel) -> P) -> P
+
+def BYReport (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (read missing frame : V -> V -> V -> BYObs V S) (buf job : V) (s : S) : Prop :=
+  forall (P : Prop), (forall (n m x : V),
+    read (plus job (lit bvEight)) buf (lit byLogCap) s n -> BCDiff V n (lit bvZero) ->
+    missing buf n (plus job (lit byNeeds)) s m -> BCIdent V m (lit bvZero) ->
+    frame (plus job (lit bySource)) buf n s x -> BCDiff V x (lit bvZero) -> P) -> P
+
+# The obligation for one proof is indexed by its original view of the
+# file name, not by the later contents of the caller's scratch buffer.
+# A receipt must have read the saved name and passed bkFrame in that
+# same state, not merely found a log bearing a plausible marker.
+def BYServed (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (slots : V)
+    (read missing frame : V -> V -> V -> BYObs V S) (buf : V)
+    (origin : V -> V) (source : V) : Prop :=
+  forall (P : Prop), (forall (j : V) (u : S), BYJob V lit plus sat slots j ->
+    BYLetter V S lit plus sat rd origin source j u ->
+    BYReport V S lit plus read missing frame buf j u -> P) -> P

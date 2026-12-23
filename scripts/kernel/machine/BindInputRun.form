@@ -1,0 +1,68 @@
+import BindInputTable
+import BindChunkStep
+import BindOpenStep
+
+# Soundness of one table expansion. The first and third entries are
+# direct jumps; the other two consume one action before recursing.
+def BIAssure (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (P : Prop) (d : BIGroup V S) : Prop :=
+  forall (pull : BPArity3 V S) (next : BPArity4 V S) (read again : BPArity3 V S),
+    BIPull V S lit plus sat less io pull -> BILoop V S lit plus sat less io next ->
+    BIRead V S lit plus sat less io read -> BIRead V S lit plus sat less io again -> d pull next read again -> P
+
+theorem biStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (P : Prop) (d : BIGroup V S) (h : BIAssure V S lit plus sat less io P d) :
+    BIAssure V S lit plus sat less io P (biExpand V S lit plus sat less io d) :=
+  fun (pull : BPArity3 V S) (next : BPArity4 V S) (read again : BPArity3 V S)
+    (body : BIPull V S lit plus sat less io pull) (loop : BILoop V S lit plus sat less io next)
+    (file : BIRead V S lit plus sat less io read) (tail : BIRead V S lit plus sat less io again) =>
+    h (biFirst V S lit plus sat less io next) (biMore V S lit plus sat less io next)
+      (biEntry V S lit plus sat less io pull again) (biOpen V S lit plus sat less io pull again)
+      (fun (f p cap : V) => loop f p cap cap) (biStream V S lit plus sat less io next loop)
+      tail (biPath V S lit plus sat less io pull again body tail)
+
+theorem biStop (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (P : Prop) (d : BIGroup V S) (h : BIAssure V S lit plus sat less io P d) :
+    bpBottom V S (biInject V S d) -> P :=
+  let no := fun (a b c : V) => bxBlock V S;
+  let none := fun (a b c r : V) => bxBlock V S;
+  let block := fun (m p cap : V) (s : S) (v : V) (t : S) (fail : bxRun V S (no m p cap) s v t) =>
+    fail (BCDiff V v (lit bvZero) -> BILoad V S lit plus sat less io m p cap s v t);
+  h no none no no
+    (fun (f p c : V) (s : S) (v : V) (t : S) (fail : bxRun V S (no f p c) s v t) =>
+      fail (BCDiff V v (lit bvZero) -> BIChunk V S lit plus sat less io f p c c s v t))
+    (fun (f p c r : V) (s : S) (v : V) (t : S) (fail : bxRun V S (none f p c r) s v t) =>
+      fail (BCDiff V v (lit bvZero) -> BIChunk V S lit plus sat less io f p c r s v t)) block block
+
+# Transport the four-component invariant through arbitrary expansions
+# of the actual table. No premise on the other 127 cells is needed.
+theorem biExecution : BIExecution :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (step : BPTable V S -> BPTable V S) (embed : BIEmbed V S lit plus sat less io step)
+    (path dst cap : V) (s : S) (v : V) (t : S)
+    (run : BIInvoke V S step path dst cap s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let goal := BILoad V S lit plus sat less io path dst cap s v t;
+  let table := BPTable V S;
+  let good := BIAssure V S lit plus sat less io goal;
+  let lift := biInject V S;
+  let seed := biAsk V S path dst cap s v t;
+  let I := fun (m : table) => forall (P : Prop),
+    (forall (d : BIGroup V S), BCIdent table m (lift d) -> good d -> P) -> P;
+  run goal (fun (endstep : table)
+    (build : forall (T : table -> Prop), T (lift seed) -> (forall (m : table), T m -> T (step m)) -> T endstep)
+    (last : bpBottom V S endstep) =>
+    build I
+      (fun (P : Prop) (base : forall (d : BIGroup V S), BCIdent table (lift seed) (lift d) -> good d -> P) =>
+        base seed (fun (J : table -> Prop) (k : J (lift seed)) => k)
+          (fun (pull : BPArity3 V S) (next : BPArity4 V S) (read again : BPArity3 V S)
+            (a : BIPull V S lit plus sat less io pull) (b : BILoop V S lit plus sat less io next)
+            (file : BIRead V S lit plus sat less io read) (c : BIRead V S lit plus sat less io again)
+            (witness : seed pull next read again) => file path dst cap s v t witness nz))
+      (fun (m : table) (h : I m) =>
+        h (I (step m)) (fun (d : BIGroup V S) (same : BCIdent table m (lift d)) (valid : good d)
+          (P : Prop) (use : forall (e : BIGroup V S), BCIdent table (step m) (lift e) -> good e -> P) =>
+          use (biExpand V S lit plus sat less io d)
+            (fun (J : table -> Prop) (k : J (step m)) => embed d J (same (fun (l : table) => J (step l)) k))
+            (biStep V S lit plus sat less io goal d valid)))
+      goal (fun (d : BIGroup V S) (same : BCIdent table endstep (lift d)) (valid : good d) =>
+        biStop V S lit plus sat less io goal d valid (same (bpBottom V S) last)))

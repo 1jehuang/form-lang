@@ -1,0 +1,46 @@
+import BindFinalFlow
+import BindJoinRead
+import BindReading
+
+# The word image used for lookup and bkCommit stays immutable while
+# retaining references. The book is a separate mutable part of RAM.
+def bhCommit (V : Type1) (lit : W64 -> V) (plus load : V -> V -> V) (ref kind d : V) : Prop :=
+  bgCommitRun V lit plus load ref kind (bvGive V) (BCIdent V d)
+
+def BHStamp (V : Type1) (lit : W64 -> V) (load : V -> V -> V) (ref kind : V) : Prop :=
+  let z := lit bvZero;
+  let d := load ref (lit bvSixteen);
+  forall (P : Prop), (BCDiff V ref z -> BCIdent V (load ref z) (lit bvTwo) ->
+    BCDiff V d z -> BCIdent V (load d z) kind -> P) -> P
+
+def BHCommit : Prop := forall (V : Type1) (lit : W64 -> V) (plus load : V -> V -> V) (ref kind d : V),
+  bhCommit V lit plus load ref kind d -> BCDiff V d (lit bvZero) ->
+  BHStamp V lit load ref kind
+
+def bhConsult (V S : Type1) (call : V -> Prop) (k : V -> BXCode V S)
+    (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (forall (v : V), call v -> k v s post -> P) -> P
+
+def bhSave (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (load : V -> V -> V)
+    (request : V -> V -> Prop) (book : V) (off name kind : V) : BXCode V S :=
+  Plan_bgKeep V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus plus plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (p : V) => bhConsult V S (request p))
+    (fun (r k : V) => bhConsult V S (bhCommit V lit plus load r k)) book off name kind
+
+def BHWrite (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (load : V -> V -> V)
+    (request : V -> V -> Prop) (book : V) (off name kind : V) (s t : S) : Prop :=
+  let addr := plus book off;
+  let z := lit bvZero;
+  forall (P : Prop), (forall (ref : V), BCIdent V (get s addr z) z ->
+    request name ref -> BHStamp V lit load ref kind -> BCIdent S (put s addr z ref) t -> P) -> P
+
+def BHSave : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (load : V -> V -> V)
+    (request : V -> V -> Prop) (book : V) (off name kind : V) (s : S) (ok : V) (t : S),
+  bxRun V S (bhSave V S lit plus get put load request book off name kind) s ok t -> BCDiff V ok (lit bvZero) ->
+  BHWrite V S lit plus get put load request book off name kind s t

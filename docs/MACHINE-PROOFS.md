@@ -33,6 +33,15 @@ scripts/kernel/build.sh form-kernel
 ./form --check scripts/kernel/machine/BindMainLaw.form
 ./form --check scripts/kernel/machine/BindPortalLaw.form
 ./form --check scripts/kernel/machine/BindConsumerLaw.form
+./form --check scripts/kernel/machine/BindCommonGate.form
+./form --check scripts/kernel/machine/BindJobCollected.form
+./form --check scripts/kernel/machine/BindWrittenProof.form
+./form --check scripts/kernel/machine/BindTrialSupply.form
+./form --check scripts/kernel/machine/BindRowProof.form
+./form --check scripts/kernel/machine/BindLastSupply.form
+./form --check scripts/kernel/machine/BindComplete.form
+./form --check scripts/kernel/machine/BindPackage.form
+./form --check scripts/kernel/machine/BindFrameInstalled.form
 ./form --check scripts/kernel/machine/RawProofs.form
 ./form --check scripts/kernel/machine/GateLaws.form
 ./form --check scripts/kernel/machine/KernelRun.form
@@ -235,6 +244,11 @@ and type inference, not just a status code or a list of theorem names.
    reads the scoped term actions. Local variables must be in scope and
    global references must resolve to earlier, completed declarations.
    A frame with unknown actions or an unfinished term is rejected.
+   [BindClosed](../scripts/kernel/machine/BindClosed.form) then walks
+   the actual in-memory type and body of **each** declaration. It checks
+   positive binder indices against their depth and verifies global
+   references by pointer equality against a *strictly earlier* table
+   entry. Hints can be stale; they cannot establish scope.
 2. [BindRebuild](../scripts/kernel/machine/BindRebuild.form) independently
    reads the [import closure](../scripts/kernel/machine/BindLibraries.form).
    It lexes the source, resolves variables in scope, expands the supported
@@ -820,8 +834,23 @@ change the returned identifier and substitute raw for sanitized flags.
 The binder itself is compiled under [LinkProfile](../scripts/kernel/machine/LinkProfile.form).
 For each procedure and label, Form checks that the continuation it derives
 from the implementation agrees with the named plan. The profile requires
-92 `law` proofs, including properties of **those same definitions**.
+257 `law` proofs, including properties of **those same definitions**.
 Changing a plan to agree with a new procedure does not bypass its law.
+
+The key result is conditional **soundness of acceptance**. A “paid” source
+is an explicit proof job with a [receipt](../scripts/kernel/machine/BindJobEvidence.form)
+for its saved name: the log check and the frame check both succeeded.
+The [scheduling proof](../scripts/kernel/machine/BindScheduleProof.form)
+derives receipts from the publication run; the log is not a typing oracle.
+For every such [certified job](../scripts/kernel/machine/BindInvoice.form)
+in a successful execution satisfying the contracts below, each
+written body has the declared type in empty context under the stated
+calculus and final conversion rule. Each earlier reference is tied to its
+source token. The proof fixes the intermediate types and the path to the
+sort in the checking trial. A compiler success message is not a derivation.
+This is neither a termination result nor an unconditional verification of
+the host that runs the checker.
+See the [trust boundary](#trust-boundary-and-regression-checks).
 
 For example, [bcPublish](../scripts/kernel/machine/BindMainLaw.form) starts
 at `Plan_bindMain`, reconnecting its five labels, including the three
@@ -831,6 +860,7 @@ is the one passed to both proof passes and program construction. The
 completed row count must match, the sector check must use the number
 returned by that construction. Stability, the cross-frame check and
 [review of the binder's laws](../scripts/kernel/machine/BindReview.form)
+and [application of the checked producers](../scripts/kernel/machine/BindFinal.form)
 must all succeed before the result can be reported.
 The proof factors the direct label once before supplying the actual failure
 continuations, to avoid repeatedly expanding the whole reporting path.
@@ -894,11 +924,437 @@ The regression `test_binder_implementation` deliberately acknowledges
 new hashes in a private copy. Ignoring the last stability result fails the
 implementation-to-plan proof. Changing the plan as well fails `bcPublish`.
 Replacing that theorem with a true but irrelevant theorem of the same
-name fails the required law. The domain and consumer tests also change
+name now fails at the caller, `byExitRule`. Even when the caller gets a
+renamed copy of the original proof, the profile still rejects the wrong
+`bcPublish` at `ArchLaw_bcPublish`. The domain and consumer tests also change
 the procedure, plan **and local proof** together. Using a proof body as
 its type, saving the wrong depth, selecting the wrong argument or accepting
 21 grants instead of 22 still fails an enclosing theorem. Each failure
-preserves the previous assembly.
+preserves the previous assembly. The queue and review tests also re-pin
+PID, saved-name, slot-scan and status mutations and require the appropriate
+plan or theorem to reject them.
+
+### Following a proof job to its receipt
+
+`bindDrain` alone is insufficient: a zero counter need not imply empty
+slots. The normal [supervisor](../scripts/kernel/machine/BindReview.form)
+now ends with a separate scan of all eight PID words. This matters even
+if the final batch has fewer than eight pending jobs.
+
+[byTracked](../scripts/kernel/machine/BindTracking.form) follows one
+successful explicit-proof submission through any finite sequence of
+successful submissions, waits, drains and unrelated steps preserving
+the live slots, ending with a successful scan. It derives a receipt for
+**that submission's saved source name**, including its terminating zero.
+It does not require FIFO completion. The proof covers the automatic wait
+on a full queue, PID lookup, status, copying and reuse of a released slot.
+The [receipt](../scripts/kernel/machine/BindJobEvidence.form) requires the
+log read and marker check **and** a nonzero frame result using the same
+saved name. It is not an assertion that the child must succeed.
+[buActual](../scripts/kernel/machine/BindRealAck.form) connects that
+observation to the state transition of the very same `bkFrame` call:
+file, log, length and nonzero reply all agree. The implicit branch
+leaves the state unchanged. The explicit branch need not: `bjWait`
+releases the slot, and the next queue operation starts in the state
+returned by the acknowledgment. The projection uses preservation of
+the queue's PID words and saved bytes. The concrete frame proof below
+derives this from the stores and the two memory views. The queue test
+rejects a stale reply or a payment read from the wrong state.
+
+[byPublication](../scripts/kernel/machine/BindPublication.form) starts at
+status zero from the actual `bindMain` plan. It requires a nonzero comparison
+result and a successful [review](../scripts/kernel/machine/BindSupervisor.form).
+That yields receipts for all 17 review lines and any pending proof jobs
+on entry to review. [boQueued](../scripts/kernel/machine/BindScheduleProof.form)
+then follows a finite schedule backwards from **that exact entry state**.
+At each cut it recovers both the jobs still held there and the source
+of any explicit submission that led to the cut. It does not require a
+second idle scan. In the forward direction,
+[buForward](../scripts/kernel/machine/BindForward.form) proves that
+any invariant preserved by the actual slot and counter writes, byte
+writes and accepted frame effects holds at the state passed to
+`bgFinish`. This includes the wait on a full queue, all 17 review calls
+and the drain. `boJoin` applies the result to the same run as the
+receipts and the output, not another accepting execution.
+[dpCommand](../scripts/kernel/machine/BindBeforeProof.form) also starts
+at the initial state of this invocation, before the context store. It
+retains the argument branch, file, input and fee calls, both passes,
+the two intervening stores, the charge and row checks, and the path
+through sector construction and comparison. The comparison ends at the
+same state where review begins. The proof rules out status zero on each
+diagnostic and failure path.
+
+[dpJourney](../scripts/kernel/machine/BindBeforeRoute.form) concatenates
+those cuts. Given local decompositions of the called services into
+private edits, waits, drains and submissions, it derives the forward
+heap history and backward queue route from the same endpoints. The
+review's batch guarantee then supplies the jobs held at program entry
+and a walk in which every eligible explicit submission has a receipt
+for its source at submission time. Private edits must preserve the queue
+and the protected heap. The [local contracts](../scripts/kernel/machine/BindBeforeIntent.form)
+are the interface between the outer command and its callees.
+
+[dqReady](../scripts/kernel/machine/BindWalkReady.form) specializes
+this same journey to the finite execution of lowering, proof groups and
+sector checks. [dqBoard](../scripts/kernel/machine/BindWalkBoard.form)
+recovers these three service contracts by simultaneous induction on the
+calls and jumps of the actual bodies. It uses the same submit and drain
+operations for the dynamic groups, joint proof and fixed catalog; the
+catalog uses the bounded line copier and its actual file-name buffer.
+It does not postulate an arbitrary queue walk for these procedures.
+The non-queue services and local edits must still preserve the protected
+state and queue, and the argument is conditional on successful runs,
+not termination or a claim that a fixed number of jobs is submitted.
+`test_entry_services` changes a submission in both code and plan, the
+drain guard, group, sector and joint operands, and the heap at review.
+`test_entry_endpoints` changes the actual
+program count, the argument and review states, the comparison operand,
+the point where a ticket is charged and the command's return state.
+`test_prior_submissions` rejects a different end state, a changed
+operand, or the source from a later snapshot. Premises include word equality,
+nonwrapping slot layout, byte and word load/store laws, disjoint buffers
+and preservation of live ticket fields by unrelated operations.
+
+[bvJournal](../scripts/kernel/machine/BindJobJudgment.form) consumes
+the same receipt with the frame operation fixed to `bvInspect`. It
+derives scope and typing at **every** declaration index. The Journal
+review also checks [bvCollected](../scripts/kernel/machine/BindJobCollected.form):
+`dmReader dePlans bvJournal drAccess fuEntry`. This keeps the journal,
+its concrete trial projection and the closed universe-admission proof
+together. It also adds the eight
+local execution laws, their [replay](../scripts/kernel/machine/BindLastProof.form)
+and the proofs for reading posted declarations, constructing spelling
+keys and scanning for them. The publication and receipt proofs exceed
+the single-frame limit together. To connect them, the binder checks these
+applications after draining the queue. All must check before it can report
+success:
+
+    bgCompose byChecks bvCollected : BGComplete
+    boCompose (bgCompose byChecks bvCollected) boReport : BOEndToEnd
+    dtClose dtProject ddBound : DTComplete
+    diClose (dtClose dtProject ddBound) diApplied : DIComplete
+    boCompose (bgCompose byChecks bvCollected) boReport djGrammar
+      (diClose (dtClose dtProject ddBound) diApplied) : BOResult djGrammar
+    boCompose (bgCompose byChecks bvCollected) boReport djGrammar
+      (diClose (dtClose dtProject ddBound) diApplied) fjDevice fjInstalled
+      : FJResult djGrammar fjDevice
+
+The Gate review checks [byChecks](../scripts/kernel/machine/BindCommonGate.form)
+as the closed application `byBundle fsFixedLaw : BYChecks`. The profile
+checks the [gate constructor](../scripts/kernel/machine/BindPublication.form)
+and the [uniform witness proof](../scripts/kernel/machine/BindCommonProof.form)
+separately. The first application above consumes their result, not a
+new hypothesis of uniformity. [bgCompose](../scripts/kernel/machine/BindComplete.form)
+transfers the receipt result to the saved source in each of the 17 review
+lines and to earlier explicit jobs under the scheduling conditions above.
+The [first application](../scripts/kernel/machine/BindFinal.form) uses
+references from the Gate, Journal and Source reviews. It checks the two
+domains of `BGComposition` in order and the conclusion `BGComplete`.
+`bgApply` now returns the actual checked term, **not** the truth value
+of `bvCheck`. The [second application](../scripts/kernel/machine/BindConclude.form)
+uses that term as its first argument. The second argument is `boReport`
+from the Cursor review. The binder checks the exact second signature
+`BGComplete -> BOReport -> BOEndToEnd`, then constructs and checks the
+application. Neither a nonzero status nor independently checked proofs
+of different statements can replace either argument.
+
+[boLinked](../scripts/kernel/machine/BindJoined.form) proves the
+[two derivations](../scripts/kernel/machine/BindJoinResult.form) about
+the actual constructed nodes, with the **same proof address** passed
+from the first inference into the second. Both spines remain observable
+in trials that preserve the live fields. [boCompose](../scripts/kernel/machine/BindPackage.form)
+keeps the general theorem and specializes it to the
+[publication path](../scripts/kernel/machine/BindPosition.form).
+[boPosition](../scripts/kernel/machine/BindPositioned.form) uses the
+same parent word view at offset zero, unsigned order, execution and
+receipts. The review, inference and resumed writer cannot select
+independent success runs.
+
+[bhClosed](../scripts/kernel/machine/BindVaultClosed.form) also derives
+where **all nine words came from**. The first application uses two
+arguments, a function, an implication and a goal. The second adds the
+report, function, signature and conclusion. The [combined update](../scripts/kernel/machine/BindVaultPair.form)
+starts with the [replay and export plans](../scripts/kernel/machine/BindVaultStep.form)
+and passes their resulting state, not a fresh one, to `boRemember`.
+Both stages use the same count and declaration table.
+The final read of each word identifies an actual writer, its frame's
+last reference and the matching declaration at the required name, role
+and kind. The root and selected reference are typed in the same table.
+This assumes a complete history of the book, separation from unrelated
+writes, and alignment between its final state and the application image.
+[bhWriters](../scripts/kernel/machine/BindVaultWriters.form) discharges
+those history and final-read conditions for the [frame execution](../scripts/kernel/machine/BindVaultFiles.form)
+on word RAM. Each writer is an actual `bkFrame` call, with that call’s
+role, file read, log size, count, source rebuild and replay observations.
+Intervening operations may change **all other words**; they must preserve
+the nine slots. The [word-store proof](../scripts/kernel/machine/BindVaultPlane.form)
+uses the same offset-zero addresses as the implementation. The final
+heap itself is the input to the application. `test_writer_provenance`
+re-pins wrong replies, pre/post states, lookups, images, arguments,
+reference stores and write destinations.
+
+A slot can keep its address even if the object it names has changed.
+[bfCurrent](../scripts/kernel/machine/BindLifeCurrent.form) proves the
+stronger result for [histories](../scripts/kernel/machine/BindLifeRun.form)
+that track the allocator as well as all nine slots. It applies the
+lifetime rule to the actual visit, update and writer proofs. The profile
+requires the rule and all three inputs; the mandatory [Cursor review](../scripts/kernel/machine/RecheckCursor.form)
+also checks and replays the application at `BFLiving`.
+
+Each successful intern either preserves the live count or advances it
+by one below the cap. Across allocation, disjoint scratch writes and
+frame exports, the [induction](../scripts/kernel/machine/BindLifeFold.form)
+preserves the three fields of every previously live node. Both the
+writer's root and its selected declaration are still live and typed at
+the final application. The trial that derived typing keeps its original
+live set; it need not account for future allocations. This uses address
+separation, bounded frontier arithmetic and a complete execution history,
+not a premise about future **contents**. `test_allocation_lifetime`
+changes the increment in the implementation, plan and local field proofs
+together. The separate count proof still rejects it.
+
+The [exit proof](../scripts/kernel/machine/BindConsecutive.form) keeps
+one ordered execution, not four independent success flags.
+[beDelivered](../scripts/kernel/machine/BindDelivered.form) specializes
+the entry result to the final application, report formatter and write
+loop. The comparison ends where review starts; the proof application
+uses the image at its return, and the formatter starts in that same
+state. The proof retains each formatting call, including the two loads
+of the sheet and claim counts, and every short write or interrupted
+retry through the final zero status. It assumes local call semantics;
+it does not assert that a terminal displays the text. `test_final_trace`
+changes the count, predecessor state, proof image and write cursor after
+recomputing the pins and requires declaration-specific failures.
+
+The Cursor review also checks the full application
+[boReport](../scripts/kernel/machine/BindReportClosed.form):
+
+    boJoin bfCurrent beDelivered : BOResume
+
+`boReport : BOReport` pairs this result with the checked ledger, node,
+word-view and address-split laws used in the frame footprint proof.
+[duGuards](../scripts/kernel/machine/BindWatchGuards.form) supplies both
+the private-edit and recorded-event preservation arguments. The report
+also supplies the allocation, scratch and path composition proofs used
+between the review exit and formatting. [The report operand](../scripts/kernel/machine/BindLedgerEnd.form)
+carries the stability and trail proofs for those edits to the final application.
+
+[Its conclusion](../scripts/kernel/machine/BindReportEnd.form) retains
+both the receipts supplied by `BYFinal` and the exact resume image.
+For every admissible history ending in that image, it identifies the
+writer and the surviving typed declaration for each of the nine slots.
+The [proof](../scripts/kernel/machine/BindReportJoin.form) consumes the
+same nonzero call that let the writer run. `test_report_application`
+changes the history origin, image and proof applications and requires
+type errors, not just parser or resource-limit failures.
+
+[boPosition](../scripts/kernel/machine/BindPositioned.form) uses those
+same entry, review and resume states. Its [finish execution](../scripts/kernel/machine/BindLastConcrete.form)
+starts at the review exit. [dmSupply](../scripts/kernel/machine/BindLastSupply.form)
+combines the reader, journal and report laws. [dmConcrete](../scripts/kernel/machine/BindLastActual.form)
+derives the local handler observations for [deLive](../scripts/kernel/machine/BindLastRun.form)
+from this execution. [deReplay](../scripts/kernel/machine/BindLastProof.form)
+then follows the successful calls backwards from the actual return.
+The resulting `bfBetween` from review to formatting and `DJChain` with
+the two ordered arguments of the final seal are conclusions. No complete
+handler observation or final-heap agreement is an input to `dmSupply`.
+
+In particular, the name scan reads the heap **after** the spelling nodes
+have been built. The [write proof](../scripts/kernel/machine/BindLastStable.form)
+covers the six actual insertion stores, scratch edits and arbitrary
+interleavings. It protects old live fields and book slots. A
+[trial's protection set](../scripts/kernel/machine/BindTrialWindow.form)
+uses its own declaration row and the two links from the declaration to
+its proof and partial application. It need not include allocations that
+have not happened yet. [The retry](../scripts/kernel/machine/BindLastRetried.form)
+starts on the failed short attempt's exit, not on a restored copy of its
+input. A trial now supplies a [finite run](../scripts/kernel/machine/BindWorkTrace.form)
+with its own work, quota, pool and cursor, **not** a separate promise
+that it preserves scratch memory. [fxSweep](../scripts/kernel/machine/BindTrialSweep.form)
+projects the ordinary RAM derivation and preservation of every invariant
+closed under the admitted stores from the same execution. The induction
+covers all 24 procedures, including zero results. Reset, debit, allocation,
+rank and speculative comparison use the actual plans. The rank proof
+is about effects, not which operand is cheaper to reduce. [dmJudgeLaw](../scripts/kernel/machine/BindLastRetried.form)
+uses this result to build the edit path even for an unsuccessful attempt.
+
+The allocator no longer takes four write permissions, six pairwise
+inequalities and three promised live reads at its exit. A
+[window](../scripts/kernel/machine/BindScratchBase.form) separates saved
+addresses from the header and pool. It also protects every offset below
+the **current** cursor. With that window and the derived slot bound, [fgGrants](../scripts/kernel/machine/BindScratchGrants.form)
+proves permission for offsets 0, 8 and 16 in order, then for the header
+update. The three stores leave the header unchanged; moving the header
+retains the old prefix. [fgEnd](../scripts/kernel/machine/BindScratchExit.form)
+uses the actual header write and the returned pointer to prove the new
+fields are live on nonzero return. The exhausted branch requires neither
+room nor separation of hypothetical fields. `test_scratch_window` mutates
+the offsets, header, preserved prefix, intermediate heaps and return.
+
+[fgCapacity](../scripts/kernel/machine/BindScratchProof.form) proves
+the slot bound rather than taking individual comparisons of the cursor,
+its field offsets and the next cursor as inputs. On the taken branch
+[fgScale](../scripts/kernel/machine/BindScratchScale.form) requires the
+**capacity** to be reachable from zero by whole 24-byte strides. The
+proof derives reachability of the **cursor** from its history. Given
+the unsigned successor and addition laws,
+literal order, and one nonwrap margin at the outer limit,
+[fgFit](../scripts/kernel/machine/BindScratchFit.form) uses induction
+on both grid positions to exclude a reachable point strictly inside
+a stride. [fgWhole](../scripts/kernel/machine/BindScratchWhole.form)
+then puts the next cursor at or below the limit and proves strict order
+at offsets 0, 8, 16 and 24. Alignment is essential: a byte below the
+limit need not start a complete slot. `test_scratch_capacity` changes
+both induction steps, the bound, the stride and the actual header read.
+
+[fgBegin](../scripts/kernel/machine/BindTrialControl.form) starts with
+an ordinary port. The three writes in the [actual reset](../scripts/kernel/machine/BindScratchZero.form)
+establish the zero cursor given a least unsigned word and separation of
+the work and quota cells from the header. The reset does **not** ask for
+its own selector laws. [fxAccount](../scripts/kernel/machine/BindWorkAll.form)
+gets both laws from the byte board and passes them to the reset proof.
+The [refined invariant](../scripts/kernel/machine/BindScratchState.form)
+retains them through calls. It
+adds a grid position and a bound on every earlier offset without changing
+any load, store or address. [fgProgress](../scripts/kernel/machine/BindScratchProgress.form)
+advances it from the actual header write or keeps it on exhaustion.
+[fgFund](../scripts/kernel/machine/BindScratchFund.form) preserves it
+across a work debit. Each continuation receives the invariant even when
+the call returns zero. No prior trial must promise the initial cursor. `test_cursor_history` changes the reset, header, stride, saved
+bound and intermediate states under new pins.
+
+On a successful capacity comparison, [fgAllocation](../scripts/kernel/machine/BindScratchProof.form)
+uses the [same scale](../scripts/kernel/machine/BindScratchNumbers.form)
+as the slot bound. It recovers strictness, transitivity, right zero,
+associativity and cancellation, and takes the selector laws from the
+invariant. Neither allocation nor a meter debit needs a fresh proof of
+those laws. The exhausted branch needs no such comparison facts.
+`test_trial_selector` and `test_trial_word_laws` challenge both byte
+entry points, the recursive fold, the arithmetic and the stored operands.
+
+The [production trial](../scripts/kernel/machine/BindTrialTarget.form)
+reads the eight addressed bytes and joins them, rather than reading its
+ghost word map. Stores update both representations. A trial starts with
+agreement at legal addresses. Under the byte codec, selector, address and disjoint-lane
+laws, [fxThrough](../scripts/kernel/machine/BindTrialThrough.form) proves that
+agreement survives each store. [fxAccount](../scripts/kernel/machine/BindWorkAll.form)
+proves it at the exit by simultaneous induction over the paired
+[checking plans](../scripts/kernel/machine/BindWorkTrace.form). Each call's output
+is its continuation's input. The byte arrays, local address checks and
+finite run remain inputs; the final agreement and the projected run are
+not. The flat reference `dvSweep` still takes an explicit word selector
+contract. `test_trial_bytes`
+changes read lanes, stored values, intermediate heaps, a recursive jump,
+the quota and the final instantiation after updating the input pins.
+
+The production instance no longer takes disjoint lanes, a word selector
+or the byte codec on trust as independent bus laws.
+[fyBoard](../scripts/kernel/machine/BindTrialSocket.form) derives them
+from the bit wires, the successor and addition laws, and the low-three-bit
+laws for offsets zero through seven. If two lanes of aligned words were
+the same byte, the low bits would give the same offset and cancellation
+would give the same word. At cold start, [fyBoot](../scripts/kernel/machine/BindTrialSupply.form)
+uses the joined input bytes themselves to define the word view. For a
+carried word view `fySweep` instead requires agreement at the aligned
+addresses on entry. This is conditional on the supplied interpretation
+of the operations and on a finite, guarded attempt, not a proof that
+every machine instruction satisfies those preconditions. `test_trial_wiring`
+changes the digit, lane, wire, startup and continuation proofs.
+
+[fySweep](../scripts/kernel/machine/BindTrialSupply.form) returns the
+finite bit relation, its exactness proof and `p + 0 = p` with the
+[projected trial](../scripts/kernel/machine/BindWorkSpec.form). The bit
+relation is the one used to wire the selector. [Row replay](../scripts/kernel/machine/BindRowProject.form)
+uses the zero law for its write history and the same bits for both the
+missed reads and the accepted declaration. [The final application](../scripts/kernel/machine/BindLastRetried.form)
+gets these facts from the observed attempt, including on retry. Neither
+caller supplies a separate bit model for the checker. Ordinary heap
+operations **outside** the trial still require word selection and the
+zero-offset law. `test_trial_address` swaps bit relations, offsets,
+application arguments and heap endpoints under new pins.
+
+[fgPaid](../scripts/kernel/machine/BindScratchPrice.form) now derives
+protection at the work-meter store in both the recursive debit and the
+direct probe. A [placement condition](../scripts/kernel/machine/BindScratchMeter.form)
+requires a writable meter outside the header, scratch region and saved
+fields. The bound on earlier offsets comes from the invariant above,
+not a further meter premise. The selector miss law keeps the header
+unchanged, so saved and temporary
+fields remain readable. The guard mentions neither the stored value nor
+the post-state. `test_meter_scope` changes the range, cursor, paid address,
+value and corresponding rule applications under fresh pins.
+
+Stores still need authorization to miss the persistent counter, the nine
+slots and the currently live node fields. A [read](../scripts/kernel/machine/BindWork.form) requires its field
+to be live when read, and successful allocation establishes three live
+fields at its own exit. A guarded store may not hit a live address and
+must preserve its membership at the next heap. [dvWindow](../scripts/kernel/machine/BindWorkWindow.form)
+derives the entire missed-write sequence by backward induction from the
+empty path at the actual output. [dvUseLaw](../scripts/kernel/machine/BindWorkCalls.form)
+connects the two directions at the returned heap, not the caller's input.
+The [reset rule](../scripts/kernel/machine/BindWorkProof.form) intentionally
+does not carry temporary liveness across trials. No read or allocation
+supplies evidence about future writes. `test_trial_lifetime` changes an
+address, store, intermediate heap, fresh field and reset endpoint. `test_trial_stores` changes
+counter operands and the rank debit in both the source and its matching
+plan. `test_trial_attachment` changes the counters, the input heap and
+the proof supplied for the checker.
+`test_stateful_finish` and `test_resumed_handlers` change the proof
+operands, projection, write addresses, byte source, scan heap operands,
+trial state and protection window.
+
+[bfRoute](../scripts/kernel/machine/BindFrameRoute.form)
+derives the history from the successful queue execution rather than
+requiring a separate list of writers. Each explicit frame carries its
+file, log length, actual reply and memory effect. Private steps cover
+scratch stores and node allocations, not arbitrary changes to protected
+words. [boActual](../scripts/kernel/machine/BindProducers.form) applies
+this result to the parent word view. It requires a clean start, the
+preceding trace supplied by `dpJourney`, disjoint queue fields, frame effects
+and private steps up to the resume image. `test_writer_history` changes
+store destinations, induction states and endpoints after re-pinning.
+
+The second application also includes [buJoined](../scripts/kernel/machine/BindUnifiedCall.form).
+It instantiates that history rule and the queue receipt together. In
+[buShot](../scripts/kernel/machine/BindSharedCall.form) one measured
+`bkFrame` uses the source reader, the count read from this table, the
+replay result, the first book update and the call to `boRemember`.
+[buViews](../scripts/kernel/machine/BindPairedCall.form) derives both
+observations from that call. Supplying a second successful frame is not
+a premise. `test_single_frame` changes the source, log, intermediate
+or final state or saved operand.
+
+[duEvidence](../scripts/kernel/machine/BindWatchImage.form) starts with
+one successful [guarded call](../scripts/kernel/machine/BindWatchFrame.form),
+not an assumption that the returned state has the right PID values.
+It follows scratch edits and node interning on either side of the two
+book operations. The [ledger proof](../scripts/kernel/machine/BindWatchLedger.form)
+restricts their writes to the nine offsets. Each job address therefore
+reads back its prior word, and the returning word image uses the parent's
+original byte plane. `buJoined` uses this same guarded action for both
+the queue receipt and the writer history. This needs a disjoint layout,
+private destinations off the watched words, word-only frame writes and
+the reader's protection mask. `test_queue_footprint` re-pins changes to
+those observations, the allocation payload and the ordered states.
+
+The [Source review](../scripts/kernel/machine/RecheckSource.form) checks
+`boCompose` at `BOClause`. The [capture proof](../scripts/kernel/machine/BindOuterCheck.form)
+follows the branch for the exact Cursor filename or the Source role,
+checks the corresponding last reference and orders the four additional
+saves. For the report, the [comparison proof](../scripts/kernel/machine/BindFileEqual.form)
+follows the two byte reads at each step and the final zero test. An
+unchanged book is not evidence of equal filenames. `test_writer_filename`
+changes both the procedure and its plan to load from the wrong string
+or check the wrong terminator. `test_writer_provenance` changes the
+filename argument to the table pointer. All three must fail by type.
+
+`test_joint_conclusion` and `test_complete_conclusion` each add a
+definitionally equal wrapper around a conclusion. The individual proofs
+still type-check, but the binder rejects the changed signature.
+`test_joint_implementation` and `test_complete_application` also change
+the implementation and its corresponding plan together. They require
+rejection by the enclosing Form laws, including when the first check
+returns its success flag instead of the proof.
 
 ### From a frame to typed source declarations
 
@@ -911,19 +1367,628 @@ recursive calls, not just successful examples. It treats a zero reply as
 failure, not as evidence. It needs no correctness law for the rank used
 to decide which side of a comparison to unfold first.
 
+[The declaration inversion](../scripts/kernel/machine/BindVerdictProof.form)
+instantiates that validity judgment with the actual payload fields, not a
+checker success predicate. For every simultaneous interpretation closed
+under the 57 non-declaration rules, [fvChecked](../scripts/kernel/machine/BindVerdict.form)
+gives a sort of the written type, a type of the written body in empty
+context, and conversion of that type to the annotation. These witnesses
+share the trial image. The last rule is either a definition (tag 7) or
+a theorem (tag 8 with the sort level equal to zero). With distinct
+interpretations of 7 and 8 a theorem therefore needs a proposition, not
+just a well-formed annotation. The proof supplies this conclusion in
+[the induction over dependencies](../scripts/kernel/machine/BindDependency.form),
+at the [selected row](../scripts/kernel/machine/BindFinalChosen.form) and in
+[each composed proof](../scripts/kernel/machine/BindJoinRule.form).
+`test_body_typing` changes the body, sort, conversion, declaration rule
+and trial operands and requires the corresponding type error.
+
+There is a quantifier distinction: `fvChecked` by itself gives a pair
+of witnesses **for each** interpretation. It need not choose the same
+pair each time. [fsModel](../scripts/kernel/machine/BindCommonProof.form)
+proves that the pointwise [intersection](../scripts/kernel/machine/BindCommonCore.form)
+of all closed families of the 17 judgments satisfies all 57 rules.
+[fsUniform](../scripts/kernel/machine/BindCommonUniform.form) applies the
+inversion once in this family. It fixes **three** witnesses in the same
+trial: a sort `s`, the body's inferred type `u` and the annotation's
+inferred type `v`. Every closed interpretation admits the same judgments:
+the annotation has sort `s` and type `v`, the body has type `u`, and `u`
+converts to the annotation. The origin and the theorem's level restriction
+use that same `s`. This proves existence, not uniqueness of inferred types.
+`test_common_judgments` challenges all eleven rule groups and the witnesses.
+
+[Inverting formation](../scripts/kernel/machine/BindCommonInvert.form)
+also gives a finite, possibly empty [reduction path](../scripts/kernel/machine/BindCommonPath.form)
+from `v` to `s`. The head tag read at `s` is zero. [Edge projection](../scripts/kernel/machine/BindCommonProject.form)
+justifies every step using only nine reindexing rules and three rules
+for reduction (unfolding, beta and reduction on the left). No typing
+oracle or checker success is a premise of an edge. `test_annotation_path`
+changes the inferred type, head, context and reduction operands.
+
+[fwAll](../scripts/kernel/machine/BindWrittenProof.form) supplies a
+[receipt for every bounded source index](../scripts/kernel/machine/BindWrittenSource.form),
+not just the last one. [bgDeliver](../scripts/kernel/machine/BindCertificate.form)
+uses the scoped rows and token walks of its own paid job. The receipt
+reads the declaration through the original table reference. The tag,
+annotation and body at offsets 0, 8 and 16 index both the source walk
+and the typing judgment. A different preserving trial, even one checking
+a different declaration, must still read this reference, its target and
+all three fields. This uses liveness of both nodes, not just preservation
+of the other trial's own result.
+
+The receipt includes the inferred type and conversion judgment in the
+checking trial. In every interpretation closed under the calculus and
+final conversion, [fwMeaning](../scripts/kernel/machine/BindWritten.form)
+therefore gives the submitted body the written type in empty context,
+with the original definition or theorem evidence. Conversion closure is
+a condition on this last interpretation, not a new input to the checker.
+`test_written_typing` changes both the proof terms and their conclusions,
+including the slot at which the payment is issued.
+
+The same receipt supplies [induction over earlier references](../scripts/kernel/machine/BindWrittenDescend.form).
+At each step, the source token, scope checks, typing judgments and
+reduction path refer to the declaration in the step's **own** trial.
+[Transport](../scripts/kernel/machine/BindWrittenRestore.form) recovers the
+original fields via the live reference. [Replay](../scripts/kernel/machine/BindWrittenResume.form)
+then derives the typing evidence from that trial's checked declaration;
+it does not identify two runs merely because they agree on the source
+fields. `test_written_dependencies` changes the reference, node, trial,
+source and earlier-row arguments.
+
+[The universe interpretation](../scripts/kernel/machine/BindUniverseProof.form)
+checks a consequence of those rules independently of the checker’s search.
+[fuModel](../scripts/kernel/machine/BindUniverseAlgebra.form) supplies one
+simultaneous model of **all 57** rules. A sort cannot take a reduction
+step, forcing or evaluating a sort preserves it, and conversion between
+two sorts preserves their levels. Typing or forming a sort gives a sort at
+the successor level. [fuTyped](../scripts/kernel/machine/BindUniverseLevels.form)
+uses this model on the witnesses from the submitted declaration itself.
+It does not presume that adding one never wraps.
+
+[fuEntry](../scripts/kernel/machine/BindUniverseEntry.form) uses the scoped
+term bound (levels below 32) and unsigned successor equations. It pulls
+the consequences through the preserving trial to **the original row**.
+If the written annotation is a sort, the declaration cannot have theorem
+tag 8. If the body is also a sort, the written level must be exactly one
+above the body’s level and cannot equal it. This rules out `Type : Type`
+even for distinct nodes with the same level. [fuPayment](../scripts/kernel/machine/BindUniversePayment.form)
+strengthens `BGCertified` inside the same payment, preserving its old
+evidence and giving these conclusions for every row and for `n - 1`.
+The closed `fuEntry` proof travels through `bvCollected` and `bgCompose`
+to [bgDeliver](../scripts/kernel/machine/BindCertificate.form). It is not
+an assumption on the provider. Its [fuAll](../scripts/kernel/machine/BindUniverseSubject.form)
+field uses that job's library, table, count and heap. `fuPayment` takes
+its rows from this field. The general result uses `BNPrimitive` and the
+literal distinctions and comparison in `fuDigits`.
+
+[fuPhysical](../scripts/kernel/machine/BindUniverseProof.form) instead
+requires that equal interpreted literals have equal canonical `wPack`
+readbacks. [fuDecode](../scripts/kernel/machine/BindUniverseBits.form)
+inspects the actual low bits of 0 through 8 and 10, and derives
+`0 < 3` by unsigned induction. The specialization occurs before any
+source, table or job is chosen. This does not assume that arbitrary
+higher-order inhabitants of `W64` are canonical. The model is deliberately
+unconstrained on many non-sort terms. This is not a consistency theorem.
+`test_universe_model` and `test_universe_binding` change the sort rule,
+its interpretation, native bit selection, trial fields, paid index and
+journal wiring with fresh pins.
+
+[vrSim](../scripts/kernel/machine/BindSimulation.form) relates stateful
+execution of the checking plans to that derivation. It carries reads,
+allocations, calls and returns through the trial's word-addressed RAM.
+[vrTransfer](../scripts/kernel/machine/BindExecution.form) covers both
+the first try and a retry. They try 512 and 16,384 speculative comparison
+steps respectively before reducing both sides. A long structural match
+matters for the reader; spending too much on speculation can exhaust
+scratch on the interrupt witnesses. Both attempts have the same work
+and depth limits, use the same typing rules and can reuse private storage. Only the persistent fields must
+survive, not the intermediate terms of a failed attempt.
+
+For an ordinary paid proof job, [drAccess](../scripts/kernel/machine/BindRowProof.form)
+uses the same checker as the final applications. [The replay loop](../scripts/kernel/machine/BindRowScan.form)
+loads both the table reference and its declaration from the current heap.
+[The retry](../scripts/kernel/machine/BindRowRetry.form) uses the exit heap
+of the failed short attempt. The next row starts at the exit of the
+previous check. Both steps pass **the same byte array and word map**
+from the preceding return. The projection and low-bit operation are
+fixed throughout a walk. The initial loader is the eight-byte view of
+the supplied input. [fzFirst](../scripts/kernel/machine/BindRowBegin.form)
+constructs the initial word map from those bytes; agreement is not a
+second input. [fzCell](../scripts/kernel/machine/BindRowCell.form)
+transports an actual aligned read from the current byte array, not
+a ghost-map lookup. Every scratch write must miss the protected
+addresses. [drRestore](../scripts/kernel/machine/BindRowSaved.form) derives
+continued agreement and the separation needed by the RAM simulation.
+[drWeaken](../scripts/kernel/machine/BindRowLift.form) projects this same
+observed check for the ledger, not a second hypothetical success.
+`test_paid_trials` changes the heap, counters, read address, retry,
+loop arguments and final projection independently. It also substitutes
+the ghost map for RAM and reuses the incoming agreement at the exit.
+
+[fpChoose](../scripts/kernel/machine/BindChoiceProof.form) retains that
+same trial, the role comparison at 601, and the actual nonzero reply of
+`bkExports` or `bkRoots` on the reference at `table + 24*(n-1) + 16`.
+The [receipt](../scripts/kernel/machine/BindChoiceReceipt.form) travels
+with the job through the file and report upgrades. The concrete format
+`fjDevice` now instantiates both branches with the corresponding linked
+plans instead of accepting free dispatch results. [fpLinked](../scripts/kernel/machine/BindChoiceReady.form)
+proves the six producer alternatives (including the extra first group
+for grant 22 and the final-reference check outside group one), and the
+shared check followed by the paid, final or live consumer calls. It
+retains the selected operands, replies and intermediate states. The
+individual slot, bundle and lookup services here are local operations,
+not a claim that they all succeed. `test_paid_dispatch` changes the
+reply, group, destination, role or state; the paid and final mutations
+also change the implementation and the matching plan together.
+
+[ffToken](../scripts/kernel/machine/BindSubject.form) keeps the definition
+or theorem token and the saved cursor together with its very own body
+execution, row and declaration kind. The ordered fold and its pointwise
+projection now agree on that kind as well as the type and witness. For a
+nonempty paid frame [ffLast](../scripts/kernel/machine/BindFinalNumber.form)
+derives `n - 1 < n` from the unsigned word equations. The physical
+instance uses [ffNow](../scripts/kernel/machine/BindFinalIndex.form), the
+identity, so the result requires no additional index premise. At that
+exact reference [ffFocusLaw](../scripts/kernel/machine/BindFinalChosen.form)
+returns scope, the earlier-declaration induction, the tagged source
+body and the typing derivation. [ffView](../scripts/kernel/machine/BindFinalFields.form)
+recovers the kind, type and witness in the original image from the
+preserving trial. This [paid result](../scripts/kernel/machine/BindInvoice.form)
+is about the submitted declaration; it does not assert that every last
+declaration is a theorem. `test_paid_subject` changes the cursor, body
+endpoint, bound, selected row, trial fields and job independently.
+
+[ftInstalled](../scripts/kernel/machine/BindPacketBuilt.form) inverts
+successful `bkTape` execution, from the count and exact byte size through
+every tag, argument, stack access and call to the last return. Its
+[walk](../scripts/kernel/machine/BindPacketWalk.form) records the actual
+stores and interning calls. Under word read/write laws, index laws,
+disjoint table columns and preservation by helpers and scratch writes,
+[ftInstall](../scripts/kernel/machine/BindPacketState.form) proves that
+every counted row still has its two name fields and its reference was
+stored by a commit **in this run**. Disjointness is required on the
+recorded footprint, not inferred just from reaching the end of the file.
+The actual [tape routine](../scripts/kernel/machine/BindTape.form) checks
+both ends of a floor access and the last legal start for a term push or
+two-word pair load. [The store proof](../scripts/kernel/machine/BindStackAll.form)
+retains the two array bases through the entire walk. On the physical
+path, [feWrites](../scripts/kernel/machine/BindStackBoard.form) now needs
+one interval disjoint from the table and room at its last word per
+stack. It proves that all eight lanes of **every recorded store** are
+inside the corresponding interval, even when the previous floor came
+from memory. `test_packet_limits` widens each bound in both the routine
+and its plan and also changes individual guards and witnesses.
+
+[ftLinked](../scripts/kernel/machine/BindPacketLink.form) specializes the
+paid certificate to this decoder. The image used by scope, parsing and
+checking is the load operation at that decoder's exit, not an independent
+table satisfying the same row count. `test_packet_table` changes the saved
+floor and commit base in both code and plan and challenges the induction,
+stored reference, byte count and invocation heap independently.
+
+[flReadLog](../scripts/kernel/machine/BindNoticeProof.form) follows
+`bkLabels` from bucket clearing through the stored final count. Each
+accepted line starts with `checked `, has a nonempty identifier and the
+exact ` by term` suffix and LF. The proof follows the actual hash chain
+and insertion writes. The remaining line must end exactly at the supplied
+stop; this check alone does **not** verify its report text.
+[flTable](../scripts/kernel/machine/BindNoticeWritten.form) traces each
+counted name and length to that pass and recovers the last-row cursor at
+the start of the report. It requires ordinal, word-access, slot-layout
+and bucket-address laws. [flPhysical](../scripts/kernel/machine/BindNoticeJob.form)
+uses both results and the decoder on the same paid job. Under the decoder
+memory conditions and preservation of the two name fields while checking
+the report, each row of the **final** image has a checked name and the
+reference from a commit using those same fields. `test_log_table` changes
+the length store in code and plan, the prefix offset, the installation
+and decoder heaps, and the log and proof lengths independently.
+
+[frReads](../scripts/kernel/machine/BindReportBound.form) follows both
+last-row loads and `bkReport`. It checks role selection, copying the
+source and separator, rebuilding and comparing the file name, printing
+the actual length in decimal, appending the rest of the line and LF,
+and comparing the bytes through the exact end of the log. It records
+all printer stores, including the temporary NUL, in order.
+
+[The writers](../scripts/kernel/machine/BindRole.form) check both ends
+of the scratch array before copying a byte or printing a digit. The
+copy also checks the cursor it returns for the NUL or final LF. The
+[proof](../scripts/kernel/machine/BindReportProof.form) follows the
+recursive decimal return and each checked advance. `bkPath` uses 264
+bytes. `bkReport` rebuilds the path in its own 616-byte line. On success,
+[fqTrace](../scripts/kernel/machine/BindFenceTrace.form) yields bounds
+for every store in that report. [fqEquip](../scripts/kernel/machine/BindFenceLayout.form)
+uses one gap between this line and the table, in either order. Under
+the eight-byte word view and local byte-store law this supplies the
+preservation required by `flPhysical`. It no longer needs a separate
+promise about each store. `test_report_window` widens both arrays' limits,
+changes guard operands and moves the NUL in both code and plan. It also
+substitutes a different buffer in the proof of disjointness.
+
+[frPhysicalJob](../scripts/kernel/machine/BindReportComplete.form),
+checked in `RecheckLabels`, applies `frPhysical` to `flPhysical`.
+Its report, decoder and paid session share the source, path, file
+lengths, final log cursor and table. `test_trailer_session` alters
+line construction in both code and plan, the final cursor, compared
+bytes, word lanes and intermediate heaps, and swaps session operands.
+
+[fmPhysicalJob](../scripts/kernel/machine/BindByteComplete.form)
+instantiates that session with one byte array per endpoint. It uses
+zero-extended two- and four-byte reads, eight-lane loads and stores,
+and the low byte for the printer. The table supplied to replay is
+read from the resulting array. [fmBus](../scripts/kernel/machine/BindByteModels.form)
+derives all three local memory laws. A word starting at `p + 1` can
+overlap a word starting at `p`, so [separation](../scripts/kernel/machine/BindByteArea.form)
+requires disjoint byte lanes, not just unequal starting addresses.
+[fmPacket](../scripts/kernel/machine/BindBytePacket.form) normalizes
+`(base + offset) + 0` at the array index rather than assuming that
+different address expressions give equal reads. This uses the codec,
+address cancellation and zero laws, equality cases, and the selector
+law. The footprint, placement, range and interning conditions remain.
+`test_frame_memory` exercises overlapping-base reasoning, word payload,
+read address, width, printer byte and heap mutations under fresh pins.
+
+[fnPhysicalJob](../scripts/kernel/machine/BindInternComplete.form)
+uses the same node pool and usage word as the replayed live references.
+In all three observations the decoder calls the actual finite
+[bkNode](../scripts/kernel/machine/BindInternPlan.form) and
+[bkWord](../scripts/kernel/machine/BindInternWord.form) plans. The slot
+is computed from the triple; a hit requires matching both operands and
+the tag. A miss follows the stored chain, fails on exhaustion, or writes
+four node words, the counter and the selected bucket, in order. Word
+construction threads the heap through every byte, including its last
+call on failure. [fnReady](../scripts/kernel/machine/BindInternRow.form)
+therefore replaces the table effect assumed of arbitrary callbacks by
+[fnLayout](../scripts/kernel/machine/BindInternLayout.form), separation
+of these possible write addresses from the three protected fields of
+each row. `test_frame_interner` changes the collision
+link, bucket, payload, byte, intermediate state, span, pool or endpoint.
+
+The same [installed proof](../scripts/kernel/machine/BindInternComplete.form)
+applies [fiChecked](../scripts/kernel/machine/BindInternChecked.form).
+For every successful node call with nonzero result, the three reads at
+that pointer in **that call's return heap** give its tag and both operands.
+On a hit this follows from the comparisons in the search. On insertion
+[fiDecoded](../scripts/kernel/machine/BindInternDecoded.form) follows all
+six writes, including the link, counter and bucket update after the three
+payload stores. It retains zero results too, without claiming any contents
+for address zero. [fiPlaced](../scripts/kernel/machine/BindInternPlaced.form)
+carries this evidence through the original tape with the same marks,
+including each name byte and the declaration, spelling and reference calls
+of a commit. No replacement trial or spelling is supplied.
+
+Besides the word laws and literal widths in `foNumbers`, this readback needs
+[room for three regions](../scripts/kernel/machine/BindInternRegions.form)
+and two gaps: the pool is separate from the usage word and from the
+bucket array. Lane separation inside each 32-byte record, and membership
+of the actual hash bucket, are derived. This is not a uniqueness,
+termination or bucket completeness proof. It does not assume that an
+arbitrary heap meets the placement rules or that a later unrelated write
+leaves the node alone. `test_intern_readback` changes the return heap,
+payload, cursor, link order, commit arguments, slot and placement evidence.
+
+[foBoardLaw](../scripts/kernel/machine/BindRangeBoard.form) now derives
+column, link, counter, bucket and six-store separation from a common
+[buffer map](../scripts/kernel/machine/BindRangeMap.form). The map gives
+base and end separation, plus room for each record, not disjointness of
+individual reads. The calculation uses the platform's unsigned successor,
+addition and multiplication. It covers both orders of two rows, and
+compares the eight byte lanes of each field even within a single row.
+[foLimit](../scripts/kernel/machine/BindRangeJobs.form) gets the live
+count bound from the counted log in this same job. The stronger
+[projection](../scripts/kernel/machine/BindFenceLimit.form) still needs
+literal and shift/remainder bounds, allocated regions and the placement
+of the line and the two stack arrays outside the table. It does
+not assert that arbitrary heap layouts meet those conditions.
+`test_frame_layout` changes indices, addresses and intermediate images
+independently after updating the corresponding hashes.
+
+The [sixth application](../scripts/kernel/machine/BindExports.form)
+uses the actual fifth proof as its function, not a flag or a fresh
+lookup. Its two arguments are the [frame implementation](../scripts/kernel/machine/BindFrameDevice.form)
+and [fjInstalled](../scripts/kernel/machine/BindFrameInstalled.form),
+whose type is `FJReady fjDevice`. [fjInstall](../scripts/kernel/machine/BindFrameInstall.form)
+combines `fnPhysicalJob` with the log count and arena protection proofs.
+The two indices of the result
+are the **same references** passed to the fifth and sixth calls as
+the language and format. [The execution proof](../scripts/kernel/machine/BindLastSeal.form)
+follows the five lookups, three constructed nodes and two applications
+in the final routine, through their actual intermediate states.
+
+`FJResult` keeps `BOIssued` for arbitrary operations **and** specializes
+publication to the physical label, tape and trailer routines. The latter
+use the same byte images and node pool. [The observer](../scripts/kernel/machine/BindFrameClaim.form)
+allows a joint label/tape update at one successful observation and a
+report update with that count at its exact log end. [fjResolve](../scripts/kernel/machine/BindFrameResolve.form)
+specializes it to [FJAt](../scripts/kernel/machine/BindFramePoint.form):
+for **each** such pair, it returns the name fields, commits and a map
+on successful trailers for that same length. [bgDeliver](../scripts/kernel/machine/BindCertificate.form)
+uses it at the actual paid job. [frSession](../scripts/kernel/machine/BindReportSession.form)
+uses that map on the report in the checked session at the original
+source and path, without a new execution. `test_observation_transfer`
+changes the nonzero argument, arithmetic operation, source and size. This removes the three arbitrary operations
+from this instance, not the requirements on memory placement, arithmetic,
+file input or which handler traces occurred. `test_format_specialization`
+supplies a well-typed variant that still meets the fifth result but
+returns an extra implication on the sixth. Publication must reject it.
+
+The frame device now selects the initial role and name path too.
+[fhValidated](../scripts/kernel/machine/BindSpoolProof.form) unfolds
+the name scanner at `at_bqqLPath` for every admitted finite depth.
+`fhWrittenLaw` joins that validation to the bounded writes including the
+actual intermediate heap. [fjInstall](../scripts/kernel/machine/BindFrameInstall.form)
+provides the resulting `FHPoint` to `frSession`, which applies it at the
+same source slot, file and nonzero result. In this instance the input
+reader starts on the **post-path** image, and the unlink goes from the
+**post-read** image to the actual label input. There is no assertion that
+filesystem operations succeed. `test_spool_entry` changes the name call
+with its flow, the scan depth, heap endpoints and the session operands.
+
 [bvAccept](../scripts/kernel/machine/BindAdmission.form) lifts the result
 to every declaration in table order. [bvFromSource](../scripts/kernel/machine/BindFromSource.form)
 joins this to the [source traversal](../scripts/kernel/machine/BindOrdered.form).
 At each index the exact wrapped type and witness observed by the parser
 are the fields of the declaration for which the checker derived typing.
-The conclusion includes the actual job's source, log count, frame and
-ordered table. It does not follow from type-checking a sample file or
-checking the last declaration alone.
+[bwSeal](../scripts/kernel/machine/BindClosedLaw.form) supplies the
+scope derivation for the same index. The public [certificate](../scripts/kernel/machine/BindCertificate.form)
+keeps that pointwise result and the induction over the whole table. Its
+[session](../scripts/kernel/machine/BindSession.form) also retains the
+actual role and file lookup, nonempty read, unlink, trailer, successful
+reader invocation and trial decision for the saved name in this job.
+Checking the last declaration or type-checking an example cannot produce
+that evidence.
 
-The proof quantifies over word operations, memory and the possible
-replies of subordinate calls. The table and existing triples must be
-stable and the cursor and counter must be separate. The checker's
-private allocations may differ between declarations. The [interning](../scripts/kernel/machine/BindHeapNode.form)
+[bjCurrent](../scripts/kernel/machine/BindAncestry.form) also gives a
+[closed environment](../scripts/kernel/machine/BindHeritage.form), not
+just independent judgments. The induction starts without global names.
+To use a global in either a type or a witness, the referring trial must
+see the reference from a strictly earlier row. Its declaration must still
+be live, and all three fields must agree with the checked source table.
+The induction supplies the earlier derivation at that exact reference,
+including its own dependencies. `bvCollected` applies this to the actual
+ordered parser run. `test_typed_environment` changes the field, child,
+prior index, witness and receipt count, one at a time.
+
+Likewise, an aligned address inside the arena is not evidence that a
+node has been allocated. [bwResident](../scripts/kernel/machine/BindClosed.form)
+reads the live count, rejects counts above 8,388,608 **before** multiplying
+by 32, and requires the offset to be strictly below that frontier. The
+[scope proof](../scripts/kernel/machine/BindClosedRules.form) carries this
+same count test at references, declarations and inspected terms.
+`test_scope_implementation` attempts to substitute the low alignment
+bits for the offset and to test the offset instead of the count.
+
+A hash link is not proof that the selected row is one of these
+judgments. `bkLabels` writes this receipt’s actual count, and `bkLookup`
+checks the index against that count before reading a candidate row.
+[bhLive](../scripts/kernel/machine/BindCurrent.form) derives the bound
+from the store, under preservation of that field until the lookup.
+[bhSelect](../scripts/kernel/machine/BindSelection.form) follows the
+name scan and arbitrary collision chains to a matching length, bytes,
+table position and typed declaration at the returned reference. This
+requires neither a collision-free hash nor trusted initial bucket
+contents. It is a partial-correctness result, not a claim of safe
+termination on arbitrary corrupt pointers. `test_current_lookup`
+changes the count, the bound check and the row used in the proof.
+
+The [applied proof](../scripts/kernel/machine/BindComplete.form) supplies
+the [reader](../scripts/kernel/machine/BindReader.form) itself, not a
+contract saying a subparser got the right answer. Its 131 slots are the
+49 procedure bodies and 82 label continuations from the same architecture
+check. [Finite unfolding](../scripts/kernel/machine/BindStepTable.form)
+expands calls and jumps together. This includes file reads, the import
+walk, lexing, proposition expansion, local scope and term construction.
+The only external call of this group is `bindIO`. Lookahead uses the two
+loads of `bqqPeek`. The reader rejects a null cursor and a change to the
+declaration count during expansion. [Routing proofs](../scripts/kernel/machine/BindRouting.form)
+check all eight entry projections and the global addresses even when
+swapped operands have the same type.
+
+The checked conclusion includes both the general theorem and a
+[byte-addressed instance](../scripts/kernel/machine/BindComplete.form).
+[bmReal](../scripts/kernel/machine/BindRealized.form) supplies equality
+from a finite exact bit view, the queue word and byte projections, and
+the reader's load/store laws. [bdHardware](../scripts/kernel/machine/BindWired.form)
+constructs that view with an eight-by-eight comparison, and derives the
+word round trip. Each bit must be a binary projection, the 64 positions
+must distinguish words, and each join and extraction wire must reach its
+specified position. There is no assumption about equality of arbitrary
+higher-order inhabitants of `W64`. `test_bit_wiring` duplicates the top
+bit or byte and changes operands on both sides of the memory instance. The [reader](../scripts/kernel/machine/BindByteBus.form)
+assembles a word from eight low-to-high lanes. A store writes those eight
+lanes. The proof derives the count after a store and after a separate
+cursor update. The read-only mask protects the table references, declaration
+pointers and three declaration fields, not specified answers to reads.
+In the physical frame instance the [bank proof](../scripts/kernel/machine/BindArenaProof.form)
+derives those protected addresses rather than asking for protection of
+any pointer that an unverified table might contain. It takes the count
+bound from the successful label scan and the held references from
+`bwSeal` on that very table. [Address recovery](../scripts/kernel/machine/BindArenaAddress.form)
+uses subtraction, the block width and the alignment test to recover
+a bounded index. [The field proof](../scripts/kernel/machine/BindArenaFreeze.form)
+then covers all eight lanes of each required word. The device requires
+the bank to cover table capacity and allocated blocks up to the actual
+meter, with the stated word arithmetic and mask laws. The general
+instance still allows a direct protection proof. `test_arena_protection`
+alters the inverse arithmetic, fields and log witness under fresh pins.
+
+[Mixed-store induction](../scripts/kernel/machine/BindOctetFold.form)
+relates the queue projections to a single byte store. For nonoverlapping
+word and byte regions, the projections agree after every finite sequence
+of word and octet writes. After writes to authorized destinations only,
+[all three widths](../scripts/kernel/machine/BindOctetProof.form) of
+reader load agree with ordinary RAM, including the low four bytes of a
+32-bit load. These results use the same operations as the checked
+instance. They do not assert that an arbitrary host memory map satisfies
+the layout requirements.
+`test_memory_instance` changes the operands, recomputes the source
+pin and requires the corresponding Form declaration to fail.
+
+The same instance has a [file specialization](../scripts/kernel/machine/BindDisk.form)
+for both the saved job's log and its binary frame. [biEmbedded](../scripts/kernel/machine/BindInputReader.form)
+selects the actual four reader and loop entries. [biInputs](../scripts/kernel/machine/BindInputProof.form)
+uses the resulting open, read and close transitions, including retries.
+Under the local descriptor, range and transfer laws, a nonzero return
+means the descriptor closed, the returned length is the file size and
+every byte in that range agrees with the file. This does not require an
+initial promise about the contents of the destination buffer. The
+intervening bookkeeping may change scratch memory. `test_input_application`
+changes the read pointer advance, dispatch, prefix and proof arguments.
+
+[fhServicesLaw](../scripts/kernel/machine/BindSpoolCharges.form)
+also specializes that implication **inside** the paid result. In addition
+to the universal disk theorem, the continuation receives the result of
+[fhLoaded](../scripts/kernel/machine/BindSpoolLoad.form) on the original
+invocation at the same job. [fhAt](../scripts/kernel/machine/BindSpoolSelectors.form)
+fixes both endpoints, after constructing the path and before unlink.
+`frSession` applies the result to the actual nonzero frame size, path,
+data pointer and capacity. The certified session then contains `BIResult`,
+including `BILoad` and its conditional byte, length and close conclusion,
+not an unrelated successful read. `test_paid_input` changes both heaps,
+the destination, capacity, size and the final evidence selection.
+
+The paired result additionally supplies both file conclusions at once.
+[fhJournalLaw](../scripts/kernel/machine/BindSpoolLog.form) uses the same
+reader table as the frame, for every pair of log endpoints. The queue
+premise still observes an actual `biLog`. At payment `bgDeliver` applies
+the byte theorem to the name at slot +8, log buffer, `byLogCap` and
+nonzero length of that job. Thus the log and the frame guarantees occur
+in the same receipt, with different legitimate I/O endpoints. Neither
+one supplies a typing judgment. `test_paid_log` substitutes other
+endpoints, capacity, name offset or result evidence.
+
+For a checked source, [btEmbedded](../scripts/kernel/machine/BindRootReader.form)
+projects the same 131 entries onto the library traversal and file calls.
+[btSources](../scripts/kernel/machine/BindSourceFiles.form) proves the
+initial open uses the submitted path, not a different slot selected by
+a search. It keeps the actual name check, slot lookup, three stores and
+first read. A [successful module read](../scripts/kernel/machine/BindDocuments.form)
+uses capacity 131,073, returns a length from 1 to 131,072, pads with
+zero just past the file, then checks the text through that endpoint.
+The descriptor and byte result applies at **every** finite depth,
+including reads of imports and of parents resumed after a child. The
+lexer is invoked at the closure's returned state, on the output buffer
+and the length computed from that same endpoint. `test_source_reads`
+changes the path and its compiled plan together, the buffer, the read
+entry in the larger table, and the proof's state or arithmetic arguments.
+
+[baFlatten](../scripts/kernel/machine/BindSourceWalk.form) follows the
+same traversal through name validation, the visited-file table, import
+headers and comments, child visits, marking a file done and resuming
+its parent. The body emitter gives a derivation for the bytes and
+line separators it copies. [dcFrontend](../scripts/kernel/machine/BindFrontend.form)
+uses the resulting memory, input address and length. Its twelve lexer
+entries account for identifiers, keywords, word literals, punctuation,
+comments, lookahead and the three fields of each token record.
+
+[ddBound](../scripts/kernel/machine/BindRecognized.form), required by the
+[Libraries review](../scripts/kernel/machine/RecheckLibraries.form), takes
+the same `BXRecord` as the typed-source proof. It retains the file
+and token derivations at the actual intermediate states **also for
+the second lexer** when a declaration expands into more source. The
+ordered trace preserves the definition or theorem tag, name, type and
+body calls, their wrapped results, the associated typing judgment,
+restoration of the original cursor and the final count check. This is
+an implication for finite admitted executions, not a termination claim
+or an assumption that every input parses. `test_source_walk` and
+`test_lexical_application` change implementation and plan together.
+`test_receipt_states` and `test_bound_input` change intermediate states,
+operands and the proof used to connect the receipt.
+
+The [Terms review](../scripts/kernel/machine/RecheckTerms.form) checks
+`dtClose dtProject : DDBound -> DTComplete`. [dtProject](../scripts/kernel/machine/BindTermProof.form)
+proves the simultaneous induction over the 41 term-reader entries.
+[dtEmbedded](../scripts/kernel/machine/BindTermReader.form) selects their
+actual bodies from the 131-entry table. [dtClose](../scripts/kernel/machine/BindTermReceipt.form)
+uses the very same ordered trace as `ddBound`. It replaces the token,
+name comparison, parameter, term and wrapping calls in every row,
+including expanded rows. Each replacement preserves the operands,
+returned word and both memory states. The term cases include nearest
+binder lookup, the earlier-global guard, lifting under binders, alias
+and local bindings, left-associated application, parameter groups,
+word-literal construction and interning. The induction is universal in
+the predicate closed under the [grammar](../scripts/kernel/machine/BindTermGrammar.form).
+`test_grammar` checks wrong operands in the derivation and its assembly.
+
+The [third application](../scripts/kernel/machine/BindExports.form) closes
+this implication with `ddBound` from the Libraries review. It scans the
+permanent node pool for each of the five exact names, rather than using
+the transient table of the last frame. Repeated imports of the same
+interned declaration are one node. A different commit with the same
+name, a missing name, a wrong declaration kind or an inexact conclusion
+is fatal. [dgCurrent](../scripts/kernel/machine/BindGraftCurrent.form)
+derives the two prior judgments, both reader applications and their
+specialization on the same successful `bgFinish` path. [Its witnesses](../scripts/kernel/machine/BindGraftFact.form)
+include the actual proof pointer, the key's byte chain, and uniqueness
+for the search count **at that call**. It uses the static name buffers,
+field separation from intervening stores and the same allocation and
+trial conditions as the other applications. `test_graft_implementation`
+changes operands and their pinned plans together. `test_grammar_conclusion`
+supplies a definitionally equal but structurally changed implication;
+`test_ambiguous_global` introduces a second well-typed `dtClose`.
+
+The [fourth application](../scripts/kernel/machine/BindMacroClosure.form)
+uses that exact proof term and the exact `DTComplete` reference as its
+first argument and first domain, respectively. [diApplied](../scripts/kernel/machine/BindMacroApplied.form)
+instantiates the [46-entry induction](../scripts/kernel/machine/BindMacroProof.form)
+on the real reader table. It does not assume a successful expansion or
+a correct external expander. [The grammar](../scripts/kernel/machine/BindMacroGrammar.form)
+records the input guards, comparison and scope results, recursive field
+checks, constructor order, and the output calls for the definitions and
+proofs. It keeps zero returns wherever a caller can observe them.
+[diBatches](../scripts/kernel/machine/BindMacroBatches.form) retains the
+raw call, its two states and returned pointer, and adds this derivation
+before lexing the resulting bytes. The row checks still refer to that
+same batch. `test_expansion` mutates the proof operands;
+`test_expansion_implementation` changes a constructor argument, the
+incoming goal or the supplied proof, including with a matching changed
+plan. `test_expansion_conclusion` uses a convertible but structurally
+different implication.
+
+The Receipt review checks `diClose : DIClause` as the actual application
+`diCombine fySweep`. The architecture requires [diCombine](../scripts/kernel/machine/BindMacroReceipt.form)
+and `fySweep` separately. These are not interchangeable arguments.
+The [fifth application](../scripts/kernel/machine/BindExports.form) checks
+the second proof applied to `djGrammar` and the fourth proof. Its index
+is [one pair](../scripts/kernel/machine/BindWorkLanguage.form): the
+reader and the checker used for paid jobs and final proof trials. In the
+[result](../scripts/kernel/machine/BindPackage.form), the [language](../scripts/kernel/machine/BindDialect.form)
+pairs a dispatch table with a source judgment. The disk, import tree
+and frame reader all use the same table at the same job. For a paid
+source, [bgDeliver](../scripts/kernel/machine/BindCertificate.form)
+supplies the grammar derivation at **that** count and source address
+from the same `BXRecord` used for scope and typing. This does not
+require the environment to provide a parse. [djLine](../scripts/kernel/machine/BindGraftTrial.form)
+checks the application witness and the identical language reference in
+the goal. `test_grammar_index` and `test_joint_language` change the
+count, source, proof operands or goal index. `test_publication_specialization`
+adds an extra implication to the result of the otherwise well-typed
+provider. The four earlier applications suffice to check the arguments,
+but not the result; the fifth must reject it.
+
+The byte-addressed conclusion uses [one unsigned word model](../scripts/kernel/machine/BindUnsignedLaw.form)
+for indexing, memory and I/O. Its primitives are increment, zero and
+one, unsigned reachability, and the recurrence equations for addition,
+multiplication and subtraction on nonwrapping successors. Addition
+itself may wrap. [bnWords](../scripts/kernel/machine/BindUnsignedProof.form)
+derives cancellation, the 24-byte record address, ordinal predecessor and
+successor cases and the arithmetic used for bounded reads. The input
+buffer must be a nonempty, nonwrapping extent. A short read consumes
+less than the space remaining, and an interrupted read consumes none.
+[The residual invariant](../scripts/kernel/machine/BindSpace.form)
+matters because subtraction saturates: if capacity were eight, remaining
+ten and transfer one, both computed offsets would be zero. Neither input
+proof asks for an advance law at such an unreachable count.
+`test_unsigned_machine` requires rejection of wrong residuals, strides,
+prefix offsets and arithmetic arguments even under a fresh source pin.
+
+The proof quantifies over memory, system-call effects and the possible
+replies of the other frame and queue operations. The mask and separation
+conditions must hold at the specified addresses. The RAM proof
+requires a faithful address-bit view, nonoverlapping allocation fields,
+and the local read and write guards for the current heap.
+These are address and lifetime conditions, not assumed values of
+successful reads or allocations. The [interning](../scripts/kernel/machine/BindHeapNode.form)
 and [temporary heap](../scripts/kernel/machine/BindSnapshot.form) proofs
 give field preservation for separate addresses. The [input](../scripts/kernel/machine/BindReadResult.form)
 and [output](../scripts/kernel/machine/BindOutputLaw.form) proofs give
@@ -940,6 +2005,11 @@ binder checks actual terms, including its own law applications, before
 publication. This does **not** bootstrap trust from nothing. The
 seed that compiles and checks the binder, extraction of continuation
 plans, machine-code generation and host tools are still trust roots.
+The profile has one external trust entry, `trust bindIO 4`.
+[BindHost](../scripts/kernel/machine/BindHost.form) supplies the handwritten
+`_start` and syscall wrapper. `test_binder_trust_boundary` checks the trust
+list and that no other linked binder module contains `machine` directives.
+It does not prove those instructions correct.
 The theorems are conditional on the stated execution, memory and
 file contracts; they do not prove every handler implements its contract
 on Linux, or prove consistency of the calculus. This is not a proof of
@@ -967,6 +2037,9 @@ library change during checking. `test_cross_frame_definition` gives only
 `test_false_success` changes the source and its matching, well-scoped
 frame to assert `Type : Type` while returning a real success log. It must
 fail at the proof job, before the later file stability check.
+`test_gate_operand` gives `byChecks` a definitionally equal but structurally
+different type. The term still checks. The closed application must reject
+that type before publication, not merely notice a file change later.
 The tests also compare the six pages with an independent traversal of the
 original definitions. These are tests of the gate, not additional proof
 premises or generators used in production.
@@ -976,6 +2049,51 @@ assembly or recover source obligations bypassed with `--unverified`. Neither
 the standalone guest builder nor an arbitrary external assembler invocation
 runs this host gate. The remaining whole-machine results below that have
 not been ported remain open in Form.
+
+## Linked work evidence
+
+The [normal host publisher](../scripts/kernel/build.sh) passes the same
+`Build.form` profile and ordered module list to the same compiler that
+generated the supervisor. Before replacing the ELF and [work report](RESIDENT.md#inspect-kernel-work),
+it requires three different checks:
+
+1. The existing source and linked-image evidence must still pass. Independently,
+   [the work adapter](../scripts/kernel/Work.awk) uses GNU `nm` and `objdump`
+   on that ELF. It requires exactly the named procedure entries, aligned
+   frame prologues, instruction counts and matching calls, branch destinations,
+   fallthroughs and returns. The wrapped ELF32 contains x86-64 code. The
+   adapter does **not** establish operand semantics or replace the machine
+   check. Raw entries delimit unpriced regions.
+2. Using the same validated edges, the adapter quotes the claims into
+   [SystemWork](../FormLang/SystemWork.form). `WRange` bounds a run for
+   every preorder with an extensive, monotone tick. `wJoin` composes runs;
+   `wFork` covers both choices by proving the range inclusions. `wLinear`
+   handles any finite history of repeated trips followed by an exit. A
+   stack sample is a local activation (reservation plus 16 bytes), alone or
+   with one nested child. The kernel quotation uses bounded numerals up to
+   4,096 and ordinary proof budgets; exceeding them rejects publication.
+3. [The gate](../scripts/kernel/check-work.sh) checks the resulting file
+   in a fresh directory with `./form --check`. It compares the set of
+   by-term verdicts to the report: one `kernelBill_` theorem per numeric
+   instruction summary (including repeat formulas) and one `kernelStack_`
+   per numeric stack bound. Their statements use the **printed** numbers,
+   not replacement bounds. Symbolic fields assert no numeric bound.
+
+The trusted boundary includes the Form checker and the pinned quotation
+and layout code, including binutils' decoding. This is a proof **of the
+quoted work expressions** plus a structural link check, not a verified
+disassembler or proof of termination, branch feasibility, interrupt-stack
+safety or hardware timing. The report is not a runtime release certificate.
+
+```sh
+python3 -B scripts/test-work.py
+python3 -B scripts/kernel/test_work.py
+python3 -B scripts/kernel/test_linked_bytes.py LinkedBytes.test_publisher
+```
+
+These controls include adding work in a re-pinned callee, altering an ELF
+edge, changing just a rate or peak (rejected at the Form declaration), and
+modifying the pinned adapter or proof library before publication.
 
 ## Costed program transfer
 

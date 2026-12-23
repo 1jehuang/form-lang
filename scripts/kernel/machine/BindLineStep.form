@@ -1,0 +1,58 @@
+import BindLine
+
+theorem byLineLaw : BYLine :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (submit : V -> V -> V -> BXRel V S) (name line : V) (s : S) (v : V) (t : S)
+    (run : byLine V S lit plus sat less rd wr submit name line s v t)
+    (nz : BCDiff V v (lit bvZero)) (P : Prop) =>
+  let z := lit bvZero;
+  let next := fun (a : V) => plus a (lit bvOne);
+  let fill := BYFill V S lit plus less rd wr;
+  let finish := fun (a d file k : V) (w : S) => forall (q : V) (u : S),
+    fill a d k w q u -> submit file z q u v t -> P;
+  let A := V -> V -> V -> V -> BXCode V S;
+  let step := byLineStep V S lit plus sat less rd wr submit name;
+  let post := bxPost V S v t;
+  let goal := fun (f : A) => forall (a d file k : V) (w : S),
+    f a d file k w post -> finish a d file k w -> P;
+  let stop := fun (I : V -> V -> V -> S -> V -> S -> Prop) =>
+    forall (a d k : V) (w : S), BCIdent V (rd w a z) (lit bySpace) -> I a d k w (next a) (wr w d z z);
+  let more := fun (I : V -> V -> V -> S -> V -> S -> Prop) =>
+    forall (a d k : V) (w : S) (q : V) (u : S), BCDiff V (rd w a z) (lit bySpace) ->
+      BCDiff V (rd w a z) z -> less k (lit byLast) ->
+      I (next a) (next d) (next k) (wr w d z (rd w a z)) q u -> I a d k w q u;
+  # Both failure exits return zero.
+  let fail := fun (w : S) (r : post w z) => r P (fun (st : BCIdent S w t) (eq : BCIdent V z v) =>
+    nz P (eq (fun (x : V) => BCIdent V x z) (fun (B : V -> Prop) (b : B z) => b)));
+  fun (done : finish line name name z s) => run P
+    (fun (loop : A) (finite : BYFinite A (byBlock4 V S) step loop) (start : loop line name name z s post) =>
+      finite goal
+        (fun (a d file k : V) (w : S) (blocked : bxBlock V S w post) (out : finish a d file k w) => blocked P)
+        (fun (f : A) (ih : goal f) (a d file k : V) (w : S)
+          (body : step f a d file k w post) (out : finish a d file k w) =>
+          let c := rd w a z;
+          let u := wr w d z z;
+          let op := submit file z (next a) u;
+          let tail := f (next a) (next d) file (next k) (wr w d z c) post;
+          let bound := less k (lit byLast);
+          let check := forall (Q : Prop), (bound -> tail -> Q) -> (BCNever bound -> post w z -> Q) -> Q;
+          body P
+            (fun (space : BCIdent V c (lit bySpace))
+              (call : forall (Q : Prop), (forall (x : V) (y : S), op x y -> post y x -> Q) -> Q) =>
+              call P (fun (x : V) (y : S) (sent : op x y) (ret : post y x) =>
+                ret P (fun (st : BCIdent S y t) (eq : BCIdent V x v) =>
+                  out (next a) u
+                    (fun (I : V -> V -> V -> S -> V -> S -> Prop) (end : stop I) (copy : more I) => end a d k w space)
+                    (st (op v) (eq (fun (b : V) => op b y) sent)))))
+            (fun (ns : BCDiff V c (lit bySpace))
+              (test : forall (Q : Prop), (BCIdent V c z -> post w z -> Q) -> (BCDiff V c z -> check -> Q) -> Q) =>
+              test P (fun (zero : BCIdent V c z) => fail w)
+                (fun (nc : BCDiff V c z) (limit : check) => limit P
+                  (fun (room : bound) (r : tail) =>
+                    ih (next a) (next d) file (next k) (wr w d z c) r
+                      (fun (q : V) (b : S) (rest : fill (next a) (next d) (next k) (wr w d z c) q b) =>
+                        out q b (fun (I : V -> V -> V -> S -> V -> S -> Prop) (end : stop I) (copy : more I) =>
+                          copy a d k w q b ns nc room (rest I end copy))))
+                  (fun (full : BCNever bound) => fail w))))
+        line name name z s start done)

@@ -1,0 +1,87 @@
+import BindLocalSteps
+import BindTermLocals
+
+# Share the guarded call across the nested continuations.
+def dtUsedAliasGuard (V S : Type1) (z : V) (op : BXCode V S) (k : V -> BXCode V S) : BXCode V S :=
+  bxUse V S (bxRun V S op) (fun (x : V) =>
+    bxBranch V S (BCIdent V) x z (bxReturn V S z) (k x))
+
+# A zero reply at any guarded call contradicts the final nonzero result.
+theorem dtAliasStep : DTAliasStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (cur slots heads count pool : V)
+    (R : V -> V -> V -> BXRel V S) (tk : BPArity1 V S) (sub : BPArity3 V S)
+    (ins : BPArity4 V S) (used : BPArity1 V S) (loc : BPArity4 V S)
+    (ht : DNTakeRun V S lit plus get put cur tk) (hr : DTTermRun V S lit R sub)
+    (hb : DNBindRun V S lit plus mul less get put slots ins)
+    (hu : DNUsedRun V S lit plus mul less get slots used)
+    (hl : DTLocalRun V S lit plus mul shr less get put cur slots heads count pool R loc)
+    (depth stack fuel : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let colon := lit bvColon;
+  let equals := lit bvEquals;
+  let semi := lit bpSemiWord;
+  let next := plus stack o;
+  let run := bxRun V S;
+  let post := bxPost V S v t;
+  let ret := bxReturn V S;
+  let branch := bxBranch V S (BCIdent V);
+  let guard := dtUsedAliasGuard V S z;
+  let finish := fun (body : V) => guard (used stack) (fun (flag : V) => ret body);
+  let readBody := fun (ok : V) => guard (sub depth next fuel) finish;
+  let install := fun (tok value sep : V) => guard (ins depth stack tok value) readBody;
+  let endValue := fun (tok value : V) => guard (tk semi) (install tok value);
+  let readValue := fun (tok eq : V) => guard (sub depth stack fuel) (endValue tok);
+  let plain := fun (tok : V) => guard (tk equals) (readValue tok);
+  let annotated := fun (tok : V) => bxUse V S (run (loc tok depth stack fuel)) ret;
+  let choose := fun (tok q : V) => branch q z (plain tok) (annotated tok);
+  let inspect := fun (tok : V) => bxUse V S (run (tk colon)) (choose tok);
+  let nz := fun (x : V) => BCDiff V x z;
+  let taken := DNTake V S lit plus get put cur;
+  let hit := DTHit V S lit plus get put cur;
+  let pack := fun (k : V) (a : S) (x : V) (b : S) (h : run (tk k) a x b) (n : nz x)
+    (Q : Prop) (f : taken k a x b -> nz x -> Q) => f (ht k a x b h) n;
+  fun (h : run (guard (tk o) inspect) s v t) (nv : nz v) (P : Prop)
+    (yes : forall (tok q : V) (a b : S), hit o s tok a -> hit colon a q b ->
+      DTLocal V S lit plus mul shr less get put cur slots heads count pool R tok depth stack fuel b v t -> P)
+    (no : forall (tok eq value sep ok body flag : V) (a b c d e m u w : S),
+      hit o s tok a -> DTMiss V S lit plus get put cur colon a b -> hit equals b eq c ->
+      R depth stack fuel c value d -> nz value -> hit semi d sep e ->
+      DNBind V S lit plus mul less get put slots depth stack tok value e ok m -> nz ok ->
+      R depth next fuel m body u -> nz body -> DNUsed V S lit plus mul less get slots stack u flag w ->
+      nz flag -> post w body -> P) =>
+  (fun (step : forall (op : BXCode V S) (k : V -> BXCode V S) (a : S),
+    run (guard op k) a v t ->
+    (forall (x : V) (b : S), run op a x b -> nz x -> run (k x) b v t -> P) -> P) =>
+  step (tk o) inspect s h (fun (tok : V) (a : S) (ha : run (tk o) s tok a) (nt : nz tok)
+    (ra : run (inspect tok) a v t) =>
+  let first := pack o s tok a ha nt;
+  ra P (fun (q : V) (b : S) (hq : run (tk colon) a q b) (rb : run (choose tok q) b v t) =>
+  rb P (fun (miss : BCIdent V q z) (start : run (plain tok) b v t) =>
+    step (tk equals) (readValue tok) b start (fun (eq : V) (c : S) (hc : run (tk equals) b eq c)
+      (ne : nz eq) (rc : run (readValue tok eq) c v t) =>
+    step (sub depth stack fuel) (endValue tok) c rc (fun (value : V) (d : S)
+      (hd : run (sub depth stack fuel) c value d) (nx : nz value) (rd : run (endValue tok value) d v t) =>
+    step (tk semi) (install tok value) d rd (fun (sep : V) (e : S) (he : run (tk semi) d sep e)
+      (ns : nz sep) (re : run (install tok value sep) e v t) =>
+    step (ins depth stack tok value) readBody e re (fun (ok : V) (m : S)
+      (hm : run (ins depth stack tok value) e ok m) (nk : nz ok) (rm : run (readBody ok) m v t) =>
+    step (sub depth next fuel) finish m rm (fun (body : V) (u : S)
+      (huu : run (sub depth next fuel) m body u) (nb : nz body) (ru : run (finish body) u v t) =>
+    step (used stack) (fun (flag : V) => ret body) u ru (fun (flag : V) (w : S)
+      (hw : run (used stack) u flag w) (nf : nz flag) =>
+      no tok eq value sep ok body flag a b c d e m u w first
+        (fun (Q : Prop) (f : forall (x : V), taken colon a x b -> BCIdent V x z -> Q) =>
+          f q (ht colon a q b hq) miss)
+        (pack equals b eq c hc ne) (hr depth stack fuel c value d hd nx) nx (pack semi d sep e he ns)
+        (hb depth stack tok value e ok m hm nk) nk (hr depth next fuel m body u huu nb) nb
+        (hu stack u flag w hw nf) nf)))))))
+    (fun (nq : nz q) (tail : run (annotated tok) b v t) =>
+      yes tok q a b first (pack colon a q b hq nq)
+        (hl tok depth stack fuel b v t (dnTail V S (loc tok depth stack fuel) b v t tail) nv)))))
+  (fun (op : BXCode V S) (k : V -> BXCode V S) (a : S)
+    (r : run (guard op k) a v t)
+    (f : forall (x : V) (b : S), run op a x b -> nz x -> run (k x) b v t -> P) =>
+    r P (fun (x : V) (b : S) (hx : run op a x b) (rest : run (branch x z (ret z) (k x)) b v t) =>
+      rest P (fun (zero : BCIdent V x z) => bxZero V S v z t nv b P) (f x b hx)))

@@ -228,6 +228,31 @@ Those tests do not prove the reporter or every target decoder correct.
 Use a `Satisfies` theorem for a required price and the [machine proof
 path](MACHINE-PROOFS.md#costed-program-transfer) for covered target claims.
 
+### From a system statement to a work graph
+
+The [procedure pass](../bootstrap/procs.form) retains the emitted template
+ticks used by the charged `ArchRun_` proofs, the resolved targets and
+actual frame allocation. The [driver](../bootstrap/driver.form) answers
+[`--cost`](FORM-HOST.md#system-work) after architecture checks. With the
+full ordered link plan it checks each module once. A changed or missing
+peer fails rather than giving the caller a partial numeric bill.
+
+Each row contributes its local instructions plus its callee (if any)
+and one successor, or no successor at return. Postorder evaluation shares
+suffixes, not visits. Alternatives take the smaller lower and larger upper
+bound. A single deterministic returning arm and a single arm that returns
+to the same test give a base and a stride. Each callee on that walk must
+have one fixed price. Stack composition uses the maximum child peak plus
+the current activation, not a sum across siblings. A local back edge does
+not push a frame. Recursive calls and raw interfaces cannot be assumed free.
+
+The graph holds up to 65,536 rows across the request, subject to the
+ordinary compiler limits. Oversized graphs fail. A price at or above
+`10^18` becomes symbolic instead of wrapping; so do unresolved calls and
+more complicated cycles. The equations remain available. The [kernel
+build](MACHINE-PROOFS.md#linked-work-evidence) separately checks the
+linked graph and the numeric summaries it publishes.
+
 ## Source, machine and cost
 
 The Form statement proofs use unbounded natural arithmetic, not wrapping u64s.

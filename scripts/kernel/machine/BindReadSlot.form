@@ -1,0 +1,62 @@
+import BindBinderSteps
+import BindReadBinder
+
+# The five writes reduce directly to the stored slot.
+theorem dnBoundStep : DNBoundStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V)
+    (put : S -> V -> V -> V -> S) (base : V) (save : BPArity5 V S)
+    (depth stack item p n : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dnBoundCell V S lit plus mul put base save depth stack item p n) s v t)
+    (nz : BCDiff V v (lit bvZero)) => run
+
+# A nonzero return rules out each failed guard.
+theorem dnBindStep : DNBindStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (base : V) (save : BPArity5 V S)
+    (bound : DNBoundRun V S lit plus mul put base save)
+    (depth stack token item : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dnBindCell V S lit plus mul less get put base save depth stack token item) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let p := get s token (lit bvEight);
+  let n := get s token (lit bvSixteen);
+  let cap := less stack (lit bvCapacity);
+  let low := less stack depth;
+  let anon := BCIdent V token z;
+  let ident := BCIdent V (get s token z) (lit bvOne);
+  let empty := BCIdent V n z;
+  let store := DNBound V S lit plus mul put base depth stack item;
+  let bad := bxPost V S v t s z;
+  let blank := bxRun V S (save depth stack item z z) s v t;
+  let named := bxRun V S (save depth stack item p n) s v t;
+  let choose := fun (test a b : Prop) => forall (Q : Prop),
+    (test -> a -> Q) -> (BCNever test -> b -> Q) -> Q;
+  let lengthCase := choose empty bad named;
+  let kindCase := choose ident lengthCase bad;
+  let tokenCase := choose anon blank kindCase;
+  fun (P : Prop)
+    (left : cap -> BCNever low -> anon -> store z z s v t -> P)
+    (right : cap -> BCNever low -> BCNever anon -> ident -> BCNever empty -> store p n s v t -> P) =>
+  let reject := bxZero V S v z t nz s P;
+  run P (fun (fits : cap) (d : choose low bad tokenCase) =>
+    d P (fun (below : low) => reject)
+      (fun (ok : BCNever low) (a : tokenCase) =>
+        a P (fun (zero : anon) (h : blank) =>
+          left fits ok zero (bound depth stack item z z s v t h nz))
+          (fun (real : BCNever anon) (k : kindCase) =>
+            k P (fun (id : ident) (l : lengthCase) =>
+              l P (fun (short : empty) => reject)
+                (fun (span : BCNever empty) (h : named) =>
+                  right fits ok real id span (bound depth stack item p n s v t h nz)))
+              (fun (other : BCNever ident) => reject))))
+    (fun (full : BCNever cap) => reject)
+
+theorem dnUsedStep : DNUsedStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (base stack : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dnUsedCell V S lit plus mul less get base stack) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let cap := less stack (lit bvCapacity);
+  let slot := plus base (mul stack (lit bpOpenWord));
+  fun (P : Prop) (ok : cap -> bxPost V S v t s (get s slot (lit bpSpaceWord)) -> P) =>
+    run P ok (fun (full : BCNever cap) => bxZero V S v (lit bvZero) t nz s P)

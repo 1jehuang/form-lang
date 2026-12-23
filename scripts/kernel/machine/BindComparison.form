@@ -1,0 +1,49 @@
+import BindLookupFlow
+import BindProjection
+
+# An actual name match, counted down to zero. No bucket correctness
+# assumption: even a chain containing arbitrary candidate indices must
+# end at an in-range entry with this byte string, or the lookup fails.
+def BHBytes (V : Type1) (lit : W64 -> V) (plus sat read : V -> V -> V) (p n q : V) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  forall (I : V -> V -> V -> Prop),
+    (forall (a k b : V), BCIdent V (read a z) (read b z) -> BCIdent V (sat k o) z -> I a k b) ->
+    (forall (a k b : V), BCIdent V (read a z) (read b z) -> BCDiff V (sat k o) z ->
+      I (plus a o) (sat k o) (plus b o) -> I a k b) -> I p n q
+
+def BHExact (V : Type1) (lit : W64 -> V) (plus sat load read : V -> V -> V) (p n entry : V) : Prop :=
+  forall (P : Prop), (BCIdent V (load entry (lit bvEight)) n ->
+    BHBytes V lit plus sat read p n (load entry (lit bvZero)) -> P) -> P
+
+def BHThree (V : Type1) : Type1 := V -> V -> V -> BVPost V
+
+def BHFour (V : Type1) : Type1 := V -> V -> V -> V -> BVPost V
+
+def bhZero3 (V : Type1) (x y z : V) (post : V -> Prop) : Prop := forall (P : Prop), P
+
+def bhZero4 (V : Type1) (x y z t : V) (post : V -> Prop) : Prop := forall (P : Prop), P
+
+def BHFinite (F : Type1) (initial : F) (step : F -> F) (run : F) : Prop :=
+  forall (I : F -> Prop), I initial -> (forall (f : F), I f -> I (step f)) -> I run
+
+def bhEqualStep (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (load read : V -> V -> V) (go : BHThree V) : BHThree V :=
+  Plan_bklSame_loop V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvRead V read) (bvOff V) (bvOff V) (bvRead V load)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V) go
+
+def bhEqual (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (load read : V -> V -> V) (p n entry r : V) : Prop :=
+  forall (P : Prop), (forall (go : BHThree V),
+    BHFinite (BHThree V) (bhZero3 V) (bhEqualStep V lit plus sat mul less load read) go ->
+    Plan_bklSame V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvRead V read) (bvOff V) (bvOff V) (bvRead V load)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V) go p n entry (BCIdent V r) -> P) -> P
+
+def BHEqual : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (load read : V -> V -> V) (p n entry r : V),
+  bhEqual V lit plus sat mul less load read p n entry r -> BCDiff V r (lit bvZero) ->
+  BHExact V lit plus sat load read p n entry

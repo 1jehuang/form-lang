@@ -1,0 +1,36 @@
+import BindTrial
+
+# Only a zero first result reaches the larger quota.
+theorem vrRetry : VRRetry :=
+  fun (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (d v : V)
+    (check : VRCheck V lit load plus sat less keep d v) =>
+  let run := VRPass V lit load plus sat less keep d;
+  let z := lit bvZero;
+  let small := run (lit bvShort);
+  let large := run (lit bvRetryLimit);
+  let retry := bvOccurs V large (bvGive V);
+  fun (P : Prop)
+    (first : forall (a : V), small a -> BCDiff V a z -> BCIdent V v (lit bvOne) -> P)
+    (second : forall (a b : V), small a -> BCIdent V a z -> large b -> BCIdent V v b -> P) =>
+  check P (fun (a : V) (trial : small a)
+    (branch : bvSplit V (BCIdent V) a z retry (bvGive V (lit bvOne)) (BCIdent V v)) =>
+    branch P (fun (zero : BCIdent V a z) (next : retry (BCIdent V v)) =>
+      next P (fun (b : V) => second a b trial zero)) (first a trial))
+
+# Apply the write invariant at each protected effective address.
+theorem vrKeeps : VRKeeps :=
+  fun (V : Type1) (lit : W64 -> V) (load plus : V -> V -> V) (keep : V -> Prop) (d : V)
+    (sel : VRSel V) (input image : VRHeap V)
+    (sep : VRSeparate V lit load plus keep d sel input image) (miss : BRSMiss V sel) =>
+  let apart := fun (a i : V) => forall (Q : Prop),
+    (BCIdent V (input (plus a i)) (load a i) -> BRSWrites V plus sel (plus a i) input image -> Q) -> Q;
+  let stable := fun (a i : V) => BCIdent V (image (plus a i)) (load a i);
+  let word := fun (a i : V) (h : apart a i) =>
+    h (stable a i) (brSKeep V plus sel miss (plus a i) input image (load a i));
+  fun (P : Prop) (done : (forall (a i : V), keep a -> VRField V lit i -> stable a i) ->
+    (forall (i : V), VRField V lit i -> stable d i) -> P) =>
+  sep P (fun (persistent : forall (a i : V), keep a -> VRField V lit i -> apart a i)
+    (decl : forall (i : V), VRField V lit i -> apart d i) =>
+    done (fun (a i : V) (k : keep a) (f : VRField V lit i) => word a i (persistent a i k f))
+      (fun (i : V) (f : VRField V lit i) => word d i (decl i f)))

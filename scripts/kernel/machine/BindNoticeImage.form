@@ -1,0 +1,100 @@
+import BindNoticeLocations
+
+def flWithin (V : Type1) (lit : W64 -> V) (less : V -> V -> Prop) (i : V) : Prop :=
+  forall (j : V), less j i -> less j (lit bvRetryLimit)
+
+# Unsigned indices never wrap here: the guard is before increment.
+def flRange (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (P : Prop), ((forall (i : V), BCNever (less i (lit bvZero))) ->
+    (forall (i : V), BCDiff V i (lit bvZero) -> less (sat i (lit bvOne)) i) ->
+    BXOrdinal V lit plus less ->
+    (forall (i : V), flWithin V lit less i -> BCDiff V i (lit bvRetryLimit) -> less i (lit bvRetryLimit)) ->
+    (forall (i : V), less i (lit bvRetryLimit) -> BCIdent V (sat (plus i (lit bvOne)) (lit bvOne)) i) -> P) -> P
+
+def flGood (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table : V) : Prop :=
+  forall (P : Prop), (flRange V lit plus sat less -> flHeap V S lit plus get put ->
+    flPlace V lit plus mul less table links bound ->
+    (forall (a n head : V) (s : S), DNBucket V S lit plus sat mul byte remain heads a n s head s ->
+      flRoom V lit plus mul less table head) -> P) -> P
+
+# A name is traced to a checked line and the unsuccessful chain
+# search that preceded this very row's insertion, with its old heap.
+def flSpoken (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table stop i a n : V) : Prop :=
+  forall (P : Prop), (forall (p head : V) (s : S), BCIdent V (plus p (lit bvEight)) a ->
+    flChecked V S lit plus sat less byte half word p stop s -> BCDiff V i (lit bvRetryLimit) ->
+    flLetters V S lit plus sat less get byte stop (plus p (lit bvEight)) (lit bvZero) s n -> BCDiff V n (lit bvZero) ->
+    DNBucket V S lit plus sat mul byte remain heads (plus p (lit bvEight)) n s head s ->
+    flVisit V S lit plus sat mul get byte put remain heads table (plus p (lit bvEight)) n links (get s head (lit bvZero)) s -> P) -> P
+
+def flWritten (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table stop i : V) (s : S) : Prop :=
+  forall (j : V), less j i ->
+    let r := flRow V lit plus mul table j;
+    flSpoken V S lit plus sat mul less get byte half word put remain heads links bound table stop j (get s r (lit bvZero)) (get s r (lit bvEight))
+
+def flAfter (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (get : S -> V -> V -> V)
+    (table i : V) (s : S) : V :=
+  let r := flRow V lit plus mul table (sat i (lit bvOne));
+  plus (plus (get s r (lit bvZero)) (get s r (lit bvEight))) (lit bpNineWord)
+
+def flLast (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (get : S -> V -> V -> V)
+    (table p i : V) (s : S) : Prop :=
+  BCDiff V i (lit bvZero) -> BCIdent V p (flAfter V S lit plus sat mul get table i s)
+
+def flKnown (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table stop p i : V) (s : S) : Prop :=
+  forall (P : Prop), (flWithin V lit less i -> flWritten V S lit plus sat mul less get byte half word put remain heads links bound table stop i s ->
+    flLast V S lit plus sat mul get table p i s -> P) -> P
+
+def FLTranslate : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table stop i a p n : V) (s : S),
+  flSpoken V S lit plus sat mul less get byte half word put remain heads links bound table stop i p n -> flMatch V S lit get a p n s ->
+  flSpoken V S lit plus sat mul less get byte half word put remain heads links bound table stop i (get s a (lit bvZero)) (get s a (lit bvEight))
+
+def FLAfter : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get : S -> V -> V -> V) (table p n i : V) (s : S),
+  BCIdent V (sat (plus i (lit bvOne)) (lit bvOne)) i ->
+  flMatch V S lit get (flRow V lit plus mul table i) p n s ->
+  flLast V S lit plus sat mul get table (plus (plus p n) (lit bpNineWord)) (plus i (lit bvOne)) s
+
+def FLProgress : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table stop : V),
+  flGood V S lit plus sat mul less get byte half word put remain heads links bound table ->
+  forall (p i n head : V) (s : S), flKnown V S lit plus sat mul less get byte half word put remain heads links bound table stop p i s ->
+    flChecked V S lit plus sat less byte half word p stop s -> BCDiff V i (lit bvRetryLimit) ->
+    flLetters V S lit plus sat less get byte stop (plus p (lit bvEight)) (lit bvZero) s n -> BCDiff V n (lit bvZero) ->
+    DNBucket V S lit plus sat mul byte remain heads (plus p (lit bvEight)) n s head s ->
+    flVisit V S lit plus sat mul get byte put remain heads table (plus p (lit bvEight)) n links (get s head (lit bvZero)) s ->
+    flKnown V S lit plus sat mul less get byte half word put remain heads links bound table stop (plus (plus (plus p (lit bvEight)) n) (lit bpNineWord)) (plus i (lit bvOne))
+      (flStore V S lit plus mul put table i (plus p (lit bvEight)) n head links (get s head (lit bvZero)) s)
+
+def flPublic (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table stop v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (s : S), BCIdent S (put s bound (lit bvZero) v) t ->
+    BCIdent V v (get t bound (lit bvZero)) -> flWritten V S lit plus sat mul less get byte half word put remain heads links bound table stop v t ->
+    let end := flAfter V S lit plus sat mul get table v t;
+    flFinal V S lit plus sat less byte half word end stop s -> BCNever (less (sat stop end) (lit bvTwo)) ->
+    flUntil V S lit plus sat less byte end stop s -> P) -> P
+
+def FLPublic : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V) (table stop v : V) (t : S),
+  flGood V S lit plus sat mul less get byte half word put remain heads links bound table -> BCDiff V v (lit bvZero) ->
+  flEnd V S lit plus sat mul less get byte half word put remain heads links bound stop v t
+    (fun (p i : V) (s : S) => flKnown V S lit plus sat mul less get byte half word put remain heads links bound table stop p i s -> flPublic V S lit plus sat mul less get byte half word put remain heads links bound table stop v t)
+
+def FLTable : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get byte half word : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (remain : V -> V -> V) (heads links bound : V)
+    (log size table : V) (s : S) (v : V) (t : S),
+  flNotice V S lit plus sat mul less get byte half word put remain heads links bound log size table s v t -> BCDiff V v (lit bvZero) ->
+  flGood V S lit plus sat mul less get byte half word put remain heads links bound table -> flPublic V S lit plus sat mul less get byte half word put remain heads links bound table (plus log size) v t

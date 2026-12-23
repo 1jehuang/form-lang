@@ -1,0 +1,76 @@
+import BindVaultSources
+
+# Convert between the offset-zero load used by the replay plan and
+# a direct read of this word, without expanding the origin predicate.
+theorem bhEndpoint (V : Type1) (plus : V -> V -> V) (z a : V)
+    (add : forall (w : V), BCIdent V (plus w z) w) (held : V -> Prop) (p q : V -> V)
+    (previous : held (p a)) (move : held (p (plus a z)) -> held (q (plus a z))) : held (q a) :=
+  let get := bhFieldGet V plus;
+  let agree := fun (s : V -> V) => add a (fun (q : V) => BCIdent V (get s a z) (s q)) (bsRefl V (get s a z));
+  agree q held (move
+    (agree p (fun (x : V) => held x -> held (get p a z)) (fun (r : held (get p a z)) => r) previous))
+
+# A successful frame may overwrite a book address. In that case obtain
+# an origin from that very write. Otherwise preserve the previous one.
+theorem bhStoredRule (selector : BRSelector) (split : BMDecide) (flat : BHFlat)
+    (visits : BHVisits) (advance : BHContinue) : BHStored :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (sel : BSSelect V V) (book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal : V)
+    (active : BHJob V (V -> V)) (start stop : V -> V)
+    (bits : V -> V -> Prop) (finite : BSFinite V V sel bits) (exact : BSExact V bits)
+    (d : BCDiff V (lit bvZero) (lit bvOne)) (add : forall (a : V), BCIdent V (plus a (lit bvZero)) a)
+    (layout : BVLayout V lit plus sat mul less)
+    (empty : forall (i : V), BHOffset V lit i -> BCIdent V (start (plus book i)) (lit bvZero))
+    (rounds : BHRounds V lit plus sat mul less sel book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal active start stop)
+    (off : V) (field : BHOffset V lit off) =>
+  let z := lit bvZero;
+  let a := plus book off;
+  let get := bhFieldGet V plus;
+  let put := bhFieldPut V plus sel;
+  let arrived := (bhArrived V (V -> V) lit plus sat less active);
+  let plane := flat V lit plus sel (selector V V sel bits finite exact) add
+      (split V sel bits finite exact z (lit bvOne) d);
+  let origin := BHOrigin V (V -> V) lit plus sat mul less get put book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal arrived a;
+  let held := fun (v : V) => BCDiff V v z -> origin v;
+  let I := fun (s : V -> V) => held (s a);
+  rounds I
+    (fun (nz : BCDiff V (start a) z) => nz (origin (start a)) (empty off field))
+    (fun (s t : V -> V) (old : I s)
+      (same : forall (i : V), BHOffset V lit i -> BCIdent V (s (plus book i)) (t (plus book i))) =>
+        same off field held old)
+    (fun (s t : V -> V) (old : I s) (run : BHFrames V (V -> V) lit plus sat mul less (bhFieldGet V plus) (bhFieldPut V plus sel)
+      book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal active s t) =>
+      visits V (V -> V) lit plus sat mul less get put book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal active s t run I old
+        (fun (p q : V -> V) (load read : V -> V -> V) (bucket : V -> V -> V -> Prop)
+          (links bound table n : V) (keep : V -> Prop) (role v originFile : V) (previous : I p)
+          (event : BHReceipt V (V -> V) lit plus sat mul less get put book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal
+            p q load read bucket links bound table n keep role v originFile)
+          (proof : arrived p q load read bucket links bound table n keep role v originFile) =>
+          bhEndpoint V plus z a add held p q previous
+            (advance V (V -> V) lit plus sat mul less get put book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal arrived
+              p q load read bucket links bound table n keep role v originFile a plane layout event proof)))
+
+theorem bhWriterRule (stored : BHStored) (linked : BOLinked) (filled : BHFilled) : BHWriters :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (sel : BSSelect V V) (book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal : V)
+    (active : BHJob V (V -> V)) (start stop : V -> V) (keep : V -> V -> Prop)
+    (bits : V -> V -> Prop) (finite : BSFinite V V sel bits) (exact : BSExact V bits)
+    (d : BCDiff V (lit bvZero) (lit bvOne)) (add : forall (a : V), BCIdent V (plus a (lit bvZero)) a)
+    (layout : BVLayout V lit plus sat mul less)
+    (empty : forall (i : V), BHOffset V lit i -> BCIdent V (start (plus book i)) (lit bvZero))
+    (rounds : BHRounds V lit plus sat mul less sel book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal active start stop)
+    (end : bgFinishRun V lit stop plus sat less keep book (fun (v : V) => BCDiff V v (lit bvZero))) =>
+  let load := bhFieldGet V plus stop;
+  # Keep the address index visible without normalizing the whole finish plan
+  # to decide whether two different producer books could be interchangeable.
+  let apply := fun (done : V -> Prop) (check : forall (a : V), done a -> BOPair V lit load plus sat less keep a)
+      (ticket : done book) => check book ticket;
+  let proof := apply (fun (a : V) => bgFinishRun V lit stop plus sat less keep a (fun (v : V) => BCDiff V v (lit bvZero)))
+    (linked V lit stop plus sat less keep) end;
+  fun (P : Prop) (report : BOPair V lit load plus sat less keep book ->
+      (forall (off : V), BHOffset V lit off -> BHOrigin V (V -> V) lit plus sat mul less (bhFieldGet V plus) (bhFieldPut V plus sel)
+      book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal
+        (bhArrived V (V -> V) lit plus sat less active) (plus book off) (stop (plus book off))) -> P) =>
+  report proof (fun (off : V) (slot : BHOffset V lit off) =>
+    stored V lit plus sat mul less sel book source compose clause goal gate checks journal collected coFile coRoot coReport soRoot soFn soClause soGoal active start stop bits finite exact d add layout empty rounds off slot
+      (filled V lit load plus sat less keep book proof off slot))

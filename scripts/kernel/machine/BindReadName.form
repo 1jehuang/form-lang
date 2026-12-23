@@ -1,0 +1,42 @@
+import BindStepTable
+import BindNameProbeFlow
+
+# The two input spans agree up to the first mismatch or the last
+# byte. The run never changes state, including on a miss.
+def DNCompare (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (byte : S -> V -> V -> V) (p n q
+    : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  forall (D : V -> V -> V -> Prop),
+    (forall (a m b : V), BCDiff V (byte s a z) (byte s b z) -> bxPost V S v t s z -> D a m b) ->
+    (forall (a m b : V), BCIdent V (byte s a z) (byte s b z) -> BCIdent V (sat m o) z ->
+      bxPost V S v t s o -> D a m b) ->
+    (forall (a m b : V), BCIdent V (byte s a z) (byte s b z) -> BCDiff V (sat m o) z ->
+      D (plus a o) (sat m o) (plus b o) -> D a m b) -> D p n q
+
+def DNSame (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (get byte : S -> V -> V -> V) (p n
+    entry : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let len := get s entry (lit bvEight);
+  forall (P : Prop),
+    (BCDiff V len n -> bxPost V S v t s z -> P) ->
+    (BCIdent V len n -> DNCompare V S lit plus sat byte p n (get s entry z) s v t -> P) -> P
+
+# Hash the input, not the entry being compared. A remainder
+# instruction with a zero divisor has no successful transition.
+def DNHash (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (byte : S -> V -> V -> V)
+    (remain : V -> V -> V) (at_bklHeads : V) (p n h : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let mix := fun (a x : V) => plus (mul x (lit 0x83)) (byte s a z);
+  let width := lit 0x8000;
+  let slot := fun (x : V) => plus at_bklHeads (mul (remain x width) (lit bvEight));
+  forall (D : V -> V -> V -> Prop),
+    (forall (a m x : V), BCIdent V (sat m o) z -> BCDiff V width z ->
+      bxPost V S v t s (slot (mix a x)) -> D a m x) ->
+    (forall (a m x : V), BCDiff V (sat m o) z ->
+      D (plus a o) (sat m o) (mix a x) -> D a m x) -> D p n h
+
+def DNBucket (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (byte : S -> V -> V -> V)
+    (remain : V -> V -> V) (at_bklHeads : V) (p n : V) (s : S) (v : V) (t : S) : Prop :=
+  DNHash V S lit plus sat mul byte remain at_bklHeads p n (lit bvZero) s v t

@@ -1,0 +1,45 @@
+import BindRouteGroupsSpec
+import BindRouteCuts
+
+# Both group paths resume with the original batch arguments.
+theorem dqBatchStep : DQBatchStep :=
+  fun (V S : Type1) (lit : W64 -> V)
+    (plus sat div : V -> V -> V) (less : V -> V -> Prop)
+    (rd get : S -> V -> V -> V) (wr put : S -> V -> V -> V -> S) (quiet : S -> S -> Prop)
+    (use_bqLast : DQCall1 V S)
+    (use_bnsFirst : DQCall0 V S)
+    (use_bphSubmit : DQCall1 V S)
+    (use_bqCheck : DQCall4 V S)
+    (use_bindDrain : DQCall0 V S)
+    (use_bstStable : DQCall0 V S)
+    (use_bindStatic : DQCall0 V S)
+    (use_bindJoin : DQCall2 V S)
+    (to_next : DQBlock7 V S)
+    (to_limit : DQBlock9 V S)
+    (to_submit : DQBlock8 V S)
+    (to_more : DQBlock8 V S) (edge : S -> S -> Prop)
+    (link : dqLink S quiet edge)
+    (checkFlow : dqCall4 V S (lit bvZero) edge use_bqCheck)
+    (drainFlow : dqCall0 V S (lit bvZero) edge use_bindDrain)
+    (staticFlow : dqCall0 V S (lit bvZero) edge use_bindStatic)
+    (moreFlow : dqOk8 V S (lit bvZero) edge to_more)
+    (ctx s paid total groups first size group : V) =>
+  let z := lit bvZero;
+  let more := to_more ctx s paid total groups first size group;
+  let resume := moreFlow ctx s paid total groups first size group;
+  let guard := fun (x : V) (k : BXCode V S) =>
+    bxBranch V S (BCIdent V) x z (bxReturn V S z) k;
+  let finish := bxUse V S use_bindStatic (fun (x : V) => guard x more);
+  let stable := bxUse V S (dqPrivate V S quiet use_bstStable) (fun (x : V) => guard x finish);
+  let drain := bxUse V S use_bindDrain (fun (x : V) => guard x stable);
+  let choose := bxBranch V S (BCIdent V) group (lit 0x1) drain more;
+  let finishFlow := dqCheck V S z edge use_bindStatic staticFlow (fun (x : V) => more)
+    (fun (x : V) (nz : BCDiff V x z) => resume);
+  let stableFlow := dqQuiet V S z edge quiet link use_bstStable (fun (x : V) => guard x finish)
+    (fun (x : V) => dqFork V S z edge (BCIdent V) x z (bxReturn V S z) finish
+      (dqEnd V S z edge z) finishFlow);
+  let drained := dqCheck V S z edge use_bindDrain drainFlow (fun (x : V) => stable)
+    (fun (x : V) (nz : BCDiff V x z) => stableFlow);
+  dqCheck V S z edge (use_bqCheck s first size group) (checkFlow s first size group)
+    (fun (x : V) => choose) (fun (x : V) (nz : BCDiff V x z) =>
+      dqFork V S z edge (BCIdent V) group (lit 0x1) drain more drained resume)

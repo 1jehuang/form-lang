@@ -1,0 +1,61 @@
+import BindQueueFootprint
+import BindQueueSubmit
+
+# Chain observations backwards through successive writes.
+def bySurviveJoin (V : Type1) (a b c : V) (ab : BCIdent V a b) (bc : BCIdent V b c) : BCIdent V a c :=
+  bc (BCIdent V a) ab
+
+theorem byUntouched : BYUntouched :=
+  fun (save : BYSave) (spare : BYSpare) (words : BYCopyWords)
+    (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (slots j src out required : V) (s : S) (x : V) (u t : S)
+    (lens : BYLens V S lit get rd put wr) (layout : BYLayout V lit plus sat slots)
+    (job : BYJob V lit plus sat slots j)
+    (name : bySave V S lit plus sat rd wr (plus j (lit bySource)) src (lit bvFuel) s x u)
+    (nz : BCDiff V x (lit bvZero))
+    (marked : BYMarked V S lit rd (bySave V S lit plus sat rd wr) (plus j (lit byNeeds)) out required
+      (wr u (plus j (lit byNeeds)) (lit bvZero) (lit bvZero)) t)
+    (k : V) (other : BYJob V lit plus sat slots k) (diff : BCDiff V j k) (P : Prop)
+    (finish : BCIdent V (get t k (lit bvZero)) (get s k (lit bvZero)) -> BYQuiet V S lit plus sat rd k s t -> P) =>
+  let z := lit bvZero;
+  let d := plus j (lit bySource);
+  let m := plus j (lit byNeeds);
+  let n := lit bvFuel;
+  let cap := lit byAvailable;
+  let w := wr u m z z;
+  let pid := fun (r : S) => get r k z;
+  let see := byAt V S lit rd;
+  let join := bySurviveJoin V;
+  let field := BYField V lit plus sat;
+  let valid := BYJob V lit plus sat slots;
+  let copy := save V S lit plus sat rd wr;
+  let first := copy d src n s x u name nz;
+  let keep := words V S lit plus sat get rd put wr lens;
+  lens P (fun (bytes : BYByteLens V S lit rd wr)
+    (hit : forall (r : S) (p v : V), BCIdent V (get (put r p z v) p z) v)
+    (miss : forall (r : S) (p v q : V), BCDiff V p q -> BCIdent V (get (put r p z v) q z) (get r q z))
+    (read : forall (r : S) (p v q : V), BCIdent V (rd (put r p z v) q z) (rd r q z))
+    (word : forall (r : S) (p v q : V), BCIdent V (get (wr r p z v) q z) (get r q z)) =>
+  bytes P (fun (same : forall (r : S) (p v : V), BCIdent V (see (wr r p z v) p) v)
+    (away : forall (r : S) (p v q : V), BCDiff V p q -> BCIdent V (see (wr r p z v) q) (see r q)) =>
+  layout j job P (fun (a : BYSerial V lit plus sat d n) (b : BYSerial V lit plus sat m cap)
+    (apart : forall (q : V), BYName V lit plus sat j q -> BCNever (BYList V lit plus sat j q))
+    (names : forall (i : V), valid i -> BCDiff V j i -> forall (q : V), field i q -> BCNever (BYName V lit plus sat j q))
+    (lists : forall (i : V), valid i -> BCDiff V j i -> forall (q : V), field i q -> BCNever (BYList V lit plus sat j q)) =>
+  let safe := spare V S lit plus sat rd wr bytes;
+  let address := join (pid w) (pid u) (pid s) (word u m z k) (keep d src n s u first k);
+  # The zero write targets the first byte of the list.
+  let head := fun (I : V -> V -> Prop) (base : forall (i : V), I m i)
+    (step : forall (p i : V), BCDiff V (sat i (lit bvOne)) z -> I (plus p (lit bvOne)) (sat i (lit bvOne)) -> I p i) => base cap;
+  let quiet := fun (q : V) (f : field k q) =>
+    let neq := fun (R : Prop) (eq : BCIdent V m q) => lists k other diff q f R (eq (BYList V lit plus sat j) head);
+    join (see w q) (see u q) (see s q) (away u m z q neq) (safe d src n s u first q (names k other diff q f));
+  marked P (fun (none : BCIdent V required z) (output : BCDiff V out z) (eq : BCIdent S w t) =>
+    finish (eq (fun (r : S) => BCIdent V (pid r) (pid s)) address) (eq (BYQuiet V S lit plus sat rd k s) quiet))
+    (fun (y : V) (needed : BCDiff V required z) (empty : BCIdent V out z) (flag : BCDiff V (see w required) z)
+      (run : bySave V S lit plus sat rd wr m required cap w y t) (ok : BCDiff V y z) =>
+      let last := copy m required cap w y t run ok;
+      finish (join (pid t) (pid w) (pid s) (keep m required cap w t last k) address)
+        (fun (q : V) (f : field k q) => join (see t q) (see w q) (see s q)
+          (safe m required cap w t last q (lists k other diff q f)) (quiet q f))))))

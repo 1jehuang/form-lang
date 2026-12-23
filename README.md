@@ -9,7 +9,7 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.5.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
+[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.6.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
 
 </div>
 
@@ -45,7 +45,7 @@ For example, a [loop](FormLang/SnapshotClients.form#L60-L93) checks twice whethe
 
 ### Tie proofs to the implementation
 
-**Form 0.5.0 requires a linked proof for executable input by default.** An unrelated theorem won’t do. A proof can inspect the normalized source (`@source`), Form instructions (`@image`) or RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). The [quickstart](#quickstart) shows how swapping two operands preserves the answer but breaks a proof about the instruction.
+**Form 0.6.0 requires a linked proof for executable input by default.** An unrelated theorem won’t do. A proof can inspect the normalized source (`@source`), Form instructions (`@image`) or RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). The [quickstart](#quickstart) shows how swapping two operands preserves the answer but breaks a proof about the instruction.
 
 You can specify **the result without writing a price**. In
 [ResultSum](FormLang/ResultSum.form), the proof says what the complete
@@ -61,6 +61,22 @@ instructions depending on [register placement](docs/FORM-HOST.md#sysv-leaf-objec
 
 The [snapshot model](docs/FORM-MATH.md#snapshot-cost) charges nothing for testing a condition. On a real processor, checking whether the registers are ready might cost more than the two instructions you save. That’s why the [assumptions travel with the proof](docs/FORM-MATH.md#transfer-a-cost-claim). A safety guarantee shouldn’t depend on a timing estimate.
 
+## What's supported
+
+Use the **same `./form`** to check proofs, compile, and inspect work. Its
+[sources](bootstrap/) rebuild the checked-in executable. The Linux kit
+contains that compiler and the top-level `FormLang/*.form` library. Use the
+full checkout for the [development kernel](#run-linux-programs-in-form-kernel),
+its linked-code checks, and the [cross-procedure example](examples/flow/composed/).
+The proof checker and the operating system are different things.
+
+The [fixed resident](docs/RESIDENT.md#fixed-resident-service) and
+[paired demo](docs/SERVERLESS.md) are separate research targets, not other
+editions of Form Kernel. `pilot/` and `experiments/` are not build inputs for
+the compiler. Lean is frozen reference material, not a second language to
+maintain. A library theorem is not a product guarantee unless the actual
+build checks the connection described in its scope.
+
 ## Four levels, one release contract
 
 These are ways of working with Form, not four mandatory compiler stages.
@@ -69,10 +85,10 @@ These are ways of working with Form, not four mandatory compiler stages.
 | --- | --- | --- |
 | **3 · Integration** | Bring Form into an existing codebase incrementally. | Call [SysV leaf objects](docs/FORM-HOST.md#sysv-leaf-objects) from Rust or C. This is an ABI boundary, not a Rust frontend. |
 | **2 · Native** | Write systems **and applications** in Form. Build abstractions by composing proofs, not by switching languages. | [System procedures, layouts and contracts](docs/FORM-LANGUAGE.md), registers and [Sys](docs/FORM-COMPILER.md#checked-sys). |
-| **1 · Assembly** | Choose instructions directly, for a whole program or an inline block. | [Form ISA records](docs/FORM-COMPILER.md#checked-sys), [assembly notation](FormLang/Asm.lean) and target-specific `machine` code with explicit trust boundaries. |
+| **1 · Assembly** | Choose instructions directly, for a whole program or an inline block. | [Form ISA records](docs/FORM-COMPILER.md#checked-sys), [assembly notation in the frozen reference](FormLang/Asm.lean) and target-specific `machine` code with explicit trust boundaries. |
 | **0 · Super** | Search for better implementations of a specification. | [Search experiments](experiments/levenshtein/). GPU-accelerated superoptimization is a design goal, not a required or trusted compiler pass. |
 
-**A release certifies the final bytes, not how they were written.** Every spec requires [a proof that those bytes implement its architecture](docs/RUNTIME-RELEASE.md#architecture-correspondence). On each enabled input, execution must be possible and every completed execution must meet the specified transition. This applies to artifacts from any repository, including foreign code and in-scope adapters.
+**A runtime certificate concerns the final bytes, not how they were written.** Every spec requires [a proof that those bytes implement its architecture](docs/RUNTIME-RELEASE.md#architecture-correspondence). On each enabled input, execution must be possible and every completed execution must meet the specified transition. This applies to artifacts from any repository, including foreign code and in-scope adapters.
 
 Native and Assembly face the same [additional gates](docs/RUNTIME-RELEASE.md#review-obligations): exact specification scope, functional correctness, memory safety, boundary and resource accounting, Pareto optimality, zero-cost safety and, when required, minimum modeled runtime. A search result or a benchmark cannot replace a proof.
 
@@ -83,10 +99,10 @@ An ordinary build checks its source proofs. **Certified publication also require
 
 On **Linux x86-64**, the compiler runs directly from the development kit or a trusted checkout. You don’t need Lean, Python or a system compiler to check your first proof.
 
-**Development kit:** Download the [Form 0.5.0 archive](https://github.com/1jehuang/form-lang/releases/download/v0.5.0/form-0.5.0-linux-x86_64.tar.gz) and [SHA256SUMS](https://github.com/1jehuang/form-lang/releases/download/v0.5.0/SHA256SUMS) into a fresh directory. Verify the checksum before unpacking:
+**Development kit:** Download the [Form 0.6.0 archive](https://github.com/1jehuang/form-lang/releases/download/v0.6.0/form-0.6.0-linux-x86_64.tar.gz) and [SHA256SUMS](https://github.com/1jehuang/form-lang/releases/download/v0.6.0/SHA256SUMS) into a fresh directory. Verify the checksum before unpacking:
 
 ```sh
-sha256sum -c SHA256SUMS && tar -xzf form-0.5.0-linux-x86_64.tar.gz
+sha256sum -c SHA256SUMS && tar -xzf form-0.6.0-linux-x86_64.tar.gz
 cd form-linux-x86_64
 ./form --version
 ```
@@ -237,7 +253,13 @@ scripts/kernel/build.sh form-kernel
 
 The builder requires all 41 supervisor modules to [implement the same pinned architecture](docs/RESIDENT.md#what-the-builder-requires). Each of the 273 procedures needs both effect bounds and a checked computation model or result equation. For example, changing a page copy from 4,096 to 4,095 bytes can satisfy the same permissions but fails the model check, even after updating the source hash. Try `./form --check scripts/kernel/Pages.form` in the full checkout.
 
-The host build also pins the [independently checked x86 translation](docs/RESIDENT.md#verify-the-linked-supervisor).
+The host build pins the [x86 translation](docs/RESIDENT.md#verify-the-linked-supervisor)
+and also publishes [`.lake/serverless/form-kernel.work`](docs/RESIDENT.md#inspect-kernel-work).
+For example, `nsLen` costs **22 + 12k** emitted instructions for `k` choices
+of its repeat edge, with a 48-byte stack bound. The report includes calls
+and both branch alternatives. Where a numeric bound isn't available it
+prints the graph and says `symbolic`. It does not give a wall-clock time or
+a single price for running the OS.
 
 The second job runs Form itself in the guest. The [application tests](docs/RESIDENT.md#what-runs-and-what-is-checked) also run build tools and Jcode against a local scripted provider. Use trusted programs and public data only. This is not a production isolation boundary.
 
@@ -259,7 +281,7 @@ PATH='' ./form --bootstrap "$d/build"
 PATH='' "$d/build/form3" --audit
 ```
 
-Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow several minutes. Neither needs Lean, Python or a system compiler. Form is built, proved and checked end to end in Form. The remaining Lean sources are frozen legacy being ported, and no new Lean is accepted (`scripts/check-lean-frozen.py`). To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
+Bootstrap compares three generations byte for byte. The audit checks every top-level `FormLang/*.form` and its imports. Allow time for a full library replay. Neither needs Lean, Python or a system compiler. The native build checks its Form proofs. The remaining Lean sources are frozen legacy being ported, and no new Lean is accepted (`scripts/check-lean-frozen.py`). To start without `form`, use [Linux](docs/FORM-COLD.md) or [bare RV64](docs/FORM-BARE.md).
 
 ## What remains open
 

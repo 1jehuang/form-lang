@@ -1,0 +1,50 @@
+import BindOutputTrace
+
+# A zero return cannot witness the observed nonzero result.
+theorem bewFail (V S : Type1) (v z : V) (t b : S) (ok : BCDiff V v z) (P : Prop)
+    (h : bxPost V S v t b z) : P :=
+  h P (fun (st : BCIdent S b t) (val : BCIdent V z v) =>
+    ok P (val (fun (x : V) => BCIdent V x z) (fun (C : V -> Prop) (c : C z) => c)))
+
+theorem beWrite : BEWrite :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (fd ptr size : V) (s : S) (v : V) (t : S)
+    (out : BEOutput V S lit plus sat less io fd ptr size s v t) (ok : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  out (BESent V S lit plus sat less io fd ptr size s v t) (fun (writer : BEWriter V S)
+    (finite : (forall (I : BEWriter V S -> Prop), I (fun (d p n : V) => bxBlock V S) ->
+      (forall (r : BEWriter V S), I r -> I (beNext V S lit plus sat less io r)) -> I writer))
+    (exec : bxRun V S (beSend V S lit plus sat less io writer fd ptr size) s v t) =>
+  fun (I : V -> V -> S -> Prop)
+    (done : forall (a r : V) (u : S), BCIdent V r z -> BCIdent S u t -> BCIdent V (lit bvOne) v -> I a r u)
+    (retry : forall (a r n : V) (u b : S), BCDiff V r z -> io (lit bvOne) fd a r u n b -> BCIdent V n e -> I a r b -> I a r u)
+    (advance : forall (a r n : V) (u b : S), BCDiff V r z -> io (lit bvOne) fd a r u n b -> BCDiff V n e -> BCDiff V n z ->
+      BCNever (less r n) -> I (plus a n) (sat r n) b -> I a r u) =>
+    finite (fun (go : BEWriter V S) =>
+        forall (a r : V) (u : S), bxRun V S (go fd a r) u v t -> I a r u)
+      (fun (a r : V) (u : S) (blocked : bxRun V S (bxBlock V S) u v t) => blocked (I a r u))
+      (fun (go : BEWriter V S) (ih : forall (a r : V) (u : S), bxRun V S (go fd a r) u v t -> I a r u)
+        (a r : V) (u : S) (step : bxRun V S (beNext V S lit plus sat less io go fd a r) u v t) =>
+        step (I a r u)
+          (fun (empty : BCIdent V r z) (end : bxPost V S v t u (lit bvOne)) =>
+            end (I a r u) (done a r u empty))
+          (fun (more : BCDiff V r z) (call : bxRun V S (bxUse V S (io (lit bvOne) fd a r)
+            (fun (n : V) => bxBranch V S (BCIdent V) n e (go fd a r) (
+            bxBranch V S (BCIdent V) n z (bxReturn V S z) (bxBranch V S less r n (bxReturn V S z) (go fd (plus a n) (sat r n)))))) u v t) =>
+          call (I a r u) (fun (n : V) (b : S) (event : io (lit bvOne) fd a r u n b)
+            (reply : bxRun V S (bxBranch V S (BCIdent V) n e (go fd a r) (
+            bxBranch V S (BCIdent V) n z (bxReturn V S z) (bxBranch V S less r n (bxReturn V S z) (go fd (plus a n) (sat r n))))) b v t) =>
+          reply (I a r u)
+            (fun (intr : BCIdent V n e) (again : bxRun V S (go fd a r) b v t) =>
+              retry a r n u b more event intr (ih a r b again))
+            (fun (normal : BCDiff V n e) (count : bxRun V S (bxBranch V S (BCIdent V) n z (bxReturn V S z) (bxBranch V S less r n (bxReturn V S z) (go fd (plus a n) (sat r n)))) b v t) =>
+            count (I a r u)
+              (fun (zero : BCIdent V n z) => bewFail V S v z t b ok (I a r u))
+              (fun (progress : BCDiff V n z) (bound : bxRun V S (bxBranch V S less r n (bxReturn V S z) (go fd (plus a n) (sat r n))) b v t) =>
+              bound (I a r u)
+                (fun (over : less r n) => bewFail V S v z t b ok (I a r u))
+                (fun (fits : BCNever (less r n)) (rest : bxRun V S (go fd (plus a n) (sat r n)) b v t) =>
+                  advance a r n u b more event normal progress fits
+                    (ih (plus a n) (sat r n) b rest)))))))
+      ptr size s exec)

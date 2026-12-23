@@ -1,0 +1,47 @@
+import BindEmptied
+
+# A nonzero final reply rules out zero at every earlier accumulator.
+theorem byFlushLaw : BYFlush :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat band : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (reap : BXRel V S) (head : V)
+    (left : forall (x y : V), BCIdent V x (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (right : forall (x y : V), BCIdent V y (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (s : S) (v : V) (t : S) (run : byFlush V S lit plus sat band less get reap head s v t)
+    (nz : BCDiff V v (lit bvZero)) (I : S -> Prop)
+    (done : BCIdent V (get t head (lit bvZero)) (lit bvZero) -> I t)
+    (take : forall (u w : S) (x : V), BCDiff V (get u head (lit bvZero)) (lit bvZero) ->
+      reap u x w -> BCDiff V x (lit bvZero) ->
+      less (get w head (lit bvZero)) (get u head (lit bvZero)) -> I w -> I u) =>
+  let z := lit bvZero;
+  let count := fun (u : S) => get u head z;
+  let post := bxPost V S v t;
+  let goal := fun (a : V) (u : S) => forall (P : Prop), (BCDiff V a z -> I u -> P) -> P;
+  let inv := fun (f : V -> V -> BXCode V S) => forall (a : V) (u : S), f head a u post -> goal a u;
+  run (I s) (fun (loop : V -> V -> BXCode V S)
+    (finite : BYFinite (V -> V -> BXCode V S) (byBlock2 V S)
+      (byFlushStep V S lit plus sat band less get reap head) loop)
+    (start : loop head (lit 0x1) s post) =>
+    finite inv
+      (fun (a : V) (u : S) (blocked : bxBlock V S u post) => blocked (goal a u))
+      (fun (f : V -> V -> BXCode V S) (ih : inv f) (a : V) (u : S)
+        (step : byFlushStep V S lit plus sat band less get reap head f head a u post)
+        (P : Prop) (k : BCDiff V a z -> I u -> P) =>
+        let next := fun (x : V) (w : S) => bxBranch V S less (count w) (count u)
+          (f head (band a x)) (bxReturn V S z) w post;
+        step P
+          (fun (empty : BCIdent V (count u) z) (endRun : post u a) => endRun P
+            (fun (e : BCIdent S u t) (r : BCIdent V a v) =>
+              k (fun (Q : Prop) (zero : BCIdent V a z) => nz Q (r (fun (b : V) => BCIdent V b z) zero))
+                (e (fun (w : S) => I w -> I u) (fun (h : I u) => h)
+                  (done (e (fun (w : S) => BCIdent V (count w) z) empty)))))
+          (fun (busy : BCDiff V (count u) z)
+            (call : forall (Q : Prop), (forall (x : V) (w : S), reap u x w -> next x w -> Q) -> Q) =>
+            call P (fun (x : V) (w : S) (child : reap u x w) (branch : next x w) =>
+              branch P
+                (fun (down : less (count w) (count u)) (tailRun : f head (band a x) w post) =>
+                  ih (band a x) w tailRun P (fun (ok : BCDiff V (band a x) z) (rest : I w) =>
+                    k (fun (Q : Prop) (zero : BCIdent V a z) => ok Q (left a x zero))
+                      (take u w x busy child (fun (Q : Prop) (zero : BCIdent V x z) =>
+                        ok Q (right a x zero)) down rest)))
+                (fun (stuck : BCNever (less (count w) (count u))) => bxZero V S v z t nz w P))))
+      (lit 0x1) s start (I s) (fun (ok : BCDiff V (lit 0x1) z) (result : I s) => result))

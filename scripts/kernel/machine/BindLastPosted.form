@@ -1,0 +1,99 @@
+import BindLastFields
+import BindJoinPointer
+
+# Replay the commit and field guards on the marked reads.
+theorem dmPullReplay (V : Type1) (lit : W64 -> V) (plus load : V -> V -> V)
+    (q x kind index : V) : BGMark V lit load kind index q x ->
+    bgCommitRun V lit plus load q kind (bgPtrField V load (lit bvZero) index) (BCIdent V x) :=
+  let z := lit bvZero;
+  let d := load q (lit bvSixteen);
+  let field := bgPtrField V load z index;
+  let post := BCIdent V x;
+  let split := bvSplit V (BCIdent V);
+  let test := split (load d z) kind (field d) (field z);
+  let tag := split (load q z) (lit bvTwo) test (field z);
+  fun (mark : BGMark V lit load kind index q x) => mark (split q z (field z) tag post)
+    (fun (live : BCDiff V q z) (ref : BCIdent V (load q z) (lit bvTwo))
+        (valid : BCDiff V d z) (matched : BCIdent V (load d z) kind)
+        (read : BCIdent V (load d index) x)
+        (P : Prop) (null : BCIdent V q z -> field z post -> P)
+        (next : BCDiff V q z -> tag post -> P) => next live
+      (fun (T : Prop) (yes : BCIdent V (load q z) (lit bvTwo) -> test post -> T)
+          (no : BCDiff V (load q z) (lit bvTwo) -> field z post -> T) => yes ref
+        (fun (K : Prop) (hit : BCIdent V (load d z) kind -> field d post -> K)
+            (miss : BCDiff V (load d z) kind -> field z post -> K) => hit matched
+          (fun (F : Prop) (zero : BCIdent V d z -> post z -> F)
+              (take : BCDiff V d z -> post (load d index) -> F) => take valid
+            (read (fun (y : V) => BCIdent V y (load d index))
+              (fun (S : V -> Prop) (s : S (load d index)) => s))))))
+
+theorem dmPull : DMPull :=
+  fun (V : Type1) (lit : W64 -> V) (plus load : V -> V -> V) (q x : V)
+      (P : Prop) (use : (BGMark V lit load (lit bvEight) (lit bvEight) q x -> bgTypeRun V lit plus load q x) ->
+        (BGMark V lit load (lit bvSeven) (lit bvSixteen) q x -> bgBodyRun V lit plus load q x) -> P) =>
+    use (dmPullReplay V lit plus load q x (lit bvEight) (lit bvEight))
+        (dmPullReplay V lit plus load q x (lit bvSeven) (lit bvSixteen))
+
+# Read the declaration at its old address before transporting the pointer.
+theorem dmCarry : DMCarry :=
+  fun (V : Type1) (lit : W64 -> V) (before after : V -> V -> V)
+      (kind index q x : V) (field : VRField V lit index)
+      (root : forall (i : V), VRField V lit i -> BCIdent V (before q i) (after q i)) =>
+    let z := lit bvZero;
+    let d := before q (lit bvSixteen);
+    let e := after q (lit bvSixteen);
+    let tag := vrTag V lit;
+    fun (decl : forall (i : V), VRField V lit i -> BCIdent V (before d i) (after d i))
+        (mark : BGMark V lit before kind index q x) (P : Prop)
+        (finish : BCDiff V q z -> BCIdent V (after q z) (lit bvTwo) -> BCDiff V e z ->
+          BCIdent V (after e z) kind -> BCIdent V (after e index) x -> P) =>
+      let move := root (lit bvSixteen) (vrRight V lit);
+      mark P (fun (live : BCDiff V q z) (refTag : BCIdent V (before q z) (lit bvTwo))
+          (valid : BCDiff V d z) (head : BCIdent V (before d z) kind)
+          (value : BCIdent V (before d index) x) =>
+        finish live (root z tag (fun (v : V) => BCIdent V v (lit bvTwo)) refTag)
+          (move (fun (p : V) => BCDiff V p z) valid)
+          (move (fun (p : V) => BCIdent V (after p z) kind)
+            (decl z tag (fun (v : V) => BCIdent V v kind) head))
+          (move (fun (p : V) => BCIdent V (after p index) x)
+            (decl index field (fun (v : V) => BCIdent V v x) value)))
+
+# Extract each mark at the call, then carry the two live records to the final load.
+theorem dmPostedLaw : DMPull -> DMCarry -> DMPosted :=
+  fun (pull : DMPull) (carry : DMCarry) (V S : Type1) (lit : W64 -> V)
+      (plus : V -> V -> V) (get : S -> V -> V -> V) (live : S -> V -> Prop)
+      (path : S -> S -> Prop) (end : S) (load : V -> V -> V) (unit : DEUnit S path)
+      (keep : forall (s : S), path s end -> forall (p : V), live s p -> forall (i : V),
+        VRField V lit i -> BCIdent V (get s p i) (load p i)) =>
+    let at := dmPosted V S lit get live;
+    fun (P : Prop) (pair : (forall (q : V), deReal V S (lit bvZero) path end (at (bgTypeRun V lit plus) q) (bgTypeRun V lit plus load q)) ->
+        (forall (q : V), deReal V S (lit bvZero) path end (at (bgBodyRun V lit plus) q) (bgBodyRun V lit plus load q)) -> P) =>
+      pair
+        (fun (q : V) (s : S) (x : V) (t : S) (run : at (bgTypeRun V lit plus) q s x t)
+            (nz : BCDiff V x (lit bvZero)) (tail : path t end) (R : Prop)
+            (done : path s t -> bgTypeRun V lit plus load q x -> R) =>
+          run R (fun (same : BCIdent S s t) (root : BCDiff V x (lit bvZero) -> live s q)
+              (child : BCDiff V x (lit bvZero) -> live s (get s q (lit bvSixteen)))
+              (read : bgTypeRun V lit plus (get s) q x) =>
+            let suffix := same (fun (u : S) => path u end -> path s end) (fun (h : path s end) => h) tail;
+            pull V lit plus load q x R (fun
+                (ty : BGMark V lit load (lit bvEight) (lit bvEight) q x -> bgTypeRun V lit plus load q x)
+                (body : BGMark V lit load (lit bvSeven) (lit bvSixteen) q x -> bgBodyRun V lit plus load q x) =>
+              done (same (path s) (unit s)) (ty (carry V lit (get s) load (lit bvEight) (lit bvEight) q x
+                (vrLeft V lit) (keep s suffix q (root nz))
+                (keep s suffix (get s q (lit bvSixteen)) (child nz))
+                (bgTypeMark V lit plus (get s) q x read nz))))))
+        (fun (q : V) (s : S) (x : V) (t : S) (run : at (bgBodyRun V lit plus) q s x t)
+            (nz : BCDiff V x (lit bvZero)) (tail : path t end) (R : Prop)
+            (done : path s t -> bgBodyRun V lit plus load q x -> R) =>
+          run R (fun (same : BCIdent S s t) (root : BCDiff V x (lit bvZero) -> live s q)
+              (child : BCDiff V x (lit bvZero) -> live s (get s q (lit bvSixteen)))
+              (read : bgBodyRun V lit plus (get s) q x) =>
+            let suffix := same (fun (u : S) => path u end -> path s end) (fun (h : path s end) => h) tail;
+            pull V lit plus load q x R (fun
+                (ty : BGMark V lit load (lit bvEight) (lit bvEight) q x -> bgTypeRun V lit plus load q x)
+                (body : BGMark V lit load (lit bvSeven) (lit bvSixteen) q x -> bgBodyRun V lit plus load q x) =>
+              done (same (path s) (unit s)) (body (carry V lit (get s) load (lit bvSeven) (lit bvSixteen) q x
+                (vrRight V lit) (keep s suffix q (root nz))
+                (keep s suffix (get s q (lit bvSixteen)) (child nz))
+                (bgBodyMark V lit plus (get s) q x read nz))))))

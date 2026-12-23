@@ -1,0 +1,149 @@
+import BindClosedLaw
+import BindPairedCall
+import BindWatchProof
+import BindUnifiedCall
+import BindWatchGuards
+system implements LinkProfile
+
+# Check the graph that replay actually sees, not just the tape used to
+# construct it. Only the persistent 32-byte node arena can supply terms.
+# No pointer from inference scratch may become part of a declaration.
+proc bwResident p
+local base off low used count bytes
+if p == 0 goto bad
+base = addr bknPool
+if p < base goto bad
+off = p - base
+if off >= 268435456 goto bad
+low = off & 31
+if low != 0 goto bad
+# Capacity is not liveness. Later frames may allocate at the frontier.
+used = addr bknUsed
+count = load64 used
+if count > 8388608 goto bad
+bytes = count * 32
+if off >= bytes goto bad
+return 1
+bad:
+return 0
+end
+
+# One two-byte hint per possible global. The hints are not trusted or
+# even cleared between frames. Always check the prefix and full pointer.
+space bwHints 16777216
+
+proc bwSlot p
+local i q
+i = p >> 5
+i = i & 8388607
+i = i + i
+q = addr bwHints
+q = q + i
+return q
+end
+
+proc bwPrior p table done
+local slot i off row ref
+slot = call bwSlot p
+i = load16 slot
+if i >= done goto bad
+off = i * 24
+row = table + off
+ref = load64 row 16
+if ref != p goto bad
+return 1
+bad:
+return 0
+end
+
+# Return remaining work plus one, never zero on success. Split fuel
+# sequentially between children, not independently at each branch.
+proc bwVisit p table done depth fuel room
+local ok tag a b inner
+if room == 0 goto bad
+if fuel < 2 goto bad
+ok = call bwResident p
+if ok == 0 goto bad
+fuel = fuel - 1
+room = room - 1
+tag = load64 p
+a = load64 p 8
+b = load64 p 16
+if tag == 2 goto global
+if tag == 0 goto sort
+if tag == 1 goto index
+inner = depth
+if tag == 6 goto pair
+if tag == 4 goto binder
+if tag != 5 goto bad
+binder:
+inner = depth + 1
+pair:
+fuel = call bwVisit a table done depth fuel room
+if fuel == 0 goto bad
+fuel = call bwVisit b table done inner fuel room
+return fuel
+global:
+ok = call bwPrior p table done
+if ok == 0 goto bad
+return fuel
+sort:
+if a >= 32 goto bad
+if b != 0 goto bad
+return fuel
+index:
+if a == 0 goto bad
+if a > depth goto bad
+if b != 0 goto bad
+return fuel
+bad:
+return 0
+end
+
+proc bwEntry table i fuel
+local row ref tag decl kind ty body ok slot
+row = i * 24
+row = table + row
+ref = load64 row 16
+ok = call bwResident ref
+if ok == 0 goto bad
+tag = load64 ref
+if tag != 2 goto bad
+decl = load64 ref 16
+ok = call bwResident decl
+if ok == 0 goto bad
+kind = load64 decl
+if kind == 7 goto fields
+if kind != 8 goto bad
+fields:
+ty = load64 decl 8
+body = load64 decl 16
+fuel = call bwVisit ty table i 0 fuel 8192
+if fuel == 0 goto bad
+fuel = call bwVisit body table i 0 fuel 8192
+if fuel == 0 goto bad
+slot = call bwSlot ref
+store16 slot i
+return fuel
+bad:
+return 0
+end
+
+proc bwSealed data size table n
+local ok i fuel
+ok = call bkTape data size table n
+if ok == 0 goto bad
+i = 0
+fuel = 524289
+loop:
+if i == n goto done
+if i >= n goto bad
+fuel = call bwEntry table i fuel
+if fuel == 0 goto bad
+i = i + 1
+goto loop
+done:
+return 1
+bad:
+return 0
+end

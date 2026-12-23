@@ -1,0 +1,54 @@
+import BindTokenSteps
+
+# Fold both continuations with the same scan and comment predicates.
+theorem dcCommentStep : DCCommentStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (byte get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (name kind : BPArity2 V S) (loop : BPArity4 V S) (arrow : BPArity5 V S)
+    (emit : BPArity6 V S) (note skip : BPArity4 V S) (endScan : BPArity1 V S)
+    (hn : DCCommentRun V S lit plus sat mul less byte get put note)
+    (hs : DCSkipRun V S lit plus sat mul less byte get put skip)
+    (hd : DCDoneRun V S lit plus sat mul less byte get put endScan)
+    (p out stop room : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dcCommentCell V S lit plus sat mul less byte get put
+      name kind loop arrow emit note skip endScan p out stop room) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let width := lit bvStride;
+  let inc := fun (p : V) => plus p (lit bvOne);
+  let eq := BCIdent V;
+  let left := fun (p : V) => BCDiff V p stop;
+  let c := fun (s : S) (p : V) => byte s p z;
+  let done := DCSentinel V S lit put v t;
+  fun (I J : DCPlace V S)
+    (finish : forall (p out r : V) (s : S), eq p stop -> done s out -> I p out r s)
+    (white : forall (p out r : V) (s : S), left p -> DCWhite V lit (c s p) -> I (inc p) out r s -> I p out r s)
+    (hash : forall (p out r : V) (s : S), left p -> eq (c s p) (lit 0x23) -> J p out r s -> I p out r s)
+    (eof : forall (p out r : V) (s : S), eq (inc p) stop -> done s out -> J p out r s)
+    (newline : forall (p out r : V) (s : S), left (inc p) -> BCDiff V (c s (inc p)) z -> eq (c s (inc p)) (lit bvTen) ->
+      I (inc (inc p)) out r s -> J p out r s)
+    (more : forall (p out r : V) (s : S), left (inc p) -> BCDiff V (c s (inc p)) z -> BCDiff V (c s (inc p)) (lit bvTen) ->
+      J (inc p) out r s -> J p out r s)
+    (atom : forall (p out r : V) (s : S) (k n : V), left p -> DCGraphic V lit (c s p) ->
+      BCNever (less r (lit bpDigitWord)) -> DCAtom V S lit plus mul less byte get s stop p k n ->
+      I (plus p n) (plus out width) (sat r width) (dcTriple V S lit put s out k p n) -> I p out r s)
+    =>
+  let q := inc p;
+  let b := c s q;
+  let goal := J p out room s;
+  let branch := bxBranch V S eq;
+  let lf := branch b (lit bvTen) (skip q out stop room) (note q out stop room);
+  run goal
+    (fun (last : eq q stop) (h : bxRun V S (endScan out) s v t) =>
+      eof p out room s last (hd out s v t h nz))
+    (fun (live : left q) (h : bxRun V S (branch b z (bxReturn V S z) lf) s v t) =>
+      h goal
+        (fun (zero : eq b z) => bxZero V S v z t nz s goal)
+        (fun (valid : BCDiff V b z) (line : bxRun V S lf s v t) =>
+          line goal
+            (fun (hit : eq b (lit bvTen)) (next : bxRun V S (skip q out stop room) s v t) =>
+              newline p out room s live valid hit
+                (hs q out stop room s v t next nz I J finish white hash eof newline more atom))
+            (fun (miss : BCDiff V b (lit bvTen)) (next : bxRun V S (note q out stop room) s v t) =>
+              more p out room s live valid miss
+                (hn q out stop room s v t next nz I J finish white hash eof newline more atom))))

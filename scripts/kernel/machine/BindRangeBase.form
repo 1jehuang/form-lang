@@ -1,0 +1,73 @@
+import BindUnsigned
+
+# Closed lower ends are represented by inclusion of predecessor sets.
+# The upper end of every occupied interval is excluded.
+def foLe (V : Type1) (lt : V -> V -> Prop) (a b : V) : Prop :=
+  forall (p : V), lt p a -> lt p b
+
+def foInside (V : Type1) (lt : V -> V -> Prop) (a b p : V) : Prop :=
+  forall (P : Prop), (foLe V lt a p -> lt p b -> P) -> P
+
+def foTrans (V : Type1) (lt : V -> V -> Prop) : Prop :=
+  forall (i j k : V), lt i j -> lt j k -> lt i k
+
+def foStrict (V : Type1) (lt : V -> V -> Prop) : Prop :=
+  forall (i : V), BCNever (lt i i)
+
+def foFirst (V : Type1) (lt : V -> V -> Prop) (z : V) : Prop :=
+  forall (i : V), BCNever (lt i z)
+
+def foTotal (V : Type1) (lt : V -> V -> Prop) : Prop :=
+  forall (i j : V) (P : Prop), (lt i j -> P) -> (BCIdent V i j -> P) -> (lt j i -> P) -> P
+
+def FOOrder : Prop := forall (V : Type1) (z : V) (inc : V -> V),
+  let lt := bnLess V z inc;
+  BNReach V z inc -> BNInject V inc -> forall (P : Prop),
+    (foTrans V lt -> foStrict V lt -> foFirst V lt z -> P) -> P
+
+def FOTotal : Prop := forall (V : Type1) (z : V) (inc : V -> V),
+  BNReach V z inc -> foTotal V (bnLess V z inc)
+
+# The byte interval has room for each successor. Arithmetic elsewhere
+# may wrap; these are hypotheses about the actual allocated spans only.
+def foSpan (V : Type1) (lt : V -> V -> Prop) (plus : V -> V -> V) (a w : V) : Prop :=
+  forall (k : V), lt k w -> forall (P : Prop), (foInside V lt a (plus a w) (plus a k) ->
+    (forall (j : V), lt k j -> lt j w -> lt (plus a k) (plus a j)) -> P) -> P
+
+def FOSpan : Prop := forall (V : Type1) (z : V) (inc : V -> V) (plus : V -> V -> V),
+  let lt := bnLess V z inc;
+  foFirst V lt z -> foTrans V lt -> foTotal V lt -> BNRight V z inc plus ->
+  forall (a w : V), bnRegion V z inc plus a w -> foSpan V lt plus a w
+
+def foAssoc (V : Type1) (plus : V -> V -> V) : Prop :=
+  forall (p i j : V), BCIdent V (plus (plus p i) j) (plus p (plus i j))
+
+def FOCommute : Prop := forall (V : Type1) (z : V) (inc : V -> V) (plus : V -> V -> V),
+  BNReach V z inc -> BNPlus V z inc plus -> BNRight V z inc plus ->
+    forall (a b : V), BCIdent V (plus a b) (plus b a)
+
+def foAt (V : Type1) (plus mul : V -> V -> V) (base width i : V) : V := plus base (mul i width)
+
+def foPitch (V : Type1) (z : V) (inc : V -> V) (plus mul : V -> V -> V) : Prop :=
+  forall (base width : V), let at := foAt V plus mul base width;
+    forall (P : Prop), (BCIdent V (at z) base -> (forall (i : V), BCIdent V (at (inc i)) (plus (at i) width)) -> P) -> P
+
+def FOPitch : Prop := forall (V : Type1) (z : V) (inc : V -> V) (plus mul : V -> V -> V),
+  BNRight V z inc plus -> BNScale V z inc plus mul -> foAssoc V plus ->
+    (forall (a b : V), BCIdent V (plus a b) (plus b a)) -> foPitch V z inc plus mul
+
+def foArray (V : Type1) (lt : V -> V -> Prop) (plus mul : V -> V -> V) (base width count : V) : Prop :=
+  let at := foAt V plus mul base width;
+  forall (i : V), lt i count -> forall (k : V), lt k width ->
+    let p := plus (at i) k;
+    forall (P : Prop), (foInside V lt base (at count) p ->
+      (forall (j : V), lt i j -> lt j count -> forall (m : V), lt m width -> lt p (plus (at j) m)) ->
+      (forall (m : V), lt k m -> lt m width -> lt p (plus (at i) m)) -> P) -> P
+
+def FOArray : Prop := forall (V : Type1) (z : V) (inc : V -> V) (plus mul : V -> V -> V),
+  let lt := bnLess V z inc;
+  foTrans V lt -> foFirst V lt z -> foTotal V lt -> (forall (a : V), BCIdent V (plus a z) a) -> foPitch V z inc plus mul ->
+  forall (base width count : V),
+    (forall (i : V), lt i count -> lt z width) ->
+    (forall (i : V), lt i count -> foSpan V lt plus (foAt V plus mul base width i) width) ->
+      foArray V lt plus mul base width count

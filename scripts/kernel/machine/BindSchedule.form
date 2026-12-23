@@ -1,0 +1,60 @@
+import BindContinuing
+import BindCollection
+import BindEmptied
+import BindFuture
+
+# An open prefix must finish in the very state handed to bindReview.
+# In contrast BYFuture allows any terminal idle scan.
+def BORoute (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V)
+    (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S) (s stop : S) : Prop :=
+  let z := lit bvZero;
+  forall (I : S -> Prop),
+    I stop ->
+    (forall (u t : S) (x : V), reap u x t -> BCDiff V x z -> I t -> I u) ->
+    (forall (u t : S) (x : V), flush u x t -> BCDiff V x z -> I t -> I u) ->
+    (forall (u t : S) (a b c x : V), submit a b c u x t -> BCDiff V x z -> I t -> I u) ->
+    (forall (u t : S), BYUnchanged V S lit plus sat get rd slots u t -> I t -> I u) -> I s
+
+def BOBatch (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V)
+    (paid : (V -> V) -> V -> Prop) (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S) (stop : S) : Prop :=
+  forall (u : S), BORoute V S lit plus sat get rd slots submit reap flush u stop ->
+  forall (P : Prop), (BYSettled V S lit plus sat get rd slots paid u ->
+    (forall (s : S) (a b c x : V), submit a b c s x u -> BCDiff V x (lit bvZero) ->
+      BYInput V lit plus sat slots a -> BCDiff V c (lit bvZero) -> paid (byAt V S lit rd s) a) -> P) -> P
+
+def BOCut : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V)
+    (done : (V -> V) -> V -> Prop) (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S)
+    (idle : BYObs V S) (s t : S), BYProtocol V S lit plus sat get rd slots done submit reap flush idle ->
+  BORoute V S lit plus sat get rd slots submit reap flush s t ->
+  BYSettled V S lit plus sat get rd slots done t -> BYSettled V S lit plus sat get rd slots done s
+
+def BOEntry : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V)
+    (done paid : (V -> V) -> V -> Prop) (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S)
+    (idle : BYObs V S) (t : S), BYProtocol V S lit plus sat get rd slots done submit reap flush idle ->
+  (forall (origin : V -> V) (src : V), done origin src -> paid origin src) ->
+  BYSettled V S lit plus sat get rd slots done t -> BOBatch V S lit plus sat get rd slots paid submit reap flush t
+
+def BOQueued : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat band : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (io : V -> V -> V -> V -> BYObs V S) (status text number : V -> V -> BYObs V S)
+    (read missing reject frame write child : V -> V -> V -> BYObs V S) (effect : V -> V -> V -> BXRel V S)
+    (buf lacks infer refused failed slots head word counter prefix : V)
+    (pick : BYPick V) (lens : BYLens V S lit get rd put wr)
+    (layout : BYLayout V lit plus sat slots) (outside : BYClear V lit plus sat slots head)
+    (apart : BYClear V lit plus sat slots counter) (paths : BYLog V S lit plus sat text number slots prefix)
+    (left : forall (x y : V), BCIdent V x (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (right : forall (x y : V), BCIdent V y (lit bvZero) -> BCIdent V (band x y) (lit bvZero)),
+  let done := BYServed V S lit plus sat rd slots read missing frame buf;
+  let locate := byFind V S lit plus sat get slots;
+  let copy := bySave V S lit plus sat rd wr;
+  let ack := buAck V S lit plus sat less get rd slots read missing reject frame write effect buf lacks infer refused failed;
+  let reap := byReap V S lit plus sat less get put io status ack locate head word;
+  let flush := byFlush V S lit plus sat band less get reap head;
+  let submit := bySubmit V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix;
+  forall (paid : (V -> V) -> V -> Prop) (t : S),
+    (forall (origin : V -> V) (src : V), done origin src -> paid origin src) ->
+    BYSettled V S lit plus sat get rd slots done t -> BOBatch V S lit plus sat get rd slots paid submit reap flush t

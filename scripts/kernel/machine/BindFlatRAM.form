@@ -1,0 +1,70 @@
+import BindReading
+import BindFlatWrites
+
+# Flat word RAM for the checker. Local reads of a term carry the
+# separation obligation for that address until the end of this trial.
+# Accounting reads do not: the work counter is explicitly mutable.
+def VRHeap (V : Type1) : Type1 := V -> V
+def VRCode (V : Type1) : Type1 := BXCode V (VRHeap V)
+def VROp (V : Type1) : Type1 := BXRel V (VRHeap V)
+def VRSel (V : Type1) : Type1 := V -> V -> V -> V -> V
+
+def vrFields (V : Type1) (add : V -> V -> V) (h : VRHeap V) (p i : V) : V := h (add p i)
+
+def vrPut (V : Type1) (add : V -> V -> V) (sel : VRSel V) (h : VRHeap V)
+    (p i x a : V) : V := sel a (add p i) x (h a)
+
+def vrLoad (V : Type1) (add : V -> V -> V) (sel : VRSel V) (image : VRHeap V)
+    (p i : V) (k : V -> VRCode V) (s : VRHeap V) (post : VRHeap V -> V -> Prop) : Prop :=
+  forall (Q : Prop), (BRSWrites V add sel (add p i) s image -> k (s (add p i)) s post -> Q) -> Q
+
+# Local allocator execution at an actual pool and cursor, with the
+# usual non-aliasing of its four distinct locations. A successful
+# allocation reserves its own three words until this trial finishes.
+def vrFork (V : Type1) (lt : V -> V -> Prop) (x y : V) (a b : BRFR V)
+    (s : VRHeap V) (k : V -> VRHeap V -> Prop) : Prop :=
+  forall (Q : Prop), (lt x y -> a s k -> Q) -> (BCNever (lt x y) -> b s k -> Q) -> Q
+
+# Difference of the actual three node fields and the cursor is
+# needed only on the branch which stores a new node. At capacity
+# even the first hypothetical field may coincide with the cursor.
+def vrGap (V : Type1) (u v w h : V) : Prop :=
+  forall (P : Prop), (BCDiff V u v -> BCDiff V u w -> BCDiff V u h ->
+    BCDiff V v w -> BCDiff V v h -> BCDiff V w h -> P) -> P
+
+def vrNew (V : Type1) (lit : W64 -> V) (add : V -> V -> V) (sel : VRSel V)
+    (less : V -> V -> Prop) (image : VRHeap V) (tail pool tag a b : V)
+    (s : VRHeap V) (r : V) (t : VRHeap V) : Prop :=
+  let h := add tail (lit bvZero);
+  let q := add pool (s h);
+  let u := add q (lit bvZero);
+  let v := add q (lit bvEight);
+  let w := add q (lit bvSixteen);
+  forall (P : Prop), ((less (s h) (lit bvPoolLimit) -> vrGap V u v w h) ->
+    brFRun V lit add add sel (vrFork V less) tail pool tag a b s
+      (fun (x : V) (out : VRHeap V) => bxPost V (VRHeap V) r t out x) ->
+    (BCDiff V r (lit bvZero) -> BRSWrites V add sel (add r (lit bvZero)) t image) ->
+    (BCDiff V r (lit bvZero) -> BRSWrites V add sel (add r (lit bvEight)) t image) ->
+    (BCDiff V r (lit bvZero) -> BRSWrites V add sel (add r (lit bvSixteen)) t image) -> P) -> P
+
+def VRHit (V : Type1) (sel : VRSel V) : Prop :=
+  forall (i x y : V), BCIdent V (sel i i x y) x
+
+def VRResult (V : Type1) (z : V) (op : VROp V) (J : V -> Prop) : Prop :=
+  forall (s : VRHeap V) (x : V) (t : VRHeap V), op s x t -> BCDiff V x z -> J x
+
+def VRAllocation : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (add : V -> V -> V) (sel : VRSel V)
+    (less : V -> V -> Prop) (image : VRHeap V) (tail pool tag a b : V),
+    VRHit V sel -> BRSMiss V sel -> VRResult V (lit bvZero)
+      (vrNew V lit add sel less image tail pool tag a b)
+      (BVNode V lit (vrFields V add image) tag a b)
+
+# Logical relation between a concrete with-memory computation and
+# its partial-correctness transformer. Only nonzero returns count.
+def VRMap (V : Type1) (z : V) (r : VRCode V) (w : BVPost V) : Prop :=
+  forall (s : VRHeap V) (x : V) (t : VRHeap V), bxRun V (VRHeap V) r s x t ->
+    BCDiff V x z -> forall (P : V -> Prop), w P -> P x
+
+def VRK (V : Type1) (z : V) (r : V -> VRCode V) (w : V -> BVPost V) : Prop :=
+  forall (x : V), VRMap V z (r x) (w x)

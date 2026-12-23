@@ -5,854 +5,445 @@ import BindCalculus
 # A callee supplies evidence only after excluding its zero reply.
 
 theorem bvIntroDomain (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Eval : V -> V -> V -> Prop)
-     :
+    (Eval : V -> V -> V -> Prop) :
   BVStepDomain V lit m plus sat less
-    (fun (v_f v_depth v_out : V) => Eval (m (m v_f (lit bvEight)) (lit bvEight)) (m v_f (lit bvSixteen)) v_out)
-    (fun (v_t v_env v_depth v_out : V) => Eval v_t v_env v_out) :=
-  fun (in_f in_depth : V) =>
-    fun (v_v3 : V) (c3 : BCDiff V v_v3 (lit bvZero) -> Eval (m (m in_f (lit bvEight)) (lit bvEight)) (m in_f (lit bvSixteen))
-      v_v3) =>
-  fun (nz : BCDiff V v_v3 (lit bvZero)) =>
-  c3 nz
+    (fun (uF uDepth uOut : V) => Eval (m (m uF (lit bvEight)) (lit bvEight)) (m uF (lit bvSixteen)) uOut)
+    (fun (uT uEnv uDepth uOut : V) => Eval uT uEnv uOut) :=
+  fun (f depth out : V)
+    (call : BCDiff V out (lit bvZero) ->
+      Eval (m (m f (lit bvEight)) (lit bvEight)) (m f (lit bvSixteen)) out) => call
+
+# A zero return cannot witness success.
+theorem bvEqGuard (V : Type1) (z : V) (P R S : Prop) (next : BCNever P -> S) :
+    BVArms P (BCDiff V z z -> R) S :=
+  bvBoth P (BCDiff V z z -> R) S (fun (h : P) => bvFail V z R) next
+
+def BVEqReply (V : Type1) (z : V) (P R : Prop) : Prop :=
+  forall (u : V), (BCDiff V u z -> P) -> BCDiff V u z -> R
+
+def BVEqCheck (V : Type1) (z u : V) (R S : Prop) : Prop :=
+  BVArms (BCIdent V u z) (BCDiff V z z -> R) S
+
+# Two guarded calls followed by a comparison of their results.
+def BVEqPairReply (V : Type1) (z : V) (A B : V -> Prop)
+    (Rel : V -> V -> V -> Prop) (level : V) (R : Prop) : Prop :=
+  forall (a : V), (BCDiff V a z -> A a) -> BVEqCheck V z a R
+    (forall (b : V), (BCDiff V b z -> B b) -> BVEqCheck V z b R
+      (BVEqReply V z (Rel a b level) R))
+
+theorem bvEqPairReply (V : Type1) (z : V) (A B : V -> Prop)
+    (Rel : V -> V -> V -> Prop) (level : V) (R : Prop)
+    (done : forall (a b : V), A a -> B b -> Rel a b level -> R) :
+    BVEqPairReply V z A B Rel level R :=
+  let Ne := BCDiff V;
+  fun (a : V) (ca : Ne a z -> A a) =>
+  bvEqGuard V z (BCIdent V a z) R
+    (forall (b : V), (Ne b z -> B b) -> BVEqCheck V z b R (BVEqReply V z (Rel a b level) R))
+    (fun (ha : Ne a z) (b : V) (cb : Ne b z -> B b) =>
+      bvEqGuard V z (BCIdent V b z) R (BVEqReply V z (Rel a b level) R)
+        (fun (hb : Ne b z) (u : V) (call : Ne u z -> Rel a b level) (ok : Ne u z) =>
+          done a b (ca ha) (cb hb) (call ok)))
+
+def BVEqBodies (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V)
+    (Enter Other Related : V -> V -> V -> Prop) (x y level : V) (R : Prop) : Prop :=
+  let z := lit bvZero;
+  forall (v : V), (BCDiff V v z -> BVNode V lit m (lit bvEleven) level z v) ->
+    BVEqCheck V z v R (BVEqPairReply V z (Enter x v) (Other y v) Related (plus level (lit bvOne)) R)
+
+def BVEqAppLeaf (V : Type1) (lit : W64 -> V) (m : V -> V -> V)
+    (Related : V -> V -> V -> Prop) (x y level : V) : Prop :=
+  let z := lit bvZero;
+  let a := lit bvEight;
+  let b := lit bvSixteen;
+  let R := Related x y level;
+  BVArms (BCIdent V (m x z) (lit bvSix))
+    (forall (u : V), (BCDiff V u z -> Related (m x a) (m y a) level) ->
+      BVEqCheck V z u R (BVEqReply V z (Related (m x b) (m y b) level) R))
+    (BVArms (BCIdent V (m x a) (m y a)) (BCDiff V (lit bvOne) z -> R) (BCDiff V z z -> R))
+
+def BVEqTags (V : Type1) (lit : W64 -> V) (m : V -> V -> V)
+    (Ext Related : V -> V -> V -> Prop) (x y level : V) : Prop :=
+  let z := lit bvZero;
+  let tag := m x z;
+  let R := Related x y level;
+  BVArms (BCIdent V tag (lit bvTwo)) (BCDiff V z z -> R)
+    (BVArms (BCIdent V tag (lit bvFour)) (BVEqReply V z (Ext x y level) R)
+      (BVArms (BCIdent V tag (lit bvFive)) (BVEqReply V z (Ext x y level) R)
+        (BVEqAppLeaf V lit m Related x y level)))
+
+# A failed comparison takes the fallback branch.
+def BVEqFallback (V : Type1) (z one : V) (P R S : Prop) : Prop :=
+  forall (u : V), (BCDiff V u z -> P) -> BVArms (BCIdent V u z) S (BCDiff V one z -> R)
+
+def BVEqDelta (V : Type1) (k0 k1 : V) (Delta : V -> V -> Prop)
+    (Related : V -> V -> V -> Prop) (uX3 uY5 level uP8 uQ9 : V) (R : Prop) : Prop :=
+  BVArms (BCIdent V uP8 uQ9)
+    (BVEqFallback V k0 k1 (Related uX3 uY5 level) R
+      (BVEqPairReply V k0 (Delta uX3) (Delta uY5) Related level R))
+    (forall (p : V), (BCDiff V p k0 -> Delta uX3 p) ->
+      BVEqCheck V k0 p R (BVEqReply V k0 (Related p uY5 level) R))
+
+def BVEqRanks (V : Type1) (k0 k1 k5 : V) (m : V -> V -> V) (less Delta : V -> V -> Prop)
+    (Related : V -> V -> V -> Prop) (uX3 uY5 level : V) (R : Prop) : Prop :=
+  forall (p q : V), BVArms (less p q)
+    (forall (b : V), (BCDiff V b k0 -> Delta uY5 b) ->
+      BVEqCheck V k0 b R (BVEqReply V k0 (Related uX3 b level) R))
+    (BVArms (BCIdent V p k0)
+      (BVEqFallback V k0 k1 (Related uX3 uY5 level) R
+        (BVArms (BCIdent V (m uX3 k0) k5) (BVEqReply V k0 (Related uX3 uY5 level) R)
+          (BVEqReply V k0 (Related uY5 uX3 level) R)))
+      (BVEqDelta V k0 k1 Delta Related uX3 uY5 level p q R))
+
+# Compare and eta differ only in the second call and the closing rule.
+theorem bvEqOpenBodies (V : Type1) (lit : W64 -> V) (m plus : V -> V -> V)
+    (Enter Other Related : V -> V -> V -> Prop) (x y level : V) (R : Prop)
+    (finish : forall (v a b : V), BVNode V lit m (lit bvEleven) level (lit bvZero) v ->
+      Enter x v a -> Other y v b -> Related a b (plus level (lit bvOne)) -> R) :
+    BVEqBodies V lit m plus Enter Other Related x y level R :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  let k1 := lit bvOne;
+  let k11 := lit bvEleven;
+  fun (uVar6 : V) (c6 : Ne uVar6 k0 -> BVNode V lit m k11 level k0 uVar6) =>
+  bvEqGuard V k0 (Id uVar6 k0) R
+    (BVEqPairReply V k0 (Enter x uVar6) (Other y uVar6) Related (plus level k1) R)
+    (fun (ok : Ne uVar6 k0) =>
+      bvEqPairReply V k0 (Enter x uVar6) (Other y uVar6) Related (plus level k1) R
+        (fun (a b : V) => finish uVar6 a b (c6 ok)))
 
 theorem bvIntroCompareFun (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Enter : V -> V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Ext : V -> V -> V -> Prop) (Related : V -> V
+    (Enter : V -> V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Ext : V -> V -> V -> Prop) (Related
+        : V -> V
       -> V -> Prop)
     (byExtBodies : BVExtBodies V lit m plus Enter Eval Ext Related) :
   BVStepCompareFun V lit m plus sat less
-    (fun (v_x v_y v_level v_depth v_out : V) => Ext v_x v_y v_level)
-    (fun (v_f v_depth v_out : V) => Eval (m (m v_f (lit bvEight)) (lit bvEight)) (m v_f (lit bvSixteen)) v_out)
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level)
-    (fun (v_f v_x v_depth v_out : V) => Enter v_f v_x v_out) :=
-  fun (in_x in_y in_level in_depth : V) =>
-    fun (v_a0 : V) (c0 : BCDiff V v_a0 (lit bvZero) -> Eval (m (m in_x (lit bvEight)) (lit bvEight)) (m in_x (lit bvSixteen))
-      v_a0) =>
-  bvBoth (BCIdent V v_a0 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-  (forall (v_b2 : V), (BCDiff V v_b2 (lit bvZero) -> Eval (m (m in_y (lit bvEight)) (lit bvEight)) (m in_y (lit bvSixteen))
-    v_b2) -> forall (Q : Prop), ((BCIdent V v_b2 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y
-    in_level) -> (BCDiff V v_b2 (lit bvZero) -> forall (v_ok4 : V), (BCDiff V v_ok4 (lit bvZero) -> Related v_a0
-    v_b2 in_level) -> forall (Q : Prop), ((BCIdent V v_ok4 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext
-    in_x in_y in_level) -> (BCDiff V v_ok4 (lit bvZero) -> forall (v_var6 : V), (BCDiff V v_var6 (lit bvZero) ->
-    BVNode V lit m (lit 0xb) in_level (lit bvZero) v_var6) -> forall (Q : Prop), ((BCIdent V v_var6 (lit bvZero) ->
-    BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level) -> (BCDiff V v_var6 (lit bvZero) -> forall (v_a8 :
-    V), (BCDiff V v_a8 (lit bvZero) -> Enter in_x v_var6 v_a8) -> forall (Q : Prop), ((BCIdent V v_a8 (lit bvZero)
-    -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level) -> (BCDiff V v_a8 (lit bvZero) -> forall (v_b10 :
-    V), (BCDiff V v_b10 (lit bvZero) -> Enter in_y v_var6 v_b10) -> forall (Q : Prop), ((BCIdent V v_b10 (lit
-    bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level) -> (BCDiff V v_b10 (lit bvZero) -> forall
-    (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) -> BCDiff V
-    v_ok13 (lit bvZero) -> Ext in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h1 : BCIdent V v_a0 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Ext in_x in_y in_level))
-  (fun (n1 : BCDiff V v_a0 (lit bvZero)) =>
-    fun (v_b2 : V) (c2 : BCDiff V v_b2 (lit bvZero) -> Eval (m (m in_y (lit bvEight)) (lit bvEight)) (m in_y (lit bvSixteen))
-      v_b2) =>
-  bvBoth (BCIdent V v_b2 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-  (forall (v_ok4 : V), (BCDiff V v_ok4 (lit bvZero) -> Related v_a0 v_b2 in_level) -> forall (Q : Prop),
-    ((BCIdent V v_ok4 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level) -> (BCDiff V v_ok4
-    (lit bvZero) -> forall (v_var6 : V), (BCDiff V v_var6 (lit bvZero) -> BVNode V lit m (lit 0xb) in_level (lit
-    bvZero) v_var6) -> forall (Q : Prop), ((BCIdent V v_var6 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext
-    in_x in_y in_level) -> (BCDiff V v_var6 (lit bvZero) -> forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero) -> Enter
-    in_x v_var6 v_a8) -> forall (Q : Prop), ((BCIdent V v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext
-    in_x in_y in_level) -> (BCDiff V v_a8 (lit bvZero) -> forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Enter
-    in_y v_var6 v_b10) -> forall (Q : Prop), ((BCIdent V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Ext in_x in_y in_level) -> (BCDiff V v_b10 (lit bvZero) -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) ->
-    Related v_a8 v_b10 (plus in_level (lit bvOne))) -> BCDiff V v_ok13 (lit bvZero) -> Ext in_x in_y in_level) ->
-    Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h3 : BCIdent V v_b2 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Ext in_x in_y in_level))
-  (fun (n3 : BCDiff V v_b2 (lit bvZero)) =>
-    fun (v_ok4 : V) (c4 : BCDiff V v_ok4 (lit bvZero) -> Related v_a0 v_b2 in_level) =>
-  bvBoth (BCIdent V v_ok4 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-  (forall (v_var6 : V), (BCDiff V v_var6 (lit bvZero) -> BVNode V lit m (lit 0xb) in_level (lit bvZero) v_var6) ->
-    forall (Q : Prop), ((BCIdent V v_var6 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-    -> (BCDiff V v_var6 (lit bvZero) -> forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero) -> Enter in_x v_var6 v_a8) ->
-    forall (Q : Prop), ((BCIdent V v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-    -> (BCDiff V v_a8 (lit bvZero) -> forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Enter in_y v_var6 v_b10)
-    -> forall (Q : Prop), ((BCIdent V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y
-    in_level) -> (BCDiff V v_b10 (lit bvZero) -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8
-    v_b10 (plus in_level (lit bvOne))) -> BCDiff V v_ok13 (lit bvZero) -> Ext in_x in_y in_level) -> Q) -> Q) -> Q)
-    -> Q) -> Q) -> Q)
-  (fun (h5 : BCIdent V v_ok4 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Ext in_x in_y in_level))
-  (fun (n5 : BCDiff V v_ok4 (lit bvZero)) =>
-    fun (v_var6 : V) (c6 : BCDiff V v_var6 (lit bvZero) -> BVNode V lit m (lit 0xb) in_level (lit bvZero) v_var6) =>
-  bvBoth (BCIdent V v_var6 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-  (forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero) -> Enter in_x v_var6 v_a8) -> forall (Q : Prop), ((BCIdent V
-    v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level) -> (BCDiff V v_a8 (lit bvZero) ->
-    forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Enter in_y v_var6 v_b10) -> forall (Q : Prop), ((BCIdent
-    V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level) -> (BCDiff V v_b10 (lit bvZero)
-    -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) ->
-    BCDiff V v_ok13 (lit bvZero) -> Ext in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-  (fun (h7 : BCIdent V v_var6 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Ext in_x in_y in_level))
-  (fun (n7 : BCDiff V v_var6 (lit bvZero)) =>
-    fun (v_a8 : V) (c8 : BCDiff V v_a8 (lit bvZero) -> Enter in_x v_var6 v_a8) =>
-  bvBoth (BCIdent V v_a8 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-  (forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Enter in_y v_var6 v_b10) -> forall (Q : Prop), ((BCIdent V
-    v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level) -> (BCDiff V v_b10 (lit bvZero) ->
-    forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) -> BCDiff
-    V v_ok13 (lit bvZero) -> Ext in_x in_y in_level) -> Q) -> Q)
-  (fun (h9 : BCIdent V v_a8 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Ext in_x in_y in_level))
-  (fun (n9 : BCDiff V v_a8 (lit bvZero)) =>
-    fun (v_b10 : V) (c10 : BCDiff V v_b10 (lit bvZero) -> Enter in_y v_var6 v_b10) =>
-  bvBoth (BCIdent V v_b10 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Ext in_x in_y in_level)
-  (forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) -> BCDiff
-    V v_ok13 (lit bvZero) -> Ext in_x in_y in_level)
-  (fun (h11 : BCIdent V v_b10 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Ext in_x in_y in_level))
-  (fun (n11 : BCDiff V v_b10 (lit bvZero)) =>
-    fun (v_ok13 : V) (c13 : BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) =>
-  fun (nz : BCDiff V v_ok13 (lit bvZero)) =>
-  byExtBodies in_x in_y in_level v_a0 v_b2 v_var6 v_a8 v_b10 (c0 n1) (c2 n3) (c4 n5) (c6 n7) (c8 n9) (c10 n11)
-    (c13 nz)))))))
+    (fun (uX uY uLevel uDepth uOut : V) => Ext uX uY uLevel)
+    (fun (uF uDepth uOut : V) => Eval (m (m uF (lit bvEight)) (lit bvEight)) (m uF (lit bvSixteen)) uOut)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
+    (fun (uF uX uDepth uOut : V) => Enter uF uX uOut) :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  let k8 := lit bvEight;
+  fun (x y level depth : V) =>
+
+  let R := Ext x y level;
+  fun (a : V) (ca : Ne a k0 -> Eval (m (m x k8) k8) (m x (lit bvSixteen)) a) =>
+  bvEqGuard V k0 (Id a k0) R
+    (forall (b : V), (Ne b k0 -> Eval (m (m y k8) k8) (m y (lit bvSixteen)) b) -> BVEqCheck V k0 b R
+      (forall (u : V), (Ne u k0 -> Related a b level) -> BVEqCheck V k0 u R
+        (BVEqBodies V lit m plus Enter Enter Related x y level R)))
+    (fun (ha : Ne a k0) (b : V) (cb : Ne b k0 -> Eval (m (m y k8) k8) (m y (lit bvSixteen)) b) =>
+      bvEqGuard V k0 (Id b k0) R
+        (forall (u : V), (Ne u k0 -> Related a b level) -> BVEqCheck V k0 u R
+          (BVEqBodies V lit m plus Enter Enter Related x y level R))
+        (fun (hb : Ne b k0) (u : V) (cu : Ne u k0 -> Related a b level) =>
+          bvEqGuard V k0 (Id u k0) R (BVEqBodies V lit m plus Enter Enter Related x y level R)
+            (fun (ok : Ne u k0) => bvEqOpenBodies V lit m plus Enter Enter Related x y level R
+              (fun (v p q : V) => byExtBodies x y level a b v p q (ca ha) (cb hb) (cu ok)))))
 
 theorem bvIntroEta (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Enter : V -> V -> V -> Prop) (Invoke : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop)
     (byEta : BVEta V lit m plus Enter Invoke Related) :
   BVStepEta V lit m plus sat less
-    (fun (v_f v_g v_level v_depth v_out : V) => Related v_f v_g v_level)
-    (fun (v_f v_x v_depth v_out : V) => Enter v_f v_x v_out)
-    (fun (v_f v_x v_depth v_out : V) => Invoke v_f v_x v_out)
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level) :=
-  fun (in_f in_g in_level in_depth : V) =>
-    bvBoth (BCIdent V (m in_f (lit bvZero)) (lit bvFive))
-  (forall (Q : Prop), ((BCIdent V (m in_g (lit bvZero)) (lit bvFive) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f
-    in_g in_level) -> (BCDiff V (m in_g (lit bvZero)) (lit bvFive) -> forall (Q : Prop), ((BCIdent V (m in_g (lit
-    bvZero)) (lit bvFour) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V (m in_g (lit
-    bvZero)) (lit bvFour) -> forall (Q : Prop), ((BCIdent V (m in_g (lit bvZero)) (lit bvZero) -> BCDiff V (lit bvZero) (lit
-    bvZero) -> Related in_f in_g in_level) -> (BCDiff V (m in_g (lit bvZero)) (lit bvZero) -> forall (v_var6 : V),
-    (BCDiff V v_var6 (lit bvZero) -> BVNode V lit m (lit 0xb) in_level (lit bvZero) v_var6) -> forall (Q : Prop),
-    ((BCIdent V v_var6 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V
-    v_var6 (lit bvZero) -> forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero) -> Enter in_f v_var6 v_a8) -> forall (Q :
-    Prop), ((BCIdent V v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) ->
-    (BCDiff V v_a8 (lit bvZero) -> forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Invoke in_g v_var6 v_b10) ->
-    forall (Q : Prop), ((BCIdent V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g
-    in_level) -> (BCDiff V v_b10 (lit bvZero) -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8
-    v_b10 (plus in_level (lit bvOne))) -> BCDiff V v_ok13 (lit bvZero) -> Related in_f in_g in_level) -> Q) -> Q)
-    -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level)
-  (fun (h1 : BCIdent V (m in_f (lit bvZero)) (lit bvFive)) =>
-    bvBoth (BCIdent V (m in_g (lit bvZero)) (lit bvFive))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level)
-  (forall (Q : Prop), ((BCIdent V (m in_g (lit bvZero)) (lit bvFour) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f
-    in_g in_level) -> (BCDiff V (m in_g (lit bvZero)) (lit bvFour) -> forall (Q : Prop), ((BCIdent V (m in_g (lit
-    bvZero)) (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V (m in_g (lit
-    bvZero)) (lit bvZero) -> forall (v_var6 : V), (BCDiff V v_var6 (lit bvZero) -> BVNode V lit m (lit 0xb) in_level
-    (lit bvZero) v_var6) -> forall (Q : Prop), ((BCIdent V v_var6 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_f in_g in_level) -> (BCDiff V v_var6 (lit bvZero) -> forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero)
-    -> Enter in_f v_var6 v_a8) -> forall (Q : Prop), ((BCIdent V v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit
-    bvZero) -> Related in_f in_g in_level) -> (BCDiff V v_a8 (lit bvZero) -> forall (v_b10 : V), (BCDiff V v_b10
-    (lit bvZero) -> Invoke in_g v_var6 v_b10) -> forall (Q : Prop), ((BCIdent V v_b10 (lit bvZero) -> BCDiff V (lit
-    bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V v_b10 (lit bvZero) -> forall (v_ok13 : V), (BCDiff
-    V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) -> BCDiff V v_ok13 (lit bvZero) ->
-    Related in_f in_g in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h3 : BCIdent V (m in_g (lit bvZero)) (lit bvFive)) =>
-    bvFail V (lit bvZero) (Related in_f in_g in_level))
-  (fun (n3 : BCDiff V (m in_g (lit bvZero)) (lit bvFive)) =>
-    bvBoth (BCIdent V (m in_g (lit bvZero)) (lit bvFour))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level)
-  (forall (Q : Prop), ((BCIdent V (m in_g (lit bvZero)) (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f
-    in_g in_level) -> (BCDiff V (m in_g (lit bvZero)) (lit bvZero) -> forall (v_var6 : V), (BCDiff V v_var6 (lit
-    bvZero) -> BVNode V lit m (lit 0xb) in_level (lit bvZero) v_var6) -> forall (Q : Prop), ((BCIdent V v_var6 (lit
-    bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V v_var6 (lit bvZero) ->
-    forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero) -> Enter in_f v_var6 v_a8) -> forall (Q : Prop), ((BCIdent V
-    v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V v_a8 (lit bvZero)
-    -> forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Invoke in_g v_var6 v_b10) -> forall (Q : Prop),
-    ((BCIdent V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V
-    v_b10 (lit bvZero) -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level
-    (lit bvOne))) -> BCDiff V v_ok13 (lit bvZero) -> Related in_f in_g in_level) -> Q) -> Q) -> Q) -> Q) -> Q) ->
-    Q) -> Q) -> Q)
-  (fun (h4 : BCIdent V (m in_g (lit bvZero)) (lit bvFour)) =>
-    bvFail V (lit bvZero) (Related in_f in_g in_level))
-  (fun (n4 : BCDiff V (m in_g (lit bvZero)) (lit bvFour)) =>
-    bvBoth (BCIdent V (m in_g (lit bvZero)) (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level)
-  (forall (v_var6 : V), (BCDiff V v_var6 (lit bvZero) -> BVNode V lit m (lit 0xb) in_level (lit bvZero) v_var6) ->
-    forall (Q : Prop), ((BCIdent V v_var6 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g
-    in_level) -> (BCDiff V v_var6 (lit bvZero) -> forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero) -> Enter in_f
-    v_var6 v_a8) -> forall (Q : Prop), ((BCIdent V v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related
-    in_f in_g in_level) -> (BCDiff V v_a8 (lit bvZero) -> forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Invoke
-    in_g v_var6 v_b10) -> forall (Q : Prop), ((BCIdent V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_f in_g in_level) -> (BCDiff V v_b10 (lit bvZero) -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit
-    bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) -> BCDiff V v_ok13 (lit bvZero) -> Related in_f in_g
-    in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h5 : BCIdent V (m in_g (lit bvZero)) (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_f in_g in_level))
-  (fun (n5 : BCDiff V (m in_g (lit bvZero)) (lit bvZero)) =>
-    fun (v_var6 : V) (c6 : BCDiff V v_var6 (lit bvZero) -> BVNode V lit m (lit 0xb) in_level (lit bvZero) v_var6) =>
-  bvBoth (BCIdent V v_var6 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level)
-  (forall (v_a8 : V), (BCDiff V v_a8 (lit bvZero) -> Enter in_f v_var6 v_a8) -> forall (Q : Prop), ((BCIdent V
-    v_a8 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V v_a8 (lit bvZero)
-    -> forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Invoke in_g v_var6 v_b10) -> forall (Q : Prop),
-    ((BCIdent V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V
-    v_b10 (lit bvZero) -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level
-    (lit bvOne))) -> BCDiff V v_ok13 (lit bvZero) -> Related in_f in_g in_level) -> Q) -> Q) -> Q) -> Q)
-  (fun (h7 : BCIdent V v_var6 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_f in_g in_level))
-  (fun (n7 : BCDiff V v_var6 (lit bvZero)) =>
-    fun (v_a8 : V) (c8 : BCDiff V v_a8 (lit bvZero) -> Enter in_f v_var6 v_a8) =>
-  bvBoth (BCIdent V v_a8 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level)
-  (forall (v_b10 : V), (BCDiff V v_b10 (lit bvZero) -> Invoke in_g v_var6 v_b10) -> forall (Q : Prop), ((BCIdent
-    V v_b10 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level) -> (BCDiff V v_b10 (lit
-    bvZero) -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne)))
-    -> BCDiff V v_ok13 (lit bvZero) -> Related in_f in_g in_level) -> Q) -> Q)
-  (fun (h9 : BCIdent V v_a8 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_f in_g in_level))
-  (fun (n9 : BCDiff V v_a8 (lit bvZero)) =>
-    fun (v_b10 : V) (c10 : BCDiff V v_b10 (lit bvZero) -> Invoke in_g v_var6 v_b10) =>
-  bvBoth (BCIdent V v_b10 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_f in_g in_level)
-  (forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) -> BCDiff
-    V v_ok13 (lit bvZero) -> Related in_f in_g in_level)
-  (fun (h11 : BCIdent V v_b10 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_f in_g in_level))
-  (fun (n11 : BCDiff V v_b10 (lit bvZero)) =>
-    fun (v_ok13 : V) (c13 : BCDiff V v_ok13 (lit bvZero) -> Related v_a8 v_b10 (plus in_level (lit bvOne))) =>
-  fun (nz : BCDiff V v_ok13 (lit bvZero)) =>
-  byEta in_f in_g in_level v_var6 v_a8 v_b10 h1 n3 n4 n5 (c6 n7) (c8 n9) (c10 n11) (c13 nz))))))))
-  (fun (n1 : BCDiff V (m in_f (lit bvZero)) (lit bvFive)) =>
-    bvFail V (lit bvZero) (Related in_f in_g in_level))
+    (fun (uF uG uLevel uDepth uOut : V) => Related uF uG uLevel)
+    (fun (uF uX uDepth uOut : V) => Enter uF uX uOut)
+    (fun (uF uX uDepth uOut : V) => Invoke uF uX uOut)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel) :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  let k4 := lit bvFour;
+  let k5 := lit bvFive;
+  fun (f g level depth : V) =>
+  let R := Related f g level;
+    bvBoth (Id (m f k0) k5)
+  (BVArms (Id (m g k0) k5) (Ne k0 k0 -> R) (BVArms (Id (m g k0) k4) (Ne k0 k0 -> R) (BVArms (Id (m g
+      k0) k0) (Ne k0 k0 -> R) (BVEqBodies V lit m plus Enter Invoke Related f g level R))))
+  (Ne k0 k0 -> R)
+  (fun (h1 : Id (m f k0) k5) =>
+    bvEqGuard V k0 (Id (m g k0) k5) R
+  (BVArms (Id (m g k0) k4) (Ne k0 k0 -> R) (BVArms (Id (m g k0) k0) (Ne k0 k0 -> R) (BVEqBodies V
+      lit m plus Enter Invoke Related f g level R)))
+  (fun (n3 : Ne (m g k0) k5) =>
+    bvEqGuard V k0 (Id (m g k0) k4) R
+  (BVArms (Id (m g k0) k0) (Ne k0 k0 -> R) (BVEqBodies V lit m plus Enter Invoke Related f g level R))
+  (fun (n4 : Ne (m g k0) k4) =>
+    bvEqGuard V k0 (Id (m g k0) k0) R
+  (BVEqBodies V lit m plus Enter Invoke Related f g level R)
+  (fun (n5 : Ne (m g k0) k0) =>
+    bvEqOpenBodies V lit m plus Enter Invoke Related f g level R
+      (fun (v a b : V) => byEta f g level v a b h1 n3 n4 n5)))))
+  (fun (n1 : Ne (m f k0) k5) =>
+    bvFail V k0 R)
+
+# The depth test never contributes evidence to the successful arm.
+theorem bvEqDepthGate (V : Type1) (z : V) (R S : Prop) (next : S) :
+    forall (d : V), BVEqCheck V z d R S :=
+  fun (d : V) => bvEqGuard V z (BCIdent V d z) R S (fun (ok : BCDiff V d z) => next)
+
+theorem bvEqFastPath (V : Type1) (z one x y : V) (R S : Prop)
+    (same : BCIdent V x y -> R) (next : S) :
+    BVArms (BCIdent V x y) (BCDiff V one z -> R) (forall (d : V), BVEqCheck V z d R S) :=
+  bvBoth (BCIdent V x y) (BCDiff V one z -> R) (forall (d : V), BVEqCheck V z d R S)
+    (fun (h : BCIdent V x y) (ok : BCDiff V one z) => same h)
+    (fun (h : BCDiff V x y) => bvEqDepthGate V z R S next)
 
 theorem bvIntroUnfold (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Invoke : V -> V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Delta : V -> V -> Prop)
     (byDeltaDef : BVDeltaDef V lit m Eval Delta) (byDeltaApp : BVDeltaApp V lit m Invoke Delta) :
   BVStepUnfold V lit m plus sat less
-    (fun (v_t v_depth v_out : V) => Delta v_t v_out)
-    (fun (v_f v_x v_depth v_out : V) => Invoke v_f v_x v_out)
-    (fun (v_t v_env v_depth v_out : V) => Eval v_t v_env v_out) :=
-  fun (in_t in_depth : V) =>
-    fun (v_depth0 : V) =>
-  bvBoth (BCIdent V v_depth0 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero))
-  (forall (Q : Prop), ((BCIdent V (m in_t (lit bvZero)) (lit bvTwo) -> forall (Q : Prop), ((BCIdent V (m (m in_t
-    (lit bvSixteen)) (lit bvZero)) (lit 0x7) -> forall (v_u16 : V), (BCDiff V v_u16 (lit bvZero) -> Eval (m (m in_t (lit
-    bvSixteen)) (lit bvSixteen)) (lit bvZero) v_u16) -> BCDiff V v_u16 (lit bvZero) -> Delta in_t v_u16) -> (BCDiff V (m (m
-    in_t (lit bvSixteen)) (lit bvZero)) (lit 0x7) -> BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero)) -> Q) -> Q)
-    -> (BCDiff V (m in_t (lit bvZero)) (lit bvTwo) -> forall (Q : Prop), ((BCIdent V (m in_t (lit bvZero)) (lit bvSix)
-    -> forall (v_p7 : V), (BCDiff V v_p7 (lit bvZero) -> Delta (m in_t (lit bvEight)) v_p7) -> forall (Q : Prop),
-    ((BCIdent V v_p7 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero)) -> (BCDiff V v_p7 (lit
-    bvZero) -> forall (v_u9 : V), (BCDiff V v_u9 (lit bvZero) -> Invoke v_p7 (m in_t (lit bvSixteen)) v_u9) -> BCDiff V
-    v_u9 (lit bvZero) -> Delta in_t v_u9) -> Q) -> Q) -> (BCDiff V (m in_t (lit bvZero)) (lit bvSix) -> BCDiff V (lit
-    bvZero) (lit bvZero) -> Delta in_t (lit bvZero)) -> Q) -> Q) -> Q) -> Q)
-  (fun (h1 : BCIdent V v_depth0 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Delta in_t (lit bvZero)))
-  (fun (n1 : BCDiff V v_depth0 (lit bvZero)) =>
-    bvBoth (BCIdent V (m in_t (lit bvZero)) (lit bvTwo))
-  (forall (Q : Prop), ((BCIdent V (m (m in_t (lit bvSixteen)) (lit bvZero)) (lit 0x7) -> forall (v_u16 : V), (BCDiff V
-    v_u16 (lit bvZero) -> Eval (m (m in_t (lit bvSixteen)) (lit bvSixteen)) (lit bvZero) v_u16) -> BCDiff V v_u16 (lit bvZero) ->
-    Delta in_t v_u16) -> (BCDiff V (m (m in_t (lit bvSixteen)) (lit bvZero)) (lit 0x7) -> BCDiff V (lit bvZero) (lit bvZero)
-    -> Delta in_t (lit bvZero)) -> Q) -> Q)
-  (forall (Q : Prop), ((BCIdent V (m in_t (lit bvZero)) (lit bvSix) -> forall (v_p7 : V), (BCDiff V v_p7 (lit bvZero)
-    -> Delta (m in_t (lit bvEight)) v_p7) -> forall (Q : Prop), ((BCIdent V v_p7 (lit bvZero) -> BCDiff V (lit bvZero)
-    (lit bvZero) -> Delta in_t (lit bvZero)) -> (BCDiff V v_p7 (lit bvZero) -> forall (v_u9 : V), (BCDiff V v_u9 (lit
-    bvZero) -> Invoke v_p7 (m in_t (lit bvSixteen)) v_u9) -> BCDiff V v_u9 (lit bvZero) -> Delta in_t v_u9) -> Q) -> Q)
-    -> (BCDiff V (m in_t (lit bvZero)) (lit bvSix) -> BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero)) -> Q)
-    -> Q)
-  (fun (h3 : BCIdent V (m in_t (lit bvZero)) (lit bvTwo)) =>
-    bvBoth (BCIdent V (m (m in_t (lit bvSixteen)) (lit bvZero)) (lit 0x7))
-  (forall (v_u16 : V), (BCDiff V v_u16 (lit bvZero) -> Eval (m (m in_t (lit bvSixteen)) (lit bvSixteen)) (lit bvZero) v_u16)
-    -> BCDiff V v_u16 (lit bvZero) -> Delta in_t v_u16)
-  (BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero))
-  (fun (h14 : BCIdent V (m (m in_t (lit bvSixteen)) (lit bvZero)) (lit 0x7)) =>
-    fun (v_u16 : V) (c16 : BCDiff V v_u16 (lit bvZero) -> Eval (m (m in_t (lit bvSixteen)) (lit bvSixteen)) (lit bvZero)
-      v_u16) =>
-  fun (nz : BCDiff V v_u16 (lit bvZero)) =>
-  byDeltaDef in_t v_u16 h3 h14 (c16 nz))
-  (fun (n14 : BCDiff V (m (m in_t (lit bvSixteen)) (lit bvZero)) (lit 0x7)) =>
-    bvFail V (lit bvZero) (Delta in_t (lit bvZero))))
-  (fun (n3 : BCDiff V (m in_t (lit bvZero)) (lit bvTwo)) =>
-    bvBoth (BCIdent V (m in_t (lit bvZero)) (lit bvSix))
-  (forall (v_p7 : V), (BCDiff V v_p7 (lit bvZero) -> Delta (m in_t (lit bvEight)) v_p7) -> forall (Q : Prop),
-    ((BCIdent V v_p7 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero)) -> (BCDiff V v_p7 (lit
-    bvZero) -> forall (v_u9 : V), (BCDiff V v_u9 (lit bvZero) -> Invoke v_p7 (m in_t (lit bvSixteen)) v_u9) -> BCDiff V
-    v_u9 (lit bvZero) -> Delta in_t v_u9) -> Q) -> Q)
-  (BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero))
-  (fun (h4 : BCIdent V (m in_t (lit bvZero)) (lit bvSix)) =>
-    fun (v_p7 : V) (c7 : BCDiff V v_p7 (lit bvZero) -> Delta (m in_t (lit bvEight)) v_p7) =>
-  bvBoth (BCIdent V v_p7 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Delta in_t (lit bvZero))
-  (forall (v_u9 : V), (BCDiff V v_u9 (lit bvZero) -> Invoke v_p7 (m in_t (lit bvSixteen)) v_u9) -> BCDiff V v_u9 (lit
-    bvZero) -> Delta in_t v_u9)
-  (fun (h8 : BCIdent V v_p7 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Delta in_t (lit bvZero)))
-  (fun (n8 : BCDiff V v_p7 (lit bvZero)) =>
-    fun (v_u9 : V) (c9 : BCDiff V v_u9 (lit bvZero) -> Invoke v_p7 (m in_t (lit bvSixteen)) v_u9) =>
-  fun (nz : BCDiff V v_u9 (lit bvZero)) =>
-  byDeltaApp in_t v_p7 v_u9 h4 (c7 n8) (c9 nz)))
-  (fun (n4 : BCDiff V (m in_t (lit bvZero)) (lit bvSix)) =>
-    bvFail V (lit bvZero) (Delta in_t (lit bvZero)))))
+    (fun (uT uDepth uOut : V) => Delta uT uOut)
+    (fun (uF uX uDepth uOut : V) => Invoke uF uX uOut)
+    (fun (uT uEnv uDepth uOut : V) => Eval uT uEnv uOut) :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  let k2 := lit bvTwo;
+  let k6 := lit bvSix;
+  let k7 := lit bvSeven;
+  let k8 := lit bvEight;
+  let k16 := lit bvSixteen;
+  fun (t depth : V) =>
+  bvEqDepthGate V k0 (Delta t k0)
+  (BVArms (Id (m t k0) k2) (BVArms (Id (m (m t k16) k0) k7) (forall (body : V), (Ne body k0 -> Eval
+      (m (m t k16)
+    k16) k0 body) -> Ne body k0 -> Delta t body) (Ne k0 k0 -> Delta t k0)) (BVArms (Id (m t k0) k6)
+        (forall (fn
+    : V), (Ne fn k0 -> Delta (m t k8) fn) -> BVEqCheck V k0 fn (Delta t k0) (forall (app : V),
+    (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t app)) (Ne k0 k0 -> Delta t k0)))
+  (bvBoth (Id (m t k0) k2)
+  (BVArms (Id (m (m t k16) k0) k7) (forall (body : V), (Ne body k0 -> Eval (m (m t k16) k16) k0
+      body) -> Ne body
+    k0 -> Delta t body) (Ne k0 k0 -> Delta t k0))
+  (BVArms (Id (m t k0) k6) (forall (fn : V), (Ne fn k0 -> Delta (m t k8) fn) -> BVArms (Id fn k0)
+      (Ne k0 k0
+    -> Delta t k0) (forall (app : V), (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t
+        app)) (Ne
+    k0 k0 -> Delta t k0))
+  (fun (h3 : Id (m t k0) k2) =>
+    bvBoth (Id (m (m t k16) k0) k7)
+  (forall (body : V), (Ne body k0 -> Eval (m (m t k16) k16) k0 body)
+    -> Ne body k0 -> Delta t body)
+  (Ne k0 k0 -> Delta t k0)
+  (fun (h14 : Id (m (m t k16) k0) k7) (body : V) (c16 : Ne body k0 -> Eval (m (m t k16) k16) k0
+      body) (nz : Ne body k0) =>
+  byDeltaDef t body h3 h14 (c16 nz))
+  (fun (n14 : Ne (m (m t k16) k0) k7) =>
+    bvFail V k0 (Delta t k0)))
+  (fun (n3 : Ne (m t k0) k2) =>
+    bvBoth (Id (m t k0) k6)
+  (forall (fn : V), (Ne fn k0 -> Delta (m t k8) fn) -> BVEqCheck V k0 fn (Delta t k0) (forall
+    (app : V), (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t app))
+  (Ne k0 k0 -> Delta t k0)
+  (fun (h4 : Id (m t k0) k6) (fn : V) (c7 : Ne fn k0 -> Delta (m t k8) fn) =>
+  bvEqGuard V k0 (Id fn k0) (Delta t k0)
+  (forall (app : V), (Ne app k0 -> Invoke fn (m t k16) app) -> Ne app k0 -> Delta t app)
+  (fun (n8 : Ne fn k0) (app : V) (c9 : Ne app k0 -> Invoke fn (m t k16) app) (nz : Ne app k0) =>
+  byDeltaApp t fn app h4 (c7 n8) (c9 nz)))
+  (fun (n4 : Ne (m t k0) k6) =>
+    bvFail V k0 (Delta t k0))))
 
 theorem bvIntroMatch (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Ext : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop)
-    (byRelId : BVRelId V Related) (byRelPi : BVRelPi V lit m Ext Related) (byRelLam : BVRelLam V lit m Ext
+    (byRelId : BVRelId V Related) (byRelPi : BVRelPi V lit m Ext Related) (byRelLam : BVRelLam V lit
+        m Ext
       Related) (byRelApp : BVRelApp V lit m Related) (byRelLeaf : BVRelLeaf V lit m Related) :
   BVStepMatch V lit m plus sat less
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level)
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level)
-    (fun (v_x v_y v_level v_depth v_out : V) => Ext v_x v_y v_level) :=
-  fun (in_x in_y in_level in_depth : V) =>
-    bvBoth (BCIdent V in_x in_y)
-  (BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_depth1 : V), forall (Q : Prop), ((BCIdent V v_depth1 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V v_depth1 (lit bvZero) -> forall (Q : Prop), ((BCIdent V (m in_x (lit
-    bvZero)) (m in_y (lit bvZero)) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvTwo) -> BCDiff V (lit
-    bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvZero)) (lit bvTwo) -> forall (Q :
-    Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvFour) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Ext
-    in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit
-    bvZero)) (lit bvFour) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvFive) -> forall (v_ok19 : V),
-    (BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V (m in_x (lit bvZero)) (lit bvFive) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero))
-    (lit bvSix) -> forall (v_ok12 : V), (BCDiff V v_ok12 (lit bvZero) -> Related (m in_x (lit bvEight)) (m in_y (lit
-    bvEight)) in_level) -> forall (Q : Prop), ((BCIdent V v_ok12 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V v_ok12 (lit bvZero) -> forall (v_ok16 : V), (BCDiff V v_ok16 (lit
-    bvZero) -> Related (m in_x (lit bvSixteen)) (m in_y (lit bvSixteen)) in_level) -> BCDiff V v_ok16 (lit bvZero) -> Related
-    in_x in_y in_level) -> Q) -> Q) -> (BCDiff V (m in_x (lit bvZero)) (lit bvSix) -> forall (Q : Prop), ((BCIdent
-    V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> (BCDiff V (m in_x (lit bvZero)) (m
-    in_y (lit bvZero)) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-  (fun (h0 : BCIdent V in_x in_y) =>
-    fun (nz : BCDiff V (lit bvOne) (lit bvZero)) =>
-  byRelId in_x in_y in_level h0)
-  (fun (n0 : BCDiff V in_x in_y) =>
-    fun (v_depth1 : V) =>
-  bvBoth (BCIdent V v_depth1 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (m in_y (lit bvZero)) -> forall (Q : Prop), ((BCIdent V (m
-    in_x (lit bvZero)) (lit bvTwo) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m
-    in_x (lit bvZero)) (lit bvTwo) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvFour) -> forall (v_ok19
-    : V), (BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x
-    in_y in_level) -> (BCDiff V (m in_x (lit bvZero)) (lit bvFour) -> forall (Q : Prop), ((BCIdent V (m in_x (lit
-    bvZero)) (lit bvFive) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) -> BCDiff V
-    v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvZero)) (lit bvFive) -> forall (Q :
-    Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvSix) -> forall (v_ok12 : V), (BCDiff V v_ok12 (lit bvZero) ->
-    Related (m in_x (lit bvEight)) (m in_y (lit bvEight)) in_level) -> forall (Q : Prop), ((BCIdent V v_ok12 (lit bvZero)
-    -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_ok12 (lit bvZero) -> forall
-    (v_ok16 : V), (BCDiff V v_ok16 (lit bvZero) -> Related (m in_x (lit bvSixteen)) (m in_y (lit bvSixteen)) in_level) ->
-    BCDiff V v_ok16 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> (BCDiff V (m in_x (lit bvZero)) (lit
-    bvSix) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvOne) (lit
-    bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit
-    bvZero) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-    -> (BCDiff V (m in_x (lit bvZero)) (m in_y (lit bvZero)) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q)
-  (fun (h2 : BCIdent V v_depth1 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n2 : BCDiff V v_depth1 (lit bvZero)) =>
-    bvBoth (BCIdent V (m in_x (lit bvZero)) (m in_y (lit bvZero)))
-  (forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvTwo) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x
-    in_y in_level) -> (BCDiff V (m in_x (lit bvZero)) (lit bvTwo) -> forall (Q : Prop), ((BCIdent V (m in_x (lit
-    bvZero)) (lit bvFour) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) -> BCDiff V
-    v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvZero)) (lit bvFour) -> forall (Q :
-    Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvFive) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Ext
-    in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit
-    bvZero)) (lit bvFive) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvSix) -> forall (v_ok12 : V),
-    (BCDiff V v_ok12 (lit bvZero) -> Related (m in_x (lit bvEight)) (m in_y (lit bvEight)) in_level) -> forall (Q :
-    Prop), ((BCIdent V v_ok12 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_ok12 (lit bvZero) -> forall (v_ok16 : V), (BCDiff V v_ok16 (lit bvZero) -> Related (m in_x (lit
-    bvSixteen)) (m in_y (lit bvSixteen)) in_level) -> BCDiff V v_ok16 (lit bvZero) -> Related in_x in_y in_level) -> Q) ->
-    Q) -> (BCDiff V (m in_x (lit bvZero)) (lit bvSix) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvEight)) (m in_y
-    (lit bvEight)) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvEight))
-    (m in_y (lit bvEight)) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-    -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (fun (h5 : BCIdent V (m in_x (lit bvZero)) (m in_y (lit bvZero))) =>
-    bvBoth (BCIdent V (m in_x (lit bvZero)) (lit bvTwo))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvFour) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit
-    bvZero) -> Ext in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V
-    (m in_x (lit bvZero)) (lit bvFour) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvFive) -> forall
-    (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvZero)) (lit bvFive) -> forall (Q : Prop), ((BCIdent V (m
-    in_x (lit bvZero)) (lit bvSix) -> forall (v_ok12 : V), (BCDiff V v_ok12 (lit bvZero) -> Related (m in_x (lit bvEight))
-    (m in_y (lit bvEight)) in_level) -> forall (Q : Prop), ((BCIdent V v_ok12 (lit bvZero) -> BCDiff V (lit bvZero) (lit
-    bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_ok12 (lit bvZero) -> forall (v_ok16 : V), (BCDiff V v_ok16
-    (lit bvZero) -> Related (m in_x (lit bvSixteen)) (m in_y (lit bvSixteen)) in_level) -> BCDiff V v_ok16 (lit bvZero) ->
-    Related in_x in_y in_level) -> Q) -> Q) -> (BCDiff V (m in_x (lit bvZero)) (lit bvSix) -> forall (Q : Prop),
-    ((BCIdent V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvZero) (lit bvZero) -> Related
-    in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h6 : BCIdent V (m in_x (lit bvZero)) (lit bvTwo)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n6 : BCDiff V (m in_x (lit bvZero)) (lit bvTwo)) =>
-    bvBoth (BCIdent V (m in_x (lit bvZero)) (lit bvFour))
-  (forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) ->
-    Related in_x in_y in_level)
-  (forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvFive) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit
-    bvZero) -> Ext in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V
-    (m in_x (lit bvZero)) (lit bvFive) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvSix) -> forall
-    (v_ok12 : V), (BCDiff V v_ok12 (lit bvZero) -> Related (m in_x (lit bvEight)) (m in_y (lit bvEight)) in_level) ->
-    forall (Q : Prop), ((BCIdent V v_ok12 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V v_ok12 (lit bvZero) -> forall (v_ok16 : V), (BCDiff V v_ok16 (lit bvZero) -> Related (m
-    in_x (lit bvSixteen)) (m in_y (lit bvSixteen)) in_level) -> BCDiff V v_ok16 (lit bvZero) -> Related in_x in_y in_level)
-    -> Q) -> Q) -> (BCDiff V (m in_x (lit bvZero)) (lit bvSix) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvEight))
-    (m in_y (lit bvEight)) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x
-    (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-    -> Q) -> Q) -> Q) -> Q)
-  (fun (h7 : BCIdent V (m in_x (lit bvZero)) (lit bvFour)) =>
-    fun (v_ok19 : V) (c19 : BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) =>
-  fun (nz : BCDiff V v_ok19 (lit bvZero)) =>
-  byRelPi in_x in_y in_level h5 h7 (c19 nz))
-  (fun (n7 : BCDiff V (m in_x (lit bvZero)) (lit bvFour)) =>
-    bvBoth (BCIdent V (m in_x (lit bvZero)) (lit bvFive))
-  (forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) -> BCDiff V v_ok19 (lit bvZero) ->
-    Related in_x in_y in_level)
-  (forall (Q : Prop), ((BCIdent V (m in_x (lit bvZero)) (lit bvSix) -> forall (v_ok12 : V), (BCDiff V v_ok12 (lit
-    bvZero) -> Related (m in_x (lit bvEight)) (m in_y (lit bvEight)) in_level) -> forall (Q : Prop), ((BCIdent V v_ok12
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_ok12 (lit bvZero) ->
-    forall (v_ok16 : V), (BCDiff V v_ok16 (lit bvZero) -> Related (m in_x (lit bvSixteen)) (m in_y (lit bvSixteen))
-    in_level) -> BCDiff V v_ok16 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> (BCDiff V (m in_x
-    (lit bvZero)) (lit bvSix) -> forall (Q : Prop), ((BCIdent V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V
-    (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvEight)) (m in_y (lit bvEight)) ->
-    BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-  (fun (h8 : BCIdent V (m in_x (lit bvZero)) (lit bvFive)) =>
-    fun (v_ok19 : V) (c19 : BCDiff V v_ok19 (lit bvZero) -> Ext in_x in_y in_level) =>
-  fun (nz : BCDiff V v_ok19 (lit bvZero)) =>
-  byRelLam in_x in_y in_level h5 h8 (c19 nz))
-  (fun (n8 : BCDiff V (m in_x (lit bvZero)) (lit bvFive)) =>
-    bvBoth (BCIdent V (m in_x (lit bvZero)) (lit bvSix))
-  (forall (v_ok12 : V), (BCDiff V v_ok12 (lit bvZero) -> Related (m in_x (lit bvEight)) (m in_y (lit bvEight)) in_level)
-    -> forall (Q : Prop), ((BCIdent V v_ok12 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V v_ok12 (lit bvZero) -> forall (v_ok16 : V), (BCDiff V v_ok16 (lit bvZero) -> Related (m
-    in_x (lit bvSixteen)) (m in_y (lit bvSixteen)) in_level) -> BCDiff V v_ok16 (lit bvZero) -> Related in_x in_y in_level)
-    -> Q) -> Q)
-  (forall (Q : Prop), ((BCIdent V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvOne) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V (m in_x (lit bvEight)) (m in_y (lit bvEight)) -> BCDiff V (lit bvZero) (lit
-    bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-  (fun (h11 : BCIdent V (m in_x (lit bvZero)) (lit bvSix)) =>
-    fun (v_ok12 : V) (c12 : BCDiff V v_ok12 (lit bvZero) -> Related (m in_x (lit bvEight)) (m in_y (lit bvEight))
-      in_level) =>
-  bvBoth (BCIdent V v_ok12 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_ok16 : V), (BCDiff V v_ok16 (lit bvZero) -> Related (m in_x (lit bvSixteen)) (m in_y (lit bvSixteen))
-    in_level) -> BCDiff V v_ok16 (lit bvZero) -> Related in_x in_y in_level)
-  (fun (h13 : BCIdent V v_ok12 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n13 : BCDiff V v_ok12 (lit bvZero)) =>
-    fun (v_ok16 : V) (c16 : BCDiff V v_ok16 (lit bvZero) -> Related (m in_x (lit bvSixteen)) (m in_y (lit bvSixteen))
-      in_level) =>
-  fun (nz : BCDiff V v_ok16 (lit bvZero)) =>
-  byRelApp in_x in_y in_level h5 h11 (c12 n13) (c16 nz)))
-  (fun (n11 : BCDiff V (m in_x (lit bvZero)) (lit bvSix)) =>
-    bvBoth (BCIdent V (m in_x (lit bvEight)) (m in_y (lit bvEight)))
-  (BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level)
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (fun (h22 : BCIdent V (m in_x (lit bvEight)) (m in_y (lit bvEight))) =>
-    fun (nz : BCDiff V (lit bvOne) (lit bvZero)) =>
-  byRelLeaf in_x in_y in_level h5 n6 n7 n8 n11 h22)
-  (fun (n22 : BCDiff V (m in_x (lit bvEight)) (m in_y (lit bvEight))) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level)))))))
-  (fun (n5 : BCDiff V (m in_x (lit bvZero)) (m in_y (lit bvZero))) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))))
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
+    (fun (uX uY uLevel uDepth uOut : V) => Ext uX uY uLevel) :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  let k1 := lit bvOne;
+  let k2 := lit bvTwo;
+  let k4 := lit bvFour;
+  let k5 := lit bvFive;
+  let k6 := lit bvSix;
+  let k8 := lit bvEight;
+  let k16 := lit bvSixteen;
+  fun (x y level depth : V) =>
+  let R := Related x y level;
+  bvEqFastPath V k0 k1 x y R
+  (BVArms (Id (m x k0) (m y k0)) (BVEqTags V lit m Ext Related x y level) (Ne k0 k0 -> R))
+    (byRelId x y level)
+    (bvBoth (Id (m x k0) (m y k0))
+  (BVEqTags V lit m Ext Related x y level)
+  (Ne k0 k0 -> R)
+  (fun (h5 : Id (m x k0) (m y k0)) =>
+    bvEqGuard V k0 (Id (m x k0) k2) R
+  (BVArms (Id (m x k0) k4) (BVEqReply V k0 (Ext x y level) R) (BVArms (Id (m x k0) k5) (BVEqReply V
+      k0 (Ext x y level) R) (BVEqAppLeaf V lit m Related x y level)))
+  (fun (n6 : Ne (m x k0) k2) =>
+    bvBoth (Id (m x k0) k4)
+  (BVEqReply V k0 (Ext x y level) R)
+  (BVArms (Id (m x k0) k5) (BVEqReply V k0 (Ext x y level) R) (BVEqAppLeaf V lit m Related x y level))
+  (fun (h7 : Id (m x k0) k4) (uOk19 : V) (c19 : Ne uOk19 k0 -> Ext x y level) (nz : Ne uOk19 k0) =>
+  byRelPi x y level h5 h7 (c19 nz))
+  (fun (n7 : Ne (m x k0) k4) =>
+    bvBoth (Id (m x k0) k5)
+  (BVEqReply V k0 (Ext x y level) R)
+  (BVEqAppLeaf V lit m Related x y level)
+  (fun (h8 : Id (m x k0) k5) (uOk19 : V) (c19 : Ne uOk19 k0 -> Ext x y level) (nz : Ne uOk19 k0) =>
+  byRelLam x y level h5 h8 (c19 nz))
+  (fun (n8 : Ne (m x k0) k5) =>
+    bvBoth (Id (m x k0) k6)
+  (forall (uOk12 : V), (Ne uOk12 k0 -> Related (m x k8) (m y k8) level)
+    -> BVEqCheck V k0 uOk12 R (forall (uOk16 : V), (Ne uOk16 k0 -> Related (m x
+      k16) (m y k16) level) -> Ne uOk16 k0 -> R))
+  (BVArms (Id (m x k8) (m y k8)) (Ne k1 k0 -> R) (Ne k0 k0 -> R))
+  (fun (h11 : Id (m x k0) k6) (uOk12 : V) (c12 : Ne uOk12 k0 -> Related (m x k8) (m y k8)
+      level) =>
+  bvEqGuard V k0 (Id uOk12 k0) R
+  (forall (uOk16 : V), (Ne uOk16 k0 -> Related (m x k16) (m y k16)
+    level) -> Ne uOk16 k0 -> R)
+  (fun (n13 : Ne uOk12 k0) (uOk16 : V) (c16 : Ne uOk16 k0 -> Related (m x k16) (m y k16)
+      level) (nz : Ne uOk16 k0) =>
+  byRelApp x y level h5 h11 (c12 n13) (c16 nz)))
+  (fun (n11 : Ne (m x k0) k6) =>
+    bvBoth (Id (m x k8) (m y k8))
+  (Ne k1 k0 -> R)
+  (Ne k0 k0 -> R)
+  (fun (h22 : Id (m x k8) (m y k8)) (nz : Ne k1 k0) =>
+  byRelLeaf x y level h5 n6 n7 n8 n11 h22)
+  (fun (n22 : Ne (m x k8) (m y k8)) =>
+    bvFail V k0 R))))))
+  (fun (n5 : Ne (m x k0) (m y k0)) =>
+    bvFail V k0 R))
 
 theorem bvIntroProbe (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Related : V -> V -> V -> Prop)
-     :
+    (Related : V -> V -> V -> Prop) :
   BVStepProbe V lit m plus sat less
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level)
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level) :=
-  fun (bvQuota bvWork in_x in_y in_level in_depth : V) =>
-    fun (v_quota1 : V) =>
-  fun (v_v3 : V) =>
-  bvBoth (less v_quota1 v_v3)
-  (forall (v_ok7 : V), (BCDiff V v_ok7 (lit bvZero) -> Related in_x in_y in_level) -> forall (v_rest8 : V),
-    BCDiff V v_ok7 (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related in_x in_y in_level) -> BCDiff V v_ok13 (lit bvZero)
-    -> Related in_x in_y in_level)
-  (fun (h4 : less v_quota1 v_v3) =>
-    fun (v_ok7 : V) (c7 : BCDiff V v_ok7 (lit bvZero) -> Related in_x in_y in_level) =>
-  fun (v_rest8 : V) =>
-  fun (nz : BCDiff V v_ok7 (lit bvZero)) =>
-  c7 nz)
-  (fun (n4 : BCNever (less v_quota1 v_v3)) =>
-    fun (v_ok13 : V) (c13 : BCDiff V v_ok13 (lit bvZero) -> Related in_x in_y in_level) =>
-  fun (nz : BCDiff V v_ok13 (lit bvZero)) =>
-  c13 nz)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel) :=
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  fun (bvQuota bvWork x y level depth : V) (uQuota1 : V) (x3 : V) =>
+  bvBoth (less uQuota1 x3)
+  (forall (uOk7 : V), (Ne uOk7 k0 -> Related x y level) -> forall (uRest8 : V),
+    Ne uOk7 k0 -> Related x y level)
+  (BVEqReply V k0 (Related x y level) (Related x y level))
+  (fun (h4 : less uQuota1 x3) (uOk7 : V) (c7 : Ne uOk7 k0 -> Related x y level) (uRest8 : V) => c7)
+  (fun (n4 : BCNever (less uQuota1 x3)) (test : V) (c13 : Ne test k0 -> Related x y level) => c13)
 
 theorem bvIntroAgree (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
     (Force : V -> V -> Prop) (Related : V -> V -> V -> Prop) (Delta : V -> V -> Prop)
-    (byRelId : BVRelId V Related) (byRelForce : BVRelForce V Force Related) (byRelRight : BVRelRight V Related
+    (byRelId : BVRelId V Related) (byRelForce : BVRelForce V Force Related) (byRelRight : BVRelRight
+        V Related
       Delta) (byRelSym : BVRelSym V Related) (byRelLeft : BVRelLeft V Related Delta) :
   BVStepAgree V lit m plus sat less
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level)
-    (fun (v_v v_depth v_out : V) => Force v_v v_out)
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level)
-    (fun (v_t v_depth v_out : V) => Delta v_t v_out)
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level)
-    (fun (v_f v_g v_level v_depth v_out : V) => Related v_f v_g v_level) :=
-  fun (in_x in_y in_level in_depth : V) =>
-    bvBoth (BCIdent V in_x in_y)
-  (BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_depth1 : V), forall (Q : Prop), ((BCIdent V v_depth1 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V v_depth1 (lit bvZero) -> forall (v_x3 : V), (BCDiff V v_x3 (lit bvZero)
-    -> Force in_x v_x3) -> forall (Q : Prop), ((BCIdent V v_x3 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V v_x3 (lit bvZero) -> forall (v_y5 : V), (BCDiff V v_y5 (lit bvZero) ->
-    Force in_y v_y5) -> forall (Q : Prop), ((BCIdent V v_y5 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V v_y5 (lit bvZero) -> forall (Q : Prop), ((BCIdent V v_x3 v_y5 ->
-    BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_x3 v_y5 -> forall (v_p8 : V),
-    forall (v_q9 : V), forall (Q : Prop), ((less v_p8 v_q9 -> forall (v_q27 : V), (BCDiff V v_q27 (lit bvZero) ->
-    Delta v_y5 v_q27) -> forall (Q : Prop), ((BCIdent V v_q27 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V v_q27 (lit bvZero) -> forall (v_ok29 : V), (BCDiff V v_ok29 (lit
-    bvZero) -> Related v_x3 v_q27 in_level) -> BCDiff V v_ok29 (lit bvZero) -> Related in_x in_y in_level) -> Q) ->
-    Q) -> (BCNever (less v_p8 v_q9) -> forall (Q : Prop), ((BCIdent V v_p8 (lit bvZero) -> forall (v_ok32 : V),
-    (BCDiff V v_ok32 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop), ((BCIdent V v_ok32 (lit
-    bvZero) -> forall (Q : Prop), ((BCIdent V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok39 : V), (BCDiff V
-    v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok36 : V), (BCDiff V v_ok36 (lit bvZero) ->
-    Related v_y5 v_x3 in_level) -> BCDiff V v_ok36 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) ->
-    (BCDiff V v_ok32 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) ->
-    (BCDiff V v_p8 (lit bvZero) -> forall (Q : Prop), ((BCIdent V v_p8 v_q9 -> forall (v_ok13 : V), (BCDiff V
-    v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop), ((BCIdent V v_ok13 (lit bvZero) ->
-    forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) -> forall (Q : Prop), ((BCIdent V v_p15
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_p15 (lit bvZero) ->
-    forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5 v_q17) -> forall (Q : Prop), ((BCIdent V v_q17
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q17 (lit bvZero) ->
-    forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit
-    bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> (BCDiff V v_ok13 (lit bvZero) -> BCDiff V (lit
-    bvOne) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> (BCDiff V v_p8 v_q9 -> forall (v_p22 : V),
-    (BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) -> forall (Q : Prop), ((BCIdent V v_p22 (lit bvZero) -> BCDiff
-    V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_p22 (lit bvZero) -> forall (v_ok24 : V),
-    (BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5 in_level) -> BCDiff V v_ok24 (lit bvZero) -> Related in_x
-    in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-    -> Q)
-  (fun (h0 : BCIdent V in_x in_y) =>
-    fun (nz : BCDiff V (lit bvOne) (lit bvZero)) =>
-  byRelId in_x in_y in_level h0)
-  (fun (n0 : BCDiff V in_x in_y) =>
-    fun (v_depth1 : V) =>
-  bvBoth (BCIdent V v_depth1 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_x3 : V), (BCDiff V v_x3 (lit bvZero) -> Force in_x v_x3) -> forall (Q : Prop), ((BCIdent V v_x3 (lit
-    bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_x3 (lit bvZero) -> forall
-    (v_y5 : V), (BCDiff V v_y5 (lit bvZero) -> Force in_y v_y5) -> forall (Q : Prop), ((BCIdent V v_y5 (lit bvZero)
-    -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_y5 (lit bvZero) -> forall (Q :
-    Prop), ((BCIdent V v_x3 v_y5 -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V
-    v_x3 v_y5 -> forall (v_p8 : V), forall (v_q9 : V), forall (Q : Prop), ((less v_p8 v_q9 -> forall (v_q27 :
-    V), (BCDiff V v_q27 (lit bvZero) -> Delta v_y5 v_q27) -> forall (Q : Prop), ((BCIdent V v_q27 (lit bvZero) ->
-    BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q27 (lit bvZero) -> forall (v_ok29
-    : V), (BCDiff V v_ok29 (lit bvZero) -> Related v_x3 v_q27 in_level) -> BCDiff V v_ok29 (lit bvZero) -> Related
-    in_x in_y in_level) -> Q) -> Q) -> (BCNever (less v_p8 v_q9) -> forall (Q : Prop), ((BCIdent V v_p8 (lit
-    bvZero) -> forall (v_ok32 : V), (BCDiff V v_ok32 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q :
-    Prop), ((BCIdent V v_ok32 (lit bvZero) -> forall (Q : Prop), ((BCIdent V (m v_x3 (lit bvZero)) (lit bvFive) ->
-    forall (v_ok39 : V), (BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit
-    bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok36 : V),
-    (BCDiff V v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) -> BCDiff V v_ok36 (lit bvZero) -> Related in_x
-    in_y in_level) -> Q) -> Q) -> (BCDiff V v_ok32 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x
-    in_y in_level) -> Q) -> Q) -> (BCDiff V v_p8 (lit bvZero) -> forall (Q : Prop), ((BCIdent V v_p8 v_q9 ->
-    forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop),
-    ((BCIdent V v_ok13 (lit bvZero) -> forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) ->
-    forall (Q : Prop), ((BCIdent V v_p15 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V v_p15 (lit bvZero) -> forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5
-    v_q17) -> forall (Q : Prop), ((BCIdent V v_q17 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x
-    in_y in_level) -> (BCDiff V v_q17 (lit bvZero) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related
-    v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-    -> (BCDiff V v_ok13 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-    -> (BCDiff V v_p8 v_q9 -> forall (v_p22 : V), (BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) -> forall (Q
-    : Prop), ((BCIdent V v_p22 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_p22 (lit bvZero) -> forall (v_ok24 : V), (BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5
-    in_level) -> BCDiff V v_ok24 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-    -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h2 : BCIdent V v_depth1 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n2 : BCDiff V v_depth1 (lit bvZero)) =>
-    fun (v_x3 : V) (c3 : BCDiff V v_x3 (lit bvZero) -> Force in_x v_x3) =>
-  bvBoth (BCIdent V v_x3 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_y5 : V), (BCDiff V v_y5 (lit bvZero) -> Force in_y v_y5) -> forall (Q : Prop), ((BCIdent V v_y5 (lit
-    bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_y5 (lit bvZero) -> forall
-    (Q : Prop), ((BCIdent V v_x3 v_y5 -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_x3 v_y5 -> forall (v_p8 : V), forall (v_q9 : V), forall (Q : Prop), ((less v_p8 v_q9 -> forall
-    (v_q27 : V), (BCDiff V v_q27 (lit bvZero) -> Delta v_y5 v_q27) -> forall (Q : Prop), ((BCIdent V v_q27 (lit
-    bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q27 (lit bvZero) -> forall
-    (v_ok29 : V), (BCDiff V v_ok29 (lit bvZero) -> Related v_x3 v_q27 in_level) -> BCDiff V v_ok29 (lit bvZero) ->
-    Related in_x in_y in_level) -> Q) -> Q) -> (BCNever (less v_p8 v_q9) -> forall (Q : Prop), ((BCIdent V
-    v_p8 (lit bvZero) -> forall (v_ok32 : V), (BCDiff V v_ok32 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall
-    (Q : Prop), ((BCIdent V v_ok32 (lit bvZero) -> forall (Q : Prop), ((BCIdent V (m v_x3 (lit bvZero)) (lit bvFive) ->
-    forall (v_ok39 : V), (BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit
-    bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok36 : V),
-    (BCDiff V v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) -> BCDiff V v_ok36 (lit bvZero) -> Related in_x
-    in_y in_level) -> Q) -> Q) -> (BCDiff V v_ok32 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x
-    in_y in_level) -> Q) -> Q) -> (BCDiff V v_p8 (lit bvZero) -> forall (Q : Prop), ((BCIdent V v_p8 v_q9 ->
-    forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop),
-    ((BCIdent V v_ok13 (lit bvZero) -> forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) ->
-    forall (Q : Prop), ((BCIdent V v_p15 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V v_p15 (lit bvZero) -> forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5
-    v_q17) -> forall (Q : Prop), ((BCIdent V v_q17 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x
-    in_y in_level) -> (BCDiff V v_q17 (lit bvZero) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related
-    v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-    -> (BCDiff V v_ok13 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-    -> (BCDiff V v_p8 v_q9 -> forall (v_p22 : V), (BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) -> forall (Q
-    : Prop), ((BCIdent V v_p22 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_p22 (lit bvZero) -> forall (v_ok24 : V), (BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5
-    in_level) -> BCDiff V v_ok24 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-    -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h4 : BCIdent V v_x3 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n4 : BCDiff V v_x3 (lit bvZero)) =>
-    fun (v_y5 : V) (c5 : BCDiff V v_y5 (lit bvZero) -> Force in_y v_y5) =>
-  bvBoth (BCIdent V v_y5 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (Q : Prop), ((BCIdent V v_x3 v_y5 -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_x3 v_y5 -> forall (v_p8 : V), forall (v_q9 : V), forall (Q : Prop), ((less v_p8 v_q9 -> forall
-    (v_q27 : V), (BCDiff V v_q27 (lit bvZero) -> Delta v_y5 v_q27) -> forall (Q : Prop), ((BCIdent V v_q27 (lit
-    bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q27 (lit bvZero) -> forall
-    (v_ok29 : V), (BCDiff V v_ok29 (lit bvZero) -> Related v_x3 v_q27 in_level) -> BCDiff V v_ok29 (lit bvZero) ->
-    Related in_x in_y in_level) -> Q) -> Q) -> (BCNever (less v_p8 v_q9) -> forall (Q : Prop), ((BCIdent V
-    v_p8 (lit bvZero) -> forall (v_ok32 : V), (BCDiff V v_ok32 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall
-    (Q : Prop), ((BCIdent V v_ok32 (lit bvZero) -> forall (Q : Prop), ((BCIdent V (m v_x3 (lit bvZero)) (lit bvFive) ->
-    forall (v_ok39 : V), (BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit
-    bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok36 : V),
-    (BCDiff V v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) -> BCDiff V v_ok36 (lit bvZero) -> Related in_x
-    in_y in_level) -> Q) -> Q) -> (BCDiff V v_ok32 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x
-    in_y in_level) -> Q) -> Q) -> (BCDiff V v_p8 (lit bvZero) -> forall (Q : Prop), ((BCIdent V v_p8 v_q9 ->
-    forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop),
-    ((BCIdent V v_ok13 (lit bvZero) -> forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) ->
-    forall (Q : Prop), ((BCIdent V v_p15 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V v_p15 (lit bvZero) -> forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5
-    v_q17) -> forall (Q : Prop), ((BCIdent V v_q17 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x
-    in_y in_level) -> (BCDiff V v_q17 (lit bvZero) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related
-    v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-    -> (BCDiff V v_ok13 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-    -> (BCDiff V v_p8 v_q9 -> forall (v_p22 : V), (BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) -> forall (Q
-    : Prop), ((BCIdent V v_p22 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_p22 (lit bvZero) -> forall (v_ok24 : V), (BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5
-    in_level) -> BCDiff V v_ok24 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-    -> Q) -> Q) -> Q) -> Q)
-  (fun (h6 : BCIdent V v_y5 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n6 : BCDiff V v_y5 (lit bvZero)) =>
-    bvBoth (BCIdent V v_x3 v_y5)
-  (BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_p8 : V), forall (v_q9 : V), forall (Q : Prop), ((less v_p8 v_q9 -> forall (v_q27 : V), (BCDiff V
-    v_q27 (lit bvZero) -> Delta v_y5 v_q27) -> forall (Q : Prop), ((BCIdent V v_q27 (lit bvZero) -> BCDiff V (lit
-    bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q27 (lit bvZero) -> forall (v_ok29 : V), (BCDiff
-    V v_ok29 (lit bvZero) -> Related v_x3 v_q27 in_level) -> BCDiff V v_ok29 (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q) -> (BCNever (less v_p8 v_q9) -> forall (Q : Prop), ((BCIdent V v_p8 (lit bvZero) ->
-    forall (v_ok32 : V), (BCDiff V v_ok32 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop),
-    ((BCIdent V v_ok32 (lit bvZero) -> forall (Q : Prop), ((BCIdent V (m v_x3 (lit bvZero)) (lit bvFive) -> forall
-    (v_ok39 : V), (BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok36 : V), (BCDiff V
-    v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) -> BCDiff V v_ok36 (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q) -> (BCDiff V v_ok32 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q) -> (BCDiff V v_p8 (lit bvZero) -> forall (Q : Prop), ((BCIdent V v_p8 v_q9 -> forall
-    (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop), ((BCIdent V
-    v_ok13 (lit bvZero) -> forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) -> forall (Q :
-    Prop), ((BCIdent V v_p15 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_p15 (lit bvZero) -> forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5 v_q17) -> forall
-    (Q : Prop), ((BCIdent V v_q17 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) ->
-    (BCDiff V v_q17 (lit bvZero) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related v_p15 v_q17
-    in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> (BCDiff V
-    v_ok13 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> (BCDiff V
-    v_p8 v_q9 -> forall (v_p22 : V), (BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) -> forall (Q : Prop),
-    ((BCIdent V v_p22 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V
-    v_p22 (lit bvZero) -> forall (v_ok24 : V), (BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5 in_level) ->
-    BCDiff V v_ok24 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q) -> Q)
-  (fun (h7 : BCIdent V v_x3 v_y5) =>
-    fun (nz : BCDiff V (lit bvOne) (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (byRelId v_x3 v_y5 in_level h7))
-  (fun (n7 : BCDiff V v_x3 v_y5) =>
-    fun (v_p8 : V) =>
-  fun (v_q9 : V) =>
-  bvBoth (less v_p8 v_q9)
-  (forall (v_q27 : V), (BCDiff V v_q27 (lit bvZero) -> Delta v_y5 v_q27) -> forall (Q : Prop), ((BCIdent V v_q27
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q27 (lit bvZero) ->
-    forall (v_ok29 : V), (BCDiff V v_ok29 (lit bvZero) -> Related v_x3 v_q27 in_level) -> BCDiff V v_ok29 (lit
-    bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-  (forall (Q : Prop), ((BCIdent V v_p8 (lit bvZero) -> forall (v_ok32 : V), (BCDiff V v_ok32 (lit bvZero) -> Related
-    v_x3 v_y5 in_level) -> forall (Q : Prop), ((BCIdent V v_ok32 (lit bvZero) -> forall (Q : Prop), ((BCIdent V
-    (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok39 : V), (BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5
-    in_level) -> BCDiff V v_ok39 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V (m v_x3 (lit bvZero)) (lit
-    bvFive) -> forall (v_ok36 : V), (BCDiff V v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) -> BCDiff V v_ok36
-    (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> (BCDiff V v_ok32 (lit bvZero) -> BCDiff V (lit bvOne)
-    (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> (BCDiff V v_p8 (lit bvZero) -> forall (Q : Prop),
-    ((BCIdent V v_p8 v_q9 -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) ->
-    forall (Q : Prop), ((BCIdent V v_ok13 (lit bvZero) -> forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta
-    v_x3 v_p15) -> forall (Q : Prop), ((BCIdent V v_p15 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related
-    in_x in_y in_level) -> (BCDiff V v_p15 (lit bvZero) -> forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta
-    v_y5 v_q17) -> forall (Q : Prop), ((BCIdent V v_q17 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related
-    in_x in_y in_level) -> (BCDiff V v_q17 (lit bvZero) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) ->
-    Related v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) ->
-    Q) -> Q) -> (BCDiff V v_ok13 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) ->
-    Q) -> Q) -> (BCDiff V v_p8 v_q9 -> forall (v_p22 : V), (BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) ->
-    forall (Q : Prop), ((BCIdent V v_p22 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V v_p22 (lit bvZero) -> forall (v_ok24 : V), (BCDiff V v_ok24 (lit bvZero) -> Related v_p22
-    v_y5 in_level) -> BCDiff V v_ok24 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q) -> Q)
-    -> Q)
-  (fun (h10 : less v_p8 v_q9) =>
-    fun (v_q27 : V) (c27 : BCDiff V v_q27 (lit bvZero) -> Delta v_y5 v_q27) =>
-  bvBoth (BCIdent V v_q27 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_ok29 : V), (BCDiff V v_ok29 (lit bvZero) -> Related v_x3 v_q27 in_level) -> BCDiff V v_ok29 (lit
-    bvZero) -> Related in_x in_y in_level)
-  (fun (h28 : BCIdent V v_q27 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n28 : BCDiff V v_q27 (lit bvZero)) =>
-    fun (v_ok29 : V) (c29 : BCDiff V v_ok29 (lit bvZero) -> Related v_x3 v_q27 in_level) =>
-  fun (nz : BCDiff V v_ok29 (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (byRelRight v_x3 v_y5 in_level v_q27 (c27 n28) (c29
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
+    (fun (uV uDepth uOut : V) => Force uV uOut)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
+    (fun (uT uDepth uOut : V) => Delta uT uOut)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel)
+    (fun (uF uG uLevel uDepth uOut : V) => Related uF uG uLevel) :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  let k1 := lit bvOne;
+  let k5 := lit bvFive;
+  fun (x y level depth : V) =>
+  let R := Related x y level;
+  bvEqFastPath V k0 k1 x y R
+  (forall (left : V), (Ne left k0 -> Force x left) -> BVEqCheck V k0 left R (forall
+    (right : V), (Ne right k0 -> Force y right) -> BVEqCheck V k0 right R (BVArms (Id left
+    right) (Ne k1 k0 -> R) (BVEqRanks V k0 k1 k5 m less Delta Related left right level R))))
+    (byRelId x y level)
+    (fun (left : V) (c3 : Ne left k0 -> Force x left) =>
+  bvEqGuard V k0 (Id left k0) R
+  (forall (right : V), (Ne right k0 -> Force y right) -> BVEqCheck V k0 right R (BVArms
+    (Id left right) (Ne k1 k0 -> R) (BVEqRanks V k0 k1 k5 m less Delta Related left right level R)))
+  (fun (n4 : Ne left k0) (right : V) (c5 : Ne right k0 -> Force y right) =>
+  bvEqGuard V k0 (Id right k0) R
+  (BVArms (Id left right) (Ne k1 k0 -> R) (BVEqRanks V k0 k1 k5 m less Delta Related left right level R))
+  (fun (n6 : Ne right k0) =>
+    (fun (close : Related left right level -> R) =>
+    bvBoth (Id left right)
+  (Ne k1 k0 -> R)
+  (BVEqRanks V k0 k1 k5 m less Delta Related left right level R)
+  (fun (h7 : Id left right) (nz : Ne k1 k0) =>
+  close (byRelId left right level h7))
+  (fun (n7 : Ne left right) (p : V) (q : V) =>
+  bvBoth (less p q)
+  (forall (b : V), (Ne b k0 -> Delta right b) -> BVEqCheck V k0 b R
+    (BVEqReply V k0 (Related left b level) R))
+  (BVArms (Id p k0) (BVEqFallback V k0 k1 (Related left right level) R
+    (BVArms (Id (m left k0) k5) (BVEqReply V k0 (Related left right level) R) (BVEqReply V k0
+        (Related right left level) R))) (BVEqDelta V k0 k1 Delta Related left right level p q R))
+  (fun (h10 : less p q) (b : V) (c27 : Ne b k0 -> Delta right b) =>
+  bvEqGuard V k0 (Id b k0) R
+  (BVEqReply V k0 (Related left b level) R)
+  (fun (n28 : Ne b k0) (ok : V) (c29 : Ne ok k0 -> Related left b level) (nz : Ne ok k0) =>
+  close (byRelRight left right level b (c27 n28) (c29
     nz))))
-  (fun (n10 : BCNever (less v_p8 v_q9)) =>
-    bvBoth (BCIdent V v_p8 (lit bvZero))
-  (forall (v_ok32 : V), (BCDiff V v_ok32 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop),
-    ((BCIdent V v_ok32 (lit bvZero) -> forall (Q : Prop), ((BCIdent V (m v_x3 (lit bvZero)) (lit bvFive) -> forall
-    (v_ok39 : V), (BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok36 : V), (BCDiff V
-    v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) -> BCDiff V v_ok36 (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q) -> (BCDiff V v_ok32 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q)
-  (forall (Q : Prop), ((BCIdent V v_p8 v_q9 -> forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_x3
-    v_y5 in_level) -> forall (Q : Prop), ((BCIdent V v_ok13 (lit bvZero) -> forall (v_p15 : V), (BCDiff V v_p15
-    (lit bvZero) -> Delta v_x3 v_p15) -> forall (Q : Prop), ((BCIdent V v_p15 (lit bvZero) -> BCDiff V (lit bvZero)
-    (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_p15 (lit bvZero) -> forall (v_q17 : V), (BCDiff V
-    v_q17 (lit bvZero) -> Delta v_y5 v_q17) -> forall (Q : Prop), ((BCIdent V v_q17 (lit bvZero) -> BCDiff V (lit
-    bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q17 (lit bvZero) -> forall (v_ok19 : V), (BCDiff
-    V v_ok19 (lit bvZero) -> Related v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y
-    in_level) -> Q) -> Q) -> Q) -> Q) -> (BCDiff V v_ok13 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related
-    in_x in_y in_level) -> Q) -> Q) -> (BCDiff V v_p8 v_q9 -> forall (v_p22 : V), (BCDiff V v_p22 (lit bvZero) ->
-    Delta v_x3 v_p22) -> forall (Q : Prop), ((BCIdent V v_p22 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) ->
-    Related in_x in_y in_level) -> (BCDiff V v_p22 (lit bvZero) -> forall (v_ok24 : V), (BCDiff V v_ok24 (lit
-    bvZero) -> Related v_p22 v_y5 in_level) -> BCDiff V v_ok24 (lit bvZero) -> Related in_x in_y in_level) -> Q) ->
-    Q) -> Q) -> Q)
-  (fun (h11 : BCIdent V v_p8 (lit bvZero)) =>
-    fun (v_ok32 : V) (c32 : BCDiff V v_ok32 (lit bvZero) -> Related v_x3 v_y5 in_level) =>
-  bvBoth (BCIdent V v_ok32 (lit bvZero))
-  (forall (Q : Prop), ((BCIdent V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok39 : V), (BCDiff V v_ok39 (lit
-    bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff
-    V (m v_x3 (lit bvZero)) (lit bvFive) -> forall (v_ok36 : V), (BCDiff V v_ok36 (lit bvZero) -> Related v_y5 v_x3
-    in_level) -> BCDiff V v_ok36 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-  (BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level)
-  (fun (h33 : BCIdent V v_ok32 (lit bvZero)) =>
-    bvBoth (BCIdent V (m v_x3 (lit bvZero)) (lit bvFive))
-  (forall (v_ok39 : V), (BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) -> BCDiff V v_ok39 (lit bvZero)
-    -> Related in_x in_y in_level)
-  (forall (v_ok36 : V), (BCDiff V v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) -> BCDiff V v_ok36 (lit bvZero)
-    -> Related in_x in_y in_level)
-  (fun (h35 : BCIdent V (m v_x3 (lit bvZero)) (lit bvFive)) =>
-    fun (v_ok39 : V) (c39 : BCDiff V v_ok39 (lit bvZero) -> Related v_x3 v_y5 in_level) =>
-  fun (nz : BCDiff V v_ok39 (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (c39 nz))
-  (fun (n35 : BCDiff V (m v_x3 (lit bvZero)) (lit bvFive)) =>
-    fun (v_ok36 : V) (c36 : BCDiff V v_ok36 (lit bvZero) -> Related v_y5 v_x3 in_level) =>
-  fun (nz : BCDiff V v_ok36 (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (byRelSym v_x3 v_y5 in_level (c36 nz))))
-  (fun (n33 : BCDiff V v_ok32 (lit bvZero)) =>
-    fun (nz : BCDiff V (lit bvOne) (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (c32 n33)))
-  (fun (n11 : BCDiff V v_p8 (lit bvZero)) =>
-    bvBoth (BCIdent V v_p8 v_q9)
-  (forall (v_ok13 : V), (BCDiff V v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) -> forall (Q : Prop),
-    ((BCIdent V v_ok13 (lit bvZero) -> forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) ->
-    forall (Q : Prop), ((BCIdent V v_p15 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y
-    in_level) -> (BCDiff V v_p15 (lit bvZero) -> forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5
-    v_q17) -> forall (Q : Prop), ((BCIdent V v_q17 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x
-    in_y in_level) -> (BCDiff V v_q17 (lit bvZero) -> forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related
-    v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-    -> (BCDiff V v_ok13 (lit bvZero) -> BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-  (forall (v_p22 : V), (BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) -> forall (Q : Prop), ((BCIdent V v_p22
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_p22 (lit bvZero) ->
-    forall (v_ok24 : V), (BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5 in_level) -> BCDiff V v_ok24 (lit
-    bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-  (fun (h12 : BCIdent V v_p8 v_q9) =>
-    fun (v_ok13 : V) (c13 : BCDiff V v_ok13 (lit bvZero) -> Related v_x3 v_y5 in_level) =>
-  bvBoth (BCIdent V v_ok13 (lit bvZero))
-  (forall (v_p15 : V), (BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) -> forall (Q : Prop), ((BCIdent V v_p15
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_p15 (lit bvZero) ->
-    forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5 v_q17) -> forall (Q : Prop), ((BCIdent V v_q17
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q17 (lit bvZero) ->
-    forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit
-    bvZero) -> Related in_x in_y in_level) -> Q) -> Q) -> Q) -> Q)
-  (BCDiff V (lit bvOne) (lit bvZero) -> Related in_x in_y in_level)
-  (fun (h14 : BCIdent V v_ok13 (lit bvZero)) =>
-    fun (v_p15 : V) (c15 : BCDiff V v_p15 (lit bvZero) -> Delta v_x3 v_p15) =>
-  bvBoth (BCIdent V v_p15 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_q17 : V), (BCDiff V v_q17 (lit bvZero) -> Delta v_y5 v_q17) -> forall (Q : Prop), ((BCIdent V v_q17
-    (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level) -> (BCDiff V v_q17 (lit bvZero) ->
-    forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit
-    bvZero) -> Related in_x in_y in_level) -> Q) -> Q)
-  (fun (h16 : BCIdent V v_p15 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n16 : BCDiff V v_p15 (lit bvZero)) =>
-    fun (v_q17 : V) (c17 : BCDiff V v_q17 (lit bvZero) -> Delta v_y5 v_q17) =>
-  bvBoth (BCIdent V v_q17 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_ok19 : V), (BCDiff V v_ok19 (lit bvZero) -> Related v_p15 v_q17 in_level) -> BCDiff V v_ok19 (lit
-    bvZero) -> Related in_x in_y in_level)
-  (fun (h18 : BCIdent V v_q17 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n18 : BCDiff V v_q17 (lit bvZero)) =>
-    fun (v_ok19 : V) (c19 : BCDiff V v_ok19 (lit bvZero) -> Related v_p15 v_q17 in_level) =>
-  fun (nz : BCDiff V v_ok19 (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (byRelLeft v_x3 v_y5 in_level v_p15 (c15 n16)
-    (byRelRight v_p15 v_y5 in_level v_q17 (c17 n18) (c19 nz))))))
-  (fun (n14 : BCDiff V v_ok13 (lit bvZero)) =>
-    fun (nz : BCDiff V (lit bvOne) (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (c13 n14)))
-  (fun (n12 : BCDiff V v_p8 v_q9) =>
-    fun (v_p22 : V) (c22 : BCDiff V v_p22 (lit bvZero) -> Delta v_x3 v_p22) =>
-  bvBoth (BCIdent V v_p22 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Related in_x in_y in_level)
-  (forall (v_ok24 : V), (BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5 in_level) -> BCDiff V v_ok24 (lit
-    bvZero) -> Related in_x in_y in_level)
-  (fun (h23 : BCIdent V v_p22 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Related in_x in_y in_level))
-  (fun (n23 : BCDiff V v_p22 (lit bvZero)) =>
-    fun (v_ok24 : V) (c24 : BCDiff V v_ok24 (lit bvZero) -> Related v_p22 v_y5 in_level) =>
-  fun (nz : BCDiff V v_ok24 (lit bvZero)) =>
-  byRelForce in_x in_y in_level v_x3 v_y5 (c3 n4) (c5 n6) (byRelLeft v_x3 v_y5 in_level v_p22 (c22 n23) (c24
-    nz)))))))))))
+  (fun (n10 : BCNever (less p q)) =>
+    bvBoth (Id p k0)
+  (forall (probe : V), (Ne probe k0 -> Related left right level) -> BVArms (Id probe k0) (BVArms (Id
+      (m left k0) k5)
+    (BVEqReply V k0 (Related left right level) R) (BVEqReply V k0 (Related right left level) R)) (Ne
+        k1 k0 ->
+    Related x y level))
+  (BVEqDelta V k0 k1 Delta Related left right level p q R)
+  (fun (h11 : Id p k0) (probe : V) (c32 : Ne probe k0 -> Related left right level) =>
+  bvBoth (Id probe k0)
+  (BVArms (Id (m left k0) k5) (BVEqReply V k0 (Related left right level) R) (BVEqReply V k0 (Related
+      right left level) R))
+  (Ne k1 k0 -> R)
+  (fun (h33 : Id probe k0) =>
+    bvBoth (Id (m left k0) k5)
+  (BVEqReply V k0 (Related left right level) R)
+  (BVEqReply V k0 (Related right left level) R)
+  (fun (h35 : Id (m left k0) k5) (ok : V) (c39 : Ne ok k0 -> Related left right level) (nz : Ne ok k0) =>
+  close (c39 nz))
+  (fun (n35 : Ne (m left k0) k5) (ok : V) (c36 : Ne ok k0 -> Related right left level) (nz : Ne ok k0) =>
+  close (byRelSym left right level (c36 nz))))
+  (fun (n33 : Ne probe k0) (nz : Ne k1 k0) =>
+  close (c32 n33)))
+  (fun (n11 : Ne p k0) =>
+    bvBoth (Id p q)
+  (BVEqFallback V k0 k1 (Related left right level) R
+    (BVEqPairReply V k0 (Delta left) (Delta right) Related level R))
+  (forall (a : V), (Ne a k0 -> Delta left a) -> BVEqCheck V k0 a R
+    (BVEqReply V k0 (Related a right level) R))
+  (fun (h12 : Id p q) (test : V) (c13 : Ne test k0 -> Related left right level) =>
+  bvBoth (Id test k0)
+  (BVEqPairReply V k0 (Delta left) (Delta right) Related level R)
+  (Ne k1 k0 -> R)
+  (fun (h14 : Id test k0) =>
+    bvEqPairReply V k0 (Delta left) (Delta right) Related level R
+      (fun (p q : V) (hp : Delta left p) (hq : Delta right q) (rel : Related p q level) =>
+        close (byRelLeft left right level p hp (byRelRight p right level q hq rel))))
+  (fun (n14 : Ne test k0) (nz : Ne k1 k0) =>
+  close (c13 n14)))
+  (fun (n12 : Ne p q) (a : V) (c22 : Ne a k0 -> Delta left a) =>
+  bvEqGuard V k0 (Id a k0) R
+  (BVEqReply V k0 (Related a right level) R)
+  (fun (n23 : Ne a k0) (ok : V) (c24 : Ne ok k0 -> Related a right level) (nz : Ne ok k0) =>
+  close (byRelLeft left right level a (c22 n23) (c24
+    nz)))))))) (byRelForce x y level left right (c3 n4) (c5 n6)))))
 
 theorem bvIntroSame (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) (less : V -> V -> Prop)
-    (Syntax : V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop) (Convertible : V ->
+    (Syntax : V -> V -> Prop) (Eval : V -> V -> V -> Prop) (Related : V -> V -> V -> Prop)
+        (Convertible : V ->
       V -> Prop)
     (byEquivalent : BVEquivalent V lit Eval Related Convertible) (byCongruent : BVCongruent V Syntax
       Convertible) :
   BVStepSame V lit m plus sat less
-    (fun (v_x v_y v_depth v_out : V) => Convertible v_x v_y)
-    (fun (v_x v_y v_depth v_out : V) => Syntax v_x v_y)
-    (fun (v_t v_env v_depth v_out : V) => Eval v_t v_env v_out)
-    (fun (v_x v_y v_level v_depth v_out : V) => Related v_x v_y v_level) :=
-  fun (in_x in_y in_depth : V) =>
-    fun (v_ok0 : V) (c0 : BCDiff V v_ok0 (lit bvZero) -> Syntax in_x in_y) =>
-  bvBoth (BCIdent V v_ok0 (lit bvZero))
-  (forall (v_a2 : V), (BCDiff V v_a2 (lit bvZero) -> Eval in_x (lit bvZero) v_a2) -> forall (Q : Prop), ((BCIdent V
-    v_a2 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Convertible in_x in_y) -> (BCDiff V v_a2 (lit bvZero) ->
-    forall (v_b4 : V), (BCDiff V v_b4 (lit bvZero) -> Eval in_y (lit bvZero) v_b4) -> forall (Q : Prop), ((BCIdent V
-    v_b4 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Convertible in_x in_y) -> (BCDiff V v_b4 (lit bvZero) ->
-    forall (v_ok6 : V), (BCDiff V v_ok6 (lit bvZero) -> Related v_a2 v_b4 (lit bvZero)) -> BCDiff V v_ok6 (lit bvZero)
-    -> Convertible in_x in_y) -> Q) -> Q) -> Q) -> Q)
-  (BCDiff V (lit bvOne) (lit bvZero) -> Convertible in_x in_y)
-  (fun (h1 : BCIdent V v_ok0 (lit bvZero)) =>
-    fun (v_a2 : V) (c2 : BCDiff V v_a2 (lit bvZero) -> Eval in_x (lit bvZero) v_a2) =>
-  bvBoth (BCIdent V v_a2 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Convertible in_x in_y)
-  (forall (v_b4 : V), (BCDiff V v_b4 (lit bvZero) -> Eval in_y (lit bvZero) v_b4) -> forall (Q : Prop), ((BCIdent V
-    v_b4 (lit bvZero) -> BCDiff V (lit bvZero) (lit bvZero) -> Convertible in_x in_y) -> (BCDiff V v_b4 (lit bvZero) ->
-    forall (v_ok6 : V), (BCDiff V v_ok6 (lit bvZero) -> Related v_a2 v_b4 (lit bvZero)) -> BCDiff V v_ok6 (lit bvZero)
-    -> Convertible in_x in_y) -> Q) -> Q)
-  (fun (h3 : BCIdent V v_a2 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Convertible in_x in_y))
-  (fun (n3 : BCDiff V v_a2 (lit bvZero)) =>
-    fun (v_b4 : V) (c4 : BCDiff V v_b4 (lit bvZero) -> Eval in_y (lit bvZero) v_b4) =>
-  bvBoth (BCIdent V v_b4 (lit bvZero))
-  (BCDiff V (lit bvZero) (lit bvZero) -> Convertible in_x in_y)
-  (forall (v_ok6 : V), (BCDiff V v_ok6 (lit bvZero) -> Related v_a2 v_b4 (lit bvZero)) -> BCDiff V v_ok6 (lit bvZero)
-    -> Convertible in_x in_y)
-  (fun (h5 : BCIdent V v_b4 (lit bvZero)) =>
-    bvFail V (lit bvZero) (Convertible in_x in_y))
-  (fun (n5 : BCDiff V v_b4 (lit bvZero)) =>
-    fun (v_ok6 : V) (c6 : BCDiff V v_ok6 (lit bvZero) -> Related v_a2 v_b4 (lit bvZero)) =>
-  fun (nz : BCDiff V v_ok6 (lit bvZero)) =>
-  byEquivalent in_x in_y v_a2 v_b4 (c2 n3) (c4 n5) (c6 nz))))
-  (fun (n1 : BCDiff V v_ok0 (lit bvZero)) =>
-    fun (nz : BCDiff V (lit bvOne) (lit bvZero)) =>
-  byCongruent in_x in_y (c0 n1))
+    (fun (uX uY uDepth uOut : V) => Convertible uX uY)
+    (fun (uX uY uDepth uOut : V) => Syntax uX uY)
+    (fun (uT uEnv uDepth uOut : V) => Eval uT uEnv uOut)
+    (fun (uX uY uLevel uDepth uOut : V) => Related uX uY uLevel) :=
+  let Id := BCIdent V;
+  let Ne := BCDiff V;
+  let k0 := lit bvZero;
+  fun (x y depth : V) (uOk0 : V) (c0 : Ne uOk0 k0 -> Syntax x y) =>
+  bvBoth (Id uOk0 k0)
+  (BVEqPairReply V k0 (Eval x k0) (Eval y k0) Related k0 (Convertible x y))
+  (Ne (lit bvOne) k0 -> Convertible x y)
+  (fun (h1 : Id uOk0 k0) =>
+    bvEqPairReply V k0 (Eval x k0) (Eval y k0) Related k0 (Convertible x y) (byEquivalent x y))
+  (fun (n1 : Ne uOk0 k0) (nz : Ne (lit bvOne) k0) =>
+  byCongruent x y (c0 n1))

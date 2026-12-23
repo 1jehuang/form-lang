@@ -1,0 +1,55 @@
+import BindBeforeWalk
+
+# Successful runs of a block must admit every step, not just land in
+# an unrelated endpoint with a nonzero result. The edge relation is
+# arbitrary here; the command instance uses the earlier-job relation.
+def dqFlow (V S : Type1) (zero : V) (edge : S -> S -> Prop) (body : BXCode V S) : Prop :=
+  dpService V S zero edge (bxRun V S body)
+
+# Guard a private operation at its own endpoints. No guard on a batch,
+# reaper or any operation that can submit a job is placed here.
+def dqPrivate (V S : Type1) (quiet : S -> S -> Prop) (op : BXRel V S) (s : S) (x : V) (t : S) : Prop :=
+  forall (P : Prop), (op s x t -> quiet s t -> P) -> P
+
+def dqPut (V S : Type1) (quiet : S -> S -> Prop) (write : S -> V -> V -> V -> S)
+    (a i x : V) (k : BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
+  let t := write s a i x;
+  forall (P : Prop), (quiet s t -> k t post -> P) -> P
+
+def dqLink (S : Type1) (quiet edge : S -> S -> Prop) : Prop :=
+  forall (s t : S), quiet s t -> edge s t
+
+def DQEnd : Prop := forall (V S : Type1) (z : V) (edge : S -> S -> Prop) (x : V),
+  dqFlow V S z edge (bxReturn V S x)
+
+def DQFork : Prop := forall (V S : Type1) (z : V) (edge : S -> S -> Prop) (test : V -> V -> Prop) (x y : V)
+    (a b : BXCode V S),
+  dqFlow V S z edge a -> dqFlow V S z edge b -> dqFlow V S z edge (bxBranch V S test x y a b)
+
+def DQRead : Prop := forall (V S : Type1) (z : V) (edge : S -> S -> Prop) (get : S -> V -> V -> V) (a i : V)
+    (k : V -> BXCode V S),
+  (forall (x : V), dqFlow V S z edge (k x)) -> dqFlow V S z edge (bxRead V S get a i k)
+
+def DQEdit : Prop := forall (V S : Type1) (z : V) (edge quiet : S -> S -> Prop), dqLink S quiet edge ->
+  forall (write : S -> V -> V -> V -> S) (a i x : V) (k : BXCode V S),
+  dqFlow V S z edge k -> dqFlow V S z edge (dqPut V S quiet write a i x k)
+
+def DQQuiet : Prop := forall (V S : Type1) (z : V) (edge quiet : S -> S -> Prop), dqLink S quiet edge ->
+  forall (op : BXRel V S) (k : V -> BXCode V S),
+  (forall (x : V), dqFlow V S z edge (k x)) -> dqFlow V S z edge (bxUse V S (dqPrivate V S quiet op) k)
+
+def DQTail : Prop := forall (V S : Type1) (z : V) (edge : S -> S -> Prop) (op : BXRel V S),
+  dpService V S z edge op -> dqFlow V S z edge (bxUse V S op (bxReturn V S))
+
+# A service call can change the queue. The nonzero reply for its own
+# step follows from the tested continuation, not from the caller's reply
+# being equal to it. A failed call cannot continue into a successful run.
+def DQCheck : Prop := forall (V S : Type1) (z : V) (edge : S -> S -> Prop) (op : BXRel V S),
+  dpService V S z edge op -> forall (k : V -> BXCode V S),
+  (forall (x : V), BCDiff V x z -> dqFlow V S z edge (k x)) ->
+  dqFlow V S z edge (bxUse V S op (fun (x : V) => bxBranch V S (BCIdent V) x z (bxReturn V S z) (k x)))
+
+def DQOne : Prop := forall (V S : Type1) (z : V) (edge : S -> S -> Prop) (one : V), BCDiff V one z ->
+  forall (op : BXRel V S), dpService V S z edge op -> forall (k : V -> BXCode V S),
+  (forall (x : V), BCIdent V x one -> dqFlow V S z edge (k x)) ->
+  dqFlow V S z edge (bxUse V S op (fun (x : V) => bxBranch V S (BCIdent V) x one (k x) (bxReturn V S z)))

@@ -1,0 +1,66 @@
+import BindFlatRAM
+
+# Read back the four writes at arbitrary separated addresses.
+def vrCutHeap (V : Type1) (sel : VRSel V) (s : VRHeap V)
+    (u v w h tag a b next x : V) : V :=
+  sel x h next (sel x w b (sel x v a (sel x u tag (s x))))
+
+theorem vrCutPlace (V : Type1) (sel : VRSel V) (hit : VRHit V sel) (miss : BRSMiss V sel)
+    (s : VRHeap V) (u v w h tag a b next : V)
+    (uv : BCDiff V u v) (uw : BCDiff V u w) (uh : BCDiff V u h)
+    (vw : BCDiff V v w) (vh : BCDiff V v h) (wh : BCDiff V w h) :
+    forall (P : Prop), (
+      BCIdent V (vrCutHeap V sel s u v w h tag a b next u) tag ->
+      BCIdent V (vrCutHeap V sel s u v w h tag a b next v) a ->
+      BCIdent V (vrCutHeap V sel s u v w h tag a b next w) b -> P) -> P :=
+  let m := fun (x : V) => sel x u tag (s x);
+  let n := fun (x : V) => sel x v a (m x);
+  let o := fun (x : V) => sel x w b (n x);
+  let out := vrCutHeap V sel s u v w h tag a b next;
+  fun (P : Prop) (join : BCIdent V (out u) tag -> BCIdent V (out v) a -> BCIdent V (out w) b -> P) =>
+    join
+      (fun (S : V -> Prop) (p : S (out u)) => hit u tag (s u) S
+        (miss u v uv a (m u) S (miss u w uw b (n u) S (miss u h uh next (o u) S p))))
+      (fun (S : V -> Prop) (p : S (out v)) => hit v a (m v) S
+        (miss v w vw b (n v) S (miss v h vh next (o v) S p)))
+      (fun (S : V -> Prop) (p : S (out w)) => hit w b (n w) S (miss w h wh next (o w) S p))
+
+# Recover the three fields from the successful allocator branch.
+theorem vrAllocation : VRAllocation :=
+  fun (V : Type1) (lit : W64 -> V) (add : V -> V -> V) (sel : VRSel V)
+    (less : V -> V -> Prop) (image : VRHeap V) (tail pool tag a b : V)
+    (hit : VRHit V sel) (miss : BRSMiss V sel) (s : VRHeap V) (r : V) (t : VRHeap V)
+    (run : vrNew V lit add sel less image tail pool tag a b s r t) (nz : BCDiff V r (lit bvZero)) =>
+  let h := add tail (lit bvZero);
+  let q := add pool (s h);
+  let u := add q (lit bvZero);
+  let v := add q (lit bvEight);
+  let w := add q (lit bvSixteen);
+  let next := add (s h) (lit bvStride);
+  let out := vrCutHeap V sel s u v w h tag a b next;
+  let node := fun (mem : VRHeap V) => BVNode V lit (vrFields V add mem) tag a b;
+  let goal := node image r;
+  run goal (fun (clear : less (s h) (lit bvPoolLimit) -> vrGap V u v w h)
+    (fork : brFRun V lit add add sel (vrFork V less) tail pool tag a b s
+      (fun (x : V) (mem : VRHeap V) => bxPost V (VRHeap V) r t mem x))
+    (keepTag : BCDiff V r (lit bvZero) -> BRSWrites V add sel (add r (lit bvZero)) t image)
+    (keepA : BCDiff V r (lit bvZero) -> BRSWrites V add sel (add r (lit bvEight)) t image)
+    (keepB : BCDiff V r (lit bvZero) -> BRSWrites V add sel (add r (lit bvSixteen)) t image) =>
+    fork goal
+      (fun (space : less (s h) (lit bvPoolLimit)) (ok : bxPost V (VRHeap V) r t out q) =>
+        clear space goal (fun (uv : BCDiff V u v) (uw : BCDiff V u w) (uh : BCDiff V u h)
+    (vw : BCDiff V v w) (vh : BCDiff V v h) (wh : BCDiff V w h) =>
+        ok goal (fun (heap : BCIdent (VRHeap V) out t) (reply : BCIdent V q r) =>
+          let i := add r (lit bvZero);
+          let j := add r (lit bvEight);
+          let k := add r (lit bvSixteen);
+          reply (node t) (heap (fun (mem : VRHeap V) => node mem q)
+            (vrCutPlace V sel hit miss s u v w h tag a b next uv uw uh vw vh wh)) goal (fun (x : BCIdent V (t i) tag) (y : BCIdent V (t j) a) (z : BCIdent V (t k) b)
+            (P : Prop) (join : BCIdent V (image i) tag -> BCIdent V (image j) a -> BCIdent V (image k) b -> P) =>
+            join (brSKeep V add sel miss i t image tag x (keepTag nz))
+              (brSKeep V add sel miss j t image a y (keepA nz))
+              (brSKeep V add sel miss k t image b z (keepB nz))))))
+      (fun (full : BCNever (less (s h) (lit bvPoolLimit))) (fail : bxPost V (VRHeap V) r t s (lit bvZero)) =>
+        fail goal (fun (same : BCIdent (VRHeap V) s t) (zero : BCIdent V (lit bvZero) r) =>
+          nz goal (zero (fun (x : V) => BCIdent V x (lit bvZero))
+            (fun (P : V -> Prop) (p : P (lit bvZero)) => p)))))

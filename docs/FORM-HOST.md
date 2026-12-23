@@ -9,14 +9,21 @@ tools. Compiling never runs the user's program. Run `./form --help` for syntax.
 Row `015` of `bootstrap/host.txt` defines `./form --version`:
 
 ```text
-Form 0.5.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
+Form 0.6.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-Form 0.5.0 retains the proof defaults of 0.4.0. It adds [static work
-reports](#inspect-work-without-running-a-program), [result-only contracts](FORM-LANGUAGE.md#executable-semantics),
-`--base arg3` for SysV objects, [indexed proof data](FORM-LANGUAGE.md#indexed-church-data),
-result-driven argument inference and scoped `assumption`. The version does
-not certify a kernel, host build or real hardware. Pin the compiler independently.
+Form 0.6.0 adds [cross-procedure work reports](#system-work) and
+[checked kernel work bounds](MACHINE-PROOFS.md#linked-work-evidence).
+It retains the proof defaults and [result-only contracts](FORM-LANGUAGE.md#executable-semantics)
+of 0.5.0. This is a development kit version, not certification of the kernel,
+host or real hardware. Pin the compiler independently.
+
+Use the compiler and `bootstrap/` from one revision. The combined self-host
+bundle now has room for 589,824 cells, up from 524,288; individual input
+and proof budgets have not changed. To reproduce from the 0.5.0 executable
+rather than [cold sources](FORM-COLD.md), rebuild at `b9bfcfdf` first, then
+use that intermediate executable in the 0.6.0 checkout. The intermediate
+is a bootstrap step only, not the compiler used by the kernel.
 
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
@@ -25,7 +32,7 @@ compatible fixes. Never replace released bytes.
 From a trusted, clean checkout of the reviewed commit, run
 `scripts/test-native-kit.py --dist NEW_DIRECTORY` under a stable private
 parent for the destination. Only after two archives match does it retain
-`form-0.5.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
+`form-0.6.0-linux-x86_64.tar.gz` and `SHA256SUMS`. In that directory,
 `sha256sum -c SHA256SUMS` checks integrity, not authenticity.
 
 ## Choose an output
@@ -139,14 +146,44 @@ ABI work and result moves. Simple paths for the leaf above illustrate this:
 | `6:rax,7:r10` | 16 | 45 | 48 | 56 / 48 | 0 / 0 |
 | `stack` | 38 | 81 | 216 | 32 / 232 | 16 / 16 |
 
-For a checked system procedure, try `./form --cost examples/flow/Count.form`
-in the full checkout. This reports the x86-64 instructions emitted locally
-**per visit** of each normalized statement and the procedure's local frame.
-Count calls, loops and callee bodies separately. Raw machine interfaces
-are not priced. A frame size is not a whole-call-tree stack bound.
+### System work
 
-This is neither a cycle estimate nor a certificate. It does not model cache
-misses, speculation or elapsed time. See [the proof boundary](FORM-COMPILER.md#static-work-from-the-image)
+In a full checkout, try:
+
+```sh
+./form --cost examples/flow/composed/Composed.form
+```
+
+```text
+work count instructions=11+19*k local_frame_bytes=16 stack_bytes=64 repeat=2:next
+```
+
+This [example](../examples/flow/composed/Composed.form) has a 4-instruction
+entry, 4-instruction test and 3-instruction return. Each choice of row 2's
+`next` edge adds the call site (3), `bump` (11), the jump (1) and the next
+test (4). The checked `composedPrice` theorem uses the charged runs of both
+procedures. The report doesn't need that theorem or a price annotation.
+`k` is a visit count, not an inferred function of the input. No termination
+claim is implied.
+
+* `work` summarizes **finite returning paths** in native x86-64 instructions.
+  An interval includes both outcomes of every choice, even infeasible ones.
+  `symbolic` means no numeric result, never zero. Inspect the rows: add the
+  local charge, the callee's bill if present, then exactly one successor.
+  Repeated calls count repeatedly. The total already includes callee work.
+* `local_frame_bytes` is the actual aligned reservation. For system code
+  `stack_bytes` bounds the simultaneous stack on a nested call chain, including
+  the return address and saved RBP (16 bytes per activation). It is **not**
+  the leaf-object field above. Sequential calls need only their maximum.
+* A plain query checks one module and includes a local source listing. A
+  callee in another module is `external`. For the entire checked link plan
+  pass the ordered names as well as the digest:
+  `./form --cost --architecture "2:$pin A B" A.form`. This checks **both**
+  roots before printing any prices. Raw machine interfaces stay unpriced.
+  See the [kernel invocation](RESIDENT.md#inspect-kernel-work).
+
+The report alone is not a certificate. It does not model cache misses,
+speculation or elapsed time. See [the proof boundary](FORM-COMPILER.md#static-work-from-the-image)
 and [checked machine transfer](MACHINE-PROOFS.md#costed-program-transfer).
 
 ## SysV leaf objects
@@ -219,6 +256,10 @@ are distinct failures. In the checkout, run the admission and fault tests:
 ```sh
 python3 scripts/test-verified-default.py
 python3 scripts/test-program.py
+python3 scripts/test-cost.py
+python3 scripts/test-cost-native.py
+python3 scripts/test-work.py
+python3 scripts/kernel/test_work.py
 python3 scripts/test-form-homes.py
 python3 scripts/test-rv64-link.py
 python3 scripts/test-x64-link.py

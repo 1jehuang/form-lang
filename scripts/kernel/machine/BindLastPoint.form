@@ -1,0 +1,172 @@
+import BindLastKey
+
+# Preserve the chosen branch and transport its evidence.
+def dmScanFork (A L R : Prop) : Prop :=
+  forall (P : Prop), (A -> L -> P) -> (BCNever A -> R -> P) -> P
+
+theorem dmPointRight : forall (A L R : Prop), BCNever A -> R -> dmScanFork A L R :=
+  fun (A L R : Prop) (miss : BCNever A) (next : R) (P : Prop)
+      (yes : A -> L -> P) (no : BCNever A -> R -> P) => no miss next
+
+# Closure of the exact byte-loop plan for one postcondition.
+def dmPointClosed (V : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+    (less : V -> V -> Prop) (make : V -> V -> V -> V -> Prop) :
+    (V -> Prop) -> (V -> V -> V -> Prop) -> Prop :=
+  let off := bvOff V;
+  let store := bvNoStore V;
+  fun (Q : V -> Prop) (I : V -> V -> V -> Prop) => forall (i j k : V),
+    Plan_bkWord_loop V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+      plus sat plus plus plus plus plus plus plus off off (bvRead V byte) off off off
+      store store store store (fun (d e f : V) => bvOccurs V (make d e f))
+      (fun (d e f : V) (skip : V -> Prop) => I d e f) i j k Q -> I i j k
+
+# Each suffix reaches the same terminal state and replays under any fold.
+theorem dmByteLaw : DMBytes :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+      (less : V -> V -> Prop) (node : V -> V -> V -> BXRel V S)
+      (make : V -> V -> V -> V -> Prop) (path : S -> S -> Prop) (end : S)
+      (unit : DEUnit S path) (chain : DEChain S path)
+      (real : forall (k i j : V), deReal V S (lit bvZero) path end (node k i j) (make k i j))
+      (p n w : V) (s : S) (v : V) (t : S)
+      (run : bxRun V S (dmBytes V S lit plus sat byte less node p n w) s v t)
+      (nz : BCDiff V v (lit bvZero)) (suffix : path t end) =>
+    let z := lit bvZero;
+    let tag := lit bpNineWord;
+    let post := bxPost V S v t;
+    let replay := dgByteRun V lit plus sat byte less make;
+    let inv := fun (a b c : V) (r : S) => forall (P : Prop),
+      (path r t -> bgObserved V (replay a b c) v -> P) -> P;
+    let tail := fun (a b x : V) (u : S) => dmScanFork (BCIdent V b z) (post u x) (inv a b x u);
+    run inv (fun (a b c : V) (r : S)
+        (step : forall (P : Prop), (forall (x : V) (u : S), node tag c (byte a z) r x u ->
+          dmScanFork (BCIdent V x z) (post u z) (tail (plus a (lit bvOne)) (sat b (lit bvOne)) x u) -> P) -> P)
+        (P : Prop) (give : path r t -> bgObserved V (replay a b c) v -> P) =>
+      let next := plus a (lit bvOne);
+      let left := sat b (lit bvOne);
+      step P (fun (x : V) (u : S) (hit : node tag c (byte a z) r x u)
+          (test : dmScanFork (BCIdent V x z) (post u z) (tail next left x u)) =>
+        test P
+          (fun (zero : BCIdent V x z) => bxZero V S v z t nz u P)
+          (fun (live : BCDiff V x z) (more : tail next left x u) =>
+            let choice := fun (Q : V -> Prop) (I : V -> V -> V -> Prop) (y : V) =>
+              dmScanFork (BCIdent V left z) (Q y) (I next left y);
+            # Share the replay step between the last byte and a recursive suffix.
+            (fun (emit : path u t -> (forall (Q : V -> Prop), Q v ->
+                forall (I : V -> V -> V -> Prop), dmPointClosed V lit plus sat byte less make Q I -> choice Q I x) -> P) =>
+            more P
+              (fun (last : BCIdent V left z) (stop : post u x) =>
+                stop P (fun (st : BCIdent S u t) (xv : BCIdent V x v) =>
+                    emit (st (path u) (unit u)) (fun (Q : V -> Prop) (q : Q v) (I : V -> V -> V -> Prop)
+                      (fold : dmPointClosed V lit plus sat byte less make Q I)
+                        (C : Prop) (done : BCIdent V left z -> Q x -> C)
+                        (again : BCDiff V left z -> I next left x -> C) =>
+                      done last (xv (fun (y : V) => Q y -> Q x) (fun (h : Q x) => h) q))))
+              (fun (rest : BCDiff V left z) (ih : inv next left x u) =>
+                ih P (fun (ut : path u t) (obs : bgObserved V (replay next left x) v) =>
+                  emit ut (fun (Q : V -> Prop) (q : Q v) (I : V -> V -> V -> Prop)
+                      (fold : dmPointClosed V lit plus sat byte less make Q I) =>
+                      dmPointRight (BCIdent V left z) (Q x) (I next left x) rest (obs Q q I fold)))))
+            (fun (ut : path u t) (resume : forall (Q : V -> Prop), Q v ->
+                forall (I : V -> V -> V -> Prop), dmPointClosed V lit plus sat byte less make Q I -> choice Q I x) =>
+              real tag c (byte a z) r x u hit live (chain u t end ut suffix) P
+                (fun (ru : path r u) (made : make tag c (byte a z) x) =>
+                give (chain r u t ru ut) (fun (Q : V -> Prop) (q : Q v) (I : V -> V -> V -> Prop)
+                    (fold : dmPointClosed V lit plus sat byte less make Q I) =>
+                  fold a b c (fun (A : Prop) (use : forall (y : V), make tag c (byte a z) y ->
+                    dmScanFork (BCIdent V y z) (Q z) (choice Q I y) -> A) =>
+                    use x made (dmPointRight (BCIdent V x z) (Q z) (choice Q I x) live (resume Q q I fold)))))))))
+
+# A nonzero reply can only come from the false arm of this guard.
+theorem dmWordGuard (V S : Type1) (z : V) (path : S -> S -> Prop) (end : S)
+    (test : V -> V -> Prop) (a b : V) (body : BXCode V S) (view : BVPost V) :
+    deModel V S z path end body view ->
+    deModel V S z path end (bxBranch V S test a b (bxReturn V S z) body)
+      (bvSplit V test a b (bvGive V z) view) :=
+  fun (model : deModel V S z path end body view) (s : S) (v : V) (t : S)
+      (run : bxRun V S (bxBranch V S test a b (bxReturn V S z) body) s v t)
+      (nz : BCDiff V v z) (suffix : path t end) (P : Prop)
+      (done : path s t -> bgObserved V (bvSplit V test a b (bvGive V z) view) v -> P) =>
+    run P (fun (hit : test a b) => bxZero V S v z t nz s P)
+      (fun (miss : BCNever (test a b)) (step : bxRun V S body s v t) =>
+        model s v t step nz suffix P (fun (move : path s t) (seen : bgObserved V view v) =>
+          done move (fun (post : V -> Prop) (pv : post v) =>
+            dmPointRight (test a b) (bvGive V z post) (view post) miss (seen post pv))))
+
+# Check for empty and oversized words before entering the byte loop.
+theorem dmWordLaw : DMBytes -> DMWord :=
+  fun (bytes : DMBytes) (V S : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+      (less : V -> V -> Prop) (node : V -> V -> V -> BXRel V S) (make : V -> V -> V -> V -> Prop)
+      (path : S -> S -> Prop) (end : S) (unit : DEUnit S path) (chain : DEChain S path)
+      (real : forall (t i j : V), deReal V S (lit bvZero) path end (node t i j) (make t i j)) (q n : V) =>
+    let z := lit bvZero;
+    let limit := lit bpOctetWord;
+    let body := dmBytes V S lit plus sat byte less node q n z;
+    let view := dgByteRun V lit plus sat byte less make q n z;
+    dmWordGuard V S z path end (BCIdent V) n z
+      (bxBranch V S less limit n (bxReturn V S z) body)
+      (bvSplit V less limit n (bvGive V z) view)
+      (dmWordGuard V S z path end less limit n body view
+        (bytes V S lit plus sat byte less node make path end unit chain real q n z))
+
+theorem dmScanMap : forall (A L R M N : Prop), (L -> M) -> (R -> N) ->
+    dmScanFork A L R -> dmScanFork A M N :=
+  fun (A L R M N : Prop) (f : L -> M) (g : R -> N) (h : dmScanFork A L R)
+    (P : Prop) (yes : A -> M -> P) (no : BCNever A -> N -> P) =>
+  h P (fun (a : A) (l : L) => yes a (f l)) (fun (a : BCNever A) (r : R) => no a (g r))
+
+# Fold into the target invariant. Only recursive edges already carry it.
+theorem dmScan : DMScan :=
+  fun (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V) (k n p old r : V)
+    (walk : DGWalk V lit plus sat load k n p old (BCIdent V r))
+    (post : V -> Prop) (hr : post r) (I : V -> V -> V -> V -> Prop)
+    (step : forall (a b c d : V), dgVisit V lit plus sat load I a b c d post -> I a b c d) =>
+  walk I (fun (a b c d : V) (visit : dgVisit V lit plus sat load I a b c d (BCIdent V r)) =>
+    let z := lit bvZero;
+    let eq := BCIdent V;
+    let next := I a (sat b (lit bvOne)) (plus c (lit bpSpaceWord));
+    let src := eq r;
+    # Abstract the tests and leaves before composing the five maps.
+    step a b c d ((fun (empty tagged matches fresh null oldKey oldZero newKey newZero here skip : Prop)
+        (finish : oldKey -> newKey) (fail : oldZero -> newZero) =>
+      let ptr := fun (zero : Prop) => dmScanFork null zero here;
+      let found := fun (zero : Prop) => dmScanFork fresh (ptr zero) zero;
+      let key := fun (zero : Prop) => dmScanFork matches (found zero) skip;
+      let tag := fun (zero : Prop) => dmScanFork tagged (key zero) skip;
+      dmScanMap empty oldKey (tag oldZero) newKey (tag newZero) finish
+        (dmScanMap tagged (key oldZero) skip (key newZero) skip
+          (dmScanMap matches (found oldZero) skip (found newZero) skip
+            (dmScanMap fresh (ptr oldZero) oldZero (ptr newZero) newZero
+              (dmScanMap null oldZero here newZero here fail (fun (h : here) => h)) fail)
+            (fun (h : skip) => h)) (fun (h : skip) => h)))
+      (eq b z) (eq (load c z) (lit bvTwo)) (eq (load c (lit bvEight)) a) (eq d z) (eq c z)
+      (src d) (src z) (post d) (post z) (next c) (next d)
+      (fun (h : src d) => h post hr) (fun (h : src z) => h post hr) visit))
+
+# Both failure branches return zero. Replay the scan on the word's return image.
+theorem dmHit : DMScan -> DMHit :=
+  fun (scan : DMScan) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (word : V -> V -> BXRel V S) (key : V -> V -> V -> Prop) (image : S -> V -> V)
+    (path : S -> S -> Prop) (end : S) (meter pool q n : V)
+    (real : deReal V S (lit bvZero) path end (word q n) (key q n))
+    (s : S) (r : V) (t : S) (run : dmFind V S lit plus sat less word image meter pool q n s r t)
+    (no : BCDiff V r (lit bvZero)) (tail : path t end) (P : Prop)
+    (use : path s t -> bgObserved V (dgNameRun V lit plus sat (vrFields V plus (image t)) less key meter pool q n) r -> P) =>
+  let z := lit bvZero;
+  let load := vrFields V plus (image t);
+  let count := load meter z;
+  let large := less (lit bvProofLimit) count;
+  let post := BCIdent V r;
+  let find := fun (k : V) (out : V -> Prop) => DGWalk V lit plus sat load k count pool z out;
+  run P (fun (k : V) (call : word q n s k t)
+    (branch : dmScanFork (BCIdent V k z) (post z) (dmScanFork large (post z) (find k post))) =>
+    branch P (fun (zero : BCIdent V k z) => no P)
+      (fun (nz : BCDiff V k z) (check : dmScanFork large (post z) (find k post)) =>
+      check P (fun (over : large) => no P)
+        (fun (ok : BCNever large) (walk : DGWalk V lit plus sat load k count pool z post) =>
+        real s k t call nz tail P (fun (step : path s t) (mark : key q n k) =>
+          use step (fun (out : V -> Prop) (hit : out r) (Q : Prop)
+            (give : forall (v : V), key q n v ->
+              dmScanFork (BCIdent V v z) (out z) (dmScanFork large (out z) (find v out)) -> Q) =>
+            give k mark (dmPointRight (BCIdent V k z) (out z) (dmScanFork large (out z) (find k out)) nz
+              (dmPointRight large (out z) (find k out) ok
+                (scan V lit plus sat load k count pool z r walk out hit))))))))

@@ -1,0 +1,97 @@
+import BindQueueSubmit
+
+# A zero reply contradicts the successful endpoint.
+def bySentReject (V S : Type1) (v z : V) (t : S) (nz : BCDiff V v z) (P : Prop)
+    (u : S) (x : V) (eq : BCIdent V x z) (stop : bxPost V S v t u z) : P :=
+  stop P (fun (same : BCIdent S u t) (back : BCIdent V z v) =>
+    nz P (back (fun (y : V) => BCIdent V y z) (fun (F : V -> Prop) (h : F z) => h)))
+
+# The explicit branch must copy a nonempty requirement.
+def qsMark (V S : Type1) (z required available field : V) (copy : V -> V -> V -> BXRel V S)
+    (fail ready : S -> Prop) (d : S) : Prop :=
+  forall (Q : Prop), (forall (y : V) (m : S), copy field required available d y m ->
+    (forall (R : Prop), (BCIdent V y z -> fail m -> R) -> (BCDiff V y z -> ready m -> R) -> R) -> Q) -> Q
+
+def qsSelect (V S : Type1) (z out required available : V) (field : V -> V)
+    (rd : S -> V -> V -> V) (copy : V -> V -> V -> BXRel V S)
+    (fail : S -> Prop) (ready : V -> S -> Prop) (j : V) (d : S) : Prop :=
+  let test := fun (x : V) (yes no : Prop) => forall (Q : Prop),
+    (BCIdent V x z -> yes -> Q) -> (BCDiff V x z -> no -> Q) -> Q;
+  test required (test out (fail d) (ready j d))
+    (test out (test (rd d required z) (fail d)
+      (qsMark V S z required available (field j) copy fail (ready j) d)) (fail d))
+
+theorem bySendLaw : BYSend :=
+  fun (prepare : BYPrepare) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (reap : BXRel V S) (locate : V -> BYObs V S) (copy : V -> V -> V -> BXRel V S)
+    (text number : V -> V -> BYObs V S) (io : V -> V -> V -> V -> BYObs V S)
+    (child : V -> V -> V -> BYObs V S) (head counter prefix : V)
+    (source out required : V) (s : S) (v : V) (t : S)
+    (submit : bySubmit V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix source out required s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  fun (P : Prop) (done : forall (u w m : S) (j v : V),
+    BYRoom V S lit less get head reap s u -> locate z u j -> BCDiff V j z ->
+    copy (plus j (lit bySource)) source (lit bvFuel) u v w -> BCDiff V v z ->
+    BYMarked V S lit rd copy (plus j (lit byNeeds)) out required (wr w (plus j (lit byNeeds)) z z) m ->
+    BYTicket V S lit plus less get put wr text number io counter prefix head (get u head z) j m t -> P) =>
+  submit P (fun (spawn : V -> V -> V -> V -> V -> V -> BXCode V S)
+    (finite : BYFinite (V -> V -> V -> V -> V -> V -> BXCode V S) (byBlock6 V S)
+      (bySpawn V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix) spawn)
+    (run : bxRun V S (bySend V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix spawn source out required) s v t) =>
+    let reject := bySentReject V S v z t nz P;
+    let fill := byFill V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix spawn source out required head;
+    let slot := fun (u : S) => bxRun V S (fill (get u head z)) u v t;
+    (fun (enter : forall (u : S), BYRoom V S lit less get head reap s u -> slot u -> P) =>
+    let free := less (get s head z) (lit bvEight);
+    run P
+      (fun (space : free) => enter s (fun (Q : Prop) (a : free -> BCIdent S s s -> Q)
+        (b : forall (x : V), BCNever free -> reap s x s -> BCDiff V x z -> Q) =>
+          a space (fun (F : S -> Prop) (h : F s) => h)))
+      (fun (full : BCNever free) (wait : forall (Q : Prop), (forall (x : V) (u : S), reap s x u ->
+          (forall (R : Prop), (BCIdent V x z -> bxPost V S v t u z -> R) -> (BCDiff V x z -> slot u -> R) -> R) -> Q) -> Q) =>
+        wait P (fun (x : V) (u : S) (got : reap s x u)
+            (status : forall (R : Prop), (BCIdent V x z -> bxPost V S v t u z -> R) -> (BCDiff V x z -> slot u -> R) -> R) =>
+          status P (reject u x) (fun (ok : BCDiff V x z) => enter u
+            (fun (Q : Prop) (a : free -> BCIdent S s u -> Q)
+              (b : forall (y : V), BCNever free -> reap s y u -> BCDiff V y z -> Q) => b x full got ok)))))
+    (fun (u : S) (room : BYRoom V S lit less get head reap s u) (start : slot u) =>
+      let n := get u head z;
+      let field := fun (j : V) => plus j (lit byNeeds);
+      let cleared := fun (j : V) (w : S) => wr w (field j) z z;
+      let ready := fun (j : V) (m : S) =>
+        bxRun V S (byPrepare V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix spawn source out head n j) m v t;
+      let fail := fun (m : S) => bxPost V S v t m z;
+      let test := fun (x : V) (yes no : Prop) => forall (Q : Prop),
+        (BCIdent V x z -> yes -> Q) -> (BCDiff V x z -> no -> Q) -> Q;
+      let choose := qsSelect V S z out required (lit byAvailable) field rd copy fail ready;
+      let copied := fun (j : V) => forall (Q : Prop),
+        (forall (x : V) (w : S), copy (plus j (lit bySource)) source (lit bvFuel) u x w ->
+          test x (fail w) (choose j (cleared j w)) -> Q) -> Q;
+      start P (fun (j : V) (found : locate z u j) (job : test j (fail u) (copied j)) =>
+        job P (reject u j) (fun (live : BCDiff V j z) (save : copied j) =>
+          save P (fun (x : V) (w : S) (saved : copy (plus j (lit bySource)) source (lit bvFuel) u x w)
+              (result : test x (fail w) (choose j (cleared j w))) =>
+            let d := cleared j w;
+            result P (reject w x) (fun (ok : BCDiff V x z) (select : choose j d) =>
+              let finish := fun (m : S) (marked : BYMarked V S lit rd copy (field j) out required d m)
+                  (next : ready j m) =>
+                done u w m j x room found live saved ok marked
+                  (prepare V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix spawn finite source out head n j m v t next nz);
+              select P
+                (fun (absent : BCIdent V required z) (infer : test out (fail d) (ready j d)) =>
+                  infer P (reject d out) (fun (output : BCDiff V out z) =>
+                    finish d (fun (Q : Prop) (a : BCIdent V required z -> BCDiff V out z -> BCIdent S d d -> Q)
+                      (b : forall (r : V), BCDiff V required z -> BCIdent V out z -> BCDiff V (rd d required z) z -> copy (field j) required (lit byAvailable) d r d -> BCDiff V r z -> Q) => a absent output (fun (F : S -> Prop) (h : F d) => h))))
+                (fun (present : BCDiff V required z)
+                    (explicit : test out (test (rd d required z) (fail d) (qsMark V S z required (lit byAvailable) (field j) copy fail (ready j) d)) (fail d)) =>
+                  explicit P
+                    (fun (empty : BCIdent V out z) (byte : test (rd d required z) (fail d) (qsMark V S z required (lit byAvailable) (field j) copy fail (ready j) d)) =>
+                      byte P (reject d (rd d required z)) (fun (valid : BCDiff V (rd d required z) z) (move : qsMark V S z required (lit byAvailable) (field j) copy fail (ready j) d) =>
+                        move P (fun (y : V) (m : S) (moved : copy (field j) required (lit byAvailable) d y m)
+                            (check : test y (fail m) (ready j m)) =>
+                          check P (reject m y) (fun (good : BCDiff V y z) =>
+                            finish m (fun (Q : Prop) (a : BCIdent V required z -> BCDiff V out z -> BCIdent S d m -> Q)
+                              (b : forall (r : V), BCDiff V required z -> BCIdent V out z -> BCDiff V (rd d required z) z -> copy (field j) required (lit byAvailable) d r m -> BCDiff V r z -> Q) => b y present empty valid moved good)))))
+                    (fun (bad : BCDiff V out z) (stop : fail d) => reject d z (fun (F : V -> Prop) (h : F z) => h) stop))))))))

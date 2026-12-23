@@ -1,20 +1,41 @@
 import BindBXExpand
 import BindFoldLaw
 
-# Carry I through the scan and each successful declaration.
+def BXExpand : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (expand lex : V -> V -> V -> V -> BXRel V S)
+    (basic : V -> V -> BXRel V S) (peek : BXRel V S) (cur cell buf tok : V) (table n : V) (entry : S -> S -> Prop),
+  (forall (a b : S) (v : V), basic table n a v b -> BCDiff V v (lit bvZero) -> entry a b) ->
+  forall (s t : S) (v : V), bxExpand V S lit plus sat mul less get put expand lex basic peek cur cell buf tok table n s v t ->
+    BCDiff V v (lit bvZero) -> DXBatch V S lit plus sat less get put expand lex peek cur cell buf tok entry s t
+
+# Preserve both scan endpoints and thread the client invariant at the saved stop.
 theorem bxExpandLaw : BXExpand :=
   fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
     (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
     (expand lex : V -> V -> V -> V -> BXRel V S)
-    (basic : V -> V -> BXRel V S) (peek : BXRel V S) (cur buf tok : V) (table n : V) (I : S -> Prop)
-    (ex : forall (s t : S) (x y p : V), I s -> expand x y buf (plus buf (lit 0x100000)) s p t -> I t)
-    (lx : forall (s t : S) (p q : V), I s -> lex buf (sat p buf) tok (plus tok (lit 0x600000)) s q t -> I t)
-    (pk : forall (s t : S) (k : V), I s -> peek s k t -> I t)
-    (wr : forall (s : S) (x : V), I s -> I (put s cur (lit bvZero) x))
-    (decl : forall (s t : S) (v : V), I s -> basic table n s v t -> BCDiff V v (lit bvZero) -> I t)
-    (s t : S) (v : V) (init : I s)
-    (run : bxExpand V S lit plus sat mul less get put expand lex basic peek cur buf tok table n s v t)
+    (basic : V -> V -> BXRel V S) (peek : BXRel V S) (cur cell buf tok : V) (table n : V) (entry : S -> S -> Prop)
+    (decl : forall (a b : S) (v : V), basic table n a v b -> BCDiff V v (lit bvZero) -> entry a b)
+    (s t : S) (v : V)
+    (run : bxExpand V S lit plus sat mul less get put expand lex basic peek cur cell buf tok table n s v t)
     (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let count := fun (r : S) => get r cell z;
+  let prefix := fun (x y : V) => DXRange V S lit plus get cur s x (fun (I J : V -> Prop) => I y);
+  let ready := DXStop V S lit plus get cur s;
+  let next := fun (r : V) => plus r (lit bvStride);
+  let read := fun (r : V) => bxField V S get s (next r) z;
+  let eq := BCIdent V;
+  let no := BCDiff V;
+  fun (I : S -> V -> Prop)
+    (switch : forall (x y p q : V) (r u : S), ready x y ->
+      expand x y buf (plus buf (lit bvExpandLimit)) s p r -> less buf p ->
+      BCNever (less (plus buf (lit bvExpandLimit)) p) ->
+      lex buf (sat p buf) tok (plus tok (lit bvAltLimit)) r q u -> less tok q ->
+      BCIdent V (count s) (count u) -> I (put u cur z tok) y)
+    (again : forall (a b c : S) (y k : V), I a y -> entry a b -> peek b k c -> BCDiff V k z -> I c y)
+    (P : Prop) (finish : forall (a b c : S) (y k : V), I a y -> entry a b -> peek b k c ->
+      BCIdent V k z -> BCIdent S (put c cur z y) t -> P) =>
   let post := bxPost V S v t;
   let loop := BQFoldDoLoop V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
     plus sat plus mul plus plus plus plus plus
@@ -22,15 +43,15 @@ theorem bxExpandLaw : BXExpand :=
     (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
     (fun (a b c d : V) => bxUse V S (expand a b c d))
     (fun (a b c d : V) => bxUse V S (lex a b c d))
-    (fun (a b : V) => bxUse V S (basic a b)) (bxUse V S peek) cur buf tok;
+    (fun (a b : V) => bxUse V S (basic a b)) (bxUse V S peek) cur cell buf tok;
   let scan := BQFoldDoScan V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
     plus sat plus mul plus plus plus plus plus
     (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
     (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
     (fun (a b c d : V) => bxUse V S (expand a b c d))
     (fun (a b c d : V) => bxUse V S (lex a b c d))
-    (fun (a b : V) => bxUse V S (basic a b)) (bxUse V S peek) cur buf tok;
-  run (I t) (fun (l : BQFoldLoop V (BXCode V S)) (f : BQFoldScan V (BXCode V S))
+    (fun (a b : V) => bxUse V S (basic a b)) (bxUse V S peek) cur cell buf tok;
+  run P (fun (l : BQFoldLoop V (BXCode V S)) (f : BQFoldScan V (BXCode V S))
     (loops : BQFoldFinite (BQFoldLoop V (BXCode V S)) loop (fun (a b c d : V) => bxBlock V S) l)
     (scans : BQFoldFinite (BQFoldScan V (BXCode V S)) (scan l) (fun (a b c d e : V) => bxBlock V S) f) =>
     bqFold V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
@@ -39,7 +60,7 @@ theorem bxExpandLaw : BXExpand :=
     (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
     (fun (a b c d : V) => bxUse V S (expand a b c d))
     (fun (a b c d : V) => bxUse V S (lex a b c d))
-    (fun (a b : V) => bxUse V S (basic a b)) (bxUse V S peek) cur buf tok
+    (fun (a b : V) => bxUse V S (basic a b)) (bxUse V S peek) cur cell buf tok
     S (bxOk V S post) (bxField V S get) put less
     (bxCases V S post) (bxZero V S v (lit bvZero) t nz)
     (bxReads V S post get) (bxStores V S post put) (bxOrder V S post less)
@@ -54,25 +75,49 @@ theorem bxExpandLaw : BXExpand :=
     (fun (a b c d : V) => bxBlock V S) l (fun (a b c d e : V) => bxBlock V S) f
     (fun (r : S) (a b c d : V) (P : Prop) (h : forall (Q : Prop), Q) => h P)
     (fun (r : S) (a b c d e : V) (P : Prop) (h : forall (Q : Prop), Q) => h P)
-    loops scans table n s (I t)
-    (fun (x y : V) => I s) (fun (x y : V) => I s) (fun (r : S) (y : V) => I r)
-    (fun (x : V) (h : bxField V S get s cur (lit bvZero) x) => init)
-    (fun (x y k : V) (i : I s) (h : bxField V S get s (plus y (lit bvStride)) (lit bvZero) k)
+    loops scans table n s P prefix ready I
+    (fun (x : V) (h : bxField V S get s cur (lit bvZero) x) =>
+      fun (A B : V -> Prop) (start : bxField V S get s cur z x -> A x)
+        (advance : forall (r k : V), A r -> read r k -> no k z -> no k (lit bvTwo) ->
+          no k (lit bvThree) -> no k (lit bvThirteen) -> A (next r))
+        (stop : forall (r k : V), A r -> read r k ->
+          (forall (Q : Prop), (eq k z -> Q) -> (eq k (lit bvTwo) -> Q) ->
+            (eq k (lit bvThree) -> Q) -> (eq k (lit bvThirteen) -> Q) -> Q) -> B (next r)) =>
+        start h)
+    (fun (x y k : V) (i : prefix x y) (h : bxField V S get s (plus y (lit bvStride)) (lit bvZero) k)
       (a : BCDiff V k (lit bvZero)) (b : BCDiff V k (lit bvTwo))
-      (c : BCDiff V k (lit 0x3)) (d : BCDiff V k (lit 0xd)) => i)
-    (fun (x y k : V) (i : I s) (h : bxField V S get s (plus y (lit bvStride)) (lit bvZero) k)
+      (c : BCDiff V k (lit bvThree)) (d : BCDiff V k (lit bvThirteen)) =>
+      fun (A B : V -> Prop) (start : bxField V S get s cur z x -> A x)
+        (advance : forall (r k : V), A r -> read r k -> no k z -> no k (lit bvTwo) ->
+          no k (lit bvThree) -> no k (lit bvThirteen) -> A (next r))
+        (stop : forall (r k : V), A r -> read r k ->
+          (forall (Q : Prop), (eq k z -> Q) -> (eq k (lit bvTwo) -> Q) ->
+            (eq k (lit bvThree) -> Q) -> (eq k (lit bvThirteen) -> Q) -> Q) -> B (next r)) =>
+        advance y k (i A B start advance stop) h a b c d)
+    (fun (x y k : V) (i : prefix x y) (h : bxField V S get s (plus y (lit bvStride)) (lit bvZero) k)
       (endk : forall (Q : Prop), (BCIdent V k (lit bvZero) -> Q) -> (BCIdent V k (lit bvTwo) -> Q) ->
-        (BCIdent V k (lit 0x3) -> Q) -> (BCIdent V k (lit 0xd) -> Q) -> Q) => i)
-    (fun (x y p q : V) (r u : S) (i : I s)
-      (e : expand x y buf (plus buf (lit 0x100000)) s p r) (lo : less buf p)
-      (hi : BCNever (less (plus buf (lit 0x100000)) p))
-      (g : lex buf (sat p buf) tok (plus tok (lit 0x600000)) r q u) (lt : less tok q) =>
-      wr u tok (lx r u p q (ex s r x y p i e) g))
-    (fun (r u w : S) (y z k : V) (i : I r) (d : basic table n r z u)
+        (BCIdent V k (lit bvThree) -> Q) -> (BCIdent V k (lit bvThirteen) -> Q) -> Q) =>
+      fun (A B : V -> Prop) (start : bxField V S get s cur z x -> A x)
+        (advance : forall (r k : V), A r -> read r k -> no k z -> no k (lit bvTwo) ->
+          no k (lit bvThree) -> no k (lit bvThirteen) -> A (next r))
+        (stop : forall (r k : V), A r -> read r k ->
+          (forall (Q : Prop), (eq k z -> Q) -> (eq k (lit bvTwo) -> Q) ->
+            (eq k (lit bvThree) -> Q) -> (eq k (lit bvThirteen) -> Q) -> Q) -> B (next r)) =>
+        stop y k (i A B start advance stop) h endk)
+    (fun (x y p q : V) (r u : S) (i : ready x y)
+      (e : expand x y buf (plus buf (lit bvExpandLimit)) s p r) (lo : less buf p)
+      (hi : BCNever (less (plus buf (lit bvExpandLimit)) p))
+      (g : lex buf (sat p buf) tok (plus tok (lit bvAltLimit)) r q u) (lt : less tok q)
+      (old now : V) (a : bxField V S get s cell (lit bvZero) old) (b : bxField V S get u cell (lit bvZero) now)
+      (agree : BCIdent V now old) =>
+      switch x y p q r u i e lo hi g lt (fun (F : V -> Prop) (initF : F (get s cell (lit bvZero))) =>
+        b (fun (x : V) => F x -> F (get u cell (lit bvZero))) (fun (j : F (get u cell (lit bvZero))) => j)
+          (agree (fun (x : V) => F x -> F now) (fun (j : F now) => j) (a F initF))))
+    (fun (r u w : S) (y z k : V) (i : I r y) (d : basic table n r z u)
       (a : BCDiff V z (lit bvZero)) (h : peek u k w) (b : BCDiff V k (lit bvZero)) =>
-      pk u w k (decl r u z i d a) h)
-    (fun (r u w : S) (y z k : V) (i : I r) (d : basic table n r z u)
+      again r u w y k i (decl r u z d a) h b)
+    (fun (r u w : S) (y z k : V) (i : I r y) (d : basic table n r z u)
       (a : BCDiff V z (lit bvZero)) (h : peek u k w) (b : BCIdent V k (lit bvZero))
       (out : post (put w cur (lit bvZero) y) (lit bvOne)) =>
-      out (I t) (fun (eq : BCIdent S (put w cur (lit bvZero) y) t) (one : BCIdent V (lit bvOne) v) =>
-        eq I (wr w y (pk u w k (decl r u z i d a) h)))))
+      out P (fun (eq : BCIdent S (put w cur (lit bvZero) y) t) (one : BCIdent V (lit bvOne) v) =>
+        finish r u w y k i (decl r u z d a) h b eq)))

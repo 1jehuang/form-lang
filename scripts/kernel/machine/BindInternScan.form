@@ -1,0 +1,49 @@
+import BindInternTrace
+
+# One scan layer consumes the search hypothesis only at the back edge.
+theorem fnScan : FNScan :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (heads used pool : V)
+    (f : BPArity6 V S) (ih : fnSearch V S lit plus mul less get put used pool f)
+    (k a b slot p head : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (fnStep V S lit plus mul shr less get put heads used pool f k a b slot p head) s v t) =>
+  let z := lit bvZero;
+  let i := get s used z;
+  let fresh := fnFresh V lit plus mul pool i;
+  let patched := fnPatch V S lit plus put used k a b slot head i fresh s;
+  let room := less i (lit bvProofLimit);
+  let matches := fun (x : V) => fnMatches V S lit get k a b x s;
+  fun (P : V -> Prop)
+    (add : forall (x : V), BCIdent V x z -> room -> BCIdent S patched t -> BCIdent V fresh v -> P x)
+    (full : forall (x : V), BCIdent V x z -> BCNever room -> BCIdent S s t -> BCIdent V z v -> P x)
+    (hit : forall (x : V), BCDiff V x z -> matches x -> BCIdent S s t -> BCIdent V x v -> P x)
+    (skip : forall (x : V), BCDiff V x z -> BCNever (matches x) -> P (get s x (lit bvStride)) -> P x) =>
+  let post := bxPost V S v t;
+  let branch := fun (q yes no : Prop) => forall (R : Prop), (q -> yes -> R) -> (BCNever q -> no -> R) -> R;
+  let link := get s p (lit bvStride);
+  run (P p)
+    (fun (zero : BCIdent V p z) (r : branch room (post patched fresh) (post s z)) =>
+      r (P p) (fun (ok : room) (out : post patched fresh) => out (P p) (add p zero ok))
+        (fun (stop : BCNever room) (out : post s z) => out (P p) (full p zero stop)))
+    # Factor the three comparisons over arbitrary propositions.
+    ((fun (A B K found tail goal live : Prop) =>
+      let triple := forall (R : Prop), (A -> B -> K -> R) -> R;
+      fun (accept : live -> triple -> found -> goal)
+        (advance : live -> BCNever triple -> tail -> goal)
+        (nz : live) (first : branch A (branch B (branch K found tail) tail) tail) =>
+      first goal (fun (ha : A) (second : branch B (branch K found tail) tail) =>
+        second goal (fun (hb : B) (tag : branch K found tail) =>
+          tag goal (fun (hk : K) => accept nz (fun (R : Prop) (use : A -> B -> K -> R) => use ha hb hk))
+            (fun (bad : BCNever K) => advance nz (fun (R : Prop) (m : triple) =>
+              m R (fun (x : A) (y : B) (w : K) => bad R w))))
+          (fun (bad : BCNever B) => advance nz (fun (R : Prop) (m : triple) =>
+            m R (fun (x : A) (y : B) (w : K) => bad R y))))
+        (fun (bad : BCNever A) => advance nz (fun (R : Prop) (m : triple) =>
+          m R (fun (x : A) (y : B) (w : K) => bad R x))))
+      (BCIdent V (get s p (lit bvEight)) a) (BCIdent V (get s p (lit bvSixteen)) b)
+      (BCIdent V (get s p z) k) (post s p) (bxRun V S (f k a b slot link head) s v t)
+      (P p) (BCDiff V p z)
+      (fun (nz : BCDiff V p z) (m : matches p) (out : post s p) => out (P p) (hit p nz m))
+      (fun (nz : BCDiff V p z) (miss : BCNever (matches p))
+        (next : bxRun V S (f k a b slot link head) s v t) =>
+        skip p nz miss (ih k a b slot link head s v t next P add full hit skip)))

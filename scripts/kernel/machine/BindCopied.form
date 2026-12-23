@@ -1,0 +1,79 @@
+import BindSpelling
+
+# Keep the original source fixed while threading the copy state.
+theorem byCString : BYCString :=
+  fun (spare : BYSpare) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (lens : BYByteLens V S lit rd wr) (dst src cap : V) (s t : S)
+    (copy : BYBytes V S lit plus sat rd wr dst src cap s t)
+    (serial : BYSerial V lit plus sat dst cap) (apart : BYApart V lit plus sat dst cap src cap) =>
+  let see := byAt V S lit rd;
+  let old := see s;
+  let z := lit bvZero;
+  let next := fun (x : V) => plus x (lit bvOne);
+  let dec := fun (n : V) => sat n (lit bvOne);
+  let inside := BYInside V lit plus sat;
+  let bytes := BYBytes V S lit plus sat rd wr;
+  let text := fun (w : S) => BYText V lit plus sat (see w) old;
+  let goal := text t dst src cap;
+  let here := fun (x n : V) (I : V -> V -> Prop) (base : forall (k : V), I x k)
+    (step : forall (p k : V), BCDiff V (dec k) z -> I (next p) (dec k) -> I p k) => base n;
+  let lift := fun (p n x : V) (room : BCDiff V (dec n) z) (h : inside (next p) (dec n) x)
+    (I : V -> V -> Prop) (base : forall (k : V), I x k)
+    (step : forall (q k : V), BCDiff V (dec k) z -> I (next q) (dec k) -> I q k) =>
+    step p n room (h I base step);
+  let agree := fun (u : S) (a n : V) => forall (x : V), inside a n x -> BCIdent V (see u x) (old x);
+  lens goal (fun (hit : forall (u : S) (d v : V), BCIdent V (see (wr u d z v) d) v)
+    (miss : forall (u : S) (d v x : V), BCDiff V d x -> BCIdent V (see (wr u d z v) x) (see u x)) =>
+  serial goal (fun (ok : V -> V -> Prop) (start : ok dst cap)
+    (advance : forall (p k : V), ok p k -> BCDiff V (dec k) z -> ok (next p) (dec k))
+    (fresh : forall (p k : V), ok p k -> BCDiff V (dec k) z -> BCNever (inside (next p) (dec k) p)) =>
+  let sep := fun (d a n : V) => BYApart V lit plus sat d n a n;
+  let pack := fun (d a n : V) (u w : S) => ok d n -> sep d a n -> agree u a n ->
+    forall (P : Prop), (bytes d a n u w -> text w d a n -> P) -> P;
+  copy pack
+    (fun (d a n : V) (u : S) (zero : BCIdent V (see u a) z)
+      (valid : ok d n) (dis : sep d a n) (same : agree u a n) (P : Prop)
+      (out : bytes d a n u (wr u d z (see u a)) -> text (wr u d z (see u a)) d a n -> P) =>
+      let w := wr u d z (see u a);
+      let eq := same a (here a n);
+      out (fun (I : V -> V -> V -> S -> S -> Prop)
+        (end : forall (p b k : V) (r : S), BCIdent V (see r b) z -> I p b k r (wr r p z (see r b)))
+        (more : forall (p b k : V) (r f : S), BCDiff V (see r b) z -> BCDiff V (dec k) z ->
+          I (next p) (next b) (dec k) (wr r p z (see r b)) f -> I p b k r f) => end d a n u zero)
+        (fun (I : V -> V -> V -> Prop)
+          (end : forall (p b k : V), BCIdent V (old b) z -> BCIdent V (see w p) (old b) -> I p b k)
+          (more : forall (p b k : V), BCDiff V (old b) z -> BCIdent V (see w p) (old b) ->
+            BCDiff V (dec k) z -> I (next p) (next b) (dec k) -> I p b k) =>
+          end d a n (eq (fun (x : V) => BCIdent V x z) zero)
+            (eq (BCIdent V (see w d)) (hit u d (see u a)))))
+    (fun (d a n : V) (u w : S) (nz : BCDiff V (see u a) z) (room : BCDiff V (dec n) z)
+      (ih : pack (next d) (next a) (dec n) (wr u d z (see u a)) w)
+      (valid : ok d n) (dis : sep d a n) (same : agree u a n) (P : Prop)
+      (out : bytes d a n u w -> text w d a n -> P) =>
+      let v := wr u d z (see u a);
+      let eq := same a (here a n);
+      ih (advance d n valid room)
+        (fun (x : V) (dx : inside (next d) (dec n) x) (R : Prop) (ax : inside (next a) (dec n) x) =>
+          dis x (lift d n x room dx) R (lift a n x room ax))
+        (fun (x : V) (ax : inside (next a) (dec n) x) =>
+          let axfull := lift a n x room ax;
+          same x axfull (BCIdent V (see v x)) (miss u d (see u a) x
+            (fun (R : Prop) (e : BCIdent V d x) => dis x (e (inside d n) (here d n)) R axfull)))
+        P (fun (tail : bytes (next d) (next a) (dec n) v w) (exact : text w (next d) (next a) (dec n)) =>
+        # The remaining writes cannot revisit the first byte.
+        let kept := spare V S lit plus sat rd wr lens (next d) (next a) (dec n) v w tail d (fresh d n valid room);
+        let first := hit u d (see u a) (BCIdent V (see w d)) kept;
+        out (fun (I : V -> V -> V -> S -> S -> Prop)
+          (end : forall (p b k : V) (r : S), BCIdent V (see r b) z -> I p b k r (wr r p z (see r b)))
+          (more : forall (p b k : V) (r f : S), BCDiff V (see r b) z -> BCDiff V (dec k) z ->
+            I (next p) (next b) (dec k) (wr r p z (see r b)) f -> I p b k r f) =>
+          more d a n u w nz room (tail I end more))
+          (fun (I : V -> V -> V -> Prop)
+            (end : forall (p b k : V), BCIdent V (old b) z -> BCIdent V (see w p) (old b) -> I p b k)
+            (more : forall (p b k : V), BCDiff V (old b) z -> BCIdent V (see w p) (old b) ->
+              BCDiff V (dec k) z -> I (next p) (next b) (dec k) -> I p b k) =>
+            more d a n (eq (fun (x : V) => BCDiff V x z) nz)
+              (eq (BCIdent V (see w d)) first) room (exact I end more))))
+    start apart (fun (x : V) (ax : inside src cap x) (Q : V -> Prop) (h : Q (old x)) => h)
+    goal (fun (trace : bytes dst src cap s t) (result : goal) => result)))

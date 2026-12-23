@@ -1,0 +1,421 @@
+import BindWorkProof
+
+# The pair at each continuation keeps the RAM trace and the store
+# invariant together, without assuming that the result is nonzero.
+
+# Supply the erased step after instantiating the continuations.
+theorem dvZ3Finish (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (op : VROp V) (code : DVPair V S)
+    (proof : DVBoth V S bus I J code)
+    (step : forall (s : VRHeap V) (x : V) (t : VRHeap V),
+      bxRun V (VRHeap V) (dvRight V S code) s x t -> op s x t) :
+    DVLink V S bus I J (bxRun V S (dvLeft V S code)) op :=
+  dvAccept V S bus I J op code step proof
+
+# Stop on zero before continuing a nested call.
+def eqGuard94 (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (z : V) (op : VROp V) (k : V -> DVPair V S) : DVPair V S :=
+  dvNested V S bus I J op (fun (x : V) => dvFork V S (BCIdent V) x z (dvReturn V S z) (k x))
+
+theorem eqGuardLaw94 (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (z : V) (op : VROp V) (k : V -> DVPair V S)
+    (next : forall (x : V), DVBoth V S bus I J (k x)) : DVBoth V S bus I J (eqGuard94 V S bus I J z op k) :=
+  dvNestedLaw V S bus I J op (fun (x : V) => dvFork V S (BCIdent V) x z (dvReturn V S z) (k x))
+    (fun (x : V) => dvForkLaw V S bus I J (BCIdent V) x z (dvReturn V S z) (k x) (dvReturnLaw V S bus I J z) (next x))
+
+def eqTail94 (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (op : VROp V) : DVPair V S :=
+  dvNested V S bus I J op (dvReturn V S)
+
+theorem eqTailLaw94 (V S : Type1) (bus : FXPort V S) (I J : VRHeap V -> Prop) (op : VROp V) : DVBoth V S bus I J (eqTail94 V S bus I J op) :=
+  dvNestedLaw V S bus I J op (dvReturn V S) (dvReturnLaw V S bus I J)
+
+theorem dvDoDomain (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opDomain : V -> V -> VROp V) (opEval : V -> V -> V -> VROp V) (step : VRStepDomain
+  V lit plus sat less sel image tail pool opDomain opEval) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepDomain V S raw lit plus sat less sel tail pool work limit may watch (fun (a b : V) => dvOp V S bus I J
+      (opDomain a b)) (fun (a b c : V) => dvOp V S bus I J (opEval a b c))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inF inDepth : V) =>
+  (fun (c2 : V -> DVPair V S) (p2 : forall (u0 : V), DVBoth V S bus I J (c2 u0)) =>
+    dvZ3Finish V S bus I J (opDomain inF inDepth) (dvLoad V S bus plus sel image watch inF (lit bvEight) c2)
+      (dvLoadLaw V S bus I J plus sel image watch (fgFetch V S raw lit plus less sel tail ready) gaps inF (lit bvEight) c2 p2)
+    ) (fun (u0 : V) => (dvLoad V S bus plus sel image watch) u0 (lit bvEight) (fun (u1 : V) => (dvLoad V S bus
+      plus sel image watch) inF (lit bvSixteen) (fun (u2 : V) => eqTail94 V S bus I J (opEval u1 u2 inDepth))))
+      (fun (u0 : V) => (dvLoadLaw V S bus I J plus sel image watch (fgFetch V S raw lit plus less sel tail ready) gaps) u0 (lit
+        bvEight) (fun (u1 : V) => (dvLoad V S bus plus sel image watch) inF (lit bvSixteen) (fun (u2 : V) =>
+        eqTail94 V S bus I J (opEval u1 u2 inDepth))) (fun (u1 : V) => (dvLoadLaw V S bus I J plus sel image
+        watch (fgFetch V S raw lit plus less sel tail ready) gaps) inF (lit bvSixteen) (fun (u2 : V) => eqTail94 V S bus I J
+        (opEval u1 u2 inDepth)) (fun (u2 : V) => eqTailLaw94 V S bus I J (opEval u1 u2 inDepth))))
+  (step inF inDepth)
+
+theorem dvDoCompareFun (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opCompareFun : V -> V -> V -> V -> VROp V) (opDomain : V -> V -> VROp V) (opAgree
+  : V -> V -> V -> V -> VROp V) (opEnter : V -> V -> V -> VROp V) (step : VRStepCompareFun V lit plus sat
+  less sel image tail pool opCompareFun opDomain opAgree opEnter) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepCompareFun V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c d : V) => dvOp V S bus I J
+      (opCompareFun a b c d)) (fun (a b : V) => dvOp V S bus I J (opDomain a b)) (fun (a b c d : V) => dvOp V S bus I J
+      (opAgree a b c d)) (fun (a b c : V) => dvOp V S bus I J (opEnter a b c))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inX inY inLevel inDepth : V) =>
+  (fun (guard : VROp V -> (V -> DVPair V S) -> DVPair V S) (guardLaw : forall (op : VROp V) (k : V -> DVPair V
+    S), (forall (x : V), DVBoth V S bus I J (k x)) -> DVBoth V S bus I J (guard op k)) =>
+  (fun (c2 : V -> V -> DVPair V S) (p2 : forall (u6 u8 : V), DVBoth V S bus I J (c2 u6 u8)) =>
+  (fun (c4 : DVPair V S) (p4 : DVBoth V S bus I J c4) =>
+    dvZ3Finish V S bus I J (opCompareFun inX inY inLevel inDepth) (guard (opDomain inX inDepth) (fun (u0 : V) =>
+      guard (opDomain inY inDepth) (fun (u2 : V) => guard (opAgree u0 u2 inLevel inDepth) (fun (u4 : V) =>
+      c4)))) (guardLaw (opDomain inX inDepth) (fun (u0 : V) => guard (opDomain inY inDepth) (fun (u2 : V) =>
+      guard (opAgree u0 u2 inLevel inDepth) (fun (u4 : V) => c4))) (fun (u0 : V) => guardLaw (opDomain inY
+      inDepth) (fun (u2 : V) => guard (opAgree u0 u2 inLevel inDepth) (fun (u4 : V) => c4)) (fun (u2 : V) =>
+      guardLaw (opAgree u0 u2 inLevel inDepth) (fun (u4 : V) => c4) (fun (u4 : V) => p4))))
+    ) (dvReserve V S bus lit plus less sel may watch image tail pool (lit bvEleven) inLevel (lit bvZero) (fun
+      (u6 : V) => (dvFork V S (BCIdent V)) u6 (lit bvZero) (dvReturn V S (lit bvZero)) (guard (opEnter inX u6
+      inDepth) (c2 u6))))
+      (dvReserveLaw V S raw I J lit plus less sel may watch image tail pool ready edit back gaps (lit bvEleven)
+        inLevel (lit bvZero) (fun (u6 : V) => (dvFork V S (BCIdent V)) u6 (lit bvZero) (dvReturn V S (lit
+        bvZero)) (guard (opEnter inX u6 inDepth) (c2 u6))) (fun (u6 : V) => (dvForkLaw V S bus I J (BCIdent V))
+        u6 (lit bvZero) (dvReturn V S (lit bvZero)) (guard (opEnter inX u6 inDepth) (c2 u6)) (dvReturnLaw V S
+        bus I J (lit bvZero)) (guardLaw (opEnter inX u6 inDepth) (c2 u6) (p2 u6))))
+    ) (fun (u6 u8 : V) => guard (opEnter inY u6 inDepth) (fun (u10 : V) => (eqTail94 V S bus I J (opAgree u8 u10
+      (plus inLevel (lit bvOne)) inDepth))))
+      (fun (u6 u8 : V) => guardLaw (opEnter inY u6 inDepth) (fun (u10 : V) => (eqTail94 V S bus I J (opAgree u8
+        u10 (plus inLevel (lit bvOne)) inDepth))) (fun (u10 : V) => (eqTailLaw94 V S bus I J (opAgree u8 u10
+        (plus inLevel (lit bvOne)) inDepth))))
+    ) (eqGuard94 V S bus I J (lit bvZero))
+      (eqGuardLaw94 V S bus I J (lit bvZero))
+  (step inX inY inLevel inDepth)
+
+theorem dvDoEta (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opEta : V -> V -> V -> V -> VROp V) (opEnter : V -> V -> V -> VROp V) (opInvoke : V -> V
+  -> V -> VROp V) (opAgree : V -> V -> V -> V -> VROp V) (step : VRStepEta V lit plus sat less sel image
+  tail pool opEta opEnter opInvoke opAgree) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepEta V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c d : V) => dvOp V S bus I J (opEta
+      a b c d)) (fun (a b c : V) => dvOp V S bus I J (opEnter a b c)) (fun (a b c : V) => dvOp V S bus I J (opInvoke a b
+      c)) (fun (a b c d : V) => dvOp V S bus I J (opAgree a b c d))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inF inG inLevel inDepth : V) =>
+  (fun (branch : V -> V -> DVPair V S -> DVPair V S -> DVPair V S) (branchLaw : forall (x y : V) (l r : DVPair V
+    S), DVBoth V S bus I J l -> DVBoth V S bus I J r -> DVBoth V S bus I J (branch x y l r)) =>
+  (fun (zero : DVPair V S) (zeroLaw : DVBoth V S bus I J zero) =>
+  (fun (c2 : V -> V -> DVPair V S) (p2 : forall (u6 u8 : V), DVBoth V S bus I J (c2 u6 u8)) =>
+  (fun (c4 : DVPair V S) (p4 : DVBoth V S bus I J c4) =>
+  (fun (c5 : V -> DVPair V S) (p5 : forall (u2 : V), DVBoth V S bus I J (c5 u2)) =>
+    dvZ3Finish V S bus I J (opEta inF inG inLevel inDepth) (dvLoad V S bus plus sel image watch inF (lit bvZero)
+      (fun (u0 : V) => branch u0 (lit bvFive) (dvLoad V S bus plus sel image watch inG (lit bvZero) c5)
+      zero)) (dvLoadLaw V S bus I J plus sel image watch (fgFetch V S raw lit plus less sel tail ready) gaps inF (lit bvZero)
+      (fun (u0 : V) => branch u0 (lit bvFive) (dvLoad V S bus plus sel image watch inG (lit bvZero) c5)
+      zero) (fun (u0 : V) => branchLaw u0 (lit bvFive) (dvLoad V S bus plus sel image watch inG (lit bvZero)
+      c5) zero (dvLoadLaw V S bus I J plus sel image watch (fgFetch V S raw lit plus less sel tail ready) gaps inG (lit
+      bvZero) c5 p5) zeroLaw))
+    ) (fun (u2 : V) => branch u2 (lit bvFive) zero (branch u2 (lit bvFour) zero (branch u2 (lit bvZero)
+      zero c4)))
+      (fun (u2 : V) => branchLaw u2 (lit bvFive) zero (branch u2 (lit bvFour) zero (branch u2 (lit bvZero)
+        zero c4)) zeroLaw (branchLaw u2 (lit bvFour) zero (branch u2 (lit bvZero) zero c4) zeroLaw
+        (branchLaw u2 (lit bvZero) zero c4 zeroLaw p4)))
+    ) (dvReserve V S bus lit plus less sel may watch image tail pool (lit bvEleven) inLevel (lit bvZero) (fun
+      (u6 : V) => branch u6 (lit bvZero) zero (eqGuard94 V S bus I J (lit bvZero) (opEnter inF u6 inDepth) (c2
+      u6))))
+      (dvReserveLaw V S raw I J lit plus less sel may watch image tail pool ready edit back gaps (lit bvEleven)
+        inLevel (lit bvZero) (fun (u6 : V) => branch u6 (lit bvZero) zero (eqGuard94 V S bus I J (lit bvZero)
+        (opEnter inF u6 inDepth) (c2 u6))) (fun (u6 : V) => branchLaw u6 (lit bvZero) zero (eqGuard94 V S bus
+        I J (lit bvZero) (opEnter inF u6 inDepth) (c2 u6)) zeroLaw (eqGuardLaw94 V S bus I J (lit bvZero)
+        (opEnter inF u6 inDepth) (c2 u6) (p2 u6))))
+    ) (fun (u6 u8 : V) => (eqGuard94 V S bus I J (lit bvZero)) (opInvoke inG u6 inDepth) (fun (u10 : V) =>
+      (eqTail94 V S bus I J (opAgree u8 u10 (plus inLevel (lit bvOne)) inDepth))))
+      (fun (u6 u8 : V) => (eqGuardLaw94 V S bus I J (lit bvZero)) (opInvoke inG u6 inDepth) (fun (u10 : V) =>
+        (eqTail94 V S bus I J (opAgree u8 u10 (plus inLevel (lit bvOne)) inDepth))) (fun (u10 : V) =>
+        (eqTailLaw94 V S bus I J (opAgree u8 u10 (plus inLevel (lit bvOne)) inDepth))))
+    ) (dvReturn V S (lit bvZero))
+      (dvReturnLaw V S bus I J (lit bvZero))
+    ) (dvFork V S (BCIdent V))
+      (dvForkLaw V S bus I J (BCIdent V))
+  (step inF inG inLevel inDepth)
+
+theorem dvDoUnfold (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opUnfold : V -> V -> VROp V) (opInvoke : V -> V -> V -> VROp V) (opEval : V -> V
+  -> V -> VROp V) (step : VRStepUnfold V lit plus sat less sel image tail pool opUnfold opInvoke opEval) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepUnfold V S raw lit plus sat less sel tail pool work limit may watch (fun (a b : V) => dvOp V S bus I J
+      (opUnfold a b)) (fun (a b c : V) => dvOp V S bus I J (opInvoke a b c)) (fun (a b c : V) => dvOp V S bus I J (opEval
+      a b c))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inT inDepth : V) =>
+  (fun (load : V -> V -> (V -> DVPair V S) -> DVPair V S) (loadLaw : forall (p i : V) (k : V -> DVPair V S),
+    (forall (x : V), DVBoth V S bus I J (k x)) -> DVBoth V S bus I J (load p i k)) =>
+  (fun (zero : DVPair V S) (zeroLaw : DVBoth V S bus I J zero) =>
+  (fun (c2 : V -> V -> V -> DVPair V S) (p2 : forall (u0 u12 u13 : V), DVBoth V S bus I J (c2 u0 u12 u13)) =>
+  (fun (c5 : V -> V -> V -> DVPair V S) (p5 : forall (u0 u5 u6 : V), DVBoth V S bus I J (c5 u0 u5 u6)) =>
+  (fun (c7 : V -> V -> DVPair V S) (p7 : forall (u0 u2 : V), DVBoth V S bus I J (c7 u0 u2)) =>
+    dvZ3Finish V S bus I J (opUnfold inT inDepth) (dvPay V S (fxNext V S bus lit plus sat less sel may watch tail pool
+      work inDepth) (fun (u0 : V) => (dvFork V S (BCIdent V)) u0 (lit bvZero) zero (load inT (lit bvZero) (c7
+      u0)))) (dvPayLaw V S bus I J plus sel may watch edit back (fxNext V S bus lit plus sat less sel may watch tail pool
+      work inDepth) (dvNext V lit plus sat less sel may watch work inDepth) (fxCharge V S bus lit plus sat less
+      sel may watch tail pool work inDepth (fgAccess V S raw lit plus less sel may watch tail pool ready)) (dvNextLaw V lit plus sat less sel may watch work inDepth) (fun (u0 : V)
+      => (dvFork V S (BCIdent V)) u0 (lit bvZero) zero (load inT (lit bvZero) (c7 u0))) (fun (u0 : V) =>
+      (dvForkLaw V S bus I J (BCIdent V)) u0 (lit bvZero) zero (load inT (lit bvZero) (c7 u0)) zeroLaw
+      (loadLaw inT (lit bvZero) (c7 u0) (p7 u0))))
+    ) (fun (u0 u2 : V) => (dvFork V S (BCIdent V)) u2 (lit bvTwo) (load inT (lit bvSixteen) (fun (u12 : V) =>
+      load u12 (lit bvZero) (c2 u0 u12))) (dvFork V S (BCIdent V) u2 (lit bvSix) (load inT (lit bvEight) (fun
+      (u5 : V) => load inT (lit bvSixteen) (c5 u0 u5))) zero))
+      (fun (u0 u2 : V) => (dvForkLaw V S bus I J (BCIdent V)) u2 (lit bvTwo) (load inT (lit bvSixteen) (fun (u12
+        : V) => load u12 (lit bvZero) (c2 u0 u12))) (dvFork V S (BCIdent V) u2 (lit bvSix) (load inT (lit
+        bvEight) (fun (u5 : V) => load inT (lit bvSixteen) (c5 u0 u5))) zero) (loadLaw inT (lit bvSixteen)
+        (fun (u12 : V) => load u12 (lit bvZero) (c2 u0 u12)) (fun (u12 : V) => loadLaw u12 (lit bvZero) (c2 u0
+        u12) (p2 u0 u12))) (dvForkLaw V S bus I J (BCIdent V) u2 (lit bvSix) (load inT (lit bvEight) (fun (u5 :
+        V) => load inT (lit bvSixteen) (c5 u0 u5))) zero (loadLaw inT (lit bvEight) (fun (u5 : V) => load inT
+        (lit bvSixteen) (c5 u0 u5)) (fun (u5 : V) => loadLaw inT (lit bvSixteen) (c5 u0 u5) (p5 u0 u5)))
+        zeroLaw))
+    ) (fun (u0 u5 u6 : V) => (eqGuard94 V S bus I J (lit bvZero)) (opUnfold u5 u0) (fun (u7 : V) => (eqTail94 V
+      S bus I J) (opInvoke u7 u6 u0)))
+      (fun (u0 u5 u6 : V) => (eqGuardLaw94 V S bus I J (lit bvZero)) (opUnfold u5 u0) (fun (u7 : V) => (eqTail94
+        V S bus I J) (opInvoke u7 u6 u0)) (fun (u7 : V) => (eqTailLaw94 V S bus I J) (opInvoke u7 u6 u0)))
+    ) (fun (u0 u12 u13 : V) => (dvFork V S (BCIdent V)) u13 (lit bvSeven) (load u12 (lit bvSixteen) (fun (u15 :
+      V) => (eqTail94 V S bus I J) (opEval u15 (lit bvZero) u0))) zero)
+      (fun (u0 u12 u13 : V) => (dvForkLaw V S bus I J (BCIdent V)) u13 (lit bvSeven) (load u12 (lit bvSixteen)
+        (fun (u15 : V) => (eqTail94 V S bus I J) (opEval u15 (lit bvZero) u0))) zero (loadLaw u12 (lit
+        bvSixteen) (fun (u15 : V) => (eqTail94 V S bus I J) (opEval u15 (lit bvZero) u0)) (fun (u15 : V) =>
+        (eqTailLaw94 V S bus I J) (opEval u15 (lit bvZero) u0))) zeroLaw)
+    ) (dvReturn V S (lit bvZero))
+      (dvReturnLaw V S bus I J (lit bvZero))
+    ) (dvLoad V S bus plus sel image watch)
+      (dvLoadLaw V S bus I J plus sel image watch (fgFetch V S raw lit plus less sel tail ready) gaps)
+  (step inT inDepth)
+
+theorem dvDoMatch (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opMatch : V -> V -> V -> V -> VROp V) (opAgree : V -> V -> V -> V -> VROp V)
+  (opCompareFun : V -> V -> V -> V -> VROp V) (step : VRStepMatch V lit plus sat less sel image tail pool
+  opMatch opAgree opCompareFun) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepMatch V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c d : V) => dvOp V S bus I J
+      (opMatch a b c d)) (fun (a b c d : V) => dvOp V S bus I J (opAgree a b c d)) (fun (a b c d : V) => dvOp V S bus I J
+      (opCompareFun a b c d))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inX inY inLevel inDepth : V) =>
+  (fun (load : V -> V -> (V -> DVPair V S) -> DVPair V S) (loadLaw : forall (p i : V) (k : V -> DVPair V S),
+    (forall (x : V), DVBoth V S bus I J (k x)) -> DVBoth V S bus I J (load p i k)) =>
+  (fun (branch : V -> V -> DVPair V S -> DVPair V S -> DVPair V S) (branchLaw : forall (x y : V) (l r : DVPair V
+    S), DVBoth V S bus I J l -> DVBoth V S bus I J r -> DVBoth V S bus I J (branch x y l r)) =>
+  (fun (zero : DVPair V S) (zeroLaw : DVBoth V S bus I J zero) =>
+  (fun (one : DVPair V S) (oneLaw : DVBoth V S bus I J one) =>
+  (fun (c1 : V -> DVPair V S) (p1 : forall (inDepth : V), DVBoth V S bus I J (c1 inDepth)) =>
+  (fun (c3 : V -> DVPair V S) (p3 : forall (u1 : V), DVBoth V S bus I J (c3 u1)) =>
+  (fun (c5 : V -> V -> V -> V -> DVPair V S) (p5 : forall (u1 u10 u3 u9 : V), DVBoth V S bus I J (c5 u1 u10 u3
+    u9)) =>
+  (fun (c6 : V -> V -> DVPair V S) (p6 : forall (u1 u3 : V), DVBoth V S bus I J (c6 u1 u3)) =>
+  (fun (c9 : V -> V -> V -> DVPair V S) (p9 : forall (u1 u3 u4 : V), DVBoth V S bus I J (c9 u1 u3 u4)) =>
+  (fun (c11 : DVPair V S) (p11 : DVBoth V S bus I J c11) =>
+    dvZ3Finish V S bus I J (opMatch inX inY inLevel inDepth) (branch inX inY one c11) (branchLaw inX inY
+      one c11 oneLaw p11)
+    ) (dvPay V S (fxNext V S bus lit plus sat less sel may watch tail pool work inDepth) (fun (u1 : V) => branch u1 (lit
+      bvZero) zero (load inX (lit bvZero) (fun (u3 : V) => load inY (lit bvZero) (c9 u1 u3)))))
+      (dvPayLaw V S bus I J plus sel may watch edit back (fxNext V S bus lit plus sat less sel may watch tail pool work
+        inDepth) (dvNext V lit plus sat less sel may watch work inDepth) (fxCharge V S bus lit plus sat less sel
+        may watch tail pool work inDepth (fgAccess V S raw lit plus less sel may watch tail pool ready)) (dvNextLaw V lit plus sat less sel may watch work inDepth) (fun (u1 : V)
+        => branch u1 (lit bvZero) zero (load inX (lit bvZero) (fun (u3 : V) => load inY (lit bvZero) (c9 u1
+        u3)))) (fun (u1 : V) => branchLaw u1 (lit bvZero) zero (load inX (lit bvZero) (fun (u3 : V) => load
+        inY (lit bvZero) (c9 u1 u3))) zeroLaw (loadLaw inX (lit bvZero) (fun (u3 : V) => load inY (lit bvZero)
+        (c9 u1 u3)) (fun (u3 : V) => loadLaw inY (lit bvZero) (c9 u1 u3) (p9 u1 u3)))))
+    ) (fun (u1 u3 u4 : V) => branch u3 u4 (branch u3 (lit bvTwo) zero (branch u3 (lit bvFour) (c1 u1) (branch
+      u3 (lit bvFive) (c1 u1) (c6 u1 u3)))) zero)
+      (fun (u1 u3 u4 : V) => branchLaw u3 u4 (branch u3 (lit bvTwo) zero (branch u3 (lit bvFour) (c1 u1)
+        (branch u3 (lit bvFive) (c1 u1) (c6 u1 u3)))) zero (branchLaw u3 (lit bvTwo) zero (branch u3 (lit
+        bvFour) (c1 u1) (branch u3 (lit bvFive) (c1 u1) (c6 u1 u3))) zeroLaw (branchLaw u3 (lit bvFour) (c1
+        u1) (branch u3 (lit bvFive) (c1 u1) (c6 u1 u3)) (p1 u1) (branchLaw u3 (lit bvFive) (c1 u1) (c6 u1 u3)
+        (p1 u1) (p6 u1 u3)))) zeroLaw)
+    ) (fun (u1 u3 : V) => load inX (lit bvEight) (fun (u9 : V) => load inY (lit bvEight) (fun (u10 : V) => c5 u1
+      u10 u3 u9)))
+      (fun (u1 u3 : V) => loadLaw inX (lit bvEight) (fun (u9 : V) => load inY (lit bvEight) (fun (u10 : V) => c5
+        u1 u10 u3 u9)) (fun (u9 : V) => loadLaw inY (lit bvEight) (fun (u10 : V) => c5 u1 u10 u3 u9) (fun (u10 :
+        V) => p5 u1 u10 u3 u9)))
+    ) (fun (u1 u10 u3 u9 : V) => branch u3 (lit bvSix) (eqGuard94 V S bus I J (lit bvZero) (opMatch u9 u10
+      inLevel u1) (fun (u12 : V) => (c3 u1))) (branch u9 u10 one zero))
+      (fun (u1 u10 u3 u9 : V) => branchLaw u3 (lit bvSix) (eqGuard94 V S bus I J (lit bvZero) (opMatch u9 u10
+        inLevel u1) (fun (u12 : V) => (c3 u1))) (branch u9 u10 one zero) (eqGuardLaw94 V S bus I J (lit
+        bvZero) (opMatch u9 u10 inLevel u1) (fun (u12 : V) => (c3 u1)) (fun (u12 : V) => (p3 u1))) (branchLaw u9
+        u10 one zero oneLaw zeroLaw))
+    ) (fun (u1 : V) => load inX (lit bvSixteen) (fun (u14 : V) => load inY (lit bvSixteen) (fun (u15 : V) =>
+      (eqTail94 V S bus I J) (opAgree u14 u15 inLevel u1))))
+      (fun (u1 : V) => loadLaw inX (lit bvSixteen) (fun (u14 : V) => load inY (lit bvSixteen) (fun (u15 : V) =>
+        (eqTail94 V S bus I J) (opAgree u14 u15 inLevel u1))) (fun (u14 : V) => loadLaw inY (lit bvSixteen) (fun
+        (u15 : V) => (eqTail94 V S bus I J) (opAgree u14 u15 inLevel u1)) (fun (u15 : V) => (eqTailLaw94 V S bus
+        I J) (opAgree u14 u15 inLevel u1))))
+    ) (fun (inDepth : V) => (eqTail94 V S bus I J) (opCompareFun inX inY inLevel inDepth))
+      (fun (inDepth : V) => (eqTailLaw94 V S bus I J) (opCompareFun inX inY inLevel inDepth))
+    ) (dvReturn V S (lit bvOne))
+      (dvReturnLaw V S bus I J (lit bvOne))
+    ) (dvReturn V S (lit bvZero))
+      (dvReturnLaw V S bus I J (lit bvZero))
+    ) (dvFork V S (BCIdent V))
+      (dvForkLaw V S bus I J (BCIdent V))
+    ) (dvLoad V S bus plus sel image watch)
+      (dvLoadLaw V S bus I J plus sel image watch (fgFetch V S raw lit plus less sel tail ready) gaps)
+  (step inX inY inLevel inDepth)
+
+theorem dvDoProbe (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opProbe : V -> V -> V -> V -> VROp V) (opMatch : V -> V -> V -> V -> VROp V) (step
+  : VRStepProbe V lit plus sat less sel image tail pool opProbe opMatch) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepProbe V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c d : V) => dvOp V S bus I J
+      (opProbe a b c d)) (fun (a b c d : V) => dvOp V S bus I J (opMatch a b c d))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inX inY inLevel inDepth : V) =>
+  (fun (putWork : V -> DVPair V S -> DVPair V S) (putWorkLaw : forall (v : V) (l : DVPair V S), DVBoth V S bus
+    I J l -> DVBoth V S bus I J (putWork v l)) =>
+  (fun (c2 : V -> V -> DVPair V S) (p2 : forall (u1 u3 : V), DVBoth V S bus I J (c2 u1 u3)) =>
+  (fun (c3 : DVPair V S) (p3 : DVBoth V S bus I J c3) =>
+  (fun (c4 : V -> DVPair V S) (p4 : forall (u1 : V), DVBoth V S bus I J (c4 u1)) =>
+    dvZ3Finish V S bus I J (opProbe inX inY inLevel inDepth) (dvPeek V S bus plus limit (lit bvZero) c4)
+      (dvPeekLaw V S bus I J plus (fgFetch V S raw lit plus less sel tail ready) limit (lit bvZero) c4 p4)
+    ) (fun (u1 : V) => (dvPeek V S bus plus work (lit bvZero)) (fun (u3 : V) => dvFork V S less u1 u3 (putWork
+      u1 (c2 u1 u3)) c3))
+      (fun (u1 : V) => (dvPeekLaw V S bus I J plus (fgFetch V S raw lit plus less sel tail ready) work (lit bvZero)) (fun (u3 : V)
+        => dvFork V S less u1 u3 (putWork u1 (c2 u1 u3)) c3) (fun (u3 : V) => dvForkLaw V S bus I J less u1 u3
+        (putWork u1 (c2 u1 u3)) c3 (putWorkLaw u1 (c2 u1 u3) (p2 u1 u3)) p3))
+    ) (eqTail94 V S bus I J (opMatch inX inY inLevel inDepth))
+      (eqTailLaw94 V S bus I J (opMatch inX inY inLevel inDepth))
+    ) (fun (u1 u3 : V) => dvNested V S bus I J (opMatch inX inY inLevel inDepth) (fun (u7 : V) => dvPeek V S bus
+      plus work (lit bvZero) (fun (u8 : V) => putWork (plus (sat u3 u1) u8) (dvReturn V S u7))))
+      (fun (u1 u3 : V) => dvNestedLaw V S bus I J (opMatch inX inY inLevel inDepth) (fun (u7 : V) => dvPeek V S
+        bus plus work (lit bvZero) (fun (u8 : V) => putWork (plus (sat u3 u1) u8) (dvReturn V S u7))) (fun (u7 :
+        V) => dvPeekLaw V S bus I J plus (fgFetch V S raw lit plus less sel tail ready) work (lit bvZero) (fun (u8 : V) => putWork
+        (plus (sat u3 u1) u8) (dvReturn V S u7)) (fun (u8 : V) => putWorkLaw (plus (sat u3 u1) u8) (dvReturn V S
+        u7) (dvReturnLaw V S bus I J u7))))
+    ) (dvStore V S bus plus sel may watch lit less tail pool work (lit bvZero))
+      (dvStoreLaw V S bus I J plus sel may watch edit back lit less tail pool (fgSpend V S raw lit plus less sel may watch tail pool ready) work (lit bvZero))
+  (step limit work inX inY inLevel inDepth)
+
+theorem dvDoAgree (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opAgree : V -> V -> V -> V -> VROp V) (opForce : V -> V -> VROp V) (opProbe : V ->
+  V -> V -> V -> VROp V) (opUnfold : V -> V -> VROp V) (opMatch : V -> V -> V -> V -> VROp V) (opEta : V
+  -> V -> V -> V -> VROp V) (step : VRStepAgree V lit plus sat less sel image tail pool opAgree opForce
+  opProbe opUnfold opMatch opEta) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepAgree V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c d : V) => dvOp V S bus I J
+      (opAgree a b c d)) (fun (a b : V) => dvOp V S bus I J (opForce a b)) (fun (a b c d : V) => dvOp V S bus I J (opProbe
+      a b c d)) (fun (a b : V) => dvOp V S bus I J (opUnfold a b)) (fun (a b c d : V) => dvOp V S bus I J (opMatch a b c
+      d)) (fun (a b c d : V) => dvOp V S bus I J (opEta a b c d))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inX inY inLevel inDepth : V) =>
+  (fun (finishCall : VROp V -> DVPair V S) (finishCallLaw : forall (op : VROp V), DVBoth V S bus I J
+    (finishCall op)) =>
+  (fun (guard : VROp V -> (V -> DVPair V S) -> DVPair V S) (guardLaw : forall (op : VROp V) (k : V -> DVPair V
+    S), (forall (x : V), DVBoth V S bus I J (k x)) -> DVBoth V S bus I J (guard op k)) =>
+  (fun (branch : V -> V -> DVPair V S -> DVPair V S -> DVPair V S) (branchLaw : forall (x y : V) (l r : DVPair V
+    S), DVBoth V S bus I J l -> DVBoth V S bus I J r -> DVBoth V S bus I J (branch x y l r)) =>
+  (fun (zero : DVPair V S) (zeroLaw : DVBoth V S bus I J zero) =>
+  (fun (one : DVPair V S) (oneLaw : DVBoth V S bus I J one) =>
+  (fun (c5 : V -> V -> V -> DVPair V S) (p5 : forall (u1 u3 u5 : V), DVBoth V S bus I J (c5 u1 u3 u5)) =>
+  (fun (c6 : V -> V -> V -> DVPair V S) (p6 : forall (u1 u3 u5 : V), DVBoth V S bus I J (c6 u1 u3 u5)) =>
+  (fun (c10 : V -> V -> V -> DVPair V S) (p10 : forall (u1 u3 u5 : V), DVBoth V S bus I J (c10 u1 u3 u5)) =>
+  (fun (c14 : V -> V -> V -> V -> DVPair V S) (p14 : forall (u1 u3 u5 u8 : V), DVBoth V S bus I J (c14 u1 u3 u5
+    u8)) =>
+  (fun (c17 : V -> V -> DVPair V S) (p17 : forall (u1 u3 : V), DVBoth V S bus I J (c17 u1 u3)) =>
+  (fun (c19 : DVPair V S) (p19 : DVBoth V S bus I J c19) =>
+    dvZ3Finish V S bus I J (opAgree inX inY inLevel inDepth) (branch inX inY one c19) (branchLaw inX inY
+      one c19 oneLaw p19)
+    ) (dvPay V S (fxNext V S bus lit plus sat less sel may watch tail pool work inDepth) (fun (u1 : V) => branch u1 (lit
+      bvZero) zero (guard (opForce inX u1) (c17 u1))))
+      (dvPayLaw V S bus I J plus sel may watch edit back (fxNext V S bus lit plus sat less sel may watch tail pool work
+        inDepth) (dvNext V lit plus sat less sel may watch work inDepth) (fxCharge V S bus lit plus sat less sel
+        may watch tail pool work inDepth (fgAccess V S raw lit plus less sel may watch tail pool ready)) (dvNextLaw V lit plus sat less sel may watch work inDepth) (fun (u1 : V)
+        => branch u1 (lit bvZero) zero (guard (opForce inX u1) (c17 u1))) (fun (u1 : V) => branchLaw u1 (lit
+        bvZero) zero (guard (opForce inX u1) (c17 u1)) zeroLaw (guardLaw (opForce inX u1) (c17 u1) (p17
+        u1))))
+    ) (fun (u1 u3 : V) => dvNested V S bus I J (opForce inY u1) (fun (u5 : V) => branch u5 (lit bvZero) zero
+      (branch u3 u5 one (dvPay V S (fxRank V S bus lit plus sat less sel may watch tail pool work u3 u1) (c14 u1 u3
+      u5)))))
+      (fun (u1 u3 : V) => dvNestedLaw V S bus I J (opForce inY u1) (fun (u5 : V) => branch u5 (lit bvZero)
+        zero (branch u3 u5 one (dvPay V S (fxRank V S bus lit plus sat less sel may watch tail pool work u3 u1) (c14
+        u1 u3 u5)))) (fun (u5 : V) => branchLaw u5 (lit bvZero) zero (branch u3 u5 one (dvPay V S (fxRank V
+        S bus lit plus sat less sel may watch tail pool work u3 u1) (c14 u1 u3 u5))) zeroLaw (branchLaw u3 u5 one
+        (dvPay V S (fxRank V S bus lit plus sat less sel may watch tail pool work u3 u1) (c14 u1 u3 u5)) oneLaw
+        (dvPayLaw V S bus I J plus sel may watch edit back (fxRank V S bus lit plus sat less sel may watch tail pool work
+        u3 u1) (dvRank V lit plus sat less sel may watch work u3 u1) (fxLevel V S bus lit plus sat less sel may
+        watch tail pool work u3 u1 (fgAccess V S raw lit plus less sel may watch tail pool ready)) (dvRankLaw dvNextLaw V lit plus sat less sel may watch work u3 u1) (c14 u1 u3
+        u5) (p14 u1 u3 u5)))))
+    ) (fun (u1 u3 u5 u8 : V) => dvPay V S (fxRank V S bus lit plus sat less sel may watch tail pool work u5 u1) (fun (u9 :
+      V) => dvFork V S less u8 u9 (guard (opUnfold u5 u1) (fun (u27 : V) => (finishCall (opAgree u3 u27 inLevel
+      u1)))) (branch u8 (lit bvZero) (c6 u1 u3 u5) (branch u8 u9 (c10 u1 u3 u5) (guard (opUnfold u3 u1) (fun
+      (u22 : V) => (finishCall (opAgree u22 u5 inLevel u1))))))))
+      (fun (u1 u3 u5 u8 : V) => dvPayLaw V S bus I J plus sel may watch edit back (fxRank V S bus lit plus sat
+        less sel may watch tail pool work u5 u1) (dvRank V lit plus sat less sel may watch work u5 u1) (fxLevel V S bus
+        lit plus sat less sel may watch tail pool work u5 u1 (fgAccess V S raw lit plus less sel may watch tail pool ready)) (dvRankLaw dvNextLaw V lit plus sat less sel may watch
+        work u5 u1) (fun (u9 : V) => dvFork V S less u8 u9 (guard (opUnfold u5 u1) (fun (u27 : V) => (finishCall
+        (opAgree u3 u27 inLevel u1)))) (branch u8 (lit bvZero) (c6 u1 u3 u5) (branch u8 u9 (c10 u1 u3 u5) (guard
+        (opUnfold u3 u1) (fun (u22 : V) => (finishCall (opAgree u22 u5 inLevel u1))))))) (fun (u9 : V) =>
+        dvForkLaw V S bus I J less u8 u9 (guard (opUnfold u5 u1) (fun (u27 : V) => (finishCall (opAgree u3 u27
+        inLevel u1)))) (branch u8 (lit bvZero) (c6 u1 u3 u5) (branch u8 u9 (c10 u1 u3 u5) (guard (opUnfold u3
+        u1) (fun (u22 : V) => (finishCall (opAgree u22 u5 inLevel u1)))))) (guardLaw (opUnfold u5 u1) (fun (u27
+        : V) => (finishCall (opAgree u3 u27 inLevel u1))) (fun (u27 : V) => (finishCallLaw (opAgree u3 u27
+        inLevel u1)))) (branchLaw u8 (lit bvZero) (c6 u1 u3 u5) (branch u8 u9 (c10 u1 u3 u5) (guard (opUnfold u3
+        u1) (fun (u22 : V) => (finishCall (opAgree u22 u5 inLevel u1))))) (p6 u1 u3 u5) (branchLaw u8 u9 (c10 u1
+        u3 u5) (guard (opUnfold u3 u1) (fun (u22 : V) => (finishCall (opAgree u22 u5 inLevel u1)))) (p10 u1 u3
+        u5) (guardLaw (opUnfold u3 u1) (fun (u22 : V) => (finishCall (opAgree u22 u5 inLevel u1))) (fun (u22 :
+        V) => (finishCallLaw (opAgree u22 u5 inLevel u1))))))))
+    ) (fun (u1 u3 u5 : V) => dvNested V S bus I J (opProbe u3 u5 inLevel u1) (fun (u13 : V) => branch u13 (lit
+      bvZero) (guard (opUnfold u3 u1) (fun (u15 : V) => (guard (opUnfold u5 u1) (fun (u17 : V) => finishCall
+      (opAgree u15 u17 inLevel u1))))) one))
+      (fun (u1 u3 u5 : V) => dvNestedLaw V S bus I J (opProbe u3 u5 inLevel u1) (fun (u13 : V) => branch u13
+        (lit bvZero) (guard (opUnfold u3 u1) (fun (u15 : V) => (guard (opUnfold u5 u1) (fun (u17 : V) =>
+        finishCall (opAgree u15 u17 inLevel u1))))) one) (fun (u13 : V) => branchLaw u13 (lit bvZero) (guard
+        (opUnfold u3 u1) (fun (u15 : V) => (guard (opUnfold u5 u1) (fun (u17 : V) => finishCall (opAgree u15 u17
+        inLevel u1))))) one (guardLaw (opUnfold u3 u1) (fun (u15 : V) => (guard (opUnfold u5 u1) (fun (u17 :
+        V) => finishCall (opAgree u15 u17 inLevel u1)))) (fun (u15 : V) => (guardLaw (opUnfold u5 u1) (fun (u17
+        : V) => finishCall (opAgree u15 u17 inLevel u1)) (fun (u17 : V) => finishCallLaw (opAgree u15 u17
+        inLevel u1))))) oneLaw))
+    ) (fun (u1 u3 u5 : V) => dvNested V S bus I J (opMatch u3 u5 inLevel u1) (fun (u32 : V) => branch u32 (lit
+      bvZero) (c5 u1 u3 u5) one))
+      (fun (u1 u3 u5 : V) => dvNestedLaw V S bus I J (opMatch u3 u5 inLevel u1) (fun (u32 : V) => branch u32
+        (lit bvZero) (c5 u1 u3 u5) one) (fun (u32 : V) => branchLaw u32 (lit bvZero) (c5 u1 u3 u5) one (p5
+        u1 u3 u5) oneLaw))
+    ) (fun (u1 u3 u5 : V) => (dvLoad V S bus plus sel image watch) u3 (lit bvZero) (fun (u34 : V) => branch u34
+      (lit bvFive) (finishCall (opEta u3 u5 inLevel u1)) (finishCall (opEta u5 u3 inLevel u1))))
+      (fun (u1 u3 u5 : V) => (dvLoadLaw V S bus I J plus sel image watch (fgFetch V S raw lit plus less sel tail ready) gaps) u3
+        (lit bvZero) (fun (u34 : V) => branch u34 (lit bvFive) (finishCall (opEta u3 u5 inLevel u1)) (finishCall
+        (opEta u5 u3 inLevel u1))) (fun (u34 : V) => branchLaw u34 (lit bvFive) (finishCall (opEta u3 u5 inLevel
+        u1)) (finishCall (opEta u5 u3 inLevel u1)) (finishCallLaw (opEta u3 u5 inLevel u1)) (finishCallLaw
+        (opEta u5 u3 inLevel u1))))
+    ) (dvReturn V S (lit bvOne))
+      (dvReturnLaw V S bus I J (lit bvOne))
+    ) (dvReturn V S (lit bvZero))
+      (dvReturnLaw V S bus I J (lit bvZero))
+    ) (dvFork V S (BCIdent V))
+      (dvForkLaw V S bus I J (BCIdent V))
+    ) (eqGuard94 V S bus I J (lit bvZero))
+      (eqGuardLaw94 V S bus I J (lit bvZero))
+    ) (eqTail94 V S bus I J)
+      (eqTailLaw94 V S bus I J)
+  (step inX inY inLevel inDepth)
+
+theorem dvDoSame (V S : Type1) (raw : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop) (sel : VRSel V)
+  (ready : FXReady V S raw sel) (image : VRHeap V) (tail pool work limit : V) (may watch : DVEdit V) (I J : VRHeap V -> Prop) (edit : DVSteps V sel may I)
+    (back : DVBack V plus sel may watch J) (gaps : DVGaps V plus sel watch image J) (opSame : V -> V -> V -> VROp V) (opExact : V -> V -> V -> VROp V) (opEval : V -> V
+  -> V -> VROp V) (opAgree : V -> V -> V -> V -> VROp V) (step : VRStepSame V lit plus sat less sel image
+  tail pool opSame opExact opEval opAgree) :
+  (let bus := fgMarked V S raw lit plus less sel tail;
+    DVStepSame V S raw lit plus sat less sel tail pool work limit may watch (fun (a b c : V) => dvOp V S bus I J (opSame
+      a b c)) (fun (a b c : V) => dvOp V S bus I J (opExact a b c)) (fun (a b c : V) => dvOp V S bus I J (opEval a b c))
+      (fun (a b c d : V) => dvOp V S bus I J (opAgree a b c d))) :=
+  let bus := fgMarked V S raw lit plus less sel tail;
+  fun (inX inY inDepth : V) =>
+  (fun (c2 : V -> DVPair V S) (p2 : forall (u2 : V), DVBoth V S bus I J (c2 u2)) =>
+  (fun (c3 : DVPair V S) (p3 : DVBoth V S bus I J c3) =>
+    dvZ3Finish V S bus I J (opSame inX inY inDepth) (dvNested V S bus I J (opExact inX inY inDepth) (fun (u0 :
+      V) => (dvFork V S (BCIdent V)) u0 (lit bvZero) c3 (dvReturn V S (lit bvOne)))) (dvNestedLaw V S bus I J
+      (opExact inX inY inDepth) (fun (u0 : V) => (dvFork V S (BCIdent V)) u0 (lit bvZero) c3 (dvReturn V S
+      (lit bvOne))) (fun (u0 : V) => (dvForkLaw V S bus I J (BCIdent V)) u0 (lit bvZero) c3 (dvReturn V S (lit
+      bvOne)) p3 (dvReturnLaw V S bus I J (lit bvOne))))
+    ) (eqGuard94 V S bus I J (lit bvZero) (opEval inX (lit bvZero) inDepth) c2)
+      (eqGuardLaw94 V S bus I J (lit bvZero) (opEval inX (lit bvZero) inDepth) c2 p2)
+    ) (fun (u2 : V) => (eqGuard94 V S bus I J (lit bvZero)) (opEval inY (lit bvZero) inDepth) (fun (u4 : V) =>
+      eqTail94 V S bus I J (opAgree u2 u4 (lit bvZero) inDepth)))
+      (fun (u2 : V) => (eqGuardLaw94 V S bus I J (lit bvZero)) (opEval inY (lit bvZero) inDepth) (fun (u4 : V)
+        => eqTail94 V S bus I J (opAgree u2 u4 (lit bvZero) inDepth)) (fun (u4 : V) => eqTailLaw94 V S bus I J
+        (opAgree u2 u4 (lit bvZero) inDepth)))
+  (step inX inY inDepth)

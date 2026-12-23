@@ -1,0 +1,86 @@
+import BindSharedWords
+import BindClosedFlow
+import BindProjection
+
+# A whole persistent triple must start at a nonzero, aligned address
+# inside the checked used prefix of bknPool. Inference obtains a disjoint private arena per trial.
+def BWHeld (V : Type1) (lit : W64 -> V) (m sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter p : V) : Prop :=
+  forall (P : Prop), (BCDiff V p (lit bvZero) -> BCNever (less p pool) ->
+    less (sat p pool) (lit bfArenaBytes) -> BCIdent V (band (sat p pool) (lit bfAlignmentMask)) (lit bvZero) ->
+      BCNever (less (lit bvProofLimit) (m meter (lit bvZero))) ->
+      less (sat p pool) (mul (m meter (lit bvZero)) (lit bpSpaceWord)) -> P) -> P
+
+def bwRef (V : Type1) (lit : W64 -> V) (m plus mul : V -> V -> V) (table i : V) : V :=
+  m (plus table (mul i (lit bvStride))) (lit bvSixteen)
+
+def BWEarlier (V : Type1) (lit : W64 -> V) (m plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (p table i : V) : Prop :=
+  forall (P : Prop), (forall (j : V), less j i -> BCIdent V (bwRef V lit m plus mul table j) p -> P) -> P
+
+# Only these five constructors. The two binder forms share one rule.
+# An occurrence of a global is the actual reference from a strictly
+# earlier row, never a mere type or name supplied by the proof.
+def BWTerm (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (table i d p : V) : Prop :=
+  let held := BWHeld V lit m sat mul band less pool meter;
+  let tag := fun (t : V) => m t (lit bvZero);
+  let a := fun (t : V) => m t (lit bvEight);
+  let b := fun (t : V) => m t (lit bvSixteen);
+  forall (J : V -> V -> Prop)
+    (sort : forall (k t : V), held t -> BCIdent V (tag t) (lit bvZero) ->
+      less (a t) (lit bpSpaceWord) -> BCIdent V (b t) (lit bvZero) -> J k t)
+    (local : forall (k t : V), held t -> BCIdent V (tag t) (lit bvOne) ->
+      BCDiff V (a t) (lit bvZero) -> BCNever (less k (a t)) -> BCIdent V (b t) (lit bvZero) -> J k t)
+    (global : forall (k t : V), held t -> BCIdent V (tag t) (lit bvTwo) ->
+      BWEarlier V lit m plus mul less t table i -> J k t)
+    (apply : forall (k t : V), held t -> BCIdent V (tag t) (lit bvSix) ->
+      J k (a t) -> J k (b t) -> J k t)
+    (binder : forall (k t : V), held t ->
+      (forall (Q : Prop), (BCIdent V (tag t) (lit bvFour) -> Q) -> (BCIdent V (tag t) (lit bvFive) -> Q) -> Q) ->
+      J k (a t) -> J (plus k (lit bvOne)) (b t) -> J k t), J d p
+
+def BWRow (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (table i : V) : Prop :=
+  let held := BWHeld V lit m sat mul band less pool meter;
+  let r := bwRef V lit m plus mul table i;
+  let decl := m r (lit bvSixteen);
+  let kind := m decl (lit bvZero);
+  let closed := BWTerm V lit m plus sat mul band less pool meter table i (lit bvZero);
+  forall (P : Prop), (held r -> BCIdent V (m r (lit bvZero)) (lit bvTwo) -> held decl ->
+    (forall (Q : Prop), (BCIdent V kind (lit bvSeven) -> Q) -> (BCIdent V kind (lit bvEight) -> Q) -> Q) ->
+    closed (m decl (lit bvEight)) -> closed (m decl (lit bvSixteen)) -> P) -> P
+
+# Hints use their own scratch; allow absolutely any contents and slot
+# replies. In particular, never postulate a correct or fresh index.
+def bwSlotAny (V : Type1) (p : V) (k : V -> BVPost V) (post : V -> Prop) : Prop :=
+  forall (P : Prop), (forall (x : V), k x post -> P) -> P
+
+def bwGuess (V : Type1) (p i : V) : (V -> BVPost V) -> BVPost V := bwSlotAny V p
+
+def bwMark (V : Type1) (p i x : V) (next : BVPost V) : BVPost V := next
+
+def bwWitness (V : Type1) (code : BVPost V) (r : V) : Prop := code (BCIdent V r)
+
+def bwAddr (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (p : V) : BVPost V :=
+  Plan_bwResident V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul band plus plus plus plus
+    (bvOff V) (bvOff V) (bvOff V) (bwGuess V) (bvOff V) (bvRead V m)
+    (bvNoStore V) (bwMark V) (bvNoStore V) (bvNoStore V) pool meter p
+
+def bwBack (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (p table i : V) : BVPost V :=
+  Plan_bwPrior V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus mul band plus plus plus plus
+    (bvOff V) (bvOff V) (bvOff V) (bwGuess V) (bvOff V) (bvRead V m)
+    (bvNoStore V) (bwMark V) (bvNoStore V) (bvNoStore V) (bwSlotAny V) p table i
+
+def BWAddr : Prop := forall (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (p r : V),
+  bwWitness V (bwAddr V lit m plus sat mul band less pool meter p) r -> BCDiff V r (lit bvZero) -> BWHeld V lit m sat mul band less pool meter p
+
+def BWBack : Prop := forall (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (p table i r : V),
+  bwWitness V (bwBack V lit m plus sat mul band less pool meter p table i) r -> BCDiff V r (lit bvZero) ->
+  BWEarlier V lit m plus mul less p table i

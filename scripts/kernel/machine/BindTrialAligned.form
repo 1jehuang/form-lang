@@ -1,0 +1,56 @@
+import BindRangeBase
+import BindWiring
+import BindTrialChoice
+
+# A trial checks alignment by the low three bits of each address. No
+# pair of distinct words is assumed to have disjoint physical footprints.
+def fyDigit (V : Type1) (inc : V -> V) (top x y : V) : Prop :=
+  forall (P : Prop), (BCDiff V x top -> BCIdent V (inc x) y -> P) -> P
+
+def fyCount (V : Type1) (lit : W64 -> V) (inc : V -> V) : Prop :=
+  let at := fyDigit V inc (lit bvSeven);
+  forall (P : Prop), (at (lit bvZero) (lit bvOne) -> at (lit bvOne) (lit bvTwo) ->
+    at (lit bvTwo) (lit bvThree) -> at (lit bvThree) (lit bvFour) ->
+    at (lit bvFour) (lit bvFive) -> at (lit bvFive) (lit bvSix) -> at (lit bvSix) (lit bvSeven) -> P) -> P
+
+def fyCarry (V : Type1) (lit : W64 -> V) (inc low : V -> V) : Prop :=
+  forall (p : V), BCDiff V (low p) (lit bvSeven) -> BCIdent V (low (inc p)) (inc (low p))
+
+def fyAt (V : Type1) (plus : V -> V -> V) (low : V -> V) (p i : V) : Prop :=
+  BCIdent V (low (plus p i)) i
+
+def FYAdvance : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (inc low : V -> V),
+  BNRight V (lit bvZero) inc plus -> fyCarry V lit inc low -> forall (p i j : V),
+    fyDigit V inc (lit bvSeven) i j -> fyAt V plus low p i -> fyAt V plus low p j
+
+def FYLane : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (inc low : V -> V),
+  BNRight V (lit bvZero) inc plus -> fyCarry V lit inc low -> fyCount V lit inc ->
+    forall (p : V), fyAligned V lit low p -> forall (i : V), BMLane V lit i -> fyAt V plus low p i
+
+def FYNoAlias : Prop := forall (V : Type1) (plus : V -> V -> V) (low : V -> V),
+  (forall (a b : V), BCIdent V (plus a b) (plus b a)) -> BMAdd V plus -> forall (a p i j : V),
+    fyAt V plus low a i -> fyAt V plus low p j -> BCDiff V p a -> BCDiff V (plus a i) (plus p j)
+
+def fyLaws (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (inc low : V -> V) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (BNReach V z inc -> BNInject V inc -> BNPlus V z inc plus ->
+    BCDiff V z (lit bvOne) -> fyCarry V lit inc low -> fyCount V lit inc -> P) -> P
+
+def FYDistinct : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (inc low : V -> V),
+  fyLaws V lit plus inc low -> forall (P : Prop), (BMAdd V plus -> BCDiff V (lit bvZero) (lit bvOne) ->
+    (forall (p : V), BCIdent V (plus p (lit bvZero)) p) -> fxIsolated V lit plus (fyAligned V lit low) -> P) -> P
+
+def FYSelect : Prop := forall (V : Type1) (lit : W64 -> V) (bit : BDProbe V) (join : BMJoin V)
+    (split : V -> V -> V) (sel : VRSel V), BDWire V lit bit join split ->
+    BCIdent (VRSel V) (bdMux V lit bit) sel -> BCDiff V (lit bvZero) (lit bvOne) -> forall (P : Prop),
+    (BMCodec V lit join split -> BMSplit V -> BMSelect V sel ->
+      BSFinite V V sel (bdEqual V lit bit) -> BSExact V (bdEqual V lit bit) -> P) -> P
+
+def FYBus : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (inc low : V -> V)
+    (bit : BDProbe V) (join : BMJoin V) (split : V -> V -> V) (sel : VRSel V),
+  fyLaws V lit plus inc low -> BDWire V lit bit join split -> BCIdent (VRSel V) (bdMux V lit bit) sel ->
+  let legal := fyAligned V lit low;
+  forall (P : Prop), (BMCodec V lit join split -> BMAdd V plus -> BMSplit V -> BMSelect V sel ->
+    fxIsolated V lit plus legal ->
+    BSFinite V V sel (bdEqual V lit bit) -> BSExact V (bdEqual V lit bit) ->
+    (forall (p : V), BCIdent V (plus p (lit bvZero)) p) -> P) -> P

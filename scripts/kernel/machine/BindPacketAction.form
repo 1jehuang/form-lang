@@ -1,0 +1,64 @@
+import BindPacketStack
+
+# A decoded instruction, independent of label names and the program's
+# continuations. Each arm fixes the next positions on both stacks and
+# the effect on heap, including the table destination of each commit.
+def ftAction (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V) (after : FTPoint V S)
+    (p table n m base top floor f d i : V) (s : S) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let e := lit bvEight;
+  let k := get s p z;
+  let a := get s p e;
+  let slots := sat top floor;
+  let pair := ftCombine V S lit plus sat mul less get put nodes words terms after p table n m base top;
+  let nonleaf := fun (P : Prop) => BCNever (less k (lit bvThree)) -> BCNever (less e k) -> BCIdent V a z -> P;
+  let close := fun (P : Prop) => nonleaf (BCDiff V k (lit bvThree) -> P);
+  let high := fun (P : Prop) => close (BCNever (less k (lit bvSix)) -> P);
+  forall (P : Prop),
+    (less k (lit bvThree) -> forall (x : V) (u : S),
+      ftValue V S lit plus sat mul less get nodes k a d table i s x u -> BCDiff V x z ->
+      feTerms V lit plus less terms top ->
+      after p table n m base (plus top e) floor f d i (put u top z x) -> P) ->
+    nonleaf (BCIdent V k (lit bvThree) -> BCDiff V slots z -> less d (lit ftFrames) -> feFloors V lit plus less frames f ->
+      after p table n m base top top (plus f e) (plus d o) i (put s f z floor) -> P) ->
+    close (less k (lit bvSix) -> BCDiff V d z -> BCIdent V slots e -> feFloors V lit plus less frames (sat f e) ->
+      pair (get s (sat f e) z) (sat f e) (sat d o) i k s -> P) ->
+    high (BCIdent V k (lit bvSix) -> BCNever (less slots (lit bvSixteen)) ->
+      pair floor f d i k s -> P) ->
+    high (BCDiff V k (lit bvSix) -> BCIdent V d z -> BCIdent V slots (lit bvSixteen) -> less i n ->
+      forall (x : V) (u : S), ftPosted V S lit plus sat mul less get put nodes words k base table i s x u ->
+      BCDiff V x z -> after p table n m base base floor f d (plus i o) u -> P) -> P
+
+# The limits are on the actual header and received file size. Neither
+# the count nor the initial stack state is supplied by the producer.
+def ftHeader (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (terms frames : V) (I : FTPoint V S)
+    (data size table n : V) (s : S) : Prop :=
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let m := get s data z;
+  forall (P : Prop), (BCDiff V n z -> BCNever (less (lit ftRows) n) -> BCNever (less size e) ->
+    BCDiff V m z -> BCNever (less (lit ftCount) m) -> BCIdent V (plus (mul m (lit bvSixteen)) e) size ->
+    I (plus data e) table n m terms terms terms frames z z s -> P) -> P
+
+def FTOpen : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S)
+    (v : V) (t : S) (I : FTPoint V S), BCDiff V v (lit bvZero) -> ftRun V S v t loop I ->
+  forall (data size table n : V) (s : S),
+    bxRun V S (ftOpen V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next
+      data size table n) s v t -> ftHeader V S lit plus mul less get terms frames I data size table n s
+
+def FTStep : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S)
+    (v : V) (t : S) (I : FTPoint V S), BCDiff V v (lit bvZero) ->
+  ftRun V S v t next I -> ftPushRun V S lit plus less terms put v t push I ->
+  ftPopRun V S lit plus sat mul less get put nodes words terms v t cut I ->
+  ftRun V S v t (ftStep V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next) (ftAction V S lit plus sat mul less get put nodes words terms frames I)

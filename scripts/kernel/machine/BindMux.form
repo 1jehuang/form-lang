@@ -1,0 +1,86 @@
+import BindNumbers
+
+# A bit is observed as one of two projections on data, not an arbitrary function.
+def BSBit (D : Type1) : Type1 := D -> D -> D
+def BSZero (D : Type1) (x y : D) : D := x
+def BSOne (D : Type1) (x y : D) : D := y
+def BSView (D : Type1) (b : BSBit D) : Prop :=
+  forall (P : BSBit D -> Prop), P (BSZero D) -> P (BSOne D) -> P b
+
+def BSSelect (A D : Type1) : Type1 := A -> A -> D -> D -> D
+def BSEnd (A D : Type1) (p q : A) (x y : D) : D := x
+def BSNode (A D : Type1) (b : A -> BSBit D) (s : BSSelect A D) (p q : A) (x y : D) : D :=
+  b p (b q (s p q x y) y) (b q y (s p q x y))
+
+# Fold the same finite sequence into a mux and a bitwise agreement relation.
+def BSAll (A : Type1) (p q : A) : Prop := forall (P : Prop), P -> P
+def BSMore (A D : Type1) (b : A -> BSBit D) (r : A -> A -> Prop) (p q : A) : Prop :=
+  forall (P : Prop), (BCIdent (BSBit D) (b p) (b q) -> r p q -> P) -> P
+
+def BSFinite (A D : Type1) (s : BSSelect A D) (r : A -> A -> Prop) : Prop :=
+  forall (F : BSSelect A D -> (A -> A -> Prop) -> Prop), F (BSEnd A D) (BSAll A) ->
+    (forall (b : A -> BSBit D) (t : BSSelect A D) (u : A -> A -> Prop),
+      (forall (a : A), BSView D (b a)) -> F t u -> F (BSNode A D b t) (BSMore A D b u)) -> F s r
+
+def BSInv (A D : Type1) (s : BSSelect A D) (r : A -> A -> Prop) : Prop :=
+  forall (p q : A) (x y : D) (P : Prop),
+    (BCIdent D (s p p x y) x -> (BCNever (r p q) -> BCIdent D (s p q x y) y) -> P) -> P
+
+theorem bsRefl (D : Type1) (x : D) : BCIdent D x x := fun (P : D -> Prop) (h : P x) => h
+
+theorem bsHit (D : Type1) (a : BSBit D) (v : BSView D a) (z x y : D) (h : BCIdent D z x) :
+    BCIdent D (a (a z y) (a y z)) x :=
+  v (fun (b : BSBit D) => BCIdent D (b (b z y) (b y z)) x) h h
+
+theorem bsMiss (D : Type1) (a b : BSBit D) (va : BSView D a) (vb : BSView D b) (z y : D) :
+    (BCIdent (BSBit D) a b -> BCIdent D z y) -> BCIdent D (a (b z y) (b y z)) y :=
+  let goal := fun (c d : BSBit D) => (BCIdent (BSBit D) c d -> BCIdent D z y) ->
+    BCIdent D (c (d z y) (d y z)) y;
+  va (fun (c : BSBit D) => goal c b)
+    (vb (goal (BSZero D))
+      (fun (h : BCIdent (BSBit D) (BSZero D) (BSZero D) -> BCIdent D z y) => h (bsRefl (BSBit D) (BSZero D)))
+      (fun (h : BCIdent (BSBit D) (BSZero D) (BSOne D) -> BCIdent D z y) => bsRefl D y))
+    (vb (goal (BSOne D))
+      (fun (h : BCIdent (BSBit D) (BSOne D) (BSZero D) -> BCIdent D z y) => bsRefl D y)
+      (fun (h : BCIdent (BSBit D) (BSOne D) (BSOne D) -> BCIdent D z y) => h (bsRefl (BSBit D) (BSOne D))))
+
+theorem bsFold (A D : Type1) (s : BSSelect A D) (r : A -> A -> Prop) (bits : BSFinite A D s r) :
+    BSInv A D s r :=
+  bits (BSInv A D)
+    (fun (p q : A) (x y : D) (P : Prop) (k : BCIdent D x x -> (BCNever (BSAll A p q) -> BCIdent D x y) -> P) =>
+      k (bsRefl D x) (fun (n : BCNever (BSAll A p q)) => n (BCIdent D x y) (fun (Q : Prop) (h : Q) => h)))
+    (fun (b : A -> BSBit D) (t : BSSelect A D) (u : A -> A -> Prop)
+      (view : forall (a : A), BSView D (b a)) (ih : BSInv A D t u)
+      (p q : A) (x y : D) (P : Prop)
+      (k : BCIdent D (BSNode A D b t p p x y) x ->
+        (BCNever (BSMore A D b u p q) -> BCIdent D (BSNode A D b t p q x y) y) -> P) =>
+      ih p q x y P (fun (hit : BCIdent D (t p p x y) x)
+        (miss : BCNever (u p q) -> BCIdent D (t p q x y) y) =>
+        k (bsHit D (b p) (view p) (t p p x y) x y hit)
+          (fun (n : BCNever (BSMore A D b u p q)) =>
+            bsMiss D (b p) (b q) (view p) (view q) (t p q x y) y
+              (fun (e : BCIdent (BSBit D) (b p) (b q)) =>
+                miss (fun (Q : Prop) (h : u p q) => n Q
+                  (fun (R : Prop) (f : BCIdent (BSBit D) (b p) (b q) -> u p q -> R) => f e h))))))
+
+# The address encoding must be injective. No condition on stored data.
+def BSExact (A : Type1) (r : A -> A -> Prop) : Prop :=
+  forall (p q : A), r p q -> BCIdent A p q
+
+def BRSelector : Prop :=
+  forall (A D : Type1) (s : BSSelect A D) (r : A -> A -> Prop),
+    BSFinite A D s r -> BSExact A r -> forall (P : Prop),
+    ((forall (p : A) (x y : D), BCIdent D (s p p x y) x) ->
+      (forall (p q : A) (x y : D), BCDiff A p q -> BCIdent D (s p q x y) y) -> P) -> P
+
+theorem brSelector : BRSelector :=
+  fun (A D : Type1) (s : BSSelect A D) (r : A -> A -> Prop) (bits : BSFinite A D s r)
+    (inj : BSExact A r) (P : Prop)
+    (k : (forall (p : A) (x y : D), BCIdent D (s p p x y) x) ->
+      (forall (p q : A) (x y : D), BCDiff A p q -> BCIdent D (s p q x y) y) -> P) =>
+    let inv := bsFold A D s r bits;
+    k (fun (p : A) (x y : D) => inv p p x y (BCIdent D (s p p x y) x)
+        (fun (h : BCIdent D (s p p x y) x) (m : BCNever (r p p) -> BCIdent D (s p p x y) y) => h))
+      (fun (p q : A) (x y : D) (d : BCDiff A p q) => inv p q x y (BCIdent D (s p q x y) y)
+        (fun (h : BCIdent D (s p p x y) x) (m : BCNever (r p q) -> BCIdent D (s p q x y) y) =>
+          m (fun (Q : Prop) (e : r p q) => d Q (inj p q e))))

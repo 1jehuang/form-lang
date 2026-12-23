@@ -1,0 +1,88 @@
+import BindPacketAction
+
+# Finite executions of all four jumps. Every edge to the preceding
+# layer invokes the actual target with its live parameters. At the
+# empty layer none of the labels can reach a return continuation.
+def ftBottom (V S : Type1) (p table n m base top floor f d i : V) : BXCode V S := bxBlock V S
+def ftBlocked (V S : Type1) (p table n m base top floor f d i x : V) : BXCode V S := bxBlock V S
+
+def FTLabel (V S : Type1) : Type1 := FTLoop V S -> FTExt V S -> FTExt V S -> FTLoop V S -> Prop
+
+def ftRaised (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (J : FTLabel V S) : Prop :=
+  forall (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S),
+    J loop cut push next ->
+    J (ftStep V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next)
+      (ftPop V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next)
+      (ftSave V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next)
+      (ftMore V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next)
+
+def ftLayers (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S) : Prop :=
+  let idle := ftBottom V S;
+  let none := ftBlocked V S;
+  forall (J : FTLabel V S), J idle none none idle -> ftRaised V S lit plus sat mul less get put nodes words terms frames J ->
+    J loop cut push next
+
+def ftDecode (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V) (data size table n : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S),
+    ftLayers V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next ->
+    bxRun V S (ftOpen V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next
+      data size table n) s v t -> P) -> P
+
+# Fold over physical actions in order: read two words at this cursor,
+# consume the indicated stack action and either reach the exact final
+# stack or continue at the incremented cursor and decremented count.
+def ftConsume (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V)
+    (v : V) (t : S) (I : FTPoint V S) : Prop :=
+  let action := ftAction V S lit plus sat mul less get put nodes words terms frames (ftAfter V S lit plus sat v t I);
+  forall (p table n m base top floor f d i : V) (s : S), action p table n m base top floor f d i s -> I p table n m base top floor f d i s
+
+def ftReceipt (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V) (data size table n : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (I : FTPoint V S), ftConsume V S lit plus sat mul less get put nodes words terms frames v t I ->
+    ftHeader V S lit plus mul less get terms frames I data size table n s
+
+def ftJoint (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V) (v : V) (t : S) (I : FTPoint V S)
+    (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S) : Prop :=
+  let after := ftAfter V S lit plus sat v t I;
+  forall (P : Prop), (ftRun V S v t loop I ->
+    ftPopRun V S lit plus sat mul less get put nodes words terms v t cut after ->
+    ftPushRun V S lit plus less terms put v t push after -> ftRun V S v t next after -> P) -> P
+
+def FTIdle : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V)
+    (v : V) (t : S) (I : FTPoint V S),
+  let idle := ftBottom V S;
+  let none := ftBlocked V S;
+  ftJoint V S lit plus sat mul less get put nodes words terms frames v t I idle none none idle
+
+def FTRaised : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (v : V) (t : S) (I : FTPoint V S),
+  BCDiff V v (lit bvZero) -> ftConsume V S lit plus sat mul less get put nodes words terms frames v t I ->
+  ftRaised V S lit plus sat mul less get put nodes words terms frames
+    (ftJoint V S lit plus sat mul less get put nodes words terms frames v t I)
+
+def FTDecode : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (data size table n : V) (s : S) (v : V) (t : S),
+  ftDecode V S lit plus sat mul less get put nodes words terms frames data size table n s v t -> BCDiff V v (lit bvZero) ->
+  ftReceipt V S lit plus sat mul less get put nodes words terms frames data size table n s v t

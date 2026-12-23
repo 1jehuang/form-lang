@@ -1,0 +1,76 @@
+import BindQueueFootprint
+
+def byMarkHeadGoal (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V)
+    (d a n : V) (u w : S) : Prop :=
+  BYSerial V lit plus sat d n ->
+    BCIdent V (rd w d (lit bvZero)) (rd u a (lit bvZero))
+
+def byMarkPair (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (d a n : V) (u w : S) : Prop :=
+  forall (P : Prop),
+    ((BYBytes V S lit plus sat rd wr) d a n u w -> (byMarkHeadGoal V S lit plus sat rd) d a n u w -> P) -> P
+
+def byMarkWord (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V)
+    (d a n : V) (u w : S) : Prop :=
+  forall (j : V),
+    BCIdent V (get w j (lit bvZero)) (get u j (lit bvZero))
+theorem byCopyWords : BYCopyWords :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (lens : BYLens V S lit get rd put wr) (dst src cap : V) (s t : S)
+    (run : BYBytes V S lit plus sat rd wr dst src cap s t) =>
+  lens ((byMarkWord V S lit get) dst src cap s t)
+    (fun (bl : BYByteLens V S lit rd wr)
+      (own : forall (u : S) (p v : V), BCIdent V (get (put u p (lit bvZero) v) p (lit bvZero)) v)
+      (other : forall (u : S) (p v q : V), BCDiff V p q -> BCIdent V (get (put u p (lit bvZero) v) q (lit bvZero)) (get u q (lit bvZero)))
+      (stable : forall (u : S) (p v q : V), BCIdent V (rd (put u p (lit bvZero) v) q (lit bvZero)) (rd u q (lit bvZero)))
+      (frame : forall (u : S) (p v q : V), BCIdent V (get (wr u p (lit bvZero) v) q (lit bvZero)) (get u q (lit bvZero))) =>
+    run (byMarkWord V S lit get)
+      (fun (d a n : V) (u : S) (end : BCIdent V (rd u a (lit bvZero)) (lit bvZero)) (j : V) => frame u d (rd u a (lit bvZero)) j)
+      (fun (d a n : V) (u w : S) (nz : BCDiff V (rd u a (lit bvZero)) (lit bvZero)) (more : BCDiff V (sat n (lit bvOne)) (lit bvZero))
+        (ih : (byMarkWord V S lit get) (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne)) (wr u d (lit bvZero) (rd u a (lit bvZero))) w)
+        (j : V) (F : V -> Prop) (h : F (get w j (lit bvZero))) =>
+        frame u d (rd u a (lit bvZero)) j F (ih j F h)))
+
+
+# Carry the tail copy so BYSpare can protect the first byte.
+theorem byMarkHead : BYMarkHead :=
+  fun (spare : BYSpare) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (lens : BYLens V S lit get rd put wr) (dst src cap : V) (s t : S)
+    (run : BYBytes V S lit plus sat rd wr dst src cap s t) =>
+  lens ((byMarkHeadGoal V S lit plus sat rd) dst src cap s t)
+    (fun (bl : BYByteLens V S lit rd wr)
+      (own : forall (u : S) (p v : V), BCIdent V (get (put u p (lit bvZero) v) p (lit bvZero)) v)
+      (other : forall (u : S) (p v q : V), BCDiff V p q -> BCIdent V (get (put u p (lit bvZero) v) q (lit bvZero)) (get u q (lit bvZero)))
+      (stable : forall (u : S) (p v q : V), BCIdent V (rd (put u p (lit bvZero) v) q (lit bvZero)) (rd u q (lit bvZero)))
+      (frame : forall (u : S) (p v q : V), BCIdent V (get (wr u p (lit bvZero) v) q (lit bvZero)) (get u q (lit bvZero))) =>
+    bl ((byMarkHeadGoal V S lit plus sat rd) dst src cap s t)
+      (fun (read : forall (u : S) (p v : V), BCIdent V (rd (wr u p (lit bvZero) v) p (lit bvZero)) v)
+        (away : forall (u : S) (p v q : V), BCDiff V p q -> BCIdent V (rd (wr u p (lit bvZero) v) q (lit bvZero)) (rd u q (lit bvZero))) =>
+    run (byMarkPair V S lit plus sat rd wr)
+      (fun (d a n : V) (u : S) (end : BCIdent V (rd u a (lit bvZero)) (lit bvZero)) =>
+        fun (P : Prop) (k : (BYBytes V S lit plus sat rd wr) d a n u (wr u d (lit bvZero) (rd u a (lit bvZero))) -> (byMarkHeadGoal V S lit plus sat rd) d a n u (wr u d (lit bvZero) (rd u a (lit bvZero))) -> P) =>
+          k (fun (I : V -> V -> V -> S -> S -> Prop) (base : forall (i j r : V) (l : S), BCIdent V (rd l j (lit bvZero)) (lit bvZero) -> I i j r l (wr l i (lit bvZero) (rd l j (lit bvZero)))) (step : forall (i j r : V) (l f : S),
+              BCDiff V (rd l j (lit bvZero)) (lit bvZero) -> BCDiff V (sat r (lit bvOne)) (lit bvZero) ->
+              I (plus i (lit bvOne)) (plus j (lit bvOne)) (sat r (lit bvOne)) (wr l i (lit bvZero) (rd l j (lit bvZero))) f -> I i j r l f) => base d a n u end)
+            (fun (serial : BYSerial V lit plus sat d n) => read u d (rd u a (lit bvZero))))
+      (fun (d a n : V) (u w : S) (nz : BCDiff V (rd u a (lit bvZero)) (lit bvZero)) (more : BCDiff V (sat n (lit bvOne)) (lit bvZero))
+        (ih : (byMarkPair V S lit plus sat rd wr) (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne)) (wr u d (lit bvZero) (rd u a (lit bvZero))) w) =>
+        fun (P : Prop) (k : (BYBytes V S lit plus sat rd wr) d a n u w -> (byMarkHeadGoal V S lit plus sat rd) d a n u w -> P) =>
+        ih P (fun (tail : (BYBytes V S lit plus sat rd wr) (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne)) (wr u d (lit bvZero) (rd u a (lit bvZero))) w) (prev : (byMarkHeadGoal V S lit plus sat rd) (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne)) (wr u d (lit bvZero) (rd u a (lit bvZero))) w) =>
+          k (fun (I : V -> V -> V -> S -> S -> Prop) (base : forall (i j r : V) (l : S), BCIdent V (rd l j (lit bvZero)) (lit bvZero) -> I i j r l (wr l i (lit bvZero) (rd l j (lit bvZero)))) (step : forall (i j r : V) (l f : S),
+              BCDiff V (rd l j (lit bvZero)) (lit bvZero) -> BCDiff V (sat r (lit bvOne)) (lit bvZero) ->
+              I (plus i (lit bvOne)) (plus j (lit bvOne)) (sat r (lit bvOne)) (wr l i (lit bvZero) (rd l j (lit bvZero))) f -> I i j r l f) =>
+              step d a n u w nz more (tail I base step))
+            (fun (serial : BYSerial V lit plus sat d n) =>
+              serial (BCIdent V (rd w d (lit bvZero)) (rd u a (lit bvZero)))
+                (fun (ok : V -> V -> Prop) (start : ok d n)
+                  (next : forall (p r : V), ok p r -> BCDiff V (sat r (lit bvOne)) (lit bvZero) -> ok (plus p (lit bvOne)) (sat r (lit bvOne)))
+                  (skip : forall (p r : V), ok p r -> BCDiff V (sat r (lit bvOne)) (lit bvZero) ->
+                    BCNever (BYInside V lit plus sat (plus p (lit bvOne)) (sat r (lit bvOne)) p)) =>
+                  fun (F : V -> Prop) (h : F (rd w d (lit bvZero))) =>
+                    read u d (rd u a (lit bvZero)) F (spare V S lit plus sat rd wr bl (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne)) (wr u d (lit bvZero) (rd u a (lit bvZero))) w tail d (skip d n start more) F h)))))
+      ((byMarkHeadGoal V S lit plus sat rd) dst src cap s t) (fun (copy : (BYBytes V S lit plus sat rd wr) dst src cap s t) (result : (byMarkHeadGoal V S lit plus sat rd) dst src cap s t) => result)))

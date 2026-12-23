@@ -1,0 +1,92 @@
+import BindReading
+import BindSourceWords
+
+# The leading token is read at this very cursor. Pair the outer
+# source keyword with the exact tag stored in the declaration.
+def DXTag (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V) (s : S) (p k : V) : Prop :=
+  let word := get s p (lit bvZero);
+  forall (Q : Prop), (BCIdent V word (lit bvTwo) -> BCIdent V k (lit bvSeven) -> Q) ->
+    (BCIdent V word (lit bvThree) -> BCIdent V k (lit bvEight) -> Q) -> Q
+
+# Ordered source operands, before and after binding their parameters.
+def DXBody (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (take : V -> BXRel V S) (same params parse : V -> V -> V -> BXRel V S)
+    (wrap : V -> V -> V -> V -> BXRel V S) (cell credit : V) (table i kind ty value : V) (s j : S) : Prop :=
+  forall (P : Prop), (forall (a b c d e f g h : S)
+      (tok p len hit ref decl m colon x sep y : V),
+    bxField V S get s cell (lit bvZero) i ->
+    take (lit bvOne) s tok a -> BCDiff V tok (lit bvZero) ->
+    bxField V S get a tok (lit bvEight) p -> bxField V S get a tok (lit bvSixteen) len ->
+    same p len (plus table (mul i (lit bvStride))) a hit b -> BCDiff V hit (lit bvZero) ->
+    bxField V S get b (plus table (mul i (lit bvStride))) (lit bvSixteen) ref -> BCDiff V ref (lit bvZero) ->
+    bxField V S get b ref (lit bvSixteen) decl -> bxField V S get b decl (lit bvZero) kind ->
+    params (lit bvZero) (lit bvZero) (lit bvFuel) (put b credit (lit bvZero) (lit bvProofLimit)) m c ->
+    BCDiff V m (lit bvZero) -> take (lit bvColon) c colon d -> BCDiff V colon (lit bvZero) ->
+    parse (sat m (lit bvOne)) (sat m (lit bvOne)) (lit bvFuel) d x e -> BCDiff V x (lit bvZero) ->
+    wrap (lit bvFour) (lit bvZero) (sat m (lit bvOne)) x e ty f -> BCDiff V ty (lit bvZero) ->
+    bxField V S get f decl (lit bvEight) ty ->
+    take (lit bvEquals) f sep g -> BCDiff V sep (lit bvZero) ->
+    parse (sat m (lit bvOne)) (sat m (lit bvOne)) (lit bvFuel) g y h -> BCDiff V y (lit bvZero) ->
+    wrap (lit bvFive) (lit bvZero) (sat m (lit bvOne)) y h value j -> BCDiff V value (lit bvZero) ->
+    bxField V S get j decl (lit bvSixteen) value -> P) -> P
+
+def BXParsed (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (take : V -> BXRel V S) (same params parse : V -> V -> V -> BXRel V S)
+    (wrap : V -> V -> V -> V -> BXRel V S) (cell credit : V) (table i ty value : V) : Prop :=
+  forall (P : Prop), (forall (kind : V) (s j : S),
+    DXBody V S lit plus sat mul get put take same params parse wrap cell credit table i kind ty value s j -> P) -> P
+
+# The range supplied to bqqInduct starts at the original cursor and
+# excludes the first keyword of the next declaration (or the sentinel).
+def DXRange (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+    (cur : V) (s : S) (x : V) (at : (V -> Prop) -> (V -> Prop) -> Prop) : Prop :=
+  let next := fun (r : V) => plus r (lit bvStride);
+  let read := fun (r : V) => bxField V S get s (next r) (lit bvZero);
+  let eq := BCIdent V;
+  let no := BCDiff V;
+  forall (I J : V -> Prop), (bxField V S get s cur (lit bvZero) x -> I x) ->
+    (forall (r k : V), I r -> read r k -> no k (lit bvZero) -> no k (lit bvTwo) ->
+      no k (lit bvThree) -> no k (lit bvThirteen) -> I (next r)) ->
+    (forall (r k : V), I r -> read r k ->
+      (forall (P : Prop), (eq k (lit bvZero) -> P) -> (eq k (lit bvTwo) -> P) ->
+        (eq k (lit bvThree) -> P) -> (eq k (lit bvThirteen) -> P) -> P) -> J (next r)) -> at I J
+
+def DXStop (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V)
+    (cur : V) (s : S) (x y : V) : Prop :=
+  DXRange V S lit plus get cur s x (fun (I J : V -> Prop) => J y)
+
+# The saved stop y, lexer's returned memory, first alternative token
+# and every checked declaration stay together up to the cursor restore.
+def DXBatch (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (expand lex : V -> V -> V -> V -> BXRel V S) (peek : BXRel V S) (cur cell buf tok : V)
+    (entry : S -> S -> Prop) (s t : S) : Prop :=
+  let z := lit bvZero;
+  let count := fun (r : S) => get r cell z;
+  forall (I : S -> V -> Prop),
+    (forall (x y p q : V) (r u : S), DXStop V S lit plus get cur s x y ->
+      expand x y buf (plus buf (lit bvExpandLimit)) s p r -> less buf p ->
+      BCNever (less (plus buf (lit bvExpandLimit)) p) ->
+      lex buf (sat p buf) tok (plus tok (lit bvAltLimit)) r q u -> less tok q ->
+      BCIdent V (count s) (count u) -> I (put u cur z tok) y) ->
+    (forall (a b c : S) (y k : V), I a y -> entry a b -> peek b k c -> BCDiff V k z -> I c y) ->
+    forall (P : Prop), (forall (a b c : S) (y k : V), I a y -> entry a b -> peek b k c ->
+      BCIdent V k z -> BCIdent S (put c cur z y) t -> P) -> P
+
+# The counter changes only at the reset and exactly once per declaration.
+# These local frame conditions apply also within an indexed expansion.
+def BXCounter (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V)
+    (put : S -> V -> V -> V -> S) (cur cell : V) (peek : BXRel V S) : Prop :=
+  let count := fun (s : S) => get s cell (lit bvZero);
+  forall (P : Prop), ((forall (s : S) (x : V), BCIdent V x (count (put s cell (lit bvZero) x))) ->
+    (forall (s : S) (x : V), BCIdent V (count s) (count (put s cur (lit bvZero) x))) ->
+    (forall (s t : S) (k : V), peek s k t -> BCIdent V (count s) (count t)) -> P) -> P
+
+def BXOpened (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (closure : V -> V -> V -> BXRel V S) (lex : V -> V -> V -> V -> BXRel V S)
+    (src tok source : V) : Prop :=
+  forall (P : Prop), (forall (s t u : S) (p q : V), closure source src (plus src (lit bvSourceLimit)) s p t ->
+    less src p -> BCNever (less (plus src (lit bvSourceLimit)) p) ->
+    lex src (sat p src) tok (plus tok (lit bvLexLimit)) t q u -> less tok q -> P) -> P

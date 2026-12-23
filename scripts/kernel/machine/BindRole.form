@@ -1,4 +1,11 @@
 import BindReportLaw
+import BindFileEqual
+import BindRowProof
+import BindReportBound
+import BindReportProof
+import BindSpoolProof
+import BindRowBegin
+import BindRowCell
 system implements LinkProfile
 
 string bkrGrant "Grant"
@@ -7,6 +14,9 @@ string bkrSector "Sector"
 string bkrApplied "Applied.form"
 string bkrResident "Resident.form"
 string bkrLinked "LinkedKernel.form"
+string bkrGate "RecheckGate.form"
+string bkrJournal "RecheckJournal.form"
+string bkrSource "RecheckSource.form"
 string bkrForm ".form"
 string bkrBin ".bin"
 string bkrArrow " -> "
@@ -99,6 +109,15 @@ if q != 0 goto resident
 word = addr bkrLinked
 q = call bkrEqual source word
 if q != 0 goto linked
+word = addr bkrGate
+q = call bkrEqual source word
+if q != 0 goto gate
+word = addr bkrJournal
+q = call bkrEqual source word
+if q != 0 goto journal
+word = addr bkrSource
+q = call bkrEqual source word
+if q != 0 goto witness
 # All remaining jobs require full replay, with no cross-frame exports.
 return 600
 grant:
@@ -116,25 +135,70 @@ resident:
 return 602
 linked:
 return 603
+gate:
+return 597
+journal:
+return 598
+witness:
+return 599
 end
 
-# A proof job is always a single sibling module. The stem check bounds
-# both the 255-byte source name and the 259-byte spool name.
-proc bkrAppend out source
+# The proof name and the status line contain untrusted input. Keep the
+# terminator in range as well as every character copied before it.
+proc bkrCopy out src low high
+local c
+next:
+if out < low goto bad
+if out >= high goto bad
+c = load8 src
+if c == 0 goto done
+store8 out c
+src = src + 1
+out = out + 1
+goto next
+done:
+return out
+bad:
+return 0
+end
+
+proc bkrNumber out n low high
+local q digit
+q = n / 10
+if q == 0 goto last
+out = call bkrNumber out q low high
+if out == 0 goto bad
+last:
+if out < low goto bad
+if out >= high goto bad
+digit = n % 10
+out = call bgDigit out digit
+return out
+bad:
+return 0
+end
+
+proc bkrAppend out source low high
 local p word
-p = call bindText out source
+p = call bkrCopy out source low high
+if p == 0 goto bad
 word = addr bkrBin
-p = call bindText p word
+p = call bkrCopy p word low high
+if p == 0 goto bad
 store8 p 0
 return p
+bad:
+return 0
 end
 
 proc bkPath source
-local ok out p
+local ok out p limit
 ok = call bqqLName source 0
 if ok == 0 goto bad
 out = addr bkrPath
-p = call bkrAppend out source
+limit = out + 264
+p = call bkrAppend out source out limit
+if p == 0 goto bad
 return out
 bad:
 return 0
@@ -142,24 +206,31 @@ end
 
 # Rebuild independently of bkrPath so a supplied path cannot validate itself.
 proc bkReport source path bytes ptr stop
-local role line p word q ok n m c d
+local role line p word q ok n m c d limit
 if bytes < 1 goto bad
 if bytes > 8388616 goto bad
 if ptr >= stop goto bad
 role = call bkRole source
 if role == 0 goto bad
 line = addr bkrLine
-p = call bindText line source
+limit = line + 616
+p = call bkrCopy line source line limit
+if p == 0 goto bad
 word = addr bkrArrow
-q = call bindText p word
-p = call bkrAppend q source
+q = call bkrCopy p word line limit
+if q == 0 goto bad
+p = call bkrAppend q source line limit
+if p == 0 goto bad
 ok = call bkrEqual path q
 if ok == 0 goto bad
 word = addr bkrOpen
-p = call bindText p word
-p = call bindNumber p bytes
+p = call bkrCopy p word line limit
+if p == 0 goto bad
+p = call bkrNumber p bytes line limit
+if p == 0 goto bad
 word = addr bkrClose
-p = call bindText p word
+p = call bkrCopy p word line limit
+if p == 0 goto bad
 store8 p 10
 p = p + 1
 n = p - line

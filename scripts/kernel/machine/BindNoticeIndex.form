@@ -1,0 +1,89 @@
+import BindNameLookupSteps
+import BindNoticeText
+
+# The table is searched using the same hash and same-name code that
+# the reader uses. These are runs of the finite loops, not oracles.
+def flBucket (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (byte : S -> V -> V -> V)
+    (remain : V -> V -> V) (heads : V) (p n : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (f : BPArity3 V S),
+    BHFinite (BPArity3 V S) (flNone V S) (dnHashCell V S lit plus sat mul byte remain heads) f ->
+    bxRun V S (dnBucketCell V S lit plus sat mul byte remain heads f p n) s v t -> P) -> P
+
+def FLBucket : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (byte : S -> V -> V -> V)
+    (remain : V -> V -> V) (heads : V) (p n : V) (s : S) (v : V) (t : S),
+  flBucket V S lit plus sat mul byte remain heads p n s v t ->
+  forall (P : Prop), (BCIdent S s t -> DNBucket V S lit plus sat mul byte remain heads p n s v s -> P) -> P
+
+def flSame (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (get byte : S -> V -> V -> V) (p n e : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (f : BPArity3 V S),
+    BHFinite (BPArity3 V S) (flNone V S) (dnCompareCell V S lit plus sat byte) f ->
+    bxRun V S (dnSameCell V S lit plus sat get byte f p n e) s v t -> P) -> P
+
+def FLSame : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (get byte : S -> V -> V -> V) (p n e : V) (s : S) (v : V) (t : S),
+  flSame V S lit plus sat get byte p n e s v t ->
+  forall (P : Prop), (BCIdent S s t -> DNSame V S lit plus sat get byte p n e s v s -> P) -> P
+
+# Every reachable candidate was compared and missed before installing
+# a fresh entry. The index is one based, with zero reserved for empty.
+def flVisit (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (remain : V -> V -> V) (heads : V)
+    (table p n links i : V) (s : S) : Prop :=
+  let z := lit bvZero;
+  let prev := fun (a : V) => sat a (lit bvOne);
+  let entry := fun (a : V) => plus table (mul (prev a) (lit bvStride));
+  let slot := fun (a : V) => plus links (mul (prev a) (lit bvEight));
+  forall (D : V -> Prop), (forall (a : V), BCIdent V a z -> D a) ->
+    (forall (a v : V), BCDiff V a z -> DNSame V S lit plus sat get byte p n (entry a) s v s ->
+      BCIdent V v z -> D (get s (slot a) z) -> D a) -> D i
+
+def flStore (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (put : S -> V -> V -> V -> S)
+    (table count p n head links first : V) (s : S) : S :=
+  let z := lit bvZero;
+  let eight := lit bvEight;
+  let entry := plus table (mul count (lit bvStride));
+  let slot := plus links (mul count eight);
+  put (put (put (put s entry z p) entry eight n) slot z first) head z (plus count (lit bvOne))
+
+def flBlank (V S : Type1) (a b c d e f g h : V) : BXCode V S := bxBlock V S
+
+def flChain (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (remain : V -> V -> V) (heads : V) (at : V) (loop : BPArity8 V S) : BPArity8 V S :=
+  Plan_bklInsert_loop V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V)) plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (a n : V) => bxUse V S (flBucket V S lit plus sat mul byte remain heads a n))
+    (fun (a n e : V) => bxUse V S (flSame V S lit plus sat get byte a n e))
+    loop at
+
+def flChainRun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (remain : V -> V -> V) (heads : V) (f : BPArity8 V S) : Prop :=
+  forall (table count p n head links i first : V) (s : S) (v : V) (t : S),
+    bxRun V S (f table count p n head links i first) s v t -> BCDiff V v (lit bvZero) ->
+    forall (P : Prop), (flVisit V S lit plus sat mul get byte put remain heads table p n links i s ->
+      bxPost V S v t (flStore V S lit plus mul put table count p n head links first s)
+        (plus count (lit bvOne)) -> P) -> P
+
+def FLChain : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (remain : V -> V -> V) (heads : V) (at : V) (loop : BPArity8 V S),
+  flChainRun V S lit plus sat mul get byte put remain heads loop -> flChainRun V S lit plus sat mul get byte put remain heads (flChain V S lit plus sat mul get byte put remain heads at loop)
+
+def flInsert (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (remain : V -> V -> V) (heads : V) (links table count p n : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (f : BPArity8 V S),
+    BHFinite (BPArity8 V S) (flBlank V S) (flChain V S lit plus sat mul get byte put remain heads links) f ->
+    bxRun V S (Plan_bklInsert V (BXCode V S) lit (bxReturn V S)
+    (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V)) plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (a n : V) => bxUse V S (flBucket V S lit plus sat mul byte remain heads a n))
+    (fun (a n e : V) => bxUse V S (flSame V S lit plus sat get byte a n e))
+      f links table count p n) s v t -> P) -> P
+
+def FLInsert : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (get byte : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (remain : V -> V -> V) (heads : V) (links table count p n : V) (s : S) (v : V) (t : S),
+  flInsert V S lit plus sat mul get byte put remain heads links table count p n s v t -> BCDiff V v (lit bvZero) ->
+  forall (P : Prop), (forall (head : V), DNBucket V S lit plus sat mul byte remain heads p n s head s ->
+    flVisit V S lit plus sat mul get byte put remain heads table p n links (get s head (lit bvZero)) s ->
+    bxPost V S v t (flStore V S lit plus mul put table count p n head links (get s head (lit bvZero)) s)
+      (plus count (lit bvOne)) -> P) -> P

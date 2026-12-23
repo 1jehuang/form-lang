@@ -1,0 +1,77 @@
+import BindUniverseTags
+import BindUnsignedLaw
+
+# The first three bits of a native literal are observable without
+# any assertion that arbitrary inhabitants of W64 are canonical.
+def fuTruth : Prop := forall (P : Prop), P -> P
+def fuFalse : Prop := forall (P : Prop), P
+
+def fuBitZero (x : W64) : Prop :=
+  let l := wLo Prop;
+  x Prop l l l l l l fuTruth fuFalse
+
+def fuBitOne (x : W64) : Prop :=
+  let l := wLo Prop;
+  x Prop l l l l l (wHi Prop) fuTruth fuFalse
+
+def fuBitTwo (x : W64) : Prop :=
+  let l := wLo Prop;
+  x Prop l l l l (wHi Prop) l fuTruth fuFalse
+
+# Observable equality of two input words, not syntactic identity.
+def fuFaithful (V : Type1) (lit : W64 -> V) : Prop :=
+  forall (x y : W64), BCIdent V (lit x) (lit y) -> BCIdent W64 (wPack x) (wPack y)
+
+# The readback premise itself is realized by ordinary canonical literals.
+theorem fuCanonical : fuFaithful W64 wPack :=
+  fun (x y : W64) (same : BCIdent W64 (wPack x) (wPack y)) => same
+
+def FUAbove : Prop := forall (V : Type1) (z : V) (inc : V -> V), BNReach V z inc ->
+  forall (x : V), BCDiff V z x -> bnLess V z inc z x
+
+theorem fuAbove : FUAbove :=
+  fun (V : Type1) (z : V) (inc : V -> V) (reach : BNReach V z inc) =>
+  let less := bnLess V z inc;
+  let seen := fun (x : V) => forall (P : Prop), (BCIdent V z x -> P) -> (less z x -> P) -> P;
+  let cases := reach seen
+    (fun (P : Prop) (zero : BCIdent V z z -> P) (more : less z z -> P) =>
+      zero (fun (S : V -> Prop) (p : S z) => p))
+    (fun (i : V) (ih : seen i) (nz : BCDiff V (inc i) z) (P : Prop)
+      (zero : BCIdent V z (inc i) -> P) (more : less z (inc i) -> P) =>
+      more (fun (I : V -> Prop) (start : BCDiff V (inc z) z -> I (inc z))
+        (step : forall (j : V), I j -> BCDiff V (inc j) z -> I (inc j)) =>
+        ih (I (inc i)) (fun (eq : BCIdent V z i) =>
+          eq (fun (x : V) => BCDiff V (inc x) z -> I (inc x)) start nz)
+          (fun (prior : less z i) => step i (prior I start step) nz)));
+  fun (x : V) (apart : BCDiff V z x) =>
+    cases x (less z x) (apart (less z x)) (fun (positive : less z x) => positive)
+
+def FULiterals : Prop := forall (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus sat mul : V -> V -> V),
+  BNPrimitive V lit inc plus sat mul -> fuFaithful V lit -> fuDigits V lit (bnLess V (lit bvZero) inc)
+
+theorem fuDecode : FUAbove -> FULiterals :=
+  fun (above : FUAbove) (V : Type1) (lit : W64 -> V) (inc : V -> V) (plus sat mul : V -> V -> V)
+    (laws : BNPrimitive V lit inc plus sat mul) (same : fuFaithful V lit) =>
+  let z := lit bvZero;
+  let yes := fun (P : Prop) (p : P) => p;
+  let spot := fun (test : W64 -> Prop) (x y : W64)
+      (no : test (wPack x) -> fuFalse) (on : test (wPack y))
+      (P : Prop) (equal : BCIdent V (lit x) (lit y)) =>
+    same x y equal (fun (n : W64) => test n -> P) (fun (f : test (wPack x)) => no f P) on;
+  let clear := fun (f : fuFalse) => f;
+  let positive := BCDiff V z;
+  fun (P : Prop) (use : positive (lit bvOne) -> positive (lit bvTwo) -> positive (lit bvFour) ->
+    positive (lit bvFive) -> positive (lit bvSix) -> positive (lit bvTen) ->
+    bnLess V z inc z (lit bvThree) -> BCDiff V (lit bvSeven) (lit bvEight) -> P) =>
+  laws P (fun (reach : BNReach V z inc) (inj : BNInject V inc) (nz : BCDiff V (inc z) z)
+    (unit : BCIdent V (inc z) (lit bvOne)) (add : BNPlus V z inc plus) (scale : BNScale V z inc plus mul)
+    (minus : BNMinus V z inc sat) =>
+    use (spot fuBitZero bvZero bvOne clear yes)
+      (spot fuBitOne bvZero bvTwo clear yes)
+      (spot fuBitTwo bvZero bvFour clear yes)
+      (spot fuBitZero bvZero bvFive clear yes)
+      (spot fuBitOne bvZero bvSix clear yes)
+      (spot fuBitOne bvZero bvTen clear yes)
+      (above V z inc reach (lit bvThree) (spot fuBitZero bvZero bvThree clear yes))
+      (fun (Q : Prop) (equal : BCIdent V (lit bvSeven) (lit bvEight)) =>
+        same bvSeven bvEight equal fuBitZero yes Q))

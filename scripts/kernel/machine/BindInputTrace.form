@@ -1,0 +1,86 @@
+import BindStepTable
+import BindFetchFlow
+
+# A trace of actual local effects. fd and the original capacity are
+# fixed at entry. The pointer and remaining space change together. There
+# is no constructor for a short file which fills the buffer before EOF.
+def BIChunk (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (fd ptr cap room : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  forall (I : V -> V -> S -> Prop),
+    (forall (p r n : V) (a b : S), io z fd p r a n b -> BCIdent V n e -> I p r b -> I p r a) ->
+    (forall (p r n : V) (a b : S), io z fd p r a n b -> BCDiff V n e -> BCDiff V n z -> less n r ->
+      I (plus p n) (sat r n) b -> I p r a) ->
+    (forall (p r n : V) (a b : S), io z fd p r a n b -> BCIdent V n z ->
+      BCIdent S b t -> BCIdent V (sat cap r) v -> I p r a) -> I ptr room s
+
+def BILoad (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (name ptr cap : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  forall (I : S -> Prop),
+    (forall (a b : S) (f : V), io (lit bvTwo) name (lit bpReadOnlyWord) z a f b -> BCIdent V f e -> I b -> I a) ->
+    (forall (a b c d : S) (f n m : V), io (lit bvTwo) name (lit bpReadOnlyWord) z a f b ->
+      BCDiff V f e -> BCNever (less (lit bpPidLimitWord) f) ->
+      BIChunk V S lit plus sat less io f ptr cap cap b n c -> BCDiff V n z ->
+      io (lit bvThree) f z z c m d -> BCIdent V m z ->
+      BCIdent S d t -> BCIdent V n v -> I a) -> I s
+
+# These four cells supply both the file operation used on its own and
+# the tail of the joint recursive reader table. A call to a previous
+# expansion observes the reply and the state at that reply.
+def biFirst (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (next : BPArity4 V S) : BPArity3 V S :=
+  let off := bxOff V S;
+  let skip := bxOffStore V S;
+  Plan_bfRead V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus off off off off off off skip skip skip skip
+    (fun (a b c d : V) => bxUse V S (io a b c d)) next
+
+def biMore (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (next : BPArity4 V S) : BPArity4 V S :=
+  let off := bxOff V S;
+  let skip := bxOffStore V S;
+  Plan_bfRead_next V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus off off off off off off skip skip skip skip
+    (fun (a b c d : V) => bxUse V S (io a b c d)) next
+
+def biEntry (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (pull again : BPArity3 V S) : BPArity3 V S :=
+  let off := bxOff V S;
+  let skip := bxOffStore V S;
+  Plan_bindRead V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus off off off off off off skip skip skip skip
+    (fun (a b c d : V) => bxUse V S (io a b c d)) (bpCall3 V S pull) again
+
+def biOpen (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (pull again : BPArity3 V S) : BPArity3 V S :=
+  let off := bxOff V S;
+  let skip := bxOffStore V S;
+  Plan_bindRead_again V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus off off off off off off skip skip skip skip
+    (fun (a b c d : V) => bxUse V S (io a b c d)) (bpCall3 V S pull) again
+
+def BILoop (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (g : BPArity4 V S) : Prop :=
+  forall (f p c r : V) (s : S) (v : V) (t : S), bxRun V S (g f p c r) s v t -> BCDiff V v (lit bvZero) ->
+    BIChunk V S lit plus sat less io f p c r s v t
+
+def BIPull (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (g : BPArity3 V S) : Prop :=
+  forall (f p c : V) (s : S) (v : V) (t : S), bxRun V S (g f p c) s v t -> BCDiff V v (lit bvZero) ->
+    BIChunk V S lit plus sat less io f p c c s v t
+
+def BIRead (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (g : BPArity3 V S) : Prop :=
+  forall (f p c : V) (s : S) (v : V) (t : S), bxRun V S (g f p c) s v t -> BCDiff V v (lit bvZero) ->
+    BILoad V S lit plus sat less io f p c s v t
+
+def BIStream : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (next : BPArity4 V S),
+  BILoop V S lit plus sat less io next -> BILoop V S lit plus sat less io (biMore V S lit plus sat less io next)
+
+def BIPath : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (pull again : BPArity3 V S),
+  BIPull V S lit plus sat less io pull -> BIRead V S lit plus sat less io again -> BIRead V S lit plus sat less io (biOpen V S lit plus sat less io pull again)

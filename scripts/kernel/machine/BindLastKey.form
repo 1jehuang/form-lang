@@ -1,0 +1,57 @@
+import BindFlatRAM
+import BindLastEdges
+import BindGraftRead
+
+# Each loop iteration consumes only the state returned by its own node.
+def dmBytes (V S : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+    (less : V -> V -> Prop) (node : V -> V -> V -> BXRel V S) (p n w : V) : BXCode V S :=
+  let off := bxOff V S;
+  let store := bxOffStore V S;
+  fun (s : S) (post : S -> V -> Prop) => forall (I : V -> V -> V -> S -> Prop),
+    (forall (a b c : V) (r : S),
+      Plan_bkWord_loop V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+      plus sat plus plus plus plus plus plus plus off off (bxRead V S (fun (u : S) => byte)) off off off
+      store store store store (fun (t i j : V) => bxUse V S (node t i j))
+      (fun (i j k : V) (u : S) (skip : S -> V -> Prop) => I i j k u) a b c r post -> I a b c r) -> I p n w s
+
+def dmWord (V S : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+    (less : V -> V -> Prop) (node : V -> V -> V -> BXRel V S) (q n : V) : BXRel V S :=
+  let off := bxOff V S;
+  let store := bxOffStore V S;
+  bxRun V S (Plan_bkWord V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+      plus sat plus plus plus plus plus plus plus off off (bxRead V S (fun (u : S) => byte)) off off off
+      store store store store (fun (t i j : V) => bxUse V S (node t i j))
+      (dmBytes V S lit plus sat byte less node) q n)
+
+def DMBytes : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+    (less : V -> V -> Prop) (node : V -> V -> V -> BXRel V S) (make : V -> V -> V -> V -> Prop)
+    (path : S -> S -> Prop) (end : S), DEUnit S path -> DEChain S path ->
+  (forall (t i j : V), deReal V S (lit bvZero) path end (node t i j) (make t i j)) ->
+  forall (p n w : V), deReal V S (lit bvZero) path end
+    (bxRun V S (dmBytes V S lit plus sat byte less node p n w))
+    (bgObserved V (dgByteRun V lit plus sat byte less make p n w))
+
+def DMWord : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat byte : V -> V -> V)
+    (less : V -> V -> Prop) (node : V -> V -> V -> BXRel V S) (make : V -> V -> V -> V -> Prop)
+    (path : S -> S -> Prop) (end : S), DEUnit S path -> DEChain S path ->
+  (forall (t i j : V), deReal V S (lit bvZero) path end (node t i j) (make t i j)) ->
+  forall (q n : V), deReal V S (lit bvZero) path end (dmWord V S lit plus sat byte less node q n) (dgKey V lit plus sat byte less make q n)
+
+# The single word call precedes *all* reads of the scan, including used.
+# Those reads are made on its actual return image, not the final heap.
+def dmFind (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (word : V -> V -> BXRel V S) (image : S -> V -> V) (meter pool q n : V) (s : S) (r : V) (t : S) : Prop :=
+  dgNameRun V lit plus sat (vrFields V plus (image t)) less (fun (p l x : V) => word p l s x t)
+    meter pool q n (BCIdent V r)
+
+def DMScan : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat load : V -> V -> V) (k n p old r : V),
+  let scan := DGWalk V lit plus sat load k n p old;
+  scan (BCIdent V r) -> bgObserved V scan r
+
+def DMHit : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (word : V -> V -> BXRel V S) (key : V -> V -> V -> Prop) (image : S -> V -> V)
+    (path : S -> S -> Prop) (end : S) (meter pool q n : V),
+  deReal V S (lit bvZero) path end (word q n) (key q n) ->
+  forall (s : S) (r : V) (t : S), dmFind V S lit plus sat less word image meter pool q n s r t ->
+    BCDiff V r (lit bvZero) -> path t end -> forall (P : Prop),
+      (path s t -> bgObserved V (dgNameRun V lit plus sat (vrFields V plus (image t)) less key meter pool q n) r -> P) -> P

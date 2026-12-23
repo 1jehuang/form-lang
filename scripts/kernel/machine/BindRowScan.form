@@ -1,0 +1,71 @@
+import BindRowRun
+import BindDecision
+
+# During replay, both the reference and its declaration come from the
+# current heap. These guards specify addresses, not the words read.
+def DRCode (V : Type1) : Type1 := BXCode V (FXHeap V)
+
+def drRead (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (zone : V -> Prop) (join : BMJoin V) (low : V -> V)
+    (p i : V) (k : V -> DRCode V) (s : FXHeap V) (post : FXHeap V -> V -> Prop) : Prop :=
+  forall (P : Prop), (zone p -> VRField V lit i -> fyAligned V lit low (plus p i) ->
+    k (fxReadAt V lit plus join (fxRam V s) (plus p i)) s post -> P) -> P
+
+def DRScan (V : Type1) : Type1 := (V -> DRCode V) -> V -> V -> DRCode V
+
+def drLayer (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (zone : V -> Prop) (join : BMJoin V) (low : V -> V) (test : V -> BXRel V (FXHeap V))
+    (scan : DRScan V) (k : V -> DRCode V) : V -> V -> DRCode V :=
+  let S := FXHeap V;
+  Plan_bvReplay_loop V (DRCode V) lit k (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (drRead V lit plus zone join low)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (d : V) => bxUse V S (test d)) (scan k)
+
+def drBlocked (V : Type1) (k : V -> DRCode V) (p n : V) : DRCode V := bxBlock V (FXHeap V)
+
+def DRWalk (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (zone : V -> Prop) (join : BMJoin V) (low : V -> V) (test : V -> BXRel V (FXHeap V))
+    (scan : DRScan V) : Prop :=
+  forall (I : DRScan V -> Prop), I (drBlocked V) ->
+    (forall (f : DRScan V), I f -> I (drLayer V lit plus sat mul less zone join low test f)) -> I scan
+
+# These are the last calls. No stability condition is required on exit.
+def drExit (V : Type1) (run : V -> Prop) (k : V -> DRCode V) (s : FXHeap V)
+    (post : FXHeap V -> V -> Prop) : Prop :=
+  forall (P : Prop), (forall (v : V) (t : FXHeap V), run v -> k v t post -> P) -> P
+
+def drTable (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (zone : V -> Prop) (join : BMJoin V) (low : V -> V) (ex rt : V -> V -> V -> Prop)
+    (test : V -> BXRel V (FXHeap V)) (scan : DRScan V) (role table n : V) : DRCode V :=
+  let S := FXHeap V;
+  Plan_bkAccept V (DRCode V) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (drRead V lit plus zone join low)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (t c : V) (k : V -> DRCode V) => Plan_bvReplay V (DRCode V) lit k (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus mul plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (drRead V lit plus zone join low)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+      (fun (d : V) => bxUse V S (test d)) (scan k) t c)
+    (fun (r l : V) => drExit V (ex r l)) (fun (r l : V) => drExit V (rt r l)) role table n
+
+# The immutable loader is this input array with this eight-lane join.
+# No promise about its contents or later heaps is used. Both the bytes
+# and the projection flow through all rows, including retry on failure.
+def DRDecision (machine : DVEngine) (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop)
+    (role table n v : V) : Prop :=
+  forall (P : Prop), (forall (sel : VRSel V) (tail pool work limit : V)
+      (zone : V -> Prop) (join : BMJoin V) (low : V -> V) (before : VRHeap V) (scan : DRScan V),
+    let s := fzStart V lit plus join before;
+    let test := drChecked V lit plus sat less zone (drJudge machine V lit plus sat less zone sel join low tail pool work limit);
+    (forall (p : V), keep p -> zone p) ->
+    BCIdent (V -> V -> V) (fzImage V lit plus join before) load ->
+    DRWalk V lit plus sat mul less zone join low test scan ->
+    drTable V lit plus sat mul less zone join low ex rt test scan role table n s (fun (t : FXHeap V) => BCIdent V v) -> P) -> P
+
+def DRResult (machine : DVEngine) : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (ex rt : V -> V -> V -> Prop) (role table n v : V),
+  DRDecision machine V lit load plus sat mul less keep ex rt role table n v ->
+  BVDecision V lit load plus sat mul less keep ex rt role table n v

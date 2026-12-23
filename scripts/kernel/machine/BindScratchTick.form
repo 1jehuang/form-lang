@@ -1,0 +1,43 @@
+import BindScratchLaw
+
+# Every old offset remains below the new cursor and inside the pool.
+theorem fgTick : FGCarry -> FGTick :=
+  fun (carry : FGCarry) (V : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (tail pool n : V) (s : VRHeap V) =>
+  let z := lit bvZero;
+  let h := plus tail z;
+  let x := plus n (lit bvEight);
+  let y := plus n (lit bvSixteen);
+  let next := plus n (lit bvStride);
+  let t := vrPut V plus sel s tail z next;
+  fun (words : fgWords V lit plus less sel) (win : fgWindow V lit plus less may watch h pool)
+    (old : BCIdent V (s h) n) (stretch : fgStretch V lit plus less n) (P : Prop)
+    (grant : may s h -> (forall (a : V), watch s a -> forall (Q : Prop),
+      (BCDiff V a h -> watch t a -> Q) -> Q) -> P) =>
+  words P (fun (hit : VRHit V sel) (miss : BRSMiss V sel) (irr : forall (i : V), BCNever (less i i))
+    (trans : forall (i j k : V), less i j -> less j k -> less i k)
+    (zero : forall (i : V), BCIdent V (plus i z) i)
+    (assoc : forall (i j k : V), BCIdent V (plus (plus i j) k) (plus i (plus j k)))
+    (cancel : forall (i j k : V), BCIdent V (plus i j) (plus i k) -> BCIdent V j k) =>
+  stretch P (fun (nx : less n x) (xy : less x y) (yn : less y next)
+    (bound : forall (i : V), less i next -> less i (lit bvPoolLimit)) =>
+  win P (fun (saved : V -> Prop)
+    (outside : forall (a : V), saved a -> fgOutside V lit plus less h pool a)
+    (off : forall (i : V), less i (lit bvPoolLimit) -> BCDiff V (plus pool i) h)
+    (header : forall (r : VRHeap V), may r h)
+    (cell : forall (r : VRHeap V) (i : V), less i (lit bvPoolLimit) -> may r (plus pool i))
+    (view : forall (r : VRHeap V) (a : V), watch r a -> fgWatch V plus less saved h pool r a)
+    (pack : forall (r : VRHeap V) (a : V), fgWatch V plus less saved h pool r a -> watch r a) =>
+  let grow := trans n x next nx (trans x y next xy yn);
+  let below := fun (i : V) (live : less i (s h)) =>
+    trans i n next (old (less i) live) grow;
+  let keep := fun (i : V) (live : less i (s h)) =>
+    hit h next (s h) (fun (v : V) => less i v -> less i (t h))
+      (fun (same : less i (t h)) => same) (below i live);
+  grant (header s) (fun (a : V) (seen : watch s a) (Q : Prop) (give : BCDiff V a h -> watch t a -> Q) =>
+    let moved := carry V lit plus less may watch h pool s t win keep a seen;
+    view s a seen Q
+      (fun (persistent : saved a) => outside a persistent Q (fun (diff : BCDiff V a h)
+        (away : forall (i : V), less i (lit bvPoolLimit) -> BCDiff V a (plus pool i)) => give diff moved))
+      (fun (i : V) (live : less i (s h)) (addr : BCIdent V a (plus pool i)) => addr (fun (v : V) => BCDiff V v h -> Q)
+        (fun (diff : BCDiff V a h) => give diff moved) (off i (bound i (below i live))))))))

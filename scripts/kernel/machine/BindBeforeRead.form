@@ -1,0 +1,58 @@
+import BindCommand
+import BindBeforeState
+
+# Cut the actual accepting command at the boundaries between argument
+# loading, construction, pricing, issuance and the joint comparison.
+# Each cut retains both endpoints and the nonzero call replies.
+def dpNo (V S : Type1) (z : V) (body : BXCode V S) : Prop := BCNever (BYStatus V S z body)
+
+def dpThen (V S : Type1) (z : V) (bad : BXCode V S) (op : BXRel V S) (next : V -> BXCode V S) : BXCode V S :=
+  bxUse V S op (fun (x : V) => bxBranch V S (BCIdent V) x z bad (next x))
+
+theorem dpStep (V S : Type1) (z : V) (bad : BXCode V S) (no : dpNo V S z bad)
+    (op : BXRel V S) (next : V -> BXCode V S) (s t : S)
+    (run : bxRun V S (dpThen V S z bad op next) s z t) (P : Prop)
+    (k : forall (x : V) (b : S), op s x b -> BCDiff V x z -> bxRun V S (next x) b z t -> P) : P :=
+  run P (fun (x : V) (b : S) (reply : op s x b)
+    (branch : bxRun V S (bxBranch V S (BCIdent V) x z bad (next x)) b z t) =>
+    branch P (fun (zero : BCIdent V x z) (fail : bxRun V S bad b z t) =>
+      no P (fun (Q : Prop) (accept : forall (c d : S), bxRun V S bad c z d -> Q) => accept b t fail))
+      (k x b reply))
+
+def dpInitial (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (ctx work argc argv : V) (bad : BXCode V S) (call : V -> BXCode V S) : BXCode V S :=
+  let eq := bxBranch V S (BCIdent V);
+  bxWrite V S put work (lit bvZero) ctx
+    (eq argc (lit bvFour) (call (lit bvZero))
+      (eq argc (lit bvFive) (bxRead V S get argv (lit bpSpaceWord) call) bad))
+
+def DPStart : Prop := forall (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (ctx work argc argv : V) (bad : BXCode V S) (call : V -> BXCode V S) (s v : S),
+  let z := lit bvZero;
+  let u := put s work z ctx;
+  dpNo V S z bad -> bxRun V S (dpInitial V S lit get put ctx work argc argv bad call) s z v ->
+  forall (P : Prop), (forall (dir : V), dpArg V lit argc (get u argv (lit bpSpaceWord)) dir ->
+    bxRun V S (call dir) u z v -> P) -> P
+
+def dpReadCode (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V)
+    (inventory : V -> V -> BXRel V S) (open : V -> BXRel V S)
+    (lower : V -> V -> V -> BXRel V S) (parse : V -> V -> V -> V -> V -> BXRel V S)
+    (fees : V -> V -> V -> BXRel V S) (ctx records inputs argv dir : V)
+    (invalid fail : BXCode V S) (pass : V -> BXCode V S) : BXCode V S :=
+  let test := dpThen V S (lit bvZero);
+  let read := bxRead V S get argv;
+  read (lit bvEight) (fun (tool : V) => read (lit bvSixteen) (fun (src : V) => read (lit bvStride) (fun (file : V) =>
+    test invalid (inventory src dir) (fun (i : V) => test invalid (open tool) (fun (o : V) =>
+    test fail (lower src file inputs) (fun (n : V) => test invalid (parse ctx records n inputs src) (fun (count : V) =>
+    test invalid (fees ctx records count) (fun (x : V) => pass count))))))))
+
+def DPLoad : Prop := forall (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V)
+    (inventory : V -> V -> BXRel V S) (open : V -> BXRel V S)
+    (lower : V -> V -> V -> BXRel V S) (parse : V -> V -> V -> V -> V -> BXRel V S)
+    (fees : V -> V -> V -> BXRel V S) (ctx records inputs argv dir : V)
+    (invalid fail : BXCode V S) (pass : V -> BXCode V S) (s v : S),
+  let z := lit bvZero;
+  dpNo V S z invalid -> dpNo V S z fail ->
+  bxRun V S (dpReadCode V S lit get inventory open lower parse fees ctx records inputs argv dir invalid fail pass) s z v ->
+  forall (P : Prop), (forall (count : V) (t : S), dpLoaded V S lit get inventory open lower parse fees ctx records inputs argv dir count s t ->
+    bxRun V S (pass count) t z v -> P) -> P

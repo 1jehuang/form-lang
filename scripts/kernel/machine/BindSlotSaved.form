@@ -1,0 +1,52 @@
+import BindQueueSlots
+
+# Fold every successful finite run into the caller's byte invariant.
+theorem bySaveLaw : BYSave :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (dst src cap : V) (s : S) (x : V) (t : S)
+    (run : bySave V S lit plus sat rd wr dst src cap s x t)
+    (ok : BCDiff V x (lit bvZero))
+    (I : V -> V -> V -> S -> S -> Prop)
+    (stop : (forall (d a n : V) (u : S), BCIdent V (rd u a (lit bvZero)) (lit bvZero) ->
+      I d a n u (wr u d (lit bvZero) (rd u a (lit bvZero)))))
+    (more : (forall (d a n : V) (u w : S), BCDiff V (rd u a (lit bvZero)) (lit bvZero) ->
+      BCDiff V (sat n (lit bvOne)) (lit bvZero) ->
+      I (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne))
+        (wr u d (lit bvZero) (rd u a (lit bvZero))) w -> I d a n u w)) =>
+  run (I dst src cap s t)
+    (fun (loop : V -> V -> V -> BXCode V S)
+      (finite : BYFinite (V -> V -> V -> BXCode V S) (byBlock3 V S)
+        (bySaveStep V S lit plus sat rd wr) loop)
+      (start : bxRun V S (bySaveStart V S lit plus sat rd wr loop dst src cap) s x t) =>
+    finite (fun (f : V -> V -> V -> BXCode V S) =>
+      forall (d a n : V) (u : S), bxRun V S (f d a n) u x t -> I d a n u t)
+      (fun (d a n : V) (u : S) (blocked : forall (P : Prop), P) => blocked (I d a n u t))
+      (fun (f : V -> V -> V -> BXCode V S)
+        (ih : forall (d a n : V) (u : S), bxRun V S (f d a n) u x t -> I d a n u t)
+        (d a n : V) (u : S)
+        (step : bxRun V S (bySaveStep V S lit plus sat rd wr f d a n) u x t) =>
+      step (I d a n u t)
+        (fun (zero : BCIdent V (rd u a (lit bvZero)) (lit bvZero))
+          (done : bxPost V S x t (wr u d (lit bvZero) (rd u a (lit bvZero))) (lit bvOne)) =>
+          done (I d a n u t)
+            (fun (endState : BCIdent S (wr u d (lit bvZero) (rd u a (lit bvZero))) t)
+              (result : BCIdent V (lit bvOne) x) =>
+              endState (I d a n u) (stop d a n u zero)))
+        (fun (nz : BCDiff V (rd u a (lit bvZero)) (lit bvZero)) =>
+          fun (rest : forall (P : Prop),
+            (BCIdent V (sat n (lit bvOne)) (lit bvZero) ->
+              bxPost V S x t (wr u d (lit bvZero) (rd u a (lit bvZero))) (lit bvZero) -> P) ->
+            (BCDiff V (sat n (lit bvOne)) (lit bvZero) ->
+              bxRun V S (f (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne))) (wr u d (lit bvZero) (rd u a (lit bvZero))) x t -> P) -> P) =>
+          rest (I d a n u t)
+            (fun (full : BCIdent V (sat n (lit bvOne)) (lit bvZero))
+              (fail : bxPost V S x t (wr u d (lit bvZero) (rd u a (lit bvZero))) (lit bvZero)) =>
+              fail (I d a n u t) (fun (st : BCIdent S (wr u d (lit bvZero) (rd u a (lit bvZero))) t)
+                (eq : BCIdent V (lit bvZero) x) => ok (I d a n u t)
+                  (eq (fun (v : V) => BCIdent V v (lit bvZero))
+                    (fun (Q : V -> Prop) (q : Q (lit bvZero)) => q))))
+            (fun (room : BCDiff V (sat n (lit bvOne)) (lit bvZero))
+              (tail : bxRun V S (f (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne))) (wr u d (lit bvZero) (rd u a (lit bvZero))) x t) =>
+              more d a n u t nz room (ih (plus d (lit bvOne)) (plus a (lit bvOne)) (sat n (lit bvOne)) (wr u d (lit bvZero) (rd u a (lit bvZero))) tail))))
+      dst src cap s start)

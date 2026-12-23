@@ -1,0 +1,93 @@
+import BindTermApplications
+
+# A zero return contradicts the successful endpoint.
+theorem dtAtomStep : DTAtomStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shl shr : V -> V ->
+    V) (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (byte : S -> V
+    -> V -> V) (remain : V -> V -> V) (at_bqqCursor at_bqqSlots at_bqqCredit at_bqqDone at_bklNext
+    at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool : V) (R : V -> V -> V -> BXRel V S)
+    => fun (p_bqqTake : BPArity1 V S) (p_bkNode : BPArity3 V S) (p_bqqLiteral : BPArity2 V S) (p_bqqVar
+    p_bqqTerm : BPArity3 V S)
+    (take : DNTakeRun V S lit plus get put at_bqqCursor p_bqqTake)
+    (node : DNNodeRun V S lit plus mul shr less get put at_bknHeads at_bknUsed at_bknPool p_bkNode)
+    (literal : DLLiteralRun V S lit plus sat mul band shl shr less get put byte at_bknHeads at_bknUsed at_bknPool
+    p_bqqLiteral)
+    (varRun : DSVarRun V S lit plus sat mul shr less get put byte remain at_bqqSlots at_bqqCredit at_bqqDone
+    at_bklNext at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool p_bqqVar)
+    (termRun : DTTermRun V S lit R p_bqqTerm)
+    => fun (kind depth stack fuel : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S ((dtAtomCell V S lit plus sat mul band shl shr less get put byte remain at_bqqCursor at_bqqSlots
+    at_bqqCredit at_bqqDone at_bklNext at_bkTable at_bklHeads at_bknHeads at_bknUsed at_bknPool R
+    p_bqqTake p_bkNode p_bqqLiteral p_bqqVar p_bqqTerm) kind depth stack fuel) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let id := lit bvOne;
+  let open := lit bpOpenWord;
+  let word := lit bpFourteenWord;
+  let close := lit bpCloseWord;
+  let hit := DTHit V S lit plus get put at_bqqCursor;
+  let mk := fun (k : V) (i : S) (p : V) (u : S)
+      (r : bxRun V S (p_bqqTake k) i p u) (n : BCDiff V p z) (Q : Prop)
+      (f : DNTake V S lit plus get put at_bqqCursor k i p u -> BCDiff V p z -> Q) =>
+    f (take k i p u r) n;
+  fun (P : Prop)
+    (varCase : forall (p : V) (u : S), hit kind s p u -> BCIdent V kind id -> DSVar V S lit plus sat mul shr
+    less get put byte remain at_bqqSlots at_bqqCredit at_bqqDone at_bklNext at_bkTable at_bklHeads
+    at_bknHeads at_bknUsed at_bknPool p depth stack u v t -> P)
+    (parenCase : forall (p : V) (u : S) (x : V) (w : S) (a : V) (b : S), hit kind s p u ->
+      BCIdent V kind open -> R depth stack fuel u x w -> BCDiff V x z ->
+      hit (lit bpCloseWord) w a b -> bxPost V S v t b x -> P)
+    (wordCase : forall (p : V) (u : S), hit kind s p u -> BCIdent V kind word ->
+      DLLiteral V S lit plus sat mul band shl shr less get put byte at_bknHeads at_bknUsed at_bknPool
+    (get u p (lit bvEight)) (get u p (lit bvSixteen)) u v t -> P)
+    (nodeCase : forall (p : V) (u : S), hit kind s p u -> BCDiff V kind id -> BCDiff V kind open -> BCDiff V kind
+    word ->
+      DNNode V S lit plus mul shr less get put at_bknHeads at_bknUsed at_bknPool z (sat kind (lit
+    bvEight)) z u v t -> P)
+    =>
+  let post := bxPost V S v t;
+  let reject := fun (i : S) (q : V) (e : BCIdent V q z) (out : post i z) =>
+    out P (fun (st : BCIdent S i t) (eq : BCIdent V z v) =>
+      nz P (eq (fun (y : V) => BCIdent V y z) (fun (F : V -> Prop) (h : F z) => h)));
+  let branch := bxBranch V S (BCIdent V);
+  let ret := bxReturn V S;
+  let guard := fun (q : V) => branch q z (ret z);
+  let call := fun (op : BXCode V S) => bxUse V S (bxRun V S op);
+  let tail := fun (op : BXCode V S) => call op ret;
+  let finish := fun (x a : V) => guard a (ret x);
+  let nested := fun (x : V) => guard x (call (p_bqqTake close) (finish x));
+  let parens := call (p_bqqTerm depth stack fuel) nested;
+  let index := sat kind (lit bvEight);
+  let fallback := p_bkNode z index z;
+  let words := fun (p : V) => bxRead V S get p (lit bvEight) (fun (a : V) =>
+    bxRead V S get p (lit bvSixteen) (fun (b : V) => tail (p_bqqLiteral a b)));
+  let last := fun (p : V) => branch kind word (words p) (tail fallback);
+  let other := fun (p : V) => branch kind open parens (last p);
+  let choose := fun (p : V) => branch kind id (tail (p_bqqVar p depth stack)) (other p);
+  run P (fun (p : V) (u : S) (r : bxRun V S (p_bqqTake kind) s p u)
+      (testP : guard p (choose p) u post) =>
+    testP P (reject u p) (fun (np : BCDiff V p z) (cases : choose p u post) =>
+      let first := mk kind s p u r np;
+      cases P (fun (e : BCIdent V kind id) (rv : tail (p_bqqVar p depth stack) u post) =>
+        varCase p u first e (varRun p depth stack u v t
+          (dnTail V S (p_bqqVar p depth stack) u v t rv) nz))
+      (fun (ni : BCDiff V kind id) (rest : other p u post) =>
+        rest P (fun (e : BCIdent V kind open) (rp : parens u post) =>
+          rp P (fun (x : V) (w : S) (rx : bxRun V S (p_bqqTerm depth stack fuel) u x w)
+              (cx : nested x w post) =>
+            cx P (reject w x) (fun (nx : BCDiff V x z)
+                (rc : call (p_bqqTake close) (finish x) w post) =>
+              rc P (fun (a : V) (b : S) (ra : bxRun V S (p_bqqTake close) w a b)
+                  (ca : finish x a b post) =>
+                ca P (reject b a) (fun (na : BCDiff V a z) (out : post b x) =>
+                  parenCase p u x w a b first e (termRun depth stack fuel u x w rx nx)
+                    nx (mk close w a b ra na) out)))))
+        (fun (no : BCDiff V kind open) (endCases : last p u post) =>
+          endCases P (fun (e : BCIdent V kind word) (rw : words p u post) =>
+            let text := get u p (lit bvEight);
+            let size := get u p (lit bvSixteen);
+            wordCase p u first e (literal text size u v t
+              (dnTail V S (p_bqqLiteral text size) u v t rw) nz))
+          (fun (nw : BCDiff V kind word) (rn : tail fallback u post) =>
+            nodeCase p u first ni no nw (node z index z u v t
+              (dnTail V S fallback u v t rn) nz))))))

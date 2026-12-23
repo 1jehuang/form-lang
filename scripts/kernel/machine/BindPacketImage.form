@@ -1,0 +1,107 @@
+import BindByteArea
+import BindPacketTrail
+import BindRowAddresses
+
+# A table entry's two name fields belong to the preceding label pass.
+# Its last field is supplied only by a successful commit at this index.
+def ftAddr (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (table i : V) : V :=
+  plus table (mul i (lit bvStride))
+
+def ftWatch (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (table n : V) (p : V) : Prop :=
+  forall (j : V), less j n ->
+    let a := ftAddr V lit plus mul table j;
+    forall (P : Prop), (fmApart V lit plus (plus a (lit bvZero)) p -> fmApart V lit plus (plus a (lit bvEight)) p ->
+      fmApart V lit plus (plus a (lit bvSixteen)) p -> P) -> P
+
+def ftClean (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (table n : V) (foot : FTMarks V S) : Prop :=
+  foot (fun (s : S) (p x : V) => ftWatch V lit plus mul less table n p)
+
+def ftAcross (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (table n : V) (s t : S) : Prop :=
+  forall (j : V), less j n ->
+    let same := fun (o : V) => BCIdent V (get s (ftAddr V lit plus mul table j) o)
+      (get t (ftAddr V lit plus mul table j) o);
+    forall (P : Prop), (same (lit bvZero) -> same (lit bvEight) -> same (lit bvSixteen) -> P) -> P
+
+def ftColumns (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V)
+    (less : V -> V -> Prop) (table n : V) : Prop :=
+  let addr := ftAddr V lit plus mul table;
+  forall (i j : V), less i n -> less j n ->
+    let p := plus (addr i) (lit bvSixteen);
+    forall (P : Prop), (fmApart V lit plus (plus (addr j) (lit bvZero)) p ->
+      fmApart V lit plus (plus (addr j) (lit bvEight)) p ->
+      (less j i -> fmApart V lit plus (plus (addr j) (lit bvSixteen)) p) -> P) -> P
+
+def ftHeap (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), ((forall (s : S) (q o x : V), BCIdent V x (get (put s (plus q o) z x) q o)) ->
+    (forall (s : S) (q o p x : V), fmApart V lit plus (plus q o) p ->
+      BCIdent V (get s q o) (get (put s p z x) q o)) -> P) -> P
+
+def ftHelpers (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (table n : V) : Prop :=
+  let fixed := ftAcross V S lit plus mul less get table n;
+  forall (P : Prop), ((forall (k a b : V) (s : S) (x : V) (u : S), nodes k a b s x u -> fixed s u) ->
+    (forall (a b : V) (s : S) (x : V) (u : S), words a b s x u -> fixed s u) -> P) -> P
+
+# Observe the actual action and stack fields, not just the value
+# installed last. The name and length are from the input table image.
+def ftIssued (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (table : V) (input : S) (j ref : V) : Prop :=
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let row := ftAddr V lit plus mul table j;
+  forall (P : Prop), (forall (p base : V) (s m u w : S) (decl key : V),
+    let k := get s p z;
+    BCNever (less k (lit bvThree)) -> BCNever (less e k) ->
+    BCNever (less k (lit bvSix)) -> BCDiff V k (lit bvSix) -> BCIdent V (get s p e) z ->
+    nodes k (get s base z) (get s base e) s decl m -> BCDiff V decl z ->
+    words (get input row z) (get input row e) m key u -> BCDiff V key z ->
+    nodes (lit bvTwo) key decl u ref w -> BCDiff V ref z -> P) -> P
+
+def ftMap (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (table n : V) (input : S) (i : V) (s : S) : Prop :=
+  forall (j : V), less j n ->
+    let a := ftAddr V lit plus mul table j;
+    let same := fun (o : V) => BCIdent V (get input a o) (get s a o);
+    forall (P : Prop), (same (lit bvZero) -> same (lit bvEight) ->
+      (less j i -> ftIssued V S lit plus sat mul less get put nodes words table input j (get s a (lit bvSixteen))) -> P) -> P
+
+def FTAcross : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (table n : V) (input : S) (i : V) (s t : S),
+  ftAcross V S lit plus mul less get table n s t -> ftMap V S lit plus sat mul less get put nodes words table n input i s ->
+  ftMap V S lit plus sat mul less get put nodes words table n input i t
+
+def FTPrivate : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (table n : V) (s : S) (p x : V),
+  ftHeap V S lit plus get put -> ftWatch V lit plus mul less table n p ->
+  ftAcross V S lit plus mul less get table n s (put s p (lit bvZero) x)
+
+def FTStart : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (table n : V) (s : S),
+  (forall (i : V), BCNever (less i (lit bvZero))) -> ftMap V S lit plus sat mul less get put nodes words table n s (lit bvZero) s
+
+def FTAssigned : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (table n : V) (input : S) (i ref : V) (w : S),
+  BXOrdinal V lit plus less -> ftHeap V S lit plus get put -> ftColumns V lit plus mul less table n ->
+  less i n -> ftMap V S lit plus sat mul less get put nodes words table n input i w ->
+  ftIssued V S lit plus sat mul less get put nodes words table input i ref ->
+  ftMap V S lit plus sat mul less get put nodes words table n input (plus i (lit bvOne))
+    (put w (plus (ftAddr V lit plus mul table i) (lit bvSixteen)) (lit bvZero) ref)
+
+def FTStamped : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (table n : V) (input : S) (i p base : V) (s : S) (x : V) (u : S),
+  let k := get s p (lit bvZero);
+  BCNever (less k (lit bvThree)) -> BCNever (less (lit bvEight) k) ->
+  BCNever (less k (lit bvSix)) -> BCDiff V k (lit bvSix) -> BCIdent V (get s p (lit bvEight)) (lit bvZero) ->
+  less i n -> ftPosted V S lit plus sat mul less get put nodes words k base table i s x u ->
+  BXOrdinal V lit plus less -> ftHeap V S lit plus get put -> ftColumns V lit plus mul less table n ->
+  ftHelpers V S lit plus sat mul less get put nodes words table n -> ftMap V S lit plus sat mul less get put nodes words table n input i s ->
+  ftMap V S lit plus sat mul less get put nodes words table n input (plus i (lit bvOne)) u

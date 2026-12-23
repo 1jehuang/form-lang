@@ -1,0 +1,43 @@
+import BindRangeLayout
+
+def brhWidth : W64 := 0x8000
+def brhFactor : W64 := 0x83
+# The last byte contributes to the dividend before the remainder is taken.
+theorem foSlot : FOSlot :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (byte : S -> V -> V -> V)
+      (remain : V -> V -> V) (heads : V) (lt : V -> V -> Prop)
+      (bound : forall (x : V), lt (remain x (lit brhWidth)) (lit brhWidth))
+      (a n head : V) (s : S) (run : DNBucket V S lit plus sat mul byte remain heads a n s head s)
+      (P : Prop) (use : forall (i : V), lt i (lit brhWidth) -> BCIdent V head (plus heads (mul i (lit bvEight))) -> P) =>
+    let z := lit bvZero;
+    let width := lit brhWidth;
+    let slot := fun (y : V) => plus heads (mul (remain y width) (lit bvEight));
+    run (fun (p m x : V) => P)
+      (fun (p m x : V) (done : BCIdent V (sat m (lit bvOne)) z) (nz : BCDiff V width z) =>
+        (fun (y : V) (post : bxPost V S head s s (slot y)) =>
+          post P (fun (same : BCIdent S s s) (eq : BCIdent V (slot y) head) =>
+            use (remain y width) (bound y)
+              (eq (fun (v : V) => BCIdent V v (slot y)) (fun (Q : V -> Prop) (h : Q (slot y)) => h))))
+          (plus (mul x (lit brhFactor)) (byte s p z)))
+      (fun (p m x : V) (more : BCDiff V (sat m (lit bvOne)) z) (next : P) => next)
+
+# Only the first two watched words are needed for room.
+theorem foHeads : FOSlot -> FOHeads :=
+  fun (slots : FOSlot) (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (lt : V -> V -> Prop)
+      (byte : S -> V -> V -> V) (remain : V -> V -> V) (heads table : V)
+      (watch : forall (p : V), foOther V lit plus mul lt table p -> ftWatch V lit plus mul lt table (lit bvRetryLimit) p)
+      (bound : forall (x : V), lt (remain x (lit brhWidth)) (lit brhWidth))
+      (outside : forall (i : V), lt i (lit brhWidth) -> foOther V lit plus mul lt table (plus (plus heads (mul i (lit bvEight))) (lit bvZero)))
+      (a n head : V) (s : S) (run : DNBucket V S lit plus sat mul byte remain heads a n s head s) =>
+    let room := flRoom V lit plus mul lt table;
+    slots V S lit plus sat mul byte remain heads lt bound a n head s run (room head)
+      (fun (i : V) (small : lt i (lit brhWidth)) (eq : BCIdent V head (plus heads (mul i (lit bvEight)))) =>
+        let p := plus (plus heads (mul i (lit bvEight))) (lit bvZero);
+        eq (fun (v : V) => room v -> room head) (fun (h : room head) => h)
+          (fun (j : V) (valid : lt j (lit bvRetryLimit)) (P : Prop) =>
+            (fun (A B C : Prop) (w : (A -> B -> C -> P) -> P) (use : A -> B -> P) =>
+              w (fun (first : A) (second : B) (third : C) => use first second))
+              (fmApart V lit plus (plus (ftAddr V lit plus mul table j) (lit bvZero)) p)
+              (fmApart V lit plus (plus (ftAddr V lit plus mul table j) (lit bvEight)) p)
+              (fmApart V lit plus (plus (ftAddr V lit plus mul table j) (lit bvSixteen)) p)
+              (watch p (outside i small) j valid P)))

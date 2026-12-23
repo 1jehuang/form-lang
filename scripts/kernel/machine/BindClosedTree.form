@@ -1,0 +1,113 @@
+import BindSharedWords
+import BindClosedStep
+
+def bct43Split (C A B : Prop) : Prop :=
+  forall (X : Prop), (C -> A -> X) -> (BCNever C -> B -> X) -> X
+
+# Share the two recursive calls across application and both binders.
+def bct43Pair (V : Type1) (z r : V) (L R : Prop) : Prop :=
+  forall (X : Prop), (forall (v : V), (BCDiff V v z -> L) ->
+    bct43Split (BCIdent V v z) (BCIdent V r z)
+      (forall (Y : Prop), (forall (w : V), (BCDiff V w z -> R) -> BCIdent V r w -> Y) -> Y) -> X) -> X
+
+# Dispatch without expanding the child proofs at every tag.
+def bct43Cases (C : W64 -> Prop) (G S L A B F : Prop) : Prop :=
+  bct43Split (C bvTwo) G (bct43Split (C bvZero) S (bct43Split (C bvOne) L
+    (bct43Split (C bvSix) A (bct43Split (C bvFour) B (bct43Split (C bvFive) B F)))))
+
+def bct43Run (C : W64 -> Prop) (G S L A B F P : Prop)
+    (cases : bct43Cases C G S L A B F)
+    (glob : C bvTwo -> G -> P) (univ : C bvZero -> S -> P) (var : C bvOne -> L -> P)
+    (app : C bvSix -> A -> P)
+    (bind : (forall (Q : Prop), (C bvFour -> Q) -> (C bvFive -> Q) -> Q) -> B -> P)
+    (bad : F -> P) : P :=
+  let five := bct43Split (C bvFive) B F;
+  let four := bct43Split (C bvFour) B five;
+  let six := bct43Split (C bvSix) A four;
+  let one := bct43Split (C bvOne) L six;
+  cases P glob (fun (n2 : BCNever (C bvTwo)) (s : bct43Split (C bvZero) S one) =>
+  s P univ (fun (n0 : BCNever (C bvZero)) (l : one) =>
+  l P var (fun (n1 : BCNever (C bvOne)) (a : six) =>
+  a P app (fun (n6 : BCNever (C bvSix)) (b : four) =>
+  b P (fun (e : C bvFour) => bind (fun (Q : Prop) (x : C bvFour -> Q) (y : C bvFive -> Q) => x e))
+    (fun (n4 : BCNever (C bvFour)) (c : five) =>
+    c P (fun (e : C bvFive) => bind (fun (Q : Prop) (x : C bvFour -> Q) (y : C bvFive -> Q) => y e))
+      (fun (n5 : BCNever (C bvFive)) => bad))))))
+
+# Fold each successful visit into the caller's term algebra.
+theorem bwInspect : BWInspect :=
+  fun (addr : BWAddr) (back : BWBack) (V : Type1) (lit : W64 -> V)
+    (m plus sat mul band : V -> V -> V) (less : V -> V -> Prop) (pool meter root tab row depth fuel room result : V)
+    (trace : BWTrace V lit m plus sat mul band less pool meter root tab row depth fuel room result) =>
+  let z := lit bvZero;
+  let same := BCIdent V;
+  let derive := BWTerm V lit m plus sat mul band less pool meter;
+  let I := fun (x t j k f h v : V) => BCDiff V v z -> derive t j k x;
+  trace I (fun (p table i d f h r : V)
+    (step : bwWitness V (bwStep V lit m plus sat mul band less pool meter I p table i d f h) r)
+    (nz : BCDiff V r z) =>
+  let held := BWHeld V lit m sat mul band less pool meter;
+  let tag := fun (t : V) => m t z;
+  let a := fun (t : V) => m t (lit bvEight);
+  let b := fun (t : V) => m t (lit bvSixteen);
+  fun (J : V -> V -> Prop)
+    (sort : forall (k t : V), held t -> BCIdent V (tag t) (lit bvZero) ->
+      less (a t) (lit bpSpaceWord) -> BCIdent V (b t) (lit bvZero) -> J k t)
+    (local : forall (k t : V), held t -> BCIdent V (tag t) (lit bvOne) ->
+      BCDiff V (a t) (lit bvZero) -> BCNever (less k (a t)) -> BCIdent V (b t) (lit bvZero) -> J k t)
+    (global : forall (k t : V), held t -> BCIdent V (tag t) (lit bvTwo) ->
+      BWEarlier V lit m plus mul less t table i -> J k t)
+    (apply : forall (k t : V), held t -> BCIdent V (tag t) (lit bvSix) ->
+      J k (a t) -> J k (b t) -> J k t)
+    (binder : forall (k t : V), held t ->
+      (forall (Q : Prop), (BCIdent V (tag t) (lit bvFour) -> Q) -> (BCIdent V (tag t) (lit bvFive) -> Q) -> Q) ->
+      J k (a t) -> J (plus k (lit bvOne)) (b t) -> J k t) =>
+  let P := J d p;
+  let fail := same r z;
+  let good := same r (sat f (lit bvOne));
+  let split := bct43Split;
+  let reject := fun (C : Prop) (test : C) (bad : fail) => nz P bad;
+  let zeroB := split (same (b p) z) good fail;
+  let bound := split (less d (a p)) fail zeroB;
+  let variable := split (same (a p) z) fail bound;
+  let universe := split (less (a p) (lit bpSpaceWord)) zeroB fail;
+  let prior := forall (X : Prop), (forall (v : V),
+    bwWitness V (bwBack V lit m plus sat mul band less pool meter p table i) v -> split (same v z) fail good -> X) -> X;
+  let right := fun (k : V) => forall (X : Prop), (forall (v : V),
+    (BCDiff V v z -> derive table i k (b p)) -> same r v -> X) -> X;
+  let pair := fun (k : V) => bct43Pair V z r (derive table i d (a p)) (derive table i k (b p));
+  let inner := plus d (lit bvOne);
+  let join := fun (k : V) (build : J d (a p) -> J k (b p) -> P) (calls : pair k) =>
+    calls P (fun (v : V) (left : BCDiff V v z -> derive table i d (a p)) (rest : split (same v z) fail (right k)) =>
+      rest P (reject (same v z)) (fun (live : BCDiff V v z) (child : right k) =>
+        child P (fun (w : V) (rhs : BCDiff V w z -> derive table i k (b p)) (returned : same r w) =>
+          build (left live J sort local global apply binder)
+            (rhs (returned (fun (x : V) => BCDiff V x z) nz) J sort local global apply binder))));
+  let C := fun (word : W64) => same (tag p) (lit word);
+  let globals := bct43Cases C prior universe variable (pair d) (pair inner) fail;
+  let resident := forall (X : Prop), (forall (v : V),
+    bwWitness V (bwAddr V lit m plus sat mul band less pool meter p) v -> split (same v z) fail globals -> X) -> X;
+  let enough := split (less f (lit bvTwo)) fail resident;
+  step P (reject (same h z)) (fun (space : BCDiff V h z) (check : enough) =>
+  check P (reject (less f (lit bvTwo))) (fun (budget : BCNever (less f (lit bvTwo))) (call : resident) =>
+  call P (fun (u : V) (run : bwWitness V (bwAddr V lit m plus sat mul band less pool meter p) u) (ok : split (same u z) fail globals) =>
+  ok P (reject (same u z)) (fun (live : BCDiff V u z) (case2 : globals) =>
+  let valid := addr V lit m plus sat mul band less pool meter p u run live;
+  bct43Run C prior universe variable (pair d) (pair inner) fail P case2
+  (fun (eq2 : same (tag p) (lit bvTwo)) (path : prior) =>
+    path P (fun (v : V) (hist : bwWitness V (bwBack V lit m plus sat mul band less pool meter p table i) v) (test : split (same v z) fail good) =>
+      test P (reject (same v z)) (fun (yes : BCDiff V v z) (done : good) =>
+        global d p valid eq2 (back V lit m plus sat mul band less pool meter p table i v hist yes))))
+  (fun (eq0 : same (tag p) (lit bvZero)) (path : universe) =>
+    path P (fun (small : less (a p) (lit bpSpaceWord)) (test : zeroB) =>
+      test P (fun (empty : same (b p) z) (done : good) => sort d p valid eq0 small empty)
+        (reject (BCDiff V (b p) z))) (reject (BCNever (less (a p) (lit bpSpaceWord)))))
+  (fun (eq1 : same (tag p) (lit bvOne)) (path : variable) =>
+    path P (reject (same (a p) z)) (fun (nonzero : BCDiff V (a p) z) (range : bound) =>
+      range P (reject (less d (a p))) (fun (fits : BCNever (less d (a p))) (test : zeroB) =>
+        test P (fun (empty : same (b p) z) (done : good) => local d p valid eq1 nonzero fits empty)
+          (reject (BCDiff V (b p) z)))))
+  (fun (eq6 : C bvSix) => join d (apply d p valid eq6))
+  (fun (eqB : forall (Q : Prop), (C bvFour -> Q) -> (C bvFive -> Q) -> Q) =>
+    join inner (binder d p valid eqB))
+  (nz P))))))

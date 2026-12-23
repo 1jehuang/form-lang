@@ -1,0 +1,146 @@
+import BindWorkSpec
+
+def DVKeep (V : Type1) (I : VRHeap V -> Prop) (op : VROp V) : Prop :=
+  forall (s : VRHeap V) (x : V) (t : VRHeap V), op s x t -> I s -> I t
+
+def dvWrite (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may : DVEdit V)
+    (p i x : V) (k : VRCode V) (s : VRHeap V) (post : VRHeap V -> V -> Prop) : Prop :=
+  forall (P : Prop), (may s (plus p i) -> k (vrPut V plus sel s p i x) post -> P) -> P
+
+def dvJump (V : Type1) (f : VROp V) : VRCode V := bxUse V (VRHeap V) f (bxReturn V (VRHeap V))
+
+def dvReset (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (tail work limit q : V) : VROp V :=
+  let H := VRHeap V;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  bxRun V H (Plan_bvReset V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvWrite V plus sel may) tail work limit q)
+
+def DVReset : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (tail work limit q : V) (I : VRHeap V -> Prop),
+  DVSteps V sel may I -> DVKeep V I (dvReset V lit plus sat less sel may tail work limit q)
+
+# A trial identifies the fields *now* available for critical reads.
+# A store must miss the live addresses of its input heap and retain
+# their membership at the very next heap. There is no future image here.
+def dvPermitted (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (s : VRHeap V) (p i x : V) : Prop :=
+  forall (P : Prop), (may s (plus p i) ->
+    (forall (a : V), watch s a -> forall (Q : Prop),
+      (BCDiff V a (plus p i) -> watch (vrPut V plus sel s p i x) a -> Q) -> Q) -> P) -> P
+
+def dvLocal (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (p i x : V) (k : VRCode V) (s : VRHeap V) (post : VRHeap V -> V -> Prop) : Prop :=
+  forall (P : Prop), (dvPermitted V plus sel may watch s p i x -> k (vrPut V plus sel s p i x) post -> P) -> P
+
+def dvRead (V : Type1) (plus : V -> V -> V) (watch : DVEdit V)
+    (p i : V) (k : V -> VRCode V) (s : VRHeap V) (post : VRHeap V -> V -> Prop) : Prop :=
+  forall (P : Prop), (watch s (plus p i) -> k (s (plus p i)) s post -> P) -> P
+
+def DVStores (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (I : VRHeap V -> Prop) : Prop :=
+  forall (s : VRHeap V) (p i x : V), I s -> dvPermitted V plus sel may watch s p i x -> I (vrPut V plus sel s p i x)
+
+def DVBack (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (J : VRHeap V -> Prop) : Prop :=
+  forall (start : VRHeap V), DVStores V plus sel may watch (fun (t : VRHeap V) => J t -> J start)
+
+def dvAfter (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (watch : DVEdit V)
+    (image s : VRHeap V) : Prop :=
+  forall (a : V), watch s a -> BRSWrites V plus sel a s image
+
+def DVGaps (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (watch : DVEdit V)
+    (image : VRHeap V) (J : VRHeap V -> Prop) : Prop :=
+  forall (s : VRHeap V), J s -> dvAfter V plus sel watch image s
+
+def DVWindow : Prop := forall (V : Type1) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (image : VRHeap V),
+  let J := dvAfter V plus sel watch image;
+  forall (P : Prop), (DVBack V plus sel may watch J -> DVGaps V plus sel watch image J -> J image -> P) -> P
+
+def DVCarry : Prop := forall (V : Type1) (I J : VRHeap V -> Prop) (plus : V -> V -> V)
+    (sel : VRSel V) (may watch : DVEdit V), DVSteps V sel may I -> DVBack V plus sel may watch J ->
+  forall (op : VROp V), (forall (K : VRHeap V -> Prop), DVStores V plus sel may watch K -> DVKeep V K op) ->
+    forall (s : VRHeap V) (x : V) (t : VRHeap V), op s x t -> forall (P : Prop),
+      ((I s -> I t) -> (J t -> J s) -> P) -> P
+
+def dvNext (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (work d : V) : VROp V :=
+  let H := VRHeap V;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  bxRun V H (Plan_bvNext V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvLocal V plus sel may watch) work d)
+
+def DVNext : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (work d : V) (I : VRHeap V -> Prop),
+  DVStores V plus sel may watch I -> DVKeep V I (dvNext V lit plus sat less sel may watch work d)
+
+# Rank follows its own finite loop, making real depth debits.
+def dvRank (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (work a d : V) (s : VRHeap V) (x : V) (t : VRHeap V) : Prop :=
+  let H := VRHeap V;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  let next := fun (n : V) => bxUse V H (dvNext V lit plus sat less sel may watch work n);
+  forall (R : V -> V -> VROp V),
+    let loop := fun (p q : V) => dvJump V (R p q);
+    (forall (p q : V) (u : H) (v : V) (w : H),
+      bxRun V H (Plan_bvRank_loop V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvLocal V plus sel may watch) next loop p q) u v w -> R p q u v w) ->
+    bxRun V H (Plan_bvRank V (VRCode V) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (bxRead V H (vrFields V plus))
+    stop stop stop (dvLocal V plus sel may watch) next loop a d) s x t
+
+def DVRank : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (work a d : V) (I : VRHeap V -> Prop),
+  DVStores V plus sel may watch I -> DVKeep V I (dvRank V lit plus sat less sel may watch work a d)
+
+# Only four concrete writes in the room branch. The returned fields
+# must be readable at this allocation's exit, not at the end of the run.
+def dvRoom (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool k a b : V) (s : VRHeap V) : Prop :=
+  let z := lit bvZero;
+  let n := s (plus tail z);
+  let q := plus pool n;
+  let put := vrPut V plus sel;
+  let ok := dvPermitted V plus sel may watch;
+  let u := put s q z k;
+  let v := put u q (lit bvEight) a;
+  let w := put v q (lit bvSixteen) b;
+  less n (lit bvPoolLimit) -> forall (P : Prop),
+    (ok s q z k -> ok u q (lit bvEight) a -> ok v q (lit bvSixteen) b ->
+      ok w tail z (plus n (lit bvStride)) -> P) -> P
+
+def dvFresh (V : Type1) (lit : W64 -> V) (add : V -> V -> V) (sel : VRSel V)
+    (less : V -> V -> Prop) (watch : DVEdit V) (tail pool tag a b : V)
+    (s : VRHeap V) (r : V) (t : VRHeap V) : Prop :=
+  let h := add tail (lit bvZero);
+  let q := add pool (s h);
+  let u := add q (lit bvZero);
+  let v := add q (lit bvEight);
+  let w := add q (lit bvSixteen);
+  forall (P : Prop), ((less (s h) (lit bvPoolLimit) -> vrGap V u v w h) ->
+    brFRun V lit add add sel (vrFork V less) tail pool tag a b s
+      (fun (x : V) (out : VRHeap V) => bxPost V (VRHeap V) r t out x) ->
+    (BCDiff V r (lit bvZero) -> watch t (add r (lit bvZero))) ->
+    (BCDiff V r (lit bvZero) -> watch t (add r (lit bvEight))) ->
+    (BCDiff V r (lit bvZero) -> watch t (add r (lit bvSixteen))) -> P) -> P
+
+def dvNew (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool k a b : V)
+    (s : VRHeap V) (x : V) (t : VRHeap V) : Prop :=
+  forall (P : Prop), (dvRoom V lit plus less sel may watch tail pool k a b s ->
+    dvFresh V lit plus sel less watch tail pool k a b s x t -> P) -> P
+
+def DVNew : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool k a b : V) (I : VRHeap V -> Prop),
+  DVStores V plus sel may watch I -> DVKeep V I (dvNew V lit plus less sel may watch tail pool k a b)

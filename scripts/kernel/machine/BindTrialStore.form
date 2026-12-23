@@ -1,0 +1,61 @@
+import BindTrialLinks
+import BindScratchPrice
+
+# Transport the continuation along the exact store image.
+theorem fxSaveLaw : FXSave :=
+  fun (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V)
+    (stores : FXStores V S bus sel) (p i x : V) (a : BXCode V S) (b : VRCode V) (sim : fxSim V S bus a b)
+    (s : S) (r : V) (t : S) (step : bxRun V S (fxSave V S bus plus p i x a) s r t)
+    (good : fxGood V S bus s) (P : Prop) =>
+  let h := fxImage V S bus s;
+  let next := fxStore V S bus s (plus p i) x;
+  let updated := vrPut V plus sel h p i x;
+  let post := bxPost V (VRHeap V) r (fxImage V S bus t);
+  fun (finish : fxGood V S bus t -> b updated post -> P) =>
+    step P (fun (legal : fxLegal V S bus (plus p i))
+      (rest : a next (bxPost V S r t)) =>
+      stores s (plus p i) x good legal P
+        (fun (valid : fxGood V S bus next) (same : BCIdent (VRHeap V) (fxImage V S bus next) updated) =>
+          sim next r t rest valid P
+            (fun (final : fxGood V S bus t) (run : b (fxImage V S bus next) post) =>
+              finish final (same (fun (heap : VRHeap V) => b heap post) run))))
+
+theorem fxWriteLaw : FXWrite :=
+  fun (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V) (may : DVEdit V)
+    (stores : FXStores V S bus sel) (p i x : V) (a : BXCode V S) (b : VRCode V) (sim : fxSim V S bus a b)
+    (s : S) (r : V) (t : S) (step : bxRun V S (fxWrite V S bus plus sel may p i x a) s r t)
+    (good : fxGood V S bus s) (P : Prop) =>
+  let h := fxImage V S bus s;
+  let next := fxStore V S bus s (plus p i) x;
+  let updated := vrPut V plus sel h p i x;
+  let post := bxPost V (VRHeap V) r (fxImage V S bus t);
+  fun (finish : fxGood V S bus t -> dvWrite V plus sel may p i x b h post -> P) =>
+    step P (fun (legal : fxLegal V S bus (plus p i)) (allowed : may h (plus p i))
+      (rest : a next (bxPost V S r t)) =>
+      fxSaveLaw V S bus plus sel stores p i x a b sim s r t
+        (fun (Q : Prop) (pack : fxLegal V S bus (plus p i) -> a next (bxPost V S r t) -> Q) => pack legal rest)
+        good P (fun (final : fxGood V S bus t) (run : b updated post) =>
+          finish final (fun (Q : Prop) (pack : may h (plus p i) -> b updated post -> Q) => pack allowed run)))
+
+theorem fxLocalLaw : FXLocal :=
+  fun (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V) (may watch : DVEdit V)
+    (lit : W64 -> V) (less : V -> V -> Prop) (tail pool : V)
+    (stores : fgFunded V S bus lit plus less sel may watch tail pool)
+    (p i x : V) (a : BXCode V S) (b : VRCode V) (sim : fxSim V S bus a b)
+    (s : S) (r : V) (t : S) (step : bxRun V S (fxLocal V S bus plus may watch lit less tail pool p i x a) s r t)
+    (good : fxGood V S bus s) (P : Prop) =>
+  let h := fxImage V S bus s;
+  let next := fxStore V S bus s (plus p i) x;
+  let updated := vrPut V plus sel h p i x;
+  let post := bxPost V (VRHeap V) r (fxImage V S bus t);
+  fun (finish : fxGood V S bus t -> dvLocal V plus sel may watch p i x b h post -> P) =>
+    step P (fun (legal : fxLegal V S bus (plus p i))
+      (slot : fgMeter V lit plus less may watch (plus tail (lit bvZero)) pool (plus p i))
+      (rest : a next (bxPost V S r t)) =>
+      stores s p i x good legal slot P (fun (valid : fxGood V S bus next)
+          (same : BCIdent (VRHeap V) (fxImage V S bus next) updated)
+          (meter : fgCharge V lit plus less sel may watch tail pool h (plus p i)) =>
+        sim next r t rest valid P (fun (final : fxGood V S bus t) (run : b (fxImage V S bus next) post) =>
+          finish final (fun (Q : Prop) (pack : dvPermitted V plus sel may watch h p i x -> b updated post -> Q) =>
+            pack (fgPaid V lit plus less sel may watch tail pool h p i x meter)
+              (same (fun (m : VRHeap V) => b m post) run)))))

@@ -1,0 +1,58 @@
+import BindScratchScale
+import BindScratchMeter
+import BindTrialPort
+
+# The cursor starts on a slot boundary. No point below it lies outside
+# the pool. This is preserved even for a failed trial or exhausted call.
+def fgNow (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) (n : V) : Prop :=
+  forall (P : Prop), (fgPosition V lit plus less n ->
+    (forall (i : V), less i n -> less i (lit bvPoolLimit)) -> P) -> P
+
+# Static separation of the two reset writes from the cursor.
+def fgInit (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (tail work limit : V) : Prop :=
+  let z := lit bvZero;
+  let h := plus tail z;
+  forall (P : Prop), ((forall (i : V), BCNever (less i z)) ->
+    BCDiff V h (plus work z) -> BCDiff V h (plus limit z) -> P) -> P
+
+# Refinement of the proof invariant only. The two ports have identical
+# representations, loads, stores and legal addresses. Retain the reset
+# selector laws across the entire attempt, including exhausting calls.
+def fgLive (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (tail : V) (s : S) : Prop :=
+  forall (P : Prop), (fxGood V S bus s -> VRHit V sel -> BRSMiss V sel ->
+    fgNow V lit plus less (fxImage V S bus s (plus tail (lit bvZero))) -> P) -> P
+
+def fgMarked (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (tail : V) : FXPort V S :=
+  fxPort V S (fxImage V S bus) (fxFetch V S bus) (fxStore V S bus) (fxLegal V S bus)
+    (fgLive V S bus lit plus less sel tail)
+
+def FGRead : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (tail : V),
+  FXReads V S bus -> FXReads V S (fgMarked V S bus lit plus less sel tail)
+
+# Only a private debit has this rule. Arbitrary writes to legal
+# addresses could overwrite the cursor, so cannot preserve this port.
+def fgFunded (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (tail pool : V) : Prop :=
+  let h := plus tail (lit bvZero);
+  forall (s : S) (p i x : V), fxGood V S bus s -> fxLegal V S bus (plus p i) ->
+    fgMeter V lit plus less may watch h pool (plus p i) ->
+    let m := fxImage V S bus s;
+    let t := fxStore V S bus s (plus p i) x;
+    forall (P : Prop), (fxGood V S bus t -> BCIdent (VRHeap V) (fxImage V S bus t) (vrPut V plus sel m p i x) ->
+      fgCharge V lit plus less sel may watch tail pool m (plus p i) -> P) -> P
+
+def FGFund : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (tail pool : V),
+  FXStores V S bus sel -> fgFunded V S (fgMarked V S bus lit plus less sel tail) lit plus less sel may watch tail pool
+
+def fgPower (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (tail pool : V) : Prop :=
+  forall (P : Prop), (FXReads V S bus -> fgFunded V S bus lit plus less sel may watch tail pool -> P) -> P
+
+def FGPower : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may watch : DVEdit V) (tail pool : V),
+  FXReady V S bus sel -> fgPower V S (fgMarked V S bus lit plus less sel tail) lit plus less sel may watch tail pool

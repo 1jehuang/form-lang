@@ -1,0 +1,46 @@
+import BindSharedWords
+import BindClosedRules
+import BindFootprint
+import BindOctets
+
+# Live is determined by the current allocation frontier, not the arena size.
+def bfLive (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (s : V -> V) : V -> Prop :=
+  BWHeld V lit (fun (p i : V) => s (plus p i)) sat mul band less pool meter
+
+def BFGrows (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop) (n y : V) : Prop :=
+  forall (P : Prop), (BCIdent V n y -> P) ->
+    (less n (lit bvProofLimit) -> BCIdent V (plus n (lit bvOne)) y -> P) -> P
+
+# Arithmetic needed only for a successful bump below the cap.
+def BFRoom (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop) : Prop :=
+  forall (n : V), less n (lit bvProofLimit) ->
+  let y := plus n (lit bvOne);
+  forall (P : Prop), (BCNever (less (lit bvProofLimit) y) ->
+    (forall (k : V), less k (mul n (lit bpSpaceWord)) -> less k (mul y (lit bpSpaceWord))) -> P) -> P
+
+def BFKeep (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (s t : V -> V) : Prop :=
+  forall (p : V), bfLive V lit plus sat mul band less pool meter s p -> forall (P : Prop),
+    (bfLive V lit plus sat mul band less pool meter t p ->
+      (forall (i : V), VRField V lit i -> BCIdent V (s (plus p i)) (t (plus p i))) -> P) -> P
+
+def BFMove : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (s t : V -> V),
+  BFRoom V lit plus mul less ->
+  BFGrows V lit plus less (s (plus meter (lit bvZero))) (t (plus meter (lit bvZero))) ->
+  (forall (p i : V), bfLive V lit plus sat mul band less pool meter s p -> VRField V lit i ->
+    BCIdent V (s (plus p i)) (t (plus p i))) -> BFKeep V lit plus sat mul band less pool meter s t
+
+def BFChain : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (s t u : V -> V),
+  BFKeep V lit plus sat mul band less pool meter s t -> BFKeep V lit plus sat mul band less pool meter t u -> BFKeep V lit plus sat mul band less pool meter s u
+
+def BFRegion (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (s : V -> V) (a : V) : Prop :=
+  forall (P : Prop), (BCIdent V a (plus meter (lit bvZero)) -> P) ->
+    (forall (p i : V), bfLive V lit plus sat mul band less pool meter s p -> VRField V lit i -> BCIdent V a (plus p i) -> P) -> P
+
+def BFStill : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (s t : V -> V),
+  (forall (a : V), BFRegion V lit plus sat mul band less pool meter s a -> BCIdent V (s a) (t a)) -> BFKeep V lit plus sat mul band less pool meter s t

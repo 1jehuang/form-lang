@@ -1,0 +1,95 @@
+import BindScratchState
+
+# The physical interpreter checks each address before the access. Its
+# reads, updates and call endpoints use S throughout, including debits.
+def fxPeek (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V)
+    (p i : V) (k : V -> BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (fxLegal V S bus (plus p i) -> k (fxFetch V S bus s (plus p i)) s post -> P) -> P
+
+def fxSave (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V)
+    (p i x : V) (k : BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (fxLegal V S bus (plus p i) -> k (fxStore V S bus s (plus p i) x) post -> P) -> P
+
+def fxWrite (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (sel : VRSel V) (may : DVEdit V)
+    (p i x : V) (k : BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (fxLegal V S bus (plus p i) ->
+    may (fxImage V S bus s) (plus p i) -> k (fxStore V S bus s (plus p i) x) post -> P) -> P
+
+def fxLocal (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (may watch : DVEdit V)
+    (lit : W64 -> V) (less : V -> V -> Prop) (tail pool : V)
+    (p i x : V) (k : BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (fxLegal V S bus (plus p i) ->
+    fgMeter V lit plus less may watch (plus tail (lit bvZero)) pool (plus p i) ->
+    k (fxStore V S bus s (plus p i) x) post -> P) -> P
+
+def fxLoad (V S : Type1) (bus : FXPort V S) (plus : V -> V -> V) (watch : DVEdit V)
+    (p i : V) (k : V -> BXCode V S) (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (fxLegal V S bus (plus p i) ->
+    watch (fxImage V S bus s) (plus p i) -> k (fxFetch V S bus s (plus p i)) s post -> P) -> P
+
+def fxJump (V S : Type1) (bus : FXPort V S) (f : BXRel V S) : BXCode V S := bxUse V (S) f (bxReturn V (S))
+
+def fxReset (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (tail work limit q : V) : BXRel V S :=
+  let H := S;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  bxRun V H (Plan_bvReset V (BXCode V S) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (fxPeek V S bus plus)
+    stop stop stop (fxWrite V S bus plus sel may) tail work limit q)
+
+# Reset needs the least unsigned word and the two header separations.
+# The physical selector comes from the bus, not the individual run.
+def fgOpen (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may : DVEdit V) (tail work limit q : V) (s : S) (x : V) (t : S) : Prop :=
+  forall (P : Prop), (fgInit V lit plus less tail work limit ->
+    fxReset V S bus lit plus sat less sel may tail work limit q s x t -> P) -> P
+
+def fxNext (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool work d : V) : BXRel V S :=
+  let H := S;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  bxRun V H (Plan_bvNext V (BXCode V S) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (fxPeek V S bus plus)
+    stop stop stop (fxLocal V S bus plus may watch lit less tail pool) work d)
+
+def fxRank (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool work a d : V) (s : S) (x : V) (t : S) : Prop :=
+  let H := S;
+  let off := bxOff V H;
+  let stop := bxOffStore V H;
+  let next := fun (n : V) => bxUse V H (fxNext V S bus lit plus sat less sel may watch tail pool work n);
+  forall (R : V -> V -> BXRel V S),
+    let loop := fun (p q : V) => fxJump V S bus (R p q);
+    (forall (p q : V) (u : H) (v : V) (w : H),
+      bxRun V H (Plan_bvRank_loop V (BXCode V S) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (fxPeek V S bus plus)
+    stop stop stop (fxLocal V S bus plus may watch lit less tail pool) next loop p q) u v w -> R p q u v w) ->
+    bxRun V H (Plan_bvRank V (BXCode V S) lit (bxReturn V H) (bxBranch V H (BCIdent V)) (bxBranch V H less)
+    plus sat plus plus plus plus plus plus plus
+    off off off off off (fxPeek V S bus plus)
+    stop stop stop (fxLocal V S bus plus may watch lit less tail pool) next loop a d) s x t
+
+def fxAlloc (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (add : V -> V -> V)
+    (less : V -> V -> Prop) (tail pool tag a b : V) : BXRel V S :=
+  let off := bxOff V S;
+  let none := bxOffStore V S;
+  bxRun V S (Plan_bvNew V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    add add add add add add add add add
+    off off off off off (fxPeek V S bus add) none none none (fxSave V S bus add) tail pool tag a b)
+
+# One global layout, arithmetic at the outer limit, and the actual call.
+# In particular no caller supplies a separate write certificate or
+# a liveness guarantee at the exit of the allocator.
+def fxNew (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (may watch : DVEdit V) (tail pool k a b : V)
+    (s : S) (x : V) (t : S) : Prop :=
+  let h := plus tail (lit bvZero);
+  let n := fxImage V S bus s h;
+  forall (P : Prop), (fgWindow V lit plus less may watch h pool ->
+    (less n (lit bvPoolLimit) -> fgScale V lit plus less) ->
+    fxAlloc V S bus lit plus less tail pool k a b s x t -> P) -> P

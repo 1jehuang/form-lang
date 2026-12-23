@@ -1,0 +1,120 @@
+import BindWordDigits
+
+def dlNibbleMaskWord : W64 := 0xffffffffffffffff
+def dlNibbleOffsetWord : W64 := 0x27
+def dlNibbleLastWord : W64 := 0x66
+def dlNibbleLengthWord : W64 := 0x12
+def dlNibblePrefixWord : W64 := 0x78
+
+def dlNibbleBranch : Prop -> Prop -> Prop -> Prop :=
+  fun (A B C : Prop) => forall (Q : Prop), (A -> B -> Q) -> (BCNever A -> C -> Q) -> Q
+
+theorem dlDigitStep : DLDigitStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shl shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (byte : S -> V -> V -> V) (heads used pool : V) (tree : BPArity4 V S)
+    (wrap : BPArity1 V S) (loop : BPArity3 V S) (decimal : BPArity4 V S)
+    (build : DLTreeRun V S lit plus sat mul band shr less get put heads used pool tree)
+    (close : DLCloseRun V S lit plus sat mul shr less get put heads used pool wrap)
+    (next : DLDigitsRun V S lit plus sat mul band shl shr less get put byte heads used pool loop)
+    (p n d value : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  fun (run : bxRun V S ((dlDigitCell V S lit plus sat mul band shl shr less get put byte heads used pool tree wrap loop decimal) p n d value) s v t) (nz : BCDiff V v z) =>
+  let x := dlPush V lit plus sat shl value d;
+  let m := sat n o;
+  let a := plus p o;
+  let mask := lit dlNibbleMaskWord;
+  let half := lit bpSpaceWord;
+  let i := lit bvEight;
+  fun (P : Prop) (last : BCIdent V m z -> (DLResult V S lit plus sat mul band shl shr less get put byte heads used pool x s v t) -> P)
+    (more : BCDiff V m z -> (DLDigits V S lit plus sat mul band shl shr less get put byte heads used pool) a m x s v t -> P) =>
+  run P
+    (fun (eq : BCIdent V m z) (calls : bxRun V S (bxUse V S (bxRun V S (tree x mask half i)) (fun (b : V) => bxUse V S (bxRun V S (wrap b)) (bxReturn V S))) s v t) =>
+      calls P (fun (b : V) (u : S) (first : bxRun V S (tree x mask half i) s b u) (second : bxRun V S ((fun (b : V) => bxUse V S (bxRun V S (wrap b)) (bxReturn V S)) b) u v t) =>
+        # The successful wrapper certifies its input before we use the tree law.
+        let ok := close b u v t (dnTail V S (wrap b) u v t second) nz;
+        ok P (fun (live : BCDiff V b z)
+          (levels : DLLevels V S lit plus sat mul shr less get put heads used pool b i u v t) =>
+          last eq (fun (Q : Prop) (k : forall (y : V) (w : S), (DLTree V S lit plus sat mul band shr less get put heads used pool x mask half i s) y w -> (DLClose V S lit plus sat mul shr less get put heads used pool) y w v t -> Q) =>
+            k b u (build x mask half i s b u first live) ok))))
+    (fun (ne : BCDiff V m z) (r : bxRun V S (loop a m x) s v t) =>
+      more ne (next a m x s v t r nz))
+
+theorem dlDigitsStep : DLDigitsStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shl shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (byte : S -> V -> V -> V) (heads used pool : V) (tree : BPArity4 V S)
+    (wrap : BPArity1 V S) (loop : BPArity3 V S) (decimal : BPArity4 V S)
+    (step : DLDigitRun V S lit plus sat mul band shl shr less get put byte heads used pool decimal)
+    (p n value : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  fun (run : bxRun V S ((dlDigitsCell V S lit plus sat mul band shl shr less get put byte heads used pool tree wrap loop decimal) p n value) s v t) (nz : BCDiff V v z) =>
+  let c := byte s p z;
+  let lower := sat c (lit dlNibbleOffsetWord);
+  let push := dlPush V lit plus sat shl;
+  let hex := DLHex V lit sat less;
+  fun (D : V -> V -> V -> Prop)
+    (last : forall (a m x d : V), hex (byte s a z) d -> BCIdent V (sat m o) z ->
+      (DLResult V S lit plus sat mul band shl shr less get put byte heads used pool) (push x d) s v t -> D a m x)
+    (more : forall (a m x d : V), hex (byte s a z) d -> BCDiff V (sat m o) z ->
+      D (plus a o) (sat m o) (push x d) -> D a m x) =>
+  let P := D p n value;
+  let call := fun (d : V) => bxRun V S (decimal p n d value) s v t;
+  # Share the digit step across both successful branches.
+  (fun (accept : forall (d : V), hex c d -> call d -> P) =>
+    let low := less c (lit bpDigitWord);
+    let high := less (lit bpLastDigitWord) c;
+    let before := less c (lit bpFirstLowerWord);
+    let after := less (lit dlNibbleLastWord) c;
+    let dec := fun (d : V) (Q : Prop) => BCNever low -> BCNever high -> BCIdent V c d -> Q;
+    let alpha := fun (d : V) (Q : Prop) => BCNever before -> BCNever after -> BCIdent V lower d -> Q;
+    let bad := bxPost V S v t s z;
+    let reject := bxZero V S v z t nz s P;
+    let upper := dlNibbleBranch after bad (call lower);
+    let letters := dlNibbleBranch before bad upper;
+    run P (fun (lt : low) => reject)
+      (fun (lo : BCNever low) (split : dlNibbleBranch high letters (call c)) => split P
+        (fun (gt : high) (r : letters) => r P (fun (lt : before) => reject)
+          (fun (a : BCNever before) (q : upper) => q P (fun (big : after) => reject)
+            (fun (b : BCNever after) => accept lower
+              (fun (Q : Prop) (num : dec lower Q) (abc : alpha lower Q) =>
+                abc a b (fun (F : V -> Prop) (h : F lower) => h)))))
+        (fun (hi : BCNever high) => accept c
+          (fun (Q : Prop) (num : dec c Q) (abc : alpha c Q) =>
+            num lo hi (fun (F : V -> Prop) (h : F c) => h)))))
+  (fun (d : V) (h : hex c d) (r : call d) =>
+    step p n d value s v t r nz P (last p n value d h)
+      (fun (ne : BCDiff V (sat n o) z) (rest : (DLDigits V S lit plus sat mul band shl shr less get put byte heads used pool) (plus p o) (sat n o) (push value d) s v t) =>
+        more p n value d h ne (rest D last more)))
+
+theorem dlLiteralStep : DLLiteralStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul band shl shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (byte : S -> V -> V -> V) (heads used pool : V) (tree : BPArity4 V S)
+    (wrap : BPArity1 V S) (loop : BPArity3 V S) (decimal : BPArity4 V S)
+    (next : DLDigitsRun V S lit plus sat mul band shl shr less get put byte heads used pool loop)
+    (p n : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  fun (run : bxRun V S ((dlLiteralCell V S lit plus sat mul band shl shr less get put byte heads used pool tree wrap loop decimal) p n) s v t) (nz : BCDiff V v z) =>
+  let two := lit bvTwo;
+  let a := plus p two;
+  let m := sat n two;
+  let short := less n (lit bvThree);
+  let long := less (lit dlNibbleLengthWord) n;
+  let first := BCIdent V (byte s p z) (lit bpDigitWord);
+  let second := BCIdent V (byte s p o) (lit dlNibblePrefixWord);
+  fun (P : Prop) (k : BCNever short -> BCNever long -> first -> second -> (DLDigits V S lit plus sat mul band shl shr less get put byte heads used pool) a m z s v t -> P) =>
+  let bad := bxPost V S v t s z;
+  let reject := bxZero V S v z t nz s P;
+  let suffix := dlNibbleBranch second (bxRun V S (loop a m z) s v t) bad;
+  let prefix := dlNibbleBranch first suffix bad;
+  run P (fun (small : short) => reject)
+    (fun (lo : BCNever short) (r : dlNibbleBranch long bad prefix) => r P (fun (big : long) => reject)
+      (fun (hi : BCNever long) (q : prefix) => q P
+        (fun (e : first) (w : suffix) => w P
+          (fun (f : second) (h : bxRun V S (loop a m z) s v t) => k lo hi e f (next a m z s v t h nz))
+          (fun (no : BCNever second) => reject))
+        (fun (no : BCNever first) => reject)))

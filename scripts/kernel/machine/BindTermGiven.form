@@ -1,0 +1,97 @@
+import BindLocalSteps
+import BindTermLocals
+
+# Share the zero test across all seven calls.
+def dtGivenGuard (V S : Type1) (z : V) (op : BXCode V S) (k : V -> BXCode V S) : BXCode V S :=
+  bxUse V S (bxRun V S op) (fun (x : V) =>
+    bxBranch V S (BCIdent V) x z (bxReturn V S z) (k x))
+
+# Parse the body and construct the lambda application.
+def dtGivenBody (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (p_bqqTerm p_bkNode : BPArity3 V S) (depth stack fuel : V) : V -> V -> BXCode V S :=
+  let z := lit bvZero;
+  let inc := fun (x : V) => plus x (lit bvOne);
+  let finish := fun (value fn : V) => bpCall3 V S p_bkNode (lit bvSix) fn value (bxReturn V S);
+  let lambda := fun (ty value body : V) => dtGivenGuard V S z (p_bkNode (lit bvFive) ty body)
+    (fun (fn : V) => finish value fn);
+  fun (ty value : V) => dtGivenGuard V S z (p_bqqTerm (inc depth) (inc stack) fuel)
+    (fun (body : V) => lambda ty value body)
+
+# Follow successful calls in order, excluding each zero return.
+theorem dtLocalStep : DTLocalStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul shr : V -> V -> V) (less : V
+    -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (at_bqqCursor at_bqqSlots
+    at_bknHeads at_bknUsed at_bknPool : V) (R : V -> V -> V -> BXRel V S) (p_bqqTerm : BPArity3 V S)
+    (p_bqqTake : BPArity1 V S) (p_bqqBind : BPArity4 V S) (p_bkNode : BPArity3 V S)
+    (parseTerm : DTTermRun V S lit R p_bqqTerm)
+    (take : DNTakeRun V S lit plus get put at_bqqCursor p_bqqTake)
+    (addSlot : DNBindRun V S lit plus mul less get put at_bqqSlots p_bqqBind)
+    (make : DNNodeRun V S lit plus mul shr less get put at_bknHeads at_bknUsed at_bknPool p_bkNode)
+    (tok depth stack fuel : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let nz := fun (x : V) => BCDiff V x z;
+  let inc := fun (x : V) => plus x (lit bvOne);
+  let hit := DTHit V S lit plus get put at_bqqCursor;
+  let node := DNNode V S lit plus mul shr less get put at_bknHeads at_bknUsed at_bknPool;
+  let app := fun (fn value : V) => p_bkNode (lit bvSix) fn value;
+  let finish := fun (value fn : V) => bpCall3 V S p_bkNode (lit bvSix) fn value (bxReturn V S);
+  let lambda := fun (ty value body : V) => dtGivenGuard V S z (p_bkNode (lit bvFive) ty body)
+    (fun (fn : V) => finish value fn);
+  let readBody := dtGivenBody V S lit plus p_bqqTerm p_bkNode depth stack fuel;
+  let install := fun (ty value : V) => dtGivenGuard V S z (p_bqqBind depth stack tok value)
+    (fun (ok : V) => readBody ty value);
+  let endValue := fun (ty value : V) => dtGivenGuard V S z (p_bqqTake (lit bpSemiWord))
+    (fun (semi : V) => install ty value);
+  let rhs := fun (ty : V) => dtGivenGuard V S z (p_bqqTerm depth stack fuel)
+    (fun (value : V) => endValue ty value);
+  let equals := fun (ty : V) => dtGivenGuard V S z (p_bqqTake (lit bvEquals))
+    (fun (eq : V) => rhs ty);
+  let start := dtGivenGuard V S z (p_bqqTerm depth stack fuel)
+    (fun (ty : V) => equals ty);
+  fun (traceLocal : bxRun V S start s v t) (good : nz v) (P : Prop)
+    (yield : forall (ty eq value semi ok body fn : V) (a b c d e m w : S),
+    R depth stack fuel s ty a -> nz ty -> hit (lit bvEquals) a eq b ->
+    R depth stack fuel b value c -> nz value -> hit (lit bpSemiWord) c semi d ->
+    DNBind V S lit plus mul less get put at_bqqSlots depth stack tok value d ok e -> nz ok ->
+    R (inc depth) (inc stack) fuel e body m -> nz body ->
+    node (lit bvFive) ty body m fn w -> nz fn -> node (lit bvSix) fn value w v t -> P) =>
+  let fail := fun (x : V) (u : S) (zero : BCIdent V x z) => bxZero V S v z t good u P;
+  traceLocal P
+  (fun (ty : V) (a : S) (rty : bxRun V S (p_bqqTerm depth stack fuel) s ty a)
+    (checkZero : bxRun V S (bxBranch V S (BCIdent V) ty z (bxReturn V S z) (equals ty)) a v t) =>
+  checkZero P (fail ty a) (fun (nty : nz ty) (next : bxRun V S (equals ty) a v t) =>
+  next P
+  (fun (eq : V) (b : S) (req : bxRun V S (p_bqqTake (lit bvEquals)) a eq b)
+    (checkZero : bxRun V S (bxBranch V S (BCIdent V) eq z (bxReturn V S z) (rhs ty)) b v t) =>
+  checkZero P (fail eq b) (fun (neq : nz eq) (next : bxRun V S (rhs ty) b v t) =>
+  next P
+  (fun (value : V) (c : S) (rvalue : bxRun V S (p_bqqTerm depth stack fuel) b value c)
+    (checkZero : bxRun V S (bxBranch V S (BCIdent V) value z (bxReturn V S z) (endValue ty value)) c v t) =>
+  checkZero P (fail value c) (fun (nvalue : nz value) (next : bxRun V S (endValue ty value) c v t) =>
+  next P
+  (fun (semi : V) (d : S) (rsemi : bxRun V S (p_bqqTake (lit bpSemiWord)) c semi d)
+    (checkZero : bxRun V S (bxBranch V S (BCIdent V) semi z (bxReturn V S z) (install ty value)) d v t) =>
+  checkZero P (fail semi d) (fun (nsemi : nz semi) (next : bxRun V S (install ty value) d v t) =>
+  next P
+  (fun (ok : V) (e : S) (rok : bxRun V S (p_bqqBind depth stack tok value) d ok e)
+    (checkZero : bxRun V S (bxBranch V S (BCIdent V) ok z (bxReturn V S z) (readBody ty value)) e v t) =>
+  checkZero P (fail ok e) (fun (nok : nz ok) (next : bxRun V S (readBody ty value) e v t) =>
+  next P
+  (fun (body : V) (m : S) (rbody : bxRun V S (p_bqqTerm (inc depth) (inc stack) fuel) e body m)
+    (checkZero : bxRun V S (bxBranch V S (BCIdent V) body z (bxReturn V S z) (lambda ty value body)) m v t) =>
+  checkZero P (fail body m) (fun (nbody : nz body) (next : bxRun V S (lambda ty value body) m v t) =>
+  next P
+  (fun (fn : V) (w : S) (rfn : bxRun V S (p_bkNode (lit bvFive) ty body) m fn w)
+    (checkZero : bxRun V S (bxBranch V S (BCIdent V) fn z (bxReturn V S z) (finish value fn)) w v t) =>
+  checkZero P (fail fn w) (fun (nfn : nz fn) (next : bxRun V S (finish value fn) w v t) =>
+  yield ty eq value semi ok body fn a b c d e m w
+    (parseTerm depth stack fuel s ty a rty nty) nty
+    (fun (Q : Prop) (k : DNTake V S lit plus get put at_bqqCursor (lit bvEquals) a eq b -> nz eq -> Q) =>
+      k (take (lit bvEquals) a eq b req) neq)
+    (parseTerm depth stack fuel b value c rvalue nvalue) nvalue
+    (fun (Q : Prop) (k : DNTake V S lit plus get put at_bqqCursor (lit bpSemiWord) c semi d -> nz semi -> Q) =>
+      k (take (lit bpSemiWord) c semi d rsemi) nsemi)
+    (addSlot depth stack tok value d ok e rok nok) nok
+    (parseTerm (inc depth) (inc stack) fuel e body m rbody nbody) nbody
+    (make (lit bvFive) ty body m fn w rfn nfn) nfn
+    (make (lit bvSix) fn value w v t (dnTail V S (app fn value) w v t next) good)))))))))))))))

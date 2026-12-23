@@ -1,0 +1,60 @@
+import BindInputTrace
+import BindLibrariesFlow
+import BindRootView
+
+def BTStride (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (s : S) (p stop : V) : Prop :=
+  forall (P : Prop), (BCNever (less (plus p (lit bvOne)) stop) -> P) ->
+    (less (plus p (lit bvOne)) stop -> BTWalk V S lit plus less byte s (plus p (lit bvOne)) stop -> P) -> P
+
+def BTScan (V S : Type1) (z : V) (seen : S -> V -> V -> Prop) (f : BPArity2 V S) : Prop :=
+  forall (p stop : V) (s : S) (v : V) (t : S), bxRun V S (f p stop) s v t -> BCDiff V v z ->
+    forall (P : Prop), (seen s p stop -> BCIdent V stop v -> BCIdent S s t -> P) -> P
+
+# The only write between the completed read and the scan is the
+# one-byte zero padding at the end of the file. b is the actual
+# post-close state, before that store.
+def BTText (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (path buf : V) (s : S) (v : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (n : V) (b : S),
+    BILoad V S lit plus sat less io path buf (lit 0x20001) s n b -> BCDiff V n (lit bvZero) ->
+    BCNever (less (lit 0x20000) n) -> BCIdent V (plus buf n) v ->
+    BCIdent S (save b (plus buf n) (lit bvZero) (lit bvZero)) t ->
+    BTWalk V S lit plus less byte (save b (plus buf n) (lit bvZero) (lit bvZero)) buf (plus buf n) -> P) -> P
+
+def BTRead (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (f : BPArity2 V S) : Prop :=
+  forall (path buf : V) (s : S) (v : V) (t : S), bxRun V S (f path buf) s v t -> BCDiff V v (lit bvZero) ->
+    BTText V S lit plus sat less byte save io path buf s v t
+
+def BTArrive (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (path buf : V) (s : S) : Prop :=
+  forall (P : Prop), (forall (v : V) (t : S), BCDiff V v (lit bvZero) -> BTText V S lit plus sat less byte save io path buf s v t -> P) -> P
+
+def BTBegin (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (f : BPArity7 V S) : Prop :=
+  forall (out limit free slot buf first path : V) (s : S) (v : V) (t : S),
+    bxRun V S (f out limit free slot buf first path) s v t -> BCDiff V v (lit bvZero) ->
+    BTArrive V S lit plus sat less byte save io path buf s
+
+def BTPush (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (put : S -> V -> V -> V -> S) (f : BPArity8 V S) : Prop :=
+  forall (out limit free slot parent buf first path : V) (s : S) (v : V) (t : S),
+    bxRun V S (f out limit free slot parent buf first path) s v t -> BCDiff V v (lit bvZero) ->
+    BTArrive V S lit plus sat less byte save io path buf (btPushed V S lit put slot parent s)
+
+def BTRoot (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (put : S -> V -> V -> V -> S) (buf slots : V)
+    (seen : BPArity2 V S -> BPArity1 V S -> Prop) (name out limit : V) (s : S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (forall (check : BPArity2 V S) (find : BPArity1 V S) (ok slot : V) (a b : S),
+    BCDiff V out z -> BCNever (less limit out) -> seen check find ->
+    bxRun V S (check name z) s ok a -> BCDiff V ok z -> bxRun V S (find slots) a slot b -> BCDiff V slot z ->
+    BTArrive V S lit plus sat less byte save io name buf (btPushed V S lit put slot z b) -> P) -> P
+
+def BTEntry (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (put : S -> V -> V -> V -> S) (buf slots : V)
+    (seen : BPArity2 V S -> BPArity1 V S -> Prop) (f : BPArity3 V S) : Prop :=
+  forall (name out limit : V) (s : S) (v : V) (t : S),
+    bxRun V S (f name out limit) s v t -> BCDiff V v (lit bvZero) ->
+    BTRoot V S lit plus sat less byte save io put buf slots seen name out limit s

@@ -1,0 +1,53 @@
+import BindRowUnroll
+
+# Forget the terminal heap but retain the result witness.
+theorem drLastResult92 (V : Type1) (run post : V -> Prop) (s : FXHeap V)
+    (h : drExit V run (bxReturn V (FXHeap V)) s (fun (t : FXHeap V) => post)) :
+    bvOccurs V run (bvGive V) post :=
+  fun (P : Prop) (k : forall (v : V), run v -> post v -> P) =>
+    h P (fun (v : V) (t : FXHeap V) => k v)
+
+# Transport the last read using agreement at the scan exit.
+theorem drLast : FZCell -> DRLast :=
+  fun (cell : FZCell) =>
+  fun (V : Type1) (lit : W64 -> V) (load plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (keep zone : V -> Prop) (join : BMJoin V) (low : V -> V) (ex rt : V -> V -> V -> Prop)
+    (test : V -> BXRel V (FXHeap V)) (a : DRScan V) (b : BVScan V) (role table n : V) (post : V -> Prop) =>
+  let S := FXHeap V;
+  let good := fzHeld V lit load plus zone join low;
+  let endPost := fun (t : S) => post;
+  let z := lit bvZero;
+  let c := lit bvConsumerRole;
+  let p := plus table (mul (sat n (lit bvOne)) (lit bvStride));
+  let i := lit bvSixteen;
+  let ret := bxReturn V S;
+  let give := bvGive V;
+  let de := fun (r : V -> Prop) => drExit V r ret;
+  let be := fun (r : V -> Prop) => bvOccurs V r give;
+  let dTail := fun (v : V) => bxBranch V S (BCIdent V) v z (ret z)
+    (bxBranch V S less role c (de (ex role v)) (de (rt role v)));
+  let bTail := fun (v : V) => bvSplit V (BCIdent V) v z (give z)
+    (bvSplit V less role c (be (ex role v)) (be (rt role v)));
+  let read := drRead V lit plus zone join low p i dTail;
+  let take := fun (x : V) => bxBranch V S (BCIdent V) x z (ret z) read;
+  let send := fun (x : V) => bvSplit V (BCIdent V) x z (give z) (bTail (load p i));
+  fun (link : DRLinked V good a b) => link post take send
+    (fun (x : V) (s : S) (same : good s) (h : take x s endPost)
+      (P : Prop) (yes : BCIdent V x z -> post z -> P)
+      (no : BCDiff V x z -> bTail (load p i) post -> P) =>
+      h P yes (fun (nz : BCDiff V x z) (rd : read s endPost) =>
+        no nz (rd (bTail (load p i) post)
+          (fun (inZone : zone p) (field : VRField V lit i) (aligned : fyAligned V lit low (plus p i)) =>
+            let v := fxReadAt V lit plus join (fxRam V s) (plus p i);
+            fun (tail : dTail v s endPost) =>
+              cell V lit load plus zone join low s p i same inZone field aligned (fun (w : V) => bTail w post)
+              (fun (Q : Prop) (zero : BCIdent V v z -> post z -> Q)
+                (nonzero : BCDiff V v z -> bvSplit V less role c (be (ex role v)) (be (rt role v)) post -> Q) =>
+                tail Q zero (fun (ne : BCDiff V v z)
+                  (roles : bxBranch V S less role c (de (ex role v)) (de (rt role v)) s endPost) =>
+                  nonzero ne (fun (R : Prop) (left : less role c -> be (ex role v) post -> R)
+                    (right : BCNever (less role c) -> be (rt role v) post -> R) =>
+                    roles R (fun (l : less role c) (e : de (ex role v) s endPost) =>
+                      left l (drLastResult92 V (ex role v) post s e))
+                      (fun (r : BCNever (less role c)) (u : de (rt role v) s endPost) =>
+                        right r (drLastResult92 V (rt role v) post s u))))))))) table n

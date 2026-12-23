@@ -1,0 +1,42 @@
+import BindNameLookupSteps
+import BindReadName
+
+# Equal bytes either finish the span or advance both cursors.
+theorem dnCompareStep : DNCompareStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (byte : S -> V -> V -> V)
+    (loop : BPArity3 V S) (ih : DNCompareRun V S lit plus sat byte loop)
+    (p n q : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dnCompareCell V S lit plus sat byte loop p n q) s v t) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let read := fun (a : V) => byte s a z;
+  let post := bxPost V S v t;
+  let m := sat n o;
+  let next := loop (plus p o) m (plus q o);
+  fun (D : V -> V -> V -> Prop)
+    (miss : forall (a k b : V), BCDiff V (read a) (read b) -> post s z -> D a k b)
+    (last : forall (a k b : V), BCIdent V (read a) (read b) -> BCIdent V (sat k o) z ->
+      post s o -> D a k b)
+    (step : forall (a k b : V), BCIdent V (read a) (read b) -> BCDiff V (sat k o) z ->
+      D (plus a o) (sat k o) (plus b o) -> D a k b) =>
+  run (D p n q)
+    (fun (eq : BCIdent V (read p) (read q))
+      (rest : bxBranch V S (BCIdent V) m z (bxReturn V S o) next s post) =>
+      rest (D p n q) (last p n q eq)
+        (fun (nz : BCDiff V m z) (tail : next s post) =>
+          step p n q eq nz (ih (plus p o) m (plus q o) s v t tail D miss last step)))
+    (miss p n q)
+
+# Only matching lengths reach the byte loop.
+theorem dnSameStep : DNSameStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (get byte : S -> V -> V -> V)
+    (loop : BPArity3 V S) (ih : DNCompareRun V S lit plus sat byte loop)
+    (p n entry : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dnSameCell V S lit plus sat get byte loop p n entry) s v t) =>
+  let z := lit bvZero;
+  let len := get s entry (lit bvEight);
+  let q := get s entry z;
+  fun (P : Prop) (miss : BCDiff V len n -> bxPost V S v t s z -> P)
+    (hit : BCIdent V len n -> DNCompare V S lit plus sat byte p n q s v t -> P) =>
+  run P (fun (eq : BCIdent V len n) (tail : bxRun V S (loop p n q) s v t) =>
+    hit eq (ih p n q s v t tail)) miss

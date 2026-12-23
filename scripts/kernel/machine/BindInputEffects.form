@@ -1,0 +1,68 @@
+import BindInputTrace
+import BindSpace
+
+# The platform rules are local: one successful open, read or close.
+# In particular there is no whole-file or successful-execution premise.
+def BIHandle (V S : Type1) (lit : W64 -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (mem : S -> V -> V)
+    (live : S -> V -> V -> Prop) (path closed : S -> V -> Prop) : Prop :=
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  forall (P : Prop),
+    ((forall (s t : S) (m f : V), path s m -> io (lit bvTwo) m (lit bpReadOnlyWord) z s f t -> BCIdent V f e -> path t m) ->
+     (forall (s t : S) (m f : V), path s m -> io (lit bvTwo) m (lit bpReadOnlyWord) z s f t -> BCDiff V f e ->
+       BCNever (less (lit bpPidLimitWord) f) -> live t f z) ->
+     (forall (s t : S) (f b d : V), live s f d -> io (lit bvThree) f z z s b t -> BCIdent V b z ->
+       forall (Q : Prop), (closed t f -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> Q) -> Q) -> P) -> P
+
+def BITransfer (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (mem : S -> V -> V) (file : V -> V) (size : V)
+    (live : S -> V -> V -> Prop) : Prop :=
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  forall (P : Prop),
+    ((forall (s t : S) (f p r n d : V), live s f d -> io z f p r s n t -> BCIdent V n e -> forall (Q : Prop),
+      (live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> Q) -> Q) ->
+     (forall (s t : S) (f p r n d : V), live s f d -> io z f p r s n t ->
+       BCDiff V n e -> BCDiff V n z -> less n r -> forall (Q : Prop),
+       (live t f (plus d n) -> (forall (a : V), less a p -> BCIdent V (mem s a) (mem t a)) ->
+        (forall (j : V), less j n -> BCIdent V (file (plus d j)) (mem t (plus p j))) -> Q) -> Q) ->
+     (forall (s t : S) (f p r n d : V), live s f d -> less z r -> io z f p r s n t ->
+       BCIdent V n z -> forall (Q : Prop),
+       (BCIdent V d size -> live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> Q) -> Q) -> P) -> P
+
+def BIRange (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less region : V -> V -> Prop) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), ((forall (q c : V), region q c -> forall (Q : Prop),
+    (less z c -> BCIdent V (sat c c) z -> BCIdent V q (plus q z) -> Q) -> Q) ->
+    (forall (i : V), BCNever (less i z)) ->
+    (forall (q c p r d n : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> forall (Q : Prop), (less z (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
+      BCIdent V (plus p n) (plus q (plus d n)) -> Q) -> Q) ->
+    (forall (q c p r d n i : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> less i (plus d n) -> forall (Q : Prop),
+      (less i d -> less (plus q i) p -> Q) ->
+      (forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> Q) -> Q) -> P) -> P
+
+def BIBytes (V S : Type1) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (mem : S -> V -> V) (file : V -> V) (size ptr : V) (s : S) : Prop :=
+  forall (i : V), less i size -> BCIdent V (file i) (mem s (plus ptr i))
+
+def BIAccum : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (mem : S -> V -> V) (file : V -> V) (size : V)
+    (live : S -> V -> V -> Prop) (region : V -> V -> Prop),
+  BITransfer V S lit plus sat less io mem file size live -> BIRange V lit plus sat less region ->
+  forall (f ptr cap : V) (s : S) (v : V) (t : S), live s f (lit bvZero) -> region ptr cap ->
+    BIChunk V S lit plus sat less io f ptr cap cap s v t -> forall (P : Prop),
+    (BCIdent V v size -> live t f size -> BIBytes V S plus less mem file size ptr t -> P) -> P
+
+def BIExact : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (mem : S -> V -> V) (file : V -> V) (size : V)
+    (live : S -> V -> V -> Prop) (region : V -> V -> Prop) (path closed : S -> V -> Prop),
+  BIHandle V S lit less io mem live path closed ->
+  BITransfer V S lit plus sat less io mem file size live -> BIRange V lit plus sat less region ->
+  forall (name ptr cap : V) (s : S) (v : V) (t : S), path s name -> region ptr cap ->
+    BILoad V S lit plus sat less io name ptr cap s v t -> forall (P : Prop),
+    (forall (f : V), closed t f -> BCIdent V v size -> BIBytes V S plus less mem file size ptr t -> P) -> P

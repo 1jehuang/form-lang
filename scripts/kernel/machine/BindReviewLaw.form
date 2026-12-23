@@ -6,19 +6,20 @@ import BindReviewFlow
 def BRAnswered (V : Type1) (z : V) (answer : V -> Prop) : Prop :=
   forall (Q : Prop), (forall (v : V), answer v -> BCDiff V v z -> Q) -> Q
 
-# Only equality and the two call handlers are reached.
+# Only equality and the three call handlers are reached.
 def BRReview : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (submit : V -> (V -> R) -> R)
-    (drain : (V -> R) -> R)
+    (drain idle : (V -> R) -> R)
     (Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host : V)
-    (ok : R -> Prop) (reply : V -> V -> Prop) (finish : V -> Prop)
+    (ok : R -> Prop) (reply : V -> V -> Prop) (finish quiet : V -> Prop)
     (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
     (calls : forall (x : V), BCReply V R ok (submit x) (reply x))
-    (last : BCReply V R ok drain finish) (P : Prop)
+    (last : BCReply V R ok drain finish)
+    (idleCall : BCReply V R ok idle quiet) (P : Prop)
     (use :
       BRAnswered V (lit bvZero) (reply Replay) ->
       BRAnswered V (lit bvZero) (reply Labels) ->
@@ -37,9 +38,10 @@ def BRReview : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       BRAnswered V (lit bvZero) (reply Chain) ->
       BRAnswered V (lit bvZero) (reply Journal) ->
       BRAnswered V (lit bvZero) (reply Host) ->
-      BRAnswered V (lit bvZero) finish -> P),
+      BRAnswered V (lit bvZero) finish ->
+      BRAnswered V (lit bvZero) quiet -> P),
   ok (Plan_bindReview V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 read64 write8 write16 write32 write64 submit drain
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 submit drain idle
     Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host) -> P
 
 theorem brReview : BRReview :=
@@ -49,12 +51,13 @@ theorem brReview : BRReview :=
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (submit : V -> (V -> R) -> R)
-    (drain : (V -> R) -> R)
+    (drain idle : (V -> R) -> R)
     (Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host : V)
-    (ok : R -> Prop) (reply : V -> V -> Prop) (finish : V -> Prop)
+    (ok : R -> Prop) (reply : V -> V -> Prop) (finish quiet : V -> Prop)
     (cases : BCCase V R ok eq) (zero : BCNever (ok (ret (lit bvZero))))
     (calls : forall (x : V), BCReply V R ok (submit x) (reply x))
-    (last : BCReply V R ok drain finish) (P : Prop)
+    (last : BCReply V R ok drain finish)
+    (idleCall : BCReply V R ok idle quiet) (P : Prop)
     (use :
       BRAnswered V (lit bvZero) (reply Replay) ->
       BRAnswered V (lit bvZero) (reply Labels) ->
@@ -73,14 +76,15 @@ theorem brReview : BRReview :=
       BRAnswered V (lit bvZero) (reply Chain) ->
       BRAnswered V (lit bvZero) (reply Journal) ->
       BRAnswered V (lit bvZero) (reply Host) ->
-      BRAnswered V (lit bvZero) finish -> P) =>
+      BRAnswered V (lit bvZero) finish ->
+      BRAnswered V (lit bvZero) quiet -> P) =>
   let z := lit bvZero;
   let guard := fun (x : V) (r : R) => submit x (fun (v : V) => eq v z (ret z) r);
   let step := fun (x : V) (r : R) (next : BRAnswered V z (reply x) -> ok r -> P) =>
     bcGuard V R ok eq z cases (ret z) zero (submit x) (reply x) (calls x)
       (fun (v : V) => r) P (fun (v : V) (h : reply x v) (nz : BCDiff V v z) =>
         next (fun (Q : Prop) (k : forall (w : V), reply x w -> BCDiff V w z -> Q) => k v h nz));
-  let tail17 := drain ret;
+  let tail17 := drain (fun (v : V) => eq v z (ret z) (idle ret));
   let tail16 := guard Host tail17;
   let tail15 := guard Journal tail16;
   let tail14 := guard Chain tail15;
@@ -114,8 +118,11 @@ theorem brReview : BRReview :=
   step Chain tail15 (fun (h15 : BRAnswered V z (reply Chain)) =>
   step Journal tail16 (fun (h16 : BRAnswered V z (reply Journal)) =>
   step Host tail17 (fun (h17 : BRAnswered V z (reply Host)) =>
-  last ret P (fun (v : V) (h : finish v) (accepted : ok (ret v)) =>
+  bcGuard V R ok eq z cases (ret z) zero drain finish last
+    (fun (d : V) => idle ret) P (fun (d : V) (hd : finish d) (nd : BCDiff V d z) =>
+  idleCall ret P (fun (v : V) (h : quiet v) (accepted : ok (ret v)) =>
     use h1 h2 h3 h4 h5 h6 h7 h8 h9 h10 h11 h12 h13 h14 h15 h16 h17
-      (fun (Q : Prop) (k : forall (w : V), finish w -> BCDiff V w z -> Q) =>
+      (fun (Q : Prop) (k : forall (w : V), finish w -> BCDiff V w z -> Q) => k d hd nd)
+      (fun (Q : Prop) (k : forall (w : V), quiet w -> BCDiff V w z -> Q) =>
         k v h (fun (T : Prop) (same : BCIdent V v z) =>
-          zero T (same (fun (w : V) => ok (ret w)) accepted)))))))))))))))))))))
+          zero T (same (fun (w : V) => ok (ret w)) accepted))))))))))))))))))))))

@@ -1,0 +1,78 @@
+import BindNameLookupSteps
+import BindReadGlobal
+
+# Fold a successful run into the caller's three traversal cases.
+theorem dsSeekStep : DSSeekStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get byte : S -> V -> V -> V) (d l b : V)
+    (bucket : BPArity2 V S) (cmp : BPArity3 V S) (loop step : BPArity5 V S)
+    (compare : DNSameRun V S lit plus sat get byte cmp)
+    (advance : DSAdvanceRun V S lit plus sat mul less get byte d l b step)
+    (p n chain links done : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dsSeekCell V S lit plus sat mul less get byte d l b bucket cmp loop step
+      p n chain links done) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let at := fun (u : S) (a : V) => get u a z;
+  let ix := fun (u : S) (a : V) => sat (at u a) (lit bvOne);
+  let row := fun (j : V) => plus b (mul j (lit bvStride));
+  let next := fun (j : V) => plus links (mul j (lit bvEight));
+  let same := DNSame V S lit plus sat get byte p n;
+  fun (D : V -> S -> Prop)
+    (skip : forall (a : V) (u : S), BCDiff V (at u a) z -> BCNever (less (ix u a) done) ->
+      D (next (ix u a)) u -> D a u)
+    (miss : forall (a : V) (u : S) (x : V) (m : S), BCDiff V (at u a) z -> less (ix u a) done ->
+      same (row (ix u a)) u x m -> BCIdent V x z -> D (next (ix u a)) m -> D a u)
+    (hit : forall (a : V) (u : S) (x : V) (m : S), BCDiff V (at u a) z -> less (ix u a) done ->
+      same (row (ix u a)) u x m -> BCDiff V x z ->
+      bxPost V S v t m (get m (row (ix u a)) (lit bvSixteen)) -> D a u) =>
+  let i := ix s chain;
+  let entry := row i;
+  let goal := D chain s;
+  let tail := fun (m : S) => bxRun V S (step p n links done i) m v t;
+  let resume := fun (m : S) (r : tail m) => advance p n links done i m v t r nz D skip miss hit;
+  let result := fun (m : S) => bxPost V S v t m (get m entry (lit bvSixteen));
+  let decide := fun (x : V) (m : S) => forall (P : Prop),
+    (BCIdent V x z -> tail m -> P) -> (BCDiff V x z -> result m -> P) -> P;
+  let call := forall (P : Prop), (forall (x : V) (m : S),
+    bxRun V S (cmp p n entry) s x m -> decide x m -> P) -> P;
+  let visible := less i done;
+  run goal
+    (fun (empty : BCIdent V (at s chain) z) (out : bxPost V S v t s z) =>
+      out goal (fun (st : BCIdent S s t) (e : BCIdent V z v) =>
+        nz goal (e (fun (x : V) => BCIdent V x z) (fun (F : V -> Prop) (h : F z) => h))))
+    (fun (live : BCDiff V (at s chain) z) (test : forall (P : Prop),
+        (visible -> call -> P) -> (BCNever visible -> tail s -> P) -> P) =>
+      test goal
+        (fun (lt : visible) (c : call) => c goal (fun (x : V) (m : S)
+            (r : bxRun V S (cmp p n entry) s x m) (branch : decide x m) =>
+          let matchRun := compare p n entry s x m r;
+          branch goal
+            (fun (e : BCIdent V x z) (rest : tail m) => miss chain s x m live lt matchRun e (resume m rest))
+            (hit chain s x m live lt matchRun)))
+        (fun (hidden : BCNever visible) (rest : tail s) => skip chain s live hidden (resume s rest)))
+
+# The jump uses an eight-byte link slot.
+theorem dsAdvanceStep : DSAdvanceStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get byte : S -> V -> V -> V) (d l b : V)
+    (bucket : BPArity2 V S) (cmp : BPArity3 V S) (loop step : BPArity5 V S)
+    (seek : DSSeekRun V S lit plus sat mul less get byte d l b loop)
+    (p n links done i : V) =>
+  seek p n (plus links (mul i (lit bvEight))) links done
+
+# Read the limit before the bucket call and continue in its reply state.
+theorem dsGlobalStep : DSGlobalStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get byte : S -> V -> V -> V) (remain : V -> V -> V) (d l b h : V)
+    (bucket : BPArity2 V S) (cmp : BPArity3 V S) (loop step : BPArity5 V S)
+    (find : DNBucketRun V S lit plus sat mul byte remain h bucket)
+    (seek : DSSeekRun V S lit plus sat mul less get byte d l b loop)
+    (p n : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dsGlobalCell V S lit plus sat mul less get byte remain d l b h bucket cmp loop step p n) s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
+  let done := get s d (lit bvZero);
+  fun (P : Prop) (k : forall (a : V) (u : S), DNBucket V S lit plus sat mul byte remain h p n s a u ->
+      DSSeek V S lit plus sat mul less get byte d l b p n a l done u v t -> P) =>
+  run P (fun (a : V) (u : S) (r : bxRun V S (bucket p n) s a u)
+    (rest : bxRun V S (loop p n a l done) u v t) =>
+    k a u (find p n s a u r) (seek p n a l done u v t rest nz))

@@ -1,0 +1,57 @@
+import BindBeforeMoves
+
+# Local contracts, not a premise about the concatenated run. Only
+# successful results are used, and each direct store is accounted for.
+def dpAllowed (V S : Type1) (lit : W64 -> V)
+    (put : S -> V -> V -> V -> S)
+    (inventory : V -> V -> BXRel V S) (open : V -> BXRel V S)
+    (lower : V -> V -> V -> BXRel V S) (parse : V -> V -> V -> V -> V -> BXRel V S)
+    (fees : V -> V -> V -> BXRel V S) (pass : V -> V -> V -> V -> BXRel V S)
+    (program : V -> V -> V -> BXRel V S) (groups : V -> V -> BXRel V S)
+    (ranges : V -> BXRel V S) (stable : BXRel V S)
+    (compare : V -> V -> BXRel V S) (ctx work : V) (edge : S -> S -> Prop) : Prop :=
+  forall (P : Prop), (
+    (forall (a : S), edge a (put a work (lit bvZero) ctx)) ->
+    (forall (a : S) (x : V), edge a (put a work (lit bvEight) x)) ->
+    (forall (a : S) (x : V), edge a (put a work (lit bvSixteen) x)) ->
+    (forall (a b : V), dpService V S (lit bvZero) edge (inventory a b)) ->
+    (forall (a : V), dpService V S (lit bvZero) edge (open a)) ->
+    (forall (a b c : V), dpService V S (lit bvZero) edge (lower a b c)) ->
+    (forall (a b c d e : V), dpService V S (lit bvZero) edge (parse a b c d e)) ->
+    (forall (a b c : V), dpService V S (lit bvZero) edge (fees a b c)) ->
+    (forall (a b c d : V), dpService V S (lit bvZero) edge (pass a b c d)) ->
+    (forall (a b c : V), dpService V S (lit bvZero) edge (program a b c)) ->
+    (forall (a b : V), dpService V S (lit bvZero) edge (groups a b)) ->
+    (forall (a : V), dpService V S (lit bvZero) edge (ranges a)) ->
+    dpService V S (lit bvZero) edge stable ->
+    (forall (a b : V), dpService V S (lit bvZero) edge (compare a b)) -> P) -> P
+
+# A single initial state supplies both the forward allocation chain and
+# the backwards receipt argument. The batch premise is a projection of
+# the result at review entry, not a second run of the queue.
+def dpPrepared (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : S -> V -> V -> V) (flush : BXRel V S) (safe : S -> Prop)
+    (access : (S -> S -> Prop) -> Prop) (initial s : S) : Prop :=
+  forall (rd : S -> V -> V -> V) (slots : V) (submit : V -> V -> V -> BXRel V S)
+    (reap : BXRel V S) (edit : S -> S -> Prop) (start : S -> Prop) (paid : (V -> V) -> V -> Prop),
+  start initial -> access (dpMove V S lit plus sat get rd slots submit reap flush edit (dpClear V)) ->
+  (safe s -> BOBatch V S lit plus sat get rd slots paid submit reap flush s) ->
+  forall (P : Prop), (BULead V S (lit bvZero) submit reap flush start edit s ->
+    BORoute V S lit plus sat get rd slots submit reap flush initial s ->
+    BYSettled V S lit plus sat get rd slots paid initial ->
+    dpWalk S (dpMove V S lit plus sat get rd slots submit reap flush edit paid) initial s -> P) -> P
+
+# Attach both directions of scheduling to the prefix furnished by
+# dpCommand, up to and including the comparison which precedes review.
+def DPJourney : Prop := forall (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (inventory : V -> V -> BXRel V S) (open : V -> BXRel V S)
+    (lower : V -> V -> V -> BXRel V S) (parse : V -> V -> V -> V -> V -> BXRel V S)
+    (fees : V -> V -> V -> BXRel V S) (pass : V -> V -> V -> V -> BXRel V S)
+    (program : V -> V -> V -> BXRel V S) (groups : V -> V -> BXRel V S)
+    (ranges : V -> BXRel V S) (stable : BXRel V S)
+    (compare : V -> V -> BXRel V S) (ctx records work inputs argc argv : V) (initial : S) (sectors priced : V) (q : S) (y : V) (s : S)
+    (plus : V -> V -> V) (flush : BXRel V S) (safe : S -> Prop),
+  dpPrefix V S lit sat get put inventory open lower parse fees pass program groups ranges stable
+    ctx records work inputs argc argv initial sectors priced q -> compare work sectors q y s -> BCDiff V y (lit bvZero) ->
+  safe s -> dpPrepared V S lit plus sat get flush safe (dpAllowed V S lit put inventory open lower parse fees pass program groups ranges stable compare ctx work) initial s

@@ -1,0 +1,82 @@
+import BindInputEffects
+
+theorem biAccum : BIAccum :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (mem : S -> V -> V) (file : V -> V) (size : V)
+    (live : S -> V -> V -> Prop) (region : V -> V -> Prop)
+    (effects : BITransfer V S lit plus sat less io mem file size live)
+    (ranges : BIRange V lit plus sat less region)
+    (f q c : V) (start : S) (answer : V) (finish : S)
+    (opened : live start f (lit bvZero)) (reg : region q c)
+    (trace : BIChunk V S lit plus sat less io f q c c start answer finish)
+    (P : Prop) (give : BCIdent V answer size -> live finish f size -> BIBytes V S plus less mem file size q finish -> P) =>
+  let z := lit bvZero;
+  let e := lit bpInterruptWord;
+  effects P (fun
+    (resume : forall (s t : S) (f p r n d : V), live s f d -> io z f p r s n t -> BCIdent V n e -> forall (Q : Prop),
+      (live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> Q) -> Q)
+    (transfer : forall (s t : S) (f p r n d : V), live s f d -> io z f p r s n t ->
+       BCDiff V n e -> BCDiff V n z -> less n r -> forall (Q : Prop),
+       (live t f (plus d n) -> (forall (a : V), less a p -> BCIdent V (mem s a) (mem t a)) ->
+        (forall (j : V), less j n -> BCIdent V (file (plus d j)) (mem t (plus p j))) -> Q) -> Q)
+    (empty : forall (s t : S) (f p r n d : V), live s f d -> less z r -> io z f p r s n t ->
+      BCIdent V n z -> forall (Q : Prop),
+      (BCIdent V d size -> live t f d -> (forall (a : V), BCIdent V (mem s a) (mem t a)) -> Q) -> Q) =>
+  ranges P (fun
+    (initial : forall (q c : V), region q c -> forall (Q : Prop),
+    (less z c -> BCIdent V (sat c c) z -> BCIdent V q (plus q z) -> Q) -> Q)
+    (none : forall (i : V), BCNever (less i z))
+    (advance : forall (q c p r d n : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> forall (Q : Prop), (less z (sat r n) -> BCIdent V (sat c (sat r n)) (plus d n) ->
+      BCIdent V (plus p n) (plus q (plus d n)) -> Q) -> Q)
+    (split : forall (q c p r d n i : V), region q c -> BIRest V sat less c r ->
+      BCIdent V (sat c r) d -> BCIdent V p (plus q d) ->
+      less n r -> less i (plus d n) -> forall (Q : Prop),
+      (less i d -> less (plus q i) p -> Q) ->
+      (forall (j : V), less j n -> BCIdent V (plus d j) i -> BCIdent V (plus p j) (plus q i) -> Q) -> Q) =>
+  # The live offset counts exactly the bytes already stored.
+  let prefix := fun (s : S) (d : V) => BIBytes V S plus less mem file d q s;
+  let T := fun (p r : V) (s : S) => forall (d : V), BIRest V sat less c r -> less z r -> BCIdent V (sat c r) d ->
+    BCIdent V p (plus q d) -> live s f d -> prefix s d -> P;
+  initial q c reg P (fun (room : less z c) (zero : BCIdent V (sat c c) z) (base : BCIdent V q (plus q z)) =>
+  trace T
+    (fun (p r n : V) (s t : S) (ev : io z f p r s n t) (h : BCIdent V n e) (tail : T p r t)
+      (d : V) (rest : BIRest V sat less c r) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s d) =>
+      resume s t f p r n d fd ev h P
+        (fun (next : live t f d) (same : forall (a : V), BCIdent V (mem s a) (mem t a)) =>
+          tail d rest pos count at next (fun (i : V) (lo : less i d) =>
+            same (plus q i) (BCIdent V (file i)) (old i lo))))
+    (fun (p r n : V) (s t : S) (ev : io z f p r s n t) (ne : BCDiff V n e) (nz : BCDiff V n z)
+      (small : less n r) (tail : T (plus p n) (sat r n) t)
+      (d : V) (rest : BIRest V sat less c r) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s d) =>
+      transfer s t f p r n d fd ev ne nz small P
+        (fun (next : live t f (plus d n)) (keep : forall (a : V), less a p -> BCIdent V (mem s a) (mem t a))
+          (copy : forall (j : V), less j n -> BCIdent V (file (plus d j)) (mem t (plus p j))) =>
+          advance q c p r d n reg rest count at small P
+            (fun (positive : less z (sat r n)) (total : BCIdent V (sat c (sat r n)) (plus d n))
+              (cursor : BCIdent V (plus p n) (plus q (plus d n))) =>
+              tail (plus d n) (biStepRest V sat less c r n rest small) positive total cursor next
+                (fun (i : V) (lo : less i (plus d n)) =>
+                  split q c p r d n i reg rest count at small lo (BCIdent V (file i) (mem t (plus q i)))
+                    (fun (prior : less i d) (before : less (plus q i) p) =>
+                      keep (plus q i) before (BCIdent V (file i)) (old i prior))
+                    (fun (j : V) (inside : less j n) (src : BCIdent V (plus d j) i) (dst : BCIdent V (plus p j) (plus q i)) =>
+                      src (fun (x : V) => BCIdent V (file x) (mem t (plus q i)))
+                        (dst (fun (a : V) => BCIdent V (file (plus d j)) (mem t a)) (copy j inside)))))))
+    (fun (p r n : V) (s t : S) (ev : io z f p r s n t) (hz : BCIdent V n z)
+      (last : BCIdent S t finish) (ans : BCIdent V (sat c r) answer)
+      (d : V) (rest : BIRest V sat less c r) (pos : less z r) (count : BCIdent V (sat c r) d)
+      (at : BCIdent V p (plus q d)) (fd : live s f d) (old : prefix s d) =>
+      empty s t f p r n d fd pos ev hz P
+        (fun (len : BCIdent V d size) (next : live t f d) (same : forall (a : V), BCIdent V (mem s a) (mem t a)) =>
+          give (ans (fun (x : V) => BCIdent V x size)
+            (len (BCIdent V (sat c r)) count))
+            (last (fun (u : S) => live u f size) (len (live t f) next))
+            (last (fun (u : S) => prefix u size) (len (prefix t)
+              (fun (i : V) (lo : less i d) => same (plus q i) (BCIdent V (file i)) (old i lo))))))
+    z (fun (I : V -> Prop) (at : I c) (more : forall (a n : V), I a -> less n a -> I (sat a n)) => at)
+    room zero base opened (fun (i : V) (lo : less i z) =>
+      none i (BCIdent V (file i) (mem start (plus q i))) lo))))

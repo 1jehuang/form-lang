@@ -778,23 +778,30 @@ class FormDirect(FormKernel):
                 self.assertIn(b'invalid supervisor', result.stderr)
 
 
-class FormApplications(unittest.TestCase):
-    """Explicit KVM workstation profile, independent of resident TCG tests."""
+class FormArchitecture(unittest.TestCase):
+    """Host-only checks of the supervisor's required implementation proofs."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name)
-        self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
-    def _valid_frame(self, module):
+    def _valid_frame(self, module, mode='--proof-frame'):
         for source in Path(__file__).resolve().parent.glob('*.form'):
             shutil.copyfile(source, self.cwd / source.name)
         frame = self.cwd / 'frame'
+        profile = self.cwd / 'Architecture.form'
+        builder = (self.cwd / 'Build.form').read_text()
+        pin, = re.findall(r'^string modules "2:([0-9a-f]{64} .+)"$', builder, re.M)
+        digest, modules = pin.split(' ', 1)
+        self.assertEqual(digest, hashlib.sha256(profile.read_bytes()).hexdigest())
 
         def check():
-            return subprocess.run([machine.ROOT / 'form', '--proof-frame', module + '.form', frame],
-                                  cwd=self.cwd, capture_output=True, timeout=30)
+            # Only the test copy is re-pinned. Keep the production dialect
+            # and ordered link inventory even when testing a changed source.
+            request = '2:' + hashlib.sha256(profile.read_bytes()).hexdigest() + ' ' + modules
+            return subprocess.run([machine.ROOT / 'form', mode, '--architecture', request,
+                                   module + '.form', frame], cwd=self.cwd, capture_output=True, timeout=120)
 
         valid = check()
         self.assertEqual(valid.returncode, 0, valid.stderr)
@@ -855,20 +862,22 @@ class FormApplications(unittest.TestCase):
                 self._assert_repinned_rejected(baseline, (law + 'Checked').encode())
 
     def test_pages_requires_publish_result(self):
-        baseline = self._valid_frame('Pages')
-        results = self.cwd / 'LeafResults.form'
         theorem = (b'theorem Result_pgPublish (phys perms prior : W64) : '
                    b'WSame (pgPublish phys perms prior) (Spec_pgPublish phys perms prior) := by rfl')
-        raw = results.read_bytes()
-        self.assertEqual(raw.count(theorem), 1)
         # The original proof is by rfl: actual and spec coincide definitionally.
         # Make the spec disagree so reflexive evidence cannot satisfy ArchResult.
         spec = (b'def Spec_pgPublish (phys perms prior : W64) : W64 :=\n'
                 b'  wOr (wAnd 0x0010000000000000 prior) (Spec_pgEntry phys perms)')
-        self.assertEqual(raw.count(spec), 1)
-        raw = raw.replace(spec, spec.replace(b'0x0010000000000000', b'0x0000000000000000'))
-        results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
-        self._assert_repinned_rejected(baseline, b'ArchResult_pgPublish')
+        for mode in ('--proof-frame', '--assembly'):
+            with self.subTest(mode=mode):
+                baseline = self._valid_frame('Pages', mode)
+                results = self.cwd / 'LeafResults.form'
+                raw = results.read_bytes()
+                self.assertEqual(raw.count(theorem), 1)
+                self.assertEqual(raw.count(spec), 1)
+                raw = raw.replace(spec, spec.replace(b'0x0010000000000000', b'0x0000000000000000'))
+                results.write_bytes(raw.replace(theorem, theorem.replace(b'Spec_pgPublish', b'pgPublish')))
+                self._assert_repinned_rejected(baseline, b'ArchResult_pgPublish')
 
     def test_machine_specializations_require_flow(self):
         self._check_flows('Supervisor', [
@@ -1004,6 +1013,7 @@ class FormApplications(unittest.TestCase):
 
     def test_task_and_signal_frames_require_flow(self):
         self._check_flows('Task', [
+            (b'taskTid', b't = load64 t 8', b't = load64 t 16'),
             (b'taskFrame', b'0x202 Frame_flags', b'0x2 Frame_flags'),
         ])
         self._check_flows('Delivery', [
@@ -1059,6 +1069,16 @@ class FormApplications(unittest.TestCase):
                     self.assertFalse(image.exists())
                 else:
                     self.assertEqual(image.read_bytes(), b'prior image')
+
+
+class FormApplications(unittest.TestCase):
+    """Explicit KVM workstation profile, independent of resident TCG tests."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name)
+        self.args = [FormKernel.artifacts / 'form-kernel', '--kvm', '--report', '--memory', '3072']
 
     def elf(self, guest, host=None):
         self.args.extend(['--elf', guest, host or guest])
@@ -1541,6 +1561,7 @@ if __name__ == '__main__':
             benchmark(args.benchmark, Path(tmp))
         raise SystemExit(0)
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(Guest)
+    suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FormArchitecture))
     if not args.kvm:
         suite.addTests(unittest.defaultTestLoader.loadTestsFromTestCase(FormKernel))
     profile = nullcontext()

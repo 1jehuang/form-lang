@@ -1,0 +1,34 @@
+import BindVault
+
+# Both failure exits return zero.
+theorem bhwFail (V S : Type1) (ok z : V) (s t : S) (nz : BCDiff V ok z)
+    (P : Prop) (exit : bxPost V S ok t s z) : P :=
+  exit P (fun (st : BCIdent S s t) (e : BCIdent V z ok) =>
+    nz P (e (fun (x : V) => BCIdent V x z)
+      (fun (F : V -> Prop) (h : F z) => h)))
+
+theorem bhSaveLaw : BHCommit -> BHSave :=
+  fun (commit : BHCommit) (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (load : V -> V -> V)
+    (request : V -> V -> Prop) (book off name kind : V) (s : S) (ok : V) (t : S)
+    (run : bxRun V S (bhSave V S lit plus get put load request book off name kind) s ok t)
+    (nz : BCDiff V ok (lit bvZero)) =>
+  let z := lit bvZero;
+  let addr := plus book off;
+  let fail := bxPost V S ok t s z;
+  let saved := fun (r : V) => bxPost V S ok t (put s addr z r) (lit bvOne);
+  let finish := fun (r d : V) => forall (Q : Prop),
+    (BCIdent V d z -> fail -> Q) -> (BCDiff V d z -> saved r -> Q) -> Q;
+  let check := fun (r : V) => forall (Q : Prop),
+    (forall (d : V), bhCommit V lit plus load r kind d -> finish r d -> Q) -> Q;
+  let lookup := forall (Q : Prop), (forall (r : V), request name r -> check r -> Q) -> Q;
+  fun (P : Prop) (give : forall (r : V), BCIdent V (get s addr z) z -> request name r ->
+      BHStamp V lit load r kind -> BCIdent S (put s addr z r) t -> P) =>
+  run P (fun (empty : BCIdent V (get s addr z) z) (found : lookup) =>
+    found P (fun (r : V) (asked : request name r) (checkedRef : check r) =>
+      checkedRef P (fun (d : V) (call : bhCommit V lit plus load r kind d) (branch : finish r d) =>
+        branch P (fun (zero : BCIdent V d z) => bhwFail V S ok z s t nz P)
+          (fun (live : BCDiff V d z) (wrote : saved r) =>
+            wrote P (fun (state : BCIdent S (put s addr z r) t) (result : BCIdent V (lit bvOne) ok) =>
+              give r empty asked (commit V lit plus load r kind d call live) state)))))
+    (fun (busy : BCDiff V (get s addr z) z) => bhwFail V S ok z s t nz P)

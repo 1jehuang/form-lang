@@ -1,0 +1,42 @@
+import BindClosedStep
+
+# Carry any closed predicate from the current index to the count.
+theorem bwLoopStep : BWLoopStep :=
+  fun (entry : BWEntry) (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter : V) (tape : V -> V -> V -> V -> V -> Prop)
+    (data size table n r : V)
+    (graph : bwGraph V lit m plus sat mul band less pool meter tape data size table n r)
+    (nz : BCDiff V r (lit bvZero)) (P : Prop)
+    (done : forall (x : V), tape data size table n x -> BCDiff V x (lit bvZero) ->
+      BWChecked V lit m plus sat mul band less pool meter table n -> P) =>
+    let z := lit bvZero;
+    let inc := fun (i : V) => plus i (lit bvOne);
+    let row := BWRow V lit m plus sat mul band less pool meter;
+    let run := fun (t j f : V) => bwWitness V (bwCheckRow V lit m plus sat mul band less pool meter t j f);
+    let step := fun (t count : V) (K : V -> Prop) => forall (j : V), K j -> less j count -> row t j -> K (inc j);
+    let I := fun (t count j f x : V) => BCDiff V x z -> forall (K : V -> Prop), K j -> step t count K -> K count;
+    let loop := bwLoop V lit m plus sat mul band less pool meter tape table n z (lit bfScopeFuel);
+    let call := fun (x : V) => forall (Q : Prop), (forall (y : V), loop y -> BCIdent V x y -> Q) -> Q;
+    let split := fun (p a b : Prop) => forall (Q : Prop), (p -> a -> Q) -> (BCNever p -> b -> Q) -> Q;
+    let stop := fun (x : V) => BCIdent V x z;
+    let recur := fun (t count j h x : V) => forall (Q : Prop), (forall (y : V), I t count (inc j) h y -> BCIdent V x y -> Q) -> Q;
+    let check := fun (t count j f x : V) => forall (Q : Prop), (forall (h : V), run t j f h -> split (stop h) (stop x) (recur t count j h x) -> Q) -> Q;
+    graph P (fun (v : V) (input : tape data size table n v) (branch : split (stop v) (stop r) (call r)) =>
+      branch P (fun (bad : stop v) (fail : stop r) => nz P fail)
+        (fun (ok : BCDiff V v z) (start : call r) => start P (fun (u : V) (trace : loop u) (out : BCIdent V r u) =>
+          done v input ok (trace I
+            (fun (t count j f x : V)
+              (body : split (BCIdent V j count) (BCIdent V x (lit bvOne)) (split (less j count) (check t count j f x) (stop x)))
+              (live : BCDiff V x z) (K : V -> Prop) (atj : K j) (next : step t count K) =>
+              body (K count) (fun (eq : BCIdent V j count) (success : BCIdent V x (lit bvOne)) => eq K atj)
+                (fun (neq : BCDiff V j count) (guard : split (less j count) (check t count j f x) (stop x)) =>
+                  guard (K count)
+                    (fun (lt : less j count) (exec : check t count j f x) => exec (K count)
+                      (fun (h : V) (ev : run t j f h) (test : split (stop h) (stop x) (recur t count j h x)) =>
+                        test (K count) (fun (empty : stop h) (fail : stop x) => live (K count) fail)
+                          (fun (valid : BCDiff V h z) (tail : recur t count j h x) => tail (K count)
+                            (fun (y : V) (ih : I t count (inc j) h y) (same : BCIdent V x y) =>
+                              ih (same (fun (a : V) => BCDiff V a z) live) K
+                                (next j atj lt (entry V lit m plus sat mul band less pool meter t j f h ev valid)) next))))
+                    (fun (past : BCNever (less j count)) (fail : stop x) => live (K count) fail)))
+            (out (fun (a : V) => BCDiff V a z) nz)))))

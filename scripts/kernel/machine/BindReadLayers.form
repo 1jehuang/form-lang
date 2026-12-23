@@ -1,0 +1,45 @@
+import BindWrapSteps
+import BindReadWrap
+
+# Consume the node result before descending in its new state.
+theorem dnFoldStep : DNFoldStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (domains heads used pool : V) (node : BPArity3 V S) (loop : BPArity4 V S)
+    (build : DNNodeRun V S lit plus mul shr less get put heads used pool node)
+    (fold : DNFoldRun V S lit plus sat mul shr less get put domains heads used pool loop)
+    (tag low high item : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dnFoldCell V S lit plus sat mul shr less get put domains heads used pool
+      node loop tag low high item) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let prev := fun (h : V) => sat h (lit bvOne);
+  let domain := fun (u : S) (h : V) => get u (plus domains (mul h (lit bvEight))) z;
+  let made := DNNode V S lit plus mul shr less get put heads used pool tag;
+  fun (D : V -> V -> S -> Prop)
+    (base : forall (h x : V) (u : S), BCIdent V low h -> bxPost V S v t u x -> D h x u)
+    (step : forall (h x : V) (u : S) (y : V) (w : S), BCDiff V low h ->
+      made (domain u (prev h)) x u y w -> BCDiff V y z -> D (prev h) y w -> D h x u) =>
+  let goal := D high item s;
+  let next := prev high;
+  let arg := domain s next;
+  let tail := fun (y : V) => bxBranch V S (BCIdent V) y z (bxReturn V S z) (loop tag low next y);
+  run goal (base high item s)
+    (fun (ne : BCDiff V low high)
+      (call : bxRun V S (bpCall3 V S node tag arg item tail) s v t) =>
+      call goal (fun (y : V) (w : S) (built : bxRun V S (node tag arg item) s y w)
+        (branch : bxRun V S (tail y) w v t) =>
+        branch goal
+          (fun (zero : BCIdent V y z) (post : bxPost V S v t w z) =>
+            post goal (fun (same : BCIdent S w t) (eq : BCIdent V z v) =>
+              nz goal (eq (fun (x : V) => BCIdent V x z)
+                (fun (P : V -> Prop) (p : P z) => p))))
+          (fun (ok : BCDiff V y z) (rest : bxRun V S (loop tag low next y) w v t) =>
+            step high item s y w ne (build tag arg item s y w built ok) ok
+              (fold tag low next y w v t rest nz D base step))))
+
+# The wrapper jumps directly to the loop.
+theorem dnWrapStep : DNWrapStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (domains heads used pool : V) (node : BPArity3 V S) (loop : BPArity4 V S)
+    (fold : DNFoldRun V S lit plus sat mul shr less get put domains heads used pool loop) => fold

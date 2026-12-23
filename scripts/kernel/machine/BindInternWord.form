@@ -1,0 +1,65 @@
+import BindInternPlan
+
+def fnBlocked (V S : Type1) : BPArity3 V S := fun (p n q : V) => bxBlock V S
+
+def fnNextWord (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (f : BPArity3 V S) : BPArity3 V S :=
+  Plan_bkWord_loop V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (k a b : V) => bxUse V S (nodes k a b)) f
+
+def fnWordStart (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (f : BPArity3 V S) (p n : V) : BXCode V S :=
+  Plan_bkWord V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxRead V S byte) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (k a b : V) => bxUse V S (nodes k a b)) f p n
+
+def fnWord (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) : ftWords V S :=
+  fun (p n : V) (s : S) (v : V) (t : S) => forall (P : Prop),
+    (forall (f : BPArity3 V S), BHFinite (BPArity3 V S) (fnBlocked V S) (fnNextWord V S lit plus sat less byte nodes) f ->
+      bxRun V S (fnWordStart V S lit plus sat less byte nodes f p n) s v t -> P) -> P
+
+# Preserve the order and input to every interning call, including
+# the last failed call. Each byte is loaded at its own pre-state.
+def fnLetters (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (p n q : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let node := fun (a b : V) (u : S) => nodes (lit bpNineWord) b (byte u a z) u;
+  forall (P : V -> V -> V -> S -> Prop),
+    (forall (a d b : V) (u : S) (x : V) (m : S), node a b u x m -> BCIdent V x z ->
+      BCIdent S m t -> BCIdent V z v -> P a d b u) ->
+    (forall (a d b : V) (u : S) (x : V) (m : S), node a b u x m -> BCDiff V x z ->
+      BCIdent V (sat d (lit bvOne)) z -> BCIdent S m t -> BCIdent V x v -> P a d b u) ->
+    (forall (a d b : V) (u : S) (x : V) (m : S), node a b u x m -> BCDiff V x z ->
+      BCDiff V (sat d (lit bvOne)) z -> P (plus a (lit bvOne)) (sat d (lit bvOne)) x m -> P a d b u) -> P p n q s
+
+def fnTrace (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (f : BPArity3 V S) : Prop :=
+  forall (p n q : V) (s : S) (v : V) (t : S), bxRun V S (f p n q) s v t -> fnLetters V S lit plus sat byte nodes p n q s v t
+
+def fnSpelling (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (p n : V) (s : S) (v : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop),
+    (BCIdent V n z -> BCIdent S s t -> BCIdent V z v -> P) ->
+    (BCDiff V n z -> less (lit bpOctetWord) n -> BCIdent S s t -> BCIdent V z v -> P) ->
+    (BCDiff V n z -> BCNever (less (lit bpOctetWord) n) -> fnLetters V S lit plus sat byte nodes p n z s v t -> P) -> P
+
+def FNLetter : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (f : BPArity3 V S),
+  fnTrace V S lit plus sat byte nodes f -> fnTrace V S lit plus sat byte nodes (fnNextWord V S lit plus sat less byte nodes f)
+
+def FNWord : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (p n : V) (s : S) (v : V) (t : S),
+  fnWord V S lit plus sat less byte nodes p n s v t -> fnSpelling V S lit plus sat less byte nodes p n s v t
+
+def FNWordKeep : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (nodes : ftNodes V S) (mul : V -> V -> V) (get : S -> V -> V -> V) (table rows : V),
+  let same := ftAcross V S lit plus mul less get table rows;
+  (forall (k a b : V) (u : S) (x : V) (m : S), nodes k a b u x m -> same u m) ->
+  forall (p n : V) (s : S) (v : V) (t : S), fnWord V S lit plus sat less byte nodes p n s v t -> same s t

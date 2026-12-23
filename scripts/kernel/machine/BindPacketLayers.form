@@ -1,0 +1,85 @@
+import BindPacketLoop
+
+theorem ftBase : FTIdle :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V)
+    (v : V) (t : S) (I : FTPoint V S) =>
+  let after := ftAfter V S lit plus sat v t I;
+  let idle := ftBottom V S;
+  let none := ftBlocked V S;
+  fun (P : Prop) (give : ftRun V S v t idle I ->
+      ftPopRun V S lit plus sat mul less get put nodes words terms v t none after ->
+      ftPushRun V S lit plus less terms put v t none after -> ftRun V S v t idle after -> P) =>
+    give
+      (fun (p table n m base top floor f d i : V) (s : S)
+        (run : bxRun V S (idle p table n m base top floor f d i) s v t) => run (I p table n m base top floor f d i s))
+      (fun (p table n m base top floor f d i k : V) (s : S)
+        (run : bxRun V S (none p table n m base top floor f d i k) s v t) =>
+        run (ftCombine V S lit plus sat mul less get put nodes words terms after p table n m base top floor f d i k s))
+      (fun (p table n m base top floor f d i x : V) (s : S)
+        (run : bxRun V S (none p table n m base top floor f d i x) s v t) (Q : Prop)
+        (use : BCDiff V x (lit bvZero) -> feTerms V lit plus less terms top -> after p table n m base (plus top (lit bvEight)) floor f d i
+          (put s top (lit bvZero) x) -> Q) => run Q)
+      (fun (p table n m base top floor f d i : V) (s : S)
+        (run : bxRun V S (idle p table n m base top floor f d i) s v t) => run (after p table n m base top floor f d i s))
+
+theorem ftLayer : FTStep -> FTPop -> FTSave -> FTMore -> FTRaised :=
+  fun (step : FTStep) (pair : FTPop) (store : FTSave) (advance : FTMore)
+    (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (v : V) (t : S) (I : FTPoint V S) (nz : BCDiff V v (lit bvZero))
+    (rule : ftConsume V S lit plus sat mul less get put nodes words terms frames v t I)
+    (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S) =>
+  let after := ftAfter V S lit plus sat v t I;
+  let go := ftStep V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next;
+  let use := ftPop V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next;
+  let add := ftSave V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next;
+  let end := ftMore V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next;
+  fun (ih : ftJoint V S lit plus sat mul less get put nodes words terms frames v t I loop cut push next)
+    (P : Prop) (give : ftRun V S v t go I ->
+      ftPopRun V S lit plus sat mul less get put nodes words terms v t use after ->
+      ftPushRun V S lit plus less terms put v t add after -> ftRun V S v t end after -> P) =>
+    ih P (fun (looped : ftRun V S v t loop I)
+      (popped : ftPopRun V S lit plus sat mul less get put nodes words terms v t cut after)
+      (saved : ftPushRun V S lit plus less terms put v t push after) (jumped : ftRun V S v t next after) =>
+      let here := step V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next v t after nz jumped saved popped;
+      give
+        (fun (p table n m base top floor f d i : V) (s : S)
+          (run : bxRun V S (go p table n m base top floor f d i) s v t) =>
+          rule p table n m base top floor f d i s (here p table n m base top floor f d i s run))
+        (pair V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next v t after nz saved)
+        (store V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next v t after nz jumped)
+        (advance V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next v t I nz looped))
+
+theorem ftRead : FTRaised -> FTOpen -> FTDecode :=
+  fun (grow : FTRaised) (open : FTOpen)
+    (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V)
+    (data size table n : V) (s : S) (v : V) (t : S)
+    (run : ftDecode V S lit plus sat mul less get put nodes words terms frames data size table n s v t) (nz : BCDiff V v (lit bvZero))
+    (I : FTPoint V S) (rule : ftConsume V S lit plus sat mul less get put nodes words terms frames v t I) =>
+  let goal := ftHeader V S lit plus mul less get terms frames I data size table n s;
+  let after := ftAfter V S lit plus sat v t I;
+  run goal (fun (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S)
+    (finite : ftLayers V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next)
+    (call : bxRun V S (ftOpen V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next
+      data size table n) s v t) =>
+    finite (ftJoint V S lit plus sat mul less get put nodes words terms frames v t I)
+      (ftBase V S lit plus sat mul less get put nodes words terms frames v t I) (grow V S lit plus sat mul less get put nodes words terms frames v t I nz rule) goal
+      (fun (looped : ftRun V S v t loop I)
+        (popped : ftPopRun V S lit plus sat mul less get put nodes words terms v t cut after)
+        (saved : ftPushRun V S lit plus less terms put v t push after) (jumped : ftRun V S v t next after) =>
+        open V S lit plus sat mul less get put nodes words terms frames
+    loop cut push next v t I nz looped data size table n s call))

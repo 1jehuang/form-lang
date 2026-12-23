@@ -1,0 +1,76 @@
+import BindTextSteps
+
+def baHeadHash : W64 := 0x23
+def baHeadMask : W64 := 0xffffffffffffff
+def baHeadMagic : W64 := 0x2074726f706d69
+
+# Fold each tail call with the same header rules.
+theorem baSpaceStep : BASpaceStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S)
+    (put : S -> V -> V -> V -> S) (get : S -> V -> V -> V) (buf slots work : V) (band : V -> V -> V)
+    (line : BPArity2 V S) (space more : BPArity3 V S) (comment next : BPArity2 V S)
+    (turn : BATurnRun V S lit plus sat less byte save io put get buf slots work band next)
+    (note : BACommentRun V S lit plus sat less byte save io put get buf slots work band comment)
+    (skip : BAMoreRun V S lit plus sat less byte save io put get buf slots work band more)
+    (p stop q : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (baSpaceCell V S lit plus sat less byte save io put get buf slots work band
+      line space more comment next p stop q) s v t) =>
+  let z := lit bvZero;
+  let inc := fun (q : V) => plus q (lit bvOne);
+  let e := BCIdent V;
+  let ne := BCDiff V;
+  let reply := bxPost V S v t s;
+  let lf := lit bvTen;
+  let hash := lit baHeadHash;
+  let sp := lit bpSpaceWord;
+  let tab := lit bpNineWord;
+  let word := fun (p : V) => band (get s p z) (lit baHeadMask);
+  let magic := lit baHeadMagic;
+  let short := fun (p : V) => less (sat stop p) (lit bvSeven);
+  let other := fun (q : V) (Q : Prop) => ne q stop -> ne (byte s q z) lf -> ne (byte s q z) hash -> ne (byte s q z) sp -> ne (byte s q z) tab -> Q;
+  fun (I : V -> V -> Prop) (C : V -> Prop)
+    (endRule : forall (p q : V), e q stop -> reply stop -> I p q)
+    (newline : forall (p q : V), ne q stop -> e (byte s q z) lf -> I (inc q) (inc q) -> I p q)
+    (startComment : forall (p q : V), ne q stop -> ne (byte s q z) lf -> e (byte s q z) hash -> C q -> I p q)
+    (blank : forall (p q : V), ne q stop -> ne (byte s q z) lf -> ne (byte s q z) hash -> e (byte s q z) sp -> I p (inc q) -> I p q)
+    (indent : forall (p q : V), ne q stop -> ne (byte s q z) lf -> ne (byte s q z) hash -> ne (byte s q z) sp -> e (byte s q z) tab -> I p (inc q) -> I p q)
+    (middle : forall (p q : V), other q (ne p q -> reply stop -> I p q))
+    (tiny : forall (p q : V), other q (e p q -> short p -> reply stop -> I p q))
+    (miss : forall (p q : V), other q (e p q -> BCNever (short p) -> ne (word p) magic -> reply stop -> I p q))
+    (hit : forall (p q : V), other q (e p q -> BCNever (short p) -> e (word p) magic -> reply p -> I p q))
+    (finish : forall (q : V), e (inc q) stop -> reply stop -> C q)
+    (resume : forall (q : V), ne (inc q) stop -> e (byte s (inc q) z) lf -> I (inc (inc q)) (inc (inc q)) -> C q)
+    (again : forall (q : V), ne (inc q) stop -> ne (byte s (inc q) z) lf -> C (inc q) -> C q)
+    =>
+  let advance := fun (h : bxRun V S (more p stop q) s v t) =>
+    skip p stop q s v t h I C
+      endRule newline startComment blank indent middle tiny miss hit finish resume again;
+  let R := fun (code : BXCode V S) => bxRun V S code s v t;
+  let eq := bxBranch V S e;
+  let done := bxReturn V S stop;
+  let check := eq (word p) magic (bxReturn V S p) done;
+  let width := bxBranch V S less (sat stop p) (lit bvSeven) done check;
+  let column := eq p q width done;
+  let tabs := eq (byte s q z) tab (more p stop q) column;
+  let spaces := eq (byte s q z) sp (more p stop q) tabs;
+  let comments := eq (byte s q z) hash (comment stop q) spaces;
+  let P := I p q;
+  run P (endRule p q) (fun (live : ne q stop) (a : R (eq (byte s q z) lf (next stop q) comments)) =>
+    a P (fun (yes : e (byte s q z) lf) (h : R (next stop q)) => newline p q live yes (
+        turn stop q s v t h I C
+          endRule newline startComment blank indent middle tiny miss hit finish resume again))
+      (fun (nl : ne (byte s q z) lf) (b : R comments) =>
+    b P (fun (yes : e (byte s q z) hash) (h : R (comment stop q)) => startComment p q live nl yes (
+        note stop q s v t h I C
+          endRule newline startComment blank indent middle tiny miss hit finish resume again))
+      (fun (nh : ne (byte s q z) hash) (d : R spaces) =>
+    d P (fun (yes : e (byte s q z) sp) (h : R (more p stop q)) => blank p q live nl nh yes (advance h))
+      (fun (ns : ne (byte s q z) sp) (f : R tabs) =>
+    f P (fun (yes : e (byte s q z) tab) (h : R (more p stop q)) => indent p q live nl nh ns yes (advance h))
+      (fun (nt : ne (byte s q z) tab) (g : R column) =>
+    g P (fun (first : e p q) (u : R width) =>
+      u P (tiny p q live nl nh ns nt first)
+        (fun (enough : BCNever (short p)) (w : R check) =>
+          w P (hit p q live nl nh ns nt first enough) (miss p q live nl nh ns nt first enough)))
+      (middle p q live nl nh ns nt))))))

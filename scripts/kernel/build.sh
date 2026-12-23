@@ -30,9 +30,14 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 217c7a24f5b5889096b026d124880f7bd91e35dd604be25bcd4b7d0cf671213c ]] || {
+  [[ ${evidence%% *} == e14369ee09b40781d6bf76f5be591981d0248a1c7625deb7f229e95b452794fb ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
+  # Authenticate the work algebra and its ELF/graph adapter separately.
+  if ! work=$(sha256sum -- FormLang/SystemWork.form scripts/kernel/{Work.awk,check-work.sh} | sha256sum) ||
+     [[ ${work%% *} != d301256eb7db27c8d23fcb0ca63316dbae2789264c4d3986aaa468e41e3c34d0 ]]; then
+    echo 'Form Kernel: missing or changed work evidence' >&2; exit 1
+  fi
 )
 check_inputs
 echo 'form: OK'
@@ -128,6 +133,13 @@ build_abi() (
   bash "$src/check-link.sh" form-kernel.elf || {
     echo 'Form Kernel: supervisor differs from checked source-to-x86 link' >&2; exit 1;
   }
+  # No hand-maintained prices or second inventory: use Build's exact link
+  # order, the same host and the actual wrapped machine code.
+  profile=$(awk -F'"' '/^string modules / {print $2; n++} END {if (n!=1) exit 1}' "$src/Build.form")
+  [[ $profile == '2:'*' Entry '* ]]
+  "$root/form" --cost --architecture "$profile" "$src/Entry.form" > form-kernel.work
+  measured=$(sha256sum -- form-kernel.elf form-kernel.work)
+  TMPDIR="$d" bash "$src/check-work.sh" form-kernel.elf form-kernel.work
   assemble_unlinked Pack
   assemble_unlinked Run
   assemble_unlinked Bind
@@ -164,8 +176,11 @@ build_abi() (
   # generated proof again after all its checker processes have exited.
   check_bytes kernel "$d/abi/form-kernel.elf" "$d/abi"
   check_inputs
+  [[ $(sha256sum -- form-kernel.elf form-kernel.work) == "$measured" ]] || {
+    echo 'Form Kernel: linked image or work report changed' >&2; exit 1;
+  }
   # Publish only complete, linked files; use the launcher from this build.
-  for name in seal pack Build "${probes[@]}" form-kernel.elf form-kernel; do
+  for name in seal pack Build "${probes[@]}" form-kernel.work form-kernel.elf form-kernel; do
     mv -T "$name" "$root/.lake/serverless/$name"
   done
 )

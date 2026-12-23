@@ -1,0 +1,52 @@
+import BindQueueFootprint
+
+# Follow the head write and then the cleared slot back to the original reads.
+theorem byReleased : BYReleased :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S) (slots head j : V) (s t : S)
+    (lens : BYLens V S lit get rd put wr) (clear : BYClear V lit plus sat slots head)
+    (step : BCIdent S (byRelease V S lit sat get put head j s) t) (P : Prop) =>
+  let z := lit bvZero;
+  let u := put s j z z;
+  let count := sat (get s head z) (lit bvOne);
+  let result := fun (r : S) => ((forall (x : V), BCIdent V (rd r x z) (rd s x z)) ->
+    (forall (k : V), BYJob V lit plus sat slots k -> BCDiff V j k ->
+      BCIdent V (get r k z) (get s k z)) -> P) -> P;
+  step result (lens (result (put u head z count))
+    (fun (bytes : BYByteLens V S lit rd wr)
+      (same : forall (r : S) (p v : V), BCIdent V (get (put r p z v) p z) v)
+      (away : forall (r : S) (p v q : V), BCDiff V p q -> BCIdent V (get (put r p z v) q z) (get r q z))
+      (stable : forall (r : S) (p v q : V), BCIdent V (rd (put r p z v) q z) (rd r q z))
+      (words : forall (r : S) (p v q : V), BCIdent V (get (wr r p z v) q z) (get r q z))
+      (done : (forall (x : V), BCIdent V (rd (put u head z count) x z) (rd s x z)) ->
+        (forall (k : V), BYJob V lit plus sat slots k -> BCDiff V j k ->
+          BCIdent V (get (put u head z count) k z) (get s k z)) -> P) =>
+      done (fun (x : V) (F : V -> Prop) (h : F (rd (put u head z count) x z)) =>
+        stable s j z x F (stable u head count x F h))
+        (fun (k : V) (job : BYJob V lit plus sat slots k) (diff : BCDiff V j k)
+          (F : V -> Prop) (h : F (get (put u head z count) k z)) =>
+          away s j z k diff F (away u head count k (clear k job) F h))))
+
+# The marker and the source range use different branches of field membership.
+theorem byStableLetter : BYStableLetter :=
+  fun (move : BYTextMove) (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (origin other : V -> V) (src j : V) (s t : S)
+    (letter : BYLetter V S lit plus sat rd origin src j s) (quiet : BYQuiet V S lit plus sat rd j s t)
+    (agree : forall (x : V), BCIdent V (other x) (origin x)) =>
+  let m := plus j (lit byNeeds);
+  let d := plus j (lit bySource);
+  let z := lit bvZero;
+  let n := lit bvFuel;
+  let see := byAt V S lit rd;
+  let name := BYName V lit plus sat j;
+  let marker := BCIdent V m;
+  letter (BYLetter V S lit plus sat rd other src j t)
+    (fun (nz : BCDiff V (rd s m z) z) (text : BYText V lit plus sat (see s) origin d src n)
+      (P : Prop) (done : BCDiff V (rd t m z) z -> BYText V lit plus sat (see t) other d src n -> P) =>
+      done (fun (Q : Prop) (eq : BCIdent V (rd t m z) z) =>
+        nz Q (quiet m (fun (R : Prop) (left : name m -> R) (right : marker m -> R) =>
+          right (fun (F : V -> Prop) (h : F m) => h)) (fun (v : V) => BCIdent V v z) eq))
+        (move V lit plus sat (see s) origin (see t) other d src n text
+          (fun (x : V) (inside : name x) => quiet x
+            (fun (R : Prop) (left : name x -> R) (right : marker x -> R) => left inside))
+          (fun (x : V) (inside : BYInside V lit plus sat src n x) => agree x)))

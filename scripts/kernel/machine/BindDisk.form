@@ -1,0 +1,43 @@
+import BindInputTable
+import BindInputEffects
+import BindJobEvidence
+
+# Effects of a particular successful read. No descriptor, return
+# value, file length, contents, or final position is supplied by the
+# checker. For each file satisfying the local laws the bytes coincide.
+def BIResult (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (name ptr cap : V) (a : S) (v : V) (b : S) : Prop :=
+  forall (P : Prop), (BILoad V S lit plus sat less io name ptr cap a v b ->
+    (forall (mem : S -> V -> V) (file : V -> V) (size : V) (live : S -> V -> V -> Prop)
+      (region : V -> V -> Prop) (path closed : S -> V -> Prop),
+      BIHandle V S lit less io mem live path closed -> BITransfer V S lit plus sat less io mem file size live ->
+      BIRange V lit plus sat less region -> path a name -> region ptr cap -> forall (Q : Prop),
+      (forall (fd : V), closed b fd -> BCIdent V v size -> BIBytes V S plus less mem file size ptr b -> Q) -> Q) -> P) -> P
+
+def BIResults (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (step : BPTable V S -> BPTable V S) : Prop :=
+  forall (name ptr cap : V) (a : S) (v : V) (b : S), BIInvoke V S step name ptr cap a v b ->
+    BCDiff V v (lit bvZero) -> BIResult V S lit plus sat less io name ptr cap a v b
+
+def BIInputs : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (step : BPTable V S -> BPTable V S),
+  BIEmbed V S lit plus sat less io step -> BIResults V S lit plus sat less io step
+
+# Two read sites in one receipt. The log finishes before the frame
+# starts. Leave intervening bookkeeping free to update scratch, rather
+# than equating the resulting memories or constraining syscall success.
+def BIFrame (V Q : Type1) : Type1 := Q -> V -> V -> V -> V -> Prop
+def BILog (V Q : Type1) : Type1 := V -> V -> V -> BYObs V Q
+
+def biFrame (V S Q : Type1) (step : Q -> BPTable V S -> BPTable V S) (before after : Q -> S)
+    (u : Q) (path ptr cap v : V) : Prop := BIInvoke V S (step u) path ptr cap (before u) v (after u)
+
+def biLog (V S Q : Type1) (step : Q -> BPTable V S -> BPTable V S) (before after : Q -> S)
+    (path ptr cap : V) (u : Q) (v : V) : Prop := BIInvoke V S (step u) path ptr cap (before u) v (after u)
+
+def BIDisk (V S Q : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : Q -> V -> V -> V -> V -> BXRel V S) (step : Q -> BPTable V S -> BPTable V S)
+    (goal : (Q -> BPTable V S -> BPTable V S) -> BIFrame V Q -> BILog V Q -> Prop) (read : BIFrame V Q) (fetch : BILog V Q) : Prop :=
+  forall (P : Prop), (goal step read fetch ->
+    (forall (s t a b : Q -> S), goal step (biFrame V S Q step a b) (biLog V S Q step s t)) ->
+    (forall (u : Q), BIResults V S lit plus sat less (io u) (step u)) -> P) -> P

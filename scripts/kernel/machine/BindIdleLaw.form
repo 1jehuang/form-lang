@@ -1,0 +1,68 @@
+import BindIdle
+
+def byIdleAt (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : S -> V -> V -> V) (slots : V) (s : S) (x : V) (P : Prop) (p n : V) : Prop :=
+  forall (f : V -> V -> BXCode V S),
+    BYFinite (V -> V -> BXCode V S) (byBlock2 V S) (byIdleStep V S lit plus sat get slots) f ->
+    bxRun V S (f p n) s x s -> P
+
+# Expose one unrolling while retaining finiteness of its tail.
+def byIdlePeel (A : Type1) (b : A) (d : A -> A) (f : A) (fin : BYFinite A b d f)
+    (I : A -> Prop) (base : I b) (grow : forall (g : A), BYFinite A b d g -> I (d g)) : I f :=
+  fin (fun (g : A) => forall (P : Prop), (BYFinite A b d g -> I g -> P) -> P)
+    (fun (P : Prop) (k : BYFinite A b d b -> I b -> P) =>
+      k (fun (J : A -> Prop) (z : J b) (step : forall (u : A), J u -> J (d u)) => z) base)
+    (fun (g : A) (ih : forall (P : Prop), (BYFinite A b d g -> I g -> P) -> P)
+        (P : Prop) (k : BYFinite A b d (d g) -> I (d g) -> P) =>
+      ih P (fun (h : BYFinite A b d g) (prior : I g) =>
+        k (fun (J : A -> Prop) (z : J b) (step : forall (u : A), J u -> J (d u)) =>
+          step g (h J z step)) (grow g h)))
+    (I f) (fun (h : BYFinite A b d f) (out : I f) => out)
+
+# A nonzero result forces the current PID to vanish and exposes the count branch.
+def byIdleOpen (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : S -> V -> V -> V) (slots : V) (s : S) (x : V) (nz : BCDiff V x (lit bvZero))
+    (p n : V) (P : Prop)
+    (k : forall (g : V -> V -> BXCode V S),
+      BYFinite (V -> V -> BXCode V S) (byBlock2 V S) (byIdleStep V S lit plus sat get slots) g ->
+      BCIdent V (get s p (lit bvZero)) (lit bvZero) ->
+      bxRun V S (bxBranch V S (BCIdent V) (sat n (lit bvOne)) (lit bvZero)
+        (bxReturn V S (lit bvOne)) (g (plus p (lit byRecord)) (sat n (lit bvOne)))) s x s -> P) :
+    byIdleAt V S lit plus sat get slots s x P p n :=
+  fun (f : V -> V -> BXCode V S)
+      (fin : BYFinite (V -> V -> BXCode V S) (byBlock2 V S) (byIdleStep V S lit plus sat get slots) f) =>
+    byIdlePeel (V -> V -> BXCode V S) (byBlock2 V S) (byIdleStep V S lit plus sat get slots) f fin
+      (fun (g : V -> V -> BXCode V S) => bxRun V S (g p n) s x s -> P)
+      (fun (bad : forall (Q : Prop), Q) => bad P)
+      (fun (g : V -> V -> BXCode V S)
+          (h : BYFinite (V -> V -> BXCode V S) (byBlock2 V S) (byIdleStep V S lit plus sat get slots) g)
+          (run : bxRun V S (byIdleStep V S lit plus sat get slots g p n) s x s) =>
+        run P (k g h) (fun (live : BCDiff V (get s p (lit bvZero)) (lit bvZero))
+            (stop : bxPost V S x s s (lit bvZero)) =>
+          stop P (fun (same : BCIdent S s s) (eq : BCIdent V (lit bvZero) x) =>
+            nz P (eq (fun (v : V) => BCIdent V v (lit bvZero))
+              (fun (T : V -> Prop) (z : T (lit bvZero)) => z)))))
+
+# Follow the slot witness, passing each successful tail to the next slot.
+theorem byIdleLaw : BYIdle :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+      (get : S -> V -> V -> V) (slots : V) (s : S) (x : V)
+      (scan : byIdle V S lit plus sat get slots s x) (nz : BCDiff V x (lit bvZero))
+      (j : V) (reach : BYSlots V lit plus sat slots (lit bvEight) j) =>
+    let goal := BCIdent V (get s j (lit bvZero)) (lit bvZero);
+    let inv := byIdleAt V S lit plus sat get slots s x goal;
+    let finite := BYFinite (V -> V -> BXCode V S) (byBlock2 V S) (byIdleStep V S lit plus sat get slots);
+    let rest := fun (p n : V) (g : V -> V -> BXCode V S) =>
+      bxRun V S (bxBranch V S (BCIdent V) (sat n (lit bvOne)) (lit bvZero)
+        (bxReturn V S (lit bvOne)) (g (plus p (lit byRecord)) (sat n (lit bvOne)))) s x s;
+    scan goal (reach inv
+      (fun (m : V) => byIdleOpen V S lit plus sat get slots s x nz j m goal
+        (fun (g : V -> V -> BXCode V S) (h : finite g) (zero : goal) (r : rest j m g) => zero))
+      (fun (a m : V) (more : BCDiff V (sat m (lit bvOne)) (lit bvZero))
+          (ih : inv (plus a (lit byRecord)) (sat m (lit bvOne))) =>
+        byIdleOpen V S lit plus sat get slots s x nz a m goal
+          (fun (g : V -> V -> BXCode V S) (h : finite g)
+              (zero : BCIdent V (get s a (lit bvZero)) (lit bvZero)) (r : rest a m g) =>
+            r goal (fun (end : BCIdent V (sat m (lit bvOne)) (lit bvZero))
+                (stop : bxPost V S x s s (lit bvOne)) => more goal end)
+              (fun (next : BCDiff V (sat m (lit bvOne)) (lit bvZero)) => ih g h))))

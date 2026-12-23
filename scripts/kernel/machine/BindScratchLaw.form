@@ -1,0 +1,88 @@
+import BindTrialLinks
+
+# Site carries the offset, not just an address. It fits in the arena,
+# will be live at the next cursor, and is above the old live prefix.
+def fgSite (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (pool n a : V) : Prop :=
+  forall (P : Prop), (forall (i : V), BCIdent V a (plus pool i) ->
+    less i (lit bvPoolLimit) -> less i (plus n (lit bvStride)) ->
+    (forall (j : V), less j n -> less j i) -> P) -> P
+
+def FGSites : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (pool n : V), fgWords V lit plus less sel -> fgStretch V lit plus less n ->
+  let q := plus pool n;
+  let u := plus q (lit bvZero);
+  let v := plus q (lit bvEight);
+  let w := plus q (lit bvSixteen);
+  let at := fgSite V lit plus less pool n;
+  forall (P : Prop), (at u -> at v -> at w -> BCDiff V u v -> BCDiff V u w -> BCDiff V v w -> P) -> P
+
+def FGOff : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (may watch : DVEdit V) (h pool n a : V), fgWindow V lit plus less may watch h pool ->
+    fgSite V lit plus less pool n a -> BCDiff V a h
+
+def FGHead : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (h pool n : V), fgWords V lit plus less sel ->
+    fgWindow V lit plus less may watch h pool -> fgStretch V lit plus less n ->
+  let q := plus pool n;
+  vrGap V (plus q (lit bvZero)) (plus q (lit bvEight)) (plus q (lit bvSixteen)) h
+
+def FGCarry : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (may watch : DVEdit V) (h pool : V) (s t : VRHeap V),
+    fgWindow V lit plus less may watch h pool -> (forall (i : V), less i (s h) -> less i (t h)) ->
+    forall (a : V), watch s a -> watch t a
+
+def FGProtect : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (h pool n u : V) (s : VRHeap V),
+    fgWords V lit plus less sel -> fgWindow V lit plus less may watch h pool ->
+    BCIdent V (s h) n -> fgSite V lit plus less pool n u -> forall (a : V), watch s a -> BCDiff V a u
+
+def FGStore : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (h pool n p i x : V) (s : VRHeap V),
+    fgWords V lit plus less sel -> fgWindow V lit plus less may watch h pool ->
+    BCIdent V (s h) n -> fgSite V lit plus less pool n (plus p i) -> forall (P : Prop),
+    (dvPermitted V plus sel may watch s p i x ->
+      BCIdent V (vrPut V plus sel s p i x h) n -> P) -> P
+
+def FGTick : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool n : V) (s : VRHeap V),
+  let z := lit bvZero;
+  let h := plus tail z;
+  fgWords V lit plus less sel -> fgWindow V lit plus less may watch h pool ->
+    BCIdent V (s h) n -> fgStretch V lit plus less n ->
+    dvPermitted V plus sel may watch s tail z (plus n (lit bvStride))
+
+def FGGrants : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool k a b : V) (s : VRHeap V),
+  let h := plus tail (lit bvZero);
+  let n := s h;
+  (less n (lit bvPoolLimit) -> fgWords V lit plus less sel) ->
+  fgWindow V lit plus less may watch h pool ->
+    (less n (lit bvPoolLimit) -> fgStretch V lit plus less n) ->
+    dvRoom V lit plus less sel may watch tail pool k a b s
+
+def FGSee : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (may watch : DVEdit V) (h pool n u : V) (t : VRHeap V),
+    fgWindow V lit plus less may watch h pool -> BCIdent V (t h) (plus n (lit bvStride)) ->
+    fgSite V lit plus less pool n u -> watch t u
+
+def FGEnd : Prop :=
+  forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (may watch : DVEdit V) (tail pool k a b : V) (s : VRHeap V) (r : V) (t : VRHeap V),
+  let h := plus tail (lit bvZero);
+  let n := s h;
+  let see := fun (i : W64) => watch t (plus r (lit i));
+  (less n (lit bvPoolLimit) -> fgWords V lit plus less sel) ->
+  fgWindow V lit plus less may watch h pool ->
+    (less n (lit bvPoolLimit) -> fgStretch V lit plus less n) ->
+    fxWordAlloc V lit plus less sel tail pool k a b s r t -> BCDiff V r (lit bvZero) ->
+    forall (P : Prop), (see bvZero -> see bvEight -> see bvSixteen -> P) -> P

@@ -1,0 +1,36 @@
+import BindBeforePass
+
+# Carry the paid result across both stores and the free pass.
+theorem dpPrice : DPPrice :=
+  fun (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (pass : V -> V -> V -> V -> BXRel V S)
+    (work records count : V) (bad : BXCode V S) (go : V -> BXCode V S) (s v : S) =>
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let paid := pass work records count one;
+  let free := pass work records count z;
+  let rows := fun (price second : V) => bxRead V S get work (lit bpSlotsWord) (fun (pos : V) =>
+    bxRead V S get work (lit bpOpenWord) (fun (n : V) =>
+      bxBranch V S (BCIdent V) (sat pos one) n (go price) bad));
+  let stores := fun (first : V) => bxRead V S get work (lit bpOpenWord) (fun (price : V) =>
+    bxRead V S get work (lit bpDigitWord) (fun (parts : V) =>
+      bxWrite V S put work (lit bvEight) parts (bxWrite V S put work (lit bvSixteen) price
+        (dpThen V S z bad free (rows price)))));
+  fun (no : dpNo V S z bad) (run : bxRun V S (dpPriceCode V S lit sat get put pass work records count bad go) s z v)
+    (P : Prop) (k : forall (price : V) (t : S), dpPriced V S lit sat get put pass work records count price s t ->
+      bxRun V S (go price) t z v -> P) =>
+  dpStep V S z bad no paid stores s v run P (fun (first : V) (a : S) (p : paid s first a)
+    (nz : BCDiff V first z) (rest : bxRun V S (stores first) a z v) =>
+    let price := get a work (lit bpOpenWord);
+    let b := put (put a work (lit bvEight) (get a work (lit bpDigitWord))) work (lit bvSixteen) price;
+    dpStep V S z bad no free (rows price) b v rest P (fun (second : V) (t : S) (f : free b second t)
+      (ok : BCDiff V second z) (branch : bxRun V S (rows price second) t z v) =>
+      let x := sat (get t work (lit bpSlotsWord)) one;
+      let y := get t work (lit bpOpenWord);
+      branch P (fun (eq : BCIdent V x y) => k price t (fun (Q : Prop)
+        (h : forall (u : S) (i j : V), paid s i u -> BCDiff V i z -> BCIdent V (get u work (lit bpOpenWord)) price ->
+          free (put (put u work (lit bvEight) (get u work (lit bpDigitWord))) work (lit bvSixteen) price) j t ->
+          BCDiff V j z -> BCIdent V x y -> Q) =>
+        h a first second p nz (fun (R : V -> Prop) (r : R price) => r) f ok eq))
+        (fun (diff : BCDiff V x y) (fail : bxRun V S bad t z v) =>
+          no P (fun (Q : Prop) (accept : forall (c d : S), bxRun V S bad c z d -> Q) => accept t v fail))))

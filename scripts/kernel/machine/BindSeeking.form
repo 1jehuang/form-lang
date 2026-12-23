@@ -1,0 +1,81 @@
+import BindSearch
+
+def bhsGuard (limit bad tail : Prop) : Prop :=
+  forall (Q : Prop), (limit -> bad -> Q) -> (BCNever limit -> tail -> Q) -> Q
+
+def bhsNul (V : Type1) (lit : W64 -> V) (read : V -> V -> V) (I : V -> V -> Prop) (n : V) : Prop :=
+  forall (q : V), BCIdent V (read q (lit bvZero)) (lit bvZero) -> I q n
+
+def bhsSep (V : Type1) (lit : W64 -> V) (read : V -> V -> V) (I : V -> V -> Prop) (n : V) : Prop :=
+  let z := lit bvZero;
+  forall (q : V), BCDiff V (read q z) z -> BCIdent V (read q z) (lit bpSpaceWord) -> I q n
+
+def bhsBack (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (less : V -> V -> Prop)
+    (I : V -> V -> Prop) : Prop :=
+  let z := lit bvZero;
+  let o := lit bvOne;
+  forall (q j : V), BCDiff V (read q z) z -> BCDiff V (read q z) (lit bpSpaceWord) ->
+    BCNever (less (lit bpOctetWord) (plus j o)) -> I (plus q o) (plus j o) -> I q j
+
+# A span may start at an intermediate cursor and count.
+def bhsSpan (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (less : V -> V -> Prop)
+    (p k n : V) : Prop :=
+  forall (I : V -> V -> Prop), bhsNul V lit read I n -> bhsSep V lit read I n ->
+    bhsBack V lit plus read less I -> I p k
+
+def bhsFinish (V : Type1) (lit : W64 -> V) (plus read : V -> V -> V) (less : V -> V -> Prop)
+    (row : V -> Prop) (P : Prop) (p k : V) : Prop :=
+  forall (n : V), BCDiff V n (lit bvZero) -> bhsSpan V lit plus read less p k n -> row n -> P
+
+def bhsInv (V : Type1) (name : V) (post : V -> Prop) (finish : V -> V -> Prop) (P : Prop) (f : BHThree V) : Prop :=
+  forall (k p : V), f name k p post -> finish p k -> P
+
+# A stopped scan supplies the final length. Transport each observer back to the cursor.
+theorem bhLookupLaw : BHFind -> BHLookup :=
+  fun (findLaw : BHFind) (V : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (load read : V -> V -> V) (bucket : V -> V -> V -> Prop)
+    (links bound table name ref : V)
+    (run : bhLookup V lit plus sat mul less load read bucket links bound table name ref)
+    (live : BCDiff V ref (lit bvZero)) (P : Prop) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let space := lit bpSpaceWord;
+  let atRow := fun (n : V) => BHLocated V lit plus sat mul less load read table (load bound z) name n ref;
+  let finish := bhsFinish V lit plus read less atRow P;
+  let post := BCIdent V ref;
+  let inv := bhsInv V name post finish P;
+  let loop := bhLoop V lit plus sat mul less load read bucket links bound table;
+  let advance := bhLen V lit plus sat mul less load read bucket links bound table;
+  fun (done : finish name z) => run P
+    (fun (scan : BHFour V) (go : BHThree V)
+      (finite : BHFinite (BHFour V) (bhZero4 V) loop scan)
+      (steps : BHFinite (BHThree V) (bhZero3 V) (advance scan) go)
+      (start : go name z name post) =>
+    let seek := bhFind V lit plus sat mul less load read bucket links bound table scan name;
+    steps inv (fun (k p : V) (impossible : bhZero3 V name k p post) (endCase : finish p k) => impossible P)
+      (fun (f : BHThree V) (ih : inv f) (k p : V)
+        (step : advance scan f name k p post) (out : finish p k) =>
+      let c := read p z;
+      let next := plus k o;
+      let limit := less (lit bpOctetWord) next;
+      let tail := f name next (plus p o) post;
+      (fun (stop : seek k post -> bhsSpan V lit plus read less p k k -> P) =>
+      step P
+        (fun (zero : BCIdent V c z) (hit : seek k post) => stop hit
+          (fun (I : V -> V -> Prop) (a : bhsNul V lit read I k)
+              (b : bhsSep V lit read I k) (d : bhsBack V lit plus read less I) => a p zero))
+        (fun (nz : BCDiff V c z) (rest : forall (Q : Prop),
+          (BCIdent V c space -> seek k post -> Q) -> (BCDiff V c space -> bhsGuard limit (post z) tail -> Q) -> Q) => rest P
+          (fun (eq : BCIdent V c space) (hit : seek k post) => stop hit
+            (fun (I : V -> V -> Prop) (a : bhsNul V lit read I k)
+              (b : bhsSep V lit read I k) (d : bhsBack V lit plus read less I) => b p nz eq))
+          (fun (ns : BCDiff V c space) (guard : bhsGuard limit (post z) tail) => guard P
+            (fun (over : limit) (bad : post z) => live P bad)
+            (fun (ok : BCNever limit) (recurs : tail) => ih next (plus p o) recurs
+              (fun (n : V) (positive : BCDiff V n z) (suffix : bhsSpan V lit plus read less (plus p o) next n) =>
+                out n positive (fun (I : V -> V -> Prop) (a : bhsNul V lit read I n)
+              (b : bhsSep V lit read I n) (d : bhsBack V lit plus read less I) =>
+                  d p k nz ns ok (suffix I a b d)))))))
+      (fun (hit : seek k post) (prefix : bhsSpan V lit plus read less p k k) =>
+        findLaw V lit plus sat mul less load read bucket links bound table scan name k ref finite hit live P
+          (fun (nz : BCDiff V k z) (row : atRow k) => out k nz prefix row))) z name start done)

@@ -1,6 +1,6 @@
 import BindNumbers
 import BindPass
-import BindSyntaxFlow
+import BindTakeFlow
 import BindRebuildFlow
 
 # A miss is either the end marker or a nonmatching token.
@@ -56,8 +56,8 @@ theorem bqTake : BQTake :=
                 (fun (diff : BCDiff V k want) => miss p k hp hk
                   (fun (Q : Prop) (e : BCIdent V k (lit bvZero) -> Q) (d : BCDiff V k want -> Q) => d diff)))))
 
-# Inline Take at the actual continuation. A nonnull cursor prevents a
-# successful write from looking like a miss. CheckDecl remains opaque.
+# Inline Take at the actual continuation. The entry guard rules out a
+# successful write looking like a miss. CheckDecl remains opaque.
 def BQBasic : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
@@ -72,16 +72,18 @@ def BQBasic : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (s : S) (table n : V)
     (inlineTake : forall (w : V) (f : V -> R), ok s (take w f) ->
       ok s (Plan_bqqTake V R lit f eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cursor w))
-    (nonnull : forall (p : V), load s cursor (lit bvZero) p -> BCDiff V p (lit bvZero))
+    (unique : forall (x y : V), load s cursor (lit bvZero) x -> load s cursor (lit bvZero) y -> BCIdent V x y)
+    (blocked : BCNever (ok s (ret (lit bvZero))))
     (P : Prop)
     (seven : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BCDiff V k (lit bvZero) ->
-      BCIdent V k (lit bvTwo) -> ok (put s cursor (lit bvZero) (plus p (lit bvStride))) (check table n (lit 0x7) ret) -> P)
+      BCIdent V k (lit bvTwo) -> ok (put s cursor (lit bvZero) (plus p (lit bvStride))) (check table n (lit bvSeven) ret) -> P)
     (retry : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BQMiss V k (lit bvZero) (lit bvTwo) ->
-      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BQMiss V j (lit bvZero) (lit 0x3) -> ok s (ret (lit bvZero)) -> P)
+      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BQMiss V j (lit bvZero) (lit bvThree) -> ok s (ret (lit bvZero)) -> P)
     (eight : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BQMiss V k (lit bvZero) (lit bvTwo) ->
-      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BCDiff V j (lit bvZero) -> BCIdent V j (lit 0x3) ->
+      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BCDiff V j (lit bvZero) -> BCIdent V j (lit bvThree) ->
         ok (put s cursor (lit bvZero) (plus q (lit bvStride))) (check table n (lit bvEight) ret) -> P),
-  ok s (Plan_bqqBasic V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 take check table n) -> P
+  ok s (Plan_bqqBasic V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 take check cursor table n) -> P
+
 
 theorem bqBasic : BQBasic :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -98,31 +100,42 @@ theorem bqBasic : BQBasic :=
     (s : S) (table n : V)
     (inlineTake : forall (w : V) (f : V -> R), ok s (take w f) ->
       ok s (Plan_bqqTake V R lit f eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cursor w))
-    (nonnull : forall (p : V), load s cursor (lit bvZero) p -> BCDiff V p (lit bvZero))
+    (unique : forall (x y : V), load s cursor (lit bvZero) x -> load s cursor (lit bvZero) y -> BCIdent V x y)
+    (blocked : BCNever (ok s (ret (lit bvZero))))
     (P : Prop)
     (seven : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BCDiff V k (lit bvZero) ->
-      BCIdent V k (lit bvTwo) -> ok (put s cursor (lit bvZero) (plus p (lit bvStride))) (check table n (lit 0x7) ret) -> P)
+      BCIdent V k (lit bvTwo) -> ok (put s cursor (lit bvZero) (plus p (lit bvStride))) (check table n (lit bvSeven) ret) -> P)
     (retry : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BQMiss V k (lit bvZero) (lit bvTwo) ->
-      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BQMiss V j (lit bvZero) (lit 0x3) -> ok s (ret (lit bvZero)) -> P)
+      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BQMiss V j (lit bvZero) (lit bvThree) -> ok s (ret (lit bvZero)) -> P)
     (eight : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BQMiss V k (lit bvZero) (lit bvTwo) ->
-      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BCDiff V j (lit bvZero) -> BCIdent V j (lit 0x3) ->
+      forall (q j : V), load s cursor (lit bvZero) q -> load s q (lit bvZero) j -> BCDiff V j (lit bvZero) -> BCIdent V j (lit bvThree) ->
         ok (put s cursor (lit bvZero) (plus q (lit bvStride))) (check table n (lit bvEight) ret) -> P) =>
-    let branch := fun (w : V) (no yes : R)
-        (failed : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BQMiss V k (lit bvZero) w -> ok s no -> P)
-        (matched : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BCDiff V k (lit bvZero) -> BCIdent V k w -> ok (put s cursor (lit bvZero) (plus p (lit bvStride))) yes -> P)
-        (run : ok s (take w (fun (x : V) => eq x (lit bvZero) no yes))) =>
-      let f := fun (x : V) => eq x (lit bvZero) no yes;
-      bqTake V R lit f eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 S ok load put cursor cases reads stores s w P
-        (fun (p k : V) (hp : load s cursor (lit bvZero) p) (hk : load s p (lit bvZero) k) (m : BQMiss V k (lit bvZero) w) =>
-          cases s (lit bvZero) (lit bvZero) no yes P
-            (fun (same : BCIdent V (lit bvZero) (lit bvZero)) => failed p k hp hk m)
-            (fun (d : BCDiff V (lit bvZero) (lit bvZero)) => d (ok s yes -> P) (fun (A : V -> Prop) (u : A (lit bvZero)) => u)))
-        (fun (p k : V) (hp : load s cursor (lit bvZero) p) (hk : load s p (lit bvZero) k) (nz : BCDiff V k (lit bvZero)) (e : BCIdent V k w) =>
-          cases (put s cursor (lit bvZero) (plus p (lit bvStride))) p (lit bvZero) no yes P
-            (fun (d : BCIdent V p (lit bvZero)) => nonnull p hp (ok (put s cursor (lit bvZero) (plus p (lit bvStride))) no -> P) d)
-            (fun (d : BCDiff V p (lit bvZero)) => matched p k hp hk nz e))
-        (inlineTake w f run);
     let alt := check table n (lit bvEight) ret;
-    branch (lit bvTwo) (take (lit 0x3) (fun (x : V) => eq x (lit bvZero) (ret (lit bvZero)) alt)) (check table n (lit 0x7) ret)
-      (fun (p k : V) (hp : load s cursor (lit bvZero) p) (hk : load s p (lit bvZero) k) (m : BQMiss V k (lit bvZero) (lit bvTwo)) =>
-        branch (lit 0x3) (ret (lit bvZero)) alt (retry p k hp hk m) (eight p k hp hk m)) seven
+    let second := take (lit bvThree) (fun (x : V) => eq x (lit bvZero) (ret (lit bvZero)) alt);
+    let first := take (lit bvTwo) (fun (x : V) => eq x (lit bvZero) second (check table n (lit bvSeven) ret));
+    reads s cursor (lit bvZero) (fun (a : V) => eq a (lit bvZero) (ret (lit bvZero)) first) P
+      (fun (a : V) (ha : load s cursor (lit bvZero) a) =>
+        cases s a (lit bvZero) (ret (lit bvZero)) first P
+          (fun (e : BCIdent V a (lit bvZero)) => blocked P)
+          (fun (nzGuard : BCDiff V a (lit bvZero)) =>
+            # Both Take calls read the guarded cursor in the same state.
+            let nonnull := fun (p : V) (hp : load s cursor (lit bvZero) p) =>
+              unique a p ha hp (fun (x : V) => BCDiff V x (lit bvZero)) nzGuard;
+            let branch := fun (w : V) (no yes : R)
+                (failed : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BQMiss V k (lit bvZero) w -> ok s no -> P)
+                (matched : forall (p k : V), load s cursor (lit bvZero) p -> load s p (lit bvZero) k -> BCDiff V k (lit bvZero) -> BCIdent V k w -> ok (put s cursor (lit bvZero) (plus p (lit bvStride))) yes -> P)
+                (run : ok s (take w (fun (x : V) => eq x (lit bvZero) no yes))) =>
+              let f := fun (x : V) => eq x (lit bvZero) no yes;
+              bqTake V R lit f eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 S ok load put cursor cases reads stores s w P
+                (fun (p k : V) (hp : load s cursor (lit bvZero) p) (hk : load s p (lit bvZero) k) (m : BQMiss V k (lit bvZero) w) =>
+                  cases s (lit bvZero) (lit bvZero) no yes P
+                    (fun (same : BCIdent V (lit bvZero) (lit bvZero)) => failed p k hp hk m)
+                    (fun (d : BCDiff V (lit bvZero) (lit bvZero)) => d (ok s yes -> P) (fun (A : V -> Prop) (u : A (lit bvZero)) => u)))
+                (fun (p k : V) (hp : load s cursor (lit bvZero) p) (hk : load s p (lit bvZero) k) (nz : BCDiff V k (lit bvZero)) (e : BCIdent V k w) =>
+                  cases (put s cursor (lit bvZero) (plus p (lit bvStride))) p (lit bvZero) no yes P
+                    (fun (d : BCIdent V p (lit bvZero)) => nonnull p hp (ok (put s cursor (lit bvZero) (plus p (lit bvStride))) no -> P) d)
+                    (fun (d : BCDiff V p (lit bvZero)) => matched p k hp hk nz e))
+                (inlineTake w f run);
+            branch (lit bvTwo) second (check table n (lit bvSeven) ret)
+              (fun (p k : V) (hp : load s cursor (lit bvZero) p) (hk : load s p (lit bvZero) k) (m : BQMiss V k (lit bvZero) (lit bvTwo)) =>
+                branch (lit bvThree) (ret (lit bvZero)) alt (retry p k hp hk m) (eight p k hp hk m)) seven))

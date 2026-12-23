@@ -1,0 +1,47 @@
+import BindFlatTrace
+import BindFootprint
+import BindProjection
+import BindMux
+
+# Only address arithmetic and effective-address separation are required.
+# The words themselves are proved stable by induction over the writes.
+def VRSeparate (V : Type1) (lit : W64 -> V) (load plus : V -> V -> V) (keep : V -> Prop) (d : V)
+    (sel : VRSel V) (input image : VRHeap V) : Prop :=
+  let apart := fun (a i : V) => forall (P : Prop),
+    (BCIdent V (input (plus a i)) (load a i) -> BRSWrites V plus sel (plus a i) input image -> P) -> P;
+  forall (P : Prop), ((forall (a i : V), keep a -> VRField V lit i -> apart a i) ->
+    (forall (i : V), VRField V lit i -> apart d i) -> P) -> P
+
+def VRKeeps : Prop := forall (V : Type1) (lit : W64 -> V) (load plus : V -> V -> V)
+    (keep : V -> Prop) (d : V) (sel : VRSel V) (input image : VRHeap V),
+  VRSeparate V lit load plus keep d sel input image -> BRSMiss V sel ->
+  BVExtends V lit load keep d (vrFields V plus image)
+
+# Zero may be returned for any reason, including a budget failure which
+# leads to the second trial. Its private words need not survive a reset.
+def VRPass (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (d quota v : V) : Prop :=
+  BCDiff V v (lit bvZero) -> forall (P : Prop),
+  (forall (sel : VRSel V) (same : V -> V -> Prop) (input image : VRHeap V) (tail pool : V),
+    BSFinite V V sel same -> BSExact V same -> VRSeparate V lit load plus keep d sel input image ->
+    VRTrial V lit plus sat less sel image tail pool d quota input v -> P) -> P
+
+def VRCheck (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (d v : V) : Prop :=
+  Plan_bvCheck V (BVPost V) lit (bvGive V) (bvSplit V (BCIdent V)) (bvSplit V less)
+    plus sat plus plus plus plus plus plus plus
+    (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvOff V) (bvOff V)
+    (bvNoStore V) (bvNoStore V) (bvNoStore V) (bvNoStore V)
+    (fun (t q : V) => bvOccurs V (VRPass V lit load plus sat less keep t q)) d (BCIdent V v)
+
+# The exact choices exposed by the retry control flow, including a
+# failure of the first trial before any success in the second.
+def VRChoices (V : Type1) (lit : W64 -> V) (run : V -> V -> Prop) (v : V) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop),
+    (forall (a : V), run (lit bvShort) a -> BCDiff V a z -> BCIdent V v (lit bvOne) -> P) ->
+    (forall (a b : V), run (lit bvShort) a -> BCIdent V a z -> run (lit bvRetryLimit) b -> BCIdent V v b -> P) -> P
+
+def VRRetry : Prop := forall (V : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (keep : V -> Prop) (d v : V),
+  VRCheck V lit load plus sat less keep d v -> VRChoices V lit (VRPass V lit load plus sat less keep d) v

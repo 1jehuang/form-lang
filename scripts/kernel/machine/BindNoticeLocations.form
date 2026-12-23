@@ -1,0 +1,60 @@
+import BindByteArea
+import BindNoticeRun
+import BindRowAddresses
+
+def flRow (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (table j : V) : V := plus table (mul j (lit bvStride))
+
+def flAway (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (row p i : V) : Prop :=
+  forall (P : Prop), (fmApart V lit plus (plus row (lit bvZero)) (plus p i) ->
+    fmApart V lit plus (plus row (lit bvEight)) (plus p i) -> P) -> P
+
+# Only address conditions. No assumption on the values found at these
+# locations before the first insertion (or before clearing the heads).
+def flPlace (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop) (table links bound : V) : Prop :=
+  let row := flRow V lit plus mul table;
+  let z := lit bvZero;
+  let e := lit bvEight;
+  let prior := fun (j : V) => less j (lit bvRetryLimit);
+  forall (P : Prop), ((forall (i : V), prior i -> fmApart V lit plus (plus (row i) z) (plus (row i) e)) ->
+    (forall (j i : V), prior j -> prior i -> less j i -> forall (Q : Prop),
+      (flAway V lit plus (row j) (row i) z -> flAway V lit plus (row j) (row i) e -> Q) -> Q) ->
+    (forall (j i : V), prior j -> prior i -> flAway V lit plus (row j) (plus links (mul i e)) z) ->
+    (forall (j : V), prior j -> flAway V lit plus (row j) bound z) -> P) -> P
+
+def flRoom (V : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop) (table head : V) : Prop :=
+  forall (j : V), less j (lit bvRetryLimit) -> flAway V lit plus (flRow V lit plus mul table j) head (lit bvZero)
+
+def flHeap (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) : Prop :=
+  forall (P : Prop), ((forall (s : S) (q i x : V), BCIdent V x (get (put s q i x) q i)) ->
+    (forall (s : S) (q o p i x : V), fmApart V lit plus (plus q o) (plus p i) ->
+      BCIdent V (get s q o) (get (put s p i x) q o)) -> P) -> P
+
+def flMatch (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V) (a p n : V) (s : S) : Prop :=
+  forall (P : Prop), (BCIdent V p (get s a (lit bvZero)) -> BCIdent V n (get s a (lit bvEight)) -> P) -> P
+
+def flUnchanged (V S : Type1) (lit : W64 -> V) (get : S -> V -> V -> V) (a : V) (s t : S) : Prop :=
+  flMatch V S lit get a (get s a (lit bvZero)) (get s a (lit bvEight)) t
+
+def FLShift : Prop := forall (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (a p n q i x : V) (s : S),
+  flHeap V S lit plus get put -> flAway V lit plus a q i -> flMatch V S lit get a p n s ->
+  flMatch V S lit get a p n (put s q i x)
+
+def FLFresh : Prop := forall (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (table links bound i p n head first : V) (s : S),
+  flHeap V S lit plus get put -> flPlace V lit plus mul less table links bound -> flRoom V lit plus mul less table head ->
+  less i (lit bvRetryLimit) -> flMatch V S lit get (flRow V lit plus mul table i) p n
+    (flStore V S lit plus mul put table i p n head links first s)
+
+def FLEarlier : Prop := forall (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (table links bound i p n head first j : V) (s : S),
+  flHeap V S lit plus get put -> flPlace V lit plus mul less table links bound -> flRoom V lit plus mul less table head ->
+  less i (lit bvRetryLimit) -> less j (lit bvRetryLimit) -> less j i ->
+  flUnchanged V S lit get (flRow V lit plus mul table j) s (flStore V S lit plus mul put table i p n head links first s)
+
+def FLPublished : Prop := forall (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (table links bound v : V) (s t : S),
+  flHeap V S lit plus get put -> flPlace V lit plus mul less table links bound ->
+  BCIdent S (put s bound (lit bvZero) v) t ->
+  forall (P : Prop), (BCIdent V v (get t bound (lit bvZero)) ->
+    (forall (j : V), less j (lit bvRetryLimit) -> flUnchanged V S lit get (flRow V lit plus mul table j) s t) -> P) -> P

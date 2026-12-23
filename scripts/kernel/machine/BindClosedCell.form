@@ -1,0 +1,55 @@
+import BindSharedWords
+import BindClosedStep
+
+# Only the aligned, in-range branch can return nonzero.
+theorem bwAddrLaw : BWAddr :=
+  fun (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter p r : V)
+    (run : bwWitness V (bwAddr V lit m plus sat mul band less pool meter p) r)
+    (nz : BCDiff V r (lit bvZero)) (P : Prop)
+    (accept : BCDiff V p (lit bvZero) -> BCNever (less p pool) ->
+      less (sat p pool) (lit bfArenaBytes) -> BCIdent V (band (sat p pool) (lit bfAlignmentMask)) (lit bvZero) ->
+      BCNever (less (lit bvProofLimit) (m meter (lit bvZero))) ->
+      less (sat p pool) (mul (m meter (lit bvZero)) (lit bpSpaceWord)) -> P) =>
+    let failure := BCIdent V r (lit bvZero);
+    let success := BCIdent V r (lit bvOne);
+    let aligned := BCIdent V (band (sat p pool) (lit bfAlignmentMask)) (lit bvZero);
+    let inside := less (sat p pool) (lit bfArenaBytes);
+    let count := m meter (lit bvZero);
+    let tooMany := less (lit bvProofLimit) count;
+    let live := less (sat p pool) (mul count (lit bpSpaceWord));
+    let limit := forall (Q : Prop), (live -> success -> Q) -> (BCNever live -> failure -> Q) -> Q;
+    let safe := forall (Q : Prop), (tooMany -> failure -> Q) -> (BCNever tooMany -> limit -> Q) -> Q;
+    let alignment := forall (Q : Prop), (aligned -> safe -> Q) -> (BCNever aligned -> failure -> Q) -> Q;
+    let upper := forall (Q : Prop), (inside -> alignment -> Q) -> (BCNever inside -> failure -> Q) -> Q;
+    let lower := forall (Q : Prop), (less p pool -> failure -> Q) -> (BCNever (less p pool) -> upper -> Q) -> Q;
+    run P (fun (null : BCIdent V p (lit bvZero)) => nz P)
+      (fun (nonnull : BCDiff V p (lit bvZero)) (lo : lower) => lo P
+        (fun (below : less p pool) => nz P)
+        (fun (base : BCNever (less p pool)) (hi : upper) => hi P
+          (fun (bound : inside) (low : alignment) => low P
+            (fun (a : aligned) (test : safe) => test P (fun (large : tooMany) => nz P)
+              (fun (cap : BCNever tooMany) (last : limit) => last P
+                (fun (allocated : live) (ok : success) => accept nonnull base bound a cap allocated)
+                (fun (later : BCNever live) => nz P)))
+            (fun (bad : BCNever aligned) => nz P))
+          (fun (outside : BCNever inside) => nz P)))
+
+# Neither the slot nor its contents need to be trusted.
+theorem bwBackLaw : BWBack :=
+  fun (V : Type1) (lit : W64 -> V) (m plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter p table i r : V)
+    (run : bwWitness V (bwBack V lit m plus sat mul band less pool meter p table i) r)
+    (nz : BCDiff V r (lit bvZero)) (P : Prop)
+    (accept : forall (j : V), less j i -> BCIdent V (bwRef V lit m plus mul table j) p -> P) =>
+    let failure := BCIdent V r (lit bvZero);
+    let success := BCIdent V r (lit bvOne);
+    let same := fun (j : V) => BCIdent V (bwRef V lit m plus mul table j) p;
+    let matchRow := fun (j : V) => forall (Q : Prop), (same j -> success -> Q) -> (BCNever (same j) -> failure -> Q) -> Q;
+    let guard := fun (j : V) => forall (Q : Prop), (less j i -> matchRow j -> Q) -> (BCNever (less j i) -> failure -> Q) -> Q;
+    run P (fun (slot : V) (read : forall (Q : Prop), (forall (j : V), guard j -> Q) -> Q) =>
+      read P (fun (j : V) (g : guard j) => g P
+        (fun (prior : less j i) (row : matchRow j) => row P
+          (fun (equal : same j) (ok : success) => accept j prior equal)
+          (fun (different : BCNever (same j)) => nz P))
+        (fun (late : BCNever (less j i)) => nz P)))

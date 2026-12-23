@@ -1,0 +1,79 @@
+import BindFinish
+import BindRealAck
+import BindLineStep
+import BindFlushed
+import BindSent
+import BindForked
+import BindRetired
+import BindSlotSaved
+import BindSlotFound
+import BindAccessStep
+import BindReleaseHeap
+import BindDrainHeap
+import BindCopyHeap
+import BindDispatchHeap
+import BindNameHeap
+import BindGuardHeap
+import BindReviewHeap
+
+theorem buLead (V S : Type1) (z : V) (submit : V -> V -> V -> BXRel V S) (reap flush : BXRel V S)
+    (initial : S -> Prop) (edit : S -> S -> Prop) (I : S -> Prop) (entry : S)
+    (start : forall (s : S), initial s -> I s) (preserve : forall (s t : S), edit s t -> I s -> I t)
+    (one : BUOne V S z I reap) (all : BUOne V S z I flush)
+    (send : BUThree V S z I submit) (prefix : BULead V S z submit reap flush initial edit entry) : I entry :=
+  prefix I start
+    (fun (s : S) (x : V) (t : S) (h : I s) (r : reap s x t) (ok : BCDiff V x z) => one s x t r ok h)
+    (fun (s : S) (x : V) (t : S) (h : I s) (r : flush s x t) (ok : BCDiff V x z) => all s x t r ok h)
+    (fun (a b c : V) (s : S) (x : V) (t : S) (h : I s) (r : submit a b c s x t) (ok : BCDiff V x z) =>
+      send a b c s x t r ok h)
+    (fun (s t : S) (h : I s) (silent : edit s t) => preserve s t silent h)
+
+theorem buForward : BUForward :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat band : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (io : V -> V -> V -> V -> BYObs V S) (status text number : V -> V -> BYObs V S)
+    (read missing reject frame write child : V -> V -> V -> BYObs V S) (effect : V -> V -> V -> BXRel V S)
+    (buf lacks infer refused failed slots head word counter prefix : V)
+    (left : forall (x y : V), BCIdent V x (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (right : forall (x y : V), BCIdent V y (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (name Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host : V) =>
+  let locate := byFind V S lit plus sat get slots;
+  let copy := bySave V S lit plus sat rd wr;
+  let ack := buAck V S lit plus sat less get rd slots read missing reject frame write effect buf lacks infer refused failed;
+  let reap := byReap V S lit plus sat less get put io status ack locate head word;
+  let flush := byFlush V S lit plus sat band less get reap head;
+  let submit := bySubmit V S lit plus sat less get rd put wr reap locate copy text number io child head counter prefix;
+  let review := bySupervise V S lit plus sat band less get rd put wr io status text number read missing reject frame write child effect
+    buf lacks infer refused failed slots head word counter prefix name Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host;
+  let z := lit bvZero;
+  fun (s : S) (x : V) (t : S) (run : bxRun V S review s x t) (ok : BCDiff V x z)
+    (initial : S -> Prop) (edit : S -> S -> Prop) (call : BUChange V S)
+    (can : BUAllow V S lit plus sat put wr slots head counter buf frame effect submit reap flush initial edit call s)
+    (I : S -> Prop) (start : forall (a : S), initial a -> I a)
+    (step : forall (a b : S), edit a b -> I a -> I b)
+    (record : forall (p q n : V) (a : S) (v : V) (b : S), call p q n a v b -> I a -> I b) =>
+  let store := BUEdit V S z edit put;
+  can (I t) (fun (slot : forall (j : V), BYJob V lit plus sat slots j -> store j) (active : store head)
+    (index : store counter) (small : forall (a : V), BUEdit V S z edit wr a)
+    (tag : BULog V S lit plus sat slots buf frame effect call)
+    (before : BULead V S z submit reap flush initial edit s) =>
+    let forward := fun (a : V) (valid : store a) (q : S) (v : V) => step q (put q a z v) (valid q v);
+    let pid := fun (j : V) (inRange : BYJob V lit plus sat slots j) => forward j (slot j inRange);
+    let count := forward head active;
+    let next := forward counter index;
+    let byte := fun (a : V) (q : S) (v : V) => step q (wr q a z v) (small a q v);
+    let visit := fun (j n v : V) (q r : S) (job : BYJob V lit plus sat slots j) (size : BCDiff V n z)
+      (seen : frame (plus j (lit bySource)) buf n q v) (writes : effect (plus j (lit bySource)) buf n q v r) (nz : BCDiff V v z) =>
+      record (plus j (lit bySource)) buf n q v r (tag j n v q r job size seen writes nz);
+    let receive := buReceive buActual V S lit plus sat less get rd slots read missing reject frame write effect
+      buf lacks infer refused failed I visit;
+    let wait := buPoll byReapLaw byFindLaw V S lit plus sat less get put io status ack slots head word I pid count receive;
+    let drain := buDrain byFlushLaw V S lit plus sat band less get reap head left right I wait;
+    let save := buCopy bySaveLaw V S lit plus sat rd wr I byte;
+    let issue := buDispatch bySendLaw byPrepareLaw byFindLaw V S lit plus sat less get rd put wr reap slots copy
+      text number io child head counter prefix I wait save byte pid count next;
+    let line := buName byLineLaw V S lit plus sat less rd wr submit name I byte issue;
+    buPass buGuard buEnd V S lit plus sat (byLine V S lit plus sat less rd wr submit name) flush
+      (byIdle V S lit plus sat get slots)
+      Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host
+      I line drain s x t run ok (buLead V S z submit reap flush initial edit I s start step wait drain issue before))

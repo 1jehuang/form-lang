@@ -1,0 +1,56 @@
+import BindRootPath
+import BindDocuments
+import BindFileClosed
+import BindFilePrefix
+
+theorem btEffects (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (io : V -> V -> V -> V -> BXRel V S) (name ptr cap : V) (a : S) (v : V) (b : S)
+    (history : BILoad V S lit plus sat less io name ptr cap a v b) : BIResult V S lit plus sat less io name ptr cap a v b :=
+  fun (P : Prop) (use : BILoad V S lit plus sat less io name ptr cap a v b ->
+    (forall (mem : S -> V -> V) (file : V -> V) (size : V) (live : S -> V -> V -> Prop)
+      (region : V -> V -> Prop) (path closed : S -> V -> Prop),
+      BIHandle V S lit less io mem live path closed -> BITransfer V S lit plus sat less io mem file size live ->
+      BIRange V lit plus sat less region -> path a name -> region ptr cap -> forall (Q : Prop),
+      (forall (fd : V), closed b fd -> BCIdent V v size -> BIBytes V S plus less mem file size ptr b -> Q) -> Q) -> P) =>
+    use history (fun (mem : S -> V -> V) (file : V -> V) (size : V) (live : S -> V -> V -> Prop)
+      (region : V -> V -> Prop) (path closed : S -> V -> Prop)
+      (handles : BIHandle V S lit less io mem live path closed)
+      (effects : BITransfer V S lit plus sat less io mem file size live) (space : BIRange V lit plus sat less region)
+      (named : path a name) (enough : region ptr cap) =>
+        biExact biAccum V S lit plus sat less io mem file size live region path closed handles effects space
+          name ptr cap a v b named enough history)
+
+theorem btModule (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (path buf : V) (s : S) (v : V) (t : S)
+    (text : BTText V S lit plus sat less byte save io path buf s v t) : BTModule V S lit plus sat less byte save io path buf s v t :=
+  fun (P : Prop) (k : forall (n : V) (b : S),
+    BIResult V S lit plus sat less io path buf (lit 0x20001) s n b -> BCDiff V n (lit bvZero) ->
+    BCNever (less (lit 0x20000) n) -> BCIdent V (plus buf n) v ->
+    BCIdent S (save b (plus buf n) (lit bvZero) (lit bvZero)) t ->
+    BTWalk V S lit plus less byte (save b (plus buf n) (lit bvZero) (lit bvZero)) buf (plus buf n) -> P) =>
+  text P (fun (n : V) (b : S) (file : BILoad V S lit plus sat less io path buf (lit 0x20001) s n b) =>
+    k n b (btEffects V S lit plus sat less io path buf (lit 0x20001) s n b file))
+
+theorem btDocument (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (path buf : V) (s : S) (h : BTArrive V S lit plus sat less byte save io path buf s) : BTDocument V S lit plus sat less byte save io path buf s :=
+  fun (P : Prop) (k : forall (v : V) (t : S), BCDiff V v (lit bvZero) -> BTModule V S lit plus sat less byte save io path buf s v t -> P) =>
+  h P (fun (v : V) (t : S) (nz : BCDiff V v (lit bvZero)) (text : BTText V S lit plus sat less byte save io path buf s v t) =>
+    k v t nz (btModule V S lit plus sat less byte save io path buf s v t text))
+
+theorem btInitial (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (byte : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (io : V -> V -> V -> V -> BXRel V S) (put : S -> V -> V -> V -> S) (buf slots : V)
+    (grow : BTGroup V S -> BTGroup V S) (name out limit : V) (s : S)
+    (h : BTRoot V S lit plus sat less byte save io put buf slots (BTOrigin V S grow) name out limit s) : BTInitial V S lit plus sat less byte save io put buf slots (BTOrigin V S grow) name out limit s :=
+  let z := lit bvZero;
+  let seen := (BTOrigin V S grow);
+  fun (P : Prop) (k : forall (check : BPArity2 V S) (find : BPArity1 V S) (ok slot : V) (a b : S),
+    BCDiff V out z -> BCNever (less limit out) -> seen check find ->
+    bxRun V S (check name z) s ok a -> BCDiff V ok z -> bxRun V S (find slots) a slot b -> BCDiff V slot z ->
+    BTDocument V S lit plus sat less byte save io name buf (btPushed V S lit put slot z b) -> P) =>
+  h P (fun (check : BPArity2 V S) (find : BPArity1 V S) (ok slot : V) (a b : S)
+    (outz : BCDiff V out z) (hi : BCNever (less limit out)) (valid : seen check find)
+    (first : bxRun V S (check name z) s ok a) (yes : BCDiff V ok z)
+    (second : bxRun V S (find slots) a slot b) (nz : BCDiff V slot z)
+    (doc : BTArrive V S lit plus sat less byte save io name buf (btPushed V S lit put slot z b)) =>
+      k check find ok slot a b outz hi valid first yes second nz
+        (btDocument V S lit plus sat less byte save io name buf (btPushed V S lit put slot z b) doc))

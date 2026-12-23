@@ -183,6 +183,12 @@ Lean is frozen ([policy](../AGENTS.md#form-end-to-end-lean-is-frozen)). Every cl
 
 ## Release: acceptance and publication
 
+For any producing repository, **verified Form publication requires a
+[proof that the final artifact implements its registered architecture](RUNTIME-RELEASE.md#architecture-correspondence)**.
+Use `--build` or `--publish` for the complete boundary being promoted.
+Passing the development gates below or validating a component is not a
+release certificate for the system.
+
 - [x] Release.1 Integrate clean build, proof, mutation, boot, concurrency and bootstrap gates (`abac2ff`).
 - [ ] Release.2 Pin tools, environment, hardware assumptions and reproducible hashes.
 - [ ] Release.3 Verify authenticated service lifecycle and operational recovery.

@@ -1,0 +1,54 @@
+import BindTry
+import BindTrialObservation
+import BindLastStores
+
+# Establish liveness before a trial from its own declaration and operands.
+# The later values of the two links are not trusted here.
+def dmNeeds (V : Type1) (lit : W64 -> V) (load : V -> V -> V) (live : V -> Prop)
+    (keep : V -> V -> Prop) (d : V) : Prop :=
+  let proof := load d (lit bvSixteen);
+  forall (P : Prop), (live d -> live proof -> live (load proof (lit bvEight)) ->
+    (forall (p : V), keep d p -> live p) -> P) -> P
+
+def DMScope : Prop := forall (V : Type1) (lit : W64 -> V) (load final : V -> V -> V)
+    (live : V -> Prop) (keep : V -> V -> Prop) (d : V),
+  dmNeeds V lit load live keep d ->
+  (forall (p : V), live p -> forall (i : V), VRField V lit i -> BCIdent V (load p i) (final p i)) ->
+  forall (p : V), bgScope V lit final keep d p -> live p
+
+# Each executed scratch store must miss the counter, all nine slots
+# and live fields in the *current* heap. No whole-trial frame is assumed.
+def dmAdmit (V : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V)
+    (less : V -> V -> Prop) (pool meter book : V) (s : VRHeap V) (q : V) : Prop :=
+  forall (P : Prop), (BCDiff V (plus meter (lit bvZero)) q ->
+    (forall (a : V), BFOutside V lit plus sat mul band less pool meter book s a -> BCDiff V a q) -> P) -> P
+
+def dmJudge (machine : DVEngine) (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+    (keep : V -> V -> Prop) (tail arena work limit d q : V) (s : S) (v : V) (t : S) : Prop :=
+  let nz := BCDiff V v (lit bvZero);
+  let may := dmAdmit V lit plus sat mul band less pool meter book;
+  forall (P : Prop), (fzObserved machine V lit plus sat less sel (image t) tail arena work limit may d q (image s) v ->
+    (nz -> dmNeeds V lit (vrFields V plus (image s)) (bfLive V lit plus sat mul band less pool meter (image s)) keep d) -> P) -> P
+
+def dmPass (V S : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V) (less keep : V -> V -> Prop)
+    (path : S -> S -> Prop) (end : S) (judge : V -> V -> BXRel V S) : Prop :=
+  forall (d q : V) (s : S) (v : V) (t : S), judge d q s v t -> path t end ->
+    forall (P : Prop), (path s t -> VRPass V lit load plus sat less (bgScope V lit load keep d) d q v -> P) -> P
+
+def DMJudge (machine : DVEngine) : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+    (keep : V -> V -> Prop) (tail arena work limit : V) (end : S),
+  BFRoom V lit plus mul less ->
+  let path := dmSlice V S lit plus sat mul band less pool meter sel book image;
+  DEChain S path ->
+  (forall (s : S), path s end -> forall (p : V), bfLive V lit plus sat mul band less pool meter (image s) p ->
+    forall (i : V), VRField V lit i -> BCIdent V (image s (plus p i)) (image end (plus p i))) ->
+  dmPass V S lit (vrFields V plus (image end)) plus sat less keep path end
+    (dmJudge machine V S lit plus sat mul band less pool meter sel book image keep tail arena work limit)
+
+def DMRetry : Prop := forall (V S : Type1) (lit : W64 -> V) (load plus sat : V -> V -> V)
+    (less keep : V -> V -> Prop) (path : S -> S -> Prop) (end : S) (judge : V -> V -> BXRel V S),
+  DEChain S path -> dmPass V S lit load plus sat less keep path end judge ->
+  forall (d : V), deReal V S (lit bvZero) path end (dmTry V S lit plus sat less judge d)
+    (bgTrial V lit load plus sat less keep d)

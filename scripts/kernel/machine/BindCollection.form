@@ -1,0 +1,56 @@
+import BindQueue
+
+# Waiting affects only the status cell outside the queue. Observe its
+# contents independently. Interruptions do not license a completion.
+def byReapStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (io : V -> V -> V -> V -> BYObs V S) (status : V -> V -> BYObs V S) (ack : V -> V -> BXRel V S) (locate : V -> BYObs V S)
+    (head word : V)
+    (loop : V -> V -> V -> BXCode V S) : V -> V -> V -> BXCode V S :=
+  Plan_bjReap_again V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (less))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxOff V S) (bxOff V S) (fun (a b : V) => bySee V S (status a b)) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (a b c d : V) => bySee V S (io a b c d))
+    (fun (pid : V) => bySee V S (locate pid))
+    (fun (j flag : V) => bxUse V S (ack j flag)) loop head word
+
+def byReapStart (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (io : V -> V -> V -> V -> BYObs V S) (status : V -> V -> BYObs V S) (ack : V -> V -> BXRel V S) (locate : V -> BYObs V S)
+    (head word : V)
+    (loop : V -> V -> V -> BXCode V S) : BXCode V S :=
+  Plan_bjReap V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (less))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxOff V S) (bxOff V S) (fun (a b : V) => bySee V S (status a b)) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxWrite V S put)
+    (fun (a b c d : V) => bySee V S (io a b c d))
+    (fun (pid : V) => bySee V S (locate pid))
+    (fun (j flag : V) => bxUse V S (ack j flag)) loop head word
+
+def byReap (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (io : V -> V -> V -> V -> BYObs V S) (status : V -> V -> BYObs V S) (ack : V -> V -> BXRel V S) (locate : V -> BYObs V S)
+    (head word : V) (s : S) (x : V) (t : S) : Prop :=
+  forall (P : Prop), (forall (loop : V -> V -> V -> BXCode V S),
+    BYFinite (V -> V -> V -> BXCode V S) (byBlock3 V S)
+      (byReapStep V S lit plus sat less get put io status ack locate head word) loop ->
+    bxRun V S (byReapStart V S lit plus sat less get put io status ack locate head word loop) s x t -> P) -> P
+
+def byRelease (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (head j : V) (s : S) : S :=
+  put (put s j (lit bvZero) (lit bvZero)) head (lit bvZero) (sat (get s head (lit bvZero)) (lit bvOne))
+
+def BYReap : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (io : V -> V -> V -> V -> BYObs V S) (status : V -> V -> BYObs V S) (ack : V -> V -> BXRel V S) (locate : V -> BYObs V S)
+    (head word : V) (s : S) (v : V) (t : S),
+  byReap V S lit plus sat less get put io status ack locate head word s v t -> BCDiff V v (lit bvZero) ->
+  forall (P : Prop), (forall (pid j rc : V) (released : S), BCDiff V (get s head (lit bvZero)) (lit bvZero) ->
+    io (lit bvEquals) (lit 0xffffffffffffffff) word (lit bvZero) s pid ->
+    BCDiff V pid (lit byEintr) -> BCNever (less (lit byLimit) pid) -> BCDiff V pid (lit bvZero) ->
+    locate pid s j -> BCDiff V j (lit bvZero) ->
+    BCIdent S (byRelease V S lit sat get put head j s) released ->
+    status word (lit bvZero) released rc -> BCIdent V rc (lit bvZero) ->
+    ack j (lit bvOne) released v t -> P) -> P

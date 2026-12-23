@@ -1,0 +1,186 @@
+import BindPacketAction
+
+def ftChoiceFork : Prop -> Prop -> Prop -> Prop := fun (C A B : Prop) => forall (Q : Prop), (C -> A -> Q) ->
+  (BCNever C -> B -> Q) -> Q
+
+# Factor the decision tree independently of the state and value types.
+theorem ftChoiceCases : forall (A B C D E F G H J K L M N bad read openRun closeRun joinRun call P : Prop),
+  forall (run : ftChoiceFork A read
+      (ftChoiceFork B bad
+      (ftChoiceFork C
+      (ftChoiceFork D
+      (ftChoiceFork E bad
+      (ftChoiceFork F openRun bad))
+      (ftChoiceFork G
+      (ftChoiceFork H bad
+      (ftChoiceFork J closeRun bad))
+      (ftChoiceFork K
+      (ftChoiceFork L bad joinRun)
+      (ftChoiceFork H
+      (ftChoiceFork M
+      (ftChoiceFork N call bad) bad) bad)))) bad)))
+    (reject : bad -> P)
+    (onRead : A -> read -> P)
+    (onOpen : BCNever A -> BCNever B -> C -> D -> BCNever E -> F -> openRun -> P)
+    (onClose : BCNever A -> BCNever B -> C -> BCNever D -> G -> BCNever H -> J -> closeRun -> P)
+    (onJoin : BCNever A -> BCNever B -> C -> BCNever D -> BCNever G -> K -> BCNever L -> joinRun -> P)
+    (onPost : BCNever A -> BCNever B -> C -> BCNever D -> BCNever G -> BCNever K -> H -> M -> N -> call -> P), P :=
+  fun (A B C D E F G H J K L M N bad read openRun closeRun joinRun call P : Prop) =>
+  let bound := ftChoiceFork N call bad;
+  let width := ftChoiceFork M bound bad;
+  let enough := ftChoiceFork L bad joinRun;
+  let single := ftChoiceFork J closeRun bad;
+  let lower := ftChoiceFork H bad single;
+  let room := ftChoiceFork F openRun bad;
+  let used := ftChoiceFork E bad room;
+  fun (run : ftChoiceFork A read (ftChoiceFork B bad (ftChoiceFork C (ftChoiceFork D used (ftChoiceFork G lower
+    (ftChoiceFork K enough (ftChoiceFork H width bad)))) bad)))
+    (reject : bad -> P)
+    (onRead : A -> read -> P)
+    (onOpen : BCNever A -> BCNever B -> C -> D -> BCNever E -> F -> openRun -> P)
+    (onClose : BCNever A -> BCNever B -> C -> BCNever D -> G -> BCNever H -> J -> closeRun -> P)
+    (onJoin : BCNever A -> BCNever B -> C -> BCNever D -> BCNever G -> K -> BCNever L -> joinRun -> P)
+    (onPost : BCNever A -> BCNever B -> C -> BCNever D -> BCNever G -> BCNever K -> H -> M -> N -> call -> P) =>
+  run P
+    onRead
+    (fun (large : BCNever A) (r : (ftChoiceFork B bad (ftChoiceFork C (ftChoiceFork D used (ftChoiceFork G lower
+      (ftChoiceFork K enough (ftChoiceFork H width bad)))) bad))) => r P
+      (fun (over : B) => reject)
+      (fun (valid : BCNever B) (ar : (ftChoiceFork C (ftChoiceFork D used (ftChoiceFork G lower (ftChoiceFork K
+        enough (ftChoiceFork H width bad)))) bad)) => ar P
+        (fun (zero : C) (sp : (ftChoiceFork D used (ftChoiceFork G lower (ftChoiceFork K enough (ftChoiceFork H
+          width bad))))) => sp P
+          (fun (three : D) (us : used) => us P
+            (fun (empty : E) => reject)
+            (fun (full : BCNever E) (rm : room) => rm P
+              (onOpen large valid zero three full)
+              (fun (overflow : BCNever F) => reject)))
+          (fun (other : BCNever D) (ch : (ftChoiceFork G lower (ftChoiceFork K enough (ftChoiceFork H width
+            bad)))) => ch P
+            (fun (low : G) (lo : lower) => lo P
+              (fun (flat : H) => reject)
+              (fun (deep : BCNever H) (si : single) => si P
+                (onClose large valid zero other low deep)
+                (fun (wrong : BCNever J) => reject)))
+            (fun (big : BCNever G) (up : (ftChoiceFork K enough (ftChoiceFork H width bad))) => up P
+              (fun (six : K) (en : enough) => en P
+                (fun (few : L) => reject)
+                (onJoin large valid zero other big six))
+              (fun (last : BCNever K) (dp : (ftChoiceFork H width bad)) => dp P
+                (fun (flat : H) (wi : width) => wi P
+                  (fun (two : M) (bo : bound) => bo P
+                    (onPost large valid zero other big last flat two)
+                    (fun (outside : BCNever N) => reject))
+                  (fun (wrong : BCNever M) => reject))
+                (fun (deep : BCNever H) => reject)))))
+        (fun (nonzero : BCNever C) => reject)))
+
+def ftChoiceLimitWord : W64 := 0xfff8
+
+theorem ftStepLaw : FTLeaf -> FTCommit -> FTStep :=
+  fun (leaf : FTLeaf) (commit : FTCommit)
+    (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S)
+    (terms frames : V) (loop : FTLoop V S) (cut push : FTExt V S) (next : FTLoop V S)
+    (v : V) (t : S) (I : FTPoint V S) (nz : BCDiff V v (lit bvZero))
+    (advance : ftRun V S v t next I) (save : ftPushRun V S lit plus less terms put v t push I)
+    (pop : ftPopRun V S lit plus sat mul less get put nodes words terms v t cut I)
+    (p table n m base top floor f d i : V) (s : S)
+    (run : bxRun V S (ftStep V S lit plus sat mul less get put nodes words terms frames loop cut push next
+      p table n m base top floor f d i) s v t) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let e := lit bvEight;
+  let k := get s p z;
+  let a := get s p e;
+  let slots := sat top floor;
+  fun (P : Prop)
+    (atom : less k (lit bvThree) -> forall (x : V) (u : S),
+      ftValue V S lit plus sat mul less get nodes k a d table i s x u -> BCDiff V x z -> feTerms V lit plus less
+        terms top ->
+      I p table n m base (plus top e) floor f d i (put u top z x) -> P)
+    (opening : BCNever (less k (lit bvThree)) -> BCNever (less e k) -> BCIdent V a z ->
+      BCIdent V k (lit bvThree) -> BCDiff V slots z -> less d (lit ftFrames) -> feFloors V lit plus less frames f ->
+      I p table n m base top top (plus f e) (plus d o) i (put s f z floor) -> P)
+    (closing : BCNever (less k (lit bvThree)) -> BCNever (less e k) -> BCIdent V a z ->
+      BCDiff V k (lit bvThree) ->
+      less k (lit bvSix) -> BCDiff V d z -> BCIdent V slots e -> feFloors V lit plus less frames (sat f e) ->
+      (ftCombine V S lit plus sat mul less get put nodes words terms I p table n m base top) (get s (sat f e) z)
+        (sat f e) (sat d o) i k s -> P)
+    (joining : BCNever (less k (lit bvThree)) -> BCNever (less e k) -> BCIdent V a z ->
+      BCDiff V k (lit bvThree) ->
+      BCNever (less k (lit bvSix)) ->
+      BCIdent V k (lit bvSix) -> BCNever (less slots (lit bvSixteen)) ->
+      (ftCombine V S lit plus sat mul less get put nodes words terms I p table n m base top) floor f d i k s -> P)
+    (posting : BCNever (less k (lit bvThree)) -> BCNever (less e k) -> BCIdent V a z ->
+      BCDiff V k (lit bvThree) ->
+      BCNever (less k (lit bvSix)) ->
+      BCDiff V k (lit bvSix) -> BCIdent V d z -> BCIdent V slots (lit bvSixteen) -> less i n ->
+      forall (x : V) (u : S), ftPosted V S lit plus sat mul less get put nodes words k base table i s x u ->
+      BCDiff V x z -> I p table n m base base floor f d (plus i o) u -> P) =>
+  let call := forall (Q : Prop), (forall (x : V) (u : S), (bxRun V S (ftCommit V S lit plus sat mul less get put
+    nodes words k base table i) s) x u -> ftChoiceFork (BCIdent V x z) (bxPost V S v t u z) (bxRun V S (next p
+    table n m base base floor f d (plus i o)) u v t) -> Q) -> Q;
+  let joinRun := bxRun V S (cut p table n m base top floor f d i k) s v t;
+  let prev := sat f e;
+  let old := get s prev z;
+  let closeRun := bxRun V S (cut p table n m base top old prev (sat d o) i k) s v t;
+  let openRun := bxRun V S (next p table n m base top top (plus f e) (plus d o) i) (put s f z floor) v t;
+  let read := forall (Q : Prop), (forall (x : V) (u : S), (bxRun V S (ftLeaf V S lit plus sat mul less get put
+    nodes words k a d table i) s) x u -> bxRun V S (push p table n m base top floor f d i x) u v t -> Q) -> Q;
+  # Enter checks the current frame. Close checks its predecessor.
+  let guarded := fun (q : V) (R : Prop) => ftChoiceFork (less q frames) (bxPost V S v t s z) (ftChoiceFork (less
+    (plus frames (lit ftChoiceLimitWord)) q) (bxPost V S v t s z) R);
+  (fun (unpack : forall (q : V) (R : Prop), guarded q R -> (feFloors V lit plus less frames q -> R -> P) -> P) =>
+  ftChoiceCases
+    (less k (lit bvThree)) (less e k) (BCIdent V a z)
+    (BCIdent V k (lit bvThree)) (BCIdent V slots z) (less d (lit ftFrames))
+    (less k (lit bvSix)) (BCIdent V d z) (BCIdent V slots e)
+    (BCIdent V k (lit bvSix)) (less slots (lit bvSixteen)) (BCIdent V slots (lit bvSixteen))
+    (less i n)
+    (bxPost V S v t s z) read (guarded f openRun) (guarded prev closeRun) joinRun call P run (bxZero V S v z t nz
+      s P)
+    (fun (small : less k (lit bvThree)) (r : read) => r P
+      (fun (x : V) (u : S) (h : (bxRun V S (ftLeaf V S lit plus sat mul less get put nodes words k a d table i) s)
+        x u) (b : bxRun V S (push p table n m base top floor f d i x) u v t) =>
+        save p table n m base top floor f d i x u b P (fun (ok : BCDiff V x z) =>
+          atom small x u (leaf V S lit plus sat mul less get put nodes words k a d table i s x u h ok) ok)))
+    (fun (large : BCNever (less k (lit bvThree))) (valid : BCNever (less e k))
+      (zero : BCIdent V a z) (three : BCIdent V k (lit bvThree)) (full : BCDiff V slots z)
+      (space : less d (lit ftFrames)) (g : guarded f openRun) =>
+      unpack f openRun g (fun (bounds : feFloors V lit plus less frames f) (h : openRun) =>
+        opening large valid zero three full space bounds
+          (advance p table n m base top top (plus f e) (plus d o) i (put s f z floor) h)))
+    (fun (large : BCNever (less k (lit bvThree))) (valid : BCNever (less e k))
+      (zero : BCIdent V a z) (other : BCDiff V k (lit bvThree))
+      (low : less k (lit bvSix)) (deep : BCDiff V d z) (one : BCIdent V slots e) (g : guarded prev closeRun) =>
+      unpack prev closeRun g (fun (bounds : feFloors V lit plus less frames prev) (h : closeRun) =>
+        closing large valid zero other low deep one bounds
+          (pop p table n m base top old prev (sat d o) i k s h)))
+    (fun (large : BCNever (less k (lit bvThree))) (valid : BCNever (less e k))
+      (zero : BCIdent V a z) (other : BCDiff V k (lit bvThree))
+      (big : BCNever (less k (lit bvSix))) (six : BCIdent V k (lit bvSix))
+      (many : BCNever (less slots (lit bvSixteen))) (h : joinRun) =>
+      joining large valid zero other big six many
+        (pop p table n m base top floor f d i k s h))
+    (fun (large : BCNever (less k (lit bvThree))) (valid : BCNever (less e k))
+      (zero : BCIdent V a z) (other : BCDiff V k (lit bvThree))
+      (big : BCNever (less k (lit bvSix))) (last : BCDiff V k (lit bvSix))
+      (flat : BCIdent V d z) (two : BCIdent V slots (lit bvSixteen)) (inside : less i n) (c : call) =>
+      c P
+        (fun (x : V) (u : S) (h : (bxRun V S (ftCommit V S lit plus sat mul less get put nodes words k base table
+          i) s) x u) (b : ftChoiceFork (BCIdent V x z) (bxPost V S v t u z) (bxRun V S (next p table n m base base
+          floor f d (plus i o)) u v t)) => b P
+          (fun (fail : BCIdent V x z) => bxZero V S v z t nz u P)
+          (fun (ok : BCDiff V x z) (endRun : bxRun V S (next p table n m base base floor f d (plus i o)) u v t) =>
+            posting large valid zero other big last flat two inside x u
+            (commit V S lit plus sat mul less get put nodes words k base table i s x u h ok) ok
+            (advance p table n m base base floor f d (plus i o) u endRun)))))
+  (fun (q : V) (R : Prop) (g : guarded q R) (accept : feFloors V lit plus less frames q -> R -> P) =>
+    g P (fun (below : less q frames) => (bxZero V S v z t nz s P))
+      (fun (lo : BCNever (less q frames)) (b : ftChoiceFork (less (plus frames (lit ftChoiceLimitWord)) q) (bxPost
+        V S v t s z) R) =>
+        b P (fun (above : less (plus frames (lit ftChoiceLimitWord)) q) => (bxZero V S v z t nz s P))
+          (fun (hi : BCNever (less (plus frames (lit ftChoiceLimitWord)) q)) => accept
+            (fun (Q : Prop) (use : BCNever (less q frames) -> BCNever (less (plus frames (lit ftChoiceLimitWord))
+              q) -> Q) => use lo hi))))

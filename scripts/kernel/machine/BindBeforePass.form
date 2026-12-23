@@ -1,0 +1,49 @@
+import BindBeforeRead
+
+def dpPriceCode (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (pass : V -> V -> V -> V -> BXRel V S)
+    (work records count : V) (bad : BXCode V S) (go : V -> BXCode V S) : BXCode V S :=
+  let z := lit bvZero;
+  let one := lit bvOne;
+  let run := dpThen V S z bad;
+  let read := bxRead V S get work;
+  let write := bxWrite V S put work;
+  run (pass work records count one) (fun (first : V) =>
+    read (lit bpOpenWord) (fun (priced : V) => read (lit bpDigitWord) (fun (parts : V) =>
+    write (lit bvEight) parts (write (lit bvSixteen) priced (
+    run (pass work records count z) (fun (second : V) =>
+      read (lit bpSlotsWord) (fun (pos : V) => read (lit bpOpenWord) (fun (rows : V) =>
+        bxBranch V S (BCIdent V) (sat pos one) rows (go priced) bad))))))))
+
+def DPPrice : Prop := forall (V S : Type1) (lit : W64 -> V) (sat : V -> V -> V)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (pass : V -> V -> V -> V -> BXRel V S)
+    (work records count : V) (bad : BXCode V S) (go : V -> BXCode V S) (s v : S),
+  let z := lit bvZero;
+  dpNo V S z bad -> bxRun V S (dpPriceCode V S lit sat get put pass work records count bad go) s z v ->
+  forall (P : Prop), (forall (priced : V) (t : S), dpPriced V S lit sat get put pass work records count priced s t ->
+    bxRun V S (go priced) t z v -> P) -> P
+
+def dpGroupCode (V S : Type1) (z : V) (program : V -> V -> V -> BXRel V S) (groups : V -> V -> BXRel V S)
+    (ranges : V -> BXRel V S) (stable : BXRel V S) (work ctx records count : V)
+    (fail : BXCode V S) (tail : V -> BXCode V S) : BXCode V S :=
+  let run := dpThen V S z fail;
+  run (program work records count) (fun (sectors : V) => run (groups ctx work) (fun (joint : V) =>
+    run (ranges sectors) (fun (checked : V) => run stable (fun (fixed : V) => tail sectors))))
+
+def DPGroup : Prop := forall (V S : Type1) (z : V) (program : V -> V -> V -> BXRel V S) (groups : V -> V -> BXRel V S)
+    (ranges : V -> BXRel V S) (stable : BXRel V S) (work ctx records count : V)
+    (fail : BXCode V S) (tail : V -> BXCode V S) (s v : S),
+  dpNo V S z fail -> bxRun V S (dpGroupCode V S z program groups ranges stable work ctx records count fail tail) s z v ->
+  forall (P : Prop), (forall (sectors : V) (t : S), BCDiff V sectors z ->
+    dpIssued V S z program groups ranges stable work ctx records count sectors s t ->
+    bxRun V S (tail sectors) t z v -> P) -> P
+
+def dpTail (V S : Type1) (z : V) (bad : BXCode V S) (compare review finish result : BXRel V S) : BXCode V S :=
+  let run := dpThen V S z bad;
+  run compare (fun (y : V) => run review (fun (x : V) => run finish (fun (w : V) =>
+    bxUse V S result (bxReturn V S))))
+
+def DPTail : Prop := forall (V S : Type1) (z : V) (bad : BXCode V S) (compare review finish result : BXRel V S) (q v : S),
+  dpNo V S z bad -> bxRun V S (dpTail V S z bad compare review finish result) q z v ->
+  forall (P : Prop), (forall (y : V) (s : S) (x : V) (t : S) (w : V) (u : S),
+    compare q y s -> BCDiff V y z -> review s x t -> BCDiff V x z -> finish t w u -> BCDiff V w z -> result u z v -> P) -> P

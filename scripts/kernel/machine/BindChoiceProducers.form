@@ -1,0 +1,74 @@
+import BindChoiceTail
+import BindPostedFlow
+
+# Only live jumps are connected. In particular grant 22 also checks
+# group one, after taking its own last proof from the grant family.
+def fpFirst (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (take : V -> V -> BXRel V S) (batch : V -> BXRel V S) (zone note : V -> V -> BXRel V S) : V -> BXCode V S :=
+  Plan_bkExports_first V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (a b : V) => bxUse V S (take a b)) (fun (a : V) => bxUse V S (batch a))
+    (fun (a b : V) => bxUse V S (zone a b)) (fun (a b : V) => bxUse V S (note a b))
+    (fun (l g : V) => bxBlock V S) (fun (g : V) => bxBlock V S)
+
+def fpPairs (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (take : V -> V -> BXRel V S) (batch : V -> BXRel V S) (zone note : V -> V -> BXRel V S) : V -> V -> BXCode V S :=
+  Plan_bkExports_pairs V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (a b : V) => bxUse V S (take a b)) (fun (a : V) => bxUse V S (batch a))
+    (fun (a b : V) => bxUse V S (zone a b)) (fun (a b : V) => bxUse V S (note a b))
+    (fun (l g : V) => bxBlock V S) (fpFirst V S lit plus sat less take batch zone note)
+
+def fpExports (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (take : V -> V -> BXRel V S) (batch : V -> BXRel V S) (zone note : V -> V -> BXRel V S) : V -> V -> BXCode V S :=
+  Plan_bkExports V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S less)
+    plus sat plus plus plus plus plus plus plus
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (a b : V) => bxUse V S (take a b)) (fun (a : V) => bxUse V S (batch a))
+    (fun (a b : V) => bxUse V S (zone a b)) (fun (a b : V) => bxUse V S (note a b))
+    (fpPairs V S lit plus sat less take batch zone note) (fun (g : V) => bxBlock V S)
+
+def fpPacked (V S : Type1) (lit : W64 -> V) (take : V -> V -> BXRel V S)
+    (batch : V -> BXRel V S) (last g : V) (s : S) (v : V) (t : S) : Prop :=
+  let nz := fun (x : V) => BCDiff V x (lit bvZero);
+  forall (P : Prop), (forall (a b : V) (i j : S),
+    take (lit bpTwelveWord) g s a i -> nz a -> take (lit bvThirteen) g i b j -> nz b ->
+    (forall (U : Prop), (BCIdent V g (lit bvOne) -> U) -> (BCDiff V g (lit bvOne) -> BCIdent V b last -> U) -> U) ->
+    batch g j v t -> P) -> P
+
+def FPPairs : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (take : V -> V -> BXRel V S) (batch : V -> BXRel V S) (zone note : V -> V -> BXRel V S)
+    (last g : V) (s : S) (v : V) (t : S),
+  bxRun V S (fpPairs V S lit plus sat less take batch zone note last g) s v t -> BCDiff V v (lit bvZero) ->
+  fpPacked V S lit take batch last g s v t
+
+def fpTaken (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (take : V -> V -> BXRel V S) (batch : V -> BXRel V S) (zone note : V -> V -> BXRel V S)
+    (role last : V) (s : S) (v : V) (t : S) : Prop :=
+  let eq := BCIdent V;
+  let nz := fun (x : V) => BCDiff V x (lit bvZero);
+  let skip := BCDiff V role (lit bfRoleFirst);
+  let prod := BCNever (less (lit bfRoleLimit) role);
+  let inner := BCNever (less (lit bfPrefixBase) role);
+  let grant := BCNever (less (lit bfJoinBase) role);
+  let pairs := fpPacked V S lit take batch last;
+  forall (P : Prop),
+    (eq role (lit bfRoleFirst) -> bxPost V S v t s (lit bvOne) -> P) ->
+    (skip -> less (lit bfRoleLimit) role -> note role last s v t -> P) ->
+    (skip -> prod -> less (lit bfPrefixBase) role -> zone (sat role (lit bfPrefixBase)) last s v t -> P) ->
+    (skip -> prod -> inner -> less (lit bfJoinBase) role -> pairs (sat role (lit bfJoinBase)) s v t -> P) ->
+    (forall (ref : V) (m : S), skip -> prod -> inner -> grant -> take (lit bvEleven) role s ref m -> nz ref -> eq ref last ->
+      eq role (lit bfFullWidth) -> pairs (lit bvOne) m v t -> P) ->
+    (forall (ref : V) (m : S), skip -> prod -> inner -> grant -> take (lit bvEleven) role s ref m -> nz ref -> eq ref last ->
+      BCDiff V role (lit bfFullWidth) -> bxPost V S v t m (lit bvOne) -> P) -> P
+
+def FPExports : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (take : V -> V -> BXRel V S) (batch : V -> BXRel V S) (zone note : V -> V -> BXRel V S)
+    (role last : V) (s : S) (v : V) (t : S),
+  bxRun V S (fpExports V S lit plus sat less take batch zone note role last) s v t -> BCDiff V v (lit bvZero) ->
+  fpTaken V S lit plus sat less take batch zone note role last s v t

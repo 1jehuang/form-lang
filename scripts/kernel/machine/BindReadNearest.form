@@ -1,0 +1,142 @@
+import BindLiftingSteps
+import BindNameLookupSteps
+import BindReadVariable
+
+def dsNearCase (A B C : Prop) : Prop :=
+  forall (R : Prop), (A -> B -> R) -> (BCNever A -> C -> R) -> R
+
+def dsNearTail (V S : Type1) (v : V) (t : S) (op : BXCode V S) (u : S) : Prop :=
+  bxRun V S (bxUse V S (bxRun V S op) (bxReturn V S)) u v t
+
+# A zero reply cannot witness a successful read.
+theorem dsSlotReject (V S : Type1) (v z : V) (t : S) (nz : BCDiff V v z)
+    (P : Prop) (u : S) (bad : bxPost V S v t u z) : P :=
+  bad P (fun (state : BCIdent S u t) (e : BCIdent V z v) =>
+    nz P (e (fun (x : V) => BCIdent V x z) (fun (Q : V -> Prop) (q : Q z) => q)))
+
+theorem dsVarStep : DSVarStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (byte : S -> V -> V -> V)
+    (remain : V -> V -> V) (slots credit done next table heads nodes count pool : V)
+    (cmp node : BPArity3 V S) (lift : BPArity4 V S) (glob : BPArity2 V S) (loop : BPArity4 V S)
+    (scan : DSNearestRun V S lit plus sat mul shr less get put byte remain slots credit done next table heads nodes count pool loop)
+    (token depth stack : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  fun (run : bxRun V S (dsVarCell V S lit plus sat mul shr less get put byte remain slots credit done next table heads nodes count pool
+    cmp node lift glob loop token depth stack) s v t) (nz : BCDiff V v z) =>
+  let p := get s token (lit bvEight);
+  let n := get s token (lit bvSixteen);
+  let kind := BCIdent V (get s token z) o;
+  let bound := less (lit bvCapacity) stack;
+  let shallow := less stack depth;
+  let tail := bxRun V S (loop depth stack p n) s v t;
+  let bad := bxPost V S v t s z;
+  fun (P : Prop) (accept : BCNever bound -> BCNever shallow -> BCDiff V token z -> kind ->
+    BCDiff V n z -> DSNearest V S lit plus sat mul shr less get put byte remain slots credit done next table heads nodes count pool depth stack p n s v t -> P) =>
+  let reject := dsSlotReject V S v z t nz P s;
+  run P (fun (over : bound) => reject)
+    (fun (fits : BCNever bound) (a : dsNearCase shallow bad (dsNearCase (BCIdent V token z) bad
+          (dsNearCase kind (dsNearCase (BCIdent V n z) bad tail) bad))) =>
+    a P (fun (low : shallow) => reject)
+      (fun (deep : BCNever shallow) (b : (dsNearCase (BCIdent V token z) bad
+          (dsNearCase kind (dsNearCase (BCIdent V n z) bad tail) bad))) =>
+      b P (fun (null : BCIdent V token z) => reject)
+        (fun (ptr : BCDiff V token z) (c : (dsNearCase kind (dsNearCase (BCIdent V n z) bad tail) bad)) =>
+        c P (fun (id : kind) (d : (dsNearCase (BCIdent V n z) bad tail)) =>
+          d P (fun (empty : BCIdent V n z) => reject)
+            (fun (nonempty : BCDiff V n z) (r : tail) =>
+              accept fits deep ptr id nonempty (scan depth stack p n s v t r nz)))
+          (fun (other : BCNever kind) => reject))))
+
+# Only a miss recurses. Resolve a hit in the comparison's output state.
+theorem dsNearestStep : DSNearestStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (byte : S -> V -> V -> V)
+    (remain : V -> V -> V) (slots credit done next table heads nodes count pool : V)
+    (cmp node : BPArity3 V S) (lift : BPArity4 V S) (glob : BPArity2 V S) (loop : BPArity4 V S)
+    (compare : DNSameRun V S lit plus sat get byte cmp)
+    (make : DNNodeRun V S lit plus mul shr less get put nodes count pool node)
+    (shift : DSLiftRun V S lit plus sat mul shr less get put credit nodes count pool lift)
+    (lookup : DSGlobalRun V S lit plus sat mul less get byte remain done next table heads glob)
+    (scan : DSNearestRun V S lit plus sat mul shr less get put byte remain slots credit done next table heads nodes count pool loop)
+    (depth stack p n : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  fun (run : bxRun V S (dsNearestCell V S lit plus sat mul shr less get put byte remain slots credit done next table heads nodes count pool
+    cmp node lift glob loop depth stack p n) s v t) (nz : BCDiff V v z) =>
+  let pred := fun (i : V) => sat i o;
+  let slot := fun (i : V) => plus slots (mul (pred i) (lit bpOpenWord));
+  let same := DNSame V S lit plus sat get byte p n;
+  let resolve := DSResolve V S lit plus sat mul shr less get put byte remain slots credit done next table heads nodes count pool depth;
+  fun (D : V -> S -> Prop)
+    (endScan : forall (i : V) (u : S), BCIdent V i z ->
+      DSGlobal V S lit plus sat mul less get byte remain done next table heads p n u v t -> D i u)
+    (miss : forall (i : V) (u : S) (x : V) (w : S), BCDiff V i z -> same (slot i) u x w ->
+      BCIdent V x z -> D (pred i) w -> D i u)
+    (hit : forall (i : V) (u : S) (x : V) (w : S), BCDiff V i z -> same (slot i) u x w ->
+      BCDiff V x z -> resolve (slot i) w v t -> D i u) =>
+  let P := D stack s;
+  # Share the slot address across all reads and the write.
+  (fun (addr : V)
+    (onMiss : forall (x : V) (w : S), BCDiff V stack z -> same addr s x w ->
+      BCIdent V x z -> D (pred stack) w -> P)
+    (onHit : forall (x : V) (w : S), BCDiff V stack z -> same addr s x w ->
+      BCDiff V x z -> resolve addr w v t -> P) =>
+  let tail := dsNearTail V S v t;
+  let saved := fun (w : S) => get w addr (lit bvSixteen);
+  let gap := fun (w : S) => sat depth (saved w);
+  let item := fun (w : S) => get w addr (lit bvStride);
+  let used := fun (w : S) => put w addr (lit bpSpaceWord) o;
+  let mk := fun (w : S) => node o (gap w) z;
+  let up := fun (w : S) => lift (item w) z (gap w) (lit bvCapacity);
+  let again := fun (w : S) => bxRun V S (loop depth (pred stack) p n) w v t;
+  (fun (found : S -> Prop) (finish : forall (w : S), found w -> resolve addr w v t) =>
+  let compared := bxRun V S (cmp p n addr) s;
+  fun (execute : dsNearCase (BCIdent V stack z) (tail (glob p n) s)
+    (forall (R : Prop), (forall (x : V) (w : S), compared x w -> (dsNearCase (BCIdent V x z) (again w) (found w)) -> R) -> R)) =>
+  execute P (fun (empty : BCIdent V stack z) (r : tail (glob p n) s) =>
+    endScan stack s empty (lookup p n s v t (dnTail V S (glob p n) s v t r) nz))
+    (fun (more : BCDiff V stack z)
+      (r : forall (R : Prop), (forall (x : V) (w : S), compared x w -> (dsNearCase (BCIdent V x z) (again w) (found w)) -> R) -> R) =>
+    r P (fun (x : V) (w : S) (call : compared x w) (check : (dsNearCase (BCIdent V x z) (again w) (found w))) =>
+      let eq := compare p n addr s x w call;
+      check P (fun (no : BCIdent V x z) (rec : again w) =>
+        onMiss x w more eq no (scan depth (pred stack) p n w v t rec nz D endScan miss hit))
+        (fun (yes : BCDiff V x z) (f : found w) =>
+          onHit x w more eq yes (finish w f)))))
+    (fun (w : S) =>
+      dsNearCase (less depth (saved w)) (bxPost V S v t w z)
+        (dsNearCase (BCIdent V (item w) z)
+          (dsNearCase (BCIdent V (gap w) z)
+            (bxPost V S v t (used w) z) (tail (mk w) (used w)))
+          (tail (up w) (used w))))
+    (fun (w : S) =>
+      fun (f : (dsNearCase (less depth (saved w)) (bxPost V S v t w z)
+            (dsNearCase (BCIdent V (item w) z)
+              (dsNearCase (BCIdent V (gap w) z)
+                (bxPost V S v t (used w) z) (tail (mk w) (used w)))
+              (tail (up w) (used w))))) =>
+            (fun (Q : Prop)
+              (local : BCNever (less depth (saved w)) -> BCIdent V (item w) z -> BCDiff V (gap w) z ->
+                DNNode V S lit plus mul shr less get put nodes count pool o (gap w) z (used w) v t -> Q)
+              (value : BCNever (less depth (saved w)) -> BCDiff V (item w) z ->
+                DSLift V S lit plus sat mul shr less get put credit nodes count pool
+                  (item w) z (gap w) (lit bvCapacity) (used w) v t -> Q) =>
+            f Q (fun (low : less depth (saved w)) => dsSlotReject V S v z t nz Q w)
+              (fun (ok : BCNever (less depth (saved w))) (c :
+                    (dsNearCase (BCIdent V (item w) z)
+                      (dsNearCase (BCIdent V (gap w) z)
+                        (bxPost V S v t (used w) z) (tail (mk w) (used w)))
+                      (tail (up w) (used w)))) =>
+                c Q (fun (zero : BCIdent V (item w) z) (g :
+                        (dsNearCase (BCIdent V (gap w) z)
+                          (bxPost V S v t (used w) z) (tail (mk w) (used w)))) =>
+                  g Q (fun (flat : BCIdent V (gap w) z) => dsSlotReject V S v z t nz Q (used w))
+                    (fun (pos : BCDiff V (gap w) z) (m : tail (mk w) (used w)) =>
+                      local ok zero pos (make o (gap w) z (used w) v t
+                        (dnTail V S (mk w) (used w) v t m) nz)))
+                  (fun (body : BCDiff V (item w) z) (l : tail (up w) (used w)) =>
+                    value ok body (shift (item w) z (gap w) (lit bvCapacity) (used w) v t
+                      (dnTail V S (up w) (used w) v t l) nz))))))
+    (slot stack) (miss stack s) (hit stack s) run

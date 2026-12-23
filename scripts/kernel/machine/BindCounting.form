@@ -1,0 +1,124 @@
+import BindCount
+
+# A zero exit contradicts the selected result.
+theorem bhcZero (V S : Type1) (zero n : V) (t : S) (nz : BCDiff V n zero)
+    (G : Prop) (s : S) (h : bxPost V S n t s zero) : G :=
+  h G (fun (st : BCIdent S s t) (eq : BCIdent V zero n) =>
+    nz G (eq (fun (v : V) => BCIdent V v zero) (fun (F : V -> Prop) (a : F zero) => a)))
+
+# Transport both the report and its store along the returned value.
+theorem bhcReport (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (rb rh rw : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (name : V -> V -> BXRel V S) (insert : V -> V -> V -> V -> BXRel V S)
+    (report : V -> V -> V -> BXRel V S) (heads bound : V)
+    (stop n : V) (t : S) (p c : V) (s : S) (h : bhReport V S lit plus sat less rb rh rw put name insert report heads bound p stop c s (bxPost V S n t)) :
+    BHInstalled V S lit put report bound stop n t :=
+  h (BHInstalled V S lit put report bound stop n t) (fun (v : V) (m : S) (r : report p stop c s v m)
+    (done : bxPost V S n t (put m bound (lit bvZero) v) v) =>
+    done (BHInstalled V S lit put report bound stop n t) (fun (st : BCIdent S (put m bound (lit bvZero) v) t) (eq : BCIdent V v n) =>
+      eq (fun (x : V) => BHInstalled V S lit put report bound stop x t)
+        (fun (Q : Prop) (use : forall (a b : V) (w d : S), report a stop b w v d ->
+          BCIdent S (put d bound (lit bvZero) v) t -> Q) => use p c s m r st)))
+
+def bhcLines (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S)
+    (report : V -> V -> V -> BXRel V S) (bound stop n : V) (t : S) (line : BHLine V S) : Prop :=
+  forall (table p c : V) (s : S), line table p stop c s (bxPost V S n t) -> BHInstalled V S lit put report bound stop n t
+
+def bhcClears (V S : Type1) (lit : W64 -> V) (put : S -> V -> V -> V -> S)
+    (report : V -> V -> V -> BXRel V S) (bound stop n : V) (t : S) (log size table : V) (clear : BHClear V S) : Prop :=
+  forall (p limit : V) (s : S), clear log size table p limit s (bxPost V S n t) -> BHInstalled V S lit put report bound stop n t
+
+# Eliminate a branch when either path establishes the same goal.
+def bhcFork (P A B : Prop) : Prop :=
+  forall (Q : Prop), (P -> A -> Q) -> (BCNever P -> B -> Q) -> Q
+
+def bhcJoin (G P A B : Prop) (yes : A -> G) (no : B -> G) (h : bhcFork P A B) : G :=
+  h G (fun (y : P) => yes) (fun (n : BCNever P) => no)
+
+# Keep the guard chain independent of the name and report continuations.
+def bhcGuards (G short prefix middle suffix room space full R Z N : Prop)
+    (finish : R -> G) (reject : Z -> G) (resume : N -> G) :
+    bhcFork short R (bhcFork prefix (bhcFork middle (bhcFork suffix
+      (bhcFork room Z (bhcFork space (bhcFork full Z N) Z)) R) R) R) -> G :=
+  let capacity := bhcFork full Z N;
+  let spaced := bhcFork space capacity Z;
+  let enough := bhcFork room Z spaced;
+  let last := bhcFork suffix enough R;
+  let mid := bhcFork middle last R;
+  bhcJoin G short R (bhcFork prefix mid R) finish
+    (bhcJoin G prefix mid R
+      (bhcJoin G middle last R
+        (bhcJoin G suffix enough R
+          (bhcJoin G room Z spaced reject
+            (bhcJoin G space capacity Z (bhcJoin G full Z N reject resume) reject)) finish) finish) finish)
+
+# A call supplies its result and updated state to the continuation.
+def bhcCall (V S : Type1) (rel : V -> S -> Prop) (cont : V -> S -> Prop) : Prop :=
+  forall (Q : Prop), (forall (v : V) (m : S), rel v m -> cont v m -> Q) -> Q
+
+def bhcResume (V S : Type1) (G : Prop) (rel cont : V -> S -> Prop)
+    (pass : forall (v : V) (m : S), cont v m -> G) (h : bhcCall V S rel cont) : G :=
+  h G (fun (v : V) (m : S) (r : rel v m) => pass v m)
+
+# Work backward from insertion. Each guard either continues, reports or returns zero.
+theorem bhcLineStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (rb rh rw : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (name : V -> V -> BXRel V S) (insert : V -> V -> V -> V -> BXRel V S)
+    (report : V -> V -> V -> BXRel V S) (heads bound : V)
+    (stop n : V) (t : S) (nz : BCDiff V n (lit bvZero)) (next : BHLine V S)
+    (ih : bhcLines V S lit put report bound stop n t next) :
+    bhcLines V S lit put report bound stop n t (bhLine V S lit plus sat less rb rh rw put name insert report heads bound next) :=
+  fun (table p c : V) (s : S) =>
+  let goal := BHInstalled V S lit put report bound stop n t;
+  let reject := bhcZero V S (lit bvZero) n t nz goal;
+  let finish := bhcReport V S lit plus sat less rb rh rw put name insert report heads bound stop n t p c s;
+  let zero := lit bvZero;
+  let start := plus p (lit bvEight);
+  let fail := fun (m : S) => bxPost V S n t m zero;
+  let advance := fun (len : V) => plus (plus start len) (lit bpNineWord);
+  let step := fun (len k : V) (u : S) => next table (advance len) stop k u (bxPost V S n t);
+  let inserted := fun (len k : V) (u : S) => bhcFork (BCIdent V k zero) (fail u) (step len k u);
+  let call := fun (len : V) (m : S) => bhcCall V S (insert table c start len m) (inserted len);
+  let named := fun (len : V) (m : S) => bhcFork (BCIdent V len zero) (fail m) (call len m);
+  bhcGuards goal (less (sat stop p) (lit bvSeven))
+    (BCIdent V (rw s p zero) (lit bhcPrefix))
+    (BCIdent V (rh s p (lit bvFour)) (lit bhcMiddle))
+    (BCIdent V (rb s p (lit bvSix)) (lit bhcSuffix))
+    (less (sat stop p) (lit bvEight))
+    (BCIdent V (rb s p (lit bvSeven)) (lit bpSpaceWord)) (BCIdent V c (lit bhcCapacity))
+    (bhReport V S lit plus sat less rb rh rw put name insert report heads bound p stop c s (bxPost V S n t))
+    (fail s) (bhcCall V S (name start stop s) named) finish (reject s)
+    (bhcResume V S goal (name start stop s) named (fun (len : V) (m : S) =>
+      bhcJoin goal (BCIdent V len zero) (fail m) (call len m) (reject m)
+        (bhcResume V S goal (insert table c start len m) (inserted len) (fun (k : V) (u : S) =>
+          bhcJoin goal (BCIdent V k zero) (fail u) (step len k u) (reject u) (ih table (advance len) k u)))))
+
+theorem bhcClearStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (rb rh rw : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (name : V -> V -> BXRel V S) (insert : V -> V -> V -> V -> BXRel V S)
+    (report : V -> V -> V -> BXRel V S) (heads bound : V)
+    (log size table n : V) (t : S) (line : BHLine V S) (lines : bhcLines V S lit put report bound (plus log size) n t line)
+    (next : BHClear V S) (ih : bhcClears V S lit put report bound (plus log size) n t log size table next) :
+    bhcClears V S lit put report bound (plus log size) n t log size table (bhClear V S lit plus sat less rb rh rw put name insert report heads bound line next) :=
+  fun (p limit : V) (s : S) (h : bhClear V S lit plus sat less rb rh rw put name insert report heads bound line next log size table p limit s (bxPost V S n t)) =>
+    h (BHInstalled V S lit put report bound (plus log size) n t)
+      (fun (yes : less (plus p (lit bvEight)) limit) => ih (plus p (lit bvEight)) limit (put s p (lit bvZero) (lit bvZero)))
+      (fun (no : BCNever (less (plus p (lit bvEight)) limit)) => lines table log (lit bvZero) (put s p (lit bvZero) (lit bvZero)))
+
+theorem bhCount : BHCount :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (less : V -> V -> Prop)
+    (rb rh rw : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (name : V -> V -> BXRel V S) (insert : V -> V -> V -> V -> BXRel V S)
+    (report : V -> V -> V -> BXRel V S) (heads bound : V)
+    (log size table : V) (s : S) (n : V) (t : S)
+    (labels : bhLabels V S lit plus sat less rb rh rw put name insert report heads bound log size table s n t) (nz : BCDiff V n (lit bvZero)) =>
+  labels (BHInstalled V S lit put report bound (plus log size) n t) (fun (line : BHLine V S) (clear : BHClear V S)
+    (fl : BHFinite (BHLine V S) (bhNoLine V S) (bhLine V S lit plus sat less rb rh rw put name insert report heads bound) line)
+    (fc : BHFinite (BHClear V S) (bhNoClear V S) (bhClear V S lit plus sat less rb rh rw put name insert report heads bound line) clear) =>
+    fc (bhcClears V S lit put report bound (plus log size) n t log size table)
+      (fun (p limit : V) (w : S) (blocked : forall (Q : Prop), Q) => blocked (BHInstalled V S lit put report bound (plus log size) n t))
+      (bhcClearStep V S lit plus sat less rb rh rw put name insert report heads bound log size table n t line
+        (fl (bhcLines V S lit put report bound (plus log size) n t)
+          (fun (a p c : V) (w : S) (blocked : forall (Q : Prop), Q) => blocked (BHInstalled V S lit put report bound (plus log size) n t))
+          (bhcLineStep V S lit plus sat less rb rh rw put name insert report heads bound (plus log size) n t nz)))
+      heads (plus heads (lit bhcExtent)) s)

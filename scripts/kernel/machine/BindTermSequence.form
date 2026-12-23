@@ -1,0 +1,52 @@
+import BindTermParameters
+
+# Entry jumps directly to the loop.
+theorem dtParamsStep : DTParamsStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (cur dom slots credit heads used pool : V) (R : V -> V -> V -> BXRel V S)
+    (take : BPArity1 V S) (group loop : BPArity3 V S)
+    (ih : DTGroupsRun V S lit plus sat mul shr less get put cur dom slots credit heads used pool R loop) => ih
+
+# A miss ends the sequence. A hit advances depth by the stack gain.
+theorem dtGroupsStep : DTGroupsStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (cur dom slots credit heads used pool : V) (R : V -> V -> V -> BXRel V S)
+    (take : BPArity1 V S) (group loop : BPArity3 V S)
+    (ht : DNTakeRun V S lit plus get put cur take)
+    (hg : DTGroupRun V S lit plus sat mul shr less get put cur dom slots credit heads used pool R group)
+    (ih : DTGroupsRun V S lit plus sat mul shr less get put cur dom slots credit heads used pool R loop)
+    (d k f : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let open := lit bpOpenWord;
+  let inc := fun (x : V) => plus x (lit bvOne);
+  let depth := fun (n : V) => plus d (sat n k);
+  let test := bxBranch V S (BCIdent V);
+  let post := bxPost V S v t;
+  let after := fun (n : V) => test n z (bxReturn V S z) (loop (depth n) n f);
+  let call := bpCall3 V S group d k f after;
+  let token := DNTake V S lit plus get put cur open s;
+  let one := DTGroup V S lit plus sat mul shr less get put cur dom slots credit heads used pool R;
+  fun (run : bxRun V S (dtGroupsCell V S lit plus sat mul shr less get put cur dom slots credit
+      heads used pool R take group loop d k f) s v t) (nz : BCDiff V v z)
+    (D : V -> V -> S -> Prop)
+    (stop : forall (a b : V) (u m : S), DTMiss V S lit plus get put cur open u m ->
+      post m (inc b) -> D a b u)
+    (step : forall (a b : V) (u : S) (p n : V) (m w : S), DTHit V S lit plus get put cur open u p m ->
+      one a b f m n w -> BCDiff V n z -> D (plus a (sat n b)) n w -> D a b u) =>
+  let goal := D d k s;
+  run goal (fun (p : V) (m : S) (read : bxRun V S (take open) s p m)
+      (branch : test p z (bxReturn V S (inc k)) call m post) =>
+    let tok := ht open s p m read;
+    branch goal
+      (fun (eq : BCIdent V p z) => stop d k s m
+        (fun (P : Prop) (use : forall (x : V), token x m -> BCIdent V x z -> P) => use p tok eq))
+      (fun (hit : BCDiff V p z) (body : call m post) =>
+        body goal (fun (n : V) (w : S) (gr : bxRun V S (group d k f) m n w) (rest : after n w post) =>
+          rest goal
+            (fun (eq : BCIdent V n z) => bxZero V S v z t nz w goal)
+            (fun (ok : BCDiff V n z) (tail : bxRun V S (loop (depth n) n f) w v t) =>
+              step d k s p n m w
+                (fun (P : Prop) (use : token p m -> BCDiff V p z -> P) => use tok hit)
+                (hg d k f m n w gr ok) ok (ih (depth n) n f w v t tail nz D stop step)))))

@@ -1,0 +1,32 @@
+import BindTrialLinks
+
+# The projected reset must actually write zero and keep it through
+# both later writes. No requirement on the initial cursor.
+def FGZero : Prop := forall (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may : DVEdit V) (tail work limit q : V)
+    (m : VRHeap V) (r : V) (t : VRHeap V),
+  VRHit V sel -> BRSMiss V sel ->
+  fgInit V lit plus less tail work limit ->
+  dvReset V lit plus sat less sel may tail work limit q m r t ->
+    fgNow V lit plus less (t (plus tail (lit bvZero)))
+
+def fgFirst (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (tail : V) (live : BXRel V S) (reset : VROp V) : Prop :=
+  forall (s : S) (x : V) (t : S), live s x t -> fxGood V S bus s ->
+    forall (P : Prop), (fgLive V S bus lit plus less sel tail t ->
+      reset (fxImage V S bus s) x (fxImage V S bus t) -> P) -> P
+
+def FGOpen : Prop := forall (V S : Type1) (bus : FXPort V S) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (sel : VRSel V) (may : DVEdit V), FXReady V S bus sel ->
+  VRHit V sel -> BRSMiss V sel ->
+  forall (tail work limit q : V), fgFirst V S bus lit plus less sel tail
+    (fgOpen V S bus lit plus sat less sel may tail work limit q)
+    (dvReset V lit plus sat less sel may tail work limit q)
+
+# No nonzero return hypothesis: on failure the old cursor is retained.
+def FGProgress : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (sel : VRSel V) (tail pool k a b : V) (s : VRHeap V) (r : V) (t : VRHeap V),
+  let h := plus tail (lit bvZero);
+  (less (s h) (lit bvPoolLimit) -> fgWords V lit plus less sel) -> fgNow V lit plus less (s h) ->
+  (less (s h) (lit bvPoolLimit) -> fgStretch V lit plus less (s h)) ->
+  fxWordAlloc V lit plus less sel tail pool k a b s r t -> fgNow V lit plus less (t h)

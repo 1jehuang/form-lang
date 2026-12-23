@@ -1,0 +1,49 @@
+import BindLastStores
+import BindJoinHeap
+
+# Use the actual plan with this tag, these operands and the returned
+# address fixed. Address guards constrain the pool; no field is assumed.
+def dmNode (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+    (keep : V -> V -> Prop) (heads tag a b : V) (s : S) (v : V) (t : S) : Prop :=
+  let m := image s;
+  let f := image t;
+  let guard := BFOutside V lit plus sat mul band less pool meter book m;
+  let pick := sel;
+  BCDiff V v (lit bvZero) -> forall (P : Prop), (forall (wrap bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> (BHTRun V)) -> (BHTRun V))
+    (write8 write16 write32 : V -> V -> V -> (BHTRun V) -> (BHTRun V))
+    (apart : BCDiff V (plus meter (lit bvZero))
+      (plus (BRISlot V lit plus mul shr heads tag a b) (lit bvZero)))
+    (space : forall (old : V), guard old -> less (m (plus meter (lit bvZero))) (lit bvProofLimit) ->
+      BRIApart V (plus (plus pool (mul (m (plus meter (lit bvZero))) (lit bpSpaceWord))) (lit bvZero))
+        (plus (plus pool (mul (m (plus meter (lit bvZero))) (lit bpSpaceWord))) (lit bvEight))
+        (plus (plus pool (mul (m (plus meter (lit bvZero))) (lit bpSpaceWord))) (lit bvSixteen))
+        (plus (plus pool (mul (m (plus meter (lit bvZero))) (lit bpSpaceWord))) (lit bvStride))
+        (plus meter (lit bvZero))
+        (plus (BRISlot V lit plus mul shr heads tag a b) (lit bvZero)) old)
+    (run : BRIScan V (BHTRun V))
+    (finite : forall (I : BRIScan V (BHTRun V) -> Prop), I (bhtStop V) ->
+      (forall (t : BRIScan V (BHTRun V)), I t -> I (BRIStep V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick) heads meter pool t)) -> I run)
+    (live : bfLive V lit plus sat mul band less pool meter f v) (held : keep v v),
+    Plan_bkNode V (BHTRun V) lit (bhtRet V) (bhtIf V (BCIdent V)) (bhtIf V less)
+        plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (bhtRead V plus)
+        write8 write16 write32 (bhtWrite V plus pick)
+      run (bhtStop V) heads meter pool tag a b m f v -> P) -> P
+
+def DMGuard : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+    (keep : V -> V -> Prop) (heads tag a b : V) (s : S) (v : V) (t : S),
+  dmNode V S lit plus sat mul band less pool meter sel book image keep heads tag a b s v t ->
+  BCDiff V v (lit bvZero) -> dmSlice V S lit plus sat mul band less pool meter sel book image s t
+
+def DMMake : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul band : V -> V -> V) (less : V -> V -> Prop)
+    (pool meter : V) (sel : BSSelect V V) (book : V) (image : S -> V -> V)
+    (keep : V -> V -> Prop) (heads : V) (end : S),
+  (forall (p : V), BCIdent V (plus p (lit bvZero)) p) -> BMSelect V sel -> BFRoom V lit plus mul less ->
+  let path := dmSlice V S lit plus sat mul band less pool meter sel book image;
+  let node := dmNode V S lit plus sat mul band less pool meter sel book image keep heads;
+  let make := BGMake V lit (image end) plus sat less (bgFinal V keep);
+  forall (tag a b : V), deReal V S (lit bvZero) path end (node tag a b) (make tag a b)

@@ -1,0 +1,86 @@
+import BindJobEvidence
+import BindSlotFlow
+import BindReading
+
+# Parent-side projection. Track the pid words, source and requirement
+# fields, and counters. Log contents, wait status and compiler replies
+# are observations at a state, not writes to these tracked locations.
+# A failed operation may return zero or have no completion at all.
+def bySee (V S : Type1) (obs : BYObs V S) (k : V -> BXCode V S)
+    (s : S) (post : S -> V -> Prop) : Prop :=
+  forall (P : Prop), (forall (x : V), obs s x -> k x s post -> P) -> P
+
+def BYFinite (A : Type1) (empty : A) (step : A -> A) (run : A) : Prop :=
+  forall (I : A -> Prop), I empty -> (forall (f : A), I f -> I (step f)) -> I run
+
+def byBlock2 (V S : Type1) (x y : V) : BXCode V S := bxBlock V S
+def byBlock3 (V S : Type1) (x y z : V) : BXCode V S := bxBlock V S
+def byBlock4 (V S : Type1) (w x y z : V) : BXCode V S := bxBlock V S
+def byBlock5 (V S : Type1) (u w x y z : V) : BXCode V S := bxBlock V S
+def byBlock6 (V S : Type1) (u v w x y z : V) : BXCode V S := bxBlock V S
+
+def byAvailable : W64 := 0x20000
+def byEintr : W64 := bpInterruptWord
+def byLimit : W64 := bpPidLimitWord
+def byFork : W64 := bpLastDigitWord
+
+theorem byExchange (V S : Type1) (v : V) (t : S) (x : V) (s : S)
+    (post : bxPost V S v t s x) (Q : V -> S -> Prop) (h : Q x s) : Q v t :=
+  post (Q v t) (fun (st : BCIdent S s t) (xv : BCIdent V x v) =>
+    st (Q v) (xv (fun (y : V) => Q y s) h))
+
+theorem byExact (V : Type1) (x : V) : BCIdent V x x :=
+  fun (P : V -> Prop) (h : P x) => h
+
+theorem byOpposite (V : Type1) (x y : V) (h : BCIdent V x y) : BCIdent V y x :=
+  h (fun (z : V) => BCIdent V z x) (byExact V x)
+
+def byFindStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : S -> V -> V -> V) (slots : V)
+    (loop : V -> V -> V -> BXCode V S) : V -> V -> V -> BXCode V S :=
+  Plan_bjLocate_again V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    loop slots
+
+def byFindStart (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : S -> V -> V -> V) (slots : V)
+    (loop : V -> V -> V -> BXCode V S) : V -> BXCode V S :=
+  Plan_bjLocate V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxOff V S) (bxOff V S) (bxOff V S) (bxRead V S get)
+    (bxOffStore V S) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    loop slots
+
+def byFind (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get : S -> V -> V -> V) (slots : V) (pid : V) (s : S) (x : V) : Prop :=
+  forall (P : Prop), (forall (loop : V -> V -> V -> BXCode V S),
+    BYFinite (V -> V -> V -> BXCode V S) (byBlock3 V S)
+      (byFindStep V S lit plus sat get slots) loop ->
+    bxRun V S (byFindStart V S lit plus sat get slots loop pid) s x s -> P) -> P
+
+def bySaveStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (loop : V -> V -> V -> BXCode V S) : V -> V -> V -> BXCode V S :=
+  Plan_bjCopy_loop V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxRead V S rd) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S wr) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    loop
+
+def bySaveStart (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (loop : V -> V -> V -> BXCode V S) : V -> V -> V -> BXCode V S :=
+  Plan_bjCopy V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (BCIdent V))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxRead V S rd) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S wr) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    loop
+
+def bySave (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S) (dst src cap : V) : BXRel V S :=
+  fun (s : S) (x : V) (t : S) => forall (P : Prop), (forall (loop : V -> V -> V -> BXCode V S),
+    BYFinite (V -> V -> V -> BXCode V S) (byBlock3 V S)
+      (bySaveStep V S lit plus sat rd wr) loop ->
+    bxRun V S (bySaveStart V S lit plus sat rd wr loop dst src cap) s x t -> P) -> P

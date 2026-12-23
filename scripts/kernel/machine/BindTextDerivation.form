@@ -1,0 +1,66 @@
+import BindRootCells
+
+# Independent scan derivations. Include comments and horizontal
+# space, preserve the start of each line, and accept a directive
+# only in column zero. No nonzero restriction on a returned cursor.
+def BAHeader (V S : Type1) (lit : W64 -> V) (plus sat band : V -> V -> V) (less : V -> V -> Prop)
+    (byte get : S -> V -> V -> V) (stop : V) (s : S) (v : V) (t : S)
+    (at : (V -> V -> Prop) -> (V -> Prop) -> Prop) : Prop :=
+  let z := lit bvZero;
+  let inc := fun (q : V) => plus q (lit bvOne);
+  let e := BCIdent V;
+  let ne := BCDiff V;
+  let c := fun (q : V) => byte s q z;
+  let reply := bxPost V S v t s;
+  let lf := lit bvTen;
+  let hash := lit 0x23;
+  let sp := lit bpSpaceWord;
+  let tab := lit bpNineWord;
+  let word := fun (p : V) => band (get s p z) (lit 0xffffffffffffff);
+  let magic := lit 0x2074726f706d69;
+  let short := fun (p : V) => less (sat stop p) (lit bvSeven);
+  let other := fun (q : V) (Q : Prop) => ne q stop -> ne (c q) lf -> ne (c q) hash -> ne (c q) sp -> ne (c q) tab -> Q;
+  forall (I : V -> V -> Prop) (C : V -> Prop),
+    (forall (p q : V), e q stop -> reply stop -> I p q) ->
+    (forall (p q : V), ne q stop -> e (c q) lf -> I (inc q) (inc q) -> I p q) ->
+    (forall (p q : V), ne q stop -> ne (c q) lf -> e (c q) hash -> C q -> I p q) ->
+    (forall (p q : V), ne q stop -> ne (c q) lf -> ne (c q) hash -> e (c q) sp -> I p (inc q) -> I p q) ->
+    (forall (p q : V), ne q stop -> ne (c q) lf -> ne (c q) hash -> ne (c q) sp -> e (c q) tab -> I p (inc q) -> I p q) ->
+    (forall (p q : V), other q (ne p q -> reply stop -> I p q)) ->
+    (forall (p q : V), other q (e p q -> short p -> reply stop -> I p q)) ->
+    (forall (p q : V), other q (e p q -> BCNever (short p) -> ne (word p) magic -> reply stop -> I p q)) ->
+    (forall (p q : V), other q (e p q -> BCNever (short p) -> e (word p) magic -> reply p -> I p q)) ->
+    (forall (q : V), e (inc q) stop -> reply stop -> C q) ->
+    (forall (q : V), ne (inc q) stop -> e (c (inc q)) lf -> I (inc (inc q)) (inc (inc q)) -> C q) ->
+    (forall (q : V), ne (inc q) stop -> ne (c (inc q)) lf -> C (inc q) -> C q) -> at I C
+
+def BAAt (V : Type1) (p q : V) (I : V -> V -> Prop) (C : V -> Prop) : Prop := I p q
+
+def BALine (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (byte : S -> V -> V -> V)
+    (p stop : V) (s : S) (v : V) (t : S) : Prop :=
+  let inc := fun (q : V) => plus q (lit bvOne);
+  let c := fun (q : V) => byte s q (lit bvZero);
+  let reply := bxPost V S v t s;
+  forall (I : V -> Prop),
+    (forall (q : V), BCIdent V q stop -> reply q -> I q) ->
+    (forall (q : V), BCDiff V q stop -> BCIdent V (c q) (lit bvTen) -> reply (inc q) -> I q) ->
+    (forall (q : V), BCDiff V q stop -> BCDiff V (c q) (lit bvTen) -> I (inc q) -> I q) -> I p
+
+# A module starts at p. Each emission either writes a single source
+# octet, skips exactly one directive through its line end, or reaches
+# the returned address. Reads and stores share their actual state.
+def BAEmit (V S : Type1) (lit : W64 -> V) (plus sat band : V -> V -> V) (less : V -> V -> Prop)
+    (byte get : S -> V -> V -> V) (save : S -> V -> V -> V -> S) (stop limit : V) (v : V) (t : S)
+    (at : (V -> V -> S -> Prop) -> (V -> V -> V -> S -> Prop) -> Prop) : Prop :=
+  let z := lit bvZero;
+  let inc := fun (q : V) => plus q (lit bvOne);
+  forall (I : V -> V -> S -> Prop) (J : V -> V -> V -> S -> Prop),
+    (forall (p out : V) (s : S) (q : V) (a : S),
+      BAHeader V S lit plus sat band less byte get stop s q a (BAAt V p p) -> J p q out a -> I p out s) ->
+    (forall (p q out : V) (s : S), BCIdent V p q -> BCIdent V q stop -> bxPost V S v t s out -> J p q out s) ->
+    (forall (p q out : V) (s : S) (r : V) (a : S), BCIdent V p q -> BCDiff V q stop ->
+      BALine V S lit plus byte q stop s r a -> I r out a -> J p q out s) ->
+    (forall (p q out : V) (s : S), BCDiff V p q -> BCDiff V out limit ->
+      J (inc p) q (inc out) (save s out z (byte s p z)) -> J p q out s) -> at I J
+
+def BAFrom (V S : Type1) (p out : V) (s : S) (I : V -> V -> S -> Prop) (J : V -> V -> V -> S -> Prop) : Prop := I p out s

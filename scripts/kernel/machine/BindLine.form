@@ -1,0 +1,56 @@
+import BindFuture
+import BindSubmitFlow
+
+# bnsSubmit extracts a name up to a space from a literal line. It uses
+# one scratch buffer for all requests. The queue must save a copy of it.
+def byLineStep (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (submit : V -> V -> V -> BXRel V S) (name : V)
+    (loop : V -> V -> V -> V -> BXCode V S) : V -> V -> V -> V -> BXCode V S :=
+  Plan_bnsSubmit_again V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (less))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxRead V S rd) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S wr) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (a b c : V) => bxUse V S (submit a b c)) loop name
+
+def byLineStart (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (submit : V -> V -> V -> BXRel V S) (name : V)
+    (loop : V -> V -> V -> V -> BXCode V S) : V -> BXCode V S :=
+  Plan_bnsSubmit V (BXCode V S) lit (bxReturn V S) (bxBranch V S (BCIdent V)) (bxBranch V S (less))
+    plus sat plus plus plus plus plus plus plus (bxOff V S) (bxOff V S)
+    (bxRead V S rd) (bxOff V S) (bxOff V S) (bxOff V S)
+    (bxWrite V S wr) (bxOffStore V S) (bxOffStore V S) (bxOffStore V S)
+    (fun (a b c : V) => bxUse V S (submit a b c)) loop name
+
+def byLine (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (submit : V -> V -> V -> BXRel V S) (name : V) (line : V) : BXRel V S :=
+  fun (s : S) (v : V) (t : S) => forall (P : Prop), (forall (loop : V -> V -> V -> V -> BXCode V S),
+    BYFinite (V -> V -> V -> V -> BXCode V S) (byBlock4 V S) (byLineStep V S lit plus sat less rd wr submit name) loop ->
+    bxRun V S (byLineStart V S lit plus sat less rd wr submit name loop line) s v t -> P) -> P
+
+def bySpace : W64 := 0x20
+def byLast : W64 := 0x3f
+
+# Exact sequence of writes and reads on the way to submission, ending
+# at the first space with a zero store and the next input address.
+def BYFill (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (less : V -> V -> Prop)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (line name n : V) (s : S) (q : V) (u : S) : Prop :=
+  let z := lit bvZero;
+  let next := fun (a : V) => plus a (lit bvOne);
+  forall (I : V -> V -> V -> S -> V -> S -> Prop),
+    (forall (a d k : V) (w : S), BCIdent V (rd w a z) (lit bySpace) ->
+      I a d k w (next a) (wr w d z z)) ->
+    (forall (a d k : V) (w : S) (h : V) (t : S), BCDiff V (rd w a z) (lit bySpace) ->
+      BCDiff V (rd w a z) z -> less k (lit byLast) ->
+      I (next a) (next d) (next k) (wr w d z (rd w a z)) h t -> I a d k w h t) -> I line name n s q u
+
+def BYLine : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (submit : V -> V -> V -> BXRel V S) (name : V) (line : V) (s : S) (v : V) (t : S),
+    byLine V S lit plus sat less rd wr submit name line s v t -> BCDiff V v (lit bvZero) ->
+    forall (P : Prop), (forall (q : V) (u : S),
+      BYFill V S lit plus less rd wr line name (lit bvZero) s q u ->
+      submit name (lit bvZero) q u v t -> P) -> P

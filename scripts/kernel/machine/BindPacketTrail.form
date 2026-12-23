@@ -1,0 +1,77 @@
+import BindPacketLoop
+
+# A projection of one execution onto interning calls, scratch edits and
+# table commits. The footprint lists actual scratch destinations only.
+# It does not entail that those destinations are disjoint from the table.
+def FTMarks (V S : Type1) : Type1 := (S -> V -> V -> Prop) -> Prop
+def ftEmpty (V S : Type1) (ok : S -> V -> V -> Prop) : Prop := forall (P : Prop), P -> P
+def ftMark (V S : Type1) (s : S) (p x : V) (rest : FTMarks V S) (ok : S -> V -> V -> Prop) : Prop :=
+  forall (P : Prop), (ok s p x -> rest ok -> P) -> P
+
+def FTChain (V S : Type1) : Type1 := V -> S -> FTMarks V S -> Prop
+
+def ftEdges (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V)
+    (table n : V) (K : FTChain V S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (
+    (forall (i k a b : V) (s : S) (x : V) (u : S) (rest : FTMarks V S),
+      nodes k a b s x u -> K i u rest -> K i s rest) ->
+    (forall (i : V) (s : S) (p x : V) (rest : FTMarks V S),
+      feSaved V lit plus less terms frames p -> K i (put s p z x) rest -> K i s (ftMark V S s p x rest)) ->
+    (forall (i p base : V) (s : S) (x : V) (u : S) (rest : FTMarks V S),
+      let k := get s p z;
+      BCNever (less k (lit bvThree)) -> BCNever (less (lit bvEight) k) ->
+      BCNever (less k (lit bvSix)) -> BCDiff V k (lit bvSix) -> BCIdent V (get s p (lit bvEight)) z ->
+      less i n -> ftPosted V S lit plus sat mul less get put nodes words k base table i s x u ->
+      K (plus i (lit bvOne)) u rest -> K i s rest) -> P) -> P
+
+def ftTrail (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V)
+    (table n : V) (t : S) (i : V) (s : S) (foot : FTMarks V S) : Prop :=
+  forall (K : FTChain V S), K n t (ftEmpty V S) ->
+    ftEdges V S lit plus sat mul less get put nodes words terms frames table n K -> K i s foot
+
+def ftRoute (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V)
+    (table n : V) (t : S) (i : V) (s : S) : Prop :=
+  forall (P : Prop), (forall (foot : FTMarks V S),
+    ftTrail V S lit plus sat mul less get put nodes words terms frames table n t i s foot -> P) -> P
+
+def ftRowsLeft (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V) (t : S) (p table n m base top floor f d i : V) (s : S) : Prop :=
+  ftRoute V S lit plus sat mul less get put nodes words terms frames table n t i s
+
+# Local closure at actual states suffices for each arm of the decoder.
+def ftMoves (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V) (table n : V) (t : S) : Prop :=
+  let z := lit bvZero;
+  let R := ftRoute V S lit plus sat mul less get put nodes words terms frames table n t;
+  forall (P : Prop), (
+    (forall (i k a b : V) (s : S) (x : V) (u : S), nodes k a b s x u -> R i u -> R i s) ->
+    (forall (i : V) (s : S) (p x : V), feSaved V lit plus less terms frames p -> R i (put s p z x) -> R i s) ->
+    (forall (i p base : V) (s : S) (x : V) (u : S),
+      let k := get s p z;
+      BCNever (less k (lit bvThree)) -> BCNever (less (lit bvEight) k) ->
+      BCNever (less k (lit bvSix)) -> BCDiff V k (lit bvSix) -> BCIdent V (get s p (lit bvEight)) z ->
+      less i n -> ftPosted V S lit plus sat mul less get put nodes words k base table i s x u ->
+      R (plus i (lit bvOne)) u -> R i s) -> P) -> P
+
+def FTMoves : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V) (table n : V) (t : S),
+  ftMoves V S lit plus sat mul less get put nodes words terms frames table n t
+
+def FTJoin : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V) (v : V) (t : S)
+    (p table n m base top floor f d i : V) (s : S),
+  ftAfter V S lit plus sat v t (ftRowsLeft V S lit plus sat mul less get put nodes words terms frames t)
+    p table n m base top floor f d i s -> ftRoute V S lit plus sat mul less get put nodes words terms frames table n t i s
+
+def FTPath : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames : V) (v : V) (t : S),
+  ftConsume V S lit plus sat mul less get put nodes words terms frames v t (ftRowsLeft V S lit plus sat mul less get put nodes words terms frames t)
+
+def FTProject : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (nodes : ftNodes V S) (words : ftWords V S) (terms frames data size table n : V) (s : S) (v : V) (t : S),
+  ftReceipt V S lit plus sat mul less get put nodes words terms frames data size table n s v t ->
+  ftRoute V S lit plus sat mul less get put nodes words terms frames table n t (lit bvZero) s

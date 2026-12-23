@@ -1,0 +1,58 @@
+import BindQueueStart
+import BindSpelling
+
+# This is a projection onto the disjoint word and byte fields used by
+# the queue. In the parent, only pids and counters are word stores.
+# These lens laws do not apply to overlapping views of one address.
+def BYLens (V S : Type1) (lit : W64 -> V)
+    (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S) : Prop :=
+  let z := lit bvZero;
+  forall (P : Prop), (BYByteLens V S lit rd wr ->
+    (forall (s : S) (p v : V), BCIdent V (get (put s p z v) p z) v) ->
+    (forall (s : S) (p v q : V), BCDiff V p q -> BCIdent V (get (put s p z v) q z) (get s q z)) ->
+    (forall (s : S) (p v q : V), BCIdent V (rd (put s p z v) q z) (rd s q z)) ->
+    (forall (s : S) (p v q : V), BCIdent V (get (wr s p z v) q z) (get s q z)) -> P) -> P
+
+def BYName (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (job : V) : V -> Prop :=
+  BYInside V lit plus sat (plus job (lit bySource)) (lit bvFuel)
+
+def BYList (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (job : V) : V -> Prop :=
+  BYInside V lit plus sat (plus job (lit byNeeds)) (lit byAvailable)
+
+def BYField (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (job x : V) : Prop :=
+  forall (P : Prop), (BYName V lit plus sat job x -> P) -> (BCIdent V (plus job (lit byNeeds)) x -> P) -> P
+
+def BYQuiet (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (j : V) (s t : S) : Prop :=
+  forall (x : V), BYField V lit plus sat j x -> BCIdent V (rd t x (lit bvZero)) (rd s x (lit bvZero))
+
+# The bounded areas at +40 and +4136 are separate. Slot numbers are not
+# assumed unique a priori: use address inequality for other live slots.
+def BYLayout (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (slots : V) : Prop :=
+  let valid := BYJob V lit plus sat slots;
+  forall (j : V), valid j -> forall (P : Prop),
+    (BYSerial V lit plus sat (plus j (lit bySource)) (lit bvFuel) ->
+     BYSerial V lit plus sat (plus j (lit byNeeds)) (lit byAvailable) ->
+     (forall (x : V), BYName V lit plus sat j x -> BCNever (BYList V lit plus sat j x)) ->
+     (forall (k : V), valid k -> BCDiff V j k -> forall (x : V), BYField V lit plus sat k x ->
+       BCNever (BYName V lit plus sat j x)) ->
+     (forall (k : V), valid k -> BCDiff V j k -> forall (x : V), BYField V lit plus sat k x ->
+       BCNever (BYList V lit plus sat j x)) -> P) -> P
+
+def BYInput (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (slots src : V) : Prop :=
+  forall (j : V), BYJob V lit plus sat slots j ->
+    BYApart V lit plus sat (plus j (lit bySource)) (lit bvFuel) src (lit bvFuel)
+
+def BYClear (V : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (slots p : V) : Prop :=
+  forall (j : V), BYJob V lit plus sat slots j -> BCDiff V p j
+
+def BYLog (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (text number : V -> V -> BYObs V S) (slots prefix : V) : Prop :=
+  forall (j : V), BYJob V lit plus sat slots j -> forall (s : S) (n a b : V),
+    text (plus j (lit bvEight)) prefix s a -> number a n s b ->
+    forall (k : V), BYJob V lit plus sat slots k -> BCNever (BYField V lit plus sat k b)
+
+def BYHeld (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (get rd : S -> V -> V -> V) (slots : V) (origin : V -> V) (src j : V) (s : S) : Prop :=
+  forall (P : Prop), (BYJob V lit plus sat slots j -> BCDiff V (get s j (lit bvZero)) (lit bvZero) ->
+    BYLetter V S lit plus sat rd origin src j s -> P) -> P

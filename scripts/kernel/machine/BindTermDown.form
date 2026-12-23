@@ -1,0 +1,57 @@
+import BindLiftingSteps
+import BindTermParameters
+
+# A successful iteration stores the lift at stack k, using amount i.
+theorem dtRaisedStep : DTRaisedStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (domains slots credit heads used pool : V) (take : BPArity1 V S) (parseTerm : BPArity3 V S)
+    (raise bind names : BPArity4 V S) (loop : BPArity6 V S)
+    (hl : DSLiftRun V S lit plus sat mul shr less get put credit heads used pool raise)
+    (hb : DNBindRun V S lit plus mul less get put slots bind)
+    (ih : DTRaisedRun V S lit plus sat mul shr less get put domains slots credit heads used pool loop)
+    (d k p colon domain i : V) (s : S) (v : V) (t : S) =>
+  let z := lit bvZero;
+  let cap := lit bvCapacity;
+  let inc := fun (a : V) => plus a (lit bvOne);
+  let next := fun (a : V) => plus a (lit bvStride);
+  let addr := fun (a : V) => plus domains (mul a (lit bvEight));
+  let nz := fun (a : V) => BCDiff V a z;
+  let lift := DSLift V S lit plus sat mul shr less get put credit heads used pool domain z;
+  let entryRel := DNBind V S lit plus mul less get put slots;
+  let cell := dtRaisedCell V S lit plus sat mul shr less get put domains slots credit heads used pool
+    take parseTerm raise bind names loop d k p colon domain i;
+  fun (run : bxRun V S cell s v t) (ok : nz v) (D : V -> V -> V -> V -> S -> Prop)
+    (done : forall (a b c j : V) (u : S) (x r : V) (m w : S),
+      less b cap -> lift j cap u x m -> nz x -> entryRel a b c z m r w -> nz r ->
+      BCIdent V (next c) colon -> bxPost V S v t (put w (addr b) z x) (inc b) -> D a b c j u)
+    (more : forall (a b c j : V) (u : S) (x r : V) (m w : S),
+      less b cap -> lift j cap u x m -> nz x -> entryRel a b c z m r w -> nz r ->
+      BCDiff V (next c) colon -> D (inc a) (inc b) (next c) (inc j) (put w (addr b) z x) -> D a b c j u) =>
+  let goal := D d k p i s;
+  let fail := bxZero V S v z t ok;
+  let eq := bxBranch V S (BCIdent V);
+  let stop := bxReturn V S z;
+  let recur := loop (inc d) (inc k) (next p) colon domain (inc i);
+  let tail := eq (next p) colon (bxReturn V S (inc k)) recur;
+  let afterBind := fun (x r : V) => eq r z stop (bxWrite V S put (addr k) z x tail);
+  let afterLift := fun (x : V) => eq x z stop (bpCall4 V S bind d k p z (afterBind x));
+  let body := bpCall4 V S raise domain z i cap afterLift;
+  let runs := fun (code : BXCode V S) (u : S) => bxRun V S code u v t;
+  run goal (fun (small : less k cap) (start : runs body s) =>
+    start goal (fun (x : V) (m : S) (rx : bxRun V S (raise domain z i cap) s x m)
+      (ax : runs (afterLift x) m) =>
+      ax goal (fun (ex : BCIdent V x z) => fail m goal)
+        (fun (nx : nz x) (call : runs (bpCall4 V S bind d k p z (afterBind x)) m) =>
+          call goal (fun (r : V) (w : S) (rr : bxRun V S (bind d k p z) m r w)
+            (ar : runs (afterBind x r) w) =>
+            let out := put w (addr k) z x;
+            ar goal (fun (er : BCIdent V r z) => fail w goal)
+              (fun (nr : nz r) (last : runs tail out) =>
+                let lifted := hl domain z i cap s x m rx nx;
+                let bound := hb d k p z m r w rr nr;
+                last goal (done d k p i s x r m w small lifted nx bound nr)
+                  (fun (ne : BCDiff V (next p) colon) (rest : runs recur out) =>
+                    more d k p i s x r m w small lifted nx bound nr ne
+                      (ih (inc d) (inc k) (next p) colon domain (inc i) out v t rest ok D done more)))))))
+    (fun (full : BCNever (less k cap)) => fail s goal)

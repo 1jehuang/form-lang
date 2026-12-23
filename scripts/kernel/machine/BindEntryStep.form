@@ -1,50 +1,53 @@
+import BindBinding
 import BindBasicStep
 import BindCompareStep
 import BindMatchStep
 import BindVisit
+import BindStateEntries
+
+def DXUnit : Prop := forall (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (take : V -> BXRel V S) (same params parse : V -> V -> V -> BXRel V S)
+    (wrap : V -> V -> V -> V -> BXRel V S) (cell credit : V) (cur : V) (load : V -> V -> V) (keep : V -> Prop) (table n : V),
+  BVLayout V lit plus sat mul less -> BVRows V lit load plus sat less keep table n ->
+  BXFixed V S lit load plus mul less get table n ->
+  (forall (s : S) (x : V), BCIdent V (get s cell (lit bvZero)) (get (put s cur (lit bvZero) x) cell (lit bvZero))) ->
+  forall (s t : S) (v : V),
+    bxOrdinary V S lit plus sat mul less get put take same params parse wrap cell credit cur table n s v t ->
+    BCDiff V v (lit bvZero) -> DXEntry V S lit plus sat mul less get put take same params parse wrap cell credit cur load keep table n s t
 
 # One unit of the induction is a successful declaration check. Both
 # the lookup and comparison use the current ordinal, before increment.
-def bxOrdinary (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
-    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
-    (take : V -> BXRel V S) (same params parse : V -> V -> V -> BXRel V S)
-    (wrap : V -> V -> V -> V -> BXRel V S) (cell credit : V) (cur : V) : V -> V -> BXRel V S :=
-  bxBasic V S lit plus sat mul less get put cur (bxCompare V S lit plus sat mul less get put take same params parse wrap cell credit)
-
-theorem bxEntry (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
+theorem bxEntry : DXUnit := fun (V S : Type1) (lit : W64 -> V) (plus sat mul : V -> V -> V)
     (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
     (take : V -> BXRel V S) (same params parse : V -> V -> V -> BXRel V S)
     (wrap : V -> V -> V -> V -> BXRel V S) (cell credit : V) (cur : V) (load : V -> V -> V) (keep : V -> Prop) (table n : V)
     (layout : BVLayout V lit plus sat mul less)
     (rows : BVRows V lit load plus sat less keep table n)
     (stable : BXFixed V S lit load plus mul less get table n)
-    (pos : forall (s t : S) (v : V), bxOrdinary V S lit plus sat mul less get put take same params parse wrap cell credit cur table n s v t ->
-      BCDiff V (get s cur (lit bvZero)) (lit bvZero))
-    (marked : forall (s : S) (x : V), BCIdent V x (get (put s cell (lit bvZero) x) cell (lit bvZero)))
     (others : forall (s : S) (x : V), BCIdent V (get s cell (lit bvZero))
       (get (put s cur (lit bvZero) x) cell (lit bvZero)))
-    (I : V -> Prop)
-    (step : forall (i k ty value : V), I i -> less i n ->
-      (forall (Q : Prop), (BCIdent V k (lit 0x7) -> Q) -> (BCIdent V k (lit bvEight) -> Q) -> Q) ->
-      BXParsed V S lit plus sat mul get put take same params parse wrap cell credit table i ty value ->
-      BXTyped V lit load plus sat mul less keep table i k ty value -> I (plus i (lit bvOne)))
-    (s t : S) (v : V) (prior : I (get s cell (lit bvZero)))
-    (run : bxOrdinary V S lit plus sat mul less get put take same params parse wrap cell credit cur table n s v t) (nz : BCDiff V v (lit bvZero)) :
-    I (get t cell (lit bvZero)) :=
+    (s t : S) (v : V)
+    (run : bxOrdinary V S lit plus sat mul less get put take same params parse wrap cell credit cur table n s v t)
+    (nz : BCDiff V v (lit bvZero)) =>
   let z := lit bvZero;
-  let D := fun (r : S) => I (get r cell z);
   let check := bxCompare V S lit plus sat mul less get put take same params parse wrap cell credit;
-  bxBasicLaw V S lit plus sat mul less get put cur check table n s v t (pos s t v run) run nz (D t)
-    (fun (p k : V) (slot : bxField V S get s cur z p) (kind : (forall (Q : Prop), (BCIdent V k (lit 0x7) -> Q) -> (BCIdent V k (lit bvEight) -> Q) -> Q)) =>
-      let q := plus p (lit bvStride);
-      let b := put s cur z q;
-      fun (accept : check table n k b v t) =>
-        bxCompareLaw V S lit plus sat mul less get put take same params parse wrap cell credit table n k b v t accept nz (D t)
-          (fun (i ty value : V) (u : S) (idx : bxField V S get b cell z i) (inRange : less i n)
-            (read : BXParsed V S lit plus sat mul get put take same params parse wrap cell credit table i ty value)
-            (fields : BXFields V S lit plus mul get table i k ty value)
-            (saved : BCIdent S (put u cell z (plus i (lit bvOne))) t) =>
-            saved D (marked u (plus i (lit bvOne)) I
-              (step i k ty value (idx I (others s q I prior)) inRange kind read
-                (bxMatchLaw V S lit load plus sat mul less keep get table n layout rows stable
-                  i k ty value inRange fields)))))
+  fun (P : Prop) (done : (forall (p i k ty value : V) (u : S),
+    bxField V S get s cur z p -> DXTag V S lit get s p k -> bxField V S get s cell z i -> less i n ->
+    DXBody V S lit plus sat mul get put take same params parse wrap cell credit table i k ty value
+      (put s cur z (plus p (lit bvStride))) u ->
+    BXTyped V lit load plus sat mul less keep table i k ty value ->
+    BCIdent S (put u cell z (plus i (lit bvOne))) t -> P)) =>
+    bxBasicLaw V S lit plus sat mul less get put cur check table n s v t run nz P
+      (fun (p k : V) (slot : bxField V S get s cur z p) (tag : DXTag V S lit get s p k) =>
+        let q := plus p (lit bvStride);
+        let b := put s cur z q;
+        fun (accept : check table n k b v t) =>
+          bxCompareLaw V S lit plus sat mul less get put take same params parse wrap cell credit table n k b v t accept nz P
+            (fun (i ty value : V) (u : S) (idx : bxField V S get b cell z i) (inRange : less i n)
+              (read : DXBody V S lit plus sat mul get put take same params parse wrap cell credit table i k ty value b u)
+              (fields : BXFields V S lit plus mul get table i k ty value)
+              (saved : BCIdent S (put u cell z (plus i (lit bvOne))) t) =>
+              done p i k ty value u slot tag (idx (fun (a : V) => BCIdent V (get s cell z) a) (others s q))
+                inRange read (bxMatchLaw V S lit load plus sat mul less keep get table n layout rows stable
+                  i k ty value inRange fields) saved))

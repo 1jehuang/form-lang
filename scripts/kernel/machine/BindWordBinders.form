@@ -1,0 +1,57 @@
+import BindWordClose
+import BindTailCalls
+
+# A zero reply cannot reach a successful exit.
+theorem dlLevelStep : DLLevelStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (h u p : V)
+    (make : BPArity3 V S) (loop : BPArity2 V S) (bind : BPArity3 V S)
+    (nodes : DNNodeRun V S lit plus mul shr less get put h u p make)
+    (loops : DLLevelsRun V S lit plus sat mul shr less get put h u p loop)
+    (body i a : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dlLevelCell V S lit plus sat mul shr less get put h u p make loop bind body i a) s v t)
+    (ok : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let lam := lit bvFive;
+  let j := sat i o;
+  let node := DNNode V S lit plus mul shr less get put h u p;
+  let nz := fun (x : V) => BCDiff V x z;
+  let bad := fun (m : S) => bxPost V S v t m z;
+  let test := fun (x : V) (l r : Prop) => forall (Q : Prop),
+    (BCIdent V x z -> l -> Q) -> (nz x -> r -> Q) -> Q;
+  let tail := fun (b y : V) (k : S) => bxRun V S (bpCall3 V S make lam b y (bxReturn V S)) k v t;
+  let finish := fun (y : V) (m : S) => forall (Q : Prop),
+    (forall (b : V) (k : S), bxRun V S (make z o z) m b k -> test b (bad k) (tail b y k) -> Q) -> Q;
+  let more := fun (y : V) (m : S) => bxRun V S (loop y j) m v t;
+  fun (P : Prop)
+    (last : forall (y b : V) (m k : S), node lam a body s y m -> nz y -> BCIdent V j z ->
+      node z o z m b k -> nz b -> node lam b y k v t -> P)
+    (next : forall (y : V) (m : S), node lam a body s y m -> nz y -> nz j ->
+      DLLevels V S lit plus sat mul shr less get put h u p y j m v t -> P) =>
+  let reject := fun (x : V) (m : S) (e : BCIdent V x z) => bxZero V S v z t ok m P;
+  run P (fun (y : V) (m : S) (first : bxRun V S (make lam a body) s y m)
+    (check : test y (bad m) (test j (finish y m) (more y m))) =>
+    check P (reject y m) (fun (hy : nz y) (step : test j (finish y m) (more y m)) =>
+      let made := nodes lam a body s y m first hy;
+      step P (fun (done : BCIdent V j z) (endRun : finish y m) =>
+        endRun P (fun (b : V) (k : S) (base : bxRun V S (make z o z) m b k)
+          (guard : test b (bad k) (tail b y k)) =>
+          guard P (reject b k) (fun (hb : nz b) (out : tail b y k) =>
+            last y b m k made hy done (nodes z o z m b k base hb) hb
+              (nodes lam b y k v t (dnTail V S (make lam b y) k v t out) ok))))
+        (fun (hj : nz j) (again : more y m) => next y m made hy hj (loops y j m v t again ok))))
+
+# Start the loop at eight with the original heap.
+theorem dlCloseStep : DLCloseStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (h u p : V)
+    (make : BPArity3 V S) (loop : BPArity2 V S) (bind : BPArity3 V S)
+    (loops : DLLevelsRun V S lit plus sat mul shr less get put h u p loop)
+    (body : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dlCloseCell V S lit plus sat mul shr less get put h u p make loop bind body) s v t)
+    (ok : BCDiff V v (lit bvZero)) (P : Prop)
+    (use : BCDiff V body (lit bvZero) -> DLLevels V S lit plus sat mul shr less get put h u p body (lit bvEight) s v t -> P) =>
+  run P (fun (e : BCIdent V body (lit bvZero)) => bxZero V S v (lit bvZero) t ok s P)
+    (fun (nz : BCDiff V body (lit bvZero)) (start : bxRun V S (loop body (lit bvEight)) s v t) =>
+      use nz (loops body (lit bvEight) s v t start ok))

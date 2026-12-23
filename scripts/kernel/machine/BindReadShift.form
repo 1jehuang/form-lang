@@ -1,0 +1,103 @@
+import BindLiftingSteps
+import BindReadLifting
+
+def dsShiftFork (c a b : Prop) : Prop :=
+  forall (R : Prop), (c -> a -> R) -> (BCNever c -> b -> R) -> R
+
+# Keep the cutoff for applications and raise it under binders.
+# The right call starts in the state returned by the left call.
+theorem dsLiftStep : DSLiftStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus sat mul shr : V -> V -> V) (less
+    : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (credit heads
+    used pool : V) (lift : BPArity4 V S) (node : BPArity3 V S) (right :
+    BPArity6 V S)
+    (hl : DSLiftRun V S lit plus sat mul shr less get put credit heads used pool lift)
+    (hn : DNNodeRun V S lit plus mul shr less get put heads used pool node)
+    (hr : DSRightRun V S lit plus sat mul shr less get put credit heads used pool right)
+    (item cut amount fuel : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dsLiftCell V S lit plus sat mul shr less get put credit heads used pool lift node right item cut amount fuel) s v t)
+    (ok : BCDiff V v (lit bvZero)) (D : V -> V -> V -> V -> BXRel V S)
+    (step : DSInduction V S lit plus sat mul shr less get put credit heads used pool D) =>
+  let z := lit bvZero;
+  let o := lit bvOne;
+  let eq := BCIdent V;
+  let nz := fun (q : V) => BCDiff V q z;
+  let post := bxPost V S v t;
+  let left := get s credit z;
+  let u := put s credit z (sat left o);
+  let tag := get u item z;
+  let x := get u item (lit bvEight);
+  let next := sat fuel o;
+  let inc := plus cut o;
+  let fail := fun (R : Prop) (m : S) (h : post m z) => h R
+    (fun (st : BCIdent S m t) (e : eq z v) => ok R (e (fun (b : V) => eq b z) (fun (F : V -> Prop) (h : F z) => h)));
+  # Share the paid state and its reads across the branch continuations.
+    step item cut amount fuel s v t ((fun (left : V) (u : S) (tag x next : V) =>
+    let keep := post u item;
+    let nodeOp := node o (plus x amount) z;
+    let tail := bxRun V S (bxUse V S (bxRun V S nodeOp) (bxReturn V S)) u v t;
+    let rhs := fun (a : V) (m : S) (c : V) => bxRun V S (right item c amount next tag a) m v t;
+    let choose := fun (a : V) (m : S) => dsShiftFork (eq tag (lit bvSix)) (rhs a m cut) (rhs a m inc);
+    let after := fun (a : V) (m : S) => dsShiftFork (eq a z) (post m z) (choose a m);
+    let lhs := bxRun V S (lift x cut amount next) u;
+    let call := forall (R : Prop), (forall (a : V) (m : S), lhs a m -> after a m -> R) -> R;
+    let build := DNNode V S lit plus mul shr less get put heads used pool;
+    let child := DSChild V S lit plus sat mul shr less get put credit heads used pool D;
+    let split := forall (U : Prop),
+      (eq tag z -> keep -> U) -> (eq tag (lit bvTwo) -> keep -> U) ->
+      (eq tag o -> BCNever (less cut x) -> keep -> U) ->
+      (eq tag o -> less cut x -> build o (plus x amount) z u v t -> U) ->
+      (forall (a second : V) (m : S), BCNever (less tag (lit bvFour)) ->
+        BCNever (less (lit bvSix) tag) -> D x cut amount next u a m -> nz a ->
+        DSAtCut V lit plus tag cut second -> child item second amount next tag a m v t -> U) -> U;
+    let high := dsShiftFork (less (lit bvSix) tag) (post u z) call;
+    let low := dsShiftFork (less tag (lit bvFour)) (post u z) high;
+    let variable := dsShiftFork (less cut x) tail keep;
+    let one := dsShiftFork (eq tag o) variable low;
+    let two := dsShiftFork (eq tag (lit bvTwo)) keep one;
+    let cases := dsShiftFork (eq tag z) keep two;
+    let paid := dsShiftFork (eq left z) (post s z) cases;
+    let active := dsShiftFork (eq fuel z) (post s z) paid;
+    let start := dsShiftFork (eq amount z) (post s item) active;
+    let body := forall (Q : Prop), (eq amount z -> post s item -> Q) ->
+      (nz amount -> nz fuel -> nz left -> split -> Q) -> Q;
+    fun (input : dsShiftFork (eq item z) (post s z) start) =>
+    (fun (P : Prop) (enter : nz item -> body -> P) =>
+      input P (fun (e : eq item z) => fail P s)
+      (fun (ni : nz item) (r : start) => enter ni
+        (fun (Q : Prop) (same : eq amount z -> post s item -> Q)
+            (more : nz amount -> nz fuel -> nz left -> split -> Q) =>
+          r Q same (fun (na : nz amount) (f : active) =>
+          f Q (fun (e : eq fuel z) => fail Q s) (fun (nf : nz fuel) (p : paid) =>
+          p Q (fun (e : eq left z) => fail Q s) (fun (nl : nz left) (c : cases) =>
+          more na nf nl (fun (U : Prop) (zero : eq tag z -> keep -> U)
+            (pair : eq tag (lit bvTwo) -> keep -> U)
+            (stay : eq tag o -> BCNever (less cut x) -> keep -> U)
+            (move : eq tag o -> less cut x -> build o (plus x amount) z u v t -> U)
+            (both : forall (a second : V) (m : S), BCNever (less tag (lit bvFour)) ->
+              BCNever (less (lit bvSix) tag) -> D x cut amount next u a m -> nz a ->
+              DSAtCut V lit plus tag cut second -> child item second amount next tag a m v t -> U) =>
+            c U zero (fun (ne : nz tag) (r2 : two) =>
+            r2 U pair (fun (nt : BCDiff V tag (lit bvTwo)) (r1 : one) =>
+            r1 U (fun (e : eq tag o) (rv : variable) => rv U
+              (fun (lt : less cut x) (h : tail) => move e lt
+                (hn o (plus x amount) z u v t (dnTail V S nodeOp u v t h) ok)) (stay e))
+            (fun (no : BCDiff V tag o) (lo : low) =>
+            lo U (fun (lt : less tag (lit bvFour)) => fail U u)
+            (fun (lb : BCNever (less tag (lit bvFour))) (hi : high) =>
+            hi U (fun (lt : less (lit bvSix) tag) => fail U u)
+            (fun (ub : BCNever (less (lit bvSix) tag)) (recur : call) =>
+            recur U (fun (a : V) (m : S) (l : lhs a m) (out : after a m) =>
+            out U (fun (e : eq a z) => fail U m) (fun (good : nz a) (pick : choose a m) =>
+              let finish := fun (b : V) (atCut : DSAtCut V lit plus tag cut b) (h : rhs a m b) =>
+                both a b m lb ub (hl x cut amount next u a m l good D step) good atCut
+                  (hr item b amount next tag a m v t h ok D step);
+              let six := eq tag (lit bvSix);
+              let refl := fun (b : V) (F : V -> Prop) (h : F b) => h;
+              pick U (fun (e : six) => finish cut (fun (R : Prop)
+                (app : six -> eq cut cut -> R) (bind : BCNever six -> eq inc cut -> R) =>
+                app e (refl cut)))
+                (fun (n : BCNever six) => finish inc (fun (R : Prop)
+                  (app : six -> eq cut inc -> R) (bind : BCNever six -> eq inc inc -> R) =>
+                  bind n (refl inc))))))))))))))))))
+    left u tag x next run)

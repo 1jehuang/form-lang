@@ -1,0 +1,57 @@
+import BindMacroFolds
+
+# Keep every call result and thread its state into the continuation.
+def diPassChain (V S : Type1) (s : S) (a b : BXRel V S) (f g : V -> S -> Prop)
+    (call : forall (x : V) (u : S), a s x u -> b s x u)
+    (tail : forall (x : V) (u : S), f x u -> g x u)
+    (run : DIThen V S s a f) : DIThen V S s b g :=
+  fun (P : Prop) (out : forall (x : V) (u : S), b s x u -> g x u -> P) =>
+    run P (fun (x : V) (u : S) (h : a s x u) (j : f x u) => out x u (call x u h) (tail x u j))
+
+theorem diApplyPassStep : DIApplyPassStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (tag body op motive cases : V)
+    (put : BPArity2 V S) (letter word : BPArity1 V S) (loop : BPArity3 V S)
+    (pass : BPArity4 V S) (next : BPArity3 V S) (putR : DIArm2 V S) (letterR : DIArm1 V S)
+    (nextR : DIArm3 V S) (passR : DIArm4 V S)
+    (hp : DIAny2 V S put putR) (hl : DIAny1 V S letter letterR)
+    (hn : DIYes3 V S (lit bvZero) next nextR) (hs : DIYes4 V S (lit bvZero) pass passR)
+    (row top slot k : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (diApplyPassCell V S lit plus tag body op motive cases put letter word loop
+      pass next row top slot k) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let advance := plus slot (lit bvSixteen);
+  let inc := plus k (lit bvOne);
+  let guard := BCIdent V advance top;
+  let close := lit bpCloseWord;
+  let emit := fun (c : V) => bxRun V S (letter c);
+  let jump := fun (r : V) (m : S) => bxRun V S (next row top r) m v t;
+  let finish := fun (r : V) (m : S) => nextR row top r m v t;
+  let again := fun (w : S) => bxRun V S (pass row top advance inc) w v t;
+  let repeatR := fun (w : S) => passR row top advance inc w v t;
+  let branch := fun (y : V) (w : S) => DIIf guard (DIThen V S w (emit close) jump) (again w);
+  let trace := fun (y : V) (w : S) => DIIf guard (DIThen V S w (letterR close) finish) (repeatR w);
+  diPassChain V S s (bxRun V S (put tag (lit bvSeven))) (putR tag (lit bvSeven))
+    (fun (x : V) (u : S) => DIThen V S u (emit k) branch)
+    (fun (x : V) (u : S) => DIThen V S u (letterR k) trace) (hp tag (lit bvSeven) s)
+    (fun (x : V) (u : S) => diPassChain V S u (emit k) (letterR k) branch trace (hl k u)
+      (fun (y : V) (w : S) (split : branch y w) (P : Prop)
+        (yes : guard -> DIThen V S w (letterR close) finish -> P)
+        (no : BCNever guard -> repeatR w -> P) =>
+        split P (fun (e : guard) (h : DIThen V S w (emit close) jump) =>
+          yes e (diPassChain V S w (emit close) (letterR close) jump finish (hl close w)
+            (fun (r : V) (m : S) (j : jump r m) => hn row top r m v t j nz) h))
+          (fun (d : BCNever guard) (j : again w) => no d (hs row top advance inc w v t j nz)))) run
+
+# A zero reply cannot produce a successful exit.
+theorem diApplyNextStep : DIApplyNextStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus : V -> V -> V) (body op motive cases tag : V)
+    (put : BPArity2 V S) (letter word : BPArity1 V S) (loop : BPArity3 V S)
+    (pass : BPArity4 V S) (next : BPArity3 V S) (rel : DIArm3 V S)
+    (hl : DIYes3 V S (lit bvZero) loop rel) (row top r : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (diApplyNextCell V S lit plus body op motive cases tag put letter word loop
+      pass next row top r) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let advance := plus row (lit bpSpaceWord);
+  fun (P : Prop) (out : BCDiff V r z -> rel advance top r s v t -> P) =>
+    run P (fun (e : BCIdent V r z) => diStop V S z v s t P nz)
+      (fun (d : BCDiff V r z) (j : bxRun V S (loop advance top r) s v t) =>
+        out d (hl advance top r s v t j nz))

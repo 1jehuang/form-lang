@@ -1,0 +1,91 @@
+import BindProceed
+import BindLine
+import BindReviewCalls
+import BindEmptied
+import BindCollection
+import BindContinuing
+import BindQueueSubmit
+import BindQueueSlots
+
+# Preservation is conditional on an actual successful return. In
+# particular no relation need be total and the final state is fixed.
+def BUOne (V S : Type1) (z : V) (I : S -> Prop) (call : BXRel V S) : Prop :=
+  forall (s : S) (x : V) (t : S), call s x t -> BCDiff V x z -> I s -> I t
+
+def BUCode (V S : Type1) (z : V) (I : S -> Prop) (run : BXCode V S) : Prop :=
+  BUOne V S z I (bxRun V S run)
+
+def BUThree (V S : Type1) (z : V) (I : S -> Prop) (call : V -> V -> V -> BXRel V S) : Prop :=
+  forall (a b c : V), BUOne V S z I (call a b c)
+
+def BUPut (V S : Type1) (z : V) (I : S -> Prop) (put : S -> V -> V -> V -> S) (a : V) : Prop :=
+  forall (s : S) (x : V), I s -> I (put s a z x)
+
+def BUByte (V S : Type1) (z : V) (I : S -> Prop) (wr : S -> V -> V -> V -> S) : Prop :=
+  forall (a : V), BUPut V S z I wr a
+
+def BUSlot (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (I : S -> Prop)
+    (put : S -> V -> V -> V -> S) (slots : V) : Prop :=
+  forall (j : V), BYJob V lit plus sat slots j -> BUPut V S (lit bvZero) I put j
+
+def BUVisit (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V) (I : S -> Prop)
+    (slots buf : V) (frame : V -> V -> V -> BYObs V S) (effect : V -> V -> V -> BXRel V S) : Prop :=
+  forall (j n x : V) (s t : S), BYJob V lit plus sat slots j -> BCDiff V n (lit bvZero) ->
+  frame (plus j (lit bySource)) buf n s x -> effect (plus j (lit bySource)) buf n s x t ->
+  BCDiff V x (lit bvZero) -> I s -> I t
+
+def BUReceive : Prop := BUAck -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (slots : V)
+    (read missing reject frame write : V -> V -> V -> BYObs V S) (effect : V -> V -> V -> BXRel V S)
+    (buf lacks infer refused failed : V) (I : S -> Prop),
+    BUVisit V S lit plus sat I slots buf frame effect ->
+    forall (j : V), BYJob V lit plus sat slots j -> BUOne V S (lit bvZero) I
+      (buAck V S lit plus sat less get rd slots read missing reject frame write effect buf lacks infer refused failed j (lit bvOne))
+
+def BUPoll : Prop := BYReap -> BYFind -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S)
+    (io : V -> V -> V -> V -> BYObs V S) (status : V -> V -> BYObs V S) (ack : V -> V -> BXRel V S)
+    (slots head word : V) (I : S -> Prop),
+    BUSlot V S lit plus sat I put slots -> BUPut V S (lit bvZero) I put head ->
+    (forall (j : V), BYJob V lit plus sat slots j -> BUOne V S (lit bvZero) I (ack j (lit bvOne))) ->
+    BUOne V S (lit bvZero) I (byReap V S lit plus sat less get put io status ack (byFind V S lit plus sat get slots) head word)
+
+def BUDrain : Prop := BYFlush -> forall (V S : Type1) (lit : W64 -> V) (plus sat band : V -> V -> V)
+    (less : V -> V -> Prop) (get : S -> V -> V -> V) (reap : BXRel V S) (head : V)
+    (left : forall (x y : V), BCIdent V x (lit bvZero) -> BCIdent V (band x y) (lit bvZero))
+    (right : forall (x y : V), BCIdent V y (lit bvZero) -> BCIdent V (band x y) (lit bvZero)) (I : S -> Prop),
+    BUOne V S (lit bvZero) I reap -> BUOne V S (lit bvZero) I (byFlush V S lit plus sat band less get reap head)
+
+def BUCopy : Prop := BYSave -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S) (I : S -> Prop),
+    BUByte V S (lit bvZero) I wr -> BUThree V S (lit bvZero) I (bySave V S lit plus sat rd wr)
+
+def BUDispatch : Prop := BYSend -> BYPrepare -> BYFind -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (get rd : S -> V -> V -> V) (put wr : S -> V -> V -> V -> S)
+    (reap : BXRel V S) (slots : V) (copy : V -> V -> V -> BXRel V S)
+    (text number : V -> V -> BYObs V S) (io : V -> V -> V -> V -> BYObs V S)
+    (child : V -> V -> V -> BYObs V S) (head counter prefix : V) (I : S -> Prop),
+    let z := lit bvZero;
+    BUOne V S z I reap -> BUThree V S z I copy -> BUByte V S z I wr -> BUSlot V S lit plus sat I put slots ->
+    BUPut V S z I put head -> BUPut V S z I put counter -> BUThree V S z I
+      (bySubmit V S lit plus sat less get rd put wr reap (byFind V S lit plus sat get slots) copy text number io child head counter prefix)
+
+def BUName : Prop := BYLine -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (less : V -> V -> Prop) (rd : S -> V -> V -> V) (wr : S -> V -> V -> V -> S)
+    (submit : V -> V -> V -> BXRel V S) (name : V) (I : S -> Prop),
+    BUByte V S (lit bvZero) I wr -> BUThree V S (lit bvZero) I submit ->
+    forall (line : V), BUOne V S (lit bvZero) I (byLine V S lit plus sat less rd wr submit name line)
+
+def BUGuard : Prop := forall (V S : Type1) (z : V) (I : S -> Prop) (call : BXRel V S) (run : BXCode V S),
+  BUOne V S z I call -> BUCode V S z I run -> BUCode V S z I (byGuarded V S z call run)
+
+def BUEnd : Prop := forall (V S : Type1) (z : V) (I : S -> Prop) (flush : BXRel V S) (idle : BYObs V S),
+  BUOne V S z I flush -> BUCode V S z I (byFinish V S z flush idle)
+
+def BUPass : Prop := BUGuard -> BUEnd -> forall (V S : Type1) (lit : W64 -> V) (plus sat : V -> V -> V)
+    (ask : V -> BXRel V S) (flush : BXRel V S) (idle : BYObs V S)
+    (Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host : V)
+    (I : S -> Prop),
+    (forall (a : V), BUOne V S (lit bvZero) I (ask a)) -> BUOne V S (lit bvZero) I flush ->
+    BUCode V S (lit bvZero) I (byReview V S lit plus sat ask flush idle
+      Replay Labels Files Memory Receipt Publish Index Join Libraries Cursor Terms Source Literal Gate Chain Journal Host)

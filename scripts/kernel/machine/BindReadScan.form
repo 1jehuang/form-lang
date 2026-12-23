@@ -1,0 +1,71 @@
+import BindInternSteps
+import BindReadIntern
+
+# Eliminate the scan at its actual reply and final state.
+theorem dnScanStep : DNScanStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (heads used pool : V)
+    (scan next : BPArity6 V S) (ih : DNNextRun V S lit plus mul less get put heads used pool next)
+    (tag a b slot p head : V) (s : S) (v : V) (t : S)
+    (run : bxRun V S (dnScanCell V S lit plus mul less get put heads used pool scan next
+      tag a b slot p head) s v t) (nz : BCDiff V v (lit bvZero)) =>
+  let z := lit bvZero;
+  let post := bxPost V S v t;
+  let n := get s used z;
+  let w := plus pool (mul n (lit bpSpaceWord));
+  let u := put (put (put s w z tag) w (lit bvEight) a) w (lit bvSixteen) b;
+  let r := put (put u w (lit bvStride) head) used z (plus n (lit bvOne));
+  let room := less n (lit bvProofLimit);
+  let saved := post (put r slot z w) w;
+  let ins := DNInsert V S lit plus mul less get put used pool tag a b slot head s v t;
+  let x := fun (q : V) => get s q (lit bvEight);
+  let y := fun (q : V) => get s q (lit bvSixteen);
+  let k := fun (q : V) => get s q z;
+  let miss := fun (q : V) => DNReject V tag a b (k q) (x q) (y q);
+  let more := bxRun V S (next tag a b slot p head) s v t;
+  let split := fun (c l h : Prop) => forall (P : Prop), (c -> l -> P) -> (BCNever c -> h -> P) -> P;
+  let test := fun (i j : V) (yes : Prop) => split (BCIdent V i j) yes more;
+  let tk := test (k p) tag (post s p);
+  let ty := test (y p) b tk;
+  fun (D : V -> Prop)
+    (end : forall (q : V), BCIdent V q z -> ins -> D q)
+    (hit : forall (q : V), BCDiff V q z -> BCIdent V (x q) a -> BCIdent V (y q) b ->
+      BCIdent V (k q) tag -> post s q -> D q)
+    (skip : forall (q : V), BCDiff V q z -> miss q -> D (get s q (lit bvStride)) -> D q) =>
+  run (D p)
+    (fun (empty : BCIdent V p z) (alloc : split room saved (post s z)) =>
+      end p empty (fun (P : Prop) (done : room -> saved -> P) =>
+        alloc P done (fun (full : BCNever room) (zero : post s z) =>
+          zero P (fun (same : BCIdent S s t) (eq : BCIdent V z v) =>
+            nz P (eq (fun (i : V) => BCIdent V i z) (fun (F : V -> Prop) (h : F z) => h))))))
+    (fun (live : BCDiff V p z) (rx : test (x p) a ty) =>
+      let advance := fun (why : miss p) (tail : more) =>
+        skip p live why (ih tag a b slot p head s v t tail nz D end hit skip);
+      let dx := BCDiff V (x p) a;
+      let dy := BCDiff V (y p) b;
+      let dk := BCDiff V (k p) tag;
+      rx (D p)
+        (fun (ex : BCIdent V (x p) a) (ry : ty) => ry (D p)
+          (fun (ey : BCIdent V (y p) b) (rk : tk) => rk (D p)
+            (hit p live ex ey)
+            (fun (d : dk) => advance (fun (P : Prop) (f : dx -> P) (g : dy -> P) (h : dk -> P) => h d)))
+          (fun (d : dy) => advance (fun (P : Prop) (f : dx -> P) (g : dy -> P) (h : dk -> P) => g d)))
+        (fun (d : dx) => advance (fun (P : Prop) (f : dx -> P) (g : dy -> P) (h : dk -> P) => f d)))
+
+theorem dnNextStep : DNNextStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (heads used pool : V)
+    (scan next : BPArity6 V S) (ih : DNScanRun V S lit plus mul less get put heads used pool scan)
+    (tag a b slot p head : V) (s : S) =>
+  ih tag a b slot (get s p (lit bvStride)) head s
+
+theorem dnNodeStep : DNNodeStep :=
+  fun (V S : Type1) (lit : W64 -> V) (plus mul shr : V -> V -> V) (less : V -> V -> Prop)
+    (get : S -> V -> V -> V) (put : S -> V -> V -> V -> S) (heads used pool : V)
+    (scan next : BPArity6 V S) (ih : DNScanRun V S lit plus mul less get put heads used pool scan)
+    (tag a b : V) (s : S) =>
+  let ab := plus (mul a (lit bfFirstMix)) (mul b (lit bfSecondMix));
+  let index := shr (plus ab (mul tag (lit bfTagMix))) (lit bfBucketShift);
+  let slot := plus heads (mul index (lit bvEight));
+  let head := get s slot (lit bvZero);
+  ih tag a b slot head head s

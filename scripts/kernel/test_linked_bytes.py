@@ -69,10 +69,10 @@ class LinkedBytes(unittest.TestCase):
         # A type-correct plan is not necessarily safe. Even on its own it
         # must support the published control-flow law for the same operands.
         self.check_mutations([
-            ('BindMainLaw', 'BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_ok40 (lit 0x0)', 'bcPublish'),
-            ('BindMainLaw', 'BindMainFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
-            ('BindMainLaw', 'BindMainFlow', 'v_ok64 : V) =>\n    ret (lit 0x1)',
-             'v_ok64 : V) =>\n    ret (lit 0x0)', 'bcPublish'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'eq v_ok42 (lit bvZero)', 'eq v_ok40 (lit bvZero)', 'bcPublish'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'eq v_n33 v_ok34', 'eq v_n33 v_n33', 'bcPublish'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'v_ok66 : V) =>\n    ret (lit bvOne)',
+             'v_ok66 : V) =>\n    ret (lit bvZero)', 'bcPublish'),
             ('BindLowerLaw', 'BindLowerFlow', 'write64 in_argv (lit 0x8) in_file',
              'write64 in_argv (lit 0x8) in_src', 'bcBegin'),
             ('BindLowerLaw', 'BindLowerFlow', 'eq v_ok21 (lit 0x1)', 'eq (lit 0x1) (lit 0x1)', 'bcLower'),
@@ -98,27 +98,27 @@ class LinkedBytes(unittest.TestCase):
             ('BindBundleLaw', 'BindGroupsFlow', 'eq in_group in_groups', 'eq in_group in_group', 'bcBundle'),
             ('BindBundleLaw', 'BindGroupsFlow', 'eq v_result45 (lit 0x0)',
              'eq v_result43 (lit 0x0)', 'bcBundle'),
-            ('BindReceiptLaw', 'BindJobsFlow', 'eq in_ok (lit 0x0)', 'eq v_size4 (lit 0x0)', 'bcReceipt'),
-            ('BindWaitLaw', 'BindJobsFlow', 'eq v_ok14 (lit 0x0)', 'eq v_ok14 v_ok14', 'bcWait'),
+            ('BindReceiptLaw', 'BindSlotFlow', 'eq in_ok (lit bvZero)', 'eq v_size4 (lit bvZero)', 'bcReceipt'),
+            ('BindWaitLaw', 'BindSlotFlow', 'eq v_ok14 (lit bvZero)', 'eq v_ok14 v_ok14', 'bcWait'),
         ])
 
     def test_frame_controls(self):
         # The flow obligations are about operands and guards, not merely
         # the presence of a call somewhere in an accepting function.
         self.check_mutations([
-            ('BindMainLaw', 'BindMainFlow', 'eq v_ok44 (lit 0x0)', 'eq v_ok42 (lit 0x0)', 'bcPublish'),
-            ('BindReceiptLaw', 'BindJobsFlow', 'eq v_ok15 (lit 0x0)', 'eq in_ok (lit 0x0)', 'bcReceipt'),
-            ('BindFrameLaw', 'BindFramesFlow', 'eq v_ok15 (lit 0x0)', 'eq v_ok13 (lit 0x0)', 'bkFrameLaw'),
+            ('BindMainLaw', 'BindCommandBlockFlow', 'eq v_ok44 (lit bvZero)', 'eq v_ok42 (lit bvZero)', 'bcPublish'),
+            ('BindReceiptLaw', 'BindSlotFlow', 'eq v_ok15 (lit bvZero)', 'eq in_ok (lit bvZero)', 'bcReceipt'),
+            ('BindFrameLaw', 'BindFramesFlow', 'eq v_ok15 (lit bvZero)', 'eq v_ok13 (lit bvZero)', 'bkFrameLaw'),
             ('BindFrameLaw', 'BindFramesFlow', 'use_bkAccept v_role0 at_bkTable',
              'use_bkAccept v_role0 at_bkBytes', 'bkFrameLaw'),
-            ('BindReportLaw', 'BindRoleFlow', 'eq v_c23 v_d24', 'eq v_c23 v_c23', 'bkReportLaw'),
-            ('BindLabelLaw', 'BindLabelsFlow', 'eq v_same21 (lit 0x0)',
-             'eq v_same21 v_same21', 'bkLabelLaw'),
+            ('BindReportLaw', 'BindRoleFlow', 'eq v_c30 v_d31', 'eq v_c30 v_c30', 'bkReportLaw'),
+            ('BindLabelLaw', 'BindLookupFlow', 'eq v_same24 (lit bvZero)',
+             'eq v_same24 v_same24', 'bkLabelLaw'),
             ('BindKeepLaw', 'BindRootsFlow', 'eq v_old3 v_ref0', 'eq v_old3 v_old3', 'bkKeepLaw'),
             ('BindNodesLaw', 'BindNodesFlow', 'eq v_x17 in_tag', 'eq v_x17 v_x17', 'bkNodeLaw'),
             ('BindTapeLaw', 'BindTapeFlow', 'lt in_depth in_arg', 'lt in_arg in_depth', 'bkTapeScope'),
             ('BindTapeLaw', 'BindTapeFlow', 'eq in_done in_n', 'eq in_done in_done', 'bkTapeEnd'),
-            ('BindExportLaw', 'BindExportsFlow', 'eq v_test4 (lit 0x0)\n              (lt',
+            ('BindExportLaw', 'BindExportsFlow', 'eq v_test4 (lit bvZero)\n              (lt',
              'eq v_test4 v_test4\n              (lt', 'bkExportLaw'),
             ('BindArgumentLaw', 'BindArgumentsFlow', 'eq v_ok9 (lit 0x0)',
              'eq v_ok7 (lit 0x0)', 'bkArgumentLaw'),
@@ -178,7 +178,8 @@ class LinkedBytes(unittest.TestCase):
         arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
         profile = self.work / 'LinkProfile.form'
         template = profile.read_text()
-        out = self.work / 'checked.s'
+        # Several independent modules can be challenged in the same test.
+        out = self.work / (target + '.checked.s')
 
         def compile_binder(*, baseline=False):
             # The import order is deliberate. Check the positive control
@@ -259,27 +260,24 @@ class LinkedBytes(unittest.TestCase):
                   ('BindLeafLaw', 'sat count (sat i depth)', 'sat count depth'))
 
     def test_export_implementation(self):
-        order = ('BindExports', 'BindExportLaw', 'BindStampLaw', 'BindExportsFlow', 'BindPass', 'Words')
+        order = self.proof_order('BindExports')
         challenge = self.admitted_binder(order, [
             'ArchFlow_bkCommit', 'ArchFlow_bkThm', 'ArchFlow_bkDef',
             'ArchLaw_bkTheoremLaw', 'ArchLaw_bkDefinitionLaw'])
         challenge('bzStampCommit',
                   ('BindExports', 'if tag != kind goto bad', 'if tag != tag goto bad'),
-                  ('BindExportsFlow', 'eq v_tag4 in_kind', 'eq v_tag4 v_tag4'))
+                  ('BindPostedFlow', 'eq v_tag4 in_kind', 'eq v_tag4 v_tag4'))
         challenge('bkTheoremLaw',
                   ('BindExports', 'ty = load64 decl 8', 'ty = load64 decl 16'),
-                  ('BindExportsFlow', 'read64 v_decl0 (lit 0x8) (fun (v_ty2',
-                   'read64 v_decl0 (lit 0x10) (fun (v_ty2'))
+                  ('BindPostedFlow', 'read64 v_decl0 (lit bvEight) (fun (v_ty2',
+                   'read64 v_decl0 (lit bvSixteen) (fun (v_ty2'))
         challenge('bkDefinitionLaw',
                   ('BindExports', 'body = load64 decl 16', 'body = load64 decl 8'),
-                  ('BindExportsFlow', 'read64 v_decl0 (lit 0x10) (fun (v_body2',
-                   'read64 v_decl0 (lit 0x8) (fun (v_body2'))
+                  ('BindPostedFlow', 'read64 v_decl0 (lit bvSixteen) (fun (v_body2',
+                   'read64 v_decl0 (lit bvEight) (fun (v_body2'))
 
     def test_consumer_implementation(self):
-        order = ('BindSpine', 'BindSpineLaw', 'BindPairLaw', 'BindHeadLaw', 'BindConsumerLaw',
-                 'BindSpineFlow', 'BindPass', 'BindApplyLaw', 'BindStampLaw', 'BindCall', 'Words',
-                 'BindDomainFlow', 'BindExportsFlow', 'BindTelescopeLaw', 'BindSubstLaw',
-                 'BindPath', 'BindDebt', 'BindCells', 'BindWalkLaw', 'BindLeafLaw')
+        order = self.proof_order('BindSpine')
         challenge = self.admitted_binder(order, [
             'ArchFlow_bksBinders_loop', 'ArchFlow_bksHead_loop', 'ArchFlow_bkSpine',
             'ArchLaw_bkSpineLaw', 'ArchLaw_bkSpineEntryLaw', 'ArchLaw_bkPairsLaw',
@@ -298,28 +296,41 @@ class LinkedBytes(unittest.TestCase):
                   ('BindSpineLaw', 'lit 0x16', 'lit 0x15'))
 
     def test_binder_implementation(self):
-        order = ('BindMain', 'BindMainLaw', 'BindMainFlow', 'BindPass', 'Words')
+        order = self.proof_order('BindMain')
         challenge = self.admitted_binder(order, ['ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
         guard = ('BindMain', 'ok = call bstStable\nif ok == 0 goto fail',
                  'ok = call bstStable\nif sectors == 0 goto fail')
         challenge('ArchFlow_bindMain_direct', guard)
-        challenge('bcPublish', guard, ('BindMainFlow', 'eq v_ok42 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+        challenge('bcPublish', guard, ('BindCommandBlockFlow', 'eq v_ok42 (lit bvZero)', 'eq v_sectors36 (lit bvZero)'))
         challenge('bcPublish',
                   ('BindMain', 'ok = call bindReview\nif ok == 0 goto fail',
                    'ok = call bindReview\nif sectors == 0 goto fail'),
-                  ('BindMainFlow', 'eq v_ok46 (lit 0x0)', 'eq v_sectors36 (lit 0x0)'))
+                  ('BindCommandBlockFlow', 'eq v_ok46 (lit bvZero)', 'eq v_sectors36 (lit bvZero)'))
+
+        challenge('bcPublish',
+                  ('BindMain', 'ok = call bgFinish\nif ok == 0 goto fail',
+                   'ok = call bgFinish\nif sectors == 0 goto fail'),
+                  ('BindCommandBlockFlow', 'eq v_ok48 (lit bvZero)', 'eq v_sectors36 (lit bvZero)'))
 
         # Even a valid, unrelated theorem with the right name cannot
         # discharge the mandatory law.
         law = (self.work / 'BindMainLaw.form').read_text()
         _, old = law.split('theorem bcPublish : BCPublish :=')
+        other = 'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n'
+        start = 'theorem bcPublish : BCPublish :='
+        # The exit proof now calls the publication theorem directly.
+        challenge('byExitRule', ('BindMainLaw', start + old, other))
+        # Supply that caller with a separate copy of the original proof.
+        # The profile must still check bcPublish itself at the exact type.
         challenge('ArchLaw_bcPublish',
-                  ('BindMainLaw', 'theorem bcPublish : BCPublish :=' + old,
-                   'theorem bcPublish : forall (P : Prop), P -> P := fun (P : Prop) (h : P) => h\n'))
+                  ('BindMainLaw', start + old, other + '\ntheorem savedPublish : BCPublish :=' + old),
+                  ('BindExit', 'bcPublish V (BXCode V S)', 'savedPublish V (BXCode V S)'))
 
     def test_replay_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindReplay'), [
-            'ArchFlow_bvJudge_witness', 'ArchLaw_bvSound', 'ArchLaw_bvAccept', 'ArchLaw_bvLocate'])
+            'ArchFlow_bvJudge_witness', 'ArchLaw_bvSound', 'ArchLaw_bvAccept', 'ArchLaw_bvLocate',
+            'ArchLaw_vrTransfer', 'ArchLaw_vrSim', 'ArchLaw_vrAllocation',
+            'ArchLaw_bgLinked', 'ArchLaw_bgInvocation'])
         # A checker that compares the inferred type to itself is not a
         # checker of the requested statement. Re-pin the code AND plan.
         wrong = ('BindReplay', 'bvSame actual ty 8192', 'bvSame actual actual 8192')
@@ -328,34 +339,1801 @@ class LinkedBytes(unittest.TestCase):
                   ('BindReplayFlow', 'use_bvSame v_actual11 in_ty', 'use_bvSame v_actual11 v_actual11'))
         challenge('brReplay',
                   ('BindReplay', 'table = table + 24', 'table = table + 48'),
-                  ('BindReplayFlow', 'plus in_table (lit 0x18)', 'plus in_table (lit 0x30)'))
+                  ('BindReplayFlow', 'plus in_table (lit bvStride)', 'plus in_table (lit bpDigitWord)'))
+
+        challenge('vrTransferLaw',
+                  ('BindReplay', 'bvJudge decl 16384', 'bvJudge decl 16385'),
+                  ('BindReplayFlow', 'use_bvJudge in_decl (lit bvRetryLimit)',
+                   'use_bvJudge in_decl (lit 0x4001)'))
+
+    def test_complete_application(self):
+        # Re-pin the implementation alone, and then the implementation
+        # and its plan together. The second check must use the first
+        # proof as an operand, not a flag or another accepted theorem.
+        challenge = self.admitted_binder(self.proof_order('BindConclude'), [
+            'ArchFlow_boRemember', 'ArchFlow_boRequire', 'ArchFlow_boShape',
+            'ArchLaw_boStored', 'ArchLaw_boLinked'])
+        wrong = ('BindConclude', 'bgApply producer proof report target',
+                 'bgApply producer report report target')
+        challenge('ArchFlow_boRequire', wrong)
+        challenge('boRequireLaw', wrong, ('BindConcludeFlow', 'use_bgApply v_producer4 v_proof0',
+                                          'use_bgApply v_producer4 v_report3'))
+        challenge('boShapeLaw', ('BindConclude', 'bkNode 4 prior right', 'bkNode 4 report right'),
+                  ('BindConcludeFlow', 'use_bkNode (lit bvFour) in_prior', 'use_bkNode (lit bvFour) in_report'))
+        challenge('boStartLaw', ('BindConclude', 'bgKeep 56 name 7', 'bgKeep 64 name 7'),
+                  ('BindRememberFlow', 'use_bgKeep (lit boRightWord)', 'use_bgKeep (lit boEndWord)'))
+        challenge('djLinkedRule', ('BindJoinRule', 'show producer proof report', 'show producer a report'))
+
+    def test_graft_implementation(self):
+        # A shape-preserving re-pin must not rescue the wrong argument,
+        # a false hit on the lookup key, or a bypass of the last guard.
+        challenge = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchFlow_dgName', 'ArchFlow_dgName_loop', 'ArchFlow_dgName_next',
+            'ArchFlow_dgTerms', 'ArchLaw_dgLookup', 'ArchLaw_dgRoute'])
+        wrong = ('BindExports', 'bgApply f a b g', 'bgApply f a a g')
+        challenge('ArchFlow_dgTerms', wrong)
+        challenge('dgRoute', wrong,
+                  ('BindGraftFlow', 'use_bgApply v_f1 v_a4 v_b7', 'use_bgApply v_f1 v_a4 v_a4'))
+        challenge('dgVisitLaw', ('BindExports', 'if k != key goto next', 'if k != k goto next'),
+                  ('BindGraftFlow', 'eq v_k11 in_key', 'eq v_k11 v_k11'))
+        challenge('dgVisitLaw', ('BindExports', 'if found != 0 goto bad', 'if p != 0 goto bad'),
+                  ('BindGraftFlow', 'eq in_found (lit bvZero)', 'eq in_p (lit bvZero)'))
+        challenge('dgSearch', ('BindExports', 'key = call bkWord name len', 'key = call bkWord name name'),
+                  ('BindGraftFlow', 'use_bkWord in_name in_len', 'use_bkWord in_name in_name'))
+        final = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bgEndLaw'])
+        final('bgEndLaw', ('BindFinal', 'if proof != 0 goto done', 'if ok != 0 goto done'),
+              ('BindFinalFlow', 'eq v_proof12 (lit bvZero)', 'eq v_ok8 (lit bvZero)'))
+
+    def test_joint_implementation(self):
+        # The result must be the closed application of the three actual
+        # proofs. A correct local check of the wrong term is insufficient.
+        challenge = self.admitted_binder(self.proof_order('BindFinal'), [
+            'ArchFlow_bgShape', 'ArchFlow_bgApply', 'ArchFlow_bgFinish',
+            'ArchLaw_bgRecord', 'ArchLaw_bgRetain', 'ArchLaw_bgApplyLaw',
+            'ArchLaw_bgShapeLaw', 'ArchLaw_bgEndLaw', 'ArchLaw_boYield'])
+        wrong = ('BindFinal', 'bkNode 6 partial second', 'bkNode 6 partial first')
+        challenge('ArchFlow_bgApply', wrong)
+        challenge('boYield', wrong,
+                  ('BindFinalFlow', 'v_partial0 in_second', 'v_partial0 in_first'))
+        challenge('boYield', ('BindFinal', 'return proof', 'return ok'),
+                  ('BindFinalFlow', 'ret v_proof2', 'ret v_ok6'))
+        challenge('bgShapeLaw', ('BindFinal', 'bkThm second', 'bkThm first'),
+                  ('BindFinalFlow', 'use_bkThm in_second', 'use_bkThm in_first'))
+        challenge('bgEndLaw', ('BindFinal', 'goal = load64 slot 32', 'goal = load64 slot 24'),
+                  ('BindFinalFlow', 'at_bgBook (lit bpSpaceWord)', 'at_bgBook (lit bvStride)'))
+        challenge('bgRetain', ('BindFinal', 'store64 slot ref', 'store64 slot d'),
+                  ('BindFinalFlow', 'write64 v_slot1 (lit bvZero) v_ref4', 'write64 v_slot1 (lit bvZero) v_d5'))
+        challenge('bgRecord', ('BindFinal', 'bgKeep 32 name 7', 'bgKeep 24 name 7'),
+                  ('BindFinalFlow', 'use_bgKeep (lit bpSpaceWord)', 'use_bgKeep (lit bvStride)'))
+        self.check_mutations([
+            ('BindJoined', 'BindJoinRule', 'live there eq', 'live here ep', 'boBuild'),
+            ('BindJoined', 'BindJoinRule', 'decl reply trace', 'proof reply trace', 'boBuild'),
+            ('BindJoined', 'BindJoined', 'bgJudged V lit (image t) plus sat less keep book -> P) =>',
+             'bgJudged V lit (image s) plus sat less keep book -> P) =>', 'bgInvocation')])
+
+    def test_memory_instance(self):
+        # Recompute the dependency pin. The actual byte and word operations
+        # must still implement the reader and the disjoint queue views.
+        challenge = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_bmReal', 'ArchLaw_byBundle'])
+        challenge('bmPoint', ('BindOctets', 'q (f i) x', 'q (f p) x'))
+        challenge('bmWrites', ('BindByteBus', 's (plus a o) (split x)', 's (plus a a) (split x)'))
+        challenge('bmQueue', ('BindPlanes', 'q x (s q (BSZero V))', 'q p (s q (BSZero V))'))
+        challenge('bmImmutable', ('BindProtection', 'let field := lit bvSixteen;', 'let field := lit bvZero;'))
+        challenge('bmReal', ('BindRealized', 'choose s cur z x cell z', 'choose s cell z x cur z'))
+        challenge('bmPlain', ('BindByteBus', '(at bvTwo) (at bvThree)', '(at bvTwo) (at bvTwo)'))
+        challenge('bmByteStep', ('BindByteBus', 'q (split x (lit bvZero))', 'q (split a (lit bvZero))'))
+        challenge('bmProjection', ('BindOctetView', 'bmByteEdit V plus sel r p o x', 'bmByteEdit V plus sel r o p x'))
+        self.check_mutations([
+            ('BindComplete', 'BindComplete', 'active cell cur table log',
+             'active cur cell table log', 'bgPhysical')])
+
+    def test_trial_stores(self):
+        # First challenge the lowered programs. Then change the programs
+        # and their plans together: the local transition proof must fail.
+        local = self.admitted_binder(self.proof_order('BindFresh'), [
+            'ArchFlow_bvReset', 'ArchFlow_bvNext', 'ArchLaw_dvResetLaw',
+            'ArchLaw_dvNextLaw', 'ArchLaw_dvNewLaw'])
+        wrong = ('BindFresh', 'store64 p quota', 'store64 p 0')
+        local('ArchFlow_bvReset', wrong)
+        local('dvResetLaw', wrong, ('BindFreshFlow', 'write64 at_bvQuota (lit bvZero) in_quota',
+                                    'write64 at_bvQuota (lit bvZero) (lit bvZero)'))
+        wrong = ('BindFresh', 'left = left - 1', 'left = depth - 1')
+        local('ArchFlow_bvNext', wrong)
+        local('dvNextLaw', wrong, ('BindFreshFlow', 'sat v_left2 (lit bvOne)', 'sat in_depth (lit bvOne)'))
+        local('dvNewLaw', ('BindWorkPool', 'step v q (lit bvSixteen) b', 'step v q (lit bvSixteen) a'))
+        rank = self.admitted_binder(self.proof_order('BindEquality'), [
+            'ArchFlow_bvRank_loop', 'ArchLaw_dvAccount'])
+        wrong = ('BindEquality', 'loop:\ndepth = call bvNext depth\nif depth == 0 goto rigid',
+                 'loop:\ndepth = call bvNext t\nif depth == 0 goto rigid')
+        rank('ArchFlow_bvRank_loop', wrong)
+        rank('dvRankLaw', wrong, ('BindEqualityFlow',
+                                  '  use_bvNext in_depth (fun (v_depth1 : V) =>\n    eq v_depth1',
+                                  '  use_bvNext in_t (fun (v_depth1 : V) =>\n    eq v_depth1'))
+
+    def test_trial_lifetime(self):
+        # A later missed write and a new field's address must refer
+        # to the very same continuation and heap, not just some image.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_dvSweep', 'ArchLaw_dvCarry', 'ArchLaw_dvWindow'])
+        trial('dvWindowBack', ('BindWorkWindow', 'step s p i x base miss', 'step s p i i base miss'))
+        trial('dvCarry', ('BindWorkCarry', 'back s', 'back t'))
+        trial('dvLoadLaw', ('BindWorkFields', 'gaps m (back exit) a seen',
+                            'gaps m (back exit) p seen'))
+        trial('dvUseLaw', ('BindWorkCalls', 'other (mid exit)', 'other exit'))
+        trial('dvResult', ('BindWorkProof', 'transfer r second', 'transfer l second'))
+        trial('dvBegin', ('BindWorkProof', 'use y (w m) (fun', 'use y (w s) (fun'))
+        trial('dvSweep', ('BindWorkAll', 'watch d quota initial reply attempt',
+                          'watch d d initial reply attempt'))
+
+    def test_trial_address(self):
+        # Replay must use the finite, exact selector and zero offset of
+        # this board. Rows and retries may not pick another bit relation.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), ['ArchLaw_fyBoard', 'ArchLaw_fySweep'])
+        trial('fyDistinct', ('BindTrialDistinct', 'out cancel diff zero',
+              'out cancel diff rise'))
+        trial('fySelect', ('BindTrialWired', 'BSFinite V V s rel) bits',
+              'BSFinite V V s rel) exact'))
+        trial('fyBus', ('BindTrialMatched', 'pick isolated finite exact zero',
+              'pick isolated exact finite zero'))
+        trial('fyPrepare', ('BindTrialPrepared', 'give (bdEqual V lit bit) finite exact zero',
+              'give less finite exact zero'))
+        trial('fyPrepare', ('BindTrialPrepared', 'finish split watch codec',
+              'finish split may codec'))
+        trial('fySweep', ('BindTrialSupply', 'give bits finite exact zero',
+              'give less finite exact zero'))
+        trial('fySweep', ('BindTrialSupply', 'initial reply join low board',
+              'image reply join low board'))
+
+        rows = self.admitted_binder(self.proof_order('BindRole'), ['ArchLaw_drAccess'])
+        rows('drProject', ('BindRowProject', 'append V lit plus zone sel s zero',
+              'append V lit plus zone sel t zero'))
+        rows('drProject', ('BindRowProject', 'brSelector V V sel bits finite exact',
+              'brSelector V V sel less finite exact'))
+        rows('drProject', ('BindRowProject', 'give sel bits s t tail pool finite exact',
+              'give sel bits s t tail pool exact finite'))
+        rows('drResult', ('BindRowDecision', 'zone join low sel tail pool work limit inside',
+              'zone join low sel tail work pool limit inside'))
+
+        final = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmSupply', 'ArchLaw_fzLower'])
+        final('fzLower', ('BindTrialObserved', 'done bits finite exact zero',
+              'done less finite exact zero'))
+        final('dmJudgeLaw', ('BindLastRetried', 'brSelector V V sel bits finite exact',
+              'brSelector V V sel keep finite exact'))
+        final('dmJudgeLaw', ('BindLastRetried', 'pass sel bits (image s) (image t)',
+              'pass sel bits (image t) (image s)'))
+        final('dmConcrete', ('BindLastActual', 'tail arena work limit end room chain cells',
+              'tail work arena limit end room chain cells'))
+
+    def test_trial_wiring(self):
+        # Derive the collision-free eight-lane board, cold start and
+        # carried trials; distinguish bad terms from stale input pins.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fyBoard', 'ArchLaw_fyBoot', 'ArchLaw_fySweep'])
+        trial('fyAdvance', ('BindTrialDigit', 'step p i (fun',
+              'step p p (fun'))
+        trial('fyLane', ('BindTrialLanes', 'f h5;',
+              'f h4;'))
+        trial('fyNoAlias', ('BindTrialApart', 'cancel i p a',
+              'cancel i a p'))
+        trial('fyDistinct', ('BindTrialDistinct', 'at p hp j hj',
+              'at a ha j hj'))
+        trial('fySelect', ('BindTrialWired', '(lit bvOne) apart',
+              '(lit bvZero) apart'))
+        trial('fyBus', ('BindTrialMatched', 'fyAligned V lit low))',
+              'fyAligned V lit inc))'))
+        trial('fyCold', ('BindTrialCold', 'inc low bit join split sel laws pins',
+              'inc inc bit join split sel laws pins'))
+        trial('fyPrepare', ('BindTrialPrepared', 'image tail pool work limit may watch d quota initial reply;',
+              'initial tail pool work limit may watch d quota initial reply;'))
+        trial('fyBoard', ('BindTrialSocket', 'bdHardware bmDecide brSelector',
+              'bdHardware bmDecide bmDecide'))
+        trial('fySweep', ('BindTrialSupply', 'initial reply join low run P',
+              'image reply join low run P'))
+        trial('fyBoot', ('BindTrialSupply', 'fyCold fyBoard fxBoardLaw',
+              'fyCold fyBoard fyBoard'))
+
+    def test_scratch_capacity(self):
+        # The stride, outer capacity, and starting cursor must be for
+        # the very same allocation. The failure arm needs no next slot.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgCapacity', 'ArchLaw_fxMore', 'ArchLaw_fxAccount'])
+        trial('fgWeak', ('BindScratchWeak', 'climb a b ab below',
+              'climb a a ab below'))
+        trial('fgBack', ('BindScratchBack', 'climb b a ba below',
+              'climb a a ba below'))
+        trial('fgFit', ('BindScratchFit', 'lower v u hv h',
+              'lower v v hv h'))
+        trial('fgClimbLaw', ('BindScratchClimb', 'atY x xy w step',
+              'atY x xy x step'))
+        trial('fgInner', ('BindScratchInner', 'oe h eh hw',
+              'oe e eh hw'))
+        trial('fgWhole', ('BindScratchWhole', 'cap limit n at below',
+              'cap limit w at below'))
+        trial('fgWhole', ('BindScratchWhole', 'w (inc w) small larger',
+              'w (inc w) larger larger'))
+        trial('fgBound', ('BindScratchBound', 'd outer fin n here',
+              'd outer fin cap here'))
+        trial('fxNewLaw', ('BindTrialNew', 'amount V lit plus less (src h)',
+              'amount V lit plus less h'))
+        trial('fgBound', ('BindScratchScale', 'grid cap -> P',
+              'grid z -> P'))
+        trial('fxNewLaw', ('BindTrialActions', 'less n (lit bvPoolLimit) -> fgScale',
+              'less n h -> fgScale'))
+
+    def test_trial_selector(self):
+        # Use the byte board for reset, then check the same selector
+        # in all recursive calls (the flat reference uses an explicit pair).
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgBegin', 'ArchLaw_fxAccount', 'ArchLaw_fxSweep',
+            'ArchLaw_fyBoot', 'ArchLaw_fySweep', 'ArchLaw_dvSweep'])
+        trial('fxAccount', ('BindWorkAll', 'away p q x y different',
+              'away p q y x different'))
+        trial('fxAccount', ('BindWorkAll', 's reply attempt hit miss I J',
+              's reply attempt miss hit I J'))
+        trial('dvFold', ('BindWorkFold', 'back gaps hit miss opJudge',
+              'back gaps miss hit opJudge'))
+        trial('dvDoJudge', ('BindWorkReplay', 'sel may ready hit miss tail',
+              'sel may ready miss hit tail'))
+        trial('fgOpenLaw', ('BindScratchOpen', '(image t) hit miss init proof',
+              '(image t) miss hit init proof'))
+        trial('fxSweep', ('BindTrialSweep', 'attempt select start I edit',
+              'attempt apart start I edit'))
+        trial('fyCold', ('BindTrialCold', 'start reply attempt select',
+              'start reply attempt isolated'))
+        trial('dvSweep', ('BindWorkAll', 'watch d quota initial reply attempt select',
+              'watch d quota initial reply attempt edit'))
+
+    def test_trial_word_laws(self):
+        # Reset carries the board selector laws through the entire attempt.
+        # Allocation recovers arithmetic only after the capacity check.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgAllocation', 'ArchLaw_fgPaid', 'ArchLaw_fxMore', 'ArchLaw_fxAccount'])
+        trial('fgArithmetic', ('BindScratchNumbers', 'sums V z inc plus reach',
+              'sums V e inc plus reach'))
+        trial('fgArithmetic', ('BindScratchNumbers', 'order V z inc reach',
+              'order V w inc reach'))
+        trial('fgArithmetic', ('BindScratchNumbers',
+              'hit miss strict trans zero assoc cancel',
+              'hit miss strict trans zero assoc assoc'))
+        trial('fgOpenLaw', ('BindScratchOpen', 'pack endGood hit miss now',
+              'pack endGood miss hit now'))
+        trial('fgFund', ('BindScratchFund', 'may watch h pool a;',
+              'may watch h pool p;'))
+        trial('fgFund', ('BindScratchFund', 'k valid hit miss fresh',
+              'k valid miss hit fresh'))
+        trial('fgFund', ('BindScratchFund', 'k miss paid limit',
+              'k hit paid limit'))
+        trial('fgDebit', ('BindScratchPayDebit', 'h pool slot s outside apart bound',
+              'h pool slot next outside apart bound'))
+        trial('fgGrants', ('BindScratchGrants', 'room -> fgWords',
+              'less q (lit bvPoolLimit) -> fgWords'))
+        trial('fgEnd', ('BindScratchExit', 'sites V lit plus less sel pool n words',
+              'sites V lit plus less sel pool r words'))
+        trial('fxNewLaw', ('BindTrialNew', 'sel hit miss (scale fits)',
+              'sel miss hit (scale fits)'))
+        trial('fxNewLaw', ('BindTrialNew', 'advance V lit plus less sel tail pool k a b src r dst',
+              'advance V lit plus less sel tail pool k b a src r dst'))
+        trial('fxNewLaw', ('BindTrialNew', 'sel may watch h pool (src h) (words fits)',
+              'sel may watch h pool (dst h) (words fits)'))
+        trial('dvBegin', ('BindWorkProof', 'fgLive V S bus lit plus less sel ptr',
+              'fgLive V S bus lit plus less sel (lit bvZero)'))
+
+    def test_cursor_history(self):
+        # Begin from the actual reset, not an assumed aligned cursor.
+        # Challenge successful and exhausted allocation separately.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgBegin', 'ArchLaw_fgAccess', 'ArchLaw_fxMore', 'ArchLaw_fxAccount'])
+        trial('fgZero', ('BindScratchZero', 'hit h z (m h)',
+              'hit h q (m h)'))
+        trial('fgZero', ('BindScratchZero', 'miss h (plus work z) dw budget',
+              'miss h (plus work z) dw q'))
+        trial('fgZero', ('BindScratchZero', 'miss h (plus limit z) dl q',
+              'miss h (plus limit z) dl budget'))
+        trial('fgOpenLaw', ('BindScratchOpen', '(image s) x (image t) hit miss init proof',
+              '(image s) x (image s) hit miss init proof'))
+        trial('fgFund', ('BindScratchFund', 'miss h a diff x',
+              'miss h a diff i'))
+        trial('fgPowerLaw', ('BindScratchPower', 'sel may watch tail pool write',
+              'sel may watch tail tail write'))
+        trial('fgProgress', ('BindScratchProgress', 'step n fits (p I base step)',
+              'step z fits (p I base step)'))
+        trial('fgProgress', ('BindScratchProgress', 'hit h next (w h)',
+              'hit h n (w h)'))
+        trial('fgProgress', ('BindScratchProgress', 'done (goal t) (fun (heap : BCIdent H s t)',
+              'done (goal s) (fun (heap : BCIdent H s t)'))
+        trial('fxNewLaw', ('BindTrialNew', 'src r dst words current',
+              'src r src words current'))
+        trial('dvReserveLaw', ('BindWorkProof', 'ready tail pool tag a b;',
+              'ready pool tail tag a b;'))
+        trial('dvBegin', ('BindWorkProof', 'link s y m first start',
+              'link s y t first start'))
+
+    def test_meter_scope(self):
+        # A debit may not consume the allocator cursor or invalidate
+        # a saved field. Use both the ordinary and the probe store.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fgPaid', 'ArchLaw_fxCharge', 'ArchLaw_fxAccount'])
+        trial('fgPrivate', ('BindScratchPayPrivate', 'apart i (bound i live)',
+              'apart i (bound h live)'))
+        trial('fgStable', ('BindScratchPayStable', 'miss h (plus p i)',
+              'miss h (plus p x)'))
+        trial('fgDebit', ('BindScratchPayDebit', 's p i x miss skip',
+              's p i i miss skip'))
+        trial('fxLocalLaw', ('BindTrialStore', 'tail pool h p i x meter',
+              'tail pool h p i i meter'))
+        trial('dvStoreLaw', ('BindWorkStores', 'tail pool m p i x rate',
+              'tail pool m i p x rate'))
+        trial('fxNextLaw', ('BindTrialNext', 'lit less tail pool stores work z',
+              'lit less pool tail stores work z'))
+        trial('fxRankLaw', ('BindTrialRank', 'tail pool work q ready',
+              'tail tail work q ready'))
+        trial('dvDoProbe', ('BindWorkEquality', 'edit back lit less tail pool (fgSpend',
+              'edit back lit less tail work (fgSpend'))
+
+    def test_scratch_window(self):
+        # Old-prefix safety and the three exit reads are derived facts.
+        # No post-state, or list of approved writes, is supplied here.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), ['ArchLaw_fxMore'])
+        trial('fgSites', ('BindScratchSites', 'assoc pool n s',
+              'assoc pool n e'))
+        trial('fgHead', ('BindScratchHeader', 'gap w win sw',
+              'gap v win sw'))
+        trial('fgCarry', ('BindScratchMove', 'unpack s a old',
+              'unpack t a old'))
+        trial('fgProtect', ('BindScratchProtect', 'cancel pool j i',
+              'cancel pool i j'))
+        trial('fgStore', ('BindScratchStore', 'miss h u',
+              'miss p u'))
+        trial('fgTick', ('BindScratchTick', 'off i (bound i',
+              'off n (bound i'))
+        trial('fgGrants', ('BindScratchGrants', 'field d b v words',
+              'field d a v words'))
+        trial('fgEnd', ('BindScratchExit', 'hit h next (w h)',
+              'hit h n (w h)'))
+
+    def test_trial_bytes(self):
+        # Project stores, missed reads, calls, work debits and fresh
+        # allocations from the same runs. Re-signing a different word or
+        # byte image must fail at that proof, not at a stale digest.
+        trial = self.admitted_binder(self.proof_order('BindEvaluate'), [
+            'ArchLaw_fxAccount', 'ArchLaw_fxBoardLaw', 'ArchLaw_fxSweep',
+            'ArchLaw_fxStart', 'ArchLaw_fxCharge', 'ArchLaw_fxLevel', 'ArchLaw_fxMore'])
+        trial('fxHit', ('BindTrialHit', 'select b a (split x)',
+              'select b a (split a)'))
+        trial('fxMiss', ('BindTrialMiss', 'sep i j storeLane readLane',
+              'sep j i storeLane readLane'))
+        trial('fxThrough', ('BindTrialThrough', 'isolated a p la lp ne',
+              'isolated p a lp la ne'))
+        trial('fxHardware', ('BindTrialHardware', 'select isolated s a x clean ok',
+              'select isolated s a a clean ok'))
+        trial('fxPeekLaw', ('BindTrialFetch', 'read s (plus p i) good legal',
+              'read s (plus p p) good legal'))
+        trial('fxUse', ('BindTrialFetch', 'join v (fxImage V S bus u) first tail',
+              'join v (fxImage V S bus s) first tail'))
+        trial('fxSaveLaw', ('BindTrialStore', 'stores s (plus p i) x good legal',
+              'stores s (plus p i) i good legal'))
+        trial('fxResetLaw', ('BindTrialReset', 'step limit z q a b',
+              'step limit z n a b'))
+        trial('fxNextLaw', ('BindTrialNext', 'tail pool stores work z (sat n one)',
+              'tail pool stores work z (sat d one)'))
+        trial('fxRankLaw', ('BindTrialRank', 'jump (Rword a d) s x t',
+              'jump (Rword d a) s x t'))
+        trial('fxAllocLaw', ('BindTrialSlot', 'q (lit bvSixteen) b lt rt',
+              'q (lit bvSixteen) a lt rt'))
+        trial('fxNewLaw', ('BindTrialNew', 'words layout safe projected',
+              'words layout safe step'))
+        trial('fxAccount', ('BindWorkAll', 'ready t tail pool work limit may watch d quota s reply attempt',
+              'ready t tail pool work limit may watch d d s reply attempt'))
+        trial('fxSweep', ('BindTrialSweep', 'ready image tail pool work limit may watch d quota initial reply',
+              'ready image tail pool limit work may watch d quota initial reply'))
+        trial('fxSweep', ('BindTrialSweep', 'ready image tail pool work limit may watch d quota initial reply',
+              'ready image tail pool work limit may watch d quota image reply'))
+
+    def test_paid_trials(self):
+        # The observed replay must use the actual trial result, including
+        # its updated scratch heap after a failed short attempt.
+        rows = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_drAccess', 'ArchLaw_fzFirst', 'ArchLaw_fzCell'])
+        rows('drProject', ('BindRowRun', 'sel t tail pool work limit (drSafe',
+                           'sel s tail pool work limit (drSafe'))
+        rows('drProject', ('BindRowRun', 'sel t tail pool work limit (drSafe',
+                           'sel t tail pool work work (drSafe'))
+        rows('drStepRead', ('BindRowScan', '(fxRam V s) (plus p i)',
+              '(fxRam V s) (plus p p)'))
+        rows('drStepRead', ('BindRowScan', '(fxRam V s) (plus p i)',
+              '(fxLine V s) (plus p i)'))
+        rows('fzFirst', ('BindRowBegin', 'before p i)))',
+              'before p p)))'))
+        rows('fzCell', ('BindRowCell', 'clean (plus p i) aligned',
+              'clean (plus p p) aligned'))
+        rows('drProject', ('BindRowProject', 'pack exit stable',
+              'pack entry stable'))
+        rows('drLast', ('BindRowLast', 'fxRam V s) (plus p i);',
+              'fxRam V s) (plus p z);'))
+        rows('drStepRead', ('BindRowStep', 'cell V lit load plus zone join low s p i ok',
+              'cell V lit load plus zone join low s p p ok'))
+        rows('drResult', ('BindRowDecision', 'first V lit load plus zone join low before image',
+              'first V lit load plus zone join low (fxLine V s) image'))
+        rows('drRetry', ('BindRowRetry', 'pass d limit m b u', 'pass d limit s b u'))
+        rows('drAppend', ('BindRowAppend', 'step s q (lit bvZero) x', 'step s q (lit bvZero) p'))
+        rows('drStep', ('BindRowStep', '(a take p m) (give z)', '(a take p n) (give z)'))
+        rows('drLoops', ('BindRowLoop', 'sat mul less keep zone join low test a b valid',
+                         'sat mul less zone zone join low test a b valid'))
+        rows('drResult', ('BindRowDecision', 'ex rt test scan b role table n',
+                          'ex rt test scan b role table role'))
+        rows('drAccess', ('BindRowProof', '(drWeaken machine result)', '(drWeaken machine protect)'))
+        self.check_mutations([
+            ('BindPackage', 'BindPackage', '(djMachine guide) project (djReader guide)',
+             '(djMachine guide) forget (djReader guide)', 'boCompose')])
+
+    def test_trial_attachment(self):
+        # Both counters and the input of the retry must agree with the
+        # exact application. A grammar proof is not a machine proof.
+        calls = self.admitted_binder(self.proof_order('BindEvaluate'), ['ArchLaw_dvSweep'])
+        calls('dvDoProbe', ('BindWorkEquality', 'step limit work inX', 'step work limit inX'))
+        calls('dvFold', ('BindWorkFold', 'dvDoJudge V S bus lit plus sat less sel ready image tail pool work limit',
+                         'dvDoJudge V S bus lit plus sat less sel ready image tail pool limit work'))
+        pair = self.admitted_binder(self.proof_order('BindReindex'), ['ArchLaw_diCombine'])
+        pair('diCombine', ('BindMacroReceipt', '(diReader opened project) sweep',
+                           '(diReader opened project) project'))
+        final = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmSupply', 'ArchLaw_fzLower'])
+        final('fzLower', ('BindTrialObserved', 'fit V lit plus sat less sel (fxPair V image after)',
+              'fit V lit plus sat less sel (fxPair V image before)'))
+        final('dmJudgeLaw', ('BindLastRetried', 'tail arena work limit may d q (image s) v executed',
+                              'tail arena work limit may d q (image t) v executed'))
+        final('dmJudgeLaw', ('BindLastRetried', 'prior I start scratch intern', 'prior I start intern scratch'))
+
+    def test_heap_implementation(self):
+        challenge = self.admitted_binder(self.proof_order('BindFresh'), [
+            'ArchFlow_bvNew', 'ArchLaw_brFresh', 'ArchLaw_brStore'])
+        wrong = ('BindFresh', 'store64 q b 16', 'store64 q a 16')
+        challenge('ArchFlow_bvNew', wrong)
+        challenge('brFresh', wrong,
+                  ('BindFreshFlow', 'write64 v_q4 (lit bvSixteen) in_b',
+                   'write64 v_q4 (lit bvSixteen) in_a'))
+        self.check_mutations([
+            ('BindExecution', 'BindFlatRAM', 'k (s (add p i)) s post',
+             'k (s (add p p)) s post', 'vrLoadLaw')])
+
+    def test_scope_implementation(self):
+        # Reuse of an arbitrary stale hint must not produce a forward
+        # reference. Check depth, both fields, and the table walk too.
+        challenge = self.admitted_binder(self.proof_order('BindClosed'), [
+            'ArchFlow_bwPrior', 'ArchFlow_bwVisit_binder', 'ArchLaw_bwSeal'])
+        stale = ('BindClosed', 'if ref != p goto bad', 'if ref != ref goto bad')
+        challenge('ArchFlow_bwPrior', stale)
+        # An aligned future node is inside the arena, but not yet allocated.
+        future = ('BindClosed', 'if off >= bytes goto bad', 'if low >= bytes goto bad')
+        challenge('ArchFlow_bwResident', future)
+        challenge('bwAddrLaw', future,
+                  ('BindClosedFlow', 'lt v_off3 v_bytes10', 'lt v_low5 v_bytes10'))
+        challenge('bwAddrLaw', ('BindClosed', 'if count > 8388608 goto bad',
+                                'if off > 8388608 goto bad'),
+                  ('BindClosedFlow', 'lt (lit bvProofLimit) v_count8',
+                   'lt (lit bvProofLimit) v_off3'))
+        challenge('bwBackLaw', stale, ('BindClosedFlow', 'eq v_ref5 in_p', 'eq v_ref5 v_ref5'))
+        challenge('bwInspect',
+                  ('BindClosed', 'inner = depth + 1', 'inner = room + 1'),
+                  ('BindClosedFlow', 'plus in_depth (lit bvOne)', 'plus in_room (lit bvOne)'))
+        challenge('bwEntryStep',
+                  ('BindClosed', 'bwVisit body table i', 'bwVisit ty table i'),
+                  ('BindClosedFlow', 'use_bwVisit v_body15', 'use_bwVisit v_ty14'))
+        challenge('bwLoopStep',
+                  ('BindClosed', 'i = i + 1', 'i = n + 1'),
+                  ('BindClosedFlow', 'plus in_i (lit bvOne)', 'plus in_n (lit bvOne)'))
+
+    def test_reader_application(self):
+        # Even equal-arity branches are distinct in the combined proof.
+        self.check_mutations([
+            ('BindRouting', 'BindStepTable', '=> p_bqqTerm a b c',
+             '=> p_bqqParams a b c', 'bpChosen'),
+            ('BindRouting', 'BindStepTable', 'pick p_bqqTake p_bklSame p_bqqParams p_bqqTerm',
+             'pick p_bqqTake p_bklSame p_bqqTerm p_bqqParams', 'bpSelects'),
+            ('BindRouting', 'BindAddresses', 'cur at_bqqDomains at_bqqSlots credit cell',
+             'cur at_bqqSlots at_bqqDomains credit cell', 'bpAddresses'),
+        ])
 
     def test_rebuild_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindRebuild'), [
-            'ArchFlow_bqqCheckDecl', 'ArchLaw_bqDecl', 'ArchLaw_bqRebuild', 'ArchLaw_bqFold'])
+            'ArchFlow_bqqCheckDecl', 'ArchLaw_bqBasic', 'ArchLaw_bqDecl', 'ArchLaw_bqRebuild', 'ArchLaw_bqFold'])
         challenge('bqDecl',
                   ('BindRebuild', 'if body != t goto bad', 'if body != body goto bad'),
                   ('BindRebuildFlow', 'eq v_body33 v_t35', 'eq v_body33 v_body33'))
+        challenge('bqBasic',
+                  ('BindRebuild', 'if cursor == 0 goto bad', 'if cursor == 1 goto bad'),
+                  ('BindRebuildFlow', 'eq v_cursor1 (lit bvZero)', 'eq v_cursor1 (lit bvOne)'))
+        challenge('bqFold',
+                  ('BindRebuild', 'if now != old goto bad', 'if now != now goto bad'),
+                  ('BindRebuildFlow', 'eq v_now23 v_old12', 'eq v_now23 v_now23'))
+
+    def test_grammar_index(self):
+        # Strengthen the receipt at its own address, count and source.
+        # Neither another proof nor another successful job can supply it.
+        self.check_mutations([
+            ('BindCertificate', 'BindCertificate', 'extend u n (plus j (lit bySource)) paid',
+             'extend u size (plus j (lit bySource)) paid', 'bgDeliver'),
+            ('BindCertificate', 'BindCertificate', 'extend u n (plus j (lit bySource)) paid',
+             'extend u n j paid', 'bgDeliver'),
+            ('BindGeneral', 'BindGeneral', 'valid u (btZero V lit plus sat mul less layout)',
+             'valid u (btZero V lit sat plus mul less layout)', 'bgOnJob'),
+            ('BindGraftEnd', 'BindGraftEnd', 'keep result grammar final t nf',
+             'keep proof grammar final t nf', 'dgFinish'),
+            ('BindGraftTrial', 'BindGraftTrial', 'piece publication f grammar target prior first',
+             'piece publication g grammar target prior first', 'djLine'),
+            ('BindGraftTrial', 'BindGraftTrial', 'piece prior h i goal result checked',
+             'piece prior i i goal result checked', 'djLine'),
+            ('BindFrameInstall', 'BindFrameInstall', 'carry basis zero codec addLaw splitLaw selectLaw',
+             'carry basis zero codec addLaw splitLaw splitLaw', 'fjInstall'),
+        ])
+
+    def test_joint_language(self):
+        # The second proof must survive boRequire, the fourth must reach
+        # djSeal, and its language argument must also index the goal.
+        give = self.admitted_binder(self.proof_order('BindConclude'), ['ArchLaw_boLinked'])
+        give('boRequireLaw', ('BindConclude', 'report target\nif ok == 0 goto bad\nreturn ok',
+                              'report target\nif ok == 0 goto bad\nreturn 1'),
+             ('BindConcludeFlow', 'ret v_ok9', 'ret (lit bvOne)'))
+        select = self.admitted_binder(self.proof_order('BindFinal'), [
+            'ArchLaw_bgEndLaw'])
+        select('bgEndLaw', ('BindFinal', 'djSeal ok proof', 'djSeal ok ok'),
+               ('BindFinalFlow', 'use_djSeal v_ok8 v_proof10', 'use_djSeal v_ok8 v_ok8'))
+        join = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchFlow_djSeal', 'ArchLaw_djRoute'])
+        wrong = ('BindExports', 'bgApply publication spec grammar goal',
+                 'bgApply publication spec publication goal')
+        join('ArchFlow_djSeal', wrong)
+        join('djRoute', wrong, ('BindGraftFlow', 'v_spec1 in_grammar v_goal6',
+                                'v_spec1 in_publication v_goal6'))
+        join('djRoute', ('BindExports', 'bkNode 6 claim spec', 'bkNode 6 claim claim'),
+             ('BindGraftFlow', 'v_claim4 v_spec1', 'v_claim4 v_claim4'))
+
+        wrong = ('BindExports', 'bgApply proof port device target',
+                 'bgApply proof port port target')
+        join('ArchFlow_djSeal', wrong)
+        join('djRoute', wrong, ('BindGraftFlow', 'v_port11 v_device14 v_target21',
+                                'v_port11 v_port11 v_target21'))
+        join('djRoute', ('BindExports', 'bkNode 6 partial port', 'bkNode 6 partial spec'),
+             ('BindGraftFlow', 'v_partial19 v_port11', 'v_partial19 v_spec1'))
+
+    def test_expansion(self):
+        # A source expansion is one stateful call, not an independent
+        # successful parse or a different sequence of generated terms.
+        self.check_mutations([
+            ('BindMacroReceipt', 'BindMacroLanguage', 'introCase a b c d s v t run',
+             'introCase a b c d s v s run', 'diReader'),
+            ('BindMacroBatches', 'BindMacroBatches', 'mark x y buf',
+             'mark y x buf', 'diBatches'),
+            ('BindMacroProjection', 'BindMacroProjection', 'okExpand a b c d s',
+             'okExpand b a c d s', 'diFold'),
+            ('BindMacroProof', 'BindMacroProof', 'diEmitArgStep diEmitRuleStep',
+             'diEmitRuleStep diEmitArgStep', 'diProject'),
+            ('BindMacroRows', 'BindMacroRows', 'hn d stop family owner base row b total',
+             'hn d stop family owner base row b b', 'diFieldsNamesStep'),
+            ('BindMacroConstructorBody', 'BindMacroConstructorBody', 'okApply row top c m',
+             'okApply row top row m', 'diEmitRuleStep'),
+            ('BindMacroInput', 'BindMacroInput', 'scan stop out limit q family n s v t jump',
+             'scan stop limit out q family n s v t jump', 'diExpandNextStep'),
+            ('BindMacroIntro', 'BindMacroIntro', 'put s base (lit bvStride) a',
+             'put s base (lit bvStride) p', 'diParseIndexStep'),
+            ('BindMacroDepth', 'BindMacroDepth', 'hn p stop family owner flag d a k m v t r',
+             'hn p stop family owner flag a d k m v t r', 'diTermLoopStep'),
+            ('BindMacroConstructor', 'BindMacroConstructor', 'hr family stop base p next owner m',
+             'hr family stop base p owner next m', 'diParseUniqueStep'),
+            ('BindGraftLine', 'BindGraftLine', 'earlier g result last',
+             'earlier c result last', 'dgLine'),
+        ])
+
+    def test_expansion_implementation(self):
+        emit = self.admitted_binder(self.proof_order('BindFoldText'), [
+            'ArchFlow_bqqIEmit_rule', 'ArchLaw_diProject', 'ArchLaw_diApplied'])
+        change = ('BindFoldText', 'call bqqIApply row top c', 'call bqqIApply row top row')
+        emit('ArchFlow_bqqIEmit_rule', change)
+        emit('diEmitRuleStep', change,
+             ('BindFoldTextFlow', 'use_bqqIApply v_row46 in_top in_c',
+              'use_bqqIApply v_row46 in_top v_row46'))
+        join = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchFlow_dgMacros', 'ArchLaw_dgRoute', 'ArchLaw_dkRoute'])
+        join('dgRoute', ('BindExports', 'dgMacros proof g', 'dgMacros proof c'),
+             ('BindGraftFlow', 'use_dgMacros v_proof17 v_g13', 'use_dgMacros v_proof17 v_c10'))
+        join('dkRoute', ('BindExports', 'bgApply f earlier b g', 'bgApply f prior b g'),
+             ('BindGraftFlow', 'use_bgApply v_f1 in_earlier v_b4', 'use_bgApply v_f1 in_prior v_b4'))
+        join('dkRoute', ('BindExports', 'boShape f prior b c', 'boShape f earlier b c'),
+             ('BindGraftFlow', 'use_boShape v_f1 in_prior v_b4', 'use_boShape v_f1 in_earlier v_b4'))
+
+    def test_grammar(self):
+        # Every term subcall must belong to this run, with the actual
+        # operands and returned state. Require the named type error.
+        self.check_mutations([
+            ('BindTermProof', 'BindTermProof', 'dlTreeStep dlCloseStep',
+             'dlTreeStep dlLevelStep', 'dtProject'),
+            ('BindTermReceipt', 'BindTermReceipt', 'okParams okTerm okWrap opened',
+             'okTerm okParams okWrap opened', 'dtClose'),
+            ('BindReadScan', 'BindReadScan', 'ih tag a b slot head head s',
+             'ih tag b a slot head head s', 'dnNodeStep'),
+            ('BindReadNearest', 'BindReadNearest', 'shift (item w) z (gap w)',
+             'shift (item w) z z', 'dsNearestStep'),
+            ('BindTermGiven', 'BindTermGiven', 'make (lit bvSix) fn value w',
+             'make (lit bvSix) fn body w', 'dtLocalStep'),
+            ('BindWordBranches', 'BindWordBranches', 'trees high m2', 'trees low m2', 'dlTreeStep'),
+            ('BindTermScope', 'BindTermScope', 'hw tag stack', 'hw tag depth', 'dtLambdaStep'),
+            ('BindTermArgument', 'BindTermArgument', 'hn six f a w', 'hn six a f w', 'dtOperandStep'),
+            ('BindTermInputs', 'BindTermInputs', 'okWrap a b c d s v t run',
+             'okWrap a c b d s v t run', 'dtInputs'),
+        ])
+
+    def test_bound_input(self):
+        # Preserve the endpoints of the file call, both lexers, and the
+        # declarations (including the closure tag of a definition body).
+        self.check_mutations([
+            ('BindReaderCalls', 'BindReaderCalls', 'name p limit s y t call ok',
+             'name p limit s y s call ok', 'ddSerial'),
+            ('BindMapBatch', 'BindMapBatch', 'scan buf (sat p buf) alt', 'scan buf (sat q buf) alt', 'ddBatch'),
+            ('BindMapWalk', 'BindMapWalk', 'scan src (sat p src) tok', 'scan src (sat p src) src', 'ddWalk'),
+            ('BindMapBody', 'BindMapBody', 'foldMap (lit bvFive) z', 'foldMap (lit bvFour) z', 'ddBody'),
+            ('BindMapEntry', 'BindMapEntry', 'value (put s cur z', 'value (put s cell z', 'ddAdapt'),
+            ('BindAttached', 'BindAttached', 'entry entry read scan', 'entry entry read read', 'ddConnect'),
+            ('RecheckLibraries', 'BindRecognized', 'ddConnect ddSerial', 'ddConnect ddThread', 'ddBound'),
+        ])
+
+    def test_receipt_states(self):
+        # These are type-correct operands of the same index/state types.
+        # A count-only induction would miss a broken intermediate state.
+        self.check_mutations([
+            ('BindBasicStep', 'BindBasicStep', 'use q (lit bvEight) hq', 'use q (lit bvSeven) hq', 'bxBasicLaw'),
+            ('BindCompareStep', 'BindCompareStep', 'use named found parsed typed',
+             'use named named parsed typed', 'bxCompareLaw'),
+            ('BindExpandStep', 'BindExpandStep', 'finish r u w y k', 'finish r u u y k', 'bxExpandLaw'),
+            ('BindVisit', 'BindVisit', 'endOf s t k h seen', 'endOf s s k h seen', 'bxWitness'),
+            ('BindEntryStep', 'BindEntryStep', 'done p i k ty value u', 'done p i k ty value b', 'bxEntry'),
+            ('BindOrdered', 'BindOrdered', 'ask s t a p q files', 'ask s t s p q files', 'dxCount'),
+        ])
+
+    def test_lexical_application(self):
+        # Keep the architecture and even the execution plan synchronized:
+        # the language of accepted names must not change underneath it.
+        challenge = self.admitted_binder(self.proof_order('BindSpell'), [
+            'ArchFlow_bqqLxName_more', 'ArchLaw_dcFrontend', 'dcEmbedded', 'dcLoopStep', 'dcClassification'])
+        other = ('BindSpell', 'if n == 255 goto bad', 'if n == 254 goto bad')
+        challenge('ArchFlow_bqqLxName_more', other)
+        challenge('dcMoreStep', other, ('BindSpellFlow', 'eq in_n (lit bpOctetWord)', 'eq in_n (lit 0xfe)'))
+        challenge('dcFrontend', ('BindFrontend', 't q a lex ok', 's q a lex ok'))
+        name = ('(Plan_bqqLex_loop V R lit ret eq lt plus sat wrap mul band bor bxor shl shr\n'
+                '        quotient rem rb rh rw rd wb wh ww wd\n        (bpCall2 V S p_bqqLxName)')
+        self.check_mutations([
+            ('BindTokenWrites', 'BindTokensFlow', 'write64 in_out (lit bvSixteen) in_size',
+             'write64 in_out (lit bvSixteen) in_kind', 'dcEmitStep'),
+            ('BindTokenDispatch', 'BindTokensFlow', 'read8 v_next30', 'read8 in_p', 'dcLoopStep'),
+            ('BindTokenReader', 'BindReader', name, name.replace('p_bqqLxName', 'p_bqqLxKind'), 'dcEmbedded'),
+        ])
+
+    def test_source_walk(self):
+        # Changing both the emitter and its plan must fail on the byte
+        # copied by the DFS, not merely on the architecture digest.
+        challenge = self.admitted_binder(self.proof_order('BindLibraries'), [
+            'ArchFlow_bqqLEmit', 'ArchLaw_baFlatten', 'baAtLevel', 'baAdvance', 'baEmitCopyStep'])
+        other = ('BindLibraries', 'c = load8 p\nstore8 out c', 'c = load8 out\nstore8 out c')
+        read = 'read8 in_p (lit bvZero) (fun (v_c5 : V) =>'
+        challenge('ArchFlow_bqqLEmit_copy', other)
+        challenge('baEmitCopyStep', other, ('BindLibrariesFlow', read, read.replace('in_p', 'in_out')))
+        challenge('baFlatten', ('BindSourceWalk', 'source src limit s y t call nz',
+                                'source tok limit s y t call nz'))
+        self.check_mutations([
+            ('BindRouteScanning', 'BindRouteScanning', 'foldEdge (last u) r', 'foldEdge u r', 'baScanStep'),
+            ('BindRouteBody', 'BindRouteBody', 'readRun y limit free up', 'readRun y limit free slot',
+             'baBodyStep'),
+        ])
+
+    def test_source_reads(self):
+        # The first open must use the submitted path. Re-pin both the code
+        # and the flow before requiring the reader proof to reject it.
+        challenge = self.admitted_binder(self.proof_order('BindLibraries'), [
+            'ArchFlow_bqqClosure', 'ArchFlow_bqqLRead', 'ArchLaw_bqClosure', 'ArchLaw_btSources'])
+        other = ('BindLibraries', 'path = name', 'path = out')
+        slot = ('BindLibrariesFlow', 'at_bqqLText (lit bvOne) in_name', 'at_bqqLText (lit bvOne) in_out')
+        challenge('ArchFlow_bqqClosure', other)
+        challenge('bqClosure', other, slot)
+        challenge('btReadStep', ('BindLibraries', 'n = call bindRead path buf 131073',
+                                 'n = call bindRead buf buf 131073'),
+                  ('BindLibrariesFlow', 'use_bindRead in_path in_buf', 'use_bindRead in_buf in_buf'))
+        challenge('btSources', ('BindSourceFiles', 'k s t a y q entry moved upper',
+                                'k s a t y q entry moved upper'))
+        prefix = ('(Plan_bqqLRead V R lit ret eq lt plus sat wrap mul band bor bxor shl shr\n'
+                  '        quotient rem rb rh rw rd wb wh ww wd\n        (bpCall3 V S ')
+        self.check_mutations([
+            ('BindRootReader', 'BindReader', prefix + 'p_bindRead)', prefix + 'p_bfRead)', 'btEmbedded'),
+            ('BindRootEntry', *slot, 'btEntryStep'),
+            ('BindComplete', 'BindComplete', '(btZero V lit plus sat mul less layout)',
+             '(btZero V lit plus plus mul less layout)', 'djProcess'),
+        ])
+
+    def test_input_application(self):
+        # Follow the same log and spool reads through the combined table.
+        # A correct length alone cannot justify a different byte slice.
+        challenge = self.admitted_binder(self.proof_order('BindFiles'), [
+            'ArchFlow_bfRead_next', 'ArchLaw_brInput', 'ArchLaw_biInputs'])
+        wrong = ('BindFiles', 'p = p + n\nroom = room - n', 'p = p + room\nroom = room - n')
+        challenge('ArchFlow_bfRead_next', wrong)
+        challenge('brRdLoop', wrong, ('BindFetchFlow', 'plus in_p v_n2', 'plus in_p in_room'))
+        challenge('biStream', ('BindInputTrace', 'I (plus p n) (sat r n) b', 'I (plus p r) (sat r n) b'))
+        challenge('biAccum', ('BindFilePrefix', 'copy j inside', 'copy i inside'))
+        challenge('biInputs', ('BindInputProof', 'name ptr cap a v b run nz', 'name cap ptr a v b run nz'))
+        prefix = ('(Plan_bindRead_again V R lit ret eq lt plus sat wrap mul band bor bxor shl shr\n'
+                  '        quotient rem rb rh rw rd wb wh ww wd\n        call (bpCall3 V S ')
+        self.check_mutations([
+            ('BindInputReader', 'BindReader', prefix + 'p_bfRead)', prefix + 'p_bindRead)', 'biEmbedded')])
+        certify = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchFlow_bvInfer', 'ArchLaw_bgCompose'])
+        certify('bgCompose', ('BindComplete', 'bgPhysical hardware memory reads sources words general',
+                              'bgPhysical hardware memory sources sources words general'))
+
+    def test_final_trace(self):
+        # The main caller, not just a separately well-typed writer,
+        # supplies the cost, sheet and claim operands to the report.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchFlow_bmResult', 'ArchLaw_beLinear', 'ArchLaw_beFormat', 'ArchLaw_boPosition'])
+        prices = ('BindMain', 'p = call bindNumber p parts', 'p = call bindNumber p n')
+        challenge('ArchFlow_bmResult', prices)
+        challenge('beFormat', prices, ('BindPrintFlow', 'use_bindNumber v_p13 v_parts8',
+                                      'use_bindNumber v_p13 v_n7'))
+        challenge('boPosition', ('BindPositioned', '=> get u a z', '=> get u a a'))
+        challenge('beLinear', ('BindConsecutive', 'result u v last', 'result t v last'))
+        # Neither the proof image nor the resumed writer may come from
+        # the preceding state, even if each supplies a plausible value.
+        deliver = self.admitted_binder(self.proof_order('BindFresh'), ['ArchLaw_beDelivered'])
+        deliver('beDelivered', ('BindDelivered', 'bgJudged V lit (image u)', 'bgJudged V lit (image t)'))
+        deliver('beDelivered', ('BindDelivered', 'n a r h written done', 'n u r h written done'))
+        write = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_beWrite'])
+        write('beWrite', ('BindSentBytes', 'ih (plus a n) (sat r n)', 'ih (plus a r) (sat r n)'))
+
+    def test_current_lookup(self):
+        # Re-pin both the implementation and the derived plan. A stale
+        # index, even a matching name, is not a row of this receipt.
+        challenge = self.admitted_binder(self.proof_order('BindLabels'), [
+            'ArchFlow_bkLookup_loop', 'ArchLaw_bkLabelLaw', 'ArchLaw_bhLive'])
+        limit = ('BindLabels', 'if i >= bound goto bad', 'if n >= bound goto bad')
+        challenge('ArchFlow_bkLookup_loop', limit)
+        challenge('bkLabelLaw', limit, ('BindLookupFlow', 'lt v_i17 v_bound19', 'lt in_n v_bound19'))
+        challenge('bhcReport', ('BindLabels', 'store64 p count', 'store64 p stop'),
+                  ('BindLookupFlow', 'write64 at_bklBound (lit bvZero) v_count31',
+                   'write64 at_bklBound (lit bvZero) in_stop'))
+        challenge('bhSelect', ('BindSelection', 'table count layout rows i inside',
+                               'table count layout rows n inside'))
+        challenge('bhLive', ('BindCurrent', 'count p ref layout rows', 'count ref p layout rows'))
+
+    def test_writer_provenance(self):
+        # Shape and type alone do not locate the checked producers. The
+        # field must be written by a frame in this run, at the right key.
+        challenge = self.admitted_binder(self.proof_order('BindReplay'), [
+            'ArchLaw_bhClosed', 'bhTrace', 'bhFilled', 'bhStepRule', 'ArchLaw_bhVisits',
+            'ArchLaw_bhChanges', 'ArchLaw_bhWriters'])
+        challenge('bhVisits', ('BindVaultVisits', 'provide mid kept tick saved stable',
+                               'provide mid kept tick saved valid'))
+        # The second set of stores consumes exactly the first post-state.
+        # The frame's file, clause and final nonzero word cannot be stale.
+        challenge('bhTogether', ('BindVaultMerge', 'w mid t plane next', 'w s t plane next'))
+        challenge('bhSecond', ('BindVaultSecond', 'role file table n s v t run live',
+                               'role table table n s v t run live'))
+        challenge('bhSaves', ('BindVaultSaves', 'step (lit boRightWord) soRoot soClause',
+                              'step (lit boRightWord) soRoot soGoal'))
+        challenge('bhFilled', ('BindVaultFilled', 'target outcome mt)', 'rule outcome mt)'))
+        challenge('bhEndpoint', ('BindVaultStorage', 'agree q held', 'agree p held'))
+        challenge('bhStoredRule', ('BindVaultStorage', 'empty off field', 'empty book field'))
+        challenge('bhWriterRule', ('BindVaultStorage', 'check book ticket',
+                                   'check gate ticket'))
+        challenge('bhStepRule', ('BindVaultInduction', 'current name ref found nr',
+                                 'current root ref found nr'))
+        challenge('bhClosedRule', ('BindVaultUse', 'check book ticket', 'check gate ticket'))
+        challenge('bhFilled', ('BindVaultFilled', 'second b mb)', 'first a ma)'))
+        challenge('bhSaveLaw', ('BindFinalFlow', 'write64 v_slot1 (lit bvZero) v_ref4',
+                                'write64 v_slot1 (lit bvZero) v_d5'))
+        challenge = self.admitted_binder(self.proof_order('BindFinal'), ['ArchLaw_bhFlat'])
+        challenge('bhFlat', ('BindVaultBank', 'sel (plus p i) x v (s x)', 'sel (plus p p) x v (s x)'))
+
+    def test_writer_filename(self):
+        # A successful prefix is insufficient: the endpoint must also
+        # contain zero. Re-pin the code and its symbolic plan together.
+        challenge = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_bhFileLaw', 'bhCompareLaw', 'bhPartAdvance', 'bhMatched'])
+        challenge('bhCompareLaw', ('BindRole', 'c = load8 q', 'c = load8 p'),
+                  ('BindPathFlow', 'read8 v_q0 (lit bvZero)', 'read8 in_p (lit bvZero)'))
+        challenge('bhPartAdvance', ('BindRole', 'd = load8 p\nif c != d goto bad',
+                                     'd = load8 word\nif c != d goto bad'),
+                  ('BindPathFlow', 'read8 in_p (lit bvZero)', 'read8 in_word (lit bvZero)'))
+
+    def test_report_application(self):
+        # A prior finish image, or the final history instead of the
+        # initial one, cannot justify the resumed writer's receipt.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchLaw_boJoin', 'boAccount', 'BOProvenance'])
+        challenge('boJoin', ('BindReportJoin', 'travel s x t reviewed', 'travel s x s reviewed'))
+        challenge('boAccount', ('BindReportJoin', 'jobs start stop keep bits',
+                                'jobs stop stop keep bits'))
+        # Challenge the return image at the judgment and at the resume
+        # boundary. Normalizing the whole wrong application can hit fuel.
+        challenge('boJoin', ('BindReportJoin', 'typed : bgJudged V lit (image u)',
+                             'typed : bgJudged V lit (image t)'))
+        challenge('boJoin', ('BindReportJoin', 'work priced u z v ->', 'work priced t z v ->'))
+        self.check_mutations([
+            ('RecheckCursor', 'BindReportClosed', 'boJoin bfCurrent beDelivered',
+             'boJoin bfCurrent (beDelivered Prop)', 'boReport'),
+            ('RecheckCursor', 'RecheckCursor', 'bfCurrent boReport',
+             'bfCurrent (boReport Prop)', 'endorsedCursor'),
+        ])
+
+    def test_single_frame(self):
+        # No second success observation: the stored fields and the source
+        # replay are projections of one measured frame and the same job.
+        challenge = self.admitted_binder(self.proof_order('BindClosed'), [
+            'ArchLaw_buViews', 'ArchLaw_buJoined'])
+        challenge('buStow', ('BindStowImage', 'request book i p k', 'request book i p p'))
+        challenge('buObserve', ('BindEventImage', 'read mid t) run', 'read s t) run'))
+        challenge('buViews', ('BindPairedCall', 'one s file log size', 'one s log file size'))
+        challenge('buViews', ('BindPairedCall', '(bfParent V s) (bfParent V t) (bytes s)',
+                              '(bfParent V s) (bfParent V s) (bytes s)'))
+        challenge('buUnify', ('BindUnifiedCall', 'headFree nextFree', 'headFree headFree'))
+        self.check_mutations([
+            ('BindSessionImage', 'BindSessionImage', 'memo job source table',
+             'memo job file table', 'buSession')])
+
+    def test_queue_footprint(self):
+        # Even after re-pinning, neither a saved job, a byte observation
+        # nor a later ledger state can be replaced by a different one.
+        challenge = self.admitted_binder(self.proof_order('BindClosed'), [
+            'ArchLaw_duProtect', 'ArchLaw_duGuards', 'ArchLaw_buJoined'])
+        challenge('duNode', ('BindWatchNode', 'tag a b old s sel', 'tag b a old s sel'))
+        challenge('duEdit', ('BindWatchEdit', 'miss a q x (s a)', 'miss a q x (s q)'))
+        challenge('duHistory', ('BindWatchLedger', 's v t plane step live', 's v s plane step live'))
+        challenge('duPlane', ('BindWatchReturn', 'read (after p) (s p (BSOne V))',
+                              'read (after p) (s p (BSZero V))'))
+        challenge('duEvidence', ('BindWatchImage', 'one s file log size', 'one s log file size'))
+        challenge('duEvidence', ('BindWatchImage', '(bfParent V s) m select before P',
+                                 '(bfParent V s) after select before P'))
+        challenge('duLog', ('BindWatchTrack', 'record j n x s t', 'record j n x s s'))
+
+    def test_writer_history(self):
+        # The same entry, review and resumed endpoint must drive the
+        # nine live references. Each slot edit is an actual parent edit.
+        challenge = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchLaw_boRealRoute', 'ArchLaw_boAdmit', 'ArchLaw_boActual'])
+        challenge('bfWord', ('BindTouchedWord', 'put q x safe', 'put q p safe'))
+        challenge('bfAdmitLaw', ('BindLocalEntry', 'put counter count', 'put head count'))
+        challenge('bfRoute', ('BindFrameRoute', 'edit I prior minor', 'edit I seed minor'))
+        challenge('boDerive', ('BindTraceRoot', 's t u calls steps', 's t t calls steps'))
+        challenge('boActual', ('BindProducers', 'headFree nextFree before', 'headFree headFree before'))
+        challenge('boPosition', ('BindPositioned', 's t u origin advance', 's s u origin advance'))
+
+    def test_prior_submissions(self):
+        # The queue suffix must end at the entry of this review. The
+        # receipt is for the source at submission, not the later state.
+        challenge = self.admitted_binder(self.proof_order('BindReview'), [
+            'boCut', 'boEntry', 'ArchLaw_boQueued', 'ArchLaw_byBundle'])
+        challenge('boCut', ('BindScheduleFold', 'atSubmit u v a b c x', 'atSubmit u v a b b x'))
+        challenge('boEntry', ('BindSchedulePrior', 'pay (byAt V S lit rd s) a',
+                              'pay (byAt V S lit rd u) a'))
+        # The same cut now also feeds the earlier, concrete entry proof.
+        challenge('dpPrepare', ('BindSchedule', 'submit reap flush u stop', 'submit reap flush u u'))
+        self.check_mutations([('BindSchedulePrior', 'BindSchedule', 'submit reap flush u stop',
+                               'submit reap flush u u', 'boEntry')])
+        self.check_mutations([('BindPublication', 'BindReady', 'left right paid s earn ok',
+                               'left right (BYServed V S lit plus sat rd slots read missing frame buf) s earn ok', 'bgSelf')])
+
+    def test_typed_environment(self):
+        # At every global use the referring trial must see the same
+        # declaration as a prior source-backed typing derivation.
+        challenge = self.admitted_binder(self.proof_order('BindFrames'), [
+            'bjChoose', 'bjTransport', 'bjOne', 'ArchLaw_bjCurrent', 'ArchLaw_bvJournal'])
+        challenge('bjChoose', ('BindAncestor', 'agree d o alive', 'agree r o held'))
+        challenge('bjTransport', ('BindAncestors', 'right t h (J k) v', 'right t h (J k) u'))
+        challenge('bjOne', ('BindDependency', 'lift (base d b) cw', 'lift (base d a) cw'))
+        challenge('bjSpan', ('BindInduction', 'rows i inside', 'rows j inside'))
+        challenge('bvJournal', ('BindJobJudgment', 'meter table n\n            (BXParsed',
+                                  'meter table size\n            (BXParsed'))
+
+    def test_allocation_lifetime(self):
+        # Check more than the address of a saved proof. It must still be
+        # the same live graph with the same types after intervening jobs.
+        challenge = self.admitted_binder(self.proof_order('BindNodes'), [
+            'ArchLaw_bfLiving', 'bfCount', 'bfAlloc', 'bfFrames', 'bfHistory',
+            'bfJudgment', 'bfRecordLaw'])
+        counter = ('BindNodes', 'n = n + 1', 'n = n + 0')
+        plan = ('BindNodesFlow', 'plus v_n24 (lit bvOne)', 'plus v_n24 (lit bvZero)')
+        challenge('bkNodeLaw', counter, plan)
+        # Even when the local hit and field proofs track a non-advancing
+        # allocator, the separate growth theorem must reject the store.
+        challenge('bfCount', counter, plan,
+                  ('BindNodesLaw', 'plus v_n24 (lit 0x1)', 'plus v_n24 (lit 0x0)'),
+                  ('BindInternLaw', 'plus v_n24 (lit bvOne)', 'plus v_n24 (lit bvZero)'),
+                  ('BindInternLaw', 'plus count (lit bvOne)', 'plus count (lit bvZero)'),
+                  ('BindInternLaw', 'plus n (lit bvOne)', 'plus n (lit bvZero)'))
+        challenge('bfAlloc', ('BindLiveNode', 'tag a b old', 'tag b a old'))
+        challenge('bfStore', ('BindLiveBook', '=> f) g h j)', '=> f) g h h)'))
+        challenge('bfFrames', ('BindLifeStable', 'bhLast V lit load plus sat mul table n',
+                               'bhLast V lit load plus sat mul bound n'))
+        challenge('bfHistory', ('BindLifeFold', 'frame suffix (I t)', 'frame suffix (I s)'))
+        challenge('bfJudgment', ('BindLiveType', 'same d i hd hi', 'same d d hd hi'))
+        challenge('bfRecordLaw', ('BindLifeRetention', 'name ref graph sealed row',
+                                  'name root graph sealed row'))
+        self.check_mutations([
+            ('RecheckCursor', 'BindLifeCurrent', 'bfLiving bhVisits bhChanges bhWriters',
+             'bfLiving bhVisits BHTick bhWriters', 'bfCurrent'),
+            ('RecheckCursor', 'RecheckCursor', 'bfLiving boJoin bfCurrent',
+             'bfLiving boJoin (bfCurrent Prop)', 'endorsedCursor'),
+        ])
+
+    def test_unsigned_machine(self):
+        # Saturating subtraction only yields the running prefix for a
+        # reachable remainder. Check the count, offset, and the actual
+        # use of those derived facts in the publication rule.
+        files = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_biInputs', 'biStepRest'])
+        files('biAccum', ('BindFilePrefix', 'c r n rest small', 'c r r rest small'))
+        files('brInput', ('BindReadResult', 'c r n rest small', 'c r r rest small'))
+        review = self.admitted_binder(self.proof_order('BindReview'), ['ArchLaw_bnWords', 'bnBounds'])
+        review('bnLayout', ('BindIndexModel', 'ms i s)', 'ms i z)'))
+        review('bnTranslate', ('BindRegionOrder', 'step q j)', 'step q i)'))
+        review('bnResidual', ('BindResidual', 'a c n before little', 'a c a before little'))
+        review('bnRanges', ('BindRangeProof', 'now j inside src', 'now i inside src'))
+        typing = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose', 'bgPhysical'])
+        typing('bgPhysical', ('BindComplete', 'words V lit inc plus sat mul basis',
+                              'words V lit inc plus sat sat basis'))
+
+    def test_bit_wiring(self):
+        # A single duplicate bit or byte breaks the concrete selector.
+        # The encoder must route all eight independent input lanes.
+        review = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_bdHardware', 'bdFinite', 'bdExact', 'bdCode'])
+        review('bdAppend', ('BindBitGrid', 'BSNode V V (b (lit bvSeven)) tail',
+                            'BSNode V V (b (lit bvSix)) tail'))
+        review('bdFinite', ('BindBitGrid', 'bdByte V lit (bit (lit bvSeven)) tail',
+                            'bdByte V lit (bit (lit bvSix)) tail'))
+        review('bdPack', ('BindBitLane', '(get (lit bvSeven))', '(get (lit bvSix))'))
+        typing = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose', 'bgPhysical'])
+        typing('bgPhysical', ('BindComplete', 'hardware V lit bit join split wire',
+                              'hardware V lit bit join plus wire'))
 
     def test_frame_implementation(self):
         challenge = self.admitted_binder(self.proof_order('BindFrames'), [
-            'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain', 'ArchLaw_bvFromSource'])
+            'ArchFlow_bkFrame', 'ArchLaw_bkFrameLaw', 'ArchLaw_bvChain',
+            'ArchLaw_bvFromSource', 'ArchLaw_bvJournal'])
+        challenge('bkFrameLaw',
+                  ('BindFrames', 'bwSealed data bytes table n', 'bwSealed data bytes table role'),
+                  ('BindFramesFlow', 'use_bwSealed at_bkBytes v_bytes5 at_bkTable v_n10',
+                   'use_bwSealed at_bkBytes v_bytes5 at_bkTable v_role0'))
         challenge('bkFrameLaw',
                   ('BindFrames', 'bqqRebuild source table n', 'bqqRebuild log table n'),
                   ('BindFramesFlow', 'use_bqqRebuild in_source', 'use_bqqRebuild in_log'))
+        challenge('bkFrameLaw',
+                  ('BindFrames', 'boRemember role source table n', 'boRemember role log table n'),
+                  ('BindFramesFlow', 'use_boRemember v_role0 in_source', 'use_boRemember v_role0 in_log'))
         challenge('brReplay',
                   ('BindFrames', 'bvReplay table n', 'bvReplay table role'),
                   ('BindFramesFlow', 'use_bvReplay in_table in_n', 'use_bvReplay in_table in_role'))
 
+        # The receipt must preserve the spool filename, the successful
+        # parser reply and the source that the parent saved in this slot.
+        challenge('bvChain', ('BindSession', 'read file buf', 'read source buf'))
+        challenge('bvFromSource', ('BindFromSource', 'use bytes n x r nz', 'use bytes n x x nz'))
+        challenge('bvFromSource', ('BindFromSource',
+            'join entries nz scope', 'join entries nz (bwIndexed V lit load plus sat mul band less meter pool table n layout ord closed)'))
+        challenge('bvJournal', ('BindJobJudgment', 'let saved := plus j (lit bySource)',
+                                  'let saved := plus j (lit byNeeds)'))
+
+    def test_queue_implementation(self):
+        # A correctly counted batch is not evidence that a particular
+        # source was checked. Re-pin the implementation AND its plan.
+        challenge = self.admitted_binder(self.proof_order('BindJobs'), [
+            'ArchFlow_bjIdle_loop', 'ArchLaw_byMachine', 'ArchLaw_byTracked',
+            'ArchLaw_buActual', 'ArchLaw_buForward'])
+        wrong = ('BindJobs', 'if x == pid goto found', 'if x == x goto found')
+        challenge('buReceive', ('BindAccessStep', 'visit j n x s t', 'visit j n n s t'))
+        challenge('buDrain', ('BindDrainHeap', 'keep u x w', 'keep u x t'))
+        challenge('buDispatch', ('BindDispatchHeap', 'slot j job (wr y b z z) pid',
+                                'slot j job (wr y b z z) n'))
+        challenge('buPass', ('BindReviewHeap', '(one Memory)', '(one Files)'))
+        challenge('buAckLaw', ('BindAfterCall', 'used n x size seen actual good', 'used n m size seen actual good'))
+        challenge('byCollect', ('BindChosen', 'serve j released job', 'serve j s job'))
+        challenge('ArchFlow_bjLocate_again', wrong)
+        challenge('byFindLaw', wrong, ('BindSlotFlow', 'eq v_x3 in_pid', 'eq v_x3 v_x3'))
+        challenge('bySaveLaw', ('BindJobs', 'store8 dst c', 'store8 dst 0'),
+                  ('BindSlotFlow', 'write8 in_dst (lit bvZero) v_c1', 'write8 in_dst (lit bvZero) (lit bvZero)'))
+        challenge('bySendLaw', ('BindJobs', 'bjCopy field required', 'bjCopy field source'),
+                  ('BindSlotFlow', 'use_bjCopy v_field12 in_required', 'use_bjCopy v_field12 in_source'))
+        challenge('byPrepareLaw', ('BindJobs', 'store64 job pid', 'store64 job 0'),
+                  ('BindSlotFlow', 'write64 in_job (lit bvZero) v_pid34', 'write64 in_job (lit bvZero) (lit bvZero)'))
+        challenge('byIdleOpen', ('BindJobs', 'if pid != 0 goto bad', 'if pid != pid goto bad'),
+                  ('BindSlotFlow', 'eq v_pid3 (lit bvZero)', 'eq v_pid3 v_pid3'))
+        self.check_mutations([
+            ('BindRetired', 'BindSlotFlow', 'use_bjReceipt v_job9 (lit bvOne)',
+             'use_bjReceipt v_pid5 (lit bvOne)', 'byReapLaw'),
+            ('BindCollected', 'BindSlotFlow', 'use_bkFrame v_src1 at_bjBuffer',
+             'use_bkFrame v_path0 at_bjBuffer', 'byAckLaw'),
+            ('BindIndividual', 'BindHistory', 'done (byAt V S lit rd s) a',
+             'done (byAt V S lit rd t) a', 'byReceipt'),
+            ('BindJobJudgment', 'BindJobJudgment', 'data table saved log size S',
+             'data table source log size S', 'bvJournal')])
+
+    def test_resumed_handlers(self):
+        # Re-pin a different read at the same address, the failed trial's
+        # input in place of its exit, and edits to protected cells.
+        check = self.admitted_binder(self.proof_order('BindExports'), [
+            'ArchLaw_dmSupply', 'ArchLaw_dmReader', 'ArchLaw_deReplay', 'ArchLaw_dmTrailLaw'])
+        check('dmConcrete', ('BindLastActual', 'use ty body node check name fail error line',
+                             'use ty ty node check name fail error line'))
+        check('dmRelease', ('BindLastActual', 'forward s end walk', 'forward s s walk'))
+        check('dmMake', ('BindLastMade', '(writes (lit bvSixteen) (vrRight V lit))',
+                         '(writes (lit bvEight) (vrRight V lit))'))
+        check('dmRetry', ('BindLastRetried', 'pass d limit m b t', 'pass d limit s b t'))
+        check('dmScope', ('BindLastRetried', '(agree old ho (lit bvEight)', '(agree d ho (lit bvEight)'))
+        check('dmJudgeLaw', ('BindLastRetried', 'let scoped := scope V lit load final',
+                             'let scoped := scope V lit load load'))
+        check('dmName', ('BindLastName', 'protect (lit bvEight) (vrLeft V lit)',
+                         'protect (lit bvZero) (vrLeft V lit)'))
+        check('dmStores', ('BindLastStable', 'step s5 slot z fresh', 'step s5 slot z bump'))
+        check('dmStable', ('BindLastStable', 'a b op old', 'a a op old'))
+        check('dmByteLaw', ('BindLastPoint', 'real tag c (byte a z)', 'real tag c (byte c z)'))
+        check('dmHit', ('BindLastPoint', 'scan V lit plus sat load k count pool z r',
+                        'scan V lit plus sat load k count meter z r'))
+        self.check_mutations([
+            ('BindJoined', 'BindTrialMembers', 'deep kp', 'deep kf', 'bgSpine'),
+            ('BindJobCollected', 'BindJobCollected', 'dmReader dePlans bvJournal',
+             'dmReader bvZero bvJournal', 'bvCollected')])
+
+    def test_stateful_finish(self):
+        # Retain two distinct nonzero proof results. Passing either the
+        # wrong argument or an earlier state must fail, even after re-pinning.
+        frames = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_dePlans', 'ArchLaw_bvJournal'])
+        frames('deFinishLaw', ('BindLastFinish', 'ha f a b g', 'ha a a b g'))
+        main = self.admitted_binder(self.proof_order('BindMain'), ['ArchLaw_boPosition'])
+        exports = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_deReplay'])
+        exports('deReplay', ('BindLastProof', 'conclusion x y path end', 'conclusion y x path end'))
+        exports('deReplay', ('BindLastProof', 'gen engine schema outcome x g path',
+                                      'gen engine schema outcome g x path'))
+        exports('deReplay', ('BindLastProof', 'shape pair more seal fail error line load',
+                                      'shape pair more seal fail line error load'))
+        # Check the path actually delivered to the caller, without forcing
+        # conversion to expand the entire handler interpreter on mismatch.
+        main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes t t'))
+        main('boPosition', ('BindPositioned', 'suffix : changes t u', 'suffix : changes s u'))
+
+    def test_arena_protection(self):
+        # Mutate checked arithmetic, the field being protected, and the
+        # log/count match, without changing the type of any operation.
+        trial = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_faIndex', 'ArchLaw_faFreeze', 'ArchLaw_faSealLaw'])
+        trial('faReturn', ('BindArenaReturn',
+            'an b (sat p b)', 'an b (sat b p)'))
+        trial('faCut', ('BindArenaCut',
+            'old w x prefix', 'old n x prefix'))
+        trial('faGet', ('BindArenaAddress',
+            'first total base p above', 'first total p p above'))
+        trial('faLive', ('BindArenaLive',
+            'field (fits s) sz se sh', 'field (fits s) sz se se'))
+        trial('faFrozen', ('BindArenaFreeze',
+            'protect ref href h', 'protect addr href h'))
+        trial('faSealLaw', ('BindArenaProof',
+            '(nodes u) (slots u) (limit u log size', '(nodes u) (slots u) (limit u table size'))
+
+    def test_frame_layout(self):
+        # Check actual address order, slot selection, the count read from the
+        # paired run, and both state joins. Repair the pins, not the terms.
+        trial = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_foBoardLaw', 'ArchLaw_foLimit', 'ArchLaw_foCollectLaw', 'ArchLaw_fnPhysical'])
+        trial('foColumns', ('BindRangeColumns',
+              'table r cap array j i', 'table r cap array i j'))
+        trial('foPool', ('BindRangePool',
+              'slots (shr mix (lit bfBucketShift))', 'slots (shr x (lit bfBucketShift))'))
+        trial('foSeen', ('BindRangeCount',
+              'table s n m notice range', 'table m n m notice range'))
+        trial('foBoardLaw', ('BindRangeBoard',
+              'single used meter meterGap', 'single bound meter meterGap'))
+        trial('foCollect', ('BindRangeCollect',
+              'table n t (lit bvZero) b foot watch', 'table n t (lit bvZero) m foot watch'))
+        trial('fnPhysical', ('BindInternJob',
+              '            log size table n (start u) (counted u) (before u) (after u))',
+              '            log size table n (start u) (counted u) (counted u) (after u))'))
+
+    def test_intern_readback(self):
+        # Hit or miss: challenge the three post-write reads and move a
+        # witness to another exact letter, commit or tape invocation.
+        trial = self.admitted_binder(self.proof_order('BindNodes'), ['ArchLaw_fiDecoded'])
+        trial('fiTag', ('BindInternReadTag', 'read s fresh z k tag',
+              'read s fresh z a tag'))
+        trial('fiLeft', ('BindInternReadLeft', 'keep t fresh e slot z fresh',
+              'keep t fresh e slot z head'))
+        trial('fiRight', ('BindInternReadRight', 'same u fresh h b right',
+              'same u fresh h a right'))
+        trial('fiClaim', ('BindInternReadClaim', 'move x s st out hit',
+              'move v s st out hit'))
+        trial('fiLetters', ('BindInternReadLetters', 'step a d b u x m (move a d b',
+              'step a d b u x m (move p d b'))
+        trial('fiWord', ('BindInternReadWord', 'lift p n z s v t trace',
+              'lift p n p s v t trace'))
+        trial('fiPost', ('BindInternReadPost', 'word decl u ref w link',
+              'word word u ref w link'))
+        trial('fiTrail', ('BindInternReadTrail', 'dw k base table j r x u h',
+              'dw k base table i r x u h'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fiChecked'])
+        trial('fiGrid', ('BindInternZoneGrid', 'bound (bucket y)',
+              'bound (bucket x)'))
+        trial('fiExternal', ('BindInternZoneExternal', 'word heads e bins table j z',
+              'word heads e bins table i z'))
+        trial('fiWithin', ('BindInternZoneWithin', 'extend h wh rh bh',
+              'extend h wh rh be'))
+        trial('fiInstall', ('BindInternPlaced', 'numbers heads used pool layout',
+              'numbers heads pool used layout'))
+        trial('fnReady', ('BindInternRow', 'terms frames table n t (lit bvZero) b)\n    (ftClean',
+              'terms frames table n t (lit bvZero) m)\n    (ftClean'))
+
+    def test_frame_interner(self):
+        # Follow the real collision link, publication slot and each name
+        # byte. The second positive control uses the full job interface.
+        trial = self.admitted_binder(self.proof_order('BindNodes'), [
+            'ArchLaw_fnNodes', 'ArchLaw_fnWords', 'ArchLaw_fnHelpers'])
+        trial('fnScan', ('BindInternScan',
+              'let link := get s p (lit bvStride)', 'let link := get s p (lit bvEight)'))
+        trial('fnEnter', ('BindInternStart',
+              'index := fnSlot V lit plus mul shr heads', 'index := fnSlot V lit plus mul shr pool'))
+        trial('fnStores', ('BindInternStores',
+              'step s5 slot z d hs', 'step s5 slot z head hs'))
+        trial('fnLetter', ('BindInternLetter',
+              '(byte u a z)', '(byte u b z)'))
+        trial('fnWordKeep', ('BindInternAcross',
+              'table rows u m t (step', 'table rows u u t (step'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fnPhysical'])
+        trial('fnReady', ('BindInternRow',
+              'sat byte table n heap safe', 'sat byte table stop heap safe'))
+        trial('fnPhysical', ('BindInternJob',
+              'links bound shr buckets meter pool (bmWriteOne', 'links bound shr buckets pool meter (bmWriteOne'))
+        trial('fnPhysical', ('BindInternJob',
+              '(counted u) x (before u) (after u) basis', '(counted u) x (after u) (after u) basis'))
+
+    def test_frame_memory(self):
+        # Different starting addresses do not imply disjoint words.
+        # The concrete BMSeparate proof covers every pair of lanes.
+        trial = self.admitted_binder(self.proof_order('BindReceipts'), [
+            'ArchLaw_fmBus', 'ArchLaw_fmPhysical'])
+        trial('fmNotice', ('BindByteArea', 'BMSeparate V lit plus write read', 'BCDiff V read write'))
+        trial('bmWrites', ('BindByteBus', 's (plus a o) (split x)', 's (plus a o) (split o)'))
+        trial('fmNotice', ('BindByteNames', 'select s p i x q o', 'select s p i x q i'))
+        trial('fmPacket', ('BindBytePacket', 'let addr := plus q o', 'let addr := plus q q'))
+        trial('fmReport', ('BindByteReport', 'payload := split x', 'payload := split p'))
+        trial('fmPhysical', ('BindByteJob',
+              '(plus log size) (counted u) x (before u) (after u))',
+              '(plus log size) (counted u) x (after u) (after u))'))
+        proof = 'fmReady V (V -> V) terms frames lit plus sat mul less load byte half word store'
+        trial('fmPhysical', ('BindByteJob', proof, proof.replace('half word', 'word half')))
+
+    def test_universe_binding(self):
+        # Reject the wrong native bit, the proof for another field or
+        # an unrelated provider at the actual journal and payment.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), ['ArchLaw_fuPhysical'])
+        trial('fuDecode', ('BindUniverseBits', 'spot fuBitOne bvZero bvTwo',
+              'spot fuBitZero bvZero bvTwo'))
+        trial('fuDecode', ('BindUniverseBits', 'same bvSeven bvEight equal',
+              'same bvEight bvSeven equal'))
+        trial('fuAbove', ('BindUniverseBits', 'step i (prior I start step) nz',
+              'step z (prior I start step) nz'))
+        trial('fuReceipt', ('BindUniversePacked', 'decode V lit inc plus sat mul laws tags',
+              'decode V lit inc plus sat sat laws tags'))
+        trial('fuBill', ('BindUniversePayment', 'let all := checked digits',
+              'let all := checked laws'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('bgDeliver', ('BindCertificate', 'policy V lit (image u) plus sat mul less',
+              'policy V lit (image u) plus mul sat less'))
+        trial('bgCompose', ('BindComplete', 'bgGeneral grants journal policy',
+              'bgGeneral grants journal hit'))
+        trial = self.admitted_binder(self.proof_order('BindExports'), ['ArchLaw_dmReader'])
+        trial('dmReader', ('BindLastReader', '(dmHit dmScan) policy',
+              '(dmHit dmScan) steps'))
+        self.check_mutations([
+            ('BindJobCollected', 'BindJobCollected', 'bvJournal drAccess fuEntry',
+             'bvJournal drAccess fuTyped', 'bvCollected')])
+
+    def test_universe_model(self):
+        # This proof consumes the actual admission judgment and publication
+        # receipt. Even a re-pinned calculus allowing a self-typed sort must
+        # fail model construction, independently of executable test inputs.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), [
+            'ArchLaw_fuModel', 'ArchLaw_fuTyped', 'ArchLaw_fuEntry', 'ArchLaw_fuPayment'])
+        trial('fuAtomicSortNode', ('BindCalculus', '(plus (m t (lit bvEight)) (lit bvOne)) k0 v',
+              '(m t (lit bvEight)) k0 v'))
+        trial('fuFormationRules', ('BindUniverseModel', '(plus (fuLevel V lit m x) (lit bvOne))',
+              '(fuLevel V lit m x)'))
+        trial('fuAtomicSortNode', ('BindUniverseAtomic', 'give head level',
+              'give head tail'))
+        trial('fuCompareRules', ('BindUniverseCompare', 'V lit m x y u v)',
+              'V lit m x y u u)'))
+        trial('fuClose', ('BindUniverseAlgebra', 'h44 h45 h46',
+              'h44 h46 h45'))
+        trial('fuLevelsLaw', ('BindUniverseLevels', '(ok result head)',
+              '(ok head result)'))
+        trial('fuLevelsLaw', ('BindUniverseLevels', '(prop thm d78)',
+              '(prop thm d10)'))
+        trial('fuAdvanceLaw', ('BindUniverseAdvance', '(step i z)',
+              '(step z z)'))
+        trial('fuStrictLaw', ('BindUniverseStrict', '(different (level body))',
+              '(different (level ty))'))
+        trial('fuRebase', ('BindUniverseRebase', 'row x ty body',
+              'row x ty ty'))
+        trial('fuAdmit', ('BindUniverseEntry', 'get witness digits b',
+              'get ty digits b'))
+        trial('fuBill', ('BindUniverseReceipt', 'row (sat n (lit bvOne))',
+              'row n'))
+        trial('fuBill', ('BindUniversePayment', 'takeAll info all',
+              'takeAll info (fun (k : V) (hk : less k n) => all n hk)'))
+        trial('fuBill', ('BindUniversePayment', 'nonempty (row i) (all i)',
+              'nonempty (row n) (all n)'))
+
+    def test_annotation_path(self):
+        # Formation must supply one starting type and a path of common
+        # Steps to the very same tag-zero sort, even on a definition.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), [
+            'ArchLaw_fsRules', 'ArchLaw_fsTrace', 'ArchLaw_fsFixedLaw'])
+        trial('fsStops', ('BindCommonStop', 'extend t u edge', 'extend t v edge'))
+        trial('fsStops', ('BindCommonStop', 'here t k tag', 'here t t tag'))
+        trial('fsRecord', ('BindCommonRecord', 'use u (form t', 'use v (form t'))
+        trial('fsErase', ('BindCommonErase', 'sort b e y sy', 'sort b c y sy'))
+        trial('fsErase', ('BindCommonErase', 'head y (lit bvFour) p hp',
+              'head y (lit bvFour) d hp'))
+        trial('fsDecorate', ('BindCommonDecorate', 'erase V lit m plus w k',
+              'erase V lit m sat w k'))
+        trial('fsTieShift', ('BindCommonTieShift', 'ee t c n s u h', 'ee t c c s u h'))
+        trial('fsTieSubstitute', ('BindCommonTieSubstitute', 'rb t c n s x y u',
+              'rb t c n s y x u'))
+        trial('fsTieExpose', ('BindCommonTieExpose', 'sb t u i j y', 'sb t t i j y'))
+        trial('fsTieTyping', ('BindCommonTieTyping', 'apply t c f x y p d v',
+              'apply t c f f y p d v'))
+        trial('fsProject', ('BindCommonProject', 'w R S b r6 r7 r8 r9',
+              'w R S b r6 r7 r9 r8'))
+        trial('fsProject', ('BindCommonPath', 'S x y', 'S y x'))
+        trial('fsInvert', ('BindCommonInvert', 'x y move', 'y x move'))
+        trial('fsInvert', ('BindCommonInvert', 'use a tag kind', 'use s tag kind'))
+        trial('fsCopy', ('BindCommonDetail', 'typed ty z v', 'typed ty z u'))
+        trial('fsUniform', ('BindCommonUniform', 'invert V lit m plus sat less ty s a',
+              'invert V lit m plus sat less body s a'))
+        trial('fsUniform', ('BindCommonDetail', 'm s z', 'm ty z'))
+        trial('fsUniform', ('BindCommonDetail', 'fsEdge V lit m plus sat less) v s',
+              'fsEdge V lit m plus sat less) s v'))
+
+    def test_common_judgments(self):
+        # Close each group of calculus rules under the same intersection.
+        # Fix the two witness values before choosing a target interpretation.
+        trial = self.admitted_binder(self.proof_order('BindPublish'), [
+            'ArchLaw_fsModel', 'ArchLaw_fsFixedLaw'])
+        trial('fsLiftShift', ('BindCommonShift', 'e t c n s u p q r x y',
+              'e t c c s u p q r x y'))
+        trial('fsLiftSubstitute', ('BindCommonSubstitute', 't c n s x y u p (a w h)',
+              't c n s y x u p (a w h)'))
+        trial('fsLiftExpose', ('BindCommonExpose', 't k u v (s w h)',
+              't k v v (s w h)'))
+        trial('fsLiftSyntaxRules', ('BindCommonSyntaxRules', 'g x y eq (ev w h)',
+              'g x x eq (ev w h)'))
+        trial('fsLiftEffect', ('BindCommonEffect', 'f x v p q)',
+              'f f v p q)'))
+        trial('fsLiftEvaluate', ('BindCommonEvaluate', 'a t e f x v p',
+              'a t e x f v p'))
+        trial('fsLiftReduce', ('BindCommonReduce', 't p u ha (hb w h)',
+              't t u ha (hb w h)'))
+        trial('fsLiftCompare', ('BindCommonCompare', 'ra x y l a b',
+              'ra x y l b a'))
+        trial('fsLiftConvert', ('BindCommonConvert', 'rf x y a b (i w h)',
+              'rf x y b a (i w h)'))
+        trial('fsLiftFormation', ('BindCommonFormation', 't c u v (a w h)',
+              't c v v (a w h)'))
+        trial('fsLiftTyping', ('BindCommonTyping', 't c f x y p d v q0',
+              't c x f y p d v q0'))
+        trial('fsShow', ('BindCommonView', 'fromMaximumLeft fromMaximumRight',
+              'fromMaximumRight fromMaximumLeft'))
+        trial('fsJoin', ('BindCommonJoin', 'joinTyping V lit m plus sat less',
+              'joinTyping V lit m sat plus less'))
+        trial('fsCopy', ('BindCommonCopy', 'done (form w valid) (infer w valid)',
+              'done (infer w valid) (form w valid)'))
+        trial('fsCopy', ('BindCommonDetail', 'typed body z u -> conv u ty',
+              'typed body z u -> conv ty u'))
+        trial('fsUniform', ('BindCommonUniform', 'give s u v (copy',
+              'give u s v (copy'))
+        trial('fsUniform', ('BindCommonUniform', 'copy V lit m plus sat less ty body',
+              'copy V lit m plus sat less body ty'))
+        trial('fsFixedLaw', ('BindCommonProof', 'fsUniform fsModel fsCopy',
+              'fsUniform fsModel fsModel'))
+        # The first closed operand of bgCompose supplies the uniform proof.
+        trial = self.admitted_binder(self.proof_order('BindReview'), ['ArchLaw_byBundle'])
+        trial('byBundle', ('BindPublication', 'dpJourney uniform',
+              'dpJourney (fun (V : Type1) (lit : W64 -> V) (m plus sat : V -> V -> V) => '
+              'uniform V lit m sat plus)'))
+        self.check_mutations([
+            ('BindCommonGate', 'BindCommonGate', 'byBundle fsFixedLaw',
+             'byBundle fsModel', 'byChecks'),
+        ])
+        # Consume that very proof in the paid job, on the written operands.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fwAll', 'ArchLaw_bgCompose'])
+        trial('fwRows', ('BindWrittenRows', 'uniform V lit m plus sat less k ty body',
+              'uniform V lit m plus sat less k body ty'))
+        trial('fwRows', ('BindWrittenSource', 'fsFixed V lit m plus sat less k ty body',
+              'fsFixed V lit m plus sat less k ty ty'))
+        trial('bgDeliver', ('BindCertificate', 'fwAll uniform V S lit (image u) plus sat mul band',
+              'fwAll uniform V S lit (image u) sat plus mul band'))
+        trial('bgCompose', ('BindComplete', 'bgGeneral grants journal policy uniform',
+              'bgGeneral grants journal uniform policy'))
+
+    def test_written_dependencies(self):
+        # Preserve the token but rebuild the sort and conversion evidence
+        # in the very trial used for the recursive scope judgment.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fwAll', 'ArchLaw_bgCompose'])
+        trial('fwRestore', ('BindWrittenRestore', 'token a b c ->',
+              'token a b b ->'))
+        trial('fwResume', ('BindWrittenResume', 'lit base d k ty body token',
+              'lit base r k ty body token'))
+        trial('fwResume', ('BindWrittenResume', 'realized V lit trial plus',
+              'realized V lit m plus'))
+        trial('fwResume', ('BindWrittenResume', 'uniform V lit trial plus',
+              'uniform V lit base plus'))
+        trial('fwDescend', ('BindWrittenDescend', 'each i bound',
+              'each n bound'))
+        trial('fwDescend', ('BindWrittenDescend', 'trial k ty witness ext node',
+              'trial k ty ty ext node'))
+        trial('fwDescend', ('BindWrittenDescend', '(token i) r trial',
+              '(token i) r base'))
+        trial('fwDescend', ('BindWrittenDescend', 'source jt jw valid',
+              'source jw jt valid'))
+        trial('fwDescend', ('BindWrittenDescend', 'trial plus less live linked z',
+              'base plus less live linked z'))
+        trial('fwDescend', ('BindWrittenSource', 'trial plus mul less live table i D',
+              'trial plus mul less live table n D'))
+        trial('fwDescend', ('BindWrittenSource', 'trial plus sat less (token i) k ty witness',
+              'base plus sat less (token i) k ty witness'))
+        trial('fwDescend', ('BindWrittenSource', 'BVNode V lit base k ty witness d',
+              'BVNode V lit base k ty witness r'))
+        trial('fwRows', ('BindWrittenRows', 'src token library each',
+              'src token library library'))
+        trial('bgDeliver', ('BindCertificate', 'table n rows subject library',
+              'table n rows subject subject'))
+
+    def test_written_typing(self):
+        # Keep one slot, its written body, and the actual checking trial.
+        # Other trials have to retain this same reference and payload.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fwAll', 'ArchLaw_bgCompose'])
+        trial('fwRealize', ('BindWrittenMeaning', 'convert body u ty witness',
+              'convert ty u ty witness'))
+        trial('fwRealize', ('BindWrittenMeaning', 'convert body u ty witness eq',
+              'convert body u body witness eq'))
+        trial('fwIndex', ('BindWrittenName', 'bvSym V val body eb',
+              'bvSym V val ty eb'))
+        trial('fwOther', ('BindWrittenShared', 'keep r h refLive',
+              'keep r e refLive'))
+        trial('fwOther', ('BindWrittenShared', 'keep d h declLive',
+              'keep d e declLive'))
+        trial('fwRows', ('BindWrittenRows', 'subjects i bound',
+              'subjects n bound'))
+        trial('fwRows', ('BindWrittenRows', 'load d k ty body (view',
+              'load r k ty body (view'))
+        trial('fwRows', ('BindWrittenRows', 'realize V lit m plus sat less k ty body checked',
+              'realize V lit m plus sat less k body ty checked'))
+        trial('fwRows', ('BindWrittenSource', '(load d (lit bvEight)) (load d (lit bvSixteen))',
+              '(load d (lit bvEight)) (load d (lit bvEight))'))
+        trial('fwRealize', ('BindWritten', 'typed body z ty ->',
+              'typed body z body ->'))
+        trial('bgDeliver', ('BindCertificate', 'cur table n rows subject',
+              'cur table v rows subject'))
+        trial('bgDeliver', ('BindInvoice', 'cell credit cur table n ->',
+              'cell credit cur table v ->'))
+        # Even with the right number of rows, the token cursor and the
+        # declaration table cannot be replaced by the source or tape base.
+        trial('bgDeliver', ('BindCertificate', 'cell credit cur table n rows subject library',
+              'cell credit src table n rows subject library'))
+        trial('bgDeliver', ('BindInvoice', 'cell credit cur table n ->',
+              'cell credit cur data n ->'))
+
+    def test_body_typing(self):
+        # The checked body inhabits a type convertible to the submitted
+        # annotation. All judgments use one closed interpretation in the
+        # trial that saw those exact payload fields.
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_fvExpose', 'ArchLaw_ffFocusLaw', 'ArchLaw_bgCompose'])
+        trial('fvForce', ('BindVerdictOrigin', 'V x (lit bvEight)) tag',
+              'V x (lit bvEight)) seven'))
+        trial('fvDefinition', ('BindVerdictDef', 'accept s u hs hu',
+              'accept u u hs hu'))
+        trial('fvTheorem', ('BindVerdictProp', 'onThm tag hp',
+              'onThm tag tag'))
+        trial('fvFields', ('BindVerdictFields', 'judge k x b',
+              'judge k x a'))
+        trial('fvExpose', ('BindVerdictProof', 'k ty body d node',
+              'k body ty d node'))
+        trial('fvExpose', ('BindVerdictProof', 'valid Convertible SortOf HasType rules',
+              'valid Convertible HasType SortOf rules'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'k ty value d node valid',
+              'k ty ty d node valid'))
+        trial('fvDefinition', ('BindVerdict', 'typeOf body z u',
+              'typeOf ty z u'))
+        trial('fvDefinition', ('BindVerdict', 'conv u ty',
+              'conv u body'))
+        trial('fvDefinition', ('BindVerdict', 'm s e) z) -> P',
+              'm u e) z) -> P'))
+        trial = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_bjCurrent', 'ArchLaw_bvJournal'])
+        trial('bjOne', ('BindDependency', 'k ty witness d node valid',
+              'k witness witness d node valid'))
+        trial = self.admitted_binder(self.proof_order('BindReplay'), [
+            'ArchLaw_bvSound', 'boBuild', 'boFirst'])
+        trial('boBuild', ('BindJoinRule', 'g proof decl stable root ed',
+              'g part decl stable root ed'))
+        trial('boFirst', ('BindFirstBody', 'root valid typed',
+              'root valid valid'))
+        trial('bvSound', ('BindCalculus', 'claim Convertible SortOf HasType',
+              'claim Convertible SortOf SortOf'))
+
+    def test_paid_subject(self):
+        # The exact lexical tag and trial image must belong to the row
+        # dispatched by this job, not to a second parse or a log size.
+        trial = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_bvFromSource', 'ArchLaw_bvJournal'])
+        trial('dxCount', ('BindOrdered', 'ask s u p slot tag idx body',
+              'ask s s p slot tag idx body'))
+        trial('dxCount', ('BindOrdered', 'ask s u p slot tag idx body',
+              'ask s u i slot tag idx body'))
+        trial('bxRecorded', ('BindFromSource', 'give k ty value tag operands proof lexed',
+              'give k ty value tag operands proof operands'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), [
+            'ArchLaw_ffLast', 'ArchLaw_ffView', 'ArchLaw_ffFocusLaw', 'ArchLaw_bgCompose'])
+        trial('ffLast', ('BindFinalNumber', '(zero i)',
+              '(zero z)'))
+        trial('ffView', ('BindFinalFields', 'ty) left',
+              'ty) right'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'library D admit i bound',
+              'library D admit n bound'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'rows i bound',
+              'rows n bound'))
+        trial('ffFocusLaw', ('BindFinalChosen', 'd m k ty value ext node',
+              'd m k value ty ext node'))
+        trial('bgDeliver', ('BindCertificate', 'offer n positive',
+              'offer size nonempty'))
+        trial('bgPhysical', ('BindComplete', 'ffLast V lit inc plus sat mul basis',
+              'ffLast V lit inc plus sat plus basis'))
+        trial('bgDeliver', ('BindInvoice', 'cur table n) -> P',
+              'cur table r) -> P'))
+
+    def test_paid_dispatch(self):
+        # The observed decision must yield the dispatch of this role,
+        # table and actual last reference, with the same result.
+        trial = self.admitted_binder(self.proof_order('BindFrames'), [
+            'ArchLaw_fpChoose', 'ArchLaw_bvJournal'])
+        trial('fpPick', ('BindChoiceSelect', 'role table n v trial',
+              'role table n n trial'))
+        trial('buSession', ('BindSessionImage', 'via job a decided',
+              'via job saved decided'))
+        trial('bvJournal', ('BindJobJudgment', '(ex u) (rt u) job table n reply',
+              '(ex u) (ex u) job table n reply'))
+        trial = self.admitted_binder(self.proof_order('BindRoots'), [
+            'ArchFlow_bkRoots', 'ArchLaw_fpLinked'])
+        trial('fpExportLaw', ('BindChoiceExports', 'unpack one m x',
+              'unpack width m x'))
+        trial('fpRootsLaw', ('BindChoiceRoots', 'consume final audited physical goal last',
+              'consume final audited installed goal last'))
+        trial('fpPairLaw', ('BindChoicePairs', '(batch g) j v t r',
+              '(batch g) i v t r'))
+        trial('fpWire', ('BindChoiceLink', 'give (start ex rt)',
+              'give (start rt ex)'))
+        trial('fpExportLaw', ('BindPostedFlow', 'to_pairs in_last (lit bvOne)',
+              'to_pairs in_last in_role'))
+        trial('fpPairLaw', ('BindPostedFlow', 'eq v_ref15 in_last',
+              'eq v_ref15 v_ref13'))
+        trial('fpRootsLaw', ('BindRoots', 'bkgTake p root last', 'bkgTake p root p'),
+              ('BindRootsFlow', 'use_bkgTake at_bkgPaid at_bkgLinked in_last',
+               'use_bkgTake at_bkgPaid at_bkgLinked at_bkgPaid'))
+        trial('fpRootsLaw', ('BindRoots', 'bkgConsumer p root fn result last',
+              'bkgConsumer p root root result last'),
+              ('BindRootsFlow', 'in_p in_root in_fn in_result in_last (fun',
+               'in_p in_root in_root in_result in_last (fun'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fjInstall'])
+        trial('fjInstall', ('BindFrameInstall', 'link V (V -> V) Q lit plus',
+              'link V (V -> V) V lit plus'))
+
+    def test_paid_log(self):
+        # Do not substitute a different log for the frame's own job.
+        trial = self.admitted_binder(self.proof_order('BindFiles'), [
+            'ArchLaw_fhJournalLaw', 'ArchLaw_fhGeneralLaw'])
+        trial('fhJournalLaw', ('BindSpoolLog', 'len (end u) observed nz',
+              'len (start u) observed nz'))
+        trial('fhGeneralLaw', ('BindSpoolOrdinary', 'every r loaded f f response',
+              'every r r f f response'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('fhServicesLaw', ('BindSpoolCharges', 'io step start end results',
+              'io step start start results'))
+        trial('fhServicesLaw', ('BindSpoolCharges', 'every call done (biLog V S Q step start end)',
+              'every call done (biLog V S Q step end start)'))
+        trial('bgDeliver', ('BindCertificate', 'record (plus j (lit bvEight))',
+              'record (plus j (lit bySource))'))
+        trial('bgDeliver', ('BindCertificate', 'log (lit byLogCap) u size fetched nonempty',
+              'log (lit bvProofBuffer) u size fetched nonempty'))
+        trial('bgPhysical', ('BindComplete', 'getLog noted missing record log stable',
+              'getLog getLog missing record log stable'))
+
+    def test_paid_input(self):
+        # A separately verified reader is not enough. Its returned size,
+        # actual post-read heap and byte interval belong to THIS job.
+        trial = self.admitted_binder(self.proof_order('BindFiles'), ['ArchLaw_fhLoaded', 'ArchLaw_fhAt'])
+        trial('fhAt', ('BindSpoolSelectors', '(copied u) reply nz',
+              '(made u) reply nz'))
+        trial('fhLoaded', ('BindSpoolLoad', 'results u file buf cap s v t',
+              'results u file buf buf s v t'))
+        trial('fhLoaded', ('BindSpoolLoad', 'results u file buf cap s v t',
+              'results u file buf cap t v s'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fjInstall'])
+        trial('fjInstall', ('BindFrameInstall', 'fhAt V (V -> V) Q lit made copied',
+              'fhAt V (V -> V) Q lit made made'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('fhServicesLaw', ('BindSpoolCharges', 'accept call done fetch',
+              'accept call call fetch'))
+        trial('frSession', ('BindReportSession', 'respond file buf (lit bvProofBuffer) bytes got nz',
+              'respond file buf (lit bvProofBuffer) size got nz'))
+        trial('frSession', ('BindReportSession', 'respond file buf (lit bvProofBuffer)',
+              'respond file table (lit bvProofBuffer)'))
+        trial('bgDeliver', ('BindCertificate', '(loaded u) (respond u) (entered u)',
+              '(read u) (respond u) (entered u)'))
+        trial('bgPhysical', ('BindComplete', 'takeFile loaded count (erase io)',
+              'takeFile takeFile count (erase io)'))
+
+    def test_spool_entry(self):
+        # The role probe and file-name interpreter must start on the
+        # incoming heap. The read must use the resulting image and the
+        # same file that is unlinked before label scanning.
+        trial = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_fhValidated', 'ArchLaw_fhWrittenLaw'])
+        trial('fqMake', ('BindRole', 'call bqqLName source 0', 'call bqqLName source source'),
+              ('BindRoleFlow', 'use_bqqLName in_source (lit 0x0)', 'use_bqqLName in_source in_source'))
+        trial('fhLayers', ('BindSpoolDepth', 'a b d hb hd',
+              'a b d hb ha'))
+        trial('fhSpell', ('BindSpoolSpelling', 'loop p stop s v t',
+              'loop stop stop s v t'))
+        trial('fhPath', ('BindSpoolWritten', 's a m name valid',
+              's a t name valid'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fjInstall'])
+        trial('fjInstall', ('BindFrameInstall', 'op u file data cap (made u)',
+              'op u file data cap (initial u)'))
+        trial('fjInstall', ('BindFrameInstall', '(fjRemove V Q copied start))',
+              '(fjRemove V Q copied counted))'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('bgDeliver', ('BindCertificate', '(locate u (plus j (lit bySource)))',
+              '(locate u (plus j (lit bvEight)))'))
+        trial('frSession', ('BindReportSession', 'locate file found named',
+              'locate file found kind'))
+
+    def test_report_window(self):
+        # A declared scratch array cannot justify an unchecked cursor.
+        # Keep implementation, flow and profile in sync for each challenge.
+        trial = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchLaw_fqTextReady', 'ArchLaw_fqNumReady', 'ArchLaw_fqFileReady', 'ArchLaw_fqPathReady'])
+        widen = ('BindRole', 'limit = line + 616', 'limit = line + 617')
+        trial('ArchFlow_bkReport', widen)
+        trial('frBodyLaw', widen, ('BindRoleFlow', 'v_limit6 := plus at_bkrLine (lit 0x268)',
+                                    'v_limit6 := plus at_bkrLine (lit 0x269)'))
+        trial('fqMake', ('BindRole', 'limit = out + 264', 'limit = out + 265'),
+              ('BindRoleFlow', 'v_limit3 := plus at_bkrPath (lit 0x108)',
+               'v_limit3 := plus at_bkrPath (lit 0x109)'))
+        trial('frAppendLaw', ('BindRole', 'store8 p 0', 'store8 out 0'),
+              ('BindRoleFlow', 'write8 v_p3 (lit 0x0) (lit 0x0)', 'write8 in_out (lit 0x0) (lit 0x0)'))
+        trial('fqCopyLaw', ('BindRole', 'out >= high goto bad\nc = load8 src', 'out >= src goto bad\nc = load8 src'),
+              ('BindRoleFlow', 'lt in_out in_high\n      (read8 in_src', 'lt in_out in_src\n      (read8 in_src'))
+        trial('fqLastLaw', ('BindRole', 'out >= high goto bad\ndigit = n', 'out >= n goto bad\ndigit = n'),
+              ('BindRoleFlow', 'lt in_out in_high\n      (rem in_n', 'lt in_out in_n\n      (rem in_n'))
+        trial('fqLastLaw', ('BindFenceLast', 'digit V S lit plus put p (rem n ten)',
+                            'digit V S lit plus put p (rem p ten)'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_fqEquipLaw', 'ArchLaw_fqTrace'])
+        trial('fqZone', ('BindFenceBounds', 'give line end apart', 'give p end apart'))
+        trial('fqEquip', ('BindFenceLayout', 'table line g', 'table terms g'))
+
+    def test_trailer_session(self):
+        # Bind the two reads of the last row to the actual writer,
+        # including its byte footprint and the length used to print.
+        trial = self.admitted_binder(self.proof_order('BindRole'), [
+            'ArchFlow_bkReport', 'ArchLaw_frReads'])
+        lf = ('BindRole', 'store8 p 10', 'store8 p 9')
+        trial('ArchFlow_bkReport', lf)
+        trial('frBodyLaw', lf, ('BindRoleFlow', 'write8 v_p22 (lit 0x0) (lit 0xa)',
+                                'write8 v_p22 (lit 0x0) (lit 0x9)'))
+        trial('frBodyLaw', ('BindRole', 'call bkrNumber p bytes', 'call bkrNumber p stop'),
+              ('BindRoleFlow', 'use_bkrNumber v_p17 in_bytes', 'use_bkrNumber v_p17 in_stop'))
+        trial('frTrailerLaw', ('BindFramesFlow', 'v_row2 (lit bvEight) (fun (v_len4',
+                               'v_row2 (lit bvZero) (fun (v_len4'))
+        trial('frCompareLaw', ('BindReportChecked', '=> base p q eq endEq',
+                               '=> base q p eq endEq'))
+        trial('frField', ('BindReportField', '=> stay s p x (plus q o)',
+                          '=> stay s q x (plus q o)'))
+        trial('frStay', ('BindReportStay', 'r e p x m bus right',
+                         'r z p x m bus right'))
+        trial = self.admitted_binder(self.proof_order('BindText'), ['ArchLaw_frPlainText', 'ArchLaw_frPlainNumber'])
+        trial('frLastLaw', ('BindReportDigit', 'digit V S lit plus put p (rem n ten)',
+                            'digit V S lit plus put p (rem p ten)'))
+        # Reaching a different session with a valid return is not enough.
+        trial = self.admitted_binder(self.proof_order('BindText'), ['ArchLaw_frPhysical'])
+        trial('frAcross', ('BindReportAcross', 'table n (plus log size) m v b ran',
+                           'table n (plus log size) b v b ran'))
+        trial('frReceipt', ('BindReportReceipt', 'file bytes table n log size (start',
+                            'file size table n log bytes (start'))
+        trial('frReceipt', ('BindReportReceipt', '(counted u) x (before u) (after u))',
+                            '(counted u) x (after u) (after u))'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_frExchange'])
+        trial('frExchange', ('BindReportExchange', 'file bytes x counted',
+                             'file n x counted'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('frSession', ('BindReportSession', 'upgrade file t trail checked',
+                            'upgrade source t trail checked'))
+
+    def test_log_table(self):
+        # The length read from column two must be the one that was
+        # parsed, not a second copy of the name pointer.
+        trial = self.admitted_binder(self.proof_order('BindLabels'), [
+            'ArchFlow_bklInsert_loop', 'ArchLaw_flReadLog', 'ArchLaw_flTable'])
+        store = ('BindLabels', 'store64 entry n 8', 'store64 entry p 8')
+        trial('ArchFlow_bklInsert_loop', store)
+        trial('flChainLaw', store,
+              ('BindLabelsFlow', 'v_entry17 (lit bvEight) in_n', 'v_entry17 (lit bvEight) in_p'))
+        trial('flFresh', ('BindNoticeSaved', 'hit saved a e n', 'hit saved a e p'))
+        trial('flProgress', ('BindNoticeProgress', 'table a n i t (undo', 'table a n i s (undo'))
+        trial('flPublicLaw', ('BindNoticePublic', 'done s installed readback names',
+                              'done t installed readback names'))
+        # The paid-root rule imports both sides and joins them using
+        # the same transcript. Change only one projection at a time.
+        trial = self.admitted_binder(self.proof_order('BindRoots'), ['ArchLaw_flPhysical'])
+        trial('flLineLaw', ('BindLookupFlow', 'read8 in_p (lit bvSix)', 'read8 in_p (lit bvFive)'))
+        trial('flBoth', ('BindNoticeBoth', '(ref j) b t', '(ref j) m t'))
+        trial('flFrame', ('BindNoticeSource', 'v (after u) nz list readback', 'v (before u) nz list readback'))
+        trial('flFrame', ('BindNoticeSource', 'frames log size data bytes table n',
+                          'frames log bytes data size table n'))
+
+    def test_observation_transfer(self):
+        # Re-pin the observer and both uses. Substituting a different
+        # nonzero, operator, source, or buffer must not carry a receipt.
+        trial = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_fjResolve', 'ArchLaw_fjInstall'])
+        trial('fjResolve', ('BindFrameResolve', 'n v trailer hn hv', 'n v trailer hv hn'))
+        trial('fjInstall', ('BindFrameInstall', 'fjResolve ftExchange frExchange V Q lit plus count',
+                            'fjResolve ftExchange frExchange V Q lit sat count'))
+        trial = self.admitted_binder(self.proof_order('BindTyping'), ['ArchLaw_bgCompose'])
+        trial('bgDeliver', ('BindCertificate', '(upgrade (plus j (lit bySource))) session',
+                            '(upgrade (plus j (lit bvEight))) session'))
+        trial('bgDeliver', ('BindCertificate', 'advance u data table log size bytes n v positive counted',
+                            'advance u data table log bytes size n v positive counted'))
+
+    def test_packet_limits(self):
+        # Bad bounds fit the same source language and same plan types.
+        # Re-pin BOTH representations, including the widened last slot.
+        tape = self.admitted_binder(self.proof_order('BindTape'), [
+            'ArchFlow_bkTape_push', 'ArchLaw_brEnvelope', 'ArchLaw_ftInstalled'])
+        push = ('BindTape', 'high = low + 4194296', 'high = low + 4194304')
+        tape('ArchFlow_bkTape_push', push)
+        tape('brEnvelope', push,
+             ('BindTapeFlow', 'v_high73 := plus at_bktTerms (lit 0x3ffff8)',
+              'v_high73 := plus at_bktTerms (lit 0x400000)'))
+        tape('brEnvelope',
+             ('BindTape', 'high = low + 4194288', 'high = low + 4194296'),
+             ('BindTapeFlow', 'v_high66 := plus at_bktTerms (lit 0x3ffff0)',
+              'v_high66 := plus at_bktTerms (lit 0x3ffff8)'))
+        tape('brEnvelope',
+             ('BindTape', 'high = low + 65528\nif frames > high goto bad\nstore64 frames floor',
+              'high = low + 65536\nif frames > high goto bad\nstore64 frames floor'),
+             ('BindTapeFlow', 'v_high42 := plus at_bktFloors (lit 0xfff8)',
+              'v_high42 := plus at_bktFloors (lit 0x10000)'))
+        tape('ftPathLaw', ('BindPacketWalk', 'write i u slot x', 'write i u top x'))
+
+        stack = self.admitted_binder(self.proof_order('BindRedex'), [
+            'ArchLaw_feLanes', 'ArchLaw_feWrites', 'ArchLaw_feTrail', 'ArchLaw_foCollectLaw'])
+        stack('feWindowLaw', ('BindStackOrder', 'tr q w reg p pq k kw', 'tr q w reg q pq k kw'))
+        stack('feTrail', ('BindStackAll', 'safe p guard', 'safe x guard'))
+        stack('foCollect', ('BindRangeCollect',
+              'table terms frames prim numbers layout', 'table frames terms prim numbers layout'))
+
+    def test_packet_table(self):
+        # A genuine code change must still be rejected after changing
+        # its plan too. Neither rejection may rely on a stale digest.
+        trial = self.admitted_binder(self.proof_order('BindTape'), [
+            'ArchFlow_bkTape_loop', 'ArchLaw_ftInstalled', 'ArchLaw_ftLinked'])
+        save = ('BindTape', 'store64 frames floor', 'store64 frames top')
+        trial('ArchFlow_bkTape_loop', save)
+        trial('brEnvelope', save,
+              ('BindTapeFlow', 'write64 in_frames (lit bvZero) in_floor', 'write64 in_frames (lit bvZero) in_top'))
+        trial('brEnvelope', ('BindTape', 'call bktCommit tag base table done', 'call bktCommit tag top table done'),
+              ('BindTapeFlow', 'use_bktCommit v_tag17 in_base', 'use_bktCommit v_tag17 in_top'))
+        # Now keep the implementation fixed and change only the proof.
+        trial('ftStepLaw', ('BindPacketChoice', 'i (put s f z floor) h', 'i (put s f z top) h'))
+        trial('ftLinked', ('BindPacketLink', '(before u) v (after u) readback valid', '(after u) v (after u) readback valid'))
+        trial('ftStamped', ('BindPacketStamp', 'issue p base s m t w decl key', 'issue p base s m t w key decl'))
+        trial('ftInstall', ('BindPacketState',
+              'miss V S lit plus sat mul less get put nodes words table n m p x heap safe',
+              'miss V S lit plus sat mul less get put nodes words table n m x p heap safe'))
+        trial('ftLayer', ('BindPacketLayers', 'after nz saved', 'after nz looped'))
+        trial = self.admitted_binder(self.proof_order('BindRedex'), ['ArchLaw_ftExchange'])
+        trial('ftExchange', ('BindPacketExchange', 'upgrade u size bytes n v', 'upgrade u bytes size n v'))
+
+    def test_entry_services(self):
+        # Lowering, group scheduling and sectors are not abstract walks.
+        # Check a source-only change, then change the plan in lockstep.
+        trial = self.admitted_binder(self.proof_order('BindLower'), [
+            'ArchFlow_blrJob', 'ArchFlow_bindLower_next', 'ArchLaw_dqReady'])
+        source = ('BindLower', 'call bindSubmit source out 0', 'call bindSubmit source source 0')
+        trial('ArchFlow_blrJob', source)
+        trial('dqRelayStep', source,
+              ('BindLowerFlow', 'use_bindSubmit in_source v_out6', 'use_bindSubmit in_source in_source'))
+        # The existing outer lower theorem sees this change first.
+        trial('bcLower',
+              ('BindLower', 'ok = call bindDrain\nif ok != 1', 'ok = call bindDrain\nif ok != 0'),
+              ('BindLowerFlow', 'eq v_ok32 (lit 0x1)', 'eq v_ok32 (lit 0x0)'))
+        trial('dqIssueStep', ('BindGroupsFlow', 'use_bindSubmit in_file (lit 0x0) in_base',
+                              'use_bindSubmit in_file (lit 0x0) in_file'))
+        trial('dqBatchStep', ('BindGroupsFlow', 'eq v_result41 (lit 0x0)', 'eq v_result41 (lit 0x1)'))
+        trial('dqJointStep', ('BindJoinFlow', 'use_bindSubmit at_buFull', 'use_bindSubmit at_buRun'))
+        trial('dqSectorsStep', ('BindWalkSector', 'hn count (lit bvOne)', 'hn count (lit bvZero)'))
+        trial('dqBoard', ('BindWalkBoard', 'send name (lit bvZero) m', 'send name (lit bvZero) name'))
+        trial('dqReady', ('BindWalkReady', 'ready rd slots submit reap', 'ready get slots submit reap'))
+        trial('dqReady', ('BindWalkReady', 'priced q y s plus flush safe', 'priced q y initial plus flush safe'))
+
+    def test_entry_endpoints(self):
+        # The same sector count must reach the comparison. Substituting
+        # the earlier price for the row count is a legal word operation.
+        bad = ('BindMain', 'sectors = call bindProgram s records count',
+               'sectors = call bindProgram s records priced')
+        wrong = ('BindCommandBlockFlow', 'use_bindProgram in_s in_records v_count20',
+                 'use_bindProgram in_s in_records v_priced26')
+        main = self.admitted_binder(self.proof_order('BindMain'), [
+            'ArchFlow_bindMain_direct', 'ArchLaw_bcPublish'])
+        main('ArchFlow_bindMain_direct', bad)
+        main('bcPublish', bad, wrong)
+        review = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_dpCommand', 'ArchLaw_dpJourney', 'ArchLaw_byBundle'])
+        review('dpFold', ('BindBeforeFold', 'last work sectors q y s', 'last work priced q y s'))
+        review('dpCover', ('BindBeforeEarn', 'batch v suffix P', 'batch u suffix P'))
+        review('dpPrepare', ('BindBeforePrepared', 'batch initial route P', 'batch s route P'))
+        review('dpExecute', wrong)
+        review('dpExecute', ('BindBeforeOrder', 'bad direct initial v ni exit',
+                            'bad direct opened v ni exit'))
+        review('dpExecute', ('BindBeforeOrder', 'use sectors priced q y s x t w u',
+                            'use sectors priced q y t x t w u'))
+        review('dpTailProof', ('BindBeforeTail', 'z result u v ru', 'z result u t ru'))
+
     def test_review_implementation(self):
-        challenge = self.admitted_binder(self.proof_order('BindReview'), ['ArchLaw_brReview'])
+        challenge = self.admitted_binder(self.proof_order('BindReview'), [
+            'ArchLaw_brReview', 'ArchLaw_byReviewed', 'ArchLaw_byPublication', 'ArchLaw_byBundle'])
         challenge('brReview',
                   ('BindReview', 'if ok == 0 goto bad\nok = call bindDrain',
                    'if line == 0 goto bad\nok = call bindDrain'),
-                  ('BindReviewFlow', 'eq v_ok49 (lit 0x0)', 'eq at_brvHost (lit 0x0)'))
+                  ('BindReviewFlow', 'eq v_ok49 (lit bvZero)', 'eq at_brvHost (lit bvZero)'))
+        challenge('brReview',
+                  ('BindReview', 'if ok == 0 goto bad\nok = call bjIdle',
+                   'if line == 0 goto bad\nok = call bjIdle'),
+                  ('BindReviewFlow', 'eq v_ok51 (lit bvZero)', 'eq at_brvHost (lit bvZero)'))
         self.check_mutations([
+            ('BindReviewed', 'BindReviewFlow', 'ret v_ok53', 'ret v_ok51', 'byReviews'),
+            ('BindExit', 'BindExit', 'next sectors priced q yy s xx t ww u v sectorsNZ',
+             'next sectors priced q yy t xx t ww u v sectorsNZ', 'byExitRule'),
+            ('BindPublication', 'BindPublication', 'checked s x t run yes P',
+             'checked s x t run matched P', 'byPassing'),
+            ('BindLineStep', 'BindSubmitFlow', 'in_file (lit bvZero) v_line5',
+             'in_file (lit bvZero) in_line', 'byLineLaw'),
             ('BindReviewLaw', 'BindReviewFlow', 'use_bnsSubmit at_brvHost',
              'use_bnsSubmit at_brvJournal', 'brReview')])
+
+    def test_binder_trust_boundary(self):
+        # A fresh profile pin can authenticate an expanded trust list. Check
+        # the allowed exception independently, on the modules actually linked.
+        profile = (CHECK.parent / 'LinkProfile.form').read_bytes()
+        arch, = re.findall(r"^    architecture='(2:[^']+)'$", CHECK.read_text(), re.M)
+        pin, *linked = arch.split()
+        self.assertEqual(pin, '2:' + hashlib.sha256(profile).hexdigest())
+        rows = [line.split() for line in profile.decode().splitlines()]
+        self.assertEqual(linked, [row[1] for row in rows if row[:1] == ['module']])
+        self.assertEqual([row for row in rows if row[:1] == ['trust']],
+                         [['trust', 'bindIO', '4']])
+        raw = []
+        for stem in linked:
+            unit = (CHECK.parent / (stem + '.form')).read_text()
+            if re.search(r'^[ \t]*machine\b', unit, re.M):
+                raw.append(stem)
+        self.assertEqual(raw, ['BindHost'])
 
     def test_review_coverage(self):
         # Replay every required architecture law at its exact type. Check
@@ -376,8 +2154,85 @@ class LinkedBytes(unittest.TestCase):
                 rf'theorem endorsed{key} : Endorsed{key} := fun \(P : Prop\) '
                 rf'\(send : (.*?) -> P\) => send (.*)$', text).groups()
             self.assertEqual(types, params)
+            if key == 'Labels':
+                self.assertIn('import BindReportComplete', text)
+                self.assertIn('import BindByteComplete', text)
+                self.assertEqual(names.split()[-4:],
+                                 ['frPhysicalJob', 'fmPhysicalJob', 'fnPhysicalJob', 'fjInstalled'])
+                self.assertEqual(types.split(' -> ')[-4:],
+                                 ['FRPhysical', 'FMPhysical', 'FNPhysical', 'FJDevice'])
+                self.assertIn('import BindFrameInstalled', text)
+                device = (CHECK.parent / 'BindFrameInstalled.form').read_text()
+                self.assertIn('theorem fjInstalled : FJDevice := fjInstall faSealLaw (faSize flReadLog foCount) fnPhysicalJob fhWrittenLaw fpLinked', device.splitlines())
+                physical = (CHECK.parent / 'BindByteComplete.form').read_text()
+                self.assertIn('theorem fmPhysicalJob : FMPhysical := fmPhysical frPhysicalJob',
+                              physical.splitlines())
+                self.assertIn('import BindInternComplete', text)
+                heap = (CHECK.parent / 'BindInternComplete.form').read_text()
+                self.assertIn('theorem fnPhysicalJob : FNPhysical := fnPhysical fqEquipLaw fqTrace foCollectLaw foLimit fmPhysicalJob fnHelpers '
+                              '(fmNotice (bmWrites bmPoint bmGroupLaw) (bmSpare bmAway bmGroupLaw)) fiChecked',
+                              ' '.join(heap.split()))
+                closed = (CHECK.parent / 'BindReportComplete.form').read_text()
+                self.assertIn('theorem frPhysicalJob : FRPhysical := frPhysical flPhysical',
+                              closed.splitlines())
+            if key == 'Source':
+                self.assertIn('import BindPackage', text)
+                self.assertEqual(names.split()[-2:], ['bgCompose', 'boCompose'])
+                self.assertEqual(types.split(' -> ')[-2:], ['BGComposition', 'BOClause'])
+            if key == 'Gate':
+                self.assertIn('import BindCommonGate', text)
+                self.assertEqual(names.split()[-1], 'byChecks')
+                self.assertEqual(types.split(' -> ')[-1], 'BYChecks')
+                gate = (CHECK.parent / 'BindCommonGate.form').read_text()
+                self.assertIn('theorem byChecks : BYChecks := byBundle fsFixedLaw',
+                              gate.splitlines())
+            if key == 'Journal':
+                self.assertIn('import BindJobCollected', text)
+                self.assertEqual(names.split()[-1], 'bvCollected')
+                self.assertEqual(types.split(' -> ')[-1], 'BVCollected')
+                receipt = (CHECK.parent / 'BindJobCollected.form').read_text()
+                self.assertIn('theorem bvCollected : BVCollected := dmReader dePlans bvJournal drAccess fuEntry',
+                              receipt.splitlines())
+            if key == 'Receipt':
+                self.assertIn('import BindMacroClosure', text)
+                self.assertEqual(names.split()[-1], 'diClose')
+                self.assertEqual(types.split(' -> ')[-1], 'DIClause')
+                receipt = (CHECK.parent / 'BindMacroClosure.form').read_text()
+                self.assertIn('theorem diClose : DIClause := diCombine fySweep', receipt.splitlines())
+            if key == 'Cursor':
+                self.assertIn('import BindLifeCurrent', text)
+                self.assertIn('import BindReportClosed', text)
+                self.assertEqual(names.split()[-2:], ['bfCurrent', 'boReport'])
+                self.assertEqual(types.split(' -> ')[-2:], ['BFLiving', 'BOReport'])
+                report = (CHECK.parent / 'BindReportClosed.form').read_text()
+                self.assertIn('theorem boReport : BOReport :=', report.splitlines())
+                self.assertIn('take (boJoin bfCurrent beDelivered)', report)
+                self.assertIn('send bhVisits bhChanges brTable bhFlat bmDecide', report)
+                self.assertIn('dmStable dmStores dmSmall alloc scratch', report)
+                self.assertIn('bfChain stable dmTrailLaw', report)
+                closed = (CHECK.parent / 'BindLifeCurrent.form').read_text()
+                self.assertIn('theorem bfCurrent : BFLiving := bfLiving bhVisits bhChanges bhWriters',
+                              closed.splitlines())
+            if key == 'Libraries':
+                self.assertIn('import BindRecognized', text)
+                self.assertEqual(names.split()[-1], 'ddBound')
+                self.assertEqual(types.split(' -> ')[-1], 'DDBound')
+                bound = (CHECK.parent / 'BindRecognized.form').read_text()
+                self.assertIn('theorem ddBound : DDBound := ddConnect ddSerial', bound.splitlines())
+            if key == 'Terms':
+                self.assertIn('import BindTermChecked', text)
+                self.assertEqual(names.split()[-3:], ['dtProject', 'dtClose', 'dtParse'])
+                self.assertEqual(types.split(' -> ')[-3:], ['DTProject', 'DTClause', 'DTParse'])
+                grammar = (CHECK.parent / 'BindTermChecked.form').read_text()
+                self.assertIn('theorem dtParse : DTParse := dtClose dtProject', grammar.splitlines())
             found.extend(zip(names.split(), types.split(' -> '), strict=True))
-        self.assertCountEqual(found, expected)
+        self.assertCountEqual(found, [*expected, ('bfCurrent', 'BFLiving'), ('boReport', 'BOReport'),
+                                      ('boCompose', 'BOClause'), ('ddBound', 'DDBound'),
+                                      ('dtParse', 'DTParse'), ('bvCollected', 'BVCollected'),
+                                      ('byChecks', 'BYChecks'),
+                                      ('diClose', 'DIClause'), ('frPhysicalJob', 'FRPhysical'),
+                                      ('fmPhysicalJob', 'FMPhysical'),
+                                      ('fnPhysicalJob', 'FNPhysical'), ('fjInstalled', 'FJDevice')])
 
     def test_all_loads(self):
         self.check_mutations([
@@ -993,8 +2848,9 @@ if args[1] in ('--check', '--proof-frame') and args[2] == {root!r}:
             shutil.copyfile(src, Path({str(self.work)!r}) / src.name)
     change()
     if {control!r}:
+        target = {control!r} if isinstance({control!r}, str) else file
         with open({str(self.work / 'control')!r}, 'w') as out:
-            subprocess.run([form, '--check', file], stdout=out, check=True)
+            subprocess.run([form, '--check', target], stdout=out, check=True)
 os.execv(form, args)
 ''')
         proxy.chmod(0o700)
@@ -1296,8 +3152,11 @@ os.execv(form, args)
         script = src / 'build.sh'
         proofs = src / 'machine'
         shutil.copytree(CHECK.parent, proofs)
-        for name in ('build.sh', 'Build.form'):
+        for name in ('build.sh', 'Build.form', 'check-work.sh', 'Work.awk'):
             shutil.copyfile(CHECK.parent.parent / name, src / name)
+        work_law = self.work / 'FormLang/SystemWork.form'
+        work_law.parent.mkdir(exist_ok=True)
+        shutil.copyfile('FormLang/SystemWork.form', work_law)
         shutil.copy2('form', self.work / 'form')
         (self.work / 'bootstrap').mkdir()
         shutil.copyfile('bootstrap/form.sha256', self.work / 'bootstrap/form.sha256')
@@ -1328,6 +3187,12 @@ os.execv(form, args)
             manifest.write_text(text + '\n')
             reject('missing or mismatched form digest')
 
+        manifest.write_bytes(original)
+        for item in (work_law, src / 'Work.awk', src / 'check-work.sh'):
+            before = item.read_bytes()
+            item.write_bytes(before + b'# changed\n')
+            reject('missing or changed work evidence')
+            item.write_bytes(before)
         pin = digest()
         law = proofs / 'EnterRows.form'
         text = law.read_text()
@@ -1510,6 +3375,95 @@ os.execv(form, args)
                 proxy = self.interpose(root=root + '.form', file=module + '.form', edits=[(old, new)])
                 log = self.check(KERNEL, kernel=True, compiler=proxy, error=PROOF)
                 self.assertIn(f'declaration {name} failed type checking', log)
+
+    def test_format_specialization(self):
+        # This variant checks on its own and through the first five calls.
+        # The sixth produces an implication, not FJResult djGrammar fjDevice.
+        proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
+                               edits=[('FJReady format -> FJResult guide format',
+                                       'FJReady format -> Prop -> FJResult guide format'),
+                                      ('(transport : FJReady format)',
+                                       '(transport : FJReady format) (other : Prop)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_publication_specialization(self):
+        # The first four checks still succeed. Even the arguments of
+        # the fifth application have the right types. Its new result,
+        # however, is an implication rather than BOResult djGrammar.
+        proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
+                               edits=[('DJReady guide -> BOResult guide',
+                                       'DJReady guide -> Prop -> BOResult guide'),
+                                      ('(pair : DJReady guide)',
+                                       '(pair : DJReady guide) (other : Prop)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_expansion_conclusion(self):
+        # All three prior applications still pass. The substituted
+        # implication is convertible, but not the required exact spine.
+        # The signature is in the receipt, but its final application to
+        # fySweep is checked in the closure that imports that signature.
+        proxy = self.interpose(root='RecheckReceipt.form', file='BindMacroReceipt.form',
+                               control='BindMacroClosure.form',
+                               edits=[('DTComplete -> DIActual -> DIComplete',
+                                       'DTComplete -> DIActual -> ((fun (T : Prop) => T) DIComplete)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked diClose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_grammar_conclusion(self):
+        # Every individual term checks. The final syntax application
+        # must nevertheless have the promised exact conclusion.
+        proxy = self.interpose(root='RecheckTerms.form', file='BindTermReceipt.form', control=True,
+                               edits=[('DTProject -> DDBound -> DTComplete',
+                                       'DTProject -> DDBound -> ((fun (T : Prop) => T) DTComplete)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked dtClose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_ambiguous_global(self):
+        # A second, genuinely well-typed declaration of the same name
+        # in an independent job must not silently win or lose a lookup.
+        start = 'def EndorsedHost : Prop :='
+        proxy = self.interpose(root='RecheckHost.form', file='RecheckHost.form', control=True,
+                               edits=[(start, 'def dtClose : Type := Prop\n' + start)])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked dtClose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_complete_conclusion(self):
+        # The source elaborates and each provider checks. Only the exact
+        # outer statement of the composed proof is wrong.
+        proxy = self.interpose(root='RecheckSource.form', file='BindPackage.form', control=True,
+                               edits=[('BGComplete -> BOReport -> BOEndToEnd',
+                                       'BGComplete -> BOReport -> ((fun (T : Prop) => T) BOEndToEnd)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked boCompose by term', (self.work / 'control').read_text().splitlines())
+
+    def test_gate_operand(self):
+        # Keep the gate and its application independently well typed.
+        # The actual first operand, not just the result, must be exact.
+        proxy = self.interpose(root='RecheckGate.form', file='BindCommonGate.form', control=True,
+                               edits=[('byChecks : BYChecks :=',
+                                       'byChecks : ((fun (T : Prop) => T) BYChecks) :=')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked byChecks by term', (self.work / 'control').read_text().splitlines())
+
+    def test_joint_conclusion(self):
+        # A transparent alias preserves type checking. It does not preserve
+        # the promised *exact* implication. No stale pin or failed compiler
+        # check should account for this refusal at the application itself.
+        proxy = self.interpose(root='RecheckSource.form', file='BindComplete.form', control=True,
+                               edits=[('BYChecks -> BVCollected -> BGComplete',
+                                       'BYChecks -> BVCollected -> ((fun (T : Prop) => T) BGComplete)')])
+        self.check(KERNEL, kernel=True, compiler=proxy,
+                   error=PROOF + ' joint checker application bgCompose')
+        self.assertIn('checked bgCompose by term', (self.work / 'control').read_text().splitlines())
 
     def test_false_success(self):
         # The old marker-only path for auxiliary jobs would not see the

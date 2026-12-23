@@ -1,0 +1,42 @@
+import BindJoinRead
+
+# A failed commit feeds zero to the field guard.
+def bgPtrField (V : Type1) (load : V -> V -> V) (z index d : V) : BVPost V :=
+  bvSplit V (BCIdent V) d z (bvGive V z) (bvGive V (load d index))
+
+theorem bgPtrExtract (V : Type1) (lit : W64 -> V) (plus load : V -> V -> V)
+    (kind index ref value : V) :
+    bgCommitRun V lit plus load ref kind (bgPtrField V load (lit bvZero) index) (BCIdent V value) ->
+    BCDiff V value (lit bvZero) -> BGMark V lit load kind index ref value :=
+  let z := lit bvZero;
+  let d := load ref (lit bvSixteen);
+  let field := bgPtrField V load z index;
+  let post := BCIdent V value;
+  let split := bvSplit V (BCIdent V);
+  let checkKind := split (load d z) kind (field d) (field z);
+  let checkTag := split (load ref z) (lit bvTwo) checkKind (field z);
+  fun (run : split ref z (field z) checkTag post) (nz : BCDiff V value z)
+      (P : Prop) (use : BCDiff V ref z -> BCIdent V (load ref z) (lit bvTwo) ->
+        BCDiff V d z -> BCIdent V (load d z) kind -> BCIdent V (load d index) value -> P) =>
+    let reject := fun (bad : field z post) => bad P
+      (fun (same : BCIdent V z z) (zero : post z) => nz P zero)
+      (fun (diff : BCDiff V z z) (read : post (load z index)) =>
+        diff P (fun (S : V -> Prop) (s : S z) => s));
+    run P (fun (null : BCIdent V ref z) => reject)
+      (fun (live : BCDiff V ref z) (tag : checkTag post) => tag P
+        (fun (isRef : BCIdent V (load ref z) (lit bvTwo)) (test : checkKind post) => test P
+          (fun (matchKind : BCIdent V (load d z) kind) (guard : field d post) => guard P
+            (fun (null : BCIdent V d z) (zero : post z) => nz P zero)
+            (fun (valid : BCDiff V d z) (read : post (load d index)) =>
+              use live isRef valid matchKind (read (fun (x : V) => BCIdent V x value)
+                (fun (S : V -> Prop) (s : S value) => s))))
+          (fun (wrong : BCDiff V (load d z) kind) => reject))
+        (fun (other : BCDiff V (load ref z) (lit bvTwo)) => reject))
+
+theorem bgTypeMark : BGTypeMark :=
+  fun (V : Type1) (lit : W64 -> V) (plus load : V -> V -> V) =>
+    bgPtrExtract V lit plus load (lit bvEight) (lit bvEight)
+
+theorem bgBodyMark : BGBodyMark :=
+  fun (V : Type1) (lit : W64 -> V) (plus load : V -> V -> V) =>
+    bgPtrExtract V lit plus load (lit bvSeven) (lit bvSixteen)

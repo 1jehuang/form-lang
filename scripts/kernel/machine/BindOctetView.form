@@ -1,0 +1,50 @@
+import BindByteBus
+import BindPlanes
+
+# Logical field maps are observations, not additional storage. Only
+# addresses that the parent or trial actually owns are projected.
+def bmAt (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (s : V -> V) (a : V) : V := bmGroup V lit join (fun (i : V) => s (plus a i))
+
+def bmProject (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (s : V -> V) (a : V) (choose : BSBit V) : V := choose (bmAt V lit plus join s a) (s a)
+
+def BMMatches (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (word byte : V -> Prop) (s : V -> V) (q : BMParent V) : Prop :=
+  forall (P : Prop), ((forall (a : V), word a -> BCIdent V (q a (BSZero V)) (bmAt V lit plus join s a)) ->
+    (forall (a : V), byte a -> BCIdent V (q a (BSOne V)) (s a)) -> P) -> P
+
+def BMRegions (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (word byte : V -> Prop) : Prop :=
+  forall (P : Prop), ((forall (a b : V), word a -> word b -> BCDiff V a b -> BMSeparate V lit plus a b) ->
+    (forall (a b : V), word a -> byte b -> forall (i : V), BMLane V lit i -> BCDiff V (plus a i) b) -> P) -> P
+
+def BMWordStep : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (split : V -> V -> V) (sel : BSSelect V V) (word byte : V -> Prop),
+  BMRegions V lit plus word byte -> BMCodec V lit join split -> BMAdd V plus -> BMSplit V -> BMSelect V sel ->
+  forall (s : V -> V) (q : BMParent V) (p o x : V), BMMatches V lit plus join word byte s q ->
+  word (plus p o) -> BMMatches V lit plus join word byte
+    (bmWriteAt V lit plus split sel s p o x) (bmWordEdit V plus sel q p o x)
+
+def BMByteStep : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (split : V -> V -> V) (sel : BSSelect V V) (word byte : V -> Prop),
+  BMRegions V lit plus word byte -> BMCodec V lit join split -> BMAdd V plus -> BMSplit V -> BMSelect V sel ->
+  forall (s : V -> V) (q : BMParent V) (p o x : V), BMMatches V lit plus join word byte s q ->
+  byte (plus p o) -> BCIdent V (split x (lit bvZero)) x -> BMMatches V lit plus join word byte
+    (bmWriteOne V lit plus split sel s p o x) (bmByteEdit V plus sel q p o x)
+
+# Induct on the actual successive stores, not on a requested final view.
+def BMEdits (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (split : V -> V -> V) (sel : BSSelect V V) (word byte : V -> Prop)
+    (image s : V -> V) (q : BMParent V) : Prop :=
+  forall (I : (V -> V) -> BMParent V -> Prop), I image (bmProject V lit plus join image) ->
+    (forall (t : V -> V) (r : BMParent V) (p o x : V), I t r -> word (plus p o) ->
+      I (bmWriteAt V lit plus split sel t p o x) (bmWordEdit V plus sel r p o x)) ->
+    (forall (t : V -> V) (r : BMParent V) (p o x : V), I t r -> byte (plus p o) ->
+      BCIdent V (split x (lit bvZero)) x ->
+      I (bmWriteOne V lit plus split sel t p o x) (bmByteEdit V plus sel r p o x)) -> I s q
+
+def BMProjection : Prop := forall (V : Type1) (lit : W64 -> V) (plus : V -> V -> V) (join : BMJoin V)
+    (split : V -> V -> V) (sel : BSSelect V V) (word byte : V -> Prop),
+  BMRegions V lit plus word byte -> BMCodec V lit join split -> BMAdd V plus -> BMSplit V -> BMSelect V sel ->
+  forall (image s : V -> V) (q : BMParent V), BMEdits V lit plus join split sel word byte image s q ->
+    BMMatches V lit plus join word byte s q
