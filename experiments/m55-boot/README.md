@@ -17,6 +17,7 @@ directory. The driver does not export a binary.
 ```sh
 python3 -B experiments/m55-boot/run.py
 python3 -B experiments/m55-boot/test_boot.py -v
+python3 -B experiments/m55-boot/test_crosscheck.py -v
 python3 -B experiments/m55-boot/crosscheck.py
 ```
 
@@ -44,8 +45,9 @@ python3 -B experiments/m55-boot/crosscheck.py
    before the builder returns the image. The execution checks are not just
    another encoding comparison: [test_boot.py](test_boot.py) changes both
    the reference and the machine bytes to loop instead of returning. The
-   link still passes but execution fails. Even an extra peer read with the
-   right result, instruction count and return fails the access contract.
+   link still passes but execution fails. Even an extra peer read or a
+   repeated identical resume-token store with the right result, instruction
+   count and return fails the access contract.
 5. [run.py](run.py) checks the paused QEMU guest's image, stack and inputs
    before starting it. The guest must clear stale words, select the expected
    token, preserve both guards and return to the caller's wait instruction.
@@ -53,10 +55,19 @@ python3 -B experiments/m55-boot/crosscheck.py
    never returns fails. [test_boot.py](test_boot.py) also changes code,
    proofs, reset vectors, branch bytes, return bytes and observations.
 6. [crosscheck.py](crosscheck.py) sends identical bytes and inputs through
-   QEMU and a [minimal Renode core](core.repl). Renode stops at PC `0x7c`
-   after 48 instructions, before dispatch can mask a missed clear. It then
-   checks return to the caller (LR `0x49`, PC `0x4a`) after 13, 19 or 20
-   more instructions. These counts describe the test, not hardware cycles.
+   QEMU and a [minimal Renode core](core.repl). After two caller instructions,
+   Renode steps from `0x50` until the first return to `0x48`, with a hard
+   stop after 65 body instructions. It takes r0–r11 from the first frame,
+   then predicts every register transition through return. Each frame must
+   also match the expected r12, SP, LR, PC, instruction count, all 180 code
+   bytes and eight data words. This includes the last loop test at `0x68`
+   and the clear at `0x7c`, before dispatch can mask an error. The checker
+   verifies the address and value registers for each store and the address
+   and loaded value for each read. These are **observed operands and effects**,
+   not status flags, bus events or hardware cycle counts. A separate WFI
+   step must reach `0x4a`. [Trace tests](test_crosscheck.py) reject missing
+   frames, bad operands and transient changes such as a nonzero r6 at the
+   final zero test, even when the final RAM is correct.
 
 ## Proved in Form for the 100-byte body
 
@@ -82,12 +93,12 @@ The test assumes readable instructions in virtual ITCM at zero and exclusive
 access to eight aligned 32-bit words in virtual DTCM. Registers r0–r7 are
 scratch in this private calling convention. r12 is the buffer base and LR
 is a valid Thumb return link. Assume normal execution without exceptions,
-IT state, address aliasing or interference. Inputs
-are 32-bit tokens, only indices and a positive countdown are used for
+IT state, address aliasing or interference. Inputs are 32-bit tokens.
+Only indices and a positive countdown are used for
 arithmetic, and each token is copied or tested for zero. No arbitrary Form
 word, address or subtraction can be lowered by this experiment. This is not
 a general backend or a proof of the Arm architecture, vector handling, the
-caller, interrupts or the physical memory map. Those are not `TContract`.
+caller, interrupts or the physical memory map.
 
 | Words | Before | After reset leaf | After return |
 | --- | --- | --- | --- |
@@ -98,7 +109,8 @@ caller, interrupts or the physical memory map. Those are not `TContract`.
 
 A zero request selects nothing, even with a nonzero peer. Otherwise the
 peer wins when nonzero. QEMU and Renode agreed on all three paths with
-Form 0.5.0, QEMU 11.1.4 and Renode 1.17.1. The observed image SHA-256 was
+Form 0.5.0, QEMU 11.1.4 and Renode 1.17.1. The December 23, 2026 UTC replay
+observed the three predicted body counts in Renode. The image SHA-256 was
 `a4ad32b773a7246017297b75bce8589a65097ba69c5e30e7380a6a6231f7a881`.
 
 **G2 decision: do not flash.** This test does not exercise the x86 Multiboot
