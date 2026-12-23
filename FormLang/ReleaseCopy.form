@@ -1,6 +1,64 @@
 import ReleaseCopyRun
 import ReleaseSeal
 
+# Every register file is enabled. Specify observations of the actual final
+# file t, not of the particular implementation's computed rvCopyOut r.
+def CopyEnabled (r : RvRegs) : Prop := RTrue
+def CopyPreserved (r t : RvRegs) : Prop := forall (a : RvReg),
+  EqN (rvCopyMatch rvCopyDst a) zeroN -> EqN (rvCopyMatch rvCopyTmp a) zeroN ->
+  EqN (rvReadReg t a) (rvReadReg r a)
+def CopyStep (r t : RvRegs) : Prop :=
+  Both (EqN (rvReadReg t rvCopyDst) (rvReadReg r rvCopySrc))
+    (Both (EqN (rvReadReg t rvCopySrc) (rvReadReg r rvCopySrc))
+      (Both (EqN (rvReadReg t rvCopyTmp) zeroN) (CopyPreserved r t)))
+
+# Only the execution relation binds the candidate to the fetched bytes.
+# Neither the terminal PC nor the retirement count is fixed in advance.
+def CopyExec (b : RBytes) (r t : RvRegs) : Prop := forall (P : Prop),
+  (forall (p n : Count), REq RBytes (copyOctets rvCopyBytes) b ->
+    rvRuns RvRegs (rvCopyEdge rvCopyBytes) zeroN r p t n -> RvCopyTerminal rvCopyBytes p t -> P) -> P
+def copyArch : RArchitecture := rArchitectureLarge RvRegs RvRegs CopyEnabled CopyStep CopyExec
+
+theorem copyTotal (r : RvRegs) (enabled : CopyEnabled r) : RSome RvRegs (CopyExec copyActual r) :=
+  rSome RvRegs (CopyExec copyActual r) (rvCopyOut r)
+    (fun (P : Prop) (k : forall (p n : Count), REq RBytes (copyOctets rvCopyBytes) copyActual ->
+      rvRuns RvRegs (rvCopyEdge rvCopyBytes) zeroN r p (rvCopyOut r) n ->
+      RvCopyTerminal rvCopyBytes p (rvCopyOut r) -> P) =>
+      k rv2 rv2 (rRefl RBytes copyActual)
+        (rv_copy_pair (rvCopyEdge rvCopyBytes) r (rvCopyMid r) (rvCopyOut r)
+          (rv_copy_zero_step (rvPayload rvCopyBytes) r rv_copy_li_read)
+          (rv_copy_add_step (rvPayload rvCopyBytes) r rv_copy_add_read))
+        (rv_payload_stop (rvCopyOut r)))
+
+theorem copyRefines (b : RBytes) (r : RvRegs) (enabled : CopyEnabled r) (t : RvRegs)
+    (run : CopyExec b r t) : CopyStep r t :=
+  run (CopyStep r t) (fun (p n : Count) (bytes : REq RBytes (copyOctets rvCopyBytes) b)
+    (path : rvRuns RvRegs (rvCopyEdge rvCopyBytes) zeroN r p t n) (stop : RvCopyTerminal rvCopyBytes p t) =>
+    rv_copy_unique r p t n path stop (CopyStep r t)
+      (fun (pc : EqN p rv2) (rest : Both (RvEq2 RvRegs t (rvCopyOut r)) (EqN n rv2)) =>
+        rest (CopyStep r t) (fun (regs : RvEq2 RvRegs t (rvCopyOut r)) (count : EqN n rv2) =>
+          regs (fun (u : RvRegs) => CopyStep r u -> CopyStep r t) (fun (h : CopyStep r t) => h)
+            (rv_copy_post r (rvReadReg r rvCopySrc) (nat_refl (rvReadReg r rvCopySrc))))))
+
+# Leaving x6 alone is incorrect on copyProbe. The alternative has exactly
+# the payload size but cannot be the image fetched by CopyExec (93 != 00).
+theorem copyUnchanged : RNot (CopyStep copyProbe copyProbe) by term
+  fun (step : CopyStep copyProbe copyProbe) => step RFalse
+    (fun (dst : EqN zeroN rvI) (rest : Both (EqN rvI rvI) (Both (EqN rvI zeroN)
+      (CopyPreserved copyProbe copyProbe))) => nat_symm zeroN rvI dst NonzeroN (fun (v : VoidP) => v))
+theorem copyContrast : copyArch (RContrast copyActual) by term
+  rContrastLarge RvRegs RvRegs CopyEnabled CopyStep CopyExec copyActual copyProbe copyProbe
+    (rZeros copy12) rTrue copyUnchanged
+    (rZerosArtifact copy12 (rIsMul rFour rThree (rIsSucc rThree (rIsSucc rTwo rIsTwo)) (rIsSucc rTwo rIsTwo)))
+    (rRefl RNum copy12)
+    (fun (t : RvRegs) (run : CopyExec (rZeros copy12) copyProbe t) (ok : CopyStep copyProbe t) =>
+      run RFalse (fun (p n : Count) (bytes : REq RBytes copyActual (rZeros copy12))
+        (path : rvRuns RvRegs (rvCopyEdge rvCopyBytes) zeroN copyProbe p t n)
+        (stop : RvCopyTerminal rvCopyBytes p t) => bytes RHeadOK rTrue))
+theorem copyImplements : RImplements copyArch copyActual by term
+  rImplementsLarge RvRegs RvRegs CopyEnabled CopyStep CopyExec copyActual
+    copyContrast copyTotal (copyRefines copyActual)
+
 # One architectural view and one whole-program case (all register files).
 # The only metric is file bytes, including the terminal word. The unused
 # cycles field is zero, not a hardware estimate. No data-memory actions
@@ -71,13 +129,13 @@ theorem copyExact : RExact RNum RNum CopyTag copyModel CopyReference
     (fun (e : CopyReference v) (P : Prop) (k : forall (w : RNum), CopyTag w -> CopyReference v -> P) =>
       k rZero (rRefl RNum rZero) e)
     (fun (p : CopyPossible v) => p (CopyReference v) (fun (w : RNum) (hw : CopyTag w) (e : CopyReference v) => e))
-def copySpec : RBytes -> Prop := Released RNum RNum CopyTag CopyTag copyModel CopyReference RFalse
-theorem copySpecApproval : RApproval copySpec RFalse by term
-  rApprove RNum RNum CopyTag CopyTag copyModel CopyReference RFalse
+def copySpec : RBytes -> Prop := Released RNum RNum CopyTag CopyTag copyModel CopyReference copyArch RFalse
+theorem copySpecApproval : RApproval copySpec copyArch RFalse by term
+  rApprove RNum RNum CopyTag CopyTag copyModel CopyReference copyArch RFalse
 theorem copyLiteral : copySpec copyActual
-  by term fun (P : Prop) (k : RExists RNum CopyTag -> RExists RNum CopyTag ->
+  by term fun (P : Prop) (k : RImplements copyArch copyActual -> RExists RNum CopyTag -> RExists RNum CopyTag ->
     RExact RNum RNum CopyTag copyModel CopyReference ->
     (forall (w : RNum), CopyTag w -> RInWorld RNum CopyTag RFalse copyActual (copyModel w)) -> P) =>
-    k copyTag copyTag copyExact (fun (w : RNum) (hw : CopyTag w) => copyWorld)
+    k copyImplements copyTag copyTag copyExact (fun (w : RNum) (hw : CopyTag w) => copyWorld)
 theorem copyReflected : forall (h : HBytes), HEq rvCopyBytes h -> copySpec (copyOctets h)
   by term fun (h : HBytes) (same : HEq rvCopyBytes h) => copyProjected h same copySpec copyLiteral

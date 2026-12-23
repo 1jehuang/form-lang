@@ -79,13 +79,66 @@ theorem aExact : forall (d : AChoice), RExact RNum AChoice AAllowed (aModel d) (
         k rZero (rRefl RNum rZero) h)
       (fun (h : RPossible RNum AChoice AAllowed (aModel d) v) => h (ARef d v)
         (fun (w : RNum) (hw : AAllowed w) (eq : ARef d v) => eq))
+# The same run justifies both the register transition and its exact charge.
+# r0 and r1 are immutable inputs to ARun. Only r2 is threaded through it.
+def ARunResult : AChoice -> RBytes -> Prop := fun (d : AChoice) (b : RBytes) =>
+  forall (i : ARegs), ACase i -> RAnd (ATotalRun i b)
+    (forall (v n : RNum), ARun i b (i aR2) v n -> RAnd (REq RNum n (aRecords b)) (AResult d i v))
+def AFinish (b : RBytes) (i : ARegs) (v : RNum) : Prop := RExists RNum (ARun i b (i aR2) v)
+def aArch (d : AChoice) : RArchitecture := rArchitecture ARegs RNum ACase (AResult d) AFinish
+def addArch : RArchitecture := aArch aSecond
+def doubleArch : RArchitecture := aArch aFirst
+theorem aImplements (d : AChoice) (b : RBytes) (h : ARunResult d b)
+    (contrast : aArch d (RContrast b)) : RImplements (aArch d) b :=
+  rImplements ARegs RNum ACase (AResult d) AFinish b contrast
+    (fun (i : ARegs) (hi : ACase i) => h i hi (RExists RNum (AFinish b i))
+      (fun (total : ATotalRun i b) (all : forall (v n : RNum), ARun i b (i aR2) v n ->
+        RAnd (REq RNum n (aRecords b)) (AResult d i v)) => total (i aR2) (RExists RNum (AFinish b i))
+          (fun (v n : RNum) (run : ARun i b (i aR2) v n) => rWitness RNum (AFinish b i) v
+            (rWitness RNum (ARun i b (i aR2) v) n run))))
+    (fun (i : ARegs) (hi : ACase i) (v : RNum) (done : AFinish b i v) => h i hi (AResult d i v)
+      (fun (total : ATotalRun i b) (all : forall (x n : RNum), ARun i b (i aR2) x n ->
+        RAnd (REq RNum n (aRecords b)) (AResult d i x)) => done (AResult d i v)
+          (fun (n : RNum) (run : ARun i b (i aR2) v n) =>
+            rRight (REq RNum n (aRecords b)) (AResult d i v) (all v n run))))
+
+# At (r0,r1,r2) = (0,1,0), either order of the sum gives one, but
+# doubling r0 gives zero. Each alternative is itself a legal ADD row.
+def aSplit : ARegs := fun (r : AReg) => r rZero rOne rZero
+theorem aSplitCase : ACase aSplit by term
+  rPair (RIsNum rZero) (RAnd (RIsNum rOne) (RIsNum rZero)) rIsZero
+    (rPair (RIsNum rOne) (RIsNum rZero) rIsOne rIsZero)
+theorem aEqBadRev (h : AEq64 rZero rOne) : RFalse :=
+  aEqBad (fun (X : Type) (f : X -> X) (z : X) (period : APeriod X f z) =>
+    h X f z period (fun (u : X) => AEqSmall X u z) (aReflSmall X z))
+
+# Transport failure of the decoded observation to every actual completion.
+theorem aDrift (d : AChoice) (i : ARegs) (b : RBytes) (wrong : RNot (AMeets d i b))
+    (v : RNum) (done : AFinish b i v) : RNot (AResult d i v) :=
+  done (RNot (AResult d i v)) (fun (n : RNum) (run : ARun i b (i aR2) v n) =>
+    aRunInv d i b (i aR2) v n run (RNot (AResult d i v))
+      (fun (shape : AShape b) (count : REq RNum n (aRecords b))
+        (same : ARunEq (AMeets d i b) (AResult d i v)) => same RNot wrong))
+theorem aRowContrast (d : AChoice) (hd : ATag d) (x y : RNum) : aArch d (RContrast (aRow x y rNil)) :=
+  hd (fun (q : AChoice) => aArch q (RContrast (aRow x y rNil)))
+    (rContrast ARegs RNum ACase (AResult aFirst) AFinish (aRow x y rNil) aSplit rOne
+      (aRow rZero rOne rNil) aSplitCase aEqBad
+      (aRowOk rZero rOne rNil rOctetZero rOctetOne rArtifactNil) (rRefl RNum aWidth)
+      (aDrift aFirst aSplit (aRow rZero rOne rNil) aEqBad))
+    (rContrast ARegs RNum ACase (AResult aSecond) AFinish (aRow x y rNil) aSplit rZero
+      (aRow rZero rZero rNil) aSplitCase aEqBadRev
+      (aRowOk rZero rZero rNil rOctetZero rOctetZero rArtifactNil) (rRefl RNum aWidth)
+      (aDrift aSecond aSplit (aRow rZero rZero rNil) aEqBadRev))
+
 def ARelease : AChoice -> RBytes -> Prop := fun (d : AChoice) =>
-  Released RNum AChoice AAllowed ATag (aModel d) (ARef d) RTrue
-theorem aRelease : forall (d : AChoice) (b : RBytes), AOb d b -> ARelease d b
-  by term fun (d : AChoice) (b : RBytes) (ob : AOb d b) (P : Prop)
-    (k : RExists RNum AAllowed -> RExists AChoice ATag -> RExact RNum AChoice AAllowed (aModel d) (ARef d) ->
+  Released RNum AChoice AAllowed ATag (aModel d) (ARef d) (aArch d) RTrue
+theorem aRelease (d : AChoice) (b : RBytes) (contrast : aArch d (RContrast b))
+    (ob : AOb d b) (run : ARunResult d b) : ARelease d b :=
+  fun (P : Prop)
+    (k : RImplements (aArch d) b -> RExists RNum AAllowed -> RExists AChoice ATag -> RExact RNum AChoice AAllowed (aModel d) (ARef d) ->
       (forall (w : RNum), AAllowed w -> RInWorld AChoice ATag RTrue b (aModel d w)) -> P) =>
-    k (rWitness RNum AAllowed rZero (rRefl RNum rZero)) (rWitness AChoice ATag aFirst aFirstTag) (aExact d)
+    k (aImplements d b run contrast) (rWitness RNum AAllowed rZero (rRefl RNum rZero))
+      (rWitness AChoice ATag aFirst aFirstTag) (aExact d)
       (fun (w : RNum) (hw : AAllowed w) => rWorldIntro AChoice ATag RTrue b ARegs ACase ARows aTime
         (AMeets d) aCost aCost aGlue (AMeets d) rZero ASeen
         (fun (Q : Prop) (j : RExists ARegs ACase -> RIsNum rZero -> RNaturalCycles ARegs ACase aTime ->
@@ -97,14 +150,14 @@ theorem aRelease : forall (d : AChoice) (b : RBytes), AOb d b -> ARelease d b
 
 # A certificate includes termination in the instruction-by-instruction
 # semantics AND the result and exact number of steps for every run.
-def ARunResult : AChoice -> RBytes -> Prop := fun (d : AChoice) (b : RBytes) =>
-  forall (i : ARegs), ACase i -> RAnd (ATotalRun i b)
-    (forall (v n : RNum), ARun i b (i aR2) v n -> RAnd (REq RNum n (aRecords b)) (AResult d i v))
 def AChecked : AChoice -> RBytes -> Prop := fun (d : AChoice) (b : RBytes) =>
   RAnd (ARelease d b) (ARunResult d b)
-theorem aChecked : forall (d : AChoice) (b : RBytes), AOb d b -> ARows b -> AAll d b -> AChecked d b
-  by term fun (d : AChoice) (b : RBytes) (ob : AOb d b) (rows : ARows b) (all : AAll d b) =>
-    rPair (ARelease d b) (ARunResult d b) (aRelease d b ob) (fun (i : ARegs) (hi : ACase i) =>
+theorem aSeal (d : AChoice) (b : RBytes) (contrast : aArch d (RContrast b))
+    (ob : AOb d b) (run : ARunResult d b) : AChecked d b :=
+  rPair (ARelease d b) (ARunResult d b) (aRelease d b contrast ob run) run
+theorem aChecked (d : AChoice) (b : RBytes) (contrast : aArch d (RContrast b))
+    (ob : AOb d b) (rows : ARows b) (all : AAll d b) : AChecked d b :=
+    aSeal d b contrast ob (fun (i : ARegs) (hi : ACase i) =>
       rPair (ATotalRun i b)
         (forall (v n : RNum), ARun i b (i aR2) v n -> RAnd (REq RNum n (aRecords b)) (AResult d i v))
         (aRunTotal i b rows) (fun (v n : RNum) (run : ARun i b (i aR2) v n) =>
@@ -116,11 +169,11 @@ theorem aChecked : forall (d : AChoice) (b : RBytes), AOb d b -> ARows b -> AAll
 
 def addSpec : RBytes -> Prop := AChecked aSecond
 def doubleSpec : RBytes -> Prop := AChecked aFirst
-theorem aApprove : forall (d : AChoice), RApproval (AChecked d) RTrue by term
+theorem aApprove : forall (d : AChoice), RApproval (AChecked d) (aArch d) RTrue by term
   fun (d : AChoice) (b : RBytes) (h : AChecked d b) =>
-    rApprove RNum AChoice AAllowed ATag (aModel d) (ARef d) RTrue b (rLeft (ARelease d b) (ARunResult d b) h)
-theorem addSpecApproval : RApproval addSpec RTrue by term aApprove aSecond
-theorem doubleSpecApproval : RApproval doubleSpec RTrue by term aApprove aFirst
+    rApprove RNum AChoice AAllowed ATag (aModel d) (ARef d) (aArch d) RTrue b (rLeft (ARelease d b) (ARunResult d b) h)
+theorem addSpecApproval : RApproval addSpec addArch RTrue by term aApprove aSecond
+theorem doubleSpecApproval : RApproval doubleSpec doubleArch RTrue by term aApprove aFirst
 theorem aSum : AAll aSecond (aRow rZero rOne rNil)
   by term fun (i : ARegs) (hi : ACase i) => aEqRefl (rAdd (i aR0) (i aR1))
 theorem aSwap : AAll aSecond (aRow rOne rZero rNil)
@@ -137,6 +190,7 @@ theorem addLiteral : addSpec
     (rCons rOne (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero
     rNil))))))))))))))))))))))))))))))))
   by term aChecked aSecond (aRow rZero rOne rNil)
+    (aRowContrast aSecond aSecondTag rZero rOne)
     (aOb aSecond aSecondTag rZero rOne aSrc0 aSrc1 aSum) (aSingle rZero rOne aSrc0 aSrc1) aSum
 theorem swapLiteral : addSpec
     (rCons rOne (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero
@@ -145,6 +199,7 @@ theorem swapLiteral : addSpec
     (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero
     rNil))))))))))))))))))))))))))))))))
   by term aChecked aSecond (aRow rOne rZero rNil)
+    (aRowContrast aSecond aSecondTag rOne rZero)
     (aOb aSecond aSecondTag rOne rZero aSrc1 aSrc0 aSwap) (aSingle rOne rZero aSrc1 aSrc0) aSwap
 theorem doubleLiteral : doubleSpec
     (rCons rOne (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero
@@ -153,4 +208,5 @@ theorem doubleLiteral : doubleSpec
     (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero (rCons rZero
     rNil))))))))))))))))))))))))))))))))
   by term aChecked aFirst (aRow rZero rZero rNil)
+    (aRowContrast aFirst aFirstTag rZero rZero)
     (aOb aFirst aFirstTag rZero rZero aSrc0 aSrc0 aDouble) (aSingle rZero rZero aSrc0 aSrc0) aDouble

@@ -1,5 +1,40 @@
 import ReleaseInlineWorld
 
+# The step describes the whole register file independently of the bytes.
+# Only YMM1 and YMM0 may change, and both must hold their specified results.
+def RIRegisters : VState -> VState -> Prop := fun (s : VState) (o : VState) =>
+  forall (r : VReg), VR r -> RNot (REq VReg r vr0) -> RNot (REq VReg r vr1) -> VE VWord (o r) (s r)
+def RITransition : VState -> VState -> Prop := fun (s : VState) (o : VState) =>
+  RAnd (VResult (s vr6) (s vr5) (s vr3) (o vr1) (o vr0)) (RIRegisters s o)
+def RIExecution : RBytes -> VState -> VState -> Prop := fun (b : RBytes) (s : VState) (o : VState) =>
+  RAnd (VProgram rNil vDone b rThree vInlineRun vInlineSave) (REq VState (vInlineRun s) o)
+def inlineArch : RArchitecture := rArchitecture VState VState RICase RITransition RIExecution
+
+# At offset 4 the mask in YMM1 must become one, so doing nothing is not a step.
+theorem riRejectIdle : RNot (RITransition vwInline vwInline)
+  by term fun (h : RITransition vwInline vwInline) => vDiffRev
+    (rLeft (VE VBit vO vI) (VE VBit vO vO)
+      (rLeft (RIOutput vwInline vIdle) (RIRegisters vwInline vwInline) h vi4 vi4Ok))
+theorem riContrast : inlineArch (RContrast vInlineBytes) by term
+  rContrast VState VState RICase RITransition RIExecution vInlineBytes
+    vwInline vwInline (rZeros vTwelve) vwValid riRejectIdle (rZerosArtifact vTwelve vNatC) (rRefl RNum vTwelve)
+    (fun (o : VState) (h : RIExecution (rZeros vTwelve) vwInline o) (ok : RITransition vwInline o) =>
+      vProgramHead rNil vDone (rZeros vTwelve) rThree vInlineRun vInlineSave rTrue
+        (rLeft (VProgram rNil vDone (rZeros vTwelve) rThree vInlineRun vInlineSave)
+          (REq VState (vInlineRun vwInline) o) h))
+
+theorem riTransition : forall (s : VState), RICase s -> RITransition s (vInlineRun s)
+  by term fun (s : VState) (hs : RICase s) =>
+    rPair (RIOutput s vInlineRun) (RIRegisters s (vInlineRun s)) (vInlineOK s hs) (vInlinePreserved s)
+theorem riImplements : RImplements inlineArch vInlineBytes by term
+  rImplements VState VState RICase RITransition RIExecution vInlineBytes riContrast
+    (fun (s : VState) (hs : RICase s) => rWitness VState (RIExecution vInlineBytes s) (vInlineRun s)
+      (rPair (VProgram rNil vDone vInlineBytes rThree vInlineRun vInlineSave)
+        (REq VState (vInlineRun s) (vInlineRun s)) vInlineParse (rRefl VState (vInlineRun s))))
+    (fun (s : VState) (hs : RICase s) (o : VState) (h : RIExecution vInlineBytes s o) =>
+      rRight (VProgram rNil vDone vInlineBytes rThree vInlineRun vInlineSave) (REq VState (vInlineRun s) o) h
+        (RITransition s) (riTransition s hs))
+
 theorem riCostNat : forall (c : VPCounter), VPTotal c -> RNaturalCost VState VFlag RICase VF (riCost c)
   by term fun (c : VPCounter) (hn : VPTotal c) (s : VState) (hs : RICase s) (b : RBytes) (h : RArtifact b)
     (m : VFlag) (hm : VF m) => vpPickNat m (c b) (rLength b) hm (hn b h) (vpLen b h)
@@ -38,13 +73,13 @@ theorem riWorld : forall (c : VPCounter) (hn : VPTotal c) (he : RIExact c) (w : 
         RObligations VState VFlag RICase VF RFalse vInlineBytes RIFunc RISafe w (riCost c) (riCost c) riGlue RIBoundary -> P) =>
         k (rWitness VState RICase vwInline vwValid) rIsZero hw (riCostNat c hn) (riCostNat c hn) riGlueNat (riObligations c hn he w))
 def RIReleased : VPCounter -> RBytes -> Prop := fun (c : VPCounter) =>
-  Released (RCycles VState) VFlag RIAllowed VF (riView c) (RIReference c) RFalse
+  Released (RCycles VState) VFlag RIAllowed VF (riView c) (RIReference c) inlineArch RFalse
 theorem riRelease : forall (c : VPCounter), VPTotal c -> RIExact c -> RIReleased c vInlineBytes
   by term fun (c : VPCounter) (hn : VPTotal c) (he : RIExact c) (P : Prop)
-    (k : RExists (RCycles VState) RIAllowed -> RExists VFlag VF ->
+    (k : RImplements inlineArch vInlineBytes -> RExists (RCycles VState) RIAllowed -> RExists VFlag VF ->
       RExact (RCycles VState) VFlag RIAllowed (riView c) (RIReference c) ->
       (forall (w : RCycles VState), RIAllowed w -> RInWorld VFlag VF RFalse vInlineBytes (riView c w)) -> P) =>
-    k (rWitness (RCycles VState) RIAllowed riClock riClockOK) (rWitness VFlag VF vT vTrue)
+    k riImplements (rWitness (RCycles VState) RIAllowed riClock riClockOK) (rWitness VFlag VF vT vTrue)
       (riCoverage c he) (riWorld c hn he)
 theorem riSeal : forall (c : VPCounter), VPTotal c -> VPExact c -> RIReleased (riCount c) vInlineBytes
   by term fun (c : VPCounter) (hn : VPTotal c) (he : VPExact c) =>

@@ -1,5 +1,67 @@
 import VPolicyReference
 
+# The bound justifies a caller, but does not select the machine or the code.
+# The same complete exit must satisfy the return frame and the output contract.
+def VPEnabled : VPCase -> Prop := fun (i : VPCase) => RExists RNum (fun (l : RNum) => VPCases l i)
+def VPExit : Type1 := VExit -> Prop
+def VPTransition : VPCase -> VPExit -> Prop := fun (i : VPCase) (o : VPExit) =>
+  i (fun (d : RNum) (q : RNum) (outId : RNum) (retId : RNum) (dst : VMap) (slot : VMap) (mark : VMark)
+    (back : VInverse) (ram : VRam) (regs : VGprs) (s : VState) =>
+    RAnd (o (VBoundary dst slot q regs ram)) (o (VObservable dst s)))
+def vpInvoke : VPCase -> VPExit := fun (i : VPCase) (k : VExit) =>
+  i (fun (d : RNum) (q : RNum) (outId : RNum) (retId : RNum) (dst : VMap) (slot : VMap) (mark : VMark)
+    (back : VInverse) (ram : VRam) (regs : VGprs) (s : VState) =>
+    vInvoke slot mark back q regs ram s vCallRun vCallSave k)
+def VPExecution : RBytes -> VPCase -> VPExit -> Prop := fun (b : RBytes) (i : VPCase) (o : VPExit) =>
+  RAnd (VProgram vRet vFour b rThree vCallRun vCallSave) (REq VPExit (vpInvoke i) o)
+def verticalArch : RArchitecture := rArchitecture VPCase VPExit VPEnabled VPTransition VPExecution
+
+def vpSample : VPCase := vpCase rOne rTwo rZero rOne vDst vSlot vMark vBack vRamSample vRegsSample vwCall
+theorem vpSampleEnabled : VPEnabled vpSample by term
+  rWitness RNum (fun (l : RNum) => VPCases l vpSample) v49
+    (vpCases v49 rOne rTwo rZero rOne vDst vSlot vMark vBack vRamSample vRegsSample vwCall
+      (vCallerSample v49 (rLeRefl v49)) vPlaced vwInput)
+
+# Keep the sample's actual store, return target and registers but set RSP to
+# zero. RET must advance it from 40 to 48, even with correct vector results.
+def vpSampleMem : VRam := vWrite vMark vBack vRamSample (vCallSave vwCall vwZ)
+def vpBadExit : VPExit := fun (k : VExit) =>
+  k vRegsSample rZero (vLoad vSlot vpSampleMem) vpSampleMem (vCallRun vwCall)
+theorem vpRejectStack : RNot (VPTransition vpSample vpBadExit)
+  by term fun (h : VPTransition vpSample vpBadExit) =>
+    rLeft (vpBadExit (VBoundary vDst vSlot rTwo vRegsSample vRamSample)) (vpBadExit (VObservable vDst vwCall)) h
+      RFalse (fun (regs : REq VGprs vRegsSample vRegsSample) (sp : REq RNum rZero (vNext rTwo))
+        (pc : VTarget (vLoad vSlot vpSampleMem) (vLoad vSlot vRamSample)) (mem : VRest vDst vRamSample vpSampleMem) =>
+        sp (fun (n : RNum) => n Prop (fun (z : Prop) => RFalse) RTrue) rTrue)
+theorem vpContrast : verticalArch (RContrast vCallBytes) by term
+  rContrast VPCase VPExit VPEnabled VPTransition VPExecution vCallBytes
+    vpSample vpBadExit (rZeros vSeventeen) vpSampleEnabled vpRejectStack
+    (rZerosArtifact vSeventeen (rIsSucc rSixteen vNat10)) (rRefl RNum vSeventeen)
+    (fun (o : VPExit) (h : VPExecution (rZeros vSeventeen) vpSample o) (ok : VPTransition vpSample o) =>
+      vProgramHead vRet vFour (rZeros vSeventeen) rThree vCallRun vCallSave rTrue
+        (rLeft (VProgram vRet vFour (rZeros vSeventeen) rThree vCallRun vCallSave)
+          (REq VPExit (vpInvoke vpSample) o) h))
+
+theorem vpTransition : forall (i : VPCase), VPEnabled i -> VPTransition i (vpInvoke i)
+  by term fun (i : VPCase) (h : VPEnabled i) => h (VPTransition i (vpInvoke i))
+    (fun (l : RNum) (hi : VPCases l i) => hi (fun (a : VPCase) => VPTransition a (vpInvoke a))
+      (fun (d : RNum) (q : RNum) (outId : RNum) (retId : RNum) (dst : VMap) (slot : VMap) (mark : VMark)
+        (back : VInverse) (ram : VRam) (regs : VGprs) (s : VState) (caller : VCaller l d q outId retId)
+        (hp : VPlaced dst slot mark back) (input : VInput s) =>
+        rPair (vInvoke slot mark back q regs ram s vCallRun vCallSave (VBoundary dst slot q regs ram))
+          (vInvoke slot mark back q regs ram s vCallRun vCallSave (VObservable dst s))
+          (vReturns dst slot mark back ram q regs s vCallRun vCallSave hp)
+          (vExecute dst slot mark back ram q regs s vCallRun vCallSave hp
+            (vCallOK s (rRight (VAll VGood s) (VValid (s vr0) (s vr1) (s vr2)) input)))))
+theorem vpImplements : RImplements verticalArch vCallBytes by term
+  rImplements VPCase VPExit VPEnabled VPTransition VPExecution vCallBytes vpContrast
+    (fun (i : VPCase) (hi : VPEnabled i) => rWitness VPExit (VPExecution vCallBytes i) (vpInvoke i)
+      (rPair (VProgram vRet vFour vCallBytes rThree vCallRun vCallSave)
+        (REq VPExit (vpInvoke i) (vpInvoke i)) vCallParse (rRefl VPExit (vpInvoke i))))
+    (fun (i : VPCase) (hi : VPEnabled i) (o : VPExit) (h : VPExecution vCallBytes i o) =>
+      rRight (VProgram vRet vFour vCallBytes rThree vCallRun vCallSave) (REq VPExit (vpInvoke i) o) h
+        (VPTransition i) (vpTransition i hi))
+
 # VF selects length (false) or instructions (true).
 theorem vpCallParse : VAdmit vCallBytes rThree by term fun (P : Prop) (k : forall (u : VRun) (v : VSave), VProgram
     vRet vFour vCallBytes rThree u v -> P) => k vCallRun vCallSave vCallParse
@@ -87,14 +149,15 @@ theorem vpInWorld : forall (l : RNum) (c : VPCounter) (hl : RIsNum l) (enough : 
     vCallBytes VPCase (VPCases l) (VPTask c) w (VPBehaves l c) (vpCost c) (vpBody c) vpGlue (VPBoundary l c) l
     (VPAttempts c) (vpAt l c hl enough hn price w hw)
 def VPReleased : forall (l : RNum) (c : VPCounter) (b : RBytes), Prop := fun (l : RNum) (c : VPCounter) (b : RBytes) =>
-    Released (RCycles VPCase) VFlag (VPAllowed l) VF (vpView l c) (VPReference l c) RFalse b
+    Released (RCycles VPCase) VFlag (VPAllowed l) VF (vpView l c) (VPReference l c) verticalArch RFalse b
 theorem vpRelease : forall (l : RNum) (c : VPCounter) (hl : RIsNum l) (enough : RLe v49 l) (hn : VPTotal c) (price : REq
     RNum (c vCallBytes) rThree), VPReleased l c vCallBytes by term fun (l : RNum) (c : VPCounter) (hl : RIsNum
-    l) (enough : RLe v49 l) (hn : VPTotal c) (price : REq RNum (c vCallBytes) rThree) => fun (P : Prop) (k : RExists
-    (RCycles VPCase) (VPAllowed l) -> RExists VFlag VF -> RExact (RCycles VPCase) VFlag (VPAllowed l) (vpView l c)
-    (VPReference l c) -> (forall (w : RCycles VPCase) (hw : VPAllowed l w), RInWorld VFlag VF RFalse vCallBytes
-    (vpView l c w)) -> P) => k (rWitness (RCycles VPCase) (VPAllowed l) vpClock (vpClockOK l)) (rWitness VFlag VF
-    vT vTrue) (vpCoverage l c) (vpInWorld l c hl enough hn price)
+    l) (enough : RLe v49 l) (hn : VPTotal c) (price : REq RNum (c vCallBytes) rThree) => fun (P : Prop)
+    (k : RImplements verticalArch vCallBytes -> RExists (RCycles VPCase) (VPAllowed l) -> RExists VFlag VF ->
+      RExact (RCycles VPCase) VFlag (VPAllowed l) (vpView l c) (VPReference l c) ->
+      (forall (w : RCycles VPCase) (hw : VPAllowed l w), RInWorld VFlag VF RFalse vCallBytes (vpView l c w)) -> P) =>
+    k vpImplements (rWitness (RCycles VPCase) (VPAllowed l) vpClock (vpClockOK l)) (rWitness VFlag VF vT vTrue)
+      (vpCoverage l c) (vpInWorld l c hl enough hn price)
 theorem vpRelease47 : forall (l : RNum) (c : VPCounter) (limit : VLimit47 l) (hn : VPTotal c) (hc : VPExact c),
     VPReleased l c vCallBytes by term fun (l : RNum) (c : VPCounter) (limit : VLimit47 l) (hn : VPTotal c) (hc :
     VPExact c) => vScaledEnough v41 l limit (VPReleased l c vCallBytes) (fun (hl : RIsNum l) (enough : RLe v49 l)

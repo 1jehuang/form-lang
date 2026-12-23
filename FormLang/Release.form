@@ -139,24 +139,126 @@ theorem rWorldElim : forall (M : Type1) (metric : M -> Prop) (runtime : Prop) (a
         (boundary : RBehavior I) (limit : RNum) (seen : RAttempts I)
         (h : RAt M metric runtime a I cases task cycles behaves cost body glue boundary limit seen) => h)
 
+# One architecture per release spec, independent of the candidate. The
+# input packages the state and enabled action, the output its observations.
+# Only the execution relation receives bytes. Require an inhabited domain,
+# progress on *every* enabled input and refinement of *every* completion.
+# Type2 also admits the full RV register file without a finite test domain.
+def RSome (A : Type2) (p : A -> Prop) : Prop := forall (P : Prop), (forall (x : A), p x -> P) -> P
+theorem rSome (A : Type2) (p : A -> Prop) (x : A) (h : p x) : RSome A p :=
+  fun (P : Prop) (k : forall (y : A), p y -> P) => k x h
+def RArchFields : Type3 := forall (I O : Type2), (I -> Prop) -> (I -> O -> Prop) ->
+  (RBytes -> I -> O -> Prop) -> Prop
+def RArchitecture : Type3 := RArchFields -> Prop
+def rArchitectureLarge (I O : Type2) (enabled : I -> Prop) (next : I -> O -> Prop)
+    (run : RBytes -> I -> O -> Prop) : RArchitecture := fun (k : RArchFields) => k I O enabled next run
+
+# One enabled input must distinguish the candidate from a well-formed
+# byte string of the same length. The alternative can fail to decode or
+# finish incorrectly. Together with progress and refinement this rules
+# out execution by length alone. The rejected observation also rules out
+# a universal output specification even when the alternative cannot run.
+def RContrastAt (b : RBytes) (I O : Type2) (enabled : I -> Prop) (next : I -> O -> Prop)
+    (run : RBytes -> I -> O -> Prop) (P : Prop) : Prop :=
+  forall (i : I) (bad : O) (other : RBytes), enabled i -> RNot (next i bad) -> RArtifact other ->
+    REq RNum (rLength b) (rLength other) -> (forall (o : O), run other i o -> RNot (next i o)) -> P
+def RContrast (b : RBytes) : RArchFields := fun (I O : Type2) (enabled : I -> Prop)
+    (next : I -> O -> Prop) (run : RBytes -> I -> O -> Prop) =>
+  forall (P : Prop), RContrastAt b I O enabled next run P -> P
+theorem rContrastLarge (I O : Type2) (enabled : I -> Prop) (next : I -> O -> Prop)
+    (run : RBytes -> I -> O -> Prop) (b : RBytes) :
+    RContrastAt b I O enabled next run (RContrast b I O enabled next run) :=
+  fun (i : I) (bad : O) (other : RBytes) (hi : enabled i) (reject : RNot (next i bad))
+    (art : RArtifact other) (size : REq RNum (rLength b) (rLength other))
+    (drift : forall (o : O), run other i o -> RNot (next i o))
+    (P : Prop) (k : RContrastAt b I O enabled next run P) => k i bad other hi reject art size drift
+
+def RExecution (b : RBytes) : RArchFields := fun (I O : Type2) (enabled : I -> Prop)
+    (next : I -> O -> Prop) (run : RBytes -> I -> O -> Prop) =>
+  RAnd (RContrast b I O enabled next run) (RAnd (forall (i : I), enabled i -> RSome O (run b i))
+    (forall (i : I), enabled i -> forall (o : O), run b i o -> next i o))
+
+# As for RInWorld, only an actual constructor has evidence. In particular
+# a constant-true observer cannot stand in for a checked architecture.
+def RArchIntro (b : RBytes) (P : RArchitecture -> Prop) : Prop :=
+  forall (I O : Type2) (enabled : I -> Prop) (next : I -> O -> Prop) (run : RBytes -> I -> O -> Prop),
+    RExecution b I O enabled next run -> P (rArchitectureLarge I O enabled next run)
+def RImplements (arch : RArchitecture) (b : RBytes) : Prop :=
+  forall (P : RArchitecture -> Prop), RArchIntro b P -> P arch
+theorem rImplementsLarge (I O : Type2) (enabled : I -> Prop) (next : I -> O -> Prop)
+    (run : RBytes -> I -> O -> Prop) (b : RBytes) (contrast : RContrast b I O enabled next run)
+    (total : forall (i : I), enabled i -> RSome O (run b i))
+    (refines : forall (i : I), enabled i -> forall (o : O), run b i o -> next i o) :
+    RImplements (rArchitectureLarge I O enabled next run) b :=
+  fun (P : RArchitecture -> Prop) (k : RArchIntro b P) => k I O enabled next run
+    (rPair (RContrast b I O enabled next run) (RAnd (forall (i : I), enabled i -> RSome O (run b i))
+      (forall (i : I), enabled i -> forall (o : O), run b i o -> next i o)) contrast
+      (rPair (forall (i : I), enabled i -> RSome O (run b i))
+        (forall (i : I), enabled i -> forall (o : O), run b i o -> next i o) total refines))
+theorem rExecution (arch : RArchitecture) (b : RBytes) (h : RImplements arch b) : arch (RExecution b) :=
+  h (fun (a : RArchitecture) => a (RExecution b))
+    (fun (I O : Type2) (enabled : I -> Prop) (next : I -> O -> Prop) (run : RBytes -> I -> O -> Prop)
+      (exec : RExecution b I O enabled next run) => exec)
+
+# Lift smaller carriers by a dummy type argument. Project *both* sides at
+# the same argument. No assumption that functions are constant is needed.
+def RUp (A : Type1) : Type2 := Type1 -> A
+theorem rLiftSome (A : Type1) (p : A -> Prop) (h : RExists A p) :
+    RSome (RUp A) (fun (x : RUp A) => p (x RNum)) :=
+  fun (P : Prop) (k : forall (x : RUp A), p (x RNum) -> P) =>
+    h P (fun (x : A) (hx : p x) => k (fun (t : Type1) => x) hx)
+def rArchitecture (I O : Type1) (enabled : I -> Prop) (next : I -> O -> Prop)
+    (run : RBytes -> I -> O -> Prop) : RArchitecture :=
+  rArchitectureLarge (RUp I) (RUp O) (fun (i : RUp I) => enabled (i RNum))
+    (fun (i : RUp I) (o : RUp O) => next (i RNum) (o RNum))
+    (fun (b : RBytes) (i : RUp I) (o : RUp O) => run b (i RNum) (o RNum))
+theorem rContrast (I O : Type1) (enabled : I -> Prop) (next : I -> O -> Prop)
+    (run : RBytes -> I -> O -> Prop) (b : RBytes) (i : I) (bad : O) (other : RBytes)
+    (hi : enabled i) (reject : RNot (next i bad)) (art : RArtifact other)
+    (size : REq RNum (rLength b) (rLength other)) (drift : forall (o : O), run other i o -> RNot (next i o)) :
+    rArchitecture I O enabled next run (RContrast b) :=
+  rContrastLarge (RUp I) (RUp O) (fun (x : RUp I) => enabled (x RNum))
+    (fun (x : RUp I) (y : RUp O) => next (x RNum) (y RNum))
+    (fun (a : RBytes) (x : RUp I) (y : RUp O) => run a (x RNum) (y RNum)) b
+    (fun (t : Type1) => i) (fun (t : Type1) => bad) other hi reject art size
+    (fun (o : RUp O) => drift (o RNum))
+theorem rImplements (I O : Type1) (enabled : I -> Prop) (next : I -> O -> Prop)
+    (run : RBytes -> I -> O -> Prop) (b : RBytes) (contrast : rArchitecture I O enabled next run (RContrast b))
+    (total : forall (i : I), enabled i -> RExists O (run b i))
+    (refines : forall (i : I), enabled i -> forall (o : O), run b i o -> next i o) :
+    RImplements (rArchitecture I O enabled next run) b :=
+  rImplementsLarge (RUp I) (RUp O) (fun (i : RUp I) => enabled (i RNum))
+    (fun (i : RUp I) (o : RUp O) => next (i RNum) (o RNum))
+    (fun (a : RBytes) (i : RUp I) (o : RUp O) => run a (i RNum) (o RNum)) b
+    contrast (fun (i : RUp I) (ok : enabled (i RNum)) =>
+      rLiftSome O (run b (i RNum)) (total (i RNum) ok))
+    (fun (i : RUp I) (ok : enabled (i RNum)) (o : RUp O) => refines (i RNum) ok (o RNum))
+
 def Released : forall (W : Type1) (M : Type1), (W -> Prop) -> (M -> Prop) -> (W -> RView M) ->
-    (RView M -> Prop) -> Prop -> RBytes -> Prop :=
+    (RView M -> Prop) -> RArchitecture -> Prop -> RBytes -> Prop :=
   fun (W : Type1) (M : Type1) (allowed : W -> Prop) (metric : M -> Prop) (model : W -> RView M)
-    (reference : RView M -> Prop) (runtime : Prop) (a : RBytes) =>
-    forall (P : Prop), (RExists W allowed -> RExists M metric -> RExact W M allowed model reference ->
+    (reference : RView M -> Prop) (arch : RArchitecture) (runtime : Prop) (a : RBytes) =>
+    forall (P : Prop), (RImplements arch a -> RExists W allowed -> RExists M metric -> RExact W M allowed model reference ->
       (forall (w : W), allowed w -> RInWorld M metric runtime a (model w)) -> P) -> P
+
+theorem rReleasedImplements (W M : Type1) (allowed : W -> Prop) (metric : M -> Prop)
+    (model : W -> RView M) (reference : RView M -> Prop) (arch : RArchitecture) (runtime : Prop) (a : RBytes)
+    (h : Released W M allowed metric model reference arch runtime a) : RImplements arch a :=
+  h (RImplements arch a) (fun (proof : RImplements arch a) (hw : RExists W allowed) (hm : RExists M metric)
+    (exact : RExact W M allowed model reference)
+    (all : forall (w : W), allowed w -> RInWorld M metric runtime a (model w)) => proof)
 
 # Transfer the entire per-world result to every independently reviewed
 # reference view. Reverse coverage is also mandatory in Released.RExact.
 theorem rReferenceRelease : forall (W : Type1) (M : Type1) (allowed : W -> Prop) (metric : M -> Prop)
-    (model : W -> RView M) (reference : RView M -> Prop) (runtime : Prop) (a : RBytes),
-    Released W M allowed metric model reference runtime a ->
+    (model : W -> RView M) (reference : RView M -> Prop) (arch : RArchitecture) (runtime : Prop) (a : RBytes),
+    Released W M allowed metric model reference arch runtime a ->
     forall (v : RView M), reference v -> v (RAt M metric runtime a)
   by term fun (W : Type1) (M : Type1) (allowed : W -> Prop) (metric : M -> Prop)
-    (model : W -> RView M) (reference : RView M -> Prop) (runtime : Prop) (a : RBytes)
-    (h : Released W M allowed metric model reference runtime a) (v : RView M) (hv : reference v) =>
+    (model : W -> RView M) (reference : RView M -> Prop) (arch : RArchitecture) (runtime : Prop) (a : RBytes)
+    (h : Released W M allowed metric model reference arch runtime a) (v : RView M) (hv : reference v) =>
     h (v (RAt M metric runtime a))
-      (fun (hw : RExists W allowed) (hm : RExists M metric) (exact : RExact W M allowed model reference)
+      (fun (proof : RImplements arch a) (hw : RExists W allowed) (hm : RExists M metric) (exact : RExact W M allowed model reference)
         (all : forall (w : W), allowed w -> RInWorld M metric runtime a (model w)) =>
         rLeft (reference v -> RPossible W M allowed model v) (RPossible W M allowed model v -> reference v)
           (exact v) hv (v (RAt M metric runtime a))
