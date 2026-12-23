@@ -15,24 +15,114 @@ def P_nsExchangeCheck (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 entry (lit 0x28) (fun (ino : V) =>
   lt limit ino (reserved p (fun (protected : V) =>
   eq protected z (inside volume p (fun (hit : V) =>
-  eq hit z (read64 entry (lit 0x8) (fun (data : V) =>
-  eq data z unsupported (ret z))) unsupported)) ro)) ro)))
+  eq hit z (ret z) unsupported)) ro)) ro)))
+
+def P_exParent (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (find : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (size : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (buffers path : V) : R :=
+  let z := lit 0x0;
+  let scratch := plus buffers (lit 0x2000);
+  let check := fun (dir : V) => eq dir z (ret z)
+    (read64 dir (lit 0x20) (fun (mode : V) =>
+      eq (band mode (lit 0xf0c0)) (lit 0x40c0) (ret dir) (ret z)));
+  size path (fun (len : V) => up path len (fun (n : V) =>
+    copy scratch path n (fun (ignored : V) =>
+      write8 (plus scratch n) z z (find scratch check))))
 
 def P_nsExchange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (parent : V -> (V -> R) -> R) (trees : V -> V -> (V -> R) -> R)
     (lookup guard slot : V -> (V -> R) -> R) (entry dest : V) : R :=
   let z := lit 0x0;
-  lookup dest (fun (target : V) =>
-  eq target z (ret (wrap z (lit 0x2))) (
-  guard entry (fun (src : V) => eq src z (
-  guard target (fun (dst : V) => eq dst z (
-  read64 entry (lit 0x28) (fun (x : V) =>
-  read64 target (lit 0x28) (fun (y : V) =>
-  eq x y (ret z) (
-  read64 entry z (fun (a : V) =>
-  read64 target z (fun (b : V) =>
-  slot a (fun (left : V) => slot b (fun (right : V) =>
-  store entry z b (store target z a (store left z target (store right z entry (ret z)))))))))))) (ret dst))) (ret src))))
+  let denied := ret (wrap z (lit 0xd));
+  let apply := fun (target a b : V) =>
+    let tree := trees a b (fun (result : V) => ret result);
+    let leaf := slot a (fun (left : V) => slot b (fun (right : V) =>
+      store entry z b (store target z a (store left z target (store right z entry (ret z))))));
+    let choose := read64 entry (lit 0x8) (fun (u : V) => eq u z tree
+      (read64 target (lit 0x8) (fun (v : V) => eq v z tree leaf)));
+    let writable := fun (node : V) (pass : R) => read64 node (lit 0x20) (fun (mode : V) =>
+      eq (band mode (lit 0xf080)) (lit 0x4000) denied pass);
+    parent a (fun (src : V) => eq src z denied
+      (parent b (fun (dst : V) => eq dst z denied
+        (eq src dst choose (writable entry (writable target choose))))));
+  let verify := fun (target : V) =>
+    read64 entry (lit 0x28) (fun (x : V) =>
+    read64 target (lit 0x28) (fun (y : V) => eq x y (ret z)
+      (read64 entry z (fun (a : V) => read64 target z (fun (b : V) => apply target a b)))));
+  lookup dest (fun (target : V) => eq target z (ret (wrap z (lit 0x2)))
+    (guard entry (fun (src : V) => eq src z
+      (guard target (fun (dst : V) => eq dst z (verify target) (ret dst))) (ret src))))
+
+def P_exTrees (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (size slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b : V) : R :=
+  let z := lit 0x0;
+  let reject := ret (wrap z (lit 0x16));
+  let begin := size a (fun (na : V) => size b (fun (nb : V) =>
+    read64 state (lit 0x28) (fun (limit : V) => scan a b na nb limit z z z z)));
+  inside a b (fun (left : V) => eq left z
+    (inside b a (fun (right : V) => eq right z begin reject)) reject)
+
+def JEX_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (size slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b na nb limit phase pool bytes i : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let advance := fun (start : V) => scan a b na nb limit (plus phase one) start bytes z;
+  let prepare := alloc bytes (fun (block : V) => eq block z (ret (wrap z (lit 0xc))) (advance block));
+  let finish := eq phase (lit 0x2) (ret z) (eq phase z prepare (advance pool));
+  let next := plus i one;
+  let skip := scan a b na nb limit phase pool bytes next;
+  let step := chosen a b na nb limit phase pool bytes next;
+  rowAt i (fun (row : V) => eq row z finish (read64 row z (fun (p : V) =>
+    eq p z skip (inside a p (fun (left : V) => eq left z
+      (inside b p (fun (right : V) => eq right z skip (step row p nb a na)))
+      (step row p na b nb))))))
+
+def JEX_chosen (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (rowAt alloc : V -> (V -> R) -> R) (copy : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (size slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b na nb limit phase pool bytes i row p stem dst base : V) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let resume := fun (start charge : V) => scan a b na nb limit phase start charge i;
+  let detach := slot p (fun (old : V) => store old z one (resume pool bytes));
+  let price := fun (total : V) => read64 row (lit 0x28) (fun (ino : V) =>
+    lt limit ino (lt (lit 0x1000) total (ret (wrap z (lit 0x24)))
+      (resume pool (plus bytes total))) (ret (wrap z (lit 0x1e))));
+  let publish := fun (len total : V) => copy pool dst base (fun (ignored : V) =>
+    copy (plus pool base) (plus p stem) len (fun (copied : V) => slot pool (fun (new : V) =>
+      store row z pool (store new z row (resume (plus pool total) bytes)))));
+  eq phase one detach (size p (fun (n : V) =>
+    let len := plus (sat n stem) one;
+    let total := plus base len;
+    eq phase z (price total) (publish len total)))

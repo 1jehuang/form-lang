@@ -225,7 +225,8 @@ def P_hardAdmit (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (read64 node (lit 0x20) (fun (mode : V) =>
       let kind := band mode (lit 0xf000);
       eq kind (lit 0x4000) (fail (lit 0x1))
-        (eq kind (lit 0x8000) (mutable node mode) (fail (lit 0x5f))))))
+        (eq kind (lit 0xa000) (mutable node mode)
+          (eq kind (lit 0x8000) (mutable node mode) (fail (lit 0x5f)))))))
 
 def P_hardMeta (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -464,6 +465,10 @@ theorem HardRouted : HardRouting :=
       quot rem read8 read16 read32 (fun (x i : V) (k : V -> R) => k (reply x i))
       write8 write16 write32 store plain follow admit handle publish resolve ok ns frame nr src name)) => h
 
+# Consume either witness separately. A non-directory by itself is not
+# sufficient: the regular and symlink branches share every remaining test.
+def HardKind (reg link : Prop) : Prop := forall (P : Prop), (reg -> P) -> (link -> P) -> P
+
 def HardAdmission : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -483,7 +488,8 @@ def HardAdmission : Prop :=
     (test : forall (x : V) (k : V -> R), (forall (v : V), Inside root x v -> S (k v)) -> S (inside root x k))
     (allowed : forall (node mode ino limit cap prior a b : V),
       Found path node -> (E node (lit 0x0) -> HardFalse) -> Field node (lit 0x20) mode ->
-      E (band mode (lit 0xf000)) (lit 0x8000) -> Field node (lit 0x28) ino ->
+      HardKind (E (band mode (lit 0xf000)) (lit 0x8000)) (E (band mode (lit 0xf000)) (lit 0xa000)) ->
+      Field node (lit 0x28) ino ->
       Field ns (lit 0x28) limit -> L limit ino -> Field node (lit 0x18) cap ->
       (E cap (lit 0x0) -> HardFalse) -> Found dst prior -> E prior (lit 0x0) ->
       Inside root path a -> E a (lit 0x0) -> Inside root dst b -> E b (lit 0x0) ->
@@ -510,7 +516,8 @@ theorem HardAdmitted : HardAdmission :=
     (test : forall (x : V) (k : V -> R), (forall (v : V), Inside root x v -> S (k v)) -> S (inside root x k))
     (allowed : forall (node mode ino limit cap prior a b : V),
       Found path node -> (E node (lit 0x0) -> HardFalse) -> Field node (lit 0x20) mode ->
-      E (band mode (lit 0xf000)) (lit 0x8000) -> Field node (lit 0x28) ino ->
+      HardKind (E (band mode (lit 0xf000)) (lit 0x8000)) (E (band mode (lit 0xf000)) (lit 0xa000)) ->
+      Field node (lit 0x28) ino ->
       Field ns (lit 0x28) limit -> L limit ino -> Field node (lit 0x18) cap ->
       (E cap (lit 0x0) -> HardFalse) -> Found dst prior -> E prior (lit 0x0) ->
       Inside root path a -> E a (lit 0x0) -> Inside root dst b -> E b (lit 0x0) ->
@@ -528,17 +535,18 @@ theorem HardAdmitted : HardAdmission :=
     let inode := fun (n m i : V) => read64 ns (lit 0x28) (newer n m i);
     let regular := fun (n m : V) => eq (band m (lit 0xf000)) (lit 0x8000)
       (read64 n (lit 0x28) (inode n m)) (fail (lit 0x5f));
-    let check := fun (n m : V) => eq (band m (lit 0xf000)) (lit 0x4000) (fail (lit 0x1)) (regular n m);
+    let supported := fun (n m : V) => eq (band m (lit 0xf000)) (lit 0xa000)
+      (read64 n (lit 0x28) (inode n m)) (regular n m);
+    let check := fun (n m : V) => eq (band m (lit 0xf000)) (lit 0x4000) (fail (lit 0x1)) (supported n m);
     find path (fun (n : V) => eq n z (fail (lit 0x2)) (read64 n (lit 0x20) (check n)))
       (fun (n : V) (got : Found path n) => branch n z (fail (lit 0x2)) (read64 n (lit 0x20) (check n))
         (fun (absent : E n z) => finish (wrap z (lit 0x2))) (fun (exists : E n z -> HardFalse) =>
         load n (lit 0x20) (check n) (fun (m : V) (mode : Field n (lit 0x20) m) =>
         let kind := band m (lit 0xf000);
-        branch kind (lit 0x4000) (fail (lit 0x1)) (regular n m)
+        branch kind (lit 0x4000) (fail (lit 0x1)) (supported n m)
           (fun (dir : E kind (lit 0x4000)) => finish (wrap z (lit 0x1)))
           (fun (file : E kind (lit 0x4000) -> HardFalse) =>
-        branch kind (lit 0x8000) (read64 n (lit 0x28) (inode n m)) (fail (lit 0x5f))
-          (fun (reg : E kind (lit 0x8000)) =>
+        let guarded := fun (reg : HardKind (E kind (lit 0x8000)) (E kind (lit 0xa000))) =>
         load n (lit 0x28) (inode n m) (fun (i : V) (ino : Field n (lit 0x28) i) =>
         load ns (lit 0x28) (newer n m i) (fun (l : V) (limit : Field ns (lit 0x28) l) =>
         order l i (read64 n (lit 0x18) (writable n m)) ro (fun (fresh : L l i) =>
@@ -555,8 +563,15 @@ theorem HardAdmitted : HardAdmission :=
           (fun (bad : E b z -> HardFalse) => finish (wrap z (lit 0x12)))))
           (fun (bad : E a z -> HardFalse) => finish (wrap z (lit 0x12)))))
           (fun (bad : E p z -> HardFalse) => finish (wrap z (lit 0x11)))))))
-          (finish (wrap z (lit 0x1e))))))
-          (fun (other : E kind (lit 0x8000) -> HardFalse) => finish (wrap z (lit 0x5f)))))))
+          (finish (wrap z (lit 0x1e)))));
+        branch kind (lit 0xa000) (read64 n (lit 0x28) (inode n m)) (regular n m)
+          (fun (link : E kind (lit 0xa000)) => guarded
+            (fun (P : Prop) (r : E kind (lit 0x8000) -> P) (s : E kind (lit 0xa000) -> P) => s link))
+          (fun (notLink : E kind (lit 0xa000) -> HardFalse) =>
+        branch kind (lit 0x8000) (read64 n (lit 0x28) (inode n m)) (fail (lit 0x5f))
+          (fun (plain : E kind (lit 0x8000)) => guarded
+            (fun (P : Prop) (r : E kind (lit 0x8000) -> P) (s : E kind (lit 0xa000) -> P) => r plain))
+          (fun (other : E kind (lit 0x8000) -> HardFalse) => finish (wrap z (lit 0x5f))))))))
 
 def HardPublication : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)

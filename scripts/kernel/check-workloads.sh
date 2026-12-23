@@ -49,7 +49,7 @@ python3 -B -Werror -m unittest -v \
     test_sharedreference test_shellsessionapp test_signaldescriptor test_signalsequence \
     test_signalwait test_socketcred test_socketmove test_socketwire test_solocontext test_spawnattr test_spawnhandle \
     test_specialpaths test_splicepipe test_statcounts test_statdevice test_stathandles test_streamrights \
-    test_sysmessage test_systemfilesapp test_systemunitsapp test_taskbarrier \
+    test_swapapps test_swapdirs test_symlinkalias test_sysmessage test_systemfilesapp test_systemunitsapp test_taskbarrier \
     test_temppublish test_terminalapp test_tmuxapp test_treeopen test_tty_utf8 test_ttycontrol test_ttyforeground test_ttyhandles \
     test_ttyjob test_ttynodes test_ttypoll test_ttyread test_ttyroute test_ttysettings \
     test_ttystat test_ttystate test_ttywrite test_udpbridge test_udphandles test_udpsockets \

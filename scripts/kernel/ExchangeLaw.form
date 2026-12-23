@@ -17,7 +17,7 @@ def ExchangeGuardLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V ->
       P (lt (mem state (lit 0x28)) (mem entry (lit 0x28))
         (eq (reserved name) z
           (eq (inside volume name) z
-            (eq (mem entry (lit 0x8)) z blocked (ret z)) blocked) denied) denied)) ->
+            (ret z) blocked) denied) denied)) ->
     P (P_nsExchangeCheck V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
       write8 write16 write32 store
@@ -39,16 +39,19 @@ theorem ExchangeGuardChecked : ExchangeGuardLaw :=
       P (lt (mem state (lit 0x28)) (mem entry (lit 0x28))
         (eq (reserved name) z
           (eq (inside volume name) z
-            (eq (mem entry (lit 0x8)) z blocked (ret z)) blocked) denied) denied)) => holds
+            (ret z) blocked) denied) denied)) => holds
 
 # Lookup returns a name record. Equal identities leave even distinct alias
-# records untouched. Otherwise transpose names and inverse index bindings.
+# records untouched. Check both parents first; crossing a parent with a
+# directory requires its own write bit. Only pairs of leaves may use the
+# direct four-store path. Delegate either directory case to the scan.
 def ExchangeSwapLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
+    (parent : V -> V) (trees : V -> V -> R)
     (lookup guard slot : V -> V) (entry dest : V),
     (let z := lit 0x0;
       let target := lookup dest;
@@ -56,14 +59,23 @@ def ExchangeSwapLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> 
       let b := mem target z;
       let publish := store entry z b (store target z a
         (store (slot a) z target (store (slot b) z entry (ret z))));
+      let deny := ret (wrap z (lit 0xd));
+      let choose := eq (mem entry (lit 0x8)) z (trees a b)
+        (eq (mem target (lit 0x8)) z (trees a b) publish);
+      let moved := eq (band (mem entry (lit 0x20)) (lit 0xf080)) (lit 0x4000) deny
+        (eq (band (mem target (lit 0x20)) (lit 0xf080)) (lit 0x4000) deny choose);
+      let auth := eq (parent a) z deny (eq (parent b) z deny
+        (eq (parent a) (parent b) choose moved));
       P (eq target z (ret (wrap z (lit 0x2)))
         (eq (guard entry) z
           (eq (guard target) z
-            (eq (mem entry (lit 0x28)) (mem target (lit 0x28)) (ret z) publish)
+            (eq (mem entry (lit 0x28)) (mem target (lit 0x28)) (ret z) auth)
             (ret (guard target))) (ret (guard entry))))) ->
     P (P_nsExchange V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
       write8 write16 write32 store
+      (fun (a : V) (k : V -> R) => k (parent a))
+      (fun (a b : V) (k : V -> R) => trees a b)
       (fun (a : V) (k : V -> R) => k (lookup a))
       (fun (a : V) (k : V -> R) => k (guard a))
       (fun (a : V) (k : V -> R) => k (slot a)) entry dest)
@@ -75,6 +87,7 @@ theorem ExchangeSwapChecked : ExchangeSwapLaw :=
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
     (mem : V -> V -> V) (P : R -> Prop)
+    (parent : V -> V) (trees : V -> V -> R)
     (lookup guard slot : V -> V) (entry dest : V)
     (holds : let z := lit 0x0;
       let target := lookup dest;
@@ -82,8 +95,228 @@ theorem ExchangeSwapChecked : ExchangeSwapLaw :=
       let b := mem target z;
       let publish := store entry z b (store target z a
         (store (slot a) z target (store (slot b) z entry (ret z))));
+      let deny := ret (wrap z (lit 0xd));
+      let choose := eq (mem entry (lit 0x8)) z (trees a b)
+        (eq (mem target (lit 0x8)) z (trees a b) publish);
+      let moved := eq (band (mem entry (lit 0x20)) (lit 0xf080)) (lit 0x4000) deny
+        (eq (band (mem target (lit 0x20)) (lit 0xf080)) (lit 0x4000) deny choose);
+      let auth := eq (parent a) z deny (eq (parent b) z deny
+        (eq (parent a) (parent b) choose moved));
       P (eq target z (ret (wrap z (lit 0x2)))
         (eq (guard entry) z
           (eq (guard target) z
-            (eq (mem entry (lit 0x28)) (mem target (lit 0x28)) (ret z) publish)
+            (eq (mem entry (lit 0x28)) (mem target (lit 0x28)) (ret z) auth)
             (ret (guard target))) (ret (guard entry))))) => holds
+
+# Snapshot the length and final lookup but keep both scratch writes visible.
+# Only an existing directory with owner write and search may pass.
+def ExchangeParentLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (find size : V -> V) (up : V -> V -> V) (copy : V -> V -> V -> R -> R)
+    (buffers path : V),
+    (let z := lit 0x0;
+      let n := up path (size path);
+      let buf := plus buffers (lit 0x2000);
+      let node := find buf;
+      let access := band (mem node (lit 0x20)) (lit 0xf0c0);
+      P (copy buf path n (write8 (plus buf n) z z (eq node z (ret z)
+        (eq access (lit 0x40c0) (ret node) (ret z)))))) ->
+    P (P_exParent V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
+      write8 write16 write32 store
+      (fun (a : V) (k : V -> R) => k (find a))
+      (fun (a b n : V) (k : V -> R) => copy a b n (k (lit 0x0)))
+      (fun (a : V) (k : V -> R) => k (size a))
+      (fun (a n : V) (k : V -> R) => k (up a n)) buffers path)
+
+theorem ExchangeParentChecked : ExchangeParentLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (find size : V -> V) (up : V -> V -> V) (copy : V -> V -> V -> R -> R)
+    (buffers path : V)
+    (holds : let z := lit 0x0;
+      let n := up path (size path);
+      let buf := plus buffers (lit 0x2000);
+      let node := find buf;
+      let access := band (mem node (lit 0x20)) (lit 0xf0c0);
+      P (copy buf path n (write8 (plus buf n) z z (eq node z (ret z)
+        (eq access (lit 0x40c0) (ret node) (ret z)))))) => holds
+
+# Either ancestor relation precludes even a first scan. No writes, allocation
+# or hash lookup. Both old lengths and the seal bound precede row zero.
+def ExchangeRootsLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (rowAt size : V -> V) (inside : V -> V -> V)
+    (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b : V),
+    (let z := lit 0x0;
+      let cycle := ret (wrap z (lit 0x16));
+      P (eq (inside a b) z (eq (inside b a) z
+        (scan a b (size a) (size b) (mem state (lit 0x28)) z z z z) cycle) cycle)) ->
+    P (P_exTrees V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
+      write8 write16 write32 store
+      (fun (a : V) (k : V -> R) => k (rowAt a)) reserve
+      (fun (a b n : V) (k : V -> R) => copy a b n (k (lit 0x0)))
+      (fun (a b : V) (k : V -> R) => k (inside a b))
+      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state a b)
+
+theorem ExchangeRootsChecked : ExchangeRootsLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (rowAt size : V -> V) (inside : V -> V -> V)
+    (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b : V)
+    (holds : let z := lit 0x0;
+      let cycle := ret (wrap z (lit 0x16));
+      P (eq (inside a b) z (eq (inside b a) z
+        (scan a b (size a) (size b) (mem state (lit 0x28)) z z z z) cycle) cycle)) => holds
+
+# At exhaustion reserve once, before detachment, or fail without publication.
+# Every live name takes exactly the specified prefix direction or is skipped.
+# Keep all continuation arguments visible, including phase and the next index.
+def ExchangeScanLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (rowAt size : V -> V) (inside : V -> V -> V)
+    (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b na nb limit phase pool bytes i : V),
+    (let z := lit 0x0;
+      let one := lit 0x1;
+      let row := rowAt i;
+      let p := mem row z;
+      let next := plus i one;
+      let reset := scan a b na nb limit (plus phase one);
+      let endPass := eq phase (lit 0x2) (ret z) (eq phase z
+        (reserve bytes (fun (fresh : V) => eq fresh z (ret (wrap z (lit 0xc)))
+          (reset fresh bytes z))) (reset pool bytes z));
+      let skip := scan a b na nb limit phase pool bytes next;
+      let visit := chosen a b na nb limit phase pool bytes next row p;
+      P (eq row z endPass (eq p z skip (eq (inside a p) z
+        (eq (inside b p) z skip (visit nb a na)) (visit na b nb))))) ->
+    P (JEX_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
+      write8 write16 write32 store
+      (fun (a : V) (k : V -> R) => k (rowAt a)) reserve
+      (fun (a b n : V) (k : V -> R) => copy a b n (k (lit 0x0)))
+      (fun (a b : V) (k : V -> R) => k (inside a b))
+      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state a b na nb limit phase pool bytes i)
+
+theorem ExchangeScanChecked : ExchangeScanLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (rowAt size : V -> V) (inside : V -> V -> V)
+    (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b na nb limit phase pool bytes i : V)
+    (holds : let z := lit 0x0;
+      let one := lit 0x1;
+      let row := rowAt i;
+      let p := mem row z;
+      let next := plus i one;
+      let reset := scan a b na nb limit (plus phase one);
+      let endPass := eq phase (lit 0x2) (ret z) (eq phase z
+        (reserve bytes (fun (fresh : V) => eq fresh z (ret (wrap z (lit 0xc)))
+          (reset fresh bytes z))) (reset pool bytes z));
+      let skip := scan a b na nb limit phase pool bytes next;
+      let visit := chosen a b na nb limit phase pool bytes next row p;
+      P (eq row z endPass (eq p z skip (eq (inside a p) z
+        (eq (inside b p) z skip (visit nb a na)) (visit na b nb))))) => holds
+
+# No mutation on a pricing step. The independent charge includes one NUL,
+# and bounds and seal checks guard the new total. Detachment writes only a
+# tombstone. Publication copies before lookup and binds both directions.
+# Slot is a continuation, not a query of a pre-copy snapshot.
+def ExchangeRowLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (rowAt size : V -> V) (inside : V -> V -> V)
+    (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b na nb limit phase pool bytes i row p stem dst base : V),
+    (let z := lit 0x0;
+      let one := lit 0x1;
+      let tail := plus (sat (size p) stem) one;
+      let need := plus base tail;
+      let next := scan a b na nb limit phase;
+      let price := lt limit (mem row (lit 0x28))
+        (lt (lit 0x1000) need (ret (wrap z (lit 0x24))) (next pool (plus bytes need) i))
+        (ret (wrap z (lit 0x1e)));
+      let erase := slot p (fun (old : V) => store old z one (next pool bytes i));
+      let replace := copy pool dst base (copy (plus pool base) (plus p stem) tail
+        (slot pool (fun (fresh : V) => store row z pool (store fresh z row
+          (next (plus pool need) bytes i)))));
+      P (eq phase one erase (eq phase z price replace))) ->
+    P (JEX_chosen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b))
+      write8 write16 write32 store
+      (fun (a : V) (k : V -> R) => k (rowAt a)) reserve
+      (fun (a b n : V) (k : V -> R) => copy a b n (k (lit 0x0)))
+      (fun (a b : V) (k : V -> R) => k (inside a b))
+      (fun (a : V) (k : V -> R) => k (size a)) slot scan chosen state a b na nb limit phase pool bytes i row p stem dst base)
+
+theorem ExchangeRowChecked : ExchangeRowLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (mem : V -> V -> V) (P : R -> Prop)
+    (rowAt size : V -> V) (inside : V -> V -> V)
+    (reserve : V -> (V -> R) -> R) (copy : V -> V -> V -> R -> R)
+    (slot : V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (chosen : V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> V -> R)
+    (state a b na nb limit phase pool bytes i row p stem dst base : V)
+    (holds : let z := lit 0x0;
+      let one := lit 0x1;
+      let tail := plus (sat (size p) stem) one;
+      let need := plus base tail;
+      let next := scan a b na nb limit phase;
+      let price := lt limit (mem row (lit 0x28))
+        (lt (lit 0x1000) need (ret (wrap z (lit 0x24))) (next pool (plus bytes need) i))
+        (ret (wrap z (lit 0x1e)));
+      let erase := slot p (fun (old : V) => store old z one (next pool bytes i));
+      let replace := copy pool dst base (copy (plus pool base) (plus p stem) tail
+        (slot pool (fun (fresh : V) => store row z pool (store fresh z row
+          (next (plus pool need) bytes i)))));
+      P (eq phase one erase (eq phase z price replace))) => holds

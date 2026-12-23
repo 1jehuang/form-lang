@@ -26,6 +26,7 @@ static unsigned slabs, calls, fail;
 static U *nodes[65536];
 void *fk_1_kAlloc(U n) {
     if (!calls++) assert(n == 8192);
+    if (fail == 2) return NULL;
     if (n == 4096) {
         if (fail) return NULL;
         slabs++;
@@ -60,6 +61,9 @@ int main(void) {
     assert(!nsAdd("/proc/self/fd/4",1,2,3,4) && !nsAdd("/dev/shm2",1,2,3,4));
     assert(!nsAdd("/dev/pts/0",1,2,3,4) && !nsAdd("/dev/pts/ptmx",1,2,3,4));
     assert(!nsAdd("/dev/ptmx",1,2,3,4) && !nsAdd("/dev/tty",1,2,3,4));
+    // Sixteen legal components fit under /q but not /replacement-long.
+    char deep[4096]="/q";
+    char *special[]={"/u","/long","/u/file","/long/file","/q","/replacement-long"};
     U **table=(U **)nsState[0];
     for (U i=0;i<65536;i++) {
         if (i>=12) {
@@ -73,8 +77,16 @@ int main(void) {
                 assert(!table[1] && !fsNode(path) && nsState[1]==64 && cursor==nsState[6]);
                 fail=0;
             }
-            nodes[i]=nsAdd(path,1,2,3,4);
-            assert(nodes[i] && fsNode(path)==nodes[i]);
+            char *name=path;
+            int dir=(i==13 || i==14 || (i>=17 && i<34));
+            if (i>=13 && i<=18) name=special[i-13];
+            if (i>=19 && i<=34) {
+                size_t n=strlen(deep);
+                deep[n]='/'; memset(deep+n+1,'d',254); deep[n+255]=0;
+                name=deep;
+            }
+            nodes[i]=dir ? nsAdd(name,0x41c0,0,0,0) : nsAdd(name,0x8180,2,3,4);
+            assert(nodes[i] && fsNode(name)==nodes[i]);
         } else nodes[i]=fsAt(i);
         assert(slabs==1+i/64 && nodes[i]==table[i/64]+8*(i%64));
         assert(nodes[i][5]==i+1 && !nodes[i][6] && !nodes[i][7]);
@@ -92,6 +104,25 @@ int main(void) {
     assert(!nsExchange(nodes[12],"/n12"));
     assert(fsNode("/n65535")==nodes[65535] && fsNode("/n12")==nodes[12]);
     assert(calls==before);
+    // Force the final descendant over the path bound, and separately fail
+    // the pool allocation. Neither may detach even a single hash entry.
+    static U snapshot[131072];
+    memcpy(snapshot,(void *)nsState[2],sizeof snapshot);
+    assert(nsExchange(nodes[17],"/replacement-long")==(U)-36);
+    assert(calls==before && fsNode(deep)==nodes[34]);
+    assert(!memcmp(snapshot,(void *)nsState[2],sizeof snapshot));
+    fail=2;
+    assert(nsExchange(nodes[13],"/long")==(U)-12);
+    fail=0;
+    assert(calls==before+1 && !memcmp(snapshot,(void *)nsState[2],sizeof snapshot));
+    for (U i=13;i<=18;i++) assert(fsNode(special[i-13])==nodes[i]);
+    // Identical suffixes: publishing one tree before detaching both would
+    // overwrite the other half of the transposition.
+    assert(!nsExchange(nodes[13],"/long"));
+    assert(fsNode("/u/file")==nodes[16] && fsNode("/long/file")==nodes[15]);
+    assert(!nsExchange(nodes[13],"/u"));
+    for (U i=13;i<=18;i++) assert(fsNode(special[i-13])==nodes[i]);
+    assert(calls==before+3 && fsNode(deep)==nodes[34]);
 }
 '''
 

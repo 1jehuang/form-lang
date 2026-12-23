@@ -123,6 +123,44 @@ cat dst/second
         output = self.compare(['/bin/sh', '-ec', job], bindings)
         self.assertEqual(output, b'first\nsecond\n')
 
+    def test_archival_aliases(self):
+        # An alias shares the link inode, not the object selected by its
+        # relative text. cp and tar must each build their own pair; exchanging
+        # one parent from each copy must leave the split pairs intact.
+        job = r'''
+umask 022
+mkdir stage stage/a stage/b unpack
+printf 'alpha\n' >stage/a/payload
+printf 'beta\n' >stage/b/payload
+ln -s payload stage/a/ref
+ln -P stage/a/ref stage/b/ref
+identity() { stat -c '%d:%i' "$1/ref"; }
+report() {
+    test -L "$1/ref"
+    test -L "$2/ref"
+    test "$(identity "$1")" = "$(identity "$2")"
+    test "$(stat -c %h "$1/ref")" = 2
+    cat "$1/ref" "$2/ref"
+}
+cp -a stage saved
+tar -cf bundle.tar stage
+tar -xf bundle.tar -C unpack
+test "$(identity stage/a)" != "$(identity saved/a)"
+test "$(identity stage/a)" != "$(identity unpack/stage/a)"
+report stage/a stage/b
+report saved/a saved/b
+report unpack/stage/a unpack/stage/b
+mv -T --exchange --no-copy saved/a unpack/stage/b
+report unpack/stage/b saved/b
+report unpack/stage/a saved/a
+'''
+        bindings = []
+        for name in ('mkdir', 'ln', 'stat', 'cat', 'cp', 'tar', 'mv'):
+            path = '/usr/bin/' + name
+            bindings.extend(['--elf', path, path])
+        output = self.compare(['/bin/sh', '-ec', job], bindings)
+        self.assertEqual(output, b'alpha\nbeta\n' * 5)
+
     def test_ffmpeg(self):
         # Installed FFmpeg can depend on libpulsecommon outside /usr/lib.
         # Generate a test pattern in memory; no host media or device access.

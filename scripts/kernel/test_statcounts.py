@@ -109,8 +109,8 @@ class StatCounts(unittest.TestCase):
         self.assertEqual(valid.returncode, 0, valid.stderr)
         good = frame.read_bytes()
         self.assertTrue(good)
-        flow = self.cwd / 'DentsFlow.form'
-        plan, law = flow.read_bytes().split(b'def StatCounts : Prop :=')
+        # Each pair changes both the procedure and its exact CPS flow. After
+        # repinning, the independent law (not the digest or flow) must reject it.
         cases = [
             (b'if kind != 0x8000 goto layout', b'if kind != 0x2000 goto layout',
              b'eq kind (lit 0x8000)', b'eq kind (lit 0x2000)'),
@@ -123,11 +123,39 @@ class StatCounts(unittest.TestCase):
             (b'links = links + ok', b'links = links + 1',
              b'plus base n', b'plus base one'),
             (b'links = 0', b'links = 1', b'(aliases z)', b'(aliases one)'),
+            (b'if kind == 0xa000 goto counted', b'if kind == 0x8000 goto counted',
+             b'eq kind (lit 0xa000) counted', b'eq kind (lit 0x8000) counted'),
+            (b'if kind == 0xa000 goto counted', b'if kind == 0x2000 goto counted',
+             b'eq kind (lit 0xa000) counted', b'eq kind (lit 0x2000) counted'),
+            (b'rdev = 0\nok = load64 kind', b'rdev = kind\nok = load64 kind',
+             b'layout z ', b'layout rdev '),
         ]
-        for before, after, old, new in cases:
+        vnode = [
+            (b'if tmp == 0xa000 goto countedDev', b'if tmp == 0x8000 goto countedDev',
+             b'eq kind (lit 0xa000) (finish node)', b'eq kind (lit 0x8000) (finish node)'),
+            (b'if tmp == 0xa000 goto countedDev', b'if tmp == 0x2000 goto countedDev',
+             b'eq kind (lit 0xa000) (finish node)', b'eq kind (lit 0x2000) (finish node)'),
+            (b'rdev = node', b'rdev = ino', b'(finish node)', b'(finish ino)'),
+        ]
+        records = [
+            (b'store64 dst links 16', b'store64 dst 1 16',
+             b'q (lit 0x10) links', b'q (lit 0x10) one'),
+            (b'store32 dst links 16', b'store32 dst 1 16',
+             b'w (lit 0x10) links', b'w (lit 0x10) one'),
+        ]
+        for before, after, old, new in cases + vnode + records:
+            mutation = before, after, old, new
+            if mutation in vnode:
+                flow, guard = 'StatFlow.form', b'StatVnode'
+            else:
+                flow = 'DentsFlow.form'
+                guard = b'StatRecords' if mutation in records else b'StatCounts'
             with self.subTest(mutation=after):
-                self.assertEqual(plan.count(old), 1)
-                flow.write_bytes(plan.replace(old, new) + b'def StatCounts : Prop :=' + law)
+                marker = b'def ' + guard + b' : Prop :='
+                plan, law = (HERE / flow).read_bytes().split(marker)
+                # Both counted kinds share the pointer, both count exits clear it.
+                self.assertEqual(plan.count(old), 2 if old in (b'(finish node)', b'layout z ') else 1)
+                (self.cwd / flow).write_bytes(plan.replace(old, new) + marker + law)
                 self.assertEqual(code.count(before), 1)
                 source.write_bytes(code.replace(before, after))
                 profile.write_bytes(original)
@@ -144,7 +172,8 @@ class StatCounts(unittest.TestCase):
                 rejected = check()
                 self.assertEqual(rejected.returncode, 1)
                 self.assertEqual(rejected.stderr,
-                                 b'declaration StatCountsChecked failed type checking\n')
+                                 b'declaration ' + guard + b'Checked failed type checking\n')
+                shutil.copyfile(HERE / flow, self.cwd / flow)
                 self.assertEqual(frame.read_bytes(), good)
 
 

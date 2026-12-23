@@ -533,10 +533,18 @@ The first suite uses TCG; the second requires KVM. The workstation cases
 also assume local Arch toolchains, library paths and installed Jcode. The
 workload gate uses a private D-Bus daemon, GTK3 and Xvfb, Bash on a
 pseudo-terminal, Vim, tar/gzip, curl over loopback, iproute2, findmnt and
-an offline package database. The [stock tool comparisons](../scripts/kernel/test_workstationapps.py)
-require rsync and FFmpeg with the lavfi test source. They check preservation of
-hard links and symlinks during a local mirror update, deletion of a stale file,
-and every byte of a generated RGB frame. No host media files or devices are
+an offline package database. The [deployment and rollback comparison](../scripts/kernel/test_swapapps.py)
+requires GNU `mv -T --exchange --no-copy` and util-linux `exch`. It checks
+that open descriptors retain their contents across the exchange and that
+rolling back restores the original directory and file identities. A
+[separate link test](../scripts/kernel/test_symlinkalias.py) compares
+relative symlinks in different parents and checks held descriptors after
+the last name disappears. The
+[stock tool comparisons](../scripts/kernel/test_workstationapps.py)
+use GNU `cp -a`, `tar` and `mv` to track hard-linked symlinks across copies,
+archive extraction and a directory exchange. They also use rsync to check link
+preservation and stale file deletion in a local mirror, and FFmpeg with the
+lavfi test source to check every byte of a generated RGB frame. No host media files or devices are
 required. The [tmux comparison](../scripts/kernel/test_tmuxapp.py)
 starts a private foreground server, exchanges input with a detached shell
 pane, checks the captured output and shuts the server down. Its Linux

@@ -310,9 +310,10 @@ def JSC2_vnode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 node (lit 0x20) (fun (mode : V) =>
   read64 node (lit 0x28) (fun (ino : V) =>
   read64 node (lit 0x10) (fun (bytes : V) =>
-    eq (band mode (lit 0xf000)) (lit 0x8000)
-      (jfinish nr dst access node mode ino bytes node)
-      (statRdev (band mode (lit 0xf000)) node (lit StatZero) (jfinish nr dst access node mode ino bytes)))))
+    let kind := band mode (lit 0xf000);
+    let finish := jfinish nr dst access node mode ino bytes;
+    eq kind (lit 0x8000) (finish node)
+      (eq kind (lit 0xa000) (finish node) (statRdev kind node (lit StatZero) finish)))))
 
 # Owner permissions suffice except for writes to immutable regular image files.
 def JSC2_permissions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -1193,3 +1194,102 @@ theorem StatFieldsChecked : StatFields := fun (V R : Type1) (lit : W64 -> V) (re
       write64 dst (lit 0x8) attr (write64 dst (lit 0x38) (lit 0x2000) (ids i)))))
     (write64 dst (lit StatZero) (plus i (lit 0x1)) times);
   classified f (fun (i : V) => layout i (ids i) (choose i (a i) (b i) (ordinary i) (stable i)))
+
+def StatOne : W64 := 0x1
+def StatRegular : W64 := 0x8000
+def StatLink : W64 := 0xa000
+def StatMask : W64 := 0xf000
+def StatModeOff : W64 := 0x20
+def StatInoOff : W64 := 0x28
+def StatSizeOff : W64 := 0x10
+def StatAliasOff : W64 := 0x38
+
+# Only these two inode kinds transport a node instead of a device number.
+# All three routes preserve the same mode, inode and size from that node.
+def StatVnode : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : StatBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : StatBinary V)
+    (quot rem read8 read16 read32 read64 : StatCall2 V R)
+    (write8 write16 write32 write64 : StatWriteOp V R)
+    (execPath : StatCall0 V R)
+    (fsCwd : StatCall0 V R) (fsNoFollow : StatCall3 V R)
+    (fsNode : StatCall1 V R) (fsPath kCopy : StatCall3 V R)
+    (kStrEq : StatCall2 V R) (linkRead stampSet : StatCall3 V R)
+    (statDents : StatCall4 V R)
+    (statDevice : StatCall3 V R)
+    (statHandle statIndex statLen : StatCall1 V R)
+    (statMount : StatCall4 V R) (statRdev : StatCall3 V R) (statSelect : StatCall2 V R) (statWrite : StatCall6 V R)
+    (userOk : StatCall3 V R)
+    (jlookup : StatJump7 V R)
+    (jscan : StatJump8 V R)
+    (jgotpath : StatJump6 V R)
+    (jsupported : StatJump6 V R)
+    (jdescriptor : StatJump4 V R)
+    (jvnode : StatJump4 V R)
+    (jfinish : StatJump8 V R)
+    (jowner jpermissions : StatJump3 V R)
+    (statExe nsState nr dst access node : V)
+    (mode ino bytes : V) (S : R -> Prop) (E N : V -> V -> Prop)
+    (field : forall (off value : V) (k : V -> R),
+      (forall (P : V -> V -> Prop), P (lit StatModeOff) mode -> P (lit StatInoOff) ino -> P (lit StatSizeOff) bytes -> P off value) ->
+      S (k value) -> S (read64 node off k))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (regular : E (band mode (lit StatMask)) (lit StatRegular) -> S (jfinish nr dst access node mode ino bytes node))
+    (symlink : E (band mode (lit StatMask)) (lit StatLink) -> S (jfinish nr dst access node mode ino bytes node))
+    (device : N (band mode (lit StatMask)) (lit StatRegular) -> N (band mode (lit StatMask)) (lit StatLink) ->
+      S (statRdev (band mode (lit StatMask)) node (lit StatZero) (jfinish nr dst access node mode ino bytes))),
+    S (JSC2_vnode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 execPath fsCwd fsNoFollow fsNode fsPath kCopy kStrEq linkRead stampSet statDents statDevice statHandle statIndex statLen statMount statRdev statSelect statWrite userOk jlookup jscan jgotpath jsupported jdescriptor jvnode jfinish jowner jpermissions statExe nsState nr dst access node)
+
+theorem StatVnodeChecked : StatVnode :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : StatBranch V R)
+    (plus sat wrap mul band bor bxor shl shr : StatBinary V)
+    (quot rem read8 read16 read32 read64 : StatCall2 V R)
+    (write8 write16 write32 write64 : StatWriteOp V R)
+    (execPath : StatCall0 V R)
+    (fsCwd : StatCall0 V R) (fsNoFollow : StatCall3 V R)
+    (fsNode : StatCall1 V R) (fsPath kCopy : StatCall3 V R)
+    (kStrEq : StatCall2 V R) (linkRead stampSet : StatCall3 V R)
+    (statDents : StatCall4 V R)
+    (statDevice : StatCall3 V R)
+    (statHandle statIndex statLen : StatCall1 V R)
+    (statMount : StatCall4 V R) (statRdev : StatCall3 V R) (statSelect : StatCall2 V R) (statWrite : StatCall6 V R)
+    (userOk : StatCall3 V R)
+    (jlookup : StatJump7 V R)
+    (jscan : StatJump8 V R)
+    (jgotpath : StatJump6 V R)
+    (jsupported : StatJump6 V R)
+    (jdescriptor : StatJump4 V R)
+    (jvnode : StatJump4 V R)
+    (jfinish : StatJump8 V R)
+    (jowner jpermissions : StatJump3 V R)
+    (statExe nsState nr dst access node : V)
+    (mode ino bytes : V) (S : R -> Prop) (E N : V -> V -> Prop)
+    (field : forall (off value : V) (k : V -> R),
+      (forall (P : V -> V -> Prop), P (lit StatModeOff) mode -> P (lit StatInoOff) ino -> P (lit StatSizeOff) bytes -> P off value) ->
+      S (k value) -> S (read64 node off k))
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> (N x y -> S b) -> S (eq x y a b))
+    (regular : E (band mode (lit StatMask)) (lit StatRegular) -> S (jfinish nr dst access node mode ino bytes node))
+    (symlink : E (band mode (lit StatMask)) (lit StatLink) -> S (jfinish nr dst access node mode ino bytes node))
+    (device : N (band mode (lit StatMask)) (lit StatRegular) -> N (band mode (lit StatMask)) (lit StatLink) ->
+      S (statRdev (band mode (lit StatMask)) node (lit StatZero) (jfinish nr dst access node mode ino bytes))) =>
+  let reg := lit StatRegular;
+  let sym := lit StatLink;
+  let report := fun (m i b : V) =>
+    let k := band m (lit StatMask);
+    let done := jfinish nr dst access node m i b;
+    eq k reg (done node) (eq k sym (done node) (statRdev k node (lit StatZero) done));
+  let size := fun (m i : V) => read64 node (lit StatSizeOff) (report m i);
+  let number := fun (m : V) => read64 node (lit StatInoOff) (size m);
+  let kind := band mode (lit StatMask);
+  let finish := jfinish nr dst access node mode ino bytes;
+  let other := statRdev kind node (lit StatZero) finish;
+  field (lit StatModeOff) mode number
+    (fun (P : V -> V -> Prop) (m : P (lit StatModeOff) mode) (i : P (lit StatInoOff) ino) (b : P (lit StatSizeOff) bytes) => m)
+    (field (lit StatInoOff) ino (size mode)
+      (fun (P : V -> V -> Prop) (m : P (lit StatModeOff) mode) (i : P (lit StatInoOff) ino) (b : P (lit StatSizeOff) bytes) => i)
+      (field (lit StatSizeOff) bytes (report mode ino)
+        (fun (P : V -> V -> Prop) (m : P (lit StatModeOff) mode) (i : P (lit StatInoOff) ino) (b : P (lit StatSizeOff) bytes) => b)
+        (branch kind reg (finish node) (eq kind sym (finish node) other) regular
+          (fun (nrk : N kind reg) => branch kind sym (finish node) other symlink (device nrk)))))
