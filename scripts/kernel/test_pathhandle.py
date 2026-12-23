@@ -79,7 +79,8 @@ class PathHandle(unittest.TestCase):
         self.cwd = Path(tmp.name)
 
     def run_tool(self, *args, check=True):
-        return subprocess.run(args, cwd=self.cwd, capture_output=True, check=check, timeout=45)
+        return subprocess.run(args, cwd=self.cwd, capture_output=True, check=check,
+                              timeout=180 if '--proof-frame' in args else 45)
 
     def native(self):
         binary = self.cwd / 'probe'

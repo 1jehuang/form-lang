@@ -25,35 +25,37 @@ python3 -B -Werror -m unittest -v \
     test_exechandles test_execseals test_execsequence test_extendedtty test_fifo test_fifofd \
     test_fifointerrupt test_fifonames test_fifoopen test_fifopayload test_fifopoll \
     test_fifoschedule test_fileadvice test_filehandles test_filevectors test_filewatch \
-    test_flagcontrol test_forkalias test_futexv test_handleorder test_ifquery \
-    test_inodeflags test_interfaceapp test_legacymeta test_libinterface test_libring \
-    test_linkhandles test_maskevents test_mdbus test_memadvice test_memfd test_mempolicy \
-    test_messagesignal test_mount test_mountapps test_mountids test_mountproc test_moveseals \
-    test_namedmessages test_namedqueues test_namelookup test_nativeaio test_newlink \
-    test_nldata test_nldispatch test_nlhandles test_nloptions test_nlreply test_nlsocket \
-    test_noatime test_noticeflagsfd test_notifyapp test_openhow test_openpolicy \
-    test_packageapp test_pagealias test_pagelocation test_pairdelivery test_pairoptions \
-    test_pairstamp test_pathhandle test_pathunixdata test_peer_sites test_pollmasks \
-    test_post test_postaddress test_postautobind test_postdata test_posthandles test_postmsg \
-    test_postqueue test_postroute test_procapps test_procboot test_procdevice test_procemit \
-    test_processdescriptor test_procfile test_procfrontend test_prochandle test_prochandles \
-    test_procidentity test_procidle test_procmagic test_procmaps test_procopen test_procpoll \
-    test_procreadlink test_procregister test_procreport test_procsystem test_procwindow \
-    test_queuenotice test_rangehints test_ringdescriptors test_ringdispatch test_ringengine \
-    test_ringflush test_ringio test_ringmap test_ringpoll test_ringstate test_rsequser \
-    test_schedulerabi test_scopednames test_sealcontrol test_sealed test_sealwrites \
-    test_segmentipc test_selfvectors test_semset test_servicekeys test_sessionbusapp \
-    test_shared test_sharedalias test_sharedqueueapp test_sharedreference \
-    test_shellsessionapp test_signaldescriptor test_signalsequence test_signalwait \
-    test_socketcred test_socketmove test_socketwire test_solocontext test_specialpaths \
-    test_splicepipe test_statcounts test_statdevice test_stathandles test_sysmessage \
-    test_systemfilesapp test_systemunitsapp test_taskbarrier test_terminalapp test_treeopen \
-    test_ttycontrol test_ttyforeground test_ttyhandles test_ttyjob test_ttynodes \
-    test_ttypoll test_ttyread test_ttyroute test_ttysettings test_ttystat test_ttystate \
-    test_ttywrite test_udpbridge test_udphandles test_udpsockets test_unixmessages \
-    test_unixnames test_unixpaths test_unixrights test_userattrs test_vectoradvice \
-    test_vectorstaging test_vmaguards test_waitdescriptor test_watchfile test_watchnames \
-    test_wayland test_waylandpath test_workstationapps test_zeromap
+    test_flagcontrol test_forkalias test_futexv test_guard test_guardattach test_guardeval \
+    test_guardinherit test_guardprctl test_guardverify test_guitoolkit test_handleorder \
+    test_ifquery test_inodeflags test_interfaceapp test_legacymeta test_libfilter \
+    test_libinterface test_libring test_linkhandles test_maskevents test_mdbus \
+    test_memadvice test_memfd test_mempolicy test_messagesignal test_mount test_mountapps \
+    test_mountids test_mountproc test_moveseals test_namedmessages test_namedqueues \
+    test_namelookup test_nativeaio test_newlink test_niriconfig test_nldata test_nldispatch \
+    test_nlhandles test_nloptions test_nlreply test_nlsocket test_noatime test_noticeflagsfd \
+    test_notifyapp test_openhow test_openpolicy test_packageapp test_pagealias \
+    test_pagelocation test_pairdelivery test_pairoptions test_pairstamp test_pathhandle \
+    test_pathunixdata test_peer_sites test_pollmasks test_post test_postaddress \
+    test_postautobind test_postdata test_posthandles test_postmsg test_postqueue \
+    test_postroute test_procapps test_procboot test_procdevice test_procemit \
+    test_processdescriptor test_procfile test_procfrontend test_procguard test_prochandle \
+    test_prochandles test_procidentity test_procidle test_procmagic test_procmaps \
+    test_procopen test_procpoll test_procreadlink test_procregister test_procreport \
+    test_procsystem test_procwindow test_queuenotice test_rangehints test_ringdescriptors \
+    test_ringdispatch test_ringengine test_ringflush test_ringio test_ringmap test_ringpoll \
+    test_ringstate test_rsequser test_schedulerabi test_scopednames test_sealcontrol \
+    test_sealed test_sealwrites test_segmentipc test_selfvectors test_semset \
+    test_servicekeys test_sessionbusapp test_shared test_sharedalias test_sharedqueueapp \
+    test_sharedreference test_shellsessionapp test_signaldescriptor test_signalsequence \
+    test_signalwait test_socketcred test_socketmove test_socketwire test_solocontext \
+    test_specialpaths test_splicepipe test_statcounts test_statdevice test_stathandles \
+    test_sysmessage test_systemfilesapp test_systemunitsapp test_taskbarrier \
+    test_terminalapp test_treeopen test_ttycontrol test_ttyforeground test_ttyhandles \
+    test_ttyjob test_ttynodes test_ttypoll test_ttyread test_ttyroute test_ttysettings \
+    test_ttystat test_ttystate test_ttywrite test_udpbridge test_udphandles test_udpsockets \
+    test_unixmessages test_unixnames test_unixpaths test_unixrights test_userattrs \
+    test_vectoradvice test_vectorstaging test_vmaguards test_waitdescriptor test_watchfile \
+    test_watchnames test_wayland test_waylandpath test_workstationapps test_zeromap
 python3 -B -Werror test_differential.py
 python3 -B -Werror test_app_matrix.py
 python3 -B -Werror -m unittest -v \

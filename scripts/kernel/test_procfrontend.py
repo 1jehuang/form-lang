@@ -32,7 +32,8 @@ static int waited(pid_t child) {
 int main(int argc,char **argv) {
     if(argc==2) return GET==1 ? 0 : 1;
     long high=1L<<32;
-    CHECK(GET==0);
+    long initial=GET;
+    CHECK(initial==0 || (strcmp(argv[0],"/procfrontend") && initial==1));
     for(long cap=0;cap<=40;cap++) {
         long bit=ctl(23,cap,0,0,0);
         // Native Linux may retain a nonempty bounding set.
@@ -51,10 +52,10 @@ int main(int argc,char **argv) {
         CHECK(ctl(op,b,0,high,0)==-EINVAL);
         CHECK(ctl(op,b,0,0,high)==-EINVAL);
     }
-    CHECK(GET==0);
+    CHECK(GET==initial);
     pid_t child=fork();
     if(!child) {
-        CHECK(GET==0 && SET==0 && GET==1 && SET==0);
+        CHECK(GET==initial && SET==0 && GET==1 && SET==0);
         CHECK(ctl(38,0,0,0,0)==-EINVAL && GET==1);
         pid_t next=fork();
         if(!next) {
@@ -65,7 +66,7 @@ int main(int argc,char **argv) {
         CHECK(waited(next) && GET==1);
         return 0;
     }
-    CHECK(waited(child) && GET==0);
+    CHECK(waited(child) && GET==initial);
     puts("prctl guards and fork/exec inheritance ok");
     return 0;
 }
@@ -121,9 +122,17 @@ class ProcFrontend(unittest.TestCase):
         self.assertTrue(good)
         cases = [
             ('ArchFlow_identityCall', b'p = load64 frame Frame_r10', b'p = load64 frame Frame_r8', None),
-            ('ArchFlow_identitySecurity', b'load64 t 496', b'load64 t 488', None),
-            ('identitySecuritySafe', b'store64 t 1 496', b'store64 t 0 496',
-             (b'write64 t (lit 0x1f0) one (ret z)', b'write64 t (lit 0x1f0) z (ret z)')),
+            ('ArchFlow_identitySecurity', b'load64 t 496\nresult = result &', b'load64 t 488\nresult = result &', None),
+            ('identitySecuritySafe', b'result = result | 1', b'result = 1',
+             (b'(bor x one) (ret z)', b'one (ret z)')),
+            ('identitySecuritySafe', b'result = result & 1', b'result = result & 3',
+             (b'ret (band x one)', b'ret (band x (lit 0x3))')),
+            ('identitySecuritySafe', b'if result > 1 goto filtered', b'if result > 0 goto filtered',
+             (b'lt one x (ret (lit 0x2))', b'lt z x (ret (lit 0x2))')),
+            ('identitySecuritySafe', b'if b != 2 goto invalid', b'if b != 1 goto invalid',
+             (b'eq b (lit 0x2) (admin', b'eq b one (admin')),
+            ('identitySecuritySafe', b'call guardAdmin 1 0 c', b'call guardAdmin 1 0 d',
+             (b'admin one z c ret', b'admin one z d ret')),
             ('identitySecuritySafe', b'if e != 0 goto invalid', b'if d != 0 goto invalid',
              (b'eq e z checked invalid) invalid)', b'eq d z checked invalid) invalid)')),
             ('identitySecuritySafe', b'if c > 40 goto invalid', b'if c > 41 goto invalid',

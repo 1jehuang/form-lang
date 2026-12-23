@@ -381,9 +381,9 @@ done:
 return 0
 end
 
-# A zero means the certified one-CPU, trace-free short path. The mode is
-# fixed before first entry. Nonzero means synchronization or logging; 2
-# alone requests the peer barrier without printing syscall arguments.
+# A zero admits the certified one-CPU, trace-free, filter-free short path.
+# Bit 0 selects tracing. Bit 1 selects the synchronized dispatch path:
+# on from boot for a peer, and sticky before any filter chain is published.
 proc trapMode trace
 local n
 n = call cpuCount
@@ -408,7 +408,7 @@ call kHex arg
 return 0
 end
 
-# The entry prefix reads only the BSP save frame and immutable boot mode.
+# The entry prefix reads only the BSP save frame and BSP-owned mode.
 # With two CPUs each route must join before touching any task, address
 # space, user pointer, signal, clock, or file. Only the BSP runs services.
 proc kernelTrap frame
@@ -423,10 +423,16 @@ log = load64 p 24
 if log == 0 goto syscall
 call twinJoin
 tracing:
-if log == 2 goto syscall
+if log == 2 goto checked
 call trapTrace frame
+checked:
+# Check once on synchronized entry, including a deferred peer. A blocked
+# call retries the already admitted kernel save frame, not a new entry.
+result = call policyCheck frame
+if result != 0x7fff0000 goto decided
 syscall:
 result = call linuxCall frame
+decided:
 if log == 0 goto finish
 if log == 2 goto paired
 call putByte 61

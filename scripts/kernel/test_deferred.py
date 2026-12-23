@@ -24,8 +24,8 @@ CASES = (
     ('consume', 'dispatch:\nstore64 t 1', 'dispatch:\nstore64 t 2',
      'store thread z (lit 0x1) (ret (lit 0x1))', 'store thread z (lit 0x2) (ret (lit 0x1))'),
     ('normal', 'if state == TASK_RUN goto done', 'if state == TASK_RUN goto dispatch',
-     '(eq state (lit 0x1) (ret z) (\n        syscall frame',
-     '(eq state (lit 0x1) (store thread z (lit 0x1) (ret (lit 0x1))) (\n        syscall frame'),
+     '(eq state (lit 0x1) (ret z) (\n        let finish :=',
+     '(eq state (lit 0x1) (store thread z (lit 0x1) (ret (lit 0x1))) (\n        let finish :='),
     ('dispatch', 'dispatch:\nstore64 t 1\nreturn 1', 'dispatch:\nstore64 t 1\nreturn 0',
      'store thread z (lit 0x1) (ret (lit 0x1))', 'store thread z (lit 0x1) (ret z)'),
 )

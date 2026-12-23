@@ -10,7 +10,7 @@ def P_identityTask (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq tid (lit 0x0) (current (fun (task : V) => ret task)) (scan tid (lit 0x0))
 
 # Free slots can retain stale identifiers. Occupied slots need no further state test.
-def P_identityTask_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JIT_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -33,7 +33,7 @@ def P_identityGroup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   scan group session (lit 0x0)
 
 # Any occupied process leader can witness membership. Session zero skips the SID read.
-def P_identityGroup_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JIG_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -125,7 +125,7 @@ def P_identityCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (dispatch 0x7a previous (dispatch 0x7b previous (dispatch 0x7d capability
     (dispatch 0x7e capability rest)))))))))))))
 
-def P_identityCall_job (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JIC_job (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -169,7 +169,7 @@ def P_identityCall_job (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq nr (lit 0x70) create (eq nr (lit 0x6f) (read64 self pg (fun (v : V) => ret v))
       (lt (lit 0x7fffffff) wanted invalid (eq ident z (target self) named)))))
 
-def P_identityCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JIC_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -195,7 +195,7 @@ def P_identityCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (eq nr (lit 0x91) done (eq nr (lit 0x94) interval owner))))
 
 # No mutation until a NUL or fifteen readable bytes. Clear the full name before copying.
-def P_identityCall_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JIC_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -503,28 +503,36 @@ def P_identitySecurity (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (admin : V -> V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (op b c d e : V) : R :=
   let z := lit 0x0;
   let one := lit 0x1;
   let invalid := ret (wrap z (lit 0x16));
   let cap := fun (x : V) => lt (lit 0x28) x invalid (ret z);
   let ambient := eq b one (cap c) invalid;
-  let get := eq b z (current (fun (t : V) => read64 t (lit 0x1f0) ret)) invalid;
-  let set := eq b one (current (fun (t : V) => write64 t (lit 0x1f0) one (ret z))) invalid;
+  let get := eq b z (current (fun (t : V) => read64 t (lit 0x1f0) (fun (x : V) => ret (band x one)))) invalid;
+  let set := eq b one (current (fun (t : V) => read64 t (lit 0x1f0)
+    (fun (x : V) => write64 t (lit 0x1f0) (bor x one) (ret z)))) invalid;
   let access := eq op (lit 0x26) set (eq op (lit 0x27) get invalid);
   let checked := eq op (lit 0x2f) ambient (eq c z access invalid);
-  eq op (lit 0x17) (cap b) (eq d z (eq e z checked invalid) invalid)
+  let legacy := eq op (lit 0x17) (cap b) (eq d z (eq e z checked invalid) invalid);
+  let mode := current (fun (t : V) => read64 t (lit 0x1f0)
+    (fun (x : V) => lt one x (ret (lit 0x2)) (ret z)));
+  let install := eq b (lit 0x2) (admin one z c ret) invalid;
+  eq op (lit 0x15) mode (eq op (lit 0x16) install legacy)
 
 # Security confinement over arbitrary effects. The only authorized store is
-# constant one at the current thread's word. No old-value assumption needed.
+# OR of bit zero into the same current word, for every prior value. A tagged
+# pointer exceeds one exactly when present. Calls require SET and FILTER.
 def IdentitySecuritySafe : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (admin : V -> V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (op b c d e : V)
-    (P : R -> Prop) (Same Within : V -> V -> Prop) (Own : V -> Prop)
+    (P : R -> Prop) (Same Within Observed : V -> V -> Prop) (Own : V -> Prop)
     (branch : forall (x y : V) (a b : R), (Same x y -> P a) -> P b -> P (eq x y a b))
     (range : forall (x y : V) (a b : R), P a -> (Within y x -> P b) -> P (lt x y a b))
     (here : forall (k : V -> R), (forall (s : V), Own s -> P (k s)) -> P (current k))
@@ -532,21 +540,26 @@ def IdentitySecuritySafe : Prop :=
     (bound : Same op (lit 0x17) -> Within b (lit 0x28) -> P (ret (lit 0x0)))
     (absent : Same op (lit 0x2f) -> Same b (lit 0x1) -> Within c (lit 0x28) ->
       Same d (lit 0x0) -> Same e (lit 0x0) -> P (ret (lit 0x0)))
-    (fetch : forall (t : V), Own t -> Same op (lit 0x27) -> Same b (lit 0x0) ->
-      Same c (lit 0x0) -> Same d (lit 0x0) -> Same e (lit 0x0) -> P (read64 t (lit 0x1f0) ret))
-    (commit : forall (t : V), Own t -> Same op (lit 0x26) -> Same b (lit 0x1) ->
+    (load : forall (t : V) (k : V -> R), Own t -> (forall (x : V), Observed t x -> P (k x)) -> P (read64 t (lit 0x1f0) k))
+    (modeResult : forall (t x : V), Own t -> Observed t x -> Same op (lit 0x15) ->
+      P (lt (lit 0x1) x (ret (lit 0x2)) (ret (lit 0x0))))
+    (delegate : Same op (lit 0x16) -> Same b (lit 0x2) -> P (admin (lit 0x1) (lit 0x0) c ret))
+    (fetch : forall (t x : V), Own t -> Observed t x -> Same op (lit 0x27) -> Same b (lit 0x0) ->
+      Same c (lit 0x0) -> Same d (lit 0x0) -> Same e (lit 0x0) -> P (ret (band x (lit 0x1))))
+    (commit : forall (t x : V), Own t -> Observed t x -> Same op (lit 0x26) -> Same b (lit 0x1) ->
       Same c (lit 0x0) -> Same d (lit 0x0) -> Same e (lit 0x0) ->
-      P (write64 t (lit 0x1f0) (lit 0x1) (ret (lit 0x0)))),
+      P (write64 t (lit 0x1f0) (bor x (lit 0x1)) (ret (lit 0x0)))),
     P (P_identitySecurity V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 write64 current op b c d e)
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64 admin current op b c d e)
 
 theorem identitySecuritySafe : IdentitySecuritySafe := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (admin : V -> V -> V -> (V -> R) -> R)
     (current : (V -> R) -> R) (op b c d e : V)
-    (P : R -> Prop) (Same Within : V -> V -> Prop) (Own : V -> Prop)
+    (P : R -> Prop) (Same Within Observed : V -> V -> Prop) (Own : V -> Prop)
     (branch : forall (x y : V) (a b : R), (Same x y -> P a) -> P b -> P (eq x y a b))
     (range : forall (x y : V) (a b : R), P a -> (Within y x -> P b) -> P (lt x y a b))
     (here : forall (k : V -> R), (forall (s : V), Own s -> P (k s)) -> P (current k))
@@ -554,11 +567,15 @@ theorem identitySecuritySafe : IdentitySecuritySafe := fun (V R : Type1) (lit : 
     (bound : Same op (lit 0x17) -> Within b (lit 0x28) -> P (ret (lit 0x0)))
     (absent : Same op (lit 0x2f) -> Same b (lit 0x1) -> Within c (lit 0x28) ->
       Same d (lit 0x0) -> Same e (lit 0x0) -> P (ret (lit 0x0)))
-    (fetch : forall (t : V), Own t -> Same op (lit 0x27) -> Same b (lit 0x0) ->
-      Same c (lit 0x0) -> Same d (lit 0x0) -> Same e (lit 0x0) -> P (read64 t (lit 0x1f0) ret))
-    (commit : forall (t : V), Own t -> Same op (lit 0x26) -> Same b (lit 0x1) ->
+    (load : forall (t : V) (k : V -> R), Own t -> (forall (x : V), Observed t x -> P (k x)) -> P (read64 t (lit 0x1f0) k))
+    (modeResult : forall (t x : V), Own t -> Observed t x -> Same op (lit 0x15) ->
+      P (lt (lit 0x1) x (ret (lit 0x2)) (ret (lit 0x0))))
+    (delegate : Same op (lit 0x16) -> Same b (lit 0x2) -> P (admin (lit 0x1) (lit 0x0) c ret))
+    (fetch : forall (t x : V), Own t -> Observed t x -> Same op (lit 0x27) -> Same b (lit 0x0) ->
+      Same c (lit 0x0) -> Same d (lit 0x0) -> Same e (lit 0x0) -> P (ret (band x (lit 0x1))))
+    (commit : forall (t x : V), Own t -> Observed t x -> Same op (lit 0x26) -> Same b (lit 0x1) ->
       Same c (lit 0x0) -> Same d (lit 0x0) -> Same e (lit 0x0) ->
-      P (write64 t (lit 0x1f0) (lit 0x1) (ret (lit 0x0)))) =>
+      P (write64 t (lit 0x1f0) (bor x (lit 0x1)) (ret (lit 0x0)))) =>
   let z := lit 0x0;
   let one := lit 0x1;
   let limit := lit 0x28;
@@ -566,8 +583,10 @@ theorem identitySecuritySafe : IdentitySecuritySafe := fun (V R : Type1) (lit : 
   let invalid := ret (wrap z (lit 0x16));
   let cap := fun (x : V) => lt limit x invalid done;
   let ambient := eq b one (cap c) invalid;
-  let read := fun (t : V) => read64 t (lit 0x1f0) ret;
-  let write := fun (t : V) => write64 t (lit 0x1f0) one done;
+  let bit := fun (x : V) => ret (band x one);
+  let save := fun (t x : V) => write64 t (lit 0x1f0) (bor x one) done;
+  let read := fun (t : V) => read64 t (lit 0x1f0) bit;
+  let write := fun (t : V) => read64 t (lit 0x1f0) (save t);
   let ask := eq b z (current read) invalid;
   let set := eq b one (current write) invalid;
   let query := eq op (lit 0x27) ask invalid;
@@ -575,7 +594,16 @@ theorem identitySecuritySafe : IdentitySecuritySafe := fun (V R : Type1) (lit : 
   let rest := eq c z access invalid;
   let checked := eq op (lit 0x2f) ambient rest;
   let tail := eq e z checked invalid;
-  branch op (lit 0x17) (cap b) (eq d z tail invalid)
+  let old := eq op (lit 0x17) (cap b) (eq d z tail invalid);
+  let classify := fun (x : V) => lt one x (ret (lit 0x2)) done;
+  let queryMode := fun (t : V) => read64 t (lit 0x1f0) classify;
+  let attach := eq b (lit 0x2) (admin one z c ret) invalid;
+  branch op (lit 0x15) (current queryMode) (eq op (lit 0x16) attach old)
+    (fun (h : Same op (lit 0x15)) => here queryMode (fun (t : V) (own : Own t) =>
+      load t classify own (fun (x : V) (hx : Observed t x) => modeResult t x own hx h)))
+    (branch op (lit 0x16) attach old (fun (h : Same op (lit 0x16)) =>
+      branch b (lit 0x2) (admin one z c ret) invalid (delegate h) bad)
+    (branch op (lit 0x17) (cap b) (eq d z tail invalid)
     (fun (h : Same op (lit 0x17)) => range limit b invalid done bad (bound h))
     (branch d z tail invalid (fun (hd : Same d z) =>
       branch e z checked invalid (fun (he : Same e z) =>
@@ -585,7 +613,9 @@ theorem identitySecuritySafe : IdentitySecuritySafe := fun (V R : Type1) (lit : 
           (branch c z access invalid (fun (hc : Same c z) =>
             branch op (lit 0x26) set query (fun (h : Same op (lit 0x26)) =>
               branch b one (current write) invalid (fun (hb : Same b one) =>
-                here write (fun (t : V) (own : Own t) => commit t own h hb hc hd he)) bad)
+                here write (fun (t : V) (own : Own t) => load t (save t) own
+                  (fun (x : V) (hx : Observed t x) => commit t x own hx h hb hc hd he))) bad)
               (branch op (lit 0x27) ask invalid (fun (h : Same op (lit 0x27)) =>
                 branch b z (current read) invalid (fun (hb : Same b z) =>
-                  here read (fun (t : V) (own : Own t) => fetch t own h hb hc hd he)) bad) bad)) bad)) bad) bad)
+                  here read (fun (t : V) (own : Own t) => load t bit own
+                    (fun (x : V) (hx : Observed t x) => fetch t x own hx h hb hc hd he))) bad) bad)) bad)) bad) bad)))

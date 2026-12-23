@@ -841,6 +841,9 @@ class FormApplications(unittest.TestCase):
              'if maxout == 0 goto ready', 'if maxout == 1 goto ready',
              'eq capacity z (ret one)', 'eq capacity one (ret one)'),
             ('Task', 'ScheduleFlow', 'RunQueue',
+             'remaining = TASK_COUNT', 'remaining = 63',
+             'jnext frame index (lit 0x40)', 'jnext frame index (lit 0x3f)'),
+            ('Task', 'ScheduleFlow', 'IdleBoundary',
              'remaining = remaining - 1', 'remaining = remaining - 2',
              'sat remaining (lit 0x1)', 'sat remaining (lit 0x2)'),
             ('Exec', 'ExecFlow', 'LoadDescent',
@@ -914,7 +917,8 @@ class FormApplications(unittest.TestCase):
             (b'linuxCall', b'call userOk ptr 8 1', b'call userOk ptr 8 0'),
         ])
         self._check_flows('Memory', [
-            (b'memCall', b'Frame_r10', b'Frame_rcx'),
+            (b'memCall', b'flags = load64 frame Frame_r10', b'flags = load64 frame Frame_rcx'),
+            (b'memCall', b't = load64 frame Frame_r10', b't = load64 frame Frame_rcx'),
             (b'memCall', b'call memMap a n p flags fd off', b'call memMap a n p flags off fd'),
             (b'memCall_range', b't = call PageAllowed p', b't = call PageAllowed a'),
             (b'memPlace_scan', b'budget = budget - n', b'budget = budget + n'),
@@ -939,7 +943,7 @@ class FormApplications(unittest.TestCase):
         # stale published name, tier, implementation link or handler group.
         policy = Path(__file__).with_name('SyscallPolicy.form').read_text()
         rows = re.findall(r'let sys_(\w+) := (core|compat) Gate_K(\d+) Gate_(\w+) ', policy)
-        self.assertEqual(len(rows), 310)
+        self.assertEqual(len(rows), 311)
         self.assertEqual(len({name for name, *_ in rows}), len(rows))
         self.assertEqual(len({int(key) for _, _, key, _ in rows}), len(rows))
         self.assertEqual(len({group for _, _, _, group in rows}), 34)
@@ -1183,9 +1187,9 @@ cat frame
     def test_self_host(self):
         """Rebuild the running compiler twice, then the builder and its entire supervisor."""
         self.args.remove('--report')
-        # Two self-rebuilds plus all supervisor proof jobs can exceed the
-        # default 30 s guest budget on a busy host. Bound this job separately.
-        self.args.extend(['--ticks', '9000', '--wall-ms', '120000'])
+        # Two self-rebuilds plus the full supervisor proof inventory take
+        # over 90 s even on KVM. Bound only this job, including the host wait.
+        self.args.extend(['--ticks', '30000', '--wall-ms', '360000'])
         root = machine.ROOT
         self.data('/form', root / 'form')
         for name in ['/bin/sh', '/usr/bin/as', '/usr/bin/ld', '/usr/bin/objcopy', '/usr/bin/cat']:
@@ -1210,7 +1214,7 @@ cat next third Build form-kernel.elf
 '''
         result = subprocess.run([*self.args, '--env', 'LC_ALL=C', '--', '/bin/sh', '-ec', script],
                                 stdin=subprocess.DEVNULL, cwd=self.cwd, env={'PATH': '/usr/bin:/bin'},
-                                capture_output=True, timeout=140)
+                                capture_output=True, timeout=380)
         self.assertEqual(result.returncode, 0, result.stderr[-500:])
         offset = 0
         for path in [root / 'form', root / 'form', FormKernel.artifacts / 'Build',

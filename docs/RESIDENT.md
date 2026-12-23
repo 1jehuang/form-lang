@@ -471,7 +471,8 @@ privilege transition. [Linux](../scripts/kernel/Linux.form) uses one
 [dispatch declaration](../scripts/kernel/Routes.form) to select one of
 34 handler groups. The service group selects its implementation using the
 full syscall number. The [syscall catalog](LINUX-SYSCALLS.md) lists exact
-routes and restrictions. Unknown numbers return raw `-ENOSYS` (`-38`).
+routes and restrictions. Unless denied by a [per-thread filter](LINUX-SYSCALLS.md#per-thread-syscall-filters),
+unknown numbers return raw `-ENOSYS` (`-38`).
 The guest implements processes, threads, pipes, signals, poll/epoll,
 futexes, private and shared mappings, RAM files, local sockets and IPv4
 loopback. It has 64 task slots, 256 descriptors per table and a 64 MiB
@@ -499,7 +500,8 @@ invalid arguments and binary inputs. The comparisons check results, not full
 Linux semantics. The TCP tests need no Internet access.
 
 The workstation gate also compiles small programs with the host C toolchain,
-Wayland client/server, libsystemd, liburing and libpng development files. The tests
+Wayland client/server, GTK3, Cairo, libsystemd, liburing, libseccomp and
+libpng development files. The tests
 compare a shared buffer over a socketpair and a named UNIX stream, a local
 D-Bus method/reply exchange and a shared image transfer. No running
 compositor, display hardware or system bus is needed. These cases do not
@@ -507,9 +509,10 @@ establish that a complete desktop or init system runs.
 
 The first suite uses TCG; the second requires KVM. The workstation cases
 also assume local Arch toolchains, library paths and installed Jcode. The
-workload gate uses a private D-Bus daemon, Xvfb, Bash on a pseudo-terminal,
-Vim, tar/gzip, curl over loopback, iproute2, findmnt and an offline package
-database. For example, to compare two mount-query paths or exercise shell
+workload gate uses a private D-Bus daemon, GTK3 and Xvfb, Bash on a
+pseudo-terminal, Vim, tar/gzip, curl over loopback, iproute2, findmnt and
+an offline package database. It also checks Niri configuration parsing and
+systemd unit validation without starting the compositor or the init system. For example, to compare two mount-query paths or exercise shell
 job control without the full workstation run:
 
 ```sh

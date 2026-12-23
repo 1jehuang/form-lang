@@ -71,7 +71,7 @@ def PiLiveLaw : Prop :=
     (keep : allowed n) (stop : P (ret n))
     (add : forall (s g : V), diff s z -> diff s zombie -> diff s drain -> same g leader -> allowed inc)
     (last : forall (s g : V), diff s z -> diff s zombie -> diff s drain -> same g leader -> P (ret inc)),
-  P (P_piCount_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+  P (JPC4_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 slot scan leader i n)
 
 theorem PiLive : PiLiveLaw :=
@@ -133,7 +133,7 @@ def PiBoundedLaw : Prop :=
     (limit : forall (a : R), (below j cap -> P a) -> P done -> P (lt j cap a done))
     (send : forall (x : V) (rest : R), P rest -> P (checked x rest))
     (again : below j cap -> P advance) (finish : P done),
-  P (P_piComm_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+  P (JPC3_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 byte scan out escaped p i)
 
 theorem PiBounded : PiBoundedLaw :=
@@ -180,7 +180,7 @@ def PiSourcesLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (comm : V -> V -> V -> (V -> R) -> R) (threads : V -> V)
+    (comm : V -> V -> V -> (V -> R) -> R) (threads : V -> V) (guard : V -> V -> (V -> R) -> R)
     (line : V -> V -> V -> V -> (V -> R) -> R)
     (byte text : V -> V -> (V -> R) -> R) (state mem : V -> V -> V)
     (resume : V -> V -> V -> V -> R)
@@ -202,9 +202,9 @@ def PiSourcesLaw : Prop :=
     (session : emits piSession (mem leader (lit 0x460)) z)
     (roster : emits piThreads (threads leader) z)
     (pending : emits piPending (mem sig (lit 0x8)) bits)
-    (blocked : P (line out piBlocked (mem sig z) bits ret)),
-  P (P_piStatus_show V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-    quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b)) write8 write16 write32 write64 comm (fun (t : V) (k : V -> R) => k (threads t)) line byte text
+    (blocked : emits piBlocked (mem sig z) bits) (tail : P (guard out leader ret)),
+  P (JPS3_show V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 (fun (a b : V) (k : V -> R) => k (mem a b)) write8 write16 write32 write64 comm (fun (t : V) (k : V -> R) => k (threads t)) guard line byte text
     (fun (a b : V) (k : V -> R) => k (state a b)) resume
     piName piState piRun piSleep piDead piTgid piPid piParent piUid piGid piGroup piSession piThreads piPending piBlocked out leader self label)
 
@@ -214,7 +214,7 @@ theorem PiSources : PiSourcesLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (comm : V -> V -> V -> (V -> R) -> R) (threads : V -> V)
+    (comm : V -> V -> V -> (V -> R) -> R) (threads : V -> V) (guard : V -> V -> (V -> R) -> R)
     (line : V -> V -> V -> V -> (V -> R) -> R)
     (byte text : V -> V -> (V -> R) -> R) (state mem : V -> V -> V)
     (resume : V -> V -> V -> V -> R)
@@ -236,8 +236,8 @@ theorem PiSources : PiSourcesLaw :=
     (session : emits piSession (mem leader (lit 0x460)) z)
     (roster : emits piThreads (threads leader) z)
     (pending : emits piPending (mem sig (lit 0x8)) bits)
-    (blocked : P (line out piBlocked (mem sig z) bits ret)) =>
-  let endRow := line out piBlocked (mem sig z) bits ret;
+    (blocked : emits piBlocked (mem sig z) bits) (tail : P (guard out leader ret)) =>
+  let endRow := field piBlocked (mem sig z) bits (guard out leader ret);
   let mask := field piPending (mem sig (lit 0x8)) bits endRow;
   let count := field piThreads (threads leader) z mask;
   let sid := field piSession (mem leader (lit 0x460)) z count;
@@ -247,4 +247,86 @@ theorem PiSources : PiSourcesLaw :=
   let pp := field piParent (mem leader (lit 0x20)) z u;
   let p := field piPid pid z pp;
   title (field piTgid pid z p) (tg p (id pp (parent u (uid g (gid pg
-    (group sid (session count (roster mask (pending endRow blocked)))))))))
+    (group sid (session count (roster mask (pending endRow (blocked (guard out leader ret) tail))))))))))
+
+# Only the tag and presence bit reach the first two checked decimal rows.
+def PiProjectionLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out leader : V) (P : R -> Prop) (empty live : V -> Prop),
+  let z := lit 0x0;
+  let send := fun (key v : V) (r : R) => line out key v z (fun (ok : V) => eq ok z (ret z) r);
+  let head := fun (raw : V) => band raw (lit 0xfffffffffffffffe);
+  let start := fun (raw : V) => walk out (head raw) z;
+  forall (fetch : forall (f : V -> R), (forall (raw : V), P (f raw)) -> P (read64 leader (lit 0x1f0) f))
+    (tag : forall (raw : V) (r : R), P r -> P (send piNNP (band raw (lit 0x1)) r))
+    (split : forall (ptr : V) (a b : R), (empty ptr -> P a) -> (live ptr -> P b) -> P (eq ptr z a b))
+    (off : forall (raw : V), empty (head raw) -> P (send piMode z (start raw)))
+    (on : forall (raw : V), live (head raw) -> P (send piMode (lit 0x2) (start raw))),
+  P (P_piGuard V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 line walk piNNP piMode piFilters out leader)
+
+theorem PiProjection : PiProjectionLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out leader : V) (P : R -> Prop) (empty live : V -> Prop) =>
+  let z := lit 0x0;
+  let send := fun (key v : V) (r : R) => line out key v z (fun (ok : V) => eq ok z (ret z) r);
+  let head := fun (raw : V) => band raw (lit 0xfffffffffffffffe);
+  let start := fun (raw : V) => walk out (head raw) z;
+  fun (fetch : forall (f : V -> R), (forall (raw : V), P (f raw)) -> P (read64 leader (lit 0x1f0) f))
+    (tag : forall (raw : V) (r : R), P r -> P (send piNNP (band raw (lit 0x1)) r))
+    (split : forall (ptr : V) (a b : R), (empty ptr -> P a) -> (live ptr -> P b) -> P (eq ptr z a b))
+    (off : forall (raw : V), empty (head raw) -> P (send piMode z (start raw)))
+    (on : forall (raw : V), live (head raw) -> P (send piMode (lit 0x2) (start raw))) =>
+  let modes := fun (raw : V) => eq (head raw) z (send piMode z (start raw)) (send piMode (lit 0x2) (start raw));
+  fetch (fun (raw : V) => send piNNP (band raw (lit 0x1)) (modes raw))
+    (fun (raw : V) => tag raw (modes raw) (split (head raw) (send piMode z (start raw))
+      (send piMode (lit 0x2) (start raw)) (off raw) (on raw)))
+
+# n links consumed. Only null publishes, only live below cap reads previous.
+def PiTraversalLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out node n : V) (P : R -> Prop) (empty live : V -> Prop) (below full : V -> V -> Prop),
+  let z := lit 0x0;
+  let cap := lit 0x199a;
+  let next := fun (prev : V) => walk out prev (plus n (lit 0x1));
+  forall (split : forall (a b : R), (empty node -> P a) -> (live node -> P b) -> P (eq node z a b))
+    (bound : forall (a b : R), (below n cap -> P a) -> (full n cap -> P b) -> P (lt n cap a b))
+    (publish : empty node -> P (line out piFilters n z ret))
+    (step : live node -> below n cap -> P (read64 node z next))
+    (abort : live node -> full n cap -> P (ret z)),
+  P (JPG_walk V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64 line walk piNNP piMode piFilters out node n)
+
+theorem PiTraversal : PiTraversalLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out node n : V) (P : R -> Prop) (empty live : V -> Prop) (below full : V -> V -> Prop) =>
+  let z := lit 0x0;
+  let cap := lit 0x199a;
+  let next := fun (prev : V) => walk out prev (plus n (lit 0x1));
+  fun (split : forall (a b : R), (empty node -> P a) -> (live node -> P b) -> P (eq node z a b))
+    (bound : forall (a b : R), (below n cap -> P a) -> (full n cap -> P b) -> P (lt n cap a b))
+    (publish : empty node -> P (line out piFilters n z ret))
+    (step : live node -> below n cap -> P (read64 node z next))
+    (abort : live node -> full n cap -> P (ret z)) =>
+  split (line out piFilters n z ret) (lt n cap (read64 node z next) (ret z)) publish
+    (fun (h : live node) => bound (read64 node z next) (ret z) (step h) (abort h))

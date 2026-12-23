@@ -23,7 +23,7 @@ def P_piComm (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (out leader escaped : V) : R :=
   scan out escaped (plus leader (lit 0x68)) (lit 0x0)
 
-def P_piComm_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JPC3_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -49,7 +49,7 @@ def P_piCount (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (slot : V -> (V -> R) -> R) (scan : V -> V -> V -> R) (leader : V) : R :=
   scan leader (lit 0x0) (lit 0x0)
 
-def P_piCount_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JPC4_scan (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -85,7 +85,7 @@ def P_piStatus (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (comm : V -> V -> V -> (V -> R) -> R) (count : V -> (V -> R) -> R)
+    (comm : V -> V -> V -> (V -> R) -> R) (count : V -> (V -> R) -> R) (guard : V -> V -> (V -> R) -> R)
     (line : V -> V -> V -> V -> (V -> R) -> R)
     (byte text signals : V -> V -> (V -> R) -> R)
     (resume : V -> V -> V -> V -> R)
@@ -99,12 +99,12 @@ def P_piStatus (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let key := fun (label : V) (rest : R) => text out label (check (byte out (lit 0x9) (check rest)));
   key piName (comm out leader one (check (key piState state)))
 
-def P_piStatus_show (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JPS3_show (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (comm : V -> V -> V -> (V -> R) -> R) (count : V -> (V -> R) -> R)
+    (comm : V -> V -> V -> (V -> R) -> R) (count : V -> (V -> R) -> R) (guard : V -> V -> (V -> R) -> R)
     (line : V -> V -> V -> V -> (V -> R) -> R)
     (byte text signals : V -> V -> (V -> R) -> R)
     (resume : V -> V -> V -> V -> R)
@@ -116,7 +116,7 @@ def P_piStatus_show (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let field := fun (key value kind : V) (rest : R) => line out key value kind (check rest);
   let masks := signals leader self (fun (p : V) => read64 p (lit 0x8) (fun (pending : V) =>
     field piPending pending two (read64 p z (fun (blocked : V) =>
-      line out piBlocked blocked two (fun (ok : V) => ret ok)))));
+      field piBlocked blocked two (guard out leader ret)))));
   let threads := count leader (fun (n : V) => field piThreads n z masks);
   let jobs := read64 leader (lit 0x458) (fun (pg : V) => field piGroup pg z
     (read64 leader (lit 0x460) (fun (sid : V) => field piSession sid z threads)));
@@ -124,3 +124,28 @@ def P_piStatus_show (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let parent := read64 leader (lit 0x20) (fun (ppid : V) => field piParent ppid z creds);
   let ids := read64 leader (lit 0x8) (fun (pid : V) => field piTgid pid z (field piPid pid z parent));
   text out label (check (byte out (lit 0xa) (check ids)))
+
+def P_piGuard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out leader : V) : R :=
+  let z := lit 0x0;
+  let send := fun (key v : V) (r : R) => line out key v z (fun (ok : V) => eq ok z (ret z) r);
+  read64 leader (lit 0x1f0) (fun (raw : V) =>
+    let node := band raw (lit 0xfffffffffffffffe);
+    let mode := fun (v : V) => send piMode v (walk out node z);
+    send piNNP (band raw (lit 0x1)) (eq node z (mode z) (mode (lit 0x2))))
+
+def JPG_walk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (line : V -> V -> V -> V -> (V -> R) -> R) (walk : V -> V -> V -> R)
+    (piNNP piMode piFilters out node n : V) : R :=
+  let z := lit 0x0;
+  eq node z (line out piFilters n z ret)
+    (lt n (lit 0x199a) (read64 node z (fun (prev : V) => walk out prev (plus n (lit 0x1)))) (ret z))

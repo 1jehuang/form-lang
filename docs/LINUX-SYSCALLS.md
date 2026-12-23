@@ -6,11 +6,12 @@ uses the Linux register and error conventions. It does not invoke a host
 syscall by number on the program's behalf. It is **not** a complete Linux
 userspace ABI or a kernel that can boot an arbitrary distribution.
 
-There are **310 routed numbers**, not 310 claims of full Linux semantics.
-The catalog distinguishes 272 **core** entries from the **38** historically
+There are **311 routed numbers**, not 311 claims of full Linux semantics.
+The catalog distinguishes 273 **core** entries from the **38** historically
 frozen **compatibility** entries. Both sets are enabled together. The
 latter is a reviewed list, not a definition of which Linux calls are old.
-No caller has to negotiate a tier. The remaining **202 holes** below 512,
+No caller has to negotiate a tier. In the absence of an installed filter,
+the remaining **201 holes** below 512,
 and every larger unsigned number (including the x32 bit), return raw
 `-ENOSYS` (-38). Some supported handlers also refuse particular arguments.
 The return value, flags, and side effects matter as much as routing.
@@ -52,8 +53,8 @@ The return value, flags, and side effects matter as much as routing.
   sockets are exposed. Read-only interface ioctls and selected NETLINK_ROUTE
   dumps describe guest loopback (`lo`, index 1, 127.0.0.1/8), not the host
   interfaces. Only 16 route sockets can be open at once. A shared-buffer
-  Wayland exchange or a D-Bus method
-  call is evidence for those protocols, not a desktop session.
+  Wayland exchange or a D-Bus method call is evidence for those protocols,
+  not a desktop session.
 * **File I/O.** In addition to native AIO, programs can submit a bounded
   set of operations through io_uring. There are 16 ring slots, up to 64 SQ
   entries each, one combined queue mapping and a separate SQE page. Setup
@@ -64,6 +65,40 @@ The return value, flags, and side effects matter as much as routing.
   policy APIs, tracing, kernel modules, raw devices and general io_uring
   facilities such as registered buffers, SQ polling and linked requests.
   Programs that require these facilities still need additional work.
+
+## Per-thread syscall filters
+
+The supervisor [checks the caller's policy](../scripts/kernel/Guard.form)
+before dispatching a new syscall, including unknown numbers. In a quiet,
+single-CPU boot the short path is available only until the first filter
+is installed. The supervisor sets a sticky bit **before** publishing the
+chain. All subsequent entries, including deferred peer entries, take the
+policy path, even after the installing task exits. The peer, if present,
+has already joined before any filter lookup or change. A blocked call
+retries its already admitted supervisor frame, not a fresh set of user
+arguments. Filters are inherited at clone and fork and preserved at exec.
+There is no thread synchronization request.
+
+* Set `PR_SET_NO_NEW_PRIVS` before installing a filter. Use `seccomp` with
+  `SET_MODE_FILTER` and zero flags or `PR_SET_SECCOMP` in filter mode.
+  `PR_GET_SECCOMP` and `GET_ACTION_AVAIL` support checking capability.
+* The [validator](../scripts/kernel/GuardVerify.form) accepts 1–4,096
+  classic BPF instructions over the 64-byte x86-64 syscall record. It
+  supports aligned word loads, immediate and length loads, AND/OR/XOR with
+  a constant, in-range forward jumps, unsigned constant comparisons and
+  bit tests, and constant returns. Other programs are refused. Attachment
+  validates a private copy before publishing it. There is a charged path
+  limit of 32,768 instructions and a monotonic 1 MiB pool per boot.
+* Supported actions are `KILL_PROCESS`, `KILL_THREAD`, `ERRNO` and `ALLOW`,
+  in descending precedence. The newest equal-priority decision wins. An
+  errno decision does **not** run the syscall, even for a zero payload.
+  Strict mode, tracing, user notification and logging are not implemented.
+
+See the [native and VM comparisons](../scripts/kernel/test_guard.py) and
+[libseccomp workload](../scripts/kernel/test_libfilter.py). The local
+proofs assume serialized execution, valid private filter chains, and the
+stated helper and instruction semantics. They do not establish a secure
+sandbox or equivalence to every Linux filtering program.
 
 ## Exact route inventory
 
@@ -105,10 +140,10 @@ examples, not an exhaustive description of every subcommand.
 | [eventCall](../scripts/kernel/Event.form) | `233 epoll_ctl`, `281 epoll_pwait`, `290 eventfd2`, `291 epoll_create1`, `441 epoll_pwait2` | `213 epoll_create`, `232 epoll_wait`, `284 eventfd` | Guest readiness, counters and temporary epoll wait masks. Timeouts use guest ticks. |
 | [localCall](../scripts/kernel/Local.form) | `44 sendto`, `45 recvfrom`, `46 sendmsg`, `47 recvmsg`, `48 shutdown`, `53 socketpair` | — | UNIX stream, datagram and sequenced-packet socketpairs; bounded message vectors. Regular-file SCM_RIGHTS on pairs and named streams. Datagram and sequenced-packet pairs can receive sender credentials. Named datagrams support credentials but not rights. |
 | [loopCall](../scripts/kernel/Loop.form) | `41 socket`, `42 connect`, `49 bind`, `50 listen`, `51 getsockname`, `52 getpeername`, `288 accept4` | `43 accept` | Abstract and pathname UNIX streams and datagrams, IPv4 TCP, guest-only loopback UDP and limited route netlink. UDP queues hold four datagrams of up to 4080 bytes per socket. |
-| [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
+| [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
 | [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `141 setpriority`, `142 sched_setparam`, `144 sched_setscheduler`, `159 adjtimex`, `160 setrlimit`, `164 settimeofday`, `203 sched_setaffinity`, `204 sched_getaffinity`, `227 clock_settime`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `305 clock_adjtime`, `309 getcpu`, `314 sched_setattr`, `315 sched_getattr`, `318 getrandom`, `324 membarrier` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | 100 Hz sampled time, checked affinity, bounded scheduling policy and single-CPU private barriers. Limited timex queries, no privileged clock changes. |
 | [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity 1000. |
-| [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names and irreversible no-new-privs. I/O priority is metadata, not a disk scheduler. |
+| [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names irreversible no-new-privs and limited seccomp control. I/O priority is metadata, not a disk scheduler. |
 
 ### Secondary service table
 
@@ -132,6 +167,7 @@ These entries are already counted in the inventory above.
 | `multiCall` | 299, 307 | [MultiMsg](../scripts/kernel/MultiMsg.form) | Bounded batches. Non-null receive timeout not supported. |
 | `fileHandleCall` | 303, 304 | [FileHandle](../scripts/kernel/FileHandle.form) | Guest RAM handles only; procfs cannot export a handle. No authority to open by handle. |
 | `compareCall` | 312 | [Comparison](../scripts/kernel/Comparison.form) | Current TID only, files and selected shared resources. No epoll target comparison. |
+| `guardCall` | 317 | [GuardAttach](../scripts/kernel/GuardAttach.form) | Install a checked seccomp filter with no_new_privs and zero flags, or query actions. No strict mode, TSYNC, tracing or listeners. |
 | `rseqCall` | 334 | [Robust](../scripts/kernel/Robust.form) | Legacy single-CPU registration and checked interruption; not an SMP rseq implementation. |
 | `pdCall` | 424, 434, 438 | [ProcessFD](../scripts/kernel/ProcessFD.form) | Lifetime tracked by guest PID. getfd is self-only; custom siginfo is unsupported. |
 | `ringCall` | 425, 426, 427 | [Ring](../scripts/kernel/Ring.form) | Synchronous NOP, regular-file reads, writes, fsync and a limited probe. No linked, registered or privileged operations. |

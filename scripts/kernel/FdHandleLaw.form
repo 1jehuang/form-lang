@@ -40,48 +40,6 @@ def FdW0x541b : W64 := 0x541b
 def FdW0x180086601 : W64 := 0x180086601
 def FdW0x40086602 : W64 := 0x40086602
 
-# Observe the exact load, decrement/store, common cleanup and hook. The
-# tested positive refcounts 1 and 3 both decrement by toggling bit zero.
-def HandleRelease (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
-    (load : W64 -> W64 -> HandleObs R -> HandleObs R)
-    (save : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
-    (unlock forget sd pd watch mq udp ring tty release fifo post nl : W64 -> (W64 -> HandleObs R) -> HandleObs R)
-    (desc kind refs : W64) : HandleObs R :=
-  let op := wAnd;
-  let deny := fun (x y : W64) (k : W64 -> HandleObs R) => bad;
-  let store := fun (x y z : W64) (r : HandleObs R) => bad;
-  let other := fun (x : W64) (k : W64 -> HandleObs R) => bad;
-  let read := fun (x y : W64) (k : W64 -> HandleObs R) =>
-    load x y (HandleTest R y FdW0x20 (k refs) (k kind));
-  P_fdDrop W64 (HandleObs R) (fun (x : W64) => x) ret (HandleTest R)
-    (fun (x y : W64) (a b : HandleObs R) => bad) op (fun (x y : W64) => wPack (wXor x y)) op op op op op op op
-    deny deny deny deny deny read store store store save
-    other forget fifo unlock other other mq nl pd other post release tty ring sd other udp watch desc
-
-def HandleCloseLaw : Prop := forall (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
-    (load : W64 -> W64 -> HandleObs R -> HandleObs R)
-    (save : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
-    (unlock forget sd pd watch mq udp ring tty release fifo post nl : W64 -> (W64 -> HandleObs R) -> HandleObs R)
-    (d kind : W64) (P : HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> Prop),
-  let run := HandleRelease R ret bad load save unlock forget sd pd watch mq udp ring tty release fifo post nl d;
-  let left := fun (n : W64) (r : HandleObs R) => load d FdW0x20 (save d FdW0x20 (wPack n) r);
-  let last := fun (hook : W64 -> (W64 -> HandleObs R) -> HandleObs R) =>
-    left FdW0x0 (unlock d (fun (a : W64) => forget d (fun (b : W64) =>
-      load d FdW0x18 (hook d (fun (c : W64) => ret FdW0x0)))));
-  P (left FdW0x2 (ret FdW0x0)) (last sd) (last pd) (last watch) (last mq) (last udp) (last ring) (last tty) (last tty) (last release) (last fifo) (last post) (last nl) ->
-  P (run kind 0x3) (run FdW0xc FdW0x1) (run FdW0xd FdW0x1) (run FdW0xe FdW0x1) (run FdW0xf FdW0x1) (run FdW0x10 FdW0x1) (run FdW0x13 FdW0x1) (run FdW0x14 FdW0x1) (run FdW0x15 FdW0x1) (run FdW0x16 FdW0x1) (run FdW0x17 FdW0x1) (run FdW0x18 FdW0x1) (run FdW0x19 FdW0x1)
-
-theorem HandleCloseChecked : HandleCloseLaw := fun (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
-    (load : W64 -> W64 -> HandleObs R -> HandleObs R)
-    (save : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
-    (unlock forget sd pd watch mq udp ring tty release fifo post nl : W64 -> (W64 -> HandleObs R) -> HandleObs R)
-    (d kind : W64) (P : HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> Prop) =>
-  let left := fun (n : W64) (r : HandleObs R) => load d FdW0x20 (save d FdW0x20 (wPack n) r);
-  let last := fun (hook : W64 -> (W64 -> HandleObs R) -> HandleObs R) =>
-    left FdW0x0 (unlock d (fun (a : W64) => forget d (fun (b : W64) =>
-      load d FdW0x18 (hook d (fun (c : W64) => ret FdW0x0)))));
-  fun (h : P (left FdW0x2 (ret FdW0x0)) (last sd) (last pd) (last watch) (last mq) (last udp) (last ring) (last tty) (last tty) (last release) (last fifo) (last post) (last nl)) => h
-
 # Compose entry and device cut. Record every descriptor read. For signal
 # transfers observe offsets zero (positioned) and -1 (ordinary), rejecting
 # any comparison outside this domain. For pidfds the position is arbitrary.
@@ -106,7 +64,7 @@ def HandleTransfer (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
   let f4 := fun (a : W64) => f3;
   let j7 := fun (a b c e f g h : W64) => bad;
   let j8 := fun (a : W64) => j7;
-  let start := P_fdTransfer_start W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+  let start := JFT_start W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
     op op wrap op op op op op op f2 f2 f2 f2 f2 read store store store store
     f1 f3 f4 f2 f4 f2 f0 f0 f3 f2 f4 f1 nl pipe post route tty sd f4 udp f3 f2 watch j8 j8 j8 j8 j8;
   P_fdTransfer W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
@@ -171,6 +129,48 @@ theorem HandleTransferChecked : HandleTransferLaw := fun (R : Type) (ret : W64 -
     (load d FdW0x18 (load d FdW0x0 (ret (wrap FdW0x0 FdW0x1d))))
     (load d FdW0x18 (load d FdW0x0 (load d FdW0x8 (pipe d buf count writing ret))))) => h
 
+# Observe the exact load, decrement/store, common cleanup and hook. The
+# tested positive refcounts 1 and 3 both decrement by toggling bit zero.
+def HandleRelease (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
+    (load : W64 -> W64 -> HandleObs R -> HandleObs R)
+    (save : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
+    (unlock forget sd pd watch mq udp ring tty release fifo post nl : W64 -> (W64 -> HandleObs R) -> HandleObs R)
+    (desc kind refs : W64) : HandleObs R :=
+  let op := wAnd;
+  let deny := fun (x y : W64) (k : W64 -> HandleObs R) => bad;
+  let store := fun (x y z : W64) (r : HandleObs R) => bad;
+  let other := fun (x : W64) (k : W64 -> HandleObs R) => bad;
+  let read := fun (x y : W64) (k : W64 -> HandleObs R) =>
+    load x y (HandleTest R y FdW0x20 (k refs) (k kind));
+  P_fdDrop W64 (HandleObs R) (fun (x : W64) => x) ret (HandleTest R)
+    (fun (x y : W64) (a b : HandleObs R) => bad) op (fun (x y : W64) => wPack (wXor x y)) op op op op op op op
+    deny deny deny deny deny read store store store save
+    other forget fifo unlock other other mq nl pd other post release tty ring sd other udp watch desc
+
+def HandleCloseLaw : Prop := forall (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
+    (load : W64 -> W64 -> HandleObs R -> HandleObs R)
+    (save : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
+    (unlock forget sd pd watch mq udp ring tty release fifo post nl : W64 -> (W64 -> HandleObs R) -> HandleObs R)
+    (d kind : W64) (P : HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> Prop),
+  let run := HandleRelease R ret bad load save unlock forget sd pd watch mq udp ring tty release fifo post nl d;
+  let left := fun (n : W64) (r : HandleObs R) => load d FdW0x20 (save d FdW0x20 (wPack n) r);
+  let last := fun (hook : W64 -> (W64 -> HandleObs R) -> HandleObs R) =>
+    left FdW0x0 (unlock d (fun (a : W64) => forget d (fun (b : W64) =>
+      load d FdW0x18 (hook d (fun (c : W64) => ret FdW0x0)))));
+  P (left FdW0x2 (ret FdW0x0)) (last sd) (last pd) (last watch) (last mq) (last udp) (last ring) (last tty) (last tty) (last release) (last fifo) (last post) (last nl) ->
+  P (run kind 0x3) (run FdW0xc FdW0x1) (run FdW0xd FdW0x1) (run FdW0xe FdW0x1) (run FdW0xf FdW0x1) (run FdW0x10 FdW0x1) (run FdW0x13 FdW0x1) (run FdW0x14 FdW0x1) (run FdW0x15 FdW0x1) (run FdW0x16 FdW0x1) (run FdW0x17 FdW0x1) (run FdW0x18 FdW0x1) (run FdW0x19 FdW0x1)
+
+theorem HandleCloseChecked : HandleCloseLaw := fun (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
+    (load : W64 -> W64 -> HandleObs R -> HandleObs R)
+    (save : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
+    (unlock forget sd pd watch mq udp ring tty release fifo post nl : W64 -> (W64 -> HandleObs R) -> HandleObs R)
+    (d kind : W64) (P : HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> Prop) =>
+  let left := fun (n : W64) (r : HandleObs R) => load d FdW0x20 (save d FdW0x20 (wPack n) r);
+  let last := fun (hook : W64 -> (W64 -> HandleObs R) -> HandleObs R) =>
+    left FdW0x0 (unlock d (fun (a : W64) => forget d (fun (b : W64) =>
+      load d FdW0x18 (hook d (fun (c : W64) => ret FdW0x0)))));
+  fun (h : P (left FdW0x2 (ret FdW0x0)) (last sd) (last pd) (last watch) (last mq) (last udp) (last ring) (last tty) (last tty) (last release) (last fifo) (last post) (last nl)) => h
+
 # A successful descriptor lookup must never expose or overwrite the mask or
 # PID via lseek. Observe the two required header reads, no cursor access.
 def HandleSeek (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
@@ -190,11 +190,11 @@ def HandleSeek (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
   let f4 := fun (a : W64) => f3;
   let f5 := fun (a : W64) => f4;
   let use :=
-  P_fdCall_lookup W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+  JFC_lookup W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
     op op wrap op op op op op op f2 f2 f2 f2 f2 read store store store store
     f3 f3 f5 entry f5 f1 f4 f5 f3 f2 f1 f2 f0 f1 f1 f1 f3 f3 f0 f2
     (fun (a b c d e : W64) => bad) (fun (a b c d e f : W64) => bad) (fun (a b c d e f : W64) => bad);
-  P_fdCall_selectHandle_all W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+  JFC_selectHandle_all W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
     op op wrap op op op op op op f2 f2 f2 f2 f2 read store store store store
     f3 f3 f5 entry f5 f1 f4 f5 f3 f2 f1 f2 f0 f1 f1 f1 f3 f3 f0 f2
     (fun (a b c d e : W64) => bad) use (fun (a b c d e f : W64) => bad) FdW0x8 FdW0x4 delta whence FdW0x0
@@ -253,11 +253,11 @@ def FileNoticeRun (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
   let send := fun (x y : W64) (k : W64 -> HandleObs R) => notify x y (k FdW0x0);
   let deny := fun (x y : W64) (k : W64 -> HandleObs R) => resize x y (k FdW0x5);
   eq writing FdW0x0
-    (P_fdTransfer_source W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+    (JFT_source W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
       plus sub wrap op op op op op op f2 f2 f2 f2 f2 f2 store store store store
       f1 f3 f4 deny f4 f2 f0 f0 move f2 f4 f1 f4 f4 f4 (fun (x : W64) => f4) f4 f4 f4 f4 check send f4 jump jump jump jump jump
       FdW0x1000 FdW0x2000 FdW0x1 FdW0x0 FdW0x0 FdW0x3000 FdW0x4000 size)
-    (P_fdTransfer_validate W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+    (JFT_validate W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
       plus sub wrap op op op op op op f2 f2 f2 f2 f2 f2 store store store store
       f1 f3 f4 deny f4 f2 f0 f0 move f2 f4 f1 f4 f4 f4 (fun (x : W64) => f4) f4 f4 f4 f4 check send f4 jump jump jump jump jump
       FdW0x1000 FdW0x2000 FdW0x1 FdW0x0 FdW0x0 FdW0x3000 FdW0x4000 size)
@@ -308,7 +308,7 @@ def CharRun (R : Type) (ret : W64 -> HandleObs R) (bad : HandleObs R)
   let valid := fun (x y z : W64) (k : W64 -> HandleObs R) => probe x y z (k ok);
   let clear := fun (x y : W64) (k : W64 -> HandleObs R) => zero x y (k FdW0x0);
   let entropy := fun (x y : W64) (k : W64 -> HandleObs R) => rng x y (k got);
-  P_fdTransfer_start W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+  JFT_start W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
     op op wrap op op op op op op f2 f2 f2 f2 f2 f2 store store store store
     f1 f3 f4 f2 f4 entropy f0 f0 f3 clear f4 f1 f4 f4 f4 (fun (x : W64) => f4) f4 f4 f4 f4 valid f2 f4 j j j j j
     FdW0x1000 buf count writing FdW0x0 kind FdW0x0 FdW0x0
@@ -379,7 +379,7 @@ def TtyDispatchLaw : Prop := forall (R : Type) (ret : W64 -> HandleObs R) (bad :
   let j := fun (a b c e f : W64) => bad;
   let j6 := fun (a : W64) => j;
   let run := fun (kind cmd : W64) =>
-    P_fdCall_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret eq eq
+    JFC_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret eq eq
       op op op op op op op op op f2 f2 f2 f2 f2 f2 store store store store
       f3 f3 f5 f1 f5 f1 f4 f5 f3 f2 (fun (x : W64) (k : W64 -> HandleObs R) => slot x)
       f2 f0 f1 f1 f1 tty (fun (x y z : W64) (k : W64 -> HandleObs R) => probe x y z)
@@ -428,7 +428,7 @@ def ProcCursorLaw : Prop := forall (R : Type) (ret : W64 -> HandleObs R) (bad : 
   let f4 := fun (a : W64) => f3;
   let f5 := fun (a : W64) => f4;
   let run := fun (op c : W64) =>
-    P_fdCall_lookup W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+    JFC_lookup W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
       plus wAnd wrap wAnd wAnd wAnd wAnd wAnd wAnd f2 f2 f2 f2 f2 read store store store save
       f3 f3 f5 f1 f5 f1 f4 f5 f3 f2 f1 f2 f0 f1 f1 f1 f3 f3 f0 f2
       (fun (a b c d e : W64) => bad) (fun (a b c d e f : W64) => bad) (fun (a b c d e f : W64) => bad)
@@ -497,7 +497,7 @@ def FlagsRouteLaw : Prop := forall (R : Type) (ret : W64 -> HandleObs R) (bad : 
   let j := fun (a b c e f : W64) => bad;
   let j6 := fun (a : W64) => j;
   let run := fun (kind cmd : W64) =>
-    P_fdCall_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret eq eq
+    JFC_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret eq eq
       op op op op op op op op op f2 f2 f2 f2 f2 f2 store store store store
       attr f3 f5 f1 f5 f1 f4 f5 f3 f2 (fun (x : W64) (k : W64 -> HandleObs R) => bad)
       f2 f0 f1 f1 f1 f3 (fun (x y z : W64) (k : W64 -> HandleObs R) => bad)
@@ -529,7 +529,7 @@ def FifoMeta : Prop := forall (R : Type) (ret : W64 -> HandleObs R) (bad : Handl
   let j := fun (a b c d e : W64) => bad;
   let j6 := fun (a : W64) => j;
   let run := fun (op : W64) =>
-    P_fdCall_lookup W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
+    JFC_lookup W64 (HandleObs R) (fun (x : W64) => x) ret eq lt
       wAnd wAnd wrap wAnd wAnd wAnd wAnd wAnd wAnd f2 f2 f2 f2 f2 read store store store store
       f3 f3 f5 f1 f5 f1 f4 f5 f3 f2 f1 f2 f0 f1 f1 f1 f3 f3 f0 f2 j j6 j6
       op FdW0x4 b c FdW0x0 FdW0x1000;
@@ -562,7 +562,7 @@ def FifoCount : Prop := forall (R : Type) (ret : W64 -> HandleObs R) (bad : Hand
   let j := fun (a b c d e : W64) => bad;
   let j6 := fun (a : W64) => j;
   let run := fun (ok : W64) =>
-    P_fdCall_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret eq eq
+    JFC_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret eq eq
       wAnd wAnd wrap wAnd wAnd wAnd wAnd wAnd wAnd f2 f2 f2 f2 f2 read store store save store
       f3 f3 f5 f1 f5 f1 f4 f5 f3 f2 f1 f2 f0 f1 f1 f1 f3
       (fun (x y z : W64) (k : W64 -> HandleObs R) => probe x y z (k ok))
@@ -619,7 +619,7 @@ def NetControl : Prop := forall (R : Type) (wrap : W64 -> W64 -> W64) (bad : Han
   let f5 := fun (a : W64) => f4;
   let j := fun (a b c d e : W64) => bad;
   let j6 := fun (a : W64) => j;
-  let run := P_fdCall_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret (HandleTest R) lt
+  let run := JFC_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret (HandleTest R) lt
     op op wrap op op op op op op f2 f2 f2 f2 f2 f2 store store store store
     f3 f3 f5 f1 f5 f1 f4 f5 f3 f2 f1 ask f0 f1 f1 f1 f3 f3 f0 f2 j j6 j6
     FdW0x4 0x100008933 arg FdW0x1000 FdW0x0;
@@ -655,7 +655,7 @@ def InternetQuery : Prop := forall (R : Type) (wrap : W64 -> W64 -> W64) (bad : 
   let f5 := fun (a : W64) => f4;
   let j := fun (a b c d e : W64) => bad;
   let j6 := fun (a : W64) => j;
-  let run := P_fdCall_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret (HandleTest R) (fun (a b : W64) (x y : HandleObs R) => y)
+  let run := JFC_controlIO W64 (HandleObs R) (fun (x : W64) => x) ret (HandleTest R) (fun (a b : W64) (x y : HandleObs R) => y)
     op op wrap op op op op op op f2 f2 f2 f2 f2 read store store store store
     f3 f3 f5 f1 f5 f1 f4 f5 f3 f2 f1 ask f0 f1 f1 f1 f3 f3 f0 f2 j j6 j6;
   let no := ret (wrap FdW0x0 FdW0x19);
@@ -705,6 +705,15 @@ theorem NetVectorChecked : NetVector := fun (R : Type) (bad : HandleObs R) (ret 
   let fail := ret (wrap FdW0x0 FdW0x16);
   fun (h : P fail fail) => h
 
+def FdW0x139002 : W64 := 0x139002
+def FdW0x169c02 : W64 := 0x169c02
+def FdW0x179c02 : W64 := 0x179c02
+def FdW0x1e9e42 : W64 := 0x1e9e42
+def FdW0x230000 : W64 := 0x230000
+def FdW0x3 : W64 := 0x3
+def FdW0x40c02 : W64 := 0x40c02
+def FdW0x80000 : W64 := 0x80000
+
 # Observe publication at a free description, including the exact store order
 # before assignment. A busy slot must not publish. Keep CLOEXEC shift opaque.
 def FlagInstall : Prop := forall (R : Type) (bad next done : HandleObs R)
@@ -719,20 +728,20 @@ def FlagInstall : Prop := forall (R : Type) (bad next done : HandleObs R)
     let assign := fun (n d c : W64) (k : W64 -> HandleObs R) =>
       eq n FdW0x4 (eq d FdW0x1000 (put n d c (k n)) bad) bad;
     let scan := fun (a b c d e i : W64) => next;
-    P_fdInstall_scan W64 (HandleObs R) (fun (x : W64) => x) (fun (x : W64) => eq x FdW0x4 done bad)
+    JFI2_scan W64 (HandleObs R) (fun (x : W64) => x) (fun (x : W64) => eq x FdW0x4 done bad)
       eq (fun (x y : W64) (a b : HandleObs R) => a) f f f f (fun (x y : W64) => wPack (f x y)) f f f shr
       no no no no no read stop stop stop put assign scan FdW0x0 FdW0x4 FdW0x2000 flags FdW0x0 FdW0x1000 FdW0x0;
   let publish := fun (status : W64) => put FdW0x1000 FdW0x0 FdW0x2000 (put FdW0x1000 FdW0x8 FdW0x0
-    (put FdW0x1000 FdW0x10 (wPack status) (put FdW0x1000 FdW0x18 FdW0x0 (put FdW0x4 FdW0x1000 (shr (wPack 0x80000) FdW0x13) done))));
-  P (publish 0x169c02) (publish 0x230000) next ->
-    P (run 0x1e9e42 FdW0x0) (run 0x3f9e42 FdW0x0) (run 0x1e9e42 FdW0x1)
+    (put FdW0x1000 FdW0x10 (wPack status) (put FdW0x1000 FdW0x18 FdW0x0 (put FdW0x4 FdW0x1000 (shr (wPack FdW0x80000) FdW0x13) done))));
+  P (publish FdW0x169c02) (publish FdW0x230000) next ->
+    P (run FdW0x1e9e42 FdW0x0) (run 0x3f9e42 FdW0x0) (run FdW0x1e9e42 FdW0x1)
 
 theorem FlagInstallChecked : FlagInstall := fun (R : Type) (bad next done : HandleObs R)
     (shr : W64 -> W64 -> W64) (put : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
     (P : HandleObs R -> HandleObs R -> HandleObs R -> Prop) =>
   let publish := fun (status : W64) => put FdW0x1000 FdW0x0 FdW0x2000 (put FdW0x1000 FdW0x8 FdW0x0
-    (put FdW0x1000 FdW0x10 (wPack status) (put FdW0x1000 FdW0x18 FdW0x0 (put FdW0x4 FdW0x1000 (shr (wPack 0x80000) FdW0x13) done))));
-  fun (h : P (publish 0x169c02) (publish 0x230000) next) => h
+    (put FdW0x1000 FdW0x10 (wPack status) (put FdW0x1000 FdW0x18 FdW0x0 (put FdW0x4 FdW0x1000 (shr (wPack FdW0x80000) FdW0x13) done))));
+  fun (h : P (publish FdW0x169c02) (publish FdW0x230000) next) => h
 
 # Observe GET, round trip, setting and clearing all three mutable bits,
 # an attempted change of immutable bits, and rejection before any write.
@@ -752,12 +761,12 @@ def FlagControl : Prop := forall (R : Type) (bad : HandleObs R) (ret : W64 -> Ha
     P_fdControl W64 (HandleObs R) (fun (x : W64) => x) ret eq eq f f wrap f f (fun (x y : W64) => wPack (wOr x y)) f f f
       f2 f2 f2 f2 f2 read stop stop stop put f3 f1 slot f3 f3 FdW0x4 FdW0x1000 0x48 cmd arg;
   let save := fun (x : W64) => put FdW0x1000 FdW0x10 (wPack x) (ret FdW0x0);
-  P (ret 0x179c02) (save 0x179c02) (save 0x40c02) (save 0x139002) (ret (wrap FdW0x0 FdW0x16)) ->
-    P (run 0x3 0x179c02 FdW0x0) (run FdW0x4 0x179c02 0x179c02) (run FdW0x4 FdW0x2 0x179c01)
-      (run FdW0x4 0x179c02 FdW0x0) (run FdW0x4 FdW0x2 0x44000)
+  P (ret FdW0x179c02) (save FdW0x179c02) (save FdW0x40c02) (save FdW0x139002) (ret (wrap FdW0x0 FdW0x16)) ->
+    P (run FdW0x3 FdW0x179c02 FdW0x0) (run FdW0x4 FdW0x179c02 FdW0x179c02) (run FdW0x4 FdW0x2 0x179c01)
+      (run FdW0x4 FdW0x179c02 FdW0x0) (run FdW0x4 FdW0x2 0x44000)
 
 theorem FlagControlChecked : FlagControl := fun (R : Type) (bad : HandleObs R) (ret : W64 -> HandleObs R)
     (wrap : W64 -> W64 -> W64) (put : W64 -> W64 -> W64 -> HandleObs R -> HandleObs R)
     (P : HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> HandleObs R -> Prop) =>
   let save := fun (x : W64) => put FdW0x1000 FdW0x10 (wPack x) (ret FdW0x0);
-  fun (h : P (ret 0x179c02) (save 0x179c02) (save 0x40c02) (save 0x139002) (ret (wrap FdW0x0 FdW0x16))) => h
+  fun (h : P (ret FdW0x179c02) (save FdW0x179c02) (save FdW0x40c02) (save FdW0x139002) (ret (wrap FdW0x0 FdW0x16))) => h

@@ -52,6 +52,7 @@ def nrnametohandleat : W64 := 0x12f
 def nropenbyhandleat : W64 := 0x130
 def nrsendmmsg : W64 := 0x133
 def nrkcmp : W64 := 0x138
+def nrseccomp : W64 := 0x13d
 def nrmlock2 : W64 := 0x145
 def nriopgetevents : W64 := 0x14d
 def nrrseq : W64 := 0x14e
@@ -79,7 +80,7 @@ def nrfilesetattr : W64 := 0x1d5
 # No handler is assumed to be authorized unconditionally. The fallback
 # has its own obligation, discharged by -ENOSYS at the dispatch site.
 def ServiceCases : Prop := forall (X : Type) (x : W64) (P : (W64 -> X) -> Prop)
-    (options sdCall pdCall clockEvent numaCall sysMessage semCall rangeHintsCall multiCall watchCall mqCall futexVCall segmentCall aioCall ringCall attrCall compareCall fileHandleCall mountCall treeCall rseqCall reject : W64 -> X)
+    (options sdCall pdCall clockEvent numaCall sysMessage semCall rangeHintsCall multiCall watchCall mqCall futexVCall segmentCall aioCall ringCall attrCall compareCall fileHandleCall mountCall treeCall guardCall rseqCall reject : W64 -> X)
     (allowed : W64 -> (W64 -> X) -> Prop)
     (step : forall (key : W64) (hit rest : W64 -> X), allowed key hit ->
       P rest -> P (refusalEq X x key hit rest))
@@ -133,6 +134,7 @@ def ServiceCases : Prop := forall (X : Type) (x : W64) (P : (W64 -> X) -> Prop)
     (mayopenbyhandleat : allowed nropenbyhandleat fileHandleCall)
     (maysendmmsg : allowed nrsendmmsg multiCall)
     (maykcmp : allowed nrkcmp compareCall)
+    (mayseccomp : allowed nrseccomp guardCall)
     (maymlock2 : allowed nrmlock2 rangeHintsCall)
     (mayiopgetevents : allowed nriopgetevents aioCall)
     (mayrseq : allowed nrrseq rseqCall)
@@ -156,10 +158,10 @@ def ServiceCases : Prop := forall (X : Type) (x : W64) (P : (W64 -> X) -> Prop)
     (mayfilesetattr : allowed nrfilesetattr attrCall)
     (denied : P reject),
   P (LinuxService W64 (W64 -> X) (fun (w : W64) => w) (refusalEq X) x
-    options sdCall pdCall clockEvent numaCall sysMessage semCall rangeHintsCall multiCall watchCall mqCall futexVCall segmentCall aioCall ringCall attrCall compareCall fileHandleCall mountCall treeCall rseqCall reject)
+    options sdCall pdCall clockEvent numaCall sysMessage semCall rangeHintsCall multiCall watchCall mqCall futexVCall segmentCall aioCall ringCall attrCall compareCall fileHandleCall mountCall treeCall guardCall rseqCall reject)
 
 theorem serviceCases : ServiceCases := fun (X : Type) (x : W64) (P : (W64 -> X) -> Prop)
-    (options sdCall pdCall clockEvent numaCall sysMessage semCall rangeHintsCall multiCall watchCall mqCall futexVCall segmentCall aioCall ringCall attrCall compareCall fileHandleCall mountCall treeCall rseqCall reject : W64 -> X)
+    (options sdCall pdCall clockEvent numaCall sysMessage semCall rangeHintsCall multiCall watchCall mqCall futexVCall segmentCall aioCall ringCall attrCall compareCall fileHandleCall mountCall treeCall guardCall rseqCall reject : W64 -> X)
     (allowed : W64 -> (W64 -> X) -> Prop)
     (step : forall (key : W64) (hit rest : W64 -> X), allowed key hit ->
       P rest -> P (refusalEq X x key hit rest))
@@ -213,6 +215,7 @@ theorem serviceCases : ServiceCases := fun (X : Type) (x : W64) (P : (W64 -> X) 
     (mayopenbyhandleat : allowed nropenbyhandleat fileHandleCall)
     (maysendmmsg : allowed nrsendmmsg multiCall)
     (maykcmp : allowed nrkcmp compareCall)
+    (mayseccomp : allowed nrseccomp guardCall)
     (maymlock2 : allowed nrmlock2 rangeHintsCall)
     (mayiopgetevents : allowed nriopgetevents aioCall)
     (mayrseq : allowed nrrseq rseqCall)
@@ -237,7 +240,8 @@ theorem serviceCases : ServiceCases := fun (X : Type) (x : W64) (P : (W64 -> X) 
     (denied : P reject) =>
   let pick := refusalEq X x;
   let tail334 := (pick nrrseq rseqCall reject);
-  let tail467 := (pick nropentreeattr treeCall tail334);
+  let tail317 := (pick nrseccomp guardCall tail334);
+  let tail467 := (pick nropentreeattr treeCall tail317);
   let tail428 := (pick nropentree treeCall tail467);
   let tail458 := (pick nrlistmount mountCall tail428);
   let tail457 := (pick nrstatmount mountCall tail458);
@@ -375,9 +379,10 @@ theorem serviceCases : ServiceCases := fun (X : Type) (x : W64) (P : (W64 -> X) 
     (step nrstatmount mountCall tail458 maystatmount
     (step nrlistmount mountCall tail428 maylistmount
     (step nropentree treeCall tail467 mayopentree
-    (step nropentreeattr treeCall tail334 mayopentreeattr
+    (step nropentreeattr treeCall tail317 mayopentreeattr
+    (step nrseccomp guardCall tail334 mayseccomp
     (step nrrseq rseqCall reject mayrseq
-    denied))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
+    denied)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))
 
 # Link each abstract action of serviceCases to the corresponding actual
 # handler applied to the unmodified frame, with exactly -ENOSYS on miss.
@@ -386,8 +391,8 @@ def ServiceLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (aioCall attrCall clockEvent compareCall fileHandleCall futexVCall mountCall mqCall multiCall
-     numaCall options pdCall rangeHintsCall ringCall rseqCall sdCall segmentCall semCall sysMessage treeCall watchCall : V -> (V -> R) -> R)
+    (aioCall attrCall clockEvent compareCall fileHandleCall futexVCall guardCall mountCall mqCall
+     multiCall numaCall options pdCall rangeHintsCall ringCall rseqCall sdCall segmentCall semCall sysMessage treeCall watchCall : V -> (V -> R) -> R)
     (frame number : V)
     (P : R -> Prop)
     (safe : P (LinuxService V R lit eq number
@@ -411,20 +416,21 @@ def ServiceLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (fileHandleCall frame ret)
         (mountCall frame ret)
         (treeCall frame ret)
+        (guardCall frame ret)
         (rseqCall frame ret)
         (ret (wrap (lit 0x0) (lit 0x26))))),
   P (P_serviceCall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    aioCall attrCall clockEvent compareCall fileHandleCall futexVCall mountCall mqCall multiCall
-    numaCall options pdCall rangeHintsCall ringCall rseqCall sdCall segmentCall semCall sysMessage treeCall watchCall frame number)
+    aioCall attrCall clockEvent compareCall fileHandleCall futexVCall guardCall mountCall mqCall
+    multiCall numaCall options pdCall rangeHintsCall ringCall rseqCall sdCall segmentCall semCall sysMessage treeCall watchCall frame number)
 
 theorem serviceGuarded : ServiceLaw := fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
-    (aioCall attrCall clockEvent compareCall fileHandleCall futexVCall mountCall mqCall multiCall
-     numaCall options pdCall rangeHintsCall ringCall rseqCall sdCall segmentCall semCall sysMessage treeCall watchCall : V -> (V -> R) -> R)
+    (aioCall attrCall clockEvent compareCall fileHandleCall futexVCall guardCall mountCall mqCall
+     multiCall numaCall options pdCall rangeHintsCall ringCall rseqCall sdCall segmentCall semCall sysMessage treeCall watchCall : V -> (V -> R) -> R)
     (frame number : V)
     (P : R -> Prop)
     (safe : P (LinuxService V R lit eq number
@@ -448,5 +454,6 @@ theorem serviceGuarded : ServiceLaw := fun (V R : Type1) (lit : W64 -> V) (ret :
         (fileHandleCall frame ret)
         (mountCall frame ret)
         (treeCall frame ret)
+        (guardCall frame ret)
         (rseqCall frame ret)
         (ret (wrap (lit 0x0) (lit 0x26))))) => safe

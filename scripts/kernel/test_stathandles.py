@@ -50,11 +50,21 @@ int main(void) {
         } else {
             FAIL(readlinkat(fd, "", buf, 8), ENOENT);
         }
+        CHECK(!syscall(SYS_faccessat2, fd, "", F_OK, AT_EMPTY_PATH));
+        FAIL(syscall(SYS_faccessat2, fd, "", F_OK, 0), ENOENT);
+        FAIL(syscall(SYS_faccessat2, fd, "", 8, AT_EMPTY_PATH), EINVAL);
+        if (!link) {
+            CHECK(!syscall(SYS_faccessat2, fd, "", R_OK, AT_EMPTY_PATH|AT_EACCESS));
+            FAIL(syscall(SYS_faccessat2, fd, "", X_OK, AT_EMPTY_PATH), EACCES);
+            CHECK(!chmod("item", 0700));
+            CHECK(!syscall(SYS_faccessat2, fd, "", X_OK, AT_EMPTY_PATH));
+        }
         FAIL(syscall(SYS_fchown, fd, -1, -1), EBADF);
         FAIL(syscall(SYS_utimensat, fd, NULL, NULL, 0), EBADF);
         FAIL(read(fd, buf, 1), EBADF);
         CHECK(!close(fd));
         FAIL(syscall(SYS_fstat, fd, &st), EBADF);
+        FAIL(syscall(SYS_faccessat2, fd, "", F_OK, AT_EMPTY_PATH), EBADF);
         FAIL(readlinkat(fd, "", buf, 8), EBADF);
     }
     int dir = open(".", O_PATH|O_DIRECTORY);
@@ -111,6 +121,7 @@ class StatHandles(unittest.TestCase):
             ('statCall_scan', 'mode != 0xa000 goto missing', 'mode != 0x8000 goto missing'),
             ('statCall_supported', 'ok = tmp & 0x200000', 'ok = tmp & 0x100000'),
             ('both', 'if nr == 5 goto raw', 'if nr == 93 goto raw'),
+            ('access', 'if nr == 439 goto raw', 'if nr == 280 goto raw'),
         ):
             with self.subTest(segment=segment):
                 profile.write_bytes(pinned)
@@ -119,6 +130,10 @@ class StatHandles(unittest.TestCase):
                 (self.root / 'Stat.form').write_text(source.replace(before, after))
                 plan = (HERE / 'StatFlow.form').read_text()
                 declaration = 'ArchFlow_' + segment
+                if segment == 'access':
+                    self.assertEqual(plan.count('eq nr (lit 0x1b7) raw'), 1)
+                    plan = plan.replace('eq nr (lit 0x1b7) raw', 'eq nr (lit 0x118) raw')
+                    declaration = 'StatSelectChecked'
                 if segment == 'both':
                     self.assertEqual(plan.count('eq nr (lit 0x5) raw'), 1)
                     plan = plan.replace('eq nr (lit 0x5) raw', 'eq nr (lit 0x5d) raw')

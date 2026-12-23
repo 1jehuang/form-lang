@@ -1,0 +1,101 @@
+import Frame
+import GuardFlow
+import GuardLaw
+
+system implements Architecture
+# A syscall observation belongs to the thread, not to the file table or
+# address space. The BSP has joined the peer and cannot reenter until the
+# policy decision and service complete. No instruction can fetch user memory.
+space guardData 64
+
+# x86-64 seccomp_data. Preserve both halves of the six arguments including
+# the syscall ABI's fourth argument, r10 (not the C ABI's rcx).
+proc policyPack frame out
+local v
+v = load64 frame Frame_rax
+store32 out v
+store32 out 0xc000003e 4
+v = load64 frame Frame_ip
+store64 out v 8
+v = load64 frame Frame_rdi
+store64 out v 16
+v = load64 frame Frame_rsi
+store64 out v 24
+v = load64 frame Frame_rdx
+store64 out v 32
+v = load64 frame Frame_r10
+store64 out v 40
+v = load64 frame Frame_r8
+store64 out v 48
+v = load64 frame Frame_r9
+store64 out v 56
+return 0
+end
+
+# Immutable newest-first chain. Compare signed action classes, never their
+# data. Only strictly stronger actions replace the newer decision. Bound
+# work independently of the charged length in the attachment header.
+proc policyWalk node data
+local n left code best next value score rank
+left = 32768
+best = 0x7fff0000
+rank = 0xffff0000
+scan:
+n = load64 node 8
+if n == 0 goto invalid
+if n > 4096 goto invalid
+if n > left goto invalid
+left = left - n
+code = node + 24
+value = call guardRun code n data
+score = value & 0xffff0000
+score = score ^ 0x80000000
+if score >= rank goto advance
+best = value
+rank = score
+advance:
+next = load64 node
+if next == 0 goto done
+if left < 5 goto invalid
+left = left - 4
+node = next
+goto scan
+invalid:
+return 0x80000000
+done:
+return best
+end
+
+# Only the allow token may release linuxCall. For an ERRNO decision install
+# exactly the low 16-bit payload clamped to MAX_ERRNO, then report the
+# existing "registers installed" completion token. In particular a synthetic
+# EPIPE must not run the actual broken-pipe signal path or map to K_WAIT.
+proc policyCheck frame
+local thread head data value action err
+thread = call taskSelf
+head = load64 thread 496
+if head < 2 goto allow
+head = head & 0xfffffffffffffffe
+data = addr guardData
+call policyPack frame data
+value = call policyWalk head data
+action = value & 0xffff0000
+if action == 0x7fff0000 goto allow
+if action == 0x50000 goto refuse
+if action == 0 goto retire
+err = call taskRetire 31 1
+return err
+retire:
+err = call taskRetire 31 0
+return err
+refuse:
+err = value & 65535
+if err <= 4095 goto denied
+err = 4095
+denied:
+err = 0 -% err
+store64 frame err Frame_rax
+return 0xffffffffffffeffe
+allow:
+return 0x7fff0000
+end

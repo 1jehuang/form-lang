@@ -114,6 +114,7 @@ class NlHandles(unittest.TestCase):
             ('Poll', 'Poll', 'fdReady', 'HandleReadinessChecked',
              '25 goto nlReady', '26 goto nlReady', '0x19) (nl desc', '0x1a) (nl desc'),
         )
+        current = None
         for module, flow, segment, law, before, after, old, new in cases:
             source = self.cwd / (module + '.form')
             plan = self.cwd / (flow + 'Flow.form')
@@ -123,10 +124,15 @@ class NlHandles(unittest.TestCase):
                 return subprocess.run([FORM, '--proof-frame', source.name, frame],
                                       cwd=self.cwd, capture_output=True, timeout=180)
 
-            valid = check()
-            self.assertEqual(valid.returncode, 0, valid.stderr)
-            good = frame.read_bytes()
-            self.assertTrue(good)
+            # Source, model and pin are restored at the end of each case.
+            # Keep the exact admitted baseline for all mutations of this root.
+            if current != module:
+                valid = check()
+                self.assertEqual(valid.returncode, 0, valid.stderr)
+                good = frame.read_bytes()
+                self.assertTrue(good)
+                current = module
+            self.assertEqual(frame.read_bytes(), good)
             self.assertEqual(code.count(before), 1)
             self.assertEqual(model.count(old), 1)
             source.write_text(code.replace(before, after))

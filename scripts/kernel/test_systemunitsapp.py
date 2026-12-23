@@ -67,10 +67,18 @@ class SystemUnitsApp(unittest.TestCase):
                 for tool in TOOLS:
                     app.elf(tool)
                 for name in UNITS:
-                    app.data('/tmp/units/' + name, self.root / name)
+                    app.data('/inputs/' + name, self.root / name)
                 # Supply a private runtime hierarchy, never the host's /run.
                 app.elf('/usr/bin/mkdir')
-                output = app.launch('/bin/sh', '-ec', 'mkdir -p /run\n' + JOB, **ENV,
+                app.elf('/usr/bin/cat')
+                # Boot inputs can be executed. Create ordinary non-executable
+                # unit files with the same contents and mode as on Linux.
+                setup = '''
+mkdir -p /run /tmp/units
+umask 022
+for file in /inputs/*.service; do cat "$file" > "/tmp/units/${file##*/}"; done
+'''
+                output = app.launch('/bin/sh', '-ec', setup + JOB, **ENV,
                                     SYSTEMD_UNIT_PATH='/tmp/units', TMPDIR='/tmp')
                 self.assertEqual(output, expected)
 

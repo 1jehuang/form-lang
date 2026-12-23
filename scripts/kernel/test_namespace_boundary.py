@@ -21,7 +21,7 @@ class NamespaceBoundary(unittest.TestCase):
                 baseline = self._valid_frame('Names')
                 for file, marker, before, after in [
                     ('Names.form', 'proc nsInside dir path', old, new),
-                    ('NamesFlow.form', 'def P_nsInside_loop ', plan, changed),
+                    ('NamesFlow.form', 'def JNI_loop ', plan, changed),
                 ]:
                     path = self.cwd / file
                     front, sep, tail = path.read_text().partition(marker)

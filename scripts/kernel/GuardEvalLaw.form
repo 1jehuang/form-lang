@@ -1,0 +1,249 @@
+import GuardEvalFlow
+
+# Eliminate the actual CPS plans into an arbitrary postcondition. Same/Diff
+# and Below/Ge represent outcomes of equality and unsigned comparison.
+# Entry can only start at (pc,A)=(0,0) with an admitted length, or kill.
+def GuardEntryLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fetch : V -> V -> V -> V -> V -> R) (code len data : V)
+    (P : R -> Prop) (Same Diff Below Ge : V -> V -> Prop)
+    (split : forall (x y : V) (t f : R), (Same x y -> P t) -> (Diff x y -> P f) -> P (eq x y t f))
+    (order : forall (x y : V) (t f : R), (Below x y -> P t) -> (Ge x y -> P f) -> P (lt x y t f))
+    (kill : P (ret (lit 0x80000000)))
+    (start : Diff len (lit 0x0) -> Ge (lit 0x1000) len ->
+      P (fetch code len data (lit 0x0) (lit 0x0))),
+    P (P_guardRun V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store fetch code len data)
+
+theorem GuardEntryChecked : GuardEntryLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fetch : V -> V -> V -> V -> V -> R) (code len data : V)
+    (P : R -> Prop) (Same Diff Below Ge : V -> V -> Prop)
+    (split : forall (x y : V) (t f : R), (Same x y -> P t) -> (Diff x y -> P f) -> P (eq x y t f))
+    (order : forall (x y : V) (t f : R), (Below x y -> P t) -> (Ge x y -> P f) -> P (lt x y t f))
+    (kill : P (ret (lit 0x80000000)))
+    (start : Diff len (lit 0x0) -> Ge (lit 0x1000) len ->
+      P (fetch code len data (lit 0x0) (lit 0x0))) =>
+  let z := lit 0x0;
+  let bad := ret (lit 0x80000000);
+  let cap := lit 0x1000;
+  let first := fetch code len data z z;
+  split len z bad (lt cap len bad first) (fun (a : Same len z) => kill)
+    (fun (nz : Diff len z) => order cap len bad first
+      (fun (b : Below cap len) => kill) (start nz))
+
+# One step for an arbitrary fixed snapshot record op/jt/jf/k and A.
+# The postconditions refer to these same fields, including the selected
+# displacement. No quantified permission to jump by an arbitrary amount.
+# The only instruction read rule requires pc < len and the exact record.
+# The sole data read requires aligned K <= 60 and uses width four. Each
+# recursive edge is a postcondition at the specified next pc and value,
+# not an induction hypothesis asserting arbitrary future calls are safe.
+# Immutable storage and validated lengths/targets are caller obligations.
+def GuardStepLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fetch : V -> V -> V -> V -> V -> R) (code len data pc acc op jt jf k : V)
+    (P : R -> Prop) (Same Diff Below Ge : V -> V -> Prop)
+    (split : forall (x y : V) (t f : R), (Same x y -> P t) -> (Diff x y -> P f) -> P (eq x y t f))
+    (order : forall (x y : V) (t f : R), (Below x y -> P t) -> (Ge x y -> P f) -> P (lt x y t f))
+    (kill : P (ret (lit 0x80000000)))
+    (record : forall (body : V -> V -> V -> V -> R), Below pc len ->
+      P (body op jt jf k) ->
+      P (read16 (plus code (mul pc (lit 0x8))) (lit 0x0) (fun (op : V) =>
+        read8 (plus code (mul pc (lit 0x8))) (lit 0x2) (fun (jt : V) =>
+        read8 (plus code (mul pc (lit 0x8))) (lit 0x3) (fun (jf : V) =>
+        read32 (plus code (mul pc (lit 0x8))) (lit 0x4) (body op jt jf))))))
+    (imm : Same op (lit 0x0) ->
+      P (fetch code len data (plus pc (lit 0x1)) k))
+    (size : Same op (lit 0x80) ->
+      P (fetch code len data (plus pc (lit 0x1)) (lit 0x40)))
+    (mask : Same op (lit 0x54) ->
+      P (fetch code len data (plus pc (lit 0x1)) (band acc k)))
+    (merge : Same op (lit 0x44) ->
+      P (fetch code len data (plus pc (lit 0x1)) (bor acc k)))
+    (flip : Same op (lit 0xa4) ->
+      P (fetch code len data (plus pc (lit 0x1)) (bxor acc k)))
+    (jump : Same op (lit 0x5) ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) k) acc))
+    (absolute : Same op (lit 0x20) -> Ge (lit 0x3c) k -> Same (band k (lit 0x3)) (lit 0x0) ->
+      P (read32 (plus data k) (lit 0x0) (fetch code len data (plus pc (lit 0x1)))))
+    (jeqT : Same op (lit 0x15) -> Same acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jeqF : Same op (lit 0x15) -> Diff acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (jgtT : Same op (lit 0x25) -> Below k acc ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jgtF : Same op (lit 0x25) -> Ge k acc ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (jgeT : Same op (lit 0x35) -> Ge acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jgeF : Same op (lit 0x35) -> Below acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (jsetT : Same op (lit 0x45) -> Diff (band acc k) (lit 0x0) ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jsetF : Same op (lit 0x45) -> Same (band acc k) (lit 0x0) ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (thread : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x0) -> P (ret k))
+    (process : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x80000000) -> P (ret k))
+    (deny : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x50000) -> P (ret k))
+    (allow : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x7fff0000) -> P (ret k)),
+    P (JGR_fetch V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 store fetch code len data pc acc)
+
+theorem GuardStepChecked : GuardStepLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (fetch : V -> V -> V -> V -> V -> R) (code len data pc acc op jt jf k : V)
+    (P : R -> Prop) (Same Diff Below Ge : V -> V -> Prop)
+    (split : forall (x y : V) (t f : R), (Same x y -> P t) -> (Diff x y -> P f) -> P (eq x y t f))
+    (order : forall (x y : V) (t f : R), (Below x y -> P t) -> (Ge x y -> P f) -> P (lt x y t f))
+    (kill : P (ret (lit 0x80000000)))
+    (record : forall (body : V -> V -> V -> V -> R), Below pc len ->
+      P (body op jt jf k) ->
+      P (read16 (plus code (mul pc (lit 0x8))) (lit 0x0) (fun (op : V) =>
+        read8 (plus code (mul pc (lit 0x8))) (lit 0x2) (fun (jt : V) =>
+        read8 (plus code (mul pc (lit 0x8))) (lit 0x3) (fun (jf : V) =>
+        read32 (plus code (mul pc (lit 0x8))) (lit 0x4) (body op jt jf))))))
+    (imm : Same op (lit 0x0) ->
+      P (fetch code len data (plus pc (lit 0x1)) k))
+    (size : Same op (lit 0x80) ->
+      P (fetch code len data (plus pc (lit 0x1)) (lit 0x40)))
+    (mask : Same op (lit 0x54) ->
+      P (fetch code len data (plus pc (lit 0x1)) (band acc k)))
+    (merge : Same op (lit 0x44) ->
+      P (fetch code len data (plus pc (lit 0x1)) (bor acc k)))
+    (flip : Same op (lit 0xa4) ->
+      P (fetch code len data (plus pc (lit 0x1)) (bxor acc k)))
+    (jump : Same op (lit 0x5) ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) k) acc))
+    (absolute : Same op (lit 0x20) -> Ge (lit 0x3c) k -> Same (band k (lit 0x3)) (lit 0x0) ->
+      P (read32 (plus data k) (lit 0x0) (fetch code len data (plus pc (lit 0x1)))))
+    (jeqT : Same op (lit 0x15) -> Same acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jeqF : Same op (lit 0x15) -> Diff acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (jgtT : Same op (lit 0x25) -> Below k acc ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jgtF : Same op (lit 0x25) -> Ge k acc ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (jgeT : Same op (lit 0x35) -> Ge acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jgeF : Same op (lit 0x35) -> Below acc k ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (jsetT : Same op (lit 0x45) -> Diff (band acc k) (lit 0x0) ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jt) acc))
+    (jsetF : Same op (lit 0x45) -> Same (band acc k) (lit 0x0) ->
+      P (fetch code len data (plus (plus pc (lit 0x1)) jf) acc))
+    (thread : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x0) -> P (ret k))
+    (process : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x80000000) -> P (ret k))
+    (deny : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x50000) -> P (ret k))
+    (allow : Same op (lit 0x6) ->
+      Same (band k (lit 0xffff0000)) (lit 0x7fff0000) -> P (ret k)) =>
+  let z := lit 0x0;
+  let bad := ret (lit 0x80000000);
+  let next := plus pc (lit 0x1);
+  let advance := fetch code len data next;
+  let skip := fun (d : V) => fetch code len data (plus next d) acc;
+  let decode := fun (op jt jf k : V) =>
+    let cls := band k (lit 0xffff0000);
+    let finish := ret k;
+    let ok := eq cls z finish (eq cls (lit 0x80000000) finish
+      (eq cls (lit 0x50000) finish (eq cls (lit 0x7fff0000) finish bad)));
+    let word := read32 (plus data k) z advance;
+    let load := lt (lit 0x3c) k bad (eq (band k (lit 0x3)) z word bad);
+    let t := skip jt;
+    let f := skip jf;
+    eq op (lit 0x6) ok (eq op z (advance k) (eq op (lit 0x80) (advance (lit 0x40))
+      (eq op (lit 0x20) load (eq op (lit 0x54) (advance (band acc k))
+      (eq op (lit 0x44) (advance (bor acc k)) (eq op (lit 0xa4) (advance (bxor acc k))
+      (eq op (lit 0x5) (skip k) (eq op (lit 0x15) (eq acc k t f)
+      (eq op (lit 0x25) (lt k acc t f) (eq op (lit 0x35) (lt acc k f t)
+      (eq op (lit 0x45) (eq (band acc k) z f t) bad)))))))))));
+  let addr := plus code (mul pc (lit 0x8));
+  let instruction := read16 addr z (fun (op : V) => read8 addr (lit 0x2) (fun (jt : V) =>
+    read8 addr (lit 0x3) (fun (jf : V) => read32 addr (lit 0x4) (decode op jt jf))));
+  order pc len instruction bad (fun (bound : Below pc len) =>
+    record decode bound (
+      let cls := band k (lit 0xffff0000);
+      let finish := ret k;
+      let word := read32 (plus data k) z advance;
+      let align := eq (band k (lit 0x3)) z word bad;
+      let t := skip jt;
+      let f := skip jf;
+      let c0 := eq cls (lit 0x7fff0000) finish bad;
+      let c1 := eq cls (lit 0x50000) finish c0;
+      let c2 := eq cls (lit 0x80000000) finish c1;
+      let c3 := eq cls (lit 0x0) finish c2;
+      let rest0 := eq op (lit 0x45) (eq (band acc k) z f t) bad;
+      let rest1 := eq op (lit 0x35) (lt acc k f t) rest0;
+      let rest2 := eq op (lit 0x25) (lt k acc t f) rest1;
+      let rest3 := eq op (lit 0x15) (eq acc k t f) rest2;
+      let rest4 := eq op (lit 0x5) (skip k) rest3;
+      let rest5 := eq op (lit 0xa4) (advance (bxor acc k)) rest4;
+      let rest6 := eq op (lit 0x44) (advance (bor acc k)) rest5;
+      let rest7 := eq op (lit 0x54) (advance (band acc k)) rest6;
+      let rest8 := eq op (lit 0x20) (lt (lit 0x3c) k bad align) rest7;
+      let rest9 := eq op (lit 0x80) (advance (lit 0x40)) rest8;
+      let rest10 := eq op (lit 0x0) (advance k) rest9;
+      split op (lit 0x6) c3 rest10
+        (fun (hit : Same op (lit 0x6)) => split cls (lit 0x0) finish c2 (thread hit)
+          (fun (miss : Diff cls (lit 0x0)) => split cls (lit 0x80000000) finish c1 (process hit)
+          (fun (miss : Diff cls (lit 0x80000000)) => split cls (lit 0x50000) finish c0 (deny hit)
+          (fun (miss : Diff cls (lit 0x50000)) => split cls (lit 0x7fff0000) finish bad (allow hit)
+          (fun (miss : Diff cls (lit 0x7fff0000)) => kill)))))
+        (fun (miss : Diff op (lit 0x6)) =>
+      split op (lit 0x0) (advance k) rest9
+        (fun (hit : Same op (lit 0x0)) => imm hit)
+        (fun (miss : Diff op (lit 0x0)) =>
+      split op (lit 0x80) (advance (lit 0x40)) rest8
+        (fun (hit : Same op (lit 0x80)) => size hit)
+        (fun (miss : Diff op (lit 0x80)) =>
+      split op (lit 0x20) (lt (lit 0x3c) k bad align) rest7
+        (fun (hit : Same op (lit 0x20)) => order (lit 0x3c) k bad align
+          (fun (large : Below (lit 0x3c) k) => kill)
+          (fun (small : Ge (lit 0x3c) k) => split (band k (lit 0x3)) z word bad
+            (absolute hit small) (fun (odd : Diff (band k (lit 0x3)) z) => kill)))
+        (fun (miss : Diff op (lit 0x20)) =>
+      split op (lit 0x54) (advance (band acc k)) rest6
+        (fun (hit : Same op (lit 0x54)) => mask hit)
+        (fun (miss : Diff op (lit 0x54)) =>
+      split op (lit 0x44) (advance (bor acc k)) rest5
+        (fun (hit : Same op (lit 0x44)) => merge hit)
+        (fun (miss : Diff op (lit 0x44)) =>
+      split op (lit 0xa4) (advance (bxor acc k)) rest4
+        (fun (hit : Same op (lit 0xa4)) => flip hit)
+        (fun (miss : Diff op (lit 0xa4)) =>
+      split op (lit 0x5) (skip k) rest3
+        (fun (hit : Same op (lit 0x5)) => jump hit)
+        (fun (miss : Diff op (lit 0x5)) =>
+      split op (lit 0x15) (eq acc k t f) rest2
+        (fun (hit : Same op (lit 0x15)) => split acc k t f (jeqT hit) (jeqF hit))
+        (fun (miss : Diff op (lit 0x15)) =>
+      split op (lit 0x25) (lt k acc t f) rest1
+        (fun (hit : Same op (lit 0x25)) => order k acc t f (jgtT hit) (jgtF hit))
+        (fun (miss : Diff op (lit 0x25)) =>
+      split op (lit 0x35) (lt acc k f t) rest0
+        (fun (hit : Same op (lit 0x35)) => order acc k f t (jgeF hit) (jgeT hit))
+        (fun (miss : Diff op (lit 0x35)) =>
+      split op (lit 0x45) (eq (band acc k) z f t) bad
+        (fun (hit : Same op (lit 0x45)) => split (band acc k) z f t (jsetF hit) (jsetT hit))
+        (fun (miss : Diff op (lit 0x45)) =>
+      kill)))))))))))))) (fun (outside : Ge pc len) => kill)

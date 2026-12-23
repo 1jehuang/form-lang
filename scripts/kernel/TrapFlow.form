@@ -32,7 +32,7 @@ def P_kernelStart (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Require one nonempty module in RAM. Start allocation on a page boundary
 # beyond both the module and the low 4 MiB reserved for the supervisor.
-def P_kernelStart_memory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JKS_memory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -65,7 +65,7 @@ def P_kernelStart_memory (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Script resolution can replace path, argv and argc. Keep the original environment.
 # Even an unexpected return from enter follows the stack failure path.
-def P_kernelStart_alloc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JKS_alloc (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -152,12 +152,12 @@ def P_kernelTrap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
-    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
     (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
     (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
     (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
     (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
-    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
     (jexception : V -> V -> V -> V -> R)
     (arena signals fatal frame : V) : R :=
   let z := lit 0x0;
@@ -182,63 +182,79 @@ def P_kernelTrap (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq cs user (eq vector (lit 0x20) tick
       (eq vector (lit 0x100) (read64 arena (lit 0x18) invoke) failed)) failed))
 
-def P_kernelTrap_tracing (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JKT_tracing (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
-    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
     (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
     (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
     (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
     (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
-    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
     (jexception : V -> V -> V -> V -> R)
     (arena signals fatal frame logging : V) : R :=
-  let run := jcall frame logging;
+  let run := policy frame (fun (code : V) => eq code (lit 0x7fff0000)
+    (jcall frame logging) (jdone frame logging code));
   eq logging (lit 0x2) run (trace frame (fun (shown : V) => run))
 
-def P_kernelTrap_syscall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JKT_syscall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
-    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
     (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
     (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
     (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
     (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
-    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
     (jexception : V -> V -> V -> V -> R)
     (arena signals fatal frame logging : V) : R :=
+  syscall frame (fun (result : V) => jdone frame logging result)
+
+def JKT_decided (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
+    (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
+    (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
+    (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
+    (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
+    (jexception : V -> V -> V -> V -> R)
+    (arena signals fatal frame logging result : V) : R :=
   let z := lit 0x0;
   let resume := ret z;
   let decide := fun (status : V) => eq status z resume (jswitch frame);
   let pending := read64 signals (lit 0x8) (fun (mask : V) =>
     eq mask z resume (dispatch frame decide));
-  syscall frame (fun (result : V) =>
-    let complete := fun (next : R) => finish frame result (fun (status : V) =>
+  let complete := fun (next : R) => finish frame result (fun (status : V) =>
       eq status z next (jswitch frame));
     let active := complete (jready frame);
     eq logging z (complete pending) (eq logging (lit 0x2) active
       (put (lit 0x3d) (fun (a : V) => hex result (fun (b : V) =>
-        put (lit 0xa) (fun (c : V) => active))))))
+        put (lit 0xa) (fun (c : V) => active)))))
 
 # Re-enter the same service or exception flow, from the saved AP frame.
-def P_kernelTrap_switch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JKT_switch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
-    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
     (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
     (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
     (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
     (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
-    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
     (jexception : V -> V -> V -> V -> R)
     (arena signals fatal frame : V) : R :=
   let resume := jready frame;
@@ -248,35 +264,35 @@ def P_kernelTrap_switch (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         read64 task (lit 0x1b8) (jexception frame vector ip)))));
   schedule frame (fun (scheduled : V) => eq scheduled (lit 0x0) resume deferred)
 
-def P_kernelTrap_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JKT_ready (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
-    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
     (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
     (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
     (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
     (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
-    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
     (jexception : V -> V -> V -> V -> R)
     (arena signals fatal frame : V) : R :=
   dispatch frame (fun (status : V) => eq status (lit 0x0)
     (start (fun (started : V) => ret (lit 0x0))) (jswitch frame))
 
-def P_kernelTrap_exception (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def JKT_exception (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (budget : (V -> R) -> R) (halt hex puts syscall : V -> (V -> R) -> R)
-    (page : V -> V -> (V -> R) -> R) (put : V -> (V -> R) -> R)
+    (page : V -> V -> (V -> R) -> R) (policy put : V -> (V -> R) -> R)
     (cr2 : (V -> R) -> R) (dispatch : V -> (V -> R) -> R)
     (signal : V -> V -> V -> V -> (V -> R) -> R) (finish : V -> V -> (V -> R) -> R)
     (schedule : V -> (V -> R) -> R) (self : (V -> R) -> R)
     (trace : V -> (V -> R) -> R) (join start : (V -> R) -> R)
-    (jtracing jcall : V -> V -> R) (jswitch jready : V -> R)
+    (jtracing jcall : V -> V -> R) (jdone : V -> V -> V -> R) (jswitch jready : V -> R)
     (jexception : V -> V -> V -> V -> R)
     (arena signals fatal frame vector ip address : V) : R :=
   let z := lit 0x0;

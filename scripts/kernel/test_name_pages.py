@@ -44,6 +44,10 @@ U fk_0_ptyNodes(void) {
     assert(!nsState[5] && fsNode("/dev/shm") && !fsNode("/proc"));
     return 1;
 }
+U fk_0_procBoot(void) {
+    assert(!nsState[5] && fsNode("/proc/self/fd"));
+    return 1;
+}
 int main(void) {
     assert(fsInit() && nsState[1]==12 && slabs==1);
     assert(fsNode("/dev/shm")[4] == 0x43ff && fsNode("/proc/self/fd")[4] == 0x416d);
