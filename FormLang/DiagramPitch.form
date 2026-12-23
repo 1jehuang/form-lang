@@ -1,0 +1,92 @@
+import DiagramRoute
+
+# A strict record representation computes even unused fields. A band of
+# zero or one member has no gap. Neither its spread nor any of its seats
+# depends on pitch, so no edge scan for the maximum caption is needed.
+def dexBand (g : DGraph) (tight : Bit) (reserve : Nat) (ids : List Nat) : DBand :=
+  lrec Nat (fun (xs : List Nat) => DBand) (dBand ids zero zero (natMax zero reserve))
+    (fun (i : Nat) (tail : List Nat) (r : DBand) =>
+      let sz := dgrSize g i;
+      pick DBand (dNull Nat tail)
+        (dBand ids zero (add zero (natMax (dX sz) zero)) (natMax (natMax (dY sz) zero) reserve))
+        (dgrBand g tight reserve ids)) ids
+
+def dexGrid : DGraph -> DRows -> Bit -> DGrid := dgrGridWith dexBand
+
+# Do not equate the bands: the pitch field itself can differ. Prove joint
+# agreement of all three observations made by the actual grid computation.
+theorem dex_observe (g : DGraph) (tight : Bit) (reserve axis level f : Nat) (A : Type)
+    (use : Nat -> Nat -> List (Prod Nat DSeat) -> A) : forall (ids : List Nat),
+    (let view := fun (b : DBand) => use (dSpread b) (dReach b) (dgrOneRow g axis level f b);
+     Eq A (view (dexBand g tight reserve ids)) (view (dgrBand g tight reserve ids))) :=
+  let view := fun (b : DBand) => use (dSpread b) (dReach b) (dgrOneRow g axis level f b);
+  let run := fun (ids : List Nat) => view (dexBand g tight reserve ids);
+  let P := fun (ids : List Nat) => Eq A (run ids) (view (dgrBand g tight reserve ids));
+  lind Nat P (@eq_refl A (run dEmpty)) (fun (i : Nat) (tail : List Nat) (ih : P tail) =>
+    lind Nat (fun (xs : List Nat) => P (dPut i xs)) (@eq_refl A (run (dPut i dEmpty)))
+      (fun (j : Nat) (xs : List Nat) (q : P (dPut i xs)) => @eq_refl A (run (dPut i (dPut j xs)))) tail)
+
+theorem dex_spread (g : DGraph) (tight : Bit) (reserve : Nat) : forall (rs : DRows),
+    Eq Nat (dgrMax DBand dSpread (map DText DBand (dexBand g tight reserve) rs))
+           (dgrMax DBand dSpread (map DText DBand (dgrBand g tight reserve) rs)) :=
+  let width := fun (measure : DText -> DBand) (xs : DRows) => dgrMax DBand dSpread (map DText DBand measure xs);
+  let l := width (dexBand g tight reserve);
+  let r := width (dgrBand g tight reserve);
+  let P := fun (xs : DRows) => Eq Nat (l xs) (r xs);
+  lind DText P (eq_refl zero) (fun (ids : DText) (xs : DRows) (ih : P xs) =>
+    let b := dgrBand g tight reserve ids;
+    let rows := consL DText ids xs;
+    @eq_trans Nat (l rows) (natMax (dSpread b) (l xs)) (r rows)
+      (dex_observe g tight reserve zero zero zero Nat
+        (fun (s h : Nat) (row : List (Prod Nat DSeat)) => natMax s (l xs)) ids)
+      (@eq_congr Nat Nat (l xs) (r xs) (natMax (dSpread b)) ih))
+
+# Generalize both cursors of dgrRows so the suffix can start at the
+# exact level and depth determined by its predecessor.
+theorem dex_rows (g : DGraph) (tight : Bit) (reserve gap axis : Nat) (rs : DRows) :
+    Eq (List (Prod Nat DSeat))
+      (dgrRows g gap axis (map DText DBand (dexBand g tight reserve) rs))
+      (dgrRows g gap axis (map DText DBand (dgrBand g tight reserve) rs)) :=
+  let T := Prod Nat DSeat;
+  let L := List T;
+  let advance := fun (f h : Nat) => add (add f (dgrTwice h)) gap;
+  let go := fun (measure : DText -> DBand) (xs : DRows) =>
+    lrec DBand (fun (bs : List DBand) => Nat -> Nat -> L) (fun (level f : Nat) => nilL T)
+      (fun (b : DBand) (bs : List DBand) (next : Nat -> Nat -> L) (level f : Nat) =>
+        append T (dgrOneRow g axis level f b) (next (succ level) (advance f (dReach b))))
+      (map DText DBand measure xs);
+  let l := go (dexBand g tight reserve);
+  let r := go (dgrBand g tight reserve);
+  let P := fun (xs : DRows) => forall (level f : Nat), Eq L (l xs level f) (r xs level f);
+  lind DText P (fun (level f : Nat) => eq_refl (nilL T))
+    (fun (ids : DText) (xs : DRows) (ih : P xs) (level f : Nat) =>
+      let b := dgrBand g tight reserve ids;
+      let rows := consL DText ids xs;
+      let here := append T (dgrOneRow g axis level f b);
+      let next := succ level;
+      let y := advance f (dReach b);
+      @eq_trans L (l rows level f) (here (l xs next y)) (r rows level f)
+        (dex_observe g tight reserve axis level f L
+          (fun (s h : Nat) (row : L) => append T row (l xs next (advance f h))) ids)
+        (@eq_congr L L (l xs next y) (r xs next y) here (ih next y))) rs zero eight
+
+theorem dex_grid (g : DGraph) (rs : DRows) (escape : Bit) :
+    Eq DGrid (dexGrid g rs escape) (dgrGrid g rs escape) :=
+  let tag := dgrMax DEdge (fun (e : DEdge) => dY (dgrTagSize g e)) (dEdges g);
+  let tight := andB (notB escape) (dgrNarrow g rs);
+  let reserve := pick Nat escape (add tag two) zero;
+  let half := pick Nat tight (natMax eight (add tag three)) (add tag eight);
+  let gap := dgrTwice half;
+  let l := map DText DBand (dexBand g tight reserve) rs;
+  let r := map DText DBand (dgrBand g tight reserve) rs;
+  let spread := dgrMax DBand dSpread r;
+  let axis := add spread eight;
+  let finish := fun (s : Nat) => dgrFinish g escape half s (add s eight) (dgrSeatList g gap (add s eight) l);
+  let location := fun (cells : List (Prod Nat DSeat)) =>
+    map Nat DSeat (dgrLocate cells) (dIndices DNode (dNodes g));
+  @eq_trans DGrid (dexGrid g rs escape) (finish spread) (dgrGrid g rs escape)
+    (@eq_congr Nat DGrid (dgrMax DBand dSpread l) spread finish (dex_spread g tight reserve rs))
+    (@eq_congr (List DSeat) DGrid (dgrSeatList g gap axis l) (dgrSeatList g gap axis r)
+      (dgrFinish g escape half spread axis)
+      (@eq_congr (List (Prod Nat DSeat)) (List DSeat) (dgrRows g gap axis l) (dgrRows g gap axis r)
+        location (dex_rows g tight reserve gap axis rs)))

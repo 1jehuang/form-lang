@@ -19,7 +19,8 @@ PROOFS = {
     'Extraction': 'filter_sound d_filter_preserved d_price_work d_pair_optimal dgr_one_row_mul '
                   'ds_dec_step ds_dec_unique ds_dec_divmod ds_dec_run ds_dec_writer ds_dec_length '
                   'ds_dec_cost ds_dec_optimal dex_append_nil d_fast_range dex_get_bound dex_member '
-                  'dex_find dex_head dex_tail dex_intern',
+                  'dex_find dex_head dex_tail dex_intern dex_observe dex_spread dex_rows dex_grid '
+                  'dex_busy_range dex_busy_scan dex_busy dd_nil dd_cons dd_extend dd_adjacent dd_get',
     'ChatSample': 'd_chat_parse d_chat_rank d_chat_orders d_chat_proposals d_chat_trace d_chat_solve '
                   'd_chat_cost d_chat_svg d_chat_filter d_chat_checked',
     'CheckTests': 'dcv_test_tags_touch dcv_test_crossing dcv_test_shared',

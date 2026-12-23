@@ -125,10 +125,24 @@ ties. This is a ranked result, not a global drawing optimum.
   correlations between legs.
 - [Extraction](../FormLang/DiagramExtraction.form) checks unconditional
   replacements for range construction, membership, [first-match node
-  lookup](../FormLang/DiagramIntern.form) and decimal output.
+  lookup](../FormLang/DiagramIntern.form), grid construction, lane occupancy
+  and decimal output.
   The [decimal loop](../FormLang/DiagramDecimalFast.form) writes one digit
   per required byte, including the single zero. These counts are not
   evaluator steps, wall-clock bounds or a proof of the native compiler.
+- [Grid construction](../FormLang/DiagramPitch.form) skips pitch calculation
+  for empty and single-node rows. The pitch field itself can differ. `dex_grid`
+  proves the **complete grid** is unchanged because spread, reach and seat
+  placement agree. [Lane occupancy](../FormLang/DiagramBusy.form) walks
+  edges and lanes together instead of building indices and looking up both
+  lists repeatedly. `dex_busy` also covers unequal lengths: missing lanes
+  are never outside lanes and extra lanes have no corresponding edge.
+- [Dense lists](../FormLang/DiagramDense.form) proves a conditional lookup
+  rule, not a seventh unconditional replacement. For a represented list in
+  a pool, an unbroken run and an in-bounds offset, `dd_get` shows that
+  subtracting the offset from the head ID gives a valid slot holding the
+  same result as `getO`. This does not verify native flag packing or memory
+  access. A gap requires following the stored links instead.
 
 ### Reproduce the renderer checks
 
