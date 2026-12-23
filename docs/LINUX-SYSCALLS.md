@@ -65,8 +65,13 @@ program's output stream and can expose arguments; use public inputs only.
   offset. A shared mapping can outlive the last descriptor. See the
   [glibc tmpfile and lifetime test](../scripts/kernel/test_unnamed.py).
   Protected directories, `/persist` and special mode bits are excluded.
-  `linkat` cannot give the file a name, even without `O_EXCL`. Closing it
-  does not return the backing pages to the guest's allocation arena.
+  Without `O_EXCL`, `linkat(fd, "", dirfd, name, AT_EMPTY_PATH)` can
+  [publish the file](../scripts/kernel/test_temppublish.py) through any
+  duplicate. A failed attempt leaves the initial link available. Further
+  links share the same inode while at least one name remains; removing the
+  last link does not restore the initial permission. `O_EXCL` prevents
+  publication even after `F_SETFL`. A memfd is on a different filesystem
+  (`EXDEV`). Closing an unnamed file does not reclaim arena pages.
 * **Mounts and process data.** The guest has one writable RAM root and a
   read-only `/proc` child. The legacy mount IDs are 1 and 2; their unique
   IDs are 0x80000001 and 0x80000002. `statx`, `statfs`, mount queries and

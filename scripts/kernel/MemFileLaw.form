@@ -252,7 +252,7 @@ def TempIssueSpec : Prop :=
     (alloc : V -> (V -> R) -> R) (serial num flags mode : V) (node data count : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
-    (first : forall (k : V -> R), S (k node) -> S (alloc (lit 0x40) k))
+    (first : forall (k : V -> R), S (k node) -> S (alloc (lit 0x80) k))
     (page : forall (k : V -> R), (E node (lit 0x0) -> MFVoid) -> S (k data) -> S (alloc (lit 0x1000) k))
     (fetch : forall (k : V -> R), (E data (lit 0x0) -> MFVoid) -> S (k count) -> S (read64 serial (lit 0x0) k))
     (exhausted : S (ret (wrap (lit 0x0) (lit 0xc))))
@@ -260,7 +260,9 @@ def TempIssueSpec : Prop :=
       S (write64 serial (lit 0x0) (plus count (lit 0x1))
         (write64 node (lit 0x8) data (write64 node (lit 0x18) (lit 0x1000)
           (write64 node (lit 0x20) mode (write64 node (lit 0x28) (plus (plus count (lit 0x1)) (lit 0x10000))
-            (install num node (bor flags (lit 0x8000)) (lit 0x0) (fun (v : V) => ret v)))))))),
+            (write64 (plus node (lit 0x40)) (lit 0x0) (bxor (band flags (lit 0x80)) (lit 0x80))
+              (write64 node (lit 0x38) (plus node (lit 0x40))
+                (install num node (bor flags (lit 0x8000)) (lit 0x0) (fun (v : V) => ret v)))))))))),
     S (P_memIssue V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 write64
       install alloc serial num flags mode)
@@ -275,7 +277,7 @@ theorem TempIssue : TempIssueSpec :=
     (alloc : V -> (V -> R) -> R) (serial num flags mode : V) (node data count : V)
     (S : R -> Prop) (E : V -> V -> Prop)
     (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
-    (first : forall (k : V -> R), S (k node) -> S (alloc (lit 0x40) k))
+    (first : forall (k : V -> R), S (k node) -> S (alloc (lit 0x80) k))
     (page : forall (k : V -> R), (E node (lit 0x0) -> MFVoid) -> S (k data) -> S (alloc (lit 0x1000) k))
     (fetch : forall (k : V -> R), (E data (lit 0x0) -> MFVoid) -> S (k count) -> S (read64 serial (lit 0x0) k))
     (exhausted : S (ret (wrap (lit 0x0) (lit 0xc))))
@@ -283,12 +285,17 @@ theorem TempIssue : TempIssueSpec :=
       S (write64 serial (lit 0x0) (plus count (lit 0x1))
         (write64 node (lit 0x8) data (write64 node (lit 0x18) (lit 0x1000)
           (write64 node (lit 0x20) mode (write64 node (lit 0x28) (plus (plus count (lit 0x1)) (lit 0x10000))
-            (install num node (bor flags (lit 0x8000)) (lit 0x0) (fun (v : V) => ret v)))))))) =>
+            (write64 (plus node (lit 0x40)) (lit 0x0) (bxor (band flags (lit 0x80)) (lit 0x80))
+              (write64 node (lit 0x38) (plus node (lit 0x40))
+                (install num node (bor flags (lit 0x8000)) (lit 0x0) (fun (v : V) => ret v)))))))))) =>
     let z := lit 0x0;
     let no := ret (wrap z (lit 0xc));
     let emit := fun (n d c : V) =>
       let next := plus c (lit 0x1);
-      let result := install num n (bor flags (lit 0x8000)) z (fun (v : V) => ret v);
+      let info := plus n (lit 0x40);
+      let grant := bxor (band flags (lit 0x80)) (lit 0x80);
+      let result := write64 info z grant (write64 n (lit 0x38) info
+        (install num n (bor flags (lit 0x8000)) z (fun (v : V) => ret v)));
       write64 serial z next (write64 n (lit 0x8) d (write64 n (lit 0x18) (lit 0x1000)
         (write64 n (lit 0x20) mode (write64 n (lit 0x28) (plus next (lit 0x10000)) result))));
     let check := fun (n d : V) => eq d z no (read64 serial z (emit n d));
@@ -393,3 +400,231 @@ theorem TempDirectory : TempDirectorySpec :=
                       (fun (closed : E seal z -> MFVoid) => denied)))))
               (fun (readonly : E (band bits access) access -> MFVoid) => denied))
           (fun (other : E (band bits (lit 0xf000)) kind -> MFVoid) => notdir)))
+
+# One-use linkability is a property of the inode. Assuming the stable
+# observations above, a request must have the fresh grant, or the grant
+# must be clear and a live alias must remain. Sealable memfds are foreign.
+def LinkPermit (V : Type1) (lit : W64 -> V) (E : V -> V -> Prop) (tag count : V) : Prop :=
+  forall (P : Prop), (E tag (lit 0x80) -> P) -> (E tag (lit 0x0) -> (E count (lit 0x0) -> MFVoid) -> P) -> P
+
+def TempSourceSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (bind resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (state fd dir name : V)
+    (file kind nd path bits info tag count dst rc : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (get : forall (k : V -> R), S (k file) -> S (lookup fd k))
+    (typeOf : forall (k : V -> R), (E file (lit 0x0) -> MFVoid) -> S (k kind) -> S (read64 file (lit 0x18) k))
+    (owner : forall (k : V -> R), E kind (lit 0x0) -> S (k nd) -> S (read64 file (lit 0x0) k))
+    (primary : forall (k : V -> R), (E nd (lit 0x0) -> MFVoid) -> S (k path) -> S (read64 nd (lit 0x0) k))
+    (attrs : forall (k : V -> R), S (k bits) -> S (read64 nd (lit 0x20) k))
+    (metadata : forall (k : V -> R), S (k info) -> S (read64 nd (lit 0x38) k))
+    (marker : forall (k : V -> R), (E info (lit 0x0) -> MFVoid) -> S (k tag) -> S (read64 info (lit 0x0) k))
+    (links : forall (k : V -> R), E tag (lit 0x0) -> S (k count) -> S (read64 info (lit 0x38) k))
+    (admit : forall (k : V -> R), (E file (lit 0x0) -> MFVoid) -> E kind (lit 0x0) ->
+      (E nd (lit 0x0) -> MFVoid) -> E path (lit 0x0) -> E (band bits (lit 0xf000)) (lit 0x8000) ->
+      (E info (lit 0x0) -> MFVoid) -> (E tag (lit 0x1) -> MFVoid) -> LinkPermit V lit E tag count ->
+      S (k dst) -> S (resolve dir name (lit 0x1) (lit 0x2) k))
+    (issued : forall (k : V -> R), (E dst (lit 0x0) -> MFVoid) -> S (k rc) -> S (bind dst nd bits info k))
+    (consume : E rc (lit 0x0) -> S (write64 info (lit 0x0) (lit 0x0) (ret rc)))
+    (preserve : (E rc (lit 0x0) -> MFVoid) -> S (ret rc))
+    (absent : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
+    (failure : E dst (lit 0x0) -> S (read64 state (lit 0x40) (fun (why : V) => ret (wrap (lit 0x0) why)))),
+    S (P_memPublish V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      lookup bind resolve state fd dir name)
+
+theorem TempSource : TempSourceSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (bind resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (state fd dir name : V)
+    (file kind nd path bits info tag count dst rc : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (get : forall (k : V -> R), S (k file) -> S (lookup fd k))
+    (typeOf : forall (k : V -> R), (E file (lit 0x0) -> MFVoid) -> S (k kind) -> S (read64 file (lit 0x18) k))
+    (owner : forall (k : V -> R), E kind (lit 0x0) -> S (k nd) -> S (read64 file (lit 0x0) k))
+    (primary : forall (k : V -> R), (E nd (lit 0x0) -> MFVoid) -> S (k path) -> S (read64 nd (lit 0x0) k))
+    (attrs : forall (k : V -> R), S (k bits) -> S (read64 nd (lit 0x20) k))
+    (metadata : forall (k : V -> R), S (k info) -> S (read64 nd (lit 0x38) k))
+    (marker : forall (k : V -> R), (E info (lit 0x0) -> MFVoid) -> S (k tag) -> S (read64 info (lit 0x0) k))
+    (links : forall (k : V -> R), E tag (lit 0x0) -> S (k count) -> S (read64 info (lit 0x38) k))
+    (admit : forall (k : V -> R), (E file (lit 0x0) -> MFVoid) -> E kind (lit 0x0) ->
+      (E nd (lit 0x0) -> MFVoid) -> E path (lit 0x0) -> E (band bits (lit 0xf000)) (lit 0x8000) ->
+      (E info (lit 0x0) -> MFVoid) -> (E tag (lit 0x1) -> MFVoid) -> LinkPermit V lit E tag count ->
+      S (k dst) -> S (resolve dir name (lit 0x1) (lit 0x2) k))
+    (issued : forall (k : V -> R), (E dst (lit 0x0) -> MFVoid) -> S (k rc) -> S (bind dst nd bits info k))
+    (consume : E rc (lit 0x0) -> S (write64 info (lit 0x0) (lit 0x0) (ret rc)))
+    (preserve : (E rc (lit 0x0) -> MFVoid) -> S (ret rc))
+    (absent : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
+    (failure : E dst (lit 0x0) -> S (read64 state (lit 0x40) (fun (why : V) => ret (wrap (lit 0x0) why)))) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let grant := lit 0x80;
+    let reg := lit 0x8000;
+    let denied := ret (wrap z two);
+    let cross := ret (wrap z (lit 0x12));
+    let fault := read64 state (lit 0x40) (fun (why : V) => ret (wrap z why));
+    let finish := fun (m v : V) => eq v z (write64 m z z (ret v)) (ret v);
+    let use := fun (n b m p : V) => eq p z fault (bind p n b m (finish m));
+    let ask := fun (n b m : V) => resolve dir name one two (use n b m);
+    let retry := fun (n b m c : V) => eq c z denied (ask n b m);
+    let used := fun (n b m t : V) => eq t z (read64 m (lit 0x38) (retry n b m)) denied;
+    let allow := fun (n b m t : V) => eq t grant (ask n b m) (used n b m t);
+    let accept := fun (n b m t : V) => eq t one cross (allow n b m t);
+    let authorize := fun (n b m : V) => eq m z denied (read64 m z (accept n b m));
+    let mask := fun (b : V) => band b (lit 0xf000);
+    let test := fun (n b : V) => eq (mask b) reg (read64 n (lit 0x38) (authorize n b)) denied;
+    let gone := fun (n p : V) => eq p z (read64 n (lit 0x20) (test n)) denied;
+    let inode := fun (n : V) => eq n z denied (read64 n z (gone n));
+    let ordinary := fun (f t : V) => eq t z (read64 f z inode) denied;
+    let getFile := fun (f : V) => eq f z denied (read64 f (lit 0x18) (ordinary f));
+    let bound := fun (present : E dst z -> MFVoid) => issued (finish info) present
+      (branch rc z (write64 info z z (ret rc)) (ret rc) consume preserve);
+    let resolved := branch dst z fault (bind dst nd bits info (finish info)) failure bound;
+    let legal := fun (present : E file z -> MFVoid) (normal : E kind z)
+        (live : E nd z -> MFVoid) (detached : E path z) (regular : E (mask bits) reg)
+        (safe : E info z -> MFVoid) (own : E tag one -> MFVoid) =>
+      let pass := fun (proof : LinkPermit V lit E tag count) =>
+        admit (use nd bits info) present normal live detached regular safe own proof resolved;
+      let fresh := fun (ready : E tag grant) => pass
+        (fun (P : Prop) (first : E tag grant -> P) (again : E tag z -> (E count z -> MFVoid) -> P) => first ready);
+      let survive := fun (prior : E tag z) (named : E count z -> MFVoid) => pass
+        (fun (P : Prop) (first : E tag grant -> P) (again : E tag z -> (E count z -> MFVoid) -> P) => again prior named);
+      branch tag grant (ask nd bits info) (used nd bits info tag) fresh
+        (fun (notFresh : E tag grant -> MFVoid) => branch tag z (read64 info (lit 0x38) (retry nd bits info)) denied
+          (fun (prior : E tag z) => links (retry nd bits info) prior
+            (branch count z denied (ask nd bits info) (fun (none : E count z) => absent) (survive prior)))
+          (fun (unknown : E tag z -> MFVoid) => absent));
+    let authorized := fun (present : E file z -> MFVoid) (normal : E kind z)
+        (live : E nd z -> MFVoid) (detached : E path z) (regular : E (mask bits) reg) =>
+      metadata (authorize nd bits) (branch info z denied (read64 info z (accept nd bits info))
+        (fun (empty : E info z) => absent)
+        (fun (safe : E info z -> MFVoid) => marker (accept nd bits info) safe
+          (branch tag one cross (allow nd bits info tag) (fun (memfd : E tag one) => foreign)
+            (legal present normal live detached regular safe))));
+    let valid := fun (present : E file z -> MFVoid) (normal : E kind z) (live : E nd z -> MFVoid) =>
+      primary (gone nd) live (branch path z (read64 nd (lit 0x20) (test nd)) denied
+        (fun (detached : E path z) => attrs (test nd)
+          (branch (mask bits) reg (read64 nd (lit 0x38) (authorize nd bits)) denied
+            (authorized present normal live detached) (fun (other : E (mask bits) reg -> MFVoid) => absent)))
+        (fun (named : E path z -> MFVoid) => absent));
+    get getFile (branch file z denied (read64 file (lit 0x18) (ordinary file))
+      (fun (null : E file z) => absent)
+      (fun (present : E file z -> MFVoid) => typeOf (ordinary file) present
+        (branch kind z (read64 file z inode) denied
+          (fun (normal : E kind z) => owner inode normal
+            (branch nd z denied (read64 nd z (gone nd)) (fun (empty : E nd z) => absent) (valid present normal)))
+          (fun (other : E kind z -> MFVoid) => absent))))
+
+# A commit requires a vacant destination in volatile space and owner
+# write + search on its actual parent. The snapshot is the exact prefix,
+# including its terminator, in the reserved scratch slot.
+
+def TempTargetSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (persist buffers dst node mode meta : V) (entry hit seal len cut parent bits : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (lookup : forall (k : V -> R), S (k entry) -> S (find dst k))
+    (boundary : forall (k : V -> R), S (k hit) -> S (inside persist dst k))
+    (protected : forall (k : V -> R), S (k seal) -> S (reserved dst k))
+    (measure : forall (k : V -> R), S (k len) -> S (size dst k))
+    (prefix : forall (k : V -> R), S (k cut) -> S (up dst len k))
+    (snapshot : forall (k : V -> R), E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) -> S (k parent) ->
+      S (copy (plus buffers (lit 0x2000)) dst cut (fun (ignored : V) =>
+        write8 (plus (plus buffers (lit 0x2000)) cut) (lit 0x0) (lit 0x0) (find (plus buffers (lit 0x2000)) k))))
+    (attrs : forall (k : V -> R), (E parent (lit 0x0) -> MFVoid) -> S (k bits) -> S (read64 parent (lit 0x20) k))
+    (exists : S (ret (wrap (lit 0x0) (lit 0x11))))
+    (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (publish : E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
+      (E parent (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf0c0)) (lit 0x40c0) ->
+      S (commit dst node mode meta (fun (rc : V) => ret rc))),
+    S (P_memBind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      find commit copy inside size reserved up persist buffers dst node mode meta)
+
+theorem TempTarget : TempTargetSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (persist buffers dst node mode meta : V) (entry hit seal len cut parent bits : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (lookup : forall (k : V -> R), S (k entry) -> S (find dst k))
+    (boundary : forall (k : V -> R), S (k hit) -> S (inside persist dst k))
+    (protected : forall (k : V -> R), S (k seal) -> S (reserved dst k))
+    (measure : forall (k : V -> R), S (k len) -> S (size dst k))
+    (prefix : forall (k : V -> R), S (k cut) -> S (up dst len k))
+    (snapshot : forall (k : V -> R), E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) -> S (k parent) ->
+      S (copy (plus buffers (lit 0x2000)) dst cut (fun (ignored : V) =>
+        write8 (plus (plus buffers (lit 0x2000)) cut) (lit 0x0) (lit 0x0) (find (plus buffers (lit 0x2000)) k))))
+    (attrs : forall (k : V -> R), (E parent (lit 0x0) -> MFVoid) -> S (k bits) -> S (read64 parent (lit 0x20) k))
+    (exists : S (ret (wrap (lit 0x0) (lit 0x11))))
+    (foreign : S (ret (wrap (lit 0x0) (lit 0x12))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (publish : E entry (lit 0x0) -> E hit (lit 0x0) -> E seal (lit 0x0) ->
+      (E parent (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf0c0)) (lit 0x40c0) ->
+      S (commit dst node mode meta (fun (rc : V) => ret rc))) =>
+    let z := lit 0x0;
+    let already := ret (wrap z (lit 0x11));
+    let volume := ret (wrap z (lit 0x12));
+    let deny := ret (wrap z (lit 0xd));
+    let absent := ret (wrap z (lit 0x2));
+    let emit := commit dst node mode meta (fun (v : V) => ret v);
+    let mask := fun (f : V) => band f (lit 0xf0c0);
+    let need := lit 0x40c0;
+    let rights := fun (f : V) => eq (mask f) need emit deny;
+    let check := fun (p : V) => eq p z absent (read64 p (lit 0x20) rights);
+    let buf := plus buffers (lit 0x2000);
+    let stage := fun (n : V) => copy buf dst n (fun (v : V) => write8 (plus buf n) z z (find buf check));
+    let frame := fun (n : V) => up dst n stage;
+    let unlocked := fun (x : V) => eq x z (size dst frame) deny;
+    let mutable := fun (x : V) => eq x z (reserved dst unlocked) volume;
+    let begin := fun (x : V) => eq x z (inside persist dst mutable) already;
+    let owner := fun (fresh : E entry z) (local : E hit z) (ok : E seal z) =>
+      measure frame (prefix stage (snapshot check fresh local ok
+        (branch parent z absent (read64 parent (lit 0x20) rights)
+          (fun (none : E parent z) => missing)
+          (fun (live : E parent z -> MFVoid) => attrs rights live
+            (branch (mask bits) need emit deny (publish fresh local ok live)
+              (fun (refused : E (mask bits) need -> MFVoid) => denied))))));
+    lookup begin (branch entry z (inside persist dst mutable) already
+      (fun (fresh : E entry z) => boundary mutable (branch hit z (reserved dst unlocked) volume
+        (fun (local : E hit z) => protected unlocked
+          (branch seal z (size dst frame) deny (owner fresh local) (fun (bad : E seal z -> MFVoid) => denied)))
+        (fun (durable : E hit z -> MFVoid) => foreign)))
+      (fun (busy : E entry z -> MFVoid) => exists))

@@ -125,14 +125,16 @@ def P_memIssue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let z := lit 0x0;
   let page := lit 0x1000;
   let fail := ret (wrap z (lit 0xc));
-  alloc (lit 0x40) (fun (node : V) => eq node z fail
+  alloc (lit 0x80) (fun (node : V) => eq node z fail
     (alloc page (fun (data : V) => eq data z fail
       (read64 serial z (fun (count : V) =>
         let index := plus count (lit 0x1);
         write64 serial z index (write64 node (lit 0x8) data
           (write64 node (lit 0x18) page (write64 node (lit 0x20) mode
             (write64 node (lit 0x28) (plus index (lit 0x10000))
-              (install num node (bor flags (lit 0x8000)) z (fun (rc : V) => ret rc)))))))))))
+              (write64 (plus node (lit 0x40)) z (bxor (band flags (lit 0x80)) (lit 0x80))
+                (write64 node (lit 0x38) (plus node (lit 0x40))
+                  (install num node (bor flags (lit 0x8000)) z (fun (rc : V) => ret rc)))))))))))))
 
 def P_memTemp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
@@ -156,3 +158,55 @@ def P_memTemp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     eq (band bits (lit 0xf000)) (lit 0x4000)
       (eq (band bits (lit 0xc0)) (lit 0xc0) (read64 dir z region) denied)
       (ret (wrap z (lit 0x14)))))
+
+def P_memPublish (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (lookup : V -> (V -> R) -> R)
+    (bind resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (state fd dir name : V) : R :=
+  let z := lit 0x0;
+  let no := ret (wrap z (lit 0x2));
+  let cross := ret (wrap z (lit 0x12));
+  let fail := read64 state (lit 0x40) (fun (err : V) => ret (wrap z err));
+  let apply := fun (nd bits info place : V) => eq place z fail
+    (bind place nd bits info (fun (rc : V) => eq rc z (write64 info z z (ret rc)) (ret rc)));
+  let auth := fun (nd bits info : V) =>
+    let place := resolve dir name (lit 0x1) (lit 0x2) (apply nd bits info);
+    let alias := read64 info (lit 0x38) (fun (count : V) => eq count z no place);
+    eq info z no (read64 info z (fun (tag : V) => eq tag (lit 0x1) cross
+      (eq tag (lit 0x80) place (eq tag z alias no))));
+  let regular := fun (nd bits : V) => eq (band bits (lit 0xf000)) (lit 0x8000)
+    (read64 nd (lit 0x38) (auth nd bits)) no;
+  let detached := fun (nd : V) => eq nd z no
+    (read64 nd z (fun (path : V) => eq path z (read64 nd (lit 0x20) (regular nd)) no));
+  lookup fd (fun (file : V) => eq file z no
+    (read64 file (lit 0x18) (fun (kind : V) => eq kind z (read64 file z detached) no)))
+
+def P_memBind (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (find : V -> (V -> R) -> R)
+    (commit : V -> V -> V -> V -> (V -> R) -> R)
+    (copy : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R)
+    (size reserved : V -> (V -> R) -> R) (up : V -> V -> (V -> R) -> R)
+    (persist buffers dst node mode meta : V) : R :=
+  let z := lit 0x0;
+  let scratch := plus buffers (lit 0x2000);
+  let deny := ret (wrap z (lit 0xd));
+  let missing := ret (wrap z (lit 0x2));
+  let emit := commit dst node mode meta (fun (rc : V) => ret rc);
+  let check := fun (base : V) => eq base z missing (read64 base (lit 0x20)
+    (fun (perms : V) => eq (band perms (lit 0xf0c0)) (lit 0x40c0) emit deny));
+  let parent := fun (n : V) => copy scratch dst n (fun (ignored : V) =>
+    write8 (plus scratch n) z z (find scratch check));
+  let locate := size dst (fun (len : V) => up dst len parent);
+  let allowed := reserved dst (fun (sealed : V) => eq sealed z locate deny);
+  find dst (fun (entry : V) => eq entry z
+    (inside persist dst (fun (hit : V) => eq hit z allowed (ret (wrap z (lit 0x12)))))
+    (ret (wrap z (lit 0x11))))

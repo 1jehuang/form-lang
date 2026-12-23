@@ -168,12 +168,13 @@ err = 0 -% 16
 return err
 end
 
-# An unnamed file lives only through its description and mapping references.
-# kAlloc supplies fresh zeroed pages. Unlike a memfd it has no seal record.
-# No path or hard-link alias is installed; the link count starts at zero.
+# kAlloc supplies fresh zeroed pages. No primary name and no aliases yet.
+# The private file metadata kind is 128 (one link grant), 1 (memfd) or
+# 0 (ordinary, including O_EXCL). The grant belongs to the inode, not to
+# a file descriptor, and does not depend on later status-flag changes.
 proc memIssue num flags mode
-local node buf counter ino err
-node = call kAlloc 64
+local node buf counter ino info grant err
+node = call kAlloc 128
 if node == 0 goto exhausted
 buf = call kAlloc 4096
 if buf == 0 goto exhausted
@@ -186,6 +187,11 @@ store64 node buf 8
 store64 node 4096 24
 store64 node mode 32
 store64 node ino 40
+info = node + 64
+grant = flags & 128
+grant = grant ^ 128
+store64 info grant
+store64 node info 56
 flags = flags | 0x8000
 err = call fdInstall num node flags 0
 return err
@@ -234,4 +240,92 @@ return err
 unsupported:
 err = 0 -% 95
 return err
+end
+
+# Only hardPaths calls this fallback, for an empty source name on a live
+# file with no verified primary name. Look it up again rather than passing
+# a pointer through the path/error discriminator. A detached regular file
+# requires a fresh O_TMPFILE grant or at least one surviving alias. A memfd
+# belongs to a different filesystem. All grant checks and reuse of nsBuffers
+# are serialized with hardCommit and nsRelease.
+proc memPublish fd dir name
+local desc node mode meta v dst rc
+desc = call fdLookup fd
+if desc == 0 goto missing
+v = load64 desc 24
+if v != 0 goto missing
+node = load64 desc
+if node == 0 goto missing
+v = load64 node
+if v != 0 goto missing
+mode = load64 node 32
+v = mode & 0xf000
+if v != 0x8000 goto missing
+meta = load64 node 56
+if meta == 0 goto missing
+v = load64 meta
+if v == 1 goto cross
+if v == 128 goto resolve
+if v != 0 goto missing
+v = load64 meta 56
+if v == 0 goto missing
+resolve:
+dst = call nsResolve dir name 1 2
+if dst == 0 goto failed
+rc = call memBind dst node mode meta
+if rc != 0 goto done
+# Only success consumes the grant. Unlink of the last alias cannot renew it.
+store64 meta 0
+done:
+return rc
+failed:
+v = addr nsState
+v = load64 v 64
+rc = 0 -% v
+return rc
+missing:
+rc = 0 -% 2
+return rc
+cross:
+rc = 0 -% 18
+return rc
+end
+
+# Canonical destination is in the second path slot. The third slot is
+# scratch after nsResolve; nsUp returns at most the canonical length (<4096).
+proc memBind dst node mode meta
+local v p n rc
+v = call fsNode dst
+if v != 0 goto exists
+p = addr nsPersist
+v = call nsInside p dst
+if v != 0 goto cross
+v = call nsReserved dst
+if v != 0 goto denied
+n = call nsLen dst
+n = call nsUp dst n
+p = addr nsBuffers
+p = p + 8192
+call kCopy p dst n
+v = p + n
+store8 v 0
+v = call fsNode p
+if v == 0 goto missing
+v = load64 v 32
+v = v & 0xf0c0
+if v != 0x40c0 goto denied
+rc = call hardCommit dst node mode meta
+return rc
+missing:
+rc = 0 -% 2
+return rc
+exists:
+rc = 0 -% 17
+return rc
+denied:
+rc = 0 -% 13
+return rc
+cross:
+rc = 0 -% 18
+return rc
 end

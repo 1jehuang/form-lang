@@ -156,6 +156,7 @@ def P_hardPaths (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (plain follow : V -> V -> V -> (V -> R) -> R)
     (admit : V -> V -> (V -> R) -> R)
     (handle : V -> (V -> R) -> R)
+    (publish : V -> V -> V -> (V -> R) -> R)
     (resolve : V -> V -> V -> V -> (V -> R) -> R)
     (ok : V -> V -> V -> (V -> R) -> R)
     (ns frame nr src name : V) : R :=
@@ -175,7 +176,7 @@ def P_hardPaths (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           let named := eq (band flags (lit 0x400)) z (plain dir name z next) (follow dir name z next);
           let fail := fun (n : V) => ret (wrap z n);
           let empty := eq dir cwd (fail (lit 0x1)) (handle dir (fun (p : V) =>
-            eq p z (fail (lit 0x2)) (eq p (lit 0x1) (fail (lit 0x9))
+            eq p z (publish dir (band fd mask) dst (fun (rc : V) => ret rc)) (eq p (lit 0x1) (fail (lit 0x9))
               (eq p (lit 0x2) (fail (lit 0x12)) (next p)))));
           let fault := fail (lit 0xe);
           eq (band flags (lit 0xffffe3ff)) z
@@ -350,7 +351,7 @@ def HardProbeSafety : Prop :=
     S (P_hardPaths V R lit (fun (v : V) => stop) eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 (fun (x i : V) (k : V -> R) => k (reply x i))
       write8 write16 write32 store named named (fun (x y : V) (k : V -> R) => stop)
-      handle (fun (x y a b : V) (k : V -> R) => stop) ok ns frame nr src name)
+      handle named (fun (x y a b : V) (k : V -> R) => stop) ok ns frame nr src name)
 
 theorem HardProbeSafe : HardProbeSafety :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -401,6 +402,67 @@ theorem HardProbeSafe : HardProbeSafety :=
         (fun (a : E dir cwd -> HardFalse) => allow v c next mask b hv nz hc zero))
         (fun (a : E c z -> HardFalse) => normal))))))
         (fun (a : E invalid z -> HardFalse) => finish))
+
+# Frame loads receive arbitrary replies. Keep both name resolvers, handle
+# selection, publication and the returned status independently observable.
+def HardRouting : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (plain follow : V -> V -> V -> (V -> R) -> R)
+    (admit : V -> V -> (V -> R) -> R)
+    (handle : V -> (V -> R) -> R)
+    (publish : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : V -> V -> V -> (V -> R) -> R)
+    (ns frame nr src name : V)
+    (reply : V -> V -> V) (S : R -> Prop),
+    let z := lit 0x0;
+    let mask := lit 0xffffffff;
+    let cwd := lit 0xffffff9c;
+    let oldfd := band src mask;
+    let newfd := band (reply frame (lit 0x58)) mask;
+    let target := reply frame (lit 0x28);
+    let flags := reply frame (lit 0x38);
+    let error := fun (n : V) => ret (wrap z n);
+    let failed := error (reply ns (lit 0x40));
+    let done := fun (rc : V) => ret rc;
+    let link := fun (d n p : V) => eq p z failed
+      (resolve d n (lit 0x1) (lit 0x2) (fun (q : V) => eq q z failed (admit p q done)));
+    let normal := link newfd target;
+    let named := eq (band flags (lit 0x400)) z (plain oldfd name z normal) (follow oldfd name z normal);
+    let detached := publish oldfd newfd target done;
+    let select := fun (p : V) => eq p z detached (eq p (lit 0x1) (error (lit 0x9))
+      (eq p (lit 0x2) (error (lit 0x12)) (normal p)));
+    let empty := eq oldfd cwd (error (lit 0x1)) (handle oldfd select);
+    let inspect := ok name (lit 0x1) z (fun (v : V) => eq v z (error (lit 0xe))
+      (read8 name z (fun (c : V) => eq c z empty named)));
+    S (eq nr (lit 0x56) (plain cwd src z (link cwd name))
+      (eq (band flags (lit 0xffffe3ff)) z (eq (band flags (lit 0x1000)) z named inspect)
+        (error (lit 0x16)))) ->
+    S (P_hardPaths V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (x i : V) (k : V -> R) => k (reply x i))
+      write8 write16 write32 store plain follow admit handle publish resolve ok ns frame nr src name)
+
+theorem HardRouted : HardRouting :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (plain follow : V -> V -> V -> (V -> R) -> R)
+    (admit : V -> V -> (V -> R) -> R)
+    (handle : V -> (V -> R) -> R)
+    (publish : V -> V -> V -> (V -> R) -> R)
+    (resolve : V -> V -> V -> V -> (V -> R) -> R)
+    (ok : V -> V -> V -> (V -> R) -> R)
+    (ns frame nr src name : V)
+    (reply : V -> V -> V) (S : R -> Prop)
+    (h : S (P_hardPaths V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (x i : V) (k : V -> R) => k (reply x i))
+      write8 write16 write32 store plain follow admit handle publish resolve ok ns frame nr src name)) => h
 
 def HardAdmission : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
