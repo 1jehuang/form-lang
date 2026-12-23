@@ -94,7 +94,7 @@ class DatagramVec(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
-            for name in ('Architecture', 'Flow', 'Frame', 'NamedLaw', 'UplinkLaw', 'StreamFlow',
+            for name in ('Architecture', 'Flow', 'Frame', 'NamedLaw', 'UnixRightsLaw', 'UplinkLaw', 'StreamFlow',
                          'PacketLaw', 'PacketFlow', 'Words'):
                 shutil.copyfile(HERE / (name + '.form'), root / (name + '.form'))
             profile = root / 'Architecture.form'

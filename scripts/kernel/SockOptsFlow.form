@@ -2,7 +2,7 @@ import Words
 
 # Decode only set/get. A getter takes a readable length pointer, a setter
 # takes the low word directly. Both reject a negative signed length.
-def Plan_optionCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_optionCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -32,12 +32,103 @@ def Plan_optionCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
                   (userOk arg (lit 0x4) zero (fun (ok : V) =>
                     eq ok zero (refuse (lit 0xe)) (read32 arg zero sized)))
                   (sized (low arg)))))));
-            eq kind (lit 0x10) socket (eq kind (lit 0xb) socket (eq kind (lit 0x9) socket (refuse (lit 0x58))))))));
+            eq kind (lit 0x19) socket (eq kind (lit 0x18) socket (eq kind (lit 0x10) socket (eq kind (lit 0xb) socket (eq kind (lit 0x9) socket (refuse (lit 0x58))))))))));
     eq nr (lit 0x36) dispatch (eq nr (lit 0x37) dispatch (refuse (lit 0x26))))
 
-# Local pairs expose fixed false preferences. TCP setters normalize every
+def NlBuffer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr sock off floor buf n : V) : R :=
+  let z := lit 0x0;
+  let four := lit 0x4;
+  let cap := lit 0x400000;
+  let fail := fun (code : V) => ret (wrap z code);
+  let setting := eq nr (lit 0x36);
+  let cell := plus sock off;
+  let save := fun (v : V) => write64 cell z (plus v v) (ret z);
+  let clamp := fun (v : V) => lt v floor (save floor) (lt cap v (save cap) (save v));
+  let change := lt n four (fail (lit 0x16)) (userOk buf (lit 0x4) z (fun (ok : V) =>
+    eq ok z (fail (lit 0xe)) (read32 buf z clamp)));
+  setting change (read64 cell z send)
+
+def NlOptions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr sock level opt buf n : V) : R :=
+  let z := lit 0x0;
+  let four := lit 0x4;
+  let fail := fun (code : V) => ret (wrap z code);
+  let bad := fail (lit 0x5c);
+  let setting := eq nr (lit 0x36);
+  let buffer := fun (off floor : V) => NlBuffer V R lit ret eq lt plus wrap read32 read64 write64 userOk send
+    nr sock off floor buf n;
+  let query := eq opt four (send z) (eq opt (lit 0x26) (send z)
+    (eq opt (lit 0x3) (read64 sock (lit 0x10) send) (eq opt (lit 0x27) (send (lit 0x10)) bad)));
+  eq level (lit 0x1)
+    (eq opt (lit 0x7) (buffer (lit 0x20) (lit 0x900))
+    (eq opt (lit 0x8) (buffer (lit 0x28) (lit 0x480)) (setting bad query))) bad
+
+# This is the inner kind gate of the select continuation.
+def PostOptions (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr kind sock level opt buf n : V) (legacy : R) : R :=
+  let z := lit 0x0;
+  let one := lit 0x1;
+  let four := lit 0x4;
+  let refuse := fun (code : V) => ret (wrap z code);
+  let unknown := refuse (lit 0x5c);
+  let cell := plus sock (lit 0x40);
+  let save := fun (v : V) => write64 cell z v (ret z);
+  let change := lt n four (refuse (lit 0x16))
+    (userOk buf four z (fun (ok : V) => eq ok z (refuse (lit 0xe))
+      (read32 buf z (fun (v : V) => eq v z (save v) (save one)))));
+  let pass := eq nr (lit 0x36) change (read64 cell z send);
+  let query := eq opt four (send z) (eq opt (lit 0x1e) (send z)
+    (eq opt (lit 0x26) (send z) (eq opt (lit 0x3) (send (lit 0x2))
+    (eq opt (lit 0x27) (send one) unknown))));
+  eq kind (lit 0x18) (eq level one
+    (eq opt (lit 0x10) pass (eq nr (lit 0x36) unknown query)) unknown) legacy
+
+def BoolOption (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr buf n cell one : V) : R :=
+    let zero := lit 0x0;
+    let four := lit 0x4;
+    let refuse := fun (code : V) => ret (wrap zero code);
+    let save := fun (v : V) => write64 cell zero v (ret zero);
+    let change := lt n four (refuse (lit 0x16))
+      (userOk buf four zero (fun (ok : V) =>
+        eq ok zero (refuse (lit 0xe))
+          (read32 buf zero (fun (v : V) => eq v zero (save v) (save one)))));
+    eq nr (lit 0x36) change (read64 cell zero send)
+
+def PairSol (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr kind sock level opt buf n : V) (other protocol : R) : R :=
+  let reject := ret (wrap (lit 0x0) (lit 0x5c));
+  let packet := read64 sock (lit 0x38) (fun (base : V) =>
+    BoolOption V R lit ret eq lt wrap read32 read64 write64 userOk send nr buf n
+      (plus base (lit 0x10000)) (lit 0x1));
+  let pair := read64 sock (lit 0x30) (fun (style : V) =>
+    eq style (lit 0x2) packet (eq style (lit 0x5) packet reject));
+  eq level (lit 0x1) (eq opt (lit 0x10) (eq kind (lit 0x9) pair reject) other) protocol
+
+# Pairs report false TCP preferences. Boolean setters normalize every
 # nonzero input to one. No read-only query accepts a setter.
-def Plan_optionCall_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_optionCall_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -58,12 +149,8 @@ def Plan_optionCall_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let setting := eq nr (lit 0x36);
   let preference := fun (offset : V) =>
     let cell := plus sock offset;
-    let save := fun (v : V) => write64 cell zero v (ret zero);
-    let change := lt n four (refuse (lit 0x16))
-      (userOk buf four zero (fun (ok : V) =>
-        eq ok zero (refuse (lit 0xe))
-          (read32 buf zero (fun (v : V) => eq v zero (save v) (save one)))));
-    localPair (setting unknown (send zero)) (setting change (read64 cell zero send));
+    localPair (setting unknown (send zero))
+      (BoolOption V R lit ret eq lt wrap read32 read64 write64 userOk send nr buf n cell one);
   let capacity := send (lit 0x10000);
   let listening := localPair (send zero)
     (read64 sock zero (fun (state : V) => eq state (lit 0x2) (send one) (send zero)));
@@ -84,12 +171,16 @@ def Plan_optionCall_select (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let socketLevel := eq opt (lit 0x2) (preference (lit 0x80))
     (eq opt (lit 0x9) (preference (lit 0x88)) (setting unknown query));
   let noDelay := stream (family (eq opt one (preference (lit 0x90)) unknown) unsupported) unsupported;
-  eq kind (lit 0x10) (udpGet nr sock level opt buf arg n)
-    (eq level one socketLevel (eq level (lit 0x6) noDelay unknown))
+  eq kind (lit 0x19)
+    (NlOptions V R lit ret eq lt plus wrap read32 read64 write64 userOk send nr sock level opt buf n)
+    (PostOptions V R lit ret eq lt plus wrap read32 read64 write64 userOk send nr kind sock level opt buf n
+    (eq kind (lit 0x10) (udpGet nr sock level opt buf arg n)
+    (PairSol V R lit ret eq lt plus wrap read32 read64 write64 userOk send
+      nr kind sock level opt buf n socketLevel (eq level (lit 0x6) noDelay unknown))))
 
 # Validate the length destination first. Empty replies skip the buffer.
 # Otherwise write exactly the low min(n,4) bytes before publishing the count.
-def Plan_optionCall_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_optionCall_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -116,7 +207,7 @@ def Plan_optionCall_output (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     writable buf count (write8 buf zero value (eq count one done fromSecond));
   writable arg four (eq n zero (finish n) (lt four n (copy four) (copy n)))
 
-def Plan_optionCall_credential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_optionCall_credential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -153,7 +244,7 @@ def Plan_optionCall_credential (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # The pair header has a separate representation. Never interpret its ring
 # as a stream socket. Only UNIX stream sockets have peer identity here.
-def Plan_optionCall_peer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_optionCall_peer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -169,7 +260,7 @@ def Plan_optionCall_peer (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       eq tag (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f)))
         (read64 sock (lit 0x108) send)))
 
-def Plan_optionCall_datagram (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_optionCall_datagram (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -188,3 +279,257 @@ def Plan_optionCall_datagram (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (eq opt (lit 0x1e) (send zero)
         (eq opt (lit 0x26) (send (lit 0x11))
           (eq opt (lit 0x27) two (eq opt (lit 0x3) two unknown)))))) unknown
+
+# Share expanded word literals across the socket option laws.
+def OptZero : W64 := 0x0
+def OptOne : W64 := 0x1
+def OptFour : W64 := 0x4
+def PairRing : W64 := 0x10000
+
+# Permission to read the int and update private state requires a setter,
+# sufficient length and a successful read check. Getter uses only the reply.
+def PostPassLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr kind sock level opt buf n : V) (legacy : R)
+    (S : R -> Prop) (Set Enough Readable : Prop) (Zero : V -> Prop)
+    (post : forall (a b : R), S a -> S (eq kind (lit 0x18) a b))
+    (sol : forall (a b : R), S a -> S (eq level (lit OptOne) a b))
+    (cred : forall (a b : R), S a -> S (eq opt (lit 0x10) a b))
+    (mode : forall (a b : R), (Set -> S a) -> S b -> S (eq nr (lit 0x36) a b))
+    (get : S (read64 (plus sock (lit 0x40)) (lit OptZero) send))
+    (size : forall (a : R), (Enough -> S a) ->
+      S (lt n (lit OptFour) (ret (wrap (lit OptZero) (lit 0x16))) a))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) ->
+      S (userOk buf (lit OptFour) (lit OptZero) k))
+    (permission : forall (ok : V) (a : R), (Readable -> S a) ->
+      S (eq ok (lit OptZero) (ret (wrap (lit OptZero) (lit 0xe))) a))
+    (load : Set -> Enough -> Readable -> forall (k : V -> R),
+      (forall (v : V), S (k v)) -> S (read32 buf (lit OptZero) k))
+    (normalize : forall (v : V) (f : V -> R), (Zero v -> S (f v)) -> S (f (lit OptOne)) ->
+      S (eq v (lit OptZero) (f v) (f (lit OptOne))))
+    (enable : Set -> Enough -> Readable ->
+      S (write64 (plus sock (lit 0x40)) (lit OptZero) (lit OptOne) (ret (lit OptZero))))
+    (disable : Set -> Enough -> Readable -> forall (v : V), Zero v ->
+      S (write64 (plus sock (lit 0x40)) (lit OptZero) v (ret (lit OptZero)))),
+    S (PostOptions V R lit ret eq lt plus wrap read32 read64 write64 userOk send
+      nr kind sock level opt buf n legacy)
+
+theorem PostPass : PostPassLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr kind sock level opt buf n : V) (legacy : R)
+    (S : R -> Prop) (Set Enough Readable : Prop) (Zero : V -> Prop)
+    (post : forall (a b : R), S a -> S (eq kind (lit 0x18) a b))
+    (sol : forall (a b : R), S a -> S (eq level (lit OptOne) a b))
+    (cred : forall (a b : R), S a -> S (eq opt (lit 0x10) a b))
+    (mode : forall (a b : R), (Set -> S a) -> S b -> S (eq nr (lit 0x36) a b))
+    (get : S (read64 (plus sock (lit 0x40)) (lit OptZero) send))
+    (size : forall (a : R), (Enough -> S a) ->
+      S (lt n (lit OptFour) (ret (wrap (lit OptZero) (lit 0x16))) a))
+    (check : forall (k : V -> R), (forall (ok : V), S (k ok)) ->
+      S (userOk buf (lit OptFour) (lit OptZero) k))
+    (permission : forall (ok : V) (a : R), (Readable -> S a) ->
+      S (eq ok (lit OptZero) (ret (wrap (lit OptZero) (lit 0xe))) a))
+    (load : Set -> Enough -> Readable -> forall (k : V -> R),
+      (forall (v : V), S (k v)) -> S (read32 buf (lit OptZero) k))
+    (normalize : forall (v : V) (f : V -> R), (Zero v -> S (f v)) -> S (f (lit OptOne)) ->
+      S (eq v (lit OptZero) (f v) (f (lit OptOne))))
+    (enable : Set -> Enough -> Readable ->
+      S (write64 (plus sock (lit 0x40)) (lit OptZero) (lit OptOne) (ret (lit OptZero))))
+    (disable : Set -> Enough -> Readable -> forall (v : V), Zero v ->
+      S (write64 (plus sock (lit 0x40)) (lit OptZero) v (ret (lit OptZero)))) =>
+    let z := lit OptZero;
+    let one := lit OptOne;
+    let four := lit OptFour;
+    let cell := plus sock (lit 0x40);
+    let save := fun (v : V) => write64 cell z v (ret z);
+    let bool := fun (v : V) => eq v z (save v) (save one);
+    let checked := fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) (read32 buf z bool);
+    let access := userOk buf four z checked;
+    let change := lt n four (ret (wrap z (lit 0x16))) access;
+    let setter := fun (h : Set) => size access (fun (e : Enough) =>
+      check checked (fun (ok : V) => permission ok (read32 buf z bool) (fun (r : Readable) =>
+        load h e r bool (fun (v : V) => normalize v save (disable h e r v) (enable h e r)))));
+    let pass := eq nr (lit 0x36) change (read64 cell z send);
+    let bad := ret (wrap z (lit 0x5c));
+    let query := eq opt four (send z) (eq opt (lit 0x1e) (send z)
+      (eq opt (lit 0x26) (send z) (eq opt (lit 0x3) (send (lit 0x2))
+      (eq opt (lit 0x27) (send one) bad))));
+    let other := eq nr (lit 0x36) bad query;
+    let options := eq opt (lit 0x10) pass other;
+    post (eq level one options bad) legacy (sol options bad
+      (cred pass other (mode change (read64 cell z send) setter get)))
+
+# For either selected cell, require setter, adequate length and read
+# permission before loading. Write only a doubled in-range operand.
+def NlBufferLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr sock off floor buf n : V)
+    (P : R -> Prop) (Set Enough Readable : Prop) (Le : V -> V -> Prop)
+    (get : P (read64 (plus sock off) (lit OptZero) send))
+    (mode : forall (a b : R), (Set -> P a) -> P b -> P (eq nr (lit 0x36) a b))
+    (size : forall (a : R), (Enough -> P a) -> P (lt n (lit OptFour) (ret (wrap (lit OptZero) (lit 0x16))) a))
+    (check : forall (k : V -> R), (forall (ok : V), P (k ok)) -> P (userOk buf (lit OptFour) (lit OptZero) k))
+    (permission : forall (ok : V) (a : R), (Readable -> P a) ->
+      P (eq ok (lit OptZero) (ret (wrap (lit OptZero) (lit 0xe))) a))
+    (load : Set -> Enough -> Readable -> forall (k : V -> R),
+      (forall (v : V), P (k v)) -> P (read32 buf (lit OptZero) k))
+    (compare : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (refl : forall (v : V), Le v v)
+    (bounds : Le floor (lit 0x400000))
+    (put : Set -> Enough -> Readable -> forall (v : V), Le floor v -> Le v (lit 0x400000) ->
+      P (write64 (plus sock off) (lit OptZero) (plus v v) (ret (lit OptZero)))),
+    P (NlBuffer V R lit ret eq lt plus wrap read32 read64 write64 userOk send
+      nr sock off floor buf n)
+
+theorem NlBufferSafe : NlBufferLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr sock off floor buf n : V)
+    (P : R -> Prop) (Set Enough Readable : Prop) (Le : V -> V -> Prop)
+    (get : P (read64 (plus sock off) (lit OptZero) send))
+    (mode : forall (a b : R), (Set -> P a) -> P b -> P (eq nr (lit 0x36) a b))
+    (size : forall (a : R), (Enough -> P a) -> P (lt n (lit OptFour) (ret (wrap (lit OptZero) (lit 0x16))) a))
+    (check : forall (k : V -> R), (forall (ok : V), P (k ok)) -> P (userOk buf (lit OptFour) (lit OptZero) k))
+    (permission : forall (ok : V) (a : R), (Readable -> P a) ->
+      P (eq ok (lit OptZero) (ret (wrap (lit OptZero) (lit 0xe))) a))
+    (load : Set -> Enough -> Readable -> forall (k : V -> R),
+      (forall (v : V), P (k v)) -> P (read32 buf (lit OptZero) k))
+    (compare : forall (x y : V) (a b : R), P a -> (Le y x -> P b) -> P (lt x y a b))
+    (refl : forall (v : V), Le v v)
+    (bounds : Le floor (lit 0x400000))
+    (put : Set -> Enough -> Readable -> forall (v : V), Le floor v -> Le v (lit 0x400000) ->
+      P (write64 (plus sock off) (lit OptZero) (plus v v) (ret (lit OptZero)))) =>
+    let z := lit OptZero;
+    let cap := lit 0x400000;
+    let double := fun (v : V) => write64 (plus sock off) z (plus v v) (ret z);
+    let limit := fun (v : V) => lt v floor (double floor)
+      (lt cap v (double cap) (double v));
+    let checked := fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) (read32 buf z limit);
+    let access := userOk buf (lit OptFour) z checked;
+    let change := lt n (lit OptFour) (ret (wrap z (lit 0x16))) access;
+    let fetch := read64 (plus sock off) z send;
+      mode change fetch (fun (s : Set) =>
+        size access (fun (e : Enough) =>
+          check checked (fun (ok : V) => permission ok (read32 buf z limit) (fun (r : Readable) =>
+            load s e r limit (fun (v : V) =>
+              let store := put s e r;
+              compare v floor (double floor) (lt cap v (double cap) (double v))
+                (store floor (refl floor) bounds) (fun (lo : Le floor v) =>
+                  compare cap v (double cap) (double v) (store cap bounds (refl cap))
+                    (fun (hi : Le v cap) => store v lo hi))))))) get
+
+# Only packet styles supply the ring capability. No rule for fetching
+# a stream ring, or for publishing an unchecked non-boolean value.
+def PairPassLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr kind sock level opt buf n : V) (other protocol : R)
+    (P : R -> Prop) (Pair Packet Set Enough Readable : Prop) (Ring Loaded Zero Nonzero : V -> Prop)
+    (sol : forall (a : R), P a -> P (eq level (lit OptOne) a protocol))
+    (pass : forall (a : R), P a -> P (eq opt (lit 0x10) a other))
+    (kindCheck : forall (a : R), (Pair -> P a) ->
+      P (eq kind (lit 0x9) a (ret (wrap (lit OptZero) (lit 0x5c)))))
+    (styleRead : Pair -> forall (k : V -> R), (forall (x : V), P (k x)) ->
+      P (read64 sock (lit 0x30) k))
+    (dgram : forall (x : V) (a b : R), (Packet -> P a) -> P b -> P (eq x (lit 0x2) a b))
+    (seq : forall (x : V) (a : R), (Packet -> P a) ->
+      P (eq x (lit 0x5) a (ret (wrap (lit OptZero) (lit 0x5c)))))
+    (ringRead : Pair -> Packet -> forall (k : V -> R),
+      (forall (b : V), Ring b -> P (k b)) -> P (read64 sock (lit 0x38) k))
+    (mode : forall (a b : R), (Set -> P a) -> P b -> P (eq nr (lit 0x36) a b))
+    (get : forall (b : V), Ring b -> P (read64 (plus b (lit PairRing)) (lit OptZero) send))
+    (size : forall (a : R), (Enough -> P a) ->
+      P (lt n (lit OptFour) (ret (wrap (lit OptZero) (lit 0x16))) a))
+    (check : forall (k : V -> R), (forall (ok : V), P (k ok)) ->
+      P (userOk buf (lit OptFour) (lit OptZero) k))
+    (permit : forall (ok : V) (a : R), (Readable -> P a) ->
+      P (eq ok (lit OptZero) (ret (wrap (lit OptZero) (lit 0xe))) a))
+    (load : Set -> Enough -> Readable -> forall (k : V -> R),
+      (forall (v : V), Loaded v -> P (k v)) -> P (read32 buf (lit OptZero) k))
+    (split : forall (v : V) (a c : R), Loaded v ->
+      (Zero v -> P a) -> (Nonzero v -> P c) -> P (eq v (lit OptZero) a c))
+    (clear : forall (b v : V), Ring b -> Set -> Enough -> Readable -> Zero v ->
+      P (write64 (plus b (lit PairRing)) (lit OptZero) v (ret (lit OptZero))))
+    (enable : forall (b v : V), Ring b -> Set -> Enough -> Readable -> Nonzero v ->
+      P (write64 (plus b (lit PairRing)) (lit OptZero) (lit OptOne) (ret (lit OptZero)))),
+    P (PairSol V R lit ret eq lt plus wrap read32 read64 write64 userOk send
+      nr kind sock level opt buf n other protocol)
+
+theorem PairPass : PairPassLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R) (plus wrap : V -> V -> V)
+    (read32 read64 : V -> V -> (V -> R) -> R)
+    (write64 : V -> V -> V -> R -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R) (send : V -> R)
+    (nr kind sock level opt buf n : V) (other protocol : R)
+    (P : R -> Prop) (Pair Packet Set Enough Readable : Prop) (Ring Loaded Zero Nonzero : V -> Prop)
+    (sol : forall (a : R), P a -> P (eq level (lit OptOne) a protocol))
+    (pass : forall (a : R), P a -> P (eq opt (lit 0x10) a other))
+    (kindCheck : forall (a : R), (Pair -> P a) ->
+      P (eq kind (lit 0x9) a (ret (wrap (lit OptZero) (lit 0x5c)))))
+    (styleRead : Pair -> forall (k : V -> R), (forall (x : V), P (k x)) ->
+      P (read64 sock (lit 0x30) k))
+    (dgram : forall (x : V) (a b : R), (Packet -> P a) -> P b -> P (eq x (lit 0x2) a b))
+    (seq : forall (x : V) (a : R), (Packet -> P a) ->
+      P (eq x (lit 0x5) a (ret (wrap (lit OptZero) (lit 0x5c)))))
+    (ringRead : Pair -> Packet -> forall (k : V -> R),
+      (forall (b : V), Ring b -> P (k b)) -> P (read64 sock (lit 0x38) k))
+    (mode : forall (a b : R), (Set -> P a) -> P b -> P (eq nr (lit 0x36) a b))
+    (get : forall (b : V), Ring b -> P (read64 (plus b (lit PairRing)) (lit OptZero) send))
+    (size : forall (a : R), (Enough -> P a) ->
+      P (lt n (lit OptFour) (ret (wrap (lit OptZero) (lit 0x16))) a))
+    (check : forall (k : V -> R), (forall (ok : V), P (k ok)) ->
+      P (userOk buf (lit OptFour) (lit OptZero) k))
+    (permit : forall (ok : V) (a : R), (Readable -> P a) ->
+      P (eq ok (lit OptZero) (ret (wrap (lit OptZero) (lit 0xe))) a))
+    (load : Set -> Enough -> Readable -> forall (k : V -> R),
+      (forall (v : V), Loaded v -> P (k v)) -> P (read32 buf (lit OptZero) k))
+    (split : forall (v : V) (a c : R), Loaded v ->
+      (Zero v -> P a) -> (Nonzero v -> P c) -> P (eq v (lit OptZero) a c))
+    (clear : forall (b v : V), Ring b -> Set -> Enough -> Readable -> Zero v ->
+      P (write64 (plus b (lit PairRing)) (lit OptZero) v (ret (lit OptZero))))
+    (enable : forall (b v : V), Ring b -> Set -> Enough -> Readable -> Nonzero v ->
+      P (write64 (plus b (lit PairRing)) (lit OptZero) (lit OptOne) (ret (lit OptZero)))) =>
+    let z := lit OptZero;
+    let one := lit OptOne;
+    let bad := ret (wrap z (lit 0x5c));
+    let at := fun (b : V) => plus b (lit PairRing);
+    let handle := fun (b : V) =>
+      BoolOption V R lit ret eq lt wrap read32 read64 write64 userOk send nr buf n (at b) one;
+    let safe := fun (b : V) (h : Ring b) =>
+      let put := fun (v : V) => write64 (at b) z v (ret z);
+      let convert := fun (v : V) => eq v z (put v) (put one);
+      let read := read32 buf z convert;
+      let allowed := fun (ok : V) => eq ok z (ret (wrap z (lit 0xe))) read;
+      let access := userOk buf (lit OptFour) z allowed;
+      let change := lt n (lit OptFour) (ret (wrap z (lit 0x16))) access;
+      mode change (read64 (at b) z send) (fun (s : Set) =>
+        size access (fun (e : Enough) => check allowed (fun (ok : V) =>
+          permit ok read (fun (r : Readable) => load s e r convert (fun (v : V) (input : Loaded v) =>
+            split v (put v) (put one) input (clear b v h s e r) (enable b v h s e r)))))) (get b h);
+    let access := read64 sock (lit 0x38) handle;
+    let styles := fun (x : V) => eq x (lit 0x2) access (eq x (lit 0x5) access bad);
+    let pair := read64 sock (lit 0x30) styles;
+    let gate := eq kind (lit 0x9) pair bad;
+    sol (eq opt (lit 0x10) gate other) (pass gate (kindCheck pair (fun (p : Pair) =>
+      let allowed := fun (q : Packet) => ringRead p q handle safe;
+      styleRead p styles (fun (x : V) => dgram x access (eq x (lit 0x5) access bad)
+        allowed (seq x access allowed)))))

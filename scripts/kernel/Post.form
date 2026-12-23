@@ -1,0 +1,366 @@
+import PostLaw
+import Frame
+
+system implements Architecture
+# UNIX datagrams are not streams and use their own abstract namespace.
+# At most 32 live 512-byte records. The table head is stable after first
+# use. A connection stores the peer identity as well as its address: a
+# freed and recycled slot must never receive traffic for the old owner.
+space postTable 16
+
+proc postCreate flags
+local num base s limit id buf desc rc
+num = call fdFree 0
+if num >= 256 goto noFD
+base = addr postTable
+s = load64 base
+if s != 0 goto ready
+s = call kAlloc 16384
+if s == 0 goto full
+store64 base s
+ready:
+limit = s + 16384
+scan:
+id = load64 s
+if id == 0 goto found
+s = s + 512
+if s < limit goto scan
+full:
+rc = 0 -% 105
+return rc
+found:
+id = load64 base 8
+if id == 0xffffffffffffffff goto full
+id = id + 1
+flags = flags & 0x80800
+flags = flags | 2
+rc = call fdInstall num 0 flags 24
+if rc >= 256 goto failed
+desc = call fdEntry num
+buf = load64 s 40
+call kZero s 512
+store64 s buf 40
+store16 s 1 272
+store64 s 2 176
+store64 base id 8
+store64 s id
+store64 desc s 8
+failed:
+return rc
+noFD:
+return num
+end
+
+# Queue storage stays attached to the slot. No external references live
+# in a packet. Only postCommit may make a new prefix readable again.
+proc postClose desc
+local s
+s = load64 desc 8
+store64 s 0 32
+store64 s 0
+return 0
+end
+
+# For pathname addresses, compare the stable resolved inode, never a
+# spelling or transient user pointer. For abstract addresses include all
+# embedded zero bytes in both the length and the comparison.
+proc postMatch node buf n
+local base p endPos test lp
+base = addr postTable
+p = load64 base
+endPos = p + 16384
+scan:
+test = load64 p
+if test == 0 goto next
+test = load64 p 192
+if test != node goto next
+if node != 0 goto hit
+test = load64 p 176
+if test != n goto next
+lp = p + 272
+test = call unixSame lp buf n
+if test != 0 goto hit
+next:
+p = p + 512
+if p < endPos goto scan
+return 0
+hit:
+return p
+end
+
+# AF_UNIX with just a family requests a five-digit abstract address.
+# One candidate per slot suffices because this record is not yet bound.
+proc postAuto s
+local n key buf stop p digit value test
+n = load64 s 176
+if n != 2 goto ok
+key = load64 s
+stop = key + 32
+candidate:
+buf = s + 272
+p = buf + 8
+value = key
+hexDigit:
+p = p - 1
+digit = value & 15
+if digit < 10 goto decimal
+digit = digit + 39
+decimal:
+digit = digit + 48
+store8 p digit
+value = value >> 4
+test = buf + 3
+if p != test goto hexDigit
+test = call postMatch 0 buf 8
+if test == 0 goto bind
+key = key + 1
+if key != stop goto candidate
+test = 0 -% 98
+return test
+bind:
+store64 s 8 176
+ok:
+return 0
+end
+
+# unixPath accepts a fully checked user span. Operation 44 asks for a
+# write-authorized socket inode only; no stream connection is created.
+# A valid kAlloc result is usually in the high half. The reserved range
+# is the last 4096 values of the value space (wait plus Linux errnos),
+# NOT every word with the sign bit set. Applies also to peer/queue slots.
+proc postResolve s buf n
+local v node
+if n < 3 goto invalid
+if n > 110 goto invalid
+v = call userOk buf n 0
+if v == 0 goto fault
+v = load16 buf
+if v != 1 goto invalid
+node = 0
+v = load8 buf 2
+if v == 0 goto search
+node = call unixPath s 44 buf n 0
+if node == 0 goto missing
+if node > 0xffffffffffffefff goto error
+search:
+v = call postMatch node buf n
+if v == 0 goto missing
+return v
+missing:
+v = 0 -% 111
+return v
+fault:
+v = 0 -% 14
+return v
+invalid:
+v = 0 -% 22
+return v
+error:
+return node
+end
+
+proc postBind s buf n
+local v name
+v = load64 s 176
+if v != 2 goto invalid
+if n < 2 goto invalid
+if n > 110 goto invalid
+v = call userOk buf n 0
+if v == 0 goto fault
+v = load16 buf
+if v != 1 goto invalid
+if n == 2 goto automatic
+v = load8 buf 2
+if v != 0 goto path
+v = call postMatch 0 buf n
+if v != 0 goto conflict
+name = s + 272
+call kCopy name buf n
+store64 s n 176
+return 0
+path:
+v = call unixPath s 49 buf n 0
+return v
+automatic:
+v = call postAuto s
+return v
+conflict:
+v = 0 -% 98
+return v
+fault:
+v = 0 -% 14
+return v
+invalid:
+v = 0 -% 22
+return v
+end
+
+# Changing or disconnecting an existing peer discards that association's
+# queue. A repeated connect to the very same live peer must preserve it.
+proc postForget s
+store64 s 0 8
+store64 s 0 16
+store64 s 0 184
+store64 s 0 32
+store64 s 0 24
+return 0
+end
+
+proc postPeer s
+local p id current rc
+p = load64 s 8
+if p == 0 goto absent
+id = load64 s 16
+current = load64 p
+if current == 0 goto stale
+if current != id goto stale
+return p
+stale:
+call postForget s
+rc = 0 -% 111
+return rc
+absent:
+rc = 0 -% 107
+return rc
+end
+
+proc postConnect s buf n
+local p v id old src dst
+if n < 2 goto invalid
+if n > 128 goto invalid
+v = call userOk buf n 0
+if v == 0 goto fault
+v = load16 buf
+if v == 0 goto disconnect
+if v != 1 goto invalid
+v = load64 s 64
+if v == 0 goto resolve
+v = call postAuto s
+if v != 0 goto done
+resolve:
+p = call postResolve s buf n
+if p > 0xffffffffffffefff goto error
+v = load64 p 8
+if v == 0 goto accept
+if v != s goto denied
+v = load64 p 16
+id = load64 s
+if id != v goto denied
+accept:
+id = load64 p
+old = load64 s 8
+if old == 0 goto publish
+v = load64 s 16
+if v == id goto ok
+call postForget s
+publish:
+src = p + 272
+dst = s + 384
+v = load64 p 176
+call kCopy dst src v
+store64 s v 184
+store64 s id 16
+store64 s p 8
+ok:
+return 0
+disconnect:
+v = load64 s 8
+if v == 0 goto ok
+call postForget s
+return 0
+invalid:
+v = 0 -% 22
+return v
+fault:
+v = 0 -% 14
+return v
+denied:
+v = 0 -% 1
+done:
+return v
+error:
+return p
+end
+
+# Snapshot the output extent and validate both spans before copying.
+proc postName s op buf size
+local name n len rc
+name = s + 272
+n = load64 s 176
+if op == 51 goto length
+name = s + 384
+n = load64 s 184
+if n == 0 goto absent
+length:
+rc = call userOk size 4 1
+if rc == 0 goto fault
+len = load32 size
+if len > 0x7fffffff goto invalid
+if len <= n goto copy
+len = n
+copy:
+if len == 0 goto publish
+rc = call userOk buf len 1
+if rc == 0 goto fault
+call kCopy buf name len
+publish:
+store32 size n
+return 0
+absent:
+rc = 0 -% 107
+return rc
+fault:
+rc = 0 -% 14
+return rc
+invalid:
+rc = 0 -% 22
+return rc
+end
+
+proc postCall frame
+local op a b c v s
+op = load64 frame Frame_rax
+a = load64 frame Frame_rdi
+a = a & 0xffffffff
+b = load64 frame Frame_rsi
+c = load64 frame Frame_rdx
+if op == 41 goto create
+v = call fdEntry a
+if v == 0 goto bad
+s = load64 v 24
+if s != 24 goto wrong
+s = load64 v 8
+if op == 51 goto name
+if op == 52 goto name
+c = c & 0xffffffff
+if op == 42 goto dial
+if op != 49 goto unsupported
+v = call postBind s b c
+return v
+dial:
+v = call postConnect s b c
+return v
+name:
+v = call postName s op b c
+return v
+create:
+if a != 1 goto protocol
+v = b & 0xfff7f7ff
+if v != 2 goto protocol
+c = c & 0xffffffff
+if c > 1 goto protocol
+v = call postCreate b
+return v
+protocol:
+v = 0 -% 93
+return v
+bad:
+v = 0 -% 9
+return v
+wrong:
+v = 0 -% 88
+return v
+unsupported:
+v = 0 -% 95
+return v
+end

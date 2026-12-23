@@ -29,7 +29,7 @@ class Arena(unittest.TestCase):
                 with self.subTest(mutation=new):
                     for name, marker, before, after in (
                         ('Supervisor', 'proc kAlloc bytes', old, new),
-                        ('AdapterFlow', 'def Plan_kAlloc ', plan, replacement),
+                        ('AdapterFlow', 'def P_kAlloc ', plan, replacement),
                     ):
                         path = self.cwd / (name + '.form')
                         prefix, body = (frames.HERE / path.name).read_text().split(marker)

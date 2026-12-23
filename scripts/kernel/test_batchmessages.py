@@ -111,7 +111,8 @@ class BatchMessages(unittest.TestCase):
         ]
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
-            for name in ('Architecture', 'MultiMsg', 'MultiMsgFlow', 'MultiMsgLaw', 'Frame', 'Words'):
+            for name in ('Architecture', 'MultiMsg', 'MultiMsgFlow', 'MultiMsgLaw',
+                         'MessageFlow', 'MessageLaw', 'Frame', 'Words'):
                 shutil.copyfile(HERE / (name + '.form'), root / (name + '.form'))
             profile = root / 'Architecture.form'
             pinned = profile.read_text()

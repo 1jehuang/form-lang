@@ -19,7 +19,7 @@ def HandleCapacityLaw : Prop :=
       (write32 h (lit 0x4) (lit 0xff) (ret (wrap (lit 0x0) (lit 0x4b))))))
     (full : forall (n : V), Fits n -> Access h (lit 0x10) (lit 0x1) -> S (write32 h (lit 0x0) (lit 0x8)
       (write32 h (lit 0x4) (lit 0x7e) (store h (lit 0x8) ino (ret (lit 0x0)))))),
-    S (Plan_fhCopy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    S (P_fhCopy V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store probe h mount ino)
 
 theorem HandleCapacity : HandleCapacityLaw :=
@@ -77,7 +77,7 @@ def HandleDeniedLaw : Prop :=
     (fetch : forall (off : V) (k : V -> R), Readable -> (forall (v : V), S (k v)) -> S (read32 h off k))
     (slot : forall (k : V -> R), (forall (d : V), S (k d)) -> S (lookup fd k))
     (cap : forall (k : V -> R), (forall (v : V), S (k v)) -> S (caps (lit 0x4) (lit 0x0) (lit 0x0) (lit 0x0) k)),
-    S (Plan_fhOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    S (P_fhOpen V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store lookup caps probe fd h)
 
 theorem HandleDenied : HandleDeniedLaw :=
@@ -140,7 +140,7 @@ def HandleOriginLaw : Prop :=
       S (eq (band flags (lit 0x400)) (lit 0x0) (nofollow fd src (lit 0x0) k) (follow fd src (lit 0x0) k)))
     (node : forall (p : V) (k : V -> R), Path p -> (forall (n : V), Origin n -> S (k n)) ->
       S (eq p (lit 0x0) (read64 state (lit 0x40) (fun (e : V) => ret (wrap (lit 0x0) e))) (canonical p k))),
-    S (Plan_fhLookup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    S (P_fhLookup V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 read64 write8 write16 write32 store lookup emit text nofollow canonical follow probe state frame fd src flags)
 
 theorem HandleOrigin : HandleOriginLaw :=
@@ -186,6 +186,7 @@ theorem HandleOrigin : HandleOriginLaw :=
     (empty (err 0xe) anchor fault anchored)
     (first next (fun (v : V) => choose v z (blank (err 0x2)) named (empty (err 0x2) anchor missing anchored) valid))
 
+# Only a zero mount classification grants Root for this selected node.
 # Arbitrary metadata reads confer no public token. Only the bounded Stat inode slot can authorize copy.
 def HandlePublicLaw : Prop :=
   forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -193,18 +194,20 @@ def HandlePublicLaw : Prop :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (copy : V -> V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R) (frame node : V)
-    (S : R -> Prop) (Public : V -> Prop) (Live : Prop)
+    (copy : V -> V -> V -> (V -> R) -> R) (onProc reserved : V -> (V -> R) -> R) (frame node : V)
+    (S : R -> Prop) (Public : V -> Prop) (Live Root : Prop)
     (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
     (live : forall (k : R), (Live -> S k) -> S (eq node (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (classify : forall (k : R), Live -> (Root -> S k) ->
+      S (onProc node (fun (v : V) => eq v (lit 0x0) k (ret (wrap (lit 0x0) (lit 0x5f))))))
     (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
     (fetch : forall (a b : V) (k : V -> R), Live -> (forall (v : V), S (k v)) -> S (read64 a b k))
     (visible : forall (p : V) (k : V -> R), (forall (v : V), S (k v)) -> S (reserved p k))
     (number : forall (k : V -> R), Live -> (forall (i : V), Public i -> S (k i)) ->
       S (read64 node (lit 0x28) (fun (i : V) => lt (lit 0x10000) i (ret (wrap (lit 0x0) (lit 0x5f))) (k i))))
-    (release : forall (h m i : V), Public i -> S (copy h m i (fun (v : V) => ret v))),
-    S (Plan_fhNode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
-      quot rem read8 read16 read32 read64 write8 write16 write32 store copy reserved frame node)
+    (release : forall (h m i : V), Root -> Public i -> S (copy h m i (fun (v : V) => ret v))),
+    S (P_fhNode V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 store copy onProc reserved frame node)
 
 theorem HandlePublic : HandlePublicLaw :=
   fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -212,16 +215,18 @@ theorem HandlePublic : HandlePublicLaw :=
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 store : V -> V -> V -> R -> R)
-    (copy : V -> V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R) (frame node : V)
-    (S : R -> Prop) (Public : V -> Prop) (Live : Prop)
+    (copy : V -> V -> V -> (V -> R) -> R) (onProc reserved : V -> (V -> R) -> R) (frame node : V)
+    (S : R -> Prop) (Public : V -> Prop) (Live Root : Prop)
     (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
     (live : forall (k : R), (Live -> S k) -> S (eq node (lit 0x0) (ret (wrap (lit 0x0) (lit 0x5f))) k))
+    (classify : forall (k : R), Live -> (Root -> S k) ->
+      S (onProc node (fun (v : V) => eq v (lit 0x0) k (ret (wrap (lit 0x0) (lit 0x5f))))))
     (branch : forall (x y : V) (a b : R), S a -> S b -> S (eq x y a b))
     (fetch : forall (a b : V) (k : V -> R), Live -> (forall (v : V), S (k v)) -> S (read64 a b k))
     (visible : forall (p : V) (k : V -> R), (forall (v : V), S (k v)) -> S (reserved p k))
     (number : forall (k : V -> R), Live -> (forall (i : V), Public i -> S (k i)) ->
       S (read64 node (lit 0x28) (fun (i : V) => lt (lit 0x10000) i (ret (wrap (lit 0x0) (lit 0x5f))) (k i))))
-    (release : forall (h m i : V), Public i -> S (copy h m i (fun (v : V) => ret v))) =>
+    (release : forall (h m i : V), Root -> Public i -> S (copy h m i (fun (v : V) => ret v))) =>
   let z := lit 0x0;
   let bad := ret (wrap z (lit 0x5f));
   let put := fun (i h m : V) => copy h m i (fun (v : V) => ret v);
@@ -233,10 +238,12 @@ theorem HandlePublic : HandlePublicLaw :=
   let ram := read64 node z path;
   let mode := fun (v : V) => band v (lit 0xf000);
   let kind := fun (v : V) => eq (mode v) (lit 0x4000) ram (eq (mode v) (lit 0x8000) ram bad);
-  live (read64 node (lit 0x20) kind) (fun (ok : Live) =>
+  let inspect := read64 node (lit 0x20) kind;
+  live (onProc node (fun (v : V) => eq v z inspect bad)) (fun (ok : Live) =>
+    classify inspect ok (fun (root : Root) =>
     let safe := number send ok (fun (i : V) (pub : Public i) => fetch frame (lit 0x58) (mount i) ok
-      (fun (h : V) => fetch frame (lit 0x28) (put i h) ok (fun (m : V) => release h m i pub)));
+      (fun (h : V) => fetch frame (lit 0x28) (put i h) ok (fun (m : V) => release h m i root pub)));
     let allowed := fetch node z path ok (fun (p : V) => branch p z emit (reserved p test) safe
       (visible p test (fun (t : V) => branch t z emit bad safe unsupported)));
     fetch node (lit 0x20) kind ok (fun (v : V) => branch (mode v) (lit 0x4000) ram
-      (eq (mode v) (lit 0x8000) ram bad) allowed (branch (mode v) (lit 0x8000) ram bad allowed unsupported)))
+      (eq (mode v) (lit 0x8000) ram bad) allowed (branch (mode v) (lit 0x8000) ram bad allowed unsupported))))

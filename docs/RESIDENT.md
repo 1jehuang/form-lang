@@ -447,7 +447,9 @@ The peer stops on a system call, exception or interrupt. Its private frame
 and fault address return through a bounded mailbox; unfinished calls and
 faults are handled by the main CPU before that task resumes. See the
 [selection and join rules](../scripts/kernel/TwinLaw.form) and
-[worker handoff](../scripts/kernel/PeerReceipt.form). The monitor requires
+[worker handoff](../scripts/kernel/PeerReceipt.form). The [peer gate check](../scripts/kernel/peer_gate.py)
+also checks the linked entry and exit sites before sealing the image.
+The monitor requires
 KVM interrupt delivery, immediate exit and XSAVE support. The design depends
 on KVM register and interrupt semantics and Linux eventfd visibility. It is
 not general SMP, a fairness guarantee or a multicore hardware refinement proof.
@@ -504,7 +506,17 @@ compositor, display hardware or system bus is needed. These cases do not
 establish that a complete desktop or init system runs.
 
 The first suite uses TCG; the second requires KVM. The workstation cases
-also assume local Arch toolchains, library paths and installed Jcode. They
+also assume local Arch toolchains, library paths and installed Jcode. The
+workload gate uses a private D-Bus daemon, Xvfb, Bash on a pseudo-terminal,
+Vim, tar/gzip, curl over loopback, iproute2, findmnt and an offline package
+database. For example, to compare two mount-query paths or exercise shell
+job control without the full workstation run:
+
+```sh
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp)
+```
+
+The [application cases](../scripts/kernel/test_machine.py)
 cover Git, Make, GCC, a parallel Ninja/C++ build, offline Cargo/rustc, CPython
 subprocesses, timers and sockets, SQLite transactions across processes, and
 Node loopback. One case rebuilds the compiler twice, then the builder and

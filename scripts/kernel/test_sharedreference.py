@@ -55,7 +55,7 @@ class SharedProof(unittest.TestCase):
                     profile.write_bytes(pinned)
                     for file, prefix, end, a, b in (
                         ('Shared.form', 'proc ' + proc.split('_')[0], '\nend', before, after),
-                        ('SharedFlow.form', 'def Plan_' + proc, '\ndef Plan_', old, new),
+                        ('SharedFlow.form', 'def P_' + proc, '\ndef P_', old, new),
                     ):
                         text = (HERE / file).read_text()
                         start = text.index(prefix + ' ')

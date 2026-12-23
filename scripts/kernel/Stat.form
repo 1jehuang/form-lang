@@ -163,7 +163,7 @@ err = 0 -% 2
 return err
 end
 
-# x86-64 stat and statx. Default epoch, one virtual device (0:1).
+# x86-64 stat and statx. Default epoch, base device (0:1), finalized after validation.
 proc statWrite dst extended mode ino bytes rdev
 local ok blocks links kind err
 blocks = bytes / 512
@@ -439,6 +439,50 @@ entry = call fdLookup fd
 return entry
 end
 
+# Compare canonical kernel nodes, never a user path or a name prefix.
+proc statRoot node
+local p
+if node == 0 goto other
+p = addr nsRoot
+p = call fsNode p
+if node == p goto root
+p = addr nsProc
+p = call fsNode p
+if node != p goto other
+root:
+return 0x2000
+other:
+return 0
+end
+
+proc statMount node dst nr accessMode
+local i ok tmp
+# statWrite validated the whole output for the selected ABI. Serialized
+# calls keep that validation live through the final metadata stores.
+i = call mntProc node
+ok = i + 1
+if nr != 332 goto classicMount
+store32 dst ok 140
+tmp = call statRoot node
+store64 dst tmp 8
+store64 dst 0x2000 56
+tmp = accessMode & 0x4000
+if tmp != 0 goto uniqueMount
+store32 dst 0x17ff
+store64 dst ok 144
+goto times
+uniqueMount:
+store32 dst 0x47ff
+tmp = i + 0x80000001
+store64 dst tmp 144
+goto times
+classicMount:
+store64 dst ok
+times:
+tmp = call stampRead node dst nr
+return tmp
+end
+
 proc statCall frame
 local nr fd src dst flags mask allowed accessMode linkSize path node entry target tmp ok mode ino bytes rdev err i ptr
 nr = load64 frame Frame_rax
@@ -547,6 +591,8 @@ dst = load64 frame Frame_r8
 if mask >= 0x80000000 goto invalid
 tmp = flags & 0x6000
 if tmp == 0x6000 goto invalid
+# For statx only, carry the checked request through path and fd lookup.
+accessMode = mask
 allowed = 0x7900
 goto validate
 ataccess:
@@ -739,7 +785,7 @@ if nr == 261 goto stamp
 if nr == 280 goto stamp
 tmp = call statWrite dst nr mode ino bytes rdev
 if tmp != 0 goto result
-tmp = call stampRead node dst nr
+tmp = call statMount node dst nr accessMode
 result:
 return tmp
 stamp:

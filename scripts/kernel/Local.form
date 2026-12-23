@@ -1,12 +1,16 @@
 import ChannelFlow
 import LocalFlow
 import Frame
-import MessageLaw
 
 system implements Architecture
 # Each pool slot retains two endpoint headers followed by their receive rings.
 # Header: peer, head, used, shutdown bits (read=1/write=2), read/write
-# generations, live socket type (0 when closed), ring base, creator PID. Only recycle after both drops.
+# generations, live socket type (0 when closed), ring base, creator PID.
+# After each 2048-byte rights box and 65536-byte ring: 8-byte
+# SO_PASSCRED then one u32 sender PID per possible aligned packet head.
+# 2 * 72 + 2 * (2048 + 65536 + 8 + 65536) = 266400. Reuse after
+# both drops; clear both policy cells. Only a committed packet can
+# expose a PID; the matching cell is overwritten on every commit.
 space localPool 2048
 const LOCAL_CAP 65536
 
@@ -42,7 +46,7 @@ n = n - 1
 if n != 0 goto scan
 goto memory
 allocate:
-p = call kAlloc 135312
+p = call kAlloc 266400
 if p == 0 goto memory
 store64 slot p
 init:
@@ -57,10 +61,12 @@ r = p + 144
 store64 r 0
 r = r + 2048
 store64 p r 56
-r = r + LOCAL_CAP
+store64 r 0 65536
+r = r + 131080
 store64 r 0
 r = r + 2048
 store64 q r 56
+store64 r 0 65536
 err = call fdInstall a 0 flags 9
 if err != a goto failed
 x = call fdEntry a
@@ -295,6 +301,7 @@ finish:
 if writing == 0 goto drain
 ptr = base + head
 store32 ptr len
+call pairStamp p q head
 n = used + span
 store64 q n 16
 if used != 0 goto done
@@ -503,7 +510,9 @@ socket:
 desc = call fdEntry a
 if desc == 0 goto badfd
 kind = load64 desc 24
+if kind == 25 goto netlink
 if kind == 16 goto datagram
+if kind == 24 goto post
 if nr == 46 goto message
 if nr == 47 goto message
 if kind == 11 goto loopback
@@ -534,6 +543,17 @@ message:
 if kind == 11 goto messages
 if kind != 9 goto notsocket
 result = call msgCall desc b c nr
+return result
+netlink:
+result = call nlData frame desc
+return result
+post:
+if nr == 46 goto postVector
+if nr == 47 goto postVector
+result = call postData frame desc
+return result
+postVector:
+result = call postMessages frame desc
 return result
 datagram:
 if nr == 46 goto packet
@@ -590,464 +610,6 @@ return result
 fault:
 result = 0 -% 14
 return result
-end
-
-# Ring-relative ancillary storage. Each endpoint has one pending SCM_RIGHTS
-# bundle: count, bytes preceding the first mark, bytes through the mark,
-# and up to 253 held descriptions. Counts are zeroed on reuse. A second
-# pending bundle fails ENOBUFS rather than silently losing capabilities.
-# fdStore scratch is private to readv/writev. Message I/O snapshots its own
-# vectors. Like localScalar, this assumes serialized, nonreentrant syscalls.
-space msgVectors 16384
-
-# Only kind zero regular descriptions can be held. Mirror fdDrop's last
-# reference actions for this kind without introducing socket reference cycles.
-proc msgDrop box
-local n ptr d refs
-n = load64 box
-store64 box 0
-release:
-if n == 0 goto done
-n = n - 1
-ptr = n * 8
-ptr = box + ptr
-d = load64 ptr 24
-refs = load64 d 32
-refs = refs - 1
-store64 d refs 32
-if refs != 0 goto release
-call flockDrop d
-call eventForget d
-goto release
-done:
-return 0
-end
-
-# A stream receive stops at the end of a rights-bearing write.
-proc msgLimit p room
-local box n last
-box = load64 p 56
-box = box - 2048
-n = load64 box
-if n == 0 goto done
-last = load64 box 16
-if room <= last goto done
-return last
-done:
-return room
-end
-
-# Ordinary reads discard crossed rights. recvmsg defers this until after
-# installation using an internal bit that cannot pass user flag validation.
-proc msgAdvance p bytes opts
-local box n skip last
-n = opts & 0x80000000
-if n != 0 goto done
-box = load64 p 56
-box = box - 2048
-n = load64 box
-if n == 0 goto done
-skip = load64 box 8
-if bytes > skip goto discard
-skip = skip - bytes
-store64 box skip 8
-last = load64 box 16
-last = last - bytes
-store64 box last 16
-return 0
-discard:
-call msgDrop box
-done:
-return 0
-end
-
-# A regular file has a non-null filesystem node with regular mode.
-proc msgFile num
-local d kind node mode err
-d = call fdEntry num
-if d == 0 goto bad
-kind = load64 d 24
-if kind != 0 goto unsupported
-node = load64 d
-if node == 0 goto unsupported
-mode = load64 node 32
-mode = mode & 0xf000
-if mode != 0x8000 goto unsupported
-return d
-bad:
-err = 0 -% 9
-return err
-unsupported:
-err = 0 -% 95
-return err
-end
-
-# Accept one complete SOL_SOCKET/SCM_RIGHTS cmsg, including optional
-# trailing alignment padding. No published count or ref changes on error.
-proc msgParse box control size
-local ok len tag count i ptr num d err
-if size == 0 goto none
-if size > 0x7fffffff goto large
-if size > 1032 goto invalid
-ok = call userOk control size 0
-if ok == 0 goto fault
-if size < 16 goto none
-len = load64 control
-if len < 16 goto invalid
-if len > size goto invalid
-tag = load64 control 8
-if tag != 0x100000001 goto unsupported
-ok = len + 7
-ok = ok & 0xfff8
-if size > ok goto unsupported
-count = len - 16
-ok = count & 3
-if ok != 0 goto invalid
-count = count >> 2
-admit:
-if count > 253 goto invalid
-if count == 0 goto none
-ok = load64 box
-if ok != 0 goto busy
-i = 0
-scan:
-ptr = i * 4
-ptr = control + ptr
-num = load32 ptr 16
-d = call msgFile num
-if d >= 0x8000000000000000 goto failed
-ptr = i * 8
-ptr = box + ptr
-store64 ptr d 24
-i = i + 1
-if i < count goto scan
-return count
-failed:
-return d
-none:
-return 0
-large:
-err = 0 -% 105
-return err
-busy:
-err = 0 -% 105
-return err
-unsupported:
-err = 0 -% 95
-return err
-invalid:
-err = 0 -% 22
-return err
-fault:
-err = 0 -% 14
-return err
-end
-
-proc msgHold box n skip last
-local i ptr d refs
-i = 0
-acquire:
-if i == n goto commit
-ptr = i * 8
-ptr = box + ptr
-d = load64 ptr 24
-refs = load64 d 32
-refs = refs + 1
-store64 d refs 32
-i = i + 1
-goto acquire
-commit:
-store64 box skip 8
-store64 box last 16
-store64 box n
-return 0
-end
-
-# Only materialize a descriptor after a complete int fits. fdFree returns
-# either a vacant slot or a negative error. Never replace an occupied fd.
-proc msgInstall d out room clo
-local num slot refs
-if room < 4 goto full
-num = call fdFree 0
-if num >= 256 goto full
-slot = call fdSlot num
-refs = load64 d 32
-refs = refs + 1
-store64 d refs 32
-store64 slot d
-store64 slot clo 8
-store32 out num
-return 1
-full:
-return 0
-end
-
-# Return occupied control bytes. Callers compare the header count to
-# the pending count to report MSG_CTRUNC, including fd table exhaustion.
-proc msgEmit box n control size clo
-local i len ptr d out room ok
-if size < 20 goto none
-i = 0
-len = 16
-emit:
-if i == n goto finish
-ptr = i * 8
-ptr = box + ptr
-d = load64 ptr 24
-out = control + len
-room = size - len
-ok = call msgInstall d out room clo
-if ok == 0 goto finish
-i = i + 1
-len = len + 4
-goto emit
-finish:
-if i == 0 goto none
-store64 control len
-store64 control 0x100000001 8
-return len
-none:
-return 0
-end
-
-# Validate and snapshot the complete vector before any data moves. Once
-# capacity is reached subsequent lengths still have to be nonnegative.
-proc msgVec vec user slots writing
-local len valid i ptr base count total mode err
-if slots > 1024 goto large
-if slots == 0 goto empty
-len = slots * 16
-valid = call userOk user len 0
-if valid == 0 goto fault
-call kCopy vec user len
-mode = writing ^ 1
-i = 0
-total = 0
-validate:
-ptr = i * 16
-ptr = vec + ptr
-count = load64 ptr 8
-if count >= 0x8000000000000000 goto invalid
-if total >= 65536 goto next
-base = load64 ptr
-len = 65536 - total
-if count >= len goto check
-len = count
-check:
-valid = call userOk base len mode
-if valid == 0 goto fault
-total = total + len
-next:
-i = i + 1
-if i < slots goto validate
-return total
-empty:
-return 0
-large:
-err = 0 -% 90
-return err
-invalid:
-err = 0 -% 22
-return err
-fault:
-err = 0 -% 14
-return err
-end
-
-# Shared slots (disjoint lifetimes): chunk for p/len/rc.
-proc msgStream desc vec total writing opts
-local chunk n done base
-if writing != 0 goto start
-chunk = load64 desc 8
-total = call msgLimit chunk total
-start:
-done = 0
-walk:
-if done == total goto finish
-base = load64 vec
-chunk = load64 vec 8
-vec = vec + 16
-if chunk == 0 goto walk
-n = total - done
-if chunk >= n goto copy
-n = chunk
-copy:
-chunk = call localTransfer desc base n writing opts
-if chunk > n goto stop
-done = done + chunk
-if chunk == n goto walk
-finish:
-return done
-stop:
-if done != 0 goto finish
-return chunk
-end
-
-# Shared slots (disjoint lifetimes): value for p/style/rc.
-proc msgPayload desc vec slots writing opts total
-local value
-value = load64 desc 8
-value = load64 value 48
-if value == 1 goto stream
-value = call localPacket desc vec slots writing opts
-return value
-stream:
-value = call msgStream desc vec total writing opts
-return value
-end
-
-proc msgSend desc hdr vec slots opts total
-local p q box control size count skip rc last
-p = load64 desc 8
-q = load64 p
-box = load64 q 56
-box = box - 2048
-control = load64 hdr 32
-size = load64 hdr 40
-count = call msgParse box control size
-if count > 253 goto failed
-skip = load64 q 16
-rc = call msgPayload desc vec slots 1 opts total
-if rc > 65536 goto done
-if count == 0 goto done
-last = load64 q 16
-if last == skip goto done
-call msgHold box count skip last
-done:
-return rc
-failed:
-return count
-end
-
-# n is the actual number of ring bytes traversed, including packet padding.
-# Peeking installs fresh references but never moves the mark or releases it.
-proc msgReceive p control size opts n hdr
-local box count skip clo len sent flags ok
-flags = opts & 0x40000020
-len = 0
-box = load64 p 56
-box = box - 2048
-count = load64 box
-if count == 0 goto report
-skip = load64 box 8
-if n <= skip goto advance
-clo = flags >> 30
-len = call msgEmit box count control size clo
-sent = len - 16
-sent = sent >> 2
-if sent == count goto pad
-flags = flags | 8
-pad:
-if len == 0 goto advance
-len = len + 7
-len = len & 0xfff8
-if len <= size goto advance
-len = size
-advance:
-ok = opts & 2
-if ok != 0 goto report
-call msgAdvance p n 0
-report:
-store32 hdr 0 8
-store64 hdr len 40
-store32 hdr flags 48
-return 0
-end
-
-# Shared slots (disjoint lifetimes): n for valid/bits/n/err.
-proc msgRecv desc hdr vec slots opts total
-local p style control size n used len rc
-control = load64 hdr 32
-size = load64 hdr 40
-if size <= 1032 goto check
-size = 1032
-check:
-if size < 20 goto ready
-n = call userOk control size 1
-if n == 0 goto fault
-ready:
-p = load64 desc 8
-style = load64 p 48
-used = load64 p 16
-len = call localQueued p
-n = opts | 0x80000000
-rc = call msgPayload desc vec slots 0 n total
-if rc > 65536 goto done
-opts = opts & 0x40000002
-n = rc
-if style == 1 goto publish
-if used == 0 goto publish
-n = len + 7
-n = n & 0x1fffc
-if len <= total goto publish
-opts = opts | 32
-publish:
-call msgReceive p control size opts n hdr
-done:
-return rc
-fault:
-n = 0 -% 14
-return n
-end
-
-# Shared slots (disjoint lifetimes): mask for mask/valid/style, total for total/err, vec for name/vec.
-proc msgCall desc hdr opts nr
-local writing mask ptr vec length slots total
-opts = opts & 0xffffffff
-writing = 1
-mask = 0x4040
-if nr == 46 goto validate
-writing = 0
-mask = 0x40004062
-validate:
-mask = opts & mask
-if mask != opts goto unsupported
-mask = call userOk hdr 56 0
-if mask == 0 goto fault
-vec = load64 hdr
-length = load32 hdr 8
-ptr = load64 hdr 16
-slots = load64 hdr 24
-if writing == 0 goto receive
-if vec == 0 goto snapshot
-if length != 0 goto connected
-goto snapshot
-receive:
-mask = call userOk hdr 56 1
-if mask == 0 goto fault
-if length >= 0x80000000 goto invalid
-mask = load64 desc 8
-mask = load64 mask 48
-if mask != 1 goto snapshot
-mask = opts & 32
-if mask != 0 goto unsupported
-mask = opts & 2
-if mask == 0 goto snapshot
-if slots > 1 goto unsupported
-snapshot:
-vec = addr msgVectors
-total = call msgVec vec ptr slots writing
-if total > 65536 goto failed
-if writing == 0 goto read
-total = call msgSend desc hdr vec slots opts total
-return total
-read:
-total = call msgRecv desc hdr vec slots opts total
-return total
-failed:
-return total
-unsupported:
-total = 0 -% 95
-return total
-fault:
-total = 0 -% 14
-return total
-connected:
-total = 0 -% 106
-return total
-invalid:
-total = 0 -% 22
-return total
 end
 
 # Caller supplies a live kind-9 endpoint, not a user pointer.

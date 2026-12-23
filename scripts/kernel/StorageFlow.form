@@ -1,18 +1,17 @@
 import Words
 
-# Both lookup modes report the same allocator and namespace counters.
-def Plan_storageCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+# Both lookup modes pass the resolved node to storageStats.
+def P_storageCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
     (write8 write16 write32 write64 : V -> V -> V -> R -> R)
     (lookup resolve : V -> (V -> R) -> R)
     (pathAt : V -> V -> V -> (V -> R) -> R)
-    (available memory : (V -> R) -> R)
-    (clear : V -> V -> (V -> R) -> R)
     (advice : V -> V -> (V -> R) -> R) (cache copyRange : V -> (V -> R) -> R)
-    (selfIO vectors : V -> V -> (V -> R) -> R)
-    (permit : V -> V -> V -> (V -> R) -> R) (ns frame : V) : R :=
+    (selfIO : V -> V -> (V -> R) -> R)
+    (report : V -> V -> V -> (V -> R) -> R)
+    (vectors : V -> V -> (V -> R) -> R) (ns frame : V) : R :=
   let z := lit 0x0;
   let reject := fun (code : V) => ret (wrap z code);
   let unsupported := reject (lit 0x26);
@@ -35,41 +34,19 @@ def Plan_storageCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq op (lit 0x148) run (
   read64 frame (lit 0x48) (fun (arg : V) =>
   read64 frame (lit 0x50) (fun (buf : V) =>
-  let put := write64 buf;
-  let length := lit 0x78;
-  let capacity := lit 0x10000;
-  let pages := fun (bytes : V) => shr bytes (lit 0xc);
-  let report :=
-    permit buf length (lit 0x1) (fun (ok : V) =>
-    eq ok z (reject (lit 0xe)) (
-    clear buf length (fun (ignored : V) =>
-    put z (lit 0x1021994) (
-    put (lit 0x8) (lit 0x1000) (
-    memory (fun (total : V) =>
-    put (lit 0x10) (pages total) (
-    available (fun (free : V) =>
-    put (lit 0x18) (pages free) (
-    put (lit 0x20) (pages free) (
-    put (lit 0x28) capacity (
-    read64 ns (lit 0x8) (fun (used : V) =>
-    put (lit 0x30) (sat capacity used) (
-    put (lit 0x38) (lit 0x1) (
-    put (lit 0x40) (lit 0xff) (
-    put (lit 0x48) (lit 0x1000) (
-    put (lit 0x50) (lit 0x20) (ret z)))))))))))))))));
   eq op (lit 0x8a)
     (lookup (band arg (lit 0xffffffff)) (fun (desc : V) =>
      eq desc z (reject (lit 0x9)) (
-     read64 desc z (fun (node : V) => eq node z unsupported report))))
+     read64 desc z (fun (node : V) => eq node z unsupported (report node buf ns ret)))))
     (eq op (lit 0x89)
       (pathAt (lit 0xffffff9c) arg z (fun (path : V) =>
        read64 ns (lit 0x40) (fun (reason : V) =>
        eq path z (reject reason) (
-       resolve path (fun (node : V) => eq node z (reject (lit 0x2)) report)))))
+       resolve path (fun (node : V) => eq node z (reject (lit 0x2)) (report node buf ns ret))))))
       unsupported))))))))))))))))))
 
 # Only implicit offsets bypass user checks. Explicit positions are in/out.
-def Plan_storageSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -83,7 +60,7 @@ def Plan_storageSlot (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Validate both descriptors before consuming offsets. Directory errors take
 # precedence over other kind mismatches. The first clamp is to source EOF.
-def Plan_storageCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -144,7 +121,7 @@ def Plan_storageCopy (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # EOF wins over a full destination. Test the entire file-bounded interval
 # for same-node overlap, allowing adjacent ranges in either direction.
-def Plan_storageCopy_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageCopy_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -169,7 +146,7 @@ def Plan_storageCopy_bounded (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 
 # Cap scheduling at one MiB. Reload both data pointers after any growth:
 # even the source may have moved. Commit positions only after the copy.
-def Plan_storageCopy_chunk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageCopy_chunk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -196,7 +173,7 @@ def Plan_storageCopy_chunk (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       transfer);
   memWrite dst (fun (status : V) => eq status z (lt cap count (run cap) (run count)) (ret status))
 
-def Plan_storageGuard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageGuard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -211,7 +188,7 @@ def Plan_storageGuard (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   lt op (lit 0x147) (valid plain invalid)
     (eq pos (lit 0xffffffffffffffff) options (valid options invalid))
 
-def Plan_storageVectors (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageVectors (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -244,7 +221,7 @@ def Plan_storageVectors (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   (seq (reject (lit 0x5f)) (reject (lit 0x1d))))))))
   (ret overlay))))
 
-def Plan_storageAdvice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageAdvice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -286,7 +263,7 @@ def Plan_storageAdvice (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   eq op (lit 0x11d) (extend node access (low a) b c ret)
     (ahead (eq access (lit 0x1) bad bounds) bounds)))))) invalid))))) unsupported)))))
 
-def Plan_storageExtend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageExtend (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -325,7 +302,7 @@ def StorageNoShrink : Prop :=
   let z := lit 0x0;
   let sign := lit 0x8000000000000000;
   let eof := lit 0x10;
-  let run := Plan_storageExtend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+  let run := P_storageExtend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 resize memWrite node access mode off len;
   let yes := fun (test : R -> R -> R) => forall (x y : R), P x -> P (test x y);
   let no := fun (test : R -> R -> R) => forall (x y : R), P y -> P (test x y);
@@ -367,7 +344,7 @@ theorem StoragePreservesExtent : StorageNoShrink :=
   let z := lit 0x0;
   let sign := lit 0x8000000000000000;
   let eof := lit 0x10;
-  let run := Plan_storageExtend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+  let run := P_storageExtend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64 resize memWrite node access mode off len;
   let yes := fun (test : R -> R -> R) => forall (x y : R), P x -> P (test x y);
   let no := fun (test : R -> R -> R) => forall (x y : R), P y -> P (test x y);
@@ -429,7 +406,7 @@ theorem StoragePreservesExtent : StorageNoShrink :=
       let rejected := m (checked old) (u (allowed old) (ret error) h);
       admit a b c (d refused permission (e bad limit (f large load (o step (g (attempt old) done rejected))))))
 
-def Plan_storageCache (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageCache (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -455,7 +432,7 @@ def Plan_storageCache (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 frame (lit 0x28) (fun (flags : V) =>
   report range out flags size ret))))))) refuse)))) refuse))))
 
-def Plan_storageReport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_storageReport (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)

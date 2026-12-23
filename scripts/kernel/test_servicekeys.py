@@ -24,6 +24,10 @@ class ServiceKeys(unittest.TestCase):
         # Change both the Sys procedure and the exact flow. The independent
         # authorization proof must still reject the now-matching pair.
         cases = (
+            ('serviceCases', 'if n == 457 goto mountCall', 'if n == 457 goto treeCall',
+             'pick 0x1c9 mountCall', 'pick 0x1c9 treeCall'),
+            ('serviceCases', 'if n == 467 goto treeCall', 'if n == 467 goto mountCall',
+             'pick 0x1d3 treeCall', 'pick 0x1d3 mountCall'),
             ('serviceCases', 'if n == 440 goto rangeHintsCall', 'if n == 440 goto clockEvent',
              'pick 0x1b8 rangeHintsCall', 'pick 0x1b8 clockEvent'),
             ('serviceCases', 'if n == 244 goto mqCall', 'if n == 244 goto clockEvent',

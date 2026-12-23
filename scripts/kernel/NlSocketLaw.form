@@ -1,0 +1,542 @@
+import NlSocketFlow
+
+# Safety laws over the actual socket plans. Assume serialized syscalls,
+# live descriptors from the guarded dispatchers, disjoint table storage,
+# faithful branch refinements and fdInstall/userOk/zero/copy contracts.
+# Scans are stated per step; the fixed 16-row bounds require nonwrapping
+# pointers. No claims about routing outside the guest or user peers.
+
+# Only the requested family, known flags and RAW or DGRAM may reach protocol selection.
+def NlAdmitLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (nlBind : V -> V -> V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlName : V -> V -> V -> V -> (V -> R) -> R)
+    (create : V -> V -> V -> R)
+    (protocol : V -> V -> V -> R)
+    (name : V -> V -> V -> V -> R)
+    (bind : V -> V -> V -> V -> R)
+    (fd a b : V)
+    (S : R -> Prop) (Family Flags Raw Dgram : Prop)
+    (family : forall (r : R), (Family -> S r) -> S (eq fd (lit 0x10) r (ret (lit 0xffffffffffffff9f))))
+    (flags : forall (r : R), (Flags -> S r) -> S (eq (band a (lit 0xfff7f7f0)) (lit 0x0) r (ret (lit 0xffffffffffffffea))))
+    (raw : forall (r s : R), (Raw -> S r) -> S s -> S (eq (band a (lit 0xf)) (lit 0x3) r s))
+    (dgram : forall (r : R), (Dgram -> S r) -> S (eq (band a (lit 0xf)) (lit 0x2) r (ret (lit 0xffffffffffffffa2))))
+    (asRaw : Family -> Flags -> Raw -> S (protocol a b (band a (lit 0xf))))
+    (asDgram : Family -> Flags -> Dgram -> S (protocol a b (band a (lit 0xf)))),
+    S (P_nlCall_create V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdEntry nlBind nlCreate nlName create protocol name bind fd a b)
+
+theorem NlAdmit : NlAdmitLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (nlBind : V -> V -> V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlName : V -> V -> V -> V -> (V -> R) -> R)
+    (create : V -> V -> V -> R)
+    (protocol : V -> V -> V -> R)
+    (name : V -> V -> V -> V -> R)
+    (bind : V -> V -> V -> V -> R)
+    (fd a b : V)
+    (S : R -> Prop) (Family Flags Raw Dgram : Prop)
+    (family : forall (r : R), (Family -> S r) -> S (eq fd (lit 0x10) r (ret (lit 0xffffffffffffff9f))))
+    (flags : forall (r : R), (Flags -> S r) -> S (eq (band a (lit 0xfff7f7f0)) (lit 0x0) r (ret (lit 0xffffffffffffffea))))
+    (raw : forall (r s : R), (Raw -> S r) -> S s -> S (eq (band a (lit 0xf)) (lit 0x3) r s))
+    (dgram : forall (r : R), (Dgram -> S r) -> S (eq (band a (lit 0xf)) (lit 0x2) r (ret (lit 0xffffffffffffffa2))))
+    (asRaw : Family -> Flags -> Raw -> S (protocol a b (band a (lit 0xf))))
+    (asDgram : Family -> Flags -> Dgram -> S (protocol a b (band a (lit 0xf)))) =>
+    let style := band a (lit 0xf);
+    let accept := protocol a b style;
+    let datagram := eq style (lit 0x2) accept (ret (lit 0xffffffffffffffa2));
+    let check := eq style (lit 0x3) accept datagram;
+    family (eq (band a (lit 0xfff7f7f0)) (lit 0x0) check (ret (lit 0xffffffffffffffea)))
+      (fun (f : Family) => flags check (fun (g : Flags) => raw accept datagram (asRaw f g) (dgram accept (asDgram f g))))
+
+# Require NETLINK_ROUTE before allocating any socket.
+def NlProtocolLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (nlBind : V -> V -> V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlName : V -> V -> V -> V -> (V -> R) -> R)
+    (create : V -> V -> V -> R)
+    (protocol : V -> V -> V -> R)
+    (name : V -> V -> V -> V -> R)
+    (bind : V -> V -> V -> V -> R)
+    (a b t : V)
+    (S : R -> Prop) (Route : Prop)
+    (check : forall (r : R), (Route -> S r) -> S (eq (band b (lit 0xffffffff)) (lit 0x0) r (ret (lit 0xffffffffffffffa3))))
+    (allow : Route -> S (nlCreate a t (fun (v : V) => ret v))),
+    S (P_nlCall_protocol V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdEntry nlBind nlCreate nlName create protocol name bind a b t)
+
+theorem NlProtocol : NlProtocolLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (nlBind : V -> V -> V -> V -> (V -> R) -> R)
+    (nlCreate : V -> V -> (V -> R) -> R)
+    (nlName : V -> V -> V -> V -> (V -> R) -> R)
+    (create : V -> V -> V -> R)
+    (protocol : V -> V -> V -> R)
+    (name : V -> V -> V -> V -> R)
+    (bind : V -> V -> V -> V -> R)
+    (a b t : V)
+    (S : R -> Prop) (Route : Prop)
+    (check : forall (r : R), (Route -> S r) -> S (eq (band b (lit 0xffffffff)) (lit 0x0) r (ret (lit 0xffffffffffffffa3))))
+    (allow : Route -> S (nlCreate a t (fun (v : V) => ret v))) =>
+    check (nlCreate a t (fun (v : V) => ret v)) allow
+
+# Only a free slot can be installed. Bounded scans advance by one complete row.
+def NlSlotLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> R)
+    (nlTable num h endPos flags style : V)
+    (S : R -> Prop) (used : V) (Free Occupied Room : Prop)
+    (read : forall (k : V -> R), S (k used) -> S (read64 h (lit 0x0) k))
+    (check : forall (r s : R), (Free -> S r) -> (Occupied -> S s) -> S (eq used (lit 0x0) r s))
+    (space : forall (r : R), (Room -> S r) -> S (lt (plus h (lit 0x200)) endPos r (ret (lit 0xffffffffffffff97))))
+    (admit : Free -> S (found num h flags style))
+    (step : Occupied -> Room -> S (scan num (plus h (lit 0x200)) endPos flags style)),
+    S (P_nlCreate_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdEntry fdFree fdInstall kZero scan found nlTable num h endPos flags style)
+
+theorem NlSlot : NlSlotLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> R)
+    (nlTable num h endPos flags style : V)
+    (S : R -> Prop) (used : V) (Free Occupied Room : Prop)
+    (read : forall (k : V -> R), S (k used) -> S (read64 h (lit 0x0) k))
+    (check : forall (r s : R), (Free -> S r) -> (Occupied -> S s) -> S (eq used (lit 0x0) r s))
+    (space : forall (r : R), (Room -> S r) -> S (lt (plus h (lit 0x200)) endPos r (ret (lit 0xffffffffffffff97))))
+    (admit : Free -> S (found num h flags style))
+    (step : Occupied -> Room -> S (scan num (plus h (lit 0x200)) endPos flags style)) =>
+    let after := plus h (lit 0x200);
+    let again := scan num after endPos flags style;
+    let walk := lt after endPos again (ret (lit 0xffffffffffffff97));
+    let here := found num h flags style;
+    read (fun (v : V) => eq v (lit 0x0) here walk) (check here walk admit (fun (o : Occupied) => space again (step o)))
+
+# Require a successful install and a fresh, fully cleared record before publishing its pointer.
+def NlInstalledLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> R)
+    (nlTable num h flags style : V)
+    (S : R -> Prop) (result desc : V) (Slot Live Clear Init Claimed : Prop)
+    (install : forall (k : V -> R), S (k result) -> S (fdInstall num (lit 0x0) (bor (band flags (lit 0x80800)) (lit 0x2)) (lit 0x19) k))
+    (check : forall (r : R), (Slot -> S r) -> S (lt result (lit 0x100) r (ret result)))
+    (fetch : forall (k : V -> R), Slot -> (Live -> S (k desc)) -> S (fdEntry num k))
+    (clear : forall (k : V -> R), Live -> (forall (v : V), Clear -> S (k v)) -> S (kZero h (lit 0x200) k))
+    (styleSet : forall (r : R), Clear -> (Init -> S r) -> S (write64 h (lit 0x10) style
+      (write64 h (lit 0x20) (lit 0x34000) (write64 h (lit 0x28) (lit 0x34000) r))))
+    (claim : forall (r : R), Init -> (Claimed -> S r) -> S (write64 h (lit 0x0) (lit 0x1) r))
+    (link : Slot -> Live -> Clear -> Claimed -> S (write64 desc (lit 0x8) h (ret result))),
+    S (P_nlCreate_found V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      fdEntry fdFree fdInstall kZero scan found nlTable num h flags style)
+
+theorem NlInstalled : NlInstalledLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (fdEntry : V -> (V -> R) -> R)
+    (fdFree : V -> (V -> R) -> R)
+    (fdInstall : V -> V -> V -> V -> (V -> R) -> R)
+    (kZero : V -> V -> (V -> R) -> R)
+    (scan : V -> V -> V -> V -> V -> R)
+    (found : V -> V -> V -> V -> R)
+    (nlTable num h flags style : V)
+    (S : R -> Prop) (result desc : V) (Slot Live Clear Init Claimed : Prop)
+    (install : forall (k : V -> R), S (k result) -> S (fdInstall num (lit 0x0) (bor (band flags (lit 0x80800)) (lit 0x2)) (lit 0x19) k))
+    (check : forall (r : R), (Slot -> S r) -> S (lt result (lit 0x100) r (ret result)))
+    (fetch : forall (k : V -> R), Slot -> (Live -> S (k desc)) -> S (fdEntry num k))
+    (clear : forall (k : V -> R), Live -> (forall (v : V), Clear -> S (k v)) -> S (kZero h (lit 0x200) k))
+    (styleSet : forall (r : R), Clear -> (Init -> S r) -> S (write64 h (lit 0x10) style
+      (write64 h (lit 0x20) (lit 0x34000) (write64 h (lit 0x28) (lit 0x34000) r))))
+    (claim : forall (r : R), Init -> (Claimed -> S r) -> S (write64 h (lit 0x0) (lit 0x1) r))
+    (link : Slot -> Live -> Clear -> Claimed -> S (write64 desc (lit 0x8) h (ret result))) =>
+    let linkTo := fun (d v : V) => write64 d (lit 0x8) h (ret v);
+    let take := fun (d v : V) => write64 h (lit 0x0) (lit 0x1) (linkTo d v);
+    let init := fun (d v x : V) => write64 h (lit 0x10) style (write64 h (lit 0x20) (lit 0x34000)
+      (write64 h (lit 0x28) (lit 0x34000) (take d v)));
+    let fresh := fun (v d : V) => kZero h (lit 0x200) (init d v);
+    let lookup := fun (v : V) => fdEntry num (fresh v);
+    install (fun (v : V) => lt v (lit 0x100) (lookup v) (ret v))
+      (check (lookup result) (fun (a : Slot) => fetch (fresh result) a (fun (b : Live) =>
+        clear (init desc result) b (fun (x : V) (c : Clear) => styleSet (take desc result) c
+          (fun (d : Init) => claim (linkTo desc result) d (link a b c))))))
+
+# Clear the owned port before making the slot reusable.
+def NlReleaseLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (h : V) (Released : Prop)
+    (slot : forall (k : V -> R), S (k h) -> S (read64 desc (lit 0x8) k))
+    (port : forall (r : R), (Released -> S r) -> S (write64 h (lit 0x8) (lit 0x0) r))
+    (drop : Released -> S (write64 h (lit 0x0) (lit 0x0) (ret (lit 0x0)))),
+    S (P_nlClose V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      desc)
+
+theorem NlRelease : NlReleaseLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (h : V) (Released : Prop)
+    (slot : forall (k : V -> R), S (k h) -> S (read64 desc (lit 0x8) k))
+    (port : forall (r : R), (Released -> S r) -> S (write64 h (lit 0x8) (lit 0x0) r))
+    (drop : Released -> S (write64 h (lit 0x0) (lit 0x0) (ret (lit 0x0)))) =>
+    let z := lit 0x0;
+    let free := fun (p : V) => write64 p z z (ret z);
+    slot (fun (p : V) => write64 p (lit 0x8) z (free p)) (port (free h) drop)
+
+# Both states are writable; readable bits require a pending reply.
+def NlPollLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (h n : V) (Empty Data : Prop)
+    (slot : forall (k : V -> R), S (k h) -> S (read64 desc (lit 0x8) k))
+    (length : forall (k : V -> R), S (k n) -> S (read64 h (lit 0x18) k))
+    (choose : forall (a b : R), (Empty -> S a) -> (Data -> S b) -> S (eq n (lit 0x0) a b))
+    (empty : Empty -> S (ret (lit 0x104)))
+    (full : Data -> S (ret (lit 0x145))),
+    S (P_nlReady V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      desc)
+
+theorem NlPoll : NlPollLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (desc : V)
+    (S : R -> Prop) (h n : V) (Empty Data : Prop)
+    (slot : forall (k : V -> R), S (k h) -> S (read64 desc (lit 0x8) k))
+    (length : forall (k : V -> R), S (k n) -> S (read64 h (lit 0x18) k))
+    (choose : forall (a b : R), (Empty -> S a) -> (Data -> S b) -> S (eq n (lit 0x0) a b))
+    (empty : Empty -> S (ret (lit 0x104)))
+    (full : Data -> S (ret (lit 0x145))) =>
+    let report := fun (v : V) => eq v (lit 0x0) (ret (lit 0x104)) (ret (lit 0x145));
+    slot (fun (p : V) => read64 p (lit 0x18) report)
+      (length report (choose (ret (lit 0x104)) (ret (lit 0x145)) empty full))
+
+# Check every slot before claiming. Never advance past the exclusive bound or write on a collision.
+def NlConflictLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (nlTable h port p endPos : V)
+    (S : R -> Prop) (other : V) (Distinct More End : Prop)
+    (entry : forall (k : V -> R), S (k other) -> S (read64 p (lit 0x8) k))
+    (conflict : forall (r : R), (Distinct -> S r) -> S (eq other port (ret (lit 0xffffffffffffff9e)) r))
+    (bound : forall (r s : R), (More -> S r) -> (End -> S s) -> S (lt (plus p (lit 0x200)) endPos r s))
+    (advance : Distinct -> More -> S (scan h port (plus p (lit 0x200)) endPos))
+    (reserve : Distinct -> End -> S (write64 h (lit 0x8) port (ret (lit 0x0)))),
+    S (P_nlReserve_scan V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      scan nlTable h port p endPos)
+
+theorem NlConflict : NlConflictLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (scan : V -> V -> V -> V -> R)
+    (nlTable h port p endPos : V)
+    (S : R -> Prop) (other : V) (Distinct More End : Prop)
+    (entry : forall (k : V -> R), S (k other) -> S (read64 p (lit 0x8) k))
+    (conflict : forall (r : R), (Distinct -> S r) -> S (eq other port (ret (lit 0xffffffffffffff9e)) r))
+    (bound : forall (r s : R), (More -> S r) -> (End -> S s) -> S (lt (plus p (lit 0x200)) endPos r s))
+    (advance : Distinct -> More -> S (scan h port (plus p (lit 0x200)) endPos))
+    (reserve : Distinct -> End -> S (write64 h (lit 0x8) port (ret (lit 0x0)))) =>
+    let next := plus p (lit 0x200);
+    let step := scan h port next endPos;
+    let take := write64 h (lit 0x8) port (ret (lit 0x0));
+    let decide := lt next endPos step take;
+    entry (fun (v : V) => eq v port (ret (lit 0xffffffffffffff9e)) decide)
+      (conflict decide (fun (d : Distinct) => bound step take (advance d) (reserve d)))
+
+# A complete readable sockaddr_nl and the kernel family and group restrictions guard port selection.
+def NlAddressLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nlAuto : V -> (V -> R) -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (selected : V -> V -> V -> R)
+    (automatic : V -> R)
+    (h op buf n : V)
+    (S : R -> Prop) (ok family groups port : V) (Min Max Readable Family Unicast : Prop)
+    (low : forall (r : R), (Min -> S r) -> S (lt n (lit 0xc) (ret (lit 0xffffffffffffffea)) r))
+    (high : forall (r : R), (Max -> S r) -> S (lt (lit 0x80) n (ret (lit 0xffffffffffffffea)) r))
+    (span : forall (k : V -> R), Min -> Max -> S (k ok) -> S (userOk buf n (lit 0x0) k))
+    (valid : forall (r : R), (Readable -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (readFamily : forall (k : V -> R), Readable -> S (k family) -> S (read16 buf (lit 0x0) k))
+    (netlink : forall (r : R), (Family -> S r) -> S (eq family (lit 0x10) r (ret (lit 0xffffffffffffffea))))
+    (readGroups : forall (k : V -> R), Readable -> Family -> S (k groups) -> S (read32 buf (lit 0x8) k))
+    (unicast : forall (r : R), (Unicast -> S r) -> S (eq groups (lit 0x0) r (ret (lit 0xffffffffffffffa1))))
+    (localPort : forall (k : V -> R), Readable -> S (k port) -> S (read32 buf (lit 0x4) k))
+    (pick : Family -> Unicast -> S (selected h op port)),
+    S (P_nlBind V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nlAuto nlReserve userOk selected automatic h op buf n)
+
+theorem NlAddress : NlAddressLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nlAuto : V -> (V -> R) -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (selected : V -> V -> V -> R)
+    (automatic : V -> R)
+    (h op buf n : V)
+    (S : R -> Prop) (ok family groups port : V) (Min Max Readable Family Unicast : Prop)
+    (low : forall (r : R), (Min -> S r) -> S (lt n (lit 0xc) (ret (lit 0xffffffffffffffea)) r))
+    (high : forall (r : R), (Max -> S r) -> S (lt (lit 0x80) n (ret (lit 0xffffffffffffffea)) r))
+    (span : forall (k : V -> R), Min -> Max -> S (k ok) -> S (userOk buf n (lit 0x0) k))
+    (valid : forall (r : R), (Readable -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (readFamily : forall (k : V -> R), Readable -> S (k family) -> S (read16 buf (lit 0x0) k))
+    (netlink : forall (r : R), (Family -> S r) -> S (eq family (lit 0x10) r (ret (lit 0xffffffffffffffea))))
+    (readGroups : forall (k : V -> R), Readable -> Family -> S (k groups) -> S (read32 buf (lit 0x8) k))
+    (unicast : forall (r : R), (Unicast -> S r) -> S (eq groups (lit 0x0) r (ret (lit 0xffffffffffffffa1))))
+    (localPort : forall (k : V -> R), Readable -> S (k port) -> S (read32 buf (lit 0x4) k))
+    (pick : Family -> Unicast -> S (selected h op port)) =>
+    let z := lit 0x0;
+    let invalid := ret (lit 0xffffffffffffffea);
+    let choose := read32 buf (lit 0x4) (selected h op);
+    let dest := fun (v : V) => eq v z choose (ret (lit 0xffffffffffffffa1));
+    let check := read32 buf (lit 0x8) dest;
+    let kind := fun (v : V) => eq v (lit 0x10) check invalid;
+    let read := read16 buf z kind;
+    let admitted := fun (v : V) => eq v z (ret (lit 0xfffffffffffffff2)) read;
+    let test := userOk buf n z admitted;
+    low (lt (lit 0x80) n invalid test) (fun (a : Min) => high test (fun (b : Max) => span admitted a b
+      (valid read (fun (r : Readable) => readFamily kind r (netlink check (fun (f : Family) =>
+        readGroups dest r f (unicast choose (fun (g : Unicast) => localPort (selected h op) r (pick f g)))))))))
+
+# Connect only to port zero, and never replace an existing local port on rebind.
+def NlPeerLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nlAuto : V -> (V -> R) -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (selected : V -> V -> V -> R)
+    (automatic : V -> R)
+    (h op port : V)
+    (S : R -> Prop) (bound : V) (Connect Bind Free Used Kernel Auto Explicit : Prop)
+    (dispatch : forall (a b : R), (Connect -> S a) -> (Bind -> S b) -> S (eq op (lit 0x2a) a b))
+    (remote : forall (a : R), Connect -> (Kernel -> S a) -> S (eq port (lit 0x0) a (ret (lit 0xffffffffffffffa1))))
+    (connect : Kernel -> S (automatic h))
+    (local : forall (k : V -> R), Bind -> S (k bound) -> S (read64 h (lit 0x8) k))
+    (state : forall (a b : R), (Free -> S a) -> (Used -> S b) -> S (eq bound (lit 0x0) a b))
+    (alloc : forall (a b : R), Free -> (Auto -> S a) -> (Explicit -> S b) -> S (eq port (lit 0x0) a b))
+    (auto : Auto -> S (automatic h))
+    (manual : Explicit -> S (nlReserve h port (fun (v : V) => ret v)))
+    (same : Used -> S (eq port bound (ret (lit 0x0)) (ret (lit 0xffffffffffffffea)))),
+    S (P_nlBind_selected V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nlAuto nlReserve userOk selected automatic h op port)
+
+theorem NlPeer : NlPeerLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nlAuto : V -> (V -> R) -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (selected : V -> V -> V -> R)
+    (automatic : V -> R)
+    (h op port : V)
+    (S : R -> Prop) (bound : V) (Connect Bind Free Used Kernel Auto Explicit : Prop)
+    (dispatch : forall (a b : R), (Connect -> S a) -> (Bind -> S b) -> S (eq op (lit 0x2a) a b))
+    (remote : forall (a : R), Connect -> (Kernel -> S a) -> S (eq port (lit 0x0) a (ret (lit 0xffffffffffffffa1))))
+    (connect : Kernel -> S (automatic h))
+    (local : forall (k : V -> R), Bind -> S (k bound) -> S (read64 h (lit 0x8) k))
+    (state : forall (a b : R), (Free -> S a) -> (Used -> S b) -> S (eq bound (lit 0x0) a b))
+    (alloc : forall (a b : R), Free -> (Auto -> S a) -> (Explicit -> S b) -> S (eq port (lit 0x0) a b))
+    (auto : Auto -> S (automatic h))
+    (manual : Explicit -> S (nlReserve h port (fun (v : V) => ret v)))
+    (same : Used -> S (eq port bound (ret (lit 0x0)) (ret (lit 0xffffffffffffffea)))) =>
+    let z := lit 0x0;
+    let kernel := eq port z (automatic h) (ret (lit 0xffffffffffffffa1));
+    let request := nlReserve h port (fun (v : V) => ret v);
+    let reserve := eq port z (automatic h) request;
+    let existing := fun (v : V) => eq port v (ret z) (ret (lit 0xffffffffffffffea));
+    let choose := fun (v : V) => eq v z reserve (existing v);
+    dispatch kernel (read64 h (lit 0x8) choose) (fun (c : Connect) => remote (automatic h) c connect)
+      (fun (b : Bind) => local choose b (state reserve (existing bound) (fun (f : Free) =>
+        alloc (automatic h) request f auto manual) same))
+
+# Only collisions retry a larger port, stopping before uint32 overflow.
+def NlRetryLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (probe : V -> V -> R)
+    (h port : V)
+    (S : R -> Prop) (result : V) (Busy Room End : Prop)
+    (attempt : forall (k : V -> R), S (k result) -> S (nlReserve h port k))
+    (collision : forall (r : R), (Busy -> S r) -> S (eq result (lit 0x0) (ret (lit 0x0)) r))
+    (upper : forall (a b : R), (Room -> S a) -> (End -> S b) -> S (lt (plus port (lit 0x1)) (lit 0xffffffff) a b))
+    (step : Busy -> Room -> S (probe h (plus port (lit 0x1))))
+    (stop : Busy -> End -> S (ret result)),
+    S (P_nlAuto_probe V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      nlReserve taskPid probe h port)
+
+theorem NlRetry : NlRetryLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (nlReserve : V -> V -> (V -> R) -> R)
+    (taskPid : (V -> R) -> R)
+    (probe : V -> V -> R)
+    (h port : V)
+    (S : R -> Prop) (result : V) (Busy Room End : Prop)
+    (attempt : forall (k : V -> R), S (k result) -> S (nlReserve h port k))
+    (collision : forall (r : R), (Busy -> S r) -> S (eq result (lit 0x0) (ret (lit 0x0)) r))
+    (upper : forall (a b : R), (Room -> S a) -> (End -> S b) -> S (lt (plus port (lit 0x1)) (lit 0xffffffff) a b))
+    (step : Busy -> Room -> S (probe h (plus port (lit 0x1))))
+    (stop : Busy -> End -> S (ret result)) =>
+    let next := plus port (lit 0x1);
+    let check := fun (v : V) => lt next (lit 0xffffffff) (probe h next) (ret v);
+    attempt (fun (v : V) => eq v (lit 0x0) (ret (lit 0x0)) (check v))
+      (collision (check result) (fun (c : Busy) => upper (probe h next) (ret result) (step c) (stop c)))
+
+# Publish only checked prefixes with a zero group mask and a zero port for the kernel peer.
+def NlNameLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> R)
+    (nlAddress h op buf size n : V)
+    (S : R -> Prop) (ok port : V) (Span Written Self Peer : Prop)
+    (zero : forall (r : R), S r -> S (eq n (lit 0x0) (write32 size (lit 0x0) (lit 0xc) (ret (lit 0x0))) r))
+    (output : forall (k : V -> R), S (k ok) -> S (userOk buf n (lit 0x1) k))
+    (writable : forall (r : R), (Span -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (prepare : forall (r : R), Span -> (Written -> S r) -> S (write64 nlAddress (lit 0x0) (lit 0x10)
+      (write32 nlAddress (lit 0x8) (lit 0x0) r)))
+    (select : forall (r s : R), (Self -> S r) -> (Peer -> S s) -> S (eq op (lit 0x33) r s))
+    (read : forall (k : V -> R), Self -> S (k port) -> S (read64 h (lit 0x8) k))
+    (ours : Span -> Written -> Self -> S (write32 nlAddress (lit 0x4) port (publish buf nlAddress n size)))
+    (theirs : Span -> Written -> Peer -> S (publish buf nlAddress n size)),
+    S (P_nlName_ready V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      kCopy userOk ready publish nlAddress h op buf size n)
+
+theorem NlName : NlNameLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (kCopy : V -> V -> V -> (V -> R) -> R)
+    (userOk : V -> V -> V -> (V -> R) -> R)
+    (ready : V -> V -> V -> V -> V -> R)
+    (publish : V -> V -> V -> V -> R)
+    (nlAddress h op buf size n : V)
+    (S : R -> Prop) (ok port : V) (Span Written Self Peer : Prop)
+    (zero : forall (r : R), S r -> S (eq n (lit 0x0) (write32 size (lit 0x0) (lit 0xc) (ret (lit 0x0))) r))
+    (output : forall (k : V -> R), S (k ok) -> S (userOk buf n (lit 0x1) k))
+    (writable : forall (r : R), (Span -> S r) -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) r))
+    (prepare : forall (r : R), Span -> (Written -> S r) -> S (write64 nlAddress (lit 0x0) (lit 0x10)
+      (write32 nlAddress (lit 0x8) (lit 0x0) r)))
+    (select : forall (r s : R), (Self -> S r) -> (Peer -> S s) -> S (eq op (lit 0x33) r s))
+    (read : forall (k : V -> R), Self -> S (k port) -> S (read64 h (lit 0x8) k))
+    (ours : Span -> Written -> Self -> S (write32 nlAddress (lit 0x4) port (publish buf nlAddress n size)))
+    (theirs : Span -> Written -> Peer -> S (publish buf nlAddress n size)) =>
+    let send := publish buf nlAddress n size;
+    let own := fun (v : V) => write32 nlAddress (lit 0x4) v send;
+    let self := read64 h (lit 0x8) own;
+    let pick := eq op (lit 0x33) self send;
+    let init := write64 nlAddress (lit 0x0) (lit 0x10) (write32 nlAddress (lit 0x8) (lit 0x0) pick);
+    let check := fun (v : V) => eq v (lit 0x0) (ret (lit 0xfffffffffffffff2)) init;
+    zero (userOk buf n (lit 0x1) check) (output check (writable init (fun (s : Span) =>
+      prepare pick s (fun (w : Written) => select self send (fun (a : Self) => read own a (ours s w a)) (theirs s w)))))

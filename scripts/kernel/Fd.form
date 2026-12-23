@@ -115,6 +115,8 @@ if kind == 12 goto signalClose
 if kind == 13 goto processClose
 if kind == 14 goto notifyClose
 if kind == 15 goto queueClose
+if kind == 24 goto postClose
+if kind == 25 goto nlClose
 if kind == 16 goto udpClose
 if kind == 17 goto done
 if kind == 18 goto done
@@ -142,6 +144,12 @@ call sdClose desc
 return 0
 notifyClose:
 call watchClose desc
+return 0
+postClose:
+call postClose desc
+return 0
+nlClose:
+call nlClose desc
 return 0
 udpClose:
 call udpClose desc
@@ -249,7 +257,7 @@ if idx == 0 goto ordinary
 flags = flags & 0x230000
 goto commitFlags
 ordinary:
-flags = flags & 0x119c03
+flags = flags & 0x179c03
 commitFlags:
 store64 p node
 store64 p refs 8
@@ -412,6 +420,8 @@ if kind == 17 goto zeros
 if kind == 18 goto fullIO
 if kind == 12 goto signalIO
 if kind == 14 goto notifyIO
+if kind == 24 goto postIO
+if kind == 25 goto nlIO
 if kind == 16 goto udpIO
 if kind == 11 goto loopback
 if kind == 10 goto clock
@@ -456,6 +466,12 @@ call emitBytes off buf count
 return count
 invalid:
 err = 0 -% 22
+return err
+postIO:
+err = call postIO desc buf count writing
+return err
+nlIO:
+err = call nlIO desc buf count writing
 return err
 udpIO:
 err = call udpIO desc buf count writing
@@ -543,6 +559,12 @@ single:
 result = call fdTransfer desc buf count writing pos
 return result
 vector:
+# Never split one datagram into one packet per vector.
+if kind == 25 goto oneMessage
+if kind != 24 goto vectorBounds
+oneMessage:
+if count > 1 goto invalid
+vectorBounds:
 if count > 1024 goto invalid
 if count == 0 goto empty
 len = count * 16
@@ -645,12 +667,12 @@ getfl:
 flags = load64 desc 16
 return flags
 setfl:
-# Only append and nonblocking are mutable in this VFS.
-bits = value & 0xffee63fc
+# Only append, nonblocking and noatime are mutable in this VFS.
+bits = value & 0xffe863fc
 if bits != 0 goto invalid
 flags = load64 desc 16
-flags = flags & 0xfffff3ff
-bits = value & 0xc00
+flags = flags & 0xfffbf3ff
+bits = value & 0x40c00
 flags = flags | bits
 store64 desc flags 16
 return 0
@@ -947,7 +969,7 @@ if b == 0x5450 goto closeOnExec
 if b == 0x5451 goto closeOnExec
 if kind == 20 goto ttyControl
 if kind == 21 goto ttyControl
-if b != 0x541b goto notty
+if b != 0x541b goto interfaceControl
 # FIONREAD: remaining snapshot bytes share one cursor across dup and fork.
 if kind == 1 goto queuedInput
 if kind == 0 goto available
@@ -999,6 +1021,28 @@ tmp = call fdSlot num
 result = b & 1
 store64 tmp result 8
 return 0
+interfaceControl:
+if b < 0x8910 goto notty
+if b > 0x89ff goto notty
+# Address and netmask are protocol operations, not generic device
+# inquiries. A local or netlink socket rejects them before touching c.
+if b == 0x8915 goto internetOnly
+if b == 0x891b goto internetOnly
+if kind == 9 goto interfaceQuery
+if kind == 11 goto interfaceQuery
+if kind == 16 goto interfaceQuery
+if kind == 24 goto interfaceQuery
+if kind != 25 goto notty
+goto interfaceQuery
+internetOnly:
+if kind == 16 goto interfaceQuery
+if kind != 11 goto notty
+tmp = load64 desc 8
+tmp = load64 tmp 176
+if tmp != 0 goto notty
+interfaceQuery:
+result = call ifQuery b c
+return result
 notty:
 result = 0 -% 25
 return result

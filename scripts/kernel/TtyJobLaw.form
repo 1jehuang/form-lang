@@ -23,7 +23,7 @@ def TtyDeliverLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       Same (mem (mem t (lit 0x10)) (lit 0x458)) pg ->
       Same (pick (mem (mem t (lit 0x10)) (lit 0x8)) (lit 0x0) sig) t ->
       P (send t sig (lit 0x80) (lit 0x0) (lit 0x0) (fun (ignored : V) => ret (lit 0x0)))),
-    P (Plan_ptyDeliver V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    P (P_ptyDeliver V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 (fun (p off : V) (k : V -> R) => k (mem p off))
       write8 write16 write32 store send (fun (pid tid s : V) (k : V -> R) => k (pick pid tid s)) t sid pg sig)
 
@@ -80,7 +80,7 @@ def TtyClaimLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       Same (mem h (lit 0x30)) (lit 0x0) ->
       Same (owner (mem g (lit 0x460))) (lit 0x0) ->
       P (store h (lit 0x38) (mem g (lit 0x458)) (store h (lit 0x30) (mem g (lit 0x460)) (ret (lit 0x0))))),
-    P (Plan_ptyClaim V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    P (P_ptyClaim V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
       quot rem read8 read16 read32 (fun (p off : V) (k : V -> R) => k (mem p off))
       write8 write16 write32 store (fun (s : V) (k : V -> R) => k (owner s)) h g)
 
@@ -111,3 +111,228 @@ theorem TtyClaimChecked : TtyClaimLaw :=
   yes (mem h (lit 0x30)) (lit 0x0) (wrap (lit 0x0) (lit 0x1)) r4 (fun (h3 : Same (mem h (lit 0x30)) (lit 0x0)) =>
   yes (owner (mem g (lit 0x460))) (lit 0x0) (wrap (lit 0x0) (lit 0x1)) r5 (fun (h4 : Same (owner (mem g (lit 0x460))) (lit 0x0)) =>
   admit h0 h1 h2 h3 h4)))))
+
+# Under TIOCSPGRP dispatch, every guest read needs validation and every
+# foreground store needs ownership, a job-control exemption and a live
+# in-session target. Allowed abstracts the disjunction by its eliminator.
+# mem, valid and group observe stable state during the serialized syscall.
+def TtyForegroundLaw : Prop := forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (ptyClaim ptyRaise : V -> V -> (V -> R) -> R)
+    (mem : V -> V -> V) (valid : V -> V -> V -> V) (group : V -> V -> V)
+    (read32 : V -> V -> (V -> R) -> R)
+    (signals h master request arg t : V)
+    (P : R -> Prop) (Same Apart AtMost : V -> V -> Prop)
+    (notClaim : forall (a b : R), P b -> P (eq request (lit 0x540e) a b))
+    (notDetach : forall (a b : R), P b -> P (eq request (lit 0x5422) a b))
+    (isSet : forall (a b : R), P a -> P (eq request (lit 0x5410) a b))
+    (branch : forall (x y : V) (a b : R), (Same x y -> P a) -> (Apart x y -> P b) -> P (eq x y a b))
+    (limit : forall (x y : V) (a b : R), P a -> (AtMost y x -> P b) -> P (lt x y a b))
+    (noTerminal : P (ret (wrap (lit 0x0) (lit 0x19))))
+    (badPointer : P (ret (wrap (lit 0x0) (lit 0xe))))
+    (negative : P (ret (wrap (lit 0x0) (lit 0x16))))
+    (noGroup : P (ret (wrap (lit 0x0) (lit 0x3))))
+    (foreign : P (ret (wrap (lit 0x0) (lit 0x1))))
+    (refuse : Apart (mem (mem t (lit 0x10)) (lit 0x458)) (mem h (lit 0x38)) ->
+      Same (band (mem signals (lit 0x0)) (lit 0x200000)) (lit 0x0) ->
+      Apart (mem signals (lit 0x2e0)) (lit 0x1) -> P (ret (wrap (lit 0x0) (lit 0x5f))))
+    (access : forall (k : V -> R), Apart (valid arg (lit 0x4) (lit 0x0)) (lit 0x0) ->
+      (forall (pg : V), P (k pg)) -> P (read32 arg (lit 0x0) k))
+    (Allowed : Prop)
+    (front : Same (mem (mem t (lit 0x10)) (lit 0x458)) (mem h (lit 0x38)) -> Allowed)
+    (blocked : Apart (band (mem signals (lit 0x0)) (lit 0x200000)) (lit 0x0) -> Allowed)
+    (ignored : Same (mem signals (lit 0x2e0)) (lit 0x1) -> Allowed)
+    (assign : forall (pg : V), Apart (mem h (lit 0x30)) (lit 0x0) ->
+      Same (mem h (lit 0x30)) (mem (mem t (lit 0x10)) (lit 0x460)) -> Allowed ->
+      Apart (valid arg (lit 0x4) (lit 0x0)) (lit 0x0) -> AtMost pg (lit 0x7fffffff) ->
+      Apart pg (lit 0x0) -> Apart (group pg (mem (mem t (lit 0x10)) (lit 0x460))) (lit 0x0) ->
+      P (store h (lit 0x38) pg (ret (lit 0x0)))),
+    P (P_ptySession V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 (fun (p off : V) (k : V -> R) => k (mem p off))
+      write8 write16 write32 store (fun (pg sid : V) (k : V -> R) => k (group pg sid))
+      ptyClaim ptyRaise (fun (k : V -> R) => k t)
+      (fun (p n mode : V) (k : V -> R) => k (valid p n mode)) signals h master request arg)
+
+theorem TtyForegroundChecked : TtyForegroundLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 store : V -> V -> V -> R -> R)
+    (ptyClaim ptyRaise : V -> V -> (V -> R) -> R)
+    (mem : V -> V -> V) (valid : V -> V -> V -> V) (group : V -> V -> V)
+    (read32 : V -> V -> (V -> R) -> R)
+    (signals h master request arg t : V)
+    (P : R -> Prop) (Same Apart AtMost : V -> V -> Prop)
+    (notClaim : forall (a b : R), P b -> P (eq request (lit 0x540e) a b))
+    (notDetach : forall (a b : R), P b -> P (eq request (lit 0x5422) a b))
+    (isSet : forall (a b : R), P a -> P (eq request (lit 0x5410) a b))
+    (branch : forall (x y : V) (a b : R), (Same x y -> P a) -> (Apart x y -> P b) -> P (eq x y a b))
+    (limit : forall (x y : V) (a b : R), P a -> (AtMost y x -> P b) -> P (lt x y a b))
+    (noTerminal : P (ret (wrap (lit 0x0) (lit 0x19))))
+    (badPointer : P (ret (wrap (lit 0x0) (lit 0xe))))
+    (negative : P (ret (wrap (lit 0x0) (lit 0x16))))
+    (noGroup : P (ret (wrap (lit 0x0) (lit 0x3))))
+    (foreign : P (ret (wrap (lit 0x0) (lit 0x1))))
+    (refuse : Apart (mem (mem t (lit 0x10)) (lit 0x458)) (mem h (lit 0x38)) ->
+      Same (band (mem signals (lit 0x0)) (lit 0x200000)) (lit 0x0) ->
+      Apart (mem signals (lit 0x2e0)) (lit 0x1) -> P (ret (wrap (lit 0x0) (lit 0x5f))))
+    (access : forall (k : V -> R), Apart (valid arg (lit 0x4) (lit 0x0)) (lit 0x0) ->
+      (forall (pg : V), P (k pg)) -> P (read32 arg (lit 0x0) k))
+    (Allowed : Prop)
+    (front : Same (mem (mem t (lit 0x10)) (lit 0x458)) (mem h (lit 0x38)) -> Allowed)
+    (blocked : Apart (band (mem signals (lit 0x0)) (lit 0x200000)) (lit 0x0) -> Allowed)
+    (ignored : Same (mem signals (lit 0x2e0)) (lit 0x1) -> Allowed)
+    (assign : forall (pg : V), Apart (mem h (lit 0x30)) (lit 0x0) ->
+      Same (mem h (lit 0x30)) (mem (mem t (lit 0x10)) (lit 0x460)) -> Allowed ->
+      Apart (valid arg (lit 0x4) (lit 0x0)) (lit 0x0) -> AtMost pg (lit 0x7fffffff) ->
+      Apart pg (lit 0x0) -> Apart (group pg (mem (mem t (lit 0x10)) (lit 0x460))) (lit 0x0) ->
+      P (store h (lit 0x38) pg (ret (lit 0x0)))) =>
+  let read64 := fun (p off : V) (k : V -> R) => k (mem p off);
+  let userOk := fun (p n mode : V) (k : V -> R) => k (valid p n mode);
+  let g := mem t (lit 0x10);
+  let sid := mem g (lit 0x460);
+  let owner := mem h (lit 0x30);
+  let claim := (eq master (lit 0x0)
+      (read64 h (lit 0x0) (fun (v : V) =>
+      eq v (lit 0x0)
+        (let v := wrap (lit 0x0) (lit 0x5);
+        ret v)
+        (ptyClaim h g (fun (v : V) =>
+        ret v))))
+      (let v := wrap (lit 0x0) (lit 0x5f);
+      ret v));
+  let detach := (eq master (lit 0x0)
+        (eq owner (lit 0x0)
+          (let v := wrap (lit 0x0) (lit 0x19);
+          ret v)
+          (eq owner sid
+            (read64 g (lit 0x8) (fun (v : V) =>
+            eq v sid
+              (ptyRaise h (lit 0x1) (fun (ignored : V) =>
+              ptyRaise h (lit 0x12) (fun (ignored : V) =>
+              store h (lit 0x38) (lit 0x0) (
+              store h (lit 0x30) (lit 0x0) (
+              ret (lit 0x0))))))
+              (let v := wrap (lit 0x0) (lit 0x5f);
+              ret v)))
+            (let v := wrap (lit 0x0) (lit 0x19);
+            ret v)))
+        (let v := wrap (lit 0x0) (lit 0x19);
+        ret v));
+  let other := (eq request (lit 0x540f)
+          (eq master (lit 0x0)
+            (eq owner (lit 0x0)
+              (let v := wrap (lit 0x0) (lit 0x19);
+              ret v)
+              (eq owner sid
+                (userOk arg (lit 0x4) (lit 0x1) (fun (v : V) =>
+                eq v (lit 0x0)
+                  (let v := wrap (lit 0x0) (lit 0xe);
+                  ret v)
+                  (eq request (lit 0x5429)
+                    (write32 arg (lit 0x0) owner (
+                    ret (lit 0x0)))
+                    (read64 h (lit 0x38) (fun (v : V) =>
+                    write32 arg (lit 0x0) v (
+                    ret (lit 0x0)))))))
+                (let v := wrap (lit 0x0) (lit 0x19);
+                ret v)))
+            (userOk arg (lit 0x4) (lit 0x1) (fun (v : V) =>
+            eq v (lit 0x0)
+              (let v := wrap (lit 0x0) (lit 0xe);
+              ret v)
+              (eq request (lit 0x5429)
+                (write32 arg (lit 0x0) owner (
+                ret (lit 0x0)))
+                (read64 h (lit 0x38) (fun (v : V) =>
+                write32 arg (lit 0x0) v (
+                ret (lit 0x0))))))))
+          (eq request (lit 0x5429)
+            (eq owner (lit 0x0)
+              (let v := wrap (lit 0x0) (lit 0x19);
+              ret v)
+              (eq master (lit 0x0)
+                (eq owner (lit 0x0)
+                  (let v := wrap (lit 0x0) (lit 0x19);
+                  ret v)
+                  (eq owner sid
+                    (userOk arg (lit 0x4) (lit 0x1) (fun (v : V) =>
+                    eq v (lit 0x0)
+                      (let v := wrap (lit 0x0) (lit 0xe);
+                      ret v)
+                      (eq request (lit 0x5429)
+                        (write32 arg (lit 0x0) owner (
+                        ret (lit 0x0)))
+                        (read64 h (lit 0x38) (fun (v : V) =>
+                        write32 arg (lit 0x0) v (
+                        ret (lit 0x0)))))))
+                    (let v := wrap (lit 0x0) (lit 0x19);
+                    ret v)))
+                (userOk arg (lit 0x4) (lit 0x1) (fun (v : V) =>
+                eq v (lit 0x0)
+                  (let v := wrap (lit 0x0) (lit 0xe);
+                  ret v)
+                  (eq request (lit 0x5429)
+                    (write32 arg (lit 0x0) owner (
+                    ret (lit 0x0)))
+                    (read64 h (lit 0x38) (fun (v : V) =>
+                    write32 arg (lit 0x0) v (
+                    ret (lit 0x0)))))))))
+            (let v := wrap (lit 0x0) (lit 0x19);
+            ret v)));
+  let z := lit 0x0;
+  let err := fun (n : V) => ret (wrap z n);
+  let missing := err (lit 0x3);
+  let invalid := err (lit 0x16);
+  let unsupported := err (lit 0x5f);
+  let notty := err (lit 0x19);
+  let fault := err (lit 0xe);
+  let lookup := fun (pg : V) => eq (group pg z) z missing (err (lit 0x1));
+  let commit := fun (pg : V) => store h (lit 0x38) pg (ret z);
+  let live := fun (pg : V) => eq (group pg sid) z (lookup pg) (commit pg);
+  let positive := fun (pg : V) => eq pg z missing (live pg);
+  let target := fun (pg : V) => lt (lit 0x7fffffff) pg invalid (positive pg);
+  let ok := valid arg (lit 0x4) (lit 0x0);
+  let check := eq ok z fault (read32 arg z target);
+  let handler := mem signals (lit 0x2e0);
+  let mask := band (mem signals z) (lit 0x200000);
+  let action := eq handler (lit 0x1) check unsupported;
+  let background := eq mask z action check;
+  let caller := mem g (lit 0x458);
+  let fg := mem h (lit 0x38);
+  let job := eq caller fg check background;
+  let session := eq owner sid job notty;
+  let change := eq owner z notty session;
+  let dispatch := eq request (lit 0x5410) change other;
+  notClaim claim (eq request (lit 0x5422) detach dispatch) (
+  notDetach detach dispatch (isSet change other (
+  branch owner z notty session (fun (e : Same owner z) => noTerminal)
+    (fun (owned : Apart owner z) =>
+    branch owner sid job notty (fun (ours : Same owner sid) =>
+      let permit := fun (allow : Allowed) =>
+        branch ok z fault (read32 arg z target)
+          (fun (e : Same ok z) => badPointer)
+          (fun (safe : Apart ok z) => access target safe (fun (pg : V) =>
+            limit (lit 0x7fffffff) pg invalid (positive pg) (negative)
+              (fun (bound : AtMost pg (lit 0x7fffffff)) =>
+              branch pg z missing (live pg) (fun (e : Same pg z) => noGroup)
+                (fun (nz : Apart pg z) =>
+                branch (group pg sid) z (lookup pg) (commit pg)
+                  (fun (absent : Same (group pg sid) z) =>
+                    branch (group pg z) z missing (err (lit 0x1))
+                      (fun (e : Same (group pg z) z) => noGroup)
+                      (fun (e : Apart (group pg z) z) => foreign))
+                  (fun (found : Apart (group pg sid) z) =>
+                    assign pg owned ours allow safe bound nz found)))));
+      branch caller fg check background (fun (e : Same caller fg) => permit (front e))
+        (fun (bg : Apart caller fg) =>
+          branch mask z action check (fun (clear : Same mask z) =>
+            branch handler (lit 0x1) check unsupported
+              (fun (e : Same handler (lit 0x1)) => permit (ignored e))
+              (fun (e : Apart handler (lit 0x1)) => refuse bg clear e))
+            (fun (e : Apart mask z) => permit (blocked e))))
+      (fun (e : Apart owner sid) => noTerminal)))))

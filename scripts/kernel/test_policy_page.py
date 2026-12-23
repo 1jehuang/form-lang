@@ -37,8 +37,8 @@ class PolicyPage(unittest.TestCase):
                 path = root / (module + '.form')
                 text = path.read_text()
                 if module == 'AdapterFlow':
-                    prefix, body = text.split('def Plan_cpuCount')
-                    text = prefix + 'def Plan_cpuCount' + body.replace(*edits[0], 1)
+                    prefix, body = text.split('def P_cpuCount')
+                    text = prefix + 'def P_cpuCount' + body.replace(*edits[0], 1)
                 else:
                     text = text.replace(*edits[0], 1)
                 path.write_text(text)

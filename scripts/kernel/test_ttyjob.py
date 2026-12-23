@@ -110,7 +110,7 @@ class TtyJob(unittest.TestCase):
                     declaration = 'Tty' + law + 'Checked'
                     for name, prefix, before, after in (
                         ('TtyJob.form', 'proc pty', old, new),
-                        ('TtyJobFlow.form', 'def Plan_pty', plan, repl),
+                        ('TtyJobFlow.form', 'def P_pty', plan, repl),
                     ):
                         left, right = (HERE / name).read_text().split(prefix + law, 1)
                         self.assertIn(before, right)

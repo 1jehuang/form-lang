@@ -3,8 +3,8 @@ import Frame
 
 system implements Architecture
 # TCP boolean preferences at +128 reuseaddr, +136 keepalive, +144 nodelay.
-# Advisory only: no port sharing, probes or packet coalescing. Local pairs
-# have no preference storage. Both transports use fixed 64 KiB rings.
+# Advisory only: no port sharing, probes or packet coalescing. Packet pairs
+# keep SO_PASSCRED immediately after their 64 KiB receive ring.
 proc optionCall frame
 local nr fd desc kind sock level opt buf arg n ok cell value state err family pid
 nr = load64 frame Frame_rax
@@ -16,6 +16,8 @@ fd = fd & 0xffffffff
 desc = call fdEntry fd
 if desc == 0 goto badfd
 kind = load64 desc 24
+if kind == 25 goto socket
+if kind == 24 goto socket
 if kind == 16 goto socket
 if kind == 11 goto socket
 if kind != 9 goto notsock
@@ -38,6 +40,8 @@ n = load32 arg
 if n > 0x7fffffff goto invalid
 select:
 value = 0
+if kind == 25 goto netlink
+if kind == 24 goto post
 if kind == 16 goto datagram
 if level == 1 goto sol
 if level != 6 goto unknown
@@ -48,6 +52,7 @@ if opt != 1 goto unknown
 cell = sock + 144
 goto preference
 sol:
+if opt == 16 goto pairPass
 if opt == 2 goto reuse
 if opt == 9 goto keep
 if nr == 54 goto unknown
@@ -65,6 +70,69 @@ if kind == 9 goto output
 family = load64 sock 176
 if family != 0 goto output
 value = 2
+goto output
+# Route socket metadata only. SOL_NETLINK including CAP_ACK/EXT_ACK refused.
+netlink:
+value = 0
+if level != 0x1 goto unknown
+if opt == 7 goto nlSend
+if opt == 8 goto nlReceive
+if nr == 54 goto unknown
+if opt == 4 goto output
+if opt == 38 goto output
+if opt == 3 goto nlType
+if opt != 39 goto unknown
+value = 16
+goto output
+nlType:
+value = load64 sock 16
+goto output
+# Guest maxima 4 MiB before doubling. Negative ints saturate unsigned.
+nlSend:
+cell = sock + 32
+state = 2304
+goto nlBuffer
+nlReceive:
+cell = sock + 40
+state = 1152
+nlBuffer:
+if nr == 54 goto nlChange
+value = load64 cell
+goto output
+nlChange:
+if n < 0x4 goto invalid
+ok = call userOk buf 0x4 0
+if ok == 0 goto fault
+value = load32 buf
+if value < state goto nlMin
+if value > 4194304 goto nlMax
+goto nlDouble
+nlMin:
+value = state
+goto nlDouble
+nlMax:
+value = 4194304
+nlDouble:
+value = value + value
+goto save
+# AF_UNIX datagrams have one mutable preference, shared by duplicates.
+post:
+if level == 1 goto postSol
+goto unknown
+postSol:
+if opt == 16 goto passcred
+if nr == 54 goto unknown
+if opt == 4 goto output
+if opt == 30 goto output
+if opt == 38 goto output
+if opt == 3 goto udpTwo
+if opt != 39 goto unknown
+value = 1
+goto output
+passcred:
+cell = sock + 64
+if nr == 54 goto change
+value = load64 cell
 goto output
 # Never apply stream offsets or preference writes to a UDP endpoint.
 datagram:
@@ -115,6 +183,18 @@ goto credential
 pairPid:
 pid = call localCredential sock
 goto credential
+# No extended ring access on streams or non-pair descriptions.
+pairPass:
+if kind != 9 goto unknown
+state = load64 sock 48
+if state == 2 goto packetPass
+if state != 5 goto unknown
+packetPass:
+cell = load64 sock 56
+cell = cell + 65536
+if nr == 54 goto change
+value = load64 cell
+goto output
 reuse:
 cell = sock + 128
 goto preference

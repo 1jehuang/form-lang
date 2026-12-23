@@ -163,7 +163,7 @@ class ExecHandles(unittest.TestCase):
                 source.write_text(code.replace(guard + value, guard + weakened, 1))
                 original = term + hex(int(value, 0))
                 changed = term + hex(int(weakened, 0))
-                self.assertEqual(plan.split("def Plan_execLocate")[0].count(original), 1)
+                self.assertEqual(plan.split("def P_execLocate")[0].count(original), 1)
                 flow.write_text(plan.replace(original, changed, 1))
                 stale = check()
                 self.assertEqual(stale.returncode, 1)

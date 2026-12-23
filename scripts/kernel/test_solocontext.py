@@ -82,7 +82,7 @@ class SoloContext(unittest.TestCase):
                 baseline = self._valid_frame('Clone')
                 for file, anchor, old, new in (
                     ('Clone', 'proc unshareContext', code, bad),
-                    ('CloneFlow', 'def Plan_cloneCall ' if '272' in code else 'def Plan_unshareContext', plan, changed),
+                    ('CloneFlow', 'def P_cloneCall ' if '272' in code else 'def P_unshareContext', plan, changed),
                 ):
                     path = self.cwd / (file + '.form')
                     text = path.read_text()

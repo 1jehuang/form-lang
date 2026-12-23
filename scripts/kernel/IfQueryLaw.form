@@ -1,0 +1,224 @@
+import IfQueryFlow
+
+# Only the affirmative arm of a writable 40-byte check can invoke the worker.
+def IfSingleLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (result : V -> V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (request arg : V)
+    (S : R -> Prop) (Granted : V -> Prop)
+    (span : forall (k : V -> R), (forall (ok : V), Granted ok -> S (k ok)) -> S (user arg (lit 0x28) (lit 0x1) k))
+    (gate : forall (ok : V), Granted ok -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2))
+      (result request arg (fun (v : V) => ret v)))),
+    S (P_ifSingle V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 result user request arg)
+
+theorem IfSingleSafe : IfSingleLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (result : V -> V -> (V -> R) -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (request arg : V)
+    (S : R -> Prop) (Granted : V -> Prop)
+    (span : forall (k : V -> R), (forall (ok : V), Granted ok -> S (k ok)) -> S (user arg (lit 0x28) (lit 0x1) k))
+    (gate : forall (ok : V), Granted ok -> S (eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2))
+      (result request arg (fun (v : V) => ret v)))) =>
+    span (fun (ok : V) => eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2))
+      (result request arg (fun (v : V) => ret v))) gate
+
+# A record needs two grants, non-null output and signed capacity for a whole row.
+def IfConfLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (arg : V)
+    (S : R -> Prop) (Valid : V -> V -> Prop) (LE : V -> V -> Prop) (NZ : V -> Prop)
+    (guard : forall (p len : V) (k : V -> R), (forall (granted : V), Valid p len -> S (k granted)) ->
+      S (user p len (lit 0x1) (fun (ok : V) => eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) (k ok))))
+    (header : forall (k : V -> V -> R), Valid arg (lit 0x10) -> (forall (n buf : V), S (k n buf)) ->
+      S (read32 arg (lit 0x0) (fun (n : V) => read64 arg (lit 0x8) (k n))))
+    (query : forall (buf : V) (r : R), Valid arg (lit 0x10) -> (NZ buf -> S r) ->
+      S (eq buf (lit 0x0) (write32 arg (lit 0x0) (lit 0x28) (ret (lit 0x0))) r))
+    (short : forall (x y : V) (r : R), Valid arg (lit 0x10) -> (LE y x -> S r) ->
+      S (lt x y (write32 arg (lit 0x0) (lit 0x0) (ret (lit 0x0))) r))
+    (publish : forall (n buf : V), Valid arg (lit 0x10) -> Valid buf (lit 0x28) -> NZ buf ->
+      LE (lit 0x28) n -> LE n (lit 0x7fffffff) ->
+      S (write64 buf (lit 0x0) (lit 0x6f6c) (write64 buf (lit 0x8) (lit 0x0)
+        (write64 buf (lit 0x10) (lit 0x100007f00000002) (write64 buf (lit 0x18) (lit 0x0)
+        (write64 buf (lit 0x20) (lit 0x0) (write32 arg (lit 0x0) (lit 0x28) (ret (lit 0x0))))))))),
+    S (P_ifConf V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 user arg)
+
+theorem IfConfSafe : IfConfLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (user : V -> V -> V -> (V -> R) -> R) (arg : V)
+    (S : R -> Prop) (Valid : V -> V -> Prop) (LE : V -> V -> Prop) (NZ : V -> Prop)
+    (guard : forall (p len : V) (k : V -> R), (forall (granted : V), Valid p len -> S (k granted)) ->
+      S (user p len (lit 0x1) (fun (ok : V) => eq ok (lit 0x0) (ret (lit 0xfffffffffffffff2)) (k ok))))
+    (header : forall (k : V -> V -> R), Valid arg (lit 0x10) -> (forall (n buf : V), S (k n buf)) ->
+      S (read32 arg (lit 0x0) (fun (n : V) => read64 arg (lit 0x8) (k n))))
+    (query : forall (buf : V) (r : R), Valid arg (lit 0x10) -> (NZ buf -> S r) ->
+      S (eq buf (lit 0x0) (write32 arg (lit 0x0) (lit 0x28) (ret (lit 0x0))) r))
+    (short : forall (x y : V) (r : R), Valid arg (lit 0x10) -> (LE y x -> S r) ->
+      S (lt x y (write32 arg (lit 0x0) (lit 0x0) (ret (lit 0x0))) r))
+    (publish : forall (n buf : V), Valid arg (lit 0x10) -> Valid buf (lit 0x28) -> NZ buf ->
+      LE (lit 0x28) n -> LE n (lit 0x7fffffff) ->
+      S (write64 buf (lit 0x0) (lit 0x6f6c) (write64 buf (lit 0x8) (lit 0x0)
+        (write64 buf (lit 0x10) (lit 0x100007f00000002) (write64 buf (lit 0x18) (lit 0x0)
+        (write64 buf (lit 0x20) (lit 0x0) (write32 arg (lit 0x0) (lit 0x28) (ret (lit 0x0))))))))) =>
+    let z := lit 0x0;
+    let size := lit 0x28;
+    let cap := lit 0x7fffffff;
+    let full := write32 arg z size (ret z);
+    let empty := write32 arg z z (ret z);
+    let row := fun (buf ok : V) => write64 buf z (lit 0x6f6c) (write64 buf (lit 0x8) z
+      (write64 buf (lit 0x10) (lit 0x100007f00000002) (write64 buf (lit 0x18) z (write64 buf (lit 0x20) z full))));
+    let check := fun (buf : V) => user buf size (lit 0x1) (fun (v : V) => eq v z (ret (lit 0xfffffffffffffff2)) (row buf v));
+    let bounded := fun (n buf : V) => lt cap n empty (check buf);
+    let fits := fun (n buf : V) => lt n size empty (bounded n buf);
+    let body := fun (n buf : V) => eq buf z full (fits n buf);
+    guard arg (lit 0x10) (fun (ok : V) => read32 arg z (fun (n : V) => read64 arg (lit 0x8) (body n)))
+      (fun (g : V) (a : Valid arg (lit 0x10)) => header body a (fun (n buf : V) =>
+        query buf (fits n buf) a (fun (nz : NZ buf) => short n size (bounded n buf) a
+          (fun (lo : LE size n) => short cap n (check buf) a (fun (hi : LE n cap) =>
+            guard buf size (row buf) (fun (v : V) (b : Valid buf size) => publish n buf a b nz lo hi))))))
+
+# Named writes require a lo match and the indicated command. Mask is the final admitted case.
+def IfResultLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (request arg : V)
+    (S : R -> Prop) (Hit : V -> Prop) (Found : Prop)
+    (branch : forall (code : V) (a b : R), (Hit code -> S a) -> S b -> S (eq request code a b))
+    (byIndex : Hit (lit 0x8910) -> S (read32 arg (lit 0x10) (fun (i : V) => eq i (lit 0x1)
+      (write16 arg (lit 0x0) (lit 0x6f6c) (write8 arg (lit 0x2) (lit 0x0)
+      (write8 arg (lit 0xf) (lit 0x0) (ret (lit 0x0))))) (ret (lit 0xffffffffffffffed)))))
+    (lookup : forall (r : R), (Found -> S r) -> S (read32 arg (lit 0x0) (fun (key : V) =>
+      eq (band key (lit 0xffffff)) (lit 0x6f6c) (write8 arg (lit 0xf) (lit 0x0) r) (ret (lit 0xffffffffffffffed)))))
+    (index : Found -> Hit (lit 0x8933) -> S (write32 arg (lit 0x10) (lit 0x1) (ret (lit 0x0))))
+    (flags : Found -> Hit (lit 0x8913) -> S (write16 arg (lit 0x10) (lit 0x49) (ret (lit 0x0))))
+    (mtu : Found -> Hit (lit 0x8921) -> S (write32 arg (lit 0x10) (lit 0x10000) (ret (lit 0x0))))
+    (hw : Found -> Hit (lit 0x8927) -> S (write64 arg (lit 0x10) (lit 0x304) (ret (lit 0x0))))
+    (ip : Found -> Hit (lit 0x8915) -> S (write64 arg (lit 0x10) (lit 0x100007f00000002)
+      (write64 arg (lit 0x18) (lit 0x0) (ret (lit 0x0)))))
+    (mask : Found -> S (write64 arg (lit 0x10) (lit 0xff00000002) (write64 arg (lit 0x18) (lit 0x0) (ret (lit 0x0))))),
+    S (P_ifResult V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 request arg)
+
+theorem IfResultSafe : IfResultLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (request arg : V)
+    (S : R -> Prop) (Hit : V -> Prop) (Found : Prop)
+    (branch : forall (code : V) (a b : R), (Hit code -> S a) -> S b -> S (eq request code a b))
+    (byIndex : Hit (lit 0x8910) -> S (read32 arg (lit 0x10) (fun (i : V) => eq i (lit 0x1)
+      (write16 arg (lit 0x0) (lit 0x6f6c) (write8 arg (lit 0x2) (lit 0x0)
+      (write8 arg (lit 0xf) (lit 0x0) (ret (lit 0x0))))) (ret (lit 0xffffffffffffffed)))))
+    (lookup : forall (r : R), (Found -> S r) -> S (read32 arg (lit 0x0) (fun (key : V) =>
+      eq (band key (lit 0xffffff)) (lit 0x6f6c) (write8 arg (lit 0xf) (lit 0x0) r) (ret (lit 0xffffffffffffffed)))))
+    (index : Found -> Hit (lit 0x8933) -> S (write32 arg (lit 0x10) (lit 0x1) (ret (lit 0x0))))
+    (flags : Found -> Hit (lit 0x8913) -> S (write16 arg (lit 0x10) (lit 0x49) (ret (lit 0x0))))
+    (mtu : Found -> Hit (lit 0x8921) -> S (write32 arg (lit 0x10) (lit 0x10000) (ret (lit 0x0))))
+    (hw : Found -> Hit (lit 0x8927) -> S (write64 arg (lit 0x10) (lit 0x304) (ret (lit 0x0))))
+    (ip : Found -> Hit (lit 0x8915) -> S (write64 arg (lit 0x10) (lit 0x100007f00000002)
+      (write64 arg (lit 0x18) (lit 0x0) (ret (lit 0x0)))))
+    (mask : Found -> S (write64 arg (lit 0x10) (lit 0xff00000002) (write64 arg (lit 0x18) (lit 0x0) (ret (lit 0x0))))) =>
+    let z := lit 0x0;
+    let off := lit 0x10;
+    let done := ret z;
+    let tail := write64 arg (lit 0x18) z done;
+    let m := write64 arg off (lit 0xff00000002) tail;
+    let a := write64 arg off (lit 0x100007f00000002) tail;
+    let h := write64 arg off (lit 0x304) done;
+    let t := write32 arg off (lit 0x10000) done;
+    let f := write16 arg off (lit 0x49) done;
+    let i := write32 arg off (lit 0x1) done;
+    let am := eq request (lit 0x8915) a m;
+    let ham := eq request (lit 0x8927) h am;
+    let tham := eq request (lit 0x8921) t ham;
+    let ftham := eq request (lit 0x8913) f tham;
+    let all := eq request (lit 0x8933) i ftham;
+    let missing := ret (lit 0xffffffffffffffed);
+    let name := read32 arg off (fun (v : V) => eq v (lit 0x1)
+      (write16 arg z (lit 0x6f6c) (write8 arg (lit 0x2) z (write8 arg (lit 0xf) z done))) missing);
+    let named := read32 arg z (fun (key : V) => eq (band key (lit 0xffffff)) (lit 0x6f6c)
+      (write8 arg (lit 0xf) z all) missing);
+    branch (lit 0x8910) name named byIndex (lookup all (fun (found : Found) =>
+      branch (lit 0x8933) i ftham (index found)
+      (branch (lit 0x8913) f tham (flags found)
+      (branch (lit 0x8921) t ham (mtu found)
+      (branch (lit 0x8927) h am (hw found)
+      (branch (lit 0x8915) a m (ip found) (mask found)))))))
+
+# Only seven whitelisted requests can enter ifSingle. Unknown requests refuse before probing.
+def IfQueryLaw : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (conf : V -> (V -> R) -> R) (single : V -> V -> (V -> R) -> R) (request arg : V)
+    (S : R -> Prop) (Allowed : V -> Prop)
+    (list : forall (r : R), S r -> S (eq request (lit 0x8912) (conf arg (fun (v : V) => ret v)) r))
+    (admit : forall (cmd : V) (r : R), Allowed cmd -> S r ->
+      S (eq request cmd (single request arg (fun (v : V) => ret v)) r))
+    (deny : S (ret (lit 0xffffffffffffffe7)))
+    (allow8910 : Allowed (lit 0x8910))
+    (allow8933 : Allowed (lit 0x8933))
+    (allow8913 : Allowed (lit 0x8913))
+    (allow8921 : Allowed (lit 0x8921))
+    (allow8927 : Allowed (lit 0x8927))
+    (allow8915 : Allowed (lit 0x8915))
+    (allow891b : Allowed (lit 0x891b)),
+    S (P_ifQuery V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 conf single request arg)
+
+theorem IfQuerySafe : IfQueryLaw :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (conf : V -> (V -> R) -> R) (single : V -> V -> (V -> R) -> R) (request arg : V)
+    (S : R -> Prop) (Allowed : V -> Prop)
+    (list : forall (r : R), S r -> S (eq request (lit 0x8912) (conf arg (fun (v : V) => ret v)) r))
+    (admit : forall (cmd : V) (r : R), Allowed cmd -> S r ->
+      S (eq request cmd (single request arg (fun (v : V) => ret v)) r))
+    (deny : S (ret (lit 0xffffffffffffffe7)))
+    (allow8910 : Allowed (lit 0x8910))
+    (allow8933 : Allowed (lit 0x8933))
+    (allow8913 : Allowed (lit 0x8913))
+    (allow8921 : Allowed (lit 0x8921))
+    (allow8927 : Allowed (lit 0x8927))
+    (allow8915 : Allowed (lit 0x8915))
+    (allow891b : Allowed (lit 0x891b)) =>
+    let one := single request arg (fun (v : V) => ret v);
+    let no := ret (lit 0xffffffffffffffe7);
+    let r891b := eq request (lit 0x891b) one no;
+    let r8915 := eq request (lit 0x8915) one r891b;
+    let r8927 := eq request (lit 0x8927) one r8915;
+    let r8921 := eq request (lit 0x8921) one r8927;
+    let r8913 := eq request (lit 0x8913) one r8921;
+    let r8933 := eq request (lit 0x8933) one r8913;
+    let r8910 := eq request (lit 0x8910) one r8933;
+    list r8910 (admit (lit 0x8910) r8933 allow8910
+      (admit (lit 0x8933) r8913 allow8933
+      (admit (lit 0x8913) r8921 allow8913
+      (admit (lit 0x8921) r8927 allow8921
+      (admit (lit 0x8927) r8915 allow8927
+      (admit (lit 0x8915) r891b allow8915
+      (admit (lit 0x891b) no allow891b
+      deny)))))))

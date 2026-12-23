@@ -1,0 +1,155 @@
+import Frame
+import PostDataLaw
+
+system implements Architecture
+# Serialized live kind 24. Lookup errors and retry occupy the top 4096 values.
+proc postSend desc dst buf n opts
+local rc
+if dst > 0xffffffffffffefff goto error
+if n > 4096 goto large
+if n == 0 goto ready
+rc = call userOk buf n 0
+if rc == 0 goto fault
+ready:
+rc = call postCommit desc dst buf n opts
+return rc
+error:
+return dst
+large:
+rc = 0 -% 90
+return rc
+fault:
+rc = 0 -% 14
+return rc
+end
+
+# Linux copies the source after the payload, including on overlapping spans.
+proc postSource slot name size
+local full n rc p
+if name == 0 goto ok
+rc = call userOk size 4 1
+if rc == 0 goto fault
+n = load32 size
+if n > 0x7fffffff goto invalid
+full = load64 slot 8
+if full > 111 goto corrupt
+if n < full goto bounded
+n = full
+bounded:
+if n == 0 goto length
+rc = call userOk name n 1
+if rc == 0 goto fault
+p = slot + 24
+call kCopy name p n
+length:
+store32 size full
+ok:
+return 0
+invalid:
+rc = 0 -% 22
+return rc
+fault:
+rc = 0 -% 14
+return rc
+corrupt:
+rc = 0 -% 5
+return rc
+end
+
+proc postReceive desc buf n opts name size
+local slot full rc p
+slot = call postPeek desc opts
+if slot > 0xffffffffffffefff goto early
+if slot == 0 goto early
+full = load64 slot
+if full > 4096 goto corrupt
+if n < full goto bounded
+n = full
+bounded:
+if n == 0 goto source
+rc = call userOk buf n 1
+if rc == 0 goto fault
+p = slot + 144
+call kCopy buf p n
+source:
+rc = call postSource slot name size
+call postConsume desc opts
+if rc != 0 goto done
+rc = opts & 32
+if rc != 0 goto trunc
+return n
+trunc:
+return full
+early:
+return slot
+fault:
+call postConsume desc opts
+rc = 0 -% 14
+done:
+return rc
+corrupt:
+rc = 0 -% 5
+return rc
+end
+
+proc postIO desc buf count writing
+local s rc
+if writing == 0 goto read
+s = load64 desc 8
+rc = call postPeer s
+rc = call postSend desc rc buf count 0
+return rc
+read:
+if count == 0 goto empty
+rc = call postReceive desc buf count 0 0 0
+return rc
+empty:
+return 0
+end
+
+proc postData frame desc
+local nr buf n opts name size s rc
+nr = load64 frame Frame_rax
+buf = load64 frame Frame_rsi
+s = load64 desc 8
+if nr == 48 goto shutdown
+n = load64 frame Frame_rdx
+opts = load64 frame Frame_r10
+name = load64 frame Frame_r8
+size = load64 frame Frame_r9
+if nr == 45 goto recv
+if nr != 44 goto unsupported
+rc = opts & 0xffffbfbf
+if rc != 0 goto unsupported
+if name == 0 goto peer
+size = size & 0xffffffff
+if size == 0 goto peer
+rc = call postResolve s name size
+goto send
+peer:
+rc = call postPeer s
+send:
+rc = call postSend desc rc buf n opts
+return rc
+recv:
+rc = opts & 0xffffbf9d
+if rc != 0 goto unsupported
+rc = call postReceive desc buf n opts name size
+return rc
+shutdown:
+buf = buf & 0xffffffff
+if buf > 2 goto invalid
+if buf == 1 goto wr
+store64 s 1 48
+if buf == 0 goto ok
+wr:
+store64 s 1 56
+ok:
+return 0
+invalid:
+rc = 0 -% 22
+return rc
+unsupported:
+rc = 0 -% 95
+return rc
+end

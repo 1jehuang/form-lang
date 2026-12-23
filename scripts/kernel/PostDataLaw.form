@@ -1,0 +1,151 @@
+import PostDataFlow
+
+def PostImpossible : Prop := forall (P : Prop), P
+
+# A commit requires successful destination resolution, a bounded size,
+# and either zero bytes or a nonzero exact read authorization.
+
+def PostAdmissionSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpostCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (desc dst buf n opts : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PostImpossible) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PostImpossible) -> S b) -> S (lt x y a b))
+    (error : forall (v : V), S (ret v))
+    (authorized : V -> Prop)
+    (checked : forall (k : V -> R), (forall (v : V), authorized v -> S (k v)) -> S (cuserOk buf n (lit 0x0) k))
+    (empty : (L (lit 0xffffffffffffefff) dst -> PostImpossible) -> (L (lit 0x1000) n -> PostImpossible) -> E n (lit 0x0) -> S (cpostCommit desc dst buf n opts ret))
+    (data : (L (lit 0xffffffffffffefff) dst -> PostImpossible) -> (L (lit 0x1000) n -> PostImpossible) -> forall (v : V), authorized v -> (E v (lit 0x0) -> PostImpossible) -> S (cpostCommit desc dst buf n opts ret)),
+    S (P_postSend V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32 write64 cpostCommit cuserOk desc dst buf n opts)
+
+theorem PostAdmission : PostAdmissionSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpostCommit : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cuserOk : V -> V -> V -> (V -> R) -> R)
+    (desc dst buf n opts : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PostImpossible) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PostImpossible) -> S b) -> S (lt x y a b))
+    (error : forall (v : V), S (ret v))
+    (authorized : V -> Prop)
+    (checked : forall (k : V -> R), (forall (v : V), authorized v -> S (k v)) -> S (cuserOk buf n (lit 0x0) k))
+    (empty : (L (lit 0xffffffffffffefff) dst -> PostImpossible) -> (L (lit 0x1000) n -> PostImpossible) -> E n (lit 0x0) -> S (cpostCommit desc dst buf n opts ret))
+    (data : (L (lit 0xffffffffffffefff) dst -> PostImpossible) -> (L (lit 0x1000) n -> PostImpossible) -> forall (v : V), authorized v -> (E v (lit 0x0) -> PostImpossible) -> S (cpostCommit desc dst buf n opts ret)) =>
+    let z := lit 0x0;
+    let hi := lit 0xffffffffffffefff;
+    let cap := lit 0x1000;
+    let bad := wrap z (lit 0xe);
+    let big := wrap z (lit 0x5a);
+    let commit := cpostCommit desc dst buf n opts ret;
+    let pass := (fun (v : V) => eq v z (ret bad) commit);
+    let check := cuserOk buf n z pass;
+    let bounded := eq n z commit check;
+    less hi dst (ret dst) (lt cap n (ret big) bounded) (fun (h : L hi dst) => error dst)
+      (fun (live : L hi dst -> PostImpossible) =>
+        less cap n (ret big) bounded (fun (h : L cap n) => error big)
+          (fun (fits : L cap n -> PostImpossible) =>
+            same n z commit check (empty live fits)
+              (fun (nz : E n z -> PostImpossible) => checked pass (fun (v : V) (auth : authorized v) =>
+                same v z (ret bad) commit (fun (h : E v z) => error bad) (data live fits v auth)))))
+
+# Under a fixed frame snapshot, every scalar data operation requires
+# the corresponding syscall and flag mask. Only shutdown may write state.
+
+def PostSelectorSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpostPeer : V -> (V -> R) -> R)
+    (cpostReceive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpostResolve : V -> V -> V -> (V -> R) -> R)
+    (cpostSend : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame desc : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PostImpossible) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PostImpossible) -> S b) -> S (lt x y a b))
+    (mem : V -> V -> V)
+    (stop : forall (v : V), S (ret v))
+    (shut : E (mem frame (lit 0x70)) (lit 0x30) -> forall (off : V) (a : R), S a -> S (write64 (mem desc (lit 0x8)) off (lit 0x1) a))
+    (receive : E (mem frame (lit 0x70)) (lit 0x2d) -> E (band (mem frame (lit 0x28)) (lit 0xffffbf9d)) (lit 0x0) -> S (cpostReceive desc (mem frame (lit 0x50)) (mem frame (lit 0x58)) (mem frame (lit 0x28)) (mem frame (lit 0x38)) (mem frame (lit 0x30)) ret))
+    (send : E (mem frame (lit 0x70)) (lit 0x2c) -> E (band (mem frame (lit 0x28)) (lit 0xffffbfbf)) (lit 0x0) -> forall (dst : V), S (cpostSend desc dst (mem frame (lit 0x50)) (mem frame (lit 0x58)) (mem frame (lit 0x28)) ret))
+    (peer : forall (k : V -> R), (forall (v : V), S (k v)) -> S (cpostPeer (mem desc (lit 0x8)) k))
+    (resolve : (E (mem frame (lit 0x38)) (lit 0x0) -> PostImpossible) -> (E (band (mem frame (lit 0x30)) (lit 0xffffffff)) (lit 0x0) -> PostImpossible) -> forall (k : V -> R), (forall (v : V), S (k v)) -> S (cpostResolve (mem desc (lit 0x8)) (mem frame (lit 0x38)) (band (mem frame (lit 0x30)) (lit 0xffffffff)) k)),
+    S (P_postData V R lit ret eq lt plus sat wrap mul band bor bxor shl shr quot rem read8 read16 read32 (fun (p off : V) (k : V -> R) => k (mem p off)) write8 write16 write32 write64 cpostPeer cpostReceive cpostResolve cpostSend frame desc)
+
+theorem PostSelector : PostSelectorSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (cpostPeer : V -> (V -> R) -> R)
+    (cpostReceive : V -> V -> V -> V -> V -> V -> (V -> R) -> R)
+    (cpostResolve : V -> V -> V -> (V -> R) -> R)
+    (cpostSend : V -> V -> V -> V -> V -> (V -> R) -> R)
+    (frame desc : V)
+    (S : R -> Prop) (E L : V -> V -> Prop)
+    (same : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> PostImpossible) -> S b) -> S (eq x y a b))
+    (less : forall (x y : V) (a b : R), (L x y -> S a) -> ((L x y -> PostImpossible) -> S b) -> S (lt x y a b))
+    (mem : V -> V -> V)
+    (stop : forall (v : V), S (ret v))
+    (shut : E (mem frame (lit 0x70)) (lit 0x30) -> forall (off : V) (a : R), S a -> S (write64 (mem desc (lit 0x8)) off (lit 0x1) a))
+    (receive : E (mem frame (lit 0x70)) (lit 0x2d) -> E (band (mem frame (lit 0x28)) (lit 0xffffbf9d)) (lit 0x0) -> S (cpostReceive desc (mem frame (lit 0x50)) (mem frame (lit 0x58)) (mem frame (lit 0x28)) (mem frame (lit 0x38)) (mem frame (lit 0x30)) ret))
+    (send : E (mem frame (lit 0x70)) (lit 0x2c) -> E (band (mem frame (lit 0x28)) (lit 0xffffbfbf)) (lit 0x0) -> forall (dst : V), S (cpostSend desc dst (mem frame (lit 0x50)) (mem frame (lit 0x58)) (mem frame (lit 0x28)) ret))
+    (peer : forall (k : V -> R), (forall (v : V), S (k v)) -> S (cpostPeer (mem desc (lit 0x8)) k))
+    (resolve : (E (mem frame (lit 0x38)) (lit 0x0) -> PostImpossible) -> (E (band (mem frame (lit 0x30)) (lit 0xffffffff)) (lit 0x0) -> PostImpossible) -> forall (k : V -> R), (forall (v : V), S (k v)) -> S (cpostResolve (mem desc (lit 0x8)) (mem frame (lit 0x38)) (band (mem frame (lit 0x30)) (lit 0xffffffff)) k)) =>
+    let z := lit 0x0;
+    let one := lit 0x1;
+    let two := lit 0x2;
+    let nr := mem frame (lit 0x70);
+    let buf := mem frame (lit 0x50);
+    let n := mem frame (lit 0x58);
+    let opts := mem frame (lit 0x28);
+    let name := mem frame (lit 0x38);
+    let size := mem frame (lit 0x30);
+    let s := mem desc (lit 0x8);
+    let len := band size (lit 0xffffffff);
+    let how := band buf (lit 0xffffffff);
+    let bad := wrap z (lit 0x16);
+    let refuse := wrap z (lit 0x5f);
+    let wr := write64 s (lit 0x38) one (ret z);
+    let rd := write64 s (lit 0x30) one (eq how z (ret z) wr);
+    let close := lt two how (ret bad) (eq how one wr rd);
+    let sm := band opts (lit 0xffffbfbf);
+    let rm := band opts (lit 0xffffbf9d);
+    let k := (fun (v : V) => cpostSend desc v buf n opts ret);
+    let via := cpostPeer s k;
+    let direct := cpostResolve s name len k;
+    let route := eq name z via (eq len z via direct);
+    let tx := eq nr (lit 0x2c) (eq sm z route (ret refuse)) (ret refuse);
+    let take := cpostReceive desc buf n opts name size ret;
+    let rx := eq rm z take (ret refuse);
+    same nr (lit 0x30) close (eq nr (lit 0x2d) rx tx)
+      (fun (h : E nr (lit 0x30)) =>
+        let w := shut h (lit 0x38) (ret z) (stop z);
+        less two how (ret bad) (eq how one wr rd) (fun (x : L two how) => stop bad)
+          (fun (x : L two how -> PostImpossible) => same how one wr rd (fun (y : E how one) => w)
+            (fun (y : E how one -> PostImpossible) => shut h (lit 0x30) (eq how z (ret z) wr)
+              (same how z (ret z) wr (fun (a : E how z) => stop z) (fun (a : E how z -> PostImpossible) => w)))))
+      (fun (h : E nr (lit 0x30) -> PostImpossible) => same nr (lit 0x2d) rx tx
+        (fun (r : E nr (lit 0x2d)) => same rm z take (ret refuse) (receive r) (fun (a : E rm z -> PostImpossible) => stop refuse))
+        (fun (r : E nr (lit 0x2d) -> PostImpossible) => same nr (lit 0x2c) (eq sm z route (ret refuse)) (ret refuse)
+          (fun (t : E nr (lit 0x2c)) => same sm z route (ret refuse)
+            (fun (m : E sm z) => same name z via (eq len z via direct)
+              (fun (p : E name z) => peer k (send t m))
+              (fun (p : E name z -> PostImpossible) => same len z via direct
+                (fun (l : E len z) => peer k (send t m))
+                (fun (l : E len z -> PostImpossible) => resolve p l k (send t m))))
+            (fun (m : E sm z -> PostImpossible) => stop refuse))
+          (fun (t : E nr (lit 0x2c) -> PostImpossible) => stop refuse)))

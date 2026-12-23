@@ -1,0 +1,328 @@
+import Frame
+import MountLaw
+
+system implements Architecture
+# One private namespace: the writable RAM root and a sealed procfs child.
+# This is also the topology reported by Stat, Storage and /proc/self/mountinfo.
+# /persist is a directory, not a third mount.
+# Private scratch is never returned, and both records are zero-extended.
+space mtReq 32
+space mtResult 544
+
+# Only canonical names of live namespace nodes are inspected. The proc tree
+# is installed during boot, before sealing; no aliases or moves across it.
+proc mntProc node
+local path dir t
+if node == 0 goto no
+path = load64 node
+if path == 0 goto no
+dir = addr nsProc
+t = call nsInside dir path
+return t
+no:
+return 0
+end
+
+# Version 0 ends at param. Copy a possibly partial namespace ID; Linux
+# requires every unknown suffix byte to be zero. Snapshot before output,
+# including for requests that overlap their output buffer.
+proc mtInput req
+local size p endPos t
+p = addr mtReq
+t = call userOk req 4 0
+if t == 0 goto fault
+size = load32 req
+if size < 24 goto bad
+if size > 4096 goto large
+t = call userOk req size 0
+if t == 0 goto fault
+call kZero p 32
+if size > 32 goto tail
+call kCopy p req size
+return 0
+tail:
+call kCopy p req 32
+endPos = req + size
+req = req + 32
+scan:
+if req >= endPos goto ok
+t = load8 req
+if t != 0 goto large
+req = req + 1
+goto scan
+ok:
+return 0
+bad:
+return 0xffffffffffffffea
+large:
+return 0xfffffffffffffff9
+fault:
+return 0xfffffffffffffff2
+end
+
+# Zero denotes a filtered candidate, not a mount. Never inspect a user
+# byte for an empty result; check both slots before writing a pair.
+proc mtShow dst count a b
+local t
+if count == 0 goto empty
+if a != 0 goto first
+if b == 0 goto empty
+a = b
+goto one
+first:
+if count == 1 goto one
+if b == 0 goto one
+t = call userOk dst 16 1
+if t == 0 goto fault
+store64 dst a
+store64 dst b 8
+return 2
+one:
+t = call userOk dst 8 1
+if t == 0 goto fault
+store64 dst a
+return 1
+empty:
+return 0
+fault:
+return 0xfffffffffffffff2
+end
+
+# An explicit parent excludes itself. Unique IDs are consecutive and
+# never reused. Nonzero cursors must be strictly beyond the reserved IDs.
+proc mtList dst count parent last reverse
+local root child t
+if last == 0 goto start
+if last <= 0x80000000 goto bad
+start:
+if parent == 0x80000002 goto empty
+root = 0
+if parent == 0x80000001 goto filter
+if parent != 0xffffffffffffffff goto missing
+root = 0x80000001
+filter:
+child = 0x80000002
+if last == 0 goto order
+if reverse != 0 goto earlier
+if last >= 0x80000002 goto empty
+root = 0
+goto order
+earlier:
+if last <= 0x80000001 goto empty
+if last > 0x80000002 goto order
+child = 0
+order:
+if reverse != 0 goto back
+t = call mtShow dst count root child
+return t
+back:
+t = call mtShow dst count child root
+return t
+empty:
+return 0
+missing:
+return 0xfffffffffffffffe
+bad:
+return 0xffffffffffffffea
+end
+
+# String offsets are relative to str[], with byte zero reserved. Only
+# trusted, NUL-terminated constants of length 2, 5 or 6 are appended. The
+# largest store starts at byte 526; allocated size includes its surplus.
+proc mtText p want bit slot text len
+local t n
+t = want & bit
+if t == 0 goto done
+n = load32 p
+if n < 513 goto bad
+if n > 526 goto bad
+t = p + n
+store64 t text
+t = n - 512
+store32 slot t
+n = n + len
+store32 p n
+done:
+return 1
+bad:
+return 0
+end
+
+# The fixed portion can be truncated. Strings are all-or-EOVERFLOW.
+proc mtCopy frame p
+local dst cap n t
+dst = load64 frame Frame_rsi
+cap = load64 frame Frame_rdx
+n = load32 p
+if n > 531 goto overflow
+if n <= cap goto copy
+if n > 512 goto overflow
+n = cap
+store32 p n
+copy:
+if n == 0 goto done
+t = call userOk dst n 1
+if t == 0 goto fault
+call kCopy dst p n
+done:
+return 0
+overflow:
+return 0xffffffffffffffb5
+fault:
+return 0xfffffffffffffff2
+end
+
+# Supported: SB_BASIC, MNT_BASIC, PROPAGATE_FROM (zero), MNT_ROOT,
+# MNT_POINT, FS_TYPE, MNT_NS_ID, SB_SOURCE and SUPPORTED_MASK. No
+# peer group, propagation master, subtype, option arrays or ID mapping.
+proc mtStat frame want id
+local p t slot name size point len
+p = addr mtResult
+call kZero p 544
+t = want & 0x127f
+store64 p t 8
+t = want & 1
+if t == 0 goto mount
+if id == 0x80000002 goto procfs
+store32 p 1 20
+store64 p 0x1021994 24
+goto mount
+procfs:
+store32 p 2 20
+store64 p 0x9fa0 24
+store32 p 1 32
+mount:
+t = want & 2
+if t == 0 goto ns
+store64 p id 40
+store64 p 0x80000001 48
+store32 p 1 60
+store64 p 0x40000 72
+if id == 0x80000002 goto sealed
+store32 p 1 56
+# Reads do not update the explicit file timestamps (MOUNT_ATTR_NOATIME).
+store64 p 16 64
+goto ns
+sealed:
+store32 p 2 56
+store64 p 31 64
+ns:
+t = want & 64
+if t == 0 goto supported
+store64 p 0x100000001 112
+supported:
+t = want & 4096
+if t == 0 goto strings
+store64 p 0x127f 144
+strings:
+store32 p 512
+t = want & 0x6fb8
+if t == 0 goto finish
+store32 p 513
+if id == 0x80000002 goto procName
+name = 0x7366706d74
+size = 6
+point = 47
+len = 2
+goto append
+procName:
+name = 0x636f7270
+size = 5
+point = 0x636f72702f
+len = 6
+append:
+slot = p + 36
+t = call mtText p want 32 slot name size
+if t == 0 goto overflow
+slot = p + 104
+t = call mtText p want 8 slot 47 2
+if t == 0 goto overflow
+slot = p + 108
+t = call mtText p want 16 slot point len
+if t == 0 goto overflow
+slot = p + 124
+t = call mtText p want 512 slot name size
+if t == 0 goto overflow
+finish:
+t = call mtCopy frame p
+return t
+overflow:
+return 0xffffffffffffffb5
+end
+
+# O_PATH is legal for STATMOUNT_BY_FD. A node-less description need
+# not belong to the root mount. Do not invent an ID for it.
+proc mtQuery frame nr flags
+local p id param fd ns dst count t
+p = addr mtReq
+id = load64 p 8
+param = load64 p 16
+fd = load32 p 4
+ns = load64 p 24
+if nr == 458 goto byId
+if flags == 0 goto byId
+if id != 0 goto bad
+if ns != 0 goto bad
+t = call fdLookup fd
+if t == 0 goto badfd
+t = load64 t
+if t == 0 goto unsupported
+t = call mntProc t
+id = 0x80000001
+if t == 0 goto stat
+id = 0x80000002
+goto stat
+byId:
+if id <= 0x80000000 goto bad
+if fd == 0 goto byNamespace
+if ns != 0 goto bad
+t = call fdLookup fd
+if t == 0 goto badfd
+goto bad
+byNamespace:
+if ns == 0 goto selected
+if ns != 0x100000001 goto missing
+selected:
+if nr == 458 goto list
+if id == 0x80000002 goto stat
+if id != 0x80000001 goto missing
+stat:
+t = call mtStat frame param id
+return t
+list:
+dst = load64 frame Frame_rsi
+count = load64 frame Frame_rdx
+t = call mtList dst count id param flags
+return t
+badfd:
+return 0xfffffffffffffff7
+missing:
+return 0xfffffffffffffffe
+bad:
+return 0xffffffffffffffea
+unsupported:
+return 0xffffffffffffffa1
+end
+
+proc mountCall frame
+local nr flags req t
+nr = load64 frame Frame_rax
+flags = load64 frame Frame_r10
+flags = flags & 0xffffffff
+if flags > 1 goto invalid
+if nr == 457 goto input
+if nr != 458 goto invalid
+t = load64 frame Frame_rdx
+if t > 1000000 goto overflow
+input:
+req = load64 frame Frame_rdi
+t = call mtInput req
+if t != 0 goto done
+t = call mtQuery frame nr flags
+done:
+return t
+invalid:
+return 0xffffffffffffffea
+overflow:
+return 0xffffffffffffffb5
+end

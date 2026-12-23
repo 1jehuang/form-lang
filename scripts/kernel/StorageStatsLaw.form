@@ -1,0 +1,92 @@
+import StorageStatsFlow
+
+# A successful permission check precedes clearing and classifying the actual
+# node. Given those observations, each branch preserves every property of
+# its corresponding output trace. Failure requires neither clear nor probe.
+def StorageMountSelection : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (available memory : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (isProc : V -> (V -> R) -> R)
+    (permit : V -> V -> V -> (V -> R) -> R)
+    (node buf state ok mount : V) (P : R -> Prop),
+  let run := P_storageStats V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    available memory clear isProc permit node buf state;
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let put := fun (offset value : W64) => write64 buf (lit offset) (lit value);
+  let finish := fun (device flags : W64) =>
+    put 0x38 device (put 0x40 0xff (put 0x48 0x1000 (put 0x50 flags (ret zero))));
+  let procView := put 0x0 0x9fa0 (put 0x8 0x1000 (finish 0x2 0x42f));
+  let rootView := put 0x0 0x1021994 (put 0x8 0x1000 (memory (fun (bytes : V) =>
+    write64 buf (lit 0x10) (shr bytes (lit 0xc)) (available (fun (remaining : V) =>
+    let pages := shr remaining (lit 0xc);
+    write64 buf (lit 0x18) pages (write64 buf (lit 0x20) pages (put 0x28 0x10000 (
+    read64 state (lit 0x8) (fun (used : V) =>
+    write64 buf (lit 0x30) (sat (lit 0x10000) used) (finish 0x1 0x420))))))))));
+  let fault := ret (wrap zero (lit 0xe));
+  let check := eq ok zero;
+  let select := eq mount one;
+  let step := fun (act : (V -> R) -> R) (v : V) => forall (k : V -> R), P (k v) -> P (act k);
+  let yes := fun (branch : R -> R -> R) => forall (a b : R), P a -> P (branch a b);
+  let no := fun (branch : R -> R -> R) => forall (a b : R), P b -> P (branch a b);
+  forall (access : step (permit buf (lit 0x78) one) ok)
+    (Goal : Prop) (join :
+    (yes check -> P fault -> P run) ->
+    (no check -> step (clear buf (lit 0x78)) zero -> step (isProc node) mount -> yes select -> P procView -> P run) ->
+    (no check -> step (clear buf (lit 0x78)) zero -> step (isProc node) mount -> no select -> P rootView -> P run) -> Goal), Goal
+
+theorem StorageMountChecked : StorageMountSelection :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (available memory : (V -> R) -> R)
+    (clear : V -> V -> (V -> R) -> R)
+    (isProc : V -> (V -> R) -> R)
+    (permit : V -> V -> V -> (V -> R) -> R)
+    (node buf state ok mount : V) (P : R -> Prop) =>
+  let run := P_storageStats V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+    quot rem read8 read16 read32 read64 write8 write16 write32 write64
+    available memory clear isProc permit node buf state;
+  let zero := lit 0x0;
+  let one := lit 0x1;
+  let put := fun (offset value : W64) => write64 buf (lit offset) (lit value);
+  let finish := fun (device flags : W64) =>
+    put 0x38 device (put 0x40 0xff (put 0x48 0x1000 (put 0x50 flags (ret zero))));
+  let procView := put 0x0 0x9fa0 (put 0x8 0x1000 (finish 0x2 0x42f));
+  let rootView := put 0x0 0x1021994 (put 0x8 0x1000 (memory (fun (bytes : V) =>
+    write64 buf (lit 0x10) (shr bytes (lit 0xc)) (available (fun (remaining : V) =>
+    let pages := shr remaining (lit 0xc);
+    write64 buf (lit 0x18) pages (write64 buf (lit 0x20) pages (put 0x28 0x10000 (
+    read64 state (lit 0x8) (fun (used : V) =>
+    write64 buf (lit 0x30) (sat (lit 0x10000) used) (finish 0x1 0x420))))))))));
+  let fault := ret (wrap zero (lit 0xe));
+  let check := eq ok zero;
+  let select := eq mount one;
+  let step := fun (act : (V -> R) -> R) (v : V) => forall (k : V -> R), P (k v) -> P (act k);
+  let yes := fun (branch : R -> R -> R) => forall (a b : R), P a -> P (branch a b);
+  let no := fun (branch : R -> R -> R) => forall (a b : R), P b -> P (branch a b);
+  fun (access : step (permit buf (lit 0x78) one) ok)
+    (Goal : Prop) (join :
+    (yes check -> P fault -> P run) ->
+    (no check -> step (clear buf (lit 0x78)) zero -> step (isProc node) mount -> yes select -> P procView -> P run) ->
+    (no check -> step (clear buf (lit 0x78)) zero -> step (isProc node) mount -> no select -> P rootView -> P run) -> Goal) =>
+  let choose := fun (id : V) => eq id one procView rootView;
+  let classify := fun (ignored : V) => isProc node choose;
+  let valid := clear buf (lit 0x78) classify;
+  let guard := fun (v : V) => eq v zero fault valid;
+  join
+    (fun (bad : yes check) (h : P fault) => access guard (bad fault valid h))
+    (fun (good : no check) (wipe : step (clear buf (lit 0x78)) zero)
+      (probe : step (isProc node) mount) (hit : yes select) (h : P procView) =>
+      access guard (good fault valid (wipe classify (probe choose (hit procView rootView h)))))
+    (fun (good : no check) (wipe : step (clear buf (lit 0x78)) zero)
+      (probe : step (isProc node) mount) (miss : no select) (h : P rootView) =>
+      access guard (good fault valid (wipe classify (probe choose (miss procView rootView h)))))

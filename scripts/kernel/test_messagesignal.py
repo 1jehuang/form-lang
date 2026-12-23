@@ -109,7 +109,7 @@ class MessageSignal(unittest.TestCase):
                 self.assertTrue(verified)
                 for path, label, old, new in (
                     (source, 'proc ' + proc + ' ', before, after),
-                    (flow, 'def Plan_' + segment + ' ', plan, changed),
+                    (flow, 'def P_' + segment + ' ', plan, changed),
                 ):
                     if old is not None:
                         prefix, marker, tail = path.read_text().partition(label)

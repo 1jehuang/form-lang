@@ -1,7 +1,10 @@
 import Words
 
+def FdLit0x0 : W64 := 0x0
+def FdLit0x1 : W64 := 0x1
+
 # dup2 permits identity. dup3 requires a distinct target and at most O_CLOEXEC.
-def Plan_fdControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -11,8 +14,8 @@ def Plan_fdControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (slotOf : V -> (V -> R) -> R)
     (memSeals recordLock : V -> V -> V -> (V -> R) -> R)
     (num desc op raw value : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit FdLit0x0;
+  let one := lit FdLit0x1;
   let limit := lit 0x100;
   let low := fun (x : V) => band x (lit 0xffffffff);
   let arg := low raw;
@@ -25,10 +28,10 @@ def Plan_fdControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       lt target limit (assign target desc clo finish) (ret target))) invalid;
   let dupThree := eq arg num invalid (eq (low value) z (replace z)
     (eq (low value) (lit 0x80000) (replace one) invalid));
-  # F_SETFL replaces only append and nonblocking on the shared description.
-  let setFlags := eq (band value (lit 0xffee63fc)) z
+  # F_SETFL replaces only append, nonblocking and noatime on the shared description.
+  let setFlags := eq (band value (lit 0xffe863fc)) z
     (read64 desc (lit 0x10) (fun (old : V) =>
-      let flags := bor (band old (lit 0xfffff3ff)) (band value (lit 0xc00));
+      let flags := bor (band old (lit 0xfffbf3ff)) (band value (lit 0x40c00));
       write64 desc (lit 0x10) flags (ret z))) invalid;
   let seals := memSeals desc arg value finish;
   let capacity := ret (lit 0x10000);
@@ -48,7 +51,7 @@ def Plan_fdControl (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (eq arg (lit 0x4) setFlags locks)))))))))
 
 # Only nodes newer than the archive boundary may change permissions.
-def Plan_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -58,7 +61,7 @@ def Plan_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (fsPath : V -> V -> V -> (V -> R) -> R)
     (notify : V -> V -> (V -> R) -> R)
     (ns op dir path mode : V) : R :=
-  let z := lit 0x0;
+  let z := lit FdLit0x0;
   let denied := ret (wrap z (lit 0x1e));
   let change := fun (node perms : V) =>
     read64 ns (lit 0x28) (fun (boundary : V) =>
@@ -77,7 +80,7 @@ def Plan_fdMode (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq op (lit 0x10c) (resolve dir path mode) (resolve (lit 0xffffff9c) dir path))
 
 # UNSHARE checks the leader before visiting even an empty range of slots.
-def Plan_fdRange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdRange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -89,7 +92,7 @@ def Plan_fdRange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (visit : V -> V -> V -> R)
     (first last flags : V) : R :=
   let low := fun (x : V) => band x (lit 0xffffffff);
-  let z := lit 0x0;
+  let z := lit FdLit0x0;
   let bits := low flags;
   let invalid := ret (wrap z (lit 0x16));
   let start := visit (low first) (low last) (band bits (lit 0x4));
@@ -100,7 +103,7 @@ def Plan_fdRange (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (lt (low last) (low first) invalid (eq (band bits (lit 0x2)) z start privateTable)) invalid
 
 # Inclusive upper bound. Marking a slot must not drop the description or its locks.
-def Plan_fdRange_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdRange_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -111,8 +114,8 @@ def Plan_fdRange_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (taskSelf : (V -> R) -> R)
     (visit : V -> V -> V -> R)
     (first last mark : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit FdLit0x0;
+  let one := lit FdLit0x1;
   let next := visit (plus first one) last mark;
   let inspect := slotOf first (fun (slot : V) =>
     read64 slot z (fun (desc : V) => eq desc z next
@@ -123,8 +126,8 @@ def Plan_fdRange_loop (V R : Type1) (lit : W64 -> V) (ret : V -> R)
 # Only descriptor-management operations can bypass the path-only filter.
 def PathSelect (V R : Type1) (lit : W64 -> V) (eq : V -> V -> R -> R -> R)
     (op cmd : V) (raw filtered : R) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit FdLit0x0;
+  let one := lit FdLit0x1;
   let management := eq cmd z raw (eq cmd one raw (eq cmd (lit 0x2) raw
     (eq cmd (lit 0x3) raw (eq cmd (lit 0x406) raw filtered))));
   eq op (lit 0x3) raw (eq op (lit 0x20) raw (eq op (lit 0x21) raw
@@ -146,6 +149,7 @@ def Plan_fdCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (closeRange : V -> V -> V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
     (slotOf : V -> (V -> R) -> R)
+    (query : V -> V -> (V -> R) -> R)
     (inputSize : (V -> R) -> R)
     (localQueued : V -> (V -> R) -> R)
     (memFile extended : V -> (V -> R) -> R)
@@ -179,7 +183,7 @@ def Plan_fdCall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
       (eq op (lit 0x5a) mode (eq op (lit 0x5b) mode (eq op (lit 0x10c) mode
         (lt (lit 0x3) op io lookup))))))))))))))))
 
-def Plan_fdCall_entry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdCall_entry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -194,6 +198,7 @@ def Plan_fdCall_entry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (closeRange : V -> V -> V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
     (slotOf : V -> (V -> R) -> R)
+    (query : V -> V -> (V -> R) -> R)
     (inputSize : (V -> R) -> R)
     (localQueued : V -> (V -> R) -> R)
     (memFile extended : V -> (V -> R) -> R)
@@ -205,7 +210,7 @@ def Plan_fdCall_entry (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (frame : V) : R :=
   Plan_fdCall V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
     quot rem read8 read16 read32 read64 write8 write16 write32 write64
-    assign control entry ioFile rawEntry changeMode openFile closeRange resize slotOf
+    assign control entry ioFile rawEntry changeMode openFile closeRange resize slotOf query
     inputSize localQueued memFile extended userOk syncAll notify dispatch use ctl frame
 
 def Plan_fdCall_selectHandle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
@@ -223,6 +228,7 @@ def Plan_fdCall_selectHandle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (closeRange : V -> V -> V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
     (slotOf : V -> (V -> R) -> R)
+    (query : V -> V -> (V -> R) -> R)
     (inputSize : (V -> R) -> R)
     (localQueued : V -> (V -> R) -> R)
     (memFile extended : V -> (V -> R) -> R)
@@ -234,7 +240,7 @@ def Plan_fdCall_selectHandle (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   let consume := fun (desc : V) => use op num b c d desc;
   PathSelect V R lit eq op (band b (lit 0xffffffff)) (rawEntry num consume) (entry num consume)
 
-def Plan_fdCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -249,6 +255,7 @@ def Plan_fdCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (closeRange : V -> V -> V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
     (slotOf : V -> (V -> R) -> R)
+    (query : V -> V -> (V -> R) -> R)
     (inputSize : (V -> R) -> R)
     (localQueued : V -> (V -> R) -> R)
     (memFile extended : V -> (V -> R) -> R)
@@ -258,8 +265,8 @@ def Plan_fdCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (dispatch : V -> V -> V -> V -> V -> R)
     (use ctl : V -> V -> V -> V -> V -> V -> R)
     (op num b c d desc : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit FdLit0x0;
+  let one := lit FdLit0x1;
   let sign := lit 0x8000000000000000;
   let low := fun (x : V) => band x (lit 0xffffffff);
   let finish := fun (x : V) => ret x;
@@ -292,7 +299,7 @@ def Plan_fdCall_lookup (V R : Type1) (lit : W64 -> V) (ret : V -> R)
         (eq op (lit 0x4a) sync (eq op (lit 0x4b) sync (eq op (lit 0x4d) resizeFile
         (lt op (lit 0x20) (ioFile desc op b c d finish) (control num desc op b c finish))))))))))
 
-def Plan_fdCall_controlIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdCall_controlIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -307,6 +314,7 @@ def Plan_fdCall_controlIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (closeRange : V -> V -> V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
     (slotOf : V -> (V -> R) -> R)
+    (query : V -> V -> (V -> R) -> R)
     (inputSize : (V -> R) -> R)
     (localQueued : V -> (V -> R) -> R)
     (memFile extended : V -> (V -> R) -> R)
@@ -316,8 +324,8 @@ def Plan_fdCall_controlIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (dispatch : V -> V -> V -> V -> V -> R)
     (use ctl : V -> V -> V -> V -> V -> V -> R)
     (num b c desc node kind : V) : R :=
-  let z := lit 0x0;
-  let one := lit 0x1;
+  let z := lit FdLit0x0;
+  let one := lit FdLit0x1;
   let low := fun (x : V) => band x (lit 0xffffffff);
   let notty := ret (wrap z (lit 0x19));
   let fault := ret (wrap z (lit 0xe));
@@ -340,15 +348,23 @@ def Plan_fdCall_controlIO (V R : Type1) (lit : W64 -> V) (ret : V -> R)
           eq requested z (update cleared) (update (bor cleared (lit 0x800)))))));
       let cmd := low b;
       let clo := slotOf num (fun (slot : V) => write64 slot (lit 0x8) (band cmd one) (ret z));
+      let ask := query cmd c ret;
+      let sockets := eq kind (lit 0x9) ask (eq kind (lit 0xb) ask
+        (eq kind (lit 0x10) ask (eq kind (lit 0x18) ask (eq kind (lit 0x19) ask notty))));
+      let internet := eq kind (lit 0x10) ask (eq kind (lit 0xb)
+        (read64 desc (lit 0x8) (fun (sock : V) => read64 sock (lit 0xb0) (fun (tag : V) =>
+          eq tag z ask notty))) notty);
+      let select := eq cmd (lit 0x8915) internet (eq cmd (lit 0x891b) internet sockets);
+      let network := lt cmd (lit 0x8910) notty (lt (lit 0x89ff) cmd notty select);
       let flags := attr desc cmd c ret;
       eq cmd (lit 0x80086601) flags (eq cmd (lit 0x40086602) flags (
       eq cmd (lit 0x5421) nonblocking (eq cmd (lit 0x5450) clo
         (eq cmd (lit 0x5451) clo
           (eq kind (lit 0x14) (tty desc cmd c ret)
-          (eq kind (lit 0x15) (tty desc cmd c ret) (eq cmd (lit 0x541b) available notty)))))))
+          (eq kind (lit 0x15) (tty desc cmd c ret) (eq cmd (lit 0x541b) available network)))))))
 
 # This cut has no terminal call. Preserve the existing observation signature.
-def Plan_fdCall_selectHandle_all (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+def P_fdCall_selectHandle_all (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (eq lt : V -> V -> R -> R -> R)
     (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
     (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
@@ -363,6 +379,7 @@ def Plan_fdCall_selectHandle_all (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (closeRange : V -> V -> V -> (V -> R) -> R)
     (resize : V -> V -> (V -> R) -> R)
     (slotOf : V -> (V -> R) -> R)
+    (query : V -> V -> (V -> R) -> R)
     (inputSize : (V -> R) -> R)
     (localQueued : V -> (V -> R) -> R)
     (memFile extended : V -> (V -> R) -> R)
@@ -374,6 +391,6 @@ def Plan_fdCall_selectHandle_all (V R : Type1) (lit : W64 -> V) (ret : V -> R)
     (op num b c d : V) : R :=
   Plan_fdCall_selectHandle V R lit ret eq lt plus sat wrap mul band bor
     bxor shl shr quot rem read8 read16 read32 read64 write8 write16 write32
-    write64 assign control entry ioFile rawEntry changeMode openFile closeRange resize slotOf inputSize
+    write64 assign control entry ioFile rawEntry changeMode openFile closeRange resize slotOf query inputSize
     localQueued memFile extended userOk syncAll notify dispatch use ctl op num b
     c d

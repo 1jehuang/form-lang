@@ -1,0 +1,277 @@
+import PostMsgLaw
+
+system implements Architecture
+# Serialized, non-reentrant. Only the first 28 bytes are ever copied.
+space postAncillary 32
+
+proc postMessages frame desc
+local hdr opts nr x
+hdr = load64 frame 80
+opts = load64 frame 88
+opts = opts & 0xffffffff
+nr = load64 frame 112
+x = call userOk hdr 56 0
+if x == 0 goto fault
+if nr != 46 goto recv
+x = opts & 0x4040
+if x != opts goto deny
+x = load64 hdr 40
+if x != 0 goto deny
+x = call postAddress desc hdr opts
+return x
+recv:
+if nr != 47 goto deny
+x = opts & 0x40004162
+if x != opts goto deny
+x = call userOk hdr 56 1
+if x == 0 goto fault
+x = call postRecvMsg desc hdr opts
+return x
+fault:
+x = 0 -% 14
+return x
+deny:
+x = 0 -% 95
+return x
+end
+
+proc postAddress desc hdr opts
+local s a n dest
+s = load64 desc 8
+a = load64 hdr
+n = load32 hdr 8
+if a == 0 goto peer
+if n == 0 goto peer
+dest = call postResolve s a n
+goto ready
+peer:
+dest = call postPeer s
+ready:
+if dest > 0xffffffffffffefff goto done
+dest = call postGather desc hdr opts dest
+done:
+return dest
+end
+
+proc postGather desc hdr opts dest
+local v count total data
+v = load64 hdr 16
+count = load64 hdr 24
+total = call namedImport v count 1
+if total > 65536 goto done
+if total > 4096 goto large
+call namedCopy count total 1
+data = addr namedStage
+total = call postCommit desc dest data total opts
+done:
+return total
+large:
+total = 0 -% 90
+return total
+end
+
+# Linux put_cmsg: a short header publishes nothing; a partial body
+# reports its actual length. Return aligned space consumed, capped by room.
+proc postControl desc slot ctrl room
+local s n buf t
+s = load64 desc 8
+t = load64 s 64
+if t == 0 goto empty
+if ctrl == 0 goto short
+if room < 16 goto short
+n = room
+if n <= 28 goto checked
+n = 28
+checked:
+t = call userOk ctrl n 1
+if t == 0 goto fault
+buf = addr postAncillary
+store64 buf n
+store32 buf 1 8
+store32 buf 2 12
+t = load64 slot 16
+store32 buf t 16
+store32 buf 1000 20
+store32 buf 1000 24
+if room < 32 goto partial
+return 32
+partial:
+return room
+empty:
+return 0
+short:
+return 1
+fault:
+t = 0 -% 14
+return t
+end
+
+# Snapshot user metadata before any writes, including aliased iovecs.
+proc postRecvMsg desc hdr opts
+local slot a n ctrl room used count cap t size flags data
+slot = call postPeek desc opts
+if slot == 0 goto done
+if slot > 0xffffffffffffefff goto done
+t = load64 hdr 16
+count = load64 hdr 24
+cap = call namedImport t count 0
+if cap > 65536 goto error
+a = load64 hdr
+n = load32 hdr 8
+if n > 0x7fffffff goto invalid
+t = load64 slot 8
+if n <= t goto bounded
+n = t
+bounded:
+if a != 0 goto name
+n = 0
+name:
+if n == 0 goto control
+t = call userOk a n 1
+if t == 0 goto fault
+control:
+ctrl = load64 hdr 32
+room = load64 hdr 40
+used = call postControl desc slot ctrl room
+if used > 32 goto failed
+size = load64 slot
+flags = opts & 0x40000000
+if cap < size goto trunc
+cap = size
+goto copy
+trunc:
+flags = flags | 32
+copy:
+call postScatter slot count cap
+t = slot + 24
+if n == 0 goto metadata
+call kCopy a t n
+metadata:
+if a == 0 goto ancillary
+t = load64 slot 8
+store32 hdr t 8
+ancillary:
+if used == 0 goto finish
+if used < 28 goto short
+t = 28
+goto emit
+short:
+flags = flags | 8
+if used != 1 goto body
+used = 0
+goto finish
+body:
+t = used
+emit:
+data = addr postAncillary
+call kCopy ctrl data t
+finish:
+store64 hdr used 40
+store32 hdr flags 48
+call postConsume desc opts
+t = opts & 32
+if t == 0 goto copied
+return size
+copied:
+return cap
+done:
+return slot
+failed:
+return used
+error:
+return cap
+invalid:
+t = 0 -% 22
+return t
+fault:
+t = 0 -% 14
+return t
+end
+
+proc postScatter slot count cap
+local data t
+data = addr namedStage
+t = slot + 144
+call kCopy data t cap
+call namedCopy count cap 0
+return 0
+end
+
+# Live packet endpoints, after preflight. Clear stale metadata on reuse.
+proc pairStamp p q head
+local a b t
+b = load64 q 56
+a = load64 p 56
+a = load64 a 65536
+t = load64 b 65536
+a = a | t
+if a != 0 goto sender
+a = 0
+goto stamp
+sender:
+a = call taskPid
+stamp:
+b = b + head
+store32 b a 65544
+return 0
+end
+
+# Only for a live, opted-in record and at least a cmsghdr of writable space.
+proc pairPrefix p base ctrl size opts span
+local t pid uid buf
+t = opts & 2
+pid = load64 p 8
+if t != 0 goto lookup
+pid = pid + 65536
+pid = pid - span
+pid = pid & 65535
+lookup:
+t = base + pid
+pid = load32 t 65544
+uid = 1000
+if pid != 0 goto clip
+uid = 65534
+clip:
+if size <= 28 goto stage
+size = 28
+stage:
+buf = addr postAncillary
+store64 buf size
+store32 buf 1 8
+store32 buf 2 12
+store32 buf pid 16
+store32 buf uid 20
+store32 buf uid 24
+call kCopy ctrl buf size
+return 0
+end
+
+# Snapshot arguments supplied by Local. Rights publishes first to the header.
+proc pairDeliver p ctrl size opts span hdr
+local base used t
+base = load64 p 56
+t = load64 base 65536
+if t != 0 goto enabled
+call msgReceive p ctrl size opts span hdr
+return 0
+enabled:
+used = 0
+if size < 16 goto rights
+call pairPrefix p base ctrl size opts span
+used = size
+if size <= 32 goto rights
+used = 32
+rights:
+t = ctrl + used
+base = size - used
+call msgReceive p t base opts span hdr
+t = load64 hdr 40
+t = t + used
+store64 hdr t 40
+if size >= 28 goto done
+t = load32 hdr 48
+t = t | 8
+store32 hdr t 48
+done:
+return 0
+end

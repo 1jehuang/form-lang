@@ -210,41 +210,49 @@ class UnixMessages(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as tmp:
             root = Path(tmp)
             for name in ('Architecture', 'Local', 'ChannelFlow', 'LocalFlow', 'MessageFlow',
-                         'MessageLaw', 'Frame', 'Words'):
+                         'MessageLaw', 'MultiMsg', 'MultiMsgFlow', 'MultiMsgLaw', 'Frame', 'Words'):
                 shutil.copyfile(HERE / (name + '.form'), root / (name + '.form'))
             profile = root / 'Architecture.form'
             pinned = profile.read_text()
             frame = root / 'frame'
 
-            def check():
-                return subprocess.run([FORM, '--proof-frame', 'Local.form', frame], cwd=root,
+            def check(unit):
+                return subprocess.run([FORM, '--proof-frame', unit + '.form', frame], cwd=root,
                                       capture_output=True, timeout=30)
 
-            valid = check()
-            self.assertEqual(valid.returncode, 0, valid.stderr)
-            original = frame.read_bytes()
-            self.assertTrue(original)
+            active = None
             for declaration, old, new, *paired in changes:
+                unit = 'Local' if declaration.startswith('ArchFlow_local') else 'MultiMsg'
+                filename = unit + '.form'
+                if unit != active:
+                    profile.write_text(pinned)
+                    for source in (filename, 'MessageFlow.form'):
+                        shutil.copyfile(HERE / source, root / source)
+                    valid = check(unit)
+                    self.assertEqual(valid.returncode, 0, valid.stderr)
+                    original = frame.read_bytes()
+                    self.assertTrue(original)
+                    active = unit
                 with self.subTest(declaration=declaration, source=old):
                     profile.write_text(pinned)
-                    code = (HERE / 'Local.form').read_text()
+                    code = (HERE / filename).read_text()
                     self.assertEqual(code.count(old), 1)
-                    (root / 'Local.form').write_text(code.replace(old, new))
+                    (root / filename).write_text(code.replace(old, new))
                     plan = (HERE / 'MessageFlow.form').read_text()
                     if paired:
                         self.assertEqual(plan.count(paired[0]), 1)
                         plan = plan.replace(*paired)
                     (root / 'MessageFlow.form').write_text(plan)
-                    stale = check()
+                    stale = check(unit)
                     self.assertEqual(stale.returncode, 1)
                     digest = re.fullmatch(r'architecture source closure differs; computed SHA256: ([0-9a-f]{64})\n',
                                           stale.stderr.decode())
                     self.assertIsNotNone(digest, stale.stderr)
-                    updated, count = re.subn(r'(?m)^module Local [0-9a-f]{64}$',
-                                             'module Local ' + digest[1], pinned)
+                    updated, count = re.subn(r'(?m)^module ' + unit + r' [0-9a-f]{64}$',
+                                             'module ' + unit + ' ' + digest[1], pinned)
                     self.assertEqual(count, 1)
                     profile.write_text(updated)
-                    rejected = check()
+                    rejected = check(unit)
                     self.assertEqual(rejected.returncode, 1)
                     self.assertEqual(rejected.stderr.decode(),
                                      f'declaration {declaration} failed type checking\n')

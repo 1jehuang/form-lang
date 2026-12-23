@@ -1,0 +1,276 @@
+import PostQueueFlow
+
+# Interpret control as path obligations. A pure read samples the serialized
+# image. Rejection returns discharge the obligation without reaching a cut.
+def PostOK : Prop := forall (P : Prop), P -> P
+def PostFail : Prop := forall (P : Prop), P
+def PostBoth (A B : Prop) : Prop := forall (P : Prop), (A -> B -> P) -> P
+def postBranch (V : Type1) (E : V -> V -> Prop) (x y : V) (a b : V -> Prop) (w : V) : Prop :=
+  PostBoth (E x y -> a w) ((E x y -> PostFail) -> b w)
+
+def postPair (A B : Prop) (a : A) (b : B) : PostBoth A B :=
+  fun (P : Prop) (k : A -> B -> P) => k a b
+
+# Reaching the first cut entails size, write permission and receiver filtering.
+def PostGrant (V : Type1) (E L : V -> V -> Prop) (mem : V -> V -> V) (lit : W64 -> V) (n s target : V) : Prop :=
+  PostBoth (L (lit 0x1000) n -> PostFail) (PostBoth (E (mem s (lit 0x38)) (lit 0x0))
+    (forall (Q : Prop), (E (mem target (lit 0x8)) (lit 0x0) -> Q) ->
+      (E (mem target (lit 0x8)) s -> E (mem target (lit 0x10)) (mem s (lit 0x0)) -> Q) -> Q))
+
+def PostAdmissionLaw : Prop := forall (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (desc dst data bytes opts : V),
+  P_postCommit V (V -> Prop) lit (fun (x w : V) => PostOK) (postBranch V E) (postBranch V L)
+      plus sat wrap mul band bor bxor shl shr
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (size : V) (k : V -> V -> Prop) => fun (w : V) => forall (fresh : V), k fresh w)
+      (fun (a b c : V) (k : V -> V -> Prop) => k a)
+      (fun (src : V) (k : V -> V -> Prop) (w : V) => PostFail)
+      (fun (k : V -> V -> Prop) => k (lit 0x0))
+      (fun (d target src n flags s w : V) => PostGrant V E L mem lit n s target)
+      (fun (a b c d e f w : V) => PostFail)
+      (fun (a b c d e f g w : V) => PostFail) desc dst data bytes opts desc
+
+theorem PostAdmissionChecked : PostAdmissionLaw :=
+  fun (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (desc dst data bytes opts : V) =>
+  let z := lit 0x0;
+  let s := mem desc (lit 0x8);
+  let peer := mem dst (lit 0x8);
+  (postPair ((L (lit 0x1000) bytes) -> PostOK) (((L (lit 0x1000) bytes) -> PostFail) -> (PostBoth ((E (mem s (lit 0x38)) z) -> (PostBoth ((E peer z) -> (PostGrant V E L mem lit bytes s dst)) (((E peer z) -> PostFail) -> (PostBoth ((E peer s) -> (PostBoth ((E (mem dst (lit 0x10)) (mem s z)) -> (PostGrant V E L mem lit bytes s dst)) (((E (mem dst (lit 0x10)) (mem s z)) -> PostFail) -> PostOK))) (((E peer s) -> PostFail) -> PostOK))))) (((E (mem s (lit 0x38)) z) -> PostFail) -> PostOK)))
+    (fun (large : (L (lit 0x1000) bytes)) => (fun (T : Prop) (v : T) => v))
+    (fun (fits : ((L (lit 0x1000) bytes) -> PostFail)) => (postPair ((E (mem s (lit 0x38)) z) -> (PostBoth ((E peer z) -> (PostGrant V E L mem lit bytes s dst)) (((E peer z) -> PostFail) -> (PostBoth ((E peer s) -> (PostBoth ((E (mem dst (lit 0x10)) (mem s z)) -> (PostGrant V E L mem lit bytes s dst)) (((E (mem dst (lit 0x10)) (mem s z)) -> PostFail) -> PostOK))) (((E peer s) -> PostFail) -> PostOK))))) (((E (mem s (lit 0x38)) z) -> PostFail) -> PostOK)
+    (fun (openWr : (E (mem s (lit 0x38)) z)) => (postPair ((E peer z) -> (PostGrant V E L mem lit bytes s dst)) (((E peer z) -> PostFail) -> (PostBoth ((E peer s) -> (PostBoth ((E (mem dst (lit 0x10)) (mem s z)) -> (PostGrant V E L mem lit bytes s dst)) (((E (mem dst (lit 0x10)) (mem s z)) -> PostFail) -> PostOK))) (((E peer s) -> PostFail) -> PostOK)))
+    (fun (free : (E peer z)) => (postPair (L (lit 0x1000) bytes -> PostFail) (PostBoth (E (mem s (lit 0x38)) z) (forall (Q : Prop), (E peer z -> Q) -> (E peer s -> E (mem dst (lit 0x10)) (mem s z) -> Q) -> Q))
+    fits
+    (postPair (E (mem s (lit 0x38)) z) (forall (Q : Prop), (E peer z -> Q) -> (E peer s -> E (mem dst (lit 0x10)) (mem s z) -> Q) -> Q)
+    openWr
+    (fun (Q : Prop) (wild : (E peer z -> Q)) (bound : (E peer s -> E (mem dst (lit 0x10)) (mem s z) -> Q)) => wild free))))
+    (fun (boundPeer : ((E peer z) -> PostFail)) => (postPair ((E peer s) -> (PostBoth ((E (mem dst (lit 0x10)) (mem s z)) -> (PostGrant V E L mem lit bytes s dst)) (((E (mem dst (lit 0x10)) (mem s z)) -> PostFail) -> PostOK))) (((E peer s) -> PostFail) -> PostOK)
+    (fun (same : (E peer s)) => (postPair ((E (mem dst (lit 0x10)) (mem s z)) -> (PostGrant V E L mem lit bytes s dst)) (((E (mem dst (lit 0x10)) (mem s z)) -> PostFail) -> PostOK)
+    (fun (id : (E (mem dst (lit 0x10)) (mem s z))) => (postPair (L (lit 0x1000) bytes -> PostFail) (PostBoth (E (mem s (lit 0x38)) z) (forall (Q : Prop), (E peer z -> Q) -> (E peer s -> E (mem dst (lit 0x10)) (mem s z) -> Q) -> Q))
+    fits
+    (postPair (E (mem s (lit 0x38)) z) (forall (Q : Prop), (E peer z -> Q) -> (E peer s -> E (mem dst (lit 0x10)) (mem s z) -> Q) -> Q)
+    openWr
+    (fun (Q : Prop) (wild : (E peer z -> Q)) (bound : (E peer s -> E (mem dst (lit 0x10)) (mem s z) -> Q)) => bound same id))))
+    (fun (bad : ((E (mem dst (lit 0x10)) (mem s z)) -> PostFail)) => (fun (T : Prop) (v : T) => v))))
+    (fun (other : ((E peer s) -> PostFail)) => (fun (T : Prop) (v : T) => v))))))
+    (fun (shut : ((E (mem s (lit 0x38)) z) -> PostFail)) => (fun (T : Prop) (v : T) => v)))))
+
+# Both reused and fresh slabs require a non-null base, space, an open
+# receiver and a bounded sender address before any record is initialized.
+
+def PostBoundsLaw : Prop := forall (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (desc dst data bytes opts s : V),
+  P_postCommit_reserve V (V -> Prop) lit (fun (x w : V) => PostOK) (postBranch V E) (postBranch V L)
+      plus sat wrap mul band bor bxor shl shr
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (size : V) (k : V -> V -> Prop) => fun (w : V) => forall (fresh : V), k fresh w)
+      (fun (a b c : V) (k : V -> V -> Prop) => k a)
+      (fun (src : V) (k : V -> V -> Prop) (w : V) => PostFail)
+      (fun (k : V -> V -> Prop) => k (lit 0x0))
+      (fun (a b c d e f w : V) => PostFail)
+      (fun (a b c d e f w : V) => PostFail)
+      (fun (target buf n src depth p len w : V) =>
+        PostBoth (E (mem target (lit 0x30)) (lit 0x0))
+          (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E p (lit 0x0) -> PostFail))))
+      desc dst data bytes opts s desc
+
+theorem PostBoundsChecked : PostBoundsLaw :=
+  fun (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (desc dst data bytes opts s : V) =>
+  let z := lit 0x0;
+  let rd := mem dst (lit 0x30);
+  let depth := mem dst (lit 0x20);
+  let len := mem s (lit 0xb0);
+  let p := mem dst (lit 0x28);
+  (postPair ((E rd z) -> (PostBoth ((L depth (lit 0x8)) -> (PostBoth ((L (lit 0x6f) len) -> PostOK) (((L (lit 0x6f) len) -> PostFail) -> (PostBoth ((E p z) -> (forall (fresh : V), (PostBoth ((E fresh z) -> PostOK) (((E fresh z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail)))))))) (((E p z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E p z -> PostFail))))))))) (((L depth (lit 0x8)) -> PostFail) -> (PostBoth ((E (band opts (lit 0x40)) z) -> (PostBoth ((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostOK) (((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostFail) -> PostOK))) (((E (band opts (lit 0x40)) z) -> PostFail) -> PostOK))))) (((E rd z) -> PostFail) -> PostOK)
+    (fun (openRd : (E rd z)) => (postPair ((L depth (lit 0x8)) -> (PostBoth ((L (lit 0x6f) len) -> PostOK) (((L (lit 0x6f) len) -> PostFail) -> (PostBoth ((E p z) -> (forall (fresh : V), (PostBoth ((E fresh z) -> PostOK) (((E fresh z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail)))))))) (((E p z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E p z -> PostFail))))))))) (((L depth (lit 0x8)) -> PostFail) -> (PostBoth ((E (band opts (lit 0x40)) z) -> (PostBoth ((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostOK) (((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostFail) -> PostOK))) (((E (band opts (lit 0x40)) z) -> PostFail) -> PostOK)))
+    (fun (space : (L depth (lit 0x8))) => (postPair ((L (lit 0x6f) len) -> PostOK) (((L (lit 0x6f) len) -> PostFail) -> (PostBoth ((E p z) -> (forall (fresh : V), (PostBoth ((E fresh z) -> PostOK) (((E fresh z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail)))))))) (((E p z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E p z -> PostFail)))))))
+    (fun (large : (L (lit 0x6f) len)) => (fun (T : Prop) (v : T) => v))
+    (fun (shortAddr : ((L (lit 0x6f) len) -> PostFail)) => (postPair ((E p z) -> (forall (fresh : V), (PostBoth ((E fresh z) -> PostOK) (((E fresh z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail)))))))) (((E p z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E p z -> PostFail)))))
+    (fun (need : (E p z)) => (fun (fresh : V) => (postPair ((E fresh z) -> PostOK) (((E fresh z) -> PostFail) -> (PostBoth (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail)))))
+    (fun (oom : (E fresh z)) => (fun (T : Prop) (v : T) => v))
+    (fun (reserved : ((E fresh z) -> PostFail)) => (postPair (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail)))
+    openRd
+    (postPair (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail))
+    space
+    (postPair (L (lit 0x6f) len -> PostFail) (E fresh z -> PostFail)
+    shortAddr
+    reserved)))))))
+    (fun (existsBase : ((E p z) -> PostFail)) => (postPair (E rd z) (PostBoth (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E p z -> PostFail)))
+    openRd
+    (postPair (L depth (lit 0x8)) (PostBoth (L (lit 0x6f) len -> PostFail) (E p z -> PostFail))
+    space
+    (postPair (L (lit 0x6f) len -> PostFail) (E p z -> PostFail)
+    shortAddr
+    existsBase))))))))
+    (fun (full : ((L depth (lit 0x8)) -> PostFail)) => (postPair ((E (band opts (lit 0x40)) z) -> (PostBoth ((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostOK) (((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostFail) -> PostOK))) (((E (band opts (lit 0x40)) z) -> PostFail) -> PostOK)
+    (fun (checkFlags : (E (band opts (lit 0x40)) z)) => (postPair ((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostOK) (((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostFail) -> PostOK)
+    (fun (block : (E (band (mem desc (lit 0x10)) (lit 0x800)) z)) => (fun (T : Prop) (v : T) => v))
+    (fun (again : ((E (band (mem desc (lit 0x10)) (lit 0x800)) z) -> PostFail)) => (fun (T : Prop) (v : T) => v))))
+    (fun (nowait : ((E (band opts (lit 0x40)) z) -> PostFail)) => (fun (T : Prop) (v : T) => v))))))
+    (fun (shut : ((E rd z) -> PostFail)) => (fun (T : Prop) (v : T) => v)))
+
+# Every store (not just the final count store) requires !PEEK and a
+# non-empty queue. Empty and PEEK paths have no memory effects.
+
+def PostConsumeLaw : Prop := forall (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (desc opts : V),
+  P_postConsume V (V -> Prop) lit (fun (x w : V) => PostOK) (postBranch V E) (postBranch V L)
+      plus sat wrap mul band bor bxor shl shr
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) (w : V) => PostBoth
+        (PostBoth (E (band opts (lit 0x2)) (lit 0x0)) (E (mem (mem desc (lit 0x8)) (lit 0x20)) (lit 0x0) -> PostFail)) (q w))
+      desc opts desc
+
+theorem PostConsumeChecked : PostConsumeLaw :=
+  fun (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (desc opts : V) =>
+  let z := lit 0x0;
+  let n := mem (mem desc (lit 0x8)) (lit 0x20);
+  (postPair ((E (band opts (lit 0x2)) z) -> (PostBoth ((E n z) -> PostOK) (((E n z) -> PostFail) -> (PostBoth (PostBoth (E (band opts (lit 0x2)) z) (E n z -> PostFail)) (PostBoth (PostBoth (E (band opts (lit 0x2)) z) (E n z -> PostFail)) PostOK))))) (((E (band opts (lit 0x2)) z) -> PostFail) -> PostOK)
+    (fun (take : (E (band opts (lit 0x2)) z)) => (postPair ((E n z) -> PostOK) (((E n z) -> PostFail) -> (PostBoth (PostBoth (E (band opts (lit 0x2)) z) (E n z -> PostFail)) (PostBoth (PostBoth (E (band opts (lit 0x2)) z) (E n z -> PostFail)) PostOK)))
+    (fun (empty : (E n z)) => (fun (T : Prop) (v : T) => v))
+    (fun (available : ((E n z) -> PostFail)) => (postPair (PostBoth (E (band opts (lit 0x2)) z) (E n z -> PostFail)) (PostBoth (PostBoth (E (band opts (lit 0x2)) z) (E n z -> PostFail)) PostOK)
+    (postPair (E (band opts (lit 0x2)) z) (E n z -> PostFail)
+    take
+    available)
+    (postPair (PostBoth (E (band opts (lit 0x2)) z) (E n z -> PostFail)) PostOK
+    (postPair (E (band opts (lit 0x2)) z) (E n z -> PostFail)
+    take
+    available)
+    (fun (T : Prop) (v : T) => v))))))
+    (fun (peek : ((E (band opts (lit 0x2)) z) -> PostFail)) => (fun (T : Prop) (v : T) => v)))
+
+# Observe arbitrary ordered traces of stores and copies. For each of
+# four combinations only the expected trace is assumed acceptable:
+# initialized header, optional address and payload, then count, never before.
+
+def PostPublishLaw : Prop := forall (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (dst data bytes s depth p len sender start : V)
+    (put move : V -> V -> V -> V -> V) (finish : V -> V -> Prop)
+    (anonymousEmpty : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (anonymousData : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (namedEmpty : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (namedData : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (move (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes)),
+  P_postCommit_allocated V (V -> Prop) lit (fun (x w : V) => finish w x) (postBranch V E) (postBranch V L)
+      plus sat wrap mul band bor bxor shl shr
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) => q)
+      (fun (a b c : V) (q : V -> Prop) (w : V) => q (put w a b c))
+      (fun (size : V) (k : V -> V -> Prop) (w : V) => PostFail)
+      (fun (a b c : V) (k : V -> V -> Prop) (w : V) => k a (move w a b c))
+      (fun (src : V) (k : V -> V -> Prop) (w : V) => PostFail)
+      (fun (k : V -> V -> Prop) => k sender)
+      (fun (a b c d e f w : V) => PostFail)
+      (fun (a b c d e f w : V) => PostFail)
+      (fun (a b c d e f g w : V) => PostFail)
+      dst data bytes s depth p len start
+
+theorem PostPublishChecked : PostPublishLaw :=
+  fun (V : Type1) (lit : W64 -> V) (mem plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (E L : V -> V -> Prop)
+    (dst data bytes s depth p len sender start : V)
+    (put move : V -> V -> V -> V -> V) (finish : V -> V -> Prop)
+    (anonymousEmpty : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (anonymousData : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (namedEmpty : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (namedData : let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+      (finish (put (move (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes)) =>
+  let slot := (plus p (mul (band (plus (mem dst (lit 0x18)) depth) (lit 0x7)) (lit 0x1100)));
+  (postPair ((L len (lit 0x3)) -> (PostBoth ((E bytes (lit 0x0)) -> (finish (put (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) dst (lit 0x20) (plus depth (lit 0x1))) bytes)) (((E bytes (lit 0x0)) -> PostFail) -> (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes)))) (((L len (lit 0x3)) -> PostFail) -> (PostBoth ((E bytes (lit 0x0)) -> (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) dst (lit 0x20) (plus depth (lit 0x1))) bytes)) (((E bytes (lit 0x0)) -> PostFail) -> (finish (put (move (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes))))
+    (fun (anonymous : (L len (lit 0x3))) => (postPair ((E bytes (lit 0x0)) -> (finish (put (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) dst (lit 0x20) (plus depth (lit 0x1))) bytes)) (((E bytes (lit 0x0)) -> PostFail) -> (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) (lit 0x0)) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (fun (zero : (E bytes (lit 0x0))) => anonymousEmpty)
+    (fun (nonzero : ((E bytes (lit 0x0)) -> PostFail)) => anonymousData)))
+    (fun (named : ((L len (lit 0x3)) -> PostFail)) => (postPair ((E bytes (lit 0x0)) -> (finish (put (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) dst (lit 0x20) (plus depth (lit 0x1))) bytes)) (((E bytes (lit 0x0)) -> PostFail) -> (finish (put (move (move (put (put (put start slot (lit 0x0) bytes) slot (lit 0x10) sender) slot (lit 0x8) len) (plus slot (lit 0x18)) (plus s (lit 0x110)) len) (plus slot (lit 0x90)) data bytes) dst (lit 0x20) (plus depth (lit 0x1))) bytes))
+    (fun (zero : (E bytes (lit 0x0))) => namedEmpty)
+    (fun (nonzero : ((E bytes (lit 0x0)) -> PostFail)) => namedData))))
+
+
+# Arbitrary observations distinguish the untouched state from each helper
+# result. Only a disabled sender may reserve untouched. Enabled senders
+# must bind themselves, then reserve on zero or return that exact error.
+def PostAutoLaw : Prop := forall (V : Type1) (lit : W64 -> V) (mem : V -> V -> V)
+    (E call proceed fail : V -> V -> Prop) (mark : V -> V)
+    (desc dst data bytes opts s start : V),
+    (E (mem s (lit 0x40)) (lit 0x0) -> proceed start s) ->
+    ((E (mem s (lit 0x40)) (lit 0x0) -> PostFail) -> call start s) ->
+    (forall (x : V), E x (lit 0x0) -> proceed (mark x) s) ->
+    (forall (x : V), (E x (lit 0x0) -> PostFail) -> fail (mark x) x) ->
+  let bad := fun (a b : V) (k : V -> V -> Prop) (w : V) => PostFail;
+  let store := fun (a b c : V) (q : V -> Prop) (w : V) => PostFail;
+  P_postCommit_allowed V (V -> Prop) lit (fun (x w : V) => fail w x)
+    (postBranch V E) (postBranch V E) mem mem mem mem mem mem mem mem mem
+    bad bad bad bad bad (fun (a b : V) (k : V -> V -> Prop) => k (mem a b))
+    store store store store
+    (fun (a : V) (k : V -> V -> Prop) (w : V) => PostFail)
+    (fun (a b c : V) (k : V -> V -> Prop) (w : V) => PostFail)
+    (fun (src : V) (k : V -> V -> Prop) (w : V) => PostBoth (call w src) (forall (x : V), k x (mark x)))
+    (fun (k : V -> V -> Prop) (w : V) => PostFail)
+    (fun (a b c d e f w : V) => PostFail)
+    (fun (a b c d e src w : V) => proceed w src)
+    (fun (a b c d e f g w : V) => PostFail)
+    desc dst data bytes opts s start
+
+theorem PostAutoChecked : PostAutoLaw :=
+  fun (V : Type1) (lit : W64 -> V) (mem : V -> V -> V)
+    (E call proceed fail : V -> V -> Prop) (mark : V -> V)
+    (desc dst data bytes opts s start : V) =>
+  let z := lit 0x0;
+  let off := E (mem s (lit 0x40)) z;
+  let on := off -> PostFail;
+  let good := fun (x : V) => E x z -> proceed (mark x) s;
+  let error := fun (x : V) => (E x z -> PostFail) -> fail (mark x) x;
+  let cases := forall (x : V), PostBoth (good x) (error x);
+  fun (skip : off -> proceed start s) (bind : on -> call start s)
+      (ok : forall (x : V), good x) (err : forall (x : V), error x) =>
+  postPair (off -> proceed start s) (on -> PostBoth (call start s) cases) skip
+    (fun (enabled : on) => postPair (call start s) cases (bind enabled)
+      (fun (x : V) => postPair (good x) (error x) (ok x) (err x)))

@@ -1,0 +1,215 @@
+import Frame
+import NlSocketLaw
+
+system implements Architecture
+# Guest-local, request/reply NETLINK_ROUTE sockets. 16 records of 512
+# bytes. The OFD owns the record, so fork and dup share both port and
+# reply queue. The final close alone releases the port and the slot.
+# Words: in use, port, type, pending bytes, two buffer preferences,
+# reserved, queued DONE. Reply and deferred DONE start at 64 and 384.
+space nlTable 8192
+space nlAddress 16
+
+proc nlCreate flags style
+local num h endPos key result desc
+num = call fdFree 0
+if num >= 256 goto noFd
+h = addr nlTable
+endPos = h + 8192
+scan:
+key = load64 h
+if key == 0 goto found
+h = h + 512
+if h < endPos goto scan
+return 0xffffffffffffff97
+found:
+flags = flags & 0x80800
+flags = flags | 2
+result = call fdInstall num 0 flags 25
+if result >= 256 goto finish
+desc = call fdEntry num
+call kZero h 512
+store64 h style 16
+store64 h 212992 32
+store64 h 212992 40
+store64 h 1
+store64 desc h 8
+finish:
+return result
+noFd:
+return num
+end
+
+proc nlClose desc
+local h
+h = load64 desc 8
+store64 h 0 8
+store64 h 0
+return 0
+end
+
+proc nlReady desc
+local h n
+h = load64 desc 8
+n = load64 h 24
+if n == 0 goto empty
+return 325
+empty:
+return 260
+end
+
+# Serialized reservation of a nonzero port. Unused rows have port zero.
+proc nlReserve h port
+local p endPos found
+if port == 0 goto busy
+p = addr nlTable
+endPos = p + 8192
+scan:
+found = load64 p 8
+if found == port goto busy
+p = p + 512
+if p < endPos goto scan
+store64 h port 8
+return 0
+busy:
+return 0xffffffffffffff9e
+end
+
+# Prefer the process ID. At most 15 other ports can be occupied, so
+# 16 candidates outside the pid range suffice even with explicit binds.
+proc nlAuto h
+local port rc
+port = load64 h 8
+if port != 0 goto ok
+port = call taskPid
+rc = call nlReserve h port
+if rc == 0 goto ok
+port = 0xffffffef
+probe:
+rc = call nlReserve h port
+if rc == 0 goto ok
+port = port + 1
+if port < 0xffffffff goto probe
+return rc
+ok:
+return 0
+end
+
+# Accept requests to the kernel only. No multicast groups, packet
+# capture, user-to-user transport or host network backend.
+proc nlBind h op buf n
+local t port prev
+if n < 12 goto invalid
+if n > 128 goto invalid
+t = call userOk buf n 0
+if t == 0 goto fault
+t = load16 buf
+if t != 16 goto invalid
+t = load32 buf 8
+if t != 0 goto unsupported
+port = load32 buf 4
+selected:
+if op == 42 goto connect
+prev = load64 h 8
+if prev != 0 goto bound
+if port == 0 goto automatic
+t = call nlReserve h port
+return t
+bound:
+if port != prev goto invalid
+return 0
+connect:
+if port != 0 goto unsupported
+automatic:
+t = call nlAuto h
+return t
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+unsupported:
+return 0xffffffffffffffa1
+end
+
+# A kernel peer has port and group zero even before connect. Report the
+# full size of sockaddr_nl even when the caller provides a shorter span.
+proc nlName h op buf size
+local x n addrBuf
+x = call userOk size 4 1
+if x == 0 goto fault
+n = load32 size
+if n > 0x7fffffff goto invalid
+if n <= 12 goto ready
+n = 12
+ready:
+if n == 0 goto length
+x = call userOk buf n 1
+if x == 0 goto fault
+addrBuf = addr nlAddress
+store64 addrBuf 16
+store32 addrBuf 0 8
+if op != 51 goto publish
+x = load64 h 8
+store32 addrBuf x 4
+publish:
+call kCopy buf addrBuf n
+length:
+store32 size 12
+return 0
+invalid:
+return 0xffffffffffffffea
+fault:
+return 0xfffffffffffffff2
+end
+
+proc nlCall frame
+local op fd a b desc h t
+op = load64 frame Frame_rax
+fd = load64 frame Frame_rdi
+fd = fd & 0xffffffff
+a = load64 frame Frame_rsi
+b = load64 frame Frame_rdx
+if op == 41 goto create
+desc = call fdEntry fd
+if desc == 0 goto badfd
+t = load64 desc 24
+if t != 25 goto notsock
+h = load64 desc 8
+if op == 51 goto name
+if op == 52 goto name
+if op == 42 goto bind
+if op != 49 goto unsupported
+bind:
+b = b & 0xffffffff
+t = call nlBind h op a b
+return t
+name:
+t = call nlName h op a b
+return t
+create:
+if fd != 16 goto family
+t = a & 0xfff7f7f0
+if t != 0 goto invalid
+t = a & 15
+if t == 3 goto protocol
+if t != 2 goto style
+protocol:
+b = b & 0xffffffff
+if b != 0 goto unknown
+t = call nlCreate a t
+return t
+badfd:
+return 0xfffffffffffffff7
+notsock:
+return 0xffffffffffffffa8
+family:
+return 0xffffffffffffff9f
+invalid:
+return 0xffffffffffffffea
+style:
+return 0xffffffffffffffa2
+unknown:
+return 0xffffffffffffffa3
+unsupported:
+return 0xffffffffffffffa1
+end

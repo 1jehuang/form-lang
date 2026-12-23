@@ -141,10 +141,10 @@ class Shm(unittest.TestCase):
                         body.replace(before, after) + '\nend' + tail)
                     plan = (HERE / 'ShmFlow.form').read_text()
                     if old:
-                        head, rest = plan.split('def Plan_' + proc + ' ', 1)
+                        head, rest = plan.split('def P_' + proc + ' ', 1)
                         body, tail = rest.split('\n\n', 1)
                         self.assertIn(old, body)
-                        plan = head + 'def Plan_' + proc + ' ' + body.replace(old, new) + '\n\n' + tail
+                        plan = head + 'def P_' + proc + ' ' + body.replace(old, new) + '\n\n' + tail
                     (root / 'ShmFlow.form').write_text(plan)
                     stale = check()
                     self.assertEqual(stale.returncode, 1)
