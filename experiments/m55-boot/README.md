@@ -45,8 +45,9 @@ python3 -B experiments/m55-boot/crosscheck.py
    before the builder returns the image. The execution checks are not just
    another encoding comparison: [test_boot.py](test_boot.py) changes both
    the reference and the machine bytes to loop instead of returning. The
-   link still passes but execution fails. Even an extra peer read with the
-   right result, instruction count and return fails the access contract.
+   link still passes but execution fails. Even an extra peer read or a
+   repeated identical resume-token store with the right result, instruction
+   count and return fails the access contract.
 5. [run.py](run.py) checks the paused QEMU guest's image, stack and inputs
    before starting it. The guest must clear stale words, select the expected
    token, preserve both guards and return to the caller's wait instruction.
@@ -56,14 +57,17 @@ python3 -B experiments/m55-boot/crosscheck.py
 6. [crosscheck.py](crosscheck.py) sends identical bytes and inputs through
    QEMU and a [minimal Renode core](core.repl). After two caller instructions,
    Renode steps from `0x50` until the first return to `0x48`, with a hard
-   stop after 65 body instructions. It checks every PC, the instruction
-   counter, r12, SP, LR, all 180 code bytes and eight data words at each
-   boundary. This includes the clear at `0x7c` before dispatch can mask an
-   error. It also checks the address and value registers for each store and
-   the address and loaded value for each read. These are **observed operands
-   and effects**, not bus events or hardware cycle counts. A separate WFI
+   stop after 65 body instructions. It takes r0–r11 from the first frame,
+   then predicts every register transition through return. Each frame must
+   also match the expected r12, SP, LR, PC, instruction count, all 180 code
+   bytes and eight data words. This includes the last loop test at `0x68`
+   and the clear at `0x7c`, before dispatch can mask an error. The checker
+   verifies the address and value registers for each store and the address
+   and loaded value for each read. These are **observed operands and effects**,
+   not status flags, bus events or hardware cycle counts. A separate WFI
    step must reach `0x4a`. [Trace tests](test_crosscheck.py) reject missing
-   frames, bad operands and transient changes even with a correct final RAM.
+   frames, bad operands and transient changes such as a nonzero r6 at the
+   final zero test, even when the final RAM is correct.
 
 ## Proved in Form for the 100-byte body
 

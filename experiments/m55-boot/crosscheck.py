@@ -58,6 +58,12 @@ def check_trace(image, before, raw):
         raise ValueError('missing, extra or partial Renode frame')
     frames = list(FRAME.iter_unpack(raw))
 
+    # Initial r0..r11 are unconstrained. From then on, even a transient
+    # change to a counter or comparison input would invalidate the path.
+    regs = list(frames[0][:12])
+    setup = {0x50: (0, 2), 0x54: (1, 4), 0x58: (4, 1), 0x5c: (5, 0), 0x60: (6, 4),
+             0x64: (7, 2), 0x7c: (0, 2), 0x80: (1, 1), 0x84: (2, 0), 0x8c: (3, 3)}
+
     # Access evidence is register operands and effects, not a bus trace.
     # Each access uses r12 + 4 * r[index]: check index register, word number,
     # destination/source register and (for stores) the value before the step.
@@ -89,6 +95,19 @@ def check_trace(image, before, raw):
             if frame[index] != word or frame[source] != value:
                 raise ValueError(f'step {i}: wrong store address or value')
             words[word] = value
+
+        if frame[:12] != tuple(regs):
+            raise ValueError(f'step {i}: unexpected register state at PC {pc:#x}')
+        if pc in setup:
+            reg, value = setup[pc]
+            regs[reg] = value
+        elif pc == 0x70:
+            regs[7] = next_clear
+        elif pc == 0x74:
+            regs[6] = 6 - next_clear
+        elif pc in loads:
+            _, word, dest = loads[pc]
+            regs[dest] = words[word]
     return len(frames) - 1
 
 

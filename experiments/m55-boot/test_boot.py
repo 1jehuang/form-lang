@@ -91,6 +91,7 @@ class BootTests(unittest.TestCase):
             (0xa4, '704700bf'),  # return early after the right result
             (0xac, '002500bf'),  # same fallthrough and RAM, one extra instruction
             (0xac, '5cf82140'),  # extra peer read, same count, return and RAM
+            (0xac, '4cf82020'),  # repeat the request store, same count, return and RAM
         ]
         for pc, replacement in changes:
             changed = bytearray(self.data)
