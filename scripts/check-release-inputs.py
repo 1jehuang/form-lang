@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CATALOG = 'config/runtime-policies.json'
 TOY = 'demo-copy/toy-v6/exact-scope'
 # Original toy object serialized with json.dumps(sort_keys=True).
-TOY_METADATA = '1488e3eb86ddec093c0ff994a7b2d135743fca8af07bae8983d9b4dfc7816f28'
+TOY_METADATA = 'f2fab0a05581f2cde76bc9cc1a2be112c9cbb3fca4d929263c591219aa16ffd7'
 LEGACY = [f'FormLang/Release{s}.form' for s in
           ('Witness', 'Demo', 'Rules', 'ToyCost', 'Toy', '', 'Memory', 'Data')]
 LEGACY += [CATALOG, 'bootstrap/release.form']
@@ -81,8 +81,8 @@ def closure(root, sources):
     return sorted(seen)
 
 
-def check_spec(rev, key, spec):
-    fields = {'policy', 'scope', 'runtime', 'metrics', 'assumptions', 'proofs', 'inputs'}
+def check_spec(rev, key, spec, core):
+    fields = {'policy', 'architecture', 'scope', 'runtime', 'metrics', 'assumptions', 'proofs', 'inputs'}
     require(re.fullmatch(r'[A-Za-z0-9_./-]+', key) and isinstance(spec, dict)
             and set(spec) == fields, f'invalid registry entry: {key}')
     for field in ('metrics', 'assumptions', 'proofs', 'inputs'):
@@ -93,6 +93,7 @@ def check_spec(rev, key, spec):
             and spec['scope'].strip(), f'{key}: invalid runtime or scope')
     policy = re.fullmatch(QUALIFIED, spec['policy'])
     require(policy, f'{key}: invalid policy')
+    require(re.fullmatch(STEM, spec['architecture']), f'{key}: invalid architecture')
     require(len(spec['proofs']) <= 32 and len(spec['inputs']) <= 123,
             f'{key}: larger than the native registry bounds')
     require('Witness' not in (s[66:] for s in spec['inputs']), f'{key}: reserved root name')
@@ -109,6 +110,7 @@ def check_spec(rev, key, spec):
         digest, stem = match.groups()
         require(stem not in sources, f'{key}: duplicate input: {stem}')
         sources[stem] = reviewed(rev, f'FormLang/{stem}.form', digest)
+    require(core <= sources.keys(), f'{key}: missing pinned release semantics')
     require(sum(map(len, sources.values())) < 1048576, f'{key}: closure exceeds host limit')
     require(list(sources) == closure(policy[1], sources),
             f'{key}: inputs are not the exact sorted import closure')
@@ -128,13 +130,17 @@ def main():
     for i, path in enumerate(LEGACY, 170):
         require(host[str(i)] == path, f'unexpected host path at {i}')
         files[path] = reviewed(rev, path, host[str(i + 10)])
+    require(host['469'] == 'demoArch' and host['470'] == 'FormLang/ReleaseSeal.form',
+            'unexpected toy architecture or release seal')
+    reviewed(rev, host['470'], host['480'])
+    core = {Path(host[str(i)]).stem for i in (175, 176, 177, 470)}
     catalog = json.loads(files[CATALOG].decode(), object_pairs_hook=unique)
     require(isinstance(catalog, dict) and TOY in catalog, 'missing toy spec')
     toy = json.dumps(catalog.pop(TOY), sort_keys=True).encode()
     require(hashlib.sha256(toy).hexdigest() == TOY_METADATA, 'changed toy metadata')
     require(catalog, 'missing reviewed non-toy specs')
     for key, spec in catalog.items():
-        check_spec(rev, key, spec)
+        check_spec(rev, key, spec, core)
     print(f'Release input provenance matches {rev}: toy and {len(catalog)} additional specs')
 
 

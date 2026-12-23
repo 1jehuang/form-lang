@@ -12,11 +12,11 @@ Row `015` of `bootstrap/host.txt` defines `./form --version`:
 Form 0.5.0 (Linux x86-64 host, RV64 development compiler and x86-64 SysV objects)
 ```
 
-This private development build is unpublished. It retains the proof defaults
-of the private `v0.4.0` release and adds `--base arg3` for SysV objects,
-[indexed proof data](FORM-LANGUAGE.md#indexed-church-data), result-driven
-argument inference and scoped `assumption`. Neither version certifies a
-kernel, host build or real hardware. Pin the compiler independently.
+Form 0.5.0 retains the proof defaults of 0.4.0. It adds [static work
+reports](#inspect-work-without-running-a-program), [result-only contracts](FORM-LANGUAGE.md#executable-semantics),
+`--base arg3` for SysV objects, [indexed proof data](FORM-LANGUAGE.md#indexed-church-data),
+result-driven argument inference and scoped `assumption`. The version does
+not certify a kernel, host build or real hardware. Pin the compiler independently.
 
 The kit's `REVISION` is a separate manifest digest. Before 1.0, bump minor for
 new features or incompatible grammar, proof or ABI changes and patch for
@@ -32,6 +32,7 @@ parent for the destination. Only after two archives match does it retain
 
 | Command | Result |
 | --- | --- |
+| `./form --cost FormLang/ResultLoop.form` | Check proofs and print [work without execution](#inspect-work-without-running-a-program). |
 | `./form --check examples/image.form` | Check declarations without writing a file. Fails on an empty proof job list. |
 | `./form --filter FormLang/DiagramRender.form examples/mermaid/tiny.mmd` | Write checked raw bytes to stdout (full checkout). See [byte filters](#checked-byte-filters). |
 | `./form examples/double.form double.elf` | Bare-metal RV64 ELF, not a Linux program. Same as `--kind elf`. |
@@ -42,13 +43,14 @@ parent for the destination. Only after two archives match does it retain
 | `./form --rebuild form.next --reference form` | Rebuild the Linux host and require byte equality before replacing `form.next`. |
 
 All ordinary modes require [proof linkage](FORM-LANGUAGE.md)
-for executable input: a strict v2 system, an affine result check or a
-whole-ISA image theorem. Declaration libraries need no such link. This is
+for executable input: a strict v2 system, an affine result check, a
+whole-ISA image theorem or a [full-state proof, with optional exact cost](FORM-LANGUAGE.md#executable-semantics).
+Declaration libraries need no such link. This is
 not a general guarantee about emitted code or external assemblers.
 
 [Architecture checks](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
-run automatically on `system implements Model` for `--check`, `--proof-frame`
-and `--assembly`. A builder can also require a strict profile, its SHA-256
+run automatically on `system implements Model` for `--check`, `--proof-frame`,
+`--cost` and `--assembly`. A builder can also require a strict profile, its SHA-256
 (`pin`) and the full ordered module list:
 `./form --check --architecture "2:$pin A B" A.form`. Repeat for each linked
 root. A missing marker, stale import or downgrade to a partial v1 profile
@@ -62,7 +64,7 @@ Plain systems and `architecture 1` require the flag. For v1 use
 an unprefixed digest if pinning. The option cannot accompany a `2:` pin,
 weaken v2, bypass supplied proofs or remove the declaration requirement
 for `--check`. It is unavailable for `--build`, `--port`, `--rebuild`,
-`--bare-request` and control modes. Bare requests only transport input,
+`--bare-request`, `--cost` and control modes. Bare requests only transport input,
 and bare execution has no opt-out. Internal trusted modules in `--rebuild`
 are an exception to ordinary admission.
 
@@ -75,9 +77,81 @@ A successful build **can replace an output**. For fresh-only exports and
 bootstrap use new paths. See [self-hosting and audit](#reproduce-a-checkout),
 [bare requests](FORM-BARE.md) and [certification](RUNTIME-RELEASE.md).
 
+## Inspect work without running a program
+
+```sh
+./form --cost FormLang/ResultSum.form
+./form --cost FormLang/ResultBranch.form
+./form --cost FormLang/ResultLoop.form
+./form --cost --kind elf FormLang/ResultLoop.form
+./form --cost --object leaf --return 6 --homes 6:rax,7:r10 FormLang/ProgramLeaf.form
+./form --cost --object leaf --return 6 --homes stack FormLang/ProgramLeaf.form
+```
+
+The compiler **checks the link first** and analyzes the resulting control
+flow without executing the guest. Give no output filename, `--reference`
+or `--unverified`. With no target option (or `--kind form` for row code)
+the report describes the lowered Form ISA. For the countdown it includes:
+
+```text
+n = input.r0
+  instructions=7+8*n loads=0 stores=0 branches=2+3*n flushes=0 read_bytes=0 write_bytes=0
+```
+
+Here `n` is an unsigned input word. The expressions are mathematical
+counts, not wrapping machine products. For example, 3 yields 31 Form
+instructions and 11 branches. The [optional price proof](../FormLang/ProgramLoopCost.form)
+checks this cost for every input. The [result-only program](../FormLang/ResultLoop.form)
+proves termination and the final state without specifying the bill.
+
+**How to read a report**
+
+* `rows`, scalar registers and vector groups describe the static image.
+  A successful visit charges one instruction. Tests and jumps also charge
+  a branch. A vector memory operation transfers four words (32 bytes).
+  Byte counts are access widths, not distinct addresses or cache lines.
+  Memory sites list the addressing register and unit at each static PC,
+  not a promise that the site is reached.
+* `exact` is a fixed count. A single split can yield two counts, guarded
+  by an input or the value of a register **at the test** (`r3@pc5`).
+  A loop with one repeating arm can yield a base plus a cost for each
+  return to the test. Only recognized countdowns substitute the input for
+  that count. A formula in `k` does not by itself imply termination.
+* For a forward graph with several decisions, bounds are per component.
+  Different paths can attain different extrema and some paths may be
+  infeasible. For more complex loops the report may infer **no finite
+  bound**. Use the printed per-PC contributions and successor PCs: add
+  `fixed` once and each row once per visit. The exit PC equals `rows`.
+  These estimates concern successful paths. An image-link theorem alone
+  is not a proof that any path reaches the exit.
+
+**Native work** is separate. `--kind elf` covers validated scalar RV64
+payloads including the final ECALL, not boot, trap handling or mixed RVV.
+`--object` uses the x86-64 object decoder and the selected ABI and homes.
+`text_bytes` counts the whole text; `executed_code_bytes` counts visited
+instructions' lengths, including repeats. Native read/write bytes include
+stack traffic. `stack_bytes` is the frame reservation, excluding the return
+address. The stack traffic counts the RET read; spill traffic excludes fixed
+ABI work and result moves. Simple paths for the leaf above illustrate this:
+
+| Placement | Native instructions | Text bytes | Frame bytes | Stack bytes read / written | Spill bytes read / written |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `6:rax,7:r10` | 16 | 45 | 48 | 56 / 48 | 0 / 0 |
+| `stack` | 38 | 81 | 216 | 32 / 232 | 16 / 16 |
+
+For a checked system procedure, try `./form --cost examples/flow/Count.form`
+in the full checkout. This reports the x86-64 instructions emitted locally
+**per visit** of each normalized statement and the procedure's local frame.
+Count calls, loops and callee bodies separately. Raw machine interfaces
+are not priced. A frame size is not a whole-call-tree stack bound.
+
+This is neither a cycle estimate nor a certificate. It does not model cache
+misses, speculation or elapsed time. See [the proof boundary](FORM-COMPILER.md#static-work-from-the-image)
+and [checked machine transfer](MACHINE-PROOFS.md#costed-program-transfer).
+
 ## SysV leaf objects
 
-`./form --object SYMBOL [--base WORD|arg3] [--return R[,S]] [--reference FILE] SOURCE.form OUTPUT.o`
+`./form --object SYMBOL [--base WORD|arg3] [--return R[,S]] [--homes MAP|stack] [--reference FILE] SOURCE.form OUTPUT.o`
 checks the source and emits an x86-64 ELF relocatable. An optional reference
 must match the **entire object** before publication. Return values are virtual
 registers, not argument positions. A single result can name any used register
@@ -98,6 +172,28 @@ memory, and account for native word sizes and alignment.
 * Placement and ABI options do not change the Form ISA seen by `@image`.
   A checked row theorem is not a proof of the native lowering. The kernel
   builds also check the complete object against an independent reference.
+
+**Control placement.** Without `--homes` the existing deterministic allocator
+chooses the homes. With a map, each listed virtual register must occupy
+the requested physical register; the allocator fills unlisted homes around
+the pins. With `stack` the compiler must use the spill implementation even
+if direct placement fits. For example, build the same two Form instructions
+two ways:
+
+```sh
+./form --object leaf --return 6 --homes '6:rax,7:r10' FormLang/ProgramLeaf.form direct.o
+./form --object leaf --return 6 --homes stack FormLang/ProgramLeaf.form spilled.o
+```
+
+Use a comma-separated list with no spaces: a canonical decimal index
+(0–26, used by the program), a colon and one of `rax rcx rdx rbx rbp rsi
+rdi r8 r9 r10 r11 r12`. Mentioned argument registers 0–5 keep their SysV
+homes (`rdi rsi rdx rcx r8 r9`); a single non-argument result has home `rax`.
+With `--base arg3` neither `rdx` nor `stack` is available. Duplicate,
+conflicting, unused or impossible pins are errors, **not** hints to ignore
+or a reason to switch to spills. The object checker compares decoded
+placement with a separately retained request. This option is for direct
+`--object` builds, not `--assembly`. See [the two actual bills](MACHINE-PROOFS.md#costed-program-transfer).
 
 ## Checking emitted code
 
@@ -122,6 +218,8 @@ are distinct failures. In the checkout, run the admission and fault tests:
 
 ```sh
 python3 scripts/test-verified-default.py
+python3 scripts/test-program.py
+python3 scripts/test-form-homes.py
 python3 scripts/test-rv64-link.py
 python3 scripts/test-x64-link.py
 ```
@@ -134,7 +232,8 @@ RV64 seed used for differential testing. The Form Kernel publisher separately
 checks the [linked x86-64 code](MACHINE-PROOFS.md#native-linked-x86-64) with
 Form and requires [whole-object execution proofs](MACHINE-PROOFS.md#native-scalar-sysv-objects)
 and [RV64 payload proofs](MACHINE-PROOFS.md#native-scalar-rv64) for four
-scalar leaves. None reinstates missing source proofs for unverified inputs.
+scalar leaves. It also checks [costed transfer examples](MACHINE-PROOFS.md#costed-program-transfer).
+None reinstates missing source proofs for unverified inputs.
 
 Separately, [Target.check](../FormLang/Machine/Target.lean) checks canonical
 ISA rows against a scalar RV64 ELF or a named SysV object. On success,
@@ -290,6 +389,10 @@ It checks the running host against `bootstrap/form.sha256` and all of
 `form2` before executing it with an empty environment. `form3` must match
 too. After backend or module changes use `--rebuild` without a reference
 until successive hosts agree. The first may still use old code or slots.
+`--rebuild OUT` also publishes `OUT.isa`: the exact module bundle
+(`id`, word count, ISA words, ending with id 0 and the resource cells) that
+the Linux backend translated. [check-linux-pin.py](../scripts/check-linux-pin.py)
+compares module 17 in that file with the rows pinned by `@image`.
 
 When updating a reviewed, independently reproduced `form`, maintainers
 write `sha256sum form > bootstrap/form.sha256` from the checkout root.
@@ -381,16 +484,20 @@ PATH='' ./form --package kit.sha256 form-linux-x86_64.tar.gz
    record boundaries and the final padding. The reader rejects even a
    decompressible alternative encoding of the same bytes.
    Limits: 4096 entries, 99-byte full names, 6,400,000 bytes per hashed file,
-   24 MiB of USTAR including headers and padding, 19 MiB of gzip
+   40 MiB of USTAR including headers and padding, 36 MiB of gzip
    including framing. Inputs must be nonempty regular files. The packager
    keeps the exact hashed octets in packed words within the same host RAM.
-   The wire uses 512 KiB windows; crossing a window does not end a header,
-   run or trailer.
+   The USTAR and gzip streams use separate 512 KiB windows. Crossing a
+   window does not end a header, run or trailer.
 3. [Readback](../bootstrap/untar.form) checks framing, CRC, the full expanded
    length, headers, padding and every payload byte against the retained inputs.
    Only the decoded bytes go to [the kit runner](../bootstrap/kitrun.form). It extracts into a
-   private sibling, bootstraps, audits with `form3` and checks `examples/mixed.form`
-   in an empty environment. Child completion, modes and cleanup must pass
+   private sibling. A private child checks the toy architecture guard and
+   the typed `RApproval` for each other registered architecture and runtime
+   setting. A type-correct policy module paired with the wrong architecture
+   fails here. This checks policy bindings, not a certificate for a new
+   candidate. The runner bootstraps, audits with `form3` and checks
+   `examples/mixed.form` with an empty environment. Child completion, modes and cleanup must pass
    before exclusive publication. This reader is not for arbitrary archives.
 
 Use a trusted, executable output filesystem, procfs, fork/exec, open standard

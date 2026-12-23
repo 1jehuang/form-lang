@@ -1,0 +1,295 @@
+import ProgramWalkLaws
+import RvPrice
+
+# Quote each reachable PC with the actual reduced prStep, label and sheet entry.
+# reg maps source indices to physical registers (including the +5 bias).
+# valid/word bound the encodings. Access restricts RAM to mapped, safe cells.
+def PrRVRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (step : ProgStep) (u : RVAction) : Prop :=
+  forall (F : ProgStep -> RVAction -> Prop),
+    (forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x)))) ->
+    (forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b)))) ->
+    (forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b)))) ->
+    (forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a)))) ->
+    (forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b)))) ->
+    (F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence)) ->
+    (forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target))) ->
+    (forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target))) ->
+    F step u
+
+def PrRVTable (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (l : RVSheet) (p : Program) (live : Nat -> ProgState -> Prop) : Prop :=
+  forall (pc : Nat) (s : ProgState), live pc s -> forall (Z : Prop),
+    (forall (idx wire bytes : XTape) (u : RVAction),
+      l idx (lab pc) (lab (succ pc)) wire bytes u ->
+      PrRVRow reg lit lab valid word access pc s (prStep p pc s) u -> Z) ->
+    (Eq ProgStep (prStep p pc s) prStuck -> Z) -> Z
+
+def PrRVClosed (p : Program) (live : Nat -> ProgState -> Prop) : Prop := forall (pc j : Nat) (s t : ProgState) (c : Cost),
+  live pc s -> Eq ProgStep (prStep p pc s) (prGo j t c) -> live j t
+
+def PrRVLaws (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (inv : ProgState -> M -> R -> Prop) (valR : N -> W -> Prop) : Prop := forall (Z : Prop),
+  ((forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (a : Nat), valid a -> valR (prRead s a) (rvGet W M R e (reg a) r)) ->
+    (forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (d : Nat), valid d -> forall (x : N) (v : W), valR x v -> inv (prSet s d x) m (rvPut W M R e (reg d) v r)) ->
+    (forall (x : N), word x -> valR x (rvLit W M R e (lit x))) ->
+    (forall (x y : N) (v w : W), valR x v -> valR y w -> valR (prAdd x y) (rvAlu W M R e b01 v w)) ->
+    (forall (x y : N) (v w : W), valR x v -> valR y w -> valR (prSub x y) (rvLt W M R e v w W (rvLit W M R e xZero) (rvAlu W M R e b02 v w))) ->
+    (forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (x : N) (v : W), access s x -> valR x v -> valR (prLoad s x) (rvLoad W M R e m (rvCell W M R e v))) ->
+    (forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (x y : N) (v w : W), access s x -> valR x v -> valR y w -> inv (prStore s x y) (rvStore W M R e m (rvCell W M R e v) w) r) ->
+    (forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (x : N) (v w : W), access s x -> valR x v -> RVSafe W M R e zone m (rvStore W M R e m (rvCell W M R e v) w)) ->
+    (forall (x : N) (v : W), valR x v -> forall (j k : Nat), RVSame W (loc (lab (pick Nat (neq x nz) j k))) (rvEq W M R e v (rvLit W M R e xZero) W (loc (lab j)) (loc (lab k)))) -> Z) -> Z
+
+def PrRVEffect (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (lab : Nat -> XTape) (inv : ProgState -> M -> R -> Prop)
+    (pc : Nat) (m : M) (r : R) (u : RVAction) (j : Nat) (t : ProgState) (c : Cost) : Prop :=
+  forall (Z : Prop), (forall (a : M) (b : R), inv t a b -> RVSafe W M R e zone m a ->
+    RVDone W M R e loc u m r (loc (lab pc)) (loc (lab (succ pc))) a b (loc (lab j)) -> Z) -> Z
+
+theorem prRVSingle (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (inv : ProgState -> M -> R -> Prop) (valR : N -> W -> Prop) (laws : PrRVLaws W M R e zone loc reg lit lab valid word access inv valR)
+    (pc : Nat) (s : ProgState) (m : M) (r : R) (h : inv s m r) (step : ProgStep) (u : RVAction)
+    (row : PrRVRow reg lit lab valid word access pc s step u) :
+    prStepRec (fun (v : ProgStep) => Prop) Truth (PrRVEffect W M R e zone loc lab inv pc m r u) step :=
+  let F := fun (v : ProgStep) (act : RVAction) => prStepRec (fun (w : ProgStep) => Prop) Truth (PrRVEffect W M R e zone loc lab inv pc m r act) v;
+  laws (F step u) (fun
+    (rd : forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (a : Nat), valid a -> valR (prRead s a) (rvGet W M R e (reg a) r))
+    (wr : forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (d : Nat), valid d -> forall (x : N) (v : W), valR x v -> inv (prSet s d x) m (rvPut W M R e (reg d) v r))
+    (imm : forall (x : N), word x -> valR x (rvLit W M R e (lit x)))
+    (opAdd : forall (x y : N) (v w : W), valR x v -> valR y w -> valR (prAdd x y) (rvAlu W M R e b01 v w))
+    (opSub : forall (x y : N) (v w : W), valR x v -> valR y w -> valR (prSub x y) (rvLt W M R e v w W (rvLit W M R e xZero) (rvAlu W M R e b02 v w)))
+    (load : forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (x : N) (v : W), access s x -> valR x v -> valR (prLoad s x) (rvLoad W M R e m (rvCell W M R e v)))
+    (store : forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (x y : N) (v w : W), access s x -> valR x v -> valR y w -> inv (prStore s x y) (rvStore W M R e m (rvCell W M R e v) w) r)
+    (safe : forall (s : ProgState) (m : M) (r : R), inv s m r -> forall (x : N) (v w : W), access s x -> valR x v -> RVSafe W M R e zone m (rvStore W M R e m (rvCell W M R e v) w))
+    (branch : forall (x : N) (v : W), valR x v -> forall (j k : Nat), RVSame W (loc (lab (pick Nat (neq x nz) j k))) (rvEq W M R e v (rvLit W M R e xZero) W (loc (lab j)) (loc (lab k))))
+    => row F
+    # literal
+    (fun (d : Nat) (vd : valid d) (x : N) (vx : word x) (Z : Prop) (out : forall (ma : M) (rb : R), inv (prSet s d x) ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvPlain (rvPlanLiteral (reg d) (lit x))) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab (succ pc))) -> Z) =>
+      out m (rvPut W M R e (reg d) (rvLit W M R e (lit x)) r) (wr s m r h d vd x (rvLit W M R e (lit x)) (imm x vx)) (rvNoWrite W M R e zone m)
+        (fun (K : M -> R -> W -> Prop) (q : K m (rvPut W M R e (reg d) (rvLit W M R e (lit x)) r) (loc (lab (succ pc)))) => q))
+    # addRow
+    (fun (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b) (Z : Prop) (out : forall (ma : M) (rb : R), inv (prSet s d (prAdd (prRead s a) (prRead s b))) ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab (succ pc))) -> Z) =>
+      out m (rvPut W M R e (reg d) (rvAlu W M R e b01 (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r)) r) (wr s m r h d vd (prAdd (prRead s a) (prRead s b)) (rvAlu W M R e b01 (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r)) (opAdd (prRead s a) (prRead s b) (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r) (rd s m r h a va) (rd s m r h b vb))) (rvNoWrite W M R e zone m)
+        (fun (K : M -> R -> W -> Prop) (q : K m (rvPut W M R e (reg d) (rvAlu W M R e b01 (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r)) r) (loc (lab (succ pc)))) => q))
+    # subRow
+    (fun (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b) (Z : Prop) (out : forall (ma : M) (rb : R), inv (prSet s d (prSub (prRead s a) (prRead s b))) ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvPlain (rvPlanSub (reg d) (reg a) (reg b))) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab (succ pc))) -> Z) =>
+      out m (rvPut W M R e (reg d) (rvLt W M R e (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r) W (rvLit W M R e xZero) (rvAlu W M R e b02 (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r))) r) (wr s m r h d vd (prSub (prRead s a) (prRead s b)) (rvLt W M R e (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r) W (rvLit W M R e xZero) (rvAlu W M R e b02 (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r))) (opSub (prRead s a) (prRead s b) (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r) (rd s m r h a va) (rd s m r h b vb))) (rvNoWrite W M R e zone m)
+        (fun (K : M -> R -> W -> Prop) (q : K m (rvPut W M R e (reg d) (rvLt W M R e (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r) W (rvLit W M R e xZero) (rvAlu W M R e b02 (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r))) r) (loc (lab (succ pc)))) => q))
+    # loadRow
+    (fun (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)) (Z : Prop) (out : forall (ma : M) (rb : R), inv (prSet s d (prLoad s (prRead s a))) ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvPlain (rvPlanLd (reg d) (reg a))) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab (succ pc))) -> Z) =>
+      out m (rvPut W M R e (reg d) (rvLoad W M R e m (rvCell W M R e (rvGet W M R e (reg a) r))) r) (wr s m r h d vd (prLoad s (prRead s a)) (rvLoad W M R e m (rvCell W M R e (rvGet W M R e (reg a) r))) (load s m r h (prRead s a) (rvGet W M R e (reg a) r) ok (rd s m r h a va))) (rvNoWrite W M R e zone m)
+        (fun (K : M -> R -> W -> Prop) (q : K m (rvPut W M R e (reg d) (rvLoad W M R e m (rvCell W M R e (rvGet W M R e (reg a) r))) r) (loc (lab (succ pc)))) => q))
+    # storeRow
+    (fun (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)) (Z : Prop) (out : forall (ma : M) (rb : R), inv (prStore s (prRead s a) (prRead s b)) ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvPlain (rvPlanSd (reg a) (reg b))) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab (succ pc))) -> Z) =>
+      out (rvStore W M R e m (rvCell W M R e (rvGet W M R e (reg a) r)) (rvGet W M R e (reg b) r)) r (store s m r h (prRead s a) (prRead s b) (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r) ok (rd s m r h a va) (rd s m r h b vb)) (safe s m r h (prRead s a) (rvGet W M R e (reg a) r) (rvGet W M R e (reg b) r) ok (rd s m r h a va))
+        (fun (K : M -> R -> W -> Prop) (q : K (rvStore W M R e m (rvCell W M R e (rvGet W M R e (reg a) r)) (rvGet W M R e (reg b) r)) r (loc (lab (succ pc)))) => q))
+    # fenceRow
+    (fun  (Z : Prop) (out : forall (ma : M) (rb : R), inv s ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvPlain rvPlanFence) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab (succ pc))) -> Z) =>
+      out m r (h) (rvNoWrite W M R e zone m)
+        (fun (K : M -> R -> W -> Prop) (q : K m r (loc (lab (succ pc)))) => q))
+    # branchRow
+    (fun (a target : Nat) (va : valid a) (Z : Prop) (out : forall (ma : M) (rb : R), inv s ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvIfZero (reg a) (lab target)) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab (pick Nat (neq (prRead s a) nz) target (succ pc)))) -> Z) =>
+      out m r (h) (rvNoWrite W M R e zone m)
+        (fun (K : M -> R -> W -> Prop) (q : K m r (loc (lab (pick Nat (neq (prRead s a) nz) target (succ pc))))) => branch (prRead s a) (rvGet W M R e (reg a) r) (rd s m r h a va) target (succ pc) (K m r) q))
+    # jumpRow
+    (fun (target : Nat) (Z : Prop) (out : forall (ma : M) (rb : R), inv s ma rb -> RVSafe W M R e zone m ma ->
+        RVDone W M R e loc (rvGoTo (lab target)) m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab target)) -> Z) =>
+      out m r (h) (rvNoWrite W M R e zone m)
+        (fun (K : M -> R -> W -> Prop) (q : K m r (loc (lab target))) => q))
+  )
+
+def PrRVGoal (W M R : Type1) (loc : XTape -> W) (lab : Nat -> XTape)
+    (inv : ProgState -> M -> R -> Prop) (k : Nat) (u : ProgState) : M -> R -> W -> Prop :=
+  fun (m : M) (r : R) (pc : W) => XPairP (inv u m r) (RVSame W (loc (lab k)) pc)
+
+def PrRVSim (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (lab : Nat -> XTape) (inv : ProgState -> M -> R -> Prop) (l : RVSheet) (live : Nat -> ProgState -> Prop) : PwRel :=
+  fun (n pc : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) =>
+    forall (m : M) (r : R), live pc s -> inv s m r -> forall (Z : Prop),
+      (forall (trace : XTape), RVSource W M R e zone loc l (PrRVGoal W M R loc lab inv k u) trace m r (loc (lab pc)) -> Z) -> Z
+
+theorem prRVNil (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (lab : Nat -> XTape) (inv : ProgState -> M -> R -> Prop) (l : RVSheet) (live : Nat -> ProgState -> Prop) : PwNil (PrRVSim W M R e zone loc lab inv l live) :=
+  fun (pc : Nat) (s : ProgState) (m : M) (r : R) (ls : live pc s) (h : inv s m r) (Z : Prop)
+      (out : forall (trace : XTape), RVSource W M R e zone loc l (PrRVGoal W M R loc lab inv pc s) trace m r (loc (lab pc)) -> Z) =>
+    let goal := PrRVGoal W M R loc lab inv pc s;
+    out xEmpty (fun (f : RVWalk W M R) (base : forall (b : M) (q : R) (v : W), goal b q v -> f xEmpty b q v)
+      (move : RVMove W M R e zone loc l f) => base m r (loc (lab pc))
+        (fun (Q : Prop) (g : inv s m r -> RVSame W (loc (lab pc)) (loc (lab pc)) -> Q) =>
+          g h (fun (T : W -> Prop) (w : T (loc (lab pc))) => w)))
+
+theorem prRVCons (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (inv : ProgState -> M -> R -> Prop) (valR : N -> W -> Prop) (l : RVSheet) (p : Program) (live : Nat -> ProgState -> Prop)
+    (laws : PrRVLaws W M R e zone loc reg lit lab valid word access inv valR) (rows : PrRVTable reg lit lab valid word access l p live) (closed : PrRVClosed p live) :
+    PwCons (prStep p) (PrRVSim W M R e zone loc lab inv l live) :=
+  fun (n pc j k : Nat) (s t u : ProgState) (c b : Cost) (edge : Eq ProgStep (prStep p pc s) (prGo j t c))
+      (ih : PrRVSim W M R e zone loc lab inv l live n j t k u b) (m : M) (r : R) (ls : live pc s) (h : inv s m r) (Z : Prop)
+      (out : forall (trace : XTape), RVSource W M R e zone loc l (PrRVGoal W M R loc lab inv k u) trace m r (loc (lab pc)) -> Z) =>
+    let goal := PrRVGoal W M R loc lab inv k u;
+    rows pc s ls Z
+      (fun (idx wire bytes : XTape) (act : RVAction) (at : l idx (lab pc) (lab (succ pc)) wire bytes act)
+          (row : PrRVRow reg lit lab valid word access pc s (prStep p pc s) act) =>
+        let eff := edge (prStepRec (fun (v : ProgStep) => Prop) Truth (PrRVEffect W M R e zone loc lab inv pc m r act))
+          (prRVSingle W M R e zone loc reg lit lab valid word access inv valR laws pc s m r h (prStep p pc s) act row);
+        eff Z (fun (ma : M) (rb : R) (next : inv t ma rb) (safe : RVSafe W M R e zone m ma)
+            (done : RVDone W M R e loc act m r (loc (lab pc)) (loc (lab (succ pc))) ma rb (loc (lab j))) =>
+          ih ma rb (closed pc j s t c ls edge) next Z
+            (fun (tail : XTape) (src : RVSource W M R e zone loc l goal tail ma rb (loc (lab j))) =>
+              out (xJoin bytes tail) (fun (f : RVWalk W M R)
+                  (base : forall (aa : M) (q : R) (v : W), goal aa q v -> f xEmpty aa q v) (move : RVMove W M R e zone loc l f) =>
+                move idx (lab pc) (lab (succ pc)) wire bytes act m r tail ma rb (loc (lab j)) at done safe (src f base move)))))
+      (fun (bad : Eq ProgStep (prStep p pc s) prStuck) =>
+        edge (prStepRec (fun (v : ProgStep) => Prop) Truth (fun (j : Nat) (t : ProgState) (c : Cost) => Z))
+          (@eq_symm ProgStep (prStep p pc s) prStuck bad
+            (prStepRec (fun (v : ProgStep) => Prop) Truth (fun (j : Nat) (t : ProgState) (c : Cost) => Z)) truth))
+
+theorem prRVSource (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (inv : ProgState -> M -> R -> Prop) (valR : N -> W -> Prop) (l : RVSheet) (live : Nat -> ProgState -> Prop) (spec : ProgSpec) (im : ImageFold)
+    (sat : Satisfies spec im) (laws : PrRVLaws W M R e zone loc reg lit lab valid word access inv valR) (rows : PrRVTable reg lit lab valid word access l (prDecode im) live)
+    (closed : PrRVClosed (prDecode im) live) (s : ProgState) :
+    PrRVSim W M R e zone loc lab inv l live (cInstr (prBill (spec s))) zero s (prLen (prDecode im)) (prFinal (spec s)) (prBill (spec s)) :=
+  prSatisfiesPaths spec im sat s (PrRVSim W M R e zone loc lab inv l live) (prRVNil W M R e zone loc lab inv l live)
+    (prRVCons W M R e zone loc reg lit lab valid word access inv valR l (prDecode im) live laws rows closed)
+
+# Same trace, initial memory and physical register file on both sides.
+# RPExact counts four-byte retirements in the payload, excluding ECALL.
+def PrRVReceipt (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (lab : Nat -> XTape) (inv : ProgState -> M -> R -> Prop) (l : RVSheet) (text : XTape) (k : Nat) (u : ProgState) (m : M) (r : R) (tp : W) : Prop :=
+  let start := loc (lab zero);
+  let goal := PrRVGoal W M R loc lab inv k u;
+  forall (Z : Prop), (forall (trace : XTape) (visits words : RPCount),
+    RPBill W M R e zone loc l goal visits words trace m r start -> RPExact trace words ->
+    RVSteps W M R e (RVReached W M R e start (loc (lab k)) text goal) trace m r tp start -> Z) -> Z
+
+theorem prRVPrice (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W) (lab : Nat -> XTape) (inv : ProgState -> M -> R -> Prop) (l : RVSheet) (live : Nat -> ProgState -> Prop) (text : XTape)
+    (n k : Nat) (s u : ProgState) (c : Cost) (m : M) (r : R) (tp : W)
+    (path : PrRVSim W M R e zone loc lab inv l live n zero s k u c) (ls : live zero s) (h : inv s m r)
+    (price : RPCosted (lab zero) (lab k) text l) (law : RVLaws W M R e)
+    (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+    (inside : RVContains W (rvInc W M R e) zone (loc (lab zero)) text)
+    (read : RVRead W M R e m (loc (lab zero)) text) : PrRVReceipt W M R e zone loc lab inv l text k u m r tp :=
+  let start := loc (lab zero);
+  let goal := PrRVGoal W M R loc lab inv k u;
+  let bill := RPBill W M R e zone loc l goal;
+  let hw := RVSteps W M R e (RVReached W M R e start (loc (lab k)) text goal);
+  fun (Z : Prop) (out : forall (trace : XTape) (visits words : RPCount),
+      bill visits words trace m r start -> RPExact trace words -> hw trace m r tp start -> Z) =>
+    path m r ls h Z (fun (trace : XTape) (src : RVSource W M R e zone loc l goal trace m r start) =>
+      price W M R e zone loc law addr rel inside m r tp goal trace read src Z
+        (fun (cost : RPResult W M R bill trace m r start) (steps : hw trace m r tp start) =>
+          cost Z (fun (visits words : RPCount) (paid : bill visits words trace m r start) (exact : RPExact trace words) =>
+            out trace visits words paid exact steps)))
+
+# Quotation constructors. Conversion checks the actual PC step and action.
+theorem prRV_literal (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (d : Nat) (vd : valid d) (x : N) (vx : word x) :
+    PrRVRow reg lit lab valid word access pc s (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => literal d vd x vx
+
+theorem prRV_addRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b) :
+    PrRVRow reg lit lab valid word access pc s (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => addRow d a b vd va vb
+
+theorem prRV_subRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b) :
+    PrRVRow reg lit lab valid word access pc s (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => subRow d a b vd va vb
+
+theorem prRV_loadRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)) :
+    PrRVRow reg lit lab valid word access pc s (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => loadRow d a vd va ok
+
+theorem prRV_storeRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)) :
+    PrRVRow reg lit lab valid word access pc s (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => storeRow a b va vb ok
+
+theorem prRV_fenceRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState)  :
+    PrRVRow reg lit lab valid word access pc s (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => fenceRow
+
+theorem prRV_branchRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (a target : Nat) (va : valid a) :
+    PrRVRow reg lit lab valid word access pc s (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => branchRow a target va
+
+theorem prRV_jumpRow (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (pc : Nat) (s : ProgState) (target : Nat) :
+    PrRVRow reg lit lab valid word access pc s (prGo target s brC) (rvGoTo (lab target)) :=
+  fun (F : ProgStep -> RVAction -> Prop)
+    (literal : forall (d : Nat) (vd : valid d) (x : N) (vx : word x), F (prGo (succ pc) (prSet s d x) (bcost (li d zero))) (rvPlain (rvPlanLiteral (reg d) (lit x))))
+    (addRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prAdd (prRead s a) (prRead s b))) (bcost (iadd d a b))) (rvPlain (rvPlanAdd (reg d) (reg a) (reg b))))
+    (subRow : forall (d a b : Nat) (vd : valid d) (va : valid a) (vb : valid b), F (prGo (succ pc) (prSet s d (prSub (prRead s a) (prRead s b))) (bcost (isub d a b))) (rvPlain (rvPlanSub (reg d) (reg a) (reg b))))
+    (loadRow : forall (d a : Nat) (vd : valid d) (va : valid a) (ok : access s (prRead s a)), F (prGo (succ pc) (prSet s d (prLoad s (prRead s a))) (bcost (ld d a))) (rvPlain (rvPlanLd (reg d) (reg a))))
+    (storeRow : forall (a b : Nat) (va : valid a) (vb : valid b) (ok : access s (prRead s a)), F (prGo (succ pc) (prStore s (prRead s a) (prRead s b)) (bcost (st a b))) (rvPlain (rvPlanSd (reg a) (reg b))))
+    (fenceRow : F (prGo (succ pc) s (bcost fence)) (rvPlain rvPlanFence))
+    (branchRow : forall (a target : Nat) (va : valid a), F (prGo (pick Nat (neq (prRead s a) nz) target (succ pc)) s brC) (rvIfZero (reg a) (lab target)))
+    (jumpRow : forall (target : Nat), F (prGo target s brC) (rvGoTo (lab target)))
+    => jumpRow target
+
+# Regression: ADD r0,r1,r2, checked against fetched source and biased x5,x6,x7.
+theorem prRVAddExample (reg : Nat -> XByte) (lit : N -> XTape) (lab : Nat -> XTape) (valid : Nat -> Prop) (word : N -> Prop) (access : ProgState -> N -> Prop) (s : ProgState) (vd : valid zero) (va : valid one) (vb : valid two)
+    (hd : RVSame XByte (reg zero) (rvReg b00)) (ha : RVSame XByte (reg one) (rvReg b01))
+    (hb : RVSame XByte (reg two) (rvReg b02)) :
+    PrRVRow reg lit lab valid word access zero s (prStep (prCons (prRow (n1 nz) nz (n1 nz) c2) prNil) zero s)
+      (rvPlain (rvPlanAdd (rvReg b00) (rvReg b01) (rvReg b02))) :=
+  let F := fun (x y z : XByte) => PrRVRow reg lit lab valid word access zero s
+    (prStep (prCons (prRow (n1 nz) nz (n1 nz) c2) prNil) zero s) (rvPlain (rvPlanAdd x y z));
+  hd (fun (x : XByte) => F x (rvReg b01) (rvReg b02))
+    (ha (fun (y : XByte) => F (reg zero) y (rvReg b02))
+      (hb (F (reg zero) (reg one)) (prRV_addRow reg lit lab valid word access zero s zero one two vd va vb)))

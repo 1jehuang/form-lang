@@ -1,0 +1,85 @@
+import ProgramWalkLaws
+import MixedSource
+import MixedRecord
+
+# The tape folds from the most significant octet; within each octet
+# push high bits first. pmCons requires an eight-byte operand witness.
+def pmOctet (u : XByte) (hi : N) : N := u (N -> N)
+  (fun (a b c d e f g h : N -> N) (z : N) => h (g (f (e (d (c (b (a z)))))))) n0 n1 hi
+def pmWord (u : XByte) : N := prTrim (pmOctet u nz)
+# Lift N to the tape's Type1 accumulator with a constant function.
+def pmWide (x : XTape) : N := prTrim (x (XByte -> N)
+  (fun (u : XByte) (f : XByte -> N) (k : XByte) => pmOctet u (f k))
+  (fun (k : XByte) => nz) b00)
+def pmWireRow (o d : XByte) (a : XTape) (b : XByte) : ProgRow :=
+  prRow (pmWord o) (pmWord d) (pmWide a) (pmWord b)
+def pmId (u : XByte) : Nat := val (pmWord u)
+def pmRow (o d a b : XByte) : ProgRow := prRow (pmWord o) (pmWord d) (pmWord a) (pmWord b)
+
+# A is the state invariant, L relates logical words to hardware words.
+# Quad correspondence observes exactly four active lanes, never the tail.
+def PMQuad (W : Type1) (L : N -> W -> Prop) (f : Nat -> N) (q : MVQuad W) : Prop :=
+  forall (Z : Prop), (L (f zero) (mvLane0 W q) -> L (f one) (mvLane1 W q) ->
+    L (f two) (mvLane2 W q) -> L (f three) (mvLane3 W q) -> Z) -> Z
+
+def PMEffect (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (s t : ProgState) (u : MVAction) : Prop :=
+  forall (m : M) (r : R) (v : V), A s m r v -> forall (pc n : W) (P : MVFinal W M R V) (B : Prop),
+    (forall (a : M) (q : R) (k : V), RVSafe W M R e zone m a -> A t a q k -> P a q k n) ->
+    u W M R V H e g loc m r v pc n P B
+
+def pmStored (s : ProgState) (d a : XByte) : ProgState :=
+  let i := pmId d; let p := prRead s (pmId a);
+  prStore (prStore (prStore (prStore s p (prLane s i zero)) (nadd p (n1 nz)) (prLane s i one))
+    (nadd p c2) (prLane s i two)) (nadd p (n1 (n1 nz))) (prLane s i three)
+
+# Primitive representation and protection laws. The generated transfer
+# requests just the ports used by each actual source site.
+def PMWordIn (W M R V : Type1) (e : RVWorld W M R) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (a : XByte) : Prop :=
+  forall (m : M) (r : R) (v : V), A s m r v -> L (prRead s (pmId a)) (rvGet W M R e (rvReg a) r)
+def PMWordOut (W M R V : Type1) (e : RVWorld W M R) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (d : XByte) : Prop :=
+  forall (m : M) (r : R) (v : V) (y : N) (z : W), A s m r v -> L y z ->
+    A (prSet s (pmId d) y) m (rvPut W M R e (rvReg d) z r) v
+def PMGroupIn (W M R V H : Type1) (g : MVHost W V H) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (a : XByte) : Prop :=
+  forall (m : M) (r : R) (v : V), A s m r v ->
+    PMQuad W L (prLane s (pmId a)) (mvHostRead W V H g (mvEven a) v)
+def PMGroupOut (W M R V H : Type1) (g : MVHost W V H) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (d : XByte) : Prop :=
+  forall (m : M) (r : R) (v : V) (f : Nat -> N) (u : MVQuad W), A s m r v ->
+    PMQuad W L f u -> A (prGroup s (pmId d) f) m r (mvHostWrite W V H g (mvEven d) u v)
+
+def PMLiteralLaw (W M R : Type1) (e : RVWorld W M R) (L : N -> W -> Prop) (x : XTape) : Prop :=
+  L (pmWide x) (rvLit W M R e x)
+def PMAddLaw (W M R : Type1) (e : RVWorld W M R) (L : N -> W -> Prop) : Prop :=
+  forall (x y : N) (j k : W), L x j -> L y k ->
+    L (prAdd x y) (rvAlu W M R e b01 j k)
+def PMSubLaw (W M R : Type1) (e : RVWorld W M R) (L : N -> W -> Prop) : Prop :=
+  forall (x y : N) (j k : W), L x j -> L y k ->
+    L (prSub x y) (rvLt W M R e j k W (rvLit W M R e xZero) (rvAlu W M R e b02 j k))
+def PMFlipLaw (W M R : Type1) (e : RVWorld W M R) (L : N -> W -> Prop) : Prop :=
+  forall (x : N) (j : W), L x j -> L (prVSub (prVSub nz (n1 nz)) x) (rvAlu W M R e b06 j (rvLit W M R e rvMax))
+def PMBinaryLaw (W M R : Type1) (e : RVWorld W M R) (L : N -> W -> Prop) : Prop :=
+  forall (o h : XByte), MVTag o h -> forall (x y : N) (j k : W), L x j -> L y k ->
+    L (prVBin (natSub (pmId o) (add (pow2 four) six)) x y) (rvAlu W M R e h j k)
+
+def PMLoadOne (W M R V : Type1) (e : RVWorld W M R) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (area : N -> Prop) : Prop :=
+  forall (m : M) (r : R) (v : V) (y : N) (z : W), A s m r v -> area y -> L y z ->
+    L (prLoad s y) (rvLoad W M R e m (rvCell W M R e z))
+def PMStoreOne (W M R V : Type1) (e : RVWorld W M R) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (area : N -> Prop) : Prop :=
+  forall (m : M) (r : R) (v : V) (x y : N) (j k : W), A s m r v -> area x -> L x j -> L y k ->
+    A (prStore s x y) (rvStore W M R e m (rvCell W M R e j) k) r v
+def PMKeepOne (W M R V : Type1) (e : RVWorld W M R) (zone : W -> Prop) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (area : N -> Prop) : Prop :=
+  forall (m : M) (r : R) (v : V) (x : N) (j k : W), A s m r v -> area x -> L x j ->
+    RVSafe W M R e zone m (rvStore W M R e m (rvCell W M R e j) k)
+
+def PMRangeLaw (W M R : Type1) (e : RVWorld W M R) (L : N -> W -> Prop) : Prop :=
+  forall (y : N) (z : W), Holds (prVSpan y) -> L y z -> MVRange W M R e z
+def PMLoadFour (W M R V : Type1) (e : RVWorld W M R) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) : Prop :=
+  forall (m : M) (r : R) (v : V) (y : N) (z : W), A s m r v -> L y z -> MVRange W M R e z ->
+    PMQuad W L (fun (i : Nat) => prLoad s (nadd y (prVOffset i))) (mvLoad4 W M R e m (rvCell W M R e z))
+def PMStoreFour (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (A : ProgState -> M -> R -> V -> Prop) (L : N -> W -> Prop) (s : ProgState) (d : XByte) (a : XByte) : Prop :=
+  forall (m : M) (r : R) (v : V), A s m r v -> L (prRead s (pmId a)) (rvGet W M R e (rvReg a) r) ->
+    PMQuad W L (prLane s (pmId d)) (mvHostRead W V H g (mvEven d) v) -> RVSafe W M R e zone m (mvStore4 W M R e m (rvCell W M R e (rvGet W M R e (rvReg a) r)) (mvHostRead W V H g (mvEven d) v)) -> A (pmStored s d a) (mvStore4 W M R e m (rvCell W M R e (rvGet W M R e (rvReg a) r)) (mvHostRead W V H g (mvEven d) v)) r v
+def PMKeepFour (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (A : ProgState -> M -> R -> V -> Prop) (s : ProgState) (d : XByte) (a : XByte) : Prop :=
+  forall (m : M) (r : R) (v : V), A s m r v -> MVRange W M R e (rvGet W M R e (rvReg a) r) ->
+    RVSafe W M R e zone m (mvStore4 W M R e m (rvCell W M R e (rvGet W M R e (rvReg a) r)) (mvHostRead W V H g (mvEven d) v))

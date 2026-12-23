@@ -31,14 +31,6 @@ GATES = [
      'pick Nat (beq level four) n2048 n4096',
      'pick Nat (beq level four) zero n4096',
      'sp_cases'),
-    ('PList',
-     ['List', 'Option', 'Prod', 'length', 'append', 'map', 'filter', 'flatMap', 'all', 'any', 'Mem',
-      'eraseDups', 'mem_append', 'mem_map', 'mem_filter', 'mem_flatMap', 'all_true', 'mem_eraseDups',
-      'ex_eraseDups', 'ex_flatMap', 'ex_filter', 'ex_all', 'ex_snd'],
-     # filter keeps rejected elements too.
-     'pick (List A) (p x) (consL A x r) r',
-     'pick (List A) (p x) (consL A x r) (consL A x r)',
-     'mem_filter'),
     ('ArchSynthesis',
      ['ExactCost', 'straight', 'compiled', 'frontier', 'mem_frontier', 'implementation', 'Covers',
       'undominated', 'optimal_of_bound', 'ex_frontier'],
@@ -773,11 +765,6 @@ GATES = [
      # Fit count 26 becomes 25.
      'pick Nat b (add (add kcN16 seven) three) (add seven six)', 'pick Nat b (add (add kcN16 seven) two) (add seven six)',
      'xc_hit'),
-    ('FrontSyntax',
-     ['fs_ex1', 'fs_ex2', 'fs_none_some', 'fs_app_assoc', 'fs_app_nil', 'fs_a3', 'fs_a4', 'fs_tok_app', 'fs_fin_lex', 'fs_rd1_inv', 'fs_ob_inv', 'fs_pick_inv', 'fs_cons_step', 'fs_nums', 'fs_enc4', 'fs_len_asm', 'fs_zs', 'fs_inj4', 'fs_rep4_inj', 'fs_nleq_sound', 'fs_tok_nums', 'fs_tp_some', 'fs_case_li', 'fs_case_ld', 'fs_case_st', 'fs_case_iadd', 'fs_case_isub', 'fs_case_fence', 'fs_case_seq', 'fs_case_ifz', 'fs_case_while', 'fs_asm_k', 'fs_asm_out', 'fs_case_asm', 'fs_tok_parse', 'fs_parse_inv', 'fs_fin_lex_parse', 'fs_ex1_fin'],
-     # The li keyword template changes.
-     '  (cons zero (cons zero nil)) (cons zero (cons one nil)) (cons zero (cons two nil))', '  (cons zero (cons one nil)) (cons zero (cons one nil)) (cons zero (cons two nil))',
-     'fs_case_li'),
     ('X64InvokeWrapT',
      ['wt_facts', 'wt_mk', 'wt_run', 'wt_K1', 'wt_B', 'wt_wrapper'],
      # Swap the conjunct witnesses.
@@ -808,11 +795,6 @@ GATES = [
      # Permission bit changes.
      '(fun (k : Nat) (r : N) => n0 r)', '(fun (k : Nat) (r : N) => n1 r)',
      'kp2_val'),
-    ('FrontMachine',
-     ['fm_ev_mk', 'fm_ifz_ev', 'fm_lf', 'runs_lf', 'runs_seq', 'runs_loop', 'fm_beq_refl', 'fm_upd_hit', 'fm_lt_ne', 'fm_upd_miss', 'fm_lt_succ', 'fm_lt_self', 'fm_lt_add_succ', 'fm_succ_add', 'fm_at_frame', 'fm_at_shift', 'fm_at_app', 'fm_emit_step', 'fm_emit', 'fm_rep_mk', 'fm_fr_mk', 'fm_fr_trans', 'fm_lt_add', 'fm_len_app', 'fm_q_app', 'fm_out_app', 'fm_kwz_le', 'fm_kwcode_mk', 'fm_kwcode', 'fm_same_sym', 'fm_isz_add', 'fm_isz_nz', 'fm_sub0_le', 'fm_isz_sub', 'fm_isz_rng', 'fm_and_leb', 'fm_eqt', 'fm_fr_eq', 'fm_chp_trans', 'fm_chain_step', 'fm_chain', 'fm_find_try', 'fm_find_all', 'fm_out_mq', 'fm_mq_sa', 'fm_zm', 'fm_nopad_mq', 'fm_pad_mq', 'fm_isz_yes', 'fm_app_nil', 'fm_fr_below', 'fm_chp_mk', 'fm_flush_pad', 'fm_flush_nopad', 'fm_flush_core', 'fm_flush_none', 'fm_flush_some', 'fm_flush', 'fm_mul_add', 'fm_ten', 'fm_digit', 'fm_fr_refl', 'fm_body_no', 'fm_body_yes', 'fm_body'],
-     # Number emit loads the wrong literal.
-     '(sseq (fmLi fmNine zero) (sseq (fmSt two fmNine)', '(sseq (fmLi fmNine one) (sseq (fmSt two fmNine)',
-     'fm_flush_core'),
     ('FrontMachineCorrect',
      ['fm_hd_at', 'fm_rep_out', 'fm_rep_one', 'fm_len_txt', 'fm_inv_mk', 'fm_inv_elim', 'fm_exit_nil', 'fm_exit', 'fm_pos', 'fm_pair_eta', 'fm_bound', 'fm_w_one', 'fm_step_w', 'fm_step', 'fm_init', 'fm_front_correct', 'fm_nz_ne', 'fm_nzb', 'fm_atb', 'fm_front_ex1', 'fm_front_then_compile'],
      # Input bound 64 becomes 16.
@@ -823,7 +805,7 @@ GATES = [
      # Tenants are swapped.
      'def kqJob : Bit -> Tenant := fun (i : Bit) => pick Tenant i tb ta', 'def kqJob : Bit -> Tenant := fun (i : Bit) => pick Tenant i ta tb',
      'kq_data'),
-    ('TsoBase',
+    ('TsoLogic',
      ['and_intro', 'and_left', 'and_right', 'or_inl', 'or_inr', 'ex_intro', 'eq_refl', 'eq_symm', 'eq_trans', 'eq_congr', 'eq_subst', 'holds_yes', 'and_split', 'beq_refl', 'beq_complete'],
      # Conjunct witnesses are swapped.
      '(fun (b : Bit) (h : Holds b) => and_intro holds_yes h)', '(fun (b : Bit) (h : Holds b) => and_intro h holds_yes)',
@@ -943,16 +925,6 @@ GATES = [
      # Mutant at ri_mod_char.
      '(fun (m : Nat) => natSub (pred d) (natMod m d)) x', '(fun (m : Nat) => natSub d (natMod m d)) x',
      'ri_mod_char'),
-    ('Rv64Low',
-     ['r6_liS_small', 'r6_lowerB_li', 'r6_lf_cons', 'r6_ex_fits5', 'r6_ex_liS', 'r6_ex_lowerB_li', 'r6_ex_li', 'r6_ex_sub', 'r6_ex_bz', 'r6_ex_reg'],
-     # Mutant at r6_ex_sub.
-     '(r6cons (raddi r6TP r6TP (negSucc zero)) (r61 (rand d d r6TP)))', '(r6cons (raddi r6TP r6TP (ofNat one)) (r61 (rand d d r6TP)))',
-     'r6_ex_sub'),
-    ('Rv64Sem',
-     ['rsteps_refl', 'rsteps_step', 'rsteps_trans_r', 'rsteps_trans', 'rsteps_cast', 'rsteps_one', 'next_seq_m', 'next_seq', 'r6get_mid', 'fetchR_mid', 'r6app_assoc', 'r6len_app', 'run_seq_g', 'run_seq', 'set_mem', 'set_nz', 'rd_nz', 'set_x', 'set_rd_self', 'execLF_append', 'execL_append', 'r6_dbl', 'r6_pow_step', 'r6_pow_mono', 'r6_pow_le', 'r6_lt_pow', 'wr_nat', 'exec_add_rd', 'r6_ex_exec_add', 'r6_ex_x0', 'r6_ex_sltu', 'r6_ex_and', 'r6_ex_run'],
-     # Mutant at r6_ex_sltu.
-     '(rsrd t b)) one zero))', '(rsrd t b)) zero one))',
-     'r6_ex_sltu'),
     ('Rv64Shape',
      ['r6_err_ok', 'r6_ok_inj', 'r6_nb_inv', 'reg_ok', 'r6_pk_inv', 'lowerB_li', 'r6_inv3', 'lowerB_add', 'lowerB_sub', 'r6_inv2', 'lowerB_ld', 'lowerB_st', 'lowerB_fence', 'lowerB_ldw', 'lowerB_stw', 'r6_home_nz', 'rel_reg', 'rel_rd', 'r6_ex_inv_add', 'r6_ex_inv_ld'],
      # Mutant at r6_inv2.
@@ -983,16 +955,6 @@ GATES = [
      # Mutant at rrun_z.
      'RRun wb kb gp F s (rIZ s) yes (add eight two) :=', 'RRun wb kb gp F s (rIZ s) yes (add eight one) :=',
      'rrun_z'),
-    ('Rv64Sx',
-     ['r6and_intro', 'inb_of_fits', 'fits_of_inb', 'sx_range_neg', 'sx_range', 'zcp_selfm', 'sx_cong', 'r6pow_add', 'r6p_pos', 'r6W_split', 'r6hD', 'zcp_W_D', 'sext_range', 'sext_cong', 'sext_dep', 'fits32_inb', 'wr_cong', 'wr_zcp', 'r6_ex_sx', 'r6_ex_sxr', 'r6_ex_inb'],
-     # Mutant at r6and_intro.
-     '(fun (u : Holds x) (v : Holds yes) => hy)', '(fun (u : Holds yes) (v : Holds yes) => hy)',
-     'r6and_intro'),
-    ('Rv64Li',
-     ['r6funext', 'set_set', 'r6KH', 'r6K_pos', 'r6le_sub', 'r6bn_lb', 'r6bn_pos', 'r6bn_succ_add', 'hi_bound_gen', 'zcp_neg', 'lo_zv0', 'lo_zv1', 'lo_zv', 'z1_zv0', 'z1_zv', 'lo_a5', 'lo_gen', 'lo_cong', 'x0_mod', 'hi_gen', 'hi_s1', 'hi_eq', 'hiS_bound', 'g_sum', 'g_lo0', 'g_scale', 'g_hilo', 'r6and_l', 'r6and_r', 'r6zeqb0', 'wr_sx', 'r6pick_split', 'r6_set2', 'li_case1', 'lo32_zv', 'li_c2y', 'li_c2n', 'li_case2p', 'li_case2', 'li_c3y', 'li_c3n', 'li_c3opt', 'li_c3tail', 'li_case3', 'liS_exec', 'neg_bound', 'tos_gen', 'r6W_dbl', 'bn3_ge', 'li_exec', 'r6_ex_li_small', 'r6_ex_li_big'],
-     # Mutant at g_lo0.
-     '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP plo) (add mP mlo) :=', '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP mlo) (add mP plo) :=',
-     'g_lo0'),
     ('KPagesEnvAccept',
      ['ks_all_app', 'ks_v8', 'ks_lit', 'ks_word', 'ks_o1', 'ks_o2', 'ks_bpone', 'ks_bp', 'ks_fixed', 'ks_env_accept_def', 'ks_l', 'ks_r', 'ks_r1', 'ks_r2', 'ks_r3', 'ks_r4', 'ks_shim', 'ks_exit', 'ks_env_layout', 'ks_pi_accept', 'filter_sound'],
      # Mutant at ks_o1.
@@ -1533,11 +1495,6 @@ GATES = [
      # Mutant at pr_regA.
      '(pr_exactA t b op) h', '(pr_exactA t b op) img',
      'pr_regA'),
-    ('NativeEncoding',
-     ['ne_upd_ne', 'ne_add_cong', 'ne_dbl_code', 'ne_dbl_r8', 'ne_dbl_frame', 'ne_dbl_mem', 'ne_dbl_straight', 'ne_field_code', 'ne_field_run', 'ne_field_frame', 'ne_field_straight', 'ne_pack_code', 'ne_pack_gen', 'ne_pack_run', 'ne_pack_straight', 'ne_pack_exec', 'ne_fields_code', 'ne_value_frame', 'ne_reassoc', 'ne_fields_run', 'ne_fields_straight', 'ne_word_code', 'ne_word_gen', 'ne_value_upd7', 'ne_word_run', 'ne_word_exec', 'ne_ex_word', 'ne_ex_word_run'],
-     # Mutant at ne_dbl_code.
-     '=> sseq r (sbasic (iadd eight eight eight))', '=> sseq r (sbasic (iadd eight eight seven))',
-     'ne_dbl_code'),
     ('KPrintCaller',
      ['kc_bd_first', 'kc_bd_next', 'kc_some_inj', 'kc_none_some', 'kc_pick_or', 'kc_bind_some', 'kc_guard_some', 'kc_nil_mem', 'kc_scanned', 'kc_nat_dec', 'kc_graph_entry', 'kc_graph_boundary', 'kc_obeq', 'kc_graph_instruction'],
      # Mutant at kc_bd_next.
@@ -1568,8 +1525,6 @@ GATES = [
      '(ctLe ctR17 fmNine (ctLe nc20 two ctOk ctBad) ctBad)', '(ctLe ctR17 fmNine (ctLe nc20 one ctOk ctBad) ctBad)', 'ct_record_eval_v'),
     ('ValidationSysProg', ['vs_emitword_ok', 'vs_emitwords_ok', 'vs_keyword_ok', 'vs_eqtest_ok', 'vs_keywords_ok', 'vs_numeral_ok', 'vs_flush_ok', 'vs_digit_ok', 'vs_digtest_ok', 'vs_character_ok', 'vs_init_ok', 'vs_loop_ok', 'vs_frontend_code', 'vs_frontend_gen', 'vs_frontend_correct', 'vs_frontend_image', 'vs_frontend_total', 'vs_ex_gen'], # Mutant at vs_digtest_ok.
      '(scLi ten fsN57)', '(scLi ten fsN48)', 'vs_digtest_ok'),
-    ('Rv64Enc', ['re_even', 're_lt1', 'lor_zero_r', 're_mul_twice', 're_or_even', 're_rearr', 'lor_concat', 're_mul_assoc', 're_pow2_add', 'lor00', 'lor_fuel', 're_even_or', 'lor_shift', 'concat_lt', 'lt_pow_up', 'lor_stage', 'bits_lt', 'itype_val', 'peel', 'htail_dec', 'itype_dec', 'rtype_val', 'rtype_dec', 'div_pow_lt', 'stype_val', 'stype_dec', 'itype_int_dec', 'stype_int_dec', 'addi_dec', 'add_dec', 'reg_rtype', 'reg_itype', 'reg_stype', 'reg_addi', 'reg_add', 'reg_bits_neg', 'div_div', 'shr_shr', 'sF3_shift', 'sRs1_shift', 'dImm_shift', 'dF7_shift', 'rtype_dec_shift'], # Mutant at peel.
-     'theorem peel (w T r : Nat) (hr : Lt r (pow2 w))', 'theorem peel (w T r : Nat) (hr : Lt r (pow2 (succ w)))', 'peel'),
     ('ScrubStore', ['sc_lt64', 'sc_ltE', 'ssgo15', 'ssgo14', 'ssgo13', 'ssgo12', 'ssgo11', 'ssgo10', 'ssgo9', 'ssgo8', 'ssgo7', 'ssgo6', 'ssgo5', 'ssgo4', 'ssgo3', 'ssgo2', 'ssgo1', 'ssgo0', 'sago5', 'sago4', 'sago3', 'sago2', 'sago1', 'sago0', 'sa_fuel', 'sbgo4', 'sbgo3', 'sbgo2', 'sbgo1', 'sbgo0', 'sb_fuel', 'scgo2', 'scgo1', 'scgo0', 'sc_fuel'], # Mutant at sa_fuel.
      'theorem sa_fuel : Eq Nat safuel0 (val (n1 (n0 (n0', 'theorem sa_fuel : Eq Nat safuel0 (val (n0 (n1 (n0', 'sa_fuel'),
     ('ScrubGoV', ['gv_add', 'gv_add2', 'gv_hf', 'gv_mov', 'gv_cli', 'gv_cld', 'gv_zero', 'gv_store', 'gv_jmp', 'gv_jne_y', 'gv_jne_n', 'gv_cmp', 'gv_stos', 'sw_win_resp', 'sw_resp', 'sw_fr', 'gv_done', 'go_scan', 'gv_scan', 'go_copy', 'go_out', 'gv_out', 'gv_copy', 'sc_stop'], # Mutant at gv_add.
@@ -1580,8 +1535,6 @@ GATES = [
      '    Go f rd (add k (succ nn)) pc g m', '    Go f rd (add k nn) pc g m', 'go_stos'),
     ('NativeFormat', ['nf_ms', 'nf_step', 'nf_u3', 'nf_u4', 'nf_tail', 'nf_rtype_arith', 'nf_itype_arith', 'nf_itype_arith_int', 'nf_rev4', 'nf_reg_lt', 'nf_lt_rev', 'nf_rev3', 'nf_lt_o33', 'nf_lt_o13', 'nf_lt0_5', 'nf_lt0_3', 'nf_lt0_7', 'nf_zero2', 'nf_r_zero', 'nf_comm3', 'nf_add_word', 'nf_zero2b', 'nf_p11_le', 'nf_li_word', 'nf_ex_add', 'nf_ex_li'], # Mutant at nf_reg_lt.
      'def nf26 : Nat := add c20 six', 'def nf26 : Nat := add c20 seven', 'nf_reg_lt'),
-    ('Rv64Lower', ['rl_o111', 'rl_o115', 'addiw_dec', 'slli_dec', 'ld_dec', 'sd_dec', 'sub_dec', 'sltu_dec', 'and_dec', 'lui_val', 'lui_dec', 'sfence_op', 'reg_encode_lower_add', 'reg_encode_ld', 'reg_liW', 'divu_dec', 'remu_dec', 'btype_n', 'jtype_n', 'andM_lt', 'btype_dec', 'jtype_dec'], # Mutant at lui_val.
-     'theorem lui_val (rd : Nat) (i : Int) (hd : Lt rd (pow2 five))', 'theorem lui_val (rd : Nat) (i : Int) (hd : Lt rd (pow2 six))', 'lui_val'),
     ('ScrubTail', ['szgo29', 'szgo28', 'szgo27', 'szgo26', 'szgo25', 'szgo24', 'szgo23', 'szgo22', 'szgo21', 'szgo20', 'szgo19', 'szgo18', 'szgo17', 'szgo16', 'szgo15', 'szgo14', 'szgo13', 'szgo12', 'szgo11', 'szgo10', 'szgo9', 'szgo8', 'szgo7', 'szgo6', 'szgo5', 'szgo4', 'szgo3', 'szgo2', 'szgo1', 'szgo0', 'sz_fuel', 'sa_scrub', 'sa_total', 'sa_status', 'sa_regs', 'sa_halt', 'sb_scrub', 'sb_total', 'sb_status', 'sb_regs', 'sb_halt', 'sc_scrub', 'sc_total', 'sc_status', 'sc_regs', 'sc_halt'], # Mutant at sa_status.
      '(val (n0 (n0 (n0 (n0 (n1 nz)))))) := eq_refl', '(val (n1 (n0 (n0 (n0 (n1 nz)))))) := eq_refl', 'sa_status'),
     ('KPrintFrameUse', ['nm_live', 'nm_token', 'nm_read', 'nm_start', 'nm_stop', 'nm_separate', 'nm_distinct', 'nm_maps', 'nm_initialized', 'nm_intro', 'kfr_forty', 'kfr_window_end', 'kfr_sp_lim', 'kfr_lo', 'kfr_hi', 'kfr_specialize', 'kfr_print_at', 'kfr_installed_safe', 'kfr_edge', 'kfr_next', 'kfr_boundary', 'kfr_after', 'kfr_resume', 'kfr_vadd', 'kfr_vle', 'kfr_named', 'kfr_depth_le', 'kfr_sp_al', 'kfr_has_frame', 'kfr_row_safe'], # Mutant at kfr_row_safe.
@@ -1626,10 +1579,6 @@ GATES = [
      '(lqm (lqn five) (lqp seven))', '(lqm (lqn four) (lqp seven))', 'lq_ex'),
     ('KPrintCheckN', ['kg_bodies', 'kg_filt', 'kg_tblv', 'kg_table', 'kg_any_imp', 'kg_puts', 'kg_prints_o', 'kg_prints_d', 'kg_prints', 'kg_some1', 'kg_pc', 'kg_hit1', 'kg_rowc', 'kg_check'], # Mutant at kg_table.
      '(eq_refl (val (tS t))) l s1 g1', '(eq_refl (val (tF t))) l s1 g1', 'kg_table'),
-    ('NativeProof', ['r6_dbl', 'np_2048', 'np_pmono', 'np_lt64', 'np_lt63', 'np_low_li', 'np_nfP', 'np_enc_li_st', 'np_enc_li', 'np_hex', 'np_fld', 'np_ck', 'np_word', 'np_cons', 'np_nil', 'np_reg', 'np_low_add', 'np_enc_add_st', 'np_itype', 'np_low_sub', 'np_lt4', 'np_lt3_3', 'np_lt7_3', 'np_lt51', 'np_lt19', 'np_lt32', 'np_rshape', 'np_rword', 'np_lt0_7', 'np_lt32_7', 'np_r5', 'np_sw1', 'np_sw2', 'np_sw4', 'np_m12', 'np_w3a', 'np_w3g', 'np_w3b', 'np_w3c', 'np_sw3', 'np_enc_sub_st', 'np_ishape', 'np_iword', 'np_lt3_12', 'np_b3', 'np_lt1_3', 'np_lt3_7', 'np_lt35', 'np_lt3_5', 'np_slli', 'np_addgp', 'np_ldw', 'np_sd_b', 'np_sd_d', 'np_sd_l', 'np_sdr', 'np_sdw', 'np_fencew', 'np_low_ld', 'np_low_st', 'np_enc_ld_st', 'np_enc_st_st', 'np_tc_intro', 'np_tc_fence', 'np_tc_li', 'np_tc_add', 'np_tc_sub', 'np_tc_ld', 'np_tc_st', 'template_correct', 'np_ex_ld', 'np_ex_fence'], # Mutant at np_ex_ld.
-     'def npExB : Basic := ld two three', 'def npExB : Basic := ld (succ nc26) three', 'np_ex_ld'),
-    ('NativeRuntime', ['nr_ok2', 'nr_ok7', 'nr_ok8', 'nr_ok9', 'safe_nil', 'nr_valid', 'emitChunk_code', 'emitChunks_code', 'fields_frame', 'fields_mem', 'word_frame', 'word_mem', 'nr_b29', 'nr_b27', 'nr_b28', 'nr_b92', 'emitChunk_frame', 'emitChunk_cursor', 'emitChunk_mem', 'value_frame', 'encoded_agree', 'encoded_frame', 'nr_rm', 'nr_rc', 'nr_rf', 'nr_step_mem', 'nr_step_cur', 'nr_step_fr', 'emitChunks_run', 'emitChunks_straight', 'nr_ok_i', 'nr_tt', 'nr_sf_cons', 'nr_sc_cons', 'nr_ok4', 'nr_ok5', 'nr_ex_safe', 'nr_ex_run', 'nr_ifz0', 'nr_ifzS', 'nr_ifz', 'nr_be_b', 'nr_be_s', 'nr_be_i', 'nr_be_w', 'nr_be_a', 'brun_eval', 'nr_sb_b', 'nr_sb_s', 'nr_sb_i', 'nr_sb_w', 'nr_sb_a', 'straight_brun', 'nr_and_yes', 'nr_sr_b', 'nr_sr_s', 'nr_sr_i', 'nr_sr_w', 'nr_sr_a', 'straight_branching', 'brun_chunks', 'reject_code', 'bounded_code', 'canonical_code', 'three_code', 'two_code', 'dec_code', 'fence_code', 'li_code', 't5_code', 't4_code', 't3_code', 't2_code', 't1_code', 'dispatch_code', 'dispatch_branching', 'nr_a3_reg', 'nr_vi_cons', 'value_in', 'nr_ei_cons', 'encoded_in', 'nr_k3', 'nr_k8', 'nr_k9', 'nr_keep_i', 'nr_pre_m', 'nr_pre_r', 'nr_pre_refl', 'nr_pre_upd', 'nr_pre_li9', 'nr_pre_sub8', 'nr_pre_sub3', 'nr_kp1', 'nr_kp2', 'nr_kp4', 'nr_kp5', 'nr_kp6', 'nr_kp10', 'nr_kp12', 'nr_ok1', 'nr_ok10', 'nr_ok12', 'nr_a3_pre', 'nr_w3', 'nr_keepf', 'nr_final_s', 'chunk_final', 'nr_not_y', 'nr_not_n', 'nr_not', 'nr_or_y', 'nr_or_n', 'nr_or', 'nr_ok_of', 'nr_in_of', 'nr_fs_cons', 'nr_fs_nil', 'nr_fs_of', 'nr_cs_cons', 'nr_cs_nil', 'nr_cs_of', 'nr_cs_safe', 'nr_cs_uses', 'nr_tpl_li', 'nr_tpl_add', 'nr_tpl_sub', 'nr_tpl_ld', 'nr_tpl_st', 'nr_tpl_fence', 'nr_snz0', 'nr_snzS', 'nr_sel_nz', 'tr_z', 'tr_nz', 'nr_nz_succ', 'nr_subpos', 'tr_bounded', 'nr_pre_bs', 'nr_le_tr', 'nr_z_tr', 'three_run', 'two_run', 'li_run', 'fence_run', 'nr_rd3', 'nr_rd4', 'nr_rd5', 'nr_rd6', 'nr_rd_a3', 'nr_le_eq', 'nr_pre_e1', 'nr_pre_d', 'dr_li', 'dr_add', 'dr_sub', 'nr_pre_e2', 'nr_pre_e3', 'nr_pre_e4', 'nr_path3', 'nr_path4', 'nr_path5', 'dr_ld', 'dr_st', 'dr_fence', 'dr_ldw', 'dr_stw', 'dispatch_run', 'nr_ex_sup', 'nr_ex_ready', 'nr_ex_dispatch', 'nr_a1', 'nr_ldc', 'read_code', 'read_run', 'record_code', 'record_branching', 'nr_ro_rest', 'nr_ro_ready', 'nr_out_tr', 'nr_rec_tr', 'record_run', 'nr_emits_gen', 'record_exec', 'nr_ex_rec_gen', 'dec_ok', 'body_code', 'codegen_code', 'body_branching', 'nr_ex_codegen_gen', 'dec_mem', 'dec_r1', 'dec_r2', 'dec_r12', 'dec_r10', 'nr_body_tr', 'nr_brun_seq', 'body_eq', 'body_run', 'nr_ne_l', 'nr_ne_r', 'nr_upd_miss', 'nr_fr_ne', 'nr_fr_step', 'nr_fr_cons', 'writeWords_frame', 'nr_wap_cons', 'writeWords_append', 'encoded_length', 'nr_il', 'nr_lt4', 'nr_hr_congr', 'nr_ag_tail', 'nr_icc_cons', 'input_congr', 'nr_apart_fr', 'input_write', 'nr_ex_frame', 'nr_ex_wap', 'nr_ex_enc'], # Mutant at nr_fr_ne.
-     '(fun (l : Lt a p) => nr_ne_l a p l)', '(fun (l : Lt a p) => nr_ne_r a p l)', 'nr_fr_ne'),
     ('NativeLoop', ['wlen_app', 'nl_runs_intro', 'nl_tr_nil', 'nl_ap_tail', 'nl_ap_sep', 'nl_post', 'nl_input_tr', 'nl_apart_tr', 'nl_ex_elim', 'nl_step', 'nl_tr_cons', 'traverse', 'nl_e_safe', 'nl_e_enc', 'nl_ok1', 'nl_ok10', 'nl_ok12', 'nl_cg_post', 'nl_ap_drop', 'nl_cg_eval', 'nl_st_m', 'nl_st_1', 'nl_st_2', 'nl_st_10', 'nl_st_12', 'nl_cg_v', 'nl_trh_tr', 'codegen_run', 'codegen_run_gen', 'nl_len1', 'nl_len3', 'nl_len4', 'nl_cb_li', 'nl_cb_add', 'nl_cb_sub', 'nl_cb_ld', 'nl_cb_st', 'nl_cb_fe', 'nl_cb_nil', 'nl_cb', 'output_bound', 'nl_ex_cg', 'nl_ex_ob'], # Mutant at nl_cg_post.
      '(wlen_app (cons nl73 nil) W)', '(wlen_app (cons nl73 nil) (cons nl73 W))', 'nl_cg_post'),
     ('NativeReference', ['nrf_intro', 'nrf_app', 'nrf_kassoc', 'nrf_step', 'lowered', 'nrf_ne27', 'nrf_nz', 'nrf_nouse', 'reference', 'nrf_ex', 'nrf_ex_nil'], # Mutant at nrf_nouse.
@@ -1700,8 +1649,6 @@ GATES = [
      'theorem nle_hh : Eq Nat (add nleH nleH) nleP := eq_refl nleP', 'theorem nle_hh : Eq Nat (add nleH nleH) nleH := eq_refl nleH', 'nle_hh'),
     ('NativeReject', ['nrj_rej', 'nrj_lebno', 'nrj_and_r', 'nrj_zyes', 'nrj_zno', 'nrj_b8', 'nrj_bnd', 'nrj_bndL', 'nrj_can', 'nrj_canL', 'nrj_three', 'nrj_two', 'nrj_fence', 'nrj_d0', 'nrj_d1', 'nrj_d2', 'nrj_d3', 'nrj_d4', 'nrj_d5', 'nrj_d6', 'nrj_disp', 'reject_dispatch', 'nrj_dec', 'nrj_bb1', 'nrj_bb2', 'bad_body', 'nrj_nz', 'nrj_lt_pred', 'nrj_q4', 'nrj_q5', 'nrj_loop_nil', 'nrj_acc4', 'nrj_inv_fr', 'nrj_sepX', 'nrj_tail', 'nrj_step', 'nrj_loop_cons', 'reject_loop', 'nrj_ex_disp', 'nrj_ex_loop'], # Mutant at nrj_rej.
      '(Eq Nat (sregs v nTwelve) one))))', '(Eq Nat (sregs v nTwelve) zero))))', 'nrj_rej'),
-    ('NativeLoopExit', ['np_loop_compile', 'nle_len', 'nle_pos', 'nle_end', 'nle_h', 'nle_bz', 'nle_t', 'nle_j2', 'nle_jf', 'nle_r', 'nle_d', 'nle_jb', 'loop_exit', 'loop_enter', 'loop_iteration', 'nle_nat', 'nle_cost', 'nle_ev', 'nle_m_basic', 'nle_m_seq', 'nle_m_ifz', 'nle_m_ifnz', 'nle_m_asm', 'nle_m_wz', 'nle_m_wnz', 'loop_simulation', 'loop_correct', 'nle_far_run', 'nle_same', 'nle_move', 'loop_equiv', 'nle_ex_exit', 'nle_ex_sim'], # Mutant at nle_cost.
-     'mk (succ n) zero zero (succ n) zero', 'mk (succ n) zero zero n zero', 'nle_cost'),
     ('NativeLiteralDivide', ['nld_inv_mk', 'nld_pick', 'nld_lb', 'nld_sc_succ', 'nld_pk', 'nld_snd', 'nld_fst', 'nld_qn', 'nld_rn', 'nld_yq', 'nld_yr', 'nld_nq', 'nld_nr', 'nld_out', 'nld_ync13', 'nld_ync14', 'nld_ync15', 'nld_ync16', 'nld_yfmNine', 'nld_ylv', 'nld_yes', 'nld_nnc13', 'nld_nnc14', 'nld_nnc15', 'nld_nnc16', 'nld_nfmNine', 'nld_nlv', 'nld_no', 'nld_r8', 'nld_scan_eq', 'nld_step', 'nld_i_mk', 'nld_exit', 'nld_nz', 'nld_scan_lf', 'nld_body', 'nld_hs', 'nld_scan_run', 'nld_dbl8', 'nld_dblf', 'nld_dblm', 'nld_ftr', 'nld_live_dbl', 'nld_flip', 'nld_rest_eq', 'nld_rest_res', 'nld_lv5', 'nld_fin_run', 'nld_m8', 'nld_er', 'nld_mod', 'nld_finish_run', 'nld_live_refl', 'nld_pre', 'nld_live_s0', 'nld_s0_16', 'nld_sc0q', 'nld_sc0r', 'nld_init_g', 'nld_init', 'nld_divide_run', 'nld_ex_run', 'nld_ex_zero', 'nld_code'], # Mutant at nld_ync15.
      'def nldPost : Stmt := sseq (sbasic (iadd nc14 nc14 nc14)) (sbasic (isub nc15 nc15 fmNine))', 'def nldPost : Stmt := sseq (sbasic (iadd nc14 nc14 nc14)) (sbasic (iadd nc15 nc15 fmNine))', 'nld_ync15'),
     ('NativeLiteralStack', ['nls_mk', 'nls_rest_eq', 'nls_rest_z', 'nls_save_z', 'nls_save_p', 'nls_save_n', 'nls_lg_nc18', 'nls_lg_nc19', 'nls_lg_nc20', 'nls_lg_five', 'nls_lg_nc17', 'nls_pi18', 'nls_p18', 'nls_pi19', 'nls_p19', 'nls_pi20', 'nls_p20', 'nls_pi5', 'nls_p5', 'nls_p17', 'nls_ni18', 'nls_n18', 'nls_ni19', 'nls_n19', 'nls_ni20', 'nls_n20', 'nls_ni5', 'nls_n5', 'nls_n17', 'nls_lg_m', 'nls_lg_two', 'nls_lg_three', 'nls_lg_four', 'nls_pim', 'nls_pm', 'nls_pitwo', 'nls_ptwo', 'nls_pithree', 'nls_pthree', 'nls_pifour', 'nls_pfour', 'nls_nim', 'nls_nm', 'nls_nitwo', 'nls_ntwo', 'nls_nithree', 'nls_nthree', 'nls_nifour', 'nls_nfour', 'nls_4095', 'nls_res_elim', 'nls_ready_elim', 'nls_za', 'nls_save_pos', 'nls_save_neg', 'nls_save_case', 'nls_save_run', 'nls_push_run', 'nls_sub0', 'nls_ex_ready', 'nls_ex_push', 'nls_code'], # Mutant at nls_pi5.
@@ -1710,6 +1657,148 @@ GATES = [
      '(sbasic (iadd nc18 nc18 nc19))', '(sbasic (iadd nc18 nc18 nc20))', 'nlo_roll_run'),
     ('BusSa1', ['b0w7me0', 'b0w7_walk', 'b0w7_me', 'b0_me8', 'b0_vr8', 'b0_cs8', 'b0_hd8', 'b0_pc8', 'b0_ea8', 'b0_me9', 'b0_vr9', 'b0_hf8', 'b0_dw9', 'b0_he9', 'b0_me10', 'b0_vr10', 'b0_y9', 'b0_cs10', 'b0_hd10', 'b0_pc10', 'b0_ea10', 'b0_me11', 'b0_vr11', 'b0_hf10', 'b0_cs11', 'b0_hd11', 'b0_pc11', 'b0_me12', 'b0_vr12', 'b0_hf11', 'b0_cs12', 'b0_hd12', 'b0_pc12', 'b0_me13', 'b0_vr13', 'b0_hf12', 'b0_cs13', 'b0_hd13', 'b0_g013', 'b0_g113', 'b0_g213', 'b0_su13', 'b0_ea13', 'b0_me14', 'b0_vr14', 'b0_hf13', 'b0_he14', 'b0w14k30', 'b0w14k31', 'b0w14k32', 'b0w14k33', 'b0w14k34', 'b0w14k35', 'b0w14k36', 'b0w14k37', 'b0w14r3', 'b0w14s3', 'b0w14h3', 'b0w14p3', 'b0w14y3', 'b0w14v3', 'b0w14me3', 'b0w14b3', 'b0w14k20', 'b0w14k21', 'b0w14k22', 'b0w14k23', 'b0w14k24', 'b0w14k25', 'b0w14k26', 'b0w14k27', 'b0w14r2', 'b0w14s2'], # Mutant at b0_hd13.
      'def b0O13 : ScOp := ostos', 'def b0O13 : ScOp := ohlt', 'b0_hd13'),
+    ('NativeLiteralBase', ['nlb_code', 'nlb_e1', 'nlb_e2', 'nlb_e3', 'nlb_z', 'nlb_nz', 'nlb_lt4096', 'nlb_63', 'nlb_m', 'nlb_4095', 'nlb_ly', 'nlb_lv', 'nlb_sw_yes', 'nlb_sw_no', 'nlb_al_yes', 'nlb_al_no', 'nlb_twg', 'nlb_tw_no', 'nlb_tbg', 'nlb_dig', 'nlb_topg', 'nlb_at', 'nlb_w0', 'nlb_fix', 'nlb_c2', 'nlb_tbk', 'nlb_tbw', 'nlb_sh_y', 'nlb_sh_n', 'nlb_short', 'nlb_ut_yg', 'nlb_ut_y', 'nlb_ut_n', 'nlb_ut', 'nlb_upper', 'nlb_rk', 'nlb_rs', 'nlb_ri', 'nlb_uk', 'nlb_uw', 'nlb_u5', 'nlb_u3', 'nlb_u8', 'nlb_ux', 'nlb_us', 'nlb_u8x', 'nlb_base_run', 'nlb_ex_base', 'nlb_ex_e1'], # Mutant at nlb_ex_e1.
+     'nlb_e1 five yes zero zero (eq_refl yes)', 'nlb_e1 five yes zero nc2048 (eq_refl yes)', 'nlb_ex_e1'),
+    ('NativeBranchBounds', ['nbb_subz', 'nbb_zsub', 'nbb_le4', 'nbb_lt4', 'nbb_le4_inv', 'nbb_lt4_inv', 'nbb_pred_lt', 'nbb_lt_pred', 'nbb_l1', 'nbb_l1r', 'nbb_l2', 'nbb_n2', 'nbb_n2r', 'nbb_tg_pos', 'nbb_tg_neg', 'target_guard', 'nbb_g_pos', 'nbb_g_neg', 'nbb_guard', 'nbb_p4', 'branch_guard', 'jump_guard', 'nbb_h2', 'nbb_r_pos', 'nbb_r_neg', 'residue_eq', 'nbb_hb', 'nbb_two', 'branch_fields', 'jump_fields', 'nbb_ex_res', 'nbb_ex_hb'], # Mutant at nbb_hb.
+     'le_trans pc t (add t H) y (le_add_r t H)', 'le_trans pc t (add t H) y (le_add_r t t)', 'nbb_hb'),
+    ('NativeLiteralEmit', ['nlem_os', 'nlem_b31', 'nlem_f0', 'nlem_f1', 'nlem_f2', 'nlem_f3', 'nlem_f4', 'nlem_f5', 'nlem_f6', 'nlem_f7', 'nlem_f8', 'nlem_f9', 'nlem_fs', 'nlem_spell', 'nlem_m63', 'nlem_w', 'nlem_neg', 'nlem_mag', 'nlem_h', 'nlem_k', 'nlem_rs', 'nlem_list', 'nlem_emit_run', 'nlem_ex_mag'], # Mutant at nlem_f9.
+     'theorem nlem_f9 : Eq Nat nl0x13 o19', 'theorem nlem_f9 : Eq Nat nl0x13 o27', 'nlem_f9'),
+    ('NativeLiteralRun', ['nlrn_mul_le', 'nlrn_div_lt', 'nlrn_sub_lt', 'nlrn_pred_le', 'nlrn_pick_lt', 'nlrn_2048', 'nlrn_2048_lt', 'nlrn_mul_ge', 'nlrn_pp', 'nlrn_d63', 'nlrn_next_bd', 'nlrn_next_eq', 'nlrn_lpred', 'nlrn_sm', 'nlrn_big', 'nlrn_leno', 'nlrn_2048_31', 'nlrn_r17', 'nlrn_wz', 'nlrn_rest', 'nlrn_small', 'nlrn_list', 'nlrn_step', 'nlrn_br', 'nlrn_body_run', 'nlrn_if', 'nlrn_mb', 'nlrn_m', 'nlrn_stk', 'nlrn_sg', 'nlrn_17', 'nlrn_5', 'nlrn_rdg', 'nlrn_sl', 'nlrn_st', 'nlrn_g2', 'nlrn_bs', 'nlrn_b3', 'nlrn_pw', 'nlrn_p3', 'nlrn_63', 'nlrn_hy', 'nlrn_mono', 'nlrn_lfs', 'nlrn_emit_s', 'nlrn_st0', 'nlrn_room', 'nlrn_w0', 'nlrn_hk', 'nlrn_fin', 'nlrn_core0', 'nlrn_fin2', 'nlrn_mm', 'nlrn_m2', 'nlrn_core', 'nlrn_pp2', 'nlrn_key', 'nlrn_pd', 'nlrn_hi', 'nlrn_mag_lt', 'nlrn_chain', 'nlrn_sg2', 'nlrn_m5x', 'nlrn_p63_pos', 'nlrn_fromM', 'nlrn_start_g', 'nlrn_a63', 'nlrn_b64', 'nlrn_start_run'], # Mutant at nlrn_mul_ge.
+     'le_add_l (mul P nc2047) P', 'le_add_l (mul P nc2048) P', 'nlrn_mul_ge'),
+    ('NativePatchRoute', ['npr_split', 'npr_div1', 'npr_mul4_div', 'npr_p4', 'npr_scale', 'npr_4x2', 'npr_small', 'npr_lt_succ', 'npr_chk', 'npr_ring', 'npr_seg_step', 'npr_seg0', 'segment', 'npr_ex_routed', 'npr_bperm', 'npr_jperm', 'npr_p2', 'npr_dbl', 'npr_route4', 'b_route', 'j_route'], # Mutant at npr_ex_routed.
+     'theorem npr_ex_routed : Eq Nat (npRouted no five two) (pow2 fmNine)', 'theorem npr_ex_routed : Eq Nat (npRouted no five two) (pow2 eight)', 'npr_ex_routed'),
+    ('NativeLiteralFits', ['nle_and_yes', 'nle_fitsQ', 'nle_fits', 'nle_r6p_pow2'],
+     # Mutant at nle_and_yes.
+     '(eq_refl yes) (eq_refl no)', '(eq_refl yes) (eq_refl yes)', 'nle_and_yes'),
+    ('NativePatchExec', ['npx_fr_refl', 'npx_fr_trans', 'npx_bne', 'npx_fr_u', 'npx_a7', 'npx_a8', 'npx_a9', 'npx_a16', 'npx_fr_s2', 'npx_c0', 'npx_c1', 'npx_step_b', 'step_run', 'scatter_run', 'npx_ut', 'npx_u_t'],
+     # Mutant at npx_fr_refl.
+     'theorem npx_fr_refl (s : MSt) : NpFr s s :=', 'theorem npx_fr_refl (s t : MSt) : NpFr s t :=', 'npx_fr_refl'),
+    ('NativePatchRun', ['npg_block', 'npg_bind', 'npg_branch', 'npg_sc', 'npf_sc', 'npf_then', 'npg_then', 'npg_pure', 'npf_pure', 'npf_b', 'npg_b', 'npg_seq2', 'npg_body', 'npg_unroll', 'npg_start', 'npg_negN', 'npg_neg', 'npg_accept', 'npg_chk', 'npg_patch', 'patch_gen'],
+     # Mutant at npg_pure.
+     'theorem npg_pure : NpGE nbPure sskip := fun (n : Nat) => eq_refl (pair Unit SyGen unit (syMk n sskip))', 'theorem npg_pure : NpGE nbPure sskip := fun (n : Nat) => eq_refl (pair Unit SyGen unit (syMk (succ n) sskip))', 'npg_pure'),
+    ('NativePatchProof', ['npq_start_eq', 'npq_st_yes', 'npq_c99', 'npq_c15', 'npq_n7', 'npq_nm', 'npq_nf', 'npq_ns', 'npq_st_no', 'npq_st', 'npq_chk_h', 'npq_neg_h', 'npq_iff', 'npq_tl', 'npq_pz', 'npq_pn', 'npq_pz2', 'npq_pn2', 'npq_prepZ', 'npq_prepH', 'prepared', 'npq_e18', 'npq_e10', 'npq_rg_y', 'npq_rg_n', 'range_iff', 'npq_rem_k', 'npq_rem', 'npq_rt_y', 'npq_rt_n', 'routed_eq', 'npq_ne7', 'npq_ne8', 'npq_ne9', 'npq_ne16', 'npq_f14', 'npq_upd3', 'npq_s16', 'npq_sR', 'npq_s7', 'npq_sm', 'npq_sf', 'npq_c7', 'npq_cm', 'npq_cf', 'npq_t4', 'npq_tm', 'npq_tf', 'npq_fin7', 'npq_finm', 'npq_finf', 'npq_st_fin', 'npq_fin', 'npq_acc', 'patch_run', 'npq_selm', 'npq_um', 'npq_rej', 'patch_reject', 'npq_out', 'npq_exec_p', 'patch_exec'],
+     # Mutant at npq_ne7.
+     'theorem npq_ne7 : Not (Eq Nat nb14 seven)', 'theorem npq_ne7 : Not (Eq Nat seven seven)', 'npq_ne7'),
+    ('NativePatchDef', ['npq_br_u', 'npq_br_st', 'patch_branching'],
+     # Mutant at npq_br_st.
+     '(eq_refl yes) (eq_refl yes) j', '(eq_refl yes) (eq_refl no) j', 'npq_br_st'),
+    ('NativePatchSafe', ['nps_pick_le', 'nps_pick_eq', 'nps_b_ok', 'nps_body_ok', 'nps_body_r7', 'nps_body_r14', 'nps_k', 'nps_q_step', 'nps_scatter', 'nps_pos_y', 'nps_pos_n', 'nps_pos_all', 'nps_pow_le', 'nps_pos', 'nps_a99', 'nps_a31', 'nps_a7', 'nps_a21', 'nps_m20', 'nps_b26', 'nps_bv', 'nps_e64', 'nps_31w', 'nps_neg_ok', 'nps_ng_r', 'nps_neg_r', 'nps_6f0', 'nps_7_31', 'nps_6f', 'nps_y7', 'nps_st_yes', 'nps_fl_sr', 'nps_qn_run', 'nps_fh', 'nps_hb', 'nps_no_ok', 'nps_fr7', 'nps_no_r7', 'nps_no_r14', 'nps_st_no', 'nps_start', 'start_safe', 'nps_lt_w', 'nps_w32y', 'nps_w32n', 'nps_w32', 'nps_36', 'nps_room', 'nps_acc_g', 'accept_safe', 'nps_ck_ok', 'nps_2u', 'nps_ck_r', 'nps_hr_tr', 'nps_addr_tr', 'nps_ok_g', 'patch_ok', 'patch_safe', 'scatter_safe', 'nps_rp_gen', 'nps_lo', 'nps_rpg', 'readPair_ok'],
+     # Mutant at nps_rpg.
+     '(nps_lo E (sregs s nEleven) (sregs s nc15) base dst)', '(nps_lo E (sregs s nEleven) (sregs s nThirteen) base src)', 'nps_rpg'),
+    ('NativePassSel', ['npp_wl_enc', 'emitted_le', 'npp_ne', 'npp_and_l', 'npp_and_r', 'npp_kb', 'npp_sel_p', 'keep26', 'checked26', 'npp_rb', 'npp_rz', 'npp_rnz', 'npp_rs', 'npp_done', 'npp_rbr', 'npp_rsv_brun', 'reserve_run', 'npp_bd', 'npp_dtr', 'npp_d_r2', 'basic_run', 'npp_lw1', 'npp_lw2', 'npp_lb', 'npp_lw', 'npp_ll1', 'npp_ll2', 'npp_ll3', 'npp_ll', 'npp_lfin', 'npp_lspec', 'npp_l2tr', 'npp_lpost', 'npp_runs_mono', 'literal_run', 'npp_r3', 'npp_t3', 'npp_lo', 'npp_bsel', 'select_run', 'npp_dm', 'npp_dr', 'npp_w26', 'npp_bvm', 'npp_bv2', 'npp_bum', 'npp_bmem', 'npp_bu1', 'npp_bu2', 'npp_bu26', 'npp_bu12', 'npp_bu10', 'npp_bv1', 'npp_bv10', 'npp_bv12', 'npp_bv26', 'npp_bpost', 'npp_tail', 'npp_from_read', 'npp_hr', 'body_run_pass'],
+     # Mutant at npp_bv1.
+     'theorem npp_bv1 (s : MSt) : Eq Nat (sregs (nppBV s) one) (sregs s one)', 'theorem npp_bv1 (s : MSt) : Eq Nat (sregs (nppBV s) one) (sregs s two)', 'npp_bv1'),
+    ('NativePassRun', ['npr_fr_p', 'npr_fr_w', 'npr_if_nil', 'npr_if_cons', 'image_frame', 'npr_hr4', 'has_record', 'npr_rse', 'npr_ec_safe', 'npr_ok26', 'npr_ok12', 'npr_te_run', 'npr_t_enc', 'npr_t_mem', 'npr_t_two', 'npr_t_ten', 'npr_t_12', 'npr_t_end', 'terminal', 'npr_enc_len', 'assemble_length', 'fm_at_split', 'npr_rwz', 'npr_rwnz', 'npr_bm', 'npr_br', 'npr_b1', 'npr_brr', 'npr_b2', 'npr_b26', 'npr_b1012', 'npr_b10', 'npr_b12', 'npr_img_eq', 'npr_e10', 'npr_conv', 'npr_e0', 'npr_xp', 'npr_sep', 'npr_space', 'npr_count', 'npr_flag', 'npr_sepL', 'npr_hu', 'npr_rest', 'npr_nz', 'npr_trav', 'traverse', 'npr_at_frame', 'written', 'npr_il_nil', 'npr_sepA', 'npr_put_x', 'npr_ilt_c', 'npr_ilw_c', 'npr_ilh_c', 'image_layout', 'npr_start_len', 'npr_rr', 'ready', 'npr_w_mem', 'npr_w_1', 'npr_w_2', 'npr_w_26', 'npr_w_12', 'npr_w_10', 'npr_w_8', 'npr_sb', 'setup', 'npr_mul_mono', 'npr_cnt0', 'npr_cnt', 'pass_runs'],
+     # Mutant at pass_runs.
+     '(ok : nprAll C) (fits : Le (ilen C) maxRecords) (s : MSt)', '(ok : nprAll C) (fits : Le maxRecords (ilen C)) (s : MSt)', 'pass_runs'),
+    ('NativeRejectAcc', ['nra_and_l', 'nra_and_r', 'nra_and_i', 'nra_z', 'nra_intro', 'nra_f0', 'nra_l3', 'nra_f1', 'nra_f2', 'nra_l2s', 'nra_l2z', 'nra_f3', 'nra_f4', 'nra_f5', 'nra_fwd', 'nra_tr', 'nra_bwd', 'accepted_iff', 'nra_rec', 'nra_stop', 'nra_good', 'nra_nil', 'classify'],
+     # Mutant at accepted_iff.
+     'theorem accepted_iff (op a b c : Nat) : Iff (Holds (nrjAcc op a b c)) (NraG op a b c) :=', 'theorem accepted_iff (op a b c : Nat) : Iff (Holds (nrjAcc op a b c)) (NraG op b a c) :=', 'accepted_iff'),
+    ('NativeLiteralExpandRounded', ['nlr_k', 'nlr_h', 'nlr_63', 'nlr_m', 'nlr_rs', 'expand_eq'],
+     # Mutant at expand_eq.
+     'theorem expand_eq (rd n : Nat) (hd : Le rd nf26) (hn : Lt n r6W) :', 'theorem expand_eq (rd n : Nat) (hd : Le nf26 rd) (hn : Lt n r6W) :', 'expand_eq'),
+    ('NativePassLink', ['np_loop_ok', 'np_pass_emits', 'generated', 'linked', 'far', 'pass_runs_far', 'npf_sep', 'npf_space', 'npf_code', 'pass_run'],
+     # Mutant at np_loop_ok.
+     'fun (g : SyGen) => sc_bind_ok a sa ha (fun (p : Prod Unit Stmt) => syEmit (npLoopStmt r', 'fun (g : SyGen) => sc_bind_ok a sa ha (fun (p : Prod Unit Stmt) => syEmit (npLoopStmt (succ r)', 'np_loop_ok'),
+    ('S1LayoutDef', ['s1_def_ex'],
+     # Mutant at s1_def_ex.
+     'theorem s1_def_ex : Eq Nat s1E17 (succ w16) :=', 'theorem s1_def_ex : Eq Nat s1E17 w16 :=', 's1_def_ex'),
+    ('S1HandoffDef', ['np_def_ex'],
+     # Mutant at np_def_ex.
+     'theorem np_def_ex : Eq Nat npElf (add npTable s1IN) :=', 'theorem np_def_ex : Eq Nat npElf (add npTable) :=', 'np_def_ex'),
+    ('PList', ['List', 'Option', 'length', 'append', 'map', 'filter', 'flatMap', 'all', 'any', 'Mem', 'eraseDups', 'mem_append', 'mem_map', 'mem_filter', 'mem_flatMap', 'all_true', 'mem_eraseDups', 'ex_eraseDups', 'ex_flatMap', 'ex_filter', 'ex_all', 'ex_snd'],
+     # Mutant at mem_filter.
+     'pick (List A) (p x) (consL A x r) r',
+     'pick (List A) (p x) (consL A x r) (consL A x r)',
+     'mem_filter'),
+    ('FrontSyntax', ['fs_ex1', 'fs_ex2', 'fs_none_some', 'fs_app_assoc', 'fs_app_nil', 'fs_a3', 'fs_a4', 'fs_tok_app', 'fs_fin_lex', 'fs_rd1_inv', 'fs_ob_inv', 'fs_pick_inv', 'fs_cons_step', 'fs_nums', 'fs_enc4', 'fs_len_asm', 'fs_zs', 'fs_inj4', 'fs_rep4_inj', 'fs_nleq_sound', 'fs_tok_nums', 'fs_tp_some', 'fs_case_li', 'fs_case_ld', 'fs_case_st', 'fs_case_iadd', 'fs_case_isub', 'fs_case_fence', 'fs_case_seq', 'fs_case_ifz', 'fs_case_while', 'fs_asm_k', 'fs_asm_out', 'fs_case_asm', 'fs_tok_parse', 'fs_parse_inv', 'fs_fin_lex_parse', 'fs_ex1_fin'],
+     # Mutant at fs_case_li.
+     '  (cons zero (cons zero nil)) (cons zero (cons one nil)) (cons zero (cons two nil))',
+     '  (cons zero (cons one nil)) (cons zero (cons one nil)) (cons zero (cons two nil))',
+     'fs_case_li'),
+    ('FrontMachine', ['fm_ev_mk', 'fm_ifz_ev', 'fm_lf', 'runs_lf', 'runs_seq', 'runs_loop', 'fm_upd_hit', 'fm_lt_ne', 'fm_upd_miss', 'fm_lt_succ', 'fm_lt_self', 'fm_succ_add', 'fm_at_app', 'fm_emit_step', 'fm_emit', 'fm_rep_mk', 'fm_fr_mk', 'fm_fr_trans', 'fm_lt_add', 'fm_q_app', 'fm_out_app', 'fm_kwz_le', 'fm_kwcode_mk', 'fm_kwcode', 'fm_same_sym', 'fm_isz_add', 'fm_isz_nz', 'fm_sub0_le', 'fm_isz_sub', 'fm_isz_rng', 'fm_and_leb', 'fm_eqt', 'fm_fr_eq', 'fm_chp_trans', 'fm_chain_step', 'fm_chain', 'fm_find_try', 'fm_find_all', 'fm_out_mq', 'fm_mq_sa', 'fm_zm', 'fm_nopad_mq', 'fm_pad_mq', 'fm_isz_yes', 'fm_app_nil', 'fm_fr_below', 'fm_chp_mk', 'fm_flush_pad', 'fm_flush_nopad', 'fm_flush_core', 'fm_flush_none', 'fm_flush_some', 'fm_flush', 'fm_mul_add', 'fm_ten', 'fm_digit', 'fm_fr_refl', 'fm_body_no', 'fm_body_yes', 'fm_body'],
+     # Mutant at fm_flush_core.
+     '(sseq (fmLi fmNine zero) (sseq (fmSt two fmNine)',
+     '(sseq (fmLi fmNine one) (sseq (fmSt two fmNine)',
+     'fm_flush_core'),
+    ('Rv64Sem', ['rsteps_refl', 'rsteps_step', 'rsteps_trans_r', 'rsteps_trans', 'rsteps_cast', 'rsteps_one', 'next_seq_m', 'next_seq', 'r6get_mid', 'fetchR_mid', 'r6app_assoc', 'r6len_app', 'run_seq_g', 'run_seq', 'set_mem', 'set_nz', 'rd_nz', 'set_x', 'set_rd_self', 'execLF_append', 'execL_append', 'wr_nat', 'exec_add_rd', 'r6_ex_exec_add', 'r6_ex_x0', 'r6_ex_sltu', 'r6_ex_and', 'r6_ex_run'],
+     # Mutant at r6_ex_sltu.
+     '(rsrd t b)) one zero))',
+     '(rsrd t b)) zero one))',
+     'r6_ex_sltu'),
+    ('Rv64Sx', ['r6and_intro', 'inb_of_fits', 'fits_of_inb', 'sx_range_neg', 'sx_range', 'zcp_selfm', 'sx_cong', 'r6W_split', 'r6hD', 'zcp_W_D', 'sext_range', 'sext_cong', 'sext_dep', 'fits32_inb', 'wr_cong', 'wr_zcp', 'r6_ex_sx', 'r6_ex_sxr', 'r6_ex_inb'],
+     # Mutant at r6and_intro.
+     '(fun (u : Holds x) (v : Holds yes) => hy)',
+     '(fun (u : Holds yes) (v : Holds yes) => hy)',
+     'r6and_intro'),
+    ('Rv64Li', ['r6funext', 'set_set', 'g_sum', 'g_lo0', 'g_scale', 'g_hilo', 'r6and_l', 'r6and_r', 'r6zeqb0', 'wr_sx', 'r6pick_split', 'r6_set2', 'li_case1', 'li_c2y', 'li_c2n', 'li_case2p', 'li_case2', 'li_c3y', 'li_c3n', 'li_c3opt', 'li_c3tail', 'li_case3', 'liS_exec', 'neg_bound', 'tos_gen', 'li_exec', 'r6_ex_li_small', 'r6_ex_li_big'],
+     # Mutant at g_lo0.
+     '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP plo) (add mP mlo) :=',
+     '(e : Eq Nat plo mlo) : ZCP d pP mP (add pP mlo) (add mP plo) :=',
+     'g_lo0'),
+    ('NativeEncodingLeaf', ['ne_upd_ne', 'ne_add_cong', 'ne_dbl_code', 'ne_dbl_r8', 'ne_dbl_frame', 'ne_dbl_mem', 'ne_dbl_straight', 'ne_field_code', 'ne_field_run', 'ne_field_frame', 'ne_field_straight', 'ne_fields_code', 'ne_value_frame', 'ne_reassoc', 'ne_fields_run', 'ne_fields_straight', 'ne_word_code', 'ne_value_upd7', 'ne_word_run'],
+     # Mutant at ne_dbl_code.
+     '=> sseq r (sbasic (iadd eight eight eight))',
+     '=> sseq r (sbasic (iadd eight eight seven))',
+     'ne_dbl_code'),
+    ('Rv64Enc', ['lor00', 'lor_fuel', 'peel', 'htail_dec', 'itype_dec', 'rtype_dec', 'div_pow_lt', 'stype_val', 'stype_dec', 'itype_int_dec', 'stype_int_dec', 'addi_dec', 'add_dec', 'reg_rtype', 'reg_itype', 'reg_stype', 'reg_addi', 'reg_add', 'reg_bits_neg', 'div_div', 'shr_shr', 'sF3_shift', 'sRs1_shift', 'dImm_shift', 'dF7_shift', 'rtype_dec_shift'],
+     # Mutant at peel.
+     'theorem peel (w T r : Nat) (hr : Lt r (pow2 w))',
+     'theorem peel (w T r : Nat) (hr : Lt r (pow2 (succ w)))',
+     'peel'),
+    ('Rv64Lower', ['rl_o111', 'rl_o115', 'addiw_dec', 'slli_dec', 'ld_dec', 'sd_dec', 'sub_dec', 'sltu_dec', 'and_dec', 'lui_val', 'lui_dec', 'sfence_op', 'reg_encode_lower_add', 'reg_encode_ld', 'reg_liW', 'divu_dec', 'remu_dec', 'btype_n', 'jtype_n', 'andM_lt', 'btype_dec', 'jtype_dec'],
+     # Mutant at lui_val.
+     'theorem lui_val (rd : Nat) (i : Int) (hd : Lt rd (pow2 five))',
+     'theorem lui_val (rd : Nat) (i : Int) (hd : Lt rd (pow2 six))',
+     'lui_val'),
+    ('NativeProof', ['np_2048', 'np_pmono', 'np_lt64', 'np_lt63', 'np_low_li', 'np_nfP', 'np_enc_li_st', 'np_enc_li', 'np_hex', 'np_fld', 'np_ck', 'np_word', 'np_cons', 'np_nil', 'np_reg', 'np_low_add', 'np_enc_add_st', 'np_itype', 'np_low_sub', 'np_lt4', 'np_lt3_3', 'np_lt7_3', 'np_lt51', 'np_lt19', 'np_lt32', 'np_rshape', 'np_rword', 'np_lt0_7', 'np_lt32_7', 'np_r5', 'np_sw1', 'np_sw2', 'np_sw4', 'np_m12', 'np_w3a', 'np_w3g', 'np_w3b', 'np_w3c', 'np_sw3', 'np_enc_sub_st', 'np_ishape', 'np_iword', 'np_lt3_12', 'np_b3', 'np_lt1_3', 'np_lt3_7', 'np_lt35', 'np_lt3_5', 'np_slli', 'np_addgp', 'np_ldw', 'np_sd_b', 'np_sd_d', 'np_sd_l', 'np_sdr', 'np_sdw', 'np_fencew', 'np_low_ld', 'np_low_st', 'np_enc_ld_st', 'np_enc_st_st', 'np_tc_intro', 'np_tc_fence', 'np_tc_li', 'np_tc_add', 'np_tc_sub', 'np_tc_ld', 'np_tc_st', 'template_correct', 'np_ex_ld', 'np_ex_fence'],
+     # Mutant at np_ex_ld.
+     'def npExB : Basic := ld two three',
+     'def npExB : Basic := ld (succ nc26) three',
+     'np_ex_ld'),
+    ('NativeRuntimeLeaf', ['nr_ok2', 'nr_ok7', 'nr_ok8', 'nr_ok9', 'nr_valid', 'emitChunk_code', 'emitChunks_code', 'fields_frame', 'fields_mem', 'word_frame', 'word_mem', 'nr_b27', 'nr_b28', 'emitChunk_frame', 'emitChunk_cursor', 'emitChunk_mem', 'value_frame', 'encoded_agree', 'encoded_frame', 'nr_rm', 'nr_rc', 'nr_rf', 'nr_step_mem', 'nr_step_cur', 'nr_step_fr', 'emitChunks_run', 'emitChunks_straight', 'nr_ok_i', 'nr_tt', 'nr_ifz0', 'nr_ifzS', 'nr_ifz', 'nr_be_b', 'nr_be_s', 'nr_be_i', 'nr_be_w', 'nr_be_a', 'brun_eval', 'nr_sb_b', 'nr_sb_s', 'nr_sb_i', 'nr_sb_w', 'nr_sb_a', 'straight_brun', 'brun_chunks', 'reject_code', 'bounded_code', 'canonical_code', 'three_code', 'two_code', 'dec_code', 'fence_code', 'li_code', 't5_code', 't4_code', 't3_code', 't2_code', 't1_code', 'dispatch_code', 'nr_a3_reg', 'nr_vi_cons', 'value_in', 'nr_ei_cons', 'encoded_in', 'nr_k3', 'nr_k8', 'nr_k9', 'nr_keep_i', 'nr_pre_m', 'nr_pre_r', 'nr_pre_refl', 'nr_pre_upd', 'nr_pre_li9', 'nr_pre_sub8', 'nr_pre_sub3', 'nr_kp1', 'nr_kp2', 'nr_kp4', 'nr_kp5', 'nr_kp6', 'nr_kp10', 'nr_kp12', 'nr_ok1', 'nr_ok10', 'nr_ok12', 'nr_a3_pre', 'nr_w3', 'nr_keepf', 'nr_final_s', 'chunk_final', 'nr_not_y', 'nr_not_n', 'nr_not', 'nr_or_y', 'nr_or_n', 'nr_or', 'nr_ok_of', 'nr_in_of', 'nr_fs_cons', 'nr_fs_nil', 'nr_fs_of', 'nr_cs_cons', 'nr_cs_nil', 'nr_cs_of', 'nr_cs_safe', 'nr_cs_uses', 'nr_tpl_li', 'nr_tpl_add', 'nr_tpl_sub', 'nr_tpl_ld', 'nr_tpl_st', 'nr_tpl_fence', 'nr_snz0', 'nr_snzS', 'nr_sel_nz', 'tr_z', 'tr_nz', 'nr_nz_succ', 'nr_subpos', 'tr_bounded', 'nr_pre_bs', 'nr_le_tr', 'nr_z_tr', 'three_run', 'two_run', 'li_run', 'fence_run', 'nr_rd3', 'nr_rd4', 'nr_rd5', 'nr_rd6', 'nr_rd_a3', 'nr_le_eq', 'nr_pre_e1', 'nr_pre_d', 'dr_li', 'dr_add', 'dr_sub', 'nr_pre_e2', 'nr_pre_e3', 'nr_pre_e4', 'nr_path3', 'nr_path4', 'nr_path5', 'dr_ld', 'dr_st', 'dr_fence', 'dr_ldw', 'dr_stw', 'dispatch_run', 'nr_a1', 'nr_ldc', 'read_code', 'read_run', 'nr_ro_rest', 'nr_ro_ready', 'nr_emits_gen', 'nr_ne_l', 'nr_ne_r', 'nr_upd_miss', 'nr_fr_ne', 'nr_fr_step', 'nr_fr_cons', 'writeWords_frame', 'nr_wap_cons', 'writeWords_append', 'encoded_length'],
+     # Mutant at nr_fr_ne.
+     '(fun (l : Lt a p) => nr_ne_l a p l)',
+     '(fun (l : Lt a p) => nr_ne_r a p l)',
+     'nr_fr_ne'),
+    ('NativeLoopExitLeaf', ['nle_len', 'nle_pos', 'nle_end', 'nle_h', 'nle_bz', 'nle_t', 'nle_j2', 'nle_jf', 'nle_r', 'nle_d', 'nle_jb', 'loop_exit', 'loop_enter', 'loop_iteration', 'nle_nat', 'nle_cost', 'nle_ev', 'nle_m_basic', 'nle_m_seq', 'nle_m_ifz', 'nle_m_ifnz', 'nle_m_asm', 'nle_m_wz', 'nle_m_wnz', 'loop_simulation'],
+     # Mutant at nle_cost.
+     'mk (succ n) zero zero (succ n) zero',
+     'mk (succ n) zero zero n zero',
+     'nle_cost'),
+    ('NativePassCorrect', ['np_literal_spec', 'pass_correct'],
+     # Mutant at np_literal_spec.
+     '(sregs s four) nc26', '(sregs s five) nc26', 'np_literal_spec'),
+    ('NativeEncoding', ['ne_pack_code', 'ne_pack_gen', 'ne_pack_run', 'ne_pack_straight', 'ne_pack_exec', 'ne_word_gen', 'ne_word_exec', 'ne_ex_word', 'ne_ex_word_run'],
+     # Mutant at ne_ex_word.
+     'Eq Nat (add five (neValue neExSt neExFs)) neEx21)',
+     'Eq Nat (add six (neValue neExSt neExFs)) neEx21)',
+     'ne_ex_word'),
+    ('NativeRuntime', ['safe_nil', 'nr_b29', 'nr_b92', 'nr_sf_cons', 'nr_sc_cons', 'nr_ok4', 'nr_ok5', 'nr_ex_safe', 'nr_ex_run', 'nr_and_yes', 'nr_sr_b', 'nr_sr_s', 'nr_sr_i', 'nr_sr_w', 'nr_sr_a', 'straight_branching', 'dispatch_branching', 'nr_ex_sup', 'nr_ex_ready', 'nr_ex_dispatch', 'record_code', 'record_branching', 'nr_out_tr', 'nr_rec_tr', 'record_run', 'record_exec', 'nr_ex_rec_gen', 'dec_ok', 'body_code', 'codegen_code', 'body_branching', 'nr_ex_codegen_gen', 'dec_mem', 'dec_r1', 'dec_r2', 'dec_r12', 'dec_r10', 'nr_body_tr', 'nr_brun_seq', 'body_eq', 'body_run', 'nr_il', 'nr_lt4', 'nr_hr_congr', 'nr_ag_tail', 'nr_icc_cons', 'input_congr', 'nr_apart_fr', 'input_write', 'nr_ex_frame', 'nr_ex_wap', 'nr_ex_enc'],
+     # Mutant at nr_b29.
+     'nr_b29 : Eq Bit (beq two fmNine) no',
+     'nr_b29 : Eq Bit (beq two two) no',
+     'nr_b29'),
+    ('NativeLoopExit', ['np_loop_compile', 'loop_correct', 'nle_far_run', 'nle_same', 'nle_move', 'loop_equiv', 'nle_ex_exit', 'nle_ex_sim'],
+     # Mutant at nle_ex_exit.
+     'nleS0 (costAdd brC brC) :=',
+     'nleS0 (costAdd brC (costAdd brC brC)) :=',
+     'nle_ex_exit'),
+    ('Rv64LowLeaf', ['r6_ex_sub'],
+     # Mutant at r6_ex_sub.
+     '(r6cons (rsub five six seven) (r6cons (raddi four four (negSucc zero)) (r61 (rand five five four)))))) :=',
+     '(r6cons (rsub six six seven) (r6cons (raddi four four (negSucc zero)) (r61 (rand five five four)))))) :=',
+     'r6_ex_sub'),
+    ('Rv64Low', ['r6_liS_small', 'r6_lf_cons', 'r6_ex_fits5', 'r6_ex_liS', 'r6_ex_lowerB_li', 'r6_ex_li', 'r6_ex_bz', 'r6_ex_reg'],
+     # Mutant at r6_ex_bz.
+     'rlok (r61 (rbeq q zero o))',
+     'rlok (r61 (rbeq q zero (ofNat zero)))',
+     'r6_ex_bz'),
+    ('NativePassCorrectEx', ['npx_ok', 'npx_fits', 'npx_rd', 'npx_input', 'npx_len', 'npx_out'],
+     # Mutant at npx_rd.
+     '(npx_pick B L i) (npx_off B i)',
+     '(npx_off B i) (npx_pick B L i)',
+     'npx_rd'),
     ('MyersGates',
      ['mg_l2', 'mg_lnot', 'mg_xh_val', 'mg_ph_val', 'mg_mh_val', 'mg_gate_val', 'mg_pick_val', 'mg_mask_val', 'mg_nagree', 'mg_tab', 'mg_phmh', 'mg_not_free', 'mg_six', 'mg_ex'],
      # mh uses OR instead of AND.

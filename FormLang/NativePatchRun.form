@@ -1,0 +1,137 @@
+# Port of FormLang/Stage2/NativePatchProof.lean, part 2: the statement the
+# production `nbPatch` generates (patch_gen) and its execution (step_run,
+# scatter_run, prepared). Registers: r14 patch address, r15 target, r5 sign,
+# r16 residue, r7 accumulated word, r8/r9 scratch.
+#
+# patch_gen is proved compositionally: unfolding the flat generator by
+# conversion duplicates the threaded state at every syThen (exponential), so
+# emission is tracked by NpGE (generation from empty code) and NpFE (flat
+# append into nonempty code). npU is the unrolled scatter in generation order
+# (bit w-1 first); for concrete widths it is the same statement as Lean's
+# tailStmt.
+import NativePatchRoute
+import NativeRuntime
+import NativePatchDef
+
+def NpNE : Stmt -> Prop := fun (c : Stmt) => Eq Bit (syIsEmpty c) no
+def NpGE : Sys Unit -> Stmt -> Prop := fun (a : Sys Unit) (sa : Stmt) =>
+  forall (n : Nat), Eq (Prod Unit SyGen) (a (syMk n sskip)) (pair Unit SyGen unit (syMk n sa))
+def NpFE : Sys Unit -> (Stmt -> Stmt) -> Prop := fun (m : Sys Unit) (F : Stmt -> Stmt) =>
+  forall (n : Nat) (c : Stmt), NpNE c -> And (Eq (Prod Unit SyGen) (m (syMk n c)) (pair Unit SyGen unit (syMk n (F c)))) (NpNE (F c))
+
+theorem npg_block (a : Sys Unit) (sa : Stmt) (ha : NpGE a sa) (g : SyGen) :
+    Eq (Prod (Prod Unit Stmt) SyGen) (syBlock Unit a g) (pair (Prod Unit Stmt) SyGen (pair Unit Stmt unit sa) (syMk (syNext g) (syCode g))) :=
+  sc_congr (Prod Unit SyGen) (Prod (Prod Unit Stmt) SyGen) (scBlkF g) (a (syMk (syNext g) sskip)) (pair Unit SyGen unit (syMk (syNext g) sa)) (ha (syNext g))
+theorem npg_bind (a : Sys Unit) (sa : Stmt) (ha : NpGE a sa) (k : Prod Unit Stmt -> Sys Unit) (g : SyGen) :
+    Eq (Prod Unit SyGen) (syBind (Prod Unit Stmt) Unit (syBlock Unit a) k g) (k (pair Unit Stmt unit sa) (syMk (syNext g) (syCode g))) :=
+  sc_congr (Prod (Prod Unit Stmt) SyGen) (Prod Unit SyGen) (scKont k) (syBlock Unit a g)
+    (pair (Prod Unit Stmt) SyGen (pair Unit Stmt unit sa) (syMk (syNext g) (syCode g))) (npg_block a sa ha g)
+theorem npg_branch (r : Nat) (a b : Sys Unit) (sa sb : Stmt) (ha : NpGE a sa) (hb : NpGE b sb) : ScEmits (scBr r a b) (sifz r sa sb) :=
+  fun (g : SyGen) => sc_trans (Prod Unit SyGen) (scBr r a b g)
+    (syBind (Prod Unit Stmt) Unit (syBlock Unit b) (fun (pb : Prod Unit Stmt) => syEmit (sifz r sa (snd Unit Stmt pb))) (syMk (syNext g) (syCode g)))
+    (scTgt g (sifz r sa sb))
+    (npg_bind a sa ha (fun (pa : Prod Unit Stmt) => syBind (Prod Unit Stmt) Unit (syBlock Unit b) (fun (pb : Prod Unit Stmt) => syEmit (sifz r (snd Unit Stmt pa) (snd Unit Stmt pb)))) g)
+    (npg_bind b sb hb (fun (pb : Prod Unit Stmt) => syEmit (sifz r sa (snd Unit Stmt pb))) (syMk (syNext g) (syCode g)))
+theorem npg_sc (m : Sys Unit) (s : Stmt) (h : ScEmits m s) : NpGE m s := fun (n : Nat) => h (syMk n sskip)
+theorem npf_sc (m : Sys Unit) (s : Stmt) (h : ScEmits m s) : NpFE m (fun (c : Stmt) => sseq c s) :=
+  fun (n : Nat) (c : Stmt) (hc : NpNE c) =>
+    @and_intro (Eq (Prod Unit SyGen) (m (syMk n c)) (pair Unit SyGen unit (syMk n (sseq c s)))) (NpNE (sseq c s))
+      (@eq_subst Bit (syIsEmpty c) no (fun (b : Bit) => Eq (Prod Unit SyGen) (m (syMk n c)) (pair Unit SyGen unit (syMk n (pick Stmt b s (sseq c s))))) hc (h (syMk n c)))
+      (eq_refl no)
+theorem npf_then (a b : Sys Unit) (F G : Stmt -> Stmt) (ha : NpFE a F) (hb : NpFE b G) : NpFE (syThen Unit a b) (fun (c : Stmt) => G (F c)) :=
+  fun (n : Nat) (c : Stmt) (hc : NpNE c) =>
+    let A := ha n c hc;
+    let B := hb n (F c) (@and_right (Eq (Prod Unit SyGen) (a (syMk n c)) (pair Unit SyGen unit (syMk n (F c)))) (NpNE (F c)) A);
+    @and_intro (Eq (Prod Unit SyGen) (syThen Unit a b (syMk n c)) (pair Unit SyGen unit (syMk n (G (F c))))) (NpNE (G (F c)))
+      (@eq_subst (Prod Unit SyGen) (pair Unit SyGen unit (syMk n (F c))) (a (syMk n c))
+        (fun (x : Prod Unit SyGen) => Eq (Prod Unit SyGen) (b (snd Unit SyGen x)) (pair Unit SyGen unit (syMk n (G (F c)))))
+        (@eq_symm (Prod Unit SyGen) (a (syMk n c)) (pair Unit SyGen unit (syMk n (F c))) (@and_left (Eq (Prod Unit SyGen) (a (syMk n c)) (pair Unit SyGen unit (syMk n (F c)))) (NpNE (F c)) A))
+        (@and_left (Eq (Prod Unit SyGen) (b (syMk n (F c))) (pair Unit SyGen unit (syMk n (G (F c))))) (NpNE (G (F c))) B))
+      (@and_right (Eq (Prod Unit SyGen) (b (syMk n (F c))) (pair Unit SyGen unit (syMk n (G (F c))))) (NpNE (G (F c))) B)
+theorem npg_then (a b : Sys Unit) (sa : Stmt) (G : Stmt -> Stmt) (ha : NpGE a sa) (hne : NpNE sa) (hb : NpFE b G) : NpGE (syThen Unit a b) (G sa) :=
+  fun (n : Nat) =>
+    @eq_subst (Prod Unit SyGen) (pair Unit SyGen unit (syMk n sa)) (a (syMk n sskip))
+      (fun (x : Prod Unit SyGen) => Eq (Prod Unit SyGen) (b (snd Unit SyGen x)) (pair Unit SyGen unit (syMk n (G sa))))
+      (@eq_symm (Prod Unit SyGen) (a (syMk n sskip)) (pair Unit SyGen unit (syMk n sa)) (ha n))
+      (@and_left (Eq (Prod Unit SyGen) (b (syMk n sa)) (pair Unit SyGen unit (syMk n (G sa)))) (NpNE (G sa)) (hb n sa hne))
+theorem npg_pure : NpGE nbPure sskip := fun (n : Nat) => eq_refl (pair Unit SyGen unit (syMk n sskip))
+theorem npf_pure : NpFE nbPure (fun (c : Stmt) => c) :=
+  fun (n : Nat) (c : Stmt) (hc : NpNE c) => @and_intro (Eq (Prod Unit SyGen) (pair Unit SyGen unit (syMk n c)) (pair Unit SyGen unit (syMk n c))) (NpNE c) (eq_refl (pair Unit SyGen unit (syMk n c))) hc
+theorem npf_b (b : Basic) : NpFE (syEmit (sbasic b)) (fun (c : Stmt) => sseq c (sbasic b)) := npf_sc (syEmit (sbasic b)) (sbasic b) (sc_emit_ok (sbasic b))
+theorem npg_b (b : Basic) : NpGE (syEmit (sbasic b)) (sbasic b) := npg_sc (syEmit (sbasic b)) (sbasic b) (sc_emit_ok (sbasic b))
+
+theorem npg_seq2 (x y : Basic) : NpGE (nbD (syEmit (sbasic x)) (syEmit (sbasic y))) (sseq (sbasic x) (sbasic y)) :=
+  npg_then (syEmit (sbasic x)) (syEmit (sbasic y)) (sbasic x) (fun (c : Stmt) => sseq c (sbasic y)) (npg_b x) (eq_refl no) (npf_b y)
+
+def npBodyY : Bit -> Nat -> Sys Unit := fun (jump : Bit) (i : Nat) =>
+    nbD (scLi fmNine (pow2 (natSub (natSub (nbWidth jump) one) i)))
+    (nbD (scSub eight fmNine nSixteen)
+     (scBr eight
+       (nbD (scSub nSixteen nSixteen fmNine) (nbD (scLi fmNine (pow2 (nbPosition jump (natSub (natSub (nbWidth jump) one) i)))) (scAdd seven seven fmNine)))
+       nbPure))
+theorem npg_body (j : Bit) (i : Nat) : NpFE (npBodyY j i) (npBody j (nbWidth j) i) :=
+  let w := nbWidth j;
+  let L9 := sbasic (li fmNine (pow2 (natSub (natSub w one) i)));
+  let S8 := sbasic (isub eight fmNine nSixteen);
+  let S16 := sbasic (isub nSixteen nSixteen fmNine);
+  let LW := sbasic (li fmNine (pow2 (nbPosition j (natSub (natSub w one) i))));
+  let A7 := sbasic (iadd seven seven fmNine);
+  let blk : NpGE (nbD (syEmit S16) (nbD (syEmit LW) (syEmit A7))) (npBlk j w i) :=
+    npg_then (syEmit S16) (nbD (syEmit LW) (syEmit A7)) S16 (fun (c : Stmt) => sseq (sseq c LW) A7) (npg_b (isub nSixteen nSixteen fmNine)) (eq_refl no)
+      (npf_then (syEmit LW) (syEmit A7) (fun (c : Stmt) => sseq c LW) (fun (c : Stmt) => sseq c A7) (npf_b (li fmNine (pow2 (nbPosition j (natSub (natSub w one) i))))) (npf_b (iadd seven seven fmNine)));
+  let br : ScEmits (scBr eight (nbD (syEmit S16) (nbD (syEmit LW) (syEmit A7))) nbPure) (sifz eight (npBlk j w i) sskip) :=
+    npg_branch eight (nbD (syEmit S16) (nbD (syEmit LW) (syEmit A7))) nbPure (npBlk j w i) sskip blk npg_pure;
+  npf_then (syEmit L9) (nbD (syEmit S8) (scBr eight (nbD (syEmit S16) (nbD (syEmit LW) (syEmit A7))) nbPure))
+    (fun (c : Stmt) => sseq c L9) (fun (c : Stmt) => sseq (sseq c S8) (sifz eight (npBlk j w i) sskip))
+    (npf_b (li fmNine (pow2 (natSub (natSub w one) i))))
+    (npf_then (syEmit S8) (scBr eight (nbD (syEmit S16) (nbD (syEmit LW) (syEmit A7))) nbPure) (fun (c : Stmt) => sseq c S8) (fun (c : Stmt) => sseq c (sifz eight (npBlk j w i) sskip))
+      (npf_b (isub eight fmNine nSixteen)) (npf_sc (scBr eight (nbD (syEmit S16) (nbD (syEmit LW) (syEmit A7))) nbPure) (sifz eight (npBlk j w i) sskip) br))
+theorem npg_unroll (j : Bit) : forall (m : Nat), NpFE (syUnroll m (npBodyY j)) (npU j (nbWidth j) m) :=
+  natInd (fun (m : Nat) => NpFE (syUnroll m (npBodyY j)) (npU j (nbWidth j) m)) npf_pure
+    (fun (m : Nat) (ih : NpFE (syUnroll m (npBodyY j)) (npU j (nbWidth j) m)) =>
+      npf_then (syUnroll m (npBodyY j)) (npBodyY j m) (npU j (nbWidth j) m) (npBody j (nbWidth j) m) ih (npg_body j m))
+
+theorem npg_start (j : Bit) : NpFE (pick (Sys Unit) j (scLi seven nb0x6f) (nbD (scLi seven nb0x63) (neField four nFifteen five))) (npStart j) :=
+  bitInd (fun (b : Bit) => NpFE (pick (Sys Unit) b (scLi seven nb0x6f) (nbD (scLi seven nb0x63) (neField four nFifteen five))) (npStart b))
+    (npf_b (li seven nb0x6f))
+    (npf_then (scLi seven nb0x63) (neField four nFifteen five) (fun (c : Stmt) => sseq c (sbasic (li seven nb0x63))) (fun (c : Stmt) => sseq c (neFieldS four nFifteen five))
+      (npf_b (li seven nb0x63)) (npf_sc (neField four nFifteen five) (neFieldS four nFifteen five) (ne_field_code four nFifteen five))) j
+theorem npg_negN (h : Nat) : ScEmits (scBr five nbPure (nbD (scLi fmNine h) (scSub nSixteen fmNine nSixteen)))
+    (sifz five sskip (sseq (sbasic (li fmNine h)) (sbasic (isub nSixteen fmNine nSixteen)))) :=
+  npg_branch five nbPure (nbD (scLi fmNine h) (scSub nSixteen fmNine nSixteen)) sskip
+    (sseq (sbasic (li fmNine h)) (sbasic (isub nSixteen fmNine nSixteen))) npg_pure
+    (npg_seq2 (li fmNine h) (isub nSixteen fmNine nSixteen))
+theorem npg_neg (j : Bit) : NpGE (scBr five nbPure (nbD (scLi fmNine (mul two (nbHalf j))) (scSub nSixteen fmNine nSixteen))) (npNeg j) :=
+  npg_sc (scBr five nbPure (nbD (scLi fmNine (mul two (nbHalf j))) (scSub nSixteen fmNine nSixteen))) (npNeg j) (npg_negN (mul two (nbHalf j)))
+def npAccY : Bit -> Sys Unit := fun (j : Bit) =>
+  nbD (scBr five nbPure (nbD (scLi fmNine (mul two (nbHalf j))) (scSub nSixteen fmNine nSixteen)))
+      (nbD (pick (Sys Unit) j (scLi seven nb0x6f) (nbD (scLi seven nb0x63) (neField four nFifteen five)))
+       (nbD (nbScatter j) (syStore (syArg nb14) (syArg seven))))
+theorem npg_accept (j : Bit) : NpGE (npAccY j) (npAccept j) :=
+  npg_then (scBr five nbPure (nbD (scLi fmNine (mul two (nbHalf j))) (scSub nSixteen fmNine nSixteen)))
+    (nbD (pick (Sys Unit) j (scLi seven nb0x6f) (nbD (scLi seven nb0x63) (neField four nFifteen five))) (nbD (nbScatter j) (syStore (syArg nb14) (syArg seven))))
+    (npNeg j) (fun (c : Stmt) => sseq (npU j (nbWidth j) (nbWidth j) (npStart j c)) (sbasic (st nb14 seven)))
+    (npg_neg j) (eq_refl no)
+    (npf_then (pick (Sys Unit) j (scLi seven nb0x6f) (nbD (scLi seven nb0x63) (neField four nFifteen five))) (nbD (nbScatter j) (syStore (syArg nb14) (syArg seven)))
+      (npStart j) (fun (c : Stmt) => sseq (npU j (nbWidth j) (nbWidth j) c) (sbasic (st nb14 seven))) (npg_start j)
+      (npf_then (nbScatter j) (syStore (syArg nb14) (syArg seven)) (npU j (nbWidth j) (nbWidth j)) (fun (c : Stmt) => sseq c (sbasic (st nb14 seven)))
+        (npg_unroll j (nbWidth j)) (npf_b (st nb14 seven))))
+def npChkY : Bit -> Sys Unit := fun (j : Bit) =>
+  scBr five (nbD (scSub nSixteen nc15 nb14) (scLi fmNine (pred (nbHalf j)))) (nbD (scSub nSixteen nb14 nc15) (scLi fmNine (nbHalf j)))
+theorem npg_chk (j : Bit) : ScEmits (npChkY j)
+    (sifz five (sseq (sbasic (isub nSixteen nc15 nb14)) (sbasic (li fmNine (pred (nbHalf j))))) (sseq (sbasic (isub nSixteen nb14 nc15)) (sbasic (li fmNine (nbHalf j))))) :=
+  npg_branch five (nbD (scSub nSixteen nc15 nb14) (scLi fmNine (pred (nbHalf j)))) (nbD (scSub nSixteen nb14 nc15) (scLi fmNine (nbHalf j)))
+    (sseq (sbasic (isub nSixteen nc15 nb14)) (sbasic (li fmNine (pred (nbHalf j))))) (sseq (sbasic (isub nSixteen nb14 nc15)) (sbasic (li fmNine (nbHalf j))))
+    (npg_seq2 (isub nSixteen nc15 nb14) (li fmNine (pred (nbHalf j))))
+    (npg_seq2 (isub nSixteen nb14 nc15) (li fmNine (nbHalf j)))
+theorem npg_patch (j : Bit) : NpGE (nbPatch j) (patchStmt j) :=
+  let chk := sifz five (sseq (sbasic (isub nSixteen nc15 nb14)) (sbasic (li fmNine (pred (nbHalf j))))) (sseq (sbasic (isub nSixteen nb14 nc15)) (sbasic (li fmNine (nbHalf j))));
+  npg_then (npChkY j) (nbD (scSub eight nSixteen fmNine) (scBr eight (npAccY j) ncReject)) chk
+    (fun (c : Stmt) => sseq (sseq c (sbasic (isub eight nSixteen fmNine))) (sifz eight (npAccept j) rejectStmt))
+    (npg_sc (npChkY j) chk (npg_chk j)) (eq_refl no)
+    (npf_then (scSub eight nSixteen fmNine) (scBr eight (npAccY j) ncReject) (fun (c : Stmt) => sseq c (sbasic (isub eight nSixteen fmNine))) (fun (c : Stmt) => sseq c (sifz eight (npAccept j) rejectStmt))
+      (npf_b (isub eight nSixteen fmNine))
+      (npf_sc (scBr eight (npAccY j) ncReject) (sifz eight (npAccept j) rejectStmt) (npg_branch eight (npAccY j) ncReject (npAccept j) rejectStmt (npg_accept j) (npg_sc ncReject rejectStmt reject_code))))
+# patch_gen (Lean): the production generator emits exactly patchStmt.
+theorem patch_gen (j : Bit) (alloc : Nat) : Eq Stmt (syGen Unit (nbPatch j) alloc) (patchStmt j) :=
+  sc_congr (Prod Unit SyGen) Stmt (fun (p : Prod Unit SyGen) => syCode (snd Unit SyGen p)) (nbPatch j (syMk alloc sskip)) (pair Unit SyGen unit (syMk alloc (patchStmt j))) (npg_patch j alloc)

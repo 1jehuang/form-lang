@@ -1,0 +1,250 @@
+# Port of FormLang/Stage2/NativeBranchBounds.lean: arithmetic contracts for
+# the second pass of NativeBranch (index checks and signed word
+# displacements, not execution of the Sys loop). Lean's `if` on a Prop is
+# `pick Prop` on the decidable `leb`. Sys.Encode's encInt d = (sign, mag) is
+# the pair nbbSign / nbbMag. Proofs are generic in the half range H and the
+# fits bound, then instantiated at 1024 / 2^13 and 262144 / 2^21, so no big
+# constant is evaluated. Instance nbb_ex_res.
+import Rv64BranchWord
+import NativeLiteralFits
+
+# Sys.Encode.encInt d: (0, d) for d >= 0, (1, -d) otherwise.
+def nbbSign : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => zero) (fun (n : Nat) => one)
+def nbbMag : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => n) (fun (n : Nat) => succ n)
+
+# The truncated-subtraction guard of `resolve`.
+def nbbTG : Nat -> Nat -> Int -> Prop := fun (pc count : Nat) (d : Int) =>
+  pick Prop (beq (nbbSign d) zero) (Eq Nat (natSub (nbbMag d) (natSub count pc)) zero)
+    (And (Eq Nat (natSub (nbbMag d) pc) zero) (Not (Eq Nat (nbbMag d) zero)))
+
+# Signed-range check performed by `patch` on absolute word addresses.
+def inRange : Nat -> Nat -> Nat -> Prop := fun (pc target half : Nat) =>
+  pick Prop (leb pc target) (Eq Nat (natSub (natSub target pc) (pred half)) zero) (Eq Nat (natSub (natSub pc target) half) zero)
+
+# Negative edges are complemented in instruction units.
+def residue : Nat -> Nat -> Nat -> Nat := fun (pc target half : Nat) =>
+  pick Nat (leb pc target) (natSub target pc) (natSub (mul two half) (natSub pc target))
+
+def NbbIff : Prop -> Prop -> Prop := fun (P Q : Prop) => And (P -> Q) (Q -> P)
+
+# ---------------------------------------------------------------------------
+# Nat helpers.
+theorem nbb_subz (a b : Nat) (h : Eq Nat (natSub a b) zero) : Le a b :=
+  rw_le a (add zero b) a b (eq_refl a) (zero_add b)
+    (@eq_subst Nat (natSub a b) zero (fun (z : Nat) => Le a (add z b)) h (le_sub_add a b))
+theorem nbb_zsub (a b : Nat) (h : Le a b) : Eq Nat (natSub a b) zero := sub_eq_zero b a h
+theorem nbb_le4 (a b : Nat) (h : Le a b) : Le (mul four a) (mul four b) :=
+  rw_le (mul a four) (mul b four) (mul four a) (mul four b) (mul_comm four a) (mul_comm four b) (mul_le_mul_r four a b h)
+theorem nbb_lt4 (a b : Nat) (h : Lt a b) : Lt (mul four a) (mul four b) :=
+  le_trans (succ (mul four a)) (mul four (succ a)) (mul four b) (le_add_r (mul four a) three) (nbb_le4 (succ a) b h)
+theorem nbb_le4_inv (a b : Nat) (h : Le (mul four a) (mul four b)) : Le a b :=
+  lt_or_le b a (Le a b) (fun (l : Lt b a) => not_lt_le (mul four b) (mul four a) (nbb_lt4 b a l) h (Le a b)) (fun (l : Le a b) => l)
+theorem nbb_lt4_inv (a b : Nat) (h : Lt (mul four a) (mul four b)) : Lt a b :=
+  lt_or_le a b (Lt a b) (fun (l : Lt a b) => l) (fun (l : Le b a) => not_lt_le (mul four a) (mul four b) h (nbb_le4 b a l) (Lt a b))
+# d <= H - 1 iff d < H, for H > 0.
+theorem nbb_pred_lt (d H : Nat) (pos : Lt zero H) (h : Le d (pred H)) : Lt d H :=
+  @eq_subst Nat (succ (pred H)) H (fun (z : Nat) => Le (succ d) z) (succ_pred H pos) h
+theorem nbb_lt_pred (d H : Nat) (pos : Lt zero H) (h : Lt d H) : Le d (pred H) :=
+  @eq_subst Nat H (succ (pred H)) (fun (z : Nat) => Le (succ d) z) (@eq_symm Nat (succ (pred H)) H (succ_pred H pos)) h
+
+# ---------------------------------------------------------------------------
+# target_guard.
+theorem nbb_l1 (i j k p : Nat) (e : Eq Nat (add i k) (add j p)) (h : Le (add zero j) i) : Le k p :=
+  add_le_cancel_l k p j
+    (rw_le (add j k) (add i k) (add j k) (add j p) (eq_refl (add j k)) e
+      (add_le_add_r j i (rw_le (add zero j) i j i (zero_add j) (eq_refl i) h) k))
+theorem nbb_l1r (i j k p : Nat) (e : Eq Nat (add i k) (add j p)) (h : Le k p) : Le (add zero j) i :=
+  rw_le j i (add zero j) i (@eq_symm Nat (add zero j) j (zero_add j)) (eq_refl i)
+    (add_le_cancel_r j i k
+      (rw_le (add j k) (add j p) (add j k) (add i k) (eq_refl (add j k)) (@eq_symm Nat (add i k) (add j p) e) (add_le_add_l k p j h)))
+theorem nbb_l2 (i j k p c : Nat) (e : Eq Nat (add i k) (add j p)) (hp : Le p c) : Le i (add c j) :=
+  le_trans i (add i k) (add c j) (le_add_r i k)
+    (rw_le (add j p) (add j c) (add i k) (add c j) (@eq_symm Nat (add i k) (add j p) e) (add_comm j c) (add_le_add_l p c j hp))
+theorem nbb_n2 (n m : Nat) (h : Le n m) : Le (add zero n) m := rw_le n m (add zero n) m (@eq_symm Nat (add zero n) n (zero_add n)) (eq_refl m) h
+theorem nbb_n2r (n m : Nat) (h : Le (add zero n) m) : Le n m := rw_le (add zero n) m n m (zero_add n) (eq_refl m) h
+theorem nbb_tg_pos (pc count : Nat) (hc : Le pc count) (n : Nat) :
+    NbbIff (nbbTG pc count (ofNat n)) (And (ILe (ofNat zero) (zadd (ofNat pc) (ofNat n))) (ILe (zadd (ofNat pc) (ofNat n)) (ofNat count))) :=
+  let ec : Eq Nat (add pc (natSub count pc)) count := @eq_trans Nat (add pc (natSub count pc)) (add (natSub count pc) pc) count (add_comm pc (natSub count pc)) (sub_add_le pc count hc);
+  @and_intro (nbbTG pc count (ofNat n) -> And (ILe (ofNat zero) (zadd (ofNat pc) (ofNat n))) (ILe (zadd (ofNat pc) (ofNat n)) (ofNat count)))
+    (And (ILe (ofNat zero) (zadd (ofNat pc) (ofNat n))) (ILe (zadd (ofNat pc) (ofNat n)) (ofNat count)) -> nbbTG pc count (ofNat n))
+    (fun (g : Eq Nat (natSub n (natSub count pc)) zero) =>
+      @and_intro (ILe (ofNat zero) (zadd (ofNat pc) (ofNat n))) (ILe (zadd (ofNat pc) (ofNat n)) (ofNat count)) holds_yes
+        (rw_le (add pc n) (add pc (natSub count pc)) (add pc n) count (eq_refl (add pc n)) ec (add_le_add_l n (natSub count pc) pc (nbb_subz n (natSub count pc) g))))
+    (fun (r : And (ILe (ofNat zero) (zadd (ofNat pc) (ofNat n))) (ILe (zadd (ofNat pc) (ofNat n)) (ofNat count))) =>
+      nbb_zsub n (natSub count pc)
+        (add_le_cancel_l n (natSub count pc) pc
+          (rw_le (add pc n) count (add pc n) (add pc (natSub count pc)) (eq_refl (add pc n)) (@eq_symm Nat (add pc (natSub count pc)) count ec)
+            (@and_right (ILe (ofNat zero) (zadd (ofNat pc) (ofNat n))) (ILe (zadd (ofNat pc) (ofNat n)) (ofNat count)) r))))
+theorem nbb_tg_neg (pc count : Nat) (hc : Le pc count) (n : Nat) :
+    NbbIff (nbbTG pc count (negSucc n)) (And (ILe (ofNat zero) (zadd (ofNat pc) (negSucc n))) (ILe (zadd (ofNat pc) (negSucc n)) (ofNat count))) :=
+  let k := add zero (succ n);
+  let z := subNN pc k;
+  let e : Eq Nat (add (ipp z) k) (add (imm z) pc) := pm_sub pc k;
+  let ek : Eq Nat k (succ n) := zero_add (succ n);
+  @and_intro (nbbTG pc count (negSucc n) -> And (ILe (ofNat zero) z) (ILe z (ofNat count)))
+    (And (ILe (ofNat zero) z) (ILe z (ofNat count)) -> nbbTG pc count (negSucc n))
+    (fun (g : And (Eq Nat (natSub (succ n) pc) zero) (Not (Eq Nat (succ n) zero))) =>
+      @and_intro (ILe (ofNat zero) z) (ILe z (ofNat count))
+        (nbb_l1r (ipp z) (imm z) k pc e
+          (@eq_subst Nat (succ n) k (fun (y : Nat) => Le y pc) (@eq_symm Nat k (succ n) ek)
+            (nbb_subz (succ n) pc (@and_left (Eq Nat (natSub (succ n) pc) zero) (Not (Eq Nat (succ n) zero)) g))))
+        (nbb_l2 (ipp z) (imm z) k pc count e hc))
+    (fun (r : And (ILe (ofNat zero) z) (ILe z (ofNat count))) =>
+      @and_intro (Eq Nat (natSub (succ n) pc) zero) (Not (Eq Nat (succ n) zero))
+        (nbb_zsub (succ n) pc
+          (@eq_subst Nat k (succ n) (fun (y : Nat) => Le y pc) ek
+            (nbb_l1 (ipp z) (imm z) k pc e (@and_left (ILe (ofNat zero) z) (ILe z (ofNat count)) r))))
+        (fun (q : Eq Nat (succ n) zero) => succ_ne_zero n Falsity q))
+# Lean target_guard (d : Int) (h : pc <= count).
+theorem target_guard (pc count : Nat) (d : Int) (h : Le pc count) :
+    NbbIff (nbbTG pc count d) (And (ILe (ofNat zero) (zadd (ofNat pc) d)) (ILe (zadd (ofNat pc) d) (ofNat count))) :=
+  intInd (fun (x : Int) => NbbIff (nbbTG pc count x) (And (ILe (ofNat zero) (zadd (ofNat pc) x)) (ILe (zadd (ofNat pc) x) (ofNat count))))
+    (nbb_tg_pos pc count h) (nbb_tg_neg pc count h) d
+
+# ---------------------------------------------------------------------------
+# branch_guard / jump_guard, generic in H and the fits width w with
+# 2^(w-1) = 4 H.
+def NbbG : Nat -> Nat -> Nat -> Nat -> Bit -> Prop := fun (pc t H w : Nat) (c : Bit) =>
+  NbbIff (pick Prop c (Eq Nat (natSub (natSub t pc) (pred H)) zero) (Eq Nat (natSub (natSub pc t) H) zero))
+    (Holds (r6fits (zmul (ofNat four) (pick Int c (ofNat (natSub t pc)) (negSucc (pred (natSub pc t))))) w))
+theorem nbb_g_pos (pc t H w : Nat) (pos : Lt zero H) (eP : Eq Nat (r6p (pred w)) (mul four H)) : NbbG pc t H w yes :=
+  let d := natSub t pc;
+  let ef : Eq Bit (r6fits (zmul (ofNat four) (ofNat d)) w) (leb (succ (mul four d)) (mul four H)) :=
+    @eq_trans Bit (r6fits (zmul (ofNat four) (ofNat d)) w) (r6fits (ofNat (mul four d)) w) (leb (succ (mul four d)) (mul four H))
+      (@eq_congr Int Bit (zmul (ofNat four) (ofNat d)) (ofNat (mul four d)) (fun (v : Int) => r6fits v w) (bw_zmul4_pos d))
+      (@eq_subst Nat (r6p (pred w)) (mul four H) (fun (P : Nat) => Eq Bit (r6fits (ofNat (mul four d)) w) (leb (succ (mul four d)) P)) eP (nle_fits w (mul four d) no));
+  @and_intro (Eq Nat (natSub d (pred H)) zero -> Holds (r6fits (zmul (ofNat four) (ofNat d)) w))
+    (Holds (r6fits (zmul (ofNat four) (ofNat d)) w) -> Eq Nat (natSub d (pred H)) zero)
+    (fun (g : Eq Nat (natSub d (pred H)) zero) =>
+      @eq_subst Bit (leb (succ (mul four d)) (mul four H)) (r6fits (zmul (ofNat four) (ofNat d)) w) Holds
+        (@eq_symm Bit (r6fits (zmul (ofNat four) (ofNat d)) w) (leb (succ (mul four d)) (mul four H)) ef)
+        (nbb_lt4 d H (nbb_pred_lt d H pos (nbb_subz d (pred H) g))))
+    (fun (f : Holds (r6fits (zmul (ofNat four) (ofNat d)) w)) =>
+      nbb_zsub d (pred H) (nbb_lt_pred d H pos (nbb_lt4_inv d H
+        (@eq_subst Bit (r6fits (zmul (ofNat four) (ofNat d)) w) (leb (succ (mul four d)) (mul four H)) Holds ef f))))
+theorem nbb_g_neg (pc t H w : Nat) (eP : Eq Nat (r6p (pred w)) (mul four H)) (hn : Not (Le pc t)) : NbbG pc t H w no :=
+  let e := natSub pc t;
+  let m := pred e;
+  let es : Eq Nat (succ m) e := sub_pos_succ pc t hn;
+  let ef : Eq Bit (r6fits (zmul (ofNat four) (negSucc m)) w) (leb (mul four (succ m)) (mul four H)) :=
+    @eq_trans Bit (r6fits (zmul (ofNat four) (negSucc m)) w) (r6fits (negSucc (pred (mul four (succ m)))) w) (leb (mul four (succ m)) (mul four H))
+      (@eq_congr Int Bit (zmul (ofNat four) (negSucc m)) (negSucc (pred (mul four (succ m)))) (fun (v : Int) => r6fits v w) (bw_zmul4_neg m))
+      (@eq_subst Nat (r6p (pred w)) (mul four H) (fun (P : Nat) => Eq Bit (r6fits (negSucc (pred (mul four (succ m)))) w) (leb (mul four (succ m)) P)) eP
+        (nle_fits w (pred (mul four (succ m))) yes));
+  @and_intro (Eq Nat (natSub e H) zero -> Holds (r6fits (zmul (ofNat four) (negSucc m)) w))
+    (Holds (r6fits (zmul (ofNat four) (negSucc m)) w) -> Eq Nat (natSub e H) zero)
+    (fun (g : Eq Nat (natSub e H) zero) =>
+      @eq_subst Bit (leb (mul four (succ m)) (mul four H)) (r6fits (zmul (ofNat four) (negSucc m)) w) Holds
+        (@eq_symm Bit (r6fits (zmul (ofNat four) (negSucc m)) w) (leb (mul four (succ m)) (mul four H)) ef)
+        (nbb_le4 (succ m) H (@eq_subst Nat e (succ m) (fun (y : Nat) => Le y H) (@eq_symm Nat (succ m) e es) (nbb_subz e H g))))
+    (fun (f : Holds (r6fits (zmul (ofNat four) (negSucc m)) w)) =>
+      nbb_zsub e H (@eq_subst Nat (succ m) e (fun (y : Nat) => Le y H) es
+        (nbb_le4_inv (succ m) H (@eq_subst Bit (r6fits (zmul (ofNat four) (negSucc m)) w) (leb (mul four (succ m)) (mul four H)) Holds ef f))))
+theorem nbb_guard (pc t H w : Nat) (pos : Lt zero H) (eP : Eq Nat (r6p (pred w)) (mul four H)) :
+    NbbIff (inRange pc t H) (Holds (r6fits (zmul (ofNat four) (zsub (ofNat t) (ofNat pc))) w)) :=
+  @eq_subst Int (subNN t pc) (zsub (ofNat t) (ofNat pc))
+    (fun (v : Int) => NbbIff (inRange pc t H) (Holds (r6fits (zmul (ofNat four) v) w)))
+    (@eq_symm Int (zsub (ofNat t) (ofNat pc)) (subNN t pc) (bw_zsub_nat t pc))
+    (bit_split (leb pc t) (NbbG pc t H w) (fun (y : Holds (leb pc t)) => nbb_g_pos pc t H w pos eP)
+      (fun (n : Same (leb pc t) no) => nbb_g_neg pc t H w eP (no_not_holds (leb pc t) n)))
+
+# 2^(k+2) = 4 * 2^k.
+theorem nbb_p4 (k : Nat) : Eq Nat (r6p (add k two)) (mul four (pow2 k)) :=
+  @eq_trans Nat (r6p (add k two)) (pow2 (add k two)) (mul four (pow2 k)) (nle_r6p_pow2 (add k two))
+    (@eq_trans Nat (pow2 (add k two)) (mul (pow2 k) four) (mul four (pow2 k)) (bw_pow2_k4 k) (mul_comm four (pow2 k)))
+def nb10 : Nat := add five five
+theorem branch_guard (pc target : Nat) :
+    NbbIff (inRange pc target (pow2 nb10)) (Holds (r6fits (zmul (ofNat four) (zsub (ofNat target) (ofNat pc))) (succ c12))) :=
+  nbb_guard pc target (pow2 nb10) (succ c12) (pow2_pos nb10) (nbb_p4 nb10)
+theorem jump_guard (pc target : Nat) :
+    NbbIff (inRange pc target (pow2 bw_c18)) (Holds (r6fits (zmul (ofNat four) (zsub (ofNat target) (ofNat pc))) (succ c20))) :=
+  nbb_guard pc target (pow2 bw_c18) (succ c20) (pow2_pos bw_c18) (nbb_p4 bw_c18)
+
+# ---------------------------------------------------------------------------
+# residue_eq, generic in H with K = 2 H.
+def NbbR : Nat -> Nat -> Nat -> Bit -> Prop := fun (pc t H : Nat) (c : Bit) =>
+  pick Prop c (Eq Nat (natSub (natSub t pc) (pred H)) zero) (Eq Nat (natSub (natSub pc t) H) zero) ->
+    Eq Nat (pick Nat c (natSub t pc) (natSub (mul two H) (natSub pc t))) (natMod (natSub (add t (mul two H)) pc) (mul two H))
+theorem nbb_h2 (H : Nat) : Le H (mul two H) :=
+  rw_le H (add H H) H (mul two H) (eq_refl H)
+    (@eq_trans Nat (add H H) (mul H two) (mul two H) (@eq_congr Nat Nat H (add zero H) (fun (z : Nat) => add z H) (@eq_symm Nat (add zero H) H (zero_add H))) (mul_comm two H))
+    (le_add_r H H)
+theorem nbb_r_pos (pc t H : Nat) (pos : Lt zero H) (hy : Le pc t) : NbbR pc t H yes :=
+  fun (g : Eq Nat (natSub (natSub t pc) (pred H)) zero) =>
+    let d := natSub t pc;
+    let K := mul two H;
+    let ed : Eq Nat (natSub (add t K) pc) (add d K) :=
+      le_sub_of_add (add d K) (add t K) pc
+        (@eq_trans Nat (add (add d K) pc) (add d (add K pc)) (add t K) (add_assoc d K pc)
+          (@eq_trans Nat (add d (add K pc)) (add d (add pc K)) (add t K) (@eq_congr Nat Nat (add K pc) (add pc K) (add d) (add_comm K pc))
+            (@eq_trans Nat (add d (add pc K)) (add (add d pc) K) (add t K) (@eq_symm Nat (add (add d pc) K) (add d (add pc K)) (add_assoc d pc K))
+              (@eq_congr Nat Nat (add d pc) t (fun (z : Nat) => add z K) (sub_add_le pc t hy)))));
+    let lt : Lt d K := le_trans (succ d) H K (nbb_pred_lt d H pos (nbb_subz d (pred H) g)) (nbb_h2 H);
+    @eq_symm Nat (natMod (natSub (add t K) pc) K) d
+      (@eq_trans Nat (natMod (natSub (add t K) pc) K) (natMod (add d K) K) d (@eq_congr Nat Nat (natSub (add t K) pc) (add d K) (fun (z : Nat) => natMod z K) ed)
+        (@eq_trans Nat (natMod (add d K) K) (natMod d K) d (add_self_mod K d (le_trans one (succ d) K (le_zero d) lt))
+          (@and_right (Eq Nat (natDiv d K) zero) (Eq Nat (natMod d K) d) (mod_small d K lt))))
+theorem nbb_r_neg (pc t H : Nat) (pos : Lt zero H) (hn : Not (Le pc t)) : NbbR pc t H no :=
+  fun (g : Eq Nat (natSub (natSub pc t) H) zero) =>
+    let e := natSub pc t;
+    let K := mul two H;
+    let he : Le e K := le_trans e H K (nbb_subz e H g) (nbb_h2 H);
+    let e1 : Le one e := @eq_subst Nat (succ (pred e)) e (fun (y : Nat) => Le one y) (sub_pos_succ pc t hn) (le_zero (pred e));
+    let ep : Eq Nat (add e t) pc := sub_add_le t pc (le_of_not_le pc t hn);
+    let ek : Eq Nat (add (natSub K e) e) K := sub_add_le e K he;
+    let es : Eq Nat (natSub (add t K) pc) (natSub K e) :=
+      le_sub_of_add (natSub K e) (add t K) pc
+        (@eq_trans Nat (add (natSub K e) pc) (add (natSub K e) (add e t)) (add t K) (@eq_congr Nat Nat pc (add e t) (add (natSub K e)) (@eq_symm Nat (add e t) pc ep))
+          (@eq_trans Nat (add (natSub K e) (add e t)) (add (add (natSub K e) e) t) (add t K) (@eq_symm Nat (add (add (natSub K e) e) t) (add (natSub K e) (add e t)) (add_assoc (natSub K e) e t))
+            (@eq_trans Nat (add (add (natSub K e) e) t) (add K t) (add t K) (@eq_congr Nat Nat (add (natSub K e) e) K (fun (z : Nat) => add z t) ek) (add_comm K t))));
+    let lt : Lt (natSub K e) K := le_trans (succ (natSub K e)) (add (natSub K e) e) K (add_le_add_l one e (natSub K e) e1) (le_of_eq (add (natSub K e) e) K ek);
+    @eq_symm Nat (natMod (natSub (add t K) pc) K) (natSub K e)
+      (@eq_trans Nat (natMod (natSub (add t K) pc) K) (natMod (natSub K e) K) (natSub K e) (@eq_congr Nat Nat (natSub (add t K) pc) (natSub K e) (fun (z : Nat) => natMod z K) es)
+        (@and_right (Eq Nat (natDiv (natSub K e) K) zero) (Eq Nat (natMod (natSub K e) K) (natSub K e)) (mod_small (natSub K e) K lt)))
+# Lean residue_eq (hp : 0 < half) (h : inRange pc target half).
+theorem residue_eq (pc target half : Nat) (hp : Lt zero half) (h : inRange pc target half) :
+    Eq Nat (residue pc target half) (natMod (natSub (add target (mul two half)) pc) (mul two half)) :=
+  bit_split (leb pc target) (NbbR pc target half) (fun (y : Holds (leb pc target)) => nbb_r_pos pc target half hp y)
+    (fun (n : Same (leb pc target) no) => nbb_r_neg pc target half hp (no_not_holds (leb pc target) n)) h
+
+# inRange gives the displacement precondition pc <= target + half.
+def NbbB : Nat -> Nat -> Nat -> Bit -> Prop := fun (pc t H : Nat) (c : Bit) =>
+  pick Prop c (Eq Nat (natSub (natSub t pc) (pred H)) zero) (Eq Nat (natSub (natSub pc t) H) zero) -> Le pc (add t H)
+theorem nbb_hb (pc t H : Nat) (h : inRange pc t H) : Le pc (add t H) :=
+  bit_split (leb pc t) (NbbB pc t H)
+    (fun (y : Holds (leb pc t)) (g : Eq Nat (natSub (natSub t pc) (pred H)) zero) => le_trans pc t (add t H) y (le_add_r t H))
+    (fun (n : Same (leb pc t) no) (g : Eq Nat (natSub (natSub pc t) H) zero) =>
+      rw_le (add (natSub pc t) t) (add H t) pc (add t H) (sub_add_le t pc (le_of_not_le pc t (no_not_holds (leb pc t) n))) (add_comm H t)
+        (add_le_add_r (natSub pc t) H (nbb_subz (natSub pc t) H g) t)) h
+
+# 2 * 2^k = 2^(k+1).
+theorem nbb_two (k : Nat) : Eq Nat (mul two (pow2 k)) (pow2 (succ k)) :=
+  @eq_trans Nat (mul two (pow2 k)) (mul (pow2 k) two) (pow2 (succ k)) (@eq_symm Nat (mul (pow2 k) two) (mul two (pow2 k)) (mul_comm two (pow2 k)))
+    (@eq_congr Nat Nat (add zero (pow2 k)) (pow2 k) (fun (z : Nat) => add z (pow2 k)) (zero_add (pow2 k)))
+
+# Lean branch_fields (hr : r <= 26) (h : inRange pc target 1024).
+theorem branch_fields (pc target r : Nat) (hr : Le r c26) (h : inRange pc target (pow2 nb10)) :
+    Eq Nat (bWord (mul four (residue pc target (pow2 nb10))) zero (add five r) zero)
+      (riEncode (rbeq (add five r) zero (zsub (ofNat target) (ofNat pc)))) :=
+  @eq_subst Nat (natMod (natSub (add target (pow2 rc11)) pc) (pow2 rc11)) (residue pc target (pow2 nb10))
+    (fun (z : Nat) => Eq Nat (bWord (mul four z) zero (add five r) zero) (riEncode (rbeq (add five r) zero (zsub (ofNat target) (ofNat pc)))))
+    (@eq_symm Nat (residue pc target (pow2 nb10)) (natMod (natSub (add target (pow2 rc11)) pc) (pow2 rc11))
+      (@eq_subst Nat (mul two (pow2 nb10)) (pow2 rc11)
+        (fun (K : Nat) => Eq Nat (residue pc target (pow2 nb10)) (natMod (natSub (add target K) pc) K))
+        (nbb_two nb10) (residue_eq pc target (pow2 nb10) (pow2_pos nb10) h)))
+    (bz_word pc target r hr (nbb_hb pc target (pow2 nb10) h))
+
+# Lean jump_fields (h : inRange pc target 262144).
+theorem jump_fields (pc target : Nat) (h : inRange pc target (pow2 bw_c18)) :
+    Eq Nat (jWord (mul four (residue pc target (pow2 bw_c18))) zero) (riEncode (rj (zsub (ofNat target) (ofNat pc)))) :=
+  @eq_subst Nat (natMod (natSub (add target (pow2 bw_c19)) pc) (pow2 bw_c19)) (residue pc target (pow2 bw_c18))
+    (fun (z : Nat) => Eq Nat (jWord (mul four z) zero) (riEncode (rj (zsub (ofNat target) (ofNat pc)))))
+    (@eq_symm Nat (residue pc target (pow2 bw_c18)) (natMod (natSub (add target (pow2 bw_c19)) pc) (pow2 bw_c19))
+      (@eq_subst Nat (mul two (pow2 bw_c18)) (pow2 bw_c19)
+        (fun (K : Nat) => Eq Nat (residue pc target (pow2 bw_c18)) (natMod (natSub (add target K) pc) K))
+        (nbb_two bw_c18) (residue_eq pc target (pow2 bw_c18) (pow2_pos bw_c18) h)))
+    (jmp_word pc target (nbb_hb pc target (pow2 bw_c18) h))
+
+# Instances: a backward edge 5 -> 3 with half 4 has residue 6 and is in range.
+theorem nbb_ex_res : Eq Nat (residue five three four) six := eq_refl six
+theorem nbb_ex_hb : Le five (add three four) := nbb_hb five three four (eq_refl zero)

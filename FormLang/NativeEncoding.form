@@ -1,4 +1,6 @@
-import SysCodegen
+import SysCodegenDef
+import X64Word
+import NativeEncodingLeaf
 
 # Port of FormLang/Stage2/NativeEncoding.lean: native words built in Sys from
 # runtime fields. Registers 7 and 8 are accumulator and scratch, and source
@@ -10,88 +12,6 @@ import SysCodegen
 # Status: double/field/pack/fields/word code, run, frame, gen and exec PROVED.
 # No OPEN items, no axioms.
 
-theorem ne_upd_ne (m : Nat -> Nat) (a v r : Nat) (h : Eq Bit (beq a r) no) : Eq Nat (upd m a v r) (m r) :=
-  @eq_subst Bit no (beq a r) (fun (b : Bit) => Eq Nat (pick Nat b v (m r)) (m r)) (@eq_symm Bit (beq a r) no h) (eq_refl (m r))
-theorem ne_add_cong (a a2 b b2 : Nat) (ea : Eq Nat a a2) (eb : Eq Nat b b2) : Eq Nat (add a b) (add a2 b2) :=
-  sc_trans Nat (add a b) (add a2 b) (add a2 b2) (sc_congr Nat Nat (fun (z : Nat) => add z b) a a2 ea) (sc_congr Nat Nat (fun (z : Nat) => add a2 z) b b2 eb)
-
-# ---- double: runtime multiplication by 2^n
-def neDbl : Nat -> Sys Unit := natRec (fun (n : Nat) => Sys Unit) (syEmit sskip) (fun (n : Nat) (r : Sys Unit) => scThen r (scAdd eight eight eight))
-def neDblS : Nat -> Stmt := natRec (fun (n : Nat) => Stmt) sskip (fun (n : Nat) (r : Stmt) => sseq r (sbasic (iadd eight eight eight)))
-
-theorem ne_dbl_code (n : Nat) : ScEmits (neDbl n) (neDblS n) := natInd (fun (k : Nat) => ScEmits (neDbl k) (neDblS k))
-  (sc_emit_ok sskip)
-  (fun (k : Nat) (ih : ScEmits (neDbl k) (neDblS k)) => sc_seq_ok (neDbl k) (scAdd eight eight eight) (neDblS k) (sbasic (iadd eight eight eight)) ih (sc_emit_ok (sbasic (iadd eight eight eight)))) n
-
-theorem ne_dbl_r8 (n : Nat) : forall (st : MSt), Eq Nat (sregs (srun (neDblS n) st) eight) (mul (sregs st eight) (pow2 n)) :=
-  natInd (fun (k : Nat) => forall (st : MSt), Eq Nat (sregs (srun (neDblS k) st) eight) (mul (sregs st eight) (pow2 k)))
-    (fun (st : MSt) => @eq_symm Nat (mul (sregs st eight) one) (sregs st eight) (mul_one (sregs st eight)))
-    (fun (k : Nat) (ih : forall (st : MSt), Eq Nat (sregs (srun (neDblS k) st) eight) (mul (sregs st eight) (pow2 k))) (st : MSt) =>
-      @eq_subst Nat (mul (sregs st eight) (pow2 k)) (sregs (srun (neDblS k) st) eight)
-        (fun (z : Nat) => Eq Nat (add z z) (mul (sregs st eight) (add (pow2 k) (pow2 k))))
-        (@eq_symm Nat (sregs (srun (neDblS k) st) eight) (mul (sregs st eight) (pow2 k)) (ih st))
-        (@eq_symm Nat (mul (sregs st eight) (add (pow2 k) (pow2 k))) (add (mul (sregs st eight) (pow2 k)) (mul (sregs st eight) (pow2 k)))
-          (mul_add_r (sregs st eight) (pow2 k) (pow2 k)))) n
-
-theorem ne_dbl_frame (n : Nat) : forall (st : MSt) (r : Nat), Eq Bit (beq eight r) no -> Eq Nat (sregs (srun (neDblS n) st) r) (sregs st r) :=
-  natInd (fun (k : Nat) => forall (st : MSt) (r : Nat), Eq Bit (beq eight r) no -> Eq Nat (sregs (srun (neDblS k) st) r) (sregs st r))
-    (fun (st : MSt) (r : Nat) (h : Eq Bit (beq eight r) no) => eq_refl (sregs st r))
-    (fun (k : Nat) (ih : forall (st : MSt) (r : Nat), Eq Bit (beq eight r) no -> Eq Nat (sregs (srun (neDblS k) st) r) (sregs st r)) (st : MSt) (r : Nat) (h : Eq Bit (beq eight r) no) =>
-      sc_trans Nat (sregs (srun (neDblS (succ k)) st) r) (sregs (srun (neDblS k) st) r) (sregs st r)
-        (ne_upd_ne (sregs (srun (neDblS k) st)) eight (add (sregs (srun (neDblS k) st) eight) (sregs (srun (neDblS k) st) eight)) r h)
-        (ih st r h)) n
-
-theorem ne_dbl_mem (n : Nat) : forall (st : MSt), Eq Heap (smem (srun (neDblS n) st)) (smem st) :=
-  natInd (fun (k : Nat) => forall (st : MSt), Eq Heap (smem (srun (neDblS k) st)) (smem st))
-    (fun (st : MSt) => eq_refl (smem st))
-    (fun (k : Nat) (ih : forall (st : MSt), Eq Heap (smem (srun (neDblS k) st)) (smem st)) (st : MSt) => ih st) n
-
-theorem ne_dbl_straight (n : Nat) : Eq Bit (Straight (neDblS n)) yes := natInd (fun (k : Nat) => Eq Bit (Straight (neDblS k)) yes)
-  (eq_refl yes)
-  (fun (k : Nat) (ih : Eq Bit (Straight (neDblS k)) yes) =>
-    @eq_subst Bit yes (Straight (neDblS k)) (fun (b : Bit) => Eq Bit (andB b yes) yes) (@eq_symm Bit (Straight (neDblS k)) yes ih) (eq_refl yes)) n
-
-# ---- field: add a biased runtime field at a bit offset
-def neField : Nat -> Nat -> Nat -> Sys Unit := fun (src shift bias : Nat) =>
-  scThen (scLi eight bias) (scThen (scAdd eight src eight) (scThen (neDbl shift) (scAdd seven seven eight)))
-def neFieldS : Nat -> Nat -> Nat -> Stmt := fun (src shift bias : Nat) =>
-  sseq (sbasic (li eight bias)) (sseq (sbasic (iadd eight src eight)) (sseq (neDblS shift) (sbasic (iadd seven seven eight))))
-
-theorem ne_field_code (src shift bias : Nat) : ScEmits (neField src shift bias) (neFieldS src shift bias) :=
-  sc_seq_ok (scLi eight bias) (scThen (scAdd eight src eight) (scThen (neDbl shift) (scAdd seven seven eight)))
-    (sbasic (li eight bias)) (sseq (sbasic (iadd eight src eight)) (sseq (neDblS shift) (sbasic (iadd seven seven eight))))
-    (sc_emit_ok (sbasic (li eight bias)))
-    (sc_seq_ok (scAdd eight src eight) (scThen (neDbl shift) (scAdd seven seven eight))
-      (sbasic (iadd eight src eight)) (sseq (neDblS shift) (sbasic (iadd seven seven eight)))
-      (sc_emit_ok (sbasic (iadd eight src eight)))
-      (sc_seq_ok (neDbl shift) (scAdd seven seven eight) (neDblS shift) (sbasic (iadd seven seven eight))
-        (ne_dbl_code shift) (sc_emit_ok (sbasic (iadd seven seven eight)))))
-
-def neS1 : Nat -> MSt -> MSt := fun (bias : Nat) (st : MSt) => execB (li eight bias) st
-def neS2 : Nat -> Nat -> MSt -> MSt := fun (src bias : Nat) (st : MSt) => execB (iadd eight src eight) (neS1 bias st)
-def neS3 : Nat -> Nat -> Nat -> MSt -> MSt := fun (src shift bias : Nat) (st : MSt) => srun (neDblS shift) (neS2 src bias st)
-
-theorem ne_field_run (src shift bias : Nat) (h8 : Eq Bit (beq eight src) no) (st : MSt) :
-    Eq Nat (sregs (srun (neFieldS src shift bias) st) seven) (add (sregs st seven) (mul (add (sregs st src) bias) (pow2 shift))) :=
-  ne_add_cong (sregs (neS3 src shift bias st) seven) (sregs st seven) (sregs (neS3 src shift bias st) eight) (mul (add (sregs st src) bias) (pow2 shift))
-    (ne_dbl_frame shift (neS2 src bias st) seven (eq_refl no))
-    (sc_trans Nat (sregs (neS3 src shift bias st) eight) (mul (sregs (neS2 src bias st) eight) (pow2 shift)) (mul (add (sregs st src) bias) (pow2 shift))
-      (ne_dbl_r8 shift (neS2 src bias st))
-      (sc_congr Nat Nat (fun (z : Nat) => mul (add z bias) (pow2 shift)) (upd (sregs st) eight bias src) (sregs st src) (ne_upd_ne (sregs st) eight bias src h8)))
-
-theorem ne_field_frame (src shift bias r : Nat) (h7 : Eq Bit (beq seven r) no) (h8 : Eq Bit (beq eight r) no) (st : MSt) :
-    Eq Nat (sregs (srun (neFieldS src shift bias) st) r) (sregs st r) :=
-  sc_trans Nat (sregs (srun (neFieldS src shift bias) st) r) (sregs (neS3 src shift bias st) r) (sregs st r)
-    (ne_upd_ne (sregs (neS3 src shift bias st)) seven (add (sregs (neS3 src shift bias st) seven) (sregs (neS3 src shift bias st) eight)) r h7)
-    (sc_trans Nat (sregs (neS3 src shift bias st) r) (sregs (neS2 src bias st) r) (sregs st r)
-      (ne_dbl_frame shift (neS2 src bias st) r h8)
-      (sc_trans Nat (sregs (neS2 src bias st) r) (sregs (neS1 bias st) r) (sregs st r)
-        (ne_upd_ne (sregs (neS1 bias st)) eight (add (sregs (neS1 bias st) src) (sregs (neS1 bias st) eight)) r h8)
-        (ne_upd_ne (sregs st) eight bias r h8)))
-
-theorem ne_field_straight (src shift bias : Nat) : Eq Bit (Straight (neFieldS src shift bias)) yes :=
-  @eq_subst Bit yes (Straight (neDblS shift)) (fun (b : Bit) => Eq Bit (andB yes (andB yes (andB b yes))) yes)
-    (@eq_symm Bit (Straight (neDblS shift)) yes (ne_dbl_straight shift)) (eq_refl yes)
 
 # ---- pack: three runtime fields at registers 4, 5, 6 (R, I and S formats)
 def nePack : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Sys Unit := fun (base sa sb sc ba bb bc : Nat) =>
@@ -155,113 +75,9 @@ theorem ne_pack_exec (base sa sb sc ba bb bc alloc : Nat) (st : MSt) :
     (fun (p : Stmt) => Steps (compile p) (ofNat zero) st (ofNat (ilen (compile p))) (srun (nePackS base sa sb sc ba bb bc) st) (scost (nePackS base sa sb sc ba bb bc)))
     (@eq_symm Stmt (syGen Unit (nePack base sa sb sc ba bb bc) alloc) (nePackS base sa sb sc ba bb bc) (ne_pack_gen base sa sb sc ba bb bc alloc))
     (compile_run (straight_eval (nePackS base sa sb sc ba bb bc) (ne_pack_straight base sa sb sc ba bb bc) st))
-
-# ---- fields and word: any list of runtime field descriptors
-def NeField : Type := %type
-def neFd : Nat -> Nat -> Nat -> NeField := %ctor
-def neFdRec : forall (C : NeField -> Type), (forall (src shift bias : Nat), C (neFd src shift bias)) -> forall (f : NeField), C f := %rec
-def neFdInd : forall (C : NeField -> Prop), (forall (src shift bias : Nat), C (neFd src shift bias)) -> forall (f : NeField), C f := %rec
-def NeFL : Type := %type
-def neNil : NeFL := %ctor
-def neCons : NeField -> NeFL -> NeFL := %ctor
-def neFLRec : forall (C : NeFL -> Type), C neNil -> (forall (f : NeField) (t : NeFL), C t -> C (neCons f t)) -> forall (l : NeFL), C l := %rec
-def neFLInd : forall (C : NeFL -> Prop), C neNil -> (forall (f : NeField) (t : NeFL), C t -> C (neCons f t)) -> forall (l : NeFL), C l := %rec
-
-def neFields : NeFL -> Sys Unit := neFLRec (fun (l : NeFL) => Sys Unit) (syEmit sskip)
-  (fun (f : NeField) (t : NeFL) (r : Sys Unit) => scThen (neFdRec (fun (x : NeField) => Sys Unit) neField f) r)
-def neFieldsS : NeFL -> Stmt := neFLRec (fun (l : NeFL) => Stmt) sskip
-  (fun (f : NeField) (t : NeFL) (r : Stmt) => sseq (neFdRec (fun (x : NeField) => Stmt) neFieldS f) r)
-def neValue : MSt -> NeFL -> Nat := fun (st : MSt) => neFLRec (fun (l : NeFL) => Nat) zero
-  (fun (f : NeField) (t : NeFL) (r : Nat) => add (neFdRec (fun (x : NeField) => Nat) (fun (src shift bias : Nat) => mul (pow2 shift) (add (sregs st src) bias)) f) r)
-def neValid : NeFL -> Prop := neFLRec (fun (l : NeFL) => Prop) Truth
-  (fun (f : NeField) (t : NeFL) (r : Prop) => And (neFdRec (fun (x : NeField) => Prop) (fun (src shift bias : Nat) => And (Eq Bit (beq seven src) no) (Eq Bit (beq eight src) no)) f) r)
-
-theorem ne_fields_code (fs : NeFL) : ScEmits (neFields fs) (neFieldsS fs) := neFLInd (fun (l : NeFL) => ScEmits (neFields l) (neFieldsS l))
-  (sc_emit_ok sskip)
-  (fun (f : NeField) (t : NeFL) (ih : ScEmits (neFields t) (neFieldsS t)) => neFdInd
-    (fun (x : NeField) => ScEmits (neFields (neCons x t)) (neFieldsS (neCons x t)))
-    (fun (src shift bias : Nat) => sc_seq_ok (neField src shift bias) (neFields t) (neFieldS src shift bias) (neFieldsS t) (ne_field_code src shift bias) ih) f) fs
-
-def neVF : Nat -> Nat -> Nat -> MSt -> NeFL -> Prop := fun (src shift bias : Nat) (st : MSt) (l : NeFL) =>
-  neValid l -> Eq Nat (neValue (srun (neFieldS src shift bias) st) l) (neValue st l)
-theorem ne_value_frame (fs : NeFL) (src shift bias : Nat) (st : MSt) : neVF src shift bias st fs :=
-  neFLInd (neVF src shift bias st)
-    (fun (hv : neValid neNil) => eq_refl zero)
-    (fun (f : NeField) (t : NeFL) (ih : neVF src shift bias st t) => neFdInd (fun (x : NeField) => neVF src shift bias st (neCons x t))
-      (fun (r s b : Nat) (hv : And (And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (neValid t)) =>
-        hv (Eq Nat (neValue (srun (neFieldS src shift bias) st) (neCons (neFd r s b) t)) (neValue st (neCons (neFd r s b) t))) (fun (hh : And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (vt : neValid t) =>
-          hh (Eq Nat (neValue (srun (neFieldS src shift bias) st) (neCons (neFd r s b) t)) (neValue st (neCons (neFd r s b) t))) (fun (h7 : Eq Bit (beq seven r) no) (h8 : Eq Bit (beq eight r) no) =>
-            ne_add_cong (mul (pow2 s) (add (sregs (srun (neFieldS src shift bias) st) r) b)) (mul (pow2 s) (add (sregs st r) b))
-              (neValue (srun (neFieldS src shift bias) st) t) (neValue st t)
-              (sc_congr Nat Nat (fun (z : Nat) => mul (pow2 s) (add z b)) (sregs (srun (neFieldS src shift bias) st) r) (sregs st r) (ne_field_frame src shift bias r h7 h8 st))
-              (ih vt)))) f) fs
-
-def neFR : NeFL -> Prop := fun (l : NeFL) => forall (st : MSt), neValid l ->
-  Eq Nat (sregs (srun (neFieldsS l) st) seven) (add (sregs st seven) (neValue st l))
-theorem ne_reassoc (a x p v : Nat) : Eq Nat (add (add a (mul x p)) v) (add a (add (mul p x) v)) :=
-  sc_trans Nat (add (add a (mul x p)) v) (add a (add (mul x p) v)) (add a (add (mul p x) v))
-    (add_assoc a (mul x p) v) (sc_congr Nat Nat (fun (z : Nat) => add a (add z v)) (mul x p) (mul p x) (x64_mul_comm x p))
-
-# fields_run (Lean): register 7 accumulates every field's value.
-theorem ne_fields_run (fs : NeFL) : neFR fs :=
-  neFLInd neFR
-    (fun (st : MSt) (hv : neValid neNil) => eq_refl (sregs st seven))
-    (fun (f : NeField) (t : NeFL) (ih : neFR t) => neFdInd (fun (x : NeField) => neFR (neCons x t))
-      (fun (r s b : Nat) (st : MSt) (hv : And (And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (neValid t)) =>
-        hv (Eq Nat (sregs (srun (neFieldsS (neCons (neFd r s b) t)) st) seven) (add (sregs st seven) (neValue st (neCons (neFd r s b) t))))
-          (fun (hh : And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (vt : neValid t) =>
-          hh (Eq Nat (sregs (srun (neFieldsS (neCons (neFd r s b) t)) st) seven) (add (sregs st seven) (neValue st (neCons (neFd r s b) t))))
-            (fun (h7 : Eq Bit (beq seven r) no) (h8 : Eq Bit (beq eight r) no) =>
-            sc_trans Nat (sregs (srun (neFieldsS t) (srun (neFieldS r s b) st)) seven)
-              (add (add (sregs st seven) (mul (add (sregs st r) b) (pow2 s))) (neValue st t))
-              (add (sregs st seven) (add (mul (pow2 s) (add (sregs st r) b)) (neValue st t)))
-              (sc_trans Nat (sregs (srun (neFieldsS t) (srun (neFieldS r s b) st)) seven)
-                (add (sregs (srun (neFieldS r s b) st) seven) (neValue (srun (neFieldS r s b) st) t))
-                (add (add (sregs st seven) (mul (add (sregs st r) b) (pow2 s))) (neValue st t))
-                (ih (srun (neFieldS r s b) st) vt)
-                (ne_add_cong (sregs (srun (neFieldS r s b) st) seven) (add (sregs st seven) (mul (add (sregs st r) b) (pow2 s)))
-                  (neValue (srun (neFieldS r s b) st) t) (neValue st t)
-                  (ne_field_run r s b h8 st) (ne_value_frame t r s b st vt)))
-              (ne_reassoc (sregs st seven) (add (sregs st r) b) (pow2 s) (neValue st t))))) f) fs
-
-def neFS : NeFL -> Prop := fun (l : NeFL) => Eq Bit (Straight (neFieldsS l)) yes
-theorem ne_fields_straight (fs : NeFL) : neFS fs :=
-  neFLInd neFS (eq_refl yes)
-    (fun (f : NeField) (t : NeFL) (ih : neFS t) => neFdInd (fun (x : NeField) => neFS (neCons x t))
-      (fun (r s b : Nat) => @eq_subst Bit yes (Straight (neFieldS r s b)) (fun (c : Bit) => Eq Bit (andB c (Straight (neFieldsS t))) yes)
-        (@eq_symm Bit (Straight (neFieldS r s b)) yes (ne_field_straight r s b)) ih) f) fs
-
-# ---- word: the general native word constructor
-def neWord : Nat -> NeFL -> Sys Unit := fun (base : Nat) (fs : NeFL) => scThen (scLi seven base) (neFields fs)
-def neWordS : Nat -> NeFL -> Stmt := fun (base : Nat) (fs : NeFL) => sseq (sbasic (li seven base)) (neFieldsS fs)
-
-theorem ne_word_code (base : Nat) (fs : NeFL) : ScEmits (neWord base fs) (neWordS base fs) :=
-  sc_seq_ok (scLi seven base) (neFields fs) (sbasic (li seven base)) (neFieldsS fs) (sc_emit_ok (sbasic (li seven base))) (ne_fields_code fs)
 theorem ne_word_gen (base : Nat) (fs : NeFL) (alloc : Nat) : Eq Stmt (syGen Unit (neWord base fs) alloc) (neWordS base fs) :=
   sc_congr (Prod Unit SyGen) Stmt (fun (p : Prod Unit SyGen) => syCode (snd Unit SyGen p)) (neWord base fs (syMk alloc sskip))
     (pair Unit SyGen unit (syMk alloc (neWordS base fs))) (ne_word_code base fs (syMk alloc sskip))
-
-def neVU : MSt -> Nat -> NeFL -> Prop := fun (st : MSt) (v : Nat) (l : NeFL) =>
-  neValid l -> Eq Nat (neValue (execB (li seven v) st) l) (neValue st l)
-theorem ne_value_upd7 (st : MSt) (v : Nat) (fs : NeFL) : neVU st v fs :=
-  neFLInd (neVU st v) (fun (hv : neValid neNil) => eq_refl zero)
-    (fun (f : NeField) (t : NeFL) (ih : neVU st v t) => neFdInd (fun (x : NeField) => neVU st v (neCons x t))
-      (fun (r s b : Nat) (hv : And (And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (neValid t)) =>
-        hv (Eq Nat (neValue (execB (li seven v) st) (neCons (neFd r s b) t)) (neValue st (neCons (neFd r s b) t)))
-          (fun (hh : And (Eq Bit (beq seven r) no) (Eq Bit (beq eight r) no)) (vt : neValid t) =>
-          hh (Eq Nat (neValue (execB (li seven v) st) (neCons (neFd r s b) t)) (neValue st (neCons (neFd r s b) t)))
-            (fun (h7 : Eq Bit (beq seven r) no) (h8 : Eq Bit (beq eight r) no) =>
-            ne_add_cong (mul (pow2 s) (add (upd (sregs st) seven v r) b)) (mul (pow2 s) (add (sregs st r) b))
-              (neValue (execB (li seven v) st) t) (neValue st t)
-              (sc_congr Nat Nat (fun (z : Nat) => mul (pow2 s) (add z b)) (upd (sregs st) seven v r) (sregs st r) (ne_upd_ne (sregs st) seven v r h7))
-              (ih vt)))) f) fs
-
-# word_run (Lean): register 7 ends as base plus the value of every field.
-theorem ne_word_run (base : Nat) (fs : NeFL) (hv : neValid fs) (st : MSt) :
-    Eq Nat (sregs (srun (neWordS base fs) st) seven) (add base (neValue st fs)) :=
-  sc_trans Nat (sregs (srun (neWordS base fs) st) seven) (add base (neValue (execB (li seven base) st) fs)) (add base (neValue st fs))
-    (ne_fields_run fs (execB (li seven base) st) hv)
-    (sc_congr Nat Nat (fun (z : Nat) => add base z) (neValue (execB (li seven base) st) fs) (neValue st fs) (ne_value_upd7 st base fs hv))
 
 # word_exec (Lean): exact ISA execution of the generated word builder.
 theorem ne_word_exec (base : Nat) (fs : NeFL) (alloc : Nat) (st : MSt) :

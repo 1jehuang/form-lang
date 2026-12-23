@@ -1,0 +1,106 @@
+import ProgramMixedPorts
+
+# The area predicate restricts logical cell indices. Store preservation and
+# protection of code bytes are independent requirements.
+
+theorem pmLiteral (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (L : N -> W -> Prop) (s : ProgState) (d : XByte) (x : XTape)
+    (write : PMWordOut W M R V e A L s d)
+    (imm : PMLiteralLaw W M R e L x)
+    : PMEffect W M R V H e g zone loc A s (prSet s (pmId d) (pmWide x))
+      (mvScalar (rvPlain (rvPlanLiteral (rvReg d) x))) :=
+  fun (m : M) (r : R) (v : V) (h : A s m r v) (pc n : W) (P : MVFinal W M R V) (B : Prop) =>
+    fun (next : forall (a1 : M) (q : R) (k : V), RVSafe W M R e zone m a1 ->
+      A (prSet s (pmId d) (pmWide x)) a1 q k -> P a1 q k n) =>
+    let out := (rvLit W M R e x);
+    next m (rvPut W M R e (rvReg d) out r) v
+      (fun (p : W) (insideZone : zone p) (F : XByte -> Prop) (z : F (rvByte W M R e m p)) => z)
+      (write m r v (pmWide x) out h
+        imm)
+
+theorem pmAdd (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (L : N -> W -> Prop) (s : ProgState) (d a b : XByte)
+    (reada : PMWordIn W M R V e A L s a)
+    (readb : PMWordIn W M R V e A L s b)
+    (write : PMWordOut W M R V e A L s d)
+    (alu : PMAddLaw W M R e L)
+    : PMEffect W M R V H e g zone loc A s (prSet s (pmId d) (prAdd (prRead s (pmId a)) (prRead s (pmId b))))
+      (mvScalar (rvPlain (rvPlanAdd (rvReg d) (rvReg a) (rvReg b)))) :=
+  fun (m : M) (r : R) (v : V) (h : A s m r v) (pc n : W) (P : MVFinal W M R V) (B : Prop) =>
+    fun (next : forall (a1 : M) (q : R) (k : V), RVSafe W M R e zone m a1 ->
+      A (prSet s (pmId d) (prAdd (prRead s (pmId a)) (prRead s (pmId b)))) a1 q k -> P a1 q k n) =>
+    let out := (rvAlu W M R e b01 (rvGet W M R e (rvReg a) r) (rvGet W M R e (rvReg b) r));
+    next m (rvPut W M R e (rvReg d) out r) v
+      (fun (p : W) (insideZone : zone p) (F : XByte -> Prop) (z : F (rvByte W M R e m p)) => z)
+      (write m r v (prAdd (prRead s (pmId a)) (prRead s (pmId b))) out h
+        (alu (prRead s (pmId a)) (prRead s (pmId b)) (rvGet W M R e (rvReg a) r) (rvGet W M R e (rvReg b) r)
+          (reada m r v h) (readb m r v h)))
+
+theorem pmSub (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (L : N -> W -> Prop) (s : ProgState) (d a b : XByte)
+    (reada : PMWordIn W M R V e A L s a)
+    (readb : PMWordIn W M R V e A L s b)
+    (write : PMWordOut W M R V e A L s d)
+    (alu : PMSubLaw W M R e L)
+    : PMEffect W M R V H e g zone loc A s (prSet s (pmId d) (prSub (prRead s (pmId a)) (prRead s (pmId b))))
+      (mvScalar (rvPlain (rvPlanSub (rvReg d) (rvReg a) (rvReg b)))) :=
+  fun (m : M) (r : R) (v : V) (h : A s m r v) (pc n : W) (P : MVFinal W M R V) (B : Prop) =>
+    fun (next : forall (a1 : M) (q : R) (k : V), RVSafe W M R e zone m a1 ->
+      A (prSet s (pmId d) (prSub (prRead s (pmId a)) (prRead s (pmId b)))) a1 q k -> P a1 q k n) =>
+    let out := (rvLt W M R e (rvGet W M R e (rvReg a) r) (rvGet W M R e (rvReg b) r) W (rvLit W M R e xZero) (rvAlu W M R e b02 (rvGet W M R e (rvReg a) r) (rvGet W M R e (rvReg b) r)));
+    next m (rvPut W M R e (rvReg d) out r) v
+      (fun (p : W) (insideZone : zone p) (F : XByte -> Prop) (z : F (rvByte W M R e m p)) => z)
+      (write m r v (prSub (prRead s (pmId a)) (prRead s (pmId b))) out h
+        (alu (prRead s (pmId a)) (prRead s (pmId b)) (rvGet W M R e (rvReg a) r) (rvGet W M R e (rvReg b) r)
+          (reada m r v h) (readb m r v h)))
+
+theorem pmReadWord (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (L : N -> W -> Prop) (s : ProgState) (d a : XByte)
+    (reada : PMWordIn W M R V e A L s a)
+    (area : N -> Prop) (inside : area (prRead s (pmId a)))
+    (write : PMWordOut W M R V e A L s d)
+    (load : PMLoadOne W M R V e A L s area)
+    : PMEffect W M R V H e g zone loc A s (prSet s (pmId d) (prLoad s (prRead s (pmId a))))
+      (mvScalar (rvPlain (rvPlanLd (rvReg d) (rvReg a)))) :=
+  fun (m : M) (r : R) (v : V) (h : A s m r v) (pc n : W) (P : MVFinal W M R V) (B : Prop) =>
+    fun (next : forall (a1 : M) (q : R) (k : V), RVSafe W M R e zone m a1 ->
+      A (prSet s (pmId d) (prLoad s (prRead s (pmId a)))) a1 q k -> P a1 q k n) =>
+    let out := (rvLoad W M R e m (rvCell W M R e (rvGet W M R e (rvReg a) r)));
+    next m (rvPut W M R e (rvReg d) out r) v
+      (fun (p : W) (insideZone : zone p) (F : XByte -> Prop) (z : F (rvByte W M R e m p)) => z)
+      (write m r v (prLoad s (prRead s (pmId a))) out h
+        (load m r v (prRead s (pmId a)) (rvGet W M R e (rvReg a) r) h inside (reada m r v h)))
+
+theorem pmWriteWord (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (L : N -> W -> Prop) (s : ProgState) (a b : XByte)
+    (reada : PMWordIn W M R V e A L s a)
+    (readb : PMWordIn W M R V e A L s b)
+    (area : N -> Prop) (inside : area (prRead s (pmId a)))
+    (store : PMStoreOne W M R V e A L s area)
+    (safe : PMKeepOne W M R V e zone A L s area)
+    : PMEffect W M R V H e g zone loc A s (prStore s (prRead s (pmId a)) (prRead s (pmId b)))
+      (mvScalar (rvPlain (rvPlanSd (rvReg a) (rvReg b)))) :=
+  fun (m : M) (r : R) (v : V) (h : A s m r v) (pc n : W) (P : MVFinal W M R V) (B : Prop) =>
+    fun (next : forall (a1 : M) (q : R) (k : V), RVSafe W M R e zone m a1 ->
+      A (prStore s (prRead s (pmId a)) (prRead s (pmId b))) a1 q k -> P a1 q k n) =>
+    next (rvStore W M R e m (rvCell W M R e (rvGet W M R e (rvReg a) r)) (rvGet W M R e (rvReg b) r)) r v
+      (safe m r v (prRead s (pmId a)) (rvGet W M R e (rvReg a) r) (rvGet W M R e (rvReg b) r) h inside (reada m r v h))
+      (store m r v (prRead s (pmId a)) (prRead s (pmId b)) (rvGet W M R e (rvReg a) r) (rvGet W M R e (rvReg b) r) h inside
+        (reada m r v h) (readb m r v h))
+
+theorem pmFence (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (s : ProgState)
+    : PMEffect W M R V H e g zone loc A s s
+      (mvScalar (rvPlain rvPlanFence)) :=
+  fun (m : M) (r : R) (v : V) (h : A s m r v) (pc n : W) (P : MVFinal W M R V) (B : Prop) =>
+    fun (next : forall (a1 : M) (q : R) (k : V), RVSafe W M R e zone m a1 ->
+      A s a1 q k -> P a1 q k n) =>
+    next m r v
+      (fun (p : W) (insideZone : zone p) (F : XByte -> Prop) (z : F (rvByte W M R e m p)) => z)
+      h

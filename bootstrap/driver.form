@@ -67,6 +67,8 @@ last = 0
 [993] = 0
 [12050] = 0
 [12051] = 0
+[12600] = 0
+[14409] = 0
 [3000] = 10
 [3001] = 32
 [3002] = 45
@@ -132,6 +134,7 @@ if stop == 726 goto frame_option
 if stop == 740 goto architecture_option
 if stop == 747 goto unverified_option
 if stop == 993 goto eval_option
+if stop == 762 goto cost_option
 if stop == 12 goto check_kind
 if stop == 139 goto kit_options
 if stop != 9 goto usage
@@ -152,7 +155,11 @@ stop = id
 goto match
 eval_option:
 id = 760
-stop = 761
+stop = 762
+goto match
+cost_option:
+id = 765
+stop = id
 goto match
 architecture_option:
 id = 747
@@ -192,6 +199,7 @@ if id == 2 goto expect_kind
 if id == 3 goto expect_ref
 if id == 8 goto positional
 if id == 993 goto unverified
+if id == 762 goto release_option
 if id == 747 goto release_option
 if id >= 725 goto command
 if id >= 720 goto release_option
@@ -251,13 +259,19 @@ p = [747]
 if [p] != 50 goto pinned
 if [p + 1] == 58 goto usage
 pinned:
+if mode == 765 goto cost_pin
 if mode == 1 goto standard_options
 if mode == 726 goto standard_options
 if mode != 740 goto usage
+goto standard_options
+cost_pin:
+if kind != 0 goto usage
+if [720] != 0 goto usage
 standard_options:
 if [720] != 0 goto object_args
 if [721] != 0 goto usage
 if [722] != 0 goto usage
+if [762] != 0 goto usage
 if [131] == 0 goto commands
 if mode != 139 goto usage
 commands:
@@ -282,6 +296,7 @@ if mode == 726 goto assembly
 if mode == 740 goto proof_frame
 if mode == 760 goto evaluate
 if mode == 761 goto filter
+if mode == 765 goto cost_args
 if mode == 644 goto request
 if mode >= 623 goto kit
 if out != 0 goto usage
@@ -291,6 +306,11 @@ if ref != 0 goto usage
 if mode == 6 goto bootstrap
 if mode != 1 goto usage
 kind = 4
+# Plain --check may reuse a verdict cached under .form-cache/ (see
+# compile.form). Never for --unverified or a pinned architecture.
+if [993] != 0 goto compile
+if [747] != 0 goto compile
+[12600] = 1
 goto compile
 # Transport only: resolve the real import closure, never export host answers.
 request:
@@ -311,6 +331,16 @@ normal:
 if out == 0 goto usage
 if kind != 0 goto compile
 kind = 1
+goto compile
+
+# --cost is a report, not an output format or evidence exception. Use
+# the normal noncached compilation and silence per-declaration messages.
+cost_args:
+if out != 0 goto usage
+if ref != 0 goto usage
+if kind > 2 goto usage
+if kind != 0 goto compile
+kind = 4
 goto compile
 
 proof_frame:
@@ -498,10 +528,16 @@ goto artifact
 # A single SysV leaf. The ABI is separate from the ISA: home assignment
 # never changes the rows consumed by @image or the proof checkers.
 object_args:
-if mode != 0 goto usage
 if kind != 0 goto usage
 if src == 0 goto usage
+if mode == 765 goto object_cost
+if mode != 0 goto usage
 if out == 0 goto usage
+goto object_common
+object_cost:
+if out != 0 goto usage
+if ref != 0 goto usage
+object_common:
 id = 131
 no_release:
 if [id] != 0 goto usage
@@ -577,13 +613,107 @@ id = id + 1
 p = p + 1
 goto number_arg
 object_ready:
+# 14010: automatic / pinned / stack. Immutable decoder request at
+# 14020+r, separate allocator input at 14050+r. 16 means unspecified.
 kind = 2
+[14010] = 0
+p = [762]
+if p == 0 goto compile
+err = 763
+if [p] != 115 goto register_list
+if [p + 1] != 116 goto fail
+if [p + 2] != 97 goto fail
+if [p + 3] != 99 goto fail
+if [p + 4] != 107 goto fail
+if [p + 5] != 0 goto fail
+if [14006] != 0 goto fail
+[14010] = 2
+goto compile
+register_list:
+[14010] = 1
+q = 14020
+clear_choices:
+[q] = 16
+q = q + 1
+if q < 14047 goto clear_choices
+choice:
+if [p] < 48 goto fail
+if [p] > 57 goto fail
+n = [p] - 48
+p = p + 1
+if [p] == 58 goto physical
+if n == 0 goto fail
+if [p] < 48 goto fail
+if [p] > 57 goto fail
+n = n + n
+n = n + n + n + n + n + [p] - 48
+if n > 26 goto fail
+p = p + 1
+if [p] != 58 goto fail
+physical:
+if [14020 + n] != 16 goto fail
+if [p + 1] != 114 goto fail
+ch = [p + 2]
+p = p + 3
+if ch == 56 goto reg8
+if ch == 57 goto reg9
+if ch == 49 goto extended_reg
+if ch == 115 goto reg_si
+if ch == 100 goto reg_d
+if ch == 98 goto reg_b
+if [p] != 120 goto fail
+id = 0
+if ch == 97 goto reg_suffix
+id = 1
+if ch != 99 goto fail
+goto reg_suffix
+reg_si:
+id = 6
+if [p] != 105 goto fail
+goto reg_suffix
+reg_d:
+id = 2
+if [p] == 120 goto reg_suffix
+id = 7
+if [p] != 105 goto fail
+goto reg_suffix
+reg_b:
+id = 3
+if [p] == 120 goto reg_suffix
+id = 5
+if [p] != 112 goto fail
+goto reg_suffix
+reg8:
+id = 8
+goto record_reg
+reg9:
+id = 9
+goto record_reg
+extended_reg:
+if [p] < 48 goto fail
+if [p] > 50 goto fail
+id = [p] - 38
+reg_suffix:
+p = p + 1
+record_reg:
+[14020 + n] = id
+if [p] == 0 goto compile
+if [p] != 44 goto fail
+p = p + 1
+goto choice
 compile:
+if mode != 765 goto compile_root
+[14409] = 1
+[79] = 1
+compile_root:
 [70] = src
 [71] = kind
 [9999] = 23
 err = [75]
 if err != 0 goto fail
+if mode != 765 goto compiled_root
+if [720] == 0 goto cost_report
+compiled_root:
 if kind == 4 goto success
 if [720] == 0 goto artifact
 # Snapshot the checked rows before allocation. The final object decoder
@@ -603,13 +733,23 @@ if p == [76] goto allocate
 p = p + 1
 goto save_isa
 allocate:
+[14011] = [14010]
+if [14010] != 1 goto check_rows
+p = 0
+copy_choices:
+[14050 + p] = [14020 + p]
+p = p + 1
+if p < 27 goto copy_choices
+check_rows:
 [9999] = 44
 err = [75]
 if err == 711 goto spill
 if err != 0 goto fail
+if [14010] == 2 goto spill
 [9999] = 45
 goto leaf
 spill:
+if [14010] == 1 goto fail
 # The stack ABI uses an immediate GP and saves all six argument registers.
 # It cannot implement the runtime-base convention.
 if [14006] != 0 goto fail
@@ -621,6 +761,7 @@ if err != 0 goto fail
 err = [75]
 if err != 0 goto fail
 artifact:
+if mode == 765 goto cost_report
 mode = 3
 goto result
 rebuild:
@@ -661,6 +802,34 @@ publish:
 [9999] = 20
 err = 63
 if [50005] != 1 goto fail
+if mode != 4 goto committed
+# Beside a rebuilt host, publish its exact module ISA bundle as OUT.isa
+# so gates compare pinned rows with the rows that were actually emitted.
+p = out
+q = 7600000
+isa_path:
+if [p] == 0 goto isa_suffix
+[q] = [p]
+p = p + 1
+q = q + 1
+goto isa_path
+isa_suffix:
+[q] = 46
+[q + 1] = 105
+[q + 2] = 115
+[q + 3] = 97
+[q + 4] = 0
+n = [6999999]
+n = n + n
+n = n + n
+[50000] = 3
+[50001] = 7600000
+[50002] = 7000000
+[50003] = n + n
+[50004] = 8
+[9999] = 20
+if [50005] != 1 goto fail
+committed:
 # Publication has one commit point. Do not turn later reporting errors
 # into a failure of the destination entry.
 [64] = 0
@@ -984,6 +1153,7 @@ line_out:
 [9999] = log
 err = err + 1
 if err <= stop goto line_out
+if stop == 767 goto cost_usage
 if stop == 748 goto unverified_usage
 if stop == 741 goto architecture_usage
 if stop == 730 goto frame_usage
@@ -1056,6 +1226,9 @@ err = 748
 stop = 748
 goto line_out
 unverified_usage:
+err = 767
+goto single
+cost_usage:
 err = 995
 goto single
 systems_usage:
@@ -1076,4 +1249,1148 @@ kit_usage:
 err = 625
 stop = 626
 goto line_out
+
+# --cost: read the checked image once, not an execution. No data inputs,
+# program counters supplied by a user, verdict cache, or artifact output.
+# A price is conditional on reaching the exit without failing a guard.
+# [14410] number of columns; 14411/12 scalar registers/vector groups;
+# 14413 back edge; 14414 first conditional PC; 14415 guard register;
+# 14416 entry guard; 14417 candidate decrement source. 14200..14259 are
+# the prefix and the zero/nonzero arms. Words in the upper scratch arenas
+# are dead after the proof and target decoder return. See ProgramChargeLaws.
+cost_report:
+err = 731
+if [12015] == 3 goto cost_system
+err = 710
+if [76] == 0 goto fail
+if [76] > 524288 goto fail
+[14410] = 7
+p = 14200
+cost_clear:
+[p] = 0
+p = p + 1
+if p < 14260 goto cost_clear
+p = 14580
+cost_regs:
+[p] = 0
+p = p + 1
+if p < 14670 goto cost_regs
+[14413] = 0
+[14412] = 0
+if [720] != 0 goto cost_abi
+if kind != 1 goto cost_begin
+# Scalar RV64 payload: the validator at rv_check left a fresh relocation
+# map, independent of the emitter. One terminal ECALL, no boot or trap.
+[14410] = 11
+[14207] = 1
+[14210] = 4
+goto cost_begin
+cost_abi:
+# Use the actual object decoder's charges, including result moves and RET.
+[14410] = 11
+p = 0
+cost_frame:
+[14207 + p] = [14400 + p]
+p = p + 1
+if p < 4 goto cost_frame
+cost_begin:
+n = 0
+cost_fixed:
+[14260 + n] = [14200 + n]
+n = n + 1
+if n < [14410] goto cost_fixed
+# One 16-cell record per PC, bounded above by 14097152 (exclusive):
+# 0..4 Form Cost, 5..6 logical bytes, 7..10 optional target work,
+# 11 successor (zero successor on tests), 12 walk stamp, 13 scalar
+# destination + 1 or 0, 14 memory address register, 15 opcode.
+p = 2100000
+q = 12000000
+argc = 0
+cost_row:
+if p == 2100000 + [76] goto cost_targets
+if p + 4 > 2100000 + [76] goto fail
+id = [p]
+arg = [p + 1]
+pos = [p + 2]
+req = [p + 3]
+ch = 1
+cost_zero:
+[q + ch] = 0
+ch = ch + 1
+if ch < 15 goto cost_zero
+[q] = 1
+[q + 11] = argc + 1
+[q + 15] = id
+if id >= 16 goto cost_vector
+if id > 9 goto fail
+if id == 7 goto cost_jump
+if id == 5 goto cost_fence
+if arg > 26 goto fail
+[14580 + arg] = 1
+if id == 6 goto cost_target
+if id == 0 goto cost_literal
+if pos > 26 goto fail
+[14580 + pos] = 1
+if id >= 8 goto cost_width
+if id >= 3 goto cost_word
+if req > 26 goto fail
+[14580 + req] = 1
+goto cost_dest
+cost_literal:
+if req != 0 goto fail
+cost_dest:
+[q + 13] = arg + 1
+goto cost_native
+cost_fence:
+if arg != 0 goto fail
+if pos != 0 goto fail
+if req != 0 goto fail
+[q + 4] = 1
+goto cost_native
+cost_jump:
+if req != 0 goto fail
+req = pos
+pos = arg
+cost_target:
+# Branch displacements are signed magnitudes in *rows*, relative to PC.
+[q + 3] = 1
+if req > 131072 goto fail
+if pos == 0 goto cost_forward
+if pos != 1 goto fail
+if req == 0 goto fail
+if req > argc goto fail
+[q + 11] = argc - req
+goto cost_back
+cost_forward:
+[q + 11] = argc + req
+if req != 0 goto cost_native
+cost_back:
+[14413] = 1
+goto cost_native
+cost_word:
+if req != 0 goto fail
+width = 8
+goto cost_memory
+cost_width:
+width = 1
+if req == 0 goto cost_memory
+width = 2
+if req == 1 goto cost_memory
+width = 4
+if req != 2 goto fail
+cost_memory:
+if id == 3 goto cost_load
+if id == 8 goto cost_load
+[q + 2] = 1
+[q + 6] = width
+[q + 14] = arg
+goto cost_native
+cost_load:
+[q + 1] = 1
+[q + 5] = width
+[q + 14] = pos
+goto cost_dest
+cost_vector:
+if id > 29 goto fail
+if id != 16 goto cost_group
+if argc != 0 goto fail
+if arg == 0 goto fail
+if arg > 16 goto fail
+if pos != 0 goto fail
+if req != 0 goto fail
+[14412] = arg
+goto cost_native
+cost_group:
+if arg >= [14412] goto fail
+if id >= 22 goto cost_pair
+if req != 0 goto fail
+if id >= 19 goto cost_scalar_addr
+if pos >= [14412] goto fail
+goto cost_native
+cost_pair:
+if pos >= [14412] goto fail
+if req >= [14412] goto fail
+goto cost_native
+cost_scalar_addr:
+if pos > 26 goto fail
+[14580 + pos] = 1
+if id == 19 goto cost_native
+[q + 14] = pos
+if id == 20 goto cost_vec_load
+[q + 2] = 4
+[q + 6] = 32
+goto cost_native
+cost_vec_load:
+[q + 1] = 4
+[q + 5] = 32
+cost_native:
+if [720] != 0 goto cost_x86
+if kind != 1 goto cost_advance
+n = [1900004 + p] - [1900000 + p]
+if n == 0 goto fail
+[q + 7] = n
+[q + 8] = [q + 5]
+[q + 9] = [q + 6]
+[q + 10] = n + n + n + n
+goto cost_advance
+cost_x86:
+[q + 7] = [7900000 + p]
+[q + 8] = [7900001 + p]
+[q + 9] = [7900002 + p]
+[q + 10] = [7900003 + p]
+if [q + 7] == 0 goto fail
+if [q + 10] == 0 goto fail
+cost_advance:
+p = p + 4
+q = q + 16
+argc = argc + 1
+goto cost_row
+cost_targets:
+[14411] = 0
+p = 0
+cost_use:
+[14411] = [14411] + [14580 + p]
+p = p + 1
+if p < 27 goto cost_use
+# Turn row PCs into offsets into the 16-cell record table. Check the
+# terminal PC too. The column-wise shortest/longest DP uses the offsets.
+stop = q
+q = 12000000
+ptr = 0
+cost_offsets:
+n = [q + 11]
+if n > argc goto fail
+[11000000 + ptr] = n
+ptr = ptr + 1
+n = n + n
+n = n + n
+[q + 11] = n + n + n + n
+q = q + 16
+if q < stop goto cost_offsets
+
+# Trace *control flow*, not program data. Charge the common prefix once,
+# then take both edges of a single decision, ending at exit or re-entry.
+# Each stamp visits each row at most once. More decisions use the full CFG.
+# mode: 1 constant, 2 split, 3 loop, 4 bands, 5 recurrence, 6 no exit.
+last = 1
+src = 14200
+q = 12000000
+ptr = 0
+cost_visit:
+if q == stop goto cost_exit
+if [q + 15] == 6 goto cost_decision
+if [q + 12] == last goto cost_trapped
+[q + 12] = last
+ch = [q + 13]
+if ch == 0 goto cost_take
+ch = ch - 1
+if last == 2 goto cost_take
+n = ptr + ptr
+p = 2100000 + n + n
+if last == 3 goto cost_loop_write
+# Prefix writes: 0 untouched input, 1 known literal one, 2 other.
+[14610 + ch] = 2
+if [p] != 0 goto cost_take
+if [p + 2] != 1 goto cost_take
+[14610 + ch] = 1
+goto cost_take
+cost_loop_write:
+[14640 + ch] = [14640 + ch] + 1
+if ch != [14415] goto cost_take
+if [p] != 2 goto cost_take
+if [p + 2] != ch goto cost_take
+[14417] = [p + 3]
+cost_take:
+n = 0
+cost_add:
+[src + n] = [src + n] + [q + n]
+n = n + 1
+if n < [14410] goto cost_add
+if [q + 15] != 6 goto cost_edge
+if last == 3 goto cost_fall
+cost_edge:
+ptr = [11000000 + ptr]
+q = 12000000 + [q + 11]
+goto cost_visit
+cost_fall:
+ptr = ptr + 1
+q = q + 16
+goto cost_visit
+cost_trapped:
+mode = 6
+if last == 1 goto cost_summary
+goto cost_graph
+cost_exit:
+mode = 1
+if last == 1 goto cost_summary
+n = 0
+goto cost_end_arm
+cost_decision:
+if last == 1 goto cost_split
+if ptr != [14414] goto cost_graph
+n = 1
+goto cost_end_arm
+cost_split:
+[14414] = ptr
+[14417] = 27
+n = ptr + ptr
+p = 2100000 + n + n
+arg = [p + 1]
+# Recognize the register assembler's zero comparison: temporary zero,
+# both saturating differences, their sum and a conditional. Distinct
+# temporaries and no edges entering its interior are essential. Otherwise
+# use the actual register tested by the conditional, never a guessed input.
+if ptr < 4 goto cost_subject
+if [p - 16] != 0 goto cost_subject
+if [p - 14] != 0 goto cost_subject
+if [p - 12] != 2 goto cost_subject
+if [p - 8] != 2 goto cost_subject
+if [p - 4] != 1 goto cost_subject
+pos = [p - 15]
+req = [p - 10]
+ch = [p - 7]
+if pos == req goto cost_subject
+if pos == ch goto cost_subject
+if pos == arg goto cost_subject
+if req == ch goto cost_subject
+if req == arg goto cost_subject
+if ch == arg goto cost_subject
+if [p - 11] != arg goto cost_subject
+if [p - 9] != pos goto cost_subject
+if [p - 6] != pos goto cost_subject
+if [p - 5] != req goto cost_subject
+if [p - 3] != arg goto cost_subject
+if [p - 2] != arg goto cost_subject
+if [p - 1] != ch goto cost_subject
+p = 12000000
+cost_guard_edges:
+if [p + 15] < 6 goto cost_guard_next
+if [p + 15] > 7 goto cost_guard_next
+n = [p + 11] + 12000000
+if n <= q - 64 goto cost_guard_next
+if n <= q goto cost_subject
+cost_guard_next:
+p = p + 16
+if p < stop goto cost_guard_edges
+arg = req
+cost_subject:
+[14415] = arg
+[14416] = [14610 + arg]
+last = 2
+src = 14220
+goto cost_take
+cost_end_arm:
+if last == 3 goto cost_combine
+[14418] = n
+last = 3
+src = 14240
+ptr = [14414]
+q = ptr + ptr
+q = q + q
+q = 12000000 + q + q + q + q
+goto cost_take
+cost_combine:
+# Arms return 0 for exit, 1 for a path back to the same test. Add the
+# prefix (including ABI overhead) only to arms that reach the exit.
+[14419] = n
+p = 0
+cost_join:
+if [14418] != 0 goto cost_else
+[14220 + p] = [14220 + p] + [14200 + p]
+cost_else:
+if [14419] != 0 goto cost_joined
+[14240 + p] = [14240 + p] + [14200 + p]
+cost_joined:
+p = p + 1
+if p < [14410] goto cost_join
+mode = 2
+if [14418] + [14419] == 0 goto cost_summary
+mode = 6
+if [14418] + [14419] == 2 goto cost_summary
+mode = 3
+# k counts returns to the test. Substitute the full unsigned input only
+# for an unchanged prefix counter, nonzero re-entry, one saturating
+# decrement and an invariant one. There is no host word product k*fee.
+[14420] = 0
+if [14418] != 0 goto cost_summary
+if [14416] != 0 goto cost_summary
+arg = [14415]
+pos = [14417]
+if pos > 26 goto cost_summary
+if [14640 + arg] != 1 goto cost_summary
+if [14640 + pos] != 0 goto cost_summary
+if [14610 + pos] != 1 goto cost_summary
+[14420] = 1
+goto cost_summary
+
+# Multiple tests. A backwards edge disables the finite CFG bound; emit
+# the visit equations instead. Forward-only graphs admit componentwise
+# shortest/longest path bounds (not necessarily simultaneously attainable).
+cost_graph:
+mode = 5
+if [14413] != 0 goto cost_summary
+mode = 4
+q = stop
+cost_dp_row:
+p = q - 7000000
+if q == stop goto cost_dp_terminal
+src = 5000000 + [q + 11]
+cost_dp_terminal:
+n = 0
+cost_dp_field:
+arg = [14260 + n]
+pos = arg
+if q == stop goto cost_dp_store
+arg = [src + n]
+pos = [src + 2500000 + n]
+if [q + 15] != 6 goto cost_dp_plus
+if [p + 16 + n] >= arg goto cost_dp_max
+arg = [p + 16 + n]
+cost_dp_max:
+if [p + 2500016 + n] <= pos goto cost_dp_plus
+pos = [p + 2500016 + n]
+cost_dp_plus:
+arg = arg + [q + n]
+pos = pos + [q + n]
+cost_dp_store:
+[p + n] = arg
+[p + 2500000 + n] = pos
+n = n + 1
+if n < [14410] goto cost_dp_field
+if q == 12000000 goto cost_band
+q = q - 16
+goto cost_dp_row
+cost_band:
+n = 0
+cost_limit:
+[14220 + n] = [5000000 + n]
+[14240 + n] = [7500000 + n]
+n = n + 1
+if n < [14410] goto cost_limit
+
+# Render only after a positive verdict, row validation and (when asked)
+# validation of the actual pending native output. Tokens are string IDs
+# or 100 + a small nonnegative integer; 5000000..10999999 is now free.
+cost_summary:
+out = 5000000
+[out] = 1
+[out + 1] = argc + 100
+[out + 2] = 2
+[out + 3] = [14411] + 100
+[out + 4] = 3
+[out + 5] = [14412] + 100
+[out + 6] = 4
+out = out + 7
+if [720] != 0 goto cost_placement
+if kind != 1 goto cost_registers
+[out] = 5
+n = [12014] + [12014]
+[out + 1] = n + n + 100
+out = out + 2
+goto cost_target_line
+cost_placement:
+[out] = 6 + [14405]
+[out + 1] = 8
+[out + 2] = [14005] + 100
+[out + 3] = 9
+[out + 4] = [14404] + 100
+out = out + 5
+cost_target_line:
+[out] = 4
+out = out + 1
+cost_registers:
+if [14411] == 0 goto cost_class
+[out] = 70
+out = out + 1
+p = 0
+cost_reg:
+if [14580 + p] == 0 goto cost_reg_next
+[out] = 71
+[out + 1] = 100 + p
+out = out + 2
+if kind == 1 goto cost_rv_reg
+if [720] == 0 goto cost_reg_next
+if [14405] == 1 goto cost_slot
+if [14100 + p] > 12 goto fail
+[out] = 11
+[out + 1] = 56 + [14100 + p]
+out = out + 2
+goto cost_reg_next
+cost_slot:
+[out] = 82
+[out + 1] = 100 + p
+out = out + 2
+goto cost_reg_next
+cost_rv_reg:
+[out] = 75
+[out + 1] = 105 + p
+out = out + 2
+cost_reg_next:
+p = p + 1
+if p < 27 goto cost_reg
+[out] = 4
+out = out + 1
+cost_class:
+src = 14200
+ref = 0
+if mode == 1 goto cost_exact
+src = 14220
+if mode == 2 goto cost_if
+ref = 14240
+if mode == 3 goto cost_loop
+if mode != 4 goto cost_unknown
+[out] = 22
+out = out + 1
+goto cost_totals
+cost_unknown:
+[out] = 23
+if mode == 5 goto cost_formula
+[out] = 24
+out = out + 1
+goto cost_print
+cost_exact:
+[out] = 12
+out = out + 1
+goto cost_totals
+cost_if:
+[out] = 13
+[out + 1] = 14
+[out + 2] = 100 + [14415]
+if [14416] == 0 goto cost_condition
+[out + 1] = 15
+[out + 3] = 16
+[out + 4] = [14414] + 100
+out = out + 2
+cost_condition:
+out = out + 3
+[out] = 17
+if src == 14220 goto cost_test
+[out] = 18
+cost_test:
+out = out + 1
+goto cost_totals
+cost_loop:
+width = 26
+if [14420] != 0 goto cost_input
+width = 27
+[out] = 21
+if [14418] == 0 goto cost_parameter
+src = 14240
+ref = 14220
+[out] = 20
+cost_parameter:
+[out + 1] = [14414] + 100
+[out + 2] = 69
+[out + 3] = 4
+out = out + 4
+goto cost_totals
+cost_input:
+[out] = 19
+[out + 1] = [14415] + 100
+[out + 2] = 4
+out = out + 3
+cost_totals:
+# Columns 11 and 12 on an object are total traffic outside program
+# memory: ABI saves/restores, RET and spill slots. Do not subtract
+# unrelated component bounds on a graph with multiple tests.
+log = [14410]
+if [720] == 0 goto cost_columns
+if mode == 4 goto cost_columns
+log = 15
+[src + 11] = [src + 8] - [src + 5]
+[src + 12] = [src + 9] - [src + 6]
+# Spill traffic excludes fixed argument saves, restores, result moves
+# and RET. Only the constant term has this overhead, never a back edge.
+[src + 13] = [src + 11] - [14401]
+[src + 14] = [src + 12] - [14402]
+if ref == 0 goto cost_columns
+[ref + 11] = [ref + 8] - [ref + 5]
+[ref + 12] = [ref + 9] - [ref + 6]
+[ref + 13] = [ref + 11]
+[ref + 14] = [ref + 12]
+cost_columns:
+n = 0
+cost_column:
+[out] = 30 + n
+if n < 11 goto cost_value
+[out] = 62 + n
+if n < 13 goto cost_value
+[out] = 67 + n
+cost_value:
+[out + 1] = [src + n] + 100
+out = out + 2
+if ref == 0 goto cost_next_column
+if mode == 4 goto cost_range
+if [ref + n] == 0 goto cost_next_column
+[out] = 25
+[out + 1] = [ref + n] + 100
+[out + 2] = width
+out = out + 3
+goto cost_next_column
+cost_range:
+if [src + n] == [ref + n] goto cost_next_column
+[out] = 28
+[out + 1] = [ref + n] + 100
+out = out + 2
+cost_next_column:
+n = n + 1
+if n < log goto cost_column
+[out] = 4
+out = out + 1
+if mode >= 4 goto cost_equations
+if mode != 2 goto cost_details
+if src != 14220 goto cost_details
+src = 14240
+goto cost_if
+
+# A general graph needs no guessed trip count: give the coefficient of
+# each visit and every edge. PC numbers are zero-based; tests read the
+# register at that PC. Include address expressions even on simple paths.
+cost_formula:
+out = out + 1
+cost_equations:
+[out] = 41
+out = out + 1
+if [14410] == 7 goto cost_legend
+[out] = 42
+out = out + 1
+cost_legend:
+[out] = 43
+out = out + 1
+if [14410] == 7 goto cost_exit_pc
+[out] = 44
+[out + 1] = 45
+out = out + 2
+n = 0
+cost_fixed_field:
+[out] = 29
+[out + 1] = [14260 + n] + 100
+out = out + 2
+n = n + 1
+if n < [14410] goto cost_fixed_field
+cost_exit_pc:
+[out] = 4
+[out + 1] = 51
+[out + 2] = argc + 100
+[out + 3] = 4
+out = out + 4
+cost_details:
+ptr = 0
+q = 12000000
+p = 2100000
+cost_detail:
+if q == stop goto cost_print
+if out > 10999900 goto fail
+if mode >= 4 goto cost_show_pc
+if [q + 5] + [q + 6] == 0 goto cost_detail_next
+cost_show_pc:
+[out] = 46
+[out + 1] = ptr + 100
+out = out + 2
+if mode < 4 goto cost_address
+[out] = 47
+out = out + 1
+n = 0
+cost_row_field:
+[out] = 29
+[out + 1] = [q + n] + 100
+out = out + 2
+n = n + 1
+if n < [14410] goto cost_row_field
+[out] = 48
+[out + 1] = [11000000 + ptr] + 100
+out = out + 2
+if [p] != 6 goto cost_address
+[out] = 49
+[out + 1] = [p + 1] + 100
+[out + 2] = 50
+[out + 3] = ptr + 101
+out = out + 4
+cost_address:
+if [q + 5] + [q + 6] == 0 goto cost_detail_line
+[out] = 52
+if [q + 5] != 0 goto cost_read
+[out] = 53
+cost_read:
+[out + 1] = 100 + [q + 5] + [q + 6]
+[out + 2] = 54
+if [p] == 8 goto cost_byte
+if [p] != 9 goto cost_location
+cost_byte:
+[out + 2] = 55
+cost_location:
+[out + 3] = 100 + [q + 14]
+out = out + 4
+cost_detail_line:
+[out] = 4
+out = out + 1
+cost_detail_next:
+ptr = ptr + 1
+q = q + 16
+p = p + 4
+goto cost_detail
+
+# System --cost is an annotation of the literal lowered statement stream,
+# including prologues and back edges. Calls count their local code only.
+# Unknown raw interfaces are NOT zero-priced. No execution or recursion
+# bound is inferred from an individual procedure's frame reservation.
+cost_system:
+if [16700] != 1 goto fail
+if [16722] != 2 goto fail
+if [14408] > 16524288 goto fail
+out = 5000000
+[out] = 76
+out = out + 1
+p = 16000000
+if p < [14408] goto cost_line
+[out] = 79
+out = out + 1
+goto cost_print
+cost_line:
+if p == [14408] goto cost_print
+q = [p]
+stop = [p + 1]
+if q < 3500000 goto fail
+if stop > 3500000 + [12013] goto fail
+if q > stop goto fail
+[out] = 77
+[out + 1] = 100 + [p + 2]
+out = out + 2
+if [p + 3] == 0 goto cost_source
+[out] = 78
+[out + 1] = 99 + [p + 3]
+out = out + 2
+cost_source:
+[out] = 29
+out = out + 1
+cost_copy:
+if q == stop goto cost_endline
+if out >= 7000000 goto fail
+ch = [q]
+if ch < 32 goto cost_space
+if ch < 127 goto cost_ascii
+cost_space:
+ch = 32
+cost_ascii:
+[out] = 99
+[out + 1] = ch
+q = q + 1
+out = out + 2
+goto cost_copy
+cost_endline:
+[out] = 4
+out = out + 1
+p = p + 4
+goto cost_line
+
+# Cost strings use the host's little-endian unpack device, as for ELF
+# section names. Keep them out of the size-limited boot resource table.
+# Each NUL-terminated label is padded to an integral number of u64s.
+cost_print:
+# 1 "Form work (successful paths, not cycles)\nrows="
+[20501] = 22000
+[20000] = 8245940423897542470
+[20001] = 7305792376619409515
+[20002] = 7021147469268808563
+[20003] = 8390045715278293108
+[20004] = 2986842494076543776
+[20005] = 67566134325770
+# 2 " scalar_registers="
+[20502] = 22048
+[20006] = 6877666699066438432
+[20007] = 8243122732010005874
+[20008] = 15731
+# 3 " vector_groups="
+[20503] = 22072
+[20009] = 6877682126622651936
+[20010] = 17296900423119463
+# 4 "\n"
+[20504] = 22088
+[20011] = 10
+# 5 "target=rv64-payload+ecall text_bytes="
+[20505] = 22096
+[20012] = 8231863672779202932
+[20013] = 7816385762700834422
+[20014] = 7809632515007996271
+[20015] = 7088512398951456876
+[20016] = 263929033849
+# 6 "target=x86-64-direct"
+[20506] = 22136
+[20017] = 8664209237006770548
+[20018] = 7594244573923980856
+[20019] = 1952671090
+# 7 "target=x86-64-stack slots=27"
+[20507] = 22160
+[20020] = 8664209237006770548
+[20021] = 8391100232991847992
+[20022] = 8390043872535470945
+[20023] = 926039411
+# 8 " text_bytes="
+[20508] = 22192
+[20024] = 8746658380147684384
+[20025] = 1030972788
+# 9 " stack_bytes="
+[20509] = 22208
+[20026] = 7088502413085405984
+[20027] = 263929033849
+# 11 ":"
+[20511] = 22224
+[20028] = 58
+# 12 "exact\n"
+[20512] = 22232
+[20029] = 11494999816293
+# 13 "if "
+[20513] = 22240
+[20030] = 2123369
+# 14 "input.r"
+[20514] = 22248
+[20031] = 32139225066401385
+# 15 "r"
+[20515] = 22256
+[20032] = 114
+# 16 "@pc"
+[20516] = 22264
+[20033] = 6516800
+# 17 " == 0\n"
+[20517] = 22272
+[20034] = 11201815592224
+# 18 " != 0\n"
+[20518] = 22280
+[20035] = 11201815585056
+# 19 "n = input.r"
+[20519] = 22288
+[20036] = 8462385097620660334
+[20037] = 7482996
+# 20 "k = returns via zero at pc"
+[20520] = 22304
+[20038] = 8463501140577558635
+[20039] = 2333262038026120818
+[20040] = 2338600898448745850
+[20041] = 25456
+# 21 "k = returns via nonzero at pc"
+[20521] = 22336
+[20042] = 8463501140577558635
+[20043] = 2333262038026120818
+[20044] = 2337212511799897966
+[20045] = 427082937441
+# 22 "CFG bounds (per field)\n"
+[20522] = 22368
+[20046] = 7959390383686239811
+[20047] = 2338042688942666596
+[20048] = 2860261059160422
+# 23 "path-dependent; no finite bound inferred\n"
+[20523] = 22392
+[20049] = 8098989651084468592
+[20050] = 2322578050335927909
+[20051] = 8388357179918282606
+[20052] = 2334111957543690341
+[20053] = 7234314212093619817
+[20054] = 10
+# 24 "no path to exit\n"
+[20524] = 22440
+[20055] = 2335244368633425774
+[20056] = 753343003491331956
+[20057] = 0
+# 25 "+"
+[20525] = 22464
+[20058] = 43
+# 26 "*n"
+[20526] = 22472
+[20059] = 28202
+# 27 "*k"
+[20527] = 22480
+[20060] = 27434
+# 28 ".."
+[20528] = 22488
+[20061] = 11822
+# 29 " "
+[20529] = 22496
+[20062] = 32
+# 30 "  instructions="
+[20530] = 22504
+[20063] = 8462954688905027616
+[20064] = 17296891732128867
+# 31 " loads="
+[20531] = 22520
+[20065] = 17296848547965984
+# 32 " stores="
+[20532] = 22528
+[20066] = 4427994400805909280
+[20067] = 0
+# 33 " branches="
+[20533] = 22544
+[20068] = 7307199721141068320
+[20069] = 15731
+# 34 " flushes="
+[20534] = 22560
+[20070] = 8315167132110054944
+[20071] = 61
+# 35 " read_bytes="
+[20535] = 22576
+[20072] = 8746658311042331168
+[20073] = 1030972788
+# 36 " write_bytes="
+[20536] = 22592
+[20074] = 7088495889164171040
+[20075] = 263929033849
+# 37 "\n  native_instructions="
+[20537] = 22608
+[20076] = 8532478930838364170
+[20077] = 8462954688905043813
+[20078] = 17296891732128867
+# 38 " native_read_bytes="
+[20538] = 22632
+[20079] = 6874030601547116064
+[20080] = 8392847542427149682
+[20081] = 4027237
+# 39 " native_write_bytes="
+[20539] = 22656
+[20082] = 6874030601547116064
+[20083] = 8746658315656327799
+[20084] = 1030972788
+# 40 " executed_code_bytes="
+[20540] = 22680
+[20085] = 7310597164893758752
+[20086] = 7088495820544368484
+[20087] = 263929033849
+# 41 "work = sum of visits(pc) * row(pc)"
+[20541] = 22704
+[20088] = 8295697723067363191
+[20089] = 7599297045557439861
+[20090] = 2982350697287412083
+[20091] = 8081840851856140832
+[20092] = 10595
+# 42 " + fixed"
+[20542] = 22744
+[20093] = 7234320770520853280
+[20094] = 0
+# 43 "\nrow: instructions loads stores branches flushes read_bytes write_bytes"
+[20543] = 22760
+[20095] = 7955925652210676234
+[20096] = 8028075781285639283
+[20097] = 8314877943216108398
+[20098] = 2338324173705999136
+[20099] = 8315167063272419938
+[20100] = 8315167132110054944
+[20101] = 8746658311042331168
+[20102] = 8388361636925367668
+[20103] = 32481173248827237
+# 44 " native_instructions native_read_bytes native_write_bytes executed_code_bytes"
+[20544] = 22832
+[20104] = 6874030601547116064
+[20105] = 8386676065534439017
+[20106] = 8386105066795200361
+[20107] = 7233174018434889321
+[20108] = 7935469423009817183
+[20109] = 8248166131935310945
+[20110] = 7310601558543397993
+[20111] = 8391722768137527411
+[20112] = 6874010835822273637
+[20113] = 495623371106
+# 45 "\nfixed:"
+[20545] = 22912
+[20114] = 16435935623865866
+# 46 "pc="
+[20546] = 22920
+[20115] = 4023152
+# 47 ":"
+[20547] = 22928
+[20116] = 58
+# 48 " -> "
+[20548] = 22936
+[20117] = 540945696
+# 49 " if r"
+[20549] = 22944
+[20118] = 490169854240
+# 50 " == 0 else "
+[20550] = 22952
+[20119] = 7810684519815396640
+[20120] = 2123123
+# 51 "exit="
+[20551] = 22968
+[20121] = 263946074213
+# 52 " read "
+[20552] = 22976
+[20122] = 35615502856736
+# 53 " write "
+[20553] = 22984
+[20123] = 9118749914461984
+# 54 "B at word r"
+[20554] = 22992
+[20124] = 8245940424013848642
+[20125] = 7479396
+# 55 "B at byte r"
+[20555] = 23008
+[20126] = 8392847272112627778
+[20127] = 7479397
+# 56 "rax"
+[20556] = 23024
+[20128] = 7889266
+# 57 "rcx"
+[20557] = 23032
+[20129] = 7889778
+# 58 "rdx"
+[20558] = 23040
+[20130] = 7890034
+# 59 "rbx"
+[20559] = 23048
+[20131] = 7889522
+# 60 "rsp"
+[20560] = 23056
+[20132] = 7369586
+# 61 "rbp"
+[20561] = 23064
+[20133] = 7365234
+# 62 "rsi"
+[20562] = 23072
+[20134] = 6910834
+# 63 "rdi"
+[20563] = 23080
+[20135] = 6906994
+# 64 "r8"
+[20564] = 23088
+[20136] = 14450
+# 65 "r9"
+[20565] = 23096
+[20137] = 14706
+# 66 "r10"
+[20566] = 23104
+[20138] = 3158386
+# 67 "r11"
+[20567] = 23112
+[20139] = 3223922
+# 68 "r12"
+[20568] = 23120
+[20140] = 3289458
+# 69 " (iteration count; termination not implied)"
+[20569] = 23128
+[20141] = 8386109761210886176
+[20142] = 7959390387983773545
+[20143] = 7596853926509427572
+[20144] = 7935463968216473966
+[20145] = 7596570286684664943
+[20146] = 2712677
+# 70 "registers:"
+[20570] = 23176
+[20147] = 8243122732010005874
+[20148] = 14963
+# 71 " r"
+[20571] = 23192
+[20149] = 29216
+# 73 "\n  stack_read_bytes="
+[20573] = 23200
+[20150] = 7738135737528229898
+[20151] = 8746658311042331231
+[20152] = 1030972788
+# 74 " stack_write_bytes="
+[20574] = 23224
+[20153] = 8601711887881892640
+[20154] = 8392847542445173106
+[20155] = 4027237
+# 75 ":x"
+[20575] = 23248
+[20156] = 30778
+# 76 "target=x86-64-system local instructions per visit (not cycles)\nadd callees separately; raw machine interfaces unpriced\n"
+[20576] = 23256
+[20157] = 8664209237006770548
+[20158] = 8751388203181487672
+[20159] = 7165064418699867251
+[20160] = 8247343735669550177
+[20161] = 2338334056325079925
+[20162] = 7598532952375584112
+[20163] = 7142837030947922036
+[20164] = 6992446947045696377
+[20165] = 7308335460846167140
+[20166] = 8241992374090232677
+[20167] = 8223638312274195553
+[20168] = 7595430041654163297
+[20169] = 8243122710530516334
+[20170] = 7959303596441559398
+[20171] = 2925136389436016
+# 77 "instructions="
+[20577] = 23376
+[20172] = 8386676065534439017
+[20173] = 263929622377
+# 78 " local_frame_bytes="
+[20578] = 23392
+[20174] = 7376733880192035872
+[20175] = 8392847542444712306
+[20176] = 4027237
+# 79 "no ordinary procedures to price\n"
+[20579] = 23416
+[20177] = 7956000659380137838
+[20178] = 7165071358076482145
+[20179] = 8367814987203568741
+[20180] = 749114217569722479
+[20181] = 0
+# 80 "\n  spill_read_bytes="
+[20580] = 23456
+[20182] = 7812735385269706762
+[20183] = 8746658311042331231
+[20184] = 1030972788
+# 81 " spill_write_bytes="
+[20581] = 23480
+[20185] = 8601713026182181664
+[20186] = 8392847542445173106
+[20187] = 4027237
+# 82 ":slot"
+[20582] = 23504
+[20188] = 500085584698
+[9995] = 22000
+[9996] = 20000
+[9997] = 1512
+[9998] = 1
+[9999] = 6
+src = 5000000
+ptr = 25000
+cost_token:
+if ptr >= 29000 goto cost_flush
+if src == out goto cost_flush
+id = [src]
+src = src + 1
+if id == 99 goto cost_character
+if id >= 100 goto cost_number
+q = [20500 + id]
+cost_text:
+if [q] == 0 goto cost_token
+[ptr] = [q]
+ptr = ptr + 1
+q = q + 1
+goto cost_text
+cost_character:
+[ptr] = [src]
+src = src + 1
+ptr = ptr + 1
+goto cost_token
+cost_number:
+n = id - 100
+q = 3030
+width = 1
+cost_scale:
+[q] = width
+q = q + 1
+id = width + width
+width = id + id + id + id + id
+if width <= n goto cost_scale
+cost_decimal:
+q = q - 1
+width = [q]
+ch = 48
+cost_digit:
+if n < width goto cost_emit
+n = n - width
+ch = ch + 1
+goto cost_digit
+cost_emit:
+[ptr] = ch
+ptr = ptr + 1
+if q > 3030 goto cost_decimal
+goto cost_token
+cost_flush:
+[9996] = 25000
+[9997] = ptr - 25000
+[9999] = 2
+if src == out goto success
+ptr = 25000
+goto cost_token
 halt:

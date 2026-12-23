@@ -1,0 +1,141 @@
+import PList
+import NativeReject
+
+# Port of FormLang/Stage2/NativeReject.lean, part 2: accepted_iff and classify.
+# accepted (Lean) is Holds (nrjAcc ..); encode (.basic ins) is kaEncB ins.
+# classify states the supported prefix with Input (the record form used by
+# reject_loop and codegen_run) and the invalid record at p + nrIL bs (= 4*|bs|, nr_il).
+# OPEN in Form: translator_rejects and total (need the Stage1 translator,
+# StepsF/fetchW/loadImg and translator_fetched, which is OPEN in NativeReference).
+
+def nraYes : Holds yes := fun (P : Bit -> Prop) (p : P yes) => p
+theorem nra_and_l (a b : Bit) (h : Holds (andB a b)) : Holds a :=
+  bit_cases a (Holds a) (fun (e : Same a yes) => e) (fun (e : Same a no) => holds_no (e (fun (x : Bit) => Holds (andB x b)) h) (Holds a))
+theorem nra_and_r (a b : Bit) (h : Holds (andB a b)) : Holds b :=
+  bit_cases a (Holds b) (fun (e : Same a yes) => e (fun (x : Bit) => Holds (andB x b)) h) (fun (e : Same a no) => holds_no (e (fun (x : Bit) => Holds (andB x b)) h) (Holds b))
+theorem nra_and_i (a b : Bit) (ha : Holds a) (hb : Holds b) : Holds (andB a b) :=
+  ha (fun (x : Bit) => Same x a) (fun (Q : Bit -> Prop) (z : Q a) => z) (fun (x : Bit) => Holds (andB x b)) hb
+theorem nra_z (c : Nat) : Holds (nrjZ c) -> Eq Nat c zero :=
+  nat_cases c (fun (x : Nat) => Holds (nrjZ x) -> Eq Nat x zero) (fun (h : Holds yes) => eq_refl zero) (fun (k : Nat) (h : Holds no) => holds_no h (Eq Nat (succ k) zero))
+def NraG : Nat -> Nat -> Nat -> Nat -> Prop := fun (op a b c : Nat) => Ex Basic (fun (ins : Basic) => And (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 op a b c)))
+theorem nra_intro (ins : Basic) (op a b c : Nat) (s : ncSupported (ib ins)) (e : Eq NList (kaEncB ins) (kaW4 op a b c)) : NraG op a b c :=
+  fun (R : Prop) (k : forall (x : Basic), And (ncSupported (ib x)) (Eq NList (kaEncB x) (kaW4 op a b c)) -> R) =>
+    k ins (@and_intro (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 op a b c)) s e)
+theorem nra_f0 (a b c : Nat) (h : Holds (nrjLi a b c)) : NraG zero a b c :=
+  nra_intro (li a b) zero a b c
+    (@and_intro (ncLe26 a) (Lt b (succ nc2047)) (nra_and_l (leb a nc26) (andB (leb b nc2047) (nrjZ c)) h)
+      (nra_and_l (leb b nc2047) (nrjZ c) (nra_and_r (leb a nc26) (andB (leb b nc2047) (nrjZ c)) h)))
+    (@eq_congr Nat NList zero c (kaW4 zero a b) (@eq_symm Nat c zero (nra_z c (nra_and_r (leb b nc2047) (nrjZ c) (nra_and_r (leb a nc26) (andB (leb b nc2047) (nrjZ c)) h)))))
+def nraS3 : Nat -> Nat -> Nat -> Prop := fun (a b c : Nat) => And (ncLe26 a) (And (ncLe26 b) (ncLe26 c))
+theorem nra_l3 (a b c : Nat) (h : Holds (nrjL3 a b c)) : nraS3 a b c :=
+  @and_intro (ncLe26 a) (And (ncLe26 b) (ncLe26 c)) (nra_and_l (leb a nc26) (andB (leb b nc26) (leb c nc26)) h)
+    (@and_intro (ncLe26 b) (ncLe26 c) (nra_and_l (leb b nc26) (leb c nc26) (nra_and_r (leb a nc26) (andB (leb b nc26) (leb c nc26)) h))
+      (nra_and_r (leb b nc26) (leb c nc26) (nra_and_r (leb a nc26) (andB (leb b nc26) (leb c nc26)) h)))
+theorem nra_f1 (a b c : Nat) (h : Holds (nrjL3 a b c)) : NraG one a b c := nra_intro (iadd a b c) one a b c (nra_l3 a b c h) (eq_refl (kaW4 one a b c))
+theorem nra_f2 (a b c : Nat) (h : Holds (nrjL3 a b c)) : NraG two a b c := nra_intro (isub a b c) two a b c (nra_l3 a b c h) (eq_refl (kaW4 two a b c))
+theorem nra_l2s (a b c : Nat) (h : Holds (nrjL2 a b c)) : And (ncLe26 a) (ncLe26 b) :=
+  @and_intro (ncLe26 a) (ncLe26 b) (nra_and_l (leb a nc26) (andB (leb b nc26) (nrjZ c)) h)
+    (nra_and_l (leb b nc26) (nrjZ c) (nra_and_r (leb a nc26) (andB (leb b nc26) (nrjZ c)) h))
+theorem nra_l2z (a b c : Nat) (h : Holds (nrjL2 a b c)) : Eq Nat zero c :=
+  @eq_symm Nat c zero (nra_z c (nra_and_r (leb b nc26) (nrjZ c) (nra_and_r (leb a nc26) (andB (leb b nc26) (nrjZ c)) h)))
+theorem nra_f3 (a b c : Nat) (h : Holds (nrjL2 a b c)) : NraG three a b c :=
+  nra_intro (ld a b) three a b c (nra_l2s a b c h) (@eq_congr Nat NList zero c (kaW4 three a b) (nra_l2z a b c h))
+theorem nra_f4 (a b c : Nat) (h : Holds (nrjL2 a b c)) : NraG four a b c :=
+  nra_intro (st a b) four a b c (nra_l2s a b c h) (@eq_congr Nat NList zero c (kaW4 four a b) (nra_l2z a b c h))
+theorem nra_f5 (a b c : Nat) (h : Holds (nrjFe a b c)) : NraG five a b c :=
+  nra_intro fence five a b c truth
+    (@eq_trans NList (kaW4 five zero zero zero) (kaW4 five a zero zero) (kaW4 five a b c)
+      (@eq_congr Nat NList zero a (fun (z : Nat) => kaW4 five z zero zero) (@eq_symm Nat a zero (nra_z a (nra_and_l (nrjZ a) (andB (nrjZ b) (nrjZ c)) h))))
+      (@eq_trans NList (kaW4 five a zero zero) (kaW4 five a b zero) (kaW4 five a b c)
+        (@eq_congr Nat NList zero b (fun (z : Nat) => kaW4 five a z zero) (@eq_symm Nat b zero (nra_z b (nra_and_l (nrjZ b) (nrjZ c) (nra_and_r (nrjZ a) (andB (nrjZ b) (nrjZ c)) h)))))
+        (@eq_congr Nat NList zero c (kaW4 five a b) (@eq_symm Nat c zero (nra_z c (nra_and_r (nrjZ b) (nrjZ c) (nra_and_r (nrjZ a) (andB (nrjZ b) (nrjZ c)) h)))))))
+def NraF : Nat -> Nat -> Nat -> Nat -> Prop := fun (op a b c : Nat) => Holds (nrjAcc op a b c) -> NraG op a b c
+theorem nra_fwd (op a b c : Nat) : NraF op a b c :=
+  nat_cases op (fun (o : Nat) => NraF o a b c) (nra_f0 a b c) (fun (k1 : Nat) =>
+  nat_cases k1 (fun (o : Nat) => NraF (succ o) a b c) (nra_f1 a b c) (fun (k2 : Nat) =>
+  nat_cases k2 (fun (o : Nat) => NraF (succ (succ o)) a b c) (nra_f2 a b c) (fun (k3 : Nat) =>
+  nat_cases k3 (fun (o : Nat) => NraF (succ (succ (succ o))) a b c) (nra_f3 a b c) (fun (k4 : Nat) =>
+  nat_cases k4 (fun (o : Nat) => NraF (succ (succ (succ (succ o)))) a b c) (nra_f4 a b c) (fun (k5 : Nat) =>
+  nat_cases k5 (fun (o : Nat) => NraF (succ (succ (succ (succ (succ o))))) a b c) (nra_f5 a b c) (fun (k6 : Nat) (h : Holds no) =>
+    holds_no h (NraG (succ (succ (succ (succ (succ (succ k6)))))) a b c)))))))
+# Backward: transport along the encoding equality, then evaluate the classifier.
+theorem nra_tr (l l2 : NList) (e : Eq NList l l2) (h : Holds (nrjAcc (ncNth zero l) (ncNth one l) (ncNth two l) (ncNth three l))) :
+    Holds (nrjAcc (ncNth zero l2) (ncNth one l2) (ncNth two l2) (ncNth three l2)) :=
+  e (fun (z : NList) => Holds (nrjAcc (ncNth zero z) (ncNth one z) (ncNth two z) (ncNth three z))) h
+def NraB : Basic -> Prop := fun (ins : Basic) => forall (op a b c : Nat), ncSupported (ib ins) -> Eq NList (kaEncB ins) (kaW4 op a b c) -> Holds (nrjAcc op a b c)
+theorem nra_bwd : forall (ins : Basic), NraB ins :=
+  basicInd NraB
+    (fun (rd n : Nat) (op a b c : Nat) (s : And (ncLe26 rd) (Lt n (succ nc2047))) (e : Eq NList (kaW4 zero rd n zero) (kaW4 op a b c)) =>
+      nra_tr (kaW4 zero rd n zero) (kaW4 op a b c) e
+        (nra_and_i (leb rd nc26) (andB (leb n nc2047) (nrjZ zero)) (@and_left (ncLe26 rd) (Lt n (succ nc2047)) s)
+          (nra_and_i (leb n nc2047) (nrjZ zero) (@and_right (ncLe26 rd) (Lt n (succ nc2047)) s) nraYes)))
+    (fun (rd x y : Nat) (op a b c : Nat) (s : nraS3 rd x y) (e : Eq NList (kaW4 one rd x y) (kaW4 op a b c)) =>
+      nra_tr (kaW4 one rd x y) (kaW4 op a b c) e
+        (nra_and_i (leb rd nc26) (andB (leb x nc26) (leb y nc26)) (@and_left (ncLe26 rd) (And (ncLe26 x) (ncLe26 y)) s)
+          (nra_and_i (leb x nc26) (leb y nc26) (@and_left (ncLe26 x) (ncLe26 y) (@and_right (ncLe26 rd) (And (ncLe26 x) (ncLe26 y)) s)) (@and_right (ncLe26 x) (ncLe26 y) (@and_right (ncLe26 rd) (And (ncLe26 x) (ncLe26 y)) s)))))
+    (fun (rd x y : Nat) (op a b c : Nat) (s : nraS3 rd x y) (e : Eq NList (kaW4 two rd x y) (kaW4 op a b c)) =>
+      nra_tr (kaW4 two rd x y) (kaW4 op a b c) e
+        (nra_and_i (leb rd nc26) (andB (leb x nc26) (leb y nc26)) (@and_left (ncLe26 rd) (And (ncLe26 x) (ncLe26 y)) s)
+          (nra_and_i (leb x nc26) (leb y nc26) (@and_left (ncLe26 x) (ncLe26 y) (@and_right (ncLe26 rd) (And (ncLe26 x) (ncLe26 y)) s)) (@and_right (ncLe26 x) (ncLe26 y) (@and_right (ncLe26 rd) (And (ncLe26 x) (ncLe26 y)) s)))))
+    (fun (rd x : Nat) (op a b c : Nat) (s : And (ncLe26 rd) (ncLe26 x)) (e : Eq NList (kaW4 three rd x zero) (kaW4 op a b c)) =>
+      nra_tr (kaW4 three rd x zero) (kaW4 op a b c) e
+        (nra_and_i (leb rd nc26) (andB (leb x nc26) (nrjZ zero)) (@and_left (ncLe26 rd) (ncLe26 x) s) (nra_and_i (leb x nc26) (nrjZ zero) (@and_right (ncLe26 rd) (ncLe26 x) s) nraYes)))
+    (fun (rd x : Nat) (op a b c : Nat) (s : And (ncLe26 rd) (ncLe26 x)) (e : Eq NList (kaW4 four rd x zero) (kaW4 op a b c)) =>
+      nra_tr (kaW4 four rd x zero) (kaW4 op a b c) e
+        (nra_and_i (leb rd nc26) (andB (leb x nc26) (nrjZ zero)) (@and_left (ncLe26 rd) (ncLe26 x) s) (nra_and_i (leb x nc26) (nrjZ zero) (@and_right (ncLe26 rd) (ncLe26 x) s) nraYes)))
+    (fun (op a b c : Nat) (s : Truth) (e : Eq NList (kaW4 five zero zero zero) (kaW4 op a b c)) => nra_tr (kaW4 five zero zero zero) (kaW4 op a b c) e nraYes)
+    (fun (k : SW) (rd x : Nat) (op a b c : Nat) (s : Falsity) (e : Eq NList (kaW4 eight rd x (kaSW k)) (kaW4 op a b c)) => s (Holds (nrjAcc op a b c)))
+    (fun (k : SW) (rd x : Nat) (op a b c : Nat) (s : Falsity) (e : Eq NList (kaW4 (succ eight) rd x (kaSW k)) (kaW4 op a b c)) => s (Holds (nrjAcc op a b c)))
+theorem accepted_iff (op a b c : Nat) : Iff (Holds (nrjAcc op a b c)) (NraG op a b c) :=
+  @and_intro (Holds (nrjAcc op a b c) -> NraG op a b c) (NraG op a b c -> Holds (nrjAcc op a b c)) (nra_fwd op a b c)
+    (fun (g : NraG op a b c) => g (Holds (nrjAcc op a b c)) (fun (ins : Basic) (h : And (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 op a b c))) =>
+      nra_bwd ins op a b c (@and_left (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 op a b c)) h) (@and_right (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 op a b c)) h)))
+
+# Lean classify: every complete record span has a maximal supported prefix.
+def NraStop : Heap -> Nat -> Nat -> List Basic -> Prop := fun (m : Heap) (p n : Nat) (bs : List Basic) =>
+  Or (Eq Nat (length Basic bs) n) (And (Lt (length Basic bs) n) (Invalid m (add p (nrIL bs))))
+def NraCl : Heap -> Nat -> Nat -> List Basic -> Prop := fun (m : Heap) (p n : Nat) (bs : List Basic) =>
+  And (AllSup bs) (And (Input bs m p) (NraStop m p n bs))
+def NraC : Heap -> Nat -> Prop := fun (m : Heap) (n : Nat) => forall (p : Nat), Ex (List Basic) (NraCl m p n)
+theorem nra_rec (ins : Basic) (m : Heap) (p : Nat) (e : Eq NList (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three)))) : HasRecord (ib ins) m p :=
+  @and_intro (Eq Nat (m p) (ncNth zero (kaEncB ins))) (And (Eq Nat (m (add p one)) (ncNth one (kaEncB ins))) (And (Eq Nat (m (add p two)) (ncNth two (kaEncB ins))) (Eq Nat (m (add p three)) (ncNth three (kaEncB ins)))))
+    (@eq_symm Nat (ncNth zero (kaEncB ins)) (m p) (@eq_congr NList Nat (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three))) (ncNth zero) e))
+    (@and_intro (Eq Nat (m (add p one)) (ncNth one (kaEncB ins))) (And (Eq Nat (m (add p two)) (ncNth two (kaEncB ins))) (Eq Nat (m (add p three)) (ncNth three (kaEncB ins))))
+      (@eq_symm Nat (ncNth one (kaEncB ins)) (m (add p one)) (@eq_congr NList Nat (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three))) (ncNth one) e))
+      (@and_intro (Eq Nat (m (add p two)) (ncNth two (kaEncB ins))) (Eq Nat (m (add p three)) (ncNth three (kaEncB ins)))
+        (@eq_symm Nat (ncNth two (kaEncB ins)) (m (add p two)) (@eq_congr NList Nat (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three))) (ncNth two) e))
+        (@eq_symm Nat (ncNth three (kaEncB ins)) (m (add p three)) (@eq_congr NList Nat (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three))) (ncNth three) e))))
+theorem nra_stop (m : Heap) (p n : Nat) (b : Basic) (bs : List Basic) (st : NraStop m (add p four) n bs) : NraStop m p (succ n) (consL Basic b bs) :=
+  st (NraStop m p (succ n) (consL Basic b bs))
+    (fun (e : Eq Nat (length Basic bs) n) => @or_inl (Eq Nat (succ (length Basic bs)) (succ n)) (And (Lt (succ (length Basic bs)) (succ n)) (Invalid m (add p (add four (nrIL bs)))))
+      (@eq_congr Nat Nat (length Basic bs) n succ e))
+    (fun (h : And (Lt (length Basic bs) n) (Invalid m (add (add p four) (nrIL bs)))) =>
+      @or_inr (Eq Nat (succ (length Basic bs)) (succ n)) (And (Lt (succ (length Basic bs)) (succ n)) (Invalid m (add p (add four (nrIL bs)))))
+        (@and_intro (Lt (succ (length Basic bs)) (succ n)) (Invalid m (add p (add four (nrIL bs)))) (@and_left (Lt (length Basic bs) n) (Invalid m (add (add p four) (nrIL bs))) h)
+          (@eq_subst Nat (add (add p four) (nrIL bs)) (add p (add four (nrIL bs))) (fun (z : Nat) => Invalid m z) (add_assoc p four (nrIL bs))
+            (@and_right (Lt (length Basic bs) n) (Invalid m (add (add p four) (nrIL bs))) h))))
+theorem nra_good (m : Heap) (n p : Nat) (ih : NraC m n) (good : Holds (nrjAcc (m p) (m (add p one)) (m (add p two)) (m (add p three)))) : Ex (List Basic) (NraCl m p (succ n)) :=
+  nra_fwd (m p) (m (add p one)) (m (add p two)) (m (add p three)) good (Ex (List Basic) (NraCl m p (succ n)))
+    (fun (ins : Basic) (h : And (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three))))) =>
+      ih (add p four) (Ex (List Basic) (NraCl m p (succ n))) (fun (bs : List Basic) (c : NraCl m (add p four) n bs) =>
+        fun (R : Prop) (k : forall (l : List Basic), NraCl m p (succ n) l -> R) => k (consL Basic ins bs)
+          (@and_intro (AllSup (consL Basic ins bs)) (And (Input (consL Basic ins bs) m p) (NraStop m p (succ n) (consL Basic ins bs)))
+            (@and_intro (ncSupported (ib ins)) (AllSup bs) (@and_left (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three)))) h)
+              (@and_left (AllSup bs) (And (Input bs m (add p four)) (NraStop m (add p four) n bs)) c))
+            (@and_intro (Input (consL Basic ins bs) m p) (NraStop m p (succ n) (consL Basic ins bs))
+              (@and_intro (HasRecord (ib ins) m p) (nrInp bs m (add p four))
+                (nra_rec ins m p (@and_right (ncSupported (ib ins)) (Eq NList (kaEncB ins) (kaW4 (m p) (m (add p one)) (m (add p two)) (m (add p three)))) h))
+                (@and_left (Input bs m (add p four)) (NraStop m (add p four) n bs) (@and_right (AllSup bs) (And (Input bs m (add p four)) (NraStop m (add p four) n bs)) c)))
+              (nra_stop m p n ins bs (@and_right (Input bs m (add p four)) (NraStop m (add p four) n bs) (@and_right (AllSup bs) (And (Input bs m (add p four)) (NraStop m (add p four) n bs)) c)))))))
+theorem nra_nil (m : Heap) (p n : Nat) (st : NraStop m p n (nilL Basic)) : Ex (List Basic) (NraCl m p n) :=
+  fun (R : Prop) (k : forall (l : List Basic), NraCl m p n l -> R) => k (nilL Basic)
+    (@and_intro Truth (And Truth (NraStop m p n (nilL Basic))) truth (@and_intro Truth (NraStop m p n (nilL Basic)) truth st))
+theorem classify (m : Heap) : forall (n p : Nat), Ex (List Basic) (NraCl m p n) :=
+  natInd (NraC m)
+    (fun (p : Nat) => nra_nil m p zero (@or_inl (Eq Nat zero zero) (And (Lt zero zero) (Invalid m (add p zero))) (eq_refl zero)))
+    (fun (n : Nat) (ih : NraC m n) (p : Nat) =>
+      bit_cases (nrjAcc (m p) (m (add p one)) (m (add p two)) (m (add p three))) (Ex (List Basic) (NraCl m p (succ n)))
+        (fun (good : Same (nrjAcc (m p) (m (add p one)) (m (add p two)) (m (add p three))) yes) => nra_good m n p ih good)
+        (fun (bad : Same (nrjAcc (m p) (m (add p one)) (m (add p two)) (m (add p three))) no) =>
+          nra_nil m p (succ n) (@or_inr (Eq Nat zero (succ n)) (And (Lt zero (succ n)) (Invalid m (add p zero)))
+            (@and_intro (Lt zero (succ n)) (Invalid m (add p zero)) nraYes bad))))

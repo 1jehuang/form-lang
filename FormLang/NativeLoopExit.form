@@ -1,4 +1,5 @@
 import NativePass
+import NativeLoopExitLeaf
 
 # Port of FormLang/Stage2/NativeLoopExit.lean: the far-exit loop `npLoopStmt`
 # (NativePass) is one linked ISA fragment. Its jumps cross the boundaries of
@@ -8,148 +9,11 @@ import NativePass
 # Status: np_loop_compile, loop_exit, loop_enter, loop_iteration,
 # loop_simulation, loop_correct, loop_equiv PROVED. No OPEN items, no axioms.
 
-def nleCode : Nat -> IList -> IList := fun (r : Nat) (D : IList) => compile (npLoopStmt r (sasm D))
-def nleJ : Nat -> Instr := fun (L : Nat) => jmp (negSucc (add L two))
-def nlxH : Nat -> Nat -> IList := fun (r L : Nat) =>
-  iapp (one1 (bz r (ofNat two))) (iapp (one1 (jmp (ofNat two))) (one1 (jmp (ofNat (add L two)))))
 
 # Lean `np_loop_compile` (rfl): the Sys generator emits exactly the far loop.
 theorem np_loop_compile (r base : Nat) (body : Sys Unit) :
     Eq IList (compile (syGen Unit (npLoop r body) base)) (nleCode r (compile (syGen Unit body base))) :=
   eq_refl (compile (syGen Unit (npLoop r body) base))
-
-theorem nle_len (r : Nat) (D : IList) : Eq Nat (ilen (nleCode r D)) (add (ilen D) four) :=
-  @eq_congr Nat Nat (ilen (iapp D (one1 (nleJ (ilen D))))) (add (ilen D) one) (fun (z : Nat) => succ (succ (succ z))) (ilen_app (one1 (nleJ (ilen D))) D)
-theorem nle_pos (p : Int) (a b n : Nat) (h : Eq Nat (add a b) n) : Eq Int (intAdd (intAdd p (ofNat a)) (ofNat b)) (intAdd p (ofNat n)) :=
-  @eq_trans Int (intAdd (intAdd p (ofNat a)) (ofNat b)) (intAdd p (ofNat (add a b))) (intAdd p (ofNat n))
-    (int_add_assoc p (ofNat a) (ofNat b)) (@eq_congr Nat Int (add a b) n (fun (z : Nat) => intAdd p (ofNat z)) h)
-theorem nle_end (r : Nat) (D : IList) : Eq Nat (add two (add (ilen D) two)) (ilen (nleCode r D)) :=
-  @eq_trans Nat (add two (add (ilen D) two)) (add (ilen D) four) (ilen (nleCode r D))
-    (@eq_congr Nat Nat (add two (ilen D)) (add (ilen D) two) (fun (z : Nat) => succ (succ z)) (nat_add_comm two (ilen D)))
-    (@eq_symm Nat (ilen (nleCode r D)) (add (ilen D) four) (nle_len r D))
-
-# Code pieces.
-theorem nle_h {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) : CodeAt C p (nlxH r (ilen D)) :=
-  @codeAt_left C p (nlxH r (ilen D)) (iapp D (one1 (nleJ (ilen D)))) hc
-theorem nle_bz {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) : CodeAt C p (one1 (bz r (ofNat two))) :=
-  @codeAt_left C p (one1 (bz r (ofNat two))) (iapp (one1 (jmp (ofNat two))) (one1 (jmp (ofNat (add (ilen D) two))))) (nle_h hc)
-theorem nle_t {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) :
-    CodeAt C (intAdd p (ofNat one)) (iapp (one1 (jmp (ofNat two))) (one1 (jmp (ofNat (add (ilen D) two))))) :=
-  @codeAt_right C p (one1 (bz r (ofNat two))) (iapp (one1 (jmp (ofNat two))) (one1 (jmp (ofNat (add (ilen D) two))))) (nle_h hc)
-theorem nle_j2 {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) : CodeAt C (intAdd p (ofNat one)) (one1 (jmp (ofNat two))) :=
-  @codeAt_left C (intAdd p (ofNat one)) (one1 (jmp (ofNat two))) (one1 (jmp (ofNat (add (ilen D) two)))) (nle_t hc)
-theorem nle_jf {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) :
-    CodeAt C (intAdd (intAdd p (ofNat one)) (ofNat one)) (one1 (jmp (ofNat (add (ilen D) two)))) :=
-  @codeAt_right C (intAdd p (ofNat one)) (one1 (jmp (ofNat two))) (one1 (jmp (ofNat (add (ilen D) two)))) (nle_t hc)
-theorem nle_r {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) :
-    CodeAt C (intAdd p (ofNat three)) (iapp D (one1 (nleJ (ilen D)))) :=
-  @codeAt_right C p (nlxH r (ilen D)) (iapp D (one1 (nleJ (ilen D)))) hc
-theorem nle_d {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) : CodeAt C (intAdd p (ofNat three)) D :=
-  @codeAt_left C (intAdd p (ofNat three)) D (one1 (nleJ (ilen D))) (nle_r hc)
-theorem nle_jb {C : IList} {p : Int} {r : Nat} {D : IList} (hc : CodeAt C p (nleCode r D)) :
-    CodeAt C (intAdd (intAdd p (ofNat three)) (ofNat (ilen D))) (one1 (nleJ (ilen D))) :=
-  @codeAt_right C (intAdd p (ofNat three)) D (one1 (nleJ (ilen D))) (nle_r hc)
-
-# Lean `loop_exit`: zero takes the conditional and the long jump, skipping
-# even the back edge.
-theorem loop_exit {C D : IList} {p : Int} {r : Nat} {s : MSt} (hc : CodeAt C p (nleCode r D)) (hz : Eq Nat (sregs s r) zero) :
-    Steps C p s (intAdd p (ofNat (ilen (nleCode r D)))) s (costAdd brC brC) :=
-  steps_cast
-    (steps_trans
-      (steps_cast (bz_taken s (nle_bz hc) hz) (eq_refl p)
-        (@eq_symm Int (intAdd (intAdd p (ofNat one)) (ofNat one)) (intAdd p (ofNat two)) (nle_pos p one one two (eq_refl two))) (eq_refl brC))
-      (step_one s (nle_jf hc)))
-    (eq_refl p)
-    (@eq_trans Int (intAdd (intAdd (intAdd p (ofNat one)) (ofNat one)) (ofNat (add (ilen D) two))) (intAdd (intAdd p (ofNat two)) (ofNat (add (ilen D) two)))
-      (intAdd p (ofNat (ilen (nleCode r D))))
-      (@eq_congr Int Int (intAdd (intAdd p (ofNat one)) (ofNat one)) (intAdd p (ofNat two)) (fun (z : Int) => intAdd z (ofNat (add (ilen D) two)))
-        (nle_pos p one one two (eq_refl two)))
-      (nle_pos p two (add (ilen D) two) (ilen (nleCode r D)) (nle_end r D)))
-    (eq_refl (costAdd brC brC))
-
-# Lean `loop_enter`: nonzero skips the exit jump with no data effect.
-theorem loop_enter {C D : IList} {p : Int} {r : Nat} {s : MSt} (hc : CodeAt C p (nleCode r D)) (hz : Not (Eq Nat (sregs s r) zero)) :
-    Steps C p s (intAdd p (ofNat three)) s (costAdd brC brC) :=
-  steps_cast (steps_trans (bz_fall s (nle_bz hc) hz) (step_one s (nle_j2 hc))) (eq_refl p)
-    (nle_pos p one two three (eq_refl three)) (eq_refl (costAdd brC brC))
-
-# Lean `loop_iteration`: an arbitrary body run composes with both jumps,
-# returning to the guard.
-theorem loop_iteration {C D : IList} {p : Int} {r : Nat} {s t : MSt} {c : Cost} (hc : CodeAt C p (nleCode r D)) (hz : Not (Eq Nat (sregs s r) zero))
-    (body : Steps D (ofNat zero) s (ofNat (ilen D)) t c) :
-    Steps C p s p t (costAdd (costAdd (costAdd brC brC) c) brC) :=
-  steps_trans
-    (steps_trans (loop_enter hc hz)
-      (steps_cast (steps_shift (nle_d hc) body) (int_add_zero (intAdd p (ofNat three))) (eq_refl (intAdd (intAdd p (ofNat three)) (ofNat (ilen D)))) (eq_refl c)))
-    (steps_cast (step_one t (nle_jb hc)) (eq_refl (intAdd (intAdd p (ofNat three)) (ofNat (ilen D))))
-      (@eq_trans Int (intAdd (intAdd (intAdd p (ofNat three)) (ofNat (ilen D))) (negSucc (add (ilen D) two)))
-        (intAdd (intAdd p (ofNat (succ (add (ilen D) two)))) (negSucc (add (ilen D) two))) p
-        (@eq_congr Int Int (intAdd (intAdd p (ofNat three)) (ofNat (ilen D))) (intAdd p (ofNat (succ (add (ilen D) two)))) (fun (z : Int) => intAdd z (negSucc (add (ilen D) two)))
-          (nle_pos p three (ilen D) (succ (add (ilen D) two)) (nat_add_comm three (ilen D))))
-        (back_end p (add (ilen D) two)))
-      (eq_refl brC))
-
-# Extra trampoline cost: one jump per guard test, including the last.
-def nleX : Nat -> Cost := fun (n : Nat) => mk (succ n) zero zero (succ n) zero
-theorem nle_nat (b c1 c2 x : Nat) :
-    Eq Nat (add (add (add (add b b) c1) b) (add c2 x)) (add (add (add (add b c1) b) c2) (add x b)) :=
-  ac_eq (lcons b (lcons c1 (lcons c2 (lcons x lnil))))
-    (apl (apl (apl (apl (aat zero) (aat zero)) (aat one)) (aat zero)) (apl (aat two) (aat three)))
-    (apl (apl (apl (apl (aat zero) (aat one)) (aat zero)) (aat two)) (apl (aat three) (aat zero))) decide
-theorem nle_cost (c1 c2 : Cost) (n : Nat) :
-    Eq Cost (costAdd (costAdd (costAdd (costAdd brC brC) c1) brC) (costAdd c2 (nleX n)))
-      (costAdd (costAdd (costAdd (costAdd brC c1) brC) c2) (nleX (succ n))) :=
-  @cost_ext (costAdd (costAdd (costAdd (costAdd brC brC) c1) brC) (costAdd c2 (nleX n))) (costAdd (costAdd (costAdd (costAdd brC c1) brC) c2) (nleX (succ n)))
-    (nle_nat one (cInstr c1) (cInstr c2) (succ n)) (nle_nat zero (cLoad c1) (cLoad c2) zero) (nle_nat zero (cStore c1) (cStore c2) zero)
-    (nle_nat one (cBranch c1) (cBranch c2) (succ n)) (nle_nat zero (cFlush c1) (cFlush c2) zero)
-
-# Induction motive: Eval, plus the far-loop claim for while statements.
-def NleW : IList -> Int -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (C : IList) (p : Int) (a : Stmt) =>
-  stmtRec (fun (x : Stmt) => MSt -> MSt -> Cost -> Prop)
-    (fun (b : Basic) (s t : MSt) (c : Cost) => Truth)
-    (fun (x y : Stmt) (X Y : MSt -> MSt -> Cost -> Prop) (s t : MSt) (c : Cost) => Truth)
-    (fun (r : Nat) (x y : Stmt) (X Y : MSt -> MSt -> Cost -> Prop) (s t : MSt) (c : Cost) => Truth)
-    (fun (r : Nat) (b : Stmt) (X : MSt -> MSt -> Cost -> Prop) (s t : MSt) (c : Cost) =>
-      CodeAt C p (nleCode r (compile b)) -> Ex Nat (fun (n : Nat) => Steps C p s (intAdd p (ofNat (ilen (nleCode r (compile b))))) t (costAdd c (nleX n))))
-    (fun (D : IList) (s t : MSt) (c : Cost) => Truth) a
-def NleM : IList -> Int -> Stmt -> MSt -> MSt -> Cost -> Prop := fun (C : IList) (p : Int) (a : Stmt) (s t : MSt) (c : Cost) =>
-  And (Eval a s t c) (NleW C p a s t c)
-
-theorem nle_ev {C : IList} {p : Int} {a : Stmt} {s t : MSt} {c : Cost} (h : NleM C p a s t c) : Eval a s t c :=
-  @and_left (Eval a s t c) (NleW C p a s t c) h
-theorem nle_m_basic (C : IList) (p : Int) : EvBasic (NleM C p) := fun (b : Basic) (st : MSt) => @and_intro (Eval (sbasic b) st (execB b st) (bcost b)) Truth (eval_basic b st) truth
-theorem nle_m_seq (C : IList) (p : Int) : EvSeq (NleM C p) := fun (s t : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (h1 : NleM C p s st st1 c1) (h2 : NleM C p t st1 st2 c2) =>
-  @and_intro (Eval (sseq s t) st st2 (costAdd c1 c2)) Truth (@eval_seq s t st st1 st2 c1 c2 (nle_ev h1) (nle_ev h2)) truth
-theorem nle_m_ifz (C : IList) (p : Int) : EvIfZ (NleM C p) := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Eq Nat (sregs st r) zero) (h : NleM C p s st st2 c) =>
-  @and_intro (Eval (sifz r s t) st st2 (costAdd brC c)) Truth (@eval_ifz_z r s t st st2 c hz (nle_ev h)) truth
-theorem nle_m_ifnz (C : IList) (p : Int) : EvIfNz (NleM C p) := fun (r : Nat) (s t : Stmt) (st st2 : MSt) (c : Cost) (hz : Not (Eq Nat (sregs st r) zero)) (h : NleM C p t st st2 c) =>
-  @and_intro (Eval (sifz r s t) st st2 (costAdd (costAdd brC c) brC)) Truth (@eval_ifz_nz r s t st st2 c hz (nle_ev h)) truth
-theorem nle_m_asm (C : IList) (p : Int) : EvAsm (NleM C p) := fun (D : IList) (st st2 : MSt) (c : Cost) (hs : Steps D (ofNat zero) st (ofNat (ilen D)) st2 c) =>
-  @and_intro (Eval (sasm D) st st2 c) Truth (@eval_asm D st st2 c hs) truth
-theorem nle_m_wz (C : IList) (p : Int) : EvWZ (NleM C p) := fun (r : Nat) (s : Stmt) (st : MSt) (hz : Eq Nat (sregs st r) zero) =>
-  @and_intro (Eval (swhile r s) st st brC) (NleW C p (swhile r s) st st brC) (@eval_w_z r s st hz)
-    (fun (hc : CodeAt C p (nleCode r (compile s))) =>
-      @ex_intro Nat (fun (n : Nat) => Steps C p st (intAdd p (ofNat (ilen (nleCode r (compile s))))) st (costAdd brC (nleX n))) zero (@loop_exit C (compile s) p r st hc hz))
-theorem nle_m_wnz (C : IList) (p : Int) : EvWNz (NleM C p) := fun (r : Nat) (s : Stmt) (st st1 st2 : MSt) (c1 c2 : Cost) (hz : Not (Eq Nat (sregs st r) zero))
-    (h1 : NleM C p s st st1 c1) (h2 : NleM C p (swhile r s) st1 st2 c2) =>
-  @and_intro (Eval (swhile r s) st st2 (costAdd (costAdd (costAdd brC c1) brC) c2)) (NleW C p (swhile r s) st st2 (costAdd (costAdd (costAdd brC c1) brC) c2))
-    (@eval_w_nz r s st st1 st2 c1 c2 hz (nle_ev h1) (nle_ev h2))
-    (fun (hc : CodeAt C p (nleCode r (compile s))) =>
-      @and_right (Eval (swhile r s) st1 st2 c2) (NleW C p (swhile r s) st1 st2 c2) h2 hc
-        (Ex Nat (fun (n : Nat) => Steps C p st (intAdd p (ofNat (ilen (nleCode r (compile s))))) st2 (costAdd (costAdd (costAdd (costAdd brC c1) brC) c2) (nleX n))))
-        (fun (n : Nat) (hn : Steps C p st1 (intAdd p (ofNat (ilen (nleCode r (compile s))))) st2 (costAdd c2 (nleX n))) =>
-          @ex_intro Nat (fun (m : Nat) => Steps C p st (intAdd p (ofNat (ilen (nleCode r (compile s))))) st2 (costAdd (costAdd (costAdd (costAdd brC c1) brC) c2) (nleX m))) (succ n)
-            (@steps_cast C p (intAdd p (ofNat (ilen (nleCode r (compile s))))) p (intAdd p (ofNat (ilen (nleCode r (compile s))))) st st2 (costAdd (costAdd (costAdd (costAdd brC brC) c1) brC) (costAdd c2 (nleX n))) (costAdd (costAdd (costAdd (costAdd brC c1) brC) c2) (nleX (succ n)))
-              (@steps_trans C p p (intAdd p (ofNat (ilen (nleCode r (compile s))))) st st1 st2 (costAdd (costAdd (costAdd brC brC) c1) brC) (costAdd c2 (nleX n)) (@loop_iteration C (compile s) p r st st1 c1 hc hz (@compile_run s st st1 c1 (nle_ev h1))) hn) (eq_refl p)
-              (eq_refl (intAdd p (ofNat (ilen (nleCode r (compile s)))))) (nle_cost c1 c2 n))))
-
-# Lean `loop_simulation`: a terminating ordinary while run gives the same
-# state under the trampoline, with one extra jump per guard test.
-theorem loop_simulation {C : IList} {p : Int} {r : Nat} {b : Stmt} {s t : MSt} {c : Cost}
-    (hc : CodeAt C p (nleCode r (compile b))) (run : Eval (swhile r b) s t c) :
-    Ex Nat (fun (n : Nat) => Steps C p s (intAdd p (ofNat (ilen (nleCode r (compile b))))) t (costAdd c (nleX n))) :=
-  @and_right (Eval (swhile r b) s t c) (NleW C p (swhile r b) s t c)
-    (run (NleM C p) (nle_m_basic C p) (nle_m_seq C p) (nle_m_ifz C p) (nle_m_ifnz C p) (nle_m_wz C p) (nle_m_wnz C p) (nle_m_asm C p)) hc
 
 # Lean `loop_correct`: linked correctness for the actual Sys generator.
 theorem loop_correct {C : IList} {p : Int} {r base : Nat} {body : Sys Unit} {s t : MSt} {c : Cost}
@@ -168,7 +32,7 @@ theorem nle_far_run {r base : Nat} {body : Sys Unit} {s t : MSt} {c : Cost} (run
     (fun (n : Nat) (h : Steps (NleFar r base body) (ofNat zero) s (intAdd (ofNat zero) (ofNat (ilen (NleFar r base body)))) t (costAdd c (nleX n))) =>
       @ex_intro Cost (fun (k : Cost) => Steps (NleFar r base body) (ofNat zero) s (ofNat (ilen (NleFar r base body))) t k) (costAdd c (nleX n))
         (@steps_cast (NleFar r base body) (ofNat zero) (intAdd (ofNat zero) (ofNat (ilen (NleFar r base body)))) (ofNat zero) (ofNat (ilen (NleFar r base body))) s t (costAdd c (nleX n)) (costAdd c (nleX n)) h (eq_refl (ofNat zero))
-          (@eq_congr Nat Int (add zero (ilen (NleFar r base body))) (ilen (NleFar r base body)) ofNat (nat_zero_add (ilen (NleFar r base body)))) (eq_refl (costAdd c (nleX n)))))
+          (@eq_congr Nat Int (add zero (ilen (NleFar r base body))) (ilen (NleFar r base body)) ofNat (bn_nat_zero_add (ilen (NleFar r base body)))) (eq_refl (costAdd c (nleX n)))))
 theorem nle_same {P : IList} {s t out : MSt} (ht : NleReach P s t) (ho : NleReach P s out) : Eq MSt out t :=
   ho (Eq MSt out t) (fun (k : Cost) (hk : Steps P (ofNat zero) s (ofNat (ilen P)) out k) =>
     ht (Eq MSt out t) (fun (k2 : Cost) (hk2 : Steps P (ofNat zero) s (ofNat (ilen P)) t k2) =>

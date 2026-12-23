@@ -1,0 +1,113 @@
+import ProgramMixedActions
+import ObjectEffect
+
+# Fetch and action are checked separately so a literal operand mismatch fails
+# even when two different operands happen to read identical words.
+theorem pmFetch (p : Program) (i : Nat) (s : ProgState) (row : ProgRow) (out : ProgStep)
+    (fetch : Eq ProgFetch (prGet p i) (prSome row)) (act : Eq ProgStep (prAction i row s) out) :
+    Eq ProgStep (prStep p i s) out :=
+  @eq_symm ProgFetch (prGet p i) (prSome row) fetch
+    (fun (v : ProgFetch) => Eq ProgStep (prFetchRec (fun (z : ProgFetch) => ProgStep) prStuck
+      (fun (r : ProgRow) => prAction i r s) v) out) act
+
+# A proof-producing fold. Each cons checks a canonical step and an entry
+# of the actual sheet. No machine trace or final RAM is supplied.
+def PMTransfer (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (s u : ProgState) (start finish : XTape) : Prop :=
+  forall (S : MVFinal W M R V),
+    (forall (m : M) (r : R) (v : V), A u m r v -> S m r v (loc finish)) ->
+    MVMove W M R V H e g zone loc l (fun (m : M) (r : R) (v : V) (pc : W) => Falsity) S ->
+    forall (m : M) (r : R) (v : V), A s m r v -> S m r v (loc start)
+
+def PMPath (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) (start finish : XTape) : Prop :=
+  XPairP (PrPath (prStep p) n i s k u c) (PMTransfer W M R V H e g zone loc A l p s u start finish)
+
+theorem pmEndPair (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (i : Nat) (s : ProgState) (a : XTape) : PMPath W M R V H e g zone loc A l p zero i s i s c0 a a :=
+  fun (Z : Prop) (join : PrPath (prStep p) zero i s i s c0 -> PMTransfer W M R V H e g zone loc A l p s s a a -> Z) =>
+    join (fun (R1 : PwRel) (nil : PwNil R1) (cons : PwCons (prStep p) R1) => nil i s)
+      (fun (S : MVFinal W M R V) (end : forall (m : M) (r : R) (v : V), A s m r v -> S m r v (loc a))
+        (move : MVMove W M R V H e g zone loc l (fun (m : M) (r : R) (v : V) (pc : W) => Falsity) S) => end)
+
+theorem pmStepPair (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) (start finish : XTape)
+    (mid ordinal bytes : XTape) (o d : XByte) (a : XTape) (b : XByte) (width : OWord a)
+    (op : MVAction) (t : ProgState) (price : Cost)
+    (fetch : Eq ProgFetch (prGet p i) (prSome (pmWireRow o d a b)))
+    (act : Eq ProgStep (prAction i (pmWireRow o d a b) s) (prGo (succ i) t price))
+    (entry : l ordinal start mid (oWire o d a (oTiny b)) bytes op)
+    (effect : PMEffect W M R V H e g zone loc A s t op)
+    (tail : PMPath W M R V H e g zone loc A l p n (succ i) t k u c mid finish) :
+    PMPath W M R V H e g zone loc A l p (succ n) i s k u (costAdd price c) start finish :=
+  let fault := fun (m : M) (r : R) (v : V) (pc : W) => Falsity;
+  fun (Z : Prop) (join : PrPath (prStep p) (succ n) i s k u (costAdd price c) -> PMTransfer W M R V H e g zone loc A l p s u start finish -> Z) =>
+    tail Z (fun (path : PrPath (prStep p) n (succ i) t k u c) (run : PMTransfer W M R V H e g zone loc A l p t u mid finish) =>
+      join (fun (R1 : PwRel) (nil : PwNil R1) (cons : PwCons (prStep p) R1) =>
+        cons n i (succ i) k s t u price c (pmFetch p i s (pmWireRow o d a b) (prGo (succ i) t price) fetch act) (path R1 nil cons))
+      (fun (S : MVFinal W M R V) (end : forall (m : M) (r : R) (v : V), A u m r v -> S m r v (loc finish))
+        (move : MVMove W M R V H e g zone loc l fault S) (m : M) (r : R) (v : V) (h : A s m r v) =>
+        move ordinal start mid (oWire o d a (oTiny b)) bytes op m r v entry
+          (fun (P : MVFinal W M R V) (B : Prop)
+            (pass : forall (j : M) (q : R) (z : V) (pc : W), RVSafe W M R e zone m j -> S j q z pc -> P j q z pc)
+            (stop : Falsity -> B) => effect m r v h (loc start) (loc mid) P B
+              (fun (j : M) (q : R) (z : V) (safe : RVSafe W M R e zone m j) (next : A t j q z) =>
+                pass j q z (loc mid) safe (run S end move j q z next)))))
+
+
+# Structural evidence only: no continuation or whole-path transfer premise.
+def PMRel : Type2 := Nat -> Nat -> ProgState -> Nat -> ProgState -> Cost -> XTape -> XTape -> Prop
+def PMEnd (D : PMRel) : Prop := forall (i : Nat) (s : ProgState) (a : XTape), D zero i s i s c0 a a
+def PMStep (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program) (D : PMRel) : Prop :=
+  forall (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) (start finish : XTape)
+    (mid ordinal bytes : XTape) (o d : XByte) (a : XTape) (b : XByte) (width : OWord a)
+    (op : MVAction) (t : ProgState) (price : Cost)
+    (fetch : Eq ProgFetch (prGet p i) (prSome (pmWireRow o d a b)))
+    (act : Eq ProgStep (prAction i (pmWireRow o d a b) s) (prGo (succ i) t price))
+    (entry : l ordinal start mid (oWire o d a (oTiny b)) bytes op)
+    (effect : PMEffect W M R V H e g zone loc A s t op)
+    (tail : D n (succ i) t k u c mid finish),
+    D (succ n) i s k u (costAdd price c) start finish
+
+def PMChain (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program) : PMRel :=
+  fun (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) (start finish : XTape) =>
+  forall (D : PMRel), PMEnd D -> PMStep W M R V H e g zone loc A l p D -> D n i s k u c start finish
+
+theorem pmNil (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (i : Nat) (s : ProgState) (a : XTape) : PMChain W M R V H e g zone loc A l p zero i s i s c0 a a :=
+  fun (D : PMRel) (end : PMEnd D) (step : PMStep W M R V H e g zone loc A l p D) => end i s a
+
+theorem pmCons (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) (start finish : XTape)
+    (mid ordinal bytes : XTape) (o d : XByte) (a : XTape) (b : XByte) (width : OWord a)
+    (op : MVAction) (t : ProgState) (price : Cost)
+    (fetch : Eq ProgFetch (prGet p i) (prSome (pmWireRow o d a b)))
+    (act : Eq ProgStep (prAction i (pmWireRow o d a b) s) (prGo (succ i) t price))
+    (entry : l ordinal start mid (oWire o d a (oTiny b)) bytes op)
+    (effect : PMEffect W M R V H e g zone loc A s t op)
+    (tail : PMChain W M R V H e g zone loc A l p n (succ i) t k u c mid finish) :
+    PMChain W M R V H e g zone loc A l p (succ n) i s k u (costAdd price c) start finish :=
+  fun (D : PMRel) (end : PMEnd D) (step : PMStep W M R V H e g zone loc A l p D) =>
+    step n i s k u c start finish mid ordinal bytes o d a b width op t price fetch act entry effect (tail D end step)
+
+theorem pmFold (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) (start finish : XTape) (rows : PMChain W M R V H e g zone loc A l p n i s k u c start finish) : PMPath W M R V H e g zone loc A l p n i s k u c start finish :=
+  rows (PMPath W M R V H e g zone loc A l p) (pmEndPair W M R V H e g zone loc A l p) (pmStepPair W M R V H e g zone loc A l p)

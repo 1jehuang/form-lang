@@ -977,6 +977,120 @@ the standalone guest builder nor an arbitrary external assembler invocation
 runs this host gate. The remaining whole-machine results below that have
 not been ported remain open in Form.
 
+## Costed program transfer
+
+[Executable semantics](FORM-LANGUAGE.md#executable-semantics) gives a
+contract for the very rows used by the compiler. It is not a statement
+that a Form instruction costs one machine instruction. The translation
+proofs below connect a successful Form walk to a machine path and count
+the work on **that path**, not on a separately supplied trace. A jump
+that revisits a block pays for it again.
+
+```sh
+bash scripts/kernel/machine/check.sh ./form program
+python3 -B scripts/test-program.py
+python3 -B scripts/test-cost.py
+python3 -B scripts/test-cost-native.py
+python3 -B scripts/kernel/test_program_bytes.py
+python3 -B scripts/kernel/test_object_homes.py
+```
+
+The first command is required by the normal kernel publisher. It checks
+ten builds: sum, branch and store on both scalar targets, two placements
+of the same SysV leaf, and two vector programs. It pins the library and
+examples, compiles the original, generates evidence from **that build**,
+and recompiles the same source with the evidence. Form must check the
+required declarations and the two artifacts must be **byte-identical**.
+The quotation scripts propose terms, not facts: the regression suite
+changes a proposed operand, drops a high byte, undercharges a load and
+omits a required proof, without changing the implementation.
+
+To check a different contract, use one of these forms from the repo root:
+
+```sh
+gate=scripts/kernel/machine/check.sh
+bash "$gate" ./form program rv64 FormLang/ProgramSum.form
+bash "$gate" ./form program object FormLang/ProgramLeaf.form leaf 0 6 '6:rax,7:r10'
+bash "$gate" ./form program object FormLang/ProgramLeaf.form leaf 0 6 stack
+bash "$gate" ./form program rvv scripts/kernel/machine/ProgramWindow.form
+```
+
+Here the input is a source file, **not** a binary plus a separately
+written model. Use one import and one literal theorem header with simple
+identifiers on a single line. Supported pairs are `import Program` with
+`theorem NAME : Satisfies SPEC @image :=` and `import ProgramResult` with
+`theorem NAME : Returns EXPECTED @image :=`. The latter supplies the
+computed `prDerived` spec on the same image. This machine transfer tool
+needs a `ProgSpec` and does not accept `Finishes` alone. For `object`,
+follow the filename with
+the symbol, numeric base, return register(s) or `void`, and optional
+[homes](FORM-HOST.md#sysv-leaf-objects). These commands check in temporary
+directories; they do not publish the user's artifact or replace the
+publisher's fixed inventory. They fail rather than skip unsupported cases
+or oversized proof terms.
+
+For both scalar targets [ProgramRows](../scripts/kernel/machine/ProgramRows.awk)
+builds a case split at every PC and a past-end case. The reachability
+[invariant](../scripts/kernel/machine/ProgramSites.form) starts at row zero
+and is closed under the actual `prStep`. Access permissions are required
+at reachable memory operations. The results are conditional on the stated
+representation and hardware laws; they do not establish those laws for a
+particular computer.
+
+* **Scalar RV64.** [prRVSource and prRVPrice](../scripts/kernel/machine/ProgramRV.form)
+  use a table of actual source steps and decoded actions (`PrRVTable`), a
+  closed invariant and primitive representation laws for opcodes 0–7.
+  [RvBridge](../scripts/kernel/machine/RvBridge.awk) generates `rlTable` for
+  one nonempty quotation range. [rlCertified](../scripts/kernel/machine/ProgramRVTransfer.form)
+  applies the transfer to the source proof, `@image` and `@payload` in the
+  ELF build. [rpTransfer](../scripts/kernel/machine/RvPrice.form) counts
+  the four-byte words in **visited row expansions**. The setup before
+  the payload and the terminal ECALL are outside this price. Mapping,
+  target arithmetic, register and RAM representation, address relocation,
+  fetch and safe-store premises are explicit.
+* **x86-64 SysV.** [sysTransfer](../scripts/kernel/machine/ProgramSysV.form)
+  converts a scalar contract and per-PC evidence to a virtual execution
+  under a closed invariant, register and memory laws and access permissions.
+  [sysPhysical](../scripts/kernel/machine/ProgramSysVBill.form) uses this
+  history, the physical bill and the existing stack, loader and ABI
+  premises. [ObjectRows](../scripts/kernel/machine/ObjectRows.awk) handles
+  opcodes 0–9, including subword accesses. Two proof roots share the same
+  quotation and [generated table](../scripts/kernel/machine/ObjectBridge.awk):
+  `leafHistory` produces the history and `leafPhysical` uses it with
+  `leafBilled`. The split keeps the roots within checker capacity.
+  [vPrice](../scripts/kernel/machine/VirtualPrice.form) counts
+  visited blocks and fetched bytes; [vBill](../scripts/kernel/machine/VirtualBill.form)
+  counts instructions and architectural data bytes read and written,
+  including entry and return, for both direct and spilled code.
+* **Mixed RV64 / RVV.** [pmPriced](../scripts/kernel/machine/ProgramMixed.form)
+  uses a chain of matching row steps and determinism of the Form walk.
+  [MixedBridge](../scripts/kernel/machine/MixedBridge.awk) generates `leafPriced`
+  for straight-line programs with setup first, then scalar opcodes 0–5 and
+  vector opcodes 17–29. The literal proof reads all eight little-endian bytes.
+  The span checks must reduce successfully. [Broadcast](../FormLang/ProgramBatch.form)
+  and [four-word copy](../scripts/kernel/machine/ProgramWindow.form) use the
+  actual payload. Setup, lane representation, guards, mapped code, readiness
+  and memory preservation remain explicit. [mpVerified](../scripts/kernel/machine/MixedPrice.form)
+  folds charges and fetched bytes over decoded steps; `mpConfigFour` counts
+  four instructions in the configuration prefix, **before** the VL test.
+  This builds verified compact rows, not a verified vector ELF.
+
+To see why placement matters, [ProgramLeaf](../FormLang/ProgramLeaf.form)
+adds nine to argument 0 in **two Form instructions**. The gate also builds
+both [placements](FORM-HOST.md#sysv-leaf-objects) and proves these whole-text
+counts for the two actual straight-line objects, from entry through RET:
+
+| `--homes` | Instructions | Data bytes read | Data bytes written | Proof |
+|---|---:|---:|---:|---|
+| `6:rax,7:r10` | 16 | 56 | 48 | [leafDirectCost](../scripts/kernel/machine/ProgramDirectCost.form) |
+| `stack` | 38 | 32 | 232 | [leafStackCost](../scripts/kernel/machine/ProgramStackCost.form) |
+
+The direct version reads back saved registers on return. The spill version
+has a different frame and more stores. None of these counts predicts cache
+misses, cycles or wall time. The ordinary host [translation checks](FORM-HOST.md#checking-emitted-code)
+do **not** instantiate these transfer proofs for every new program. Use the
+`program` commands above to check that additional link for a specific build.
+
 ## Native scalar SysV objects
 
 Both kernel publishing paths compile Reset, Dispatch, Invoke and Ready
@@ -991,6 +1105,11 @@ d=$(mktemp -d)
 bash scripts/kernel/machine/check.sh ./form object "$d/double.rows" "$d/double.o" double 0 2
 python3 -B scripts/kernel/test_object_bytes.py -v
 ```
+
+If the compiler was given `--homes MAP` or `--homes stack`, pass the same
+two arguments immediately after `object` in the checker command. The
+request is input to the independent placement check, not read back from
+the proposed object.
 
 The last three object arguments are the symbol, immediate memory base and
 result registers (`void`, one index or two comma-separated indices). The

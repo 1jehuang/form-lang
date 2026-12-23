@@ -1,0 +1,269 @@
+import NativeLiteralBase
+import FrontSyntaxDef
+
+# Port of FormLang/Stage2/NativeLiteralRun.lean: total correctness of the
+# literal emitter loops. Names carry an nlr prefix (nlrn for this file).
+# Lean bound is nlrB. Lean body_run is nlrn_body_run.
+
+def nlrB : Nat -> Nat := natRec (fun (k : Nat) => Nat) nlb2p31 (fun (k r : Nat) => natSub (mul r nl4096) nc2048)
+
+# Arithmetic of the descent bound.
+def NlrnMulLe : Nat -> Nat -> Nat -> Prop := fun (a b K : Nat) => Le (mul a K) (mul b K)
+theorem nlrn_mul_le (a b : Nat) (h : Le a b) : forall (K : Nat), NlrnMulLe a b K :=
+  natInd (NlrnMulLe a b) (le_refl zero) (fun (K : Nat) (ih : NlrnMulLe a b K) => add_le2 (mul a K) (mul b K) a b ih h)
+theorem nlrn_div_lt (y K B : Nat) (h : Lt y (mul B K)) : Lt (natDiv y K) B :=
+  lt_or_le (natDiv y K) B (Lt (natDiv y K) B) (fun (g : Lt (natDiv y K) B) => g)
+    (fun (g : Le B (natDiv y K)) => not_lt_le y (mul B K) h
+      (le_trans (mul B K) (mul (natDiv y K) K) y (nlrn_mul_le B (natDiv y K) g K)
+        (rw_le (mul (natDiv y K) K) (add (mul (natDiv y K) K) (natMod y K)) (mul (natDiv y K) K) y (eq_refl (mul (natDiv y K) K)) (div_mod K y) (le_add_r (mul (natDiv y K) K) (natMod y K))))
+      (Lt (natDiv y K) B))
+theorem nlrn_sub_lt (x M c : Nat) (h : Lt x (natSub M c)) : Lt (add x c) M :=
+  lt_or_le M c (Lt (add x c) M)
+    (fun (g : Lt M c) => not_succ_le_zero x (Lt (add x c) M) (@eq_subst Nat (natSub M c) zero (fun (z : Nat) => Lt x z) (sub_eq_zero c M (lt_le M c g)) h))
+    (fun (g : Le c M) => rw_le (add (succ x) c) (add (natSub M c) c) (succ (add x c)) M (succ_add c x) (sub_add_le c M g) (add_le_add_r (succ x) (natSub M c) h c))
+theorem nlrn_pred_le (D : Nat) : Le (pred D) D := nat_cases D (fun (n : Nat) => Le (pred n) n) (le_refl zero) (fun (k : Nat) => le_succ k)
+theorem nlrn_pick_lt (D X : Nat) (h : Lt D X) : forall (neg : Bit), Lt (pick Nat neg (pred D) D) X :=
+  bitInd (fun (neg : Bit) => Lt (pick Nat neg (pred D) D) X) (le_trans (succ (pred D)) (succ D) X (nlrn_pred_le D) h) h
+theorem nlrn_2048 : Eq Nat nc2048 (pow2 nEleven) := eq_refl nc2048
+theorem nlrn_2048_lt : Lt nc2048 nlP63 :=
+  @eq_subst Nat (pow2 nEleven) nc2048 (fun (z : Nat) => Lt z nlP63) (@eq_symm Nat nc2048 (pow2 nEleven) nlrn_2048)
+    (@eq_subst Nat (pow2 (succ nc62)) nlP63 (fun (z : Nat) => Lt (pow2 nEleven) z) (@eq_symm Nat nlP63 (pow2 (succ nc62)) nlp_p63) (pow2_lt nEleven nc51))
+theorem nlrn_mul_ge (P : Nat) : Le P (mul P nc2048) := le_add_l (mul P nc2047) P
+theorem nlrn_pp (P : Nat) : Le (add P P) (mul P nl4096) :=
+  rw_le (add P P) (add (mul P nc2048) (mul P nc2048)) (add P P) (mul P nl4096) (eq_refl (add P P))
+    (@eq_trans Nat (add (mul P nc2048) (mul P nc2048)) (mul P (add nc2048 nc2048)) (mul P nl4096) (@eq_symm Nat (mul P (add nc2048 nc2048)) (add (mul P nc2048) (mul P nc2048)) (mul_add_r P nc2048 nc2048)) (@eq_congr Nat Nat (add nc2048 nc2048) nl4096 (mul P) (@eq_symm Nat nl4096 (add nc2048 nc2048) nlp_4096)))
+    (add_le2 P (mul P nc2048) P (mul P nc2048) (nlrn_mul_ge P) (nlrn_mul_ge P))
+theorem nlrn_d63 (x : Nat) (hx : Lt x nlP63) : Lt (natDiv (add x nc2048) nl4096) nlP63 :=
+  nlrn_div_lt (add x nc2048) nl4096 nlP63
+    (le_trans (succ (add x nc2048)) (add nlP63 nlP63) (mul nlP63 nl4096)
+      (rw_le (add (succ x) nc2048) (add nlP63 nlP63) (succ (add x nc2048)) (add nlP63 nlP63) (succ_add nc2048 x) (eq_refl (add nlP63 nlP63)) (add_le2 (succ x) nlP63 nc2048 nlP63 hx (lt_le nc2048 nlP63 nlrn_2048_lt)))
+      (nlrn_pp nlP63))
+
+# Lean: x < bound (k+1) gives next neg x < 2^63 and next neg x < bound k.
+def NlrnNext : Bit -> Nat -> Nat := nleNextG nl4096 nc2048
+theorem nlrn_next_bd (k x : Nat) (hx : Lt x nlP63) (hk : Lt x (nlrB (succ k))) (neg : Bit) :
+    And (Lt (NlrnNext neg x) nlP63) (Lt (NlrnNext neg x) (nlrB k)) :=
+  @and_intro (Lt (NlrnNext neg x) nlP63) (Lt (NlrnNext neg x) (nlrB k))
+    (nlrn_pick_lt (natDiv (add x nc2048) nl4096) nlP63 (nlrn_d63 x hx) neg)
+    (nlrn_pick_lt (natDiv (add x nc2048) nl4096) (nlrB k) (nlrn_div_lt (add x nc2048) nl4096 (nlrB k) (nlrn_sub_lt x (mul (nlrB k) nl4096) nc2048 hk)) neg)
+# Lean next agrees with the pushed quotient (rounded_eq).
+theorem nlrn_next_eq (x : Nat) (hx : Lt x nlP63) (neg : Bit) : Eq Nat (nlbNext neg x) (NlrnNext neg x) :=
+  @eq_congr Nat Nat (nlpRounded x) (natDiv (add x nc2048) nl4096) (fun (D : Nat) => pick Nat neg (pred D) D) (nlp_rounded_eq x hx)
+
+# The descent test r17 = x - (2^31-1), generic in P = 2^31.
+def NlrnSm : Nat -> Prop := fun (P : Nat) => forall (x : Nat), Lt x P -> Le x (pred P)
+theorem nlrn_lpred : forall (P : Nat), NlrnSm P :=
+  natInd NlrnSm (fun (x : Nat) (h : Lt x zero) => not_succ_le_zero x (Le x (pred zero)) h) (fun (p : Nat) (ih : NlrnSm p) (x : Nat) (h : Lt x (succ p)) => h)
+theorem nlrn_sm (x P : Nat) (h : Lt x P) : Eq Nat (natSub x (pred P)) zero := sub_eq_zero (pred P) x (nlrn_lpred P x h)
+theorem nlrn_big (x P : Nat) (pos : Lt zero P) (h : Le P x) : Not (Eq Nat (natSub x (pred P)) zero) :=
+  fun (z : Eq Nat (natSub x (pred P)) zero) => not_lt_le (pred P) P
+    (rw_le P P (succ (pred P)) P (@eq_symm Nat (succ (pred P)) P (succ_pred P pos)) (eq_refl P) (le_refl P))
+    (le_trans P x (pred P) h (rw_le x (add (natSub x (pred P)) (pred P)) x (pred P) (eq_refl x) (@eq_trans Nat (add (natSub x (pred P)) (pred P)) (add zero (pred P)) (pred P) (@eq_congr Nat Nat (natSub x (pred P)) zero (fun (y : Nat) => add y (pred P)) z) (zero_add (pred P))) (le_sub_add x (pred P))))
+    Falsity
+theorem nlrn_leno (a b : Nat) (h : Le b a) : Same (leb (succ a) b) no :=
+  bit_cases (leb (succ a) b) (Same (leb (succ a) b) no) (fun (y : Same (leb (succ a) b) yes) => not_lt_le a b y h (Same (leb (succ a) b) no)) (fun (n : Same (leb (succ a) b) no) => n)
+theorem nlrn_2048_31 : Lt nc2048 nlb2p31 := @eq_subst Nat (pow2 nEleven) nc2048 (fun (z : Nat) => Lt z nlb2p31) (@eq_symm Nat nc2048 (pow2 nEleven) nlrn_2048) (pow2_lt nEleven nc19)
+theorem nlrn_r17 (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) : Eq Nat (sregs s nc17) (natSub x nl2p31m) :=
+  nls_ready_elim d neg x xs s st (Eq Nat (sregs s nc17) (natSub x nl2p31m)) (fun (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (rc : Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (rl : Le (nrWLen xs) three) (sg : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (inp : Eq Nat (sregs s five) x) (tst : Eq Nat (sregs s nc17) (natSub x nl2p31m)) => tst)
+
+# Lean body = while 17 push; baseCase; while 18 pop.
+def nlrnW : Stmt := swhile nc17 nlPushS
+def nlrnRest : Stmt := sseq nlBaseCaseS (swhile nc18 nloPop)
+def nlrnBody : Stmt := sseq nlrnW nlrnRest
+def nlrnE : Nat -> Bit -> Nat -> Nat -> NList -> NList := fun (d : Nat) (neg : Bit) (k x : Nat) (xs : NList) => kaApp (nlbExpand d neg (succ k) x) (nloSuffix d xs)
+def NlrnQ : Nat -> Bit -> Nat -> Nat -> NList -> MSt -> MSt -> Prop := fun (d : Nat) (neg : Bit) (k x : Nat) (xs : NList) (s t : MSt) => Runs nlrnRest t (NlsWrote s (nlrnE d neg k x xs))
+theorem nlrn_wz (r : Nat) (b : Stmt) (s : MSt) (Q : MSt -> Prop) (z : Eq Nat (sregs s r) zero) (q : Q s) : Runs (swhile r b) s Q :=
+  @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) s st2 c) (Q st2))) s
+    (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) s s c) (Q s)) brC (@and_intro (Eval (swhile r b) s s brC) (Q s) (@eval_w_z r b s z) q))
+theorem nlrn_rest (d : Nat) (neg : Bit) (k x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) (hx : Lt x nlb2p31) : NlrnQ d neg k x xs s s :=
+  @runs_seq nlBaseCaseS (swhile nc18 nloPop) s (NlsWrote s (nlrnE d neg k x xs)) (NloLP d xs s (nlbExpand d neg (succ k) x)) (nlb_base_run d neg x xs s st hx k)
+    (fun (t : MSt) (lp : NloLP d xs s (nlbExpand d neg (succ k) x) t) => nlo_lp_elim d xs s (nlbExpand d neg (succ k) x) t (Runs (swhile nc18 nloPop) t (NlsWrote s (nlrnE d neg k x xs))) lp
+      (fun (w : NlsWrote s (nlbExpand d neg (succ k) x) t) (kt : NlsStack d xs t) => nlo_mono_w nc18 nloPop t (NlsWrote t (nloSuffix d xs)) (NlsWrote s (nlrnE d neg k x xs)) (nlo_drain_run d xs t kt)
+        (fun (u : MSt) (w2 : NlsWrote t (nloSuffix d xs) u) => nls_wrote_trans s t u (nlbExpand d neg (succ k) x) (nloSuffix d xs) w w2)))
+theorem nlrn_small (d : Nat) (neg : Bit) (k x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) (hx : Lt x nlb2p31) : Runs nlrnW s (NlrnQ d neg k x xs s) :=
+  nlrn_wz nc17 nlPushS s (NlrnQ d neg k x xs s) (@eq_trans Nat (sregs s nc17) (natSub x nl2p31m) zero (nlrn_r17 d neg x xs s st) (nlrn_sm x nlb2p31 hx)) (nlrn_rest d neg k x xs s st hx)
+
+# One unrolled descent step: the output list after a push.
+theorem nlrn_list (d : Nat) (neg : Bit) (k x : Nat) (xs : NList) (hx : Lt x nlP63) (big : Le nlb2p31 x) :
+    Eq NList (nlrnE d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs)) (nlrnE d neg (succ k) x xs) :=
+  @eq_trans NList (nlrnE d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs)) (kaApp (kaApp (nlbExpand d neg (succ k) (NlrnNext neg x)) (cons (nloW nl0xc01013 nc15 d d) (nloAL d nl0x13 (nlbLow neg x)))) (nloSuffix d xs)) (nlrnE d neg (succ k) x xs)
+    (@eq_symm NList (kaApp (kaApp (nlbExpand d neg (succ k) (NlrnNext neg x)) (cons (nloW nl0xc01013 nc15 d d) (nloAL d nl0x13 (nlbLow neg x)))) (nloSuffix d xs)) (nlrnE d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs))
+      (fs_app_assoc (cons (nloW nl0xc01013 nc15 d d) (nloAL d nl0x13 (nlbLow neg x))) (nloSuffix d xs) (nlbExpand d neg (succ k) (NlrnNext neg x))))
+    (@eq_trans NList (kaApp (kaApp (nlbExpand d neg (succ k) (NlrnNext neg x)) (cons (nloW nl0xc01013 nc15 d d) (nloAL d nl0x13 (nlbLow neg x)))) (nloSuffix d xs)) (kaApp (nlbBig d neg (succ k) x) (nloSuffix d xs)) (nlrnE d neg (succ k) x xs)
+      (@eq_subst Nat (nlbNext neg x) (NlrnNext neg x) (fun (N : Nat) => Eq NList (kaApp (kaApp (nlbExpand d neg (succ k) N) (cons (nloW nl0xc01013 nc15 d d) (nloAL d nl0x13 (nlbLow neg x)))) (nloSuffix d xs)) (kaApp (nlbBig d neg (succ k) x) (nloSuffix d xs))) (nlrn_next_eq x hx neg) (eq_refl (kaApp (nlbBig d neg (succ k) x) (nloSuffix d xs))))
+      (@eq_congr NList NList (nlbBig d neg (succ k) x) (nlbExpand d neg (succ (succ k)) x) (fun (l : NList) => kaApp l (nloSuffix d xs))
+        (@eq_symm NList (nlbExpand d neg (succ (succ k)) x) (nlbBig d neg (succ k) x) (nlb_e3 d neg (succ k) x (nlrn_leno x nc2048 (le_trans nc2048 nlb2p31 x (lt_le nc2048 nlb2p31 nlrn_2048_31) big)) (nlrn_leno x nlb2p31 big)))))
+
+# Lean body_run, by induction on the remaining depth k.
+def NlrnBR : Nat -> Bit -> Nat -> Prop := fun (d : Nat) (neg : Bit) (k : Nat) => forall (x : Nat) (xs : NList) (s : MSt), NlsReady d neg x xs s ->
+  Lt x nlP63 -> Lt x (nlrB k) -> Le (add (nrWLen xs) k) three -> Runs nlrnW s (NlrnQ d neg k x xs s)
+theorem nlrn_step (d : Nat) (neg : Bit) (k : Nat) (ih : NlrnBR d neg k) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s)
+    (hx : Lt x nlP63) (hk : Lt x (nlrB (succ k))) (room : Le (add (nrWLen xs) (succ k)) three) (big : Le nlb2p31 x) : Runs nlrnW s (NlrnQ d neg (succ k) x xs s) :=
+  nlo_wstep nc17 nlPushS s (NlsPushPost d neg x xs s) (NlrnQ d neg (succ k) x xs s)
+    (fun (z : Eq Nat (sregs s nc17) zero) => nlrn_big x nlb2p31 (pow2_pos (add nc20 nEleven)) big (@eq_trans Nat (natSub x nl2p31m) (sregs s nc17) zero (@eq_symm Nat (sregs s nc17) (natSub x nl2p31m) (nlrn_r17 d neg x xs s st)) z))
+    (nls_push_run d neg x xs s st (le_trans (succ (nrWLen xs)) (succ (add (nrWLen xs) k)) three (le_add_r (nrWLen xs) k) room) hx)
+    (fun (m : MSt) (q : NlsPushPost d neg x xs s m) => q (Runs nlrnW m (NlrnQ d neg (succ k) x xs s))
+      (fun (w0 : NlsWrote s nil m) (rt : NlsReady d neg (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs) m) =>
+        nlo_mono_w nc17 nlPushS m (NlrnQ d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs) m) (NlrnQ d neg (succ k) x xs s)
+          (ih (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs) m rt
+            (@and_left (Lt (NlrnNext neg x) nlP63) (Lt (NlrnNext neg x) (nlrB k)) (nlrn_next_bd k x hx hk neg))
+            (@and_right (Lt (NlrnNext neg x) nlP63) (Lt (NlrnNext neg x) (nlrB k)) (nlrn_next_bd k x hx hk neg))
+            (rw_le (succ (add (nrWLen xs) k)) three (add (succ (nrWLen xs)) k) three (@eq_symm Nat (add (succ (nrWLen xs)) k) (succ (add (nrWLen xs) k)) (succ_add k (nrWLen xs))) (eq_refl three) room))
+          (fun (t : MSt) (r : NlrnQ d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs) m t) =>
+            nlo_mono nlrnRest t (NlsWrote m (nlrnE d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs))) (NlsWrote s (nlrnE d neg (succ k) x xs)) r
+              (fun (u : MSt) (w : NlsWrote m (nlrnE d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs)) u) =>
+                nlo_wrote_eq s u (kaApp nil (nlrnE d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs))) (nlrnE d neg (succ k) x xs) (nlrn_list d neg k x xs hx big)
+                  (nls_wrote_trans s m u nil (nlrnE d neg k (NlrnNext neg x) (cons (nleLowG nl4096 neg x) xs)) w0 w)))))
+theorem nlrn_br (d : Nat) (neg : Bit) : forall (k : Nat), NlrnBR d neg k :=
+  natInd (NlrnBR d neg)
+    (fun (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) (hx : Lt x nlP63) (hk : Lt x (nlrB zero)) (room : Le (add (nrWLen xs) zero) three) => nlrn_small d neg zero x xs s st hk)
+    (fun (k : Nat) (ih : NlrnBR d neg k) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) (hx : Lt x nlP63) (hk : Lt x (nlrB (succ k))) (room : Le (add (nrWLen xs) (succ k)) three) =>
+      lt_or_le x nlb2p31 (Runs nlrnW s (NlrnQ d neg (succ k) x xs s))
+        (fun (sm : Lt x nlb2p31) => nlrn_small d neg (succ k) x xs s st sm)
+        (fun (big : Le nlb2p31 x) => nlrn_step d neg k ih x xs s st hx hk room big))
+theorem nlrn_body_run (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (k : Nat) (st : NlsReady d neg x xs s)
+    (hx : Lt x nlP63) (hk : Lt x (nlrB k)) (room : Le (add (nrWLen xs) k) three) :
+    Runs nlrnBody s (NlsWrote s (kaApp (nlbExpand d neg (succ k) x) (nloSuffix d xs))) :=
+  @runs_seq nlrnW nlrnRest s (NlsWrote s (nlrnE d neg k x xs)) (NlrnQ d neg k x xs s) (nlrn_br d neg k x xs s st hx hk room) (fun (t : MSt) (q : NlrnQ d neg k x xs s t) => q)
+
+# Lean start: sign split, magnitude, stack init and the large test. Every
+# constant is a parameter (A = 2^63-1, B = 2^64-1, C = 2^31-1) so the
+# checker never unfolds them.
+def nlrnIf : Nat -> Stmt := fun (B : Nat) => sifz three sskip (sseq (sbasic (li eight B)) (sbasic (isub five eight five)))
+def nlrnU : Nat -> MSt -> MSt := fun (A : Nat) (s : MSt) => execB (isub three five eight) (execB (li eight A) s)
+def nlrnLt : Nat -> MSt -> MSt := fun (C : Nat) (m : MSt) => execB (isub nc17 five eight) (execB (li eight C) (execB (li nc20 zero) (execB (li nc19 zero) (execB (li nc18 zero) m))))
+def nlrnT : Nat -> Nat -> Nat -> MSt -> MSt := fun (A B C : Nat) (s : MSt) => nlrnLt C (fmRun (nlrnIf B) (nlrnU A s))
+def nlrnMag : Nat -> Nat := fun (v : Nat) => pick Nat (leb (succ v) nlP63) v (natSub nl2p64m v)
+
+def nlrnNb : Nat -> Stmt := fun (B : Nat) => sseq (sbasic (li eight B)) (sbasic (isub five eight five))
+theorem nlrn_if (B : Nat) (u : MSt) : Eq MSt (fmRun (nlrnIf B) u) (pick MSt (isZero (sregs u three)) u (fmRun (nlrnNb B) u)) := eq_refl (fmRun (nlrnIf B) u)
+# Frame facts of the branch result M, in both branches.
+def NlrnM : Nat -> Nat -> MSt -> MSt -> Bit -> Prop := fun (A B : Nat) (s M : MSt) (c : Bit) =>
+  And (Eq Heap (smem M) (smem s)) (And (Eq Nat (sregs M two) (sregs s two)) (And (Eq Nat (sregs M four) (sregs s four)) (And (Eq Nat (sregs M three) (natSub (sregs s five) A)) (Eq Nat (sregs M five) (pick Nat c (sregs s five) (natSub B (sregs s five)))))))
+def NlrnMB : Nat -> Nat -> MSt -> Bit -> Prop := fun (A B : Nat) (s : MSt) (c : Bit) => NlrnM A B s (pick MSt c (nlrnU A s) (fmRun (nlrnNb B) (nlrnU A s))) c
+theorem nlrn_mb (A B : Nat) (s : MSt) : forall (c : Bit), NlrnMB A B s c :=
+  bitInd (NlrnMB A B s)
+    (and_intro (eq_refl (smem s)) (and_intro (eq_refl (sregs s two)) (and_intro (eq_refl (sregs s four)) (and_intro (eq_refl (natSub (sregs s five) A)) (eq_refl (sregs s five))))))
+    (and_intro (eq_refl (smem s)) (and_intro (eq_refl (sregs s two)) (and_intro (eq_refl (sregs s four)) (and_intro (eq_refl (natSub (sregs s five) A)) (eq_refl (natSub B (sregs s five)))))))
+theorem nlrn_m (A B : Nat) (s : MSt) : NlrnM A B s (fmRun (nlrnIf B) (nlrnU A s)) (isZero (natSub (sregs s five) A)) := nlrn_mb A B s (isZero (natSub (sregs s five) A))
+def NlrnRd : Nat -> MSt -> MSt -> Bit -> Nat -> Prop := fun (C : Nat) (s T : MSt) (neg : Bit) (x : Nat) =>
+  And (NlsStack (add five (sregs s four)) nil T) (And (Eq Bit (isZero (sregs T three)) (pick Bit neg no yes)) (And (Eq Nat (sregs T five) x) (Eq Nat (sregs T nc17) (natSub x C))))
+theorem nlrn_stk (C : Nat) (s M : MSt) (m4 : Eq Nat (sregs M four) (sregs s four)) : NlsStack (add five (sregs s four)) nil (nlrnLt C M) := and_intro (eq_congr (add five) m4) (and_intro (eq_refl zero) (and_intro (eq_refl zero) (and_intro (eq_refl zero) (le_zero three))))
+theorem nlrn_sg (A C : Nat) (s M : MSt) (neg : Bit) (m3 : Eq Nat (sregs M three) (natSub (sregs s five) A)) (sg : Eq Bit (isZero (natSub (sregs s five) A)) (pick Bit neg no yes)) : Eq Bit (isZero (sregs (nlrnLt C M) three)) (pick Bit neg no yes) := eq_trans (eq_congr isZero m3) sg
+theorem nlrn_17 (C x : Nat) (M : MSt) (m5 : Eq Nat (sregs M five) x) : Eq Nat (sregs (nlrnLt C M) nc17) (natSub x C) := eq_congr (fun (y : Nat) => natSub y C) m5
+theorem nlrn_5 (C x : Nat) (M : MSt) (m5 : Eq Nat (sregs M five) x) : Eq Nat (sregs (nlrnLt C M) five) x := m5
+theorem nlrn_rdg (C x : Nat) (s T : MSt) (neg : Bit) (h : NlsStack (add five (sregs s four)) nil T) (g : Eq Bit (isZero (sregs T three)) (pick Bit neg no yes))
+    (h5 : Eq Nat (sregs T five) x) (h7 : Eq Nat (sregs T nc17) (natSub x C)) : NlrnRd C s T neg x := and_intro h (and_intro g (and_intro h5 h7))
+
+# Lean hk: 2^63 <= bound 3, by r * 2048 <= r * 4096 - 2048 for r >= 2048.
+theorem nlrn_sl (d c x : Nat) (h : Le (add d c) x) : Le d (natSub x c) :=
+  rw_le (natSub (add d c) c) (natSub x c) d (natSub x c) (le_sub_of_add d (add d c) c (eq_refl (add d c))) (eq_refl (natSub x c))
+    (sub_mono (add d c) c x c (add_le2 (add d c) x c c h (le_refl c)))
+theorem nlrn_st (r : Nat) (h : Le nc2048 r) : Le (mul r nc2048) (natSub (mul r nl4096) nc2048) :=
+  nlrn_sl (mul r nc2048) nc2048 (mul r nl4096)
+    (rw_le (add (mul r nc2048) nc2048) (add (mul r nc2048) (mul r nc2048)) (add (mul r nc2048) nc2048) (mul r nl4096) (eq_refl (add (mul r nc2048) nc2048))
+      (@eq_trans Nat (add (mul r nc2048) (mul r nc2048)) (mul r (add nc2048 nc2048)) (mul r nl4096) (@eq_symm Nat (mul r (add nc2048 nc2048)) (add (mul r nc2048) (mul r nc2048)) (mul_add_r r nc2048 nc2048)) (@eq_congr Nat Nat (add nc2048 nc2048) nl4096 (mul r) (@eq_symm Nat nl4096 (add nc2048 nc2048) nlp_4096)))
+      (add_le2 (mul r nc2048) (mul r nc2048) nc2048 (mul r nc2048) (le_refl (mul r nc2048)) (le_trans nc2048 r (mul r nc2048) h (nlrn_mul_ge r))))
+def NlrnG2 : Nat -> Prop := fun (k : Nat) => Le nc2048 (nlrB k)
+theorem nlrn_g2 : forall (k : Nat), NlrnG2 k :=
+  natInd NlrnG2 (lt_le nc2048 nlb2p31 nlrn_2048_31)
+    (fun (k : Nat) (ih : NlrnG2 k) => le_trans nc2048 (nlrB k) (nlrB (succ k)) ih
+      (le_trans (nlrB k) (mul (nlrB k) nc2048) (nlrB (succ k)) (nlrn_mul_ge (nlrB k)) (nlrn_st (nlrB k) ih)))
+theorem nlrn_bs (k : Nat) : Le (mul (nlrB k) nc2048) (nlrB (succ k)) := nlrn_st (nlrB k) (nlrn_g2 k)
+def nlrnP3 : Nat := mul (mul (mul nlb2p31 nc2048) nc2048) nc2048
+theorem nlrn_b3 : Le nlrnP3 (nlrB three) :=
+  le_trans nlrnP3 (mul (nlrB two) nc2048) (nlrB three)
+    (nlrn_mul_le (mul (mul nlb2p31 nc2048) nc2048) (nlrB two)
+      (le_trans (mul (mul nlb2p31 nc2048) nc2048) (mul (nlrB one) nc2048) (nlrB two)
+        (nlrn_mul_le (mul nlb2p31 nc2048) (nlrB one) (nlrn_bs zero) nc2048) (nlrn_bs one)) nc2048)
+    (nlrn_bs two)
+def nlrnE31 : Nat := add nc20 nEleven
+theorem nlrn_pw (a : Nat) : Eq Nat (mul (pow2 a) nc2048) (pow2 (add a nEleven)) := @eq_symm Nat (pow2 (add a nEleven)) (mul (pow2 a) (pow2 nEleven)) (pow2_add a nEleven)
+theorem nlrn_p3 : Eq Nat nlrnP3 (pow2 (add (add (add nlrnE31 nEleven) nEleven) nEleven)) :=
+  @eq_trans Nat nlrnP3 (mul (pow2 (add (add nlrnE31 nEleven) nEleven)) nc2048) (pow2 (add (add (add nlrnE31 nEleven) nEleven) nEleven))
+    (@eq_congr Nat Nat (mul (mul nlb2p31 nc2048) nc2048) (pow2 (add (add nlrnE31 nEleven) nEleven)) (fun (z : Nat) => mul z nc2048)
+      (@eq_trans Nat (mul (mul nlb2p31 nc2048) nc2048) (mul (pow2 (add nlrnE31 nEleven)) nc2048) (pow2 (add (add nlrnE31 nEleven) nEleven))
+        (@eq_congr Nat Nat (mul nlb2p31 nc2048) (pow2 (add nlrnE31 nEleven)) (fun (z : Nat) => mul z nc2048) (nlrn_pw nlrnE31)) (nlrn_pw (add nlrnE31 nEleven))))
+    (nlrn_pw (add (add nlrnE31 nEleven) nEleven))
+theorem nlrn_63 : Le nlP63 (nlrB three) :=
+  le_trans nlP63 nlrnP3 (nlrB three)
+    (rw_le (pow2 (succ nc62)) (pow2 (add (succ nc62) one)) nlP63 nlrnP3 (@eq_symm Nat nlP63 (pow2 (succ nc62)) nlp_p63) (@eq_symm Nat nlrnP3 (pow2 (add (add (add nlrnE31 nEleven) nEleven) nEleven)) nlrn_p3) (pow2_mono (succ nc62) one))
+    nlrn_b3
+
+# Lean start_run, generic in the two sign constants A and B.
+theorem nlrn_hy : Holds yes := fun (P : Bit -> Prop) (h : P yes) => h
+theorem nlrn_mono {b : Stmt} {st : MSt} {Q R : MSt -> Prop} (h : Runs b st Q) (f : forall (m : MSt), Q m -> R m) : Runs b st R :=
+  h (Runs b st R) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval b st m c) (Q m))) =>
+    x (Runs b st R) (fun (c : Cost) (y : And (Eval b st m c) (Q m)) =>
+      y (Runs b st R) (fun (e : Eval b st m c) (q : Q m) =>
+        @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval b st st2 c2) (R st2))) m
+          (@ex_intro Cost (fun (c2 : Cost) => And (Eval b st m c2) (R m)) c (@and_intro (Eval b st m c) (R m) e (f m q))))))
+theorem nlrn_lfs {p t : Stmt} {s : MSt} {Q : MSt -> Prop} (h : Holds (fmLF p)) (r : Runs t (fmRun p s) Q) : Runs (sseq p t) s Q :=
+  @runs_seq p t s Q (fun (m : MSt) => Runs t m Q) (@runs_lf p s (fun (m : MSt) => Runs t m Q) h r) (fun (m : MSt) (r2 : Runs t m Q) => r2)
+def nlrnS : Nat -> Nat -> Stmt := fun (A B : Nat) => sseq (sbasic (li eight A)) (sseq (sbasic (isub three five eight)) (sseq (nlrnIf B) (sseq (sbasic (li nc18 zero)) (sseq (sbasic (li nc19 zero)) (sseq (sbasic (li nc20 zero)) (sseq nlLargeS nlrnBody))))))
+theorem nlrn_emit_s : Eq Stmt nlEmitS (nlrnS nl2p63m nl2p64m) := eq_refl nlEmitS
+theorem nlrn_st0 (s M : MSt) (A : Nat) (neg : Bit) (x : Nat) (m4 : Eq Nat (sregs M four) (sregs s four))
+    (m3 : Eq Nat (sregs M three) (natSub (sregs s five) A)) (sg : Eq Bit (isZero (natSub (sregs s five) A)) (pick Bit neg no yes)) (m5 : Eq Nat (sregs M five) x) :
+    NlsReady (add five (sregs s four)) neg x nil (nlrnLt nl2p31m M) :=
+  nlrn_rdg nl2p31m x s (nlrnLt nl2p31m M) neg (nlrn_stk nl2p31m s M m4) (nlrn_sg A nl2p31m s M neg m3 sg) (nlrn_5 nl2p31m x M m5) (nlrn_17 nl2p31m x M m5)
+theorem nlrn_room : Le (add (nrWLen nil) three) three := le_refl three
+theorem nlrn_w0 (s T : MSt) (mm : Eq Heap (smem T) (smem s)) (m2 : Eq Nat (sregs T two) (sregs s two)) : NlsWrote s nil T :=
+  @and_intro (Eq Heap (smem T) (writeWords (smem s) (sregs s two) nil)) (Eq Nat (sregs T two) (add (sregs s two) (nrWLen nil))) mm m2
+theorem nlrn_hk (x : Nat) (hx : Lt x nlP63) : Lt x (nlrB three) := le_trans (succ x) nlP63 (nlrB three) hx nlrn_63
+theorem nlrn_fin (s T m : MSt) (E : NList) (w0 : NlsWrote s nil T) (w : NlsWrote T (kaApp E nil) m) : NlsWrote s E m :=
+  @eq_subst NList (kaApp E nil) E (fun (z : NList) => NlsWrote s z m) (fs_app_nil E) (nls_wrote_trans s T m nil (kaApp E nil) w0 w)
+theorem nlrn_core0 (s M : MSt) (A : Nat) (neg : Bit) (x : Nat) (m4 : Eq Nat (sregs M four) (sregs s four))
+    (m3 : Eq Nat (sregs M three) (natSub (sregs s five) A)) (sg : Eq Bit (isZero (natSub (sregs s five) A)) (pick Bit neg no yes)) (m5 : Eq Nat (sregs M five) x) (hx : Lt x nlP63) :
+    Runs nlrnBody (nlrnLt nl2p31m M) (NlsWrote (nlrnLt nl2p31m M) (kaApp (nlbExpand (add five (sregs s four)) neg (succ three) x) (nloSuffix (add five (sregs s four)) nil))) :=
+  nlrn_body_run (add five (sregs s four)) neg x nil (nlrnLt nl2p31m M) three (nlrn_st0 s M A neg x m4 m3 sg m5) hx (nlrn_hk x hx) nlrn_room
+theorem nlrn_fin2 (d : Nat) (s T m : MSt) (E : NList) (w0 : NlsWrote s nil T) (w : NlsWrote T (kaApp E (nloSuffix d nil)) m) : NlsWrote s E m := nlrn_fin s T m E w0 w
+theorem nlrn_mm (C : Nat) (M : MSt) (h : Heap) (mm : Eq Heap (smem M) h) : Eq Heap (smem (nlrnLt C M)) h := mm
+theorem nlrn_m2 (C : Nat) (M : MSt) (h : Nat) (mm : Eq Nat (sregs M two) h) : Eq Nat (sregs (nlrnLt C M) two) h := mm
+theorem nlrn_core (s M : MSt) (A : Nat) (neg : Bit) (x : Nat) (mm : Eq Heap (smem M) (smem s)) (m2 : Eq Nat (sregs M two) (sregs s two)) (m4 : Eq Nat (sregs M four) (sregs s four))
+    (m3 : Eq Nat (sregs M three) (natSub (sregs s five) A)) (sg : Eq Bit (isZero (natSub (sregs s five) A)) (pick Bit neg no yes)) (m5 : Eq Nat (sregs M five) x) (hx : Lt x nlP63) :
+    Runs nlrnBody (nlrnLt nl2p31m M) (NlsWrote s (nlbExpand (add five (sregs s four)) neg (succ three) x)) :=
+  @nlrn_mono nlrnBody (nlrnLt nl2p31m M) (NlsWrote (nlrnLt nl2p31m M) (kaApp (nlbExpand (add five (sregs s four)) neg (succ three) x) (nloSuffix (add five (sregs s four)) nil))) (NlsWrote s (nlbExpand (add five (sregs s four)) neg (succ three) x)) (nlrn_core0 s M A neg x m4 m3 sg m5 hx)
+    (fun (m : MSt) (w : NlsWrote (nlrnLt nl2p31m M) (kaApp (nlbExpand (add five (sregs s four)) neg (succ three) x) (nloSuffix (add five (sregs s four)) nil)) m) => nlrn_fin2 (add five (sregs s four)) s (nlrnLt nl2p31m M) m (nlbExpand (add five (sregs s four)) neg (succ three) x) (nlrn_w0 s (nlrnLt nl2p31m M) (nlrn_mm nl2p31m M (smem s) mm) (nlrn_m2 nl2p31m M (sregs s two) m2)) w)
+
+# Sign and magnitude: for A = pred P the branch test is v < P.
+theorem nlrn_pp2 : forall (c : Bit), Eq Bit c (pick Bit (pick Bit c no yes) no yes) :=
+  bitInd (fun (c : Bit) => Eq Bit c (pick Bit (pick Bit c no yes) no yes)) (eq_refl yes) (eq_refl no)
+theorem nlrn_key (v P : Nat) (pos : Lt zero P) : Eq Bit (isZero (natSub v (pred P))) (leb (succ v) P) :=
+  lt_or_le v P (Eq Bit (isZero (natSub v (pred P))) (leb (succ v) P))
+    (fun (h : Lt v P) => @eq_trans Bit (isZero (natSub v (pred P))) yes (leb (succ v) P) (@eq_congr Nat Bit (natSub v (pred P)) zero isZero (nlrn_sm v P h)) (@eq_symm Bit (leb (succ v) P) yes h))
+    (fun (h : Le P v) => @eq_trans Bit (isZero (natSub v (pred P))) no (leb (succ v) P) (fm_isz_nz (natSub v (pred P)) (nlrn_big v P pos h)) (@eq_symm Bit (leb (succ v) P) no (nlrn_leno v P h)))
+theorem nlrn_pd (P : Nat) (pos : Lt zero P) : Le (pred (add P P)) (add (pred P) P) :=
+  rw_le (pred (add P (succ (pred P)))) (add P (pred P)) (pred (add P P)) (add (pred P) P)
+    (@eq_congr Nat Nat (succ (pred P)) P (fun (z : Nat) => pred (add P z)) (succ_pred P pos)) (add_comm P (pred P)) (le_refl (add P (pred P)))
+theorem nlrn_hi (v P : Nat) (pos : Lt zero P) (h : Le P v) : Lt (natSub (pred (add P P)) v) P :=
+  le_trans (succ (natSub (pred (add P P)) v)) (succ (pred P)) P
+    (sub_mono (pred (add P P)) v (pred P) zero (le_trans (pred (add P P)) (add (pred P) P) (add (pred P) v) (nlrn_pd P pos) (add_le_add_l P v (pred P) h)))
+    (rw_le P P (succ (pred P)) P (@eq_symm Nat (succ (pred P)) P (succ_pred P pos)) (eq_refl P) (le_refl P))
+def NlrnMagG : Nat -> Nat -> Bit -> Prop := fun (v P : Nat) (c : Bit) => Lt (pick Nat c v (natSub (pred (add P P)) v)) P
+theorem nlrn_mag_lt (v P : Nat) (pos : Lt zero P) : NlrnMagG v P (leb (succ v) P) :=
+  nlp_case (succ v) P (NlrnMagG v P) (fun (h : Le (succ v) P) => h) (fun (h : Lt P (succ v)) => nlrn_hi v P pos h)
+def nlrnSg : Nat -> Nat -> Nat -> Stmt := fun (A B C : Nat) => (sseq (sbasic (li eight A)) (sseq (sbasic (isub three five eight)) (sseq (nlrnIf B) (sseq (sbasic (li nc18 zero)) (sseq (sbasic (li nc19 zero)) (sseq (sbasic (li nc20 zero)) (sseq (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody)))))))
+theorem nlrn_chain (A B C : Nat) (s : MSt) (Q : MSt -> Prop) (r : Runs nlrnBody (nlrnLt C (fmRun (nlrnIf B) (nlrnU A s))) Q) : Runs (nlrnSg A B C) s Q :=
+  @nlrn_lfs (sbasic (li eight A)) (sseq (sbasic (isub three five eight)) (sseq (nlrnIf B) (sseq (sbasic (li nc18 zero)) (sseq (sbasic (li nc19 zero)) (sseq (sbasic (li nc20 zero)) (sseq (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody)))))) s Q nlrn_hy (@nlrn_lfs (sbasic (isub three five eight)) (sseq (nlrnIf B) (sseq (sbasic (li nc18 zero)) (sseq (sbasic (li nc19 zero)) (sseq (sbasic (li nc20 zero)) (sseq (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody))))) (fmRun (sbasic (li eight A)) s) Q nlrn_hy (@nlrn_lfs (nlrnIf B) (sseq (sbasic (li nc18 zero)) (sseq (sbasic (li nc19 zero)) (sseq (sbasic (li nc20 zero)) (sseq (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody)))) (fmRun (sbasic (isub three five eight)) (fmRun (sbasic (li eight A)) s)) Q nlrn_hy (@nlrn_lfs (sbasic (li nc18 zero)) (sseq (sbasic (li nc19 zero)) (sseq (sbasic (li nc20 zero)) (sseq (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody))) (fmRun (nlrnIf B) (fmRun (sbasic (isub three five eight)) (fmRun (sbasic (li eight A)) s))) Q nlrn_hy (@nlrn_lfs (sbasic (li nc19 zero)) (sseq (sbasic (li nc20 zero)) (sseq (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody)) (fmRun (sbasic (li nc18 zero)) (fmRun (nlrnIf B) (fmRun (sbasic (isub three five eight)) (fmRun (sbasic (li eight A)) s)))) Q nlrn_hy (@nlrn_lfs (sbasic (li nc20 zero)) (sseq (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody) (fmRun (sbasic (li nc19 zero)) (fmRun (sbasic (li nc18 zero)) (fmRun (nlrnIf B) (fmRun (sbasic (isub three five eight)) (fmRun (sbasic (li eight A)) s))))) Q nlrn_hy (@nlrn_lfs (sseq (sbasic (li eight C)) (sbasic (isub nc17 five eight))) nlrnBody (fmRun (sbasic (li nc20 zero)) (fmRun (sbasic (li nc19 zero)) (fmRun (sbasic (li nc18 zero)) (fmRun (nlrnIf B) (fmRun (sbasic (isub three five eight)) (fmRun (sbasic (li eight A)) s)))))) Q nlrn_hy (r)))))))
+theorem nlrn_sg2 (v P : Nat) (pos : Lt zero P) : Eq Bit (isZero (natSub v (pred P))) (pick Bit (pick Bit (leb (succ v) P) no yes) no yes) :=
+  @eq_trans Bit (isZero (natSub v (pred P))) (leb (succ v) P) (pick Bit (pick Bit (leb (succ v) P) no yes) no yes) (nlrn_key v P pos) (nlrn_pp2 (leb (succ v) P))
+theorem nlrn_m5x (v P B r : Nat) (pos : Lt zero P) (m5 : Eq Nat r (pick Nat (isZero (natSub v (pred P))) v (natSub B v))) : Eq Nat r (pick Nat (leb (succ v) P) v (natSub B v)) :=
+  @eq_trans Nat r (pick Nat (isZero (natSub v (pred P))) v (natSub B v)) (pick Nat (leb (succ v) P) v (natSub B v)) m5 (@eq_congr Bit Nat (isZero (natSub v (pred P))) (leb (succ v) P) (fun (b : Bit) => pick Nat b v (natSub B v)) (nlrn_key v P pos))
+theorem nlrn_p63_pos : Lt zero nlP63 := le_trans one nc2048 nlP63 decide (lt_le nc2048 nlP63 nlrn_2048_lt)
+theorem nlrn_fromM (s M : MSt) (mm : Eq Heap (smem M) (smem s)) (m2 : Eq Nat (sregs M two) (sregs s two)) (m4 : Eq Nat (sregs M four) (sregs s four)) (m3 : Eq Nat (sregs M three) (natSub (sregs s five) (pred nlP63))) (m5 : Eq Nat (sregs M five) (pick Nat (isZero (natSub (sregs s five) (pred nlP63))) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))) :
+    Runs nlrnBody (nlrnLt nl2p31m M) (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five))))) :=
+  nlrn_core s M (pred nlP63) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five))) mm m2 m4 m3 (nlrn_sg2 (sregs s five) nlP63 nlrn_p63_pos) (nlrn_m5x (sregs s five) nlP63 (pred (add nlP63 nlP63)) (sregs M five) nlrn_p63_pos m5) (nlrn_mag_lt (sregs s five) nlP63 nlrn_p63_pos)
+theorem nlrn_start_g (s : MSt) : (Runs (nlrnSg (pred nlP63) (pred (add nlP63 nlP63)) nl2p31m) s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))))) :=
+  nlrn_m (pred nlP63) (pred (add nlP63 nlP63)) s (Runs (nlrnSg (pred nlP63) (pred (add nlP63 nlP63)) nl2p31m) s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))))) (fun (mm : Eq Heap (smem (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s))) (smem s)) (ra : And (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) two) (sregs s two)) (And (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) four) (sregs s four)) (And (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) three) (natSub (sregs s five) (pred nlP63))) (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) five) (pick Nat (isZero (natSub (sregs s five) (pred nlP63))) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five))))))) =>
+  ra (Runs (nlrnSg (pred nlP63) (pred (add nlP63 nlP63)) nl2p31m) s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))))) (fun (m2 : Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) two) (sregs s two)) (rb : And (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) four) (sregs s four)) (And (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) three) (natSub (sregs s five) (pred nlP63))) (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) five) (pick Nat (isZero (natSub (sregs s five) (pred nlP63))) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))))) =>
+  rb (Runs (nlrnSg (pred nlP63) (pred (add nlP63 nlP63)) nl2p31m) s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))))) (fun (m4 : Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) four) (sregs s four)) (rc : And (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) three) (natSub (sregs s five) (pred nlP63))) (Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) five) (pick Nat (isZero (natSub (sregs s five) (pred nlP63))) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five))))) =>
+  rc (Runs (nlrnSg (pred nlP63) (pred (add nlP63 nlP63)) nl2p31m) s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))))) (fun (m3 : Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) three) (natSub (sregs s five) (pred nlP63))) (m5 : Eq Nat (sregs (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) five) (pick Nat (isZero (natSub (sregs s five) (pred nlP63))) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five)))) =>
+    nlrn_chain (pred nlP63) (pred (add nlP63 nlP63)) nl2p31m s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub (pred (add nlP63 nlP63)) (sregs s five))))) (nlrn_fromM s (fmRun (nlrnIf (pred (add nlP63 nlP63))) (nlrnU (pred nlP63) s)) mm m2 m4 m3 m5)))))
+theorem nlrn_a63 : Eq Nat nl2p63m (pred nlP63) := eq_refl nl2p63m
+theorem nlrn_b64 : Eq Nat nl2p64m (pred (add nlP63 nlP63)) := eq_refl nl2p64m
+def nlrnNeg : Nat -> Bit := fun (v : Nat) => pick Bit (leb (succ v) nlP63) no yes
+# Lean start_run: the emitted code writes exactly expand (5+r4) (2^63 <= r5) 4 (mag r5).
+# No 64-bit input bound is needed: magnitudes below 2^63 hold for every r5.
+theorem nlrn_start_run (s : MSt) : Runs nlEmitS s (NlsWrote s (nlbExpand (add five (sregs s four)) (nlrnNeg (sregs s five)) four (nlrnMag (sregs s five)))) :=
+  @eq_subst Nat (pred nlP63) nl2p63m (fun (a : Nat) => (Runs (nlrnSg a nl2p64m nl2p31m) s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub nl2p64m (sregs s five))))))) (@eq_symm Nat nl2p63m (pred nlP63) nlrn_a63)
+    (@eq_subst Nat (pred (add nlP63 nlP63)) nl2p64m (fun (b : Nat) => (Runs (nlrnSg (pred nlP63) b nl2p31m) s (NlsWrote s (nlbExpand (add five (sregs s four)) (pick Bit (leb (succ (sregs s five)) nlP63) no yes) (succ three) (pick Nat (leb (succ (sregs s five)) nlP63) (sregs s five) (natSub b (sregs s five))))))) (@eq_symm Nat nl2p64m (pred (add nlP63 nlP63)) nlrn_b64) (nlrn_start_g s))

@@ -20,6 +20,7 @@ BUILD = ROOT/'scripts/native-build.py'
 SPEC = 'demo-copy/toy-v6/exact-scope'
 EXPECTED = {
     'policy': 'FormLang.Experiments.RuntimeReleaseDemo.releasePolicy',
+    'architecture': 'demoArch',
     'scope': ('Toy copy-and-halt instruction set only. Inputs: short and long. Competitors: '
               'all legal terminating copy programs in the toy model. Not x86 or RV64.'),
     'assumptions': [
@@ -43,7 +44,7 @@ def spec(registry):
 def check_spec():
     spec(json.loads((ROOT/'config/runtime-policies.json').read_text()))
     for other in ({'other': EXPECTED}, {SPEC: dict(EXPECTED, policy='Other.policy')},
-                  {SPEC: dict(EXPECTED, metrics=['modeled cycles'])},
+                  {SPEC: dict(EXPECTED, metrics=['modeled cycles'])}, {SPEC: dict(EXPECTED, architecture='addArch')},
                   {SPEC: dict(EXPECTED, runtime=False)}, {SPEC: dict(EXPECTED, assumptions=[])}):
         try:
             spec(other)
@@ -55,7 +56,7 @@ def check_spec():
 
 def check_surfaces(work):
     # Keep the statement fixed. Substitute only in the proof, once on the
-    # emission side and once on each of the artifact and runtime obligations.
+    # emission side and once on each of the artifact, architecture and runtime obligations.
     library = work / 'surfaces'
     library.mkdir()
     for source in (ROOT / 'FormLang').glob('*.form'):
@@ -69,6 +70,7 @@ def check_surfaces(work):
     checked = frame.read_bytes()
     statement, proof = source.read_text().rsplit('  by term ', 1)
     for old, new in [('emit d a', 'emit d rNil'), ('runtime a))', 'runtime rNil))'),
+                     ('arch runtime a))', '(fun (f : RArchFields) => RTrue) runtime a))'),
                      ('runtime a))', 'RFalse a))')]:
         if proof.count(old) != 1:
             raise AssertionError(old)
@@ -77,7 +79,7 @@ def check_surfaces(work):
         if (result.returncode != 1 or result.stderr.strip() !=
                 'declaration sys_release_iff_asm failed type checking' or frame.read_bytes() != checked):
             raise AssertionError((new, result))
-    print('PASS: native Sys/assembly release parity; changed output, artifact and runtime rejected')
+    print('PASS: native Sys/assembly release parity, changed output, artifact, architecture and runtime rejected')
 
 
 def check_terms(work):
@@ -99,7 +101,7 @@ def check_terms(work):
     # Bind the closed proof to the literal bytes and complete policy, rather
     # than merely relying on the type aliases for the winner and release.
     binding = ('theorem literal : Released DWorld DChoice DAllowed DTag dModel DReference '
-               'RTrue (rCons rOne (rCons rZero rNil)) by term dFullCert')
+               'demoArch RTrue (rCons rOne (rCons rZero rNil)) by term dFullCert')
     check(binding)
     check(binding.replace('rCons rOne', 'rCons rTwo'), 'literal')
     check(binding.replace('DReference', '(fun (v : RView DChoice) => RTrue)'), 'literal')

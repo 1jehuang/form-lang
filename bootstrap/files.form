@@ -2,6 +2,7 @@
 # 0600 (3), publish 0700 (4) or create 0644 without replacement (5).
 # 50001..50004: pathname (bytes then NUL),
 # data pointer, read limit or exact write length in bytes, bytes per word.
+# Width 0 is reserved for a packed kit span with a partial final word.
 # 50005..50007: success, actual bytes, diagnostic (zero on success).
 # 50008: first input lookup returned ENOENT. Still a failed read. In
 # particular a symlink, short read or disappearance after stat is not this.
@@ -10,10 +11,9 @@
 # readback/close 9, changed entry 10, rename 11, input larger than the
 # read limit 12.
 # Ordinary requests use [100000,10000000) and private packed scratch at
-# 10000000 and 12000000. Only the kit may stage up to 19 MiB at 13000000.
-# Its readback borrows [7400000,10000000) *after* path packing; its packed
-# output at 10000000 ends before 12500000, even for size+1 or a padding word.
-# The expanded kit ends at or before 32922944 in the 33554432-word RAM.
+# 10000000 and 12000000. The kit's packed wire (36 MiB maximum) fits
+# below 10000000. Its two scratch spans start at 10000000 and 15000000
+# and each has room for a size+1 read and the final padding word.
 # Like native_artifact.py, assume a trusted parent, stable entries
 # and local, unambiguous rename semantics. No power-loss guarantee.
 registers mode path data size width name p q ch count last left parent fd state prior dev ino created stageDev stageIno verify verifyVA
@@ -31,12 +31,17 @@ if mode < 1 goto halt
 if mode > 5 goto halt
 verify = 12000000
 verifyVA = 364435456
-if data != 13000000 goto ordinary
-# Only read NOFOLLOW (the private codec probe) or no-replace publication.
-if width != 1 goto halt
-if size > 19922944 goto halt
-verify = 7400000
-verifyVA = 327635456
+if width != 0 goto ordinary
+# Only no-replace publication and the private codec probe use packed I/O.
+if data == 5100000 goto wire
+if data != 26000000 goto halt
+if size > 20971520 goto halt
+if mode != 2 goto halt
+goto pathname
+wire:
+if size > 37748736 goto halt
+verify = 15000000
+verifyVA = 388435456
 if mode == 2 goto pathname
 if mode == 5 goto pathname
 goto halt
@@ -116,11 +121,13 @@ size = [54006]
 measure:
 [50007] = 3
 if data < 100000 goto halt
-if data == 13000000 goto divide_size
+if width == 0 goto divide_size
 if data >= 10000000 goto halt
 divide_size:
 p = 50020
 q = width
+if width != 0 goto powers
+q = 1
 powers:
 if q > size goto divide
 [p] = q
@@ -144,7 +151,20 @@ last = count
 goto bit
 measured:
 if left != 0 goto halt
-if data == 13000000 goto kit
+if width != 0 goto ordinary_span
+# The quotient at the 8-place is floor(size/8). Reads fetch the last
+# word zero-padded. Writes must discard any stale suffix in that word.
+width = 8
+count = last
+p = last + last
+p = p + p
+left = size - p - p
+if mode > 2 goto narrow
+[10000000 + last] = 0
+if left == 0 goto kit
+count = count + 1
+goto kit
+ordinary_span:
 if data + count > 10000000 goto halt
 kit:
 if mode > 2 goto narrow
@@ -198,6 +218,18 @@ goto halt
 narrow:
 [10000000 + last] = 0
 [verify + last] = 0
+if left == 0 goto whole
+[9995] = 50050
+[9996] = data + last
+[9997] = left
+[9998] = 1
+[9999] = 6
+[9995] = 10000000 + last
+[9996] = 50050
+[9997] = left
+[9998] = 1
+[9999] = 5
+whole:
 if count == 0 goto directory
 if width == 8 goto pack_data
 q = 255

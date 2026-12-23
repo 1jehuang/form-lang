@@ -122,6 +122,9 @@ class RVBytes(unittest.TestCase):
 
     def test_mixed_execution(self):
         self.check_mutations({
+            'MixedPriceConfig': [('(x4 b01 b01 b01 b01)', '(x3 b01 b01 b01)', 'mpConfigFour')],
+            'RvPrice': [('k (rpPlus rpOne n) (rpPlus d t)',
+                         'k (rpPlus rpOne n) (rpPlus rpOne (rpPlus d t))', 'rpTransfer')],
             'MixedDenied': [
                 ('first (lt x ra)', 'first (lt ra x)', 'mvDenied'),
             ],
@@ -180,6 +183,7 @@ class RVBytes(unittest.TestCase):
             ('MixedRaw.form', 'rvOpPack h g f e d c b a', 'rvOpPack h g f e d c a b', 'emittedBytes'),
             ('MixedQuote.awk', '    mvSetup()', '    E[pos[20]+1]++; mvSetup()', 'part20'),
             ('check.sh', 'theorem compilerVerified :', 'theorem absent :', None),
+            ('check.sh', 'theorem compilerPriced :', 'theorem absent :', None),
             ('VectorBatch.form', 'c = c - b', 'c = c + b', 'exact_batch'),
         ]
         for name, old, new, theorem in cases:
@@ -188,7 +192,14 @@ class RVBytes(unittest.TestCase):
                 original = path.read_text()
                 self.assertEqual(original.count(old), 1)
                 try:
-                    path.write_text(original.replace(old, new))
+                    edited = original.replace(old, new)
+                    if old == 'theorem compilerVerified :':
+                        # Keep the dependent price proof well typed, without
+                        # renaming the required marker in the gate itself.
+                        use = '(mvBytes @payload) compilerVerified'
+                        self.assertEqual(edited.count(use), 1)
+                        edited = edited.replace(use, '(mvBytes @payload) absent')
+                    path.write_text(edited)
                     bad = run()
                 finally:
                     path.write_text(original)
@@ -196,7 +207,7 @@ class RVBytes(unittest.TestCase):
                 if theorem:
                     self.assertIn(f'declaration {theorem} failed type checking', bad.stderr)
                 else:
-                    self.assertIn('incomplete RVV proof: compilerVerified', bad.stderr)
+                    self.assertIn('incomplete RVV proof: ' + old.split()[1], bad.stderr)
 
         # An admitted payload is not authorization to publish a vector ELF.
         blocked = subprocess.run(['./form', '--kind', 'elf', root/'VectorBatch.form', self.obj],
@@ -222,7 +233,7 @@ class RVBytes(unittest.TestCase):
         quote.write_text(original.replace('payloadStarted', 'omitted'))
         self.check('incomplete RV64 proof: payloadStarted', machine=root)
         quote.write_text(original)
-        for stem, name in [('RvFromReset', 'rbFromReset'),
+        for stem, name in [('RvPrice', 'rvPriceChecked'), ('RvFromReset', 'rbFromReset'),
                            ('MonitorExecution', 'mtChecked'), ('MonitorFile', 'mtVerify')]:
             proof = root/f'{stem}.form'
             decl = proof.read_text()

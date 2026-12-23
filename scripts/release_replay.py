@@ -25,7 +25,7 @@ def replay_bundle(form, bundle, dest, spec, certificate, contract):
                   '--certificate', certificate]):
         result = subprocess.run([form.resolve(), *args], cwd=dest, env={}, timeout=240,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-        if result.returncode:
+        if result.returncode or b'checked sealedArchitecture by term' not in result.stdout.splitlines():
             raise AssertionError(f'{certificate} {args[0]}: {result.stdout[-1000:]!r}')
     if (dest / 'replay.zip').read_bytes() != bundle.read_bytes():
         raise AssertionError(f'{certificate}: isolated republication differs')

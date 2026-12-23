@@ -1,9 +1,23 @@
 import LinNorm
-import NatArith
+import NatArithLeaf
 import NativeFormat
-import Rv64Li
-import Rv64Lower
+import Rv64LiLeaf
+import Rv64LowerLeaf
 import NativeLiteralExpandDef
+import NativeLiteralFits
+import Native
+import Rv64EncLeaf
+import BinNatLeaf
+import Rv64LowLeaf
+import TsoBase
+import X64Isa
+import NatIntLeaf
+import NatLin
+import NatDivMod
+import RvInt
+import Rv64ModLeaf
+import Rv64SxLeaf
+import Rv64SemLeaf
 
 # Port of the expand half of FormLang/Stage2/NativeLiteralProof.lean: the
 # runtime field arithmetic `expand` of the register literal algorithm agrees
@@ -14,12 +28,10 @@ import NativeLiteralExpandDef
 # Stronger form: expand is generic in the rounding R and nle_expand_eq holds
 # for every R with R x = (x + 2048) / 4096 on x < 2^63 (NleRS). Lean's
 # rounded is nlpRounded, whose spec is NativeLiteralProof nlp_rounded_eq.
-# OPEN: the one-file instantiation R := nlpRounded. The union import closure
-# of NativeLiteralProof and Rv64Lower exceeds the 1 MiB limit, and the two
-# spellings of 2^63, 2048 and 4096 need small bridge lemmas.
+# The instantiation R := nlpRounded (Lean expand_eq) is proved in
+# NativeLiteralExpandRounded.form, with bridge lemmas nlr_k/nlr_h/nlr_63/nlr_m.
 
 # Lean view: a sign flag and a distance from 0 (positive) or -1 (negative).
-def nleView : Bit -> Nat -> Int := fun (neg : Bit) (x : Nat) => pick Int neg (negSucc x) (ofNat x)
 def nleP : Nat := pow2 c12
 def nleH : Nat := r6p r6n11
 theorem nle_hh : Eq Nat (add nleH nleH) nleP := eq_refl nleP
@@ -253,22 +265,7 @@ theorem nle_enc_u (d : Nat) (v : Int) (hd : Lt d (pow2 five)) : Eq Nat (lui d v)
       (lq_decide (lqa (lqm (lqa (lqm (lqv zero) (lqp five)) (lqv one)) (lqp seven)) (lqn o55))
         (lqa (lqa (lqn o55) (lqm (lqv one) (lqp seven))) (lqm (lqv zero) (lqp c12))) decide (nleEnv t d)))
 
-# ---------------------------------------------------------------------------
-# fits on a view (Lean fits_eq), generic in the bound P = 2^(w-1).
-theorem nle_and_yes : forall (b : Bit), Eq Bit (andB b yes) b := bitInd (fun (b : Bit) => Eq Bit (andB b yes) b) (eq_refl yes) (eq_refl no)
-def NleFQ : Nat -> Nat -> Nat -> Bit -> Prop := fun (P Q x : Nat) (neg : Bit) =>
-  Eq Bit (andB (ileb (subNN zero P) (nleView neg x)) (r6ltb (nleView neg x) (ofNat P))) (leb (succ x) P)
-theorem nle_fitsQ (Q x : Nat) : forall (neg : Bit), NleFQ (succ Q) Q x neg :=
-  bitInd (NleFQ (succ Q) Q x)
-    (@eq_trans Bit (andB (leb (add zero x) (add zero Q)) yes) (leb (add zero x) (add zero Q)) (leb x Q)
-      (nle_and_yes (leb (add zero x) (add zero Q)))
-      (@eq_subst Nat x (add zero x) (fun (a : Nat) => Eq Bit (leb a (add zero Q)) (leb x Q)) (@eq_symm Nat (add zero x) x (zero_add x))
-        (@eq_subst Nat Q (add zero Q) (fun (b : Nat) => Eq Bit (leb x b) (leb x Q)) (@eq_symm Nat (add zero Q) Q (zero_add Q)) (eq_refl (leb x Q)))))
-    (eq_refl (leb (succ x) (succ Q)))
-theorem nle_fits (w x : Nat) (neg : Bit) : Eq Bit (r6fits (nleView neg x) w) (leb (succ x) (r6p (pred w))) :=
-  @eq_subst Nat (succ (pred (r6p (pred w)))) (r6p (pred w)) (fun (P : Nat) => NleFQ P (pred P) x neg)
-    (succ_pred (r6p (pred w)) (r6p_pos (pred w))) (nle_fitsQ (pred (r6p (pred w))) x neg)
-
+# fits on a view (Lean fits_eq) is in NativeLiteralFits.
 # ---------------------------------------------------------------------------
 # Lean low, addLow, list append and the view bounds.
 def nleLow : Bit -> Nat -> Nat := nleLowG nleP
@@ -342,11 +339,6 @@ theorem nle_top_gen (P q : Nat) (h1 : Le one q) (hq : Lt q P) : forall (neg : Bi
       (succ_pred q h1)
       (nle_top_s P (pred q) (@eq_subst Nat q (succ (pred q)) (fun (z : Nat) => Lt z P) (@eq_symm Nat (succ (pred q)) q (succ_pred q h1)) hq)))
     (@and_right (Eq Nat (natDiv q P) zero) (Eq Nat (natMod q P) q) (mod_small q P hq))
-theorem nle_r6p_pow2 : forall (e : Nat), Eq Nat (r6p e) (pow2 e) :=
-  natInd (fun (e : Nat) => Eq Nat (r6p e) (pow2 e)) (eq_refl one)
-    (fun (e : Nat) (ih : Eq Nat (r6p e) (pow2 e)) =>
-      @eq_trans Nat (mul (r6p e) two) (add (r6p e) (r6p e)) (twice (pow2 e)) (r6_dbl (r6p e))
-        (@eq_congr Nat Nat (r6p e) (pow2 e) twice ih))
 theorem nle_H_lt : Lt r6H (pow2 (pred r6n32)) :=
   @eq_subst Nat (r6p (pred r6n32)) (pow2 (pred r6n32)) (fun (z : Nat) => Lt r6H z) (nle_r6p_pow2 (pred r6n32))
     (r6_lt_pow r6H r6n12 (pred r6n32)

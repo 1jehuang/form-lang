@@ -1,0 +1,62 @@
+import ProgramImage
+
+# Witnesses describe quoted syntax, not arbitrary inhabitants of ImageFold.
+def PrBits : Type3 := forall (W : Type2), (W -> W) -> (W -> W) -> W -> W
+def prBitsN : PrBits -> N := fun (x : PrBits) => x (Type1 -> N)
+  (fun (y : Type1 -> N) (u : Type1) => n0 (y u))
+  (fun (y : Type1 -> N) (u : Type1) => n1 (y u)) (fun (u : Type1) => nz) Type
+def prEmptyFold : ImageFold := fun (W : Type2) (I : Type3) (e f : W -> W) (z : W)
+  (row : W -> W -> W -> W -> I -> I) (end : I) => end
+def prRowFold : PrBits -> PrBits -> PrBits -> PrBits -> ImageFold -> ImageFold :=
+  fun (o d a b : PrBits) (t : ImageFold) (W : Type2) (I : Type3) (e f : W -> W) (z : W)
+    (row : W -> W -> W -> W -> I -> I) (end : I) =>
+    row (o W e f z) (d W e f z) (a W e f z) (b W e f z) (t W I e f z row end)
+theorem pr_decode_empty : Eq Program (prDecode prEmptyFold) prNil := eq_refl prNil
+theorem pr_decode_row (o d a b : PrBits) (t : ImageFold) :
+  Eq Program (prDecode (prRowFold o d a b t))
+    (prCons (prRow (prBitsN o) (prBitsN d) (prBitsN a) (prBitsN b)) (prDecode t)) :=
+  eq_refl (prDecode (prRowFold o d a b t))
+theorem pr_decode_witness (im raw : ImageFold)
+  (w : forall (P : ImageFold -> Prop), P raw -> P im) : Eq Program (prDecode im) (prDecode raw) :=
+  w (fun (x : ImageFold) => Eq Program (prDecode x) (prDecode raw)) (eq_refl (prDecode raw))
+
+theorem pr_row_eta : forall (r : ProgRow), Eq ProgRow r (prRow (prOp r) (prD r) (prA r) (prB r)) :=
+  prRowInd (fun (r : ProgRow) => Eq ProgRow r (prRow (prOp r) (prD r) (prA r) (prB r)))
+    (fun (o d a b : N) => eq_refl (prRow o d a b))
+theorem pr_get_nil (i : Nat) : Eq ProgFetch (prGet prNil i) prNone := eq_refl prNone
+theorem pr_get_head (r : ProgRow) (p : Program) : Eq ProgFetch (prGet (prCons r p) zero) (prSome r) := eq_refl (prSome r)
+theorem pr_get_tail (r : ProgRow) (p : Program) (i : Nat) : Eq ProgFetch (prGet (prCons r p) (succ i)) (prGet p i) := eq_refl (prGet p i)
+theorem pr_len_append (p q : Program) : Eq Nat (prLen (prAppend p q)) (add (prLen p) (prLen q)) :=
+  prInd (fun (t : Program) => Eq Nat (prLen (prAppend t q)) (add (prLen t) (prLen q)))
+    (@eq_symm Nat (add zero (prLen q)) (prLen q) (bn_nat_zero_add (prLen q)))
+    (fun (r : ProgRow) (t : Program) (ih : Eq Nat (prLen (prAppend t q)) (add (prLen t) (prLen q))) =>
+      @eq_trans Nat (succ (prLen (prAppend t q))) (succ (add (prLen t) (prLen q))) (add (succ (prLen t)) (prLen q))
+        (@eq_congr Nat Nat (prLen (prAppend t q)) (add (prLen t) (prLen q)) succ ih)
+        (@eq_symm Nat (add (succ (prLen t)) (prLen q)) (succ (add (prLen t) (prLen q))) (bn_nat_succ_add (prLen t) (prLen q)))) p
+theorem pr_get_append_right (p q : Program) (i : Nat) :
+  Eq ProgFetch (prGet (prAppend p q) (add (prLen p) i)) (prGet q i) :=
+  prInd (fun (t : Program) => Eq ProgFetch (prGet (prAppend t q) (add (prLen t) i)) (prGet q i))
+    (@eq_congr Nat ProgFetch (add zero i) i (prGet q) (bn_nat_zero_add i))
+    (fun (r : ProgRow) (t : Program) (ih : Eq ProgFetch (prGet (prAppend t q) (add (prLen t) i)) (prGet q i)) =>
+      @eq_trans ProgFetch (prGet (prCons r (prAppend t q)) (add (succ (prLen t)) i))
+        (prGet (prAppend t q) (add (prLen t) i)) (prGet q i)
+        (@eq_congr Nat ProgFetch (add (succ (prLen t)) i) (succ (add (prLen t) i))
+          (prGet (prCons r (prAppend t q))) (bn_nat_succ_add (prLen t) i)) ih) p
+
+theorem pr_get_append_left (p q : Program) : forall (i : Nat), Lt i (prLen p) ->
+  Eq ProgFetch (prGet (prAppend p q) i) (prGet p i) :=
+  prInd (fun (t : Program) => forall (i : Nat), Lt i (prLen t) -> Eq ProgFetch (prGet (prAppend t q) i) (prGet t i))
+    (fun (i : Nat) (h : Lt i zero) => holds_no h (Eq ProgFetch (prGet q i) prNone))
+    (fun (r : ProgRow) (t : Program)
+      (ih : forall (i : Nat), Lt i (prLen t) -> Eq ProgFetch (prGet (prAppend t q) i) (prGet t i)) =>
+      natInd (fun (i : Nat) => Lt i (succ (prLen t)) ->
+        Eq ProgFetch (prGet (prCons r (prAppend t q)) i) (prGet (prCons r t) i))
+        (fun (h : Lt zero (succ (prLen t))) => eq_refl (prSome r))
+        (fun (i : Nat) (prev : Lt i (succ (prLen t)) ->
+          Eq ProgFetch (prGet (prCons r (prAppend t q)) i) (prGet (prCons r t) i)) => ih i)) p
+
+theorem pr_append_assoc (p q u : Program) : Eq Program (prAppend (prAppend p q) u) (prAppend p (prAppend q u)) :=
+  prInd (fun (t : Program) => Eq Program (prAppend (prAppend t q) u) (prAppend t (prAppend q u)))
+    (eq_refl (prAppend q u))
+    (fun (r : ProgRow) (t : Program) (ih : Eq Program (prAppend (prAppend t q) u) (prAppend t (prAppend q u))) =>
+      @eq_congr Program Program (prAppend (prAppend t q) u) (prAppend t (prAppend q u)) (prCons r) ih) p

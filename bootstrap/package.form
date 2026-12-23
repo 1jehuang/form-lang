@@ -126,8 +126,8 @@ cursor = 1100000
 # Hash the exact widened bytes in one reusable high slot. The registry
 # stays there too, before the slot. Even with the full 6400000-byte host,
 # both fit before 26000000 and avoid file scratch and digest scratch.
-# Retain each validated file as whole packed words, not another expanded
-# image. 24 MiB / 8 plus 4096 possible partial words fits in 3190000 cells.
+# Keep the same packed file buffer through readback and extraction. 40 MiB
+# divided by eight plus 4096 partial words fits in 5250000 cells.
 data = 18840000
 packed = 26000000
 file:
@@ -188,7 +188,6 @@ if [9002] != 1 goto halt
 # A new manifest cannot override the running checker's release pins.
 index = 170
 pin:
-if index == 180 goto output_hash
 p = path
 q = [1000 + index]
 compare_path:
@@ -198,7 +197,12 @@ p = p + 1
 q = q + 1
 goto compare_path
 other_pin:
+if index == 470 goto output_hash
 index = index + 1
+if index == 180 goto seal
+goto pin
+seal:
+index = 470
 goto pin
 verify_pin:
 [75] = 643
@@ -245,14 +249,27 @@ p = p + 8
 after = after + 1
 goto round
 fits:
-if after > 29190000 goto halt
+if after > 31250000 goto halt
+# The command port checks BOTH addresses plus the byte count in words.
+# Even the last possible packed address has 2097152 words of headroom.
+# A full piece advances exactly 262144 packed words. Only the last may
+# end partway through a word.
 [9995] = packed
 [9996] = data
-[9997] = size
 [9998] = 1
+p = size
+pack_part:
+if p <= 2097152 goto pack_last
+[9997] = 2097152
 [9999] = 5
-# Address after relocation, disjoint from names and descriptors.
-[item + 1] = packed - 26000000 + 1710000
+[9995] = [9995] + 262144
+[9996] = [9996] + 2097152
+p = p - 2097152
+goto pack_part
+pack_last:
+[9997] = p
+[9999] = 5
+[item + 1] = packed
 [item + 2] = size
 packed = after
 if id == 680 goto pack_revision
@@ -272,7 +289,7 @@ goto file
 
 recorded:
 [75] = 643
-if [8813] != 10 goto halt
+if [8813] != 11 goto halt
 if cursor > 1710000 goto halt
 [7726] = 4
 [7786] = cursor
@@ -321,16 +338,9 @@ data = 1070000
 size = 65
 goto pack_file
 
-# While slots 40/42 run, the packed originals occupy [1710000,4900000),
-# tables [4900000,5100000), packed gzip [5100000,7590368), a 512 KiB
-# window + trailer at 7750000, and 24 MiB of tar [8350000,33515824).
+# Slots 40/42 use packed gzip [5100000,9818592), two 512 KiB windows
+# and packed tar [18000000,23242880), disjoint from all originals.
 retained:
-p = 0
-relocate:
-[1710000 + p] = [26000000 + p]
-p = p + 1
-if 26000000 + p < packed goto relocate
-
 # Decode into a different arena, compare every entry and run only the
 # decoded snapshot. Child cwd, output directory and scratch are private.
 [75] = 632
@@ -339,27 +349,13 @@ if [8801] != 1 goto halt
 [9999] = 42
 if [8803] != 1 goto halt
 # Slot 42 replaced every packed file with the bytes decoded from the wire.
-# The tar arena is dead. Move this snapshot back above file-service scratch
-# so the extraction child can safely reuse its expanded file buffer.
-p = 0
-restore:
-[26000000 + p] = [1710000 + p]
-p = p + 1
-if 26000000 + p < packed goto restore
 [75] = 633
 [9999] = 43
 if [8804] != 1 goto halt
 size = [8802]
 if size == 0 goto halt
-if size > 19922944 goto halt
-# Expand before invoking the dedicated writer, which can reuse the wire
-# area for independent readback. The extraction child cannot modify it.
-input = 13000000
-[9995] = input
-[9996] = 5100000
-[9997] = size
-[9998] = 1
-[9999] = 6
+if size > 37748736 goto halt
+input = 5100000
 goto publish
 
 # RAM monitor transport: sorted relative ASCII name, NUL, unmodified
@@ -430,6 +426,9 @@ publish:
 [50002] = input
 [50003] = size
 [50004] = 1
+if input != 5100000 goto write
+[50004] = 0
+write:
 [9999] = 20
 if [50005] != 1 goto halt
 [75] = 0

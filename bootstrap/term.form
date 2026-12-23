@@ -887,8 +887,9 @@ goto intern
 intern:
 if fuel <= [9932] goto exhausted
 fuel = fuel - 1
-if tag == 5 goto contract
-if tag != 4 goto bucket
+# Applications (tags 4 and 5) contract; every other tag goes to its bucket.
+if tag < 4 goto bucket
+if tag >= 6 goto bucket
 contract:
 if [a] != 3 goto iota
 # Beta contraction, also for redexes created deep inside a substitution.
@@ -1768,9 +1769,11 @@ rewrite:
 if fuel <= [9932] goto exhausted
 fuel = fuel - 1
 tag = [node]
-if sub == 2 goto eta_visit
-if sub == 3 goto eta_visit
-if sub == 4 goto nf_visit
+# Modes 2,3 (eta) and 4 (delta normal form) are below 5. A substituted
+# term is a node address, far above. One range test keeps the common
+# substitution and lift paths off the mode tests (no fuel, same branch).
+if sub < 5 goto rewrite_mode
+rewrite_plain:
 q = [node + 5]
 if q < 1048576 goto free_known
 q = q - 1048576
@@ -1778,6 +1781,10 @@ free_known:
 if q <= cut goto result
 if tag == 1 goto variable
 goto memo
+rewrite_mode:
+if sub == 4 goto nf_visit
+if sub >= 2 goto eta_visit
+goto rewrite_plain
 eta_visit:
 if tag < 2 goto result
 if tag >= 7 goto result
@@ -1935,6 +1942,8 @@ lift = 0
 memo_children:
 [k] = tag
 [k + 1] = [node + 2]
+# Modes 2 and 3 only; delta (4) and substitutions (addresses) traverse.
+if sub >= 4 goto children
 if sub == 2 goto eta_children
 if sub != 3 goto children
 if tag == 5 goto proof_child
@@ -1986,10 +1995,12 @@ p = [k - 4]
 sub = [k - 3]
 cut = [k - 2]
 lift = [k - 1]
-if sub == 3 goto right
-if sub == 4 goto right
-if [k - 5] == 4 goto right
-if [k - 5] == 5 goto right
+# Go right without a binder for modes 3,4 or tags 4,5, else raise cut.
+if sub < 5 goto left_mode
+left_tag:
+if [k - 5] < 4 goto left_cut
+if [k - 5] < 6 goto right
+left_cut:
 cut = cut + 1
 right:
 [k - 4] = node
@@ -1997,6 +2008,9 @@ node = p
 [k - 3] = 6
 k = k - 2
 goto rewrite
+left_mode:
+if sub >= 3 goto right
+goto left_tag
 
 right_done:
 k = k - 2
@@ -2008,25 +2022,11 @@ goto intern
 result:
 k = k - 1
 p = [k]
-if p == 1 goto with_sort
-if p == 2 goto with_local_type
-if p == 3 goto with_function_type
-if p == 4 goto with_result_type
-if p == 5 goto left_done
-if p == 6 goto right_done
-if p == 7 goto remember
-if p == 8 goto converted_left
-if p == 9 goto converted_right
-if p == 10 goto eta_left
-if p == 11 goto eta_right
-if p == 12 goto eta_drop
-if p == 13 goto proof_app
-if p == 14 goto projected_left
-if p == 15 goto projected_right
-if p == 16 goto iota_acc
-if p == 17 goto iota_hyp
-if p == 18 goto iota_index_substituted
-if p == 19 goto iota_index_applied
+# Continuation codes are disjoint constants, so testing them in any
+# order picks the same target. Two range tests put the traversal codes
+# 5..7 first. Code 0 returns to the action reader; others reject.
+if p < 8 goto result_low
+if p < 20 goto result_mid
 if p == 21 goto native_value
 if p == 23 goto recursor_value
 if p == 24 goto global_typed
@@ -2042,7 +2042,30 @@ if p == 35 goto memo_apply
 if p == 36 goto memo_reduced
 if p == 37 goto proposal_ready
 if p == 38 goto memo_resume
-if p != 0 goto reject
+goto reject
+result_mid:
+if p == 8 goto converted_left
+if p == 9 goto converted_right
+if p == 10 goto eta_left
+if p == 11 goto eta_right
+if p == 12 goto eta_drop
+if p == 13 goto proof_app
+if p == 14 goto projected_left
+if p == 15 goto projected_right
+if p == 16 goto iota_acc
+if p == 17 goto iota_hyp
+if p == 18 goto iota_index_substituted
+if p == 19 goto iota_index_applied
+goto reject
+result_low:
+if p == 5 goto left_done
+if p == 6 goto right_done
+if p == 7 goto remember
+if p == 4 goto with_result_type
+if p == 2 goto with_local_type
+if p == 3 goto with_function_type
+if p == 1 goto with_sort
+result_zero:
 [sp] = node
 sp = sp + 1
 goto read
@@ -4197,13 +4220,15 @@ iota_body:
 node = b
 lift = 0
 iota_major:
-if [node] == 8 goto iota_constructor
-if [node] < 4 goto bucket
-if [node] > 5 goto bucket
 # Spine walks are bounded by the finite term and must not spend fuel.
+# Applications (4, 5) continue; any other head is tested once below.
+if [node] < 4 goto bucket
+if [node] >= 6 goto iota_major_head
 node = [node + 1]
 lift = lift + 1
 goto iota_major
+iota_major_head:
+if [node] != 8 goto bucket
 iota_constructor:
 p = [node + 2]
 q = [p + 3]
@@ -4212,12 +4237,13 @@ if cut != lift goto bucket
 q = a
 cut = 0
 iota_spine:
-if [q] == 9 goto iota_head
 if [q] < 4 goto bucket
-if [q] > 5 goto bucket
+if [q] >= 6 goto iota_spine_head
 q = [q + 1]
 cut = cut + 1
 goto iota_spine
+iota_spine_head:
+if [q] != 9 goto bucket
 iota_head:
 node = [q + 1]
 if node != [p + 3] goto bucket

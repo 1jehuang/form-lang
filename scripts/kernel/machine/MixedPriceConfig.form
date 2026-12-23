@@ -1,0 +1,41 @@
+import MixedPrice
+
+# Unit tariff encoded by a tally byte per retirement. Specialize the
+# MPFold step to the actual four-word prefix, not its following VL gate.
+def mpTick (c : XTape) : XTape := xJoin (x1 b01) c
+
+theorem mpConfigFour (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (S : XTape -> XTape -> MVState W M R V H)
+    (more : forall (a : M) (q : R) (u : V) (d : H) (x y z p : W) (w : XTape) (op : MVStep),
+      RVRead W M R e a p w -> MVInsn w op -> forall (t c : XTape),
+      op W M R V H e g a q u d x y z p (S t c) -> S (xJoin w t) (mpTick c) a q u d x y z p)
+    (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) (tail : XTape)
+    (input : RVRead W M R e m pc (mvConfig tail)) :
+    (RVRead W M R e m (mvFourPC W M R e pc) tail ->
+      S xEmpty xEmpty m r v (mvStart W M R V H e g h) ra sp
+        (mvTest W M R V H e g (mvStart W M R V H e g h)) (mvFourPC W M R e pc)) ->
+    S (mvConfig xEmpty) (x4 b01 b01 b01 b01) m r v h ra sp tp pc :=
+  let u := mvStart W M R V H e g h; let p := mvFourPC W M R e pc;
+  let mask := rvLit W M R e (rvIVal b00 b02);
+  let enabled := mvHostEnable W V H g mask h;
+  let p1 := rvNext W M R e pc; let p2 := rvNext W M R e p1; let p3 := rvNext W M R e p2;
+  let w1 := x4 b13 b02 b00 b20; let w2 := x4 b73 b20 b02 b10;
+  let w3 := x4 b57 b72 b92 bcd; let w4 := x4 b13 b02 bc2 bff;
+  let t3 := xJoin w4 tail; let t2 := xJoin w3 t3; let t1 := xJoin w2 t2;
+  let c1 := mpTick xEmpty; let c2 := mpTick c1; let c3 := mpTick c2;
+  let z := S (mvConfig xEmpty) (mpTick c3) m r v h ra sp tp pc;
+  fun (next : RVRead W M R e m p tail ->
+      S xEmpty xEmpty m r v u ra sp (mvTest W M R V H e g u) p) =>
+    rvFetch W M R e m pc b13 b02 b00 b20 t1 input z
+      (fun (a : RVRead W M R e m pc w1) (i1 : RVRead W M R e m p1 t1) =>
+        rvFetch W M R e m p1 b73 b20 b02 b10 t2 i1 z
+          (fun (b : RVRead W M R e m p1 w2) (i2 : RVRead W M R e m p2 t2) =>
+            rvFetch W M R e m p2 b57 b72 b92 bcd t3 i2 z
+              (fun (c : RVRead W M R e m p2 w3) (i3 : RVRead W M R e m p3 t3) =>
+                rvFetch W M R e m p3 b13 b02 bc2 bff tail i3 z
+                  (fun (d : RVRead W M R e m p3 w4) (i4 : RVRead W M R e m p tail) =>
+                    more m r v h ra sp tp pc w1 mvDoLi a MVInsn_li (xJoin w2 (xJoin w3 w4)) c3
+                      (more m r v h ra sp mask p1 w2 mvDoEnable b MVInsn_enable (xJoin w3 w4) c2
+                        (more m r v enabled ra sp mask p2 w3 mvDoSet c MVInsn_set w4 c1
+                          (more m r v u ra sp (mvHostLength W V H g u) p3 w4 mvDoAdjust d MVInsn_adjust
+                            xEmpty xEmpty (next i4))))))))

@@ -1,0 +1,172 @@
+import ProgramBase
+import BinNeqLeaf
+
+# Removing high zeroes preserves the numerical interpretation.
+theorem prPushVal : forall (x : N), Eq Nat (val (prPush x)) (twice (val x)) :=
+  nInd (fun (x : N) => Eq Nat (val (prPush x)) (twice (val x))) (eq_refl zero)
+    (fun (x : N) (ih : Eq Nat (val (prPush x)) (twice (val x))) => eq_refl (val (n0 (n0 x))))
+    (fun (x : N) (ih : Eq Nat (val (prPush x)) (twice (val x))) => eq_refl (val (n0 (n1 x))))
+theorem prTrimVal : forall (x : N), Eq Nat (val (prTrim x)) (val x) :=
+  nInd (fun (x : N) => Eq Nat (val (prTrim x)) (val x)) (eq_refl zero)
+    (fun (x : N) (ih : Eq Nat (val (prTrim x)) (val x)) =>
+      @eq_trans Nat (val (prPush (prTrim x))) (twice (val (prTrim x))) (twice (val x)) (prPushVal (prTrim x))
+        (@eq_congr Nat Nat (val (prTrim x)) (val x) twice ih))
+    (fun (x : N) (ih : Eq Nat (val (prTrim x)) (val x)) =>
+      @eq_congr Nat Nat (val (prTrim x)) (val x) (fun (n : Nat) => succ (twice n)) ih)
+
+def PrFit : Nat -> N -> Prop := fun (k : Nat) (x : N) => LenOk k x -> Eq N (prTrim x) (prTrim (lowK k x))
+theorem prFitZero : forall (x : N), PrFit zero x :=
+  nInd (PrFit zero) (fun (h : Holds yes) => eq_refl nz)
+    (fun (x : N) (ih : PrFit zero x) (h : Holds no) => holds_no h (Eq N (prTrim (n0 x)) nz))
+    (fun (x : N) (ih : PrFit zero x) (h : Holds no) => holds_no h (Eq N (prTrim (n1 x)) nz))
+theorem prFit : forall (k : Nat) (x : N), PrFit k x :=
+  natInd (fun (k : Nat) => forall (x : N), PrFit k x) prFitZero
+    (fun (k : Nat) (ih : forall (x : N), PrFit k x) =>
+      nInd (PrFit (succ k))
+        (fun (h : LenOk (succ k) nz) => @eq_congr N N nz (prTrim (lowK k nz)) prPush (ih nz (len_shr nz k h)))
+        (fun (x : N) (u : PrFit (succ k) x) (h : LenOk (succ k) (n0 x)) =>
+          @eq_congr N N (prTrim x) (prTrim (lowK k x)) prPush (ih x (len_shr (n0 x) k h)))
+        (fun (x : N) (u : PrFit (succ k) x) (h : LenOk (succ k) (n1 x)) =>
+          @eq_congr N N (prTrim x) (prTrim (lowK k x)) n1 (ih x (len_shr (n1 x) k h))))
+theorem prChoose (x y : N) : forall (b : Bit), (Holds b -> Eq N (prTrim x) (prTrim y)) -> Eq N (prTrim (pick N b x y)) (prTrim y) :=
+  bitInd (fun (b : Bit) => (Holds b -> Eq N (prTrim x) (prTrim y)) -> Eq N (prTrim (pick N b x y)) (prTrim y))
+    (fun (h : Holds yes -> Eq N (prTrim x) (prTrim y)) => h holds_yes)
+    (fun (h : Holds no -> Eq N (prTrim x) (prTrim y)) => eq_refl (prTrim y))
+theorem prWordLow (x : N) : Eq N (prWord x) (prTrim (lowK pr64 x)) :=
+  prChoose x (lowK pr64 x) (leb (nlen x) pr64) (prFit pr64 x)
+
+# Equal numerical inputs have identical low bits, even with arbitrary padding.
+def PrLowEq : Nat -> Prop := fun (k : Nat) => forall (a b : N), Eq Nat (val a) (val b) -> Eq N (lowK k a) (lowK k b)
+theorem prLowEq : forall (k : Nat), PrLowEq k :=
+  natInd PrLowEq (fun (a b : N) (e : Eq Nat (val a) (val b)) => eq_refl nz)
+    (fun (k : Nat) (ih : PrLowEq k) (a b : N) (e : Eq Nat (val a) (val b)) =>
+      (fun (j : Eq TbPB (tbMkPB (low a) (val (shr a))) (tbMkPB (low b) (val (shr b)))) =>
+        @eq_subst Bit (low a) (low b) (fun (z : Bit) => Eq N (lowK (succ k) a) (ncons z (lowK k (shr b))))
+          (@eq_congr TbPB Bit (tbMkPB (low a) (val (shr a))) (tbMkPB (low b) (val (shr b))) tbPBB j)
+          (@eq_congr N N (lowK k (shr a)) (lowK k (shr b)) (ncons (low a))
+            (ih (shr a) (shr b) (@eq_congr TbPB Nat (tbMkPB (low a) (val (shr a))) (tbMkPB (low b) (val (shr b))) tbPBH j))))
+      (tb_bit_split_inj (low a) (low b) (val (shr a)) (val (shr b))
+        (@eq_trans Nat (add (bval (low a)) (twice (val (shr a)))) (val a) (add (bval (low b)) (twice (val (shr b))))
+          (@eq_symm Nat (val a) (add (bval (low a)) (twice (val (shr a)))) (val_split a))
+          (@eq_trans Nat (val a) (val b) (add (bval (low b)) (twice (val (shr b)))) e (val_split b)))))
+theorem prWordAlias (a b : N) (e : Eq Nat (val a) (val b)) : Eq N (prWord a) (prWord b) :=
+  @eq_trans N (prWord a) (prTrim (lowK pr64 a)) (prWord b) (prWordLow a)
+    (@eq_trans N (prTrim (lowK pr64 a)) (prTrim (lowK pr64 b)) (prWord b)
+      (@eq_congr N N (lowK pr64 a) (lowK pr64 b) prTrim (prLowEq pr64 a b e))
+      (@eq_symm N (prWord b) (prTrim (lowK pr64 b)) (prWordLow b)))
+theorem prWordVal (x : N) : Eq Nat (val (prWord x)) (val (lowK pr64 x)) :=
+  @eq_trans Nat (val (prWord x)) (val (prTrim (lowK pr64 x))) (val (lowK pr64 x))
+    (@eq_congr N Nat (prWord x) (prTrim (lowK pr64 x)) val (prWordLow x)) (prTrimVal (lowK pr64 x))
+theorem prWordFit (x : N) (h : LenOk pr64 x) : Eq N (prWord x) (prTrim x) :=
+  @eq_trans N (prWord x) (prTrim (lowK pr64 x)) (prTrim x) (prWordLow x)
+    (@eq_symm N (prTrim x) (prTrim (lowK pr64 x)) (prFit pr64 x h))
+theorem prWordIdem (x : N) : Eq N (prWord (prWord x)) (prWord x) :=
+  @eq_trans N (prWord (prWord x)) (prWord (lowK pr64 x)) (prWord x)
+    (prWordAlias (prWord x) (lowK pr64 x) (prWordVal x))
+    (@eq_trans N (prWord (lowK pr64 x)) (prTrim (lowK pr64 x)) (prWord x)
+      (prWordFit (lowK pr64 x) (lowK_len pr64 x)) (@eq_symm N (prWord x) (prTrim (lowK pr64 x)) (prWordLow x)))
+
+# Euclidean remainder certificate: strict bound plus explicit quotient.
+def PrSplit : Nat -> Nat -> Nat -> Nat -> Prop := fun (k n r q : Nat) => Eq Nat n (add r (mul (pow2 k) q))
+theorem prWordBelow (x : N) : Below (val (prWord x)) (pow2 pr64) :=
+  @eq_subst Nat (val (lowK pr64 x)) (val (prWord x)) (fun (r : Nat) => Below r (pow2 pr64))
+    (@eq_symm Nat (val (prWord x)) (val (lowK pr64 x)) (prWordVal x)) (lowK_below pr64 x)
+theorem prWordSplit (x : N) : PrSplit pr64 (val x) (val (prWord x)) (val (shrK pr64 x)) :=
+  @eq_subst Nat (val (lowK pr64 x)) (val (prWord x)) (fun (r : Nat) => PrSplit pr64 (val x) r (val (shrK pr64 x)))
+    (@eq_symm Nat (val (prWord x)) (val (lowK pr64 x)) (prWordVal x)) (split_sound pr64 x)
+theorem prAddSplit (a b : N) : PrSplit pr64 (add (val (prWord a)) (val (prWord b))) (val (prAdd a b))
+    (val (shrK pr64 (nadd (prWord a) (prWord b)))) :=
+  @eq_subst Nat (val (nadd (prWord a) (prWord b))) (add (val (prWord a)) (val (prWord b)))
+    (fun (n : Nat) => PrSplit pr64 n (val (prAdd a b)) (val (shrK pr64 (nadd (prWord a) (prWord b)))))
+    (nadd_sound (prWord a) (prWord b)) (prWordSplit (nadd (prWord a) (prWord b)))
+theorem prAddBelow (a b : N) : Below (val (prAdd a b)) (pow2 pr64) := prWordBelow (nadd (prWord a) (prWord b))
+
+# An already bounded dividend cannot have a positive quotient.
+theorem prImpossible (n d j : Nat) (h : Eq Nat n (add d (add n (succ j)))) : Falsity :=
+  nat_succ_ne_zero (add d j) (nat_add_cancel n (add d (succ j)) zero
+    (@eq_trans Nat (add (add d (succ j)) n) (add d (add (succ j) n)) (add zero n)
+      (bn_nat_add_assoc d (succ j) n)
+      (@eq_trans Nat (add d (add (succ j) n)) (add d (add n (succ j))) (add zero n)
+        (@eq_congr Nat Nat (add (succ j) n) (add n (succ j)) (add d) (bn_nat_add_comm (succ j) n))
+        (@eq_symm Nat (add zero n) (add d (add n (succ j)))
+          (@eq_trans Nat (add zero n) n (add d (add n (succ j))) (bn_nat_zero_add n) h)))))
+theorem prNoWrap (n r p : Nat) (h : Below n p) : forall (q : Nat), Eq Nat n (add r (mul p q)) -> Eq Nat r n :=
+  natInd (fun (q : Nat) => Eq Nat n (add r (mul p q)) -> Eq Nat r n)
+    (fun (e : Eq Nat n r) => @eq_symm Nat n r e)
+    (fun (q : Nat) (ih : Eq Nat n (add r (mul p q)) -> Eq Nat r n) (e : Eq Nat n (add r (add (mul p q) p))) =>
+      h (Eq Nat r n) (fun (j : Nat) (ej : Eq Nat p (add n (succ j))) =>
+        prImpossible n (add r (mul p q)) j
+          (@eq_subst Nat p (add n (succ j)) (fun (z : Nat) => Eq Nat n (add (add r (mul p q)) z)) ej
+            (@eq_trans Nat n (add r (add (mul p q) p)) (add (add r (mul p q)) p) e
+              (@eq_symm Nat (add (add r (mul p q)) p) (add r (add (mul p q) p)) (bn_nat_add_assoc r (mul p q) p)))) (Eq Nat r n)))
+theorem prBelowTail (m n p : Nat) (h : Below (add m n) p) : Below n p :=
+  h (Below n p) (fun (j : Nat) (e : Eq Nat p (add (add m n) (succ j))) =>
+    ex_intro (fun (u : Nat) => Eq Nat p (add n (succ u))) (add m j)
+      (@eq_trans Nat p (add (add m n) (succ j)) (add n (succ (add m j))) e
+        (@eq_trans Nat (add (add m n) (succ j)) (add (add n m) (succ j)) (add n (succ (add m j)))
+          (@eq_congr Nat Nat (add m n) (add n m) (fun (v : Nat) => add v (succ j)) (bn_nat_add_comm m n))
+          (bn_nat_add_assoc n m (succ j)))))
+theorem prSubBound (a b p : Nat) (h : Below a p) : Below (natSub a b) p :=
+  dich a b (Below (natSub a b) p)
+    (fun (l : Ex Nat (fun (j : Nat) => Eq Nat b (add a j))) => l (Below (natSub a b) p)
+      (fun (j : Nat) (e : Eq Nat b (add a j)) => @eq_subst Nat (add a j) b (fun (v : Nat) => Below (natSub a v) p)
+        (@eq_symm Nat b (add a j) e) (@eq_subst Nat zero (natSub a (add a j)) (fun (v : Nat) => Below v p)
+          (@eq_symm Nat (natSub a (add a j)) zero (sub_le_zero a j)) (prBelowTail a zero p h))))
+    (fun (g : Ex Nat (fun (j : Nat) => Eq Nat a (add b (succ j)))) => g (Below (natSub a b) p)
+      (fun (j : Nat) (e : Eq Nat a (add b (succ j))) => @eq_subst Nat (add b (succ j)) a (fun (v : Nat) => Below (natSub v b) p)
+        (@eq_symm Nat a (add b (succ j)) e) (@eq_subst Nat (succ j) (natSub (add b (succ j)) b) (fun (v : Nat) => Below v p)
+          (@eq_symm Nat (natSub (add b (succ j)) b) (succ j) (add_sub_left b (succ j)))
+          (prBelowTail b (succ j) p (@eq_subst Nat a (add b (succ j)) (fun (v : Nat) => Below v p) e h)))))
+theorem prSubSound (a b : N) : Eq Nat (val (prSub a b)) (natSub (val (prWord a)) (val (prWord b))) :=
+  prNoWrap (natSub (val (prWord a)) (val (prWord b))) (val (prSub a b)) (pow2 pr64)
+    (prSubBound (val (prWord a)) (val (prWord b)) (pow2 pr64) (prWordBelow a))
+    (val (shrK pr64 (nsub (prWord a) (prWord b))))
+    (@eq_subst Nat (val (nsub (prWord a) (prWord b))) (natSub (val (prWord a)) (val (prWord b)))
+      (fun (n : Nat) => PrSplit pr64 n (val (prSub a b)) (val (shrK pr64 (nsub (prWord a) (prWord b)))))
+      (nsub_sound (prWord a) (prWord b)) (prWordSplit (nsub (prWord a) (prWord b))))
+
+theorem prPushLen (k : Nat) (x : N) (h : LenOk k x) : LenOk (succ k) (prPush x) :=
+  bitInd (fun (b : Bit) => LenOk (succ k) (pick N b nz (n0 x))) holds_yes (len_cons k x h no) (isZero (nlen x))
+theorem prTrimConsLen (k : Nat) (x : N) (h : LenOk k (prTrim x)) : forall (b : Bit), LenOk (succ k) (prTrim (ncons b x)) :=
+  bitInd (fun (b : Bit) => LenOk (succ k) (prTrim (ncons b x))) (len_cons k (prTrim x) h yes) (prPushLen k (prTrim x) h)
+theorem prTrimLowLen : forall (k : Nat) (x : N), LenOk k (prTrim (lowK k x)) :=
+  natInd (fun (k : Nat) => forall (x : N), LenOk k (prTrim (lowK k x))) (fun (x : N) => holds_yes)
+    (fun (k : Nat) (ih : forall (x : N), LenOk k (prTrim (lowK k x))) (x : N) =>
+      prTrimConsLen k (lowK k (shr x)) (ih (shr x)) (low x))
+theorem prWordLen (x : N) : LenOk pr64 (prWord x) :=
+  @eq_subst N (prTrim (lowK pr64 x)) (prWord x) (LenOk pr64)
+    (@eq_symm N (prWord x) (prTrim (lowK pr64 x)) (prWordLow x)) (prTrimLowLen pr64 x)
+theorem prWordTrim (x : N) : Eq N (prTrim (prWord x)) (prWord x) :=
+  @eq_trans N (prTrim (prWord x)) (prWord (prWord x)) (prWord x)
+    (@eq_symm N (prWord (prWord x)) (prTrim (prWord x)) (prWordFit (prWord x) (prWordLen x))) (prWordIdem x)
+
+# Arbitrary initial banks. A miss is tested on normalized keys, not raw syntax.
+theorem prWriteHit (x y : N) (b : Bit) (h : Holds b) : Eq N (prWord (pick N b (prWord x) y)) (prWord x) :=
+  @eq_subst Bit yes b (fun (z : Bit) => Eq N (prWord (pick N z (prWord x) y)) (prWord x))
+    (@eq_symm Bit b yes h) (prWordIdem x)
+theorem prWriteMiss (x y : N) (b : Bit) (h : Eq Bit b no) : Eq N (pick N b (prWord x) y) y :=
+  @eq_subst Bit no b (fun (z : Bit) => Eq N (pick N z (prWord x) y) y) (@eq_symm Bit b no h) (eq_refl y)
+theorem prSetHit (s : ProgState) (i : Nat) (x : N) : Eq N (prRead (prSet s i x) i) (prWord x) :=
+  prWriteHit x (prRegs s i) (beq i i) (beq_refl i)
+theorem prSetRawMiss (s : ProgState) (i j : Nat) (x : N) (h : Eq Bit (beq i j) no) : Eq N (prRegs (prSet s i x) j) (prRegs s j) :=
+  prWriteMiss x (prRegs s j) (beq i j) h
+theorem prSetMiss (s : ProgState) (i j : Nat) (x : N) (h : Eq Bit (beq i j) no) : Eq N (prRead (prSet s i x) j) (prRead s j) :=
+  @eq_congr N N (prRegs (prSet s i x) j) (prRegs s j) prWord (prSetRawMiss s i j x h)
+theorem prLoadAlias (s : ProgState) (p q : N) (e : Eq Nat (val p) (val q)) : Eq N (prLoad s p) (prLoad s q) :=
+  @eq_congr N N (prWord p) (prWord q) (fun (z : N) => prWord (prMem s z)) (prWordAlias p q e)
+theorem prStoreAlias (s : ProgState) (p q x : N) (e : Eq Nat (val (prWord p)) (val (prWord q))) : Eq N (prLoad (prStore s p x) q) (prWord x) :=
+  prWriteHit x (prMem s (prWord q)) (neq (prWord p) (prWord q)) (tb_neq_complete (prWord p) (prWord q) e)
+theorem prStoreHit (s : ProgState) (p x : N) : Eq N (prLoad (prStore s p x) p) (prWord x) :=
+  prStoreAlias s p p x (eq_refl (val (prWord p)))
+theorem prStorePadded (s : ProgState) (p q x : N) (e : Eq Nat (val p) (val q)) : Eq N (prLoad (prStore s p x) q) (prWord x) :=
+  prStoreAlias s p q x (@eq_congr N Nat (prWord p) (prWord q) val (prWordAlias p q e))
+theorem prStoreRawMiss (s : ProgState) (p q x : N) (h : Eq Bit (neq (prWord p) q) no) : Eq N (prMem (prStore s p x) q) (prMem s q) :=
+  prWriteMiss x (prMem s q) (neq (prWord p) q) h
+theorem prStoreMiss (s : ProgState) (p q x : N) (h : Eq Bit (neq (prWord p) (prWord q)) no) : Eq N (prLoad (prStore s p x) q) (prLoad s q) :=
+  @eq_congr N N (prMem (prStore s p x) (prWord q)) (prMem s (prWord q)) prWord (prStoreRawMiss s p (prWord q) x h)
+theorem prSetMem (s : ProgState) (i : Nat) (x : N) : Eq (N -> N) (prMem (prSet s i x)) (prMem s) := eq_refl (prMem s)
+theorem prStoreRegs (s : ProgState) (p x : N) : Eq (Nat -> N) (prRegs (prStore s p x)) (prRegs s) := eq_refl (prRegs s)
+theorem prSetVec (s : ProgState) (i : Nat) (x : N) : Eq (Nat -> Nat -> N) (prVec (prSet s i x)) (prVec s) := eq_refl (prVec s)
+theorem prStoreVec (s : ProgState) (p x : N) : Eq (Nat -> Nat -> N) (prVec (prStore s p x)) (prVec s) := eq_refl (prVec s)
+theorem prSetCount (s : ProgState) (i : Nat) (x : N) : Eq Nat (prCount (prSet s i x)) (prCount s) := eq_refl (prCount s)
+theorem prStoreCount (s : ProgState) (p x : N) : Eq Nat (prCount (prStore s p x)) (prCount s) := eq_refl (prCount s)

@@ -1,0 +1,110 @@
+import RvProduct
+
+# Unary counts as iterators. Each visit adds one row and the number of
+# four-byte words in its own expansion. Payload only, excluding ECALL.
+def RPCount : Type2 := forall (T : Type1), (T -> T) -> T -> T
+def rpZero : RPCount := fun (T : Type1) (f : T -> T) (z : T) => z
+def rpOne : RPCount := fun (T : Type1) (f : T -> T) (z : T) => f z
+def rpPlus (a b : RPCount) : RPCount := fun (T : Type1) (f : T -> T) (z : T) => a T f (b T f z)
+def RPExact (b : XTape) (n : RPCount) : Prop := forall (T : Type1) (f : T -> T) (z : T),
+  RVSame T (b T (fun (x : XByte) => f) z) (n T (fun (y : T) => f (f (f (f y)))) z)
+
+theorem rpAdd (a b : XTape) (i j : RPCount) (h : RPExact a i) (g : RPExact b j) :
+    RPExact (xJoin a b) (rpPlus i j) :=
+  fun (T : Type1) (f : T -> T) (z : T) (P : T -> Prop) (p : P ((xJoin a b) T (fun (x : XByte) => f) z)) =>
+    h T f (j T (fun (y : T) => f (f (f (f y)))) z) P
+      (g T f z (fun (t : T) => P (a T (fun (x : XByte) => f) t)) p)
+
+def RPWidth (a b c : XTape) : Prop := forall (Z : Prop), (forall (n : RPCount), RPExact b n -> Z) -> Z
+theorem rpWidth (a b c : XTape) (span : RVSpan a b c) : RPWidth a b c :=
+  span RPWidth
+    (fun (i j : XTape) (p q r s : XByte) (fit : OCompact i) (step : OPlus i (oShort b04) j)
+        (Z : Prop) (k : forall (n : RPCount), RPExact (x4 p q r s) n -> Z) =>
+      k rpOne (fun (T : Type1) (f : T -> T) (z : T) (P : T -> Prop) (v : P (f (f (f (f z))))) => v))
+    (fun (i j k a b : XTape) (l : RPWidth i a j) (r : RPWidth j b k)
+        (Z : Prop) (out : forall (n : RPCount), RPExact (xJoin a b) n -> Z) =>
+      l Z (fun (x : RPCount) (h : RPExact a x) => r Z (fun (y : RPCount) (g : RPExact b y) =>
+        out (rpPlus x y) (rpAdd a b x y h g))))
+
+# Replay with indices, retaining the same transitions including non-fallthroughs.
+def RPPath (W M R : Type1) : Type2 := RPCount -> RPCount -> RVWalk W M R
+def RPGo (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (l : RVSheet) (s : RPPath W M R) : Prop :=
+  forall (i a c x b : XTape) (u : RVAction) (m : M) (r : R) (tail : XTape) (m1 : M) (r1 : R) (v : W)
+        (d n t : RPCount), l i a c x b u -> RVDone W M R e loc u m r (loc a) (loc c) m1 r1 v ->
+      RVSafe W M R e zone m m1 -> RPExact b d -> s n t tail m1 r1 v ->
+      s (rpPlus rpOne n) (rpPlus d t) (xJoin b tail) m r (loc a)
+def RPBill (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (l : RVSheet) (goal : M -> R -> W -> Prop) (rows words : RPCount) (trace : XTape) (m : M) (r : R) (pc : W) : Prop :=
+  forall (s : RPPath W M R),
+    (forall (a : M) (q : R) (v : W), goal a q v -> s rpZero rpZero xEmpty a q v) ->
+    RPGo W M R e zone loc l s -> s rows words trace m r pc
+
+def RPResult (W M R : Type1) (bill : RPPath W M R) : RVWalk W M R :=
+  fun (b : XTape) (m : M) (r : R) (pc : W) => forall (Z : Prop),
+    (forall (n t : RPCount), bill n t b m r pc -> RPExact b t -> Z) -> Z
+
+theorem rpTransfer (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+    (l : RVSheet) (goal : M -> R -> W -> Prop) (trace : XTape) (m : M) (r : R) (pc : W)
+    (ok : RVEnough l) (src : RVSource W M R e zone loc l goal trace m r pc) :
+    RPResult W M R (RPBill W M R e zone loc l goal) trace m r pc :=
+  let B := RPBill W M R e zone loc l goal;
+  let A := RPResult W M R B;
+  let base := fun (s : RPPath W M R) => forall (a : M) (q : R) (v : W), goal a q v -> s rpZero rpZero xEmpty a q v;
+  src A
+    (fun (a : M) (q : R) (v : W) (done : goal a q v) (Z : Prop)
+        (k : forall (n t : RPCount), B n t xEmpty a q v -> RPExact xEmpty t -> Z) =>
+      k rpZero rpZero (fun (s : RPPath W M R) (z : base s) (g : RPGo W M R e zone loc l s) => z a q v done)
+        (fun (T : Type1) (f : T -> T) (x : T) (P : T -> Prop) (p : P x) => p))
+    (fun (i a c x b : XTape) (u : RVAction) (m : M) (r : R) (tail : XTape) (m1 : M) (r1 : R) (v : W)
+        (at : l i a c x b u) (move : RVDone W M R e loc u m r (loc a) (loc c) m1 r1 v)
+        (safe : RVSafe W M R e zone m m1) (ih : A tail m1 r1 v) (Z : Prop)
+        (k : forall (n t : RPCount), B n t (xJoin b tail) m r (loc a) -> RPExact (xJoin b tail) t -> Z) =>
+      ok i a c x b u at Z (fun (meaning : RVMeaning a b u) (span : RVSpan a b c) =>
+        rpWidth a b c span Z (fun (d : RPCount) (price : RPExact b d) =>
+          ih Z (fun (n t : RPCount) (rest : B n t tail m1 r1 v) (eq : RPExact tail t) =>
+            k (rpPlus rpOne n) (rpPlus d t)
+              (fun (s : RPPath W M R) (z : base s) (g : RPGo W M R e zone loc l s) =>
+                g i a c x b u m r tail m1 r1 v d n t at move safe price (rest s z g))
+              (rpAdd b tail d t price eq)))))
+
+def RPCosted (start finish text : XTape) (l : RVSheet) : Prop :=
+  forall (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W),
+    RVLaws W M R e -> RVAddress W (rvInc W M R e) loc -> RVRelative W M R e loc ->
+    RVContains W (rvInc W M R e) zone (loc start) text ->
+    forall (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape),
+      RVRead W M R e m (loc start) text -> RVSource W M R e zone loc l goal trace m r (loc start) ->
+      XPairP (RPResult W M R (RPBill W M R e zone loc l goal) trace m r (loc start))
+        (RVSteps W M R e (RVReached W M R e (loc start) (loc finish) text goal) trace m r tp (loc start))
+
+theorem rpExecute (start finish text : XTape) (l : RVSheet) (all : RVGround start finish text l)
+    (runs : RVExecutes start finish text l) : RPCosted start finish text l :=
+  all (RPCosted start finish text l)
+    (fun (finite : XFiniteTape text) (ok : RVEnough l) (cover : RVLayout start finish text l)
+        (W M R : Type1) (e : RVWorld W M R) (zone : W -> Prop) (loc : XTape -> W)
+        (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc)
+        (rel : RVRelative W M R e loc) (inside : RVContains W (rvInc W M R e) zone (loc start) text)
+        (m : M) (r : R) (tp : W) (goal : M -> R -> W -> Prop) (trace : XTape)
+        (read : RVRead W M R e m (loc start) text)
+        (src : RVSource W M R e zone loc l goal trace m r (loc start))
+        (Z : Prop) (k : RPResult W M R (RPBill W M R e zone loc l goal) trace m r (loc start) ->
+          RVSteps W M R e (RVReached W M R e (loc start) (loc finish) text goal) trace m r tp (loc start) -> Z) =>
+      k (rpTransfer W M R e zone loc l goal trace m r (loc start) ok src)
+        (runs W M R e zone loc law addr rel inside m r tp goal trace read src))
+
+inductive RPArtifact : XTape -> XTape -> XTape -> Prop where
+  | made (lab : OLayout) (n wire body : XTape) (g : RVAddRows)
+      (fit : OCompact n) (entry : RVFirst (lab (oShort b00)))
+      (rows : RVChunk lab n (oShort b00) n wire body g)
+      (cost : RPCosted (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil)) :
+      RPArtifact n wire (xJoin body rvEcall)
+
+theorem rvPriceChecked (n wire text : XTape) (checked : RVChecked n wire text) : RPArtifact n wire text :=
+  rvChecked n wire text checked RPArtifact
+    (fun (lab : OLayout) (n wire body : XTape) (g : RVAddRows)
+      (fit : OCompact n) (entry : RVFirst (lab (oShort b00)))
+      (rows : RVChunk lab n (oShort b00) n wire body g)
+      (all : RVGround (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil))
+      (runs : RVExecutes (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil)) =>
+      RPArtifact_made lab n wire body g fit entry rows
+        (rpExecute (oShort b00) (lab n) (xJoin body rvEcall) (g rvNil) all runs))

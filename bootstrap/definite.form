@@ -259,6 +259,19 @@ reflected:
 [16717] = 0
 fuel = 131072
 segment:
+# 16719 selects the entry or cut specification. An inline group starts
+# with a forward link, not a byte. Host 63 will put that entire group
+# before the original declarations so their proofs can use ArchRun.
+[16719] = [16717]
+if [16719] != 0 goto spec
+[16719] = flow
+spec:
+[16724] = 0
+if [[[16719]]] != 58 goto reset
+if dst >= 13786432 goto halt
+[16724] = dst
+dst = dst + 1
+reset:
 # Count currently bound values per slot. A cut resets the environment;
 # arbitrary labels may not read a value carried by some other path.
 p = 15340000
@@ -269,9 +282,9 @@ if p <= 15340120 goto clear_slots
 phase = 0
 id = 928
 goto template
-# Exactly the same binder spine in the signature and the lambda. The
-# per-procedure suffix consists of calls (each curried at its actual
-# arity), global addresses and then the procedure arguments.
+# The same binder spine in signature (0), legacy body (1), inline
+# specification (2), and charged type/body (3/4). Only 3 and 4 receive
+# the tick handler. Calls, cuts, globals and live values follow in order.
 resume:
 if id == 986 goto argument_type
 if id == 987 goto next_cut
@@ -279,6 +292,9 @@ if id == 988 goto carry
 if id == 989 goto carry
 if id == 990 goto pop_path
 if id >= 940 goto continuation
+if id == 865 goto answer
+if id == 866 goto effects
+if id == 867 goto newline
 if id <= 929 goto fixed
 if id == 930 goto handlers
 if id == 931 goto argument_type
@@ -287,17 +303,32 @@ if id == 933 goto next_handler
 if id == 934 goto next_global
 if id == 935 goto next_parameter
 if id == 937 goto entry
+newline:
 if dst >= 13786432 goto halt
 [dst] = 10
 dst = dst + 1
 if id == 938 goto committed
+if id == 867 goto compare
+if [16724] != 0 goto independent
 phase = 1
 id = 929
 goto template
+independent:
+phase = 2
+id = 862
+goto template
 fixed:
+id = 865
+goto template
+answer:
+if phase < 3 goto effects
+id = 866
+goto template
+effects:
 id = 930
 goto template
 handlers:
+[16723] = 0
 edge = [rec + 14]
 handler:
 if edge == [rec + 15] goto cuts
@@ -322,6 +353,7 @@ next_handler:
 edge = edge + 2
 goto handler
 cuts:
+[16723] = 0
 edge = [flow + 5]
 cut_handler:
 if edge == [flow + 6] goto globals
@@ -333,6 +365,7 @@ next_cut:
 edge = [edge + 4]
 goto cut_handler
 globals:
+[16723] = 0
 edge = [flow + 2]
 global:
 if edge == [flow + 3] goto parameters
@@ -344,6 +377,7 @@ next_global:
 edge = edge + 2
 goto global
 parameters:
+[16723] = 0
 slot = 0
 edge = [16717]
 node = edge + 7
@@ -359,14 +393,44 @@ if node == [edge + 4] goto ready
 slot = [node + 2]
 [16718] = node + 3
 bind_parameter:
-if phase == 0 goto print_parameter
+if phase == 1 goto mark
+if phase != 4 goto print_parameter
+mark:
 if [15340000 + slot] != 0 goto halt
 [15340000 + slot] = 1
 print_parameter:
 id = 935
 goto template
 ready:
-id = 936 + phase
+id = 936
+if phase == 0 goto template
+id = 937
+if phase != 3 goto template
+phase = 4
+id = 864
+goto template
+
+# Only the colon's right hand side is supplied by the author. The
+# compiler binds its arguments; neither the body nor imports are in
+# scope here. The checked, balanced span ends immediately before LF.
+inline_result:
+node = [[16719]] + 2
+key = [[16719] + 1]
+if node >= key goto halt
+if dst + key - node + 4 > 13786432 goto halt
+[dst] = 32
+[dst + 1] = 40
+dst = dst + 2
+copy_result:
+[dst] = [node]
+dst = dst + 1
+node = node + 1
+if node < key goto copy_result
+[dst] = 41
+[dst + 1] = 10
+dst = dst + 2
+phase = 3
+id = 863
 goto template
 
 # Expand a tree of lexical continuations. At a join, each predecessor
@@ -374,10 +438,15 @@ goto template
 # a loop, never permission to assume an arbitrary recursive hypothesis.
 # Bound the walk separately from the text, even for chains of gotos.
 entry:
+if phase == 2 goto inline_result
 top = 15200000
 p = 7400000
 edge = [16717]
-if edge == 0 goto visit
+if edge != 0 goto residual
+if phase != 4 goto visit
+n = [flow + 7]
+goto ticks
+residual:
 p = [edge + 5]
 p = [p + 2]
 visit:
@@ -399,6 +468,23 @@ top = top + 3
 op = [data]
 slot = [p + 1]
 limit = data + 4
+if phase != 4 goto action
+n = [data + 21]
+[top - 1] = n
+# One tick per actual instruction *in this path*, never a static sum
+# of both arms. Application of a cut starts after the prologue.
+ticks:
+if n == 0 goto charged
+if dst + 3 > 13786432 goto halt
+[dst] = 32
+[dst + 1] = 40
+[dst + 2] = 116
+dst = dst + 3
+n = n - 1
+goto ticks
+charged:
+if top == 15200000 goto visit
+action:
 if op == 770 goto fall
 if op == 771 goto taken
 id = 170 + op
@@ -419,7 +505,7 @@ if slot == 0 goto no_binding
 [15340000 + slot] = [15340000 + slot] + 1
 [data + 20] = slot
 no_binding:
-[top - 1] = 1
+[top - 1] = [top - 1] + 1
 if op <= 779 goto choice
 if op == 787 goto cps
 if op == 788 goto cps
@@ -427,7 +513,7 @@ if op < 795 goto fall
 if op <= 798 goto cps
 if op < 809 goto fall
 cps:
-[top - 1] = 2
+[top - 1] = [top - 1] + 1
 fall:
 p = [p + 2]
 goto visit
@@ -482,12 +568,30 @@ dst = dst + 1
 n = n - 1
 goto close_expr
 finish_flow:
+if phase != 4 goto terminated
+if [16717] != 0 goto terminated
+n = [flow + 7]
+prologue:
+if n == 0 goto terminated
+if dst >= 13786432 goto halt
+[dst] = 41
+dst = dst + 1
+n = n - 1
+goto prologue
+terminated:
 if dst >= 13786432 goto halt
 [dst] = 10
 dst = dst + 1
+if phase != 4 goto compare
+id = 867
+goto template
+compare:
 id = 938
 goto template
 committed:
+if [16724] == 0 goto next_segment
+[[16724]] = dst
+next_segment:
 edge = [16717]
 if edge != 0 goto after_cut
 edge = [flow + 5]
@@ -539,12 +643,11 @@ node = [rec]
 key = [rec + 1]
 goto field
 plan_name:
-node = [flow]
-key = [flow + 1]
-val = [16717]
-if val == 0 goto field
-node = [val]
-key = [val + 1]
+node = [[16719]]
+key = [[16719] + 1]
+if [16724] == 0 goto field
+node = [1868]
+key = node + [2868]
 field:
 if node == key goto suffix
 if dst >= 13786432 goto halt
@@ -553,6 +656,11 @@ dst = dst + 1
 node = node + 1
 goto field
 suffix:
+if ch != 37 goto named_suffix
+if [16724] == 0 goto character
+ch = 64
+goto function_name
+named_suffix:
 if ch != 64 goto character
 val = [16717]
 if val == 0 goto character
@@ -577,6 +685,11 @@ dst = dst + 1
 goto number
 slot_number:
 val = slot
+if phase != 2 goto number
+# Independent names do not expose frame slots or variable-width record
+# offsets. The nth argument of each kind is xN, gN, cN or jN (one based).
+val = [16723] + 1
+[16723] = val
 goto number
 handler_number:
 val = [data + 1]
@@ -591,6 +704,11 @@ key = [node] + [node]
 node = node + 1
 [node] = key + key + key + key + key
 if node < 17505 goto places
+if phase != 2 goto place
+trim:
+if val >= [node] goto place
+node = node - 1
+goto trim
 place:
 digit = 48
 subtract:

@@ -1,0 +1,305 @@
+# Port of the safety half of FormLang/Stage2/NativePatchProof.lean onto the
+# FrontSafeLink dynamic-safety predicate fslOK / FslRun (the Form port of
+# SafeLink): start_safe, scatter_safe, accept_safe, patch_ok, patch_safe.
+# Lean's OK/lrun are fslOK/fmRun, Run is FslRun, 0x1200 is fslLo and
+# Resource.memoryEnd is fslEnd. Powers 2^31, 2^64 are never evaluated.
+import NativePatchDef
+import NativeBasicSafe
+import ByteWin
+
+def npsPick : forall (b : Bit) (P Q : Prop), P -> Q -> pick Prop b P Q :=
+  fun (b : Bit) (P Q : Prop) => bitInd (fun (c : Bit) => P -> Q -> pick Prop c P Q) (fun (p : P) (q : Q) => p) (fun (p : P) (q : Q) => q) b
+theorem nps_pick_le (A B : MSt) (r K : Nat) (ha : Le (sregs A r) K) (hb : Le (sregs B r) K) : forall (b : Bit), Le (sregs (pick MSt b A B) r) K :=
+  bitInd (fun (b : Bit) => Le (sregs (pick MSt b A B) r) K) ha hb
+theorem nps_pick_eq (A B : MSt) (r K : Nat) (ha : Eq Nat (sregs A r) K) (hb : Eq Nat (sregs B r) K) : forall (b : Bit), Eq Nat (sregs (pick MSt b A B) r) K :=
+  bitInd (fun (b : Bit) => Eq Nat (sregs (pick MSt b A B) r) K) ha hb
+
+# ---------------------------------------------------------------------------
+# One scatter step.
+def npsB : Nat -> Nat -> Stmt -> Stmt := fun (v p : Nat) (c : Stmt) =>
+  sseq (sseq (sseq c (sbasic (li fmNine v))) (sbasic (isub eight fmNine nSixteen))) (sifz eight (sseq (sseq (sbasic (isub nSixteen nSixteen fmNine)) (sbasic (li fmNine p))) (sbasic (iadd seven seven fmNine))) sskip)
+def npsY : Nat -> MSt -> MSt := fun (v : Nat) (x : MSt) => execB (isub eight fmNine nSixteen) (execB (li fmNine v) x)
+def npsP : Bit -> Nat -> Nat -> Nat := fun (j : Bit) (w m : Nat) => pow2 (nbPosition j (natSub (natSub w one) m))
+def npsV : Nat -> Nat -> Nat := fun (w m : Nat) => pow2 (natSub (natSub w one) m)
+theorem nps_b_ok (W E v p : Nat) (c : Stmt) (u : MSt) (okc : fslOKg W E c u)
+    (room : Lt (add (sregs (fmRun c u) seven) p) W) : fslOKg W E (npsB v p c) u :=
+  @and_intro (And (And (fslOKg W E c u) Truth) Truth) (pick Prop (isZero (sregs (npsY v (fmRun c u)) eight)) (And (And Truth Truth) (Lt (add (sregs (fmRun c u) seven) p) W)) Truth)
+    (@and_intro (And (fslOKg W E c u) Truth) Truth (@and_intro (fslOKg W E c u) Truth okc fslTrue) fslTrue)
+    (npsPick (isZero (sregs (npsY v (fmRun c u)) eight)) (And (And Truth Truth) (Lt (add (sregs (fmRun c u) seven) p) W)) Truth
+      (@and_intro (And Truth Truth) (Lt (add (sregs (fmRun c u) seven) p) W) (@and_intro Truth Truth fslTrue fslTrue) room) fslTrue)
+theorem nps_body_ok (j : Bit) (w m : Nat) (c : Stmt) (u : MSt) (okc : fslOK c u)
+    (room : Lt (add (sregs (fmRun c u) seven) (npsP j w m)) fslW) : fslOK (npBody j w m c) u :=
+  nps_b_ok fslW fslEnd (npsV w m) (npsP j w m) c u okc room
+theorem nps_body_r7 (j : Bit) (w m : Nat) (c : Stmt) (u : MSt) : Le (sregs (fmRun (npBody j w m c) u) seven) (add (sregs (fmRun c u) seven) (npsP j w m)) :=
+  nps_pick_le (fmRun (npBlk j w m) (npsY (npsV w m) (fmRun c u))) (npsY (npsV w m) (fmRun c u)) seven (add (sregs (fmRun c u) seven) (npsP j w m))
+    (le_refl (add (sregs (fmRun c u) seven) (npsP j w m))) (le_add_r (sregs (fmRun c u) seven) (npsP j w m))
+    (isZero (sregs (npsY (npsV w m) (fmRun c u)) eight))
+theorem nps_body_r14 (j : Bit) (w m : Nat) (c : Stmt) (u : MSt) : Eq Nat (sregs (fmRun (npBody j w m c) u) nb14) (sregs (fmRun c u) nb14) :=
+  nps_pick_eq (fmRun (npBlk j w m) (npsY (npsV w m) (fmRun c u))) (npsY (npsV w m) (fmRun c u)) nb14 (sregs (fmRun c u) nb14)
+    (eq_refl (sregs (fmRun c u) nb14)) (eq_refl (sregs (fmRun c u) nb14))
+    (isZero (sregs (npsY (npsV w m) (fmRun c u)) eight))
+
+# ---------------------------------------------------------------------------
+# scatter_safe (Lean): reserve one maximal weight M per remaining step.
+theorem nps_k (R r M P n : Nat) (h1 : Le r (add R (mul n M))) (h2 : Le P M) : Le (add r P) (add R (mul (succ n) M)) :=
+  rw_le (add r P) (add (add R (mul n M)) M) (add r P) (add R (mul (succ n) M)) (eq_refl (add r P))
+    (@eq_trans Nat (add (add R (mul n M)) M) (add R (add (mul n M) M)) (add R (mul (succ n) M)) (add_assoc R (mul n M) M)
+      (@eq_congr Nat Nat (add (mul n M) M) (mul (succ n) M) (add R) (@eq_symm Nat (mul (succ n) M) (add (mul n M) M) (succ_mul n M))))
+    (add_le_add r (add R (mul n M)) P M h1 h2)
+def NpsQ : Bit -> Nat -> Stmt -> MSt -> Nat -> Nat -> Prop := fun (j : Bit) (w : Nat) (c : Stmt) (u : MSt) (M n : Nat) =>
+  And (fslOK (npU j w n c) u) (And (Le (sregs (fmRun (npU j w n c) u) seven) (add (sregs (fmRun c u) seven) (mul n M)))
+    (Eq Nat (sregs (fmRun (npU j w n c) u) nb14) (sregs (fmRun c u) nb14)))
+def NpsI : Bit -> Nat -> Stmt -> MSt -> Nat -> Nat -> Nat -> Prop := fun (j : Bit) (w : Nat) (c : Stmt) (u : MSt) (M N n : Nat) => Le n N -> NpsQ j w c u M n
+theorem nps_q_step (j : Bit) (w : Nat) (c : Stmt) (u : MSt) (M N n : Nat)
+    (room : Lt (add (sregs (fmRun c u) seven) (mul N M)) fslW) (hp : Le (npsP j w n) M) (h : Le (succ n) N) (q : NpsQ j w c u M n) : NpsQ j w c u M (succ n) :=
+  let x := npU j w n c;
+  let R := sregs (fmRun c u) seven;
+  let r := sregs (fmRun x u) seven;
+  let b7 := @and_left (Le r (add R (mul n M))) (Eq Nat (sregs (fmRun x u) nb14) (sregs (fmRun c u) nb14)) (@and_right (fslOK x u) (And (Le r (add R (mul n M))) (Eq Nat (sregs (fmRun x u) nb14) (sregs (fmRun c u) nb14))) q);
+  let kb := nps_k R r M (npsP j w n) n b7 hp;
+  @and_intro (fslOK (npBody j w n x) u) (And (Le (sregs (fmRun (npBody j w n x) u) seven) (add R (mul (succ n) M))) (Eq Nat (sregs (fmRun (npBody j w n x) u) nb14) (sregs (fmRun c u) nb14)))
+    (nps_body_ok j w n x u (@and_left (fslOK x u) (And (Le r (add R (mul n M))) (Eq Nat (sregs (fmRun x u) nb14) (sregs (fmRun c u) nb14))) q)
+      (fa_lt_le (add r (npsP j w n)) (add R (mul N M)) fslW
+        (le_trans (add r (npsP j w n)) (add R (mul (succ n) M)) (add R (mul N M)) kb (add_le_add_l (mul (succ n) M) (mul N M) R (mul_le_mul_r M (succ n) N h)))
+        room))
+    (@and_intro (Le (sregs (fmRun (npBody j w n x) u) seven) (add R (mul (succ n) M))) (Eq Nat (sregs (fmRun (npBody j w n x) u) nb14) (sregs (fmRun c u) nb14))
+      (le_trans (sregs (fmRun (npBody j w n x) u) seven) (add r (npsP j w n)) (add R (mul (succ n) M)) (nps_body_r7 j w n x u) kb)
+      (@eq_trans Nat (sregs (fmRun (npBody j w n x) u) nb14) (sregs (fmRun x u) nb14) (sregs (fmRun c u) nb14) (nps_body_r14 j w n x u)
+        (@and_right (Le r (add R (mul n M))) (Eq Nat (sregs (fmRun x u) nb14) (sregs (fmRun c u) nb14)) (@and_right (fslOK x u) (And (Le r (add R (mul n M))) (Eq Nat (sregs (fmRun x u) nb14) (sregs (fmRun c u) nb14))) q))))
+theorem nps_scatter (j : Bit) (w : Nat) (c : Stmt) (u : MSt) (M N : Nat) (hN : Le N w) (okc : fslOK c u)
+    (room : Lt (add (sregs (fmRun c u) seven) (mul N M)) fslW) (hp : forall (m : Nat), Lt m w -> Le (npsP j w m) M) : forall (n : Nat), NpsI j w c u M N n :=
+  natInd (NpsI j w c u M N)
+    (fun (h : Le zero N) => @and_intro (fslOK c u) (And (Le (sregs (fmRun c u) seven) (add (sregs (fmRun c u) seven) (mul zero M))) (Eq Nat (sregs (fmRun c u) nb14) (sregs (fmRun c u) nb14))) okc
+      (@and_intro (Le (sregs (fmRun c u) seven) (add (sregs (fmRun c u) seven) (mul zero M))) (Eq Nat (sregs (fmRun c u) nb14) (sregs (fmRun c u) nb14))
+        (rw_le (sregs (fmRun c u) seven) (add (sregs (fmRun c u) seven) zero) (sregs (fmRun c u) seven) (add (sregs (fmRun c u) seven) (mul zero M)) (eq_refl (sregs (fmRun c u) seven))
+          (@eq_congr Nat Nat zero (mul zero M) (add (sregs (fmRun c u) seven)) (@eq_symm Nat (mul zero M) zero (zero_mul M))) (le_refl (sregs (fmRun c u) seven)))
+        (eq_refl (sregs (fmRun c u) nb14))))
+    (fun (n : Nat) (ih : NpsI j w c u M N n) (h : Le (succ n) N) =>
+      nps_q_step j w c u M N n room (hp n (le_trans (succ n) N w h hN)) h (ih (le_trans n (succ n) N (le_succ n) h)))
+
+# Every scatter position is at most 31 (Lean: decide over Fin (width j)).
+def npsF : Bit -> Nat -> Bit := fun (j : Bit) (b : Nat) => leb (nbPosition j b) nb31
+theorem nps_pos_y : Holds (allB (succ (natSub (nbWidth yes) one)) (npsF yes)) by decide
+theorem nps_pos_n : Holds (allB (succ (natSub (nbWidth no) one)) (npsF no)) by decide
+theorem nps_pos_all (j : Bit) : Holds (allB (succ (natSub (nbWidth j) one)) (npsF j)) :=
+  bitInd (fun (b : Bit) => Holds (allB (succ (natSub (nbWidth b) one)) (npsF b))) nps_pos_y nps_pos_n j
+theorem nps_pow_le (a b : Nat) (h : Le a b) : Le (pow2 a) (pow2 b) :=
+  @eq_subst Nat (add a (natSub b a)) b (fun (z : Nat) => Le (pow2 a) (pow2 z))
+    (@eq_trans Nat (add a (natSub b a)) (add (natSub b a) a) b (add_comm a (natSub b a)) (sub_add_le a b h))
+    (pow2_mono a (natSub b a))
+theorem nps_pos (j : Bit) (m : Nat) (h : Lt m (nbWidth j)) : Le (npsP j (nbWidth j) m) (pow2 nb31) :=
+  nps_pow_le (nbPosition j (natSub (natSub (nbWidth j) one) m)) nb31
+    (allB_sound (npsF j) (succ (natSub (nbWidth j) one)) (nps_pos_all j) (natSub (natSub (nbWidth j) one) m) (sub_le m (natSub (nbWidth j) one)))
+
+# ---------------------------------------------------------------------------
+# start_safe (Lean): the sign fixup and start word are safe, leave r7 <= 2^31
+# and keep r14.
+def npsB31 : Nat -> Nat := fun (v : Nat) => add nb0x63 (mul (add v five) (pow2 nFifteen))
+def npsP20 : Nat := pow2 (add five nFifteen)
+theorem nps_a99 : Le nb0x63 (pow2 seven) by decide
+theorem nps_a31 : Le (add nc26 five) (pow2 five) by decide
+theorem nps_a7 : Le seven (add five nFifteen) by decide
+theorem nps_a21 : Le (succ (add five nFifteen)) nb31 by decide
+theorem nps_m20 : Le (mul (add nc26 five) (pow2 nFifteen)) npsP20 :=
+  @eq_subst Nat (mul (pow2 five) (pow2 nFifteen)) npsP20 (fun (z : Nat) => Le (mul (add nc26 five) (pow2 nFifteen)) z)
+    (@eq_symm Nat npsP20 (mul (pow2 five) (pow2 nFifteen)) (pow2_add five nFifteen))
+    (mul_le_mul_r (pow2 nFifteen) (add nc26 five) (pow2 five) nps_a31)
+theorem nps_b26 : Le (npsB31 nc26) (pow2 nb31) :=
+  le_trans (npsB31 nc26) (add npsP20 npsP20) (pow2 nb31)
+    (add_le_add nb0x63 npsP20 (mul (add nc26 five) (pow2 nFifteen)) npsP20
+      (le_trans nb0x63 (pow2 seven) npsP20 nps_a99 (nps_pow_le seven (add five nFifteen) nps_a7)) nps_m20)
+    (nps_pow_le (succ (add five nFifteen)) nb31 nps_a21)
+theorem nps_bv (v : Nat) (h : Le v nc26) : Le (npsB31 v) (pow2 nb31) :=
+  le_trans (npsB31 v) (npsB31 nc26) (pow2 nb31)
+    (add_le_add_l (mul (add v five) (pow2 nFifteen)) (mul (add nc26 five) (pow2 nFifteen)) nb0x63
+      (mul_le_mul_r (pow2 nFifteen) (add v five) (add nc26 five) (add_le_add_r v nc26 h five)))
+    nps_b26
+theorem nps_e64 : Eq Nat (add (succ nb31) (natSub fsN64 (succ nb31))) fsN64 := eq_refl fsN64
+theorem nps_31w : Lt (pow2 nb31) fslW :=
+  @eq_subst Nat (pow2 fsN64) (natPow two fsN64) (fun (z : Nat) => Lt (pow2 nb31) z) (nb_pow_nat fsN64)
+    (@eq_subst Nat (add (succ nb31) (natSub fsN64 (succ nb31))) fsN64 (fun (z : Nat) => Lt (pow2 nb31) (pow2 z)) nps_e64
+      (pow2_lt nb31 (natSub fsN64 (succ nb31))))
+theorem nps_neg_ok (j : Bit) (u : MSt) : fslOK (npNeg j) u :=
+  npsPick (isZero (sregs u five)) Truth (And Truth Truth) fslTrue (@and_intro Truth Truth fslTrue fslTrue)
+def npsNg : Nat -> Stmt := fun (V : Nat) => sifz five sskip (sseq (sbasic (li fmNine V)) (sbasic (isub nSixteen fmNine nSixteen)))
+theorem nps_ng_r (V : Nat) (u : MSt) (r : Nat) (h9 : Eq Bit (beq fmNine r) no) (h16 : Eq Bit (beq nSixteen r) no) : Eq Nat (sregs (fmRun (npsNg V) u) r) (sregs u r) :=
+  nps_pick_eq u (execB (isub nSixteen fmNine nSixteen) (execB (li fmNine V) u)) r (sregs u r) (eq_refl (sregs u r))
+    (@eq_trans Nat (upd (sregs (execB (li fmNine V) u)) nSixteen (natSub V (sregs u nSixteen)) r) (sregs (execB (li fmNine V) u) r) (sregs u r)
+      (ne_upd_ne (sregs (execB (li fmNine V) u)) nSixteen (natSub V (sregs u nSixteen)) r h16)
+      (ne_upd_ne (sregs u) fmNine V r h9))
+    (isZero (sregs u five))
+theorem nps_neg_r (j : Bit) (u : MSt) (r : Nat) (h9 : Eq Bit (beq fmNine r) no) (h16 : Eq Bit (beq nSixteen r) no) : Eq Nat (sregs (fmRun (npNeg j) u) r) (sregs u r) :=
+  nps_ng_r (mul two (nbHalf j)) u r h9 h16
+def NpsSt : Bit -> Stmt -> MSt -> Prop := fun (j : Bit) (c : Stmt) (u : MSt) =>
+  And (fslOK (npStart j c) u) (And (Le (sregs (fmRun (npStart j c) u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun (npStart j c) u) nb14) (sregs u nb14)))
+theorem nps_6f0 : Le nb0x6f (pow2 seven) by decide
+theorem nps_7_31 : Le seven nb31 by decide
+theorem nps_6f : Le nb0x6f (pow2 nb31) := le_trans nb0x6f (pow2 seven) (pow2 nb31) nps_6f0 (nps_pow_le seven nb31 nps_7_31)
+theorem nps_y7 (x : MSt) : Le (sregs (execB (li seven nb0x6f) x) seven) (pow2 nb31) :=
+  @eq_subst Nat nb0x6f (sregs (execB (li seven nb0x6f) x) seven) (fun (z : Nat) => Le z (pow2 nb31)) (eq_refl nb0x6f) nps_6f
+def NpsSQ : Stmt -> MSt -> Prop := fun (q : Stmt) (u : MSt) =>
+  And (fslOK q u) (And (Le (sregs (fmRun q u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun q u) nb14) (sregs u nb14)))
+theorem nps_st_yes (c : Stmt) (u : MSt) (okc : fslOK c u) (e14 : Eq Nat (sregs (fmRun c u) nb14) (sregs u nb14)) : NpsSt yes c u :=
+  @eq_subst Stmt (sseq c (sbasic (li seven nb0x6f))) (npStart yes c) (fun (q : Stmt) => NpsSQ q u) (eq_refl (npStart yes c))
+  (@and_intro (fslOK (sseq c (sbasic (li seven nb0x6f))) u) (And (Le (sregs (fmRun (sseq c (sbasic (li seven nb0x6f))) u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun (sseq c (sbasic (li seven nb0x6f))) u) nb14) (sregs u nb14)))
+    (@and_intro (fslOK c u) Truth okc fslTrue)
+    (@and_intro (Le (sregs (fmRun (sseq c (sbasic (li seven nb0x6f))) u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun (sseq c (sbasic (li seven nb0x6f))) u) nb14) (sregs u nb14)) (nps_y7 (fmRun c u))
+      (@eq_trans Nat (sregs (execB (li seven nb0x6f) (fmRun c u)) nb14) (sregs (fmRun c u) nb14) (sregs u nb14) (ne_upd_ne (sregs (fmRun c u)) seven nb0x6f nb14 (eq_refl no)) e14)))
+def npsX : Stmt -> MSt -> MSt := fun (c : Stmt) (u : MSt) => execB (li seven nb0x63) (fmRun c u)
+def npsFl : Stmt := neFieldS four nFifteen five
+theorem nps_fl_sr (x : MSt) (r : Nat) : Eq Nat (sregs (fmRun npsFl x) r) (sregs (srun npsFl x) r) :=
+  @eq_congr MSt Nat (fmRun npsFl x) (srun npsFl x) (fun (z : MSt) => sregs z r) (nb_srun_fm npsFl (ne_field_straight four nFifteen five) x)
+def npsQn : Stmt -> Stmt := fun (c : Stmt) => sseq (sseq c (sbasic (li seven nb0x63))) npsFl
+theorem nps_qn_run (c : Stmt) (u : MSt) : Eq MSt (fmRun npsFl (npsX c u)) (fmRun (npsQn c) u) := eq_refl (fmRun npsFl (npsX c u))
+theorem nps_fh (c : Stmt) (u : MSt) (h : Lt (npsB31 (sregs (npsX c u) four)) fslW) : Lt (add (sregs (npsX c u) seven) (mul (add (sregs (npsX c u) four) five) (pow2 nFifteen))) fslW :=
+  @eq_subst Nat nb0x63 (sregs (npsX c u) seven) (fun (z : Nat) => Lt (add z (mul (add (sregs (npsX c u) four) five) (pow2 nFifteen))) fslW) (eq_refl nb0x63) h
+def npsHb : Stmt -> MSt -> Prop := fun (c : Stmt) (u : MSt) => Le (npsB31 (sregs (npsX c u) four)) (pow2 nb31)
+theorem nps_hb (c : Stmt) (u : MSt) (e4 : Eq Nat (sregs (fmRun c u) four) (sregs u four)) (hr : Le (sregs u four) nc26) : npsHb c u :=
+  nps_bv (sregs (npsX c u) four) (@eq_subst Nat (sregs u four) (sregs (npsX c u) four) (fun (z : Nat) => Le z nc26) (@eq_symm Nat (sregs (npsX c u) four) (sregs u four) e4) hr)
+theorem nps_no_ok (c : Stmt) (u : MSt) (okc : fslOK c u) (hb : npsHb c u) : fslOK (npsQn c) u :=
+  @and_intro (And (fslOK c u) Truth) (fslOK npsFl (npsX c u)) (@and_intro (fslOK c u) Truth okc fslTrue)
+    (field_ok four nFifteen five (npsX c u) (eq_refl no) (nps_fh c u (fa_lt_le (npsB31 (sregs (npsX c u) four)) (pow2 nb31) fslW hb nps_31w)))
+theorem nps_fr7 (c : Stmt) (u : MSt) : Eq Nat (sregs (srun npsFl (npsX c u)) seven) (npsB31 (sregs (npsX c u) four)) :=
+  @eq_subst Nat (sregs (npsX c u) seven) nb0x63 (fun (z : Nat) => Eq Nat (sregs (srun npsFl (npsX c u)) seven) (add z (mul (add (sregs (npsX c u) four) five) (pow2 nFifteen))))
+    (eq_refl nb0x63) (ne_field_run four nFifteen five (eq_refl no) (npsX c u))
+theorem nps_no_r7 (c : Stmt) (u : MSt) (hb : npsHb c u) : Le (sregs (fmRun npsFl (npsX c u)) seven) (pow2 nb31) :=
+  @eq_subst Nat (npsB31 (sregs (npsX c u) four)) (sregs (fmRun npsFl (npsX c u)) seven) (fun (z : Nat) => Le z (pow2 nb31))
+    (@eq_symm Nat (sregs (fmRun npsFl (npsX c u)) seven) (npsB31 (sregs (npsX c u) four)) (@eq_trans Nat (sregs (fmRun npsFl (npsX c u)) seven) (sregs (srun npsFl (npsX c u)) seven) (npsB31 (sregs (npsX c u) four)) (nps_fl_sr (npsX c u) seven) (nps_fr7 c u)))
+    hb
+theorem nps_no_r14 (c : Stmt) (u : MSt) (e14 : Eq Nat (sregs (fmRun c u) nb14) (sregs u nb14)) : Eq Nat (sregs (fmRun npsFl (npsX c u)) nb14) (sregs u nb14) :=
+  @eq_trans Nat (sregs (fmRun npsFl (npsX c u)) nb14) (sregs (srun npsFl (npsX c u)) nb14) (sregs u nb14) (nps_fl_sr (npsX c u) nb14)
+    (@eq_trans Nat (sregs (srun npsFl (npsX c u)) nb14) (sregs (npsX c u) nb14) (sregs u nb14) (ne_field_frame four nFifteen five nb14 (eq_refl no) (eq_refl no) (npsX c u))
+      (@eq_trans Nat (sregs (npsX c u) nb14) (sregs (fmRun c u) nb14) (sregs u nb14) (ne_upd_ne (sregs (fmRun c u)) seven nb0x63 nb14 (eq_refl no)) e14))
+theorem nps_st_no (c : Stmt) (u : MSt) (okc : fslOK c u) (e14 : Eq Nat (sregs (fmRun c u) nb14) (sregs u nb14)) (e4 : Eq Nat (sregs (fmRun c u) four) (sregs u four)) (hr : Le (sregs u four) nc26) : NpsSt no c u :=
+  @eq_subst Stmt (npsQn c) (npStart no c) (fun (q : Stmt) => NpsSQ q u) (eq_refl (npStart no c))
+  (@and_intro (fslOK (npsQn c) u) (And (Le (sregs (fmRun (npsQn c) u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun (npsQn c) u) nb14) (sregs u nb14)))
+    (nps_no_ok c u okc (nps_hb c u e4 hr))
+    (@eq_subst MSt (fmRun npsFl (npsX c u)) (fmRun (npsQn c) u) (fun (z : MSt) => And (Le (sregs z seven) (pow2 nb31)) (Eq Nat (sregs z nb14) (sregs u nb14))) (nps_qn_run c u)
+      (@and_intro (Le (sregs (fmRun npsFl (npsX c u)) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun npsFl (npsX c u)) nb14) (sregs u nb14))
+        (nps_no_r7 c u (nps_hb c u e4 hr)) (nps_no_r14 c u e14))))
+def NpsHr : Bit -> MSt -> Prop := fun (j : Bit) (s : MSt) => Eq Bit j no -> Le (sregs s four) nc26
+theorem nps_start (c : Stmt) (u : MSt) (okc : fslOK c u) (e14 : Eq Nat (sregs (fmRun c u) nb14) (sregs u nb14)) (e4 : Eq Nat (sregs (fmRun c u) four) (sregs u four)) (j : Bit) (hr : NpsHr j u) : NpsSt j c u :=
+  bitInd (fun (b : Bit) => NpsHr b u -> NpsSt b c u) (fun (h : NpsHr yes u) => nps_st_yes c u okc e14) (fun (h : NpsHr no u) => nps_st_no c u okc e14 e4 (h (eq_refl no))) j hr
+theorem start_safe (j : Bit) (u : MSt) (hr : NpsHr j u) : NpsSt j (npNeg j) u :=
+  nps_start (npNeg j) u (nps_neg_ok j u) (nps_neg_r j u nb14 (eq_refl no) (eq_refl no)) (nps_neg_r j u four (eq_refl no) (eq_refl no)) j hr
+
+# ---------------------------------------------------------------------------
+# accept_safe (Lean): start word, scatter and the store.
+theorem nps_lt_w (k : Nat) (h : Le (succ k) fsN64) : Lt (pow2 k) fslW :=
+  @eq_subst Nat (pow2 fsN64) (natPow two fsN64) (fun (z : Nat) => Lt (pow2 k) z) (nb_pow_nat fsN64)
+    (@eq_subst Nat (add (succ k) (natSub fsN64 (succ k))) fsN64 (fun (z : Nat) => Lt (pow2 k) (pow2 z))
+      (@eq_trans Nat (add (succ k) (natSub fsN64 (succ k))) (add (natSub fsN64 (succ k)) (succ k)) fsN64 (add_comm (succ k) (natSub fsN64 (succ k))) (sub_add_le (succ k) fsN64 h))
+      (pow2_lt k (natSub fsN64 (succ k))))
+theorem nps_w32y : Le (succ (nbWidth yes)) (pow2 five) by decide
+theorem nps_w32n : Le (succ (nbWidth no)) (pow2 five) by decide
+theorem nps_w32 (j : Bit) : Le (succ (nbWidth j)) (pow2 five) :=
+  bitInd (fun (b : Bit) => Le (succ (nbWidth b)) (pow2 five)) nps_w32y nps_w32n j
+theorem nps_36 : Le (succ (add five nb31)) fsN64 by decide
+def npsM : Nat := pow2 nb31
+theorem nps_room (j : Bit) (R : Nat) (hR : Le R npsM) : Lt (add R (mul (nbWidth j) npsM)) fslW :=
+  fa_lt_le (add R (mul (nbWidth j) npsM)) (pow2 (add five nb31)) fslW
+    (le_trans (add R (mul (nbWidth j) npsM)) (mul (succ (nbWidth j)) npsM) (pow2 (add five nb31))
+      (rw_le (add R (mul (nbWidth j) npsM)) (add (mul (nbWidth j) npsM) npsM) (add R (mul (nbWidth j) npsM)) (mul (succ (nbWidth j)) npsM) (eq_refl (add R (mul (nbWidth j) npsM)))
+        (@eq_symm Nat (mul (succ (nbWidth j)) npsM) (add (mul (nbWidth j) npsM) npsM) (succ_mul (nbWidth j) npsM))
+        (rw_le (add R (mul (nbWidth j) npsM)) (add npsM (mul (nbWidth j) npsM)) (add R (mul (nbWidth j) npsM)) (add (mul (nbWidth j) npsM) npsM) (eq_refl (add R (mul (nbWidth j) npsM)))
+          (add_comm npsM (mul (nbWidth j) npsM)) (add_le_add_r R npsM hR (mul (nbWidth j) npsM))))
+      (@eq_subst Nat (mul (pow2 five) npsM) (pow2 (add five nb31)) (fun (z : Nat) => Le (mul (succ (nbWidth j)) npsM) z)
+        (@eq_symm Nat (pow2 (add five nb31)) (mul (pow2 five) npsM) (pow2_add five nb31))
+        (mul_le_mul_r npsM (succ (nbWidth j)) (pow2 five) (nps_w32 j))))
+    (nps_lt_w (add five nb31) nps_36)
+def NpsAddr : MSt -> Prop := fun (s : MSt) => And (Le fslLo (sregs s nb14)) (Lt (sregs s nb14) fslEnd)
+theorem nps_acc_g (j : Bit) (u : MSt) (S : Stmt) (hst : NpsSQ S u) (addr : NpsAddr u) : fslOK (sseq (npU j (nbWidth j) (nbWidth j) S) (sbasic (st nb14 seven))) u :=
+  let okS := @and_left (fslOK S u) (And (Le (sregs (fmRun S u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun S u) nb14) (sregs u nb14))) hst;
+  let rest := @and_right (fslOK S u) (And (Le (sregs (fmRun S u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun S u) nb14) (sregs u nb14))) hst;
+  let T := fmRun (npU j (nbWidth j) (nbWidth j) S) u;
+  let q := nps_scatter j (nbWidth j) S u npsM (nbWidth j) (le_refl (nbWidth j)) okS
+    (nps_room j (sregs (fmRun S u) seven) (@and_left (Le (sregs (fmRun S u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun S u) nb14) (sregs u nb14)) rest))
+    (nps_pos j) (nbWidth j) (le_refl (nbWidth j));
+  let qr := @and_right (fslOK (npU j (nbWidth j) (nbWidth j) S) u) (And (Le (sregs T seven) (add (sregs (fmRun S u) seven) (mul (nbWidth j) npsM))) (Eq Nat (sregs T nb14) (sregs (fmRun S u) nb14))) q;
+  @and_intro (fslOK (npU j (nbWidth j) (nbWidth j) S) u) (NpsAddr T)
+    (@and_left (fslOK (npU j (nbWidth j) (nbWidth j) S) u) (And (Le (sregs T seven) (add (sregs (fmRun S u) seven) (mul (nbWidth j) npsM))) (Eq Nat (sregs T nb14) (sregs (fmRun S u) nb14))) q)
+    (@eq_subst Nat (sregs u nb14) (sregs T nb14) (fun (z : Nat) => And (Le fslLo z) (Lt z fslEnd))
+      (@eq_symm Nat (sregs T nb14) (sregs u nb14)
+        (@eq_trans Nat (sregs T nb14) (sregs (fmRun S u) nb14) (sregs u nb14)
+          (@and_right (Le (sregs T seven) (add (sregs (fmRun S u) seven) (mul (nbWidth j) npsM))) (Eq Nat (sregs T nb14) (sregs (fmRun S u) nb14)) qr)
+          (@and_right (Le (sregs (fmRun S u) seven) (pow2 nb31)) (Eq Nat (sregs (fmRun S u) nb14) (sregs u nb14)) rest)))
+      addr)
+theorem accept_safe (j : Bit) (u : MSt) (hr : NpsHr j u) (addr : NpsAddr u) : fslOK (npAccept j) u :=
+  nps_acc_g j u (npStart j (npNeg j)) (start_safe j u hr) addr
+
+# ---------------------------------------------------------------------------
+# patch_ok (Lean): checks, scatter and store are safe on both paths; no
+# assumption on the sign or target.
+def npsCk : Nat -> Stmt := fun (H : Nat) =>
+  sseq (sifz five (sseq (sbasic (isub nSixteen nc15 nb14)) (sbasic (li fmNine (pred H))))
+    (sseq (sbasic (isub nSixteen nb14 nc15)) (sbasic (li fmNine H)))) (sbasic (isub eight nSixteen fmNine))
+theorem nps_ck_ok (H : Nat) (s : MSt) : fslOK (npsCk H) s :=
+  @and_intro (pick Prop (isZero (sregs s five)) (And Truth Truth) (And Truth Truth)) Truth
+    (npsPick (isZero (sregs s five)) (And Truth Truth) (And Truth Truth) (@and_intro Truth Truth fslTrue fslTrue) (@and_intro Truth Truth fslTrue fslTrue)) fslTrue
+theorem nps_2u (m : Nat -> Nat) (a v b w r : Nat) (ha : Eq Bit (beq a r) no) (hb : Eq Bit (beq b r) no) : Eq Nat (upd (upd m a v) b w r) (m r) :=
+  @eq_trans Nat (upd (upd m a v) b w r) (upd m a v r) (m r) (ne_upd_ne (upd m a v) b w r hb) (ne_upd_ne m a v r ha)
+theorem nps_ck_r (H : Nat) (s : MSt) (r : Nat) (h8 : Eq Bit (beq eight r) no) (h9 : Eq Bit (beq fmNine r) no) (h16 : Eq Bit (beq nSixteen r) no) :
+    Eq Nat (sregs (fmRun (npsCk H) s) r) (sregs s r) :=
+  let A := execB (li fmNine (pred H)) (execB (isub nSixteen nc15 nb14) s);
+  let B := execB (li fmNine H) (execB (isub nSixteen nb14 nc15) s);
+  let P := pick MSt (isZero (sregs s five)) A B;
+  @eq_trans Nat (sregs (fmRun (npsCk H) s) r) (sregs P r) (sregs s r)
+    (ne_upd_ne (sregs P) eight (natSub (sregs P nSixteen) (sregs P fmNine)) r h8)
+    (nps_pick_eq A B r (sregs s r)
+      (nps_2u (sregs s) nSixteen (natSub (sregs s nc15) (sregs s nb14)) fmNine (pred H) r h16 h9)
+      (nps_2u (sregs s) nSixteen (natSub (sregs s nb14) (sregs s nc15)) fmNine H r h16 h9)
+      (isZero (sregs s five)))
+theorem nps_hr_tr (j : Bit) (s u : MSt) (e4 : Eq Nat (sregs u four) (sregs s four)) (hr : NpsHr j s) : NpsHr j u :=
+  fun (h : Eq Bit j no) => @eq_subst Nat (sregs s four) (sregs u four) (fun (z : Nat) => Le z nc26) (@eq_symm Nat (sregs u four) (sregs s four) e4) (hr h)
+theorem nps_addr_tr (s u : MSt) (e14 : Eq Nat (sregs u nb14) (sregs s nb14)) (addr : NpsAddr s) : NpsAddr u :=
+  @eq_subst Nat (sregs s nb14) (sregs u nb14) (fun (z : Nat) => And (Le fslLo z) (Lt z fslEnd)) (@eq_symm Nat (sregs u nb14) (sregs s nb14) e14) addr
+theorem nps_ok_g (j : Bit) (H : Nat) (s : MSt) (hr : NpsHr j s) (addr : NpsAddr s) : fslOK (sseq (npsCk H) (sifz eight (npAccept j) rejectStmt)) s :=
+  let u := fmRun (npsCk H) s;
+  @and_intro (fslOK (npsCk H) s) (pick Prop (isZero (sregs u eight)) (fslOK (npAccept j) u) (fslOK rejectStmt u))
+    (nps_ck_ok H s)
+    (npsPick (isZero (sregs u eight)) (fslOK (npAccept j) u) (fslOK rejectStmt u)
+      (accept_safe j u (nps_hr_tr j s u (nps_ck_r H s four (eq_refl no) (eq_refl no) (eq_refl no)) hr)
+        (nps_addr_tr s u (nps_ck_r H s nb14 (eq_refl no) (eq_refl no) (eq_refl no)) addr))
+      (ok_rej u))
+theorem patch_ok (j : Bit) (s : MSt) (hr : NpsHr j s) (addr : NpsAddr s) : fslOK (patchStmt j) s :=
+  nps_ok_g j (nbHalf j) s hr addr
+
+# patch_safe (Lean): the structural safe run of the patch from s.
+theorem patch_safe (j : Bit) (s : MSt) (hr : NpsHr j s) (addr : NpsAddr s) : FslRun (patchStmt j) s (brun (patchStmt j) s) :=
+  run_ok (patchStmt j) s (patch_branching j) (patch_ok j s hr addr)
+
+# scatter_safe (Lean, statement form): for any n <= width j and any prefix p
+# with room r7 + n * 2^31 < 2^64, the n-step scatter is safe and keeps r14.
+theorem scatter_safe (j : Bit) (n : Nat) (p : Stmt) (s : MSt) (hn : Le n (nbWidth j)) (ok : fslOK p s)
+    (room : Lt (add (sregs (fmRun p s) seven) (mul n npsM)) fslW) :
+    And (fslOK (npU j (nbWidth j) n p) s) (Eq Nat (sregs (fmRun (npU j (nbWidth j) n p) s) nb14) (sregs (fmRun p s) nb14)) :=
+  let q := nps_scatter j (nbWidth j) p s npsM n hn ok room (nps_pos j) n (le_refl n);
+  @and_intro (fslOK (npU j (nbWidth j) n p) s) (Eq Nat (sregs (fmRun (npU j (nbWidth j) n p) s) nb14) (sregs (fmRun p s) nb14))
+    (@and_left (fslOK (npU j (nbWidth j) n p) s) (And (Le (sregs (fmRun (npU j (nbWidth j) n p) s) seven) (add (sregs (fmRun p s) seven) (mul n npsM))) (Eq Nat (sregs (fmRun (npU j (nbWidth j) n p) s) nb14) (sregs (fmRun p s) nb14))) q)
+    (@and_right (Le (sregs (fmRun (npU j (nbWidth j) n p) s) seven) (add (sregs (fmRun p s) seven) (mul n npsM))) (Eq Nat (sregs (fmRun (npU j (nbWidth j) n p) s) nb14) (sregs (fmRun p s) nb14))
+      (@and_right (fslOK (npU j (nbWidth j) n p) s) (And (Le (sregs (fmRun (npU j (nbWidth j) n p) s) seven) (add (sregs (fmRun p s) seven) (mul n npsM))) (Eq Nat (sregs (fmRun (npU j (nbWidth j) n p) s) nb14) (sregs (fmRun p s) nb14))) q))
+
+# ---------------------------------------------------------------------------
+# readPair_ok (Lean): both table lookups use the same mapped base.
+def npsRP : Stmt := sseq (sseq (sseq (sbasic (iadd nb14 nEleven nThirteen)) (sbasic (ld nb14 nb14))) (sbasic (iadd nc15 nEleven nc15))) (sbasic (ld nc15 nc15))
+theorem nps_rp_gen (alloc : Nat) : Eq Stmt (syGen Unit nbReadPair alloc) npsRP := eq_refl npsRP
+def npsA1 : Stmt := sbasic (iadd nb14 nEleven nThirteen)
+def npsL1 : Stmt := sbasic (ld nb14 nb14)
+def npsA2 : Stmt := sbasic (iadd nc15 nEleven nc15)
+def npsL2 : Stmt := sbasic (ld nc15 nc15)
+theorem nps_lo (E a b : Nat) (base : Le fslLo a) (h : Lt (add a b) E) : And (Le fslLo (add a b)) (Lt (add a b) E) :=
+  @and_intro (Le fslLo (add a b)) (Lt (add a b) E) (le_trans fslLo a (add a b) base (le_add_r a b)) h
+theorem nps_rpg (W E : Nat) (hEW : Lt E W) (s : MSt) (base : Le fslLo (sregs s nEleven)) (src : Lt (add (sregs s nEleven) (sregs s nThirteen)) E)
+    (dst : Lt (add (sregs s nEleven) (sregs s nc15)) E) : fslOKg W E npsRP s :=
+  @and_intro (fslOKg W E (sseq (sseq npsA1 npsL1) npsA2) s) (fslOKg W E npsL2 (fmRun (sseq (sseq npsA1 npsL1) npsA2) s))
+    (@and_intro (fslOKg W E (sseq npsA1 npsL1) s) (fslOKg W E npsA2 (fmRun (sseq npsA1 npsL1) s))
+      (@and_intro (fslOKg W E npsA1 s) (fslOKg W E npsL1 (fmRun npsA1 s))
+        (fa_lt_le (add (sregs s nEleven) (sregs s nThirteen)) E W (le_trans (add (sregs s nEleven) (sregs s nThirteen)) (succ (add (sregs s nEleven) (sregs s nThirteen))) E (le_succ (add (sregs s nEleven) (sregs s nThirteen))) src) hEW)
+        (nps_lo E (sregs s nEleven) (sregs s nThirteen) base src))
+      (fa_lt_le (add (sregs s nEleven) (sregs s nc15)) E W (le_trans (add (sregs s nEleven) (sregs s nc15)) (succ (add (sregs s nEleven) (sregs s nc15))) E (le_succ (add (sregs s nEleven) (sregs s nc15))) dst) hEW))
+    (nps_lo E (sregs s nEleven) (sregs s nc15) base dst)
+# Lean readPair_ok: OK (Sys.gen readPair) s, for every allocation counter.
+theorem readPair_ok (alloc : Nat) (s : MSt) (base : Le fslLo (sregs s nEleven)) (src : Lt (add (sregs s nEleven) (sregs s nThirteen)) fslEnd)
+    (dst : Lt (add (sregs s nEleven) (sregs s nc15)) fslEnd) : fslOK (syGen Unit nbReadPair alloc) s :=
+  @eq_subst Stmt npsRP (syGen Unit nbReadPair alloc) (fun (z : Stmt) => fslOK z s) (@eq_symm Stmt (syGen Unit nbReadPair alloc) npsRP (nps_rp_gen alloc))
+    (nps_rpg fslW fslEnd nb_end_lt s base src dst)

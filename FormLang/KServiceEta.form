@@ -14,3 +14,45 @@ theorem fBS_eta : forall (x : BS), FBSE x :=
       @eq_trans R (fBS R (bsCons h t) k) (fBS R t (fun (u : BS) => k (bsCons h u))) (k (bsCons h t))
         (fN_eta h R (fun (x : N) => fBS R t (fun (u : BS) => k (bsCons x u))))
         (ih R (fun (u : BS) => k (bsCons h u))))
+
+# engine (via interpL) agrees with Lean's interpret (bsAt code) over the code.
+def etaOnInd : forall (C : spON -> Prop), C ONNone -> (forall (v : N), C (ONSome v)) -> forall (x : spON), C x := %rec
+theorem eta_bind_cong (o : spON) (k1 k2 : N -> spON) (e : forall (v : N), Eq spON (k1 v) (k2 v)) : Eq spON (onBind o k1) (onBind o k2) :=
+  etaOnInd (fun (x : spON) => Eq spON (onBind x k1) (onBind x k2)) (eq_refl ONNone) e o
+def EtaDrop : BS -> Nat -> Prop := fun (l : BS) (j : Nat) => forall (h : N),
+  Eq BS (natRec (fun (x : Nat) => BS) (bsCons h l) (fun (x : Nat) (r : BS) => bsTail r) (succ j)) (natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) j)
+theorem eta_drop (l : BS) : forall (j : Nat), EtaDrop l j :=
+  natInd (EtaDrop l) (fun (h : N) => eq_refl l)
+    (fun (j : Nat) (ih : EtaDrop l j) (h : N) =>
+      @eq_congr BS BS (natRec (fun (x : Nat) => BS) (bsCons h l) (fun (x : Nat) (r : BS) => bsTail r) (succ j)) (natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) j) bsTail (ih h))
+theorem eta_at (h : N) (l : BS) (j : Nat) : Eq N (bsAt (bsCons h l) (succ j)) (bsAt l j) :=
+  @eq_congr BS N (natRec (fun (x : Nat) => BS) (bsCons h l) (fun (x : Nat) (r : BS) => bsTail r) (succ j)) (natRec (fun (x : Nat) => BS) l (fun (x : Nat) (r : BS) => bsTail r) j) bsHead (eta_drop l j h)
+def EtaI : BS -> Prop := fun (l : BS) => forall (m : Nat -> N) (p : Nat), (forall (j : Nat), Eq N (m (add p j)) (bsAt l j)) ->
+  forall (a : N), Eq spON (interpret m a p (bsLenU l) (bsLenU l)) (interpL l a)
+theorem eta_interp : forall (l : BS), EtaI l :=
+  bsInd EtaI (fun (m : Nat -> N) (p : Nat) (hm : forall (j : Nat), Eq N (m (add p j)) (bsAt bsNil j)) (a : N) => eq_refl (ONSome a))
+    (fun (h : N) (t : BS) (ih : EtaI t) (m : Nat -> N) (p : Nat) (hm : forall (j : Nat), Eq N (m (add p j)) (bsAt (bsCons h t) j)) (a : N) =>
+      @eq_trans spON
+        (onBind (gstep a (m p)) (fun (b : N) => fN spON b (fun (c : N) => interpret m c (succ p) (bsLenU t) (bsLenU t))))
+        (onBind (gstep a (m p)) (fun (b : N) => fN spON b (fun (c : N) => interpL t c)))
+        (onBind (gstep a h) (fun (b : N) => fN spON b (fun (c : N) => interpL t c)))
+        (eta_bind_cong (gstep a (m p)) (fun (b : N) => fN spON b (fun (c : N) => interpret m c (succ p) (bsLenU t) (bsLenU t))) (fun (b : N) => fN spON b (fun (c : N) => interpL t c))
+          (fun (b : N) =>
+            @eq_trans spON (fN spON b (fun (c : N) => interpret m c (succ p) (bsLenU t) (bsLenU t))) (interpret m b (succ p) (bsLenU t) (bsLenU t)) (fN spON b (fun (c : N) => interpL t c))
+              (fN_eta b spON (fun (c : N) => interpret m c (succ p) (bsLenU t) (bsLenU t)))
+              (@eq_trans spON (interpret m b (succ p) (bsLenU t) (bsLenU t)) (interpL t b) (fN spON b (fun (c : N) => interpL t c))
+                (ih m (succ p)
+                  (fun (j : Nat) => @eq_trans N (m (add (succ p) j)) (m (succ (add p j))) (bsAt t j)
+                    (@eq_congr Nat N (add (succ p) j) (succ (add p j)) m (bn_nat_succ_add p j))
+                    (@eq_trans N (m (succ (add p j))) (bsAt (bsCons h t) (succ j)) (bsAt t j) (hm (succ j)) (eta_at h t j)))
+                  b)
+                (@eq_symm spON (fN spON b (fun (c : N) => interpL t c)) (interpL t b) (fN_eta b spON (fun (c : N) => interpL t c))))))
+        (@eq_congr N spON (m p) h (fun (z : N) => onBind (gstep a z) (fun (b : N) => fN spON b (fun (c : N) => interpL t c))) (hm zero)))
+theorem engine_interp (arg : N) (bytes : BS) :
+    Eq spON (engine arg bytes) (onBind (interpret (bsAt bytes) arg zero (bsLenU bytes) (bsLenU bytes)) (fun (v : N) => ONSome (byteOf v))) :=
+  @eq_trans spON (engine arg bytes) (onBind (interpL bytes arg) (fun (v : N) => ONSome (byteOf v)))
+    (onBind (interpret (bsAt bytes) arg zero (bsLenU bytes) (bsLenU bytes)) (fun (v : N) => ONSome (byteOf v)))
+    (fBS_eta bytes spON (fun (c : BS) => onBind (interpL c arg) (fun (v : N) => ONSome (byteOf v))))
+    (@eq_congr spON spON (interpL bytes arg) (interpret (bsAt bytes) arg zero (bsLenU bytes) (bsLenU bytes)) (fun (o : spON) => onBind o (fun (v : N) => ONSome (byteOf v)))
+      (@eq_symm spON (interpret (bsAt bytes) arg zero (bsLenU bytes) (bsLenU bytes)) (interpL bytes arg)
+        (eta_interp bytes (bsAt bytes) zero (fun (j : Nat) => @eq_congr Nat N (add zero j) j (bsAt bytes) (bn_nat_zero_add j)) arg)))

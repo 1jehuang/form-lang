@@ -1,0 +1,289 @@
+# Port of FormLang/Stage2/NativePatchProof.lean, part 1: the scatter routing
+# arithmetic (Lean width/half are NativeBranch nbWidth/nbHalf; weight, routed, segment, scale, small, b_route,
+# j_route). `npRouted j x n` is the value the unrolled scatter of NativeBranch
+# adds to r7 when consuming the low n bits of the residue x, with bit k
+# routed to field bit `nbPosition j k` (the production position function).
+# Field constants stay symbolic (pow2 k); the final linear rearrangement is
+# LinNorm's lq_decide. Instance npr_ex_routed.
+import NativeBranch
+import Rv64BranchWord
+import LinNorm
+import NatInt
+
+def npW : Bit -> Nat -> Nat := fun (j : Bit) (k : Nat) => pow2 (nbPosition j k)
+def npRouted : Bit -> Nat -> Nat -> Nat := fun (j : Bit) (x : Nat) =>
+  natRec (fun (n : Nat) => Nat) zero (fun (k r : Nat) => add (mul (natMod (natDiv x (pow2 k)) two) (npW j k)) r)
+
+# ---------------------------------------------------------------------------
+# Division by a product: y = (y/a/b) (a b) + ((y/a % b) a + y % a).
+theorem npr_split (y a b : Nat) (pa : Lt zero a) (pb : Lt zero b) :
+    And (Eq Nat (natDiv y (mul a b)) (natDiv (natDiv y a) b)) (Eq Nat (natMod y (mul a b)) (add (mul (natMod (natDiv y a) b) a) (natMod y a))) :=
+  let q := natDiv y a;
+  let r := natMod y a;
+  let Q := natDiv q b;
+  let R := natMod q b;
+  let e1 : Eq Nat y (add (mul q a) r) := @eq_symm Nat (add (mul q a) r) y (div_mod a y);
+  let e2 : Eq Nat (mul q a) (add (mul Q (mul a b)) (mul R a)) :=
+    @eq_trans Nat (mul q a) (mul (add (mul Q b) R) a) (add (mul Q (mul a b)) (mul R a))
+      (@eq_congr Nat Nat q (add (mul Q b) R) (fun (z : Nat) => mul z a) (@eq_symm Nat (add (mul Q b) R) q (div_mod b q)))
+      (@eq_trans Nat (mul (add (mul Q b) R) a) (add (mul (mul Q b) a) (mul R a)) (add (mul Q (mul a b)) (mul R a)) (add_mul_r a R (mul Q b))
+        (@eq_congr Nat Nat (mul (mul Q b) a) (mul Q (mul a b)) (fun (z : Nat) => add z (mul R a))
+          (@eq_trans Nat (mul (mul Q b) a) (mul Q (mul b a)) (mul Q (mul a b)) (re_mul_assoc Q b a) (@eq_congr Nat Nat (mul b a) (mul a b) (mul Q) (mul_comm a b)))));
+  let hx : Eq Nat y (add (mul Q (mul a b)) (add (mul R a) r)) :=
+    @eq_trans Nat y (add (mul q a) r) (add (mul Q (mul a b)) (add (mul R a) r)) e1
+      (@eq_trans Nat (add (mul q a) r) (add (add (mul Q (mul a b)) (mul R a)) r) (add (mul Q (mul a b)) (add (mul R a) r))
+        (@eq_congr Nat Nat (mul q a) (add (mul Q (mul a b)) (mul R a)) (fun (z : Nat) => add z r) e2) (add_assoc (mul Q (mul a b)) (mul R a) r));
+  let hr : Lt (add (mul R a) r) (mul a b) :=
+    le_trans (succ (add (mul R a) r)) (add (mul R a) a) (mul a b) (add_le_add_l (succ r) a (mul R a) (mod_lt a pa y))
+      (rw_le (mul (succ R) a) (mul b a) (add (mul R a) a) (mul a b) (succ_mul R a) (mul_comm a b) (mul_le_mul_r a (succ R) b (mod_lt b pb q)));
+  let u := dm_unique (mul a b) Q (add (mul R a) r) y hr hx;
+  u
+
+theorem npr_div1 (x : Nat) : Eq Nat (natDiv x one) x :=
+  @and_left (Eq Nat (natDiv x one) x) (Eq Nat (natMod x one) zero)
+    (dm_unique one x zero x (le_refl one) (@eq_symm Nat (add zero x) x (zero_add x)))
+theorem npr_mul4_div (x : Nat) : Eq Nat (natDiv (mul four x) four) x :=
+  @eq_subst Nat (mul x four) (mul four x) (fun (z : Nat) => Eq Nat (natDiv z four) x) (mul_comm four x) (mul_div_self four x (le_add_l three one))
+theorem npr_p4 (k : Nat) : Eq Nat (mul four (pow2 k)) (pow2 (add k two)) :=
+  @eq_symm Nat (pow2 (add k two)) (mul four (pow2 k)) (@eq_trans Nat (pow2 (add k two)) (mul (pow2 k) four) (mul four (pow2 k)) (bw_pow2_k4 k) (mul_comm four (pow2 k)))
+
+# Lean scale: 4x / (4 * 2^k) = x / 2^k.
+theorem npr_scale (x k : Nat) : Eq Nat (natDiv (mul four x) (pow2 (add k two))) (natDiv x (pow2 k)) :=
+  @eq_subst Nat (mul four (pow2 k)) (pow2 (add k two)) (fun (z : Nat) => Eq Nat (natDiv (mul four x) z) (natDiv x (pow2 k))) (npr_p4 k)
+    (@eq_trans Nat (natDiv (mul four x) (mul four (pow2 k))) (natDiv (natDiv (mul four x) four) (pow2 k)) (natDiv x (pow2 k))
+      (@and_left (Eq Nat (natDiv (mul four x) (mul four (pow2 k))) (natDiv (natDiv (mul four x) four) (pow2 k))) (Eq Nat (natMod (mul four x) (mul four (pow2 k))) (add (mul (natMod (natDiv (mul four x) four) (pow2 k)) four) (natMod (mul four x) four)))
+        (npr_split (mul four x) four (pow2 k) (le_add_l three one) (pow2_pos k)))
+      (@eq_congr Nat Nat (natDiv (mul four x) four) x (fun (z : Nat) => natDiv z (pow2 k)) (npr_mul4_div x)))
+
+# Lean small: 4x / 2 % (2 * 2^k) = 2 (x % 2^k).
+theorem npr_4x2 (x : Nat) : Eq Nat (natDiv (mul four x) (pow2 one)) (mul x two) :=
+  let e : Eq Nat (mul four x) (add (mul (mul x two) two) zero) :=
+    @eq_trans Nat (mul four x) (mul x four) (mul (mul x two) two) (@eq_symm Nat (mul x four) (mul four x) (mul_comm four x))
+      (@eq_symm Nat (mul (mul x two) two) (mul x four) (re_mul_assoc x two two));
+  @and_left (Eq Nat (natDiv (mul four x) two) (mul x two)) (Eq Nat (natMod (mul four x) two) zero) (dm_unique two (mul x two) zero (mul four x) (le_add_l one one) e)
+theorem npr_small (x k : Nat) : Eq Nat (natMod (natDiv (mul four x) (pow2 one)) (pow2 (succ k))) (mul two (natMod x (pow2 k))) :=
+  let P := pow2 k;
+  let y := mul x two;
+  let s := npr_split y two P (le_add_l one one) (pow2_pos k);
+  let ey2 : Eq Nat (natDiv y two) x := mul_div_self two x (le_add_l one one);
+  let ey3 : Eq Nat (natMod y two) zero := mul_mod_self two x (le_add_l one one);
+  let eP : Eq Nat (mul two P) (pow2 (succ k)) :=
+    @eq_trans Nat (mul two P) (mul P two) (pow2 (succ k)) (@eq_symm Nat (mul P two) (mul two P) (mul_comm two P))
+      (@eq_congr Nat Nat (add zero P) P (fun (z : Nat) => add z P) (zero_add P));
+  @eq_subst Nat (mul x two) (natDiv (mul four x) (pow2 one)) (fun (z : Nat) => Eq Nat (natMod z (pow2 (succ k))) (mul two (natMod x P)))
+    (@eq_symm Nat (natDiv (mul four x) (pow2 one)) (mul x two) (npr_4x2 x))
+    (@eq_subst Nat (mul two P) (pow2 (succ k)) (fun (z : Nat) => Eq Nat (natMod y z) (mul two (natMod x P))) eP
+      (@eq_trans Nat (natMod y (mul two P)) (add (mul (natMod (natDiv y two) P) two) (natMod y two)) (mul two (natMod x P))
+        (@and_right (Eq Nat (natDiv y (mul two P)) (natDiv (natDiv y two) P)) (Eq Nat (natMod y (mul two P)) (add (mul (natMod (natDiv y two) P) two) (natMod y two))) s)
+        (@eq_trans Nat (add (mul (natMod (natDiv y two) P) two) (natMod y two)) (add (mul (natMod x P) two) zero) (mul two (natMod x P))
+          (@eq_trans Nat (add (mul (natMod (natDiv y two) P) two) (natMod y two)) (add (mul (natMod x P) two) (natMod y two)) (add (mul (natMod x P) two) zero)
+            (@eq_congr Nat Nat (natDiv y two) x (fun (z : Nat) => add (mul (natMod z P) two) (natMod y two)) ey2)
+            (@eq_congr Nat Nat (natMod y two) zero (add (mul (natMod x P) two)) ey3))
+          (mul_comm two (natMod x P)))))
+
+# ---------------------------------------------------------------------------
+# segment: consecutive destinations reconstruct one contiguous field.
+def NpSeg : Bit -> Nat -> Nat -> Nat -> Prop := fun (j : Bit) (k p n : Nat) =>
+  forall (i : Nat), Lt i n -> Eq Nat (npW j (add k i)) (pow2 (add p i))
+def npChk : Bit -> Nat -> Nat -> Nat -> Bit := fun (j : Bit) (k p : Nat) =>
+  natRec (fun (n : Nat) => Bit) yes (fun (i : Nat) (r : Bit) => andB r (beq (nbPosition j (add k i)) (add p i)))
+theorem npr_lt_succ (i n : Nat) (h : Lt i (succ n)) (G : Prop) (lo : Lt i n -> G) (eq : Eq Nat i n -> G) : G :=
+  lt_or_le i n G lo (fun (g : Le n i) => eq (le_antisymm i n h g))
+theorem npr_chk (j : Bit) (k p : Nat) : forall (n : Nat), Holds (npChk j k p n) -> NpSeg j k p n :=
+  natInd (fun (n : Nat) => Holds (npChk j k p n) -> NpSeg j k p n)
+    (fun (h : Holds yes) (i : Nat) (l : Lt i zero) => not_succ_le_zero i (Eq Nat (npW j (add k i)) (pow2 (add p i))) l)
+    (fun (n : Nat) (ih : Holds (npChk j k p n) -> NpSeg j k p n) (h : Holds (andB (npChk j k p n) (beq (nbPosition j (add k n)) (add p n)))) (i : Nat) (l : Lt i (succ n)) =>
+      npr_lt_succ i n l (Eq Nat (npW j (add k i)) (pow2 (add p i)))
+        (fun (lo : Lt i n) => ih (land_l (npChk j k p n) (beq (nbPosition j (add k n)) (add p n)) h) i lo)
+        (fun (e : Eq Nat i n) =>
+          @eq_subst Nat n i (fun (z : Nat) => Eq Nat (npW j (add k z)) (pow2 (add p z))) (@eq_symm Nat i n e)
+            (@eq_congr Nat Nat (nbPosition j (add k n)) (add p n) pow2
+              (beq_sound (nbPosition j (add k n)) (add p n) (land_r (npChk j k p n) (beq (nbPosition j (add k n)) (add p n)) h) (fun (z : Nat) => Eq Nat (nbPosition j (add k n)) z) (eq_refl (nbPosition j (add k n)))))))
+
+# Ring step: Bt Q + (M P + R) = (Bt Pn + M) P + R when Q = P Pn.
+theorem npr_ring (Bt Pn M P R Q : Nat) (eQ : Eq Nat (mul P Pn) Q) :
+    Eq Nat (add (mul Bt Q) (add (mul M P) R)) (add (mul (add (mul Bt Pn) M) P) R) :=
+  @eq_symm Nat (add (mul (add (mul Bt Pn) M) P) R) (add (mul Bt Q) (add (mul M P) R))
+    (@eq_trans Nat (add (mul (add (mul Bt Pn) M) P) R) (add (add (mul Bt Q) (mul M P)) R) (add (mul Bt Q) (add (mul M P) R))
+      (@eq_congr Nat Nat (mul (add (mul Bt Pn) M) P) (add (mul Bt Q) (mul M P)) (fun (z : Nat) => add z R)
+        (@eq_trans Nat (mul (add (mul Bt Pn) M) P) (add (mul (mul Bt Pn) P) (mul M P)) (add (mul Bt Q) (mul M P)) (add_mul_r P M (mul Bt Pn))
+          (@eq_congr Nat Nat (mul (mul Bt Pn) P) (mul Bt Q) (fun (z : Nat) => add z (mul M P))
+            (@eq_trans Nat (mul (mul Bt Pn) P) (mul Bt (mul Pn P)) (mul Bt Q) (re_mul_assoc Bt Pn P)
+              (@eq_congr Nat Nat (mul Pn P) Q (mul Bt) (@eq_trans Nat (mul Pn P) (mul P Pn) Q (mul_comm P Pn) eQ))))))
+      (add_assoc (mul Bt Q) (mul M P) R))
+
+def NpSegG : Bit -> Nat -> Nat -> Nat -> Nat -> Prop := fun (j : Bit) (x k p n : Nat) =>
+  NpSeg j k p n -> Eq Nat (npRouted j x (add k n)) (add (mul (natMod (natDiv x (pow2 k)) (pow2 n)) (pow2 p)) (npRouted j x k))
+theorem npr_seg_step (j : Bit) (x k p n : Nat) (ih : NpSegG j x k p n) : NpSegG j x k p (succ n) :=
+  fun (h : NpSeg j k p (succ n)) =>
+    let y := natDiv x (pow2 k);
+    let Pn := pow2 n;
+    let P := pow2 p;
+    let R := npRouted j x k;
+    let M := natMod y Pn;
+    let Bt := natMod (natDiv y Pn) two;
+    let ew : Eq Nat (npW j (add k n)) (pow2 (add p n)) := h n (le_refl (succ n));
+    let ih2 : Eq Nat (npRouted j x (add k n)) (add (mul M P) R) := ih (fun (i : Nat) (l : Lt i n) => h i (le_step (succ i) n l));
+    let ebit : Eq Nat (natDiv x (pow2 (add k n))) (natDiv y Pn) :=
+      @eq_subst Nat (mul (pow2 k) Pn) (pow2 (add k n)) (fun (z : Nat) => Eq Nat (natDiv x z) (natDiv y Pn)) (@eq_symm Nat (pow2 (add k n)) (mul (pow2 k) Pn) (re_pow2_add k n))
+        (@and_left (Eq Nat (natDiv x (mul (pow2 k) Pn)) (natDiv y Pn)) (Eq Nat (natMod x (mul (pow2 k) Pn)) (add (mul (natMod y Pn) (pow2 k)) (natMod x (pow2 k))))
+          (npr_split x (pow2 k) Pn (pow2_pos k) (pow2_pos n)));
+    let edig : Eq Nat (natMod y (mul Pn two)) (add (mul Bt Pn) M) :=
+      @and_right (Eq Nat (natDiv y (mul Pn two)) (natDiv (natDiv y Pn) two)) (Eq Nat (natMod y (mul Pn two)) (add (mul Bt Pn) M))
+        (npr_split y Pn two (pow2_pos n) (le_add_l one one));
+    let e2 : Eq Nat (mul Pn two) (pow2 (succ n)) := @eq_congr Nat Nat (add zero Pn) Pn (fun (z : Nat) => add z Pn) (zero_add Pn);
+    let eQ : Eq Nat (mul P Pn) (pow2 (add p n)) := @eq_symm Nat (pow2 (add p n)) (mul P Pn) (re_pow2_add p n);
+    @eq_trans Nat (add (mul (natMod (natDiv x (pow2 (add k n))) two) (npW j (add k n))) (npRouted j x (add k n)))
+      (add (mul Bt (pow2 (add p n))) (add (mul M P) R))
+      (add (mul (natMod y (pow2 (succ n))) P) R)
+      (@eq_trans Nat (add (mul (natMod (natDiv x (pow2 (add k n))) two) (npW j (add k n))) (npRouted j x (add k n)))
+        (add (mul Bt (npW j (add k n))) (npRouted j x (add k n))) (add (mul Bt (pow2 (add p n))) (add (mul M P) R))
+        (@eq_congr Nat Nat (natDiv x (pow2 (add k n))) (natDiv y Pn) (fun (z : Nat) => add (mul (natMod z two) (npW j (add k n))) (npRouted j x (add k n))) ebit)
+        (@eq_trans Nat (add (mul Bt (npW j (add k n))) (npRouted j x (add k n))) (add (mul Bt (pow2 (add p n))) (npRouted j x (add k n))) (add (mul Bt (pow2 (add p n))) (add (mul M P) R))
+          (@eq_congr Nat Nat (npW j (add k n)) (pow2 (add p n)) (fun (z : Nat) => add (mul Bt z) (npRouted j x (add k n))) ew)
+          (@eq_congr Nat Nat (npRouted j x (add k n)) (add (mul M P) R) (add (mul Bt (pow2 (add p n)))) ih2)))
+      (@eq_trans Nat (add (mul Bt (pow2 (add p n))) (add (mul M P) R)) (add (mul (add (mul Bt Pn) M) P) R) (add (mul (natMod y (pow2 (succ n))) P) R)
+        (npr_ring Bt Pn M P R (pow2 (add p n)) eQ)
+        (@eq_congr Nat Nat (add (mul Bt Pn) M) (natMod y (pow2 (succ n))) (fun (z : Nat) => add (mul z P) R)
+          (@eq_symm Nat (natMod y (pow2 (succ n))) (add (mul Bt Pn) M)
+            (@eq_subst Nat (mul Pn two) (pow2 (succ n)) (fun (z : Nat) => Eq Nat (natMod y z) (add (mul Bt Pn) M)) e2 edig))))
+theorem npr_seg0 (j : Bit) (x k p : Nat) : NpSegG j x k p zero :=
+  fun (h : NpSeg j k p zero) =>
+    @eq_symm Nat (add (mul (natMod (natDiv x (pow2 k)) one) (pow2 p)) (npRouted j x k)) (npRouted j x k)
+      (@eq_trans Nat (add (mul (natMod (natDiv x (pow2 k)) one) (pow2 p)) (npRouted j x k)) (add (mul zero (pow2 p)) (npRouted j x k)) (npRouted j x k)
+        (@eq_congr Nat Nat (natMod (natDiv x (pow2 k)) one) zero (fun (z : Nat) => add (mul z (pow2 p)) (npRouted j x k)) (mod_one (natDiv x (pow2 k))))
+        (@eq_trans Nat (add (mul zero (pow2 p)) (npRouted j x k)) (add zero (npRouted j x k)) (npRouted j x k)
+          (@eq_congr Nat Nat (mul zero (pow2 p)) zero (fun (z : Nat) => add z (npRouted j x k)) (zero_mul (pow2 p))) (zero_add (npRouted j x k))))
+# Lean segment (h : forall i : Fin n, weight j (k+i) = 2^(p+i)).
+theorem segment (j : Bit) (x k p n : Nat) (h : NpSeg j k p n) :
+    Eq Nat (npRouted j x (add k n)) (add (mul (natMod (natDiv x (pow2 k)) (pow2 n)) (pow2 p)) (npRouted j x k)) :=
+  natInd (NpSegG j x k p) (npr_seg0 j x k p) (npr_seg_step j x k p) n h
+
+theorem npr_ex_routed : Eq Nat (npRouted no five two) (pow2 fmNine) := eq_refl (pow2 fmNine)
+
+# ---------------------------------------------------------------------------
+# b_route / j_route. Field atoms are rewritten into place, then the sum is
+# permuted by a LinNorm certificate over plain variables (cheap).
+def npEnv : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (a b c d e f i : Nat) =>
+  pick Nat (beq i zero) a (pick Nat (beq i one) b (pick Nat (beq i two) c (pick Nat (beq i three) d (pick Nat (beq i four) e f))))
+def npSum4 : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (a pa b pb c pc d pd : Nat) =>
+  add (mul a (pow2 pa)) (add (mul b (pow2 pb)) (add (mul c (pow2 pc)) (add (mul d (pow2 pd)) zero)))
+theorem npr_bperm (o a1 a2 a4 a6 a7 : Nat) :
+    Eq Nat (add (add o a4) (add a1 (add a7 (add a2 (add a6 zero))))) (add (add (add (add (add (add (add a1 a2) zero) a4) zero) a6) a7) o) :=
+  lq_decide (lqa (lqa (lqv zero) (lqv one)) (lqa (lqv two) (lqa (lqv three) (lqa (lqv four) (lqa (lqv five) (lqn zero))))))
+    (lqa (lqa (lqa (lqa (lqa (lqa (lqa (lqv two) (lqv four)) (lqn zero)) (lqv one)) (lqn zero)) (lqv five)) (lqv three)) (lqv zero))
+    decide (npEnv o a4 a1 a7 a2 a6)
+theorem npr_jperm (o a b c d : Nat) :
+    Eq Nat (add o (add a (add b (add c (add d zero))))) (add (add (add (add (add a d) c) b) zero) o) :=
+  lq_decide (lqa (lqv zero) (lqa (lqv one) (lqa (lqv two) (lqa (lqv three) (lqa (lqv four) (lqn zero))))))
+    (lqa (lqa (lqa (lqa (lqa (lqv one) (lqv four)) (lqv three)) (lqv two)) (lqn zero)) (lqv zero))
+    decide (npEnv o a b c d zero)
+theorem npr_p2 (k : Nat) : Eq Nat (mul (pow2 k) two) (pow2 (succ k)) :=
+  @eq_congr Nat Nat (add zero (pow2 k)) (pow2 k) (fun (z : Nat) => add z (pow2 k)) (zero_add (pow2 k))
+theorem npr_dbl (D k : Nat) : Eq Nat (mul (mul two D) (pow2 k)) (mul D (pow2 (succ k))) :=
+  @eq_trans Nat (mul (mul two D) (pow2 k)) (mul (mul D two) (pow2 k)) (mul D (pow2 (succ k)))
+    (@eq_congr Nat Nat (mul two D) (mul D two) (fun (z : Nat) => mul z (pow2 k)) (mul_comm D two))
+    (@eq_trans Nat (mul (mul D two) (pow2 k)) (mul D (mul two (pow2 k))) (mul D (pow2 (succ k))) (re_mul_assoc D two (pow2 k))
+      (@eq_congr Nat Nat (mul two (pow2 k)) (pow2 (succ k)) (mul D) (@eq_trans Nat (mul two (pow2 k)) (mul (pow2 k) two) (pow2 (succ k)) (mul_comm (pow2 k) two) (npr_p2 k))))
+# Four segments k1 > k2 > k3 > k4 = 0 consumed in order.
+theorem npr_route4 (j : Bit) (x k1 p1 n1 k2 p2 n2 k3 p3 n3 p4 n4 : Nat)
+    (h1 : NpSeg j k1 p1 n1) (h2 : NpSeg j k2 p2 n2) (h3 : NpSeg j k3 p3 n3) (h4 : NpSeg j zero p4 n4)
+    (e1 : Eq Nat (add k2 n2) k1) (e2 : Eq Nat (add k3 n3) k2) (e3 : Eq Nat (add zero n4) k3) :
+    Eq Nat (npRouted j x (add k1 n1))
+      (npSum4 (natMod (natDiv x (pow2 k1)) (pow2 n1)) p1 (natMod (natDiv x (pow2 k2)) (pow2 n2)) p2 (natMod (natDiv x (pow2 k3)) (pow2 n3)) p3 (natMod x (pow2 n4)) p4) :=
+  let X1 := mul (natMod (natDiv x (pow2 k1)) (pow2 n1)) (pow2 p1);
+  let X2 := mul (natMod (natDiv x (pow2 k2)) (pow2 n2)) (pow2 p2);
+  let X3 := mul (natMod (natDiv x (pow2 k3)) (pow2 n3)) (pow2 p3);
+  let X4 := mul (natMod x (pow2 n4)) (pow2 p4);
+  let s4 : Eq Nat (npRouted j x k3) (add X4 zero) :=
+    @eq_subst Nat (add zero n4) k3 (fun (z : Nat) => Eq Nat (npRouted j x z) (add X4 zero)) e3
+      (@eq_trans Nat (npRouted j x (add zero n4)) (add (mul (natMod (natDiv x (pow2 zero)) (pow2 n4)) (pow2 p4)) zero) (add X4 zero)
+        (segment j x zero p4 n4 h4)
+        (@eq_congr Nat Nat (natDiv x one) x (fun (z : Nat) => add (mul (natMod z (pow2 n4)) (pow2 p4)) zero) (npr_div1 x)));
+  let s3 : Eq Nat (npRouted j x k2) (add X3 (npRouted j x k3)) :=
+    @eq_subst Nat (add k3 n3) k2 (fun (z : Nat) => Eq Nat (npRouted j x z) (add X3 (npRouted j x k3))) e2 (segment j x k3 p3 n3 h3);
+  let s2 : Eq Nat (npRouted j x k1) (add X2 (npRouted j x k2)) :=
+    @eq_subst Nat (add k2 n2) k1 (fun (z : Nat) => Eq Nat (npRouted j x z) (add X2 (npRouted j x k2))) e1 (segment j x k2 p2 n2 h2);
+  @eq_trans Nat (npRouted j x (add k1 n1)) (add X1 (npRouted j x k1)) (add X1 (add X2 (add X3 (add X4 zero))))
+    (segment j x k1 p1 n1 h1)
+    (@eq_congr Nat Nat (npRouted j x k1) (add X2 (add X3 (add X4 zero))) (add X1)
+      (@eq_trans Nat (npRouted j x k1) (add X2 (npRouted j x k2)) (add X2 (add X3 (add X4 zero))) s2
+        (@eq_congr Nat Nat (npRouted j x k2) (add X3 (add X4 zero)) (add X2)
+          (@eq_trans Nat (npRouted j x k2) (add X3 (npRouted j x k3)) (add X3 (add X4 zero)) s3
+            (@eq_congr Nat Nat (npRouted j x k3) (add X4 zero) (add X3) s4)))))
+
+# Lean b_route: 0x63 + (r+5)*32768 + routed false x 11 = bWord (4*x) 0 (5+r) 0.
+theorem b_route (x r : Nat) :
+    Eq Nat (add (add o99 (mul (add r five) (pow2 c15))) (npRouted no x nEleven)) (bWord (mul four x) zero (add five r) zero) :=
+  let A := natMod (natDiv x (pow2 nTen)) (pow2 one);
+  let B := natMod (natDiv x (pow2 fmNine)) (pow2 one);
+  let C := natMod (natDiv x (pow2 three)) (pow2 six);
+  let D := natMod x (pow2 three);
+  let P := add o99 (mul (add r five) (pow2 c15));
+  let a1 := mul A (pow2 (add c26 five));
+  let a2 := mul C (pow2 c25);
+  let a4 := mul (add r five) (pow2 c15);
+  let a6 := mul D (pow2 fmNine);
+  let a7 := mul B (pow2 seven);
+  let eR : Eq Nat (npRouted no x (add nTen one)) (npSum4 A nb31 B seven C c25 D fmNine) :=
+    npr_route4 no x nTen nb31 one fmNine seven one three c25 six fmNine three
+      (npr_chk no nTen nb31 one decide) (npr_chk no fmNine seven one decide) (npr_chk no three c25 six decide) (npr_chk no zero fmNine three decide)
+      (eq_refl nTen) (eq_refl fmNine) (eq_refl three);
+  let h : Nat -> Nat -> Nat -> Nat -> Nat := fun (z1 z2 z3 z4 : Nat) => add (add (add (add (add (add (add a1 a2) z1) z2) z3) z4) a7) o99;
+  let g : Nat -> Nat -> Nat -> Nat -> Nat := fun (a c d b : Nat) =>
+    add (add (add (add (add (add (add (rvShl a (add c26 five)) (rvShl c c25)) (rvShl zero c20)) (rvShl (add five r) c15)) (rvShl zero c12)) (rvShl d eight)) (rvShl b seven)) o99;
+  let eH : Eq Nat (h zero a4 zero a6) (g A C (mul two D) B) :=
+    congr4 h zero (mul zero (pow2 c20)) a4 (mul (add five r) (pow2 c15)) zero (mul zero (pow2 c12)) a6 (mul (mul two D) (pow2 eight))
+      (@eq_symm Nat (mul zero (pow2 c20)) zero (zero_mul (pow2 c20)))
+      (@eq_congr Nat Nat (add r five) (add five r) (fun (z : Nat) => mul z (pow2 c15)) (add_comm r five))
+      (@eq_symm Nat (mul zero (pow2 c12)) zero (zero_mul (pow2 c12)))
+      (@eq_symm Nat (mul (mul two D) (pow2 eight)) a6 (npr_dbl D eight));
+  let eG : Eq Nat (g A C (mul two D) B) (bWord (mul four x) zero (add five r) zero) :=
+    @eq_symm Nat (bWord (mul four x) zero (add five r) zero) (g A C (mul two D) B)
+      (congr4 g (natMod (natDiv (mul four x) (pow2 (add nTen two))) (pow2 one)) A (natMod (natDiv (mul four x) (pow2 (add three two))) (pow2 six)) C
+        (natMod (natDiv (mul four x) (pow2 one)) (pow2 (succ three))) (mul two D) (natMod (natDiv (mul four x) (pow2 (add fmNine two))) (pow2 one)) B
+        (@eq_congr Nat Nat (natDiv (mul four x) (pow2 (add nTen two))) (natDiv x (pow2 nTen)) (fun (z : Nat) => natMod z (pow2 one)) (npr_scale x nTen))
+        (@eq_congr Nat Nat (natDiv (mul four x) (pow2 (add three two))) (natDiv x (pow2 three)) (fun (z : Nat) => natMod z (pow2 six)) (npr_scale x three))
+        (npr_small x three)
+        (@eq_congr Nat Nat (natDiv (mul four x) (pow2 (add fmNine two))) (natDiv x (pow2 fmNine)) (fun (z : Nat) => natMod z (pow2 one)) (npr_scale x fmNine)));
+  @eq_trans Nat (add P (npRouted no x nEleven)) (add P (npSum4 A nb31 B seven C c25 D fmNine)) (bWord (mul four x) zero (add five r) zero)
+    (@eq_congr Nat Nat (npRouted no x nEleven) (npSum4 A nb31 B seven C c25 D fmNine) (add P) eR)
+    (@eq_trans Nat (add P (npSum4 A nb31 B seven C c25 D fmNine)) (h zero a4 zero a6) (bWord (mul four x) zero (add five r) zero)
+      (npr_bperm o99 a1 a2 a4 a6 a7)
+      (@eq_trans Nat (h zero a4 zero a6) (g A C (mul two D) B) (bWord (mul four x) zero (add five r) zero) eH eG))
+
+# Lean j_route: 0x6f + routed true x 19 = jWord (4*x) 0.
+theorem j_route (x : Nat) : Eq Nat (add o111 (npRouted yes x nb19)) (jWord (mul four x) zero) :=
+  let A := natMod (natDiv x (pow2 nb18)) (pow2 one);
+  let B := natMod (natDiv x (pow2 nTen)) (pow2 eight);
+  let C := natMod (natDiv x (pow2 fmNine)) (pow2 one);
+  let D := natMod x (pow2 fmNine);
+  let a := mul A (pow2 (add c26 five));
+  let b := mul B (pow2 c12);
+  let c := mul C (pow2 c20);
+  let d := mul D (pow2 nb22);
+  let eR : Eq Nat (npRouted yes x (add nb18 one)) (npSum4 A nb31 B c12 C c20 D nb22) :=
+    npr_route4 yes x nb18 nb31 one nTen c12 eight fmNine c20 one nb22 fmNine
+      (npr_chk yes nb18 nb31 one decide) (npr_chk yes nTen c12 eight decide) (npr_chk yes fmNine c20 one decide) (npr_chk yes zero nb22 fmNine decide)
+      (eq_refl nb18) (eq_refl nTen) (eq_refl fmNine);
+  let h : Nat -> Nat -> Nat -> Nat -> Nat := fun (z1 z2 z3 z4 : Nat) => add (add (add (add (add a z1) z2) z3) z4) o111;
+  let g : Nat -> Nat -> Nat -> Nat -> Nat := fun (a0 d0 c0 b0 : Nat) =>
+    add (add (add (add (add (rvShl a0 (add c26 five)) (rvShl d0 (succ c20))) (rvShl c0 c20)) (rvShl b0 c12)) (rvShl zero seven)) o111;
+  let eH : Eq Nat (h d c b zero) (g A (mul two D) C B) :=
+    congr4 h d (mul (mul two D) (pow2 (succ c20))) c c b b zero (mul zero (pow2 seven))
+      (@eq_symm Nat (mul (mul two D) (pow2 (succ c20))) d (npr_dbl D (succ c20)))
+      (eq_refl c) (eq_refl b)
+      (@eq_symm Nat (mul zero (pow2 seven)) zero (zero_mul (pow2 seven)));
+  let eG : Eq Nat (g A (mul two D) C B) (jWord (mul four x) zero) :=
+    @eq_symm Nat (jWord (mul four x) zero) (g A (mul two D) C B)
+      (congr4 g (natMod (natDiv (mul four x) (pow2 (add nb18 two))) (pow2 one)) A (natMod (natDiv (mul four x) (pow2 one)) (pow2 (succ fmNine))) (mul two D)
+        (natMod (natDiv (mul four x) (pow2 (add fmNine two))) (pow2 one)) C (natMod (natDiv (mul four x) (pow2 (add nTen two))) (pow2 eight)) B
+        (@eq_congr Nat Nat (natDiv (mul four x) (pow2 (add nb18 two))) (natDiv x (pow2 nb18)) (fun (z : Nat) => natMod z (pow2 one)) (npr_scale x nb18))
+        (npr_small x fmNine)
+        (@eq_congr Nat Nat (natDiv (mul four x) (pow2 (add fmNine two))) (natDiv x (pow2 fmNine)) (fun (z : Nat) => natMod z (pow2 one)) (npr_scale x fmNine))
+        (@eq_congr Nat Nat (natDiv (mul four x) (pow2 (add nTen two))) (natDiv x (pow2 nTen)) (fun (z : Nat) => natMod z (pow2 eight)) (npr_scale x nTen)));
+  @eq_trans Nat (add o111 (npRouted yes x nb19)) (add o111 (npSum4 A nb31 B c12 C c20 D nb22)) (jWord (mul four x) zero)
+    (@eq_congr Nat Nat (npRouted yes x nb19) (npSum4 A nb31 B c12 C c20 D nb22) (add o111) eR)
+    (@eq_trans Nat (add o111 (npSum4 A nb31 B c12 C c20 D nb22)) (h d c b zero) (jWord (mul four x) zero)
+      (npr_jperm o111 a b c d)
+      (@eq_trans Nat (h d c b zero) (g A (mul two D) C B) (jWord (mul four x) zero) eH eG))

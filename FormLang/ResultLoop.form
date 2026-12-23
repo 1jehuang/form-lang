@@ -1,0 +1,62 @@
+import ProgramTotalLaws
+import ProgramLoopLaws
+
+registers n one
+one = 1
+loop:
+if n == 0 goto done
+n = n - one
+goto loop
+done:
+
+# Final state after n mathematical iterations, including all comparison temporaries.
+def loopFinal : Nat -> ProgState -> ProgState := natRec (fun (k : Nat) => ProgState -> ProgState) loopTest
+  (fun (k : Nat) (prev : ProgState -> ProgState) (s : ProgState) => prev (loopNext s))
+
+def loopExpected (s : ProgState) : ProgState := loopFinal (loopValue s) (loopStart s)
+
+# Prove termination by induction over the counter, using only successor
+# states and control flow. There is no second instruction tape or tariff.
+theorem countdown (p : Program)
+    (row0 : forall (s u : ProgState), prReach p one (loopStart s) u -> prReach p zero s u)
+    (row1 : forall (s u : ProgState), prReach p two (loopClear s) u -> prReach p one s u)
+    (row2 : forall (s u : ProgState), prReach p three (loopLeft s) u -> prReach p two s u)
+    (row3 : forall (s u : ProgState), prReach p four (loopRight s) u -> prReach p three s u)
+    (row4 : forall (s u : ProgState), prReach p five (loopSum s) u -> prReach p four s u)
+    (row5 : forall (s u : ProgState), prReach p (pick Nat (neq (prRead s three) nz) seven six) s u -> prReach p five s u)
+    (row6 : forall (s u : ProgState), prReach p (succ seven) s u -> prReach p six s u)
+    (row7 : forall (s u : ProgState), prReach p (prLen p) s u -> prReach p seven s u)
+    (row8 : forall (s u : ProgState), prReach p (succ (succ seven)) (prSet s zero (prSub (prRead s zero) (prRead s one))) u -> prReach p (succ seven) s u)
+    (row9 : forall (s u : ProgState), prReach p one s u -> prReach p (succ (succ seven)) s u) :
+    forall (s : ProgState), prReach p zero s (loopExpected s) :=
+  let compare := fun (s u : ProgState) (b : Bit) (h : Eq Bit (loopStop s) b)
+      (tail : prReach p (pick Nat b seven six) (loopTest s) u) =>
+    row1 s u
+      (row2 (loopClear s) u
+        (row3 (loopLeft (loopClear s)) u
+          (row4 (loopRight (loopLeft (loopClear s))) u
+            (row5 (loopTest s) u
+              (@eq_symm Bit (loopStop s) b h
+                (fun (x : Bit) => prReach p (pick Nat x seven six) (loopTest s) u) tail)))));
+  let claim := fun (k : Nat) => forall (s : ProgState), LoopCount k s -> prReach p one s (loopFinal k s);
+  let base := fun (s : ProgState) (h : LoopCount zero s) =>
+    compare s (loopTest s) yes h
+      (row7 (loopTest s) (loopTest s) (prHalt p (loopTest s)));
+  let more := fun (k : Nat) (ih : claim k) (s : ProgState) (h : LoopCount (succ k) s) =>
+    let u := loopFinal k (loopNext s);
+    h (prReach p one s u)
+      (fun (test : Eq Bit (loopStop s) no) (rest : LoopCount k (loopNext s)) =>
+        compare s u no test
+          (row6 (loopTest s) u
+            (row8 (loopTest s) u
+              (row9 (loopNext s) u (ih (loopNext s) rest)))));
+  fun (s : ProgState) => row0 s (loopExpected s)
+    (natInd claim base more (loopValue s) (loopStart s) (loopCountExact s))
+
+# Each row premise is discharged by reducing a real step of the linked image.
+theorem resultLoop : Finishes loopExpected @image :=
+  let p := prDecode @image;
+  countdown p
+    (prBefore p zero) (prBefore p one) (prBefore p two) (prBefore p three)
+    (prBefore p four) (prBefore p five) (prBefore p six) (prBefore p seven)
+    (prBefore p (succ seven)) (prBefore p (succ (succ seven)))

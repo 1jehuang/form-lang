@@ -1,15 +1,17 @@
 # One deterministic ustar archive in a single fixed-DEFLATE gzip member.
 # [8800] = file count, descriptors at 1000000: full name pointer, packed
 # data pointer, byte length, mode. Widened ASCII names below 1000000,
-# packed original octets in [1710000,4900000). Caller supplies the prefix
+# packed original octets in [26000000,31250000). Caller supplies the prefix
 # and regular files in strictly increasing order. No file-service calls
 # until the independent readback has compared every byte.
-# [8801] = success, [8802] = gzip bytes packed at 5100000 (ignore on failure).
-# Scratch: prefix flags 8820..8919, octal weights 8920..8930, XOR and
-# CRC tables from 4900000. To fit 24 MiB of tar at 8350000, pack the
-# wire in 512 KiB chunks. The window at 7750000 includes an extra 8
-# cells for a straddling CRC/ISIZE trailer.
-registers entries index item name data size p q x y start out local state value dest c0 c1 c2 c3 limit bound
+# [8801] = success, [8802] = gzip byte count (ignore on failure).
+# Packed gzip [5100000,9818592) and tar [18000000,23242880) have
+# independent 36 MiB and 40 MiB caps. Both windows widen 512 KiB:
+# gzip at 10000000 (+8 trailer bytes), tar at 11000000 (also used for
+# header and partial record staging) with one prior byte and 10 ahead.
+# Prefix flags 8820..8919, octal weights 8920..8930, gzip cursors
+# 8931..8932, XOR and CRC tables from 4900000.
+registers entries index item name data size p q x y start out local state value dest c0 c1 c2 c3 limit words raw
 
 [8801] = 0
 [8802] = 0
@@ -30,7 +32,8 @@ goto weights
 begin:
 index = 0
 item = 1000000
-out = 8350000
+out = 18000000
+local = 11000000
 [8820] = 0
 file:
 name = [item]
@@ -41,30 +44,20 @@ if x == 420 goto spans
 if x != 493 goto halt
 spans:
 if name < 100000 goto halt
-bound = 1000000
-if name >= bound goto halt
-if data < 1710000 goto halt
-if data >= 4900000 goto halt
-if size > 12582912 goto halt
-p = 4900000 - data
+if name >= 1000000 goto halt
+if data < 26000000 goto halt
+if data >= 31250000 goto halt
+if size > 20971520 goto halt
+p = 31250000 - data
 p = p + p
 p = p + p
 p = p + p
 if size > p goto halt
-# Reserve header, rounded data and both terminal records in
-# 49152 512-byte records (24 MiB). Bound the wire separately.
-local = out
-limit = local + 512
-round:
-if limit >= local + 512 + size goto reserved
-limit = limit + 512
-goto round
-reserved:
-if limit + 1024 > 33515824 goto halt
+p = local
 clear:
-[out] = 0
-out = out + 1
-if out < local + 512 goto clear
+[p] = 0
+p = p + 1
+if p < local + 512 goto clear
 
 # Prefix flags at depth i record earlier complete files matching the
 # first i characters. Sorted order lets us discard flags beyond the
@@ -76,7 +69,7 @@ if index == 0 goto scan
 state = 0
 q = [item - 4]
 scan:
-if p >= bound goto halt
+if p >= 1000000 goto halt
 y = p - name
 if y >= 100 goto halt
 x = [p]
@@ -177,27 +170,66 @@ dest = local + 148
 p = 8925
 goto octal
 copy:
-if size == 0 goto pad
+# Count complete payload records in packed words, leaving size as the
+# byte count of a partial record. Reserve 64 words each for the header,
+# any partial record and the two terminal records before writing.
+words = 0
+blocks:
+if size < 512 goto reserve
+words = words + 64
+size = size - 512
+goto blocks
+reserve:
+p = out + words + 192
+if size == 0 goto reserved
+p = p + 64
+reserved:
+if p > 23242880 goto halt
 [9995] = out
+[9996] = local
+[9997] = 512
+[9998] = 1
+[9999] = 5
+out = out + 64
+if words == 0 goto partial
+[9995] = out
+[9996] = data
+[9997] = words
+[9998] = 8
+[9999] = 5
+out = out + words
+data = data + words
+partial:
+if size == 0 goto next_file
+# The last source word can contain stale bytes. Clear the packed record
+# first, then repack exactly the declared bytes via the header buffer.
+p = out
+pad:
+[p] = 0
+p = p + 1
+if p < out + 64 goto pad
+[9995] = local
 [9996] = data
 [9997] = size
 [9998] = 1
 [9999] = 6
-out = out + size
-pad:
-if out == limit goto next_file
-[out] = 0
-out = out + 1
-goto pad
+[9995] = out
+[9996] = local
+[9999] = 5
+out = out + 64
 next_file:
 index = index + 1
 item = item + 4
 if index < entries goto file
-limit = out + 1024
+limit = out + 128
 terminal:
 [out] = 0
 out = out + 1
 if out < limit goto terminal
+raw = out - 18000000
+raw = raw + raw
+raw = raw + raw
+raw = raw + raw
 
 # Sys has addition and saturating subtraction, but no XOR or shift.
 # Build byte row addresses, floor(b/2) and the carry into the next byte.
@@ -285,7 +317,7 @@ x = x + 1
 if x < 256 goto lookup
 
 # Gzip: no optional fields, timestamp or extra flags. OS = Unix.
-out = 7750000
+out = 10000000
 [8931] = 5100000
 [8932] = 0
 [out] = 31
@@ -315,12 +347,36 @@ x = x + 1
 if x < 12 goto powers
 dest = 3
 state = 8
-p = 8350000
+# limit is the true tar end in current window coordinates. A nonfinal
+# window has at least one more 512-byte record for lookahead. The first
+# prior byte is outside the alphabet, forcing the first literal.
+data = 18000000
+p = 11000000
+limit = p + raw
+[10999999] = 256
+window:
+size = limit - 11000000
+if size <= 524288 goto unpack
+size = 524298
+unpack:
+[9995] = 11000000
+[9996] = data
+[9997] = size
+[9998] = 1
+[9999] = 6
 symbol:
 if p == limit goto end_code
+if p < 11524288 goto ready
+# A run can consume up to nine bytes of the next window. Keep that
+# offset in p so neither the symbol stream nor the CRC repeats them.
+[10999999] = [11524287]
+p = p - 524288
+limit = limit - 524288
+data = data + 65536
+goto window
+ready:
 y = [p]
 q = p + 1
-if p == 8350000 goto literal
 if [p - 1] != y goto literal
 repeat:
 if q == limit goto measured_run
@@ -362,20 +418,20 @@ zero_bit:
 state = state + state
 if state < 256 goto more_bits
 # Reserve the trailer before every byte, independently of the raw cap.
-if [8932] + out - 7750000 >= 19922936 goto halt
+if [8932] + out - 10000000 >= 37748728 goto halt
 [out] = dest
 out = out + 1
 dest = 0
 state = 1
-if out < 8274288 goto more_bits
+if out < 10524288 goto more_bits
 [9995] = [8931]
-[9996] = 7750000
+[9996] = 10000000
 [9997] = 524288
 [9998] = 1
 [9999] = 5
 [8931] = [8931] + 65536
 [8932] = [8932] + 524288
-out = 7750000
+out = 10000000
 more_bits:
 if size != 0 goto bits
 if p == limit goto finish
@@ -392,7 +448,7 @@ if p < q goto stream
 goto symbol
 finish:
 if state == 1 goto crc
-if [8932] + out - 7750000 >= 19922936 goto halt
+if [8932] + out - 10000000 >= 37748728 goto halt
 [out] = dest
 out = out + 1
 crc:
@@ -400,10 +456,16 @@ crc:
 [out + 1] = 255 - c1
 [out + 2] = 255 - c2
 [out + 3] = 255 - c3
-# ISIZE is a multiple of 512. The 24 MiB raw limit needs a 25th bit.
-value = limit - 8350000
+# ISIZE is a multiple of 512. Its top byte ranges from 0 through 2.
+value = raw
 x = 0
 y = 0
+[out + 7] = 0
+top:
+if value < 16777216 goto high
+value = value - 16777216
+[out + 7] = [out + 7] + 1
+goto top
 high:
 if value < 65536 goto middle
 value = value - 65536
@@ -417,17 +479,12 @@ goto middle
 trailer:
 [out + 4] = 0
 [out + 5] = y
-[out + 7] = 0
-if x < 256 goto high_byte
-x = x - 256
-[out + 7] = 1
-high_byte:
 [out + 6] = x
 [9995] = [8931]
-[9996] = 7750000
-[9997] = out + 8 - 7750000
+[9996] = 10000000
+[9997] = out + 8 - 10000000
 [9998] = 1
 [9999] = 5
-[8802] = [8932] + out + 8 - 7750000
+[8802] = [8932] + out + 8 - 10000000
 [8801] = 1
 halt:

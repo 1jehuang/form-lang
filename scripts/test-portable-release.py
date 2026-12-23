@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = 'demo-copy/toy-v6/exact-scope'
 CERT = 'ReleaseWitness.demoLiteral'
 LEAN = 'FormLang.Experiments.RuntimeReleaseDemo.fullCert'
-SNAPSHOT = '415120170203b1bf3c6304a52038891a848800d3'
+SNAPSHOT = 'dacb54d7ccc90eac417c9f33eb5fc7714435694d'
 
 
 def check_source_pins():
@@ -26,7 +26,7 @@ def check_source_pins():
              (ROOT/'bootstrap/host.txt').read_text().splitlines())}
     if table[577] != SNAPSHOT:
         raise AssertionError('review the changed release source revision')
-    for i in (*range(170, 180), *range(500, 507)):
+    for i in (*range(170, 180), 470, *range(500, 507)):
         name = table[i]
         pinned = subprocess.check_output(['git', '--no-replace-objects', 'cat-file', 'blob',
                                           f'{SNAPSHOT}:{name}'], cwd=ROOT)
@@ -42,8 +42,8 @@ def exercise(work):
                                 capture_output=True, timeout=150)
         if result.returncode != (0 if ok else 1):
             raise AssertionError((candidate, certificate, spec, result.returncode, result.stderr))
-        if ok and b'checked demoLiteral by term\n' not in result.stdout.splitlines(keepends=True):
-            raise AssertionError('missing literal proof')
+        if ok and not {b'checked demoLiteral by term', b'checked sealedArchitecture by term'} <= set(result.stdout.splitlines()):
+            raise AssertionError('missing literal or architecture proof')
         return result
 
     # The toy closure has eight sources. Other registered specs also use
@@ -71,6 +71,7 @@ def exercise(work):
                 or manifest['spec'] != SPEC or 'profile' in manifest or manifest['trusted_axioms'] != []
                 or f'--spec {SPEC}' not in manifest['replay']
                 or manifest['proof_inputs_revision'] != SNAPSHOT
+                or manifest['contract']['architecture'] != 'demoArch'
                 or manifest['contract'] != json.loads(z.read('config/runtime-policies.json'))[SPEC]
                 or manifest['reference_witness_sha256'] != sha256((ROOT/'scripts/ReleaseWitness.lean').read_bytes()).hexdigest()
                 or manifest['sha256'] != sha256(raw.read_bytes()).hexdigest()

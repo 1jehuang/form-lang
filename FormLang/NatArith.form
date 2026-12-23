@@ -1,4 +1,5 @@
 import NatInt
+import NatArithLeaf
 
 # Shared Nat arithmetic for ports of omega-heavy Lean files: multiplication
 # laws, uniqueness of division with remainder, the mod/div facts Lean's
@@ -6,87 +7,9 @@ import NatInt
 # low-bit laws. Everything is over NatDivMod's natDiv/natMod and BinNat's
 # mul, with explicit proof terms. Import this instead of re-deriving.
 
-theorem add_cancel_l (a b c : Nat) (h : Eq Nat (add c a) (add c b)) : Eq Nat a b :=
-  le_antisymm a b (add_le_cancel_l a b c (le_of_eq (add c a) (add c b) h))
-    (add_le_cancel_l b a c (le_of_eq (add c b) (add c a) (@eq_symm Nat (add c a) (add c b) h)))
-
-def MulCommP : Nat -> Prop := fun (n : Nat) => forall (m : Nat), Eq Nat (mul m n) (mul n m)
-theorem mul_comm : forall (n : Nat), MulCommP n :=
-  natInd MulCommP
-    (fun (m : Nat) => @eq_symm Nat (mul zero m) zero (zero_mul m))
-    (fun (n : Nat) (ih : MulCommP n) (m : Nat) =>
-      @eq_trans Nat (add (mul m n) m) (add (mul n m) m) (mul (succ n) m)
-        (ih m (fun (z : Nat) => Eq Nat (add (mul m n) m) (add z m)) (eq_refl (add (mul m n) m)))
-        (@eq_symm Nat (mul (succ n) m) (add (mul n m) m) (succ_mul n m)))
-
-# q*n + r cannot equal d*n + m with r < n when q < d.
-theorem dm_nolt (n q d r m : Nat) (hr : Lt r n) (h : Eq Nat (add (mul q n) r) (add (mul d n) m)) (lt : Lt q d) (X : Prop) : X :=
-  lt_irrefl (add (mul q n) r) X
-    (le_trans (succ (add (mul q n) r)) (mul (succ q) n) (add (mul q n) r)
-      (@eq_symm Nat (mul (succ q) n) (add (mul q n) n) (succ_mul q n)
-        (fun (z : Nat) => Le (succ (add (mul q n) r)) z)
-        (add_le_add_l (succ r) n (mul q n) hr))
-      (le_trans (mul (succ q) n) (mul d n) (add (mul q n) r)
-        (mul_le_mul_r n (succ q) d lt)
-        (@eq_symm Nat (add (mul q n) r) (add (mul d n) m) h
-          (fun (z : Nat) => Le (mul d n) z) (le_add_r (mul d n) m))))
-
-theorem pos_of_lt (r n : Nat) (hr : Lt r n) : Lt zero n :=
-  le_trans (succ zero) (succ r) n (le_zero r) hr
-
-# Division with remainder is unique.
-theorem dm_unique (n q r x : Nat) (hr : Lt r n) (hx : Eq Nat x (add (mul q n) r)) :
-    And (Eq Nat (natDiv x n) q) (Eq Nat (natMod x n) r) :=
-  let d := natDiv x n;
-  let m := natMod x n;
-  have E : Eq Nat (add (mul q n) r) (add (mul d n) m) :=
-    @eq_trans Nat (add (mul q n) r) x (add (mul d n) m)
-      (@eq_symm Nat x (add (mul q n) r) hx)
-      (@eq_symm Nat (add (mul d n) m) x (div_mod n x));
-  have ml : Lt m n := mod_lt n (pos_of_lt r n hr) x;
-  have qd : Eq Nat q d :=
-    lt_or_le q d (Eq Nat q d) (fun (lt : Lt q d) => dm_nolt n q d r m hr E lt (Eq Nat q d))
-      (fun (le1 : Le d q) => lt_or_le d q (Eq Nat q d)
-        (fun (lt : Lt d q) => dm_nolt n d q m r ml (@eq_symm Nat (add (mul q n) r) (add (mul d n) m) E) lt (Eq Nat q d))
-        (fun (le2 : Le q d) => le_antisymm q d le2 le1));
-  have rm : Eq Nat r m :=
-    add_cancel_l r m (mul d n) (qd (fun (z : Nat) => Eq Nat (add (mul z n) r) (add (mul d n) m)) E);
-  @and_intro (Eq Nat d q) (Eq Nat m r) (@eq_symm Nat q d qd) (@eq_symm Nat r m rm)
-
-theorem mod_small (x n : Nat) (h : Lt x n) : And (Eq Nat (natDiv x n) zero) (Eq Nat (natMod x n) x) :=
-  dm_unique n zero x x h
-    (@eq_symm Nat (add (mul zero n) x) x
-      (@eq_trans Nat (add (mul zero n) x) (add zero x) x
-        (@eq_congr Nat Nat (mul zero n) zero (fun (z : Nat) => add z x) (zero_mul n))
-        (zero_add x)))
-
-# (k n + x) = (k + x / n) n + x % n.
-theorem mul_add_split (n k x : Nat) :
-    Eq Nat (add (mul k n) x) (add (mul (add k (natDiv x n)) n) (natMod x n)) :=
-  @eq_trans Nat (add (mul k n) x) (add (mul k n) (add (mul (natDiv x n) n) (natMod x n))) (add (mul (add k (natDiv x n)) n) (natMod x n))
-    (@eq_congr Nat Nat x (add (mul (natDiv x n) n) (natMod x n)) (add (mul k n))
-      (@eq_symm Nat (add (mul (natDiv x n) n) (natMod x n)) x (div_mod n x)))
-    (@eq_symm Nat (add (mul (add k (natDiv x n)) n) (natMod x n)) (add (mul k n) (add (mul (natDiv x n) n) (natMod x n)))
-      (@eq_trans Nat (add (mul (add k (natDiv x n)) n) (natMod x n)) (add (add (mul k n) (mul (natDiv x n) n)) (natMod x n)) (add (mul k n) (add (mul (natDiv x n) n) (natMod x n)))
-        (@eq_congr Nat Nat (mul (add k (natDiv x n)) n) (add (mul k n) (mul (natDiv x n) n)) (fun (z : Nat) => add z (natMod x n)) (add_mul_r n (natDiv x n) k))
-        (add_assoc (mul k n) (mul (natDiv x n) n) (natMod x n))))
-
-theorem mul_add_mod (n k x : Nat) (pos : Lt zero n) : Eq Nat (natMod (add (mul k n) x) n) (natMod x n) :=
-  and_right (dm_unique n (add k (natDiv x n)) (natMod x n) (add (mul k n) x) (mod_lt n pos x) (mul_add_split n k x))
-
-theorem add_mul_mod (n k x : Nat) (pos : Lt zero n) : Eq Nat (natMod (add x (mul k n)) n) (natMod x n) :=
-  @eq_subst Nat (add (mul k n) x) (add x (mul k n)) (fun (z : Nat) => Eq Nat (natMod z n) (natMod x n))
-    (add_comm (mul k n) x) (mul_add_mod n k x pos)
-
-theorem mul_mod_self (n k : Nat) (pos : Lt zero n) : Eq Nat (natMod (mul k n) n) zero :=
-  and_right (dm_unique n k zero (mul k n) pos (eq_refl (mul k n)))
 
 theorem mul_div_self (n k : Nat) (pos : Lt zero n) : Eq Nat (natDiv (mul k n) n) k :=
   and_left (dm_unique n k zero (mul k n) pos (eq_refl (mul k n)))
-
-theorem add_self_mod (n x : Nat) (pos : Lt zero n) : Eq Nat (natMod (add x n) n) (natMod x n) :=
-  @eq_subst Nat (mul one n) n (fun (z : Nat) => Eq Nat (natMod (add x z) n) (natMod x n))
-    (one_mul n) (add_mul_mod n one x pos)
 
 # An exact multiple: x % n = 0 gives x = (x / n) n.
 theorem mod_zero_eq (n x : Nat) (h : Eq Nat (natMod x n) zero) : Eq Nat x (mul (natDiv x n) n) :=
@@ -98,23 +21,6 @@ theorem sub_mul (n a b : Nat) (h : Le b a) : Eq Nat (natSub (mul a n) (mul b n))
     (@eq_trans Nat (add (mul (natSub a b) n) (mul b n)) (mul (add (natSub a b) b) n) (mul a n)
       (@eq_symm Nat (mul (add (natSub a b) b) n) (add (mul (natSub a b) n) (mul b n)) (add_mul_r n b (natSub a b)))
       (@eq_congr Nat Nat (add (natSub a b) b) a (fun (z : Nat) => mul z n) (sub_add_le b a h)))
-
-theorem lt_add_pos (b x : Nat) (h : Lt zero x) : Lt b (add b x) := add_le_add_l (succ zero) x b h
-
-theorem pow2_pos : forall (k : Nat), Lt zero (pow2 k) :=
-  natInd (fun (k : Nat) => Lt zero (pow2 k)) (le_refl one)
-    (fun (k : Nat) (ih : Lt zero (pow2 k)) => le_trans one (pow2 k) (twice (pow2 k)) ih (le_add_r (pow2 k) (pow2 k)))
-
-theorem pow2_mono (i : Nat) : forall (d : Nat), Le (pow2 i) (pow2 (add i d)) :=
-  natInd (fun (d : Nat) => Le (pow2 i) (pow2 (add i d))) (le_refl (pow2 i))
-    (fun (d : Nat) (ih : Le (pow2 i) (pow2 (add i d))) =>
-      le_trans (pow2 i) (pow2 (add i d)) (twice (pow2 (add i d))) ih (le_add_r (pow2 (add i d)) (pow2 (add i d))))
-
-theorem sub_pos (q p : Nat) (h : Lt q p) : Le one (natSub p q) :=
-  add_le_cancel_r one (natSub p q) q
-    (@eq_symm Nat (add (natSub p q) q) p (sub_add_le q p (lt_le q p h))
-      (fun (z : Nat) => Le (add one q) z)
-      (@eq_trans Nat (succ q) (add q one) (add one q) (eq_refl (succ q)) (add_comm q one) (fun (z : Nat) => Le z p) h))
 
 # b < a, both multiples of s > 0: s divides a - b with a positive quotient.
 theorem aligned_div_pos (s a b : Nat) (pos : Lt zero s) (lt : Lt b a)
@@ -140,64 +46,6 @@ theorem ltb_no (a b : Nat) (h : Lt b a) : Same (leb (succ a) b) no :=
   bit_split (leb (succ a) b) (fun (c : Bit) => Same c no)
     (fun (x : Holds (leb (succ a) b)) => not_lt_le b a h (lt_le a b x) (Same yes no))
     (fun (x : Same (leb (succ a) b) no) => fun (P : Bit -> Prop) (q : P no) => q)
-
-# Binary digits.
-def bit0 : Nat -> Nat := fun (x : Nat) => natMod x two
-def half : Nat -> Nat := fun (x : Nat) => natDiv x two
-
-theorem two_pos : Lt zero two := le_zero one
-theorem bit0_le (x : Nat) : Le (bit0 x) one := mod_lt two two_pos x
-theorem two_split (x : Nat) : Eq Nat x (add (twice (half x)) (bit0 x)) :=
-  @eq_symm Nat (add (twice (half x)) (bit0 x)) x
-    (@eq_trans Nat (add (twice (half x)) (bit0 x)) (add (mul (half x) two) (bit0 x)) x
-      (@eq_congr Nat Nat (twice (half x)) (mul (half x) two) (fun (z : Nat) => add z (bit0 x))
-        (@eq_symm Nat (add (add zero (half x)) (half x)) (twice (half x))
-          (@eq_congr Nat Nat (add zero (half x)) (half x) (fun (z : Nat) => add z (half x)) (zero_add (half x)))))
-      (div_mod two x))
-
-# b + 2 r < 2 m when b <= 1 and r < m.
-theorem bit_twice_lt (b r m : Nat) (hb : Le b one) (hr : Lt r m) : Lt (add b (twice r)) (twice m) :=
-  le_trans (succ (add b (twice r))) (twice (succ r)) (twice m)
-    (rw_le (succ (add b (twice r))) (succ (add one (twice r))) (succ (add b (twice r))) (twice (succ r))
-      (eq_refl (succ (add b (twice r))))
-      (@eq_trans Nat (succ (add one (twice r))) (succ (succ (twice r))) (twice (succ r))
-        (@eq_congr Nat Nat (add one (twice r)) (succ (twice r)) succ (add_comm one (twice r)))
-        (@eq_congr Nat Nat (succ (twice r)) (add (succ r) r) succ (@eq_symm Nat (add (succ r) r) (succ (twice r)) (succ_add r r))))
-      (add_le_add_r b one hb (twice r)))
-    (add_le_add (succ r) m (succ r) m hr hr)
-
-# x mod 2m and x div 2m through the low bit.
-theorem mod_twice (x m : Nat) (pos : Lt zero m) :
-    And (Eq Nat (natDiv x (twice m)) (natDiv (half x) m))
-        (Eq Nat (natMod x (twice m)) (add (bit0 x) (twice (natMod (half x) m)))) :=
-  let q := natDiv (half x) m;
-  let r := natMod (half x) m;
-  let b := bit0 x;
-  have e1 : Eq Nat x (add (twice (add (mul q m) r)) b) :=
-    @eq_symm Nat (add (mul q m) r) (half x) (div_mod m (half x)) (fun (z : Nat) => Eq Nat x (add (twice z) b)) (two_split x);
-  have e2 : Eq Nat (add (twice (add (mul q m) r)) b) (add (mul q (twice m)) (add b (twice r))) :=
-    @eq_trans Nat (add (twice (add (mul q m) r)) b) (add (add (mul q (twice m)) (twice r)) b) (add (mul q (twice m)) (add b (twice r)))
-      (@eq_congr Nat Nat (twice (add (mul q m) r)) (add (mul q (twice m)) (twice r)) (fun (z : Nat) => add z b)
-        (@eq_trans Nat (twice (add (mul q m) r)) (add (twice (mul q m)) (twice r)) (add (mul q (twice m)) (twice r))
-          (twice_add (mul q m) r)
-          (@eq_congr Nat Nat (twice (mul q m)) (mul q (twice m)) (fun (z : Nat) => add z (twice r))
-            (@eq_symm Nat (mul q (twice m)) (twice (mul q m)) (mul_add_r q m m)))))
-      (@eq_trans Nat (add (add (mul q (twice m)) (twice r)) b) (add (mul q (twice m)) (add (twice r) b)) (add (mul q (twice m)) (add b (twice r)))
-        (add_assoc (mul q (twice m)) (twice r) b)
-        (@eq_congr Nat Nat (add (twice r) b) (add b (twice r)) (add (mul q (twice m))) (add_comm (twice r) b)));
-  dm_unique (twice m) q (add b (twice r)) x
-    (bit_twice_lt b r m (bit0_le x) (mod_lt m pos (half x)))
-    (@eq_trans Nat x (add (twice (add (mul q m) r)) b) (add (mul q (twice m)) (add b (twice r))) e1 e2)
-
-# b + 2 y splits back into its low bit and half when b <= 1.
-theorem bit_half (b y : Nat) (hb : Le b one) :
-    And (Eq Nat (half (add b (twice y))) y) (Eq Nat (bit0 (add b (twice y))) b) :=
-  dm_unique two y b (add b (twice y)) hb
-    (@eq_trans Nat (add b (twice y)) (add (twice y) b) (add (mul y two) b)
-      (add_comm b (twice y))
-      (@eq_congr Nat Nat (twice y) (mul y two) (fun (z : Nat) => add z b)
-        (@eq_symm Nat (add (add zero y) y) (twice y)
-          (@eq_congr Nat Nat (add zero y) y (fun (z : Nat) => add z y) (zero_add y)))))
 
 theorem mod_one (x : Nat) : Eq Nat (natMod x one) zero :=
   le_antisymm (natMod x one) zero (mod_lt one (le_refl one) x) (le_zero (natMod x one))
@@ -227,16 +75,6 @@ theorem add_eq_zero (u : Nat) : forall (v : Nat), Eq Nat (add u v) zero -> And (
     (fun (h : Eq Nat u zero) => @and_intro (Eq Nat u zero) (Eq Nat zero zero) h (eq_refl zero))
     (fun (v : Nat) (ih : Eq Nat (add u v) zero -> And (Eq Nat u zero) (Eq Nat v zero)) (h : Eq Nat (succ (add u v)) zero) =>
       succ_ne_zero (add u v) (And (Eq Nat u zero) (Eq Nat (succ v) zero)) h)
-
-# Bitwise and/or with a fuel of binary digits. With fuel 64 they are
-# UInt64's &&& and ||| on values below 2^64.
-def andBitN : Nat -> Nat -> Nat := fun (a b : Nat) => mul (bit0 a) (bit0 b)
-def orBitN : Nat -> Nat -> Nat := fun (a b : Nat) => natSub (add (bit0 a) (bit0 b)) (mul (bit0 a) (bit0 b))
-def landF : Nat -> Nat -> Nat -> Nat := natRec (fun (f : Nat) => Nat -> Nat -> Nat) (fun (a b : Nat) => zero)
-  (fun (f : Nat) (r : Nat -> Nat -> Nat) (a b : Nat) => add (andBitN a b) (twice (r (half a) (half b))))
-def lorF : Nat -> Nat -> Nat -> Nat := natRec (fun (f : Nat) => Nat -> Nat -> Nat) (fun (a b : Nat) => zero)
-  (fun (f : Nat) (r : Nat -> Nat -> Nat) (a b : Nat) => add (orBitN a b) (twice (r (half a) (half b))))
-def mask : Nat -> Nat := fun (k : Nat) => pred (pow2 k)
 
 theorem orbit_le (a b : Nat) : Le (orBitN a b) one :=
   cases2 (bit0 a) (bit0 b) (bit0_le a) (bit0_le b) (fun (u v : Nat) => Le (natSub (add u v) (mul u v)) one)
@@ -313,21 +151,6 @@ theorem lor_le_add : forall (f a b : Nat), Le (lorF f a b) (add a b) :=
         (add_le_add (orBitN a b) (add (bit0 a) (bit0 b)) (twice (lorF f (half a) (half b))) (twice (add (half a) (half b)))
           (sub_le (mul (bit0 a) (bit0 b)) (add (bit0 a) (bit0 b)))
           (twice_le (lorF f (half a) (half b)) (add (half a) (half b)) (ih (half a) (half b)))))
-
-theorem div0_lt (x m : Nat) (pos : Lt zero m) (h : Eq Nat (natDiv x m) zero) : Lt x m :=
-  @eq_subst Nat (natMod x m) x (fun (z : Nat) => Lt z m)
-    (@eq_trans Nat (natMod x m) (add (mul zero m) (natMod x m)) x
-      (@eq_symm Nat (add (mul zero m) (natMod x m)) (natMod x m)
-        (@eq_trans Nat (add (mul zero m) (natMod x m)) (add zero (natMod x m)) (natMod x m)
-          (@eq_congr Nat Nat (mul zero m) zero (fun (z : Nat) => add z (natMod x m)) (zero_mul m)) (zero_add (natMod x m))))
-      (h (fun (z : Nat) => Eq Nat (add (mul z m) (natMod x m)) x) (div_mod m x)))
-    (mod_lt m pos x)
-
-theorem half_lt (a m : Nat) (pos : Lt zero m) (h : Lt a (twice m)) : Lt (half a) m :=
-  div0_lt (half a) m pos
-    (@eq_trans Nat (natDiv (half a) m) (natDiv a (twice m)) zero
-      (@eq_symm Nat (natDiv a (twice m)) (natDiv (half a) m) (and_left (mod_twice a m pos)))
-      (and_left (mod_small a (twice m) h)))
 
 theorem orbit_ge (a b : Nat) : Le (bit0 a) (orBitN a b) :=
   cases2 (bit0 a) (bit0 b) (bit0_le a) (bit0_le b) (fun (u v : Nat) => Le u (natSub (add u v) (mul u v)))
@@ -437,10 +260,6 @@ theorem lor_mod_zero (d : Nat) : forall (k a b : Nat), Eq Nat (natMod (lorF (add
         (mod_twice_zero a (pow2 k) (pow2_pos k) (and_left bz) (and_left hh))
         (mod_twice_zero b (pow2 k) (pow2_pos k) (and_right bz) (and_right hh)))
 
-theorem pow2_lt_succ (k : Nat) : Lt (pow2 k) (pow2 (succ k)) := lt_add_pos (pow2 k) (pow2 k) (pow2_pos k)
-theorem pow2_lt (i d : Nat) : Lt (pow2 i) (pow2 (add (succ i) d)) :=
-  le_trans (succ (pow2 i)) (pow2 (succ i)) (pow2 (add (succ i) d)) (pow2_lt_succ i) (pow2_mono (succ i) d)
-
 theorem pow2_dvd (i : Nat) : forall (d : Nat), Eq Nat (natMod (pow2 (add i d)) (pow2 i)) zero :=
   natInd (fun (d : Nat) => Eq Nat (natMod (pow2 (add i d)) (pow2 i)) zero)
     (one_mul (pow2 i) (fun (z : Nat) => Eq Nat (natMod z (pow2 i)) zero) (mul_mod_self (pow2 i) one (pow2_pos i)))
@@ -449,11 +268,6 @@ theorem pow2_dvd (i : Nat) : forall (d : Nat), Eq Nat (natMod (pow2 (add i d)) (
         (fun (z : Nat) => Eq Nat (natMod (add (pow2 (add i d)) z) (pow2 i)) zero)
         (@eq_trans Nat (natMod (add (pow2 (add i d)) (mul (natDiv (pow2 (add i d)) (pow2 i)) (pow2 i))) (pow2 i)) (natMod (pow2 (add i d)) (pow2 i)) zero
           (add_mul_mod (pow2 i) (natDiv (pow2 (add i d)) (pow2 i)) (pow2 (add i d)) (pow2_pos i)) ih))
-
-theorem succ_pred : forall (m : Nat), Lt zero m -> Eq Nat (succ (pred m)) m :=
-  natInd (fun (m : Nat) => Lt zero m -> Eq Nat (succ (pred m)) m)
-    (fun (h : Lt zero zero) => not_succ_le_zero zero (Eq Nat (succ (pred zero)) zero) h)
-    (fun (k : Nat) (ih : Lt zero k -> Eq Nat (succ (pred k)) k) (h : Lt zero (succ k)) => eq_refl (succ k))
 
 theorem add_mod_zero (m a b : Nat) (pos : Lt zero m) (ha : Eq Nat (natMod a m) zero) (hb : Eq Nat (natMod b m) zero) :
     Eq Nat (natMod (add a b) m) zero :=

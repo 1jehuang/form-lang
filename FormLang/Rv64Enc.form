@@ -1,4 +1,5 @@
 import NatArith
+import Rv64EncLeaf
 
 # Port of the Nat-level RV64 field encoders of FormLang/Backend/Rv64.lean
 # (bits, rType, iType, add, addi) and of the private concat lemma of
@@ -6,93 +7,6 @@ import NatArith
 # fuel (UInt64 width, as in NatArith) and x <<< k is mul x (pow2 k).
 # Key lemma: OR of a shifted high part and a short low part is addition.
 
-def rvFuel : Nat := mul eight eight
-def rvShl : Nat -> Nat -> Nat := fun (x k : Nat) => mul x (pow2 k)
-def rvOr : Nat -> Nat -> Nat := lorF rvFuel
-
-theorem re_even (y : Nat) : And (Eq Nat (half (twice y)) y) (Eq Nat (bit0 (twice y)) zero) :=
-  @eq_subst Nat (add zero (twice y)) (twice y)
-    (fun (z : Nat) => And (Eq Nat (half z) y) (Eq Nat (bit0 z) zero))
-    (zero_add (twice y)) (bit_half zero y (le_zero one))
-
-theorem re_lt1 (x : Nat) (h : Lt x one) : Eq Nat x zero := le_antisymm x zero h (le_zero x)
-
-# x ||| 0 = x below 2^f.
-theorem lor_zero_r : forall (f a : Nat), Lt a (pow2 f) -> Eq Nat (lorF f a zero) a :=
-  natInd (fun (f : Nat) => forall (a : Nat), Lt a (pow2 f) -> Eq Nat (lorF f a zero) a)
-    (fun (a : Nat) (h : Lt a one) => @eq_symm Nat a zero (re_lt1 a h))
-    (fun (f : Nat) (ih : forall (a : Nat), Lt a (pow2 f) -> Eq Nat (lorF f a zero) a) (a : Nat) (h : Lt a (twice (pow2 f))) =>
-      @eq_trans Nat (add (bit0 a) (twice (lorF f (half a) zero))) (add (bit0 a) (twice (half a))) a
-        (@eq_congr Nat Nat (lorF f (half a) zero) (half a) (fun (z : Nat) => add (bit0 a) (twice z))
-          (ih (half a) (half_lt a (pow2 f) (pow2_pos f) h)))
-        (@eq_trans Nat (add (bit0 a) (twice (half a))) (add (twice (half a)) (bit0 a)) a
-          (add_comm (bit0 a) (twice (half a))) (@eq_symm Nat a (add (twice (half a)) (bit0 a)) (two_split a))))
-
-theorem re_mul_twice (h p : Nat) : Eq Nat (mul h (twice p)) (twice (mul h p)) := mul_add_r h p p
-
-theorem re_or_even (b : Nat) : Eq Nat (natSub (add zero b) (mul zero b)) b :=
-  @eq_subst Nat zero (mul zero b) (fun (z : Nat) => Eq Nat (natSub (add zero b) z) b)
-    (@eq_symm Nat (mul zero b) zero (zero_mul b)) (zero_add b)
-
-# b + 2 (y + h) = 2 y + (2 h + b)
-theorem re_rearr (b y h : Nat) : Eq Nat (add b (twice (add y h))) (add (twice y) (add (twice h) b)) :=
-  @eq_trans Nat (add b (twice (add y h))) (add (add (twice y) (twice h)) b) (add (twice y) (add (twice h) b))
-    (@eq_trans Nat (add b (twice (add y h))) (add b (add (twice y) (twice h))) (add (add (twice y) (twice h)) b)
-      (@eq_congr Nat Nat (twice (add y h)) (add (twice y) (twice h)) (fun (z : Nat) => add b z) (twice_add y h))
-      (add_comm b (add (twice y) (twice h))))
-    (add_assoc (twice y) (twice h) b)
-
-# concat (Lean NativeFormat): hi <<< k ||| lo = hi * 2^k + lo for lo < 2^k,
-# given f + k digits of fuel and hi < 2^f.
-theorem lor_concat (f hi : Nat) (hh : Lt hi (pow2 f)) : forall (k lo : Nat), Lt lo (pow2 k) ->
-    Eq Nat (lorF (add f k) (rvShl hi k) lo) (add (rvShl hi k) lo) :=
-  natInd (fun (k : Nat) => forall (lo : Nat), Lt lo (pow2 k) -> Eq Nat (lorF (add f k) (rvShl hi k) lo) (add (rvShl hi k) lo))
-    (fun (lo : Nat) (hl : Lt lo one) =>
-      @eq_subst Nat zero lo (fun (l : Nat) => Eq Nat (lorF f (mul hi one) l) (add (mul hi one) l))
-        (@eq_symm Nat lo zero (re_lt1 lo hl))
-        (@eq_subst Nat hi (mul hi one) (fun (z : Nat) => Eq Nat (lorF f z zero) z)
-          (@eq_symm Nat (mul hi one) hi (zero_add hi)) (lor_zero_r f hi hh)))
-    (fun (k : Nat) (ih : forall (lo : Nat), Lt lo (pow2 k) -> Eq Nat (lorF (add f k) (rvShl hi k) lo) (add (rvShl hi k) lo))
-         (lo : Nat) (hl : Lt lo (twice (pow2 k))) =>
-      let Y := rvShl hi k;
-      let L := add (twice Y) lo;
-      have e : forall (X : Nat), Eq Nat (twice Y) X ->
-          Eq Nat (add (orBitN X lo) (twice (lorF (add f k) (half X) (half lo)))) (add X lo) :=
-        fun (X : Nat) (hx : Eq Nat (twice Y) X) =>
-          @eq_subst Nat (twice Y) X (fun (X : Nat) => Eq Nat (add (orBitN X lo) (twice (lorF (add f k) (half X) (half lo)))) (add X lo)) hx
-            (@eq_subst Nat zero (bit0 (twice Y))
-              (fun (z : Nat) => Eq Nat (add (natSub (add z (bit0 lo)) (mul z (bit0 lo))) (twice (lorF (add f k) (half (twice Y)) (half lo)))) L)
-              (@eq_symm Nat (bit0 (twice Y)) zero (and_right (re_even Y)))
-              (@eq_subst Nat Y (half (twice Y))
-                (fun (z : Nat) => Eq Nat (add (natSub (add zero (bit0 lo)) (mul zero (bit0 lo))) (twice (lorF (add f k) z (half lo)))) L)
-                (@eq_symm Nat (half (twice Y)) Y (and_left (re_even Y)))
-                (@eq_subst Nat (bit0 lo) (natSub (add zero (bit0 lo)) (mul zero (bit0 lo)))
-                  (fun (z : Nat) => Eq Nat (add z (twice (lorF (add f k) Y (half lo)))) L)
-                  (@eq_symm Nat (natSub (add zero (bit0 lo)) (mul zero (bit0 lo))) (bit0 lo) (re_or_even (bit0 lo)))
-                  (@eq_trans Nat (add (bit0 lo) (twice (lorF (add f k) Y (half lo)))) (add (bit0 lo) (twice (add Y (half lo)))) L
-                    (@eq_congr Nat Nat (lorF (add f k) Y (half lo)) (add Y (half lo)) (fun (z : Nat) => add (bit0 lo) (twice z))
-                      (ih (half lo) (half_lt lo (pow2 k) (pow2_pos k) hl)))
-                    (@eq_trans Nat (add (bit0 lo) (twice (add Y (half lo)))) (add (twice Y) (add (twice (half lo)) (bit0 lo))) L
-                      (re_rearr (bit0 lo) Y (half lo))
-                      (@eq_congr Nat Nat (add (twice (half lo)) (bit0 lo)) lo (fun (z : Nat) => add (twice Y) z)
-                        (@eq_symm Nat lo (add (twice (half lo)) (bit0 lo)) (two_split lo))))))));
-      e (mul hi (twice (pow2 k))) (@eq_symm Nat (mul hi (twice (pow2 k))) (twice Y) (re_mul_twice hi (pow2 k))))
-
-# Copies of X64Word.mul_assoc and pow2_add (X64Word clashes with NatArith on mul_comm).
-theorem re_mul_assoc (a b : Nat) : forall (c : Nat), Eq Nat (mul (mul a b) c) (mul a (mul b c)) :=
-  natInd (fun (c : Nat) => Eq Nat (mul (mul a b) c) (mul a (mul b c))) (eq_refl zero)
-    (fun (c : Nat) (ih : Eq Nat (mul (mul a b) c) (mul a (mul b c))) =>
-      @eq_trans Nat (add (mul (mul a b) c) (mul a b)) (add (mul a (mul b c)) (mul a b)) (mul a (add (mul b c) b))
-        (@eq_congr Nat Nat (mul (mul a b) c) (mul a (mul b c)) (fun (z : Nat) => add z (mul a b)) ih)
-        (@eq_symm Nat (mul a (add (mul b c) b)) (add (mul a (mul b c)) (mul a b)) (mul_add_r a (mul b c) b)))
-
-theorem re_pow2_add (a : Nat) : forall (b : Nat), Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)) :=
-  natInd (fun (b : Nat) => Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)))
-    (@eq_symm Nat (mul (pow2 a) one) (pow2 a) (mul_one (pow2 a)))
-    (fun (b : Nat) (ih : Eq Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b))) =>
-      @eq_trans Nat (twice (pow2 (add a b))) (twice (mul (pow2 a) (pow2 b))) (mul (pow2 a) (twice (pow2 b)))
-        (@eq_congr Nat Nat (pow2 (add a b)) (mul (pow2 a) (pow2 b)) twice ih)
-        (@eq_symm Nat (mul (pow2 a) (add (pow2 b) (pow2 b))) (add (mul (pow2 a) (pow2 b)) (mul (pow2 a) (pow2 b))) (mul_add_r (pow2 a) (pow2 b) (pow2 b))))
 
 
 # 0 ||| 0 = 0 at any fuel.
@@ -113,136 +27,7 @@ theorem lor_fuel (d : Nat) : forall (n a b : Nat), Lt a (pow2 n) -> Lt b (pow2 n
          (a b : Nat) (ha : Lt a (twice (pow2 n))) (hb : Lt b (twice (pow2 n))) =>
       @eq_congr Nat Nat (lorF (add d n) (half a) (half b)) (lorF n (half a) (half b)) (fun (z : Nat) => add (orBitN a b) (twice z))
         (ih (half a) (half b) (half_lt a (pow2 n) (pow2_pos n) ha) (half_lt b (pow2 n) (pow2_pos n) hb)))
-
-# One digit of two even numbers: (2X ||| 2Y) = 2 (X ||| Y).
-theorem re_even_or (X Y : Nat) (R : Nat -> Nat -> Nat) :
-    Eq Nat (add (orBitN (twice X) (twice Y)) (twice (R (half (twice X)) (half (twice Y))))) (twice (R X Y)) :=
-  let T := twice (R X Y);
-  @eq_subst Nat Y (half (twice Y)) (fun (z : Nat) => Eq Nat (add (orBitN (twice X) (twice Y)) (twice (R (half (twice X)) z))) T)
-    (@eq_symm Nat (half (twice Y)) Y (@and_left (Eq Nat (half (twice Y)) Y) (Eq Nat (bit0 (twice Y)) zero) (re_even Y)))
-  (@eq_subst Nat X (half (twice X)) (fun (z : Nat) => Eq Nat (add (orBitN (twice X) (twice Y)) (twice (R z Y))) T)
-    (@eq_symm Nat (half (twice X)) X (@and_left (Eq Nat (half (twice X)) X) (Eq Nat (bit0 (twice X)) zero) (re_even X)))
-  (@eq_subst Nat zero (bit0 (twice Y)) (fun (z : Nat) => Eq Nat (add (natSub (add (bit0 (twice X)) z) (mul (bit0 (twice X)) z)) T) T)
-    (@eq_symm Nat (bit0 (twice Y)) zero (@and_right (Eq Nat (half (twice Y)) Y) (Eq Nat (bit0 (twice Y)) zero) (re_even Y)))
-  (@eq_subst Nat zero (bit0 (twice X)) (fun (z : Nat) => Eq Nat (add (natSub (add z zero) (mul z zero)) T) T)
-    (@eq_symm Nat (bit0 (twice X)) zero (@and_right (Eq Nat (half (twice X)) X) (Eq Nat (bit0 (twice X)) zero) (re_even X)))
-    (zero_add T))))
-
-# (x <<< k) ||| (y <<< k) = (x ||| y) <<< k.
-theorem lor_shift (f : Nat) : forall (k x y : Nat),
-    Eq Nat (lorF (add f k) (rvShl x k) (rvShl y k)) (rvShl (lorF f x y) k) :=
-  natInd (fun (k : Nat) => forall (x y : Nat), Eq Nat (lorF (add f k) (rvShl x k) (rvShl y k)) (rvShl (lorF f x y) k))
-    (fun (x y : Nat) =>
-      @eq_subst Nat x (mul x one) (fun (z : Nat) => Eq Nat (lorF f z (mul y one)) (mul (lorF f x y) one)) (@eq_symm Nat (mul x one) x (zero_add x))
-        (@eq_subst Nat y (mul y one) (fun (z : Nat) => Eq Nat (lorF f x z) (mul (lorF f x y) one)) (@eq_symm Nat (mul y one) y (zero_add y))
-          (@eq_symm Nat (mul (lorF f x y) one) (lorF f x y) (zero_add (lorF f x y)))))
-    (fun (k : Nat) (ih : forall (x y : Nat), Eq Nat (lorF (add f k) (rvShl x k) (rvShl y k)) (rvShl (lorF f x y) k)) (x y : Nat) =>
-      let L := lorF f x y;
-      let F := lorF (add f k);
-      @eq_subst Nat (twice (mul x (pow2 k))) (mul x (twice (pow2 k)))
-        (fun (z : Nat) => Eq Nat (lorF (succ (add f k)) z (mul y (twice (pow2 k)))) (mul L (twice (pow2 k))))
-        (@eq_symm Nat (mul x (twice (pow2 k))) (twice (mul x (pow2 k))) (re_mul_twice x (pow2 k)))
-      (@eq_subst Nat (twice (mul y (pow2 k))) (mul y (twice (pow2 k)))
-        (fun (z : Nat) => Eq Nat (lorF (succ (add f k)) (twice (mul x (pow2 k))) z) (mul L (twice (pow2 k))))
-        (@eq_symm Nat (mul y (twice (pow2 k))) (twice (mul y (pow2 k))) (re_mul_twice y (pow2 k)))
-      (@eq_subst Nat (twice (mul L (pow2 k))) (mul L (twice (pow2 k)))
-        (fun (z : Nat) => Eq Nat (lorF (succ (add f k)) (twice (mul x (pow2 k))) (twice (mul y (pow2 k)))) z)
-        (@eq_symm Nat (mul L (twice (pow2 k))) (twice (mul L (pow2 k))) (re_mul_twice L (pow2 k)))
-      (@eq_trans Nat (lorF (succ (add f k)) (twice (mul x (pow2 k))) (twice (mul y (pow2 k))))
-          (twice (F (mul x (pow2 k)) (mul y (pow2 k)))) (twice (mul L (pow2 k)))
-        (re_even_or (mul x (pow2 k)) (mul y (pow2 k)) F)
-        (@eq_congr Nat Nat (F (mul x (pow2 k)) (mul y (pow2 k))) (mul L (pow2 k)) twice (ih x y))))))
-
-# hi < 2^a and lo < 2^w give (hi <<< w) + lo < 2^(a + w).
-theorem concat_lt (a w hi lo : Nat) (hh : Lt hi (pow2 a)) (hl : Lt lo (pow2 w)) :
-    Lt (add (rvShl hi w) lo) (pow2 (add a w)) :=
-  let P := pow2 w;
-  le_trans (succ (add (mul hi P) lo)) (mul (succ hi) P) (pow2 (add a w))
-    (@eq_subst Nat (add (mul hi P) P) (mul (succ hi) P) (fun (z : Nat) => Le (add (mul hi P) (succ lo)) z)
-      (@eq_symm Nat (mul (succ hi) P) (add (mul hi P) P) (succ_mul hi P))
-      (add_le_add_l (succ lo) P (mul hi P) hl))
-    (@eq_subst Nat (mul (pow2 a) P) (pow2 (add a w)) (fun (z : Nat) => Le (mul (succ hi) P) z)
-      (@eq_symm Nat (pow2 (add a w)) (mul (pow2 a) P) (re_pow2_add a w))
-      (mul_le_mul_r P (succ hi) (pow2 a) hh))
-
-theorem lt_pow_up (x a d : Nat) (h : Lt x (pow2 a)) : Lt x (pow2 (add a d)) :=
-  le_trans (succ x) (pow2 a) (pow2 (add a d)) h (pow2_mono a d)
-
-# One OR step of the encoders: (T <<< (w + k)) ||| (r <<< k) = ((T <<< w) + r) <<< k.
-theorem lor_stage (g w k T r : Nat) (hT : Lt T (pow2 g)) (hr : Lt r (pow2 w)) :
-    Eq Nat (lorF (add (add g w) k) (rvShl T (add w k)) (rvShl r k)) (rvShl (add (rvShl T w) r) k) :=
-  let F := add (add g w) k;
-  @eq_subst Nat (mul (mul T (pow2 w)) (pow2 k)) (mul T (pow2 (add w k)))
-    (fun (z : Nat) => Eq Nat (lorF F z (rvShl r k)) (rvShl (add (rvShl T w) r) k))
-    (@eq_trans Nat (mul (mul T (pow2 w)) (pow2 k)) (mul T (mul (pow2 w) (pow2 k))) (mul T (pow2 (add w k)))
-      (re_mul_assoc T (pow2 w) (pow2 k))
-      (@eq_congr Nat Nat (mul (pow2 w) (pow2 k)) (pow2 (add w k)) (mul T) (@eq_symm Nat (pow2 (add w k)) (mul (pow2 w) (pow2 k)) (re_pow2_add w k))))
-    (@eq_trans Nat (lorF F (rvShl (rvShl T w) k) (rvShl r k)) (rvShl (lorF (add g w) (rvShl T w) r) k) (rvShl (add (rvShl T w) r) k)
-      (lor_shift (add g w) k (rvShl T w) r)
-      (@eq_congr Nat Nat (lorF (add g w) (rvShl T w) r) (add (rvShl T w) r) (fun (z : Nat) => rvShl z k) (lor_concat g T hT w r hr)))
-
-# Field widths and shift amounts.
-def c12 : Nat := add five seven
-def c15 : Nat := add three c12
-def c17 : Nat := add c12 five
-def c20 : Nat := add five c15
-def c25 : Nat := add five c20
-def c32 : Nat := add c25 seven
-def c44 : Nat := add c12 c32
-def c49 : Nat := add c44 five
-def c52 : Nat := add c49 three
-def c57 : Nat := add c52 five
 def c59 : Nat := add c57 two
-
-# bits v w = (v % 2^w).toNat with Lean's Int emod.
-def bits : Int -> Nat -> Nat := fun (v : Int) (w : Nat) =>
-  intRec (fun (z : Int) => Nat) (fun (n : Nat) => natMod n (pow2 w)) (fun (n : Nat) => natSub (pred (pow2 w)) (natMod n (pow2 w))) v
-
-theorem bits_lt (w : Nat) : forall (v : Int), Lt (bits v w) (pow2 w) :=
-  intInd (fun (v : Int) => Lt (bits v w) (pow2 w))
-    (fun (n : Nat) => mod_lt (pow2 w) (pow2_pos w) n)
-    (fun (n : Nat) => le_trans (succ (natSub (pred (pow2 w)) (natMod n (pow2 w)))) (succ (pred (pow2 w))) (pow2 w)
-      (sub_le (natMod n (pow2 w)) (pred (pow2 w)))
-      (@eq_subst Nat (pow2 w) (succ (pred (pow2 w))) (fun (z : Nat) => Le z (pow2 w))
-        (@eq_symm Nat (succ (pred (pow2 w))) (pow2 w) (succ_pred (pow2 w) (pow2_pos w))) (le_refl (pow2 w))))
-
-def rType : Nat -> Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (f7 rs2 rs1 f3 rd op : Nat) =>
-  rvOr (rvOr (rvOr (rvOr (rvOr (rvShl f7 c25) (rvShl rs2 c20)) (rvShl rs1 c15)) (rvShl f3 c12)) (rvShl rd seven)) op
-def iTypeN : Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (i rs1 f3 rd op : Nat) =>
-  rvOr (rvOr (rvOr (rvOr (rvShl i c20) (rvShl rs1 c15)) (rvShl f3 c12)) (rvShl rd seven)) op
-def iType : Int -> Nat -> Nat -> Nat -> Nat -> Nat := fun (imm : Int) => iTypeN (bits imm c12)
-def sTypeN : Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (i rs2 rs1 f3 op : Nat) =>
-  rType (natDiv i (pow2 five)) rs2 rs1 f3 (landF rvFuel i (mask five)) op
-def sType : Int -> Nat -> Nat -> Nat -> Nat -> Nat := fun (imm : Int) => sTypeN (bits imm c12)
-def addi : Nat -> Nat -> Int -> Nat := fun (rd rs : Nat) (i : Int) => iType i rs zero rd (add (mul two eight) three)
-def addR : Nat -> Nat -> Nat -> Nat := fun (rd a b : Nat) => rType zero b a zero rd (add (mul three (mul two eight)) three)
-
-# Horner value of the five low fields: (((i <<< 5 + rs1) <<< 3 + f3) <<< 5 + rd) <<< 7 + op.
-def hTail : Nat -> Nat -> Nat -> Nat -> Nat -> Nat := fun (i rs1 f3 rd op : Nat) =>
-  add (rvShl (add (rvShl (add (rvShl (add (rvShl i five) rs1) three) f3) five) rd) seven) op
-
-theorem itype_val (i rs1 f3 rd op : Nat) (hi : Lt i (pow2 c12)) (h1 : Lt rs1 (pow2 five)) (h3 : Lt f3 (pow2 three))
-    (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) : Eq Nat (iTypeN i rs1 f3 rd op) (hTail i rs1 f3 rd op) :=
-  let A2 := add (rvShl i five) rs1;
-  let A3 := add (rvShl A2 three) f3;
-  let A4 := add (rvShl A3 five) rd;
-  let l2 := concat_lt c12 five i rs1 hi h1;
-  let l3 := concat_lt c17 three A2 f3 l2 h3;
-  let l4 := concat_lt c20 five A3 rd l3 hd;
-  let e2 := lor_stage c44 five c15 i rs1 (lt_pow_up i c12 c32 hi) h1;
-  let e3 := lor_stage c49 three c12 A2 f3 (lt_pow_up A2 c17 c32 l2) h3;
-  let e4 := lor_stage c52 five seven A3 rd (lt_pow_up A3 c20 c32 l3) hd;
-  let e5 := lor_concat c57 A4 (lt_pow_up A4 c25 c32 l4) seven op ho;
-  @eq_trans Nat (iTypeN i rs1 f3 rd op) (rvOr (rvShl A4 seven) op) (hTail i rs1 f3 rd op)
-    (@eq_congr Nat Nat (rvOr (rvOr (rvOr (rvShl i c20) (rvShl rs1 c15)) (rvShl f3 c12)) (rvShl rd seven)) (rvShl A4 seven)
-      (fun (z : Nat) => rvOr z op)
-      (@eq_trans Nat (rvOr (rvOr (rvOr (rvShl i c20) (rvShl rs1 c15)) (rvShl f3 c12)) (rvShl rd seven)) (rvOr (rvShl A3 c12) (rvShl rd seven)) (rvShl A4 seven)
-        (@eq_congr Nat Nat (rvOr (rvOr (rvShl i c20) (rvShl rs1 c15)) (rvShl f3 c12)) (rvShl A3 c12) (fun (z : Nat) => rvOr z (rvShl rd seven))
-          (@eq_trans Nat (rvOr (rvOr (rvShl i c20) (rvShl rs1 c15)) (rvShl f3 c12)) (rvOr (rvShl A2 c15) (rvShl f3 c12)) (rvShl A3 c12)
-            (@eq_congr Nat Nat (rvOr (rvShl i c20) (rvShl rs1 c15)) (rvShl A2 c15) (fun (z : Nat) => rvOr z (rvShl f3 c12)) e2)
-            e3))
-        e4))
-    e5
 
 # Field decoders: low fields peeled off by div/mod with 2^width.
 def dOp : Nat -> Nat := fun (x : Nat) => natMod x (pow2 seven)
@@ -300,19 +85,6 @@ theorem itype_dec (i rs1 f3 rd op : Nat) (hi : Lt i (pow2 c12)) (h1 : Lt rs1 (po
   @eq_subst Nat (hTail i rs1 f3 rd op) (iTypeN i rs1 f3 rd op) (fun (x : Nat) => TailDec x i rs1 f3 rd op)
     (@eq_symm Nat (iTypeN i rs1 f3 rd op) (hTail i rs1 f3 rd op) (itype_val i rs1 f3 rd op hi h1 h3 hd ho))
     (htail_dec i rs1 f3 rd op h1 h3 hd ho)
-
-def c39 : Nat := add seven c32
-
-# rType value: after the top OR, rType is iTypeN on (f7 <<< 5) + rs2.
-theorem rtype_val (f7 rs2 rs1 f3 rd op : Nat) (h7 : Lt f7 (pow2 seven)) (h2 : Lt rs2 (pow2 five)) (h1 : Lt rs1 (pow2 five))
-    (h3 : Lt f3 (pow2 three)) (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) :
-    Eq Nat (rType f7 rs2 rs1 f3 rd op) (hTail (add (rvShl f7 five) rs2) rs1 f3 rd op) :=
-  let A1 := add (rvShl f7 five) rs2;
-  @eq_trans Nat (rType f7 rs2 rs1 f3 rd op) (iTypeN A1 rs1 f3 rd op) (hTail A1 rs1 f3 rd op)
-    (@eq_congr Nat Nat (rvOr (rvShl f7 c25) (rvShl rs2 c20)) (rvShl A1 c20)
-      (fun (z : Nat) => rvOr (rvOr (rvOr (rvOr z (rvShl rs1 c15)) (rvShl f3 c12)) (rvShl rd seven)) op)
-      (lor_stage c39 five c20 f7 rs2 (lt_pow_up f7 seven c32 h7) h2))
-    (itype_val A1 rs1 f3 rd op (concat_lt seven five f7 rs2 h7 h2) h1 h3 hd ho)
 
 theorem rtype_dec (f7 rs2 rs1 f3 rd op : Nat) (h7 : Lt f7 (pow2 seven)) (h2 : Lt rs2 (pow2 five)) (h1 : Lt rs1 (pow2 five))
     (h3 : Lt f3 (pow2 three)) (hd : Lt rd (pow2 five)) (ho : Lt op (pow2 seven)) :

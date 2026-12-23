@@ -30,7 +30,7 @@ check_inputs() (
   fi
   # This pin reviews the adapters and proof sources, not an output ELF.
   evidence=$(cd "$src/machine" && sha256sum -- *.form *.awk check.sh | sha256sum)
-  [[ ${evidence%% *} == 9ab7336b187b014b72e73ebc3db44b1d6c4b53ecedb6f9556402aeb157c4ee18 ]] || {
+  [[ ${evidence%% *} == 217c7a24f5b5889096b026d124880f7bd91e35dd604be25bcd4b7d0cf671213c ]] || {
     echo 'Form Kernel: missing or changed machine evidence' >&2; exit 1;
   }
 )
@@ -70,6 +70,7 @@ scalar_leaves() (
   check_bytes rvv
   check_bytes rv64 "${images[@]}"
   check_bytes object "${products[@]}"
+  check_bytes program
 )
 build_abi() (
   mkdir "$d/abi"

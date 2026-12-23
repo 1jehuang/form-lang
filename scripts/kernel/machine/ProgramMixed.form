@@ -1,0 +1,66 @@
+import ProgramMixedPath
+import MixedPrice
+
+# The relation at the stopping PC uses the *contract's* final state.
+# Body witnesses are independent of this result. Determinism transports
+# them through the canonical successful run, including the setup charge.
+def pmGoal (W M R V : Type1) (A : ProgState -> M -> R -> V -> Prop) (u : ProgState) (end : W) : MVFinal W M R V :=
+  fun (m : M) (r : R) (v : V) (pc : W) => forall (P : MVFinal W M R V),
+    (forall (j : M) (q : R) (z : V), A u j q z -> P j q z end) -> P m r v pc
+
+def pmNever (W M R V : Type1) : MVFinal W M R V := fun (m : M) (r : R) (v : V) (pc : W) => Falsity
+
+theorem pmSource (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (n : Nat) (s u final : ProgState) (c bill : Cost) (start finish : XTape) (count : XByte)
+    (fetch : Eq ProgFetch (prGet p zero) (prSome (pmRow b10 count b00 b00)))
+    (init : Eq ProgStep (prAction zero (pmRow b10 count b00 b00) s)
+      (prVPlain zero (prInit s (pmId count))))
+    (body : PMChain W M R V H e g zone loc A l p n one (prInit s (pmId count)) (prLen p) u c start finish)
+    (success : PwRun (prStep p) (succ n) zero s (prLen p) final bill)
+    (m : M) (r : R) (v : V) (setup : A (prInit s (pmId count)) m r v) :
+    MVSource W M R V H e g zone loc l (pmGoal W M R V A final (loc finish)) (pmNever W M R V) m r v (loc start) :=
+  let t := prInit s (pmId count); let price := mk one zero zero zero zero; let last := prLen p;
+  let goal := pmGoal W M R V A final (loc finish); let fault := pmNever W M R V;
+  pmFold W M R V H e g zone loc A l p n one t last u c start finish body (MVSource W M R V H e g zone loc l (pmGoal W M R V A final (loc finish)) (pmNever W M R V) m r v (loc start))
+    (fun (path : PrPath (prStep p) n one t last u c) (run : PMTransfer W M R V H e g zone loc A l p t u start finish) =>
+      let step := pmFetch p zero s (pmRow b10 count b00 b00) (prGo one t price) fetch init;
+      let full := fun (D : PwRel) (nil : PwNil D) (cons : PwCons (prStep p) D) =>
+        cons n zero one last s t u price c step (path D nil cons);
+      let same := prPathDet (prStep p) (succ n) zero s last last u final (costAdd price c) bill full
+        (prRunPath (prStep p) (succ n) zero s last final bill success);
+      fun (S : MVFinal W M R V)
+        (done : forall (j : M) (q : R) (z : V) (pc : W), goal j q z pc -> S j q z pc)
+        (move : MVMove W M R V H e g zone loc l fault S) =>
+        run S (fun (j : M) (q : R) (z : V) (rep : A u j q z) =>
+          done j q z (loc finish) (fun (P : MVFinal W M R V)
+            (accept : forall (a : M) (b : R) (d : V), A final a b d -> P a b d (loc finish)) =>
+            accept j q z (same (prStepRec (fun (v : ProgStep) => Prop) Falsity
+              (fun (i : Nat) (st : ProgState) (cost : Cost) => A st j q z)) rep))) move m r v setup)
+
+# MPRun is supplied by mpRun or the runs field of mpVerified. The reset,
+# entry read, body sheet, protected interval and charged trace are shared.
+theorem pmPriced (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (zone : W -> Prop) (loc : XTape -> W) (A : ProgState -> M -> R -> V -> Prop)
+    (l : MVSheet) (p : Program)
+    (n : Nat) (s u final : ProgState) (c bill : Cost) (start finish : XTape) (count : XByte)
+    (fetch : Eq ProgFetch (prGet p zero) (prSome (pmRow b10 count b00 b00)))
+    (init : Eq ProgStep (prAction zero (pmRow b10 count b00 b00) s)
+      (prVPlain zero (prInit s (pmId count))))
+    (body : PMChain W M R V H e g zone loc A l p n one (prInit s (pmId count)) (prLen p) u c start finish)
+    (success : PwRun (prStep p) (succ n) zero s (prLen p) final bill)
+    (b text : XTape) (f : MVReset) (clear : MVClear count b f)
+    (runs : MPRun b f start finish text l)
+    (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+    (inside : RVContains W (rvInc W M R e) zone (loc start) text) (sub : MVSubLaw W M R e) (refl : MVRefl W M R e)
+    (m : M) (r : R) (v : V) (h : H) (ra sp tp : W)
+    (ready : MVAccept W M R V H e g (mvStart W M R V H e g h))
+    (read : RVRead W M R e m (loc (oShort b00)) (xJoin (mvHeader b) text))
+    (setup : A (prInit s (pmId count)) m r (f W V (mvHostWrite W V H g) (rvLit W M R e xZero) v)) :
+    MPFold W M R V H e g (MVReached W M R V H e g (loc start) (loc finish) text
+      (mvStart W M R V H e g h) (pmGoal W M R V A final (loc finish)) (pmNever W M R V)) m r v h ra sp tp (loc (oShort b00)) :=
+  runs W M R V H e g zone loc law addr rel inside sub refl m r v h ra sp tp
+    (pmGoal W M R V A final (loc finish)) (pmNever W M R V) ready read
+    (pmSource W M R V H e g zone loc A l p n s u final c bill start finish count fetch init body success m r
+      (f W V (mvHostWrite W V H g) (rvLit W M R e xZero) v) setup)

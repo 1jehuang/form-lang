@@ -41,6 +41,39 @@ def flip(data, offset):
 
 
 class ObjectBytes(unittest.TestCase):
+    def test_prices(self):
+        for src in Path(__file__).with_name('machine').glob('*.form'):
+            shutil.copyfile(src, self.d / src.name)
+
+        def check(leaf):
+            return subprocess.run(['./form', '--check', leaf], env=self.env,
+                                  text=True, capture_output=True, timeout=120)
+
+        # First require one successful replay of the whole price chain.
+        good = check(self.d / 'VirtualBill.form')
+        self.assertEqual(good.returncode, 0, good.stderr)
+        for root, old, new, theorem in [
+            ('ObjectBill', 'ogRestore obN7 obN56 obN0 :=', 'ogRestore obN7 obN48 obN0 :=', 'obDReturn0'),
+            ('ObjectBill', '(oeSpillRun n) obN30 obN0 obN216 :=',
+             '(oeSpillRun n) obN30 obN0 obN48 :=', 'obSEnter'),
+            ('VirtualPrice', 'VPBill_enter lab limit end hdr bytes h',
+             'VPBill_enter lab limit end xEmpty bytes h', 'vpCall'),
+            ('VirtualBill', 'k u (i xNone) (r xNone) (w xNone)',
+             'k u (i xNone) (w xNone) (r xNone)', 'vbResult'),
+        ]:
+            with self.subTest(theorem=theorem):
+                self.assertIn(f'checked {theorem} by term', good.stdout)
+                source = self.d / (root + '.form')
+                original = source.read_text()
+                self.assertEqual(original.count(old), 1)
+                try:
+                    source.write_text(original.replace(old, new))
+                    bad = check(source)
+                finally:
+                    source.write_text(original)
+                self.assertEqual(bad.returncode, 1)
+                self.assertEqual(bad.stderr.strip(), f'declaration {theorem} failed type checking')
+
     def test_virtual_abi(self):
         for src in Path(__file__).with_name('machine').glob('*.form'):
             shutil.copyfile(src, self.d / src.name)
@@ -141,9 +174,33 @@ class ObjectBytes(unittest.TestCase):
                                        capture_output=True, text=True, timeout=60, env=self.env)
                     self.assertEqual((p.returncode, p.stdout), (1, ''), p.stderr)
                     self.assertEqual(p.stderr.partition('\n')[0], PROOF)
-                    self.assertIn(f'checked {previous} by term', p.stderr)
+                    if file == 'VirtualLinked.form':
+                        # The cost proof now uses vLinked directly. With it
+                        # missing, the parser stops before reporting any
+                        # checked declarations. Check the surviving prefix
+                        # separately and insist on that dependency failure.
+                        self.assertIn('declaration vPrice unknown term name', p.stderr)
+                        prefix = subprocess.run(['./form', '--check', path], check=True,
+                                                capture_output=True, text=True, timeout=60, env=self.env)
+                        self.assertIn(f'checked {previous} by term', prefix.stdout)
+                    else:
+                        self.assertIn(f'checked {previous} by term', p.stderr)
                 finally:
                     path.write_text(original)
+
+        # A complete behavior proof without the final accounting result
+        # cannot publish. Rename, rather than break, the last theorem.
+        path = root/'VirtualBill.form'
+        original = path.read_text()
+        self.assertEqual(original.count('theorem vBill '), 1)
+        try:
+            path.write_text(original.replace('theorem vBill ', 'theorem absent '))
+            p = subprocess.run(['bash', root/'check.sh', './form', 'object', *args],
+                               capture_output=True, text=True, timeout=60, env=self.env)
+            self.assertEqual((p.returncode, p.stdout, p.stderr),
+                             (1, '', 'incomplete object proof: vBill\n'))
+        finally:
+            path.write_text(original)
 
         # Do not announce the first product when a later product fails.
         wrong = self.d/'wrong.o'

@@ -1,0 +1,90 @@
+import X64Isa
+import Native
+import TsoBase
+import NatLin
+import BinNatLeaf
+import NatDivMod
+# Declarations of NatInt used by the first-pass proof (pass_correct), split
+# out so its import closure stays small. NatInt re-exports them.
+def ipp : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => n) (fun (n : Nat) => zero)
+def imm : Int -> Nat := intRec (fun (z : Int) => Nat) (fun (n : Nat) => zero) (fun (n : Nat) => succ n)
+
+# m - n as an integer.
+def subNN : Nat -> Nat -> Int := fun (m n : Nat) => pick Int (leb n m) (ofNat (natSub m n)) (negSucc (pred (natSub n m)))
+def zsub : Int -> Int -> Int := fun (a b : Int) => subNN (add (ipp a) (imm b)) (add (imm a) (ipp b))
+def zadd : Int -> Int -> Int := fun (a b : Int) => subNN (add (ipp a) (ipp b)) (add (imm a) (imm b))
+def ileb : Int -> Int -> Bit := fun (a b : Int) => leb (add (ipp a) (imm b)) (add (ipp b) (imm a))
+def ILe : Int -> Int -> Prop := fun (a b : Int) => Holds (ileb a b)
+def ILt : Int -> Int -> Prop := fun (a b : Int) => Lt (add (ipp a) (imm b)) (add (ipp b) (imm a))
+
+# Case split on a computed bit.
+theorem bit_split (b : Bit) (G : Bit -> Prop) (hy : Holds b -> G yes) (hn : Same b no -> G no) : G b :=
+  bitInd (fun (c : Bit) => Same b c -> G c) hy hn b (fun (Q : Bit -> Prop) (z : Q b) => z)
+theorem no_not_holds (b : Bit) (h : Same b no) : Not (Holds b) :=
+  fun (g : Holds b) => bit_no_not b h g Falsity
+
+theorem sub_pos_succ (n m : Nat) (h : Not (Le n m)) : Eq Nat (succ (pred (natSub n m))) (natSub n m) :=
+  nat_cases (natSub n m) (fun (k : Nat) => Eq Nat (natSub n m) k -> Eq Nat (succ (pred k)) k)
+    (fun (e : Eq Nat (natSub n m) zero) =>
+      h (@eq_subst Nat (add (natSub n m) m) n (fun (z : Nat) => Le z m) (sub_add_le m n (le_of_not_le n m h))
+          (@eq_subst Nat m (add (natSub n m) m) (fun (z : Nat) => Le z m)
+            (@eq_trans Nat m (add zero m) (add (natSub n m) m) (@eq_symm Nat (add zero m) m (zero_add m))
+              (@eq_congr Nat Nat zero (natSub n m) (fun (z : Nat) => add z m) (@eq_symm Nat (natSub n m) zero e)))
+            (le_refl m)))
+        (Eq Nat (succ (pred zero)) zero))
+    (fun (k : Nat) (e : Eq Nat (natSub n m) (succ k)) => eq_refl (succ k))
+    (eq_refl (natSub n m))
+
+# The pair law: subNN m n denotes m - n.
+theorem pm_sub (m n : Nat) : Eq Nat (add (ipp (subNN m n)) n) (add (imm (subNN m n)) m) :=
+  bit_split (leb n m) (fun (c : Bit) => Eq Nat (add (ipp (pick Int c (ofNat (natSub m n)) (negSucc (pred (natSub n m))))) n) (add (imm (pick Int c (ofNat (natSub m n)) (negSucc (pred (natSub n m))))) m))
+    (fun (h : Holds (leb n m)) => @eq_trans Nat (add (natSub m n) n) m (add zero m) (sub_add_le n m h) (@eq_symm Nat (add zero m) m (zero_add m)))
+    (fun (h : Same (leb n m) no) =>
+      @eq_trans Nat (add zero n) n (add (succ (pred (natSub n m))) m) (zero_add n)
+        (@eq_symm Nat (add (succ (pred (natSub n m))) m) n
+          (@eq_trans Nat (add (succ (pred (natSub n m))) m) (add (natSub n m) m) n
+            (@eq_congr Nat Nat (succ (pred (natSub n m))) (natSub n m) (fun (z : Nat) => add z m) (sub_pos_succ n m (no_not_holds (leb n m) h)))
+            (sub_add_le m n (le_of_not_le n m (no_not_holds (leb n m) h))))))
+theorem sub_mono (X C Y D : Nat) (h : Le (add X D) (add Y C)) : Le (natSub X C) (natSub Y D) :=
+  sub_le_iff X C (natSub Y D)
+    (add_le_cancel_r X (add (natSub Y D) C) D
+      (le_trans (add X D) (add Y C) (add (add (natSub Y D) C) D) h
+        (rw_le (add Y C) (add (add (natSub Y D) D) C) (add Y C) (add (add (natSub Y D) C) D)
+          (eq_refl (add Y C)) (ac_eq (lcons (natSub Y D) (lcons D (lcons C lnil))) (apl (apl (aat zero) (aat one)) (aat two)) (apl (apl (aat zero) (aat two)) (aat one)) decide)
+          (add_le_add_r Y (add (natSub Y D) D) (le_sub_add Y D) C))))
+
+# Division by a positive divisor (NatDivMod's counting natDiv/natMod).
+theorem div_mod (n : Nat) : forall (m : Nat), Eq Nat (add (mul (natDiv m n) n) (natMod m n)) m :=
+  natInd (fun (m : Nat) => Eq Nat (add (mul (natDiv m n) n) (natMod m n)) m) (zero_mul n)
+    (fun (m : Nat) (ih : Eq Nat (add (mul (natDiv m n) n) (natMod m n)) m) =>
+      bit_split (beq (succ (natMod m n)) n)
+        (fun (c : Bit) => Eq Nat (add (mul (pick Nat c (succ (natDiv m n)) (natDiv m n)) n) (pick Nat c zero (succ (natMod m n)))) (succ m))
+        (fun (h : Holds (beq (succ (natMod m n)) n)) =>
+          @eq_trans Nat (mul (succ (natDiv m n)) n) (add (mul (natDiv m n) n) n) (succ m) (succ_mul (natDiv m n) n)
+            (@eq_trans Nat (add (mul (natDiv m n) n) n) (add (mul (natDiv m n) n) (succ (natMod m n))) (succ m)
+              (@eq_congr Nat Nat n (succ (natMod m n)) (add (mul (natDiv m n) n)) (@eq_symm Nat (succ (natMod m n)) n (beq_sound (succ (natMod m n)) n h)))
+              (@eq_congr Nat Nat (add (mul (natDiv m n) n) (natMod m n)) m succ ih)))
+        (fun (h : Same (beq (succ (natMod m n)) n) no) => @eq_congr Nat Nat (add (mul (natDiv m n) n) (natMod m n)) m succ ih))
+theorem mod_lt (n : Nat) (pos : Lt zero n) : forall (m : Nat), Lt (natMod m n) n :=
+  natInd (fun (m : Nat) => Lt (natMod m n) n) pos
+    (fun (m : Nat) (ih : Lt (natMod m n) n) =>
+      bit_split (beq (succ (natMod m n)) n) (fun (c : Bit) => Lt (pick Nat c zero (succ (natMod m n))) n)
+        (fun (h : Holds (beq (succ (natMod m n)) n)) => pos)
+        (fun (h : Same (beq (succ (natMod m n)) n) no) =>
+          lt_or_le (succ (natMod m n)) n (Lt (succ (natMod m n)) n) (fun (x : Lt (succ (natMod m n)) n) => x)
+            (fun (x : Le n (succ (natMod m n))) =>
+              bit_no_not (beq (succ (natMod m n)) n) h
+                (beq_complete (succ (natMod m n)) n (le_antisymm (succ (natMod m n)) n ih x)) (Lt (succ (natMod m n)) n))))
+theorem div_mul_le (d p : Nat) : Le (mul (natDiv d p) p) d :=
+  @eq_subst Nat (add (mul (natDiv d p) p) (natMod d p)) d (fun (z : Nat) => Le (mul (natDiv d p) p) z) (div_mod p d)
+    (le_add_r (mul (natDiv d p) p) (natMod d p))
+theorem le_div (p : Nat) (pos : Lt zero p) (k d : Nat) (h : Le (mul k p) d) : Le k (natDiv d p) :=
+  lt_or_le (natDiv d p) k (Le k (natDiv d p))
+    (fun (x : Lt (natDiv d p) k) =>
+      not_lt_le (natMod d p) p (mod_lt p pos d)
+        (add_le_cancel_l p (natMod d p) (mul (natDiv d p) p)
+          (rw_le (mul (succ (natDiv d p)) p) d (add (mul (natDiv d p) p) p) (add (mul (natDiv d p) p) (natMod d p))
+            (succ_mul (natDiv d p) p) (@eq_symm Nat (add (mul (natDiv d p) p) (natMod d p)) d (div_mod p d))
+            (le_trans (mul (succ (natDiv d p)) p) (mul k p) d (mul_le_mul_r p (succ (natDiv d p)) k x) h)))
+        (Le k (natDiv d p)))
+    (fun (x : Le k (natDiv d p)) => x)

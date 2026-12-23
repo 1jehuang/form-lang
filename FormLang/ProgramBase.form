@@ -1,0 +1,55 @@
+import ProgramImage
+
+# Compact binary words. Normalize both keys and values at the boundary of
+# the machine: in particular nz and n0 nz cannot address different words.
+def pr64 : Nat := mul (succ seven) (succ seven)
+def prPush : N -> N := fun (x : N) => pick N (isZero (nlen x)) nz (n0 x)
+def prTrim : N -> N := nRec (fun (x : N) => N) nz
+  (fun (x r : N) => prPush r) (fun (x r : N) => n1 r)
+def prWord : N -> N := fun (x : N) => prTrim (pick N (leb (nlen x) pr64) x (lowK pr64 x))
+def prAdd : N -> N -> N := fun (a b : N) => prWord (nadd (prWord a) (prWord b))
+def prSub : N -> N -> N := fun (a b : N) => prWord (nsub (prWord a) (prWord b))
+
+# Sequential, isolated RAM. Scalar and vector registers are disjoint; all
+# memory operations share one word-addressed heap. Raw projections allow a
+# frame to keep *all* unmodified locations without function extensionality.
+def ProgState : Type := %type
+def prBank : (Nat -> N) -> (N -> N) -> (Nat -> Nat -> N) -> Nat -> ProgState := %ctor
+def prStateRec : forall (C : ProgState -> Type),
+  (forall (r : Nat -> N) (m : N -> N) (v : Nat -> Nat -> N) (n : Nat), C (prBank r m v n)) -> forall (s : ProgState), C s := %rec
+def prStateInd : forall (C : ProgState -> Prop),
+  (forall (r : Nat -> N) (m : N -> N) (v : Nat -> Nat -> N) (n : Nat), C (prBank r m v n)) -> forall (s : ProgState), C s := %rec
+def prCount : ProgState -> Nat := prStateRec (fun (s : ProgState) => Nat)
+  (fun (r : Nat -> N) (m : N -> N) (v : Nat -> Nat -> N) (n : Nat) => n)
+def prState : (Nat -> N) -> (N -> N) -> (Nat -> Nat -> N) -> ProgState :=
+  fun (r : Nat -> N) (m : N -> N) (v : Nat -> Nat -> N) => prBank r m v zero
+def prZero : ProgState := prState (fun (i : Nat) => nz) (fun (p : N) => nz) (fun (g i : Nat) => nz)
+def prRegs : ProgState -> Nat -> N := prStateRec (fun (s : ProgState) => Nat -> N)
+  (fun (r : Nat -> N) (m : N -> N) (v : Nat -> Nat -> N) (n : Nat) => r)
+def prMem : ProgState -> N -> N := prStateRec (fun (s : ProgState) => N -> N)
+  (fun (r : Nat -> N) (m : N -> N) (v : Nat -> Nat -> N) (n : Nat) => m)
+def prVec : ProgState -> Nat -> Nat -> N := prStateRec (fun (s : ProgState) => Nat -> Nat -> N)
+  (fun (r : Nat -> N) (m : N -> N) (v : Nat -> Nat -> N) (n : Nat) => v)
+def prRead : ProgState -> Nat -> N := fun (s : ProgState) (i : Nat) => prWord (prRegs s i)
+def prLoad : ProgState -> N -> N := fun (s : ProgState) (p : N) => prWord (prMem s (prWord p))
+def prLane : ProgState -> Nat -> Nat -> N := fun (s : ProgState) (g i : Nat) => prWord (prVec s g i)
+def prSet : ProgState -> Nat -> N -> ProgState := fun (s : ProgState) (i : Nat) (x : N) =>
+  prBank (fun (j : Nat) => pick N (beq i j) (prWord x) (prRegs s j)) (prMem s) (prVec s) (prCount s)
+def prStore : ProgState -> N -> N -> ProgState := fun (s : ProgState) (p x : N) =>
+  prBank (prRegs s) (fun (q : N) => pick N (neq (prWord p) q) (prWord x) (prMem s q)) (prVec s) (prCount s)
+def prVectors : ProgState -> (Nat -> Nat -> N) -> ProgState := fun (s : ProgState) (v : Nat -> Nat -> N) =>
+  prBank (prRegs s) (prMem s) v (prCount s)
+def prInit : ProgState -> Nat -> ProgState := fun (s : ProgState) (n : Nat) =>
+  prBank (prRegs s) (prMem s) (fun (g i : Nat) => pick N (leb (succ g) n) nz (prVec s g i)) n
+def prGroup : ProgState -> Nat -> (Nat -> N) -> ProgState := fun (s : ProgState) (g : Nat) (x : Nat -> N) =>
+  prVectors s (fun (h i : Nat) => pick N (beq g h) (prWord (x i)) (prVec s h i))
+
+# A fault is distinct from a reached halt. A successful step carries the
+# exact delta, not an independent estimate of the trace's price.
+def ProgStep : Type := %type
+def prStuck : ProgStep := %ctor
+def prGo : Nat -> ProgState -> Cost -> ProgStep := %ctor
+def prStepRec : forall (C : ProgStep -> Type), C prStuck ->
+  (forall (pc : Nat) (s : ProgState) (c : Cost), C (prGo pc s c)) -> forall (t : ProgStep), C t := %rec
+def prStepInd : forall (C : ProgStep -> Prop), C prStuck ->
+  (forall (pc : Nat) (s : ProgState) (c : Cost), C (prGo pc s c)) -> forall (t : ProgStep), C t := %rec

@@ -1,5 +1,6 @@
 import SysIsa
 import RvInt
+import Rv64LowLeaf
 
 # Port of the lowering half of FormLang/Backend/Rv64.lean (the part that
 # Rv64Proof states theorems about): the abstract RV64 subset RInstr, the
@@ -19,50 +20,6 @@ import RvInt
 # * Lean `List RInstr` is R6L; `List.length` r6len, `++` r6app.
 # * Lean literals 0x800 and 4096 are 2^11 and 2^12, 2^63 and 2^64 are natPow.
 
-def r6p : Nat -> Nat := fun (k : Nat) => natPow two k
-def r6n11 : Nat := add eight three
-def r6n12 : Nat := succ r6n11
-def r6n13 : Nat := succ r6n12
-def r6n21 : Nat := add (add eight two) r6n11
-def r6n26 : Nat := add r6n13 r6n13
-def r6n32 : Nat := add r6n21 r6n11
-def r6n63 : Nat := add r6n32 (pred r6n32)
-def r6n64 : Nat := add r6n32 r6n32
-
-# ---------------------------------------------------------------------------
-# Int helpers.
-def zmul : Int -> Int -> Int := fun (a b : Int) =>
-  subNN (add (mul (ipp a) (ipp b)) (mul (imm a) (imm b))) (add (mul (ipp a) (imm b)) (mul (imm a) (ipp b)))
-def r6ltb : Int -> Int -> Bit := fun (a b : Int) => leb (succ (add (ipp a) (imm b))) (add (ipp b) (imm a))
-def zeqb : Int -> Int -> Bit := fun (a b : Int) => andB (ileb a b) (ileb b a)
-def r6fits : Int -> Nat -> Bit := fun (v : Int) (w : Nat) =>
-  andB (ileb (subNN zero (r6p (pred w))) v) (r6ltb v (ofNat (r6p (pred w))))
-def r6toS64 : Nat -> Int := fun (n : Nat) => pick Int (leb (succ n) (r6p r6n63)) (ofNat n) (subNN n (r6p r6n64))
-
-# ---------------------------------------------------------------------------
-# Abstract RV64 instructions.
-def RI : Type := %type
-def raddi : Nat -> Nat -> Int -> RI := %ctor
-def raddiw : Nat -> Nat -> Int -> RI := %ctor
-def rlui : Nat -> Int -> RI := %ctor
-def rslli : Nat -> Nat -> Nat -> RI := %ctor
-def radd : Nat -> Nat -> Nat -> RI := %ctor
-def rsub : Nat -> Nat -> Nat -> RI := %ctor
-def rsltu : Nat -> Nat -> Nat -> RI := %ctor
-def rand : Nat -> Nat -> Nat -> RI := %ctor
-def rld : Nat -> Nat -> RI := %ctor
-def rsd : Nat -> Nat -> RI := %ctor
-def rsfence : RI := %ctor
-def rbeq : Nat -> Nat -> Int -> RI := %ctor
-def rj : Int -> RI := %ctor
-def recall : RI := %ctor
-def riRec : forall (C : RI -> Type),
-  (forall (rd rs : Nat) (i : Int), C (raddi rd rs i)) -> (forall (rd rs : Nat) (i : Int), C (raddiw rd rs i)) ->
-  (forall (rd : Nat) (i : Int), C (rlui rd i)) -> (forall (rd rs sh : Nat), C (rslli rd rs sh)) ->
-  (forall (rd a b : Nat), C (radd rd a b)) -> (forall (rd a b : Nat), C (rsub rd a b)) ->
-  (forall (rd a b : Nat), C (rsltu rd a b)) -> (forall (rd a b : Nat), C (rand rd a b)) ->
-  (forall (rd rs : Nat), C (rld rd rs)) -> (forall (rs2 rs1 : Nat), C (rsd rs2 rs1)) -> C rsfence ->
-  (forall (a b : Nat) (o : Int), C (rbeq a b o)) -> (forall (o : Int), C (rj o)) -> C recall -> forall (i : RI), C i := %rec
 def riInd : forall (C : RI -> Prop),
   (forall (rd rs : Nat) (i : Int), C (raddi rd rs i)) -> (forall (rd rs : Nat) (i : Int), C (raddiw rd rs i)) ->
   (forall (rd : Nat) (i : Int), C (rlui rd i)) -> (forall (rd rs sh : Nat), C (rslli rd rs sh)) ->
@@ -70,74 +27,12 @@ def riInd : forall (C : RI -> Prop),
   (forall (rd a b : Nat), C (rsltu rd a b)) -> (forall (rd a b : Nat), C (rand rd a b)) ->
   (forall (rd rs : Nat), C (rld rd rs)) -> (forall (rs2 rs1 : Nat), C (rsd rs2 rs1)) -> C rsfence ->
   (forall (a b : Nat) (o : Int), C (rbeq a b o)) -> (forall (o : Int), C (rj o)) -> C recall -> forall (i : RI), C i := %rec
-
-def R6L : Type := %type
-def r6nil : R6L := %ctor
-def r6cons : RI -> R6L -> R6L := %ctor
-def r6lRec : forall (C : R6L -> Type), C r6nil -> (forall (i : RI) (t : R6L), C t -> C (r6cons i t)) -> forall (l : R6L), C l := %rec
-def r6lInd : forall (C : R6L -> Prop), C r6nil -> (forall (i : RI) (t : R6L), C t -> C (r6cons i t)) -> forall (l : R6L), C l := %rec
-def r6app : R6L -> R6L -> R6L := fun (a b : R6L) => r6lRec (fun (l : R6L) => R6L) b (fun (i : RI) (t : R6L) (r : R6L) => r6cons i r) a
-def r6len : R6L -> Nat := r6lRec (fun (l : R6L) => Nat) zero (fun (i : RI) (t : R6L) (r : Nat) => succ r)
-def r61 : RI -> R6L := fun (a : RI) => r6cons a r6nil
-
-# ---------------------------------------------------------------------------
-# The standard RV64 `li` expansion (Lean liS, structural on fuel).
-def r6k11 : Int := ofNat (r6p r6n11)
-def r6k12 : Int := ofNat (r6p r6n12)
-def r6opt : Nat -> Int -> R6L := fun (rd : Nat) (lo : Int) => pick R6L (zeqb lo (ofNat zero)) r6nil (r61 (raddiw rd rd lo))
-def r6optA : Nat -> Int -> R6L := fun (rd : Nat) (lo : Int) => pick R6L (zeqb lo (ofNat zero)) r6nil (r61 (raddi rd rd lo))
-def r6hi32 : Int -> Int := fun (v : Int) => riDiv (zadd v r6k11) (r6p r6n12)
-def r6lo32 : Int -> Int := fun (v : Int) => zsub v (zmul (r6hi32 v) r6k12)
-def r6loS : Int -> Int := fun (v : Int) => zsub (ofNat (riMod (zadd (ofNat (riMod v (r6p r6n12))) r6k11) (r6p r6n12))) r6k11
-def r6hiS : Int -> Int := fun (v : Int) => riDiv (zsub v (r6loS v)) (r6p r6n12)
-# One fuel step of liS on the fits-12 test `b` (branches are thunks).
-def r6liPick : Nat -> (Int -> R6L) -> Int -> Bit -> R6L := fun (rd : Nat) (r : Int -> R6L) (v : Int) (b : Bit) =>
-  pick (Bit -> R6L) b (fun (u : Bit) => r61 (raddi rd zero v))
-    (pick (Bit -> R6L) (r6fits v r6n32) (fun (u : Bit) => r6cons (rlui rd (r6hi32 v)) (r6opt rd (r6lo32 v)))
-      (fun (u : Bit) => r6app (r (r6hiS v)) (r6cons (rslli rd rd r6n12) (r6optA rd (r6loS v))))) yes
-def liS : Nat -> Nat -> Int -> R6L := fun (rd : Nat) => natRec (fun (f : Nat) => Int -> R6L) (fun (v : Int) => r6nil)
-  (fun (f : Nat) (r : Int -> R6L) (v : Int) => r6liPick rd r v (r6fits v r6n12))
-
-# ---------------------------------------------------------------------------
-# Results.
-def RNR : Type := %type
-def rnok : Nat -> RNR := %ctor
-def rnerr : RNR := %ctor
-def rnrRec : forall (C : RNR -> Type), (forall (n : Nat), C (rnok n)) -> C rnerr -> forall (r : RNR), C r := %rec
-def RLR : Type := %type
-def rlok : R6L -> RLR := %ctor
-def rlerr : RLR := %ctor
-def rlrRec : forall (C : RLR -> Type), (forall (l : R6L), C (rlok l)) -> C rlerr -> forall (r : RLR), C r := %rec
-def rlrInd : forall (C : RLR -> Prop), (forall (l : R6L), C (rlok l)) -> C rlerr -> forall (r : RLR), C r := %rec
 def RIR : Type := %type
 def riok : Int -> RIR := %ctor
 def rierr : RIR := %ctor
 def rirRec : forall (C : RIR -> Type), (forall (v : Int), C (riok v)) -> C rierr -> forall (r : RIR), C r := %rec
-def r6nbind : RNR -> (Nat -> RLR) -> RLR := fun (o : RNR) (f : Nat -> RLR) => rnrRec (fun (x : RNR) => RLR) f rlerr o
 def r6ibind : RIR -> (Int -> RLR) -> RLR := fun (o : RIR) (f : Int -> RLR) => rirRec (fun (x : RIR) => RLR) f rlerr o
 def r6lbind : RLR -> (R6L -> RLR) -> RLR := fun (o : RLR) (f : R6L -> RLR) => rlrRec (fun (x : RLR) => RLR) f rlerr o
-
-# ---------------------------------------------------------------------------
-# Lowering.
-def r6GP : Nat := three
-def r6TP : Nat := four
-def r6reg : Nat -> RNR := fun (r : Nat) => pick RNR (leb r r6n26) (rnok (add five r)) rnerr
-def lowerB : Basic -> RLR := basicRec (fun (b : Basic) => RLR)
-  (fun (rd n : Nat) => pick RLR (leb (succ n) (r6p r6n64)) (r6nbind (r6reg rd) (fun (d : Nat) => rlok (liS d r6n12 (r6toS64 n)))) rlerr)
-  (fun (rd a b : Nat) => r6nbind (r6reg rd) (fun (d : Nat) => r6nbind (r6reg a) (fun (x : Nat) => r6nbind (r6reg b) (fun (y : Nat) =>
-    rlok (r61 (radd d x y))))))
-  (fun (rd a b : Nat) => r6nbind (r6reg rd) (fun (d : Nat) => r6nbind (r6reg a) (fun (x : Nat) => r6nbind (r6reg b) (fun (y : Nat) =>
-    rlok (r6cons (rsltu r6TP x y) (r6cons (rsub d x y) (r6cons (raddi r6TP r6TP (negSucc zero)) (r61 (rand d d r6TP)))))))))
-  (fun (rd ra : Nat) => r6nbind (r6reg ra) (fun (a : Nat) => r6nbind (r6reg rd) (fun (d : Nat) =>
-    rlok (r6cons (rslli r6TP a three) (r6cons (radd r6TP r6TP r6GP) (r61 (rld d r6TP)))))))
-  (fun (ra rs : Nat) => r6nbind (r6reg ra) (fun (a : Nat) => r6nbind (r6reg rs) (fun (s : Nat) =>
-    rlok (r6cons (rslli r6TP a three) (r6cons (radd r6TP r6TP r6GP) (r61 (rsd s r6TP)))))))
-  (rlok (r61 rsfence))
-  (fun (k : SW) (rd ra : Nat) => rlerr)
-  (fun (k : SW) (ra rs : Nat) => rlerr)
-def rvLen : Instr -> Nat := instrRec (fun (i : Instr) => Nat)
-  (fun (b : Basic) => rlrRec (fun (r : RLR) => Nat) r6len zero (lowerB b))
-  (fun (r : Nat) (d : Int) => one) (fun (d : Int) => one)
 # RV64 index where Isa instruction k starts: ((C.take k).map rvLen).sum.
 def r6start : IList -> Nat -> Nat := ilistRec (fun (l : IList) => Nat -> Nat) (fun (k : Nat) => zero)
   (fun (i : Instr) (t : IList) (r : Nat -> Nat) (k : Nat) => natRec (fun (x : Nat) => Nat) zero (fun (j : Nat) (u : Nat) => add (rvLen i) (r j)) k)
@@ -165,13 +60,6 @@ def lowerA : IList -> RLR := fun (C : IList) => lowerFrom C zero C
 theorem r6_liS_small (rd f : Nat) (v : Int) (h : Eq Bit (r6fits v r6n12) yes) : Eq R6L (liS rd (succ f) v) (r61 (raddi rd zero v)) :=
   @eq_subst Bit yes (r6fits v r6n12) (fun (b : Bit) => Eq R6L (r6liPick rd (liS rd f) v b) (r61 (raddi rd zero v)))
     (@eq_symm Bit (r6fits v r6n12) yes h) (eq_refl (r61 (raddi rd zero v)))
-def r6kLi : Nat -> Nat -> RLR := fun (n d : Nat) => rlok (liS d r6n12 (r6toS64 n))
-theorem r6_lowerB_li (rd n d : Nat) (hn : Eq Bit (leb (succ n) (r6p r6n64)) yes) (hr : Eq RNR (r6reg rd) (rnok d)) :
-    Eq RLR (lowerB (li rd n)) (r6kLi n d) :=
-  @eq_subst Bit yes (leb (succ n) (r6p r6n64)) (fun (b : Bit) => Eq RLR (pick RLR b (r6nbind (r6reg rd) (r6kLi n)) rlerr) (r6kLi n d))
-    (@eq_symm Bit (leb (succ n) (r6p r6n64)) yes hn)
-    (@eq_subst RNR (rnok d) (r6reg rd) (fun (o : RNR) => Eq RLR (r6nbind o (r6kLi n)) (r6kLi n d))
-      (@eq_symm RNR (r6reg rd) (rnok d) hr) (eq_refl (r6kLi n d)))
 theorem r6_lf_cons (C rest : IList) (i : Instr) (k : Nat) (b q : R6L)
     (hi : Eq RLR (lowerI C k i) (rlok b)) (hq : Eq RLR (lowerFromF C rest (succ k)) (rlok q)) :
     Eq RLR (lowerFromF C (icons i rest) k) (rlok (r6app b q)) :=
@@ -193,9 +81,6 @@ theorem r6_ex_lowerB_li : Eq RLR (lowerB (li one five)) (rlok (r61 (raddi six ze
 theorem r6_ex_li : Eq RLR (lowerA (icons (ib (li one five)) inil)) (rlok (r6cons (raddi six zero (ofNat five)) (r61 recall))) :=
   r6_lf_cons (icons (ib (li one five)) inil) inil (ib (li one five)) zero (r61 (raddi six zero (ofNat five))) (r61 recall)
     r6_ex_lowerB_li (eq_refl (rlok (r61 recall)))
-theorem r6_ex_sub : Eq RLR (lowerB (isub zero one two))
-    (rlok (r6cons (rsltu four six seven) (r6cons (rsub five six seven) (r6cons (raddi four four (negSucc zero)) (r61 (rand five five four)))))) :=
-  eq_refl (rlok (r6cons (rsltu four six seven) (r6cons (rsub five six seven) (r6cons (raddi four four (negSucc zero)) (r61 (rand five five four))))))
 # bz 0 by +1 at pc 0 of [bz 0 1, fence]: target start 1, offset 1.
 theorem r6_ex_bz : Eq RLR (lowerA (icons (bz zero (ofNat one)) (icons (ib fence) inil)))
     (rlok (r6cons (rbeq five zero (ofNat one)) (r6cons rsfence (r61 recall)))) :=

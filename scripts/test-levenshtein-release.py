@@ -85,7 +85,7 @@ def check(directory, stream, data, accepted=True):
         timeout=210,
     )
     if accepted:
-        if proc.returncode or "certified sha256=" not in proc.stdout:
+        if proc.returncode or "diagnostic only, not a release: sha256=" not in proc.stdout:
             raise ValueError(proc.stdout + proc.stderr)
         print(proc.stdout.splitlines()[-1])
     elif not proc.returncode or "Type mismatch" not in proc.stdout + proc.stderr:

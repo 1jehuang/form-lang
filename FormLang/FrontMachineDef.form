@@ -1,0 +1,115 @@
+import NatExecLeaf
+import NatLin
+import TsoBase
+import Native
+import NatDivMod
+import NatCompiler
+import NatExecBase
+import BinNatLeaf
+import SysIsaLeaf
+import IsaCost
+# Def-only split of FrontMachine: register constant shared with the native
+# compiler, kept here so NativeCompiler need not import the front end.
+
+def fmNine : Nat := succ eight
+
+# Loop-free test and the zero-test lemma r - c = 0 iff r <= c.
+def fmLF : Stmt -> Bit := stmtRec (fun (s : Stmt) => Bit)
+  (fun (b : Basic) => yes) (fun (s t : Stmt) (a b : Bit) => andB a b)
+  (fun (r : Nat) (s t : Stmt) (a b : Bit) => andB a b) (fun (r : Nat) (s : Stmt) (a : Bit) => no) nilB
+theorem fm_same_sym {a b : Bit} (h : Same a b) : Same b a := h (fun (z : Bit) => Same z a) (fun (P : Bit -> Prop) (p : P a) => p)
+theorem fm_isz_nz : forall (v : Nat), Not (Eq Nat v zero) -> Eq Bit (isZero v) no :=
+  natInd (fun (v : Nat) => Not (Eq Nat v zero) -> Eq Bit (isZero v) no)
+    (fun (h : Not (Eq Nat zero zero)) => h (eq_refl zero) (Eq Bit yes no))
+    (fun (v : Nat) (ih : Not (Eq Nat v zero) -> Eq Bit (isZero v) no) (h : Not (Eq Nat (succ v) zero)) => eq_refl no)
+theorem fm_sub0_le (a c : Nat) (h : Eq Nat (natSub a c) zero) : Le a c :=
+  rw_le a (add (natSub a c) c) a c (eq_refl a)
+    (@eq_trans Nat (add (natSub a c) c) (add zero c) c (@eq_congr Nat Nat (natSub a c) zero (fun (z : Nat) => add z c) h) (zero_add c))
+    (le_sub_add a c)
+theorem fm_isz_sub (a c : Nat) : Eq Bit (isZero (natSub a c)) (leb a c) :=
+  bit_cases (leb a c) (Eq Bit (isZero (natSub a c)) (leb a c))
+    (fun (y : Same (leb a c) yes) => fm_same_sym y (fun (z : Bit) => Eq Bit (isZero (natSub a c)) z)
+      (@eq_subst Nat zero (natSub a c) (fun (z : Nat) => Eq Bit (isZero z) yes) (@eq_symm Nat (natSub a c) zero (sub_eq_zero c a y)) (eq_refl yes)))
+    (fun (n : Same (leb a c) no) => fm_same_sym n (fun (z : Bit) => Eq Bit (isZero (natSub a c)) z)
+      (zero_or_nz (natSub a c) (Eq Bit (isZero (natSub a c)) no)
+        (fun (z : Eq Nat (natSub a c) zero) => bit_no_not (leb a c) n (fm_sub0_le a c z) (Eq Bit (isZero (natSub a c)) no))
+        (fun (nz : Not (Eq Nat (natSub a c) zero)) => fm_isz_nz (natSub a c) nz)))
+def fmRun : Stmt -> MSt -> MSt := stmtRec (fun (s : Stmt) => MSt -> MSt)
+  (fun (b : Basic) (st : MSt) => execB b st) (fun (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => rt (rs st))
+  (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> MSt) (st : MSt) => pick MSt (isZero (sregs st r)) (rs st) (rt st))
+  (fun (r : Nat) (s : Stmt) (rs : MSt -> MSt) (st : MSt) => st)
+  (fun (D : IList) (st : MSt) => st)
+# ---------------------------------------------------------------------------
+# Loop-free execution (Lean `LoopFree`/`lrun`/`Runs.lf`).
+def Runs : Stmt -> MSt -> (MSt -> Prop) -> Prop := fun (s : Stmt) (st : MSt) (Q : MSt -> Prop) =>
+  Ex MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval s st st2 c) (Q st2)))
+def FmEv : Stmt -> MSt -> MSt -> Prop := fun (s : Stmt) (st st2 : MSt) => Ex Cost (fun (c : Cost) => Eval s st st2 c)
+def FmLFOk : Stmt -> Prop := fun (s : Stmt) => Holds (fmLF s) -> forall (st : MSt), FmEv s st (fmRun s st)
+theorem fm_ev_mk {s : Stmt} {st st2 : MSt} (c : Cost) (e : Eval s st st2 c) : FmEv s st st2 :=
+  @ex_intro Cost (fun (c2 : Cost) => Eval s st st2 c2) c e
+theorem fm_ifz_ev (r : Nat) (s t : Stmt) (hs : FmLFOk s) (ht : FmLFOk t) (hs1 : Holds (fmLF s)) (ht1 : Holds (fmLF t)) (st : MSt) :
+    forall (v : Nat), Eq Nat (sregs st r) v -> FmEv (sifz r s t) st (pick MSt (isZero v) (fmRun s st) (fmRun t st)) :=
+  natInd (fun (v : Nat) => Eq Nat (sregs st r) v -> FmEv (sifz r s t) st (pick MSt (isZero v) (fmRun s st) (fmRun t st)))
+    (fun (e : Eq Nat (sregs st r) zero) => hs hs1 st (FmEv (sifz r s t) st (fmRun s st))
+      (fun (c : Cost) (h : Eval s st (fmRun s st) c) => @fm_ev_mk (sifz r s t) st (fmRun s st) (costAdd brC c) (@eval_ifz_z r s t st (fmRun s st) c e h)))
+    (fun (k : Nat) (u : Eq Nat (sregs st r) k -> FmEv (sifz r s t) st (pick MSt (isZero k) (fmRun s st) (fmRun t st))) (e : Eq Nat (sregs st r) (succ k)) =>
+      ht ht1 st (FmEv (sifz r s t) st (fmRun t st))
+        (fun (c : Cost) (h : Eval t st (fmRun t st) c) => @fm_ev_mk (sifz r s t) st (fmRun t st) (costAdd (costAdd brC c) brC)
+          (@eval_ifz_nz r s t st (fmRun t st) c (fun (z : Eq Nat (sregs st r) zero) => succ_ne_zero k Falsity (@eq_trans Nat (succ k) (sregs st r) zero (@eq_symm Nat (sregs st r) (succ k) e) z)) h)))
+theorem fm_lf : forall (s : Stmt), FmLFOk s :=
+  stmtInd FmLFOk
+    (fun (b : Basic) (h : Holds yes) (st : MSt) => @fm_ev_mk (sbasic b) st (execB b st) (bcost b) (eval_basic b st))
+    (fun (s t : Stmt) (hs : FmLFOk s) (ht : FmLFOk t) (h : Holds (andB (fmLF s) (fmLF t))) (st : MSt) =>
+      hs (land_l (fmLF s) (fmLF t) h) st (FmEv (sseq s t) st (fmRun t (fmRun s st)))
+        (fun (c1 : Cost) (e1 : Eval s st (fmRun s st) c1) => ht (land_r (fmLF s) (fmLF t) h) (fmRun s st) (FmEv (sseq s t) st (fmRun t (fmRun s st)))
+          (fun (c2 : Cost) (e2 : Eval t (fmRun s st) (fmRun t (fmRun s st)) c2) =>
+            @fm_ev_mk (sseq s t) st (fmRun t (fmRun s st)) (costAdd c1 c2) (@eval_seq s t st (fmRun s st) (fmRun t (fmRun s st)) c1 c2 e1 e2))))
+    (fun (r : Nat) (s t : Stmt) (hs : FmLFOk s) (ht : FmLFOk t) (h : Holds (andB (fmLF s) (fmLF t))) (st : MSt) =>
+      fm_ifz_ev r s t hs ht (land_l (fmLF s) (fmLF t) h) (land_r (fmLF s) (fmLF t) h) st (sregs st r) (eq_refl (sregs st r)))
+    (fun (r : Nat) (s : Stmt) (hs : FmLFOk s) (h : Holds no) (st : MSt) => holds_no h (FmEv (swhile r s) st st))
+    (ilistInd (fun (D : IList) => FmLFOk (sasm D))
+      (fun (h : Holds yes) (st : MSt) => @fm_ev_mk (sasm inil) st st c0 (eval_skip st))
+      (fun (x : Instr) (t : IList) (ih : FmLFOk (sasm t)) (h : Holds no) (st : MSt) => holds_no h (FmEv (sasm (icons x t)) st st)))
+theorem runs_lf {s : Stmt} {st : MSt} {Q : MSt -> Prop} (h : Holds (fmLF s)) (q : Q (fmRun s st)) : Runs s st Q :=
+  fm_lf s h st (Runs s st Q) (fun (c : Cost) (e : Eval s st (fmRun s st) c) =>
+    @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c2 : Cost) => And (Eval s st st2 c2) (Q st2))) (fmRun s st)
+      (@ex_intro Cost (fun (c2 : Cost) => And (Eval s st (fmRun s st) c2) (Q (fmRun s st))) c (@and_intro (Eval s st (fmRun s st) c) (Q (fmRun s st)) e q)))
+theorem runs_seq {s t : Stmt} {st : MSt} {Q R : MSt -> Prop} (h1 : Runs s st R) (h2 : forall (m : MSt), R m -> Runs t m Q) : Runs (sseq s t) st Q :=
+  h1 (Runs (sseq s t) st Q) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval s st m c) (R m))) =>
+    x (Runs (sseq s t) st Q) (fun (c1 : Cost) (y : And (Eval s st m c1) (R m)) =>
+      y (Runs (sseq s t) st Q) (fun (e1 : Eval s st m c1) (r1 : R m) =>
+        h2 m r1 (Runs (sseq s t) st Q) (fun (m2 : MSt) (x2 : Ex Cost (fun (c : Cost) => And (Eval t m m2 c) (Q m2))) =>
+          x2 (Runs (sseq s t) st Q) (fun (c2 : Cost) (y2 : And (Eval t m m2 c2) (Q m2)) =>
+            y2 (Runs (sseq s t) st Q) (fun (e2 : Eval t m m2 c2) (q : Q m2) =>
+              @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (sseq s t) st st2 c) (Q st2))) m2
+                (@ex_intro Cost (fun (c : Cost) => And (Eval (sseq s t) st m2 c) (Q m2)) (costAdd c1 c2)
+                  (@and_intro (Eval (sseq s t) st m2 (costAdd c1 c2)) (Q m2) (@eval_seq s t st m m2 c1 c2 e1 e2) q))))))))
+# Loop rule with a decreasing measure (Lean `Runs.loop`).
+def FmLoopOk : Nat -> Stmt -> (Nat -> MSt -> Prop) -> (MSt -> Prop) -> Nat -> Prop := fun (r : Nat) (b : Stmt) (I : Nat -> MSt -> Prop) (Q : MSt -> Prop) (n : Nat) =>
+  forall (st : MSt), I n st -> Runs (swhile r b) st Q
+theorem runs_loop {r : Nat} {b : Stmt} (I : Nat -> MSt -> Prop) (Q : MSt -> Prop)
+    (hx : forall (n : Nat) (st : MSt), I n st -> Eq Nat (sregs st r) zero -> Q st)
+    (hs : forall (n : Nat) (st : MSt), I n st -> Not (Eq Nat (sregs st r) zero) -> Runs b st (I (pred n)))
+    (hd : forall (n : Nat) (st : MSt), I n st -> Not (Eq Nat (sregs st r) zero) -> Not (Eq Nat n zero)) :
+    forall (n : Nat), FmLoopOk r b I Q n :=
+  natInd (FmLoopOk r b I Q)
+    (fun (st : MSt) (hi : I zero st) => zero_or_nz (sregs st r) (Runs (swhile r b) st Q)
+      (fun (z : Eq Nat (sregs st r) zero) => @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) st st2 c) (Q st2))) st
+        (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) st st c) (Q st)) brC (@and_intro (Eval (swhile r b) st st brC) (Q st) (@eval_w_z r b st z) (hx zero st hi z))))
+      (fun (nz : Not (Eq Nat (sregs st r) zero)) => hd zero st hi nz (eq_refl zero) (Runs (swhile r b) st Q)))
+    (fun (n : Nat) (ih : FmLoopOk r b I Q n) (st : MSt) (hi : I (succ n) st) => zero_or_nz (sregs st r) (Runs (swhile r b) st Q)
+      (fun (z : Eq Nat (sregs st r) zero) => @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) st st2 c) (Q st2))) st
+        (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) st st c) (Q st)) brC (@and_intro (Eval (swhile r b) st st brC) (Q st) (@eval_w_z r b st z) (hx (succ n) st hi z))))
+      (fun (nz : Not (Eq Nat (sregs st r) zero)) =>
+        hs (succ n) st hi nz (Runs (swhile r b) st Q) (fun (m : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval b st m c) (I n m))) =>
+          x (Runs (swhile r b) st Q) (fun (c1 : Cost) (y : And (Eval b st m c1) (I n m)) =>
+            y (Runs (swhile r b) st Q) (fun (e1 : Eval b st m c1) (i1 : I n m) =>
+              ih m i1 (Runs (swhile r b) st Q) (fun (m2 : MSt) (x2 : Ex Cost (fun (c : Cost) => And (Eval (swhile r b) m m2 c) (Q m2))) =>
+                x2 (Runs (swhile r b) st Q) (fun (c2 : Cost) (y2 : And (Eval (swhile r b) m m2 c2) (Q m2)) =>
+                  y2 (Runs (swhile r b) st Q) (fun (e2 : Eval (swhile r b) m m2 c2) (q : Q m2) =>
+                    @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) st st2 c) (Q st2))) m2
+                      (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) st m2 c) (Q m2)) (costAdd (costAdd (costAdd brC c1) brC) c2)
+                        (@and_intro (Eval (swhile r b) st m2 (costAdd (costAdd (costAdd brC c1) brC) c2)) (Q m2)
+                          (@eval_w_nz r b st m m2 c1 c2 nz e1 e2) q))))))))))
+
+theorem fm_succ_add (a n : Nat) : Eq Nat (add (succ a) n) (add a (succ n)) := succ_add n a

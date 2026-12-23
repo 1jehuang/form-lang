@@ -1,22 +1,25 @@
 # Read back only tar.form's deterministic format. Caller supplies its validated
 # [8800] descriptors at 1000000 (sorted form-linux-x86_64/ paths, disjoint
-# from scratch). Packed gzip at 5100000, length [8802]. Ignore table on failure.
+# from scratch). Packed gzip at 5100000, length [8802] including framing.
+# Widen gzip and raw bytes in separate 512 KiB windows at 10000000 and
+# 11000000. Pack the decoded tar in [18000000,23242880), disjoint from
+# the originals in [26000000,31250000). Ignore table on failure.
 # [8803] = 1 replaces every packed original by its matching decoded bytes.
 # The descriptors and byte counts are unchanged.
-registers p q x y z a b c d stop out limit item count name size field end value sum base wire left
+registers p q x y z a b c d stop out limit item count size field end value sum base wire left packed
 
 [8803] = 0
 count = [8800]
 if count < 1 goto halt
 if count > 4096 goto halt
 if [8802] < 20 goto halt
-if [8802] > 19922944 goto halt
+if [8802] > 37748736 goto halt
 wire = 5100000
 left = [8802] - 8
 # Carry the bit and canonical-run state across windows. The lookahead
 # always includes eight bytes, so a trailer can start at any offset.
 window:
-p = 7750000
+p = 10000000
 stop = 524288
 if left > stop goto load
 stop = left
@@ -110,7 +113,10 @@ x = x + 1
 if x < 256 goto remainder
 
 p = p + 10
-out = 8350000
+size = 0
+out = 11000000
+packed = 18000000
+z = 256
 a = 255
 b = 255
 c = 255
@@ -155,7 +161,7 @@ goto read_field
 prefix:
 if value == 0 goto finish
 if value > 8 goto longer
-if out == 8350000 goto halt
+if z == 256 goto halt
 if sum != 0 goto halt
 base = value + 2
 field = 5
@@ -176,12 +182,12 @@ y = value - 48
 goto literal
 literal9:
 y = value - 256
+# z is the last octet across windows, or 256 before the first literal.
 # sum counts trailing equal literals after a run start or full copy.
 # A short copy seals the run as if both residual literals were used.
 literal:
 base = 1
-if out == 8350000 goto fresh
-if [out - 1] != y goto fresh
+if z != y goto fresh
 if sum >= 2 goto halt
 sum = sum + 1
 goto emit
@@ -190,11 +196,15 @@ sum = 0
 goto emit
 distance:
 if value != 0 goto halt
-y = [out - 1]
+y = z
 if base == 10 goto emit
 sum = 2
 emit:
-if out + base > 33515824 goto halt
+# Reserve the whole symbol before emitting it. A window can fill in the
+# middle of a copy, without resetting the CRC or the greedy-run state.
+size = size + base
+if size > 41943040 goto halt
+z = y
 stream:
 [out] = y
 x = [[5066000 + a] + y]
@@ -203,6 +213,15 @@ b = [[5067300 + x] + c]
 c = [[5067600 + x] + d]
 d = [5067900 + x]
 out = out + 1
+if out < 11524288 goto more
+[9995] = packed
+[9996] = 11000000
+[9997] = 524288
+[9998] = 1
+[9999] = 5
+packed = packed + 65536
+out = 11000000
+more:
 base = base - 1
 if base != 0 goto stream
 goto symbol
@@ -215,7 +234,7 @@ if [p + 1] != 255 - b goto halt
 if [p + 2] != 255 - c goto halt
 if [p + 3] != 255 - d goto halt
 if [p + 4] != 0 goto halt
-if [p + 7] > 1 goto halt
+if [p + 7] > 2 goto halt
 x = [p + 5]
 y = [p + 6]
 # Validate these as octets, then require the exact bounded expansion
@@ -235,24 +254,44 @@ z = z - 1
 if z != 0 goto high
 if [p + 7] == 0 goto length
 x = x + 16777216
+if [p + 7] == 1 goto length
+x = x + 16777216
 length:
-if x + y != out - 8350000 goto halt
+if x + y != size goto halt
+if out == 11000000 goto archive
+[9995] = packed
+[9996] = 11000000
+[9997] = out - 11000000
+[9998] = 1
+[9999] = 5
 
-# Every header starts on a record boundary. Reserve the two end records
-# before reading even the first name. Compare the full NUL-padded field.
-base = 8350000
+# packed advances in words and left counts actual bytes still in the tar.
+# Reserve the two end records before reading even the first name.
+archive:
+packed = 18000000
+left = size
+base = 11000000
 item = 1000000
 header:
-if base + 1536 > out goto halt
-name = [item]
+if left < 1536 goto halt
+[9995] = base
+[9996] = packed
+[9997] = 512
+[9998] = 1
+[9999] = 6
+packed = packed + 64
+left = left - 512
+q = [item]
 size = [item + 2]
+if size > 20971520 goto halt
+if size + 1024 > left goto halt
 p = base
 path:
 if p >= base + 100 goto halt
-x = [name]
+x = [q]
 if [p] != x goto halt
 p = p + 1
-name = name + 1
+q = q + 1
 if x != 0 goto path
 fill:
 if p == base + 100 goto checksum
@@ -329,66 +368,77 @@ if [p] != 0 goto halt
 p = p + 1
 if p < base + 512 goto reserved
 
-# Expansion is bounded independently of wire length.
-# size was decoded from eleven octal digits, so rounding cannot wrap.
-end = p + size
-if end + 1024 > out goto halt
-limit = p
-round:
-if limit >= end goto contents
-limit = limit + 512
-goto round
-contents:
-if limit + 1024 > out goto halt
-# The wire window is dead. Unpack the independent original one window
-# at a time and compare exactly the meaningful octets, not stale padding.
+# The wire window is dead. Reuse it for the independent packed original.
 q = [item + 1]
-if q < 1710000 goto halt
-if q >= 4900000 goto halt
-x = 4900000 - q
+if q < 26000000 goto halt
+if q >= 31250000 goto halt
+x = 31250000 - q
 x = x + x
 x = x + x
 x = x + x
 if size > x goto halt
-if size == 0 goto padding
+if size == 0 goto next
+# Read x original bytes, but whole records from the tar. Only the last
+# chunk can have padding. Each record adds 512 bytes or 64 packed words.
 chunk:
-x = end - p
-if x <= 524288 goto expand
+x = size
+if x <= 524288 goto records
 x = 524288
-expand:
-[9995] = 7750000
+records:
+limit = 0
+z = 0
+round:
+limit = limit + 512
+z = z + 64
+if limit < x goto round
+if limit + 1024 > left goto halt
+[9995] = base
+[9996] = packed
+[9997] = limit
+[9998] = 1
+[9999] = 6
+[9995] = 10000000
 [9996] = q
 [9997] = x
 [9998] = 1
 [9999] = 6
 y = 0
 payload:
-if [p] != [7750000 + y] goto halt
-p = p + 1
+if [base + y] != [10000000 + y] goto halt
 y = y + 1
 if y < x goto payload
-q = q + 65536
-if p < end goto chunk
-# Pass the independently decoded snapshot, not the input, to the child.
-[9995] = [item + 1]
-[9996] = end - size
-[9997] = size
+padding:
+if y == limit goto replace
+if [base + y] != 0 goto halt
+y = y + 1
+goto padding
+replace:
+# Pass the decoded snapshot, not the input or its padding, to the child.
+[9995] = q
+[9996] = base
+[9997] = x
 [9998] = 1
 [9999] = 5
-padding:
-if p == limit goto next
-if [p] != 0 goto halt
-p = p + 1
-goto padding
+packed = packed + z
+left = left - limit
+size = size - x
+if size == 0 goto next
+q = q + z
+goto chunk
 next:
-base = limit
 item = item + 4
 count = count - 1
 if count != 0 goto header
-if base + 1024 != out goto halt
+if left != 1024 goto halt
+[9995] = base
+[9996] = packed
+[9997] = 1024
+[9998] = 1
+[9999] = 6
+p = base
 terminal:
-if [base] != 0 goto halt
-base = base + 1
-if base < out goto terminal
+if [p] != 0 goto halt
+p = p + 1
+if p < base + 1024 goto terminal
 [8803] = 1
 halt:

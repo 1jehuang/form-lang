@@ -22,8 +22,8 @@ import zlib
 
 ROOT = Path(__file__).resolve().parents[1]
 PREFIX = 'form-linux-x86_64/'
-GZIP_LIMIT = 19 * 1024 * 1024
-TAR_LIMIT = 24 * 1024 * 1024
+GZIP_LIMIT = 36 * 1024 * 1024
+TAR_LIMIT = 40 * 1024 * 1024
 
 
 def run(kit, *args, error=None, executable='./form'):
@@ -256,6 +256,12 @@ def codec_controls(work, kit, commit):
         wire.write_bytes(bad)
         call('D', 5)
 
+    # A greedy ten-byte copy consumes nine bytes in the next raw window.
+    data = b'ab' * ((edge - 512 - 2) // 2) + b'c' * 11 + b'd'
+    if pack(data) != canonical({'a': data, 'b': data}):
+        raise AssertionError('run crossing raw tar window')
+    call('D', 0)
+
     # A partial packed word beyond the first expansion window. Keep the
     # wire intact and change only the last byte of the expected original.
     data = bytes(range(256)) * (edge // 256) + b'abc'
@@ -269,7 +275,7 @@ def codec_controls(work, kit, commit):
     # by one payload byte requires another record, despite ample wire space.
     n = (TAR_LIMIT - 2048) // 2
     full = pack(bytes(n))
-    if full[-1] != 1 or len(zlib.decompress(full, 31)) != TAR_LIMIT:
+    if full[-4:] != struct.pack('<I', TAR_LIMIT) or len(zlib.decompress(full, 31)) != TAR_LIMIT:
         raise AssertionError('raw archive limit')
     call('D', 0)
     wire.write_bytes(full[:-1] + b'\0')
@@ -343,6 +349,51 @@ def refuse(kit, work):
     run(kit, '--snapshot', 'invalid.sha256')
     rejected('--package', 'invalid.sha256', why='extracted bootstrap')
     print('PASS no-clobber, missing root, changed registry/proof, wrong host, stale manifest, bad proof and cleanup', flush=True)
+
+
+def mismatched_policy(kit, work):
+    # Both ADD architectures exist in the same checked closure. Give the
+    # wrong selection a fresh registry, checker and manifest, not stale pins.
+    trial = work / 'swapped'
+    shutil.copytree(kit, trial)
+    registry = trial / 'config/runtime-policies.json'
+    policies = json.loads(registry.read_bytes())
+    policies['form-isa/double-u64/v1']['architecture'] = 'addArch'
+    registry.write_text(json.dumps(policies))
+    table = trial / 'bootstrap/host.txt'
+    stamp = sha256(registry.read_bytes()).hexdigest()
+    text, count = re.subn(r'(?m)^188 [0-9a-f]{64}$', '188 ' + stamp, table.read_text())
+    if count != 1:
+        raise AssertionError('registry pin')
+    table.write_text(text)
+    run(trial, '--rebuild', 'checker')
+    (trial / 'checker').replace(trial / 'form')
+    digest = sha256((trial / 'form').read_bytes()).hexdigest()
+    (trial / 'bootstrap/form.sha256').write_text(f'{digest}  form\n')
+    run(trial, '--check', 'FormLang/ReleaseAdd.form')
+    run(trial, '--snapshot', 'wrong.sha256')
+    outputs = work / 'refused-kit'
+    outputs.mkdir()
+    run(trial, '--package', 'wrong.sha256', outputs / 'bad.tar.gz', error='extracted bootstrap')
+    if list(outputs.iterdir()):
+        raise AssertionError('published mismatched policy or left a staging directory')
+    print('PASS extracted kit refuses freshly pinned architecture mismatch', flush=True)
+
+
+def cost_control(kit):
+    # Use the extracted host and shipped proofs only. Never run guest code.
+    for name, expected in [
+        ('ResultSum', 'instructions=1 loads=0 stores=0 branches=0 flushes=0'),
+        ('ResultLoop', 'n = input.r0\n  instructions=7+8*n loads=0 stores=0 branches=2+3*n flushes=0'),
+    ]:
+        report = run(kit, '--cost', 'FormLang/' + name + '.form')
+        if expected not in report:
+            raise AssertionError((name, report))
+    for homes, counts in [('6:rax,7:r10', (16, 56, 48)), ('stack', (38, 32, 232))]:
+        report = run(kit, '--cost', '--object', 'leaf', '--return', '6',
+                     '--homes', homes, 'FormLang/ProgramLeaf.form')
+        if 'native_instructions=%d native_read_bytes=%d native_write_bytes=%d ' % counts not in report:
+            raise AssertionError((homes, report))
 
 
 def indexed_control(work, kit):
@@ -429,7 +480,12 @@ def release_control(work, kit):
     candidate.write_bytes(b'\x01\x00')
     args = [bundle, '--spec', 'demo-copy/toy-v6/exact-scope',
             '--certificate', 'ReleaseWitness.demoLiteral']
-    run(kit, '--publish', candidate, *args)
+    log = run(kit, '--publish', candidate, *args)
+    if 'checked sealedArchitecture by term' not in log.splitlines():
+        raise AssertionError('missing toy architecture check')
+    with zipfile.ZipFile(bundle) as archive:
+        if json.loads(archive.read('manifest.json'))['contract']['architecture'] != 'demoArch':
+            raise AssertionError('wrong toy architecture')
     expected = bundle.read_bytes()
     for other in (work/'native.bin', work/'asm.bin'):
         run(kit, '--publish', other, *args, error='two-byte toy candidate')
@@ -446,13 +502,15 @@ def add_control(work, kit):
     run(kit, '--bootstrap', work/'compilers')
     log = run(kit, '--build', 'examples/image.form', built, *args,
               '--rv64-seed', work/'compilers/native3.elf')
-    if 'checked addLiteral by term' not in log.splitlines():
-        raise AssertionError('missing ADD literal proof')
+    if not {'checked addLiteral by term', 'checked sealedArchitecture by term'} <= set(log.splitlines()):
+        raise AssertionError('missing ADD literal or architecture proof')
     with zipfile.ZipFile(built) as archive:
         image = archive.read('artifact.bin')
         manifest = json.loads(archive.read('manifest.json'))
         if (image != struct.pack('<4Q', 1, 2, 0, 1) or image != (work/'native.bin').read_bytes()
                 or manifest['spec'] != spec or manifest['certificate'] != cert
+                or manifest['contract']['architecture'] != 'addArch'
+                or b'RImplements addArch sealedBytes' not in archive.read('FormLang/Witness.form')
                 or manifest['trusted_axioms'] != [] or manifest['sha256'] != sha256(image).hexdigest()):
             raise AssertionError('wrong wrapping ADD artifact or certificate')
     candidate = work/'add.bin'
@@ -545,6 +603,7 @@ def test(work):
         raise AssertionError(result.stderr)
     version = identity(entries['bootstrap/host.txt'], result.stdout)
     print(f'version={version} tag=v{version} commit={match[1]}', flush=True)
+    cost_control(kit)
     indexed_control(work, kit)
     architecture_control(work, kit)
     release_control(work, kit)
@@ -561,6 +620,7 @@ def test(work):
         try:
             reset_control(copy)
             codec_controls(work, kit, match[1])
+            mismatched_policy(kit, work)
             refuse(copy, work)
             if (repack.wait(timeout=7200) or (work/'repacked').read_bytes() != data or
                     archive.read_bytes() != data):

@@ -1,0 +1,98 @@
+import ProgramWordLaws
+
+# Arithmetic of the lowered comparison. Reading a freshly set register
+# normalizes its value twice, and arithmetic normalizes its input again.
+theorem loopNorm (x : N) : Eq Nat (val (prWord (prWord x))) (val (prWord x)) :=
+  @eq_congr N Nat (prWord (prWord x)) (prWord x) val (prWordIdem x)
+theorem loopNorm3 (x : N) : Eq Nat (val (prWord (prWord (prWord x)))) (val (prWord x)) :=
+  @eq_trans Nat (val (prWord (prWord (prWord x)))) (val (prWord (prWord x))) (val (prWord x))
+    (loopNorm (prWord x)) (loopNorm x)
+
+theorem loopSubValue (a b : N) (m n : Nat) (ha : Eq Nat (val (prWord a)) m) (hb : Eq Nat (val (prWord b)) n) :
+    Eq Nat (val (prSub a b)) (natSub m n) :=
+  hb (fun (j : Nat) => Eq Nat (val (prSub a b)) (natSub m j))
+    (ha (fun (i : Nat) => Eq Nat (val (prSub a b)) (natSub i (val (prWord b)))) (prSubSound a b))
+
+theorem loopPlusZero (a b : N) (hb : Eq Nat (val (prWord b)) zero) :
+    Eq Nat (val (prAdd a b)) (val (prWord a)) :=
+  let q := val (shrK pr64 (nadd (prWord a) (prWord b)));
+  prNoWrap (val (prWord a)) (val (prAdd a b)) (pow2 pr64) (prWordBelow a) q
+    (hb (fun (j : Nat) => Eq Nat (add (val (prWord a)) j) (add (val (prAdd a b)) (mul (pow2 pr64) q))) (prAddSplit a b))
+
+theorem loopFalse : forall (b : Bit), (Holds b -> Falsity) -> Eq Bit b no :=
+  bitInd (fun (b : Bit) => (Holds b -> Falsity) -> Eq Bit b no)
+    (fun (h : Holds yes -> Falsity) => h holds_yes (Eq Bit yes no))
+    (fun (h : Holds no -> Falsity) => eq_refl no)
+theorem loopZeroBit (x : N) : Eq Bit (neq x nz) (isZero (val x)) :=
+  natInd (fun (i : Nat) => Eq Nat (val x) i -> Eq Bit (neq x nz) (isZero i))
+    (fun (h : Eq Nat (val x) zero) => tb_neq_complete x nz h)
+    (fun (i : Nat) (ih : Eq Nat (val x) i -> Eq Bit (neq x nz) (isZero i)) (h : Eq Nat (val x) (succ i)) =>
+      loopFalse (neq x nz) (fun (e : Holds (neq x nz)) => nat_succ_ne_zero i
+        (h (fun (k : Nat) => Eq Nat k zero) (neq_sound x nz e)))) (val x) (eq_refl (val x))
+def loopStart (s : ProgState) : ProgState := prSet s one (n1 nz)
+def loopClear (s : ProgState) : ProgState := prSet s two nz
+def loopLeft (s : ProgState) : ProgState := prSet s three (prSub (prRead s zero) (prRead s two))
+def loopRight (s : ProgState) : ProgState := prSet s four (prSub (prRead s two) (prRead s zero))
+def loopSum (s : ProgState) : ProgState := prSet s three (prAdd (prRead s three) (prRead s four))
+def loopTest (s : ProgState) : ProgState := loopSum (loopRight (loopLeft (loopClear s)))
+def loopStop (s : ProgState) : Bit := neq (prRead (loopTest s) three) nz
+def loopNext (s : ProgState) : ProgState := prSet (loopTest s) zero (prSub (prRead (loopTest s) zero) (prRead (loopTest s) one))
+
+# Exact first hit of the lowered comparison. No assumption about prices,
+# visits, control flow or successful execution is part of this predicate.
+def LoopCount : Nat -> ProgState -> Prop := natRec (fun (k : Nat) => ProgState -> Prop)
+  (fun (s : ProgState) => Eq Bit (loopStop s) yes)
+  (fun (k : Nat) (prev : ProgState -> Prop) (s : ProgState) =>
+    And (Eq Bit (loopStop s) no) (prev (loopNext s)))
+
+def loopValue (s : ProgState) : Nat := val (prRead s zero)
+def loopUnit (s : ProgState) : Prop := Eq Nat (val (prRead s one)) one
+
+theorem loopLeftValue (s : ProgState) : Eq Nat (val (prRead (loopLeft (loopClear s)) three)) (loopValue s) :=
+  let x := prRead s zero;
+  @eq_trans Nat (val (prRead (loopLeft (loopClear s)) three)) (val (prSub x nz)) (loopValue s)
+    (loopNorm3 (nsub (prWord x) (prWord nz)))
+    (loopSubValue x nz (loopValue s) zero (loopNorm (prRegs s zero)) (eq_refl zero))
+
+theorem loopRightValue (s : ProgState) : Eq Nat (val (prRead (loopRight (loopLeft (loopClear s))) four)) zero :=
+  let x := prRead s zero;
+  @eq_trans Nat (val (prRead (loopRight (loopLeft (loopClear s))) four)) (val (prSub nz x)) zero
+    (loopNorm3 (nsub (prWord nz) (prWord x)))
+    (@eq_trans Nat (val (prSub nz x)) (natSub zero (loopValue s)) zero
+      (loopSubValue nz x zero (loopValue s) (eq_refl zero) (loopNorm (prRegs s zero))) (sub_zero_left (loopValue s)))
+
+theorem loopTestValue (s : ProgState) : Eq Nat (val (prRead (loopTest s) three)) (loopValue s) :=
+  let t := loopRight (loopLeft (loopClear s));
+  let x := prRead t three;
+  let y := prRead t four;
+  let h := @eq_trans Nat (val (prWord y)) (val y) zero (loopNorm (prRegs t four)) (loopRightValue s);
+  @eq_trans Nat (val (prRead (loopTest s) three)) (val (prAdd x y)) (loopValue s)
+    (loopNorm3 (nadd (prWord x) (prWord y)))
+    (@eq_trans Nat (val (prAdd x y)) (val (prWord x)) (loopValue s) (loopPlusZero x y h)
+      (@eq_trans Nat (val (prWord x)) (val x) (loopValue s) (loopNorm (prRegs t three)) (loopLeftValue s)))
+
+theorem loopStopValue (s : ProgState) : Eq Bit (loopStop s) (isZero (loopValue s)) :=
+  loopTestValue s (fun (k : Nat) => Eq Bit (loopStop s) (isZero k)) (loopZeroBit (prRead (loopTest s) three))
+
+theorem loopDecrease (s : ProgState) (h : loopUnit s) : Eq Nat (loopValue (loopNext s)) (pred (loopValue s)) :=
+  let x := prRead s zero;
+  let y := prRead s one;
+  @eq_trans Nat (loopValue (loopNext s)) (val (prSub x y)) (pred (loopValue s))
+    (loopNorm3 (nsub (prWord x) (prWord y)))
+    (loopSubValue x y (loopValue s) one (loopNorm (prRegs s zero))
+      (@eq_trans Nat (val (prWord y)) (val y) one (loopNorm (prRegs s one)) h))
+
+# All scratch writes miss registers 0 and 1 by reduction on their indices.
+# The decrement writes only register 0, preserving the unit invariant.
+def LoopInvariant (k : Nat) : Prop := forall (s : ProgState), loopUnit s -> Eq Nat (loopValue s) k -> LoopCount k s
+theorem loopInvariant : forall (k : Nat), LoopInvariant k :=
+  natInd LoopInvariant
+    (fun (s : ProgState) (unit : loopUnit s) (h : Eq Nat (loopValue s) zero) =>
+      h (fun (n : Nat) => Eq Bit (loopStop s) (isZero n)) (loopStopValue s))
+    (fun (k : Nat) (ih : LoopInvariant k) (s : ProgState) (unit : loopUnit s) (h : Eq Nat (loopValue s) (succ k)) =>
+      @and_intro (Eq Bit (loopStop s) no) (LoopCount k (loopNext s))
+        (h (fun (n : Nat) => Eq Bit (loopStop s) (isZero n)) (loopStopValue s))
+        (ih (loopNext s) unit (h (fun (n : Nat) => Eq Nat (loopValue (loopNext s)) (pred n)) (loopDecrease s unit))))
+
+theorem loopCountExact (s : ProgState) : LoopCount (val (prRead s zero)) (loopStart s) :=
+  loopInvariant (loopValue s) (loopStart s) (eq_refl one) (eq_refl (loopValue s))

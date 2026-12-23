@@ -1,0 +1,42 @@
+import Program
+
+# If x (r0) is zero jump to halt, otherwise set y (r1) to x + y.
+A 2
+6 0 0 2
+1 1 0 1
+
+# Zero skips the update. Both paths charge exactly one branch.
+def branchResult : ProgState -> Bit -> ProgOutcome := fun (s : ProgState) (skip : Bit) =>
+  prOutcome (pick ProgState skip s (prSet s one (prAdd (prRead s zero) (prRead s one))))
+    (mk (succ (pick Nat skip zero one)) zero zero one zero)
+def branchSpec : ProgSpec := fun (s : ProgState) => branchResult s (neq (prRead s zero) nz)
+
+theorem branchPaths (step : ProgTransition) (s : ProgState)
+    (hit : Eq ProgStep (step one s) (prGo two (prFinal (branchResult s no)) (mk one zero zero zero zero))) :
+    forall (b : Bit), Eq ProgStep
+      (prExtend (prWalkSteps step (pick Nat b zero one)) (prGo (pick Nat b two one) s brC))
+      (prGo two (prFinal (branchResult s b)) (prBill (branchResult s b))) :=
+  bitInd (fun (b : Bit) => Eq ProgStep
+      (prExtend (prWalkSteps step (pick Nat b zero one)) (prGo (pick Nat b two one) s brC))
+      (prGo two (prFinal (branchResult s b)) (prBill (branchResult s b))))
+    (eq_refl (prGo two s brC))
+    (@eq_congr ProgStep ProgStep (step one s) (prGo two (prFinal (branchResult s no)) (mk one zero zero zero zero))
+      (fun (t : ProgStep) => prPay brC (prExtend (prWalkSteps step zero) t)) hit)
+
+theorem branchCorrect : Satisfies branchSpec @image :=
+  fun (s : ProgState) => branchPaths (prStep (prDecode @image)) s
+    (@eq_refl ProgStep (prGo two (prFinal (branchResult s no)) (mk one zero zero zero zero)))
+    (neq (prRead s zero) nz)
+
+# --eval can inspect an actual execution without printing a whole bank of
+# functions. Show the exit PC, y and the price (or a fault), not the spec.
+def BranchSample : Type := %type
+def branchFault : BranchSample := %ctor
+def branchAt : Nat -> N -> Cost -> BranchSample := %ctor
+def branchInspect (visits : Nat) (x : N) : BranchSample :=
+  prStepRec (fun (t : ProgStep) => BranchSample) branchFault
+    (fun (pc : Nat) (s : ProgState) (c : Cost) => branchAt pc (prRead s one) c)
+    (prWalk (prDecode @image) visits zero (prSet prZero zero x))
+def branchTaken : BranchSample := branchInspect one nz
+def branchFall : BranchSample := branchInspect two (n1 nz)
+def branchPastEnd : BranchSample := branchInspect two nz

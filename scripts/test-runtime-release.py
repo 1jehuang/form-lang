@@ -73,7 +73,10 @@ class NativeRelease(unittest.TestCase):
                 self.assertEqual(archive.read(path), (ROOT / path).read_bytes())
             self.assertCountEqual(archive.namelist(), files | {'artifact.bin', 'manifest.json', 'FormLang/Witness.form'})
             witness = archive.read('FormLang/Witness.form').decode()
-            self.assertIn('RReceipt RTrue sealedBytes', witness)
+            arch = 'addArch' if spec == self.ADD else 'doubleArch'
+            self.assertEqual(contract['architecture'], arch)
+            self.assertIn(f'RReceipt {arch} RTrue sealedBytes', witness)
+            self.assertIn(f'RImplements {arch} sealedBytes', witness)
             self.assertIn('sealedBytes by term ' + cert.split('.')[1], witness)
 
     def test_certified_build(self):
@@ -116,15 +119,43 @@ class NativeRelease(unittest.TestCase):
             cmd[cmd.index(self.CERT)] = 'ReleaseAdd.swapLiteral'
             self.invoke(cmd, False, wrapper=True)
 
+    def test_diagnostic_is_not_publication(self):
+        # Even a successful legacy tool receipt only reports a diagnostic.
+        # Simulate the tool protocol, without requiring an external prover.
+        shim = self.work / 'lake'
+        shim.write_text('#!/bin/sh\n[ "$1" = build ] && exit 0\n'
+                        'echo "FormRuntimeWitness: exact bytes and axioms checked"\n')
+        shim.chmod(0o700)
+        args = [self.raw, '--policy', 'Fixture.task', '--certificate', 'Fixture.proof']
+        for cmd in (['./form', '--check-runtime'], [sys.executable, 'scripts/check-runtime-release.py']):
+            result = subprocess.run([*cmd, *args], cwd=ROOT, env={'PATH': str(self.work)},
+                                    text=True, capture_output=True, check=True, timeout=60)
+            self.assertIn('diagnostic only, not a release: sha256=' + hashlib.sha256(self.IMAGE).hexdigest(),
+                          result.stdout)
+            self.assertNotIn('certified', result.stdout.lower())
+        self.invoke(['./form', '--publish', self.raw, self.bundle, '--spec', self.ADD,
+                     '--certificate', 'Fixture.proof'], False)
+        self.assertFalse(self.bundle.exists())
+
     def test_refusals(self):
         args = ['--spec', self.ADD, '--certificate', self.CERT]
         build = ['./form', '--build', self.src, self.bundle, *args]
         publish = ['./form', '--publish', self.raw, self.bundle, *args]
+        check = ['./form', '--check-release', self.raw, '--spec', self.ADD, '--evidence', self.bundle]
         for cmd in (build, publish):
             self.invoke([*cmd, '--unverified'], False)
         self.bundle.write_bytes(b'previous release')
+        prior = self.bundle.stat()
+        # A source profile and another real registry selector are both
+        # invalid here. Only --spec chooses the final-byte architecture.
+        for cmd in (build, publish, check):
+            for extra in (['--unverified'], ['--architecture', self.policy[self.DOUBLE]['architecture']],
+                          ['--architecture', '2:' + '0' * 64 + ' A']):
+                with self.subTest(mode=cmd[1], extra=extra):
+                    result = self.invoke([*cmd, *extra], False)
+                    self.assertIn('--spec KEY', result.stderr)
+                    self.assertTrue(os.path.samestat(prior, self.bundle.stat()))
         for cmd in (build, publish):
-            self.invoke([*cmd, '--unverified'], False)
             self.invoke([*cmd[:-1], 'ReleaseAdd.aSum'], False)
             self.invoke([*cmd[:4], '--spec', self.DOUBLE, '--certificate', self.CERT], False)
             self.invoke([*cmd[:4], '--spec', 'other/task', '--certificate', self.CERT], False)
@@ -148,8 +179,7 @@ class NativeRelease(unittest.TestCase):
         self.src.write_text(self.SOURCE.replace('P 2 0 1', 'A 2 1 2 0 1 1 2 0 1'))
         self.invoke(['./form', '--kind', 'form', self.src, self.raw])
         self.assertEqual(self.raw.read_bytes(), self.IMAGE * 2)
-        for cmd in (build, publish, ['./form', '--check-release', self.raw, '--spec', self.ADD,
-                                     '--evidence', self.bundle]):
+        for cmd in (build, publish, check):
             self.invoke(cmd, False)
 
 

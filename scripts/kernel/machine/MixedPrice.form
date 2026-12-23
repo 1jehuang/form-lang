@@ -1,0 +1,94 @@
+import MixedPricePick
+import MixedLink
+
+# Indexed induction on the same RAM reads and decoded effects as MVSteps.
+# Price is a right fold, so even noncommuting tariffs are allowed. The
+# stopping fetch is not retired. There is no separate input trace.
+def MPFold (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (goal : MVState W M R V H) : MVState W M R V H :=
+  fun (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W) =>
+    forall (C : Type2) (zero : C) (pay : W -> XTape -> MVStep -> C -> C)
+      (S : XTape -> C -> MVState W M R V H),
+    (forall (a : M) (q : R) (u : V) (d : H) (x y z p : W),
+      goal a q u d x y z p -> S xEmpty zero a q u d x y z p) ->
+    (forall (a : M) (q : R) (u : V) (d : H) (x y z p : W) (w : XTape) (op : MVStep),
+      RVRead W M R e a p w -> MVInsn w op -> forall (t : XTape) (c : C),
+      op W M R V H e g a q u d x y z p (S t c) -> S (xJoin w t) (pay p w op c) a q u d x y z p) ->
+    MPHas W M R V H C S m r v h ra sp tp pc
+
+theorem mpFold (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H)
+    (goal : MVState W M R V H) (m : M) (r : R) (v : V) (h : H) (ra sp tp pc : W)
+    (steps : MVSteps W M R V H e g goal m r v h ra sp tp pc) :
+    MPFold W M R V H e g goal m r v h ra sp tp pc :=
+  fun (C : Type2) (zero : C) (pay : W -> XTape -> MVStep -> C -> C)
+      (S : XTape -> C -> MVState W M R V H)
+      (base : forall (a : M) (q : R) (u : V) (d : H) (x y z p : W),
+        goal a q u d x y z p -> S xEmpty zero a q u d x y z p)
+      (more : forall (a : M) (q : R) (u : V) (d : H) (x y z p : W) (w : XTape) (op : MVStep),
+        RVRead W M R e a p w -> MVInsn w op -> forall (t : XTape) (c : C),
+        op W M R V H e g a q u d x y z p (S t c) -> S (xJoin w t) (pay p w op c) a q u d x y z p) =>
+    let has := MPHas W M R V H C S;
+    steps has
+      (fun (a : M) (q : R) (u : V) (d : H) (x y z p : W) (end : goal a q u d x y z p)
+        (Z : Prop) (k : forall (t : XTape) (c : C), S t c a q u d x y z p -> Z) =>
+        k xEmpty zero (base a q u d x y z p end))
+      (fun (a : M) (q : R) (u : V) (d : H) (x y z p : W) (w : XTape) (op : MVStep)
+        (read : RVRead W M R e a p w) (dec : MVInsn w op)
+        (next : op W M R V H e g a q u d x y z p has)
+        (Z : Prop) (k : forall (t : XTape) (c : C), S t c a q u d x y z p -> Z) =>
+        mpMV w op dec W M R V H e g a q u d x y z p C S next Z
+          (fun (t : XTape) (c : C) (tail : op W M R V H e g a q u d x y z p (S t c)) =>
+            k (xJoin w t) (pay p w op c) (more a q u d x y z p w op read dec t c tail)))
+
+def MPRun (b : XTape) (f : MVReset) (start finish text : XTape) (l : MVSheet) : Prop :=
+  forall (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (loc : XTape -> W),
+    RVLaws W M R e -> RVAddress W (rvInc W M R e) loc -> RVRelative W M R e loc ->
+    RVContains W (rvInc W M R e) zone (loc start) text -> MVSubLaw W M R e -> MVRefl W M R e ->
+    forall (m : M) (r : R) (v : V) (h : H) (ra sp tp : W) (goal fault : MVFinal W M R V),
+      let pc := loc (oShort b00); let u := mvStart W M R V H e g h;
+      let bank := f W V (mvHostWrite W V H g) (rvLit W M R e xZero) v;
+      MVAccept W M R V H e g u -> RVRead W M R e m pc (xJoin (mvHeader b) text) ->
+      MVSource W M R V H e g zone loc l goal fault m r bank (loc start) ->
+      MPFold W M R V H e g (MVReached W M R V H e g (loc start) (loc finish) text u goal fault)
+        m r v h ra sp tp pc
+
+
+theorem mpRun (b : XTape) (f : MVReset) (start finish text : XTape) (l : MVSheet)
+    (run : MVRun b f start finish text l) : MPRun b f start finish text l :=
+  fun (W M R V H : Type1) (e : RVWorld W M R) (g : MVHost W V H) (zone : W -> Prop) (loc : XTape -> W)
+      (law : RVLaws W M R e) (addr : RVAddress W (rvInc W M R e) loc) (rel : RVRelative W M R e loc)
+      (inside : RVContains W (rvInc W M R e) zone (loc start) text) (sub : MVSubLaw W M R e) (refl : MVRefl W M R e)
+      (m : M) (r : R) (v : V) (h : H) (ra sp tp : W) (goal fault : MVFinal W M R V) =>
+    let pc := loc (oShort b00); let u := mvStart W M R V H e g h;
+    let lit := rvLit W M R e;
+    let bank := f W V (mvHostWrite W V H g) (lit xZero) v;
+    let load := RVRead W M R e m; let head := mvHeader b;
+    let out := MVReached W M R V H e g (loc start) (loc finish) text u goal fault;
+    fun (ready : MVAccept W M R V H e g u) (read : load pc (xJoin head text))
+        (src : MVSource W M R V H e g zone loc l goal fault m r bank (loc start)) =>
+      mpFold W M R V H e g out m r v h ra sp tp pc
+        (run W M R V H e g zone loc law addr rel inside sub refl m r v h ra sp tp goal fault ready read src)
+
+inductive MPImage : XTape -> XTape -> XTape -> Prop where
+  | made (lab : OLayout) (n : XTape) (last : XByte) (b : XTape) (f : MVReset)
+      (wire text : XTape) (book : MVAddRows)
+      (fit : OCompact n) (entry : MVFirst (lab (oShort b00))) (valid : MVIndex last)
+      (zero : MVClear (mvSucc last) b f) (span : RVSpan (oShort b00) (mvHeader b) (lab (oShort b01)))
+      (rows : MVChunk f lab n (oShort b01) n wire text book)
+      (ground : MVGround (lab (oShort b01)) (lab n) (xJoin text rvEcall) (book mvNil))
+      (runs : MPRun b f (lab (oShort b01)) (lab n) (xJoin text rvEcall) (book mvNil)) :
+      MPImage n (xJoin (oSmall b10 (mvSucc last) b00 b00) wire)
+        (xJoin (mvHeader b) (xJoin text rvEcall))
+
+
+theorem mpVerified (n x bytes : XTape) (verified : MVVerified n x bytes) : MPImage n x bytes :=
+  mvFinish n x bytes verified MPImage
+    (fun (lab : OLayout) (n : XTape) (last : XByte) (b : XTape) (f : MVReset)
+      (wire text : XTape) (book : MVAddRows)
+      (fit : OCompact n) (entry : MVFirst (lab (oShort b00))) (valid : MVIndex last)
+      (zero : MVClear (mvSucc last) b f) (span : RVSpan (oShort b00) (mvHeader b) (lab (oShort b01)))
+      (rows : MVChunk f lab n (oShort b01) n wire text book)
+      (ground : MVGround (lab (oShort b01)) (lab n) (xJoin text rvEcall) (book mvNil))
+      (runs : MVRun b f (lab (oShort b01)) (lab n) (xJoin text rvEcall) (book mvNil)) =>
+      MPImage_made lab n last b f wire text book fit entry valid zero span rows ground
+        (mpRun b f (lab (oShort b01)) (lab n) (xJoin text rvEcall) (book mvNil) runs))

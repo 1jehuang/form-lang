@@ -1,0 +1,79 @@
+import ProgramCharge
+
+# Only opcode tests select a charge. Operand and state guards can only stop.
+def pcvMove (load : Bit) : Cost := pick Cost load pcReads pcWrites
+theorem pcvTransfer (i : Nat) (s : ProgState) (d : Nat) (p : N) (load : Bit) :
+    pcPaid (pcvMove load) (prVTransfer i s d p load) :=
+  pcGuard (pcvMove load) (prVMove i s d p load)
+    (bitInd (fun (v : Bit) => pcPaid (pcvMove v) (prVMove i s d p v))
+      (eq_refl pcReads) (eq_refl pcWrites) load) (prVSpan p)
+
+def pcvScalar (op : Nat) : Cost :=
+  pick Cost (beq op (add (pow2 four) three)) pcPlain (pcvMove (beq op (add (pow2 four) four)))
+def pcvScalarBody (i : Nat) (s : ProgState) (op d a b : Nat) : ProgStep :=
+  (pick ProgStep (beq op (add (pow2 four) three))
+    (prVPlain i (prGroup s d (fun (k : Nat) => prRead s a)))
+    (prVTransfer i s d (prRead s a) (beq op (add (pow2 four) four))))
+def pcvScalarStep (i : Nat) (s : ProgState) (op d a b : Nat) : ProgStep :=
+  (pick ProgStep (leb a (twice (add six seven))) (pcvScalarBody i s op d a b) prStuck)
+theorem pcvScalarLaw (i : Nat) (s : ProgState) (op d a b : Nat) :
+    pcPaid (pcvScalar op) (pcvScalarStep i s op d a b) :=
+  (pcGuard (pcvScalar op) (pcvScalarBody i s op d a b)
+    (pcChoice pcPlain (pcvMove (beq op (add (pow2 four) four)))
+      (prVPlain i (prGroup s d (fun (k : Nat) => prRead s a)))
+      (prVTransfer i s d (prRead s a) (beq op (add (pow2 four) four)))
+      (eq_refl pcPlain)
+      (pcvTransfer i s d (prRead s a) (beq op (add (pow2 four) four))) (beq op (add (pow2 four) three))) (leb a (twice (add six seven))))
+
+def pcvUnary (op : Nat) : Cost :=
+  pick Cost (leb op (add (pow2 four) two)) pcPlain (pcvScalar op)
+def pcvUnaryBody (i : Nat) (s : ProgState) (op d a b : Nat) : ProgStep :=
+  (pick ProgStep (leb op (add (pow2 four) two))
+    (pick ProgStep (prVReg s a) (prVPlain i (prGroup s d (fun (k : Nat) => pick N (beq op (succ (pow2 four))) (prLane s a k) (prVSub (prVSub nz (n1 nz)) (prLane s a k))))) prStuck)
+    (pcvScalarStep i s op d a b))
+def pcvUnaryStep (i : Nat) (s : ProgState) (op d a b : Nat) : ProgStep :=
+  (pick ProgStep (isZero b) (pcvUnaryBody i s op d a b) prStuck)
+theorem pcvUnaryLaw (i : Nat) (s : ProgState) (op d a b : Nat) :
+    pcPaid (pcvUnary op) (pcvUnaryStep i s op d a b) :=
+  (pcGuard (pcvUnary op) (pcvUnaryBody i s op d a b)
+    (pcChoice pcPlain (pcvScalar op)
+      (pick ProgStep (prVReg s a) (prVPlain i (prGroup s d (fun (k : Nat) => pick N (beq op (succ (pow2 four))) (prLane s a k) (prVSub (prVSub nz (n1 nz)) (prLane s a k))))) prStuck)
+      (pcvScalarStep i s op d a b)
+      (pcGuard pcPlain (prVPlain i (prGroup s d (fun (k : Nat) => pick N (beq op (succ (pow2 four))) (prLane s a k) (prVSub (prVSub nz (n1 nz)) (prLane s a k)))))
+    (eq_refl pcPlain) (prVReg s a))
+      (pcvScalarLaw i s op d a b) (leb op (add (pow2 four) two))) (isZero b))
+
+def pcvReg (op : Nat) : Cost :=
+  pick Cost (leb (add (pow2 four) six) op) pcPlain (pcvUnary op)
+def pcvRegBody (i : Nat) (s : ProgState) (op d a b : Nat) : ProgStep :=
+  (pick ProgStep (leb (add (pow2 four) six) op)
+    (pick ProgStep (andB (leb op (add (twice (twice seven)) one)) (andB (prVReg s a) (prVReg s b))) (prVPlain i (prGroup s d (fun (k : Nat) => prVBin (natSub op (add (pow2 four) six)) (prLane s a k) (prLane s b k)))) prStuck)
+    (pcvUnaryStep i s op d a b))
+def pcvRegStep (i : Nat) (s : ProgState) (op d a b : Nat) : ProgStep :=
+  (pick ProgStep (andB (leb (succ (pow2 four)) op) (prVReg s d)) (pcvRegBody i s op d a b) prStuck)
+theorem pcvRegLaw (i : Nat) (s : ProgState) (op d a b : Nat) :
+    pcPaid (pcvReg op) (pcvRegStep i s op d a b) :=
+  (pcGuard (pcvReg op) (pcvRegBody i s op d a b)
+    (pcChoice pcPlain (pcvUnary op)
+      (pick ProgStep (andB (leb op (add (twice (twice seven)) one)) (andB (prVReg s a) (prVReg s b))) (prVPlain i (prGroup s d (fun (k : Nat) => prVBin (natSub op (add (pow2 four) six)) (prLane s a k) (prLane s b k)))) prStuck)
+      (pcvUnaryStep i s op d a b)
+      (pcGuard pcPlain (prVPlain i (prGroup s d (fun (k : Nat) => prVBin (natSub op (add (pow2 four) six)) (prLane s a k) (prLane s b k))))
+    (eq_refl pcPlain) (andB (leb op (add (twice (twice seven)) one)) (andB (prVReg s a) (prVReg s b))))
+      (pcvUnaryLaw i s op d a b) (leb (add (pow2 four) six) op)) (andB (leb (succ (pow2 four)) op) (prVReg s d)))
+
+def pcvRun (op : Nat) : Cost :=
+  pick Cost (beq op (pow2 four)) pcPlain (pcvReg op)
+theorem pcvRunLaw (i : Nat) (s : ProgState) (op d a b : Nat) :
+    pcPaid (pcvRun op) (prVRun i s op d a b) :=
+  (pcChoice pcPlain (pcvReg op)
+      (pick ProgStep (andB (isZero i) (andB (leb one d) (andB (leb d (pow2 four)) (andB (isZero a) (isZero b))))) (prVPlain i (prInit s d)) prStuck)
+      (pcvRegStep i s op d a b)
+      (pcGuard pcPlain (prVPlain i (prInit s d))
+    (eq_refl pcPlain) (andB (isZero i) (andB (leb one d) (andB (leb d (pow2 four)) (andB (isZero a) (isZero b))))))
+      (pcvRegLaw i s op d a b) (beq op (pow2 four)))
+
+def pcVector : N -> Cost := fun (op : N) => pcvRun (prVField op)
+
+theorem pcVectorLaw (i : Nat) (r : ProgRow) (s : ProgState) :
+    pcPaid (pcVector (prOp r)) (prVector i r s) :=
+  pcvRunLaw i s (prVField (prOp r)) (prVField (prD r)) (prVField (prA r)) (prVField (prB r))

@@ -1,8 +1,32 @@
 # ABI-specific witnesses, on top of ScalarRows.awk.
+# Hard pins consume the post-result pool before any soft preference.
+function ohPins(pool,    names,hw,items,pair,n,i,v,h,s,seen) {
+    split("rax rcx rdx rbx - rbp rsi rdi r8 r9 r10 r11 r12", names, " ")
+    for (i in names) if (i != 5) hw[names[i]] = i-1
+    n = split(placement, items, ",")
+    for (i = 1; i <= n; i++) {
+        if (items[i] !~ /^(0|[1-9]|1[0-9]|2[0-6]):r[a-z0-9]+$/) reject("invalid placement")
+        split(items[i], pair, ":")
+        v = pair[1]+0
+        if (!(v in used) || (v in seen) || !(pair[2] in hw)) reject("invalid pin")
+        seen[v] = 1
+        h = hw[pair[2]]
+        if (v in home) {
+            if (home[v] != h) reject("wrong result pin")
+            continue
+        }
+        for (s = 1; s <= 12; s++) if ((s in pool) && pool[s] == h) break
+        if (s > 12 || (v < 6 ? s != v+1 : (s <= 6 && ((s-1) in used))))
+            reject("unavailable register")
+        home[v] = h
+        delete pool[s]
+    }
+}
 function ohAllocate(    pool,i,v,s,n,r) {
     n = 0
     for (v in used) n++
-    spill = (n > 12 ? 1 : 0)
+    spill = (n > 12 || placement == "stack")
+    if (spill && placement != "" && placement != "stack") reject("direct placement requires registers")
     if (E[64] != (spill ? 49 : 83)) reject("wrong prologue mode")
     if (spill) {
         for (v in used) home[v] = (152 + 8*v) % 256
@@ -19,9 +43,10 @@ function ohAllocate(    pool,i,v,s,n,r) {
             delete pool[r-9]
         }
     }
+    if (placement != "") ohPins(pool)
     for (i = 1; i <= 12; i++) {
         v = (i <= 6 ? i-1 : i+9)
-        if ((v in used) && (i in pool)) {
+        if ((v in used) && !(v in home) && (i in pool)) {
             home[v] = pool[i]+0
             delete pool[i]
         }

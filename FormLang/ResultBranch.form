@@ -1,0 +1,48 @@
+import ProgramResult
+
+# Skip the addition when x is zero.
+A 2
+6 0 0 2
+1 1 0 1
+
+def skipAdd (s : ProgState) : Bit := neq (prRead s zero) nz
+def afterBranch (s : ProgState) (b : Bit) : ProgState :=
+  pick ProgState b s (prSet s one (prAdd (prRead s zero) (prRead s one)))
+def expected (s : ProgState) : ProgState := afterBranch s (skipAdd s)
+
+# Abstract only the first transition to split the symbolic branch.
+def firstStep (s : ProgState) (b : Bit) : ProgStep := prGo (pick Nat b two one) s brC
+def addStep (s : ProgState) : ProgStep :=
+  prGo two (afterBranch s no) (bcost (iadd one zero one))
+def pathBill (tail : ProgStep) : Cost :=
+  prStepRec (fun (t : ProgStep) => Cost) c0
+    (fun (pc : Nat) (t : ProgState) (c : Cost) => c) (prPay brC tail)
+def pathGoal (step : ProgTransition) (s : ProgState) (b : Bit) (tail : ProgStep) : Prop :=
+  Eq ProgStep (step zero s) (firstStep s b) ->
+  Eq ProgStep (prWalkSteps step (cInstr (pathBill tail)) zero s)
+    (prGo two (afterBranch s b) (pathBill tail))
+
+theorem bothPaths (step more : ProgTransition) (s : ProgState)
+    (halt : Eq ProgStep (prGo two s c0) (more two s))
+    (fall : Eq ProgStep (addStep s) (more one s))
+    (hit : Eq ProgStep (step one s) (addStep s)) :
+    forall (b : Bit), pathGoal step s b (more (pick Nat b two one) s) :=
+  bitInd (fun (b : Bit) => pathGoal step s b (more (pick Nat b two one) s))
+    (@eq_subst ProgStep (prGo two s c0) (more two s) (pathGoal step s yes) halt
+      (fun (h : Eq ProgStep (step zero s) (firstStep s yes)) =>
+        @eq_congr ProgStep ProgStep (step zero s) (firstStep s yes)
+          (prExtend (prWalkSteps step zero)) h))
+    (@eq_subst ProgStep (addStep s) (more one s) (pathGoal step s no) fall
+      (fun (h : Eq ProgStep (step zero s) (firstStep s no)) =>
+        @eq_trans ProgStep (prWalkSteps step two zero s)
+          (prExtend (prWalkSteps step one) (firstStep s no))
+          (prGo two (afterBranch s no) (pathBill (addStep s)))
+          (@eq_congr ProgStep ProgStep (step zero s) (firstStep s no)
+            (prExtend (prWalkSteps step one)) h)
+          (@eq_congr ProgStep ProgStep (step one s) (addStep s)
+            (fun (t : ProgStep) => prPay brC (prExtend (prWalkSteps step zero) t)) hit)))
+
+theorem branchCorrect : Returns expected @image :=
+  fun (s : ProgState) => bothPaths (prStep (prDecode @image)) (prUntil (prDecode @image) one) s
+    (eq_refl (prGo two s c0)) (eq_refl (addStep s)) (eq_refl (addStep s))
+    (skipAdd s) (eq_refl (firstStep s (skipAdd s)))

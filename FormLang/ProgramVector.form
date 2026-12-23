@@ -1,0 +1,76 @@
+import ProgramBase
+
+# Compact RV64V rows. The price is logical, not the size or latency of
+# the native expansion. A transfer touches four consecutive word indices.
+def prVSpan : N -> Bit := fun (p : N) =>
+  # last < 4096, or p >= 9 * 512 and last < 2^24. Do not wrap last.
+  (fun (last : N) (k : Nat) => pick Bit (leb (nlen last) k) yes
+    (andB (leb (nlen last) (twice k))
+      (notB (sbor (subF pr64 p (shlK (succ (succ seven)) (n1 (n0 (n0 (n1 nz))))) no)))))
+    (prTrim (nadd p (n1 (n1 nz)))) (twice six)
+
+def prVOffset : Nat -> N := fun (i : Nat) =>
+  pick N (beq i zero) nz (pick N (beq i one) (n1 nz) (pick N (beq i two) c2 (n1 (n1 nz))))
+
+def prVMove : Nat -> ProgState -> Nat -> N -> Bit -> ProgStep :=
+  fun (pc : Nat) (s : ProgState) (d : Nat) (p : N) (load : Bit) =>
+  pick ProgStep load
+      (prGo (succ pc) (prGroup s d (fun (i : Nat) => prLoad s (nadd p (prVOffset i))))
+        (mk one four zero zero zero))
+      (prGo (succ pc)
+        (prStore (prStore (prStore (prStore s p (prLane s d zero))
+          (nadd p (n1 nz)) (prLane s d one)) (nadd p c2) (prLane s d two))
+          (nadd p (n1 (n1 nz))) (prLane s d three)) (mk one zero four zero zero))
+
+def prVTransfer : Nat -> ProgState -> Nat -> N -> Bit -> ProgStep :=
+  fun (pc : Nat) (s : ProgState) (d : Nat) (p : N) (load : Bit) =>
+  pick ProgStep (prVSpan p) (prVMove pc s d p load) prStuck
+
+# Discarding the final borrow gives modular rather than scalar saturating subtraction.
+def prVSub : N -> N -> N := fun (x y : N) => prTrim (sres (subF pr64 x y no))
+def prVZip : (Bit -> Bit -> Bit) -> N -> N -> N := fun (f : Bit -> Bit -> Bit) =>
+  natRec (fun (k : Nat) => N -> N -> N) (fun (x y : N) => nz)
+    (fun (k : Nat) (r : N -> N -> N) (x y : N) => ncons (f (low x) (low y)) (r (shr x) (shr y))) pr64
+
+# Binary operation number relative to opcode 22. prGroup truncates results.
+def prVBin : Nat -> N -> N -> N := fun (op : Nat) (x y : N) =>
+  pick N (beq op zero) (nadd x y)
+  (pick N (beq op one) (prVSub x y)
+  (pick N (beq op two) (nmul x y)
+  (pick N (beq op three) (prVZip andB x y)
+  (pick N (beq op four) (prVZip orB x y)
+  (pick N (beq op five) (prVZip (fun (a b : Bit) => xor3 a b no) x y)
+  (pick N (beq op six) (shlK (val (lowK six y)) x) (shrK (val (lowK six y)) x)))))))
+
+# All fields fit five bits. Use 32 for oversize input, never truncate it
+# to a valid opcode/register or convert it directly to a unary natural.
+def prVField : N -> Nat := fun (x : N) =>
+  pick Nat (leb (nlen (prTrim x)) five) (val (lowK five x)) (pow2 five)
+def prVReg : ProgState -> Nat -> Bit := fun (s : ProgState) (i : Nat) =>
+  andB (leb (succ i) (prCount s)) (leb (succ i) (pow2 four))
+def prVPlain : Nat -> ProgState -> ProgStep := fun (pc : Nat) (s : ProgState) =>
+  prGo (succ pc) s (mk one zero zero zero zero)
+
+# All reads close over the original state, even if d is a or b.
+def prVRun : Nat -> ProgState -> Nat -> Nat -> Nat -> Nat -> ProgStep :=
+  fun (pc : Nat) (s : ProgState) (op d a b : Nat) =>
+  pick ProgStep (beq op (pow2 four))
+    (pick ProgStep (andB (isZero pc) (andB (leb one d) (andB (leb d (pow2 four)) (andB (isZero a) (isZero b)))))
+      (prVPlain pc (prInit s d)) prStuck)
+  (pick ProgStep (andB (leb (succ (pow2 four)) op) (prVReg s d))
+    (pick ProgStep (leb (add (pow2 four) six) op)
+      (pick ProgStep (andB (leb op (add (twice (twice seven)) one)) (andB (prVReg s a) (prVReg s b)))
+        (prVPlain pc (prGroup s d (fun (i : Nat) =>
+          prVBin (natSub op (add (pow2 four) six)) (prLane s a i) (prLane s b i)))) prStuck)
+      (pick ProgStep (isZero b)
+        (pick ProgStep (leb op (add (pow2 four) two))
+          (pick ProgStep (prVReg s a)
+            (prVPlain pc (prGroup s d (fun (i : Nat) => pick N (beq op (succ (pow2 four)))
+              (prLane s a i) (prVSub (prVSub nz (n1 nz)) (prLane s a i))))) prStuck)
+          (pick ProgStep (leb a (twice (add six seven)))
+            (pick ProgStep (beq op (add (pow2 four) three))
+              (prVPlain pc (prGroup s d (fun (i : Nat) => prRead s a)))
+              (prVTransfer pc s d (prRead s a) (beq op (add (pow2 four) four)))) prStuck)) prStuck)) prStuck)
+
+def prVector : Nat -> ProgRow -> ProgState -> ProgStep := fun (pc : Nat) (r : ProgRow) (s : ProgState) =>
+  prVRun pc s (prVField (prOp r)) (prVField (prD r)) (prVField (prA r)) (prVField (prB r))

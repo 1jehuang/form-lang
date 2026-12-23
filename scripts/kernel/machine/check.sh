@@ -22,31 +22,240 @@ join() {
 }
 pids=()
 
-# The ordered roots must be the ones checked by this build, not a list
-# supplied by the candidate or inferred from its exported symbols.
-case $kind in
-  rvv)
-    # --kind elf deliberately refuses vector code. Prove the actual
-    # @image and @payload together in a verified *compact* compilation.
-    # Use the frame only for guessing a chart. The final two transport
-    # theorems would fail even for a coherent change to both proposals.
-    (( $# == 0 ))
-    program=$work/VectorBatch.form
-    cp "$program" "$work/Sample.form"
-    cat >> "$work/Sample.form" <<'FORM'
+# The frame proposes a chart, not a proof. The verified compilation must
+# link the chart back to @payload and @image and reproduce the same rows.
+vector_quote() {
+  local -a extra=()
+  if [[ $kind == program ]]; then extra=(-v bridge="$work" -f "$q/MixedBridge.awk"); fi
+  cp "$1" "$work/Sample.form"
+  cat >> "$work/Sample.form" <<'FORM'
 
 def mvSample : (forall (B : Type2) (L : Type3),
     (B -> B) -> (B -> B) -> B -> (B -> L -> L) -> L -> L) := @payload
 FORM
-    "$form" --proof-frame "$work/Sample.form" "$work/frame" > "$work/frame.log"
-    od -An -tu8 -v "$work/frame" | awk -f "$q/MixedBytes.awk" > "$work/bytes"
-    "$form" --kind form "$program" "$work/rows" > "$work/rows.log"
-    od -An -tu1 -v "$work/rows" > "$work/wire"
-    awk -v out="$work" -f "$q/ScalarRows.awk" -f "$q/RvDigits.awk" -f "$q/RvInput.awk" \
-      -f "$q/MixedQuote.awk" "$work/wire" "$work/bytes"
+  "$form" --proof-frame "$work/Sample.form" "$work/frame" > "$work/frame.log"
+  od -An -tu8 -v "$work/frame" | awk -f "$q/MixedBytes.awk" > "$work/bytes"
+  "$form" --kind form "$1" "$work/rows" > "$work/rows.log"
+  od -An -tu1 -v "$work/rows" > "$work/wire"
+  awk -v out="$work" -f "$q/ScalarRows.awk" -f "$q/RvDigits.awk" -f "$q/RvInput.awk" \
+    -f "$q/MixedQuote.awk" "${extra[@]}" "$work/wire" "$work/bytes"
+}
+
+object_quote() {
+  local -a extra=()
+  if [[ $kind == program ]]; then
+    extra=(-v bridge="$work" -f "$q/ObjectBridge.awk" -f "$q/ProgramRows.awk" -f "$q/ObjectRows.awk")
+  fi
+  od -An -tu1 -v -- "$1" > "$work/wire"
+  od -An -tu1 -v -- "$2" > "$work/elf"
+  awk -v symbol="$3" -v arena="$4" -v returns="$5" -v placement="${6-}" \
+    -f "$q/QuoteNumbers.awk" -f "$q/ScalarRows.awk" -f "$q/ObjectHomes.awk" -f "$q/ObjectFile.awk" \
+    -f "$q/ObjectQuote.awk" "${extra[@]}" "$work/wire" "$work/elf" > "$work/Leaf.form"
+}
+
+rv_template() {
+  local digest
+  template=$(awk '$1==997 {print $2}' "$src/../../bootstrap/host.txt")
+  digest=$(printf '%s\n' "$template" | sha256sum)
+  [[ ${digest%% *} == 3ffc944ef8c812a5bfec8043bbf13f69c0abe6d803615052ba455d41f92a7c3f ]] || {
+    echo 'RV input: wrong host entry resource' >&2; exit 1;
+  }
+}
+
+rv_quote() (
+  local -a extra=()
+  if [[ $kind == program ]]; then
+    extra=(-v bridge="$1" -f "$q/ProgramRows.awk" -f "$q/RvBridge.awk")
+  fi
+  cd "$1"
+  awk -v out=. -v template="$template" -f "$q/ScalarRows.awk" \
+    -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvInput.awk" -f "$q/RvQuote.awk" \
+    "${extra[@]}" wire elf > intervals
+)
+
+# The ordered roots must be the ones checked by this build, not a list
+# supplied by the candidate or inferred from its exported symbols.
+case $kind in
+  program)
+    # Import Program first, including the compiler-authenticated semantics
+    # prefix. Keep the specification and implementation in the same file.
+    library=$q/../../../FormLang
+    modules=(BinNat BinNatLeaf Equality ImageFold IsaCost NatArithLeaf NatDivMod NatIntLeaf
+      NatLin Native Program ProgramBase ProgramBatch ProgramBranch ProgramImage ProgramLeaf ProgramMemory
+      ProgramResult ProgramScalar ProgramSum
+      ProgramVector ProgramWalk ProgramWalkLaws TsoBase TsoLogic X64Isa)
+    for mod in "${modules[@]}"; do
+      [[ ! -e $work/$mod.form ]]
+      cp "$library/$mod.form" "$work/"
+    done
+    snapshot=$(cd "$work" && sha256sum -- "${modules[@]/%/.form}" | sha256sum)
+    [[ ${snapshot%% *} == 6ea6b506fb80bd95b9427423fd8a04db6b1f19be479fc5880c5e969a3fe625e8 ]] || {
+      echo 'machine proof: unexpected program library or source' >&2; exit 1;
+    }
+    admit() {
+      local markers=$1 marker
+      shift
+      if ! "$form" "$@" > "$work/admit.log" 2>&1; then
+        echo "machine proof rejected: $markers" >&2
+        tail -6 "$work/admit.log" >&2
+        return 1
+      fi
+      for marker in $markers; do
+        grep -Fxq "checked $marker by term" "$work/admit.log" || {
+          echo "incomplete program proof: $marker" >&2; return 1;
+        }
+      done
+    }
+
+    # The parser still authenticates Program and checks the literal theorem.
+    # This selector supplies a fixed contract kind and two identifiers.
+    contract() {
+      awk '
+        NR == 1 && $0 == "import Program" {kind="Satisfies"}
+        NR == 1 && $0 == "import ProgramResult" {kind="Returns"}
+        NR > 1 && $1 == "import" {bad=1}
+        $1 == "theorem" && $3 == ":" && ($4 == "Satisfies" || $4 == "Returns") && $6 == "@image" && $7 == ":=" {
+          if ($4 != kind) bad=1
+          n++; spec=$5; proof=$2
+        }
+        END {
+          if (bad || n != 1 || spec !~ /^[a-zA-Z_][a-zA-Z_0-9]*$/ || proof !~ /^[a-zA-Z_][a-zA-Z_0-9]*$/) exit 1
+          print kind,spec,proof
+        }' "$1"
+    }
+    with_contract() {
+      local mod
+      if [[ $predicate == Returns ]]; then echo 'import ProgramResult'; else echo 'import Program'; fi
+      for mod; do echo "import $mod"; done
+      tail -n+2 "$program"
+      # The predicate used by the program transfer proofs is always
+      # Satisfies. Returns unfolds to it with the *same* image argument.
+      if [[ $predicate == Returns ]]; then
+        printf '\ndef selectedSpec : ProgSpec := prDerived %s @image\n' "$spec"
+      else
+        printf '\ndef selectedSpec : ProgSpec := %s\n' "$spec"
+      fi
+      printf 'theorem selectedCorrect : Satisfies selectedSpec @image := %s\n' "$proof"
+    }
+    # One private graph per compilation. Never reuse a generated chart,
+    # a compiled file or an admission log from another target or placement.
+    certify() (
+      local price=$1 target=$2 input=$3 parent=$work
+      shift 3
+      local work program pair predicate spec proof root homes
+      [[ -f $input ]]
+      work=$(mktemp -d "$parent/proof.XXXXXXXX")
+      cp "$parent"/*.form "$work/"
+      program=$work/Subject.form
+      cp -- "$input" "$program"
+      pair=$(contract "$program") || {
+        echo 'program input: expected import Program and one literal Satisfies theorem, or import ProgramResult and one literal Returns theorem' >&2; exit 1;
+      }
+      read -r predicate spec proof <<<"$pair"
+      root=$work/Admitted.form
+      case $target in
+        rv64)
+          (( $# == 0 ))
+          admit "$proof" --kind form "$program" "$work/rows"
+          admit "$proof" --kind elf "$program" "$work/input.elf"
+          od -An -tu1 -v "$work/rows" > "$work/wire"
+          od -An -tu1 -v "$work/input.elf" > "$work/elf"
+          rv_template
+          rv_quote "$work"
+          {
+            with_contract ProgramRVLeaf
+            cat "$work/rv-sites.part" "$work/ProgramRVTransfer.form"
+          } > "$root"
+          admit "$proof selectedCorrect rpTransfer prRVSingle prRVSource prRVPrice rlGround rlHead0 rlTable rlRows rlBytes rlPrice rlTransfer rlCertified" \
+            --kind elf "$root" "$work/verified.elf"
+          cmp -- "$work/input.elf" "$work/verified.elf"
+          ;;
+        object)
+          (( $# == 3 || $# == 4 ))
+          [[ $1 =~ ^[A-Za-z_][A-Za-z_0-9]*$ && $2 =~ ^([0-9]+|0x[0-9A-Fa-f]+)$ ]]
+          [[ $3 =~ ^(void|[0-9]+(,[0-9]+)?)$ ]]
+          local -a args=(--object "$1")
+          if [[ $2 != 0 ]]; then args+=(--base "$2"); fi
+          if [[ $3 != void ]]; then args+=(--return "$3"); fi
+          homes=${4-}
+          if (( $# == 4 )); then
+            [[ $homes == stack || $homes =~ ^[0-9]+:[a-z0-9]+(,[0-9]+:[a-z0-9]+)*$ ]]
+            args+=(--homes "$homes")
+          fi
+          admit "$proof" --kind form "$program" "$work/rows"
+          admit "$proof" "${args[@]}" "$program" "$work/input.o"
+          object_quote "$work/rows" "$work/input.o" "$1" "$2" "$3" "$homes"
+          # Split at SysHistory to fit the checker arena. Both roots import
+          # the very same Leaf and generated table from this quotation.
+          {
+            with_contract ProgramSysVLeaf
+            cat "$work/object-sites.part" "$work/ProgramSysVLeafHistory.form"
+          } > "$root"
+          admit "$proof selectedCorrect objectVirtual objectLinked sysTransfer leafWire leafSite0 leafTable leafProgram leafClosed leafRows leafHistory" \
+            "${args[@]}" "$root" "$work/verified.o"
+          cmp -- "$work/input.o" "$work/verified.o"
+          admit 'objectVirtual objectLinked leafTable leafBilled sysPhysical vbCall vBill leafPhysical' --check "$work/ProgramSysVLeafBill.form"
+          if [[ -n $price ]]; then
+            admit "objectVirtual objectLinked leaf${price}Cost" --check "$work/Program${price}Cost.form"
+          fi
+          ;;
+        rvv)
+          (( $# == 0 ))
+          vector_quote "$program"
+          {
+            with_contract ProgramMixed ProgramMixedScalar MixedCells MixedParts
+            cat "$work/Vector.form" "$work/mixed-sites.part"
+          } > "$root"
+          admit "$proof selectedCorrect pmMove pmFlip pmBroadcast pmBinary pmLoad pmStore pmLiteral pmAdd pmSub pmFence pmReadWord pmWriteWord pmFold pmSource pmPriced leafRuns leafRows leafBytes leafPriced" \
+            --kind form "$root" "$work/verified"
+          cmp -- "$work/rows" "$work/verified"
+          ;;
+        *) echo 'program input: expected rv64, object or rvv' >&2; exit 2 ;;
+      esac
+      cmp -- "$input" "$program"
+    )
+    if (( $# )); then
+      # This is a check of a user-supplied contract, not kernel publication.
+      # The publisher always checks the fixed, reviewed set below.
+      (( $# >= 2 ))
+      certify '' "$@"
+      echo "Form: checked costed @image transfer to $1"
+      exit 0
+    fi
+    (
+      certify '' rv64 "$work/ProgramSum.form"
+      certify '' rv64 "$work/ProgramBranch.form"
+      certify '' rv64 "$work/ProgramMemory.form"
+    ) & pids+=("$!")
+    (
+      certify '' object "$work/ProgramSum.form" leaf 0 2
+      certify '' object "$work/ProgramBranch.form" leaf 0 1
+      certify '' object "$work/ProgramMemory.form" leaf 0 0
+    ) & pids+=("$!")
+    (
+      # The very same source at both placements; also prove whole-text bills.
+      certify Direct object "$work/ProgramLeaf.form" leaf 0 6 6:rax,7:r10
+      certify Stack object "$work/ProgramLeaf.form" leaf 0 6 stack
+    ) & pids+=("$!")
+    (
+      certify '' rvv "$work/ProgramBatch.form"
+      certify '' rvv "$work/ProgramWindow.form"
+    ) & pids+=("$!")
+    join
+    for mod in "${modules[@]}"; do cmp -- "$library/$mod.form" "$work/$mod.form"; done
+    echo 'Form: checked costed @image transfer to RV64, SysV and mixed RV64'
+    exit 0
+    ;;
+  rvv)
+    # --kind elf deliberately refuses vector code. Prove the actual
+    # @image and @payload together in a verified *compact* compilation.
+    (( $# == 0 ))
+    program=$work/VectorBatch.form
+    vector_quote "$program"
     {
       echo 'import MixedCells'
       echo 'import MixedParts'
+      echo 'import MixedPriceConfig'
       cat "$program" "$work/Vector.form"
       cat <<'FORM'
 theorem vectorVerified : MVVerified certN wire0 payload :=
@@ -60,6 +269,9 @@ theorem emittedBytes (P : XTape -> Prop) (h : P payload) : P (mvBytes @payload) 
 theorem compilerVerified : MVVerified certN (mvRows @image) (mvBytes @payload) :=
   emittedBytes (MVVerified certN (mvRows @image))
     (compactRows (fun (w : XTape) => MVVerified certN w payload) vectorVerified)
+
+theorem compilerPriced : MPImage certN (mvRows @image) (mvBytes @payload) :=
+  mpVerified certN (mvRows @image) (mvBytes @payload) compilerVerified
 FORM
     } > "$work/Admitted.form"
     if ! "$form" --kind form "$work/Admitted.form" "$work/verified" > "$work/verified.log" 2>&1; then
@@ -69,7 +281,7 @@ FORM
     fi
     for marker in exact_batch mvPairs mvSafeStore mvConfigure mvEnter mvBadConfig mvAllowed mvDenied \
         mvMeaning mvCover mvFollow mvExecute mvRun mvLink mvFinish vectorLinked vectorVerified \
-        compactRows emittedBytes compilerVerified; do
+        compactRows emittedBytes compilerVerified mpMV mpFold mpRun mpVerified mpConfigFour compilerPriced; do
       grep -Fxq "checked $marker by term" "$work/verified.log" || {
         echo "incomplete RVV proof: $marker" >&2; exit 1;
       }
@@ -81,11 +293,7 @@ FORM
     ;;
   rv64)
     (( $# && $# % 2 == 0 ))
-    template=$(awk '$1==997 {print $2}' "$src/../../bootstrap/host.txt")
-    digest=$(printf '%s\n' "$template" | sha256sum)
-    [[ ${digest%% *} == 3ffc944ef8c812a5bfec8043bbf13f69c0abe6d803615052ba455d41f92a7c3f ]] || {
-      echo 'RV input: wrong host entry resource' >&2; exit 1;
-    }
+    rv_template
     rv_check() {
       local file="$batch/$1.form" marker
       shift
@@ -111,8 +319,7 @@ FORM
       cp "$work"/*.form "$batch/"
       od -An -tu1 -v -- "$1" > "$batch/wire"
       od -An -tu1 -v -- "$2" > "$batch/elf"
-      (cd "$batch" && awk -v out=. -v template="$template" -f "$q/ScalarRows.awk" \
-        -f "$q/RvDigits.awk" -f "$q/RvEnvelope.awk" -f "$q/RvInput.awk" -f "$q/RvQuote.awk" wire elf > intervals)
+      rv_quote "$batch"
       rows=$(awk '{n+=NF} END{print n/32}' "$batch/wire")
       names=(rvLocal rvProgress rvReady rvLink rvChecked rvConnect rvClose rbJoin
                rbTrapOffset rbPayloadOffset headerLinked entryLinked monitorLinked
@@ -140,6 +347,8 @@ FORM
     # in parallel, against the same snapshot. mtChecked produces the
     # exact MTChecked used by mtVerify; neither takes a target path.
     batch=$work
+    rv_check RvPrice rpWidth rpTransfer rpExecute rvPriceChecked &
+    pids+=("$!")
     rv_check RvFromReset rbSetup rbWipeAll rbHandoffChecked rbStartup rbBlankRead \
       rbFollow rbCold rbBridge rbFromReset &
     pids+=("$!")
@@ -157,16 +366,19 @@ FORM
   object)
     # Check every literal VProduct, then its universal elimination once.
     # Both roots import the same definitions from this private snapshot.
+    placement=
+    if [[ ${1-} == --homes ]]; then
+      # Do not let awk -v reinterpret an escape in the requested ABI.
+      [[ -n ${2-} && $2 != *\\* ]] || { echo 'object input: invalid placement' >&2; exit 1; }
+      placement=$2
+      shift 2
+    fi
     (( $# && $# % 5 == 0 ))
     reports=()
     while (( $# )); do
       [[ -f $1 && -f $2 && $3 =~ ^[A-Za-z_][A-Za-z_0-9]*$ ]]
       [[ $4 =~ ^([0-9]+|0x[0-9A-Fa-f]+)$ && $5 =~ ^(void|[0-9]+(,[0-9]+)?)$ ]]
-      od -An -tu1 -v -- "$1" > "$work/wire"
-      od -An -tu1 -v -- "$2" > "$work/elf"
-      awk -v symbol="$3" -v arena="$4" -v returns="$5" \
-        -f "$q/QuoteNumbers.awk" -f "$q/ScalarRows.awk" -f "$q/ObjectHomes.awk" -f "$q/ObjectFile.awk" \
-        -f "$q/ObjectQuote.awk" "$work/wire" "$work/elf" > "$work/Leaf.form"
+      object_quote "$1" "$2" "$3" "$4" "$5" "$placement"
       if ! "$form" --check "$work/Leaf.form" > "$work/leaf.log" 2>&1 ||
          ! grep -Fxq 'checked objectLinked by term' "$work/leaf.log" ||
          ! grep -Fxq 'checked objectVirtual by term' "$work/leaf.log"; then
@@ -177,12 +389,16 @@ FORM
       reports+=("Form: checked scalar object $3, $(($(wc -c < "$1") / 32)) rows")
       shift 5
     done
-    if ! "$form" --check "$work/VirtualLinked.form" > "$work/sysv.log" 2>&1 ||
-       ! grep -Fxq 'checked vLinked by term' "$work/sysv.log"; then
+    if ! "$form" --check "$work/VirtualBill.form" > "$work/sysv.log" 2>&1; then
       echo 'machine proof rejected: scalar object' >&2
       tail -5 "$work/sysv.log" >&2
       exit 1
     fi
+    for marker in vLinked vpCompose vpCall vPrice obDecode obPhysical obPrefix vbCall vBill; do
+      grep -Fxq "checked $marker by term" "$work/sysv.log" || {
+        echo "incomplete object proof: $marker" >&2; exit 1;
+      }
+    done
     printf '%s\n' "${reports[@]}"
     exit 0
     ;;
@@ -202,7 +418,7 @@ FORM
     cd "$work"
     # Frozen v2 closure, not inferred from the candidate or refreshed by
     # the publisher. No source or byte quotation is performed in shell.
-    architecture='2:2b79c9d140890386b5dfd55485e893311b3d77f98b894eb7f8170a8a4deb5b53 BindArguments BindAssembly BindBacking BindBook BindBudget BindCharge BindClaim BindConstants BindContext BindCover BindDomain BindEntry BindEquality BindEvaluate BindExports BindExtents BindFence BindFiles BindFixed BindFocus BindFoldText BindFrames BindFresh BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindIndexes BindInput BindJobs BindJoin BindLabels BindLayout BindLedger BindLenses BindLibraries BindLiteral BindLoaded BindLoci BindLog BindLower BindMain BindMatch BindMount BindNodes BindPage BindPieces BindPortal BindPorts BindPositions BindProgram BindPublish BindRates BindRebuild BindReceipts BindRedex BindReindex BindRelease BindReplay BindRetain BindReview BindRole BindRoots BindRules BindScopes BindSectors BindSegment BindSequence BindSheet BindShift BindSlice BindSort BindSource BindSpan BindSpell BindSpine BindStatement BindStatic BindSurface BindSyntax BindTape BindText BindTid BindTokens BindTwin BindTyping BindUnified BindVerify BindWitness BindHost'
+    architecture='2:9b2b9217cfb2be3ffc099278ecac6bd32e0a8a435be0905ed18463cd7753288c BindArguments BindAssembly BindBacking BindBook BindBudget BindCharge BindClaim BindConstants BindContext BindCover BindDomain BindEntry BindEquality BindEvaluate BindExports BindExtents BindFence BindFiles BindFixed BindFocus BindFoldText BindFrames BindFresh BindGates BindGlobals BindGoal BindGroups BindHead BindHeadings BindImage BindIndexes BindInput BindJobs BindJoin BindLabels BindLayout BindLedger BindLenses BindLibraries BindLiteral BindLoaded BindLoci BindLog BindLower BindMain BindMatch BindMount BindNodes BindPage BindPieces BindPortal BindPorts BindPositions BindProgram BindPublish BindRates BindRebuild BindReceipts BindRedex BindReindex BindRelease BindReplay BindRetain BindReview BindRole BindRoots BindRules BindScopes BindSectors BindSegment BindSequence BindSheet BindShift BindSlice BindSort BindSource BindSpan BindSpell BindSpine BindStatement BindStatic BindSurface BindSyntax BindTape BindText BindTid BindTokens BindTwin BindTyping BindUnified BindVerify BindWitness BindHost'
     compile_binder() {
       local mod=$1
       if ! "$form" --assembly --architecture "$architecture" "$mod.form" "$mod.s" >"$mod.log" 2>&1; then

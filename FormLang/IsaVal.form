@@ -1,0 +1,84 @@
+import IsaWord
+
+# Frame rules for exact values under updW, the update used by every ISA
+# register and memory write. They are the building blocks of per-row
+# verification conditions (IsaInv CellVC) for straight-line ISA code:
+# the updated cell holds exactly the written value, every other cell keeps
+# its exact value.
+theorem upd_same : forall (m : Regs) (a : Word) (v : Word) (k : Count) (n : Count),
+    a k -> ResultW v n -> ResultW (updW m a v k) n
+  by term fun (m : Regs) (a : Word) (v : Word) (k : Count) (n : Count) (ak : a k) (hv : ResultW v n) =>
+    hv (ResultW (updW m a v k) n) (fun (vn : v n) (u : forall (x : Count), v x -> EqN n x) =>
+      both_intro (updW m a v k n) (forall (x : Count), updW m a v k x -> EqN n x)
+        (fun (Z : Prop) (y : a k -> v n -> Z) (z : (a k -> VoidP) -> m k n -> Z) => y ak vn)
+        (fun (x : Count) (h : updW m a v k x) =>
+          h (EqN n x) (fun (p : a k) (q : v x) => u x q)
+            (fun (no : a k -> VoidP) (r : m k x) => no ak (EqN n x))))
+theorem upd_other : forall (m : Regs) (a : Word) (v : Word) (k : Count) (n : Count),
+    (a k -> VoidP) -> ResultW (m k) n -> ResultW (updW m a v k) n
+  by term fun (m : Regs) (a : Word) (v : Word) (k : Count) (n : Count) (no : a k -> VoidP) (hm : ResultW (m k) n) =>
+    hm (ResultW (updW m a v k) n) (fun (mn : m k n) (u : forall (x : Count), m k x -> EqN n x) =>
+      both_intro (updW m a v k n) (forall (x : Count), updW m a v k x -> EqN n x)
+        (fun (Z : Prop) (y : a k -> v n -> Z) (z : (a k -> VoidP) -> m k n -> Z) => z no mn)
+        (fun (x : Count) (h : updW m a v k x) =>
+          h (EqN n x) (fun (p : a k) (q : v x) => no p (EqN n x))
+            (fun (no2 : a k -> VoidP) (r : m k x) => u x r)))
+
+# Register forms: setReg writes the cell named by EqN rd.
+theorem reg_same : forall (s : MSt) (rd : Count) (v : Word) (n : Count),
+    ResultW v n -> ResultW (regs (setReg s rd v) rd) n
+  by term fun (s : MSt) (rd : Count) (v : Word) (n : Count) (h : ResultW v n) =>
+    upd_same (regs s) (EqN rd) v rd n (nat_refl rd) h
+theorem reg_other : forall (s : MSt) (rd : Count) (v : Word) (q : Count) (n : Count),
+    (EqN rd q -> VoidP) -> ResultW (regs s q) n -> ResultW (regs (setReg s rd v) q) n
+  by term fun (s : MSt) (rd : Count) (v : Word) (q : Count) (n : Count) (no : EqN rd q -> VoidP)
+    (h : ResultW (regs s q) n) => upd_other (regs s) (EqN rd) v q n no h
+theorem reg_mem : forall (s : MSt) (rd : Count) (v : Word) (k : Count) (n : Count),
+    ResultW (mem s k) n -> ResultW (mem (setReg s rd v) k) n
+  by term fun (s : MSt) (rd : Count) (v : Word) (k : Count) (n : Count) (h : ResultW (mem s k) n) => h
+
+# Memory forms: setMem writes the cell its address word names.
+theorem mem_same : forall (s : MSt) (a : Word) (v : Word) (k : Count) (n : Count),
+    a k -> ResultW v n -> ResultW (mem (setMem s a v) k) n
+  by term fun (s : MSt) (a : Word) (v : Word) (k : Count) (n : Count) (ak : a k) (h : ResultW v n) =>
+    upd_same (mem s) a v k n ak h
+theorem mem_other : forall (s : MSt) (a : Word) (v : Word) (k : Count) (n : Count),
+    (a k -> VoidP) -> ResultW (mem s k) n -> ResultW (mem (setMem s a v) k) n
+  by term fun (s : MSt) (a : Word) (v : Word) (k : Count) (n : Count) (no : a k -> VoidP)
+    (h : ResultW (mem s k) n) => upd_other (mem s) a v k n no h
+theorem mem_reg : forall (s : MSt) (a : Word) (v : Word) (q : Count) (n : Count),
+    ResultW (regs s q) n -> ResultW (regs (setMem s a v) q) n
+  by term fun (s : MSt) (a : Word) (v : Word) (q : Count) (n : Count) (h : ResultW (regs s q) n) => h
+
+# Exact results of the ALU rows from exact operands.
+theorem val_li : forall (s : MSt) (rd : Count) (n : Count),
+    ResultW (regs (execB (li rd n) s) rd) n
+  by term fun (s : MSt) (rd : Count) (n : Count) => reg_same s rd (EqN n) n (result_single n)
+theorem val_add : forall (s : MSt) (rd : Count) (a : Count) (b : Count) (x : Count) (y : Count),
+    ResultW (regs s a) x -> ResultW (regs s b) y -> ResultW (regs (execB (addI rd a b) s) rd) (addN x y)
+  by term fun (s : MSt) (rd : Count) (a : Count) (b : Count) (x : Count) (y : Count)
+    (ha : ResultW (regs s a) x) (hb : ResultW (regs s b) y) =>
+    reg_same s rd (bindW (regs s a) (fun (p : Count) => bindW (regs s b) (fun (q : Count) => EqN (addN p q))))
+      (addN x y)
+      (result_bind (regs s a) (fun (p : Count) => bindW (regs s b) (fun (q : Count) => EqN (addN p q))) x (addN x y) ha
+        (result_bind (regs s b) (fun (q : Count) => EqN (addN x q)) y (addN x y) hb (result_single (addN x y))))
+theorem val_ld : forall (s : MSt) (rd : Count) (ra : Count) (k : Count) (n : Count),
+    ResultW (regs s ra) k -> ResultW (mem s k) n -> ResultW (regs (execB (ld rd ra) s) rd) n
+  by term fun (s : MSt) (rd : Count) (ra : Count) (k : Count) (n : Count)
+    (ha : ResultW (regs s ra) k) (hm : ResultW (mem s k) n) =>
+    reg_same s rd (bindW (regs s ra) (mem s)) n (result_bind (regs s ra) (mem s) k n ha hm)
+theorem val_st : forall (s : MSt) (ra : Count) (rs : Count) (k : Count) (n : Count),
+    ResultW (regs s ra) k -> ResultW (regs s rs) n -> ResultW (mem (execB (st ra rs) s) k) n
+  by term fun (s : MSt) (ra : Count) (rs : Count) (k : Count) (n : Count)
+    (ha : ResultW (regs s ra) k) (hs : ResultW (regs s rs) n) =>
+    ha (ResultW (mem (execB (st ra rs) s) k) n) (fun (ak : regs s ra k) (u : forall (x : Count), regs s ra x -> EqN k x) =>
+      mem_same s (regs s ra) (regs s rs) k n ak hs)
+
+# Distinct cells for the frame rules: order facts rule out equality, so
+# large addresses need no unary computation.
+theorem ne_of_lt : forall (a : Count) (b : Count), IsCount b -> LtN b a -> EqN a b -> VoidP
+  by term fun (a : Count) (b : Count) (hb : IsCount b) (l : LtN b a) (e : EqN a b) =>
+    nat_lt_irrefl b hb (e (fun (x : Count) => LtN b x) l)
+theorem ne_of_gt : forall (a : Count) (b : Count), IsCount a -> LtN a b -> EqN a b -> VoidP
+  by term fun (a : Count) (b : Count) (ha : IsCount a) (l : LtN a b) (e : EqN a b) =>
+    nat_lt_irrefl a ha (nat_symm a b e (fun (x : Count) => LtN a x) l)

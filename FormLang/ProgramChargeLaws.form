@@ -1,0 +1,58 @@
+import ProgramResult
+import ProgramWalkLaws
+import ProgramChargeScalar
+import ProgramChargeVector
+
+# A fee is a function of a row's opcode alone. Neither the inputs nor
+# the branch decision occur in this function. No fee buys a failed step.
+def pcFee (op : N) : Cost :=
+  pick Cost (leb (nlen (prTrim op)) four) (pcScalar op) (pcVector op)
+def pcEntry : ProgFetch -> Cost := prFetchRec (fun (f : ProgFetch) => Cost)
+  c0 (fun (r : ProgRow) => pcFee (prOp r))
+def pcAt (p : Program) (i : Nat) : Cost := pcEntry (prGet p i)
+
+theorem pcAction (i : Nat) (r : ProgRow) (s : ProgState) :
+    pcPaid (pcFee (prOp r)) (prAction i r s) :=
+  pcChoice (pcScalar (prOp r)) (pcVector (prOp r)) (prScalar i r s) (prVector i r s)
+    (pcScalarLaw i r s) (pcVectorLaw i r s) (leb (nlen (prTrim (prOp r))) four)
+
+theorem pcStep (p : Program) (i : Nat) (s : ProgState) : pcPaid (pcAt p i) (prStep p i s) :=
+  prFetchInd (fun (f : ProgFetch) => pcPaid (pcEntry f)
+    (prFetchRec (fun (g : ProgFetch) => ProgStep) prStuck (fun (r : ProgRow) => prAction i r s) f))
+    truth (fun (r : ProgRow) => pcAction i r s) (prGet p i)
+
+# Reprice a path solely from its visited PCs. The operational label 'a'
+# is discarded in the charge recurrence; it only identifies a real edge.
+def PcCons (p : Program) (R : PwRel) : Prop :=
+  forall (n i j k : Nat) (s t u : ProgState) (a b : Cost), Eq ProgStep (prStep p i s) (prGo j t a) ->
+    R n j t k u b -> R (succ n) i s k u (costAdd (pcAt p i) b)
+def PcTotal (p : Program) : PwRel := fun (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) =>
+  forall (R : PwRel), PwNil R -> PcCons p R -> R n i s k u c
+
+theorem pcEdge (p : Program) (i j : Nat) (s t : ProgState) (a : Cost)
+    (h : Eq ProgStep (prStep p i s) (prGo j t a)) : Eq Cost a (pcAt p i) :=
+  h (pcPaid (pcAt p i)) (pcStep p i s)
+
+theorem pcComplete (p : Program) (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost)
+    (run : PwRun (prStep p) n i s k u c) : PcTotal p n i s k u c :=
+  fun (R : PwRel) (nil : PwNil R) (cons : PcCons p R) =>
+    prRunPath (prStep p) n i s k u c run R nil
+      (fun (m x y z : Nat) (d e f : ProgState) (a b : Cost) (edge : Eq ProgStep (prStep p x d) (prGo y e a))
+          (tail : R m y e z f b) =>
+        @eq_symm Cost a (pcAt p x) (pcEdge p x y d e a edge)
+          (fun (v : Cost) => R (succ m) x d z f (costAdd v b)) (cons m x y z d e f a b edge tail))
+
+theorem pcSound (p : Program) (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost)
+    (total : PcTotal p n i s k u c) : PwRun (prStep p) n i s k u c :=
+  total (PwRun (prStep p)) (fun (x : Nat) (d : ProgState) => eq_refl (prGo x d c0))
+    (fun (m x y z : Nat) (d e f : ProgState) (a b : Cost) (edge : Eq ProgStep (prStep p x d) (prGo y e a))
+        (tail : PwRun (prStep p) m y e z f b) =>
+      pcEdge p x y d e a edge (fun (v : Cost) => PwRun (prStep p) (succ m) x d z f (costAdd v b))
+        (pwRunCons (prStep p) m x y z d e f a b edge tail))
+
+theorem pcReturns (expected : ProgState -> ProgState) (im : ImageFold)
+    (h : Returns expected im) (s : ProgState) :
+    PcTotal (prDecode im) (cInstr (prActualBill (prDecode im) s)) zero s (prLen (prDecode im))
+      (expected s) (prActualBill (prDecode im) s) :=
+  let p := prDecode im;
+  pcComplete p (cInstr (prActualBill p s)) zero s (prLen p) (expected s) (prActualBill p s) (h s)

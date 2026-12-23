@@ -1,5 +1,6 @@
 import NatCompiler
 import NatExecBase
+import NatExecLeaf
 
 # Port of FormLang/Sys/Exec.lean on native Nat: a fuel-bounded interpreter for
 # `Stmt` with exact cost (`exec`, `exec_sound`), straight-line code whose cost
@@ -20,10 +21,10 @@ theorem nat_succ_mul (n : Nat) : forall (x : Nat), Eq Nat (mul (succ n) x) (add 
         (@eq_trans Nat (add (mul (succ n) x) n) (add (add (mul n x) x) n) (add (add (mul n x) n) x)
           (@eq_congr Nat Nat (mul (succ n) x) (add (mul n x) x) (fun (z : Nat) => add z n) ih)
           (@eq_trans Nat (add (add (mul n x) x) n) (add (mul n x) (add x n)) (add (add (mul n x) n) x)
-            (nat_add_assoc (mul n x) x n)
+            (bn_nat_add_assoc (mul n x) x n)
             (@eq_trans Nat (add (mul n x) (add x n)) (add (mul n x) (add n x)) (add (add (mul n x) n) x)
-              (@eq_congr Nat Nat (add x n) (add n x) (fun (z : Nat) => add (mul n x) z) (nat_add_comm x n))
-              (@eq_symm Nat (add (add (mul n x) n) x) (add (mul n x) (add n x)) (nat_add_assoc (mul n x) n x))))))
+              (@eq_congr Nat Nat (add x n) (add n x) (fun (z : Nat) => add (mul n x) z) (bn_nat_add_comm x n))
+              (@eq_symm Nat (add (add (mul n x) n) x) (add (mul n x) (add n x)) (bn_nat_add_assoc (mul n x) n x))))))
 
 theorem nat_zero_mul : forall (x : Nat), Eq Nat (mul zero x) zero :=
   natInd (fun (x : Nat) => Eq Nat (mul zero x) zero) (eq_refl zero) (fun (x : Nat) (ih : Eq Nat (mul zero x) zero) => ih)
@@ -38,7 +39,7 @@ theorem nsm_proj (p : Cost -> Nat) (h0 : Eq Nat (p c0) zero) (hadd : forall (a b
         (@eq_trans Nat (add (p c) (p (nsm n c))) (add (p c) (mul n (p c))) (mul (succ n) (p c))
           (@eq_congr Nat Nat (p (nsm n c)) (mul n (p c)) (fun (z : Nat) => add (p c) z) ih)
           (@eq_trans Nat (add (p c) (mul n (p c))) (add (mul n (p c)) (p c)) (mul (succ n) (p c))
-            (nat_add_comm (p c) (mul n (p c)))
+            (bn_nat_add_comm (p c) (mul n (p c)))
             (@eq_symm Nat (mul (succ n) (p c)) (add (mul n (p c)) (p c)) (nat_succ_mul n (p c))))))
 
 # nsm_get, one theorem per resource.
@@ -52,21 +53,7 @@ theorem nsm_get_branch (n : Nat) (c : Cost) : Eq Nat (cBranch (nsm n c)) (mul n 
   nsm_proj cBranch (eq_refl zero) (fun (a b : Cost) => eq_refl (add (cBranch a) (cBranch b))) c n
 theorem nsm_get_flush (n : Nat) (c : Cost) : Eq Nat (cFlush (nsm n c)) (mul n (cFlush c)) :=
   nsm_proj cFlush (eq_refl zero) (fun (a b : Cost) => eq_refl (add (cFlush a) (cFlush b))) c n
-
-# The empty statement.
-
-# ---------------------------------------------------------------------------
-# Interpreter results.
-def ORes : Type := %type
-def xnone : ORes := %ctor
-def xsome : MSt -> Cost -> ORes := %ctor
-def oresRec : forall (C : ORes -> Type), C xnone -> (forall (s : MSt) (c : Cost), C (xsome s c)) -> forall (o : ORes), C o := %rec
 def oresInd : forall (C : ORes -> Prop), C xnone -> (forall (s : MSt) (c : Cost), C (xsome s c)) -> forall (o : ORes), C o := %rec
-
-def obind : ORes -> (MSt -> Cost -> ORes) -> ORes := fun (o : ORes) (k : MSt -> Cost -> ORes) =>
-  oresRec (fun (x : ORes) => ORes) xnone k o
-def omapC : (Cost -> Cost) -> ORes -> ORes := fun (g : Cost -> Cost) (o : ORes) =>
-  oresRec (fun (x : ORes) => ORes) xnone (fun (s : MSt) (c : Cost) => xsome s (g c)) o
 
 # `Lift Q o`: if `o` is a result then `Q` holds of it.
 def Lift : (MSt -> Cost -> Prop) -> ORes -> Prop := fun (Q : MSt -> Cost -> Prop) (o : ORes) =>
@@ -86,25 +73,6 @@ theorem pick_lift (Q : MSt -> Cost -> Prop) (A B : ORes) : forall (x : Nat),
     (fun (ha : Eq Nat zero zero -> Lift Q A) (hb : Not (Eq Nat zero zero) -> Lift Q B) => ha (eq_refl zero))
     (fun (n : Nat) (ih : (Eq Nat n zero -> Lift Q A) -> (Not (Eq Nat n zero) -> Lift Q B) -> Lift Q (pick ORes (beq n zero) A B))
       (ha : Eq Nat (succ n) zero -> Lift Q A) (hb : Not (Eq Nat (succ n) zero) -> Lift Q B) => hb (nat_succ_ne_zero n))
-
-theorem zero_or_nz : forall (x : Nat), Or (Eq Nat x zero) (Not (Eq Nat x zero)) :=
-  natInd (fun (x : Nat) => Or (Eq Nat x zero) (Not (Eq Nat x zero))) (@or_inl (Eq Nat zero zero) (Not (Eq Nat zero zero)) (eq_refl zero))
-    (fun (n : Nat) (ih : Or (Eq Nat n zero) (Not (Eq Nat n zero))) => @or_inr (Eq Nat (succ n) zero) (Not (Eq Nat (succ n) zero)) (nat_succ_ne_zero n))
-
-# ---------------------------------------------------------------------------
-# Fuel-bounded interpreter. Each recursive call consumes one unit of fuel.
-def execStep : (Stmt -> MSt -> ORes) -> Stmt -> MSt -> ORes := fun (E : Stmt -> MSt -> ORes) =>
-  stmtRec (fun (x : Stmt) => MSt -> ORes)
-    (fun (b : Basic) (st : MSt) => xsome (execB b st) (bcost b))
-    (fun (s t : Stmt) (rs rt : MSt -> ORes) (st : MSt) => obind (E s st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => costAdd c1 c2) (E t st1)))
-    (fun (r : Nat) (s t : Stmt) (rs rt : MSt -> ORes) (st : MSt) =>
-      pick ORes (beq (sregs st r) zero) (omapC (fun (c : Cost) => costAdd brC c) (E s st)) (omapC (fun (c : Cost) => costAdd (costAdd brC c) brC) (E t st)))
-    (fun (r : Nat) (s : Stmt) (rs : MSt -> ORes) (st : MSt) =>
-      pick ORes (beq (sregs st r) zero) (xsome st brC)
-        (obind (E s st) (fun (st1 : MSt) (c1 : Cost) => omapC (fun (c2 : Cost) => costAdd (costAdd (costAdd brC c1) brC) c2) (E (swhile r s) st1))))
-    (fun (D : IList) (st : MSt) => ilistRec (fun (l : IList) => ORes) (xsome st c0) (fun (x : Instr) (t : IList) (o : ORes) => xnone) D)
-def exec : Nat -> Stmt -> MSt -> ORes := natRec (fun (f : Nat) => Stmt -> MSt -> ORes)
-  (fun (s : Stmt) (st : MSt) => xnone) (fun (f : Nat) (E : Stmt -> MSt -> ORes) => execStep E)
 
 def ExecOk : Nat -> Prop := fun (f : Nat) => forall (s : Stmt) (st : MSt), Lift (Eval s st) (exec f s st)
 

@@ -353,6 +353,7 @@ p = 4000064
 end = p + size
 spill = 0
 if [p] == 49 goto stack_frame
+if [14010] > 1 goto halt
 if p + 20 > end goto halt
 if [p] != 83 goto halt
 if [p + 1] != 85 goto halt
@@ -382,7 +383,13 @@ arguments:
 [21305] = 9
 i = 0
 assignment:
+# Reuse the now-dead allocator request as a fresh decoder mention map.
+[14050 + i] = 0
 k = [14100 + i]
+if [14010] == 0 goto check_home
+if [14020 + i] == 16 goto check_home
+if k != [14020 + i] goto halt
+check_home:
 if k == 16 goto unassigned
 if k > 12 goto halt
 if k == 4 goto halt
@@ -423,6 +430,7 @@ goto base_word
 # Spilled ABI: 21 zeros, then six saved arguments in reverse order.
 # R11 = RSP + 104; disp8 = 8*r - 104. Exactly 216 private bytes.
 stack_frame:
+if [14010] == 1 goto halt
 if [14006] != 0 goto halt
 spill = 1
 if p + 46 > end goto halt
@@ -492,12 +500,14 @@ if op == 5 goto fence
 if a > 26 goto halt
 if spill == 1 goto operand
 if [14100 + a] >= 16 goto halt
+[14050 + a] = 1
 operand:
 if op == 0 goto literal
 if op == 6 goto zero_test
 if b > 26 goto halt
 if spill == 1 goto width
 if [14100 + b] >= 16 goto halt
+[14050 + b] = 1
 width:
 if op <= 2 goto alu
 if op >= 8 goto narrow
@@ -565,6 +575,7 @@ alu:
 if c > 26 goto halt
 if spill == 1 goto stack_alu
 if [14100 + c] >= 16 goto halt
+[14050 + c] = 1
 if op == 2 goto saturate
 k = 72 + [21260 + a] + [21220 + c]
 if [p] != k + [21180 + b] goto halt
@@ -743,6 +754,71 @@ if [p] != 15 goto halt
 if [p + 1] != 132 goto halt
 p = p + 6
 advance:
+if [14409] != 1 goto next_row
+# Static counts only, valid on success. Reuse dead ELF header registers:
+# sym instructions, str data bytes read, names data bytes written.
+# A literal, fence, jump or register ADD takes one instruction.
+sym = 1
+str = 0
+names = 0
+if op == 5 goto record_row
+if op == 7 goto record_row
+if op == 6 goto count_test
+if op > 2 goto count_memory
+if spill == 1 goto count_slots
+if op == 2 goto count_sub
+goto record_row
+count_sub:
+# MOV, XOR, SUB, CMOVB, MOV
+sym = 5
+goto record_row
+count_slots:
+# Final slot store, plus two source reads for arithmetic.
+sym = sym + 1
+names = 8
+if op == 0 goto record_row
+str = 16
+sym = sym + 1
+if op == 1 goto record_row
+sym = sym + 2
+goto record_row
+count_test:
+sym = 2
+if spill == 0 goto record_row
+str = 8
+goto record_row
+count_memory:
+# LEA and transfer. Spills add an address read and a data slot move.
+sym = 2
+k = 8
+if op < 8 goto count_transfer
+k = 1
+if c == 0 goto count_transfer
+k = 2
+if c == 1 goto count_transfer
+k = 4
+count_transfer:
+if op == 3 goto count_load
+if op == 8 goto count_load
+names = k
+if spill == 0 goto record_row
+sym = sym + 2
+str = 16
+goto record_row
+count_load:
+str = k
+if spill == 0 goto record_row
+sym = sym + 2
+str = str + 8
+names = 8
+record_row:
+# Frozen ISA uses four cells per row, at most 524288 cells total.
+sh = row + 4000000
+[sh] = sym
+[sh + 1] = str
+[sh + 2] = names
+[sh + 3] = p - [3700000 + src]
+next_row:
 row = row + 4
 src = src + 1
 goto instruction
@@ -750,6 +826,15 @@ goto instruction
 # Match RAX, then optional RDX. A nonargument single result must
 # already live in RAX (no move). Require an exact restore and RET.
 result_moves:
+if [14010] != 1 goto result_count
+i = 0
+requested_mention:
+if [14020 + i] == 16 goto next_mention
+if [14050 + i] != 1 goto halt
+next_mention:
+i = i + 1
+if i < 27 goto requested_mention
+result_count:
 if [14002] > 2 goto halt
 i = 0
 move:
@@ -783,6 +868,28 @@ moved:
 i = i + 1
 goto move
 restore:
+# i counts actual moves, including zero when already in RAX.
+if [14409] != 1 goto check_restore
+[14405] = spill
+k = [3700000] - 4000064
+j = end - [3700000 + src]
+[14403] = k + j
+if spill == 1 goto count_frame
+# Six pushes, base MOV, six pops and RET (reads caller return).
+[14400] = 14 + i
+[14401] = 56
+[14402] = 48
+[14404] = 48
+goto check_restore
+count_frame:
+# XOR, 27 pushes, LEA, MOVABS, restore LEA and RET.
+[14400] = 32 + i
+k = i + i
+k = k + k
+[14401] = 8 + k + k
+[14402] = 216
+[14404] = 216
+check_restore:
 if spill == 1 goto stack_restore
 if p + 11 != end goto halt
 i = 0

@@ -111,14 +111,44 @@ parameters. The values come from the current invocation, not external input.
 | Atom | Contents | Decoder |
 |---|---|---|
 | `@source` | Normalized program before assembly, without imports and proofs | [foldBytes](../FormLang/ByteFold.form) |
-| `@image` | Ordered four-word rows, including padding | [imageWords](../FormLang/ImageWords.form) |
+| `@image` | Ordered four-word rows, including padding | [prDecode](../FormLang/ProgramImage.form) or [imageWords](../FormLang/ImageWords.form) |
 | `@payload` | Little-endian ELF bytes from `0x5000` through EOF, including ECALL, requiring successful lowering | `foldBytes` |
 
 The folds put the first row or byte outermost and retain zeros. Words use
 shortest binary with the low bit outermost (`z` for 0, `even (odd z)` for 2).
 Expansion consumes kernel resources. For whole-image admission, put the
-first `@image` directly in the transport theorem, not an earlier `def`.
+first `@image` directly in the transport theorem or the
+[semantic theorem](FORM-LANGUAGE.md#executable-semantics), not an earlier `def`.
 Bind other reused quotes once and avoid converting large literals to unary `Count`.
+
+**Why a name is not evidence.** For a semantic claim the
+[parser](../bootstrap/parse.form) records the head global and theorem at
+the boundary between its type and witness. It requires the direct application
+of that global to a later, already defined specification and the first
+program quote. [Admission](../bootstrap/proofs.form) authenticates the
+ordered kernel actions through the selected semantic predicate, including
+all the definitions it uses. It then requires successful term checking and an empty transitive
+axiom mask for the theorem. Neither a similarly named local definition nor
+a change to both the interpreter and the specification qualifies. A hash
+identifies the interpreter; the checked term proves the behavioral claim.
+
+Each prefix is pinned independently. For example,
+`./form --proof-frame FormLang/ProgramResult.form result.frame` exports
+the actions up to and including `Returns`.
+
+| Last global | Global count | Action pairs | Digest row in `bootstrap/host.txt` |
+| --- | ---: | ---: | ---: |
+| `Satisfies` | 406 | 32,466 | 764 |
+| `Returns` | 410 | 32,665 | 766 |
+| `Finishes` | 412 | 32,765 | 768 |
+
+An action `(tag, arg)` encodes as two bytes `(tag + 32*(arg >> 8), arg & 255)`,
+with checked tags at most 20 and operands below 512. Each digest covers
+these bytes, not the frame length. [The regression](../scripts/test-program.py)
+computes the SHA-256 pins independently and tests altered interpreters.
+Changing the canonical semantics requires reviewing the change, updating
+the affected pins and rebuilding the host. User specifications and witnesses
+are checked, not pinned.
 
 [ReflectedCopy.form](../FormLang/ReflectedCopy.form) checks all three:
 
@@ -178,6 +208,25 @@ file use `L 01 42` instead.
   `SysAdmit` adds nonzero bytes and `N <= 2^17` excluding the NUL.
   `sys_admitted_image` establishes word fit even for generated jumps,
   not jump safety, register placement or execution.
+
+## Static work from the image
+
+[ProgramChargeLaws](../FormLang/ProgramChargeLaws.form) proves that the fee of
+a successful `prStep` depends on its opcode, not the data. This covers the
+scalar and vector operations and **both** outcomes of each conditional.
+`pcComplete` and `pcSound` relate finite runs to the sum of `pcAt` at the
+visited PCs, with multiplicity. [ProgramTotalLaws](../FormLang/ProgramTotalLaws.form)
+applies this accounting to `Finishes`. The operand values can still affect
+which rows are visited, whether an access is allowed, and termination.
+
+The [report](FORM-HOST.md#inspect-work-without-running-a-program) reads
+that same checked image and optional validated native translation. It is a
+static analysis, not a proof-producing optimizer. [Tests](../scripts/test-cost.py)
+feed the printed logical fees back through the Form checker for all 24 opcodes.
+[Object tests](../scripts/test-cost-native.py) independently check disassembly.
+Those tests do not prove the reporter or every target decoder correct.
+Use a `Satisfies` theorem for a required price and the [machine proof
+path](MACHINE-PROOFS.md#costed-program-transfer) for covered target claims.
 
 ## Source, machine and cost
 

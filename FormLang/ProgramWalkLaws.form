@@ -1,0 +1,102 @@
+import Program
+
+# Moving an accumulated charge through a continuation.
+theorem pwPayAssoc (a b : Cost) : forall (t : ProgStep), Eq ProgStep (prPay a (prPay b t)) (prPay (costAdd a b) t) :=
+  prStepInd (fun (t : ProgStep) => Eq ProgStep (prPay a (prPay b t)) (prPay (costAdd a b) t)) (eq_refl prStuck)
+    (fun (i : Nat) (s : ProgState) (c : Cost) => (cost_add_assoc a b c)
+      (fun (d : Cost) => Eq ProgStep (prGo i s d) (prGo i s (costAdd (costAdd a b) c))) (eq_refl (prGo i s (costAdd (costAdd a b) c))))
+
+theorem pwPayZero : forall (t : ProgStep), Eq ProgStep t (prPay c0 t) :=
+  prStepInd (fun (t : ProgStep) => Eq ProgStep t (prPay c0 t)) (eq_refl prStuck)
+    (fun (i : Nat) (s : ProgState) (c : Cost) => (cost_zero_add c)
+      (fun (d : Cost) => Eq ProgStep (prGo i s d) (prGo i s (costAdd c0 c))) (eq_refl (prGo i s (costAdd c0 c))))
+
+theorem pwSlide (r : ProgTransition) (a : Cost) : forall (t : ProgStep), Eq ProgStep (prPay a (prExtend r t)) (prExtend r (prPay a t)) :=
+  prStepInd (fun (t : ProgStep) => Eq ProgStep (prPay a (prExtend r t)) (prExtend r (prPay a t))) (eq_refl prStuck)
+    (fun (i : Nat) (s : ProgState) (b : Cost) => pwPayAssoc a b (r i s))
+
+def PwSplit : ProgTransition -> Nat -> Nat -> Prop := fun (f : ProgTransition) (m n : Nat) =>
+  forall (i : Nat) (s : ProgState), Eq ProgStep (prWalkSteps f (add m n) i s) (prExtend (prWalkSteps f m) (prWalkSteps f n i s))
+
+theorem pwNext (f : ProgTransition) (m n : Nat) (ih : PwSplit f m n) : forall (t : ProgStep),
+    Eq ProgStep (prExtend (prWalkSteps f (add m n)) t) (prExtend (prWalkSteps f m) (prExtend (prWalkSteps f n) t)) :=
+  prStepInd (fun (t : ProgStep) => Eq ProgStep (prExtend (prWalkSteps f (add m n)) t) (prExtend (prWalkSteps f m) (prExtend (prWalkSteps f n) t))) (eq_refl prStuck)
+    (fun (i : Nat) (s : ProgState) (a : Cost) => @eq_symm ProgStep (prWalkSteps f (add m n) i s) (prExtend (prWalkSteps f m) (prWalkSteps f n i s)) (ih i s)
+      (fun (u : ProgStep) => Eq ProgStep (prPay a u) (prExtend (prWalkSteps f m) (prPay a (prWalkSteps f n i s)))) (pwSlide (prWalkSteps f m) a (prWalkSteps f n i s)))
+
+theorem pwSplit (f : ProgTransition) (m : Nat) : forall (n : Nat), PwSplit f m n :=
+  natInd (PwSplit f m) (fun (i : Nat) (s : ProgState) => pwPayZero (prWalkSteps f m i s))
+    (fun (n : Nat) (ih : PwSplit f m n) (i : Nat) (s : ProgState) => pwNext f m n ih (f i s))
+
+theorem prWalkAppend (f : ProgTransition) (n m i : Nat) (s : ProgState) :
+    Eq ProgStep (prWalkSteps f (add n m) i s) (prExtend (prWalkSteps f m) (prWalkSteps f n i s)) :=
+  bn_nat_add_comm m n (fun (k : Nat) => Eq ProgStep (prWalkSteps f k i s) (prExtend (prWalkSteps f m) (prWalkSteps f n i s))) (pwSplit f m n i s)
+
+theorem prWalkJoin (f : ProgTransition) (n m i j k : Nat) (s t u : ProgState) (a b : Cost)
+    (h : Eq ProgStep (prWalkSteps f n i s) (prGo j t a)) (g : Eq ProgStep (prWalkSteps f m j t) (prGo k u b)) :
+    Eq ProgStep (prWalkSteps f (add n m) i s) (prGo k u (costAdd a b)) :=
+  g (fun (v : ProgStep) => Eq ProgStep (prWalkSteps f (add n m) i s) (prPay a v))
+    (h (fun (v : ProgStep) => Eq ProgStep (prWalkSteps f (add n m) i s) (prExtend (prWalkSteps f m) v)) (prWalkAppend f n m i s))
+
+theorem prWalkFault (f : ProgTransition) (n m i : Nat) (s : ProgState) (h : Eq ProgStep (prWalkSteps f n i s) prStuck) :
+    Eq ProgStep (prWalkSteps f (add n m) i s) prStuck :=
+  h (fun (v : ProgStep) => Eq ProgStep (prWalkSteps f (add n m) i s) (prExtend (prWalkSteps f m) v)) (prWalkAppend f n m i s)
+
+# Church induction over finite paths. The only edges are actual visits.
+def PwRel : Type := Nat -> Nat -> ProgState -> Nat -> ProgState -> Cost -> Prop
+def PwNil (R : PwRel) : Prop := forall (i : Nat) (s : ProgState), R zero i s i s c0
+def PwCons (f : ProgTransition) (R : PwRel) : Prop :=
+  forall (n i j k : Nat) (s t u : ProgState) (a b : Cost), Eq ProgStep (f i s) (prGo j t a) ->
+    R n j t k u b -> R (succ n) i s k u (costAdd a b)
+def PrPath (f : ProgTransition) : PwRel := fun (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) =>
+  forall (R : PwRel), PwNil R -> PwCons f R -> R n i s k u c
+
+def PwRun (f : ProgTransition) : PwRel := fun (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost) =>
+  Eq ProgStep (prWalkSteps f n i s) (prGo k u c)
+
+theorem pwRunCons (f : ProgTransition) : PwCons f (PwRun f) :=
+  fun (n i j k : Nat) (s t u : ProgState) (a b : Cost) (h : Eq ProgStep (f i s) (prGo j t a)) (g : PwRun f n j t k u b) =>
+    @eq_symm ProgStep (f i s) (prGo j t a) h
+      (fun (v : ProgStep) => Eq ProgStep (prExtend (prWalkSteps f n) v) (prGo k u (costAdd a b)))
+      (g (fun (v : ProgStep) => Eq ProgStep (prPay a (prWalkSteps f n j t)) (prPay a v)) (eq_refl (prPay a (prWalkSteps f n j t))))
+
+theorem prPathRun (f : ProgTransition) (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost)
+    (h : PrPath f n i s k u c) : PwRun f n i s k u c :=
+  h (PwRun f) (fun (j : Nat) (t : ProgState) => eq_refl (prGo j t c0)) (pwRunCons f)
+
+def PwLift (R : PwRel) (n i : Nat) (s : ProgState) : ProgStep -> Prop :=
+  prStepRec (fun (v : ProgStep) => Prop) Truth (R n i s)
+
+theorem pwTail (f : ProgTransition) (R : PwRel) (cons : PwCons f R) (n i j : Nat) (s t : ProgState) (a : Cost)
+    (h : Eq ProgStep (f i s) (prGo j t a)) : forall (v : ProgStep), PwLift R n j t v -> PwLift R (succ n) i s (prPay a v) :=
+  prStepInd (fun (v : ProgStep) => PwLift R n j t v -> PwLift R (succ n) i s (prPay a v)) (fun (x : Truth) => x)
+    (fun (k : Nat) (u : ProgState) (b : Cost) => cons n i j k s t u a b h)
+
+def PwAll (f : ProgTransition) (R : PwRel) (n : Nat) : Prop := forall (i : Nat) (s : ProgState), PwLift R n i s (prWalkSteps f n i s)
+theorem pwAll (f : ProgTransition) (R : PwRel) (nil : PwNil R) (cons : PwCons f R) : forall (n : Nat), PwAll f R n :=
+  natInd (PwAll f R) nil (fun (n : Nat) (ih : PwAll f R n) (i : Nat) (s : ProgState) =>
+    prStepInd (fun (v : ProgStep) => Eq ProgStep (f i s) v -> PwLift R (succ n) i s (prExtend (prWalkSteps f n) v))
+      (fun (h : Eq ProgStep (f i s) prStuck) => truth)
+      (fun (j : Nat) (t : ProgState) (a : Cost) (h : Eq ProgStep (f i s) (prGo j t a)) =>
+        pwTail f R cons n i j s t a h (prWalkSteps f n j t) (ih j t)) (f i s) (eq_refl (f i s)))
+
+theorem prRunPath (f : ProgTransition) (n i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (c : Cost)
+    (h : PwRun f n i s k u c) : PrPath f n i s k u c :=
+  fun (R : PwRel) (nil : PwNil R) (cons : PwCons f R) => h (PwLift R n i s) (pwAll f R nil cons n i s)
+
+theorem prPathDet (f : ProgTransition) (n i : Nat) (s : ProgState) (j k : Nat) (t u : ProgState) (a b : Cost)
+    (h : PrPath f n i s j t a) (g : PrPath f n i s k u b) : Eq ProgStep (prGo j t a) (prGo k u b) :=
+  prPathRun f n i s j t a h (fun (v : ProgStep) => Eq ProgStep v (prGo k u b)) (prPathRun f n i s k u b g)
+
+theorem prFaultNoPath (f : ProgTransition) (n m i : Nat) (s : ProgState) (k : Nat) (u : ProgState) (b : Cost)
+    (h : Eq ProgStep (prWalkSteps f n i s) prStuck) (g : PrPath f (add n m) i s k u b) : Falsity :=
+  prPathRun f (add n m) i s k u b g (prStepRec (fun (v : ProgStep) => Prop) Truth (fun (j : Nat) (t : ProgState) (a : Cost) => Falsity))
+    (@eq_symm ProgStep (prWalkSteps f (add n m) i s) prStuck (prWalkFault f n m i s h)
+      (prStepRec (fun (v : ProgStep) => Prop) Truth (fun (j : Nat) (t : ProgState) (a : Cost) => Falsity)) truth)
+
+def PrPaths (spec : ProgSpec) (im : ImageFold) : Prop := forall (s : ProgState),
+  PrPath (prStep (prDecode im)) (cInstr (prBill (spec s))) zero s (prLen (prDecode im)) (prFinal (spec s)) (prBill (spec s))
+theorem prSatisfiesPaths (spec : ProgSpec) (im : ImageFold) (h : Satisfies spec im) : PrPaths spec im :=
+  fun (s : ProgState) => prRunPath (prStep (prDecode im)) (cInstr (prBill (spec s))) zero s (prLen (prDecode im)) (prFinal (spec s)) (prBill (spec s)) (h s)
+theorem prPathsSatisfy (spec : ProgSpec) (im : ImageFold) (h : PrPaths spec im) : Satisfies spec im :=
+  fun (s : ProgState) => prPathRun (prStep (prDecode im)) (cInstr (prBill (spec s))) zero s (prLen (prDecode im)) (prFinal (spec s)) (prBill (spec s)) (h s)

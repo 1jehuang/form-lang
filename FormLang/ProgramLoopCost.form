@@ -1,0 +1,157 @@
+import Program
+import ProgramLoopLaws
+import ProgramWalkLaws
+
+registers n one
+one = 1
+loop:
+if n == 0 goto done
+n = n - one
+goto loop
+done:
+
+def loopFinal : Nat -> ProgState -> ProgState := natRec (fun (k : Nat) => ProgState -> ProgState) loopTest
+  (fun (k : Nat) (prev : ProgState -> ProgState) (s : ProgState) => prev (loopNext s))
+def loopALU : Cost := bcost (isub zero zero one)
+def loopPrefix (c : Cost) : Cost := costAdd loopALU (costAdd loopALU (costAdd loopALU (costAdd loopALU (costAdd brC (costAdd brC c)))))
+def loopCharge : Nat -> Cost := natRec (fun (k : Nat) => Cost) (loopPrefix c0)
+  (fun (k : Nat) (c : Cost) => loopPrefix (costAdd loopALU (costAdd brC c)))
+def loopBill (k : Nat) : Cost := costAdd loopALU (loopCharge k)
+def loopEight : Nat := succ seven
+def loopNine : Nat := succ loopEight
+def loopVisits : Nat -> Nat := natRec (fun (k : Nat) => Nat) six (fun (k m : Nat) => add m loopEight)
+# Collect the row-by-row charge into a constant exit plus k identical
+# increments. Right addition makes the visit count reduce definitionally.
+def loopDelta : Cost := mk loopEight zero zero three zero
+def loopLinear : Nat -> Cost := natRec (fun (k : Nat) => Cost) (mk six zero zero two zero)
+  (fun (k : Nat) (c : Cost) => costAdd c loopDelta)
+def loopRound (c : Cost) : Cost := loopPrefix (costAdd loopALU (costAdd brC c))
+theorem loopPush (a b c d : Cost) (h : Eq Cost b (costAdd d c)) :
+    Eq Cost (costAdd a b) (costAdd (costAdd a d) c) :=
+  @eq_trans Cost (costAdd a b) (costAdd a (costAdd d c)) (costAdd (costAdd a d) c)
+    (@eq_congr Cost Cost b (costAdd d c) (costAdd a) h)
+    (@eq_symm Cost (costAdd (costAdd a d) c) (costAdd a (costAdd d c)) (cost_add_assoc a d c))
+
+theorem loopCollect (c : Cost) : Eq Cost (loopRound c) (costAdd c loopDelta) :=
+  let a := loopALU;
+  let b := brC;
+  let t := fun (x : Cost) => costAdd a (costAdd b x);
+  let u := fun (x : Cost) => costAdd b (costAdd b (t x));
+  let v := fun (x : Cost) => costAdd a (costAdd a (u x));
+  @eq_trans Cost (loopRound c) (costAdd loopDelta c) (costAdd c loopDelta)
+    (loopPush a (costAdd a (v c)) c (costAdd a (v c0))
+      (loopPush a (v c) c (v c0)
+        (loopPush a (costAdd a (u c)) c (costAdd a (u c0))
+          (loopPush a (u c) c (u c0)
+            (loopPush b (costAdd b (t c)) c (costAdd b (t c0))
+              (loopPush b (t c) c (t c0)
+                (loopPush a (costAdd b c) c b (eq_refl (costAdd b c)))))))))
+    (cost_add_comm loopDelta c)
+
+def LoopLinear (k : Nat) : Prop := Eq Cost (loopCharge k) (loopLinear k)
+theorem loopLinearProof : forall (k : Nat), LoopLinear k :=
+  natInd LoopLinear (eq_refl (loopCharge zero))
+    (fun (k : Nat) (ih : LoopLinear k) =>
+      ih (fun (c : Cost) => Eq Cost (loopRound (loopCharge k)) (costAdd c loopDelta)) (loopCollect (loopCharge k)))
+
+# 7 + 8*k visits, 2 + 3*k branches. No loads, stores or flushes.
+def loopPrice (k : Nat) : Cost := costAdd (loopLinear k) loopALU
+theorem loopPriceExact (k : Nat) : Eq Cost (loopBill k) (loopPrice k) :=
+  loopLinearProof k (fun (c : Cost) => Eq Cost (loopBill k) (costAdd c loopALU)) (cost_add_comm loopALU (loopCharge k))
+
+theorem loopVisitCount : forall (k : Nat), Eq Nat (loopVisits k) (cInstr (loopLinear k)) :=
+  natInd (fun (k : Nat) => Eq Nat (loopVisits k) (cInstr (loopLinear k))) (eq_refl six)
+    (fun (k : Nat) (ih : Eq Nat (loopVisits k) (cInstr (loopLinear k))) =>
+      @eq_congr Nat Nat (loopVisits k) (cInstr (loopLinear k)) (fun (n : Nat) => add n loopEight) ih)
+
+def loopSpec : ProgSpec := fun (s : ProgState) =>
+  prOutcome (loopFinal (loopValue s) (loopStart s)) (loopPrice (loopValue s))
+
+theorem loopFor (p : Program)
+    (r0 : forall (s : ProgState), Eq ProgStep (prStep p zero s) (prGo one (loopStart s) loopALU))
+    (r1 : forall (s : ProgState), Eq ProgStep (prStep p one s) (prGo two (loopClear s) loopALU))
+    (r2 : forall (s : ProgState), Eq ProgStep (prStep p two s) (prGo three (loopLeft s) loopALU))
+    (r3 : forall (s : ProgState), Eq ProgStep (prStep p three s) (prGo four (loopRight s) loopALU))
+    (r4 : forall (s : ProgState), Eq ProgStep (prStep p four s) (prGo five (loopSum s) loopALU))
+    (r5 : forall (s : ProgState), Eq ProgStep (prStep p five (loopTest s)) (prGo (pick Nat (loopStop s) seven six) (loopTest s) brC))
+    (r6 : forall (s : ProgState), Eq ProgStep (prStep p six s) (prGo loopEight s brC))
+    (r7 : forall (s : ProgState), Eq ProgStep (prStep p seven s) (prGo (prLen p) s brC))
+    (r8 : forall (s : ProgState), Eq ProgStep (prStep p loopEight s) (prGo loopNine (prSet s zero (prSub (prRead s zero) (prRead s one))) loopALU))
+    (r9 : forall (s : ProgState), Eq ProgStep (prStep p loopNine s) (prGo one s brC)) :
+    forall (s : ProgState), prMeets p s (loopSpec s) :=
+  let LoopRun := fun (n pc : Nat) (s u : ProgState) (c : Cost) =>
+    PwRun (prStep p) n pc s (prLen p) u c;
+  let loopRow0 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n zero one (prLen p) s (loopStart s) u loopALU c (r0 s);
+  let loopRow1 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n one two (prLen p) s (loopClear s) u loopALU c (r1 s);
+  let loopRow2 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n two three (prLen p) s (loopLeft s) u loopALU c (r2 s);
+  let loopRow3 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n three four (prLen p) s (loopRight s) u loopALU c (r3 s);
+  let loopRow4 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n four five (prLen p) s (loopSum s) u loopALU c (r4 s);
+  let loopRow6 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n six loopEight (prLen p) s s u brC c (r6 s);
+  let loopRow7 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n seven (prLen p) (prLen p) s s u brC c (r7 s);
+  let loopRow8 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n loopEight loopNine (prLen p) s (prSet s zero (prSub (prRead s zero) (prRead s one))) u loopALU c (r8 s);
+  let loopRow9 := fun (s : ProgState) (n : Nat) (u : ProgState) (c : Cost) =>
+    pwRunCons (prStep p) n loopNine one (prLen p) s s u brC c (r9 s);
+  let loopCompare := fun (s u : ProgState) (n : Nat) (c : Cost) (b : Bit) (h : Eq Bit (loopStop s) b)
+    (tail : LoopRun n (pick Nat b seven six) (loopTest s) u c) =>
+    let a := costAdd brC c;
+    let d := costAdd loopALU a;
+    let e := costAdd loopALU d;
+    loopRow1 s (add n four) u (costAdd loopALU e)
+      (loopRow2 (loopClear s) (add n three) u e
+        (loopRow3 (loopLeft (loopClear s)) (add n two) u d
+          (loopRow4 (loopRight (loopLeft (loopClear s))) (succ n) u a
+            (pwRunCons (prStep p) n five (pick Nat b seven six) (prLen p) (loopTest s) (loopTest s) u brC c
+              (@eq_trans ProgStep (prStep p five (loopTest s))
+              (prGo (pick Nat (loopStop s) seven six) (loopTest s) brC)
+              (prGo (pick Nat b seven six) (loopTest s) brC) (r5 s)
+              (@eq_congr Bit ProgStep (loopStop s) b (fun (x : Bit) => prGo (pick Nat x seven six) (loopTest s) brC) h)) tail))));
+  let LoopClaim := fun (k : Nat) => forall (s : ProgState), LoopCount k s ->
+    LoopRun (loopVisits k) one s (loopFinal k s) (loopCharge k);
+  let loopBase :=
+    fun (s : ProgState) (h : LoopCount zero s) =>
+      loopCompare s (loopTest s) one (costAdd brC c0) yes h
+        (loopRow7 (loopTest s) zero (loopTest s) c0 (eq_refl (prGo (prLen p) (loopTest s) c0)));
+  let loopMore := fun (k : Nat) (ih : LoopClaim k) =>
+    fun (s : ProgState) (h : LoopCount (succ k) s) =>
+      let u := loopFinal k (loopNext s);
+      let n := loopVisits k;
+      let c := loopCharge k;
+      let d := costAdd brC c;
+      let e := costAdd loopALU d;
+      h (LoopRun (add n loopEight) one s u (loopCharge (succ k)))
+        (fun (test : Eq Bit (loopStop s) no) (rest : LoopCount k (loopNext s)) =>
+          loopCompare s u (add n three) (costAdd brC e) no test
+            (loopRow6 (loopTest s) (add n two) u e
+              (loopRow8 (loopTest s) (succ n) u d
+                (loopRow9 (loopNext s) n u c (ih (loopNext s) rest)))));
+  let loopExact := fun (k : Nat) (s : ProgState) (h : LoopCount k (loopStart s)) =>
+    loopRow0 s (loopVisits k) (loopFinal k (loopStart s)) (loopCharge k)
+      (natInd LoopClaim loopBase loopMore k (loopStart s) h);
+  let loopMeetsCount := fun (k : Nat) (s : ProgState) (h : LoopCount k (loopStart s)) =>
+    let u := loopFinal k (loopStart s);
+    loopVisitCount k (fun (n : Nat) => Eq ProgStep (prWalk p (succ n) zero s) (prGo (prLen p) u (loopPrice k)))
+      (loopPriceExact k (fun (c : Cost) => Eq ProgStep (prWalk p (succ (loopVisits k)) zero s) (prGo (prLen p) u c))
+        (loopExact k s h));
+  fun (s : ProgState) => loopMeetsCount (loopValue s) s (loopCountExact s)
+
+theorem loopMeets : Satisfies loopSpec @image :=
+  let p := prDecode @image;
+  loopFor p
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo one (loopStart s) loopALU))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo two (loopClear s) loopALU))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo three (loopLeft s) loopALU))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo four (loopRight s) loopALU))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo five (loopSum s) loopALU))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo (pick Nat (loopStop s) seven six) (loopTest s) brC))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo loopEight s brC))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo (prLen p) s brC))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo loopNine (prSet s zero (prSub (prRead s zero) (prRead s one))) loopALU))
+    (fun (s : ProgState) => @eq_refl ProgStep (prGo one s brC))

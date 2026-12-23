@@ -1,0 +1,71 @@
+import ProgramBase
+
+# bootstrap/homes.form: r0..r26. Restrict conversion even in unselected
+# arms: the same field can be a full binary immediate in a different row.
+def prScIndex : N -> Nat := fun (x : N) => val (lowK five x)
+def prScReg : N -> Bit := fun (x : N) =>
+  andB (leb (nlen (prTrim x)) five) (leb (prScIndex x) (add (mul five five) one))
+def prScGuard : Bit -> ProgStep -> ProgStep := fun (ok : Bit) (t : ProgStep) => pick ProgStep ok t prStuck
+
+# bootstrap/linux.form: at most 524288 row words, four per instruction.
+# Reject negative zero and backward underflow even on fall-through.
+def prScLimit : N := shlK (succ (mul four four)) (n1 nz)
+def prScBranch : Nat -> ProgState -> Bit -> N -> N -> ProgStep :=
+  fun (pc : Nat) (s : ProgState) (take : Bit) (sign mag : N) =>
+  let fits := orB (leb (nlen (prTrim mag)) (succ (mul four four))) (neq mag prScLimit);
+  let k := val (pick N fits (prTrim mag) nz);
+  let forward := neq sign nz;
+  let back := andB (neq sign (n1 nz)) (andB (notB (isZero k)) (leb k pc));
+  prScGuard (andB fits (pick Bit forward yes back))
+    (prGo (pick Nat take (pick Nat forward (add pc k) (natSub pc k)) (succ pc)) s brC)
+
+# Byte addresses into little-endian word RAM. Natural alignment means the
+# selected slice never straddles words. Preserve both neighboring slices.
+def prScSlice : Nat -> Nat -> N -> N -> N := fun (off bits : Nat) (old src : N) =>
+  let endBit := add off bits;
+  nadd (lowK off old) (nadd (shlK off (lowK bits src)) (shlK endBit (shrK endBit old)))
+def prScSmall : Nat -> ProgState -> Bit -> Nat -> Nat -> N -> ProgStep :=
+  fun (pc : Nat) (s : ProgState) (load : Bit) (d a : Nat) (w : N) =>
+  let byte := neq w nz;
+  let half := neq w (n1 nz);
+  let k := pick SW byte b1 (pick SW half b2 b4);
+  let align := pick Nat byte zero (pick Nat half one two);
+  let bits := mul (succ seven) (pick Nat byte one (pick Nat half two four));
+  let addr := prRead s (pick Nat load a d);
+  let key := shrK three addr;
+  let off := mul (succ seven) (val (lowK three addr));
+  let old := prLoad s key;
+  prScGuard (pick Bit byte yes (pick Bit half yes (neq w c2)))
+    (prScGuard (neq (lowK align addr) nz)
+      (pick ProgStep load
+        (prGo (succ pc) (prSet s d (lowK bits (shrK off old))) (bcost (ldw k d a)))
+        (prGo (succ pc) (prStore s key (prScSlice off bits old (prRead s a))) (bcost (stw k d a)))))
+
+def prScPair : Nat -> ProgState -> N -> Nat -> Nat -> N -> ProgStep :=
+  fun (pc : Nat) (s : ProgState) (op : N) (d a : Nat) (b : N) =>
+  let j := prScIndex b;
+  let x := prRead s a;
+  let y := prRead s j;
+  let next := succ pc;
+  pick ProgStep (neq op (n1 nz)) (prScGuard (prScReg b) (prGo next (prSet s d (prAdd x y)) (bcost (iadd d a j))))
+  (pick ProgStep (neq op c2) (prScGuard (prScReg b) (prGo next (prSet s d (prSub x y)) (bcost (isub d a j))))
+  (pick ProgStep (neq op (n1 (n1 nz))) (prScGuard (neq b nz) (prGo next (prSet s d (prLoad s x)) (bcost (ld d a))))
+  (pick ProgStep (neq op (n0 c2)) (prScGuard (neq b nz) (prGo next (prStore s (prRead s d) x) (bcost (st d a))))
+  (pick ProgStep (neq op (n0 (n0 c2))) (prScSmall pc s yes d a b)
+  (pick ProgStep (neq op (n1 (n0 c2))) (prScSmall pc s no d a b) prStuck)))))
+
+def prScalar : Nat -> ProgRow -> ProgState -> ProgStep := fun (pc : Nat) (r : ProgRow) (s : ProgState) =>
+  let op := prOp r;
+  let d := prD r;
+  let a := prA r;
+  let b := prB r;
+  let i := prScIndex d;
+  pick ProgStep (neq op (n1 c2))
+    (prScGuard (andB (neq d nz) (andB (neq a nz) (neq b nz))) (prGo (succ pc) s (bcost fence)))
+  (pick ProgStep (neq op (n1 (n1 (n1 nz)))) (prScGuard (neq b nz) (prScBranch pc s yes d a))
+  (prScGuard (prScReg d)
+    (pick ProgStep (neq op nz)
+      (prScGuard (andB (neq b nz) (leb (nlen (prTrim a)) pr64))
+        (prGo (succ pc) (prSet s i a) (bcost (li i zero))))
+    (pick ProgStep (neq op (n0 (n1 (n1 nz)))) (prScBranch pc s (neq (prRead s i) nz) a b)
+      (prScGuard (prScReg a) (prScPair pc s op i (prScIndex a) b))))))

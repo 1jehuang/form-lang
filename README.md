@@ -9,7 +9,7 @@
 
 **Write low-level code. Prove what it does and what it costs.**
 
-[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.4.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
+[Quickstart](#quickstart) · [Download](https://github.com/1jehuang/form-lang/releases/tag/v0.5.0) · [Language](docs/FORM-LANGUAGE.md) · [Compiler](docs/FORM-COMPILER.md) · [Proofs](docs/FORM-MATH.md) · [Form Kernel](#run-linux-programs-in-form-kernel) · [Website](https://jcode.sh/form-lang)
 
 </div>
 
@@ -47,6 +47,16 @@ For example, a [loop](FormLang/SnapshotClients.form#L60-L93) checks twice whethe
 
 **Form 0.5.0 requires a linked proof for executable input by default.** An unrelated theorem won’t do. A proof can inspect the normalized source (`@source`), Form instructions (`@image`) or RISC-V payload bytes (`@payload`) [from the current build](docs/FORM-COMPILER.md#image-reflection). The [quickstart](#quickstart) shows how swapping two operands preserves the answer but breaks a proof about the instruction.
 
+You can specify **the result without writing a price**. In
+[ResultSum](FormLang/ResultSum.form), the proof says what the complete
+state should be after `result = x + y`. Form uses the actual lowered
+instructions for both the [proof](docs/FORM-LANGUAGE.md#executable-semantics)
+and the [static work report](docs/FORM-HOST.md#inspect-work-without-running-a-program).
+If the price is also a requirement, [ProgramSum](FormLang/ProgramSum.form)
+shows how to prove it. [Target costs](docs/MACHINE-PROOFS.md#costed-program-transfer)
+are separate: the same two Form instructions can cost 16 or 38 x86-64
+instructions depending on [register placement](docs/FORM-HOST.md#sysv-leaf-objects).
+
 ### State what you still trust
 
 The [snapshot model](docs/FORM-MATH.md#snapshot-cost) charges nothing for testing a condition. On a real processor, checking whether the registers are ready might cost more than the two instructions you save. That’s why the [assumptions travel with the proof](docs/FORM-MATH.md#transfer-a-cost-claim). A safety guarantee shouldn’t depend on a timing estimate.
@@ -62,25 +72,43 @@ These are ways of working with Form, not four mandatory compiler stages.
 | **1 · Assembly** | Choose instructions directly, for a whole program or an inline block. | [Form ISA records](docs/FORM-COMPILER.md#checked-sys), [assembly notation](FormLang/Asm.lean) and target-specific `machine` code with explicit trust boundaries. |
 | **0 · Super** | Search for better implementations of a specification. | [Search experiments](experiments/levenshtein/). GPU-accelerated superoptimization is a design goal, not a required or trusted compiler pass. |
 
-**A release certifies the final bytes, not how they were written.** Native and Assembly face the same [universal release gates](docs/RUNTIME-RELEASE.md#review-obligations): exact specification scope, functional correctness, memory safety, boundary and resource accounting, Pareto optimality, zero-cost safety and, when required, minimum modeled runtime. In-scope adapters count. A search result or a benchmark cannot replace a proof.
+**A release certifies the final bytes, not how they were written.** Every spec requires [a proof that those bytes implement its architecture](docs/RUNTIME-RELEASE.md#architecture-correspondence). On each enabled input, execution must be possible and every completed execution must meet the specified transition. This applies to artifacts from any repository, including foreign code and in-scope adapters.
+
+Native and Assembly face the same [additional gates](docs/RUNTIME-RELEASE.md#review-obligations): exact specification scope, functional correctness, memory safety, boundary and resource accounting, Pareto optimality, zero-cost safety and, when required, minimum modeled runtime. A search result or a benchmark cannot replace a proof.
 
 An ordinary build checks its source proofs. **Certified publication also requires an approved spec and a proof about the actual bytes.** A release spec fixes the task, allowed environments, competitors and costs. This checkout’s [registry](config/runtime-policies.json) covers seven exact images under six specs: the toy copy, [wrapping addition in either operand order and doubling](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), an [RV64 copy payload](FormLang/ReleaseCopy.form), and [inline and callable AVX2 updates](docs/LEVENSHTEIN-RELEASE.md). These are component certificates, not approvals of a processor or an entire application.
 
 ## Quickstart
 
-This private checkout builds an unpublished **Form 0.5.0**, including the runtime arena ABI for [SysV objects](docs/FORM-HOST.md#sysv-leaf-objects). Try `./form --check examples/dialogue.form` to check a proof about a [branching protocol indexed by its start and end states](docs/FORM-LANGUAGE.md#indexed-church-data). The published kit below has the same proof requirement but not the new proof syntax or `--base arg3`. Its compiler digest differs from this checkout.
 
 On **Linux x86-64**, the compiler runs directly from the development kit or a trusted checkout. You don’t need Lean, Python or a system compiler to check your first proof.
 
-**Development kit:** Download the [Form 0.4.0 archive](https://github.com/1jehuang/form-lang/releases/download/v0.4.0/form-0.4.0-linux-x86_64.tar.gz) and [SHA256SUMS](https://github.com/1jehuang/form-lang/releases/download/v0.4.0/SHA256SUMS) into a fresh directory. Verify the checksum before unpacking:
+**Development kit:** Download the [Form 0.5.0 archive](https://github.com/1jehuang/form-lang/releases/download/v0.5.0/form-0.5.0-linux-x86_64.tar.gz) and [SHA256SUMS](https://github.com/1jehuang/form-lang/releases/download/v0.5.0/SHA256SUMS) into a fresh directory. Verify the checksum before unpacking:
 
 ```sh
-sha256sum -c SHA256SUMS && tar -xzf form-0.4.0-linux-x86_64.tar.gz
+sha256sum -c SHA256SUMS && tar -xzf form-0.5.0-linux-x86_64.tar.gz
 cd form-linux-x86_64
 ./form --version
 ```
 
 **Full checkout:** For Form Kernel and the Lean reference proofs, use this repository instead. From its root, run `sha256sum -c bootstrap/form.sha256` and `./form --version`. Checksums detect changed files, not who published them. See [release scope and reproducibility](docs/FORM-HOST.md#language-version-and-release).
+
+### Inspect the work before running the program
+
+```sh
+./form --cost FormLang/ResultSum.form
+./form --cost FormLang/ResultLoop.form
+./form --cost --object leaf --return 6 --homes 6:rax,7:r10 FormLang/ProgramLeaf.form
+./form --cost --object leaf --return 6 --homes stack FormLang/ProgramLeaf.form
+```
+
+The first program costs one Form instruction. For a countdown from input
+`n` the second costs **7 + 8n instructions and 2 + 3n branches**. Neither
+program has a handwritten resource contract. The [optional exact-price
+proof](FormLang/ProgramLoopCost.form) checks that formula for every input.
+The two object reports include ABI work and stack traffic. Counts describe
+successful paths, not elapsed time. For more complex control flow Form can
+show ranges or per-row costs instead of claiming a finite bound.
 
 ### Check a proof
 
@@ -153,7 +181,7 @@ cmp "$d/native.bin" "$d/assembly.bin"
 
 The last command checks the [Form proof](FormLang/SysRelease.form): portable Sys and assembly can produce the same set of releasable artifacts under the same translation and contract. In the [worked ADD model](docs/RUNTIME-RELEASE.md#one-add-two-surfaces), either operand order is optimal and needs a proof for its own bytes. **Doing the same addition twice is correct but fails the model’s optimality test**: it takes an extra instruction and twice the space.
 
-To certify both programs in **this checkout**, run the following in the same shell. The ZIPs match because they certify the same bytes. The 0.4.0 download predates these additional specs.
+To certify both programs, run the following in the same shell. The ZIPs match because they certify the same bytes.
 
 ```sh
 PATH='' ./form --build examples/image.form "$d/sum.zip" \

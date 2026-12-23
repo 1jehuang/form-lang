@@ -23,6 +23,14 @@ requires a declaration. For executable input, ordinary modes (including
 - For Sys or `registers`, prove the last instruction’s destination with
   `by affine`. With `--object --return`, prove every returned register
   and make sure the program writes at least one of them.
+- For a full-state guarantee, use `Returns expected @image` (import
+  `ProgramResult` first). This computes the price rather than asking you
+  to supply one. For loops, `Finishes expected @image` (import `ProgramTotal`)
+  lets you prove a finite run for each input without a visit bound. To
+  guarantee a particular price too, use `Satisfies spec @image` (import
+  `Program`). In each case define the result or specification before the
+  theorem, use the literal type with no earlier program quotes, and give
+  an axiom-free proof. The compiler authenticates the interpreter.
 - For the whole Form ISA image, follow `examples/image.form`. Use the first
   actual `@image` in a theorem of the literal shape
   `forall (P : I -> Prop), P expected -> P @image`, where `I` and `expected`
@@ -49,10 +57,38 @@ against a saved copy of the ISA and call options, even with the opt-out.
 These checks reject mismatches before replacing a file. They are not proofs
 of the checkers, the CPU, or the assembler and linker used after `--assembly`.
 
+## What does this program cost?
+
+Run these in the unpacked directory. They check the program and inspect
+its lowered instructions without running it or creating an executable.
+
+```sh
+./form --cost FormLang/ResultSum.form
+./form --cost FormLang/ResultBranch.form
+./form --cost FormLang/ResultLoop.form
+./form --cost --kind elf FormLang/ResultLoop.form
+./form --cost --object leaf --return 6 --homes 6:rax,7:r10 FormLang/ProgramLeaf.form
+./form --cost --object leaf --return 6 --homes stack FormLang/ProgramLeaf.form
+```
+
+The sum costs one Form instruction. The branch shows a separate count for
+zero and nonzero inputs. The countdown costs `7+8*n` instructions and
+`2+3*n` branches where `n` is the initial value of r0. None requires a
+handwritten charge. To check a proof of that exact formula on all inputs,
+run `./form --check FormLang/ProgramLoopCost.form`. The corresponding
+fixed-price sum is `FormLang/ProgramSum.form`.
+
+These are **successful path counts, not clock cycles**. Logical loads and
+stores count words for vector transfers; byte counts show transfer widths.
+Scalar RV64 counts include the final ECALL but not boot or trap handling.
+The two x86-64 reports show 16 versus 38 instructions, including entry and
+return. Some programs yield only bounds or equations in the number of
+visits. A per-visit charge does not prove termination. For a checked system,
+`--cost` reports local instructions per visit; add callees separately. Raw
+machine interfaces are unpriced. The report is not a release certificate.
+
 ## Language version and release
 
-This guide covers the unpublished local kit. The private `v0.4.0` release
-has the same proof defaults but not the new syntax or `--base arg3`.
 
 Beside `form-0.5.0-linux-x86_64.tar.gz`, run `sha256sum -c SHA256SUMS`
 before unpacking. This checks integrity, not authenticity. In the kit,
@@ -196,8 +232,10 @@ PATH='' ./form --package KIT.sha256 ../repacked.tar.gz
 ```
 
 Compare the first output with `KIT.sha256` before continuing. The second
-checks the original inventory, reads back the archive, then rebuilds and
-audits an extracted copy. Unchanged inputs give byte-identical archives.
+checks the original inventory, reads back the archive and checks every
+registered policy against its architecture in the extracted copy. It then
+rebuilds and audits the kit. Unchanged inputs give byte-identical archives.
+This checks the development distribution, not a runtime release of the compiler.
 `REVISION` is the SHA-256 of the manifest, not a Git ID or signature.
 Neither generated file is in the manifest. See `LICENSE` for terms.
 
@@ -207,9 +245,11 @@ Native Form and assembly face the same release checks on the final bytes.
 Run `PATH='' ./form --check FormLang/SysRelease.form` to check the proof
 for portable Sys and assembly without Lean.
 
-A successful build does not authorize a release. The publisher requires
-an approved release spec and a proof for the exact artifact, with no
-`--unverified` option.
+A successful build does not authorize a release. For every repository the
+publisher requires a registered spec and a proof that the **exact artifact**
+implements its architecture. Check for `checked sealedArchitecture by term`
+and a successful exit. There is no `--unverified` option. If publication
+fails, do not use a ZIP left over from a previous run.
 
 Compile a wrapping 64-bit sum. These two paths use the same final-byte
 check and produce identical certificates. The kit ships sources rather
@@ -224,6 +264,8 @@ PATH='' ./form --publish sum.bin replay.zip \
 PATH='' ./form --check-release sum.bin --spec form-isa/add-u64/v1
 ```
 
+`addArch` requires the right sum on every initial register triple. The
+same-size doubling program is distinguishable when the inputs are 0 and 1.
 The spec prices executed ADD records, **not CPU cycles**. It covers
 packed Form ISA records, not a function obtained by compiling them for
 another CPU. Swapping the operands needs `ReleaseAdd.swapLiteral`. A

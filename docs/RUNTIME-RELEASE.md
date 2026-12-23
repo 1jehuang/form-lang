@@ -8,8 +8,8 @@ that particular bytes meet the spec. Approval is a separate decision:
 `--spec KEY` selects an entry in the reviewed registry, not an arbitrary proof.
 
 This checkout approves **six specs and seven exact images** in the
-[registry](../config/runtime-policies.json). The 0.4.0 kit predates the new
-entries. A successful development build, search or benchmark is not approval.
+[registry](../config/runtime-policies.json). A static work report, successful
+development build, search or benchmark is not approval.
 
 | `--spec` | `--certificate` | Exactly what is priced |
 | --- | --- | --- |
@@ -52,6 +52,49 @@ portable code and final bytes, well-formed Sys and assembly have the same
 set of releasable images. Sys can emit any well-formed ISA list with
 `asm`; compiling well-formed Sys produces such a list. This is not a theorem
 about arbitrary `machine` strings, loaders or native CPUs.
+
+## Architecture correspondence
+
+The [system procedure check](FORM-LANGUAGE.md#checking-a-system-against-an-architecture)
+and the release check answer different questions. `--architecture` can
+pin the source model used to build a system. It is not a release option.
+`--build` and `--publish` take the architecture from the reviewed spec and
+check the final bytes, including when a different tool produced them.
+
+Every [release judgment](../FormLang/Release.form) contains
+`RImplements arch bytes`. The registered `architecture` fixes the input and
+output types, enabled inputs, allowed transitions and execution model. Only
+the execution relation takes the artifact as an argument. The proof must:
+
+1. Produce a completed execution of these bytes for **each** enabled input.
+2. Show that **every** completed execution on those inputs satisfies the
+   transition, including whatever memory and register observations it specifies.
+3. Exhibit an enabled input with a forbidden output and an equal-length
+   string of octets for which no completion on that input is acceptable.
+   The alternative can fail to decode. This excludes an empty domain, an
+   accept-all transition and an execution model that ignores byte values.
+
+For example, on `r0 = 0, r1 = 1, r2 = 0`, both operand orders of ADD give
+one but doubling `r0` gives zero. The two legal programs have the same size.
+The [general receipt proof](../FormLang/ReleaseArchitectureControls.form)
+recovers a successful run and a same-size change that prevents that result
+without assuming a particular architecture or cost policy.
+
+The proof is about the reviewed semantics, not the name of the architecture.
+For RV64 the execution witness includes the fetched payload and a path to
+the terminal instruction. For AVX2 it includes a decode of the exact bytes
+and the resulting inline register state or call exit. Reviewers must still
+check the decoder, enabled domain, observations and environmental assumptions
+against the intended system. Existence of a completion does not by itself
+rule out other diverging executions in a nondeterministic model.
+
+**From another repository**, use the trusted Form checkout as the working
+directory and pass absolute paths for the candidate and output. Alternatively,
+call its `scripts/release-runtime.py` or `scripts/build.sh` from the producer's
+directory. Both forward to the same host. Only promote a ZIP after the command
+succeeds. A previous ZIP is deliberately left in place on refusal. A local
+build, an independent packaging job or a component proof does not certify a
+different artifact. There is no repository exemption or architecture opt-out.
 
 ## One ADD, two surfaces
 
@@ -135,7 +178,10 @@ PATH='' ./form --publish "$d/candidate.bin" "$d/copy.zip" \
 
 The [original publisher](../bootstrap/publish.form) checks the complete
 candidate snapshot, proof sources, comparator, registry and checker pin.
-Its ZIP contains eight Form proof sources and the comparator alongside
+It checks `sealedArchitecture` at the literal `01 00` against `demoArch`
+in the same sealed job, including on the legacy certificate route. The
+assertion is appended only to the checker's copy of the root. Its ZIP
+contains the eight original Form proof sources and the comparator alongside
 the artifact, registry, manifest and checker digest. The toy accepts only
 `01 00`; its archive has a 1 MiB ceiling. See [the toy proof](#why-only-one-toy-copy-passes).
 
@@ -167,14 +213,19 @@ is a fallback or an approval route for new specs.
 ## Registering a native spec
 
 1. Specify the task, worlds, reference view, safety and cost model. Prove
-   [the obligations below](#review-obligations) in Form. Expose a predicate
-   such as `addSpec : RBytes -> Prop`, a theorem `addSpecApproval : RApproval addSpec RTrue`
+   [architecture correspondence](#architecture-correspondence) and
+   [the obligations below](#review-obligations) in Form. Expose a fixed
+   `addArch : RArchitecture`, a predicate such as `addSpec : RBytes -> Prop`,
+   a theorem `addSpecApproval : RApproval addSpec addArch RTrue`
    (or `RFalse` if minimum runtime is not required), and a theorem for each
    exact byte list in the same module. An approval must imply **all** of
    `Released`, not merely a successful parse or plausible cost.
-2. Record the qualified `policy` (for example `ReleaseAdd.addSpec`), nonblank
+2. Record the qualified `policy` (for example `ReleaseAdd.addSpec`), the
+   `architecture` identifier (`addArch`, visible from that module), nonblank
    `scope`, nonempty `metrics` and `assumptions` lists, and boolean `runtime` in
-   the [registry](../config/runtime-policies.json). The `proofs` list maps
+   the [registry](../config/runtime-policies.json). Use one ASCII identifier
+   starting with a letter, up to 80 letters, digits or underscores. The
+   architecture is required even for `runtime: false`. The `proofs` list maps
    each unique candidate SHA-256 to `Module.theorem`. The `inputs` list pins
    the exact transitive Form import closure, including the module itself,
    sorted by module stem. Each string is 64 lowercase hexadecimal digits,
@@ -185,6 +236,9 @@ is a fallback or an approval route for new specs.
    establish that a model describes the intended problem. Commit the reviewed
    inputs and registry together. Pin the registry SHA-256 and this revision
    at keys 188 and 577 of [host.txt](../bootstrap/host.txt), respectively.
+   The host also pins `Release`, `ReleaseMemory`, `ReleaseData` and
+   `ReleaseSeal` independently (keys 185–187 and 480). Updating only a
+   policy's closure must not change the meaning of approval or its bytes.
    Rebuild and verify the host and checker pin; rerun the full matrix including
    the toy, replay and mutation tests. Changing only a JSON file is insufficient.
    [check-release-inputs.py](../scripts/check-release-inputs.py) checks the
@@ -194,10 +248,12 @@ At publication, the [registry reader](../bootstrap/registry.form) uses the
 pinned snapshot, not `config/review/` or a caller-supplied policy. The
 [publisher](../bootstrap/contract.form) encodes **each candidate octet** as
 a term in `FormLang/Witness.form`. The digest selects the proof; it does not
-supply its conclusion. `sealedSpec` checks the runtime requirement in both
-directions. `sealedImage` checks the selected theorem against those exact
-bytes. `admitted` pairs them, and [rReceipt](../FormLang/ReleaseSeal.form)
-derives the full release judgment. Imports are resolved only from the
+supply its conclusion. `sealedSpec` checks the exact architecture and runtime
+setting. `sealedImage` checks the selected theorem against the literal bytes.
+`admitted` pairs them in a receipt indexed by the same architecture, runtime
+and bytes. [rReceiptImplements](../FormLang/ReleaseSeal.form) derives the final
+`sealedArchitecture : RImplements arch sealedBytes` before either evidence
+or publication can be written. Imports are resolved only from the
 pinned snapshot. The ZIP carries that snapshot, the generated witness,
 `artifact.bin`, `manifest.json`, registry and `bootstrap/form.sha256`. The
 recorded revision is the reviewed proof input revision, **not** live HEAD.
@@ -259,7 +315,10 @@ Git history for the pinned revision, GNU binutils and QEMU RV64. The gate
 reproduces all seven certificate ZIPs byte for byte from their extracted
 contents and an independently pinned checker, without tools on `PATH`.
 It also checks both ADD surfaces, the non-toy witnesses, changed compiler
-output and wrong proof, runtime and metadata controls.
+output and wrong proof, runtime, architecture and metadata controls. The
+[re-seal tests](../scripts/test-release-seal.py) also give altered inputs
+fresh hashes, substitute a bytes-blind decoder, swap valid architectures
+and check that refusal preserves the previous output.
 Private test registries and rebuilt hosts are confined to temporary
 folders. No external prover is needed. For AVX2 hardware observations run
 [the native example tests](LEVENSHTEIN-RELEASE.md#build-and-check) separately.

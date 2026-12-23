@@ -1,0 +1,192 @@
+import NativeLiteralStack
+import NativeLiteralOutput
+
+# Port of FormLang/Stage2/NativeLiteralBase.lean: the signed-12 and signed-32
+# base cases of the literal emitter, with output and stack frames. Names carry
+# an nlb prefix. Ported: short_case (nlb_short), upper_case (nlb_upper),
+# base_run (nlb_base_run).
+# Lean expand/top/next/low are NativeLiteralExpandDef nleExpandG/nleTopG/
+# nleNext/nleLowG in the emitter spelling (nlbExpand, nlbTop, nlbNext,
+# nlbLow), with Lean's rounding nlpRounded. NativeLiteralExpand instantiates
+# the same nleExpandG in the RV64 spelling. Lean's baseCase is the emitted
+# block nlBaseCaseS (nlb_code). The words are NativeLiteralOutput nloW/nloAL.
+# Stronger than Lean: short_case only needs x < 4096 (Lean: x < 2048).
+
+def nlbLow : Bit -> Nat -> Nat := nleLowG nl4096
+def nlbTop : Bit -> Nat -> Nat := nleTopG nl2p20 nlpRounded
+def nlbNext : Bit -> Nat -> Nat := nleNext nlpRounded
+def nlb2p31 : Nat := pow2 (add nc20 nEleven)
+def nlbExpand : Nat -> Bit -> Nat -> Nat -> NList := nleExpandG nc2048 nlb2p31 (nloW nl0x13 nc20) (nloW nl0x37 nTwelve) (fun (d : Nat) => nloW nl0xc01013 nc15 d d) nloAL nl0x1b nl0x13 nlbLow nlbTop nlbNext
+def nlbBig : Nat -> Bit -> Nat -> Nat -> NList := fun (d : Nat) (neg : Bit) (k x : Nat) => nleApp (nlbExpand d neg k (nlbNext neg x)) (cons (nloW nl0xc01013 nc15 d d) (nloAL d nl0x13 (nlbLow neg x)))
+def nlbHi : Nat -> Bit -> Nat -> Nat -> NList := fun (d : Nat) (neg : Bit) (k x : Nat) => pick NList (leb (succ x) nlb2p31) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) (nlbBig d neg k x)
+
+# The blocks of the emitted base case (Lean baseCase).
+def nlbTbG : Nat -> Stmt := fun (n : Nat) => sseq (sbasic (li eight n)) (sbasic (isub nc13 eight nc13))
+def nlbTG : Nat -> Stmt := fun (n : Nat) => sifz three sskip (nlbTbG n)
+def nlbTb : Stmt := nlbTbG nl2p20
+def nlbT : Stmt := nlbTG nl2p20
+def nlbUp : Stmt := sseq nlDivideS (sseq nlDigitS (sseq nlbT nloUpper))
+def nlbP : Stmt := sseq (sbasic (li six zero)) (sbasic (iadd six six five))
+def nlbSh : Stmt := sseq nlbP (sseq nlDigitS (emitChunkStmt nloShortC))
+theorem nlb_code : Eq Stmt nlBaseCaseS (sseq (sbasic (li eight nc2048)) (sseq (sbasic (isub eight eight five)) (sifz eight nlbUp nlbSh))) := eq_refl nlBaseCaseS
+
+# Unfolding expand one level.
+theorem nlb_e1 (d : Nat) (neg : Bit) (k x : Nat) (h : Lt x nc2048) : Eq NList (nlbExpand d neg (succ k) x) (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil) :=
+  pick_t NList (leb (succ x) nc2048) (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil) (nlbHi d neg k x) h
+theorem nlb_e2 (d : Nat) (neg : Bit) (k x : Nat) (h1 : Same (leb (succ x) nc2048) no) (h2 : Lt x nlb2p31) : Eq NList (nlbExpand d neg (succ k) x) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) :=
+  @eq_trans NList (nlbExpand d neg (succ k) x) (nlbHi d neg k x) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) (pick_f NList (leb (succ x) nc2048) (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil) (nlbHi d neg k x) h1) (pick_t NList (leb (succ x) nlb2p31) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) (nlbBig d neg k x) h2)
+theorem nlb_e3 (d : Nat) (neg : Bit) (k x : Nat) (h1 : Same (leb (succ x) nc2048) no) (h2 : Same (leb (succ x) nlb2p31) no) : Eq NList (nlbExpand d neg (succ k) x) (nlbBig d neg k x) :=
+  @eq_trans NList (nlbExpand d neg (succ k) x) (nlbHi d neg k x) (nlbBig d neg k x) (pick_f NList (leb (succ x) nc2048) (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil) (nlbHi d neg k x) h1) (pick_f NList (leb (succ x) nlb2p31) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) (nlbBig d neg k x) h2)
+
+# Arithmetic of the branch test 2048 - x.
+theorem nlb_z (A x : Nat) (z : Eq Nat (natSub A x) zero) : Same (leb (succ x) A) no :=
+  bit_cases (leb (succ x) A) (Same (leb (succ x) A) no)
+    (fun (hy : Same (leb (succ x) A) yes) => not_lt_le x A hy (rw_le A (add (natSub A x) x) A x (eq_refl A) (@eq_trans Nat (add (natSub A x) x) (add zero x) x (@eq_congr Nat Nat (natSub A x) zero (fun (y : Nat) => add y x) z) (zero_add x)) (le_sub_add A x)) (Same (leb (succ x) A) no))
+    (fun (hn : Same (leb (succ x) A) no) => hn)
+theorem nlb_nz (A x : Nat) (nz : Not (Eq Nat (natSub A x) zero)) : Lt x A :=
+  lt_or_le x A (Lt x A) (fun (h : Lt x A) => h) (fun (h : Le A x) => nz (sub_eq_zero x A h) (Lt x A))
+theorem nlb_lt4096 (x : Nat) (h : Lt x nc2048) : Lt x nl4096 :=
+  le_trans (succ x) nc2048 nl4096 h (rw_le nc2048 (add nc2048 nc2048) nc2048 nl4096 (eq_refl nc2048) (@eq_symm Nat nl4096 (add nc2048 nc2048) nlp_4096) (le_add_r nc2048 nc2048))
+theorem nlb_63 (x : Nat) (h : Lt x nlb2p31) : Lt x nlP63 :=
+  le_trans (succ x) nlb2p31 nlP63 h (rw_le nlb2p31 (pow2 (add (add nc20 nEleven) (add nc20 nTwelve))) nlb2p31 nlP63 (eq_refl nlb2p31) (@eq_symm Nat nlP63 (pow2 (succ nc62)) nlp_p63) (pow2_mono (add nc20 nEleven) (add nc20 nTwelve)))
+theorem nlb_m (x r : Nat) (inp : Eq Nat r x) (hs : Lt x nl4096) : Eq Nat (add zero r) (natMod x nl4096) :=
+  @eq_trans Nat (add zero r) x (natMod x nl4096) (@eq_trans Nat (add zero r) r x (zero_add r) inp) (@eq_symm Nat (natMod x nl4096) x (@and_right (Eq Nat (natDiv x nl4096) zero) (Eq Nat (natMod x nl4096) x) (mod_small x nl4096 hs)))
+
+theorem nlb_4095 : Eq Nat nc4095 (pred nl4096) := eq_refl nc4095
+theorem nlb_ly (x : Nat) : Eq Nat (natSub nc4095 (natMod x nl4096)) (nlbLow yes x) :=
+  @eq_trans Nat (natSub nc4095 (natMod x nl4096)) (natSub (pred nl4096) (natMod x nl4096)) (nlbLow yes x) (@eq_congr Nat Nat nc4095 (pred nl4096) (fun (c : Nat) => natSub c (natMod x nl4096)) nlb_4095) (eq_refl (nlbLow yes x))
+theorem nlb_lv (r x : Nat) (e : Eq Nat r (natMod x nl4096)) : Eq Nat (natSub nc4095 r) (nlbLow yes x) :=
+  @eq_trans Nat (natSub nc4095 r) (natSub nc4095 (natMod x nl4096)) (nlbLow yes x) (@eq_congr Nat Nat r (natMod x nl4096) (fun (z : Nat) => natSub nc4095 z) e) (nlb_ly x)
+theorem nlb_sw_yes (d x r v : Nat) (ev : Eq Nat v (natSub nc4095 (add zero r))) (inp : Eq Nat r x) (hs : Lt x nl4096) : Eq NList (cons (nloW nl0x13 nc20 d v) nil) (cons (nloW nl0x13 nc20 d (nlbLow yes x)) nil) :=
+  @eq_congr Nat NList v (nlbLow yes x) (fun (z : Nat) => cons (nloW nl0x13 nc20 d z) nil) (@eq_trans Nat v (natSub nc4095 (add zero r)) (nlbLow yes x) ev (nlb_lv (add zero r) x (nlb_m x r inp hs)))
+theorem nlb_sw_no (d x r v : Nat) (ev : Eq Nat v (add zero r)) (inp : Eq Nat r x) (hs : Lt x nl4096) : Eq NList (cons (nloW nl0x13 nc20 d v) nil) (cons (nloW nl0x13 nc20 d (nlbLow no x)) nil) :=
+  @eq_congr Nat NList v (nlbLow no x) (fun (z : Nat) => cons (nloW nl0x13 nc20 d z) nil) (@eq_trans Nat v (add zero r) (natMod x nl4096) ev (nlb_m x r inp hs))
+theorem nlb_al_yes (d x r v : Nat) (ev : Eq Nat v (natSub nc4095 r)) (e : Eq Nat r (natMod x nl4096)) : Eq NList (nloAL d nl0x1b v) (nloAL d nl0x1b (nlbLow yes x)) :=
+  @eq_congr Nat NList v (nlbLow yes x) (nloAL d nl0x1b) (@eq_trans Nat v (natSub nc4095 r) (nlbLow yes x) ev (nlb_lv r x e))
+theorem nlb_al_no (d x r v : Nat) (ev : Eq Nat v r) (e : Eq Nat r (natMod x nl4096)) : Eq NList (nloAL d nl0x1b v) (nloAL d nl0x1b (nlbLow no x)) :=
+  @eq_congr Nat NList v (nlbLow no x) (nloAL d nl0x1b) (@eq_trans Nat v r (natMod x nl4096) ev e)
+theorem nlb_twg (n d x r v : Nat) (ev : Eq Nat v (natSub n r)) (e : Eq Nat r (nlpRounded x)) : Eq Nat (nloW nl0x37 nTwelve d v) (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) :=
+  @eq_congr Nat Nat v (nleTopG n nlpRounded yes x) (nloW nl0x37 nTwelve d) (@eq_trans Nat v (natSub n r) (nleTopG n nlpRounded yes x) ev (@eq_trans Nat (natSub n r) (natSub n (nlpRounded x)) (nleTopG n nlpRounded yes x) (@eq_congr Nat Nat r (nlpRounded x) (fun (z : Nat) => natSub n z) e) (eq_refl (nleTopG n nlpRounded yes x))))
+theorem nlb_tw_no (d x r v : Nat) (ev : Eq Nat v r) (e : Eq Nat r (nlpRounded x)) : Eq Nat (nloW nl0x37 nTwelve d v) (nloW nl0x37 nTwelve d (nlbTop no x)) :=
+  @eq_congr Nat Nat v (nlbTop no x) (nloW nl0x37 nTwelve d) (@eq_trans Nat v r (nlbTop no x) ev (@eq_trans Nat r (nlpRounded x) (nlbTop no x) e (eq_refl (nlbTop no x))))
+
+# Register 13 after the top correction, through a numeral-generic copy of the
+# block so the checker never unfolds 2^20.
+theorem nlb_tbg (n : Nat) (t : MSt) : Eq Nat (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) nc13) (natSub n (sregs t nc13)) := eq_refl (natSub n (sregs t nc13))
+
+# Frame helpers.
+theorem nlb_dig (w : MSt) (z : Bit) (hz : Eq Bit (isZero (sregs w three)) z) : Eq MSt (fmRun nlDigitS w) (pick MSt z w (fmRun nlsD w)) :=
+  @eq_subst Bit (isZero (sregs w three)) z (fun (y : Bit) => Eq MSt (fmRun nlDigitS w) (pick MSt y w (fmRun nlsD w))) hz (eq_refl (fmRun nlDigitS w))
+theorem nlb_topg (n : Nat) (w : MSt) (z : Bit) (hz : Eq Bit (isZero (sregs w three)) z) : Eq MSt (fmRun (nlbTG n) w) (pick MSt z w (fmRun (nlbTbG n) w)) :=
+  @eq_subst Bit (isZero (sregs w three)) z (fun (y : Bit) => Eq MSt (fmRun (nlbTG n) w) (pick MSt y w (fmRun (nlbTbG n) w))) hz (eq_refl (fmRun (nlbTG n) w))
+theorem nlb_at (a : Stmt) (m n : MSt) (Q : MSt -> Prop) (e : Eq MSt m n) (h : Runs a n Q) : Runs a m Q :=
+  @eq_subst MSt n m (fun (y : MSt) => Runs a y Q) (@eq_symm MSt m n e) h
+theorem nlb_w0 (s v : MSt) (hm : Eq Heap (smem v) (smem s)) (h2 : Eq Nat (sregs v two) (sregs s two)) : NlsWrote s nil v :=
+  @and_intro (Eq Heap (smem v) (writeWords (smem s) (sregs s two) nil)) (Eq Nat (sregs v two) (add (sregs s two) (nrWLen nil))) hm h2
+theorem nlb_fix (d : Nat) (xs : NList) (s v t : MSt) (ws ws2 : NList) (w0 : NlsWrote s nil v) (e : Eq NList ws ws2) (h : NloLP d xs v ws t) : NloLP d xs s ws2 t :=
+  nlo_lp_elim d xs v ws t (NloLP d xs s ws2 t) h (fun (w : NlsWrote v ws t) (kt : NlsStack d xs t) =>
+    @and_intro (NlsWrote s ws2 t) (NlsStack d xs t) (nlo_wrote_eq s t ws ws2 e (nls_wrote_trans s v t nil ws w0 w)) kt)
+theorem nlb_c2 (a b : Nat) (l m : NList) (e : Eq Nat a b) (f : Eq NList l m) : Eq NList (cons a l) (cons b m) :=
+  @eq_subst NList l m (fun (y : NList) => Eq NList (cons a l) (cons b y)) f (@eq_congr Nat NList a b (fun (z : Nat) => cons z l) e)
+
+theorem nlb_tbk (n d : Nat) (xs : NList) (s t : MSt) (k : NlsStack d xs s) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (h20 : Eq Nat (sregs t nc20) (sregs s nc20)) : NlsStack d xs (fmRun (nlbTbG n) (fmRun nlsD t)) :=
+  nlo_stack_frame d xs s (fmRun (nlbTbG n) (fmRun nlsD t)) h4 h18 h19 h20 k
+theorem nlb_tbw (n : Nat) (s t : MSt) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) : NlsWrote s nil (fmRun (nlbTbG n) (fmRun nlsD t)) := nlb_w0 s (fmRun (nlbTbG n) (fmRun nlsD t)) hm h2
+
+# Lean short_case.
+def NlbSh : Nat -> Nat -> NList -> MSt -> Bit -> Prop := fun (d x : Nat) (xs : NList) (s : MSt) (neg : Bit) =>
+  Eq Bit (isZero (sregs s three)) (pick Bit neg no yes) -> Runs nlbSh s (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil))
+theorem nlb_sh_y (d x : Nat) (xs : NList) (s : MSt) (k : NlsStack d xs s) (inp : Eq Nat (sregs s five) x) (hs : Lt x nl4096) : NlbSh d x xs s yes :=
+  (fun (sg : Eq Bit (isZero (sregs s three)) (pick Bit yes no yes)) => @nld_pre nlbP (sseq nlDigitS (emitChunkStmt nloShortC)) s (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow yes x)) nil)) (eq_refl yes)
+      (@nld_pre nlDigitS (emitChunkStmt nloShortC) (fmRun nlbP s) (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow yes x)) nil)) (eq_refl yes)
+        (nlb_at (emitChunkStmt nloShortC) (fmRun nlDigitS (fmRun nlbP s)) (fmRun nlsD (fmRun nlbP s)) (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow yes x)) nil)) (nlb_dig (fmRun nlbP s) (pick Bit yes no yes) sg)
+          (nlo_mono (emitChunkStmt nloShortC) (fmRun nlsD (fmRun nlbP s)) (NloLP d xs (fmRun nlsD (fmRun nlbP s)) (cons (nloW nl0x13 nc20 d (sregs (fmRun nlsD (fmRun nlbP s)) six)) nil)) (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow yes x)) nil)) (nlo_short_run d xs (fmRun nlsD (fmRun nlbP s)) (nlo_stack_frame d xs s (fmRun nlsD (fmRun nlbP s)) (eq_refl (sregs s four)) (eq_refl (sregs s nc18)) (eq_refl (sregs s nc19)) (eq_refl (sregs s nc20)) k))
+            (fun (t : MSt) => nlb_fix d xs s (fmRun nlsD (fmRun nlbP s)) t (cons (nloW nl0x13 nc20 d (sregs (fmRun nlsD (fmRun nlbP s)) six)) nil) (cons (nloW nl0x13 nc20 d (nlbLow yes x)) nil) (nlb_w0 s (fmRun nlsD (fmRun nlbP s)) (eq_refl (smem s)) (eq_refl (sregs s two)))
+              (nlb_sw_yes d x (sregs s five) (sregs (fmRun nlsD (fmRun nlbP s)) six) (eq_refl (natSub nc4095 (add zero (sregs s five)))) inp hs))))))
+theorem nlb_sh_n (d x : Nat) (xs : NList) (s : MSt) (k : NlsStack d xs s) (inp : Eq Nat (sregs s five) x) (hs : Lt x nl4096) : NlbSh d x xs s no :=
+  (fun (sg : Eq Bit (isZero (sregs s three)) (pick Bit no no yes)) => @nld_pre nlbP (sseq nlDigitS (emitChunkStmt nloShortC)) s (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow no x)) nil)) (eq_refl yes)
+      (@nld_pre nlDigitS (emitChunkStmt nloShortC) (fmRun nlbP s) (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow no x)) nil)) (eq_refl yes)
+        (nlb_at (emitChunkStmt nloShortC) (fmRun nlDigitS (fmRun nlbP s)) (fmRun nlbP s) (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow no x)) nil)) (nlb_dig (fmRun nlbP s) (pick Bit no no yes) sg)
+          (nlo_mono (emitChunkStmt nloShortC) (fmRun nlbP s) (NloLP d xs (fmRun nlbP s) (cons (nloW nl0x13 nc20 d (sregs (fmRun nlbP s) six)) nil)) (NloLP d xs s (cons (nloW nl0x13 nc20 d (nlbLow no x)) nil)) (nlo_short_run d xs (fmRun nlbP s) (nlo_stack_frame d xs s (fmRun nlbP s) (eq_refl (sregs s four)) (eq_refl (sregs s nc18)) (eq_refl (sregs s nc19)) (eq_refl (sregs s nc20)) k))
+            (fun (t : MSt) => nlb_fix d xs s (fmRun nlbP s) t (cons (nloW nl0x13 nc20 d (sregs (fmRun nlbP s) six)) nil) (cons (nloW nl0x13 nc20 d (nlbLow no x)) nil) (nlb_w0 s (fmRun nlbP s) (eq_refl (smem s)) (eq_refl (sregs s two)))
+              (nlb_sw_no d x (sregs s five) (sregs (fmRun nlbP s) six) (eq_refl (add zero (sregs s five))) inp hs))))))
+theorem nlb_short (d x : Nat) (xs : NList) (s : MSt) (k : NlsStack d xs s) (inp : Eq Nat (sregs s five) x) (hs : Lt x nl4096) : forall (neg : Bit), NlbSh d x xs s neg :=
+  bitInd (NlbSh d x xs s) (nlb_sh_y d x xs s k inp hs) (nlb_sh_n d x xs s k inp hs)
+
+# Lean upper_case, after the divide block.
+def NlbUtG : Nat -> Nat -> Nat -> NList -> MSt -> MSt -> Bit -> Prop := fun (n d x : Nat) (xs : NList) (s t : MSt) (neg : Bit) =>
+  Eq Bit (isZero (sregs t three)) (pick Bit neg no yes) -> Runs (sseq nlDigitS (sseq (nlbTG n) nloUpper)) t (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nleTopG n nlpRounded neg x)) (nloAL d nl0x1b (nlbLow neg x))))
+def NlbUt : Nat -> Nat -> NList -> MSt -> MSt -> Bit -> Prop := NlbUtG nl2p20
+theorem nlb_ut_yg (n : Nat) (d x : Nat) (xs : NList) (s t : MSt) (k : NlsStack d xs s) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (h20 : Eq Nat (sregs t nc20) (sregs s nc20)) (E13 : Eq Nat (sregs t nc13) (nlpRounded x)) (E6 : Eq Nat (sregs t six) (natMod x nl4096)) : NlbUtG n d x xs s t yes :=
+  (fun (sg : Eq Bit (isZero (sregs t three)) (pick Bit yes no yes)) => @nld_pre nlDigitS (sseq (nlbTG n) nloUpper) t (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) (nloAL d nl0x1b (nlbLow yes x)))) (eq_refl yes)
+      (nlb_at (sseq (nlbTG n) nloUpper) (fmRun nlDigitS t) (fmRun nlsD t) (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) (nloAL d nl0x1b (nlbLow yes x)))) (nlb_dig t (pick Bit yes no yes) sg)
+        (@nld_pre (nlbTG n) nloUpper (fmRun nlsD t) (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) (nloAL d nl0x1b (nlbLow yes x)))) (eq_refl yes)
+          (nlb_at nloUpper (fmRun (nlbTG n) (fmRun nlsD t)) (fmRun (nlbTbG n) (fmRun nlsD t)) (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) (nloAL d nl0x1b (nlbLow yes x)))) (nlb_topg n (fmRun nlsD t) (pick Bit yes no yes) sg)
+            (nlo_mono nloUpper (fmRun (nlbTbG n) (fmRun nlsD t)) (NloLP d xs (fmRun (nlbTbG n) (fmRun nlsD t)) (cons (nloW nl0x37 nTwelve d (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) nc13)) (nloAL d nl0x1b (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) six)))) (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) (nloAL d nl0x1b (nlbLow yes x)))) (nlo_upper_run d xs (fmRun (nlbTbG n) (fmRun nlsD t)) (nlb_tbk n d xs s t k h4 h18 h19 h20))
+              (fun (u : MSt) => nlb_fix d xs s (fmRun (nlbTbG n) (fmRun nlsD t)) u (cons (nloW nl0x37 nTwelve d (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) nc13)) (nloAL d nl0x1b (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) six))) (cons (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) (nloAL d nl0x1b (nlbLow yes x))) (nlb_tbw n s t hm h2)
+                (nlb_c2 (nloW nl0x37 nTwelve d (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) nc13)) (nloW nl0x37 nTwelve d (nleTopG n nlpRounded yes x)) (nloAL d nl0x1b (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) six)) (nloAL d nl0x1b (nlbLow yes x))
+                  (nlb_twg n d x (sregs t nc13) (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) nc13) (nlb_tbg n t) E13)
+                  (nlb_al_yes d x (sregs t six) (sregs (fmRun (nlbTbG n) (fmRun nlsD t)) six) (eq_refl (natSub nc4095 (sregs t six))) E6))))))))
+theorem nlb_ut_y (d x : Nat) (xs : NList) (s t : MSt) (k : NlsStack d xs s) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (h20 : Eq Nat (sregs t nc20) (sregs s nc20)) (E13 : Eq Nat (sregs t nc13) (nlpRounded x)) (E6 : Eq Nat (sregs t six) (natMod x nl4096)) : NlbUt d x xs s t yes := nlb_ut_yg nl2p20 d x xs s t k hm h2 h4 h18 h19 h20 E13 E6
+theorem nlb_ut_n (d x : Nat) (xs : NList) (s t : MSt) (k : NlsStack d xs s) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (h20 : Eq Nat (sregs t nc20) (sregs s nc20)) (E13 : Eq Nat (sregs t nc13) (nlpRounded x)) (E6 : Eq Nat (sregs t six) (natMod x nl4096)) : NlbUt d x xs s t no :=
+  (fun (sg : Eq Bit (isZero (sregs t three)) (pick Bit no no yes)) => @nld_pre nlDigitS (sseq nlbT nloUpper) t (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop no x)) (nloAL d nl0x1b (nlbLow no x)))) (eq_refl yes)
+      (nlb_at (sseq nlbT nloUpper) (fmRun nlDigitS t) t (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop no x)) (nloAL d nl0x1b (nlbLow no x)))) (nlb_dig t (pick Bit no no yes) sg)
+        (@nld_pre nlbT nloUpper t (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop no x)) (nloAL d nl0x1b (nlbLow no x)))) (eq_refl yes)
+          (nlb_at nloUpper (fmRun nlbT t) t (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop no x)) (nloAL d nl0x1b (nlbLow no x)))) (nlb_topg nl2p20 t (pick Bit no no yes) sg)
+            (nlo_mono nloUpper t (NloLP d xs t (cons (nloW nl0x37 nTwelve d (sregs t nc13)) (nloAL d nl0x1b (sregs t six)))) (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop no x)) (nloAL d nl0x1b (nlbLow no x)))) (nlo_upper_run d xs t (nlo_stack_frame d xs s t h4 h18 h19 h20 k))
+              (fun (u : MSt) => nlb_fix d xs s t u (cons (nloW nl0x37 nTwelve d (sregs t nc13)) (nloAL d nl0x1b (sregs t six))) (cons (nloW nl0x37 nTwelve d (nlbTop no x)) (nloAL d nl0x1b (nlbLow no x))) (nlb_w0 s t hm h2)
+                (nlb_c2 (nloW nl0x37 nTwelve d (sregs t nc13)) (nloW nl0x37 nTwelve d (nlbTop no x)) (nloAL d nl0x1b (sregs t six)) (nloAL d nl0x1b (nlbLow no x))
+                  (nlb_tw_no d x (sregs t nc13) (sregs t nc13) (eq_refl (sregs t nc13)) E13)
+                  (nlb_al_no d x (sregs t six) (sregs t six) (eq_refl (sregs t six)) E6))))))))
+theorem nlb_ut (d x : Nat) (xs : NList) (s t : MSt) (k : NlsStack d xs s) (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (h20 : Eq Nat (sregs t nc20) (sregs s nc20)) (E13 : Eq Nat (sregs t nc13) (nlpRounded x)) (E6 : Eq Nat (sregs t six) (natMod x nl4096)) : forall (neg : Bit), NlbUt d x xs s t neg :=
+  bitInd (NlbUt d x xs s t) (nlb_ut_y d x xs s t k hm h2 h4 h18 h19 h20 E13 E6) (nlb_ut_n d x xs s t k hm h2 h4 h18 h19 h20 E13 E6)
+theorem nlb_upper (d x : Nat) (xs : NList) (s : MSt) (k : NlsStack d xs s) (inp : Eq Nat (sregs s five) x) (hx : Lt x nlP63) (neg : Bit) (sg : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) :
+    Runs nlbUp s (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x)))) :=
+  @runs_seq nlDivideS (sseq nlDigitS (sseq nlbT nloUpper)) s (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x)))) (NldRes s) (nld_divide_run s (@eq_subst Nat x (sregs s five) (fun (z : Nat) => Lt z nlP63) (@eq_symm Nat (sregs s five) x inp) hx))
+    (fun (t : MSt) (r : NldRes s t) => nls_res_elim s t r (Runs (sseq nlDigitS (sseq nlbT nloUpper)) t (NloLP d xs s (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x)))))
+      (fun (hm : Eq Heap (smem t) (smem s)) (h2 : Eq Nat (sregs t two) (sregs s two)) (h3 : Eq Nat (sregs t three) (sregs s three)) (h4 : Eq Nat (sregs t four) (sregs s four)) (h5 : Eq Nat (sregs t five) (sregs s five)) (h18 : Eq Nat (sregs t nc18) (sregs s nc18)) (h19 : Eq Nat (sregs t nc19) (sregs s nc19)) (h20 : Eq Nat (sregs t nc20) (sregs s nc20)) (e13 : Eq Nat (sregs t nc13) (nlpRounded (sregs s five))) (e6 : Eq Nat (sregs t six) (natMod (sregs s five) nl4096)) =>
+        nlb_ut d x xs s t k hm h2 h4 h18 h19 h20
+          (@eq_trans Nat (sregs t nc13) (nlpRounded (sregs s five)) (nlpRounded x) e13 (@eq_congr Nat Nat (sregs s five) x nlpRounded inp))
+          (@eq_trans Nat (sregs t six) (natMod (sregs s five) nl4096) (natMod x nl4096) e6 (@eq_congr Nat Nat (sregs s five) x (fun (z : Nat) => natMod z nl4096) inp))
+          neg (@eq_trans Bit (isZero (sregs t three)) (isZero (sregs s three)) (pick Bit neg no yes) (@eq_congr Nat Bit (sregs t three) (sregs s three) isZero h3) sg)))
+
+# Projections of Lean Ready.
+theorem nlb_rk (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) : NlsStack d xs s :=
+  st (NlsStack d xs s) (fun (a : NlsStack d xs s) (b : And (Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (And (Eq Nat (sregs s five) x) (Eq Nat (sregs s nc17) (natSub x nl2p31m)))) => a)
+theorem nlb_rs (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes) :=
+  nls_ready_elim d neg x xs s st (Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (fun (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (rc : Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (rl : Le (nrWLen xs) three) (sg : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (inp : Eq Nat (sregs s five) x) (tst : Eq Nat (sregs s nc17) (natSub x nl2p31m)) => sg)
+theorem nlb_ri (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) : Eq Nat (sregs s five) x :=
+  nls_ready_elim d neg x xs s st (Eq Nat (sregs s five) x) (fun (rd : Eq Nat (add five (sregs s four)) d) (ra : Eq Nat (sregs s nc18) (nlsSlot xs)) (rb : Eq Nat (sregs s nc19) (nlsSlot (nlsTl xs))) (rc : Eq Nat (sregs s nc20) (nlsSlot (nlsTl (nlsTl xs)))) (rl : Le (nrWLen xs) three) (sg : Eq Bit (isZero (sregs s three)) (pick Bit neg no yes)) (inp : Eq Nat (sregs s five) x) (tst : Eq Nat (sregs s nc17) (natSub x nl2p31m)) => inp)
+
+# Lean base_run. The prefix li/sub is numeral-generic (nlbUG) so the checker
+# never unfolds 2048 while framing.
+def nlbUG : Nat -> MSt -> MSt := fun (n : Nat) (s : MSt) => execB (isub eight eight five) (execB (li eight n) s)
+def nlbU : MSt -> MSt := nlbUG nc2048
+theorem nlb_uk (n d : Nat) (xs : NList) (s : MSt) (k : NlsStack d xs s) : NlsStack d xs (nlbUG n s) := nlo_stack_frame d xs s (nlbUG n s) (eq_refl (sregs s four)) (eq_refl (sregs s nc18)) (eq_refl (sregs s nc19)) (eq_refl (sregs s nc20)) k
+theorem nlb_uw (n : Nat) (s : MSt) : NlsWrote s nil (nlbUG n s) := nlb_w0 s (nlbUG n s) (eq_refl (smem s)) (eq_refl (sregs s two))
+theorem nlb_u5 (n : Nat) (s : MSt) : Eq Nat (sregs (nlbUG n s) five) (sregs s five) := eq_refl (sregs s five)
+theorem nlb_u3 (n : Nat) (s : MSt) : Eq Nat (sregs (nlbUG n s) three) (sregs s three) := eq_refl (sregs s three)
+theorem nlb_u8 (n : Nat) (s : MSt) : Eq Nat (sregs (nlbUG n s) eight) (natSub n (sregs s five)) := eq_refl (natSub n (sregs s five))
+theorem nlb_ux (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) : Eq Nat (sregs (nlbU s) five) x := @eq_trans Nat (sregs (nlbU s) five) (sregs s five) x (nlb_u5 nc2048 s) (nlb_ri d neg x xs s st)
+theorem nlb_us (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) : Eq Bit (isZero (sregs (nlbU s) three)) (pick Bit neg no yes) :=
+  @eq_trans Bit (isZero (sregs (nlbU s) three)) (isZero (sregs s three)) (pick Bit neg no yes) (@eq_congr Nat Bit (sregs (nlbU s) three) (sregs s three) isZero (nlb_u3 nc2048 s)) (nlb_rs d neg x xs s st)
+theorem nlb_u8x (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) : Eq Nat (sregs (nlbU s) eight) (natSub nc2048 x) :=
+  @eq_trans Nat (sregs (nlbU s) eight) (natSub nc2048 (sregs s five)) (natSub nc2048 x) (nlb_u8 nc2048 s) (@eq_congr Nat Nat (sregs s five) x (fun (y : Nat) => natSub nc2048 y) (nlb_ri d neg x xs s st))
+theorem nlb_base_run (d : Nat) (neg : Bit) (x : Nat) (xs : NList) (s : MSt) (st : NlsReady d neg x xs s) (hx : Lt x nlb2p31) (k : Nat) :
+    Runs nlBaseCaseS s (NloLP d xs s (nlbExpand d neg (succ k) x)) :=
+  @nld_pre (sbasic (li eight nc2048)) (sseq (sbasic (isub eight eight five)) (sifz eight nlbUp nlbSh)) s (NloLP d xs s (nlbExpand d neg (succ k) x)) (eq_refl yes)
+    (@nld_pre (sbasic (isub eight eight five)) (sifz eight nlbUp nlbSh) (execB (li eight nc2048) s) (NloLP d xs s (nlbExpand d neg (succ k) x)) (eq_refl yes)
+      (nlo_ifz eight nlbUp nlbSh (nlbU s) (NloLP d xs s (nlbExpand d neg (succ k) x))
+        (fun (z : Eq Nat (sregs (nlbU s) eight) zero) => nlo_mono nlbUp (nlbU s) (NloLP d xs (nlbU s) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x)))) (NloLP d xs s (nlbExpand d neg (succ k) x))
+          (nlb_upper d x xs (nlbU s) (nlb_uk nc2048 d xs s (nlb_rk d neg x xs s st)) (nlb_ux d neg x xs s st) (nlb_63 x hx) neg (nlb_us d neg x xs s st))
+          (fun (t : MSt) (h : NloLP d xs (nlbU s) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) t) => nlb_fix d xs s (nlbU s) t (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) (nlbExpand d neg (succ k) x) (nlb_uw nc2048 s)
+            (@eq_symm NList (nlbExpand d neg (succ k) x) (cons (nloW nl0x37 nTwelve d (nlbTop neg x)) (nloAL d nl0x1b (nlbLow neg x))) (nlb_e2 d neg k x (nlb_z nc2048 x (@eq_trans Nat (natSub nc2048 x) (sregs (nlbU s) eight) zero (@eq_symm Nat (sregs (nlbU s) eight) (natSub nc2048 x) (nlb_u8x d neg x xs s st)) z)) hx)) h))
+        (fun (nz : Not (Eq Nat (sregs (nlbU s) eight) zero)) => nlo_mono nlbSh (nlbU s) (NloLP d xs (nlbU s) (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil)) (NloLP d xs s (nlbExpand d neg (succ k) x))
+          (nlb_short d x xs (nlbU s) (nlb_uk nc2048 d xs s (nlb_rk d neg x xs s st)) (nlb_ux d neg x xs s st) (nlb_lt4096 x (nlb_nz nc2048 x (fun (e : Eq Nat (natSub nc2048 x) zero) => nz (@eq_trans Nat (sregs (nlbU s) eight) (natSub nc2048 x) zero (nlb_u8x d neg x xs s st) e)))) neg (nlb_us d neg x xs s st))
+          (fun (t : MSt) (h : NloLP d xs (nlbU s) (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil) t) => nlb_fix d xs s (nlbU s) t (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil) (nlbExpand d neg (succ k) x) (nlb_uw nc2048 s)
+            (@eq_symm NList (nlbExpand d neg (succ k) x) (cons (nloW nl0x13 nc20 d (nlbLow neg x)) nil) (nlb_e1 d neg k x (nlb_nz nc2048 x (fun (e : Eq Nat (natSub nc2048 x) zero) => nz (@eq_trans Nat (sregs (nlbU s) eight) (natSub nc2048 x) zero (nlb_u8x d neg x xs s st) e))))) h))))
+
+# Instances: from the zero state (positive, empty stack) the base case runs;
+# one level of expand at 0 is the single short word.
+theorem nlb_ex_base : Runs nlBaseCaseS nlsS0 (NloLP five nil nlsS0 (nlbExpand five no one zero)) := nlb_base_run five no zero nil nlsS0 nls_ex_ready (eq_refl yes) zero
+theorem nlb_ex_e1 : Eq NList (nlbExpand five yes one zero) (cons (nloW nl0x13 nc20 five (nlbLow yes zero)) nil) := nlb_e1 five yes zero zero (eq_refl yes)

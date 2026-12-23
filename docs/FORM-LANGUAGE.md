@@ -8,6 +8,9 @@ including checking and proof export, requires a link to executable input:
 
 * For systems, use [architecture 2](#checking-a-system-against-an-architecture)
   with explicit trust confined to separate modules.
+* For Form ISA programs, [specify the full result](#executable-semantics)
+  with `Returns` or `Finishes`. Add an exact price with `Satisfies` if
+  the price itself must be a checked requirement.
 * For Sys or registers, prove the final value of the last destination with
   `by affine`. With `--object --return`, prove every returned register this
   way and include at least one register the program writes.
@@ -50,6 +53,114 @@ The same sum in [Sys prefix notation](FORM-COMPILER.md#checked-sys) is
 `P 2 0 1`. `L` loads a constant and `S` sequences two statements. See
 [double.form](../examples/double.form). Put declarations after the program,
 one per line. Indent continuations. `#` starts a comment.
+
+## Executable semantics
+
+### Specify the result, derive the work
+
+Check [ResultSum](../FormLang/ResultSum.form) with
+`./form --cost FormLang/ResultSum.form`. Its complete source is:
+
+```text
+import ProgramResult
+
+registers x y result
+result = x + y
+
+def expected (s : ProgState) : ProgState :=
+  prSet s two (prAdd (prRead s zero) (prRead s one))
+
+theorem resultCorrect : Returns expected @image := prStraight (prDerived expected @image)
+```
+
+The assignment is executable. The function `expected` describes the
+**entire final state** for every initial state. The proof sees the
+actual lowered instructions through `@image`. Change `x + y` to `x + x`
+and checking fails. Insert a state-preserving fence before the addition
+and the same proof can still pass, while the report changes from one
+instruction to two instructions and one flush. The [regression](../scripts/test-cost.py)
+also checks that a fixed one-instruction guarantee rejects that edit.
+
+Choose the link according to what you need to prove:
+
+| First dependency | Literal theorem type | Requirement for every input |
+| --- | --- | --- |
+| [ProgramResult](../FormLang/ProgramResult.form) | `Returns expected @image` | Reach the image end in at most the number of rows, with the specified state. Useful for straight-line code and forward branches. |
+| [ProgramTotal](../FormLang/ProgramTotal.form) | `Finishes expected @image` | Reach the same end with the specified state in some finite number of visits. No bound or bill in the statement. |
+| [Program](../FormLang/Program.form) | `Satisfies spec @image` | Reach the end with the stated state **and** exact five-component price. |
+
+`Returns` computes the bill with `prUntil`, then uses `Satisfies` to
+replay it. A failed walk cannot be hidden behind an empty bill: zero
+visits do not reach the end of a nonempty program. [ResultBranch](../FormLang/ResultBranch.form)
+proves the two outcomes by cases. [ResultLoop](../FormLang/ResultLoop.form)
+uses `Finishes` and induction on the input counter, not an assumed trip
+count. [ProgramLoopCost](../FormLang/ProgramLoopCost.form) proves the
+stronger price claim for that same countdown: `7 + 8n` instructions,
+`2 + 3n` branches and no loads, stores or flushes, with `n` the initial
+r0. These proofs reduce symbolic transitions and can take several seconds;
+they don't execute a countdown for sampled inputs.
+
+### Require an exact price
+
+Run `./form --check FormLang/ProgramSum.form` or build it with
+`./form --kind form FormLang/ProgramSum.form sum.bin`. The complete source is:
+
+```text
+import Program
+
+registers x y sum
+sum = x + y
+
+def sumSpec : ProgSpec := fun (s : ProgState) =>
+  prOutcome (prSet s two (prAdd (prRead s zero) (prRead s one))) (mk one zero zero zero zero)
+
+theorem sumCorrect : Satisfies sumSpec @image := prStraight sumSpec
+```
+
+The implementation is the assignment. The specification says to update
+only register 2 with the wrapping sum of registers 0 and 1, and charge one
+instruction. `mk` lists **instructions, loads, stores, branches, flushes**
+in that order. Changing `x + y` to `x + x`, or changing the charge to two,
+breaks the proof. There is no hand-written instruction table to keep in sync.
+
+Form passes its **actual lowered rows**, including scratch registers and
+padding, to [prDecode](../FormLang/ProgramImage.form). This is a *deep embedding*:
+the instructions are data. [Program](../FormLang/Program.form) gives those
+data executable, costed semantics. `Satisfies` means that **for every initial
+state**, starting at row zero, precisely the specified number of visits
+produces the one-past-end PC, the complete specified final state and all five
+costs. A fault, an early stop or running out of visits in a loop does not
+qualify. `prStraight` supplies reflexivity; it works only if the kernel can
+reduce the real walk to the claimed result. It is not an oracle.
+
+* [ProgramBranch](../FormLang/ProgramBranch.form) splits on the zero test.
+  It charges one branch on either path but one or two instructions.
+  Run `./form --eval FormLang/ProgramBranch.form branchTaken` and repeat
+  with `branchFall`. Both evaluate the actual `@image`, not the specification.
+  The result `branchAt pc y cost` shows PC 2 in both cases, with `y` equal
+  to 0 or 1. `branchPastEnd` attempts another visit after the taken jump
+  and reports `branchFault`. These samples illustrate the universal proof;
+  the checker does not trust the output of `--eval`.
+  [ProgramWalkLaws](../FormLang/ProgramWalkLaws.form) proves composition,
+  determinism and both directions between successful runs and finite paths.
+* [ProgramMemory](../FormLang/ProgramMemory.form) changes one word in isolated,
+  sequential RAM. [ProgramWordLaws](../FormLang/ProgramWordLaws.form) covers
+  normalization, wrap, saturation and unchanged locations. Subword accesses
+  use naturally aligned little-endian byte addresses. RAM here is not MMIO.
+* [ProgramBatch](../FormLang/ProgramBatch.form) charges for vector setup and
+  broadcast. Scalar rows 0–9 and compact SIMD rows 16–29 share the same
+  state and walk. A vector transfer counts as one instruction and four
+  word loads or stores. These are Form counts, **not** CPU instructions or
+  cycles; see [native transfer](MACHINE-PROOFS.md#costed-program-transfer).
+
+For ordinary admission, import the corresponding module first, directly or
+through a module that imports it first. Imports are sibling files. Define
+the result or specification **after** that dependency and before the theorem.
+Use the literal type in the table. The first quote must be this `@image`, not an
+earlier `@source`, `@payload` or `@image` in the specification or elsewhere.
+Use no inference or aliases in that type. Form [authenticates the interpreter](FORM-COMPILER.md#image-reflection)
+and requires an axiom-free proof. You still choose the specification; Form
+does not decide whether it describes the right goal for your application.
 
 ## System procedures and byte offsets
 
@@ -226,6 +337,15 @@ apply to the entire profile, even modules unused by the root being checked:
   trusted entries must still require at least one `law`. Its raw primitives
   carry all five effects. A law about layout does not verify their code.
 
+Form generates the comparison from the **implementation it is compiling**.
+For each ordinary procedure it compares the entry and cut bodies with the
+named plans or inline contracts. For each reflected word it checks the named proof against the
+actual function and the specified result. A new source hash cannot discharge
+either comparison. Checking one root validates the profile inventory but
+not the bodies of its peers. A system builder must check every linked root
+against the same pinned profile. These checks enforce the stated models,
+not that their composition satisfies an unstated system-wide property.
+
 The production [builder](../scripts/kernel/Build.form) uses the form
 `--architecture '2:SHA256 Entry Supervisor ...'`. Replace `SHA256` with the
 64 lowercase hex digits of the profile digest and the stem list with the
@@ -326,6 +446,35 @@ handlers. The checker compares the independent plan with the reflected
 procedure segment without a user proof or new axiom. This does not establish
 handler semantics, loop termination or machine behavior.
 
+**Inline contracts and instruction counts (v2).** Instead of declaring a
+named plan, put the independent result expression after a colon. In
+[Model.form](../examples/flow/Model.form) the contract for [Count.form](../examples/flow/Count.form)
+is:
+
+```text
+flow count : j1 x1
+cut count loop x : eq x1 (n 0x3) (ret x1) (j1 (plus x1 (n 0x1)))
+```
+
+Use `flow PROC [GLOBAL ...] : EXPR` and `cut PROC LABEL [SLOT ...] : EXPR`.
+Keep each expression on one line. Use `n` for a literal, `ret` for return,
+`x1` for the first argument or cut slot, `g1` for the first global, `c1`
+for the first callee and `j1` for the first cut. For example, a call with a
+result continuation is `c1 x1 (fun (v : V) => ret v)`.
+
+The compiler generates `ArchSpec_SUFFIX` from the contract and
+`ArchRun_SUFFIX` from the resolved procedure. The latter takes an extra
+handler `t : R -> R` after `V R`, applied once for each instruction emitted
+on the chosen path. Labels and directives do not count. The caller pays
+for call setup, the call and its own spills, not the callee's body.
+`ArchBody_SUFFIX` sets `t` to identity for the `ArchFlow_SUFFIX` comparison.
+The generated definitions precede your proofs, so you can reason directly
+about the charged paths. `countPrice` proves four instructions to reach the
+cut, then seven to return or nine to increment and revisit the cut. Run
+`./form --assembly examples/flow/Count.form count.s`. These are counts of
+the compiler's emitted assembly instructions, not a claim about an external
+assembler, the number of loop iterations or elapsed time.
+
 For example, [Supervisor](../scripts/kernel/Supervisor.form) gives `kPuts`
 a direct read mask but a total mask of `rwadm` because it calls `putByte`.
 The profile record `cut kPuts again Plan_kPuts_again p` makes `p` the input
@@ -363,10 +512,15 @@ result f spec eqn
 
 Run `./form --check A.form --unverified`. Alongside `ArchProc_f` and `ArchLocal_f`, look
 for `ArchResult_f`. It uses the named proof `eqn` to show that `f` agrees
-with `spec` for every input (one to six `W64` arguments). `WSame` compares
-packed words: every property of `wPack (f x)` must hold for `wPack (spec x)`.
-Here both functions return `x`, so `rfl` suffices. This proves a result about
-the reflected definition, not end-to-end correctness of the emitted x86.
+with `spec` for every input (one to six `W64` arguments). The compiler uses
+the word expander's closed type (`ArchWord`) and generates `ArchSplit_a`
+through `ArchSplit_f` and `ArchPack` in roots with `result` obligations.
+Every property of `ArchPack (f x)` must hold for `ArchPack (spec x)`.
+The library's `WSame` and `wPack` give this relation by definition, but
+replacing them with an always-true relation or a constant packer cannot
+weaken the generated goal. Here both functions return `x`, so `rfl` suffices.
+This proves a result about the reflected definition, not end-to-end
+correctness of the emitted x86.
 
 Delete `result f spec eqn` and the check fails even though `eqn` is still
 in the source. The profile must name the witness, and its type must match.

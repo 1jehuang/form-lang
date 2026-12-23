@@ -1,0 +1,558 @@
+import NativePassSel
+import FrontMachineLeaf
+import SysIsaLeaf
+import Native
+import Rv64LowLeaf
+import NativeCompiler
+import TsoBase
+import NativeRuntimeLeaf
+import NatLin
+import KAsm
+import X64Isa
+import NatDivMod
+import NatCompiler
+import NatExecBase
+import IsaCost
+import FrontMachineDef
+import FrontSyntaxLeaf
+import BinNatLeaf
+import FrontSyntaxDef
+
+# Port of FormLang/Stage2/NativePassProof.lean, part 2: exact memory image,
+# its frame and layout, the terminal entry, traversal and the pass run.
+# Generic in the layout constants (Lean finishAt/wrapAt are generic too).
+# Lean At/assemble on records are fmAt/kaAsm. Lean (C.map rvLen).sum is nprSum C.
+
+def nprSum : IList -> Nat := ilistRec (fun (l : IList) => Nat) zero (fun (i : Instr) (t : IList) (r : Nat) => add (rvLen i) r)
+def nprEcallW : Nat := ncHex (cons three (cons seven nil))
+# Lean image: exact memory transformation, including terminal table entry and ECALL.
+def image : IList -> Heap -> Nat -> Nat -> Heap := ilistRec (fun (l : IList) => Heap -> Nat -> Nat -> Heap)
+  (fun (m : Heap) (x p : Nat) => upd (upd m x p) p nprEcallW)
+  (fun (i : Instr) (t : IList) (r : Heap -> Nat -> Nat -> Heap) (m : Heap) (x p : Nat) => r (nppPut m x p i) (succ x) (add p (rvLen i)))
+
+# Lean image_frame. a < x or x + |C| < a is nrFr a x (succ |C|); likewise for p.
+def nprIF : IList -> Prop := fun (C : IList) => forall (m : Heap) (x p a : Nat),
+  nrFr a x (succ (ilen C)) -> nrFr a p (succ (nprSum C)) -> Eq Nat (image C m x p a) (m a)
+theorem npr_fr_p (a p r S : Nat) (h : nrFr a p (succ (add r S))) : nrFr a (add p r) (succ S) :=
+  h (nrFr a (add p r) (succ S))
+    (fun (l : Lt a p) => @or_inl (Lt a (add p r)) (Le (add (add p r) (succ S)) a) (le_trans (succ a) p (add p r) l (le_add_r p r)))
+    (fun (g : Le (add p (succ (add r S))) a) => @or_inr (Lt a (add p r)) (Le (add (add p r) (succ S)) a)
+      (rw_le (succ (add p (add r S))) a (succ (add (add p r) S)) a
+        (@eq_congr Nat Nat (add p (add r S)) (add (add p r) S) succ (@eq_symm Nat (add (add p r) S) (add p (add r S)) (add_assoc p r S))) (eq_refl a) g))
+theorem npr_fr_w (a p r S W : Nat) (hw : Le W r) (h : nrFr a p (succ (add r S))) : nrFr a p W :=
+  h (nrFr a p W) (fun (l : Lt a p) => @or_inl (Lt a p) (Le (add p W) a) l)
+    (fun (g : Le (add p (succ (add r S))) a) => @or_inr (Lt a p) (Le (add p W) a)
+      (le_trans (add p W) (add p (succ (add r S))) a (add_le_add_l W (succ (add r S)) p (le_step W (add r S) (le_trans W r (add r S) hw (le_add_r r S)))) g))
+theorem npr_if_nil : nprIF inil :=
+  fun (m : Heap) (x p a : Nat) (hx : nrFr a x (succ zero)) (hp : nrFr a p (succ zero)) =>
+    @eq_trans Nat (upd (upd m x p) p nprEcallW a) (upd m x p a) (m a) (nr_upd_miss (upd m x p) p nprEcallW a (nr_fr_ne a p zero hp)) (nr_upd_miss m x p a (nr_fr_ne a x zero hx))
+theorem npr_if_cons (i : Instr) (t : IList) (ih : nprIF t) : nprIF (icons i t) :=
+  fun (m : Heap) (x p a : Nat) (hx : nrFr a x (succ (succ (ilen t)))) (hp : nrFr a p (succ (add (rvLen i) (nprSum t)))) =>
+    @eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) a) (nppPut m x p i a) (m a)
+      (ih (nppPut m x p i) (succ x) (add p (rvLen i)) a (nr_fr_step a x (succ (ilen t)) hx) (npr_fr_p a p (rvLen i) (nprSum t) hp))
+      (@eq_trans Nat (writeWords (upd m x p) p (nppEmitted i) a) (upd m x p a) (m a)
+        (writeWords_frame (upd m x p) p (nppEmitted i) a (npr_fr_w a p (rvLen i) (nprSum t) (nrWLen (nppEmitted i)) (emitted_le i) hp))
+        (nr_upd_miss m x p a (nr_fr_ne a x (succ (ilen t)) hx)))
+theorem image_frame : forall (C : IList), nprIF C := ilistInd nprIF npr_if_nil npr_if_cons
+
+# Lean has_record: an encoded record in memory is read back field by field.
+def nprH4 : Heap -> Nat -> Nat -> Nat -> Nat -> Nat -> Prop := fun (m : Heap) (p a b c d : Nat) =>
+  And (Eq Nat (m p) a) (And (Eq Nat (m (add p one)) b) (And (Eq Nat (m (add p two)) c) (Eq Nat (m (add p three)) d)))
+theorem npr_hr4 (m : Heap) (p a b c d : Nat) (h : fmAt m p (kaW4 a b c d)) : nprH4 m p a b c d :=
+  h (nprH4 m p a b c d) (fun (h1 : Eq Nat (m p) a) (r1 : fmAt m (succ p) (cons b (cons c (cons d nil)))) =>
+  r1 (nprH4 m p a b c d) (fun (h2 : Eq Nat (m (succ p)) b) (r2 : fmAt m (succ (succ p)) (cons c (cons d nil))) =>
+  r2 (nprH4 m p a b c d) (fun (h3 : Eq Nat (m (succ (succ p))) c) (r3 : fmAt m (succ (succ (succ p))) (cons d nil)) =>
+  r3 (nprH4 m p a b c d) (fun (h4 : Eq Nat (m (succ (succ (succ p)))) d) (r4 : Truth) =>
+    @and_intro (Eq Nat (m p) a) (And (Eq Nat (m (add p one)) b) (And (Eq Nat (m (add p two)) c) (Eq Nat (m (add p three)) d))) h1
+      (@and_intro (Eq Nat (m (add p one)) b) (And (Eq Nat (m (add p two)) c) (Eq Nat (m (add p three)) d)) h2
+        (@and_intro (Eq Nat (m (add p two)) c) (Eq Nat (m (add p three)) d) h3 h4))))))
+def nprHR : Heap -> Nat -> Instr -> Prop := fun (m : Heap) (p : Nat) (i : Instr) => fmAt m p (kaEnc i) -> HasRecord i m p
+theorem has_record (i : Instr) (m : Heap) (p : Nat) (h : fmAt m p (kaEnc i)) : HasRecord i m p :=
+  instrInd (nprHR m p)
+    (basicInd (fun (b : Basic) => nprHR m p (ib b))
+      (fun (rd n : Nat) (q : fmAt m p (kaEnc (ib (li rd n)))) => npr_hr4 m p zero rd n zero q)
+      (fun (rd a b : Nat) (q : fmAt m p (kaEnc (ib (iadd rd a b)))) => npr_hr4 m p one rd a b q)
+      (fun (rd a b : Nat) (q : fmAt m p (kaEnc (ib (isub rd a b)))) => npr_hr4 m p two rd a b q)
+      (fun (rd a : Nat) (q : fmAt m p (kaEnc (ib (ld rd a)))) => npr_hr4 m p three rd a zero q)
+      (fun (a r : Nat) (q : fmAt m p (kaEnc (ib (st a r)))) => npr_hr4 m p four a r zero q)
+      (fun (q : fmAt m p (kaEnc (ib fence))) => npr_hr4 m p five zero zero zero q)
+      (fun (k : SW) (rd a : Nat) (q : fmAt m p (kaEnc (ib (ldw k rd a)))) => npr_hr4 m p eight rd a (kaSW k) q)
+      (fun (k : SW) (a r : Nat) (q : fmAt m p (kaEnc (ib (stw k a r)))) => npr_hr4 m p (succ eight) a r (kaSW k) q))
+    (fun (r : Nat) (d : Int) (q : fmAt m p (kaEnc (bz r d))) => npr_hr4 m p six r (kaSg d) (kaMg d) q)
+    (fun (d : Int) (q : fmAt m p (kaEnc (jmp d))) => npr_hr4 m p seven (kaSg d) (kaMg d) zero q)
+    i h
+
+# Lean finishAt / EndAt / terminal.
+def finishAt : Nat -> Stmt := fun (table : Nat) =>
+  sifz nTwelve (sseq (sbasic (st nc26 two)) (sseq (emitChunksStmt npEcall)
+    (sseq (sbasic (li nEleven table)) (sbasic (isub nTen nc26 nEleven))))) sskip
+def EndAt : Nat -> IList -> MSt -> MSt -> Prop := fun (table : Nat) (C : IList) (s t : MSt) =>
+  And (Eq Heap (smem t) (image C (smem s) (sregs s nc26) (sregs s two)))
+  (And (Eq Nat (sregs t two) (add (add (sregs s two) (nprSum C)) one))
+  (And (Eq Nat (sregs t nTen) (natSub (add (sregs s nc26) (ilen C)) table)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero))))
+theorem npr_rse (cs : NcCL) (v : MSt) (Q : MSt -> Prop) (q : Q (srun (emitChunksStmt cs) v)) : Runs (emitChunksStmt cs) v Q :=
+  @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (emitChunksStmt cs) v st2 c) (Q st2))) (srun (emitChunksStmt cs) v)
+    (@ex_intro Cost (fun (c : Cost) => And (Eval (emitChunksStmt cs) v (srun (emitChunksStmt cs) v) c) (Q (srun (emitChunksStmt cs) v))) (scost (emitChunksStmt cs))
+      (@and_intro (Eval (emitChunksStmt cs) v (srun (emitChunksStmt cs) v) (scost (emitChunksStmt cs))) (Q (srun (emitChunksStmt cs) v))
+        (straight_eval (emitChunksStmt cs) (emitChunks_straight cs) v) q))
+def nprTV : MSt -> MSt := fun (s : MSt) => execB (st nc26 two) s
+def nprTE : MSt -> MSt := fun (s : MSt) => srun (emitChunksStmt npEcall) (nprTV s)
+def nprTU : Nat -> MSt -> MSt := fun (table : Nat) (s : MSt) => execB (isub nTen nc26 nEleven) (execB (li nEleven table) (nprTE s))
+theorem npr_ec_safe : SafeChunks npEcall := @and_intro Truth Truth truth truth
+theorem npr_ok26 : nrOk nc26 := @and_intro (Eq Bit (beq two nc26) no) (And (Eq Bit (beq seven nc26) no) (And (Eq Bit (beq eight nc26) no) (Eq Bit (beq fmNine nc26) no))) (eq_refl no)
+  (@and_intro (Eq Bit (beq seven nc26) no) (And (Eq Bit (beq eight nc26) no) (Eq Bit (beq fmNine nc26) no)) (eq_refl no) (@and_intro (Eq Bit (beq eight nc26) no) (Eq Bit (beq fmNine nc26) no) (eq_refl no) (eq_refl no)))
+theorem npr_ok12 : nrOk nTwelve := @and_intro (Eq Bit (beq two nTwelve) no) (And (Eq Bit (beq seven nTwelve) no) (And (Eq Bit (beq eight nTwelve) no) (Eq Bit (beq fmNine nTwelve) no))) (eq_refl no)
+  (@and_intro (Eq Bit (beq seven nTwelve) no) (And (Eq Bit (beq eight nTwelve) no) (Eq Bit (beq fmNine nTwelve) no)) (eq_refl no) (@and_intro (Eq Bit (beq eight nTwelve) no) (Eq Bit (beq fmNine nTwelve) no) (eq_refl no) (eq_refl no)))
+theorem npr_te_run (s : MSt) : nrRun npEcall (nprTV s) := emitChunks_run npEcall npr_ec_safe (nprTV s)
+theorem npr_t_enc (s : MSt) : Eq Heap (writeWords (smem (nprTV s)) (sregs (nprTV s) two) (ncEncoded (nprTV s) npEcall)) (image inil (smem s) (sregs s nc26) (sregs s two)) :=
+  eq_refl (image inil (smem s) (sregs s nc26) (sregs s two))
+theorem npr_t_mem (table : Nat) (s : MSt) : Eq Heap (smem (nprTU table s)) (image inil (smem s) (sregs s nc26) (sregs s two)) :=
+  @eq_trans Heap (smem (nprTE s)) (writeWords (smem (nprTV s)) (sregs (nprTV s) two) (ncEncoded (nprTV s) npEcall)) (image inil (smem s) (sregs s nc26) (sregs s two))
+    (nr_rm npEcall (nprTV s) (npr_te_run s)) (npr_t_enc s)
+theorem npr_t_two (table : Nat) (s : MSt) : Eq Nat (sregs (nprTU table s) two) (add (add (sregs s two) (nprSum inil)) one) :=
+  nr_rc npEcall (nprTV s) (npr_te_run s)
+theorem npr_t_ten (table : Nat) (s : MSt) : Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table) :=
+  @eq_congr Nat Nat (sregs (nprTE s) nc26) (sregs s nc26) (fun (x : Nat) => natSub x table) (nr_rf npEcall (nprTV s) (npr_te_run s) nc26 npr_ok26)
+theorem npr_t_12 (table : Nat) (s : MSt) (flag : Eq Nat (sregs s nTwelve) zero) : Eq Nat (sregs (nprTU table s) nTwelve) zero :=
+  @eq_trans Nat (sregs (nprTE s) nTwelve) (sregs s nTwelve) zero (nr_rf npEcall (nprTV s) (npr_te_run s) nTwelve npr_ok12) flag
+def nprFT : Nat -> Stmt := fun (table : Nat) => sseq (sbasic (li nEleven table)) (sbasic (isub nTen nc26 nEleven))
+def nprFE : Nat -> Stmt := fun (table : Nat) => sseq (emitChunksStmt npEcall) (nprFT table)
+theorem npr_t_end (table : Nat) (s : MSt) (flag : Eq Nat (sregs s nTwelve) zero) : EndAt table inil s (nprTU table s) :=
+  @and_intro (Eq Heap (smem (nprTU table s)) (image inil (smem s) (sregs s nc26) (sregs s two)))
+    (And (Eq Nat (sregs (nprTU table s) two) (add (add (sregs s two) (nprSum inil)) one)) (And (Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table)) (And (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero))))
+    (npr_t_mem table s)
+    (@and_intro (Eq Nat (sregs (nprTU table s) two) (add (add (sregs s two) (nprSum inil)) one)) (And (Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table)) (And (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero)))
+      (npr_t_two table s)
+      (@and_intro (Eq Nat (sregs (nprTU table s) nTen) (natSub (add (sregs s nc26) (ilen inil)) table)) (And (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero))
+        (npr_t_ten table s)
+        (@and_intro (Eq Nat (sregs (nprTU table s) nEleven) table) (Eq Nat (sregs (nprTU table s) nTwelve) zero) (eq_refl table) (npr_t_12 table s flag))))
+theorem terminal (table : Nat) (s : MSt) (flag : Eq Nat (sregs s nTwelve) zero) : Runs (finishAt table) s (EndAt table inil s) :=
+  npp_rz nTwelve (sseq (sbasic (st nc26 two)) (nprFE table)) sskip s (EndAt table inil s) flag
+    (npp_rs (sbasic (st nc26 two)) (nprFE table) s (EndAt table inil s)
+      (npp_rb (st nc26 two) s (fun (m : MSt) => Runs (nprFE table) m (EndAt table inil s))
+        (npp_rs (emitChunksStmt npEcall) (nprFT table) (nprTV s) (EndAt table inil s)
+          (npr_rse npEcall (nprTV s) (fun (m : MSt) => Runs (nprFT table) m (EndAt table inil s))
+            (npp_rs (sbasic (li nEleven table)) (sbasic (isub nTen nc26 nEleven)) (nprTE s) (EndAt table inil s)
+              (npp_rb (li nEleven table) (nprTE s) (fun (m : MSt) => Runs (sbasic (isub nTen nc26 nEleven)) m (EndAt table inil s))
+                (npp_rb (isub nTen nc26 nEleven) (execB (li nEleven table) (nprTE s)) (EndAt table inil s) (npr_t_end table s flag))))))))
+
+# Lean assemble_length / encode_length and At_append (split direction).
+def nprEL : Instr -> Prop := fun (i : Instr) => Eq Nat (fsLen (kaEnc i)) four
+theorem npr_enc_len (i : Instr) : nprEL i :=
+  instrInd nprEL
+    (basicInd (fun (b : Basic) => nprEL (ib b)) (fun (rd n : Nat) => eq_refl four) (fun (rd a b : Nat) => eq_refl four) (fun (rd a b : Nat) => eq_refl four)
+      (fun (rd a : Nat) => eq_refl four) (fun (a r : Nat) => eq_refl four) (eq_refl four) (fun (k : SW) (rd a : Nat) => eq_refl four) (fun (k : SW) (a r : Nat) => eq_refl four))
+    (fun (r : Nat) (d : Int) => eq_refl four) (fun (d : Int) => eq_refl four) i
+def nprAL : IList -> Prop := fun (C : IList) => Eq Nat (fsLen (kaAsm C)) (mul four (ilen C))
+theorem assemble_length : forall (C : IList), nprAL C :=
+  ilistInd nprAL (eq_refl zero) (fun (i : Instr) (t : IList) (ih : nprAL t) =>
+    @eq_trans Nat (fsLen (kaApp (kaEnc i) (kaAsm t))) (add (fsLen (kaEnc i)) (fsLen (kaAsm t))) (mul four (succ (ilen t))) (fm_len_app (kaEnc i) (kaAsm t))
+      (@eq_trans Nat (add (fsLen (kaEnc i)) (fsLen (kaAsm t))) (add four (mul four (ilen t))) (mul four (succ (ilen t)))
+        (add_eq2 (fsLen (kaEnc i)) four (fsLen (kaAsm t)) (mul four (ilen t)) (npr_enc_len i) ih) (add_comm four (mul four (ilen t)))))
+def FmAtSpl : NList -> Prop := fun (xs : NList) => forall (m : Nat -> Nat) (a : Nat) (ys : NList), fmAt m a (kaApp xs ys) -> And (fmAt m a xs) (fmAt m (add a (fsLen xs)) ys)
+theorem fm_at_split : forall (xs : NList), FmAtSpl xs :=
+  fsNInd FmAtSpl (fun (m : Nat -> Nat) (a : Nat) (ys : NList) (h : fmAt m a ys) => @and_intro Truth (fmAt m a ys) truth h)
+    (fun (x : Nat) (t : NList) (ih : FmAtSpl t) (m : Nat -> Nat) (a : Nat) (ys : NList) (h : And (Eq Nat (m a) x) (fmAt m (succ a) (kaApp t ys))) =>
+      h (And (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys)) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) (kaApp t ys)) =>
+        ih m (succ a) ys h2 (And (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys)) (fun (l : fmAt m (succ a) t) (r : fmAt m (add (succ a) (fsLen t)) ys) =>
+          @and_intro (fmAt m a (cons x t)) (fmAt m (add a (succ (fsLen t))) ys) (@and_intro (Eq Nat (m a) x) (fmAt m (succ a) t) h1 l)
+            (fm_at_shift m (add (succ a) (fsLen t)) (add a (succ (fsLen t))) ys (succ_add (fsLen t) a) r))))
+# Runs for while loops.
+theorem npr_rwz (r : Nat) (b : Stmt) (s : MSt) (Q : MSt -> Prop) (hz : Eq Nat (sregs s r) zero) (q : Q s) : Runs (swhile r b) s Q :=
+  @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) s st2 c) (Q st2))) s
+    (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) s s c) (Q s)) brC (@and_intro (Eval (swhile r b) s s brC) (Q s) (@eval_w_z r b s hz) q))
+theorem npr_rwnz (r : Nat) (b : Stmt) (s : MSt) (Q : MSt -> Prop) (hz : Not (Eq Nat (sregs s r) zero)) (h : Runs b s (fun (v : MSt) => Runs (swhile r b) v Q)) : Runs (swhile r b) s Q :=
+  h (Runs (swhile r b) s Q) (fun (v : MSt) (x : Ex Cost (fun (c : Cost) => And (Eval b s v c) (Runs (swhile r b) v Q))) =>
+    x (Runs (swhile r b) s Q) (fun (c1 : Cost) (y : And (Eval b s v c1) (Runs (swhile r b) v Q)) =>
+      y (Runs (swhile r b) s Q) (fun (e1 : Eval b s v c1) (rw : Runs (swhile r b) v Q) =>
+        rw (Runs (swhile r b) s Q) (fun (t : MSt) (x2 : Ex Cost (fun (c : Cost) => And (Eval (swhile r b) v t c) (Q t))) =>
+          x2 (Runs (swhile r b) s Q) (fun (c2 : Cost) (y2 : And (Eval (swhile r b) v t c2) (Q t)) =>
+            y2 (Runs (swhile r b) s Q) (fun (e2 : Eval (swhile r b) v t c2) (q : Q t) =>
+              @ex_intro MSt (fun (st2 : MSt) => Ex Cost (fun (c : Cost) => And (Eval (swhile r b) s st2 c) (Q st2))) t
+                (@ex_intro Cost (fun (c : Cost) => And (Eval (swhile r b) s t c) (Q t)) (costAdd (costAdd (costAdd brC c1) brC) c2)
+                  (@and_intro (Eval (swhile r b) s t (costAdd (costAdd (costAdd brC c1) brC) c2)) (Q t) (@eval_w_nz r b s v t c1 c2 hz e1 e2) q))))))))
+
+# BodyPost projections.
+def nprB1 : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => Eq Nat (sregs v one) (add (sregs s one) four)
+def nprB2 : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => Eq Nat (sregs v two) (add (sregs s two) (rvLen i))
+def nprB26 : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => Eq Nat (sregs v nc26) (add (sregs s nc26) one)
+def nprB10 : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => Eq Nat (sregs v nTen) (natSub (sregs s nTen) four)
+def nprB12 : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => Eq Nat (sregs v nTwelve) (sregs s nTwelve)
+def nprBM : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => Eq Heap (smem v) (nppPut (smem s) (sregs s nc26) (sregs s two) i)
+def nprBR : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => And (nprB1 i s v) (And (nprB2 i s v) (And (nprB26 i s v) (And (nprB10 i s v) (nprB12 i s v))))
+theorem npr_bm (i : Instr) (s v : MSt) (h : BodyPost i s v) : nprBM i s v := @and_left (nprBM i s v) (nprBR i s v) h
+theorem npr_br (i : Instr) (s v : MSt) (h : BodyPost i s v) : nprBR i s v := @and_right (nprBM i s v) (nprBR i s v) h
+theorem npr_b1 (i : Instr) (s v : MSt) (h : BodyPost i s v) : nprB1 i s v := @and_left (nprB1 i s v) (And (nprB2 i s v) (And (nprB26 i s v) (And (nprB10 i s v) (nprB12 i s v)))) (npr_br i s v h)
+def nprBR2 : Instr -> MSt -> MSt -> Prop := fun (i : Instr) (s v : MSt) => And (nprB26 i s v) (And (nprB10 i s v) (nprB12 i s v))
+theorem npr_brr (i : Instr) (s v : MSt) (h : BodyPost i s v) : And (nprB2 i s v) (nprBR2 i s v) := @and_right (nprB1 i s v) (And (nprB2 i s v) (nprBR2 i s v)) (npr_br i s v h)
+theorem npr_b2 (i : Instr) (s v : MSt) (h : BodyPost i s v) : nprB2 i s v := @and_left (nprB2 i s v) (nprBR2 i s v) (npr_brr i s v h)
+theorem npr_b26 (i : Instr) (s v : MSt) (h : BodyPost i s v) : nprB26 i s v := @and_left (nprB26 i s v) (And (nprB10 i s v) (nprB12 i s v)) (@and_right (nprB2 i s v) (nprBR2 i s v) (npr_brr i s v h))
+theorem npr_b1012 (i : Instr) (s v : MSt) (h : BodyPost i s v) : And (nprB10 i s v) (nprB12 i s v) := @and_right (nprB26 i s v) (And (nprB10 i s v) (nprB12 i s v)) (@and_right (nprB2 i s v) (nprBR2 i s v) (npr_brr i s v h))
+theorem npr_b10 (i : Instr) (s v : MSt) (h : BodyPost i s v) : nprB10 i s v := @and_left (nprB10 i s v) (nprB12 i s v) (npr_b1012 i s v h)
+theorem npr_b12 (i : Instr) (s v : MSt) (h : BodyPost i s v) : nprB12 i s v := @and_right (nprB10 i s v) (nprB12 i s v) (npr_b1012 i s v h)
+theorem npr_img_eq (t : IList) (m1 m2 : Heap) (x1 x2 p1 p2 : Nat) (em : Eq Heap m1 m2) (ex : Eq Nat x1 x2) (ep : Eq Nat p1 p2) : Eq Heap (image t m1 x1 p1) (image t m2 x2 p2) :=
+  @eq_subst Heap m1 m2 (fun (z : Heap) => Eq Heap (image t m1 x1 p1) (image t z x2 p2)) em
+    (@eq_subst Nat x1 x2 (fun (z : Nat) => Eq Heap (image t m1 x1 p1) (image t m1 z p2)) ex
+      (@eq_subst Nat p1 p2 (fun (z : Nat) => Eq Heap (image t m1 x1 p1) (image t m1 x1 z)) ep (@eq_refl Heap (image t m1 x1 p1))))
+theorem npr_e10 (i : Instr) (n : Nat) (s v : MSt) (bp : BodyPost i s v) : Eq Nat (add (sregs v nc26) n) (add (sregs s nc26) (succ n)) :=
+  @eq_trans Nat (add (sregs v nc26) n) (add (succ (sregs s nc26)) n) (add (sregs s nc26) (succ n))
+    (@eq_congr Nat Nat (sregs v nc26) (succ (sregs s nc26)) (fun (z : Nat) => add z n) (npr_b26 i s v bp)) (succ_add n (sregs s nc26))
+def nprEndR : Nat -> IList -> MSt -> MSt -> Prop := fun (table : Nat) (C : IList) (s t : MSt) =>
+  And (Eq Nat (sregs t two) (add (add (sregs s two) (nprSum C)) one))
+  (And (Eq Nat (sregs t nTen) (natSub (add (sregs s nc26) (ilen C)) table)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero)))
+def nprEndM : IList -> MSt -> MSt -> Prop := fun (C : IList) (s t : MSt) => Eq Heap (smem t) (image C (smem s) (sregs s nc26) (sregs s two))
+def nprEnd2 : Nat -> IList -> MSt -> MSt -> Prop := fun (table : Nat) (C : IList) (s t : MSt) =>
+  And (Eq Nat (sregs t nTen) (natSub (add (sregs s nc26) (ilen C)) table)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero))
+theorem npr_conv (table : Nat) (i : Instr) (t : IList) (s v : MSt) (bp : BodyPost i s v) (u : MSt) (e : EndAt table t v u) : EndAt table (icons i t) s u :=
+  e (EndAt table (icons i t) s u) (fun (em : nprEndM t v u) (er : nprEndR table t v u) =>
+    er (EndAt table (icons i t) s u) (fun (e2 : Eq Nat (sregs u two) (add (add (sregs v two) (nprSum t)) one)) (er2 : nprEnd2 table t v u) =>
+      er2 (EndAt table (icons i t) s u) (fun (e10 : Eq Nat (sregs u nTen) (natSub (add (sregs v nc26) (ilen t)) table)) (e1112 : And (Eq Nat (sregs u nEleven) table) (Eq Nat (sregs u nTwelve) zero)) =>
+        @and_intro (nprEndM (icons i t) s u) (nprEndR table (icons i t) s u)
+          (@eq_trans Heap (smem u) (image t (smem v) (sregs v nc26) (sregs v two)) (image (icons i t) (smem s) (sregs s nc26) (sregs s two)) em
+            (npr_img_eq t (smem v) (nppPut (smem s) (sregs s nc26) (sregs s two) i) (sregs v nc26) (succ (sregs s nc26)) (sregs v two) (add (sregs s two) (rvLen i))
+              (npr_bm i s v bp) (npr_b26 i s v bp) (npr_b2 i s v bp)))
+          (@and_intro (Eq Nat (sregs u two) (add (add (sregs s two) (nprSum (icons i t))) one)) (nprEnd2 table (icons i t) s u)
+            (@eq_trans Nat (sregs u two) (add (add (sregs v two) (nprSum t)) one) (add (add (sregs s two) (nprSum (icons i t))) one) e2
+              (@eq_congr Nat Nat (add (sregs v two) (nprSum t)) (add (sregs s two) (add (rvLen i) (nprSum t))) (fun (z : Nat) => add z one)
+                (@eq_trans Nat (add (sregs v two) (nprSum t)) (add (add (sregs s two) (rvLen i)) (nprSum t)) (add (sregs s two) (add (rvLen i) (nprSum t)))
+                  (@eq_congr Nat Nat (sregs v two) (add (sregs s two) (rvLen i)) (fun (z : Nat) => add z (nprSum t)) (npr_b2 i s v bp))
+                  (add_assoc (sregs s two) (rvLen i) (nprSum t)))))
+            (@and_intro (Eq Nat (sregs u nTen) (natSub (add (sregs s nc26) (ilen (icons i t))) table)) (And (Eq Nat (sregs u nEleven) table) (Eq Nat (sregs u nTwelve) zero))
+              (@eq_trans Nat (sregs u nTen) (natSub (add (sregs v nc26) (ilen t)) table) (natSub (add (sregs s nc26) (succ (ilen t))) table) e10
+                (@eq_congr Nat Nat (add (sregs v nc26) (ilen t)) (add (sregs s nc26) (succ (ilen t))) (fun (z : Nat) => natSub z table) (npr_e10 i (ilen t) s v bp)))
+              e1112)))))
+# Loop invariants carried to the next record.
+theorem npr_e0 (i : Instr) (n : Nat) (s v : MSt) (bp : BodyPost i s v) : Eq Nat (add (sregs s one) (mul four (succ n))) (add (sregs v one) (mul four n)) :=
+  @eq_trans Nat (add (sregs s one) (add (mul four n) four)) (add (sregs s one) (add four (mul four n))) (add (sregs v one) (mul four n))
+    (@eq_congr Nat Nat (add (mul four n) four) (add four (mul four n)) (add (sregs s one)) (add_comm (mul four n) four))
+    (@eq_trans Nat (add (sregs s one) (add four (mul four n))) (add (add (sregs s one) four) (mul four n)) (add (sregs v one) (mul four n))
+      (@eq_symm Nat (add (add (sregs s one) four) (mul four n)) (add (sregs s one) (add four (mul four n))) (add_assoc (sregs s one) four (mul four n)))
+      (@eq_congr Nat Nat (add (add (sregs s one) four) (mul four n)) (add (sregs v one) (mul four n)) (fun (z : Nat) => z)
+        (@eq_congr Nat Nat (add (sregs s one) four) (sregs v one) (fun (z : Nat) => add z (mul four n)) (@eq_symm Nat (sregs v one) (add (sregs s one) four) (npr_b1 i s v bp)))))
+theorem npr_xp (x n p : Nat) (space : Lt (add x (succ n)) p) : Lt x p :=
+  le_trans (succ x) (add x (succ n)) p (add_le_add_l (succ zero) (succ n) x (le_add_l n (succ zero))) (lt_le (add x (succ n)) p space)
+theorem npr_sep (i : Instr) (n : Nat) (s v : MSt) (bp : BodyPost i s v) (sep : Le (add (sregs s one) (mul four (succ n))) (sregs s nc26)) :
+    Le (add (sregs v one) (mul four n)) (sregs v nc26) :=
+  le_trans (add (sregs v one) (mul four n)) (sregs s nc26) (sregs v nc26)
+    (rw_le (add (sregs s one) (mul four (succ n))) (sregs s nc26) (add (sregs v one) (mul four n)) (sregs s nc26) (npr_e0 i n s v bp) (eq_refl (sregs s nc26)) sep)
+    (rw_le (sregs s nc26) (succ (sregs s nc26)) (sregs s nc26) (sregs v nc26) (eq_refl (sregs s nc26)) (@eq_symm Nat (sregs v nc26) (succ (sregs s nc26)) (npr_b26 i s v bp)) (le_succ (sregs s nc26)))
+theorem npr_space (i : Instr) (n : Nat) (s v : MSt) (bp : BodyPost i s v) (space : Lt (add (sregs s nc26) (succ n)) (sregs s two)) :
+    Lt (add (sregs v nc26) n) (sregs v two) :=
+  le_trans (succ (add (sregs v nc26) n)) (sregs s two) (sregs v two)
+    (rw_le (succ (add (sregs s nc26) (succ n))) (sregs s two) (succ (add (sregs v nc26) n)) (sregs s two)
+      (@eq_congr Nat Nat (add (sregs s nc26) (succ n)) (add (sregs v nc26) n) succ (@eq_symm Nat (add (sregs v nc26) n) (add (sregs s nc26) (succ n)) (npr_e10 i n s v bp)))
+      (eq_refl (sregs s two)) space)
+    (rw_le (sregs s two) (add (sregs s two) (rvLen i)) (sregs s two) (sregs v two) (eq_refl (sregs s two)) (@eq_symm Nat (sregs v two) (add (sregs s two) (rvLen i)) (npr_b2 i s v bp)) (le_add_r (sregs s two) (rvLen i)))
+theorem npr_count (i : Instr) (n : Nat) (s v : MSt) (bp : BodyPost i s v) (count : Eq Nat (sregs s nTen) (mul four (succ n))) : Eq Nat (sregs v nTen) (mul four n) :=
+  @eq_trans Nat (sregs v nTen) (natSub (sregs s nTen) four) (mul four n) (npr_b10 i s v bp)
+    (@eq_trans Nat (natSub (sregs s nTen) four) (natSub (add (mul four n) four) four) (mul four n)
+      (@eq_congr Nat Nat (sregs s nTen) (add (mul four n) four) (fun (z : Nat) => natSub z four) count) (add_sub_cancel (mul four n) four))
+theorem npr_flag (i : Instr) (s v : MSt) (bp : BodyPost i s v) (flag : Eq Nat (sregs s nTwelve) zero) : Eq Nat (sregs v nTwelve) zero :=
+  @eq_trans Nat (sregs v nTwelve) (sregs s nTwelve) zero (npr_b12 i s v bp) flag
+theorem npr_sepL (C : IList) (a x : Nat) (sep : Le (add a (mul four (ilen C))) x) : Le (add a (fsLen (kaAsm C))) x :=
+  rw_le (add a (mul four (ilen C))) x (add a (fsLen (kaAsm C))) x (@eq_congr Nat Nat (mul four (ilen C)) (fsLen (kaAsm C)) (add a) (@eq_symm Nat (fsLen (kaAsm C)) (mul four (ilen C)) (assemble_length C))) (eq_refl x) sep
+theorem npr_hu (C : IList) (m : Heap) (a1 x p : Nat) (sep : Le (add a1 (mul four (ilen C))) x) (input : fmAt m a1 (kaAsm C)) : fmAt (upd m x p) a1 (kaAsm C) :=
+  fm_at_frame (kaAsm C) m (upd m x p) a1 input (fun (k : Nat) (hk : Lt k (add a1 (fsLen (kaAsm C)))) =>
+    nr_upd_miss m x p k (nr_fr_ne k x zero (@or_inl (Lt k x) (Le (add x one) k) (le_trans (succ k) (add a1 (fsLen (kaAsm C))) x hk (npr_sepL C a1 x sep)))))
+theorem npr_rest (i : Instr) (t : IList) (s v : MSt) (bp : BodyPost i s v)
+    (hu : fmAt (upd (smem s) (sregs s nc26) (sregs s two)) (sregs s one) (kaApp (kaEnc i) (kaAsm t)))
+    (sep : Le (add (sregs s one) (mul four (succ (ilen t)))) (sregs s nc26)) (space : Lt (add (sregs s nc26) (succ (ilen t))) (sregs s two)) :
+    fmAt (smem v) (sregs v one) (kaAsm t) :=
+  fm_at_frame (kaAsm t) (upd (smem s) (sregs s nc26) (sregs s two)) (smem v) (sregs v one)
+    (fm_at_shift (upd (smem s) (sregs s nc26) (sregs s two)) (add (sregs s one) (fsLen (kaEnc i))) (sregs v one) (kaAsm t)
+      (@eq_trans Nat (add (sregs s one) (fsLen (kaEnc i))) (add (sregs s one) four) (sregs v one)
+        (@eq_congr Nat Nat (fsLen (kaEnc i)) four (add (sregs s one)) (npr_enc_len i)) (@eq_symm Nat (sregs v one) (add (sregs s one) four) (npr_b1 i s v bp)))
+      (@and_right (fmAt (upd (smem s) (sregs s nc26) (sregs s two)) (sregs s one) (kaEnc i)) (fmAt (upd (smem s) (sregs s nc26) (sregs s two)) (add (sregs s one) (fsLen (kaEnc i))) (kaAsm t))
+        (fm_at_split (kaEnc i) (upd (smem s) (sregs s nc26) (sregs s two)) (sregs s one) (kaAsm t) hu)))
+    (fun (k : Nat) (hk : Lt k (add (sregs v one) (fsLen (kaAsm t)))) =>
+      @eq_trans Nat (smem v k) (nppPut (smem s) (sregs s nc26) (sregs s two) i k) (upd (smem s) (sregs s nc26) (sregs s two) k)
+        (@eq_congr Heap Nat (smem v) (nppPut (smem s) (sregs s nc26) (sregs s two) i) (fun (h : Heap) => h k) (npr_bm i s v bp))
+        (writeWords_frame (upd (smem s) (sregs s nc26) (sregs s two)) (sregs s two) (nppEmitted i) k
+          (@or_inl (Lt k (sregs s two)) (Le (add (sregs s two) (nrWLen (nppEmitted i))) k)
+            (le_trans (succ k) (add (sregs v one) (fsLen (kaAsm t))) (sregs s two) hk
+              (le_trans (add (sregs v one) (fsLen (kaAsm t))) (sregs s nc26) (sregs s two)
+                (npr_sepL t (sregs v one) (sregs s nc26)
+                  (rw_le (add (sregs s one) (mul four (succ (ilen t)))) (sregs s nc26) (add (sregs v one) (mul four (ilen t))) (sregs s nc26) (npr_e0 i (ilen t) s v bp) (eq_refl (sregs s nc26)) sep))
+                (lt_le (sregs s nc26) (sregs s two) (npr_xp (sregs s nc26) (ilen t) (sregs s two) space)))))))
+# Lean traverse: (forall i in C, Admitted i) as the list conjunction nprAll.
+def nprAll : IList -> Prop := ilistRec (fun (l : IList) => Prop) Truth (fun (i : Instr) (t : IList) (r : Prop) => And (Admitted i) r)
+def nprTQ : Nat -> IList -> MSt -> MSt -> Prop := fun (table : Nat) (C : IList) (s u : MSt) => Runs (finishAt table) u (EndAt table C s)
+def TravP : Nat -> IList -> Prop := fun (table : Nat) (C : IList) => forall (s : MSt), nprAll C -> fmAt (smem s) (sregs s one) (kaAsm C) ->
+  Eq Nat (sregs s nTen) (mul four (ilen C)) -> Eq Nat (sregs s nTwelve) zero -> Le (add (sregs s one) (mul four (ilen C))) (sregs s nc26) ->
+  Lt (add (sregs s nc26) (ilen C)) (sregs s two) -> Runs (swhile nTen body) s (nprTQ table C s)
+theorem npr_nz (n : Nat) (s : MSt) (count : Eq Nat (sregs s nTen) (mul four (succ n))) : Not (Eq Nat (sregs s nTen) zero) :=
+  fun (e : Eq Nat (sregs s nTen) zero) => succ_ne_zero (add (mul four n) three) Falsity (@eq_trans Nat (mul four (succ n)) (sregs s nTen) zero (@eq_symm Nat (sregs s nTen) (mul four (succ n)) count) e)
+theorem npr_trav (spec : LiteralSpec) (table : Nat) : forall (C : IList), TravP table C :=
+  ilistInd (TravP table)
+    (fun (s : MSt) (ok : Truth) (input : fmAt (smem s) (sregs s one) nil) (count : Eq Nat (sregs s nTen) zero) (flag : Eq Nat (sregs s nTwelve) zero)
+        (sep : Le (sregs s one) (sregs s nc26)) (space : Lt (sregs s nc26) (sregs s two)) =>
+      npr_rwz nTen body s (nprTQ table inil s) count (terminal table s flag))
+    (fun (i : Instr) (t : IList) (ih : TravP table t) (s : MSt) (ok : And (Admitted i) (nprAll t)) (input : fmAt (smem s) (sregs s one) (kaAsm (icons i t)))
+        (count : Eq Nat (sregs s nTen) (mul four (succ (ilen t)))) (flag : Eq Nat (sregs s nTwelve) zero)
+        (sep : Le (add (sregs s one) (mul four (succ (ilen t)))) (sregs s nc26)) (space : Lt (add (sregs s nc26) (succ (ilen t))) (sregs s two)) =>
+      npr_rwnz nTen body s (nprTQ table (icons i t) s) (npr_nz (ilen t) s count)
+        (npp_runs_mono body s (BodyPost i s) (fun (v : MSt) => Runs (swhile nTen body) v (nprTQ table (icons i t) s))
+          (fun (v : MSt) (bp : BodyPost i s v) =>
+            npp_runs_mono (swhile nTen body) v (nprTQ table t v) (nprTQ table (icons i t) s)
+              (fun (u : MSt) (r : nprTQ table t v u) => npp_runs_mono (finishAt table) u (EndAt table t v) (EndAt table (icons i t) s) (npr_conv table i t s v bp) r)
+              (ih v (@and_right (Admitted i) (nprAll t) ok)
+                (npr_rest i t s v bp (npr_hu (icons i t) (smem s) (sregs s one) (sregs s nc26) (sregs s two) sep input) sep space)
+                (npr_count i (ilen t) s v bp count) (npr_flag i s v bp flag) (npr_sep i (ilen t) s v bp sep) (npr_space i (ilen t) s v bp space)))
+          (body_run_pass spec i (@and_left (Admitted i) (nprAll t) ok) s
+            (has_record i (upd (smem s) (sregs s nc26) (sregs s two)) (sregs s one)
+              (@and_left (fmAt (upd (smem s) (sregs s nc26) (sregs s two)) (sregs s one) (kaEnc i)) (fmAt (upd (smem s) (sregs s nc26) (sregs s two)) (add (sregs s one) (fsLen (kaEnc i))) (kaAsm t))
+                (fm_at_split (kaEnc i) (upd (smem s) (sregs s nc26) (sregs s two)) (sregs s one) (kaAsm t)
+                  (npr_hu (icons i t) (smem s) (sregs s one) (sregs s nc26) (sregs s two) sep input)))))))
+theorem traverse (spec : LiteralSpec) (table : Nat) (C : IList) (ok : nprAll C) (s : MSt) (input : fmAt (smem s) (sregs s one) (kaAsm C))
+    (count : Eq Nat (sregs s nTen) (mul four (ilen C))) (flag : Eq Nat (sregs s nTwelve) zero)
+    (sep : Le (add (sregs s one) (mul four (ilen C))) (sregs s nc26)) (space : Lt (add (sregs s nc26) (ilen C)) (sregs s two)) :
+    Runs (sseq (swhile nTen body) (finishAt table)) s (EndAt table C s) :=
+  npp_rs (swhile nTen body) (finishAt table) s (EndAt table C s) (npr_trav spec table C s ok input count flag sep space)
+
+# Lean At_frame (ranged) and written.
+def NprFr2 : NList -> Prop := fun (xs : NList) => forall (m m2 : Nat -> Nat) (a : Nat), fmAt m a xs ->
+  (forall (k : Nat), Le a k -> Lt k (add a (fsLen xs)) -> Eq Nat (m2 k) (m k)) -> fmAt m2 a xs
+theorem npr_at_frame : forall (xs : NList), NprFr2 xs :=
+  fsNInd NprFr2 (fun (m m2 : Nat -> Nat) (a : Nat) (h : Truth) (f : forall (k : Nat), Le a k -> Lt k a -> Eq Nat (m2 k) (m k)) => h)
+    (fun (x : Nat) (t : NList) (ih : NprFr2 t) (m m2 : Nat -> Nat) (a : Nat) (h : And (Eq Nat (m a) x) (fmAt m (succ a) t))
+        (f : forall (k : Nat), Le a k -> Lt k (add a (succ (fsLen t))) -> Eq Nat (m2 k) (m k)) =>
+      h (fmAt m2 a (cons x t)) (fun (h1 : Eq Nat (m a) x) (h2 : fmAt m (succ a) t) =>
+        @and_intro (Eq Nat (m2 a) x) (fmAt m2 (succ a) t)
+          (@eq_trans Nat (m2 a) (m a) x (f a (le_refl a) (fm_lt_add_succ a (fsLen t))) h1)
+          (ih m m2 (succ a) h2 (fun (k : Nat) (lo : Le (succ a) k) (hk : Lt k (add (succ a) (fsLen t))) =>
+            f k (lt_le a k lo) (@eq_subst Nat (add (succ a) (fsLen t)) (add a (succ (fsLen t))) (fun (z : Nat) => Lt k z) (fm_succ_add a (fsLen t)) hk)))))
+def NprWr : NList -> Prop := fun (ws : NList) => forall (m : Heap) (p : Nat), fmAt (writeWords m p ws) p ws
+theorem written : forall (ws : NList), NprWr ws :=
+  fsNInd NprWr (fun (m : Heap) (p : Nat) => truth)
+    (fun (w : Nat) (t : NList) (ih : NprWr t) (m : Heap) (p : Nat) =>
+      @and_intro (Eq Nat (writeWords (upd m p w) (succ p) t p) w) (fmAt (writeWords (upd m p w) (succ p) t) (succ p) t)
+        (@eq_trans Nat (writeWords (upd m p w) (succ p) t p) (upd m p w p) w
+          (writeWords_frame (upd m p w) (succ p) t p (@or_inl (Lt p (succ p)) (Le (add (succ p) (nrWLen t)) p) (le_refl (succ p))))
+          (pick_t Nat (beq p p) w (m p) (fm_beq_refl p)))
+        (ih (upd m p w) (succ p)))
+# Lean start C k (offset of record k) and C[k] (default unused below the length).
+def nprStart : IList -> Nat -> Nat := ilistRec (fun (l : IList) => Nat -> Nat) (fun (k : Nat) => zero)
+  (fun (i : Instr) (t : IList) (r : Nat -> Nat) (k : Nat) => natRec (fun (j : Nat) => Nat) zero (fun (j : Nat) (q : Nat) => add (rvLen i) (r j)) k)
+def nprNth : IList -> Nat -> Instr := ilistRec (fun (l : IList) => Nat -> Instr) (fun (k : Nat) => ib (li zero zero))
+  (fun (i : Instr) (t : IList) (r : Nat -> Instr) (k : Nat) => natRec (fun (j : Nat) => Instr) i (fun (j : Nat) (q : Instr) => r j) k)
+# Lean image_layout.
+def ILT : IList -> Heap -> Nat -> Nat -> Prop := fun (C : IList) (m : Heap) (x p : Nat) => forall (k : Nat), Le k (ilen C) -> Eq Nat (image C m x p (add x k)) (add p (nprStart C k))
+def ILW : IList -> Heap -> Nat -> Nat -> Prop := fun (C : IList) (m : Heap) (x p : Nat) => forall (k : Nat), Lt k (ilen C) -> fmAt (image C m x p) (add p (nprStart C k)) (nppEmitted (nprNth C k))
+def ILH : IList -> Heap -> Nat -> Nat -> Prop := fun (C : IList) (m : Heap) (x p : Nat) => Eq Nat (image C m x p (add p (nprStart C (ilen C)))) nprEcallW
+def ImgL : IList -> Prop := fun (C : IList) => forall (m : Heap) (x p : Nat), Lt (add x (ilen C)) p -> And (ILT C m x p) (And (ILW C m x p) (ILH C m x p))
+theorem npr_il_nil : ImgL inil :=
+  fun (m : Heap) (x p : Nat) (sep : Lt x p) =>
+    @and_intro (ILT inil m x p) (And (ILW inil m x p) (ILH inil m x p))
+      (fun (k : Nat) => nat_cases k (fun (j : Nat) => Le j zero -> Eq Nat (image inil m x p (add x j)) (add p (nprStart inil j)))
+        (fun (hk : Le zero zero) => @eq_trans Nat (upd (upd m x p) p nprEcallW x) (upd m x p x) p
+          (nr_upd_miss (upd m x p) p nprEcallW x (nr_fr_ne x p zero (@or_inl (Lt x p) (Le (add p one) x) sep)))
+          (pick_t Nat (beq x x) p (m x) (fm_beq_refl x)))
+        (fun (j : Nat) (hk : Le (succ j) zero) => not_succ_le_zero j (Eq Nat (image inil m x p (add x (succ j))) (add p (nprStart inil (succ j)))) hk))
+      (@and_intro (ILW inil m x p) (ILH inil m x p)
+        (fun (k : Nat) (hk : Lt k zero) => not_succ_le_zero k (fmAt (image inil m x p) (add p (nprStart inil k)) (nppEmitted (nprNth inil k))) hk)
+        (pick_t Nat (beq p p) nprEcallW (upd m x p p) (fm_beq_refl p)))
+theorem npr_sepA (x n p : Nat) (sep : Lt (add x (succ n)) p) : Lt (add (succ x) n) p :=
+  rw_le (succ (add x (succ n))) p (succ (add (succ x) n)) p (@eq_congr Nat Nat (succ (add x n)) (add (succ x) n) succ (@eq_symm Nat (add (succ x) n) (succ (add x n)) (succ_add n x))) (eq_refl p) sep
+theorem npr_put_x (i : Instr) (m : Heap) (x p : Nat) (h : Lt x p) : Eq Nat (nppPut m x p i x) p :=
+  @eq_trans Nat (nppPut m x p i x) (upd m x p x) p
+    (writeWords_frame (upd m x p) p (nppEmitted i) x (@or_inl (Lt x p) (Le (add p (nrWLen (nppEmitted i))) x) h))
+    (pick_t Nat (beq x x) p (m x) (fm_beq_refl x))
+theorem npr_ilt_c (i : Instr) (t : IList) (m : Heap) (x p : Nat) (sep : Lt (add x (succ (ilen t))) p)
+    (ih : ILT t (nppPut m x p i) (succ x) (add p (rvLen i))) : ILT (icons i t) m x p :=
+  fun (k : Nat) => nat_cases k (fun (j : Nat) => Le j (succ (ilen t)) -> Eq Nat (image (icons i t) m x p (add x j)) (add p (nprStart (icons i t) j)))
+    (fun (hk : Le zero (succ (ilen t))) =>
+      @eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) x) (nppPut m x p i x) p
+        (image_frame t (nppPut m x p i) (succ x) (add p (rvLen i)) x
+          (@or_inl (Lt x (succ x)) (Le (add (succ x) (succ (ilen t))) x) (le_refl (succ x)))
+          (@or_inl (Lt x (add p (rvLen i))) (Le (add (add p (rvLen i)) (succ (nprSum t))) x) (le_trans (succ x) p (add p (rvLen i)) (npr_xp x (ilen t) p sep) (le_add_r p (rvLen i)))))
+        (npr_put_x i m x p (npr_xp x (ilen t) p sep)))
+    (fun (j : Nat) (hk : Le (succ j) (succ (ilen t))) =>
+      @eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) (add x (succ j))) (image t (nppPut m x p i) (succ x) (add p (rvLen i)) (add (succ x) j)) (add p (add (rvLen i) (nprStart t j)))
+        (@eq_congr Nat Nat (add x (succ j)) (add (succ x) j) (image t (nppPut m x p i) (succ x) (add p (rvLen i))) (@eq_symm Nat (add (succ x) j) (succ (add x j)) (succ_add j x)))
+        (@eq_trans Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) (add (succ x) j)) (add (add p (rvLen i)) (nprStart t j)) (add p (add (rvLen i) (nprStart t j)))
+          (ih j (add_le_cancel_r j (ilen t) one hk)) (add_assoc p (rvLen i) (nprStart t j))))
+theorem npr_ilw_c (i : Instr) (t : IList) (m : Heap) (x p : Nat) (sep : Lt (add x (succ (ilen t))) p)
+    (ih : ILW t (nppPut m x p i) (succ x) (add p (rvLen i))) : ILW (icons i t) m x p :=
+  fun (k : Nat) => nat_cases k (fun (j : Nat) => Lt j (succ (ilen t)) -> fmAt (image (icons i t) m x p) (add p (nprStart (icons i t) j)) (nppEmitted (nprNth (icons i t) j)))
+    (fun (hk : Lt zero (succ (ilen t))) =>
+      npr_at_frame (nppEmitted i) (nppPut m x p i) (image t (nppPut m x p i) (succ x) (add p (rvLen i))) p (written (nppEmitted i) (upd m x p) p)
+        (fun (a : Nat) (lo : Le p a) (hi : Lt a (add p (fsLen (nppEmitted i)))) =>
+          image_frame t (nppPut m x p i) (succ x) (add p (rvLen i)) a
+            (@or_inr (Lt a (succ x)) (Le (add (succ x) (succ (ilen t))) a) (le_trans (succ (add (succ x) (ilen t))) p a (npr_sepA x (ilen t) p sep) lo))
+            (@or_inl (Lt a (add p (rvLen i))) (Le (add (add p (rvLen i)) (succ (nprSum t))) a)
+              (le_trans (succ a) (add p (fsLen (nppEmitted i))) (add p (rvLen i)) hi (add_le_add_l (fsLen (nppEmitted i)) (rvLen i) p (emitted_le i))))))
+    (fun (j : Nat) (hk : Lt (succ j) (succ (ilen t))) =>
+      fm_at_shift (image t (nppPut m x p i) (succ x) (add p (rvLen i))) (add (add p (rvLen i)) (nprStart t j)) (add p (add (rvLen i) (nprStart t j))) (nppEmitted (nprNth t j))
+        (add_assoc p (rvLen i) (nprStart t j)) (ih j (add_le_cancel_r (succ j) (ilen t) one hk)))
+theorem npr_ilh_c (i : Instr) (t : IList) (m : Heap) (x p : Nat) (ih : ILH t (nppPut m x p i) (succ x) (add p (rvLen i))) : ILH (icons i t) m x p :=
+  @eq_subst Nat (add (add p (rvLen i)) (nprStart t (ilen t))) (add p (add (rvLen i) (nprStart t (ilen t))))
+    (fun (z : Nat) => Eq Nat (image t (nppPut m x p i) (succ x) (add p (rvLen i)) z) nprEcallW) (add_assoc p (rvLen i) (nprStart t (ilen t))) ih
+theorem image_layout : forall (C : IList), ImgL C :=
+  ilistInd ImgL npr_il_nil (fun (i : Instr) (t : IList) (ih : ImgL t) (m : Heap) (x p : Nat) (sep : Lt (add x (succ (ilen t))) p) =>
+    ih (nppPut m x p i) (succ x) (add p (rvLen i)) (le_trans (succ (add (succ x) (ilen t))) p (add p (rvLen i)) (npr_sepA x (ilen t) p sep) (le_add_r p (rvLen i)))
+      (And (ILT (icons i t) m x p) (And (ILW (icons i t) m x p) (ILH (icons i t) m x p)))
+      (fun (hT : ILT t (nppPut m x p i) (succ x) (add p (rvLen i))) (hR : And (ILW t (nppPut m x p i) (succ x) (add p (rvLen i))) (ILH t (nppPut m x p i) (succ x) (add p (rvLen i)))) =>
+        hR (And (ILT (icons i t) m x p) (And (ILW (icons i t) m x p) (ILH (icons i t) m x p)))
+          (fun (hW : ILW t (nppPut m x p i) (succ x) (add p (rvLen i))) (hH : ILH t (nppPut m x p i) (succ x) (add p (rvLen i))) =>
+            @and_intro (ILT (icons i t) m x p) (And (ILW (icons i t) m x p) (ILH (icons i t) m x p)) (npr_ilt_c i t m x p sep hT)
+              (@and_intro (ILW (icons i t) m x p) (ILH (icons i t) m x p) (npr_ilw_c i t m x p sep hW) (npr_ilh_c i t m x p hH)))))
+
+# Lean start_length: start C C.length is the total emitted length.
+def NprSL : IList -> Prop := fun (C : IList) => Eq Nat (nprStart C (ilen C)) (nprSum C)
+theorem npr_start_len : forall (C : IList), NprSL C :=
+  ilistInd NprSL (eq_refl zero) (fun (i : Instr) (t : IList) (ih : NprSL t) =>
+    @eq_congr Nat Nat (nprStart t (ilen t)) (nprSum t) (add (rvLen i)) ih)
+# Lean RelocationReady, generic in the layout constants OUT, payload and table.
+def RelocationReady : Nat -> Nat -> Nat -> IList -> MSt -> Prop := fun (OUT payload table : Nat) (C : IList) (t : MSt) =>
+  And (fmAt (smem t) OUT (kaAsm C))
+  (And (forall (k : Nat), Le k (ilen C) -> Eq Nat (smem t (add table k)) (add payload (nprStart C k)))
+  (And (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k)))
+  (And (Eq Nat (smem t (add payload (nprStart C (ilen C)))) nprEcallW)
+  (And (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one))
+  (And (Eq Nat (sregs t nTen) (ilen C))
+  (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero)))))))
+def nprRR7 : Nat -> IList -> MSt -> Prop := fun (table : Nat) (C : IList) (t : MSt) =>
+  And (Eq Nat (sregs t nTen) (ilen C)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero))
+def nprRR4 : Nat -> Nat -> IList -> MSt -> Prop := fun (payload table : Nat) (C : IList) (t : MSt) =>
+  And (Eq Nat (smem t (add payload (nprStart C (ilen C)))) nprEcallW) (And (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one)) (nprRR7 table C t))
+theorem npr_rr (OUT payload table : Nat) (C : IList) (s t : MSt) (MI : Eq Heap (smem t) (image C (smem s) table payload))
+    (hT : ILT C (smem s) table payload) (hW : ILW C (smem s) table payload) (hH : ILH C (smem s) table payload)
+    (input : fmAt (smem s) OUT (kaAsm C)) (sep : Le (add OUT (mul four (ilen C))) table) (space : Lt (add table (ilen C)) payload)
+    (cur : Eq Nat (sregs t two) (add (add payload (nprSum C)) one)) (cnt : Eq Nat (sregs t nTen) (natSub (add table (ilen C)) table))
+    (e11 : Eq Nat (sregs t nEleven) table) (e12 : Eq Nat (sregs t nTwelve) zero) : RelocationReady OUT payload table C t :=
+  @and_intro (fmAt (smem t) OUT (kaAsm C)) (And (forall (k : Nat), Le k (ilen C) -> Eq Nat (smem t (add table k)) (add payload (nprStart C k)))
+      (And (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k))) (nprRR4 payload table C t)))
+    (fm_at_frame (kaAsm C) (smem s) (smem t) OUT input (fun (k : Nat) (hk : Lt k (add OUT (fsLen (kaAsm C)))) =>
+      @eq_trans Nat (smem t k) (image C (smem s) table payload k) (smem s k) (@eq_congr Heap Nat (smem t) (image C (smem s) table payload) (fun (h : Heap) => h k) MI)
+        (image_frame C (smem s) table payload k
+          (@or_inl (Lt k table) (Le (add table (succ (ilen C))) k) (le_trans (succ k) (add OUT (fsLen (kaAsm C))) table hk (npr_sepL C OUT table sep)))
+          (@or_inl (Lt k payload) (Le (add payload (succ (nprSum C))) k)
+            (le_trans (succ k) table payload (le_trans (succ k) (add OUT (fsLen (kaAsm C))) table hk (npr_sepL C OUT table sep))
+              (le_trans table (add table (ilen C)) payload (le_add_r table (ilen C)) (lt_le (add table (ilen C)) payload space)))))))
+    (@and_intro (forall (k : Nat), Le k (ilen C) -> Eq Nat (smem t (add table k)) (add payload (nprStart C k)))
+        (And (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k))) (nprRR4 payload table C t))
+      (fun (k : Nat) (hk : Le k (ilen C)) => @eq_trans Nat (smem t (add table k)) (image C (smem s) table payload (add table k)) (add payload (nprStart C k))
+        (@eq_congr Heap Nat (smem t) (image C (smem s) table payload) (fun (h : Heap) => h (add table k)) MI) (hT k hk))
+      (@and_intro (forall (k : Nat), Lt k (ilen C) -> fmAt (smem t) (add payload (nprStart C k)) (nppEmitted (nprNth C k))) (nprRR4 payload table C t)
+        (fun (k : Nat) (hk : Lt k (ilen C)) => @eq_subst Heap (image C (smem s) table payload) (smem t) (fun (h : Heap) => fmAt h (add payload (nprStart C k)) (nppEmitted (nprNth C k)))
+          (@eq_symm Heap (smem t) (image C (smem s) table payload) MI) (hW k hk))
+        (@and_intro (Eq Nat (smem t (add payload (nprStart C (ilen C)))) nprEcallW) (And (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one)) (nprRR7 table C t))
+          (@eq_trans Nat (smem t (add payload (nprStart C (ilen C)))) (image C (smem s) table payload (add payload (nprStart C (ilen C)))) nprEcallW
+            (@eq_congr Heap Nat (smem t) (image C (smem s) table payload) (fun (h : Heap) => h (add payload (nprStart C (ilen C)))) MI) hH)
+          (@and_intro (Eq Nat (sregs t two) (add (add payload (nprStart C (ilen C))) one)) (nprRR7 table C t)
+            (@eq_trans Nat (sregs t two) (add (add payload (nprSum C)) one) (add (add payload (nprStart C (ilen C))) one) cur
+              (@eq_congr Nat Nat (nprSum C) (nprStart C (ilen C)) (fun (z : Nat) => add (add payload z) one) (@eq_symm Nat (nprStart C (ilen C)) (nprSum C) (npr_start_len C))))
+            (@and_intro (Eq Nat (sregs t nTen) (ilen C)) (And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero))
+              (@eq_trans Nat (sregs t nTen) (natSub (add table (ilen C)) table) (ilen C) cnt
+                (@eq_trans Nat (natSub (add table (ilen C)) table) (natSub (add (ilen C) table) table) (ilen C)
+                  (@eq_congr Nat Nat (add table (ilen C)) (add (ilen C) table) (fun (z : Nat) => natSub z table) (add_comm table (ilen C))) (add_sub_cancel (ilen C) table)))
+              (@and_intro (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero) e11 e12))))))
+# Lean ready: the traversal's end state is RelocationReady with the exact image.
+def nprRdy : Nat -> Nat -> Nat -> IList -> MSt -> MSt -> Prop := fun (OUT payload table : Nat) (C : IList) (s t : MSt) =>
+  And (RelocationReady OUT payload table C t) (Eq Heap (smem t) (image C (smem s) table payload))
+theorem ready (OUT payload table : Nat) (C : IList) (s v t : MSt) (input : fmAt (smem s) OUT (kaAsm C)) (sep : Le (add OUT (mul four (ilen C))) table)
+    (space : Lt (add table (ilen C)) payload) (hm : Eq Heap (smem v) (smem s)) (hp : Eq Nat (sregs v two) payload) (hx : Eq Nat (sregs v nc26) table)
+    (out : EndAt table C v t) : nprRdy OUT payload table C s t :=
+  out (nprRdy OUT payload table C s t) (fun (em : nprEndM C v t) (er : nprEndR table C v t) =>
+    er (nprRdy OUT payload table C s t) (fun (e2 : Eq Nat (sregs t two) (add (add (sregs v two) (nprSum C)) one)) (er2 : nprEnd2 table C v t) =>
+      er2 (nprRdy OUT payload table C s t) (fun (e10 : Eq Nat (sregs t nTen) (natSub (add (sregs v nc26) (ilen C)) table)) (e1112 : And (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero)) =>
+        image_layout C (smem s) table payload space (nprRdy OUT payload table C s t)
+          (fun (hT : ILT C (smem s) table payload) (hR : And (ILW C (smem s) table payload) (ILH C (smem s) table payload)) =>
+            @and_intro (RelocationReady OUT payload table C t) (Eq Heap (smem t) (image C (smem s) table payload))
+              (npr_rr OUT payload table C s t
+                (@eq_trans Heap (smem t) (image C (smem v) (sregs v nc26) (sregs v two)) (image C (smem s) table payload) em (npr_img_eq C (smem v) (smem s) (sregs v nc26) table (sregs v two) payload hm hx hp))
+                hT (@and_left (ILW C (smem s) table payload) (ILH C (smem s) table payload) hR) (@and_right (ILW C (smem s) table payload) (ILH C (smem s) table payload) hR)
+                input sep space
+                (@eq_trans Nat (sregs t two) (add (add (sregs v two) (nprSum C)) one) (add (add payload (nprSum C)) one) e2
+                  (@eq_congr Nat Nat (sregs v two) payload (fun (z : Nat) => add (add z (nprSum C)) one) hp))
+                (@eq_trans Nat (sregs t nTen) (natSub (add (sregs v nc26) (ilen C)) table) (natSub (add table (ilen C)) table) e10
+                  (@eq_congr Nat Nat (sregs v nc26) table (fun (z : Nat) => natSub (add z (ilen C)) table) hx))
+                (@and_left (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero) e1112) (@and_right (Eq Nat (sregs t nEleven) table) (Eq Nat (sregs t nTwelve) zero) e1112))
+              (@eq_trans Heap (smem t) (image C (smem v) (sregs v nc26) (sregs v two)) (image C (smem s) table payload) em (npr_img_eq C (smem v) (smem s) (sregs v nc26) table (sregs v two) payload hm hx hp))))))
+
+# Lean wrapAt / setup, generic in the layout constants.
+def wrapAt : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) =>
+  sseq (sbasic (li one OUT)) (sseq (sbasic (li two payload)) (sseq (sbasic (li nc26 table)) (sseq (sbasic (li nTwelve zero))
+  (sseq (sbasic (li fmNine (natSub OUT one))) (sseq (sbasic (ld nTen fmNine)) (sseq (sbasic (isub nTen nTen one))
+  (sseq (sbasic (li fmNine (mul four maxRecords))) (sseq (sbasic (isub eight nTen fmNine)) (sifz eight (sseq lp (finishAt table)) rejectStmt)))))))))
+def nprW4 : Nat -> Nat -> Nat -> MSt -> MSt := fun (OUT payload table : Nat) (s : MSt) =>
+  execB (li nTwelve zero) (execB (li nc26 table) (execB (li two payload) (execB (li one OUT) s)))
+def nprW7 : Nat -> Nat -> Nat -> MSt -> MSt := fun (OUT payload table : Nat) (s : MSt) =>
+  execB (isub nTen nTen one) (execB (ld nTen fmNine) (execB (li fmNine (natSub OUT one)) (nprW4 OUT payload table s)))
+def nprW9 : Nat -> Nat -> Nat -> Nat -> MSt -> MSt := fun (OUT payload table maxRecords : Nat) (s : MSt) =>
+  execB (isub eight nTen fmNine) (execB (li fmNine (mul four maxRecords)) (nprW7 OUT payload table s))
+theorem npr_w_mem (OUT payload table maxRecords : Nat) (s : MSt) : Eq Heap (smem (nprW9 OUT payload table maxRecords s)) (smem s) := eq_refl (smem s)
+theorem npr_w_1 (OUT payload table maxRecords : Nat) (s : MSt) : Eq Nat (sregs (nprW9 OUT payload table maxRecords s) one) OUT := eq_refl OUT
+theorem npr_w_2 (OUT payload table maxRecords : Nat) (s : MSt) : Eq Nat (sregs (nprW9 OUT payload table maxRecords s) two) payload := eq_refl payload
+theorem npr_w_26 (OUT payload table maxRecords : Nat) (s : MSt) : Eq Nat (sregs (nprW9 OUT payload table maxRecords s) nc26) table := eq_refl table
+theorem npr_w_12 (OUT payload table maxRecords : Nat) (s : MSt) : Eq Nat (sregs (nprW9 OUT payload table maxRecords s) nTwelve) zero := eq_refl zero
+theorem npr_w_10 (OUT payload table maxRecords : Nat) (s : MSt) : Eq Nat (sregs (nprW9 OUT payload table maxRecords s) nTen) (natSub (smem s (natSub OUT one)) OUT) := eq_refl (natSub (smem s (natSub OUT one)) OUT)
+theorem npr_w_8 (OUT payload table maxRecords : Nat) (s : MSt) : Eq Nat (sregs (nprW9 OUT payload table maxRecords s) eight) (natSub (natSub (smem s (natSub OUT one)) OUT) (mul four maxRecords)) :=
+  eq_refl (natSub (natSub (smem s (natSub OUT one)) OUT) (mul four maxRecords))
+theorem npr_sb (b : Basic) (rest : Stmt) (s : MSt) (Q : MSt -> Prop) (h : Runs rest (execB b s) Q) : Runs (sseq (sbasic b) rest) s Q :=
+  npp_rs (sbasic b) rest s Q (npp_rb b s (fun (m : MSt) => Runs rest m Q) h)
+def nprGo : Nat -> Nat -> Nat -> Stmt -> MSt -> (MSt -> Prop) -> Prop := fun (OUT payload table : Nat) (lp : Stmt) (s : MSt) (Q : MSt -> Prop) =>
+  forall (v : MSt), Eq Heap (smem v) (smem s) -> Eq Nat (sregs v one) OUT -> Eq Nat (sregs v two) payload -> Eq Nat (sregs v nc26) table ->
+    Eq Nat (sregs v nTen) (natSub (smem s (natSub OUT one)) OUT) -> Eq Nat (sregs v nTwelve) zero -> Runs (sseq lp (finishAt table)) v Q
+def nprT9 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sifz eight (sseq lp (finishAt table)) rejectStmt
+def nprT8 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (isub eight nTen fmNine)) (nprT9 OUT payload table maxRecords lp)
+def nprT7 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (li fmNine (mul four maxRecords))) (nprT8 OUT payload table maxRecords lp)
+def nprT6 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (isub nTen nTen one)) (nprT7 OUT payload table maxRecords lp)
+def nprT5 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (ld nTen fmNine)) (nprT6 OUT payload table maxRecords lp)
+def nprT4 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (li fmNine (natSub OUT one))) (nprT5 OUT payload table maxRecords lp)
+def nprT3 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (li nTwelve zero)) (nprT4 OUT payload table maxRecords lp)
+def nprT2 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (li nc26 table)) (nprT3 OUT payload table maxRecords lp)
+def nprT1 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (li two payload)) (nprT2 OUT payload table maxRecords lp)
+def nprT0 : Nat -> Nat -> Nat -> Nat -> Stmt -> Stmt := fun (OUT payload table maxRecords : Nat) (lp : Stmt) => sseq (sbasic (li one OUT)) (nprT1 OUT payload table maxRecords lp)
+theorem setup (OUT payload table maxRecords : Nat) (s : MSt) (lp : Stmt) (Q : MSt -> Prop)
+    (fits : Le (natSub (smem s (natSub OUT one)) OUT) (mul four maxRecords)) (go : nprGo OUT payload table lp s Q) : Runs (wrapAt OUT payload table maxRecords lp) s Q :=
+  (npr_sb (li one OUT) (nprT1 OUT payload table maxRecords lp) s Q
+  (npr_sb (li two payload) (nprT2 OUT payload table maxRecords lp) (execB (li one OUT) s) Q
+  (npr_sb (li nc26 table) (nprT3 OUT payload table maxRecords lp) (execB (li two payload) (execB (li one OUT) s)) Q
+  (npr_sb (li nTwelve zero) (nprT4 OUT payload table maxRecords lp) (execB (li nc26 table) (execB (li two payload) (execB (li one OUT) s))) Q
+  (npr_sb (li fmNine (natSub OUT one)) (nprT5 OUT payload table maxRecords lp) (execB (li nTwelve zero) (execB (li nc26 table) (execB (li two payload) (execB (li one OUT) s)))) Q
+  (npr_sb (ld nTen fmNine) (nprT6 OUT payload table maxRecords lp) (execB (li fmNine (natSub OUT one)) (execB (li nTwelve zero) (execB (li nc26 table) (execB (li two payload) (execB (li one OUT) s))))) Q
+  (npr_sb (isub nTen nTen one) (nprT7 OUT payload table maxRecords lp) (execB (ld nTen fmNine) (execB (li fmNine (natSub OUT one)) (execB (li nTwelve zero) (execB (li nc26 table) (execB (li two payload) (execB (li one OUT) s)))))) Q
+  (npr_sb (li fmNine (mul four maxRecords)) (nprT8 OUT payload table maxRecords lp) (execB (isub nTen nTen one) (execB (ld nTen fmNine) (execB (li fmNine (natSub OUT one)) (execB (li nTwelve zero) (execB (li nc26 table) (execB (li two payload) (execB (li one OUT) s))))))) Q
+  (npr_sb (isub eight nTen fmNine) (nprT9 OUT payload table maxRecords lp) (execB (li fmNine (mul four maxRecords)) (execB (isub nTen nTen one) (execB (ld nTen fmNine) (execB (li fmNine (natSub OUT one)) (execB (li nTwelve zero) (execB (li nc26 table) (execB (li two payload) (execB (li one OUT) s)))))))) Q
+  (npp_rz eight (sseq lp (finishAt table)) rejectStmt (nprW9 OUT payload table maxRecords s) Q
+          (@eq_trans Nat (sregs (nprW9 OUT payload table maxRecords s) eight) (natSub (natSub (smem s (natSub OUT one)) OUT) (mul four maxRecords)) zero
+            (npr_w_8 OUT payload table maxRecords s) (sub_eq_zero (mul four maxRecords) (natSub (smem s (natSub OUT one)) OUT) fits))
+          (go (nprW9 OUT payload table maxRecords s) (npr_w_mem OUT payload table maxRecords s) (npr_w_1 OUT payload table maxRecords s) (npr_w_2 OUT payload table maxRecords s)
+            (npr_w_26 OUT payload table maxRecords s) (npr_w_10 OUT payload table maxRecords s) (npr_w_12 OUT payload table maxRecords s))))))))))))
+theorem npr_mul_mono (m a b : Nat) (h : Le a b) : Le (mul m a) (mul m b) :=
+  rw_le (mul m a) (add (mul m (natSub b a)) (mul m a)) (mul m a) (mul m b) (eq_refl (mul m a))
+    (@eq_trans Nat (add (mul m (natSub b a)) (mul m a)) (mul m (add (natSub b a) a)) (mul m b)
+      (@eq_symm Nat (mul m (add (natSub b a) a)) (add (mul m (natSub b a)) (mul m a)) (mul_add_r m (natSub b a) a))
+      (@eq_congr Nat Nat (add (natSub b a) a) b (mul m) (sub_add_le a b h)))
+    (le_add_l (mul m (natSub b a)) (mul m a))
+# Lean pass_run at the structured-statement level (before linking to loopCode): the
+# wrapped traversal from the Stage1 output ABI reaches RelocationReady with the exact image.
+theorem npr_cnt0 (OUT n : Nat) (s : MSt) (len : Eq Nat (smem s (natSub OUT one)) (add OUT (mul four n))) : Eq Nat (natSub (smem s (natSub OUT one)) OUT) (mul four n) :=
+    (@eq_trans Nat (natSub (smem s (natSub OUT one)) OUT) (natSub (add (mul four n) OUT) OUT) (mul four n)
+      (@eq_congr Nat Nat (smem s (natSub OUT one)) (add (mul four n) OUT) (fun (z : Nat) => natSub z OUT)
+        (@eq_trans Nat (smem s (natSub OUT one)) (add OUT (mul four n)) (add (mul four n) OUT) len (add_comm OUT (mul four n))))
+      (add_sub_cancel (mul four n) OUT))
+theorem npr_cnt (OUT n : Nat) (s v : MSt) (len : Eq Nat (smem s (natSub OUT one)) (add OUT (mul four n)))
+    (h10 : Eq Nat (sregs v nTen) (natSub (smem s (natSub OUT one)) OUT)) : Eq Nat (sregs v nTen) (mul four n) :=
+  @eq_trans Nat (sregs v nTen) (natSub (smem s (natSub OUT one)) OUT) (mul four n) h10 (npr_cnt0 OUT n s len)
+theorem pass_runs (spec : LiteralSpec) (OUT payload table maxRecords : Nat) (C : IList) (ok : nprAll C) (fits : Le (ilen C) maxRecords) (s : MSt)
+    (input : fmAt (smem s) OUT (kaAsm C)) (len : Eq Nat (smem s (natSub OUT one)) (add OUT (mul four (ilen C))))
+    (sep : Le (add OUT (mul four (ilen C))) table) (space : Lt (add table (ilen C)) payload) :
+    Runs (wrapAt OUT payload table maxRecords (swhile nTen body)) s (nprRdy OUT payload table C s) :=
+  setup OUT payload table maxRecords s (swhile nTen body) (nprRdy OUT payload table C s)
+    (rw_le (mul four (ilen C)) (mul four maxRecords) (natSub (smem s (natSub OUT one)) OUT) (mul four maxRecords)
+      (@eq_symm Nat (natSub (smem s (natSub OUT one)) OUT) (mul four (ilen C)) (npr_cnt0 OUT (ilen C) s len))
+      (eq_refl (mul four maxRecords)) (npr_mul_mono four (ilen C) maxRecords fits))
+    (fun (v : MSt) (hm : Eq Heap (smem v) (smem s)) (h1 : Eq Nat (sregs v one) OUT) (h2 : Eq Nat (sregs v two) payload) (h26 : Eq Nat (sregs v nc26) table)
+        (h10 : Eq Nat (sregs v nTen) (natSub (smem s (natSub OUT one)) OUT)) (h12 : Eq Nat (sregs v nTwelve) zero) =>
+      npp_runs_mono (sseq (swhile nTen body) (finishAt table)) v (EndAt table C v) (nprRdy OUT payload table C s)
+        (fun (t : MSt) (out : EndAt table C v t) => ready OUT payload table C s v t input sep space hm h2 h26 out)
+        (traverse spec table C ok v
+          (@eq_subst Nat OUT (sregs v one) (fun (z : Nat) => fmAt (smem v) z (kaAsm C)) (@eq_symm Nat (sregs v one) OUT h1)
+            (@eq_subst Heap (smem s) (smem v) (fun (h : Heap) => fmAt h OUT (kaAsm C)) (@eq_symm Heap (smem v) (smem s) hm) input))
+          (npr_cnt OUT (ilen C) s v len h10) h12
+          (rw_le (add OUT (mul four (ilen C))) table (add (sregs v one) (mul four (ilen C))) (sregs v nc26)
+            (@eq_congr Nat Nat OUT (sregs v one) (fun (z : Nat) => add z (mul four (ilen C))) (@eq_symm Nat (sregs v one) OUT h1)) (@eq_symm Nat (sregs v nc26) table h26) sep)
+          (rw_le (succ (add table (ilen C))) payload (succ (add (sregs v nc26) (ilen C))) (sregs v two)
+            (@eq_congr Nat Nat table (sregs v nc26) (fun (z : Nat) => succ (add z (ilen C))) (@eq_symm Nat (sregs v nc26) table h26)) (@eq_symm Nat (sregs v two) payload h2) space)))

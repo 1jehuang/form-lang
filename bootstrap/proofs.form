@@ -7,7 +7,8 @@
 # 12012: hosted term action budget. Standalone frames default to 128 KiB.
 # 12013: normalized program bytes at 800000. 12014: RV64 words beginning
 # at byte 0x5000 of the candidate, i.e. host cell 3705120. Zero if absent.
-# Only with a final positive 12005: 12016 whole-image transport; 12020..46
+# Only with a final positive 12005: 12016 image link (1), 12017 semantic
+# theorem index (zero for transport or no semantic evidence); 12020..46
 # affine outputs (1 proved, 2 also written by this exact instruction image).
 # 12051 nonzero: --filter input path. 12052 status (1 proved, 64 file
 # error, 12 oversized input), 12053 presence bit, 12054 length, 12055 replay.
@@ -22,6 +23,7 @@ registers job end image size checked base kind names text stop count p ch dst pa
 [12010] = 0
 [12011] = 0
 [12016] = 0
+[12017] = 0
 p = 12020
 clear_results:
 [p] = 0
@@ -258,7 +260,55 @@ operand:
 p = p + 2
 if p < src + words goto action
 if n != count goto halt
-[12016] = [base - 5]
+if [base - 5] == 2 goto semantic
+if [base - 5] != 1 goto stage
+[12016] = 1
+goto stage
+
+# No spelling of a user predicate is privileged. Check the exact ordered
+# kernel actions ending with Program.Satisfies, ProgramResult.Returns or
+# ProgramTotal.Finishes, never a hash provided by the source. Each
+# action encodes injectively into two octets: tag (0..20)
+# plus 32 times the high bit of the operand, then the low eight bits.
+# Reject overflow rather than truncating. See scripts/test-program.py.
+semantic:
+if [base - 6] <= [base - 7] goto stage
+if [base - 6] > count goto stage
+index = 764
+goal = 32466
+if [base - 7] == 406 goto semantic_pin
+index = 766
+goal = 32665
+if [base - 7] == 410 goto semantic_pin
+if [base - 7] != 412 goto stage
+index = 768
+goal = 32765
+semantic_pin:
+if [src] <= goal goto stage
+if [2000 + index] != 64 goto stage
+p = 0
+encode:
+ch = [src + 1 + p]
+n = [src + 2 + p]
+if n >= 512 goto stage
+if n < 256 goto compact
+ch = ch + 32
+n = n - 256
+compact:
+[8000000 + p] = ch
+[8000001 + p] = n
+p = p + 2
+if p < goal + goal goto encode
+[9000] = 8000000
+[9001] = p
+[9999] = 27
+if [9002] != 1 goto stage
+p = 0
+pin:
+if [9010 + p] != [[1000 + index] + p] goto stage
+p = p + 1
+if p < 64 goto pin
+[12017] = [base - 6]
 goto stage
 
 # Affine: instruction count, term count, output register, exact ISA and
@@ -387,6 +437,10 @@ if [16777216 + 9998 + [3211] + [3211]] != 0 goto halt
 goto accepted
 ordinary_count:
 if [base - 2] != count goto halt
+if [12017] == 0 goto accepted
+# Require a proof with no transitive kernel axiom dependencies.
+if [16777216 + 1580000 + [12017]] != 0 goto accepted
+[12016] = 1
 accepted:
 checked = checked + count
 [12006] = 0
@@ -478,10 +532,14 @@ print:
 if [12050] != 0 goto next_name
 [9996] = 12100
 [9997] = 8
-[9999] = 2
+[12602] = 1
+goto emit
+emitted_1:
 [9996] = start
 [9997] = p - start
-[9999] = 2
+[12602] = 2
+goto emit
+emitted_2:
 # A term declaration that depends on kernel axioms ends its line with
 # ' axioms:' and their names, read from the kernel's mask at 1580000 + g.
 if kind != 3 goto plain_suffix
@@ -492,40 +550,88 @@ if n == 0 goto plain_suffix
 if n >= 8 goto plain_suffix
 [9996] = 12108
 [9997] = kind + 5
-[9999] = 2
+[12602] = 3
+goto emit
+emitted_3:
 [9996] = 12140
 [9997] = 8
-[9999] = 2
+[12602] = 4
+goto emit
+emitted_4:
 if n < 4 goto report_propext
 [9996] = 12160
 [9997] = 7
-[9999] = 2
+[12602] = 5
+goto emit
+emitted_5:
 n = n - 4
 report_propext:
 if n < 2 goto report_one
 [9996] = 12180
 [9997] = 11
-[9999] = 2
+[12602] = 6
+goto emit
+emitted_6:
 n = n - 2
 report_one:
 if n == 0 goto report_line
 [9996] = 12150
 [9997] = 8
-[9999] = 2
+[12602] = 7
+goto emit
+emitted_7:
 report_line:
 [9996] = 12170
 [9997] = 1
-[9999] = 2
+[12602] = 8
+goto emit
+emitted_8:
 goto next_name
 plain_suffix:
 [9996] = 12108
 [9997] = kind + 6
-[9999] = 2
+[12602] = 9
+goto emit
+emitted_9:
 next_name:
 p = p + 1
 if p < text goto report_name
 if [12006] != 0 goto halt
 goto next_job
+
+
+# Cached --check output: driver sets [12600] = 1, compile.form arms
+# capture (2) after a cache miss. Every report byte is also appended at
+# 7500000; more than 1 MiB disables storing (3). Printing is unchanged.
+emit:
+[9999] = 2
+if [12600] != 2 goto emitted
+src = [9996]
+dst = [9997]
+dst = dst + src
+words = [12601]
+emit_copy:
+if src == dst goto emit_saved
+if words >= 1048576 goto emit_full
+[7500000 + words] = [src]
+words = words + 1
+src = src + 1
+goto emit_copy
+emit_full:
+[12600] = 3
+emit_saved:
+[12601] = words
+emitted:
+if [12602] == 1 goto emitted_1
+if [12602] == 2 goto emitted_2
+if [12602] == 3 goto emitted_3
+if [12602] == 4 goto emitted_4
+if [12602] == 5 goto emitted_5
+if [12602] == 6 goto emitted_6
+if [12602] == 7 goto emitted_7
+if [12602] == 8 goto emitted_8
+if [12602] == 9 goto emitted_9
+goto halt
 
 finish:
 if checked != [12004] goto halt

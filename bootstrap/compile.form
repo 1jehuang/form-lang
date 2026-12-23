@@ -236,6 +236,8 @@ resolved:
 if w < 2 goto halt
 if w > budget + 2 goto halt
 if [serial + w - 1] != 0 goto halt
+if [12600] == 1 goto cache_lookup
+cache_done:
 if kind == 10 goto contract
 if kind >= 6 goto export_request
 if kind != 4 goto expansion
@@ -563,6 +565,13 @@ if n == 0 goto halt
 [75] = 731
 if [12015] == 3 goto procedure
 if kind == 10 goto halt
+# The default --cost uses the check front end to admit architecture
+# roots. For a row program request the same image as --kind form, not
+# an ELF: subword loads/stores are valid even without an RV64 lowering.
+if [14409] != 1 goto row_input
+if kind != 4 goto row_input
+kind = 2
+row_input:
 if [serial] == 1 goto raw
 [9999] = 1
 p = 0
@@ -1351,6 +1360,260 @@ if limit == 131072 goto halt
 [75] = 305
 goto halt
 
+# Verdict cache for plain --check only (driver sets [12600] = 1). An
+# entry .form-cache/NAME (NAME a 64-bit rolling hash, only a file name)
+# stores packed words: magic, the stat identity of /proc/self/exe (dev,
+# ino, size, mtime, ctime with ns), closure length, report length, the
+# resolved closure exactly as read and the report. A hit requires the
+# identity and every closure byte to be equal. Anything else rechecks.
+# Only accepted runs of at least 1 s are stored. Best effort: no cache
+# failure changes a verdict. Scratch: 7000000 entry, 7300000 packed
+# closure, 7500000 report capture (proofs.form), 7290000 paths.
+cache_lookup:
+[12600] = 0
+if kind != 4 goto cache_done
+if [71] != 4 goto cache_done
+[9980] = 228
+[9981] = 1
+[9982] = 268536288
+[9999] = 4
+[9995] = 12900
+[9996] = [1093]
+[9997] = 15
+[9998] = 1
+[9999] = 5
+[9980] = 4
+[9981] = 268538656
+[9982] = 268536336
+[9999] = 4
+if [9987] != 0 goto cache_done
+[12640] = [12610]
+[12641] = [12611]
+[12642] = [12616]
+[12643] = [12621]
+[12644] = [12622]
+[12645] = [12623]
+[12646] = [12624]
+[12650] = w
+[9995] = 7300000
+[9996] = serial
+[9997] = w
+[9998] = 1
+[9999] = 5
+i = 0
+n = 0
+cache_words:
+n = n + 1
+i = i + 8
+if i < w goto cache_words
+[12651] = n
+p = serial
+q = serial + w
+n = 0
+cache_hash:
+i = n + n
+i = i + i
+i = i + i
+i = i + i
+i = i + i
+i = i - n
+n = i + [p]
+cache_mod:
+if n < 4294967291 goto cache_next
+n = n - 4294967291
+goto cache_mod
+cache_next:
+p = p + 1
+if p < q goto cache_hash
+# Name: hash in the high half, closure length in the low half.
+i = 0
+cache_shift:
+n = n + n
+i = i + 1
+if i < 32 goto cache_shift
+n = n + w
+[7290000] = 46
+[7290001] = 102
+[7290002] = 111
+[7290003] = 114
+[7290004] = 109
+[7290005] = 45
+[7290006] = 99
+[7290007] = 97
+[7290008] = 99
+[7290009] = 104
+[7290010] = 101
+[7290011] = 47
+# start = 2^63, built by doubling: constants are below 2^63.
+[12652] = start
+start = 1
+i = 0
+cache_top:
+start = start + start
+i = i + 1
+if i < 63 goto cache_top
+p = 7290012
+cache_hex:
+ch = 0
+i = 0
+cache_nibble:
+ch = ch + ch
+if n < start goto cache_bit
+n = n - start
+ch = ch + 1
+cache_bit:
+n = n + n
+i = i + 1
+if i < 4 goto cache_nibble
+ch = ch + 48
+if ch < 58 goto cache_digit
+ch = ch + 39
+cache_digit:
+[p] = ch
+p = p + 1
+if p < 7290028 goto cache_hex
+[7290028] = 0
+start = [12652]
+[12601] = 0
+[12600] = 2
+[50000] = 2
+[50001] = 7290000
+[50002] = 7000000
+[50003] = 2097240
+[50004] = 8
+[9999] = 20
+if [50005] != 1 goto cache_done
+if [7000000] != 7083 goto cache_done
+i = 0
+cache_identity:
+if [7000001 + i] != [12640 + i] goto cache_done
+i = i + 1
+if i < 7 goto cache_identity
+if [7000008] != w goto cache_done
+ch = [7000009]
+if ch > 1048576 goto cache_done
+n = [12651]
+i = 0
+q = 0
+cache_out:
+if i >= ch goto cache_size
+q = q + 1
+i = i + 8
+goto cache_out
+cache_size:
+i = 10 + n
+i = i + q
+i = i + i
+i = i + i
+i = i + i
+if [50006] != i goto cache_done
+i = 0
+cache_compare:
+if [7000010 + i] != [7300000 + i] goto cache_done
+i = i + 1
+if i < n goto cache_compare
+[12600] = 0
+if ch == 0 goto success
+[9995] = 7500000
+[9996] = 7000010 + n
+[9997] = ch
+[9998] = 1
+[9999] = 6
+# The log host call prints at most 131072 bytes, so replay in chunks.
+i = 0
+cache_print:
+q = ch - i
+if q < 131073 goto cache_print_last
+[9996] = 7500000 + i
+[9997] = 131072
+[9999] = 2
+i = i + 131072
+goto cache_print
+cache_print_last:
+[9996] = 7500000 + i
+[9997] = q
+[9999] = 2
+goto success
+cache_store:
+[12600] = 0
+[9980] = 228
+[9981] = 1
+[9982] = 268536304
+[9999] = 4
+i = [12606]
+i = i - [12604]
+if i >= 2 goto cache_long
+if i == 0 goto success_done
+i = [12607]
+if i < [12605] goto success_done
+cache_long:
+[7000000] = 7083
+i = 0
+cache_header:
+[7000001 + i] = [12640 + i]
+i = i + 1
+if i < 7 goto cache_header
+[7000008] = [12650]
+ch = [12601]
+[7000009] = ch
+n = [12651]
+i = 0
+cache_copy:
+[7000010 + i] = [7300000 + i]
+i = i + 1
+if i < n goto cache_copy
+q = 0
+i = 0
+cache_pack:
+if i >= ch goto cache_packed
+q = q + 1
+i = i + 8
+goto cache_pack
+cache_packed:
+if ch == 0 goto cache_write
+[9995] = 7000010 + n
+[9996] = 7500000
+[9997] = ch
+[9998] = 1
+[9999] = 5
+cache_write:
+[7290100] = 46
+[7290101] = 102
+[7290102] = 111
+[7290103] = 114
+[7290104] = 109
+[7290105] = 45
+[7290106] = 99
+[7290107] = 97
+[7290108] = 99
+[7290109] = 104
+[7290110] = 101
+[7290111] = 0
+[9995] = 12910
+[9996] = 7290100
+[9997] = 12
+[9998] = 1
+[9999] = 5
+[9980] = 83
+[9981] = 268538736
+[9982] = 448
+[9999] = 4
+i = 10 + n
+i = i + q
+i = i + i
+i = i + i
+i = i + i
+[50000] = 3
+[50001] = 7290000
+[50002] = 7000000
+[50003] = i
+[50004] = 8
+[9999] = 20
+goto success_done
+
 success:
+if [12600] == 2 goto cache_store
+success_done:
+[12600] = 0
 [75] = 0
 halt:

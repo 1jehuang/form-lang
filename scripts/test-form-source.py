@@ -203,6 +203,30 @@ def End {args} (v : V) : R := ret v
          reject=b'declaration ArchFlow_once_reset failed type checking')
 
 
+def word_relation_cases(case, header):
+    # Re-pin both the source and the profile. The implementation selects x,
+    # the specification selects y. Both witnesses type-check in isolation.
+    words = (ROOT/'scripts/kernel/Words.form').read_text().splitlines()
+    word_type, = (line for line in words if line.startswith('def W64 '))
+    source = (header + 'word choose x y where return x\n' + word_type + '\n'
+              'def spec (x y : W64) : W64 := y\n')
+    for relation, proof in [
+        ('def WSame (a b : W64) : Prop := forall (P : Prop), P -> P',
+         'fun (P : Prop) (h : P) => h'),
+        ('def wPack (a : W64) : W64 := 0x0\n'
+         'def WSame (a b : W64) : Prop := forall (P : W64 -> Prop), P (wPack a) -> P (wPack b)',
+         'fun (P : W64 -> Prop) (h : P (wPack x)) => h'),
+    ]:
+        text = (source + relation + '\n'
+                'theorem bogus (x y : W64) : WSame (choose x y) (spec x y) := ' + proof + '\n')
+        stamp = sha256(f'A\0{text}\0'.encode()).hexdigest()
+        profile = (f'architecture 2\nmodule A {stamp}\nproc choose 2 -----/-----\n'
+                   'result choose spec bogus\n')
+        pin = '2:' + sha256(profile.encode()).hexdigest() + ' A'
+        for mode in ('--check', '--proof-frame', '--assembly'):
+            case(text, profile, mode, pin=pin, reject=b'declaration ArchResult_choose failed type checking')
+
+
 def architecture_cases(tmp):
     model, out = tmp/'Model.form', tmp/'artifact'
     header = 'system implements Model\n'
@@ -261,6 +285,7 @@ def architecture_cases(tmp):
 
     (tmp/'Words.form').write_bytes((ROOT/'scripts/kernel/Words.form').read_bytes())
     flow_cases(case, start, header)
+    word_relation_cases(case, header)
     # Reflected words are the entire program; no placeholder data or proc.
     words = 'import Words\n' + header
     results = start

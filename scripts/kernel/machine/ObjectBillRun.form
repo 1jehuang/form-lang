@@ -1,0 +1,63 @@
+import ObjectBill
+import VirtualConcat
+
+# Same transitions as OPhysical. Each visit must pay for the very
+# (bytes, action) pair driving its loaded transition.
+def OBPath (W M R : Type1) : Type2 :=
+  OState W M R -> OState W M R -> XVisits W -> OBDelta -> OBDelta -> OBDelta -> Prop
+def OBStop (W M R : Type1) (p : OBPath W M R) : Prop :=
+  forall (s : OState W M R), p s s (xDone W) obN0 obN0 obN0
+def OBNext (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) (p : OBPath W M R) : Prop :=
+  forall (s t : OState W M R) (m : M) (pc : W) (b : XTape) (a : OStep) (rest : XVisits W)
+    (i r w j d v : OBDelta) (here : OLocated W M R s m pc)
+    (load : XLoaded W M byte inc m pc b) (cpu : OCpu mode b a) (units : OBUnits b a i r w),
+    p (oRun W M R e get put (xEnd W inc pc b) a s) t rest j d v ->
+    p s t (xVisit W pc b (xEnd W inc pc b) rest) (obPlus i j) (obPlus r d) (obPlus w v)
+
+def OBRun (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) : OBPath W M R :=
+  fun (s t : OState W M R) (h : XVisits W) (i r w : OBDelta) =>
+    forall (p : OBPath W M R), OBStop W M R p -> OBNext W M R e get put byte inc mode p -> p s t h i r w
+
+def OBMeter (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) : OPath W M R :=
+  fun (s t : OState W M R) (h : XVisits W) => forall (P : Prop),
+    (forall (i r w : OBDelta), OBRun W M R e get put byte inc mode s t h i r w -> P) -> P
+
+theorem obPhysical (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) (s t : OState W M R) (h : XVisits W)
+    (path : OPhysical W M R e get put byte inc mode s t h) : OBMeter W M R e get put byte inc mode s t h :=
+  path (OBMeter W M R e get put byte inc mode)
+    (fun (s : OState W M R) (P : Prop)
+        (k : forall (i r w : OBDelta), OBRun W M R e get put byte inc mode s s (xDone W) i r w -> P) =>
+      k obN0 obN0 obN0 (fun (p : OBPath W M R) (stop : OBStop W M R p) (next : OBNext W M R e get put byte inc mode p) => stop s))
+    (fun (s t : OState W M R) (m : M) (pc : W) (b : XTape) (a : OStep) (rest : XVisits W)
+        (here : OLocated W M R s m pc) (load : XLoaded W M byte inc m pc b) (cpu : OCpu mode b a)
+        (ih : OBMeter W M R e get put byte inc mode (oRun W M R e get put (xEnd W inc pc b) a s) t rest)
+        (P : Prop) (k : forall (i r w : OBDelta), OBRun W M R e get put byte inc mode s t
+          (xVisit W pc b (xEnd W inc pc b) rest) i r w -> P) =>
+      obDecode mode b a cpu P (fun (i r w : OBDelta) (units : OBUnits b a i r w) =>
+        ih P (fun (j d v : OBDelta) (tail : OBRun W M R e get put byte inc mode
+            (oRun W M R e get put (xEnd W inc pc b) a s) t rest j d v) =>
+          k (obPlus i j) (obPlus r d) (obPlus w v)
+            (fun (p : OBPath W M R) (stop : OBStop W M R p) (next : OBNext W M R e get put byte inc mode p) =>
+              next s t m pc b a rest i r w j d v here load cpu units (tail p stop next)))))
+
+# Prefixes must end at exactly the state where the continuation starts.
+theorem obPrefix (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (mode : XByte) (s t u : OState W M R) (h g : XVisits W)
+    (i r w j d v : OBDelta) (head : OBRun W M R e get put byte inc mode s t h i r w)
+    (tail : OBRun W M R e get put byte inc mode t u g j d v) :
+    OBRun W M R e get put byte inc mode s u (vAppend W h g) (obPlus i j) (obPlus r d) (obPlus w v) :=
+  fun (p : OBPath W M R) (stop : OBStop W M R p) (next : OBNext W M R e get put byte inc mode p) =>
+    head (fun (x y : OState W M R) (f : XVisits W) (l n q : OBDelta) =>
+      p y u g j d v -> p x u (vAppend W f g) (obPlus l j) (obPlus n d) (obPlus q v))
+      (fun (x : OState W M R) (z : p x u g j d v) => z)
+      (fun (x y : OState W M R) (m : M) (pc : W) (b : XTape) (a : OStep) (f : XVisits W)
+          (l n q c e1 e2 : OBDelta) (here : OLocated W M R x m pc) (load : XLoaded W M byte inc m pc b)
+          (cpu : OCpu mode b a) (units : OBUnits b a l n q)
+          (ih : p y u g j d v -> p (oRun W M R e get put (xEnd W inc pc b) a x) u
+            (vAppend W f g) (obPlus c j) (obPlus e1 d) (obPlus e2 v)) (z : p y u g j d v) =>
+        next x u m pc b a (vAppend W f g) l n q (obPlus c j) (obPlus e1 d) (obPlus e2 v)
+          here load cpu units (ih z)) (tail p stop next)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compatibility entry for the native Form driver of independent Lean checks."""
+"""Legacy diagnostic only. Use Form --publish with a registered spec to certify a release."""
 import argparse
 import os
 from pathlib import Path

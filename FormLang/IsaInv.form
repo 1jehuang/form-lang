@@ -1,0 +1,55 @@
+import IsaFetch
+
+# Forward invariants over ISA runs: the reusable verification-condition
+# rule for proving facts about what an accepted run of ISA code (such as
+# the Linux backend's validator) has established. An invariant that holds
+# at the start and is kept by every decided fetched instruction holds at
+# every point a terminating run reaches.
+def Keeps : (Count -> MSt -> Prop) -> Path :=
+  fun (I : Count -> MSt -> Prop) (a : Count) (s : MSt) (b : Count) (t : MSt) (c : Vec) => I a s -> I b t
+theorem keeps_refl : forall (I : Count -> MSt -> Prop), ReflI (Keeps I)
+  by term fun (I : Count -> MSt -> Prop) (p : Count) (s : MSt) (h : I p s) => h
+theorem inv_steps : forall (F : Fetch) (I : Count -> MSt -> Prop), DoI F (Keeps I) ->
+    forall (a : Count) (s : MSt) (b : Count) (t : MSt) (c : Vec), Steps F a s b t c -> I a s -> I b t
+  by term fun (F : Fetch) (I : Count -> MSt -> Prop) (vc : DoI F (Keeps I))
+    (a : Count) (s : MSt) (b : Count) (t : MSt) (c : Vec) (run : Steps F a s b t c) =>
+    run (Keeps I) (keeps_refl I)
+      (fun (p : Count) (r : MSt) (q : Count) (u : MSt) (x : Vec) (d : Count) (w : MSt) (y : Vec)
+        (e : Edge F p r q u x) (k : Keeps I q u d w y) (h : I p r) => k (e (Keeps I) vc h))
+
+# Acceptance form: if the accept point is reached only from states where
+# the invariant implies the goal, reaching it establishes the goal.
+theorem inv_accept : forall (F : Fetch) (I : Count -> MSt -> Prop) (G : MSt -> Prop) (acc : Count),
+    DoI F (Keeps I) -> (forall (t : MSt), I acc t -> G t) ->
+    forall (s : MSt) (t : MSt) (c : Vec), I zeroN s -> Steps F zeroN s acc t c -> G t
+  by term fun (F : Fetch) (I : Count -> MSt -> Prop) (G : MSt -> Prop) (acc : Count)
+    (vc : DoI F (Keeps I)) (out : forall (t : MSt), I acc t -> G t)
+    (s : MSt) (t : MSt) (c : Vec) (h0 : I zeroN s) (run : Steps F zeroN s acc t c) =>
+    out t (inv_steps F I vc zeroN s acc t c run h0)
+
+# Per-row verification conditions, composed along the Code structure.
+# CellVC: the instruction i placed at absolute position q keeps I on every
+# decided step whose start lands on q.
+def CellVC : (Count -> MSt -> Prop) -> Count -> Instr -> Prop :=
+  fun (I : Count -> MSt -> Prop) (q : Count) (i : Instr) =>
+  forall (a : Count) (s : MSt) (d : Count), IsCount a -> Decided (guardI i s) d ->
+    EqN (addN a (startI (stepI i s d))) q -> AtEffect (Keeps I) a s (stepI i s d)
+def VAt : (Count -> MSt -> Prop) -> Count -> Code -> Prop :=
+  fun (I : Count -> MSt -> Prop) (base : Count) (c : Code) =>
+  forall (q : Count) (i : Instr), Cell c q i -> CellVC I (addN base q) i
+theorem vat_one : forall (I : Count -> MSt -> Prop) (base : Count) (i : Instr),
+    CellVC I (addN base zeroN) i -> VAt I base (oneI i)
+  by term fun (I : Count -> MSt -> Prop) (base : Count) (i : Instr) (h : CellVC I (addN base zeroN) i)
+    (q : Count) (j : Instr) (c : Cell (oneI i) q j) =>
+    c (fun (y : Count) (k : Instr) => CellVC I (addN base y) k) h
+theorem vat_join : forall (I : Count -> MSt -> Prop) (base : Count) (a : Code) (b : Code),
+    VAt I base a -> VAt I (addN base (span a)) b -> VAt I base (joinI a b)
+  by term fun (I : Count -> MSt -> Prop) (base : Count) (a : Code) (b : Code)
+    (f : VAt I base a) (g : VAt I (addN base (span a)) b) (q : Count) (i : Instr) (c : Cell (joinI a b) q i) =>
+    c (fun (y : Count) (k : Instr) => CellVC I (addN base y) k) f g
+theorem inv_code : forall (I : Count -> MSt -> Prop) (c : Code), Image c -> VAt I zeroN c -> DoI (fetch c) (Keeps I)
+  by term fun (I : Count -> MSt -> Prop) (c : Code) (im : Image c) (v : VAt I zeroN c)
+    (p : Count) (s : MSt) (i : Instr) (d : Count) (hp : IsCount p) (g : Decided (guardI i s) d)
+    (hd : IsCount (startI (stepI i s d))) (f : fetch c (addN p (startI (stepI i s d))) i) =>
+    v (addN p (startI (stepI i s d))) i (fetch_cell c im (addN p (startI (stepI i s d))) i f) p s d hp g
+      (nat_refl (addN p (startI (stepI i s d))))

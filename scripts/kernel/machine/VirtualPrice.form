@@ -1,0 +1,129 @@
+import VirtualLinked
+
+# Exact fetched octets and visited blocks, not cache traffic or cycles.
+# Right folds compose by using the continuation's bill as the seed.
+def vpBytes (W : Type1) (t : XVisits W) : XCount :=
+  t XCount (fun (a : W) (b : XTape) (z : W) (n : XCount) => olFold b n) xNone
+def vpBlocks (W : Type1) (t : XVisits W) : XCount :=
+  t XCount (fun (a : W) (b : XTape) (z : W) (n : XCount) => xMore n) xNone
+
+# j is sequential, not the next executed index. Each occurrence pays again.
+inductive VPBody : OLayout -> XTape -> XTape -> XTape -> VHistory -> XCount -> XCount -> Prop where
+  | done (lab : OLayout) (limit end exit : XTape) (last : OExtent (lab limit) exit end) : VPBody lab limit end exit vStop (xMore xNone) (oCount exit)
+  | step (lab : OLayout) (limit end exit : XTape) (i j wire b : XTape) (h : VHistory) (k n : XCount)
+      (size : OExtent (lab i) b (lab j)) (tail : VPBody lab limit end exit h k n) :
+      VPBody lab limit end exit (vVisit i j wire h) (xMore k) (olFold b n)
+
+def VPSuffix (W : Type1) (lab : OLayout) (limit end exit : XTape) (a z : W) (h : VHistory) (t : XVisits W) : Prop :=
+  VPBody lab limit end exit h (vpBlocks W (vAppend W t (xVisit W a exit z (xDone W))))
+    (vpBytes W (vAppend W t (xVisit W a exit z (xDone W))))
+
+theorem vpCompose (W : Type1) (loc : XTape -> W) (lab : OLayout) (limit end exit : XTape) (a z : W)
+    (h : VHistory) (t : XVisits W) (last : OExtent (lab limit) exit end) (trace : VTrace W loc lab h t) :
+    VPSuffix W lab limit end exit a z h t :=
+  trace (VPSuffix W lab limit end exit a z) (VPBody_done lab limit end exit last)
+    (fun (i j wire b : XTape) (hs : VHistory) (ts : XVisits W) (size : OExtent (lab i) b (lab j))
+      (ih : VPSuffix W lab limit end exit a z hs ts) =>
+      VPBody_step lab limit end exit i j wire b hs (vpBlocks W (vAppend W ts (xVisit W a exit z (xDone W))))
+        (vpBytes W (vAppend W ts (xVisit W a exit z (xDone W)))) size ih)
+
+inductive VPBill : OLayout -> XTape -> XTape -> XTape -> XTape -> VHistory -> XCount -> XCount -> Prop where
+  | enter (lab : OLayout) (limit end hdr exit : XTape) (h : VHistory) (k n : XCount)
+      (first : OExtent (oShort b00) hdr (lab (oShort b00))) (rest : VPBody lab limit end exit h k n) :
+      VPBill lab limit end hdr exit h (xMore k) (olFold hdr n)
+
+def VPAnswer (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W) (l : OSheet) (hdr : XTape)
+    (mode : XByte) (f g : OMap) (lab : OLayout) (limit ret end : XTape) (area : VArea W) (caller target : W) (save : VRegs W)
+    (out : M) (result : VRegs W) (h : VHistory) (s : OState W M R) : Prop :=
+  forall (P : Prop), (forall (t : XVisits W) (bytes : XTape) (o q : OStep) (m : M) (fin : OState W M R),
+    VTrace W loc lab h t -> l (lab limit) bytes oDrop o q -> OExtent (lab limit) bytes end -> OLeave mode f g ret o q ->
+    VHeap W M e area out m -> VFinal W M R e get mode ret caller target save result m fin ->
+    OResult W M R e get put byte inc mode s o fin
+      (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W)))) ->
+    VPBill lab limit end hdr bytes h (vpBlocks W (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W)))))
+      (vpBytes W (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W))))) -> P) -> P
+
+def VPPriced (mode : XByte) (f g : OMap) (lab : OLayout) (limit n ret end hdr : XTape) (p : OStep) (l : OSheet) (code : VCode) : Prop :=
+  forall (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W)
+    (area : VArea W) (safe : M -> Prop) (free : W -> Prop) (past : W -> W -> Prop)
+    (ram : M) (bank : R) (caller base old u v target : W) (save r : VRegs W) (cf zf : XBit)
+    (out : M) (result : VRegs W) (h : VHistory)
+    (law : VPushLaw W M e area safe free past) (present : past caller caller) (ok : safe ram)
+    (link : VEq W (vWord W M e ram caller) target)
+    (saved : VSaveIn W R get mode bank base u v save) (init : VInitial W M R e get mode f bank v r)
+    (room : VRoom W M R e get mode free bank caller base u v)
+    (addr : VPick mode (forall (A : Prop), A -> A) (VArithmetic W M e (vSpillSP W M R e get bank caller v)))
+    (reg : VBank W R get put) (dx : VDX W R get put)
+    (guard : VAtFrame W M R e get mode bank caller base old u v
+      (fun (sp fp : W) => VRights W M e area safe mode sp fp))
+    (image : VLoaded W M R byte inc loc (oWhole hdr p l) (fun (m : M) (b : R) => safe m))
+    (linear : VLinear W inc loc (oWhole hdr p l)) (rel : VRelocated W M e loc lab limit code)
+    (src : VPath W M e area (xLit W M XTest e n) code (oShort b00) ram r limit out result h),
+    VPAnswer W M R e get put byte inc loc (oWhole hdr p l) hdr mode f g lab limit ret end area caller target save out result h
+      (oState W M R ram bank caller (loc (oShort b00)) base old u v cf zf)
+
+theorem vpCall (mode : XByte) (f g : OMap) (lab : OLayout) (limit n ret end hdr : XTape) (p : OStep) (l : OSheet) (code : VCode)
+    (width : OExtent (oShort b00) hdr (lab (oShort b00)))
+    (run : VVerified mode f g lab limit n ret end hdr p l code) : VPPriced mode f g lab limit n ret end hdr p l code :=
+  fun (W M R : Type1) (e : XEnv W M XTest) (get : OGet W R) (put : OPut W R)
+    (byte : M -> W -> XByte) (inc : W -> W) (loc : XTape -> W)
+    (area : VArea W) (safe : M -> Prop) (free : W -> Prop) (past : W -> W -> Prop)
+    (ram : M) (bank : R) (caller base old u v target : W) (save r : VRegs W) (cf zf : XBit)
+    (out : M) (result : VRegs W) (h : VHistory)
+    (law : VPushLaw W M e area safe free past) (present : past caller caller) (ok : safe ram)
+    (link : VEq W (vWord W M e ram caller) target)
+    (saved : VSaveIn W R get mode bank base u v save) (init : VInitial W M R e get mode f bank v r)
+    (room : VRoom W M R e get mode free bank caller base u v)
+    (addr : VPick mode (forall (A : Prop), A -> A) (VArithmetic W M e (vSpillSP W M R e get bank caller v)))
+    (reg : VBank W R get put) (dx : VDX W R get put)
+    (guard : VAtFrame W M R e get mode bank caller base old u v
+      (fun (sp fp : W) => VRights W M e area safe mode sp fp))
+    (image : VLoaded W M R byte inc loc (oWhole hdr p l) (fun (m : M) (b : R) => safe m))
+    (linear : VLinear W inc loc (oWhole hdr p l)) (rel : VRelocated W M e loc lab limit code)
+    (src : VPath W M e area (xLit W M XTest e n) code (oShort b00) ram r limit out result h)
+    (P : Prop) (k : forall (t : XVisits W) (bytes : XTape) (o q : OStep) (m : M) (fin : OState W M R),
+      VTrace W loc lab h t -> oWhole hdr p l (lab limit) bytes oDrop o q -> OExtent (lab limit) bytes end -> OLeave mode f g ret o q ->
+      VHeap W M e area out m -> VFinal W M R e get mode ret caller target save result m fin ->
+      OResult W M R e get put byte inc mode (oState W M R ram bank caller (loc (oShort b00)) base old u v cf zf) o fin
+        (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W)))) ->
+      VPBill lab limit end hdr bytes h (vpBlocks W (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W)))))
+      (vpBytes W (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W))))) -> P) =>
+  run W M R e get put byte inc loc area safe free past ram bank caller base old u v target save r cf zf out result h
+    law present ok link saved init room addr reg dx guard image linear rel src P
+    (fun (t : XVisits W) (bytes : XTape) (o q : OStep) (m : M) (fin : OState W M R)
+        (trace : VTrace W loc lab h t) (here : (oWhole hdr p l) (lab limit) bytes oDrop o q)
+        (extent : OExtent (lab limit) bytes end) (exit : OLeave mode f g ret o q)
+        (heap : VHeap W M e area out m) (post : VFinal W M R e get mode ret caller target save result m fin)
+        (answer : OResult W M R e get put byte inc mode (oState W M R ram bank caller (loc (oShort b00)) base old u v cf zf) o fin
+          (xVisit W (loc (oShort b00)) hdr (xEnd W inc (loc (oShort b00)) hdr) (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W))))) =>
+      k t bytes o q m fin trace here extent exit heap post answer
+        (VPBill_enter lab limit end hdr bytes h (vpBlocks W (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W))))
+          (vpBytes W (vAppend W t (xVisit W (loc (lab limit)) bytes (xEnd W inc (loc (lab limit)) bytes) (xDone W)))) width
+          (vpCompose W loc lab limit end bytes (loc (lab limit)) (xEnd W inc (loc (lab limit)) bytes) h t extent trace)))
+
+inductive VPrice : XByte -> XTape -> XTape -> XTape -> XTape -> XTape -> XTape -> Prop where
+  | made (mode : XByte) (f g : OMap) (lab : OLayout) (limit n ret end data hdr body : XTape)
+      (p : OStep) (l : OSheet) (code : VCode) (src : OEntry mode n p) (bound : OCompact limit)
+      (width : OExtent (oShort b00) hdr (lab (oShort b00)))
+      (tail : OSuffix mode f g lab limit ret (oShort b00) end data body l)
+      (all : OChecked mode (oWhole hdr p l))
+      (program : VProgram limit (oShort b00) data code)
+      (table : VTable mode f g lab limit ret (oShort b00) end data body l code)
+      (run : VPPriced mode f g lab limit n ret end hdr p l code) :
+      VPrice mode limit n ret end data (xJoin hdr body)
+
+theorem vPrice (mode : XByte) (limit n ret end data text : XTape)
+    (product : VProduct mode limit n ret end data text) : VPrice mode limit n ret end data text :=
+  vLinked mode limit n ret end data text product VPrice
+    (fun (mode : XByte) (f g : OMap) (lab : OLayout) (limit n ret end data hdr body : XTape)
+      (p : OStep) (l : OSheet) (code : VCode) (src : OEntry mode n p) (bound : OCompact limit)
+      (width : OExtent (oShort b00) hdr (lab (oShort b00)))
+      (tail : OSuffix mode f g lab limit ret (oShort b00) end data body l)
+      (all : OChecked mode (oWhole hdr p l))
+      (program : VProgram limit (oShort b00) data code)
+      (table : VTable mode f g lab limit ret (oShort b00) end data body l code)
+      (run : VVerified mode f g lab limit n ret end hdr p l code) =>
+      VPrice_made mode f g lab limit n ret end data hdr body p l code src bound width tail all program table
+        (vpCall mode f g lab limit n ret end hdr p l code width run))
