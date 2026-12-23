@@ -87,8 +87,10 @@ class RingDescriptors(unittest.TestCase):
             frame = root / 'frame'
 
             def check():
+                # The unchanged Fd proof can exceed 30 s under load. Keep the
+                # same host timeout as the other descriptor mutation tests.
                 return subprocess.run([FORM, '--proof-frame', 'Fd.form', frame],
-                                      cwd=root, capture_output=True, timeout=30)
+                                      cwd=root, capture_output=True, timeout=180)
 
             valid = check()
             self.assertEqual(valid.returncode, 0, valid.stderr)

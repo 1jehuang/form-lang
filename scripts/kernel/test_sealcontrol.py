@@ -1,11 +1,11 @@
 """Check partial-page shrink and seals on duplicated descriptors."""
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import tempfile
 import unittest
+
+from mutation_plan import check_dispatch
 
 HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / 'form'
@@ -82,55 +82,15 @@ class SealControl(unittest.TestCase):
 
 
     def test_repinned_mutations(self):
-        for path in HERE.glob('*.form'):
-            shutil.copyfile(path, self.cwd / path.name)
-        profile = self.cwd / 'Architecture.form'
-        original = profile.read_bytes()
-        frame = self.cwd / 'frame'
-        cases = [
-            ('FileIO', 'fdTransfer_output', b'err = call memWrite node',
-             b'err = call memWrite desc', b'memWrite node (fun', b'memWrite desc (fun', 'FdWriteDenied'),
-            ('Slot', 'fdResize', b'err = call memResize node size',
-             b'err = call memResize node cap', b'memResize node size (fun',
-             b'memResize node cap (fun', 'FdResizeDenied'),
-        ]
-        for mod, segment, before, after, plan, forged, law in cases:
-            with self.subTest(segment=segment):
-                source = self.cwd / 'Fd.form'
-                flow = self.cwd / (mod + 'Flow.form')
-                code, model = source.read_bytes(), flow.read_bytes()
-
-                def check():
-                    return subprocess.run([FORM, '--proof-frame', source.name, frame], cwd=self.cwd,
-                                          # Fd's proof closure can take >45 s under load.
-                                          capture_output=True, timeout=150)
-
-                valid = check()
-                self.assertEqual(valid.returncode, 0, valid.stderr)
-                good = frame.read_bytes()
-                self.assertEqual(code.count(before), 1)
-                self.assertEqual(model.count(plan), 1)
-                source.write_bytes(code.replace(before, after))
-                for coordinated in (False, True):
-                    if coordinated:
-                        flow.write_bytes(model.replace(plan, forged))
-                    stale = check()
-                    digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: '
-                                          rb'([0-9a-f]{64})\n', stale.stderr)
-                    self.assertIsNotNone(digest, stale.stderr)
-                    tag = b'module Fd '
-                    updated, n = re.subn(rb'(?m)^' + tag + rb'[0-9a-f]{64}$', tag + digest[1], original)
-                    self.assertEqual(n, 1)
-                    profile.write_bytes(updated)
-                    rejected = check()
-                    target = law if coordinated else 'ArchFlow_' + segment
-                    self.assertEqual(rejected.returncode, 1)
-                    self.assertEqual(rejected.stderr,
-                                     f'declaration {target} failed type checking\n'.encode())
-                    self.assertEqual(frame.read_bytes(), good)
-                source.write_bytes(code)
-                flow.write_bytes(model)
-                profile.write_bytes(original)
+        cases = (
+            ('Fd', 'FileIO', 'fdTransfer_output', 'FdWriteDenied',
+             'err = call memWrite node', 'err = call memWrite desc',
+             'memWrite node (fun', 'memWrite desc (fun'),
+            ('Fd', 'Slot', 'fdResize', 'FdResizeDenied',
+             'err = call memResize node size', 'err = call memResize node cap',
+             'memResize node size (fun', 'memResize node cap (fun'),
+        )
+        check_dispatch(self, HERE, FORM, cases)
 
 
 if __name__ == '__main__':

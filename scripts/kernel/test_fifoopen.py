@@ -139,7 +139,10 @@ class FifoOpen(unittest.TestCase):
             ('OpenFlow', 'fifo num node flags (fun (x : V) => ret x)) (ret (wrap z (lit 0x14)))',
              'fifo num node flags (fun (x : V) => ret x)) (ret (wrap z (lit 0x16)))', 'FoEndpointsChecked'),
             ('OpenHowFlow', 'eq kind (lit 0x8000)', 'eq kind (lit 0x1000)', 'FoTruncateChecked'),
-            ('OpenFlow', '0x200000)) z\n      (samePath', '0x80000)) z\n      (samePath', 'FoHandleChecked'),
+            ('OpenFlow', 'eq (band flags (lit 0x200000)) z',
+             'eq (band flags (lit 0x80000)) z', 'AnonymousRouteChecked'),
+            ('OpenFlow', 'let pathOnly := eq node z',
+             'let pathOnly := eq canon z', 'FoHandleChecked'),
         ]:
             with self.subTest(law=law):
                 path = self.cwd / (name + '.form')

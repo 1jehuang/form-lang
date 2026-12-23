@@ -465,10 +465,9 @@ The peer stops on a system call, exception or interrupt. Its private frame
 and fault address return through a bounded mailbox; unfinished calls and
 faults are handled by the main CPU before that task resumes. See the
 [selection and join rules](../scripts/kernel/TwinLaw.form) and
-[worker handoff](../scripts/kernel/PeerReceipt.form). The [peer gate check](../scripts/kernel/peer_gate.py)
+[worker handoff](../scripts/kernel/PeerReceipt.form). The [peer gate check](../scripts/kernel/PeerSites.form)
 also checks the linked entry and exit sites before sealing the image.
-The monitor requires
-KVM interrupt delivery, immediate exit and XSAVE support. The design depends
+The monitor requires KVM interrupt delivery, immediate exit and XSAVE support. The design depends
 on KVM register and interrupt semantics and Linux eventfd visibility. It is
 not general SMP, a fairness guarantee or a multicore hardware refinement proof.
 
@@ -522,7 +521,9 @@ Linux semantics. The TCP tests need no Internet access.
 The workstation gate also compiles small programs with the host C toolchain,
 Wayland client/server, GTK3, Cairo, libsystemd, liburing, libseccomp and
 libpng development files. The process tests require a native Linux host
-that permits `clone3` and provides glibc's `pidfd_spawn`. The tests compare
+that permits `clone3` and provides glibc's `pidfd_spawn`. The native
+file comparisons need `O_TMPFILE` support in `/tmp` and in the test
+scratch directory. The tests compare
 a shared buffer over a socketpair and a named UNIX stream, a local
 D-Bus method/reply exchange and a shared image transfer. No running
 compositor, display hardware or system bus is needed. These cases do not
@@ -532,7 +533,11 @@ The first suite uses TCG; the second requires KVM. The workstation cases
 also assume local Arch toolchains, library paths and installed Jcode. The
 workload gate uses a private D-Bus daemon, GTK3 and Xvfb, Bash on a
 pseudo-terminal, Vim, tar/gzip, curl over loopback, iproute2, findmnt and
-an offline package database. The [tmux comparison](../scripts/kernel/test_tmuxapp.py)
+an offline package database. The [stock tool comparisons](../scripts/kernel/test_workstationapps.py)
+require rsync and FFmpeg with the lavfi test source. They check preservation of
+hard links and symlinks during a local mirror update, deletion of a stale file,
+and every byte of a generated RGB frame. No host media files or devices are
+required. The [tmux comparison](../scripts/kernel/test_tmuxapp.py)
 starts a private foreground server, exchanges input with a detached shell
 pane, checks the captured output and shuts the server down. Its Linux
 reference requires `bwrap` with unprivileged user namespaces and `taskset`;
@@ -540,16 +545,16 @@ the guest uses the installed tmux and glibc C.UTF-8 character table.
 The suite also checks Niri configuration parsing and
 systemd unit validation without starting the compositor or the init system.
 For example, to compare two mount-query paths, exercise shell job control
-or check signal and pidfd handling across process creation without the full run:
+and check spawn and unnamed file behavior without the full run:
 
 ```sh
-(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp test_spawnattr test_spawnhandle)
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp test_spawnattr test_spawnhandle test_unnamed)
 ```
 
 The [application cases](../scripts/kernel/test_machine.py)
 cover Git, Make, GCC, a parallel Ninja/C++ build, offline Cargo/rustc, CPython
-subprocesses, timers and sockets, SQLite transactions across processes, and
-Node loopback. One case rebuilds the compiler twice, then the builder and
+subprocesses, unnamed temporary files, timers and sockets, SQLite transactions
+across processes, and Node loopback. One case rebuilds the compiler twice, then the builder and
 supervisor inside the VM, and compares the returned artifacts byte-for-byte.
 Another runs Form on [two migrated theorem inventories](LEAN-REFERENCE.md#port-a-theorem-inventory).
 The KVM guest returned the same proof frames as Linux (49,000 bytes for

@@ -1,4 +1,4 @@
-"""A disposable, unprivileged process exercises only its own I/O metadata."""
+"""Compare the syscall catalog with Linux headers and probe private I/O metadata."""
 from pathlib import Path
 import re
 import shutil
@@ -88,6 +88,24 @@ class AbiPolicy(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(result.stdout.endswith(b'ABI policy\n'))
         return result.stdout
+
+    def test_linux_syscall_names(self):
+        # The Form policy and published list could both misname the same
+        # number. Use the native x86-64 Linux headers as a third source.
+        macros = subprocess.check_output(
+            ['cc', '-m64', '-E', '-dM', '-x', 'c', '-include', 'asm/unistd_64.h', '/dev/null'],
+            text=True, timeout=30)
+        linux = {name: int(key) for name, key in
+                 re.findall(r'(?m)^#define __NR_(\w+)\s+(\d+)$', macros)}
+        self.assertIn('clone3', linux)
+        highest = max(linux.values())
+        policy = (HERE / 'SyscallPolicy.form').read_text()
+        rows = re.findall(r'let sys_(\w+) := (?:core|compat) Gate_K(\d+) ', policy)
+        self.assertTrue(rows)
+        for name, key in rows:
+            # The guest may implement calls newer than the host headers.
+            if int(key) <= highest or name in linux:
+                self.assertEqual(linux.get(name), int(key), name)
 
     def test_native(self):
         self.reference()

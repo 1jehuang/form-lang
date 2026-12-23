@@ -1472,13 +1472,17 @@ ROLLBACK;
                         'urllib', 'http', 'importlib', 'pathlib', 'sqlite3'):
             for source in sorted((lib / package).glob('*.py')):
                 self.data(source)
-        modules = {'_asyncio', '_heapq', '_interpreters', '_json', '_posixsubprocess', '_socket',
-                   '_sqlite3', '_ssl', '_struct', 'binascii', 'fcntl', 'grp', 'math', 'select'}
+        modules = {'_asyncio', '_bisect', '_heapq', '_interpreters', '_json', '_posixsubprocess',
+                   '_random', '_socket', '_sqlite3', '_ssl', '_struct', 'binascii', 'fcntl', 'grp', 'math', 'select'}
         for ext in sorted((lib / 'lib-dynload').glob('*.so')):
             if ext.name.split('.')[0] in modules:
                 self.elf(ext)
         code = r"""
-import asyncio, json, pathlib, signal, socket, sqlite3, subprocess, sys, threading
+import asyncio, fcntl, json, os, pathlib, signal, socket, sqlite3, subprocess, sys, tempfile, threading
+# Reject the named-file fallback as well as a missing tmpfile.
+with tempfile.TemporaryFile(dir='/tmp') as f:
+    assert fcntl.fcntl(f, fcntl.F_GETFL) & os.O_TMPFILE == os.O_TMPFILE
+    assert os.fstat(f.fileno()).st_nlink == 0
 # A caught, periodic signal must wake the only sleeping task. An armed
 # timer survives exec; use a separate process so this test can continue.
 alarms = []

@@ -167,3 +167,71 @@ busy:
 err = 0 -% 16
 return err
 end
+
+# An unnamed file lives only through its description and mapping references.
+# kAlloc supplies fresh zeroed pages. Unlike a memfd it has no seal record.
+# No path or hard-link alias is installed; the link count starts at zero.
+proc memIssue num flags mode
+local node buf counter ino err
+node = call kAlloc 64
+if node == 0 goto exhausted
+buf = call kAlloc 4096
+if buf == 0 goto exhausted
+counter = addr memSerial
+ino = load64 counter
+ino = ino + 1
+store64 counter ino
+ino = ino + 65536
+store64 node buf 8
+store64 node 4096 24
+store64 node mode 32
+store64 node ino 40
+flags = flags | 0x8000
+err = call fdInstall num node flags 0
+return err
+exhausted:
+err = 0 -% 12
+return err
+end
+
+# fdOpen has checked O_TMPFILE, O_DIRECTORY and write access, reserved num,
+# and resolved the directory under the requested scope. Only volatile RAM
+# directories with owner search and write permission are supported.
+proc memTemp num dir flags mode
+local p field ok err
+if dir == 0 goto missing
+field = load64 dir 32
+ok = field & 0xf000
+if ok != 0x4000 goto notdir
+ok = field & 0xc0
+if ok != 0xc0 goto denied
+p = load64 dir
+if p == 0 goto unsupported
+ok = call nsReserved p
+if ok != 0 goto denied
+field = addr nsPersist
+ok = call nsInside field p
+if ok != 0 goto unsupported
+ok = mode & 0xe00
+if ok != 0 goto unsupported
+field = addr nsState
+field = load64 field 32
+field = field ^ 511
+mode = mode & 511
+mode = mode & field
+mode = mode | 0x8000
+err = call memIssue num flags mode
+return err
+missing:
+err = 0 -% 2
+return err
+notdir:
+err = 0 -% 20
+return err
+denied:
+err = 0 -% 13
+return err
+unsupported:
+err = 0 -% 95
+return err
+end

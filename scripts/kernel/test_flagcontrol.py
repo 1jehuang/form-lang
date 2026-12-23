@@ -54,6 +54,17 @@ int main(void) {
 
 
 class FlagControl(unittest.TestCase):
+    probe = PROBE
+    expected = b'flag control ok\n'
+    mutations = (
+        ('fdInstall_scan', 'SlotFlow', 'FlagInstallChecked', '0x579c03', '0x539c03'),
+        ('fdInstall_scan', 'SlotFlow', 'FlagInstallChecked', '0x579c03', '0x559c03'),
+        ('fdControl', 'FdFlow', 'FlagControlChecked', '0xffa863fc', '0xffac63fc'),
+        ('fdControl', 'FdFlow', 'FlagControlChecked', '0xffa863fc', '0xffa823fc'),
+        ('fdControl', 'FdFlow', 'FlagControlChecked', '0xfffbf3ff', '0xfffff3ff'),
+        ('fdControl', 'FdFlow', 'FlagControlChecked', '0x40c00', '0xc00'),
+    )
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR'))
         self.addCleanup(tmp.cleanup)
@@ -65,9 +76,9 @@ class FlagControl(unittest.TestCase):
     def native(self):
         binary = self.cwd / 'probe'
         subprocess.run(['cc', '-O2', '-x', 'c', '-', '-o', binary], cwd=self.cwd,
-                       input=PROBE.encode(), check=True, timeout=30)
+                       input=self.probe.encode(), check=True, timeout=30)
         output = subprocess.check_output([binary], cwd=self.cwd, timeout=30)
-        self.assertEqual(output, b'flag control ok\n')
+        self.assertEqual(output, self.expected)
         return binary, output
 
     def test_native(self):
@@ -99,14 +110,7 @@ class FlagControl(unittest.TestCase):
         self.assertEqual(valid.returncode, 0, valid.stderr)
         good = frame.read_bytes()
         self.assertTrue(good)
-        for segment, module, law, old, new in (
-            ('fdInstall_scan', 'SlotFlow', 'FlagInstallChecked', '0x179c03', '0x139c03'),
-            ('fdInstall_scan', 'SlotFlow', 'FlagInstallChecked', '0x179c03', '0x159c03'),
-            ('fdControl', 'FdFlow', 'FlagControlChecked', '0xffe863fc', '0xffec63fc'),
-            ('fdControl', 'FdFlow', 'FlagControlChecked', '0xffe863fc', '0xffe823fc'),
-            ('fdControl', 'FdFlow', 'FlagControlChecked', '0xfffbf3ff', '0xfffff3ff'),
-            ('fdControl', 'FdFlow', 'FlagControlChecked', '0x40c00', '0xc00'),
-        ):
+        for segment, module, law, old, new in self.mutations:
             before, after = old, new
             plan = self.cwd / (module + '.form')
             flow = plan.read_text()

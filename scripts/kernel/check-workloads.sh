@@ -17,7 +17,7 @@ python3 -B -Werror -m unittest -v \
     test_trap_barrier test_twin test_uplink test_vault test_volume
 # Native Linux ABI cases, paired Form rejections, and guest comparisons.
 python3 -B -Werror -m unittest -v \
-    test_abipolicy test_aioretire test_archiveapp test_attributeat test_batchmessages \
+    test_abipolicy test_aioretire test_anonflags test_anonopen test_archiveapp test_attributeat test_batchmessages \
     test_binding test_bootdevices test_cachequery test_charfiles test_clockcontrol \
     test_clockevent test_clockorigin test_clockowner test_clonesequence test_clonethree \
     test_creds test_curlapp test_datagrams test_datagramvec test_desktopipc test_devicenodes \
@@ -53,7 +53,7 @@ python3 -B -Werror -m unittest -v \
     test_terminalapp test_tmuxapp test_treeopen test_tty_utf8 test_ttycontrol test_ttyforeground test_ttyhandles \
     test_ttyjob test_ttynodes test_ttypoll test_ttyread test_ttyroute test_ttysettings \
     test_ttystat test_ttystate test_ttywrite test_udpbridge test_udphandles test_udpsockets \
-    test_unixmessages test_unixnames test_unixpaths test_unixrights test_userattrs \
+    test_unixmessages test_unixnames test_unixpaths test_unixrights test_unnamed test_userattrs \
     test_vectoradvice test_vectorstaging test_vmaguards test_waitdescriptor test_watchfile \
     test_watchnames test_wayland test_waylandpath test_workstationapps test_zeromap
 python3 -B -Werror test_differential.py

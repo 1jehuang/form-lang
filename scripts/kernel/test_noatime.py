@@ -96,8 +96,8 @@ class NoAtime(unittest.TestCase):
         self.run_tool(*command)
         good = frame.read_bytes()
         self.assertTrue(good)
-        old = '0xffe0603c'
-        for new in ('0xffe4603c', '0xffe0203c'):
+        old = '0xffa0603c'
+        for new in ('0xffa4603c', '0xffa0203c'):
             with self.subTest(mask=new):
                 profile.write_bytes(original)
                 self.assertEqual(code.count(old), 1)

@@ -1,9 +1,9 @@
-"""Source edit round trip with /bin/sh, GNU diffutils and GNU patch.
+"""Unmodified diff, patch, rsync and FFmpeg with locally generated inputs.
 
-Only host ELF tools and their loader/library closures are bound. The shell
-creates every input in an empty native directory or the guest's private /tmp.
+No files in the native scratch directory are passed to the VM.
 Run WorkstationApps.test_native and .test_bad_output without a kernel.
 """
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -73,6 +73,68 @@ class WorkstationApps(unittest.TestCase):
                 for tool in ('/bin/sh', '/usr/bin/diff', '/usr/bin/patch', '/usr/bin/cmp'):
                     app.elf(tool)
                 self.assertEqual(app.launch('/bin/sh', '-ec', 'cd /tmp\n' + JOB, **ENV), expected)
+
+
+class StockTools(unittest.TestCase):
+    """Compare actual file aliases and binary output, not just process exit."""
+    def compare(self, argv, bindings):
+        import test_machine
+        kernel = test_machine.FormKernel.artifacts / 'form-kernel'
+        env = {'LC_ALL': 'C', 'PATH': '/usr/bin:/bin'}
+        with tempfile.TemporaryDirectory(dir=os.getenv('JCODE_SCRATCH_DIR')) as work:
+            def capture(args):
+                result = subprocess.run(args, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                        capture_output=True, timeout=120)
+                self.assertEqual((result.returncode, result.stderr), (0, b''))
+                return result.stdout
+
+            expected = capture(argv)
+            for backend in ('--kvm', '--tcg'):
+                with self.subTest(backend=backend):
+                    actual = capture([kernel, backend, '--memory', '1024', '--wall-ms', '80000',
+                                      '--env', 'LC_ALL=C', '--env', 'PATH=/usr/bin:/bin',
+                                      *bindings, '--', *argv])
+                    self.assertEqual(actual, expected)
+            return expected
+
+    def test_rsync(self):
+        # No remote peer or host path: each run creates the tree from scratch.
+        job = r'''
+umask 022
+mkdir src dst
+printf 'first\n' >src/data
+printf 'remove\n' >dst/extra
+ln -s data src/link
+ln src/data src/second
+rsync -aHXc --delete src/ dst/
+test ! -e dst/extra
+test -L dst/link
+test dst/data -ef dst/second
+cat dst/link
+printf 'second\n' >src/data
+rsync -aHXc --delete src/ dst/
+test dst/data -ef dst/second
+cat dst/second
+'''
+        bindings = []
+        for name in ('rsync', 'mkdir', 'ln', 'cat'):
+            path = '/usr/bin/' + name
+            bindings.extend(['--elf', path, path])
+        output = self.compare(['/bin/sh', '-ec', job], bindings)
+        self.assertEqual(output, b'first\nsecond\n')
+
+    def test_ffmpeg(self):
+        # Installed FFmpeg can depend on libpulsecommon outside /usr/lib.
+        # Generate a test pattern in memory; no host media or device access.
+        pulse = '/usr/lib/pulseaudio'
+        bindings = ['--dir', pulse, pulse] if Path(pulse).is_dir() else []
+        pixels = self.compare(['/usr/bin/ffmpeg', '-hide_banner', '-nostdin',
+                               '-loglevel', 'error', '-threads', '1', '-f', 'lavfi',
+                               '-i', 'testsrc=size=16x16:rate=1', '-frames:v', '1',
+                               '-threads', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24',
+                               'pipe:1'], bindings)
+        self.assertEqual(len(pixels), 16 * 16 * 3)
+        self.assertGreater(len(set(pixels)), 6)
 
 
 if __name__ == '__main__':

@@ -19,11 +19,17 @@ normalOpen:
 access = flags & 3
 if access == 3 goto invalid
 # access, create/excl/noctty/trunc, append/nonblock, dsync/largefile,
-# directory/nofollow, noatime, cloexec, sync.
-bits = flags & 0xffe0603c
+# directory/nofollow, noatime, cloexec, sync, __O_TMPFILE.
+bits = flags & 0xffa0603c
 if bits != 0 goto invalid
 bits = flags & 0x10040
 if bits == 0x10040 goto invalid
+# DIRECTORY already excludes CREAT. Only writable opens can be anonymous.
+bits = flags & 0x400000
+if bits == 0 goto reserve
+if access == 0 goto invalid
+bits = flags & 0x10000
+if bits == 0 goto invalid
 reserve:
 scope = scope << 8
 num = call fdFree 0
@@ -51,6 +57,8 @@ bits = bits & 0xf000
 if bits != 0x4000 goto notdir
 goto install
 classify:
+bits = flags & 0x400000
+if bits != 0 goto anonymous
 kind = 3
 check = addr fdNullPath
 check = call kStrEq canon check
@@ -121,6 +129,9 @@ done:
 return err
 invalid:
 err = 0 -% 22
+return err
+anonymous:
+err = call memTemp num node flags mode
 return err
 procRead:
 err = call procFile num node flags bits
@@ -206,7 +217,7 @@ v = flags & 0xffd4ffff
 if v != 0 goto invalid
 checkMode:
 if mode > 4095 goto invalid
-v = flags & 64
+v = flags & 0x400040
 if v != 0 goto resolve
 if mode != 0 goto invalid
 resolve:

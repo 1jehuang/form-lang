@@ -114,3 +114,45 @@ def P_memResize (V R : Type1) (lit : W64 -> V) (ret : V -> R)
   read64 node (lit 0x38) (fun (meta : V) => eq meta z ok
     (read64 node (lit 0x10) (fun (prev : V) => eq size prev ok
       (read64 meta (lit 0x8) (fun (seals : V) => read64 meta (lit 0x10) (limit prev seals))))))
+
+def P_memIssue (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R) (serial num flags mode : V) : R :=
+  let z := lit 0x0;
+  let page := lit 0x1000;
+  let fail := ret (wrap z (lit 0xc));
+  alloc (lit 0x40) (fun (node : V) => eq node z fail
+    (alloc page (fun (data : V) => eq data z fail
+      (read64 serial z (fun (count : V) =>
+        let index := plus count (lit 0x1);
+        write64 serial z index (write64 node (lit 0x8) data
+          (write64 node (lit 0x18) page (write64 node (lit 0x20) mode
+            (write64 node (lit 0x28) (plus index (lit 0x10000))
+              (install num node (bor flags (lit 0x8000)) z (fun (rc : V) => ret rc)))))))))))
+
+def P_memTemp (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (persist state num dir flags mode : V) : R :=
+  let z := lit 0x0;
+  let denied := ret (wrap z (lit 0xd));
+  let unsup := ret (wrap z (lit 0x5f));
+  let use := fun (mask : V) =>
+    let rights := band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff));
+    issue num flags (bor rights (lit 0x8000)) (fun (rc : V) => ret rc);
+  let region := fun (path : V) => eq path z unsup
+    (reserved path (fun (seal : V) => eq seal z
+      (inside persist path (fun (durable : V) => eq durable z
+        (eq (band mode (lit 0xe00)) z (read64 state (lit 0x20) use) unsup) unsup)) denied));
+  eq dir z (ret (wrap z (lit 0x2))) (read64 dir (lit 0x20) (fun (bits : V) =>
+    eq (band bits (lit 0xf000)) (lit 0x4000)
+      (eq (band bits (lit 0xc0)) (lit 0xc0) (read64 dir z region) denied)
+      (ret (wrap z (lit 0x14)))))

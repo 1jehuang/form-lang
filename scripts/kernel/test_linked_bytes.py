@@ -1597,6 +1597,21 @@ class LinkedBytes(unittest.TestCase):
         trial('fuBill', ('BindUniversePayment', 'nonempty (row i) (all i)',
               'nonempty (row n) (all n)'))
 
+    def test_sector_layout(self):
+        # The shorter names allow more rows per proof without changing
+        # the byte budget. Pin the emitter and scanner independently.
+        scan = self.admitted_binder(self.proof_order('BindCover'), ['ArchFlow_bphScan_next'])
+        scan('ArchFlow_bphScan_next',
+             ('BindCover', 'n >= 174 goto done', 'n >= 175 goto done'))
+        scan('ArchFlow_bphScan_next',
+             ('BindCover', 'width > 2432 goto done', 'width > 2433 goto done'))
+        emit = self.admitted_binder(self.proof_order('BindSlice'),
+                                    ['ArchFlow_bindSlice', 'ArchFlow_bslcRef'])
+        emit('ArchFlow_bindSlice',
+             ('BindSlice', 'count > 174 goto bad', 'count > 175 goto bad'))
+        emit('ArchFlow_bslcRef',
+             ('BindSlice', 'p = call bgChar p 99', 'p = call bgChar p 98'))
+
     def test_panel_publication(self):
         trial = self.admitted_binder(self.proof_order('BindPublish'), ['ArchLaw_bpBound'])
 

@@ -1,11 +1,11 @@
 """Route netlink handle comparisons and repinned dispatch controls."""
 import os
 from pathlib import Path
-import re
-import shutil
 import subprocess
 import tempfile
 import unittest
+
+from mutation_plan import check_dispatch
 
 HERE = Path(__file__).resolve().parent
 FORM = HERE.parents[1] / 'form'
@@ -89,11 +89,6 @@ class NlHandles(unittest.TestCase):
                                   b'\nForm Kernel: exit 0x0 \n'), result.stderr)
 
     def test_repinned_dispatch(self):
-        for path in HERE.glob('*.form'):
-            shutil.copyfile(path, self.cwd / path.name)
-        profile = self.cwd / 'Architecture.form'
-        pinned = profile.read_bytes()
-        frame = self.cwd / 'frame'
         cases = (
             ('Fd', 'Fd', 'fdCall_controlIO', 'InternetQueryChecked',
              '0x8915 goto internetOnly', '0x8916 goto internetOnly', '0x8915) internet', '0x8916) internet'),
@@ -114,49 +109,7 @@ class NlHandles(unittest.TestCase):
             ('Poll', 'Poll', 'fdReady', 'HandleReadinessChecked',
              '25 goto nlReady', '26 goto nlReady', '0x19) (nl desc', '0x1a) (nl desc'),
         )
-        current = None
-        for module, flow, segment, law, before, after, old, new in cases:
-            source = self.cwd / (module + '.form')
-            plan = self.cwd / (flow + 'Flow.form')
-            code, model = source.read_text(), plan.read_text()
-
-            def check():
-                return subprocess.run([FORM, '--proof-frame', source.name, frame],
-                                      cwd=self.cwd, capture_output=True, timeout=180)
-
-            # Source, model and pin are restored at the end of each case.
-            # Keep the exact admitted baseline for all mutations of this root.
-            if current != module:
-                valid = check()
-                self.assertEqual(valid.returncode, 0, valid.stderr)
-                good = frame.read_bytes()
-                self.assertTrue(good)
-                current = module
-            self.assertEqual(frame.read_bytes(), good)
-            self.assertEqual(code.count(before), 1)
-            self.assertEqual(model.count(old), 1)
-            source.write_text(code.replace(before, after))
-            for coordinated in (False, True):
-                with self.subTest(before=before, coordinated=coordinated):
-                    if coordinated:
-                        plan.write_text(model.replace(old, new))
-                    stale = check()
-                    self.assertEqual(stale.returncode, 1)
-                    digest = re.fullmatch(rb'architecture source closure differs; computed SHA256: '
-                                          rb'([0-9a-f]{64})\n', stale.stderr)
-                    self.assertIsNotNone(digest, stale.stderr)
-                    tag = b'module ' + module.encode() + b' '
-                    updated, n = re.subn(rb'(?m)^' + tag + rb'[0-9a-f]{64}$', tag + digest[1], pinned)
-                    self.assertEqual(n, 1)
-                    profile.write_bytes(updated)
-                    rejected = check()
-                    target = law if coordinated else 'ArchFlow_' + segment
-                    self.assertEqual(rejected.returncode, 1)
-                    self.assertEqual(rejected.stderr, f'declaration {target} failed type checking\n'.encode())
-                    self.assertEqual(frame.read_bytes(), good)
-            profile.write_bytes(pinned)
-            source.write_text(code)
-            plan.write_text(model)
+        check_dispatch(self, HERE, FORM, cases)
 
 
 if __name__ == '__main__':

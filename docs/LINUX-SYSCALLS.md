@@ -16,6 +16,19 @@ and every larger unsigned number (including the x32 bit), return raw
 `-ENOSYS` (-38). Some supported handlers also refuse particular arguments.
 The return value, flags, and side effects matter as much as routing.
 
+## Diagnosing a program
+
+After [building the guest](RESIDENT.md#linux-applications), try
+`.lake/serverless/form-kernel --trace -- /usr/bin/true` or replace
+`/usr/bin/true` with the program under test. The [trap trace](../scripts/kernel/Supervisor.form)
+prints the syscall number and the first three argument registers in hex.
+For example, `sys 0x106` means number 262 (`newfstatat`). The value after
+`=` is the supervisor decision **before** task completion, so a blocking
+call can show an internal wait code. `0xffffffffffffffda` is `-ENOSYS`.
+Check the number against the inventory and look for a successful fallback
+before treating a refusal as a program failure. Trace output shares the
+program's output stream and can expose arguments; use public inputs only.
+
 ## What applications can rely on
 
 * **Processes and memory.** Up to 64 tasks and 256 descriptors per table,
@@ -45,6 +58,15 @@ The return value, flags, and side effects matter as much as routing.
   on-disk inode format. Synthetic `/dev` and `/proc` entries are protected;
   `/dev/shm` is a guest directory. Do not assume a complete procfs, sysfs,
   terminal driver, device model or mount namespace.
+* **Unnamed files.** A writable `O_TMPFILE` open in an ordinary RAM
+  directory requires owner write and search permission. The new regular
+  file starts with zero links, a distinct inode and the requested permission
+  bits filtered by the umask. Duplicates and forked descriptors share the
+  offset. A shared mapping can outlive the last descriptor. See the
+  [glibc tmpfile and lifetime test](../scripts/kernel/test_unnamed.py).
+  Protected directories, `/persist` and special mode bits are excluded.
+  `linkat` cannot give the file a name, even without `O_EXCL`. Closing it
+  does not return the backing pages to the guest's allocation arena.
 * **Mounts and process data.** The guest has one writable RAM root and a
   read-only `/proc` child. The legacy mount IDs are 1 and 2; their unique
   IDs are 0x80000001 and 0x80000002. `statx`, `statfs`, mount queries and
@@ -52,15 +74,16 @@ The return value, flags, and side effects matter as much as routing.
   a bounded snapshot taken at open. Duplicate descriptors share a snapshot
   and position. Reopen for fresh data. The guest reports only data it can
   supply: for example, `maps` lacks Linux backing-file metadata and there
-  is no `/proc/self/stat` with invented accounting counters.
+  is no `/proc/self/stat` with invented accounting counters. Numeric PID
+  directories are not enumerated, so a full `ps` process listing is not
+  available.
 * **Terminals.** Unix98 pseudo-terminals support selected settings,
   canonical input and echo, raw input, window sizing, foreground process
   groups and terminal signals. With `IUTF8`, canonical erase scans back
   over UTF-8 continuation bytes without crossing committed input. This is
   not Unicode validation or grapheme recognition. The line discipline has
-  finite queues and
-  does not implement arbitrary baud rates, timed input or all editing
-  modes. See the [interactive Bash test](../scripts/kernel/test_shellsessionapp.py).
+  finite queues and does not implement arbitrary baud rates, timed input
+  or all editing modes. See the [interactive Bash test](../scripts/kernel/test_shellsessionapp.py).
 * **IPC and networking.** Local UNIX sockets, anonymous pipes, loopback
   TCP/UDP, selected SysV and POSIX IPC, shared memory, descriptor passing,
   polling and events are bounded. Socketpairs and named UNIX streams can
@@ -124,12 +147,16 @@ sandbox or equivalence to every Linux filtering program.
 Each number and name below is checked against a named entry in the
 [Form policy](../scripts/kernel/SyscallPolicy.form). The group links
 point to the first implementation reached from the classifier. Numbers
-use the x86-64 table, not the generic Linux or i386 ABIs. Limits are
-examples, not an exhaustive description of every subcommand.
+use the x86-64 table, not the generic Linux or i386 ABIs. The [native
+check](../scripts/kernel/test_abipolicy.py) also compares route names and
+numbers against the installed x86-64 Linux headers, which may predate
+some entries. The 201 holes include unassigned numbers, not just missing
+syscalls. Limits are examples, not an exhaustive description of every
+subcommand.
 
 | Gate group | Core | Compatibility only | Scope and examples of limits |
 | --- | --- | --- | --- |
-| [fdCall](../scripts/kernel/Fd.form) | `0 read`, `1 write`, `3 close`, `8 lseek`, `16 ioctl`, `17 pread64`, `18 pwrite64`, `19 readv`, `20 writev`, `32 dup`, `72 fcntl`, `74 fsync`, `75 fdatasync`, `76 truncate`, `77 ftruncate`, `91 fchmod`, `257 openat`, `268 fchmodat`, `292 dup3`, `319 memfd_create`, `436 close_range`, `437 openat2`, `452 fchmodat2` | `2 open`, `33 dup2`, `85 creat`, `90 chmod` | Guest descriptors, memfd seals, O_PATH and selected terminal and device ioctls. openat2 accepts BENEATH or IN_ROOT and link restrictions, but not NO_XDEV or CACHED. |
+| [fdCall](../scripts/kernel/Fd.form) | `0 read`, `1 write`, `3 close`, `8 lseek`, `16 ioctl`, `17 pread64`, `18 pwrite64`, `19 readv`, `20 writev`, `32 dup`, `72 fcntl`, `74 fsync`, `75 fdatasync`, `76 truncate`, `77 ftruncate`, `91 fchmod`, `257 openat`, `268 fchmodat`, `292 dup3`, `319 memfd_create`, `436 close_range`, `437 openat2`, `452 fchmodat2` | `2 open`, `33 dup2`, `85 creat`, `90 chmod` | Guest descriptors, memfd seals, O_TMPFILE, O_PATH and selected terminal and device ioctls. openat2 accepts BENEATH or IN_ROOT and link restrictions, but not NO_XDEV or CACHED. |
 | [pipeCall](../scripts/kernel/Pipe.form) | `40 sendfile`, `275 splice`, `276 tee`, `278 vmsplice`, `293 pipe2` | `22 pipe` | Bounded pipes and named FIFO rings. Copied vectors, short transfers and same-ring exclusion; no page gifting or general socket splice. |
 | [flockCall](../scripts/kernel/Locks.form) | `73 flock` | — | Locks follow the open description. |
 | [statCall](../scripts/kernel/Stat.form) | `5 fstat`, `78 getdents`, `92 chown`, `93 fchown`, `94 lchown`, `132 utime`, `217 getdents64`, `235 utimes`, `260 fchownat`, `261 futimesat`, `262 newfstatat`, `267 readlinkat`, `280 utimensat`, `332 statx`, `439 faccessat2` | `4 stat`, `6 lstat`, `21 access`, `89 readlink`, `269 faccessat` | Includes time updates, regular link counts, device identities and live regular-file /proc/self/fd targets. Ownership changes are restricted. |
@@ -162,7 +189,7 @@ examples, not an exhaustive description of every subcommand.
 | [services](../scripts/kernel/Linux.form) | `29 shmget`, `30 shmat`, `31 shmctl`, `54 setsockopt`, `55 getsockopt`, `64 semget`, `65 semop`, `66 semctl`, `67 shmdt`, `68 msgget`, `69 msgsnd`, `70 msgrcv`, `71 msgctl`, `149 mlock`, `150 munlock`, `151 mlockall`, `152 munlockall`, `206 io_setup`, `207 io_destroy`, `208 io_getevents`, `209 io_submit`, `210 io_cancel`, `220 semtimedop`, `222 timer_create`, `223 timer_settime`, `224 timer_gettime`, `225 timer_getoverrun`, `226 timer_delete`, `237 mbind`, `238 set_mempolicy`, `239 get_mempolicy`, `240 mq_open`, `241 mq_unlink`, `242 mq_timedsend`, `243 mq_timedreceive`, `244 mq_notify`, `245 mq_getsetattr`, `253 inotify_init`, `254 inotify_add_watch`, `255 inotify_rm_watch`, `256 migrate_pages`, `279 move_pages`, `282 signalfd`, `289 signalfd4`, `294 inotify_init1`, `299 recvmmsg`, `303 name_to_handle_at`, `304 open_by_handle_at`, `307 sendmmsg`, `312 kcmp`, `317 seccomp`, `325 mlock2`, `333 io_pgetevents`, `334 rseq`, `424 pidfd_send_signal`, `425 io_uring_setup`, `426 io_uring_enter`, `427 io_uring_register`, `428 open_tree`, `434 pidfd_open`, `438 pidfd_getfd`, `440 process_madvise`, `449 futex_waitv`, `450 set_mempolicy_home_node`, `454 futex_wake`, `455 futex_wait`, `456 futex_requeue`, `457 statmount`, `458 listmount`, `467 open_tree_attr`, `468 file_getattr`, `469 file_setattr` | — | Second checked selection by the full syscall number. See the service table below. |
 | [platformCall](../scripts/kernel/Platform.form) | `63 uname`, `98 getrusage`, `99 sysinfo`, `141 setpriority`, `142 sched_setparam`, `144 sched_setscheduler`, `159 adjtimex`, `160 setrlimit`, `164 settimeofday`, `203 sched_setaffinity`, `204 sched_getaffinity`, `227 clock_settime`, `228 clock_gettime`, `229 clock_getres`, `302 prlimit64`, `305 clock_adjtime`, `309 getcpu`, `314 sched_setattr`, `315 sched_getattr`, `318 getrandom`, `324 membarrier` | `96 gettimeofday`, `97 getrlimit`, `100 times`, `201 time` | 100 Hz sampled time, checked affinity, bounded scheduling policy and single-CPU private barriers. Limited timex queries, no privileged clock changes. |
 | [caller](../scripts/kernel/Linux.form) | `102 getuid`, `104 getgid`, `107 geteuid`, `108 getegid` | — | Fixed guest identity 1000. |
-| [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names irreversible no-new-privs and limited seccomp control. I/O priority is metadata, not a disk scheduler. |
+| [identityCall](../scripts/kernel/Identity.form) | `105 setuid`, `106 setgid`, `109 setpgid`, `112 setsid`, `113 setreuid`, `114 setregid`, `115 getgroups`, `116 setgroups`, `117 setresuid`, `118 getresuid`, `119 setresgid`, `120 getresgid`, `121 getpgid`, `122 setfsuid`, `123 setfsgid`, `124 getsid`, `125 capget`, `126 capset`, `135 personality`, `140 getpriority`, `143 sched_getparam`, `145 sched_getscheduler`, `146 sched_get_priority_max`, `147 sched_get_priority_min`, `148 sched_rr_get_interval`, `157 prctl`, `251 ioprio_set`, `252 ioprio_get` | `111 getpgrp` | Guest groups, sessions, capability queries, task names, irreversible no-new-privs and limited seccomp control. I/O priority is metadata, not a disk scheduler. |
 
 ### Secondary service table
 

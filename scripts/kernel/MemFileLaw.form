@@ -237,3 +237,159 @@ theorem MemCheckedByte : MemCheckedByteSpec :=
             (fun (more : E ch z -> MFVoid) => branch next z (ret invalid) again
               (fun (full : E next z) => finish invalid)
               (fun (room : E next z -> MFVoid) => advance)))))
+
+# Each lemma takes a predicate on whole effects, with faithful branching
+# and stable observations. On the allocating path the only admitted store
+# trace initializes a detached regular node before exposing it to fdInstall.
+# Fresh zeroed allocation and the helpers' own contracts are assumptions.
+def TempIssueSpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R) (serial num flags mode : V) (node data count : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (first : forall (k : V -> R), S (k node) -> S (alloc (lit 0x40) k))
+    (page : forall (k : V -> R), (E node (lit 0x0) -> MFVoid) -> S (k data) -> S (alloc (lit 0x1000) k))
+    (fetch : forall (k : V -> R), (E data (lit 0x0) -> MFVoid) -> S (k count) -> S (read64 serial (lit 0x0) k))
+    (exhausted : S (ret (wrap (lit 0x0) (lit 0xc))))
+    (publish : (E node (lit 0x0) -> MFVoid) -> (E data (lit 0x0) -> MFVoid) ->
+      S (write64 serial (lit 0x0) (plus count (lit 0x1))
+        (write64 node (lit 0x8) data (write64 node (lit 0x18) (lit 0x1000)
+          (write64 node (lit 0x20) mode (write64 node (lit 0x28) (plus (plus count (lit 0x1)) (lit 0x10000))
+            (install num node (bor flags (lit 0x8000)) (lit 0x0) (fun (v : V) => ret v)))))))),
+    S (P_memIssue V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      install alloc serial num flags mode)
+
+theorem TempIssue : TempIssueSpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (install : V -> V -> V -> V -> (V -> R) -> R)
+    (alloc : V -> (V -> R) -> R) (serial num flags mode : V) (node data count : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (first : forall (k : V -> R), S (k node) -> S (alloc (lit 0x40) k))
+    (page : forall (k : V -> R), (E node (lit 0x0) -> MFVoid) -> S (k data) -> S (alloc (lit 0x1000) k))
+    (fetch : forall (k : V -> R), (E data (lit 0x0) -> MFVoid) -> S (k count) -> S (read64 serial (lit 0x0) k))
+    (exhausted : S (ret (wrap (lit 0x0) (lit 0xc))))
+    (publish : (E node (lit 0x0) -> MFVoid) -> (E data (lit 0x0) -> MFVoid) ->
+      S (write64 serial (lit 0x0) (plus count (lit 0x1))
+        (write64 node (lit 0x8) data (write64 node (lit 0x18) (lit 0x1000)
+          (write64 node (lit 0x20) mode (write64 node (lit 0x28) (plus (plus count (lit 0x1)) (lit 0x10000))
+            (install num node (bor flags (lit 0x8000)) (lit 0x0) (fun (v : V) => ret v)))))))) =>
+    let z := lit 0x0;
+    let no := ret (wrap z (lit 0xc));
+    let emit := fun (n d c : V) =>
+      let next := plus c (lit 0x1);
+      let result := install num n (bor flags (lit 0x8000)) z (fun (v : V) => ret v);
+      write64 serial z next (write64 n (lit 0x8) d (write64 n (lit 0x18) (lit 0x1000)
+        (write64 n (lit 0x20) mode (write64 n (lit 0x28) (plus next (lit 0x10000)) result))));
+    let check := fun (n d : V) => eq d z no (read64 serial z (emit n d));
+    let reserve := fun (n : V) => eq n z no (alloc (lit 0x1000) (check n));
+    first reserve (branch node z no (alloc (lit 0x1000) (check node))
+      (fun (empty : E node z) => exhausted)
+      (fun (fresh : E node z -> MFVoid) => page (check node) fresh
+        (branch data z no (read64 serial z (emit node data))
+          (fun (empty : E data z) => exhausted)
+          (fun (live : E data z -> MFVoid) => fetch (emit node data) live (publish fresh live)))))
+
+def TempDirectorySpec : Prop :=
+  forall (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (persist state num dir flags mode : V) (bits path seal volume mask : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (attrs : forall (k : V -> R), (E dir (lit 0x0) -> MFVoid) -> S (k bits) -> S (read64 dir (lit 0x20) k))
+    (name : forall (k : V -> R), S (k path) -> S (read64 dir (lit 0x0) k))
+    (protected : forall (k : V -> R), (E path (lit 0x0) -> MFVoid) -> S (k seal) -> S (reserved path k))
+    (mounted : forall (k : V -> R), S (k volume) -> S (inside persist path k))
+    (getMask : forall (k : V -> R), S (k mask) -> S (read64 state (lit 0x20) k))
+    (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (notdir : S (ret (wrap (lit 0x0) (lit 0x14))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (permitted : (E dir (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf000)) (lit 0x4000) ->
+      E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
+      E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
+      S (issue num flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
+        (fun (rc : V) => ret rc))),
+    S (P_memTemp V R lit ret eq lt plus sat wrap mul band bor bxor shl shr
+      quot rem read8 read16 read32 read64 write8 write16 write32 write64
+      issue inside reserved persist state num dir flags mode)
+
+theorem TempDirectory : TempDirectorySpec :=
+  fun (V R : Type1) (lit : W64 -> V) (ret : V -> R)
+    (eq lt : V -> V -> R -> R -> R)
+    (plus sat wrap mul band bor bxor shl shr : V -> V -> V)
+    (quot rem read8 read16 read32 read64 : V -> V -> (V -> R) -> R)
+    (write8 write16 write32 write64 : V -> V -> V -> R -> R)
+    (issue : V -> V -> V -> (V -> R) -> R)
+    (inside : V -> V -> (V -> R) -> R) (reserved : V -> (V -> R) -> R)
+    (persist state num dir flags mode : V) (bits path seal volume mask : V)
+    (S : R -> Prop) (E : V -> V -> Prop)
+    (branch : forall (x y : V) (a b : R), (E x y -> S a) -> ((E x y -> MFVoid) -> S b) -> S (eq x y a b))
+    (attrs : forall (k : V -> R), (E dir (lit 0x0) -> MFVoid) -> S (k bits) -> S (read64 dir (lit 0x20) k))
+    (name : forall (k : V -> R), S (k path) -> S (read64 dir (lit 0x0) k))
+    (protected : forall (k : V -> R), (E path (lit 0x0) -> MFVoid) -> S (k seal) -> S (reserved path k))
+    (mounted : forall (k : V -> R), S (k volume) -> S (inside persist path k))
+    (getMask : forall (k : V -> R), S (k mask) -> S (read64 state (lit 0x20) k))
+    (missing : S (ret (wrap (lit 0x0) (lit 0x2))))
+    (notdir : S (ret (wrap (lit 0x0) (lit 0x14))))
+    (denied : S (ret (wrap (lit 0x0) (lit 0xd))))
+    (unsupported : S (ret (wrap (lit 0x0) (lit 0x5f))))
+    (permitted : (E dir (lit 0x0) -> MFVoid) -> E (band bits (lit 0xf000)) (lit 0x4000) ->
+      E (band bits (lit 0xc0)) (lit 0xc0) -> (E path (lit 0x0) -> MFVoid) ->
+      E seal (lit 0x0) -> E volume (lit 0x0) -> E (band mode (lit 0xe00)) (lit 0x0) ->
+      S (issue num flags (bor (band (band mode (lit 0x1ff)) (bxor mask (lit 0x1ff))) (lit 0x8000))
+        (fun (rc : V) => ret rc))) =>
+    let z := lit 0x0;
+    let kind := lit 0x4000;
+    let access := lit 0xc0;
+    let file := ret (wrap z (lit 0x14));
+    let absent := ret (wrap z (lit 0x2));
+    let refuse := ret (wrap z (lit 0xd));
+    let skip := ret (wrap z (lit 0x5f));
+    let special := band mode (lit 0xe00);
+    let final := fun (m : V) => issue num flags
+      (bor (band (band mode (lit 0x1ff)) (bxor m (lit 0x1ff))) (lit 0x8000)) (fun (rc : V) => ret rc);
+    let create := read64 state (lit 0x20) final;
+    let apply := eq special z create skip;
+    let durable := fun (x : V) => eq x z apply skip;
+    let allow := fun (p h : V) => eq h z (inside persist p durable) refuse;
+    let visit := fun (p : V) => eq p z skip (reserved p (allow p));
+    let lookup := read64 dir z visit;
+    let ask := fun (b : V) => eq (band b access) access lookup refuse;
+    let entry := fun (b : V) => eq (band b (lit 0xf000)) kind (ask b) file;
+    branch dir z absent (read64 dir (lit 0x20) entry)
+      (fun (none : E dir z) => missing)
+      (fun (live : E dir z -> MFVoid) => attrs entry live
+        (branch (band bits (lit 0xf000)) kind (ask bits) file
+          (fun (folder : E (band bits (lit 0xf000)) kind) =>
+            branch (band bits access) access lookup refuse
+              (fun (write : E (band bits access) access) => name visit
+                (branch path z skip (reserved path (allow path))
+                  (fun (lost : E path z) => unsupported)
+                  (fun (saved : E path z -> MFVoid) => protected (allow path) saved
+                    (branch seal z (inside persist path durable) refuse
+                      (fun (open : E seal z) => mounted durable
+                        (branch volume z apply skip
+                          (fun (ram : E volume z) => branch special z create skip
+                            (fun (basic : E special z) => getMask final
+                              (permitted live folder write saved open ram basic))
+                            (fun (other : E special z -> MFVoid) => unsupported))
+                          (fun (persistent : E volume z -> MFVoid) => unsupported)))
+                      (fun (closed : E seal z -> MFVoid) => denied)))))
+              (fun (readonly : E (band bits access) access -> MFVoid) => denied))
+          (fun (other : E (band bits (lit 0xf000)) kind -> MFVoid) => notdir)))
