@@ -28,13 +28,13 @@ def stage(work):
         raise ValueError('form differs from bootstrap/form.sha256')
     (work / 'form').write_bytes(compiler)
     (work / 'form').chmod(0o700)
-    pending = ['KernelReset', 'KernelDispatch', 'Thumb']
+    pending = ['KernelReset', 'KernelDispatch', 'Execute']
     while pending:
         stem = pending.pop()
         dest = work / f'{stem}.form'
         if dest.exists():
             continue
-        base = HERE if stem == 'Thumb' else ROOT / 'FormLang'
+        base = HERE if stem in ('Thumb', 'Execute') else ROOT / 'FormLang'
         data = (base / dest.name).read_bytes()
         dest.write_bytes(data)
         pending.extend(re.findall(r'^import (\w+)', data.decode(), re.M))
@@ -136,15 +136,32 @@ def assemble(work, rows):
     return raw.read_bytes()
 
 
-def check_image(work, rows, image):
+# Specialize Execute.form by reduction on the *quoted* bytes. The variables
+# here stand for arbitrary input words, scratch registers and previous RAM.
+EXECUTION = '''theorem executed_m55 : TContract loaded := tCover loaded
+  (fun (r m : TMap) (q p : Nat) => refl TState (tClearPost m q p))
+  (fun (r m : TMap) (p : Nat) => refl TState (tFinish m zero p))
+  (fun (r m : TMap) (q : Nat) => refl TState (tFinish m (succ q) zero))
+  (fun (r m : TMap) (q p : Nat) => refl TState (tFinish m (succ q) (succ p)))
+'''
+
+
+def quote_image(image):
     if len(image) != 180:
         raise ValueError('expected 80 bytes of vectors and caller, 24 slots and return')
     quote = ''.join(f'  mQuote {a} {b} {c} {d} (\n' for a, b, c, d in struct.iter_unpack('4B', image))
+    return '\ndef loaded : NList :=\n' + quote + '  nil' + ')' * (len(image) // 4) + '\n'
+
+
+def check_image(work, rows, image):
     program = (work / 'Start.form').read_text()
-    (work / 'Linked.form').write_text(program + '\ndef loaded : NList :=\n' + quote
-        + '  nil' + ')' * (len(image) // 4) + '\n'
-        + 'theorem linked_m55 : Eq NList (mBoard @image) loaded := refl NList loaded\n')
-    if emit(work, 'Linked', ['start_raw_image', 'm55_back_edge', 'linked_m55']) != rows:
+    (work / 'Linked.form').write_text('import Execute\n' + program + quote_image(image)
+        + 'theorem linked_m55 : Eq NList (mBoard @image) loaded := refl NList loaded\n'
+        + EXECUTION
+        + 'theorem certified_m55 : TCertificate (mBoard @image) :=\n'
+          '  tLinked (mBoard @image) loaded linked_m55 executed_m55\n')
+    claims = ['start_raw_image', 'm55_back_edge', 'linked_m55', 'executed_m55', 'certified_m55']
+    if emit(work, 'Linked', claims) != rows:
         raise ValueError('startup changed during byte check')
 
 

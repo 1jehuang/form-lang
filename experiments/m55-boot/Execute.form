@@ -1,0 +1,218 @@
+import Thumb
+import Equality
+
+# Partial Thumb interpreter for the pilot body. pc is in halfwords from
+# the first MOVS. R12 is the base of an isolated word array, LR is the
+# return address. None of the accepted forms writes either register.
+# RAM is indexed by words relative to R12. Tokens are natural numbers;
+# this covers every uint32 value, as tokens are only tested for zero or
+# copied. Small counter operations fault rather than wrap. The log holds
+# word index and value, newest first. Registers r0-r7 are scratch.
+def TLog : Type := %type
+def tNil : TLog := %ctor
+def tRead : Nat -> Nat -> TLog -> TLog := %ctor
+def tWrite : Nat -> Nat -> TLog -> TLog := %ctor
+
+def TMap : Type := Nat -> Nat
+def TState : Type := %type
+def tLive : Nat -> TMap -> TMap -> TLog -> Nat -> TState := %ctor
+def tDone : TMap -> TLog -> Nat -> TState := %ctor
+def tFault : TState := %ctor
+def tInd : forall (C : TState -> Prop),
+  (forall (pc : Nat) (r m : TMap) (log : TLog) (n : Nat), C (tLive pc r m log n)) ->
+  (forall (m : TMap) (log : TLog) (n : Nat), C (tDone m log n)) -> C tFault ->
+  forall (s : TState), C s := %rec
+def tRec : forall (C : TState -> Type),
+  (forall (pc : Nat) (r m : TMap) (log : TLog) (n : Nat), C (tLive pc r m log n)) ->
+  (forall (m : TMap) (log : TLog) (n : Nat), C (tDone m log n)) -> C tFault ->
+  forall (s : TState), C s := %rec
+
+# A missing byte can't match a byte pattern.
+def tHead : NList -> Nat := listRec (fun (xs : NList) => Nat) (mNat 256)
+  (fun (b : Nat) (xs : NList) (k : Nat) => b)
+def tTail : NList -> NList := listRec (fun (xs : NList) => NList) nil
+  (fun (b : Nat) (xs r : NList) => xs)
+def tSkip (bytes : NList) : Nat -> NList := natRec (fun (k : Nat) => NList) bytes
+  (fun (k : Nat) (xs : NList) => tTail (tTail xs))
+# Skip the vectors and virtual caller, up to the first MOVS at 0x50.
+def tBody (image : NList) : NList := tSkip image (mNat 40)
+def tLe (a b : Nat) : Bit := isZero (mSub a b)
+def tPair (a b : Nat) (u v : Count) : Bit := andB (beq a (mNat u)) (beq b (mNat v))
+
+# One slot is a wide operation, a CMP/BEQ pair, an instruction and
+# a NOP, or a branch whose padding is not executed. Count instructions.
+# T32 little-endian, no IT state or exceptions. Unrecognized forms fault.
+# Only a paired CMP/BEQ reads flags. For BEQ in the second halfword, the
+# architectural PC is pc+3. For B in the first halfword it is pc+2.
+# LDR.W and STR.W below are [r12, Rm, LSL #2], never writeback.
+def tStepAt (bytes : NList) (pc : Nat) (r m : TMap) (log : TLog) (n : Nat) : TState :=
+  let xs := tSkip bytes pc;
+  let a := tHead xs; let b := tHead (tTail xs);
+  let c := tHead (tTail (tTail xs)); let d := tHead (tTail (tTail (tTail xs)));
+  let at := tPair a b; let hi := tPair c d; let sel := pick TState;
+  let next := add pc two;
+  let alu := fun (reg val : Nat) => tLive next (upd r reg val) m log (add n two);
+  let rd := fun (reg i : Nat) => sel (tLe i one)
+    (tLive next (upd r reg (m i)) m (tRead i (m i) log) (succ n)) tFault;
+  let wr := fun (i val : Nat) => sel (andB (tLe two i) (tLe i (mNat 5)))
+    (tLive next r (upd m i val) (tWrite i val log) (succ n)) tFault;
+  let br := fun (i : Nat) => tLive i r m log (succ n);
+  let eqz := fun (reg : Nat) =>
+    tLive (pick Nat (isZero (r reg)) (add (succ next) c) next) r m log (add n two);
+  # Four STR.W forms: clear, save request, select peer, select local.
+  let wideStore := sel (hi 39 80) (wr (r (mNat 7)) (r (mNat 5)))
+    (sel (hi 32 32) (wr (r zero) (r two)) (sel (hi 35 64) (wr (r three) (r (mNat 4)))
+    (sel (hi 35 32) (wr (r three) (r two)) tFault)));
+  let wideLoad := sel (hi 34 32) (rd two (r two)) (sel (hi 33 64) (rd (mNat 4) (r one)) tFault);
+  let cmp := sel (andB (at 0 46) (hi 7 208)) (eqz (mNat 6))
+    (sel (andB (at 0 42) (hi 13 208)) (eqz two) (sel (andB (at 0 44) (hi 3 208)) (eqz (mNat 4)) tFault));
+  # B back to CMP, B forward over the local store, B to BX, BX LR.
+  let branch := sel (andB (at 246 231) (tLe (mNat 10) next)) (br (mSub next (mNat 10)))
+    (sel (at 2 224) (br (add next two)) (sel (at 0 224) (br next)
+    (sel (at 112 71) (tDone m log (succ n)) tFault)));
+  let plus := fun (reg x y : Nat) => sel (tLe (add x y) (mNat 7)) (alu reg (add x y)) tFault;
+  let arith := sel (at 78 25) (plus (mNat 6) (r one) (r (mNat 5)))
+    (sel (at 71 25) (plus (mNat 7) (r zero) (r (mNat 5)))
+    (sel (at 63 25) (plus (mNat 7) (r (mNat 7)) (r (mNat 4)))
+    (sel (andB (at 54 27) (tLe (r (mNat 4)) (r (mNat 6))))
+      (alu (mNat 6) (mSub (r (mNat 6)) (r (mNat 4)))) branch)));
+  let short := sel (beq b (mNat 32)) (alu zero a) (sel (beq b (mNat 33)) (alu one a)
+    (sel (beq b (mNat 34)) (alu two a) (sel (beq b (mNat 35)) (alu three a)
+    (sel (beq b (mNat 36)) (alu (mNat 4) a) (sel (beq b (mNat 37)) (alu (mNat 5) a) arith)))));
+  sel (hi 0 191) short (sel (at 76 248) wideStore (sel (at 92 248) wideLoad cmp))
+
+def tStep (bytes : NList) : TState -> TState := tRec (fun (s : TState) => TState)
+  (tStepAt bytes) (fun (m : TMap) (l : TLog) (n : Nat) => tFault) tFault
+def tRun (bytes : NList) (s : TState) : Nat -> TState := natRec (fun (k : Nat) => TState) s
+  (fun (k : Nat) (state : TState) => tStep bytes state)
+
+# Slots 0 and 1 are the input words. The rest of RAM is arbitrary.
+def tBuffer (q p : Nat) (m : TMap) : TMap := upd (upd m zero q) one p
+def tEntry (r m : TMap) (q p : Nat) : TState := tLive zero r (tBuffer q p m) tNil zero
+def tWipe (b : TMap) : TMap := upd (upd (upd (upd b two zero) three zero) (mNat 4) zero) (mNat 5) zero
+def tClears : TLog := tWrite (mNat 5) zero (tWrite (mNat 4) zero (tWrite three zero (tWrite two zero tNil)))
+def tRequest (q : Nat) : TLog := tRead zero q tClears
+def tScheduled (q p v : Nat) : TLog := tWrite three v (tRead one p (tWrite two q (tRequest q)))
+
+# Discard scratch registers at the reset boundary, not RAM or time.
+def tView : TState -> TState := tRec (fun (s : TState) => TState)
+  (fun (pc : Nat) (r m : TMap) (log : TLog) (n : Nat) => tLive pc mem0 m log n)
+  (fun (m : TMap) (l : TLog) (n : Nat) => tFault) tFault
+def tClearPost (m : TMap) (q p : Nat) : TState :=
+  tLive (mNat 22) mem0 (tWipe (tBuffer q p m)) tClears (mNat 46)
+def tChosen (q p : Nat) : Nat := pick Nat (isZero q) zero (pick Nat (isZero p) q p)
+def tAfter (m : TMap) (q p : Nat) : TMap :=
+  let wiped := tWipe (tBuffer q p m);
+  pick TMap (isZero q) wiped (upd (upd wiped two q) three (tChosen q p))
+def tFinish (m : TMap) (q p : Nat) : TState :=
+  tDone (tAfter m q p) (pick TLog (isZero q) (tRequest q) (tScheduled q p (tChosen q p)))
+    (pick Nat (isZero q) (mNat 58) (pick Nat (isZero p) (mNat 64) (mNat 65)))
+# The proof accounts for every instruction, including the four iterations.
+# Slots are the unit of reduction, not cycles.
+def tSlots (q p : Nat) : Nat :=
+  pick Nat (isZero q) (mNat 34) (pick Nat (isZero p) (mNat 39) (mNat 40))
+def TClear (bs : NList) (r m : TMap) (q p : Nat) : Prop :=
+  Eq TState (tView (tRun bs (tEntry r m q p) (mNat 27))) (tClearPost m q p)
+def TExit (bs : NList) (r m : TMap) (q p : Nat) : Prop :=
+  Eq TState (tRun bs (tEntry r m q p) (tSlots q p)) (tFinish m q p)
+
+# Reach the clear boundary AND the first return with its exact effects.
+def TContract (image : NList) : Prop := forall (r m : TMap) (q p : Nat),
+  let bs := tBody image;
+  forall (P : Prop), (TClear bs r m q p -> TExit bs r m q p -> P) -> P
+
+theorem tCover (image : NList)
+    (clear : forall (r m : TMap) (q p : Nat), TClear (tBody image) r m q p)
+    (empty : forall (r m : TMap) (p : Nat), TExit (tBody image) r m zero p)
+    (alone : forall (r m : TMap) (q : Nat), TExit (tBody image) r m (succ q) zero)
+    (peer : forall (r m : TMap) (q p : Nat), TExit (tBody image) r m (succ q) (succ p)) :
+    TContract image :=
+  fun (r m : TMap) (q p : Nat) =>
+    let clearAt := TClear (tBody image) r m;
+    let done := TExit (tBody image) r m;
+    let ret := natInd (fun (x : Nat) => forall (y : Nat), done x y) (empty r m)
+      (fun (x : Nat) (unused : forall (y : Nat), done x y) =>
+        natInd (done (succ x)) (alone r m x) (fun (y : Nat) (prev : done (succ x) y) => peer r m x y)) q p;
+    fun (P : Prop) (k : clearAt q p -> done q p -> P) => k (clear r m q p) ret
+
+# A further slot after BX LR faults. Faults themselves are absorbing.
+# Consequently, reaching the stated return excludes any earlier exit or
+# fault, rather than merely sampling a stable answer at the end of a wait.
+def tLiveBit (done : Bit) : TState -> Bit := tRec (fun (s : TState) => Bit)
+  (fun (pc : Nat) (r m : TMap) (l : TLog) (n : Nat) => yes)
+  (fun (m : TMap) (l : TLog) (n : Nat) => done) no
+
+theorem tCanStep (bs : NList) : forall (s : TState),
+    Holds (tLiveBit yes (tStep bs s)) -> Holds (tLiveBit no s) :=
+  tInd (fun (s : TState) => Holds (tLiveBit yes (tStep bs s)) -> Holds (tLiveBit no s))
+    (fun (pc : Nat) (r m : TMap) (l : TLog) (n : Nat)
+        (ok : Holds (tLiveBit yes (tStepAt bs pc r m l n))) => decide)
+    (fun (m : TMap) (l : TLog) (n : Nat) (bad : Holds no) => bad) (fun (bad : Holds no) => bad)
+
+theorem tLiveOk : forall (s : TState), Holds (tLiveBit no s) -> Holds (tLiveBit yes s) :=
+  tInd (fun (s : TState) => Holds (tLiveBit no s) -> Holds (tLiveBit yes s))
+    (fun (pc : Nat) (r m : TMap) (l : TLog) (n : Nat) (ok : Holds yes) => ok)
+    (fun (m : TMap) (l : TLog) (n : Nat) (bad : Holds no) => decide) (fun (bad : Holds no) => bad)
+
+theorem tPrior (bs : NList) (s : TState) (i : Nat) : forall (k : Nat),
+    Holds (tLiveBit yes (tRun bs s (add i (succ k)))) -> Holds (tLiveBit no (tRun bs s i)) :=
+  let live := Holds (tLiveBit no (tRun bs s i));
+  let ok := fun (k : Nat) => Holds (tLiveBit yes (tRun bs s (add i (succ k))));
+  natInd (fun (k : Nat) => ok k -> live) (tCanStep bs (tRun bs s i))
+    (fun (k : Nat) (ih : ok k -> live) (h : ok (succ k)) =>
+      let last := tRun bs s (add i (succ k)); ih (tLiveOk last (tCanStep bs last h)))
+
+def TFirst (image : NList) : Prop := forall (r m : TMap) (q p i k : Nat),
+  Eq Nat (tSlots q p) (add i (succ k)) ->
+    Holds (tLiveBit no (tRun (tBody image) (tEntry r m q p) i))
+
+theorem tFirst (image : NList) (law : TContract image) : TFirst image :=
+  fun (r m : TMap) (q p i k : Nat) (short : Eq Nat (tSlots q p) (add i (succ k))) =>
+    let bs := tBody image; let start := tEntry r m q p;
+    let run := tRun bs start; let ok := fun (s : TState) => Holds (tLiveBit yes s);
+    tPrior bs start i k (short (fun (n : Nat) => ok (run n))
+      (law r m q p (ok (run (tSlots q p))) (fun (clear : TClear bs r m q p) (exit : TExit bs r m q p) =>
+        symm TState (run (tSlots q p)) (tFinish m q p) exit ok decide)))
+
+# The positive trace fixes every memory operation, including stores that
+# leave an already-zero value unchanged. Also prove the extensional frame
+# property on the returned memory without assuming the initial guards.
+def tMemory : TState -> TMap := tRec (fun (s : TState) => TMap)
+  (fun (pc : Nat) (r m : TMap) (l : TLog) (n : Nat) => m)
+  (fun (m : TMap) (l : TLog) (n : Nat) => m) mem0
+
+def TAway (i j : Nat) : Prop := Eq Bit (beq i j) no
+theorem tKeep (j i v : Nat) (m : TMap) (outside : TAway i j) : Eq Nat (upd m i v j) (m j) :=
+  symm Bit (beq i j) no outside (fun (b : Bit) => Eq Nat (pick Nat b v (m j)) (m j)) (refl Nat (m j))
+
+def TFrame (image : NList) : Prop := forall (r m : TMap) (q p j : Nat),
+  TAway two j -> TAway three j -> TAway (mNat 4) j -> TAway (mNat 5) j ->
+  Eq Nat (tMemory (tRun (tBody image) (tEntry r m q p) (tSlots q p)) j) (tBuffer q p m j)
+
+theorem tFrame (image : NList) (law : TContract image) : TFrame image :=
+  fun (r m : TMap) (q p j : Nat) (a : TAway two j) (b : TAway three j)
+      (c : TAway (mNat 4) j) (d : TAway (mNat 5) j) =>
+    let bs := tBody image; let buf := tBuffer q p m; let wiped := tWipe buf;
+    let steady := fun (m0 : TMap) => Eq Nat (m0 j) (buf j);
+    let keep := fun (u : TMap) (i v : Nat) (out : TAway i j) (h : steady u) =>
+      trans Nat (upd u i v j) (u j) (buf j) (tKeep j i v u out) h;
+    let z2 := upd buf two zero; let z3 := upd z2 three zero; let z4 := upd z3 (mNat 4) zero;
+    let clear := keep z4 (mNat 5) zero d (keep z3 (mNat 4) zero c (keep z2 three zero b
+      (keep buf two zero a (refl Nat (buf j)))));
+    let again := upd wiped two q; let result := upd again three (tChosen q p);
+    let done := keep again three (tChosen q p) b (keep wiped two q a clear);
+    let after := bitInd (fun (bit : Bit) => steady (pick TMap bit wiped result)) clear done (isZero q);
+    let ok := fun (s : TState) => steady (tMemory s);
+    let stop := tRun bs (tEntry r m q p) (tSlots q p);
+    law r m q p (ok stop) (fun (first : TClear bs r m q p) (exit : TExit bs r m q p) =>
+      symm TState stop (tFinish m q p) exit ok after)
+
+# Transport only after checking the actual byte quote against the build.
+def TCertificate (image : NList) : Prop := forall (P : Prop),
+  (TContract image -> TFirst image -> TFrame image -> P) -> P
+
+theorem tLinked (image loaded : NList) (link : Eq NList image loaded) (run : TContract loaded) :
+    TCertificate image :=
+  let law := symm NList image loaded link TContract run;
+  fun (P : Prop) (k : TContract image -> TFirst image -> TFrame image -> P) =>
+    k law (tFirst image law) (tFrame image law)

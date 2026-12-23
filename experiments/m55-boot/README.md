@@ -37,29 +37,57 @@ python3 -B experiments/m55-boot/crosscheck.py
    The build quotes the assembled bytes into a new Form root. Form checks
    `linked_m55`: all 180 bytes, including vectors and return, equal the
    [reference encoding](Thumb.form) of that root's actual `@image`. Both
-   compilations must emit identical rows. This proves byte correspondence,
-   **not** a proof of Arm execution or a general Form backend. The checked
-   reset behavior theorem is for Form's ISA.
-4. [run.py](run.py) checks the paused QEMU guest's image, stack and inputs
+   compilations must emit identical rows.
+4. `executed_m55` proves the contract below by interpreting the **same byte
+   quote** in [Execute.form](Execute.form). `certified_m55` transports that
+   result through `linked_m55` to `mBoard @image`. All three are required
+   before the builder returns the image. The execution checks are not just
+   another encoding comparison: [test_boot.py](test_boot.py) changes both
+   the reference and the machine bytes to loop instead of returning. The
+   link still passes but execution fails. Even an extra peer read with the
+   right result, instruction count and return fails the access contract.
+5. [run.py](run.py) checks the paused QEMU guest's image, stack and inputs
    before starting it. The guest must clear stale words, select the expected
    token, preserve both guards and return to the caller's wait instruction.
    The host enforces the deadline. A guest that writes a valid answer but
    never returns fails. [test_boot.py](test_boot.py) also changes code,
    proofs, reset vectors, branch bytes, return bytes and observations.
-5. [crosscheck.py](crosscheck.py) sends identical bytes and inputs through
+6. [crosscheck.py](crosscheck.py) sends identical bytes and inputs through
    QEMU and a [minimal Renode core](core.repl). Renode stops at PC `0x7c`
    after 48 instructions, before dispatch can mask a missed clear. It then
    checks return to the caller (LR `0x49`, PC `0x4a`) after 13, 19 or 20
    more instructions. These counts describe the test, not hardware cycles.
 
-## Scope of the result
+## Proved in Form for the 100-byte body
+
+Start at `0x50` with arbitrary scratch registers, input tokens and old
+memory. The partial decoder consumes the assembled little-endian halfwords
+in four-byte slots. It distinguishes wide instructions, CMP/BEQ, operations
+followed by NOP, and branches that skip their padding. It rejects unknown
+forms and out-of-range data accesses. Slots are **not** instruction counts.
+
+* `TContract` fixes the full ordered data trace. Store zero to words 2, 3,
+  4 and 5, in order. At `0x7c` (27 slots, 46 instructions) the four words
+  are clear and there have been no data reads. Read word 0. Only for a
+  nonzero request, save it to 2, read 1 and store the selected token to 3.
+* `TFirst` rules out an earlier return or fault at any shorter slot prefix.
+  The first `BX LR` completes after 34/39/40 slots or **58/64/65 body
+  instructions** for empty/local/peer, including `BX` but not the caller.
+* `TFrame` preserves every other word of the input memory, not just the
+  guards. The trace also records stores that do not change the value.
+
+## Assumptions and observations
 
 The test assumes readable instructions in virtual ITCM at zero and exclusive
 access to eight aligned 32-bit words in virtual DTCM. Registers r0–r7 are
-scratch in this private calling convention. r12 is the buffer base. Inputs
+scratch in this private calling convention. r12 is the buffer base and LR
+is a valid Thumb return link. Assume normal execution without exceptions,
+IT state, address aliasing or interference. Inputs
 are 32-bit tokens, only indices and a positive countdown are used for
 arithmetic, and each token is copied or tested for zero. No arbitrary Form
-word, address or subtraction can be lowered by this experiment.
+word, address or subtraction can be lowered by this experiment. This is not
+a general backend or a proof of the Arm architecture, vector handling, the
+caller, interrupts or the physical memory map. Those are not `TContract`.
 
 | Words | Before | After reset leaf | After return |
 | --- | --- | --- | --- |
