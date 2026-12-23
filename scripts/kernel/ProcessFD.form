@@ -157,3 +157,57 @@ refused:
 rc = 0 -% 38
 return rc
 end
+
+# A leader's private table was saved before this call. Do not install
+# the pidfd there: only the live parent gets it. No user writes have
+# intervened since cloneExtent. Recheck the span before reading it.
+proc pdClone frame flags tid root old
+local nr args ptr x num
+x = flags & 0x1000
+if x == 0 goto done
+x = flags & 0x10000
+if x != 0 goto unsupported
+nr = load64 frame Frame_rax
+if nr == 435 goto modern
+if nr != 56 goto invalid
+x = flags & 0x100000
+if x != 0 goto invalid
+ptr = load64 frame Frame_rdx
+goto address
+modern:
+args = load64 frame Frame_rdi
+x = call userOk args 64 0
+if x == 0 goto fault
+ptr = load64 args 8
+x = flags & 0x100000
+if x == 0 goto address
+x = load64 args 24
+if x == ptr goto invalid
+address:
+x = call userOk ptr 4 1
+if x == 0 goto fault
+num = call fdFree 0
+if num >= 256 goto failed
+num = call fdInstall num 0 0x80002 13
+if num >= 256 goto failed
+# Successful fdInstall on a free slot returns that slot, whose new
+# non-path description remains live through these serialized stores.
+x = call fdEntry num
+store64 x tid 8
+store32 ptr num
+done:
+return 0
+invalid:
+num = 0 -% 22
+goto failed
+unsupported:
+num = 0 -% 38
+goto failed
+fault:
+num = 0 -% 14
+failed:
+if root == old goto out
+call spaceDrop root
+out:
+return num
+end

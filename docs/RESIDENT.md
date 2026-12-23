@@ -521,8 +521,9 @@ Linux semantics. The TCP tests need no Internet access.
 
 The workstation gate also compiles small programs with the host C toolchain,
 Wayland client/server, GTK3, Cairo, libsystemd, liburing, libseccomp and
-libpng development files. The tests
-compare a shared buffer over a socketpair and a named UNIX stream, a local
+libpng development files. The process tests require a native Linux host
+that permits `clone3` and provides glibc's `pidfd_spawn`. The tests compare
+a shared buffer over a socketpair and a named UNIX stream, a local
 D-Bus method/reply exchange and a shared image transfer. No running
 compositor, display hardware or system bus is needed. These cases do not
 establish that a complete desktop or init system runs.
@@ -534,10 +535,10 @@ pseudo-terminal, Vim, tar/gzip, curl over loopback, iproute2, findmnt and
 an offline package database. It also checks Niri configuration parsing and
 systemd unit validation without starting the compositor or the init system.
 For example, to compare two mount-query paths, exercise shell job control
-or check signal handling across process creation without the full run:
+or check signal and pidfd handling across process creation without the full run:
 
 ```sh
-(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp test_spawnattr)
+(cd scripts/kernel && python3 -B -Werror -m unittest -v test_mountapps test_shellsessionapp test_spawnattr test_spawnhandle)
 ```
 
 The [application cases](../scripts/kernel/test_machine.py)

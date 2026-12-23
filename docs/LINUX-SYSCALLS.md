@@ -31,8 +31,13 @@ The return value, flags, and side effects matter as much as routing.
   table before publishing the child, preserve ignored dispositions and the
   blocked mask, and do not change the parent's actions. Combining this flag
   with `CLONE_SIGHAND` gives `EINVAL`. See the [direct syscall and libc
-  spawn test](../scripts/kernel/test_spawnattr.py). This does not implement
-  `CLONE_PIDFD`, cgroup placement or general flag combinations.
+  spawn test](../scripts/kernel/test_spawnattr.py). For leader creation,
+  `clone` and `clone3` also accept `CLONE_PIDFD`. Only the parent receives
+  the close-on-exec descriptor. The child inherits the previous descriptor
+  table. The descriptor can be polled and used with `waitid(P_PIDFD)`.
+  See the [raw and libc pidfd_spawn test](../scripts/kernel/test_spawnhandle.py).
+  This does not support thread pidfds, cgroup placement, arbitrary flag
+  combinations or a full `/proc/self/fdinfo` view.
 * **Filesystem.** RAM files and explicit input snapshots by default. An
   explicit volume grants a bounded `/persist` subtree, not a host mount.
   Successful sync for that volume has a separate durable publication
