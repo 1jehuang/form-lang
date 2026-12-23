@@ -551,7 +551,7 @@ dispatch:
 # the reproduced compiler for slot 7, never the original or native ELF.
 module:
     li a1, host+6000000*8
-    li t0, host+6524288*8
+    li t0, host+6589824*8
 record:
     addi a1, a1, 16
     bgtu a1, t0, fail
